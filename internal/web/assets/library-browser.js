@@ -310,6 +310,7 @@ function lbDefaultAlbumsQuery() {
 }
 async function openArtistAlbums(name) {
   if (!name) return;
+  if (typeof albumPageReset === "function") albumPageReset();
   clearTimeout(LB.searchTimer); LB.sel.clear(); S.libTab = "albums";
   const state = lbState();
   state.frames = [

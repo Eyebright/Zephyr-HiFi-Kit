@@ -27,6 +27,11 @@ type BitPerfectPlayer interface {
 	OpenBitPerfect(format zat.Format, rate, channels int, device string) error
 }
 
+// DoPPlayer opens a 24-bit PCM carrier for an explicitly supported DSD-over-PCM DAC.
+type DoPPlayer interface {
+	OpenDoP(format zat.Format, rate, channels int, device string, dsdRate int) error
+}
+
 // SupportsBitPerfect reports whether this build can deliver a strict MQA path.
 func SupportsBitPerfect() bool { return supportsBitPerfect() }
 

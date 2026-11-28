@@ -127,7 +127,7 @@ function paintFavoritePreview() {
   const title = favoriteGreeting(), root = $("#ov-favorites"); if (!root) return;
   const page = FV.preview;
   root.innerHTML = secHead(icon("heart", 17) + " " + esc(title), `<button class="btn ghost xs" data-act="favorites-open" data-kind="${FV.previewKind}">${esc(fvT("favViewAll"))} ${icon("chevR", 12)}</button>`) +
-    `<div class="fav-heading">${favoriteTabs(FV.previewKind, "favorite-preview-kind")}<span class="hint">${esc(fvT("favIndependent"))}</span></div>` +
+    `<div class="fav-heading">${favoriteTabs(FV.previewKind, "favorite-preview-kind")}</div>` +
     (FV.previewError ? `<div class="fav-note" role="status">${esc(fvT(FV.previewError))} <button class="btn ghost xs" data-act="favorite-preview-refresh">${esc(fvT("retry"))}</button></div>` : !page ? empty("heart", fvT("favLoading"), "", true) :
       page.items.length ? `<div class="fav-preview">${page.items.map((item, index) => favoriteRow(item, index, "preview")).join("")}</div>` : empty("heart", fvT(FV.previewKind === "track" ? "favEmptyTracks" : "favEmptyAlbums"), "", true));
 }

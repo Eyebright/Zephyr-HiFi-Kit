@@ -23,7 +23,7 @@ function tcRolloutLabel(state) {
 function cleanupTerminalCenter() { TC.epoch++; TC.busy = null; TC.loading = true; stopPoll("tc:upgrades"); }
 function shellNodes() {
   return `<section id="terminal-center">
-    <div class="page-head"><div><h1>${esc(tcT("tcTitle"))}</h1><p class="ph-sub">${esc(tcT("tcSubtitle"))}</p></div><div class="ph-actions"><button class="btn ghost sm" data-act="tc-advanced">${icon("sliders", 15)} ${esc(tcT("tcAdvanced"))}</button></div></div>
+    <div class="page-head"><div class="ph-actions"><button class="btn ghost sm" data-act="tc-advanced">${icon("sliders", 15)} ${esc(tcT("tcAdvanced"))}</button></div></div>
     <nav class="tc-tabs" aria-label="${esc(tcT("tcWorkspace"))}">${[["nodes", tcT("node")], ["tasks", tcT("taskRecords")]].map(([tab, name]) => `<button class="btn ghost ${TC.tab === tab ? "active" : ""}" data-act="tc-tab" data-tab="${tab}" aria-pressed="${TC.tab === tab}">${esc(name)}</button>`).join("")}</nav>
     <div id="tc-access"></div><div id="tc-errors" role="status"></div><div id="tc-workspace">${tcWorkspace()}</div>
   </section>`;
@@ -39,7 +39,7 @@ function terminalCenterLanguageChanged() {
 }
 function tcWorkspace() {
   if (TC.tab === "tasks") return `<section class="card tc-tasks"><div class="tc-task-filters toolbar" id="tc-task-filters"></div><div id="tc-task-list"></div><div id="tc-task-pages" class="tc-pages"></div></section>`;
-  const upgradable = S.nodes.filter(n => tcOutdated(n) && n.status === "online" && n.authorized !== false).length;
+  const upgradable = S.nodes.filter(n => !n.local && tcOutdated(n) && n.status === "online" && n.authorized !== false).length;
   return `<section class="card"><div class="sec-head tc-node-head"><div class="chips" id="nd-chips"></div><div class="spacer"></div><span id="tc-seats" class="hint"></span>${TC.admin && upgradable ? `<button class="btn ghost sm" data-act="node-upgrade-all">${icon("refresh", 14)} ${esc(tcT("tcUpgradeAll"))} (${esc(I18n.number(upgradable))})</button>` : ""}<button class="btn primary sm" data-act="wz-open">${icon("plus", 14)} ${esc(tcT("tcAdd"))}</button></div><div id="nd-bulk"></div><div id="nd-table"></div></section>`;
 }
 function tcActive() {
@@ -60,7 +60,7 @@ async function refreshTerminalCenter() {
       TC.loading = false; TC.errors.push({ key: "tcNodesRefreshFailed", params: { message: responses[0].reason.message } }); paintTerminalCenter(); return;
     }
     S.nodes = responses[0].value || [];
-    for (const id of S.sel) if (!S.nodes.some(n => n.node_id === id)) S.sel.delete(id);
+    for (const id of S.sel) if (id === "local" || !S.nodes.some(n => n.node_id === id && !n.local)) S.sel.delete(id);
     for (const [i, key, nameKey] of [[1, "jobs", "jobType"], [2, "rollouts", "rolloutRecords"]]) {
       if (responses[i].status === "fulfilled") S[key] = responses[i].value || [];
       else TC.errors.push({ key: "tcRecordsRefreshFailed", params: { get name() { return tcT(nameKey); }, message: responses[i].reason.message } });
@@ -77,7 +77,10 @@ async function refreshTerminalCenter() {
     await Promise.all(Array.from({ length: Math.min(4, S.nodes.length) }, async () => {
       while (cursor < S.nodes.length && tcHere(root, epoch)) {
         const n = S.nodes[cursor++], id = n.node_id;
-        const values = await Promise.allSettled([
+        const values = n.local ? await Promise.allSettled([
+          Promise.resolve([]), Promise.resolve([]), Promise.resolve(null),
+          api("GET", `/nodes/${enc(id)}/devices`)
+        ]) : await Promise.allSettled([
           api("GET", `/nodes/${enc(id)}/apps`), api("GET", `/nodes/${enc(id)}/commands`),
           n.status === "online" && TC.admin ? api("GET", `/nodes/${enc(id)}/local/api/status`) : Promise.resolve(null),
           api("GET", `/nodes/${enc(id)}/devices`)
@@ -132,7 +135,7 @@ function paintTerminalSearch() { TC.page = 1; if (TC.tab === "tasks") paintTermi
 function tcNodeName(id) { const n = S.nodes.find(n => n.node_id === id); return n?.alias || shortId(id); }
 function tcFleetNode(n) { return S.upd.fleet?.nodes?.find(x => x.node_id === n.node_id); }
 function tcTargetVersion() { return S.upd.fleet?.target || ""; }
-function tcOutdated(n) { const target = tcTargetVersion(); return !!(target && n.agent_version && n.agent_version !== target); }
+function tcOutdated(n) { const target = tcTargetVersion(); return !n.local && !!(target && n.agent_version && n.agent_version !== target); }
 function tcFlavorLabel(n) { return tcT(n.build_flavor === "audio" ? "tcFlavorAudio" : "tcFlavorManagement"); }
 function tcUpgradeBlocked(n) { return !TC.admin || n.status !== "online" || n.authorized === false || (n.playing && n.play_protect); }
 function tcUpgradeButton(n, cls = "primary sm") {
@@ -152,13 +155,13 @@ function paintNodeChips() {
   const counts = { all: S.nodes.length, online: S.nodes.filter(n => n.status === "online").length, offline: S.nodes.filter(n => n.status === "offline").length, playing: S.nodes.filter(n => n.status === "online" && n.playing).length };
   el.innerHTML = ["all", "online", "offline", "playing"].map(f => `<button class="chip ${S.nodeFilter === f ? "active" : ""}" data-act="nd-filter" data-f="${f}" aria-pressed="${S.nodeFilter === f}">${esc(tcT(f))}<span class="cnt">${esc(I18n.number(counts[f]))}</span></button>`).join("");
   const seats = $("#tc-seats");
-  if (seats) seats.textContent = S.license ? tcT("tcSeats", { count: I18n.number(S.nodes.filter(n => n.authorized).length), seats: I18n.number(S.license.effective_seats ?? S.license.seats ?? S.license.builtin_seats ?? 3) }) : tcT("tcLicenseUnread");
+  if (seats) seats.textContent = S.license ? tcT("tcSeats", { count: I18n.number(S.nodes.filter(n => n.authorized && !n.local).length), seats: I18n.number(S.license.effective_seats ?? S.license.seats ?? S.license.builtin_seats ?? 3) }) : tcT("tcLicenseUnread");
 }
 function paintBulkBar() {
   const el = $("#nd-bulk"); if (!el) return;
   if (!S.sel.size) { el.innerHTML = ""; return; }
   const visible = filteredNodes().filter(n => S.sel.has(n.node_id)).length;
-  const upgradable = S.nodes.filter(n => S.sel.has(n.node_id) && tcOutdated(n) && n.status === "online" && n.authorized !== false).length;
+  const upgradable = S.nodes.filter(n => !n.local && S.sel.has(n.node_id) && tcOutdated(n) && n.status === "online" && n.authorized !== false).length;
   el.innerHTML = `<div class="bulk-bar tc-bulk"><span class="b-cnt">${esc(tcT(visible < S.sel.size ? "tcSelectedHidden" : "tcSelected", { count: I18n.number(S.sel.size), hidden: I18n.number(S.sel.size - visible) }))}</span>
     ${upgradable ? `<button class="btn primary xs" data-act="node-upgrade-selected">${icon("refresh", 13)} ${esc(tcT("tcUpgradeSelected"))}</button>` : ""}
     <button class="btn ${upgradable ? "ghost" : "primary"} xs" data-act="tc-install">${icon("download", 13)} ${esc(tcT("installUpdateServices"))}</button>
@@ -166,6 +169,7 @@ function paintBulkBar() {
     <span class="spacer"></span><button class="btn xs ghost" data-act="nd-clear-sel">${esc(tcT("tcClearSelection"))}</button></div>`;
 }
 function tcServiceSummary(n) {
+  if (n.local) return `<div>${esc(tcT("tcLocalPlayback"))}</div><div class="sub">${esc(tcT("tcLocalNote"))}</div>`;
   const live = S.nodeSvc[n.node_id], apps = S.nodeApps[n.node_id];
   if (n.status === "online" && Array.isArray(live)) {
     const installed = live.filter(s => s.installed);
@@ -184,12 +188,12 @@ function tcNodeIndicator(n) {
 }
 function nodeRow(n) {
   const id = n.node_id;
-  return `<tr class="${S.sel.has(id) ? "selected" : ""}"><td><label class="check"><input type="checkbox" data-change="node-sel" data-id="${esc(id)}" aria-label="${esc(tcT("tcSelectNode", { name: n.alias || id }))}" ${S.sel.has(id) ? "checked" : ""}><span class="box"></span></label></td>
-    <td><button class="tc-name" data-act="node-open" data-id="${esc(id)}">${esc(n.alias || shortId(id))}</button><div class="sub mono">${esc(n.ip || tcT("tcIPNotReported"))}</div><div class="sub">${esc([n.distro, n.arch].filter(Boolean).join(" · "))}</div><button class="tc-dev-toggle" data-act="tc-dev-expand" data-id="${esc(id)}" aria-expanded="${TC.expanded.has(id)}">${icon("chevR", 12)} ${esc(tcT("tcPlayDevices"))}${Array.isArray(S.nodeDevs[id]) ? " · " + I18n.number(S.nodeDevs[id].length) : ""}</button></td>
+  return `<tr class="${S.sel.has(id) ? "selected" : ""}"><td>${n.local ? icon("server", 14) : `<label class="check"><input type="checkbox" data-change="node-sel" data-id="${esc(id)}" aria-label="${esc(tcT("tcSelectNode", { name: n.alias || id }))}" ${S.sel.has(id) ? "checked" : ""}><span class="box"></span></label>`}</td>
+    <td><button class="tc-name" data-act="node-open" data-id="${esc(id)}">${esc(n.alias || shortId(id))}</button><div class="sub mono">${esc(n.ip || (n.local ? "127.0.0.1" : tcT("tcIPNotReported")))}</div><div class="sub">${esc([n.distro, n.arch].filter(Boolean).join(" · "))}</div><button class="tc-dev-toggle" data-act="tc-dev-expand" data-id="${esc(id)}" aria-expanded="${TC.expanded.has(id)}">${icon("chevR", 12)} ${esc(tcT("tcPlayDevices"))}${Array.isArray(S.nodeDevs[id]) ? " · " + I18n.number(S.nodeDevs[id].length) : ""}</button></td>
     <td>${statusBadge(n.status)}<div class="sub">${n.status === "online" ? n.playing ? esc(tcT("playing")) + (n.active_proto ? " · " + esc(n.active_proto) : "") : esc(tcT("tcIdle")) : esc(tcT("tcPlaybackUnknown"))}</div></td>
-    <td><div class="mono">${esc(n.agent_version || tcT("unknown"))}</div>${tcOutdated(n) ? `<div class="sub">→ ${esc(tcTargetVersion())}</div>` : `<div class="sub">${esc(tcT("tcUpToDate"))}</div>`}<div class="sub">${esc(tcFlavorLabel(n))}</div></td>
-    <td class="tc-service-cell">${tcServiceSummary(n)}</td><td>${tcNodeIndicator(n)}<div class="sub">${esc(tcT(n.authorized ? "authorized" : "unauthorized"))}</div></td>
-    <td><div class="acts">${tcUpgradeButton(n, "xs")}<button class="btn ghost xs" data-act="tc-install" data-id="${esc(id)}">${esc(tcT("installUpdate"))}</button><button class="btn ghost xs" data-act="node-open" data-id="${esc(id)}">${esc(tcT("details"))}</button><button class="btn ghost danger xs" data-act="node-delete" data-id="${esc(id)}" title="${esc(tcT("tcDelete"))}">${icon("trash", 12)} ${esc(tcT("tcDelete"))}</button></div></td></tr>${TC.expanded.has(id) ? tcDevStrip(n) : ""}`;
+    <td><div class="mono">${esc(n.local ? tcT("tcLocalPlayback") : n.agent_version || tcT("unknown"))}</div>${n.local ? "" : tcOutdated(n) ? `<div class="sub">→ ${esc(tcTargetVersion())}</div>` : `<div class="sub">${esc(tcT("tcUpToDate"))}</div>`}${n.local ? "" : `<div class="sub">${esc(tcFlavorLabel(n))}</div>`}</td>
+    <td class="tc-service-cell">${tcServiceSummary(n)}</td><td>${tcNodeIndicator(n)}<div class="sub">${esc(n.local ? tcT("tcLocalPlayback") : tcT(n.authorized ? "authorized" : "unauthorized"))}</div></td>
+    <td><div class="acts">${n.local ? "" : tcUpgradeButton(n, "xs") + `<button class="btn ghost xs" data-act="tc-install" data-id="${esc(id)}">${esc(tcT("installUpdate"))}</button>`}<button class="btn ghost xs" data-act="node-open" data-id="${esc(id)}">${esc(tcT("details"))}</button>${n.local ? "" : `<button class="btn ghost danger xs" data-act="node-delete" data-id="${esc(id)}" title="${esc(tcT("tcDelete"))}">${icon("trash", 12)} ${esc(tcT("tcDelete"))}</button>`}</div></td></tr>${TC.expanded.has(id) ? tcDevStrip(n) : ""}`;
 }
 function tcDeviceName(d) {
   return d.name || d.reported_name || (d.hw === "default" ? appT("m262") : d.hw || "—");
@@ -223,7 +227,7 @@ function tcDevStrip(n) {
   const id = n.node_id, devs = S.nodeDevs[id];
   if (!Array.isArray(devs)) return `<tr class="tc-dev-row"><td colspan="7"><div class="tc-dev-empty"><span class="lbl">${esc(tcT("tcPlayDevices"))}</span><span class="sub">${esc(tcT("tcDevsNotLoaded"))}</span></div></td></tr>`;
   if (!devs.length) return `<tr class="tc-dev-row"><td colspan="7"><div class="tc-dev-empty"><span class="lbl">${esc(tcT("tcPlayDevices"))}</span><span class="sub">${esc(tcT("tcNoDevs"))}</span></div></td></tr>`;
-  return `<tr class="tc-dev-row"><td colspan="7">${tcDeviceTable(n, devs, { editable: true, inline: true })}</td></tr>`;
+  return `<tr class="tc-dev-row"><td colspan="7">${tcDeviceTable(n, devs, { editable: !n.local, inline: true })}</td></tr>`;
 }
 function paintNodeTable() {
   const el = $("#nd-table"); if (!el) return;
@@ -233,11 +237,11 @@ function paintNodeTable() {
     start: active.selectionStart, end: active.selectionEnd, direction: active.selectionDirection
   } : null;
   if (focus) TC.devEdit.value = focus.value;
-  const list = filteredNodes(), all = list.length > 0 && list.every(n => S.sel.has(n.node_id));
+  const list = filteredNodes(), selectable = list.filter(n => !n.local), all = selectable.length > 0 && selectable.every(n => S.sel.has(n.node_id));
   if (TC.loading) { el.innerHTML = empty("refresh", tcT("tcLoadingNodes"), "", true); return; }
   if (!list.length) { el.innerHTML = empty("server", tcT(S.nodes.length ? "tcNoMatches" : TC.errors.length ? "tcNodesUnavailable" : "tcNoNodes"), "", true); return; }
-  el.innerHTML = `<div class="tbl-wrap"><table class="tbl tc-node-table"><thead><tr><th><label class="check"><input type="checkbox" data-change="node-sel-all" aria-label="${esc(tcT("tcSelectAll"))}" ${all ? "checked" : ""}><span class="box"></span></label></th><th><button class="tc-sort" data-act="nd-sort" data-key="alias">${esc(tcT("node"))} ${S.nodeSort.dir > 0 ? "↑" : "↓"}</button></th><th>${esc(tcT("tcConnectionPlayback"))}</th><th>${esc(tcT("tcAgentVersion"))}</th><th>${esc(tcT("installedServices"))}</th><th>${esc(tcT("tcTaskLicense"))}</th><th>${esc(tcT("tcActions"))}</th></tr></thead><tbody>${list.map(nodeRow).join("")}</tbody></table></div>`;
-  const select = $("[data-change=node-sel-all]"); if (select) select.indeterminate = !all && list.some(n => S.sel.has(n.node_id));
+  el.innerHTML = `<div class="tbl-wrap"><table class="tbl tc-node-table"><thead><tr><th>${selectable.length ? `<label class="check"><input type="checkbox" data-change="node-sel-all" aria-label="${esc(tcT("tcSelectAll"))}" ${all ? "checked" : ""}><span class="box"></span></label>` : ""}</th><th><button class="tc-sort" data-act="nd-sort" data-key="alias">${esc(tcT("node"))} ${S.nodeSort.dir > 0 ? "↑" : "↓"}</button></th><th>${esc(tcT("tcConnectionPlayback"))}</th><th>${esc(tcT("tcAgentVersion"))}</th><th>${esc(tcT("installedServices"))}</th><th>${esc(tcT("tcTaskLicense"))}</th><th>${esc(tcT("tcActions"))}</th></tr></thead><tbody>${list.map(nodeRow).join("")}</tbody></table></div>`;
+  const select = $("[data-change=node-sel-all]"); if (select) select.indeterminate = !all && selectable.some(n => S.sel.has(n.node_id));
   if (focus && TC.devEdit && TC.devEdit.id === focus.id && TC.devEdit.hw === focus.hw) {
     const next = Array.from(el.querySelectorAll(".tc-dev-input")).find(x => x.dataset.id === focus.id && x.dataset.hw === focus.hw);
     if (next) {
@@ -272,7 +276,7 @@ function filteredTerminalTasks() {
 }
 function paintTerminalFilters(force = false) {
   const el = $("#tc-task-filters"); if (!el || (!force && el.contains(document.activeElement))) return;
-  const nodes = [["", tcT("tcAllNodes")], ...S.nodes.map(n => [n.node_id, n.alias || shortId(n.node_id)])];
+  const nodes = [["", tcT("tcAllNodes")], ...S.nodes.filter(n => !n.local).map(n => [n.node_id, n.alias || shortId(n.node_id)])];
   if (TC.taskNode && !nodes.some(([id]) => id === TC.taskNode)) nodes.push([TC.taskNode, tcNodeName(TC.taskNode)]);
   const fields = [["node", tcT("node"), TC.taskNode, nodes], ["type", tcT("tcType"), TC.taskType, [["all", tcT("tcAllTypes")], ["job", tcT("jobType")], ["apt", tcT("tcAPTType")], ["system", tcT("tcSystemType")], ["agent", tcT("tcAgentType")], ["rollout", tcT("tcRolloutType")]]], ["state", tcT("status"), TC.taskState, [["all", tcT("tcAllStates")], ["pending", tcT("tcPending")], ["active", tcT("active")], ["waiting", tcT("tcWaitingIdle")], ["done", tcT("done")], ["failed", tcT("failed")], ["attention", tcT("tcAttention")]]]];
   el.innerHTML = fields.map(([key, label, value, options]) => `<label class="field"><span>${esc(label)}</span><select class="inp" data-change="tc-task-filter" data-key="${key}" aria-label="${esc(tcT("tcTaskFilter", { field: label }))}">${options.map(([id, name]) => `<option value="${esc(id)}" ${id === value ? "selected" : ""}>${esc(name)}</option>`).join("")}</select></label>`).join("") + `<span class="hint">${esc(tcT("tcPersistentNote"))}</span>`;
@@ -321,7 +325,12 @@ async function openNodeDrawer(id) {
     busy = true;
     try {
       const n = await api("GET", `/nodes/${enc(id)}`);
-      const responses = await Promise.allSettled([api("GET", `/nodes/${enc(id)}/apps`), api("GET", `/nodes/${enc(id)}/devices`), n.status === "online" && TC.admin ? api("GET", `/nodes/${enc(id)}/local/api/status`) : Promise.resolve(null)]);
+      const responses = n.local ? await Promise.allSettled([
+        Promise.resolve({ devices: [] }), api("GET", `/nodes/${enc(id)}/devices`), Promise.resolve(null)
+      ]) : await Promise.allSettled([
+        api("GET", `/nodes/${enc(id)}/apps`), api("GET", `/nodes/${enc(id)}/devices`),
+        n.status === "online" && TC.admin ? api("GET", `/nodes/${enc(id)}/local/api/status`) : Promise.resolve(null)
+      ]);
       if (drawerCtx !== context) return;
       S.nodeApps[id] = responses[0].status === "fulfilled" ? (Array.isArray(responses[0].value) ? responses[0].value : responses[0].value?.apps || []) : null;
       const devices = responses[1].status === "fulfilled" && Array.isArray(responses[1].value?.devices)
@@ -338,7 +347,7 @@ async function openNodeDrawer(id) {
       TC.detail = n;
       setDrawerBody(nodeDrawerBody(n, S.nodeApps[id]));
       setDrawerTitle(esc(n.alias || shortId(id)), esc(id));
-      setDrawerFoot(`<button class="btn ghost" data-act="tc-tasks" data-id="${esc(id)}">${esc(tcT("taskRecords"))}</button><div class="spacer"></div><button class="btn primary" data-act="tc-install" data-id="${esc(id)}">${esc(tcT("installUpdateServices"))}</button>`);
+      setDrawerFoot(n.local ? "" : `<button class="btn ghost" data-act="tc-tasks" data-id="${esc(id)}">${esc(tcT("taskRecords"))}</button><div class="spacer"></div><button class="btn primary" data-act="tc-install" data-id="${esc(id)}">${esc(tcT("installUpdateServices"))}</button>`);
     } catch (e) {
       if (drawerCtx === context) setDrawerBody(`<div class="banner err">${esc(tcT("tcNodeDetailsFailed", { message: e.message }))}</div><button class="btn ghost" data-act="node-open" data-id="${esc(id)}">${esc(tcT("reload"))}</button>`);
     } finally { busy = false; }
@@ -348,6 +357,9 @@ async function openNodeDrawer(id) {
 }
 function nodeDrawerBody(n, apps) {
   const id = n.node_id;
+  if (n.local) {
+    return `<div class="d-sec"><span class="lbl">${esc(tcT("tcLocalPlayback"))}</span><div class="kv">${kvRow(tcT("tcConnection"), statusBadge(n.status))}${kvRow(tcT("tcSystemArch"), esc(n.arch || tcT("notReported")))}${kvRow(tcT("tcPlayDevices"), esc((S.nodeDevs[id] || []).map(tcDeviceName).join(" / ") || tcT("tcNoDevs")))}</div><p class="hint">${esc(tcT("tcLocalNote"))}</p></div><div class="d-sec"><span class="lbl">${esc(tcT("tcPlayback"))}</span>${terminalPlaybackSection(n)}</div>`;
+  }
   let html = `<nav class="tc-tabs" aria-label="${esc(tcT("tcNodeDetails"))}">${[["overview", tcT("tcOverview")], ["services", tcT("installedServices")], ["maintenance", tcT("tcMaintenance")]].map(([key, name]) => `<button class="btn ghost sm ${TC.detailTab === key ? "active" : ""}" data-act="tc-detail-tab" data-tab="${key}" aria-pressed="${TC.detailTab === key}">${esc(name)}</button>`).join("")}</nav>`;
   if (n.status !== "online") html += `<div class="banner warn">${esc(tcT("tcOfflineWarning", { time: tcAgo(n.last_seen) }))}</div>`;
   if (TC.detailTab === "services") {
@@ -369,13 +381,15 @@ function nodeDrawerBody(n, apps) {
 }
 function tcSourceBadge(source) { return source === "system" ? badge(tcT("sourceSystem"), "info") : ["server", "managed"].includes(source) ? badge(tcT("sourceServer"), "ok") : badge(source || tcT("sourceUnknown"), "muted"); }
 function tcPowerButtons(n) {
-  if (n.status !== "online" || !TC.admin || n.arch === "android") return "";
+  if (n.local || n.status !== "online" || !TC.admin || n.arch === "android") return "";
   const id = esc(n.node_id);
   return `<button class="btn ghost sm" data-act="node-reboot" data-id="${id}">${esc(tcT("tcReboot"))}</button><button class="btn danger sm" data-act="node-shutdown" data-id="${id}">${esc(tcT("tcShutdown"))}</button>`;
 }
 async function nodePower(id, action) {
+  const target = S.nodes.find(x => x.node_id === id) || TC.detail;
+  if (target?.local || id === "local") return;
   if (!await terminalRequireAdmin()) return;
-  const n = S.nodes.find(x => x.node_id === id) || TC.detail;
+  const n = target;
   const name = n?.alias || shortId(id);
   const reboot = action === "reboot";
   const ok = await confirmDlg({
@@ -419,7 +433,7 @@ async function openTerminalAdvanced() {
 async function upgradeTerminalNodes(ids) {
   if (!await terminalRequireAdmin()) return;
   const target = tcTargetVersion();
-  const list = (ids || []).map(id => S.nodes.find(n => n.node_id === id)).filter(n => n && tcOutdated(n));
+  const list = (ids || []).map(id => S.nodes.find(n => n.node_id === id)).filter(n => n && !n.local && tcOutdated(n));
   if (!list.length) { toast(tcT("tcUpToDate"), "info"); return; }
   const names = list.map(n => n.alias || shortId(n.node_id)).join(" / ");
   const flavors = [...new Set(list.map(tcFlavorLabel))].join(" / ");
@@ -473,13 +487,14 @@ Object.assign(ACT, {
   "tc-login": () => openSettings("authorization"),
   "tc-packages": () => openSettings("packages"),
   "tc-tab": ds => setTerminalTab(ds.tab),
-  "tc-install": ds => openTerminalInstall(ds.id ? [ds.id] : Array.from(S.sel)),
+  "tc-install": ds => openTerminalInstall((ds.id ? [ds.id] : Array.from(S.sel)).filter(id => id !== "local" && S.nodes.some(n => n.node_id === id && !n.local))),
   "node-upgrade": ds => upgradeTerminalNodes([ds.id]),
   "node-reboot": ds => nodePower(ds.id, "reboot"),
   "node-shutdown": ds => nodePower(ds.id, "shutdown"),
   "node-upgrade-selected": () => upgradeTerminalNodes(Array.from(S.sel)),
-  "node-upgrade-all": () => upgradeTerminalNodes(S.nodes.filter(n => tcOutdated(n) && n.status === "online" && n.authorized !== false).map(n => n.node_id)),
+  "node-upgrade-all": () => upgradeTerminalNodes(S.nodes.filter(n => !n.local && tcOutdated(n) && n.status === "online" && n.authorized !== false).map(n => n.node_id)),
   "node-delete": async ds => {
+    if (ds.id === "local" || S.nodes.find(x => x.node_id === ds.id)?.local) return;
     const n = S.nodes.find(x => x.node_id === ds.id);
     const okc = await confirmDlg({ title: tcT("tcDeleteTitle"), message: tcT("tcDeleteMsg", { name: n?.alias || shortId(ds.id) }), okText: tcT("tcDelete") });
     if (okc) await deleteNodes([ds.id]);

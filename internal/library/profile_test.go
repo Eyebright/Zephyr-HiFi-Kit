@@ -19,7 +19,7 @@ func TestSettingsProfileInitializationAndRestart(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			s := New(st, nil, "")
+			s := New(st, nil, "", "")
 			want := InitialSettingsProfile(configured)
 			if p, err := s.InitializeSettingsProfile(configured); err != nil || p != want {
 				t.Fatalf("initial: %+v %v", p, err)
@@ -35,7 +35,7 @@ func TestSettingsProfileInitializationAndRestart(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer st.Close()
-			s = New(st, nil, "")
+			s = New(st, nil, "", "")
 			if p, err := s.InitializeSettingsProfile(true); err != nil || p != want {
 				t.Fatalf("restart classified new instance as legacy: %+v %v", p, err)
 			}
@@ -162,7 +162,7 @@ func TestSettingsProfileConcurrentUpdatesPreserveFields(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	s := New(st, nil, "")
+	s := New(st, nil, "", "")
 	if _, err := s.InitializeSettingsProfile(false); err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +174,7 @@ func TestSettingsProfileConcurrentUpdatesPreserveFields(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer other.Close()
-	s2 := New(other, nil, "")
+	s2 := New(other, nil, "", "")
 	for i := 0; i < 12; i++ {
 		if _, err := s.CompleteSettingsSetup("Before"); err != nil {
 			t.Fatal(err)

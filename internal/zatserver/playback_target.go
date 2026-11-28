@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"hifihub/server/internal/node"
 )
 
 var ErrInvalidDeviceKey = errors.New("播放设备标识无效")
@@ -150,6 +152,15 @@ func (s *Server) activeDevices() []PlayDevice {
 		for _, d := range st.PlayDevices {
 			if d.Present {
 				out = append(out, d)
+			}
+		}
+	}
+	if s.LocalAudioAvailable() {
+		if st, err := s.Status(node.LocalNodeID); err == nil {
+			for _, d := range st.PlayDevices {
+				if d.Present {
+					out = append(out, d)
+				}
 			}
 		}
 	}

@@ -1,8 +1,15 @@
 package api
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
+	"image"
+	"image/color"
+	"image/png"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -278,6 +285,79 @@ func TestCoverNotFound(t *testing.T) {
 	if s != 404 {
 		t.Fatalf("expected 404 for unknown cover, got %d", s)
 	}
+}
+
+// TestCoverServesFromDisk pins the storage contract the console's cache depends on:
+// the artwork file is addressed by its own sha256, so the response is immutable and
+// a repeat visit costs a 304 instead of another picture.
+func TestCoverServesFromDisk(t *testing.T) {
+	base, _, dir, _ := setupFullAPI(t, "dev")
+	img := testCoverPNG(t)
+	sum := sha256.Sum256(img)
+	hash := hex.EncodeToString(sum[:])
+	full := filepath.Join(dir, "artwork", hash[:2], hash)
+	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(full, img, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	resp, err := http.Get(base + "/covers/" + hash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != 200 || !bytes.Equal(body, img) {
+		t.Fatalf("serve cover: %d %d bytes", resp.StatusCode, len(body))
+	}
+	if got := resp.Header.Get("Content-Type"); got != "image/png" {
+		t.Fatalf("content type: %q", got)
+	}
+	etag := resp.Header.Get("ETag")
+	if etag != `"`+hash+`"` {
+		t.Fatalf("etag must be the content hash: %q", etag)
+	}
+	if cc := resp.Header.Get("Cache-Control"); !strings.Contains(cc, "immutable") {
+		t.Fatalf("cache control: %q", cc)
+	}
+
+	cond, err := http.NewRequest(http.MethodGet, base+"/covers/"+hash, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cond.Header.Set("If-None-Match", etag)
+	revalidated, err := http.DefaultClient.Do(cond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	revalidated.Body.Close()
+	if revalidated.StatusCode != http.StatusNotModified {
+		t.Fatalf("conditional request: %d", revalidated.StatusCode)
+	}
+
+	// A URL segment becomes a path, so only a bare lowercase digest is allowed through.
+	for _, bad := range []string{"short", strings.ToUpper(hash), hash[:63] + "g", hash + "0"} {
+		s, _ := doJSON(t, "GET", base+"/covers/"+bad, nil)
+		if s != http.StatusBadRequest {
+			t.Fatalf("hash %q: expected 400, got %d", bad, s)
+		}
+	}
+}
+
+func testCoverPNG(t *testing.T) []byte {
+	t.Helper()
+	im := image.NewRGBA(image.Rect(0, 0, 4, 4))
+	im.SetRGBA(0, 0, color.RGBA{R: 10, G: 20, B: 30, A: 255})
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, im); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
 }
 
 func TestTrackLyricsNotFound(t *testing.T) {

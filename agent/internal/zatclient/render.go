@@ -6,11 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
+	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"hifihub/agent/internal/audio"
 	"hifihub/agent/internal/player"
+	"hifihub/agent/internal/usbplayer"
 	"hifihub/zat"
 )
 
@@ -46,6 +49,7 @@ type renderCmd struct {
 
 type openResult struct {
 	err        error
+	opened     zat.OpenedParams
 	bitPerfect bool
 	detail     string
 }
@@ -62,6 +66,7 @@ type session struct {
 
 	mu          sync.Mutex
 	state       zat.State
+	detail      string
 	sessionID   string
 	meta        zat.TrackMeta
 	setup       zat.Setup
@@ -80,6 +85,7 @@ type session struct {
 
 	// Hotplug reporting state, owned by statusLoop.
 	cardsSig   string
+	capsSig    string
 	devRefresh time.Time
 
 	pcmCh      chan audioChunk
@@ -132,6 +138,10 @@ func (s *session) addQueued(n int64) {
 	s.mu.Unlock()
 }
 
+func usbDeviceGone(err error) bool {
+	return errors.Is(err, syscall.ENODEV) || errors.Is(err, syscall.EBADF)
+}
+
 func (s *session) bufferMSLocked() int {
 	if s.bytesPerMS <= 0 {
 		return 0
@@ -145,7 +155,9 @@ func (s *session) snapshotLocked() Snapshot {
 		trackID = s.setup.TrackID
 	}
 	rate := s.setup.Rate
-	if s.actualRate > 0 {
+	if s.device == "" {
+		rate = 0
+	} else if s.actualRate > 0 {
 		rate = s.actualRate
 	}
 	return Snapshot{
@@ -153,7 +165,7 @@ func (s *session) snapshotLocked() Snapshot {
 		TrackID: trackID, Title: s.meta.Title, Artist: s.meta.Artist, Album: s.meta.Album,
 		DurationMS: s.meta.DurationMS, Codec: s.meta.Codec, Rate: rate, Channels: s.setup.Channels,
 		PTS: s.pts, BufferMS: s.bufferMSLocked(), Volume: s.volume, ALSADevice: s.device,
-		PrefDevice: s.c.PreferredDevice(), MQA: s.setup.MQA, DoP: s.setup.DoP,
+		PrefDevice: s.c.PreferredDevice(), Detail: s.detail, MQA: s.setup.MQA, DoP: s.setup.DoP,
 		DSDRate: s.setup.DSDRate, BitPerfect: s.bitPerfect,
 	}
 }
@@ -214,25 +226,46 @@ func (s *session) renderLoop() {
 					}
 					break
 				}
-				np := s.c.newPlayer()
+				usbTarget := strings.HasPrefix(cmd.device, "usb:")
+				np, outputDevice := s.c.playerFor(cmd.device)
+				cmd.device = outputDevice
 				res := openResult{}
 				if cmd.setup.MQA || cmd.setup.DoP {
-					bp, ok := np.(player.BitPerfectPlayer)
-					if !ok {
-						res.err = errors.New("此终端构建不支持 MQA 位完美输出")
-					} else {
+					if cmd.setup.DoP {
+						if dp, ok := np.(player.DoPPlayer); ok {
+							res.err = dp.OpenDoP(cmd.setup.Format, cmd.setup.Rate, cmd.setup.Channels, cmd.device, cmd.setup.DSDRate)
+						} else if bp, ok := np.(player.BitPerfectPlayer); ok {
+							res.err = bp.OpenBitPerfect(cmd.setup.Format, cmd.setup.Rate, cmd.setup.Channels, cmd.device)
+						} else {
+							res.err = errors.New("此终端构建不支持 MQA/DSD 位完美输出")
+						}
+					} else if bp, ok := np.(player.BitPerfectPlayer); ok {
 						res.err = bp.OpenBitPerfect(cmd.setup.Format, cmd.setup.Rate, cmd.setup.Channels, cmd.device)
-						if res.err == nil {
+					} else {
+						res.err = errors.New("此终端构建不支持 MQA 位完美输出")
+					}
+					if res.err == nil {
+						if info, ok := np.(interface {
+							BitPerfect() (bool, string)
+						}); ok {
+							res.bitPerfect, res.detail = info.BitPerfect()
+						} else {
 							res.bitPerfect = true
-							if info, ok := np.(interface {
-								BitPerfect() (bool, string)
-							}); ok {
-								res.bitPerfect, res.detail = info.BitPerfect()
-							}
 						}
 					}
 				} else {
 					res.err = np.Open(cmd.setup.Format, cmd.setup.Rate, cmd.setup.Channels, cmd.device)
+					if res.err != nil && usbTarget {
+						_ = np.Close()
+						np, cmd.device = s.c.newPlayer(), "default"
+						res = openResult{err: np.Open(cmd.setup.Format, cmd.setup.Rate, cmd.setup.Channels, cmd.device)}
+					}
+				}
+				res.opened = zat.OpenedParams{Format: cmd.setup.Format, Rate: cmd.setup.Rate, Channels: cmd.setup.Channels}
+				if res.err == nil {
+					if opened, ok := np.(interface{ OpenedParams() zat.OpenedParams }); ok {
+						res.opened = opened.OpenedParams()
+					}
 				}
 				cmd.ack <- res
 				if res.err != nil {
@@ -240,15 +273,10 @@ func (s *session) renderLoop() {
 					continue
 				}
 				p = np
-				// Report the rate the output is actually running at. AAudio in
-				// shared mode resamples to the device's native clock (e.g. a DAC
-				// fixed at 768 kHz), so the displayed rate must reflect reality
-				// rather than the requested source rate.
-				if ar, ok := np.(interface{ ActualSampleRate() int }); ok {
-					s.mu.Lock()
-					s.actualRate = ar.ActualSampleRate()
-					s.mu.Unlock()
-				}
+				s.mu.Lock()
+				s.device = cmd.device
+				s.actualRate = res.opened.Rate
+				s.mu.Unlock()
 			case cmdStop:
 				if p != nil {
 					_ = p.Drain()
@@ -266,15 +294,33 @@ func (s *session) renderLoop() {
 				continue
 			}
 			s.mu.Lock()
-			format, vol, isMQA := s.setup.Format, s.volume, s.setup.MQA
+			format, vol, isMQA, isDoP := s.setup.Format, s.volume, s.setup.MQA, s.setup.DoP
 			s.mu.Unlock()
 			pcm := chunk.pcm
-			if !isMQA {
+			if !isMQA && !isDoP {
 				pcm = applyVolume(chunk.pcm, format, vol)
 			}
 			err := p.Write(pcm)
 			s.addQueued(-int64(len(chunk.pcm)))
 			if err != nil {
+				if _, usb := p.(*usbplayer.Player); usb && usbDeviceGone(err) {
+					_ = p.Close()
+					p = nil
+					s.mu.Lock()
+					device, sid := s.device, s.sessionID
+					s.state = zat.StateStopped
+					s.paused = false
+					s.device = ""
+					s.actualRate = 0
+					s.bitPerfect = false
+					s.queuedBytes = 0
+					s.detail = "USB DAC disconnected"
+					s.mu.Unlock()
+					_ = s.write(zat.TypeError, zat.Error{SessionID: sid, Code: zat.ErrInternal, Detail: err.Error(), Fatal: true})
+					s.c.clearPreferredDevice(device)
+					s.publish()
+					continue
+				}
 				_ = s.write(zat.TypeError, zat.Error{SessionID: s.sessionID, Code: zat.ErrUnderrun, Detail: err.Error(), Fatal: false})
 				continue
 			}
@@ -401,6 +447,7 @@ func (s *session) handleSetup(ctx context.Context, fr zat.Frame) error {
 	s.frameBytes = bpf
 	s.bytesPerMS = su.Rate * bpf / 1000
 	s.actualRate = 0
+	s.detail = ""
 	s.state = zat.StateReady
 	if su.MQA || su.DoP {
 		s.volume = 100
@@ -423,7 +470,7 @@ func (s *session) handleSetup(ctx context.Context, fr zat.Frame) error {
 	}
 	ack := zat.SetupAck{
 		SessionID: su.SessionID, OK: res.err == nil, BufferFrames: 4096, BitPerfect: res.bitPerfect,
-		Opened: zat.OpenedParams{Format: su.Format, Rate: su.Rate, Channels: su.Channels},
+		Opened: res.opened,
 	}
 	if res.err != nil {
 		ack.Detail = res.err.Error()
@@ -501,6 +548,16 @@ func (s *session) deviceReport(now time.Time) ([]string, []zat.ALSADevice) {
 	return hws, info
 }
 
+func (s *session) capabilityReport() *zat.Caps {
+	caps := s.c.capabilities()
+	encoded, _ := json.Marshal(caps)
+	if string(encoded) == s.capsSig {
+		return nil
+	}
+	s.capsSig = string(encoded)
+	return &caps
+}
+
 func (s *session) statusLoop(ctx context.Context) {
 	t := time.NewTicker(statusEvery)
 	defer t.Stop()
@@ -510,13 +567,14 @@ func (s *session) statusLoop(ctx context.Context) {
 			return
 		case <-t.C:
 			hws, info := s.deviceReport(time.Now())
+			caps := s.capabilityReport()
 			s.mu.Lock()
 			sid := s.sessionID
 			st := zat.Status{
 				SessionID: sid, State: string(s.state), PTS: s.pts,
 				BufferMS: s.bufferMSLocked(), ALSADevice: s.device,
 				PrefDevice:  s.c.PreferredDevice(),
-				ALSADevices: hws, ALSADeviceInfo: info,
+				ALSADevices: hws, ALSADeviceInfo: info, Caps: caps,
 			}
 			s.mu.Unlock()
 			// Report even before the first SETUP so the source can monitor the

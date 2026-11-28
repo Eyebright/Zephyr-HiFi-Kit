@@ -48,6 +48,10 @@
     <string name="usb_run">开始独占测试</string>
     <string name="usb_stop">停止并回退</string>
     <string name="usb_async_warning">异步端点：本次只做短时能力验证。当前原型尚未读取反馈端点，结果不代表长时间播放稳定性。</string>
+    <string name="usb_dop_confirm">确认此 DAC 支持 DoP（仅在硬件确认后勾选；否则 DSD 将转换为 PCM）</string>
+    <string name="usb_dop_confirm_rate">确认此 DAC 支持 %1$s DoP（仅绑定当前载波速率；否则 DSD 将转换为 PCM）</string>
+    <string name="usb_dop_confirm_serial_required">此 DAC 未提供序列号，无法安全保存 DoP 确认</string>
+    <string name="usb_dop_confirm_unavailable">当前 USB 端点不支持正式 DoP 播放</string>
     <string name="usb_safety_notice">测试音为双声道 440 Hz、幅度 25％。请先调低 DAC 音量；测试期间 ZAT 播放会暂停，结束后自动恢复。</string>
     <string name="usb_footer">停止或失败后会释放 USB 接口，由系统重新绑定内核驱动并恢复 AAudio。测试通过仅代表当前硬件与固件下的短时传输结果。</string>
     <string name="usb_verdict_idle">等待 USB 独占自检</string>

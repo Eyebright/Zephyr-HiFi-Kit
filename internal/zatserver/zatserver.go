@@ -29,6 +29,7 @@ import (
 	"hifihub/server/internal/decode"
 	"hifihub/server/internal/dsp"
 	"hifihub/server/internal/library"
+	"hifihub/server/internal/localaudio"
 	"hifihub/server/internal/mqa"
 	"hifihub/server/internal/node"
 	"hifihub/server/internal/store"
@@ -54,6 +55,7 @@ type PlayDevice struct {
 	Present   bool   `json:"present"`
 	Online    bool   `json:"online"`
 	Volume    int    `json:"volume"`
+	Local     bool   `json:"local,omitempty"`
 }
 
 type PlayStatus struct {
@@ -92,6 +94,7 @@ type PlayStatus struct {
 	DSDRate          int    `json:"dsd_rate"`
 	DoPCapable       bool   `json:"dop_capable"`
 	Converted        bool   `json:"converted"`
+	Local            bool   `json:"local,omitempty"`
 }
 
 var (
@@ -104,9 +107,11 @@ var (
 	// ErrDoPCapability is returned when the terminal cannot carry DoP.
 	ErrDoPCapability = errors.New("终端版本不支持 DSD DoP 直通，请先升级终端")
 	// ErrDoPDevice is returned when the output device would convert DoP PCM.
-	ErrDoPDevice = errors.New("DSD 位完美输出要求直连 hw: 设备")
+	ErrDoPDevice = errors.New("DSD 位完美输出要求直连 hw: 或已确认的 USB DAC")
 	// ErrDoPLocked is returned when volume changes would alter DoP bits.
 	ErrDoPLocked = errors.New("DSD 位完美播放已锁定软件音量")
+	// ErrLocalBitPerfect is returned because the Windows PCM sink has no MQA/DoP path.
+	ErrLocalBitPerfect = errors.New("服务端本机输出不支持 MQA/DSD 位完美直通")
 )
 
 // Server accepts ZAT endpoint connections and drives push playback.
@@ -130,9 +135,16 @@ type Server struct {
 
 // New builds a ZAT server. st is used to record playback sessions.
 func New(addr string, nodes *node.Service, lib *library.Service, st *store.Store) *Server {
+	return newServer(addr, nodes, lib, st, localaudio.New, localaudio.Available())
+}
+
+func newServer(addr string, nodes *node.Service, lib *library.Service, st *store.Store, sinkFactory localaudio.Factory, localAvailable bool) *Server {
 	s := &Server{addr: addr, nodes: nodes, lib: lib, db: st.DB, conns: map[string]*endpoint{}, detectSem: make(chan struct{}, 2),
 		sleepStop: map[string]int64{}}
 	s.loadSleepTimers()
+	if localAvailable {
+		s.registerLocalAudio(sinkFactory)
+	}
 	return s
 }
 
@@ -195,11 +207,24 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 // Close stops the listener and drops all endpoints.
 func (s *Server) Close() error {
 	s.mu.Lock()
+	endpoints := make([]*endpoint, 0, len(s.conns))
 	for _, e := range s.conns {
-		e.conn.Close()
+		endpoints = append(endpoints, e)
 	}
 	s.conns = map[string]*endpoint{}
 	s.mu.Unlock()
+	for _, e := range endpoints {
+		if e.local != nil {
+			e.mu.Lock()
+			if e.play != nil {
+				e.play.cancel()
+			}
+			e.mu.Unlock()
+			e.local.stop()
+			continue
+		}
+		_ = e.conn.Close()
+	}
 	if s.ln != nil {
 		return s.ln.Close()
 	}
@@ -211,6 +236,7 @@ type endpoint struct {
 	nodeID string
 	conn   net.Conn
 	srv    *Server
+	local  *localOutput
 
 	wmu     sync.Mutex // serializes frame writes
 	ctrlSeq uint32
@@ -254,6 +280,7 @@ type playState struct {
 	listening  listeningClock
 
 	format       zat.Format
+	channels     int
 	device       string
 	totalSamples uint64
 	rate         int
@@ -264,13 +291,14 @@ type playState struct {
 	bitPerfect   bool
 	dsp          *dsp.Engine
 
-	mu         sync.Mutex
-	paused     bool
-	resumeCh   chan struct{} // closed on resume; replaced on each pause
-	seeking    bool
-	seekTo     uint64
-	seekWake   chan struct{} // closed on seek; wakes awaitPlaybackEnd
-	pumpCancel context.CancelFunc
+	mu               sync.Mutex
+	paused           bool
+	resumeCh         chan struct{} // closed on resume; replaced on each pause
+	seeking          bool
+	seekTo           uint64
+	seekWake         chan struct{} // closed on seek; wakes awaitPlaybackEnd
+	pumpCancel       context.CancelFunc
+	lastLocalObserve time.Time
 }
 
 func (ps *playState) setPump(cancel context.CancelFunc) {
@@ -375,6 +403,9 @@ func (e *endpoint) noteAudioSent(n int) {
 var errSeekInterrupt = errors.New("seek interrupt")
 
 func (e *endpoint) writeFrame(f zat.Frame) error {
+	if e.local != nil {
+		return e.local.writeFrame(f)
+	}
 	e.wmu.Lock()
 	defer e.wmu.Unlock()
 	return zat.WriteFrame(e.conn, f)
@@ -408,6 +439,10 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 		s.sendError(conn, zat.ErrAuthFailed, "unknown node")
 		return
 	}
+	if n.Local {
+		s.sendError(conn, zat.ErrAuthFailed, "reserved node")
+		return
+	}
 	if !n.Authorized {
 		s.sendError(conn, zat.ErrNotAuthorized, "node not authorized")
 		return
@@ -425,7 +460,9 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 	e := &endpoint{nodeID: hello.NodeID, conn: conn, srv: s, state: zat.StateAuthenticated, caps: hello.Caps, volume: 100}
 	s.mu.Lock()
 	if old, ok := s.conns[hello.NodeID]; ok {
-		old.conn.Close()
+		if old.conn != nil {
+			_ = old.conn.Close()
+		}
 	}
 	s.conns[hello.NodeID] = e
 	_ = s.nodes.SetPlaying(hello.NodeID, false, "", 0)
@@ -450,7 +487,7 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 		Caps: zat.Caps{
 			Codecs:      []string{"flac", "pcm_s16le", "pcm_s24le", "pcm_s32le"},
 			Formats:     []zat.Format{zat.S16LE, zat.S24LE, zat.S32LE},
-			Rates:       []int{44100, 48000, 88200, 96000, 176400, 192000},
+			Rates:       serverPCMRates,
 			MaxChannels: 2,
 		},
 		PrebufferMS: 200,
@@ -613,6 +650,9 @@ func (s *Server) StartPlayDevice(ctx context.Context, nodeID, trackID, deviceKey
 		return "", err
 	}
 	slog.Info("zat play decoder open", "node", nodeID, "track", trackID, "format", dec.Format().Format, "rate", dec.Format().Rate)
+	e.mu.Lock()
+	caps := e.caps
+	e.mu.Unlock()
 	dop, dsdRate := false, 0
 	if info, ok := dec.(interface {
 		DoP() bool
@@ -625,15 +665,26 @@ func (s *Server) StartPlayDevice(ctx context.Context, nodeID, trackID, deviceKey
 	// opt-in per device for confirmed DoP-capable DACs.
 	earlyConverted := false
 	if dop && s.deviceDSDMode(nodeID, target.HW) != "dop" {
+		want := negotiatePCM(decode.PCMFormat{Format: zat.S24LE, Rate: dec.Format().Rate, Channels: dec.Format().Channels}, caps)
 		dec.Close()
-		nd, ferr := openFallbackPCM(playbackPath, 176400, 2, track.DurationMS)
-		if ferr != nil {
-			nd, ferr = openFallbackPCM(playbackPath, 88200, 2, track.DurationMS)
-		}
+		nd, ferr := openConvertedPCM(playbackPath, want.Format, want.Rate, want.Channels, track.DurationMS)
 		if ferr != nil {
 			return "", fmt.Errorf("DSD 默认 PCM 转换不可用：%w", ferr)
 		}
 		dec, dop, earlyConverted = nd, false, true
+	}
+	format := dec.Format()
+	if !dop && !track.MQA {
+		want := negotiatePCM(format, caps)
+		if want != format {
+			dec.Close()
+			nd, cerr := openConvertedPCM(playbackPath, want.Format, want.Rate, want.Channels, track.DurationMS)
+			if cerr != nil {
+				return "", fmt.Errorf("终端 PCM 能力转换不可用（%d Hz/%d ch/%s）：%w", want.Rate, want.Channels, want.Format, cerr)
+			}
+			dec, earlyConverted = nd, true
+			format = dec.Format()
+		}
 	}
 
 	// Cancel any prior stream on this endpoint and wait for its teardown so
@@ -643,6 +694,9 @@ func (s *Server) StartPlayDevice(ctx context.Context, nodeID, trackID, deviceKey
 	old := e.play
 	if old != nil {
 		old.cancel()
+		if e.local != nil {
+			e.local.stop()
+		}
 	}
 	e.mu.Unlock()
 	if old != nil {
@@ -656,7 +710,6 @@ func (s *Server) StartPlayDevice(ctx context.Context, nodeID, trackID, deviceKey
 	playCtx, cancel := context.WithCancel(context.Background())
 	ps := &playState{ctx: playCtx, cancel: cancel, done: make(chan struct{}), sessionID: sessionID, trackID: trackID,
 		deviceKey: target.DeviceKey, lockDevice: deviceKey != "", resumeCh: make(chan struct{}), seekWake: make(chan struct{})}
-	format := dec.Format()
 	if dop {
 		total := dec.TotalSamples()
 		dur := 0
@@ -670,23 +723,21 @@ func (s *Server) StartPlayDevice(ctx context.Context, nodeID, trackID, deviceKey
 			}
 		}
 	}
-	metaRate := track.Rate
-	if dop {
-		metaRate = format.Rate
-	}
 	meta := zat.TrackMeta{
 		TrackID: trackID, Title: track.Title, Artist: track.Artist, Album: track.Album,
-		DurationMS: track.DurationMS, Codec: track.Codec, Rate: metaRate, Channels: track.Channels,
+		DurationMS: track.DurationMS, Codec: track.Codec, Rate: format.Rate, Channels: format.Channels,
 		MQA: track.MQA, DoP: dop, DSDRate: dsdRate,
 	}
 	device := target.HW
 	volume := s.deviceVolume(nodeID, device)
-	e.mu.Lock()
-	mqaCapable, dopCapable := e.caps.MQA, e.caps.DoP
-	e.mu.Unlock()
+	mqaCapable, dopCapable := caps.MQA, caps.DoP
 	// MQA and DoP need an untouched bit path: a capable agent, strict hw output,
 	// and no software volume. Refuse early instead of playing degraded audio.
 	if track.MQA || dop {
+		if nodeID == node.LocalNodeID {
+			dec.Close()
+			return "", ErrLocalBitPerfect
+		}
 		if track.MQA && !mqaCapable {
 			dec.Close()
 			return "", ErrMQACapability
@@ -695,15 +746,16 @@ func (s *Server) StartPlayDevice(ctx context.Context, nodeID, trackID, deviceKey
 			dec.Close()
 			return "", ErrDoPCapability
 		}
-		if !strings.HasPrefix(device, "hw:") {
+		if track.MQA && !strings.HasPrefix(device, "hw:") {
 			dec.Close()
-			if dop {
-				return "", fmt.Errorf("%w（当前 %s）", ErrDoPDevice, device)
-			}
 			return "", fmt.Errorf("%w（当前 %s）", ErrMQADevice, device)
 		}
+		if dop && !strings.HasPrefix(device, "hw:") && !strings.HasPrefix(device, "usb:") {
+			dec.Close()
+			return "", fmt.Errorf("%w（当前 %s）", ErrDoPDevice, device)
+		}
 	}
-	ps.format, ps.device, ps.totalSamples, ps.rate, ps.mqa = format.Format, device, dec.TotalSamples(), format.Rate, track.MQA
+	ps.format, ps.channels, ps.device, ps.totalSamples, ps.rate, ps.mqa = format.Format, format.Channels, device, dec.TotalSamples(), format.Rate, track.MQA
 	ps.dop, ps.dsdRate, ps.converted = dop, dsdRate, earlyConverted
 	e.mu.Lock()
 	e.play = ps
@@ -717,7 +769,11 @@ func (s *Server) StartPlayDevice(ctx context.Context, nodeID, trackID, deviceKey
 	}
 	e.mu.Unlock()
 
-	e.resetPacing(format.Rate * format.Channels * format.Format.BytesPerSample() / 1000)
+	bytesPerMS := format.Rate * format.Channels * format.Format.BytesPerSample() / 1000
+	if e.local != nil {
+		bytesPerMS = 0
+	}
+	e.resetPacing(bytesPerMS)
 	setup := zat.Setup{
 		SessionID: sessionID, TrackID: trackID, Format: format.Format, Rate: format.Rate,
 		Channels: format.Channels, PrebufferMS: 200, ALSADevice: device, LockDevice: ps.lockDevice,
@@ -728,6 +784,9 @@ func (s *Server) StartPlayDevice(ctx context.Context, nodeID, trackID, deviceKey
 	abort := func(err error) (string, error) {
 		cancel()
 		dec.Close()
+		if e.local != nil {
+			e.local.stop()
+		}
 		e.clearPlay(ps)
 		close(ps.done)
 		return "", err
@@ -737,46 +796,70 @@ func (s *Server) StartPlayDevice(ctx context.Context, nodeID, trackID, deviceKey
 	slog.Info("zat play setup ack", "node", nodeID, "track", trackID, "ok", ack.OK, "bit_perfect", ack.BitPerfect, "err", ackErr)
 	if ackErr == nil && ack.OK && (!(track.MQA || dop) || ack.BitPerfect) {
 		ps.bitPerfect = ack.BitPerfect
+	} else if track.MQA {
+		return abort(setupFailure(ack, ackErr))
 	} else {
-		if !dop {
-			return abort(setupFailure(ack, ackErr))
+		firstFailure := setupFailure(ack, ackErr)
+		convertToPCM := func(rate int) error {
+			wantFormat := selectFormat(format.Format, caps)
+			wantChannels := selectChannels(format.Channels, caps)
+			dec.Close()
+			nd, cerr := openConvertedPCM(playbackPath, wantFormat, rate, wantChannels, track.DurationMS)
+			if cerr != nil {
+				return cerr
+			}
+			dec = nd
+			format = dec.Format()
+			dop = false
+			ps.format, ps.channels, ps.rate = format.Format, format.Channels, format.Rate
+			ps.totalSamples, ps.dop, ps.converted, ps.bitPerfect = dec.TotalSamples(), false, true, false
+			meta.Rate, meta.Channels, meta.DoP, meta.DSDRate = format.Rate, format.Channels, false, dsdRate
+			if format.Rate > 0 {
+				meta.DurationMS = int(dec.TotalSamples() * 1000 / uint64(format.Rate))
+			}
+			e.mu.Lock()
+			e.meta = meta
+			e.volume = volume
+			e.mu.Unlock()
+			bytesPerMS := format.Rate * format.Channels * format.Format.BytesPerSample() / 1000
+			if e.local != nil {
+				bytesPerMS = 0
+			}
+			e.resetPacing(bytesPerMS)
+			setup = zat.Setup{
+				SessionID: sessionID, TrackID: trackID, Format: format.Format, Rate: format.Rate,
+				Channels: format.Channels, PrebufferMS: 200, ALSADevice: device, LockDevice: ps.lockDevice,
+				TotalSamples: dec.TotalSamples(), MQA: false, DoP: false, DSDRate: dsdRate,
+			}
+			ack, ackErr = s.awaitSetup(e, ps, setup, ctx)
+			if ackErr != nil || !ack.OK {
+				return setupFailure(ack, ackErr)
+			}
+			ps.bitPerfect = false
+			return nil
 		}
-		// The terminal could not carry DoP at the carrier rate. Fall back to
-		// server-side ffmpeg PCM so the track still plays, marked as converted.
-		dec.Close()
-		var ferr error
-		for _, rate := range []int{176400, 88200} {
-			dec, ferr = openFallbackPCM(playbackPath, rate, 2, track.DurationMS)
-			if ferr == nil {
+
+		tried := map[int]bool{ps.rate: true}
+		currentRate := ps.rate
+		fallbackErr := firstFailure
+		if dop {
+			currentRate = selectRate(format.Rate, caps)
+			tried[currentRate] = true
+			fallbackErr = convertToPCM(currentRate)
+		}
+		for fallbackErr != nil {
+			next, ok := nextLowerRate(caps, currentRate)
+			if !ok || tried[next] {
 				break
 			}
+			tried[next] = true
+			currentRate = next
+			fallbackErr = convertToPCM(next)
 		}
-		if ferr != nil {
-			return abort(fmt.Errorf("DSD DoP 失败（%v），且 ffmpeg PCM 回退不可用：%w", setupFailure(ack, ackErr), ferr))
+		if fallbackErr != nil {
+			return abort(fmt.Errorf("终端 SETUP 失败（%v），服务端 PCM 回退失败：%w", firstFailure, fallbackErr))
 		}
-		converted := true
-		dop = false
-		format = dec.Format()
-		ps.format, ps.rate, ps.totalSamples = format.Format, format.Rate, dec.TotalSamples()
-		ps.dop, ps.converted = false, converted
-		meta.Rate, meta.DoP, meta.DSDRate = format.Rate, false, dsdRate
-		if format.Rate > 0 {
-			meta.DurationMS = int(dec.TotalSamples() * 1000 / uint64(format.Rate))
-		}
-		e.mu.Lock()
-		e.meta = meta
-		e.mu.Unlock()
-		e.resetPacing(format.Rate * format.Channels * format.Format.BytesPerSample() / 1000)
-		setup = zat.Setup{
-			SessionID: sessionID, TrackID: trackID, Format: format.Format, Rate: format.Rate,
-			Channels: format.Channels, PrebufferMS: 200, ALSADevice: device, LockDevice: ps.lockDevice,
-			TotalSamples: dec.TotalSamples(), MQA: false, DoP: false, DSDRate: dsdRate,
-		}
-		ack, ackErr = s.awaitSetup(e, ps, setup, ctx)
-		if ackErr != nil || !ack.OK {
-			return abort(fmt.Errorf("DSD PCM 回退失败：%w", setupFailure(ack, ackErr)))
-		}
-		ps.bitPerfect = false
+		slog.Info("zat pcm fallback ready", "node", nodeID, "track", trackID, "rate", ps.rate, "channels", ps.channels, "format", ps.format)
 	}
 
 	if err := e.control(zat.TypePlay, zat.Play{SessionID: sessionID}); err != nil {
@@ -825,7 +908,7 @@ func (s *Server) StartPlayDevice(ctx context.Context, nodeID, trackID, deviceKey
 func (s *Server) stream(e *endpoint, ps *playState, dec decode.Decoder, track library.Track) {
 	startSample := uint64(0)
 	reason := "eof"
-	s.attachDSP(ps, track.Channels)
+	s.attachDSP(ps, ps.channels)
 	for {
 		pumpCtx, pumpCancel := context.WithCancel(ps.ctx)
 		ps.setPump(pumpCancel)
@@ -854,6 +937,9 @@ func (s *Server) stream(e *endpoint, ps *playState, dec decode.Decoder, track li
 				return err
 			}
 			e.noteAudioSent(len(f.Payload))
+			if e.local != nil {
+				s.observeLocalPlayback(e, ps)
+			}
 			return nil
 		}
 		_, err := decode.StreamFramesFrom(sink, dec, track.ID, 0, startSample)
@@ -873,11 +959,15 @@ func (s *Server) stream(e *endpoint, ps *playState, dec decode.Decoder, track li
 			dec = nd
 			startSample = target
 			if serr := s.reSetup(e, ps, track, target); serr != nil {
-				reason = "error"
-				slog.Warn("zat seek setup", "node", e.nodeID, "err", serr)
+				if ps.ctx.Err() != nil {
+					reason = "stopped"
+				} else {
+					reason = "error"
+					slog.Warn("zat seek setup", "node", e.nodeID, "err", serr)
+				}
 				break
 			}
-			s.attachDSP(ps, track.Channels)
+			s.attachDSP(ps, ps.channels)
 			continue
 		}
 		if err != nil {
@@ -900,11 +990,15 @@ func (s *Server) stream(e *endpoint, ps *playState, dec decode.Decoder, track li
 			dec = nd
 			startSample = target
 			if serr := s.reSetup(e, ps, track, target); serr != nil {
-				reason = "error"
-				slog.Warn("zat seek setup", "node", e.nodeID, "err", serr)
+				if ps.ctx.Err() != nil {
+					reason = "stopped"
+				} else {
+					reason = "error"
+					slog.Warn("zat seek setup", "node", e.nodeID, "err", serr)
+				}
 				break
 			}
-			s.attachDSP(ps, track.Channels)
+			s.attachDSP(ps, ps.channels)
 			continue
 		}
 		reason = ar
@@ -980,7 +1074,7 @@ func (s *Server) openTrackDecoder(track library.Track, ps *playState) (decode.De
 		return nil, err
 	}
 	if ps.converted {
-		return openFallbackPCM(path, ps.rate, track.Channels, track.DurationMS)
+		return openConvertedPCM(path, ps.format, ps.rate, ps.channels, track.DurationMS)
 	}
 	return openTrackFile(path, track)
 }
@@ -994,10 +1088,14 @@ func (s *Server) reSetup(e *endpoint, ps *playState, track library.Track, target
 	e.setupAck = ackCh
 	e.mu.Unlock()
 	// The terminal drops its old queue on re-SETUP; restart the pacing window.
-	e.resetPacing(ps.rate * track.Channels * ps.format.BytesPerSample() / 1000)
+	bytesPerMS := ps.rate * ps.channels * ps.format.BytesPerSample() / 1000
+	if e.local != nil {
+		bytesPerMS = 0
+	}
+	e.resetPacing(bytesPerMS)
 	setup := zat.Setup{
 		SessionID: ps.sessionID, TrackID: track.ID, Format: ps.format, Rate: ps.rate,
-		Channels: track.Channels, PrebufferMS: 200, ALSADevice: ps.device, LockDevice: ps.lockDevice,
+		Channels: ps.channels, PrebufferMS: 200, ALSADevice: ps.device, LockDevice: ps.lockDevice,
 		TotalSamples: ps.totalSamples, MQA: ps.mqa, DoP: ps.dop, DSDRate: ps.dsdRate,
 	}
 	if err := e.control(zat.TypeSetup, setup); err != nil {
@@ -1037,6 +1135,25 @@ func (s *Server) reSetup(e *endpoint, ps *playState, track library.Track, target
 	return nil
 }
 
+func (s *Server) observeLocalPlayback(e *endpoint, ps *playState) {
+	pts, state, ok := e.refreshLocalPosition()
+	if !ok {
+		return
+	}
+	now := time.Now()
+	ps.mu.Lock()
+	if !ps.lastLocalObserve.IsZero() && now.Sub(ps.lastLocalObserve) < 500*time.Millisecond {
+		ps.mu.Unlock()
+		return
+	}
+	ps.lastLocalObserve = now
+	ps.mu.Unlock()
+	st := zat.Status{SessionID: ps.sessionID, State: string(state), PTS: pts}
+	if err := ps.listening.observe(s.db, st, now); err != nil {
+		slog.Warn("zat record local listening", "node", e.nodeID, "err", err)
+	}
+}
+
 // awaitPlaybackEnd blocks after the source finished sending until the terminal
 // finishes playing (STATUS PTS reaches total_samples or it leaves the playing
 // state), a seek restarts the stream, the user stops, or a grace deadline
@@ -1047,6 +1164,9 @@ func (s *Server) awaitPlaybackEnd(e *endpoint, ps *playState, track library.Trac
 	var deadline time.Time
 	lastPTS := ^uint64(0)
 	for {
+		if e.local != nil {
+			s.observeLocalPlayback(e, ps)
+		}
 		e.mu.Lock()
 		pts, state := e.pts, e.state
 		e.mu.Unlock()
@@ -1132,6 +1252,9 @@ func (s *Server) StopDevice(nodeID, deviceKey string) error {
 		return nil
 	}
 	ps.cancel()
+	if e.local != nil {
+		e.local.stop()
+	}
 	select {
 	case <-ps.done:
 	case <-time.After(8 * time.Second):
@@ -1296,6 +1419,7 @@ func (s *Server) StatusDevice(nodeID, deviceKey string) (PlayStatus, error) {
 	st.SleepStopAt = s.SleepStopAtDevice(nodeID, deviceKey)
 	if n, err := s.nodes.Get(nodeID); err == nil {
 		st.ConfiguredDevice = n.DacDevice
+		st.Local = n.Local
 	}
 	e := s.endpoint(nodeID)
 	if e == nil {
@@ -1312,6 +1436,9 @@ func (s *Server) StatusDevice(nodeID, deviceKey string) (PlayStatus, error) {
 		}
 		st.DeviceKey = target.DeviceKey
 		st.ALSADevice, st.PrefDevice, st.ConfiguredDevice = target.HW, target.HW, target.HW
+	}
+	if e.local != nil {
+		e.refreshLocalPosition()
 	}
 	e.mu.Lock()
 	st.Connected = true
@@ -1398,13 +1525,15 @@ func (s *Server) playDevices(nodeID string, reported []string, info []zat.ALSADe
 		if name == "" {
 			name = r.HW
 		}
-		out = append(out, PlayDevice{NodeID: nodeID, DeviceKey: makeDeviceKey(nodeID, r.HW), HW: r.HW, Name: name, Present: r.HW == "default" || present[r.HW], Online: s.endpoint(nodeID) != nil, Volume: r.Volume})
+		out = append(out, PlayDevice{NodeID: nodeID, DeviceKey: makeDeviceKey(nodeID, r.HW), HW: r.HW, Name: name, Present: r.HW == "default" || present[r.HW], Online: s.endpoint(nodeID) != nil, Volume: r.Volume, Local: nodeID == node.LocalNodeID})
 	}
 	return out
 }
 
-// openFallbackPCM is a seam for tests; production shells out to ffmpeg.
+// openFallbackPCM is the S24 conversion seam used by tests; production shells
+// out to ffmpeg. Other output formats use decode.OpenFFmpegPCMFormat directly.
 var openFallbackPCM = decode.OpenFFmpegPCM
+var openFallbackPCMFormat = decode.OpenFFmpegPCMFormat
 
 // mqaCandidate limits the sample scan to stereo PCM at rates MQA delivers.
 func mqaCandidate(t library.Track) bool {
@@ -1471,8 +1600,10 @@ func (s *Server) SetDeviceKey(nodeID, deviceKey, device string) error {
 	if !activated {
 		return ErrDeviceNotActivated
 	}
-	if _, err := s.nodes.Patch(nodeID, node.Patch{DacDevice: &device}); err != nil {
-		return err
+	if nodeID != node.LocalNodeID {
+		if _, err := s.nodes.Patch(nodeID, node.Patch{DacDevice: &device}); err != nil {
+			return err
+		}
 	}
 	return e.control(zat.TypeSetDevice, zat.SetDevice{Device: device})
 }

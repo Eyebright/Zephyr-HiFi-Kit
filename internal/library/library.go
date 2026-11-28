@@ -8,6 +8,7 @@
 package library
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -15,8 +16,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -128,8 +131,12 @@ type Service struct {
 	db         *sql.DB
 	mounts     mount.Backend
 	mountRoot  string
-	progMu     sync.Mutex
-	prog       ScanProgress
+	art        *coverStore
+	// keepCoverBlob mirrors new art into the legacy covers.data column while an
+	// older database still has it, so a failed offload migration stays revertible.
+	keepCoverBlob bool
+	progMu        sync.Mutex
+	prog          ScanProgress
 }
 
 // ScanProgress is the live counter of the single running (or last finished)
@@ -198,9 +205,19 @@ func (s *Service) progUpdate(fn func(p *ScanProgress)) {
 
 // New builds a library service. mountRoot is the parent directory under which
 // each share is mounted (one subdirectory per mount id). On Windows shares are
-// reached directly over UNC and mountRoot is unused.
-func New(s *store.Store, m mount.Backend, mountRoot string) *Service {
-	return &Service{db: s.DB, mounts: m, mountRoot: mountRoot}
+// reached directly over UNC and mountRoot is unused. coversDir holds the
+// content-addressed artwork files and defaults to <database dir>/artwork.
+func New(s *store.Store, m mount.Backend, mountRoot, coversDir string) *Service {
+	if coversDir == "" {
+		coversDir = filepath.Join(s.Dir, "artwork")
+	}
+	keepBlob, err := hasCoverBlobColumn(s.DB)
+	if err != nil {
+		// Unreadable schema: assume the legacy column is still there. Writing an
+		// extra blob is recoverable, losing one is not.
+		keepBlob = true
+	}
+	return &Service{db: s.DB, mounts: m, mountRoot: mountRoot, art: newCoverStore(coversDir), keepCoverBlob: keepBlob}
 }
 
 // spec builds the mount.Spec for a stored mount row.
@@ -506,8 +523,9 @@ func (s *Service) upsertTrack(ctx context.Context, tx *sql.Tx, t Track) error {
 // album art first, then sidecar images, then the embedded picture.
 func (s *Service) backfillRead(ctx context.Context, t Track, root string, cache map[string]string) (string, media.Cover, error) {
 	dir := filepath.Dir(t.Path)
+	hash := s.cachedCoverHash(cache, dir)
 	state := cache[dir]
-	if hash := coverCacheHash(state); hash != "" {
+	if hash != "" {
 		return hash, media.Cover{}, nil
 	}
 	if state == "" {
@@ -1051,6 +1069,32 @@ func coverCacheHash(state string) string {
 	return state
 }
 
+// cachedCoverHash honours a directory-cached hash only while its bytes are still
+// reachable. A database restored without its artwork directory must fall back to
+// re-extracting, not keep pointing tracks at pictures nobody can serve.
+func (s *Service) cachedCoverHash(cache map[string]string, dir string) string {
+	hash := coverCacheHash(cache[dir])
+	if hash == "" {
+		return ""
+	}
+	if s.art.Exists(hash) || s.legacyCoverHasBytes(hash) {
+		return hash
+	}
+	delete(cache, dir)
+	return ""
+}
+
+func (s *Service) legacyCoverHasBytes(hash string) bool {
+	if !s.keepCoverBlob {
+		return false
+	}
+	var size int
+	if err := s.db.QueryRow(`SELECT length(data) FROM covers WHERE hash=?`, hash).Scan(&size); err != nil {
+		return false
+	}
+	return size > 0
+}
+
 // readCover resolves album art without touching the database: cached hash
 // first, then the embedded picture, then sidecar images. Network reads must
 // stay outside DB transactions because the pool holds a single connection.
@@ -1059,7 +1103,7 @@ func (s *Service) readCover(ctx context.Context, p, container, root string, cach
 		return "", media.Cover{}, err
 	}
 	dir := filepath.Dir(p)
-	if hash := coverCacheHash(cache[dir]); hash != "" {
+	if hash := s.cachedCoverHash(cache, dir); hash != "" {
 		return hash, media.Cover{}, nil
 	}
 	state := cache[dir]
@@ -1087,7 +1131,7 @@ func (s *Service) readCover(ctx context.Context, p, container, root string, cach
 // commitCover stores resolved art inside the given transaction and caches the
 // hash by directory.
 func (s *Service) commitCover(ctx context.Context, tx *sql.Tx, c media.Cover, dir string, cache map[string]string, now int64) (string, error) {
-	hash, err := coverBytes(ctx, tx, c, now)
+	hash, err := s.coverBytes(ctx, tx, c, now)
 	if err != nil {
 		return "", err
 	}
@@ -1122,14 +1166,21 @@ func sidecarParent(dir, root string) string {
 	return parent
 }
 
-func coverBytes(ctx context.Context, tx *sql.Tx, c media.Cover, now int64) (string, error) {
+func (s *Service) coverBytes(ctx context.Context, tx *sql.Tx, c media.Cover, now int64) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
 	sum := sha256.Sum256(c.Data)
 	hash := hex.EncodeToString(sum[:])
-	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO covers (hash,mime,data,created_at) VALUES(?,?,?,?)`,
-		hash, c.MIME, c.Data, now); err != nil {
+	// Bytes land first: if the write fails the batch aborts before the
+	// transaction can commit, so a covers row never names a file that was never
+	// written. A rolled-back transaction may leave an unreferenced file behind,
+	// which the orphan cleanup sweeps.
+	if err := s.art.PutOriginal(hash, c.Data); err != nil {
+		return "", err
+	}
+	query, args := s.coverInsert(hash, c.MIME, c.Data, now)
+	if _, err := tx.ExecContext(ctx, query, args...); err != nil {
 		return "", err
 	}
 	return hash, nil
@@ -1137,22 +1188,124 @@ func coverBytes(ctx context.Context, tx *sql.Tx, c media.Cover, now int64) (stri
 
 // pruneCovers drops cached art only when neither tracks nor history reference it.
 func (s *Service) pruneCovers() {
-	_, _ = s.db.Exec(`DELETE FROM covers WHERE hash NOT IN (
+	rows, err := s.db.Query(`SELECT hash FROM covers WHERE hash NOT IN (
 		SELECT cover_hash FROM tracks WHERE cover_hash <> ''
 		UNION SELECT cover_hash FROM play_history WHERE cover_hash <> ''
 		UNION SELECT cover_hash FROM favorites WHERE cover_hash <> '')`)
+	if err != nil {
+		return
+	}
+	doomed := []string{}
+	for rows.Next() {
+		var hash string
+		if err := rows.Scan(&hash); err == nil {
+			doomed = append(doomed, hash)
+		}
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return
+	}
+	if _, err := s.db.Exec(`DELETE FROM covers WHERE hash NOT IN (
+		SELECT cover_hash FROM tracks WHERE cover_hash <> ''
+		UNION SELECT cover_hash FROM play_history WHERE cover_hash <> ''
+		UNION SELECT cover_hash FROM favorites WHERE cover_hash <> '')`); err != nil {
+		return
+	}
+	s.art.Remove(doomed)
 	_, _ = s.db.Exec(`DELETE FROM cover_variants WHERE hash NOT IN (SELECT hash FROM covers)`)
 }
 
-// GetCover returns cached album art by content hash.
-func (s *Service) GetCover(hash string) (string, []byte, error) {
+// coverContent is one servable picture: its bytes plus what HTTP needs to make a
+// conditional request cheap for immutable, content-addressed art.
+type coverContent struct {
+	MIME    string
+	ModTime time.Time
+	Body    io.ReadSeekCloser
+}
+
+// OpenCover resolves album art by content hash, streaming from disk. Only while
+// a legacy database still holds the blob does it fall back to the row, and a
+// blob served that way is written back so later reads skip the database.
+func (s *Service) OpenCover(hash string) (coverContent, error) {
+	// A hash arrives from a URL, so anything that is not a sha256 digest cannot
+	// name a file and must not reach the path builder.
+	if !isCoverHash(hash) {
+		return coverContent{}, catalog.ErrNotFound
+	}
+	if f, _, modTime, err := s.art.openOriginal(hash); err == nil {
+		return coverContent{MIME: s.coverMIME(hash, f), ModTime: modTime, Body: f}, nil
+	} else if !errors.Is(err, fs.ErrNotExist) && !os.IsNotExist(err) {
+		return coverContent{}, err
+	}
+	if !s.keepCoverBlob {
+		return coverContent{}, catalog.ErrNotFound
+	}
 	var mime string
 	var data []byte
 	err := s.db.QueryRow(`SELECT mime,data FROM covers WHERE hash=?`, hash).Scan(&mime, &data)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil, catalog.ErrNotFound
+	if errors.Is(err, sql.ErrNoRows) || len(data) == 0 {
+		return coverContent{}, catalog.ErrNotFound
 	}
-	return mime, data, err
+	if err != nil {
+		return coverContent{}, err
+	}
+	if putErr := s.art.PutOriginal(hash, data); putErr != nil {
+		slog.Warn("stage legacy cover on disk", "hash", hash, "err", putErr)
+	}
+	return coverContent{
+		MIME:    mime,
+		ModTime: s.coverCreatedAt(hash),
+		Body:    blobCover{bytes.NewReader(data)},
+	}, nil
+}
+
+// blobCover makes a pre-offload row look like an artwork file: ServeContent
+// needs to seek, and every caller closes the body.
+type blobCover struct{ *bytes.Reader }
+
+func (blobCover) Close() error { return nil }
+
+// GetCover returns cached album art by content hash.
+func (s *Service) GetCover(hash string) (string, []byte, error) {
+	c, err := s.OpenCover(hash)
+	if err != nil {
+		return "", nil, err
+	}
+	defer c.Body.Close()
+	data, err := io.ReadAll(c.Body)
+	if err != nil {
+		return "", nil, err
+	}
+	return c.MIME, data, nil
+}
+
+// coverMIME reads the indexed content type, sniffing the file header when the
+// row is gone but the picture survived (artwork restored without its database).
+// ReadAt leaves the stream position untouched, so the caller can still serve it.
+func (s *Service) coverMIME(hash string, f *os.File) string {
+	var mime string
+	if err := s.db.QueryRow(`SELECT mime FROM covers WHERE hash=?`, hash).Scan(&mime); err == nil && mime != "" {
+		return mime
+	}
+	head := make([]byte, 512)
+	if n, err := f.ReadAt(head, 0); n > 0 && (err == nil || errors.Is(err, io.EOF)) {
+		if sniffed := http.DetectContentType(head[:n]); strings.HasPrefix(sniffed, "image/") {
+			return sniffed
+		}
+	}
+	return "image/jpeg"
+}
+
+// coverCreatedAt best-effort maps an indexed cover's timestamp onto the blob
+// served from the legacy column; a zero time simply omits Last-Modified.
+func (s *Service) coverCreatedAt(hash string) time.Time {
+	var created int64
+	if err := s.db.QueryRow(`SELECT created_at FROM covers WHERE hash=?`, hash).Scan(&created); err != nil || created <= 0 {
+		return time.Time{}
+	}
+	return time.Unix(created, 0)
 }
 
 const trackCols = `id,mount_id,path,rel_path,title,artist,album,codec,container,rate,channels,bits,
@@ -1256,11 +1409,19 @@ func (s *Service) playbackPath(trackID string) (string, error) {
 	if !backupRelPath(t.RelPath) {
 		return "", fmt.Errorf("invalid track relative path")
 	}
+	audioRel := t.RelPath
+	if t.CueEnd > t.CueStart {
+		var ok bool
+		audioRel, ok = cueAudioRel(t.RelPath)
+		if !ok {
+			return "", fmt.Errorf("invalid cue track relative path")
+		}
+	}
 	root, err := localDirectory(m.Target)
 	if err != nil {
 		return "", err
 	}
-	real, err := filepath.EvalSymlinks(filepath.Join(root, filepath.FromSlash(t.RelPath)))
+	real, err := filepath.EvalSymlinks(filepath.Join(root, filepath.FromSlash(audioRel)))
 	if err != nil {
 		return "", err
 	}

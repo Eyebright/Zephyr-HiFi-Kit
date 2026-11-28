@@ -22,6 +22,10 @@ state.json
 server.env.local
 agent.env.local
 
+# local probes and generated packaging intermediates
+.tmp-*/
+android/app/src/main/assets/release-docs/
+
 # editor / OS noise
 .DS_Store
 Thumbs.db

@@ -15,6 +15,10 @@ import (
 // Store wraps the database handle.
 type Store struct {
 	DB *sql.DB
+	// Dir is the directory holding the database file. Side-car state that must
+	// travel with the database (the content-addressed artwork store) defaults to
+	// a subdirectory of it, so a whole-directory backup stays whole.
+	Dir string
 }
 
 // Open opens (creating if needed) the SQLite database at path and migrates it.
@@ -36,7 +40,7 @@ func Open(path string) (*Store, error) {
 	if err := db.Ping(); err != nil {
 		return nil, fmt.Errorf("ping sqlite: %w", err)
 	}
-	s := &Store{DB: db}
+	s := &Store{DB: db, Dir: filepath.Dir(path)}
 	if err := s.migrate(); err != nil {
 		return nil, fmt.Errorf("migrate: %w", err)
 	}
@@ -568,22 +572,14 @@ CREATE TABLE IF NOT EXISTS track_identities (
   UNIQUE(mount_id, rel_path)
 );
 
+-- Covers hold metadata only: the bytes live in the content-addressed artwork
+-- directory (HIFIHUB_COVERS_DIR). Databases created before 0.83 still carry the
+-- legacy data BLOB and the cover_variants table until library.MigrateCovers
+-- offloads the blobs and drops both; nothing reads them in the meantime.
 CREATE TABLE IF NOT EXISTS covers (
   hash       TEXT PRIMARY KEY,
   mime       TEXT NOT NULL,
-  data       BLOB NOT NULL,
   created_at INTEGER NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS cover_variants (
-  hash       TEXT NOT NULL,
-  size       INTEGER NOT NULL,
-  mime       TEXT NOT NULL,
-  width      INTEGER NOT NULL,
-  height     INTEGER NOT NULL,
-  data       BLOB NOT NULL,
-  created_at INTEGER NOT NULL,
-  PRIMARY KEY (hash,size)
 );
 
 CREATE TABLE IF NOT EXISTS track_lyrics (

@@ -1,21 +1,21 @@
 # Zephyr HiFi Kit · 和风HiFi音乐播放套件
 
-**版本 0.82 · 发布标签 `v0.82`**
+**版本 0.83 · 发布标签 `v0.83`**
 
 [语言入口](README.md) · [English](README.en.md) · [安装与部署](INSTALL.md) · [版本更新](CHANGELOG.md)
 
-Zephyr HiFi Kit 把音乐文件、曲库和播放终端连接起来：服务端读取本地目录或 NAS 共享，通过内嵌 Web 控制台浏览音乐、管理播放队列，再经 ZAT（Zephyr Audio Transport）向终端推送音频。同时保留终端注册、软件下发、授权与维护功能。
+Zephyr HiFi Kit 把音乐文件、曲库和本地或网络播放设备连接起来：服务端读取本地目录或 NAS 共享，通过内嵌 Web 控制台浏览音乐、管理播放队列，支持 Windows 服务端本机默认输出，并经 ZAT（Zephyr Audio Transport）向终端推送音频。同时保留终端注册、软件下发、授权与维护功能。
 
-服务端支持 Linux amd64/arm64 和 Windows amd64；Linux 播放终端使用 ALSA 音频版，Android 终端使用 AAudio。**Windows 服务端不是 Windows 本地播放器，也不是自动注册的 Windows 系统服务。**
+服务端支持 Linux amd64/arm64 和 Windows amd64；Linux 播放终端使用 ALSA 音频版，Android 终端使用 AAudio。**Windows 服务端可通过系统默认输出直接播放，也可推流到远程终端；它不是自动注册的 Windows 系统服务。**
 
-## 0.82 更新要点
+## 0.83 更新要点
 
-- 扫描与播放互不阻塞：长扫描改为分批提交（每 400 条），扫描期间索引持续可见、进程重启可续跑；修复 UNC 卷根目录尾部分隔符造成的扫描死循环，封面读取移出数据库事务，不再由 SMB 读占住单连接池。
-- 歌词链路：缓存全部结果（含"无歌词"），每个源文件只读一次；内嵌/同名歌词提取设 6 秒硬超时，NAS 卡住不再拖住请求；增强型 LRC 的行内时间标签不再泄漏到显示文本。
-- 安卓终端：AAudio 开流 -898 改为采样率×性能模式×格式协商梯并回退 PCM_FLOAT；高码率断流改为按 DAC 原生时钟开流、终端内重采样并显示真实输出采样率；新增队列切歌、局域网服务端发现、锁屏/通知栏 MediaSession 控制与歌词逐句高亮。
-- 智能体插件：新增 `hifihub-player` MCP 插件（21 个工具），CI 随服务端发布 Windows/Linux 安装包，设置页「关于我们」提供下载与安装说明。
-- 单一版本线：服务端、Linux 终端、APK 与插件包共用一个版本号；三段号标签（如 `v0.82.1`）只发布安卓热修 APK，其余制品沿用上一完整版。
-- 界面：首页收听统计改为全部设备累计，引导语随 1/7/30 天窗口动态切换并与日期切换同行；音频设备列表按终端折叠展开。
+- Windows 本机播放：设置页新增“服务端本机音频”，设备标识 `local::default`，通过 WinMM 输出到系统默认设备，不占终端授权席位；复用队列、暂停/恢复、定位、停止、统计与自动续播，采用有界三缓冲连续入队和真实播放时钟。
+- 本机音频边界：支持 S16LE 与既有采样率、最多双声道；其他 PCM 可由 ffmpeg 转换，DSD 默认转 PCM；不支持 MQA/DoP 位完美直通，实际输出取决于系统音频路径。
+- 封面存储：图片移出 SQLite，按内容哈希存入 `artwork` 目录；启动时一次性迁移旧数据库，提供容量/缺失/孤立封面统计、清理与整目录备份说明，曲库导出只保存封面元数据。
+- 曲库与播放：修复专辑艺术家跳转、相似专辑大曲目量分页加载、清空队列同时停止当前播放，以及空闲设备入队后的播放激活逻辑。
+- 界面：合并顶部连接与安全状态、精简无关文案、移除重复的“音频设备”标题和无意义收藏提示。
+- 安卓 USB DAC 原生输出继续作为探测—校验—音桥实验原型，不承诺任意 DAC 可用；0.82 的扫描、歌词、AAudio、插件和统一版本线能力继续保留。
 
 ## 当前能力与边界
 
@@ -24,43 +24,44 @@ Zephyr HiFi Kit 把音乐文件、曲库和播放终端连接起来：服务端�
 | 音乐源 | 服务端本地绝对路径、SMB/NAS；Windows 通过系统 SMB/UNC 会话连接，Linux 使用 CIFS 后端，也可添加预挂载目录 |
 | 源生命周期 | 同一实际来源复用已有源；默认增量扫描，按文件大小与修改时间跳过未变化文件；可完全重新扫描；归档保留索引与来源身份，不删除原始音乐 |
 | 曲库 | 艺术家、专辑、曲目、流派、年份、作曲家、文件夹浏览；搜索、排序、分页、收藏、播放列表、历史与聆听统计 |
-| 播放 | ZAT 推流、每播放设备独立队列与模式（空闲设备入队即播）、暂停/恢复/停止、定位、音量、DSD PCM/DoP、16 段 EQ/PEQ 与定时关闭；格式识别不等于可解码，也不等于设备一定支持输出 |
+| 播放 | ZAT 推流与 Windows 服务端本机默认输出；每播放设备独立队列与模式（空闲设备入队即播）、暂停/恢复/停止、定位、音量、16 段 EQ/PEQ 与定时关闭；远程终端支持 DSD PCM/DoP，本机 PCM 输出不支持 MQA/DoP 位完美直通 |
 | 管理员 | 单管理员、会话 Cookie 与姓名/称呼；本机 localhost 自动获得可信会话，远程管理仍需显式登录；不是多用户账号系统或角色切换，敏感接口在服务端再次校验 |
 | 首次使用 | 可跳过的欢迎页与三步引导；称呼和进度持久化；跳过不会创建密码、自动安装终端或绕过权限 |
 | 终端管理 | 一次性注册令牌、SSH 自动安装（主机指纹确认）、在线状态、逐终端授权、DAC 与播放保护配置、Linux 软件安装及系统维护 |
 | 软件与授权 | 签名制品、BOM 期望态、任务与灰度下发、审计；应用目录区分公开应用与自备上传；服务端内置 3 个终端席位，可导入离线签名许可证扩容 |
 | 智能体接入 | `hifihub-player` MCP 插件复用服务端管理 API，提供曲库检索、队列与播放控制、每设备均衡；本机自动取得管理会话，远程部署需自带会话 Cookie；不绕过席位授权与播放门控 |
-| 备份与维护 | 音乐数据导出/恢复、清理；音乐数据导出不是包含密码、节点身份和原音频的整机备份 |
+| 备份与维护 | 音乐数据导出/恢复、封面容量/缺失/孤立统计与清理；曲库导出只含封面元数据，封面文件须随整个数据目录备份；导出不是包含密码、节点身份和原音频的整机备份 |
 
-这些是源码能力说明，不是全部平台的验收结论。0.82 由 CI 自动验证（含 Windows 实机任务与音频构建测试），本机生产环境亦持续验证；仍不承诺全部音频格式、任意 DAC、所有 NAS 或多房间同步均已验证。
+这些是源码能力说明，不是全部平台的验收结论。0.83 由 CI 自动验证（含 Windows 实机任务与音频构建测试），本机生产环境亦持续验证；仍不承诺全部音频格式、任意 DAC、所有 NAS 或多房间同步均已验证。
 
 ### 音频版本怎么选
 
 - **管理版服务端**：纯 Go 构建可解码 FLAC（16/24/32-bit）与受支持的整数 PCM WAV；Linux CGO 音频版继续使用 libFLAC。MQA / MQA-CD 可识别并位完美直通至 DAC（不重采样、锁定软件音量），展开由 DAC 完成；DSD 默认转换为 PCM，按播放设备显式选择 DoP 后才位完美直通；不支持 DoP 时使用 ffmpeg PCM 回退；原生 DSD 传输待后续版本。
+- **Windows 服务端本机音频**：`local::default` 通过 WinMM 输出到系统默认设备，不占终端席位；支持 S16LE、既有采样率与最多双声道，其他 PCM/DSD 由 ffmpeg 转换；不支持 MQA/DoP 位完美直通。
 - **管理版 Linux 终端**：没有 ALSA 播放后端，用于管理与下发，不具备 ZAT 实际出声能力。真实播放须换装音频版终端。
 - **音频版 Linux 终端**：CGO + ALSA；输出能否保持原采样率/位深取决于 DAC、设备选择和音量等设置，不作无条件“比特完美”保证。
 - **Android**：AAudio 优先请求独占模式，失败时可回退共享模式；实际效果取决于设备和系统音频路径。
 - `ffmpeg`、`ffprobe`、GPG 均不随 Windows 包捆绑。其按功能安装的用途与当前解码限制见 [INSTALL.md](INSTALL.md)；不要假定安装外部工具便自动扩展所有播放能力。
 
-## 获取 0.82
+## 获取 0.83
 
-从[现有项目 Releases](https://github.com/Eyebright/Zephyr-HiFi-Kit/releases)选择 `v0.82`。包名与用途如下，下载后核对发布校验和；此表不表示资产已经上传。
+从[现有项目 Releases](https://github.com/Eyebright/Zephyr-HiFi-Kit/releases)选择 `v0.83`。包名与用途如下，下载后核对发布校验和；此表不表示资产已经上传。
 
 | 用途 | 发布资产 |
 |---|---|
-| Linux 多架构服务端管理包 | `Zephyr-HiFi-Kit-server-0.82.tar.gz` |
-| Linux 服务端音频包 | `Zephyr-HiFi-Kit-server-0.82-audio-amd64.tar.gz` / `Zephyr-HiFi-Kit-server-0.82-audio-arm64.tar.gz` |
-| Windows amd64 服务端 | `Zephyr-HiFi-Kit-server-0.82-windows-amd64.zip` |
-| Linux 终端管理 deb | `Zephyr-HiFi-Kit-terminal-0.82-linux-amd64.deb` / `Zephyr-HiFi-Kit-terminal-0.82-linux-arm64.deb` / `Zephyr-HiFi-Kit-terminal-0.82-linux-armhf.deb` |
-| Linux 终端管理合集 | `Zephyr-HiFi-Kit-terminal-0.82-linux.tar.gz` |
-| Linux 音频终端包 | `Zephyr-HiFi-Kit-terminal-0.82-audio-amd64.tar.gz` / `Zephyr-HiFi-Kit-terminal-0.82-audio-arm64.tar.gz` |
-| Android 终端 | `Zephyr-HiFi-Kit-terminal-0.82.apk` |
-| 智能体插件（MCP） | `Zephyr-HiFi-Kit-mcp-plugin-0.82-windows-amd64.zip` / `-linux-amd64.zip` / `-linux-arm64.zip` |
-| 容器镜像 | `ghcr.io/eyebright/zephyr-hifi-kit-server:0.82` |
+| Linux 多架构服务端管理包 | `Zephyr-HiFi-Kit-server-0.83.tar.gz` |
+| Linux 服务端音频包 | `Zephyr-HiFi-Kit-server-0.83-audio-amd64.tar.gz` / `Zephyr-HiFi-Kit-server-0.83-audio-arm64.tar.gz` |
+| Windows amd64 服务端 | `Zephyr-HiFi-Kit-server-0.83-windows-amd64.zip` |
+| Linux 终端管理 deb | `Zephyr-HiFi-Kit-terminal-0.83-linux-amd64.deb` / `Zephyr-HiFi-Kit-terminal-0.83-linux-arm64.deb` / `Zephyr-HiFi-Kit-terminal-0.83-linux-armhf.deb` |
+| Linux 终端管理合集 | `Zephyr-HiFi-Kit-terminal-0.83-linux.tar.gz` |
+| Linux 音频终端包 | `Zephyr-HiFi-Kit-terminal-0.83-audio-amd64.tar.gz` / `Zephyr-HiFi-Kit-terminal-0.83-audio-arm64.tar.gz` |
+| Android 终端 | `Zephyr-HiFi-Kit-terminal-0.83.apk` |
+| 智能体插件（MCP） | `Zephyr-HiFi-Kit-mcp-plugin-0.83-windows-amd64.zip` / `-linux-amd64.zip` / `-linux-arm64.zip` |
+| 容器镜像 | `ghcr.io/eyebright/zephyr-hifi-kit-server:0.83` |
 
-对外名称统一为 Zephyr HiFi Kit，**内部 `hifihub` 的服务名、目录、环境变量和 API 保持兼容**。终端 deb 的内部 `Package` 仍为 `hifihub-agent`，`/dl/` 分发集仍使用 `hifihub-agent_0.82_<arch>.deb`，不要仅为改名迁移现有配置。
+对外名称统一为 Zephyr HiFi Kit，**内部 `hifihub` 的服务名、目录、环境变量和 API 保持兼容**。终端 deb 的内部 `Package` 仍为 `hifihub-agent`，`/dl/` 分发集仍使用 `hifihub-agent_0.83_<arch>.deb`，不要仅为改名迁移现有配置。
 
-智能体插件与服务端同版本分发：解压对应平台的 `Zephyr-HiFi-Kit-mcp-plugin-0.82-<平台>.zip`，把其中的 `hifihub-player` 目录放入智能体的插件目录；包内 `.mcp.json` 已按平台指向 `bin/hifihub-mcp`。默认连接本机 `http://127.0.0.1:8080` 并自动取得管理会话，远程部署需自行设置 `HIFIHUB_BASE_URL` 与 `HIFIHUB_SESSION_COOKIE`。详见[插件说明](plugins/hifihub-player/README.md)。
+智能体插件与服务端同版本分发：解压对应平台的 `Zephyr-HiFi-Kit-mcp-plugin-0.83-<平台>.zip`，把其中的 `hifihub-player` 目录放入智能体的插件目录；包内 `.mcp.json` 已按平台指向 `bin/hifihub-mcp`。默认连接本机 `http://127.0.0.1:8080` 并自动取得管理会话，远程部署需自行设置 `HIFIHUB_BASE_URL` 与 `HIFIHUB_SESSION_COOKIE`。详见[插件说明](plugins/hifihub-player/README.md)。
 
 ## 快速开始
 
@@ -69,12 +70,12 @@ Zephyr HiFi Kit 把音乐文件、曲库和播放终端连接起来：服务端�
 解压 ZIP，在 PowerShell 中进入解压后的同名目录：
 
 ```powershell
-Expand-Archive -LiteralPath .\Zephyr-HiFi-Kit-server-0.82-windows-amd64.zip -DestinationPath .
-Set-Location .\Zephyr-HiFi-Kit-server-0.82-windows-amd64
+Expand-Archive -LiteralPath .\Zephyr-HiFi-Kit-server-0.83-windows-amd64.zip -DestinationPath .
+Set-Location .\Zephyr-HiFi-Kit-server-0.83-windows-amd64
 .\start.ps1
 ```
 
-打开 `http://localhost:8080/`。脚本默认 HTTP `127.0.0.1:8080`、ZAT `0.0.0.0:7800`，数据放在 `$env:LOCALAPPDATA\Zephyr-HiFi-Kit\data`。迁移时在启动前用 `HIFIHUB_DATA_DIR` 指回原数据目录。脚本默认关闭服务端自更新、自动安装更新与终端版本收敛。
+打开 `http://localhost:8080/`。脚本默认 HTTP `127.0.0.1:8080`、ZAT `0.0.0.0:7800`，数据放在 `$env:LOCALAPPDATA\Zephyr-HiFi-Kit\data`。迁移时在启动前用 `HIFIHUB_DATA_DIR` 指回原数据目录。脚本默认关闭服务端自更新、自动安装更新与终端版本收敛。需要直接出声时，在“设置 → 音频设备”选择“服务端本机音频”，详见 [INSTALL.md](INSTALL.md) 2.6。
 
 若 PowerShell 执行策略限制脚本，不要全局关闭执行策略；[安装指南](INSTALL.md)提供手动设置环境变量并直接运行 EXE 的等价方法。LAN 访问须明确配置 `HIFIHUB_LISTEN`、仅向可信 LAN 开放防火墙，并考虑 TLS/反代限制。
 
@@ -85,8 +86,8 @@ Set-Location .\Zephyr-HiFi-Kit-server-0.82-windows-amd64
 ```sh
 sudo apt-get update
 sudo apt-get install -y gnupg
-tar -xzf Zephyr-HiFi-Kit-server-0.82.tar.gz
-cd Zephyr-HiFi-Kit-server-0.82/server
+tar -xzf Zephyr-HiFi-Kit-server-0.83.tar.gz
+cd Zephyr-HiFi-Kit-server-0.83/server
 sudo ./install.sh
 curl -fsS http://127.0.0.1:8080/api/v1/health
 ```
@@ -113,7 +114,7 @@ Windows 包内 `dist/` 是管理版终端分发集。要实际出声，按 [INST
 
 ## 升级与安全
 
-- **从 0.4.3 升到 0.82 必须手动安装一次**：旧自动更新器硬编码旧包名，不能靠新版本修复旧进程的资产选择。
+- **从 0.4.3 升到 0.83 必须手动安装一次**：旧自动更新器硬编码旧包名，不能靠新版本修复旧进程的资产选择。
 - Windows 使用“停止进程 → 完整备份数据和配置 → 替换程序/分发集 → 保留原数据目录启动”的手动升级方式，不承诺自更新。容器通过更换镜像并保留数据卷升级。
 - Linux 自升级与终端版本收敛受启用状态、发布资产、校验、运行权限和播放保护约束，不保证所有安装环境无操作自动升级。
 - 生产保持 `HIFIHUB_SIGNATURE_MODE=enforce`；需要签名校验时安装 GPG 并导入可信公钥。私钥留在离线/受控签名端；发布包不包含私钥、密码或私人曲库。
@@ -126,7 +127,7 @@ Windows 包内 `dist/` 是管理版终端分发集。要实际出声，按 [INST
 使用满足 `go.mod` 的 Go 工具链（当前声明 `go 1.27.4`）。在仓库根目录运行：
 
 ```sh
-VERSION=0.82 sh scripts/build-release.sh
+VERSION=0.83 sh scripts/build-release.sh
 go test ./...
 go -C agent test ./...
 node --test internal/web/*.test.cjs

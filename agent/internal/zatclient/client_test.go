@@ -7,11 +7,14 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
+	"reflect"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
 	"hifihub/agent/internal/player"
+	"hifihub/agent/internal/usbplayer"
 	"hifihub/zat"
 )
 
@@ -30,6 +33,7 @@ type testPlayer struct {
 	openErr  error
 	writeErr error
 	bitPerf  bool
+	actual   int
 }
 
 func (p *testPlayer) Open(f zat.Format, rate, ch int, dev string) error {
@@ -53,6 +57,18 @@ func (p *testPlayer) OpenBitPerfect(f zat.Format, rate, ch int, dev string) erro
 }
 
 func (p *testPlayer) BitPerfect() (bool, string) { return p.bitPerf, "test" }
+
+func (p *testPlayer) OpenedParams() zat.OpenedParams {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	rate := p.rate
+	if p.actual > 0 {
+		rate = p.actual
+	}
+	return zat.OpenedParams{Format: p.format, Rate: rate, Channels: p.channels}
+}
+
+func (p *testPlayer) ActualSampleRate() int { return p.OpenedParams().Rate }
 
 func (p *testPlayer) Write(pcm []byte) error {
 	p.mu.Lock()
@@ -84,6 +100,20 @@ func rampPCM(frames, channels, bps int) []byte {
 	}
 	return pcm
 }
+
+type testUSBProvider struct {
+	devices []usbplayer.Device
+	req     usbplayer.Request
+	closes  int
+}
+
+func (p *testUSBProvider) Devices() []usbplayer.Device { return p.devices }
+func (p *testUSBProvider) Open(req usbplayer.Request) (usbplayer.Response, error) {
+	p.req = req
+	return usbplayer.Response{FD: 1, Endpoint: 1, Rate: req.Rate, Channels: req.Channels,
+		Subslot: req.Format.BytesPerSample(), FramesPerSecond: 8000, BitPerfect: req.DoP}, nil
+}
+func (p *testUSBProvider) Close() error { p.closes++; return nil }
 
 // --- fake source (server side of one connection) ---
 
@@ -158,6 +188,87 @@ func runClient(c *Client) chan error {
 	done := make(chan error, 1)
 	go func() { done <- c.connectAndServe(context.Background(), "n-1", "secret-1") }()
 	return done
+}
+
+func TestUSBDeviceGone(t *testing.T) {
+	for _, err := range []error{syscall.ENODEV, syscall.EBADF, errors.Join(errors.New("usbfs"), syscall.ENODEV)} {
+		if !usbDeviceGone(err) {
+			t.Fatalf("device-gone error not recognized: %v", err)
+		}
+	}
+	for _, err := range []error{nil, errors.New("underrun"), syscall.EIO, syscall.EPIPE} {
+		if usbDeviceGone(err) {
+			t.Fatalf("ordinary error treated as device removal: %v", err)
+		}
+	}
+}
+
+func TestClearPreferredDevice(t *testing.T) {
+	c := New("", "test", func() (string, string) { return "", "" }, nil)
+	c.SetDevice("usb:gone")
+	c.clearPreferredDevice("usb:other")
+	if c.PreferredDevice() != "usb:gone" {
+		t.Fatal("unrelated device removal cleared the preference")
+	}
+	c.clearPreferredDevice("usb:gone")
+	if c.PreferredDevice() != "" || c.Snapshot().PrefDevice != "" {
+		t.Fatal("removed USB device remained preferred")
+	}
+}
+
+func TestUSBCapabilitiesAndHotplugReport(t *testing.T) {
+	usb := &testUSBProvider{devices: []usbplayer.Device{{
+		ID: "usb:test", Name: "USB DAC", Formats: []zat.Format{zat.S24LE},
+		Rates: []int{768000}, MaxChannels: 2, DoP: true,
+	}}}
+	c := New("127.0.0.1:1", "test", func() (string, string) { return "n", "s" },
+		func() []zat.ALSADevice { return []zat.ALSADevice{{HW: "default"}} }).WithUSBProvider(usb)
+	if c.PreferredDevice() != "usb:test" {
+		t.Fatalf("USB DAC was not preferred: %q", c.PreferredDevice())
+	}
+	caps := c.capabilities()
+	if !caps.DoP || !reflect.DeepEqual(caps.ALSADevices, []string{"default", "usb:test"}) {
+		t.Fatalf("USB capabilities missing: %+v", caps)
+	}
+	s := newSession(c, nil, "n")
+	if report := s.capabilityReport(); report == nil || report.Rates[len(report.Rates)-1] != 768000 {
+		t.Fatalf("first capability report: %+v", report)
+	}
+	if report := s.capabilityReport(); report != nil {
+		t.Fatalf("unchanged capabilities reported again: %+v", report)
+	}
+	usb.devices = nil
+	if report := s.capabilityReport(); report == nil || len(report.ALSADevices) != 1 {
+		t.Fatalf("unplug report: %+v", report)
+	}
+}
+
+func TestSetupAckReportsActualOpenedRate(t *testing.T) {
+	src := newFakeSource(t)
+	defer src.close()
+	fp := &testPlayer{actual: 768000}
+	c := newTestClient(src.addr(), fp)
+	done := runClient(c)
+	src.accept()
+	if fr := src.read(); fr.Type != zat.TypeHello {
+		t.Fatalf("expected HELLO, got %s", fr.Type)
+	}
+	src.send(zat.TypeHelloAck, zat.HelloAck{PrebufferMS: 100})
+	src.send(zat.TypeSetup, zat.Setup{SessionID: "s", TrackID: "t", Format: zat.S16LE,
+		Rate: 44100, Channels: 2, ALSADevice: "hw:0,0"})
+	fr := src.read()
+	if fr.Type != zat.TypeSetupAck {
+		t.Fatalf("expected SETUP_ACK, got %s", fr.Type)
+	}
+	var ack zat.SetupAck
+	if err := json.Unmarshal(fr.Payload, &ack); err != nil {
+		t.Fatal(err)
+	}
+	if !ack.OK || ack.Opened.Rate != 768000 {
+		t.Fatalf("ack did not report opened rate: %+v", ack)
+	}
+	_ = src.conn.Close()
+	<-done
 }
 
 // --- tests ---

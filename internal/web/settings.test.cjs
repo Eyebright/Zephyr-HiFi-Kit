@@ -128,7 +128,7 @@ test("metadata organization apply requires a usable preview, confirmation and id
   assert.deepEqual(posted, [{ confirm: "ORGANIZE", preview_token: "preview-token", skip_unavailable: true }]);
   assert.equal(h.run("SETTINGS.metadataPreview"), null);
   assert.equal(h.run("SETTINGS.busy.has('maintenance')"), false);
-  assert.match(h.elements.get("#metadata-organization-note").innerHTML, /先运行只读预览/);
+  assert.match(h.elements.get("#metadata-organization-note").innerHTML, /先预览，确认后才会修改曲库/);
 
   h.run("SETTINGS.metadataPreview={count:2,estimated_albums:1,unavailable:0,preview_token:'clean-token'}");
   h.fetchHandler = (route, opts) => {
@@ -215,8 +215,8 @@ test("about includes product, existing links, MIT terms and qualified third-part
   const h = harness(); h.open("about");
   assert.match(h.html, /Zephyr HiFi Kit/);
   assert.match(h.html, /和风HiFi音乐播放套件/);
-  assert.match(h.html, /让音乐回归聆听，让管理化繁为简/);
-  assert.match(h.html, /本地 \/ NAS 音乐库、ZAT 音频推流与播放终端/);
+  assert.doesNotMatch(h.html, /让音乐回归聆听，让管理化繁为简/);
+  assert.doesNotMatch(h.html, /本地 \/ NAS 音乐库、ZAT 音频推流与播放终端/);
   for (const url of ["https://www.zephyr.hk", "https://github.com/Eyebright/Zephyr-HiFi-Kit", "https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/LICENSE"]) {
     assert.ok(h.html.includes(`href="${url}" target="_blank" rel="noopener noreferrer"`));
   }

@@ -2,19 +2,19 @@ package library
 
 import (
 	"bytes"
-	"database/sql"
 	"errors"
 	"fmt"
 	"image"
 	"image/jpeg"
 	"image/png"
+	"io"
+	"log/slog"
 	"math"
-	"time"
+	"net/http"
+	"strings"
 
 	"golang.org/x/image/draw"
 	_ "golang.org/x/image/webp" // register WebP decoding for sidecar art
-
-	"hifihub/server/internal/catalog"
 )
 
 // CoverSizes whitelists the thumbnail widths served to the console. Rendering
@@ -30,44 +30,44 @@ type coverVariant struct {
 
 // GetCoverVariant returns a cached resized cover, rendering it from the stored
 // original on first use. Size must be one of CoverSizes.
+//
+// Variants are derived data, so they live in the artwork directory only: no
+// metadata row, no blob column. Two concurrent first requests may render the
+// same thumbnail, and both write identical bytes through the same atomic rename.
 func (s *Service) GetCoverVariant(hash string, size int) (string, []byte, error) {
 	if !CoverSizes[size] {
 		return "", nil, fmt.Errorf("unsupported cover size %d", size)
 	}
-	mime, data, err := s.loadCoverVariant(hash, size)
-	if err == nil {
-		return mime, data, nil
+	if data, ok := s.art.readVariant(hash, size); ok {
+		return coverVariantMIME(data), data, nil
 	}
-	if !errors.Is(err, sql.ErrNoRows) {
+	original, err := s.OpenCover(hash)
+	if err != nil {
 		return "", nil, err
 	}
-	var src []byte
-	if err := s.db.QueryRow(`SELECT data FROM covers WHERE hash=?`, hash).Scan(&src); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return "", nil, catalog.ErrNotFound
-		}
+	defer original.Body.Close()
+	src, err := io.ReadAll(original.Body)
+	if err != nil {
 		return "", nil, err
 	}
 	v, err := renderCoverVariant(src, size)
 	if err != nil {
 		return "", nil, err
 	}
-	if _, err := s.db.Exec(`INSERT OR IGNORE INTO cover_variants(hash,size,mime,width,height,data,created_at)
-		VALUES(?,?,?,?,?,?,?)`, hash, size, v.mime, v.width, v.height, v.data, time.Now().Unix()); err != nil {
-		return "", nil, err
+	// A failed cache write only costs a re-render on the next request.
+	if err := s.art.PutVariant(hash, size, v.data); err != nil {
+		slog.Warn("cache cover variant", "hash", hash, "size", size, "err", err)
 	}
-	// Honour a concurrent insert that won the race.
-	if mime, data, err = s.loadCoverVariant(hash, size); err != nil {
-		return "", nil, err
-	}
-	return mime, data, nil
+	return v.mime, v.data, nil
 }
 
-func (s *Service) loadCoverVariant(hash string, size int) (string, []byte, error) {
-	var mime string
-	var data []byte
-	err := s.db.QueryRow(`SELECT mime,data FROM cover_variants WHERE hash=? AND size=?`, hash, size).Scan(&mime, &data)
-	return mime, data, err
+// coverVariantMIME labels a cached thumbnail read back from disk. Rendering only
+// ever emits PNG or JPEG, so sniffing is both enough and free of metadata.
+func coverVariantMIME(data []byte) string {
+	if mime := http.DetectContentType(data); strings.HasPrefix(mime, "image/") {
+		return mime
+	}
+	return "image/jpeg"
 }
 
 // renderCoverVariant preserves the aspect ratio, never upscales, and re-encodes

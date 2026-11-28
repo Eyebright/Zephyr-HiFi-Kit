@@ -20,7 +20,7 @@ type Caps struct {
 	ALSADeviceInfo []ALSADevice `json:"alsa_device_info,omitempty"`
 	// MQA reports bit-perfect MQA passthrough support (strict ALSA hw path).
 	MQA bool `json:"mqa,omitempty"`
-	// DoP reports DSD-over-PCM passthrough support (strict 24-bit hw path).
+	// DoP reports DSD-over-PCM passthrough support on a verified strict PCM path.
 	DoP bool `json:"dop,omitempty"`
 }
 
@@ -128,6 +128,8 @@ type Status struct {
 	// device list changed since HELLO, so older sources simply ignore it.
 	ALSADevices    []string     `json:"alsa_devices,omitempty"`
 	ALSADeviceInfo []ALSADevice `json:"alsa_device_info,omitempty"`
+	// Caps refreshes formats, rates and hotplugged outputs without reconnecting.
+	Caps *Caps `json:"caps,omitempty"`
 }
 
 // MarshalJSON preserves an explicitly empty hotplug report while omitting nil

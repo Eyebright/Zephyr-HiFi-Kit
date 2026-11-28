@@ -16,10 +16,12 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"strings"
 	"sync"
 	"time"
 
 	"hifihub/agent/internal/player"
+	"hifihub/agent/internal/usbplayer"
 	"hifihub/zat"
 )
 
@@ -56,6 +58,7 @@ type Client struct {
 	creds     func() (nodeID, secret string)
 	devices   func() []zat.ALSADevice
 	newPlayer func() player.Player
+	usb       usbplayer.Provider
 
 	mu         sync.Mutex
 	snap       Snapshot
@@ -81,12 +84,95 @@ func (c *Client) WithPlayerFactory(f func() player.Player) *Client {
 	return c
 }
 
+// WithUSBProvider installs Android's USB host and makes the first DAC preferred.
+func (c *Client) WithUSBProvider(p usbplayer.Provider) *Client {
+	c.usb = p
+	if devs := p.Devices(); c.PreferredDevice() == "" && len(devs) > 0 {
+		c.SetDevice(devs[0].ID)
+	}
+	return c
+}
+
+func (c *Client) playerFor(device string) (player.Player, string) {
+	if strings.HasPrefix(device, "usb:") && c.usb != nil {
+		for _, dev := range c.usb.Devices() {
+			if dev.ID == device {
+				return usbplayer.New(c.usb, device), device
+			}
+		}
+		return c.newPlayer(), "default"
+	}
+	return c.newPlayer(), device
+}
+
+func (c *Client) capabilities() zat.Caps {
+	caps := zat.Caps{
+		Codecs: []string{"pcm"}, Formats: []zat.Format{zat.S16LE, zat.S24LE, zat.S32LE},
+		Rates: []int{44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000, 705600, 768000}, MaxChannels: 2,
+		MQA: player.SupportsBitPerfect(), DoP: player.SupportsBitPerfect(),
+	}
+	if c.devices != nil {
+		for _, d := range c.devices() {
+			caps.ALSADevices = append(caps.ALSADevices, d.HW)
+			caps.ALSADeviceInfo = append(caps.ALSADeviceInfo, d)
+		}
+	}
+	if c.usb != nil {
+		for _, d := range c.usb.Devices() {
+			caps.ALSADevices = append(caps.ALSADevices, d.ID)
+			caps.ALSADeviceInfo = append(caps.ALSADeviceInfo, zat.ALSADevice{HW: d.ID, Name: d.Name})
+			caps.Formats = appendUniqueFormats(caps.Formats, d.Formats)
+			caps.Rates = appendUniqueRates(caps.Rates, d.Rates)
+			if d.MaxChannels > caps.MaxChannels {
+				caps.MaxChannels = d.MaxChannels
+			}
+			caps.DoP = caps.DoP || d.DoP
+		}
+	}
+	return caps
+}
+
+func appendUniqueFormats(dst, src []zat.Format) []zat.Format {
+	for _, f := range src {
+		found := false
+		for _, old := range dst {
+			found = found || old == f
+		}
+		if !found {
+			dst = append(dst, f)
+		}
+	}
+	return dst
+}
+
+func appendUniqueRates(dst, src []int) []int {
+	for _, r := range src {
+		found := false
+		for _, old := range dst {
+			found = found || old == r
+		}
+		if !found {
+			dst = append(dst, r)
+		}
+	}
+	return dst
+}
+
 // SetDevice sets a local preferred ALSA device that overrides the SETUP suggestion.
 func (c *Client) SetDevice(dev string) {
 	c.mu.Lock()
 	c.prefDevice = dev
 	c.mu.Unlock()
 	c.setSnap(func(sn *Snapshot) { sn.PrefDevice = dev })
+}
+
+func (c *Client) clearPreferredDevice(device string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.prefDevice == device {
+		c.prefDevice = ""
+		c.snap.PrefDevice = ""
+	}
 }
 
 // PreferredDevice returns the local device override ("" = use server suggestion).
@@ -200,20 +286,9 @@ func (c *Client) connectAndServe(ctx context.Context, nodeID, secret string) err
 
 	// HELLO -> HELLO_ACK (10s deadline, matching the source).
 	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
-	devs := c.devices()
-	hws := make([]string, 0, len(devs))
-	info := make([]zat.ALSADevice, 0, len(devs))
-	for _, d := range devs {
-		hws = append(hws, d.HW)
-		info = append(info, d)
-	}
 	hello := zat.Hello{
 		NodeID: nodeID, SecretSHA256: secretHash(secret), AgentVersion: c.version,
-		Caps: zat.Caps{
-			Codecs: []string{"pcm"}, Formats: []zat.Format{zat.S16LE, zat.S24LE, zat.S32LE},
-			Rates: []int{44100, 48000, 88200, 96000, 176400, 192000}, MaxChannels: 2,
-			ALSADevices: hws, ALSADeviceInfo: info, MQA: player.SupportsBitPerfect(), DoP: player.SupportsBitPerfect(),
-		},
+		Caps: c.capabilities(),
 	}
 	if err := s.write(zat.TypeHello, hello); err != nil {
 		return fmt.Errorf("hello: %w", err)

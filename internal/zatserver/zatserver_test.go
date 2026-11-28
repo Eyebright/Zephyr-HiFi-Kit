@@ -37,14 +37,29 @@ type harness struct {
 
 func setup(t *testing.T) *harness {
 	t.Helper()
+	return setupServer(t, false)
+}
+
+func setupLocal(t *testing.T) *harness {
+	t.Helper()
+	return setupServer(t, true)
+}
+
+func setupServer(t *testing.T, localAvailable bool) *harness {
+	t.Helper()
 	dir := t.TempDir()
 	st, err := store.Open(filepath.Join(dir, "test.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	nodes := node.New(st, 45*time.Second)
-	lib := library.New(st, mount.NewManager(noopRunner{}, t.TempDir()), "/mnt/zephyr")
-	srv := New("127.0.0.1:0", nodes, lib, st)
+	lib := library.New(st, mount.NewManager(noopRunner{}, t.TempDir()), "/mnt/zephyr", "")
+	var srv *Server
+	if localAvailable {
+		srv = newServer("127.0.0.1:0", nodes, lib, st, nil, true)
+	} else {
+		srv = New("127.0.0.1:0", nodes, lib, st)
+	}
 	if err := srv.Listen(); err != nil {
 		t.Fatal(err)
 	}

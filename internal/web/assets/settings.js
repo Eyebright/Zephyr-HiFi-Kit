@@ -51,14 +51,14 @@ const SETTINGS = {
   maintenance: null, metadataPreview: null, metadataSeq: 0, observer: null, pendingJump: ""
 };
 const SETTINGS_SECTIONS = settingsTranslatedList([
-  ["profile", "管理员与偏好", "user", "管理员称呼、会话安全与首次使用引导"],
-  ["authorization", "授权信息", "shield", "终端席位、许可证扩容与验签公钥"],
-  ["folders", "音乐文件夹", "folder", "服务端本地目录与 NAS 音乐源"],
-  ["devices", "音频设备", "speaker", "播放终端与每台设备的激活、命名、DSD 输出与均衡"],
-  ["packages", "软件包与源", "box", "应用版本、软件包、签名与安装源；安装执行见音频设备"],
-  ["maintenance", "备份与维护", "database", "服务端自升级、音乐数据备份、恢复与操作日志清理"],
-  ["about", "关于我们", "info", "产品介绍、服务端版本、许可与第三方实现来源"]
-], [1, 3]);
+  ["profile", "管理员与偏好", "user"],
+  ["authorization", "授权信息", "shield"],
+  ["folders", "音乐文件夹", "folder"],
+  ["devices", "音频设备", "speaker"],
+  ["packages", "软件包与源", "box"],
+  ["maintenance", "备份与维护", "database"],
+  ["about", "关于我们", "info"]
+], [1]);
 const SETTINGS_LEGACY_MANAGE = new Set([
   "lic-open", "lic-submit", "key-import", "key-import-submit", "key-trust", "node-auth", "node-revoke", "goto-add-node",
   "app-create", "app-create-submit", "app-upload", "app-import-local", "app-import-local-submit", "up-submit", "ver-ban",
@@ -122,9 +122,9 @@ function shellSettings(languageOnly = false) {
   const section = SETTINGS_SECTIONS.find(x => x[0] === SETTINGS.section) || SETTINGS_SECTIONS[0];
   SETTINGS.section = section[0];
   const anchors = `<nav class="settings-anchors" aria-label="${esc(settingsT("设置分区"))}">${SETTINGS_SECTIONS.map(([id, name]) => `<button class="chip ${id === section[0] ? "active" : ""}" data-act="settings-anchor" data-anchor="${esc(id)}" aria-pressed="${id === section[0]}">${esc(name)}</button>`).join("")}</nav>`;
-  const blocks = SETTINGS_SECTIONS.map(([id, name, ic, desc]) => settingsHTML`<section class="settings-block" id="settings-block-${id}"><header class="settings-section-heading"><h2>${icon(ic, 20)}${esc(name)}</h2><p>${esc(desc)}</p></header><div id="settings-content-${id}">${settingsSectionShell(id)}</div></section>`).join("");
+  const blocks = SETTINGS_SECTIONS.map(([id, name, ic]) => settingsHTML`<section class="settings-block" id="settings-block-${id}"><header class="settings-section-heading"><h2>${icon(ic, 20)}${esc(name)}</h2></header><div id="settings-content-${id}">${settingsSectionShell(id)}</div></section>`).join("");
   return settingsHTML`<div id="settings-page" class="settings-page">
-    <header class="page-head"><div><span class="settings-eyebrow">Zephyr HiFi Kit / 设置</span><h1>设置</h1><p class="ph-sub">音乐来源、播放能力与服务端管理，集中在这里。</p></div><div class="ph-actions">${settingsButton("settings-refresh", "刷新状态", { icon: "refresh" })}</div></header>
+    <header class="page-head"><div><span class="settings-eyebrow">Zephyr HiFi Kit / 设置</span><h1>设置</h1></div><div class="ph-actions">${settingsButton("settings-refresh", "刷新状态", { icon: "refresh" })}</div></header>
     <div class="settings-layout"><div class="settings-main"><section id="settings-admin" class="card settings-admin" aria-label="管理员解锁">${settingsNote("正在检查管理员会话…")}</section>
       ${anchors}
       <div id="settings-section-error" role="status" aria-live="polite"></div>
@@ -186,8 +186,8 @@ function settingsSyncSpy() {
 function settingsSectionShell(id = SETTINGS.section) {
   switch (id) {
     case "profile": return typeof experienceProfileShell === "function" ? experienceProfileShell() : settingsNote("管理员资料界面尚未加载，请刷新页面。", "warn");
-    case "authorization": return settingsNote("服务端内置 3 台终端席位，日常无需许可证；席位扩容已收进高级项。此处公钥仅用于验证第三方签名的应用包，不生成、上传或导出签发私钥。") + shellKeys();
-    case "packages": return settingsNote("这里只维护应用版本、软件包、签名与安装源；安装执行请前往「音频设备」。当前交付支持 Linux DEB、APT 与受支持的 Linux 归档包，架构相同不代表操作系统兼容：Windows/macOS 文件不能当作 Linux 可安装包。") + settingsHTML`<section class="card"><div class="settings-card-head"><h3>${icon("globe", 17)} 安装源管理</h3>${settingsButton("apt-sources", "安装源管理", { icon: "globe" })}</div><p>可只读浏览 APT 安装源，添加或删除源需解锁管理员。应用名仍打开原版本与入库流程；BOM 高级管理保留在下方，不在这里执行终端安装。</p></section>` + shellCatalog();
+    case "authorization": return settingsNote("公钥仅用于验签；签发私钥不生成、上传或导出。") + shellKeys();
+    case "packages": return settingsHTML`<section class="card"><div class="settings-card-head"><h3>${icon("globe", 17)} 安装源管理</h3>${settingsButton("apt-sources", "安装源管理", { icon: "globe" })}</div></section>` + shellCatalog();
     case "maintenance": return settingsMaintenanceShell();
     case "about": return settingsAboutShell();
     case "devices": return typeof shellNodes === "function" ? shellNodes() : settingsNote("音频设备界面尚未加载，请刷新页面。", "warn");
@@ -205,19 +205,19 @@ function settingsPaintSession() {
   if (el.dataset.signature === signature) return;
   el.dataset.signature = signature;
   if (!session) {
-    el.innerHTML = settingsHTML`<h3>${icon("lock", 17)} 管理员解锁</h3>${settingsNote(SETTINGS.sessionError || "正在检查管理员会话…", SETTINGS.sessionError ? "err" : "info")}<p>会话状态未确认，管理操作保持锁定；授权摘要、音乐源和软件包仍可浏览。</p>${settingsButton("settings-session-refresh", "重新检查")}`;
+    el.innerHTML = settingsHTML`<h3>${icon("lock", 17)} 管理员解锁</h3>${settingsNote(SETTINGS.sessionError || "正在检查管理员会话…", SETTINGS.sessionError ? "err" : "info")}${settingsButton("settings-session-refresh", "重新检查")}`;
     return;
   }
   if (session.authenticated) {
-    el.innerHTML = settingsHTML`<div class="settings-card-head"><h3>${icon("unlock", 17)} 管理员已解锁</h3>${settingsBadge("会话已认证", "ok")}</div><p>身份由服务端 HttpOnly Cookie 管理，不在浏览器存储密码。离开共享电脑前请锁定。</p>${settingsButton("settings-logout", SETTINGS.authBusy ? "正在锁定…" : "锁定管理员", { blocked: SETTINGS.authBusy, icon: "lock" })}`;
+    el.innerHTML = settingsHTML`<div class="settings-card-head"><h3>${icon("unlock", 17)} 管理员已解锁</h3>${settingsBadge("会话已认证", "ok")}</div><p>离开共享电脑前请锁定。</p>${settingsButton("settings-logout", SETTINGS.authBusy ? "正在锁定…" : "锁定管理员", { blocked: SETTINGS.authBusy, icon: "lock" })}`;
     return;
   }
   const setup = !session.configured, canSubmit = session.secure_context && (!setup || session.can_setup);
   el.innerHTML = settingsHTML`<div class="settings-card-head"><h3>${icon("lock", 17)} 管理员解锁</h3>${settingsBadge("只读浏览", "warn")}</div>
-    <p>${esc(settingsT(setup ? "首次必须在服务端本机 localhost 设置管理员密码，至少 12 个字符。远程访问不能完成首次设置。" : "输入管理员密码以管理音乐源、授权与维护。不会读取已有密码、保存到本地存储或写入日志。"))}</p>
+    <p>${esc(settingsT(setup ? "首次必须在服务端本机 localhost 设置管理员密码，至少 12 个字符。远程访问不能完成首次设置。" : "输入管理员密码以解锁管理操作。"))}</p>
     ${!session.secure_context ? settingsNote("远程明文 HTTP 不能登录。请使用 HTTPS，或在服务端本机通过 localhost 访问。", "warn") : setup && !session.can_setup ? settingsNote("尚未设置密码，请先在服务端 localhost 完成首次设置。", "warn") : ""}
     ${canSubmit ? settingsHTML`<form data-settings-form="settings-auth-submit" class="settings-auth-form${setup ? " settings-setup-form" : ""}">${settingsAuthFields(setup)}${settingsButton("settings-auth-submit", SETTINGS.authBusy ? "正在验证…" : setup ? "设置并验证会话" : "解锁管理员", { className: "primary", blocked: SETTINGS.authBusy })}</form>` : ""}
-    <div id="settings-auth-error" role="status" aria-live="polite"></div><p class="settings-small">未解锁仍可浏览摘要与能力；管理操作由服务端再次校验。</p>`;
+    <div id="settings-auth-error" role="status" aria-live="polite"></div>`;
 }
 async function settingsRefreshSession(duringAuth = false) {
   if (SETTINGS.authBusy && !duringAuth) return SETTINGS.session;
@@ -352,10 +352,10 @@ async function refreshSettings() {
 }
 
 function settingsFoldersShell() {
-  return settingsHTML`<section class="card"><h3>${icon("plus", 16)} 添加音乐源</h3><p>本地指运行音乐服务的主机，不是当前浏览器所在电脑。目录只建立索引，不上传原音频。</p>
+  return settingsHTML`<section class="card"><h3>${icon("plus", 16)} 添加音乐源</h3><p>请输入服务端上的绝对目录。</p>
     <form data-settings-form="settings-local-add" class="settings-source-add"><fieldset data-settings-admin data-settings-task="local" ${settingsAdmin() ? "" : "disabled"}><label class="field" for="settings-local-path"><span>服务端绝对目录</span><input id="settings-local-path" class="inp mono" placeholder="例如 /srv/music 或 D:\\Music" required></label>${settingsButton("settings-local-add", "添加本地目录", { icon: "plus", admin: true, task: "local", className: "primary" })}</fieldset></form>
-    <div class="settings-card-foot"><span>音乐存放在 NAS 或 SMB 共享？</span>${settingsButton("settings-nas-add", "添加 NAS 共享", { icon: "folder", admin: true })}</div><div id="settings-folder-error" role="status" aria-live="polite"></div></section>
-    <section class="card"><div class="settings-card-head"><h3>已配置音乐源</h3><span id="settings-source-count" class="settings-small">正在读取…</span></div><div id="settings-sources">${settingsNote("正在读取音乐源…")}</div><div id="settings-count-note"></div><p class="settings-small">索引保存在本服务端：重复添加同一地址会复用已有曲目，默认“更新扫描”只重读新增或变化的文件。停用或移除并保留索引后可重新连接；离线与扫描失败不会清空索引。跨服务端请使用音乐 JSON 备份恢复，原音频始终保留在目录中。</p></section>
+    <div class="settings-card-foot">${settingsButton("settings-nas-add", "添加 NAS 共享", { icon: "folder", admin: true })}</div><div id="settings-folder-error" role="status" aria-live="polite"></div></section>
+    <section class="card"><div class="settings-card-head"><h3>已配置音乐源</h3><span id="settings-source-count" class="settings-small">正在读取…</span></div><div id="settings-sources">${settingsNote("正在读取音乐源…")}</div><div id="settings-count-note"></div><p class="settings-small">同一地址会复用索引；跨服务端请使用音乐 JSON 备份。</p></section>
     <section id="settings-folder-editor" class="card hidden" aria-label="编辑音乐源"></section>`;
 }
 function settingsMountKind(m) { return m.kind === "local" ? "local" : "smb"; }
@@ -455,7 +455,7 @@ async function settingsMountTest(id) {
     const result = await api("POST", `/mounts/${enc(id)}/test`, {});
     if (result?.id !== id) throw new Error("连接检测未返回成功确认，请刷新后重试。");
     const target = Array.from(document.querySelectorAll("[data-settings-test-result]")).find(el => el.dataset.settingsTestResult === id);
-    const message = "目录可读取。检测未更改挂载状态，也未扫描或清除现有曲目。";
+    const message = "目录可读取；未更改挂载或扫描状态。";
     if (target) target.innerHTML = settingsNote(message);
     settingsToast("连接检测请求已完成", "ok");
   } catch (e) { await settingsFailure(e, "settings-folder-error"); }
@@ -470,7 +470,7 @@ function settingsEditMount(id, languageOnly = false) {
   const encoding = mount.text_encoding || "auto";
   const encodingField = settingsHTML`<label class="field" for="settings-edit-encoding"><span>${esc(settingsT("标签/文件名编码"))}</span><select class="inp" id="settings-edit-encoding">${[["auto", "自动（推荐）"], ["utf-8", "UTF-8"], ["gbk", "简体中文（GBK）"], ["big5", "繁体中文（Big5）"], ["shift_jis", "日文（Shift-JIS）"], ["windows-1251", "俄文（Windows-1251）"]].map(([v, label]) => settingsHTML`<option value="${v}"${v === encoding ? " selected" : ""}>${esc(settingsT(label))}</option>`).join("")}</select><div class="f-hint">${esc(settingsT("编码变更后请执行全量重扫以更新已索引的元数据。"))}</div></label>`;
   el.classList.remove("hidden");
-  el.innerHTML = settingsHTML`<div class="settings-card-head"><h3>${esc(settingsT("编辑{source}", { source: settingsT(local ? "本地目录" : " NAS 共享") }))}</h3>${settingsButton("settings-mount-edit-cancel", "关闭")}</div><p>当前服务端不允许将现有索引迁到其他目录：更换实际路径或共享位置请添加新源并重扫。更改 NAS 凭据或选项前请先卸载；密码留空保留，不会读取已保存密码。</p><form data-settings-form="settings-mount-save" data-id="${esc(id)}"><fieldset data-settings-admin data-settings-task="edit:${esc(id)}"><div class="settings-form-grid">${local ? field("path", "服务端绝对目录（位置不可修改）", mount.target) + field("label", "音乐源名称", mount.share) : field("host", "主机", mount.host) + field("share", "共享名", mount.share) + field("username", "用户名（空为 guest）", mount.username) + field("password", "密码（留空保留）", "", "password") + field("domain", "域", mount.domain) + settingsHTML`<label class="field" for="settings-edit-version"><span>SMB 版本</span><select class="inp" id="settings-edit-version">${["3.0", "3.1.1", "2.1", "2.0", "1.0"].map(v => settingsHTML`<option${v === (mount.version || "3.0") ? " selected" : ""}>${v}</option>`).join("")}</select></label>`}${encodingField}</div>${local ? "" : settingsHTML`<label class="settings-checkbox"><input id="settings-edit-writable" type="checkbox" ${mount.writable ? "checked" : ""}>允许写入共享（曲库仅读取；默认只读）</label>`}<div id="settings-edit-error" role="status"></div>${settingsButton("settings-mount-save", "保存音乐源", { id, admin: true, task: "edit:" + id, className: "primary", icon: "check" })}</fieldset></form>`;
+  el.innerHTML = settingsHTML`<div class="settings-card-head"><h3>${esc(settingsT("编辑{source}", { source: settingsT(local ? "本地目录" : " NAS 共享") }))}</h3>${settingsButton("settings-mount-edit-cancel", "关闭")}</div><p>更换位置请添加新源并重扫；修改 NAS 凭据前请先卸载。密码留空保留。</p><form data-settings-form="settings-mount-save" data-id="${esc(id)}"><fieldset data-settings-admin data-settings-task="edit:${esc(id)}"><div class="settings-form-grid">${local ? field("path", "服务端绝对目录（位置不可修改）", mount.target) + field("label", "音乐源名称", mount.share) : field("host", "主机", mount.host) + field("share", "共享名", mount.share) + field("username", "用户名（空为 guest）", mount.username) + field("password", "密码（留空保留）", "", "password") + field("domain", "域", mount.domain) + settingsHTML`<label class="field" for="settings-edit-version"><span>SMB 版本</span><select class="inp" id="settings-edit-version">${["3.0", "3.1.1", "2.1", "2.0", "1.0"].map(v => settingsHTML`<option${v === (mount.version || "3.0") ? " selected" : ""}>${v}</option>`).join("")}</select></label>`}${encodingField}</div>${local ? "" : settingsHTML`<label class="settings-checkbox"><input id="settings-edit-writable" type="checkbox" ${mount.writable ? "checked" : ""}>允许写入共享（曲库仅读取；默认只读）</label>`}<div id="settings-edit-error" role="status"></div>${settingsButton("settings-mount-save", "保存音乐源", { id, admin: true, task: "edit:" + id, className: "primary", icon: "check" })}</fieldset></form>`;
   for (const id of ["settings-edit-path", "settings-edit-host", "settings-edit-share"]) { const input = $("#" + id); if (input) input.readOnly = true; }
   settingsApplyAccess();
   if (!languageOnly) { el.scrollIntoView({ behavior: "smooth", block: "nearest" }); $(local ? "#settings-edit-label" : "#settings-edit-username")?.focus(); }
@@ -513,10 +513,10 @@ function settingsAboutShell() {
     ["Qobuz Connect", "qbzd 厂商组件，bit-perfect 端点；公开获取渠道为厂商官方发布，非开源，受厂商许可约束；经签名本地包导入安装。"],
     ["ZAT", "Zephyr HiFi Kit 自有音频传输实现，随本项目源代码公开，采用 MIT 许可。"]
   ];
-  return settingsHTML`<section class="card"><h3>${icon("music", 17)} Zephyr HiFi Kit</h3><p>和风HiFi音乐播放套件</p><p>让音乐回归聆听，让管理化繁为简。</p><p>面向家庭与小型商用 Hi-Fi 场景的音乐服务与终端推送平台，集中管理本地 / NAS 音乐库、ZAT 音频推流与播放终端。</p>
-      <p>服务端版本：<strong id="settings-about-version" class="mono" role="status" aria-live="polite">未获取</strong></p><p class="settings-small">版本由当前服务端报告；未获取时可点击“刷新状态”重试。</p>
+  return settingsHTML`<section class="card"><h3>${icon("music", 17)} Zephyr HiFi Kit</h3><p>和风HiFi音乐播放套件</p>
+      <p>服务端版本：<strong id="settings-about-version" class="mono" role="status" aria-live="polite">未获取</strong></p>
       <p><a href="https://www.zephyr.hk" target="_blank" rel="noopener noreferrer">官方网站</a> · <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit" target="_blank" rel="noopener noreferrer">源代码仓库</a></p></section>
-    <section class="card" aria-labelledby="settings-component-title"><h3 id="settings-component-title">${icon("speaker", 17)} 组件来源与获取渠道</h3><p>开源项目、厂商公开发布及自有实现的来源如下，未提供的组件另行注明。</p><dl class="settings-component-list">${components.map(([name, source]) => settingsHTML`<div><dt>${esc(settingsT(name))}</dt><dd>${esc(settingsT(source))}</dd></div>`).join("")}</dl></section>
+    <section class="card" aria-labelledby="settings-component-title"><h3 id="settings-component-title">${icon("speaker", 17)} 组件来源与获取渠道</h3><dl class="settings-component-list">${components.map(([name, source]) => settingsHTML`<div><dt>${esc(settingsT(name))}</dt><dd>${esc(settingsT(source))}</dd></div>`).join("")}</dl></section>
     <section class="card" aria-labelledby="settings-plugin-title"><h3 id="settings-plugin-title">${icon("box", 17)} 智能体插件（MCP）</h3><p>${esc(settingsT("hifihub-player 把本服务端封装为 MCP 服务，供外部智能体检索曲库并控制播放，共 21 个工具：终端与播放设备、队列与播放模式、音量、跳转、每设备均衡与曲库检索。"))}</p><p>${esc(settingsT("插件版本独立于服务端版本号；安装包与服务端同版本发布。"))}</p><dl class="settings-component-list">${[["Windows amd64", "Zephyr-HiFi-Kit-mcp-plugin-<server-version>-windows-amd64.zip"], ["Linux amd64", "Zephyr-HiFi-Kit-mcp-plugin-<server-version>-linux-amd64.zip"], ["Linux arm64", "Zephyr-HiFi-Kit-mcp-plugin-<server-version>-linux-arm64.zip"]].map(([platform, asset]) => settingsHTML`<div><dt>${esc(platform)}</dt><dd class="mono">${esc(asset)}</dd></div>`).join("")}</dl><p>${esc(settingsT("解压后把 hifihub-player 目录放入智能体的插件目录即可；包内 .mcp.json 已按平台指向对应可执行文件，并附 SHA256SUMS 供自校验。"))}</p><p>${esc(settingsT("默认连接本机 http://127.0.0.1:8080 并自动取得管理会话；远程部署需自行设置 HIFIHUB_BASE_URL 与 HIFIHUB_SESSION_COOKIE。"))}</p><p class="settings-small">${esc(settingsT("若当前版本的下载页尚无该资产，可用 sh scripts/build-plugin.sh 从源码构建。"))}</p><p><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/latest" target="_blank" rel="noopener noreferrer">${esc(settingsT("下载与校验和"))}</a> · <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/tree/main/plugins/hifihub-player" target="_blank" rel="noopener noreferrer">${esc(settingsT("插件说明与源码"))}</a></p></section>
     <section class="card settings-disclaimer" aria-labelledby="settings-disclaimer-title"><h3 id="settings-disclaimer-title">${icon("info", 17)} 免责声明</h3><ul class="settings-disclaimer-list">
       <li><strong>许可与归属：</strong>本项目采用 <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT 许可</a>，复制或分发时须保留版权声明及许可声明。第三方组件遵循各自许可，项目、产品名、协议名及商标归各自权利人所有。</li>
@@ -537,15 +537,15 @@ async function settingsRefreshAbout(current) {
 }
 
 function settingsMaintenanceShell() {
-  return settingsHTML`<section class="card" aria-label="服务端自升级"><p>这里只管理服务端自升级；检查、应用更新与自动升级开关均需管理员解锁。终端 Agent 升级策略请前往「音频设备」的高级维护。</p><div id="upd-body" data-update-scope="server"><div id="upd-server"></div></div></section>
+  return settingsHTML`<section class="card" aria-label="服务端自升级"><div id="upd-body" data-update-scope="server"><div id="upd-server"></div></div></section>
     <section class="card"><h3>音乐数据概况</h3><div id="settings-maintenance-counts" class="settings-count-grid">${settingsNote("解锁管理员后读取维护统计。")}</div></section>
-    <section class="card"><h3>${icon("edit", 17)} ${settingsT("音乐分类整理")}</h3><p>${settingsT("先读取音频内嵌标签，再用保守目录规则补齐缺失字段；保留有效标签，不把平铺单曲合并为一张专辑。不会修改音频文件，也不会联网识别。")}</p><div class="settings-maintenance-row"><div><strong>${settingsT("未分类曲目整理")}</strong><p>${settingsT("先预览预计形成的专辑分组、未识别曲目与收藏影响，确认后才回填曲库。")}</p></div><span class="acts">${settingsButton("metadata-preview", "只读预览", { admin: true, task: "maintenance", icon: "eye" })}${settingsHTML`<button id="metadata-apply" type="button" class="btn danger sm" data-act="metadata-apply" data-settings-admin data-settings-task="maintenance" disabled>${settingsT("按预览整理…")}</button>`}</span></div><div id="metadata-organization-note" class="settings-small" role="status" aria-live="polite">${settingsT("先运行只读预览；确认前不会修改曲库。")}</div></section>
-    <section class="card"><h3>${icon("edit", 17)} 标签编码修复</h3><p>自动用文件名与上级目录修复被写成 “?” 的标题、艺术家与专辑，先预览影响数量再修复。原始音频与曲目 ID 不变。</p><div class="settings-maintenance-row"><div><strong>乱码标签回填</strong><p>仅修改损坏字段；无文件名/目录可依据的字段保持原样。</p></div><span class="acts">${settingsButton("text-repair-preview", "预览乱码修复", { icon: "eye" })}${settingsButton("text-repair-apply", "修复乱码标签…", { admin: true, task: "maintenance", className: "danger sm" })}</span></div><div id="text-repair-note" class="settings-small" role="status"></div></section>
+    <section class="card"><h3>${icon("edit", 17)} ${settingsT("音乐分类整理")}</h3><p>${settingsT("只补齐曲库标签，不修改音频，不联网识别。")}</p><div class="settings-maintenance-row"><div><strong>${settingsT("未分类曲目整理")}</strong><p>${settingsT("预览专辑分组与未识别曲目；确认后回填。")}</p></div><span class="acts">${settingsButton("metadata-preview", "只读预览", { admin: true, task: "maintenance", icon: "eye" })}${settingsHTML`<button id="metadata-apply" type="button" class="btn danger sm" data-act="metadata-apply" data-settings-admin data-settings-task="maintenance" disabled>${settingsT("按预览整理…")}</button>`}</span></div><div id="metadata-organization-note" class="settings-small" role="status" aria-live="polite">${settingsT("先预览，确认后才会修改曲库。")}</div></section>
+    <section class="card"><h3>${icon("edit", 17)} 标签编码修复</h3><div class="settings-maintenance-row"><div><strong>乱码标签回填</strong><p>仅修改损坏字段，原音频与曲目 ID 不变。</p></div><span class="acts">${settingsButton("text-repair-preview", "预览乱码修复", { icon: "eye" })}${settingsButton("text-repair-apply", "修复乱码标签…", { admin: true, task: "maintenance", className: "danger sm" })}</span></div><div id="text-repair-note" class="settings-small" role="status"></div></section>
     <div id="settings-maintenance-error" role="status" aria-live="polite"></div>
-    <section class="card"><h3>${icon("download", 17)} 音乐数据备份</h3><p>下载音乐 JSON：包括源的非凭据配置、曲库、封面、播放列表与播放历史。不包含账号凭据、终端身份、许可证、签发私钥或原音频。</p><p class="settings-small">备份中可能包含音乐目录、曲目及收听记录，请妥善保管。</p>${settingsButton("settings-backup", "下载音乐 JSON 备份", { admin: true, task: "maintenance", icon: "download", className: "primary" })}</section>
-    <section class="card settings-danger-zone"><h3>${icon("upload", 17)} 从备份恢复</h3><p>恢复会覆盖当前音乐数据。建议先下载备份；不会恢复凭据或原音频，恢复后请检查目录路径、NAS 凭据并按需重扫。恢复前请停止播放并卸载所有 SMB 共享。</p><fieldset data-settings-admin data-settings-task="maintenance" ${settingsAdmin() ? "" : "disabled"}><label class="field" for="settings-restore-file"><span>选择音乐 JSON 备份（最大 64 MiB）</span><input id="settings-restore-file" class="inp" type="file" accept=".json,application/json" data-change="settings-restore-file"></label><p id="settings-restore-file-note" class="settings-small" role="status">只在你选择文件并点击恢复后读取内容。</p>${settingsButton("settings-restore", "恢复并覆盖音乐数据…", { admin: true, task: "maintenance", className: "danger" })}</fieldset></section>
-    <section class="card"><h3>清理音乐数据</h3><div class="settings-maintenance-row"><div><strong>孤立封面</strong><p>清理不再被曲库或播放历史引用的封面缓存，不删除原音频。</p></div>${settingsButton("settings-cleanup", "清理孤立封面…", { admin: true, task: "maintenance", kind: "orphan-covers" })}</div><div class="settings-maintenance-row"><div><strong>曲库索引</strong><p>清空曲库索引，不删除原音频、播放历史或播放列表。列表中的曲目可能显示缺失，需重扫源。播放中拒绝清理。</p></div>${settingsButton("settings-cleanup", "清空曲库索引…", { admin: true, task: "maintenance", kind: "catalog", className: "danger sm" })}</div></section>
-    <section class="card"><h3>${icon("audit", 17)} 操作日志清理</h3><p>仅清理所选日期之前的数据库操作日志，不清理进程文件日志。截止日期必须早于今天；截止点为浏览器本地时区该日 00:00，服务端会再次校验。</p><fieldset data-settings-admin data-settings-task="maintenance" ${settingsAdmin() ? "" : "disabled"}><label class="field settings-date-field" for="settings-audit-before"><span>保留此日期及之后的操作日志</span><input id="settings-audit-before" class="inp" type="date" required></label>${settingsButton("settings-cleanup", "按日期清理操作日志…", { admin: true, task: "maintenance", kind: "audit", className: "danger sm" })}</fieldset></section>`;
+    <section class="card"><h3>${icon("download", 17)} 音乐数据备份</h3><p>包含音乐源配置、曲库、封面记录、播放列表与播放历史；不含凭据、终端身份、许可证、私钥或原音频。</p><p class="settings-small">封面文件不在 JSON 中；整机迁移请同时备份 artwork 目录。</p><p class="settings-small">备份可能包含目录与收听记录，请妥善保管。</p>${settingsButton("settings-backup", "下载音乐 JSON 备份", { admin: true, task: "maintenance", icon: "download", className: "primary" })}</section>
+    <section class="card settings-danger-zone"><h3>${icon("upload", 17)} 从备份恢复</h3><p>恢复会覆盖当前音乐数据。请先备份，并停止播放、卸载所有 SMB 共享。不会恢复凭据、封面文件或原音频；恢复后请检查目录并重扫。</p><fieldset data-settings-admin data-settings-task="maintenance" ${settingsAdmin() ? "" : "disabled"}><label class="field" for="settings-restore-file"><span>选择音乐 JSON 备份（最大 64 MiB）</span><input id="settings-restore-file" class="inp" type="file" accept=".json,application/json" data-change="settings-restore-file"></label><p id="settings-restore-file-note" class="settings-small" role="status">只在你选择文件并点击恢复后读取内容。</p>${settingsButton("settings-restore", "恢复并覆盖音乐数据…", { admin: true, task: "maintenance", className: "danger" })}</fieldset></section>
+    <section class="card"><h3>清理音乐数据</h3><div class="settings-maintenance-row"><div><strong>孤立封面</strong><p>删除无引用封面，不删除原音频。</p></div>${settingsButton("settings-cleanup", "清理孤立封面…", { admin: true, task: "maintenance", kind: "orphan-covers" })}</div><div class="settings-maintenance-row"><div><strong>曲库索引</strong><p>清空索引后需重扫；原音频、播放历史与播放列表不变。</p></div>${settingsButton("settings-cleanup", "清空曲库索引…", { admin: true, task: "maintenance", kind: "catalog", className: "danger sm" })}</div></section>
+    <section class="card"><h3>${icon("audit", 17)} 操作日志清理</h3><p>仅删除此日期之前的数据库操作日志，不影响进程日志。</p><fieldset data-settings-admin data-settings-task="maintenance" ${settingsAdmin() ? "" : "disabled"}><label class="field settings-date-field" for="settings-audit-before"><span>保留此日期及之后的操作日志</span><input id="settings-audit-before" class="inp" type="date" required></label>${settingsButton("settings-cleanup", "按日期清理操作日志…", { admin: true, task: "maintenance", kind: "audit", className: "danger sm" })}</fieldset></section>`;
 }
 async function settingsRefreshMaintenance(current) {
   if (!settingsAdmin()) {
@@ -578,7 +578,7 @@ function settingsPaintMaintenance() {
   }
   const counts = result?.counts || result, el = $("#settings-maintenance-counts"); if (!el) return;
   const mb = n => (Number(n) / 1048576).toFixed(1) + " MB";
-  const tiles = [["mounts", "音乐源"], ["history", "历史记录"], ["covers", "封面"], ["audit", "操作日志"], ["covers_bytes", "封面占用", mb], ["covers_orphan", "孤立封面"], ["lyrics", "歌词缓存"], ["lyrics_bytes", "歌词占用", mb], ["lyrics_synced", "同步歌词"]];
+  const tiles = [["mounts", "音乐源"], ["history", "历史记录"], ["covers", "封面"], ["audit", "操作日志"], ["covers_bytes", "封面占用", mb], ["covers_orphan", "孤立封面"], ["covers_missing", "封面文件缺失"], ["lyrics", "歌词缓存"], ["lyrics_bytes", "歌词占用", mb], ["lyrics_synced", "同步歌词"]];
   el.innerHTML = tiles.map(([key, label, fmt]) => settingsHTML`<div class="settings-count"><span>${esc(settingsT(label))}</span><strong>${typeof counts?.[key] === "number" && Number.isFinite(counts[key]) && counts[key] >= 0 ? esc(fmt ? fmt(counts[key]) : settingsNumber(counts[key])) : "—"}</strong></div>`).join("");
 }
 async function settingsEnsureIdle() {
@@ -616,7 +616,7 @@ async function settingsRestore() {
   try {
     try { backup = JSON.parse(await file.text()); } catch (e) { throw new Error("无法读取或解析 JSON 备份，请检查文件；当前数据未更改。"); }
     if (!backup || typeof backup !== "object" || Array.isArray(backup)) throw new Error("备份必须是音乐 JSON 对象；版本与字段由服务端进一步校验。");
-    const confirmed = await confirmDlg({ title: settingsT("覆盖音乐数据？"), message: settingsT("将用 {name} 覆盖当前音乐源配置、曲库、封面、播放列表和历史。凭据与原音频不在备份内。请确认已备份当前音乐数据，且所有终端已停止播放。", { name: file.name }), okText: settingsT("恢复并覆盖") });
+    const confirmed = await confirmDlg({ title: settingsT("覆盖音乐数据？"), message: settingsT("将用 {name} 覆盖当前音乐源配置、曲库、封面记录、播放列表和历史。凭据、封面图片与原音频不在备份内。请确认已备份当前音乐数据，且所有终端已停止播放。", { name: file.name }), okText: settingsT("恢复并覆盖") });
     if (!confirmed || !input.isConnected || !settingsRequireAdmin()) return;
     await settingsEnsureIdle();
     const result = await api("POST", "/settings/restore", { confirm: "RESTORE", backup });
@@ -637,7 +637,7 @@ function settingsPaintMetadataOrganization() {
   const ready = !!preview && typeof preview.preview_token === "string" && !!preview.preview_token && Number.isFinite(preview.count) && preview.count > 0;
   if (ready) apply.dataset.settingsBlocked = "false"; else apply.dataset.settingsBlocked = "true";
   settingsApplyAccess();
-  if (!preview) { note.innerHTML = settingsNote("先运行只读预览；确认前不会修改曲库。"); return; }
+  if (!preview) { note.innerHTML = settingsNote("先预览，确认后才会修改曲库。"); return; }
   if (!Number.isFinite(preview.count) || preview.count < 0) { note.innerHTML = settingsNote("分类预览结果无效，请重新预览。", "err"); return; }
   const blocks = [];
   if (!preview.count) {
@@ -739,7 +739,7 @@ async function settingsCleanup(kind) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(before) || before <= 0 || before >= today) { settingsError("settings-maintenance-error", "请选择早于今天的有效操作日志截止日期。"); return; }
   }
   const messages = {
-    "orphan-covers": ["清理孤立封面？", "只删除不再被引用的封面缓存，不删除原音频。"],
+    "orphan-covers": ["清理孤立封面？", "只删除不再被引用的封面记录与图片文件，不删除原音频。"],
     catalog: ["清空曲库索引？", "将清空曲库索引，不删除原音频、播放历史或播放列表。列表中的曲目可能暂时缺失，需重新扫描音乐源。播放中拒绝执行。"],
     audit: ["清理操作日志？", settingsT("将删除 {date} 00:00（浏览器本地时区）之前的数据库操作日志，无法撤销。不清理进程文件日志。", { date })]
   };

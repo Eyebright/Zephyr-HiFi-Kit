@@ -19,6 +19,11 @@ class ZatService : Service() {
 
     private var wakeLock: PowerManager.WakeLock? = null
 
+    override fun onCreate() {
+        super.onCreate()
+        UsbPlaybackHost.get(this).attach()
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {

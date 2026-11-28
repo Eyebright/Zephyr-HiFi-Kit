@@ -28,6 +28,7 @@ object ZatCore {
     private external fun nativeUsbRates(rangeHex: String): String
     private external fun nativeUsbPlan(devHex: String, cfgHex: String, obsJSON: String): String
     private external fun nativeUsbValidate(iface: Int, alt: Int, replyHex: String): String
+    private external fun nativeUsbSetDevices(devicesJSON: String): String
     private external fun nativeUsbToneStart(reqJSON: String): String
     private external fun nativeUsbToneStat(): String
     private external fun nativeUsbToneStop(): String
@@ -83,6 +84,12 @@ object ZatCore {
      *  also answers "supported". */
     fun usbValidate(iface: Int, alt: Int, replyHex: String = ""): JSONObject? =
         runCatching { JSONObject(nativeUsbValidate(iface, alt, replyHex)) }.getOrNull()
+
+    fun usbDevices(devicesJSON: String) { runCatching { nativeUsbSetDevices(devicesJSON) } }
+
+    /** Called by Go on its render thread; the host only performs USB operations. */
+    @JvmStatic
+    fun usbPlaybackEvent(request: String): String = UsbPlaybackHost.event(request)
 
     /** Exclusive-output prototype: after claimInterface and setInterface, hand
      *  over the file descriptor and the negotiated format and let the Go core

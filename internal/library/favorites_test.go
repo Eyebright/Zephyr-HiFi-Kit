@@ -292,7 +292,7 @@ func TestFavoriteConcurrentSaveAndSchemaReopen(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { st.Close() }()
-	s := New(st, nil, "")
+	s := New(st, nil, "", "")
 	m := insertMounted(t, s, t.TempDir())
 	seedFavoriteTrack(t, s, m.ID, "a", "One", "Artist", "", "Album", true)
 	var wg sync.WaitGroup
@@ -318,7 +318,7 @@ func TestFavoriteConcurrentSaveAndSchemaReopen(t *testing.T) {
 		t.Fatal(err)
 	}
 	st = reopened
-	s = New(st, nil, "")
+	s = New(st, nil, "", "")
 	after := mustFavoritePage(t, s, FavoriteQuery{})
 	if !reflect.DeepEqual(before, after) {
 		t.Fatalf("migration altered favorites: before=%+v after=%+v", before, after)

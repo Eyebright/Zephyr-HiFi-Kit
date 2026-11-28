@@ -133,6 +133,38 @@ func TestListeningMidnightAndPersistence(t *testing.T) {
 	}
 }
 
+func TestStatusCapabilitiesRefresh(t *testing.T) {
+	h := setup(t)
+	nodeID, _ := h.register(t, "ep-caps", true)
+	e := &endpoint{nodeID: nodeID, srv: h.srv, caps: zat.Caps{
+		Rates: []int{44100}, ALSADevices: []string{"default"},
+	}}
+	usbInfo := zat.ALSADevice{HW: "usb:test", Name: "USB DAC"}
+	e.acceptStatus(zat.Status{Caps: &zat.Caps{
+		Formats: []zat.Format{zat.S24LE, zat.S32LE}, Rates: []int{192000, 768000},
+		MaxChannels: 8, MQA: true, DoP: true,
+		ALSADevices: []string{"default", "usb:test"}, ALSADeviceInfo: []zat.ALSADevice{usbInfo},
+	}}, time.Now())
+	if !e.caps.MQA || !e.caps.DoP || e.caps.MaxChannels != 8 ||
+		len(e.caps.Rates) != 2 || e.caps.Rates[1] != 768000 ||
+		len(e.caps.Formats) != 2 || !sameStrings(e.caps.ALSADevices, []string{"default", "usb:test"}) ||
+		len(e.caps.ALSADeviceInfo) != 1 || e.caps.ALSADeviceInfo[0] != usbInfo {
+		t.Fatalf("dynamic caps not applied: %+v", e.caps)
+	}
+	devices, err := h.nodes.Devices(nodeID)
+	if err != nil || len(devices) != 2 || devices[1].HW != "usb:test" || devices[1].ReportedName != "USB DAC" {
+		t.Fatalf("hotplugged USB DAC not synchronized: %+v err=%v", devices, err)
+	}
+
+	e.acceptStatus(zat.Status{ALSADevices: []string{"default"},
+		ALSADeviceInfo: []zat.ALSADevice{{HW: "default", Name: "Internal output"}}}, time.Now())
+	if !e.caps.DoP || e.caps.MaxChannels != 8 || e.caps.Rates[1] != 768000 ||
+		!sameStrings(e.caps.ALSADevices, []string{"default"}) ||
+		len(e.caps.ALSADeviceInfo) != 1 || e.caps.ALSADeviceInfo[0].Name != "Internal output" {
+		t.Fatalf("legacy status handling regressed: %+v", e.caps)
+	}
+}
+
 func TestListeningIgnoresStaleSessionAndDisconnectedStatus(t *testing.T) {
 	st := listeningStore(t)
 	ctx, cancel := context.WithCancel(context.Background())

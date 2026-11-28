@@ -40,7 +40,7 @@ function harness() {
       throw new Error("Unexpected route: " + route);
     },
     __toast: (...args) => h.actions.push(args),
-    __drawer: (title, sub, body, foot, opts) => { h.drawer = { title, body, foot, opts }; },
+    __drawer: (title, sub, body, foot, opts) => { h.drawer = { title, body, foot, opts }; context.hDrawer = h.drawer; },
     __player: id => h.actions.push(["player", id]),
     __refreshPlayer: () => { h.playerRefreshes++; },
     __view: view => h.actions.push(["view", view])
@@ -49,7 +49,7 @@ function harness() {
   vm.createContext(context);
   for (const file of ["i18n.js", "i18n-app.js", "i18n-features.js", "i18n-errors.js", "app.js"]) vm.runInContext(fs.readFileSync(path.join(assets, file), "utf8"), context);
   vm.runInContext(fs.readFileSync(path.join(assets, "terminal-center.js"), "utf8"), context);
-  vm.runInContext(`req = (method, route, opts) => __api(method, route, opts?.body ? JSON.parse(opts.body) : undefined); toast = __toast; S.view = 'nodes'; openDrawer = (title, sub, body, foot, opts) => { drawerCtx = opts.ctx; __drawer(title, sub, body, foot, opts); }; setDrawerBody = html => __drawer('', '', html, '', {}); openPlayer = __player; refreshPlayerBar = async () => { __refreshPlayer(); };`, context);
+  vm.runInContext(`req = (method, route, opts) => __api(method, route, opts?.body ? JSON.parse(opts.body) : undefined); toast = __toast; S.view = 'nodes'; openDrawer = (title, sub, body, foot, opts) => { drawerCtx = opts.ctx; __drawer(title, sub, body, foot, opts); }; setDrawerBody = html => __drawer('', '', html, '', {}); setDrawerTitle = (title, sub) => { if (hDrawer) { hDrawer.title = title; hDrawer.sub = sub; } }; setDrawerFoot = foot => { if (hDrawer) hDrawer.foot = foot; }; openPlayer = __player; refreshPlayerBar = async () => { __refreshPlayer(); };`, context);
   h.run = source => vm.runInContext(source, context);
   h.context = context;
   h.node = (id, status = "offline") => ({ node_id: id, alias: "终端 " + id, status, arch: "arm64", distro: "debian", playing: false, authorized: true });
@@ -124,13 +124,14 @@ test("terminal language changes retain the workspace and repaint cached tabs wit
       h.elements.get("#tc-task-filters").contains = el => el === focused;
     }
     const state = h.run("JSON.stringify([S,TC])"), busy = h.run("TC.busy"), commands = h.run("TC.commands");
-    for (const [locale, title, addLabel, taskLabel] of [
-      ["en", "Audio devices", "Add terminal", "Task history"],
-      ["zh-TW", "音訊裝置", "新增終端", "工作紀錄"],
-      ["zh-CN", "音频设备", "添加终端", "任务记录"]
+    for (const [locale, addLabel, taskLabel] of [
+      ["en", "Add terminal", "Task history"],
+      ["zh-TW", "新增終端", "工作紀錄"],
+      ["zh-CN", "添加终端", "任务记录"]
     ]) {
       h.run(`filterPaints.length=0; I18n.setPreference(${JSON.stringify(locale)}); terminalCenterLanguageChanged()`);
-      assert.ok(parts.get(".page-head").innerHTML.includes(title));
+      assert.doesNotMatch(parts.get(".page-head").innerHTML, /<h1>/);
+      assert.ok(parts.get(".page-head").innerHTML.includes("data-act=\"tc-advanced\""));
       assert.ok(parts.get(".tc-tabs").innerHTML.includes(taskLabel));
       assert.ok(parts.get(".tc-tabs").innerHTML.includes(`data-tab="${tab}" aria-pressed="true"`));
       assert.equal(h.elements.get("#terminal-center"), root); assert.equal(h.elements.get("#tc-workspace"), workspace);
@@ -161,9 +162,53 @@ test("audio devices live in settings, with no standalone terminal nav or old dep
   assert.equal(h.run("NAV.some(x => x.id === 'nodes')"), false);
   assert.equal(h.run("NAV.some(x => x.id === 'deliver')"), false);
   const shell = h.run("shellNodes()");
+  assert.doesNotMatch(shell, /<h1>音频设备<\/h1>|管理播放终端与每台设备/);
+  assert.match(shell, /data-act="tc-advanced"/);
   assert.match(shell, /音频设备工作区/);
   assert.doesNotMatch(shell, /dl-bom|dl-nodes|nd-stats/);
   assert.equal(h.run("'jobSel' in S || 'aptCmds' in S"), false);
+});
+
+test("local server node is visible but excluded from selection, seats and remote management", async () => {
+  const h = harness();
+  const local = { node_id: "local", alias: "服务端本机音频", status: "online", arch: "amd64", playing: false, authorized: true, local: true };
+  const remote = h.node("a", "online");
+  h.nodes = [local, remote];
+  h.devices.local = [{ hw: "default", name: "系统默认输出", enabled: true, present: true, online: true, dsd_mode: "pcm" }];
+  h.run("S.sel.add('local'); TC.admin=true; TC.loading=false");
+  await h.run("refreshTerminalCenter()");
+  assert.equal(h.run("S.sel.has('local')"), false);
+  assert.ok(!h.calls.some(c => c.route === "/nodes/local/apps" || c.route === "/nodes/local/commands" || c.route === "/nodes/local/local/api/status"));
+  assert.ok(h.calls.some(c => c.route === "/nodes/local/devices"));
+  h.run("CHG['node-sel-all']({checked:true})");
+  assert.equal(h.run("S.sel.has('local')"), false);
+  assert.equal(h.run("S.sel.has('a')"), true);
+  assert.doesNotMatch(h.elements.get("#tc-seats").textContent, /2 \/ 3/);
+  h.run("TC.expanded.add('local'); paintNodeTable()");
+  const html = h.elements.get("#nd-table").innerHTML;
+  assert.match(html, /服务端本机播放/);
+  assert.match(html, /local::default/);
+  assert.doesNotMatch(html, /data-change="node-sel" data-id="local"/);
+  assert.doesNotMatch(html, /data-act="tc-install" data-id="local"/);
+  assert.doesNotMatch(html, /data-act="node-delete" data-id="local"/);
+  assert.doesNotMatch(html, /data-change="tc-dev-act" data-id="local"/);
+  assert.doesNotMatch(html, /data-act="tc-dev-rename" data-id="local"/);
+});
+
+test("local server node drawer only reads devices and playback without remote controls", async () => {
+  const h = harness();
+  const local = { node_id: "local", alias: "服务端本机音频", status: "online", arch: "amd64", authorized: true, local: true };
+  h.nodes = [local];
+  h.devices.local = [{ hw: "default", name: "系统默认输出", enabled: true, present: true, online: true }];
+  h.run("TC.admin=true");
+  await h.run("openNodeDrawer('local')");
+  assert.ok(h.calls.some(c => c.route === "/nodes/local/devices"));
+  assert.ok(h.calls.some(c => c.route === "/nodes/local/play?device_key=local%3A%3Adefault"));
+  assert.ok(!h.calls.some(c => c.route === "/nodes/local/apps" || c.route === "/nodes/local/local/api/status"));
+  assert.equal(h.drawer.foot, "");
+  assert.match(h.drawer.body, /服务端本机播放/);
+  assert.match(h.drawer.body, /local::default/);
+  assert.doesNotMatch(h.drawer.body, /data-act="tc-detail-tab"|data-act="tc-install"|data-act="node-reboot"|data-act="node-auth"/);
 });
 
 test("persisted commands survive a fresh UI context and do not need online terminals", async () => {

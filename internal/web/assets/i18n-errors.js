@@ -100,6 +100,7 @@ I18n.register("errors", {
   node_not_found: ["终端不存在。", "終端不存在。", "The endpoint was not found."],
   library_unavailable: ["媒体库未启用或不可用。", "媒體庫未啟用或無法使用。", "The media library is not enabled or is unavailable."],
   cover_size_invalid: ["封面尺寸仅支持 96、256、384 或 640。", "封面尺寸僅支援 96、256、384 或 640。", "Cover sizes are limited to 96, 256, 384 or 640."],
+  cover_hash_invalid: ["封面标识无效，须为64位十六进制内容哈希。", "封面識別碼無效，須為64位十六進位內容雜湊。", "The cover identifier is invalid; it must be a 64-character hexadecimal content hash."],
   update_unavailable: ["更新服务未启用。", "更新服務未啟用。", "The update service is not enabled."],
   file_not_found: ["文件不存在。", "檔案不存在。", "The file was not found."],
   metrics_unavailable: ["指标服务不可用。", "指標服務無法使用。", "Metrics are unavailable."],

@@ -28,7 +28,7 @@ import (
 )
 
 // Version is the Android terminal agent version (kept in step with the release).
-var Version = "0.82"
+var Version = "0.83"
 
 // Config is the JSON configuration handed over by the Kotlin shell at startup.
 type Config struct {
@@ -111,6 +111,7 @@ func New(in Config) (*Core, error) {
 	c.zat = zatclient.New(cfg.ZATAddr, Version,
 		func() (string, string) { s := c.st.Snapshot(); return s.NodeID, s.Secret },
 		func() []zat.ALSADevice { return []zat.ALSADevice{{HW: "default"}} })
+	installUSB(c.zat)
 	return c, nil
 }
 

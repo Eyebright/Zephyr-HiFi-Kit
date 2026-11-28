@@ -33,6 +33,10 @@ var coverMIMEs = map[string]bool{
 	"image/jpeg": true, "image/png": true, "image/gif": true, "image/webp": true,
 }
 
+// ValidCoverMIME reports whether mime is one of the raster formats album art may
+// use. Metadata-only backups carry no bytes to sniff, so the allowlist is the check.
+func ValidCoverMIME(mime string) bool { return coverMIMEs[mime] }
+
 // ValidCoverData accepts only the passive raster formats used for album art.
 // DecodeConfig verifies the format without allocating a full decoded image.
 func ValidCoverData(mime string, data []byte) bool {

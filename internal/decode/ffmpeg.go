@@ -44,16 +44,40 @@ var envFFmpeg = ""
 
 // OpenFFmpegPCM converts path to interleaved S24 PCM at rate/channels.
 func OpenFFmpegPCM(path string, rate, channels, durationMS int) (Decoder, error) {
+	return OpenFFmpegPCMFormat(path, zat.S24LE, rate, channels, durationMS)
+}
+
+func ffmpegPCMOutput(format zat.Format) (codec, muxer string, err error) {
+	switch format {
+	case zat.S16LE:
+		return "pcm_s16le", "s16le", nil
+	case zat.S24LE:
+		return "pcm_s24le", "s24le", nil
+	case zat.S32LE:
+		return "pcm_s32le", "s32le", nil
+	default:
+		return "", "", fmt.Errorf("decode: unsupported ffmpeg output format %q", format)
+	}
+}
+
+// OpenFFmpegPCMFormat converts path with a high-quality swresample filter and
+// emits the requested packed little-endian PCM format.
+func OpenFFmpegPCMFormat(path string, format zat.Format, rate, channels, durationMS int) (Decoder, error) {
 	if rate <= 0 || channels <= 0 {
 		return nil, fmt.Errorf("decode: invalid ffmpeg target %d Hz/%d ch", rate, channels)
 	}
+	codec, muxer, err := ffmpegPCMOutput(format)
+	if err != nil {
+		return nil, err
+	}
 	if !FFmpegAvailable() {
-		return nil, fmt.Errorf("decode: ffmpeg not found for DSD PCM fallback")
+		return nil, fmt.Errorf("decode: ffmpeg not found for PCM conversion")
 	}
 	cmd := exec.Command(ffmpegPath(),
 		"-nostdin", "-hide_banner", "-v", "error",
 		"-i", path, "-map", "0:a:0",
-		"-f", "s24le", "-acodec", "pcm_s24le",
+		"-af", "aresample=resampler=swr:filter_size=64:phase_shift=10:cutoff=0.95",
+		"-f", muxer, "-acodec", codec,
 		"-ar", fmt.Sprint(rate), "-ac", fmt.Sprint(channels), "pipe:1")
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -69,7 +93,7 @@ func OpenFFmpegPCM(path string, rate, channels, durationMS int) (Decoder, error)
 		total = uint64(durationMS) * uint64(rate) / 1000
 	}
 	return &ffmpegDecoder{cmd: cmd, stdout: stdout, stderr: stderr, total: total,
-		format: PCMFormat{Format: zat.S24LE, Rate: rate, Channels: channels}}, nil
+		format: PCMFormat{Format: format, Rate: rate, Channels: channels}}, nil
 }
 
 func (d *ffmpegDecoder) Format() PCMFormat    { return d.format }

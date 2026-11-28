@@ -23,7 +23,7 @@ func maintenanceTestAPI(t *testing.T) (*API, *store.Store, *http.Cookie) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	a.lib = library.New(st, nil, t.TempDir())
+	a.lib = library.New(st, nil, t.TempDir(), t.TempDir())
 	a.nodes = node.New(st, time.Minute)
 	a.zat = zatserver.New("127.0.0.1:0", a.nodes, a.lib, st) // Never Listen or Serve.
 	return a, st, adminTestSetup(t, a)

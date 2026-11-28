@@ -65,7 +65,7 @@ const (
 // standardRates are the audio rates the terminal may ask for. A device that
 // declares a continuous range is matched against these instead of being stepped
 // through every hertz of it.
-var standardRates = []int{44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000}
+var standardRates = []int{44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000, 705600, 768000}
 
 // ErrUnsupported reports a blob that is not a USB audio configuration descriptor,
 // including UAC3 devices whose clock model this package does not plan for.

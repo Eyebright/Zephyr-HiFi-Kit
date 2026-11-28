@@ -11,7 +11,6 @@
 .fav-player summary::-webkit-details-marker { display: none; }
 .fav-player details > div { position: absolute; bottom: calc(100% + 12px); left: -155px; width: 210px; display: grid; gap: 4px; padding: 8px; border: 1px solid var(--line); background: var(--panel, #171b24); border-radius: 10px; box-shadow: 0 8px 30px #0008; z-index: 5; }
 .fav-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px 16px; }
-.fav-heading > .hint { margin-left: auto; }
 .fav-preview { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 18px; padding: 0 16px 12px; }
 .fav-list { padding: 0 16px 12px; }
 .fav-row { min-width: 0; display: flex; align-items: center; gap: 10px; padding: 12px 0; border-bottom: 1px solid var(--soft); }

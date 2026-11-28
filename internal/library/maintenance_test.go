@@ -33,7 +33,7 @@ func maintenanceTestService(t *testing.T) (*Service, *store.Store) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	return New(st, mount.NewManager(&fakeRunner{}, t.TempDir()), t.TempDir()), st
+	return New(st, mount.NewManager(&fakeRunner{}, t.TempDir()), t.TempDir(), ""), st
 }
 
 func maintenanceExec(t *testing.T, db *sql.DB, query string, args ...any) {
@@ -63,11 +63,7 @@ func maintenanceFixture(t *testing.T, s *Service) {
 	maintenanceExec(t, s.db, `INSERT INTO mounts(id,host,share,target,username,password,domain,created_at,status) VALUES('m1','nas','music',?,'test-nas-username','test-nas-password','test-nas-domain',10,'unmounted')`, source.Target)
 	coverHashes := []string{}
 	for _, shade := range []uint8{50, 100, 150} {
-		data := maintenancePNG(t, shade)
-		sum := sha256.Sum256(data)
-		hash := hex.EncodeToString(sum[:])
-		coverHashes = append(coverHashes, hash)
-		maintenanceExec(t, s.db, `INSERT INTO covers(hash,mime,data,created_at) VALUES(?,'image/png',?,10)`, hash, data)
+		coverHashes = append(coverHashes, seedStoredCover(t, s, maintenancePNG(t, shade), 10))
 	}
 	maintenanceExec(t, s.db, `INSERT INTO tracks(id,mount_id,path,rel_path,title,artist,album,scanned_at,cover_hash) VALUES('t1','m1',?,'one.flac','current title','current artist','current album',10,?)`, filepath.Join(source.Target, "one.flac"), coverHashes[0])
 	maintenanceExec(t, s.db, `INSERT INTO playlists(id,name,created_at,updated_at) VALUES('p1','Favorites',10,10)`)
@@ -171,6 +167,69 @@ func TestLibraryBackupRoundTripAndSecrets(t *testing.T) {
 	defer rows.Close()
 	if rows.Next() {
 		t.Fatal("foreign key violation after restore")
+	}
+}
+
+func TestLibraryBackupIgnoresOrphanDailyRows(t *testing.T) {
+	s, _ := maintenanceTestService(t)
+	maintenanceFixture(t, s)
+	maintenanceExec(t, s.db, `PRAGMA foreign_keys=OFF`)
+	maintenanceExec(t, s.db, `DELETE FROM play_history WHERE id='h1'`)
+	maintenanceExec(t, s.db, `PRAGMA foreign_keys=ON`)
+	_, b := maintenanceExport(t, s)
+	if len(b.History) != 0 || len(b.Daily) != 0 {
+		t.Fatal("orphan daily rows invalidated the backup")
+	}
+}
+
+func TestLibraryBackupPreservesC1PathCharacters(t *testing.T) {
+	s, _ := maintenanceTestService(t)
+	maintenanceFixture(t, s)
+	const rel = "Album/08. M\u0092a yega lat.flac"
+	var target string
+	if err := s.db.QueryRow(`SELECT target FROM mounts WHERE id='m1'`).Scan(&target); err != nil {
+		t.Fatal(err)
+	}
+	maintenanceExec(t, s.db, `UPDATE tracks SET path=?,rel_path=? WHERE id='t1'`, filepath.Join(target, filepath.FromSlash(rel)), rel)
+	data, b := maintenanceExport(t, s)
+	if len(b.Tracks) != 1 || b.Tracks[0].RelPath != rel {
+		t.Fatal("C1 path character was not preserved in export")
+	}
+	if err := s.RestoreLibrary(t.Context(), data); err != nil {
+		t.Fatal(err)
+	}
+	var gotPath, gotRel string
+	if err := s.db.QueryRow(`SELECT path,rel_path FROM tracks WHERE id='t1'`).Scan(&gotPath, &gotRel); err != nil {
+		t.Fatal(err)
+	}
+	if gotRel != rel || gotPath != filepath.Join(target, filepath.FromSlash(rel)) {
+		t.Fatalf("C1 path changed during restore: %q %q", gotRel, gotPath)
+	}
+}
+
+func TestLibraryBackupRoundTripPreservesCueAudioPath(t *testing.T) {
+	s, _ := maintenanceTestService(t)
+	maintenanceFixture(t, s)
+	const rel = "Album/image.wav#04"
+	var target string
+	if err := s.db.QueryRow(`SELECT target FROM mounts WHERE id='m1'`).Scan(&target); err != nil {
+		t.Fatal(err)
+	}
+	wantPath := filepath.Join(target, "Album", "image.wav")
+	maintenanceExec(t, s.db, `UPDATE tracks SET path=?,rel_path=?,cue_start=100,cue_end=200,track_number=4 WHERE id='t1'`, wantPath, rel)
+	data, b := maintenanceExport(t, s)
+	if len(b.Tracks) != 1 || b.Tracks[0].Path != wantPath {
+		t.Fatal("CUE physical path was not preserved in export")
+	}
+	if err := s.RestoreLibrary(t.Context(), data); err != nil {
+		t.Fatal(err)
+	}
+	var gotPath, gotRel string
+	if err := s.db.QueryRow(`SELECT path,rel_path FROM tracks WHERE id='t1'`).Scan(&gotPath, &gotRel); err != nil {
+		t.Fatal(err)
+	}
+	if gotRel != rel || gotPath != wantPath {
+		t.Fatalf("CUE path changed during restore: %q %q", gotRel, gotPath)
 	}
 }
 
@@ -427,7 +486,7 @@ func TestLibraryCleanupPreservesHistoryAndPlaylists(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if stats != (LibraryMaintenanceStats{Tracks: 1, Mounts: 1, Playlists: 1, History: 1, Covers: 3, Audit: 1, CoversBytes: 222, CoversOrphan: 1, Albums: 1}) {
+	if stats != (LibraryMaintenanceStats{Tracks: 1, Mounts: 1, Playlists: 1, History: 1, Covers: 3, Audit: 1, CoversBytes: 222, CoversOrphan: 1, CoverFiles: 3, Albums: 1}) {
 		t.Fatalf("stats: %+v", stats)
 	}
 	n, err := s.CleanLibrary(context.Background(), "catalog", 0)
@@ -437,6 +496,12 @@ func TestLibraryCleanupPreservesHistoryAndPlaylists(t *testing.T) {
 	n, err = s.CleanLibrary(context.Background(), "orphan-covers", 0)
 	if err != nil || n != 2 {
 		t.Fatalf("orphan covers: %d %v", n, err)
+	}
+	// Cleaning covers has to unlink the files too, or the artwork directory grows
+	// forever while the row count looks tidy.
+	disk, err := s.LibraryMaintenanceStatus()
+	if err != nil || disk.CoverFiles != 1 || disk.CoversBytes != 74 {
+		t.Fatalf("orphan files left on disk: %+v %v", disk, err)
 	}
 	_, after := maintenanceExport(t, s)
 	if len(after.Tracks) != 0 || len(after.Sources) != 1 || len(after.Covers) != 1 || len(after.Playlists) != 1 || len(after.PlaylistItems) != 1 || after.History[0] != before.History[0] || after.Daily[0] != before.Daily[0] {
@@ -534,12 +599,12 @@ func TestBackupPathValidation(t *testing.T) {
 			t.Errorf("accepted source ID %q", id)
 		}
 	}
-	for _, p := range []string{"", ".", "..", "../a.wav", "a/../b.wav", "a/./b.wav", "/a.wav", "//nas/share/a.wav", `\\nas\share\a.wav`, "C:/a.wav", "C:a.wav", `a\b.wav`, "a//b.wav", "a/", "a\n.wav", "a\t.wav", "NUL.wav", "a:stream", "dir./a.wav"} {
+	for _, p := range []string{"", ".", "..", "../a.wav", "a/../b.wav", "a/./b.wav", "/a.wav", "//nas/share/a.wav", `\\nas\share\a.wav`, "C:/a.wav", "C:a.wav", `a\b.wav`, "a//b.wav", "a/", "a\n.wav", "a\t.wav", "a\x01.wav", "a\x7f.wav", "NUL.wav", "a:stream", "dir./a.wav"} {
 		if backupRelPath(p) {
 			t.Errorf("accepted relative path %q", p)
 		}
 	}
-	for _, p := range []string{"song.wav", "Artist/Album/01 Track.flac", "艺术家/曲目.wav"} {
+	for _, p := range []string{"song.wav", "Artist/Album/01 Track.flac", "艺术家/曲目.wav", "Album/08. M\u0092a yega lat.flac"} {
 		if !backupRelPath(p) {
 			t.Errorf("rejected safe relative path %q", p)
 		}

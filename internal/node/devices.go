@@ -49,7 +49,12 @@ func (s *Service) Devices(nodeID string) ([]Device, error) {
 		}
 		d.Enabled = enabled != 0
 		d.DSPEnabled = dspEnabled != 0
-		if d.DSDMode != "dop" {
+		if nodeID == LocalNodeID {
+			if d.ReportedName == "" {
+				d.ReportedName = "系统默认输出"
+			}
+			d.DSDMode = "pcm"
+		} else if d.DSDMode != "dop" {
 			d.DSDMode = "pcm"
 		}
 		out = append(out, d)
@@ -60,6 +65,9 @@ func (s *Service) Devices(nodeID string) ([]Device, error) {
 // SyncDevices registers every reported output without changing activation or
 // operator labels, so hotplugged DACs become available in Terminal Center.
 func (s *Service) SyncDevices(nodeID string, reported map[string]string) error {
+	if nodeID == LocalNodeID {
+		return ErrLocalNode
+	}
 	if _, err := s.Get(nodeID); err != nil {
 		return err
 	}
@@ -97,6 +105,9 @@ func (s *Service) SetDeviceEnabled(nodeID, hw string, enabled bool) error {
 	if hw == "" {
 		return fmt.Errorf("device hw required")
 	}
+	if nodeID == LocalNodeID && (hw != LocalDeviceHW || !enabled) {
+		return ErrLocalNode
+	}
 	if _, err := s.Get(nodeID); err != nil {
 		return err
 	}
@@ -118,6 +129,12 @@ func (s *Service) SetDeviceDSDMode(nodeID, hw, mode string) error {
 	if mode != "pcm" && mode != "dop" {
 		return fmt.Errorf("invalid dsd mode %q", mode)
 	}
+	if nodeID == LocalNodeID {
+		if hw != LocalDeviceHW {
+			return ErrLocalNode
+		}
+		mode = "pcm"
+	}
 	if _, err := s.Get(nodeID); err != nil {
 		return err
 	}
@@ -130,6 +147,9 @@ func (s *Service) SetDeviceDSDMode(nodeID, hw, mode string) error {
 func (s *Service) SetDeviceVolume(nodeID, hw string, volume int) error {
 	if hw == "" {
 		return fmt.Errorf("device hw required")
+	}
+	if nodeID == LocalNodeID && hw != LocalDeviceHW {
+		return ErrLocalNode
 	}
 	if volume < 0 {
 		volume = 0
@@ -147,6 +167,9 @@ func (s *Service) SetDeviceVolume(nodeID, hw string, volume int) error {
 
 // RenameDevice sets (or clears, with an empty name) the operator label.
 func (s *Service) RenameDevice(nodeID, hw, name string) error {
+	if nodeID == LocalNodeID {
+		return ErrLocalNode
+	}
 	if hw == "" {
 		return fmt.Errorf("device hw required")
 	}

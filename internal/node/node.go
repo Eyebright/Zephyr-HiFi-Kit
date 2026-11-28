@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"runtime"
 	"strings"
 	"time"
 
@@ -34,6 +35,23 @@ var ErrPlaying = errors.New("FR-3.10：终端正在播放，请先停止播放�
 
 // DefaultOSWindow is the default unattended OS-update window.
 const DefaultOSWindow = "23:00–07:00"
+
+const (
+	LocalNodeID   = "local"
+	LocalDeviceHW = "default"
+)
+
+var ErrLocalNode = errors.New("服务端本机节点不支持远程终端管理")
+
+func localNode() domain.Node {
+	now := time.Now().Unix()
+	return domain.Node{
+		NodeID: LocalNodeID, Alias: "服务端本机音频", Arch: runtime.GOARCH,
+		Status: domain.NodeOnline, LastSeen: now, RegisteredAt: now,
+		Authorized: true, PlayProtect: false, OSWindow: DefaultOSWindow,
+		OfflineAfter: 90, DacDevice: LocalDeviceHW, Local: true,
+	}
+}
 
 // RegisterRequest is sent by a fresh agent with its one-time token.
 type RegisterRequest struct {
@@ -244,6 +262,9 @@ const insertNodeSQL = `INSERT INTO nodes
 	VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
 
 func (s *Service) insertNode(n domain.Node) error {
+	if n.NodeID == LocalNodeID {
+		return ErrLocalNode
+	}
 	if n.Tags == nil {
 		n.Tags = []string{}
 	}
@@ -266,6 +287,9 @@ func (s *Service) insertNode(n domain.Node) error {
 // should apply (play protection, OS-update window, DAC arbitration, etc.).
 func (s *Service) Heartbeat(nodeID string, hb Heartbeat) (HeartbeatResult, error) {
 	var res HeartbeatResult
+	if nodeID == LocalNodeID {
+		return res, ErrLocalNode
+	}
 	// Older agents omit build_flavor; keep the last reported value instead of
 	// clearing it on every heartbeat.
 	r, err := s.db.Exec(`UPDATE nodes SET status=?,last_seen=?,agent_version=?,
@@ -294,6 +318,9 @@ func (s *Service) Heartbeat(nodeID string, hb Heartbeat) (HeartbeatResult, error
 
 // Snapshot updates system info and replaces the installed-app inventory.
 func (s *Service) Snapshot(nodeID string, snap Snapshot) error {
+	if nodeID == LocalNodeID {
+		return ErrLocalNode
+	}
 	if _, err := s.Get(nodeID); err != nil {
 		return err
 	}
@@ -380,6 +407,9 @@ func scanNode(row interface{ Scan(...any) error }) (domain.Node, error) {
 
 // Get returns one node.
 func (s *Service) Get(nodeID string) (domain.Node, error) {
+	if nodeID == LocalNodeID {
+		return localNode(), nil
+	}
 	row := s.db.QueryRow(`SELECT `+nodeCols+` FROM nodes WHERE node_id=?`, nodeID)
 	n, err := scanNode(row)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -410,6 +440,9 @@ func (s *Service) List() ([]domain.Node, error) {
 // existence/publish state is validated by the API layer before calling Patch.
 func (s *Service) Patch(nodeID string, p Patch) (domain.Node, error) {
 	var n domain.Node
+	if nodeID == LocalNodeID {
+		return n, ErrLocalNode
+	}
 	if _, err := s.Get(nodeID); err != nil {
 		return n, err
 	}
@@ -495,6 +528,9 @@ func (s *Service) Delete(nodeID string) (domain.Node, error) {
 	if err != nil {
 		return n, err
 	}
+	if n.Local {
+		return n, ErrLocalNode
+	}
 	if n.Playing {
 		return n, ErrPlaying
 	}
@@ -516,6 +552,9 @@ func (s *Service) Delete(nodeID string) (domain.Node, error) {
 
 // Restore reinserts a previously deleted node (undo support).
 func (s *Service) Restore(n domain.Node) (domain.Node, error) {
+	if n.NodeID == LocalNodeID {
+		return n, ErrLocalNode
+	}
 	if n.NodeID == "" {
 		return n, fmt.Errorf("node_id is required")
 	}
@@ -545,6 +584,9 @@ func (s *Service) Restore(n domain.Node) (domain.Node, error) {
 
 // SetAuthorized marks a node authorized (license seat consumed) or revoked.
 func (s *Service) SetAuthorized(nodeID string, authorized bool) error {
+	if nodeID == LocalNodeID {
+		return ErrLocalNode
+	}
 	var at int64
 	if authorized {
 		at = time.Now().Unix()
@@ -559,6 +601,9 @@ func (s *Service) SetAuthorized(nodeID string, authorized bool) error {
 // when a terminal starts/stops a stream so the play gate (FR-3.10) and console
 // reflect reality without waiting for the agent's next heartbeat.
 func (s *Service) SetPlaying(nodeID string, playing bool, proto string, dacPID int) error {
+	if nodeID == LocalNodeID {
+		return nil
+	}
 	res, err := s.db.Exec(`UPDATE nodes SET playing=?,active_proto=?,dac_holder_pid=?,last_seen=?,status=?
 		WHERE node_id=?`,
 		boolInt(playing), proto, dacPID, time.Now().Unix(), domain.NodeOnline, nodeID)

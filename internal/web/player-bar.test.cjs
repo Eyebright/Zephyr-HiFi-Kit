@@ -591,8 +591,58 @@ test("transport pause/resume and previous/next actions use the dock's selected t
   h.queues[deviceKey("a")] = { tracks: ["song-a", "song-b"], position: 1 }; await h.tick();
   assert.equal(h.el("pb-prev").disabled, false); assert.equal(h.el("pb-next").disabled, true);
   h.plays[deviceKey("a")] = h.play({ playing: false, state: "idle" }); await h.tick();
-  assert.equal(h.el("pb-pause").disabled, true); assert.equal(h.el("pb-seek").disabled, true); assert.equal(h.el("pb-volume").disabled, true);
+  assert.equal(h.el("pb-pause").disabled, false); assert.equal(h.el("pb-seek").disabled, true); assert.equal(h.el("pb-volume").disabled, true);
+  await h.run("ACT['play-pause']($('#pb-pause').dataset)");
+  assert.deepEqual(h.posts().at(-1), { method: "POST", route: deviceRoute("a", "queue/jump"), body: { index: 1 } });
+  h.queues[deviceKey("a")] = { tracks: [], position: 0 }; await h.tick();
+  assert.equal(h.el("pb-pause").disabled, true);
   const before = h.posts().length; await h.run("playPause(PB.deviceKey)"); assert.equal(h.posts().length, before);
+});
+
+test("an idle console plays the current queue entry and an empty queue keeps transport disabled", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  h.plays[deviceKey("a")] = h.play({ playing: false, state: "idle" });
+  h.queues[deviceKey("a")] = { tracks: ["song-a", "song-b"], position: 1 };
+  await h.tick();
+  assert.equal(h.el("pb-pause").disabled, false);
+  assert.equal(h.el("ply-pp").disabled, false);
+  assert.equal(h.el("ply-pp").title, h.run("appT('m868')"));
+  assert.equal(h.el("ply-pp").getAttribute("aria-label"), h.run("appT('m868')"));
+  h.calls.length = 0;
+  await h.run("ACT['play-pause']($('#ply-pp').dataset)");
+  assert.deepEqual(h.posts(), [{ method: "POST", route: deviceRoute("a", "queue/jump"), body: { index: 1 } }]);
+  h.queues[deviceKey("a")] = { tracks: [], position: 0 }; await h.tick();
+  assert.equal(h.el("pb-pause").disabled, true);
+  assert.equal(h.el("ply-pp").disabled, true);
+  const before = h.posts().length; await h.run("playPause('a::hw:1')"); assert.equal(h.posts().length, before);
+});
+
+test("clearing a queue empties it and stops the current playing or paused track", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  const key = deviceKey("a");
+  const idle = () => h.play({ playing: false, state: "idle", track_id: "", session_id: "", title: "", artist: "", album: "" });
+  h.override = (method, route) => {
+    if (method === "PUT" && route === "/nodes/a/queue") { h.queues[key] = { tracks: [], position: 0 }; return h.queues[key]; }
+    if (method === "POST" && route === deviceRoute("a", "stop")) { h.plays[key] = idle(); return {}; }
+  };
+  for (const state of ["playing", "paused"]) {
+    h.plays[key] = h.play({ playing: state === "playing", state }); await h.tick();
+    h.calls.length = 0;
+    await h.run("queueClear('a::hw:1')");
+    assert.deepEqual(h.calls.filter(c => ["PUT", "POST"].includes(c.method)).map(c => [c.method, c.route, c.body]), [
+      ["PUT", "/nodes/a/queue", { track_ids: [], position: 0, device_key: key }],
+      ["POST", deviceRoute("a", "stop"), {}]
+    ]);
+    assert.equal(h.el("pb-pause").disabled, true);
+    assert.equal(h.el("ply-pp").disabled, true);
+  }
+  h.plays[key] = idle(); await h.tick();
+  h.calls.length = 0;
+  await h.run("queueClear('a::hw:1')");
+  assert.deepEqual(h.calls.filter(c => ["PUT", "POST"].includes(c.method)).map(c => [c.method, c.route, c.body]), [
+    ["PUT", "/nodes/a/queue", { track_ids: [], position: 0, device_key: key }],
+    ["POST", deviceRoute("a", "stop"), {}]
+  ]);
 });
 
 test("terminal detail opens the selected console in place; closing it keeps the dock and its poll alive", async t => {
@@ -887,6 +937,7 @@ test("full console add reorder remove clear and load keep the device key", async
   assert.ok(writes.some(c => c.route === "/nodes/a/queue" && c.body.track_ids.join(",") === "song-b,song-a"));
   assert.ok(writes.some(c => c.route === "/nodes/a/queue" && c.body.track_ids.join(",") === "song-a"));
   assert.ok(writes.some(c => c.route === "/nodes/a/queue" && c.body.track_ids.length === 0));
+  assert.ok(writes.some(c => c.route === deviceRoute("a", "stop")));
   assert.ok(writes.some(c => c.route === deviceRoute("a", "queue/jump") && c.body.index === 0));
 });
 

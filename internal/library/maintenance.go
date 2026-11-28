@@ -15,7 +15,6 @@ import (
 	"runtime"
 	"strings"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	"hifihub/server/internal/media"
@@ -76,6 +75,13 @@ type backupTrack struct {
 	CoverHash    string `json:"cover_hash"`
 }
 
+func (v backupTrack) audioRelPath() (string, bool) {
+	if v.CueEnd > v.CueStart {
+		return cueAudioRel(v.RelPath)
+	}
+	return v.RelPath, true
+}
+
 type backupTrackIdentity struct {
 	ID      string `json:"id"`
 	MountID string `json:"mount_id"`
@@ -83,10 +89,13 @@ type backupTrackIdentity struct {
 	AddedAt int64  `json:"added_at"`
 }
 
+// backupCover carries album art metadata. Current exports never carry Data:
+// the pictures live in the artwork directory and travel with a whole-directory
+// backup. The field remains so pre-0.83 backups still restore.
 type backupCover struct {
 	Hash      string `json:"hash"`
 	MIME      string `json:"mime"`
-	Data      []byte `json:"data"`
+	Data      []byte `json:"data,omitempty"`
 	CreatedAt int64  `json:"created_at"`
 }
 
@@ -244,13 +253,14 @@ func (s *Service) ExportLibrary(ctx context.Context) ([]byte, error) {
 	}); err != nil {
 		return nil, ErrLibraryMaintenance
 	}
-	var coverBytes int64
-	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(SUM(length(data)),0) FROM covers`).Scan(&coverBytes); err != nil || coverBytes > maxBackupCoverBytes {
-		return nil, ErrLibraryMaintenance
-	}
-	if err := backupReadRows(ctx, tx, `SELECT hash,mime,data,created_at FROM covers ORDER BY hash`, func(r *sql.Rows) error {
+	// Artwork metadata only: the pictures live in the content-addressed directory
+	// and travel with a whole-data-directory backup. Embedding them here was 1.6 GB
+	// of base64, which is what made every production export fail the size cap. A
+	// restore without those files still shows placeholder art until a rescan
+	// re-extracts the embedded covers from the audio files.
+	if err := backupReadRows(ctx, tx, `SELECT hash,mime,created_at FROM covers ORDER BY hash`, func(r *sql.Rows) error {
 		var v backupCover
-		if err := r.Scan(&v.Hash, &v.MIME, &v.Data, &v.CreatedAt); err != nil {
+		if err := r.Scan(&v.Hash, &v.MIME, &v.CreatedAt); err != nil {
 			return err
 		}
 		return appendBackupRecord(&b.Covers, v, &encodedBytes)
@@ -284,7 +294,10 @@ func (s *Service) ExportLibrary(ctx context.Context) ([]byte, error) {
 	}); err != nil {
 		return nil, ErrLibraryMaintenance
 	}
-	if err := backupReadRows(ctx, tx, `SELECT history_id,day,listen_ms,last_played_at FROM listen_daily ORDER BY history_id,day`, func(r *sql.Rows) error {
+	// Legacy databases can retain daily aggregates after their history row is gone.
+	// Those rows are unusable and would make an otherwise valid backup fail validation.
+	if err := backupReadRows(ctx, tx, `SELECT d.history_id,d.day,d.listen_ms,d.last_played_at FROM listen_daily d
+		JOIN play_history h ON h.id=d.history_id ORDER BY d.history_id,d.day`, func(r *sql.Rows) error {
 		var v backupDaily
 		if err := r.Scan(&v.HistoryID, &v.Day, &v.ListenMS, &v.LastPlayedAt); err != nil {
 			return err
@@ -317,8 +330,18 @@ func backupText(max int, values ...string) bool {
 
 // Backup paths must be unambiguous on both supported platforms. In particular,
 // Windows drive/UNC/device/ADS paths must never become relative paths on Linux.
+// C1 characters are legal filename data on NTFS and Linux; only ASCII controls
+// are rejected so legacy names are preserved without permitting separators.
 func backupPathText(v string) bool {
-	return backupText(8192, v) && strings.IndexFunc(v, unicode.IsControl) < 0
+	if !backupText(8192, v) {
+		return false
+	}
+	for _, r := range v {
+		if r <= 0x1f || r == 0x7f {
+			return false
+		}
+	}
+	return true
 }
 
 func backupPathSegment(v string) bool {
@@ -454,9 +477,17 @@ func validateLibraryBackup(b *libraryBackup) error {
 	}
 	coverBytes := 0
 	for _, v := range b.Covers {
+		if !add(covers, v.Hash) || !isCoverHash(v.Hash) || !media.ValidCoverMIME(v.MIME) || v.CreatedAt < 0 {
+			return ErrInvalidLibraryBackup
+		}
+		// Pre-0.83 backups embedded the picture. Keep accepting them so an old
+		// export still restores artwork; the import stage writes the bytes to disk.
+		if len(v.Data) == 0 {
+			continue
+		}
 		sum := sha256.Sum256(v.Data)
 		coverBytes += len(v.Data)
-		if !add(covers, v.Hash) || hex.EncodeToString(sum[:]) != v.Hash || len(v.Data) == 0 || coverBytes > maxBackupCoverBytes || !media.ValidCoverData(v.MIME, v.Data) || v.CreatedAt < 0 {
+		if hex.EncodeToString(sum[:]) != v.Hash || coverBytes > maxBackupCoverBytes || !media.ValidCoverData(v.MIME, v.Data) {
 			return ErrInvalidLibraryBackup
 		}
 	}
@@ -472,7 +503,8 @@ func validateLibraryBackup(b *libraryBackup) error {
 	paths := map[[2]string]bool{}
 	for _, v := range b.Tracks {
 		key := [2]string{v.MountID, v.RelPath}
-		if !add(tracks, v.ID) || !sources[v.MountID] || paths[key] || identities[key].ID != v.ID || identities[key].AddedAt != v.AddedAt || !backupPathText(v.Path) || !backupRelPath(v.RelPath) || !backupText(4096, v.Title, v.Artist, v.Album, v.AlbumArtist, v.Composer, v.Genre) || !backupText(128, v.Codec, v.Container) || (v.CoverHash != "" && !covers[v.CoverHash]) || v.Year < 0 || v.Year > 9999 || v.DiscNumber < 0 || v.TrackNumber < 0 || v.Rate < 0 || v.Channels < 0 || v.Bits < 0 || v.TotalSamples < 0 || v.DurationMS < 0 || v.Size < 0 || v.AddedAt < 0 || v.ScannedAt < 0 {
+		_, validAudioRel := v.audioRelPath()
+		if !add(tracks, v.ID) || !sources[v.MountID] || paths[key] || identities[key].ID != v.ID || identities[key].AddedAt != v.AddedAt || !backupPathText(v.Path) || !backupRelPath(v.RelPath) || !validAudioRel || !backupText(4096, v.Title, v.Artist, v.Album, v.AlbumArtist, v.Composer, v.Genre) || !backupText(128, v.Codec, v.Container) || (v.CoverHash != "" && !covers[v.CoverHash]) || v.Year < 0 || v.Year > 9999 || v.DiscNumber < 0 || v.TrackNumber < 0 || v.Rate < 0 || v.Channels < 0 || v.Bits < 0 || v.TotalSamples < 0 || v.CueStart < 0 || v.CueEnd < v.CueStart || v.DurationMS < 0 || v.Size < 0 || v.AddedAt < 0 || v.ScannedAt < 0 {
 			return ErrInvalidLibraryBackup
 		}
 		paths[key] = true
@@ -544,7 +576,11 @@ func (s *Service) RestoreLibrary(ctx context.Context, data []byte) error {
 	}
 	for i := range b.Tracks {
 		v := &b.Tracks[i]
-		v.Path = filepath.Join(sourceTargets[v.MountID], filepath.FromSlash(v.RelPath))
+		audioRel, ok := v.audioRelPath()
+		if !ok {
+			return ErrInvalidLibraryBackup
+		}
+		v.Path = filepath.Join(sourceTargets[v.MountID], filepath.FromSlash(audioRel))
 	}
 	if !s.sourceMu.TryLock() {
 		return ErrLibraryBusy
@@ -643,7 +679,15 @@ func (s *Service) RestoreLibrary(ctx context.Context, data []byte) error {
 		}
 	}
 	for _, v := range b.Covers {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO covers(hash,mime,data,created_at) VALUES(?,?,?,?)`, v.Hash, v.MIME, v.Data, v.CreatedAt); err != nil {
+		// A legacy blob-bearing backup restores its pictures onto disk; a metadata-
+		// only backup relies on the artwork directory that came with it.
+		if len(v.Data) > 0 {
+			if err := s.art.PutOriginal(v.Hash, v.Data); err != nil {
+				return ErrLibraryMaintenance
+			}
+		}
+		query, args := s.coverInsert(v.Hash, v.MIME, v.Data, v.CreatedAt)
+		if _, err := tx.ExecContext(ctx, query, args...); err != nil {
 			return ErrLibraryMaintenance
 		}
 	}
@@ -703,44 +747,69 @@ func (s *Service) RestoreLibrary(ctx context.Context, data []byte) error {
 func backupPlaceholders(n int) string { return strings.TrimSuffix(strings.Repeat("?,", n), ",") }
 
 type LibraryMaintenanceStats struct {
-	Tracks       int64 `json:"tracks"`
-	Mounts       int64 `json:"mounts"`
-	Playlists    int64 `json:"playlists"`
-	History      int64 `json:"history"`
-	Covers       int64 `json:"covers"`
-	Audit        int64 `json:"audit"`
-	CoversBytes  int64 `json:"covers_bytes"`
-	CoversOrphan int64 `json:"covers_orphan"`
-	Lyrics       int64 `json:"lyrics"`
-	LyricsBytes  int64 `json:"lyrics_bytes"`
-	LyricsSynced int64 `json:"lyrics_synced"`
-	Albums       int64 `json:"albums"`
+	Tracks        int64 `json:"tracks"`
+	Mounts        int64 `json:"mounts"`
+	Playlists     int64 `json:"playlists"`
+	History       int64 `json:"history"`
+	Covers        int64 `json:"covers"`
+	Audit         int64 `json:"audit"`
+	CoversBytes   int64 `json:"covers_bytes"`
+	CoversOrphan  int64 `json:"covers_orphan"`
+	CoverFiles    int64 `json:"cover_files"`
+	CoversMissing int64 `json:"covers_missing"`
+	Lyrics        int64 `json:"lyrics"`
+	LyricsBytes   int64 `json:"lyrics_bytes"`
+	LyricsSynced  int64 `json:"lyrics_synced"`
+	Albums        int64 `json:"albums"`
 }
 
 func (s *Service) LibraryMaintenanceStatus() (LibraryMaintenanceStats, error) {
 	var out LibraryMaintenanceStats
 	// One statement obtains counts from a consistent SQLite read snapshot.
+	// Artwork bytes are not summed here: pre-0.83 databases kept 1.6 GB of BLOBs
+	// in this table, and LENGTH(data) forced all of it through one read.
 	err := s.db.QueryRow(`SELECT (SELECT COUNT(*) FROM tracks),(SELECT COUNT(*) FROM mounts),(SELECT COUNT(*) FROM playlists),(SELECT COUNT(*) FROM play_history),(SELECT COUNT(*) FROM covers),(SELECT COUNT(*) FROM audit),
-		(SELECT COALESCE(SUM(LENGTH(data)),0) FROM covers),
-		(SELECT COUNT(*) FROM covers c WHERE NOT EXISTS(SELECT 1 FROM tracks WHERE tracks.cover_hash=c.hash) AND NOT EXISTS(SELECT 1 FROM play_history WHERE play_history.cover_hash=c.hash) AND NOT EXISTS(SELECT 1 FROM favorites WHERE favorites.cover_hash=c.hash)),
+		(SELECT COUNT(*) FROM covers WHERE `+orphanCoverPredicate+`),
 		(SELECT COUNT(*) FROM track_lyrics),
 		(SELECT COALESCE(SUM(LENGTH(text)),0) FROM track_lyrics),
 		(SELECT COALESCE(SUM(synced),0) FROM track_lyrics),
 		(SELECT COUNT(*) FROM (SELECT DISTINCT album, album_artist FROM tracks WHERE album<>''))`).
 		Scan(&out.Tracks, &out.Mounts, &out.Playlists, &out.History, &out.Covers, &out.Audit,
-			&out.CoversBytes, &out.CoversOrphan, &out.Lyrics, &out.LyricsBytes, &out.LyricsSynced, &out.Albums)
+			&out.CoversOrphan, &out.Lyrics, &out.LyricsBytes, &out.LyricsSynced, &out.Albums)
 	if err != nil {
 		return out, ErrLibraryMaintenance
 	}
+	out.CoversBytes, out.CoverFiles = s.art.Usage()
+	out.CoversMissing = s.art.Missing(s.coverHashes())
 	return out, nil
+}
+
+// coverHashes lists the artwork the database believes it has, so the status page
+// can report pictures whose files went missing without reading a single byte.
+func (s *Service) coverHashes() []string {
+	rows, err := s.db.Query(`SELECT hash FROM covers`)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	hashes := []string{}
+	for rows.Next() {
+		var h string
+		if err := rows.Scan(&h); err != nil {
+			return hashes
+		}
+		hashes = append(hashes, h)
+	}
+	return hashes
 }
 
 func (s *Service) CleanLibrary(ctx context.Context, kind string, before int64) (int64, error) {
 	var query string
 	var args []any
+	var doomed []string
 	switch kind {
 	case "orphan-covers":
-		query = `DELETE FROM covers WHERE NOT EXISTS(SELECT 1 FROM tracks WHERE tracks.cover_hash=covers.hash) AND NOT EXISTS(SELECT 1 FROM play_history WHERE play_history.cover_hash=covers.hash) AND NOT EXISTS(SELECT 1 FROM favorites WHERE favorites.cover_hash=covers.hash)`
+		query = `DELETE FROM covers WHERE ` + orphanCoverPredicate
 	case "catalog":
 		query = `DELETE FROM tracks`
 	case "audit":
@@ -770,6 +839,27 @@ func (s *Service) CleanLibrary(ctx context.Context, kind string, before int64) (
 			return 0, ErrLibraryMaintenance
 		}
 	}
+	if kind == "orphan-covers" {
+		// The pictures themselves are files, so the doomed hashes have to be known
+		// before the DELETE erases the only list of them.
+		rows, err := tx.QueryContext(ctx, `SELECT hash FROM covers WHERE `+orphanCoverPredicate)
+		if err != nil {
+			return 0, ErrLibraryMaintenance
+		}
+		for rows.Next() {
+			var h string
+			if err := rows.Scan(&h); err != nil {
+				rows.Close()
+				return 0, ErrLibraryMaintenance
+			}
+			doomed = append(doomed, h)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return 0, ErrLibraryMaintenance
+		}
+		rows.Close()
+	}
 	result, err := tx.ExecContext(ctx, query, args...)
 	if err != nil {
 		return 0, ErrLibraryMaintenance
@@ -781,5 +871,10 @@ func (s *Service) CleanLibrary(ctx context.Context, kind string, before int64) (
 	if err := tx.Commit(); err != nil {
 		return 0, ErrLibraryMaintenance
 	}
+	s.art.Remove(doomed)
 	return n, nil
 }
+
+// orphanCoverPredicate matches artwork no track, play-history row or favorite
+// references any more. LibraryMaintenanceStatus counts it, CleanLibrary deletes it.
+const orphanCoverPredicate = `NOT EXISTS(SELECT 1 FROM tracks WHERE tracks.cover_hash=covers.hash) AND NOT EXISTS(SELECT 1 FROM play_history WHERE play_history.cover_hash=covers.hash) AND NOT EXISTS(SELECT 1 FROM favorites WHERE favorites.cover_hash=covers.hash)`

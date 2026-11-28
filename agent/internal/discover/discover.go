@@ -40,13 +40,19 @@ type reply struct {
 	HMAC     string `json:"hmac"`
 }
 
+// defaultServerPort is the port the management server listens on unless told
+// otherwise. A terminal whose saved address names another port must still be able
+// to find it: a push from a server that has since exited otherwise strands the
+// agent on a subnet scan of a dead port.
+const defaultServerPort = 8080
+
 // Run probes the configured server and scans for it while unreachable.
 func Run(ctx context.Context, s Settings) {
 	if s.Interval <= 0 {
 		s.Interval = 20 * time.Second
 	}
 	if s.HTTPPort <= 0 {
-		s.HTTPPort = 8080
+		s.HTTPPort = defaultServerPort
 	}
 	if s.Logf == nil {
 		s.Logf = func(string, ...any) {}
@@ -61,6 +67,16 @@ func Run(ctx context.Context, s Settings) {
 	}
 }
 
+// scanPorts lists the ports to probe: the one the saved server address names,
+// plus the well-known port when they differ. Without the fallback, a terminal
+// pushed to a port that has since stopped listening could never leave that state.
+func scanPorts(current int) []int {
+	if current <= 0 || current == defaultServerPort {
+		return []int{defaultServerPort}
+	}
+	return []int{current, defaultServerPort}
+}
+
 func discoverOnce(ctx context.Context, s Settings) {
 	nodeID := s.NodeID()
 	secret := s.Secret()
@@ -71,7 +87,7 @@ func discoverOnce(ctx context.Context, s Settings) {
 	if current != "" && healthy(ctx, current) {
 		return
 	}
-	foundURL, zatAddr, ok := scan(ctx, nodeID, secret, s.HTTPPort, s.Logf)
+	foundURL, zatAddr, ok := scan(ctx, nodeID, secret, scanPorts(s.HTTPPort), candidateIPs(), s.Logf)
 	if !ok {
 		return
 	}
@@ -104,7 +120,7 @@ func healthy(ctx context.Context, base string) bool {
 	return resp.StatusCode == http.StatusOK
 }
 
-func scan(ctx context.Context, nodeID, secret string, port int, logf func(string, ...any)) (string, string, bool) {
+func scan(ctx context.Context, nodeID, secret string, ports []int, ips []string, logf func(string, ...any)) (string, string, bool) {
 	nonceRaw := make([]byte, 16)
 	if _, err := rand.Read(nonceRaw); err != nil {
 		return "", "", false
@@ -121,11 +137,20 @@ func scan(ctx context.Context, nodeID, secret string, port int, logf func(string
 	defer cancel()
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, 32)
-	ips := candidateIPs()
-	logf("discover: probing %d hosts on :%d", len(ips), port)
-	for _, ip := range ips {
+	type target struct {
+		ip   string
+		port int
+	}
+	targets := make([]target, 0, len(ips)*len(ports))
+	for _, p := range ports {
+		for _, ip := range ips {
+			targets = append(targets, target{ip: ip, port: p})
+		}
+	}
+	logf("discover: probing %d hosts on %v", len(ips), ports)
+	for _, t := range targets {
 		wg.Add(1)
-		go func(ip string) {
+		go func(t target) {
 			defer wg.Done()
 			select {
 			case sem <- struct{}{}:
@@ -134,7 +159,7 @@ func scan(ctx context.Context, nodeID, secret string, port int, logf func(string
 			}
 			defer func() { <-sem }()
 			u := fmt.Sprintf("http://%s:%d/api/v1/discover?node_id=%s&nonce=%s",
-				ip, port, url.QueryEscape(nodeID), url.QueryEscape(nonce))
+				t.ip, t.port, url.QueryEscape(nodeID), url.QueryEscape(nonce))
 			req, err := http.NewRequestWithContext(scanCtx, http.MethodGet, u, nil)
 			if err != nil {
 				return
@@ -151,17 +176,17 @@ func scan(ctx context.Context, nodeID, secret string, port int, logf func(string
 			if json.NewDecoder(resp.Body).Decode(&r) != nil {
 				return
 			}
-			if !verify(nodeID, nonce, ip, r, secret) {
+			if !verify(nodeID, nonce, t.ip, r, secret) {
 				return
 			}
-			base := fmt.Sprintf("http://%s:%d", ip, port)
-			zat := net.JoinHostPort(ip, strconv.Itoa(r.ZATPort))
+			base := fmt.Sprintf("http://%s:%d", t.ip, t.port)
+			zat := net.JoinHostPort(t.ip, strconv.Itoa(r.ZATPort))
 			select {
 			case found <- result{url: base, zat: zat, done: true}:
 				cancel()
 			default:
 			}
-		}(ip)
+		}(t)
 	}
 	go func() { wg.Wait(); close(found) }()
 	for r := range found {

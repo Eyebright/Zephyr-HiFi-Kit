@@ -1,11 +1,14 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"hifihub/server/internal/library"
@@ -209,33 +212,28 @@ func (a *API) getTrackLyrics(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, l)
 }
 
-// getCover serves content-addressed album art; hashes are immutable so clients
-// may cache forever.
+// getCover serves content-addressed album art straight from the artwork
+// directory, so a picture never occupies the single pooled database connection.
+// The hash is the sha256 of the bytes, which doubles as an ETag: a repeat visit
+// costs a 304 instead of several hundred kilobytes.
 func (a *API) getCover(w http.ResponseWriter, r *http.Request) {
-	// Also protect legacy cached contents that predate raster validation.
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'")
-	if a.lib == nil {
-		writeErrorCode(w, http.StatusServiceUnavailable, "library_unavailable", "媒体库未启用")
+	hash := r.PathValue("hash")
+	if !a.coverGuard(w, hash) {
 		return
 	}
-	mime, data, err := a.lib.GetCover(r.PathValue("hash"))
+	c, err := a.lib.OpenCover(hash)
 	if err != nil {
 		fail(w, err)
 		return
 	}
-	w.Header().Set("Content-Type", mime)
-	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(data)
+	defer c.Body.Close()
+	writeCover(w, r, hash, c.MIME, c.ModTime, c.Body)
 }
 
-// getCoverSized serves a lazily rendered thumbnail (96/256/640 px long edge).
+// getCoverSized serves a lazily rendered thumbnail (96/256/384/640 px long edge).
 func (a *API) getCoverSized(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'")
-	if a.lib == nil {
-		writeErrorCode(w, http.StatusServiceUnavailable, "library_unavailable", "媒体库未启用")
+	hash := r.PathValue("hash")
+	if !a.coverGuard(w, hash) {
 		return
 	}
 	size, err := strconv.Atoi(r.PathValue("size"))
@@ -243,15 +241,58 @@ func (a *API) getCoverSized(w http.ResponseWriter, r *http.Request) {
 		writeErrorCode(w, http.StatusBadRequest, "cover_size_invalid", "封面尺寸仅支持 96、256、384、640")
 		return
 	}
-	mime, data, err := a.lib.GetCoverVariant(r.PathValue("hash"), size)
+	mime, data, err := a.lib.GetCoverVariant(hash, size)
 	if err != nil {
 		fail(w, err)
 		return
 	}
+	writeCover(w, r, hash+"@"+strconv.Itoa(size), mime, time.Time{}, bytes.NewReader(data))
+}
+
+// coverGuard applies what both cover routes share: raster responses must not be
+// sniffed as scripts, and the hash names a file on disk, so it must be a bare
+// sha256 hex digest before any path is built from it.
+func (a *API) coverGuard(w http.ResponseWriter, hash string) bool {
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'")
+	if a.lib == nil {
+		writeErrorCode(w, http.StatusServiceUnavailable, "library_unavailable", "媒体库未启用")
+		return false
+	}
+	if !library.IsCoverHash(hash) {
+		writeErrorCode(w, http.StatusBadRequest, "cover_hash_invalid", "封面哈希格式无效")
+		return false
+	}
+	return true
+}
+
+func writeCover(w http.ResponseWriter, r *http.Request, key, mime string, modTime time.Time, body io.ReadSeeker) {
+	etag := `"` + key + `"`
+	w.Header().Set("ETag", etag)
 	w.Header().Set("Content-Type", mime)
 	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(data)
+	if covers(r.Header.Get("If-None-Match"), etag) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	http.ServeContent(w, r, "", modTime, body)
+}
+
+// covers reports whether a conditional request already holds this exact picture.
+func covers(header, etag string) bool {
+	if header == "*" {
+		return true
+	}
+	for _, candidate := range strings.Split(header, ",") {
+		candidate = strings.TrimSpace(candidate)
+		if weak := strings.HasPrefix(candidate, "W/"); weak {
+			candidate = candidate[2:]
+		}
+		if candidate == etag {
+			return true
+		}
+	}
+	return false
 }
 
 // --- ZAT push playback ---

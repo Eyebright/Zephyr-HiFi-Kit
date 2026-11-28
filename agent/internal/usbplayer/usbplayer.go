@@ -1,0 +1,42 @@
+package usbplayer
+
+import "hifihub/zat"
+
+// Device is one USB DAC advertised to the ZAT source.
+type Device struct {
+	ID          string       `json:"id"`
+	Name        string       `json:"name"`
+	Formats     []zat.Format `json:"formats"`
+	Rates       []int        `json:"rates"`
+	MaxChannels int          `json:"max_channels"`
+	DoP         bool         `json:"dop"`
+}
+
+// Request asks the Android USB host to claim and configure one output.
+type Request struct {
+	Device   string     `json:"device"`
+	Format   zat.Format `json:"format"`
+	Rate     int        `json:"rate"`
+	Channels int        `json:"channels"`
+	DoP      bool       `json:"dop,omitempty"`
+	DSDRate  int        `json:"dsd_rate,omitempty"`
+}
+
+// Response describes the claimed isochronous stream.
+type Response struct {
+	FD              int    `json:"fd"`
+	Endpoint        int    `json:"endpoint"`
+	Rate            int    `json:"rate"`
+	Channels        int    `json:"channels"`
+	Subslot         int    `json:"subslot"`
+	FramesPerSecond int    `json:"frames_per_second"`
+	BitPerfect      bool   `json:"bit_perfect"`
+	Detail          string `json:"detail,omitempty"`
+}
+
+// Provider owns the Android USB permission, interface claim and control transfers.
+type Provider interface {
+	Devices() []Device
+	Open(Request) (Response, error)
+	Close() error
+}

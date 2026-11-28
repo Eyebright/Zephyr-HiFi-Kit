@@ -169,6 +169,7 @@ type Node struct {
 	OfflineAfter   int    `json:"offline_after"`
 	DacArbitration string `json:"dac_arbitration"`
 	DacDevice      string `json:"dac_device"`
+	Local          bool   `json:"local,omitempty"`
 
 	// Last reported resource usage, refreshed by every heartbeat (FR-4).
 	CPU   float64 `json:"cpu"`

@@ -1,4 +1,4 @@
-//go:build linux
+//go:build linux || android
 
 package usbfs
 
@@ -388,12 +388,17 @@ func (h *Handle) Pump(ep byte, g Geometry, packets, depth int, src Source, stop 
 	defer h.Abandon()
 
 	frame := depth * packets
+	outstanding := depth
+	sourceEOF := false
 	last := time.Now()
 	for {
 		select {
 		case <-stop:
 			return stats, nil
 		default:
+		}
+		if sourceEOF && outstanding == 0 {
+			return stats, nil
 		}
 		t, err := h.Reap(200 * time.Millisecond)
 		if err != nil {
@@ -407,6 +412,7 @@ func (h *Handle) Pump(ep byte, g Geometry, packets, depth int, src Source, stop 
 		}
 		last = time.Now()
 		stats.Completed++
+		outstanding--
 		urbErr, failed, short := t.Status()
 		if urbErr != nil {
 			if errors.Is(urbErr, syscall.ENODEV) {
@@ -423,7 +429,8 @@ func (h *Handle) Pump(ep byte, g Geometry, packets, depth int, src Source, stop 
 		frame += t.Packets()
 		if n, err := src(t.Payload()[:total]); err != nil {
 			if errors.Is(err, io.EOF) {
-				return stats, nil
+				sourceEOF = true
+				continue
 			}
 			return stats, err
 		} else if n < total {
@@ -433,5 +440,6 @@ func (h *Handle) Pump(ep byte, g Geometry, packets, depth int, src Source, stop 
 			return stats, fmt.Errorf("usbfs: resubmit: %w", err)
 		}
 		stats.Submitted++
+		outstanding++
 	}
 }

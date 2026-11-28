@@ -14,14 +14,24 @@ func (e *endpoint) acceptStatus(st zat.Status, now time.Time) {
 	e.alsaDevice, e.prefDevice, e.underruns = st.ALSADevice, st.PrefDevice, st.Underruns
 	ps := e.play
 	valid := ps != nil && st.SessionID == ps.sessionID && ps.ctx.Err() == nil
-	devicesChanged := st.ALSADevices != nil && !sameStrings(e.caps.ALSADevices, st.ALSADevices)
-	reportedHWs := append([]string(nil), st.ALSADevices...)
-	reportedInfo := append([]zat.ALSADevice(nil), st.ALSADeviceInfo...)
-	if st.ALSADevices != nil {
-		e.caps.ALSADevices = st.ALSADevices
-	}
-	if st.ALSADeviceInfo != nil {
-		e.caps.ALSADeviceInfo = st.ALSADeviceInfo
+	devicesChanged := false
+	var reportedHWs []string
+	var reportedInfo []zat.ALSADevice
+	if st.Caps != nil {
+		devicesChanged = !sameStrings(e.caps.ALSADevices, st.Caps.ALSADevices)
+		e.caps = *st.Caps
+		reportedHWs = append([]string(nil), st.Caps.ALSADevices...)
+		reportedInfo = append([]zat.ALSADevice(nil), st.Caps.ALSADeviceInfo...)
+	} else {
+		devicesChanged = st.ALSADevices != nil && !sameStrings(e.caps.ALSADevices, st.ALSADevices)
+		reportedHWs = append([]string(nil), st.ALSADevices...)
+		reportedInfo = append([]zat.ALSADevice(nil), st.ALSADeviceInfo...)
+		if st.ALSADevices != nil {
+			e.caps.ALSADevices = st.ALSADevices
+		}
+		if st.ALSADeviceInfo != nil {
+			e.caps.ALSADeviceInfo = st.ALSADeviceInfo
+		}
 	}
 	if valid {
 		e.pts, e.bufferMS, e.lastStatus, e.sentSince = st.PTS, st.BufferMS, now, 0

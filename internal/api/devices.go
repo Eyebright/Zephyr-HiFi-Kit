@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"hifihub/server/internal/catalog"
+	"hifihub/server/internal/node"
 	"hifihub/server/internal/zatserver"
 )
 
@@ -39,10 +40,10 @@ func (a *API) nodeDevices(w http.ResponseWriter, r *http.Request) {
 			"hw": d.HW, "name": d.Name, "reported_name": reported,
 			"enabled": d.Enabled, "sort": d.Sort, "volume": d.Volume, "device_key": id + "::" + d.HW,
 			"present": d.HW == "default" || present[d.HW], "online": st.Connected,
-			"dsp_enabled": d.DSPEnabled, "dsd_mode": d.DSDMode,
+			"dsp_enabled": d.DSPEnabled, "dsd_mode": d.DSDMode, "local": id == node.LocalNodeID,
 		})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"devices": out})
+	writeJSON(w, http.StatusOK, map[string]any{"devices": out, "local": id == node.LocalNodeID})
 }
 
 func (a *API) setNodeDeviceDSDMode(w http.ResponseWriter, r *http.Request) {
@@ -57,7 +58,19 @@ func (a *API) setNodeDeviceDSDMode(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "dsd_mode": body.Mode})
+	devices, err := a.nodes.Devices(r.PathValue("id"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	mode := body.Mode
+	for _, d := range devices {
+		if d.HW == r.PathValue("hw") {
+			mode = d.DSDMode
+			break
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "dsd_mode": mode})
 }
 
 func (a *API) nodeDeviceActivate(w http.ResponseWriter, r *http.Request) {

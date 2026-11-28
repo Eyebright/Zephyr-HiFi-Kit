@@ -183,14 +183,22 @@ function cmdStatus(c) {
 /* ---------- API layer ---------- */
 const API_BASE = "/api/v1";
 let appConnOK = true;
-function setConn(ok) {
-  appConnOK = !!ok;
+function paintConn() {
   const el = $("#conn"); if (!el) return;
+  const ok = appConnOK, h = ok ? S.health : null;
   el.classList.toggle("ok", ok); el.classList.toggle("bad", !ok);
   const dot = el.querySelector(".sdot");
   if (dot) { dot.classList.toggle("ok", ok); dot.classList.toggle("err", !ok); dot.classList.toggle("live", ok); }
   const t = $("#conn-text"); if (t) t.textContent = ok ? appT("m056") : appT("m057");
+  const security = h ? appT("m075", { value: sigModeZh(h.signature_mode), value2: h.play_gate ? appT("m073") : appT("m074") }) : "";
+  const suffix = $("#conn-security");
+  if (suffix) { suffix.textContent = security ? " · " + security : ""; suffix.hidden = !security; }
+  const enforced = !!h && ["enforce", "strict"].includes(h.signature_mode) && h.play_gate === true;
+  el.dataset.security = h ? (enforced ? "ok" : "warn") : "";
+  const detail = [ok ? appT("m056") : appT("m057"), security].filter(Boolean).join(" · ");
+  el.title = detail; el.setAttribute("aria-label", detail);
 }
+function setConn(ok) { appConnOK = !!ok; paintConn(); }
 async function req(method, path, opt) {
   const o = opt || {};
   const timeout = o.timeout === undefined ? 30000 : o.timeout;
@@ -491,8 +499,7 @@ async function globalTick() {
     const h = await api("GET", "/health");
     S.health = h;
     const bv = $("#brand-ver"); if (bv) bv.textContent = h && h.version ? ("v" + h.version) : "v—";
-    const hl = $("#health-line");
-    if (hl && h) hl.textContent = appT("m075", { value: sigModeZh(h.signature_mode), value2: h.play_gate ? appT("m073") : appT("m074") });
+    paintConn();
   } catch (e) { /* connection state handled in api */ }
   try {
     const al = await api("GET", "/alerts");
@@ -715,14 +722,14 @@ function paintOvRecent() {
   if (tab === "added") {
     const head = ovAlbumHead(appT("m137"), "added", OV.addedMore, addedList.length);
     if (!OV.loaded || OV.tracksError) { el.innerHTML = head + chips + empty(OV.tracksError ? "alert" : "disc", OV.tracksError ? appT("m138") : appT("m139"), OV.tracksError ? ovRetry("ov-library-retry") : "", true); return; }
-    const note = `<p class="ov-note">${appH("m141")}${addedUnknown ? appH("m140", { count: addedUnknown }) : ""}</p>`;
+    const note = addedUnknown ? `<p class="ov-note">${appH("m140", { count: addedUnknown })}</p>` : "";
     const shown = addedList.slice(0, OV.addedMore ? NEW_ALBUM_LIMIT : 8);
     el.innerHTML = head + chips + note + (shown.length ? `<div class="ov-album-row ${OV.addedMore ? "expanded" : ""}">${shown.map(a => ovAlbumCard(a.g, { time: a.added })).join("")}</div>` : empty("disc", S.search ? appT("m142") : addedUnknown ? appT("m143") : appT("m144"), `<button class="btn xs ghost" data-act="ov-goto" data-tab="albums">${appH("m145")}</button>`, true));
     return;
   }
   const head = ovAlbumHead(appT("recentListened"), "recent", OV.recentMore, items.length);
   if (!OV.data) { el.innerHTML = head + chips + ovStatEmpty(); return; }
-  const note = `<p class="ov-note">${appH("m134")}${OV.tracksError ? appH("m133") + " " + ovRetry("ov-library-retry") : ""}</p>`;
+  const note = OV.tracksError ? `<p class="ov-note">${appH("m133")} ${ovRetry("ov-library-retry")}</p>` : "";
   const shown = items.slice(0, OV.recentMore ? 45 : 8);
   el.innerHTML = head + chips + note + (shown.length ? `<div class="ov-album-row ${OV.recentMore ? "expanded" : ""}">${shown.map(it => ovAlbumCard(groups.get(albumKey(it.a)), Object.assign({}, it.a, { history: true, time: it.a.last_played_at }))).join("")}</div>` : empty("disc", S.search ? appT("m135") : appT("m136"), "", true));
 }
@@ -964,8 +971,8 @@ function paintPlayerBar() {
   const wraps = mode === "loop_all" || mode === "shuffle";
   button("#pb-prev", !connected || !tracks.length);
   button("#pb-next", !connected || !tracks.length || (!wraps && pos >= tracks.length - 1));
-  const pp = button("#pb-pause", !active);
-  const ppLabel = active && p.playing ? appT("m183") : appT("m159");
+  const pp = button("#pb-pause", !connected || (!active && !tracks.length));
+  const ppLabel = active && p.playing ? appT("m183") : active && p.state === "paused" ? appT("m159") : appT("m868");
   if (pp && pp.title !== ppLabel) { pp.innerHTML = icon(active && p.playing ? "pause" : "play", 18); pp.title = ppLabel; pp.setAttribute("aria-label", ppLabel); }
   paintSleepPopover("pb", connected ? key : "", Number(p.sleep_stop_at) || 0);
   paintModePopover("pb", mode, connected);
@@ -1500,8 +1507,11 @@ async function queueRemove(deviceKey, idx) {
 }
 async function queueClear(deviceKey) {
   const target = requirePlaybackDevice(deviceKey); if (!target) return;
-  try { S.nodeQueue[deviceKey] = await api("PUT", `/nodes/${enc(target.id)}/queue`, { track_ids: [], position: 0, device_key: deviceKey }); toast(appT("m267"), "ok"); }
-  catch (e) { toast(e.message, "err"); }
+  try {
+    S.nodeQueue[deviceKey] = await api("PUT", `/nodes/${enc(target.id)}/queue`, { track_ids: [], position: 0, device_key: deviceKey });
+    await api("POST", `/nodes/${enc(target.id)}/stop?device_key=${enc(deviceKey)}`);
+    toast(appT("m267"), "ok");
+  } catch (e) { toast(e.message, "err"); }
   if (deviceKey === PB.deviceKey) paintPlayerBar();
   if (deviceKey === PLY.deviceKey) paintPlayerLive();
   await syncPlayUI();
@@ -2861,7 +2871,7 @@ function seatsHtml(used, seats) {
 function paintLicense() {
   const el = $("#lic-card"); if (!el) return;
   const lic = S.license;
-  const used = S.nodes.filter(n => n.authorized).length;
+  const used = S.nodes.filter(n => n.authorized && !n.local).length;
   const builtin = Number(lic && lic.builtin_seats) || 3;
   const activated = !!(lic && lic.status === "activated");
   const expired = !!(lic && lic.status === "expired");
@@ -3446,12 +3456,13 @@ function albumPush(key) {
 }
 
 /* ---- independent album page ---- */
-const ALB = { artist: "", album: "", tracks: [], total: 0, error: null, seq: 0, sel: new Set() };
+const ALB = { artist: "", album: "", tracks: [], total: 0, error: null, loaded: false, seq: 0, sel: new Set() };
 function albumPageActive() { return !!ALB.album || !!ALB.artist; }
-function albumPageReset() { ALB.artist = ""; ALB.album = ""; ALB.tracks = []; ALB.total = 0; ALB.error = null; ALB.seq++; ALB.sel.clear(); }
+function albumPageReset() { ALB.artist = ""; ALB.album = ""; ALB.tracks = []; ALB.total = 0; ALB.error = null; ALB.loaded = false; ALB.seq++; ALB.sel.clear(); }
 async function openAlbumPage(artist, album) {
   if (!album && !artist) return;
-  ALB.artist = artist || ""; ALB.album = album || ""; ALB.tracks = []; ALB.total = 0; ALB.error = null; ALB.sel.clear();
+  albumPageReset();
+  ALB.artist = artist || ""; ALB.album = album || "";
   clearTimeout(LB.searchTimer); LB.sel.clear(); S.libTab = "albums";
   const state = lbState();
   state.frames = [{ get label() { return lbT("albums"); }, query: lbDefaultAlbumsQuery() }];
@@ -3468,13 +3479,27 @@ function openAlbumPageFromKey(key) {
 }
 async function albumPageLoad() {
   const artist = ALB.artist, album = ALB.album, seq = ++ALB.seq;
+  ALB.error = null; ALB.loaded = false; ALB.tracks = []; ALB.total = 0;
   const active = () => ALB.artist === artist && ALB.album === album && seq === ALB.seq && S.view === "library" && S.libTab === "albums";
+  const pageSize = 200;
   try {
-    const q = new URLSearchParams({ category: "tracks", artist, album, artist_mode: "album", page: "1", page_size: "200", field: "all", sort: "name", direction: "asc", q: "" });
-    const r = await api("GET", "/library/browse?" + q);
-    if (!active()) return;
-    ALB.total = Number(r && r.total) || 0;
-    ALB.tracks = ((r && r.items) || []).map(i => i.track).filter(Boolean)
+    let page = 1, total = 0;
+    const tracks = [];
+    for (;;) {
+      const q = new URLSearchParams({ category: "tracks", artist, album, artist_mode: "album", page: String(page), page_size: String(pageSize), field: "all", sort: "name", direction: "asc", q: "" });
+      const r = await api("GET", "/library/browse?" + q);
+      if (!active()) return;
+      const items = (r && Array.isArray(r.items)) ? r.items : [];
+      total = Number(r && r.total) || 0;
+      tracks.push(...items.map(i => i.track).filter(Boolean));
+      if (items.length < pageSize || page * pageSize >= total) break;
+      page++;
+    }
+    const byID = new Map();
+    for (const track of tracks) if (track.id && !byID.has(track.id)) byID.set(track.id, track);
+    ALB.total = total;
+    ALB.loaded = true;
+    ALB.tracks = [...byID.values()]
       .sort((a, b) => (a.disc_number || 0) - (b.disc_number || 0) || (a.track_number || 0) - (b.track_number || 0) || String(a.title || "").localeCompare(String(b.title || ""), "zh"));
     LB.busy = false;
     if (typeof paintLibraryBrowserHeader === "function") paintLibraryBrowserHeader();
@@ -3527,7 +3552,7 @@ function albumPageItems(el) {
     el.innerHTML = empty("alert", appT("m070") + ((ALB.error && ALB.error.message) || appT("m071")), `<button class="btn primary" data-act="album-page-retry">${icon("refresh", 15)} ${appH("m072")}</button>`, true);
     return;
   }
-  if (!ALB.tracks.length) { el.innerHTML = empty("refresh", appT("m149"), "", true); return; }
+  if (!ALB.tracks.length) { el.innerHTML = ALB.loaded ? empty("disc", appT("m128"), "", true) : empty("refresh", appT("m149"), "", true); return; }
   const tracks = ALB.tracks, meta = albumPageMeta(tracks);
   const hash = (tracks.find(t => t.cover_hash) || {}).cover_hash || "";
   const dec = tracks.filter(t => t.decodable).length;
@@ -3798,7 +3823,13 @@ async function playPause(deviceKey) {
   try {
     if (p.playing) { await api("POST", `/nodes/${enc(target.id)}/pause?device_key=${enc(deviceKey)}`); toast(appT("m181"), "ok"); }
     else if (p.state === "paused") { await api("POST", `/nodes/${enc(target.id)}/resume?device_key=${enc(deviceKey)}`); toast(appT("m159"), "ok"); }
-    else return;
+    else {
+      const q = S.nodeQueue[deviceKey], tracks = (q && q.tracks) || [];
+      if (!p.connected || !tracks.length) return;
+      const pos = Math.max(0, Math.min(Number(q.position) || 0, tracks.length - 1));
+      await api("POST", `/nodes/${enc(target.id)}/queue/jump?device_key=${enc(deviceKey)}`, { index: pos });
+      toast(appT("m819"), "ok");
+    }
   } catch (e) { toast(e.message, "err"); }
   await syncPlayUI();
 }
@@ -4021,7 +4052,13 @@ function paintPlayerLive() {
     }
   }
   const pp = $("#ply-pp");
-  if (pp) { pp.disabled = !active; pp.innerHTML = icon(playing ? "pause" : "play", 20); pp.title = playing ? appT("m183") : appT("m159"); }
+  if (pp) {
+    const label = playing ? appT("m183") : paused ? appT("m159") : appT("m868");
+    pp.disabled = !connected || (!active && !tracks.length);
+    pp.innerHTML = icon(playing ? "pause" : "play", 20);
+    pp.title = label;
+    pp.setAttribute("aria-label", label);
+  }
   const prev = $("#ply-prev"), next = $("#ply-next"), stop = $("#ply-stop");
   if (prev) prev.disabled = !connected || !tracks.length;
   if (next) next.disabled = !connected || !tracks.length || pos >= tracks.length - 1;
@@ -4467,7 +4504,7 @@ Object.assign(ACT, {
 const CHG = {
   "pb-seek": el => playerBarRangeChange(el, false),
   "pb-volume": el => playerBarRangeChange(el, true),
-  "node-sel-all": el => { const list = filteredNodes(); list.forEach(n => { if (el.checked) S.sel.add(n.node_id); else S.sel.delete(n.node_id); }); paintNodes(); },
+  "node-sel-all": el => { const list = filteredNodes().filter(n => !n.local); list.forEach(n => { if (el.checked) S.sel.add(n.node_id); else S.sel.delete(n.node_id); }); paintNodes(); },
   "os-pkg": (el, ds) => { if (el.checked) OSC.sel.add(ds.name); else OSC.sel.delete(ds.name); repaintOs(); },
   "os-pkg-all": el => { const pkgs = (OSC.state && OSC.state.packages) || []; pkgs.forEach(p => { if (el.checked) OSC.sel.add(p.name); else OSC.sel.delete(p.name); }); repaintOs(); },
   "cfg-bom": () => paintCfgDrift(),
@@ -4538,8 +4575,6 @@ function appLanguageChanged() {
   }
   attr("#pb-seek", "aria-label", "m162"); attr("#pb-volume", "aria-label", "m163");
   attr("#pb-vol-btn", "title", "m163"); attr("#pb-vol-btn", "aria-label", "m163");
-  const health = $("#health-line");
-  if (health) health.textContent = S.health ? appT("m075", { value: sigModeZh(S.health.signature_mode), value2: appT(S.health.play_gate ? "m073" : "m074") }) : appT("connectingServer");
   setConn(appConnOK); paintBell(); paintPlayerBar();
   if (PLY.deviceKey && $("#ply-body")) paintPlayerLive();
   if (S.view === "overview") {

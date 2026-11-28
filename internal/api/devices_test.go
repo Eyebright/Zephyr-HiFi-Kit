@@ -19,8 +19,23 @@ func TestPlaybackDeviceAPIValidation(t *testing.T) {
 		t.Fatalf("list playback devices: %d %s", s, b)
 	}
 	var devs []map[string]any
-	if err := json.Unmarshal(b, &devs); err != nil || len(devs) != 0 {
-		t.Fatalf("offline registry must be an empty array: %s (%v)", b, err)
+	if err := json.Unmarshal(b, &devs); err != nil {
+		t.Fatalf("bad playback devices json: %s (%v)", b, err)
+	}
+	var local map[string]any
+	remote := devs[:0]
+	for _, d := range devs {
+		if d["local"] == true {
+			local = d
+		} else {
+			remote = append(remote, d)
+		}
+	}
+	if len(remote) != 0 {
+		t.Fatalf("offline registry must be an empty array: %s", b)
+	}
+	if local == nil || local["node_id"] != "local" || local["device_key"] != "local::default" || local["online"] != true {
+		t.Fatalf("local playback device missing or offline: %s", b)
 	}
 
 	invalid := "not-a-device-key"

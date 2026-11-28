@@ -16,6 +16,7 @@ type Config struct {
 	ListenAddr      string
 	DataDir         string
 	ArtifactsDir    string
+	CoversDir       string
 	DBPath          string
 	DistDir         string
 	GPGHome         string
@@ -55,6 +56,11 @@ type Config struct {
 	UpdateRingPercent  int
 	UpdateStageDir     string
 
+	// EndpointPushEnabled drives the server-address push to offline terminals.
+	// A second, non-production instance sharing a database copy must set it to
+	// false: the push is persisted by the agent and survives that instance exit.
+	EndpointPushEnabled bool
+
 	// DiscoveryID identifies this server instance in terminal auto-discovery
 	// replies. DiscoveryEnabled adds the signed discovery endpoint.
 	DiscoveryID      string
@@ -75,6 +81,9 @@ func Load() Config {
 		IdleWaitTimeout:   envDuration("HIFIHUB_IDLE_TIMEOUT", 120*time.Minute),
 	}
 	c.ArtifactsDir = env("HIFIHUB_ARTIFACTS_DIR", c.DataDir+"/artifacts")
+	// Album art is content-addressed on disk; keeping the bytes out of SQLite is
+	// what lets a 700 KB picture be served without the single pooled connection.
+	c.CoversDir = env("HIFIHUB_COVERS_DIR", c.DataDir+"/artwork")
 	c.DBPath = env("HIFIHUB_DB_PATH", c.DataDir+"/hifihub.db")
 	c.DistDir = env("HIFIHUB_DIST_DIR", "/var/lib/hifihub-server/dist")
 	c.ZATAddr = env("HIFIHUB_ZAT_ADDR", "0.0.0.0:7800")
@@ -91,6 +100,7 @@ func Load() Config {
 	c.UpdateRingPercent = envInt("HIFIHUB_UPDATE_RING_PERCENT", 20)
 	c.UpdateStageDir = env("HIFIHUB_UPDATE_STAGE_DIR", c.DataDir+"/update")
 	c.DiscoveryEnabled = envBool("HIFIHUB_DISCOVERY", true)
+	c.EndpointPushEnabled = envBool("HIFIHUB_ENDPOINT_PUSH", true)
 	c.DiscoveryID = loadDiscoveryID(c.DataDir)
 	return c
 }

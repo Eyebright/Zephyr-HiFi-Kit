@@ -18,7 +18,7 @@ func TestSettingsLanguageDefaultAndPersistence(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { st.Close() })
-			s := New(st, nil, "")
+			s := New(st, nil, "", "")
 			if got, err := s.GetSettingsLanguage(); err != nil || got != "zh-CN" {
 				t.Fatalf("unset language: %q %v", got, err)
 			}
@@ -57,7 +57,7 @@ func TestSettingsLanguageDefaultAndPersistence(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			s = New(st, nil, "")
+			s = New(st, nil, "", "")
 			if got, err := s.GetSettingsLanguage(); err != nil || got != language {
 				t.Fatalf("restart lost language: %q %v", got, err)
 			}

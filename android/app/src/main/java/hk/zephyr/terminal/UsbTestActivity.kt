@@ -88,6 +88,7 @@ class UsbTestActivity : AppCompatActivity() {
     private lateinit var channels: Spinner
     private lateinit var duration: Spinner
     private lateinit var asyncWarning: TextView
+    private lateinit var dopConfirm: android.widget.CheckBox
     private lateinit var run: Button
     private lateinit var stop: Button
     private lateinit var verdict: TextView
@@ -142,6 +143,7 @@ class UsbTestActivity : AppCompatActivity() {
         channels = findViewById(R.id.usb_channels)
         duration = findViewById(R.id.usb_duration)
         asyncWarning = findViewById(R.id.usb_async_warning)
+        dopConfirm = findViewById(R.id.usb_dop_confirm)
         run = findViewById(R.id.usb_run)
         stop = findViewById(R.id.usb_stop)
         verdict = findViewById(R.id.usb_verdict)
@@ -157,6 +159,13 @@ class UsbTestActivity : AppCompatActivity() {
         probe.setOnClickListener { probeSelected() }
         run.setOnClickListener { startSelectedTest() }
         stop.setOnClickListener { requestStop() }
+        dopConfirm.setOnCheckedChangeListener { _, checked ->
+            if (updatingSpinners) return@setOnCheckedChangeListener
+            val target = displayTarget ?: return@setOnCheckedChangeListener
+            val rate = rateValues.getOrNull(rates.selectedItemPosition) ?: return@setOnCheckedChangeListener
+            UsbPlaybackHost.get(this).setDoPConfirmed(target.device, rate, checked)
+            UsbPlaybackHost.get(this).refresh()
+        }
 
         devices.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
@@ -403,6 +412,10 @@ class UsbTestActivity : AppCompatActivity() {
 
     private fun clearTargetUi(resetResult: Boolean) {
         displayTarget = null
+        updatingSpinners = true
+        dopConfirm.isChecked = false
+        dopConfirm.isEnabled = false
+        updatingSpinners = false
         rateValues = emptyList()
         bitValues = emptyList()
         channelValues = emptyList()
@@ -464,7 +477,39 @@ class UsbTestActivity : AppCompatActivity() {
         bindSpinner(channels, values.map { getString(R.string.usb_channels_value, it) }, preferred?.toString())
         val async = stream?.endpoint?.optString("sync") == "async"
         asyncWarning.visibility = if (async) View.VISIBLE else View.GONE
+        updateDoPConfirmation()
         run.isEnabled = !busy && !running && currentFormat() != null
+    }
+
+    private fun dopCarrierRates(target: Target): List<Int> = target.streams
+        .flatMap { stream ->
+            stream.formats.filter { it.bits == 24 && it.subslot == 3 && it.channels == 2 }
+                .flatMap { format -> format.rates.ifEmpty { stream.rates } }
+        }
+        .filter { it == 176400 || it == 352800 || it == 705600 }
+        .distinct().sorted()
+
+    private fun updateDoPConfirmation() {
+        val target = displayTarget
+        val rate = rateValues.getOrNull(rates.selectedItemPosition) ?: 0
+        val endpoint = currentStream()?.endpoint
+        val stableEndpoint = endpoint?.optString("sync") != "async" && endpoint?.optInt("interval") == 1
+        val supported = target != null && stableEndpoint && rate in dopCarrierRates(target)
+        val host = UsbPlaybackHost.get(this)
+        updatingSpinners = true
+        dopConfirm.isChecked = target != null && host.dopConfirmed(target.device, rate)
+        dopConfirm.isEnabled = supported && !busy && !running &&
+            !target?.device?.serialNumber.isNullOrBlank()
+        when {
+            target == null -> dopConfirm.setText(R.string.usb_dop_confirm)
+            target.device.serialNumber.isNullOrBlank() ->
+                dopConfirm.setText(R.string.usb_dop_confirm_serial_required)
+            !stableEndpoint -> dopConfirm.setText(R.string.usb_dop_confirm_unavailable)
+            supported && rate > 0 ->
+                dopConfirm.text = getString(R.string.usb_dop_confirm_rate, formatRate(rate))
+            else -> dopConfirm.setText(R.string.usb_dop_confirm)
+        }
+        updatingSpinners = false
     }
 
     private fun currentStream(): StreamOption? =
@@ -745,6 +790,7 @@ class UsbTestActivity : AppCompatActivity() {
         running = value
         stop.isEnabled = value
         run.isEnabled = !value && !busy && currentFormat() != null
+        updateDoPConfirmation()
     }
 
     private fun setBusy(value: Boolean) {
@@ -760,6 +806,7 @@ class UsbTestActivity : AppCompatActivity() {
         duration.isEnabled = !value
         run.isEnabled = !value && !running && currentFormat() != null
         stop.isEnabled = value || running
+        updateDoPConfirmation()
     }
 
     private fun readRateRange(conn: UsbDeviceConnection, request: JSONObject): String {

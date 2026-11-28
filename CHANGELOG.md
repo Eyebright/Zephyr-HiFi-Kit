@@ -5,9 +5,29 @@ Newest first; version numbers match Git tags and GitHub Releases.
 
 发布线约定：
 
-- 两段号标签（`v0.82`）= 完整发布：服务端、Linux 终端、音频包、容器镜像、安卓 APK 与智能体插件安装包全部重建。
-- 三段号标签（`v0.82.1`、`v0.82.2` …）= 安卓热修：只重建并发布 `Zephyr-HiFi-Kit-terminal-<版本>.apk`，服务端与终端沿用上一完整版；打标签前须把该版本同时写入 `agent/internal/androidcore/core.go` 与 `android/app/build.gradle.kts`，CI 会校验；发布后把 `docs/index.html`、`docs/zh.html` 的 APK 下载行改到新补丁号。安卓条目以 `## 0.82.1 — 安卓 …` 形式追加在本文件顶部。
+- 两段号标签（`v0.83`）= 完整发布：服务端、Linux 终端、音频包、容器镜像、安卓 APK 与智能体插件安装包全部重建。
+- 三段号标签（`v0.83.1`、`v0.83.2` …）= 安卓热修：只重建并发布 `Zephyr-HiFi-Kit-terminal-<版本>.apk`，服务端与终端沿用上一完整版；打标签前须把该版本同时写入 `agent/internal/androidcore/core.go` 与 `android/app/build.gradle.kts`，CI 会校验；发布后把 `docs/index.html`、`docs/zh.html` 的 APK 下载行改到新补丁号。安卓条目以 `## 0.83.1 — 安卓 …` 形式追加在本文件顶部。
 - 智能体播放插件（`plugins/hifihub-player`）随完整发布分发：`Zephyr-HiFi-Kit-mcp-plugin-<版本>-{windows-amd64,linux-amd64,linux-arm64}.zip`，插件自身保持独立 0.1.x 版本。
+
+## 0.83 — 2026-11-28
+
+**中文**
+
+- Windows 服务端新增本机播放：设置页提供“服务端本机音频”（`local::default`），经 WinMM 输出到系统默认设备，不占终端授权席位；复用 ZAT 解码、DSP、队列、暂停/恢复、定位、停止、统计与自动续播。
+- 本机音频采用有界三缓冲连续入队与真实播放时钟，修复同步单缓冲的衔接间隙和 PTS 单位错误；支持 S16LE、既有采样率与最多双声道，其他 PCM 由 ffmpeg 转换，DSD 默认转 PCM；不支持 MQA/DoP 位完美直通。
+- 修复 ffmpeg PCM 输出把编码器名误作 muxer 的问题，分别使用 `pcm_s16le/pcm_s24le/pcm_s32le` 与 `s16le/s24le/s32le`。
+- 封面移出 SQLite：原图与缩略变体按内容哈希存入 `artwork` 目录，启动时一次性迁移旧数据库并移除 blob 列；补齐容量、缺失与孤立封面统计、清理及备份说明。曲库导出只含封面元数据，完整备份须包含 artwork 目录。
+- 曲库与播放修复：专辑详情页点击艺术家进入该艺术家专辑；相似专辑按 `total` 分页加载全部曲目；清空队列同时停止当前播放；空闲播放设备接收队列后正确激活播放。
+- 界面与安卓：合并顶部连接/安全状态、精简文案、移除重复音频设备标题和无意义收藏提示；USB DAC 原型补齐 Android 构建路径与错误提示，仍不承诺任意 DAC 可用。
+
+**English**
+
+- Local Windows playback: Settings adds “Server local audio” (`local::default`), routed through WinMM to the system default output without consuming a terminal seat. It reuses ZAT decoding, DSP, queues, pause/resume, seeking, stop, statistics and automatic continuation.
+- Local audio uses bounded three-buffer submission and a real playback clock, fixing synchronized single-buffer gaps and PTS unit errors. S16LE, the existing sample rates and up to two channels are supported; ffmpeg converts other PCM and DSD defaults to PCM. MQA/DoP bit-perfect passthrough is not supported.
+- Fixed ffmpeg PCM output selection by separating codecs (`pcm_s16le/pcm_s24le/pcm_s32le`) from muxers (`s16le/s24le/s32le`).
+- Artwork moves out of SQLite into content-addressed files under `artwork`, with a one-time migration that removes the blob column. Capacity, missing/orphan reporting, cleanup and backup guidance are included. Music-data exports carry cover metadata only; complete backups must include the artwork directory.
+- Library and playback fixes: album-artist links open that artist's albums, related albums paginate all tracks by `total`, clearing the queue stops current playback, and queueing on an idle device activates playback correctly.
+- Interface and Android: merged connection/security status, trimmed copy, removed the duplicate Audio Devices heading and meaningless favorite toast, and completed the Android build path and diagnostics for the USB DAC prototype without claiming arbitrary-DAC support.
 
 ## 0.82 — 2026-11-28
 

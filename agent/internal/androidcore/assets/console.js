@@ -356,7 +356,9 @@ function renderPlayback() {
     volume.value = String(p.volume != null ? p.volume : 100);
     $("volume-value").textContent = `${p.volume != null ? p.volume : 100}%`;
   }
-  $("output").textContent = p.alsa_device && p.alsa_device !== "default" ? `AAudio · ${p.alsa_device}` : "AAudio 默认输出";
+  $("output").textContent = p.alsa_device && p.alsa_device.startsWith("usb:")
+    ? `USB 独占 · ${p.alsa_device.slice(4)}`
+    : p.alsa_device && p.alsa_device !== "default" ? `AAudio · ${p.alsa_device}` : "AAudio 默认输出";
   $("buffer").textContent = `${p.buffer_ms || 0} ms`;
   $("queue-position").textContent = tracks.length ? `${pos + 1} / ${tracks.length}` : "—";
   renderArtwork();
@@ -629,4 +631,9 @@ document.addEventListener("visibilitychange", () => {
     loadQueue();
     scheduleLyrics();
   }
+});
+let lyricResizeFrame = 0;
+window.addEventListener("resize", () => {
+  cancelAnimationFrame(lyricResizeFrame);
+  lyricResizeFrame = requestAnimationFrame(() => updateLyricHighlight(true));
 });

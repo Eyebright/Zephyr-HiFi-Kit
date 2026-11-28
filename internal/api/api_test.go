@@ -52,6 +52,7 @@ func setupFullAPI(t *testing.T, sigMode string) (base, root, dir string, api *AP
 		DiscoveryID:      "test-server",
 		DiscoveryEnabled: true,
 		ArtifactsDir:     filepath.Join(dir, "artifacts"),
+		CoversDir:        filepath.Join(dir, "artwork"),
 		DistDir:          filepath.Join(dir, "dist"),
 		DBPath:           filepath.Join(dir, "test.db"),
 		SignatureMode:    sigMode,
@@ -84,7 +85,7 @@ func setupFullAPI(t *testing.T, sigMode string) (base, root, dir string, api *AP
 	tasks := task.New(st, nodes, boms, cat, cfg.PlayGateEnabled, cfg.IdleWaitTimeout)
 	rolls := rollouts.New(st, nodes, tasks, boms)
 	met := metrics.New(cfg.DBPath)
-	lib := library.New(st, mount.NewManager(mount.ExecRunner{}, filepath.Join(dir, "cifs")), "/mnt/zephyr")
+	lib := library.New(st, mount.NewManager(mount.ExecRunner{}, filepath.Join(dir, "cifs")), "/mnt/zephyr", cfg.CoversDir)
 	zat := zatserver.New("127.0.0.1:0", nodes, lib, st)
 	a := New(cfg, Deps{
 		Cat: cat, Repo: rp, Boms: boms, Nodes: nodes, Tasks: tasks,

@@ -53,6 +53,7 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+        UsbPlaybackHost.get(this).attach()
         setup = findViewById(R.id.setup)
         topbar = findViewById(R.id.topbar)
         web = findViewById(R.id.webview)

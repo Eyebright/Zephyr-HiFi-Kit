@@ -44,7 +44,7 @@ func newService(t *testing.T, run mount.Runner, root string) (*Service, *store.S
 	}
 	t.Cleanup(func() { st.Close() })
 	credDir := t.TempDir()
-	return New(st, mount.NewManager(run, credDir), root), st
+	return New(st, mount.NewManager(run, credDir), root, ""), st
 }
 
 func TestAddMountValidatesAndComputesTarget(t *testing.T) {
@@ -701,17 +701,21 @@ func snapshotSourceCatalog(t *testing.T, s *Service, id string) sourceCatalogSna
 	if rowErr != nil {
 		t.Fatal(rowErr)
 	}
-	rows, err = s.db.Query(`SELECT hash,mime,data,created_at FROM covers`)
+	rows, err = s.db.Query(`SELECT hash,mime,created_at FROM covers`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer rows.Close()
 	out.Covers = make(map[string]string)
 	for rows.Next() {
-		var hash, mime string
-		var data []byte
+		var hash, storedMIME string
 		var createdAt int64
-		if err := rows.Scan(&hash, &mime, &data, &createdAt); err != nil {
+		if err := rows.Scan(&hash, &storedMIME, &createdAt); err != nil {
+			t.Fatal(err)
+		}
+		// The bytes are the point of the snapshot, and they live on disk now.
+		mime, data, err := s.GetCover(hash)
+		if err != nil {
 			t.Fatal(err)
 		}
 		encoded, err := json.Marshal([]any{mime, data, createdAt})
@@ -1006,6 +1010,30 @@ func TestPlaybackPathDerivesCurrentPathAndRequiresMountedSource(t *testing.T) {
 	}
 }
 
+func TestPlaybackPathResolvesCueVirtualTrack(t *testing.T) {
+	s, _ := maintenanceTestService(t)
+	root := t.TempDir()
+	buildWAV(t, filepath.Join(root, "image.wav"))
+	m := insertMounted(t, s, root)
+	if _, err := s.Scan(t.Context(), m.ID); err != nil {
+		t.Fatal(err)
+	}
+	tracks, err := s.ListTracks(m.ID)
+	if err != nil || len(tracks) != 1 {
+		t.Fatalf("tracks: %+v %v", tracks, err)
+	}
+	maintenanceExec(t, s.db, `UPDATE tracks SET path='/attacker/private.wav',rel_path='image.wav#04',cue_start=0,cue_end=44100 WHERE id=?`, tracks[0].ID)
+	p, err := s.PlaybackPath(tracks[0].ID)
+	want, resolveErr := filepath.EvalSymlinks(filepath.Join(root, "image.wav"))
+	if err != nil || resolveErr != nil || p != want {
+		t.Fatalf("cue playback path: %q %v", p, err)
+	}
+	maintenanceExec(t, s.db, `UPDATE tracks SET rel_path='image.wav#100' WHERE id=?`, tracks[0].ID)
+	if _, err := s.PlaybackPath(tracks[0].ID); err == nil {
+		t.Fatal("accepted malformed cue virtual path")
+	}
+}
+
 func TestPlaybackPathRejectsChangedSymlinks(t *testing.T) {
 	for _, directory := range []bool{false, true} {
 		t.Run(map[bool]string{false: "file", true: "directory"}[directory], func(t *testing.T) {
@@ -1065,9 +1093,7 @@ func TestPruneCoversPreservesHistoryReferences(t *testing.T) {
 			if _, err := st.DB.Exec(`INSERT INTO play_history(id,node_id,track_id,started_at,cover_hash) VALUES('history','node',?,1,?)`, tr.ID, tr.CoverHash); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := st.DB.Exec(`INSERT INTO covers(hash,mime,data,created_at) VALUES('orphan','image/png',?,1)`, []byte("orphan")); err != nil {
-				t.Fatal(err)
-			}
+			orphan := seedStoredCover(t, s, maintenancePNG(t, 200), 1)
 			if action == "rescan" {
 				if err := os.Remove(p); err != nil {
 					t.Fatal(err)
@@ -1081,8 +1107,11 @@ func TestPruneCoversPreservesHistoryReferences(t *testing.T) {
 			if _, _, err := s.GetCover(tr.CoverHash); err != nil {
 				t.Fatalf("history cover pruned: %v", err)
 			}
-			if _, _, err := s.GetCover("orphan"); !errors.Is(err, catalog.ErrNotFound) {
+			if _, _, err := s.GetCover(orphan); !errors.Is(err, catalog.ErrNotFound) {
 				t.Fatalf("orphan not pruned: %v", err)
+			}
+			if s.art.Exists(orphan) {
+				t.Fatal("pruned orphan cover left on disk")
 			}
 			if _, err := st.DB.Exec(`DELETE FROM play_history`); err != nil {
 				t.Fatal(err)

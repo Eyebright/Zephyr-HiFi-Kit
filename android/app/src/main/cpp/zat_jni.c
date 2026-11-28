@@ -22,7 +22,12 @@ extern char *ZatUsbValidate(int iface, int alt, char *replyHex);
 extern char *ZatUsbToneStart(char *reqJSON);
 extern char *ZatUsbToneStat(void);
 extern char *ZatUsbToneStop(void);
+extern void ZatSetJNI(JavaVM *vm, jclass cls);
+extern char *ZatUsbSetDevices(char *devicesJSON);
 extern void ZatFree(char *p);
+
+static JavaVM *jni_vm;
+static jclass jni_core_class;
 
 static jstring take(JNIEnv *env, char *res) {
     jstring out = (*env)->NewStringUTF(env, res ? res : "");
@@ -32,6 +37,18 @@ static jstring take(JNIEnv *env, char *res) {
 
 JNIEXPORT jstring JNICALL
 Java_hk_zephyr_terminal_ZatCore_nativeStart(JNIEnv *env, jobject thiz, jstring cfg) {
+    JavaVM *vm = NULL;
+    if ((*env)->GetJavaVM(env, &vm) == JNI_OK) {
+        jni_vm = vm;
+        if (!jni_core_class) {
+            jclass local = (*env)->FindClass(env, "hk/zephyr/terminal/ZatCore");
+            if (local) {
+                jni_core_class = (*env)->NewGlobalRef(env, local);
+                (*env)->DeleteLocalRef(env, local);
+            }
+        }
+        if (jni_core_class) ZatSetJNI(jni_vm, jni_core_class);
+    }
     const char *c = (*env)->GetStringUTFChars(env, cfg, NULL);
     char *res = ZatStart((char *)c);
     (*env)->ReleaseStringUTFChars(env, cfg, c);
@@ -41,6 +58,12 @@ Java_hk_zephyr_terminal_ZatCore_nativeStart(JNIEnv *env, jobject thiz, jstring c
 JNIEXPORT void JNICALL
 Java_hk_zephyr_terminal_ZatCore_nativeStop(JNIEnv *env, jobject thiz) {
     ZatStop();
+    if (jni_core_class) {
+        ZatSetJNI(jni_vm, NULL);
+        (*env)->DeleteGlobalRef(env, jni_core_class);
+        jni_core_class = NULL;
+    }
+    jni_vm = NULL;
 }
 
 JNIEXPORT jstring JNICALL
@@ -123,6 +146,14 @@ Java_hk_zephyr_terminal_ZatCore_nativeUsbValidate(JNIEnv *env, jobject thiz, jin
     const char *r = (*env)->GetStringUTFChars(env, replyHex, NULL);
     char *res = ZatUsbValidate((int)iface, (int)alt, (char *)r);
     (*env)->ReleaseStringUTFChars(env, replyHex, r);
+    return take(env, res);
+}
+
+JNIEXPORT jstring JNICALL
+Java_hk_zephyr_terminal_ZatCore_nativeUsbSetDevices(JNIEnv *env, jobject thiz, jstring devices) {
+    const char *d = (*env)->GetStringUTFChars(env, devices, NULL);
+    char *res = ZatUsbSetDevices((char *)d);
+    (*env)->ReleaseStringUTFChars(env, devices, d);
     return take(env, res);
 }
 

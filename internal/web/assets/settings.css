@@ -1,5 +1,4 @@
 .settings-eyebrow { display: block; margin-bottom: 4px; color: var(--amber); font-size: 10px; font-weight: 700; letter-spacing: .2em; }
-.settings-section-heading p { margin: 5px 0 0; color: var(--muted); font-size: 13px; }
 .settings-layout { display: block; }
 .settings-main, #settings-content { min-width: 0; }
 .settings-section-heading { margin: 24px 0 16px; }
@@ -78,7 +77,7 @@
 .settings-disclaimer-list { margin: 14px 0; padding-left: 20px; color: var(--muted); font-size: 13px; line-height: 1.8; }
 .settings-disclaimer-list li + li { margin-top: 8px; }
 .settings-disclaimer-list strong { color: var(--text); }
-.settings-count-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 16px; }
+.settings-count-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin-top: 16px; }
 .settings-count-grid > .settings-note { grid-column: 1 / -1; margin: 0; }
 .settings-count { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border: 1px solid var(--soft); border-radius: var(--r-sm); background: var(--surface); }
 .settings-count > span { color: var(--muted); font-size: 11px; }

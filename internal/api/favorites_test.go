@@ -25,7 +25,7 @@ func favoriteTestAPI(t *testing.T) (*API, *store.Store) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	a := &API{lib: library.New(st, nil, ""), mux: http.NewServeMux(), admin: &settingsAdmin{configured: true}}
+	a := &API{lib: library.New(st, nil, "", ""), mux: http.NewServeMux(), admin: &settingsAdmin{configured: true}}
 	a.route("GET /api/v1/favorites", a.listFavorites)
 	a.route("GET /api/v1/favorites/state", a.favoriteState)
 	a.route("PUT /api/v1/favorites", a.saveFavorite)

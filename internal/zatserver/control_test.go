@@ -32,6 +32,7 @@ type ctrlEvent struct {
 type ctrlOpts struct {
 	caps          zat.Caps
 	bitPerfect    bool
+	rejectRates   map[int]bool
 	persistent    bool
 	deviceUpdates <-chan []zat.ALSADevice
 }
@@ -125,7 +126,12 @@ func runCtrlEndpointOpts(t *testing.T, addr, nodeID, secret string, opts ctrlOpt
 			sid = su.SessionID
 			paused = false
 			mu.Unlock()
-			sa := zat.SetupAck{SessionID: su.SessionID, OK: true, BitPerfect: opts.bitPerfect,
+			ok := !opts.rejectRates[su.Rate]
+			detail := ""
+			if !ok {
+				detail = "rate rejected by test endpoint"
+			}
+			sa := zat.SetupAck{SessionID: su.SessionID, OK: ok, Detail: detail, BitPerfect: opts.bitPerfect,
 				Opened: zat.OpenedParams{Format: su.Format, Rate: su.Rate, Channels: su.Channels}, BufferFrames: 1024}
 			sf, _ := zat.ControlFrame(zat.TypeSetupAck, 2, sa)
 			wmu.Lock()
@@ -548,15 +554,24 @@ func TestMQADeviceRequiresHW(t *testing.T) {
 }
 
 func TestDSDDoPStrictPath(t *testing.T) {
+	testDSDDoPStrictPath(t, "hw:0,0")
+}
+
+func TestDSDDoPUSBStrictPath(t *testing.T) {
+	testDSDDoPStrictPath(t, "usb:test")
+}
+
+func testDSDDoPStrictPath(t *testing.T, device string) {
+	t.Helper()
 	h := setup(t)
 	nodeID, secret := h.register(t, "ep-dop", true)
-	if _, err := h.st.DB.Exec(`UPDATE nodes SET dac_device='hw:0,0' WHERE node_id=?`, nodeID); err != nil {
+	if _, err := h.st.DB.Exec(`UPDATE nodes SET dac_device=? WHERE node_id=?`, device, nodeID); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.nodes.SetDeviceEnabled(nodeID, "hw:0,0", true); err != nil {
+	if err := h.nodes.SetDeviceEnabled(nodeID, device, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.nodes.SetDeviceDSDMode(nodeID, "hw:0,0", "dop"); err != nil {
+	if err := h.nodes.SetDeviceDSDMode(nodeID, device, "dop"); err != nil {
 		t.Fatal(err)
 	}
 	m, err := h.lib.AddMount(library.AddMountRequest{Host: "nas", Share: "music"})
@@ -584,7 +599,7 @@ func TestDSDDoPStrictPath(t *testing.T) {
 	}
 	ready := make(chan struct{}, 1)
 	events := make(chan ctrlEvent, 512)
-	go runCtrlEndpointOpts(t, h.srv.Addr(), nodeID, secret, ctrlOpts{caps: zat.Caps{MaxChannels: 2, DoP: true, ALSADevices: []string{"hw:0,0"}, ALSADeviceInfo: []zat.ALSADevice{{HW: "hw:0,0", Name: "Test DAC"}}}, bitPerfect: true}, ready, events)
+	go runCtrlEndpointOpts(t, h.srv.Addr(), nodeID, secret, ctrlOpts{caps: zat.Caps{MaxChannels: 2, DoP: true, ALSADevices: []string{device}, ALSADeviceInfo: []zat.ALSADevice{{HW: device, Name: "Test DAC"}}}, bitPerfect: true}, ready, events)
 	<-ready
 	if _, err := h.srv.StartPlay(context.Background(), nodeID, tracks[0].ID); err != nil {
 		t.Fatalf("StartPlay: %v", err)
@@ -709,13 +724,19 @@ func TestPlaybackDeviceTargetValidation(t *testing.T) {
 		t.Fatalf("active DAC = %+v %v", got, err)
 	}
 	devs := h.srv.ActiveDevices()
-	if len(devs) != 2 {
-		t.Fatalf("active devices = %+v", devs)
+	var remote []PlayDevice
+	for _, d := range devs {
+		if !d.Local {
+			remote = append(remote, d)
+		}
+	}
+	if len(remote) != 2 {
+		t.Fatalf("remote active devices = %+v", remote)
 	}
 	var dac *PlayDevice
-	for i := range devs {
-		if devs[i].DeviceKey == dacKey {
-			dac = &devs[i]
+	for i := range remote {
+		if remote[i].DeviceKey == dacKey {
+			dac = &remote[i]
 		}
 	}
 	if dac == nil || dac.Name != "客厅 DAC" || !dac.Present || !dac.Online || dac.NodeID != nodeID {
@@ -725,13 +746,19 @@ func TestPlaybackDeviceTargetValidation(t *testing.T) {
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		devs = h.srv.ActiveDevices()
-		if len(devs) == 1 && devs[0].HW == "default" {
+		remote = remote[:0]
+		for _, d := range devs {
+			if !d.Local {
+				remote = append(remote, d)
+			}
+		}
+		if len(remote) == 1 && remote[0].HW == "default" {
 			break
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	if len(devs) != 1 || devs[0].HW != "default" {
-		t.Fatalf("unplugged DAC remained selectable: %+v", devs)
+	if len(remote) != 1 || remote[0].HW != "default" {
+		t.Fatalf("unplugged DAC remained selectable: %+v", remote)
 	}
 	if _, err := h.srv.resolveTarget(nodeID, dacKey); !errors.Is(err, ErrUnknownDevice) {
 		t.Fatalf("unplugged DAC target = %v", err)

@@ -118,8 +118,16 @@ func main() {
 	if err := os.MkdirAll(cfg.MountCredDir, 0o700); err != nil {
 		logger.Warn("mount cred dir unavailable", "dir", cfg.MountCredDir, "err", err)
 	}
+	// Album art used to live in SQLite, where production had accumulated 1.6 GB of
+	// BLOBs: enough to make every library export fail its size cap and to keep
+	// cover requests queueing behind the single pooled connection. Offloading is a
+	// one-time, resumable upgrade; if it fails the service still serves the old
+	// layout and retries on the next start, so it must not stop boot.
+	if err := library.MigrateCovers(context.Background(), st.DB, cfg.CoversDir); err != nil {
+		logger.Warn("offload album art from the database", "err", err)
+	}
 	mntMgr := mount.NewBackend(mount.ExecRunner{}, cfg.MountCredDir)
-	lib := library.New(st, mntMgr, cfg.MountDir)
+	lib := library.New(st, mntMgr, cfg.MountDir, cfg.CoversDir)
 
 	// A scan interrupted by a process restart resumes from its persisted walk
 	// cursor instead of starting over (long NAS walks survive deployments).
@@ -187,7 +195,14 @@ func main() {
 	// Server-driven address configuration: when a terminal is offline (for
 	// example after the server's DHCP address changed), push our reachable
 	// address to its local console. The agent proves its identity first.
-	go pushLoop(ctx, nodes, cfg)
+	// A non-production instance sharing a database copy must opt out (HIFIHUB_ENDPOINT_PUSH=false):
+	// the agent persists what it receives, so a throwaway boot can strand a real
+	// terminal on an address that stops existing.
+	if cfg.EndpointPushEnabled {
+		go pushLoop(ctx, nodes, cfg)
+	} else {
+		slog.Info("server endpoint push disabled by configuration")
+	}
 	// Recover saved music sources after a reboot (Windows loses its SMB session).
 	go reconnectSources(ctx, lib)
 

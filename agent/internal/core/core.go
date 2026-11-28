@@ -185,11 +185,21 @@ func (c *Core) Identity(ctx context.Context) ui.Identity {
 	}
 	return ui.Identity{
 		NodeID: s.NodeID, Alias: alias, IP: localIP(), Arch: c.arch, Registered: s.Registered,
-		ServerURL: c.cfg.ServerURL, ServerReachable: c.client.Health(ctx) == nil,
+		ServerURL: c.cfg.ServerURL, ServerReachable: c.reachable(ctx),
 		SystemAvailable: c.ctl.Available(), AllowPower: c.cfg.AllowPower,
 		AllowLocal: c.cfg.AllowLocal, AgentVersion: c.cfg.AgentVersion,
 		Playing: c.isPlaying(), PlayProtect: p.PlayProtect, DacArbitration: arb,
 	}
+}
+
+// reachable reports whether the configured server answers, with a deadline of
+// its own. The caller's context is the local HTTP request, which has none: an
+// untimed probe of a stale or firewalled endpoint would hang every handler that
+// reads identity, including the server's own address-repair challenge.
+func (c *Core) reachable(ctx context.Context) bool {
+	pctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	return c.client.Health(pctx) == nil
 }
 
 // localIP reports the primary outbound IPv4 address. The UDP dial sends no

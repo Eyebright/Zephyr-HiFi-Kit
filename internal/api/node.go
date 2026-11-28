@@ -80,6 +80,17 @@ func (a *API) listNodes(w http.ResponseWriter, _ *http.Request) {
 		fail(w, err)
 		return
 	}
+	if a.zat != nil && a.zat.LocalAudioAvailable() {
+		if local, err := a.nodes.Get(node.LocalNodeID); err == nil {
+			if st, serr := a.zat.Status(node.LocalNodeID); serr == nil {
+				local.Playing = st.Playing
+				if st.Playing {
+					local.ActiveProto = "zat"
+				}
+			}
+			ns = append([]domain.Node{local}, ns...)
+		}
+	}
 	writeJSON(w, http.StatusOK, ns)
 }
 

@@ -8,7 +8,7 @@ function deferred() { let resolve, reject; const promise = new Promise((a, b) =>
 function harness() {
   const elements = new Map();
   const element = () => ({ innerHTML: "", textContent: "", value: "", dataset: {}, disabled: false, attrs: {}, classList: { toggle() {}, add() {}, remove() {} }, setAttribute(k, v) { this.attrs[k] = v; }, querySelectorAll: () => [] });
-  for (const id of ["view", "pb-favorite", "pb-favorite-album", "pb-favorite-menu", "ov-greeting", "ov-favorites", "lb-header", "lb-body", "lb-pages", "global-search"]) elements.set("#" + id, element());
+  for (const id of ["view", "pb-favorite", "pb-favorite-album", "pb-favorite-menu", "ov-greeting", "ov-favorites", "lb-header", "lb-body", "lb-pages", "lb-total", "global-search"]) elements.set("#" + id, element());
   const h = { elements, calls: [], messages: [], events: {}, pages: {}, states: {}, pushed: [] };
   const context = {
     console, URL, URLSearchParams, AbortController,
@@ -211,4 +211,92 @@ test("album browsing hides playlist entry points but tracks keep them", () => {
   assert.doesNotMatch(h.run("lbBulkBar()"), /lb-bulk-playlist/);
   h.run(`lbFrame().query.category='tracks'`);
   assert.match(h.run("lbBulkBar()"), /lb-bulk-playlist/);
+});
+
+function browseTrack(id, number = 1) {
+  return { id, title: "曲目 " + id, artist: "专辑艺术家", album: "专辑", decodable: true, disc_number: 1, track_number: number, duration_ms: 1000 };
+}
+
+test("album artist link leaves the detail page and opens every album by that artist", async () => {
+  const h = harness();
+  h.run("S.view='library'; S.libTab='albums'; ALB.artist='专辑艺术家'; ALB.album='当前专辑'; ALB.tracks=[{id:'old'}]; ALB.total=1;");
+  h.override = (_, route) => {
+    if (route.startsWith("/library/browse?")) return { items: [], total: 0, page: 1, page_size: 28 };
+    throw new Error("Unexpected route " + route);
+  };
+  await h.run("ACT['album-artist-open']({name:'目标艺术家'})");
+  assert.equal(h.run("albumPageActive()"), false);
+  assert.equal(h.run("ALB.tracks.length"), 0);
+  const request = h.calls.find(c => c.route.startsWith("/library/browse?"));
+  const q = new URLSearchParams(request.route.split("?")[1]);
+  assert.equal(q.get("category"), "albums");
+  assert.equal(q.get("artist"), "目标艺术家");
+  assert.equal(q.get("artist_mode"), "album");
+});
+
+test("related album click loads the target album across every page", async () => {
+  const h = harness(), pages = [];
+  const tracks = Array.from({ length: 401 }, (_, i) => browseTrack("t" + (i + 1), i + 1));
+  h.run("S.view='library'; S.libTab='albums'; ALB.artist='旧艺术家'; ALB.album='旧专辑';");
+  h.override = (_, route) => {
+    if (route.startsWith("/library/related?")) return { items: [] };
+    if (!route.startsWith("/library/browse?")) throw new Error("Unexpected route " + route);
+    const q = new URLSearchParams(route.split("?")[1]);
+    assert.equal(q.get("artist"), "目标艺术家");
+    assert.equal(q.get("album"), "目标专辑");
+    const page = Number(q.get("page"));
+    pages.push(page);
+    const start = (page - 1) * 200;
+    return { items: tracks.slice(start, start + 200).map(track => ({ kind: "track", track })), total: tracks.length, page, page_size: 200 };
+  };
+  await h.run("ACT['related-open']({artist:'目标艺术家',album:'目标专辑'})");
+  assert.deepEqual(pages, [1, 2, 3]);
+  assert.equal(h.run("ALB.artist"), "目标艺术家");
+  assert.equal(h.run("ALB.album"), "目标专辑");
+  assert.equal(h.run("ALB.total"), 401);
+  assert.equal(h.run("ALB.tracks.length"), 401);
+  assert.equal(h.run("new Set(ALB.tracks.map(t=>t.id)).size"), 401);
+  assert.equal(h.run("ALB.tracks[0].id"), "t1");
+  assert.equal(h.run("ALB.tracks.at(-1).id"), "t401");
+  assert.equal(h.run("LB.busy"), false);
+  assert.equal(h.elements.get("#lb-pages").innerHTML, "");
+});
+
+test("an empty album finishes loading and clears a previous error", async () => {
+  const h = harness();
+  h.run("S.view='library'; S.libTab='albums'; ALB.artist='艺术家'; ALB.album='空专辑'; ALB.tracks=[{id:'stale'}]; ALB.error='旧错误'; ALB.loaded=true;");
+  h.override = (_, route) => {
+    if (route.startsWith("/library/related?")) return { items: [] };
+    return { items: [], total: 0, page: 1, page_size: 200 };
+  };
+  const work = h.run("albumPageLoad()");
+  assert.equal(h.run("ALB.loaded"), false);
+  assert.equal(h.run("ALB.error"), null);
+  assert.equal(h.run("ALB.tracks.length"), 0);
+  await work;
+  assert.equal(h.run("ALB.loaded"), true);
+  assert.equal(h.run("ALB.total"), 0);
+  h.run("albumPageItems(document.querySelector('#lb-body'))");
+  assert.ok(h.elements.get("#lb-body").innerHTML.includes(h.run("appT('m128')")));
+  assert.ok(!h.elements.get("#lb-body").innerHTML.includes(h.run("appT('m149')")));
+});
+
+test("a late album page cannot overwrite a newly opened album", async () => {
+  const h = harness(), pending = deferred();
+  h.run("S.view='library'; S.libTab='albums'; ALB.artist='艺术家 A'; ALB.album='专辑 A';");
+  h.override = (_, route) => {
+    if (route.startsWith("/library/related?")) return { items: [] };
+    const q = new URLSearchParams(route.split("?")[1]);
+    if (q.get("album") === "专辑 A") return pending.promise;
+    return { items: [{ kind: "track", track: browseTrack("new") }], total: 1, page: 1, page_size: 200 };
+  };
+  const old = h.run("albumPageLoad()");
+  h.run("ALB.artist='艺术家 B'; ALB.album='专辑 B'; ALB.tracks=[];");
+  await h.run("albumPageLoad()");
+  assert.equal(h.run("ALB.tracks.map(t=>t.id).join(',')"), "new");
+  pending.resolve({ items: [{ kind: "track", track: browseTrack("old") }], total: 1, page: 1, page_size: 200 });
+  await old;
+  assert.equal(h.run("ALB.artist"), "艺术家 B");
+  assert.equal(h.run("ALB.album"), "专辑 B");
+  assert.equal(h.run("ALB.tracks.map(t=>t.id).join(',')"), "new");
 });

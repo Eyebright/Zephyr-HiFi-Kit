@@ -2,11 +2,14 @@ package library
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"image"
 	"image/color"
 	"image/jpeg"
 	"image/png"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -53,35 +56,50 @@ func TestRenderCoverVariantKeepsAspectAndSkipsUpscale(t *testing.T) {
 	}
 }
 
-func TestGetCoverVariantIsCached(t *testing.T) {
-	s, st := newService(t, &fakeRunner{}, "/mnt/zephyr")
-	src := testCoverImage(t, 640, 640, "png")
-	if _, err := st.DB.Exec(`INSERT INTO covers(hash,mime,data,created_at) VALUES('h1','image/png',?,1)`, src); err != nil {
-		t.Fatal(err)
-	}
-	mime, data, err := s.GetCoverVariant("h1", 96)
+func TestGetCoverVariantCachesToDisk(t *testing.T) {
+	s, _ := newService(t, &fakeRunner{}, "/mnt/zephyr")
+	hash := seedStoredCover(t, s, testCoverImage(t, 640, 640, "png"), 1)
+	mime, data, err := s.GetCoverVariant(hash, 96)
 	if err != nil || mime == "" || len(data) == 0 {
 		t.Fatalf("first variant: %q %d %v", mime, len(data), err)
 	}
-	var n int
-	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM cover_variants WHERE hash='h1' AND size=96`).Scan(&n); err != nil || n != 1 {
-		t.Fatalf("variant row: %d %v", n, err)
+	// A rendered thumbnail is cached as a file; the database holds no variant rows.
+	if _, ok := s.art.readVariant(hash, 96); !ok {
+		t.Fatal("variant not cached on disk")
 	}
-	again, data2, err := s.GetCoverVariant("h1", 96)
+	again, data2, err := s.GetCoverVariant(hash, 96)
 	if err != nil || again != mime || string(data2) != string(data) {
 		t.Fatalf("cached variant mismatch: %v", err)
 	}
-	if _, _, err := s.GetCoverVariant("h1", 123); err == nil {
+	if _, _, err := s.GetCoverVariant(hash, 123); err == nil {
 		t.Fatal("unsupported size accepted")
 	}
-	if _, _, err := s.GetCoverVariant("missing", 96); err == nil {
+	if _, _, err := s.GetCoverVariant(strings.Repeat("0", 64), 96); err == nil {
 		t.Fatal("missing cover accepted")
 	}
 	// Pruning covers must drop their rendered variants too.
 	s.pruneCovers()
-	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM cover_variants`).Scan(&n); err != nil || n != 0 {
-		t.Fatalf("variants not pruned: %d %v", n, err)
+	if s.art.Exists(hash) {
+		t.Fatal("pruned cover original left on disk")
 	}
+	if _, ok := s.art.readVariant(hash, 96); ok {
+		t.Fatal("pruned cover variant left on disk")
+	}
+}
+
+// seedStoredCover stores artwork the way the service does: bytes in the content-
+// addressed directory, metadata in the covers table. It returns the hash.
+func seedStoredCover(t *testing.T, s *Service, data []byte, createdAt int64) string {
+	t.Helper()
+	sum := sha256.Sum256(data)
+	hash := hex.EncodeToString(sum[:])
+	if err := s.art.PutOriginal(hash, data); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`INSERT OR REPLACE INTO covers(hash,mime,created_at) VALUES(?,'image/png',?)`, hash, createdAt); err != nil {
+		t.Fatal(err)
+	}
+	return hash
 }
 
 func TestSidecarParent(t *testing.T) {

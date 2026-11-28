@@ -23,7 +23,7 @@ func profileTestAPI(t *testing.T) (*API, *store.Store) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	a.lib = library.New(st, nil, "")
+	a.lib = library.New(st, nil, "", "")
 	return a, st
 }
 
@@ -70,7 +70,7 @@ func profileTestRestart(t *testing.T, a *API, st *store.Store) (*API, *store.Sto
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	a = &API{cfg: a.cfg, admin: newSettingsAdmin(a.cfg), lib: library.New(st, nil, "")}
+	a = &API{cfg: a.cfg, admin: newSettingsAdmin(a.cfg), lib: library.New(st, nil, "", "")}
 	if err := a.initializeSettingsProfile(); err != nil {
 		t.Fatal(err)
 	}

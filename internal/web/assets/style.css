@@ -62,7 +62,6 @@ a:hover { color: var(--gold); }
 @keyframes eqb { 0%,100% { height: 25%; } 50% { height: 95%; } }
 .brand-meta { display: flex; flex-direction: column; gap: 5px; padding: 0 2px; }
 .ver-chip { align-self: flex-start; font-size: 11px; padding: 2px 8px; border: 1px solid var(--line); border-radius: 20px; color: var(--gold); background: rgba(var(--amber-rgb),.07); }
-.health-line { font-size: 11.5px; color: var(--faint); }
 .nav { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; flex: 1 1 auto; min-height: 0; overflow-y: auto; padding-right: 10px; scrollbar-width: thin; scrollbar-gutter: stable; }
 .nav-bottom { margin-top: auto; padding-top: 10px; border-top: 1px solid var(--soft); flex: none; }
 .nav-bottom .nav-item { width: 100%; }
@@ -84,6 +83,7 @@ a:hover { color: var(--gold); }
 .top-right { margin-left: auto; display: flex; align-items: center; gap: 14px; }
 .conn { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--muted); }
 .conn.bad { color: var(--red); }
+.conn[data-security="warn"] .conn-security { color: var(--gold); }
 .sdot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); flex: none; position: relative; }
 .sdot.ok { background: var(--green); }
 .sdot.err { background: var(--red); }
@@ -426,6 +426,7 @@ select.inp option { background: var(--card); color: var(--text); }
 .nav-item.active { box-shadow: inset 0 -2px 0 var(--amber); }
 .main { margin-left: 0; }
 .topbar { padding: 10px 14px; }
+#conn-security { display: none; }
 .view { padding: 16px 14px 30px; }
 }
 @media (max-width: 640px) {
@@ -436,7 +437,6 @@ select.inp option { background: var(--card); color: var(--text); }
 .drawer.drawer-wide { width: 100%; }
 .modal-backdrop { padding: 3vh 10px 10px; }
 .modal { max-height: 94vh; }
-#conn-text { display: none; }
 .toast-root { right: 10px; left: 10px; bottom: calc(var(--player-bar-height, 114px) + 24px + env(safe-area-inset-bottom, 0px)); max-width: none; }
 .tp-node { flex-wrap: wrap; }
 .tp-nbadges { justify-content: flex-start; }
@@ -807,7 +807,6 @@ img.cover.lb-art, img.cover.big {
 /* ---- shared page header, toolbar and card head (phase 3) ---- */
 .page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 18px; flex-wrap: wrap; }
 .page-head h1 { display: flex; align-items: center; gap: 9px; margin: 0; font-size: 23px; font-weight: 700; letter-spacing: -.02em; }
-.page-head .ph-sub { margin: 4px 0 0; color: var(--muted); font-size: 12px; }
 .page-head .ph-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .toolbar { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 10px; }
 .toolbar > label { display: flex; flex-direction: column; gap: 5px; font-size: 11px; color: var(--muted); }
