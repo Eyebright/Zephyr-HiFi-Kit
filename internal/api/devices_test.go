@@ -6,6 +6,8 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+
+	"hifihub/server/internal/localaudio"
 )
 
 func TestPlaybackDeviceAPIValidation(t *testing.T) {
@@ -34,8 +36,12 @@ func TestPlaybackDeviceAPIValidation(t *testing.T) {
 	if len(remote) != 0 {
 		t.Fatalf("offline registry must be an empty array: %s", b)
 	}
-	if local == nil || local["node_id"] != "local" || local["device_key"] != "local::default" || local["online"] != true {
-		t.Fatalf("local playback device missing or offline: %s", b)
+	if localaudio.Available() {
+		if local == nil || local["node_id"] != "local" || local["device_key"] != "local::default" || local["online"] != true {
+			t.Fatalf("local playback device missing or offline: %s", b)
+		}
+	} else if local != nil {
+		t.Fatalf("local playback device must be absent on unsupported platforms: %s", b)
 	}
 
 	invalid := "not-a-device-key"
