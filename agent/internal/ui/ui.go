@@ -43,6 +43,7 @@ func (s *Server) routes() {
 
 	// GET routes stay open (read-only).
 	s.mux.HandleFunc("GET /local/api/status", s.status)
+	s.mux.HandleFunc("POST /local/api/compatibility/refresh", s.compatibility)
 	s.mux.HandleFunc("GET /local/api/identity", s.identity)
 	s.mux.HandleFunc("POST /local/api/server-endpoint", s.serverEndpoint)
 	s.mux.HandleFunc("GET /local/api/services", s.services)
@@ -176,13 +177,23 @@ func (s *Server) serverEndpoint(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	c := ctx(r)
+	devices := s.backend.DeviceStatus()
 	writeJSON(w, http.StatusOK, map[string]any{
-		"identity": s.backend.Identity(c),
-		"metrics":  s.backend.Metrics(),
-		"services": s.backend.Services(c),
-		"dac":      s.backend.DAC(),
-		"devices":  s.backend.Devices(),
+		"identity":      s.backend.Identity(c),
+		"metrics":       s.backend.Metrics(),
+		"compatibility": s.backend.Compatibility(devices),
+		"services":      s.backend.Services(c),
+		"dac":           s.backend.DAC(),
+		"devices":       devices.Devices,
+		"device_status": devices,
 	})
+}
+
+func (s *Server) compatibility(w http.ResponseWriter, r *http.Request) {
+	if !s.gateBase(w, r) {
+		return
+	}
+	writeJSON(w, http.StatusOK, s.backend.RefreshCompatibility(s.backend.DeviceStatus()))
 }
 
 func (s *Server) services(w http.ResponseWriter, r *http.Request) {

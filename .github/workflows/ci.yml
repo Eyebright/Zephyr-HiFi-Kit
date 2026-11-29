@@ -54,7 +54,7 @@ jobs:
           node-version: '24'
 
       - name: Frontend regression tests
-        run: node --test internal/web/*.test.cjs
+        run: node --test internal/web/*.test.cjs agent/internal/ui/*.test.cjs
 
       - name: Server unit tests
         run: go test ./...
@@ -247,7 +247,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm]
+        os: [ubuntu-22.04, ubuntu-24.04-arm]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4

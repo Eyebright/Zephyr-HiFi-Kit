@@ -12,6 +12,13 @@ let npDevices = [];
 let npSeeking = false;
 let npVoluming = false;
 let npDevSig = "";
+let npQueueSig = "";
+let npCoverSrc = "";
+let npActionBusy = false;
+let componentActionBusy = false;
+let statusLoading = false;
+let playbackLoading = false;
+let queueLoading = false;
 
 function esc(s) {
   return String(s == null ? "" : s).replace(/[&<>"']/g, (c) =>
@@ -20,9 +27,6 @@ function esc(s) {
 
 async function api(path, method = "GET", body) {
   const opt = { method, headers: {} };
-  // Mutations carry the local-UI marker (CSRF-safe: browsers cannot set it
-  // cross-origin). The loopback-bootstrapped secret is added when known; behind
-  // the server reverse proxy the proxy injects X-Node-Secret instead.
   if (method !== "GET") {
     opt.headers["X-Local-UI"] = "1";
     if (nodeSecret) opt.headers["X-Node-Secret"] = nodeSecret;
@@ -41,6 +45,15 @@ async function api(path, method = "GET", body) {
   return data;
 }
 
+function mutationBlocked() {
+  const id = lastIdentity || {};
+  return id.allow_local === false || (!!id.playing && !!id.play_protect);
+}
+
+function playbackBlocked() {
+  return !!(lastIdentity && lastIdentity.allow_local === false);
+}
+
 function renderBanner() {
   const b = $("banner");
   const id = lastIdentity || {};
@@ -49,7 +62,7 @@ function renderBanner() {
     if (id.allow_local === false) {
       msg = "本地控制已禁用（ALLOW_LOCAL=false）。请通过服务端控制台操作。";
     } else if (id.playing && id.play_protect) {
-      msg = "播放保护已启用：终端正在播放，安装/升级/电源等操作已被拦截。请先在「正在播放」卡片中停止。";
+      msg = "播放保护已启用：终端正在播放，安装/升级/电源等操作已被拦截。请先在「正在播放」中停止。";
     }
   }
   if (msg) {
@@ -63,10 +76,12 @@ function renderBanner() {
 
 function applyGates(id) {
   const blocked = id.allow_local === false || (id.playing && id.play_protect);
-  ["btn-os-check", "btn-os-upgrade", "btn-netdiag"].forEach((bid) => {
+  ["btn-os-check", "btn-os-upgrade", "btn-netdiag", "btn-add-svc"].forEach((bid) => {
     const el = $(bid);
     if (el) el.disabled = blocked;
   });
+  $("btn-reboot").disabled = !id.allow_power || blocked;
+  $("btn-shutdown").disabled = !id.allow_power || blocked;
 }
 
 function toast(msg, kind = "") {
@@ -101,8 +116,6 @@ function renderIdentity(id) {
   const sy = $("syslink");
   sy.textContent = id.system_available ? "系统控制就绪" : "系统控制不可用";
   sy.className = "pill " + (id.system_available ? "ok" : "bad");
-  $("btn-reboot").disabled = !id.allow_power;
-  $("btn-shutdown").disabled = !id.allow_power;
   $("si-ip").textContent = id.ip || "–";
   $("si-node").textContent = id.node_id || "–";
   $("si-node").title = id.node_id || "";
@@ -127,58 +140,70 @@ function renderMetrics(m) {
 
 function statusText(s) {
   if (!s.installed) return "未安装";
+  if (s.active_state === "failed") return "异常";
   return s.running ? "运行中" : "已停用";
 }
 
 function renderServices(list) {
-  const wrap = $("cards");
+  const wrap = $("component-list");
+  const blocked = mutationBlocked() || componentActionBusy;
   wrap.innerHTML = "";
-  list.filter((s) => s.primary).forEach((s) => {
+  const installed = list.filter((s) => s.installed).length;
+  const running = list.filter((s) => s.running).length;
+  $("component-summary").textContent = `${installed} 个已安装 · ${running} 个运行中 · ${list.length} 个组件`;
+  if (!list.length) {
+    wrap.innerHTML = '<div class="empty-state">未获取到组件状态。</div>';
+    return;
+  }
+  list.forEach((s) => {
     const card = document.createElement("div");
-    card.className = "card";
-    const dotClass = !s.installed ? "" : s.running ? "on" : "off";
-    const proto = s.protocol ? `<span class="badge">${s.protocol.toUpperCase()}</span>` : "";
-    const sysBadge = s.source === "system" ? `<span class="badge sys">系统已有</span>` : "";
-    const helpers = (s.helpers || []).length ? `<span>组件 <b>${s.helpers.join(", ")}</b></span>` : "";
+    card.className = "component-row";
+    card.setAttribute("role", "listitem");
+    const dotClass = !s.installed ? "" : s.running ? "on" : s.active_state === "failed" ? "failed" : "off";
+    const proto = s.protocol ? `<span class="badge">${esc(s.protocol.toUpperCase())}</span>` : "";
+    const sysBadge = s.source === "system" ? '<span class="badge sys">系统已有</span>' : "";
+    const helperBadge = s.category === "dependency" ? '<span class="badge muted">依赖组件</span>' : "";
+    const stateClass = !s.installed ? "" : s.running ? "good" : s.active_state === "failed" ? "bad" : "warn";
+    const enabledText = s.enabled ? "已启用" : "未启用";
+    const enabledClass = s.enabled ? "good" : "";
+    const sourceText = s.source === "system" ? "系统已有" : s.source === "server" ? "服务端管理" : "–";
+    const helpers = (s.helpers || []).length ? `<span>依赖 <b>${esc(s.helpers.join(", "))}</b></span>` : "";
     const proc = s.process
-      ? `<span>进程 <b>${s.process}${(s.pids || []).length ? " (PID " + s.pids.join(", ") + ")" : ""}</b></span>`
+      ? `<span>进程 <b>${esc(s.process)}${(s.pids || []).length ? " · PID " + esc(s.pids.join(", ")) : ""}</b></span>`
       : "";
-    const unit = s.installed ? `<span>单元 <b>${s.unit || "–"}</b></span>` : "";
-    const ver = s.version ? `<span>版本 <b>${s.version}</b></span>` : "";
+    const version = s.version ? `<span>版本 <b>${esc(s.version)}</b></span>` : "";
     let actions;
     if (!s.installed) {
-      actions = `<button class="btn primary" data-act="install">安装</button>`;
+      actions = '<button class="btn primary" data-act="install">安装</button>';
     } else {
-      // Button follows the live state: running offers 停用, stopped offers 启用.
       const toggle = s.running
-        ? `<button class="btn warn" data-act="disable">停用</button>`
-        : `<button class="btn good" data-act="enable"${s.unit ? "" : " disabled title=\"缺少 systemd 服务单元，无法启动\""}>启用</button>`;
-      if (s.source === "system") {
-        // Pre-existing system service: only toggle it. Never overwrite its config
-        // or remove the OS package — those belong to the terminal image.
-        actions = toggle;
-      } else {
-        actions = `${toggle}
-          <button class="btn" data-act="config">配置</button>
-          <button class="btn danger" data-act="uninstall">卸载</button>`;
-      }
+        ? '<button class="btn warn" data-act="disable">停用</button>'
+        : `<button class="btn good" data-act="enable"${s.unit ? "" : ' disabled title="缺少 systemd 服务单元，无法启动"'}>启用</button>`;
+      actions = s.source === "system" ? toggle : `${toggle}
+        <button class="btn" data-act="config">配置</button>
+        <button class="btn danger" data-act="uninstall">卸载</button>`;
     }
     card.innerHTML = `
-      <div class="card-top">
-        <div class="card-title"><span class="dot ${dotClass}"></span><h3>${s.name}</h3></div>
-        <div class="card-badges">${proto}${sysBadge}</div>
+      <div class="component-main">
+        <span class="dot ${dotClass}" aria-hidden="true"></span>
+        <div style="min-width:0">
+          <div class="component-name"><h3>${esc(s.name)}</h3>${proto}${sysBadge}${helperBadge}</div>
+          <div class="component-desc">${esc(s.description || "")}</div>
+        </div>
       </div>
-      <div class="card-desc">${s.description || ""}</div>
-      <div class="card-meta">
-        <span>状态 <b>${statusText(s)}</b></span>
-        ${ver}
-        ${proc}
-        ${unit}
-        ${s.occupies_dac ? "<span>占用 DAC</span>" : ""}
-        ${helpers}
+      <div class="component-state">
+        <span>运行状态<b class="${stateClass}">${statusText(s)}</b></span>
+        <span>开机启用<b class="${enabledClass}">${enabledText}</b></span>
+        <span>服务单元<b title="${esc(s.unit || "")}">${esc(s.unit || "–")}</b></span>
+        <span>来源<b>${sourceText}</b></span>
       </div>
-      <div class="card-actions">${actions}</div>`;
+      <div class="component-actions">${actions}</div>
+      <div class="component-meta">${version}${proc}${helpers}${s.occupies_dac ? "<span>占用 DAC</span>" : ""}</div>`;
     card.querySelectorAll("button[data-act]").forEach((b) => {
+      if (blocked) {
+        b.disabled = true;
+        b.title = mutationBlocked() ? "当前策略不允许组件操作" : "组件操作进行中";
+      }
       b.addEventListener("click", () => onAction(s, b.dataset.act));
     });
     wrap.appendChild(card);
@@ -186,39 +211,131 @@ function renderServices(list) {
 }
 
 function renderDAC(holders) {
-  const panel = $("dac-panel");
-  if (!holders || !holders.length) { panel.hidden = true; return; }
-  panel.hidden = false;
-  $("dac-list").innerHTML = holders
-    .map((h) => `<div class="dac-item"><span><b>${h.process || "?"}</b> (PID ${h.pid})</span><span>${h.device}</span></div>`)
-    .join("");
+  const list = $("dac-list");
+  if (!holders || !holders.length) {
+    list.innerHTML = '<div class="empty-state">当前没有进程占用 DAC。</div>';
+    return;
+  }
+  list.innerHTML = holders.map((h) =>
+    `<div class="dac-item"><span><b>${esc(h.process || "?")}</b> · PID ${esc(h.pid)}</span><span>${esc(h.device)}</span></div>`
+  ).join("");
 }
 
-function renderDevices(devs) {
-  npDevices = devs || [];
-  const panel = $("dev-panel");
-  if (!devs || !devs.length) { panel.hidden = true; return; }
-  panel.hidden = false;
-  $("dev-list").innerHTML = devs
-    .map((d) => `<div class="dev-item"><span>${d.name}</span><b>${d.hw}</b></div>`)
-    .join("");
+function deviceLabel(hw) {
+  const dev = npDevices.find((d) => d.hw === hw);
+  return dev ? `${dev.name} · ${dev.hw}` : hw;
 }
+
+function updateAudioCurrent() {
+  const p = lastPlayback || {};
+  const preferred = p.device || "default";
+  const active = p.alsa_device || preferred;
+  let text = active === "default" ? "默认 (default)" : deviceLabel(active);
+  if (p.alsa_device && preferred !== "default" && preferred !== active) text += ` · 下次 ${preferred}`;
+  $("audio-current").textContent = "当前输出：" + text;
+}
+
+function renderPlaybackDevices(p, blocked) {
+  const sel = $("np-device");
+  const cur = p.device || "default";
+  const sig = JSON.stringify(npDevices.map((d) => [d.hw, d.name]));
+  if (sig !== npDevSig) {
+    npDevSig = sig;
+    sel.innerHTML = '<option value="default">默认 (default)</option>' +
+      npDevices.map((d) => `<option value="${esc(d.hw)}">${esc(d.name)} · ${esc(d.hw)}</option>`).join("");
+  }
+  if (cur !== "default" && !Array.from(sel.options).some((o) => o.value === cur)) {
+    const o = document.createElement("option");
+    o.value = cur;
+    o.textContent = cur;
+    sel.appendChild(o);
+  }
+  if (document.activeElement !== sel) sel.value = cur;
+  sel.disabled = blocked;
+  updateAudioCurrent();
+}
+
+function renderDevices(report) {
+  report = report || {};
+  npDevices = report.devices || [];
+  const blocked = playbackBlocked();
+  const preferred = (lastPlayback && lastPlayback.device) || "default";
+  if (!npDevices.length) {
+    $("dev-list").innerHTML = report.available === false
+      ? `<div class="empty-state error">ALSA 探测失败：${esc(report.error || "设备目录不可用")}</div>`
+      : '<div class="empty-state">未检测到 ALSA 播放设备。</div>';
+  } else {
+    $("dev-list").innerHTML = npDevices.map((d) => {
+      const current = d.hw === preferred;
+      return `<div class="device-item${current ? " current" : ""}">
+        <div><div class="device-name">${esc(d.name)}</div><div class="device-hw">${esc(d.hw)}</div></div>
+        <button class="btn" data-output="${esc(d.hw)}"${blocked || current ? " disabled" : ""}>${current ? "当前输出" : "设为输出"}</button>
+      </div>`;
+    }).join("");
+    $("dev-list").querySelectorAll("button[data-output]").forEach((b) => {
+      b.addEventListener("click", () => npPost("device", { device: b.dataset.output }, "输出设备已设置（下次播放生效）"));
+    });
+  }
+  renderPlaybackDevices(lastPlayback || {}, blocked);
+}
+
+const COMPAT_LABELS = { pass: "通过", warn: "警告", fail: "不通过" };
+function renderCompatibility(report) {
+  const checks = (report && report.checks) || [];
+  const status = (report && report.status) || "warn";
+  const counts = { pass: 0, warn: 0, fail: 0 };
+  checks.forEach((c) => { counts[c.status] = (counts[c.status] || 0) + 1; });
+  const flavor = report && report.flavor === "audio" ? "音频包" : "管理包";
+  const when = report && report.checked_at ? new Date(report.checked_at * 1000).toLocaleString() : "尚未检测";
+  $("compat-summary").textContent = `${flavor} · 通过 ${counts.pass} · 警告 ${counts.warn} · 不通过 ${counts.fail} · ${when}`;
+  $("compat-status").textContent = COMPAT_LABELS[status] || status;
+  $("compat-status").className = "compat-status pill " + (status === "pass" ? "ok" : status === "fail" ? "bad" : "warn");
+  $("compat-checks").innerHTML = checks.length ? checks.map((c) => `
+    <div class="compat-check ${esc(c.status)}">
+      <div class="compat-check-head"><b>${esc(c.name)}</b><span class="compat-flag">${esc(COMPAT_LABELS[c.status] || c.status)}</span></div>
+      <div class="compat-values">
+        ${c.current ? `<span>当前 <b>${esc(c.current)}</b></span>` : ""}
+        ${c.expected ? `<span>要求 <b>${esc(c.expected)}</b></span>` : ""}
+      </div>
+      ${c.detail ? `<div class="compat-detail">${esc(c.detail)}</div>` : ""}
+    </div>`).join("") : '<div class="empty-state">暂无兼容性检测结果。</div>';
+}
+
+async function refreshCompatibility() {
+  const btn = $("btn-compat-refresh");
+  btn.disabled = true;
+  $("compat-summary").textContent = "正在重新检测…";
+  try {
+    renderCompatibility(await api("local/api/compatibility/refresh", "POST"));
+    toast("兼容性检测完成", "ok");
+  } catch (e) {
+    $("compat-summary").textContent = e.message;
+    toast(e.message, "err");
+  } finally {
+    btn.disabled = false;
+  }
+}
+$("btn-compat-refresh").addEventListener("click", refreshCompatibility);
 
 async function loadStatus() {
+  if (statusLoading) return;
+  statusLoading = true;
   try {
     const st = await api("local/api/status");
     renderIdentity(st.identity);
     renderMetrics(st.metrics);
+    renderCompatibility(st.compatibility);
     services = st.services || [];
-    renderServices(st.services);
+    renderServices(services);
     renderDAC(st.dac);
-    renderDevices(st.devices);
+    renderDevices(st.device_status || { devices: st.devices || [], available: true });
   } catch (e) {
-    // keep last good render; surface transient errors quietly
+    // Keep the last good render during transient status failures.
+  } finally {
+    statusLoading = false;
   }
 }
 
-// --- modal ---
 let modalOk = null;
 function openModal(title, bodyHTML, onOk) {
   $("modal-title").textContent = title;
@@ -236,8 +353,7 @@ $("modal-ok").addEventListener("click", async () => {
   catch (e) {
     if (e.status === 403) { gateBlockMsg = e.message; renderBanner(); }
     toast(e.message, "err");
-  }
-  finally { $("modal-ok").disabled = false; }
+  } finally { $("modal-ok").disabled = false; }
 });
 
 function fieldsHTML(svc, withVersion) {
@@ -246,18 +362,18 @@ function fieldsHTML(svc, withVersion) {
     const entry = catalog.find((c) => c.app_id === svc.app_id);
     const versions = (entry && entry.versions) || [];
     const opts = versions.length
-      ? versions.map((v) => `<option value="${v}">${v}</option>`).join("")
-      : `<option value="">最新可用</option>`;
+      ? versions.map((v) => `<option value="${esc(v)}">${esc(v)}</option>`).join("")
+      : '<option value="">最新可用</option>';
     html += `<div class="field"><label>版本</label><select id="f-version">${opts}</select>
       <div class="help">由服务端应用仓库提供</div></div>`;
   }
   (svc.config_fields || []).forEach((f) => {
     const val = (svc.config && svc.config[f.key]) || f.default || "";
-    html += `<div class="field"><label>${f.label}</label>
-      <input id="f-${f.key}" value="${val}" placeholder="${f.placeholder || ""}">
-      ${f.help ? `<div class="help">${f.help}</div>` : ""}</div>`;
+    html += `<div class="field"><label>${esc(f.label)}</label>
+      <input id="f-${esc(f.key)}" value="${esc(val)}" placeholder="${esc(f.placeholder || "")}">
+      ${f.help ? `<div class="help">${esc(f.help)}</div>` : ""}</div>`;
   });
-  return html || `<div class="help">该服务无需额外配置。</div>`;
+  return html || '<div class="help">该组件无需额外配置。</div>';
 }
 
 function collectConfig(svc) {
@@ -274,8 +390,6 @@ async function ensureCatalog() {
   catch (e) { catalog = []; }
 }
 
-// The "+" entry: pick a distributable service (catalog is already filtered to
-// this terminal's arch), then install it or reconfigure an installed one.
 async function openSvcPicker() {
   await ensureCatalog();
   const rows = catalog.map((c) => {
@@ -286,14 +400,12 @@ async function openSvcPicker() {
     const sub = installed
       ? `已安装 · ${svc.version || "系统自带"} · ${svc.running ? "运行中" : "已停用"} · ${nv} 个可下发版本（${arch}）`
       : `${nv} 个可用版本（${arch}）`;
-    // System-owned services keep their OS config: never offer our template here.
     const action = installed && svc.source === "system"
-      ? `<span class="badge sys">系统已有</span>`
-      : `<button class="btn ${installed ? "" : "primary"}" data-pick="${c.app_id}" data-mode="${installed ? "config" : "install"}">${installed ? "配置" : "安装"}</button>`;
-    return `<div class="pick-row"><div><b>${c.name}</b><div class="sub">${sub}</div></div>${action}</div>`;
+      ? '<span class="badge sys">系统已有</span>'
+      : `<button class="btn ${installed ? "" : "primary"}" data-pick="${esc(c.app_id)}" data-mode="${installed ? "config" : "install"}">${installed ? "配置" : "安装"}</button>`;
+    return `<div class="pick-row"><div><b>${esc(c.name)}</b><div class="sub">${esc(sub)}</div></div>${action}</div>`;
   }).join("");
-  openModal("添加 / 配置音频服务",
-    rows || `<div class="hint">服务端暂无适用于本机架构的可下发制品。</div>`, null);
+  openModal("添加 / 配置组件", rows || '<div class="hint">服务端暂无适用于本机架构的可下发制品。</div>', null);
   $("modal-ok").hidden = true;
   $("modal-body").querySelectorAll("button[data-pick]").forEach((b) => {
     b.addEventListener("click", () => {
@@ -326,23 +438,28 @@ async function onAction(svc, act) {
         toast("配置已应用", "ok");
         loadStatus();
       });
-    } else if (act === "enable") {
-      await api(`local/api/services/${svc.app_id}/enable`, "POST");
-      gateBlockMsg = "";
-      toast(svc.name + " 已启用", "ok"); loadStatus();
-    } else if (act === "disable") {
-      await api(`local/api/services/${svc.app_id}/disable`, "POST");
-      gateBlockMsg = "";
-      toast(svc.name + " 已停用", "ok"); loadStatus();
     } else if (act === "uninstall") {
       if (!confirm(`确认卸载 ${svc.name}？`)) return;
+      componentActionBusy = true;
+      renderServices(services);
       await api(`local/api/services/${svc.app_id}/uninstall`, "POST");
       gateBlockMsg = "";
-      toast(svc.name + " 已卸载", "ok"); loadStatus();
+      toast(svc.name + " 已卸载", "ok");
+    } else {
+      componentActionBusy = true;
+      renderServices(services);
+      await api(`local/api/services/${svc.app_id}/${act}`, "POST");
+      gateBlockMsg = "";
+      toast(svc.name + (act === "enable" ? " 已启用" : " 已停用"), "ok");
     }
   } catch (e) {
     if (e.status === 403) { gateBlockMsg = e.message; renderBanner(); }
     toast(e.message, "err");
+  } finally {
+    if (componentActionBusy) {
+      componentActionBusy = false;
+      loadStatus();
+    }
   }
 }
 
@@ -361,7 +478,6 @@ async function power(action) {
 $("btn-reboot").addEventListener("click", () => power("reboot"));
 $("btn-shutdown").addEventListener("click", () => power("shutdown"));
 
-// --- 系统更新 ---
 function renderOSResult(res) {
   const log = $("os-log");
   log.textContent = res.log || "";
@@ -430,7 +546,6 @@ async function osUpgrade() {
 $("btn-os-check").addEventListener("click", osCheck);
 $("btn-os-upgrade").addEventListener("click", osUpgrade);
 
-// --- 网络诊断 ---
 const NET_LABELS = { dns: "DNS 解析", tcp: "TCP 连接", mdns: "mDNS 发现", ssdp: "SSDP 发现", multicast: "组播加入" };
 async function netdiag() {
   const btn = $("btn-netdiag");
@@ -459,7 +574,6 @@ async function netdiag() {
 }
 $("btn-netdiag").addEventListener("click", netdiag);
 
-// --- 正在播放 (ZAT) ---
 function fmtTime(ms) {
   ms = Math.max(0, Math.floor(ms || 0));
   const s = Math.floor(ms / 1000);
@@ -473,34 +587,83 @@ function npStateLabel(st) {
     case "ready": return "就绪";
     case "stopped": return "已停止";
     case "authenticated": return "已连接";
+    case "error": return "异常";
     default: return "空闲";
   }
 }
 
-function renderPlaybackDevices(p, blocked) {
-  const sel = $("np-device");
-  const cur = p.pref_device || p.device || p.alsa_device || "default";
-  const sig = npDevices.map((d) => d.hw).join("|");
-  if (sig !== npDevSig) {
-    npDevSig = sig;
-    sel.innerHTML = `<option value="default">默认 (default)</option>` +
-      npDevices.map((d) => `<option value="${esc(d.hw)}">${esc(d.name)} · ${esc(d.hw)}</option>`).join("");
+function coverURL(base, hash, size) {
+  if (!/^[a-f0-9]{16,128}$/i.test(String(hash || ""))) return "";
+  try {
+    const url = new URL(String(base || window.location.origin), window.location.origin);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return "";
+    url.pathname = `/api/v1/covers/${encodeURIComponent(hash)}/${size}`;
+    url.search = "";
+    url.hash = "";
+    return url.toString();
+  } catch (_) {
+    return "";
   }
-  if (cur !== "default" && !Array.from(sel.options).some((o) => o.value === cur)) {
-    const o = document.createElement("option");
-    o.value = cur; o.textContent = cur;
-    sel.appendChild(o);
+}
+
+function currentQueueTrack() {
+  const q = lastQueue;
+  if (!q || !Array.isArray(q.tracks) || !q.tracks.length) return null;
+  const pos = Math.max(0, Math.min(Number(q.position) || 0, q.tracks.length - 1));
+  return q.tracks[pos] || null;
+}
+
+function renderArtwork() {
+  const p = lastPlayback || {};
+  const track = currentQueueTrack();
+  const hash = track && p.track_id && track.track_id === p.track_id ? track.cover_hash : "";
+  const src = coverURL(lastIdentity && lastIdentity.server_url, hash, 640);
+  if (src === npCoverSrc) return;
+  npCoverSrc = src;
+  const image = $("np-cover");
+  image.hidden = true;
+  image.onload = null;
+  image.onerror = null;
+  image.removeAttribute("src");
+  image.parentElement.classList.remove("has-cover");
+  if (!src) return;
+  image.onload = () => {
+    if (npCoverSrc === src) {
+      image.hidden = false;
+      image.parentElement.classList.add("has-cover");
+    }
+  };
+  image.onerror = () => {
+    if (npCoverSrc === src) {
+      image.hidden = true;
+      image.removeAttribute("src");
+      image.parentElement.classList.remove("has-cover");
+    }
+  };
+  image.referrerPolicy = "no-referrer";
+  image.src = src;
+}
+
+function queueThumb(track) {
+  const thumb = document.createElement("span");
+  thumb.className = "np-queue-cover";
+  thumb.textContent = "♫";
+  const src = coverURL(lastIdentity && lastIdentity.server_url, track.cover_hash, 96);
+  if (src) {
+    const image = document.createElement("img");
+    image.alt = "";
+    image.loading = "lazy";
+    image.referrerPolicy = "no-referrer";
+    image.onerror = () => image.remove();
+    image.src = src;
+    thumb.appendChild(image);
   }
-  if (document.activeElement !== sel) sel.value = cur;
-  sel.disabled = blocked;
+  return thumb;
 }
 
 function renderPlayback(p) {
   lastPlayback = p;
-  // Playback controls bypass play-protection (PROTOCOL.md §11); only ALLOW_LOCAL
-  // disables them. Recompute every control's disabled state each render so a
-  // prior gate never leaves a stale flag.
-  const blocked = !!(lastIdentity && lastIdentity.allow_local === false);
+  const blocked = playbackBlocked();
   $("np-panel").classList.toggle("playing", !!p.playing);
 
   const conn = $("np-conn");
@@ -509,7 +672,7 @@ function renderPlayback(p) {
 
   const st = $("np-state");
   st.textContent = npStateLabel(p.state);
-  st.className = "np-state " + (p.playing ? "on" : p.state === "paused" ? "pause" : "");
+  st.className = "np-state " + (p.playing ? "on" : p.state === "paused" ? "pause" : p.state === "error" ? "error" : "");
 
   $("np-title").textContent = p.title || (p.connected ? "等待播放" : "未连接");
   $("np-artist").textContent = p.artist || "";
@@ -527,8 +690,8 @@ function renderPlayback(p) {
   if (!npSeeking) {
     seek.max = durMS > 0 ? Math.round(durMS) : Math.max(Math.round(posMS), 1);
     seek.value = Math.min(Math.round(posMS), Number(seek.max));
-    seek.disabled = blocked || !p.connected || durMS <= 0;
   }
+  seek.disabled = blocked || npActionBusy || !p.connected || durMS <= 0;
   $("np-pos").textContent = fmtTime(posMS);
   $("np-dur").textContent = durMS > 0 ? fmtTime(durMS) : "--:--";
 
@@ -538,58 +701,110 @@ function renderPlayback(p) {
   const volVal = p.volume == null ? 100 : p.volume;
   const vol = $("np-volume");
   if (!npVoluming) vol.value = volVal;
-  vol.disabled = blocked;
+  vol.disabled = blocked || npActionBusy;
   $("np-volume-val").textContent = volVal + "%";
 
   const active = p.state === "playing" || p.state === "paused";
+  const paused = p.state === "paused";
   const pauseBtn = $("np-pause");
-  pauseBtn.textContent = p.state === "paused" ? "继续" : "暂停";
-  pauseBtn.disabled = blocked || !p.connected || !active;
-  $("np-stop").disabled = blocked || !p.connected || !(active || p.state === "ready");
+  $("np-pause-icon").innerHTML = paused
+    ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5l11 7-11 7z"/></svg>'
+    : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14M16 5v14"/></svg>';
+  pauseBtn.setAttribute("aria-label", paused ? "继续" : "暂停");
+  pauseBtn.title = paused ? "继续" : "暂停";
+  pauseBtn.disabled = blocked || npActionBusy || !p.connected || !active;
+  $("np-stop").disabled = blocked || npActionBusy || !p.connected || !(active || p.state === "ready");
 
-  renderPlaybackDevices(p, blocked);
+  renderPlaybackDevices(p, blocked || npActionBusy);
   renderQueue();
+  renderArtwork();
 }
 
-// The playlist lives on the server; the terminal only shows position and drives
-// prev/next through it.
 function renderQueue() {
   const q = lastQueue;
-  const len = q && q.tracks ? q.tracks.length : 0;
-  const pos = q ? q.position || 0 : 0;
-  const blocked = !!(lastIdentity && lastIdentity.allow_local === false);
+  const tracks = q && Array.isArray(q.tracks) ? q.tracks : [];
+  const pos = Math.max(0, Math.min(Number(q && q.position) || 0, Math.max(0, tracks.length - 1)));
+  const blocked = playbackBlocked();
   const conn = !!(lastPlayback && lastPlayback.connected);
-  $("np-queue").textContent = len ? `第 ${pos + 1} / ${len} 首` : "";
+  $("np-queue").textContent = tracks.length ? `第 ${pos + 1} / ${tracks.length} 首` : "";
   const prev = $("np-prev"), next = $("np-next");
-  prev.disabled = blocked || !conn || len === 0;
-  next.disabled = blocked || !conn || len === 0 || pos >= len - 1;
-  prev.title = len && pos > 0 ? q.tracks[pos - 1].title || "" : "";
-  next.title = len && pos < len - 1 ? q.tracks[pos + 1].title || "" : "";
+  prev.disabled = blocked || npActionBusy || !conn || tracks.length === 0 || pos <= 0;
+  next.disabled = blocked || npActionBusy || !conn || tracks.length === 0 || pos >= tracks.length - 1;
+  prev.title = tracks.length && pos > 0 ? tracks[pos - 1].title || "" : "上一首";
+  next.title = tracks.length && pos < tracks.length - 1 ? tracks[pos + 1].title || "" : "下一首";
+
+  const signature = JSON.stringify([
+    q && q.updated_at, pos, q && q.mode, lastIdentity && lastIdentity.server_url,
+    tracks.map((t) => [t.track_id, t.title, t.artist, t.album, t.duration_ms, t.cover_hash, t.decodable, t.missing]),
+  ]);
+  if (signature === npQueueSig) return;
+  npQueueSig = signature;
+  const list = $("np-queue-list");
+  list.replaceChildren();
+  if (!tracks.length) {
+    list.innerHTML = '<div class="empty-state">播放队列为空。</div>';
+    return;
+  }
+  tracks.forEach((track, index) => {
+    const row = document.createElement("div");
+    row.className = "np-queue-item" + (index === pos ? " current" : "") + (track.missing ? " missing" : "");
+    row.setAttribute("role", "listitem");
+    row.title = track.missing ? "曲目已丢失" : !track.decodable && track.decodable !== undefined ? "终端不可解码" : "";
+    row.appendChild(queueThumb(track));
+    const info = document.createElement("div");
+    info.style.minWidth = "0";
+    const title = document.createElement("div");
+    title.className = "np-queue-title";
+    title.textContent = track.title || track.track_id || `第 ${index + 1} 首`;
+    const artist = document.createElement("div");
+    artist.className = "np-queue-artist";
+    artist.textContent = [track.artist, track.album].filter(Boolean).join(" · ") || (track.missing ? "曲目已丢失" : "");
+    info.append(title, artist);
+    row.appendChild(info);
+    const duration = document.createElement("span");
+    duration.className = "np-queue-duration";
+    duration.textContent = index === pos ? "当前" : track.duration_ms ? fmtTime(track.duration_ms) : "–";
+    row.appendChild(duration);
+    list.appendChild(row);
+  });
+  renderArtwork();
 }
 
 async function loadQueue() {
+  if (queueLoading) return;
+  queueLoading = true;
   try { lastQueue = await api("local/api/playback/queue"); }
-  catch (e) { lastQueue = null; }
+  catch (e) { /* Keep the last good queue during transient failures. */ }
+  finally { queueLoading = false; }
   renderQueue();
 }
 
 async function loadPlayback() {
+  if (playbackLoading) return;
+  playbackLoading = true;
   try { renderPlayback(await api("local/api/playback")); }
-  catch (e) { /* keep last good render; transient errors stay quiet */ }
+  catch (e) { /* Keep the last good playback state during transient failures. */ }
+  finally { playbackLoading = false; }
 }
 
 async function npPost(path, body, okMsg) {
+  npActionBusy = true;
+  renderPlayback(lastPlayback || {});
   try {
     const r = await api("local/api/playback/" + path, "POST", body);
     gateBlockMsg = "";
     if (okMsg) toast(okMsg, "ok");
-    loadPlayback();
+    await loadPlayback();
+    if (path === "device") loadStatus();
     return r;
   } catch (e) {
     if (e.status === 403) { gateBlockMsg = e.message; renderBanner(); }
     toast(e.message, "err");
-    loadPlayback();
+    await loadPlayback();
     return null;
+  } finally {
+    npActionBusy = false;
+    renderPlayback(lastPlayback || {});
   }
 }
 
@@ -598,8 +813,8 @@ $("np-pause").addEventListener("click", async () => {
   if (r) toast(r.paused ? "已暂停" : "继续播放", "ok");
 });
 $("np-stop").addEventListener("click", () => npPost("stop", undefined, "已停止"));
-$("np-prev").addEventListener("click", async () => { await npPost("prev", undefined, "播放上一首"); loadQueue(); });
-$("np-next").addEventListener("click", async () => { await npPost("next", undefined, "播放下一首"); loadQueue(); });
+$("np-prev").addEventListener("click", async () => { await npPost("prev", undefined, "已切换上一首"); loadQueue(); });
+$("np-next").addEventListener("click", async () => { await npPost("next", undefined, "已切换下一首"); loadQueue(); });
 
 const npSeek = $("np-seek");
 npSeek.addEventListener("input", () => {
@@ -631,7 +846,6 @@ async function loadSecret() {
     const r = await api("local/api/secret");
     nodeSecret = r.secret || "";
   } catch (e) {
-    // Remote/proxied: the server injects X-Node-Secret; leave it empty here.
     nodeSecret = "";
   }
 }

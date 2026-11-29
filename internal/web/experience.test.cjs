@@ -1416,8 +1416,8 @@ function languageTree(selector, children = []) {
   node.replaceChildren(...children); return node;
 }
 
-test("settings translation retains embedded async roots and repaints cached authorization, packages and maintenance", async t => {
-  for (const section of ["authorization", "packages", "maintenance"]) await t.test(section, async () => {
+test("settings translation retains embedded async roots and repaints cached authorization, packages, maintenance and about", async t => {
+  for (const section of ["authorization", "packages", "maintenance", "about"]) await t.test(section, async () => {
     const h = harness();
     h.run(`S.view='settings'; SETTINGS.section=${JSON.stringify(section)}; SETTINGS.epoch=11; SETTINGS.refreshSeq=4;
       SETTINGS.session={authenticated:true}; SETTINGS.busy.add('maintenance');
@@ -1427,15 +1427,18 @@ test("settings translation retains embedded async roots and repaints cached auth
     const fixture = () => {
       const content = section === "authorization" ? [languageTree("note"), languageTree("grid", [languageTree("#lic-card"), languageTree("#gpg-card")]), languageTree("banner")]
         : section === "packages" ? [languageTree("note"), languageTree("sources"), languageTree("apps", [languageTree(".sec-head"), languageTree("#cat-apps")]), languageTree("#bom-report"), languageTree("boms", [languageTree(".sec-head"), languageTree("#cat-boms")])]
-          : [languageTree("update", [languageTree("#upd-body", [languageTree("#upd-server")])]), languageTree("#settings-maintenance-counts")];
+          : section === "maintenance" ? [languageTree("#settings-maintenance-counts")]
+            : [languageTree("product", [languageTree("#settings-about-version"), languageTree("update", [languageTree("#upd-body", [languageTree("#upd-server")])])])];
       return languageTree("#settings-page", [languageTree(".page-head"), languageTree("#settings-admin"), languageTree(".settings-anchors"), languageTree(".settings-section-heading"), languageTree("#settings-content-" + section, content)]);
     };
     const page = fixture(), query = h.document.querySelector, queryAll = h.document.querySelectorAll;
     const strip = selector => selector.startsWith("#settings-page ") ? selector.slice("#settings-page ".length) : null;
     h.document.querySelector = selector => { if (selector === "#settings-page") return page; return page.querySelector(selector.replace(/^#settings-page /, "")) || query(selector); };
     h.document.querySelectorAll = selector => { const inner = strip(selector); if (inner === null) return queryAll(selector); const node = page.querySelector(inner); return node ? [node] : []; };
-    const retainedIDs = section === "authorization" ? ["#lic-card", "#gpg-card"] : section === "packages" ? ["#cat-apps", "#cat-boms", "#bom-report"] : ["#upd-body", "#upd-server"];
+    const retainedIDs = section === "authorization" ? ["#lic-card", "#gpg-card"] : section === "packages" ? ["#cat-apps", "#cat-boms", "#bom-report"] : section === "about" ? ["#upd-body", "#upd-server"] : [];
     const retained = retainedIDs.map(id => page.querySelector(id));
+    const version = page.querySelector("#settings-about-version");
+    if (version) { version.textContent = "1.2.3"; version.dataset.version = "1.2.3"; }
     const admin = page.querySelector("#settings-admin"), content = page.querySelector("#settings-content-" + section);
     const snapshot = h.run("JSON.stringify([S,SETTINGS.epoch,SETTINGS.refreshSeq,SETTINGS.session,Array.from(SETTINGS.busy),SETTINGS.maintenance])");
     for (const locale of ["en", "zh-TW", "zh-CN"]) {
@@ -1451,14 +1454,22 @@ test("settings translation retains embedded async roots and repaints cached auth
       assert.equal(page.querySelector("#settings-admin"), admin);
       assert.equal(admin["aria-label"], h.run("settingsT('管理员解锁')"));
       for (const [index, id] of retainedIDs.entries()) assert.equal(page.querySelector(id), retained[index], id + " must survive a language repaint");
+      if (version) {
+        const paintedVersion = page.querySelector("#settings-about-version");
+        assert.notEqual(paintedVersion, version);
+        assert.equal(paintedVersion.textContent, "1.2.3");
+        assert.equal(paintedVersion.dataset.version, "1.2.3");
+      }
       for (const [index, old] of oldPackageHeads.entries()) assert.notEqual(retained[index].parentElement.querySelector(".sec-head"), old);
-      const painted = section === "maintenance" ? page.querySelector("#settings-maintenance-counts").innerHTML : retained[0].innerHTML;
-      const label = section === "maintenance" ? h.run("settingsT('音乐源')") : h.run(section === "authorization" ? "appT('m430')" : "appT('m375')");
+      const painted = section === "maintenance" ? page.querySelector("#settings-maintenance-counts").innerHTML : section === "about" ? page.querySelector("#upd-server").innerHTML : retained[0].innerHTML;
+      const label = section === "maintenance" ? h.run("settingsT('音乐源')") : section === "about" ? "1.2.3" : h.run(section === "authorization" ? "appT('m430')" : "appT('m375')");
       assert.ok(painted.includes(label), "cached content must be painted, not just the headings");
-      if (section === "maintenance") { assert.match(painted, />2</); assert.doesNotMatch(painted, />17</); assert.match(page.querySelector("#upd-server").innerHTML, /1\.2\.3/); }
+      if (section === "maintenance") { assert.match(painted, />2</); assert.doesNotMatch(painted, />17</); }
+      if (section === "about") assert.match(page.querySelector("#upd-server").innerHTML, /1\.2\.3/);
       assert.equal(h.run("JSON.stringify([S,SETTINGS.epoch,SETTINGS.refreshSeq,SETTINGS.session,Array.from(SETTINGS.busy),SETTINGS.maintenance])"), snapshot);
       assert.deepEqual(h.calls, []); assert.deepEqual(h.actions, []);
     }
+    if (!retained.length) return;
     const pending = deferred(), target = retained[0];
     const response = pending.promise.then(value => { target.innerHTML = value; });
     h.run("I18n.setPreference('en')"); pending.resolve("late response"); await response;

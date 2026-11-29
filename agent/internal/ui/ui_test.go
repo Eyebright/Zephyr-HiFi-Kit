@@ -33,6 +33,10 @@ type fakeBackend struct {
 	upgPackages   []string
 	netdiags      int
 
+	deviceStatus      audio.DeviceReport
+	compatibility     sysinfo.CompatibilityReport
+	compatibilityRuns int
+
 	playback       PlaybackState
 	playbackErr    error
 	playbackPaused bool
@@ -49,14 +53,16 @@ type fakeBackend struct {
 
 func newFake() *fakeBackend {
 	return &fakeBackend{
-		installed: map[string]bool{},
-		enabled:   map[string]bool{},
-		gate:      GateState{AllowLocal: true},
+		installed:     map[string]bool{},
+		enabled:       map[string]bool{},
+		gate:          GateState{AllowLocal: true},
+		deviceStatus:  audio.DeviceReport{Devices: []audio.ALSADevice{{Card: 1, Device: 0, Name: "DAC", HW: "hw:1,0"}}, Available: true},
+		compatibility: sysinfo.CompatibilityReport{Status: sysinfo.CompatibilityPass, Flavor: "management", Checks: []sysinfo.CompatibilityCheck{}},
 	}
 }
 
 func (f *fakeBackend) Identity(context.Context) Identity {
-	return Identity{NodeID: "n-test", Alias: "living-pi", Arch: "arm64", Registered: true, ServerReachable: true, SystemAvailable: true, AllowPower: true, AllowLocal: true, AgentVersion: "0.1.0"}
+	return Identity{NodeID: "n-test", Alias: "living-pi", Arch: "arm64", Registered: true, ServerReachable: true, SystemAvailable: true, AllowPower: true, AllowLocal: true, AgentVersion: "0.1.0", BuildFlavor: "management"}
 }
 func (f *fakeBackend) Services(context.Context) []ServiceStatus {
 	var out []ServiceStatus
@@ -72,12 +78,18 @@ func (f *fakeBackend) Services(context.Context) []ServiceStatus {
 func (f *fakeBackend) Metrics() sysinfo.Metrics {
 	return sysinfo.Metrics{CPUPercent: 12, MemPercent: 40, TempC: 45}
 }
+func (f *fakeBackend) Compatibility(audio.DeviceReport) sysinfo.CompatibilityReport {
+	return f.compatibility
+}
+func (f *fakeBackend) RefreshCompatibility(audio.DeviceReport) sysinfo.CompatibilityReport {
+	f.compatibilityRuns++
+	return f.compatibility
+}
 func (f *fakeBackend) DAC() []audio.Holder {
 	return []audio.Holder{{PID: 9, Process: "shairport-sync", Device: "/dev/snd/pcmC1D0p"}}
 }
-func (f *fakeBackend) Devices() []audio.ALSADevice {
-	return []audio.ALSADevice{{Card: 1, Device: 0, Name: "DAC", HW: "hw:1,0"}}
-}
+func (f *fakeBackend) DeviceStatus() audio.DeviceReport { return f.deviceStatus }
+func (f *fakeBackend) Devices() []audio.ALSADevice      { return f.deviceStatus.Devices }
 func (f *fakeBackend) Catalog(context.Context) ([]CatalogEntry, error) {
 	return []CatalogEntry{{AppID: "shairport-sync", Name: "AirPlay", Versions: []string{"4.3.2"}}}, nil
 }
@@ -178,6 +190,19 @@ func TestServesIndex(t *testing.T) {
 	if code, _ := do(t, h, "GET", "/style.css", ""); code != 200 {
 		t.Fatal("style.css not served")
 	}
+	for _, id := range []string{
+		"np-cover", "np-pause-icon", "np-queue-list", "component-list", "component-summary",
+		"compat-status", "compat-checks", "btn-compat-refresh", "audio-current", "dev-list", "dac-list",
+	} {
+		if !strings.Contains(body, `id="`+id+`"`) {
+			t.Fatalf("index missing %s", id)
+		}
+	}
+	for _, old := range []string{`id="cards"`, `id="dac-panel"`, `id="dev-panel"`} {
+		if strings.Contains(body, old) {
+			t.Fatalf("index still contains obsolete element %s", old)
+		}
+	}
 }
 
 func TestStatusEndpoint(t *testing.T) {
@@ -188,10 +213,19 @@ func TestStatusEndpoint(t *testing.T) {
 	}
 	var m map[string]any
 	json.Unmarshal([]byte(body), &m)
-	for _, k := range []string{"identity", "metrics", "services", "dac", "devices"} {
+	for _, k := range []string{"identity", "metrics", "compatibility", "services", "dac", "devices", "device_status"} {
 		if _, ok := m[k]; !ok {
 			t.Fatalf("status missing %s", k)
 		}
+	}
+}
+
+func TestCompatibilityRefreshEndpoint(t *testing.T) {
+	f := newFake()
+	h := New(f).Handler()
+	code, body := do(t, h, "POST", "/local/api/compatibility/refresh", "")
+	if code != 200 || f.compatibilityRuns != 1 || !strings.Contains(body, `"status":"pass"`) {
+		t.Fatalf("refresh: code=%d runs=%d body=%s", code, f.compatibilityRuns, body)
 	}
 }
 

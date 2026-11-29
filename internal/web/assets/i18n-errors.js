@@ -105,6 +105,7 @@ I18n.register("errors", {
   file_not_found: ["文件不存在。", "檔案不存在。", "The file was not found."],
   metrics_unavailable: ["指标服务不可用。", "指標服務無法使用。", "Metrics are unavailable."],
   zat_unavailable: ["ZAT 服务未启用。", "ZAT 服務未啟用。", "The ZAT service is not enabled."],
+  playback_handoff_invalid: ["源和目标播放设备不能为空。", "來源與目標播放裝置不可為空。", "Source and target playback devices are required."],
   playback_unavailable: ["媒体库或 ZAT 服务未启用。", "媒體庫或 ZAT 服務未啟用。", "The media library or ZAT service is not enabled."],
   listening_days_invalid: ["days 必须为 1、7 或 30。", "days 必須為 1、7 或 30。", "days must be 1, 7 or 30."],
   playback_status_unknown: ["无法确认节点播放状态。", "無法確認節點播放狀態。", "Unable to confirm endpoint playback status."],

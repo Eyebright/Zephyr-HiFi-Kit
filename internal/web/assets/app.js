@@ -67,6 +67,7 @@ const ICONS = {
   bell: '<path d="M18 8a6 6 0 10-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 01-3.4 0"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
+  minus: '<path d="M5 12h14"/>',
   x: '<path d="M18 6L6 18M6 6l12 12"/>',
   check: '<path d="M20 6L9 17l-5-5"/>',
   alert: '<path d="M12 3l10 18H2L12 3z"/><path d="M12 10v4"/><path d="M12 17.5h.01"/>',
@@ -2652,7 +2653,7 @@ async function refreshUpdate() {
       }
       S.upd.disabled = false;
       S.upd.server = status.server;
-      if (scope === "server") { const card = root.closest("section"); if (card) card.style.display = ""; }
+      if (scope === "server") root.style.display = "";
       if (scope === "server") {
         if (!$("#upd-server", root) || $("#upd-policy, #upd-fleet", root)) root.innerHTML = `<div id="upd-server"></div>`;
         paintUpdateServer();
@@ -2667,11 +2668,8 @@ async function refreshUpdate() {
     } catch (e) {
       if (!current()) return;
       S.upd.disabled = e.status === 503;
-      if (scope === "server") {
-        // The self-update service is optional; hide its card entirely when the
-        // server was started with self-update disabled.
-        const card = root.closest("section"); if (card) card.style.display = S.upd.disabled ? "none" : "";
-      }
+      // Self-update is optional; hide only its region so product details remain available.
+      if (scope === "server") root.style.display = S.upd.disabled ? "none" : "";
       root.innerHTML = `<div class="banner warn">${icon("info", 15)}<span>${esc(S.upd.disabled ? appT("m621") : appT("m622") + e.message)}</span></div>`;
     }
   })();
@@ -3846,9 +3844,9 @@ async function queueAfter(deviceKey) {
 }
 
 /* ================= PLAYER CONSOLE ================= */
-const PLY = { deviceKey: "", nodeId: "", dragging: false, volDrag: false, addOpen: false, addSel: new Set(), addSearch: "", eqOpen: false, eq: null, eqSaveTimer: 0 };
+const PLY = { deviceKey: "", nodeId: "", dragging: false, volDrag: false, addOpen: false, addTab: "tracks", addBusy: false, addSel: new Set(), addSearch: "", handoffOpen: false, handoffBusy: false, eqOpen: false, eq: null, eqSaveTimer: 0 };
 async function openPlayer(deviceKey) {
-  PLY.dragging = false; PLY.volDrag = false; PLY.addOpen = false; PLY.addSel = new Set(); PLY.addSearch = "";
+  PLY.dragging = false; PLY.volDrag = false; PLY.addOpen = false; PLY.addTab = "tracks"; PLY.addBusy = false; PLY.addSel = new Set(); PLY.addSearch = ""; PLY.handoffOpen = false; PLY.handoffBusy = false;
   openModal(`${icon("sliders", 18)} ${appH("m864")}`, `<div id="ply-body">${empty("refresh", appT("m865"), "", true)}</div>`, "", {
     onClose: () => { if (PLY.deviceKey === deviceKey) { PLY.deviceKey = ""; PLY.nodeId = ""; } }
   });
@@ -3864,7 +3862,6 @@ async function openPlayer(deviceKey) {
 }
 function playerShell() {
   const deviceKey = PLY.deviceKey, id = PLY.nodeId;
-  const plOpts = `<option value="">${appH("m866")}</option>` + S.playlists.map(pl => `<option value="${esc(pl.id)}">${appH("m867", { name: pl.name, count: pl.count })}</option>`).join("");
   return `<div class="ply">
     <div class="ply-top">
       <div id="ply-cover"></div>
@@ -3907,15 +3904,23 @@ function playerShell() {
     <div class="sec-head">
       <div class="sec-title">${icon("layers", 16)} ${appH("m869")} <span class="txt-faint" id="ply-qcnt"></span></div>
       <div class="spacer"></div>
-      <button class="btn xs ghost" id="ply-add-toggle" data-act="ply-add-toggle">${icon("plus", 12)} ${appH("m870")}</button>
-      <select id="ply-load" class="inp ply-load" data-change="ply-load">${plOpts}</select>
+      <button class="btn xs ghost ${PLY.addOpen ? "active" : ""}" id="ply-add-toggle" data-act="ply-add-toggle" aria-controls="ply-add" aria-expanded="${PLY.addOpen}">${icon(PLY.addOpen ? "minus" : "plus", 12)} ${appH("m870")}</button>
+      <button class="btn xs ghost" id="ply-handoff-toggle" data-act="ply-handoff-toggle" aria-controls="ply-handoff" aria-expanded="false">${icon("send", 12)} ${appH("plyHandoff")}</button>
       <button class="btn xs ghost" id="ply-save" data-act="ply-save">${icon("layers", 12)} ${appH("m871")}</button>
       <button class="btn xs ghost" data-act="queue-clear" data-id="${esc(deviceKey)}">${icon("trash", 12)} ${appH("m872")}</button>
     </div>
-    <div id="ply-add" class="ply-add hidden">
-      <input id="ply-add-search" class="inp" data-voice placeholder="${appH("m873")}" value="" autocomplete="off">
-      <div class="ply-add-list" id="ply-add-list"></div>
-      <div class="acts mt8"><span class="f-hint" id="ply-add-cnt"></span><div class="spacer"></div><button class="btn primary sm" id="ply-add-go" data-act="ply-add-go" disabled>${icon("plus", 14)} ${appH("m811")}</button></div>
+    <div id="ply-handoff" class="ply-handoff hidden"></div>
+    <div id="ply-add" class="ply-add ${PLY.addOpen ? "" : "hidden"}">
+      <div class="ply-add-tabs" role="tablist">
+        <button type="button" id="ply-add-tab-tracks" class="btn xs ghost ${PLY.addTab === "tracks" ? "active" : ""}" data-act="ply-add-tab" data-tab="tracks" role="tab" aria-selected="${PLY.addTab === "tracks"}">${appH("plyAddTracksTab")}</button>
+        <button type="button" id="ply-add-tab-playlists" class="btn xs ghost ${PLY.addTab === "playlists" ? "active" : ""}" data-act="ply-add-tab" data-tab="playlists" role="tab" aria-selected="${PLY.addTab === "playlists"}">${appH("plyAddPlaylistsTab")}</button>
+      </div>
+      <div id="ply-add-tracks" class="ply-add-source ${PLY.addTab === "tracks" ? "" : "hidden"}">
+        <input id="ply-add-search" class="inp" data-voice placeholder="${appH("m873")}" value="" autocomplete="off">
+        <div class="ply-add-list" id="ply-add-list"></div>
+        <div class="acts mt8"><span class="f-hint" id="ply-add-cnt"></span><div class="spacer"></div><button class="btn primary sm" id="ply-add-go" data-act="ply-add-go" disabled>${icon("plus", 14)} ${appH("m811")}</button></div>
+      </div>
+      <div id="ply-add-playlists" class="ply-add-source ${PLY.addTab === "playlists" ? "" : "hidden"}"></div>
     </div>
     <div id="ply-qlist"></div>
     <div class="f-hint mt8">${appH("m874")}</div>
@@ -4067,7 +4072,17 @@ function paintPlayerLive() {
   paintModePopover("ply", mode, connected);
   paintDeviceMenu("ply", deviceKey, !PB.loaded || PB.devicesError || !PB.devices.length);
   set("#ply-state", esc(playbackTargetStatus(deviceKey)));
-  for (const selector of ["#ply-add-toggle", "#ply-load", "#ply-save"]) { const el = $(selector); if (el) el.disabled = !connected; }
+  for (const selector of ["#ply-add-toggle", "#ply-save"]) { const el = $(selector); if (el) el.disabled = !connected; }
+  paintPlayerAddToggle();
+  const handoff = $("#ply-handoff-toggle");
+  if (handoff) {
+    handoff.disabled = !connected || PLY.handoffBusy || (!tracks.length && !p.session_id);
+    handoff.setAttribute("aria-expanded", String(PLY.handoffOpen));
+    handoff.innerHTML = `${icon(PLY.handoffBusy ? "refresh" : "send", 12)} ${appH(PLY.handoffBusy ? "plyHandoffBusy" : "plyHandoff")}`;
+  }
+  $$("#ply-handoff [data-act='ply-handoff-pick']").forEach(b => { b.disabled = PLY.handoffBusy || !availablePlaybackDevice(b.dataset.id); });
+  const addGo = $("#ply-add-go"); if (addGo) addGo.disabled = !connected || PLY.addBusy || !PLY.addSel.size;
+  $$("#ply-add-playlists [data-act='ply-add-playlist']").forEach(b => { b.disabled = !connected || PLY.addBusy; });
   if (typeof paintPlayerFavorite === "function") paintPlayerFavorite(hasTrack ? (p.track_id || "") : "");
   const cnt = $("#ply-qcnt"); if (cnt) cnt.textContent = `(${appN(tracks.length)})`;
   set("#ply-qlist", playerQueueList(deviceKey, q, connected));
@@ -4198,6 +4213,79 @@ function playerQueueList(deviceKey, q, connected = false) {
     </div>`).join("") + `</div>`;
 }
 
+function plyHandoffTargets() {
+  const sourceKey = PLY.deviceKey;
+  return PB.devices.filter(d => {
+    const key = playbackDeviceKey(d);
+    return key && key !== sourceKey && availablePlaybackDevice(key);
+  });
+}
+function plyHandoffToggle() {
+  if (PLY.handoffBusy) return;
+  PLY.handoffOpen = !PLY.handoffOpen;
+  paintPlayerHandoff();
+  paintPlayerLive();
+}
+function paintPlayerHandoff() {
+  const box = $("#ply-handoff"); if (!box) return;
+  box.classList.toggle("hidden", !PLY.handoffOpen);
+  if (!PLY.handoffOpen) { box.innerHTML = ""; return; }
+  const targets = plyHandoffTargets();
+  box.innerHTML = `<div class="ply-handoff-head">${appT("plyHandoffTitle")}</div>
+    <div class="f-hint">${appT("plyHandoffHint")}</div>
+    ${targets.length ? `<div class="ply-handoff-list">${targets.map(d => {
+      const key = playbackDeviceKey(d), node = PB.nodes.find(n => n.node_id === d.node_id);
+      return `<button type="button" class="ply-handoff-row" data-act="ply-handoff-pick" data-id="${esc(key)}" ${PLY.handoffBusy ? "disabled" : ""}>
+        ${icon("speaker", 16)}<span class="q-info"><span class="q-title truncate">${esc(playbackDeviceLabel(d))}</span><span class="q-sub txt-faint truncate">${esc(node?.alias || d.node_id)} · ${esc(key)}</span></span>${icon("chevR", 14)}
+      </button>`;
+    }).join("")}</div>` : empty("speaker", appT("plyHandoffNone"), "", true)}`;
+}
+async function plyHandoffPick(rawKey) {
+  const sourceKey = PLY.deviceKey, targetKey = String(rawKey || "");
+  if (!sourceKey || !targetKey || targetKey === sourceKey || PLY.handoffBusy) return;
+  const source = requirePlaybackDevice(sourceKey), target = requirePlaybackDevice(targetKey);
+  if (!source || !target) return;
+  const p = S.play[sourceKey] || {}, q = S.nodeQueue[sourceKey] || {};
+  if (!p.session_id && !(q.tracks || []).length) { toast(appT("plyHandoffEmpty"), "warn"); return; }
+  const name = playbackDeviceLabel(target.device);
+  const ok = await confirmDlg({
+    title: appT("plyHandoffConfirmTitle", { name }),
+    message: appT("plyHandoffConfirmMessage", { name }),
+    okText: appT("plyHandoffGo")
+  });
+  if (!ok || PLY.deviceKey !== sourceKey || !$("#ply-body")) return;
+  await plyHandoffGo(sourceKey, targetKey);
+}
+async function plyHandoffGo(sourceKey, targetKey) {
+  if (PLY.handoffBusy || PLY.deviceKey !== sourceKey) return;
+  const source = requirePlaybackDevice(sourceKey), target = requirePlaybackDevice(targetKey);
+  if (!source || !target) return;
+  const p = S.play[sourceKey] || {}, q = S.nodeQueue[sourceKey] || {};
+  if (!p.session_id && !(q.tracks || []).length) { toast(appT("plyHandoffEmpty"), "warn"); return; }
+  PLY.handoffBusy = true; PLY.handoffOpen = false;
+  paintPlayerHandoff(); paintPlayerLive();
+  try {
+    const r = await api("POST", "/playback/handoff", {
+      source_device_key: sourceKey,
+      target_device_key: targetKey,
+      session_id: p.session_id || "",
+      allow_replace: true
+    });
+    if (r && r.status) S.play[targetKey] = r.status;
+    if (r && r.queue) S.nodeQueue[targetKey] = r.queue;
+    toast(appT("plyHandoffDone", { name: playbackDeviceLabel(target.device) }), "ok");
+    if (PLY.deviceKey === sourceKey && $("#ply-body")) await openPlayer(targetKey);
+    else if (PB.deviceKey === sourceKey) await selectPlayerBar(targetKey);
+  } catch (e) {
+    toast(e.message, "err");
+    await refreshPlayerBar();
+    if (PLY.deviceKey === sourceKey) PLY.handoffOpen = true;
+  } finally {
+    PLY.handoffBusy = false;
+    if (PLY.deviceKey === sourceKey) { paintPlayerHandoff(); paintPlayerLive(); }
+  }
+}
+
 async function plyQueueMove(idx, dir) {
   const deviceKey = PLY.deviceKey, q = S.nodeQueue[deviceKey];
   const target = requirePlaybackDevice(deviceKey); if (!target || !q) return;
@@ -4211,10 +4299,34 @@ async function plyQueueMove(idx, dir) {
   catch (e) { toast(e.message, "err"); }
   if (PLY.deviceKey === deviceKey) paintPlayerLive();
 }
+function paintPlayerAddToggle() {
+  const b = $("#ply-add-toggle"); if (!b) return;
+  b.classList.toggle("active", PLY.addOpen);
+  b.setAttribute("aria-expanded", String(PLY.addOpen));
+  b.innerHTML = `${icon(PLY.addOpen ? "minus" : "plus", 12)} ${appH("m870")}`;
+}
 function plyAddToggle() {
   PLY.addOpen = !PLY.addOpen;
   const box = $("#ply-add"); if (box) box.classList.toggle("hidden", !PLY.addOpen);
-  if (PLY.addOpen) { paintPlayerAddList(); const s = $("#ply-add-search"); if (s) s.focus(); }
+  paintPlayerAddToggle();
+  if (PLY.addOpen) { paintPlayerAddPanel(); const s = $("#ply-add-search"); if (s && PLY.addTab === "tracks") s.focus(); }
+}
+function plyAddTab(tab) {
+  if (tab !== "tracks" && tab !== "playlists") return;
+  PLY.addTab = tab;
+  paintPlayerAddPanel();
+  if (tab === "tracks") $("#ply-add-search")?.focus();
+}
+function paintPlayerAddPanel() {
+  const playlists = PLY.addTab === "playlists";
+  $("#ply-add-tracks")?.classList.toggle("hidden", playlists);
+  $("#ply-add-playlists")?.classList.toggle("hidden", !playlists);
+  for (const [tab, id] of [["tracks", "#ply-add-tab-tracks"], ["playlists", "#ply-add-tab-playlists"]]) {
+    const b = $(id); if (!b) continue;
+    const on = tab === PLY.addTab;
+    b.classList.toggle("active", on); b.setAttribute("aria-selected", String(on));
+  }
+  if (playlists) paintPlayerAddPlaylists(); else paintPlayerAddList();
 }
 function plyAddFiltered() {
   const q = PLY.addSearch.trim().toLowerCase();
@@ -4223,7 +4335,11 @@ function plyAddFiltered() {
 function plyAddCnt() {
   const cnt = $("#ply-add-cnt");
   if (cnt) cnt.textContent = appT("m883", { count: appN(PLY.addSel.size), count2: plyAddFiltered().length > 200 ? appT("m882") : "" });
-  const go = $("#ply-add-go"); if (go) go.disabled = !PLY.addSel.size;
+  const go = $("#ply-add-go");
+  if (go) {
+    go.disabled = PLY.addBusy || !PLY.addSel.size;
+    go.innerHTML = `${icon(PLY.addBusy ? "refresh" : "plus", 14)} ${appH(PLY.addBusy ? "m829" : "m811")}`;
+  }
 }
 function paintPlayerAddList() {
   const el = $("#ply-add-list"); if (!el) return;
@@ -4238,40 +4354,45 @@ function paintPlayerAddList() {
     </label>`).join("") : empty("search", appT("m884"), "", true);
   plyAddCnt();
 }
-async function plyAddGo() {
+function paintPlayerAddPlaylists() {
+  const el = $("#ply-add-playlists"); if (!el) return;
+  el.innerHTML = S.playlists.length ? `<div class="ply-add-list">` + S.playlists.map(pl => `
+    <div class="ply-add-row">
+      <span class="q-info">
+        <span class="q-title truncate">${esc(pl.name || pl.id)}</span>
+        <span class="q-sub txt-faint">${appT("m867", { count: appN(Number(pl.count) || 0) })}</span>
+      </span>
+      <button type="button" class="btn xs ghost" data-act="ply-add-playlist" data-id="${esc(pl.id)}" ${PLY.addBusy ? "disabled" : ""}>${appH("m811")}</button>
+    </div>`).join("") + `</div>` : empty("layers", appT("plyNoPlaylists"), "", true);
+}
+async function plyAddTracks(ids) {
   const deviceKey = PLY.deviceKey;
-  const target = requirePlaybackDevice(deviceKey); if (!target || !PLY.addSel.size) return;
-  const ids = Array.from(PLY.addSel);
-  const go = $("#ply-add-go"); if (go) { go.disabled = true; go.innerHTML = `${icon("refresh", 14)} ${appH("m829")}`; }
+  const target = requirePlaybackDevice(deviceKey);
+  if (!target || PLY.addBusy || !ids.length) return;
+  PLY.addBusy = true; paintPlayerAddList(); paintPlayerAddPlaylists();
   try {
-    let started = false;
-    for (const tid of ids) {
-      const r = await api("POST", `/nodes/${enc(target.id)}/queue/enqueue`, { track_id: tid, device_key: deviceKey });
-      if (r && r.session_id) started = true;
-    }
-    toast(appT("m885", { count: appN(ids.length), value: started ? appT("m832") : "" }), "ok");
-    PLY.addSel.clear();
-    paintPlayerAddList();
+    const r = await api("POST", `/nodes/${enc(target.id)}/queue/batch`, { track_ids: ids, next: false, device_key: deviceKey });
+    toast(appT("m885", { count: appN(ids.length), value: r && r.session_id ? appT("m832") : "" }), "ok");
+    if (PLY.deviceKey === deviceKey) { PLY.addSel.clear(); paintPlayerAddList(); }
     await refreshPlayerBar();
   } catch (e) { toast(e.message, "err"); }
-  if (go) { go.innerHTML = `${icon("plus", 14)} ${appH("m811")}`; go.disabled = !PLY.addSel.size; }
+  finally {
+    PLY.addBusy = false;
+    if (PLY.deviceKey === deviceKey) { paintPlayerAddList(); paintPlayerAddPlaylists(); }
+  }
 }
-async function plyLoadPlaylist(plID) {
+async function plyAddGo() {
+  await plyAddTracks(Array.from(PLY.addSel));
+}
+async function plyAddPlaylist(plID) {
   const deviceKey = PLY.deviceKey;
-  const target = requirePlaybackDevice(deviceKey); if (!target || !plID) return;
+  const target = requirePlaybackDevice(deviceKey); if (!target || !plID || PLY.addBusy) return;
   let d;
   try { d = await api("GET", `/playlists/${enc(plID)}`); } catch (e) { toast(e.message, "err"); return; }
   if (PLY.deviceKey !== deviceKey) return;
-  const ids = (d.items || []).filter(t => !t.missing).map(t => t.track_id);
-  const sel = $("#ply-load"); if (sel) sel.value = "";
+  const ids = (d.items || []).filter(t => !t.missing && t.decodable !== false).map(t => t.track_id);
   if (!ids.length) { toast(appT("m886"), "warn"); return; }
-  try { await api("PUT", `/nodes/${enc(target.id)}/queue`, { track_ids: ids, position: 0, device_key: deviceKey }); }
-  catch (e) { toast(e.message, "err"); await refreshPlayerBar(); return; }
-  try {
-    await api("POST", `/nodes/${enc(target.id)}/queue/jump?device_key=${enc(deviceKey)}`, { index: 0 });
-    toast(appT("m887", { name: d.name, count: appN(ids.length) }), "ok");
-  } catch (e) { toast(appT("m888", { name: d.name }), "warn"); }
-  await refreshPlayerBar();
+  await plyAddTracks(ids);
 }
 function plySaveQueue() {
   const deviceKey = PLY.deviceKey, q = S.nodeQueue[deviceKey];
@@ -4482,7 +4603,11 @@ Object.assign(ACT, {
   "ply-q-up": ds => plyQueueMove(Number(ds.idx), -1),
   "ply-q-down": ds => plyQueueMove(Number(ds.idx), 1),
   "ply-add-toggle": () => plyAddToggle(),
+  "ply-add-tab": ds => plyAddTab(ds.tab),
+  "ply-add-playlist": ds => plyAddPlaylist(ds.id),
   "ply-add-go": () => plyAddGo(),
+  "ply-handoff-toggle": () => plyHandoffToggle(),
+  "ply-handoff-pick": ds => plyHandoffPick(ds.id),
   "pb-mode-set": async ds => {
     const inConsole = !!$("#ply-body") && !!PLY.deviceKey;
     const deviceKey = inConsole ? PLY.deviceKey : PB.deviceKey;
@@ -4531,7 +4656,6 @@ const CHG = {
     catch (e) { toast(e.message, "err"); }
     refreshPlayerBar();
   },
-  "ply-load": el => plyLoadPlaylist(el.value),
   "ply-add-sel": (el, ds) => {
     if (el.checked) PLY.addSel.add(ds.id); else PLY.addSel.delete(ds.id);
     const row = el.closest(".ply-add-row"); if (row) row.classList.toggle("sel", el.checked);
@@ -4576,7 +4700,12 @@ function appLanguageChanged() {
   attr("#pb-seek", "aria-label", "m162"); attr("#pb-volume", "aria-label", "m163");
   attr("#pb-vol-btn", "title", "m163"); attr("#pb-vol-btn", "aria-label", "m163");
   setConn(appConnOK); paintBell(); paintPlayerBar();
-  if (PLY.deviceKey && $("#ply-body")) paintPlayerLive();
+  if (PLY.deviceKey && $("#ply-body")) {
+    paintPlayerLive();
+    text("#ply-add-tab-tracks", "plyAddTracksTab"); text("#ply-add-tab-playlists", "plyAddPlaylistsTab");
+    if ($("#ply-add")) { paintPlayerAddList(); paintPlayerAddPlaylists(); }
+    if (PLY.handoffOpen) paintPlayerHandoff();
+  }
   if (S.view === "overview") {
     text("#ov-greeting", "m065");
     attr(".ov-filters .chips", "aria-label", "m080");

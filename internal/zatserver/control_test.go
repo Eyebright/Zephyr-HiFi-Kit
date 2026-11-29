@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -33,6 +34,8 @@ type ctrlOpts struct {
 	caps          zat.Caps
 	bitPerfect    bool
 	rejectRates   map[int]bool
+	rejectSetup   func(zat.Setup) bool
+	statusPTS     *atomic.Uint64
 	persistent    bool
 	deviceUpdates <-chan []zat.ALSADevice
 }
@@ -100,7 +103,11 @@ func runCtrlEndpointOpts(t *testing.T, addr, nodeID, secret string, opts ctrlOpt
 				if paused {
 					state = "paused"
 				}
-				st := zat.Status{SessionID: sid, State: state, PTS: 0, BufferMS: 100,
+				pts := uint64(0)
+				if opts.statusPTS != nil {
+					pts = opts.statusPTS.Load()
+				}
+				st := zat.Status{SessionID: sid, State: state, PTS: pts, BufferMS: 100,
 					ALSADevices: slices.Clone(devices), ALSADeviceInfo: slices.Clone(deviceInfo)}
 				mu.Unlock()
 				stf, _ := zat.ControlFrame(zat.TypeStatus, 3, st)
@@ -126,7 +133,7 @@ func runCtrlEndpointOpts(t *testing.T, addr, nodeID, secret string, opts ctrlOpt
 			sid = su.SessionID
 			paused = false
 			mu.Unlock()
-			ok := !opts.rejectRates[su.Rate]
+			ok := !opts.rejectRates[su.Rate] && (opts.rejectSetup == nil || !opts.rejectSetup(su))
 			detail := ""
 			if !ok {
 				detail = "rate rejected by test endpoint"

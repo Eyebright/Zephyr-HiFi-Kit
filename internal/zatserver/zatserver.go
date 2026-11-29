@@ -128,6 +128,7 @@ type Server struct {
 
 	libraryGate sync.RWMutex
 	qmu         sync.Mutex // serializes queue read-modify-write cycles
+	handoffMu   sync.Mutex // serializes cross-device queue and session migration
 	detectSem   chan struct{}
 	sleepMu     sync.Mutex
 	sleepStop   map[string]int64
@@ -616,6 +617,10 @@ func (s *Server) StartPlay(ctx context.Context, nodeID, trackID string) (string,
 }
 
 func (s *Server) StartPlayDevice(ctx context.Context, nodeID, trackID, deviceKey string) (string, error) {
+	return s.startPlayDevice(ctx, nodeID, trackID, deviceKey, 0, false)
+}
+
+func (s *Server) startPlayDevice(ctx context.Context, nodeID, trackID, deviceKey string, startMS uint64, paused bool) (string, error) {
 	s.libraryGate.RLock()
 	defer s.libraryGate.RUnlock()
 	e, target, err := s.resolveConnectedTarget(nodeID, deviceKey)
@@ -709,7 +714,7 @@ func (s *Server) StartPlayDevice(ctx context.Context, nodeID, trackID, deviceKey
 	sessionID := "zat-" + uuid.NewString()
 	playCtx, cancel := context.WithCancel(context.Background())
 	ps := &playState{ctx: playCtx, cancel: cancel, done: make(chan struct{}), sessionID: sessionID, trackID: trackID,
-		deviceKey: target.DeviceKey, lockDevice: deviceKey != "", resumeCh: make(chan struct{}), seekWake: make(chan struct{})}
+		deviceKey: target.DeviceKey, lockDevice: deviceKey != "", paused: paused, resumeCh: make(chan struct{}), seekWake: make(chan struct{})}
 	if dop {
 		total := dec.TotalSamples()
 		dur := 0
@@ -862,8 +867,20 @@ func (s *Server) StartPlayDevice(ctx context.Context, nodeID, trackID, deviceKey
 		slog.Info("zat pcm fallback ready", "node", nodeID, "track", trackID, "rate", ps.rate, "channels", ps.channels, "format", ps.format)
 	}
 
-	if err := e.control(zat.TypePlay, zat.Play{SessionID: sessionID}); err != nil {
+	startSamples := uint64(0)
+	if format.Rate > 0 && startMS > 0 {
+		startSamples = startMS * uint64(format.Rate) / 1000
+		if ps.totalSamples > 0 && startSamples > ps.totalSamples {
+			startSamples = ps.totalSamples
+		}
+	}
+	if err := e.control(zat.TypePlay, zat.Play{SessionID: sessionID, StartPTS: startSamples}); err != nil {
 		return abort(err)
+	}
+	if paused {
+		if err := e.control(zat.TypePause, zat.Pause{SessionID: sessionID}); err != nil {
+			return abort(err)
+		}
 	}
 	_ = e.control(zat.TypeTrackMeta, meta)
 	if !(track.MQA || dop) && volume != 100 {
@@ -885,10 +902,16 @@ func (s *Server) StartPlayDevice(ctx context.Context, nodeID, trackID, deviceKey
 		slog.Warn("zat record history", "node", nodeID, "err", historyErr)
 	} else {
 		ps.listening.start(historyID, format.Rate, time.Now())
+		if paused {
+			ps.listening.gate(false)
+		}
 	}
 	e.mu.Lock()
 	e.state = zat.StatePlaying
-	e.pts = 0
+	if paused {
+		e.state = zat.StatePaused
+	}
+	e.pts = startSamples
 	e.mqa = track.MQA
 	e.dop = dop
 	e.dsdRate = dsdRate
@@ -897,7 +920,7 @@ func (s *Server) StartPlayDevice(ctx context.Context, nodeID, trackID, deviceKey
 	s.syncNodePlayingLocked(e)
 	e.mu.Unlock()
 
-	go s.stream(e, ps, dec, track)
+	go s.stream(e, ps, dec, track, startSamples)
 	return sessionID, nil
 }
 
@@ -905,8 +928,7 @@ func (s *Server) StartPlayDevice(ctx context.Context, nodeID, trackID, deviceKey
 // down the session. It owns the STOP frame and the playing=false transition.
 // Pause gates the pump; a seek cancels the pump and restarts decoding from the
 // target sample with a fresh SETUP, without touching history or auto-advance.
-func (s *Server) stream(e *endpoint, ps *playState, dec decode.Decoder, track library.Track) {
-	startSample := uint64(0)
+func (s *Server) stream(e *endpoint, ps *playState, dec decode.Decoder, track library.Track, startSample uint64) {
 	reason := "eof"
 	s.attachDSP(ps, ps.channels)
 	for {

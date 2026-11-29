@@ -1,0 +1,104 @@
+package sysinfo
+
+import "testing"
+
+func supportedInput() CompatibilityInput {
+	return CompatibilityInput{
+		Distro: OSRelease{ID: "ubuntu", VersionID: "24.04", PrettyName: "Ubuntu 24.04 LTS"},
+		Arch:   "amd64", Flavor: "audio", APT: true, Dpkg: true, Systemd: true,
+		ALSAUtils: true, ALSALibrary: true, SoundAvailable: true, DeviceCount: 1,
+	}
+}
+
+func checkStatus(t *testing.T, report CompatibilityReport, id string) string {
+	t.Helper()
+	for _, check := range report.Checks {
+		if check.ID == id {
+			return check.Status
+		}
+	}
+	t.Fatalf("missing check %q", id)
+	return ""
+}
+
+func TestEvaluateCompatibilitySupported(t *testing.T) {
+	report := EvaluateCompatibility(supportedInput())
+	if report.Status != CompatibilityPass {
+		t.Fatalf("status=%s checks=%+v", report.Status, report.Checks)
+	}
+}
+
+func TestEvaluateCompatibilityArchitecture(t *testing.T) {
+	in := supportedInput()
+	in.Arch = "armhf"
+	report := EvaluateCompatibility(in)
+	if report.Status != CompatibilityFail || checkStatus(t, report, "arch") != CompatibilityFail {
+		t.Fatalf("armhf audio must fail: %+v", report)
+	}
+	in.Flavor = "management"
+	report = EvaluateCompatibility(in)
+	if checkStatus(t, report, "arch") != CompatibilityPass {
+		t.Fatalf("armhf management must pass architecture check: %+v", report)
+	}
+}
+
+func TestEvaluateCompatibilityDistro(t *testing.T) {
+	in := supportedInput()
+	in.Distro = OSRelease{ID: "fedora", VersionID: "42"}
+	if got := EvaluateCompatibility(in).Status; got != CompatibilityFail {
+		t.Fatalf("unsupported distro status=%s", got)
+	}
+	in.Distro = OSRelease{ID: "ubuntu", VersionID: "26.04"}
+	if got := EvaluateCompatibility(in).Status; got != CompatibilityWarn {
+		t.Fatalf("unlisted Ubuntu status=%s", got)
+	}
+	in.Distro = OSRelease{ID: "raspbian", VersionID: "12"}
+	in.Arch = "arm64"
+	if got := EvaluateCompatibility(in).Status; got != CompatibilityPass {
+		t.Fatalf("Raspberry Pi OS status=%s", got)
+	}
+}
+
+func TestEvaluateCompatibilityAudioFailures(t *testing.T) {
+	in := supportedInput()
+	in.Systemd = false
+	in.ALSALibrary = false
+	in.SoundAvailable = false
+	report := EvaluateCompatibility(in)
+	for _, id := range []string{"systemd", "alsa_library", "sound_device"} {
+		if got := checkStatus(t, report, id); got != CompatibilityFail {
+			t.Fatalf("%s status=%s", id, got)
+		}
+	}
+}
+
+func TestEvaluateCompatibilityManagementWithoutSound(t *testing.T) {
+	in := supportedInput()
+	in.Flavor = "management"
+	in.SoundAvailable = false
+	in.DeviceCount = 0
+	report := EvaluateCompatibility(in)
+	if report.Status != CompatibilityWarn || checkStatus(t, report, "sound_device") != CompatibilityWarn {
+		t.Fatalf("management without sound should warn: %+v", report)
+	}
+}
+
+func TestEvaluateCompatibilityProbeErrorAndDAC(t *testing.T) {
+	in := supportedInput()
+	in.DeviceError = "aplay failed"
+	if got := EvaluateCompatibility(in).Status; got != CompatibilityFail {
+		t.Fatalf("probe error status=%s", got)
+	}
+	in = supportedInput()
+	in.DACBusy = true
+	if got := EvaluateCompatibility(in).Status; got != CompatibilityWarn {
+		t.Fatalf("busy DAC status=%s", got)
+	}
+}
+
+func TestParseOSReleaseDetails(t *testing.T) {
+	got := parseOSReleaseDetails("NAME=Debian\nID=debian\nVERSION_ID=\"12\"\nVERSION_CODENAME=bookworm\nPRETTY_NAME='Debian GNU/Linux 12 (bookworm)'\n")
+	if got.ID != "debian" || got.VersionID != "12" || got.VersionCodename != "bookworm" || got.PrettyName != "Debian GNU/Linux 12 (bookworm)" {
+		t.Fatalf("os-release=%+v", got)
+	}
+}

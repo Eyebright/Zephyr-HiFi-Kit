@@ -294,6 +294,7 @@ func (a *API) routes() {
 	// with "/nodes/token/{token}" (neither is a subset of the other).
 	// ZAT push playback and per-device queues.
 	a.route("GET /api/v1/playback/devices", a.listPlaybackDevices)
+	a.route("POST /api/v1/playback/handoff", a.playbackHandoff)
 	a.route("POST /api/v1/nodes/{id}/play", a.playTrack)
 	a.route("POST /api/v1/nodes/{id}/stop", a.stopPlay)
 	a.route("POST /api/v1/nodes/{id}/pause", a.pausePlay)

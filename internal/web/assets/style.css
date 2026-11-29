@@ -532,8 +532,18 @@ img.cover.lb-art, img.cover.big {
 .ply-time { flex: none; min-width: 42px; text-align: center; font-size: 12px; color: var(--muted); }
 .ply-transport { display: flex; align-items: center; gap: 10px; margin-top: 12px; flex-wrap: wrap; }
 .btn.ply-big { width: 46px; height: 46px; padding: 0; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; }
-.ply-load { max-width: 170px; padding: 4px 8px; font-size: 12px; }
+#ply-add-toggle.active { color: var(--amber); border-color: rgba(var(--amber-rgb),.45); background: rgba(var(--amber-rgb),.08); }
+#ply-add-toggle.active:hover { border-color: rgba(var(--amber-rgb),.6); background: rgba(var(--amber-rgb),.12); }
+.ply-add-tabs { display: flex; gap: 6px; margin-bottom: 8px; }
+.ply-add-tabs .active { color: var(--amber); border-color: rgba(var(--amber-rgb),.45); background: rgba(var(--amber-rgb),.08); }
 .ply-add { border: 1px solid var(--soft); border-radius: var(--r-md); background: var(--surface); padding: 10px; margin-bottom: 10px; }
+.ply-handoff { border: 1px solid rgba(var(--amber-rgb),.3); border-radius: var(--r-md); background: var(--surface); padding: 10px; margin-bottom: 10px; }
+.ply-handoff-head { font-size: 13px; font-weight: 650; margin-bottom: 4px; }
+.ply-handoff-list { display: flex; flex-direction: column; gap: 4px; max-height: 190px; overflow-y: auto; margin-top: 8px; }
+.ply-handoff-row { display: flex; align-items: center; gap: 9px; width: 100%; padding: 7px 9px; border: 1px solid var(--soft); border-radius: var(--r-sm); background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.ply-handoff-row > .ic { flex: none; color: var(--muted); }
+.ply-handoff-row:hover:not(:disabled) { border-color: rgba(var(--amber-rgb),.5); background: rgba(var(--amber-rgb),.07); }
+.ply-handoff-row:disabled { opacity: .45; cursor: default; }
 .ply-add-list { max-height: 230px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
 .ply-add-row { display: flex; align-items: center; gap: 9px; padding: 5px 8px; border: 1px solid var(--soft); border-radius: var(--r-sm); cursor: pointer; }
 .ply-add-row:hover { border-color: var(--line); }

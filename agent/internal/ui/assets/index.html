@@ -34,7 +34,10 @@
         </div>
       </div>
       <div class="np-body">
-        <div class="np-art" aria-hidden="true"><span class="np-disc"></span></div>
+        <div class="np-art">
+          <img id="np-cover" alt="专辑封面" hidden>
+          <span class="np-disc" aria-hidden="true"></span>
+        </div>
         <div class="np-info">
           <div class="np-title" id="np-title">未连接</div>
           <div class="np-sub"><span id="np-artist"></span><span id="np-album"></span></div>
@@ -45,15 +48,25 @@
             <span class="np-time" id="np-dur">--:--</span>
           </div>
           <div class="np-controls">
-            <button id="np-prev" class="btn" disabled>上一首</button>
-            <button id="np-pause" class="btn primary" disabled>暂停</button>
-            <button id="np-next" class="btn" disabled>下一首</button>
-            <button id="np-stop" class="btn danger" disabled>停止</button>
-            <span class="np-queue" id="np-queue"></span>
-            <div class="np-buffer">
-              <span class="np-buffer-label">缓冲</span>
-              <div class="bar np-buffer-bar"><i id="np-buffer"></i></div>
-              <span class="np-buffer-ms" id="np-buffer-ms">0 ms</span>
+            <button id="np-prev" class="np-control" disabled aria-label="上一首" title="上一首">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5v14M18 6l-9 6 9 6z"/></svg>
+            </button>
+            <button id="np-pause" class="np-control primary" disabled aria-label="暂停" title="暂停">
+              <span id="np-pause-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14M16 5v14"/></svg></span>
+            </button>
+            <button id="np-next" class="np-control" disabled aria-label="下一首" title="下一首">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 5v14M6 6l9 6-9 6z"/></svg>
+            </button>
+            <button id="np-stop" class="np-control danger" disabled aria-label="停止" title="停止">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h10v10H7z"/></svg>
+            </button>
+            <div class="np-telemetry">
+              <span class="np-queue" id="np-queue"></span>
+              <div class="np-buffer">
+                <span class="np-buffer-label">缓冲</span>
+                <div class="bar np-buffer-bar"><i id="np-buffer"></i></div>
+                <span class="np-buffer-ms" id="np-buffer-ms">0 ms</span>
+              </div>
             </div>
           </div>
         </div>
@@ -65,29 +78,24 @@
           <span id="np-volume-val">100%</span>
         </div>
         <div class="np-device">
-          <label for="np-device">输出设备</label>
+          <label for="np-device">当前输出</label>
           <select id="np-device"><option value="default">默认 (default)</option></select>
         </div>
       </div>
-      <div class="hint np-hint">由服务端媒体库经 ZAT 协议推送 · 播放列表保存在服务端 · 播放控制不受播放保护限制</div>
-    </section>
-
-    <section class="services">
-      <div class="section-head">
-        <h2>音频服务</h2>
-        <button id="btn-add-svc" class="btn add-svc" title="添加 / 配置音频服务" aria-label="添加或配置音频服务">+</button>
+      <div class="np-queue-section">
+        <div class="sub-head"><h3>播放队列</h3><span class="hint">队列保存在服务端</span></div>
+        <div id="np-queue-list" class="np-queue-list" role="list"></div>
       </div>
-      <div id="cards" class="cards"></div>
+      <div class="hint np-hint">由服务端媒体库经 ZAT 协议推送 · 播放控制不受播放保护限制</div>
     </section>
 
-    <section class="panel dac" id="dac-panel" hidden>
-      <h2>DAC 占用</h2>
-      <div id="dac-list"></div>
-    </section>
-
-    <section class="panel devices" id="dev-panel" hidden>
-      <h2>ALSA 输出设备</h2>
-      <div id="dev-list" class="dev-list"></div>
+    <section class="panel components" id="components-panel">
+      <div class="section-head">
+        <div><h2>组件管理</h2><div class="hint">安装、配置与监控终端音频组件</div></div>
+        <button id="btn-add-svc" class="btn primary" title="添加或配置组件">添加组件</button>
+      </div>
+      <div id="component-summary" class="component-summary"></div>
+      <div id="component-list" class="component-list" role="list"></div>
     </section>
 
     <section class="panel sysinfo" id="sys-panel">
@@ -113,6 +121,29 @@
       <div class="perf-extra">
         <span>负载 <b id="m-load">–</b></span>
         <span>运行 <b id="m-uptime">–</b></span>
+      </div>
+      <div class="sys-sub compatibility-panel">
+        <div class="panel-head sub-head">
+          <div><h3>兼容性检测</h3><div id="compat-summary" class="hint">正在检测…</div></div>
+          <button id="btn-compat-refresh" class="btn">重新检测</button>
+        </div>
+        <div id="compat-status" class="compat-status pill">检测中</div>
+        <div id="compat-checks" class="compat-checks"></div>
+      </div>
+      <div class="sys-sub audio-hardware">
+        <div class="panel-head sub-head">
+          <div><h3>音频硬件</h3><div id="audio-current" class="hint">当前输出：–</div></div>
+        </div>
+        <div class="audio-grid">
+          <div>
+            <h4>ALSA 输出设备</h4>
+            <div id="dev-list" class="device-list"></div>
+          </div>
+          <div>
+            <h4>DAC 占用</h4>
+            <div id="dac-list" class="dac-list"></div>
+          </div>
+        </div>
       </div>
       <div class="sys-sub">
         <div class="panel-head sub-head">

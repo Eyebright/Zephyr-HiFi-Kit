@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"hifihub/agent/internal/systemctrl"
 )
@@ -72,6 +73,39 @@ func ListDevices(run systemctrl.Runner) ([]ALSADevice, error) {
 		return nil, fmt.Errorf("aplay -l: %w", err)
 	}
 	return ParseAplayL(out), nil
+}
+
+type DeviceReport struct {
+	Devices   []ALSADevice `json:"devices"`
+	Available bool         `json:"available"`
+	Error     string       `json:"error,omitempty"`
+}
+
+func ProbeDevices(run systemctrl.Runner) DeviceReport {
+	return ProbeDevicesAt(run, "/dev/snd")
+}
+
+func ProbeDevicesAt(run systemctrl.Runner, dir string) DeviceReport {
+	report := DeviceReport{Devices: []ALSADevice{}}
+	if dir == "" {
+		dir = "/dev/snd"
+	}
+	deviceDir, err := os.Open(dir)
+	if err != nil {
+		report.Error = "无法访问 " + dir + ": " + err.Error()
+		return report
+	}
+	_ = deviceDir.Close()
+	report.Available = true
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	out, err := run.Run(ctx, "aplay", "-l")
+	if err != nil {
+		report.Error = fmt.Sprintf("aplay -l 检测失败: %v", err)
+		return report
+	}
+	report.Devices = ParseAplayL(out)
+	return report
 }
 
 // ProcReader abstracts /proc access so holder detection can be tested.

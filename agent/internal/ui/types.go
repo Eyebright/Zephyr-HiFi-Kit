@@ -29,6 +29,7 @@ type Identity struct {
 	AllowPower      bool   `json:"allow_power"`
 	AllowLocal      bool   `json:"allow_local"`
 	AgentVersion    string `json:"agent_version"`
+	BuildFlavor     string `json:"build_flavor"`
 	Playing         bool   `json:"playing"`
 	PlayProtect     bool   `json:"play_protect"`
 	DacArbitration  string `json:"dac_arbitration"`
@@ -43,7 +44,7 @@ type GateState struct {
 	PlayProtect bool
 }
 
-// ServiceStatus is one service card's full state.
+// ServiceStatus is one managed component's full state.
 type ServiceStatus struct {
 	AppID        string              `json:"app_id"`
 	Name         string              `json:"name"`
@@ -100,7 +101,10 @@ type Backend interface {
 	Identity(ctx context.Context) Identity
 	Services(ctx context.Context) []ServiceStatus
 	Metrics() sysinfo.Metrics
+	Compatibility(audio.DeviceReport) sysinfo.CompatibilityReport
+	RefreshCompatibility(audio.DeviceReport) sysinfo.CompatibilityReport
 	DAC() []audio.Holder
+	DeviceStatus() audio.DeviceReport
 	Devices() []audio.ALSADevice
 	Catalog(ctx context.Context) ([]CatalogEntry, error)
 	Install(ctx context.Context, appID, version string, cfg map[string]string) error

@@ -13,7 +13,7 @@ const errorResponse = (status, code) => ({ ok: false, status, json: async () => 
 // Isolated DOM and fetch doubles: never starts a browser or contacts a server.
 function harness() {
   const elements = new Map();
-  const element = (textContent = "") => ({ textContent, innerHTML: "", dataset: {}, querySelectorAll: () => [], setAttribute() {}, removeAttribute() {} });
+  const element = (textContent = "", dataset = {}) => ({ textContent, innerHTML: "", dataset: { ...dataset }, style: {}, querySelector: () => null, querySelectorAll: () => [], setAttribute() {}, removeAttribute() {} });
   const h = { elements, calls: [], frames: [], scrolls: [], metrics: { version: "9.8.7-test+build.42" } };
   const context = {
     console, URL, URLSearchParams, AbortController,
@@ -35,7 +35,11 @@ function harness() {
       elements.clear();
       if (view !== "settings") return;
       h.html = vm.runInContext("shellSettings()", context);
-      for (const match of h.html.matchAll(/\bid="([^"]+)"/g)) elements.set("#" + match[1], element());
+      for (const match of h.html.matchAll(/<[^>]*\bid="([^"]+)"[^>]*>/g)) {
+        const dataset = {};
+        for (const attr of match[0].matchAll(/\bdata-([\w-]+)="([^"]*)"/g)) dataset[attr[1].replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = attr[2];
+        elements.set("#" + match[1], element("", dataset));
+      }
       if (elements.has("#settings-about-version")) elements.get("#settings-about-version").textContent = "未获取";
     }
   };
@@ -272,6 +276,42 @@ test("about groups all twelve component sources in one list and makes the discla
   }
 });
 
+test("server self-update is merged into the about product card only", () => {
+  const h = harness();
+  const about = h.run("settingsAboutShell()");
+  const maintenance = h.run("settingsMaintenanceShell()");
+  const product = about.match(/<section class="card">[\s\S]*?<\/section>/)?.[0];
+  assert.ok(product);
+  assert.match(product, /Zephyr HiFi Kit/);
+  assert.match(product, /id="settings-about-version"/);
+  assert.match(product, /class="settings-about-update" id="upd-body" data-update-scope="server"/);
+  assert.equal((about.match(/id="upd-body"/g) || []).length, 1);
+  assert.doesNotMatch(maintenance, /upd-body|upd-server|服务端自升级/);
+  assert.match(maintenance, /音乐数据概况/);
+  assert.match(maintenance, /音乐数据备份/);
+  assert.equal((about.match(/<section /g) || []).length, 4);
+});
+
+test("disabled self-update hides only its region and recovers without hiding product details", async () => {
+  const h = harness(); h.open("about");
+  h.fetchHandler = route => {
+    assert.equal(route, "/api/v1/update/status");
+    return errorResponse(503, "update_disabled");
+  };
+  await h.run("refreshUpdate()");
+  const root = h.elements.get("#upd-body");
+  assert.equal(root.style.display, "none");
+  assert.equal(h.run("S.upd.disabled"), true);
+  assert.match(h.html, /Zephyr HiFi Kit/);
+  assert.match(h.html, /id="settings-about-version"/);
+
+  h.fetchHandler = () => response({ server: { state: "idle", current: "0.83", latest: "0.84", available: true, auto_apply: false, feed_url: "" } });
+  await h.run("refreshUpdate()");
+  assert.equal(root.style.display, "");
+  assert.equal(h.run("S.upd.disabled"), false);
+  assert.match(h.elements.get("#upd-server").innerHTML, /0\.83/);
+});
+
 test("about refresh reads the root metrics version while locked, without terminal or music requests", async () => {
   const h = harness(); h.open("about");
   await h.run("refreshSettings()");
@@ -280,6 +320,7 @@ test("about refresh reads the root metrics version while locked, without termina
   const routes = h.calls.map(c => c.route);
   assert.ok(routes.includes("/api/v1/settings/session"));
   assert.ok(routes.includes("/metrics/server"));
+  assert.ok(routes.includes("/api/v1/update/status"));
   assert.ok(h.calls.every(c => c.method === "GET"));
   assert.ok(!routes.some(r => /\/play|\/queue|\/tracks/.test(r)));
   assert.doesNotMatch(fs.readFileSync(path.join(assets, "settings.js"), "utf8"), /0\.4\.3/);

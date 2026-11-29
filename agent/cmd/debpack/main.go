@@ -93,6 +93,12 @@ func bakeVersion(script []byte, version string) []byte {
 // is true the package is the CGO ZAT sink: it links libasound at runtime, so the
 // ALSA shared library is added to Depends (the t64 alternate covers Ubuntu 24.04+).
 func buildDeb(agentBin, unit, env, postinst, prerm, installSh []byte, version, arch string, audio bool) ([]byte, error) {
+	if arch != "amd64" && arch != "arm64" && arch != "armhf" {
+		return nil, fmt.Errorf("unsupported architecture %q", arch)
+	}
+	if audio && arch == "armhf" {
+		return nil, fmt.Errorf("audio packages support only amd64 and arm64")
+	}
 	dataTar, err := buildTar([]entry{
 		{"./usr/bin/hifihub-agent", agentBin, 0o755},
 		{"./lib/systemd/system/hifihub-agent.service", unit, 0o644},

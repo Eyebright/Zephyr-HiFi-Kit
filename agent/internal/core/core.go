@@ -50,6 +50,11 @@ type Core struct {
 	policyMu   sync.RWMutex
 	policy     serverclient.Policy
 	endpointMu sync.Mutex
+
+	compatMu     sync.Mutex
+	compatAt     time.Time
+	compatKey    string
+	compatCached sysinfo.CompatibilityReport
 }
 
 // New builds the agent core from configuration.
@@ -187,7 +192,7 @@ func (c *Core) Identity(ctx context.Context) ui.Identity {
 		NodeID: s.NodeID, Alias: alias, IP: localIP(), Arch: c.arch, Registered: s.Registered,
 		ServerURL: c.cfg.ServerURL, ServerReachable: c.reachable(ctx),
 		SystemAvailable: c.ctl.Available(), AllowPower: c.cfg.AllowPower,
-		AllowLocal: c.cfg.AllowLocal, AgentVersion: c.cfg.AgentVersion,
+		AllowLocal: c.cfg.AllowLocal, AgentVersion: c.cfg.AgentVersion, BuildFlavor: c.cfg.BuildFlavor,
 		Playing: c.isPlaying(), PlayProtect: p.PlayProtect, DacArbitration: arb,
 	}
 }
@@ -254,7 +259,7 @@ func (c *Core) Services(ctx context.Context) []ui.ServiceStatus {
 func (c *Core) serviceStatus(def model.ServiceDef, apps map[string]model.InstalledApp, procs map[string][]audio.ServiceProc) ui.ServiceStatus {
 	ss := ui.ServiceStatus{
 		AppID: def.AppID, Name: def.Name, Protocol: def.Protocol, Category: def.Category,
-		Description: def.Description, Primary: true, OccupiesDAC: def.OccupiesDAC,
+		Description: def.Description, Primary: def.Primary, OccupiesDAC: def.OccupiesDAC,
 		Helpers: model.HelpersFor(def.AppID), ConfigFields: def.ConfigFields,
 	}
 	if a, ok := apps[def.AppID]; ok {
@@ -301,10 +306,73 @@ func (c *Core) Metrics() sysinfo.Metrics { return c.sys.Sample() }
 // DAC returns current PCM playback holders.
 func (c *Core) DAC() []audio.Holder { return audio.DetectHolders(audio.RealProc{}) }
 
-// Devices enumerates ALSA playback devices.
-func (c *Core) Devices() []audio.ALSADevice {
-	devs, _ := audio.ListDevices(c.run)
-	return devs
+// DeviceStatus enumerates ALSA playback devices without hiding probe failures.
+func (c *Core) DeviceStatus() audio.DeviceReport {
+	return audio.ProbeDevices(systemctrl.ExecRunner{Timeout: 5 * time.Second})
+}
+
+func (c *Core) Devices() []audio.ALSADevice { return c.DeviceStatus().Devices }
+
+func (c *Core) Compatibility(devices audio.DeviceReport) sysinfo.CompatibilityReport {
+	distro := c.sys.DistroInfo()
+	flavor := c.cfg.BuildFlavor
+	if flavor == "" {
+		flavor = "management"
+	}
+	dacBusy := len(c.DAC()) > 0
+	key := fmt.Sprintf("%s|%s|%s|%t|%d|%s|%t", distro.ID, distro.VersionID, flavor, devices.Available, len(devices.Devices), devices.Error, dacBusy)
+	c.compatMu.Lock()
+	if time.Since(c.compatAt) < 5*time.Second && key == c.compatKey {
+		cached := c.compatCached
+		c.compatMu.Unlock()
+		return cached
+	}
+	c.compatMu.Unlock()
+
+	libOK, libDetail := c.alsaLibraryStatus()
+	report := sysinfo.EvaluateCompatibility(sysinfo.CompatibilityInput{
+		Distro: distro, Arch: c.arch, Flavor: flavor,
+		APT: commandAvailable("apt-get"), Dpkg: commandAvailable("dpkg"), Systemd: c.ctl.Available(),
+		ALSAUtils: commandAvailable("aplay"), ALSALibrary: libOK, ALSALibraryDetail: libDetail,
+		SoundAvailable: devices.Available, DeviceCount: len(devices.Devices), DeviceError: devices.Error,
+		DACBusy: dacBusy,
+	})
+	c.compatMu.Lock()
+	c.compatAt, c.compatKey, c.compatCached = time.Now(), key, report
+	c.compatMu.Unlock()
+	return report
+}
+
+func (c *Core) RefreshCompatibility(devices audio.DeviceReport) sysinfo.CompatibilityReport {
+	c.compatMu.Lock()
+	c.compatAt = time.Time{}
+	c.compatMu.Unlock()
+	return c.Compatibility(devices)
+}
+
+func commandAvailable(name string) bool {
+	_, err := exec.LookPath(name)
+	return err == nil
+}
+
+func (c *Core) alsaLibraryStatus() (bool, string) {
+	run := systemctrl.ExecRunner{Timeout: 5 * time.Second}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if path, err := exec.LookPath("ldconfig"); err == nil {
+		out, runErr := run.Run(ctx, path, "-p")
+		if runErr == nil && strings.Contains(out, "libasound.so.2") {
+			return true, ""
+		}
+	}
+	out, err := run.Run(ctx, "dpkg-query", "-W", "-f=${db:Status-Abbrev}", "libasound2", "libasound2t64")
+	if err == nil && strings.Contains(out, "ii") {
+		return true, ""
+	}
+	if err != nil {
+		return false, strings.TrimSpace(out)
+	}
+	return false, "未检测到 libasound2 或 libasound2t64"
 }
 
 // Catalog lists installable apps and versions from the server.

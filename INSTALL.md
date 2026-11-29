@@ -310,6 +310,18 @@ curl -fsS 'http://<服务端LAN地址>:8080/dl/agent-install.sh' -o agent-instal
 sudo bash ./agent-install.sh --server 'http://<服务端LAN地址>:8080' --token '<一次性令牌>'
 ```
 
+Linux 终端首批支持矩阵如下。管理包与音频包必须使用本机架构；armhf 只有管理包，不能进行 ZAT 音频播放。
+
+| 系统 | 正式支持版本 | 管理包架构 | 音频包架构 |
+|---|---|---|---|
+| Ubuntu | 22.04、24.04 | amd64、arm64、armhf | amd64、arm64 |
+| Debian | 12 | amd64、arm64、armhf | amd64、arm64 |
+| Raspberry Pi OS | Bookworm（12） | arm64、armhf | arm64 |
+
+安装脚本在写入系统和安装 deb 前检查发行版、版本、架构、dpkg/apt、systemd 与 `aplay`；音频包还会核对 ALSA 运行库、`/dev/snd` 和输出设备。未知发行版或不支持的包架构会终止；已认识但未列入矩阵的版本会警告后继续。预检不会代替依赖安装，也不会自动升级系统或重启终端。
+
+安装后打开终端本地控制台，在「系统信息 → 兼容性检测」查看逐项 `通过 / 警告 / 不通过` 结果，并可重新检测；ALSA 输出设备与 DAC 占用也集中在该页。兼容性通过只表示环境检查通过，实际格式、采样率、位深和出声仍须用 DAC 验证。
+
 明文 HTTP 安装只适用于可信隔离 LAN；生产应使用已验证的安全传输或通过可信渠道离线传送并核对校验和。不要将不可信网络下载的脚本直接以 root 执行。
 
 安装脚本自动识别 amd64/arm64/armhf，下载 `/dl/hifihub-agent_0.83_<arch>.deb`，通过 dpkg/apt 安装依赖，写入 `/etc/hifihub/agent.env` 并启动 `hifihub-agent`。`--bind` 控制本地控制台绑定（默认 `0.0.0.0`、端口 8080）；`--deb` 可指定本地包。
@@ -320,7 +332,7 @@ sudo bash ./agent-install.sh --server 'http://<服务端LAN地址>:8080' --token
 
 终端安装仍需 Debian/Ubuntu/Raspberry Pi OS 的 apt/dpkg + systemd；完全离线时必须预备依赖包。“离线 deb”不代表可以离线联系不到服务端仍完成注册。
 
-独立管理 deb 的安装示例：
+独立管理 deb 的安装示例（直接 `dpkg -i` 会跳过脚本预检，建议先按 6.1 完成环境检查）：
 
 ```sh
 sudo dpkg -i ./Zephyr-HiFi-Kit-terminal-0.83-linux-arm64.deb

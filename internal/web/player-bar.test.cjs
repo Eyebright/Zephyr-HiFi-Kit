@@ -160,6 +160,7 @@ function harness(t) {
         return {};
       }
       if (method === "POST" && /^\/playlists\/[^/]+\/push$/.test(pathname)) return {};
+      if (method === "POST" && pathname === "/playback/handoff") return {};
       h.unexpected.push({ method, route });
       throw new Error("Unexpected request: " + method + " " + route);
     }
@@ -878,14 +879,142 @@ test("two devices on one terminal isolate status queue volume mode and sleep", a
   assert.equal(h.run(`S.nodeQueue['${first}'].mode`), "loop_all");
 });
 
-test("queue jump and playlist load send the target in the query", async t => {
+test("queue jump and playlist add append to the selected device", async t => {
   const h = harness(t); await h.live();
   await h.run("queueJump('a::hw:1',1)");
   assert.deepEqual(h.posts().at(-1), { method: "POST", route: deviceRoute("a", "queue/jump"), body: { index: 1 } });
   h.override = (_, route) => route === "/playlists/pl" ? { id: "pl", name: "Road", items: [{ track_id: "song-a", missing: false }, { track_id: "song-b", missing: false }] } : undefined;
   await h.run("openPlayer('a::hw:1')");
-  await h.run("plyLoadPlaylist('pl')");
-  assert.deepEqual(h.posts().at(-1), { method: "POST", route: deviceRoute("a", "queue/jump"), body: { index: 0 } });
+  assert.equal(h.el("ply-load"), null);
+  assert.ok(h.el("ply-add-tab-tracks"));
+  assert.ok(h.el("ply-add-tab-playlists"));
+  await h.run("plyAddPlaylist('pl')");
+  assert.deepEqual(h.posts().at(-1), { method: "POST", route: "/nodes/a/queue/batch", body: { track_ids: ["song-a", "song-b"], next: false, device_key: "a::hw:1" } });
+});
+
+test("add tracks toggle reflects panel expansion through repaints and language changes", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  const btn = h.el("ply-add-toggle"), panel = h.el("ply-add");
+  assert.equal(btn.getAttribute("aria-controls"), "ply-add");
+  assert.equal(panel.classList.contains("hidden"), true);
+  assert.equal(btn.classList.contains("active"), false);
+  assert.equal(btn.getAttribute("aria-expanded"), "false");
+  assert.match(btn.innerHTML, /M12 5v14/);
+
+  h.run("ACT['ply-add-toggle']()");
+  assert.equal(panel.classList.contains("hidden"), false);
+  assert.equal(btn.classList.contains("active"), true);
+  assert.equal(btn.getAttribute("aria-expanded"), "true");
+  assert.match(btn.innerHTML, /d="M5 12h14"/);
+  assert.doesNotMatch(btn.innerHTML, /M12 5v14/);
+
+  await h.tick();
+  h.run("I18n.setPreference('en'); appLanguageChanged()");
+  assert.equal(panel.classList.contains("hidden"), false);
+  assert.equal(btn.classList.contains("active"), true);
+  assert.equal(btn.getAttribute("aria-expanded"), "true");
+  assert.match(btn.innerHTML, /d="M5 12h14"/);
+  assert.doesNotMatch(btn.innerHTML, /M12 5v14/);
+
+  h.run("ACT['ply-add-toggle']()");
+  assert.equal(panel.classList.contains("hidden"), true);
+  assert.equal(btn.classList.contains("active"), false);
+  assert.equal(btn.getAttribute("aria-expanded"), "false");
+  assert.match(btn.innerHTML, /M12 5v14/);
+  assert.doesNotMatch(btn.innerHTML, /d="M5 12h14"/);
+});
+
+test("console handoff lists available targets, confirms replacement and follows the target", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  h.run("ACT['ply-handoff-toggle']()");
+  assert.equal(h.el("ply-handoff").classList.contains("hidden"), false);
+  const choices = h.document.querySelectorAll("[data-act='ply-handoff-pick']");
+  assert.equal(choices.length, 1); assert.equal(choices[0].dataset.id, "b::hw:1");
+  h.run("I18n.setPreference('en'); appLanguageChanged()");
+  assert.match(h.el("ply-handoff-toggle").innerHTML, /Move to device/);
+  assert.match(h.el("ply-handoff").innerHTML, /Move to another playback device/);
+  const message = h.run("appT('plyHandoffConfirmMessage',{name:'设备 b'})");
+  h.override = (method, route, body) => {
+    if (method !== "POST" || route !== "/playback/handoff") return undefined;
+    assert.deepEqual(body, { source_device_key: "a::hw:1", target_device_key: "b::hw:1", session_id: "session-a", allow_replace: true });
+    h.queues["a::hw:1"] = { tracks: [{ track_id: "song-a" }, { track_id: "song-b" }], position: 0, mode: "shuffle", shuffle_order: [1, 0] };
+    h.plays["a::hw:1"] = h.play({ connected: true, playing: false, state: "idle", session_id: "", track_id: "", title: "" });
+    const queue = { tracks: [{ track_id: "song-a" }, { track_id: "song-b" }], position: 0, mode: "shuffle", shuffle_order: [1, 0] };
+    const status = h.play({ session_id: "session-moved", title: "Moved A", volume: 27 });
+    h.queues["b::hw:1"] = queue; h.plays["b::hw:1"] = status;
+    return { source_device_key: "a::hw:1", target_device_key: "b::hw:1", session_id: status.session_id, queue, status };
+  };
+  const pending = h.run("ACT['ply-handoff-pick']({id:'b::hw:1'})");
+  assert.equal(h.count("/playback/handoff"), 0);
+  assert.ok(h.el("confirm-root").innerHTML.includes(message));
+  h.run("ACT['confirm-ok']()"); await pending;
+  assert.equal(h.count("/playback/handoff"), 1);
+  assert.equal(h.run("PB.deviceKey"), "b::hw:1"); assert.equal(h.run("PLY.deviceKey"), "b::hw:1");
+  assert.equal(h.el("ply-pp").dataset.id, "b::hw:1"); assert.equal(h.el("ply-title").innerHTML, "Moved A");
+  assert.equal(h.el("ply-qcnt").textContent, "(2)"); assert.equal(h.run("PLY.handoffOpen"), false);
+  assert.deepEqual(h.json("S.nodeQueue['b::hw:1'].shuffle_order"), [1, 0]);
+  assert.equal(h.queues["a::hw:1"].tracks.length, 2, "successful handoff must preserve the source queue");
+  assert.equal(h.queues["a::hw:1"].mode, "shuffle");
+  assert.equal(h.plays["a::hw:1"].session_id, "", "successful handoff must stop the source session");
+  assert.deepEqual(h.actions.at(-1), [h.run("appT('plyHandoffDone',{name:'设备 b'})"), "ok"]);
+});
+
+test("handoff cancellation and stale console or target choices never submit", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  h.run("ACT['ply-handoff-toggle']()");
+  let pending = h.run("ACT['ply-handoff-pick']({id:'b::hw:1'})");
+  h.run("ACT['confirm-cancel']()"); await pending;
+  assert.equal(h.count("/playback/handoff"), 0);
+  pending = h.run("ACT['ply-handoff-pick']({id:'b::hw:1'})");
+  h.run("closeModal()"); h.run("ACT['confirm-ok']()"); await pending;
+  assert.equal(h.count("/playback/handoff"), 0); assert.equal(h.el("ply-body"), null);
+  await h.run("openPlayer('a::hw:1')");
+  h.devices = [h.device("a"), h.device("b", { online: false })]; await h.tick(5000);
+  h.run("ACT['ply-handoff-toggle']()");
+  assert.equal(h.document.querySelectorAll("[data-act='ply-handoff-pick']").length, 0);
+  await h.run("plyHandoffPick('b::hw:1')");
+  assert.equal(h.count("/playback/handoff"), 0);
+  await h.run("refreshPlayerBar()");
+  h.plays["a::hw:1"] = h.play({ connected: true, playing: false, state: "idle", session_id: "", track_id: "", title: "" });
+  h.queues["a::hw:1"] = { tracks: [], position: 0 }; await h.tick();
+  assert.equal(h.el("ply-handoff-toggle").disabled, true);
+});
+
+test("failed handoff keeps the source selected and reopens the picker after refresh", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  h.run("ACT['ply-handoff-toggle']()");
+  h.override = (method, route) => { if (method === "POST" && route === "/playback/handoff") throw new Error("handoff failed"); };
+  const before = h.count(deviceRoute("a", "play"));
+  const pending = h.run("ACT['ply-handoff-pick']({id:'b::hw:1'})");
+  h.run("ACT['confirm-ok']()"); await pending;
+  assert.equal(h.count("/playback/handoff"), 1);
+  assert.equal(h.run("PB.deviceKey"), "a::hw:1"); assert.equal(h.run("PLY.deviceKey"), "a::hw:1");
+  assert.equal(h.run("PLY.handoffBusy"), false); assert.equal(h.run("PLY.handoffOpen"), true);
+  assert.equal(h.el("ply-handoff-toggle").disabled, false);
+  assert.ok(h.count(deviceRoute("a", "play")) > before, "failure must refresh the rolled-back source");
+  assert.deepEqual(h.actions.at(-1), ["handoff failed", "err"]);
+});
+
+test("idle queue handoff sends an empty session and preserves the queue position", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  h.plays["a::hw:1"] = h.play({ connected: true, playing: false, state: "idle", session_id: "", track_id: "", title: "", artist: "", album: "" });
+  h.queues["a::hw:1"] = { tracks: ["song-a", "song-b"], position: 1, mode: "loop_all" }; await h.tick();
+  assert.equal(h.el("ply-handoff-toggle").disabled, false);
+  h.run("ACT['ply-handoff-toggle']()");
+  h.override = (method, route, body) => {
+    if (method !== "POST" || route !== "/playback/handoff") return undefined;
+    assert.deepEqual(body, { source_device_key: "a::hw:1", target_device_key: "b::hw:1", session_id: "", allow_replace: true });
+    const queue = { tracks: [{ track_id: "song-a" }, { track_id: "song-b" }], position: 1, mode: "loop_all" };
+    const status = h.play({ connected: true, playing: false, state: "idle", session_id: "", track_id: "", title: "", artist: "", album: "" });
+    h.queues["a::hw:1"] = { tracks: ["song-a", "song-b"], position: 1, mode: "loop_all" }; h.queues["b::hw:1"] = queue; h.plays["b::hw:1"] = status;
+    return { source_device_key: "a::hw:1", target_device_key: "b::hw:1", session_id: "", queue, status };
+  };
+  const pending = h.run("ACT['ply-handoff-pick']({id:'b::hw:1'})");
+  h.run("ACT['confirm-ok']()"); await pending;
+  assert.equal(h.run("PLY.deviceKey"), "b::hw:1"); assert.equal(h.run("S.nodeQueue['b::hw:1'].position"), 1);
+  assert.equal(h.run("S.nodeQueue['b::hw:1'].mode"), "loop_all");
+  assert.equal(h.run("S.nodeQueue['a::hw:1'].tracks.length"), 2, "idle handoff must preserve the source queue");
+  assert.equal(h.run("S.nodeQueue['a::hw:1'].position"), 1);
 });
 
 test("mute remembers volume separately for each device", async t => {
@@ -920,7 +1049,7 @@ test("keyboard shortcuts route seek volume mute and queue to the selected device
   assert.ok(posts.some(c => c.route === deviceRoute("b", "queue/next")));
 });
 
-test("full console add reorder remove clear and load keep the device key", async t => {
+test("full console add reorder remove clear and playlist append keep the device key", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
   h.run("S.tracks=[{id:'song-c',title:'C',decodable:true}]; PLY.addSel.add('song-c')");
   await h.run("plyAddGo()");
@@ -930,15 +1059,15 @@ test("full console add reorder remove clear and load keep the device key", async
   await h.run("queueRemove('a::hw:1',1)");
   await h.run("queueClear('a::hw:1')");
   h.override = (_, route) => route === "/playlists/pl" ? { id: "pl", name: "Road", items: [{ track_id: "song-a", missing: false }] } : undefined;
-  await h.run("plyLoadPlaylist('pl')");
+  await h.run("plyAddPlaylist('pl')");
   const writes = h.calls.filter(c => ["POST", "PUT"].includes(c.method) && c.route.startsWith("/nodes/a/"));
   assert.ok(writes.every(c => c.body.device_key === "a::hw:1" || new URLSearchParams(c.route.split("?")[1] || "").get("device_key") === "a::hw:1"));
-  assert.ok(writes.some(c => c.route === "/nodes/a/queue/enqueue" && c.body.track_id === "song-c"));
+  assert.ok(writes.some(c => c.route === "/nodes/a/queue/batch" && c.body.track_ids[0] === "song-c" && c.body.next === false));
+  assert.ok(writes.some(c => c.route === "/nodes/a/queue/batch" && c.body.track_ids[0] === "song-a" && c.body.next === false));
   assert.ok(writes.some(c => c.route === "/nodes/a/queue" && c.body.track_ids.join(",") === "song-b,song-a"));
   assert.ok(writes.some(c => c.route === "/nodes/a/queue" && c.body.track_ids.join(",") === "song-a"));
   assert.ok(writes.some(c => c.route === "/nodes/a/queue" && c.body.track_ids.length === 0));
   assert.ok(writes.some(c => c.route === deviceRoute("a", "stop")));
-  assert.ok(writes.some(c => c.route === deviceRoute("a", "queue/jump") && c.body.index === 0));
 });
 
 test("library track and album push use only activated online devices", async t => {

@@ -14,21 +14,24 @@ import (
 
 // Metrics is a point-in-time performance snapshot of the terminal.
 type Metrics struct {
-	CPUPercent  float64    `json:"cpu_percent"`
-	Cores       int        `json:"cores"`
-	MemTotalMB  float64    `json:"mem_total_mb"`
-	MemUsedMB   float64    `json:"mem_used_mb"`
-	MemPercent  float64    `json:"mem_percent"`
-	Load        [3]float64 `json:"load"`
-	TempC       float64    `json:"temp_c"`
-	UptimeSec   float64    `json:"uptime_sec"`
-	DiskTotalGB float64    `json:"disk_total_gb"`
-	DiskUsedGB  float64    `json:"disk_used_gb"`
-	DiskPercent float64    `json:"disk_percent"`
-	Kernel      string     `json:"kernel"`
-	Distro      string     `json:"distro"`
-	Hostname    string     `json:"hostname"`
-	Arch        string     `json:"arch"`
+	CPUPercent     float64    `json:"cpu_percent"`
+	Cores          int        `json:"cores"`
+	MemTotalMB     float64    `json:"mem_total_mb"`
+	MemUsedMB      float64    `json:"mem_used_mb"`
+	MemPercent     float64    `json:"mem_percent"`
+	Load           [3]float64 `json:"load"`
+	TempC          float64    `json:"temp_c"`
+	UptimeSec      float64    `json:"uptime_sec"`
+	DiskTotalGB    float64    `json:"disk_total_gb"`
+	DiskUsedGB     float64    `json:"disk_used_gb"`
+	DiskPercent    float64    `json:"disk_percent"`
+	Kernel         string     `json:"kernel"`
+	Distro         string     `json:"distro"`
+	DistroID       string     `json:"distro_id,omitempty"`
+	DistroVersion  string     `json:"distro_version,omitempty"`
+	DistroCodename string     `json:"distro_codename,omitempty"`
+	Hostname       string     `json:"hostname"`
+	Arch           string     `json:"arch"`
 }
 
 // Collector reads metrics from a filesystem root. prev holds the last CPU
@@ -94,8 +97,16 @@ func (c *Collector) Sample() Metrics {
 	if m.Hostname == "" {
 		m.Hostname, _ = os.Hostname()
 	}
-	m.Distro = parseOSRelease(c.read("etc/os-release"))
+	info := c.DistroInfo()
+	m.Distro = info.PrettyName
+	m.DistroID = info.ID
+	m.DistroVersion = info.VersionID
+	m.DistroCodename = info.VersionCodename
 	return m
+}
+
+func (c *Collector) DistroInfo() OSRelease {
+	return parseOSReleaseDetails(c.read("etc/os-release"))
 }
 
 func (c *Collector) temperature() float64 {
@@ -231,11 +242,27 @@ func parseUptime(content string) (float64, bool) {
 }
 
 func parseOSRelease(content string) string {
+	return parseOSReleaseDetails(content).PrettyName
+}
+
+func parseOSReleaseDetails(content string) OSRelease {
+	var info OSRelease
 	for _, line := range strings.Split(content, "\n") {
 		k, v, ok := strings.Cut(line, "=")
-		if ok && strings.TrimSpace(k) == "PRETTY_NAME" {
-			return strings.Trim(strings.TrimSpace(v), "\"")
+		if !ok {
+			continue
+		}
+		value := strings.Trim(strings.TrimSpace(v), "\"'")
+		switch strings.TrimSpace(k) {
+		case "ID":
+			info.ID = strings.ToLower(value)
+		case "VERSION_ID":
+			info.VersionID = value
+		case "VERSION_CODENAME":
+			info.VersionCodename = value
+		case "PRETTY_NAME":
+			info.PrettyName = value
 		}
 	}
-	return ""
+	return info
 }

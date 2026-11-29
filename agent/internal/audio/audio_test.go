@@ -1,6 +1,11 @@
 package audio
 
-import "testing"
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"testing"
+)
 
 const aplaySample = `**** List of PLAYBACK Hardware Devices ****
 card 0: HDMI [HDMI ATI HDMI], device 3: HDMI 0 [HDMI 0]
@@ -110,5 +115,33 @@ func TestServiceProcessesMPDAlone(t *testing.T) {
 	}
 	if len(got) != 1 || len(got["mpd"]) != 1 {
 		t.Fatalf("expected only mpd discovered, got %v", got)
+	}
+}
+
+type fakeRunner struct {
+	out string
+	err error
+}
+
+func (f fakeRunner) Run(context.Context, string, ...string) (string, error) {
+	return f.out, f.err
+}
+
+func TestProbeDevicesAt(t *testing.T) {
+	dir := t.TempDir()
+	report := ProbeDevicesAt(fakeRunner{out: aplaySample}, dir)
+	if !report.Available || report.Error != "" || len(report.Devices) != 2 {
+		t.Fatalf("report=%+v", report)
+	}
+}
+
+func TestProbeDevicesAtErrors(t *testing.T) {
+	report := ProbeDevicesAt(fakeRunner{}, filepath.Join(t.TempDir(), "missing"))
+	if report.Available || report.Error == "" || len(report.Devices) != 0 {
+		t.Fatalf("missing device dir report=%+v", report)
+	}
+	report = ProbeDevicesAt(fakeRunner{err: errors.New("permission denied")}, t.TempDir())
+	if !report.Available || report.Error == "" || len(report.Devices) != 0 {
+		t.Fatalf("aplay error report=%+v", report)
 	}
 }

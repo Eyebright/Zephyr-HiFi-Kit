@@ -279,6 +279,33 @@ func TestPlayRequiresTrackID(t *testing.T) {
 	}
 }
 
+func TestPlaybackHandoffAPIValidationAndAccess(t *testing.T) {
+	base, _, _, a := setupFullAPI(t, "dev")
+	status, body := doJSON(t, "POST", base+"/playback/handoff", map[string]any{})
+	if status != http.StatusBadRequest || !strings.Contains(string(body), "playback_handoff_invalid") {
+		t.Fatalf("empty handoff: %d %s", status, body)
+	}
+	key := "missing::hw:0,0"
+	status, body = doJSON(t, "POST", base+"/playback/handoff", map[string]any{
+		"source_device_key": key, "target_device_key": key,
+	})
+	if status != http.StatusBadRequest {
+		t.Fatalf("same-device handoff: %d %s", status, body)
+	}
+	nodeID := registerNode(t, base, "handoff-offline")
+	targetNodeID := registerNode(t, base, "handoff-offline-target")
+	key = nodeID + "::hw:0,0"
+	status, body = doJSON(t, "POST", base+"/playback/handoff", map[string]any{
+		"source_device_key": key, "target_device_key": targetNodeID + "::hw:0,0",
+	})
+	if status != http.StatusConflict {
+		t.Fatalf("offline handoff: %d %s", status, body)
+	}
+	if code := remoteGateCall(t, a, "POST", "/playback/handoff", `{"source_device_key":"missing::hw:0,0","target_device_key":"missing::hw:0,0"}`); code != http.StatusBadRequest {
+		t.Fatalf("handoff must retain playback-control access without admin session: %d", code)
+	}
+}
+
 func TestCoverNotFound(t *testing.T) {
 	base := setup(t, "dev")
 	s, _ := doJSON(t, "GET", base+"/covers/0000000000000000000000000000000000000000000000000000000000000000", nil)
