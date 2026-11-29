@@ -921,6 +921,7 @@ func TestPauseHoldsQueuedAudioThenResume(t *testing.T) {
 	src.sendAudio(500, c2)
 	src.sendAudio(1000, c3)
 	src.send(zat.TypePause, zat.Pause{SessionID: "s-1"})
+	waitSessionPaused(t, c)
 	close(gp.gate) // finish the in-flight write so PAUSE can close the player
 	waitPlaying(t, c, false)
 	time.Sleep(150 * time.Millisecond)
@@ -1073,6 +1074,26 @@ func TestPingPong(t *testing.T) {
 	}
 }
 
+func waitSessionPaused(t *testing.T, c *Client) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		c.mu.Lock()
+		s := c.cur
+		c.mu.Unlock()
+		if s != nil {
+			s.mu.Lock()
+			paused := s.paused
+			s.mu.Unlock()
+			if paused {
+				return
+			}
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("session never became paused")
+}
+
 func waitPlaying(t *testing.T, c *Client, want bool) {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
@@ -1180,7 +1201,16 @@ func TestDoPSetupLocksVolume(t *testing.T) {
 		t.Fatal("player did not open the bit-perfect path")
 	}
 	fp.mu.Unlock()
-	if snap := c.Snapshot(); !snap.DoP || snap.DSDRate != 2822400 {
+	deadline = time.Now().Add(3 * time.Second)
+	var snap Snapshot
+	for time.Now().Before(deadline) {
+		snap = c.Snapshot()
+		if snap.DoP && snap.DSDRate == 2822400 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !snap.DoP || snap.DSDRate != 2822400 {
 		t.Fatalf("snapshot = %+v", snap)
 	}
 
