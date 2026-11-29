@@ -600,6 +600,16 @@ test("transport pause/resume and previous/next actions use the dock's selected t
   const before = h.posts().length; await h.run("playPause(PB.deviceKey)"); assert.equal(h.posts().length, before);
 });
 
+test("only the playback console opts into the fullscreen modal shell", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  assert.equal(h.document.querySelector(".modal-backdrop").classList.contains("fullscreen-modal"), true);
+  assert.equal(h.document.querySelector(".modal").classList.contains("fullscreen-modal"), true);
+  h.run("closeModal(); openModal('Other', '', '', { narrow: true })");
+  assert.equal(h.document.querySelector(".modal-backdrop").classList.contains("fullscreen-modal"), false);
+  assert.equal(h.document.querySelector(".modal").classList.contains("fullscreen-modal"), false);
+  assert.equal(h.document.querySelector(".modal").classList.contains("narrow"), true);
+});
+
 test("an idle console plays the current queue entry and an empty queue keeps transport disabled", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
   h.plays[deviceKey("a")] = h.play({ playing: false, state: "idle" });
@@ -1134,4 +1144,61 @@ test("per-device EQ panel loads, edits, saves and bypasses bit-perfect independe
   assert.ok(h.el("ply-eq").innerHTML.includes("位完美"), "bypass banner shown");
   assert.equal(h.el("ply-eq-toggle").disabled, true, "bit-perfect session disables EQ switch");
   assert.match(h.el("ply-eq").innerHTML, /data-change="ply-eq-enabled" checked/);
+});
+
+test("EQ buttons light from the device EQ switch instead of the panel state", async t => {
+  const h = harness(t);
+  const presets = [{ id: "flat", name_zh: "平直", name_en: "Flat", preamp: 0, bands: new Array(16).fill(0) }];
+  const cfgs = {
+    a: { enabled: false, preset: "flat", preamp: 0, bands: new Array(16).fill(0), bypass: false },
+    b: { enabled: false, preset: "flat", preamp: 0, bands: new Array(16).fill(0), bypass: false }
+  };
+  h.override = (method, route, body) => {
+    if (route === "/dsp/presets") return presets;
+    const m = route.match(/^\/nodes\/([^/]+)\/devices\/([^/]+)\/dsp$/);
+    if (m) {
+      const id = decodeURIComponent(m[1]);
+      if (method === "GET") return cfgs[id];
+      if (method === "PUT") { cfgs[id] = { ...cfgs[id], ...body }; return { ok: true }; }
+    }
+    return undefined;
+  };
+  h.nodes = [h.node("a"), h.node("b")];
+  h.devices = [h.device("a", { dsp_enabled: true }), h.device("b")];
+  h.plays[deviceKey("a")] = h.play(); h.plays[deviceKey("b")] = h.play({ track_id: "song-b", session_id: "session-b" });
+  h.queues[deviceKey("a")] = { tracks: ["song-a"], position: 0 }; h.queues[deviceKey("b")] = { tracks: ["song-b"], position: 0 };
+  await h.init();
+
+  const lit = id => h.el(id).classList.contains("on");
+  assert.equal(lit("pb-eq"), true, "the chosen device has EQ on");
+  assert.equal(h.el("pb-eq").getAttribute("aria-pressed"), "true");
+  await h.run("selectPlayerBar('b::hw:1')");
+  assert.equal(lit("pb-eq"), false, "a device without EQ keeps the dock button dark");
+  assert.equal(h.el("pb-eq").disabled, false, "the dock stays clickable so EQ can be switched on");
+
+  h.calls.length = 0;
+  await h.run("ACT['pb-eq']()");
+  await flush();
+  assert.equal(h.run("PLY.eqOpen"), true, "the dock button opens the console");
+  assert.equal(h.calls.some(c => c.method === "PUT"), false, "opening EQ must not switch EQ on by itself");
+  assert.equal(lit("ply-eq-toggle"), false, "an open panel alone must not light the switch");
+  h.run("CHG['ply-eq-enabled']({ checked: true })");
+  await flush();
+  assert.equal(cfgs.b.enabled, true);
+  assert.equal(lit("ply-eq-toggle"), true, "enabling EQ lights the console switch at once");
+  assert.equal(lit("pb-eq"), true, "the dock lights without waiting for the next poll");
+  await h.run("ACT['ply-eq-toggle']()");
+  assert.equal(h.run("PLY.eqOpen"), false, "the panel collapses");
+  assert.equal(lit("pb-eq"), true, "a collapsed panel must not claim EQ is off");
+  h.run("CHG['ply-eq-enabled']({ checked: false })");
+  await flush();
+  assert.equal(lit("pb-eq"), false);
+  assert.equal(lit("ply-eq-toggle"), false);
+
+  cfgs.a.bypass = true; cfgs.a.enabled = true; h.run("PLY.eq=null; PLY.eqOpen=true");
+  await h.run("openPlayer('a::hw:1')");
+  await flush();
+  assert.equal(lit("pb-eq"), true, "the switch state drives the dock even for a bit-perfect device");
+  assert.equal(lit("ply-eq-toggle"), true);
+  assert.equal(h.el("ply-eq-toggle").disabled, true, "a bypassed EQ stays uneditable");
 });

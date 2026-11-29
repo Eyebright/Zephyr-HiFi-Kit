@@ -180,7 +180,9 @@ func settingsRequestAllowed(w http.ResponseWriter, r *http.Request, mutation boo
 	}
 	if mutation {
 		mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-		artifactUpload := r.Pattern == "POST /api/v1/apps/{id}/versions" && mediaType == "multipart/form-data"
+		artifactUpload := (r.Pattern == "POST /api/v1/apps/{id}/versions" ||
+			r.Pattern == "POST /api/v1/apps/{id}/versions/import-upload" ||
+			r.Pattern == "POST /api/v1/apps/{id}/versions/import-upload/commit") && mediaType == "multipart/form-data"
 		if err != nil || (mediaType != "application/json" && !artifactUpload) {
 			writeErrorCode(w, http.StatusUnsupportedMediaType, "settings_json_required", "需要 application/json")
 			return false

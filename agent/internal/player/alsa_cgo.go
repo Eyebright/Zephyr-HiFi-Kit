@@ -37,6 +37,8 @@ func newPlatform() Player { return &alsaPlayer{} }
 
 func supportsBitPerfect() bool { return true }
 
+func (*alsaPlayer) SupportsPauseRelease() {}
+
 // OpenBitPerfect opens only an hw: PCM with no soft resampling and no plug
 // fallback. A 24-bit stream may be left-aligned into 32-bit slots because that
 // preserves the exact 24 payload bits; nothing else is converted.

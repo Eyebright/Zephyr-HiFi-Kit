@@ -62,6 +62,69 @@ func TestImportLocalVersion(t *testing.T) {
 	}
 }
 
+func TestImportLocalDuplicateCleansNewArtifact(t *testing.T) {
+	base, _, dir := setupFull(t, "dev")
+	doJSON(t, "POST", base+"/apps", map[string]any{"app_id": "roonbridge", "name": "Roon Bridge", "category": "renderer"})
+	pkgDir := t.TempDir()
+	for _, name := range []string{"first.tar.bz2", "second.tar.bz2"} {
+		pkg := filepath.Join(pkgDir, name)
+		if err := os.WriteFile(pkg, []byte(name), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		s, b := doJSON(t, "POST", base+"/apps/roonbridge/versions/import-local", map[string]any{
+			"version": "1.0", "arch": "arm64", "format": "tar.bz2", "local_path": pkg,
+		})
+		if name == "first.tar.bz2" && s != 201 {
+			t.Fatalf("first import: %d %s", s, b)
+		}
+		if name == "second.tar.bz2" && s == 201 {
+			t.Fatal("duplicate import unexpectedly succeeded")
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "artifacts", "roonbridge", "1.0", "arm64", "second.tar.bz2")); !os.IsNotExist(err) {
+		t.Fatalf("duplicate artifact not cleaned: %v", err)
+	}
+	stored, err := os.ReadFile(filepath.Join(dir, "artifacts", "roonbridge", "1.0", "arm64", "first.tar.bz2"))
+	if err != nil || string(stored) != "first.tar.bz2" {
+		t.Fatalf("original artifact changed: %q %v", stored, err)
+	}
+}
+
+func TestImportLocalSignaturePath(t *testing.T) {
+	base := setup(t, "dev")
+	doJSON(t, "POST", base+"/apps", map[string]any{"app_id": "roonbridge", "name": "Roon Bridge", "category": "renderer"})
+	dir := t.TempDir()
+	pkg := filepath.Join(dir, "vendor.tar.bz2")
+	if err := os.WriteFile(pkg, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, sigPath := range []string{"enforce", "dev", "vendor.tar.bz2.asc"} {
+		s, b := doJSON(t, "POST", base+"/apps/roonbridge/versions/import-local", map[string]any{
+			"version": "1", "arch": "arm64", "format": "tar.bz2", "local_path": pkg, "signature_path": sigPath,
+		})
+		if s != 400 {
+			t.Fatalf("signature path %q: got %d want 400 (%s)", sigPath, s, b)
+		}
+		if got := mustJSON(t, b)["code"]; got != "signature_path_absolute_required" {
+			t.Fatalf("signature path %q: code=%v (%s)", sigPath, got, b)
+		}
+	}
+
+	sigPath := filepath.Join(dir, "vendor.tar.bz2.asc")
+	if err := os.WriteFile(sigPath, []byte("detached-signature"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s, b := doJSON(t, "POST", base+"/apps/roonbridge/versions/import-local", map[string]any{
+		"version": "2", "arch": "arm64", "format": "tar.bz2", "local_path": pkg, "signature_path": sigPath,
+	})
+	if s != 201 {
+		t.Fatalf("absolute signature path: %d %s", s, b)
+	}
+	if v := mustJSON(t, b); v["signed"] != true {
+		t.Fatalf("signed version fields: %s", b)
+	}
+}
+
 func TestImportLocalEnforceRequiresSignature(t *testing.T) {
 	base := setup(t, "enforce")
 	doJSON(t, "POST", base+"/apps", map[string]any{"app_id": "roonbridge", "name": "Roon Bridge", "category": "renderer"})

@@ -71,6 +71,7 @@ func (a *API) listVersions(w http.ResponseWriter, r *http.Request) {
 func (a *API) addVersion(w http.ResponseWriter, r *http.Request) {
 	appID := r.PathValue("id")
 	var v domain.AppVersion
+	artifactPath, sigPath := "", ""
 
 	if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
 		if err := r.ParseMultipartForm(64 << 20); err != nil {
@@ -99,8 +100,10 @@ func (a *API) addVersion(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		v.SHA256, v.Size, v.ArtifactPath, v.Signed = res.SHA256, res.Size, res.RelPath, res.Signed
+		artifactPath = res.RelPath
 		if res.SigPath != "" {
 			v.Signature = res.SigPath
+			sigPath = res.SigPath
 		}
 	} else {
 		if err := decode(r, &v); err != nil {
@@ -112,10 +115,20 @@ func (a *API) addVersion(w http.ResponseWriter, r *http.Request) {
 	v.AppID = appID
 	v, err := a.cat.AddVersion(v)
 	if err != nil {
+		a.discardArtifact(artifactPath, sigPath)
 		fail(w, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, v)
+}
+
+func (a *API) discardArtifact(artifactPath, sigPath string) {
+	if artifactPath != "" {
+		_ = a.repo.Delete(artifactPath)
+	}
+	if sigPath != "" {
+		_ = a.repo.Delete(sigPath)
+	}
 }
 
 func (a *API) banVersion(w http.ResponseWriter, r *http.Request) {

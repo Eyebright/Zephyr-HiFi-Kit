@@ -96,7 +96,8 @@ type Seek struct {
 	PTS       uint64 `json:"pts"`
 }
 
-// Stop ends playback and drains ALSA.
+// Stop ends playback. The sink drops pending audio immediately unless it has
+// already rendered the full track, in which case it drains the final buffer.
 type Stop struct {
 	SessionID string `json:"session_id"`
 }

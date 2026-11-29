@@ -15,6 +15,7 @@ import (
 
 	"hifihub/agent/internal/audio"
 	"hifihub/agent/internal/model"
+	"hifihub/agent/internal/remotecontrol"
 	"hifihub/agent/internal/serverclient"
 	"hifihub/agent/internal/sysinfo"
 )
@@ -41,6 +42,7 @@ type fakeBackend struct {
 	playbackErr    error
 	playbackPaused bool
 	pauseCalls     int
+	playCalls      int
 	stopCalls      int
 	seekPTS        uint64
 	volumeSet      int
@@ -139,7 +141,8 @@ func (f *fakeBackend) Netdiag(context.Context) serverclient.CommandResult {
 	}}
 }
 
-func (f *fakeBackend) Playback() PlaybackState { return f.playback }
+func (f *fakeBackend) Playback() PlaybackState            { return f.playback }
+func (f *fakeBackend) PlaybackPlay(context.Context) error { f.playCalls++; return f.playbackErr }
 func (f *fakeBackend) PlaybackPause() (bool, error) {
 	f.pauseCalls++
 	f.playbackPaused = !f.playbackPaused
@@ -466,6 +469,9 @@ func TestPlaybackControlsBypassPlayProtect(t *testing.T) {
 	if code, body := do(t, h, "POST", "/local/api/playback/pause", ""); code != 200 || !strings.Contains(body, "paused") || f.pauseCalls != 1 {
 		t.Fatalf("pause during playback: %d %s", code, body)
 	}
+	if code, _ := do(t, h, "POST", "/local/api/playback/play", ""); code != 200 || f.playCalls != 1 {
+		t.Fatalf("play during playback: %d", code)
+	}
 	if code, _ := do(t, h, "POST", "/local/api/playback/stop", ""); code != 200 || f.stopCalls != 1 {
 		t.Fatalf("stop during playback: %d", code)
 	}
@@ -500,6 +506,9 @@ func TestPlaybackControlsGated(t *testing.T) {
 	if code, body := do(t, h, "POST", "/local/api/playback/stop", ""); code != 403 || !strings.Contains(body, "ALLOW_LOCAL=false") {
 		t.Fatalf("allow_local gate on playback: %d %s", code, body)
 	}
+	if code, _ := do(t, h, "POST", "/local/api/playback/play", ""); code != 403 || f.playCalls != 0 {
+		t.Fatalf("allow_local gate on play: %d", code)
+	}
 	if f.stopCalls != 0 {
 		t.Fatal("stop must not run when ALLOW_LOCAL=false")
 	}
@@ -507,6 +516,15 @@ func TestPlaybackControlsGated(t *testing.T) {
 	// Node secret required when set.
 	f.gate.AllowLocal = true
 	f.gate.Secret = "s3cret"
+	if code, _ := do(t, h, "POST", "/local/api/playback/play", ""); code != 403 {
+		t.Fatal("missing secret must block playback start")
+	}
+	if code, _ := doWithSecret(t, h, "POST", "/local/api/playback/play", "", "wrong"); code != 403 {
+		t.Fatal("wrong secret must block playback start")
+	}
+	if code, _ := doWithSecret(t, h, "POST", "/local/api/playback/play", "", "s3cret"); code != 200 || f.playCalls != 1 {
+		t.Fatalf("correct secret for play: %d", code)
+	}
 	if code, _ := do(t, h, "POST", "/local/api/playback/stop", ""); code != 403 {
 		t.Fatal("missing secret must block playback control")
 	}
@@ -525,6 +543,26 @@ func TestPlaybackErrorPropagates(t *testing.T) {
 	code, body := do(t, h, "POST", "/local/api/playback/stop", "")
 	if code != 400 || !strings.Contains(body, "ZAT") {
 		t.Fatalf("expected 400 playback error, got %d %s", code, body)
+	}
+	code, body = do(t, h, "POST", "/local/api/playback/play", "")
+	if code != 400 || !strings.Contains(body, "ZAT") {
+		t.Fatalf("expected 400 play error, got %d %s", code, body)
+	}
+}
+
+func TestStatusIncludesRemoteControl(t *testing.T) {
+	f := newFake()
+	f.gate.Secret = "node-secret"
+	s := New(f)
+	s.SetRemoteStatus(func() remotecontrol.Status {
+		return remotecontrol.Status{Enabled: true, Supported: true, Running: true, ActionCount: 2}
+	})
+	code, body := do(t, s.Handler(), "GET", "/local/api/status", "")
+	if code != 200 || !strings.Contains(body, `"remote_control"`) || !strings.Contains(body, `"action_count":2`) {
+		t.Fatalf("status: %d %s", code, body)
+	}
+	if strings.Contains(body, f.gate.Secret) {
+		t.Fatal("status exposed the node secret")
 	}
 }
 

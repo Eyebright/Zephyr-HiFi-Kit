@@ -21,6 +21,13 @@ type Player interface {
 	Close() error
 }
 
+// PauseReleasePlayer marks backends that must release the device while paused
+// so another process can use it. The caller reopens the same setup on resume.
+type PauseReleasePlayer interface {
+	Player
+	SupportsPauseRelease()
+}
+
 // BitPerfectPlayer opens a strict hardware path for MQA passthrough. The
 // implementation must reject converting plugins, resampling and gain.
 type BitPerfectPlayer interface {

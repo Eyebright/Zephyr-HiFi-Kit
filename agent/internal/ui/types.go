@@ -128,6 +128,7 @@ type Backend interface {
 	// the local render pipeline; they are playback controls and are NOT subject to
 	// the play-protection gate (PROTOCOL.md §11), only ALLOW_LOCAL + node secret.
 	Playback() PlaybackState
+	PlaybackPlay(ctx context.Context) error
 	PlaybackPause() (bool, error)
 	PlaybackStop() error
 	PlaybackSeek(pts uint64) error

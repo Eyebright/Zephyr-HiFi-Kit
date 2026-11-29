@@ -40,6 +40,10 @@ func (a *API) importLocalVersion(w http.ResponseWriter, r *http.Request) {
 		writeErrorCode(w, http.StatusBadRequest, "local_path_absolute_required", "local_path 必须是服务端本机绝对路径")
 		return
 	}
+	if req.SignaturePath != "" && !filepath.IsAbs(req.SignaturePath) {
+		writeErrorCode(w, http.StatusBadRequest, "signature_path_absolute_required", "signature_path 必须是 .asc 文件的绝对路径，不能填写 enforce/dev 等模式名")
+		return
+	}
 	f, err := os.Open(req.LocalPath)
 	if err != nil {
 		writeErrorCode(w, http.StatusBadRequest, "local_artifact_unreadable", "无法读取本地安装包："+err.Error())
@@ -69,6 +73,7 @@ func (a *API) importLocalVersion(w http.ResponseWriter, r *http.Request) {
 	}
 	v, err = a.cat.AddVersion(v)
 	if err != nil {
+		a.discardArtifact(res.RelPath, res.SigPath)
 		fail(w, err)
 		return
 	}

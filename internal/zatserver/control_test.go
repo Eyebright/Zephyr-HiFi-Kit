@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"hifihub/server/internal/decode"
+	"hifihub/server/internal/dsp"
 	"hifihub/server/internal/library"
 	"hifihub/zat"
 )
@@ -748,6 +749,26 @@ func TestPlaybackDeviceTargetValidation(t *testing.T) {
 	}
 	if dac == nil || dac.Name != "客厅 DAC" || !dac.Present || !dac.Online || dac.NodeID != nodeID {
 		t.Fatalf("active DAC metadata = %+v", dac)
+	}
+	if dac.DSPEnabled {
+		t.Fatalf("activated device reported EQ on before it was enabled: %+v", dac)
+	}
+	if err := h.srv.SetDeviceDSP(nodeID, dacKey, dsp.Config{Enabled: true, Preset: "flat"}); err != nil {
+		t.Fatal(err)
+	}
+	dspSeen := 0
+	for _, d := range h.srv.ActiveDevices() {
+		switch {
+		case d.DeviceKey == dacKey && !d.DSPEnabled:
+			t.Fatalf("device list dropped the EQ switch: %+v", d)
+		case d.DeviceKey == dacKey:
+			dspSeen++
+		case !d.Local && d.DSPEnabled:
+			t.Fatalf("EQ switch leaked to device %v: %+v", d.DeviceKey, d)
+		}
+	}
+	if dspSeen != 1 {
+		t.Fatalf("activated DAC with EQ state in list = %d", dspSeen)
 	}
 	updates <- []zat.ALSADevice{{HW: "hw:0,0", Name: "板载"}}
 	deadline := time.Now().Add(3 * time.Second)

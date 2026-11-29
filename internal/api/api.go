@@ -80,6 +80,10 @@ type API struct {
 	sshMu   sync.Mutex
 	sshJobs map[string]*sshInstallJob
 	sshSem  chan struct{}
+
+	importMu  sync.Mutex
+	imports   map[string]*stagedImport
+	importSem chan struct{}
 }
 
 // New builds the API and registers routes.
@@ -89,6 +93,7 @@ func New(cfg config.Config, d Deps) *API {
 		lic: d.License, keys: d.Keys, aud: d.Audit, alerts: d.Alerts, cmds: d.Commands, apt: d.AptSrc,
 		rolls: d.Rollouts, met: d.Metrics, lib: d.Library, zat: d.ZAT, upd: d.Update, mux: http.NewServeMux(),
 		sshJobs: map[string]*sshInstallJob{}, sshSem: make(chan struct{}, 2),
+		imports: map[string]*stagedImport{}, importSem: make(chan struct{}, 2),
 	}
 	a.admin = newSettingsAdmin(cfg)
 	if err := a.initializeSettingsProfile(); err != nil {
@@ -108,6 +113,7 @@ func (a *API) route(pattern string, h http.HandlerFunc) {
 		"POST /api/v1/mounts/{id}/mount", "POST /api/v1/mounts/{id}/unmount", "POST /api/v1/mounts/{id}/scan", "POST /api/v1/mounts/{id}/test", "POST /api/v1/mounts/{id}/archive",
 		"POST /api/v1/license/activate", "POST /api/v1/keys/import", "POST /api/v1/keys/{id}/trust-root",
 		"POST /api/v1/apps", "PATCH /api/v1/apps/{id}", "POST /api/v1/apps/{id}/versions", "POST /api/v1/apps/{id}/versions/import-local",
+		"POST /api/v1/apps/{id}/versions/import-upload", "POST /api/v1/apps/{id}/versions/import-upload/commit",
 		"POST /api/v1/apps/{id}/versions/{ver}/{arch}/ban", "POST /api/v1/apps/{id}/versions/{ver}/{arch}/lifecycle",
 		"POST /api/v1/apt-sources", "DELETE /api/v1/apt-sources/{id}",
 		"POST /api/v1/nodes/token", "POST /api/v1/nodes/restore", "PATCH /api/v1/nodes/{id}", "DELETE /api/v1/nodes/{id}",
@@ -157,6 +163,8 @@ func (a *API) routes() {
 	a.route("GET /api/v1/apps/{id}/versions", a.listVersions)
 	a.route("POST /api/v1/apps/{id}/versions", a.addVersion)
 	a.route("POST /api/v1/apps/{id}/versions/import-local", a.importLocalVersion)
+	a.route("POST /api/v1/apps/{id}/versions/import-upload", a.analyzeImportUpload)
+	a.route("POST /api/v1/apps/{id}/versions/import-upload/commit", a.commitImportUpload)
 	a.route("POST /api/v1/apps/{id}/versions/{ver}/{arch}/ban", a.banVersion)
 	a.route("POST /api/v1/apps/{id}/versions/{ver}/{arch}/lifecycle", a.lifecycleVersion)
 

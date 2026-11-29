@@ -4,7 +4,7 @@
 // Linux/CGO, a stub elsewhere). It reports STATUS every ~500ms, exposes a live
 // Snapshot for the local console and heartbeat, and drives the FR-3.10 play gate
 // via Playing(). Local pause/volume/seek act on the render pipeline; local stop
-// drains ALSA and sends TEARDOWN so the source stops streaming.
+// releases the output device and sends TEARDOWN so the source stops streaming.
 package zatclient
 
 import (
@@ -335,10 +335,10 @@ func (c *Client) TogglePause() (bool, error) {
 	if s == nil {
 		return false, errors.New("未连接到服务端 ZAT")
 	}
-	return s.togglePause(), nil
+	return s.togglePause()
 }
 
-// Stop drains ALSA and tears the session down so the source stops streaming.
+// Stop releases the output device and tears the session down so the source stops streaming.
 func (c *Client) Stop() error {
 	s := c.session()
 	if s == nil {

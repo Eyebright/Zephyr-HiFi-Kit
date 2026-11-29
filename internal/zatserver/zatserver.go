@@ -51,14 +51,15 @@ var ErrDeviceNotActivated = errors.New("播放设备未激活，请先在终端�
 // PlayStatus is the live playback state of one terminal, for the console.
 // PlayDevice is one activated playback output offered to the player picker.
 type PlayDevice struct {
-	NodeID    string `json:"node_id"`
-	DeviceKey string `json:"device_key"`
-	HW        string `json:"hw"`
-	Name      string `json:"name"`
-	Present   bool   `json:"present"`
-	Online    bool   `json:"online"`
-	Volume    int    `json:"volume"`
-	Local     bool   `json:"local,omitempty"`
+	NodeID     string `json:"node_id"`
+	DeviceKey  string `json:"device_key"`
+	HW         string `json:"hw"`
+	Name       string `json:"name"`
+	Present    bool   `json:"present"`
+	Online     bool   `json:"online"`
+	Volume     int    `json:"volume"`
+	DSPEnabled bool   `json:"dsp_enabled"`
+	Local      bool   `json:"local,omitempty"`
 }
 
 type PlayStatus struct {
@@ -1307,8 +1308,8 @@ func (s *Server) activePlay(nodeID, deviceKey string) (*endpoint, *playState, er
 	return e, ps, nil
 }
 
-// Pause holds playback: the terminal keeps its ALSA handle but discards incoming
-// PCM, so the server gates its pump too. Idempotent.
+// Pause holds playback: the terminal releases its ALSA handle and discards
+// incoming PCM, so the server gates its pump too. Idempotent.
 func (s *Server) Pause(nodeID string) error { return s.PauseDevice(nodeID, "") }
 
 func (s *Server) PauseDevice(nodeID, deviceKey string) error {
@@ -1550,7 +1551,7 @@ func (s *Server) playDevices(nodeID string, reported []string, info []zat.ALSADe
 		if name == "" {
 			name = r.HW
 		}
-		out = append(out, PlayDevice{NodeID: nodeID, DeviceKey: makeDeviceKey(nodeID, r.HW), HW: r.HW, Name: name, Present: r.HW == "default" || present[r.HW], Online: s.endpoint(nodeID) != nil, Volume: r.Volume, Local: nodeID == node.LocalNodeID})
+		out = append(out, PlayDevice{NodeID: nodeID, DeviceKey: makeDeviceKey(nodeID, r.HW), HW: r.HW, Name: name, Present: r.HW == "default" || present[r.HW], Online: s.endpoint(nodeID) != nil, Volume: r.Volume, DSPEnabled: r.DSPEnabled, Local: nodeID == node.LocalNodeID})
 	}
 	return out
 }

@@ -733,6 +733,34 @@ func (c *Core) Playback() ui.PlaybackState {
 // PlaybackPause toggles local pause/resume and returns the new paused state.
 func (c *Core) PlaybackPause() (bool, error) { return c.zat.TogglePause() }
 
+// PlaybackPlay resumes a paused session or restarts the current server queue entry.
+func (c *Core) PlaybackPlay(ctx context.Context) error {
+	s := c.zat.Snapshot()
+	if s.Playing || s.State == string(zat.StatePlaying) {
+		return nil
+	}
+	if s.State == string(zat.StatePaused) {
+		_, err := c.zat.TogglePause()
+		return err
+	}
+	st := c.st.Snapshot()
+	if !st.Registered {
+		return fmt.Errorf("终端未注册，无服务端播放列表")
+	}
+	deviceKey := c.playbackDeviceKey(ctx)
+	q, err := c.client.QueueDevice(ctx, st.NodeID, deviceKey)
+	if err != nil {
+		return err
+	}
+	if len(q.Tracks) == 0 {
+		return fmt.Errorf("服务端播放列表为空")
+	}
+	if q.Position < 0 || q.Position >= len(q.Tracks) {
+		return fmt.Errorf("服务端播放列表位置无效")
+	}
+	return c.client.QueueJumpDevice(ctx, st.NodeID, deviceKey, q.Position)
+}
+
 // PlaybackStop drains ALSA and tears down the ZAT session.
 func (c *Core) PlaybackStop() error { return c.zat.Stop() }
 
@@ -760,7 +788,7 @@ func (c *Core) PlaybackNext(ctx context.Context) error {
 	if !s.Registered {
 		return fmt.Errorf("终端未注册，无服务端播放列表")
 	}
-	return c.client.QueueNext(ctx, s.NodeID)
+	return c.client.QueueNextDevice(ctx, s.NodeID, c.playbackDeviceKey(ctx))
 }
 
 // PlaybackPrev plays the previous queue entry via the server.
@@ -769,5 +797,67 @@ func (c *Core) PlaybackPrev(ctx context.Context) error {
 	if !s.Registered {
 		return fmt.Errorf("终端未注册，无服务端播放列表")
 	}
-	return c.client.QueuePrev(ctx, s.NodeID)
+	return c.client.QueuePrevDevice(ctx, s.NodeID, c.playbackDeviceKey(ctx))
+}
+
+func (c *Core) playbackDeviceKey(ctx context.Context) string {
+	st := c.st.Snapshot()
+	if !st.Registered {
+		return ""
+	}
+	s := c.zat.Snapshot()
+	device := s.ALSADevice
+	if device == "" {
+		device = s.PrefDevice
+	}
+	if device == "" {
+		device = c.zat.PreferredDevice()
+	}
+	if device != "" {
+		return st.NodeID + "::" + device
+	}
+	status, err := c.client.PlayStatus(ctx, st.NodeID)
+	if err != nil {
+		return ""
+	}
+	return resolvePlaybackDeviceKey(st.NodeID, "", status)
+}
+
+func resolvePlaybackDeviceKey(nodeID, localDevice string, status serverclient.PlayStatus) string {
+	if nodeID == "" {
+		return ""
+	}
+	if localDevice != "" {
+		return nodeID + "::" + localDevice
+	}
+	available := make(map[string]bool)
+	for _, d := range status.PlayDevices {
+		if d.DeviceKey != "" && d.Present && d.Online {
+			available[d.DeviceKey] = true
+		}
+	}
+	for _, key := range []string{status.DeviceKey, status.ConfiguredDevice} {
+		if key != "" {
+			if available[key] {
+				return key
+			}
+			if candidate := nodeID + "::" + key; available[candidate] {
+				return candidate
+			}
+		}
+	}
+	for _, device := range []string{status.ALSADevice, status.PrefDevice} {
+		if candidate := nodeID + "::" + device; device != "" && available[candidate] {
+			return candidate
+		}
+	}
+	if len(available) == 1 {
+		for key := range available {
+			return key
+		}
+	}
+	if status.ConfiguredDevice != "" {
+		return nodeID + "::" + status.ConfiguredDevice
+	}
+	return ""
 }

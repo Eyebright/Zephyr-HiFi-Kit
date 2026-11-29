@@ -19,6 +19,7 @@ import (
 	"hifihub/agent/internal/config"
 	"hifihub/agent/internal/core"
 	"hifihub/agent/internal/discover"
+	"hifihub/agent/internal/remotecontrol"
 	"hifihub/agent/internal/ui"
 )
 
@@ -42,7 +43,15 @@ func main() {
 		_ = c.Snapshot(ctx)
 	}
 
-	srv := &http.Server{Addr: cfg.ListenAddr, Handler: ui.New(c).Handler()}
+	console := ui.New(c)
+	srv := &http.Server{Addr: cfg.ListenAddr, Handler: console.Handler()}
+	remote := remotecontrol.New(remotecontrol.Config{
+		Enabled: cfg.RemoteControl,
+		Device:  cfg.RemoteDevice,
+		Handle:  localPlaybackControl(cfg.ListenAddr, c),
+		Logf:    log.Printf,
+	})
+	console.SetRemoteStatus(remote.Status)
 	go func() {
 		log.Printf("local console at http://%s", cfg.ListenAddr)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -50,6 +59,7 @@ func main() {
 		}
 	}()
 
+	go remote.Run(ctx)
 	go loop(ctx, cfg.Heartbeat, func() {
 		if err := c.Register(ctx); err != nil {
 			return

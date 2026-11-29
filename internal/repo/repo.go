@@ -36,8 +36,9 @@ func New(dir string, v signature.Verifier) *Service {
 }
 
 // Put streams an artifact to disk, hashing as it writes, then verifies the
-// detached signature before committing the file. In enforce mode an unsigned
-// artifact is rejected and never left on disk.
+// detached signature before committing the file. Existing artifacts and
+// signatures are never overwritten. In enforce mode an unsigned artifact is
+// rejected and never left on disk.
 func (s *Service) Put(appID, version, arch, filename string, r io.Reader, sig []byte) (Result, error) {
 	var res Result
 	if filename == "" {
@@ -56,7 +57,7 @@ func (s *Service) Put(appID, version, arch, filename string, r io.Reader, sig []
 		return res, fmt.Errorf("create temp: %w", err)
 	}
 	tmpName := tmp.Name()
-	defer os.Remove(tmpName) // no-op once renamed
+	defer os.Remove(tmpName)
 
 	h := sha256.New()
 	size, err := io.Copy(io.MultiWriter(tmp, h), r)
@@ -69,14 +70,36 @@ func (s *Service) Put(appID, version, arch, filename string, r io.Reader, sig []
 	res.SHA256 = hex.EncodeToString(h.Sum(nil))
 	res.Size = size
 
+	final := filepath.Join(s.dir, rel)
+	sigFinal := final + ".asc"
+	if _, err := os.Lstat(final); err == nil {
+		return res, fmt.Errorf("artifact already exists: %s", rel)
+	} else if !os.IsNotExist(err) {
+		return res, fmt.Errorf("check artifact: %w", err)
+	}
+
 	enforce := s.verifier.Mode() == "enforce"
+	sigTmpName := ""
 	if len(sig) > 0 {
-		sigPath := filepath.Join(dir, filename+".asc")
-		if err := os.WriteFile(sigPath, sig, 0o644); err != nil {
+		if _, err := os.Lstat(sigFinal); err == nil {
+			return res, fmt.Errorf("artifact signature already exists: %s", rel+".asc")
+		} else if !os.IsNotExist(err) {
+			return res, fmt.Errorf("check signature: %w", err)
+		}
+		sigTmp, err := os.CreateTemp(dir, ".signature-*")
+		if err != nil {
+			return res, fmt.Errorf("create signature temp: %w", err)
+		}
+		sigTmpName = sigTmp.Name()
+		defer os.Remove(sigTmpName)
+		if _, err := sigTmp.Write(sig); err != nil {
+			sigTmp.Close()
 			return res, fmt.Errorf("write signature: %w", err)
 		}
-		if err := s.verifier.Verify(tmpName, sigPath); err != nil {
-			os.Remove(sigPath)
+		if err := sigTmp.Close(); err != nil {
+			return res, fmt.Errorf("write signature: %w", err)
+		}
+		if err := s.verifier.Verify(tmpName, sigTmpName); err != nil {
 			return res, fmt.Errorf("signature verification failed: %w", err)
 		}
 		res.SigPath = rel + ".asc"
@@ -89,11 +112,16 @@ func (s *Service) Put(appID, version, arch, filename string, r io.Reader, sig []
 		res.Signed = true
 	}
 
-	final := filepath.Join(s.dir, rel)
-	if err := os.Rename(tmpName, final); err != nil {
+	if err := os.Link(tmpName, final); err != nil {
 		return res, fmt.Errorf("commit artifact: %w", err)
 	}
 	res.RelPath = rel
+	if len(sig) > 0 {
+		if err := os.Link(sigTmpName, sigFinal); err != nil {
+			_ = os.Remove(final)
+			return res, fmt.Errorf("commit signature: %w", err)
+		}
+	}
 	return res, nil
 }
 

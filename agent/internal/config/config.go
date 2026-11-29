@@ -17,29 +17,31 @@ import (
 
 // Config holds all runtime settings for the terminal agent.
 type Config struct {
-	ServerURL    string        // e.g. http://192.168.1.10:8080
-	ZATAddr      string        // server ZAT source TCP addr (default: ServerURL host:7800)
-	Token        string        // one-time registration token (first boot only)
-	NodeID       string        // persisted after successful registration
-	Alias        string        // human-friendly terminal name
-	LocalBind    string        // interface the local console binds (default 0.0.0.0)
-	ListenAddr   string        // local UI bind host:port (derived from LocalBind unless set)
-	DataDir      string        // local state + downloaded artifacts
-	Arch         string        // amd64|arm64|armhf (auto-detected when empty)
-	Heartbeat    time.Duration // heartbeat interval
-	Snapshot     time.Duration // full snapshot interval
-	JobPoll      time.Duration // server job poll interval
-	CommandPoll  time.Duration // server command poll interval
-	AllowPower   bool          // expose shutdown/reboot in the local UI
-	AllowLocal   bool          // allow local install/uninstall from the UI
-	Discovery    bool          // auto-discover the server when it becomes unreachable
-	AgentVersion string
-	BuildFlavor  string // management|audio; audio builds report ALSA playback capability
+	ServerURL     string        // e.g. http://192.168.1.10:8080
+	ZATAddr       string        // server ZAT source TCP addr (default: ServerURL host:7800)
+	Token         string        // one-time registration token (first boot only)
+	NodeID        string        // persisted after successful registration
+	Alias         string        // human-friendly terminal name
+	LocalBind     string        // interface the local console binds (default 0.0.0.0)
+	ListenAddr    string        // local UI bind host:port (derived from LocalBind unless set)
+	DataDir       string        // local state + downloaded artifacts
+	Arch          string        // amd64|arm64|armhf (auto-detected when empty)
+	Heartbeat     time.Duration // heartbeat interval
+	Snapshot      time.Duration // full snapshot interval
+	JobPoll       time.Duration // server job poll interval
+	CommandPoll   time.Duration // server command poll interval
+	AllowPower    bool          // expose shutdown/reboot in the local UI
+	AllowLocal    bool          // allow local install/uninstall from the UI
+	Discovery     bool          // auto-discover the server when it becomes unreachable
+	RemoteControl bool          // map Linux input-device media keys to playback controls
+	RemoteDevice  string        // optional /dev/input/event* override
+	AgentVersion  string
+	BuildFlavor   string // management|audio; audio builds report ALSA playback capability
 }
 
 // BuildVersion is injected by release builds (-ldflags -X ...config.BuildVersion=x.y.z);
 // a stale value makes fleet upgrades reinstall the same deb on every restart.
-var BuildVersion = "0.84"
+var BuildVersion = "0.85"
 
 // BuildFlavor is injected for audio builds (-ldflags -X ...config.BuildFlavor=audio)
 // so the server can pick the matching terminal package during upgrades.
@@ -48,18 +50,19 @@ var BuildFlavor = "management"
 // Default returns the built-in defaults.
 func Default() Config {
 	return Config{
-		ServerURL:    "http://127.0.0.1:8080",
-		LocalBind:    "0.0.0.0",
-		DataDir:      "/var/lib/hifihub",
-		Heartbeat:    15 * time.Second,
-		Snapshot:     10 * time.Minute,
-		JobPoll:      10 * time.Second,
-		CommandPoll:  10 * time.Second,
-		AllowPower:   true,
-		AllowLocal:   true,
-		Discovery:    true,
-		AgentVersion: BuildVersion,
-		BuildFlavor:  BuildFlavor,
+		ServerURL:     "http://127.0.0.1:8080",
+		LocalBind:     "0.0.0.0",
+		DataDir:       "/var/lib/hifihub",
+		Heartbeat:     15 * time.Second,
+		Snapshot:      10 * time.Minute,
+		JobPoll:       10 * time.Second,
+		CommandPoll:   10 * time.Second,
+		AllowPower:    true,
+		AllowLocal:    true,
+		Discovery:     true,
+		RemoteControl: true,
+		AgentVersion:  BuildVersion,
+		BuildFlavor:   BuildFlavor,
 	}
 }
 
@@ -168,6 +171,10 @@ func apply(c *Config, key, val string) {
 		c.AllowLocal = parseBool(val)
 	case "SERVER_DISCOVERY":
 		c.Discovery = parseBool(val)
+	case "REMOTE_CONTROL":
+		c.RemoteControl = parseBool(val)
+	case "REMOTE_DEVICE":
+		c.RemoteDevice = strings.TrimSpace(val)
 	}
 }
 

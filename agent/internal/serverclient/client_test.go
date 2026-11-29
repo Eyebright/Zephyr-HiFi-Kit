@@ -98,6 +98,67 @@ func TestReportPhase(t *testing.T) {
 	}
 }
 
+func TestDeviceScopedPlaybackRequests(t *testing.T) {
+	const deviceKey = "n-123::hw:2,0"
+	var gotPaths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPaths = append(gotPaths, r.Method+" "+r.URL.Path)
+		if r.URL.Path != "/api/v1/nodes/n-123/play" {
+			if got := r.URL.Query().Get("device_key"); got != deviceKey {
+				t.Errorf("device_key = %q, want %q", got, deviceKey)
+			}
+		}
+		if r.URL.Path == "/api/v1/nodes/n-123/play" {
+			_ = json.NewEncoder(w).Encode(PlayStatus{DeviceKey: deviceKey})
+			return
+		}
+		if r.URL.Path == "/api/v1/nodes/n-123/queue" {
+			_ = json.NewEncoder(w).Encode(QueueState{NodeID: "n-123"})
+			return
+		}
+		if r.URL.Path == "/api/v1/nodes/n-123/queue/jump" {
+			var body map[string]int
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if body["index"] != 2 {
+				t.Errorf("jump index = %d, want 2", body["index"])
+			}
+		}
+	}))
+	defer srv.Close()
+	c := New(srv.URL)
+	ctx := context.Background()
+	if _, err := c.PlayStatus(ctx, "n-123"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.QueueDevice(ctx, "n-123", deviceKey); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.QueueNextDevice(ctx, "n-123", deviceKey); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.QueuePrevDevice(ctx, "n-123", deviceKey); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.QueueJumpDevice(ctx, "n-123", deviceKey, 2); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"GET /api/v1/nodes/n-123/play",
+		"GET /api/v1/nodes/n-123/queue",
+		"POST /api/v1/nodes/n-123/queue/next",
+		"POST /api/v1/nodes/n-123/queue/prev",
+		"POST /api/v1/nodes/n-123/queue/jump",
+	}
+	if len(gotPaths) != len(want) {
+		t.Fatalf("requests = %v, want %v", gotPaths, want)
+	}
+	for i := range want {
+		if gotPaths[i] != want[i] {
+			t.Fatalf("requests = %v, want %v", gotPaths, want)
+		}
+	}
+}
+
 func TestDownloadDist(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /dl/hifihub-agent_0.4.0_amd64.deb", func(w http.ResponseWriter, _ *http.Request) {

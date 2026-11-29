@@ -305,7 +305,7 @@ test("disabled self-update hides only its region and recovers without hiding pro
   assert.match(h.html, /Zephyr HiFi Kit/);
   assert.match(h.html, /id="settings-about-version"/);
 
-  h.fetchHandler = () => response({ server: { state: "idle", current: "0.83", latest: "0.84", available: true, auto_apply: false, feed_url: "" } });
+  h.fetchHandler = () => response({ server: { state: "idle", current: "0.83", latest: "0.85", available: true, auto_apply: false, feed_url: "" } });
   await h.run("refreshUpdate()");
   assert.equal(root.style.display, "");
   assert.equal(h.run("S.upd.disabled"), false);

@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -106,6 +107,23 @@ type Policy struct {
 	DacArbitration string          `json:"dac_arbitration"`
 	DacDevice      string          `json:"dac_device"`
 	OfflineAfter   int             `json:"offline_after"`
+}
+
+// PlayDevice is one activated output available for node playback.
+type PlayDevice struct {
+	DeviceKey string `json:"device_key"`
+	HW        string `json:"hw"`
+	Present   bool   `json:"present"`
+	Online    bool   `json:"online"`
+}
+
+// PlayStatus is the server's playback and activated-output snapshot for a node.
+type PlayStatus struct {
+	DeviceKey        string       `json:"device_key"`
+	ALSADevice       string       `json:"alsa_device"`
+	PrefDevice       string       `json:"pref_device"`
+	PlayDevices      []PlayDevice `json:"play_devices"`
+	ConfiguredDevice string       `json:"configured_device"`
 }
 
 // QueueTrack is one server-side playlist entry with resolved library metadata.
@@ -423,6 +441,43 @@ func (c *Client) QueuePrev(ctx context.Context, nodeID string) error {
 // QueueJump starts the queue entry at index.
 func (c *Client) QueueJump(ctx context.Context, nodeID string, index int) error {
 	return c.do(ctx, "POST", "/nodes/"+nodeID+"/queue/jump", map[string]int{"index": index}, nil)
+}
+
+// PlayStatus returns the node's current playback and activated outputs.
+func (c *Client) PlayStatus(ctx context.Context, nodeID string) (PlayStatus, error) {
+	var p PlayStatus
+	err := c.do(ctx, "GET", "/nodes/"+nodeID+"/play", nil, &p)
+	return p, err
+}
+
+// QueueDevice returns the queue for one explicitly selected output.
+func (c *Client) QueueDevice(ctx context.Context, nodeID, deviceKey string) (QueueState, error) {
+	var q QueueState
+	err := c.do(ctx, "GET", withDeviceKey("/nodes/"+nodeID+"/queue", deviceKey), nil, &q)
+	return q, err
+}
+
+// QueueNextDevice advances the queue and starts the next track on one output.
+func (c *Client) QueueNextDevice(ctx context.Context, nodeID, deviceKey string) error {
+	return c.do(ctx, "POST", withDeviceKey("/nodes/"+nodeID+"/queue/next", deviceKey), nil, nil)
+}
+
+// QueuePrevDevice restarts the current track on one explicitly selected output.
+func (c *Client) QueuePrevDevice(ctx context.Context, nodeID, deviceKey string) error {
+	return c.do(ctx, "POST", withDeviceKey("/nodes/"+nodeID+"/queue/prev", deviceKey), nil, nil)
+}
+
+// QueueJumpDevice starts a queue entry on one explicitly selected output.
+func (c *Client) QueueJumpDevice(ctx context.Context, nodeID, deviceKey string, index int) error {
+	path := withDeviceKey("/nodes/"+nodeID+"/queue/jump", deviceKey)
+	return c.do(ctx, "POST", path, map[string]int{"index": index}, nil)
+}
+
+func withDeviceKey(path, deviceKey string) string {
+	if deviceKey == "" {
+		return path
+	}
+	return path + "?" + url.Values{"device_key": {deviceKey}}.Encode()
 }
 
 // Download streams an artifact to dest and returns its SHA-256 hex digest.

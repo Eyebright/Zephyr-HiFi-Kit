@@ -29,7 +29,12 @@ type testPlayer struct {
 	pcm      []byte
 	writes   int
 	drained  bool
+	dropped  bool
 	closed   bool
+	drains   int
+	drops    int
+	closes   int
+	opens    int
 	openErr  error
 	writeErr error
 	bitPerf  bool
@@ -43,6 +48,7 @@ func (p *testPlayer) Open(f zat.Format, rate, ch int, dev string) error {
 		return p.openErr
 	}
 	p.format, p.rate, p.channels, p.device = f, rate, ch, dev
+	p.opens++
 	return nil
 }
 func (p *testPlayer) OpenBitPerfect(f zat.Format, rate, ch int, dev string) error {
@@ -53,6 +59,7 @@ func (p *testPlayer) OpenBitPerfect(f zat.Format, rate, ch int, dev string) erro
 	}
 	p.format, p.rate, p.channels, p.device = f, rate, ch, dev
 	p.bitPerf = true
+	p.opens++
 	return nil
 }
 
@@ -80,13 +87,36 @@ func (p *testPlayer) Write(pcm []byte) error {
 	p.writes++
 	return nil
 }
-func (p *testPlayer) Drain() error { p.mu.Lock(); p.drained = true; p.mu.Unlock(); return nil }
-func (p *testPlayer) Drop() error  { p.mu.Lock(); p.drained = true; p.mu.Unlock(); return nil }
-func (p *testPlayer) Close() error { p.mu.Lock(); p.closed = true; p.mu.Unlock(); return nil }
+func (p *testPlayer) Drain() error {
+	p.mu.Lock()
+	p.drained = true
+	p.drains++
+	p.mu.Unlock()
+	return nil
+}
+func (p *testPlayer) Drop() error {
+	p.mu.Lock()
+	p.dropped = true
+	p.drops++
+	p.mu.Unlock()
+	return nil
+}
+func (p *testPlayer) Close() error {
+	p.mu.Lock()
+	p.closed = true
+	p.closes++
+	p.mu.Unlock()
+	return nil
+}
 func (p *testPlayer) snapshot() ([]byte, int, bool, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return append([]byte(nil), p.pcm...), p.writes, p.drained, p.closed
+}
+func (p *testPlayer) counts() (opens, drains, drops, closes int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.opens, p.drains, p.drops, p.closes
 }
 
 func rampPCM(frames, channels, bps int) []byte {
@@ -501,12 +531,13 @@ func TestHandshakePlaybackRoundTrip(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("client did not finish after STOP")
 	}
-	got, writes, drained, _ := fp.snapshot()
+	got, writes, _, _ := fp.snapshot()
 	if !bytes.Equal(got, pcm) {
 		t.Fatalf("rendered PCM != source (%d vs %d bytes, %d writes)", len(got), len(pcm), writes)
 	}
-	if !drained {
-		t.Fatal("player not drained on STOP")
+	_, drains, drops, closes := fp.counts()
+	if drains == 0 || drops != 0 || closes == 0 {
+		t.Fatalf("EOF STOP did not drain+close: drains=%d drops=%d closes=%d", drains, drops, closes)
 	}
 	if lastPTS == 0 {
 		t.Fatal("STATUS pts never advanced")
@@ -635,6 +666,9 @@ func TestPauseDiscardsAudioThenResume(t *testing.T) {
 	if c.Playing() {
 		t.Fatal("Playing() true while paused")
 	}
+	if _, _, _, closes := fp.counts(); closes != 0 {
+		t.Fatal("non-ALSA player was closed on pause")
+	}
 	// Audio sent while paused must be discarded.
 	src.sendAudio(0, rampPCM(500, 2, 2))
 	time.Sleep(150 * time.Millisecond)
@@ -679,6 +713,186 @@ func (g *gatePlayer) Write(pcm []byte) error {
 	return g.testPlayer.Write(pcm)
 }
 
+type pauseReleasePlayer struct{ *testPlayer }
+
+func (*pauseReleasePlayer) SupportsPauseRelease() {}
+
+type releasePlayerFactory struct {
+	mu       sync.Mutex
+	players  []*testPlayer
+	openErrs map[int]error
+}
+
+func (f *releasePlayerFactory) newPlayer() player.Player {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	index := len(f.players)
+	fp := &testPlayer{openErr: f.openErrs[index]}
+	f.players = append(f.players, fp)
+	return &pauseReleasePlayer{testPlayer: fp}
+}
+
+func (f *releasePlayerFactory) snapshot() []*testPlayer {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]*testPlayer(nil), f.players...)
+}
+
+func TestPauseReleasesALSAAndResumeReopens(t *testing.T) {
+	factory := &releasePlayerFactory{}
+	src := newFakeSource(t)
+	defer src.close()
+	c := New(src.addr(), "test/0.1", func() (string, string) { return "n-1", "secret-1" }, nil)
+	c.WithPlayerFactory(factory.newPlayer)
+	done := runClient(c)
+	src.accept()
+	src.read()
+	src.send(zat.TypeHelloAck, zat.HelloAck{PrebufferMS: 200})
+	src.send(zat.TypeSetup, zat.Setup{SessionID: "s-1", TrackID: "trk-1", Format: zat.S16LE, Rate: 44100, Channels: 2, ALSADevice: "hw:0,0"})
+	src.read()
+	src.send(zat.TypePlay, zat.Play{SessionID: "s-1"})
+	waitPlaying(t, c, true)
+
+	c1 := rampPCM(500, 2, 2)
+	c2 := rampPCM(500, 2, 2)
+	src.sendAudio(0, c1)
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, writes, _, _ := factory.snapshot()[0].snapshot(); writes > 0 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	src.send(zat.TypePause, zat.Pause{SessionID: "s-1"})
+	waitPlaying(t, c, false)
+	players := factory.snapshot()
+	if len(players) != 1 {
+		t.Fatalf("players after pause=%d want 1", len(players))
+	}
+	_, _, drops, closes := players[0].counts()
+	if drops == 0 || closes == 0 {
+		t.Fatalf("pause did not release ALSA: drops=%d closes=%d", drops, closes)
+	}
+
+	src.send(zat.TypePlay, zat.Play{SessionID: "s-1"})
+	waitPlaying(t, c, true)
+	src.sendAudio(500, c2)
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		players = factory.snapshot()
+		if len(players) == 2 {
+			if _, writes, _, _ := players[1].snapshot(); writes > 0 {
+				break
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	players = factory.snapshot()
+	if len(players) != 2 {
+		t.Fatalf("players after resume=%d want 2", len(players))
+	}
+	first, _, _, _ := players[0].snapshot()
+	second, writes, _, closed := players[1].snapshot()
+	if writes == 0 || closed {
+		t.Fatalf("resume player not rendering: writes=%d closed=%v", writes, closed)
+	}
+	if !bytes.Equal(append(first, second...), append(c1, c2...)) {
+		t.Fatal("resume PCM not continuous across ALSA reopen")
+	}
+
+	src.send(zat.TypeStop, zat.Stop{SessionID: "s-1"})
+	src.close()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("client hung")
+	}
+}
+
+func TestLocalPauseReleaseResumeFailure(t *testing.T) {
+	factory := &releasePlayerFactory{openErrs: map[int]error{1: errors.New("resume open failed")}}
+	src := newFakeSource(t)
+	defer src.close()
+	c := New(src.addr(), "test/0.1", func() (string, string) { return "n-1", "secret-1" }, nil)
+	c.WithPlayerFactory(factory.newPlayer)
+	done := runClient(c)
+	src.accept()
+	src.read()
+	src.send(zat.TypeHelloAck, zat.HelloAck{PrebufferMS: 200})
+	src.send(zat.TypeSetup, zat.Setup{SessionID: "s-1", TrackID: "trk-1", Format: zat.S16LE, Rate: 44100, Channels: 2, ALSADevice: "hw:0,0"})
+	src.read()
+	src.send(zat.TypePlay, zat.Play{SessionID: "s-1"})
+	waitPlaying(t, c, true)
+
+	paused, err := c.TogglePause()
+	if err != nil || !paused {
+		t.Fatalf("local pause: paused=%v err=%v", paused, err)
+	}
+	players := factory.snapshot()
+	if len(players) != 1 {
+		t.Fatalf("players after local pause=%d want 1", len(players))
+	}
+	if _, _, _, closes := players[0].counts(); closes == 0 {
+		t.Fatal("local pause did not release ALSA")
+	}
+
+	paused, err = c.TogglePause()
+	if err == nil || !paused {
+		t.Fatalf("resume failure: paused=%v err=%v", paused, err)
+	}
+	if c.Playing() || c.Snapshot().State != string(zat.StateStopped) {
+		t.Fatalf("resume failure left invalid state: %+v", c.Snapshot())
+	}
+	src.close()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("client hung")
+	}
+}
+
+func TestEOFStopDrainsFinalBuffer(t *testing.T) {
+	fp := &testPlayer{}
+	src := newFakeSource(t)
+	defer src.close()
+	c := newTestClient(src.addr(), fp)
+	done := runClient(c)
+	src.accept()
+	src.read()
+	src.send(zat.TypeHelloAck, zat.HelloAck{PrebufferMS: 200})
+	src.send(zat.TypeSetup, zat.Setup{SessionID: "s-1", TrackID: "trk-1", Format: zat.S16LE, Rate: 44100, Channels: 2, ALSADevice: "default", TotalSamples: 500})
+	src.read()
+	src.send(zat.TypePlay, zat.Play{SessionID: "s-1"})
+	waitPlaying(t, c, true)
+	src.sendAudio(0, rampPCM(500, 2, 2))
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && c.Snapshot().PTS < 500 {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if c.Snapshot().PTS < 500 {
+		t.Fatal("PTS did not reach total samples")
+	}
+	src.send(zat.TypeStop, zat.Stop{SessionID: "s-1"})
+	for time.Now().Before(deadline) {
+		_, drains, drops, closes := fp.counts()
+		if drains > 0 && closes > 0 {
+			if drops != 0 {
+				t.Fatalf("EOF dropped final buffer: drops=%d", drops)
+			}
+			src.close()
+			select {
+			case <-done:
+			case <-time.After(3 * time.Second):
+				t.Fatal("client hung")
+			}
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("EOF STOP did not drain+close")
+}
+
 // TestPauseHoldsQueuedAudioThenResume pauses while a render is blocked and more
 // chunks are queued: the held chunks must survive the pause and render on
 // resume (a nil-channel pause gate without a resume wake hangs here).
@@ -707,8 +921,8 @@ func TestPauseHoldsQueuedAudioThenResume(t *testing.T) {
 	src.sendAudio(500, c2)
 	src.sendAudio(1000, c3)
 	src.send(zat.TypePause, zat.Pause{SessionID: "s-1"})
+	close(gp.gate) // finish the in-flight write so PAUSE can close the player
 	waitPlaying(t, c, false)
-	close(gp.gate) // finish the in-flight write; loop must now hold c2/c3
 	time.Sleep(150 * time.Millisecond)
 	if _, writes, _, _ := fp.snapshot(); writes != 1 {
 		t.Fatalf("held chunks rendered while paused: writes=%d want 1", writes)

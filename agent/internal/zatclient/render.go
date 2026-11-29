@@ -37,6 +37,8 @@ type renderCmdKind int
 
 const (
 	cmdSetup renderCmdKind = iota
+	cmdPlay
+	cmdPause
 	cmdStop
 )
 
@@ -44,6 +46,7 @@ type renderCmd struct {
 	kind   renderCmdKind
 	setup  zat.Setup
 	device string
+	drain  bool
 	ack    chan openResult
 }
 
@@ -74,7 +77,6 @@ type session struct {
 	pts         uint64
 	volume      int
 	paused      bool
-	resumeCh    chan struct{} // closed on resume; replaced on each pause
 	skipUntil   uint64
 	queuedBytes int64
 	bytesPerMS  int
@@ -177,20 +179,15 @@ func (s *session) publish() {
 	s.c.setSnap(func(sn *Snapshot) { *sn = snap })
 }
 
-// renderLoop owns the ALSA player: it opens on SETUP, writes PCM (blocking at the
-// sample clock, which backpressures the source), and drains/closes on STOP.
-// While paused the PCM channel is disabled (nil), holding queued chunks instead
-// of rendering them, so resume continues seamlessly; control frames still flow.
+// renderLoop owns the player: it opens on SETUP or resume, writes PCM at the
+// sample clock, and drops/closes on pause, STOP or disconnect. Paused chunks
+// stay in the software queue; ALSA is closed so its DAC is no longer occupied.
 func (s *session) renderLoop() {
 	defer close(s.renderDone)
 	var p player.Player
 	for {
 		s.mu.Lock()
 		paused := s.paused
-		var resumeCh chan struct{}
-		if paused {
-			resumeCh = s.resumeCh
-		}
 		s.mu.Unlock()
 		var pcmCh chan audioChunk
 		if !paused {
@@ -199,25 +196,18 @@ func (s *session) renderLoop() {
 		select {
 		case <-s.stopRender:
 			if p != nil {
-				_ = p.Drain()
+				_ = p.Drop()
 				_ = p.Close()
 			}
 			return
-		case <-resumeCh:
-			// Resumed: re-loop so the PCM channel is re-enabled.
 		case cmd := <-s.ctrlCh:
 			switch cmd.kind {
 			case cmdSetup:
 				if p != nil {
-					// Drop, not Drain: a re-SETUP (seek or track change) must cut
-					// the old buffer immediately instead of playing out its tail.
 					_ = p.Drop()
 					_ = p.Close()
 					p = nil
 				}
-				// Discard stale chunks from the previous session; the source
-				// only sends new audio after the SETUP_ACK, so nothing new is
-				// lost here.
 				for {
 					select {
 					case <-s.pcmCh:
@@ -226,47 +216,7 @@ func (s *session) renderLoop() {
 					}
 					break
 				}
-				usbTarget := strings.HasPrefix(cmd.device, "usb:")
-				np, outputDevice := s.c.playerFor(cmd.device)
-				cmd.device = outputDevice
-				res := openResult{}
-				if cmd.setup.MQA || cmd.setup.DoP {
-					if cmd.setup.DoP {
-						if dp, ok := np.(player.DoPPlayer); ok {
-							res.err = dp.OpenDoP(cmd.setup.Format, cmd.setup.Rate, cmd.setup.Channels, cmd.device, cmd.setup.DSDRate)
-						} else if bp, ok := np.(player.BitPerfectPlayer); ok {
-							res.err = bp.OpenBitPerfect(cmd.setup.Format, cmd.setup.Rate, cmd.setup.Channels, cmd.device)
-						} else {
-							res.err = errors.New("此终端构建不支持 MQA/DSD 位完美输出")
-						}
-					} else if bp, ok := np.(player.BitPerfectPlayer); ok {
-						res.err = bp.OpenBitPerfect(cmd.setup.Format, cmd.setup.Rate, cmd.setup.Channels, cmd.device)
-					} else {
-						res.err = errors.New("此终端构建不支持 MQA 位完美输出")
-					}
-					if res.err == nil {
-						if info, ok := np.(interface {
-							BitPerfect() (bool, string)
-						}); ok {
-							res.bitPerfect, res.detail = info.BitPerfect()
-						} else {
-							res.bitPerfect = true
-						}
-					}
-				} else {
-					res.err = np.Open(cmd.setup.Format, cmd.setup.Rate, cmd.setup.Channels, cmd.device)
-					if res.err != nil && usbTarget {
-						_ = np.Close()
-						np, cmd.device = s.c.newPlayer(), "default"
-						res = openResult{err: np.Open(cmd.setup.Format, cmd.setup.Rate, cmd.setup.Channels, cmd.device)}
-					}
-				}
-				res.opened = zat.OpenedParams{Format: cmd.setup.Format, Rate: cmd.setup.Rate, Channels: cmd.setup.Channels}
-				if res.err == nil {
-					if opened, ok := np.(interface{ OpenedParams() zat.OpenedParams }); ok {
-						res.opened = opened.OpenedParams()
-					}
-				}
+				np, outputDevice, res := s.openPlayer(cmd.setup, cmd.device)
 				cmd.ack <- res
 				if res.err != nil {
 					_ = np.Close()
@@ -274,12 +224,49 @@ func (s *session) renderLoop() {
 				}
 				p = np
 				s.mu.Lock()
-				s.device = cmd.device
+				s.device = outputDevice
 				s.actualRate = res.opened.Rate
 				s.mu.Unlock()
+			case cmdPlay:
+				res := openResult{}
+				if p == nil {
+					s.mu.Lock()
+					setup, device := s.setup, s.device
+					s.mu.Unlock()
+					if device == "" {
+						device = "default"
+					}
+					np, outputDevice, opened := s.openPlayer(setup, device)
+					res = opened
+					if res.err != nil {
+						_ = np.Close()
+					} else {
+						p = np
+						s.mu.Lock()
+						s.device = outputDevice
+						s.actualRate = res.opened.Rate
+						s.bitPerfect = res.bitPerfect
+						s.detail = res.detail
+						s.mu.Unlock()
+					}
+				}
+				cmd.ack <- res
+			case cmdPause:
+				if p != nil {
+					if _, ok := p.(player.PauseReleasePlayer); ok {
+						_ = p.Drop()
+						_ = p.Close()
+						p = nil
+					}
+				}
+				cmd.ack <- openResult{}
 			case cmdStop:
 				if p != nil {
-					_ = p.Drain()
+					if cmd.drain {
+						_ = p.Drain()
+					} else {
+						_ = p.Drop()
+					}
 					_ = p.Close()
 					p = nil
 				}
@@ -332,6 +319,67 @@ func (s *session) renderLoop() {
 	}
 }
 
+func (s *session) openPlayer(setup zat.Setup, device string) (player.Player, string, openResult) {
+	usbTarget := strings.HasPrefix(device, "usb:")
+	np, outputDevice := s.c.playerFor(device)
+	res := openResult{}
+	if setup.MQA || setup.DoP {
+		if setup.DoP {
+			if dp, ok := np.(player.DoPPlayer); ok {
+				res.err = dp.OpenDoP(setup.Format, setup.Rate, setup.Channels, outputDevice, setup.DSDRate)
+			} else if bp, ok := np.(player.BitPerfectPlayer); ok {
+				res.err = bp.OpenBitPerfect(setup.Format, setup.Rate, setup.Channels, outputDevice)
+			} else {
+				res.err = errors.New("此终端构建不支持 MQA/DSD 位完美输出")
+			}
+		} else if bp, ok := np.(player.BitPerfectPlayer); ok {
+			res.err = bp.OpenBitPerfect(setup.Format, setup.Rate, setup.Channels, outputDevice)
+		} else {
+			res.err = errors.New("此终端构建不支持 MQA 位完美输出")
+		}
+		if res.err == nil {
+			if info, ok := np.(interface {
+				BitPerfect() (bool, string)
+			}); ok {
+				res.bitPerfect, res.detail = info.BitPerfect()
+			} else {
+				res.bitPerfect = true
+			}
+		}
+	} else {
+		res.err = np.Open(setup.Format, setup.Rate, setup.Channels, outputDevice)
+		if res.err != nil && usbTarget {
+			_ = np.Close()
+			np, outputDevice = s.c.newPlayer(), "default"
+			res = openResult{err: np.Open(setup.Format, setup.Rate, setup.Channels, outputDevice)}
+		}
+	}
+	res.opened = zat.OpenedParams{Format: setup.Format, Rate: setup.Rate, Channels: setup.Channels}
+	if res.err == nil {
+		if opened, ok := np.(interface{ OpenedParams() zat.OpenedParams }); ok {
+			res.opened = opened.OpenedParams()
+		}
+	}
+	return np, outputDevice, res
+}
+
+func (s *session) renderCommand(ctx context.Context, kind renderCmdKind) (openResult, error) {
+	ackCh := make(chan openResult, 1)
+	select {
+	case s.ctrlCh <- renderCmd{kind: kind, ack: ackCh}:
+	case <-ctx.Done():
+		return openResult{}, ctx.Err()
+	}
+	select {
+	case res := <-ackCh:
+		return res, nil
+	case <-time.After(5 * time.Second):
+		return openResult{}, errors.New("终端播放器控制超时")
+	case <-ctx.Done():
+		return openResult{}, ctx.Err()
+	}
+}
+
 // readLoop consumes source frames until the connection closes or ctx is cancelled.
 func (s *session) readLoop(ctx context.Context, prebufferMS int) error {
 	s.mu.Lock()
@@ -359,21 +407,39 @@ func (s *session) readLoop(ctx context.Context, prebufferMS int) error {
 			var pl zat.Play
 			_ = json.Unmarshal(fr.Payload, &pl)
 			s.mu.Lock()
-			s.state = zat.StatePlaying
-			if s.paused {
-				close(s.resumeCh)
-			}
-			s.paused = false
 			if pl.StartPTS > 0 {
 				s.skipUntil = pl.StartPTS
 				s.pts = pl.StartPTS
 			}
+			s.paused = false
+			s.mu.Unlock()
+			res, err := s.renderCommand(ctx, cmdPlay)
+			if err != nil {
+				return err
+			}
+			if res.err != nil {
+				s.mu.Lock()
+				s.state = zat.StateStopped
+				s.paused = false
+				s.detail = res.err.Error()
+				s.mu.Unlock()
+				_ = s.write(zat.TypeError, zat.Error{SessionID: s.sessionID, Code: zat.ErrInternal, Detail: res.err.Error(), Fatal: true})
+				s.publish()
+				return res.err
+			}
+			s.mu.Lock()
+			s.state = zat.StatePlaying
+			s.paused = false
 			s.mu.Unlock()
 			s.publish()
 		case zat.TypePause:
 			s.mu.Lock()
 			s.paused = true
-			s.resumeCh = make(chan struct{})
+			s.mu.Unlock()
+			if _, err := s.renderCommand(ctx, cmdPause); err != nil {
+				return err
+			}
+			s.mu.Lock()
 			s.state = zat.StatePaused
 			s.mu.Unlock()
 			s.publish()
@@ -514,15 +580,17 @@ func (s *session) handleAudio(ctx context.Context, fr zat.Frame) {
 	}
 }
 
-// stopPlayback drains and closes ALSA and marks the session stopped.
+// stopPlayback releases the player immediately, except at EOF where the final
+// hardware buffer is drained before close.
 func (s *session) stopPlayback() {
 	s.mu.Lock()
+	drain := s.setup.TotalSamples > 0 && s.pts >= s.setup.TotalSamples
 	s.state = zat.StateStopped
 	s.paused = false
 	s.mu.Unlock()
 	ackCh := make(chan openResult, 1)
 	select {
-	case s.ctrlCh <- renderCmd{kind: cmdStop, ack: ackCh}:
+	case s.ctrlCh <- renderCmd{kind: cmdStop, drain: drain, ack: ackCh}:
 		<-ackCh
 	case <-time.After(2 * time.Second):
 	}
@@ -538,7 +606,10 @@ func (s *session) deviceReport(now time.Time) ([]string, []zat.ALSADevice) {
 		return nil, nil
 	}
 	s.cardsSig, s.devRefresh = sig, now
-	devs := s.c.devices()
+	var devs []zat.ALSADevice
+	if s.c.devices != nil {
+		devs = s.c.devices()
+	}
 	hws := make([]string, 0, len(devs))
 	info := make([]zat.ALSADevice, 0, len(devs))
 	for _, d := range devs {
@@ -588,21 +659,54 @@ func (s *session) statusLoop(ctx context.Context) {
 
 // --- local controls ---
 
-func (s *session) togglePause() bool {
+func (s *session) togglePause() (bool, error) {
 	s.mu.Lock()
-	if s.state == zat.StatePlaying {
+	state := s.state
+	s.mu.Unlock()
+	switch state {
+	case zat.StatePlaying:
+		s.mu.Lock()
 		s.paused = true
-		s.resumeCh = make(chan struct{})
+		s.mu.Unlock()
+		if _, err := s.renderCommand(context.Background(), cmdPause); err != nil {
+			s.mu.Lock()
+			s.paused = false
+			s.mu.Unlock()
+			s.publish()
+			return false, err
+		}
+		s.mu.Lock()
 		s.state = zat.StatePaused
-	} else if s.state == zat.StatePaused {
-		close(s.resumeCh)
+		s.mu.Unlock()
+	case zat.StatePaused:
+		s.mu.Lock()
 		s.paused = false
+		s.mu.Unlock()
+		res, err := s.renderCommand(context.Background(), cmdPlay)
+		if err != nil {
+			s.publish()
+			return true, err
+		}
+		if res.err != nil {
+			s.mu.Lock()
+			s.state = zat.StateStopped
+			s.paused = false
+			s.detail = res.err.Error()
+			s.mu.Unlock()
+			_ = s.write(zat.TypeError, zat.Error{SessionID: s.sessionID, Code: zat.ErrInternal, Detail: res.err.Error(), Fatal: true})
+			s.publish()
+			return true, res.err
+		}
+		s.mu.Lock()
 		s.state = zat.StatePlaying
+		s.paused = false
+		s.mu.Unlock()
 	}
+	s.mu.Lock()
 	paused := s.paused
 	s.mu.Unlock()
 	s.publish()
-	return paused
+	return paused, nil
 }
 
 func (s *session) localStop() {

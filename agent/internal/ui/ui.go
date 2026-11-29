@@ -11,6 +11,8 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+
+	"hifihub/agent/internal/remotecontrol"
 )
 
 //go:embed assets/*
@@ -18,8 +20,9 @@ var assets embed.FS
 
 // Server hosts the local console and its REST API.
 type Server struct {
-	backend Backend
-	mux     *http.ServeMux
+	backend      Backend
+	mux          *http.ServeMux
+	remoteStatus func() remotecontrol.Status
 }
 
 // New builds the local UI server over a Backend.
@@ -32,6 +35,9 @@ func New(b Backend) *Server {
 // Handler returns the root HTTP handler. No X-Frame-Options is set so the
 // server can embed the console in its reverse-proxied node view.
 func (s *Server) Handler() http.Handler { return s.mux }
+
+// SetRemoteStatus exposes remote-key diagnostics in the read-only status API.
+func (s *Server) SetRemoteStatus(fn func() remotecontrol.Status) { s.remoteStatus = fn }
 
 func (s *Server) routes() {
 	sub, err := fs.Sub(assets, "assets")
@@ -68,6 +74,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /local/api/playback", s.playback)
 	s.mux.HandleFunc("GET /local/api/playback/queue", s.playbackQueue)
 	s.mux.HandleFunc("POST /local/api/playback/pause", s.playbackPause)
+	s.mux.HandleFunc("POST /local/api/playback/play", s.playbackPlay)
 	s.mux.HandleFunc("POST /local/api/playback/stop", s.playbackStop)
 	s.mux.HandleFunc("POST /local/api/playback/volume", s.playbackVolume)
 	s.mux.HandleFunc("POST /local/api/playback/seek", s.playbackSeek)
@@ -178,7 +185,7 @@ func (s *Server) serverEndpoint(w http.ResponseWriter, r *http.Request) {
 func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	c := ctx(r)
 	devices := s.backend.DeviceStatus()
-	writeJSON(w, http.StatusOK, map[string]any{
+	status := map[string]any{
 		"identity":      s.backend.Identity(c),
 		"metrics":       s.backend.Metrics(),
 		"compatibility": s.backend.Compatibility(devices),
@@ -186,7 +193,11 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		"dac":           s.backend.DAC(),
 		"devices":       devices.Devices,
 		"device_status": devices,
-	})
+	}
+	if s.remoteStatus != nil {
+		status["remote_control"] = s.remoteStatus()
+	}
+	writeJSON(w, http.StatusOK, status)
 }
 
 func (s *Server) compatibility(w http.ResponseWriter, r *http.Request) {
@@ -363,6 +374,17 @@ func (s *Server) playbackPrev(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.backend.PlaybackPrev(ctx(r)); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) playbackPlay(w http.ResponseWriter, r *http.Request) {
+	if !s.gateBase(w, r) {
+		return
+	}
+	if err := s.backend.PlaybackPlay(ctx(r)); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}

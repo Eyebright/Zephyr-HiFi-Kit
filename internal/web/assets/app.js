@@ -318,12 +318,14 @@ function closeConfirm(v) {
 
 /* ---------- modal ---------- */
 let modalOnClose = null;
+let modalSeq = 0;
 function openModal(title, body, foot = "", opts = {}) {
   closeModal();
+  modalSeq++;
   modalOnClose = opts.onClose || null;
   $("#modal-root").innerHTML = `
-    <div class="modal-backdrop" data-act="modal-backdrop">
-      <div class="modal ${opts.narrow ? "narrow" : ""}" role="dialog" aria-modal="true">
+    <div class="modal-backdrop${opts.fullscreen ? " fullscreen-modal" : ""}" data-act="modal-backdrop">
+      <div class="modal ${opts.narrow ? "narrow" : ""}${opts.fullscreen ? " fullscreen-modal" : ""}" role="dialog" aria-modal="true">
         <div class="modal-head">
           <div class="m-title">${title}</div>
           <button class="icon-btn" data-act="modal-close" aria-label="${appH("m040")}">${icon("x", 18)}</button>
@@ -340,6 +342,7 @@ function setModalFoot(html) {
   if (f) f.innerHTML = html;
 }
 function closeModal() {
+  modalSeq++;
   const root = $("#modal-root");
   if (!root || !root.firstElementChild) { modalOnClose = null; return; }
   const cb = modalOnClose; modalOnClose = null;
@@ -839,6 +842,25 @@ function paintDeviceMenu(prefix, currentKey, disabled) {
       }).join("")
     : `<div class="pop-head">${appT("m175")}</div>`;
 }
+// The EQ button lights with the device's EQ switch, never with the panel, so
+// the dock and the console always agree on whether EQ is active.
+function eqEnabledFor(key) {
+  if (!key) return false;
+  const d = (PB.registry || []).find(x => playbackDeviceKey(x) === key) || (key === PB.deviceKey ? PB.device : null);
+  if (d) return !!d.dsp_enabled;
+  return PLY.deviceKey === key && !!PLY.eq && PLY.eq.cfg.enabled;
+}
+function paintEqButton(btn, on, bypass) {
+  if (!btn) return;
+  btn.classList.toggle("on", !!on);
+  btn.setAttribute("aria-pressed", String(!!on));
+  btn.disabled = !!bypass;
+  const title = appT(bypass ? "eqBypass" : "eqTitle");
+  if (btn.title !== title) { btn.title = title; btn.setAttribute("aria-label", title); }
+}
+function paintBarEq(key) {
+  paintEqButton($("#pb-eq"), eqEnabledFor(key), false);
+}
 function playerBarShell() {
   return `<section class="player-bar" id="player-bar" aria-label="${appH("m154")}">
     <div class="pb-left">
@@ -852,7 +874,7 @@ function playerBarShell() {
       ${devicePopoverHtml()}
       <div class="pb-aux-right">
         ${volumePopoverHtml()}
-        <button class="pb-eq-btn" id="pb-eq" data-act="pb-eq" title="${appH("eqTitle")}" aria-label="${appH("eqTitle")}">${icon("sliders", 15)}</button>
+        <button class="pb-eq-btn" id="pb-eq" data-act="pb-eq" aria-pressed="false" title="${appH("eqTitle")}" aria-label="${appH("eqTitle")}">${icon("sliders", 15)}</button>
         ${pbModeShell()}
         ${sleepPopoverHtml("pb", "")}
       </div>
@@ -977,6 +999,7 @@ function paintPlayerBar() {
   if (pp && pp.title !== ppLabel) { pp.innerHTML = icon(active && p.playing ? "pause" : "play", 18); pp.title = ppLabel; pp.setAttribute("aria-label", ppLabel); }
   paintSleepPopover("pb", connected ? key : "", Number(p.sleep_stop_at) || 0);
   paintModePopover("pb", mode, connected);
+  paintBarEq(key);
   const mqa = !!(active && p.mqa), dop = !!(active && p.dop), converted = !!(active && p.converted), strict = mqa || dop;
   const mqaBadge = $("#pb-mqa");
   if (mqaBadge) {
@@ -1148,7 +1171,7 @@ async function deleteNodes(ids) {
 /* ================= ADD-NODE WIZARD ================= */
 const WZ = { step: 1, alias: "", group: "", arch: "amd64", distro: "debian", ttl: 1800, note: "", token: "", expiresAt: 0, nodeId: "", node: null,
   method: "manual", sshForm: { host: "", port: "22", user: "", auth: "password" }, sshInfo: null, sshCred: null, jobId: "", job: null, serverURL: "", serverAuto: false };
-const ANDROID_APK = "https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v0.84/Zephyr-HiFi-Kit-terminal-0.84.apk";
+const ANDROID_APK = "https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v0.85/Zephyr-HiFi-Kit-terminal-0.85.apk";
 // The console origin is usually loopback, which a terminal cannot reach, so the
 // server-derived address wins once known and the operator can still override it.
 function serverBase() { return (WZ.serverURL || location.origin).replace(/\/+$/, ""); }
@@ -1960,40 +1983,147 @@ function appModalBody() {
 }
 
 /* ---- local vendor package import ---- */
-function openImportLocal(id) {
-  openModal(`${icon("download", 18)} ${appH("m405", { id: shortId(id) })}`, `
+const IMP = { id: "", analysis: null, busy: false, seq: 0 };
+function importArchOptions(selected) {
+  const archs = ["", "amd64", "arm64", "armhf", "armv7hf", "all"];
+  return archs.map(v => `<option value="${v}" ${v === selected ? "selected" : ""}>${v ? v : appH("m990")}</option>`).join("");
+}
+function importSignatureBadge(provided) {
+  return provided ? badge(appT("m980"), "info") : badge(appT("m981"), "warn");
+}
+function importWarning(key) {
+  let text;
+  switch (key) {
+    case "version_unrecognized": text = appT("m984"); break;
+    case "arch_unrecognized": text = appT("m985"); break;
+    case "archive_scan_truncated": text = appT("m986"); break;
+    case "data_archive_missing": text = appT("m987"); break;
+    default: text = appT("m993");
+  }
+  return `<div class="banner warn">${icon("alert", 15)}<span>${esc(text)}</span></div>`;
+}
+function importFoot(id) {
+  const review = !!IMP.analysis;
+  const label = IMP.busy ? appH(review ? "m991" : "m973") : appH(review ? "m975" : "m420");
+  const disabled = IMP.busy ? "disabled" : "";
+  return `<button class="btn ghost" data-act="app-open" data-id="${esc(id)}" ${disabled}>${icon("chevL", 14)} ${appH("m064")}</button>` +
+    (review ? `<button class="btn ghost" data-act="app-import-local" data-id="${esc(id)}" ${disabled}>${appH("m976")}</button>` : "") +
+    `<div class="spacer"></div><button class="btn primary" id="imp-btn" data-act="app-import-local-submit" data-id="${esc(id)}" ${disabled}>${icon(review ? "check" : "upload", 15)} ${label}</button>`;
+}
+function importPickerBody(error = "") {
+  return `
+    <div id="imp-err">${error ? `<div class="banner err">${icon("alert", 15)}<span>${esc(error)}</span></div>` : ""}</div>
+    <div class="field"><label>${appH("m406")}</label><input id="imp-file" type="file" class="inp" accept=".deb,.tar.bz2,.tbz2"><div class="f-hint">${appH("m407")} ${appH("m408")}</div></div>
+    <div class="field"><label>${appH("m414")}</label><input id="imp-sig-file" type="file" class="inp" accept=".asc,.sig,.gpg"><div class="f-hint">${appH("m415")}</div></div>
+    <div class="banner info">${icon("shield", 15)}<span>${appH("m419")}</span></div>`;
+}
+function importReviewBody() {
+  const a = IMP.analysis;
+  const warnings = (Array.isArray(a.warnings) ? a.warnings : []).map(importWarning).join("");
+  const units = Array.isArray(a.units) ? a.units.join(", ") : "";
+  const deps = Array.isArray(a.deps_pkgs) ? a.deps_pkgs.join(", ") : "";
+  return `
     <div id="imp-err"></div>
-    <div class="field"><label>${appH("m406")}</label><input id="imp-path" class="inp mono" placeholder="${appH("m407")}"><div class="f-hint">${appH("m408")}</div></div>
-    <div class="f-row">
-      <div class="field"><label>${appH("m409")}</label><input id="imp-ver" class="inp mono" placeholder="${appH("m410")}"></div>
-      <div class="field"><label>${appH("m411")}</label><select id="imp-arch" class="inp"><option value="arm64">arm64（Pi 4 / armv8）</option><option value="armhf">armhf（armv7）</option><option value="amd64">amd64（x64）</option></select></div>
+    <div class="banner info mb12">${icon("check", 15)}<span>${appH("m974")}</span></div>
+    <div class="kv mb12">
+      ${kvRow(appT("m977"), `<span class="mono">${esc(a.filename || "—")}</span>`)}
+      ${kvRow(appT("m398"), `<span class="mono">${fmtBytes(a.size)}</span>`)}
+      ${kvRow("SHA256", `<span class="mono sub">${esc(a.sha256 || "—")}</span>`)}
+      ${kvRow(appT("m978"), esc(fmtTime(a.expires_at)))}
+      ${kvRow(appT("m979"), importSignatureBadge(!!a.signature_provided))}
     </div>
-    <div class="f-row">
-      <div class="field"><label>${appH("m412")}</label><select id="imp-fmt" class="inp"><option value="tar.bz2">tar.bz2（Roon Bridge）</option><option value="deb">${appH("m413")}</option></select></div>
-      <div class="field"><label>${appH("m414")}</label><input id="imp-sig" class="inp mono" placeholder="${appH("m415")}"></div>
+    ${warnings}
+    ${a.signature_required && !a.signature_provided ? `<div class="banner warn mb12">${icon("alert", 15)}<span>${appH("m982")}</span></div>` : ""}
+    <div class="divider"></div>
+    <span class="lbl">${appH("m992")}</span>
+    <div class="f-row mt8">
+      <div class="field"><label>${appH("m409")}</label><input id="imp-ver" class="inp mono" value="${esc(a.version || "")}" placeholder="${appH("m410")}" maxlength="128"></div>
+      <div class="field"><label>${appH("m411")}</label><select id="imp-arch" class="inp">${importArchOptions(a.arch)}</select></div>
     </div>
-    <div class="f-row">
-      <div class="field"><label>systemd units</label><input id="imp-units" class="inp mono" placeholder="${appH("m416")}"></div>
-      <div class="field"><label>${appH("m417")}</label><input id="imp-deps" class="inp mono" placeholder="${appH("m418")}"></div>
-    </div>
-    <div class="banner info">${icon("info", 15)}<span>${appH("m419")}</span></div>`,
-    `<button class="btn ghost" data-act="app-open" data-id="${esc(id)}">${appH("m064")}</button><div class="spacer"></div><button class="btn primary" data-act="app-import-local-submit" data-id="${esc(id)}">${icon("check", 15)} ${appH("m420")}</button>`, { narrow: true });
+    <div class="field"><label>${appH("m412")}</label><select id="imp-fmt" class="inp" disabled><option value="tar.bz2" ${a.format === "tar.bz2" ? "selected" : ""}>tar.bz2</option><option value="deb" ${a.format === "deb" ? "selected" : ""}>${appH("m413")}</option></select></div>
+    <div class="field"><label>${appH("m414")}</label><input id="imp-sig-file" type="file" class="inp" accept=".asc,.sig,.gpg"><div class="f-hint">${appH("m983")}</div></div>
+    <div class="field"><label>systemd units</label><input id="imp-units" class="inp mono" value="${esc(units)}" placeholder="${appH("m416")}"></div>
+    <div class="field"><label>${appH("m417")}</label><input id="imp-deps" class="inp mono" value="${esc(deps)}" placeholder="${appH("m418")}"></div>`;
+}
+function setImportBusy(busy) {
+  IMP.busy = busy;
+  setModalFoot(importFoot(IMP.id));
+  const btn = $("#imp-btn");
+  if (!btn) return;
+  btn.disabled = busy;
+  const review = !!IMP.analysis;
+  btn.innerHTML = `${icon(review ? "check" : "upload", 15)} ${appH(busy ? (review ? "m991" : "m973") : (review ? "m975" : "m420"))}`;
+}
+function openImportLocal(id) {
+  IMP.id = id; IMP.analysis = null; IMP.busy = false; IMP.seq++;
+  openModal(`${icon("download", 18)} ${appH("m405", { id: shortId(id) })}`, importPickerBody(), importFoot(id), { narrow: true });
 }
 async function submitImportLocal(id) {
-  const err = $("#imp-err");
-  const fail = m => { if (err) err.innerHTML = `<div class="banner err">${icon("alert", 15)}<span>${esc(m)}</span></div>`; };
-  const path = val("imp-path").trim(), ver = val("imp-ver").trim();
-  if (!path) return fail(appT("m421"));
-  if (!ver) return fail(appT("m422"));
+  if (IMP.busy || IMP.id !== id) return;
+  const seq = IMP.seq, modal = modalSeq;
+  const fail = m => { const err = $("#imp-err"); if (err) err.innerHTML = `<div class="banner err">${icon("alert", 15)}<span>${esc(m)}</span></div>`; };
+  if (!IMP.analysis) {
+    const input = $("#imp-file"), file = input && input.files && input.files[0];
+    if (!file) return fail(appT("m421"));
+    if (file.size > 512 * 1024 * 1024) return fail(appT("m988"));
+    const sigInput = $("#imp-sig-file"), sig = sigInput && sigInput.files && sigInput.files[0];
+    if (sig && sig.size > 1024 * 1024) return fail(appT("m989"));
+    const fd = new FormData();
+    fd.append("artifact", file);
+    if (sig) fd.append("signature", sig);
+    setImportBusy(true);
+    try {
+      const analysis = await apiForm(`/apps/${enc(id)}/versions/import-upload`, fd, { timeout: 600000 });
+      if (seq !== IMP.seq || modal !== modalSeq || IMP.id !== id) return;
+      IMP.analysis = analysis;
+      setModalBody(importReviewBody());
+      setModalFoot(importFoot(id));
+      setImportBusy(false);
+    } catch (e) {
+      if (seq !== IMP.seq || modal !== modalSeq || IMP.id !== id) return;
+      setImportBusy(false);
+      fail(e.message);
+    }
+    return;
+  }
+
+  const version = val("imp-ver").trim(), arch = val("imp-arch"), format = IMP.analysis.format;
+  if (!version) return fail(appT("m422"));
+  if (!arch) return fail(appT("m990"));
+  const sigInput = $("#imp-sig-file"), sig = sigInput && sigInput.files && sigInput.files[0];
+  if (sig && sig.size > 1024 * 1024) return fail(appT("m989"));
+  const meta = {
+    token: IMP.analysis.token, version, arch, format, lifecycle: "available", capabilities: [],
+    units: splitList(val("imp-units")),
+    deps_pkgs: val("imp-deps").split(/[,，]/).map(x => x.trim()).filter(Boolean),
+    occupies_dac: false, airplay2_enabled: false
+  };
+  setImportBusy(true);
   try {
-    const v = await api("POST", `/apps/${enc(id)}/versions/import-local`, {
-      version: ver, arch: val("imp-arch"), format: val("imp-fmt"),
-      local_path: path, signature_path: val("imp-sig").trim(),
-      units: splitList(val("imp-units")), deps_pkgs: splitList(val("imp-deps"))
-    });
+    let v;
+    if (sig) {
+      const fd = new FormData();
+      fd.append("meta", JSON.stringify(meta));
+      fd.append("signature", sig);
+      v = await apiForm(`/apps/${enc(id)}/versions/import-upload/commit`, fd, { timeout: 120000 });
+    } else {
+      v = await api("POST", `/apps/${enc(id)}/versions/import-upload/commit`, meta, { timeout: 120000 });
+    }
+    if (seq !== IMP.seq || modal !== modalSeq || IMP.id !== id) return;
     toast(appT("m423", { version: v.version, value: v.arch }), "ok");
+    IMP.analysis = null; IMP.busy = false;
     openAppModal(id);
-  } catch (e) { fail(e.message); }
+  } catch (e) {
+    if (seq !== IMP.seq || modal !== modalSeq || IMP.id !== id) return;
+    setImportBusy(false);
+    if (e.code === "import_upload_expired" || e.code === "import_upload_token_invalid") {
+      IMP.analysis = null;
+      setModalBody(importPickerBody(e.message));
+      setModalFoot(importFoot(id));
+      return;
+    }
+    fail(e.message);
+  }
 }
 
 /* ---- app create / upload ---- */
@@ -3865,6 +3995,7 @@ const PLY = { deviceKey: "", nodeId: "", dragging: false, volDrag: false, addOpe
 async function openPlayer(deviceKey) {
   PLY.dragging = false; PLY.volDrag = false; PLY.addOpen = false; PLY.addTab = "tracks"; PLY.addBusy = false; PLY.addSel = new Set(); PLY.addSearch = ""; PLY.handoffOpen = false; PLY.handoffBusy = false;
   openModal(`${icon("sliders", 18)} ${appH("m864")}`, `<div id="ply-body">${empty("refresh", appT("m865"), "", true)}</div>`, "", {
+    fullscreen: true,
     onClose: () => { if (PLY.deviceKey === deviceKey) { PLY.deviceKey = ""; PLY.nodeId = ""; } }
   });
   PLY.deviceKey = deviceKey; PLY.nodeId = playbackNodeID(deviceKey); PLY.eq = null;
@@ -3910,7 +4041,7 @@ function playerShell() {
       </div>
       <div class="ply-aux">
         ${volumePopoverHtml("ply")}
-        <button class="pb-eq-btn" id="ply-eq-toggle" data-act="ply-eq-toggle" aria-expanded="false" title="${appH("eqTitle")}" aria-label="${appH("eqTitle")}">${icon("sliders", 15)}</button>
+        <button class="pb-eq-btn" id="ply-eq-toggle" data-act="ply-eq-toggle" aria-expanded="false" aria-pressed="false" title="${appH("eqTitle")}" aria-label="${appH("eqTitle")}">${icon("sliders", 15)}</button>
         ${pbModeShell("ply")}
         ${sleepPopoverHtml("ply", deviceKey)}
       </div>
@@ -3977,14 +4108,14 @@ function paintPlayerEQ() {
   else { el.classList.remove("hidden"); el.innerHTML = eqPanelHtml(); }
   paintEqToggle();
 }
-// The toolbar button is the EQ switch: enabling opens the panel, collapsing
-// keeps EQ on, and clicking again while collapsed turns it off.
+// The console button opens and collapses the EQ panel; its lit state always
+// follows the device's EQ switch, so a collapsed panel keeps showing EQ on.
 function paintEqToggle() {
-  const b = $("#ply-eq-toggle"); if (!b) return;
   const eq = PLY.eq;
+  const on = eq ? eq.cfg.enabled : eqEnabledFor(PLY.deviceKey);
+  const b = $("#ply-eq-toggle"); if (!b) return;
   b.setAttribute("aria-expanded", String(!!PLY.eqOpen));
-  b.disabled = !!(eq && eq.bypass);
-  b.title = appT(eq && eq.bypass ? "eqBypass" : "eqTitle");
+  paintEqButton(b, on, !!(eq && eq.bypass));
 }
 async function loadPlayerEQ() {
   const deviceKey = PLY.deviceKey; if (!deviceKey) return;
@@ -3997,7 +4128,10 @@ async function loadPlayerEQ() {
     if (PLY.deviceKey !== deviceKey) return;
     PLY.eq = { presets: Array.isArray(presets) ? presets : [], cfg: { enabled: !!cfg.enabled, preset: cfg.preset || "flat", preamp: Number(cfg.preamp) || 0, bands: Array.isArray(cfg.bands) ? cfg.bands.slice(0, EQ_FREQ.length) : new Array(EQ_FREQ.length).fill(0), mode: cfg.mode === "peq" ? "peq" : "graphic", peq: Array.isArray(cfg.peq) ? cfg.peq.slice(0, 8) : [] }, bypass: !!cfg.bypass };
     while (PLY.eq.cfg.bands.length < EQ_FREQ.length) PLY.eq.cfg.bands.push(0);
+    const known = (PB.registry || []).find(x => playbackDeviceKey(x) === deviceKey);
+    if (known) known.dsp_enabled = PLY.eq.cfg.enabled;
     paintPlayerEQ();
+    paintBarEq(PB.deviceKey);
   } catch (e) {
     if (PLY.deviceKey === deviceKey) { PLY.eq = null; const el = $("#ply-eq"); if (el && PLY.eqOpen) el.innerHTML = `<div class="banner err">${esc(appT("eqLoadFailed"))}：${esc(e.message)}</div>`; }
   }
@@ -4011,7 +4145,11 @@ async function savePlayerEQ() {
   const hw = deviceKey.slice(PLY.nodeId.length + 2);
   try {
     await api("PUT", `/nodes/${enc(PLY.nodeId)}/devices/${enc(hw)}/dsp`, eq.cfg);
+    const known = (PB.registry || []).find(x => playbackDeviceKey(x) === deviceKey);
+    if (known) known.dsp_enabled = eq.cfg.enabled;
     if (PB.device && playbackDeviceKey(PB.device) === deviceKey) PB.device.dsp_enabled = eq.cfg.enabled;
+    paintEqToggle();
+    paintBarEq(PB.deviceKey);
   } catch (e) { toast(e.message, "err"); }
 }
 function eqSyncControls() {
@@ -4785,9 +4923,6 @@ Object.assign(ACT, {
     if (!PB.deviceKey) { toast(appT("m174"), "warn"); return; }
     PLY.eqOpen = true;
     await openPlayer(PB.deviceKey);
-    if (!PLY.eq) await loadPlayerEQ();
-    if (PLY.eq && !PLY.eq.bypass && !PLY.eq.cfg.enabled) { PLY.eq.cfg.enabled = true; savePlayerEQ(); }
-    paintPlayerEQ();
   }
 });
 Object.assign(CHG, {

@@ -6,6 +6,20 @@ import (
 	"testing"
 )
 
+func TestRemoteControlConfig(t *testing.T) {
+	c := Default()
+	if !c.RemoteControl || c.RemoteDevice != "" {
+		t.Fatalf("remote defaults = %+v", c)
+	}
+	t.Setenv("HIFIHUB_AGENT_DATA_DIR", t.TempDir())
+	t.Setenv("HIFIHUB_AGENT_REMOTE_CONTROL", "false")
+	t.Setenv("HIFIHUB_AGENT_REMOTE_DEVICE", "/dev/input/event3")
+	c = Load()
+	if c.RemoteControl || c.RemoteDevice != "/dev/input/event3" {
+		t.Fatalf("remote overrides = %+v", c)
+	}
+}
+
 func TestDiscoveredURLOverridesDefault(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "server-url.json"),

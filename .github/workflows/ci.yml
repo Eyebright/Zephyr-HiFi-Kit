@@ -11,10 +11,10 @@ permissions:
   packages: write
 
 jobs:
-  # A three-segment tag (v0.84.1) is an Android hotfix line: only the APK is
+  # A three-segment tag (v0.85.1) is an Android hotfix line: only the APK is
   # rebuilt and published, because the server bundle, audio, Windows and NAS
-  # assets already exist in the v0.84 release and would be byte-identical here.
-  # Everything else (main branch, pull requests, v0.84) stays on the full line.
+  # assets already exist in the v0.85 release and would be byte-identical here.
+  # Everything else (main branch, pull requests, v0.85) stays on the full line.
   meta:
     runs-on: ubuntu-latest
     outputs:
@@ -72,7 +72,7 @@ jobs:
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             VERSION="${GITHUB_REF_NAME#v}"
           else
-            VERSION="0.84"
+            VERSION="0.85"
           fi
           VERSION="$VERSION" sh scripts/build-release.sh
 
@@ -82,7 +82,7 @@ jobs:
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             VERSION="${GITHUB_REF_NAME#v}"
           else
-            VERSION="0.84"
+            VERSION="0.85"
           fi
           VERSION="$VERSION" sh scripts/build-plugin.sh
 
@@ -150,7 +150,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $version = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME.Substring(1) } else { '0.84' }
+          $version = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME.Substring(1) } else { '0.85' }
           $name = "Zephyr-HiFi-Kit-server-$version-windows-amd64"
           $zip = Join-Path $env:RUNNER_TEMP "management-artifact/$name.zip"
           if (-not (Test-Path -LiteralPath $zip -PathType Leaf)) { throw "Missing Windows release: $zip" }
@@ -266,7 +266,7 @@ jobs:
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             VERSION="${GITHUB_REF_NAME#v}"
           else
-            VERSION="0.84"
+            VERSION="0.85"
           fi
           TEST=1 AUDIO=1 VERSION="$VERSION" sh scripts/build-release.sh
 
@@ -350,7 +350,7 @@ jobs:
 
       - name: Cross-build armhf audio agent and terminal bundle
         env:
-          VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '0.84' }}
+          VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '0.85' }}
         run: |
           TARGETS=armhf VERSION="${VERSION#v}" sh scripts/build-audio-cross.sh
           test -s "release/Zephyr-HiFi-Kit-terminal-${VERSION#v}-audio-armhf.tar.gz"
@@ -447,7 +447,7 @@ jobs:
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             VERSION="${GITHUB_REF_NAME#v}"
           else
-            VERSION="0.84"
+            VERSION="0.85"
           fi
           VERSION="$VERSION" sh scripts/build-android.sh
 
@@ -571,7 +571,7 @@ jobs:
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             VERSION="${GITHUB_REF_NAME#v}"
           else
-            VERSION="0.84"
+            VERSION="0.85"
           fi
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
 
@@ -730,7 +730,7 @@ jobs:
           gh release upload "$GITHUB_REF_NAME" "$assets/SHA256SUMS" "$assets/$legacy.tar.gz" --clobber
           gh release edit "$GITHUB_REF_NAME" --draft=false
 
-  # Android hotfix line (v0.84.1-style tag): only the APK is produced and this job
+  # Android hotfix line (v0.85.1-style tag): only the APK is produced and this job
   # publishes that single asset. The build job's packaging steps, the management
   # artifact and windows/audio/nas jobs are all skipped for this line, so the
   # release would otherwise stay a draft forever.

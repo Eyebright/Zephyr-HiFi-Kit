@@ -5,9 +5,25 @@ Newest first; version numbers match Git tags and GitHub Releases.
 
 发布线约定：
 
-- 两段号标签（`v0.84`）= 完整发布：服务端、Linux 终端、音频包、容器镜像、安卓 APK 与智能体插件安装包全部重建。
-- 三段号标签（`v0.84.1`、`v0.84.2` …）= 安卓热修：只重建并发布 `Zephyr-HiFi-Kit-terminal-<版本>.apk`，服务端与终端沿用上一完整版；打标签前须把该版本同时写入 `agent/internal/androidcore/core.go` 与 `android/app/build.gradle.kts`，CI 会校验；发布后把 `docs/index.html`、`docs/zh.html` 的 APK 下载行改到新补丁号。安卓条目以 `## 0.84.1 — 安卓 …` 形式追加在本文件顶部。
+- 两段号标签（`v0.85`）= 完整发布：服务端、Linux 终端、音频包、容器镜像、安卓 APK 与智能体插件安装包全部重建。
+- 三段号标签（`v0.85.1`、`v0.85.2` …）= 安卓热修：只重建并发布 `Zephyr-HiFi-Kit-terminal-<版本>.apk`，服务端与终端沿用上一完整版；打标签前须把该版本同时写入 `agent/internal/androidcore/core.go` 与 `android/app/build.gradle.kts`，CI 会校验；发布后把 `docs/index.html`、`docs/zh.html` 的 APK 下载行改到新补丁号。安卓条目以 `## 0.85.1 — 安卓 …` 形式追加在本文件顶部。
 - 智能体播放插件（`plugins/hifihub-player`）随完整发布分发：`Zephyr-HiFi-Kit-mcp-plugin-<版本>-{windows-amd64,linux-amd64,linux-arm64}.zip`，插件自身保持独立 0.1.x 版本。
+
+## 0.85 — 2026-11-30
+
+**中文**
+
+- 本地入库上传分析：浏览器选择 deb 或 tar.bz2 后自动读取版本、架构、格式、systemd 单元与依赖，确认后原子入库；保留强制签名校验并禁止覆盖已有制品。
+- 播放控制台：EQ 按钮随开关闭合点亮；手机 ≤640px 下仅播放控制台全屏，重排传输键与进度条并适配安全区，其他弹窗与桌面布局保持不变。
+- Linux 终端遥控：监听 evdev 媒体键，支持播放/暂停、停止、上一首和下一首，包含设备热插拔、去抖与状态统计。
+- 统一发布：服务端、Linux Agent、安卓核心与 APK、构建脚本、CI、容器镜像、MCP 插件及官网下载入口统一为 0.85。
+
+**English**
+
+- Local import analysis: uploading a deb or tar.bz2 package now reports version, architecture, format, systemd units and dependencies before confirmed atomic import; mandatory signature verification and no-overwrite behavior remain intact.
+- Playback console: the EQ button illuminates when enabled. At 640px or narrower, only the playback console becomes full-screen with compact transport/progress rows and safe-area spacing; other dialogs and desktop layouts are unchanged.
+- Linux terminal remote control: evdev media-key monitoring supports play/pause, stop, previous and next, with device hotplug handling, debounce and status statistics.
+- Unified release: server, Linux agent, Android core and APK, build scripts, CI, container images, MCP plugin and website downloads all move to 0.85.
 
 ## 0.84 — 2026-11-29
 
