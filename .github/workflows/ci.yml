@@ -308,17 +308,13 @@ jobs:
       - name: Install armhf ALSA cross-build toolchain
         run: |
           sudo dpkg --add-architecture armhf
-          sudo apt-get update -o APT::Architectures=amd64
           # armhf packages are hosted on ports, not the runner's amd64 archive.
           sudo tee /etc/apt/sources.list.d/armhf.list >/dev/null <<'EOF'
           deb [arch=armhf] https://ports.ubuntu.com/ubuntu-ports noble main universe
           deb [arch=armhf] https://ports.ubuntu.com/ubuntu-ports noble-updates main universe
           deb [arch=armhf] https://ports.ubuntu.com/ubuntu-ports noble-security main universe
           EOF
-          sudo apt-get update \
-            -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/armhf.list \
-            -o Dir::Etc::sourceparts=- \
-            -o APT::Architectures=armhf
+          sudo apt-get update
           host_arch="$(dpkg --print-architecture)"
           sudo apt-get install -y -o APT::Architectures="$host_arch" \
             "pkg-config:${host_arch}" "gcc-arm-linux-gnueabihf:${host_arch}"
