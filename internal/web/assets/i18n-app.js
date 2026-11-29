@@ -994,6 +994,8 @@ I18n.register("app", {
   "m966": ["打开文件夹","開啟資料夾","Open folder"],
   "m968": ["播放设备加载失败 · 请重试","播放裝置載入失敗 · 請重試","Failed to load playback devices · Retry"],
   "m970": ["所选播放设备已离线或不可用，请重新选择","所選播放裝置已離線或不可用，請重新選擇","The selected playback device is offline or unavailable. Select another device."],
+  "m971": ["服务端地址（终端可访问）","服務端位址（終端可存取）","Server address (reachable from the terminal)"],
+  "m972": ["终端从这个地址下载安装包；已按到终端的网络路由自动填写，多网卡时可改为服务端对应的局域网地址。","終端從這個位址下載安裝包；已依到終端的網路路由自動填寫，多網卡時可改為伺服器對應的區域網路位址。","The terminal downloads its package from this address. It is filled in from the route to the terminal; on a multi-homed host, set the server address that matches this network."],
   "requestFailed": ["请求失败 ({status})","請求失敗 ({status})","Request failed ({status})"],
   "requestTimeout": ["请求超时（30 秒无响应），请重试","請求逾時（30 秒無回應），請重試","Request timed out (no response for 30s). Please retry."],
   "uptimeDays": ["{count} 天 {clock}","{count} 天 {clock}","{count} days {clock}"],

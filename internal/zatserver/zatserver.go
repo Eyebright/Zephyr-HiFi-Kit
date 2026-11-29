@@ -39,6 +39,9 @@ import (
 // ErrNotConnected is returned when a play/stop targets an offline terminal.
 var ErrNotConnected = errors.New("终端未连接 ZAT 服务")
 
+// ErrAudioBackendUnavailable rejects terminals installed without the audio backend.
+var ErrAudioBackendUnavailable = errors.New("终端安装的是管理包，未包含 ZAT 音频播放后端")
+
 // ErrUnknownDevice is returned when a device is not in the terminal's reported list.
 var ErrUnknownDevice = errors.New("终端未上报该 ALSA 输出设备")
 

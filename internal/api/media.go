@@ -393,7 +393,7 @@ func (a *API) setNodeDevice(w http.ResponseWriter, r *http.Request) {
 func zatControlFail(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, zatserver.ErrNotConnected), errors.Is(err, zatserver.ErrNoSession),
-		errors.Is(err, zatserver.ErrDeviceNotActivated):
+		errors.Is(err, zatserver.ErrDeviceNotActivated), errors.Is(err, zatserver.ErrAudioBackendUnavailable):
 		writeServiceError(w, http.StatusConflict, err)
 	case errors.Is(err, zatserver.ErrInvalidDeviceKey), errors.Is(err, zatserver.ErrUnknownDevice):
 		writeServiceError(w, http.StatusBadRequest, err)

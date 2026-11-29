@@ -63,6 +63,7 @@ function harness(saved, { storage = new Map(), storageFailures = {} } = {}) {
   }
   const document = {
     hidden: false, activeElement: null,
+    getElementById: id => elements.get("#" + id) || null,
     addEventListener(name, fn) { if (!listeners.has(name)) listeners.set(name, []); listeners.get(name).push(fn); },
     dispatchEvent(event) { h.events.push(event); (listeners.get(event.type) || []).forEach(fn => fn(event)); },
     querySelector(s) {
@@ -1501,4 +1502,67 @@ test("new albums sort by the latest added track, cache groups and cap at 45", ()
   assert.equal(h.run("albumGroups() === albumGroups()"), true, "album grouping must be cached");
   assert.equal(h.run("ovAddedAlbums(albumGroups()) === ovAddedAlbums(albumGroups())"), true, "added ordering must be cached");
   assert.equal(h.run("NEW_ALBUM_LIMIT"), 45);
+});
+const REACHABLE = "http://192.168.0.16:8080";
+function wizardHarness(probe = {}) {
+  const h = harness();
+  h.override = (method, route) => {
+    if (method !== "POST") return;
+    if (route === "/nodes/ssh/probe") return { fingerprint: "SHA256:test", hostname: "pi-test", arch: "aarch64", os_release: "Debian GNU/Linux 12", sudo: "passwordless", user: "pi", server_url: REACHABLE, ...probe };
+    if (route === "/nodes/token") return { token: "tok-1", expires_at: Math.floor(Date.now() / 1000) + 1800, server_url: REACHABLE };
+    if (route === "/nodes/ssh/install") return { job_id: "job-1" };
+    if (route === "/nodes/ssh/jobs/job-1") return { job_id: "job-1", state: "running", steps: [] };
+  };
+  h.post = route => h.calls.filter(c => c.method === "POST" && c.route === route).pop();
+  h.sshForm = () => {
+    h.run("WZ.method='ssh'; WZ.alias='书房'; renderWizard()");
+    h.input("wz-ssh-host", "192.168.0.123"); h.input("wz-ssh-port", "22"); h.input("wz-ssh-user", "pi");
+    h.input("wz-ssh-pass", "credential-under-test-only");
+  };
+  return h;
+}
+
+test("SSH wizard installs from the address the terminal can reach, never the loopback console origin", async () => {
+  const h = wizardHarness();
+  h.sshForm();
+  assert.match(h.run("wzStep1()"), /id="wz-server"[^>]*value="http:\/\/localhost"/, "untouched field still shows the console origin");
+  await h.run("wzSshProbe()");
+  assert.equal(h.run("WZ.serverURL"), REACHABLE, "probe answer is adopted while untouched");
+  assert.equal(h.run("WZ.serverAuto"), true);
+  assert.match(h.run("wzStep1()"), new RegExp('id="wz-server"[^>]*value="' + REACHABLE.replace(/\./g, "\.") + '"'));
+  await h.run("wzSshInstall()");
+  assert.equal(h.post("/nodes/ssh/install").body.server_url, REACHABLE);
+  assert.equal(h.run("WZ.step"), 2);
+});
+
+test("a hand-edited server address survives re-probing and wins over the derived suggestion", async () => {
+  const h = wizardHarness();
+  h.sshForm();
+  h.input("wz-server", "http://10.0.0.5:8080");
+  await h.run("wzSshProbe()");
+  assert.equal(h.run("WZ.serverURL"), "http://10.0.0.5:8080");
+  assert.equal(h.run("WZ.serverAuto"), false);
+  await h.run("wzSshInstall()");
+  assert.equal(h.post("/nodes/ssh/install").body.server_url, "http://10.0.0.5:8080");
+  h.run("WZ.sshInfo=null; WZ.step=1; renderWizard()");
+  h.input("wz-ssh-host", "192.168.0.123"); h.input("wz-ssh-user", "pi"); h.input("wz-ssh-pass", "credential-under-test-only");
+  await h.run("wzSshProbe()");
+  assert.equal(h.run("WZ.serverURL"), "http://10.0.0.5:8080", "re-probe must not discard the operator's value");
+  h.run("ACT['wz-method']({v:'manual'}); ACT['wz-method']({v:'ssh'})");
+  assert.equal(h.run("WZ.serverURL"), "http://10.0.0.5:8080", "re-rendering step one must keep the typed address");
+  assert.match(h.run("wzStep1()"), /value="http:\/\/10\.0\.0\.5:8080"/);
+});
+
+test("manual install command and Android instructions use the reachable server address", async () => {
+  const h = wizardHarness();
+  h.run("renderWizard()");
+  h.input("wz-alias", "客厅"); h.input("wz-arch", "arm64"); h.input("wz-distro", "debian"); h.input("wz-ttl", "1800");
+  await h.run("wzNext()");
+  assert.equal(h.run("WZ.serverURL"), REACHABLE);
+  const cmd = h.run("installCmd()");
+  assert.equal(cmd, `curl -fsSL ${REACHABLE}/dl/agent-install.sh | sudo bash -s -- --server ${REACHABLE} --token tok-1`);
+  assert.doesNotMatch(cmd, /localhost/);
+  assert.equal(h.post("/nodes/token").body.arch, "arm64");
+  h.run("WZ.arch='android'");
+  assert.doesNotMatch(h.run("installCmd()"), /http:\/\/localhost/, "Android pairing text must not advertise the console origin either");
 });

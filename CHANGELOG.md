@@ -5,9 +5,31 @@ Newest first; version numbers match Git tags and GitHub Releases.
 
 发布线约定：
 
-- 两段号标签（`v0.83`）= 完整发布：服务端、Linux 终端、音频包、容器镜像、安卓 APK 与智能体插件安装包全部重建。
-- 三段号标签（`v0.83.1`、`v0.83.2` …）= 安卓热修：只重建并发布 `Zephyr-HiFi-Kit-terminal-<版本>.apk`，服务端与终端沿用上一完整版；打标签前须把该版本同时写入 `agent/internal/androidcore/core.go` 与 `android/app/build.gradle.kts`，CI 会校验；发布后把 `docs/index.html`、`docs/zh.html` 的 APK 下载行改到新补丁号。安卓条目以 `## 0.83.1 — 安卓 …` 形式追加在本文件顶部。
+- 两段号标签（`v0.84`）= 完整发布：服务端、Linux 终端、音频包、容器镜像、安卓 APK 与智能体插件安装包全部重建。
+- 三段号标签（`v0.84.1`、`v0.84.2` …）= 安卓热修：只重建并发布 `Zephyr-HiFi-Kit-terminal-<版本>.apk`，服务端与终端沿用上一完整版；打标签前须把该版本同时写入 `agent/internal/androidcore/core.go` 与 `android/app/build.gradle.kts`，CI 会校验；发布后把 `docs/index.html`、`docs/zh.html` 的 APK 下载行改到新补丁号。安卓条目以 `## 0.84.1 — 安卓 …` 形式追加在本文件顶部。
 - 智能体播放插件（`plugins/hifihub-player`）随完整发布分发：`Zephyr-HiFi-Kit-mcp-plugin-<版本>-{windows-amd64,linux-amd64,linux-arm64}.zip`，插件自身保持独立 0.1.x 版本。
+
+## 0.84 — 2026-11-29
+
+**中文**
+
+- 播放设备迁移：播放会话与队列可转到另一台音频设备并保留播放进度，源设备队列不被清空，之后可以切回继续使用。
+- 控制台交互：“添加曲目”面板整合播放列表入口与设备迁移操作，调整按钮展开状态和入口层级。
+- 终端兼容性：Linux Agent 上报操作系统、架构、系统版本与音频依赖检查，控制台在安装前展示兼容结果。
+- 音频包：新增 armhf 音频终端包；debpack 校验音频二进制的 CGO、GOOS、GOARCH 与 GOARM，管理包和音频包保持独立分发。
+- 播放目标：管理包终端不再作为可播放设备展示，直接播放返回 `audio_backend_unavailable`；未上报 flavor 的旧终端保持兼容。
+- SSH 入网：服务端根据请求地址、终端路由和本机网卡推导终端可达地址，替换空地址或 loopback 地址；显式局域网地址保留，非法地址仍拒绝。手动安装命令、安卓说明和 SSH 安装共用该地址。
+- 统一发布：服务端、Linux Agent、安卓核心与 APK、构建脚本、CI、容器镜像、MCP 插件及官网下载入口统一为 0.84。
+
+**English**
+
+- Playback handoff: active sessions and queues can move to another audio device without losing progress, while the source queue stays intact for later use.
+- Console workflow: the Add Tracks panel combines playlist access and device handoff, with refined button expansion and entry hierarchy.
+- Terminal compatibility: Linux agents report OS, architecture, release and audio-dependency checks before installation.
+- Audio packages: armhf gains an audio terminal bundle, and debpack validates CGO, GOOS, GOARCH and GOARM while keeping management and audio distributions separate.
+- Playback targets: management-only terminals are excluded from playable devices and direct playback returns `audio_backend_unavailable`; legacy endpoints without a reported flavor remain compatible.
+- SSH enrollment: the server derives a terminal-reachable URL from the request, terminal route and local interfaces, replacing empty or loopback addresses while preserving explicit LAN URLs and rejecting invalid ones. Manual commands, Android guidance and SSH installation share the result.
+- Unified release: server, Linux agent, Android core and APK, build scripts, CI, container images, MCP plugin and website downloads all move to 0.84.
 
 ## 0.83 — 2026-11-28
 

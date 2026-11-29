@@ -1,6 +1,6 @@
 # Zephyr HiFi Kit
 
-**和风HiFi音乐播放套件 · Version 0.83 · Release tag `v0.83`**
+**和风HiFi音乐播放套件 · Version 0.84 · Release tag `v0.84`**
 
 [Language selection](README.md) · [简体中文](README.cn.md) · [Installation guide](INSTALL.md) · [Changelog](CHANGELOG.md)
 
@@ -8,14 +8,15 @@ Zephyr HiFi Kit connects music files, a searchable library and local or network 
 
 Servers target Linux amd64/arm64 and Windows amd64. Linux audio terminals use ALSA; Android terminals use AAudio. **The Windows server can play through the system default output directly and can also stream to remote terminals; it is not an automatically registered Windows system service.**
 
-## What is new in 0.83
+## What is new in 0.84
 
-- Local Windows playback: Settings gains “Server local audio”, identified as `local::default` and routed through WinMM to the system default output without consuming a terminal seat. It reuses queues, pause/resume, seeking, stop, statistics and automatic continuation, with bounded three-buffer submission and a real playback clock.
-- Local audio limits: S16LE and the existing sample-rate list are supported, with at most two channels. ffmpeg can convert other PCM formats and DSD defaults to PCM; MQA/DoP bit-perfect passthrough is not supported, and actual output depends on the system audio path.
-- Artwork storage: images move out of SQLite into content-addressed files under `artwork`. Existing databases migrate once at startup; maintenance now reports capacity, missing and orphaned artwork, and whole-directory backup guidance is explicit. Music-data exports contain cover metadata, not image bytes.
-- Library and playback fixes: album-artist navigation, paginated loading of large related-album track lists, clearing the queue while stopping current playback, and activating playback when an idle device receives a queue.
-- Interface: connection and security status are merged, incidental copy is trimmed, the duplicate “Audio Devices” heading is removed, and the meaningless favorite toast is gone.
-- Android native USB DAC output remains an experimental probe–validate–audio-bridge prototype with no arbitrary-DAC guarantee. The scan, lyrics, AAudio, plugin and unified-version-line capabilities from 0.82 remain available.
+- Playback handoff: move the active session and queue to another audio device without losing progress, while leaving the source queue intact for a later return.
+- Console workflow: the Add Tracks panel now includes playlist access and device handoff, with refined button expansion and entry hierarchy.
+- Terminal compatibility: Linux agents report OS, architecture, release and audio-dependency checks so the console can show them before installation.
+- Audio packages: armhf now has an audio terminal bundle. Packaging validates CGO, GOOS, GOARCH and GOARM, while management and audio packages remain separate.
+- Playback targets: management-only terminals are excluded from playable devices and direct playback returns a clear missing-audio-backend error. Legacy endpoints that do not report a flavor remain compatible.
+- SSH enrollment: the server now derives a terminal-reachable URL, fixing remote installs opened from a browser on `127.0.0.1`; operators can still edit the address.
+- Unified release: server, Linux agent, Android APK, audio bundles, container images and MCP plugin packages all use 0.84.
 
 ## Capabilities and limits
 
@@ -32,7 +33,7 @@ Servers target Linux amd64/arm64 and Windows amd64. Linux audio terminals use AL
 | Agent access | The `hifihub-player` MCP plugin reuses the server admin API for library search, queue and playback control plus per-device equalisation; localhost obtains an admin session automatically while remote deployments supply their own cookie; it bypasses neither seat licensing nor play gates |
 | Maintenance | Music-data export/restore, artwork capacity/missing/orphan reporting and cleanup; exports contain cover metadata only, so artwork files must travel with a whole-data-directory backup. This is not a complete backup of credentials, node identities or original audio files |
 
-This describes source-code capabilities, not acceptance testing on every platform. Release 0.83 is verified by CI (including a Windows host job and audio-build tests) and continuously exercised on the local production server; there is still no claim that every format, DAC, NAS or synchronized multi-room configuration has been verified.
+This describes source-code capabilities, not acceptance testing on every platform. Release 0.84 is verified by CI (including a Windows host job and audio-build tests) and continuously exercised on the local production server; there is still no claim that every format, DAC, NAS or synchronized multi-room configuration has been verified.
 
 ### Choosing an audio build
 
@@ -40,28 +41,29 @@ This describes source-code capabilities, not acceptance testing on every platfor
 - **Local Windows server audio:** `local::default` uses WinMM and the system default output without consuming a terminal seat. It supports S16LE, the existing sample-rate list and up to two channels; ffmpeg converts other PCM/DSD input. MQA/DoP bit-perfect passthrough is not supported.
 - **Management Linux terminal:** no ALSA playback backend. It supports management and delivery, not audible ZAT playback. Install an audio terminal build to play music.
 - **Audio Linux terminal:** CGO + ALSA. Preserving the original sample rate and bit depth depends on the DAC, device selection, volume and other settings; “bit-perfect” output is not an unconditional guarantee.
+- **Linux terminal support matrix:** Ubuntu 22.04/24.04, Debian 12 and Raspberry Pi OS Bookworm are the initially supported releases. Management and audio packages cover amd64, arm64 and armhf; Raspberry Pi OS does not support amd64. The installer and terminal console both report compatibility checks.
 - **Android:** AAudio requests exclusive mode first and may fall back to shared mode. Results depend on the device and system audio path.
 - `ffmpeg`, `ffprobe` and GPG are optional external installations, not bundled with the Windows ZIP. See [INSTALL.md](INSTALL.md) for their function-specific uses and current decoding limits; installing tools does not automatically enable every playback format.
 
-## Get 0.83
+## Get 0.84
 
-Choose `v0.83` in the [existing repository's Releases](https://github.com/Eyebright/Zephyr-HiFi-Kit/releases) and verify the published checksums. The naming table below does not assert that assets have already been uploaded.
+Choose `v0.84` in the [existing repository's Releases](https://github.com/Eyebright/Zephyr-HiFi-Kit/releases) and verify the published checksums. The naming table below does not assert that assets have already been uploaded.
 
 | Purpose | Release asset |
 |---|---|
-| Multi-architecture Linux management server | `Zephyr-HiFi-Kit-server-0.83.tar.gz` |
-| Linux audio server | `Zephyr-HiFi-Kit-server-0.83-audio-amd64.tar.gz` / `Zephyr-HiFi-Kit-server-0.83-audio-arm64.tar.gz` |
-| Windows amd64 server | `Zephyr-HiFi-Kit-server-0.83-windows-amd64.zip` |
-| Linux management terminal debs | `Zephyr-HiFi-Kit-terminal-0.83-linux-amd64.deb` / `Zephyr-HiFi-Kit-terminal-0.83-linux-arm64.deb` / `Zephyr-HiFi-Kit-terminal-0.83-linux-armhf.deb` |
-| Linux management terminal collection | `Zephyr-HiFi-Kit-terminal-0.83-linux.tar.gz` |
-| Linux audio terminal bundle | `Zephyr-HiFi-Kit-terminal-0.83-audio-amd64.tar.gz` / `Zephyr-HiFi-Kit-terminal-0.83-audio-arm64.tar.gz` |
-| Android terminal | `Zephyr-HiFi-Kit-terminal-0.83.apk` |
-| Agent plugin (MCP) | `Zephyr-HiFi-Kit-mcp-plugin-0.83-windows-amd64.zip` / `-linux-amd64.zip` / `-linux-arm64.zip` |
-| Container image | `ghcr.io/eyebright/zephyr-hifi-kit-server:0.83` |
+| Multi-architecture Linux management server | `Zephyr-HiFi-Kit-server-0.84.tar.gz` |
+| Linux audio server | `Zephyr-HiFi-Kit-server-0.84-audio-amd64.tar.gz` / `Zephyr-HiFi-Kit-server-0.84-audio-arm64.tar.gz` |
+| Windows amd64 server | `Zephyr-HiFi-Kit-server-0.84-windows-amd64.zip` |
+| Linux management terminal debs | `Zephyr-HiFi-Kit-terminal-0.84-linux-amd64.deb` / `Zephyr-HiFi-Kit-terminal-0.84-linux-arm64.deb` / `Zephyr-HiFi-Kit-terminal-0.84-linux-armhf.deb` |
+| Linux management terminal collection | `Zephyr-HiFi-Kit-terminal-0.84-linux.tar.gz` |
+| Linux audio terminal bundle | `Zephyr-HiFi-Kit-terminal-0.84-audio-amd64.tar.gz` / `Zephyr-HiFi-Kit-terminal-0.84-audio-arm64.tar.gz` / `Zephyr-HiFi-Kit-terminal-0.84-audio-armhf.tar.gz` |
+| Android terminal | `Zephyr-HiFi-Kit-terminal-0.84.apk` |
+| Agent plugin (MCP) | `Zephyr-HiFi-Kit-mcp-plugin-0.84-windows-amd64.zip` / `-linux-amd64.zip` / `-linux-arm64.zip` |
+| Container image | `ghcr.io/eyebright/zephyr-hifi-kit-server:0.84` |
 
-The public product name is Zephyr HiFi Kit. **Internal `hifihub` service names, paths, environment variables and APIs remain compatible.** Terminal debs still declare `Package: hifihub-agent`; the `/dl/` distribution set uses `hifihub-agent_0.83_<arch>.deb`. Do not rename existing configuration just to match the new branding.
+The public product name is Zephyr HiFi Kit. **Internal `hifihub` service names, paths, environment variables and APIs remain compatible.** Terminal debs still declare `Package: hifihub-agent`; `/dl/` uses `hifihub-agent_0.84_<arch>.deb` for management and `hifihub-agent_0.84_<arch>_audio.deb` for audio. Do not rename existing configuration just to match the new branding.
 
-The agent plugin ships with the matching server release: unpack `Zephyr-HiFi-Kit-mcp-plugin-0.83-<platform>.zip` and place the `hifihub-player` folder inside it into your agent's plugin directory. The packaged `.mcp.json` already points at `bin/hifihub-mcp` for that platform. It connects to `http://127.0.0.1:8080` by default and picks up a local admin session; remote deployments must set `HIFIHUB_BASE_URL` and `HIFIHUB_SESSION_COOKIE`. See the [plugin guide](plugins/hifihub-player/README.md).
+The agent plugin ships with the matching server release: unpack `Zephyr-HiFi-Kit-mcp-plugin-0.84-<platform>.zip` and place the `hifihub-player` folder inside it into your agent's plugin directory. The packaged `.mcp.json` already points at `bin/hifihub-mcp` for that platform. It connects to `http://127.0.0.1:8080` by default and picks up a local admin session; remote deployments must set `HIFIHUB_BASE_URL` and `HIFIHUB_SESSION_COOKIE`. See the [plugin guide](plugins/hifihub-player/README.md).
 
 ## Quick start
 
@@ -70,8 +72,8 @@ The agent plugin ships with the matching server release: unpack `Zephyr-HiFi-Kit
 Extract the ZIP and enter its same-named directory in PowerShell:
 
 ```powershell
-Expand-Archive -LiteralPath .\Zephyr-HiFi-Kit-server-0.83-windows-amd64.zip -DestinationPath .
-Set-Location .\Zephyr-HiFi-Kit-server-0.83-windows-amd64
+Expand-Archive -LiteralPath .\Zephyr-HiFi-Kit-server-0.84-windows-amd64.zip -DestinationPath .
+Set-Location .\Zephyr-HiFi-Kit-server-0.84-windows-amd64
 .\start.ps1
 ```
 
@@ -100,7 +102,7 @@ $env:HIFIHUB_UPDATE_FLEET = 'false'
 
 For LAN access, explicitly set `HIFIHUB_LISTEN` to the desired LAN address and permit only trusted LAN peers through the firewall. TCP 8080 is HTTP/API/downloads; TCP 7800 is ZAT. Changing the bind address does not enable remote administrator login. Read the authentication and reverse-proxy limitations below before exposing a listener.
 
-The Windows distribution set contains management terminal packages. For actual Linux-terminal playback, replace `dist/` with the matching 0.83 audio distribution set: update the installer, audio deb and `SHA256SUMS` together. Do this before enabling fleet convergence; otherwise management packages can replace audio-capable terminals. Keep unrelated architecture files and checksums consistent.
+The Windows distribution set contains management terminal packages. For actual Linux-terminal playback, replace `dist/` with the matching 0.84 audio distribution set: update the installer, audio deb and `SHA256SUMS` together. Do this before enabling fleet convergence; otherwise management packages can replace audio-capable terminals. Keep unrelated architecture files and checksums consistent.
 
 Windows upgrades are manual: stop playback and the server process, back up the complete data directory and configuration, replace the program and distribution files, then restart using the same data path. The package does not promise in-place self-update. Local source paths refer to the server, not the browser's computer; Windows SMB access uses the server account's network session and share permissions.
 
@@ -111,8 +113,8 @@ Install on a trusted network. The Linux template defaults to `0.0.0.0:8080`, so 
 ```sh
 sudo apt-get update
 sudo apt-get install -y gnupg
-tar -xzf Zephyr-HiFi-Kit-server-0.83.tar.gz
-cd Zephyr-HiFi-Kit-server-0.83/server
+tar -xzf Zephyr-HiFi-Kit-server-0.84.tar.gz
+cd Zephyr-HiFi-Kit-server-0.84/server
 sudo ./install.sh
 curl -fsS http://127.0.0.1:8080/api/v1/health
 ```
@@ -137,7 +139,7 @@ Audio Devices shows each terminal's current version, the server target version a
 
 ## Upgrades and security
 
-- **Upgrade from 0.4.3 to 0.83 manually once.** The old updater hard-codes the former asset names; the new release cannot repair asset selection in the old running process.
+- **Upgrade from 0.4.3 to 0.84 manually once.** The old updater hard-codes the former asset names; the new release cannot repair asset selection in the old running process.
 - Windows uses manual process replacement with data preservation. Containers are upgraded by replacing the image while retaining the data volume.
 - Linux self-update and terminal convergence depend on enabled settings, suitable assets, verification, runtime permissions and playback gates; unattended upgrades are not guaranteed in every deployment.
 - Keep `HIFIHUB_SIGNATURE_MODE=enforce` in production. Install GPG and import trusted public keys when signature verification is needed. Keep signing private keys offline or on a controlled signing host; release packages must not contain private keys, passwords or private music libraries.
@@ -150,7 +152,7 @@ Audio Devices shows each terminal's current version, the server target version a
 Use a Go toolchain satisfying `go.mod` (currently `go 1.27.4`). From the repository root:
 
 ```sh
-VERSION=0.83 sh scripts/build-release.sh
+VERSION=0.84 sh scripts/build-release.sh
 go test ./...
 go -C agent test ./...
 node --test internal/web/*.test.cjs

@@ -123,7 +123,7 @@ func TestServiceErrorsUseIdentityAndPreserveDiagnostics(t *testing.T) {
 		{task.ErrNodeUnauthorized, "node_unauthorized"}, {node.ErrPlaying, "node_playing"},
 		{commands.ErrPlaying, "upgrade_playing"}, {commands.ErrPlayingInstall, "install_playing"},
 		{update.ErrBusy, "update_busy"}, {rollouts.ErrRingBusy, "rollout_ring_busy"},
-		{zatserver.ErrNotConnected, "zat_not_connected"}, {zatserver.ErrInvalidDeviceKey, "invalid_playback_device"},
+		{zatserver.ErrNotConnected, "zat_not_connected"}, {zatserver.ErrAudioBackendUnavailable, "audio_backend_unavailable"}, {zatserver.ErrInvalidDeviceKey, "invalid_playback_device"},
 		{zatserver.ErrUnknownDevice, "unknown_audio_device"}, {zatserver.ErrDeviceNotActivated, "device_not_activated"},
 		{zatserver.ErrNoSession, "no_playback_session"}, {zatserver.ErrQueueEmpty, "queue_empty"},
 		{zatserver.ErrQueueEnd, "queue_end"}, {zatserver.ErrQueueIndex, "queue_index_invalid"},
@@ -151,6 +151,15 @@ func TestServiceErrorsUseIdentityAndPreserveDiagnostics(t *testing.T) {
 	body := errorBody(t, w, http.StatusConflict)
 	if body["code"] != "license_required" || body["message_code"] != "errors.node_unauthorized" || body["message"] != err.Error() {
 		t.Fatalf("fail must preserve its legacy code: %s", w.Body.String())
+	}
+}
+
+func TestAudioBackendUnavailableIsConflict(t *testing.T) {
+	w := httptest.NewRecorder()
+	zatControlFail(w, fmt.Errorf("playback: %w", zatserver.ErrAudioBackendUnavailable))
+	body := errorBody(t, w, http.StatusConflict)
+	if body["code"] != "audio_backend_unavailable" || body["message_code"] != "errors.audio_backend_unavailable" {
+		t.Fatalf("wrong audio backend response: %s", w.Body.String())
 	}
 }
 

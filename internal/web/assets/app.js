@@ -1147,15 +1147,27 @@ async function deleteNodes(ids) {
 
 /* ================= ADD-NODE WIZARD ================= */
 const WZ = { step: 1, alias: "", group: "", arch: "amd64", distro: "debian", ttl: 1800, note: "", token: "", expiresAt: 0, nodeId: "", node: null,
-  method: "manual", sshForm: { host: "", port: "22", user: "", auth: "password" }, sshInfo: null, sshCred: null, jobId: "", job: null };
-const ANDROID_APK = "https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v0.68/Zephyr-HiFi-Kit-terminal-0.68.apk";
+  method: "manual", sshForm: { host: "", port: "22", user: "", auth: "password" }, sshInfo: null, sshCred: null, jobId: "", job: null, serverURL: "", serverAuto: false };
+const ANDROID_APK = "https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v0.84/Zephyr-HiFi-Kit-terminal-0.84.apk";
+// The console origin is usually loopback, which a terminal cannot reach, so the
+// server-derived address wins once known and the operator can still override it.
+function serverBase() { return (WZ.serverURL || location.origin).replace(/\/+$/, ""); }
+// A hand-edited value is authoritative; an adopted one is refreshed by each probe.
+function syncServerURL() {
+  const v = (val("wz-server") || "").trim();
+  if (!v || v === location.origin || v === WZ.serverURL) return;
+  WZ.serverURL = v; WZ.serverAuto = false;
+}
+function adoptServerURL(r) {
+  if ((!WZ.serverURL || WZ.serverAuto) && r && r.server_url) { WZ.serverURL = r.server_url; WZ.serverAuto = true; }
+}
 function installCmd() {
-  if (WZ.arch === "android") return appT("m209", { id: ANDROID_APK, value: location.origin, value2: WZ.token });
-  return `curl -fsSL ${location.origin}/dl/agent-install.sh | sudo bash -s -- --server ${location.origin} --token ${WZ.token}`;
+  if (WZ.arch === "android") return appT("m209", { id: ANDROID_APK, value: serverBase(), value2: WZ.token });
+  return `curl -fsSL ${serverBase()}/dl/agent-install.sh | sudo bash -s -- --server ${serverBase()} --token ${WZ.token}`;
 }
 function openWizard() {
   Object.assign(WZ, { step: 1, alias: "", group: "", arch: "amd64", distro: "debian", ttl: 1800, note: "", token: "", expiresAt: 0, nodeId: "", node: null,
-    method: "manual", sshForm: { host: "", port: "22", user: "", auth: "password" }, sshInfo: null, sshCred: null, jobId: "", job: null });
+    method: "manual", sshForm: { host: "", port: "22", user: "", auth: "password" }, sshInfo: null, sshCred: null, jobId: "", job: null, serverURL: "", serverAuto: false });
   renderWizard();
 }
 function wzStepsHtml() {
@@ -1229,7 +1241,8 @@ function wzStep1() {
       <div class="field"><label>${appH("m224")}</label><select id="wz-distro" class="inp">${opt("debian", "Debian", WZ.distro)}${opt("ubuntu", "Ubuntu", WZ.distro)}${opt("raspberry-pi-os", "Raspberry Pi OS", WZ.distro)}${opt("armbian", "Armbian", WZ.distro)}${opt("android", "Android", WZ.distro)}${opt("other", appT("m112"), WZ.distro)}</select></div>
     </div>`;
   }
-  h += `<div class="f-row">
+  h += `<div class="field"><label>${appH("m971")}</label><input id="wz-server" class="inp" placeholder="http://192.168.0.16:8080" value="${esc(WZ.serverURL || location.origin)}" maxlength="200" autocomplete="off"><div class="f-hint">${appH("m972")}</div></div>
+    <div class="f-row">
       <div class="field"><label>${appH("m225")}</label><select id="wz-ttl" class="inp">${opt("600", appT("m215"), String(WZ.ttl))}${opt("1800", appT("m216"), String(WZ.ttl))}${opt("3600", appT("m217"), String(WZ.ttl))}${opt("86400", appT("m218"), String(WZ.ttl))}</select></div>
       <div class="field"><label>${appH("m226")}</label><input id="wz-note" class="inp" placeholder="${appH("m227")}" value="${esc(WZ.note)}" maxlength="120"></div>
     </div>
@@ -1295,6 +1308,7 @@ function wzStep3() {
 async function wzNext() {
   WZ.alias = val("wz-alias").trim(); WZ.group = val("wz-group").trim();
   WZ.arch = val("wz-arch"); WZ.distro = val("wz-distro"); WZ.ttl = Number(val("wz-ttl")) || 1800; WZ.note = val("wz-note").trim();
+  syncServerURL();
   if (WZ.arch === "android") WZ.distro = "android";
   const errEl = $("#wz-err");
   const fail = m => { if (errEl) errEl.innerHTML = `<div class="f-err mb12">${esc(m)}</div>`; };
@@ -1302,6 +1316,7 @@ async function wzNext() {
   if (S.nodes.some(n => (n.alias || "").trim().toLowerCase() === WZ.alias.toLowerCase())) return fail(appT("m251"));
   try {
     const r = await api("POST", "/nodes/token", { ttl_seconds: WZ.ttl, arch: WZ.arch, digits: WZ.arch === "android" ? 8 : 0 });
+    adoptServerURL(r);
     WZ.token = r.token; WZ.expiresAt = ts(r.expires_at) || (Math.floor(Date.now() / 1000) + WZ.ttl);
     WZ.step = 2; renderWizard(); startWzPolls();
   } catch (e) { fail(e.message); }
@@ -1342,7 +1357,7 @@ function wzSshCreds() {
   return cred;
 }
 async function wzSshProbe() {
-  wzFormRead();
+  wzFormRead(); syncServerURL();
   const errEl = $("#wz-err");
   const fail = m => { if (errEl) errEl.innerHTML = `<div class="f-err mb12">${esc(m)}</div>`; };
   if (!WZ.alias) return fail(appT("m250"));
@@ -1356,7 +1371,7 @@ async function wzSshProbe() {
   try {
     const r = await api("POST", "/nodes/ssh/probe", { host: f.host, port: Number(f.port) || 22, user: f.user,
       password: cred.password || "", private_key: cred.key || "", passphrase: cred.passphrase || "" });
-    WZ.sshInfo = r; WZ.sshCred = cred; renderWizard();
+    WZ.sshInfo = r; WZ.sshCred = cred; adoptServerURL(r); renderWizard();
   } catch (e) {
     if (btn) { btn.disabled = false; btn.innerHTML = `${icon("server", 14)} ${appH("m907")}`; }
     fail(e.message);
@@ -1365,12 +1380,14 @@ async function wzSshProbe() {
 async function wzSshInstall() {
   const c = WZ.sshCred || {}, f = WZ.sshForm;
   if (!WZ.sshInfo || (!c.password && !c.key)) { WZ.sshInfo = null; renderWizard(); return; }
+  syncServerURL();
   try {
     const tok = await api("POST", "/nodes/token", { ttl_seconds: WZ.ttl });
+    adoptServerURL(tok);
     WZ.token = tok.token; WZ.expiresAt = ts(tok.expires_at) || (Math.floor(Date.now() / 1000) + WZ.ttl);
     const job = await api("POST", "/nodes/ssh/install", { host: f.host, port: Number(f.port) || 22, user: f.user,
       password: c.password || "", private_key: c.key || "", passphrase: c.passphrase || "",
-      fingerprint: WZ.sshInfo.fingerprint, server_url: location.origin, token: WZ.token });
+      fingerprint: WZ.sshInfo.fingerprint, server_url: serverBase(), token: WZ.token });
     WZ.jobId = job.job_id; WZ.job = null; WZ.sshCred = null;
     WZ.step = 2; renderWizard(); startWzPolls();
   } catch (e) { toast(e.message, "err"); }
@@ -4440,9 +4457,9 @@ const ACT = {
     WZ.step = 1; renderWizard();
   },
   "wz-reissue": () => wzReissue(),
-  "wz-method": ds => { WZ.method = ds.v; WZ.sshInfo = null; WZ.sshCred = null; renderWizard(); },
+  "wz-method": ds => { syncServerURL(); WZ.method = ds.v; WZ.sshInfo = null; WZ.sshCred = null; renderWizard(); },
   "wz-ssh-probe": () => wzSshProbe(),
-  "wz-ssh-reset": () => { WZ.sshInfo = null; WZ.sshCred = null; renderWizard(); },
+  "wz-ssh-reset": () => { syncServerURL(); WZ.sshInfo = null; WZ.sshCred = null; renderWizard(); },
   "wz-ssh-install": () => wzSshInstall(),
   "wz-ssh-retry": () => wzSshRetry(),
   "wz-copy-token": async () => { toast(await copyText(WZ.token) ? appT("m890") : appT("m891"), "ok"); },
@@ -4672,6 +4689,7 @@ const CHG = {
   "bi-file": el => fileToText(el, txt => { const t = $("#bi-json"); if (t) t.value = txt; }),
   "wz-arch": el => { const d = $("#wz-distro"); if (!d) return; if (el.value === "android") d.value = "android"; else if (d.value === "android") d.value = "debian"; },
   "wz-ssh-auth": el => {
+    syncServerURL();
     WZ.sshForm.host = val("wz-ssh-host").trim(); WZ.sshForm.port = val("wz-ssh-port").trim();
     WZ.sshForm.user = val("wz-ssh-user").trim(); WZ.sshForm.auth = el.value;
     renderWizard();

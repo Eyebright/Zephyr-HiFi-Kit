@@ -8,6 +8,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"debug/buildinfo"
 	"flag"
 	"fmt"
 	"os"
@@ -88,6 +89,27 @@ func bakeVersion(script []byte, version string) []byte {
 	return bytes.Replace(script, []byte("VERSION=\"@VERSION@\""), []byte("VERSION=\""+version+"\""), 1)
 }
 
+func validateAudioBuildInfo(info *buildinfo.BuildInfo, arch string) error {
+	goarch := map[string]string{"amd64": "amd64", "arm64": "arm64", "armhf": "arm"}[arch]
+	settings := make(map[string]string, len(info.Settings))
+	for _, setting := range info.Settings {
+		settings[setting.Key] = setting.Value
+	}
+	if settings["GOOS"] != "linux" {
+		return fmt.Errorf("audio binary GOOS=%q, want linux", settings["GOOS"])
+	}
+	if settings["CGO_ENABLED"] != "1" {
+		return fmt.Errorf("audio binary CGO_ENABLED=%q, want 1", settings["CGO_ENABLED"])
+	}
+	if settings["GOARCH"] != goarch {
+		return fmt.Errorf("audio binary GOARCH=%q, want %q for %s", settings["GOARCH"], goarch, arch)
+	}
+	if arch == "armhf" && settings["GOARM"] != "7" {
+		return fmt.Errorf("audio binary GOARM=%q, want 7 for armhf", settings["GOARM"])
+	}
+	return nil
+}
+
 // buildDeb assembles the full .deb ar archive from its constituent parts.
 // installSh must already have its @VERSION@ placeholder substituted. When audio
 // is true the package is the CGO ZAT sink: it links libasound at runtime, so the
@@ -95,9 +117,6 @@ func bakeVersion(script []byte, version string) []byte {
 func buildDeb(agentBin, unit, env, postinst, prerm, installSh []byte, version, arch string, audio bool) ([]byte, error) {
 	if arch != "amd64" && arch != "arm64" && arch != "armhf" {
 		return nil, fmt.Errorf("unsupported architecture %q", arch)
-	}
-	if audio && arch == "armhf" {
-		return nil, fmt.Errorf("audio packages support only amd64 and arm64")
 	}
 	dataTar, err := buildTar([]entry{
 		{"./usr/bin/hifihub-agent", agentBin, 0o755},
@@ -166,9 +185,21 @@ func main() {
 		os.Exit(2)
 	}
 
+	agentBin := readFile(*bin)
+	if *audio {
+		info, err := buildinfo.ReadFile(*bin)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "debpack: read audio binary build info: %v\n", err)
+			os.Exit(1)
+		}
+		if err := validateAudioBuildInfo(info, *arch); err != nil {
+			fmt.Fprintf(os.Stderr, "debpack: %v\n", err)
+			os.Exit(1)
+		}
+	}
 	installSh := bakeVersion(readFile(filepath.Join(*pkgdir, "install.sh")), *version)
 	deb, err := buildDeb(
-		readFile(*bin),
+		agentBin,
 		readFile(filepath.Join(*pkgdir, "hifihub-agent.service")),
 		readFile(filepath.Join(*pkgdir, "agent.env")),
 		readFile(filepath.Join(*pkgdir, "postinst")),

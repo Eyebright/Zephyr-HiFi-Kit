@@ -2,9 +2,11 @@ package api
 
 import (
 	"context"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -123,6 +125,140 @@ func validateServerURL(raw string) (string, error) {
 	return strings.TrimRight(raw, "/"), nil
 }
 
+// sshProbeResponse pairs the discovered host facts with the server address the
+// terminal must use, because the browser origin is usually unreachable there.
+type sshProbeResponse struct {
+	remote.Info
+	ServerURL string `json:"server_url"`
+}
+
+func requestScheme(r *http.Request) string {
+	if r.TLS != nil {
+		return "https"
+	}
+	return "http"
+}
+
+func isLoopbackHost(name string) bool {
+	if name == "" {
+		return true
+	}
+	if ip := net.ParseIP(name); ip != nil {
+		return ip.IsLoopback()
+	}
+	name = strings.ToLower(name)
+	return name == "localhost" || strings.HasSuffix(name, ".localhost")
+}
+
+// isReplaceableServerURL reports the payloads that must be re-derived: an absent
+// address and the loopback console origin, which the terminal resolves to its own
+// console listening on the same port. Anything else the operator typed is kept.
+func isReplaceableServerURL(raw string) bool {
+	if raw == "" {
+		return true
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" {
+		return false
+	}
+	return isLoopbackHost(u.Hostname())
+}
+
+// listenPort is the port terminals dial. The console may have been reached
+// through a tunnel on another port, so the configured listener wins here.
+func (a *API) listenPort() string {
+	if _, port, err := net.SplitHostPort(a.cfg.ListenAddr); err == nil && port != "" && port != "0" {
+		return port
+	}
+	return "8080"
+}
+
+// routeIPTo asks the routing table which local address reaches targetHost. The
+// UDP dial resolves the route without sending a packet.
+func routeIPTo(targetHost, targetPort string) string {
+	if targetHost == "" {
+		return ""
+	}
+	if targetPort == "" {
+		targetPort = "22"
+	}
+	conn, err := net.Dial("udp", net.JoinHostPort(targetHost, targetPort))
+	if err != nil {
+		return ""
+	}
+	defer conn.Close()
+	host, _, err := net.SplitHostPort(conn.LocalAddr().String())
+	if err != nil {
+		return ""
+	}
+	ip := net.ParseIP(host)
+	if ip == nil || ip.IsLoopback() || ip.IsUnspecified() {
+		return ""
+	}
+	return host
+}
+
+// localServerURLs lists the addresses this host answers on, IPv4 first.
+func (a *API) localServerURLs(r *http.Request) []string {
+	scheme, port := requestScheme(r), a.listenPort()
+	out := []string{}
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return out
+	}
+	for _, wantIPv4 := range []bool{true, false} {
+		for _, addr := range addrs {
+			ipNet, ok := addr.(*net.IPNet)
+			if !ok {
+				continue
+			}
+			ip := ipNet.IP
+			if ip.IsLoopback() || ip.IsUnspecified() || !ip.IsGlobalUnicast() || (ip.To4() != nil) != wantIPv4 {
+				continue
+			}
+			out = append(out, scheme+"://"+net.JoinHostPort(ip.String(), port))
+		}
+	}
+	return out
+}
+
+// terminalServerURL resolves the address a terminal at targetHost can reach.
+// Handing it the loopback console origin would make the terminal download its
+// agent package from its own local console, which listens on 8080 as well.
+func (a *API) terminalServerURL(r *http.Request, targetHost, targetPort string) string {
+	scheme := requestScheme(r)
+	if authority, ok := settingsAuthority(r.Host, scheme); ok {
+		host, _, _ := net.SplitHostPort(authority)
+		if !isLoopbackHost(host) {
+			return scheme + "://" + authority
+		}
+	}
+	if isLoopbackHost(targetHost) {
+		return scheme + "://" + net.JoinHostPort("127.0.0.1", a.listenPort())
+	}
+	if ip := routeIPTo(targetHost, targetPort); ip != "" {
+		return scheme + "://" + net.JoinHostPort(ip, a.listenPort())
+	}
+	if urls := a.localServerURLs(r); len(urls) > 0 {
+		return urls[0]
+	}
+	return ""
+}
+
+// resolveInstallServerURL keeps an explicit non-loopback address the operator
+// typed and replaces a missing or loopback one with a reachable candidate.
+func (a *API) resolveInstallServerURL(r *http.Request, requested, targetHost string, targetPort int) (string, error) {
+	candidate := strings.TrimRight(requested, "/")
+	if !isReplaceableServerURL(candidate) {
+		return validateServerURL(candidate)
+	}
+	derived := a.terminalServerURL(r, targetHost, strconv.Itoa(targetPort))
+	if derived == "" {
+		return "", invalidInput("server_url_unreachable", "无法确定终端可访问的服务端地址，请填写服务端的局域网地址", map[string]any{"field": "server_url"})
+	}
+	return validateServerURL(derived)
+}
+
 // sshProbe validates reachability and returns the host key fingerprint plus
 // detected OS facts. The fingerprint must be confirmed before install, which
 // then refuses a mismatched host key before sending credentials.
@@ -151,7 +287,8 @@ func (a *API) sshProbe(w http.ResponseWriter, r *http.Request) {
 		writeErrorCode(w, http.StatusBadGateway, "ssh_probe_failed", err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, info)
+	serverURL := a.terminalServerURL(r, body.Host, strconv.Itoa(body.Port))
+	writeJSON(w, http.StatusOK, sshProbeResponse{Info: info, ServerURL: serverURL})
 }
 
 // sshInstall starts a background install. The response carries a job id whose
@@ -186,7 +323,7 @@ func (a *API) sshInstall(w http.ResponseWriter, r *http.Request) {
 		writeErrorCode(w, http.StatusBadRequest, "ssh_token_invalid", "注册令牌不合法", map[string]any{"field": "token"})
 		return
 	}
-	serverURL, err := validateServerURL(body.ServerURL)
+	serverURL, err := a.resolveInstallServerURL(r, body.ServerURL, body.Host, body.Port)
 	if err != nil {
 		fail(w, err)
 		return

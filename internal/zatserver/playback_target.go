@@ -60,6 +60,13 @@ func (s *Server) resolveConnectedTarget(nodeID, deviceKey string) (*endpoint, pl
 }
 
 func (s *Server) resolveTargetEndpoint(nodeID, deviceKey string, e *endpoint) (playbackTarget, error) {
+	n, err := s.nodes.Get(nodeID)
+	if err != nil {
+		return playbackTarget{}, err
+	}
+	if n.BuildFlavor == "management" {
+		return playbackTarget{}, ErrAudioBackendUnavailable
+	}
 	explicit := deviceKey != ""
 	if deviceKey == "" {
 		if e != nil {
@@ -142,7 +149,7 @@ func (s *Server) activeDevices() []PlayDevice {
 	}
 	out := []PlayDevice{}
 	for _, n := range nodes {
-		if n.Status != "online" {
+		if n.Status != "online" || n.BuildFlavor == "management" {
 			continue
 		}
 		st, err := s.Status(n.NodeID)

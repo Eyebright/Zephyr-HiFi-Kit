@@ -508,6 +508,8 @@ func serviceErrorCode(err error, fallback string) string {
 		return "rollout_ring_busy"
 	case errors.Is(err, zatserver.ErrNotConnected):
 		return "zat_not_connected"
+	case errors.Is(err, zatserver.ErrAudioBackendUnavailable):
+		return "audio_backend_unavailable"
 	case errors.Is(err, zatserver.ErrInvalidDeviceKey):
 		return "invalid_playback_device"
 	case errors.Is(err, zatserver.ErrUnknownDevice):

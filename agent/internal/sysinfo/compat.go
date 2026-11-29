@@ -87,15 +87,12 @@ func EvaluateCompatibility(in CompatibilityInput) CompatibilityReport {
 	if !archOK {
 		archStatus = CompatibilityFail
 		archDetail = "没有对应的终端安装包"
-	} else if in.Arch == "armhf" && in.Flavor == "audio" {
-		archStatus = CompatibilityFail
-		archDetail = "armhf 仅提供管理包，不支持 ZAT 音频播放"
 	}
 	if in.Distro.ID == "raspbian" && in.Arch == "amd64" {
 		archStatus = CompatibilityFail
 		archDetail = "Raspberry Pi OS 仅支持 arm64 与 armhf"
 	}
-	add("arch", "架构", archStatus, in.Arch, "amd64、arm64；armhf 仅管理包", archDetail)
+	add("arch", "架构", archStatus, in.Arch, "amd64、arm64、armhf", archDetail)
 
 	flavorStatus := CompatibilityPass
 	if in.Flavor != "management" && in.Flavor != "audio" {

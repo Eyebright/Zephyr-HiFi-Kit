@@ -776,6 +776,23 @@ func TestPlaybackDeviceTargetValidation(t *testing.T) {
 	if _, err := h.srv.resolveTarget(nodeID, ""); !errors.Is(err, ErrUnknownDevice) {
 		t.Fatalf("legacy target bypassed presence: %v", err)
 	}
+	if _, err := h.st.DB.Exec(`UPDATE nodes SET build_flavor='management' WHERE node_id=?`, nodeID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.srv.resolveTarget(nodeID, ""); !errors.Is(err, ErrAudioBackendUnavailable) {
+		t.Fatalf("management target reached playback validation: %v", err)
+	}
+	for _, d := range h.srv.ActiveDevices() {
+		if !d.Local && d.NodeID == nodeID {
+			t.Fatalf("management endpoint offered for playback: %+v", d)
+		}
+	}
+	if _, err := h.st.DB.Exec(`UPDATE nodes SET build_flavor='' WHERE node_id=?`, nodeID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.srv.resolveTarget(nodeID, defaultKey); err != nil {
+		t.Fatalf("legacy endpoint without flavor was blocked: %v", err)
+	}
 }
 
 func TestPlaybackDeviceSwitchVolumeQueueAndSleepIsolation(t *testing.T) {

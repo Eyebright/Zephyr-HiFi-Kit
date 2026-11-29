@@ -129,7 +129,6 @@ case "$PKG_DEPS" in
   *libasound2*) FLAVOR="audio" ;;
 esac
 if [ "$FLAVOR" = "audio" ]; then
-  [ "$ARCH" != "armhf" ] || fail "armhf 仅支持管理包，不提供 ZAT 音频播放包。"
   if ! ldconfig -p 2>/dev/null | grep -q 'libasound\.so\.2'; then
     if ! dpkg-query -W -f='${db:Status-Abbrev}' libasound2 libasound2t64 2>/dev/null | grep -q 'ii'; then
       fail "音频包需要 libasound2 或 libasound2t64，请先安装系统依赖后再重试。"

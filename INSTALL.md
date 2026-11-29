@@ -1,6 +1,6 @@
 # Zephyr HiFi Kit · 和风HiFi音乐播放套件 — 安装与部署
 
-**版本 0.83 · Git tag `v0.83`**
+**版本 0.84 · Git tag `v0.84`**
 
 [语言入口](README.md) · [中文 README](README.cn.md) · [English README / Windows quick start](README.en.md)
 
@@ -8,30 +8,31 @@
 
 ## 1. 选择发布包
 
-下载入口：[项目 Releases](https://github.com/Eyebright/Zephyr-HiFi-Kit/releases)。选择 `v0.83`，核对文件名、架构及发布校验和；以下为 0.83 交付命名，不代表资产已上传。
+下载入口：[项目 Releases](https://github.com/Eyebright/Zephyr-HiFi-Kit/releases)。选择 `v0.84`，核对文件名、架构及发布校验和；以下为 0.84 交付命名，不代表资产已上传。
 
 | 场景 | 文件名 / 镜像 |
 |---|---|
-| Linux amd64 + arm64 服务端管理包 | `Zephyr-HiFi-Kit-server-0.83.tar.gz` |
-| Linux amd64 服务端音频包 | `Zephyr-HiFi-Kit-server-0.83-audio-amd64.tar.gz` |
-| Linux arm64 服务端音频包 | `Zephyr-HiFi-Kit-server-0.83-audio-arm64.tar.gz` |
-| Windows amd64 服务端 | `Zephyr-HiFi-Kit-server-0.83-windows-amd64.zip` |
-| Linux amd64 终端管理 deb | `Zephyr-HiFi-Kit-terminal-0.83-linux-amd64.deb` |
-| Linux arm64 终端管理 deb | `Zephyr-HiFi-Kit-terminal-0.83-linux-arm64.deb` |
-| Linux armhf 终端管理 deb | `Zephyr-HiFi-Kit-terminal-0.83-linux-armhf.deb` |
-| Linux 多架构终端管理合集 | `Zephyr-HiFi-Kit-terminal-0.83-linux.tar.gz` |
-| Linux amd64 音频终端包 | `Zephyr-HiFi-Kit-terminal-0.83-audio-amd64.tar.gz` |
-| Linux arm64 音频终端包 | `Zephyr-HiFi-Kit-terminal-0.83-audio-arm64.tar.gz` |
-| Android 终端 | `Zephyr-HiFi-Kit-terminal-0.83.apk` |
-| 智能体插件（Windows amd64） | `Zephyr-HiFi-Kit-mcp-plugin-0.83-windows-amd64.zip` |
-| 智能体插件（Linux amd64） | `Zephyr-HiFi-Kit-mcp-plugin-0.83-linux-amd64.zip` |
-| 智能体插件（Linux arm64） | `Zephyr-HiFi-Kit-mcp-plugin-0.83-linux-arm64.zip` |
-| Linux 容器镜像 | `ghcr.io/eyebright/zephyr-hifi-kit-server:0.83` |
+| Linux amd64 + arm64 服务端管理包 | `Zephyr-HiFi-Kit-server-0.84.tar.gz` |
+| Linux amd64 服务端音频包 | `Zephyr-HiFi-Kit-server-0.84-audio-amd64.tar.gz` |
+| Linux arm64 服务端音频包 | `Zephyr-HiFi-Kit-server-0.84-audio-arm64.tar.gz` |
+| Windows amd64 服务端 | `Zephyr-HiFi-Kit-server-0.84-windows-amd64.zip` |
+| Linux amd64 终端管理 deb | `Zephyr-HiFi-Kit-terminal-0.84-linux-amd64.deb` |
+| Linux arm64 终端管理 deb | `Zephyr-HiFi-Kit-terminal-0.84-linux-arm64.deb` |
+| Linux armhf 终端管理 deb | `Zephyr-HiFi-Kit-terminal-0.84-linux-armhf.deb` |
+| Linux 多架构终端管理合集 | `Zephyr-HiFi-Kit-terminal-0.84-linux.tar.gz` |
+| Linux amd64 音频终端包 | `Zephyr-HiFi-Kit-terminal-0.84-audio-amd64.tar.gz` |
+| Linux arm64 音频终端包 | `Zephyr-HiFi-Kit-terminal-0.84-audio-arm64.tar.gz` |
+| Linux armhf 音频终端包 | `Zephyr-HiFi-Kit-terminal-0.84-audio-armhf.tar.gz` |
+| Android 终端 | `Zephyr-HiFi-Kit-terminal-0.84.apk` |
+| 智能体插件（Windows amd64） | `Zephyr-HiFi-Kit-mcp-plugin-0.84-windows-amd64.zip` |
+| 智能体插件（Linux amd64） | `Zephyr-HiFi-Kit-mcp-plugin-0.84-linux-amd64.zip` |
+| 智能体插件（Linux arm64） | `Zephyr-HiFi-Kit-mcp-plugin-0.84-linux-arm64.zip` |
+| Linux 容器镜像 | `ghcr.io/eyebright/zephyr-hifi-kit-server:0.84` |
 
 Linux 服务端管理包解压布局：
 
 ```text
-Zephyr-HiFi-Kit-server-0.83/
+Zephyr-HiFi-Kit-server-0.84/
 ├── server/
 │   ├── hifihub-server-linux-amd64
 │   ├── hifihub-server-linux-arm64
@@ -41,15 +42,15 @@ Zephyr-HiFi-Kit-server-0.83/
 │   ├── hifihub-server.service
 │   └── dist/
 │       ├── agent-install.sh
-│       ├── hifihub-agent_0.83_amd64.deb
-│       ├── hifihub-agent_0.83_arm64.deb
-│       ├── hifihub-agent_0.83_armhf.deb
+│       ├── hifihub-agent_0.84_amd64.deb
+│       ├── hifihub-agent_0.84_arm64.deb
+│       ├── hifihub-agent_0.84_armhf.deb
 │       └── SHA256SUMS
 ├── agent/
 └── SHA256SUMS
 ```
 
-`agent/` 是终端分发副本。Linux 服务端音频包按架构提供，使用相应音频构建与分发集。独立音频终端包中包含 `agent-install.sh`、`hifihub-agent_0.83_amd64.deb` 或 `hifihub-agent_0.83_arm64.deb`，以及配套 `SHA256SUMS`。
+`agent/` 是终端分发副本。Linux 服务端音频包按架构提供，使用相应音频构建与分发集。独立音频终端包中包含 `agent-install.sh`、对应架构的 `hifihub-agent_0.84_<amd64|arm64|armhf>.deb`，以及配套 `SHA256SUMS`。
 
 **品牌名不是内部协议迁移。** Linux 安装后的二进制、systemd 服务、`/etc/hifihub`、环境变量 `HIFIHUB_*`、`/api/v1/` 和 `/dl/` 保持原名。对外终端 deb 更名，但内部 `Package: hifihub-agent`、安装服务 `hifihub-agent` 不变；不要把现有服务和目录手工改名。
 
@@ -62,7 +63,7 @@ Zephyr-HiFi-Kit-server-0.83/
 解压目录根应直接包含 `Zephyr-HiFi-Kit-server.exe`、`start.ps1`、`dist/` 和随包 README，而不是再套一层 `server/`：
 
 ```text
-Zephyr-HiFi-Kit-server-0.83-windows-amd64/
+Zephyr-HiFi-Kit-server-0.84-windows-amd64/
 ├── Zephyr-HiFi-Kit-server.exe
 ├── start.ps1
 ├── dist/
@@ -72,8 +73,8 @@ Zephyr-HiFi-Kit-server-0.83-windows-amd64/
 在下载目录打开 PowerShell：
 
 ```powershell
-Expand-Archive -LiteralPath .\Zephyr-HiFi-Kit-server-0.83-windows-amd64.zip -DestinationPath .
-Set-Location .\Zephyr-HiFi-Kit-server-0.83-windows-amd64
+Expand-Archive -LiteralPath .\Zephyr-HiFi-Kit-server-0.84-windows-amd64.zip -DestinationPath .
+Set-Location .\Zephyr-HiFi-Kit-server-0.84-windows-amd64
 .\start.ps1
 ```
 
@@ -170,7 +171,7 @@ $env:HIFIHUB_LISTEN = '0.0.0.0:8080'
 Windows 的 `dist/` 默认放管理版 Linux 终端，**没有 ALSA 实际播放后端**。需要真实播放时：
 
 1. 下载同版本、目标架构的音频终端包。
-2. 校验后把其 `agent-install.sh`、`hifihub-agent_0.83_<arch>.deb`、`SHA256SUMS` 作为一个完整分发集放入 `HIFIHUB_DIST_DIR` 指向的目录；脚本应烘焙版本 `0.83`。
+2. 校验后把其 `agent-install.sh`、`hifihub-agent_0.84_<arch>.deb`、`SHA256SUMS` 作为一个完整分发集放入 `HIFIHUB_DIST_DIR` 指向的目录；脚本应烘焙版本 `0.84`。
 3. 多架构分发时核对各架构均是预期音频/管理类型，合并目录后重新生成与实际内容匹配的校验清单；不要用单架构清单冒充完整合集。
 4. 在终端安装音频包并验证输出。仅打开 `HIFIHUB_UPDATE_FLEET` 不会把管理构建变成音频构建；错误分发集还可能覆盖已有音频终端。
 
@@ -233,8 +234,8 @@ ssh -N -L 18080:127.0.0.1:8080 user@server-host
 ```sh
 sudo apt-get update
 sudo apt-get install -y gnupg
-tar -xzf Zephyr-HiFi-Kit-server-0.83.tar.gz
-cd Zephyr-HiFi-Kit-server-0.83
+tar -xzf Zephyr-HiFi-Kit-server-0.84.tar.gz
+cd Zephyr-HiFi-Kit-server-0.84
 sha256sum -c SHA256SUMS
 cd server
 sudo ./install.sh
@@ -270,7 +271,7 @@ curl -fsS http://127.0.0.1:8080/api/v1/health
 curl -fsSI http://127.0.0.1:8080/dl/agent-install.sh
 ```
 
-需要原生 FLAC 解码时，使用 `Zephyr-HiFi-Kit-server-0.83-audio-amd64.tar.gz` 或 `Zephyr-HiFi-Kit-server-0.83-audio-arm64.tar.gz`，按包内同样的 `server/install.sh` 安装，并提供该构建链接的 libFLAC 运行库（例如发行版提供的 `libflac12`；以实际 ABI 为准）。管理版与音频版沿用相同内部配置和服务名。
+需要原生 FLAC 解码时，使用 `Zephyr-HiFi-Kit-server-0.84-audio-amd64.tar.gz` 或 `Zephyr-HiFi-Kit-server-0.84-audio-arm64.tar.gz`，按包内同样的 `server/install.sh` 安装，并提供该构建链接的 libFLAC 运行库（例如发行版提供的 `libflac12`；以实际 ABI 为准）。管理版与音频版沿用相同内部配置和服务名。
 
 ## 5. 音乐源与扫描
 
@@ -310,13 +311,13 @@ curl -fsS 'http://<服务端LAN地址>:8080/dl/agent-install.sh' -o agent-instal
 sudo bash ./agent-install.sh --server 'http://<服务端LAN地址>:8080' --token '<一次性令牌>'
 ```
 
-Linux 终端首批支持矩阵如下。管理包与音频包必须使用本机架构；armhf 只有管理包，不能进行 ZAT 音频播放。
+Linux 终端首批支持矩阵如下。管理包与音频包必须使用本机架构；armhf 同样提供 CGO + ALSA 音频包。
 
 | 系统 | 正式支持版本 | 管理包架构 | 音频包架构 |
 |---|---|---|---|
-| Ubuntu | 22.04、24.04 | amd64、arm64、armhf | amd64、arm64 |
-| Debian | 12 | amd64、arm64、armhf | amd64、arm64 |
-| Raspberry Pi OS | Bookworm（12） | arm64、armhf | arm64 |
+| Ubuntu | 22.04、24.04 | amd64、arm64、armhf | amd64、arm64、armhf |
+| Debian | 12 | amd64、arm64、armhf | amd64、arm64、armhf |
+| Raspberry Pi OS | Bookworm（12） | arm64、armhf | arm64、armhf |
 
 安装脚本在写入系统和安装 deb 前检查发行版、版本、架构、dpkg/apt、systemd 与 `aplay`；音频包还会核对 ALSA 运行库、`/dev/snd` 和输出设备。未知发行版或不支持的包架构会终止；已认识但未列入矩阵的版本会警告后继续。预检不会代替依赖安装，也不会自动升级系统或重启终端。
 
@@ -324,7 +325,7 @@ Linux 终端首批支持矩阵如下。管理包与音频包必须使用本机�
 
 明文 HTTP 安装只适用于可信隔离 LAN；生产应使用已验证的安全传输或通过可信渠道离线传送并核对校验和。不要将不可信网络下载的脚本直接以 root 执行。
 
-安装脚本自动识别 amd64/arm64/armhf，下载 `/dl/hifihub-agent_0.83_<arch>.deb`，通过 dpkg/apt 安装依赖，写入 `/etc/hifihub/agent.env` 并启动 `hifihub-agent`。`--bind` 控制本地控制台绑定（默认 `0.0.0.0`、端口 8080）；`--deb` 可指定本地包。
+安装脚本自动识别 amd64/arm64/armhf，下载 `/dl/hifihub-agent_0.84_<arch>.deb`，通过 dpkg/apt 安装依赖，写入 `/etc/hifihub/agent.env` 并启动 `hifihub-agent`。`--bind` 控制本地控制台绑定（默认 `0.0.0.0`、端口 8080）；`--deb` 可指定本地包。
 
 新终端默认未授权。在控制台授权后再进行播放/软件下发。内置 3 席不需要另行购买许可证，但不会替你逐台授权。
 
@@ -335,7 +336,7 @@ Linux 终端首批支持矩阵如下。管理包与音频包必须使用本机�
 独立管理 deb 的安装示例（直接 `dpkg -i` 会跳过脚本预检，建议先按 6.1 完成环境检查）：
 
 ```sh
-sudo dpkg -i ./Zephyr-HiFi-Kit-terminal-0.83-linux-arm64.deb
+sudo dpkg -i ./Zephyr-HiFi-Kit-terminal-0.84-linux-arm64.deb
 sudo apt-get -f install
 ```
 
@@ -353,10 +354,10 @@ journalctl -u hifihub-agent -f
 sha256sum -c SHA256SUMS
 sudo bash ./agent-install.sh \
   --server 'http://<服务端LAN地址>:8080' --token '<一次性令牌>' \
-  --deb ./hifihub-agent_0.83_arm64.deb
+  --deb ./hifihub-agent_0.84_arm64.deb
 ```
 
-amd64 改用 `hifihub-agent_0.83_amd64.deb`。真实播放需要音频版的 ALSA 后端及其运行库（deb 声明依赖），管理版没有该后端。选择 DAC 后先用短曲验证格式、采样率、音量与实际出声，不能把“在线”当成“播放通过”。
+amd64 改用 `hifihub-agent_0.84_amd64.deb`，armhf 改用 `hifihub-agent_0.84_armhf.deb`。真实播放需要音频版的 ALSA 后端及其运行库（deb 声明依赖），管理版没有该后端。选择 DAC 后先用短曲验证格式、采样率、音量与实际出声，不能把“在线”当成“播放通过”。
 
 手动安装后需在 `/etc/hifihub/agent.env` 配置服务端 URL、一次性令牌和可选别名，再重启服务。该文件含注册信息，应限制为 root 可读。终端本地控制台以及 root 动作应仅限可信网络，按需要收紧 `HIFIHUB_AGENT_ALLOW_LOCAL`、`HIFIHUB_AGENT_ALLOW_POWER`；优先通过服务端受管理员保护的终端管理入口操作。
 
@@ -368,26 +369,27 @@ Agent 每次心跳都会上报版本、架构和构建类型（`audio` 或 `mana
 - 升级命令携带 SHA256，终端下载后校验再 dpkg 安装并重启；播放中的终端会等待空闲，播放保护不被绕过。
 - 升级保留 `/etc/hifihub/agent.env` 与注册信息；失败会显示原因，可重试或继续用 `dpkg -i` 手动安装。
 - 自动收敛策略仍位于“音频设备 → 高级维护”，手动升级不依赖该策略。
+- 若终端已经是目标版本但当前构建类型为 `management`，直接升级会按“已收敛”跳过，且仍按旧类型选择安装包，不能完成“同版本管理包换音频包”。需先停止占用 DAC 的播放组件，在目标终端用同版本、对应架构的 `_audio.deb` 手动覆盖安装（`sudo dpkg -i --force-confold`，依赖缺失时再执行 `sudo apt-get -f install`）；保留 `/etc/hifihub/agent.env`，待服务重启且心跳上报 `audio` 后，再从服务端验证播放。不要仅修改显示状态或重复点击升级。
 
 要让服务端同时支持音频终端，需要把音频终端包导入分发目录（管理版文件名保持不变，音频版追加 `_audio`）：
 
 ```sh
 # Linux 服务端
 scripts/import-audio-dist.sh /var/lib/hifihub-server/dist \
-  Zephyr-HiFi-Kit-terminal-0.83-audio-arm64.tar.gz
+  Zephyr-HiFi-Kit-terminal-0.84-audio-arm64.tar.gz
 ```
 
 ```powershell
 # Windows 服务端
 .\import-audio-dist.ps1 -DistDir C:\path\to\dist `
-  -Bundle C:\path\to\Zephyr-HiFi-Kit-terminal-0.83-audio-arm64.tar.gz
+  -Bundle C:\path\to\Zephyr-HiFi-Kit-terminal-0.84-audio-arm64.tar.gz
 ```
 
 导入脚本会校验包内 SHA256SUMS 并重建分发目录的 SHA256SUMS。若终端提示“服务端分发缺少音频包”，先导入对应架构的音频终端包，再重试升级。不要为了省事把管理版 deb 推给需要 ALSA 播放的终端。
 
 ### 6.4 Android
 
-安装 `Zephyr-HiFi-Kit-terminal-0.83.apk`，仅在信任安装包来源后允许系统安装未知应用。当前目标为 Android API 26+ 的 arm64-v8a / armeabi-v7a；填写服务端可达地址、6–8 位数字验证码与可选别名后启动，回到服务端确认在线并授权。
+安装 `Zephyr-HiFi-Kit-terminal-0.84.apk`，仅在信任安装包来源后允许系统安装未知应用。当前目标为 Android API 26+ 的 arm64-v8a / armeabi-v7a；填写服务端可达地址、6–8 位数字验证码与可选别名后启动，回到服务端确认在线并授权。
 
 Android 输出使用 AAudio，优先独占、不可用时回退共享；设备及系统可能改变实际音频路径，不能无条件保证比特完美。Android 不使用 ALSA 设备名，也不通过 Linux deb 自动收敛升级。APK 更新需保留兼容签名，不能假定任意重签 APK 可覆盖原应用。
 
@@ -409,10 +411,10 @@ Android 输出使用 AAudio，优先独占、不可用时回退共享；设备�
 镜像入口：
 
 ```sh
-docker pull ghcr.io/eyebright/zephyr-hifi-kit-server:0.83
+docker pull ghcr.io/eyebright/zephyr-hifi-kit-server:0.84
 ```
 
-可参考仓库 `packaging/docker/compose.yml`，核对镜像标签为 `0.83`。关键部署要点：
+可参考仓库 `packaging/docker/compose.yml`，核对镜像标签为 `0.84`。关键部署要点：
 
 - 持久数据挂到 `/data`，分发集挂到 `/data/dist`；镜像中的服务用户为 `hifihub-server`（UID/GID 1000），宿主目录须授予必要权限，勿对整个宿主目录放宽权限。
 - 真实播放使用音频版终端分发集。服务端镜像包含 Linux libFLAC 解码能力，不意味着挂入的管理版终端 deb 有 ALSA。
@@ -426,19 +428,19 @@ docker pull ghcr.io/eyebright/zephyr-hifi-kit-server:0.83
 
 ### 9.1 音乐数据备份不是整机备份
 
-“设置 → 备份与维护”的音乐数据导出包括源配置的非凭据部分、曲目/稳定身份、封面哈希与元数据、播放列表、播放历史与统计。0.83 起封面图片不再嵌入导出文件，而是位于数据目录的 `artwork` 内容寻址目录；要完整保留封面，必须连同整个数据目录备份，或在恢复后重新扫描以从原音频提取。导出不包含原始音乐文件、SMB 密码、管理员凭据、终端密钥、运行队列及完整服务端配置，也不能当作包含所有用户状态的迁移镜像。
+“设置 → 备份与维护”的音乐数据导出包括源配置的非凭据部分、曲目/稳定身份、封面哈希与元数据、播放列表、播放历史与统计。0.84 起封面图片不再嵌入导出文件，而是位于数据目录的 `artwork` 内容寻址目录；要完整保留封面，必须连同整个数据目录备份，或在恢复后重新扫描以从原音频提取。导出不包含原始音乐文件、SMB 密码、管理员凭据、终端密钥、运行队列及完整服务端配置，也不能当作包含所有用户状态的迁移镜像。
 
 恢复/清理需管理员确认。恢复前停止所有播放（包括暂停会话）、结束扫描、卸载 SMB，并先备份当前数据；恢复后重新确认路径、凭据和连接，不自动挂载共享。
 
 完整迁移应在停止服务端后备份整个数据目录、独立配置、外置数据路径以及要保留的分发集；音乐文件单独备份。完整数据库可能含 SMB 凭据与节点密钥，备份须按敏感数据保管，不能上传到 Release 或公开仓库。
 
-### 9.2 从 0.4.3 升到 0.83
+### 9.2 从 0.4.3 升到 0.84
 
-**必须手动安装一次。** 0.4.3 的自动更新器硬编码旧发布包名，不会因为 0.83 改了资产命名就自动找到新包。
+**必须手动安装一次。** 0.4.3 的自动更新器硬编码旧发布包名，不会因为 0.84 改了资产命名就自动找到新包。
 
 - **Windows**：先停止播放，在前台窗口按 Ctrl+C 并确认服务端进程退出；完整备份后，将新 ZIP 解压到独立目录，替换程序和正确的分发集，保留原数据目录并重新设置 `HIFIHUB_DATA_DIR`。启动后核对版本、登录、源、索引和终端状态。不要让两个进程同时使用同一数据库，也不要用新的空 data 覆盖原 data。
-- **Linux**：`sudo systemctl stop hifihub-server` 后完整备份，解压 0.83 匹配类型的包，运行 `server/install.sh`。安装器保留既有 env，但会复制程序与分发集，须核对自定义路径和音频终端文件。启动后检查日志与管理员登录。
-- **容器**：停止容器并备份数据卷，换用 `ghcr.io/eyebright/zephyr-hifi-kit-server:0.83` 重建，保留原卷与路径，并刷新相应分发集。
+- **Linux**：`sudo systemctl stop hifihub-server` 后完整备份，解压 0.84 匹配类型的包，运行 `server/install.sh`。安装器保留既有 env，但会复制程序与分发集，须核对自定义路径和音频终端文件。启动后检查日志与管理员登录。
+- **容器**：停止容器并备份数据卷，换用 `ghcr.io/eyebright/zephyr-hifi-kit-server:0.84` 重建，保留原卷与路径，并刷新相应分发集。
 - **终端**：包内部名不变，可用新 deb 手动升级；确认服务端分发集后再使用终端收敛。Android 通过兼容签名 APK 更新。
 
 有问题需回退时保留升级后的数据，优先恢复升级前完整备份和匹配程序，不能假定新数据库可安全配旧二进制。
@@ -461,7 +463,7 @@ docker pull ghcr.io/eyebright/zephyr-hifi-kit-server:0.83
 
 ### 9.4 卸载
 
-Linux 服务端使用 0.83 包内 `server/uninstall.sh`，保留配置和数据；终端包仍使用内部名：
+Linux 服务端使用 0.84 包内 `server/uninstall.sh`，保留配置和数据；终端包仍使用内部名：
 
 ```sh
 sudo apt-get remove hifihub-agent
@@ -486,7 +488,7 @@ Windows 停止进程后可移除程序目录，数据目录按需要保留并先
 | 扫描失败 | 查看返回错误，先恢复连接/读权限；失败扫描保留旧索引，不要为“刷新”删除源 |
 | `artifact_rejected` / `license_rejected` | GPG 可执行程序、可信公钥、签名与文件对应关系；保持 enforce |
 | 终端未授权 / 席位不足 | 逐台授权；内置 3 席无需激活额外许可证，超过可用席位才需扩容或释放 |
-| 升级等待/失败 | 播放门控、在途任务、签名/校验、架构、运行权限、dist 类型；0.4.3 跨到 0.83 手动安装 |
+| 升级等待/失败 | 播放门控、在途任务、签名/校验、架构、运行权限、dist 类型；0.4.3 跨到 0.84 手动安装 |
 
 建议在真实部署上分别记录：健康检查、管理员初始化与锁定/重登录、源复用、增量与完整扫描、归档/恢复、终端注册授权、WAV/FLAC 适用路径、实际出声及备份恢复。一次健康检查或单元测试不能代替这组端到端验证。
 
@@ -494,19 +496,19 @@ Windows 停止进程后可移除程序目录，数据目录按需要保留并先
 
 `plugins/hifihub-player` 把服务端管理能力封装为 MCP 服务，供 Qoder 等智能体检索曲库、管理队列和控制播放，共 21 个工具。它只调用既有管理 API，不新增权限，也不绕过终端席位授权与播放门控。
 
-- **分发**：完整发布附带 `Zephyr-HiFi-Kit-mcp-plugin-0.83-<平台>.zip`，平台为 `windows-amd64` / `linux-amd64` / `linux-arm64`。包内顶层目录为 `hifihub-player/`，含 `.qoder-plugin/plugin.json`、`.mcp.json`、`skills/hifihub-player/SKILL.md`、`bin/hifihub-mcp`（Windows 为 `.exe`）、`README.md`、`LICENSE` 与 `SHA256SUMS`。
+- **分发**：完整发布附带 `Zephyr-HiFi-Kit-mcp-plugin-0.84-<平台>.zip`，平台为 `windows-amd64` / `linux-amd64` / `linux-arm64`。包内顶层目录为 `hifihub-player/`，含 `.qoder-plugin/plugin.json`、`.mcp.json`、`skills/hifihub-player/SKILL.md`、`bin/hifihub-mcp`（Windows 为 `.exe`）、`README.md`、`LICENSE` 与 `SHA256SUMS`。
 - **安装**：核对 `SHA256SUMS` 后解压，把 `hifihub-player` 目录放入智能体的插件目录并重建会话。包内 `.mcp.json` 已按平台指向对应可执行文件，无需改命令。
 - **连接**：默认使用 `http://127.0.0.1:8080`，本机自动取得管理会话。远程部署需自行设置 `HIFIHUB_BASE_URL` 与 `HIFIHUB_SESSION_COOKIE`；服务端不会下发管理员凭据。
 - **版本**：插件自身维护 0.1.x 版本，与服务端两段号版本线独立；MCP `initialize` 报告的版本即包内清单版本。
-- **构建**：`VERSION=0.83 sh scripts/build-plugin.sh` 交叉编译并打包到 `release/`，可用 `TARGETS="linux-amd64"` 限定平台。
+- **构建**：`VERSION=0.84 sh scripts/build-plugin.sh` 交叉编译并打包到 `release/`，可用 `TARGETS="linux-amd64"` 限定平台。
 
 ## 12. 源码构建与测试
 
-使用满足各 `go.mod` 的 Go 工具链（当前声明 `go 1.27.4`）。管理构建使用纯 Go；音频构建需相应 C 工具链。所有示例明确固定 `0.83`：
+使用满足各 `go.mod` 的 Go 工具链（当前声明 `go 1.27.4`）。管理构建使用纯 Go；音频构建需相应 C 工具链。所有示例明确固定 `0.84`：
 
 ```sh
 # 在仓库根目录：管理发布构建
-VERSION=0.83 sh scripts/build-release.sh
+VERSION=0.84 sh scripts/build-release.sh
 
 # 单元与前端测试
 go test ./...
@@ -518,19 +520,28 @@ Linux 原生音频构建（发布构建会调用音频构建；以下两种方�
 
 ```sh
 sudo apt-get install -y pkg-config libflac-dev libasound2-dev flac
-VERSION=0.83 AUDIO=1 TEST=1 sh scripts/build-release.sh
+VERSION=0.84 AUDIO=1 TEST=1 sh scripts/build-release.sh
 # 或仅构建音频产物和音频终端包并测试：
-# VERSION=0.83 TEST=1 sh scripts/build-audio.sh
+# VERSION=0.84 TEST=1 sh scripts/build-audio.sh
 ```
 
 构建脚本拒绝覆盖已有的非空版本输出目录；重建前请先保留并移走旧输出，不要直接删除可能需要的发布产物。前端测试还需安装支持 `node --test` 的 Node.js。
 
-`build-audio-cross.sh` 提供 ARM 交叉构建路径，需自行准备匹配的交叉编译器与目标库；armhf 管理包的存在不表示本次提供了同名 armhf 音频发布包。
+`build-audio-cross.sh` 提供 arm64 与 armhf CGO 音频终端交叉构建，并生成对应的音频发布包。CI 的 `audio-armhf` 任务会安装 `gcc-arm-linux-gnueabihf` 与 `libasound2-dev:armhf` 后执行：
+
+```sh
+sudo dpkg --add-architecture armhf
+sudo apt-get update
+sudo apt-get install -y pkg-config gcc-arm-linux-gnueabihf libasound2-dev:armhf
+TARGETS=armhf VERSION=0.84 sh scripts/build-audio-cross.sh
+```
+
+`debpack -audio` 在打包前读取 Go build info，要求 `GOOS=linux`、`CGO_ENABLED=1`、`GOARCH` 与 deb 架构一致；armhf 还必须是 `GOARCH=arm`、`GOARM=7`，防止把纯 Go stub 误标为音频包。
 
 Android 构建脚本使用 Linux NDK 工具链布局，需 Android SDK、NDK（脚本指定版本）、JDK 和 Gradle；配置好 `ANDROID_HOME` / `ANDROID_NDK_HOME` 后：
 
 ```sh
-VERSION=0.83 sh scripts/build-android.sh
+VERSION=0.84 sh scripts/build-android.sh
 ```
 
 签名材料由构建环境安全提供，不写入源码或发布包。Windows/macOS 上是否可调整工具链另行验证，不将脚本当前 Linux 限制宣称为平台永远无法构建。

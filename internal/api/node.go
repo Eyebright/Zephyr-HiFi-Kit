@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"time"
 
@@ -38,7 +39,28 @@ func (a *API) issueToken(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{"token": token, "expires_at": exp})
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"token": token, "expires_at": exp,
+		// The console is often opened on 127.0.0.1, which a terminal cannot use,
+		// so the install command is built from addresses that answer off-host.
+		"server_url": a.preferredServerURL(r), "server_urls": a.localServerURLs(r),
+	})
+}
+
+// preferredServerURL is the best guess for a terminal-facing server address when
+// no terminal host is known yet.
+func (a *API) preferredServerURL(r *http.Request) string {
+	scheme := requestScheme(r)
+	if authority, ok := settingsAuthority(r.Host, scheme); ok {
+		host, _, _ := net.SplitHostPort(authority)
+		if !isLoopbackHost(host) {
+			return scheme + "://" + authority
+		}
+	}
+	if urls := a.localServerURLs(r); len(urls) > 0 {
+		return urls[0]
+	}
+	return ""
 }
 
 func (a *API) registerNode(w http.ResponseWriter, r *http.Request) {

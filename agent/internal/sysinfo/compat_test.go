@@ -32,13 +32,17 @@ func TestEvaluateCompatibilityArchitecture(t *testing.T) {
 	in := supportedInput()
 	in.Arch = "armhf"
 	report := EvaluateCompatibility(in)
-	if report.Status != CompatibilityFail || checkStatus(t, report, "arch") != CompatibilityFail {
-		t.Fatalf("armhf audio must fail: %+v", report)
+	if report.Status != CompatibilityPass || checkStatus(t, report, "arch") != CompatibilityPass {
+		t.Fatalf("armhf audio must pass: %+v", report)
 	}
 	in.Flavor = "management"
 	report = EvaluateCompatibility(in)
 	if checkStatus(t, report, "arch") != CompatibilityPass {
 		t.Fatalf("armhf management must pass architecture check: %+v", report)
+	}
+	in.Arch = "mips"
+	if got := checkStatus(t, EvaluateCompatibility(in), "arch"); got != CompatibilityFail {
+		t.Fatalf("unsupported architecture status=%s", got)
 	}
 }
 
