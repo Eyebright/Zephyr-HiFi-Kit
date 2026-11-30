@@ -3,7 +3,8 @@
 # Builds a host-native server, generates an ephemeral GPG signing key, starts
 # the server in ENFORCE mode, and exercises the full delivery core:
 #   health -> console -> catalog -> signed upload (accepted) -> unsigned upload
-#   (rejected) -> repo download -> token -> register -> BOM validate/publish ->
+#   (auto-signed) -> bogus signature (rejected) -> repo download -> token ->
+#   register -> BOM validate/publish ->
 #   job advance -> play gate (waiting_idle) -> idle resume -> done.
 # Cleans up its temp dir and server process on exit. Requires: go, gpg, curl.
 set -eu
@@ -110,12 +111,37 @@ BODY=$(cat "$TMP/resp"); check "signed upload 201" "$CODE" "201"
 check "version signed=true" "$(jsonbool "$BODY" signed)" "true"
 check "server sha256 matches" "$(jsonstr "$BODY" sha256)" "$ORIG_SHA"
 
-# unsigned upload -> rejected (enforce gate, NFR-S2)
+# unsigned upload -> the server signs it with its own keyring, so enforce keeps
+# its "every stored artifact verifies" invariant without operator-run gpg.
 CODE=$(curl -s -o "$TMP/resp" -w '%{http_code}' -X POST "$BASE/apps/testapp/versions" \
   -b "$TMP/cookies" -H "Origin: http://127.0.0.1:$PORT" \
   -F 'meta={"version":"2.0.0","arch":"amd64","format":"deb"}' \
   -F "artifact=@$TMP/testapp_1.0.0_amd64.deb")
-BODY=$(cat "$TMP/resp"); check "unsigned upload rejected 400" "$CODE" "400"
+BODY=$(cat "$TMP/resp"); check "unsigned upload auto-signed 201" "$CODE" "201"
+check "auto-signed version signed=true" "$(jsonbool "$BODY" signed)" "true"
+SCODE=$(curl -s -o "$TMP/auto.asc" -w '%{http_code}' "$BASE/repo/testapp/2.0.0/amd64/sig")
+check "auto signature stored 200" "$SCODE" "200"
+if grep -q "BEGIN PGP" "$TMP/auto.asc" && gpg --batch --verify "$TMP/auto.asc" "$TMP/testapp_1.0.0_amd64.deb" >/dev/null 2>&1; then
+  ok "auto signature verifies against the artifact"
+else
+  bad "auto signature verifies against the artifact" "invalid"
+fi
+# the instance-local key is never presented as the vendor release key
+SIG_KID=$(gpg --batch --list-packets "$TMP/auto.asc" 2>/dev/null | sed -n 's/.*keyid \([0-9A-Fa-f]*\).*/\1/p' | head -1 | tr 'A-F' 'a-f')
+VENDOR_KID=$(printf '%s' "$FPR" | tail -c 16 | tr 'A-F' 'a-f')
+if [ -n "$SIG_KID" ] && [ "$SIG_KID" != "$VENDOR_KID" ]; then
+  ok "auto signature signer is instance-local"
+else
+  bad "auto signature signer is instance-local" "signer=$SIG_KID vendor=$VENDOR_KID"
+fi
+
+# unverifiable detached signature -> still rejected (NFR-S2 teeth preserved)
+printf 'not-a-signature\n' > "$TMP/bad.asc"
+CODE=$(curl -s -o "$TMP/resp" -w '%{http_code}' -X POST "$BASE/apps/testapp/versions" \
+  -b "$TMP/cookies" -H "Origin: http://127.0.0.1:$PORT" \
+  -F 'meta={"version":"3.0.0","arch":"amd64","format":"deb"}' \
+  -F "artifact=@$TMP/testapp_1.0.0_amd64.deb" -F "signature=@$TMP/bad.asc")
+BODY=$(cat "$TMP/resp"); check "bogus signature upload rejected 400" "$CODE" "400"
 check "rejection code" "$(jsonstr "$BODY" code)" "artifact_rejected"
 
 # repo download integrity
