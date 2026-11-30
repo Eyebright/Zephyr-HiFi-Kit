@@ -108,8 +108,11 @@ SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
 APKSIGNER=$(find "$SDK/build-tools" -name apksigner -type f 2>/dev/null | sort -V | tail -n 1)
 [ -n "$APKSIGNER" ] || { echo "!! apksigner not found under $SDK/build-tools" >&2; exit 1; }
 CERTS=$("$APKSIGNER" verify --print-certs "$DEST")
-[ "$(printf '%s\n' "$CERTS" | grep -c '^Signer #')" = 1 ] || {
-  echo "!! APK must have exactly one signer" >&2; exit 1;
+# apksigner prints DN + SHA-256 + SHA-1 + MD5 lines per signer, so count the
+# signer blocks themselves rather than every "Signer #" prefixed line.
+SIGNERS=$(printf '%s\n' "$CERTS" | grep -Ec '^Signer #[0-9]+ certificate DN:' || true)
+[ "$SIGNERS" = 1 ] || {
+  echo "!! APK must have exactly one signer (found $SIGNERS)" >&2; exit 1
 }
 CERT_SHA256=$(printf '%s\n' "$CERTS" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
 [ -n "$CERT_SHA256" ] || { echo "!! unable to read APK signing certificate" >&2; exit 1; }

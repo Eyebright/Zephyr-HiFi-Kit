@@ -622,7 +622,16 @@ jobs:
             [ "$anonymous" = 401 ]
             curl -fsS -c /tmp/admin.cookies -H "Origin: $origin" -H "Content-Type: application/json" -d "{\"password\":\"container-smoke-admin-only\",\"display_name\":\"Container Smoke\"}" "$base/settings/setup" >/dev/null
             printf "not-a-deb" > /tmp/unsigned.deb
-            code=$(curl -s -o /tmp/rejected.json -w "%{http_code}" -b /tmp/admin.cookies -H "Origin: $origin" -X POST "$base/apps/nas-test/versions" -F "meta={\"version\":\"1.0\",\"arch\":\"amd64\",\"format\":\"deb\"}" -F "artifact=@/tmp/unsigned.deb")
+            # Unsigned upload: the server signs it with its own keyring, so enforce
+            # keeps "every stored artifact verifies" without operator-run gpg.
+            code=$(curl -s -o /tmp/ingested.json -w "%{http_code}" -b /tmp/admin.cookies -H "Origin: $origin" -X POST "$base/apps/nas-test/versions" -F "meta={\"version\":\"1.0\",\"arch\":\"amd64\",\"format\":\"deb\"}" -F "artifact=@/tmp/unsigned.deb")
+            [ "$code" = 201 ]
+            grep -q \"signed\":true /tmp/ingested.json
+            curl -fsS -o /tmp/auto.asc "$base/repo/nas-test/1.0/amd64/sig"
+            gpg --homedir /data/gnupg --batch --verify /tmp/auto.asc /tmp/unsigned.deb
+            # A detached signature that cannot be verified is still refused (NFR-S2).
+            printf "not-a-signature\n" > /tmp/bad.asc
+            code=$(curl -s -o /tmp/rejected.json -w "%{http_code}" -b /tmp/admin.cookies -H "Origin: $origin" -X POST "$base/apps/nas-test/versions" -F "meta={\"version\":\"2.0\",\"arch\":\"amd64\",\"format\":\"deb\"}" -F "artifact=@/tmp/unsigned.deb" -F "signature=@/tmp/bad.asc")
             [ "$code" = 400 ]
             grep -q artifact_rejected /tmp/rejected.json
           '
