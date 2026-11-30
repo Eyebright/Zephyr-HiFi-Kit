@@ -116,7 +116,8 @@ func (a *API) route(pattern string, h http.HandlerFunc) {
 		"POST /api/v1/apps/{id}/versions/import-upload", "POST /api/v1/apps/{id}/versions/import-upload/commit",
 		"POST /api/v1/apps/{id}/versions/{ver}/{arch}/ban", "POST /api/v1/apps/{id}/versions/{ver}/{arch}/lifecycle",
 		"POST /api/v1/apt-sources", "DELETE /api/v1/apt-sources/{id}",
-		"POST /api/v1/nodes/token", "POST /api/v1/nodes/restore", "PATCH /api/v1/nodes/{id}", "DELETE /api/v1/nodes/{id}",
+		"POST /api/v1/nodes/token", "GET /api/v1/nodes/install-info", "POST /api/v1/nodes/restore",
+		"PATCH /api/v1/nodes/{id}", "DELETE /api/v1/nodes/{id}",
 		"POST /api/v1/nodes/ssh/probe", "POST /api/v1/nodes/ssh/install", "GET /api/v1/nodes/ssh/jobs/{id}",
 		"POST /api/v1/nodes/{id}/authorize", "POST /api/v1/nodes/{id}/revoke",
 		"POST /api/v1/nodes/{id}/commands", "POST /api/v1/nodes/{id}/apt-sources/apply",
@@ -151,6 +152,8 @@ func (a *API) routes() {
 	a.route("POST /api/v1/settings/maintenance/text-repair", a.settingsTextRepairApply)
 	a.route("GET /api/v1/settings/maintenance/metadata-preview", a.settingsMetadataOrganizationPreview)
 	a.route("POST /api/v1/settings/maintenance/metadata-organize", a.withLibraryMaintenance(a.settingsMetadataOrganizationApply))
+	a.route("GET /api/v1/settings/maintenance/album-regroup-preview", a.settingsAlbumRegroupPreview)
+	a.route("POST /api/v1/settings/maintenance/album-regroup", a.withLibraryMaintenance(a.settingsAlbumRegroupApply))
 	a.route("POST /api/v1/settings/backup", a.exportSettingsBackup)
 	a.route("POST /api/v1/settings/restore", a.withLibraryMaintenance(a.restoreSettingsBackup))
 	a.route("POST /api/v1/settings/cleanup", a.withLibraryMaintenance(a.cleanupSettingsLibrary))
@@ -178,6 +181,10 @@ func (a *API) routes() {
 	a.route("GET /api/v1/repo/{app}/{ver}/{arch}", a.downloadArtifact)
 	a.route("GET /api/v1/repo/{app}/{ver}/{arch}/sig", a.downloadSignature)
 
+	// Android in-app updates use a single operator-published manifest and APK.
+	a.route("GET /api/v1/android/update", a.androidUpdate)
+	a.route("GET /api/v1/android/update/apk/{name}", a.downloadAndroidUpdate)
+
 	// BOM (FR-3.2)
 	a.route("GET /api/v1/boms", a.listBoms)
 	a.route("POST /api/v1/boms", a.createBom)
@@ -192,6 +199,7 @@ func (a *API) routes() {
 
 	// Nodes (FR-4)
 	a.route("POST /api/v1/nodes/token", a.issueToken)
+	a.route("GET /api/v1/nodes/install-info", a.installInfo)
 	a.route("GET /api/v1/nodes/token/{token}", a.tokenStatus)
 	// SSH-assisted onboarding: probe confirms the host key before install.
 	a.route("POST /api/v1/nodes/ssh/probe", a.sshProbe)

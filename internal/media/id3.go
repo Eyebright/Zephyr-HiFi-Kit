@@ -27,7 +27,13 @@ func removeUnsynchronisation(b []byte) []byte {
 	}
 	out := make([]byte, 0, len(b))
 	for i := 0; i < len(b); i++ {
-		if b[i] == 0xff && i+1 < len(b) && b[i+1] == 0 {
+		if b[i] == 0xff {
+			out = append(out, 0xff)
+			// Unsynchronisation inserts a zero byte after 0xFF; drop the padding,
+			// never the marker it was added for.
+			if i+1 < len(b) && b[i+1] == 0 {
+				i++
+			}
 			continue
 		}
 		out = append(out, b[i])
@@ -36,10 +42,14 @@ func removeUnsynchronisation(b []byte) []byte {
 }
 
 func decodeUTF16(b []byte) (string, bool) {
+	return decodeUTF16Order(b, binary.BigEndian)
+}
+
+func decodeUTF16Order(b []byte, def binary.ByteOrder) (string, bool) {
 	if len(b) == 0 {
 		return "", true
 	}
-	var order binary.ByteOrder = binary.BigEndian
+	order := def
 	if len(b) >= 2 {
 		switch {
 		case b[0] == 0xff && b[1] == 0xfe:
@@ -112,24 +122,31 @@ func id3TextValues(b []byte, version byte, encoding string) []string {
 	b = b[1:]
 	var values []string
 	if coding == 1 || coding == 2 {
-		s, ok := decodeUTF16(b)
+		// Coding 1 is UTF-16 with a BOM and coding 2 UTF-16BE without one.
+		// Taggers that write coding 1 and omit the BOM mean little-endian, so
+		// the default order follows the coding instead of being fixed.
+		var def binary.ByteOrder = binary.LittleEndian
+		if coding == 2 {
+			def = binary.BigEndian
+		}
+		s, ok := decodeUTF16Order(b, def)
 		if !ok {
-			return nil
+			// Malformed UTF-16: a legacy codepage read still beats losing the frame.
+			return []string{decodeLegacyTagText(b, encoding)}
 		}
-		values = strings.Split(s, "\x00")
-	} else {
-		for _, raw := range bytes.Split(b, []byte{0}) {
-			var s string
-			switch coding {
-			case 0:
-				s = decodeLegacyTagText(raw, encoding)
-			case 3:
-				s = decodeTagText(raw, encoding)
-			default:
-				continue
-			}
-			values = append(values, s)
+		return strings.Split(s, "\x00")
+	}
+	for _, raw := range bytes.Split(b, []byte{0}) {
+		var s string
+		switch coding {
+		case 0:
+			s = decodeLegacyTagText(raw, encoding)
+		case 3:
+			s = decodeTagText(raw, encoding)
+		default:
+			continue
 		}
+		values = append(values, s)
 	}
 	return values
 }
@@ -179,6 +196,8 @@ func id3Field(version byte, id string) string {
 		return "DISCNUMBER"
 	case "TCON":
 		return "GENRE"
+	case "TCMP":
+		return "COMPILATION"
 	case "USLT", "SYLT":
 		return "LYRICS"
 	}
@@ -339,8 +358,9 @@ func walkID3v2(r io.ReaderAt, offset, available int64, visit func(version byte, 
 				}
 				data = data[4 : 4+int(dl)]
 			}
-		} else if flags&0x0020 != 0 && len(data) > 0 {
-			data = data[1:]
+		} else if flags&0x0020 != 0 {
+			// ID3v2.3 bit 0x20 is per-frame unsynchronisation, not a status byte.
+			data = removeUnsynchronisation(data)
 		}
 		visit(version, id, data)
 	}

@@ -17,6 +17,9 @@ const appT = (key, params) => I18n.t("app." + key, params && Object.fromEntries(
 const appH = (key, params) => esc(appT(key, params));
 const appN = (value, options) => I18n.number(value, options);
 const appFixed = (value, digits) => appN(value, { minimumFractionDigits: digits, maximumFractionDigits: digits });
+const VARIOUS_ARTISTS = "Various Artists";
+function trackGroupArtist(track) { return (track && (track.album_group_artist || track.album_artist || track.artist)) || ""; }
+function artistLabel(name) { return name === VARIOUS_ARTISTS ? appT("variousArtists") : name || ""; }
 
 function ts(u) {
   if (u == null || u === "") return 0;
@@ -647,7 +650,7 @@ function paintOverviewKpis() {
 function ovLibAlbumCount(tracks) {
   const seen = new Set();
   for (const t of tracks) {
-    if (t.album) seen.add(JSON.stringify([t.album_artist || t.artist || "", t.album]));
+    if (t.album) seen.add(JSON.stringify([trackGroupArtist(t), t.album]));
   }
   return seen.size;
 }
@@ -688,8 +691,8 @@ function ovAlbumCard(g, info = {}) {
   const metaText = [meta.year > 0 ? String(meta.year) : "", meta.genres.slice(0, 2).join(" / ")].filter(Boolean).join(" · ");
   const heart = typeof favoriteAlbumHeart !== "function" ? "" : favoriteAlbumHeart(favArtist, album || "", "ov-heart");
   const artistLine = missing
-    ? `<span class="ov-album-artist truncate">${esc(artist || appT("m117"))}</span>`
-    : `<button class="ov-album-artist truncate" data-act="artist-albums" data-name="${esc(favArtist || artist || "")}">${esc(artist || appT("m117"))}</button>`;
+    ? `<span class="ov-album-artist truncate">${esc(artistLabel(artist) || appT("m117"))}</span>`
+    : `<button class="ov-album-artist truncate" data-act="artist-albums" data-name="${esc(favArtist || artist || "")}">${esc(artistLabel(artist) || appT("m117"))}</button>`;
   return `<article class="ov-album">
     <button class="ov-album-open" ${missing ? 'disabled aria-disabled="true"' : `data-act="album-open" data-ak="${key}"`} ${missing ? `title="${esc(unavailable)}"` : ""} aria-label="${appH("m130", { value: album || appT("m128") })}">
       <span class="al-cover">${hash ? `<img class="al-img" src="/api/v1/covers/${esc(hash)}/384" alt="" loading="lazy">` : icon("disc", 30)}<span class="al-cnt mono">${esc(count)}</span></span>
@@ -1094,7 +1097,7 @@ function albumGroups() {
   if (cached) return cached;
   const map = new Map();
   for (const t of S.tracks) {
-    const artist = t.artist || "", album = t.album || "";
+    const artist = trackGroupArtist(t), album = t.album || "";
     const key = JSON.stringify([artist, album]);
     let g = map.get(key);
     if (!g) { g = { artist, album, tracks: [], ms: 0 }; map.set(key, g); }
@@ -1122,14 +1125,13 @@ function albumGroupMeta(g) {
   return { year, genres: [...genres] };
 }
 function albumGroupArtist(g) {
-  const t = g.tracks.find(x => x.album_artist) || g.tracks[0];
-  return (t && (t.album_artist || t.artist)) || g.artist || "";
+  return g.artist || trackGroupArtist(g.tracks[0]) || "";
 }
 function albumCard(g, i, sm) {
   return `<div class="album-card ${sm ? "sm" : ""}" data-act="album-open" data-ak="${esc(albumKey(g))}" role="button" tabindex="0">
     <div class="al-cover">${albumCoverHash(g) ? `<img class="al-img" src="/api/v1/covers/${esc(albumCoverHash(g))}/384" alt="" loading="lazy">` : icon("disc", sm ? 22 : 30)}<span class="al-cnt mono">${appH("m151", { count: appN(g.tracks.length) })}</span></div>
     <div class="al-name truncate">${esc(g.album || appT("m128"))}</div>
-    <div class="al-artist truncate">${esc(g.artist || appT("m117"))}</div>
+    <div class="al-artist truncate">${esc(artistLabel(g.artist) || appT("m117"))}</div>
     ${sm ? "" : `<div class="al-meta mono">${fmtDur(g.ms)}</div>`}
   </div>`;
 }
@@ -1169,9 +1171,9 @@ async function deleteNodes(ids) {
 }
 
 /* ================= ADD-NODE WIZARD ================= */
-const WZ = { step: 1, alias: "", group: "", arch: "amd64", distro: "debian", ttl: 1800, note: "", token: "", expiresAt: 0, nodeId: "", node: null,
-  method: "manual", sshForm: { host: "", port: "22", user: "", auth: "password" }, sshInfo: null, sshCred: null, jobId: "", job: null, serverURL: "", serverAuto: false };
-const ANDROID_APK = "https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v0.85/Zephyr-HiFi-Kit-terminal-0.85.apk";
+const WZ = { step: 1, alias: "", group: "", arch: "amd64", ttl: 1800, note: "", token: "", expiresAt: 0, nodeId: "", node: null,
+  method: "manual", sshForm: { host: "", port: "22", user: "", auth: "password" }, sshInfo: null, sshCred: null, jobId: "", job: null, serverURL: "", serverAuto: false, adv: false };
+const ANDROID_APK = "https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v0.86/Zephyr-HiFi-Kit-terminal-0.86.apk";
 // The console origin is usually loopback, which a terminal cannot reach, so the
 // server-derived address wins once known and the operator can still override it.
 function serverBase() { return (WZ.serverURL || location.origin).replace(/\/+$/, ""); }
@@ -1189,9 +1191,20 @@ function installCmd() {
   return `curl -fsSL ${serverBase()}/dl/agent-install.sh | sudo bash -s -- --server ${serverBase()} --token ${WZ.token}`;
 }
 function openWizard() {
-  Object.assign(WZ, { step: 1, alias: "", group: "", arch: "amd64", distro: "debian", ttl: 1800, note: "", token: "", expiresAt: 0, nodeId: "", node: null,
-    method: "manual", sshForm: { host: "", port: "22", user: "", auth: "password" }, sshInfo: null, sshCred: null, jobId: "", job: null, serverURL: "", serverAuto: false });
+  Object.assign(WZ, { step: 1, alias: "", group: "", arch: "amd64", ttl: 1800, note: "", token: "", expiresAt: 0, nodeId: "", node: null,
+    method: "manual", sshForm: { host: "", port: "22", user: "", auth: "password" }, sshInfo: null, sshCred: null, jobId: "", job: null, serverURL: "", serverAuto: false, adv: false });
   renderWizard();
+  prefetchServerURL();
+}
+// location.origin is usually loopback and a terminal cannot reach it, so ask the
+// server which address its own LAN interfaces answer on and pre-fill the field.
+async function prefetchServerURL() {
+  try {
+    const r = await api("GET", "/nodes/install-info");
+    adoptServerURL(r);
+    const el = $("#wz-server");
+    if (el && WZ.serverURL && document.activeElement !== el) el.value = WZ.serverURL;
+  } catch (e) { /* origin fallback stays, later probe/token calls correct it */ }
 }
 function wzStepsHtml() {
   const labels = [appT("m210"), appT("m211"), appT("m033")];
@@ -1225,12 +1238,11 @@ function renderWizard() {
 function wzStep1() {
   const opt = (v, l, cur) => `<option value="${v}" ${v === cur ? "selected" : ""}>${esc(l)}</option>`;
   const seg = (v, label, cur) => `<button class="btn sm ${v === cur ? "primary" : "ghost"}" data-act="wz-method" data-v="${v}">${esc(label)}</button>`;
+  // The terminal reports its own architecture and distribution once it registers, and
+  // group/notes stay editable in the device card, so only the name is asked for here.
   let h = `<div id="wz-err"></div>
     <div class="field"><label>${appH("m897")}</label><div class="seg-row">${seg("manual", appT("m898"), WZ.method)}${seg("ssh", appT("m899"), WZ.method)}</div></div>
-    <div class="f-row">
-      <div class="field"><label>${appH("m219")}</label><input id="wz-alias" class="inp" placeholder="${appH("m220")}" value="${esc(WZ.alias)}" maxlength="60"></div>
-      <div class="field"><label>${appH("m221")}</label><input id="wz-group" class="inp" placeholder="${appH("m222")}" value="${esc(WZ.group)}" maxlength="40"></div>
-    </div>`;
+    <div class="field"><label>${appH("m219")}</label><input id="wz-alias" class="inp" placeholder="${appH("m220")}" value="${esc(WZ.alias)}" maxlength="60"><div class="f-hint">${appH("m995")}</div></div>`;
   if (WZ.method === "ssh" && WZ.sshInfo) {
     const i = WZ.sshInfo, f = WZ.sshForm;
     h += `<div class="token-box col">
@@ -1259,16 +1271,18 @@ function wzStep1() {
       : `<div class="field"><label>${appH("m903")}</label><input id="wz-ssh-pass" class="inp" type="password" autocomplete="current-password" placeholder="${appH("m903")}"></div>`}
     <div class="f-hint">${appH("m906")}</div>`;
   } else {
-    h += `<div class="f-row">
-      <div class="field"><label>${appH("m223")}</label><select id="wz-arch" class="inp" data-change="wz-arch">${opt("amd64", "amd64 (x86_64)", WZ.arch)}${opt("arm64", "arm64 (aarch64)", WZ.arch)}${opt("armhf", "armhf", WZ.arch)}${opt("armv7hf", "armv7hf", WZ.arch)}${opt("android", "Android (arm64)", WZ.arch)}</select></div>
-      <div class="field"><label>${appH("m224")}</label><select id="wz-distro" class="inp">${opt("debian", "Debian", WZ.distro)}${opt("ubuntu", "Ubuntu", WZ.distro)}${opt("raspberry-pi-os", "Raspberry Pi OS", WZ.distro)}${opt("armbian", "Armbian", WZ.distro)}${opt("android", "Android", WZ.distro)}${opt("other", appT("m112"), WZ.distro)}</select></div>
-    </div>`;
+    h += `<div class="field"><label>${appH("m223")}</label><select id="wz-arch" class="inp">${opt("amd64", "amd64 (x86_64)", WZ.arch)}${opt("arm64", "arm64 (aarch64)", WZ.arch)}${opt("armhf", "armhf", WZ.arch)}${opt("armv7hf", "armv7hf", WZ.arch)}${opt("android", "Android (arm64)", WZ.arch)}</select></div>`;
   }
-  h += `<div class="field"><label>${appH("m971")}</label><input id="wz-server" class="inp" placeholder="http://192.168.0.16:8080" value="${esc(WZ.serverURL || location.origin)}" maxlength="200" autocomplete="off"><div class="f-hint">${appH("m972")}</div></div>
+  // Collapsed by default: the fields still read back from the DOM, so hiding them
+  // costs nothing unless the operator has an unusual network or schedule.
+  h += `<details class="settings-advanced" id="wz-adv"${WZ.adv ? " open" : ""}><summary>${appH("m994")}</summary>
     <div class="f-row">
-      <div class="field"><label>${appH("m225")}</label><select id="wz-ttl" class="inp">${opt("600", appT("m215"), String(WZ.ttl))}${opt("1800", appT("m216"), String(WZ.ttl))}${opt("3600", appT("m217"), String(WZ.ttl))}${opt("86400", appT("m218"), String(WZ.ttl))}</select></div>
+      <div class="field"><label>${appH("m221")}</label><input id="wz-group" class="inp" placeholder="${appH("m222")}" value="${esc(WZ.group)}" maxlength="40"></div>
       <div class="field"><label>${appH("m226")}</label><input id="wz-note" class="inp" placeholder="${appH("m227")}" value="${esc(WZ.note)}" maxlength="120"></div>
     </div>
+    <div class="field"><label>${appH("m225")}</label><select id="wz-ttl" class="inp">${opt("600", appT("m215"), String(WZ.ttl))}${opt("1800", appT("m216"), String(WZ.ttl))}${opt("3600", appT("m217"), String(WZ.ttl))}${opt("86400", appT("m218"), String(WZ.ttl))}</select></div>
+    <div class="field"><label>${appH("m971")}</label><input id="wz-server" class="inp" placeholder="http://192.168.0.16:8080" value="${esc(WZ.serverURL || location.origin)}" maxlength="200" autocomplete="off"><div class="f-hint">${appH("m972")}</div></div>
+  </details>
     <div class="f-hint">${appH("m228")}</div>`;
   return h;
 }
@@ -1329,10 +1343,7 @@ function wzStep3() {
     </div>`;
 }
 async function wzNext() {
-  WZ.alias = val("wz-alias").trim(); WZ.group = val("wz-group").trim();
-  WZ.arch = val("wz-arch"); WZ.distro = val("wz-distro"); WZ.ttl = Number(val("wz-ttl")) || 1800; WZ.note = val("wz-note").trim();
-  syncServerURL();
-  if (WZ.arch === "android") WZ.distro = "android";
+  wzSync();
   const errEl = $("#wz-err");
   const fail = m => { if (errEl) errEl.innerHTML = `<div class="f-err mb12">${esc(m)}</div>`; };
   if (!WZ.alias) return fail(appT("m250"));
@@ -1367,9 +1378,15 @@ async function wzReissue() {
     renderWizard(); startWzPolls();
   } catch (e) { toast(e.message, "err"); }
 }
-function wzFormRead() {
-  WZ.alias = val("wz-alias").trim(); WZ.group = val("wz-group").trim();
-  WZ.ttl = Number(val("wz-ttl")) || 1800; WZ.note = val("wz-note").trim();
+// Collapsed <details> children stay in the DOM, so every step-1 value can be read
+// back before a re-render; without this an install-method or credential-type switch
+// would silently discard what the operator already typed.
+function wzSync() {
+  const adv = $("#wz-adv"); if (adv) WZ.adv = adv.open;
+  WZ.alias = val("wz-alias").trim(); WZ.group = val("wz-group").trim(); WZ.note = val("wz-note").trim();
+  if ($("#wz-arch")) WZ.arch = val("wz-arch");
+  const ttl = Number(val("wz-ttl")); if (ttl) WZ.ttl = ttl;
+  syncServerURL();
 }
 function wzSshCreds() {
   const f = WZ.sshForm, key = f.auth === "key";
@@ -1380,7 +1397,7 @@ function wzSshCreds() {
   return cred;
 }
 async function wzSshProbe() {
-  wzFormRead(); syncServerURL();
+  wzSync();
   const errEl = $("#wz-err");
   const fail = m => { if (errEl) errEl.innerHTML = `<div class="f-err mb12">${esc(m)}</div>`; };
   if (!WZ.alias) return fail(appT("m250"));
@@ -1403,7 +1420,7 @@ async function wzSshProbe() {
 async function wzSshInstall() {
   const c = WZ.sshCred || {}, f = WZ.sshForm;
   if (!WZ.sshInfo || (!c.password && !c.key)) { WZ.sshInfo = null; renderWizard(); return; }
-  syncServerURL();
+  wzSync();
   try {
     const tok = await api("POST", "/nodes/token", { ttl_seconds: WZ.ttl });
     adoptServerURL(tok);
@@ -1988,8 +2005,16 @@ function importArchOptions(selected) {
   const archs = ["", "amd64", "arm64", "armhf", "armv7hf", "all"];
   return archs.map(v => `<option value="${v}" ${v === selected ? "selected" : ""}>${v ? v : appH("m990")}</option>`).join("");
 }
-function importSignatureBadge(provided) {
-  return provided ? badge(appT("m980"), "info") : badge(appT("m981"), "warn");
+function importSignatureBadge(a) {
+  if (a.signature_provided) return badge(appT("m980"), "info");
+  if (a.signature_auto_sign) return badge(appT("m999"), "info");
+  if (!a.signature_required) return badge(appT("m1000"), "info");
+  return badge(appT("m981"), "warn");
+}
+function signatureDrawer(id, hint) {
+  return `<details class="settings-advanced"><summary>${appH("m998")}</summary>` +
+    `<div class="field mt8"><label>${appH("m414")}</label><input id="${id}" type="file" class="inp" accept=".asc,.sig,.gpg"><div class="f-hint">${hint}</div></div>` +
+    `</details>`;
 }
 function importWarning(key) {
   let text;
@@ -2014,7 +2039,7 @@ function importPickerBody(error = "") {
   return `
     <div id="imp-err">${error ? `<div class="banner err">${icon("alert", 15)}<span>${esc(error)}</span></div>` : ""}</div>
     <div class="field"><label>${appH("m406")}</label><input id="imp-file" type="file" class="inp" accept=".deb,.tar.bz2,.tbz2"><div class="f-hint">${appH("m407")} ${appH("m408")}</div></div>
-    <div class="field"><label>${appH("m414")}</label><input id="imp-sig-file" type="file" class="inp" accept=".asc,.sig,.gpg"><div class="f-hint">${appH("m415")}</div></div>
+    ${signatureDrawer("imp-sig-file", appH("m415"))}
     <div class="banner info">${icon("shield", 15)}<span>${appH("m419")}</span></div>`;
 }
 function importReviewBody() {
@@ -2022,6 +2047,9 @@ function importReviewBody() {
   const warnings = (Array.isArray(a.warnings) ? a.warnings : []).map(importWarning).join("");
   const units = Array.isArray(a.units) ? a.units.join(", ") : "";
   const deps = Array.isArray(a.deps_pkgs) ? a.deps_pkgs.join(", ") : "";
+  const sigNote = a.signature_required && !a.signature_provided
+    ? `<div class="banner ${a.signature_auto_sign ? "info" : "warn"} mb12">${icon(a.signature_auto_sign ? "shield" : "alert", 15)}<span>${appH(a.signature_auto_sign ? "m996" : "m982")}</span></div>`
+    : "";
   return `
     <div id="imp-err"></div>
     <div class="banner info mb12">${icon("check", 15)}<span>${appH("m974")}</span></div>
@@ -2030,10 +2058,10 @@ function importReviewBody() {
       ${kvRow(appT("m398"), `<span class="mono">${fmtBytes(a.size)}</span>`)}
       ${kvRow("SHA256", `<span class="mono sub">${esc(a.sha256 || "—")}</span>`)}
       ${kvRow(appT("m978"), esc(fmtTime(a.expires_at)))}
-      ${kvRow(appT("m979"), importSignatureBadge(!!a.signature_provided))}
+      ${kvRow(appT("m979"), importSignatureBadge(a))}
     </div>
     ${warnings}
-    ${a.signature_required && !a.signature_provided ? `<div class="banner warn mb12">${icon("alert", 15)}<span>${appH("m982")}</span></div>` : ""}
+    ${sigNote}
     <div class="divider"></div>
     <span class="lbl">${appH("m992")}</span>
     <div class="f-row mt8">
@@ -2041,7 +2069,7 @@ function importReviewBody() {
       <div class="field"><label>${appH("m411")}</label><select id="imp-arch" class="inp">${importArchOptions(a.arch)}</select></div>
     </div>
     <div class="field"><label>${appH("m412")}</label><select id="imp-fmt" class="inp" disabled><option value="tar.bz2" ${a.format === "tar.bz2" ? "selected" : ""}>tar.bz2</option><option value="deb" ${a.format === "deb" ? "selected" : ""}>${appH("m413")}</option></select></div>
-    <div class="field"><label>${appH("m414")}</label><input id="imp-sig-file" type="file" class="inp" accept=".asc,.sig,.gpg"><div class="f-hint">${appH("m983")}</div></div>
+    ${signatureDrawer("imp-sig-file", appH("m983"))}
     <div class="field"><label>systemd units</label><input id="imp-units" class="inp mono" value="${esc(units)}" placeholder="${appH("m416")}"></div>
     <div class="field"><label>${appH("m417")}</label><input id="imp-deps" class="inp mono" value="${esc(deps)}" placeholder="${appH("m418")}"></div>`;
 }
@@ -2172,7 +2200,7 @@ function openUpload(id) {
       <div class="field"><label>${appH("m397")}</label><select id="up-lc" class="inp"><option value="available">${appH("m049")}</option><option value="deprecated">${appH("m050")}</option></select></div>
     </div>
     <div class="field"><label>${appH("m442")}</label><input id="up-file" type="file" class="inp"></div>
-    <div class="field"><label>${appH("m443")}</label><input id="up-sig" type="file" class="inp" accept=".asc,.sig,.gpg"></div>
+    ${signatureDrawer("up-sig", appH("m1001"))}
     <div class="field"><label>${appH("m444")}</label><input id="up-caps" class="inp mono" placeholder="airplay, raop"></div>
     <div class="f-row">
       <div class="field"><label>${appH("m445")}</label><input id="up-units" class="inp mono" placeholder="shairport-sync.service"></div>
@@ -3573,10 +3601,11 @@ function albumRelatedCards(list) {
     const cover = a.cover_hash
       ? `<img class="ar-cover" src="/api/v1/covers/${esc(a.cover_hash)}/256" alt="" loading="lazy">`
       : `<span class="ar-cover ar-empty">${icon("disc", 40)}</span>`;
-    return `<button class="album-related-card" data-act="related-open" data-artist="${esc(a.artist || "")}" data-album="${esc(a.album || "")}" title="${esc([a.artist, a.album].filter(Boolean).join(" · "))}">
+    const artist = artistLabel(a.artist || "");
+    return `<button class="album-related-card" data-act="related-open" data-artist="${esc(a.artist || "")}" data-album="${esc(a.album || "")}" title="${esc([artist, a.album].filter(Boolean).join(" · "))}">
       ${cover}
       <span class="ar-name truncate">${esc(a.album || appT("m128"))}</span>
-      <span class="ar-meta truncate">${esc([a.artist, a.year > 0 ? String(a.year) : ""].filter(Boolean).join(" · ") || appT("m117"))}</span>
+      <span class="ar-meta truncate">${esc([artist, a.year > 0 ? String(a.year) : ""].filter(Boolean).join(" · ") || appT("m117"))}</span>
     </button>`;
   }).join("") + `</div>`;
 }
@@ -3597,7 +3626,7 @@ function albumPush(key) {
   const g = albumByKey(key); if (!g) { toast(appT("m834"), "warn"); return; }
   const ids = g.tracks.filter(t => t.decodable).map(t => t.id);
   if (!ids.length) { toast(appT("m840"), "warn"); return; }
-  openPushPicker({ trackIDs: ids, label: (g.album || appT("m128")) + " · " + (g.artist || appT("m117")) });
+  openPushPicker({ trackIDs: ids, label: (g.album || appT("m128")) + " · " + (artistLabel(g.artist) || appT("m117")) });
 }
 
 /* ---- independent album page ---- */
@@ -3664,7 +3693,8 @@ function albumPageMeta(tracks) {
     ms += t.duration_ms || 0;
     genreNames(t.genre).forEach(g => genres.add(g));
     String(t.composer || "").split(";").forEach(c => { const v = c.trim(); if (v) composers.add(v); });
-    if (t.album_artist) artists.add(t.album_artist);
+    const groupArtist = trackGroupArtist(t);
+    if (groupArtist) artists.add(groupArtist);
     if (!codec && t.decodable) { codec = t.codec || ""; rate = t.rate || 0; bits = t.bits || 0; }
     if (t.mqa) mqa = true;
     if (t.codec === "dsd") dsd = true;
@@ -3732,7 +3762,7 @@ function albumPageItems(el) {
       <div class="album-hero-info">
         <div class="album-hero-kicker">ALBUM</div>
         <h1 class="album-hero-title">${esc(ALB.album || appT("m128"))}</h1>
-        <button class="album-hero-artist" data-act="album-artist-open" data-name="${esc(ALB.artist)}">${esc(ALB.artist || appT("m117"))}</button>
+        <button class="album-hero-artist" data-act="album-artist-open" data-name="${esc(ALB.artist)}">${esc(artistLabel(ALB.artist) || appT("m117"))}</button>
         <div class="album-hero-meta">${[meta.year > 0 ? String(meta.year) : "", meta.genres.slice(0, 4).join(" / "), appH("m151", { count: appN(tracks.length) }), fmtDur(meta.ms)].filter(Boolean).join(" · ")}</div>
         <div class="album-hero-badges">${badges}</div>
         <div class="album-hero-actions">
@@ -4353,7 +4383,7 @@ function playerQueueList(deviceKey, q, connected = false) {
   if (!tracks.length) return empty("music", appT("m878"), appH("m879"), true);
   const pos = q.position || 0;
   return `<div class="q-list">` + tracks.map((t, i) => `
-    <div class="q-row ${i === pos ? "cur" : ""}">
+    <div class="q-row ${i === pos ? "cur" : ""}" data-idx="${i}" data-connected="${connected ? "1" : "0"}">
       <span class="q-idx mono">${i === pos ? icon("speaker", 12) : i + 1}</span>
       <span class="q-info">
         <span class="q-title truncate">${esc(t.title || t.track_id)}${t.mqa ? " " + badge("MQA", "gold") : ""}${t.codec === "dsd" ? " " + badge("DSD", "gold") : ""}${t.cue_end ? " " + badge("CUE", "gold") : ""}${t.missing ? " " + badge(appT("m348"), "warn") : ""}</span>
@@ -4366,6 +4396,14 @@ function playerQueueList(deviceKey, q, connected = false) {
         <button class="btn xs ghost" data-act="queue-remove" data-id="${esc(deviceKey)}" data-idx="${i}" ${connected ? "" : "disabled"} title="${appH("m881")}">${icon("x", 12)}</button>
       </span>
     </div>`).join("") + `</div>`;
+}
+function onQueueDoubleClick(e) {
+  const row = e.target.closest(".q-row");
+  if (!row || !row.closest("#ply-qlist") || row.dataset.connected !== "1" || e.target.closest("button, a, input, select, textarea, label")) return;
+  const idx = Number(row.dataset.idx);
+  if (!Number.isInteger(idx) || !PLY.deviceKey) return;
+  e.preventDefault();
+  return queueJump(PLY.deviceKey, idx);
 }
 
 function plyHandoffTargets() {
@@ -4595,9 +4633,9 @@ const ACT = {
     WZ.step = 1; renderWizard();
   },
   "wz-reissue": () => wzReissue(),
-  "wz-method": ds => { syncServerURL(); WZ.method = ds.v; WZ.sshInfo = null; WZ.sshCred = null; renderWizard(); },
+  "wz-method": ds => { wzSync(); WZ.method = ds.v; WZ.sshInfo = null; WZ.sshCred = null; renderWizard(); },
   "wz-ssh-probe": () => wzSshProbe(),
-  "wz-ssh-reset": () => { syncServerURL(); WZ.sshInfo = null; WZ.sshCred = null; renderWizard(); },
+  "wz-ssh-reset": () => { wzSync(); WZ.sshInfo = null; WZ.sshCred = null; renderWizard(); },
   "wz-ssh-install": () => wzSshInstall(),
   "wz-ssh-retry": () => wzSshRetry(),
   "wz-copy-token": async () => { toast(await copyText(WZ.token) ? appT("m890") : appT("m891"), "ok"); },
@@ -4693,14 +4731,14 @@ Object.assign(ACT, {
   "album-open": ds => openAlbumPageFromKey(ds.ak),
   "album-page-back": () => { albumPageReset(); if (S.view === "library") { if (typeof renderSidebarNav === "function") renderSidebarNav(); return refreshLibraryBrowser(); } setView("library"); },
   "album-page-retry": () => refreshLibraryBrowser(),
-  "album-page-push": () => { const ids = ALB.tracks.filter(t => t.decodable).map(t => t.id); if (ids.length) openPushPicker({ trackIDs: ids, label: [ALB.album, ALB.artist].filter(Boolean).join(" · ") }); },
+  "album-page-push": () => { const ids = ALB.tracks.filter(t => t.decodable).map(t => t.id); if (ids.length) openPushPicker({ trackIDs: ids, label: [ALB.album, artistLabel(ALB.artist)].filter(Boolean).join(" · ") }); },
   "album-artist-open": ds => { if (ds.name && typeof openArtistAlbums === "function") return openArtistAlbums(ds.name); },
   "album-cover-zoom": ds => { if (ds.hash) openModal(`${icon("disc", 18)} ${appH("m958")}`, `<img class="album-zoom-img" src="/api/v1/covers/${esc(ds.hash)}/640" alt="">`, `<button class="btn ghost" data-act="modal-close">${appH("m063")}</button>`); },
   "album-sel-all": () => { ALB.tracks.filter(t => t.decodable).forEach(t => ALB.sel.add(t.id)); paintAlbumSelection(); },
   "album-sel-clear": () => { ALB.sel.clear(); paintAlbumSelection(); },
   "album-sel-push": () => {
     const ids = ALB.tracks.filter(t => t.decodable && ALB.sel.has(t.id)).map(t => t.id);
-    if (ids.length) openPushPicker({ trackIDs: ids, label: [ALB.album, ALB.artist].filter(Boolean).join(" · ") });
+    if (ids.length) openPushPicker({ trackIDs: ids, label: [ALB.album, artistLabel(ALB.artist)].filter(Boolean).join(" · ") });
   },
   "album-open-folder": () => {
     const t = ALB.tracks.find(x => x.mount_id && x.rel_path) || ALB.tracks[0];
@@ -4825,9 +4863,8 @@ const CHG = {
   "lic-sfile": el => fileToText(el, txt => { const t = $("#lic-sig"); if (t) t.value = txt; }),
   "gpg-file": el => fileToText(el, txt => { const t = $("#gpg-armored"); if (t) t.value = txt; }),
   "bi-file": el => fileToText(el, txt => { const t = $("#bi-json"); if (t) t.value = txt; }),
-  "wz-arch": el => { const d = $("#wz-distro"); if (!d) return; if (el.value === "android") d.value = "android"; else if (d.value === "android") d.value = "debian"; },
   "wz-ssh-auth": el => {
-    syncServerURL();
+    wzSync();
     WZ.sshForm.host = val("wz-ssh-host").trim(); WZ.sshForm.port = val("wz-ssh-port").trim();
     WZ.sshForm.user = val("wz-ssh-user").trim(); WZ.sshForm.auth = el.value;
     renderWizard();
@@ -5016,6 +5053,7 @@ function paintSearch() {
 function boot() {
   renderSidebarNav();
   document.addEventListener("click", onClick);
+  document.addEventListener("dblclick", onQueueDoubleClick);
   document.addEventListener("click", e => {
     const wrap = $("#pb-mode");
     if (wrap && wrap.open && !wrap.contains(e.target)) wrap.open = false;

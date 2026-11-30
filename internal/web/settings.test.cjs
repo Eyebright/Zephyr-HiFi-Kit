@@ -9,12 +9,13 @@ const assets = path.join(__dirname, "assets");
 const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; };
 const response = data => ({ ok: true, status: 200, json: async () => data, text: async () => JSON.stringify(data) });
 const errorResponse = (status, code) => ({ ok: false, status, json: async () => ({ code, error: { code, message: code } }), text: async () => JSON.stringify({ code, error: { code, message: code } }) });
+const updateStatus = (server = {}) => response({ server: { state: "idle", current: "0.85", latest: "0.85", available: false, auto_apply: false, feed_url: "", ...server } });
 
 // Isolated DOM and fetch doubles: never starts a browser or contacts a server.
 function harness() {
   const elements = new Map();
   const element = (textContent = "", dataset = {}) => ({ textContent, innerHTML: "", dataset: { ...dataset }, style: {}, querySelector: () => null, querySelectorAll: () => [], setAttribute() {}, removeAttribute() {} });
-  const h = { elements, calls: [], frames: [], scrolls: [], metrics: { version: "9.8.7-test+build.42" } };
+  const h = { elements, calls: [], frames: [], scrolls: [] };
   const context = {
     console, URL, URLSearchParams, AbortController,
     requestAnimationFrame: fn => { h.frames.push(fn); return h.frames.length; },
@@ -27,7 +28,7 @@ function harness() {
       if (h.fetchHandler) return h.fetchHandler(route, opts);
       assert.equal(opts.method || "GET", "GET");
       if (route === "/api/v1/settings/session") return response({ configured: true, authenticated: false, can_setup: false, secure_context: true });
-      if (route === "/metrics/server") return h.metricsHandler ? h.metricsHandler() : response(h.metrics);
+      if (route === "/api/v1/update/status") return updateStatus();
       throw new Error("Unexpected mock request: " + route);
     },
     __view: view => {
@@ -40,7 +41,6 @@ function harness() {
         for (const attr of match[0].matchAll(/\bdata-([\w-]+)="([^"]*)"/g)) dataset[attr[1].replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = attr[2];
         elements.set("#" + match[1], element("", dataset));
       }
-      if (elements.has("#settings-about-version")) elements.get("#settings-about-version").textContent = "未获取";
     }
   };
   context.window = context;
@@ -49,7 +49,6 @@ function harness() {
   vm.runInContext("setView=__view", context);
   h.run = code => vm.runInContext(code, context);
   h.open = section => h.run(`openSettings(${JSON.stringify(section)})`);
-  h.version = () => elements.get("#settings-about-version").textContent;
   return h;
 }
 
@@ -198,6 +197,57 @@ test("metadata preview mismatch clears the apply token and requires a new previe
   assert.match(h.elements.get("#settings-maintenance-error").innerHTML, /请重新预览/);
 });
 
+test("album regroup preview is read-only and enables apply only for real changes", async () => {
+  const h = harness(); h.open("maintenance");
+  h.run("SETTINGS.session={authenticated:true};toast=()=>{}");
+  const preview = { updated: 12, albums_before: 9, albums_after: 6, favorite_migrated: 2, favorite_merged: 1 };
+  h.fetchHandler = route => { assert.equal(route, "/api/v1/settings/maintenance/album-regroup-preview"); return response(preview); };
+  await h.run("ACT['album-regroup-preview']()");
+  assert.deepEqual(h.calls, [{ method: "GET", route: "/api/v1/settings/maintenance/album-regroup-preview" }]);
+  assert.equal(h.run("SETTINGS.albumRegroupPreview.updated"), 12);
+  assert.equal(h.elements.get("#album-regroup-apply").dataset.settingsBlocked, "false");
+  assert.match(h.elements.get("#album-regroup-note").innerHTML, /卡片由 9 张合并为 6 张/);
+
+  h.calls.length = 0;
+  h.fetchHandler = route => { assert.equal(route, "/api/v1/settings/maintenance/album-regroup-preview"); return response({ ...preview, updated: 0, albums_before: 6, albums_after: 6 }); };
+  await h.run("ACT['album-regroup-preview']()");
+  assert.equal(h.elements.get("#album-regroup-apply").dataset.settingsBlocked, "true");
+  assert.match(h.elements.get("#album-regroup-note").innerHTML, /没有需要重新分组/);
+});
+
+test("album regroup apply requires confirmation and idle endpoints before posting", async () => {
+  const h = harness(); h.open("maintenance");
+  h.run("SETTINGS.session={authenticated:true};toast=()=>{};refreshSettings=async()=>{}");
+  await h.run("ACT['album-regroup-apply']()");
+  assert.equal(h.calls.length, 0);
+  h.run("SETTINGS.albumRegroupPreview={updated:12,albums_before:9,albums_after:6,favorite_migrated:2,favorite_merged:1};var confirmed=false;confirmDlg=async()=>confirmed");
+  await h.run("ACT['album-regroup-apply']()");
+  assert.equal(h.calls.length, 0);
+  h.run("confirmed=true");
+  const posted = [];
+  h.fetchHandler = (route, opts) => {
+    if (route === "/api/v1/nodes") return response([]);
+    assert.equal(route, "/api/v1/settings/maintenance/album-regroup");
+    posted.push(JSON.parse(opts.body));
+    return response({ updated: 12, albums: 6, favorite_migrated: 2, favorite_merged: 1 });
+  };
+  await h.run("ACT['album-regroup-apply']()");
+  assert.deepEqual(posted, [{ confirm: "REGROUP" }]);
+  assert.equal(h.run("SETTINGS.albumRegroupPreview"), null);
+  assert.equal(h.run("SETTINGS.busy.has('maintenance')"), false);
+  assert.equal(h.elements.get("#album-regroup-apply").dataset.settingsBlocked, "true");
+});
+
+test("album regroup apply does not write while an endpoint is playing", async () => {
+  const h = harness(); h.open("maintenance");
+  h.run("SETTINGS.session={authenticated:true};SETTINGS.albumRegroupPreview={updated:12,albums_before:9,albums_after:6,favorite_migrated:2,favorite_merged:1};toast=()=>{};confirmDlg=async()=>true;refreshSettings=async()=>{}");
+  h.fetchHandler = route => { assert.equal(route, "/api/v1/nodes"); return response([{ playing: true }]); };
+  await h.run("ACT['album-regroup-apply']()");
+  assert.deepEqual(h.calls, [{ method: "GET", route: "/api/v1/nodes" }]);
+  assert.equal(h.run("SETTINGS.albumRegroupPreview.updated"), 12);
+  assert.match(h.elements.get("#settings-maintenance-error").innerHTML, /正在播放/);
+});
+
 test("about is last and removed account/protocol sections fall back safely", () => {
   const h = harness();
   const sections = JSON.parse(h.run("JSON.stringify(SETTINGS_SECTIONS.map(s => s[0]))"));
@@ -211,7 +261,8 @@ test("about is last and removed account/protocol sections fall back safely", () 
   }
   h.open("about");
   assert.match(h.html, /关于我们/);
-  assert.match(h.html, /id="settings-about-version"[^>]*>未获取<\/strong>/);
+  assert.match(h.html, /id="upd-body"/);
+  assert.doesNotMatch(h.html, /settings-about-version/);
   assert.equal(h.calls.length, 0);
 });
 
@@ -283,7 +334,7 @@ test("server self-update is merged into the about product card only", () => {
   const product = about.match(/<section class="card">[\s\S]*?<\/section>/)?.[0];
   assert.ok(product);
   assert.match(product, /Zephyr HiFi Kit/);
-  assert.match(product, /id="settings-about-version"/);
+  assert.doesNotMatch(product, /settings-about-version/);
   assert.match(product, /class="settings-about-update" id="upd-body" data-update-scope="server"/);
   assert.equal((about.match(/id="upd-body"/g) || []).length, 1);
   assert.doesNotMatch(maintenance, /upd-body|upd-server|服务端自升级/);
@@ -303,7 +354,8 @@ test("disabled self-update hides only its region and recovers without hiding pro
   assert.equal(root.style.display, "none");
   assert.equal(h.run("S.upd.disabled"), true);
   assert.match(h.html, /Zephyr HiFi Kit/);
-  assert.match(h.html, /id="settings-about-version"/);
+  assert.match(h.html, /id="upd-body"/);
+  assert.doesNotMatch(h.html, /settings-about-version/);
 
   h.fetchHandler = () => response({ server: { state: "idle", current: "0.83", latest: "0.85", available: true, auto_apply: false, feed_url: "" } });
   await h.run("refreshUpdate()");
@@ -312,86 +364,70 @@ test("disabled self-update hides only its region and recovers without hiding pro
   assert.match(h.elements.get("#upd-server").innerHTML, /0\.83/);
 });
 
-test("about refresh reads the root metrics version while locked, without terminal or music requests", async () => {
+test("about refresh reads update status while locked, without metrics, terminal or music requests", async () => {
   const h = harness(); h.open("about");
+  h.run("refreshKeys=async()=>{};refreshCatalog=async()=>{};settingsRefreshFolders=async()=>{};settingsRefreshMaintenance=async()=>{}");
+  h.fetchHandler = route => {
+    if (route === "/api/v1/settings/session") return response({ configured: true, authenticated: false, can_setup: false, secure_context: true });
+    if (route === "/api/v1/update/status") return updateStatus({ current: "0.85" });
+    throw new Error(`unexpected route ${route}`);
+  };
   await h.run("refreshSettings()");
-  assert.equal(h.version(), h.metrics.version);
   assert.equal(h.run("settingsAdmin()"), false);
   const routes = h.calls.map(c => c.route);
-  assert.ok(routes.includes("/api/v1/settings/session"));
-  assert.ok(routes.includes("/metrics/server"));
-  assert.ok(routes.includes("/api/v1/update/status"));
+  assert.deepEqual(routes, ["/api/v1/settings/session", "/api/v1/update/status"]);
   assert.ok(h.calls.every(c => c.method === "GET"));
-  assert.ok(!routes.some(r => /\/play|\/queue|\/tracks/.test(r)));
-  assert.doesNotMatch(fs.readFileSync(path.join(assets, "settings.js"), "utf8"), /0\.4\.3/);
+  assert.match(h.elements.get("#upd-server").innerHTML, /v0\.85/);
+  assert.match(h.html, /Zephyr HiFi Kit/);
+  assert.doesNotMatch(h.html, /settings-about-version/);
 });
 
-test("missing or invalid version clears a prior version instead of reusing cached metrics", async () => {
-  for (const metrics of [null, {}, { version: null }, { version: 43 }, { version: "" }, { version: " \n " }, { version: ["1.2.3"] }]) {
+test("invalid update status is unavailable without hiding product details and later recovers", async () => {
+  for (const payload of [null, {}, { server: null }]) {
     const h = harness(); h.open("about");
-    await h.run("refreshSettings()");
-    assert.equal(h.version(), h.metrics.version);
-    h.run("S.metrics={version:'cached-test-version'}");
-    h.metrics = metrics;
-    await h.run("ACT['settings-refresh']()");
-    assert.equal(h.version(), "未获取");
+    h.fetchHandler = route => {
+      if (route === "/api/v1/update/status") return response(payload);
+      throw new Error(`unexpected route ${route}`);
+    };
+    await h.run("refreshUpdate()");
+    const root = h.elements.get("#upd-body");
+    assert.equal(root.style.display, "");
+    assert.equal(h.run("S.upd.disabled"), false);
+    assert.match(root.innerHTML, /banner warn/);
+    assert.match(h.html, /Zephyr HiFi Kit/);
+    assert.doesNotMatch(h.html, /settings-about-version/);
+
+    h.fetchHandler = () => updateStatus({ current: "0.85" });
+    await h.run("refreshUpdate()");
+    assert.equal(h.elements.get("#upd-body").style.display, "");
+    assert.match(h.elements.get("#upd-server").innerHTML, /v0\.85/);
   }
 });
 
-test("network, HTTP and JSON errors show unavailable and refresh can recover", async () => {
-  for (const handler of [
-    () => { throw new Error("mock network failure"); },
-    () => ({ ok: false, status: 503 }),
-    () => ({ ok: true, json: async () => { throw new SyntaxError("mock invalid JSON"); } })
-  ]) {
-    const h = harness(); h.open("about");
-    await h.run("refreshSettings()");
-    h.metricsHandler = handler;
-    await h.run("ACT['settings-refresh']()");
-    assert.equal(h.version(), "未获取");
-    assert.match(h.html, /免责声明/);
-    h.metricsHandler = null;
-    h.metrics = { version: "  10.2.1-rc.2  " };
-    await h.run("ACT['settings-refresh']()");
-    assert.equal(h.version(), "10.2.1-rc.2");
-  }
-});
-
-test("server version is inserted as text, not HTML", async () => {
+test("server update version is inserted as text, not HTML", async () => {
   const h = harness(); h.open("about");
-  const el = h.elements.get("#settings-about-version");
-  Object.defineProperty(el, "innerHTML", { set() { assert.fail("version must not be inserted as HTML"); } });
-  h.metrics = { version: '<img src=x onerror="bad">' };
-  await h.run("refreshSettings()");
-  assert.equal(h.version(), h.metrics.version);
+  h.fetchHandler = () => updateStatus({ current: '<img src=x onerror="bad">', latest: '<img src=x onerror="bad">' });
+  await h.run("refreshUpdate()");
+  const html = h.elements.get("#upd-server").innerHTML;
+  assert.match(html, /&lt;img src=x onerror=&quot;bad&quot;&gt;/);
+  assert.doesNotMatch(html, /<img src=x/);
 });
 
-test("late metrics success or failure cannot replace a newer refresh", async () => {
-  for (const ok of [true, false]) {
-    const h = harness(); h.open("about");
-    const started = deferred(), pending = deferred();
-    h.metricsHandler = () => { started.resolve(); return pending.promise; };
-    const old = h.run("refreshSettings()"); await started.promise;
-    h.metricsHandler = null; h.metrics = { version: "new-test-version" };
-    await h.run("refreshSettings()");
-    pending.resolve(ok ? response({ version: "old-test-version" }) : { ok: false, status: 503 });
-    await old;
-    assert.equal(h.version(), "new-test-version");
-  }
-});
-
-test("late metrics cannot update a departed view or a newly rendered about page", async () => {
+test("late update status cannot update a departed or newly rendered about page", async () => {
   for (const returnToAbout of [false, true]) {
     const h = harness(); h.open("about");
     const started = deferred(), pending = deferred();
-    h.metricsHandler = () => { started.resolve(); return pending.promise; };
-    const el = h.elements.get("#settings-about-version");
-    const old = h.run("refreshSettings()"); await started.promise;
+    h.fetchHandler = route => {
+      if (route === "/api/v1/update/status") { started.resolve(); return pending.promise; }
+      throw new Error(`unexpected route ${route}`);
+    };
+    const old = h.run("refreshUpdate()"); await started.promise;
     h.run("setView('audit')");
     if (returnToAbout) h.open("about");
-    pending.resolve(response({ version: "stale-test-version" })); await old;
-    assert.equal(el.textContent, "未获取");
-    if (returnToAbout) assert.equal(h.version(), "未获取");
+    pending.resolve(updateStatus({ current: "stale-test-version" })); await old;
+    const html = h.elements.get("#upd-server")?.innerHTML || "";
+    assert.doesNotMatch(html, /stale-test-version/);
+    if (returnToAbout) assert.doesNotMatch(html, /v0\.85/);
   }
 });
 

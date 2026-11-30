@@ -48,7 +48,7 @@ function settingsTranslatedList(items, columns) {
 const SETTINGS = {
   section: "profile", session: null, sessionError: "", authBusy: false,
   epoch: 0, refreshSeq: 0, sessionSeq: 0, authSeq: 0, busy: new Set(), mounts: [], counts: new Map(),
-  maintenance: null, metadataPreview: null, metadataSeq: 0, observer: null, pendingJump: ""
+  maintenance: null, metadataPreview: null, metadataSeq: 0, albumRegroupPreview: null, albumRegroupSeq: 0, observer: null, pendingJump: ""
 };
 const SETTINGS_SECTIONS = settingsTranslatedList([
   ["profile", "管理员与偏好", "user"],
@@ -332,7 +332,6 @@ async function refreshSettings() {
     () => typeof refreshExperienceProfile === "function" ? refreshExperienceProfile(current) : null,
     () => refreshKeys(),
     () => refreshCatalog(),
-    () => settingsRefreshAbout(current),
     () => settingsRefreshFolders(current),
     () => settingsRefreshMaintenance(current),
     () => $("#settings-content-about") ? refreshUpdate() : null,
@@ -515,7 +514,7 @@ function settingsAboutShell() {
     ["ZAT", "Zephyr HiFi Kit 自有音频传输实现，随本项目源代码公开，采用 MIT 许可。"]
   ];
   return settingsHTML`<section class="card"><h3>${icon("music", 17)} Zephyr HiFi Kit</h3><p>和风HiFi音乐播放套件</p>
-      <p>服务端版本：<strong id="settings-about-version" class="mono" role="status" aria-live="polite">未获取</strong></p>
+      <p>${esc(settingsT("只为{name} 如沐和风，让音乐随心而动！", { name: settingsGreetName() }))}</p>
       <p><a href="https://www.zephyr.hk" target="_blank" rel="noopener noreferrer">官方网站</a> · <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit" target="_blank" rel="noopener noreferrer">源代码仓库</a></p>
       <div class="settings-about-update" id="upd-body" data-update-scope="server" role="region" aria-label="${esc(settingsT("服务端自升级"))}"><div id="upd-server"></div></div></section>
     <section class="card" aria-labelledby="settings-component-title"><h3 id="settings-component-title">${icon("speaker", 17)} 组件来源与获取渠道</h3><dl class="settings-component-list">${components.map(([name, source]) => settingsHTML`<div><dt>${esc(settingsT(name))}</dt><dd>${esc(settingsT(source))}</dd></div>`).join("")}</dl></section>
@@ -528,19 +527,17 @@ function settingsAboutShell() {
       <li><strong>合法使用：</strong>公开可获取不等于开源或可自由再分发；请遵守组件许可及适用法律，仅使用合法授权的音源与服务，并自行妥善备份数据。</li>
     </ul><p class="settings-small">Copyright (c) 2026 Zephyr HiFi Kit contributors</p></section>`;
 }
-async function settingsRefreshAbout(current) {
-  let version = "未获取";
-  try {
-    const metrics = await rootJson("/metrics/server");
-    if (typeof metrics?.version === "string" && metrics.version.trim()) version = metrics.version.trim();
-  } catch (e) { /* Keep the about page readable when server metrics are unavailable. */ }
-  if (!current()) return;
-  const el = $("#settings-about-version"); if (el) { el.textContent = version === "未获取" ? settingsT(version) : version; el.dataset.version = version === "未获取" ? "" : version; }
+// The about card greets the administrator by the name they chose on the profile
+// step; the server version is reported by the self-update block in the same card.
+function settingsGreetName() {
+  const name = typeof XP !== "undefined" ? XP.profile?.display_name?.trim() : "";
+  return name || settingsT("你");
 }
 
 function settingsMaintenanceShell() {
   return settingsHTML`<section class="card"><h3>音乐数据概况</h3><div id="settings-maintenance-counts" class="settings-count-grid">${settingsNote("解锁管理员后读取维护统计。")}</div></section>
     <section class="card"><h3>${icon("edit", 17)} ${settingsT("音乐分类整理")}</h3><p>${settingsT("只补齐曲库标签，不修改音频，不联网识别。")}</p><div class="settings-maintenance-row"><div><strong>${settingsT("未分类曲目整理")}</strong><p>${settingsT("预览专辑分组与未识别曲目；确认后回填。")}</p></div><span class="acts">${settingsButton("metadata-preview", "只读预览", { admin: true, task: "maintenance", icon: "eye" })}${settingsHTML`<button id="metadata-apply" type="button" class="btn danger sm" data-act="metadata-apply" data-settings-admin data-settings-task="maintenance" disabled>${settingsT("按预览整理…")}</button>`}</span></div><div id="metadata-organization-note" class="settings-small" role="status" aria-live="polite">${settingsT("先预览，确认后才会修改曲库。")}</div></section>
+    <section class="card"><h3>${icon("edit", 17)} ${settingsT("专辑重新分组")}</h3><p>${settingsT("按每张专辑的艺术家合并合辑卡片，只更新曲库分组，不修改音频或原始标签。")}</p><div class="settings-maintenance-row"><div><strong>${settingsT("合辑专辑分组回填")}</strong><p>${settingsT("先预览卡片数量变化；确认后回填，并同步收藏。")}</p></div><span class="acts">${settingsButton("album-regroup-preview", "预览重新分组", { admin: true, task: "maintenance", icon: "eye" })}<button id="album-regroup-apply" type="button" class="btn danger sm" data-act="album-regroup-apply" data-settings-admin data-settings-task="maintenance" data-settings-blocked="true" disabled>${settingsT("重新分组专辑…")}</button></span></div><div id="album-regroup-note" class="settings-small" role="status" aria-live="polite">${settingsT("先预览，确认后才会修改曲库。")}</div></section>
     <section class="card"><h3>${icon("edit", 17)} 标签编码修复</h3><div class="settings-maintenance-row"><div><strong>乱码标签回填</strong><p>仅修改损坏字段，原音频与曲目 ID 不变。</p></div><span class="acts">${settingsButton("text-repair-preview", "预览乱码修复", { icon: "eye" })}${settingsButton("text-repair-apply", "修复乱码标签…", { admin: true, task: "maintenance", className: "danger sm" })}</span></div><div id="text-repair-note" class="settings-small" role="status"></div></section>
     <div id="settings-maintenance-error" role="status" aria-live="polite"></div>
     <section class="card"><h3>${icon("download", 17)} 音乐数据备份</h3><p>包含音乐源配置、曲库、封面记录、播放列表与播放历史；不含凭据、终端身份、许可证、私钥或原音频。</p><p class="settings-small">封面文件不在 JSON 中；整机迁移请同时备份 artwork 目录。</p><p class="settings-small">备份可能包含目录与收听记录，请妥善保管。</p>${settingsButton("settings-backup", "下载音乐 JSON 备份", { admin: true, task: "maintenance", icon: "download", className: "primary" })}</section>
@@ -552,7 +549,7 @@ async function settingsRefreshMaintenance(current) {
   if (!settingsAdmin()) {
     SETTINGS.maintenance = null; settingsInvalidateMetadata(false);
     const el = $("#settings-maintenance-counts"); if (el) el.innerHTML = settingsNote("维护统计、备份、恢复与清理均需管理员解锁。");
-    settingsPaintMetadataOrganization();
+    settingsPaintMetadataOrganization(); settingsPaintAlbumRegroup();
     return;
   }
   // Paint the last known stats instantly; the fresh fetch replaces them in
@@ -630,7 +627,9 @@ async function settingsRestore() {
 function settingsInvalidateMetadata(repaint = true) {
   SETTINGS.metadataSeq++;
   SETTINGS.metadataPreview = null;
-  if (repaint && settingsHere()) settingsPaintMetadataOrganization();
+  SETTINGS.albumRegroupSeq++;
+  SETTINGS.albumRegroupPreview = null;
+  if (repaint && settingsHere()) { settingsPaintMetadataOrganization(); settingsPaintAlbumRegroup(); }
 }
 function settingsPaintMetadataOrganization() {
   const note = $("#metadata-organization-note"), apply = $("#metadata-apply"), preview = SETTINGS.metadataPreview;
@@ -700,6 +699,70 @@ async function settingsMetadataApply() {
     await settingsFailure(e, "settings-maintenance-error");
   } finally { SETTINGS.busy.delete("maintenance"); settingsApplyAccess(); }
 }
+function settingsAlbumRegroupValid(preview) {
+  return !!preview && ["updated", "albums_before", "albums_after", "favorite_migrated", "favorite_merged"].every(key => Number.isFinite(preview[key]) && preview[key] >= 0);
+}
+function settingsPaintAlbumRegroup() {
+  const note = $("#album-regroup-note"), apply = $("#album-regroup-apply"), preview = SETTINGS.albumRegroupPreview;
+  if (!note || !apply) return;
+  const ready = settingsAlbumRegroupValid(preview) && preview.updated > 0;
+  apply.dataset.settingsBlocked = ready ? "false" : "true";
+  settingsApplyAccess();
+  if (!preview) { note.innerHTML = settingsNote("先预览，确认后才会修改曲库。"); return; }
+  if (!settingsAlbumRegroupValid(preview)) { note.innerHTML = settingsNote("重新分组预览结果无效，请重新预览。", "err"); return; }
+  if (!preview.updated) { note.innerHTML = settingsNote("没有需要重新分组的专辑。"); return; }
+  note.innerHTML = settingsNote(settingsT("将更新 {updated} 首曲目的专辑分组；卡片由 {before} 张合并为 {after} 张，收藏迁移 {migrated} 项、合并 {merged} 项。", {
+    updated: settingsNumber(preview.updated), before: settingsNumber(preview.albums_before), after: settingsNumber(preview.albums_after),
+    migrated: settingsNumber(preview.favorite_migrated), merged: settingsNumber(preview.favorite_merged)
+  }));
+}
+async function settingsAlbumRegroupPreview() {
+  if (SETTINGS.busy.has("maintenance") || !settingsRequireAdmin()) return;
+  const epoch = SETTINGS.epoch, seq = ++SETTINGS.albumRegroupSeq;
+  SETTINGS.albumRegroupPreview = null; settingsPaintAlbumRegroup();
+  SETTINGS.busy.add("maintenance"); settingsApplyAccess(); settingsError("settings-maintenance-error", "");
+  try {
+    const preview = await api("GET", "/settings/maintenance/album-regroup-preview");
+    if (!settingsHere() || epoch !== SETTINGS.epoch || seq !== SETTINGS.albumRegroupSeq) return;
+    if (!settingsAlbumRegroupValid(preview)) throw new Error("重新分组预览结果无效，请重新预览。");
+    SETTINGS.albumRegroupPreview = preview;
+    settingsPaintAlbumRegroup();
+    settingsToast(settingsT("重新分组预览完成：{before} → {after} 张专辑卡片", { before: settingsNumber(preview.albums_before), after: settingsNumber(preview.albums_after) }), "ok");
+  } catch (e) {
+    if (!settingsHere() || epoch !== SETTINGS.epoch || seq !== SETTINGS.albumRegroupSeq) return;
+    SETTINGS.albumRegroupPreview = null; settingsPaintAlbumRegroup(); await settingsFailure(e, "settings-maintenance-error");
+  } finally { SETTINGS.busy.delete("maintenance"); settingsApplyAccess(); }
+}
+async function settingsAlbumRegroupApply() {
+  const preview = SETTINGS.albumRegroupPreview;
+  if (!settingsAlbumRegroupValid(preview) || !preview.updated) { settingsError("settings-maintenance-error", "请先运行只读预览。"); return; }
+  if (SETTINGS.busy.has("maintenance") || !settingsRequireAdmin()) return;
+  const epoch = SETTINGS.epoch, seq = SETTINGS.albumRegroupSeq;
+  SETTINGS.busy.add("maintenance"); settingsApplyAccess(); settingsError("settings-maintenance-error", "");
+  try {
+    const message = settingsT("将更新 {updated} 首曲目的专辑分组，卡片由 {before} 张合并为 {after} 张；收藏迁移 {migrated} 项、合并 {merged} 项。原始音频与原始标签不变。", {
+      updated: settingsNumber(preview.updated), before: settingsNumber(preview.albums_before), after: settingsNumber(preview.albums_after),
+      migrated: settingsNumber(preview.favorite_migrated), merged: settingsNumber(preview.favorite_merged)
+    });
+    const ok = await confirmDlg({ title: settingsT("确认重新分组专辑"), message, okText: settingsT("开始重新分组") });
+    if (!ok) { settingsPaintAlbumRegroup(); return; }
+    if (!settingsHere() || epoch !== SETTINGS.epoch || seq !== SETTINGS.albumRegroupSeq || !settingsRequireAdmin()) return;
+    await settingsEnsureIdle();
+    if (!settingsHere() || epoch !== SETTINGS.epoch || seq !== SETTINGS.albumRegroupSeq || !settingsRequireAdmin()) return;
+    const result = await api("POST", "/settings/maintenance/album-regroup", { confirm: "REGROUP" });
+    if (!settingsHere() || epoch !== SETTINGS.epoch || seq !== SETTINGS.albumRegroupSeq) return;
+    if (!result || !["updated", "albums", "favorite_migrated", "favorite_merged"].every(key => Number.isFinite(result[key]) && result[key] >= 0)) throw new Error("服务端未返回重新分组结果，请刷新状态核实后重试。");
+    SETTINGS.albumRegroupSeq++; SETTINGS.albumRegroupPreview = null; settingsPaintAlbumRegroup();
+    settingsToast(settingsT("已重新分组 {updated} 首曲目，形成 {albums} 张专辑卡片；收藏迁移 {migrated} 项、合并 {merged} 项。", {
+      updated: settingsNumber(result.updated), albums: settingsNumber(result.albums), migrated: settingsNumber(result.favorite_migrated), merged: settingsNumber(result.favorite_merged)
+    }), "ok");
+    await refreshSettings();
+  } catch (e) {
+    if (!settingsHere() || epoch !== SETTINGS.epoch || seq !== SETTINGS.albumRegroupSeq) return;
+    await settingsFailure(e, "settings-maintenance-error");
+  } finally { SETTINGS.busy.delete("maintenance"); settingsApplyAccess(); }
+}
+
 async function settingsTextRepairPreview() {
   const note = $("#text-repair-note");
   if (note) note.innerHTML = settingsNote("正在预览…");
@@ -801,14 +864,12 @@ function settingsLanguageChanged() {
     } else if (id === "devices") {
       terminalCenterLanguageChanged();
     } else if (id === "about") {
-      const version = $("#settings-about-version")?.dataset.version;
       const update = $("#upd-body");
       old.replaceChildren(...fresh.childNodes);
       if (update) {
         $("#upd-body")?.replaceWith(update);
         update.setAttribute("aria-label", settingsT("服务端自升级"));
       }
-      if (version) { const t = $("#settings-about-version"); if (t) { t.textContent = version; t.dataset.version = version; } }
       paintUpdateServer();
     } else {
       old.replaceChildren(...fresh.childNodes);
@@ -836,6 +897,8 @@ Object.assign(ACT, {
   "settings-cleanup": ds => settingsCleanup(ds.kind),
   "metadata-preview": () => settingsMetadataPreview(),
   "metadata-apply": () => settingsMetadataApply(),
+  "album-regroup-preview": () => settingsAlbumRegroupPreview(),
+  "album-regroup-apply": () => settingsAlbumRegroupApply(),
   "text-repair-preview": () => settingsTextRepairPreview(),
   "text-repair-apply": () => settingsTextRepairApply()
 });

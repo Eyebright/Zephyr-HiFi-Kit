@@ -10,9 +10,13 @@ import (
 	"mime/multipart"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"hifihub/server/internal/repo"
+	"hifihub/server/internal/signature"
 )
 
 const importRoonFixture = "QlpoOTFBWSZTWesMnCQAAQP/gcOQEABoYf+AFqmbAH/lnkAAKIAIMAEYKhpQJgJgAmjEwAAammMBoDQAAaaDQDQBoEUkmag1NMmmCaA0epoeUMhtS/h3e2Yzmoio90isgBjEip17ZyiFdkog6SWuMaTepIESSctfRbTUnFJ0N0HHsvnmy3bF7Y5VNYmmASzhZb35xLBNshOnNRk3JCQkV0pBZBNMshMKU6JTTyJGJIxm+dGGsxk5Q4hKUok0iZCJxTKyqpIhMAlTCUpo3wEEYLougbYtyTwfHX/VTwcQrF5ClHRWmExiAxIDRSExxDfMgPyLZA587UrPtYTjIZ6x0pq9f5DPWlOVL8t6bNygOxdyRThQkOsMnCQ="
@@ -112,6 +116,66 @@ func TestImportUploadEnforceRequiresSignature(t *testing.T) {
 	if s != http.StatusBadRequest || mustJSON(t, body)["code"] != "artifact_rejected" {
 		t.Fatalf("unsigned retry: %d %s", s, body)
 	}
+}
+
+// TestImportUploadAutoSignsUnsignedArtifact covers the enforce-mode path where
+// the operator supplies no signature: the server signs with its instance key and
+// the committed artifact still verifies against the same keyring.
+func TestImportUploadAutoSignsUnsignedArtifact(t *testing.T) {
+	if _, err := exec.LookPath("gpg"); err != nil {
+		t.Skip("gpg not installed")
+	}
+	base, _, dir, a := setupFullAPI(t, "enforce")
+	home := shortKeyring(t)
+	verifier := signature.New("enforce", home)
+	a.repo = repo.New(filepath.Join(dir, "artifacts"), verifier, repo.WithSigner(signature.NewSigner("enforce", home, "")))
+	doJSON(t, "POST", base+"/apps", map[string]any{"app_id": "roonbridge", "name": "Roon Bridge", "category": "renderer"})
+	artifact, _ := base64.StdEncoding.DecodeString(importRoonFixture)
+	s, body := doImportUpload(t, base, "roonbridge", "RoonBridge_linuxarmv8.tar.bz2", artifact, nil)
+	if s != http.StatusOK {
+		t.Fatalf("analyze: %d %s", s, body)
+	}
+	analysis := mustJSON(t, body)
+	if analysis["signature_auto_sign"] != true {
+		t.Fatalf("auto-sign not advertised: %s", body)
+	}
+	s, body = doJSON(t, "POST", base+"/apps/roonbridge/versions/import-upload/commit", map[string]any{
+		"token": analysis["token"], "version": analysis["version"], "arch": analysis["arch"], "format": analysis["format"],
+		"units": analysis["units"], "deps_pkgs": analysis["deps_pkgs"],
+	})
+	if s != http.StatusCreated {
+		t.Fatalf("auto-signed commit: %d %s", s, body)
+	}
+	v := mustJSON(t, body)
+	if v["signed"] != true {
+		t.Fatalf("version not marked signed: %s", body)
+	}
+	artPath := filepath.Join(dir, "artifacts", filepath.FromSlash(v["artifact_path"].(string)))
+	sigPath := filepath.Join(dir, "artifacts", filepath.FromSlash(v["signature"].(string)))
+	armor, err := os.ReadFile(sigPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(armor, []byte("-----BEGIN PGP SIGNATURE-----")) {
+		t.Fatalf("stored signature is not an armored gpg signature: %q", armor)
+	}
+	if err := verifier.Verify(artPath, sigPath); err != nil {
+		t.Fatalf("auto signature does not verify: %v", err)
+	}
+}
+
+// shortKeyring returns an isolated GPG keyring location. The gpg shipped with Git
+// for Windows refuses to start gpg-agent when its socket path exceeds roughly 100
+// characters, which t.TempDir() does by nesting the test name and its counter
+// under the Windows TEMP directory, so the keyring lives directly in TEMP.
+func shortKeyring(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp(os.TempDir(), "hfg")
+	if err != nil {
+		t.Skipf("cannot create a short keyring path: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
 }
 
 func TestImportUploadCommitSupplementsSignature(t *testing.T) {

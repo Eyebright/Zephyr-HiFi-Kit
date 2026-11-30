@@ -359,6 +359,53 @@ func TestReadTagsID3EncodingsAndVersions(t *testing.T) {
 	}
 }
 
+func TestReadTagsID3BOMlessUTF16(t *testing.T) {
+	// Coding 1 without a byte-order mark is what Windows taggers write; the
+	// coding itself already declares UTF-16, so the default order is
+	// little-endian instead of guessing UTF-16BE.
+	units := utf16.Encode([]rune("伤痕"))
+	payload := []byte{1}
+	for _, u := range units {
+		payload = binary.LittleEndian.AppendUint16(payload, u)
+	}
+	leData := id3Tag(3, 0, id3Frame(3, "TIT2", payload))
+	got, err := readTags(bytes.NewReader(leData), int64(len(leData)), EncodingAuto)
+	if err != nil || got.Title != "伤痕" {
+		t.Fatalf("BOM-less UTF-16LE tags = %+v, %v", got, err)
+	}
+	be := []byte{2}
+	for _, u := range units {
+		be = binary.BigEndian.AppendUint16(be, u)
+	}
+	beData := id3Tag(3, 0, id3Frame(3, "TIT2", be))
+	got, err = readTags(bytes.NewReader(beData), int64(len(beData)), EncodingAuto)
+	if err != nil || got.Title != "伤痕" {
+		t.Fatalf("UTF-16BE tags = %+v, %v", got, err)
+	}
+}
+
+func TestReadTagsID3v23FrameUnsynchronisation(t *testing.T) {
+	frame := id3Frame(3, "TIT2", []byte{0, 'A', 0xff, 0x00, 'B'})
+	frame[9] = 0x20 // v2.3 per-frame unsynchronisation, not a status byte
+	data := id3Tag(3, 0, frame)
+	got, err := readTags(bytes.NewReader(data), int64(len(data)), EncodingAuto)
+	if err != nil || got.Title != "AÿB" {
+		t.Fatalf("unsynchronised frame = %+v, %v; want AÿB", got, err)
+	}
+}
+
+func TestRemoveUnsynchronisationKeepsMarkers(t *testing.T) {
+	for _, tc := range [][2][]byte{
+		{{0x41, 0xff, 0x00, 0x42}, {0x41, 0xff, 0x42}},
+		{{0x41, 0xff, 0x00, 0x00, 0x42}, {0x41, 0xff, 0x00, 0x42}},
+		{{0x41, 0x00, 0x42}, {0x41, 0x00, 0x42}},
+	} {
+		if got := removeUnsynchronisation(tc[0]); !bytes.Equal(got, tc[1]) {
+			t.Errorf("removeUnsynchronisation(%v) = %v, want %v", tc[0], got, tc[1])
+		}
+	}
+}
+
 func TestReadTagsAIFFNativeAndMP3V1(t *testing.T) {
 	aiff := taggedAIFF(iffChunk("NAME", []byte("Native title")), iffChunk("AUTH", []byte("Native artist")), iffChunk("ANNO", []byte("Not an album")))
 	got, err := readTags(bytes.NewReader(aiff), int64(len(aiff)), EncodingAuto)
@@ -521,6 +568,47 @@ func TestReadTagsMP4AndOgg(t *testing.T) {
 				t.Fatalf("tags = %+v, %v; want %+v", got, err, expected)
 			}
 		})
+	}
+}
+
+func TestReadTagsCompilationFlags(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		data  []byte
+		want  bool
+		title string
+	}{
+		{"id3 TCMP", taggedWAV(wavChunk("id3 ", id3Tag(3, 0,
+			id3Frame(3, "TCMP", []byte{0, '1'}),
+			id3Frame(3, "TIT2", append([]byte{3}, []byte("Sampler")...))))), true, "Sampler"},
+		{"id3 TCMP zero", taggedWAV(wavChunk("id3 ", id3Tag(3, 0,
+			id3Frame(3, "TCMP", []byte{0, '0'}),
+			id3Frame(3, "TIT2", append([]byte{3}, []byte("Album")...))))), false, "Album"},
+		{"vorbis COMPILATION", append(flacHead(), flacBlock(4, true,
+			vorbisComments("TITLE=Sampler", "COMPILATION=1"))...), true, "Sampler"},
+		{"vorbis COMPILATION false", append(flacHead(), flacBlock(4, true,
+			vorbisComments("TITLE=Album", "COMPILATION=false"))...), false, "Album"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := readTags(bytes.NewReader(tc.data), int64(len(tc.data)), EncodingAuto)
+			if err != nil || got.Title != tc.title || got.Compilation != tc.want {
+				t.Fatalf("tags = %+v, %v; want title %q compilation %v", got, err, tc.title, tc.want)
+			}
+		})
+	}
+}
+
+func TestReadTagsWAVOversizedID3KeepsInfo(t *testing.T) {
+	// RIFF records the id3 chunk with its pictures and padding, so the length is
+	// routinely larger than the text budget. The INFO chunk that follows it must
+	// still be read.
+	tag := id3Tag(3, 0, id3Frame(3, "TIT2", append([]byte{3}, []byte("ID3 Title")...)))
+	oversized := wavChunk("id3 ", append(tag, make([]byte, maxTagBytes)...))
+	info := append([]byte("INFO"), wavChunk("IART", []byte("艺术家"))...)
+	data := taggedWAV(oversized, wavChunk("LIST", info))
+	got, err := readTags(bytes.NewReader(data), int64(len(data)), EncodingAuto)
+	if err != nil || got.Title != "ID3 Title" || got.Artist != "艺术家" {
+		t.Fatalf("tags after oversized id3 = %+v, %v", got, err)
 	}
 }
 

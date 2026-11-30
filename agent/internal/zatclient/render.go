@@ -157,15 +157,18 @@ func (s *session) snapshotLocked() Snapshot {
 		trackID = s.setup.TrackID
 	}
 	rate := s.setup.Rate
+	outputRate := 0
 	if s.device == "" {
 		rate = 0
 	} else if s.actualRate > 0 {
-		rate = s.actualRate
+		outputRate = s.actualRate
 	}
 	return Snapshot{
 		Connected: true, State: string(s.state), SessionID: s.sessionID,
 		TrackID: trackID, Title: s.meta.Title, Artist: s.meta.Artist, Album: s.meta.Album,
-		DurationMS: s.meta.DurationMS, Codec: s.meta.Codec, Rate: rate, Channels: s.setup.Channels,
+		DurationMS: s.meta.DurationMS, Codec: s.meta.Codec, Rate: rate, OutputRate: outputRate,
+		Channels:   s.setup.Channels,
+		SourceRate: s.meta.SourceRate, SourceBits: s.meta.SourceBits, BitRate: s.meta.BitRate,
 		PTS: s.pts, BufferMS: s.bufferMSLocked(), Volume: s.volume, ALSADevice: s.device,
 		PrefDevice: s.c.PreferredDevice(), Detail: s.detail, MQA: s.setup.MQA, DoP: s.setup.DoP,
 		DSDRate: s.setup.DSDRate, BitPerfect: s.bitPerfect,
@@ -288,6 +291,7 @@ func (s *session) renderLoop() {
 				pcm = applyVolume(chunk.pcm, format, vol)
 			}
 			err := p.Write(pcm)
+			s.refreshActualRate(p)
 			s.addQueued(-int64(len(chunk.pcm)))
 			if err != nil {
 				if _, usb := p.(*usbplayer.Player); usb && usbDeviceGone(err) {
@@ -309,6 +313,7 @@ func (s *session) renderLoop() {
 					continue
 				}
 				_ = s.write(zat.TypeError, zat.Error{SessionID: s.sessionID, Code: zat.ErrUnderrun, Detail: err.Error(), Fatal: false})
+				s.publish()
 				continue
 			}
 			s.mu.Lock()
@@ -354,13 +359,37 @@ func (s *session) openPlayer(setup zat.Setup, device string) (player.Player, str
 			res = openResult{err: np.Open(setup.Format, setup.Rate, setup.Channels, outputDevice)}
 		}
 	}
-	res.opened = zat.OpenedParams{Format: setup.Format, Rate: setup.Rate, Channels: setup.Channels}
 	if res.err == nil {
-		if opened, ok := np.(interface{ OpenedParams() zat.OpenedParams }); ok {
-			res.opened = opened.OpenedParams()
-		}
+		res.opened = openedParams(np, setup)
 	}
 	return np, outputDevice, res
+}
+
+func openedParams(np player.Player, setup zat.Setup) zat.OpenedParams {
+	opened := zat.OpenedParams{Format: setup.Format, Rate: setup.Rate, Channels: setup.Channels}
+	if params, ok := np.(interface{ OpenedParams() zat.OpenedParams }); ok {
+		opened = params.OpenedParams()
+	}
+	if actual, ok := np.(interface{ ActualSampleRate() int }); ok {
+		if rate := actual.ActualSampleRate(); rate > 0 {
+			opened.Rate = rate
+		}
+	}
+	return opened
+}
+
+func (s *session) refreshActualRate(p player.Player) {
+	actual, ok := p.(interface{ ActualSampleRate() int })
+	if !ok {
+		return
+	}
+	rate := actual.ActualSampleRate()
+	if rate <= 0 {
+		return
+	}
+	s.mu.Lock()
+	s.actualRate = rate
+	s.mu.Unlock()
 }
 
 func (s *session) renderCommand(ctx context.Context, kind renderCmdKind) (openResult, error) {
@@ -643,7 +672,7 @@ func (s *session) statusLoop(ctx context.Context) {
 			sid := s.sessionID
 			st := zat.Status{
 				SessionID: sid, State: string(s.state), PTS: s.pts,
-				BufferMS: s.bufferMSLocked(), ALSADevice: s.device,
+				BufferMS: s.bufferMSLocked(), ALSADevice: s.device, OutputRate: s.actualRate,
 				PrefDevice:  s.c.PreferredDevice(),
 				ALSADevices: hws, ALSADeviceInfo: info, Caps: caps,
 			}

@@ -38,6 +38,10 @@ type Snapshot struct {
 	DurationMS int    `json:"duration_ms,omitempty"`
 	Codec      string `json:"codec,omitempty"`
 	Rate       int    `json:"rate,omitempty"`
+	OutputRate int    `json:"output_rate,omitempty"`
+	SourceRate int    `json:"source_rate,omitempty"`
+	SourceBits int    `json:"source_bits,omitempty"`
+	BitRate    int    `json:"bit_rate,omitempty"`
 	Channels   int    `json:"channels,omitempty"`
 	PTS        uint64 `json:"pts"`
 	BufferMS   int    `json:"buffer_ms"`

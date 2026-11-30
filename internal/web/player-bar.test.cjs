@@ -902,6 +902,26 @@ test("queue jump and playlist add append to the selected device", async t => {
   assert.deepEqual(h.posts().at(-1), { method: "POST", route: "/nodes/a/queue/batch", body: { track_ids: ["song-a", "song-b"], next: false, device_key: "a::hw:1" } });
 });
 
+test("double-clicking a console queue row plays that track without hijacking row buttons", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  const rows = h.el("ply-qlist").querySelectorAll(".q-row");
+  assert.equal(rows.length, 2);
+  assert.equal(rows[1].dataset.connected, "1");
+
+  await h.run(`onQueueDoubleClick({target: $('#ply-qlist').querySelectorAll('.q-row')[1].querySelector('.q-title'), preventDefault(){}})`);
+  assert.deepEqual(h.posts().at(-1), { method: "POST", route: deviceRoute("a", "queue/jump"), body: { index: 1 } });
+
+  h.calls.length = 0;
+  await h.run(`onQueueDoubleClick({target: $('#ply-qlist').querySelectorAll('.q-row')[1].querySelector('[data-act="queue-remove"]'), preventDefault(){ throw new Error('button double-click must be ignored'); }})`);
+  assert.equal(h.posts().length, 0);
+
+  h.run("S.play['a::hw:1'].connected=false; paintPlayerLive()");
+  assert.equal(h.run("playerBarConnected()"), false);
+  assert.equal(h.el("ply-qlist").querySelectorAll(".q-row")[1].dataset.connected, "0");
+  await h.run(`onQueueDoubleClick({target: $('#ply-qlist').querySelectorAll('.q-row')[1].querySelector('.q-title'), preventDefault(){ throw new Error('disconnected row must be ignored'); }})`);
+  assert.equal(h.posts().length, 0);
+});
+
 test("add tracks toggle reflects panel expansion through repaints and language changes", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
   const btn = h.el("ply-add-toggle"), panel = h.el("ply-add");

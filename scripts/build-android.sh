@@ -4,7 +4,7 @@
 # Cross-builds the Go c-shared core (libzatagent.so) with the NDK clang toolchain
 # and the AAudio backend, places it in the app's jniLibs, then assembles the
 # Kotlin shell with Gradle. Requires: Go, Android NDK (r26+), Android SDK,
-# JDK 17 and Gradle 8.7+ on PATH (the CI android job provisions these).
+# JDK 17, Gradle 8.7+ and Python 3 on PATH (the CI android job provisions these).
 #
 #   ANDROID_NDK_HOME=/opt/android-ndk ANDROID_HOME=/opt/android-sdk \
 #     sh scripts/build-android.sh
@@ -17,7 +17,7 @@ set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$ROOT"
 
-VERSION="${VERSION:-0.85}"
+VERSION="${VERSION:-0.86}"
 case "$VERSION" in
   [0-9]*) ;;
   *) echo "version must start with a digit" >&2; exit 1 ;;
@@ -102,5 +102,48 @@ APK="$ROOT/android/app/build/outputs/apk/release/app-release.apk"
 [ -f "$APK" ] || { echo "!! APK not produced at $APK" >&2; exit 1; }
 mkdir -p "$ROOT/release"
 cp "$APK" "$DEST"
+
+SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+[ -d "$SDK/build-tools" ] || { echo "!! set ANDROID_HOME to the Android SDK root" >&2; exit 1; }
+APKSIGNER=$(find "$SDK/build-tools" -name apksigner -type f 2>/dev/null | sort -V | tail -n 1)
+[ -n "$APKSIGNER" ] || { echo "!! apksigner not found under $SDK/build-tools" >&2; exit 1; }
+CERTS=$("$APKSIGNER" verify --print-certs "$DEST")
+[ "$(printf '%s\n' "$CERTS" | grep -c '^Signer #')" = 1 ] || {
+  echo "!! APK must have exactly one signer" >&2; exit 1;
+}
+CERT_SHA256=$(printf '%s\n' "$CERTS" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+[ -n "$CERT_SHA256" ] || { echo "!! unable to read APK signing certificate" >&2; exit 1; }
+NOTES_FILE="$ROOT/release/android-$VERSION.notes.txt"
+python3 - "$DEST" "$VERSION" "$CERT_SHA256" "$NOTES_FILE" "$ABIS" "$ROOT/release/android-update.json" <<'PY'
+import hashlib
+import json
+import pathlib
+import sys
+
+apk = pathlib.Path(sys.argv[1])
+version = sys.argv[2]
+cert = sys.argv[3]
+notes_file = pathlib.Path(sys.argv[4])
+abis = sys.argv[5].split()
+out = pathlib.Path(sys.argv[6])
+parts = [int(p) for p in version.split(".")]
+if len(parts) not in (2, 3) or any(p < 0 or p > 99 for p in parts):
+    raise SystemExit("version must have two or three numeric parts in 0..99")
+code = parts[0] * 1000 + parts[1] * 100 + (parts[2] if len(parts) == 3 else 0)
+manifest = {
+    "package_name": "hk.zephyr.terminal",
+    "version_name": version,
+    "version_code": code,
+    "apk_name": apk.name,
+    "size": apk.stat().st_size,
+    "sha256": hashlib.sha256(apk.read_bytes()).hexdigest(),
+    "signing_cert_sha256": cert.lower(),
+    "abis": abis,
+    "release_notes": notes_file.read_text(encoding="utf-8").strip() if notes_file.exists() else "",
+}
+out.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+PY
+
 echo "== done: $DEST =="
-ls -la "$DEST"
+echo "== update manifest: $ROOT/release/android-update.json =="
+ls -la "$DEST" "$ROOT/release/android-update.json"

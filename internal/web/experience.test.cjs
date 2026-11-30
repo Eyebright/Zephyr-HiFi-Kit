@@ -1429,7 +1429,7 @@ test("settings translation retains embedded async roots and repaints cached auth
       const content = section === "authorization" ? [languageTree("note"), languageTree("grid", [languageTree("#lic-card"), languageTree("#gpg-card")]), languageTree("banner")]
         : section === "packages" ? [languageTree("note"), languageTree("sources"), languageTree("apps", [languageTree(".sec-head"), languageTree("#cat-apps")]), languageTree("#bom-report"), languageTree("boms", [languageTree(".sec-head"), languageTree("#cat-boms")])]
           : section === "maintenance" ? [languageTree("#settings-maintenance-counts")]
-            : [languageTree("product", [languageTree("#settings-about-version"), languageTree("update", [languageTree("#upd-body", [languageTree("#upd-server")])])])];
+            : [languageTree("product", [languageTree("update", [languageTree("#upd-body", [languageTree("#upd-server")])])])];
       return languageTree("#settings-page", [languageTree(".page-head"), languageTree("#settings-admin"), languageTree(".settings-anchors"), languageTree(".settings-section-heading"), languageTree("#settings-content-" + section, content)]);
     };
     const page = fixture(), query = h.document.querySelector, queryAll = h.document.querySelectorAll;
@@ -1438,8 +1438,6 @@ test("settings translation retains embedded async roots and repaints cached auth
     h.document.querySelectorAll = selector => { const inner = strip(selector); if (inner === null) return queryAll(selector); const node = page.querySelector(inner); return node ? [node] : []; };
     const retainedIDs = section === "authorization" ? ["#lic-card", "#gpg-card"] : section === "packages" ? ["#cat-apps", "#cat-boms", "#bom-report"] : section === "about" ? ["#upd-body", "#upd-server"] : [];
     const retained = retainedIDs.map(id => page.querySelector(id));
-    const version = page.querySelector("#settings-about-version");
-    if (version) { version.textContent = "1.2.3"; version.dataset.version = "1.2.3"; }
     const admin = page.querySelector("#settings-admin"), content = page.querySelector("#settings-content-" + section);
     const snapshot = h.run("JSON.stringify([S,SETTINGS.epoch,SETTINGS.refreshSeq,SETTINGS.session,Array.from(SETTINGS.busy),SETTINGS.maintenance])");
     for (const locale of ["en", "zh-TW", "zh-CN"]) {
@@ -1455,12 +1453,6 @@ test("settings translation retains embedded async roots and repaints cached auth
       assert.equal(page.querySelector("#settings-admin"), admin);
       assert.equal(admin["aria-label"], h.run("settingsT('管理员解锁')"));
       for (const [index, id] of retainedIDs.entries()) assert.equal(page.querySelector(id), retained[index], id + " must survive a language repaint");
-      if (version) {
-        const paintedVersion = page.querySelector("#settings-about-version");
-        assert.notEqual(paintedVersion, version);
-        assert.equal(paintedVersion.textContent, "1.2.3");
-        assert.equal(paintedVersion.dataset.version, "1.2.3");
-      }
       for (const [index, old] of oldPackageHeads.entries()) assert.notEqual(retained[index].parentElement.querySelector(".sec-head"), old);
       const painted = section === "maintenance" ? page.querySelector("#settings-maintenance-counts").innerHTML : section === "about" ? page.querySelector("#upd-server").innerHTML : retained[0].innerHTML;
       const label = section === "maintenance" ? h.run("settingsT('音乐源')") : section === "about" ? "1.2.3" : h.run(section === "authorization" ? "appT('m430')" : "appT('m375')");
@@ -1485,6 +1477,34 @@ test("assets order keeps experience between settings and terminal-center", () =>
   assert.ok(html.indexOf('src="/settings.js"') < html.indexOf('src="/experience.js"'));
   assert.ok(html.indexOf('src="/experience.js"') < html.indexOf('src="/terminal-center.js"'));
   assert.match(html, /id="onboarding-root"/); assert.match(html, /aria-controls="sidebar" aria-expanded="false"/);
+});
+
+test("album groups use the server group artist and keep localized various artists out of identities", () => {
+  const h = harness();
+  h.run(`S.tracks = [
+    { artist: '孙露', album_artist: '', album_group_artist: 'Various Artists', album: 'HIFI试音极品1·完美女声精选', duration_ms: 1 },
+    { artist: '陈瑞', album_artist: '', album_group_artist: 'Various Artists', album: 'HIFI试音极品1·完美女声精选', duration_ms: 1 },
+    { artist: '群星', album_artist: 'Various Artists', album_group_artist: '', album: 'Legacy Compilation', duration_ms: 1 },
+    { artist: '群星', album_artist: 'Various Artists', album_group_artist: '', album: 'Legacy Compilation', duration_ms: 1 },
+    { artist: '甲', album_artist: '甲', album_group_artist: '甲', album: '同名专辑', duration_ms: 1 },
+    { artist: '乙', album_artist: '乙', album_group_artist: '乙', album: '同名专辑', duration_ms: 1 },
+    { artist: '无专辑', album: '', duration_ms: 1 }
+  ];`);
+  const groups = JSON.parse(h.run("JSON.stringify(albumGroups().filter(g => g.album).map(g => [g.artist, g.album, g.tracks.length]))"));
+  assert.deepEqual(groups, [
+    ["Various Artists", "HIFI试音极品1·完美女声精选", 2],
+    ["Various Artists", "Legacy Compilation", 2],
+    ["乙", "同名专辑", 1],
+    ["甲", "同名专辑", 1]
+  ].sort((a, b) => String(a[0]).localeCompare(String(b[0]), "zh") || String(a[1]).localeCompare(String(b[1]), "zh")));
+  assert.equal(h.run("ovLibAlbumCount(S.tracks)"), 4);
+  assert.equal(h.run("albumKey(albumGroups().find(g => g.album === 'HIFI试音极品1·完美女声精选'))"), JSON.stringify(["Various Artists", "HIFI试音极品1·完美女声精选"]));
+  assert.equal(h.run("artistLabel('Various Artists')"), "群星");
+  assert.match(h.run("albumCard(albumGroups().find(g => g.album === 'HIFI试音极品1·完美女声精选'), 0, false)"), /al-artist[^>]*>群星<\/div>/);
+  assert.match(h.run("ovAlbumCard(albumGroups().find(g => g.album === 'HIFI试音极品1·完美女声精选'))"), /data-name="Various Artists"[^>]*>群星<\/button>/);
+  h.run("I18n.setPreference('en')");
+  assert.equal(h.run("artistLabel('Various Artists')"), "Various Artists");
+  assert.equal(h.run("albumKey(albumGroups().find(g => g.album === 'HIFI试音极品1·完美女声精选'))"), JSON.stringify(["Various Artists", "HIFI试音极品1·完美女声精选"]));
 });
 
 test("new albums sort by the latest added track, cache groups and cap at 45", () => {

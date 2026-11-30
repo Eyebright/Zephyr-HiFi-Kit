@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"net"
 	"net/http"
 	"time"
 )
@@ -211,14 +212,23 @@ func writeError(w http.ResponseWriter, status int, err error) {
 
 // ServeConsole runs the console HTTP server on addr until ctx is cancelled.
 func ServeConsole(ctx context.Context, c *Core, addr string) error {
-	srv := &http.Server{Addr: addr, Handler: Handler(c)}
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return err
+	}
+	return ServeConsoleListener(ctx, c, ln)
+}
+
+// ServeConsoleListener serves on an already-bound listener so bind failures surface before WebView navigation.
+func ServeConsoleListener(ctx context.Context, c *Core, ln net.Listener) error {
+	srv := &http.Server{Handler: Handler(c)}
 	go func() {
 		<-ctx.Done()
 		shCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		_ = srv.Shutdown(shCtx)
 	}()
-	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+	if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
 		return err
 	}
 	return nil

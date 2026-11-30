@@ -123,6 +123,7 @@ type Status struct {
 	Underruns    int    `json:"underruns"`
 	ALSADevice   string `json:"alsa_device"`
 	PrefDevice   string `json:"pref_device,omitempty"`
+	OutputRate   int    `json:"output_rate,omitempty"`
 	ClockPPM     int    `json:"clock_ppm"`
 	DacHolderPID int    `json:"dac_holder_pid"`
 	// Optional hotplug refresh: present only when the endpoint's playback
@@ -162,6 +163,9 @@ type TrackMeta struct {
 	Codec      string `json:"codec"`
 	Rate       int    `json:"rate"`
 	Channels   int    `json:"channels"`
+	SourceRate int    `json:"source_rate,omitempty"`
+	SourceBits int    `json:"source_bits,omitempty"`
+	BitRate    int    `json:"bit_rate,omitempty"`
 	CoverURL   string `json:"cover_url,omitempty"`
 	MQA        bool   `json:"mqa,omitempty"`
 	DoP        bool   `json:"dop,omitempty"`

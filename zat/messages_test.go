@@ -46,8 +46,28 @@ func TestSetupJSONContract(t *testing.T) {
 	}
 }
 
+func TestTrackMetaJSONContract(t *testing.T) {
+	meta := TrackMeta{TrackID: "t-1", Codec: "flac", Rate: 96000, Channels: 2, SourceRate: 192000, SourceBits: 24, BitRate: 6144000}
+	b, err := MarshalPayload(meta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"source_rate", "source_bits", "bit_rate"} {
+		if _, ok := m[key]; !ok {
+			t.Fatalf("missing wire field %q in %s", key, b)
+		}
+	}
+	if m["source_rate"] != float64(192000) || m["source_bits"] != float64(24) || m["bit_rate"] != float64(6144000) {
+		t.Fatalf("source metadata mismatch: %s", b)
+	}
+}
+
 func TestStatusJSONContract(t *testing.T) {
-	st := Status{SessionID: "s-1", State: "playing", PTS: 48000, BufferMS: 240, Underruns: 0, ALSADevice: "hw:1,0", DacHolderPID: 4242}
+	st := Status{SessionID: "s-1", State: "playing", PTS: 48000, BufferMS: 240, Underruns: 0, ALSADevice: "hw:1,0", OutputRate: 768000, DacHolderPID: 4242}
 	f, err := ControlFrame(TypeStatus, 9, st)
 	if err != nil {
 		t.Fatal(err)
@@ -56,7 +76,7 @@ func TestStatusJSONContract(t *testing.T) {
 	if err := UnmarshalPayload(f.Payload, &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.State != "playing" || got.PTS != 48000 || got.DacHolderPID != 4242 {
+	if got.State != "playing" || got.PTS != 48000 || got.DacHolderPID != 4242 || got.OutputRate != 768000 {
 		t.Fatalf("status roundtrip mismatch: %+v", got)
 	}
 	if bytes.Contains(f.Payload, []byte(`"alsa_devices"`)) {

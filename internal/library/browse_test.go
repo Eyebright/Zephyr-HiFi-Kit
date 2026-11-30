@@ -14,11 +14,75 @@ func browseYear(n int) *int         { return &n }
 func seedBrowseTrack(t *testing.T, s *Service, tr Track) {
 	t.Helper()
 	_, err := s.db.Exec(`INSERT INTO tracks(id,mount_id,path,rel_path,title,artist,album,genre,album_artist,composer,year,
-		disc_number,track_number,cover_hash,duration_ms,added_at,scanned_at,decodable) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		disc_number,track_number,cover_hash,duration_ms,added_at,mtime_ns,scanned_at,decodable) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		tr.ID, tr.MountID, "/test/"+tr.RelPath, tr.RelPath, tr.Title, tr.Artist, tr.Album, tr.Genre, tr.AlbumArtist, tr.Composer, tr.Year,
-		tr.DiscNumber, tr.TrackNumber, tr.CoverHash, tr.DurationMS, tr.AddedAt, 1, boolInt(tr.Decodable))
+		tr.DiscNumber, tr.TrackNumber, tr.CoverHash, tr.DurationMS, tr.AddedAt, tr.MtimeNS, 1, boolInt(tr.Decodable))
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+// seedGroupedTrack writes the derived album-group columns a scan would have
+// computed, so browse tests can assert on grouping without running a scan.
+func seedGroupedTrack(t *testing.T, s *Service, tr Track) {
+	t.Helper()
+	seedBrowseTrack(t, s, tr)
+	if _, err := s.db.Exec(`UPDATE tracks SET album_group_artist=?,album_group_kind=? WHERE id=?`,
+		tr.AlbumGroupArtist, tr.AlbumGroupKind, tr.ID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBrowseAlbumGroupCollapsesCompilation(t *testing.T) {
+	s, _ := newService(t, &fakeRunner{}, t.TempDir())
+	m := insertMounted(t, s, t.TempDir())
+	grouped := []Track{
+		{ID: "g1", Title: "One", Artist: "Alpha", Album: "国语经典101", RelPath: "Sampler/国语经典101/01 One.wav", Decodable: true, DurationMS: 1000, AddedAt: 10, AlbumGroupArtist: VariousArtists, AlbumGroupKind: AlbumGroupVarious},
+		{ID: "g2", Title: "Two", Artist: "Beta", Album: "国语经典101", RelPath: "Sampler/国语经典101/02 Two.wav", Decodable: true, DurationMS: 2000, AddedAt: 20, AlbumGroupArtist: VariousArtists, AlbumGroupKind: AlbumGroupVarious},
+		{ID: "g3", Title: "Three", Artist: "Gamma", Album: "国语经典101", RelPath: "Sampler/国语经典101/03 Three.wav", Decodable: true, DurationMS: 3000, AddedAt: 30, AlbumGroupArtist: VariousArtists, AlbumGroupKind: AlbumGroupVarious},
+		{ID: "g4", Title: "Four", Artist: "Delta", Album: "国语经典101", RelPath: "Sampler/国语经典101/04 Four.wav", Decodable: true, DurationMS: 4000, AddedAt: 40, AlbumGroupArtist: VariousArtists, AlbumGroupKind: AlbumGroupVarious},
+		{ID: "g5", Title: "Solo", Artist: "Alpha", Album: "Solitude", RelPath: "Alpha/Solitude/01 Solo.wav", Decodable: true, DurationMS: 5000, AddedAt: 50, AlbumGroupArtist: "Alpha", AlbumGroupKind: AlbumGroupSingle},
+	}
+	for _, tr := range grouped {
+		tr.MountID = m.ID
+		seedGroupedTrack(t, s, tr)
+	}
+	albums := mustBrowse(t, s, BrowseQuery{Category: "albums"})
+	if albums.Total != 2 || len(albums.Items) != 2 {
+		t.Fatalf("grouped album cards: %+v", albums)
+	}
+	cards := map[string]BrowseItem{}
+	for _, item := range albums.Items {
+		cards[item.Value] = item
+	}
+	if albums.Items[0].Value != "Solitude" {
+		t.Fatalf("album wall defaults to newest added: %+v", albums.Items)
+	}
+	if sampler := cards["国语经典101"]; sampler.Artist != VariousArtists || sampler.TrackCount != 4 {
+		t.Fatalf("compilation card: %+v", sampler)
+	}
+	if solo := cards["Solitude"]; solo.Artist != "Alpha" || solo.TrackCount != 1 {
+		t.Fatalf("single-artist card changed too: %+v", solo)
+	}
+	if byArtist := mustBrowse(t, s, BrowseQuery{Category: "albums", Artist: browseString(VariousArtists)}); byArtist.Total != 1 {
+		t.Fatalf("album cards by group artist: %+v", byArtist)
+	}
+	artists := mustBrowse(t, s, BrowseQuery{Category: "artists"})
+	var various *BrowseItem
+	for i, item := range artists.Items {
+		if item.Value == VariousArtists {
+			various = &artists.Items[i]
+		}
+	}
+	if artists.Total != 2 || various == nil || various.TrackCount != 4 || various.AlbumCount != 1 {
+		t.Fatalf("album-mode artists: %+v", artists)
+	}
+	if trackMode := mustBrowse(t, s, BrowseQuery{Category: "artists", ArtistMode: "track"}); trackMode.Total != 4 {
+		t.Fatalf("track-mode artists: %+v", trackMode)
+	}
+	ids, err := s.SelectTracks(BrowseQuery{Category: "albums", Artist: browseString(VariousArtists)})
+	if err != nil || len(ids) != 4 {
+		t.Fatalf("select grouped album: %v %v", ids, err)
 	}
 }
 
@@ -422,10 +486,132 @@ func TestBrowsePaginationSortAndSelection(t *testing.T) {
 		}
 	}
 	for _, category := range []string{"tracks", "artists", "albums", "genres", "composers", "years", "folders"} {
-		ids, err := s.SelectTracks(BrowseQuery{Category: category, Page: 3, PageSize: 24})
+		ids, err := s.SelectTracks(BrowseQuery{Category: category, Sort: "name", Direction: "asc", Page: 3, PageSize: 24})
 		if err != nil || len(ids) != 30 || ids[0] != "t00" || ids[29] != "t58" {
 			t.Fatalf("selection %s: %v %v", category, ids, err)
 		}
+	}
+}
+
+func TestBrowseAlbumSortRules(t *testing.T) {
+	s, _ := newService(t, &fakeRunner{}, t.TempDir())
+	m := insertMounted(t, s, t.TempDir())
+	for _, tr := range []Track{
+		{ID: "f1", MountID: m.ID, Title: "Fresh", Artist: "Mid Artist", Album: "Fresh", RelPath: "Mid/Fresh/01.wav", Decodable: true, AddedAt: 30},
+		{ID: "m1", MountID: m.ID, Title: "Late Night", Artist: "Alpha", Album: "Midnight", RelPath: "Alpha/Midnight/01.wav", Decodable: true, AddedAt: 20},
+		{ID: "o1", MountID: m.ID, Title: "Old One", Artist: "Zeta", Album: "Oldies", RelPath: "Zeta/Oldies/01.wav", Decodable: true, AddedAt: 10},
+		{ID: "o2", MountID: m.ID, Title: "Old Two", Artist: "Zeta", Album: "Oldies", RelPath: "Zeta/Oldies/02.wav", Decodable: true, AddedAt: 11},
+	} {
+		seedBrowseTrack(t, s, tr)
+	}
+	for _, h := range [][2]string{{"h1", "o1"}, {"h2", "o1"}, {"h3", "o2"}, {"h4", "m1"}} {
+		if _, err := s.db.Exec(`INSERT INTO play_history(id,node_id,track_id,started_at) VALUES(?,?,?,1)`, h[0], "node", h[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	names := func(page BrowsePage) []string {
+		out := []string{}
+		for _, item := range page.Items {
+			out = append(out, item.Value)
+		}
+		return out
+	}
+	albums := func(q BrowseQuery) []string {
+		q.Category = "albums"
+		return names(mustBrowse(t, s, q))
+	}
+	if got := albums(BrowseQuery{}); !reflect.DeepEqual(got, []string{"Fresh", "Midnight", "Oldies"}) {
+		t.Fatalf("albums default to newest added: %v", got)
+	}
+	if got := albums(BrowseQuery{Sort: "added", Direction: "asc"}); !reflect.DeepEqual(got, []string{"Oldies", "Midnight", "Fresh"}) {
+		t.Fatalf("oldest first: %v", got)
+	}
+	if got := albums(BrowseQuery{Sort: "name"}); !reflect.DeepEqual(got, []string{"Fresh", "Midnight", "Oldies"}) {
+		t.Fatalf("explicit name sort: %v", got)
+	}
+	if got := albums(BrowseQuery{Sort: "artist"}); !reflect.DeepEqual(got, []string{"Midnight", "Fresh", "Oldies"}) {
+		t.Fatalf("artist order: %v", got)
+	}
+	if got := albums(BrowseQuery{Sort: "artist", Direction: "desc"}); !reflect.DeepEqual(got, []string{"Oldies", "Fresh", "Midnight"}) {
+		t.Fatalf("reverse artist order: %v", got)
+	}
+	played := mustBrowse(t, s, BrowseQuery{Category: "albums", Sort: "plays", Direction: "desc", PageSize: 3})
+	if got := names(played); !reflect.DeepEqual(got, []string{"Oldies", "Midnight", "Fresh"}) {
+		t.Fatalf("plays order: %v", got)
+	}
+	if played.Items[0].PlayCount != 3 || played.Items[1].PlayCount != 1 || played.Items[2].PlayCount != 0 {
+		t.Fatalf("album play counts: %+v", played.Items)
+	}
+	seeded := albums(BrowseQuery{Sort: "random", Seed: "seed-a"})
+	if len(seeded) != 3 {
+		t.Fatalf("random selection: %v", seeded)
+	}
+	paged := []string{}
+	for offset := 0; offset < 3; offset++ {
+		paged = append(paged, albums(BrowseQuery{Sort: "random", Seed: "seed-a", PageSize: 1, Offset: offset})...)
+	}
+	if !reflect.DeepEqual(paged, seeded) {
+		t.Fatalf("random paging changed order: %v vs %v", paged, seeded)
+	}
+	reshuffled := false
+	for _, seed := range []string{"b", "c", "d", "e", "f", "g"} {
+		if !reflect.DeepEqual(albums(BrowseQuery{Sort: "random", Seed: seed}), seeded) {
+			reshuffled = true
+			break
+		}
+	}
+	if !reshuffled {
+		t.Fatal("a new seed never changes the random order")
+	}
+	if ids, err := s.SelectTracks(BrowseQuery{Category: "albums", Sort: "plays"}); err != nil || !reflect.DeepEqual(ids, []string{"o1", "m1", "o2", "f1"}) {
+		t.Fatalf("track selection by plays: %v %v", ids, err)
+	}
+	first, err := s.SelectTracks(BrowseQuery{Category: "tracks", Sort: "random", Seed: "seed-a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := s.SelectTracks(BrowseQuery{Category: "tracks", Sort: "random", Seed: "seed-a"})
+	if err != nil || !reflect.DeepEqual(first, again) {
+		t.Fatalf("random selection must be stable: %v %v %v", first, again, err)
+	}
+	if len(first) != 4 || reflect.DeepEqual(first, []string{"f1", "m1", "o1", "o2"}) {
+		t.Fatalf("random selection is not a shuffle: %v", first)
+	}
+	for _, q := range []BrowseQuery{{Sort: "plays; DROP TABLE tracks"}, {Sort: "random", Seed: "seed a"}, {Seed: strings.Repeat("x", 41)}} {
+		if _, err := s.Browse(q); err == nil {
+			t.Fatalf("Browse accepted %+v", q)
+		}
+	}
+}
+
+// A batch scan stamps every file with one added_at, so "newest first" must fall
+// back to the file's own modification time instead of the album name.
+func TestBrowseAddedTieUsesFileMtime(t *testing.T) {
+	s, _ := newService(t, &fakeRunner{}, t.TempDir())
+	m := insertMounted(t, s, t.TempDir())
+	for _, tr := range []Track{
+		{ID: "z1", MountID: m.ID, Title: "Zebra", Artist: "Zeta", Album: "Zebra", RelPath: "Zeta/Zebra/01.wav", Decodable: true, AddedAt: 40, MtimeNS: 200},
+		{ID: "a1", MountID: m.ID, Title: "Apple", Artist: "Alpha", Album: "Apple", RelPath: "Alpha/Apple/01.wav", Decodable: true, AddedAt: 40, MtimeNS: 100},
+		{ID: "o1", MountID: m.ID, Title: "Old", Artist: "Alpha", Album: "Old", RelPath: "Alpha/Old/01.wav", Decodable: true, AddedAt: 30, MtimeNS: 900},
+	} {
+		seedBrowseTrack(t, s, tr)
+	}
+	albums := func(q BrowseQuery) []string {
+		q.Category = "albums"
+		out := []string{}
+		for _, item := range mustBrowse(t, s, q).Items {
+			out = append(out, item.Value)
+		}
+		return out
+	}
+	if got := albums(BrowseQuery{}); !reflect.DeepEqual(got, []string{"Zebra", "Apple", "Old"}) {
+		t.Fatalf("newest file wins the added_at tie: %v", got)
+	}
+	if got := albums(BrowseQuery{Sort: "added", Direction: "asc"}); !reflect.DeepEqual(got, []string{"Old", "Apple", "Zebra"}) {
+		t.Fatalf("oldest first must follow mtime too: %v", got)
+	}
+	if ids, err := s.SelectTracks(BrowseQuery{Category: "albums", Sort: "added"}); err != nil || !reflect.DeepEqual(ids, []string{"z1", "a1", "o1"}) {
+		t.Fatalf("track selection by added: %v %v", ids, err)
 	}
 }
 

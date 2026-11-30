@@ -36,9 +36,13 @@ type MetadataOrganizationChange struct {
 	NewArtist      string `json:"new_artist"`
 	NewAlbum       string `json:"new_album"`
 	NewAlbumArtist string `json:"new_album_artist"`
-	NewDiscNumber  int    `json:"new_disc_number"`
-	NewTrackNumber int    `json:"new_track_number"`
-	Unidentified   bool   `json:"unidentified"`
+	// The derived group is what actually decides whether two tracks share an
+	// album card, so the preview has to show it, not just the raw tags.
+	NewAlbumGroupArtist string `json:"new_album_group_artist"`
+	NewAlbumGroupKind   string `json:"new_album_group_kind"`
+	NewDiscNumber       int    `json:"new_disc_number"`
+	NewTrackNumber      int    `json:"new_track_number"`
+	Unidentified        bool   `json:"unidentified"`
 }
 
 type MetadataOrganizationIssue struct {
@@ -206,34 +210,55 @@ func (s *Service) ApplyMetadataOrganization(ctx context.Context, previewToken st
 			return result, ErrMetadataPreviewMismatch
 		}
 	}
-	for _, move := range plan.moves {
+	migrated, merged, err := applyFavoriteMoves(ctx, tx, plan.moves)
+	if err != nil {
+		return result, err
+	}
+	result.FavoriteMigrated, result.FavoriteMerged = migrated, merged
+	if err := rebuildArtistIndex(ctx, tx); err != nil {
+		return result, err
+	}
+	if err := tx.Commit(); err != nil {
+		return result, err
+	}
+	result.Updated = len(plan.updates)
+	return result, nil
+}
+
+// applyFavoriteMoves retargets album favorites onto the album card their tracks
+// now group under and merges favorites that collapse onto one card. A move whose
+// favorite row changed underneath is a preview mismatch, never a silent rewrite.
+func applyFavoriteMoves(ctx context.Context, tx *sql.Tx, moves []metadataFavoriteMove) (int, int, error) {
+	merged := 0
+	for _, move := range moves {
 		if !move.merge {
 			continue
 		}
 		res, err := tx.ExecContext(ctx, `DELETE FROM favorites WHERE id=? AND artist=? AND album=?`, move.id, move.source.artist, move.source.album)
 		if err != nil {
-			return result, err
+			return 0, 0, err
 		}
 		n, err := res.RowsAffected()
 		if err != nil {
-			return result, err
+			return 0, 0, err
 		}
 		if n != 1 {
-			return result, ErrMetadataPreviewMismatch
+			return 0, 0, ErrMetadataPreviewMismatch
 		}
-		result.FavoriteMerged++
+		merged++
 	}
-	pending := make([]bool, len(plan.moves))
+	pending := make([]bool, len(moves))
 	migrating := map[metadataAlbumKey]int{}
-	for i, move := range plan.moves {
+	for i, move := range moves {
 		pending[i] = !move.merge
 		if pending[i] {
 			migrating[move.source] = i
 		}
 	}
+	migrated := 0
 	for remaining := len(migrating); remaining > 0; {
 		progress := false
-		for i, move := range plan.moves {
+		for i, move := range moves {
 			if !pending[i] {
 				continue
 			}
@@ -243,32 +268,25 @@ func (s *Service) ApplyMetadataOrganization(ctx context.Context, previewToken st
 			res, err := tx.ExecContext(ctx, `UPDATE favorites SET artist=?,album=?,title=? WHERE id=? AND artist=? AND album=?`,
 				move.target.artist, move.target.album, move.target.album, move.id, move.source.artist, move.source.album)
 			if err != nil {
-				return result, err
+				return migrated, merged, err
 			}
 			n, err := res.RowsAffected()
 			if err != nil {
-				return result, err
+				return migrated, merged, err
 			}
 			if n != 1 {
-				return result, ErrMetadataPreviewMismatch
+				return migrated, merged, ErrMetadataPreviewMismatch
 			}
 			pending[i] = false
 			remaining--
 			progress = true
-			result.FavoriteMigrated++
+			migrated++
 		}
 		if !progress {
-			return result, ErrMetadataPreviewMismatch
+			return migrated, merged, ErrMetadataPreviewMismatch
 		}
 	}
-	if err := rebuildArtistIndex(ctx, tx); err != nil {
-		return result, err
-	}
-	if err := tx.Commit(); err != nil {
-		return result, err
-	}
-	result.Updated = len(plan.updates)
-	return result, nil
+	return migrated, merged, nil
 }
 
 func (s *Service) buildMetadataOrganizationPlan(ctx context.Context, sampleLimit int) (metadataOrganizationPlan, error) {
@@ -340,6 +358,15 @@ send:
 	}
 
 	plan.preview.Scanned = len(candidates)
+	// Grouping is a release-level decision, so it happens once every candidate
+	// has its final title and artist rather than per file.
+	grouped := make([]*Track, 0, len(candidates))
+	for i := range results {
+		if results[i].issue == nil {
+			grouped = append(grouped, &results[i].next)
+		}
+	}
+	resolver.groupAlbums(grouped)
 	targets := map[metadataAlbumKey]map[metadataAlbumKey]struct{}{}
 	albums := map[metadataAlbumKey]struct{}{}
 	for i, tr := range candidates {
@@ -490,6 +517,7 @@ func metadataUpdateFor(before, after Track) (metadataOrganizationUpdate, bool) {
 		ID: before.ID, MountID: before.MountID, RelPath: before.RelPath, Codec: before.Codec, Container: before.Container,
 		Title: before.Title, Artist: before.Artist, Album: before.Album, AlbumArtist: before.AlbumArtist,
 		NewTitle: after.Title, NewArtist: after.Artist, NewAlbum: after.Album, NewAlbumArtist: after.AlbumArtist,
+		NewAlbumGroupArtist: after.AlbumGroupArtist, NewAlbumGroupKind: after.AlbumGroupKind,
 		NewDiscNumber: after.DiscNumber, NewTrackNumber: after.TrackNumber,
 		Unidentified: strings.HasPrefix(after.Album, unidentifiedAlbumPrefix),
 	}}
@@ -506,15 +534,186 @@ func metadataUpdateFor(before, after Track) (metadataOrganizationUpdate, bool) {
 	add("album_artist", "album_artist=''", after.AlbumArtist, after.AlbumArtist != before.AlbumArtist)
 	add("disc_number", "disc_number=0", after.DiscNumber, after.DiscNumber != before.DiscNumber)
 	add("track_number", "track_number=0", after.TrackNumber, after.TrackNumber != before.TrackNumber)
+	// Group columns are derived, so unlike the fill-only fields above a new value
+	// replaces the old one: regrouping a release is the point, and once applied the
+	// next preview finds them equal and reports nothing.
+	add("album_group_artist", "1=1", after.AlbumGroupArtist, after.AlbumGroupArtist != before.AlbumGroupArtist)
+	add("album_group_kind", "1=1", after.AlbumGroupKind, after.AlbumGroupKind != before.AlbumGroupKind)
 	return update, len(update.sets) > 0
 }
 
 func trackAlbumKey(tr Track) metadataAlbumKey {
-	artist := tr.AlbumArtist
-	if artist == "" {
-		artist = tr.Artist
+	return metadataAlbumKey{artist: albumGroupArtistOf(tr), album: tr.Album}
+}
+
+// albumGroupArtistOf mirrors albumArtistSQL in Go: the artist an album card
+// groups under is the per-release derived value, falling back to what the row
+// carries until a scan or regroup pass derives it.
+func albumGroupArtistOf(tr Track) string {
+	if tr.AlbumGroupArtist != "" {
+		return tr.AlbumGroupArtist
 	}
-	return metadataAlbumKey{artist: artist, album: tr.Album}
+	if tr.AlbumArtist != "" {
+		return tr.AlbumArtist
+	}
+	return tr.Artist
+}
+
+// AlbumRegroupResult reports one regroup pass over the catalog.
+type AlbumRegroupResult struct {
+	Updated          int `json:"updated"`
+	Albums           int `json:"albums"`
+	FavoriteMigrated int `json:"favorite_migrated"`
+	FavoriteMerged   int `json:"favorite_merged"`
+}
+
+// AlbumRegroupPreview is what a regroup pass would change, including the album
+// card count before and after, so the reader sees the merge it is confirming.
+type AlbumRegroupPreview struct {
+	Updated          int `json:"updated"`
+	AlbumsBefore     int `json:"albums_before"`
+	AlbumsAfter      int `json:"albums_after"`
+	FavoriteMigrated int `json:"favorite_migrated"`
+	FavoriteMerged   int `json:"favorite_merged"`
+}
+
+// albumRegroupPlan is the write-free half of a regroup pass.
+type albumRegroupPlan struct {
+	updates      []Track
+	moves        []metadataFavoriteMove
+	albumsBefore int
+	albumsAfter  int
+}
+
+func (p albumRegroupPlan) preview() AlbumRegroupPreview {
+	out := AlbumRegroupPreview{Updated: len(p.updates), AlbumsBefore: p.albumsBefore, AlbumsAfter: p.albumsAfter}
+	for _, move := range p.moves {
+		if move.merge {
+			out.FavoriteMerged++
+		} else {
+			out.FavoriteMigrated++
+		}
+	}
+	return out
+}
+
+// PreviewAlbumRegroup derives grouping for the rows already stored and reports
+// the merge without writing anything.
+func (s *Service) PreviewAlbumRegroup() (AlbumRegroupPreview, error) {
+	s.metadataMu.Lock()
+	defer s.metadataMu.Unlock()
+	plan, err := s.planAlbumRegroup()
+	if err != nil {
+		return AlbumRegroupPreview{}, err
+	}
+	return plan.preview(), nil
+}
+
+// RegroupAlbums recomputes the derived album-group columns for every track and
+// moves album favorites onto the cards they now belong to. It reads only the
+// database, so it is cheap enough to run right after an upgrade, before any
+// re-scan of the audio files.
+func (s *Service) RegroupAlbums(ctx context.Context) (AlbumRegroupResult, error) {
+	s.metadataMu.Lock()
+	defer s.metadataMu.Unlock()
+	s.artistMu.Lock()
+	defer s.artistMu.Unlock()
+	plan, err := s.planAlbumRegroup()
+	if err != nil {
+		return AlbumRegroupResult{}, err
+	}
+	out := AlbumRegroupResult{Albums: plan.albumsAfter}
+	if len(plan.updates) == 0 && len(plan.moves) == 0 {
+		return out, nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return out, err
+	}
+	defer tx.Rollback()
+	for _, tr := range plan.updates {
+		if _, err := tx.ExecContext(ctx, `UPDATE tracks SET album_group_artist=?,album_group_kind=? WHERE id=?`,
+			tr.AlbumGroupArtist, tr.AlbumGroupKind, tr.ID); err != nil {
+			return out, err
+		}
+		out.Updated++
+	}
+	migrated, merged, err := applyFavoriteMoves(ctx, tx, plan.moves)
+	if err != nil {
+		return out, err
+	}
+	out.FavoriteMigrated, out.FavoriteMerged = migrated, merged
+	if err := rebuildArtistIndex(ctx, tx); err != nil {
+		return out, err
+	}
+	return out, tx.Commit()
+}
+
+// planAlbumRegroup assumes metadataMu is held.
+func (s *Service) planAlbumRegroup() (albumRegroupPlan, error) {
+	tracks, err := s.ListTracks("")
+	if err != nil {
+		return albumRegroupPlan{}, err
+	}
+	before := make([]Track, len(tracks))
+	copy(before, tracks)
+	refs := make([]*Track, len(tracks))
+	for i := range tracks {
+		refs[i] = &tracks[i]
+	}
+	newMetadataPathResolver(tracks).groupAlbums(refs)
+
+	remaining := map[metadataAlbumKey]int{}
+	for _, tr := range before {
+		if tr.Album != "" {
+			remaining[trackAlbumKey(tr)]++
+		}
+	}
+	targets := map[metadataAlbumKey]map[metadataAlbumKey]struct{}{}
+	updates := make([]Track, 0, len(tracks))
+	for i, tr := range tracks {
+		if tr.AlbumGroupArtist == before[i].AlbumGroupArtist && tr.AlbumGroupKind == before[i].AlbumGroupKind {
+			continue
+		}
+		updates = append(updates, tr)
+		if tr.Album == "" {
+			continue
+		}
+		old, next := trackAlbumKey(before[i]), trackAlbumKey(tr)
+		if old == next {
+			continue
+		}
+		remaining[old]--
+		if targets[old] == nil {
+			targets[old] = map[metadataAlbumKey]struct{}{}
+		}
+		targets[old][next] = struct{}{}
+	}
+
+	favorites, err := readMetadataFavorites(s.db)
+	if err != nil {
+		return albumRegroupPlan{}, err
+	}
+	_, moves := metadataFavoriteRisks(targets, remaining, favorites)
+	return albumRegroupPlan{
+		updates:      updates,
+		moves:        moves,
+		albumsBefore: albumCardCount(before),
+		albumsAfter:  albumCardCount(tracks),
+	}, nil
+}
+
+// albumCardCount counts the distinct album cards a track list produces, the same
+// identity the album view groups on.
+func albumCardCount(tracks []Track) int {
+	cards := map[metadataAlbumKey]struct{}{}
+	for _, tr := range tracks {
+		if tr.Album == "" {
+			continue
+		}
+		cards[trackAlbumKey(tr)] = struct{}{}
+	}
+	return len(cards)
 }
 
 func readMetadataFavorites(q metadataFavoriteReader) ([]metadataFavoriteIdentity, error) {

@@ -18,6 +18,7 @@ type ProbeResult struct {
 	Rate         int    `json:"rate"`
 	Channels     int    `json:"channels"`
 	Bits         int    `json:"bits"`
+	BitRate      int    `json:"bit_rate"` // bits/s; average for compressed formats
 	TotalSamples uint64 `json:"total_samples"`
 	DurationMS   int    `json:"duration_ms"`
 	Decodable    bool   `json:"decodable"` // v0.1: flac + wav only
@@ -37,24 +38,36 @@ func Probe(head []byte, fileSize int64) ProbeResult {
 	}
 	switch {
 	case string(head[0:4]) == "fLaC":
-		return probeFLAC(head)
+		return withBitRate(probeFLAC(head), fileSize)
 	case string(head[0:4]) == "RIFF" && len(head) >= 12 && string(head[8:12]) == "WAVE":
-		return probeWAV(head)
+		return withBitRate(probeWAV(head), fileSize)
 	case string(head[0:4]) == "OggS":
-		return probeOGG(head)
+		return withBitRate(probeOGG(head), fileSize)
 	case string(head[0:4]) == "DSD ":
-		return probeDSF(head)
+		return withBitRate(probeDSF(head), fileSize)
 	case string(head[0:4]) == "FRM8":
-		return probeDFF(head)
+		return withBitRate(probeDFF(head), fileSize)
 	case len(head) >= 8 && string(head[4:8]) == "ftyp":
-		return probeMP4(head)
+		return withBitRate(probeMP4(head), fileSize)
 	case string(head[0:3]) == "ID3" || isMP3Sync(head, 0):
-		return probeMP3(head, fileSize)
+		return withBitRate(probeMP3(head, fileSize), fileSize)
 	case isADTS(head):
-		return probeADTS(head)
+		return withBitRate(probeADTS(head), fileSize)
 	default:
 		return ProbeResult{Codec: "unknown"}
 	}
+}
+
+func withBitRate(r ProbeResult, fileSize int64) ProbeResult {
+	switch {
+	case r.Codec == "dsd" && r.Rate > 0 && r.Channels > 0:
+		r.BitRate = r.Rate * r.Channels
+	case strings.HasPrefix(r.Codec, "pcm") && r.Rate > 0 && r.Channels > 0 && r.Bits > 0:
+		r.BitRate = r.Rate * r.Channels * r.Bits
+	case fileSize > 0 && r.DurationMS > 0:
+		r.BitRate = int(fileSize * 8000 / int64(r.DurationMS))
+	}
+	return r
 }
 
 // ProbeFile opens path, reads its head and size, and identifies the format.

@@ -63,6 +63,15 @@ func (a *API) preferredServerURL(r *http.Request) string {
 	return ""
 }
 
+// installInfo serves the address the add-terminal wizard pre-fills. Step 1 runs
+// before any token exists, and the console origin is usually loopback, so the
+// terminal-facing address has to come from the server.
+func (a *API) installInfo(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"server_url": a.preferredServerURL(r), "server_urls": a.localServerURLs(r),
+	})
+}
+
 func (a *API) registerNode(w http.ResponseWriter, r *http.Request) {
 	var req node.RegisterRequest
 	if err := decode(r, &req); err != nil {

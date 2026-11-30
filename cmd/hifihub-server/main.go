@@ -61,7 +61,7 @@ func main() {
 
 	verifier := signature.New(cfg.SignatureMode, cfg.GPGHome)
 	cat := catalog.New(st)
-	rp := repo.New(cfg.ArtifactsDir, verifier)
+	rp := repo.New(cfg.ArtifactsDir, verifier, repo.WithSigner(signature.NewSigner(cfg.SignatureMode, cfg.SigningGPGHome, cfg.SigningKey)))
 	boms := bom.New(st, cat)
 	nodes := node.New(st, cfg.OfflineAfter)
 	lic := license.New(st, verifier)

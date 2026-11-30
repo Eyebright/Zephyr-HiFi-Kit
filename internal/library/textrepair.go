@@ -7,14 +7,44 @@ import (
 	"strings"
 )
 
+// tagScript classifies the rune shapes that mark a mis-decoded tag rather than
+// a real title: a GBK label read as CP932 comes back as half-width katakana,
+// and read as CP1251 as Cyrillic welded straight onto the Latin it interrupts.
+// Legitimate mixed-language titles separate those scripts with a space or dash,
+// so only direct adjacency counts.
+func tagScript(r rune) byte {
+	switch {
+	case r >= '0' && r <= '9', r >= 'A' && r <= 'Z', r >= 'a' && r <= 'z':
+		return 'a'
+	case r >= 0x0400 && r <= 0x04FF:
+		return 'c'
+	case r >= 0xFF61 && r <= 0xFF9F:
+		return 'k'
+	}
+	return 0
+}
+
 // damagedTagText reports tag text whose characters were replaced by '?' (or
 // U+FFFD) when the file was written by a lossy tagger. Mixed Latin+CJK titles
 // keep most ASCII runes, so a run of two marks counts even when the ratio is
 // low; a lone question mark in normal prose stays untouched.
 func damagedTagText(s string) bool {
-	runes, bad, run, maxRun := 0, 0, 0, 0
+	runes, bad, run, maxRun, flips, kana := 0, 0, 0, 0, 0, 0
+	prev := byte(0)
 	for _, r := range s {
 		runes++
+		switch script := tagScript(r); script {
+		case 'k':
+			kana++
+			prev = 0
+		case 'a', 'c':
+			if prev != 0 && prev != script {
+				flips++
+			}
+			prev = script
+		default:
+			prev = 0
+		}
 		if r == '?' || r == '\uFFFD' {
 			bad++
 			run++
@@ -25,7 +55,7 @@ func damagedTagText(s string) bool {
 		}
 		run = 0
 	}
-	return runes > 0 && (maxRun >= 2 || (bad > 0 && bad*100 >= runes*40))
+	return runes > 0 && (maxRun >= 2 || kana >= 2 || flips >= 2 || (bad > 0 && bad*100 >= runes*40))
 }
 
 // stripTrackPrefix removes leading "01 ", "01. ", "01 - ", "01_" numbering.
@@ -59,7 +89,21 @@ func artistFromRel(rel string) string {
 	if i := strings.Index(base, " - "); i > 0 {
 		return strings.TrimSpace(base[:i])
 	}
-	return ""
+	dirs, end, _ := metadataAlbumDirs(rel)
+	if end > 0 {
+		albumDir := metadataLabel(dirs[end-1])
+		if i := strings.Index(albumDir, "《"); i > 0 {
+			if artist := strings.TrimSpace(albumDir[:i]); artist != "" && !damagedTagText(artist) {
+				return artist
+			}
+		}
+	}
+	tr := Track{RelPath: rel}
+	newMetadataPathResolver([]Track{tr}).apply(&tr)
+	if genericMetadataDir(tr.Artist) {
+		return ""
+	}
+	return tr.Artist
 }
 
 func albumFromRel(rel string) string {
@@ -198,6 +242,11 @@ func (s *Service) ApplyTextRepair(ctx context.Context) (int, error) {
 	}
 	if n > 0 {
 		if err := s.RebuildArtistIndex(ctx); err != nil {
+			return n, err
+		}
+		// Repaired album names and artists move tracks between cards, so the
+		// derived grouping is recomputed from the corrected rows.
+		if _, err := s.RegroupAlbums(ctx); err != nil {
 			return n, err
 		}
 	}

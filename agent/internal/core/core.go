@@ -724,7 +724,7 @@ func (c *Core) Playback() ui.PlaybackState {
 	return ui.PlaybackState{
 		Connected: s.Connected, State: s.State, Playing: s.Playing, SessionID: s.SessionID,
 		TrackID: s.TrackID, Title: s.Title, Artist: s.Artist, Album: s.Album,
-		DurationMS: s.DurationMS, Codec: s.Codec, Rate: s.Rate, Channels: s.Channels,
+		DurationMS: s.DurationMS, Codec: s.Codec, Rate: s.Rate, OutputRate: s.OutputRate, Channels: s.Channels,
 		PTS: s.PTS, BufferMS: s.BufferMS, Volume: s.Volume, ALSADevice: s.ALSADevice,
 		Device: c.zat.PreferredDevice(),
 	}

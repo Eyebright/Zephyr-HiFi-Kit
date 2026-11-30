@@ -45,34 +45,40 @@ type backupSource struct {
 }
 
 type backupTrack struct {
-	ID           string `json:"id"`
-	MountID      string `json:"mount_id"`
-	Path         string `json:"path"`
-	RelPath      string `json:"rel_path"`
-	Title        string `json:"title"`
-	Artist       string `json:"artist"`
-	Album        string `json:"album"`
-	AlbumArtist  string `json:"album_artist"`
-	Composer     string `json:"composer"`
-	Year         int64  `json:"year"`
-	DiscNumber   int64  `json:"disc_number"`
-	TrackNumber  int64  `json:"track_number"`
-	Genre        string `json:"genre"`
-	AddedAt      int64  `json:"added_at"`
-	Codec        string `json:"codec"`
-	Container    string `json:"container"`
-	Rate         int64  `json:"rate"`
-	Channels     int64  `json:"channels"`
-	Bits         int64  `json:"bits"`
-	TotalSamples int64  `json:"total_samples"`
-	CueStart     int64  `json:"cue_start,omitempty"`
-	CueEnd       int64  `json:"cue_end,omitempty"`
-	DurationMS   int64  `json:"duration_ms"`
-	Decodable    bool   `json:"decodable"`
-	Size         int64  `json:"size"`
-	MtimeNS      int64  `json:"mtime_ns,omitempty"`
-	ScannedAt    int64  `json:"scanned_at"`
-	CoverHash    string `json:"cover_hash"`
+	ID          string `json:"id"`
+	MountID     string `json:"mount_id"`
+	Path        string `json:"path"`
+	RelPath     string `json:"rel_path"`
+	Title       string `json:"title"`
+	Artist      string `json:"artist"`
+	Album       string `json:"album"`
+	AlbumArtist string `json:"album_artist"`
+	Composer    string `json:"composer"`
+	Year        int64  `json:"year"`
+	DiscNumber  int64  `json:"disc_number"`
+	TrackNumber int64  `json:"track_number"`
+	Genre       string `json:"genre"`
+	// Album grouping is derived, but it travels in the backup so a restore shows
+	// the same album cards without waiting for a rescan.
+	Compilation      bool   `json:"compilation,omitempty"`
+	AlbumGroupArtist string `json:"album_group_artist,omitempty"`
+	AlbumGroupKind   string `json:"album_group_kind,omitempty"`
+	AddedAt          int64  `json:"added_at"`
+	Codec            string `json:"codec"`
+	Container        string `json:"container"`
+	Rate             int64  `json:"rate"`
+	Channels         int64  `json:"channels"`
+	Bits             int64  `json:"bits"`
+	BitRate          int64  `json:"bit_rate,omitempty"`
+	TotalSamples     int64  `json:"total_samples"`
+	CueStart         int64  `json:"cue_start,omitempty"`
+	CueEnd           int64  `json:"cue_end,omitempty"`
+	DurationMS       int64  `json:"duration_ms"`
+	Decodable        bool   `json:"decodable"`
+	Size             int64  `json:"size"`
+	MtimeNS          int64  `json:"mtime_ns,omitempty"`
+	ScannedAt        int64  `json:"scanned_at"`
+	CoverHash        string `json:"cover_hash"`
 }
 
 func (v backupTrack) audioRelPath() (string, bool) {
@@ -234,10 +240,10 @@ func (s *Service) ExportLibrary(ctx context.Context) ([]byte, error) {
 	}); err != nil {
 		return nil, ErrLibraryMaintenance
 	}
-	query := `SELECT id,mount_id,path,rel_path,title,artist,album,` + maintenanceOptional(trackCols, "album_artist", "''") + `,` + maintenanceOptional(trackCols, "composer", "''") + `,` + maintenanceOptional(trackCols, "year", "0") + `,` + maintenanceOptional(trackCols, "disc_number", "0") + `,` + maintenanceOptional(trackCols, "track_number", "0") + `,genre,added_at,codec,container,rate,channels,bits,total_samples,duration_ms,decodable,size,` + maintenanceOptional(trackCols, "mtime_ns", "0") + `,` + maintenanceOptional(trackCols, "cue_start", "0") + `,` + maintenanceOptional(trackCols, "cue_end", "0") + `,scanned_at,cover_hash FROM tracks ORDER BY id`
+	query := `SELECT id,mount_id,path,rel_path,title,artist,album,` + maintenanceOptional(trackCols, "album_artist", "''") + `,` + maintenanceOptional(trackCols, "composer", "''") + `,` + maintenanceOptional(trackCols, "year", "0") + `,` + maintenanceOptional(trackCols, "disc_number", "0") + `,` + maintenanceOptional(trackCols, "track_number", "0") + `,genre,` + maintenanceOptional(trackCols, "compilation", "0") + `,` + maintenanceOptional(trackCols, "album_group_artist", "''") + `,` + maintenanceOptional(trackCols, "album_group_kind", "''") + `,added_at,codec,container,rate,channels,bits,` + maintenanceOptional(trackCols, "bit_rate", "0") + `,total_samples,duration_ms,decodable,size,` + maintenanceOptional(trackCols, "mtime_ns", "0") + `,` + maintenanceOptional(trackCols, "cue_start", "0") + `,` + maintenanceOptional(trackCols, "cue_end", "0") + `,scanned_at,cover_hash FROM tracks ORDER BY id`
 	if err := backupReadRows(ctx, tx, query, func(r *sql.Rows) error {
 		var v backupTrack
-		if err := r.Scan(&v.ID, &v.MountID, &v.Path, &v.RelPath, &v.Title, &v.Artist, &v.Album, &v.AlbumArtist, &v.Composer, &v.Year, &v.DiscNumber, &v.TrackNumber, &v.Genre, &v.AddedAt, &v.Codec, &v.Container, &v.Rate, &v.Channels, &v.Bits, &v.TotalSamples, &v.DurationMS, &v.Decodable, &v.Size, &v.MtimeNS, &v.CueStart, &v.CueEnd, &v.ScannedAt, &v.CoverHash); err != nil {
+		if err := r.Scan(&v.ID, &v.MountID, &v.Path, &v.RelPath, &v.Title, &v.Artist, &v.Album, &v.AlbumArtist, &v.Composer, &v.Year, &v.DiscNumber, &v.TrackNumber, &v.Genre, &v.Compilation, &v.AlbumGroupArtist, &v.AlbumGroupKind, &v.AddedAt, &v.Codec, &v.Container, &v.Rate, &v.Channels, &v.Bits, &v.BitRate, &v.TotalSamples, &v.DurationMS, &v.Decodable, &v.Size, &v.MtimeNS, &v.CueStart, &v.CueEnd, &v.ScannedAt, &v.CoverHash); err != nil {
 			return err
 		}
 		return appendBackupRecord(&b.Tracks, v, &encodedBytes)
@@ -504,7 +510,7 @@ func validateLibraryBackup(b *libraryBackup) error {
 	for _, v := range b.Tracks {
 		key := [2]string{v.MountID, v.RelPath}
 		_, validAudioRel := v.audioRelPath()
-		if !add(tracks, v.ID) || !sources[v.MountID] || paths[key] || identities[key].ID != v.ID || identities[key].AddedAt != v.AddedAt || !backupPathText(v.Path) || !backupRelPath(v.RelPath) || !validAudioRel || !backupText(4096, v.Title, v.Artist, v.Album, v.AlbumArtist, v.Composer, v.Genre) || !backupText(128, v.Codec, v.Container) || (v.CoverHash != "" && !covers[v.CoverHash]) || v.Year < 0 || v.Year > 9999 || v.DiscNumber < 0 || v.TrackNumber < 0 || v.Rate < 0 || v.Channels < 0 || v.Bits < 0 || v.TotalSamples < 0 || v.CueStart < 0 || v.CueEnd < v.CueStart || v.DurationMS < 0 || v.Size < 0 || v.AddedAt < 0 || v.ScannedAt < 0 {
+		if !add(tracks, v.ID) || !sources[v.MountID] || paths[key] || identities[key].ID != v.ID || identities[key].AddedAt != v.AddedAt || !backupPathText(v.Path) || !backupRelPath(v.RelPath) || !validAudioRel || !backupText(4096, v.Title, v.Artist, v.Album, v.AlbumArtist, v.Composer, v.Genre, v.AlbumGroupArtist, v.AlbumGroupKind) || !backupText(128, v.Codec, v.Container) || (v.CoverHash != "" && !covers[v.CoverHash]) || v.Year < 0 || v.Year > 9999 || v.DiscNumber < 0 || v.TrackNumber < 0 || v.Rate < 0 || v.Channels < 0 || v.Bits < 0 || v.TotalSamples < 0 || v.CueStart < 0 || v.CueEnd < v.CueStart || v.DurationMS < 0 || v.Size < 0 || v.AddedAt < 0 || v.ScannedAt < 0 {
 			return ErrInvalidLibraryBackup
 		}
 		paths[key] = true
@@ -705,7 +711,9 @@ func (s *Service) RestoreLibrary(ctx context.Context, data []byte) error {
 			nonzero bool
 		}{
 			{"album_artist", v.AlbumArtist, v.AlbumArtist != ""}, {"composer", v.Composer, v.Composer != ""}, {"year", v.Year, v.Year != 0}, {"disc_number", v.DiscNumber, v.DiscNumber != 0}, {"track_number", v.TrackNumber, v.TrackNumber != 0},
+			{"compilation", v.Compilation, v.Compilation}, {"album_group_artist", v.AlbumGroupArtist, v.AlbumGroupArtist != ""}, {"album_group_kind", v.AlbumGroupKind, v.AlbumGroupKind != ""},
 			{"mtime_ns", v.MtimeNS, v.MtimeNS != 0}, {"cue_start", v.CueStart, v.CueStart != 0}, {"cue_end", v.CueEnd, v.CueEnd != 0},
+			{"bit_rate", v.BitRate, v.BitRate != 0},
 		} {
 			if trackCols[field.name] {
 				cols += "," + field.name
@@ -773,7 +781,7 @@ func (s *Service) LibraryMaintenanceStatus() (LibraryMaintenanceStats, error) {
 		(SELECT COUNT(*) FROM track_lyrics),
 		(SELECT COALESCE(SUM(LENGTH(text)),0) FROM track_lyrics),
 		(SELECT COALESCE(SUM(synced),0) FROM track_lyrics),
-		(SELECT COUNT(*) FROM (SELECT DISTINCT album, album_artist FROM tracks WHERE album<>''))`).
+		(SELECT COUNT(*) FROM (SELECT DISTINCT album, `+albumArtistSQL+` FROM tracks t WHERE t.album<>''))`).
 		Scan(&out.Tracks, &out.Mounts, &out.Playlists, &out.History, &out.Covers, &out.Audit,
 			&out.CoversOrphan, &out.Lyrics, &out.LyricsBytes, &out.LyricsSynced, &out.Albums)
 	if err != nil {

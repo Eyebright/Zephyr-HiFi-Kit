@@ -215,6 +215,7 @@ func readAudioMetaTags(path string) (Tags, error) {
 	if file.Tags.TrackNumber > 0 {
 		tags.set("TRACKNUMBER", strconv.Itoa(file.Tags.TrackNumber))
 	}
+	tags.set("COMPILATION", file.Tags.GetBest("COMPILATION", "TCMP", "cpil"))
 	return tags, nil
 }
 

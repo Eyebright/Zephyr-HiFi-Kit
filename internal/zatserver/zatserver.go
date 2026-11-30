@@ -74,6 +74,10 @@ type PlayStatus struct {
 	DurationMS int    `json:"duration_ms"`
 	Codec      string `json:"codec"`
 	Rate       int    `json:"rate"`
+	OutputRate int    `json:"output_rate,omitempty"`
+	SourceRate int    `json:"source_rate,omitempty"`
+	SourceBits int    `json:"source_bits,omitempty"`
+	BitRate    int    `json:"bit_rate,omitempty"`
 	Channels   int    `json:"channels"`
 	State      string `json:"state"`
 	PTS        uint64 `json:"pts"`
@@ -271,6 +275,7 @@ type endpoint struct {
 	dsdRate    int
 	converted  bool
 	bitPerfect bool
+	outputRate int
 }
 
 // playState is one active push-playback stream.
@@ -668,6 +673,12 @@ func (s *Server) startPlayDevice(ctx context.Context, nodeID, trackID, deviceKey
 		DSDRate() int
 	}); ok && info.DoP() {
 		dop, dsdRate = true, info.DSDRate()
+		if track.Rate <= 0 {
+			track.Rate = dsdRate
+		}
+		if track.Bits <= 0 {
+			track.Bits = 1
+		}
 	}
 	// A DAC that does not decode DoP renders the carrier as white noise, and the
 	// SETUP ack cannot reveal that. Default DSD to safe server-side PCM; DoP is
@@ -735,6 +746,7 @@ func (s *Server) startPlayDevice(ctx context.Context, nodeID, trackID, deviceKey
 	meta := zat.TrackMeta{
 		TrackID: trackID, Title: track.Title, Artist: track.Artist, Album: track.Album,
 		DurationMS: track.DurationMS, Codec: track.Codec, Rate: format.Rate, Channels: format.Channels,
+		SourceRate: track.Rate, SourceBits: track.Bits, BitRate: track.EffectiveBitRate(),
 		MQA: track.MQA, DoP: dop, DSDRate: dsdRate,
 	}
 	device := target.HW
@@ -1042,6 +1054,7 @@ func (s *Server) stream(e *endpoint, ps *playState, dec decode.Decoder, track li
 		e.dsdRate = 0
 		e.converted = false
 		e.bitPerfect = false
+		e.outputRate = 0
 		s.syncNodePlayingLocked(e)
 	}
 	e.mu.Unlock()
@@ -1064,6 +1077,13 @@ func (s *Server) awaitSetup(e *endpoint, ps *playState, setup zat.Setup, ctx con
 	}
 	select {
 	case ack := <-ackCh:
+		if ack.OK {
+			e.mu.Lock()
+			if e.play == ps {
+				e.outputRate = ack.Opened.Rate
+			}
+			e.mu.Unlock()
+		}
 		return ack, nil
 	case <-ps.ctx.Done():
 		return zat.SetupAck{}, errors.New("播放被新请求取代")
@@ -1137,6 +1157,9 @@ func (s *Server) reSetup(e *endpoint, ps *playState, track library.Track, target
 		}
 		e.mu.Lock()
 		e.bitPerfect = ack.BitPerfect
+		if e.play == ps {
+			e.outputRate = ack.Opened.Rate
+		}
 		e.mu.Unlock()
 	case <-ps.ctx.Done():
 		return ps.ctx.Err()
@@ -1241,6 +1264,7 @@ func (e *endpoint) clearPlay(ps *playState) {
 	if e.play == ps {
 		e.play = nil
 		e.setupAck = nil
+		e.outputRate = 0
 		e.srv.syncNodePlayingLocked(e)
 	}
 	e.mu.Unlock()
@@ -1479,6 +1503,10 @@ func (s *Server) StatusDevice(nodeID, deviceKey string) (PlayStatus, error) {
 	st.DurationMS = e.meta.DurationMS
 	st.Codec = e.meta.Codec
 	st.Rate = e.meta.Rate
+	st.OutputRate = e.outputRate
+	st.SourceRate = e.meta.SourceRate
+	st.SourceBits = e.meta.SourceBits
+	st.BitRate = e.meta.BitRate
 	st.Channels = e.meta.Channels
 	st.ALSADevice = e.alsaDevice
 	st.PrefDevice = e.prefDevice
@@ -1510,7 +1538,7 @@ func (s *Server) StatusDevice(nodeID, deviceKey string) (PlayStatus, error) {
 		e.mu.Unlock()
 		if !matches {
 			st.SessionID, st.TrackID, st.Title, st.Artist, st.Album = "", "", "", "", ""
-			st.DurationMS, st.Codec, st.Rate, st.Channels = 0, "", 0, 0
+			st.DurationMS, st.Codec, st.Rate, st.OutputRate, st.SourceRate, st.SourceBits, st.BitRate, st.Channels = 0, "", 0, 0, 0, 0, 0, 0
 			st.State, st.PTS, st.BufferMS, st.Underruns = string(zat.StateIdle), 0, 0, 0
 			st.Playing, st.MQA, st.BitPerfect, st.DoP, st.DSDRate, st.Converted = false, false, false, false, 0, false
 			st.ALSADevice, st.PrefDevice = deviceKey[len(nodeID)+2:], deviceKey[len(nodeID)+2:]

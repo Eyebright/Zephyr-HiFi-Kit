@@ -6,12 +6,31 @@ const LB = { states: {}, page: null, error: null, busy: false, request: 0, searc
   artist: null, artistMode: "", artistAt: 0, artistPage: 1, artistLoading: false, artistError: null,
   restoreAnchor: null };
 const LB_PAGE_SIZES = { artists: 27, albums: 28, tracks: 24 };
+const LB_SORTS = {
+  albums: [["added", "libAdded"], ["name", "libName"], ["artist", "libArtist"], ["year", "years"], ["plays", "libPlays"], ["random", "libRandom"], ["duration", "libDuration"]],
+  tracks: [["name", "libName"], ["artist", "libArtist"], ["year", "years"], ["added", "libAdded"], ["plays", "libPlays"], ["random", "libRandom"], ["duration", "libDuration"]],
+  artists: [["name", "libName"]],
+  genres: [["name", "libName"], ["plays", "libPlays"], ["random", "libRandom"]],
+  composers: [["name", "libName"], ["plays", "libPlays"], ["random", "libRandom"]],
+  years: [["year", "years"], ["added", "libAdded"], ["duration", "libDuration"], ["plays", "libPlays"]],
+  folders: [["name", "libName"], ["added", "libAdded"], ["duration", "libDuration"], ["plays", "libPlays"]]
+};
+function lbSortOptions(category) {
+  return (LB_SORTS[category] || LB_SORTS.albums).map(([id, key]) => [id, lbT(key)]);
+}
+// Mirrors normalizeBrowse so the toolbar shows the order the server applies
+// before the first request of a category.
+function lbDefaultDirection(category, sort) { return sort === "plays" || (category === "albums" && sort === "added") ? "desc" : "asc"; }
+function lbSeed() {
+  const raw = typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random();
+  return raw.replace(/[^0-9a-zA-Z_-]/g, "").slice(0, 20);
+}
 const LB_RELATED = { drillKey: "", drillGroups: null, drillSeq: 0 };
 function lbPageSize(category) { return LB_PAGE_SIZES[category] || 24; }
 const LB_ARTIST_TTL = 5 * 60 * 1000;
 function lbState() {
   const category = S.libTab || "albums";
-  if (!LB.states[category]) LB.states[category] = { frames: [{ get label() { return String((LIB_CATEGORIES.find(c => c[0] === category) || [category, category])[1]); }, query: { category, page: 1, page_size: 24, field: "all", sort: "name", direction: "asc", artist_mode: "album", q: "" } }] };
+  if (!LB.states[category]) LB.states[category] = { frames: [{ get label() { return String((LIB_CATEGORIES.find(c => c[0] === category) || [category, category])[1]); }, query: category === "albums" ? lbDefaultAlbumsQuery() : { category, page: 1, page_size: 24, field: "all", sort: "name", direction: "asc", artist_mode: "album", q: "" } }] };
   return LB.states[category];
 }
 function lbFrame() { return lbState().frames.at(-1); }
@@ -34,6 +53,11 @@ function paintLibraryBrowserHeader() {
   };
   const categoryFields = fields[q.category] || [];
   if (!auxiliary && !categoryFields.some(([key]) => key === q.field)) q.field = categoryFields[0][0];
+  const categorySorts = lbSortOptions(q.category);
+  if (!auxiliary && !categorySorts.some(([key]) => key === q.sort)) {
+    q.sort = categorySorts[0][0];
+    q.direction = lbDefaultDirection(q.category, q.sort);
+  }
   el.innerHTML = `<div class="page-head"><div><h1>${icon("music", 20)} ${esc(lbT("libTitle"))}</h1></div><div class="ph-actions"><button class="btn ghost sm" data-act="lib-refresh">${icon("refresh", 14)} ${esc(lbT("refresh"))}</button></div></div>
     ${auxiliary ? `<div class="f-hint lb-note">${esc(lbT(S.libTab === "favorites" ? "libFavoritesNote" : "libPlaylistsNote"))}</div>` : `
     <nav class="lb-crumbs" aria-label="${esc(lbT("libBrowsePath"))}">${lbState().frames.map((f, i) => `<button class="btn ghost xs" data-act="lb-back" data-index="${i}" ${i === lbState().frames.length - 1 ? "disabled" : ""}>${esc(f.label)}</button>`).join('<span aria-hidden="true">/</span>')}</nav>
@@ -41,8 +65,8 @@ function paintLibraryBrowserHeader() {
       <label>${esc(lbT("libSearchScope"))}<select class="inp" data-change="lb-field" aria-label="${esc(lbT("libSearchScope"))}">${lbOptions(categoryFields, q.field)}</select></label>
       <label class="lb-query">${esc(lbT("search"))}<input class="inp" type="search" id="lb-search" data-voice value="${esc(q.q)}" placeholder="${esc(lbT(q.category === "years" ? "libYearPlaceholder" : "libSearchPlaceholder"))}" aria-label="${esc(lbT("libSearch"))}"></label>
       <button class="btn" data-act="lb-search">${esc(lbT("search"))}</button>
-      <label>${esc(lbT("libSort"))}<select class="inp" data-change="lb-sort" aria-label="${esc(lbT("libSortLabel"))}">${lbOptions([["name", lbT("libName")], ["year", lbT("years")], ["added", lbT("libAdded")], ["duration", lbT("libDuration")]], q.sort)}</select></label>
-      <button class="btn ghost" data-act="lb-direction" aria-label="${esc(lbT("libDirection"))}">${esc(lbT(q.direction === "asc" ? "libAscending" : "libDescending"))}</button>
+      <label>${esc(lbT("libSort"))}<select class="inp" data-change="lb-sort" aria-label="${esc(lbT("libSortLabel"))}">${lbOptions(categorySorts, q.sort)}</select></label>
+      ${q.sort === "random" ? `<button class="btn ghost" data-act="lb-reshuffle" aria-label="${esc(lbT("libReshuffle"))}">${icon("modeShuffle", 14)} ${esc(lbT("libReshuffle"))}</button>` : `<button class="btn ghost" data-act="lb-direction" aria-label="${esc(lbT("libDirection"))}">${esc(lbT(q.direction === "asc" ? "libAscending" : "libDescending"))}</button>`}
       ${S.libTab === "artists" ? `<label>${esc(lbT("libArtistMode"))}<select class="inp" data-change="lb-artist-mode" aria-label="${esc(lbT("libArtistMode"))}">${lbOptions([["album", lbT("libAlbumArtistMode")], ["track", lbT("libTrackArtistMode")]], q.artist_mode)}</select></label>` : ""}
       ${q.category === "folders" && q.mount_id ? `<label class="lb-recursive"><input type="checkbox" data-change="lb-recursive" ${q.recursive ? "checked" : ""}>${esc(lbT("libRecursive"))}</label>` : ""}
     </div>
@@ -278,11 +302,12 @@ function lbGenreText(genre) {
 }
 function lbAlbumCard(item, index, name) {
   const album = item.album ?? item.value ?? "";
-  const meta = [item.year > 0 ? String(item.year) : "", lbGenreText(item.genre)].filter(Boolean).join(" · ");
+  const meta = [item.year > 0 ? String(item.year) : "", lbGenreText(item.genre), item.play_count > 0 ? lbT("libPlaysCount", { count: I18n.number(item.play_count) }) : ""].filter(Boolean).join(" · ");
   const count = lbT("trackCount", { count: I18n.number(item.track_count) });
   const heart = typeof favoriteAlbumHeart === "function" ? favoriteAlbumHeart(item.artist, album, "lb-heart") : "";
+  const artistName = artistLabel(item.artist || "");
   const artist = item.artist
-    ? `<button class="lb-artist-link truncate" data-act="lb-artist-albums" data-name="${esc(item.artist)}" title="${esc(item.artist)}">${esc(item.artist)}</button>`
+    ? `<button class="lb-artist-link truncate" data-act="lb-artist-albums" data-name="${esc(item.artist)}" title="${esc(artistName)}">${esc(artistName)}</button>`
     : `<span class="hint truncate">${esc(lbT("unknownArtist"))}</span>`;
   return `<article class="lb-album"><button class="lb-album-open" data-act="lb-open" data-index="${index}" data-album="${esc(name)}"><span class="lb-album-cover">${coverArt(name, item.artist, "lb-art", 30, item.cover_hash)}<span class="al-cnt mono">${esc(count)}</span></span><strong class="truncate">${esc(name)}</strong></button><div class="lb-album-line">${artist}${heart}</div><div class="lb-album-meta-row"><div class="lb-album-meta hint truncate">${esc(meta)}</div><div class="lb-item-acts"><button class="btn xs ghost" data-act="lb-pick" data-index="${index}" data-mode="play" title="${esc(lbT("libPush"))}" aria-label="${esc(lbT("libPush"))}">${icon("send", 12)}</button></div></div></article>`;
 }
@@ -306,7 +331,7 @@ function lbItemQuery(item) {
   return q;
 }
 function lbDefaultAlbumsQuery() {
-  return { category: "albums", page: 1, page_size: lbPageSize("albums"), field: "all", sort: "name", direction: "asc", artist_mode: "album", q: "" };
+  return { category: "albums", page: 1, page_size: lbPageSize("albums"), field: "all", sort: "added", direction: lbDefaultDirection("albums", "added"), artist_mode: "album", q: "" };
 }
 async function openArtistAlbums(name) {
   if (!name) return;
@@ -333,7 +358,10 @@ async function openLibraryAlbum(artist, album) {
 }
 // relatedStripHTML renders mini album cards; the album modal reuses it.
 function relatedStripHTML(list) {
-  return `<div class="lb-related-row">` + list.map(a => `<button class="lb-related-item" data-act="related-open" data-artist="${esc(a.artist)}" data-album="${esc(a.album)}" title="${esc([a.artist, a.album].filter(Boolean).join(" · "))}">${coverArt(a.album, a.artist, "rel-art", 14, a.cover_hash)}<span class="truncate">${esc(a.album)}</span></button>`).join("") + `</div>`;
+  return `<div class="lb-related-row">` + list.map(a => {
+    const artist = artistLabel(a.artist || "");
+    return `<button class="lb-related-item" data-act="related-open" data-artist="${esc(a.artist)}" data-album="${esc(a.album)}" title="${esc([artist, a.album].filter(Boolean).join(" · "))}">${coverArt(a.album, a.artist, "rel-art", 14, a.cover_hash)}<span class="truncate">${esc(a.album)}</span></button>`;
+  }).join("") + `</div>`;
 }
 function paintDrillRelatedSlots(artist, album) {
   const el = $("#lb-drill-related"); if (!el) return;
@@ -401,6 +429,7 @@ Object.assign(ACT, {
   "lb-back": ds => { lbState().frames.splice(Number(ds.index) + 1); return refreshLibraryBrowser(); },
   "lb-page": ds => { if (LB.busy) return; const q = lbFrame().query; q.offset = Math.max(0, Number(ds.offset) || 0); q.page = 1; LB.restoreAnchor = q.offset; return refreshLibraryBrowser(); },
   "lb-direction": () => { const q = lbFrame().query; q.direction = q.direction === "asc" ? "desc" : "asc"; q.page = 1; q.offset = 0; return refreshLibraryBrowser(); },
+  "lb-reshuffle": () => { const q = lbFrame().query; q.seed = lbSeed(); q.page = 1; q.offset = 0; return refreshLibraryBrowser(); },
   "lb-initial": ds => {
     const q = lbFrame().query; q.initial = ds.initial; q.page = 1; q.offset = 0;
     if (S.libTab === "artists" && q.category === "artists" && LB.artist) { LB.artistPage = 1; paintLibraryBrowserHeader(); paintLibraryBrowserItems(); return; }
@@ -440,7 +469,14 @@ Object.assign(ACT, {
 Object.assign(CHG, {
   "lb-select": el => { const id = el.dataset.id; if (!id) return; if (el.checked) LB.sel.add(id); else LB.sel.delete(id); paintLibraryBrowserItems(); },
   "lb-field": el => { lbFrame().query.field = el.value; lbFrame().query.page = 1; lbFrame().query.offset = 0; return refreshLibraryBrowser(); },
-  "lb-sort": el => { lbFrame().query.sort = el.value; lbFrame().query.page = 1; lbFrame().query.offset = 0; return refreshLibraryBrowser(); },
+  "lb-sort": el => {
+    const q = lbFrame().query, sort = el.value;
+    if (sort !== q.sort) q.direction = lbDefaultDirection(q.category, sort);
+    q.sort = sort;
+    if (sort === "random" && !q.seed) q.seed = lbSeed();
+    q.page = 1; q.offset = 0;
+    return refreshLibraryBrowser();
+  },
 
   "lb-recursive": el => { lbFrame().query.recursive = el.checked; lbFrame().query.page = 1; lbFrame().query.offset = 0; return refreshLibraryBrowser(); },
   "lb-artist-mode": el => { const state = lbState(); state.frames.splice(1); state.frames[0].query.artist_mode = el.value; state.frames[0].query.page = 1; state.frames[0].query.offset = 0; LB.artistAt = 0; LB.artistPage = 1; return refreshLibraryBrowser(); }

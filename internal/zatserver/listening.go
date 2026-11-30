@@ -35,6 +35,9 @@ func (e *endpoint) acceptStatus(st zat.Status, now time.Time) {
 	}
 	if valid {
 		e.pts, e.bufferMS, e.lastStatus, e.sentSince = st.PTS, st.BufferMS, now, 0
+		if st.OutputRate > 0 {
+			e.outputRate = st.OutputRate
+		}
 		e.state = zat.State(st.State)
 	}
 	e.mu.Unlock()

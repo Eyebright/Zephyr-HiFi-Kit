@@ -15,6 +15,7 @@ import "C"
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"sync"
 	"time"
 	"unsafe"
@@ -24,9 +25,10 @@ import (
 )
 
 var (
-	mu     sync.Mutex
-	core   *androidcore.Core
-	cancel context.CancelFunc
+	mu        sync.Mutex
+	core      *androidcore.Core
+	cancel    context.CancelFunc
+	consoleLn net.Listener
 )
 
 func cstr(s string) *C.char { return C.CString(s) }
@@ -47,10 +49,8 @@ func jsonResult(v any) *C.char {
 func ZatStart(cfgJSON *C.char) *C.char {
 	mu.Lock()
 	defer mu.Unlock()
-	if cancel != nil {
-		cancel()
-		cancel = nil
-		core = nil
+	if core != nil && cancel != nil {
+		return jsonResult(map[string]string{"console_url": "http://" + core.ConsoleAddr()})
 	}
 	var in androidcore.Config
 	if err := json.Unmarshal([]byte(C.GoString(cfgJSON)), &in); err != nil {
@@ -61,9 +61,14 @@ func ZatStart(cfgJSON *C.char) *C.char {
 		return jsonResult(map[string]string{"error": err.Error()})
 	}
 	ctx, cx := context.WithCancel(context.Background())
-	core, cancel = c, cx
+	ln, err := net.Listen("tcp", c.ConsoleAddr())
+	if err != nil {
+		cx()
+		return jsonResult(map[string]string{"error": "console: " + err.Error()})
+	}
+	core, cancel, consoleLn = c, cx, ln
 	go c.Run(ctx)
-	go func() { _ = androidcore.ServeConsole(ctx, c, c.ConsoleAddr()) }()
+	go func() { _ = androidcore.ServeConsoleListener(ctx, c, ln) }()
 	return jsonResult(map[string]string{"console_url": "http://" + c.ConsoleAddr()})
 }
 
@@ -73,6 +78,10 @@ func ZatStart(cfgJSON *C.char) *C.char {
 func ZatStop() {
 	mu.Lock()
 	defer mu.Unlock()
+	if consoleLn != nil {
+		_ = consoleLn.Close()
+		consoleLn = nil
+	}
 	if cancel != nil {
 		cancel()
 		cancel = nil

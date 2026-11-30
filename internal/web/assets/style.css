@@ -454,6 +454,8 @@ select.inp option { background: var(--card); color: var(--text); }
   border: 1px solid var(--soft); border-radius: var(--r-sm); background: var(--surface);
 }
 .q-row.cur { border-color: rgba(var(--cyan-rgb),.45); background: rgba(var(--cyan-rgb),.08); }
+.q-row[data-connected="1"] { cursor: pointer; }
+.q-row[data-connected="1"]:hover { border-color: rgba(var(--cyan-rgb),.35); }
 .q-idx {
   flex: none; width: 20px; display: flex; align-items: center; justify-content: center;
   color: var(--faint); font-size: 12px;

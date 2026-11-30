@@ -23,6 +23,9 @@ type Tags struct {
 	Year        int
 	DiscNumber  int
 	TrackNumber int
+	// Compilation marks a various-artist release; it decides album grouping
+	// when no album-artist tag is present.
+	Compilation bool
 }
 
 const (
@@ -183,6 +186,7 @@ func parseVorbisTags(b []byte, encoding string) (Tags, error) {
 
 func readWAVTags(r io.ReaderAt, end int64, encoding string) (Tags, error) {
 	var tags, embedded Tags
+	var id3Err error
 	off := int64(12)
 	budget := int64(maxTagBytes)
 	for i := 0; off < end && i < maxTagBlocks; i++ {
@@ -200,13 +204,21 @@ func readWAVTags(r io.ReaderAt, end int64, encoding string) (Tags, error) {
 			return preferTags(embedded, tags), errInvalidTags
 		}
 		if string(h[:4]) == "id3 " || string(h[:4]) == "ID3 " {
-			if n > maxTagBytes {
-				return preferTags(embedded, tags), errInvalidTags
-			}
-			var err error
-			embedded, err = parseID3v2(r, off, n, encoding)
-			if err != nil {
-				return preferTags(embedded, tags), err
+			// The RIFF length counts padding and pictures, so it routinely exceeds
+			// the text budget. Let the ID3 header bound what is parsed and keep
+			// walking: one unreadable embedded tag must not lose the INFO chunk.
+			if n >= 10 {
+				available := n
+				if available > maxTagBytes {
+					available = maxTagBytes
+				}
+				if parsed, err := parseID3v2(r, off, available, encoding); err != nil {
+					if id3Err == nil {
+						id3Err = err
+					}
+				} else {
+					embedded = parsed
+				}
 			}
 		}
 		if string(h[:4]) == "LIST" && n >= 4 {
@@ -235,7 +247,7 @@ func readWAVTags(r io.ReaderAt, end int64, encoding string) (Tags, error) {
 	if off != end {
 		return preferTags(embedded, tags), errInvalidTags
 	}
-	return preferTags(embedded, tags), nil
+	return preferTags(embedded, tags), id3Err
 }
 
 func (tags *Tags) parseWAVInfo(b []byte, encoding string) error {
@@ -276,7 +288,32 @@ func (tags *Tags) parseWAVInfo(b []byte, encoding string) error {
 	return nil
 }
 
+func isCompilationKey(key string) bool {
+	// Vorbis uses COMPILATION, iTunes-style ID3 uses TCMP and MP4 uses cpil.
+	switch key {
+	case "COMPILATION", "TCMP", "CPIL":
+		return true
+	}
+	return false
+}
+
+func isTruthTag(v string) bool {
+	v = strings.ToLower(strings.TrimSpace(strings.Trim(v, "\x00")))
+	if i := strings.IndexAny(v, "/,;"); i >= 0 {
+		v = strings.TrimSpace(v[:i])
+	}
+	switch v {
+	case "1", "true", "yes":
+		return true
+	}
+	return false
+}
+
 func (tags *Tags) set(key, value string) {
+	if isCompilationKey(key) {
+		tags.Compilation = tags.Compilation || isTruthTag(value)
+		return
+	}
 	if len(value) > maxTagValueBytes || !utf8.ValidString(value) {
 		return
 	}

@@ -91,36 +91,73 @@ type AddMountRequest struct {
 
 // Track is one identified audio file in a mounted library.
 type Track struct {
-	ID           string `json:"id"`
-	MountID      string `json:"mount_id"`
-	Path         string `json:"path"`
-	RelPath      string `json:"rel_path"`
-	Title        string `json:"title"`
-	Artist       string `json:"artist"`
-	Album        string `json:"album"`
-	Genre        string `json:"genre"`
-	AlbumArtist  string `json:"album_artist"`
-	Composer     string `json:"composer"`
-	Year         int    `json:"year"`
-	DiscNumber   int    `json:"disc_number"`
-	TrackNumber  int    `json:"track_number"`
-	AddedAt      int64  `json:"added_at"`
-	Codec        string `json:"codec"`
-	Container    string `json:"container"`
-	Rate         int    `json:"rate"`
-	Channels     int    `json:"channels"`
-	Bits         int    `json:"bits"`
-	TotalSamples uint64 `json:"total_samples"`
-	DurationMS   int    `json:"duration_ms"`
-	Decodable    bool   `json:"decodable"`
-	MQA          bool   `json:"mqa"`
-	MQAChecked   bool   `json:"-"`
-	CueStart     uint64 `json:"cue_start,omitempty"`
-	CueEnd       uint64 `json:"cue_end,omitempty"`
-	Size         int64  `json:"size"`
-	MtimeNS      int64  `json:"mtime_ns"`
-	ScannedAt    int64  `json:"scanned_at"`
-	CoverHash    string `json:"cover_hash"`
+	ID          string `json:"id"`
+	MountID     string `json:"mount_id"`
+	Path        string `json:"path"`
+	RelPath     string `json:"rel_path"`
+	Title       string `json:"title"`
+	Artist      string `json:"artist"`
+	Album       string `json:"album"`
+	Genre       string `json:"genre"`
+	AlbumArtist string `json:"album_artist"`
+	Compilation bool   `json:"compilation"`
+	// AlbumGroupArtist/AlbumGroupKind are derived per release, not read from a
+	// file: the album view groups on them so a multi-artist release stays one
+	// card. Kind carries why, so the UI can localize the various-artist label.
+	AlbumGroupArtist string `json:"album_group_artist"`
+	AlbumGroupKind   string `json:"album_group_kind"`
+	Composer         string `json:"composer"`
+	Year             int    `json:"year"`
+	DiscNumber       int    `json:"disc_number"`
+	TrackNumber      int    `json:"track_number"`
+	AddedAt          int64  `json:"added_at"`
+	Codec            string `json:"codec"`
+	Container        string `json:"container"`
+	Rate             int    `json:"rate"`
+	Channels         int    `json:"channels"`
+	Bits             int    `json:"bits"`
+	BitRate          int    `json:"bit_rate,omitempty"`
+	TotalSamples     uint64 `json:"total_samples"`
+	DurationMS       int    `json:"duration_ms"`
+	Decodable        bool   `json:"decodable"`
+	MQA              bool   `json:"mqa"`
+	MQAChecked       bool   `json:"-"`
+	CueStart         uint64 `json:"cue_start,omitempty"`
+	CueEnd           uint64 `json:"cue_end,omitempty"`
+	Size             int64  `json:"size"`
+	MtimeNS          int64  `json:"mtime_ns"`
+	ScannedAt        int64  `json:"scanned_at"`
+	CoverHash        string `json:"cover_hash"`
+}
+
+func (t Track) rawBitRate() int {
+	if t.Rate <= 0 || t.Channels <= 0 {
+		return 0
+	}
+	if t.Codec == "dsd" {
+		return t.Rate * t.Channels
+	}
+	if strings.HasPrefix(t.Codec, "pcm") && t.Bits > 0 {
+		return t.Rate * t.Channels * t.Bits
+	}
+	return 0
+}
+
+func (t Track) EffectiveBitRate() int {
+	if raw := t.rawBitRate(); raw > 0 {
+		return raw
+	}
+	bitRate := t.BitRate
+	if bitRate <= 0 && t.Size > 0 && t.DurationMS > 0 {
+		bitRate = int(t.Size * 8000 / int64(t.DurationMS))
+	}
+	if t.CueEnd > t.CueStart && t.TotalSamples > 0 && bitRate > 0 {
+		segment := t.CueEnd - t.CueStart
+		if segment < t.TotalSamples {
+			bitRate = int(uint64(bitRate) * segment / t.TotalSamples)
+		}
+	}
+	return bitRate
 }
 
 // Service manages mounts and the scanned track catalog.
@@ -499,23 +536,27 @@ func (s *Service) ScanChanges(ctx context.Context, id string, full bool) (ScanRe
 // upsertTrack inserts or refreshes one track row inside the given transaction.
 func (s *Service) upsertTrack(ctx context.Context, tx *sql.Tx, t Track) error {
 	_, err := tx.ExecContext(ctx, `INSERT INTO tracks
-		(id,mount_id,path,rel_path,title,artist,album,codec,container,rate,channels,bits,
+		(id,mount_id,path,rel_path,title,artist,album,codec,container,rate,channels,bits,bit_rate,
 		 total_samples,duration_ms,decodable,mqa,mqa_checked,size,scanned_at,cover_hash,added_at,genre,
-		 album_artist,composer,year,disc_number,track_number,mtime_ns,cue_start,cue_end)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+		 album_artist,composer,year,disc_number,track_number,mtime_ns,cue_start,cue_end,
+		 compilation,album_group_artist,album_group_kind)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(id) DO UPDATE SET path=excluded.path,title=excluded.title,artist=excluded.artist,
 		album=excluded.album,codec=excluded.codec,container=excluded.container,rate=excluded.rate,
 		channels=excluded.channels,bits=excluded.bits,total_samples=excluded.total_samples,
-		duration_ms=excluded.duration_ms,decodable=excluded.decodable,mqa=excluded.mqa,
+		bit_rate=excluded.bit_rate,duration_ms=excluded.duration_ms,decodable=excluded.decodable,mqa=excluded.mqa,
 		mqa_checked=excluded.mqa_checked,size=excluded.size,
 		scanned_at=excluded.scanned_at,cover_hash=excluded.cover_hash,genre=excluded.genre,
 		album_artist=excluded.album_artist,composer=excluded.composer,year=excluded.year,
 		disc_number=excluded.disc_number,track_number=excluded.track_number,mtime_ns=excluded.mtime_ns,
-		cue_start=excluded.cue_start,cue_end=excluded.cue_end`,
+		cue_start=excluded.cue_start,cue_end=excluded.cue_end,
+		compilation=excluded.compilation,album_group_artist=excluded.album_group_artist,
+		album_group_kind=excluded.album_group_kind`,
 		t.ID, t.MountID, t.Path, t.RelPath, t.Title, t.Artist, t.Album, t.Codec, t.Container,
-		t.Rate, t.Channels, t.Bits, t.TotalSamples, t.DurationMS, boolInt(t.Decodable), boolInt(t.MQA), boolInt(t.MQAChecked), t.Size,
+		t.Rate, t.Channels, t.Bits, t.BitRate, t.TotalSamples, t.DurationMS, boolInt(t.Decodable), boolInt(t.MQA), boolInt(t.MQAChecked), t.Size,
 		t.ScannedAt, t.CoverHash, t.AddedAt, t.Genre, t.AlbumArtist, t.Composer,
-		t.Year, t.DiscNumber, t.TrackNumber, t.MtimeNS, t.CueStart, t.CueEnd)
+		t.Year, t.DiscNumber, t.TrackNumber, t.MtimeNS, t.CueStart, t.CueEnd,
+		boolInt(t.Compilation), t.AlbumGroupArtist, t.AlbumGroupKind)
 	return err
 }
 
@@ -704,9 +745,18 @@ func (s *Service) scanChanges(ctx context.Context, id string, full bool) (ScanRe
 		if d.Type()&os.ModeSymlink != 0 {
 			return nil
 		}
+		ext := strings.ToLower(filepath.Ext(d.Name()))
+		if !d.IsDir() {
+			if !d.Type().IsRegular() {
+				return nil
+			}
+			if ext != ".cue" && !audioExts[ext] {
+				return nil
+			}
+		}
 		real, err := filepath.EvalSymlinks(p)
 		if err != nil {
-			return err
+			return fmt.Errorf("resolve %s: %w", p, err)
 		}
 		if !withinRoot(root, real) {
 			if d.IsDir() {
@@ -743,22 +793,19 @@ func (s *Service) scanChanges(ctx context.Context, id string, full bool) (ScanRe
 		if !d.Type().IsRegular() {
 			return nil
 		}
-		if strings.EqualFold(filepath.Ext(d.Name()), ".cue") {
+		if ext == ".cue" {
 			info, ierr := d.Info()
 			if ierr != nil {
-				return ierr
+				return fmt.Errorf("stat %s: %w", p, ierr)
 			}
 			if job, ok := newCueJob(root, p, info, m.TextEncoding); ok {
 				cueJobs = append(cueJobs, job)
 			}
 			return nil
 		}
-		if !audioExts[strings.ToLower(filepath.Ext(d.Name()))] {
-			return nil
-		}
 		info, err := d.Info()
 		if err != nil {
-			return err
+			return fmt.Errorf("stat %s: %w", p, err)
 		}
 		rel, err := filepath.Rel(root, p)
 		if err != nil {
@@ -835,9 +882,10 @@ func (s *Service) scanChanges(ctx context.Context, id string, full bool) (ScanRe
 			ID: trackID, MountID: id, Path: p, RelPath: rel, AddedAt: addedAt,
 			Title: title, Artist: artist, Album: album, Genre: tags.Genre,
 			AlbumArtist: albumArtist, Composer: tags.Composer, Year: tags.Year,
-			DiscNumber: tags.DiscNumber, TrackNumber: tags.TrackNumber,
+			Compilation: tags.Compilation,
+			DiscNumber:  tags.DiscNumber, TrackNumber: tags.TrackNumber,
 			Codec: pr.Codec, Container: pr.Container, Rate: pr.Rate, Channels: pr.Channels,
-			Bits: pr.Bits, TotalSamples: pr.TotalSamples, DurationMS: pr.DurationMS,
+			Bits: pr.Bits, BitRate: pr.BitRate, TotalSamples: pr.TotalSamples, DurationMS: pr.DurationMS,
 			Decodable: pr.Decodable, MQA: pr.MQA, MQAChecked: mqaChecked, Size: info.Size(), MtimeNS: info.ModTime().UnixNano(), ScannedAt: now,
 		})
 		batchChanged = append(batchChanged, changed[len(changed)-1])
@@ -870,9 +918,12 @@ func (s *Service) scanChanges(ctx context.Context, id string, full bool) (ScanRe
 		p.Added, p.Updated, p.Removed = result.Added, result.Updated, result.Removed
 	})
 	resolver := metadataScanResolver(previous, changed, remaining)
+	updated := make([]*Track, len(changed))
 	for i := range changed {
 		resolver.apply(&changed[i])
+		updated[i] = &changed[i]
 	}
+	resolver.groupAlbums(updated)
 	// The walk above is read-only over the source; only the commit phase needs
 	// exclusivity against mount lifecycle changes, so pushes and mount ops are
 	// not blocked for the whole scan.
@@ -1308,20 +1359,24 @@ func (s *Service) coverCreatedAt(hash string) time.Time {
 	return time.Unix(created, 0)
 }
 
-const trackCols = `id,mount_id,path,rel_path,title,artist,album,codec,container,rate,channels,bits,
+const trackCols = `id,mount_id,path,rel_path,title,artist,album,codec,container,rate,channels,bits,bit_rate,
 	total_samples,duration_ms,decodable,mqa,mqa_checked,size,scanned_at,cover_hash,added_at,genre,
-	album_artist,composer,year,disc_number,track_number,mtime_ns,cue_start,cue_end`
+	album_artist,composer,year,disc_number,track_number,mtime_ns,cue_start,cue_end,
+	compilation,album_group_artist,album_group_kind`
 
 func scanTrack(row interface{ Scan(...any) error }) (Track, error) {
 	var t Track
-	var decodable, mqa, checked int
+	var decodable, mqa, checked, compilation int
 	err := row.Scan(&t.ID, &t.MountID, &t.Path, &t.RelPath, &t.Title, &t.Artist, &t.Album,
-		&t.Codec, &t.Container, &t.Rate, &t.Channels, &t.Bits, &t.TotalSamples, &t.DurationMS,
+		&t.Codec, &t.Container, &t.Rate, &t.Channels, &t.Bits, &t.BitRate, &t.TotalSamples, &t.DurationMS,
 		&decodable, &mqa, &checked, &t.Size, &t.ScannedAt, &t.CoverHash, &t.AddedAt, &t.Genre,
-		&t.AlbumArtist, &t.Composer, &t.Year, &t.DiscNumber, &t.TrackNumber, &t.MtimeNS, &t.CueStart, &t.CueEnd)
+		&t.AlbumArtist, &t.Composer, &t.Year, &t.DiscNumber, &t.TrackNumber, &t.MtimeNS, &t.CueStart, &t.CueEnd,
+		&compilation, &t.AlbumGroupArtist, &t.AlbumGroupKind)
 	t.Decodable = decodable == 1
 	t.MQA = mqa == 1
 	t.MQAChecked = checked == 1
+	t.Compilation = compilation == 1
+	t.BitRate = t.EffectiveBitRate()
 	return t, err
 }
 
@@ -1364,8 +1419,8 @@ func (s *Service) GetTrack(id string) (Track, error) {
 // MarkDSD refreshes a DSD track's technical metadata after a successful open,
 // so tracks scanned by older builds become playable and show real durations.
 func (s *Service) MarkDSD(trackID string, rate, channels, bits int, total uint64, durationMS int) error {
-	_, err := s.db.Exec(`UPDATE tracks SET rate=?,channels=?,bits=?,total_samples=?,duration_ms=?,decodable=1 WHERE id=?`,
-		rate, channels, bits, total, durationMS, trackID)
+	_, err := s.db.Exec(`UPDATE tracks SET rate=?,channels=?,bits=?,bit_rate=?,total_samples=?,duration_ms=?,decodable=1 WHERE id=?`,
+		rate, channels, bits, rate*channels, total, durationMS, trackID)
 	return err
 }
 

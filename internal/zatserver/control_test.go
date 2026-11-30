@@ -24,6 +24,7 @@ import (
 type ctrlEvent struct {
 	typ      zat.Type
 	setup    zat.Setup
+	meta     zat.TrackMeta
 	play     zat.Play
 	seek     zat.Seek
 	volume   zat.Volume
@@ -34,6 +35,8 @@ type ctrlEvent struct {
 type ctrlOpts struct {
 	caps          zat.Caps
 	bitPerfect    bool
+	openedRate    int
+	outputRate    int
 	rejectRates   map[int]bool
 	rejectSetup   func(zat.Setup) bool
 	statusPTS     *atomic.Uint64
@@ -109,7 +112,7 @@ func runCtrlEndpointOpts(t *testing.T, addr, nodeID, secret string, opts ctrlOpt
 					pts = opts.statusPTS.Load()
 				}
 				st := zat.Status{SessionID: sid, State: state, PTS: pts, BufferMS: 100,
-					ALSADevices: slices.Clone(devices), ALSADeviceInfo: slices.Clone(deviceInfo)}
+					OutputRate: opts.outputRate, ALSADevices: slices.Clone(devices), ALSADeviceInfo: slices.Clone(deviceInfo)}
 				mu.Unlock()
 				stf, _ := zat.ControlFrame(zat.TypeStatus, 3, st)
 				wmu.Lock()
@@ -139,8 +142,12 @@ func runCtrlEndpointOpts(t *testing.T, addr, nodeID, secret string, opts ctrlOpt
 			if !ok {
 				detail = "rate rejected by test endpoint"
 			}
+			openedRate := su.Rate
+			if opts.openedRate > 0 {
+				openedRate = opts.openedRate
+			}
 			sa := zat.SetupAck{SessionID: su.SessionID, OK: ok, Detail: detail, BitPerfect: opts.bitPerfect,
-				Opened: zat.OpenedParams{Format: su.Format, Rate: su.Rate, Channels: su.Channels}, BufferFrames: 1024}
+				Opened: zat.OpenedParams{Format: su.Format, Rate: openedRate, Channels: su.Channels}, BufferFrames: 1024}
 			sf, _ := zat.ControlFrame(zat.TypeSetupAck, 2, sa)
 			wmu.Lock()
 			_ = zat.WriteFrame(conn, sf)
@@ -153,6 +160,10 @@ func runCtrlEndpointOpts(t *testing.T, addr, nodeID, secret string, opts ctrlOpt
 			paused = false
 			mu.Unlock()
 			events <- ctrlEvent{typ: zat.TypePlay, play: pl}
+		case zat.TypeTrackMeta:
+			var meta zat.TrackMeta
+			_ = json.Unmarshal(fr.Payload, &meta)
+			events <- ctrlEvent{typ: zat.TypeTrackMeta, meta: meta}
 		case zat.TypePause:
 			mu.Lock()
 			paused = true

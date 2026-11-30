@@ -1,10 +1,18 @@
 package media
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"strconv"
 	"strings"
+	"unicode/utf8"
+)
+
+var (
+	utf8BOM    = []byte{0xef, 0xbb, 0xbf}
+	utf16LEBOM = []byte{0xff, 0xfe}
+	utf16BEBOM = []byte{0xfe, 0xff}
 )
 
 // CueSheet is the subset of CUE metadata the library indexes.
@@ -45,11 +53,62 @@ func ReadCueSheet(path, encoding string) (CueSheet, error) {
 	if len(data) > maxCueBytes {
 		data = data[:maxCueBytes]
 	}
-	text := decodeTagText(data, encoding)
+	text := decodeCueText(data, encoding)
 	if strings.TrimSpace(text) == "" && len(data) > 0 {
 		return CueSheet{}, ErrInvalidCue
 	}
 	return ParseCue(text)
+}
+
+// decodeCueText decodes a sheet line by line. A whole-file decode lets one
+// stray byte in a REM comment push every title onto the wrong codepage, and the
+// failure then propagates to the whole release.
+func decodeCueText(data []byte, encoding string) string {
+	if len(data) == 0 {
+		return ""
+	}
+	switch {
+	case bytes.HasPrefix(data, utf16LEBOM):
+		if s, ok := decodeUTF16(data); ok {
+			return s
+		}
+	case bytes.HasPrefix(data, utf16BEBOM):
+		if s, ok := decodeUTF16(data); ok {
+			return s
+		}
+	case bytes.HasPrefix(data, utf8BOM):
+		data = data[len(utf8BOM):]
+	}
+	if utf8.Valid(data) {
+		return string(data)
+	}
+	lines := bytes.Split(data, []byte{'\n'})
+	decoded := make([]string, len(lines))
+	for i, line := range lines {
+		decoded[i] = decodeLine(line, encoding)
+	}
+	return strings.Join(decoded, "\n")
+}
+
+// decodeLine keeps every CUE line, even one the configured codepage cannot
+// read: structure keywords are ASCII and must survive so the sheet stays
+// parseable. Undecodable text stays byte-transparent and is dropped later by
+// Tags.set, which falls back to the filename.
+func decodeLine(b []byte, encoding string) string {
+	if s := decodeTagText(b, encoding); s != "" || len(bytes.Trim(b, "\x00")) == 0 {
+		return s
+	}
+	return string(b)
+}
+
+// cueText keeps decoded text only when it is valid UTF-8. A line no codec
+// could read stays byte-transparent so the sheet still parses, but its wording
+// must not reach the library: empty lets the filename win instead.
+func cueText(s string) string {
+	if !utf8.ValidString(s) {
+		return ""
+	}
+	return s
 }
 
 // ParseCue parses decoded cue text.
@@ -105,15 +164,15 @@ func ParseCue(text string) (CueSheet, error) {
 			}
 		case "TITLE":
 			if track != nil {
-				track.Title = cueQuoted(rest)
+				track.Title = cueText(cueQuoted(rest))
 			} else {
-				sheet.Album = cueQuoted(rest)
+				sheet.Album = cueText(cueQuoted(rest))
 			}
 		case "PERFORMER":
 			if track != nil {
-				track.Performer = cueQuoted(rest)
+				track.Performer = cueText(cueQuoted(rest))
 			} else {
-				sheet.Performer = cueQuoted(rest)
+				sheet.Performer = cueText(cueQuoted(rest))
 			}
 		case "REM":
 			if len(rest) > 4 && strings.EqualFold(rest[:4], "DATE") {
@@ -122,7 +181,7 @@ func ParseCue(text string) (CueSheet, error) {
 				}
 			}
 			if len(rest) > 5 && strings.EqualFold(rest[:5], "GENRE") {
-				sheet.Genre = cueQuoted(strings.TrimSpace(rest[5:]))
+				sheet.Genre = cueText(cueQuoted(strings.TrimSpace(rest[5:])))
 			}
 		}
 	}

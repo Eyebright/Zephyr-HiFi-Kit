@@ -120,6 +120,47 @@ func TestHighRatePCMUsesTerminalCapabilities(t *testing.T) {
 	}
 }
 
+func TestPlaybackStatusSeparatesSourceAndOutputRates(t *testing.T) {
+	h := setup(t)
+	nodeID, secret := h.register(t, "ep-source-metadata", true)
+	trackID := h.addHighRateWAVTrack(t, 192000)
+	old := openFallbackPCM
+	defer func() { openFallbackPCM = old }()
+	openFallbackPCM = func(path string, rate, channels, durationMS int) (decode.Decoder, error) {
+		return &fakePCMDecoder{format: decode.PCMFormat{Format: zat.S24LE, Rate: rate, Channels: channels}, total: uint64(durationMS) * uint64(rate) / 1000}, nil
+	}
+	ready := make(chan struct{}, 1)
+	events := make(chan ctrlEvent, 64)
+	go runCtrlEndpointOpts(t, h.srv.Addr(), nodeID, secret, ctrlOpts{
+		caps:       zat.Caps{Formats: []zat.Format{zat.S24LE}, Rates: []int{44100, 96000}, MaxChannels: 2},
+		openedRate: 768000,
+		outputRate: 768000,
+	}, ready, events)
+	<-ready
+	if _, err := h.srv.StartPlay(context.Background(), nodeID, trackID); err != nil {
+		t.Fatal(err)
+	}
+	setupEvent := waitEvent(t, events, zat.TypeSetup, 3*time.Second)
+	if setupEvent.setup.Rate != 96000 {
+		t.Fatalf("negotiated rate = %d, want 96000", setupEvent.setup.Rate)
+	}
+	metaEvent := waitEvent(t, events, zat.TypeTrackMeta, 3*time.Second)
+	meta := metaEvent.meta
+	if meta.Rate != 96000 || meta.SourceRate != 192000 || meta.SourceBits != 16 || meta.BitRate != 6144000 {
+		t.Fatalf("track metadata mixed source/output fields: %+v", meta)
+	}
+	st, err := h.srv.Status(nodeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Rate != 96000 || st.OutputRate != 768000 || st.SourceRate != 192000 || st.SourceBits != 16 || st.BitRate != 6144000 {
+		t.Fatalf("status mixed source/output fields: %+v", st)
+	}
+	if err := h.srv.Stop(nodeID); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestPCMSetupRejectionFallsBackToLowerRate(t *testing.T) {
 	h := setup(t)
 	nodeID, secret := h.register(t, "ep-rate-reject", true)

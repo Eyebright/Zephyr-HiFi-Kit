@@ -252,3 +252,27 @@ func TestSSHProbeResponseShape(t *testing.T) {
 		}
 	}
 }
+
+// The wizard pre-fills the address field from this endpoint before any token is
+// issued, so a loopback answer would be the original bug.
+func TestInstallInfoEndpoint(t *testing.T) {
+	base, _, _, a := setupFullAPI(t, "dev")
+	s, b := doJSON(t, "GET", base+"/nodes/install-info", nil)
+	if s != http.StatusOK {
+		t.Fatalf("install-info: %d %s", s, b)
+	}
+	got := mustJSON(t, b)
+	if raw, ok := got["server_url"].(string); ok && raw != "" && isLoopbackHost(hostOfURL(t, raw)) {
+		t.Fatalf("server_url is loopback: %q", raw)
+	}
+	if urls, ok := got["server_urls"].([]any); ok {
+		for _, raw := range urls {
+			if isLoopbackHost(hostOfURL(t, raw.(string))) {
+				t.Fatalf("server_urls contains loopback: %v", urls)
+			}
+		}
+	}
+	if code := remoteGateCall(t, a, http.MethodGet, "/nodes/install-info", ""); code != http.StatusUnauthorized {
+		t.Fatalf("install-info reachable without admin login: %d", code)
+	}
+}

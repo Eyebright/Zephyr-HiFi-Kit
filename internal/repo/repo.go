@@ -28,17 +28,37 @@ type Result struct {
 type Service struct {
 	dir      string
 	verifier signature.Verifier
+	signer   signature.Signer
+}
+
+// Option customizes a Service.
+type Option func(*Service)
+
+// WithSigner enables server-side signing of ingested artifacts that arrive
+// without a detached signature, so enforce mode does not require the operator
+// to run gpg manually. A nil signer keeps the strict NFR-S2 rejection.
+func WithSigner(s signature.Signer) Option {
+	return func(sv *Service) {
+		if s != nil {
+			sv.signer = s
+		}
+	}
 }
 
 // New creates a repository rooted at dir with the given signature verifier.
-func New(dir string, v signature.Verifier) *Service {
-	return &Service{dir: dir, verifier: v}
+func New(dir string, v signature.Verifier, opts ...Option) *Service {
+	s := &Service{dir: dir, verifier: v}
+	for _, opt := range opts {
+		opt(s)
+	}
+	return s
 }
 
 // Put streams an artifact to disk, hashing as it writes, then verifies the
 // detached signature before committing the file. Existing artifacts and
 // signatures are never overwritten. In enforce mode an unsigned artifact is
-// rejected and never left on disk.
+// rejected and never left on disk, unless a signer is configured, in which case
+// the server signs it with its own key and verifies that signature.
 func (s *Service) Put(appID, version, arch, filename string, r io.Reader, sig []byte) (Result, error) {
 	var res Result
 	if filename == "" {
@@ -79,6 +99,13 @@ func (s *Service) Put(appID, version, arch, filename string, r io.Reader, sig []
 	}
 
 	enforce := s.verifier.Mode() == "enforce"
+	if len(sig) == 0 && enforce && s.signer != nil {
+		// No operator-supplied signature: sign with the server's own key so the
+		// store keeps its invariant that every enforce artifact is verifiable.
+		if sig, err = s.signer.Sign(tmpName); err != nil {
+			return res, fmt.Errorf("artifact auto-sign failed: %w", err)
+		}
+	}
 	sigTmpName := ""
 	if len(sig) > 0 {
 		if _, err := os.Lstat(sigFinal); err == nil {
@@ -105,7 +132,7 @@ func (s *Service) Put(appID, version, arch, filename string, r io.Reader, sig []
 		res.SigPath = rel + ".asc"
 		res.Signed = true
 	} else if enforce {
-		return res, fmt.Errorf("unsigned artifact rejected (NFR-S2): provide a detached .asc signature")
+		return res, fmt.Errorf("unsigned artifact rejected (NFR-S2)：未提供 detached .asc 签名，且服务端未配置自动代签（设置 HIFIHUB_SIGNING_GPG_HOME 或 HIFIHUB_SIGNING_KEY 后由服务端本机密钥签名）")
 	} else {
 		// Dev mode relaxes NFR-S2: unsigned artifacts are accepted and treated
 		// as verified under the dev signature policy.
@@ -124,6 +151,10 @@ func (s *Service) Put(appID, version, arch, filename string, r io.Reader, sig []
 	}
 	return res, nil
 }
+
+// AutoSign reports whether ingested artifacts without a signature are signed by
+// the server itself, so callers can promise it only when it is configured.
+func (s *Service) AutoSign() bool { return s.signer != nil }
 
 // AbsPath resolves a stored relative path to an absolute filesystem path.
 func (s *Service) AbsPath(rel string) string {

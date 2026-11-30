@@ -272,6 +272,9 @@ func TestScanCataloguesAudio(t *testing.T) {
 	if wav.Codec != "pcm_s16le" || wav.Rate != 44100 || wav.Channels != 2 || wav.Bits != 16 || !wav.Decodable {
 		t.Fatalf("wav probe wrong: %+v", wav)
 	}
+	if wav.BitRate != 1411200 {
+		t.Fatalf("wav bitrate = %d, want 1411200", wav.BitRate)
+	}
 	if wav.Artist != "Artist" || wav.Album != "Album" || wav.AlbumArtist != "Artist" || wav.TrackNumber != 1 {
 		t.Fatalf("metadata wrong: %+v", wav)
 	}
@@ -291,6 +294,76 @@ func TestScanCataloguesAudio(t *testing.T) {
 	}
 	if n2, err := s.Scan(context.Background(), m.ID); err != nil || n2 != 2 {
 		t.Fatalf("rescan: %d %v", n2, err)
+	}
+}
+
+func TestTrackBitRatePersistenceAndFallback(t *testing.T) {
+	s, _ := newService(t, &fakeRunner{}, "/mnt/zephyr")
+	m := insertMounted(t, s, t.TempDir())
+	ctx := context.Background()
+	tx, err := s.db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	for _, track := range []Track{
+		{ID: "pcm", MountID: m.ID, Path: "/pcm.wav", RelPath: "pcm.wav", Title: "PCM", Codec: "pcm_s16le", Rate: 44100, Channels: 2, Bits: 16, TotalSamples: 44100, DurationMS: 1000, Size: 176400, Decodable: true},
+		{ID: "flac", MountID: m.ID, Path: "/flac.flac", RelPath: "flac.flac", Title: "FLAC", Codec: "flac", Rate: 96000, Channels: 2, Bits: 24, BitRate: 2304000, TotalSamples: 96000, DurationMS: 1000, Size: 288000, Decodable: true},
+		{ID: "old", MountID: m.ID, Path: "/old.mp3", RelPath: "old.mp3", Title: "Old", Codec: "mp3", Rate: 44100, Channels: 2, TotalSamples: 44100, DurationMS: 1000, Size: 40000, Decodable: true},
+	} {
+		if err := s.upsertTrack(ctx, tx, track); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]int{"pcm": 1411200, "flac": 2304000, "old": 320000} {
+		track, err := s.GetTrack(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if track.BitRate != want {
+			t.Fatalf("%s bitrate = %d, want %d", id, track.BitRate, want)
+		}
+	}
+	if _, err := s.db.Exec(`UPDATE tracks SET cue_start=11025,cue_end=33075 WHERE id='old'`); err != nil {
+		t.Fatal(err)
+	}
+	track, err := s.GetTrack("old")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if track.BitRate != 160000 {
+		t.Fatalf("CUE segment bitrate = %d, want 160000", track.BitRate)
+	}
+	if _, err := s.db.Exec(`UPDATE tracks SET codec='dsd',rate=2822400,channels=2,bits=1,bit_rate=0,cue_start=0,cue_end=0 WHERE id='old'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkDSD("old", 2822400, 2, 1, 282240, 1000); err != nil {
+		t.Fatal(err)
+	}
+	track, err = s.GetTrack("old")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if track.BitRate != 5644800 {
+		t.Fatalf("DSD bitrate = %d, want 5644800", track.BitRate)
+	}
+}
+
+func TestEffectiveBitRateKeepsNativePCMAndDSDRate(t *testing.T) {
+	for _, track := range []Track{
+		{Codec: "pcm_s24le", Rate: 192000, Channels: 2, Bits: 24, BitRate: 1, CueStart: 1, CueEnd: 2, TotalSamples: 4},
+		{Codec: "dsd", Rate: 5644800, Channels: 2, Bits: 1, BitRate: 1, CueStart: 1, CueEnd: 2, TotalSamples: 4},
+	} {
+		want := track.Rate * track.Channels * track.Bits
+		if track.Codec == "dsd" {
+			want = track.Rate * track.Channels
+		}
+		if got := track.EffectiveBitRate(); got != want {
+			t.Fatalf("%s bitrate = %d, want %d", track.Codec, got, want)
+		}
 	}
 }
 

@@ -13,6 +13,7 @@ import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.InputMethodManager
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
@@ -41,6 +42,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var web: WebView
     private lateinit var status: TextView
     private lateinit var mediaControls: PlaybackMediaSession
+    private lateinit var updater: AppUpdater
     private lateinit var codeInput: EditText
     private lateinit var codeBoxes: List<TextView>
     private val io = Executors.newSingleThreadExecutor()
@@ -60,16 +62,20 @@ class MainActivity : AppCompatActivity() {
         status = findViewById(R.id.status)
         web.settings.javaScriptEnabled = true
         web.settings.domStorageEnabled = true
+        web.settings.cacheMode = WebSettings.LOAD_NO_CACHE
         web.webViewClient = WebViewClient()
         mediaControls = PlaybackMediaSession(this) { message ->
             Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
         }
+        updater = AppUpdater(this, io)
 
         findViewById<Button>(R.id.start).setOnClickListener { startFromForm() }
         findViewById<Button>(R.id.reconfigure).setOnClickListener { reconfigure() }
         findViewById<Button>(R.id.rescan).setOnClickListener { startScan() }
         findViewById<Button>(R.id.usb_test_setup).setOnClickListener { openUsbTest() }
         findViewById<Button>(R.id.usb_test_console).setOnClickListener { openUsbTest() }
+        findViewById<Button>(R.id.check_update_setup).setOnClickListener { checkForUpdate(true) }
+        findViewById<Button>(R.id.check_update_console).setOnClickListener { checkForUpdate(true) }
 
         codeInput = findViewById(R.id.code_input)
         val boxRow = findViewById<LinearLayout>(R.id.code_boxes)
@@ -204,12 +210,33 @@ class MainActivity : AppCompatActivity() {
         web.visibility = View.VISIBLE
         web.loadUrl(url)
         mediaControls.start()
+        checkForUpdate(false)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        checkForUpdate(false)
+    }
+
+    private fun checkForUpdate(manual: Boolean) {
+        val saved = getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_CONFIG, null)
+        if (saved == null) {
+            if (manual) Toast.makeText(this, R.string.update_pair_first, Toast.LENGTH_SHORT).show()
+            return
+        }
+        val server = runCatching { JSONObject(saved).optString("server_url") }.getOrNull()
+        if (server.isNullOrEmpty()) {
+            if (manual) Toast.makeText(this, R.string.update_pair_first, Toast.LENGTH_SHORT).show()
+            return
+        }
+        updater.check(server, manual)
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean =
         mediaControls.handleKeyEvent(event) || super.dispatchKeyEvent(event)
 
     override fun onDestroy() {
+        updater.shutdown()
         io.shutdownNow()
         mediaControls.release()
         super.onDestroy()

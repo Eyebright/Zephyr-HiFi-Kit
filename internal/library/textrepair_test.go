@@ -23,6 +23,16 @@ func TestRepairTrackTextFallbacks(t *testing.T) {
 		t.Fatalf("artist/title fallback = %q / %q", title, artist)
 	}
 
+	_, artist, _, _ = repairTrackText("滚滚红尘 Red Dust", "ﾁﾎｼﾑ", "水流众生 HQCDⅡ 限量版", "", "刘嘉佳/刘嘉佳《水流众生(HQCDⅡ)》正版CD低速原抓 [WAV+CUE]/01滚滚红尘.wav")
+	if artist != "刘嘉佳" {
+		t.Fatalf("parent-directory artist fallback = %q", artist)
+	}
+
+	_, artist, _, _ = repairTrackText("绽放", "ｹﾋﾀﾅ", "ﾕﾀｷﾅ", "", "发烧人声专辑/顾莉雅《顾氏情歌-绽放》wav/03.绽放.wav")
+	if artist != "顾莉雅" {
+		t.Fatalf("album-directory artist fallback = %q", artist)
+	}
+
 	if damagedTagText("What?") || damagedTagText("Donna Donna") {
 		t.Fatal("single question marks in prose must not count as damage")
 	}
@@ -31,6 +41,28 @@ func TestRepairTrackTextFallbacks(t *testing.T) {
 	}
 	if !damagedTagText("Dreaming My Derams With You ????") {
 		t.Fatal("a trailing replacement run must count as damage")
+	}
+	if !damagedTagText("ﾉﾋｺﾛ") || !damagedTagText("УГЗйHQўт") {
+		t.Fatal("mis-decoded CJK must count as damage")
+	}
+	if damagedTagText("Натали Pop") || damagedTagText("カタカナ") || damagedTagText("Track 01 - 现场") {
+		t.Fatal("legitimate scripts flagged as damage")
+	}
+}
+
+func TestRepairTrackTextMojibake(t *testing.T) {
+	// The NAS rows this must catch: a GBK tag read as CP932 left half-width
+	// katakana in the title, the same bytes as CP1251 left Cyrillic in the album.
+	rel := "孙露/孙露《用情HQⅡ》头版限量编号[低速原抓WAV+CUE]/03.伤痕.wav"
+	title, artist, album, albumArtist := repairTrackText("ﾉﾋｺﾛ", "孙露", "УГЗйHQўт", "УГЗйHQўт", rel)
+	if title != "伤痕" {
+		t.Fatalf("title = %q", title)
+	}
+	if album != "孙露《用情HQⅡ》头版限量编号[低速原抓WAV+CUE]" {
+		t.Fatalf("album = %q", album)
+	}
+	if artist != "孙露" || albumArtist != "孙露" {
+		t.Fatalf("artist=%q albumArtist=%q", artist, albumArtist)
 	}
 }
 

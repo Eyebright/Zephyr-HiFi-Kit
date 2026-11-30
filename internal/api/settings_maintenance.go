@@ -209,6 +209,47 @@ func (a *API) settingsMetadataOrganizationApply(w http.ResponseWriter, r *http.R
 	})(w, r)
 }
 
+// settingsAlbumRegroupPreview counts the album cards a regroup would merge;
+// read-only and never touches the audio files.
+func (a *API) settingsAlbumRegroupPreview(w http.ResponseWriter, r *http.Request) {
+	a.requireSettingsAdmin(func(w http.ResponseWriter, r *http.Request) {
+		if a.lib == nil {
+			writeErrorCode(w, http.StatusServiceUnavailable, "library_unavailable", "曲库不可用")
+			return
+		}
+		preview, err := a.lib.PreviewAlbumRegroup()
+		if err != nil {
+			writeErrorCode(w, http.StatusInternalServerError, "album_regroup_preview_failed", "读取专辑分组预览失败")
+			return
+		}
+		writeJSON(w, http.StatusOK, preview)
+	})(w, r)
+}
+
+// settingsAlbumRegroupApply writes the derived album-group columns for rows a
+// scan has not grouped yet, so an upgraded library merges without a re-scan.
+func (a *API) settingsAlbumRegroupApply(w http.ResponseWriter, r *http.Request) {
+	a.requireSettingsAdmin(func(w http.ResponseWriter, r *http.Request) {
+		if a.lib == nil {
+			writeErrorCode(w, http.StatusServiceUnavailable, "library_unavailable", "曲库不可用")
+			return
+		}
+		var req struct {
+			Confirm string `json:"confirm"`
+		}
+		if err := decodeSettingsJSON(http.MaxBytesReader(w, r.Body, 4096), &req); err != nil || req.Confirm != "REGROUP" {
+			writeErrorCode(w, http.StatusBadRequest, "album_regroup_confirmation_required", "需要 REGROUP 确认才能重新分组专辑")
+			return
+		}
+		result, err := a.lib.RegroupAlbums(r.Context())
+		if err != nil {
+			writeErrorCode(w, http.StatusInternalServerError, "album_regroup_failed", "重新分组专辑失败，请刷新状态核实")
+			return
+		}
+		writeJSON(w, http.StatusOK, result)
+	})(w, r)
+}
+
 // settingsTextRepairApply rewrites damaged tags from stored paths.
 func (a *API) settingsTextRepairApply(w http.ResponseWriter, r *http.Request) {
 	a.requireSettingsAdmin(func(w http.ResponseWriter, r *http.Request) {

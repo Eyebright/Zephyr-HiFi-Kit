@@ -7,9 +7,12 @@ import (
 
 func applyMetadataPaths(tracks []Track) []Track {
 	resolver := newMetadataPathResolver(tracks)
+	refs := make([]*Track, len(tracks))
 	for i := range tracks {
 		resolver.apply(&tracks[i])
+		refs[i] = &tracks[i]
 	}
+	resolver.groupAlbums(refs)
 	return tracks
 }
 
@@ -162,12 +165,87 @@ func TestMetadataPathResolverCompilation(t *testing.T) {
 		{RelPath: "Collection/03 Untagged.wav"},
 	})
 	for i := 0; i < 2; i++ {
-		if tracks[i].Album != "Collection" || tracks[i].AlbumArtist != "群星" {
+		if tracks[i].Album != "Collection" || tracks[i].AlbumArtist != "" ||
+			tracks[i].AlbumGroupArtist != VariousArtists || tracks[i].AlbumGroupKind != AlbumGroupVarious {
 			t.Errorf("compilation track %d = %+v", i, tracks[i])
 		}
 	}
-	if tracks[2].Album != "Collection" || tracks[2].Artist != "" || tracks[2].AlbumArtist != "群星" {
+	if tracks[2].Album != "Collection" || tracks[2].Artist != "" || tracks[2].AlbumArtist != "" ||
+		tracks[2].AlbumGroupArtist != VariousArtists || tracks[2].AlbumGroupKind != AlbumGroupVarious {
 		t.Errorf("compilation missing artist = %+v", tracks[2])
+	}
+}
+
+func TestMetadataPathResolverAlbumGroupRules(t *testing.T) {
+	cases := []struct {
+		name       string
+		tracks     []Track
+		wantArtist string
+		wantKind   string
+	}{
+		{"album artist tag wins", []Track{
+			{RelPath: "Various/Best Of 2020/01 One.wav", Album: "Best Of 2020", Artist: "Alpha", AlbumArtist: "Curator"},
+			{RelPath: "Various/Best Of 2020/02 Two.wav", Album: "Best Of 2020", Artist: "Beta"},
+		}, "Curator", AlbumGroupTag},
+		{"compilation flag", []Track{
+			{RelPath: "Labels/Sampler/01 One.wav", Album: "Sampler", Artist: "Alpha", Compilation: true},
+			{RelPath: "Labels/Sampler/02 Two.wav", Album: "Sampler", Artist: "Beta", Compilation: true},
+		}, VariousArtists, AlbumGroupCompilation},
+		{"one shared artist", []Track{
+			{RelPath: "Sountrack/Piano/01 One.wav", Album: "Piano", Artist: "Alpha"},
+			{RelPath: "Sountrack/Piano/02 Two.wav", Album: "Piano", Artist: "Alpha"},
+		}, "Alpha", AlbumGroupSingle},
+		{"lead with guest", []Track{
+			{RelPath: "Singer/Reworks/01 One.wav", Album: "Reworks", Artist: "Alpha"},
+			{RelPath: "Singer/Reworks/02 Two.wav", Album: "Reworks", Artist: "Alpha"},
+			{RelPath: "Singer/Reworks/03 Three.wav", Album: "Reworks", Artist: "Alpha"},
+			{RelPath: "Singer/Reworks/04 Four.wav", Album: "Reworks", Artist: "Beta"},
+		}, "Alpha", AlbumGroupMajority},
+		{"even split is various", []Track{
+			{RelPath: "Duo/Joint/01 One.wav", Album: "Joint", Artist: "Alpha"},
+			{RelPath: "Duo/Joint/02 Two.wav", Album: "Joint", Artist: "Alpha"},
+			{RelPath: "Duo/Joint/03 Three.wav", Album: "Joint", Artist: "Beta"},
+			{RelPath: "Duo/Joint/04 Four.wav", Album: "Joint", Artist: "Beta"},
+		}, VariousArtists, AlbumGroupVarious},
+		{"short release keeps its lead", []Track{
+			{RelPath: "Singer/Single/01 One.wav", Album: "Single", Artist: "Alpha"},
+			{RelPath: "Singer/Single/02 Two.wav", Album: "Single", Artist: "Alpha"},
+			{RelPath: "Singer/Single/03 Three.wav", Album: "Single", Artist: "Beta"},
+		}, "Alpha", AlbumGroupMajority},
+		{"no artist anywhere", []Track{
+			{RelPath: "Album Only/01 One.wav"},
+			{RelPath: "Album Only/02 Two.wav"},
+		}, "", AlbumGroupNone},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tracks := applyMetadataPaths(tc.tracks)
+			for i, tr := range tracks {
+				if tr.AlbumGroupArtist != tc.wantArtist || tr.AlbumGroupKind != tc.wantKind {
+					t.Errorf("track %d group = %q/%q, want %q/%q", i, tr.AlbumGroupArtist, tr.AlbumGroupKind, tc.wantArtist, tc.wantKind)
+				}
+			}
+		})
+	}
+}
+
+func TestGroupAlbumsFollowsFolders(t *testing.T) {
+	// One release spread over disc folders groups as a single card, and an
+	// unrelated same-named album in another folder must not join it.
+	tracks := applyMetadataPaths([]Track{
+		{RelPath: "Artist/Greatest/Disc 1/01 One.wav", Album: "Greatest", Artist: "Alpha"},
+		{RelPath: "Artist/Greatest/Disc 1/02 Two.wav", Album: "Greatest", Artist: "Alpha"},
+		{RelPath: "Artist/Greatest/Disc 2/03 Three.wav", Album: "Greatest", Artist: "Alpha"},
+		{RelPath: "Artist/Greatest/Disc 2/04 Four.wav", Album: "Greatest", Artist: "Beta"},
+		{RelPath: "Someone Else/Greatest/05 Five.wav", Album: "Greatest", Artist: "Gamma"},
+	})
+	for i := 0; i < 4; i++ {
+		if tracks[i].AlbumGroupArtist != "Alpha" || tracks[i].AlbumGroupKind != AlbumGroupMajority {
+			t.Errorf("disc track %d group = %q/%q", i, tracks[i].AlbumGroupArtist, tracks[i].AlbumGroupKind)
+		}
+	}
+	if tracks[4].Album != "Greatest" || tracks[4].AlbumGroupArtist != "Gamma" || tracks[4].AlbumGroupKind != AlbumGroupSingle {
+		t.Errorf("same-named album in another folder merged: %+v", tracks[4])
 	}
 }
 

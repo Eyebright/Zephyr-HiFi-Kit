@@ -37,8 +37,169 @@ type metadataDirHint struct {
 	artists  map[string]struct{}
 }
 
+// Album group kinds record why a release groups under its artist, so the album
+// view can label a multi-artist release in the reader's language instead of
+// storing a translated string.
+const (
+	AlbumGroupTag         = "tag"
+	AlbumGroupCompilation = "compilation"
+	AlbumGroupSingle      = "single"
+	AlbumGroupMajority    = "majority"
+	AlbumGroupVarious     = "various"
+	AlbumGroupNone        = "none"
+)
+
+// VariousArtists is the canonical album-group artist for multi-artist releases.
+const VariousArtists = "Various Artists"
+
+// albumGroupHint collects, per release, what the album view needs: an explicit
+// album artist, a compilation flag, and how the track artists are shared out.
+type albumGroupHint struct {
+	tagArtists  map[string]int
+	artists     map[string]int
+	compilation int
+}
+
+func (h *albumGroupHint) add(tr Track) {
+	if tr.AlbumArtist != "" {
+		if h.tagArtists == nil {
+			h.tagArtists = map[string]int{}
+		}
+		h.tagArtists[tr.AlbumArtist]++
+	}
+	if tr.Artist != "" {
+		if h.artists == nil {
+			h.artists = map[string]int{}
+		}
+		h.artists[tr.Artist]++
+	}
+	if tr.Compilation {
+		h.compilation++
+	}
+}
+
+// resolve picks the artist an album card groups under, preferring information
+// the release itself carries over statistics: an album-artist tag, then an
+// explicit compilation flag, then a single shared artist, then a dominant one
+// (a lead performer with features), and only then various artists.
+func (h *albumGroupHint) resolve() (string, string) {
+	if artist, _ := topCount(h.tagArtists); artist != "" {
+		return artist, AlbumGroupTag
+	}
+	if h.compilation > 0 {
+		return VariousArtists, AlbumGroupCompilation
+	}
+	switch len(h.artists) {
+	case 0:
+		return "", AlbumGroupNone
+	case 1:
+		artist, _ := topCount(h.artists)
+		return artist, AlbumGroupSingle
+	}
+	total := 0
+	for _, n := range h.artists {
+		total += n
+	}
+	top, topN := topCount(h.artists)
+	// A lead artist on at least 70% of the tracks is still the album's artist (the
+	// percentage is compared without truncation, so an even split never qualifies).
+	// On a short release that share is unreachable, and labelling a three-track
+	// single with one guest as various artists would be wrong: leading outright is
+	// enough there.
+	if total > 0 && (topN*10 >= total*7 || (total <= 3 && topN*2 > total)) {
+		return top, AlbumGroupMajority
+	}
+	return VariousArtists, AlbumGroupVarious
+}
+
+// topCount returns the most frequent value and its count, alphabetically on a
+// tie so grouping does not depend on map order.
+func topCount(counts map[string]int) (string, int) {
+	best, bestCount := "", 0
+	for value, n := range counts {
+		if n > bestCount || (n == bestCount && value < best) {
+			best, bestCount = value, n
+		}
+	}
+	return best, bestCount
+}
+
 type metadataPathResolver struct {
-	dirs map[string]metadataDirHint
+	dirs   map[string]metadataDirHint
+	live   []Track
+	groups map[string]*albumGroupHint
+}
+
+// metadataAlbumDirs splits a track path and returns its folders, the index just
+// past the album folder (disc and technical-only suffixes skipped) and the disc
+// number found in that suffix.
+func metadataAlbumDirs(rel string) (dirs []string, end, discNumber int) {
+	if d := path.Dir(normalizeRelPath(rel)); d != "." {
+		dirs = strings.Split(d, "/")
+	}
+	end = len(dirs)
+	for end > 0 {
+		if n := discNumberFromDir(dirs[end-1]); n > 0 {
+			discNumber = n
+			end--
+			continue
+		}
+		if label := metadataLabel(dirs[end-1]); label == "" || technicalOnlyMetadataDir(dirs[end-1]) {
+			end--
+			continue
+		}
+		break
+	}
+	return dirs, end, discNumber
+}
+
+// albumGroupKey identifies one release for grouping: the album name inside the
+// album folder it lives in. Same-named releases in different folders stay apart,
+// while disc folders and technical suffixes inside one release stay together.
+func albumGroupKey(tr Track) string {
+	dirs, end, _ := metadataAlbumDirs(tr.RelPath)
+	dir := ""
+	if end > 0 {
+		dir = strings.Join(dirs[:end], "/")
+	}
+	return dir + "\x00" + strings.ToLower(metadataLabel(tr.Album))
+}
+
+// groupAlbums derives the album-view artist for every track it is handed, after
+// path filling has settled their titles and artists. Peers come from the live
+// library, so an incremental scan of one file cannot redefine an album on the
+// evidence of that file alone.
+func (r *metadataPathResolver) groupAlbums(tracks []*Track) {
+	refreshed := make(map[string]struct{}, len(tracks))
+	for _, tr := range tracks {
+		refreshed[normalizeRelPath(tr.RelPath)] = struct{}{}
+	}
+	for _, tr := range r.live {
+		if _, ok := refreshed[normalizeRelPath(tr.RelPath)]; ok {
+			continue
+		}
+		r.albumHint(tr).add(tr)
+	}
+	for _, tr := range tracks {
+		r.albumHint(*tr).add(*tr)
+	}
+	for _, tr := range tracks {
+		artist, kind := r.albumHint(*tr).resolve()
+		tr.AlbumGroupArtist, tr.AlbumGroupKind = artist, kind
+	}
+}
+
+func (r *metadataPathResolver) albumHint(tr Track) *albumGroupHint {
+	if r.groups == nil {
+		r.groups = map[string]*albumGroupHint{}
+	}
+	key := albumGroupKey(tr)
+	h := r.groups[key]
+	if h == nil {
+		h = &albumGroupHint{}
+		r.groups[key] = h
+	}
+	return h
 }
 
 type metadataFill struct {
@@ -60,6 +221,7 @@ func newMetadataPathResolver(tracks []Track) *metadataPathResolver {
 			continue
 		}
 		seen[rel] = struct{}{}
+		r.live = append(r.live, tr)
 		dir := path.Dir(rel)
 		h := r.dirs[dir]
 		if h.artists == nil {
@@ -291,25 +453,7 @@ func (r *metadataPathResolver) apply(tr *Track) metadataFill {
 		fill.TrackNumber = true
 	}
 
-	dirs := []string{}
-	if dir := path.Dir(rel); dir != "." {
-		dirs = strings.Split(dir, "/")
-	}
-	discNumber := 0
-	end := len(dirs)
-	for end > 0 {
-		if n := discNumberFromDir(dirs[end-1]); n > 0 {
-			discNumber = n
-			end--
-			continue
-		}
-		label := metadataLabel(dirs[end-1])
-		if label == "" || technicalOnlyMetadataDir(dirs[end-1]) {
-			end--
-			continue
-		}
-		break
-	}
+	dirs, end, discNumber := metadataAlbumDirs(rel)
 	if tr.DiscNumber == 0 && discNumber > 0 {
 		tr.DiscNumber = discNumber
 		fill.DiscNumber = true
@@ -390,8 +534,8 @@ func (r *metadataPathResolver) apply(tr *Track) metadataFill {
 			for artist := range hint.artists {
 				tr.AlbumArtist = artist
 			}
-		case len(hint.artists) > 1:
-			tr.AlbumArtist = "群星"
+			// A genuinely shared release gets no album-artist tag: grouping
+			// derives the label instead, in the reader's language.
 		}
 		fill.AlbumArtist = tr.AlbumArtist != ""
 	}

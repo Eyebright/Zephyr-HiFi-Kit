@@ -77,6 +77,13 @@ func (p *testPlayer) OpenedParams() zat.OpenedParams {
 
 func (p *testPlayer) ActualSampleRate() int { return p.OpenedParams().Rate }
 
+type actualRateOnlyPlayer struct {
+	player.Player
+	actual int
+}
+
+func (p *actualRateOnlyPlayer) ActualSampleRate() int { return p.actual }
+
 func (p *testPlayer) Write(pcm []byte) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -299,6 +306,98 @@ func TestSetupAckReportsActualOpenedRate(t *testing.T) {
 	}
 	_ = src.conn.Close()
 	<-done
+}
+
+func TestOpenedParamsUsesActualSampleRateWithoutOpenedParams(t *testing.T) {
+	setup := zat.Setup{Format: zat.S16LE, Rate: 44100, Channels: 2}
+	base := &testPlayer{}
+	p := &actualRateOnlyPlayer{Player: base, actual: 768000}
+	if err := p.Open(setup.Format, setup.Rate, setup.Channels, "default"); err != nil {
+		t.Fatal(err)
+	}
+	got := openedParams(p, setup)
+	if got.Rate != 768000 || got.Format != setup.Format || got.Channels != setup.Channels {
+		t.Fatalf("opened params = %+v", got)
+	}
+	p.actual = 0
+	if got := openedParams(p, setup); got.Rate != setup.Rate {
+		t.Fatalf("zero actual rate did not fall back to setup: %+v", got)
+	}
+}
+
+func TestRefreshActualRateTracksPlayerChanges(t *testing.T) {
+	c := New("", "test", func() (string, string) { return "", "" }, nil)
+	s := newSession(c, nil, "n")
+	fp := &testPlayer{rate: 44100, actual: 48000}
+	s.refreshActualRate(fp)
+	if s.actualRate != 48000 {
+		t.Fatalf("actual rate = %d, want 48000", s.actualRate)
+	}
+	fp.mu.Lock()
+	fp.actual = 768000
+	fp.mu.Unlock()
+	s.refreshActualRate(fp)
+	if s.actualRate != 768000 {
+		t.Fatalf("actual rate = %d, want 768000", s.actualRate)
+	}
+}
+
+func TestSnapshotSeparatesSourceAndOutputRates(t *testing.T) {
+	src := newFakeSource(t)
+	defer src.close()
+	fp := &testPlayer{actual: 768000}
+	c := newTestClient(src.addr(), fp)
+	done := runClient(c)
+	src.accept()
+	if fr := src.read(); fr.Type != zat.TypeHello {
+		t.Fatalf("expected HELLO, got %s", fr.Type)
+	}
+	src.send(zat.TypeHelloAck, zat.HelloAck{PrebufferMS: 100})
+	src.send(zat.TypeSetup, zat.Setup{SessionID: "s", TrackID: "t", Format: zat.S16LE,
+		Rate: 44100, Channels: 2, ALSADevice: "hw:0,0"})
+	if fr := src.read(); fr.Type != zat.TypeSetupAck {
+		t.Fatalf("expected SETUP_ACK, got %s", fr.Type)
+	}
+	src.send(zat.TypeTrackMeta, zat.TrackMeta{TrackID: "t", Title: "Source", Codec: "flac",
+		Rate: 44100, Channels: 2, SourceRate: 96000, SourceBits: 24, BitRate: 2304000})
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		snap := c.Snapshot()
+		if snap.SourceRate == 96000 && snap.SourceBits == 24 && snap.BitRate == 2304000 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("source metadata not captured: %+v", snap)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	snap := c.Snapshot()
+	if snap.Rate != 44100 || snap.OutputRate != 768000 || snap.SourceRate != 96000 || snap.SourceBits != 24 || snap.BitRate != 2304000 {
+		t.Fatalf("source/output metadata mixed: %+v", snap)
+	}
+	_ = src.conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	for {
+		fr, err := zat.ReadFrame(src.conn)
+		if err != nil {
+			t.Fatalf("status read: %v", err)
+		}
+		if fr.Type != zat.TypeStatus {
+			continue
+		}
+		var st zat.Status
+		if err := json.Unmarshal(fr.Payload, &st); err != nil {
+			t.Fatal(err)
+		}
+		if st.SessionID == "s" && st.OutputRate == 768000 {
+			break
+		}
+	}
+	src.send(zat.TypeTeardown, zat.Teardown{SessionID: "s", Reason: "test_done"})
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("client did not finish")
+	}
 }
 
 // --- tests ---

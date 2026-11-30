@@ -16,10 +16,21 @@ func TestAAudioLoopback(t *testing.T) {
 	for _, format := range []zat.Format{zat.S16LE, zat.S24LE, zat.S32LE} {
 		t.Run(string(format), func(t *testing.T) {
 			p := New()
-			if err := p.Open(format, 48000, 2, "default"); err != nil {
+			if err := p.Open(format, 44100, 2, "default"); err != nil {
 				t.Fatalf("open AAudio (%s): %v", format, err)
 			}
 			defer p.Close()
+			ap, ok := p.(*aaudioPlayer)
+			if !ok {
+				t.Fatalf("player = %T, want *aaudioPlayer", p)
+			}
+			streamRate := ap.ActualSampleRate()
+			if streamRate <= 0 {
+				t.Fatal("AAudio reported no stream sample rate")
+			}
+			if streamRate != 44100 && ap.rs == nil {
+				t.Fatalf("stream rate %d differs from source 44100 without a resampler", streamRate)
+			}
 			bpf := format.BytesPerSample() * 2
 			pcm := make([]byte, 4800*bpf) // 100 ms of silence
 			if err := p.Write(pcm); err != nil {

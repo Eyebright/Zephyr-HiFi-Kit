@@ -147,7 +147,7 @@ async function refreshFavoritePreview() {
 }
 function favoriteRow(item, index, scope) {
   const attrs = `data-index="${index}" data-scope="${scope}"`, title = item.kind === "track" ? item.title || fvT("unknownTrack") : item.album || fvT("unknownAlbum");
-  const detail = item.kind === "album" ? fvT("favAlbumDetail", { artist: item.artist || fvT("unknownArtist"), count: I18n.number(item.track_count) }) : fvT("favTrackDetail", { artist: item.artist || fvT("unknownArtist"), album: item.album || fvT("unknownAlbum") });
+  const detail = item.kind === "album" ? fvT("favAlbumDetail", { artist: artistLabel(item.artist) || fvT("unknownArtist"), count: I18n.number(item.track_count) }) : fvT("favTrackDetail", { artist: item.artist || fvT("unknownArtist"), album: item.album || fvT("unknownAlbum") });
   return `<article class="fav-row">${coverArt(item.album, item.artist, "thumb", 20, item.cover_hash)}<div class="fav-info">${item.kind === "album" && !item.missing ? `<button class="fav-name" data-act="favorite-album-open" ${attrs}>${esc(title)}</button>` : `<strong>${esc(title)}</strong>`}<span>${esc(detail)}</span>${item.missing ? `<span class="fav-missing">${esc(fvT("favMissing"))}</span>` : !item.decodable ? `<span class="hint">${esc(fvT("favNoDecodable"))}</span>` : ""}</div><div class="fav-actions"><button class="btn ghost xs" data-act="favorite-play" ${attrs} ${item.missing || !item.decodable ? "disabled" : ""} aria-label="${esc(fvT("favPlayLabel", { title }))}">${icon("play", 14)}</button><button class="btn ghost xs fav-heart is-favorite" data-act="favorite-remove" ${attrs} aria-label="${esc(fvT("favRemoveLabel", { title }))}" aria-pressed="true">${icon("heart", 15)}</button></div></article>`;
 }
 async function refreshFavoriteLibrary(seq) {

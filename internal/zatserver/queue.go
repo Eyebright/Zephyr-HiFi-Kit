@@ -56,6 +56,10 @@ type QueueTrack struct {
 	Album      string `json:"album"`
 	DurationMS int    `json:"duration_ms"`
 	Codec      string `json:"codec"`
+	Rate       int    `json:"rate,omitempty"`
+	Channels   int    `json:"channels,omitempty"`
+	Bits       int    `json:"bits,omitempty"`
+	BitRate    int    `json:"bit_rate,omitempty"`
 	CoverHash  string `json:"cover_hash,omitempty"`
 	Decodable  bool   `json:"decodable"`
 	MQA        bool   `json:"mqa"`
@@ -252,6 +256,7 @@ func (s *Server) queueLocked(target playbackTarget) (QueueState, error) {
 		if t, err := s.lib.GetTrack(id); err == nil {
 			qt.Title, qt.Artist, qt.Album = t.Title, t.Artist, t.Album
 			qt.DurationMS, qt.Codec, qt.Decodable, qt.MQA = t.DurationMS, t.Codec, t.Decodable, t.MQA
+			qt.Rate, qt.Channels, qt.Bits, qt.BitRate = t.Rate, t.Channels, t.Bits, t.EffectiveBitRate()
 			qt.CoverHash = t.CoverHash
 		} else {
 			qt.Missing = true

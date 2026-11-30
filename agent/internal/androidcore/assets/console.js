@@ -6,6 +6,7 @@ const model = {
   playback: {},
   queue: null,
   queueError: "",
+  stateError: "",
   stateBusy: false,
   queueBusy: false,
   controlBusy: false,
@@ -45,15 +46,24 @@ function queueModeLabel(mode) {
 }
 
 async function api(path, method = "GET", body) {
-  const options = { method, cache: "no-store" };
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 8000);
+  const options = { method, cache: "no-store", signal: controller.signal };
   if (body !== undefined) {
     options.headers = { "Content-Type": "application/json" };
     options.body = JSON.stringify(body);
   }
-  const response = await fetch(path, options);
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
-  return data;
+  try {
+    const response = await fetch(path, options);
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+    return data;
+  } catch (error) {
+    if (error.name === "AbortError") throw new Error("本地接口请求超时");
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 function toast(message, kind = "") {
@@ -92,10 +102,67 @@ function currentQueueTrack() {
   return q.tracks[pos] || null;
 }
 
+// ZAT reports the active track as soon as setup arrives, but its title can lag
+// behind the server queue. Use the queue only for the track it positively
+// identifies, so a stale list can never replace the device's current selection.
+function currentTrackInfo() {
+  const p = model.playback;
+  const queued = currentQueueTrack();
+  const usable = !!p.connected && !!queued && (!p.track_id || queued.track_id === p.track_id);
+  return {
+    id: p.track_id || (usable ? queued.track_id : ""),
+    title: p.title || (usable ? queued.title : ""),
+    artist: p.artist || (usable ? queued.artist : ""),
+    album: p.album || (usable ? queued.album : ""),
+    duration: Number(p.duration_ms) || (usable ? Number(queued.duration_ms) || 0 : 0),
+    codec: p.codec || (usable ? queued.codec : ""),
+    rate: Number(p.source_rate) || (usable ? Number(queued.rate) || 0 : 0),
+    channels: Number(p.channels) || (usable ? Number(queued.channels) || 0 : 0),
+    bits: Number(p.source_bits) || (usable ? Number(queued.bits) || 0 : 0),
+    bit_rate: Number(p.bit_rate) || (usable ? Number(queued.bit_rate) || 0 : 0)
+  };
+}
+
+function formatAudioRate(rate) {
+  const value = Number(rate) || 0;
+  return value > 0 ? `${(value / 1000).toFixed(1)} kHz` : "—";
+}
+
+function formatBitRate(rate) {
+  const value = Number(rate) || 0;
+  if (value <= 0) return "";
+  if (value >= 1000) return `${(value / 1000).toFixed(value >= 100000 ? 0 : 1)} kbps`;
+  return `${Math.round(value)} bps`;
+}
+
+function dsdRateLabel(rate) {
+  const multiple = Math.round((Number(rate) || 0) / 44100);
+  return multiple > 0 ? `DSD${multiple}` : "DSD";
+}
+
+function formatSourceSpec(current, p) {
+  const codec = String(current.codec || "").toLowerCase();
+  const codecLabel = !codec ? "—" : codec === "dsd" ? "DSD" : codec.startsWith("pcm") ? "PCM" : codec.toUpperCase();
+  const parts = [codecLabel];
+  if (codec === "dsd") parts.push(dsdRateLabel(current.rate));
+  else if (current.rate > 0) parts.push(formatAudioRate(current.rate));
+  if (current.bits > 0 && codec !== "dsd") parts.push(`${current.bits} bit`);
+  const bitRate = formatBitRate(current.bit_rate);
+  if (bitRate) parts.push(bitRate);
+  return parts.join("  ·  ");
+}
+
+function formatOutputSpec(p) {
+  const parts = ["实际输出", formatAudioRate(Number(p.output_rate) || Number(p.rate))];
+  if (p.channels) parts.push(`${p.channels} ch`);
+  if (p.dop) parts.push("DoP");
+  return parts.join("  ·  ");
+}
+
 function renderArtwork() {
   const p = model.playback;
   const track = currentQueueTrack();
-  const hash = track && p.track_id && track.track_id === p.track_id ? track.cover_hash : "";
+  const hash = p.connected && track && (!p.track_id || track.track_id === p.track_id) ? track.cover_hash : "";
   const src = coverURL(model.identity.server_url, hash, 640);
   if (src === model.coverSrc) return;
   model.coverSrc = src;
@@ -198,7 +265,7 @@ function renderLyrics() {
   const footer = $("lyrics-footer");
   const title = $("lyrics-empty-title");
   const detail = $("lyrics-empty-detail");
-  const trackID = model.playback.track_id || "";
+  const trackID = currentTrackInfo().id;
   const lyrics = model.lyrics;
   model.lyricIndex = -1;
   if (!trackID) {
@@ -282,7 +349,9 @@ function renderConnection() {
   let label = "连接中";
   let cls = "";
   let short = "连接中";
-  if (p.connected) {
+  if (model.stateError) {
+    cls = "offline"; label = "本地接口异常"; short = "接口异常";
+  } else if (p.connected) {
     cls = "online"; label = "ZAT 已连接"; short = "已连接";
   } else if (id.registered === false) {
     cls = "offline"; label = "等待注册"; short = "待注册";
@@ -295,18 +364,21 @@ function renderConnection() {
   chip.className = "link-chip" + (cls ? " " + cls : "");
   $("link-chip-text").textContent = short;
   $("terminal-name").textContent = id.alias || "Android 终端";
-  $("server-state").textContent = id.server_reachable ? "已连接" : "离线";
+  $("server-state").textContent = model.stateError ? "接口异常" : id.server_reachable ? "已连接" : "离线";
+  $("server-state").title = model.stateError;
 }
 
 function renderPlayback() {
   const p = model.playback;
+  const current = currentTrackInfo();
   const connected = !!p.connected;
   const playing = connected && p.state === "playing";
   const paused = connected && p.state === "paused";
   const active = playing || paused;
-  const hasTrack = !!(p.track_id || p.title);
-  const total = Math.max(0, Number(p.duration_ms) || 0);
+  const hasTrack = !!(current.id || current.title);
+  const total = Math.max(0, current.duration);
   const rate = Number(p.rate) || 0;
+  const outputRate = Number(p.output_rate) || rate;
   const elapsed = Math.min(total || Number.MAX_SAFE_INTEGER, rate ? (Number(p.pts) || 0) / rate * 1000 : 0);
   syncLyricClock(elapsed, playing);
   updateLyricHighlight(false);
@@ -314,14 +386,15 @@ function renderPlayback() {
 
   renderConnection();
   $("playback-state").textContent = playbackLabel(p.state);
-  $("title").textContent = hasTrack ? (p.title || "未命名曲目") : "等待服务端推送音乐";
-  $("artist").textContent = hasTrack ? (p.artist || "未知艺术家") : "从服务端播放列表选择一首曲目";
-  $("album").textContent = hasTrack ? (p.album || "") : "";
-  $("format").textContent = hasTrack ? [p.codec || "—", rate ? `${(rate / 1000).toFixed(1)} kHz` : "—", p.channels ? `${p.channels} ch` : "—"].join("  ·  ") : "";
+  $("title").textContent = hasTrack ? (current.title || "未命名曲目") : "等待服务端推送音乐";
+  $("artist").textContent = hasTrack ? (current.artist || "未知艺术家") : "从服务端播放列表选择一首曲目";
+  $("album").textContent = hasTrack ? (current.album || "") : "";
+  $("format").textContent = hasTrack ? `${formatSourceSpec(current, p)}\n${formatOutputSpec(p)}` : "";
   $("badges").replaceChildren();
   if (p.bit_perfect) addBadge($("badges"), "BIT PERFECT", "green");
   if (p.mqa) addBadge($("badges"), "MQA", "gold");
-  if (p.dop) addBadge($("badges"), p.dsd_rate ? `DSD${p.dsd_rate}` : "DoP", "gold");
+  if (p.dop) addBadge($("badges"), p.dsd_rate ? `DoP · ${dsdRateLabel(p.dsd_rate)}` : "DoP", "gold");
+  if (!p.dop && !p.bit_perfect && current.rate > 0 && outputRate > 0 && current.rate !== outputRate) addBadge($("badges"), "SRC", "cyan");
   if (p.detail) addBadge($("badges"), p.detail, "cyan");
 
   const seek = $("seek");
@@ -443,13 +516,14 @@ function renderQueue() {
 }
 
 async function loadState() {
-  if (model.stateBusy || document.hidden) return;
+  if (model.stateBusy) return;
   model.stateBusy = true;
   try {
     const state = await api("/api/state");
+    model.stateError = "";
     model.identity = state.identity || {};
     model.playback = state.playback || {};
-    const trackID = model.playback.track_id || "";
+    const trackID = currentTrackInfo().id;
     if (trackID !== model.lyricsTrackID) {
       model.lyricsTrackID = trackID;
       model.lyrics = null;
@@ -464,6 +538,7 @@ async function loadState() {
     renderPlayback();
     renderQueue();
   } catch (error) {
+    model.stateError = error.message || "本地状态接口不可用";
     renderConnection();
   } finally {
     model.stateBusy = false;
@@ -471,7 +546,7 @@ async function loadState() {
 }
 
 async function loadQueue() {
-  if (model.queueBusy || document.hidden) return;
+  if (model.queueBusy) return;
   model.queueBusy = true;
   try {
     model.queue = await api("/api/queue");
@@ -626,11 +701,9 @@ Promise.all([loadState(), loadQueue()]);
 setInterval(loadState, 1000);
 setInterval(loadQueue, 3000);
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden) {
-    loadState();
-    loadQueue();
-    scheduleLyrics();
-  }
+  loadState();
+  loadQueue();
+  scheduleLyrics();
 });
 let lyricResizeFrame = 0;
 window.addEventListener("resize", () => {

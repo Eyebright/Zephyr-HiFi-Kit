@@ -30,6 +30,29 @@ func TestProbeFLAC(t *testing.T) {
 	if r.DurationMS != 22675 { // 1000000*1000/44100
 		t.Fatalf("duration = %d", r.DurationMS)
 	}
+	if want := int((1 << 20) * 8000 / int64(r.DurationMS)); r.BitRate != want {
+		t.Fatalf("bitrate = %d, want %d", r.BitRate, want)
+	}
+}
+
+func TestProbeBitRate(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		probe    ProbeResult
+		fileSize int64
+		want     int
+	}{
+		{name: "PCM uses native payload rate", probe: ProbeResult{Codec: "pcm_s24le", Rate: 48000, Channels: 2, Bits: 24}, fileSize: 1, want: 2304000},
+		{name: "DSD uses one bit per channel", probe: ProbeResult{Codec: "dsd", Rate: 2822400, Channels: 2, Bits: 1}, fileSize: 1, want: 5644800},
+		{name: "compressed uses whole-file average", probe: ProbeResult{Codec: "flac", DurationMS: 1000}, fileSize: 160000, want: 1280000},
+		{name: "unknown duration stays unknown", probe: ProbeResult{Codec: "aac", Rate: 44100, Channels: 2}, fileSize: 160000, want: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := withBitRate(tc.probe, tc.fileSize).BitRate; got != tc.want {
+				t.Fatalf("bitrate = %d, want %d", got, tc.want)
+			}
+		})
+	}
 }
 
 func TestProbeWAV(t *testing.T) {

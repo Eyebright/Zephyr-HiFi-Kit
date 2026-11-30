@@ -30,6 +30,13 @@ type Config struct {
 	// (for local bring-up only). Production must use "enforce" (NFR-S2).
 	SignatureMode string
 
+	// SigningGPGHome and SigningKey let the server sign ingested artifacts that
+	// arrive without a detached signature, so enforce mode needs no manual gpg
+	// step. An empty SigningKey makes the server create and reuse an
+	// instance-local key inside SigningGPGHome.
+	SigningGPGHome string
+	SigningKey     string
+
 	// PlayGate controls the FR-3.10 idle gate. When true, jobs wait for
 	// is_playing=false before any service-affecting step.
 	PlayGateEnabled bool
@@ -75,12 +82,16 @@ func Load() Config {
 		GPGHome:           env("HIFIHUB_GPG_HOME", ""),
 		RegistryBaseURL:   env("HIFIHUB_REGISTRY_URL", ""),
 		SignatureMode:     env("HIFIHUB_SIGNATURE_MODE", "enforce"),
+		SigningKey:        env("HIFIHUB_SIGNING_KEY", ""),
 		HeartbeatInterval: envDuration("HIFIHUB_HEARTBEAT", 15*time.Second),
 		SnapshotInterval:  envDuration("HIFIHUB_SNAPSHOT", 10*time.Minute),
 		PlayGateEnabled:   envBool("HIFIHUB_PLAY_GATE", true),
 		IdleWaitTimeout:   envDuration("HIFIHUB_IDLE_TIMEOUT", 120*time.Minute),
 	}
 	c.ArtifactsDir = env("HIFIHUB_ARTIFACTS_DIR", c.DataDir+"/artifacts")
+	// Auto-signing defaults to the verification keyring so an instance-local key
+	// is generated where the server can already verify it.
+	c.SigningGPGHome = env("HIFIHUB_SIGNING_GPG_HOME", c.GPGHome)
 	// Album art is content-addressed on disk; keeping the bytes out of SQLite is
 	// what lets a 700 KB picture be served without the single pooled connection.
 	c.CoversDir = env("HIFIHUB_COVERS_DIR", c.DataDir+"/artwork")

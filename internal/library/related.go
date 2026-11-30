@@ -30,14 +30,14 @@ func relatedAlbumsSQL(byAlbum bool) string {
 		SELECT 1 FROM json_each(library_values(a.genre)) g
 		WHERE g.value IN (SELECT value FROM json_each(library_values(t.genre))))`
 	return `WITH albums AS (
-	SELECT COALESCE(NULLIF(album_artist,''),artist) AS artist,album,
+	SELECT ` + albumArtistSQL + ` AS artist,album,
 		COALESCE(MAX(year),0) AS year,
 		COALESCE(MAX(NULLIF(genre,'')),'') AS genre,
 		COALESCE(MAX(NULLIF(cover_hash,'')),'') AS cover_hash,
 		COUNT(*) AS track_count,
 		COALESCE(SUM(duration_ms),0) AS duration_ms,
 		COALESCE(MAX(added_at),0) AS added_at
-	FROM tracks WHERE album<>'' GROUP BY 1,2
+	FROM tracks t WHERE t.album<>'' GROUP BY 1,2
 ), targets AS (SELECT artist,album,year,genre FROM albums WHERE ` + cond + `), scored AS (
 	SELECT a.artist,a.album,a.year,a.genre,a.cover_hash,a.track_count,a.duration_ms,
 		t.artist AS target_artist,t.album AS target_album,
@@ -135,14 +135,14 @@ type RelatedGroup struct {
 // relatedPairsSQL is relatedAlbumsSQL with targets supplied as a JSON array of
 // {artist,album} objects, so one list page needs a single request.
 const relatedPairsSQL = `WITH albums AS (
-	SELECT COALESCE(NULLIF(album_artist,''),artist) AS artist,album,
+	SELECT ` + albumArtistSQL + ` AS artist,album,
 		COALESCE(MAX(year),0) AS year,
 		COALESCE(MAX(NULLIF(genre,'')),'') AS genre,
 		COALESCE(MAX(NULLIF(cover_hash,'')),'') AS cover_hash,
 		COUNT(*) AS track_count,
 		COALESCE(SUM(duration_ms),0) AS duration_ms,
 		COALESCE(MAX(added_at),0) AS added_at
-	FROM tracks WHERE album<>'' GROUP BY 1,2
+	FROM tracks t WHERE t.album<>'' GROUP BY 1,2
 ), pairs AS (
 	SELECT json_extract(value,'$.artist') AS artist,json_extract(value,'$.album') AS album
 	FROM json_each(?)

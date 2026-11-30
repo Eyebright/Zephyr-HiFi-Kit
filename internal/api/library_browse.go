@@ -11,7 +11,7 @@ import (
 )
 
 func parseBrowseQuery(v url.Values) (library.BrowseQuery, error) {
-	q := library.BrowseQuery{Category: v.Get("category"), Q: v.Get("q"), Field: v.Get("field"), Sort: v.Get("sort"), Direction: v.Get("direction"), ArtistMode: v.Get("artist_mode"), Initial: v.Get("initial"), MountID: v.Get("mount_id"), Directory: v.Get("directory")}
+	q := library.BrowseQuery{Category: v.Get("category"), Q: v.Get("q"), Field: v.Get("field"), Sort: v.Get("sort"), Direction: v.Get("direction"), ArtistMode: v.Get("artist_mode"), Initial: v.Get("initial"), MountID: v.Get("mount_id"), Directory: v.Get("directory"), Seed: v.Get("seed")}
 	for key, values := range v {
 		if len(values) != 1 {
 			return q, invalidInput("query_duplicate", fmt.Sprintf("重复的查询参数：%s", key), map[string]any{"field": key})

@@ -48,6 +48,20 @@ test("translations never rewrite or interpret music metadata", () => {
   }
 });
 
+test("album favorites localize various artists while track favorites keep performer metadata", () => {
+  const h = harness();
+  const album = { kind: "album", album: "合辑", artist: "Various Artists", track_count: 2, missing: false, decodable: true };
+  h.run("I18n.setPreference('zh-CN')");
+  const albumZh = h.run(`favoriteRow(${JSON.stringify(album)}, 0, 'library')`);
+  assert.match(albumZh, /群星/);
+  assert.doesNotMatch(albumZh, /Various Artists/);
+  const trackZh = h.run("favoriteRow({kind:'track',track_id:'a',title:'曲目',artist:'Various Artists',album:'合辑',missing:false,decodable:true},0,'library')");
+  assert.match(trackZh, /Various Artists/);
+  assert.doesNotMatch(trackZh, /群星/);
+  h.run("I18n.setPreference('en')");
+  assert.match(h.run(`favoriteRow(${JSON.stringify(album)}, 0, 'library')`), /Various Artists/);
+});
+
 test("player has a distinct heart", () => {
   const h = harness(), html = h.run("playerBarShell()");
   assert.match(html, /id="pb-favorite"/);

@@ -1,0 +1,147 @@
+package api
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func writeAndroidUpdateFixture(t *testing.T, dir string, mutate func(*androidUpdateManifest)) {
+	t.Helper()
+	m := androidUpdateManifest{
+		PackageName:       androidPackageName,
+		VersionName:       "0.85.2",
+		VersionCode:       8502,
+		APKName:           "Zephyr-HiFi-Kit-terminal-0.85.2.apk",
+		Size:              4,
+		SHA256:            strings.Repeat("a", 64),
+		SigningCertSHA256: strings.Repeat("b", 64),
+		ABIs:              []string{"arm64-v8a", "armeabi-v7a"},
+		ReleaseNotes:      "自动升级",
+	}
+	if mutate != nil {
+		mutate(&m)
+	}
+	raw, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, androidUpdateManifestName), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, m.APKName), []byte("apk!"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAndroidUpdateMetadataAndDownload(t *testing.T) {
+	base, root, dir := setupFull(t, "dev")
+	writeAndroidUpdateFixture(t, filepath.Join(dir, "dist"), nil)
+
+	resp, err := http.Get(base + "/android/update")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("metadata status = %d", resp.StatusCode)
+	}
+	if got := resp.Header.Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("Cache-Control = %q", got)
+	}
+	var metadata androidUpdateResponse
+	if err := json.NewDecoder(resp.Body).Decode(&metadata); err != nil {
+		t.Fatal(err)
+	}
+	if metadata.VersionName != "0.85.2" || metadata.VersionCode != 8502 || metadata.DownloadURL == "" {
+		t.Fatalf("unexpected metadata: %+v", metadata)
+	}
+	if strings.Contains(metadata.DownloadURL, "://") || !strings.HasPrefix(metadata.DownloadURL, "/api/v1/android/update/apk/") {
+		t.Fatalf("unsafe download url %q", metadata.DownloadURL)
+	}
+
+	resp, err = http.Get(root + metadata.DownloadURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK || string(body) != "apk!" {
+		t.Fatalf("download = %d %q", resp.StatusCode, body)
+	}
+	if got := resp.Header.Get("Content-Type"); got != "application/vnd.android.package-archive" {
+		t.Fatalf("Content-Type = %q", got)
+	}
+
+	req, _ := http.NewRequest(http.MethodGet, root+metadata.DownloadURL, nil)
+	req.Header.Set("Range", "bytes=0-1")
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, err = io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusPartialContent || string(body) != "ap" {
+		t.Fatalf("range download = %d %q", resp.StatusCode, body)
+	}
+}
+
+func TestAndroidUpdateUnavailableAndRejected(t *testing.T) {
+	base, root, dir := setupFull(t, "dev")
+	dist := filepath.Join(dir, "dist")
+	if resp, err := http.Get(base + "/android/update"); err != nil {
+		t.Fatal(err)
+	} else {
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusServiceUnavailable {
+			t.Fatalf("missing manifest status = %d", resp.StatusCode)
+		}
+	}
+
+	cases := []struct {
+		name   string
+		mutate func(*androidUpdateManifest)
+	}{
+		{"version code", func(m *androidUpdateManifest) { m.VersionCode++ }},
+		{"apk name", func(m *androidUpdateManifest) { m.APKName = "other.apk" }},
+		{"digest", func(m *androidUpdateManifest) { m.SHA256 = "bad" }},
+		{"certificate", func(m *androidUpdateManifest) { m.SigningCertSHA256 = "" }},
+		{"abi", func(m *androidUpdateManifest) { m.ABIs = []string{"x86"} }},
+		{"size", func(m *androidUpdateManifest) { m.Size++ }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			writeAndroidUpdateFixture(t, dist, tc.mutate)
+			resp, err := http.Get(base + "/android/update")
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusServiceUnavailable {
+				t.Fatalf("status = %d", resp.StatusCode)
+			}
+		})
+	}
+
+	writeAndroidUpdateFixture(t, dist, nil)
+	for _, name := range []string{"other.apk", "..%2fother.apk", "Zephyr-HiFi-Kit-terminal-9.9.9.apk"} {
+		resp, err := http.Get(root + "/api/v1/android/update/apk/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusNotFound {
+			t.Fatalf("%s status = %d", name, resp.StatusCode)
+		}
+	}
+}

@@ -5,9 +5,31 @@ Newest first; version numbers match Git tags and GitHub Releases.
 
 发布线约定：
 
-- 两段号标签（`v0.85`）= 完整发布：服务端、Linux 终端、音频包、容器镜像、安卓 APK 与智能体插件安装包全部重建。
-- 三段号标签（`v0.85.1`、`v0.85.2` …）= 安卓热修：只重建并发布 `Zephyr-HiFi-Kit-terminal-<版本>.apk`，服务端与终端沿用上一完整版；打标签前须把该版本同时写入 `agent/internal/androidcore/core.go` 与 `android/app/build.gradle.kts`，CI 会校验；发布后把 `docs/index.html`、`docs/zh.html` 的 APK 下载行改到新补丁号。安卓条目以 `## 0.85.1 — 安卓 …` 形式追加在本文件顶部。
+- 两段号标签（`v0.86`）= 完整发布：服务端、Linux 终端、音频包、容器镜像、安卓 APK 与智能体插件安装包全部重建。
+- 三段号标签（`v0.86.1`、`v0.86.2` …）= 安卓热修：只重建并发布 `Zephyr-HiFi-Kit-terminal-<版本>.apk`，服务端与终端沿用上一完整版；打标签前须把该版本同时写入 `agent/internal/androidcore/core.go` 与 `android/app/build.gradle.kts`，CI 会校验；发布后把 `docs/index.html`、`docs/zh.html` 的 APK 下载行改到新补丁号。安卓条目以 `## 0.86.1 — 安卓 …` 形式追加在本文件顶部。
 - 智能体播放插件（`plugins/hifihub-player`）随完整发布分发：`Zephyr-HiFi-Kit-mcp-plugin-<版本>-{windows-amd64,linux-amd64,linux-arm64}.zip`，插件自身保持独立 0.1.x 版本。
+
+## 0.86 — 2026-12-01
+
+**中文**
+
+- 曲库分组：多艺人专辑与合辑按发行级统计派生 `album_group_artist` / `album_group_kind`（70% 主艺人判定 + COMPILATION/TCMP 标签），合辑不再被拆成多张专辑，也不再写入固定“群星”文本；浏览、统计与前端统一改用派生分组键，群星名称随界面语言显示。
+- 标签解析：重写反乱码评分（textScore），CUE 改为逐行解码并修正 ID3v2 四处解析问题，补齐多容器标签容错；新增“强制重解析”入口，用于存量曲库回填分组与标签。
+- 音乐库排序：专辑页默认按最新添加时间倒序，新增艺术家、播放次数与随机排序；整批扫描造成的添加时间并列改用文件修改时间参与排序，随机采用服务端种子，保证翻页不重不漏。
+- 本地入库：上传的 deb/tar.bz2 由服务端用自身 GnuPG 密钥环自动代签后入库，用户不再需要准备 detached `.asc` 签名；`signature_mode=enforce`、禁止覆盖已有制品与入库校验保持不变。
+- 控制台与向导：播放控制台双击队列行立即播放该曲目；添加终端向导第 1 步只保留别名与配对码，服务端地址由服务端下发终端可达地址预填；“关于我们”改为面向管理员的专属标语。
+- 终端与安卓：ZAT 状态上报实际输出采样率，音源采样率/位深/码率与实际输出分开显示，重采样标注 SRC，修复 DSD 倍率徽章；安卓播放界面合并 ZAT 状态与服务端队列，元数据延迟时不再空白；安卓应用内升级校验同域下载、包名、版本、ABI、大小、SHA-256 与签名并拒绝降级。
+- 统一发布：服务端、Linux Agent、安卓核心与 APK、构建脚本、CI、容器镜像、MCP 插件及官网下载入口统一为 0.86（并入未单独发布的 0.85.1–0.85.3 安卓热修内容）。
+
+**English**
+
+- Library grouping: multi-artist albums and compilations derive `album_group_artist` / `album_group_kind` from release-level statistics (70% majority rule plus COMPILATION/TCMP tags), so a compilation is no longer split into several albums and the hard-coded “群星” label is gone; browsing, statistics and the console all use the derived key and the various-artist name follows the UI language.
+- Tag parsing: the mojibake scorer (textScore) was rewritten, CUE sheets now decode per track, four ID3v2 parsing issues were fixed and multi-container tag handling is more tolerant. A forced re-parse entry backfills grouping and tags for existing catalogs.
+- Library sorting: albums default to newest-added first, with artist, play-count and random options added. Scan-batch ties on `added_at` now fall back to the file modification time, and random ordering uses a server seed so pages stay disjoint while paging.
+- Local import: uploaded deb/tar.bz2 packages are signed automatically with the server's own GnuPG keyring before import, so users no longer need a detached `.asc`. `signature_mode=enforce`, no-overwrite and import validation remain unchanged.
+- Console and wizard: double-clicking a queue row plays that track; the first add-terminal step keeps only the alias and pairing code while the server supplies a terminal-reachable address, and the About card now shows a personalized tagline.
+- Terminal and Android: ZAT reports the actual output sample rate, source rate/bit-depth/bitrate are shown separately from real output with an SRC marker when resampled, and DSD rate badges are fixed. The Android console merges ZAT state with the server queue so delayed metadata no longer leaves the card blank, and in-app updates verify same-origin download, package, version, ABI, size, SHA-256 and signing certificate while rejecting downgrades.
+- Unified release: server, Linux agent, Android core and APK, build scripts, CI, container images, MCP plugin and website downloads all move to 0.86 (absorbing the unpublished 0.85.1–0.85.3 Android hotfixes).
 
 ## 0.85 — 2026-11-30
 

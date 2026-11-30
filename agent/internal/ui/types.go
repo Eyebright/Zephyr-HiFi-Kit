@@ -88,6 +88,7 @@ type PlaybackState struct {
 	DurationMS int    `json:"duration_ms,omitempty"`
 	Codec      string `json:"codec,omitempty"`
 	Rate       int    `json:"rate,omitempty"`
+	OutputRate int    `json:"output_rate,omitempty"`
 	Channels   int    `json:"channels,omitempty"`
 	PTS        uint64 `json:"pts"`
 	BufferMS   int    `json:"buffer_ms"`

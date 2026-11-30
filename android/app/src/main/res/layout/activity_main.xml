@@ -30,6 +30,12 @@
             android:text="@string/usb_test" />
 
         <Button
+            android:id="@+id/check_update_console"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/check_update" />
+
+        <Button
             android:id="@+id/reconfigure"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
@@ -164,6 +170,13 @@
                 android:textColor="#1A1304"
                 android:textStyle="bold"
                 android:text="@string/start" />
+
+            <Button
+                android:id="@+id/check_update_setup"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="@string/check_update" />
 
             <Button
                 android:id="@+id/usb_test_setup"

@@ -97,12 +97,17 @@ func (s *Store) additiveMigrate() error {
 		{"tracks", "disc_number", "INTEGER NOT NULL DEFAULT 0"},
 		{"tracks", "track_number", "INTEGER NOT NULL DEFAULT 0"},
 		{"tracks", "mtime_ns", "INTEGER NOT NULL DEFAULT 0"},
+		{"tracks", "bit_rate", "INTEGER NOT NULL DEFAULT 0"},
 		// tracks: MQA marker (tagged or sample-analysis detected).
 		{"tracks", "mqa", "INTEGER NOT NULL DEFAULT 0"},
 		{"tracks", "mqa_checked", "INTEGER NOT NULL DEFAULT 0"},
 		// tracks: CUE-split virtual tracks reference a sample window in the image.
 		{"tracks", "cue_start", "INTEGER NOT NULL DEFAULT 0"},
 		{"tracks", "cue_end", "INTEGER NOT NULL DEFAULT 0"},
+		// tracks: album-view grouping is derived per release, not read from a file.
+		{"tracks", "compilation", "INTEGER NOT NULL DEFAULT 0"},
+		{"tracks", "album_group_artist", "TEXT NOT NULL DEFAULT ''"},
+		{"tracks", "album_group_kind", "TEXT NOT NULL DEFAULT ''"},
 		{"mounts", "kind", "TEXT NOT NULL DEFAULT 'smb'"},
 		{"mounts", "text_encoding", "TEXT NOT NULL DEFAULT 'auto'"},
 		{"mounts", "last_scan", "INTEGER NOT NULL DEFAULT 0"},
@@ -530,6 +535,7 @@ CREATE TABLE IF NOT EXISTS tracks (
   rate          INTEGER NOT NULL DEFAULT 0,
   channels      INTEGER NOT NULL DEFAULT 0,
   bits          INTEGER NOT NULL DEFAULT 0,
+  bit_rate      INTEGER NOT NULL DEFAULT 0,
   total_samples INTEGER NOT NULL DEFAULT 0,
   duration_ms   INTEGER NOT NULL DEFAULT 0,
   decodable     INTEGER NOT NULL DEFAULT 0,

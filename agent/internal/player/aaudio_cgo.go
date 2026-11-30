@@ -119,7 +119,12 @@ func (p *aaudioPlayer) openStreamNegotiated(rate, channels int) (*C.AAudioStream
 		s, rc := openAAudio(c.sf, c.rate, channels, false, c.perf)
 		if rc == C.AAUDIO_OK {
 			p.opened = c
-			slog.Info("aaudio stream opened", "requested_rate", c.rate, "performance_mode", int(c.perf), "format", int(c.sf))
+			slog.Info("aaudio stream opened",
+				"requested_rate", c.rate,
+				"stream_rate", int(C.AAudioStream_getSampleRate(s)),
+				"performance_mode", int(c.perf),
+				"requested_format", int(c.sf),
+				"stream_format", int(C.AAudioStream_getFormat(s)))
 			return s, nil
 		}
 		lastRC = rc
@@ -171,9 +176,17 @@ func (p *aaudioPlayer) configure(format zat.Format, rate, channels int) {
 	p.frameBytes = bps * channels
 	p.rs = nil
 	streamRate := int(C.AAudioStream_getSampleRate(p.stream))
+	streamFormat := C.AAudioStream_getFormat(p.stream)
 	if streamRate > 0 && streamRate != rate {
 		p.rs = newResampler(rate, streamRate, channels, format.BytesPerSample())
 	}
+	slog.Info("aaudio stream configured",
+		"source_rate", rate,
+		"stream_rate", streamRate,
+		"source_format", string(format),
+		"stream_format", int(streamFormat),
+		"channels", channels,
+		"resampling", p.rs != nil)
 }
 
 // ActualSampleRate reports the rate the opened stream is really running at.
@@ -193,6 +206,8 @@ func (p *aaudioPlayer) Write(pcm []byte) error {
 	if p.frameBytes <= 0 {
 		return errors.New("player: invalid frame size")
 	}
+	outputRate := p.ActualSampleRate()
+	outputFormat := C.AAudioStream_getFormat(p.stream)
 	// Convert the source to the stream's native rate when they differ; the
 	// resampler carries state across calls so the stream stays continuous.
 	if p.rs != nil {
@@ -226,6 +241,16 @@ func (p *aaudioPlayer) Write(pcm []byte) error {
 			if err := p.reopen(); err != nil {
 				return err
 			}
+			newRate := p.ActualSampleRate()
+			newFormat := C.AAudioStream_getFormat(p.stream)
+			// The converted buffer belongs to the old stream clock; replaying it
+			// at a new rate would shift pitch and tempo.
+			if newRate != outputRate || newFormat != outputFormat {
+				slog.Warn("aaudio stream parameters changed after reconnect",
+					"old_rate", outputRate, "new_rate", newRate,
+					"old_format", int(outputFormat), "new_format", int(newFormat))
+				return fmt.Errorf("player: AAudio stream changed from %d Hz/format %d to %d Hz/format %d after reconnect", outputRate, int(outputFormat), newRate, int(newFormat))
+			}
 			continue
 		}
 		if n < 0 {
@@ -242,6 +267,7 @@ func (p *aaudioPlayer) Write(pcm []byte) error {
 // reopen closes and reopens the stream after a disconnect, giving the device a
 // moment to settle (USB re-enumeration) before reopening at its native clock.
 func (p *aaudioPlayer) reopen() error {
+	oldRS, oldFloatOut := p.rs, p.floatOut
 	if p.stream != nil {
 		C.AAudioStream_requestStop(p.stream)
 		C.AAudioStream_close(p.stream)
@@ -258,6 +284,10 @@ func (p *aaudioPlayer) reopen() error {
 	}
 	p.stream = s
 	p.configure(p.srcFormat, p.srcRate, p.channels)
+	if oldRS != nil && p.rs != nil && oldFloatOut == p.floatOut &&
+		oldRS.step == p.rs.step && oldRS.channels == p.rs.channels && oldRS.bytesPer == p.rs.bytesPer {
+		p.rs = oldRS
+	}
 	return nil
 }
 

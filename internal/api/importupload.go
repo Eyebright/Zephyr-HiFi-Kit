@@ -53,13 +53,14 @@ func (s *stagedImport) remove() {
 }
 
 type importUploadAnalysis struct {
-	Token             string `json:"token"`
-	Filename          string `json:"filename"`
-	Size              int64  `json:"size"`
-	SHA256            string `json:"sha256"`
-	ExpiresAt         int64  `json:"expires_at"`
-	SignatureRequired bool   `json:"signature_required"`
-	SignatureProvided bool   `json:"signature_provided"`
+	Token               string `json:"token"`
+	Filename            string `json:"filename"`
+	Size                int64  `json:"size"`
+	SHA256              string `json:"sha256"`
+	ExpiresAt           int64  `json:"expires_at"`
+	SignatureRequired   bool   `json:"signature_required"`
+	SignatureProvided   bool   `json:"signature_provided"`
+	SignatureAutoSigned bool   `json:"signature_auto_sign"`
 	artifactmeta.Metadata
 }
 
@@ -194,7 +195,7 @@ func (a *API) analyzeImportUpload(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, importUploadAnalysis{
 		Token: token, Filename: filename, Size: size, SHA256: stage.sha256,
 		ExpiresAt: stage.expiresAt.Unix(), SignatureRequired: a.cfg.SignatureMode == "enforce",
-		SignatureProvided: len(sig) > 0, Metadata: meta,
+		SignatureProvided: len(sig) > 0, SignatureAutoSigned: a.repo.AutoSign(), Metadata: meta,
 	})
 }
 

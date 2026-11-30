@@ -51,6 +51,26 @@ func TestQueueIncludesCoverHash(t *testing.T) {
 	}
 }
 
+func TestQueueIncludesSourceMetadata(t *testing.T) {
+	h := setup(t)
+	nodeID, _ := h.register(t, "queue-metadata", true)
+	a, b, _, _ := h.addTwoTracks(t)
+	if err := h.srv.SetQueue(nodeID, []string{a, b}, 0); err != nil {
+		t.Fatal(err)
+	}
+	q, err := h.srv.Queue(nodeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(q.Tracks) != 2 {
+		t.Fatalf("queue tracks = %d", len(q.Tracks))
+	}
+	track := q.Tracks[0]
+	if track.Rate != 44100 || track.Channels != 2 || track.Bits != 16 || track.BitRate != 1411200 {
+		t.Fatalf("queue source metadata = %+v", track)
+	}
+}
+
 func (h *harness) addTwoTracks(t *testing.T) (a, b string, pcmA, pcmB []byte) {
 	t.Helper()
 	mountID, target := h.tempMount(t)
