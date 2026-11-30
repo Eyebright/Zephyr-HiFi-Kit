@@ -619,20 +619,23 @@ jobs:
             base=http://127.0.0.1:8080/api/v1
             origin=http://127.0.0.1:8080
             anonymous=$(curl -s -o /tmp/anonymous.json -w "%{http_code}" -X POST "$base/apps" -H "Origin: $origin" -H "Content-Type: application/json" -d "{}")
-            [ "$anonymous" = 401 ]
+            [ "$anonymous" = 401 ] || { echo "!! anonymous app write not refused: $anonymous"; exit 1; }
             curl -fsS -c /tmp/admin.cookies -H "Origin: $origin" -H "Content-Type: application/json" -d "{\"password\":\"container-smoke-admin-only\",\"display_name\":\"Container Smoke\"}" "$base/settings/setup" >/dev/null
+            # The app must exist before its artifact is ingested: with server-side
+            # auto-signing an unknown app now fails as 404, not as a signature error.
+            curl -fsS -b /tmp/admin.cookies -H "Origin: $origin" -H "Content-Type: application/json" -d "{\"app_id\":\"nas-test\",\"name\":\"NAS Test\",\"category\":\"renderer\"}" "$base/apps" >/dev/null
             printf "not-a-deb" > /tmp/unsigned.deb
             # Unsigned upload: the server signs it with its own keyring, so enforce
             # keeps "every stored artifact verifies" without operator-run gpg.
             code=$(curl -s -o /tmp/ingested.json -w "%{http_code}" -b /tmp/admin.cookies -H "Origin: $origin" -X POST "$base/apps/nas-test/versions" -F "meta={\"version\":\"1.0\",\"arch\":\"amd64\",\"format\":\"deb\"}" -F "artifact=@/tmp/unsigned.deb")
-            [ "$code" = 201 ]
-            grep -q \"signed\":true /tmp/ingested.json
+            [ "$code" = 201 ] || { echo "!! auto-signed ingest rejected: $code $(head -c 300 /tmp/ingested.json)"; exit 1; }
+            grep -q \"signed\":true /tmp/ingested.json || { echo "!! auto-signed ingest missing signed flag"; exit 1; }
             curl -fsS -o /tmp/auto.asc "$base/repo/nas-test/1.0/amd64/sig"
             gpg --homedir /data/gnupg --batch --verify /tmp/auto.asc /tmp/unsigned.deb
             # A detached signature that cannot be verified is still refused (NFR-S2).
             printf "not-a-signature\n" > /tmp/bad.asc
             code=$(curl -s -o /tmp/rejected.json -w "%{http_code}" -b /tmp/admin.cookies -H "Origin: $origin" -X POST "$base/apps/nas-test/versions" -F "meta={\"version\":\"2.0\",\"arch\":\"amd64\",\"format\":\"deb\"}" -F "artifact=@/tmp/unsigned.deb" -F "signature=@/tmp/bad.asc")
-            [ "$code" = 400 ]
+            [ "$code" = 400 ] || { echo "!! bad signature accepted: $code"; exit 1; }
             grep -q artifact_rejected /tmp/rejected.json
           '
           curl -fsS http://127.0.0.1:18080/metrics/server > /tmp/metrics.json
