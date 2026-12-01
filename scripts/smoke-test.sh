@@ -297,12 +297,16 @@ check "alert resolved" "$(jsonstr "$BODY" status)" "resolved"
 req GET /audit ""; check "audit list 200" "$CODE" "200"
 [ "$BODY" != "[]" ] && ok "audit non-empty" || bad "audit non-empty" "empty"
 req GET "/audit?limit=3" ""; check "audit limit 200" "$CODE" "200"
-ACODE=$(curl -s -o "$TMP/audit.csv" -D "$TMP/audit.hdr" -w '%{http_code}' "$BASE/audit/export?format=csv")
+# Exports carry operator data, so they sit in the administrator tier: the request
+# has to present the session the setup call returned.
+ACODE=$(curl -s -o "$TMP/audit.csv" -D "$TMP/audit.hdr" -w '%{http_code}' -b "$TMP/cookies" "$BASE/audit/export?format=csv")
 check "audit csv export 200" "$ACODE" "200"
 grep -qi 'attachment' "$TMP/audit.hdr" && ok "audit csv attachment" || bad "audit csv attachment" "missing"
 head -1 "$TMP/audit.csv" | grep -q '^id,at,actor' && ok "audit csv header" || bad "audit csv header" "missing"
-JCODE=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/audit/export?format=json")
+JCODE=$(curl -s -o /dev/null -w '%{http_code}' -b "$TMP/cookies" "$BASE/audit/export?format=json")
 check "audit json export 200" "$JCODE" "200"
+ACODE=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/audit/export?format=csv")
+check "audit export without session rejected 401" "$ACODE" "401"
 req GET "/audit/export?format=xml" ""; check "audit bad format rejected 400" "$CODE" "400"
 
 # --- GPG keys / trust root (NFR-S2) ---
@@ -334,7 +338,7 @@ req POST "/rollouts/$RO/advance" ""; check "rollout final advance done" "$(jsons
 req DELETE "/rollouts/$RO" ""; check "rollout delete 200" "$CODE" "200"
 
 # --- BOM export / import / rollback (FR-3.2) ---
-ECODE=$(curl -s -o "$TMP/bom-export.json" -D "$TMP/bom.hdr" -w '%{http_code}' "$BASE/boms/smoke/versions/$BVER/export")
+ECODE=$(curl -s -o "$TMP/bom-export.json" -D "$TMP/bom.hdr" -w '%{http_code}' -b "$TMP/cookies" "$BASE/boms/smoke/versions/$BVER/export")
 check "bom export 200" "$ECODE" "200"
 grep -qi 'attachment' "$TMP/bom.hdr" && ok "bom export attachment" || bad "bom export attachment" "missing"
 EXPORTBODY=$(cat "$TMP/bom-export.json")
