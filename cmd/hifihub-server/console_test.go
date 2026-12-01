@@ -185,10 +185,32 @@ func TestConfigTLSDefaults(t *testing.T) {
 	if cfg.HTTPSAddr != "127.0.0.1:8443" {
 		t.Fatalf("https addr = %q, must mirror the cleartext bind host", cfg.HTTPSAddr)
 	}
-	if !cfg.RedirectHTTPS {
-		t.Fatal("browser navigation must reach https by default")
+	// The TLS listener comes up, but nothing is pushed onto it: an untrusted
+	// self-signed leaf is a dead end on phones, so cleartext stays usable unless
+	// the operator asks for the jump.
+	if cfg.RedirectHTTPS {
+		t.Fatal("browser navigation must not be forced to https by default")
+	}
+	if !cfg.AdminAllowHTTP {
+		t.Fatal("management must answer a private-network request over cleartext by default")
+	}
+	if cfg.PlayPairing {
+		t.Fatal("per-device pairing must be opt-in for a home LAN")
 	}
 	if !strings.HasSuffix(cfg.ControlSocket, "admin.sock") {
 		t.Fatalf("control socket = %q", cfg.ControlSocket)
+	}
+	t.Setenv("HIFIHUB_HTTPS_REDIRECT", "true")
+	t.Setenv("HIFIHUB_PLAY_PAIRING", "true")
+	t.Setenv("HIFIHUB_ADMIN_ALLOW_HTTP", "false")
+	hardened := config.Load()
+	if !hardened.RedirectHTTPS {
+		t.Fatal("HIFIHUB_HTTPS_REDIRECT=true must still move browsers to https")
+	}
+	if !hardened.PlayPairing {
+		t.Fatal("HIFIHUB_PLAY_PAIRING=true must re-enable the pairing gate")
+	}
+	if hardened.AdminAllowHTTP {
+		t.Fatal("HIFIHUB_ADMIN_ALLOW_HTTP=false must return management to https-or-loopback")
 	}
 }

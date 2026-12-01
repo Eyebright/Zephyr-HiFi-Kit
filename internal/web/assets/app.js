@@ -1185,7 +1185,7 @@ async function deleteNodes(ids) {
 /* ================= ADD-NODE WIZARD ================= */
 const WZ = { step: 1, alias: "", group: "", arch: "amd64", ttl: 1800, note: "", token: "", expiresAt: 0, nodeId: "", node: null,
   method: "manual", sshForm: { host: "", port: "22", user: "", auth: "password" }, sshInfo: null, sshCred: null, jobId: "", job: null, serverURL: "", serverAuto: false, adv: false };
-const ANDROID_APK = "https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v0.87/Zephyr-HiFi-Kit-terminal-0.87.apk";
+const ANDROID_APK = "https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v0.88/Zephyr-HiFi-Kit-terminal-0.88.apk";
 // The console origin is usually loopback, which a terminal cannot reach, so the
 // server-derived address wins once known and the operator can still override it.
 function serverBase() { return (WZ.serverURL || location.origin).replace(/\/+$/, ""); }
@@ -3355,8 +3355,8 @@ function plRow(p) {
       <span class="q-sub txt-faint">${appH("m760", { count: p.count, time: fmtTime(p.created_at), time2: ago(p.updated_at) })}</span>
     </span>
     <span class="q-acts">
-      <button class="btn xs ghost" data-act="pl-open" data-id="${esc(p.id)}" title="${appH("m761")}">${icon("eye", 12)} ${appH("m762")}</button>
-      <button class="btn xs primary" data-act="pl-push" data-id="${esc(p.id)}" ${p.count ? "" : "disabled"} title="${appH("m763")}">${icon("send", 12)} ${appH("m764")}</button>
+      <button class="btn xs ghost" data-act="pl-open" data-id="${esc(p.id)}" title="${appH("m761")}">${icon("eye", 12)}<span class="btn-label">${appH("m762")}</span></button>
+      <button class="btn xs primary" data-act="pl-push" data-id="${esc(p.id)}" ${p.count ? "" : "disabled"} title="${appH("m763")}">${icon("send", 12)}<span class="btn-label">${appH("m764")}</span></button>
     </span>
   </div>`;
 }
@@ -3642,13 +3642,31 @@ function albumPush(key) {
 }
 
 /* ---- independent album page ---- */
-const ALB = { artist: "", album: "", tracks: [], total: 0, error: null, loaded: false, seq: 0, sel: new Set() };
+const ALB = { artist: "", album: "", tracks: [], total: 0, error: null, loaded: false, seq: 0, sel: new Set(), origin: null };
+/* Detail pages take over the library view, so they remember what the user was
+   looking at — home, a genre/year/composer/folder list, favorites — and hand that
+   exact state back on 返回 instead of always dropping them on the album grid. */
+function detailOrigin() {
+  return { view: S.view, libTab: S.libTab, frames: lbState().frames.slice() };
+}
+function detailRestore(from) {
+  if (!from) return;
+  S.libTab = from.libTab;
+  lbState().frames = from.frames;
+  if (S.view !== from.view) return setView(from.view);
+  if (typeof renderSidebarNav === "function") renderSidebarNav();
+  return refreshLibraryBrowser();
+}
 function albumPageActive() { return !!ALB.album || !!ALB.artist; }
-function albumPageReset() { ALB.artist = ""; ALB.album = ""; ALB.tracks = []; ALB.total = 0; ALB.error = null; ALB.loaded = false; ALB.seq++; ALB.sel.clear(); }
+function albumPageOnScreen() { return albumPageActive() && S.view === "library" && S.libTab === "albums"; }
+function albumPageReset() { ALB.artist = ""; ALB.album = ""; ALB.tracks = []; ALB.total = 0; ALB.error = null; ALB.loaded = false; ALB.seq++; ALB.sel.clear(); ALB.origin = null; }
 async function openAlbumPage(artist, album) {
   if (!album && !artist) return;
+  // Album to album through 相似专辑 keeps the origin of the first album, otherwise
+  // 返回 would bounce the user into the album they just left.
+  const from = albumPageOnScreen() ? ALB.origin : detailOrigin();
   albumPageReset();
-  ALB.artist = artist || ""; ALB.album = album || "";
+  ALB.artist = artist || ""; ALB.album = album || ""; ALB.origin = from;
   clearTimeout(LB.searchTimer); LB.sel.clear(); S.libTab = "albums";
   const state = lbState();
   state.frames = [{ get label() { return lbT("albums"); }, query: lbDefaultAlbumsQuery() }];
@@ -3715,7 +3733,8 @@ function albumPageMeta(tracks) {
   return { year, ms, genres: [...genres], composers: [...composers], albumArtists: [...artists], codec, rate, bits, mqa, dsd, cue };
 }
 /* One track row for every track list: the library browser and the album page
-   share this markup so their rows stay visually identical. */
+   share this markup so their rows stay visually identical. `extra` is the
+   wide-screen column (album, artist or path); it collapses away on phones. */
 function trackRow(t, index, o) {
   const opts = o || {};
   const on = opts.isSelected ? !!opts.isSelected(t) : false;
@@ -3732,7 +3751,8 @@ function trackRow(t, index, o) {
   const sub = [t.codec || "?", t.rate ? appFixed(t.rate / 1000, 1) + " kHz" : "", t.duration_ms ? fmtDur(t.duration_ms) : ""].filter(Boolean).join(" · ");
   const seq = opts.index == null ? index + 1 : opts.index;
   const act = opts.rowAct ? ` data-act="${esc(opts.rowAct)}" data-id="${esc(t.id)}"` : "";
-  return `<div class="q-row${on ? " selected" : ""}${t.decodable ? "" : " is-missing"}"${act}>${check}<span class="q-idx mono">${esc(String(seq))}</span><span class="q-info"><span class="q-title truncate">${esc(t.title || opts.unknownTitle || "—")}${badges ? " " + badges : ""}</span><span class="q-sub txt-faint">${esc(sub)}</span></span><span class="q-acts">${opts.actions || ""}</span></div>`;
+  const extra = opts.extra ? `<span class="q-extra txt-faint truncate" title="${esc(opts.extra)}">${esc(opts.extra)}</span>` : "";
+  return `<div class="q-row${on ? " selected" : ""}${t.decodable ? "" : " is-missing"}"${act}>${check}<span class="q-idx mono">${esc(String(seq))}</span><span class="q-info"><span class="q-title truncate">${esc(t.title || opts.unknownTitle || "—")}${badges ? " " + badges : ""}</span><span class="q-sub txt-faint">${esc(sub)}</span></span>${extra}<span class="q-acts">${opts.actions || ""}</span></div>`;
 }
 function paintAlbumSelection() {
   document.querySelectorAll('#lb-body .q-row[data-act="album-track-play"]').forEach(row => {
@@ -3778,7 +3798,7 @@ function albumPageItems(el) {
     selectLabel: typeof lbT === "function" ? lbT("libSelectTrack") : "Select this track",
     missingLabel: appT("m835"),
     rowAct: "album-track-play",
-    actions: `<button class="btn xs ghost" data-act="album-track-pl" data-id="${esc(t.id)}" title="${appH("m836")}">${icon("layers", 12)}</button><button class="btn xs ghost" data-act="track-play" data-id="${esc(t.id)}" ${t.decodable ? "" : "disabled"} title="${appH("m763")}">${icon("send", 12)}</button>`,
+    actions: `<button class="btn xs ghost" data-act="album-track-pl" data-id="${esc(t.id)}" title="${appH("m836")}">${icon("layers", 12)}<span class="btn-label">${esc(typeof lbT === "function" ? lbT("libAddPlaylistShort") : appT("m836"))}</span></button><button class="btn xs ghost" data-act="track-play" data-id="${esc(t.id)}" ${t.decodable ? "" : "disabled"} title="${appH("m763")}">${icon("send", 12)}<span class="btn-label">${esc(typeof lbT === "function" ? lbT("libPush") : appT("m763"))}</span></button>`,
   })).join("");
   el.innerHTML = `
     <div class="album-hero">
@@ -3873,17 +3893,20 @@ async function syncPlaylists() {
 }
 
 /* ================= PLAYLISTS ================= */
-const PLD = { id: "", detail: null, seq: 0 };
+const PLD = { id: "", detail: null, seq: 0, origin: null };
 function playlistPageActive() { return !!PLD.id; }
 async function openPlaylistPage(id) {
   if (!id) return;
-  PLD.id = id; PLD.detail = null;
+  const from = PLD.id ? PLD.origin : detailOrigin();
+  PLD.id = id; PLD.detail = null; PLD.origin = from;
   clearTimeout(LB.searchTimer); LB.sel.clear(); S.libTab = "playlists";
   if (S.view === "library") { if (typeof renderSidebarNav === "function") renderSidebarNav(); return refreshLibraryBrowser(); }
   setView("library");
 }
 function closePlaylistPage() {
-  PLD.id = ""; PLD.detail = null;
+  const from = PLD.origin;
+  PLD.id = ""; PLD.detail = null; PLD.origin = null;
+  if (from) return detailRestore(from);
   if (S.view === "library") { if (typeof renderSidebarNav === "function") renderSidebarNav(); return refreshLibraryBrowser(); }
   setView("library");
 }
@@ -4753,7 +4776,7 @@ Object.assign(ACT, {
   "ov-recent-tab": ds => { OV.recentTab = ds.tab === "added" ? "added" : "recent"; OV.recentMore = false; OV.addedMore = false; paintOvRecent(); },
   "ov-track-play": ds => openTrackPlay(ds.id),
   "album-open": ds => openAlbumPageFromKey(ds.ak),
-  "album-page-back": () => { albumPageReset(); if (S.view === "library") { if (typeof renderSidebarNav === "function") renderSidebarNav(); return refreshLibraryBrowser(); } setView("library"); },
+  "album-page-back": () => { const from = ALB.origin; albumPageReset(); if (from) return detailRestore(from); if (S.view === "library") { if (typeof renderSidebarNav === "function") renderSidebarNav(); return refreshLibraryBrowser(); } setView("library"); },
   "album-page-retry": () => refreshLibraryBrowser(),
   "album-page-push": () => { const ids = ALB.tracks.filter(t => t.decodable).map(t => t.id); if (ids.length) openPushPicker({ trackIDs: ids, label: [ALB.album, artistLabel(ALB.artist)].filter(Boolean).join(" · ") }); },
   "album-artist-open": ds => { if (ds.name && typeof openArtistAlbums === "function") return openArtistAlbums(ds.name); },

@@ -61,6 +61,38 @@ func TestEvaluateCompatibilityDistro(t *testing.T) {
 	if got := EvaluateCompatibility(in).Status; got != CompatibilityPass {
 		t.Fatalf("Raspberry Pi OS status=%s", got)
 	}
+	in.Distro = OSRelease{ID: "armbian", VersionID: "12", PrettyName: "Armbian 23.08 Bookworm", IDLike: []string{"debian"}}
+	in.Arch = "arm64"
+	if got := checkStatus(t, EvaluateCompatibility(in), "os"); got != CompatibilityWarn {
+		t.Fatalf("debian-derived distro status=%s", got)
+	}
+	in.Distro = OSRelease{ID: "fedora", VersionID: "42", IDLike: []string{"linux"}}
+	if got := checkStatus(t, EvaluateCompatibility(in), "os"); got != CompatibilityFail {
+		t.Fatalf("non debian-derived distro status=%s", got)
+	}
+}
+
+func TestEvaluateCompatibilityMissingALSAUtils(t *testing.T) {
+	in := supportedInput()
+	in.ALSAUtils = false
+	if got := checkStatus(t, EvaluateCompatibility(in), "alsa_utils"); got != CompatibilityWarn {
+		t.Fatalf("audio without aplay status=%s", got)
+	}
+	in.Flavor = "management"
+	if got := checkStatus(t, EvaluateCompatibility(in), "alsa_utils"); got != CompatibilityPass {
+		t.Fatalf("management without aplay status=%s", got)
+	}
+}
+
+func TestParseOSReleaseDetails(t *testing.T) {
+	got := parseOSReleaseDetails("NAME=Debian\nID=debian\nVERSION_ID=\"12\"\nVERSION_CODENAME=bookworm\nPRETTY_NAME='Debian GNU/Linux 12 (bookworm)'\n")
+	if got.ID != "debian" || got.VersionID != "12" || got.VersionCodename != "bookworm" || got.PrettyName != "Debian GNU/Linux 12 (bookworm)" {
+		t.Fatalf("os-release=%+v", got)
+	}
+	got = parseOSReleaseDetails("ID=armbian\nVERSION_ID=12\nID_LIKE=\"debian\"\nPRETTY_NAME=\"Armbian 23.08\"\n")
+	if len(got.IDLike) != 1 || got.IDLike[0] != "debian" {
+		t.Fatalf("id_like=%+v", got.IDLike)
+	}
 }
 
 func TestEvaluateCompatibilityAudioFailures(t *testing.T) {
@@ -97,12 +129,5 @@ func TestEvaluateCompatibilityProbeErrorAndDAC(t *testing.T) {
 	in.DACBusy = true
 	if got := EvaluateCompatibility(in).Status; got != CompatibilityWarn {
 		t.Fatalf("busy DAC status=%s", got)
-	}
-}
-
-func TestParseOSReleaseDetails(t *testing.T) {
-	got := parseOSReleaseDetails("NAME=Debian\nID=debian\nVERSION_ID=\"12\"\nVERSION_CODENAME=bookworm\nPRETTY_NAME='Debian GNU/Linux 12 (bookworm)'\n")
-	if got.ID != "debian" || got.VersionID != "12" || got.VersionCodename != "bookworm" || got.PrettyName != "Debian GNU/Linux 12 (bookworm)" {
-		t.Fatalf("os-release=%+v", got)
 	}
 }

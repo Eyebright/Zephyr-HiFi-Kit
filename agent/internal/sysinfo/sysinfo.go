@@ -262,6 +262,8 @@ func parseOSReleaseDetails(content string) OSRelease {
 			info.VersionCodename = value
 		case "PRETTY_NAME":
 			info.PrettyName = value
+		case "ID_LIKE":
+			info.IDLike = strings.Fields(value)
 		}
 	}
 	return info

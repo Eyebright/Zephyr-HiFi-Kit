@@ -32,6 +32,12 @@ func newLANClient(t *testing.T, a *API) *lanClient {
 	return &lanClient{t: t, a: a, cookies: map[string]string{}}
 }
 
+// pairingGate re-enables the per-device approval. It ships off, so a test that
+// walks the pairing dance has to ask for the gate instead of assuming it.
+func pairingGate(a *API) {
+	a.cfg.PlayPairing = true
+}
+
 func (c *lanClient) send(method, path, body string, tweak func(*http.Request)) *httptest.ResponseRecorder {
 	c.t.Helper()
 	r := httptest.NewRequest(method, playTestOrigin+"/api/v1"+path, strings.NewReader(body))
@@ -113,6 +119,7 @@ func adminPlayView(t *testing.T, base string) playView {
 func TestPlayPairingGrantsConsoleAccess(t *testing.T) {
 	base, _, dir, a := setupFullAPI(t, "dev")
 	nid := registerNode(t, base, "play-phone")
+	pairingGate(a)
 	c := newLANClient(t, a)
 
 	// Nothing on the console is readable before a grant exists.
@@ -340,7 +347,12 @@ func TestAgentPathsStayAnonymous(t *testing.T) {
 			t.Fatalf("agent write %s now needs a play grant: %d %s", tc.method, w.Code, w.Body.String())
 		}
 	}
-	// An unpaired LAN browser, by contrast, cannot read the console at all.
+	// With the pairing gate off - the shipped default - the same LAN browser reads
+	// the play tier directly. Only the gate puts this behind a grant again.
+	if w := c.call("GET", "/nodes", ""); w.Code != http.StatusOK {
+		t.Fatalf("console nodes list blocked without pairing: %d %s", w.Code, w.Body.String())
+	}
+	pairingGate(a)
 	if w := c.call("GET", "/nodes", ""); w.Code != http.StatusUnauthorized {
 		t.Fatalf("console nodes list must be gated: %d %s", w.Code, w.Body.String())
 	}
@@ -374,9 +386,77 @@ func TestLoopbackConsoleNeedsNoCookie(t *testing.T) {
 	if w := call("GET", "/audit", "127.0.0.1:50000", "localhost:8080", ""); w.Code != http.StatusUnauthorized {
 		t.Fatalf("loopback reached management without a session: %d %s", w.Code, w.Body.String())
 	}
-	// A remote peer claiming a loopback Host stays behind pairing.
+	// A loopback Host is not a credential: with the gate on, a remote peer claiming
+	// one stays behind pairing.
+	pairingGate(a)
 	if w := call("GET", "/nodes", "192.168.10.30:50000", "localhost:8080", ""); w.Code != http.StatusUnauthorized {
 		t.Fatalf("remote peer spoofed localhost: %d %s", w.Code, w.Body.String())
+	}
+	// And with the gate off, which is how the server ships, the grant keys on the
+	// peer address, so an internet-facing source is still refused.
+	a.cfg.PlayPairing = false
+	if w := call("GET", "/nodes", "203.0.113.9:50000", "localhost:8080", ""); w.Code != http.StatusUnauthorized {
+		t.Fatalf("public peer spoofed localhost: %d %s", w.Code, w.Body.String())
+	}
+}
+
+// TestPairingOffLeavesLANOnThePlayTier pins the shipped default: another machine on
+// the private network reads and drives the console over cleartext without holding any
+// cookie, because a home LAN is expected to just work. Management is unchanged by it,
+// and no pairing state is created on the way.
+func TestPairingOffLeavesLANOnThePlayTier(t *testing.T) {
+	base, _, _, a := setupFullAPI(t, "dev")
+	nid := registerNode(t, base, "lan-open")
+	c := newLANClient(t, a)
+	for _, path := range []string{"/nodes", "/library/browse?view=albums", "/favorites", "/playback/devices", "/listening", "/history"} {
+		if w := c.call("GET", path, ""); w.Code != http.StatusOK {
+			t.Fatalf("unpaired GET %s: %d %s", path, w.Code, w.Body.String())
+		}
+	}
+	if w := c.call("POST", "/nodes/"+nid+"/queue/mode", `{"mode":"shuffle"}`); w.Code != http.StatusOK {
+		t.Fatalf("unpaired mode change: %d %s", w.Code, w.Body.String())
+	}
+	if w := c.call("GET", "/play/pair", ""); w.Code != http.StatusOK || mustJSON(t, w.Body.Bytes())["state"] != "none" {
+		t.Fatalf("open LAN visit created pairing state: %d %s", w.Code, w.Body.String())
+	}
+	for _, path := range []string{"/audit", "/settings/tls"} {
+		// An open LAN buys playback, not management: 401 without a session, or 403
+		// because this config leaves the cleartext management opt-in off.
+		w := c.call("GET", path, "")
+		if w.Code == http.StatusOK || (w.Code != http.StatusUnauthorized && w.Code != http.StatusForbidden) {
+			t.Fatalf("unpaired LAN client reached management %s: %d %s", path, w.Code, w.Body.String())
+		}
+	}
+	for name := range c.cookies {
+		t.Fatalf("an open-LAN visit issued a cookie: %s", name)
+	}
+}
+
+// TestSessionReportsOpenLanPlay pins the field the pairing gate is raised from: an
+// un-granted LAN device must be told it can play, or the console shows a gate its own
+// requests sail through.
+func TestSessionReportsOpenLanPlay(t *testing.T) {
+	_, _, _, a := setupFullAPI(t, "dev")
+	c := newLANClient(t, a)
+	if w := c.call("GET", "/settings/session", ""); mustJSON(t, w.Body.Bytes())["play"] != true {
+		t.Fatalf("open LAN session = %s, must report play", w.Body.String())
+	}
+	pairingGate(a)
+	if w := c.call("GET", "/settings/session", ""); mustJSON(t, w.Body.Bytes())["play"] != false {
+		t.Fatalf("gated LAN session = %s, must report play=false", w.Body.String())
+	}
+	// A public address sees play=false whichever way the flag is set, because the
+	// grant keys on the peer address rather than on the Host header.
+	a.cfg.PlayPairing = false
+	public := func(path string) map[string]any {
+		w := c.send("GET", path, "", func(r *http.Request) { r.RemoteAddr = "203.0.113.9:50000" })
+		return mustJSON(t, w.Body.Bytes())
+	}
+	if public("/settings/session")["play"] != false {
+		t.Fatalf("public session = %v, must report play=false", public("/settings/session"))
+	}
+	if w := c.send("GET", "/nodes", "", func(r *http.Request) { r.RemoteAddr = "203.0.113.9:50000" }); w.Code != http.StatusUnauthorized {
+		t.Fatalf("public nodes read with pairing off: %d %s", w.Code, w.Body.String())
 	}
 }
 

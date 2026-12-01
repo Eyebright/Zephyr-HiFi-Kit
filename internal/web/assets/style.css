@@ -468,6 +468,8 @@ select.inp option { background: var(--card); color: var(--text); }
 .q-title { font-size: 13px; font-weight: 600; }
 .q-sub { font-size: 11px; }
 .q-acts { flex: none; display: flex; gap: 4px; }
+/* Wide-screen-only third column (album / artist / path) shared by every list row. */
+.q-extra { flex: 0 1 260px; min-width: 0; font-size: 12px; }
 .mb8 { margin-bottom: 8px; }
 .album-card {
   border: 1px solid var(--soft); border-radius: var(--r-md); background: var(--surface);
@@ -763,10 +765,18 @@ img.cover.lb-art, img.cover.big {
 }
 /* Music library multi-select + recent listening tabs */
 .lb-bulk {display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0 12px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:rgba(var(--white-rgb),.02)}
-.lb-check {flex:none;margin-right:2px}
-.lb-check-space {display:inline-block;width:18px;flex:none}
-.lb-item.selected {background:rgba(var(--amber-rgb),.06);border-color:rgba(var(--amber-rgb),.35)}
+.lb-check-space {display:inline-block;width:16px;flex:none}
 .lb-list .q-row.selected {background:rgba(var(--gold-rgb),.06);border-color:rgba(var(--gold-rgb),.4)}
+/* One set of row breakpoints for every list: the third column gives way first,
+   then the action labels, so narrow screens keep only the icons. */
+@media (max-width: 1080px) {
+.q-extra { display: none; }
+}
+@media (max-width: 640px) {
+.q-acts .btn-label { display: none; }
+.q-row { gap: 8px; padding: 6px; }
+.q-acts { gap: 2px; }
+}
 .ov-recent-tabs {display:flex;gap:8px;margin:0 0 10px}
 /* Popover variants: play mode uses a square icon trigger, sleep widens its menu. */
 .pb-mode > summary { width: 34px; height: 34px; padding: 0; display: grid; place-items: center; }

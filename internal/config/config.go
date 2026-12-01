@@ -58,17 +58,27 @@ type Config struct {
 	// MountCredDir holds transient 0600 CIFS credential files (root-owned).
 	MountCredDir string
 
-	// Console transport. The administrator context demands HTTPS or loopback, so a
-	// headless host bootstraps its own leaf certificate and the cleartext listener
-	// sends browser traffic there. ProvidedCert/ProvidedKey switch to an
-	// operator-issued pair (a LAN CA) so no certificate warning appears.
+	// Console transport. The administrator context accepts HTTPS or loopback, so
+	// a headless host can bootstrap its own leaf certificate. ProvidedCert and
+	// ProvidedKey switch to an operator-issued pair (a LAN CA) so no certificate
+	// warning appears.
 	HTTPSEnabled bool
 	HTTPSAddr    string
 	ProvidedCert string
 	ProvidedKey  string
-	// RedirectHTTPS is what makes the plain port usable at all from another
-	// machine; it never applies to loopback or to terminal-facing paths.
+	// RedirectHTTPS forces browser documents from the cleartext port to the TLS
+	// listener. It is opt-in: untrusted self-signed certificates make the jump a
+	// dead end on phones, and the plain port stays fully usable without it.
 	RedirectHTTPS bool
+	// AdminAllowHTTP lets the management tier answer private-network requests
+	// over cleartext. Credentials and session cookies then travel unencrypted, so
+	// it is meant for a trusted home network and can be switched off to demand
+	// HTTPS or loopback again. Same-origin and CSRF checks are unaffected.
+	AdminAllowHTTP bool
+	// PlayPairing requires an approved pairing cookie before another device may
+	// reach the playback tier. Off by default: a home LAN is expected to just
+	// work, and the gate can be turned on to reclaim per-device approval.
+	PlayPairing bool
 	// ControlSocket is the on-host management channel the admin CLI connects to.
 	// Filesystem permission on that socket is the trust anchor, so no token,
 	// password or pairing code has to travel over the network.
@@ -131,7 +141,9 @@ func Load() Config {
 	c.HTTPSAddr = env("HIFIHUB_HTTPS_ADDR", defaultHTTPSAddr(c.ListenAddr))
 	c.ProvidedCert = env("HIFIHUB_TLS_CERT", "")
 	c.ProvidedKey = env("HIFIHUB_TLS_KEY", "")
-	c.RedirectHTTPS = envBool("HIFIHUB_HTTPS_REDIRECT", c.HTTPSEnabled)
+	c.RedirectHTTPS = envBool("HIFIHUB_HTTPS_REDIRECT", false)
+	c.AdminAllowHTTP = envBool("HIFIHUB_ADMIN_ALLOW_HTTP", true)
+	c.PlayPairing = envBool("HIFIHUB_PLAY_PAIRING", false)
 	c.ControlSocket = env("HIFIHUB_CONTROL_SOCKET", c.DataDir+"/admin.sock")
 	c.OfflineAfter = 3 * c.HeartbeatInterval
 	c.UpdateFeedURL = env("HIFIHUB_UPDATE_FEED", "")

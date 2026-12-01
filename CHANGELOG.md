@@ -9,6 +9,32 @@ Newest first; version numbers match Git tags and GitHub Releases.
 - 三段号标签（`v0.87.1`、`v0.87.2` …）= 安卓热修：只重建并发布 `Zephyr-HiFi-Kit-terminal-<版本>.apk`，服务端与终端沿用上一完整版；打标签前须把该版本同时写入 `agent/internal/androidcore/core.go` 与 `android/app/build.gradle.kts`，CI 会校验；发布后把 `docs/index.html`、`docs/zh.html` 的 APK 下载行改到新补丁号。安卓条目以 `## 0.87.1 — 安卓 …` 形式追加在本文件顶部。
 - 智能体播放插件（`plugins/hifihub-player`）随完整发布分发：`Zephyr-HiFi-Kit-mcp-plugin-<版本>-{windows-amd64,linux-amd64,linux-arm64}.zip`，插件自身保持独立 0.1.x 版本。
 
+## 0.88 — 2026-12-02
+
+**中文**
+
+- 局域网默认可达：三个访问开关的默认值一并放宽——`HIFIHUB_HTTPS_REDIRECT=false`（HTTP 文档请求不再 308 跳转，HTTPS 端口照常可用）、`HIFIHUB_PLAY_PAIRING=false`（局域网内的设备免配对直接进入播放层）、`HIFIHUB_ADMIN_ALLOW_HTTP=true`（私网来源的管理操作允许明文 HTTP）。手机浏览器打开 `http://<服务端>:8080` 即可直接使用，不再需要先信任证书或输入配对码。
+- 边界不变：公网或非私网来源仍要求 HTTPS 或服务端本机连接，管理端点仍默认拒绝未授权会话；`signature_mode=enforce`、播放门控、CSP `frame-ancestors 'none'` 与自签证书机制均未削弱。三个开关仍是启动环境变量，界面只能读取不能在网络上翻转。
+- 设置页：播放授权卡片新增只读的“服务端访问方式”区块，按当前配置显示播放配对、明文管理与强制跳转三项状态及其含义。
+- 设置页结构：手机与平板的播放授权管理并入“授权信息”栏目，与授权信息下的其他条目同区块展示，不再单独成卡。
+- 音乐库列表统一：专辑、曲目、风格、年份、作曲家、文件目录、收藏等全部曲目视图改用同一个曲目行组件，行高、序号与操作图标对齐一致；宽屏在第三列显示元数据文字，窄屏只保留图标。
+- 详情页返回：专辑与播放列表详情页记住进入前的来源视图（主页、风格/年份/作曲家/目录列表、收藏等）并原样返回，不再一律落回专辑网格；经“相似专辑”继续下钻时保留最初的来源，避免返回时跳进刚离开的专辑。
+- 终端安装脚本与兼容性：按 `ID_LIKE` 归族识别同源衍生发行版（Armbian 等不再判为不支持，衍生关系不明的只告警放行）；`aplay` 降级为排障工具，缺失不再阻断安装；检测到 `/dev/snd` 时优先取 `<包>_<版本>_<架构>_audio.deb`，取不到再回退管理包并提示。`INSTALL.md`、README 支持矩阵与终端兼容判定、添加终端向导的平台正则同步更新。
+- 许可证：由 MIT 改为 PolyForm Noncommercial 1.0.0，仅限非商业使用；`LICENSE`、设置页“关于我们”、README 与官网同步更新，分发时须保留版权声明与许可声明。
+- 统一发布：服务端、Linux Agent、安卓核心与 APK、构建脚本、CI、容器镜像、MCP 插件及官网下载入口统一为 0.88。
+
+**English**
+
+- Reachable on the LAN by default: three access switches now ship open — `HIFIHUB_HTTPS_REDIRECT=false` (HTTP document requests are no longer 308-redirected, the HTTPS port stays available), `HIFIHUB_PLAY_PAIRING=false` (devices on the local network reach the playback tier without pairing) and `HIFIHUB_ADMIN_ALLOW_HTTP=true` (management actions from private-source addresses are allowed over cleartext HTTP). A phone browser can open `http://<server>:8080` directly, with no certificate to trust and no pairing code to enter.
+- Nothing else moved: public or non-private sources still need HTTPS or a connection on the server itself, administration endpoints stay deny-by-default for unauthorized sessions, and `signature_mode=enforce`, the play gate, CSP `frame-ancestors 'none'` and the self-signed certificate machinery are untouched. The three switches remain boot-time environment — the UI can read them but cannot flip them over the network.
+- Settings: the playback-authorization card gains a read-only “How the server is reached” block showing the pairing, cleartext-management and redirect states with what each means.
+- Settings layout: phone and tablet playback authorization now lives inside the “Authorization” section instead of standing on its own card.
+- Unified track lists: every track view in the library — albums, tracks, genres, years, composers, folders, favorites — renders through one shared track-row component, so row height, numbering and action icons line up. Wide layouts show metadata text in a third column, narrow layouts keep the icons only.
+- Detail pages remember where you came from: album and playlist detail pages return to the exact view you opened them from (home, a genre/year/composer/folder list, favorites) instead of always landing on the album grid. Drilling on through “similar albums” keeps the original origin, so Back never bounces you into the album you just left.
+- Terminal installer and compatibility: distributions are grouped through `ID_LIKE`, so same-family derivatives such as Armbian are no longer reported as unsupported (an unclear lineage only warns); `aplay` is now optional and missing it no longer blocks installation; when `/dev/snd` is present the script prefers `<pkg>_<version>_<arch>_audio.deb` and falls back to the management package with a warning. `INSTALL.md`, the README support matrix, the agent compatibility checks and the add-terminal wizard platform regex all say the same.
+- License: MIT is replaced by PolyForm Noncommercial 1.0.0 — noncommercial use only. The `LICENSE` file, the in-app About section, the READMEs and the website all say so, and the copyright and license notices must travel with any copy.
+- Unified release: server, Linux agent, Android core and APK, build scripts, CI, container images, the MCP plugin and website downloads all move to 0.88.
+
 ## 0.87 — 2026-12-01
 
 **中文**

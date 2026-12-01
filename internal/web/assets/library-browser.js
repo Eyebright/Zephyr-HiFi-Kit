@@ -100,7 +100,7 @@ function lbRestoreAnchor() {
   if (LB.restoreAnchor == null || !LB.page) return;
   const q = lbFrame().query, idx = LB.restoreAnchor - (q.offset || 0);
   LB.restoreAnchor = null;
-  const items = document.querySelectorAll("#lb-body .lb-album, #lb-body .lb-item, #lb-body .q-row");
+  const items = document.querySelectorAll("#lb-body .lb-album, #lb-body .q-row");
   const el = items[idx]; if (el && el.scrollIntoView) el.scrollIntoView({ block: "nearest" });
 }
 async function refreshLibraryBrowser() {
@@ -200,8 +200,8 @@ function paintLibraryBrowserItems() {
   $("#lb-total").textContent = lbT("libTotal", { count: I18n.number(p.total), tracks: I18n.number(p.total_tracks) });
   const q = lbFrame().query, cat = q.category;
   const albumDrill = cat === "tracks" && Object.hasOwn(q, "album");
-  const container = cat === "albums" ? "lb-albums" : cat === "tracks" ? "lb-list q-list" : "lb-list";
-  const items = cat === "tracks" ? p.items.map((it, i) => lbTrackRow(it, i)).join("") : p.items.map(lbItem).join("");
+  const container = cat === "albums" ? "lb-albums" : "lb-list q-list";
+  const items = p.items.map(lbItem).join("");
   const drillRelated = albumDrill && q.artist && q.album ? `<div id="lb-drill-related" class="lb-drill-related"></div>` : "";
   body.innerHTML = `${lbBulkBar()}` + drillRelated + (p.items.length ? `<div class="${container}">${items}</div>` : empty("music", lbT("libNoMusic"), `<button class="btn ghost sm" data-act="settings-open" data-section="folders">${esc(lbT("libFolderSettings"))}</button>`, true));
   if (typeof ensureAlbumFavorites === "function") ensureAlbumFavorites();
@@ -238,8 +238,12 @@ function lbArtistPager(page, pages, total, size) {
 function lbTrackRow(item, index) {
   const t = item.track;
   if (!t) return "";
-  const actions = `<button class="btn xs ghost" data-act="lb-pick" data-index="${index}" data-mode="playlist" title="${esc(lbT("libAddPlaylist"))}">${icon("layers", 12)}</button><button class="btn xs ghost" data-act="lb-pick" data-index="${index}" data-mode="play" ${t.decodable ? "" : "disabled"} title="${esc(lbT("libPush"))}">${icon("send", 12)}</button>`;
-  return trackRow(t, index, { isSelected: x => LB.sel.has(x.id), selectEvent: "lb-select", selectLabel: lbT("libSelectTrack"), unknownTitle: lbT("unknownTrack"), actions });
+  // Album + artist fill the wide-screen column; inside an album drill the album is
+  // already the page header, and in a folder listing the path is what identifies a file.
+  const q = lbFrame().query;
+  const extra = q.category === "folders" ? (t.rel_path || "") : [q.album ? "" : t.album, t.artist].filter(Boolean).join(" · ");
+  const actions = `<button class="btn xs ghost" data-act="lb-pick" data-index="${index}" data-mode="playlist" title="${esc(lbT("libAddPlaylist"))}">${icon("layers", 12)}<span class="btn-label">${esc(lbT("libAddPlaylistShort"))}</span></button><button class="btn xs ghost" data-act="lb-pick" data-index="${index}" data-mode="play" ${t.decodable ? "" : "disabled"} title="${esc(lbT("libPush"))}">${icon("send", 12)}<span class="btn-label">${esc(lbT("libPushShort"))}</span></button>`;
+  return trackRow(t, index, { isSelected: x => LB.sel.has(x.id), selectEvent: "lb-select", selectLabel: lbT("libSelectTrack"), unknownTitle: lbT("unknownTrack"), extra, actions });
 }
 
 function lbBulkBar() {
@@ -287,12 +291,17 @@ function lbItemName(item) {
   return missing && key ? lbT(key) : item.name || lbT(key || "unnamed");
 }
 function lbItem(item, index) {
-  const t = item.track, name = lbItemName(item);
-  const detail = t ? [t.artist || lbT("unknownArtist"), t.album || lbT("unknownAlbum"), t.year || lbT("unknownYear"), t.genre, t.composer, t.codec, fmtDur(t.duration_ms)].filter(Boolean).join(" · ") : [item.artist, lbT("trackCount", { count: I18n.number(item.track_count) }), item.album_count ? lbT("albumCount", { count: I18n.number(item.album_count) }) : "", item.kind === "year" ? "" : item.year || ""].filter(Boolean).join(" · ");
-  const actions = `<div class="lb-item-acts"><button class="btn xs ghost" data-act="lb-pick" data-index="${index}" data-mode="playlist" title="${esc(lbT("libAddPlaylist"))}">${esc(lbT("libAddPlaylistShort"))}</button><button class="btn xs primary" data-act="lb-pick" data-index="${index}" data-mode="play" ${t && !t.decodable ? "disabled" : ""}>${esc(lbT("libPush"))}</button></div>`;
-  const check = t && t.decodable ? `<label class="check lb-check" title="${esc(lbT("libSelectTrack"))}"><input type="checkbox" data-change="lb-select" data-id="${esc(t.id)}" aria-label="${esc(lbT("libSelectTrack"))}" ${LB.sel.has(t.id) ? "checked" : ""}><span class="box"></span></label>` : `<span class="lb-check-space"></span>`;
-  if (item.kind === "album") return lbAlbumCard(item, index, name);
-  return `<article class="lb-item ${LB.sel.has(t && t.id) ? "selected" : ""}">${check}${t ? coverArt(t.album, t.artist, "thumb", 20, t.cover_hash) : `<span class="lb-item-icon">${esc(item.initial || "") || icon(item.kind === "folder" || item.kind === "source" ? "folder" : "music", 19)}</span>`}<div class="lb-item-info">${t ? `<strong>${esc(t.title || name)}</strong>` : `<button class="lb-name" data-act="lb-open" data-index="${index}">${esc(name)}</button>`}<span class="txt-faint">${t && (t.mqa || t.codec === "dsd") ? `<span class="badge gold">${t.mqa ? "MQA" : "DSD"}</span> ` : ""}${esc(detail)}</span>${t ? `<span class="txt-faint mono" title="${esc(t.rel_path)}">${esc(t.rel_path)}</span>` : ""}</div>${actions}</article>`;
+  if (item.track) return lbTrackRow(item, index);
+  if (item.kind === "album") return lbAlbumCard(item, index, lbItemName(item));
+  return lbEntityRow(item, index, lbItemName(item));
+}
+/* Genre, year, composer, folder and source rows share the track row skeleton, so
+   a mixed list (a folder of files and sub-directories) lines up in one grid. */
+function lbEntityRow(item, index, name) {
+  const detail = [item.artist, lbT("trackCount", { count: I18n.number(item.track_count) }), item.album_count ? lbT("albumCount", { count: I18n.number(item.album_count) }) : "", item.kind === "year" ? "" : item.year || ""].filter(Boolean).join(" · ");
+  const mark = item.initial ? esc(item.initial) : icon(item.kind === "folder" || item.kind === "source" ? "folder" : "music", 17);
+  const actions = `<button class="btn xs ghost" data-act="lb-pick" data-index="${index}" data-mode="playlist" title="${esc(lbT("libAddPlaylist"))}">${icon("layers", 12)}<span class="btn-label">${esc(lbT("libAddPlaylistShort"))}</span></button><button class="btn xs primary" data-act="lb-pick" data-index="${index}" data-mode="play" title="${esc(lbT("libPush"))}">${icon("send", 12)}<span class="btn-label">${esc(lbT("libPushShort"))}</span></button>`;
+  return `<div class="q-row lb-entity"><span class="lb-check-space"></span><span class="q-idx lb-entity-mark">${mark}</span><span class="q-info"><span class="q-title"><button class="lb-name" data-act="lb-open" data-index="${index}">${esc(name)}</button></span><span class="q-sub txt-faint">${esc(detail)}</span></span><span class="q-acts">${actions}</span></div>`;
 }
 function lbGenreText(genre) {
   const names = typeof genreNames === "function" ? genreNames(genre) : String(genre || "").split(";").map(s => s.trim()).filter(Boolean);

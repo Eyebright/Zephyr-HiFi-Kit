@@ -71,21 +71,33 @@ SERVER="${SERVER%/}"
 warn() { echo "WARNING: $*" >&2; }
 fail() { echo "ERROR: $*" >&2; exit 1; }
 
-for cmd in dpkg dpkg-deb apt-get systemctl uname mktemp aplay; do
+for cmd in dpkg dpkg-deb apt-get systemctl uname mktemp; do
   command -v "$cmd" >/dev/null 2>&1 || fail "缺少必需命令：$cmd"
 done
 systemctl --version >/dev/null 2>&1 || fail "systemd 不可用，当前终端安装包要求 systemd。"
 
 [ -r /etc/os-release ] || fail "无法读取 /etc/os-release，无法识别发行版。"
-OS_FIELDS="$(. /etc/os-release; printf '%s|%s|%s' "${ID:-}" "${VERSION_ID:-}" "${PRETTY_NAME:-}")"
-IFS='|' read -r DISTRO_ID DISTRO_VERSION DISTRO_NAME <<< "$OS_FIELDS"
+OS_FIELDS="$(. /etc/os-release; printf '%s|%s|%s|%s' "${ID:-}" "${VERSION_ID:-}" "${PRETTY_NAME:-}" "${ID_LIKE:-}")"
+IFS='|' read -r DISTRO_ID DISTRO_VERSION DISTRO_NAME DISTRO_LIKE <<< "$OS_FIELDS"
+# Armbian、Deepin 等衍生版把 ID 写成自己的名字，靠 ID_LIKE 归族判断是否同源。
+FAMILY=""
+for known in ubuntu debian raspbian; do
+  if [ "$DISTRO_ID" = "$known" ]; then
+    FAMILY="$known"
+  fi
+done
+if [ -z "$FAMILY" ]; then
+  for like in $DISTRO_LIKE; do
+    case "$like" in
+      ubuntu|debian) FAMILY="$like" ;;
+    esac
+  done
+fi
 case "$DISTRO_ID:$DISTRO_VERSION" in
   ubuntu:22.04|ubuntu:24.04|debian:12|raspbian:12) ;;
-  ubuntu:*|debian:*|raspbian:*)
-    warn "发行版 ${DISTRO_NAME:-$DISTRO_ID $DISTRO_VERSION} 尚未列入正式支持矩阵，将继续但无法保证兼容性。"
-    ;;
   *)
-    fail "不支持的发行版：${DISTRO_NAME:-$DISTRO_ID $DISTRO_VERSION}。需要 Ubuntu 22.04/24.04、Debian 12 或 Raspberry Pi OS Bookworm。"
+    [ -n "$FAMILY" ] || fail "不支持的发行版：${DISTRO_NAME:-$DISTRO_ID $DISTRO_VERSION}。需要 Ubuntu 22.04/24.04、Debian 12、Raspberry Pi OS Bookworm，或其同源（ID_LIKE=debian/ubuntu）发行版。"
+    warn "发行版 ${DISTRO_NAME:-$DISTRO_ID $DISTRO_VERSION} 尚未列入正式支持矩阵（同源 $FAMILY），将继续但无法保证兼容性。"
     ;;
 esac
 
@@ -115,9 +127,24 @@ else
     echo "Use a release copy, or pass --deb PATH to install a local package." >&2
     exit 1
   fi
-  PKG="$TMP/hifihub-agent_${VERSION}_${ARCH}.deb"
-  echo "Downloading $SERVER/dl/hifihub-agent_${VERSION}_${ARCH}.deb ..."
-  curl -fsSL "$SERVER/dl/hifihub-agent_${VERSION}_${ARCH}.deb" -o "$PKG"
+  command -v curl >/dev/null 2>&1 || fail "缺少必需命令：curl；也可以下载 deb 后用 --deb PATH 本地安装。"
+  PKG_NAME="hifihub-agent_${VERSION}_${ARCH}.deb"
+  PKG="$TMP/$PKG_NAME"
+  AUDIO_NAME="hifihub-agent_${VERSION}_${ARCH}_audio.deb"
+  if [ -d /dev/snd ]; then
+    # 有声卡的主机优先装 ALSA 包：管理包同样装得上，但不能走 ZAT 播放。
+    echo "Downloading $SERVER/dl/$AUDIO_NAME ..."
+    if curl -fsSL "$SERVER/dl/$AUDIO_NAME" -o "$TMP/$AUDIO_NAME"; then
+      PKG_NAME="$AUDIO_NAME"
+      PKG="$TMP/$AUDIO_NAME"
+    else
+      warn "服务端没有 $AUDIO_NAME，改用管理包 hifihub-agent_${VERSION}_${ARCH}.deb：ZAT 音频播放不可用。"
+    fi
+  fi
+  if [ ! -f "$PKG" ]; then
+    echo "Downloading $SERVER/dl/$PKG_NAME ..."
+    curl -fsSL "$SERVER/dl/$PKG_NAME" -o "$PKG"
+  fi
 fi
 
 PKG_ARCH="$(dpkg-deb -f "$PKG" Architecture 2>/dev/null || true)"
@@ -135,10 +162,20 @@ if [ "$FLAVOR" = "audio" ]; then
     fi
   fi
   [ -d /dev/snd ] || fail "音频包无法访问 /dev/snd，请检查 ALSA 与声卡驱动。"
-  aplay -l >/dev/null 2>&1 || fail "aplay -l 检测失败，音频包无法确认输出设备。"
-  aplay -l 2>/dev/null | grep -q '^card ' || warn "未发现 ALSA 输出设备；安装后可接入 DAC 并重新检测。"
+  # aplay 只是排障工具，agent 直接用 libasound 出声，缺失时降级为警告。
+  if ! command -v aplay >/dev/null 2>&1; then
+    warn "未找到 aplay（alsa-utils），跳过 ALSA 设备枚举；不影响安装，建议 apt-get install alsa-utils。"
+  elif ! ALSA_CARDS="$(aplay -l 2>/dev/null)"; then
+    fail "aplay -l 检测失败，音频包无法确认输出设备。"
+  elif ! printf '%s\n' "$ALSA_CARDS" | grep -q '^card '; then
+    warn "未发现 ALSA 输出设备；安装后可接入 DAC 并重新检测。"
+  fi
 else
-  [ -d /dev/snd ] || warn "未发现 /dev/snd；将安装管理包，不能进行 ZAT 音频播放。"
+  if [ -d /dev/snd ]; then
+    warn "本机有声卡但装的是管理包，不能作为 ZAT 音频终端；请改用 _audio 包重装。"
+  else
+    warn "未发现 /dev/snd；将安装管理包，不能进行 ZAT 音频播放。"
+  fi
 fi
 
 echo "Installing hifihub-agent ${VERSION} (${ARCH}, ${FLAVOR}) ..."

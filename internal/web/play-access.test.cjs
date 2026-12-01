@@ -62,7 +62,7 @@ function harness() {
   h.openPlayback = () => {
     h.run('S.view="settings"');
     get("#settings-page");
-    get("#settings-content-playback").innerHTML = h.run("playAuthShell()");
+    get("#play-auth-host").innerHTML = h.run("playAuthShell()");
     get("#play-auth-status");
   };
   return h;
@@ -181,7 +181,7 @@ test("the grants panel keeps a half-typed pairing code across refreshes", async 
     : response({}));
   h.el("#play-pair-code").value = "305935";
   await h.run("refreshPlayGrants()");
-  assert.match(h.html("#settings-content-playback"), /value="305935"/, "the five-second refresh must not discard the code being typed");
+  assert.match(h.html("#play-auth-host"), /value="305935"/, "the five-second refresh must not discard the code being typed");
 
   await h.run("playApproveCode()");
   assert.deepEqual(h.calls.filter(c => c.route.endsWith("/grants/approve")), [{ method: "POST", route: "/api/v1/play/grants/approve" }]);
@@ -209,7 +209,7 @@ test("the grants panel is administrator-only and escapes device labels", async (
   h.openPlayback();
   await h.run("refreshPlayGrants()");
   assert.equal(h.calls.length, 0, "a visitor must not reach the grants endpoint");
-  assert.match(h.html("#settings-content-playback"), /解锁管理员后才能批准配对/);
+  assert.match(h.html("#play-auth-host"), /解锁管理员后才能批准配对/);
 
   h.session(localHost);
   const rows = {
@@ -219,7 +219,7 @@ test("the grants panel is administrator-only and escapes device labels", async (
   };
   h.fetchHandler = route => (route === "/api/v1/play/grants" ? response(rows) : response({ ok: true }));
   await h.run("refreshPlayGrants()");
-  const panel = h.html("#settings-content-playback");
+  const panel = h.html("#play-auth-host");
   assert.match(panel, /&lt;script&gt;bad&lt;\/script&gt;/);
   assert.doesNotMatch(panel, /<script>bad/);
   assert.equal((panel.match(/data-settings-admin/g) || []).length, 4, "approve, reject, rename and revoke are admin-gated");
@@ -247,8 +247,8 @@ test("a remote admin denial is explained instead of surfacing the raw diagnostic
     ? errorResponse(403, { code: "admin_local_only", error: { code: "admin_local_only", message: "admin actions require the server host" } })
     : response({});
   await h.run("refreshPlayGrants()");
-  assert.match(h.html("#settings-content-playback"), /管理操作仅可在服务端本机执行。/);
-  assert.doesNotMatch(h.html("#settings-content-playback"), /require the server host/);
+  assert.match(h.html("#play-auth-host"), /管理操作仅可在服务端本机执行。/);
+  assert.doesNotMatch(h.html("#play-auth-host"), /require the server host/);
 });
 
 test("the playback access strings are authored in every catalog locale", () => {
@@ -265,19 +265,23 @@ test("the playback access strings are authored in every catalog locale", () => {
     t.run("paintPlayAuth()");
     t.session(visitor);
     t.run("PAIR.code='123456';PAIR.expiresAt=Math.floor(Date.now()/1000)+600;PAIR.mode='pending';pairPaint()");
-    const html = t.html("#settings-content-playback") + t.html("#pair-gate-root");
+    const html = t.html("#play-auth-host") + t.html("#pair-gate-root");
     assert.doesNotMatch(html, /settings\.\w+|undefined|NaN/, locale);
     if (locale === "en") assert.doesNotMatch(html, /[\u3400-\u9fff]/, locale + " still shows untranslated text");
     if (locale === "zh-TW") assert.match(html, /裝置|授權/, locale);
   }
 });
 
-test("the playback section renders the grants shell beside the other settings", () => {
+test("play authorization rides inside the authorization block", () => {
   const h = harness();
-  assert.match(h.run("JSON.stringify(SETTINGS_SECTIONS.map(s => s[0]))"), /"playback"/);
+  assert.doesNotMatch(h.run("JSON.stringify(SETTINGS_SECTIONS.map(s => s[0]))"), /"playback"/);
   h.session(localHost);
   h.run('S.view="settings"');
-  assert.match(h.run("settingsSectionShell('playback')"), /id="play-auth-card"/);
+  const shell = h.run("settingsSectionShell('authorization')");
+  assert.match(shell, /id="play-auth-host"/);
+  assert.match(shell, /id="play-auth-card"/);
+  assert.match(shell, /id="lic-card"/, "the license card stays above the grants card");
+  assert.ok(shell.indexOf('id="lic-card"') < shell.indexOf('id="play-auth-host"'), "play authorization renders after the license cards");
 });
 
 test("the settings page states that localhost unlocks without a password", () => {

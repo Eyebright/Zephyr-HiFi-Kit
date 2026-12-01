@@ -266,6 +266,41 @@ test("the library track list and the album page build rows from one component", 
   assert.ok(acts[1].includes('data-act="track-play"') && acts[1].includes("disabled"), "不可解码的曲目不能推送");
 });
 
+test("风格、年份、作曲家与目录列表并入同一行骨架", () => {
+  const h = harness();
+  h.run("I18n.setPreference('zh-CN')");
+  const track = { id: "t1", title: "曲一", artist: "艺人", album: "专辑", decodable: true, codec: "flac", rate: 44100, duration_ms: 61000, rel_path: "Classical/Album/01.flac" };
+  h.run("S.view='library'; S.libTab='tracks'");
+  const wide = h.run(`lbItem({kind:"track", track: ${JSON.stringify(track)}}, 0)`);
+  assert.match(wide, /^<div class="q-row">/, "曲目行走共享骨架");
+  assert.match(wide, /<span class="q-extra txt-faint truncate"[^>]*>专辑 · 艺人<\/span>/, "宽屏第三列给出专辑与艺人");
+  assert.equal((wide.match(/class="btn-label"/g) || []).length, 2, "窄屏收起的是文字，图标必须留在原处");
+  h.run("S.libTab='folders'");
+  const path = h.run(`lbItem({kind:"track", track: ${JSON.stringify({ ...track, rel_path: 'x" onmouseover=alert(1)' })}}, 0)`);
+  assert.match(path, /class="q-extra txt-faint truncate"/, "目录列表的第三列是文件路径");
+  assert.doesNotMatch(path, /x" onmouseover/, "路径写入属性前需转义");
+  h.run("S.libTab='genres'");
+  for (const [kind, item] of [
+    ["genre", { kind: "genre", value: "摇滚", name: "摇滚", track_count: 12, album_count: 5 }],
+    ["year", { kind: "year", value: "1998", year: 1998, track_count: 40, album_count: 18 }],
+    ["composer", { kind: "composer", value: "巴赫", name: "巴赫", track_count: 7, album_count: 2 }],
+    ["folder", { kind: "folder", name: "Classical", directory: "Classical", track_count: 9 }]
+  ]) {
+    const row = h.run(`lbItem(${JSON.stringify(item)}, 2)`);
+    assert.match(row, /^<div class="q-row lb-entity">/, kind);
+    assert.match(row, /<span class="lb-check-space"><\/span>/, kind + " 与曲目行对齐");
+    assert.match(row, /data-act="lb-open" data-index="2"/, kind);
+    assert.match(row, /<span class="q-acts">/, kind);
+    assert.doesNotMatch(row, /class="q-extra/, kind + " 没有第三列内容");
+    assert.equal((row.match(/class="btn-label"/g) || []).length, 2, kind);
+  }
+  const gone = { kind: "track", track_id: "a", title: "旧曲目", artist: "艺人", album: "专辑", missing: true, decodable: false };
+  const fav = h.run(`favoriteRow(${JSON.stringify(gone)}, 1, 'library')`);
+  assert.match(fav, /^<div class="q-row fav-row">/, "收藏页并入同一骨架");
+  assert.match(fav, /<span class="q-title truncate">/, fav);
+  assert.match(fav, /badge warn/, "缺失标记改为与其他行一致的徽章");
+});
+
 test("album artist link leaves the detail page and opens every album by that artist", async () => {
   const h = harness();
   h.run("S.view='library'; S.libTab='albums'; ALB.artist='专辑艺术家'; ALB.album='当前专辑'; ALB.tracks=[{id:'old'}]; ALB.total=1;");
@@ -309,6 +344,46 @@ test("related album click loads the target album across every page", async () =>
   assert.equal(h.run("ALB.tracks.at(-1).id"), "t401");
   assert.equal(h.run("LB.busy"), false);
   assert.equal(h.elements.get("#lb-pages").innerHTML, "");
+});
+
+test("详情页的返回回到进入前的页面，而不是落回专辑网格", async () => {
+  const h = harness();
+  h.run("refreshLibraryBrowser=async()=>{}; setView=v=>{S.view=v};");
+  h.run("S.view='library'; S.libTab='genres'; LB.states.genres={frames:[{label:'风格',query:{category:'genres',page:1}},{label:'摇滚',query:{category:'albums',genre:'摇滚',page:3,offset:48}}]}");
+  await h.run("openAlbumPage('艺人','专辑')");
+  assert.equal(h.run("albumPageActive()"), true);
+  assert.equal(h.run("S.libTab"), "albums");
+  await h.run("ACT['album-page-back']()");
+  assert.equal(h.run("albumPageActive()"), false);
+  assert.equal(h.run("S.libTab"), "genres", "返回要停进入前的分类，而不是专辑");
+  assert.equal(h.run("lbState().frames.length"), 2, "下钻层级要原样恢复");
+  assert.equal(h.run("lbFrame().query.genre"), "摇滚");
+
+  h.run("S.libTab='years'; LB.states.years={frames:[{label:'年份',query:{category:'years',page:1,offset:9}}]}");
+  await h.run("openAlbumPage('艺人A','专辑一')");
+  await h.run("ACT['related-open']({artist:'艺人B',album:'专辑二'})");
+  assert.equal(h.run("ALB.origin.libTab"), "years", "专辑跳相似专辑沿用最早的来源");
+  await h.run("ACT['album-page-back']()");
+  assert.equal(h.run("S.libTab"), "years");
+  assert.equal(h.run("lbFrame().query.offset"), 9);
+
+  h.run("S.view='overview'; S.libTab='albums'");
+  await h.run("openAlbumPage('艺人','专辑')");
+  assert.equal(h.run("S.view"), "library");
+  await h.run("ACT['album-page-back']()");
+  assert.equal(h.run("S.view"), "overview", "从首页进入的详情页返回首页");
+
+  h.run("S.view='library'; S.libTab='tracks'; LB.states.tracks={frames:[{label:'曲目',query:{category:'tracks',page:2,offset:24}}]}");
+  await h.run("openPlaylistPage('p1')");
+  assert.equal(h.run("S.libTab"), "playlists");
+  await h.run("ACT['pl-page-back']()");
+  assert.equal(h.run("S.libTab"), "tracks");
+  assert.equal(h.run("lbFrame().query.offset"), 24, "播放列表页同样保留来源页");
+
+  h.run("S.libTab='albums'; ALB.album='未经打开的专辑'");
+  await h.run("ACT['album-page-back']()");
+  assert.equal(h.run("ALB.origin"), null);
+  assert.equal(h.run("S.libTab"), "albums", "没有来源时仍留在专辑网格");
 });
 
 test("an empty album finishes loading and clears a previous error", async () => {

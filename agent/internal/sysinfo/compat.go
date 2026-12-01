@@ -13,10 +13,11 @@ const (
 )
 
 type OSRelease struct {
-	ID              string `json:"id"`
-	VersionID       string `json:"version_id"`
-	VersionCodename string `json:"version_codename,omitempty"`
-	PrettyName      string `json:"pretty_name"`
+	ID              string   `json:"id"`
+	VersionID       string   `json:"version_id"`
+	VersionCodename string   `json:"version_codename,omitempty"`
+	PrettyName      string   `json:"pretty_name"`
+	IDLike          []string `json:"id_like,omitempty"`
 }
 
 type CompatibilityCheck struct {
@@ -57,6 +58,19 @@ var supportedReleases = map[string]map[string]bool{
 	"raspbian": {"12": true},
 }
 
+// derivedFamily maps a distribution's ID_LIKE list onto a family we package for.
+// Armbian and similar builds set ID=armbian with ID_LIKE=debian, so they share the
+// apt/dpkg + systemd assumptions the packages rely on.
+func derivedFamily(like []string) string {
+	for _, value := range like {
+		switch strings.ToLower(strings.TrimSpace(value)) {
+		case "ubuntu", "debian", "raspbian":
+			return strings.ToLower(strings.TrimSpace(value))
+		}
+	}
+	return ""
+}
+
 func EvaluateCompatibility(in CompatibilityInput) CompatibilityReport {
 	report := CompatibilityReport{Status: CompatibilityPass, Flavor: in.Flavor, CheckedAt: time.Now().Unix(), Checks: []CompatibilityCheck{}}
 	add := func(id, name, status, current, expected, detail string) {
@@ -70,15 +84,21 @@ func EvaluateCompatibility(in CompatibilityInput) CompatibilityReport {
 
 	distro := in.Distro.ID + " " + in.Distro.VersionID
 	versions := supportedReleases[in.Distro.ID]
+	family := in.Distro.ID
+	if versions == nil {
+		family = derivedFamily(in.Distro.IDLike)
+	}
 	switch {
 	case in.Distro.ID == "" || in.Distro.VersionID == "":
-		add("os", "发行版", CompatibilityFail, distro, "Ubuntu 22.04/24.04、Debian 12 或 Raspberry Pi OS Bookworm", "无法读取 /etc/os-release")
+		add("os", "发行版", CompatibilityFail, distro, SupportSummary(), "无法读取 /etc/os-release")
 	case versions[in.Distro.VersionID]:
 		add("os", "发行版", CompatibilityPass, distro, "受支持的发行版版本", in.Distro.PrettyName)
 	case versions != nil:
 		add("os", "发行版", CompatibilityWarn, distro, "受支持的发行版版本", "该版本尚未列入正式支持矩阵")
+	case family != "":
+		add("os", "发行版", CompatibilityWarn, distro, SupportSummary(), "ID_LIKE 指向 "+family+"，按同源衍生版处理")
 	default:
-		add("os", "发行版", CompatibilityFail, distro, "Ubuntu 22.04/24.04、Debian 12 或 Raspberry Pi OS Bookworm", "当前设计依赖 apt/dpkg 与 systemd")
+		add("os", "发行版", CompatibilityFail, distro, SupportSummary(), "当前设计依赖 apt/dpkg 与 systemd")
 	}
 
 	archOK := in.Arch == "amd64" || in.Arch == "arm64" || in.Arch == "armhf"
@@ -114,10 +134,16 @@ func EvaluateCompatibility(in CompatibilityInput) CompatibilityReport {
 	add("systemd", "系统服务", systemdStatus, fmt.Sprintf("systemctl=%t", in.Systemd), "systemd 可用", "")
 
 	alsaUtilsStatus := CompatibilityPass
+	alsaUtilsDetail := ""
 	if !in.ALSAUtils {
-		alsaUtilsStatus = CompatibilityFail
+		if in.Flavor == "audio" {
+			alsaUtilsStatus = CompatibilityWarn
+			alsaUtilsDetail = "缺少 alsa-utils：出声仍走 libasound，但设备枚举与命令行排障不可用，建议 apt-get install alsa-utils"
+		} else {
+			alsaUtilsDetail = "管理版无需 aplay"
+		}
 	}
-	add("alsa_utils", "ALSA 工具", alsaUtilsStatus, fmt.Sprintf("aplay=%t", in.ALSAUtils), "alsa-utils 已安装", "")
+	add("alsa_utils", "ALSA 工具", alsaUtilsStatus, fmt.Sprintf("aplay=%t", in.ALSAUtils), "alsa-utils 已安装", alsaUtilsDetail)
 
 	if in.Flavor == "audio" {
 		libStatus := CompatibilityPass

@@ -124,6 +124,7 @@ I18n.register("features", {
   libAddPlaylist: ["加入播放列表", "加入播放清單", "Add to playlist"],
   libAddPlaylistShort: ["加列表", "加入清單", "Add to playlist"],
   libPush: ["推送 / 排队", "推送 / 加入佇列", "Send / queue"],
+  libPushShort: ["推送", "推送", "Send"],
   libNoDecodable: ["没有可解码的匹配曲目", "沒有符合條件且可解碼的曲目", "No matching decodable tracks"],
   libAllResults: ["全部匹配结果", "所有符合的結果", "All matching results"],
   favLikeCurrent: ["喜欢当前曲目", "將目前曲目加入最愛", "Like current track"],

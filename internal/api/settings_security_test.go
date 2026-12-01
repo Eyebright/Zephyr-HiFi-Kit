@@ -215,6 +215,79 @@ func TestPasswordResetOverTheSocketNeedsNoCurrent(t *testing.T) {
 	}
 }
 
+// TestAdminLoginOverCleartextLAN pins HIFIHUB_ADMIN_ALLOW_HTTP, which config.Load
+// ships on: a private-network browser signs in over cleartext and gets a cookie the
+// transport can actually carry, while a public address never reaches the credential.
+// Switching the flag off returns every non-loopback cleartext request to the refusal.
+func TestAdminLoginOverCleartextLAN(t *testing.T) {
+	a := adminTestAPI(t)
+	cookie := adminTestSetup(t, a)
+	cleartextLogin := func(remote string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, "http://192.168.0.30:8080/api/v1/settings/login",
+			strings.NewReader(`{"password":"`+adminTestPassword+`"}`))
+		r.RemoteAddr = remote
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Origin", "http://192.168.0.30:8080")
+		w := httptest.NewRecorder()
+		a.loginSettingsAdmin(w, r)
+		return w
+	}
+	// adminTestAPI builds the struct directly, where the zero value is the strict one.
+	if w := cleartextLogin("192.168.0.30:50000"); w.Code != http.StatusForbidden ||
+		!strings.Contains(w.Body.String(), "settings_secure_context_required") {
+		t.Fatalf("cleartext management with the flag off: %d %s", w.Code, w.Body.String())
+	}
+	a.admin.mu.Lock()
+	a.admin.allowPrivateHTTP = true
+	a.admin.mu.Unlock()
+
+	w := cleartextLogin("192.168.0.30:50000")
+	if w.Code != http.StatusOK {
+		t.Fatalf("LAN cleartext login: %d %s", w.Code, w.Body.String())
+	}
+	var session *http.Cookie
+	for _, c := range w.Result().Cookies() {
+		if c.Name == settingsCookie {
+			session = c
+		}
+	}
+	if session == nil {
+		t.Fatal("cleartext login issued no session")
+	}
+	if session.Secure {
+		t.Fatal("a Secure cookie is dropped by the browser over cleartext, so login would silently fail")
+	}
+	if !session.HttpOnly || session.SameSite != http.SameSiteStrictMode {
+		t.Fatalf("session flags = %+v, must stay HttpOnly and SameSite=Strict", session)
+	}
+	// Reads use the same gate, so the new session has to survive one.
+	if !a.admin.authenticated(httptest.NewRecorder(), cleartextRequest(session, "192.168.0.30:50000")) {
+		t.Fatal("LAN cleartext session was not accepted for a management read")
+	}
+	// The peer address, not the Host header, decides: an internet-facing source is
+	// refused with the flag on exactly as with it off.
+	if w := cleartextLogin("192.0.2.10:50000"); w.Code != http.StatusForbidden {
+		t.Fatalf("internet cleartext login: %d %s", w.Code, w.Body.String())
+	}
+	if a.admin.authenticated(httptest.NewRecorder(), cleartextRequest(cookie, "192.0.2.10:50000")) {
+		t.Fatal("a loopback-issued session replayed from the internet was accepted")
+	}
+	a.admin.mu.Lock()
+	a.admin.allowPrivateHTTP = false
+	a.admin.mu.Unlock()
+	if a.admin.authenticated(httptest.NewRecorder(), cleartextRequest(session, "192.168.0.30:50000")) {
+		t.Fatal("the LAN session outlived the flag that issued it")
+	}
+}
+
+func cleartextRequest(cookie *http.Cookie, remote string) *http.Request {
+	r := httptest.NewRequest(http.MethodGet, "http://192.168.0.30:8080/api/v1/settings/session", nil)
+	r.RemoteAddr = remote
+	r.Header.Set("Origin", "http://192.168.0.30:8080")
+	r.AddCookie(cookie)
+	return r
+}
+
 func TestPasswordChangeValidationAndAtomicity(t *testing.T) {
 	network, _, a := securityTestAPI(t)
 	cookie := adminTestSetup(t, a)

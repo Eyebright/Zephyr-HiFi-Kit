@@ -81,10 +81,15 @@ type settingsAdmin struct {
 	// boot so the CLI and the settings page can show the fingerprint a user compares
 	// against the browser warning; the private key is never part of it.
 	console *secure.Certificate
+
+	// allowPrivateHTTP mirrors HIFIHUB_ADMIN_ALLOW_HTTP: the management tier also
+	// answers cleartext requests whose source is a private network address.
+	allowPrivateHTTP bool
 }
 
 func newSettingsAdmin(cfg config.Config) *settingsAdmin {
-	s := &settingsAdmin{dataDir: cfg.DataDir, sessions: make(map[[32]byte]time.Time), now: time.Now}
+	s := &settingsAdmin{dataDir: cfg.DataDir, sessions: make(map[[32]byte]time.Time), now: time.Now,
+		allowPrivateHTTP: cfg.AdminAllowHTTP}
 	if strings.TrimSpace(cfg.DataDir) == "" {
 		return s
 	}
@@ -167,10 +172,40 @@ func settingsLocalRequest(r *http.Request) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-func settingsSecureContext(r *http.Request) bool {
-	// Deliberately ignore Forwarded/X-Forwarded-*; a remote cleartext request
-	// must not become privileged by claiming that a proxy used TLS.
-	return r.TLS != nil || settingsLocalRequest(r)
+// settingsPrivateRequest reports whether the peer address belongs to a network
+// that cannot be reached from the public internet. It is the boundary
+// HIFIHUB_ADMIN_ALLOW_HTTP widens the management tier to, so a machine out on the
+// general internet never gains management reach by spoofing nothing but a route.
+func settingsPrivateRequest(r *http.Request) bool {
+	remote, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return false
+	}
+	ip := net.ParseIP(remote)
+	if ip == nil {
+		return false
+	}
+	return ip.IsLoopback() || ip.IsPrivate()
+}
+
+// secureContext decides whether the management tier may act on this request.
+// Deliberately ignores Forwarded/X-Forwarded-*: a remote cleartext request must
+// not become privileged by claiming that a proxy used TLS. Allowing cleartext
+// management is opt-in and stays limited to private source addresses.
+func (s *settingsAdmin) secureContext(r *http.Request) bool {
+	if r.TLS != nil || settingsLocalRequest(r) {
+		return true
+	}
+	return s != nil && s.allowPrivateHTTP && settingsPrivateRequest(r)
+}
+
+// adminSecureContext exposes the same decision to the API-layer guards.
+func (a *API) adminSecureContext(r *http.Request) bool {
+	var admin *settingsAdmin
+	if a != nil {
+		admin = a.admin
+	}
+	return admin.secureContext(r)
 }
 
 type localChannelKey struct{}
@@ -192,10 +227,10 @@ func fromLocalChannel(r *http.Request) bool {
 	return marked
 }
 
-func settingsRequestAllowed(w http.ResponseWriter, r *http.Request, mutation bool) bool {
+func (a *API) settingsRequestAllowed(w http.ResponseWriter, r *http.Request, mutation bool) bool {
 	w.Header().Set("Cache-Control", "no-store")
-	if !settingsSecureContext(r) {
-		writeErrorCode(w, http.StatusForbidden, "settings_secure_context_required", "管理操作需要 HTTPS，或本机 localhost 连接")
+	if !a.adminSecureContext(r) {
+		writeErrorCode(w, http.StatusForbidden, "settings_secure_context_required", "管理操作需要 HTTPS 或本机连接；如需局域网明文管理请开启 HIFIHUB_ADMIN_ALLOW_HTTP")
 		return false
 	}
 	if !sameOriginRequest(w, r, mutation) {
@@ -258,7 +293,7 @@ func (s *settingsAdmin) authenticated(w http.ResponseWriter, r *http.Request) bo
 	}
 	digest := sha256.Sum256([]byte(c.Value))
 	until, ok := s.sessions[digest]
-	if s.configured && !s.unavailable && settingsSecureContext(r) && ok && now.Before(until) {
+	if s.configured && !s.unavailable && s.secureContext(r) && ok && now.Before(until) {
 		return true
 	}
 	delete(s.sessions, digest)
@@ -279,7 +314,7 @@ func (s *settingsAdmin) validSession(r *http.Request) bool {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.configured || s.unavailable || !settingsSecureContext(r) {
+	if !s.configured || s.unavailable || !s.secureContext(r) {
 		return false
 	}
 	until, ok := s.sessions[sha256.Sum256([]byte(c.Value))]
@@ -362,13 +397,15 @@ func (a *API) settingsSession(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	// canPlay tells an unauthenticated client whether it already holds a play
-	// grant, so the console can show the pairing gate instead of the library.
+	// canPlay tells an unauthenticated client whether playback is reachable for this
+	// very request, so the console raises the pairing gate only where the play tier
+	// would actually deny it: an admin session, a grant cookie, the server's own
+	// machine, or - with pairing off - any address on the private network.
 	canPlay := auth
-	if !canPlay && a.play != nil {
-		canPlay = a.play.match(pairOrPlayCookie(r))
+	if !canPlay {
+		canPlay = a.requestScope(r) != scopeNone
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"configured": configured, "authenticated": auth, "can_setup": canSetup, "secure_context": settingsSecureContext(r), "local": local, "play": canPlay})
+	writeJSON(w, http.StatusOK, map[string]bool{"configured": configured, "authenticated": auth, "can_setup": canSetup, "secure_context": a.adminSecureContext(r), "local": local, "play": canPlay})
 }
 
 func settingsReadPassword(w http.ResponseWriter, r *http.Request) (string, bool) {
@@ -404,7 +441,7 @@ func settingsReadSetup(w http.ResponseWriter, r *http.Request) (string, string, 
 }
 
 func (a *API) setupSettingsAdmin(w http.ResponseWriter, r *http.Request) {
-	if !settingsRequestAllowed(w, r, true) {
+	if !a.settingsRequestAllowed(w, r, true) {
 		return
 	}
 	if !settingsLocalRequest(r) {
@@ -477,7 +514,7 @@ func (a *API) setupSettingsAdmin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) loginSettingsAdmin(w http.ResponseWriter, r *http.Request) {
-	if !settingsRequestAllowed(w, r, true) {
+	if !a.settingsRequestAllowed(w, r, true) {
 		return
 	}
 	if a.admin == nil {
@@ -517,7 +554,7 @@ func (a *API) loginSettingsAdmin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) logoutSettingsAdmin(w http.ResponseWriter, r *http.Request) {
-	if !settingsRequestAllowed(w, r, true) {
+	if !a.settingsRequestAllowed(w, r, true) {
 		return
 	}
 	if a.admin != nil {
@@ -534,7 +571,7 @@ func (a *API) logoutSettingsAdmin(w http.ResponseWriter, r *http.Request) {
 func (a *API) requireSettingsAdmin(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		mutation := r.Method != http.MethodGet && r.Method != http.MethodHead
-		if !settingsRequestAllowed(w, r, mutation) {
+		if !a.settingsRequestAllowed(w, r, mutation) {
 			return
 		}
 		if !a.admin.authenticated(w, r) {

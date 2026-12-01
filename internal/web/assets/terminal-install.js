@@ -16,7 +16,7 @@
   const note = (s, kind = "info") => `<div class="banner ${kind}" role="status">${icon(kind === "err" || kind === "warn" ? "alert" : "info", 15)}<span>${esc(display(s))}</span></div>`;
   const packages = v => [...new Set([v.apt_package, ...list(v.deps_pkgs)].filter(Boolean))];
   const packageName = s => text(s).replace(/\.service$/, "");
-  const aptOS = s => /\b(debian|raspbian|ubuntu|linuxmint|linux mint|dietpi|moode|buster|bullseye|bookworm|trixie|focal|jammy|noble)\b/i.test(s);
+  const aptOS = s => /\b(debian|raspbian|ubuntu|linuxmint|linux mint|dietpi|armbian|moode|buster|bullseye|bookworm|trixie|focal|jammy|noble)\b/i.test(s);
   const nonLinux = s => /(?:^|[^a-z])(windows|android|darwin|macos|mac os|freebsd|openbsd)(?:$|[^a-z])/i.test(s);
   const supportsDistro = (v, os) => list(v.distro_support).some(d => {
     const term = text(d).trim().toLowerCase();

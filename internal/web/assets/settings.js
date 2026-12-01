@@ -55,7 +55,6 @@ const SETTINGS_SECTIONS = settingsTranslatedList([
   ["authorization", "授权信息", "shield"],
   ["folders", "音乐文件夹", "folder"],
   ["devices", "音频设备", "speaker"],
-  ["playback", "播放授权", "wifi"],
   ["packages", "软件包与源", "box"],
   ["maintenance", "备份与维护", "database"],
   ["about", "关于我们", "info"]
@@ -187,12 +186,13 @@ function settingsSyncSpy() {
 function settingsSectionShell(id = SETTINGS.section) {
   switch (id) {
     case "profile": return typeof experienceProfileShell === "function" ? experienceProfileShell() : settingsNote("管理员资料界面尚未加载，请刷新页面。", "warn");
-    case "authorization": return settingsNote("公钥仅用于验签；签发私钥不生成、上传或导出。") + shellKeys();
+    // Play authorization lives inside the authorization block, but behind its own
+    // host element: its five-second refresh must never rewrite the license cards.
+    case "authorization": return settingsNote("公钥仅用于验签；签发私钥不生成、上传或导出。") + shellKeys() + settingsHTML`<div id="play-auth-host">${typeof playAuthShell === "function" ? playAuthShell() : settingsNote("播放授权界面尚未加载，请刷新页面。", "warn")}</div>`;
     case "packages": return settingsHTML`<section class="card"><div class="settings-card-head"><h3>${icon("globe", 17)} 安装源管理</h3>${settingsButton("apt-sources", "安装源管理", { icon: "globe" })}</div></section>` + shellCatalog();
     case "maintenance": return settingsMaintenanceShell();
     case "about": return settingsAboutShell();
     case "devices": return typeof shellNodes === "function" ? shellNodes() : settingsNote("音频设备界面尚未加载，请刷新页面。", "warn");
-    case "playback": return typeof playAuthShell === "function" ? playAuthShell() : settingsNote("播放授权界面尚未加载，请刷新页面。", "warn");
     default: return settingsFoldersShell();
   }
 }
@@ -333,7 +333,7 @@ async function refreshSettings() {
   // Register before awaiting so a late response cannot restart a stopped view poll.
   poll("view:server-update", () => { if (settingsHere()) return refreshUpdateLive(); }, 4000);
   poll("view:devices", () => { if (settingsHere() && SETTINGS.section === "devices" && typeof refreshTerminalCenter === "function") return refreshTerminalCenter(); }, 4000);
-  poll("view:playback", () => { if (settingsHere() && SETTINGS.section === "playback" && typeof refreshPlayGrants === "function" && !playAuthBusy()) return refreshPlayGrants(); }, 5000);
+  poll("view:playback", () => { if (settingsHere() && SETTINGS.section === "authorization" && $("#play-auth-host") && typeof refreshPlayGrants === "function" && !playAuthBusy()) return refreshPlayGrants(); }, 5000);
   const loaders = [
     () => typeof refreshExperienceProfile === "function" ? refreshExperienceProfile(current) : null,
     () => refreshKeys(),
@@ -518,7 +518,7 @@ function settingsAboutShell() {
     ["LMS / Squeezebox", "Squeezelite 开源项目，可从 Linux APT 软件源获取。"],
     ["多房间同步", "Snapcast（snapclient）开源项目，可从 Linux APT 软件源获取；与 snapserver 时间同步。"],
     ["Qobuz Connect", "qbzd 厂商组件，bit-perfect 端点；公开获取渠道为厂商官方发布，非开源，受厂商许可约束；经签名本地包导入安装。"],
-    ["ZAT", "Zephyr HiFi Kit 自有音频传输实现，随本项目源代码公开，采用 MIT 许可。"]
+    ["ZAT", "Zephyr HiFi Kit 自有音频传输实现，随本项目源代码公开，采用 PolyForm Noncommercial 1.0.0 许可。"]
   ];
   return settingsHTML`<section class="card"><h3>${icon("music", 17)} Zephyr HiFi Kit</h3><p>和风HiFi音乐播放套件</p>
       <p>${esc(settingsT("只为{name} 如沐和风，让音乐随心而动！", { name: settingsGreetName() }))}</p>
@@ -527,7 +527,7 @@ function settingsAboutShell() {
     <section class="card" aria-labelledby="settings-component-title"><h3 id="settings-component-title">${icon("speaker", 17)} 组件来源与获取渠道</h3><dl class="settings-component-list">${components.map(([name, source]) => settingsHTML`<div><dt>${esc(settingsT(name))}</dt><dd>${esc(settingsT(source))}</dd></div>`).join("")}</dl></section>
     <section class="card" aria-labelledby="settings-plugin-title"><h3 id="settings-plugin-title">${icon("box", 17)} 智能体插件（MCP）</h3><p>${esc(settingsT("hifihub-player 把本服务端封装为 MCP 服务，供外部智能体检索曲库并控制播放，共 21 个工具：终端与播放设备、队列与播放模式、音量、跳转、每设备均衡与曲库检索。"))}</p><p>${esc(settingsT("插件版本独立于服务端版本号；安装包与服务端同版本发布。"))}</p><dl class="settings-component-list">${[["Windows amd64", "Zephyr-HiFi-Kit-mcp-plugin-<server-version>-windows-amd64.zip"], ["Linux amd64", "Zephyr-HiFi-Kit-mcp-plugin-<server-version>-linux-amd64.zip"], ["Linux arm64", "Zephyr-HiFi-Kit-mcp-plugin-<server-version>-linux-arm64.zip"]].map(([platform, asset]) => settingsHTML`<div><dt>${esc(platform)}</dt><dd class="mono">${esc(asset)}</dd></div>`).join("")}</dl><p>${esc(settingsT("解压后把 hifihub-player 目录放入智能体的插件目录即可；包内 .mcp.json 已按平台指向对应可执行文件，并附 SHA256SUMS 供自校验。"))}</p><p>${esc(settingsT("默认连接本机 http://127.0.0.1:8080 并自动取得管理会话；远程部署需自行设置 HIFIHUB_BASE_URL 与 HIFIHUB_SESSION_COOKIE。"))}</p><p class="settings-small">${esc(settingsT("若当前版本的下载页尚无该资产，可用 sh scripts/build-plugin.sh 从源码构建。"))}</p><p><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/latest" target="_blank" rel="noopener noreferrer">${esc(settingsT("下载与校验和"))}</a> · <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/tree/main/plugins/hifihub-player" target="_blank" rel="noopener noreferrer">${esc(settingsT("插件说明与源码"))}</a></p></section>
     <section class="card settings-disclaimer" aria-labelledby="settings-disclaimer-title"><h3 id="settings-disclaimer-title">${icon("info", 17)} 免责声明</h3><ul class="settings-disclaimer-list">
-      <li><strong>许可与归属：</strong>本项目采用 <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT 许可</a>，复制或分发时须保留版权声明及许可声明。第三方组件遵循各自许可，项目、产品名、协议名及商标归各自权利人所有。</li>
+      <li><strong>许可与归属：</strong>本项目采用 <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">PolyForm Noncommercial 1.0.0 许可</a>，仅供非商业使用，复制或分发时须保留版权声明及许可声明。第三方组件遵循各自许可，项目、产品名、协议名及商标归各自权利人所有。</li>
       <li><strong>非官方关联：</strong>名称引用仅用于说明来源与兼容性，不表示获得 Apple、腾讯、Signalyst 或其他权利人的官方授权、认证、背书或合作。</li>
       <li><strong>支持边界：</strong>列出来源不表示任何服务已安装或正在运行，也不保证所有协议能力可用；实际支持取决于组件版本、构建、设备与配置。</li>
       <li><strong>无担保与责任限制：</strong>在适用法律允许的范围内，软件按“原样”提供，不作任何明示或默示保证；作者及版权持有人不承担因使用软件产生的索赔、损害或其他责任。</li>

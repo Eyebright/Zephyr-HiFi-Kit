@@ -9,13 +9,13 @@
 # version it was built against is stamped into the packaged README.
 #
 #   sh scripts/build-plugin.sh                                  # 3 platforms
-#   VERSION=0.87 TARGETS=linux-arm64 sh scripts/build-plugin.sh
+#   VERSION=0.88 TARGETS=linux-arm64 sh scripts/build-plugin.sh
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$ROOT"
 
-VERSION="${VERSION:-0.87}"
+VERSION="${VERSION:-0.88}"
 case "$VERSION" in
   [0-9]*) ;;
   *) echo "version must start with a digit" >&2; exit 1 ;;

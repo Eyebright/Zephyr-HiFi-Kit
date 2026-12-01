@@ -423,8 +423,11 @@ func TestSetQueueModeAPI(t *testing.T) {
 	}
 
 	// Playback mode is a per-terminal playback control: a paired phone changes it
-	// over cleartext LAN HTTP without ever holding an administrator session.
+	// over cleartext LAN HTTP without ever holding an administrator session. The
+	// gate has to be switched on first, because the shipped default lets this
+	// request through without any pairing at all.
 	c := newLANClient(t, a)
+	pairingGate(a)
 	if w := c.call("POST", "/nodes/"+nodeID+"/queue/mode", `{"mode":"sequence"}`); w.Code != http.StatusUnauthorized {
 		t.Fatalf("unpaired mode change: %d %s", w.Code, w.Body.String())
 	}
