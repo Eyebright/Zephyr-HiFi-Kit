@@ -214,7 +214,16 @@ jobs:
               if ($metrics.version -cne $version) { throw 'Metrics version mismatch' }
               $html = (Invoke-WebRequest "$base/").Content
               if ($html -notmatch 'Zephyr HiFi Kit') { throw 'Console brand missing' }
-              $update = Invoke-RestMethod "$base/api/v1/update/status"
+              # Version convergence is administrator surface, so a fresh instance has to
+              # open the session its local setup call issues before the policy is readable.
+              $bootstrap = ConvertTo-Json -Compress -InputObject @{
+                password = [guid]::NewGuid().ToString('N'); display_name = 'Windows Smoke'
+              }
+              try {
+                Invoke-RestMethod -Method Post -Uri "$base/api/v1/settings/setup" -ContentType 'application/json' `
+                  -Headers @{ Origin = $base } -Body $bootstrap -SessionVariable admin | Out-Null
+              } catch { throw "Local admin bootstrap failed: $($_.Exception.Message)" }
+              $update = Invoke-RestMethod "$base/api/v1/update/status" -WebSession $admin
               if ($update.server.auto_apply -ne $false -or $update.policy.enabled -ne $false -or $update.server.checked_at) { throw 'Automatic updates must be off' }
               foreach ($file in @('agent-install.sh', 'SHA256SUMS', "hifihub-agent_${version}_amd64.deb", "hifihub-agent_${version}_arm64.deb", "hifihub-agent_${version}_armhf.deb")) {
                 $download = Join-Path $sandbox "$mode-$file"
