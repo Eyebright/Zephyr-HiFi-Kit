@@ -234,6 +234,27 @@ test("insecure remote HTTP and non-local first setup never submit credentials", 
   }
 });
 
+test("a device that cannot authenticate never sees the configuration wizard", async () => {
+  // No TLS means only the server host can submit admin credentials; a phone behind a
+  // play grant, or a bare LAN browser, must get the console or the pairing gate and
+  // never a dead "欢迎使用" form.
+  for (const [label, patch, visible] of [
+    ["paired phone", { secure_context: false, local: false, play: true }, false],
+    ["unpaired LAN browser", { secure_context: false, local: false, play: false }, false],
+    ["server host", { secure_context: true }, true]
+  ]) {
+    const h = harness(profile(2)); Object.assign(h.session, { configured: true }, patch);
+    await h.run("bootstrapExperience()");
+    const root = h.elements.get("#onboarding-root");
+    assert.equal(root.hidden, !visible, label);
+    assert.equal(root.innerHTML === "", !visible, label);
+    assert.equal(h.calls.some(c => c.route === "/settings/profile"), visible, label);
+    if (visible) assert.match(root.innerHTML, /继续配置/);
+  }
+  const host = harness(profile(2)); host.admin(); await host.run("bootstrapExperience()");
+  assert.equal(host.elements.get("#onboarding-root").hidden, false, "the administrator keeps the wizard");
+});
+
 test("refresh offers resume to saved step and step 2 embeds actual folders shell and actions", async () => {
   const h = harness(profile(2)); h.admin(); await h.run("bootstrapExperience()"); await h.run("ACT['xp-resume']()");
   assert.equal(h.run("SETTINGS.section"), "folders");

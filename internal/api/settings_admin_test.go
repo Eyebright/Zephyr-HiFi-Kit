@@ -112,8 +112,13 @@ func TestSettingsAdminSessionLifecycle(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &status); err != nil {
 		t.Fatal(err)
 	}
-	if status["authenticated"] != true || status["configured"] != true || status["can_setup"] != false || len(status) != 5 {
+	if status["authenticated"] != true || status["configured"] != true || status["can_setup"] != false || len(status) != 6 {
 		t.Fatalf("status: %s", w.Body.String())
+	}
+	// An administrator session always implies playback, so the console does not
+	// pair a second credential on the machine that manages the server.
+	if status["play"] != true || status["local"] != true || status["secure_context"] != true {
+		t.Fatalf("status flags: %s", w.Body.String())
 	}
 	if strings.Contains(w.Body.String(), a.cfg.DataDir) || strings.Contains(w.Body.String(), adminTestPassword) {
 		t.Fatal("status leak")

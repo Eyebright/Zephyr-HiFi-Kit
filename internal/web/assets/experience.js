@@ -146,7 +146,11 @@ async function bootstrapExperience() {
   const seq = ++XP.bootstrapSeq, navEpoch = XP.navEpoch;
   XP.loading = true; XP.error = ""; experiencePaintOnboarding();
   try {
-    const [profile] = await Promise.all([api("GET", "/settings/profile").then(experienceValidateProfile), settingsRefreshSession()]);
+    // The session decides whether this visitor may read the admin profile at all, so
+    // an unknown one is settled before that request rather than alongside it.
+    if (!SETTINGS.session) { await settingsRefreshSession(); if (seq !== XP.bootstrapSeq) return; }
+    if (!experienceWizardAllowed()) return;
+    const profile = await api("GET", "/settings/profile").then(experienceValidateProfile);
     if (seq !== XP.bootstrapSeq) return;
     if (!SETTINGS.session) throw new Error(SETTINGS.sessionError || "管理员会话尚未确认。");
     experienceSetProfile(profile); XP.active = !profile.onboarding_complete && !XP.dismissed;
@@ -301,8 +305,16 @@ function experienceErrorContent() { return XP.error ? settingsNote(XP.error, "er
 function experienceProgress(step, complete = false) {
   return settingsHTML`<ol class="xp-progress" aria-label="三步引导进度">${EXPERIENCE_STEPS.map((label, index) => settingsHTML`<li class="${complete || index + 1 < step ? "done" : index + 1 === step ? "active" : ""}"${!complete && index + 1 === step ? ' aria-current="step"' : ""}><span>${esc(settingsNumber(index + 1))}</span>${esc(label)}</li>`).join("")}</ol>`;
 }
+function experienceWizardAllowed() {
+  // The wizard authenticates or creates the administrator, and there is no TLS here,
+  // so only a secure context — the server host's own localhost — can submit those
+  // credentials. Every other visitor gets the pairing gate, not a dead login form.
+  const s = SETTINGS.session;
+  return settingsAdmin() || !s || s.secure_context !== false;
+}
 function experiencePaintOnboarding() {
   const root = $("#onboarding-root"); if (!root) return;
+  if (!experienceWizardAllowed()) { root.hidden = true; root.innerHTML = ""; return; }
   root.hidden = false;
   if (XP.loading) { root.innerHTML = settingsHTML`<div class="xp-onboarding card">${settingsNote("正在读取管理员资料与首次使用进度…")}</div>`; return; }
   if (!XP.profile) { root.innerHTML = XP.error ? settingsHTML`<div class="xp-onboarding card">${settingsNote(XP.error, "err")}${experienceButton("xp-retry", "重新检查引导状态", { lock: false })}</div>` : ""; root.hidden = !XP.error; return; }

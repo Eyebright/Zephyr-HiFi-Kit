@@ -5,9 +5,29 @@ Newest first; version numbers match Git tags and GitHub Releases.
 
 发布线约定：
 
-- 两段号标签（`v0.86`）= 完整发布：服务端、Linux 终端、音频包、容器镜像、安卓 APK 与智能体插件安装包全部重建。
-- 三段号标签（`v0.86.1`、`v0.86.2` …）= 安卓热修：只重建并发布 `Zephyr-HiFi-Kit-terminal-<版本>.apk`，服务端与终端沿用上一完整版；打标签前须把该版本同时写入 `agent/internal/androidcore/core.go` 与 `android/app/build.gradle.kts`，CI 会校验；发布后把 `docs/index.html`、`docs/zh.html` 的 APK 下载行改到新补丁号。安卓条目以 `## 0.86.1 — 安卓 …` 形式追加在本文件顶部。
+- 两段号标签（`v0.87`）= 完整发布：服务端、Linux 终端、音频包、容器镜像、安卓 APK 与智能体插件安装包全部重建。
+- 三段号标签（`v0.87.1`、`v0.87.2` …）= 安卓热修：只重建并发布 `Zephyr-HiFi-Kit-terminal-<版本>.apk`，服务端与终端沿用上一完整版；打标签前须把该版本同时写入 `agent/internal/androidcore/core.go` 与 `android/app/build.gradle.kts`，CI 会校验；发布后把 `docs/index.html`、`docs/zh.html` 的 APK 下载行改到新补丁号。安卓条目以 `## 0.87.1 — 安卓 …` 形式追加在本文件顶部。
 - 智能体播放插件（`plugins/hifihub-player`）随完整发布分发：`Zephyr-HiFi-Kit-mcp-plugin-<版本>-{windows-amd64,linux-amd64,linux-arm64}.zip`，插件自身保持独立 0.1.x 版本。
+
+## 0.87 — 2026-12-01
+
+**中文**
+
+- 无浏览器主机：新增 `hifihub-server admin` 子命令（`status` / `init` / `passwd` / `pair ls|approve|deny|revoke` / `cert show|pem`），只与本机 `<DataDir>/admin.sock`（0600）通信，在没有浏览器也无法本机访问的 Linux 主机上即可初始化管理员、锁定后重置密码、批准配对码与读取证书指纹；密码不再作为命令行参数传递，改由终端静默输入或 `--password-file` / 标准输入读取。套接字通道只被授权跳过重置密码时的旧密码校验，其余管理操作仍走同一个管理员网关。
+- HTTPS 控制台：服务端首启自动生成 ECDSA P-256 自签叶证书并监听 8443（地址默认镜像 HTTP 绑定主机，可用 `HIFIHUB_TLS_CERT` / `HIFIHUB_TLS_KEY` 换成自有证书），证书跨重启复用，浏览器核对一次指纹即可长期使用；`admin cert pem` 导出 PEM 供手机/平板安装。远程浏览器的文档请求一律 308 跳转 HTTPS，API、`/dl/` 下载与本机请求不受影响；TLS 监听失败不影响明文入口与 ZAT。`GET /api/v1/settings/tls` 只输出元数据，私钥永不经 API 暴露。
+- 访问分层：API 路由分为公开 / 播放授权 / 管理员三层并默认拒绝，播放会话与终端配对由服务端签发并持久化到 `play-grants.json`，仅持有播放授权的终端不能再调用管理端点；设置页新增播放授权管理，可列出待配对请求与已授权终端并批准、拒绝、撤销。
+- 手机端与窄屏：手机浏览器凭配对码获得播放会话后可完整使用播放控制台并全屏显示；专辑详情页曲目行改用与音乐库-曲目列表同源的组件（时长、副行、加入播放列表一致）；窄屏下顶部“已连接”文字收为状态点、操作日志图标隐藏、推送播放弹框末行按钮图标化并去掉取消。
+- 修复：音乐库-曲目“加入播放列表”报错（未定义引用）已解决，专辑详情行与曲目索引带补回该图标。
+- 统一发布：服务端、Linux Agent、安卓核心与 APK、构建脚本、CI、容器镜像、MCP 插件及官网下载入口统一为 0.87。
+
+**English**
+
+- Headless hosts: a new `hifihub-server admin` subcommand (`status` / `init` / `passwd` / `pair ls|approve|deny|revoke` / `cert show|pem`) talks only to the local `<DataDir>/admin.sock` (0600), so an administrator can be initialized, a locked-out password rotated, pairing codes approved and the certificate fingerprint read on a Linux box with no browser and no local access. Passwords never travel in argv — they come from a silent terminal prompt or `--password-file` / stdin. The socket is authorized for exactly one thing: skipping the old-password check on a reset; every other administration path still goes through the same administrator gate.
+- HTTPS console: the first boot generates an ECDSA P-256 self-signed leaf and listens on 8443 (the address mirrors the HTTP bind host by default; `HIFIHUB_TLS_CERT` / `HIFIHUB_TLS_KEY` switch to your own pair). The certificate is reused across restarts, so verifying the fingerprint once keeps working; `admin cert pem` exports the PEM for phones and tablets. Browser document requests over HTTP are redirected with 308, while API calls, `/dl/` artifacts and local requests are untouched, and a failed TLS bind never takes down the plain listener or ZAT. `GET /api/v1/settings/tls` returns metadata only — the key never crosses the API.
+- Access tiers: routes are split into public / play-authorized / administrator with deny-by-default. Play sessions and terminal pairings are issued by the server and persisted to `play-grants.json`, so a play-only terminal can no longer reach administration endpoints. A new settings section lists pending pairing requests and granted terminals and lets you approve, deny or revoke them.
+- Phone and narrow screens: a phone browser that has paired can use the full playback console in a fullscreen layout; album-detail rows now use the same track-row component as the library track list (duration, secondary line and add-to-playlist all consistent). On narrow viewports the “connected” label collapses to a status dot, the audit-log icon is hidden, and the push-to-play dialog's last row becomes icon-only without a cancel button.
+- Fixes: the error when adding a track to a playlist from the library track list is resolved, and the album-detail rows and index rail keep the add-to-playlist icon again.
+- Unified release: server, Linux agent, Android core and APK, build scripts, CI, container images, the MCP plugin and website downloads all move to 0.87.
 
 ## 0.86 — 2026-12-01
 

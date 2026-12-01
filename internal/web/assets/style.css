@@ -440,6 +440,9 @@ select.inp option { background: var(--card); color: var(--text); }
 .toast-root { right: 10px; left: 10px; bottom: calc(var(--player-bar-height, 114px) + 24px + env(safe-area-inset-bottom, 0px)); max-width: none; }
 .tp-node { flex-wrap: wrap; }
 .tp-nbadges { justify-content: flex-start; }
+/* The push footer keeps its three actions on one phone row: the icon carries the
+   meaning, so the label is what gives way. Titles stay for the tooltip. */
+.modal-foot .btn-label { display: none; }
 .bom-row { grid-template-columns: 1fr 100px 34px; }
 }
 @media (max-width: 400px) {

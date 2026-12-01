@@ -454,6 +454,12 @@ function hit(...fields) {
   return fields.some(f => String(f ?? "").toLowerCase().includes(q));
 }
 function viewError(e) {
+  // A 401 from a play-scoped endpoint means this device has no grant: the pairing
+  // gate replaces the error card so every view converges on the same screen.
+  if (e && e.code === "play_pairing_required" && typeof pairDenied === "function") { void pairDenied(viewErrorCard); return; }
+  viewErrorCard(e);
+}
+function viewErrorCard(e) {
   $("#view").innerHTML = `<div class="card">${empty("alert", appT("m070") + ((e && e.message) || appT("m071")), `<button class="btn primary" data-act="refresh-view">${icon("refresh", 15)} ${appH("m072")}</button>`)}</div>`;
 }
 
@@ -501,6 +507,9 @@ function setView(v) {
 }
 
 /* ---------- global live tick ---------- */
+// Alerts and terminal OS update state are management reads: a play session asking for
+// them would only write a denial into the operation log on every poll.
+function canManage() { return typeof settingsAdmin !== "function" || settingsAdmin(); }
 async function globalTick() {
   try {
     const h = await api("GET", "/health");
@@ -508,6 +517,7 @@ async function globalTick() {
     const bv = $("#brand-ver"); if (bv) bv.textContent = h && h.version ? ("v" + h.version) : "v—";
     paintConn();
   } catch (e) { /* connection state handled in api */ }
+  if (!canManage()) { S.alerts = []; paintBell(); return; }
   try {
     const al = await api("GET", "/alerts");
     S.alerts = Array.isArray(al) ? al : [];
@@ -560,7 +570,7 @@ async function refreshOverview() {
     const [nodes, tracks, playlists, metrics, jobs, alerts, libT, libA, libAr, libG] = await Promise.all([
       api("GET", "/nodes").catch(() => null), api("GET", "/tracks").catch(() => null),
       api("GET", "/playlists").catch(() => null), rootJson("/metrics/server").catch(() => null),
-      api("GET", "/jobs").catch(() => null), api("GET", "/alerts").catch(() => null),
+      api("GET", "/jobs").catch(() => null), canManage() ? api("GET", "/alerts").catch(() => null) : Promise.resolve(null),
       api("GET", "/library/browse?category=tracks&page_size=1").catch(() => null),
       api("GET", "/library/browse?category=albums&page_size=1").catch(() => null),
       api("GET", "/library/browse?category=artists&page_size=1").catch(() => null),
@@ -581,8 +591,10 @@ async function refreshOverview() {
     OV.loaded = true;
     paintBell(); paintOverview();
     if (typeof refreshFavoritePreview === "function") refreshFavoritePreview();
-    const updates = await Promise.all(S.nodes.filter(n => n.status === "online").map(async n =>
-      [n.node_id, await api("GET", `/nodes/${enc(n.node_id)}/osupdates`).catch(() => null)]));
+    // OS update state is a management read: asking for it from a play session would
+    // only add a denial to the operation log on every overview refresh.
+    const updates = canManage() ? await Promise.all(S.nodes.filter(n => n.status === "online").map(async n =>
+      [n.node_id, await api("GET", `/nodes/${enc(n.node_id)}/osupdates`).catch(() => null)])) : [];
     if (S.view !== "overview" || epoch !== OV.epoch) return;
     for (const [id, o] of updates) if (o) S.nodeOs[id] = o;
     paintSysStrip();
@@ -1173,7 +1185,7 @@ async function deleteNodes(ids) {
 /* ================= ADD-NODE WIZARD ================= */
 const WZ = { step: 1, alias: "", group: "", arch: "amd64", ttl: 1800, note: "", token: "", expiresAt: 0, nodeId: "", node: null,
   method: "manual", sshForm: { host: "", port: "22", user: "", auth: "password" }, sshInfo: null, sshCred: null, jobId: "", job: null, serverURL: "", serverAuto: false, adv: false };
-const ANDROID_APK = "https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v0.86/Zephyr-HiFi-Kit-terminal-0.86.apk";
+const ANDROID_APK = "https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v0.87/Zephyr-HiFi-Kit-terminal-0.87.apk";
 // The console origin is usually loopback, which a terminal cannot reach, so the
 // server-derived address wins once known and the operator can still override it.
 function serverBase() { return (WZ.serverURL || location.origin).replace(/\/+$/, ""); }
@@ -3505,7 +3517,7 @@ async function openPushPicker(opts) {
   TP.cur = opts; TP.trackIDs = opts.trackIDs; TP.track = opts.track || null;
   TP.label = opts.label || ""; TP.playlistID = opts.playlistID || ""; TP.sel = ""; TP.picked = false; TP.devices = []; TP.loaded = false; TP.error = false; TP.busy = false;
   openModal(`${icon("send", 18)} ${appH("m809")}`, `<div id="tp-body">${empty("refresh", appT("m172"), "", true)}</div>`,
-    `<button class="btn ghost" data-act="modal-close">${appH("m063")}</button><div class="spacer"></div><button class="btn" id="tp-next" data-act="track-next-go" disabled>${appH("m810")}</button><button class="btn" id="tp-enq" data-act="track-enqueue-go" disabled>${icon("plus", 15)} ${appH("m811")}</button><button class="btn primary" id="tp-go" data-act="track-play-go" disabled>${icon("play", 15)} ${appH("m809")}</button>`, { narrow: true });
+    `<div class="spacer"></div><button class="btn" id="tp-next" data-act="track-next-go" disabled title="${appH("m810")}">${icon("chevR", 15)}<span class="btn-label">${appH("m810")}</span></button><button class="btn" id="tp-enq" data-act="track-enqueue-go" disabled title="${appH("m811")}">${icon("plus", 15)}<span class="btn-label">${appH("m811")}</span></button><button class="btn primary" id="tp-go" data-act="track-play-go" disabled title="${appH("m809")}">${icon("play", 15)}<span class="btn-label">${appH("m809")}</span></button>`, { narrow: true });
   await refreshPushDevices(opts);
 }
 function paintTrackPlay() {
@@ -3702,16 +3714,33 @@ function albumPageMeta(tracks) {
   }
   return { year, ms, genres: [...genres], composers: [...composers], albumArtists: [...artists], codec, rate, bits, mqa, dsd, cue };
 }
+/* One track row for every track list: the library browser and the album page
+   share this markup so their rows stay visually identical. */
+function trackRow(t, index, o) {
+  const opts = o || {};
+  const on = opts.isSelected ? !!opts.isSelected(t) : false;
+  const label = esc(opts.selectLabel || "");
+  const check = t.decodable
+    ? `<label class="check" title="${label}"><input type="checkbox" data-change="${esc(opts.selectEvent)}" data-id="${esc(t.id)}" aria-label="${label}" ${on ? "checked" : ""}><span class="box"></span></label>`
+    : `<span class="lb-check-space"></span>`;
+  const badges = [
+    t.mqa ? codecMark("mqa", "MQA") : "",
+    t.codec === "dsd" ? codecMark("dsd", "DSD") : "",
+    t.cue_end ? badge("CUE", "gold") : "",
+    !t.decodable && opts.missingLabel ? badge(opts.missingLabel, "warn") : "",
+  ].filter(Boolean).join(" ");
+  const sub = [t.codec || "?", t.rate ? appFixed(t.rate / 1000, 1) + " kHz" : "", t.duration_ms ? fmtDur(t.duration_ms) : ""].filter(Boolean).join(" · ");
+  const seq = opts.index == null ? index + 1 : opts.index;
+  const act = opts.rowAct ? ` data-act="${esc(opts.rowAct)}" data-id="${esc(t.id)}"` : "";
+  return `<div class="q-row${on ? " selected" : ""}${t.decodable ? "" : " is-missing"}"${act}>${check}<span class="q-idx mono">${esc(String(seq))}</span><span class="q-info"><span class="q-title truncate">${esc(t.title || opts.unknownTitle || "—")}${badges ? " " + badges : ""}</span><span class="q-sub txt-faint">${esc(sub)}</span></span><span class="q-acts">${opts.actions || ""}</span></div>`;
+}
 function paintAlbumSelection() {
-  const decIds = ALB.tracks.filter(t => t.decodable).map(t => t.id);
-  const all = decIds.length > 0 && decIds.every(id => ALB.sel.has(id));
-  document.querySelectorAll("#lb-body .album-track").forEach(row => {
+  document.querySelectorAll('#lb-body .q-row[data-act="album-track-play"]').forEach(row => {
     const on = ALB.sel.has(row.dataset.id);
     row.classList.toggle("selected", on);
     const cb = row.querySelector('input[data-change="album-track-sel"]');
     if (cb) cb.checked = on;
   });
-  const head = $("#album-sel-all"); if (head) head.checked = all;
   const bar = $("#album-sel-bar"); if (!bar) return;
   const cnt = bar.querySelector(".b-cnt");
   if (cnt) cnt.textContent = typeof lbT === "function" ? lbT("libSelectedCount", { count: I18n.number(ALB.sel.size) }) : String(ALB.sel.size);
@@ -3742,20 +3771,15 @@ function albumPageItems(el) {
     ? `<img class="album-hero-cover" src="/api/v1/covers/${esc(hash)}/640" srcset="/api/v1/covers/${esc(hash)}/384 384w, /api/v1/covers/${esc(hash)}/640 640w" sizes="220px" alt="${esc(ALB.album)}" loading="eager">`
     : `<div class="album-hero-cover album-hero-empty">${icon("disc", 64)}</div>`;
   const selCount = ALB.sel.size;
-  const decIds = tracks.filter(t => t.decodable).map(t => t.id);
-  const rows = tracks.map((t, i) => `
-    <div class="album-track${t.decodable ? "" : " is-missing"}${ALB.sel.has(t.id) ? " selected" : ""}" data-act="album-track-play" data-id="${esc(t.id)}">
-      <label class="check at-check" title="${esc(t.title || "")}"><input type="checkbox" data-change="album-track-sel" data-id="${esc(t.id)}" aria-label="${esc(t.title || "")}" ${ALB.sel.has(t.id) ? "checked" : ""} ${t.decodable ? "" : "disabled"}><span class="box"></span></label>
-      <span class="at-idx mono">${t.track_number || i + 1}</span>
-      <span class="at-info">
-        <span class="at-title truncate">${esc(t.title || "—")}${t.mqa ? " " + badge("MQA", "gold") : ""}${t.codec === "dsd" ? " " + badge("DSD", "gold") : ""}${t.cue_end ? " " + badge("CUE", "gold") : ""}${t.decodable ? "" : " " + badge(appH("m835"), "warn")}</span>
-        <span class="at-sub txt-faint">${esc([t.codec || "?", t.rate ? appFixed(t.rate / 1000, 1) + " kHz" : "", t.bits ? t.bits + " bit" : ""].filter(Boolean).join(" · "))}</span>
-      </span>
-      <span class="at-dur mono">${t.duration_ms ? fmtDur(t.duration_ms) : "—"}</span>
-      <span class="at-acts">
-        <button class="btn xs ghost" data-act="track-play" data-id="${esc(t.id)}" ${t.decodable ? "" : "disabled"} title="${appH("m763")}">${icon("send", 12)}</button>
-      </span>
-    </div>`).join("");
+  const rows = tracks.map((t, i) => trackRow(t, i, {
+    index: t.track_number || i + 1,
+    isSelected: x => ALB.sel.has(x.id),
+    selectEvent: "album-track-sel",
+    selectLabel: typeof lbT === "function" ? lbT("libSelectTrack") : "Select this track",
+    missingLabel: appT("m835"),
+    rowAct: "album-track-play",
+    actions: `<button class="btn xs ghost" data-act="album-track-pl" data-id="${esc(t.id)}" title="${appH("m836")}">${icon("layers", 12)}</button><button class="btn xs ghost" data-act="track-play" data-id="${esc(t.id)}" ${t.decodable ? "" : "disabled"} title="${appH("m763")}">${icon("send", 12)}</button>`,
+  })).join("");
   el.innerHTML = `
     <div class="album-hero">
       <button class="album-hero-cover-btn" data-act="album-cover-zoom" data-hash="${esc(hash)}" title="${esc(ALB.album)}">${cover}</button>
@@ -3782,8 +3806,7 @@ function albumPageItems(el) {
           <button class="btn xs" data-act="album-sel-push" ${selCount ? "" : "disabled"}>${appH("m839")}</button>
           <button class="btn ghost xs" data-act="album-sel-clear" ${selCount ? "" : "disabled"}>${esc(typeof lbT === "function" ? lbT("tcClearSelection") : "Clear")}</button>
         </div>
-        <div class="album-track-head"><label class="check at-check"><input type="checkbox" id="album-sel-all" data-change="album-sel-head" aria-label="${appH("m963")}"><span class="box"></span></label><span class="at-idx">#</span><span class="at-info">${appH("m963")}</span><span class="at-dur">${appH("m964")}</span><span class="at-acts"></span></div>
-        ${rows}
+        <div class="lb-list q-list">${rows}</div>
       </section>
     </div>
     <section id="album-related" class="card album-related-section" hidden></section>`;
@@ -3792,14 +3815,15 @@ function albumPageItems(el) {
 
 
 const PLNEW = { ids: [] };
+const PLPICK = { ids: [] };
 async function openPlPicker(trackIDs) {
-  PP.ids = trackIDs;
+  PLPICK.ids = trackIDs;
   openModal(`${icon("layers", 18)} ${appH("m836")}`, `<div id="pp-body">${empty("refresh", appT("m149"), "", true)}</div>`,
     `<button class="btn ghost" data-act="modal-close">${appH("m063")}</button><div class="spacer"></div><button class="btn primary" data-act="pl-pick-new">${icon("plus", 15)} ${appH("m841")}</button>`, { narrow: true });
   try { const p = await api("GET", "/playlists"); S.playlists = Array.isArray(p) ? p : []; } catch (e) { /* keep cached */ }
   if (!$(".modal")) return;
   const el = $("#pp-body"); if (!el) return;
-  el.innerHTML = `<div class="f-hint mb8">${appH("m842", { count: appN(PP.ids.length) })}</div>` +
+  el.innerHTML = `<div class="f-hint mb8">${appH("m842", { count: appN(PLPICK.ids.length) })}</div>` +
     (S.playlists.length
       ? `<div class="q-list">` + S.playlists.map(p => `
         <div class="q-row">
@@ -3811,8 +3835,8 @@ async function openPlPicker(trackIDs) {
 }
 async function plPick(id) {
   try {
-    await api("POST", `/playlists/${enc(id)}/items`, { track_ids: PP.ids });
-    toast(appT("m845", { count: appN(PP.ids.length) }), "ok");
+    await api("POST", `/playlists/${enc(id)}/items`, { track_ids: PLPICK.ids });
+    toast(appT("m845", { count: appN(PLPICK.ids.length) }), "ok");
     closeModal();
     await syncPlaylists();
   } catch (e) { toast(e.message, "err"); }
@@ -4758,10 +4782,11 @@ Object.assign(ACT, {
   "artist-albums": ds => { if (typeof openArtistAlbums === "function") openArtistAlbums(ds.name || ""); },
   "album-push": ds => albumPush(ds.ak),
   "album-pl": ds => { const g = albumByKey(ds.ak); if (g) openPlPicker(g.tracks.map(t => t.id)); },
+  "album-track-pl": ds => openPlPicker([ds.id]),
   "pl-new": () => openPlNew([]),
   "pl-new-submit": () => plNewSubmit(),
   "pl-pick": ds => plPick(ds.id),
-  "pl-pick-new": () => openPlNew(PP.ids),
+  "pl-pick-new": () => openPlNew(PLPICK.ids),
   "pl-open": ds => openPlaylistPage(ds.id),
   "pl-page-back": () => closePlaylistPage(),
   "pl-page-retry": () => playlistPageLoad(),
@@ -4929,11 +4954,6 @@ CHG["album-track-sel"] = (el, ds) => {
   if (el.checked) ALB.sel.add(ds.id); else ALB.sel.delete(ds.id);
   paintAlbumSelection();
 };
-CHG["album-sel-head"] = el => {
-  ALB.sel.clear();
-  if (el.checked) ALB.tracks.filter(t => t.decodable).forEach(t => ALB.sel.add(t.id));
-  paintAlbumSelection();
-};
 Object.assign(ACT, {
   "ply-eq-toggle": async () => {
     PLY.eqOpen = !PLY.eqOpen;
@@ -5076,6 +5096,9 @@ function boot() {
   initPlayerBar();
   setView("overview");
   bootstrapExperience();
+  // bootstrapExperience can skip its session read while another auth flow is in
+  // flight, so the gate is also evaluated directly at boot.
+  if (typeof pairEvaluate === "function") pairEvaluate();
   poll("global", globalTick, 4000, true);
 }
 document.addEventListener("DOMContentLoaded", boot);

@@ -105,7 +105,28 @@ func (a *API) registerNode(w http.ResponseWriter, r *http.Request) {
 	}{Node: n, Secret: secret})
 }
 
-func (a *API) listNodes(w http.ResponseWriter, _ *http.Request) {
+// playNodeView is the fleet as a play session sees it: enough to name and pick a
+// speaker, nothing about addresses, certificates, BOM bindings or telemetry.
+type playNodeView struct {
+	NodeID      string `json:"node_id"`
+	Alias       string `json:"alias"`
+	Arch        string `json:"arch"`
+	Status      string `json:"status"`
+	Playing     bool   `json:"playing"`
+	ActiveProto string `json:"active_proto"`
+	Local       bool   `json:"local,omitempty"`
+}
+
+func projectNodesForPlay(ns []domain.Node) []playNodeView {
+	out := make([]playNodeView, 0, len(ns))
+	for _, n := range ns {
+		out = append(out, playNodeView{NodeID: n.NodeID, Alias: n.Alias, Arch: n.Arch, Status: n.Status,
+			Playing: n.Playing, ActiveProto: n.ActiveProto, Local: n.Local})
+	}
+	return out
+}
+
+func (a *API) listNodes(w http.ResponseWriter, r *http.Request) {
 	ns, err := a.nodes.List()
 	if err != nil {
 		fail(w, err)
@@ -121,6 +142,10 @@ func (a *API) listNodes(w http.ResponseWriter, _ *http.Request) {
 			}
 			ns = append([]domain.Node{local}, ns...)
 		}
+	}
+	if a.requestScope(r) == scopePlay {
+		writeJSON(w, http.StatusOK, projectNodesForPlay(ns))
+		return
 	}
 	writeJSON(w, http.StatusOK, ns)
 }
@@ -174,20 +199,22 @@ func (a *API) nodeApps(w http.ResponseWriter, r *http.Request) {
 // Folding the literal sub-resource routes into one single-segment wildcard
 // avoids a ServeMux ambiguity panic against GET /nodes/token/{token}, while the
 // more-specific token route still takes precedence for /nodes/token/{token}.
+// The wildcard is registered without a guard because the terminals poll three of
+// these sub-resources anonymously, so each case states its own tier.
 func (a *API) nodeSubresource(w http.ResponseWriter, r *http.Request) {
 	switch r.PathValue("sub") {
 	case "apps":
-		a.nodeApps(w, r)
+		a.requireSettingsAdmin(a.nodeApps)(w, r)
 	case "osupdates":
-		a.nodeOSUpdates(w, r)
+		a.requireSettingsAdmin(a.nodeOSUpdates)(w, r)
 	case "netdiag":
-		a.nodeNetDiag(w, r)
+		a.requireSettingsAdmin(a.nodeNetDiag)(w, r)
+	case "devices":
+		a.requirePlayScope(a.nodeDevices)(w, r)
 	case "commands":
 		a.listCommands(w, r)
 	case "play":
 		a.playStatus(w, r)
-	case "devices":
-		a.nodeDevices(w, r)
 	case "queue":
 		a.nodeQueue(w, r)
 	default:

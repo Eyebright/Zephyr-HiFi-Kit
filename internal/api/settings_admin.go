@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/pbkdf2"
 	"crypto/rand"
 	"crypto/sha256"
@@ -23,6 +24,7 @@ import (
 
 	"hifihub/server/internal/config"
 	"hifihub/server/internal/library"
+	"hifihub/server/internal/secure"
 )
 
 const (
@@ -36,6 +38,26 @@ type settingsPassword struct {
 	Iterations int    `json:"iterations"`
 	Salt       []byte `json:"salt"`
 	Hash       []byte `json:"hash"`
+}
+
+// validSettingsPassword is the one rule every password entry point applies: long
+// enough to survive an offline crack, short enough that a UTF-8 secret cannot
+// balloon past the 4 KB credential cap.
+func validSettingsPassword(p string) bool {
+	return utf8.ValidString(p) && len(p) <= 1024 && utf8.RuneCountInString(p) >= 12
+}
+
+func deriveSettingsPassword(password string) (settingsPassword, error) {
+	p := settingsPassword{Version: 1, Iterations: settingsIterations, Salt: make([]byte, 32)}
+	if _, err := rand.Read(p.Salt); err != nil {
+		return settingsPassword{}, err
+	}
+	hash, err := pbkdf2.Key(sha256.New, password, p.Salt, p.Iterations, 32)
+	if err != nil {
+		return settingsPassword{}, err
+	}
+	p.Hash = hash
+	return p, nil
 }
 
 // One local administrator, not an agent identity or an RBAC role. Tokens are
@@ -54,6 +76,11 @@ type settingsAdmin struct {
 	profileInitialized bool
 	profile            *library.SettingsProfile // in-memory fallback only when lib is nil
 	defaultLanguage    string                   // independent in-memory fallback only when lib is nil
+
+	// console is the leaf the HTTPS listener is actually serving. It is set once at
+	// boot so the CLI and the settings page can show the fingerprint a user compares
+	// against the browser warning; the private key is never part of it.
+	console *secure.Certificate
 }
 
 func newSettingsAdmin(cfg config.Config) *settingsAdmin {
@@ -146,40 +173,37 @@ func settingsSecureContext(r *http.Request) bool {
 	return r.TLS != nil || settingsLocalRequest(r)
 }
 
+type localChannelKey struct{}
+
+// LocalAdminChannel wraps the handler served on the on-host control socket only.
+// The mark lives in the request context, so a client that reaches the network
+// listeners - even from 127.0.0.1 - cannot ask for it or forge it with a header.
+func LocalAdminChannel(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), localChannelKey{}, true)))
+	})
+}
+
+// fromLocalChannel reports whether this request came in over the control socket.
+// It is the one credential the CLI has, and it is what lets an operator who is
+// locked out of the password still act on the machine that owns the data.
+func fromLocalChannel(r *http.Request) bool {
+	marked, _ := r.Context().Value(localChannelKey{}).(bool)
+	return marked
+}
+
 func settingsRequestAllowed(w http.ResponseWriter, r *http.Request, mutation bool) bool {
 	w.Header().Set("Cache-Control", "no-store")
 	if !settingsSecureContext(r) {
 		writeErrorCode(w, http.StatusForbidden, "settings_secure_context_required", "管理操作需要 HTTPS，或本机 localhost 连接")
 		return false
 	}
-	scheme := "http"
-	if r.TLS != nil {
-		scheme = "https"
-	}
-	host, ok := settingsAuthority(r.Host, scheme)
-	origin := r.Header.Get("Origin")
-	if !ok || (mutation && origin == "") {
-		writeErrorCode(w, http.StatusForbidden, "settings_same_origin_required", "需要同源请求")
+	if !sameOriginRequest(w, r, mutation) {
 		return false
-	}
-	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" {
-		writeErrorCode(w, http.StatusForbidden, "settings_cross_site_denied", "不允许跨站请求")
-		return false
-	}
-	if origin != "" {
-		u, err := url.Parse(origin)
-		if err != nil || u.Scheme != scheme || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
-			writeErrorCode(w, http.StatusForbidden, "settings_cross_origin_denied", "不允许跨源请求")
-			return false
-		}
-		o, valid := settingsAuthority(u.Host, u.Scheme)
-		if !valid || o != host {
-			writeErrorCode(w, http.StatusForbidden, "settings_cross_origin_denied", "不允许跨源请求")
-			return false
-		}
 	}
 	if mutation {
-		mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+		// Artifact uploads are the only mutation that is not a JSON document.
+		mediaType, _, err := parseContentType(r)
 		artifactUpload := (r.Pattern == "POST /api/v1/apps/{id}/versions" ||
 			r.Pattern == "POST /api/v1/apps/{id}/versions/import-upload" ||
 			r.Pattern == "POST /api/v1/apps/{id}/versions/import-upload/commit") && mediaType == "multipart/form-data"
@@ -189,6 +213,21 @@ func settingsRequestAllowed(w http.ResponseWriter, r *http.Request, mutation boo
 		}
 	}
 	return true
+}
+
+func parseOrigin(origin string) (*url.URL, error) {
+	return url.Parse(origin)
+}
+
+// parseContentType reads the declared body type. A repeated header is an error of
+// its own: Header.Get would validate the first value and let the second describe
+// the body to whatever parses it next.
+func parseContentType(r *http.Request) (string, map[string]string, error) {
+	raw, unique := singleHeaderValue(r, "Content-Type")
+	if !unique {
+		return "", nil, errors.New("repeated Content-Type header")
+	}
+	return mime.ParseMediaType(raw)
 }
 
 func settingsSetCookie(w http.ResponseWriter, r *http.Request, token string, expires time.Time) {
@@ -227,6 +266,26 @@ func (s *settingsAdmin) authenticated(w http.ResponseWriter, r *http.Request) bo
 	return false
 }
 
+// validSession reports whether this request carries a live administrator
+// session, without the cookie-clearing side effect authenticated() performs.
+// The play tier uses it to let an admin session cover playback endpoints.
+func (s *settingsAdmin) validSession(r *http.Request) bool {
+	if s == nil {
+		return false
+	}
+	c, err := r.Cookie(settingsCookie)
+	if err != nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.configured || s.unavailable || !settingsSecureContext(r) {
+		return false
+	}
+	until, ok := s.sessions[sha256.Sum256([]byte(c.Value))]
+	return ok && s.now().Before(until)
+}
+
 func (s *settingsAdmin) issueSession(w http.ResponseWriter, r *http.Request) error {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
@@ -255,6 +314,30 @@ func (s *settingsAdmin) issueSession(w http.ResponseWriter, r *http.Request) err
 	return nil
 }
 
+// settingsSessionDigest is how a session is keyed: the token itself never
+// survives the request that created it.
+func settingsSessionDigest(r *http.Request) ([32]byte, bool) {
+	c, err := r.Cookie(settingsCookie)
+	if err != nil {
+		return [32]byte{}, false
+	}
+	return sha256.Sum256([]byte(c.Value)), true
+}
+
+// dropSessionsExcept invalidates every other administrator session, keeping the
+// caller's own so a command that changes the credential does not cut the channel
+// it is reporting its result over.
+func (s *settingsAdmin) dropSessionsExcept(keep [32]byte) int {
+	dropped := 0
+	for k := range s.sessions {
+		if k != keep {
+			delete(s.sessions, k)
+			dropped++
+		}
+	}
+	return dropped
+}
+
 func (a *API) settingsSession(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	auth := a.admin.authenticated(w, r)
@@ -279,14 +362,20 @@ func (a *API) settingsSession(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"configured": configured, "authenticated": auth, "can_setup": canSetup, "secure_context": settingsSecureContext(r), "local": local})
+	// canPlay tells an unauthenticated client whether it already holds a play
+	// grant, so the console can show the pairing gate instead of the library.
+	canPlay := auth
+	if !canPlay && a.play != nil {
+		canPlay = a.play.match(pairOrPlayCookie(r))
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"configured": configured, "authenticated": auth, "can_setup": canSetup, "secure_context": settingsSecureContext(r), "local": local, "play": canPlay})
 }
 
 func settingsReadPassword(w http.ResponseWriter, r *http.Request) (string, bool) {
 	var req struct {
 		Password string `json:"password"`
 	}
-	if err := decodeSettingsJSON(http.MaxBytesReader(w, r.Body, 8192), &req); err != nil || !utf8.ValidString(req.Password) || len(req.Password) > 1024 || utf8.RuneCountInString(req.Password) < 12 {
+	if err := decodeSettingsJSON(http.MaxBytesReader(w, r.Body, 8192), &req); err != nil || !validSettingsPassword(req.Password) {
 		writeErrorCode(w, http.StatusBadRequest, "settings_password_invalid", "密码须为至少12个字符，最多1024字节")
 		return "", false
 	}
@@ -302,7 +391,7 @@ func settingsReadSetup(w http.ResponseWriter, r *http.Request) (string, string, 
 		writeErrorCode(w, http.StatusBadRequest, "settings_identity_required", "需要 password 和 display_name")
 		return "", "", false
 	}
-	if !utf8.ValidString(req.Password) || len(req.Password) > 1024 || utf8.RuneCountInString(req.Password) < 12 {
+	if !validSettingsPassword(req.Password) {
 		writeErrorCode(w, http.StatusBadRequest, "settings_password_invalid", "密码须为至少12个字符，最多1024字节")
 		return "", "", false
 	}
@@ -343,13 +432,7 @@ func (a *API) setupSettingsAdmin(w http.ResponseWriter, r *http.Request) {
 		writeErrorCode(w, http.StatusServiceUnavailable, "settings_initial_state_failed", "无法保存初始引导状态，尚未创建管理员")
 		return
 	}
-	p := settingsPassword{Version: 1, Iterations: settingsIterations, Salt: make([]byte, 32)}
-	if _, err := rand.Read(p.Salt); err != nil {
-		writeErrorCode(w, 500, "settings_setup_failed", "无法初始化管理员")
-		return
-	}
-	var err error
-	p.Hash, err = pbkdf2.Key(sha256.New, password, p.Salt, p.Iterations, 32)
+	p, err := deriveSettingsPassword(password)
 	if err != nil {
 		writeErrorCode(w, 500, "settings_setup_failed", "无法初始化管理员")
 		return

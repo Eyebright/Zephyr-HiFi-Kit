@@ -75,6 +75,7 @@ type API struct {
 	zat    *zatserver.Server
 	upd    *update.Service
 	admin  *settingsAdmin
+	play   *playVault
 	mux    *http.ServeMux
 
 	sshMu   sync.Mutex
@@ -96,6 +97,7 @@ func New(cfg config.Config, d Deps) *API {
 		imports: map[string]*stagedImport{}, importSem: make(chan struct{}, 2),
 	}
 	a.admin = newSettingsAdmin(cfg)
+	a.play = newPlayVault(cfg)
 	if err := a.initializeSettingsProfile(); err != nil {
 		slog.Error("settings profile initialization failed", "err", err)
 	}
@@ -106,252 +108,274 @@ func New(cfg config.Config, d Deps) *API {
 // Handler returns the root HTTP handler.
 func (a *API) Handler() http.Handler { return a.mux }
 
-// route registers a handler; every mutation is wrapped with the audit log.
-func (a *API) route(pattern string, h http.HandlerFunc) {
-	switch pattern {
-	case "POST /api/v1/mounts", "PATCH /api/v1/mounts/{id}", "DELETE /api/v1/mounts/{id}",
-		"POST /api/v1/mounts/{id}/mount", "POST /api/v1/mounts/{id}/unmount", "POST /api/v1/mounts/{id}/scan", "POST /api/v1/mounts/{id}/test", "POST /api/v1/mounts/{id}/archive",
-		"POST /api/v1/license/activate", "POST /api/v1/keys/import", "POST /api/v1/keys/{id}/trust-root",
-		"POST /api/v1/apps", "PATCH /api/v1/apps/{id}", "POST /api/v1/apps/{id}/versions", "POST /api/v1/apps/{id}/versions/import-local",
-		"POST /api/v1/apps/{id}/versions/import-upload", "POST /api/v1/apps/{id}/versions/import-upload/commit",
-		"POST /api/v1/apps/{id}/versions/{ver}/{arch}/ban", "POST /api/v1/apps/{id}/versions/{ver}/{arch}/lifecycle",
-		"POST /api/v1/apt-sources", "DELETE /api/v1/apt-sources/{id}",
-		"POST /api/v1/nodes/token", "GET /api/v1/nodes/install-info", "POST /api/v1/nodes/restore",
-		"PATCH /api/v1/nodes/{id}", "DELETE /api/v1/nodes/{id}",
-		"POST /api/v1/nodes/ssh/probe", "POST /api/v1/nodes/ssh/install", "GET /api/v1/nodes/ssh/jobs/{id}",
-		"POST /api/v1/nodes/{id}/authorize", "POST /api/v1/nodes/{id}/revoke",
-		"POST /api/v1/nodes/{id}/commands", "POST /api/v1/nodes/{id}/apt-sources/apply",
-		"POST /api/v1/nodes/{id}/upgrade", "POST /api/v1/nodes/{id}/server-endpoint",
-		"POST /api/v1/nodes/{id}/devices/{hw}/activate", "PATCH /api/v1/nodes/{id}/devices/{hw}",
-		"PATCH /api/v1/nodes/{id}/devices/{hw}/dsd", "PUT /api/v1/nodes/{id}/devices/{hw}/dsp",
-		"/api/v1/nodes/{id}/console/{rest...}", "/api/v1/nodes/{id}/local/api/{rest...}",
-		"POST /api/v1/boms", "POST /api/v1/boms/import", "POST /api/v1/boms/{id}/versions/{ver}/publish", "POST /api/v1/boms/{id}/rollback",
-		"POST /api/v1/jobs", "POST /api/v1/jobs/{id}/advance",
-		"POST /api/v1/rollouts", "POST /api/v1/rollouts/{id}/advance", "DELETE /api/v1/rollouts/{id}",
-		"POST /api/v1/update/check", "POST /api/v1/update/apply", "POST /api/v1/update/auto",
-		"POST /api/v1/update/fleet/policy", "POST /api/v1/update/fleet/converge", "POST /api/v1/update/fleet/{id}/retry",
-		"POST /api/v1/alerts/{id}/ack", "POST /api/v1/alerts/{id}/resolve", "POST /api/v1/alerts/ack-all", "POST /api/v1/alerts/scan":
-		h = a.requireSettingsAdmin(h)
-	}
+// Three registrars replace the old generic route() helper: every pattern has to
+// name its access tier, so a newly added endpoint cannot silently inherit
+// anonymous access.
+//
+//	public     no credential at all. Terminals report and pull work here, the
+//	           console boots from it, and artifact/catalog reads stay open.
+//	playScope  the playback console: an approved play grant, or an admin session.
+//	adminScope management: an administrator session over HTTPS or loopback.
+func (a *API) public(pattern string, h http.HandlerFunc) {
 	a.mux.HandleFunc(pattern, a.withAudit(h))
 }
 
-func (a *API) routes() {
-	a.route("GET /api/v1/health", a.health)
-	a.route("GET /api/v1/discover", a.discoverNode)
-	a.route("GET /api/v1/settings/session", a.settingsSession)
-	a.route("POST /api/v1/settings/setup", a.setupSettingsAdmin)
-	a.route("POST /api/v1/settings/login", a.loginSettingsAdmin)
-	a.route("POST /api/v1/settings/logout", a.logoutSettingsAdmin)
-	a.route("GET /api/v1/settings/profile", a.getSettingsProfile)
-	a.route("PATCH /api/v1/settings/profile", a.updateSettingsProfile)
-	a.registerSettingsLanguageRoutes()
-	a.route("PATCH /api/v1/settings/onboarding", a.updateSettingsOnboarding)
-	a.route("GET /api/v1/settings/maintenance", a.settingsMaintenance)
-	a.route("GET /api/v1/settings/maintenance/text-preview", a.settingsTextRepairPreview)
-	a.route("POST /api/v1/settings/maintenance/text-repair", a.settingsTextRepairApply)
-	a.route("GET /api/v1/settings/maintenance/metadata-preview", a.settingsMetadataOrganizationPreview)
-	a.route("POST /api/v1/settings/maintenance/metadata-organize", a.withLibraryMaintenance(a.settingsMetadataOrganizationApply))
-	a.route("GET /api/v1/settings/maintenance/album-regroup-preview", a.settingsAlbumRegroupPreview)
-	a.route("POST /api/v1/settings/maintenance/album-regroup", a.withLibraryMaintenance(a.settingsAlbumRegroupApply))
-	a.route("POST /api/v1/settings/backup", a.exportSettingsBackup)
-	a.route("POST /api/v1/settings/restore", a.withLibraryMaintenance(a.restoreSettingsBackup))
-	a.route("POST /api/v1/settings/cleanup", a.withLibraryMaintenance(a.cleanupSettingsLibrary))
+func (a *API) playScope(pattern string, h http.HandlerFunc) {
+	a.mux.HandleFunc(pattern, a.withAudit(a.requirePlayScope(h)))
+}
 
-	// Catalog (FR-3.1)
-	a.route("GET /api/v1/apps", a.listApps)
-	a.route("POST /api/v1/apps", a.createApp)
-	a.route("GET /api/v1/apps/{id}", a.getApp)
-	a.route("PATCH /api/v1/apps/{id}", a.updateApp)
-	a.route("GET /api/v1/apps/{id}/versions", a.listVersions)
-	a.route("POST /api/v1/apps/{id}/versions", a.addVersion)
-	a.route("POST /api/v1/apps/{id}/versions/import-local", a.importLocalVersion)
-	a.route("POST /api/v1/apps/{id}/versions/import-upload", a.analyzeImportUpload)
-	a.route("POST /api/v1/apps/{id}/versions/import-upload/commit", a.commitImportUpload)
-	a.route("POST /api/v1/apps/{id}/versions/{ver}/{arch}/ban", a.banVersion)
-	a.route("POST /api/v1/apps/{id}/versions/{ver}/{arch}/lifecycle", a.lifecycleVersion)
+func (a *API) adminScope(pattern string, h http.HandlerFunc) {
+	a.mux.HandleFunc(pattern, a.withAudit(a.requireSettingsAdmin(h)))
+}
+
+func (a *API) routes() {
+	// Boot probes and the administrator session lifecycle. setup/login/logout
+	// enforce their own transport, origin and rate rules, so they must not also
+	// demand a session.
+	a.public("GET /api/v1/health", a.health)
+	a.public("GET /api/v1/discover", a.discoverNode)
+	a.public("GET /api/v1/settings/session", a.settingsSession)
+	a.public("POST /api/v1/settings/setup", a.setupSettingsAdmin)
+	a.public("POST /api/v1/settings/login", a.loginSettingsAdmin)
+	a.public("POST /api/v1/settings/logout", a.logoutSettingsAdmin)
+	// The greeting is public, independently of session status.
+	a.public("GET /api/v1/settings/profile", a.getSettingsProfile)
+	a.adminScope("PATCH /api/v1/settings/profile", a.updateSettingsProfile)
+	a.registerSettingsLanguageRoutes()
+	a.adminScope("PATCH /api/v1/settings/onboarding", a.updateSettingsOnboarding)
+	a.adminScope("GET /api/v1/settings/maintenance", a.settingsMaintenance)
+	a.adminScope("GET /api/v1/settings/maintenance/text-preview", a.settingsTextRepairPreview)
+	a.adminScope("POST /api/v1/settings/maintenance/text-repair", a.settingsTextRepairApply)
+	a.adminScope("GET /api/v1/settings/maintenance/metadata-preview", a.settingsMetadataOrganizationPreview)
+	a.adminScope("POST /api/v1/settings/maintenance/metadata-organize", a.withLibraryMaintenance(a.settingsMetadataOrganizationApply))
+	a.adminScope("GET /api/v1/settings/maintenance/album-regroup-preview", a.settingsAlbumRegroupPreview)
+	a.adminScope("POST /api/v1/settings/maintenance/album-regroup", a.withLibraryMaintenance(a.settingsAlbumRegroupApply))
+	a.adminScope("POST /api/v1/settings/backup", a.exportSettingsBackup)
+	a.adminScope("POST /api/v1/settings/restore", a.withLibraryMaintenance(a.restoreSettingsBackup))
+	a.adminScope("POST /api/v1/settings/cleanup", a.withLibraryMaintenance(a.cleanupSettingsLibrary))
+	// Console security surface: the certificate the HTTPS listener is serving, and
+	// the one administrator credential. The password route accepts a bypass that
+	// only the on-host control socket can request, see settings_security.go.
+	a.adminScope("GET /api/v1/settings/tls", a.settingsTLS)
+	a.adminScope("POST /api/v1/settings/password", a.changeSettingsAdmin)
+
+	// Play-session pairing. A LAN client may only ask for a pairing and read the
+	// state of its own request; minting, renaming and revoking grants belongs to
+	// the administrator on the server host.
+	a.public("POST /api/v1/play/pair", a.requestPlayPairing)
+	a.public("GET /api/v1/play/pair", a.pollPlayPairing)
+	a.public("POST /api/v1/play/pair/cancel", a.cancelPlayPairing)
+	a.adminScope("GET /api/v1/play/grants", a.listPlayGrants)
+	a.adminScope("POST /api/v1/play/grants/approve", a.approvePlayGrant)
+	a.adminScope("POST /api/v1/play/grants/deny", a.denyPlayPairing)
+	a.adminScope("PATCH /api/v1/play/grants/{id}", a.renamePlayGrant)
+	a.adminScope("DELETE /api/v1/play/grants/{id}", a.revokePlayGrant)
+
+	// Catalog (FR-3.1): terminals resolve their install plan here, so reads stay
+	// open and only the mutations are administrative.
+	a.public("GET /api/v1/apps", a.listApps)
+	a.adminScope("POST /api/v1/apps", a.createApp)
+	a.public("GET /api/v1/apps/{id}", a.getApp)
+	a.adminScope("PATCH /api/v1/apps/{id}", a.updateApp)
+	a.public("GET /api/v1/apps/{id}/versions", a.listVersions)
+	a.adminScope("POST /api/v1/apps/{id}/versions", a.addVersion)
+	a.adminScope("POST /api/v1/apps/{id}/versions/import-local", a.importLocalVersion)
+	a.adminScope("POST /api/v1/apps/{id}/versions/import-upload", a.analyzeImportUpload)
+	a.adminScope("POST /api/v1/apps/{id}/versions/import-upload/commit", a.commitImportUpload)
+	a.adminScope("POST /api/v1/apps/{id}/versions/{ver}/{arch}/ban", a.banVersion)
+	a.adminScope("POST /api/v1/apps/{id}/versions/{ver}/{arch}/lifecycle", a.lifecycleVersion)
 
 	// Open-source APT delivery (phase 2)
-	a.route("GET /api/v1/apt-apps", a.listAptApps)
-	a.route("GET /api/v1/apt-sources", a.listAptSources)
-	a.route("POST /api/v1/apt-sources", a.createAptSource)
-	a.route("DELETE /api/v1/apt-sources/{id}", a.deleteAptSource)
+	a.public("GET /api/v1/apt-apps", a.listAptApps)
+	a.adminScope("GET /api/v1/apt-sources", a.listAptSources)
+	a.adminScope("POST /api/v1/apt-sources", a.createAptSource)
+	a.adminScope("DELETE /api/v1/apt-sources/{id}", a.deleteAptSource)
 
 	// Artifact repository (FR-3.3)
-	a.route("GET /api/v1/repo/{app}/{ver}/{arch}", a.downloadArtifact)
-	a.route("GET /api/v1/repo/{app}/{ver}/{arch}/sig", a.downloadSignature)
+	a.public("GET /api/v1/repo/{app}/{ver}/{arch}", a.downloadArtifact)
+	a.public("GET /api/v1/repo/{app}/{ver}/{arch}/sig", a.downloadSignature)
 
 	// Android in-app updates use a single operator-published manifest and APK.
-	a.route("GET /api/v1/android/update", a.androidUpdate)
-	a.route("GET /api/v1/android/update/apk/{name}", a.downloadAndroidUpdate)
+	a.public("GET /api/v1/android/update", a.androidUpdate)
+	a.public("GET /api/v1/android/update/apk/{name}", a.downloadAndroidUpdate)
 
-	// BOM (FR-3.2)
-	a.route("GET /api/v1/boms", a.listBoms)
-	a.route("POST /api/v1/boms", a.createBom)
-	a.route("POST /api/v1/boms/import", a.importBom)
-	a.route("GET /api/v1/boms/{id}", a.latestBom)
-	a.route("GET /api/v1/boms/{id}/versions", a.listBomVersions)
-	a.route("GET /api/v1/boms/{id}/versions/{ver}", a.getBom)
-	a.route("GET /api/v1/boms/{id}/versions/{ver}/export", a.exportBom)
-	a.route("POST /api/v1/boms/{id}/versions/{ver}/validate", a.validateBom)
-	a.route("POST /api/v1/boms/{id}/versions/{ver}/publish", a.publishBom)
-	a.route("POST /api/v1/boms/{id}/rollback", a.rollbackBom)
+	// BOM (FR-3.2). GET /boms/{id} is the terminal's latest-manifest read.
+	a.adminScope("GET /api/v1/boms", a.listBoms)
+	a.adminScope("POST /api/v1/boms", a.createBom)
+	a.adminScope("POST /api/v1/boms/import", a.importBom)
+	a.public("GET /api/v1/boms/{id}", a.latestBom)
+	a.adminScope("GET /api/v1/boms/{id}/versions", a.listBomVersions)
+	a.adminScope("GET /api/v1/boms/{id}/versions/{ver}", a.getBom)
+	a.adminScope("GET /api/v1/boms/{id}/versions/{ver}/export", a.exportBom)
+	a.adminScope("POST /api/v1/boms/{id}/versions/{ver}/validate", a.validateBom)
+	a.adminScope("POST /api/v1/boms/{id}/versions/{ver}/publish", a.publishBom)
+	a.adminScope("POST /api/v1/boms/{id}/rollback", a.rollbackBom)
 
-	// Nodes (FR-4)
-	a.route("POST /api/v1/nodes/token", a.issueToken)
-	a.route("GET /api/v1/nodes/install-info", a.installInfo)
-	a.route("GET /api/v1/nodes/token/{token}", a.tokenStatus)
+	// Nodes (FR-4). register/heartbeat/snapshot and the command poll are the
+	// agent contract and carry no credential; the fleet inventory is not.
+	a.adminScope("POST /api/v1/nodes/token", a.issueToken)
+	a.adminScope("GET /api/v1/nodes/install-info", a.installInfo)
+	a.adminScope("GET /api/v1/nodes/token/{token}", a.tokenStatus)
 	// SSH-assisted onboarding: probe confirms the host key before install.
-	a.route("POST /api/v1/nodes/ssh/probe", a.sshProbe)
-	a.route("POST /api/v1/nodes/ssh/install", a.sshInstall)
-	a.route("GET /api/v1/nodes/ssh/jobs/{id}", a.sshInstallStatus)
-	a.route("POST /api/v1/nodes/register", a.registerNode)
-	a.route("POST /api/v1/nodes/restore", a.restoreNode)
-	a.route("GET /api/v1/nodes", a.listNodes)
-	a.route("GET /api/v1/nodes/{id}", a.getNode)
-	a.route("PATCH /api/v1/nodes/{id}", a.patchNode)
-	a.route("DELETE /api/v1/nodes/{id}", a.deleteNode)
-	a.route("POST /api/v1/nodes/{id}/authorize", a.authorizeNode)
-	a.route("POST /api/v1/nodes/{id}/revoke", a.revokeNode)
-	a.route("POST /api/v1/nodes/{id}/heartbeat", a.heartbeat)
-	a.route("POST /api/v1/nodes/{id}/snapshot", a.snapshot)
-	a.route("POST /api/v1/nodes/{id}/commands", a.createCommand)
-	a.route("POST /api/v1/nodes/{id}/upgrade", a.nodeUpgrade)
-	a.route("POST /api/v1/nodes/{id}/devices/{hw}/activate", a.nodeDeviceActivate)
-	a.route("PATCH /api/v1/nodes/{id}/devices/{hw}", a.nodeDeviceRename)
-	a.route("GET /api/v1/nodes/{id}/devices/{hw}/dsp", a.nodeDeviceDSP)
-	a.route("PUT /api/v1/nodes/{id}/devices/{hw}/dsp", a.setNodeDeviceDSP)
-	a.route("PATCH /api/v1/nodes/{id}/devices/{hw}/dsd", a.setNodeDeviceDSDMode)
-	a.route("GET /api/v1/dsp/presets", a.dspPresets)
-	a.route("POST /api/v1/nodes/{id}/apt-sources/apply", a.applyAptSources)
+	a.adminScope("POST /api/v1/nodes/ssh/probe", a.sshProbe)
+	a.adminScope("POST /api/v1/nodes/ssh/install", a.sshInstall)
+	a.adminScope("GET /api/v1/nodes/ssh/jobs/{id}", a.sshInstallStatus)
+	a.public("POST /api/v1/nodes/register", a.registerNode)
+	a.adminScope("POST /api/v1/nodes/restore", a.restoreNode)
+	a.playScope("GET /api/v1/nodes", a.listNodes)
+	a.adminScope("GET /api/v1/nodes/{id}", a.getNode)
+	a.adminScope("PATCH /api/v1/nodes/{id}", a.patchNode)
+	a.adminScope("DELETE /api/v1/nodes/{id}", a.deleteNode)
+	a.adminScope("POST /api/v1/nodes/{id}/authorize", a.authorizeNode)
+	a.adminScope("POST /api/v1/nodes/{id}/revoke", a.revokeNode)
+	a.public("POST /api/v1/nodes/{id}/heartbeat", a.heartbeat)
+	a.public("POST /api/v1/nodes/{id}/snapshot", a.snapshot)
+	a.adminScope("POST /api/v1/nodes/{id}/commands", a.createCommand)
+	a.adminScope("POST /api/v1/nodes/{id}/upgrade", a.nodeUpgrade)
+	a.adminScope("POST /api/v1/nodes/{id}/devices/{hw}/activate", a.nodeDeviceActivate)
+	a.adminScope("PATCH /api/v1/nodes/{id}/devices/{hw}", a.nodeDeviceRename)
+	a.playScope("GET /api/v1/nodes/{id}/devices/{hw}/dsp", a.nodeDeviceDSP)
+	a.adminScope("PUT /api/v1/nodes/{id}/devices/{hw}/dsp", a.setNodeDeviceDSP)
+	a.adminScope("PATCH /api/v1/nodes/{id}/devices/{hw}/dsd", a.setNodeDeviceDSDMode)
+	a.playScope("GET /api/v1/dsp/presets", a.dspPresets)
+	a.adminScope("POST /api/v1/nodes/{id}/apt-sources/apply", a.applyAptSources)
 	// GET node sub-resources are dispatched through one single-segment wildcard
 	// instead of separate literal routes: a literal "/nodes/token/{token}" would
 	// otherwise ambiguity-conflict with "/nodes/{id}/apps" (and friends) because
 	// the literal and wildcard cross at different positions. The token route is
-	// strictly more specific, so it still wins for /nodes/token/{token}.
-	a.route("GET /api/v1/nodes/{id}/{sub}", a.nodeSubresource)
-	a.route("POST /api/v1/commands/{id}/result", a.commandResult)
+	// strictly more specific, so it still wins for /nodes/token/{token}. The
+	// wildcard itself cannot carry one blanket guard (the terminals poll three of
+	// these sub-resources anonymously), so nodeSubresource tiers each of them.
+	a.public("GET /api/v1/nodes/{id}/{sub}", a.nodeSubresource)
+	a.public("POST /api/v1/commands/{id}/result", a.commandResult)
 
 	// Agent console proxies (any method; GET is not audited).
-	a.route("/api/v1/nodes/{id}/console/{rest...}", a.consoleProxy)
-	a.route("/api/v1/nodes/{id}/local/api/{rest...}", a.localAPIProxy)
+	a.adminScope("/api/v1/nodes/{id}/console/{rest...}", a.consoleProxy)
+	a.adminScope("/api/v1/nodes/{id}/local/api/{rest...}", a.localAPIProxy)
 
-	// Jobs (FR-3.5 / FR-3.10)
-	a.route("POST /api/v1/jobs", a.createJob)
-	a.route("GET /api/v1/jobs", a.listJobs)
-	a.route("GET /api/v1/jobs/{id}", a.getJob)
-	a.route("POST /api/v1/jobs/{id}/advance", a.advanceJob)
-	a.route("POST /api/v1/jobs/{id}/phases", a.reportPhase)
-	a.route("POST /api/v1/jobs/{id}/rollback-complete", a.rollbackComplete)
+	// Jobs (FR-3.5 / FR-3.10): the agent advances and annotates its own jobs
+	// without a credential; starting one is an operator action.
+	a.adminScope("POST /api/v1/jobs", a.createJob)
+	a.public("GET /api/v1/jobs", a.listJobs)
+	a.public("GET /api/v1/jobs/{id}", a.getJob)
+	a.public("POST /api/v1/jobs/{id}/advance", a.advanceJob)
+	a.public("POST /api/v1/jobs/{id}/phases", a.reportPhase)
+	a.public("POST /api/v1/jobs/{id}/rollback-complete", a.rollbackComplete)
 
 	// License (FR-6)
-	a.route("GET /api/v1/license", a.getLicense)
-	a.route("GET /api/v1/license/receipt", a.getLicenseReceipt)
-	a.route("POST /api/v1/license/activate", a.activateLicense)
+	a.adminScope("GET /api/v1/license", a.getLicense)
+	a.adminScope("GET /api/v1/license/receipt", a.getLicenseReceipt)
+	a.adminScope("POST /api/v1/license/activate", a.activateLicense)
 
 	// Audit (FR-7.2)
-	a.route("GET /api/v1/audit", a.listAudit)
-	a.route("GET /api/v1/audit/export", a.exportAudit)
+	a.adminScope("GET /api/v1/audit", a.listAudit)
+	a.adminScope("GET /api/v1/audit/export", a.exportAudit)
 
 	// Alerts (FR-7.1)
-	a.route("GET /api/v1/alerts", a.listAlerts)
-	a.route("POST /api/v1/alerts/{id}/ack", a.ackAlert)
-	a.route("POST /api/v1/alerts/{id}/resolve", a.resolveAlert)
-	a.route("POST /api/v1/alerts/ack-all", a.ackAllAlerts)
-	a.route("POST /api/v1/alerts/scan", a.scanAlerts)
+	a.adminScope("GET /api/v1/alerts", a.listAlerts)
+	a.adminScope("POST /api/v1/alerts/{id}/ack", a.ackAlert)
+	a.adminScope("POST /api/v1/alerts/{id}/resolve", a.resolveAlert)
+	a.adminScope("POST /api/v1/alerts/ack-all", a.ackAllAlerts)
+	a.adminScope("POST /api/v1/alerts/scan", a.scanAlerts)
 
-	// GPG keys / trust root (NFR-S2)
-	a.route("GET /api/v1/keys", a.listKeys)
-	a.route("POST /api/v1/keys/import", a.importKey)
-	a.route("POST /api/v1/keys/{id}/trust-root", a.setTrustRoot)
-	a.route("GET /api/v1/keys/trust-root.asc", a.exportTrustRoot)
+	// GPG keys / trust root (NFR-S2). The trust root is the public half of the
+	// signing pair, so it stays downloadable without a session.
+	a.adminScope("GET /api/v1/keys", a.listKeys)
+	a.adminScope("POST /api/v1/keys/import", a.importKey)
+	a.adminScope("POST /api/v1/keys/{id}/trust-root", a.setTrustRoot)
+	a.public("GET /api/v1/keys/trust-root.asc", a.exportTrustRoot)
 
 	// Staged rollouts (FR-3.5)
-	a.route("GET /api/v1/rollouts", a.listRollouts)
-	a.route("POST /api/v1/rollouts", a.createRollout)
-	a.route("GET /api/v1/rollouts/{id}", a.getRollout)
-	a.route("POST /api/v1/rollouts/{id}/advance", a.advanceRollout)
-	a.route("DELETE /api/v1/rollouts/{id}", a.deleteRollout)
+	a.adminScope("GET /api/v1/rollouts", a.listRollouts)
+	a.adminScope("POST /api/v1/rollouts", a.createRollout)
+	a.adminScope("GET /api/v1/rollouts/{id}", a.getRollout)
+	a.adminScope("POST /api/v1/rollouts/{id}/advance", a.advanceRollout)
+	a.adminScope("DELETE /api/v1/rollouts/{id}", a.deleteRollout)
 
 	// Version convergence: server self-update + fleet auto-iteration.
-	a.route("GET /api/v1/update/status", a.updateStatus)
-	a.route("POST /api/v1/update/check", a.updateCheck)
-	a.route("POST /api/v1/update/apply", a.updateApply)
-	a.route("POST /api/v1/update/auto", a.updateAuto)
-	a.route("GET /api/v1/update/fleet", a.updateFleet)
-	a.route("POST /api/v1/update/fleet/policy", a.updateFleetPolicy)
-	a.route("POST /api/v1/update/fleet/converge", a.updateFleetConverge)
-	a.route("POST /api/v1/update/fleet/{id}/retry", a.updateFleetRetry)
+	a.adminScope("GET /api/v1/update/status", a.updateStatus)
+	a.adminScope("POST /api/v1/update/check", a.updateCheck)
+	a.adminScope("POST /api/v1/update/apply", a.updateApply)
+	a.adminScope("POST /api/v1/update/auto", a.updateAuto)
+	a.adminScope("GET /api/v1/update/fleet", a.updateFleet)
+	a.adminScope("POST /api/v1/update/fleet/policy", a.updateFleetPolicy)
+	a.adminScope("POST /api/v1/update/fleet/converge", a.updateFleetConverge)
+	a.adminScope("POST /api/v1/update/fleet/{id}/retry", a.updateFleetRetry)
 
-	// Media library: SMB mounts + scanned tracks (Zephyr HiFi Kit).
-	a.route("GET /api/v1/mounts", a.listMounts)
-	a.route("POST /api/v1/mounts", a.addMount)
-	a.route("GET /api/v1/mounts/{id}", a.getMount)
-	a.route("PATCH /api/v1/mounts/{id}", a.patchMount)
-	a.route("POST /api/v1/mounts/{id}/test", a.testMount)
-	a.route("DELETE /api/v1/mounts/{id}", a.withLibraryMaintenance(a.deleteMount))
-	a.route("POST /api/v1/mounts/{id}/mount", a.mountShare)
-	a.route("POST /api/v1/mounts/{id}/unmount", a.unmountShare)
-	a.route("POST /api/v1/mounts/{id}/scan", a.scanMount)
-	a.route("GET /api/v1/mounts/{id}/scan/progress", a.scanProgress)
-	a.route("POST /api/v1/mounts/{id}/archive", a.archiveMount)
-	a.route("GET /api/v1/library/browse", a.browseLibrary)
-	a.route("GET /api/v1/library/related", a.relatedAlbums)
-	a.route("GET /api/v1/library/select", a.selectLibraryTracks)
-	a.route("GET /api/v1/library/artist-index", a.artistIndex)
-	a.route("GET /api/v1/tracks", a.listTracks)
-	a.route("GET /api/v1/tracks/{id}", a.getTrack)
-	a.route("GET /api/v1/tracks/{id}/lyrics", a.getTrackLyrics)
-	a.route("GET /api/v1/covers/{hash}", a.getCover)
-	a.route("GET /api/v1/covers/{hash}/{size}", a.getCoverSized)
+	// Media library: SMB mounts are operator configuration, the scanned catalog
+	// is what a paired player reads.
+	a.adminScope("GET /api/v1/mounts", a.listMounts)
+	a.adminScope("POST /api/v1/mounts", a.addMount)
+	a.adminScope("GET /api/v1/mounts/{id}", a.getMount)
+	a.adminScope("PATCH /api/v1/mounts/{id}", a.patchMount)
+	a.adminScope("POST /api/v1/mounts/{id}/test", a.testMount)
+	a.adminScope("DELETE /api/v1/mounts/{id}", a.withLibraryMaintenance(a.deleteMount))
+	a.adminScope("POST /api/v1/mounts/{id}/mount", a.mountShare)
+	a.adminScope("POST /api/v1/mounts/{id}/unmount", a.unmountShare)
+	a.adminScope("POST /api/v1/mounts/{id}/scan", a.scanMount)
+	a.adminScope("GET /api/v1/mounts/{id}/scan/progress", a.scanProgress)
+	a.adminScope("POST /api/v1/mounts/{id}/archive", a.archiveMount)
+	a.playScope("GET /api/v1/library/browse", a.browseLibrary)
+	a.playScope("GET /api/v1/library/related", a.relatedAlbums)
+	a.playScope("GET /api/v1/library/select", a.selectLibraryTracks)
+	a.playScope("GET /api/v1/library/artist-index", a.artistIndex)
+	a.playScope("GET /api/v1/tracks", a.listTracks)
+	a.playScope("GET /api/v1/tracks/{id}", a.getTrack)
+	a.public("GET /api/v1/tracks/{id}/lyrics", a.getTrackLyrics)
+	// Terminals render album art straight from the server, so cover bytes stay
+	// open; the hashes are content-addressed and expose nothing on their own.
+	a.public("GET /api/v1/covers/{hash}", a.getCover)
+	a.public("GET /api/v1/covers/{hash}/{size}", a.getCoverSized)
 
-	// ZAT push playback to terminals. GET play status is dispatched through the
-	// {sub} wildcard below: a literal "/nodes/{id}/play" would ambiguity-conflict
-	// with "/nodes/token/{token}" (neither is a subset of the other).
-	// ZAT push playback and per-device queues.
-	a.route("GET /api/v1/playback/devices", a.listPlaybackDevices)
-	a.route("POST /api/v1/playback/handoff", a.playbackHandoff)
-	a.route("POST /api/v1/nodes/{id}/play", a.playTrack)
-	a.route("POST /api/v1/nodes/{id}/stop", a.stopPlay)
-	a.route("POST /api/v1/nodes/{id}/pause", a.pausePlay)
-	a.route("POST /api/v1/nodes/{id}/resume", a.resumePlay)
-	a.route("POST /api/v1/nodes/{id}/seek", a.seekPlay)
-	a.route("POST /api/v1/nodes/{id}/volume", a.setNodeVolume)
-	a.route("POST /api/v1/nodes/{id}/device", a.setNodeDevice)
+	// ZAT push playback and per-device queues. queue/next, prev and jump are
+	// public because the terminal drives them from its own local UI, and GET
+	// play/queue are polled by the agent; everything else here is the console.
+	a.playScope("GET /api/v1/playback/devices", a.listPlaybackDevices)
+	a.playScope("POST /api/v1/playback/handoff", a.playbackHandoff)
+	a.playScope("POST /api/v1/nodes/{id}/play", a.playTrack)
+	a.playScope("POST /api/v1/nodes/{id}/stop", a.stopPlay)
+	a.playScope("POST /api/v1/nodes/{id}/pause", a.pausePlay)
+	a.playScope("POST /api/v1/nodes/{id}/resume", a.resumePlay)
+	a.playScope("POST /api/v1/nodes/{id}/seek", a.seekPlay)
+	a.playScope("POST /api/v1/nodes/{id}/volume", a.setNodeVolume)
+	a.playScope("POST /api/v1/nodes/{id}/device", a.setNodeDevice)
 	// Sleep timer stops playback at a deadline; per-node and persisted.
-	a.route("PUT /api/v1/nodes/{id}/sleep", a.setSleepTimer)
-	a.route("DELETE /api/v1/nodes/{id}/sleep", a.cancelSleepTimer)
+	a.playScope("PUT /api/v1/nodes/{id}/sleep", a.setSleepTimer)
+	a.playScope("DELETE /api/v1/nodes/{id}/sleep", a.cancelSleepTimer)
 	// Per-node playback queue (GET goes through the {sub} wildcard).
-	a.route("PUT /api/v1/nodes/{id}/queue", a.setNodeQueue)
-	a.route("POST /api/v1/nodes/{id}/queue/enqueue", a.enqueueTrack)
-	a.route("POST /api/v1/nodes/{id}/queue/batch", a.enqueueTracks)
-	a.route("POST /api/v1/nodes/{id}/queue/next", a.queueNext)
-	a.route("POST /api/v1/nodes/{id}/queue/prev", a.queuePrev)
-	a.route("POST /api/v1/nodes/{id}/queue/jump", a.queueJump)
-	a.route("POST /api/v1/nodes/{id}/queue/mode", a.setQueueMode)
-	a.route("POST /api/v1/nodes/{id}/server-endpoint", a.pushServerEndpoint)
+	a.playScope("PUT /api/v1/nodes/{id}/queue", a.setNodeQueue)
+	a.playScope("POST /api/v1/nodes/{id}/queue/enqueue", a.enqueueTrack)
+	a.playScope("POST /api/v1/nodes/{id}/queue/batch", a.enqueueTracks)
+	a.public("POST /api/v1/nodes/{id}/queue/next", a.queueNext)
+	a.public("POST /api/v1/nodes/{id}/queue/prev", a.queuePrev)
+	a.public("POST /api/v1/nodes/{id}/queue/jump", a.queueJump)
+	a.playScope("POST /api/v1/nodes/{id}/queue/mode", a.setQueueMode)
+	a.adminScope("POST /api/v1/nodes/{id}/server-endpoint", a.pushServerEndpoint)
 
 	// Playlists + play history (music-centric console).
-	a.route("GET /api/v1/history", a.listHistory)
-	a.route("GET /api/v1/listening", a.listListening)
-	a.route("GET /api/v1/favorites", a.listFavorites)
-	a.route("GET /api/v1/favorites/albums", a.listFavoriteAlbums)
-	a.route("GET /api/v1/favorites/state", a.favoriteState)
-	a.route("PUT /api/v1/favorites", a.saveFavorite)
-	a.route("DELETE /api/v1/favorites", a.deleteFavorite)
-	a.route("GET /api/v1/playlists", a.listPlaylists)
-	a.route("POST /api/v1/playlists", a.createPlaylist)
-	a.route("GET /api/v1/playlists/{id}", a.getPlaylist)
-	a.route("PATCH /api/v1/playlists/{id}", a.renamePlaylist)
-	a.route("DELETE /api/v1/playlists/{id}", a.deletePlaylist)
-	a.route("POST /api/v1/playlists/{id}/items", a.addPlaylistItems)
-	a.route("PUT /api/v1/playlists/{id}/items", a.setPlaylistItems)
-	a.route("DELETE /api/v1/playlists/{id}/items/{pos}", a.removePlaylistItem)
-	a.route("POST /api/v1/playlists/{id}/push", a.pushPlaylist)
+	a.playScope("GET /api/v1/history", a.listHistory)
+	a.playScope("GET /api/v1/listening", a.listListening)
+	a.playScope("GET /api/v1/favorites", a.listFavorites)
+	a.playScope("GET /api/v1/favorites/albums", a.listFavoriteAlbums)
+	a.playScope("GET /api/v1/favorites/state", a.favoriteState)
+	a.playScope("PUT /api/v1/favorites", a.saveFavorite)
+	a.playScope("DELETE /api/v1/favorites", a.deleteFavorite)
+	a.playScope("GET /api/v1/playlists", a.listPlaylists)
+	a.playScope("POST /api/v1/playlists", a.createPlaylist)
+	a.playScope("GET /api/v1/playlists/{id}", a.getPlaylist)
+	a.playScope("PATCH /api/v1/playlists/{id}", a.renamePlaylist)
+	a.playScope("DELETE /api/v1/playlists/{id}", a.deletePlaylist)
+	a.playScope("POST /api/v1/playlists/{id}/items", a.addPlaylistItems)
+	a.playScope("PUT /api/v1/playlists/{id}/items", a.setPlaylistItems)
+	a.playScope("DELETE /api/v1/playlists/{id}/items/{pos}", a.removePlaylistItem)
+	a.playScope("POST /api/v1/playlists/{id}/push", a.pushPlaylist)
 
-	// Root-level distribution downloads and self metrics.
-	a.route("GET /dl/{name}", a.downloadDist)
-	a.route("GET /metrics/server", a.serverMetrics)
+	// Root-level distribution downloads and self metrics. /metrics/server sits
+	// outside /api/v1, so the session cookie (Path=/api/v1) cannot reach it; it is
+	// the operator curl endpoint documented in INSTALL.md and carries no library,
+	// node-identity or credential data.
+	a.public("GET /dl/{name}", a.downloadDist)
+	a.public("GET /metrics/server", a.serverMetrics)
 }
 
 func (a *API) health(w http.ResponseWriter, _ *http.Request) {

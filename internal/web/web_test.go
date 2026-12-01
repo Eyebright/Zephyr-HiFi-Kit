@@ -30,7 +30,7 @@ func TestServesIndex(t *testing.T) {
 		t.Fatalf("index shell missing expected markers")
 	}
 	previous := -1
-	for _, script := range []string{"i18n.js", "i18n-app.js", "i18n-settings.js", "i18n-features.js", "i18n-errors.js", "app.js", "library-browser.js", "settings.js", "experience.js", "favorites.js", "terminal-center.js", "terminal-install.js"} {
+	for _, script := range []string{"i18n.js", "i18n-app.js", "i18n-settings.js", "i18n-features.js", "i18n-errors.js", "app.js", "library-browser.js", "settings.js", "experience.js", "favorites.js", "terminal-center.js", "terminal-install.js", "play-access.js"} {
 		marker := `<script src="/` + script + `"></script>`
 		at := strings.Index(body, marker)
 		if at <= previous || strings.Count(body, marker) != 1 {
@@ -60,9 +60,19 @@ func TestIndexHasGlobalPlayerBarRoot(t *testing.T) {
 	}
 }
 
+func TestIndexMountsPairingGate(t *testing.T) {
+	body := get(t, Handler(), "/").Body.String()
+	if count := strings.Count(body, `id="pair-gate-root"`); count != 1 {
+		t.Fatalf("index has %d pairing gate roots, want exactly one", count)
+	}
+	if !strings.Contains(body, `<script src="/play-access.js"></script>`) || !strings.Contains(body, `<link rel="stylesheet" href="/play-access.css">`) {
+		t.Fatal("index must load the playback access tier assets")
+	}
+}
+
 func TestServesAssets(t *testing.T) {
 	h := Handler()
-	for _, p := range []string{"/i18n.js", "/i18n-app.js", "/i18n-settings.js", "/i18n-features.js", "/i18n-errors.js", "/style.css", "/app.js", "/library-browser.js", "/library-browser.css", "/settings.js", "/settings.css", "/experience.js", "/experience.css", "/favorites.js", "/favorites.css", "/terminal-center.js", "/terminal-center.css", "/terminal-install.js"} {
+	for _, p := range []string{"/i18n.js", "/i18n-app.js", "/i18n-settings.js", "/i18n-features.js", "/i18n-errors.js", "/style.css", "/app.js", "/library-browser.js", "/library-browser.css", "/settings.js", "/settings.css", "/experience.js", "/experience.css", "/favorites.js", "/favorites.css", "/terminal-center.js", "/terminal-center.css", "/terminal-install.js", "/play-access.js", "/play-access.css"} {
 		rec := get(t, h, p)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("%s status = %d, want 200", p, rec.Code)

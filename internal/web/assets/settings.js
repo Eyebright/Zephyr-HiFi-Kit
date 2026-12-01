@@ -55,6 +55,7 @@ const SETTINGS_SECTIONS = settingsTranslatedList([
   ["authorization", "授权信息", "shield"],
   ["folders", "音乐文件夹", "folder"],
   ["devices", "音频设备", "speaker"],
+  ["playback", "播放授权", "wifi"],
   ["packages", "软件包与源", "box"],
   ["maintenance", "备份与维护", "database"],
   ["about", "关于我们", "info"]
@@ -191,6 +192,7 @@ function settingsSectionShell(id = SETTINGS.section) {
     case "maintenance": return settingsMaintenanceShell();
     case "about": return settingsAboutShell();
     case "devices": return typeof shellNodes === "function" ? shellNodes() : settingsNote("音频设备界面尚未加载，请刷新页面。", "warn");
+    case "playback": return typeof playAuthShell === "function" ? playAuthShell() : settingsNote("播放授权界面尚未加载，请刷新页面。", "warn");
     default: return settingsFoldersShell();
   }
 }
@@ -209,7 +211,7 @@ function settingsPaintSession() {
     return;
   }
   if (session.authenticated) {
-    el.innerHTML = settingsHTML`<div class="settings-card-head"><h3>${icon("unlock", 17)} 管理员已解锁</h3>${settingsBadge("会话已认证", "ok")}</div><p>离开共享电脑前请锁定。</p>${settingsButton("settings-logout", SETTINGS.authBusy ? "正在锁定…" : "锁定管理员", { blocked: SETTINGS.authBusy, icon: "lock" })}`;
+    el.innerHTML = settingsHTML`<div class="settings-card-head"><h3>${icon("unlock", 17)} 管理员已解锁</h3>${settingsBadge("会话已认证", "ok")}</div><p>离开共享电脑前请锁定。</p>${settingsNote("在服务端本机通过 localhost 打开控制台会自动解锁管理员，不会要求输入密码；其他设备需要管理员密码，或只在设置页授予播放配对。", "info")}${settingsButton("settings-logout", SETTINGS.authBusy ? "正在锁定…" : "锁定管理员", { blocked: SETTINGS.authBusy, icon: "lock" })}`;
     return;
   }
   const setup = !session.configured, canSubmit = session.secure_context && (!setup || session.can_setup);
@@ -236,6 +238,9 @@ async function settingsRefreshSession(duringAuth = false) {
     SETTINGS.sessionError = e.status === 404 ? "管理员接口尚不可用，请确认服务端已更新。" : "无法确认管理员会话，请检查连接后重试。";
   }
   if (settingsHere()) { settingsPaintSession(); settingsApplyAccess(); }
+  // The playback gate depends on the fresh play/local flags, so it is evaluated
+  // here rather than at each call site.
+  if (typeof pairEvaluate === "function") pairEvaluate();
   if (typeof experienceSessionChanged === "function") experienceSessionChanged();
   return SETTINGS.session;
 }
@@ -328,6 +333,7 @@ async function refreshSettings() {
   // Register before awaiting so a late response cannot restart a stopped view poll.
   poll("view:server-update", () => { if (settingsHere()) return refreshUpdateLive(); }, 4000);
   poll("view:devices", () => { if (settingsHere() && SETTINGS.section === "devices" && typeof refreshTerminalCenter === "function") return refreshTerminalCenter(); }, 4000);
+  poll("view:playback", () => { if (settingsHere() && SETTINGS.section === "playback" && typeof refreshPlayGrants === "function" && !playAuthBusy()) return refreshPlayGrants(); }, 5000);
   const loaders = [
     () => typeof refreshExperienceProfile === "function" ? refreshExperienceProfile(current) : null,
     () => refreshKeys(),
@@ -335,7 +341,8 @@ async function refreshSettings() {
     () => settingsRefreshFolders(current),
     () => settingsRefreshMaintenance(current),
     () => $("#settings-content-about") ? refreshUpdate() : null,
-    () => typeof refreshTerminalCenter === "function" ? refreshTerminalCenter() : null
+    () => typeof refreshTerminalCenter === "function" ? refreshTerminalCenter() : null,
+    () => typeof refreshPlayGrants === "function" ? refreshPlayGrants(current) : null
   ];
   const results = await Promise.allSettled(loaders.map(async run => run()));
   if (!current()) return;

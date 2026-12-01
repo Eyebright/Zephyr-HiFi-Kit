@@ -99,6 +99,8 @@ systemctl restart "$UNIT"
 sleep 1
 systemctl --no-pager --full status "$UNIT" 2>/dev/null || true
 
-log "完成。服务端监听 :8080，签名模式 enforce。"
+log "完成。服务端监听 :8080，管理控制台 https :8443（跟随 HIFIHUB_LISTEN 的绑定地址），签名模式 enforce。"
 log "健康检查：curl -s http://127.0.0.1:8080/api/v1/health"
+log "有浏览器的主机：本机打开 http://localhost:8080/ 完成管理员初始化。"
+log "无浏览器的主机：hifihub-server admin init 走本机控制套接字，admin cert show 打印需要核对的证书指纹。"
 log "下一步：导入签名公钥 -> 上传已签名制品 -> 签发终端注册令牌（见 INSTALL.md）。"

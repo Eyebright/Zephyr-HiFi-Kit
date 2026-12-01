@@ -1118,6 +1118,43 @@ test("library track and album push use only activated online devices", async t =
   assert.equal(h.el("tp-go").disabled, true);
 });
 
+test("push dialog footer drops cancel and keeps every action icon-first", async t => {
+  const h = harness(t); await h.live();
+  await h.run("openPushPicker({trackIDs:['song-a'],track:{id:'song-a',title:'A',decodable:true}})");
+  const foot = h.document.querySelector(".modal-foot");
+  assert.ok(foot, "推送播放弹框仍保留底部操作行");
+  assert.equal(foot.querySelectorAll("button").filter(b => b.dataset.act === "modal-close").length, 0, "取消按钮去掉后只剩标题栏的 ✕ 关闭");
+  for (const [id, key] of [["tp-next", "m810"], ["tp-enq", "m811"], ["tp-go", "m809"]]) {
+    const btn = h.el(id);
+    assert.equal(btn.closest(".modal-foot"), foot, id + " 留在底部操作行");
+    assert.ok(btn.querySelector("svg"), id + " 必须自带图标");
+    assert.ok(btn.querySelector(".btn-label"), id + " 的文字要能单独收起");
+    assert.equal(btn.getAttribute("title"), h.run(`appH('${key}')`), id + " 只剩图标时靠 title 说明");
+  }
+});
+
+test("adding tracks to a playlist remembers which tracks were picked", async t => {
+  const h = harness(t); await h.live(); h.run("S.view='nodes'");
+  h.override = (method, route) => {
+    if (method === "GET" && route === "/playlists") return [{ id: "pl", name: "Road", count: 1 }];
+    if (method === "POST" && route === "/playlists/pl/items") return { ok: true };
+    if (method === "POST" && route === "/playlists") return { id: "pl2", name: "Fresh" };
+    if (method === "POST" && route === "/playlists/pl2/items") return { ok: true };
+    return undefined;
+  };
+  await h.run("openPlPicker(['song-a','song-b'])");
+  assert.match(h.el("pp-body").innerHTML, /Road/, "已有播放列表要列出来");
+  h.calls.length = 0;
+  await h.run("ACT['pl-pick']({ id: 'pl' })");
+  assert.deepEqual((h.calls.find(c => c.route === "/playlists/pl/items") || {}).body, { track_ids: ["song-a", "song-b"] }, "加入的是打开选择器时选中的那些曲目");
+  await h.run("openPlPicker(['song-c'])");
+  await h.run("ACT['pl-pick-new']()");
+  assert.deepEqual(h.json("PLNEW.ids"), ["song-c"], "新建列表要带走同一份选中");
+  h.el("pln-name").value = "Fresh";
+  await h.run("ACT['pl-new-submit']()");
+  assert.deepEqual((h.calls.find(c => c.route === "/playlists/pl2/items") || {}).body, { track_ids: ["song-c"] }, "新建之后立刻写入选中曲目");
+});
+
 test("per-device EQ panel loads, edits, saves and bypasses bit-perfect independently", async t => {
   const h = harness(t); await h.live();
   const presets = [

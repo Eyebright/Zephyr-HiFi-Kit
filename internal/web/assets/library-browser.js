@@ -238,10 +238,8 @@ function lbArtistPager(page, pages, total, size) {
 function lbTrackRow(item, index) {
   const t = item.track;
   if (!t) return "";
-  const check = t.decodable ? `<label class="check" title="${esc(lbT("libSelectTrack"))}"><input type="checkbox" data-change="lb-select" data-id="${esc(t.id)}" aria-label="${esc(lbT("libSelectTrack"))}" ${LB.sel.has(t.id) ? "checked" : ""}><span class="box"></span></label>` : `<span class="lb-check-space"></span>`;
-  const badges = [t.mqa ? (typeof codecMark === "function" ? codecMark("mqa", "MQA") : "MQA") : "", t.codec === "dsd" ? (typeof codecMark === "function" ? codecMark("dsd", "DSD") : "DSD") : "", t.cue_end ? badge("CUE", "gold") : ""].filter(Boolean).join(" ");
-  const sub = [t.codec || "?", t.rate ? (typeof appFixed === "function" ? appFixed(t.rate / 1000, 1) : String(Math.round(t.rate / 100) / 10)) + " kHz" : "", t.duration_ms ? fmtDur(t.duration_ms) : ""].filter(Boolean).join(" · ");
-  return `<div class="q-row ${LB.sel.has(t.id) ? "selected" : ""}">${check}<span class="q-idx mono">${index + 1}</span><span class="q-info"><span class="q-title truncate">${esc(t.title || lbT("unknownTrack"))}${badges ? " " + badges : ""}</span><span class="q-sub txt-faint">${esc(sub)}</span></span><span class="q-acts"><button class="btn xs ghost" data-act="lb-pick" data-index="${index}" data-mode="playlist" title="${esc(lbT("libAddPlaylist"))}">${icon("layers", 12)}</button><button class="btn xs ghost" data-act="lb-pick" data-index="${index}" data-mode="play" ${t.decodable ? "" : "disabled"} title="${esc(lbT("libPush"))}">${icon("send", 12)}</button></span></div>`;
+  const actions = `<button class="btn xs ghost" data-act="lb-pick" data-index="${index}" data-mode="playlist" title="${esc(lbT("libAddPlaylist"))}">${icon("layers", 12)}</button><button class="btn xs ghost" data-act="lb-pick" data-index="${index}" data-mode="play" ${t.decodable ? "" : "disabled"} title="${esc(lbT("libPush"))}">${icon("send", 12)}</button>`;
+  return trackRow(t, index, { isSelected: x => LB.sel.has(x.id), selectEvent: "lb-select", selectLabel: lbT("libSelectTrack"), unknownTitle: lbT("unknownTrack"), actions });
 }
 
 function lbBulkBar() {

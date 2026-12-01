@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -43,6 +44,13 @@ import (
 )
 
 func main() {
+	// "hifihub-server admin ..." manages a running instance over the control socket.
+	// It must be dispatched before any boot work, or the CLI would open a second
+	// database handle and contend with the service for its own channels.
+	if len(os.Args) > 1 && os.Args[1] == "admin" {
+		os.Exit(adminMain(os.Args[2:]))
+	}
+
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	slog.SetDefault(logger)
 
@@ -183,9 +191,36 @@ func main() {
 	root.Handle("/metrics/", a.Handler())
 	root.Handle("/", web.Handler())
 
+	// Console transports. Both are optional: a failure here must not stop the
+	// plain listener, because on a single-host install the loopback path is still
+	// the documented way in.
+	console, err := openConsoleTLS(cfg, root)
+	if err != nil {
+		logger.Error("console https listener unavailable, administrator access stays loopback-only",
+			"addr", cfg.HTTPSAddr, "err", err)
+	}
+	// The fingerprint is what the CLI prints and what the settings page shows, so a
+	// user can compare it against the browser warning before trusting the leaf.
+	if console != nil {
+		a.SetConsoleTLS(console.cert)
+	}
+	// Only the socket carries the local-channel mark: it is the one transport where
+	// an operator who has lost the password can still prove control of the host.
+	control, err := openControlSocket(cfg, api.LocalAdminChannel(root))
+	if err != nil {
+		logger.Warn("control socket unavailable, the on-host admin CLI cannot reach this instance",
+			"socket", cfg.ControlSocket, "err", err)
+	}
+	// The redirect is only installed once a TLS listener actually exists, so a
+	// browser is never sent to a port that refuses connections.
+	plain := http.Handler(root)
+	if console != nil && cfg.RedirectHTTPS {
+		plain = api.BrowserHTTPSRedirect(cfg)(root)
+	}
+
 	srv := &http.Server{
 		Addr:              cfg.ListenAddr,
-		Handler:           root,
+		Handler:           plain,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
@@ -230,12 +265,46 @@ func main() {
 		}
 	}()
 
+	if console != nil {
+		go func() {
+			logger.Info("console https listening",
+				"addr", console.ln.Addr().String(),
+				"source", console.cert.Source,
+				"expires", console.cert.NotAfter.Format(time.RFC3339),
+				"sha256", console.cert.Fingerprint,
+				"urls", strings.Join(consoleEndpoints(cfg), " "))
+			if err := console.serve(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				logger.Error("console https server", "err", err)
+				stop()
+			}
+		}()
+	}
+	if control != nil {
+		go func() {
+			logger.Info("control socket listening", "socket", control.path)
+			if err := control.serve(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				logger.Error("control socket server", "err", err)
+				stop()
+			}
+		}()
+	}
+
 	<-ctx.Done()
 	logger.Info("shutting down")
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		logger.Error("shutdown", "err", err)
+	}
+	if console != nil {
+		if err := console.shutdown(shutdownCtx); err != nil {
+			logger.Error("console shutdown", "err", err)
+		}
+	}
+	if control != nil {
+		if err := control.shutdown(shutdownCtx); err != nil {
+			logger.Error("control socket shutdown", "err", err)
+		}
 	}
 }
 

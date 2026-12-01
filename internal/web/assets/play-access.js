@@ -1,0 +1,269 @@
+"use strict";
+
+/* Playback access tier: the pairing gate an un-granted device sees, and the
+   administrator's grants panel. A play grant is playback-only by construction;
+   nothing here can reach a management endpoint. */
+const PAIR = {
+  mode: "idle", code: "", codeDraft: "", expiresAt: 0, busy: false, note: "", seq: 0,
+  view: null, loadError: "", refreshSeq: 0, rename: "", renameValue: ""
+};
+
+function pairRoot() { return $("#pair-gate-root"); }
+// Only an explicit "play: false, local: false" from a current server may raise
+// the gate; an older server omits both fields and must not lock anyone out.
+function pairNeeded() {
+  const s = SETTINGS.session;
+  return !!s && s.authenticated !== true && s.play === false && s.local === false;
+}
+function pairRemainingText() {
+  const left = PAIR.expiresAt ? PAIR.expiresAt - Math.floor(Date.now() / 1000) : 0;
+  if (left <= 0) return settingsT("配对码已失效，请重新申请。");
+  return settingsT("{min} 分 {sec} 秒后失效", { min: Math.floor(left / 60), sec: String(left % 60).padStart(2, "0") });
+}
+function pairMarkup() {
+  const pending = PAIR.mode === "pending";
+  return settingsHTML`<div class="pair-gate" role="dialog" aria-modal="true" aria-label="${esc(settingsT("播放授权"))}">
+    <div class="pair-card">
+      <div class="pair-mark">${icon("wifi", 24)}</div>
+      <h2>${esc(settingsT("这台设备还没有播放授权"))}</h2>
+      <p>${esc(settingsT("点击申请配对，然后到服务端本机的管理控制台输入下方配对码批准一次。批准后可长期控制播放，无需管理员密码。"))}</p>
+      ${pending && PAIR.code ? settingsHTML`<div class="pair-code mono" aria-label="${esc(settingsT("配对码"))}">${esc(Array.from(PAIR.code).join(" "))}</div>` : ""}
+      ${pending && !PAIR.code ? settingsNote(settingsT("已提交的配对请求正在等待服务端本机批准。"), "info") : ""}
+      ${pending && PAIR.expiresAt ? settingsHTML`<div class="pair-count" data-pair-count>${esc(pairRemainingText())}</div>` : ""}
+      ${PAIR.note ? settingsNote(PAIR.note, "warn") : ""}
+      <div class="pair-actions">${pending ? settingsButton("pair-cancel", "取消申请") : settingsButton("pair-request", PAIR.busy ? "正在申请…" : "申请配对", { className: "primary", blocked: PAIR.busy })}${settingsButton("pair-recheck", "重新检查授权")}</div>
+    </div>
+  </div>`;
+}
+function pairPaint() {
+  const root = pairRoot();
+  if (!root) return;
+  const active = pairNeeded();
+  root.innerHTML = active ? pairMarkup() : "";
+  if (!document.body) return;
+  document.body.classList.toggle("pair-gated", active);
+  // The bell counts management alerts, so it belongs to the administrator tier; a play
+  // session gets the console without an icon that can only ever show a denial.
+  const s = SETTINGS.session;
+  document.body.classList.toggle("play-tier", !!s && s.authenticated !== true);
+}
+function pairWatch() { poll("pair:gate", pairTick, 2000); }
+function pairEvaluate() {
+  if (!pairNeeded()) {
+    if (PAIR.mode !== "idle") stopPoll("pair:gate");
+    PAIR.mode = "idle"; PAIR.code = ""; PAIR.expiresAt = 0; PAIR.note = "";
+    pairPaint();
+    return;
+  }
+  PAIR.mode = PAIR.code ? "pending" : "idle";
+  pairPaint();
+  if (PAIR.mode === "pending") { pairWatch(); return; }
+  // A reload loses the code but not the pairing cookie, so ask the server once
+  // whether a request is still in flight or was approved while we were away.
+  return pairResume();
+}
+async function pairResume() {
+  const seq = PAIR.seq;
+  let r = null;
+  try { r = await api("GET", "/play/pair"); } catch (e) { return; }
+  if (seq !== PAIR.seq || !pairNeeded()) return;
+  const state = r && r.state;
+  if (state === "granted") { await pairGranted(true); return; }
+  if (state !== "pending") return;
+  PAIR.code = ""; PAIR.expiresAt = Number(r.expires_at) || 0; PAIR.mode = "pending";
+  pairPaint(); pairWatch();
+}
+// A 401 from any play-scoped endpoint is the authoritative signal that this
+// device has no grant, so the gate replaces the error card.
+function pairRequire() {
+  stopPrefix("view:");
+  const v = $("#view");
+  if (v) v.innerHTML = `<div class="card">${empty("wifi", settingsT("正在等待播放授权…"))}</div>`;
+  PAIR.mode = PAIR.code ? "pending" : "idle";
+  pairPaint();
+  if (PAIR.mode === "pending") pairWatch();
+}
+// A cached session can still claim a grant that was just revoked, so the server
+// gets one chance to correct it before the ordinary error card is rendered.
+async function pairDenied(renderCard) {
+  if (pairNeeded()) { pairRequire(); return; }
+  await settingsRefreshSession();
+  if (pairNeeded()) { pairRequire(); return; }
+  renderCard();
+}
+async function pairRequest() {
+  if (PAIR.busy) return;
+  PAIR.busy = true; PAIR.note = ""; pairPaint();
+  const seq = ++PAIR.seq;
+  try {
+    const r = await api("POST", "/play/pair", {});
+    const code = String(r && r.code || "");
+    if (!/^\d{6}$/.test(code)) throw new Error(settingsT("服务端未返回配对码，请稍后重试。"));
+    if (seq !== PAIR.seq) return;
+    PAIR.code = code; PAIR.expiresAt = Number(r.expires_at) || 0; PAIR.mode = "pending";
+    pairPaint(); pairWatch();
+  } catch (e) {
+    if (seq !== PAIR.seq) return;
+    PAIR.mode = "idle"; PAIR.code = ""; PAIR.expiresAt = 0;
+    PAIR.note = e.message || "无法创建配对请求，请稍后重试。";
+  } finally {
+    PAIR.busy = false; pairPaint();
+  }
+}
+async function pairCancel() {
+  PAIR.seq++;
+  stopPoll("pair:gate");
+  try { await api("POST", "/play/pair/cancel", {}); } catch (e) { /* local state is cleared either way */ }
+  PAIR.mode = "idle"; PAIR.code = ""; PAIR.expiresAt = 0; PAIR.note = "";
+  pairPaint();
+}
+async function pairTick() {
+  if (PAIR.mode !== "pending") return;
+  let r = null;
+  try { r = await api("GET", "/play/pair"); } catch (e) { return; }
+  if (PAIR.mode !== "pending") return;
+  const state = r && r.state;
+  if (state === "granted") { await pairGranted(false); return; }
+  if (state === "pending") {
+    if (r.expires_at) PAIR.expiresAt = Number(r.expires_at);
+    const cell = $("[data-pair-count]");
+    if (cell) cell.textContent = pairRemainingText(); else pairPaint();
+    return;
+  }
+  stopPoll("pair:gate");
+  PAIR.mode = "idle"; PAIR.code = ""; PAIR.expiresAt = 0;
+  PAIR.note = "配对请求已失效，请重新申请。";
+  pairPaint();
+}
+async function pairGranted(silent) {
+  stopPoll("pair:gate"); PAIR.seq++;
+  PAIR.mode = "granted"; PAIR.code = ""; PAIR.expiresAt = 0; PAIR.note = "";
+  await settingsRefreshSession();
+  pairPaint();
+  if (!silent) settingsToast("已获授权，可以开始播放", "ok");
+  setView(S.view || "overview");
+}
+async function pairRecheck() {
+  await settingsRefreshSession();
+  if (pairNeeded()) { settingsToast("尚未获得播放授权，请先申请配对。", "warn"); return; }
+  await pairGranted(true);
+}
+
+/* ---------- administrator grants panel ---------- */
+function playAuthPending() {
+  const list = PAIR.view && PAIR.view.pending || [];
+  if (!list.length) return settingsNote("当前没有等待批准的配对请求。", "info");
+  return settingsHTML`<h4 class="play-auth-title">${esc(settingsT("等待批准"))}</h4><div class="play-auth-list">${list.map(p => settingsHTML`<div class="play-auth-row"><div class="play-auth-main"><strong>${esc(p.label || settingsT("未命名设备"))}</strong><span class="mono">${esc(p.ip || "—")}</span></div><div class="play-auth-meta">${esc(playAuthExpiry(p))}</div>${settingsButton("play-pair-deny", "拒绝配对", { admin: true, id: p.id, task: "pair:" + p.id, icon: "x" })}</div>`).join("")}</div>`;
+}
+function playAuthExpiry(p) {
+  const left = Number(p.expires_at) - Math.floor(Date.now() / 1000);
+  return left > 0 ? settingsT("剩余 {min} 分钟", { min: Math.max(1, Math.round(left / 60)) }) : settingsT("即将失效");
+}
+function playAuthUsed(g) {
+  const ts = Number(g.last_used_at || g.created_at) * 1000;
+  if (!ts) return settingsT("尚未使用");
+  return settingsT("最近使用 {time}", { time: settingsDate(ts, { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }) });
+}
+function playAuthApprove() {
+  return settingsHTML`<form data-settings-form="settings-play-approve" class="play-auth-form">
+    <label class="field" for="play-pair-code"><span>${esc(settingsT("设备上显示的 6 位配对码"))}</span><input class="inp mono" id="play-pair-code" name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off" value="${esc(PAIR.codeDraft)}"${SETTINGS.busy.has("approve") ? " disabled" : ""}></label>
+    ${settingsButton("settings-play-approve", SETTINGS.busy.has("approve") ? "正在批准…" : "批准配对", { className: "primary", admin: true, task: "approve" })}
+  </form>`;
+}
+function playAuthGrants() {
+  const list = PAIR.view && PAIR.view.grants || [];
+  if (!list.length) return settingsNote("还没有已授权的设备。", "info");
+  return settingsHTML`<h4 class="play-auth-title">${esc(settingsT("已授权设备"))}</h4><div class="play-auth-list">${list.map(g => g.id === PAIR.rename ? settingsHTML`<div class="play-auth-row"><div class="play-auth-main play-auth-edit"><input class="inp sm play-auth-input" value="${esc(PAIR.renameValue)}" maxlength="120" aria-label="${esc(settingsT("设备名称"))}">${settingsButton("play-grant-rename-save", "保存名称", { className: "primary xs", id: g.id })}${settingsButton("play-grant-rename-cancel", "取消修改", { className: "ghost xs" })}</div></div>` : settingsHTML`<div class="play-auth-row"><div class="play-auth-main"><strong>${esc(g.label || settingsT("未命名设备"))}</strong><span class="mono">${esc(g.ip || "—")}</span></div><div class="play-auth-meta">${esc(playAuthUsed(g))}</div><div class="play-auth-acts">${settingsButton("play-grant-rename", "重命名", { className: "ghost xs", admin: true, id: g.id, icon: "edit" })}${settingsButton("play-grant-revoke", "撤销授权", { className: "ghost xs", admin: true, id: g.id, task: "grant:" + g.id, icon: "trash" })}</div></div>`).join("")}</div>`;
+}
+function playAuthShell() {
+  const view = PAIR.view;
+  return settingsHTML`<section class="card" id="play-auth-card">
+    <div class="settings-card-head"><h3>${icon("wifi", 17)} ${esc(settingsT("手机与平板的播放授权"))}</h3>${view ? badge(settingsT("{count} 台已授权", { count: settingsNumber(view.grants.length) }), "info") : settingsBadge("正在读取…", "warn")}</div>
+    ${settingsNote("已授权设备可在局域网内控制播放、队列与音量，不能进入设置、操作日志、组件库或终端管理。")}
+    ${view ? settingsHTML`<div class="play-auth-meta">${esc(settingsT("授权有效期 {days} 天，到期后需重新配对。", { days: settingsNumber(view.ttlDays) }))}</div>` : ""}
+    ${PAIR.loadError ? settingsNote(PAIR.loadError, "err") : ""}
+    ${view && !view.available ? settingsNote("播放授权存储不可用，请先在服务端本机完成初始设置。", "err") : ""}
+    ${settingsAdmin() ? settingsHTML`${playAuthPending()}${playAuthApprove()}${playAuthGrants()}` : settingsNote("解锁管理员后才能批准配对与管理已授权设备。", "warn")}
+    <div id="play-auth-status" role="status" aria-live="polite"></div>
+  </section>`;
+}
+function playAuthBusy() {
+  if (PAIR.rename || SETTINGS.busy.size) return true;
+  const a = document.activeElement;
+  return !!(a && a.closest && a.closest("#settings-content-playback"));
+}
+function paintPlayAuth() {
+  const host = $("#settings-content-playback");
+  if (!host || !settingsHere()) return;
+  // The five-second refresh rewrites the card, so carry the half-typed code over
+  // instead of discarding it under the operator's hands.
+  const live = $("#play-pair-code");
+  if (live) PAIR.codeDraft = live.value;
+  host.innerHTML = playAuthShell();
+  settingsObserve();
+}
+async function refreshPlayGrants(current = () => true) {
+  if (!settingsAdmin()) { PAIR.view = null; PAIR.loadError = ""; paintPlayAuth(); return; }
+  const seq = ++PAIR.refreshSeq;
+  try {
+    const r = await api("GET", "/play/grants");
+    if (!current() || seq !== PAIR.refreshSeq) return;
+    PAIR.view = { available: !!(r && r.available), grants: r && Array.isArray(r.grants) ? r.grants : [], pending: r && Array.isArray(r.pending) ? r.pending : [], ttlDays: r && Number(r.ttl_days) || 0 };
+    PAIR.loadError = "";
+  } catch (e) {
+    if (!current() || seq !== PAIR.refreshSeq) return;
+    PAIR.view = null;
+    PAIR.loadError = e.status === 403 ? "管理操作仅可在服务端本机执行。" : (e.message || "无法读取播放授权。");
+  }
+  if (current()) paintPlayAuth();
+}
+async function playRun(task, run) {
+  if (SETTINGS.busy.has(task)) return;
+  SETTINGS.busy.add(task); settingsApplyAccess();
+  let failure = "";
+  try { await run(); } catch (e) { failure = e.message || "操作失败，请重试。"; }
+  finally { SETTINGS.busy.delete(task); settingsApplyAccess(); await refreshPlayGrants(); }
+  // The refresh repaints the card, so the reason has to be written afterwards or
+  // the operator only ever sees the panel snap back with no explanation.
+  if (failure) settingsError("play-auth-status", failure);
+}
+async function playApproveCode() {
+  const input = $("#play-pair-code"), code = (input && input.value || "").trim();
+  if (!/^\d{6}$/.test(code)) { settingsError("play-auth-status", "配对码须为 6 位数字。"); return; }
+  await playRun("approve", async () => {
+    await api("POST", "/play/grants/approve", { code });
+    PAIR.codeDraft = "";
+    const live = $("#play-pair-code");
+    if (live) live.value = "";
+    settingsToast("已批准该设备的播放授权。", "ok");
+  });
+}
+async function playDenyPairing(id) {
+  if (!id) return;
+  await playRun("pair:" + id, () => api("POST", "/play/grants/deny", { id }));
+}
+async function playGrantRenameSave(id) {
+  const input = $("#settings-content-playback") && $(".play-auth-input");
+  const label = (input && input.value || "").trim();
+  if (!label) { settingsError("play-auth-status", "名称不能为空。"); return; }
+  PAIR.rename = ""; PAIR.renameValue = "";
+  await playRun("grant:" + id, () => api("PATCH", "/play/grants/" + encodeURIComponent(id), { label }));
+}
+async function playRevokeGrant(id) {
+  if (!id) return;
+  const ok = await confirmDlg({ title: settingsT("撤销该设备的播放授权？"), message: settingsT("该设备需要重新申请配对才能继续控制播放。"), okText: settingsT("撤销授权") });
+  if (!ok) return;
+  await playRun("grant:" + id, () => api("DELETE", "/play/grants/" + encodeURIComponent(id), {}));
+}
+
+Object.assign(ACT, {
+  "pair-request": () => pairRequest(),
+  "pair-cancel": () => pairCancel(),
+  "pair-recheck": () => pairRecheck(),
+  "settings-play-approve": () => playApproveCode(),
+  "play-pair-deny": ds => playDenyPairing(ds.id),
+  "play-grant-rename": ds => { const g = ((PAIR.view && PAIR.view.grants) || []).find(x => x.id === ds.id); PAIR.rename = ds.id; PAIR.renameValue = g && g.label || ""; paintPlayAuth(); $("#settings-content-playback .play-auth-input")?.focus(); },
+  "play-grant-rename-save": ds => playGrantRenameSave(ds.id),
+  "play-grant-rename-cancel": () => { PAIR.rename = ""; PAIR.renameValue = ""; paintPlayAuth(); },
+  "play-grant-revoke": ds => playRevokeGrant(ds.id)
+});

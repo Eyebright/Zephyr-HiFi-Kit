@@ -4,12 +4,21 @@ package config
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 )
+
+func defaultHTTPSAddr(listen string) string {
+	host, _, err := net.SplitHostPort(listen)
+	if err != nil || host == "" {
+		return "0.0.0.0:8443"
+	}
+	return net.JoinHostPort(host, "8443")
+}
 
 // Config holds runtime settings for hifihub-server.
 type Config struct {
@@ -48,6 +57,22 @@ type Config struct {
 	MountDir string
 	// MountCredDir holds transient 0600 CIFS credential files (root-owned).
 	MountCredDir string
+
+	// Console transport. The administrator context demands HTTPS or loopback, so a
+	// headless host bootstraps its own leaf certificate and the cleartext listener
+	// sends browser traffic there. ProvidedCert/ProvidedKey switch to an
+	// operator-issued pair (a LAN CA) so no certificate warning appears.
+	HTTPSEnabled bool
+	HTTPSAddr    string
+	ProvidedCert string
+	ProvidedKey  string
+	// RedirectHTTPS is what makes the plain port usable at all from another
+	// machine; it never applies to loopback or to terminal-facing paths.
+	RedirectHTTPS bool
+	// ControlSocket is the on-host management channel the admin CLI connects to.
+	// Filesystem permission on that socket is the trust anchor, so no token,
+	// password or pairing code has to travel over the network.
+	ControlSocket string
 
 	// Version convergence: the server self-upgrades from the official release
 	// feed and polls terminals to its own version. SelfEnabled toggles the feed
@@ -100,6 +125,14 @@ func Load() Config {
 	c.ZATAddr = env("HIFIHUB_ZAT_ADDR", "0.0.0.0:7800")
 	c.MountDir = env("HIFIHUB_MOUNT_DIR", "/mnt/zephyr")
 	c.MountCredDir = env("HIFIHUB_MOUNT_CRED_DIR", c.DataDir+"/cifs")
+	// The HTTPS listener mirrors the cleartext bind host, so a loopback-only
+	// instance does not suddenly answer on every interface.
+	c.HTTPSEnabled = envBool("HIFIHUB_HTTPS", true)
+	c.HTTPSAddr = env("HIFIHUB_HTTPS_ADDR", defaultHTTPSAddr(c.ListenAddr))
+	c.ProvidedCert = env("HIFIHUB_TLS_CERT", "")
+	c.ProvidedKey = env("HIFIHUB_TLS_KEY", "")
+	c.RedirectHTTPS = envBool("HIFIHUB_HTTPS_REDIRECT", c.HTTPSEnabled)
+	c.ControlSocket = env("HIFIHUB_CONTROL_SOCKET", c.DataDir+"/admin.sock")
 	c.OfflineAfter = 3 * c.HeartbeatInterval
 	c.UpdateFeedURL = env("HIFIHUB_UPDATE_FEED", "")
 	c.UpdateSelfEnabled = envBool("HIFIHUB_UPDATE_SELF", true)

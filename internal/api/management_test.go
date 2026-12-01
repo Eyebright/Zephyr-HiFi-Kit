@@ -345,7 +345,12 @@ func TestAuditAndAlerts(t *testing.T) {
 	if len(entries) != 1 {
 		t.Fatalf("limit: %d", len(entries))
 	}
-	resp, err := http.Get(base + "/audit/export?format=csv")
+	// The audit log is administrative, so the export needs the session cookie.
+	req, err := http.NewRequest("GET", base+"/audit/export?format=csv", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := testClient(base).Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}

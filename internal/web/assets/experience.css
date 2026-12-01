@@ -79,6 +79,8 @@
   .search-box { min-width: 0; flex: 1; }
   .search-box input { min-width: 0; width: 100%; }
   .xp-account-label { display: none; }
+  #conn-text { display: none; }
+  #top-audit { display: none; }
   .xp-onboarding { padding: 16px; }
   .xp-onboarding-head, .xp-profile-prompt { align-items: flex-start; flex-direction: column; }
   .xp-onboarding h2 { font-size: 21px; }

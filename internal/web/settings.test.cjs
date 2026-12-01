@@ -251,7 +251,7 @@ test("album regroup apply does not write while an endpoint is playing", async ()
 test("about is last and removed account/protocol sections fall back safely", () => {
   const h = harness();
   const sections = JSON.parse(h.run("JSON.stringify(SETTINGS_SECTIONS.map(s => s[0]))"));
-  assert.deepEqual(sections, ["profile", "authorization", "folders", "devices", "packages", "maintenance", "about"]);
+  assert.deepEqual(sections, ["profile", "authorization", "folders", "devices", "playback", "packages", "maintenance", "about"]);
   assert.equal(h.run("typeof settingsAccountsShell"), "undefined");
   assert.equal(h.run("typeof settingsProtocolsShell"), "undefined");
   for (const section of ["accounts", "protocols"]) {
@@ -263,6 +263,8 @@ test("about is last and removed account/protocol sections fall back safely", () 
   assert.match(h.html, /关于我们/);
   assert.match(h.html, /id="upd-body"/);
   assert.doesNotMatch(h.html, /settings-about-version/);
+  h.open("playback");
+  assert.match(h.html, /播放授权界面尚未加载/, "the playback section degrades safely when its module is missing");
   assert.equal(h.calls.length, 0);
 });
 

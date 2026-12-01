@@ -301,8 +301,8 @@ func TestPlaybackHandoffAPIValidationAndAccess(t *testing.T) {
 	if status != http.StatusConflict {
 		t.Fatalf("offline handoff: %d %s", status, body)
 	}
-	if code := remoteGateCall(t, a, "POST", "/playback/handoff", `{"source_device_key":"missing::hw:0,0","target_device_key":"missing::hw:0,0"}`); code != http.StatusBadRequest {
-		t.Fatalf("handoff must retain playback-control access without admin session: %d", code)
+	if code := remoteGateCall(t, a, "POST", "/playback/handoff", `{"source_device_key":"missing::hw:0,0","target_device_key":"missing::hw:0,0"}`); code != http.StatusUnauthorized {
+		t.Fatalf("handoff is playback control, so a remote client needs a play grant: %d", code)
 	}
 }
 
@@ -396,7 +396,7 @@ func TestTrackLyricsNotFound(t *testing.T) {
 }
 
 func TestSetQueueModeAPI(t *testing.T) {
-	base := setup(t, "dev")
+	base, _, _, a := setupFullAPI(t, "dev")
 	nodeID := registerNode(t, base, "mode-ep")
 	url := base + "/nodes/" + nodeID + "/queue/mode"
 
@@ -422,20 +422,14 @@ func TestSetQueueModeAPI(t *testing.T) {
 		t.Fatalf("queue mode not exposed: %d %s", s, b)
 	}
 
-	// Playback mode is a per-terminal playback control, not a settings mutation.
-	origin := strings.TrimSuffix(base, "/api/v1")
-	req, err := http.NewRequest("POST", url, strings.NewReader(`{"mode":"sequence"}`))
-	if err != nil {
-		t.Fatal(err)
+	// Playback mode is a per-terminal playback control: a paired phone changes it
+	// over cleartext LAN HTTP without ever holding an administrator session.
+	c := newLANClient(t, a)
+	if w := c.call("POST", "/nodes/"+nodeID+"/queue/mode", `{"mode":"sequence"}`); w.Code != http.StatusUnauthorized {
+		t.Fatalf("unpaired mode change: %d %s", w.Code, w.Body.String())
 	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Origin", origin)
-	resp, err := (&http.Client{}).Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("unauthenticated mode change: %d", resp.StatusCode)
+	pairAndApprove(t, base, c)
+	if w := c.call("POST", "/nodes/"+nodeID+"/queue/mode", `{"mode":"sequence"}`); w.Code != http.StatusOK {
+		t.Fatalf("paired mode change: %d %s", w.Code, w.Body.String())
 	}
 }

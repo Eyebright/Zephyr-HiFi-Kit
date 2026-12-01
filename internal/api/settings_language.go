@@ -11,8 +11,10 @@ type settingsLanguageResponse struct {
 }
 
 func (a *API) registerSettingsLanguageRoutes() {
-	a.route("GET /api/v1/settings/language", a.getSettingsLanguage)
-	a.route("PATCH /api/v1/settings/language", a.updateSettingsLanguage)
+	// The public read lets an unpaired client render the pairing screen in its own
+	// language; choosing the server default stays administrative.
+	a.public("GET /api/v1/settings/language", a.getSettingsLanguage)
+	a.adminScope("PATCH /api/v1/settings/language", a.updateSettingsLanguage)
 }
 
 // The caller holds admin.mu; storage failures must not fall back to an in-memory value.

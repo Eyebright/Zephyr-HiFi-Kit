@@ -26,10 +26,10 @@ func favoriteTestAPI(t *testing.T) (*API, *store.Store) {
 	}
 	t.Cleanup(func() { st.Close() })
 	a := &API{lib: library.New(st, nil, "", ""), mux: http.NewServeMux(), admin: &settingsAdmin{configured: true}}
-	a.route("GET /api/v1/favorites", a.listFavorites)
-	a.route("GET /api/v1/favorites/state", a.favoriteState)
-	a.route("PUT /api/v1/favorites", a.saveFavorite)
-	a.route("DELETE /api/v1/favorites", a.deleteFavorite)
+	a.public("GET /api/v1/favorites", a.listFavorites)
+	a.public("GET /api/v1/favorites/state", a.favoriteState)
+	a.public("PUT /api/v1/favorites", a.saveFavorite)
+	a.public("DELETE /api/v1/favorites", a.deleteFavorite)
 	if _, err := st.DB.Exec(`INSERT INTO mounts(id,host,share,target,created_at) VALUES('m','nas','music','/unused',1);
 		INSERT INTO tracks(id,mount_id,path,rel_path,title,artist,album_artist,album,cover_hash,duration_ms,decodable,scanned_at) VALUES
 		('t1','m','/unused/1','1','100%_live\set','Guest','Band','Shared','cover1',60000,1,1),

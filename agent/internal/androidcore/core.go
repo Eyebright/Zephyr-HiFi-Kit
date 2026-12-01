@@ -28,7 +28,7 @@ import (
 )
 
 // Version is the Android terminal agent version (kept in step with the release).
-var Version = "0.86"
+var Version = "0.87"
 
 // Config is the JSON configuration handed over by the Kotlin shell at startup.
 type Config struct {

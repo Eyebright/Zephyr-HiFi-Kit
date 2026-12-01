@@ -71,19 +71,11 @@
 .album-hero-badges { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .album-hero-actions { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
 .album-layout { display: block; margin-bottom: 28px; }
-.album-track-head, .album-track { display: grid; grid-template-columns: 26px 34px minmax(0, 1fr) 64px 76px; gap: 10px; align-items: center; padding: 8px 10px; border-radius: 8px; }
-.album-track-head { font-size: 11px; color: var(--faint); text-transform: uppercase; letter-spacing: .04em; border-bottom: 1px solid var(--soft); border-radius: 0; }
-.album-track { cursor: pointer; border: 1px solid transparent; }
-.album-track:hover { background: var(--soft); border-color: var(--soft); }
-.album-track.selected { background: rgba(var(--amber-rgb),.07); border-color: rgba(var(--amber-rgb),.35); }
-.album-track.is-missing { opacity: .5; cursor: default; }
-.at-check { justify-self: center; }
-.at-idx { color: var(--faint); text-align: right; font-size: 12px; }
-.at-info { min-width: 0; }
-.at-title { display: block; font-size: 13.5px; font-weight: 600; }
-.at-sub { font-size: 11px; }
-.at-dur { text-align: right; color: var(--muted); font-size: 12px; }
-.at-acts { display: flex; gap: 2px; justify-content: flex-end; }
+/* Album tracks reuse the shared .q-row component; only click affordance differs. */
+.album-main .q-row { cursor: pointer; }
+.album-main .q-row:hover { border-color: rgba(var(--gold-rgb),.45); }
+.q-row.is-missing { opacity: .5; cursor: default; }
+.q-row.is-missing:hover { border-color: var(--soft); }
 .album-zoom-img { display: block; width: 100%; max-width: 640px; margin: 0 auto; border-radius: 12px; }
 @media (max-width: 980px) {
 .album-hero { flex-direction: column; align-items: center; text-align: center; gap: 16px; }
@@ -110,6 +102,9 @@
 @media (max-width: 640px) {
 .album-related-grid { grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 10px; }
 .album-related-card { padding: 8px; }
+.lb-browser { padding: 12px 10px 0; }
+.album-main { padding: 16px 10px; }
+.lb-index-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); gap: 6px; }
 }
 
 

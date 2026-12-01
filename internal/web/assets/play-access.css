@@ -1,0 +1,48 @@
+/* ============================================================
+   Zephyr HiFi Kit · Playback access
+   Pairing gate for un-granted devices + grants panel in settings
+   ============================================================ */
+.pair-gate {
+  position: fixed; inset: 0; z-index: 80; display: flex; align-items: center; justify-content: center;
+  padding: 22px; background: rgba(var(--deep-rgb), .82); backdrop-filter: blur(6px); animation: fade .18s ease both;
+}
+.pair-card {
+  width: min(470px, 100%); display: flex; flex-direction: column; gap: 12px; padding: 26px 24px;
+  border: 1px solid var(--line); border-radius: var(--r-lg); text-align: center;
+  background: linear-gradient(180deg, var(--raised), var(--card)); box-shadow: var(--shadow);
+}
+.pair-card h2 { margin: 0; font-size: 19px; letter-spacing: .2px; }
+.pair-card p { margin: 0; color: var(--muted); font-size: 13.5px; line-height: 1.75; }
+.pair-mark {
+  align-self: center; width: 46px; height: 46px; display: flex; align-items: center; justify-content: center;
+  border-radius: 50%; color: var(--amber); border: 1px solid rgba(var(--amber-rgb), .38); background: rgba(var(--amber-rgb), .1);
+}
+.pair-code { font-size: 31px; font-weight: 700; letter-spacing: 7px; color: var(--gold); user-select: all; }
+.pair-count { color: var(--faint); font-size: 12.5px; }
+.pair-actions { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; margin-top: 2px; }
+body.pair-gated { overflow: hidden; }
+/* Alert counts belong to the administrator tier, so a play session never sees the bell. */
+body.play-tier .topbar .bell { display: none; }
+
+.play-auth-title { margin: 16px 0 7px; font-size: 12.5px; font-weight: 600; color: var(--muted); }
+.play-auth-list { display: flex; flex-direction: column; gap: 8px; }
+.play-auth-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 10px;
+  padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-md); background: rgba(var(--surface-rgb), .72);
+}
+.play-auth-main { display: flex; flex-direction: column; min-width: 0; }
+.play-auth-main strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.play-auth-main .mono { color: var(--faint); font-size: 12px; }
+.play-auth-meta { color: var(--muted); font-size: 12px; }
+.play-auth-acts { display: flex; gap: 6px; }
+.play-auth-edit { flex-direction: row; align-items: center; gap: 6px; }
+.play-auth-form { display: flex; align-items: flex-end; gap: 10px; margin: 14px 0 4px; }
+.play-auth-form .field { flex: 1; min-width: 0; }
+@media (max-width: 640px) {
+  .pair-code { font-size: 27px; letter-spacing: 5px; }
+  .play-auth-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .play-auth-meta { grid-column: 1 / -1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pair-gate { animation: none; }
+}
