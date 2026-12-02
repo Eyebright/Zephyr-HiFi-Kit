@@ -610,29 +610,109 @@ test("only the playback console opts into the fullscreen modal shell", async t =
   assert.equal(h.document.querySelector(".modal").classList.contains("narrow"), true);
 });
 
-test("the console splits into a control column and a queue column", async t => {
+test("the console keeps controls in a bottom dock below the now-playing and queue areas", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
-  const columns = h.document.querySelector(".ply").children.filter(el => el.tagName === "DIV");
-  assert.deepEqual(columns.map(el => el.getAttribute("class")), ["ply-left", "ply-queue-col"]);
-  const [left, right] = columns;
-  assert.equal(left.contains(h.el("ply-pp")), true);
-  assert.equal(left.contains(h.el("ply-seek")), true);
-  assert.equal(right.contains(h.el("ply-qlist")), true);
-  assert.equal(right.contains(h.el("ply-add")), true);
-  assert.equal(right.contains(h.el("ply-pp")), false);
-  assert.equal(left.contains(h.el("ply-qlist")), false);
+  const root = h.document.querySelector(".ply");
+  assert.deepEqual(root.children.filter(el => el.tagName === "DIV").map(el => el.getAttribute("class")), ["ply-main", "ply-dock"]);
+  const [main, dock] = root.children.filter(el => el.tagName === "DIV");
+  assert.deepEqual(main.children.map(el => el.getAttribute("class")), ["ply-now", "ply-queue-col"]);
+  const [now, queue] = main.children;
+  assert.equal(now.contains(h.el("ply-cover")), true);
+  assert.equal(now.contains(h.el("ply-info")), true);
+  assert.equal(now.contains(h.el("ply-pp")), false);
+  assert.equal(queue.contains(h.el("ply-qlist")), true);
+  assert.equal(queue.contains(h.el("ply-add")), true);
+  assert.equal(queue.contains(h.el("ply-pp")), false);
+  assert.equal(dock.contains(h.el("ply-pp")), true);
+  assert.equal(dock.contains(h.el("ply-seek")), true);
+  assert.equal(dock.contains(h.el("ply-volume")), true);
+  assert.equal(dock.contains(h.el("ply-eq")), true);
+  assert.equal(dock.contains(h.el("ply-state")), true);
 });
 
-test("the fullscreen console rules are not gated behind a width breakpoint", async t => {
+test("the console renders extended queue metadata and audio details", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  const key = deviceKey("a");
+  h.plays[key] = h.play({ codec: "flac", rate: 96000, channels: 2, buffer_ms: 80 });
+  h.queues[key] = { tracks: [{
+    track_id: "song-a", title: "Live title", artist: "Live artist", album: "Live album",
+    album_artist: "Album artist", composer: "Composer", genre: "Jazz;Rock", year: 2024,
+    disc_number: 2, track_number: 7, rel_path: "Artist/Album/Live.flac", container: "flac",
+    duration_ms: 180000, codec: "flac", rate: 96000, channels: 2, bits: 24, bit_rate: 2304000,
+    cover_hash: "cover-song-a", decodable: true
+  }], position: 0 };
+  await h.tick();
+  assert.match(h.el("ply-tags").innerHTML, /2024/);
+  assert.match(h.el("ply-tags").innerHTML, /Jazz \/ Rock/);
+  assert.match(h.el("ply-tags").innerHTML, /Album artist/);
+  assert.match(h.el("ply-tags").innerHTML, /Composer/);
+  assert.match(h.el("ply-info").innerHTML, /FLAC/);
+  assert.match(h.el("ply-info").innerHTML, /24 bit/);
+  assert.match(h.el("ply-info").innerHTML, /96\.0 kHz/);
+  assert.match(h.el("ply-info").innerHTML, /2 ch/);
+  assert.match(h.el("ply-info").innerHTML, /2\.30 Mbps/);
+  assert.match(h.el("ply-info").innerHTML, /80 ms/);
+  assert.match(h.el("ply-info").innerHTML, /3:00/);
+  assert.match(h.el("ply-info").innerHTML, /1 \/ 1/);
+  assert.match(h.el("ply-info").innerHTML, /Artist\/Album\/Live\.flac/);
+});
+
+test("the console reports DSD source specifications rather than the DoP output rate", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  const key = deviceKey("a");
+  h.plays[key] = h.play({ codec: "dsd", rate: 768000, source_rate: 2822400, source_bits: 1, bit_rate: 5644800, dop: true });
+  h.queues[key] = { tracks: [{ track_id: "song-a", codec: "dsd", container: "dsd", rate: 44100, bits: 16, bit_rate: 1411200 }], position: 0 };
+  await h.tick();
+  assert.match(h.el("ply-info").innerHTML, /DSD64/);
+  assert.match(h.el("ply-info").innerHTML, /1 bit/);
+  assert.match(h.el("ply-info").innerHTML, /5\.64 Mbps/);
+  assert.doesNotMatch(h.el("ply-info").innerHTML, /768\.0 kHz/);
+});
+
+test("the console falls back to queue source metadata when live status omits source rate", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  const key = deviceKey("a");
+  h.plays[key] = h.play({ codec: "dsd", rate: 768000 });
+  h.queues[key] = { tracks: [{ track_id: "song-a", codec: "dsd", container: "dsd", rate: 96000 }], position: 0 };
+  await h.tick();
+  assert.match(h.el("ply-info").innerHTML, /96\.0 kHz/);
+  assert.doesNotMatch(h.el("ply-info").innerHTML, /768\.0 kHz/);
+});
+
+test("the fullscreen console rules keep the dock outside the scrolling main area", async t => {
   const css = fs.readFileSync(path.join(assets, "style.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
   const depthAt = index => (css.slice(0, index).match(/\{/g) || []).length - (css.slice(0, index).match(/\}/g) || []).length;
   const fullscreen = css.indexOf(".modal.fullscreen-modal {");
   assert.ok(fullscreen > 0);
   assert.equal(depthAt(fullscreen), 0, "the console owns the viewport at every width");
-  assert.equal(depthAt(css.indexOf(".ply-left, .ply-queue-col {")), 0, "the column wrappers stay inert by default");
+  assert.equal(depthAt(css.indexOf(".ply-body > .ply {")), 0, "the shell reserves a row for the dock");
+  assert.equal(depthAt(css.indexOf(".ply-dock {")), 0, "the dock is never inside the queue viewport");
+  assert.doesNotMatch(css, /\.ply-left\b/);
   const split = css.indexOf("@media (min-width: 900px) and (min-height: 620px)");
   assert.ok(split > fullscreen, "two columns belong to wide consoles only");
+  assert.ok(css.slice(split).includes("grid-template-columns: minmax(0, 1fr) clamp(360px, 42%, 560px)"), "the queue keeps its own full-height column");
   assert.ok(css.indexOf(".ply-queue.fade { -webkit-mask-image: none") > css.indexOf("@media (max-height: 640px)"), "short windows drop the queue fade");
+});
+
+test("the console stacks the cover above the track information at every width", async t => {
+  const css = fs.readFileSync(path.join(assets, "style.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  assert.match(css, /\.ply-now \{[^}]*flex-direction: column[^}]*align-items: center/, "cover and information share one centered column");
+  assert.doesNotMatch(css, /\.ply-now \{[^}]*align-items: flex-start/, "no breakpoint puts the information beside the cover");
+  const shortAt = css.indexOf("@media (max-height: 640px)");
+  const narrowAt = css.indexOf("@media (max-width: 640px)", shortAt);
+  const short = css.slice(shortAt, narrowAt);
+  const narrow = css.slice(narrowAt);
+  assert.ok(css.includes(".ply-now { --ply-cover-size: clamp(300px, min(30vw, 40vh), 420px)"), "the wide cover grew with the stacked layout");
+  assert.ok(short.includes("--ply-cover-size: clamp(180px, 26vh, 220px)"), "short windows keep a visible cover without stealing queue rows");
+  assert.ok(narrow.includes("--ply-cover-size: clamp(220px, 68vw, 320px)"), "phones get a near-full-width cover above the information");
+  assert.match(css, /\.ply-meta \{[^}]*width: min\(100%, 620px\)/, "the information column stays readable beside a large cover");
+});
+
+test("the wide console scrolls the cover column instead of spilling onto the dock", async t => {
+  const css = fs.readFileSync(path.join(assets, "style.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const split = css.slice(css.indexOf("@media (min-width: 900px) and (min-height: 620px)"));
+  assert.match(split, /\.ply-main \{[^}]*overflow: hidden/, "the two-column shell clips instead of painting over the dock");
+  assert.match(split, /\.ply-now \{[^}]*overflow-y: auto[^}]*overscroll-behavior: contain/, "a tall cover-plus-information column scrolls on its own");
 });
 
 test("an idle console plays the current queue entry and an empty queue keeps transport disabled", async t => {

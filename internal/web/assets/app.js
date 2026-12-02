@@ -4102,47 +4102,24 @@ async function openPlayer(deviceKey) {
 function playerShell() {
   const deviceKey = PLY.deviceKey, id = PLY.nodeId;
   return `<div class="ply">
-    <div class="ply-left">
-    <div class="ply-top">
-      <div id="ply-cover"></div>
+    <div class="ply-main">
+    <section class="ply-now" aria-label="${appH("m864")}">
+      <div id="ply-cover" class="ply-cover"></div>
       <div class="ply-meta">
-        <div class="ply-title truncate" id="ply-title">—</div>
-        <div class="ply-artist truncate" id="ply-artist"></div>
+        <div class="ply-heading">
+          <div class="ply-heading-text">
+            <div class="ply-title" id="ply-title">—</div>
+            <div class="ply-artist truncate" id="ply-artist"></div>
+          </div>
+          <div class="ply-fav">${typeof favoritePlayerShell === "function" ? favoritePlayerShell("ply") : ""}</div>
+        </div>
         <div class="ply-album" id="ply-album"></div>
-        <div class="ply-fmt mono" id="ply-fmt"></div>
-        <div id="ply-badges"></div>
+        <div class="ply-tags" id="ply-tags"></div>
+        <dl class="ply-info" id="ply-info"></dl>
+        <div class="ply-badges" id="ply-badges"></div>
       </div>
-      <div class="ply-fav">${typeof favoritePlayerShell === "function" ? favoritePlayerShell("ply") : ""}</div>
-    </div>
-    <div class="ply-capsule">
-      <div class="ply-transport">
-        <button class="btn" id="ply-prev" data-act="queue-prev" data-id="${esc(deviceKey)}" title="${appH("m158")}">${icon("chevL", 18)}</button>
-        <button class="btn primary ply-big" id="ply-pp" data-act="play-pause" data-id="${esc(deviceKey)}" title="${appH("m868")}">${icon("play", 20)}</button>
-        <button class="btn" id="ply-next" data-act="queue-next" data-id="${esc(deviceKey)}" title="${appH("m160")}">${icon("chevR", 18)}</button>
-        <button class="btn danger" id="ply-stop" data-act="play-stop" data-id="${esc(deviceKey)}" title="${appH("m390")}">${icon("stop", 16)}</button>
-      </div>
-      <div class="ply-seek">
-        <span class="ply-time mono" id="ply-el">0:00</span>
-        <input type="range" id="ply-seek" min="0" max="0" step="500" value="0" data-change="ply-seek" disabled>
-        <span class="ply-time mono" id="ply-total">0:00</span>
-      </div>
-    </div>
-    <div class="ply-controls">
-      <div class="ply-src">
-        ${devicePopoverHtml("ply")}
-      </div>
-      <div class="ply-aux">
-        ${volumePopoverHtml("ply")}
-        <button class="pb-eq-btn" id="ply-eq-toggle" data-act="ply-eq-toggle" aria-expanded="false" aria-pressed="false" title="${appH("eqTitle")}" aria-label="${appH("eqTitle")}">${icon("sliders", 15)}</button>
-        ${pbModeShell("ply")}
-        ${sleepPopoverHtml("ply", deviceKey)}
-      </div>
-    </div>
-    <div id="ply-eq" class="ply-eq hidden"></div>
-    <div class="f-hint" id="ply-state" role="status"></div>
-    <div class="divider"></div>
-    </div>
-    <div class="ply-queue-col">
+    </section>
+    <section class="ply-queue-col" aria-label="${appH("m869")}">
     <div class="sec-head">
       <div class="sec-title">${icon("layers", 16)} ${appH("m869")} <span class="txt-faint" id="ply-qcnt"></span></div>
       <div class="spacer"></div>
@@ -4166,6 +4143,33 @@ function playerShell() {
     </div>
     <div id="ply-qlist" class="ply-queue"></div>
     <div class="f-hint mt8">${appH("m874")}</div>
+    </section>
+    </div>
+    <div class="ply-dock">
+      <div class="ply-dock-row">
+        <div class="ply-transport">
+          <button class="btn" id="ply-prev" data-act="queue-prev" data-id="${esc(deviceKey)}" title="${appH("m158")}">${icon("chevL", 18)}</button>
+          <button class="btn primary ply-big" id="ply-pp" data-act="play-pause" data-id="${esc(deviceKey)}" title="${appH("m868")}">${icon("play", 20)}</button>
+          <button class="btn" id="ply-next" data-act="queue-next" data-id="${esc(deviceKey)}" title="${appH("m160")}">${icon("chevR", 18)}</button>
+          <button class="btn danger" id="ply-stop" data-act="play-stop" data-id="${esc(deviceKey)}" title="${appH("m390")}">${icon("stop", 16)}</button>
+        </div>
+        <div class="ply-seek">
+          <span class="ply-time mono" id="ply-el">0:00</span>
+          <input type="range" id="ply-seek" min="0" max="0" step="500" value="0" data-change="ply-seek" disabled>
+          <span class="ply-time mono" id="ply-total">0:00</span>
+        </div>
+        <div class="ply-controls">
+          <div class="ply-src">${devicePopoverHtml("ply")}</div>
+          <div class="ply-aux">
+            ${volumePopoverHtml("ply")}
+            <button class="pb-eq-btn" id="ply-eq-toggle" data-act="ply-eq-toggle" aria-expanded="false" aria-pressed="false" title="${appH("eqTitle")}" aria-label="${appH("eqTitle")}">${icon("sliders", 15)}</button>
+            ${pbModeShell("ply")}
+            ${sleepPopoverHtml("ply", deviceKey)}
+          </div>
+        </div>
+      </div>
+      <div class="ply-dock-foot"><div class="f-hint" id="ply-state" role="status"></div></div>
+      <div id="ply-eq" class="ply-eq hidden"></div>
     </div>
   </div>`;
 }
@@ -4257,29 +4261,72 @@ function eqSyncControls() {
   const pv = $("#ply-eq-preamp-val"); if (pv) pv.textContent = appFixed(eq.cfg.preamp, 1);
   const sel = $('#ply-eq [data-change="ply-eq-preset"]'); if (sel) sel.value = eq.cfg.preset;
 }
+function plyInfoItem(label, value, wide = false) {
+  return `<div class="ply-info-item${wide ? " wide" : ""}"><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`;
+}
+function plyTag(label, value) {
+  return `<span class="ply-tag"><span>${esc(label)}</span><b>${esc(value)}</b></span>`;
+}
+function fmtBitrate(bps) {
+  if (!bps) return "—";
+  return bps >= 1000000 ? appFixed(bps / 1000000, 2) + " Mbps" : appN(Math.round(bps / 1000)) + " kbps";
+}
+function fmtSampleRate(rate, codec) {
+  if (!rate) return "—";
+  if (String(codec).toLowerCase() === "dsd" && rate % 44100 === 0) {
+    const multiple = rate / 44100;
+    if (Number.isInteger(multiple) && multiple > 0) return "DSD" + multiple;
+  }
+  return rate >= 1000 ? appFixed(rate / 1000, 1) + " kHz" : appN(rate) + " Hz";
+}
 function paintPlayerLive() {
   const deviceKey = PLY.deviceKey; if (!deviceKey || !$("#ply-body")) return;
   const p = S.play[deviceKey] || {};
-  const t = p.track_id ? S.tracks.find(x => x.id === p.track_id) || (PB.trackID === p.track_id ? PB.track : null) : null;
   const q = S.nodeQueue[deviceKey] || {};
   const tracks = q.tracks || [];
   const pos = q.position || 0;
+  const queueTrack = (p.track_id && tracks.find(x => x && x.track_id === p.track_id)) || tracks[pos] || null;
+  const qt = queueTrack && typeof queueTrack === "object" ? queueTrack : {};
+  const libraryTrack = p.track_id ? S.tracks.find(x => x.id === p.track_id) || (PB.trackID === p.track_id ? PB.track : null) : null;
+  const t = { ...(libraryTrack || {}), ...qt };
   const connected = deviceKey === PB.deviceKey && playerBarConnected();
   const playing = connected && !!p.playing, paused = connected && p.state === "paused", active = playing || paused;
   const hasTrack = !!(p.track_id || p.title);
-  const title = p.title || (t && t.title) || "";
-  const artist = p.artist || (t && t.artist) || "";
-  const album = p.album || (t && t.album) || "";
-  const rate = p.rate || (t && t.rate) || 0;
-  const total = p.duration_ms || (t && t.duration_ms) || 0;
+  const title = p.title || t.title || "";
+  const artist = p.artist || t.artist || "";
+  const album = p.album || t.album || "";
+  const rate = p.rate || t.rate || 0;
+  const sourceRate = p.source_rate || t.rate || rate || 0;
+  const total = p.duration_ms || t.duration_ms || 0;
+  const bits = p.source_bits || t.bits || 0, bitRate = p.bit_rate || t.bit_rate || 0;
+  const container = t.container || p.codec || t.codec || "";
+  const genres = genreNames(t.genre || "").slice(0, 2).join(" / ");
   let elapsed = rate && p.pts ? p.pts / rate * 1000 : 0;
   if (total && elapsed > total) elapsed = total;
   const set = (sel, html) => { const el = $(sel); if (el) el.innerHTML = html; };
-  set("#ply-cover", coverArt(album, artist, "big", 56, t && t.cover_hash));
+  set("#ply-cover", coverArt(album, artist, "big", 56, t.cover_hash));
   set("#ply-title", hasTrack ? esc(title || "—") : appT("m155"));
   set("#ply-artist", hasTrack ? esc(artist || appT("m117")) : appT("m875"));
   set("#ply-album", hasTrack ? `${icon("disc", 13)}<span class="truncate">${esc(album || appT("m128"))}</span>` : "");
-  set("#ply-fmt", hasTrack ? `${esc(p.codec || (t && t.codec) || "—")} · ${rate ? appFixed(rate / 1000, 1) + " kHz" : "—"} · ${p.channels || (t && t.channels) || "—"} ch${p.buffer_ms != null ? appT("m876") + p.buffer_ms + " ms" : ""}` : "");
+  const tags = [];
+  if (hasTrack && t.year > 0) tags.push(plyTag(I18n.t("features.years"), String(t.year)));
+  if (hasTrack && genres) tags.push(plyTag(I18n.t("features.genres"), genres));
+  if (hasTrack && t.track_number > 0) tags.push(plyTag(I18n.t("features.plyTrack"), appN(t.track_number)));
+  if (hasTrack && t.disc_number > 0) tags.push(plyTag(I18n.t("features.plyDisc"), appN(t.disc_number)));
+  if (hasTrack && t.album_artist && t.album_artist !== artist) tags.push(plyTag(I18n.t("features.libAlbumArtist"), t.album_artist));
+  if (hasTrack && t.composer) tags.push(plyTag(I18n.t("features.composers"), t.composer));
+  set("#ply-tags", tags.join(""));
+  const info = [];
+  if (hasTrack && container) info.push(plyInfoItem(I18n.t("features.plyCodec"), String(container).toUpperCase()));
+  if (hasTrack && bits > 0) info.push(plyInfoItem(I18n.t("features.plyBitDepth"), bits + " bit"));
+  if (hasTrack && sourceRate > 0) info.push(plyInfoItem(I18n.t("features.plySampleRate"), fmtSampleRate(sourceRate, container)));
+  if (hasTrack && (p.channels || t.channels)) info.push(plyInfoItem(I18n.t("features.plyChannels"), appN(p.channels || t.channels) + " ch"));
+  if (hasTrack && bitRate > 0) info.push(plyInfoItem(I18n.t("features.plyBitrate"), fmtBitrate(bitRate)));
+  if (hasTrack && p.buffer_ms != null) info.push(plyInfoItem(I18n.t("features.plyBuffer"), appN(p.buffer_ms) + " ms"));
+  if (hasTrack && total > 0) info.push(plyInfoItem(I18n.t("features.libDuration"), fmtDur(total)));
+  if (hasTrack && tracks.length && pos >= 0 && pos < tracks.length) info.push(plyInfoItem(I18n.t("features.plyQueuePosition"), appN(pos + 1) + " / " + appN(tracks.length)));
+  if (hasTrack && t.rel_path) info.push(plyInfoItem(I18n.t("features.libFilePath"), t.rel_path, true));
+  set("#ply-info", info.join(""));
   set("#ply-badges", (connected ? badge(appT("m817"), "ok") : badge(appT("m877"), "muted")) +
     (p.mqa ? " " + codecMark("mqa", "MQA") + (p.bit_perfect ? " " + badge(appT("mqaBitPerfect"), "ok") : " " + badge(appT("mqaNotBitPerfect"), "warn")) : "") +
     (p.dop ? " " + codecMark("dsd", "DSD") + (p.bit_perfect ? " " + badge(appT("dopBitPerfect"), "ok") : " " + badge(appT("mqaNotBitPerfect"), "warn")) : "") +

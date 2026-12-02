@@ -50,20 +50,29 @@ var shuffleShuffle = rand.Shuffle
 // QueueTrack is one queue entry with resolved library metadata. Missing marks
 // entries whose track disappeared from the library since enqueueing.
 type QueueTrack struct {
-	TrackID    string `json:"track_id"`
-	Title      string `json:"title"`
-	Artist     string `json:"artist"`
-	Album      string `json:"album"`
-	DurationMS int    `json:"duration_ms"`
-	Codec      string `json:"codec"`
-	Rate       int    `json:"rate,omitempty"`
-	Channels   int    `json:"channels,omitempty"`
-	Bits       int    `json:"bits,omitempty"`
-	BitRate    int    `json:"bit_rate,omitempty"`
-	CoverHash  string `json:"cover_hash,omitempty"`
-	Decodable  bool   `json:"decodable"`
-	MQA        bool   `json:"mqa"`
-	Missing    bool   `json:"missing"`
+	TrackID     string `json:"track_id"`
+	Title       string `json:"title"`
+	Artist      string `json:"artist"`
+	Album       string `json:"album"`
+	AlbumArtist string `json:"album_artist,omitempty"`
+	Composer    string `json:"composer,omitempty"`
+	Genre       string `json:"genre,omitempty"`
+	Year        int    `json:"year,omitempty"`
+	DiscNumber  int    `json:"disc_number,omitempty"`
+	TrackNumber int    `json:"track_number,omitempty"`
+	RelPath     string `json:"rel_path,omitempty"`
+	DurationMS  int    `json:"duration_ms"`
+	Codec       string `json:"codec"`
+	Container   string `json:"container,omitempty"`
+	Rate        int    `json:"rate,omitempty"`
+	Channels    int    `json:"channels,omitempty"`
+	Bits        int    `json:"bits,omitempty"`
+	BitRate     int    `json:"bit_rate,omitempty"`
+	Size        int64  `json:"size,omitempty"`
+	CoverHash   string `json:"cover_hash,omitempty"`
+	Decodable   bool   `json:"decodable"`
+	MQA         bool   `json:"mqa"`
+	Missing     bool   `json:"missing"`
 }
 
 // QueueState is the persisted queue plus resolved track metadata.
@@ -255,9 +264,11 @@ func (s *Server) queueLocked(target playbackTarget) (QueueState, error) {
 		qt := QueueTrack{TrackID: id}
 		if t, err := s.lib.GetTrack(id); err == nil {
 			qt.Title, qt.Artist, qt.Album = t.Title, t.Artist, t.Album
-			qt.DurationMS, qt.Codec, qt.Decodable, qt.MQA = t.DurationMS, t.Codec, t.Decodable, t.MQA
+			qt.AlbumArtist, qt.Composer, qt.Genre, qt.Year = t.AlbumArtist, t.Composer, t.Genre, t.Year
+			qt.DiscNumber, qt.TrackNumber, qt.RelPath = t.DiscNumber, t.TrackNumber, t.RelPath
+			qt.DurationMS, qt.Codec, qt.Container, qt.Decodable, qt.MQA = t.DurationMS, t.Codec, t.Container, t.Decodable, t.MQA
 			qt.Rate, qt.Channels, qt.Bits, qt.BitRate = t.Rate, t.Channels, t.Bits, t.EffectiveBitRate()
-			qt.CoverHash = t.CoverHash
+			qt.Size, qt.CoverHash = t.Size, t.CoverHash
 		} else {
 			qt.Missing = true
 		}

@@ -55,6 +55,9 @@ func TestQueueIncludesSourceMetadata(t *testing.T) {
 	h := setup(t)
 	nodeID, _ := h.register(t, "queue-metadata", true)
 	a, b, _, _ := h.addTwoTracks(t)
+	if _, err := h.st.DB.Exec(`UPDATE tracks SET album_artist='Album Artist',composer='Composer',genre='Jazz;Rock',year=2024,disc_number=2,track_number=7,rel_path='Artist/Album/alpha.wav',size=123456 WHERE id=?`, a); err != nil {
+		t.Fatal(err)
+	}
 	if err := h.srv.SetQueue(nodeID, []string{a, b}, 0); err != nil {
 		t.Fatal(err)
 	}
@@ -68,6 +71,9 @@ func TestQueueIncludesSourceMetadata(t *testing.T) {
 	track := q.Tracks[0]
 	if track.Rate != 44100 || track.Channels != 2 || track.Bits != 16 || track.BitRate != 1411200 {
 		t.Fatalf("queue source metadata = %+v", track)
+	}
+	if track.AlbumArtist != "Album Artist" || track.Composer != "Composer" || track.Genre != "Jazz;Rock" || track.Year != 2024 || track.DiscNumber != 2 || track.TrackNumber != 7 || track.RelPath != "Artist/Album/alpha.wav" || track.Size != 123456 || track.Container != "wav" {
+		t.Fatalf("queue library metadata = %+v", track)
 	}
 }
 
