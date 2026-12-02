@@ -470,6 +470,19 @@ select.inp option { background: var(--card); color: var(--text); }
 .q-acts { flex: none; display: flex; gap: 4px; }
 /* Wide-screen-only third column (album / artist / path) shared by every list row. */
 .q-extra { flex: 0 1 260px; min-width: 0; font-size: 12px; }
+/* Player console queue: a self-scrolling viewport that takes the height left by
+   the rest of the console. Windowed rows are held in place by --q-pad-* spacers. */
+.modal-body:has(> .ply-body) { display: flex; flex-direction: column; }
+.ply-body { flex: 0 0 auto; min-height: 100%; }
+.ply-body > .ply { display: flex; flex-direction: column; min-height: 100%; }
+.ply-queue { flex: 1 1 0px; height: 0; min-height: 200px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
+.ply-queue::-webkit-scrollbar { width: 0; height: 0; }
+.ply-queue.fade { -webkit-mask-image: linear-gradient(180deg, transparent 0, rgb(0,0,0) 18%, rgb(0,0,0) 82%, transparent 100%); mask-image: linear-gradient(180deg, transparent 0, rgb(0,0,0) 18%, rgb(0,0,0) 82%, transparent 100%); }
+.ply-queue .q-list { padding-top: var(--q-pad-top, 0px); padding-bottom: var(--q-pad-bottom, 0px); }
+.ply-queue .q-row.cur { box-shadow: inset 3px 0 0 var(--amber); }
+.ply-queue .q-row.cur .q-title { font-size: 15px; }
+/* Wrappers that only exist to split the console into columns on wide screens. */
+.ply-left, .ply-queue-col { display: contents; }
 .mb8 { margin-bottom: 8px; }
 .album-card {
   border: 1px solid var(--soft); border-radius: var(--r-md); background: var(--surface);
@@ -571,6 +584,30 @@ img.cover.lb-art, img.cover.big {
 .peq-f span { font-size: 10px; color: var(--muted); }
 .peq-f .inp { width: 76px; }
 .acts { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+/* The console owns the whole viewport at every width: the queue needs the height the
+   rest of the shell leaves, and a centred popup would squeeze it down to a few rows. */
+.modal-backdrop.fullscreen-modal { padding: 0; overflow: hidden; align-items: stretch; backdrop-filter: none; }
+.modal.fullscreen-modal { width: 100%; max-width: 100%; height: 100vh; height: 100dvh; max-height: 100vh; max-height: 100dvh; border: 0; border-radius: 0; box-shadow: none; animation: none; }
+.modal.fullscreen-modal .modal-head { flex: none; padding: calc(10px + env(safe-area-inset-top, 0px)) max(12px, env(safe-area-inset-right, 0px)) 10px max(12px, env(safe-area-inset-left, 0px)); }
+.modal.fullscreen-modal .modal-head .icon-btn { width: 40px; height: 40px; flex: none; }
+.modal.fullscreen-modal .modal-body { min-height: 0; padding: 12px max(12px, env(safe-area-inset-right, 0px)) calc(12px + env(safe-area-inset-bottom, 0px)) max(12px, env(safe-area-inset-left, 0px)); overflow-x: hidden; overscroll-behavior: contain; }
+.modal.fullscreen-modal .ply { min-width: 0; }
+.modal.fullscreen-modal .ply-src, .modal.fullscreen-modal .ply-aux { min-width: 0; }
+.modal.fullscreen-modal .ply-src .pop { min-width: 0; max-width: 100%; }
+.modal.fullscreen-modal .ply-src summary { max-width: 100%; }
+.modal.fullscreen-modal .sec-head { gap: 8px; }
+.modal.fullscreen-modal .sec-head .spacer { display: none; }
+.modal.fullscreen-modal .q-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (min-width: 900px) and (min-height: 620px) {
+.modal.fullscreen-modal .ply { flex-direction: row; align-items: stretch; gap: 22px; }
+.modal.fullscreen-modal .ply-left { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; }
+.modal.fullscreen-modal .ply-queue-col { display: flex; flex-direction: column; flex: 0 1 clamp(380px, 42%, 560px); min-width: 0; min-height: 0; padding-left: 22px; border-left: 1px solid var(--line); }
+}
+/* Short windows would otherwise fade away the first and last queue rows. */
+@media (max-height: 640px) {
+.ply-queue { min-height: 260px; }
+.ply-queue.fade { -webkit-mask-image: none; mask-image: none; }
+}
 @media (max-width: 640px) {
 .ply-top { grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; }
 .cover.big { width: 110px; height: 110px; }
@@ -579,24 +616,12 @@ img.cover.lb-art, img.cover.big {
 .eq-bands { grid-template-columns: repeat(8, minmax(0, 1fr)); }
 .eq-band input[type="range"] { height: 80px; }
 .pb-vol-menu { min-width: 170px; }
-.modal-backdrop.fullscreen-modal { padding: 0; overflow: hidden; align-items: stretch; backdrop-filter: none; }
-.modal.fullscreen-modal { width: 100%; max-width: 100%; height: 100vh; height: 100dvh; max-height: 100vh; max-height: 100dvh; border: 0; border-radius: 0; box-shadow: none; animation: none; }
-.modal.fullscreen-modal .modal-head { flex: none; padding: calc(10px + env(safe-area-inset-top, 0px)) max(12px, env(safe-area-inset-right, 0px)) 10px max(12px, env(safe-area-inset-left, 0px)); }
-.modal.fullscreen-modal .modal-head .icon-btn { width: 40px; height: 40px; flex: none; }
-.modal.fullscreen-modal .modal-body { min-height: 0; padding: 12px max(12px, env(safe-area-inset-right, 0px)) calc(12px + env(safe-area-inset-bottom, 0px)) max(12px, env(safe-area-inset-left, 0px)); overflow-x: hidden; overscroll-behavior: contain; }
-.modal.fullscreen-modal .ply { min-width: 0; }
 .modal.fullscreen-modal .ply-top { gap: 12px; }
 .modal.fullscreen-modal .ply-capsule { flex-direction: column; align-items: stretch; gap: 8px; }
 .modal.fullscreen-modal .ply-capsule .ply-transport { justify-content: center; }
 .modal.fullscreen-modal .ply-capsule .ply-seek { flex: none; width: 100%; min-width: 0; }
 .modal.fullscreen-modal .ply-seek input[type="range"] { min-width: 0; width: 100%; }
 .modal.fullscreen-modal .ply-controls { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
-.modal.fullscreen-modal .ply-src, .modal.fullscreen-modal .ply-aux { min-width: 0; }
-.modal.fullscreen-modal .ply-src .pop { min-width: 0; max-width: 100%; }
-.modal.fullscreen-modal .ply-src summary { max-width: 100%; }
-.modal.fullscreen-modal .sec-head { gap: 8px; }
-.modal.fullscreen-modal .sec-head .spacer { display: none; }
-.modal.fullscreen-modal .q-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
 @media (max-width: 400px) {
 .modal.fullscreen-modal .ply-controls { grid-template-columns: minmax(0, 1fr); }

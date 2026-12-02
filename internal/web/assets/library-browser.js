@@ -242,7 +242,7 @@ function lbTrackRow(item, index) {
   // already the page header, and in a folder listing the path is what identifies a file.
   const q = lbFrame().query;
   const extra = q.category === "folders" ? (t.rel_path || "") : [q.album ? "" : t.album, t.artist].filter(Boolean).join(" · ");
-  const actions = `<button class="btn xs ghost" data-act="lb-pick" data-index="${index}" data-mode="playlist" title="${esc(lbT("libAddPlaylist"))}">${icon("layers", 12)}<span class="btn-label">${esc(lbT("libAddPlaylistShort"))}</span></button><button class="btn xs ghost" data-act="lb-pick" data-index="${index}" data-mode="play" ${t.decodable ? "" : "disabled"} title="${esc(lbT("libPush"))}">${icon("send", 12)}<span class="btn-label">${esc(lbT("libPushShort"))}</span></button>`;
+  const actions = `<button class="btn xs ghost" data-act="lb-pick" data-index="${index}" data-mode="playlist" title="${esc(lbT("libAddPlaylist"))}">${icon("layers", 12)}<span class="btn-label">${esc(lbT("libAddPlaylistShort"))}</span></button><button class="btn xs primary" data-act="lb-pick" data-index="${index}" data-mode="play" ${t.decodable ? "" : "disabled"} title="${esc(lbT("libPush"))}">${icon("send", 12)}<span class="btn-label">${esc(lbT("libPushShort"))}</span></button>`;
   return trackRow(t, index, { isSelected: x => LB.sel.has(x.id), selectEvent: "lb-select", selectLabel: lbT("libSelectTrack"), unknownTitle: lbT("unknownTrack"), extra, actions });
 }
 

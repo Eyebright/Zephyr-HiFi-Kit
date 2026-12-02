@@ -610,6 +610,31 @@ test("only the playback console opts into the fullscreen modal shell", async t =
   assert.equal(h.document.querySelector(".modal").classList.contains("narrow"), true);
 });
 
+test("the console splits into a control column and a queue column", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  const columns = h.document.querySelector(".ply").children.filter(el => el.tagName === "DIV");
+  assert.deepEqual(columns.map(el => el.getAttribute("class")), ["ply-left", "ply-queue-col"]);
+  const [left, right] = columns;
+  assert.equal(left.contains(h.el("ply-pp")), true);
+  assert.equal(left.contains(h.el("ply-seek")), true);
+  assert.equal(right.contains(h.el("ply-qlist")), true);
+  assert.equal(right.contains(h.el("ply-add")), true);
+  assert.equal(right.contains(h.el("ply-pp")), false);
+  assert.equal(left.contains(h.el("ply-qlist")), false);
+});
+
+test("the fullscreen console rules are not gated behind a width breakpoint", async t => {
+  const css = fs.readFileSync(path.join(assets, "style.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const depthAt = index => (css.slice(0, index).match(/\{/g) || []).length - (css.slice(0, index).match(/\}/g) || []).length;
+  const fullscreen = css.indexOf(".modal.fullscreen-modal {");
+  assert.ok(fullscreen > 0);
+  assert.equal(depthAt(fullscreen), 0, "the console owns the viewport at every width");
+  assert.equal(depthAt(css.indexOf(".ply-left, .ply-queue-col {")), 0, "the column wrappers stay inert by default");
+  const split = css.indexOf("@media (min-width: 900px) and (min-height: 620px)");
+  assert.ok(split > fullscreen, "two columns belong to wide consoles only");
+  assert.ok(css.indexOf(".ply-queue.fade { -webkit-mask-image: none") > css.indexOf("@media (max-height: 640px)"), "short windows drop the queue fade");
+});
+
 test("an idle console plays the current queue entry and an empty queue keeps transport disabled", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
   h.plays[deviceKey("a")] = h.play({ playing: false, state: "idle" });

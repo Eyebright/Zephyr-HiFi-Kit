@@ -3798,7 +3798,7 @@ function albumPageItems(el) {
     selectLabel: typeof lbT === "function" ? lbT("libSelectTrack") : "Select this track",
     missingLabel: appT("m835"),
     rowAct: "album-track-play",
-    actions: `<button class="btn xs ghost" data-act="album-track-pl" data-id="${esc(t.id)}" title="${appH("m836")}">${icon("layers", 12)}<span class="btn-label">${esc(typeof lbT === "function" ? lbT("libAddPlaylistShort") : appT("m836"))}</span></button><button class="btn xs ghost" data-act="track-play" data-id="${esc(t.id)}" ${t.decodable ? "" : "disabled"} title="${appH("m763")}">${icon("send", 12)}<span class="btn-label">${esc(typeof lbT === "function" ? lbT("libPush") : appT("m763"))}</span></button>`,
+    actions: `<button class="btn xs ghost" data-act="album-track-pl" data-id="${esc(t.id)}" title="${appH("m836")}">${icon("layers", 12)}<span class="btn-label">${esc(typeof lbT === "function" ? lbT("libAddPlaylistShort") : appT("m836"))}</span></button><button class="btn xs primary" data-act="track-play" data-id="${esc(t.id)}" ${t.decodable ? "" : "disabled"} title="${appH("m763")}">${icon("send", 12)}<span class="btn-label">${esc(typeof lbT === "function" ? lbT("libPush") : appT("m763"))}</span></button>`,
   })).join("");
   el.innerHTML = `
     <div class="album-hero">
@@ -4068,10 +4068,11 @@ async function queueAfter(deviceKey) {
 }
 
 /* ================= PLAYER CONSOLE ================= */
-const PLY = { deviceKey: "", nodeId: "", dragging: false, volDrag: false, addOpen: false, addTab: "tracks", addBusy: false, addSel: new Set(), addSearch: "", handoffOpen: false, handoffBusy: false, eqOpen: false, eq: null, eqSaveTimer: 0 };
+const PLY = { deviceKey: "", nodeId: "", dragging: false, volDrag: false, addOpen: false, addTab: "tracks", addBusy: false, addSel: new Set(), addSearch: "", handoffOpen: false, handoffBusy: false, eqOpen: false, eq: null, eqSaveTimer: 0, qRange: { from: 0, to: 0 }, qRowH: 0, qCur: "", qData: null, qRaf: 0 };
 async function openPlayer(deviceKey) {
   PLY.dragging = false; PLY.volDrag = false; PLY.addOpen = false; PLY.addTab = "tracks"; PLY.addBusy = false; PLY.addSel = new Set(); PLY.addSearch = ""; PLY.handoffOpen = false; PLY.handoffBusy = false;
-  openModal(`${icon("sliders", 18)} ${appH("m864")}`, `<div id="ply-body">${empty("refresh", appT("m865"), "", true)}</div>`, "", {
+  PLY.qRange = { from: 0, to: 0 }; PLY.qRowH = 0; PLY.qCur = ""; PLY.qData = null;
+  openModal(`${icon("sliders", 18)} ${appH("m864")}`, `<div id="ply-body" class="ply-body">${empty("refresh", appT("m865"), "", true)}</div>`, "", {
     fullscreen: true,
     onClose: () => { if (PLY.deviceKey === deviceKey) { PLY.deviceKey = ""; PLY.nodeId = ""; } }
   });
@@ -4082,12 +4083,26 @@ async function openPlayer(deviceKey) {
   if (!S.playlists.length) { const pl = await api("GET", "/playlists").catch(() => []); S.playlists = Array.isArray(pl) ? pl : []; }
   if ($("#ply-body") !== root || PLY.deviceKey !== deviceKey) return;
   root.innerHTML = playerShell();
+  const queueHost = $("#ply-qlist");
+  if (queueHost && typeof queueHost.addEventListener === "function") {
+    queueHost.addEventListener("scroll", () => {
+      if (PLY.deviceKey !== deviceKey) return;
+      const repaint = () => {
+        PLY.qRaf = 0;
+        if (PLY.deviceKey !== deviceKey || !PLY.qData || !$("#ply-qlist")) return;
+        paintQueueViewport(queueHost, deviceKey, PLY.qData.q, PLY.qData.connected, false, true);
+      };
+      if (typeof requestAnimationFrame === "function" && !PLY.qRaf) PLY.qRaf = requestAnimationFrame(repaint);
+      else if (!PLY.qRaf) repaint();
+    }, { passive: true });
+  }
   paintPlayerLive();
   if (PLY.eqOpen) loadPlayerEQ();
 }
 function playerShell() {
   const deviceKey = PLY.deviceKey, id = PLY.nodeId;
   return `<div class="ply">
+    <div class="ply-left">
     <div class="ply-top">
       <div id="ply-cover"></div>
       <div class="ply-meta">
@@ -4126,6 +4141,8 @@ function playerShell() {
     <div id="ply-eq" class="ply-eq hidden"></div>
     <div class="f-hint" id="ply-state" role="status"></div>
     <div class="divider"></div>
+    </div>
+    <div class="ply-queue-col">
     <div class="sec-head">
       <div class="sec-title">${icon("layers", 16)} ${appH("m869")} <span class="txt-faint" id="ply-qcnt"></span></div>
       <div class="spacer"></div>
@@ -4147,8 +4164,9 @@ function playerShell() {
       </div>
       <div id="ply-add-playlists" class="ply-add-source ${PLY.addTab === "playlists" ? "" : "hidden"}"></div>
     </div>
-    <div id="ply-qlist"></div>
+    <div id="ply-qlist" class="ply-queue"></div>
     <div class="f-hint mt8">${appH("m874")}</div>
+    </div>
   </div>`;
 }
 
@@ -4316,8 +4334,14 @@ function paintPlayerLive() {
   const addGo = $("#ply-add-go"); if (addGo) addGo.disabled = !connected || PLY.addBusy || !PLY.addSel.size;
   $$("#ply-add-playlists [data-act='ply-add-playlist']").forEach(b => { b.disabled = !connected || PLY.addBusy; });
   if (typeof paintPlayerFavorite === "function") paintPlayerFavorite(hasTrack ? (p.track_id || "") : "");
-  const cnt = $("#ply-qcnt"); if (cnt) cnt.textContent = `(${appN(tracks.length)})`;
-  set("#ply-qlist", playerQueueList(deviceKey, q, connected));
+  PLY.qData = { q, connected };
+  const queueHost = $("#ply-qlist");
+  const curKey = ((tracks[pos] && tracks[pos].track_id) || p.track_id || "") + "#" + pos;
+  // Consuming the change flag while the console shell is swapped out would swallow
+  // the centering the user expects when the list first appears.
+  const centerQueue = !!queueHost && curKey !== PLY.qCur;
+  if (queueHost) PLY.qCur = curKey;
+  paintQueueViewport(queueHost, deviceKey, q, connected, centerQueue);
   paintEqToggle();
 }
 /* ---- sleep timer ---- */
@@ -4425,11 +4449,11 @@ async function sleepCancel(rawKey) {
     closeSleepPopovers(); refreshPlayerBar();
   } catch (e) { toast(e.message, "err"); }
 }
-function playerQueueList(deviceKey, q, connected = false) {
+function playerQueueList(deviceKey, q, connected = false, from = 0, to = ((q && q.tracks) || []).length) {
   const tracks = (q && q.tracks) || [];
   if (!tracks.length) return empty("music", appT("m878"), appH("m879"), true);
   const pos = q.position || 0;
-  return `<div class="q-list">` + tracks.map((t, i) => `
+  return `<div class="q-list">` + tracks.slice(from, to).map((t, k) => { const i = from + k; return `
     <div class="q-row ${i === pos ? "cur" : ""}" data-idx="${i}" data-connected="${connected ? "1" : "0"}">
       <span class="q-idx mono">${i === pos ? icon("speaker", 12) : i + 1}</span>
       <span class="q-info">
@@ -4442,7 +4466,75 @@ function playerQueueList(deviceKey, q, connected = false) {
         ${i !== pos ? `<button class="btn xs ghost" data-act="queue-jump" data-id="${esc(deviceKey)}" data-idx="${i}" ${connected ? "" : "disabled"} title="${appH("m880")}">${icon("play", 12)}</button>` : ""}
         <button class="btn xs ghost" data-act="queue-remove" data-id="${esc(deviceKey)}" data-idx="${i}" ${connected ? "" : "disabled"} title="${appH("m881")}">${icon("x", 12)}</button>
       </span>
-    </div>`).join("") + `</div>`;
+    </div>`; }).join("") + `</div>`;
+}
+const Q_BUFFER = 60, Q_ROW_FALLBACK = 57, Q_ROW_GAP = 4;
+function queueRowHeight(host) {
+  const first = host.querySelector(".q-row");
+  if (!first || typeof first.getBoundingClientRect !== "function") return 0;
+  const h = first.getBoundingClientRect().height;
+  return Number.isFinite(h) && h > 0 ? h + Q_ROW_GAP : 0;
+}
+function paintQueueViewport(host, deviceKey, q, connected, center, scrollOnly = false) {
+  if (!host) return;
+  const tracks = (q && q.tracks) || [];
+  const cnt = $("#ply-qcnt");
+  if (!tracks.length) {
+    PLY.qRange = { from: 0, to: 0 }; PLY.qRowH = 0;
+    if (cnt) cnt.textContent = "(0)";
+    host.innerHTML = playerQueueList(deviceKey, q, connected);
+    if (typeof host.classList.toggle === "function") host.classList.toggle("fade", false);
+    return;
+  }
+  const len = tracks.length;
+  const rowH = PLY.qRowH || queueRowHeight(host) || Q_ROW_FALLBACK;
+  const view = Math.max(1, Math.ceil((host.clientHeight || len * rowH) / rowH));
+  const top = Math.floor((host.scrollTop || 0) / rowH);
+  const covered = PLY.qRange.to > PLY.qRange.from
+    && top >= PLY.qRange.from + 8 && top + view <= PLY.qRange.to - 8;
+  if (scrollOnly && covered) return;
+  const keep = covered && !center;
+  let from = PLY.qRange.from, to = PLY.qRange.to;
+  if (!keep) {
+    const pos = q.position || 0;
+    const anchor = Math.max(0, (center ? pos : top) - Q_BUFFER);
+    from = anchor;
+    to = Math.min(len, anchor + view + 2 * Q_BUFFER);
+  }
+  PLY.qRange = { from, to };
+  // Update the counter before painting: its width can reflow the console height,
+  // and centering must measure the viewport it will actually be shown in.
+  if (cnt) cnt.textContent = (from > 0 || to < len) ? `(${appN(len)} · ${appN(from + 1)}–${appN(to)})` : `(${appN(len)})`;
+  const keepTop = host.scrollTop || 0;
+  host.innerHTML = playerQueueList(deviceKey, q, connected, from, to);
+  const list = host.querySelector(".q-list");
+  const paint = (pitch) => {
+    if (list && typeof list.style.setProperty === "function") {
+      list.style.setProperty("--q-pad-top", (from * pitch) + "px");
+      list.style.setProperty("--q-pad-bottom", ((len - to) * pitch) + "px");
+    }
+    if (center) {
+      const inner = host.clientHeight || 0;
+      host.scrollTop = inner ? Math.max(0, ((q.position || 0) + 0.5) * pitch - inner / 2) : keepTop;
+      const cur = host.querySelector(".q-row.cur");
+      if (!inner || !cur || typeof cur.getBoundingClientRect !== "function" || typeof host.getBoundingClientRect !== "function") return;
+      // The arithmetic pitch is only an estimate while the console is still
+      // animating open, so trim the leftover half-row with live geometry.
+      const a = cur.getBoundingClientRect(), b = host.getBoundingClientRect();
+      const delta = (a.top + a.bottom) / 2 - (b.top + b.bottom) / 2;
+      if (Number.isFinite(delta) && Math.abs(delta) > 1) host.scrollTop += delta;
+    } else {
+      host.scrollTop = keepTop;
+    }
+  };
+  paint(rowH);
+  // Rows are uniform, so a sub-pixel pitch error still drifts thousands of rows
+  // down the list; re-derive the spacers from the measured pitch after painting.
+  const measured = queueRowHeight(host);
+  if (measured && Math.abs(measured - rowH) > 0.05) { PLY.qRowH = measured; paint(measured); }
+  if (typeof host.classList.toggle === "function") {
+    host.classList.toggle("fade", (host.scrollHeight || 0) > (host.clientHeight || 0) + 4);
+  }
 }
 function onQueueDoubleClick(e) {
   const row = e.target.closest(".q-row");
