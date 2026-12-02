@@ -73,6 +73,37 @@ func TestConsoleServesHTML(t *testing.T) {
 	}
 }
 
+func TestConsoleServesBrandIcons(t *testing.T) {
+	c := newTestCore(t)
+	h := Handler(c)
+	head := httptest.NewRecorder()
+	h.ServeHTTP(head, httptest.NewRequest("GET", "/", nil))
+	for _, want := range []string{
+		`<link rel="icon" href="/favicon.svg" type="image/svg+xml">`,
+		`<link rel="icon" href="/favicon.ico" sizes="any">`,
+		`<link rel="apple-touch-icon" href="/apple-touch-icon.png">`,
+	} {
+		if !strings.Contains(head.Body.String(), want) {
+			t.Fatalf("index head missing %s", want)
+		}
+	}
+	for _, p := range []string{"/favicon.svg", "/favicon.ico", "/apple-touch-icon.png"} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest("GET", p, nil))
+		if rec.Code != 200 || rec.Body.Len() == 0 {
+			t.Fatalf("GET %s = %d with %d bytes", p, rec.Code, rec.Body.Len())
+		}
+		if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+			t.Fatalf("GET %s Cache-Control = %q", p, got)
+		}
+	}
+	svg := httptest.NewRecorder()
+	h.ServeHTTP(svg, httptest.NewRequest("GET", "/favicon.svg", nil))
+	if !strings.Contains(svg.Body.String(), "url(#brandg)") {
+		t.Fatal("the Android console must serve the gradient gold mark")
+	}
+}
+
 func TestConsoleVolume(t *testing.T) {
 	c := newTestCore(t)
 	rec := httptest.NewRecorder()

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
@@ -205,6 +206,42 @@ func TestServesIndex(t *testing.T) {
 		if strings.Contains(body, old) {
 			t.Fatalf("index still contains obsolete element %s", old)
 		}
+	}
+}
+
+func TestServesBrandIcons(t *testing.T) {
+	h := New(newFake()).Handler()
+	_, body := do(t, h, "GET", "/", "")
+	for _, want := range []string{
+		`<link rel="icon" href="favicon.svg" type="image/svg+xml">`,
+		`<link rel="icon" href="favicon.ico" sizes="any">`,
+		`<link rel="apple-touch-icon" href="apple-touch-icon.png">`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("index head missing %s", want)
+		}
+	}
+	for _, p := range []string{"/favicon.svg", "/favicon.ico", "/apple-touch-icon.png"} {
+		if code, asset := do(t, h, "GET", p, ""); code != 200 || asset == "" {
+			t.Fatalf("%s: %d", p, code)
+		}
+	}
+	code, svg := do(t, h, "GET", "/favicon.svg", "")
+	if code != 200 || !strings.Contains(svg, "url(#brandg)") {
+		t.Fatal("the terminal console must serve the gradient gold mark")
+	}
+	if !strings.Contains(body, `class="logo"`) || !strings.Contains(body, "url(#brandg)") {
+		t.Fatal("the terminal console header must show the gradient gold brand mark")
+	}
+	if strings.Contains(body, "◉") {
+		t.Fatal("the header still uses the placeholder logo glyph")
+	}
+	shared, err := os.ReadFile("../../../docs/favicon.svg")
+	if err != nil {
+		t.Skip("website brand icon not available")
+	}
+	if string(shared) != svg {
+		t.Fatal("the terminal console icon has drifted from the website favicon")
 	}
 }
 

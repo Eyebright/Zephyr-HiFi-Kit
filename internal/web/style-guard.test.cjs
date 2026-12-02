@@ -19,7 +19,9 @@ const allowed = new Set(["thumb", "big", "sm", "xs", "ok", "warn", "err", "info"
   "active", "sel", "open", "hidden", "block", "primary", "ghost", "danger", "truncate"]);
 
 test("no unreferenced CSS classes", () => {
-  const defined = [...new Set([...css.matchAll(/\.(-?[_a-zA-Z][\w-]*)/g)].map(m => m[1]))];
+  // data: URIs inside url() carry http://www.w3.org, whose dots read as class selectors.
+  const selectors = css.replace(/url\((?:"[^"]*"|'[^']*'|[^)]*)\)/g, "url()");
+  const defined = [...new Set([...selectors.matchAll(/\.(-?[_a-zA-Z][\w-]*)/g)].map(m => m[1]))];
   // class="... sev-${x}" style dynamic prefixes
   const dyn = new Set();
   for (const m of src.matchAll(/class="([^"]*\$\{[^"]*)"/g)) {

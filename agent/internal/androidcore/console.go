@@ -27,7 +27,9 @@ func Handler(c *Core) http.Handler {
 			return
 		}
 		w.Header().Set("Cache-Control", "no-store")
-		if r.URL.Path != "/" && r.URL.Path != "/index.html" && r.URL.Path != "/console.css" && r.URL.Path != "/console.js" {
+		switch r.URL.Path {
+		case "/", "/index.html", "/console.css", "/console.js", "/favicon.svg", "/favicon.ico", "/apple-touch-icon.png":
+		default:
 			http.NotFound(w, r)
 			return
 		}

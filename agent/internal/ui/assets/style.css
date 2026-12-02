@@ -17,7 +17,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
   position: sticky; top: 0; background: rgba(14,17,22,.92); backdrop-filter: blur(8px); z-index: 5;
 }
 .brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
-.logo { font-size: 28px; color: var(--accent); }
+.logo { display: flex; flex: none; }
 .brand h1 { margin: 0; font-size: 19px; }
 .eyebrow { color: var(--muted); font-size: 11px; letter-spacing: .04em; }
 .sub, .hint { color: var(--muted); font-size: 12px; }

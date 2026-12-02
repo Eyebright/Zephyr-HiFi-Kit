@@ -3,6 +3,7 @@ package web
 import (
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -93,6 +94,43 @@ func TestServesAssets(t *testing.T) {
 	js := get(t, h, "/app.js")
 	if !strings.Contains(js.Body.String(), "/api/v1") {
 		t.Fatalf("app.js missing real API wiring")
+	}
+}
+
+func TestConsoleSharesTheWebsiteBrandIcon(t *testing.T) {
+	h := Handler()
+	body := get(t, h, "/").Body.String()
+	for _, want := range []string{
+		`<link rel="icon" href="/favicon.svg" type="image/svg+xml">`,
+		`<link rel="icon" href="/favicon.ico" sizes="any">`,
+		`<link rel="apple-touch-icon" href="/apple-touch-icon.png">`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("index head missing %s", want)
+		}
+	}
+	if strings.Contains(body, "data:image/svg+xml,%3Csvg") {
+		t.Fatal("the console must reference the brand icon files instead of an inline copy")
+	}
+	for _, p := range []string{"/favicon.svg", "/favicon.ico", "/apple-touch-icon.png"} {
+		rec := get(t, h, p)
+		if rec.Code != http.StatusOK || rec.Body.Len() == 0 {
+			t.Fatalf("%s status = %d length = %d", p, rec.Code, rec.Body.Len())
+		}
+		if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "image/") {
+			t.Fatalf("%s content-type = %q, want an image rather than the SPA shell", p, ct)
+		}
+	}
+	svg := get(t, h, "/favicon.svg").Body.String()
+	if !strings.Contains(svg, "url(#brandg)") {
+		t.Fatal("the served favicon must be the gradient gold mark")
+	}
+	shared, err := os.ReadFile("../../docs/favicon.svg")
+	if err != nil {
+		t.Skip("website brand icon not available")
+	}
+	if string(shared) != svg {
+		t.Fatal("the console icon has drifted from the website favicon")
 	}
 }
 
