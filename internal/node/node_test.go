@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"hifihub/server/internal/domain"
 	"hifihub/server/internal/store"
 )
 
@@ -86,5 +87,45 @@ func TestRegisterAndroidRequiresNumericCode(t *testing.T) {
 	}
 	if _, _, err := s.Register(RegisterRequest{Token: linuxTok, Alias: "pi", Arch: "arm64"}, "127.0.0.1"); err != nil {
 		t.Fatalf("linux hex register: %v", err)
+	}
+}
+
+func TestSnapshotKeepsAdminRename(t *testing.T) {
+	s := newSvc(t)
+	register := func(alias string) domain.Node {
+		t.Helper()
+		tok, _, err := s.IssueToken(time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n, _, err := s.Register(RegisterRequest{Token: tok, Alias: alias, Arch: "amd64"}, "127.0.0.1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	snap := func(nodeID, alias string) {
+		t.Helper()
+		if err := s.Snapshot(nodeID, Snapshot{Alias: alias, Arch: "amd64"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// A rename made in the console survives the terminal's own name report.
+	n := register("iMusic3040")
+	newName := "Armbian-61"
+	if _, err := s.Patch(n.NodeID, Patch{Alias: &newName}); err != nil {
+		t.Fatal(err)
+	}
+	snap(n.NodeID, "iMusic3040")
+	if got, err := s.Get(n.NodeID); err != nil || got.Alias != "Armbian-61" {
+		t.Fatalf("admin rename reverted by snapshot: alias=%q err=%v", got.Alias, err)
+	}
+
+	// A node registered without a name adopts the first name the terminal reports.
+	blank := register("")
+	snap(blank.NodeID, "iMusic3040")
+	if got, err := s.Get(blank.NodeID); err != nil || got.Alias != "iMusic3040" {
+		t.Fatalf("placeholder alias not replaced: alias=%q err=%v", got.Alias, err)
 	}
 }

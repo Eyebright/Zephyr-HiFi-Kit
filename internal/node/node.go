@@ -321,12 +321,20 @@ func (s *Service) Snapshot(nodeID string, snap Snapshot) error {
 	if nodeID == LocalNodeID {
 		return ErrLocalNode
 	}
-	if _, err := s.Get(nodeID); err != nil {
+	n, err := s.Get(nodeID)
+	if err != nil {
 		return err
 	}
-	_, err := s.db.Exec(`UPDATE nodes SET alias=?,node_group=?,tags=?,arch=?,distro=?,kernel=?,last_seen=?,status=?
+	// Agents keep reporting the name stored at first registration forever, so a
+	// plain write would revert admin renames on every snapshot. Only a node that
+	// still has no real name (empty, or the node_id placeholder) adopts the report.
+	alias := snap.Alias
+	if n.Alias != "" && n.Alias != n.NodeID {
+		alias = n.Alias
+	}
+	_, err = s.db.Exec(`UPDATE nodes SET alias=?,node_group=?,tags=?,arch=?,distro=?,kernel=?,last_seen=?,status=?
 		WHERE node_id=?`,
-		snap.Alias, snap.Group, store.ToJSON(snap.Tags), snap.Arch, snap.Distro, snap.Kernel,
+		alias, snap.Group, store.ToJSON(snap.Tags), snap.Arch, snap.Distro, snap.Kernel,
 		time.Now().Unix(), domain.NodeOnline, nodeID)
 	if err != nil {
 		return err
