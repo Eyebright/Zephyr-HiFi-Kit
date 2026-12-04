@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sync"
 
+	"hifihub/agent/internal/atomicfile"
 	"hifihub/agent/internal/model"
 )
 
@@ -38,19 +39,32 @@ func Load(path string) (*Store, error) {
 	return st, nil
 }
 
-func (st *Store) save() error {
+func (st *Store) save() error { return st.saveState(st.s) }
+
+func (st *Store) saveState(next model.State) error {
 	if err := os.MkdirAll(filepath.Dir(st.path), 0o755); err != nil {
 		return err
 	}
-	b, err := json.MarshalIndent(st.s, "", "  ")
+	b, err := json.MarshalIndent(next, "", "  ")
 	if err != nil {
 		return err
 	}
-	tmp := st.path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+	return atomicfile.Write(st.path, b)
+}
+
+// SetRegistration commits identity and credentials in one replacement. Readers
+// cannot observe Registered until the entire state is safely persisted.
+func (st *Store) SetRegistration(nodeID, alias, arch, secret string) error {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	next := st.s
+	next.NodeID, next.Alias, next.Arch = nodeID, alias, arch
+	next.Secret, next.Registered = secret, true
+	if err := st.saveState(next); err != nil {
 		return err
 	}
-	return os.Rename(tmp, st.path)
+	st.s = next
+	return nil
 }
 
 // Snapshot returns a copy of the current state.
@@ -69,8 +83,13 @@ func (st *Store) Snapshot() model.State {
 func (st *Store) SetNode(nodeID, alias, arch string) error {
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	st.s.NodeID, st.s.Alias, st.s.Arch, st.s.Registered = nodeID, alias, arch, true
-	return st.save()
+	next := st.s
+	next.NodeID, next.Alias, next.Arch, next.Registered = nodeID, alias, arch, true
+	if err := st.saveState(next); err != nil {
+		return err
+	}
+	st.s = next
+	return nil
 }
 
 // SetSecret records the per-node shared secret issued at registration and
@@ -78,8 +97,13 @@ func (st *Store) SetNode(nodeID, alias, arch string) error {
 func (st *Store) SetSecret(secret string) error {
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	st.s.Secret = secret
-	return st.save()
+	next := st.s
+	next.Secret = secret
+	if err := st.saveState(next); err != nil {
+		return err
+	}
+	st.s = next
+	return nil
 }
 
 // UpsertApp inserts or updates one installed-app record and persists it.

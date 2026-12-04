@@ -31,6 +31,7 @@ import (
 	"hifihub/agent/internal/ui"
 	"hifihub/agent/internal/zatclient"
 	"hifihub/zat"
+	wire "hifihub/zat/enrollment"
 )
 
 // Core is the assembled terminal agent.
@@ -47,9 +48,12 @@ type Core struct {
 	arch      string
 	machineID string
 
-	policyMu   sync.RWMutex
-	policy     serverclient.Policy
-	endpointMu sync.Mutex
+	policyMu       sync.RWMutex
+	policy         serverclient.Policy
+	endpointMu     sync.Mutex
+	registrationMu sync.Mutex  // token registration and enrollment are mutually exclusive
+	enrollmentMu   sync.Mutex  // only one listener lifecycle per core
+	acceptedClaim  *wire.Claim // retries are allowed only for this process's accepted claim
 
 	compatMu     sync.Mutex
 	compatAt     time.Time
@@ -59,6 +63,12 @@ type Core struct {
 
 // New builds the agent core from configuration.
 func New(cfg config.Config) (*Core, error) {
+	mid, _ := os.ReadFile("/etc/machine-id")
+	return newCore(cfg, strings.TrimSpace(string(mid)))
+}
+
+// newCore accepts host identity explicitly so tests do not read real machine state.
+func newCore(cfg config.Config, machineID string) (*Core, error) {
 	arch := cfg.Arch
 	if arch == "" {
 		arch = sysinfo.NormalizeArch(runtime.GOARCH)
@@ -72,10 +82,9 @@ func New(cfg config.Config) (*Core, error) {
 	client := serverclient.New(cfg.ServerURL, func() string { return st.Snapshot().Secret })
 	pkg := executor.DpkgPackages{Run: run}
 	ex := executor.New(client, ctl, pkg, st, arch, cfg.DataDir)
-	mid, _ := os.ReadFile("/etc/machine-id")
 	c := &Core{
 		cfg: cfg, st: st, sys: sysinfo.New(cfg.DataDir), ctl: ctl, run: run,
-		ex: ex, client: client, arch: arch, machineID: strings.TrimSpace(string(mid)),
+		ex: ex, client: client, arch: arch, machineID: machineID,
 	}
 	// Command executor uses a longer runner timeout for upgrades; os-check
 	// wraps its own 120s context. Playback gates read live DAC + cached policy.
@@ -88,7 +97,13 @@ func New(cfg config.Config) (*Core, error) {
 	// ZAT sink: dials the server source, renders PCM, drives the play gate. The
 	// credential getter reads live state so registration is picked up on reconnect.
 	c.zat = zatclient.New(cfg.ZATAddr, cfg.AgentVersion,
-		func() (string, string) { s := c.st.Snapshot(); return s.NodeID, s.Secret },
+		func() (string, string) {
+			s := c.st.Snapshot()
+			if !s.Registered {
+				return "", ""
+			}
+			return s.NodeID, s.Secret
+		},
 		func() []zat.ALSADevice {
 			devs := c.Devices()
 			out := make([]zat.ALSADevice, 0, len(devs))
@@ -101,11 +116,7 @@ func New(cfg config.Config) (*Core, error) {
 	// endpoint state, whichever Load resolved. The callback persists a
 	// trust-on-first-use pin so the next boot verifies the same key instead of
 	// trusting whatever handshake arrives.
-	c.zat = c.zat.WithTLS(cfg.ZATTLS, cfg.ZATSPKI, func(pin string) {
-		if err := serveraddr.SavePin(cfg.DataDir, cfg.ZATAddr, pin); err != nil {
-			log.Printf("zat client: persist pinned key: %v", err)
-		}
-	})
+	c.zat = c.zat.WithTLS(cfg.ZATTLS, cfg.ZATSPKI, c.pinSaver(cfg.ZATAddr))
 	return c, nil
 }
 
@@ -235,7 +246,7 @@ func (c *Core) Identity(ctx context.Context) ui.Identity {
 	}
 	return ui.Identity{
 		NodeID: s.NodeID, Alias: alias, IP: localIP(), Arch: c.arch, Registered: s.Registered,
-		ServerURL: c.cfg.ServerURL, ServerReachable: c.reachable(ctx),
+		ServerURL: c.ServerURL(), ServerReachable: c.reachable(ctx),
 		SystemAvailable: c.ctl.Available(), AllowPower: c.cfg.AllowPower,
 		AllowLocal: c.cfg.AllowLocal, AgentVersion: c.cfg.AgentVersion, BuildFlavor: c.cfg.BuildFlavor,
 		Playing: c.isPlaying(), PlayProtect: p.PlayProtect, DacArbitration: arb,
@@ -572,6 +583,8 @@ func (c *Core) Power(action string) error {
 
 // Register consumes the one-time token on first boot.
 func (c *Core) Register(ctx context.Context) error {
+	c.registrationMu.Lock()
+	defer c.registrationMu.Unlock()
 	s := c.st.Snapshot()
 	if s.Registered || c.cfg.Token == "" {
 		return nil
@@ -585,15 +598,11 @@ func (c *Core) Register(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := c.st.SetNode(n.NodeID, n.Alias, c.arch); err != nil {
-		return err
+	secret := n.Secret
+	if secret == "" {
+		secret = s.Secret // retain legacy servers' registration behaviour
 	}
-	if n.Secret != "" {
-		if err := c.st.SetSecret(n.Secret); err != nil {
-			return err
-		}
-	}
-	return nil
+	return c.st.SetRegistration(n.NodeID, n.Alias, c.arch, secret)
 }
 
 func (c *Core) protoForProcess(name string) string {

@@ -190,7 +190,7 @@ func probeMulticast() Probe {
 
 func (e *Executor) netdiag(ctx context.Context) serverclient.CommandResult {
 	at := time.Now().Unix()
-	host, port := hostPort(e.serverURL)
+	host, port := hostPort(e.ServerURL())
 	probes := []Probe{
 		probeDNS(ctx, host),
 		probeTCP(host, port),

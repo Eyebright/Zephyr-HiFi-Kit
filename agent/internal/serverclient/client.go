@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -240,6 +241,7 @@ type Snapshot struct {
 
 // Client talks to one management server.
 type Client struct {
+	baseMu sync.RWMutex
 	base   string
 	http   *http.Client
 	secret func() string
@@ -266,6 +268,20 @@ func New(base string, secret func() string) *Client {
 	}
 }
 
+// SetBaseURL adopts a validated management endpoint for subsequent requests.
+// Enrollment uses it before making registration/credentials visible.
+func (c *Client) SetBaseURL(base string) {
+	c.baseMu.Lock()
+	c.base = strings.TrimRight(base, "/") + "/api/v1"
+	c.baseMu.Unlock()
+}
+
+func (c *Client) baseURL() string {
+	c.baseMu.RLock()
+	defer c.baseMu.RUnlock()
+	return c.base
+}
+
 func (c *Client) setNodeSecret(req *http.Request) {
 	if c.secret != nil {
 		if secret := c.secret(); secret != "" {
@@ -283,7 +299,7 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 		}
 		rdr = bytes.NewReader(b)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, c.base+path, rdr)
+	req, err := http.NewRequestWithContext(ctx, method, c.baseURL()+path, rdr)
 	if err != nil {
 		return err
 	}
@@ -505,7 +521,7 @@ func withDeviceKey(path, deviceKey string) string {
 
 // Download streams an artifact to dest and returns its SHA-256 hex digest.
 func (c *Client) Download(ctx context.Context, appID, version, arch, dest string) (string, error) {
-	req, err := http.NewRequestWithContext(ctx, "GET", c.base+"/repo/"+appID+"/"+version+"/"+arch, nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", c.baseURL()+"/repo/"+appID+"/"+version+"/"+arch, nil)
 	if err != nil {
 		return "", err
 	}
@@ -541,7 +557,7 @@ func (c *Client) DownloadDist(ctx context.Context, path, dest string) (string, e
 	if !strings.HasPrefix(path, "/") || strings.Contains(path, "..") {
 		return "", fmt.Errorf("invalid distribution path %q", path)
 	}
-	root := strings.TrimSuffix(c.base, "/api/v1")
+	root := strings.TrimSuffix(c.baseURL(), "/api/v1")
 	req, err := http.NewRequestWithContext(ctx, "GET", root+path, nil)
 	if err != nil {
 		return "", err

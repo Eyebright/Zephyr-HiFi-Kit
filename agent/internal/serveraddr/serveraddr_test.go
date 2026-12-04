@@ -1,6 +1,9 @@
 package serveraddr
 
 import (
+	"bytes"
+	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -123,5 +126,80 @@ func TestOldStateFileHasNoTransportFields(t *testing.T) {
 	again, ok := Load(dir)
 	if !ok || again.ZATTLS != "" || again.ZATSPKI != "" {
 		t.Fatalf("rewritten legacy state = %+v", again)
+	}
+}
+
+// readDirect bypasses this package: Commit holds the file lock while the publish
+// callback runs, so the callback may only look at the bytes on disk.
+func readDirect(t *testing.T, dir string) ([]byte, bool) {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(dir, "server-url.json"))
+	if os.IsNotExist(err) {
+		return nil, false
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw, true
+}
+
+func TestCommitPublishesAfterTheEndpointReachesDisk(t *testing.T) {
+	dir := t.TempDir()
+	next := State{ServerURL: "http://192.168.1.30:8080", ZATAddr: "192.168.1.30:7800",
+		ZATTLS: "require", ZATSPKI: "sha256-CCCC"}
+	var seen []byte
+	var existed bool
+	if err := Commit(dir, next, func() error { seen, existed = readDirect(t, dir); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if !existed {
+		t.Fatal("publish ran before the endpoint was stored")
+	}
+	var got State
+	if err := json.Unmarshal(seen, &got); err != nil || got != next {
+		t.Fatalf("published endpoint = %+v (%v)", got, err)
+	}
+	if st, ok := Load(dir); !ok || st != next {
+		t.Fatalf("committed state = %+v", st)
+	}
+}
+
+// A publish failure must leave exactly what was there before, including the case
+// where nothing was there at all: a half-enrolled endpoint file is worse than none.
+func TestCommitRollsBackAFailedPublish(t *testing.T) {
+	dir := t.TempDir()
+	before := State{ServerURL: "http://192.168.1.9:8080", ZATAddr: "192.168.1.9:7800", ZATTLS: "auto"}
+	if err := Save(dir, before); err != nil {
+		t.Fatal(err)
+	}
+	old, existed := readDirect(t, dir)
+	if !existed {
+		t.Fatal("setup wrote no state")
+	}
+	failure := errors.New("state write failed")
+	if err := Commit(dir, State{ServerURL: "http://evil:8080", ZATAddr: "evil:7800"}, func() error {
+		return failure
+	}); !errors.Is(err, failure) {
+		t.Fatalf("commit error = %v", err)
+	}
+	if after, _ := readDirect(t, dir); !bytes.Equal(after, old) {
+		t.Fatalf("rollback lost the previous endpoint: %q", after)
+	}
+	if st, ok := Load(dir); !ok || st != before {
+		t.Fatalf("state after rollback = %+v", st)
+	}
+
+	empty := t.TempDir()
+	if err := Commit(empty, before, func() error { return failure }); !errors.Is(err, failure) {
+		t.Fatalf("first-time commit error = %v", err)
+	}
+	if _, existed := readDirect(t, empty); existed {
+		t.Fatal("a failed first enrollment left an endpoint behind")
+	}
+	if _, ok := Load(empty); ok {
+		t.Fatal("a failed first enrollment is readable as an endpoint")
+	}
+	if err := Commit("", before, func() error { t.Fatal("publish ran without a store"); return nil }); err == nil {
+		t.Fatal("empty data dir committed")
 	}
 }

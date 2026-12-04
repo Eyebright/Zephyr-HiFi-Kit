@@ -62,10 +62,11 @@ type Client struct {
 	devices   func() []zat.ALSADevice
 	newPlayer func() player.Player
 	usb       usbplayer.Provider
-	// ZAT transport: tlsPolicy/tlsPin are read under mu, onPin is set once at boot.
-	tlsPolicy string
-	tlsPin    string
-	onPin     func(string)
+	// Address, transport and pin callback form one generation, guarded by mu.
+	tlsPolicy          string
+	tlsPin             string
+	onPin              func(string)
+	endpointGeneration uint64
 
 	mu         sync.Mutex
 	snap       Snapshot

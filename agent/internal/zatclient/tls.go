@@ -42,8 +42,9 @@ func (c *Client) WithTLS(policy, pin string, onPin func(string)) *Client {
 	c.mu.Lock()
 	c.tlsPolicy = zat.TLSMode(policy, zat.TLSOff)
 	c.tlsPin = zat.CanonicalPin(pin)
-	c.mu.Unlock()
 	c.onPin = onPin
+	c.endpointGeneration++
+	c.mu.Unlock()
 	return c
 }
 
@@ -57,7 +58,38 @@ func (c *Client) SetTLS(policy, pin string) {
 		c.tlsPolicy = p
 	}
 	c.tlsPin = zat.CanonicalPin(pin)
+	c.endpointGeneration++
 	c.mu.Unlock()
+}
+
+// SetEndpoint atomically replaces the address, transport and endpoint-specific
+// pin persistence callback. Enrollment calls this before publishing credentials.
+// Like SetTLS, an established audio session is not interrupted.
+func (c *Client) SetEndpoint(addr, policy, pin string, onPin func(string)) {
+	c.mu.Lock()
+	c.addr, c.tlsPolicy, c.tlsPin = addr, zat.TLSMode(policy, zat.TLSOff), zat.CanonicalPin(pin)
+	c.onPin = onPin
+	c.endpointGeneration++
+	c.mu.Unlock()
+}
+
+// Endpoint returns a consistent snapshot of the next dial's endpoint.
+func (c *Client) Endpoint() (addr, policy, pin string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.addr, zat.TLSMode(c.tlsPolicy, zat.TLSOff), c.tlsPin
+}
+
+type dialEndpoint struct {
+	addr, policy, pin string
+	generation        uint64
+	onPin             func(string)
+}
+
+func (c *Client) dialEndpoint() dialEndpoint {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return dialEndpoint{c.addr, zat.TLSMode(c.tlsPolicy, zat.TLSOff), c.tlsPin, c.endpointGeneration, c.onPin}
 }
 
 // TLSPolicy reports the effective policy.
@@ -90,9 +122,25 @@ func (c *Client) Transport() (policy, pin string, encrypted bool) {
 // reads the ClientHello as a malformed frame and drops that socket, so the plaintext
 // retry has to re-dial to land on the untouched code path old terminals use.
 func (c *Client) dial(ctx context.Context) (net.Conn, bool, error) {
-	switch c.TLSPolicy() {
+	ep := c.dialEndpoint()
+	conn, secure, err := c.dialAt(ctx, ep)
+	if err != nil {
+		return nil, false, err
+	}
+	c.mu.Lock()
+	current := c.endpointGeneration == ep.generation
+	c.mu.Unlock()
+	if !current {
+		conn.Close()
+		return nil, false, errors.New("ZAT endpoint changed during dial")
+	}
+	return conn, secure, nil
+}
+
+func (c *Client) dialAt(ctx context.Context, ep dialEndpoint) (net.Conn, bool, error) {
+	switch ep.policy {
 	case zat.TLSRequire:
-		conn, err := c.dialTLS(ctx, tlsHandshakeTimeout)
+		conn, err := c.dialTLS(ctx, tlsHandshakeTimeout, ep)
 		if err != nil {
 			return nil, false, err
 		}
@@ -102,7 +150,7 @@ func (c *Client) dial(ctx context.Context) (net.Conn, bool, error) {
 		// (or a firewall that drops the SYN) must not cost the full dial timeout
 		// before the plaintext retry runs.
 		probeCtx, cancel := context.WithTimeout(ctx, tlsProbeTimeout)
-		conn, err := c.dialTLS(probeCtx, tlsProbeTimeout)
+		conn, err := c.dialTLS(probeCtx, tlsProbeTimeout, ep)
 		cancel()
 		if err == nil {
 			return conn, true, nil
@@ -110,23 +158,23 @@ func (c *Client) dial(ctx context.Context) (net.Conn, bool, error) {
 		if errors.Is(err, errPinMismatch) {
 			return nil, false, err
 		}
-		log.Printf("zat client: source %s did not take a TLS handshake, continuing in plaintext: %v", c.addr, err)
-		plain, perr := c.dialPlain(ctx)
+		log.Printf("zat client: source %s did not take a TLS handshake, continuing in plaintext: %v", ep.addr, err)
+		plain, perr := dialPlain(ctx, ep.addr)
 		if perr != nil {
 			return nil, false, perr
 		}
 		return plain, false, nil
 	default:
-		plain, err := c.dialPlain(ctx)
+		plain, err := dialPlain(ctx, ep.addr)
 		return plain, false, err
 	}
 }
 
-func (c *Client) dialPlain(ctx context.Context) (net.Conn, error) {
+func dialPlain(ctx context.Context, addr string) (net.Conn, error) {
 	d := net.Dialer{Timeout: 10 * time.Second}
-	conn, err := d.DialContext(ctx, "tcp", c.addr)
+	conn, err := d.DialContext(ctx, "tcp", addr)
 	if err != nil {
-		return nil, fmt.Errorf("dial %s: %w", c.addr, err)
+		return nil, fmt.Errorf("dial %s: %w", addr, err)
 	}
 	if tc, ok := conn.(*net.TCPConn); ok {
 		_ = tc.SetKeepAlive(true)
@@ -135,33 +183,32 @@ func (c *Client) dialPlain(ctx context.Context) (net.Conn, error) {
 	return conn, nil
 }
 
-func (c *Client) dialTLS(ctx context.Context, timeout time.Duration) (net.Conn, error) {
-	conn, err := c.dialPlain(ctx)
+func (c *Client) dialTLS(ctx context.Context, timeout time.Duration, ep dialEndpoint) (net.Conn, error) {
+	conn, err := dialPlain(ctx, ep.addr)
 	if err != nil {
 		return nil, err
 	}
-	host, _, err := net.SplitHostPort(c.addr)
+	host, _, err := net.SplitHostPort(ep.addr)
 	if err != nil {
-		host = c.addr
+		host = ep.addr
 	}
-	tc := tls.Client(conn, c.tlsConfig(host))
+	tc := tls.Client(conn, tlsConfig(host, ep.pin))
 	_ = tc.SetDeadline(time.Now().Add(timeout))
 	if err := tc.HandshakeContext(ctx); err != nil {
 		conn.Close()
 		if errors.Is(err, errPinMismatch) {
-			return nil, fmt.Errorf("%w: refusing to trust a different key on %s", errPinMismatch, c.addr)
+			return nil, fmt.Errorf("%w: refusing to trust a different key on %s", errPinMismatch, ep.addr)
 		}
-		return nil, fmt.Errorf("tls handshake with %s: %w", c.addr, err)
+		return nil, fmt.Errorf("tls handshake with %s: %w", ep.addr, err)
 	}
 	// The caller arms the HELLO window; a handshake deadline left in place would
 	// kill an idle keepalive connection.
 	_ = tc.SetDeadline(time.Time{})
-	c.recordPin(tc)
+	c.recordPin(tc, ep)
 	return tc, nil
 }
 
-func (c *Client) tlsConfig(host string) *tls.Config {
-	want := c.TLSPin()
+func tlsConfig(host, want string) *tls.Config {
 	return &tls.Config{
 		MinVersion: tls.VersionTLS13,
 		ServerName: host,
@@ -195,19 +242,19 @@ func pinAcceptable(raw [][]byte, want string) error {
 // recordPin stores the observed leaf key the first time a session is encrypted with
 // nothing pinned. Later handshakes are then compared against it, which is what turns
 // opportunistic encryption into a detectable downgrade.
-func (c *Client) recordPin(tc *tls.Conn) {
+func (c *Client) recordPin(tc *tls.Conn, ep dialEndpoint) {
 	certs := tc.ConnectionState().PeerCertificates
 	if len(certs) == 0 {
 		return
 	}
 	pin := zat.SPKIPin(certs[0].RawSubjectPublicKeyInfo)
 	c.mu.Lock()
-	first := c.tlsPin == ""
+	first := c.endpointGeneration == ep.generation && c.tlsPin == ""
 	if first {
 		c.tlsPin = pin
 	}
 	c.mu.Unlock()
-	if first && c.onPin != nil {
-		c.onPin(pin)
+	if first && ep.onPin != nil {
+		ep.onPin(pin)
 	}
 }

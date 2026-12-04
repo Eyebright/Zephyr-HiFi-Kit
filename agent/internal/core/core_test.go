@@ -27,7 +27,7 @@ func TestManagementClientUsesRegisteredAndRestoredSecret(t *testing.T) {
 	}))
 	defer srv.Close()
 	cfg := config.Config{ServerURL: srv.URL, DataDir: t.TempDir(), Alias: "test", Token: "123456"}
-	c, err := New(cfg)
+	c, err := newCore(cfg, "test-machine-id")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +51,7 @@ func TestManagementClientUsesRegisteredAndRestoredSecret(t *testing.T) {
 		}
 	}
 	checkHeartbeat(c, issuedSecret)
-	restored, err := New(cfg)
+	restored, err := newCore(cfg, "test-machine-id")
 	if err != nil {
 		t.Fatal(err)
 	}

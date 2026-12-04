@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"hifihub/agent/internal/serverclient"
@@ -30,6 +31,7 @@ type CheckData struct {
 // refused.
 type Executor struct {
 	run         systemctrl.Runner
+	serverMu    sync.RWMutex
 	serverURL   string
 	playing     func() bool
 	playProtect func() bool
@@ -61,6 +63,19 @@ func New(run systemctrl.Runner, serverURL string, playing, playProtect func() bo
 		playProtect: playProtect,
 		rebootPath:  "/var/run/reboot-required",
 	}
+}
+
+// SetServerURL switches the endpoint used by subsequent network diagnostics.
+func (e *Executor) SetServerURL(serverURL string) {
+	e.serverMu.Lock()
+	e.serverURL = serverURL
+	e.serverMu.Unlock()
+}
+
+func (e *Executor) ServerURL() string {
+	e.serverMu.RLock()
+	defer e.serverMu.RUnlock()
+	return e.serverURL
 }
 
 // SetRebootPath overrides the reboot-required marker path (used by tests).

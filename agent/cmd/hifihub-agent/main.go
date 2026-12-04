@@ -59,6 +59,7 @@ func main() {
 		}
 	}()
 
+	go c.RunEnrollment(ctx)
 	go remote.Run(ctx)
 	go loop(ctx, cfg.Heartbeat, func() {
 		if err := c.Register(ctx); err != nil {
@@ -100,7 +101,7 @@ func main() {
 		go discover.Run(ctx, discover.Settings{
 			NodeID:     func() string { return c.State().Snapshot().NodeID },
 			Secret:     c.Secret,
-			CurrentURL: func() string { return cfg.ServerURL },
+			CurrentURL: c.ServerURL,
 			DataDir:    cfg.DataDir,
 			HTTPPort:   port,
 			Interval:   20 * time.Second,

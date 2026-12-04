@@ -4,10 +4,13 @@ package serveraddr
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 
+	"hifihub/agent/internal/atomicfile"
 	"hifihub/zat"
 )
 
@@ -25,7 +28,16 @@ type State struct {
 
 func Path(dataDir string) string { return filepath.Join(dataDir, "server-url.json") }
 
+// Serialize endpoint transactions with discovery and trust-on-first-use writes.
+var fileMu sync.Mutex
+
 func Load(dataDir string) (State, bool) {
+	fileMu.Lock()
+	defer fileMu.Unlock()
+	return load(dataDir)
+}
+
+func load(dataDir string) (State, bool) {
 	var st State
 	raw, err := os.ReadFile(Path(dataDir))
 	if err != nil || json.Unmarshal(raw, &st) != nil || st.ServerURL == "" {
@@ -35,6 +47,12 @@ func Load(dataDir string) (State, bool) {
 }
 
 func Save(dataDir string, st State) error {
+	fileMu.Lock()
+	defer fileMu.Unlock()
+	return save(dataDir, st)
+}
+
+func save(dataDir string, st State) error {
 	if dataDir == "" {
 		return fmt.Errorf("empty data dir")
 	}
@@ -45,12 +63,37 @@ func Save(dataDir string, st State) error {
 	if err != nil {
 		return err
 	}
+	return atomicfile.Write(Path(dataDir), raw)
+}
+
+// Commit saves the endpoint before publishing registration. If publish fails,
+// restore the exact previous file (including its absence). The callback must not
+// call this package. Registration stays unpublished even if rollback also fails.
+func Commit(dataDir string, next State, publish func() error) error {
+	fileMu.Lock()
+	defer fileMu.Unlock()
 	path := Path(dataDir)
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+	old, err := os.ReadFile(path)
+	absent := os.IsNotExist(err)
+	if err != nil && !absent {
 		return err
 	}
-	return os.Rename(tmp, path)
+	if err := save(dataDir, next); err != nil {
+		return err
+	}
+	if err := publish(); err != nil {
+		var restoreErr error
+		if absent {
+			restoreErr = os.Remove(path)
+		} else {
+			restoreErr = atomicfile.Write(path, old)
+		}
+		if restoreErr != nil {
+			return errors.Join(err, fmt.Errorf("restore server endpoint: %w", restoreErr))
+		}
+		return err
+	}
+	return nil
 }
 
 // WithEndpoint rewrites the address fields while keeping what the terminal already
@@ -93,10 +136,12 @@ func SavePin(dataDir, zatAddr, pin string) error {
 	if pin == "" {
 		return nil
 	}
-	st, ok := Load(dataDir)
+	fileMu.Lock()
+	defer fileMu.Unlock()
+	st, ok := load(dataDir)
 	if !ok || st.ZATAddr != zatAddr || st.ZATSPKI == pin {
 		return nil
 	}
 	st.ZATSPKI = pin
-	return Save(dataDir, st)
+	return save(dataDir, st)
 }
