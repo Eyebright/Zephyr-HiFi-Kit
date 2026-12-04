@@ -11,10 +11,10 @@ permissions:
   packages: write
 
 jobs:
-  # A three-segment tag (v0.88.1) is an Android hotfix line: only the APK is
+  # A three-segment tag (v0.89.1) is an Android hotfix line: only the APK is
   # rebuilt and published, because the server bundle, audio, Windows and NAS
-  # assets already exist in the v0.88 release and would be byte-identical here.
-  # Everything else (main branch, pull requests, v0.88) stays on the full line.
+  # assets already exist in the v0.89 release and would be byte-identical here.
+  # Everything else (main branch, pull requests, v0.89) stays on the full line.
   meta:
     runs-on: ubuntu-latest
     outputs:
@@ -796,7 +796,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  # Android hotfix line (v0.88.1-style tag): only the APK is produced and this job
+  # Android hotfix line (v0.89.1-style tag): only the APK is produced and this job
   # publishes that single asset. The build job's packaging steps, the management
   # artifact and windows/audio/nas jobs are all skipped for this line, so the
   # release would otherwise stay a draft forever.

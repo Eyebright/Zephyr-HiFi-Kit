@@ -9,6 +9,36 @@ Newest first; version numbers match Git tags and GitHub Releases.
 - 三段号标签（`v0.87.1`、`v0.87.2` …）= 安卓热修：只重建并发布 `Zephyr-HiFi-Kit-terminal-<版本>.apk`，服务端与终端沿用上一完整版；打标签前须把该版本同时写入 `agent/internal/androidcore/core.go` 与 `android/app/build.gradle.kts`，CI 会校验；发布后把 `docs/index.html`、`docs/zh.html` 的 APK 下载行改到新补丁号。安卓条目以 `## 0.87.1 — 安卓 …` 形式追加在本文件顶部。
 - 智能体播放插件（`plugins/hifihub-player`）随完整发布分发：`Zephyr-HiFi-Kit-mcp-plugin-<版本>-{windows-amd64,linux-amd64,linux-arm64}.zip`，插件自身保持独立 0.1.x 版本。
 
+## 0.89 — 2026-12-04
+
+**中文**
+
+- 终端零配置发现：服务端启动即发布 `_zephyr-audio._tcp.local`，TXT 记录带实例名、ZAT 端口、HTTP 端口、协议版本与编解码能力，终端一次多播往返就能找到服务端，不必再扫整个 /24。发现层是新增的 `zat/mdns` 共享包（含 Linux 与 Windows 套接字实现），不依赖 avahi 或 Bonjour。UDP/5353 被占用、主机没有组播接口时只告警不阻断启动：终端仍会回落网段扫描与签名的 `/api/v1/discover` 探测，能力不会因发布失败而消失。
+- ZAT 传输加密与回退：连接首字节嗅探决定走 TLS 还是明文，`HIFIHUB_ZAT_TLS` 提供 `auto`（默认）/`off`/`require` 三档。`auto` 下新版终端用 TLS、旧终端仍可明文接入，`require` 则拒绝明文；ZAT 源与控制台共用同一张平台叶证书，一个私钥、一个指纹供运维核对与终端 pin（SPKI）。叶证书换发时随服务端地址推送一并下发新指纹，避免终端状态文件里留下过期指纹导致连不上。
+- 播放控制台铺满视口：居中弹框形态取消，队列在宽屏移到右列并自行滚动，不再被底部控制坞压住；窄屏去掉首尾渐隐，约三行高的滚动区不再截断列表。库与专辑的曲目行推送按钮提亮。
+- 队列带上真实源规格：队列条目携带完整曲目身份（碟号/曲号、作曲家、风格、年份、容器、文件大小），DSD 与 DoP 播放显示实际规格，不再只有一个编解码徽标。
+- 终端改名不再被回滚：终端每次上报状态都会重发注册时抓到的名字，此前会覆盖运维在服务端做的重命名；现在只有在存储名仍为空或还是 `node_id` 占位时才采纳上报的别名。
+- 品牌标识覆盖全部客户端：服务端控制台、终端控制台、安卓终端与官网统一引用同一份 SVG，并附逐字节一致的 `favicon.ico` 与 `apple-touch-icon.png`，由测试守住不漂移；安卓控制台的资源白名单补上此前 404 的图标路径。
+- 端到端回归：新增 `e2e/` Playwright 套件，五条用例覆盖管理员解锁、侧栏导航、语言切换、终端详情抽屉与播放门控的配对审批-撤销。测试跑在一次性种子的服务端上——临时 GPG 信任根、临时数据目录、曲目、播放列表与一台已授权终端，进程退出即随之清理；管理员密码由运行器随机生成、只经环境变量传递，登录用例在输入密码前停止 tracing，trace、视频与 HTML 报告都不会带上凭证。CI 增加 `e2e` job，`needs: build`，Ubuntu + Node 24 + `npm ci` + `playwright install --with-deps chromium`，失败时上传 trace 与报告。
+- CI 稳定性：音频 job 的 apt 事务改为整段重试——`Acquire::Retries` 只重取单个文件，镜像 502 或 unattended-upgrades 仍持有 dpkg 锁时，安装步骤会在同一次运行里以 exit 100 失败，而所有编译与测试门都是绿的。新增 `scripts/ci-apt.sh` 统一重试口径。
+- 仓库卫生：`agent/tmp/`、`build/`、`build-trackrow/` 与 Playwright 的输出目录纳入忽略；新增 `scripts/clean-workspace.sh`，默认只列出可回收内容，加 `-y` 才删除，受保护路径与仍有跟踪文件的路径一律拒绝。
+- 边界不变：`signature_mode=enforce`、播放门控、路由分层默认拒绝与自签证书机制均未削弱，ZAT 明文只可能在 `auto`/`off` 策略下出现，且只服务于尚未升级的终端。
+- 统一发布：服务端、Linux 终端、音频包、容器镜像、安卓 APK、智能体插件及官网下载入口统一为 0.89。
+
+**English**
+
+- Terminals find the server without configuration: the server publishes `_zephyr-audio._tcp.local` at startup, with TXT records carrying the instance name, ZAT port, HTTP port, protocol version and codec capabilities, so a terminal locates it in one multicast round-trip instead of sweeping its /24. The discovery layer is a new shared `zat/mdns` package (with Linux and Windows socket implementations) that needs neither avahi nor Bonjour. When UDP/5353 is already held or the host has no multicast-capable interface the server only warns and keeps booting: terminals still fall back to a subnet sweep and the signed `/api/v1/discover` probe, so a failed advertisement never removes discovery.
+- ZAT transport encryption with fallback: the first byte of a connection decides TLS or plaintext, and `HIFIHUB_ZAT_TLS` offers `auto` (default), `off` and `require`. Under `auto` new terminals use TLS while older ones still connect in plaintext; `require` refuses plaintext. The ZAT source shares the platform leaf with the console — one key on the host, one fingerprint for an operator to verify and for terminals to pin (SPKI). When the leaf is reissued, the new fingerprint travels with the server-address push, so a terminal's state file cannot keep a stale pin and lock itself out.
+- The playback console fills the viewport: the centred popup is gone, the queue moves to a right-hand column on wide windows and scrolls inside it instead of painting over the bottom control dock, and the fade on short viewports is dropped so a three-row list no longer truncates. Push buttons on library and album track rows are brightened.
+- Queue entries carry the real source specs: full track identity (disc/track number, composer, genre, year, container, file size) now travels with the queue, so DSD and DoP playback shows what is actually being streamed instead of a single codec badge.
+- Administration renames survive: terminals resend the alias captured at first registration with every status report, which used to revert a rename made in the console. A reported alias is now adopted only while the stored name is still empty or the `node_id` placeholder.
+- The brand mark reaches every client: the server console, the terminal console, the Android terminal and the website all reference one SVG, with byte-identical `favicon.ico` and `apple-touch-icon.png` copies guarded by tests, and the Android console whitelist now admits the icon paths it previously 404'd.
+- End-to-end regression coverage: a new `e2e/` Playwright suite runs five specs — administrator unlock, sidebar navigation, language switching, the terminal detail drawer, and the play gate's pairing approve-then-revoke. They drive a throwaway seeded server whose GPG trust root, database, tracks, playlist and one authorized terminal are created for the run and removed with it. The administrator password is generated by the runner and only travels through the environment; the login spec stops tracing before the credential is entered, so traces, videos and the HTML report cannot carry it. CI gains an `e2e` job: `needs: build`, Ubuntu with Node 24, `npm ci`, `playwright install --with-deps chromium`, and traces plus the report uploaded on failure.
+- CI stability: apt transactions in the audio jobs are now retried as a whole. `Acquire::Retries` only refetches single files, so a mirror 502 or a dpkg lock still held by unattended-upgrades failed the install step with exit 100 in runs where every compile and test gate had passed. `scripts/ci-apt.sh` centralizes the retry policy.
+- Repository hygiene: `agent/tmp/`, `build/`, `build-trackrow/` and the Playwright output directories are ignored, and the new `scripts/clean-workspace.sh` lists what is reclaimable by default, deletes only with `-y`, and refuses protected or still-tracked paths outright.
+- Nothing was relaxed: `signature_mode=enforce`, the play gate, deny-by-default route tiers and the self-signed certificate machinery are untouched. ZAT plaintext can only appear under the `auto`/`off` policies, and only for terminals that have not upgraded yet.
+- Unified release: server, Linux terminals, audio bundles, container images, the Android APK, the agent plugin and the website download entries all move to 0.89.
+
 ## 0.88 — 2026-12-02
 
 **中文**
