@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -25,6 +26,7 @@ import (
 	"hifihub/server/internal/catalog"
 	"hifihub/server/internal/commands"
 	"hifihub/server/internal/config"
+	"hifihub/server/internal/discovery"
 	"hifihub/server/internal/domain"
 	"hifihub/server/internal/keys"
 	"hifihub/server/internal/library"
@@ -184,10 +186,19 @@ func main() {
 		Restart:      restart,
 	})
 
+	var agentDiscovery *discovery.Service
+	if cfg.DiscoveryEnabled && cfg.MDNSEnabled {
+		agentDiscovery, err = discovery.New(filepath.Join(cfg.DataDir, "discovery-ignored.json"))
+		if err != nil {
+			logger.Error("load agent discovery ignore state", "err", err)
+			os.Exit(1)
+		}
+	}
+
 	a := api.New(cfg, api.Deps{
 		Cat: cat, Repo: rp, Boms: boms, Nodes: nodes, Tasks: tasks,
 		License: lic, Keys: ks, Audit: aud, Alerts: alts, Commands: cmds, AptSrc: aptSrc,
-		Rollouts: rolls, Metrics: met, Library: lib, ZAT: zat, Update: upd,
+		Rollouts: rolls, Metrics: met, Library: lib, ZAT: zat, Update: upd, Discovery: agentDiscovery,
 	})
 
 	// Root mux: REST API under /api/v1/, agent distribution files under /dl/,
@@ -249,6 +260,12 @@ func main() {
 	}
 	// Recover saved music sources after a reboot (Windows loses its SMB session).
 	go reconnectSources(ctx, lib)
+
+	if agentDiscovery != nil {
+		go agentDiscovery.Run(ctx, func(p discovery.Pending) bool {
+			return nodes.EnrollmentKnown(p.Fingerprint, p.IP)
+		})
+	}
 
 	go backgroundLoop(ctx, nodes, tasks, alts)
 	go updateLoop(ctx, upd, cfg.UpdateInterval)

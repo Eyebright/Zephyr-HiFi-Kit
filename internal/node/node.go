@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -22,6 +23,7 @@ import (
 
 // Service manages nodes and registration tokens.
 type Service struct {
+	enrollmentMu sync.Mutex
 	db           *sql.DB
 	offlineAfter time.Duration
 }
@@ -360,7 +362,7 @@ func (s *Service) Snapshot(nodeID string, snap Snapshot) error {
 	if n.Alias != "" && n.Alias != n.NodeID {
 		alias = n.Alias
 	}
-	_, err = s.db.Exec(`UPDATE nodes SET alias=?,node_group=?,tags=?,arch=?,distro=?,kernel=?,last_seen=?,status=?
+	_, err = s.db.Exec(`UPDATE nodes SET alias=?,node_group=?,tags=?,arch=?,distro=?,kernel=?,last_seen=CASE WHEN last_seen=0 THEN 0 ELSE ? END,status=CASE WHEN last_seen=0 THEN status ELSE ? END
 		WHERE node_id=?`,
 		alias, snap.Group, store.ToJSON(snap.Tags), snap.Arch, snap.Distro, snap.Kernel,
 		time.Now().Unix(), domain.NodeOnline, nodeID)
@@ -640,7 +642,7 @@ func (s *Service) SetPlaying(nodeID string, playing bool, proto string, dacPID i
 	if nodeID == LocalNodeID {
 		return nil
 	}
-	res, err := s.db.Exec(`UPDATE nodes SET playing=?,active_proto=?,dac_holder_pid=?,last_seen=?,status=?
+	res, err := s.db.Exec(`UPDATE nodes SET playing=?,active_proto=?,dac_holder_pid=?,last_seen=CASE WHEN last_seen=0 THEN 0 ELSE ? END,status=CASE WHEN last_seen=0 THEN status ELSE ? END
 		WHERE node_id=?`,
 		boolInt(playing), proto, dacPID, time.Now().Unix(), domain.NodeOnline, nodeID)
 	return affected(res, err)

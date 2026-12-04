@@ -21,6 +21,7 @@ import (
 	"hifihub/server/internal/catalog"
 	"hifihub/server/internal/commands"
 	"hifihub/server/internal/config"
+	"hifihub/server/internal/discovery"
 	"hifihub/server/internal/domain"
 	"hifihub/server/internal/keys"
 	"hifihub/server/internal/library"
@@ -36,47 +37,50 @@ import (
 
 // Deps aggregates the services backing the API.
 type Deps struct {
-	Cat      *catalog.Service
-	Repo     *repo.Service
-	Boms     *bom.Service
-	Nodes    *node.Service
-	Tasks    *task.Service
-	License  *license.Service
-	Keys     *keys.Service
-	Audit    *audit.Service
-	Alerts   *alerts.Service
-	Commands *commands.Service
-	AptSrc   *aptsrc.Service
-	Rollouts *rollouts.Service
-	Metrics  *metrics.Collector
-	Library  *library.Service
-	ZAT      *zatserver.Server
-	Update   *update.Service
+	Cat       *catalog.Service
+	Repo      *repo.Service
+	Boms      *bom.Service
+	Nodes     *node.Service
+	Tasks     *task.Service
+	License   *license.Service
+	Keys      *keys.Service
+	Audit     *audit.Service
+	Alerts    *alerts.Service
+	Commands  *commands.Service
+	AptSrc    *aptsrc.Service
+	Rollouts  *rollouts.Service
+	Metrics   *metrics.Collector
+	Library   *library.Service
+	ZAT       *zatserver.Server
+	Update    *update.Service
+	Discovery *discovery.Service
 }
 
 // API aggregates the services and the router.
 type API struct {
-	seatMu sync.Mutex
-	cfg    config.Config
-	cat    *catalog.Service
-	repo   *repo.Service
-	boms   *bom.Service
-	nodes  *node.Service
-	tasks  *task.Service
-	lic    *license.Service
-	keys   *keys.Service
-	aud    *audit.Service
-	alerts *alerts.Service
-	cmds   *commands.Service
-	apt    *aptsrc.Service
-	rolls  *rollouts.Service
-	met    *metrics.Collector
-	lib    *library.Service
-	zat    *zatserver.Server
-	upd    *update.Service
-	admin  *settingsAdmin
-	play   *playVault
-	mux    *http.ServeMux
+	seatMu       sync.Mutex
+	cfg          config.Config
+	cat          *catalog.Service
+	repo         *repo.Service
+	boms         *bom.Service
+	nodes        *node.Service
+	tasks        *task.Service
+	lic          *license.Service
+	keys         *keys.Service
+	aud          *audit.Service
+	alerts       *alerts.Service
+	cmds         *commands.Service
+	apt          *aptsrc.Service
+	rolls        *rollouts.Service
+	met          *metrics.Collector
+	lib          *library.Service
+	zat          *zatserver.Server
+	upd          *update.Service
+	discovery    *discovery.Service
+	connectAgent agentDialer
+	admin        *settingsAdmin
+	play         *playVault
+	mux          *http.ServeMux
 
 	sshMu   sync.Mutex
 	sshJobs map[string]*sshInstallJob
@@ -95,6 +99,7 @@ func New(cfg config.Config, d Deps) *API {
 		rolls: d.Rollouts, met: d.Metrics, lib: d.Library, zat: d.ZAT, upd: d.Update, mux: http.NewServeMux(),
 		sshJobs: map[string]*sshInstallJob{}, sshSem: make(chan struct{}, 2),
 		imports: map[string]*stagedImport{}, importSem: make(chan struct{}, 2),
+		discovery: d.Discovery, connectAgent: connectAgentPeer,
 	}
 	a.admin = newSettingsAdmin(cfg)
 	a.play = newPlayVault(cfg)
@@ -214,6 +219,10 @@ func (a *API) routes() {
 	a.adminScope("POST /api/v1/boms/{id}/versions/{ver}/validate", a.validateBom)
 	a.adminScope("POST /api/v1/boms/{id}/versions/{ver}/publish", a.publishBom)
 	a.adminScope("POST /api/v1/boms/{id}/rollback", a.rollbackBom)
+
+	a.adminScope("GET /api/v1/discovery/agents", a.pendingAgents)
+	a.adminScope("POST /api/v1/discovery/agents/{id}/claim", a.claimAgent)
+	a.adminScope("POST /api/v1/discovery/agents/{id}/ignore", a.ignoreAgent)
 
 	// Agent registration consumes a token; reports and command polling verify node secrets.
 	a.adminScope("POST /api/v1/nodes/token", a.issueToken)
