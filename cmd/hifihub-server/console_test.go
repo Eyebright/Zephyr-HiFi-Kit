@@ -175,6 +175,22 @@ func configWithSocket(path string) config.Config {
 	return config.Config{ListenAddr: "127.0.0.1:0", HTTPSEnabled: true, HTTPSAddr: "127.0.0.1:8443", RedirectHTTPS: true, ControlSocket: path}
 }
 
+func TestConfigNodeAuthDefaults(t *testing.T) {
+	t.Setenv("HIFIHUB_DATA_DIR", t.TempDir())
+	for _, value := range []string{"", "true", "1", "invalid"} {
+		t.Setenv("HIFIHUB_NODE_AUTH", value)
+		if config.Load().NodeAuthGrace {
+			t.Fatalf("node auth must be enforced for %q", value)
+		}
+	}
+	for _, value := range []string{"false", "0"} {
+		t.Setenv("HIFIHUB_NODE_AUTH", value)
+		if !config.Load().NodeAuthGrace {
+			t.Fatalf("explicit %q must allow legacy grace", value)
+		}
+	}
+}
+
 func TestConfigTLSDefaults(t *testing.T) {
 	t.Setenv("HIFIHUB_LISTEN", "127.0.0.1:9000")
 	t.Setenv("HIFIHUB_DATA_DIR", filepath.Join(t.TempDir(), "data"))

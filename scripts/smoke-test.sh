@@ -43,7 +43,7 @@ jsonstr(){ printf '%s' "$1" | grep -o "\"$2\":\"[^\"]*\"" | head -1 | cut -d'"' 
 jsonint(){ printf '%s' "$1" | grep -o "\"$2\":[0-9][0-9]*" | head -1 | cut -d: -f2; }
 jsonbool(){ printf '%s' "$1" | grep -oE "\"$2\":(true|false)" | head -1 | cut -d: -f2; }
 # req <method> <path> <data> -> sets CODE and BODY
-req(){ CODE=$(curl -s -o "$TMP/resp" -w '%{http_code}' -b "$TMP/cookies" -c "$TMP/cookies" -H "Origin: http://127.0.0.1:$PORT" -H 'Content-Type: application/json' -X "$1" "$BASE$2" ${3:+-d "$3"}); BODY=$(cat "$TMP/resp"); }
+req(){ CODE=$(curl -s -o "$TMP/resp" -w '%{http_code}' -b "$TMP/cookies" -c "$TMP/cookies" -H "Origin: http://127.0.0.1:$PORT" -H 'Content-Type: application/json' ${NODE_SECRET:+-H "X-Node-Secret: $NODE_SECRET"} -X "$1" "$BASE$2" ${3:+-d "$3"}); BODY=$(cat "$TMP/resp"); }
 
 echo "== build host server =="
 go build -o "$TMP/hifihub-server$EXE" ./cmd/hifihub-server
@@ -156,6 +156,7 @@ TOKEN=$(jsonstr "$BODY" token)
 req POST /nodes/register "{\"token\":\"$TOKEN\",\"alias\":\"smoke-node\",\"arch\":\"amd64\",\"distro\":\"Debian\",\"kernel\":\"6.x\",\"machine_id\":\"smoke-mid\"}"
 check "register 201" "$CODE" "201"; NODE=$(jsonstr "$BODY" node_id)
 SECRET=$(jsonstr "$BODY" secret)
+NODE_SECRET="$SECRET"
 check "register returns hex-32 secret" "$(printf '%s' "$SECRET" | grep -cE '^[0-9a-f]{32}$')" "1"
 # one-time token must now be consumed
 req POST /nodes/register "{\"token\":\"$TOKEN\",\"alias\":\"dup\",\"arch\":\"amd64\",\"machine_id\":\"dup\"}"
@@ -361,6 +362,7 @@ echo "$BODY" | grep -q '"status":"draft"' && bad "published list excludes drafts
 req POST /nodes/token '{"ttl_seconds":1800}'; TOKEN2=$(jsonstr "$BODY" token)
 req POST /nodes/register "{\"token\":\"$TOKEN2\",\"alias\":\"smoke-node-2\",\"arch\":\"amd64\",\"machine_id\":\"smoke-mid-2\"}"
 check "register second node 201" "$CODE" "201"; N2=$(jsonstr "$BODY" node_id)
+NODE_SECRET=$(jsonstr "$BODY" secret)
 req GET "/nodes/$N2" ""; NODEJSON="$BODY"
 req POST "/nodes/$N2/heartbeat" '{"playing":true}'
 req DELETE "/nodes/$N2" ""; check "delete playing node rejected 409" "$CODE" "409"

@@ -95,7 +95,7 @@ func TestAptInstallPlayGate(t *testing.T) {
 	if s != 201 {
 		t.Fatalf("apt-install idle: %d %s", s, b)
 	}
-	if s, b := doJSON(t, "POST", base+"/nodes/"+nid+"/heartbeat", map[string]any{
+	if s, b := doNodeJSON(t, nid, "POST", base+"/nodes/"+nid+"/heartbeat", map[string]any{
 		"agent_version": "0.4.1", "playing": true,
 	}); s != 200 {
 		t.Fatalf("heartbeat: %d %s", s, b)

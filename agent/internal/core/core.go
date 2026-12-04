@@ -69,7 +69,7 @@ func New(cfg config.Config) (*Core, error) {
 	}
 	run := systemctrl.ExecRunner{Timeout: 300 * time.Second}
 	ctl := systemctrl.New(run, cfg.AllowPower)
-	client := serverclient.New(cfg.ServerURL)
+	client := serverclient.New(cfg.ServerURL, func() string { return st.Snapshot().Secret })
 	pkg := executor.DpkgPackages{Run: run}
 	ex := executor.New(client, ctl, pkg, st, arch, cfg.DataDir)
 	mid, _ := os.ReadFile("/etc/machine-id")

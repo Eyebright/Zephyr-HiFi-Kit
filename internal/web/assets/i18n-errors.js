@@ -43,6 +43,7 @@ I18n.register("errors", {
   settings_password_incorrect: ["密码错误", "密碼錯誤", "Incorrect password"],
   settings_session_failed: ["无法创建会话", "無法建立工作階段", "Unable to create a session"],
   settings_login_required: ["需要管理员登录", "需要管理員登入", "Administrator sign-in is required"],
+  node_auth_required: ["需要有效的终端密钥", "需要有效的終端密鑰", "A valid node secret is required"],
   play_pairing_required: ["需要播放授权：请在手机或平板上申请配对，并由服务端本机管理员批准一次", "需要播放授權：請在手機或平板上申請配對，並由伺服器本機管理員批准一次", "Playback authorization is required: request pairing from your phone or tablet and have the administrator on the server approve it once."],
   play_pairing_unavailable: ["播放授权不可用，请先完成服务端初始设置", "播放授權無法使用，請先完成伺服器初始設定", "Playback authorization is unavailable. Complete the server setup first."],
   play_pair_rate_limited: ["待批准的配对请求过多，请稍后再试", "待批准的配對要求過多，請稍後再試", "Too many pairing requests await approval. Try again later."],

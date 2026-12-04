@@ -1,7 +1,10 @@
 package node
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -87,6 +90,159 @@ func TestRegisterAndroidRequiresNumericCode(t *testing.T) {
 	}
 	if _, _, err := s.Register(RegisterRequest{Token: linuxTok, Alias: "pi", Arch: "arm64"}, "127.0.0.1"); err != nil {
 		t.Fatalf("linux hex register: %v", err)
+	}
+}
+
+func assertNodeSecretHash(t *testing.T, s *Service, nodeID, secret string) {
+	t.Helper()
+	if secret == "" {
+		t.Fatal("empty node secret")
+	}
+	var raw, hash string
+	if err := s.db.QueryRow(`SELECT secret,secret_hash FROM nodes WHERE node_id=?`, nodeID).Scan(&raw, &hash); err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256([]byte(secret))
+	if raw != secret || hash != hex.EncodeToString(digest[:]) {
+		t.Fatalf("stored raw secret or SHA-256 hash does not match for %s", nodeID)
+	}
+	if n, err := s.Get(nodeID); err != nil || n.Secret != secret {
+		t.Fatalf("raw secret unavailable for outbound signing: %v", err)
+	}
+	if ok, err := s.Authenticate(nodeID, secret); err != nil || !ok {
+		t.Fatalf("Authenticate(%s) = %v, %v; want true, nil", nodeID, ok, err)
+	}
+}
+
+func TestRegisterPersistsSecretHash(t *testing.T) {
+	s := newSvc(t)
+	token, _, err := s.IssueToken(time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, secret, err := s.Register(RegisterRequest{Token: token, Arch: "amd64"}, "127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n.Secret != secret {
+		t.Fatal("registration returned inconsistent secrets")
+	}
+	assertNodeSecretHash(t, s, n.NodeID, secret)
+	deleted, err := s.Delete(n.NodeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored, err := s.Restore(deleted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if restored.Secret != secret {
+		t.Fatal("undo changed the raw secret")
+	}
+	assertNodeSecretHash(t, s, restored.NodeID, secret)
+}
+
+func TestRestorePersistsSecretHash(t *testing.T) {
+	for _, tc := range []struct{ name, secret string }{
+		{"existing", "  restored-秘密\x00secret\n"},
+		{"generated", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newSvc(t)
+			n, err := s.Restore(domain.Node{NodeID: "restored", Secret: tc.secret})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.secret != "" && n.Secret != tc.secret {
+				t.Fatal("restore changed the raw secret")
+			}
+			assertNodeSecretHash(t, s, n.NodeID, n.Secret)
+		})
+	}
+}
+
+func TestAuthenticate(t *testing.T) {
+	s := newSvc(t)
+	for _, n := range []domain.Node{
+		{NodeID: "first", Secret: "first-secret"},
+		{NodeID: "second", Secret: "second-secret"},
+	} {
+		if _, err := s.Restore(n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Even a persisted local row with a matching hash must not authenticate.
+	if _, err := s.db.Exec(`INSERT INTO nodes(node_id,registered_at,secret,secret_hash)
+		SELECT ?,registered_at,secret,secret_hash FROM nodes WHERE node_id='first'`, LocalNodeID); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, nodeID, secret string
+		want                 bool
+	}{
+		{"matching", "first", "first-secret", true},
+		{"other-matching", "second", "second-secret", true},
+		{"wrong", "first", "wrong-secret", false},
+		{"empty", "first", "", false},
+		{"cross-node", "first", "second-secret", false},
+		{"reverse-cross-node", "second", "first-secret", false},
+		{"missing", "missing", "first-secret", false},
+		{"empty-node-id", "", "first-secret", false},
+		{"local", LocalNodeID, "first-secret", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if ok, err := s.Authenticate(tc.nodeID, tc.secret); err != nil || ok != tc.want {
+				t.Fatalf("Authenticate = %v, %v; want %v, nil", ok, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestAuthenticateUsesOnlyHash(t *testing.T) {
+	s := newSvc(t)
+	n, err := s.Restore(domain.Node{NodeID: "hash-only", Secret: "original-secret"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`UPDATE nodes SET secret=? WHERE node_id=?`, "changed-raw-secret", n.NodeID); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		secret string
+		want   bool
+	}{
+		{n.Secret, true},
+		{"changed-raw-secret", false},
+	} {
+		if ok, err := s.Authenticate(n.NodeID, tc.secret); err != nil || ok != tc.want {
+			t.Fatalf("authentication consulted raw secret: got %v, %v; want %v, nil", ok, err, tc.want)
+		}
+	}
+	// Invalid or absent hashes must fail closed, never fall back to the raw secret.
+	for _, hash := range []string{"", strings.Repeat("z", 64), "0", "00", strings.Repeat("00", sha256.Size+1)} {
+		if _, err := s.db.Exec(`UPDATE nodes SET secret_hash=? WHERE node_id=?`, hash, n.NodeID); err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := s.Authenticate(n.NodeID, "changed-raw-secret"); err != nil || ok {
+			t.Fatalf("invalid hash %q: got %v, %v; want false, nil", hash, ok, err)
+		}
+	}
+	emptyDigest := sha256.Sum256(nil)
+	if _, err := s.db.Exec(`UPDATE nodes SET secret_hash=? WHERE node_id=?`, hex.EncodeToString(emptyDigest[:]), n.NodeID); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.Authenticate(n.NodeID, ""); err != nil || ok {
+		t.Fatalf("empty secret with matching hash: got %v, %v; want false, nil", ok, err)
+	}
+}
+
+func TestAuthenticatePropagatesDatabaseErrors(t *testing.T) {
+	s := newSvc(t)
+	if err := s.db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.Authenticate("remote", "secret"); err == nil || ok {
+		t.Fatalf("closed database: got %v, %v; want false, error", ok, err)
 	}
 }
 

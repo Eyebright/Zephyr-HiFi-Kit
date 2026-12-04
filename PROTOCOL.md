@@ -78,6 +78,21 @@ NAT 友好）。服务端不主动拨号终端；服务端对终端本地 UI 的
 
 ---
 
+### 3.1 Agent HTTP 入站认证
+
+以下四个入口默认要求 `X-Node-Secret`，值为注册时签发的每节点 secret：
+
+- `POST /api/v1/nodes/{id}/heartbeat`
+- `POST /api/v1/nodes/{id}/snapshot`
+- `GET /api/v1/nodes/{id}/commands`：控制台可另用有效管理员会话读取，仍遵守管理员安全上下文与同源校验；播放会话不能替代节点或管理员身份。
+- `POST /api/v1/commands/{id}/result`：按数据库中该命令的所属节点验密，不能用其他节点的密钥回报结果。
+
+服务端新增 `nodes.secret_hash`，保存 secret 字符串的 SHA-256 十六进制摘要，使用恒定时间摘要比较；启动时回填旧节点，注册与恢复节点时同步生成。**目前不是“只存哈希”**：原 `nodes.secret` 仍用于既有反向代理、地址推送、发现 HMAC 等协议，未在本轮迁移或删除，也不经节点 JSON 输出。
+
+`HIFIHUB_NODE_AUTH=true` 为默认值，空值或非法值仍强制认证；`false` 仅临时宽限完全缺失 header 的已有远程节点。空 header、重复 header、错误 secret、不存在的节点及服务端本机节点不会被宽限。拒绝返回 `401 node_auth_required`；不存在的命令仍返回 404。宽限和拒绝均记录 `node_auth` 审计及结构化警告，包含真实连接来源与原因，不信任转发头、不记录密钥；宽限请求标为 `legacy_missing_secret/grace`，不是已认证身份。
+
+新 agent 的 Linux/Android 管理客户端每次请求读取当前持久化 secret，并用于 JSON、包下载和分发下载；禁止跨源重定向泄露自定义认证头。升级顺序、旧版宽限风险和 HTTP 明文限制见 INSTALL 的“终端入站认证与升级宽限”。其他 public 入口未因此自动获得节点认证。
+
 ## 4. 发现与会话建立
 
 1. 服务端在 ZAT 端口**绑定成功之后**发布 mDNS/DNS-SD 服务

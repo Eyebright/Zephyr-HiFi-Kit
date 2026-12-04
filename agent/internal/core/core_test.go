@@ -1,10 +1,66 @@
 package core
 
 import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
+	"hifihub/agent/internal/config"
 	"hifihub/agent/internal/serverclient"
 )
+
+func TestManagementClientUsesRegisteredAndRestoredSecret(t *testing.T) {
+	const issuedSecret = "registered-secret"
+	headers := make(chan http.Header, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		headers <- r.Header.Clone()
+		switch r.URL.Path {
+		case "/api/v1/nodes/register":
+			_ = json.NewEncoder(w).Encode(serverclient.Node{NodeID: "n-123", Alias: "test", Secret: issuedSecret})
+		case "/api/v1/nodes/n-123/heartbeat":
+			_ = json.NewEncoder(w).Encode(serverclient.Policy{OK: true})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	cfg := config.Config{ServerURL: srv.URL, DataDir: t.TempDir(), Alias: "test", Token: "123456"}
+	c, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := c.Register(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len((<-headers).Values("X-Node-Secret")) != 0 {
+		t.Fatal("first registration must not send a node secret")
+	}
+	if c.st.Snapshot().Secret != issuedSecret {
+		t.Fatal("registration did not persist the node secret")
+	}
+	checkHeartbeat := func(c *Core, want string) {
+		t.Helper()
+		if _, err := c.client.Heartbeat(ctx, c.st.Snapshot().NodeID, serverclient.Heartbeat{}); err != nil {
+			t.Fatal(err)
+		}
+		if (<-headers).Get("X-Node-Secret") != want {
+			t.Fatal("management client did not read the current persisted secret")
+		}
+	}
+	checkHeartbeat(c, issuedSecret)
+	restored, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkHeartbeat(restored, issuedSecret)
+	if err := restored.st.SetSecret("rotated-secret"); err != nil {
+		t.Fatal(err)
+	}
+	checkHeartbeat(restored, "rotated-secret")
+}
 
 func TestResolvePlaybackDeviceKey(t *testing.T) {
 	const nodeID = "n-1"

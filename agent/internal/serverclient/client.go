@@ -240,15 +240,37 @@ type Snapshot struct {
 
 // Client talks to one management server.
 type Client struct {
-	base string
-	http *http.Client
+	base   string
+	http   *http.Client
+	secret func() string
 }
 
-// New creates a client for base (e.g. http://host:8080).
-func New(base string) *Client {
+// The secret getter stays live across registration and state restoration.
+func New(base string, secret func() string) *Client {
 	return &Client{
-		base: base + "/api/v1",
-		http: &http.Client{Timeout: 60 * time.Second},
+		base:   base + "/api/v1",
+		secret: secret,
+		http: &http.Client{
+			Timeout: 60 * time.Second,
+			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				if len(via) >= 10 {
+					return fmt.Errorf("stopped after 10 redirects")
+				}
+				// Custom headers survive redirects, so credentials must stay on the original origin.
+				if req.URL.Scheme != via[0].URL.Scheme || req.URL.Host != via[0].URL.Host {
+					return fmt.Errorf("cross-origin redirect refused")
+				}
+				return nil
+			},
+		},
+	}
+}
+
+func (c *Client) setNodeSecret(req *http.Request) {
+	if c.secret != nil {
+		if secret := c.secret(); secret != "" {
+			req.Header.Set("X-Node-Secret", secret)
+		}
 	}
 }
 
@@ -268,6 +290,7 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	c.setNodeSecret(req)
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return err
@@ -486,6 +509,7 @@ func (c *Client) Download(ctx context.Context, appID, version, arch, dest string
 	if err != nil {
 		return "", err
 	}
+	c.setNodeSecret(req)
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return "", err
@@ -522,6 +546,7 @@ func (c *Client) DownloadDist(ctx context.Context, path, dest string) (string, e
 	if err != nil {
 		return "", err
 	}
+	c.setNodeSecret(req)
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return "", err

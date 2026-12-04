@@ -100,6 +100,7 @@ Invoke-RestMethod http://localhost:8080/api/v1/health
 | `HIFIHUB_MOUNT_DIR` | 数据目录下 `mounts` | 挂载工作目录；Windows SMB 实际走 UNC |
 | `HIFIHUB_MOUNT_CRED_DIR` | 数据目录下 `cifs` | 凭据工作目录设置；Windows 连接用 WNet API |
 | `HIFIHUB_COVERS_DIR` | 数据目录下 `artwork` | 封面图片按内容哈希存放；曲库备份只记录哈希 |
+| `HIFIHUB_NODE_AUTH` | `true` | 强制终端上报与拉命令校验 `X-Node-Secret`；仅显式 `false` 允许无 header 旧终端宽限，错误密钥仍拒绝 |
 | `HIFIHUB_ENDPOINT_PUSH` | `true` | 向离线终端下发服务端地址；用数据库副本跑临时实例时必须设为 `false` |
 | `HIFIHUB_UPDATE_SELF` | `false` | 不启用服务端自更新 |
 | `HIFIHUB_UPDATE_AUTO` | `false` | 不自动安装服务端更新 |
@@ -232,6 +233,18 @@ ssh -N -L 18080:127.0.0.1:8080 user@server-host
 管理员安全上下文只接受请求自身的 TLS 状态或严格的 localhost 连接（回环来源 IP 且 Host 为 `localhost`/回环 IP），以及同源校验，**故意不信任 `Forwarded` / `X-Forwarded-*`**。因此“在 Nginx/Caddy 终止 TLS，再加 `X-Forwarded-Proto: https`”仍然不被视为受支持的认证路径；容器端口转发也不保证服务端看到 loopback。不要通过伪造 Origin/Host 或关闭校验来迁就部署。
 
 管理动作会写入操作日志，但日志不记录请求体；`settings-admin.json`、证书私钥、终端密钥都不经接口输出，设置页与 CLI 只出示证书指纹等公开元数据。
+
+#### 终端入站认证与升级宽限
+
+`HIFIHUB_NODE_AUTH` 默认 `true`：心跳、快照、命令轮询与命令结果上报必须携带注册时签发的 `X-Node-Secret`。命令查询另外保留有效管理员会话供控制台读取；管理员或播放会话不能代替节点密钥提交上报。
+
+推荐先升级 Linux/Android agent 到包含此改动的构建，再升级服务端；**已发布的 0.89 以及更早版本也没有这些 header，不能仅凭显示版本判断兼容**。若必须先升级服务端，临时设置 `HIFIHUB_NODE_AUTH=false` 并重启，仅在受控网络内升级旧终端，然后删除该变量或设回 `true` 并重启。宽限期间，完全不带 header 的请求仍可冒充已有节点，这是有意保留的迁移风险，不是认证成功；错误、空或重复 header 仍拒绝，不能通过降低模式掩盖密钥不一致。
+
+所有宽限和拒绝请求均写结构化警告及 `node_auth` 审计，记录真实连接 IP、节点、路由和原因；宽限标记 `legacy_missing_secret/grace`，拒绝标记 `missing_secret` 或 `invalid_secret/denied`。日志不包含 secret。收紧前检查这些记录，不再出现旧终端无凭据访问后结束宽限；未知节点及服务端本机节点不享受宽限。密钥缺失的旧状态需重新注册或按既有恢复流程重新建立一致的凭据，切勿从浏览器暴露节点 secret。
+
+数据库自动新增并回填 SHA-256 入站校验摘要，注册和恢复时同步生成，比较为恒定时间。因反向代理、地址推送及发现 HMAC 仍需要原始 secret，**本次同时保留原始值，尚未实现仅哈希存储**；继续保护数据库与备份的访问权限。
+
+认证头是 bearer 凭据，不提供传输加密或防重放；通过 HTTP 会明文传输。应使用终端信任的 HTTPS 证书或隔离可信网络，不能以跳过证书校验替代正确部署。浏览器 HTTPS 跳转、ZAT TLS 和这个 HTTP 认证开关互不替代；agent 拒绝跨源（包括换端口或协议）重定向以避免泄露认证头。
 
 ### 3.4 无浏览器主机：`admin` 子命令
 

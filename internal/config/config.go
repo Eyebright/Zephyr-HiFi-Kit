@@ -37,6 +37,9 @@ type Config struct {
 	OfflineAfter      time.Duration
 	SnapshotInterval  time.Duration
 
+	// Default false enforces node secrets; explicit grace permits only missing headers and logs every bypass.
+	NodeAuthGrace bool
+
 	// SignatureMode: "enforce" rejects unsigned artifacts; "dev" allows them
 	// (for local bring-up only). Production must use "enforce" (NFR-S2).
 	SignatureMode string
@@ -135,6 +138,7 @@ func Load() Config {
 		SigningKey:        env("HIFIHUB_SIGNING_KEY", ""),
 		HeartbeatInterval: envDuration("HIFIHUB_HEARTBEAT", 15*time.Second),
 		SnapshotInterval:  envDuration("HIFIHUB_SNAPSHOT", 10*time.Minute),
+		NodeAuthGrace:     !envBool("HIFIHUB_NODE_AUTH", true),
 		PlayGateEnabled:   envBool("HIFIHUB_PLAY_GATE", true),
 		IdleWaitTimeout:   envDuration("HIFIHUB_IDLE_TIMEOUT", 120*time.Minute),
 	}

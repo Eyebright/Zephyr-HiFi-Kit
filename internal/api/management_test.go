@@ -241,14 +241,14 @@ func TestCommandRoundtrip(t *testing.T) {
 	if _, b := doJSON(t, "GET", base+"/nodes/"+nid+"/commands?status=pending", nil); !bytes.Contains(b, []byte(cid)) {
 		t.Fatalf("pending missing cmd: %s", b)
 	}
-	s, b = doJSON(t, "POST", base+"/commands/"+cid+"/result", map[string]any{
+	s, b = doNodeJSON(t, nid, "POST", base+"/commands/"+cid+"/result", map[string]any{
 		"status": "ok", "log": "checked",
 		"data": map[string]any{"reboot_required": true, "packages": []map[string]any{{"name": "foo", "current": "1.0", "candidate": "1.1"}}},
 	})
 	if s != 200 || mustJSON(t, b)["status"] != "done" {
 		t.Fatalf("result: %d %s", s, b)
 	}
-	if s, _ := doJSON(t, "POST", base+"/commands/"+cid+"/result", map[string]any{"status": "ok"}); s != 409 {
+	if s, _ := doNodeJSON(t, nid, "POST", base+"/commands/"+cid+"/result", map[string]any{"status": "ok"}); s != 409 {
 		t.Fatalf("dup result: %d", s)
 	}
 	_, b = doJSON(t, "GET", base+"/nodes/"+nid+"/osupdates", nil)
@@ -267,7 +267,7 @@ func TestRolloutCreateAdvance(t *testing.T) {
 	nid := registerNode(t, base, "ro-node")
 	activateDevLicense(t, base, 5)
 	doJSON(t, "POST", base+"/nodes/"+nid+"/authorize", nil)
-	doJSON(t, "POST", base+"/nodes/"+nid+"/heartbeat", map[string]any{"playing": false})
+	doNodeJSON(t, nid, "POST", base+"/nodes/"+nid+"/heartbeat", map[string]any{"playing": false})
 	s, b := doJSON(t, "POST", base+"/rollouts", map[string]any{
 		"name": "canary", "bom_id": "ro-bom", "bom_version": ver,
 		"rings": []map[string]any{{"name": "r0", "percent": 50}, {"name": "r1", "percent": 50}},
@@ -362,7 +362,7 @@ func TestAuditAndAlerts(t *testing.T) {
 	// reboot_required alert via an os-check command result
 	_, b = doJSON(t, "POST", base+"/nodes/"+nid+"/commands", map[string]any{"type": "os-check"})
 	cid := mustJSON(t, b)["id"].(string)
-	doJSON(t, "POST", base+"/commands/"+cid+"/result", map[string]any{"status": "ok", "data": map[string]any{"reboot_required": true}})
+	doNodeJSON(t, nid, "POST", base+"/commands/"+cid+"/result", map[string]any{"status": "ok", "data": map[string]any{"reboot_required": true}})
 	if s, b := doJSON(t, "POST", base+"/alerts/scan", nil); s != 200 {
 		t.Fatalf("scan: %d %s", s, b)
 	}
@@ -423,11 +423,11 @@ func TestNodeRestoreRespectsSeatLimit(t *testing.T) {
 func TestNodeDeleteRestore(t *testing.T) {
 	base := setup(t, "dev")
 	nid := registerNode(t, base, "del-node")
-	doJSON(t, "POST", base+"/nodes/"+nid+"/heartbeat", map[string]any{"playing": true})
+	doNodeJSON(t, nid, "POST", base+"/nodes/"+nid+"/heartbeat", map[string]any{"playing": true})
 	if s, b := doJSON(t, "DELETE", base+"/nodes/"+nid, nil); s != 409 {
 		t.Fatalf("delete playing: %d %s", s, b)
 	}
-	doJSON(t, "POST", base+"/nodes/"+nid+"/heartbeat", map[string]any{"playing": false})
+	doNodeJSON(t, nid, "POST", base+"/nodes/"+nid+"/heartbeat", map[string]any{"playing": false})
 	_, b := doJSON(t, "GET", base+"/nodes/"+nid, nil)
 	nodeJSON := mustJSON(t, b)
 	if _, ok := nodeJSON["secret"]; ok {

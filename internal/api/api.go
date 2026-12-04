@@ -112,8 +112,8 @@ func (a *API) Handler() http.Handler { return a.mux }
 // name its access tier, so a newly added endpoint cannot silently inherit
 // anonymous access.
 //
-//	public     no credential at all. Terminals report and pull work here, the
-//	           console boots from it, and artifact/catalog reads stay open.
+//	public     no browser-session guard; agent handlers enforce node credentials.
+//	           Console bootstrap and artifact/catalog reads stay open.
 //	playScope  the playback console: an approved play grant, or an admin session.
 //	adminScope management: an administrator session over HTTPS or loopback.
 func (a *API) public(pattern string, h http.HandlerFunc) {
@@ -215,8 +215,7 @@ func (a *API) routes() {
 	a.adminScope("POST /api/v1/boms/{id}/versions/{ver}/publish", a.publishBom)
 	a.adminScope("POST /api/v1/boms/{id}/rollback", a.rollbackBom)
 
-	// Nodes (FR-4). register/heartbeat/snapshot and the command poll are the
-	// agent contract and carry no credential; the fleet inventory is not.
+	// Agent registration consumes a token; reports and command polling verify node secrets.
 	a.adminScope("POST /api/v1/nodes/token", a.issueToken)
 	a.adminScope("GET /api/v1/nodes/install-info", a.installInfo)
 	a.adminScope("GET /api/v1/nodes/token/{token}", a.tokenStatus)
@@ -248,8 +247,7 @@ func (a *API) routes() {
 	// otherwise ambiguity-conflict with "/nodes/{id}/apps" (and friends) because
 	// the literal and wildcard cross at different positions. The token route is
 	// strictly more specific, so it still wins for /nodes/token/{token}. The
-	// wildcard itself cannot carry one blanket guard (the terminals poll three of
-	// these sub-resources anonymously), so nodeSubresource tiers each of them.
+	// wildcard uses handler-specific node, playback or administrator guards.
 	a.public("GET /api/v1/nodes/{id}/{sub}", a.nodeSubresource)
 	a.public("POST /api/v1/commands/{id}/result", a.commandResult)
 

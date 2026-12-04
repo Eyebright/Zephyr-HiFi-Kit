@@ -68,7 +68,7 @@ jsonstr(){ printf '%s' "$1" | grep -o "\"$2\":\"[^\"]*\"" | head -1 | cut -d'"' 
 jsonint(){ printf '%s' "$1" | grep -o "\"$2\":[0-9][0-9]*" | head -1 | cut -d: -f2; }
 jsonbool(){ printf '%s' "$1" | grep -oE "\"$2\":(true|false)" | head -1 | cut -d: -f2; }
 # req <method> <path> [json body] -> sets CODE and BODY
-req(){ CODE=$(curl -s -o "$TMP/resp" -w '%{http_code}' -b "$TMP/cookies" -c "$TMP/cookies" -H "Origin: http://127.0.0.1:$PORT" -H 'Content-Type: application/json' -X "$1" "$BASE$2" ${3:+-d "$3"}); BODY=$(cat "$TMP/resp"); }
+req(){ CODE=$(curl -s -o "$TMP/resp" -w '%{http_code}' -b "$TMP/cookies" -c "$TMP/cookies" -H "Origin: http://127.0.0.1:$PORT" -H 'Content-Type: application/json' ${NODE_SECRET:+-H "X-Node-Secret: $NODE_SECRET"} -X "$1" "$BASE$2" ${3:+-d "$3"}); BODY=$(cat "$TMP/resp"); }
 
 # le32 prints the four little-endian bytes of a decimal value as printf octal
 # escapes, so a WAV header can be emitted without a binary-capable shell helper.
@@ -167,6 +167,7 @@ TOKEN=$(jsonstr "$BODY" token)
 req POST /nodes/register "{\"token\":\"$TOKEN\",\"alias\":\"$NODE_ALIAS\",\"arch\":\"amd64\",\"distro\":\"Debian\",\"kernel\":\"6.x\",\"machine_id\":\"e2e-machine\"}"
 [ "$CODE" = "201" ] || die "register terminal failed ($CODE): $BODY"
 NODE=$(jsonstr "$BODY" node_id)
+NODE_SECRET=$(jsonstr "$BODY" secret)
 [ -n "$NODE" ] || die "terminal id missing: $BODY"
 req POST "/nodes/$NODE/authorize" ""
 [ "$CODE" = "200" ] || die "authorize terminal failed ($CODE): $BODY"

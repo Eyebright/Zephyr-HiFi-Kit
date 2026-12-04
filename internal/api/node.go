@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"time"
@@ -159,7 +160,52 @@ func (a *API) getNode(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, n)
 }
 
+func (a *API) authenticateNode(w http.ResponseWriter, r *http.Request, nodeID string) bool {
+	values, present := r.Header["X-Node-Secret"]
+	reason := "missing_secret"
+	if present {
+		reason = "invalid_secret"
+		if len(values) == 1 && values[0] != "" {
+			ok, err := a.nodes.Authenticate(nodeID, values[0])
+			if err != nil {
+				fail(w, err)
+				return false
+			}
+			if ok {
+				return true
+			}
+		}
+	} else if a.cfg.NodeAuthGrace && nodeID != node.LocalNodeID {
+		if _, err := a.nodes.Get(nodeID); err == nil {
+			a.logNodeAuth(r, nodeID, "legacy_missing_secret", "grace")
+			return true
+		} else if !errors.Is(err, catalog.ErrNotFound) {
+			fail(w, err)
+			return false
+		}
+	}
+	a.logNodeAuth(r, nodeID, reason, "denied")
+	writeErrorCode(w, http.StatusUnauthorized, "node_auth_required", "需要有效的终端密钥")
+	return false
+}
+
+func (a *API) logNodeAuth(r *http.Request, nodeID, reason, result string) {
+	slog.Warn("node authentication", "result", result, "reason", reason,
+		"node_id", nodeID, "source", r.RemoteAddr, "method", r.Method, "route", r.Pattern)
+	if a.aud != nil {
+		if err := a.aud.Write(domain.Audit{
+			Actor: "unauthenticated-node", IP: clientIP(r), Action: "node_auth", Target: nodeID,
+			Result: result, Detail: reason + " " + r.Method + " " + r.Pattern,
+		}); err != nil {
+			slog.Warn("node authentication audit failed", "err", err)
+		}
+	}
+}
+
 func (a *API) heartbeat(w http.ResponseWriter, r *http.Request) {
+	if !a.authenticateNode(w, r, r.PathValue("id")) {
+		return
+	}
 	var hb node.Heartbeat
 	if err := decode(r, &hb); err != nil {
 		writeErr(w, http.StatusBadRequest, "bad_json", err.Error(), "")
@@ -174,6 +220,9 @@ func (a *API) heartbeat(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) snapshot(w http.ResponseWriter, r *http.Request) {
+	if !a.authenticateNode(w, r, r.PathValue("id")) {
+		return
+	}
 	var snap node.Snapshot
 	if err := decode(r, &snap); err != nil {
 		writeErr(w, http.StatusBadRequest, "bad_json", err.Error(), "")
@@ -199,8 +248,7 @@ func (a *API) nodeApps(w http.ResponseWriter, r *http.Request) {
 // Folding the literal sub-resource routes into one single-segment wildcard
 // avoids a ServeMux ambiguity panic against GET /nodes/token/{token}, while the
 // more-specific token route still takes precedence for /nodes/token/{token}.
-// The wildcard is registered without a guard because the terminals poll three of
-// these sub-resources anonymously, so each case states its own tier.
+// Sub-resources have different credential types, so each case enforces its own tier.
 func (a *API) nodeSubresource(w http.ResponseWriter, r *http.Request) {
 	switch r.PathValue("sub") {
 	case "apps":

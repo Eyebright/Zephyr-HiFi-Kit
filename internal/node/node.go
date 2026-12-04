@@ -3,6 +3,8 @@ package node
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
 	"database/sql"
 	"encoding/hex"
 	"errors"
@@ -258,8 +260,8 @@ const insertNodeSQL = `INSERT INTO nodes
 	(node_id,alias,node_group,tags,arch,distro,kernel,status,last_seen,bom_id,bom_version,
 	 agent_version,build_flavor,playing,active_proto,dac_holder_pid,cert_fingerprint,registered_at,
 	 note,ip,authorized,authorized_at,play_protect,auto_os_update,os_window,offline_after,
-	 dac_arbitration,dac_device,secret,zat_tls_mode)
-	VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+	 dac_arbitration,dac_device,secret,secret_hash,zat_tls_mode)
+	VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
 
 func (s *Service) insertNode(n domain.Node) error {
 	if n.NodeID == LocalNodeID {
@@ -274,13 +276,39 @@ func (s *Service) insertNode(n domain.Node) error {
 	if n.OfflineAfter == 0 {
 		n.OfflineAfter = 90
 	}
+	var secretHash string
+	if n.Secret != "" {
+		digest := sha256.Sum256([]byte(n.Secret))
+		secretHash = hex.EncodeToString(digest[:])
+	}
 	_, err := s.db.Exec(insertNodeSQL,
 		n.NodeID, n.Alias, n.Group, store.ToJSON(n.Tags), n.Arch, n.Distro, n.Kernel,
 		n.Status, n.LastSeen, n.BomID, n.BomVersion, n.AgentVersion, n.BuildFlavor, boolInt(n.Playing),
 		n.ActiveProto, n.DacHolderPID, n.CertFingerprint, n.RegisteredAt,
 		n.Note, n.IP, boolInt(n.Authorized), n.AuthorizedAt, boolInt(n.PlayProtect),
-		boolInt(n.AutoOSUpdate), n.OSWindow, n.OfflineAfter, n.DacArbitration, n.DacDevice, n.Secret, n.ZATTLSMode)
+		boolInt(n.AutoOSUpdate), n.OSWindow, n.OfflineAfter, n.DacArbitration, n.DacDevice, n.Secret, secretHash, n.ZATTLSMode)
 	return err
+}
+
+// Authenticate checks an inbound node secret against its persisted hash only.
+func (s *Service) Authenticate(nodeID, secret string) (bool, error) {
+	if nodeID == LocalNodeID || secret == "" {
+		return false, nil
+	}
+	var secretHash string
+	err := s.db.QueryRow(`SELECT secret_hash FROM nodes WHERE node_id=?`, nodeID).Scan(&secretHash)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	stored, err := hex.DecodeString(secretHash)
+	if err != nil || len(stored) != sha256.Size {
+		return false, nil
+	}
+	candidate := sha256.Sum256([]byte(secret))
+	return subtle.ConstantTimeCompare(stored, candidate[:]) == 1, nil
 }
 
 // Heartbeat updates liveness and playback state, returning the policy the agent

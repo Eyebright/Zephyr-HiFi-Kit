@@ -321,9 +321,7 @@ func TestPlayPairingIsAnonymous(t *testing.T) {
 	}
 }
 
-// TestAgentPathsStayAnonymous pins the compatibility contract: the terminal
-// reports and pulls its work with no credential at all.
-func TestAgentPathsStayAnonymous(t *testing.T) {
+func TestAgentPathsDoNotRequirePlayPairing(t *testing.T) {
 	_, _, _, a := setupFullAPI(t, "dev")
 	c := newLANClient(t, a)
 	reads := []string{"/health", "/apps", "/apps/shairport-sync", "/apps/shairport-sync/versions",

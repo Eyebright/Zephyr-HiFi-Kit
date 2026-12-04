@@ -4,7 +4,9 @@
 package store
 
 import (
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -76,6 +78,7 @@ func (s *Store) additiveMigrate() error {
 		{"nodes", "dac_arbitration", "TEXT NOT NULL DEFAULT ''"},
 		{"nodes", "dac_device", "TEXT NOT NULL DEFAULT ''"},
 		{"nodes", "secret", "TEXT NOT NULL DEFAULT ''"},
+		{"nodes", "secret_hash", "TEXT NOT NULL DEFAULT ''"},
 		{"nodes", "cpu", "REAL NOT NULL DEFAULT 0"},
 		{"nodes", "mem_mb", "REAL NOT NULL DEFAULT 0"},
 		{"nodes", "temp_c", "REAL NOT NULL DEFAULT 0"},
@@ -143,6 +146,9 @@ func (s *Store) additiveMigrate() error {
 			return fmt.Errorf("add column %s.%s: %w", c.table, c.name, err)
 		}
 	}
+	if err := s.backfillNodeSecretHashes(); err != nil {
+		return err
+	}
 	// Cover indexes depend on columns added above, so they are created here
 	// rather than in the initial schema batch (where the columns may not exist
 	// yet on a fresh database).
@@ -159,6 +165,46 @@ func (s *Store) additiveMigrate() error {
 		return err
 	}
 	return s.migratePlaybackDeviceState()
+}
+
+// Reopening covers legacy writes without replacing existing hashes or raw outbound HMAC keys.
+func (s *Store) backfillNodeSecretHashes() error {
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return fmt.Errorf("begin node secret hash backfill: %w", err)
+	}
+	defer tx.Rollback()
+	rows, err := tx.Query(`SELECT node_id,secret FROM nodes WHERE secret_hash='' AND secret<>''`)
+	if err != nil {
+		return fmt.Errorf("query node secret hash backfill: %w", err)
+	}
+	defer rows.Close()
+	type nodeHash struct{ id, hash string }
+	var hashes []nodeHash
+	for rows.Next() {
+		var id, secret string
+		if err := rows.Scan(&id, &secret); err != nil {
+			return fmt.Errorf("scan node secret hash backfill: %w", err)
+		}
+		digest := sha256.Sum256([]byte(secret))
+		hashes = append(hashes, nodeHash{id: id, hash: hex.EncodeToString(digest[:])})
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("read node secret hash backfill: %w", err)
+	}
+	// Finish reading before issuing updates on the store's single connection.
+	if err := rows.Close(); err != nil {
+		return fmt.Errorf("close node secret hash backfill rows: %w", err)
+	}
+	for _, n := range hashes {
+		if _, err := tx.Exec(`UPDATE nodes SET secret_hash=? WHERE node_id=? AND secret_hash=''`, n.hash, n.id); err != nil {
+			return fmt.Errorf("backfill node secret hash: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit node secret hash backfill: %w", err)
+	}
+	return nil
 }
 
 func (s *Store) migratePlaybackDeviceState() error {

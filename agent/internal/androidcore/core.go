@@ -114,7 +114,7 @@ func New(in Config) (*Core, error) {
 	}
 	c := &Core{
 		cfg: cfg, st: st, sys: sysinfo.New(in.DataDir),
-		client: serverclient.New(cfg.ServerURL), arch: "android",
+		client: serverclient.New(cfg.ServerURL, func() string { return st.Snapshot().Secret }), arch: "android",
 		machineID: mid, osVersion: in.OSVersion, consoleAddr: consoleAddr,
 	}
 	// Transport resolution, weakest source first: the shell config, then the endpoint

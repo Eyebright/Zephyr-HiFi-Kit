@@ -158,9 +158,14 @@ func registerNode(t *testing.T, base, alias string) string {
 	if s != 201 {
 		t.Fatalf("register %s: %d %s", alias, s, b)
 	}
-	return mustJSON(t, b)["node_id"].(string)
+	registered := mustJSON(t, b)
+	id := registered["node_id"].(string)
+	apiTestNodeSecrets.Store(id, registered["secret"].(string))
+	t.Cleanup(func() { apiTestNodeSecrets.Delete(id) })
+	return id
 }
 
+var apiTestNodeSecrets sync.Map
 var apiTestClients sync.Map
 
 func testClient(target string) *http.Client {
@@ -184,6 +189,20 @@ func setupTestAdmin(t *testing.T, root string) {
 
 func doJSON(t *testing.T, method, url string, body any) (int, []byte) {
 	t.Helper()
+	return doJSONWithSecret(t, method, url, body, "")
+}
+
+func doNodeJSON(t *testing.T, nodeID, method, url string, body any) (int, []byte) {
+	t.Helper()
+	secret, ok := apiTestNodeSecrets.Load(nodeID)
+	if !ok {
+		t.Fatal("missing test node credential")
+	}
+	return doJSONWithSecret(t, method, url, body, secret.(string))
+}
+
+func doJSONWithSecret(t *testing.T, method, url string, body any, secret string) (int, []byte) {
+	t.Helper()
 	var rdr io.Reader
 	if body != nil {
 		b, _ := json.Marshal(body)
@@ -196,6 +215,9 @@ func doJSON(t *testing.T, method, url string, body any) (int, []byte) {
 	if method != "GET" && method != "HEAD" {
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Origin", req.URL.Scheme+"://"+req.URL.Host)
+	}
+	if secret != "" {
+		req.Header.Set("X-Node-Secret", secret)
 	}
 	resp, err := testClient(url).Do(req)
 	if err != nil {
@@ -370,6 +392,8 @@ func TestDistributionFlow(t *testing.T) {
 		t.Fatalf("register: %d %s", s, b)
 	}
 	nid := mustJSON(t, b)["node_id"].(string)
+	apiTestNodeSecrets.Store(nid, mustJSON(t, b)["secret"].(string))
+	t.Cleanup(func() { apiTestNodeSecrets.Delete(nid) })
 	if s, _ := doJSON(t, "POST", base+"/nodes/register", map[string]any{"token": tok, "alias": "x", "arch": "arm64"}); s != 401 {
 		t.Fatalf("token reuse expected 401: %d", s)
 	}
@@ -385,7 +409,7 @@ func TestDistributionFlow(t *testing.T) {
 	}
 
 	// play gate: playing -> waiting_idle
-	doJSON(t, "POST", base+"/nodes/"+nid+"/heartbeat", map[string]any{"playing": true, "active_proto": "airplay"})
+	doNodeJSON(t, nid, "POST", base+"/nodes/"+nid+"/heartbeat", map[string]any{"playing": true, "active_proto": "airplay"})
 	s, b = doJSON(t, "POST", base+"/jobs", map[string]any{"node_id": nid, "bom_id": "living-airplay", "kind": "provision"})
 	if s != 201 {
 		t.Fatalf("create job: %d %s", s, b)
@@ -397,7 +421,7 @@ func TestDistributionFlow(t *testing.T) {
 	}
 
 	// idle -> downloading
-	doJSON(t, "POST", base+"/nodes/"+nid+"/heartbeat", map[string]any{"playing": false})
+	doNodeJSON(t, nid, "POST", base+"/nodes/"+nid+"/heartbeat", map[string]any{"playing": false})
 	s, b = doJSON(t, "POST", base+"/jobs/"+jid+"/advance", nil)
 	if st := mustJSON(t, b)["state"]; st != "downloading" {
 		t.Fatalf("expected downloading, got %v (%s)", st, b)

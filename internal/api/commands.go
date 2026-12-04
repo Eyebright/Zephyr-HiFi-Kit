@@ -36,6 +36,13 @@ func (a *API) createCommand(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) listCommands(w http.ResponseWriter, r *http.Request) {
+	if _, present := r.Header["X-Node-Secret"]; !present && a.admin.validSession(r) {
+		if !a.settingsRequestAllowed(w, r, false) {
+			return
+		}
+	} else if !a.authenticateNode(w, r, r.PathValue("id")) {
+		return
+	}
 	cs, err := a.cmds.List(r.PathValue("id"), r.URL.Query().Get("status"))
 	if err != nil {
 		writeServiceError(w, http.StatusInternalServerError, err)
@@ -45,6 +52,18 @@ func (a *API) listCommands(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) commandResult(w http.ResponseWriter, r *http.Request) {
+	command, err := a.cmds.Get(r.PathValue("id"))
+	if err != nil {
+		if errors.Is(err, catalog.ErrNotFound) {
+			writeErrorCode(w, http.StatusNotFound, "command_not_found", "命令不存在")
+		} else {
+			fail(w, err)
+		}
+		return
+	}
+	if !a.authenticateNode(w, r, command.NodeID) {
+		return
+	}
 	var body struct {
 		Status string          `json:"status"`
 		Log    string          `json:"log"`
