@@ -27,6 +27,15 @@ const (
 	KindSeatsFull       = "seats_full"
 )
 
+// AckSilenceSeconds is the quiet window that an acknowledgement opens for its
+// node and kind: while it runs a still-failing rule neither raises a new open
+// alert nor repeats the notification. The window lives in alerts.ack_at, so it
+// survives a restart without extra state. Resolving an alert ends the window
+// early because the next occurrence of a resolved alert is a new event; a
+// recovery that nobody resolved does not, which keeps a flapping link from
+// turning the window back into a stream.
+const AckSilenceSeconds = 24 * 60 * 60
+
 // Service reads/writes the alerts table and scans alert rules.
 type Service struct {
 	db    *sql.DB
@@ -140,19 +149,25 @@ func (s *Service) Scan() (int, error) {
 	}
 	for _, n := range nodes {
 		if n.LastSeen > 0 && now-n.LastSeen > int64(n.OfflineAfter) {
-			if err := s.upsertOpen(KindNodeOffline, n.NodeID, domain.SeverityCritical,
-				fmt.Sprintf("终端 %s 离线超过 %d 秒", n.Alias, n.OfflineAfter), now); err != nil {
+			raised, err := s.upsertOpen(KindNodeOffline, n.NodeID, domain.SeverityCritical,
+				fmt.Sprintf("终端 %s 离线超过 %d 秒", n.Alias, n.OfflineAfter), now)
+			if err != nil {
 				return count, err
 			}
-			count++
+			if raised {
+				count++
+			}
 		}
 		st, err := s.cmds.OSUpdates(n.NodeID)
 		if err == nil && st.RebootRequired {
-			if err := s.upsertOpen(KindRebootRequired, n.NodeID, domain.SeverityWarning,
-				fmt.Sprintf("终端 %s 系统更新后需要重启", n.Alias), now); err != nil {
+			raised, err := s.upsertOpen(KindRebootRequired, n.NodeID, domain.SeverityWarning,
+				fmt.Sprintf("终端 %s 系统更新后需要重启", n.Alias), now)
+			if err != nil {
 				return count, err
 			}
-			count++
+			if raised {
+				count++
+			}
 		}
 	}
 	lic, err := s.lic.Get()
@@ -161,22 +176,28 @@ func (s *Service) Scan() (int, error) {
 	}
 	switch lic.Status {
 	case domain.LicenseExpired:
-		if err := s.upsertOpen(KindLicenseExpired, "", domain.SeverityCritical,
-			fmt.Sprintf("许可证已过期，已回退内置授权（%d 台终端），请及时续期", license.BuiltinSeats), now); err != nil {
+		raised, err := s.upsertOpen(KindLicenseExpired, "", domain.SeverityCritical,
+			fmt.Sprintf("许可证已过期，已回退内置授权（%d 台终端），请及时续期", license.BuiltinSeats), now)
+		if err != nil {
 			return count, err
 		}
-		count++
+		if raised {
+			count++
+		}
 	case domain.LicenseActivated:
 		if remain := lic.ExpiresAt - now; remain <= 7*86400 {
 			days := remain / 86400
 			if days < 0 {
 				days = 0
 			}
-			if err := s.upsertOpen(KindLicenseExpiring, "", domain.SeverityWarning,
-				fmt.Sprintf("许可证将在 %d 天内到期，请及时续期", days), now); err != nil {
+			raised, err := s.upsertOpen(KindLicenseExpiring, "", domain.SeverityWarning,
+				fmt.Sprintf("许可证将在 %d 天内到期，请及时续期", days), now)
+			if err != nil {
 				return count, err
 			}
-			count++
+			if raised {
+				count++
+			}
 		}
 	}
 	seats, licensed, err := s.lic.SeatLimit()
@@ -192,31 +213,55 @@ func (s *Service) Scan() (int, error) {
 		if licensed {
 			msg = fmt.Sprintf("许可证席位已满（%d/%d），新终端将无法授权", used, seats)
 		}
-		if err := s.upsertOpen(KindSeatsFull, "", domain.SeverityWarning, msg, now); err != nil {
+		raised, err := s.upsertOpen(KindSeatsFull, "", domain.SeverityWarning, msg, now)
+		if err != nil {
 			return count, err
 		}
-		count++
+		if raised {
+			count++
+		}
 	}
 	return count, nil
 }
 
-// upsertOpen refreshes an existing open alert of the same kind+node, or inserts
-// a new one (dedup-open semantics).
-func (s *Service) upsertOpen(kind, nodeID, severity, message string, now int64) error {
+// upsertOpen refreshes an existing open alert of the same kind+node, or inserts a
+// new one (dedup-open semantics). It reports whether the condition raised an
+// alert; a condition still inside the quiet window opened by an acknowledgement
+// leaves the table untouched.
+func (s *Service) upsertOpen(kind, nodeID, severity, message string, now int64) (bool, error) {
 	var id string
 	err := s.db.QueryRow(`SELECT id FROM alerts WHERE kind=? AND COALESCE(node_id,'')=? AND status=?`,
 		kind, nodeID, domain.AlertOpen).Scan(&id)
 	if err == nil {
 		_, err = s.db.Exec(`UPDATE alerts SET last_at=?,count=count+1,message=?,severity=? WHERE id=?`,
 			now, message, severity, id)
-		return err
+		return true, err
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
-		return err
+		return false, err
+	}
+	quiet, err := s.silenced(kind, nodeID, now)
+	if err != nil || quiet {
+		return false, err
 	}
 	_, err = s.db.Exec(`INSERT INTO alerts
 		(id,rule,kind,severity,node_id,message,first_at,last_at,count,status,ack_at,resolved_at,acked_by)
 		VALUES(?,?,?,?,?,?,?,?,1,?,0,0,'')`,
 		"al-"+uuid.NewString(), kind, kind, severity, nodeID, message, now, now, domain.AlertOpen)
-	return err
+	return err == nil, err
+}
+
+// silenced reports whether an acknowledged alert still holds this kind and node
+// quiet. A key acknowledged exactly AckSilenceSeconds ago is due again.
+func (s *Service) silenced(kind, nodeID string, now int64) (bool, error) {
+	var one int
+	err := s.db.QueryRow(`SELECT 1 FROM alerts WHERE kind=? AND COALESCE(node_id,'')=? AND status=?
+		AND ack_at>? LIMIT 1`, kind, nodeID, domain.AlertAck, now-AckSilenceSeconds).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
 }

@@ -1,0 +1,179 @@
+package alerts
+
+import (
+	"path/filepath"
+	"testing"
+	"time"
+
+	"hifihub/server/internal/domain"
+	"hifihub/server/internal/store"
+)
+
+func openStore(t *testing.T, path string) *Service {
+	t.Helper()
+	st, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	return &Service{db: st.DB}
+}
+
+func count(t *testing.T, s *Service, status string) int {
+	t.Helper()
+	list, err := s.List(status)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(list)
+}
+
+// raise fires one rule and returns the alert it opened.
+func raise(t *testing.T, s *Service, kind, nodeID string, at int64) domain.Alert {
+	t.Helper()
+	raised, err := s.upsertOpen(kind, nodeID, domain.SeverityCritical, kind+" "+nodeID, at)
+	if err != nil || !raised {
+		t.Fatalf("raise kind=%s node=%s raised=%v err=%v", kind, nodeID, raised, err)
+	}
+	list, err := s.List(domain.AlertOpen)
+	if err != nil || len(list) != 1 {
+		t.Fatalf("open alerts=%d err=%v", len(list), err)
+	}
+	return list[0]
+}
+
+// ackThenSetAckAt acknowledges the alert and pins the clock used by the window.
+func ackThenSetAckAt(t *testing.T, s *Service, id string, at int64) {
+	t.Helper()
+	if _, err := s.Ack(id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`UPDATE alerts SET ack_at=? WHERE id=?`, at, id); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAckSilencesOnlyItsOwnKindAndNode(t *testing.T) {
+	now := time.Now().Unix()
+	s := openStore(t, filepath.Join(t.TempDir(), "alerts.db"))
+	a := raise(t, s, KindNodeOffline, "n-1", now)
+	if _, err := s.Ack(a.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// The same node going offline again inside the window raises nothing at all.
+	if raised, err := s.upsertOpen(KindNodeOffline, "n-1", domain.SeverityCritical, "still offline", now+3600); err != nil || raised {
+		t.Fatalf("silenced repeat raised=%v err=%v", raised, err)
+	}
+	if got := count(t, s, domain.AlertOpen); got != 0 {
+		t.Fatalf("open alerts after a silenced repeat = %d, want the bell to stay clear", got)
+	}
+	if got := count(t, s, domain.AlertAck); got != 1 {
+		t.Fatalf("acked alerts = %d, want the acknowledged entry kept", got)
+	}
+
+	// Another node, and another rule on the same node, are separate silence keys.
+	for _, probe := range []struct{ kind, node string }{{KindNodeOffline, "n-2"}, {KindRebootRequired, "n-1"}} {
+		if raised, err := s.upsertOpen(probe.kind, probe.node, domain.SeverityWarning, probe.kind, now+3600); err != nil || !raised {
+			t.Fatalf("kind=%s node=%s raised=%v err=%v", probe.kind, probe.node, raised, err)
+		}
+	}
+	if got := count(t, s, domain.AlertOpen); got != 2 {
+		t.Fatalf("open alerts for other keys = %d, want 2", got)
+	}
+}
+
+func TestAckSilenceWindowBoundary(t *testing.T) {
+	s := openStore(t, filepath.Join(t.TempDir(), "alerts.db"))
+	ackedAt := int64(1_700_000_000)
+	a := raise(t, s, KindNodeOffline, "n-1", ackedAt)
+	ackThenSetAckAt(t, s, a.ID, ackedAt)
+
+	for _, probe := range []struct {
+		name  string
+		now   int64
+		quiet bool
+	}{
+		{"one second before the window ends", ackedAt + AckSilenceSeconds - 1, true},
+		{"exactly when the window ends", ackedAt + AckSilenceSeconds, false},
+		{"after the window ended", ackedAt + AckSilenceSeconds + 7200, false},
+	} {
+		quiet, err := s.silenced(KindNodeOffline, "n-1", probe.now)
+		if err != nil || quiet != probe.quiet {
+			t.Fatalf("%s: quiet=%v want=%v err=%v", probe.name, quiet, probe.quiet, err)
+		}
+	}
+
+	// A fault still burning when the window closes raises once again.
+	if raised, err := s.upsertOpen(KindNodeOffline, "n-1", domain.SeverityCritical, "still offline", ackedAt+AckSilenceSeconds); err != nil || !raised {
+		t.Fatalf("expired window raised=%v err=%v", raised, err)
+	}
+	if got := count(t, s, domain.AlertOpen); got != 1 {
+		t.Fatalf("open alerts after expiry = %d, want 1", got)
+	}
+}
+
+func TestAckSilenceIsNotExtendedByRepeatedScans(t *testing.T) {
+	s := openStore(t, filepath.Join(t.TempDir(), "alerts.db"))
+	ackedAt := int64(1_700_000_000)
+	a := raise(t, s, KindNodeOffline, "n-1", ackedAt)
+	ackThenSetAckAt(t, s, a.ID, ackedAt)
+	for at := ackedAt + 60; at < ackedAt+AckSilenceSeconds; at += 900 {
+		if raised, err := s.upsertOpen(KindNodeOffline, "n-1", domain.SeverityCritical, "offline", at); err != nil || raised {
+			t.Fatalf("at %d raised=%v err=%v", at, raised, err)
+		}
+	}
+	quiet, err := s.silenced(KindNodeOffline, "n-1", ackedAt+AckSilenceSeconds)
+	if err != nil || quiet {
+		t.Fatalf("silence was extended by the repeats: quiet=%v err=%v", quiet, err)
+	}
+	var ackAt int64
+	if err := s.db.QueryRow(`SELECT ack_at FROM alerts WHERE id=?`, a.ID).Scan(&ackAt); err != nil {
+		t.Fatal(err)
+	}
+	if ackAt != ackedAt {
+		t.Fatalf("ack_at moved to %d, want the window anchored on the click", ackAt)
+	}
+}
+
+func TestResolveEndsTheSilenceWindow(t *testing.T) {
+	s := openStore(t, filepath.Join(t.TempDir(), "alerts.db"))
+	ackedAt := int64(1_700_000_000)
+	a := raise(t, s, KindNodeOffline, "n-1", ackedAt)
+	ackThenSetAckAt(t, s, a.ID, ackedAt)
+	if _, err := s.Resolve(a.ID); err != nil {
+		t.Fatal(err)
+	}
+	// A resolved key is a fresh event, even one second after the acknowledgement.
+	if raised, err := s.upsertOpen(KindNodeOffline, "n-1", domain.SeverityCritical, "offline again", ackedAt+1); err != nil || !raised {
+		t.Fatalf("after resolve raised=%v err=%v", raised, err)
+	}
+	if got := count(t, s, domain.AlertResolved); got != 1 {
+		t.Fatalf("resolved alerts = %d, want the resolved entry kept", got)
+	}
+}
+
+func TestAckSilenceSurvivesRestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "alerts.db")
+	st, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Service{db: st.DB}
+	now := time.Now().Unix()
+	a := raise(t, s, KindNodeOffline, "n-1", now)
+	if _, err := s.Ack(a.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	again := openStore(t, path)
+	if raised, err := again.upsertOpen(KindNodeOffline, "n-1", domain.SeverityCritical, "offline", time.Now().Unix()); err != nil || raised {
+		t.Fatalf("after restart raised=%v err=%v", raised, err)
+	}
+	if got := count(t, again, domain.AlertOpen); got != 0 {
+		t.Fatalf("open alerts after restart = %d, want the window kept on disk", got)
+	}
+}
