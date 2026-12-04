@@ -1,0 +1,14 @@
+{
+  "name": "zephyr-hifi-kit-e2e",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Playwright end-to-end tests for the Zephyr HiFi Kit server console",
+  "scripts": {
+    "test": "playwright test",
+    "test:headed": "playwright test --headed",
+    "browser": "playwright install chromium"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.2"
+  }
+}

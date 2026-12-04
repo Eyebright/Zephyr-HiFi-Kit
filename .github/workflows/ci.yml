@@ -754,6 +754,48 @@ jobs:
           gh release upload "$GITHUB_REF_NAME" "$assets/SHA256SUMS" "$assets/$legacy.tar.gz" --clobber
           gh release edit "$GITHUB_REF_NAME" --draft=false
 
+  e2e:
+    needs: build
+    runs-on: ubuntu-latest
+    env:
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
+
+      - name: Install Playwright dependencies
+        working-directory: e2e
+        run: npm ci
+
+      - name: Install Chromium with its system libraries
+        working-directory: e2e
+        run: npx playwright install --with-deps chromium
+
+      - name: Run the end-to-end suite
+        working-directory: e2e
+        run: npx playwright test
+
+      - name: Upload traces, videos and report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Zephyr-HiFi-Kit-e2e-traces
+          path: |
+            e2e/test-results
+            e2e/playwright-report
+          if-no-files-found: ignore
+          retention-days: 7
+
   # Android hotfix line (v0.88.1-style tag): only the APK is produced and this job
   # publishes that single asset. The build job's packaging steps, the management
   # artifact and windows/audio/nas jobs are all skipped for this line, so the
