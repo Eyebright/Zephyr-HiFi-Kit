@@ -4,6 +4,13 @@
 .tc-tabs .btn.active { color: var(--gold); background: rgba(var(--amber-rgb),.09); border-color: rgba(var(--amber-rgb),.28); }
 .tc-readonly { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; color: var(--muted); font-size: 12px; margin-bottom: 14px; }
 .tc-readonly > span { display: inline-flex; align-items: center; gap: 8px; }
+.tc-discovery { padding: 14px 16px; margin-bottom: 16px; }
+.tc-discovery h3 { margin: 0 0 8px; font-size: 14px; font-weight: 600; }
+.tc-discovery-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--soft); }
+.tc-discovery-info { display: flex; flex: 1 1 300px; flex-wrap: wrap; gap: 6px 16px; min-width: 0; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.tc-discovery-info > .mono { color: var(--text); }
+.tc-discovery-error { flex-basis: 100%; color: var(--red); }
+.tc-discovery-row .btn { min-height: 36px; }
 .tc-node-head { flex-wrap: wrap; gap: 10px; }
 .tc-node-head .chips { flex-wrap: wrap; }
 .tc-name, .tc-sort { border: 0; padding: 0; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }

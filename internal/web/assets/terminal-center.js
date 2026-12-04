@@ -4,8 +4,15 @@ const tcT = (key, params) => I18n.t("features." + key, params);
 const TC = {
   tab: "nodes", epoch: 0, busy: null, admin: false, loading: true,
   errors: [], commands: [], nodeErrors: {}, taskNode: "", taskType: "all", taskState: "all", page: 1,
-  detail: null, detailTab: "overview", fleetError: "", devEdit: null, expanded: new Set()
+  detail: null, detailTab: "overview", fleetError: "", devEdit: null, expanded: new Set(),
+  discovery: tcDiscoveryState()
 };
+function tcDiscoveryState() {
+  return { items: [], loading: false, error: "", pending: new Set(), errors: new Map(), request: null };
+}
+function tcClearDiscovery() {
+  TC.admin = false; TC.discovery = tcDiscoveryState(); paintTerminalDiscovery();
+}
 function tcTime(value) {
   const time = ts(value);
   return time ? I18n.date(new Date(time * 1000), { dateStyle: "medium", timeStyle: "medium" }) : "—";
@@ -20,12 +27,19 @@ function tcRolloutLabel(state) {
   const key = { done: "done", failed: "failed", running: "active", pending: "tcAwaitingAdvance" }[state];
   return key ? tcT(key) : state || tcT("tcStateUnknown");
 }
-function cleanupTerminalCenter() { TC.epoch++; TC.busy = null; TC.loading = true; stopPoll("tc:upgrades"); }
+function cleanupTerminalCenter() { TC.epoch++; TC.busy = null; TC.loading = true; tcClearDiscovery(); stopPoll("tc:upgrades"); }
+if (typeof experienceSessionChanged === "function") {
+  const sessionChanged = experienceSessionChanged;
+  experienceSessionChanged = (...args) => {
+    if (!settingsAdmin()) { tcClearDiscovery(); paintTerminalCenter(); }
+    return sessionChanged(...args);
+  };
+}
 function shellNodes() {
   return `<section id="terminal-center">
     <div class="page-head"><div class="ph-actions"><button class="btn ghost sm" data-act="tc-advanced">${icon("sliders", 15)} ${esc(tcT("tcAdvanced"))}</button></div></div>
     <nav class="tc-tabs" aria-label="${esc(tcT("tcWorkspace"))}">${[["nodes", tcT("node")], ["tasks", tcT("taskRecords")]].map(([tab, name]) => `<button class="btn ghost ${TC.tab === tab ? "active" : ""}" data-act="tc-tab" data-tab="${tab}" aria-pressed="${TC.tab === tab}">${esc(name)}</button>`).join("")}</nav>
-    <div id="tc-access"></div><div id="tc-errors" role="status"></div><div id="tc-workspace">${tcWorkspace()}</div>
+    <div id="tc-access"></div><div id="tc-errors" role="status"></div><div id="tc-discovery" aria-live="polite"></div><div id="tc-workspace">${tcWorkspace()}</div>
   </section>`;
 }
 function terminalCenterLanguageChanged() {
@@ -48,16 +62,88 @@ function tcActive() {
 function tcHere(root, epoch) {
   return $("#terminal-center") === root && TC.epoch === epoch && (S.view === "nodes" || S.view === "settings");
 }
+function paintTerminalDiscovery() {
+  const el = $("#tc-discovery"); if (!el) return;
+  if (!TC.admin || TC.tab !== "nodes") { el.innerHTML = ""; return; }
+  const d = TC.discovery;
+  const status = d.error
+    ? `<div class="banner warn"><span>${esc(tcT("tcDiscoveryLoadFailed", { message: d.error }))}</span><button class="btn ghost xs" data-act="tc-discovery-refresh" ${d.loading ? "disabled" : ""}>${esc(tcT("retry"))}</button></div>`
+    : d.loading ? `<p class="hint">${esc(tcT("tcDiscoveryLoading"))}</p>` : "";
+  if (!d.items.length) { el.innerHTML = status; return; }
+  el.innerHTML = `<section class="card tc-discovery"><h3>${esc(tcT("tcDiscoveryFound", { count: I18n.number(d.items.length) }))}</h3>${status}${d.items.map(a => {
+    const fingerprint = String(a.fingerprint || ""), locked = d.pending.has(a.id);
+    return `<div class="tc-discovery-row"><div class="tc-discovery-info"><span class="mono">${esc(a.ip || tcT("notReported"))}</span><span title="${esc(fingerprint)}">${esc(tcT("tcDiscoveryFingerprint"))}: <span class="mono">${esc(fingerprint.slice(0, 12) || tcT("notReported"))}</span></span><span>${esc(tcT("tcDiscoveryArch"))}: ${esc(a.arch || tcT("notReported"))}</span><span>${esc(tcT("tcVersion"))}: ${esc(a.version || tcT("notReported"))}</span>${d.errors.has(a.id) ? `<span class="tc-discovery-error" role="status">${esc(tcT("tcDiscoveryActionFailed", { message: d.errors.get(a.id) }))}</span>` : ""}</div><div class="acts"><button class="btn primary sm" data-act="tc-discovery-claim" data-id="${esc(a.id)}" ${locked ? "disabled" : ""}>${esc(tcT("tcDiscoveryAdd"))}</button><button class="btn ghost sm" data-act="tc-discovery-ignore" data-id="${esc(a.id)}" title="${esc(tcT("tcDiscoveryIgnoreHint"))}" ${locked ? "disabled" : ""}>${esc(tcT("tcDiscoveryIgnore"))}</button></div></div>`;
+  }).join("")}</section>`;
+}
+async function refreshTerminalDiscovery(root = $("#terminal-center"), epoch = TC.epoch) {
+  if (!root || !tcHere(root, epoch) || !TC.admin) return;
+  const d = TC.discovery, request = { handled: new Set() };
+  d.request = request; d.loading = true; d.error = ""; paintTerminalDiscovery();
+  const current = () => tcHere(root, epoch) && TC.admin && TC.discovery === d && d.request === request;
+  try {
+    const agents = await api("GET", "/discovery/agents");
+    if (!current()) return;
+    if (!Array.isArray(agents)) throw new Error(tcT("tcDiscoveryInvalid"));
+    d.items = agents.filter(a => !request.handled.has(a.id));
+    for (const id of d.errors.keys()) if (!d.items.some(a => a.id === id)) d.errors.delete(id);
+  } catch (e) {
+    if (!current()) return;
+    if (e.status === 401 || e.status === 403) { tcClearDiscovery(); paintTerminalCenter(); return; }
+    d.error = e.message;
+  } finally {
+    if (current()) { d.loading = false; d.request = null; paintTerminalDiscovery(); }
+  }
+}
+async function tcDiscoveryAction(id, action) {
+  const root = $("#terminal-center"), epoch = TC.epoch, d = TC.discovery;
+  if (!root || !tcHere(root, epoch) || !TC.admin || d.pending.has(id) || !d.items.some(a => a.id === id)) return;
+  const current = () => tcHere(root, epoch) && TC.admin && TC.discovery === d;
+  d.pending.add(id); d.errors.delete(id); paintTerminalDiscovery();
+  let added = false;
+  try {
+    if (!await terminalRequireAdmin() || !current()) return;
+    await api("POST", `/discovery/agents/${enc(id)}/${action}`, {});
+    if (!current()) return;
+    d.request?.handled.add(id);
+    d.items = d.items.filter(a => a.id !== id);
+    toast(tcT(action === "claim" ? "tcDiscoveryAdded" : "tcDiscoveryIgnored"), "ok");
+    added = action === "claim";
+  } catch (e) {
+    if (!current()) return;
+    if (e.status === 401 || e.status === 403) { tcClearDiscovery(); paintTerminalCenter(); return; }
+    d.errors.set(id, e.message);
+  } finally {
+    if (current()) { d.pending.delete(id); paintTerminalDiscovery(); }
+  }
+  if (added) {
+    if (TC.busy) await TC.busy;
+    if (current()) await refreshTerminalCenter();
+  }
+}
 async function refreshTerminalCenter() {
   const root = $("#terminal-center"), epoch = TC.epoch;
   if (!root || !tcHere(root, epoch)) return;
   if (TC.busy) return TC.busy;
   const work = (async () => {
-    const responses = await Promise.allSettled([api("GET", "/nodes"), api("GET", "/jobs"), api("GET", "/rollouts"), api("GET", "/license"), api("GET", "/settings/session"), api("GET", "/update/fleet")]);
+    const access = TC.discovery;
+    let discoveryWork;
+    const session = api("GET", "/settings/session").then(value => {
+      if (tcHere(root, epoch) && TC.discovery === access) {
+        TC.admin = value?.authenticated === true;
+        if (TC.admin) discoveryWork = refreshTerminalDiscovery(root, epoch);
+        else tcClearDiscovery();
+      }
+      return value;
+    }, error => {
+      if (tcHere(root, epoch) && TC.discovery === access) tcClearDiscovery();
+      throw error;
+    });
+    const responses = await Promise.allSettled([api("GET", "/nodes"), api("GET", "/jobs"), api("GET", "/rollouts"), api("GET", "/license"), session, api("GET", "/update/fleet")]);
     if (!tcHere(root, epoch)) return;
     TC.errors = [];
+    if (responses[4].status === "rejected") TC.errors.push({ key: "tcSessionUnavailable" });
     if (responses[0].status === "rejected") {
-      TC.loading = false; TC.errors.push({ key: "tcNodesRefreshFailed", params: { message: responses[0].reason.message } }); paintTerminalCenter(); return;
+      TC.loading = false; TC.errors.push({ key: "tcNodesRefreshFailed", params: { message: responses[0].reason.message } }); paintTerminalCenter(); await discoveryWork; return;
     }
     S.nodes = responses[0].value || [];
     for (const id of S.sel) if (id === "local" || !S.nodes.some(n => n.node_id === id && !n.local)) S.sel.delete(id);
@@ -66,15 +152,13 @@ async function refreshTerminalCenter() {
       else TC.errors.push({ key: "tcRecordsRefreshFailed", params: { get name() { return tcT(nameKey); }, message: responses[i].reason.message } });
     }
     S.license = responses[3].status === "fulfilled" ? responses[3].value : null;
-    TC.admin = responses[4].status === "fulfilled" && responses[4].value.authenticated === true;
-    if (responses[4].status === "rejected") TC.errors.push({ key: "tcSessionUnavailable" });
     TC.fleetError = responses[5].status === "rejected" ? responses[5].reason.message : "";
     S.upd.fleet = responses[5].status === "fulfilled" ? responses[5].value : null;
     TC.loading = false;
     paintTerminalCenter();
     let cursor = 0;
     const results = [];
-    await Promise.all(Array.from({ length: Math.min(4, S.nodes.length) }, async () => {
+    await Promise.all([discoveryWork, ...Array.from({ length: Math.min(4, S.nodes.length) }, async () => {
       while (cursor < S.nodes.length && tcHere(root, epoch)) {
         const n = S.nodes[cursor++], id = n.node_id;
         const values = n.local ? await Promise.allSettled([
@@ -87,7 +171,7 @@ async function refreshTerminalCenter() {
         ]);
         results.push({ id, values });
       }
-    }));
+    })]);
     if (!tcHere(root, epoch)) return;
     const previousCommands = TC.commands;
     TC.commands = []; TC.nodeErrors = {};
@@ -114,6 +198,7 @@ function paintTerminalCenter() {
   const access = $("#tc-access"), errors = $("#tc-errors");
   if (access) access.innerHTML = TC.admin ? "" : `<div class="tc-readonly"><span>${icon("lock", 14)} ${esc(tcT("tcReadOnly"))}</span><button class="btn ghost xs" data-act="tc-login">${esc(tcT("tcLoginSettings"))}</button></div>`;
   if (errors) errors.innerHTML = TC.errors.length ? `<div class="banner warn"><div>${TC.errors.map(e => esc(tcT(e.key, e.params))).join("<br>")}</div><button class="btn ghost xs" data-act="refresh-view">${esc(tcT("reload"))}</button></div>` : "";
+  paintTerminalDiscovery();
   if (TC.tab === "nodes") paintNodes(); else { paintTerminalFilters(); paintTerminalTasks(); }
 }
 function setTerminalTab(tab) {
@@ -472,9 +557,17 @@ function tcWatchUpgrades() {
   }, 4000);
 }
 async function terminalRequireAdmin() {
-  try { const session = await api("GET", "/settings/session"); TC.admin = session.authenticated === true; }
-  catch (e) { TC.admin = false; toast(tcT("tcSessionFailed", { message: e.message }), "err"); return false; }
-  if (!TC.admin) { toast(tcT("tcAdminRequired"), "warn"); paintTerminalCenter(); }
+  const root = $("#terminal-center"), epoch = TC.epoch, access = TC.discovery;
+  const current = () => TC.epoch === epoch && TC.discovery === access && (!root || tcHere(root, epoch));
+  try {
+    const session = await api("GET", "/settings/session");
+    if (!current()) return false;
+    TC.admin = session?.authenticated === true;
+  } catch (e) {
+    if (!current()) return false;
+    tcClearDiscovery(); toast(tcT("tcSessionFailed", { message: e.message }), "err"); paintTerminalCenter(); return false;
+  }
+  if (!TC.admin) { tcClearDiscovery(); toast(tcT("tcAdminRequired"), "warn"); paintTerminalCenter(); }
   return TC.admin;
 }
 async function tcOpenTerminalPlayer(id, preferredKey = "") {
@@ -493,6 +586,9 @@ Object.assign(ACT, {
   "tc-dev-expand": ds => { const id = ds.id; if (TC.expanded.has(id)) TC.expanded.delete(id); else TC.expanded.add(id); paintNodeTable(); },
   "tc-goto": () => { TC.tab = "nodes"; setView("nodes"); },
   "tc-login": () => openSettings("authorization"),
+  "tc-discovery-refresh": () => refreshTerminalCenter(),
+  "tc-discovery-claim": ds => tcDiscoveryAction(ds.id, "claim"),
+  "tc-discovery-ignore": ds => tcDiscoveryAction(ds.id, "ignore"),
   "tc-packages": () => openSettings("packages"),
   "tc-tab": ds => setTerminalTab(ds.tab),
   "tc-install": ds => openTerminalInstall((ds.id ? [ds.id] : Array.from(S.sel)).filter(id => id !== "local" && S.nodes.some(n => n.node_id === id && !n.local))),

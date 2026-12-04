@@ -6,21 +6,24 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const assets = path.join(__dirname, "assets");
-function deferred() { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; }
+function deferred() { let resolve, reject; const promise = new Promise((r, j) => { resolve = r; reject = j; }); return { promise, resolve, reject }; }
 function harness() {
   const elements = new Map();
   const element = () => ({ innerHTML: "", textContent: "", dataset: {}, contains: () => false, classList: { toggle() {}, add() {}, remove() {} }, setAttribute() {}, querySelectorAll: () => [] });
-  for (const id of ["terminal-center", "tc-access", "tc-errors", "tc-workspace", "nd-chips", "nd-bulk", "nd-table", "tc-seats", "tc-task-filters", "tc-task-list", "tc-task-pages", "drawer-root", "modal-root"]) elements.set("#" + id, element());
-  const h = { elements, calls: [], nodes: [], jobs: [], rollouts: [], commands: {}, apps: {}, devices: {}, statuses: {}, authenticated: false, actions: [], playerRefreshes: 0 };
+  for (const id of ["terminal-center", "tc-access", "tc-errors", "tc-discovery", "tc-workspace", "nd-chips", "nd-bulk", "nd-table", "tc-seats", "tc-task-filters", "tc-task-list", "tc-task-pages", "drawer-root", "modal-root"]) elements.set("#" + id, element());
+  const h = { elements, calls: [], nodes: [], jobs: [], rollouts: [], commands: {}, apps: {}, devices: {}, statuses: {}, agents: [], authenticated: false, actions: [], playerRefreshes: 0, sessionEvents: [] };
   const context = {
     console, URL, URLSearchParams, AbortController, setTimeout: () => 1, clearTimeout() {}, setInterval: () => 1, clearInterval() {},
     document: { hidden: false, activeElement: null, addEventListener() {}, getElementById: () => null, querySelector: s => elements.get(s) || null, querySelectorAll: () => [] },
     navigator: {}, location: { protocol: "http:", host: "localhost" },
+    settingsAdmin: () => h.authenticated,
+    experienceSessionChanged: (...args) => h.sessionEvents.push(args),
     __api: async (method, route, body) => {
       h.calls.push({ method, route, body });
       if (h.override) { const value = await h.override(method, route, body); if (value !== undefined) return value; }
       assert.equal(method, "GET");
       if (route === "/nodes") return h.nodes;
+      if (route === "/discovery/agents") return h.agents;
       if (route === "/jobs") return h.jobs;
       if (route === "/rollouts") return h.rollouts;
       if (route === "/license") return { effective_seats: 3, builtin_seats: 3 };
@@ -55,6 +58,255 @@ function harness() {
   h.node = (id, status = "offline") => ({ node_id: id, alias: "终端 " + id, status, arch: "arm64", distro: "debian", playing: false, authorized: true });
   return h;
 }
+
+const discoveryAgent = (id = "found/a") => ({ id, machine_id: "machine-1", ip: "192.168.1.23", port: 8090, protocol: "http", arch: "arm64", version: "0.90", fingerprint: "abcdef0123456789abcdef0123456789", discovered_at: 10, expires_at: 20 });
+async function discoveryHarness() {
+  const h = harness(); h.authenticated = true; h.agents = [discoveryAgent()];
+  await h.run("refreshTerminalCenter()");
+  return h;
+}
+
+test("discovery is queried only after an authenticated session and keeps the manual wizard", async () => {
+  const h = harness(), session = deferred(), started = deferred(), list = deferred();
+  h.agents = [discoveryAgent()]; h.authenticated = true;
+  h.override = (_, route) => {
+    if (route === "/settings/session") return session.promise;
+    if (route === "/discovery/agents") { started.resolve(); return list.promise; }
+  };
+  const work = h.run("refreshTerminalCenter()");
+  assert.equal(h.calls.some(c => c.route === "/discovery/agents"), false);
+  session.resolve({ authenticated: true }); await started.promise;
+  assert.match(h.elements.get("#tc-discovery").innerHTML, /正在查找未添加终端/);
+  list.resolve(h.agents); await work;
+  const html = h.elements.get("#tc-discovery").innerHTML;
+  for (const text of ["发现 1 台未添加终端", "192.168.1.23", "arm64", "0.90", "abcdef012345"]) assert.ok(html.includes(text));
+  assert.ok(html.includes(`title="${h.agents[0].fingerprint}"`));
+  assert.equal((html.match(/<button /g) || []).length, 2);
+  assert.match(html, />添加<\/button>/); assert.match(html, />忽略<\/button>/);
+  assert.match(h.run("shellNodes()"), /data-act="wz-open"/);
+  assert.equal(h.run("S.nodes.length"), 0);
+  h.run("setTerminalTab('tasks')"); assert.equal(h.elements.get("#tc-discovery").innerHTML, "");
+  h.run("setTerminalTab('nodes')"); assert.match(h.elements.get("#tc-discovery").innerHTML, /192\.168\.1\.23/);
+});
+
+test("nonadmins never query discovery and an empty admin list adds no banner", async () => {
+  const h = harness(); h.agents = [discoveryAgent()];
+  await h.run("refreshTerminalCenter()");
+  await h.run("ACT['tc-discovery-claim']({id:'found/a'})");
+  assert.equal(h.calls.some(c => c.route.startsWith("/discovery/agents")), false);
+  assert.equal(h.elements.get("#tc-discovery").innerHTML, "");
+  h.authenticated = true; h.agents = [];
+  await h.run("refreshTerminalCenter()");
+  assert.equal(h.calls.filter(c => c.route === "/discovery/agents").length, 1);
+  assert.equal(h.elements.get("#tc-discovery").innerHTML, "");
+});
+
+test("claim and ignore send empty bodies to encoded IDs, lock both buttons, and never imply online", async t => {
+  for (const action of ["claim", "ignore"]) await t.test(action, async () => {
+    const h = await discoveryHarness(), post = deferred(), started = deferred();
+    h.override = (method, route) => {
+      if (method === "POST") {
+        assert.equal(route, `/discovery/agents/found%2Fa/${action}`);
+        started.resolve(); return post.promise;
+      }
+    };
+    const work = h.run(`ACT['tc-discovery-${action}']({id:'found/a'})`);
+    assert.equal((h.elements.get("#tc-discovery").innerHTML.match(/ disabled>/g) || []).length, 2);
+    await h.run("ACT['tc-discovery-claim']({id:'found/a'}); ACT['tc-discovery-ignore']({id:'found/a'})");
+    await started.promise;
+    assert.equal(h.calls.filter(c => c.method === "POST").length, 1);
+    assert.deepEqual(JSON.parse(JSON.stringify(h.calls.find(c => c.method === "POST").body)), {});
+    h.agents = [];
+    const node = h.node("claimed", "offline");
+    if (action === "claim") h.nodes = [node];
+    post.resolve(action === "claim" ? node : { ok: true }); await work;
+    assert.equal(h.run("TC.discovery.items.length"), 0);
+    assert.equal(h.run("TC.discovery.pending.size"), 0);
+    assert.equal(h.elements.get("#tc-discovery").innerHTML, "");
+    assert.deepEqual(h.actions, [[action === "claim" ? "已添加，等待首次心跳" : "已忽略 24 小时", "ok"]]);
+    assert.equal(h.run("S.nodes.some(n => n.status === 'online')"), false);
+    if (action === "claim") assert.equal(h.run("S.nodes[0].status"), "offline");
+    await h.run(`ACT['tc-discovery-${action}']({id:'found/a'})`);
+    assert.equal(h.calls.filter(c => c.method === "POST").length, 1);
+  });
+});
+
+test("discovery escapes every server field, attributes and operation errors", async () => {
+  const h = harness(), bad = '\"><img src=x onerror=alert(1)>&';
+  h.authenticated = true;
+  h.agents = [{ ...discoveryAgent(), id: bad, ip: bad, arch: bad, version: bad, fingerprint: bad }];
+  await h.run("refreshTerminalCenter()");
+  let html = h.elements.get("#tc-discovery").innerHTML;
+  assert.doesNotMatch(html, /<img|<script|title=""><|data-id=""></);
+  assert.ok(html.includes('&quot;&gt;&lt;img src=x onerror=alert(1)&gt;&amp;'));
+  h.override = (method, route) => {
+    if (method === "POST") { assert.equal(route, `/discovery/agents/${encodeURIComponent(bad)}/ignore`); throw new Error(bad); }
+  };
+  await h.run(`ACT['tc-discovery-ignore']({id:${JSON.stringify(bad)}})`);
+  html = h.elements.get("#tc-discovery").innerHTML;
+  assert.doesNotMatch(html, /<img/); assert.match(html, /操作失败，可重试/);
+  assert.equal(h.run("TC.discovery.pending.size"), 0);
+});
+
+test("list failures are distinct from empty, remain retryable and do not affect manual addition", async () => {
+  const h = harness(); h.authenticated = true;
+  h.override = (_, route) => { if (route === "/discovery/agents") throw new Error('<script>offline</script>'); };
+  await h.run("refreshTerminalCenter()");
+  assert.match(h.elements.get("#tc-discovery").innerHTML, /未添加终端读取失败/);
+  assert.match(h.elements.get("#tc-discovery").innerHTML, /&lt;script&gt;/);
+  assert.doesNotMatch(h.elements.get("#tc-discovery").innerHTML, /<script>/);
+  assert.match(h.elements.get("#tc-discovery").innerHTML, /data-act="tc-discovery-refresh"/);
+  assert.match(h.run("tcWorkspace()"), /data-act="wz-open"/);
+  h.override = null; h.agents = [discoveryAgent()];
+  await h.run("ACT['tc-discovery-refresh']()");
+  assert.match(h.elements.get("#tc-discovery").innerHTML, /发现 1 台/);
+  h.override = (_, route) => route === "/discovery/agents" ? {} : undefined;
+  await h.run("refreshTerminalCenter()");
+  assert.match(h.elements.get("#tc-discovery").innerHTML, /发现列表响应不完整/);
+  assert.equal(h.run("TC.discovery.items.length"), 1);
+});
+
+test("failed claim and ignore unlock and retain the target for an explicit retry", async t => {
+  for (const action of ["claim", "ignore"]) await t.test(action, async () => {
+    const h = await discoveryHarness(); let fail = true;
+    h.override = method => {
+      if (method !== "POST") return;
+      if (fail) throw new Error("try again");
+      h.agents = []; return action === "claim" ? h.node("added") : { ok: true };
+    };
+    await h.run(`ACT['tc-discovery-${action}']({id:'found/a'})`);
+    assert.equal(h.run("TC.discovery.items.length"), 1);
+    assert.equal(h.run("TC.discovery.pending.size"), 0);
+    assert.match(h.elements.get("#tc-discovery").innerHTML, /try again/);
+    assert.doesNotMatch(h.elements.get("#tc-discovery").innerHTML, / disabled/);
+    assert.deepEqual(h.actions, []);
+    fail = false; await h.run(`ACT['tc-discovery-${action}']({id:'found/a'})`);
+    assert.equal(h.run("TC.discovery.items.length"), 0);
+    assert.equal(h.calls.filter(c => c.method === "POST").length, 2);
+  });
+});
+
+test("a refresh snapshot cannot resurrect an agent claimed or ignored during that request", async t => {
+  for (const action of ["claim", "ignore"]) await t.test(action, async () => {
+    const h = await discoveryHarness(), list = deferred(), started = deferred(), posted = deferred();
+    const old = [discoveryAgent(), discoveryAgent("other")]; let first = true;
+    h.override = (method, route) => {
+      if (route === "/discovery/agents" && first) { first = false; started.resolve(); return list.promise; }
+      if (method === "POST") { h.agents = [old[1]]; posted.resolve(); return action === "claim" ? h.node("added") : { ok: true }; }
+    };
+    const refresh = h.run("refreshTerminalCenter()"); await started.promise;
+    const work = h.run(`ACT['tc-discovery-${action}']({id:'found/a'})`); await posted.promise;
+    list.resolve(old); await refresh; await work;
+    assert.equal(h.run("TC.discovery.items.some(a => a.id === 'found/a')"), false);
+    assert.equal(h.run("TC.discovery.items[0].id"), "other");
+    assert.doesNotMatch(h.elements.get("#tc-discovery").innerHTML, /data-id="found\/a"/);
+  });
+});
+
+test("only the newest discovery refresh may update the list or its error", async () => {
+  const h = await discoveryHarness(), old = deferred(), latest = deferred(); let count = 0;
+  h.override = (_, route) => route === "/discovery/agents" ? (++count === 1 ? old.promise : latest.promise) : undefined;
+  const first = h.run("refreshTerminalDiscovery()"), second = h.run("refreshTerminalDiscovery()");
+  latest.resolve([discoveryAgent("latest")]); await second;
+  old.reject(new Error("stale failure")); await first;
+  assert.equal(h.run("TC.discovery.items[0].id"), "latest");
+  assert.equal(h.run("TC.discovery.error"), ""); assert.equal(h.run("TC.discovery.loading"), false);
+});
+
+test("session failure immediately erases discovery even when the nodes request is pending or fails", async () => {
+  const h = await discoveryHarness(), nodes = deferred(), failed = deferred();
+  h.override = (_, route) => {
+    if (route === "/nodes") return nodes.promise;
+    if (route === "/settings/session") { failed.resolve(); throw new Error("no session"); }
+  };
+  const before = h.calls.filter(c => c.route === "/discovery/agents").length;
+  const work = h.run("refreshTerminalCenter()"); await failed.promise;
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(h.run("TC.admin"), false); assert.equal(h.run("TC.discovery.items.length"), 0);
+  assert.equal(h.elements.get("#tc-discovery").innerHTML, "");
+  nodes.reject(new Error("no nodes")); await work;
+  assert.equal(h.calls.filter(c => c.route === "/discovery/agents").length, before);
+  assert.match(h.elements.get("#tc-errors").innerHTML, /管理员会话状态暂不可用/);
+});
+
+test("logout and navigation clear pending discovery and discard late list and action results", async t => {
+  for (const boundary of ["logout", "navigation"]) for (const request of ["list", "action", "session"]) await t.test(`${boundary}: ${request}`, async () => {
+    const h = await discoveryHarness(), pending = deferred(), started = deferred();
+    h.override = (method, route) => {
+      if ((request === "list" && route === "/discovery/agents") || (request === "action" && method === "POST") || (request === "session" && route === "/settings/session")) { started.resolve(); return pending.promise; }
+    };
+    const work = h.run(request === "list" ? "refreshTerminalCenter()" : "ACT['tc-discovery-claim']({id:'found/a'})");
+    await started.promise;
+    if (boundary === "logout") {
+      h.authenticated = false; h.run("experienceSessionChanged(true)");
+      assert.deepEqual(h.sessionEvents, [[true]]);
+    } else h.run("cleanupTerminalCenter(); S.view='library'");
+    assert.equal(h.run("TC.admin"), false); assert.equal(h.run("TC.discovery.items.length"), 0);
+    assert.equal(h.run("TC.discovery.pending.size"), 0); assert.equal(h.elements.get("#tc-discovery").innerHTML, "");
+    pending.resolve(request === "list" ? h.agents : request === "session" ? { authenticated: true } : h.node("added")); await work;
+    assert.equal(h.run("TC.admin"), false); assert.equal(h.run("TC.discovery.items.length"), 0);
+    assert.equal(h.elements.get("#tc-discovery").innerHTML, ""); assert.deepEqual(h.actions, []);
+    if (request === "session") assert.equal(h.calls.some(c => c.method === "POST"), false);
+  });
+});
+
+test("a lost or unverifiable admin session clears old discovery and prevents writes", async t => {
+  for (const mode of ["nonadmin", "failed"]) await t.test(mode, async () => {
+    const h = await discoveryHarness(); h.authenticated = false;
+    if (mode === "failed") h.override = (_, route) => { if (route === "/settings/session") throw new Error("session offline"); };
+    await h.run("ACT['tc-discovery-claim']({id:'found/a'})");
+    assert.equal(h.calls.some(c => c.method === "POST"), false);
+    assert.equal(h.run("TC.discovery.items.length"), 0); assert.equal(h.run("TC.discovery.pending.size"), 0);
+    assert.equal(h.run("TC.admin"), false); assert.equal(h.elements.get("#tc-discovery").innerHTML, "");
+  });
+});
+
+test("a prior epoch cannot overwrite discovery in a newly mounted terminal center", async () => {
+  const h = await discoveryHarness(), pending = deferred(), started = deferred(); let first = true;
+  h.override = (_, route) => {
+    if (route === "/discovery/agents" && first) { first = false; started.resolve(); return pending.promise; }
+  };
+  const work = h.run("refreshTerminalCenter()"); await started.promise;
+  h.run("cleanupTerminalCenter()");
+  h.elements.set("#terminal-center", { innerHTML: "" });
+  h.agents = [discoveryAgent("new-center")]; await h.run("refreshTerminalCenter()");
+  pending.resolve([discoveryAgent("old-center")]); await work;
+  assert.equal(h.run("TC.discovery.items[0].id"), "new-center");
+  assert.doesNotMatch(h.elements.get("#tc-discovery").innerHTML, /old-center/);
+  assert.equal(h.run("TC.busy"), null);
+});
+
+test("unauthorized discovery reads and writes clear the sensitive list", async t => {
+  for (const status of [401, 403]) for (const request of ["list", "action"]) await t.test(`${status}: ${request}`, async () => {
+    const h = await discoveryHarness();
+    h.override = (method, route) => {
+      if ((request === "list" && route === "/discovery/agents") || (request === "action" && method === "POST")) throw Object.assign(new Error("denied"), { status });
+    };
+    await h.run(request === "list" ? "refreshTerminalCenter()" : "ACT['tc-discovery-ignore']({id:'found/a'})");
+    assert.equal(h.run("TC.admin"), false); assert.equal(h.run("TC.discovery.items.length"), 0);
+    assert.equal(h.elements.get("#tc-discovery").innerHTML, "");
+  });
+});
+
+test("discovery copy is complete in Simplified Chinese, Traditional Chinese and English", async () => {
+  let messages;
+  vm.runInNewContext(fs.readFileSync(path.join(assets, "i18n-features.js"), "utf8"), { I18n: { register: (_, entries) => { messages = entries; } } });
+  const keys = Object.keys(messages).filter(key => key.startsWith("tcDiscovery"));
+  assert.ok(keys.length >= 12);
+  for (const key of keys) { assert.equal(messages[key].length, 3); assert.ok(messages[key].every(text => typeof text === "string" && text.length)); }
+  const h = await discoveryHarness(), before = h.calls.length;
+  for (const [locale, title, add, fingerprint, arch] of [
+    ["zh-CN", "发现 1 台未添加终端", "添加", "指纹", "架构"],
+    ["zh-TW", "發現 1 臺未新增終端", "新增", "指紋", "架構"],
+    ["en", "Unadded terminals discovered: 1", "Add", "Fingerprint", "Architecture"]
+  ]) {
+    h.run(`I18n.setPreference(${JSON.stringify(locale)}); paintTerminalCenter()`);
+    const html = h.elements.get("#tc-discovery").innerHTML;
+    for (const text of [title, fingerprint, arch, `>${add}</button>`]) assert.ok(html.includes(text));
+    assert.doesNotMatch(html, /features\./);
+  }
+  assert.equal(h.calls.length, before);
+});
 
 test("task filter paints respect focus by default but force translated labels without changing filters", () => {
   const h = harness(), filters = h.elements.get("#tc-task-filters"), focused = { value: "removed" };
