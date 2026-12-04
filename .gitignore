@@ -1,9 +1,12 @@
 # compiled binaries & packages (ship via GitHub Releases, never in git)
 bin/
 agent/bin/
+agent/tmp/
 agent/dist/
 release/
 dist/
+build/
+build-trackrow/
 *.exe
 *.deb
 *.tar.gz
@@ -42,3 +45,8 @@ android/keystore.properties
 android/local.properties
 *.apk
 *.so
+
+# browser automation harness (dev-only, never committed)
+e2e/node_modules/
+test-results/
+playwright-report/
