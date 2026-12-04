@@ -499,7 +499,7 @@ const SETTINGS_I18N_ENTRIES = {
   "等待连接": ["等待連線", "Awaiting a connection"],
   "{count} 台终端纳入统计。": ["{count} 臺終端納入統計。", "{count} terminals counted."],
   "当前没有等待批准的配对请求。": ["目前沒有等待批准的配對請求。", "No pairing requests are waiting for approval."],
-  "已提交的配对请求正在等待服务端本机批准。": ["已提交的配對請求正在等待伺服器本機批准。", "A pairing request you submitted is waiting for approval on the server."],
+  "配对请求已提交，正在等待服务端本机管理员批准。": ["配對請求已提交，正在等待伺服器本機管理員批准。", "Pairing requested. Waiting for administrator approval on the server."],
   "等待批准": ["等待批准", "Awaiting approval"],
   "拒绝配对": ["拒絕配對", "Reject pairing"],
   "剩余 {min} 分钟": ["剩餘 {min} 分鐘", "{min} min left"],

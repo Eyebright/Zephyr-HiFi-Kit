@@ -74,6 +74,11 @@ func Handler() http.Handler {
 			return
 		}
 		w.Header().Set("ETag", file.etag)
+		if name == "manifest.webmanifest" {
+			w.Header().Set("Content-Type", "application/manifest+json")
+		} else if path.Ext(name) == ".svg" {
+			w.Header().Set("Content-Type", "image/svg+xml")
+		}
 		http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(file.data))
 	})
 }

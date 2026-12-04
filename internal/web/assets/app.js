@@ -185,7 +185,17 @@ function cmdStatus(c) {
 }
 
 /* ---------- API layer ---------- */
-const API_BASE = "/api/v1";
+function normalizeServerBase(value) {
+  if (value == null || value === "") return "";
+  if (typeof value !== "string" || !/^https?:\/\//i.test(value) || /[\s\\]/.test(value)) throw new Error("Invalid server base URL");
+  const url = new URL(value);
+  if (url.username || url.password || url.search || url.hash) throw new Error("Server base must not contain credentials, query or fragment");
+  return url.href.replace(/\/+$/, "");
+}
+const SERVER_BASE = normalizeServerBase(globalThis.ZEPHYR_CONFIG?.serverBase);
+function serverURL(path) { return SERVER_BASE + path; }
+const API_BASE = serverURL("/api/v1");
+function coverURL(hash, size) { return `${API_BASE}/covers/${enc(hash)}/${size}`; }
 let appConnOK = true;
 function paintConn() {
   const el = $("#conn"); if (!el) return;
@@ -241,7 +251,7 @@ async function req(method, path, opt) {
 const api = (method, path, body, opt) => req(method, path, Object.assign(method === "GET" || method === "HEAD" ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body === undefined ? {} : body) }, opt || {}));
 const apiForm = (path, fd, opt) => req("POST", path, Object.assign({ body: fd }, opt || {}));
 async function rootJson(path) {
-  const r = await fetch(path);
+  const r = await fetch(serverURL(path));
   if (!r.ok) {
     const text = await r.text();
     let data = null; try { data = JSON.parse(text); } catch (e) { /* non-JSON response */ }
@@ -465,6 +475,7 @@ function viewErrorCard(e) {
 
 /* ---------- routing ---------- */
 function shellFor(v) {
+  if (v === "devices") return shellControllerDevices();
   if (v === "settings") return shellSettings();
   return ({ overview: shellOverview, library: shellLibrary, nodes: shellNodes, catalog: shellCatalog, keys: shellKeys, audit: shellAudit }[v] || shellOverview)();
 }
@@ -474,6 +485,7 @@ async function refreshFor(v, silent) {
     else if (v === "library") await refreshLibrary();
     else if (v === "settings") await refreshSettings();
     else if (v === "nodes") await refreshTerminalCenter();
+    else if (v === "devices") await refreshControllerDevices();
     else if (v === "catalog") await refreshCatalog();
     else if (v === "keys") await refreshKeys();
     else if (v === "audit") await refreshAudit();
@@ -707,7 +719,7 @@ function ovAlbumCard(g, info = {}) {
     : `<button class="ov-album-artist truncate" data-act="artist-albums" data-name="${esc(favArtist || artist || "")}">${esc(artistLabel(artist) || appT("m117"))}</button>`;
   return `<article class="ov-album">
     <button class="ov-album-open" ${missing ? 'disabled aria-disabled="true"' : `data-act="album-open" data-ak="${key}"`} ${missing ? `title="${esc(unavailable)}"` : ""} aria-label="${appH("m130", { value: album || appT("m128") })}">
-      <span class="al-cover">${hash ? `<img class="al-img" src="/api/v1/covers/${esc(hash)}/384" alt="" loading="lazy">` : icon("disc", 30)}<span class="al-cnt mono">${esc(count)}</span></span>
+      <span class="al-cover">${hash ? `<img class="al-img" src="${esc(coverURL(hash, 384))}" alt="" loading="lazy">` : icon("disc", 30)}<span class="al-cnt mono">${esc(count)}</span></span>
       <span class="al-name truncate">${esc(album || appT("m128"))}</span>
     </button>
     <div class="ov-album-artist-line">${artistLine}${heart}</div>
@@ -1041,6 +1053,7 @@ function paintPlayerBar() {
     vol.setAttribute("aria-valuetext", appN(Number(vol.value) / 100, { style: "percent" }));
   }
   paintDeviceMenu("pb", key, !PB.loaded || PB.devicesError || !PB.devices.length);
+  if (typeof paintControllerDevices === "function") paintControllerDevices();
 }
 function playerBarBeginRange(el) {
   if (el.disabled) return;
@@ -1141,7 +1154,7 @@ function albumGroupArtist(g) {
 }
 function albumCard(g, i, sm) {
   return `<div class="album-card ${sm ? "sm" : ""}" data-act="album-open" data-ak="${esc(albumKey(g))}" role="button" tabindex="0">
-    <div class="al-cover">${albumCoverHash(g) ? `<img class="al-img" src="/api/v1/covers/${esc(albumCoverHash(g))}/384" alt="" loading="lazy">` : icon("disc", sm ? 22 : 30)}<span class="al-cnt mono">${appH("m151", { count: appN(g.tracks.length) })}</span></div>
+    <div class="al-cover">${albumCoverHash(g) ? `<img class="al-img" src="${esc(coverURL(albumCoverHash(g), 384))}" alt="" loading="lazy">` : icon("disc", sm ? 22 : 30)}<span class="al-cnt mono">${appH("m151", { count: appN(g.tracks.length) })}</span></div>
     <div class="al-name truncate">${esc(g.album || appT("m128"))}</div>
     <div class="al-artist truncate">${esc(artistLabel(g.artist) || appT("m117"))}</div>
     ${sm ? "" : `<div class="al-meta mono">${fmtDur(g.ms)}</div>`}
@@ -1188,11 +1201,11 @@ const WZ = { step: 1, alias: "", group: "", arch: "amd64", ttl: 1800, note: "", 
 const ANDROID_APK = "https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v0.89/Zephyr-HiFi-Kit-terminal-0.89.apk";
 // The console origin is usually loopback, which a terminal cannot reach, so the
 // server-derived address wins once known and the operator can still override it.
-function serverBase() { return (WZ.serverURL || location.origin).replace(/\/+$/, ""); }
+function serverBase() { return (WZ.serverURL || SERVER_BASE || location.origin).replace(/\/+$/, ""); }
 // A hand-edited value is authoritative; an adopted one is refreshed by each probe.
 function syncServerURL() {
   const v = (val("wz-server") || "").trim();
-  if (!v || v === location.origin || v === WZ.serverURL) return;
+  if (!v || v === (SERVER_BASE || location.origin) || v === WZ.serverURL) return;
   WZ.serverURL = v; WZ.serverAuto = false;
 }
 function adoptServerURL(r) {
@@ -1293,7 +1306,7 @@ function wzStep1() {
       <div class="field"><label>${appH("m226")}</label><input id="wz-note" class="inp" placeholder="${appH("m227")}" value="${esc(WZ.note)}" maxlength="120"></div>
     </div>
     <div class="field"><label>${appH("m225")}</label><select id="wz-ttl" class="inp">${opt("600", appT("m215"), String(WZ.ttl))}${opt("1800", appT("m216"), String(WZ.ttl))}${opt("3600", appT("m217"), String(WZ.ttl))}${opt("86400", appT("m218"), String(WZ.ttl))}</select></div>
-    <div class="field"><label>${appH("m971")}</label><input id="wz-server" class="inp" placeholder="http://192.168.0.16:8080" value="${esc(WZ.serverURL || location.origin)}" maxlength="200" autocomplete="off"><div class="f-hint">${appH("m972")}</div></div>
+    <div class="field"><label>${appH("m971")}</label><input id="wz-server" class="inp" placeholder="http://192.168.0.16:8080" value="${esc(WZ.serverURL || SERVER_BASE || location.origin)}" maxlength="200" autocomplete="off"><div class="f-hint">${appH("m972")}</div></div>
   </details>
     <div class="f-hint">${appH("m228")}</div>`;
   return h;
@@ -1743,7 +1756,7 @@ async function netPollCmd() {
 
 /* ================= CONSOLE ================= */
 function openConsole(id) {
-  const url = `${API_BASE}/nodes/${enc(id)}/console/`;
+  const url = esc(`${API_BASE}/nodes/${enc(id)}/console/`);
   openModal(appH("m309", { id: shortId(id) }),
     `<div class="banner info mb12">${icon("terminal", 15)}<span>${appH("m310")}</span></div>` +
     `<iframe class="console-frame" src="${url}" title="${appH("m311")}" sandbox="allow-scripts allow-same-origin allow-forms"></iframe>`,
@@ -3371,7 +3384,7 @@ function coverArt(album, artist, cls, icSize, hash) {
     // 96, player/list thumbs 256, album cards 384 and large art 640.
     const c = cls || "";
     const size = /big/.test(c) ? 640 : /rel-art/.test(c) ? 96 : /lb-art/.test(c) ? 384 : 256;
-    return `<img class="cover ${cls || ""}" src="/api/v1/covers/${esc(hash)}/${size}" alt="" loading="lazy">`;
+    return `<img class="cover ${cls || ""}" src="${esc(coverURL(hash, size))}" alt="" loading="lazy">`;
   }
   const hue = albumHue(String(artist || "") + "/" + String(album || ""));
   return `<div class="cover ${cls || ""}" style="--h:${hue}">${icon("disc", icSize || 20)}</div>`;
@@ -3611,7 +3624,7 @@ async function trackEnqueueGo(next = false) {
 function albumRelatedCards(list) {
   return `<div class="album-related-grid">` + list.map(a => {
     const cover = a.cover_hash
-      ? `<img class="ar-cover" src="/api/v1/covers/${esc(a.cover_hash)}/256" alt="" loading="lazy">`
+      ? `<img class="ar-cover" src="${esc(coverURL(a.cover_hash, 256))}" alt="" loading="lazy">`
       : `<span class="ar-cover ar-empty">${icon("disc", 40)}</span>`;
     const artist = artistLabel(a.artist || "");
     return `<button class="album-related-card" data-act="related-open" data-artist="${esc(a.artist || "")}" data-album="${esc(a.album || "")}" title="${esc([artist, a.album].filter(Boolean).join(" · "))}">
@@ -3788,7 +3801,7 @@ function albumPageItems(el) {
   ].filter(Boolean).join(" ");
   const folder = String((tracks[0] && tracks[0].rel_path) || "").replace(/[^\\/]+$/, "");
   const cover = hash
-    ? `<img class="album-hero-cover" src="/api/v1/covers/${esc(hash)}/640" srcset="/api/v1/covers/${esc(hash)}/384 384w, /api/v1/covers/${esc(hash)}/640 640w" sizes="220px" alt="${esc(ALB.album)}" loading="eager">`
+    ? `<img class="album-hero-cover" src="${esc(coverURL(hash, 640))}" srcset="${esc(coverURL(hash, 384))} 384w, ${esc(coverURL(hash, 640))} 640w" sizes="220px" alt="${esc(ALB.album)}" loading="eager">`
     : `<div class="album-hero-cover album-hero-empty">${icon("disc", 64)}</div>`;
   const selCount = ALB.sel.size;
   const rows = tracks.map((t, i) => trackRow(t, i, {
@@ -4919,7 +4932,7 @@ Object.assign(ACT, {
   "album-page-retry": () => refreshLibraryBrowser(),
   "album-page-push": () => { const ids = ALB.tracks.filter(t => t.decodable).map(t => t.id); if (ids.length) openPushPicker({ trackIDs: ids, label: [ALB.album, artistLabel(ALB.artist)].filter(Boolean).join(" · ") }); },
   "album-artist-open": ds => { if (ds.name && typeof openArtistAlbums === "function") return openArtistAlbums(ds.name); },
-  "album-cover-zoom": ds => { if (ds.hash) openModal(`${icon("disc", 18)} ${appH("m958")}`, `<img class="album-zoom-img" src="/api/v1/covers/${esc(ds.hash)}/640" alt="">`, `<button class="btn ghost" data-act="modal-close">${appH("m063")}</button>`); },
+  "album-cover-zoom": ds => { if (ds.hash) openModal(`${icon("disc", 18)} ${appH("m958")}`, `<img class="album-zoom-img" src="${esc(coverURL(ds.hash, 640))}" alt="">`, `<button class="btn ghost" data-act="modal-close">${appH("m063")}</button>`); },
   "album-sel-all": () => { ALB.tracks.filter(t => t.decodable).forEach(t => ALB.sel.add(t.id)); paintAlbumSelection(); },
   "album-sel-clear": () => { ALB.sel.clear(); paintAlbumSelection(); },
   "album-sel-push": () => {
@@ -5227,6 +5240,7 @@ function paintSearch() {
   const v = S.view;
   if (v === "overview") { paintOvRecent(); paintOvAlbums(); paintOvPlaylists(); }
   else if (v === "nodes") paintTerminalSearch();
+  else if (v === "devices") paintControllerDevices();
   else if (v === "settings" && typeof SETTINGS !== "undefined" && SETTINGS.section === "devices") paintTerminalSearch();
   else if (v === "library") libraryBrowserSearch(S.search);
   else if (v === "catalog" || (v === "settings" && SETTINGS.section === "packages")) { paintApps(); paintBoms(); }

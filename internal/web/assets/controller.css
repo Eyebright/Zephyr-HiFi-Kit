@@ -1,0 +1,58 @@
+#controller-nav { display: none; }
+.controller-server { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; margin: 12px 0 20px; }
+.controller-device { margin-bottom: 12px; }
+.controller-device-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.controller-device-head h2 { flex: 1 1 180px; margin: 0; font-size: 17px; overflow-wrap: anywhere; }
+.controller-output { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 14px; margin-top: 14px; border-top: 1px solid var(--line); }
+.controller-output > div { min-width: 0; }
+.controller-output strong, .controller-output span { display: block; overflow-wrap: anywhere; }
+.controller-output span { color: var(--muted); font-size: 12px; margin-top: 5px; }
+.controller-output .btn { flex: none; min-height: 44px; }
+#controller-install-root { margin-bottom: 12px; }
+#controller-install-root button { min-height: 44px; }
+#controller-install-root p { color: var(--muted); font-size: 12px; line-height: 1.6; }
+#controller-offline { position: sticky; top: 60px; z-index: 36; padding: 10px 16px; color: var(--gold); background: var(--surface); border-bottom: 1px solid var(--amber); font-size: 13px; }
+#controller-offline[hidden] { display: none; }
+@media (max-width: 640px) {
+  :root { --controller-nav-height: calc(58px + env(safe-area-inset-bottom, 0px)); }
+  #controller-nav { position: fixed; inset: auto 0 0; z-index: 36; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); min-height: var(--controller-nav-height); padding: 3px max(8px, env(safe-area-inset-right)) env(safe-area-inset-bottom, 0px) max(8px, env(safe-area-inset-left)); border-top: 1px solid var(--line); background: var(--surface); }
+  #controller-nav button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-width: 0; min-height: 52px; border: 0; background: none; color: var(--muted); font: inherit; font-size: 11px; cursor: pointer; }
+  #controller-nav button[aria-current="page"] { color: var(--gold); }
+  #controller-nav button:focus-visible { outline: 2px solid var(--gold); outline-offset: -3px; }
+  .player-bar { bottom: calc(var(--controller-nav-height) + 6px); left: max(8px, env(safe-area-inset-left)); right: max(8px, env(safe-area-inset-right)); padding: 8px; gap: 4px 8px; }
+  .view { padding-bottom: calc(var(--player-bar-height, 190px) + var(--controller-nav-height) + 26px); }
+  .pb-transport-block { border: 0; background: none; padding: 0; gap: 6px; }
+  .player-bar-transport { gap: 0; }
+  .player-bar-transport .btn:not(.pc-play), .player-bar-transport .pc-play { width: 44px; height: 44px; }
+  .player-bar input[type="range"] { height: 44px; }
+  .player-bar-seek { gap: 2px; min-width: 0; }
+  .player-bar-seek input { min-width: 28px; }
+  .player-bar-seek > span { min-width: 27px; font-size: 9px; }
+  .player-bar .pop > summary, .player-bar .pb-eq-btn { min-height: 44px; min-width: 40px; justify-content: center; padding: 0 5px; }
+  .pb-term-name { max-width: 64px; }
+  .pb-aux, .pb-aux-right { gap: 3px; }
+  .pb-term-menu { left: 0; right: auto; max-width: calc(100vw - 36px); }
+  .pb-vol-menu { right: auto; left: -70px; min-width: 190px; }
+  .pop-item { min-height: 44px; }
+  .player-bar-title { font-size: 13px; }
+  .player-bar-state { font-size: 11px; }
+  .topbar { padding-left: max(10px, env(safe-area-inset-left)); padding-right: max(10px, env(safe-area-inset-right)); padding-top: env(safe-area-inset-top, 0px); }
+  .topbar .icon-btn, #xp-account { min-width: 40px; min-height: 44px; }
+  .top-right .conn { padding-inline: 3px; }
+  .search-box input, .lb-toolbar .inp { font-size: 16px; }
+  .lb-toolbar { gap: 8px; }
+  .lb-toolbar .lb-query { order: -1; flex-basis: 100%; }
+  .lb-toolbar .inp, .lb-toolbar .btn, .lb-summary .btn { min-height: 44px; }
+  .lb-item-acts .btn, .q-acts .btn { min-width: 40px; min-height: 44px; }
+  .lb-album-meta-row { flex-wrap: wrap; }
+  .lb-album-meta-row .lb-item-acts { margin-left: auto; }
+  .modal { max-height: calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); }
+  .modal-foot { flex-wrap: wrap; }
+  .modal-foot .btn, .tp-node { min-height: 44px; }
+  .controller-devices .page-head { flex-wrap: wrap; }
+}
+@media (max-height: 500px) and (max-width: 980px) {
+  .player-bar { position: static; margin: 8px; }
+  .view { padding-bottom: 20px; }
+  #player-bar-root { padding-bottom: var(--controller-nav-height, 0px); }
+}

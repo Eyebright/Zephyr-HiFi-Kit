@@ -6,7 +6,7 @@
 const PAIR = {
   mode: "idle", code: "", codeDraft: "", expiresAt: 0, busy: false, note: "", seq: 0,
   view: null, loadError: "", refreshSeq: 0, rename: "", renameValue: "", tls: null, tlsTried: false,
-  zat: null, zatTried: false
+  zat: null, zatTried: false, gateOpen: false, returnFocus: null, inertRoots: []
 };
 
 function pairRoot() { return $("#pair-gate-root"); }
@@ -23,15 +23,15 @@ function pairRemainingText() {
 }
 function pairMarkup() {
   const pending = PAIR.mode === "pending";
-  return settingsHTML`<div class="pair-gate" role="dialog" aria-modal="true" aria-label="${esc(settingsT("播放授权"))}">
+  return settingsHTML`<div class="pair-gate" role="dialog" aria-modal="true" aria-label="${esc(settingsT("播放授权"))}" tabindex="-1">
     <div class="pair-card">
       <div class="pair-mark">${icon("wifi", 24)}</div>
       <h2>${esc(settingsT("这台设备还没有播放授权"))}</h2>
       <p>${esc(settingsT("点击申请配对，然后到服务端本机的管理控制台输入下方配对码批准一次。批准后可长期控制播放，无需管理员密码。"))}</p>
-      ${pending && PAIR.code ? settingsHTML`<div class="pair-code mono" aria-label="${esc(settingsT("配对码"))}">${esc(Array.from(PAIR.code).join(" "))}</div>` : ""}
-      ${pending && !PAIR.code ? settingsNote(settingsT("已提交的配对请求正在等待服务端本机批准。"), "info") : ""}
+      ${pending && PAIR.code ? settingsHTML`<div class="pair-code mono" role="group" aria-label="${esc(settingsT("配对码"))}" dir="ltr">${esc(PAIR.code)}</div>` : ""}
+      ${pending ? settingsHTML`<div role="status" aria-live="polite">${settingsNote("配对请求已提交，正在等待服务端本机管理员批准。", "info")}</div>` : ""}
       ${pending && PAIR.expiresAt ? settingsHTML`<div class="pair-count" data-pair-count>${esc(pairRemainingText())}</div>` : ""}
-      ${PAIR.note ? settingsNote(PAIR.note, "warn") : ""}
+      ${PAIR.note ? settingsHTML`<div role="status" aria-live="polite">${settingsNote(PAIR.note, "warn")}</div>` : ""}
       <div class="pair-actions">${pending ? settingsButton("pair-cancel", "取消申请") : settingsButton("pair-request", PAIR.busy ? "正在申请…" : "申请配对", { className: "primary", blocked: PAIR.busy })}${settingsButton("pair-recheck", "重新检查授权")}</div>
     </div>
   </div>`;
@@ -39,8 +39,47 @@ function pairMarkup() {
 function pairPaint() {
   const root = pairRoot();
   if (!root) return;
-  const active = pairNeeded();
-  root.innerHTML = active ? pairMarkup() : "";
+  const active = pairNeeded(), opening = active && !PAIR.gateOpen;
+  if (opening) {
+    // Close the mobile menu so its keyboard trap cannot compete with the gate.
+    if (typeof toggleExperienceNav === "function") toggleExperienceNav(false);
+    PAIR.returnFocus = document.activeElement;
+    // Gate the ancestor, not the sidebar/main whose inert state belongs to navigation.
+    PAIR.inertRoots = ["#app", "#drawer-root", "#modal-root", "#confirm-root"].map(s => $(s)).filter(Boolean).map(el => [el, el.inert]);
+    for (const [el] of PAIR.inertRoots) el.inert = true;
+    root.onkeydown = event => {
+      // Inert blocks background focus, but document-level playback hotkeys still bubble.
+      event.stopPropagation();
+      if (event.key !== "Tab") return;
+      const buttons = root.querySelectorAll("button:not(:disabled)");
+      const first = buttons[0], last = buttons[buttons.length - 1];
+      if (event.shiftKey && (document.activeElement === first || document.activeElement === root.querySelector(".pair-gate"))) {
+        event.preventDefault(); last?.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault(); first?.focus();
+      }
+    };
+  }
+  const focused = document.activeElement, hadFocus = root.contains(focused);
+  const action = hadFocus ? focused.dataset.act || focused.dataset.pairFocus : "";
+  const markup = active ? pairMarkup() : "", repainted = root.innerHTML !== markup;
+  if (repainted) root.innerHTML = markup;
+  if (active && (opening || (repainted && hadFocus))) {
+    let target = action ? root.querySelector(`[data-act="${action}"]`) : null;
+    if (!target && (action === "pair-request" || action === "pair-cancel")) target = root.querySelector('[data-act="pair-request"], [data-act="pair-cancel"]');
+    if (!target || target.disabled) {
+      target = root.querySelector(".pair-gate");
+      // A disabled requesting button uses the dialog as a temporary focus anchor.
+      if (action) target.dataset.pairFocus = action;
+    }
+    target?.focus({ preventScroll: !opening && !target.dataset.act });
+  } else if (!active && PAIR.gateOpen) {
+    for (const [el, inert] of PAIR.inertRoots) el.inert = inert;
+    const target = PAIR.returnFocus;
+    if (target?.isConnected && !target.disabled && !target.closest("[inert], [hidden]") && target.getClientRects().length) target.focus({ preventScroll: true });
+    PAIR.returnFocus = null; PAIR.inertRoots = []; root.onkeydown = null;
+  }
+  PAIR.gateOpen = active;
   if (!document.body) return;
   document.body.classList.toggle("pair-gated", active);
   // The bell counts management alerts, so it belongs to the administrator tier; a play

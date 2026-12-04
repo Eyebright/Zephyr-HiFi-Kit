@@ -31,7 +31,7 @@ func TestServesIndex(t *testing.T) {
 		t.Fatalf("index shell missing expected markers")
 	}
 	previous := -1
-	for _, script := range []string{"i18n.js", "i18n-app.js", "i18n-settings.js", "i18n-features.js", "i18n-errors.js", "app.js", "library-browser.js", "settings.js", "experience.js", "favorites.js", "terminal-center.js", "terminal-install.js", "play-access.js"} {
+	for _, script := range []string{"i18n.js", "i18n-app.js", "i18n-settings.js", "i18n-features.js", "i18n-errors.js", "server-config.js", "app.js", "library-browser.js", "settings.js", "experience.js", "favorites.js", "terminal-center.js", "terminal-install.js", "play-access.js", "controller.js", "pwa.js"} {
 		marker := `<script src="/` + script + `"></script>`
 		at := strings.Index(body, marker)
 		if at <= previous || strings.Count(body, marker) != 1 {
@@ -169,6 +169,33 @@ func TestAssetETagReturnsNotModified(t *testing.T) {
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusNotModified {
 		t.Fatalf("revalidation status = %d", rec.Code)
+	}
+}
+
+func TestControllerAssets(t *testing.T) {
+	h := Handler()
+	for _, asset := range []struct{ path, mime string }{
+		{"/manifest.webmanifest", "application/manifest+json"},
+		{"/favicon.svg", "image/svg+xml"},
+		{"/sw.js", "javascript"},
+		{"/pwa.js", "javascript"},
+		{"/controller.js", "javascript"},
+		{"/server-config.js", "javascript"},
+		{"/controller.css", "text/css"},
+	} {
+		rec := get(t, h, asset.path)
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Header().Get("Content-Type"), asset.mime) {
+			t.Fatalf("%s: status %d, type %s", asset.path, rec.Code, rec.Header().Get("Content-Type"))
+		}
+		if rec.Header().Get("Cache-Control") != "no-cache" || rec.Header().Get("ETag") == "" {
+			t.Fatalf("%s must revalidate after upgrade", asset.path)
+		}
+	}
+	body := get(t, h, "/").Body.String()
+	for _, marker := range []string{`rel="manifest"`, `id="controller-nav"`, `id="controller-offline"`, `id="controller-install-root"`} {
+		if !strings.Contains(body, marker) {
+			t.Fatalf("controller shell missing %s", marker)
+		}
 	}
 }
 

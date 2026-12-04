@@ -13,6 +13,11 @@
 <link rel="stylesheet" href="/favorites.css">
 <link rel="stylesheet" href="/terminal-center.css">
 <link rel="stylesheet" href="/play-access.css">
+<link rel="stylesheet" href="/controller.css">
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
@@ -41,6 +46,7 @@
     </div>
     <nav id="nav" class="nav" aria-label="主导航" data-i18n-aria-label="core.navigation"></nav>
     <div class="side-foot">
+      <div id="controller-install-root"></div>
       <div class="lbl">Zephyr HiFi Kit</div>
       <a href="mailto:services@zephyr.hk">services@zephyr.hk</a>
       <a href="https://www.zephyr.hk" target="_blank" rel="noopener">www.zephyr.hk</a>
@@ -66,9 +72,11 @@
         </button>
       </div>
     </header>
+    <div id="controller-offline" role="status" hidden></div>
     <div id="onboarding-root" hidden></div>
     <main id="view" class="view" aria-live="polite"></main>
     <div id="player-bar-root"></div>
+    <nav id="controller-nav" aria-label="手机播放导航"></nav>
   </div>
 </div>
 
@@ -82,6 +90,7 @@
 <script src="/i18n-settings.js"></script>
 <script src="/i18n-features.js"></script>
 <script src="/i18n-errors.js"></script>
+<script src="/server-config.js"></script>
 <script src="/app.js"></script>
 <script src="/library-browser.js"></script>
 <script src="/settings.js"></script>
@@ -91,5 +100,7 @@
 <script src="/terminal-center.js"></script>
 <script src="/terminal-install.js"></script>
 <script src="/play-access.js"></script>
+<script src="/controller.js"></script>
+<script src="/pwa.js"></script>
 </body>
 </html>

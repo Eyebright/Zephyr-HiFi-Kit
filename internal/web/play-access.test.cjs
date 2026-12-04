@@ -21,19 +21,31 @@ const toggled = (h, name) => h.gated.filter(entry => entry[0] === name).at(-1);
 
 function harness() {
   const elements = new Map();
-  const h = { elements, calls: [], gated: [] };
+  const h = { elements, calls: [], gated: [], focuses: [], storageWrites: [], logs: 0 };
+  const element = () => ({
+    textContent: "", innerHTML: "", dataset: {}, style: {}, value: "", inert: false, disabled: false, isConnected: true,
+    contains(node) { for (; node; node = node.parentElement) if (node === this) return true; return false; },
+    closest(selector) {
+      for (let node = this; node; node = node.parentElement) {
+        if ((selector.includes("[inert]") && node.inert) || (selector.includes("[hidden]") && node.hidden)) return node;
+      }
+      return null;
+    },
+    getClientRects() { return this.hidden ? [] : [{}]; },
+    focus() {
+      if (!this.isConnected || this.disabled || this.closest("[inert], [hidden]")) return;
+      context.document.activeElement = this; h.focuses.push(this);
+    },
+    querySelector: () => null, querySelectorAll: () => [], setAttribute() {}, removeAttribute() {}
+  });
   const get = selector => {
-    if (!elements.has(selector)) {
-      elements.set(selector, {
-        textContent: "", innerHTML: "", dataset: {}, style: {}, value: "",
-        closest: () => null, focus() {}, querySelector: () => null, querySelectorAll: () => [],
-        setAttribute() {}, removeAttribute() {}
-      });
-    }
+    if (!elements.has(selector)) elements.set(selector, element());
     return elements.get(selector);
   };
   const context = {
-    console, URL, URLSearchParams, AbortController,
+    console: Object.fromEntries(["log", "info", "warn", "error", "debug"].map(name => [name, () => { h.logs++; }])),
+    localStorage: { getItem: () => null, setItem: key => h.storageWrites.push(key), removeItem() {} },
+    URL, URLSearchParams, AbortController,
     setTimeout: () => 1, clearTimeout() {}, setInterval: () => 1, clearInterval() {},
     MutationObserver: class { observe() {} disconnect() {} },
     document: {
@@ -56,7 +68,39 @@ function harness() {
   h.run("toast=()=>{};setView=()=>{};confirmDlg=async()=>false");
   h.el = get;
   // Mount the shells the gate and the error card paint into before any assertion.
-  ["#pair-gate-root", "#view", "#modal-root", "#drawer-root", "#confirm-root", "#toast-root"].forEach(get);
+  ["#app", "#pair-gate-root", "#view", "#modal-root", "#drawer-root", "#confirm-root", "#toast-root"].forEach(get);
+  get("#sidebar").parentElement = get("#app");
+  get("#app > .main").parentElement = get("#app");
+  get("#view").parentElement = get("#app > .main");
+  const root = get("#pair-gate-root");
+  let markup = "", children = [];
+  Object.defineProperty(root, "innerHTML", {
+    get: () => markup,
+    set(value) {
+      for (const child of children) {
+        if (context.document.activeElement === child) context.document.activeElement = context.document.body;
+        child.isConnected = false; child.parentElement = null;
+      }
+      markup = value; children = [];
+      if (!value) return;
+      const dialog = element(); dialog.parentElement = root; children.push(dialog);
+      for (const match of value.matchAll(/<button\b([^>]+)>/g)) {
+        const button = element();
+        button.dataset.act = /data-act="([^"]+)"/.exec(match[1])?.[1];
+        button.disabled = /\sdisabled\b/.test(match[1]);
+        button.parentElement = dialog; children.push(button);
+      }
+    }
+  });
+  root.querySelectorAll = selector => selector === "button:not(:disabled)" ? children.filter(el => el.dataset.act && !el.disabled) : [];
+  root.querySelector = selector => selector === ".pair-gate" ? children[0] : children.find(el => el.dataset.act && selector.includes(`data-act="${el.dataset.act}"`));
+  h.active = () => context.document.activeElement;
+  h.focus = action => root.querySelector(`[data-act="${action}"]`).focus();
+  h.tab = shiftKey => {
+    let prevented = false;
+    root.onkeydown({ key: "Tab", shiftKey, stopPropagation() {}, preventDefault() { prevented = true; } });
+    return prevented;
+  };
   h.html = selector => get(selector).innerHTML;
   h.session = session => h.run(`SETTINGS.session=${JSON.stringify(session)}`);
   h.openPlayback = () => {
@@ -101,7 +145,10 @@ test("a pairing request paints the code and the approval closes the gate", async
   };
   await h.run('ACT["pair-request"]()');
   const pending = h.html("#pair-gate-root");
-  assert.match(pending, /1 2 3 4 5 6/, "the code is spaced for reading aloud");
+  assert.match(pending, /class="pair-code mono"[^>]*dir="ltr">\d{6}<\/div>/, "all six digits stay in reading order without literal spaces");
+  assert.match(pending, /role="status" aria-live="polite">[\s\S]*正在等待服务端本机管理员批准/);
+  assert.equal(h.storageWrites.length, 0, "pairing codes stay in memory, not localStorage");
+  assert.equal(h.logs, 0, "pairing must not log codes or responses");
   assert.match(pending, /data-pair-count/);
   assert.match(pending, /data-act="pair-cancel"/);
   state = "none";
@@ -165,11 +212,144 @@ test("a reload resumes the pairing it cannot show any more", async () => {
   still.fetchHandler = route => (route === "/api/v1/play/pair" ? response({ state: "pending", expires_at: now() + 540 }) : response(visitor));
   await still.run("pairEvaluate()");
   const gate = still.html("#pair-gate-root");
-  assert.match(gate, /已提交的配对请求正在等待服务端本机批准。/);
+  assert.match(gate, /role="status" aria-live="polite">[\s\S]*配对请求已提交，正在等待服务端本机管理员批准。/);
   assert.match(gate, /data-pair-count/);
   assert.match(gate, /data-act="pair-cancel"/, "an in-flight request offers cancel, not a duplicate request");
   assert.doesNotMatch(gate, /pair-code/, "the code is not echoed to a device that no longer holds it");
   assert.equal(still.run("PAIR.mode"), "pending", "the countdown keeps polling for the approval");
+});
+
+test("pending polls retain the code without repainting or refocusing the gate", async () => {
+  const h = harness(); h.session(visitor);
+  h.run("PAIR.mode='pending';PAIR.code='012345';PAIR.expiresAt=Math.floor(Date.now()/1000)+600;pairPaint()");
+  h.focus("pair-recheck");
+  const focused = h.active(), count = h.focuses.length;
+  h.el("[data-pair-count]");
+  h.fetchHandler = () => response({ state: "pending", expires_at: now() + 580 });
+  await h.run("pairTick()");
+  assert.match(h.html("#pair-gate-root"), />0\d{5}<\/div>/, "a leading zero remains visible after a code-free poll");
+  assert.equal(h.active(), focused);
+  assert.equal(h.focuses.length, count);
+  assert.deepEqual(h.calls, [{ method: "GET", route: "/api/v1/play/pair" }]);
+  assert.equal(h.storageWrites.length, 0);
+  assert.equal(h.logs, 0);
+});
+
+for (const state of ["denied", "expired", "none"]) {
+  test(`a ${state} pairing clears its code and offers another request`, async () => {
+    const h = harness(); h.session(visitor);
+    h.run("PAIR.mode='pending';PAIR.code='012345';PAIR.expiresAt=Math.floor(Date.now()/1000)-1;pairPaint()");
+    assert.match(h.html("#pair-gate-root"), /配对码已失效/);
+    h.focus("pair-cancel");
+    h.fetchHandler = () => response({ state });
+    await h.run("pairTick()");
+    const gate = h.html("#pair-gate-root");
+    assert.match(gate, /role="status" aria-live="polite">[\s\S]*配对请求已失效/);
+    assert.match(gate, /data-act="pair-request"/);
+    assert.match(gate, /data-act="pair-recheck"/);
+    assert.doesNotMatch(gate, /pair-code|pair-cancel|data-pair-count/);
+    assert.equal(h.run("PAIR.code.length"), 0);
+    assert.equal(h.active().dataset.act, "pair-request");
+  });
+}
+
+test("recheck preserves pending requests with and without a remembered code", async () => {
+  for (const resumed of [false, true]) {
+    const h = harness(); h.session(visitor);
+    h.run(`PAIR.mode='pending';PAIR.code=${resumed ? "''" : "'012345'"};PAIR.expiresAt=Math.floor(Date.now()/1000)+600;pairPaint()`);
+    let granted = false;
+    h.fetchHandler = route => {
+      if (route === "/api/v1/settings/session") return response(granted ? playDevice : visitor);
+      if (route === "/api/v1/play/pair") return response({ state: "pending", expires_at: now() + 600 });
+      throw new Error("Unexpected mock request: " + route);
+    };
+    h.focus("pair-recheck");
+    await h.run('ACT["pair-recheck"]()');
+    await new Promise(setImmediate); // Session refresh starts the code-free resume asynchronously.
+    assert.match(h.html("#pair-gate-root"), /正在等待服务端本机管理员批准/);
+    assert.equal(h.html("#pair-gate-root").includes("pair-code"), !resumed);
+    assert.equal(h.active().dataset.act, "pair-recheck");
+    assert.equal(h.calls.filter(c => c.method === "POST").length, 0);
+    granted = true;
+    await h.run('ACT["pair-recheck"]()');
+    assert.equal(h.html("#pair-gate-root"), "");
+    assert.equal(h.el("#app").inert, false);
+  }
+});
+
+test("gate focus follows request/cancel, survives repaints, and restores on close", async () => {
+  const h = harness(); h.session(visitor);
+  const previous = h.el("#before-gate"); previous.parentElement = h.el("#app"); previous.focus();
+  h.el("#modal-root").inert = true;
+  h.run("pairPaint()");
+  assert.equal(h.active(), h.el("#pair-gate-root").querySelector(".pair-gate"));
+  for (const id of ["#app", "#drawer-root", "#modal-root", "#confirm-root"]) assert.equal(h.el(id).inert, true);
+  const count = h.focuses.length;
+  h.run("pairPaint()");
+  assert.equal(h.focuses.length, count, "an unchanged paint must not refocus");
+  assert.equal(h.tab(true), true);
+  assert.equal(h.active().dataset.act, "pair-recheck");
+  assert.equal(h.tab(false), true);
+  assert.equal(h.active().dataset.act, "pair-request");
+  let finish;
+  h.fetchHandler = route => route.endsWith("/cancel") ? response({ ok: true }) : new Promise(resolve => { finish = resolve; });
+  const request = h.run('ACT["pair-request"]()');
+  assert.equal(h.active().dataset.pairFocus, "pair-request", "a busy disabled button keeps a focus anchor");
+  finish(response({ code: "012345", expires_at: now() + 600 }));
+  await request;
+  assert.equal(h.active().dataset.act, "pair-cancel");
+  h.focus("pair-recheck");
+  h.run("PAIR.note='尚未获得播放授权，请先申请配对。';pairPaint()");
+  assert.equal(h.active().dataset.act, "pair-recheck");
+  h.focus("pair-cancel");
+  await h.run('ACT["pair-cancel"]()');
+  assert.equal(h.active().dataset.act, "pair-request");
+  assert.doesNotMatch(h.html("#pair-gate-root"), /pair-code|data-pair-count/);
+  h.session(playDevice); h.run("pairEvaluate()");
+  assert.equal(h.active(), previous);
+  assert.equal(h.el("#app").inert, false);
+  assert.equal(h.el("#drawer-root").inert, false);
+  assert.equal(h.el("#modal-root").inert, true, "pre-existing inert state is preserved");
+  assert.equal(h.el("#confirm-root").inert, false);
+  assert.equal(h.storageWrites.length, 0);
+  assert.equal(h.logs, 0);
+});
+
+test("closing the gate does not restore focus to detached, hidden, disabled or inert controls", () => {
+  for (const state of ["detached", "hidden", "disabled", "inert"]) {
+    const h = harness(); h.session(visitor);
+    const previous = h.el("#before-gate"); previous.parentElement = h.el("#sidebar"); previous.focus();
+    h.run("pairPaint()");
+    if (state === "detached") previous.isConnected = false;
+    if (state === "hidden") previous.hidden = true;
+    if (state === "disabled") previous.disabled = true;
+    if (state === "inert") h.el("#sidebar").inert = true;
+    const count = h.focuses.length;
+    h.session(playDevice); h.run("pairPaint()");
+    assert.equal(h.focuses.length, count, state);
+  }
+});
+
+test("gate isolation leaves mobile sidebar inert ownership with navigation", () => {
+  const h = harness(); h.session(visitor);
+  h.run(fs.readFileSync(path.join(assets, "experience.js"), "utf8"));
+  const sidebar = h.el("#sidebar"), toggle = h.el("#mobile-nav-toggle"), close = h.el("#mobile-nav-close");
+  toggle.parentElement = h.el("#app > .main"); close.parentElement = sidebar;
+  h.run("XP.media={matches:true};toggleExperienceNav(true)");
+  assert.equal(h.active(), close);
+  h.run("pairPaint()");
+  assert.equal(h.run("XP.mobileOpen"), false, "the sidebar keyboard trap is closed before opening the gate");
+  assert.equal(sidebar.inert, true);
+  assert.equal(h.el("#app > .main").inert, false);
+  assert.equal(h.el("#app").inert, true);
+  h.run("toggleExperienceNav(false)");
+  assert.equal(h.el("#app").inert, true, "navigation cannot remove ancestor isolation");
+  h.session(playDevice); h.run("pairPaint()");
+  assert.equal(sidebar.inert, true, "a closed mobile sidebar remains inert after pairing");
+  assert.equal(h.active(), toggle);
+  h.session(visitor); h.run("pairPaint();XP.media.matches=false;toggleExperienceNav(false)");
+  h.session(playDevice); h.run("pairPaint()");
+  assert.equal(sidebar.inert, false, "a resize during pairing must not restore stale sidebar state");
 });
 
 test("the grants panel keeps a half-typed pairing code across refreshes", async () => {

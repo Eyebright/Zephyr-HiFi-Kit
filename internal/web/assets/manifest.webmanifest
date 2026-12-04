@@ -1,0 +1,15 @@
+{
+  "id": "/",
+  "name": "Zephyr HiFi Controller",
+  "short_name": "Zephyr",
+  "description": "Control your Zephyr music server. A server connection is required; offline playback is not supported.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#080a0e",
+  "theme_color": "#080a0e",
+  "icons": [
+    { "src": "/pwa-icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/pwa-icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}
