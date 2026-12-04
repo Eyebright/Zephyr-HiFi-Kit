@@ -41,6 +41,8 @@ import (
 	"hifihub/server/internal/update"
 	"hifihub/server/internal/web"
 	"hifihub/server/internal/zatserver"
+
+	"hifihub/zat/mdns"
 )
 
 func main() {
@@ -152,6 +154,11 @@ func main() {
 		logger.Warn("artist index", "err", err)
 	}
 	zat := zatserver.New(cfg.ZATAddr, nodes, lib, st)
+	// The ZAT source shares the platform leaf with the console: one key on the
+	// host, one fingerprint for an operator to pin. A missing pair degrades to
+	// plaintext rather than taking playback away.
+	zatCert, zatCertErr := zatTLSCertificate(cfg)
+	zat = zat.WithTLS(cfg.ZATTLS, zatCert)
 
 	// Version convergence: self-upgrade from the official release feed and poll
 	// terminals to this server's version. Restart swaps the running unit via
@@ -234,7 +241,9 @@ func main() {
 	// the agent persists what it receives, so a throwaway boot can strand a real
 	// terminal on an address that stops existing.
 	if cfg.EndpointPushEnabled {
-		go pushLoop(ctx, nodes, cfg)
+		go pushLoop(ctx, nodes, cfg, func() serverpush.Transport {
+			return serverpush.Transport{Mode: zat.TLSPolicy(), SPKI: zat.TLSPin()}
+		})
 	} else {
 		slog.Info("server endpoint push disabled by configuration")
 	}
@@ -245,8 +254,23 @@ func main() {
 	go updateLoop(ctx, upd, cfg.UpdateInterval)
 
 	go func() {
-		logger.Info("zat server listening", "addr", cfg.ZATAddr)
-		if err := zat.ListenAndServe(ctx); err != nil {
+		// Bind before advertising: a TXT record that names a port nobody opened
+		// would strand terminals on a dead address, and the /24 fallback would keep
+		// picking the same dead address out of the record.
+		if err := zat.Listen(); err != nil {
+			logger.Error("zat server", "err", err)
+			return
+		}
+		if zatCertErr != nil {
+			logger.Error("zat tls certificate unavailable, transport follows the policy",
+				"policy", zat.TLSPolicy(), "err", zatCertErr)
+		}
+		logger.Info("zat server listening",
+			"addr", zat.Addr(),
+			"tls", zat.TLSPolicy(),
+			"spki", zat.TLSPin())
+		advertiseZAT(ctx, cfg, zat.Addr(), logger)
+		if err := zat.Serve(ctx); err != nil {
 			logger.Error("zat server", "err", err)
 		}
 	}()
@@ -360,12 +384,15 @@ func backgroundLoop(ctx context.Context, nodes *node.Service, tasks *task.Servic
 }
 
 // pushLoop periodically offers the current server address to offline terminals.
-func pushLoop(ctx context.Context, nodes *node.Service, cfg config.Config) {
+// The transport callback is read per push because the leaf key can be reissued while
+// the process runs (a new LAN address grows the SAN set), and a stale pin in a
+// terminal's state file is a lockout.
+func pushLoop(ctx context.Context, nodes *node.Service, cfg config.Config, transport func() serverpush.Transport) {
 	last := map[string]time.Time{}
 	tick := time.NewTicker(20 * time.Second)
 	defer tick.Stop()
 	for {
-		pushOffline(ctx, nodes, cfg, last)
+		pushOffline(ctx, nodes, cfg, last, transport)
 		select {
 		case <-ctx.Done():
 			return
@@ -374,7 +401,7 @@ func pushLoop(ctx context.Context, nodes *node.Service, cfg config.Config) {
 	}
 }
 
-func pushOffline(ctx context.Context, nodes *node.Service, cfg config.Config, last map[string]time.Time) {
+func pushOffline(ctx context.Context, nodes *node.Service, cfg config.Config, last map[string]time.Time, transport func() serverpush.Transport) {
 	ns, err := nodes.List()
 	if err != nil {
 		return
@@ -390,7 +417,7 @@ func pushOffline(ctx context.Context, nodes *node.Service, cfg config.Config, la
 		go func(n domain.Node) {
 			pctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 			defer cancel()
-			res, err := serverpush.Push(pctx, n.NodeID, n.IP, n.Secret, listenPort(cfg.ListenAddr), listenPort(cfg.ZATAddr))
+			res, err := serverpush.Push(pctx, n.NodeID, n.IP, n.Secret, listenPort(cfg.ListenAddr), listenPort(cfg.ZATAddr), transport())
 			if err != nil {
 				slog.Debug("server endpoint push", "node", n.NodeID, "ip", n.IP, "err", err)
 				return
@@ -400,6 +427,39 @@ func pushOffline(ctx context.Context, nodes *node.Service, cfg config.Config, la
 			}
 		}(n)
 	}
+}
+
+// advertiseZAT announces the ZAT source as _zephyr-audio._tcp.local so a terminal
+// can find this server in one multicast round-trip instead of sweeping its /24.
+// UDP/5353 is often already held by avahi or Bonjour and some hosts have no
+// multicast-capable interface, so a failure is only a warning: the signed
+// /api/v1/discover probe (PROTOCOL.md §4) still works, which is why the discovery
+// endpoint is never gated on this.
+func advertiseZAT(ctx context.Context, cfg config.Config, zatAddr string, logger *slog.Logger) {
+	if !cfg.MDNSEnabled {
+		logger.Info("mdns advertisement disabled by configuration")
+		return
+	}
+	zatPort := listenPort(zatAddr)
+	if zatPort == 0 {
+		logger.Warn("mdns: cannot read the bound ZAT port, terminals will use subnet discovery", "addr", zatAddr)
+		return
+	}
+	adv, err := mdns.Start(ctx, mdns.Params{
+		Instance:     cfg.DiscoveryID,
+		ZATPort:      zatPort,
+		HTTPPort:     listenPort(cfg.ListenAddr),
+		ProtoVersion: zatserver.ProtoVersion(),
+		Caps:         zatserver.AdvertisedCodecs(),
+	})
+	if err != nil {
+		logger.Warn("mdns: publish _zephyr-audio._tcp, terminals will fall back to subnet discovery", "err", err)
+		return
+	}
+	logger.Info("mdns advertisement live",
+		"service", adv.Instance()+"."+mdns.ServiceType,
+		"domain", mdns.Domain,
+		"txt", strings.Join(adv.TXT(), " "))
 }
 
 func listenPort(addr string) int {

@@ -14,7 +14,9 @@ import (
 	"time"
 
 	"hifihub/server/internal/domain"
+	"hifihub/server/internal/node"
 	"hifihub/server/internal/secure"
+	"hifihub/server/internal/zatserver"
 )
 
 // SetConsoleTLS records the leaf the HTTPS listener is actually serving so the
@@ -73,6 +75,48 @@ func (a *API) settingsTLS(w http.ResponseWriter, r *http.Request) {
 		// the host without TLS.
 		"play_pairing": a.cfg.PlayPairing,
 		"admin_http":   a.cfg.AdminAllowHTTP,
+	})
+}
+
+// settingsZAT reports how the audio transport is secured. That is a different question
+// from how the console is secured: the ZAT source has its own listener, its own leaf and
+// its own policy, and the answer stays useful on a server that never enabled HTTPS —
+// which is exactly why this is not folded into settingsTLS and its 503.
+//
+// The per-node tally is the operator's real question ("did every terminal actually
+// upgrade?"), and it comes from what each HELLO arrived as, not from what the terminal
+// was told to do.
+func (a *API) settingsZAT(w http.ResponseWriter, r *http.Request) {
+	if a.zat == nil {
+		writeErrorCode(w, http.StatusServiceUnavailable, "settings_zat_unavailable", "本机未启用 ZAT 音频源")
+		return
+	}
+	nodes := map[string]int{"tls": 0, "plain": 0, "unsupported": 0, "unknown": 0}
+	total := 0
+	if ns, err := a.nodes.List(); err == nil {
+		for _, n := range ns {
+			if n.NodeID == node.LocalNodeID {
+				continue // the in-process sink has no transport to report
+			}
+			total++
+			switch n.ZATTLSMode {
+			case zatserver.TransportEncrypted:
+				nodes["tls"]++
+			case zatserver.TransportPlaintext:
+				nodes["plain"]++
+			case zatserver.TransportUnsupported:
+				nodes["unsupported"]++
+			default:
+				nodes["unknown"]++
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"policy":       a.zat.TLSPolicy(),
+		"spki":         a.zat.TLSPin(),
+		"addr":         a.cfg.ZATAddr,
+		"node_total":   total,
+		"node_transit": nodes,
 	})
 }
 

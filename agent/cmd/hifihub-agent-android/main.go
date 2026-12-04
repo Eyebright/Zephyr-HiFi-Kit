@@ -216,6 +216,21 @@ func ZatVolume(v C.int) *C.char {
 	return jsonResult(map[string]bool{"ok": true})
 }
 
+// ZatTransport reports the audio link the shell handed over and what the sink
+// resolved from it: {"policy","spki","encrypted","zat_addr"}. The two config fields
+// can arrive empty (a stored pairing from before TLS, or a LAN scan that cannot
+// authenticate an advertisement), and this is where the APK reads back the effective
+// policy and the key the terminal actually trusts.
+//
+//export ZatTransport
+func ZatTransport() *C.char {
+	c := withCore()
+	if c == nil {
+		return jsonResult(map[string]string{"error": "not started"})
+	}
+	return jsonResult(c.Transport())
+}
+
 // ZatUsbProbe decodes the hex device and configuration descriptor blobs Kotlin
 // read from a USB DAC and returns its capability JSON, or {"error":...}. The
 // descriptors cross as hex because only the Java USB host API can read them.

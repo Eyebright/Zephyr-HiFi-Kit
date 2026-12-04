@@ -243,10 +243,13 @@ input[type="range"]:disabled { cursor: default; opacity: .38; }
 #volume-value { min-width: 38px; color: var(--text); font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 11px; text-align: right; }
 .output-pill { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 7px 11px; border: 1px solid var(--line); border-radius: 11px; color: var(--muted); background: rgba(255, 255, 255, .025); font-size: 11px; }
 .output-pill .icon { width: 17px; height: 17px; color: var(--cyan); }
-.telemetry { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 20px 4px 0; }
+.telemetry { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 20px 4px 0; }
 .telemetry > div { min-width: 0; padding: 11px 13px; border: 1px solid rgba(128, 150, 184, .13); border-radius: 13px; background: rgba(255, 255, 255, .02); }
 .telemetry span { display: block; color: var(--faint); font-size: 10px; }
 .telemetry strong { display: block; margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #dbe4f5; font-size: 12px; font-weight: 650; }
+.telemetry strong.link-tls { color: var(--green); }
+.telemetry strong.link-plain { color: var(--amber); }
+.telemetry strong.link-failed { color: var(--red); }
 
 .pane-resizer { display: none; }
 

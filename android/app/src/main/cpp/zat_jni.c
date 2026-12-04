@@ -15,6 +15,7 @@ extern char *ZatQueuePrev(void);
 extern char *ZatStopPlayback(void);
 extern char *ZatSeek(unsigned long long pts);
 extern char *ZatVolume(int v);
+extern char *ZatTransport(void);
 extern char *ZatUsbProbe(char *devHex, char *cfgHex, char *product);
 extern char *ZatUsbRates(char *rangeHex);
 extern char *ZatUsbPlan(char *devHex, char *cfgHex, char *obsJSON);
@@ -104,6 +105,11 @@ Java_hk_zephyr_terminal_ZatCore_nativeSeek(JNIEnv *env, jobject thiz, jlong pts)
 JNIEXPORT jstring JNICALL
 Java_hk_zephyr_terminal_ZatCore_nativeVolume(JNIEnv *env, jobject thiz, jint v) {
     return take(env, ZatVolume((int)v));
+}
+
+JNIEXPORT jstring JNICALL
+Java_hk_zephyr_terminal_ZatCore_nativeTransport(JNIEnv *env, jobject thiz) {
+    return take(env, ZatTransport());
 }
 
 JNIEXPORT jstring JNICALL

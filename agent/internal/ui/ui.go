@@ -169,12 +169,16 @@ func (s *Server) serverEndpoint(w http.ResponseWriter, r *http.Request) {
 	var b struct {
 		ServerURL string `json:"server_url"`
 		ZATAddr   string `json:"zat_addr"`
+		// ZATTLS and ZATSPKI are optional: a server that has no TLS view to offer
+		// sends neither, and the terminal keeps the policy it was configured with.
+		ZATTLS  string `json:"zat_tls"`
+		ZATSPKI string `json:"zat_spki"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&b); err != nil {
 		writeErr(w, http.StatusBadRequest, "bad JSON")
 		return
 	}
-	changed, err := s.backend.SetServerEndpoint(b.ServerURL, b.ZATAddr)
+	changed, err := s.backend.SetServerEndpoint(b.ServerURL, b.ZATAddr, b.ZATTLS, b.ZATSPKI)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return

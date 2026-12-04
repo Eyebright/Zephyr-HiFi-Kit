@@ -129,7 +129,8 @@ type Server struct {
 	lib   *library.Service
 	db    *sql.DB
 
-	ln net.Listener
+	ln  net.Listener
+	tls tlsState
 
 	mu    sync.Mutex
 	conns map[string]*endpoint
@@ -246,6 +247,7 @@ type endpoint struct {
 	conn   net.Conn
 	srv    *Server
 	local  *localOutput
+	secure bool // the connection was upgraded to TLS
 
 	wmu     sync.Mutex // serializes frame writes
 	ctrlSeq uint32
@@ -416,6 +418,11 @@ func (e *endpoint) writeFrame(f zat.Frame) error {
 	if e.local != nil {
 		return e.local.writeFrame(f)
 	}
+	// FlagTLS only tells a peer that the frame arrived encrypted; nothing in the
+	// protocol changes because of it, so a terminal predating TLS parses it as usual.
+	if e.secure {
+		f.Flags |= zat.FlagTLS
+	}
 	e.wmu.Lock()
 	defer e.wmu.Unlock()
 	return zat.WriteFrame(e.conn, f)
@@ -430,10 +437,24 @@ func (e *endpoint) control(t zat.Type, v any) error {
 }
 
 // handleConn authenticates one endpoint then runs its read loop.
+//
+// The connection is classified before anything is parsed (see tls.go): a TLS client
+// is upgraded and the HELLO is read from inside the tunnel, a plaintext client keeps
+// the original path. The local output endpoint is built in-process and never reaches
+// this function, so it stays unencrypted by construction.
 func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 	defer conn.Close()
 	_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
-	f, err := zat.ReadFrame(conn)
+	wire, secure, err := s.upgrade(ctx, conn)
+	if err != nil {
+		if errors.Is(err, errPlaintextRefused) {
+			s.sendError(conn, zat.ErrTLSRequired, "this source requires TLS")
+		}
+		slog.Warn("zat transport rejected", "remote", conn.RemoteAddr(), "err", err)
+		return
+	}
+	defer wire.Close()
+	f, err := zat.ReadFrame(wire)
 	if err != nil {
 		return
 	}
@@ -446,28 +467,28 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 	}
 	n, err := s.nodes.Get(hello.NodeID)
 	if err != nil {
-		s.sendError(conn, zat.ErrAuthFailed, "unknown node")
+		s.sendError(wire, zat.ErrAuthFailed, "unknown node")
 		return
 	}
 	if n.Local {
-		s.sendError(conn, zat.ErrAuthFailed, "reserved node")
+		s.sendError(wire, zat.ErrAuthFailed, "reserved node")
 		return
 	}
 	if !n.Authorized {
-		s.sendError(conn, zat.ErrNotAuthorized, "node not authorized")
+		s.sendError(wire, zat.ErrNotAuthorized, "node not authorized")
 		return
 	}
 	if subtle.ConstantTimeCompare([]byte(secretHash(n.Secret)), []byte(hello.SecretSHA256)) != 1 {
-		s.sendError(conn, zat.ErrAuthFailed, "secret mismatch")
+		s.sendError(wire, zat.ErrAuthFailed, "secret mismatch")
 		return
 	}
-	_ = conn.SetReadDeadline(time.Time{})
+	_ = wire.SetReadDeadline(time.Time{})
 	if tc, ok := conn.(*net.TCPConn); ok {
 		_ = tc.SetKeepAlive(true)
 		_ = tc.SetKeepAlivePeriod(30 * time.Second)
 	}
 
-	e := &endpoint{nodeID: hello.NodeID, conn: conn, srv: s, state: zat.StateAuthenticated, caps: hello.Caps, volume: 100}
+	e := &endpoint{nodeID: hello.NodeID, conn: wire, secure: secure, srv: s, state: zat.StateAuthenticated, caps: hello.Caps, volume: 100}
 	s.mu.Lock()
 	if old, ok := s.conns[hello.NodeID]; ok {
 		if old.conn != nil {
@@ -490,12 +511,18 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 	if err := s.nodes.SyncDevices(hello.NodeID, reported); err != nil {
 		slog.Warn("zat register devices", "node", hello.NodeID, "err", err)
 	}
+	// Record the transport this terminal reached the source over, together with what
+	// it says it can do. The value outlives the session: the console is reporting on
+	// the terminal's configuration, not on whether a socket happens to be open.
+	if err := s.nodes.SetTransport(hello.NodeID, ObservedTransport(wire, hello.Caps)); err != nil {
+		slog.Warn("zat register transport", "node", hello.NodeID, "err", err)
+	}
 
 	ack := zat.HelloAck{
 		SessionID:     "",
 		ServerVersion: "zat/0.1",
 		Caps: zat.Caps{
-			Codecs:      []string{"flac", "pcm_s16le", "pcm_s24le", "pcm_s32le"},
+			Codecs:      AdvertisedCodecs(),
 			Formats:     []zat.Format{zat.S16LE, zat.S24LE, zat.S32LE},
 			Rates:       serverPCMRates,
 			MaxChannels: 2,
@@ -505,7 +532,7 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 	if err := e.control(zat.TypeHelloAck, ack); err != nil {
 		return
 	}
-	slog.Info("zat endpoint connected", "node", hello.NodeID, "remote", conn.RemoteAddr())
+	slog.Info("zat endpoint connected", "node", hello.NodeID, "remote", conn.RemoteAddr(), "transport", TLSLabel(wire))
 	e.readLoop(ctx)
 }
 

@@ -2,12 +2,25 @@ package zatserver
 
 import (
 	"sort"
+	"strconv"
 
 	"hifihub/server/internal/decode"
 	"hifihub/zat"
 )
 
 var serverPCMRates = []int{44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000, 705600, 768000}
+
+// advertisedCodecs is the codec set the server promises, in the HELLO_ACK caps
+// and in the mDNS TXT record. One list so the two announcements cannot drift.
+var advertisedCodecs = []string{"flac", "pcm_s16le", "pcm_s24le", "pcm_s32le"}
+
+// AdvertisedCodecs returns a copy: callers publish the list and must not be able
+// to mutate what later connections are told.
+func AdvertisedCodecs() []string { return append([]string(nil), advertisedCodecs...) }
+
+// ProtoVersion is the ZAT wire version this server speaks, as the discovery TXT
+// `ver` field. PROTOCOL.md §4.
+func ProtoVersion() string { return strconv.Itoa(int(zat.Version)) }
 
 func availableRates(caps zat.Caps) []int {
 	rates := append([]int(nil), caps.Rates...)

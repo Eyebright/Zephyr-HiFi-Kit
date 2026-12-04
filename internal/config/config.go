@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"hifihub/zat"
 )
 
 func defaultHTTPSAddr(listen string) string {
@@ -107,6 +109,19 @@ type Config struct {
 	// replies. DiscoveryEnabled adds the signed discovery endpoint.
 	DiscoveryID      string
 	DiscoveryEnabled bool
+
+	// MDNSEnabled publishes _zephyr-audio._tcp so a terminal can locate the ZAT
+	// source without sweeping its /24. Binding UDP/5353 can fail when avahi or
+	// Bonjour owns it, or when no multicast-capable interface is up; that is
+	// logged as a warning and the signed /24 probe keeps working.
+	MDNSEnabled bool
+
+	// ZATTLS is the transport policy of the ZAT source: "auto" upgrades a
+	// connection that starts a TLS handshake and serves the rest in plaintext,
+	// "off" never speaks TLS (the pre-TLS behaviour), "require" refuses
+	// plaintext. Whatever the policy, a TLS session is authenticated exactly the
+	// same way, so an old terminal is never locked out by "auto".
+	ZATTLS string
 }
 
 // Load reads configuration from the environment, applying defaults.
@@ -156,6 +171,8 @@ func Load() Config {
 	c.UpdateRingPercent = envInt("HIFIHUB_UPDATE_RING_PERCENT", 20)
 	c.UpdateStageDir = env("HIFIHUB_UPDATE_STAGE_DIR", c.DataDir+"/update")
 	c.DiscoveryEnabled = envBool("HIFIHUB_DISCOVERY", true)
+	c.MDNSEnabled = envBool("HIFIHUB_MDNS", true)
+	c.ZATTLS = zatTLSPolicy(env("HIFIHUB_ZAT_TLS", "auto"))
 	c.EndpointPushEnabled = envBool("HIFIHUB_ENDPOINT_PUSH", true)
 	c.DiscoveryID = loadDiscoveryID(c.DataDir)
 	return c
@@ -182,6 +199,20 @@ func loadDiscoveryID(dir string) string {
 	_ = os.MkdirAll(dir, 0o755)
 	_ = os.WriteFile(path, []byte(id+"\n"), 0o600)
 	return id
+}
+
+// zatTLSPolicy normalises HIFIHUB_ZAT_TLS. A typo must not silently disable the
+// encryption intent, but it must not stop the server either, so an unknown value
+// falls back to auto and the effective policy is logged at startup.
+func zatTLSPolicy(v string) string {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "false", "0", "none", "plain", "plaintext":
+		return zat.TLSOff
+	case "required", "strict", "on", "true":
+		return zat.TLSRequire
+	default:
+		return zat.TLSMode(v, zat.TLSAuto)
+	}
 }
 
 func env(key, def string) string {

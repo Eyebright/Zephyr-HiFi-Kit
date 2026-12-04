@@ -29,9 +29,18 @@ type Result struct {
 	ServerURL string
 }
 
+// Transport is the ZAT encryption advertised with the endpoint: the policy the
+// source will honour and the leaf key a terminal should pin. It rides the same
+// request as the address, which the terminal only accepts from a sender that proved
+// it knows the node secret, so no second signature is needed here.
+type Transport struct {
+	Mode string
+	SPKI string
+}
+
 // Push verifies the terminal at nodeIP:8080, then sends the advertised server
 // address built from the local interface used to reach that terminal.
-func Push(ctx context.Context, nodeID, nodeIP, secret string, httpPort, zatPort int) (Result, error) {
+func Push(ctx context.Context, nodeID, nodeIP, secret string, httpPort, zatPort int, tr Transport) (Result, error) {
 	if nodeID == "" || nodeIP == "" || secret == "" {
 		return Result{}, fmt.Errorf("missing node identity")
 	}
@@ -42,10 +51,10 @@ func Push(ctx context.Context, nodeID, nodeIP, secret string, httpPort, zatPort 
 		zatPort = 7800
 	}
 	agentAddr := net.JoinHostPort(nodeIP, "8080")
-	return pushTo(ctx, nodeID, agentAddr, secret, httpPort, zatPort)
+	return pushTo(ctx, nodeID, agentAddr, secret, httpPort, zatPort, tr)
 }
 
-func pushTo(ctx context.Context, nodeID, agentAddr, secret string, httpPort, zatPort int) (Result, error) {
+func pushTo(ctx context.Context, nodeID, agentAddr, secret string, httpPort, zatPort int, tr Transport) (Result, error) {
 	// The local address of the route to the terminal is exactly the server IP
 	// that terminal can reach.
 	conn, err := (&net.Dialer{Timeout: 3 * time.Second}).DialContext(ctx, "tcp", agentAddr)
@@ -96,10 +105,21 @@ func pushTo(ctx context.Context, nodeID, agentAddr, secret string, httpPort, zat
 	}
 
 	serverURL := "http://" + net.JoinHostPort(localIP, strconv.Itoa(httpPort))
-	body, _ := json.Marshal(map[string]string{
+	endpoint := map[string]string{
 		"server_url": serverURL,
 		"zat_addr":   net.JoinHostPort(localIP, strconv.Itoa(zatPort)),
-	})
+	}
+	// An empty mode means the caller has no TLS view to offer, and the payload then
+	// looks exactly like the one pre-TLS agents were given.
+	if tr.Mode != "" {
+		endpoint["zat_tls"] = tr.Mode
+		// No key to offer means no field: a terminal distinguishes "nothing was
+		// advertised" from "advertise this key", and never erases a pin by accident.
+		if tr.SPKI != "" {
+			endpoint["zat_spki"] = tr.SPKI
+		}
+	}
+	body, _ := json.Marshal(endpoint)
 	req, err = http.NewRequestWithContext(ctx, http.MethodPost,
 		"http://"+agentAddr+"/local/api/server-endpoint", bytes.NewReader(body))
 	if err != nil {

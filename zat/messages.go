@@ -22,6 +22,13 @@ type Caps struct {
 	MQA bool `json:"mqa,omitempty"`
 	// DoP reports DSD-over-PCM passthrough support on a verified strict PCM path.
 	DoP bool `json:"dop,omitempty"`
+	// TLS reports that this build speaks ZAT-over-TLS on the session it just
+	// opened. It is a capability, not a promise about the current connection: a
+	// terminal configured off, or one that fell back after a refused handshake,
+	// still declares it. The source knows whether the bytes in front of it were
+	// encrypted, so the two together separate "plaintext by choice" from an agent
+	// that predates the transport. Absent means the latter.
+	TLS bool `json:"tls,omitempty"`
 }
 
 // Hello is sent sink→source to authenticate and declare capabilities.
@@ -206,6 +213,7 @@ const (
 	ErrOverrun           = "overrun"
 	ErrSessionTimeout    = "session_timeout"
 	ErrMountFailed       = "mount_failed"
+	ErrTLSRequired       = "tls_required"
 	ErrInternal          = "internal"
 )
 

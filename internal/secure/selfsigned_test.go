@@ -1,7 +1,9 @@
 package secure
 
 import (
+	"crypto/sha256"
 	"crypto/x509"
+	"encoding/base64"
 	"net"
 	"os"
 	"path/filepath"
@@ -10,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"hifihub/zat"
 )
 
 func TestLoadOrGenerateFirstBoot(t *testing.T) {
@@ -107,6 +111,14 @@ func TestLoadOrGenerateReusesUntilSANChanges(t *testing.T) {
 	if !found {
 		t.Fatalf("new address missing from SAN: %v", shifted.SANs())
 	}
+	// A ZAT terminal pins the public key, so a reissue for a new address must not
+	// change it: the fingerprint moves, the pin does not.
+	if shifted.SPKI() != first.SPKI() {
+		t.Fatalf("pin changed on reissue: %s then %s", first.SPKI(), shifted.SPKI())
+	}
+	if shifted.SPKI() == "" || shifted.Fingerprint == shifted.SPKI() {
+		t.Fatal("pin is missing or is the certificate fingerprint")
+	}
 }
 
 func TestLoadOrGenerateRefreshesNearExpiry(t *testing.T) {
@@ -123,8 +135,35 @@ func TestLoadOrGenerateRefreshesNearExpiry(t *testing.T) {
 	if later.Fingerprint == first.Fingerprint {
 		t.Fatal("leaf inside the refresh window must be replaced")
 	}
+	if later.SPKI() != first.SPKI() {
+		t.Fatalf("expiry refresh changed the pinned key: %s then %s", first.SPKI(), later.SPKI())
+	}
 	if later.ExpiringSoon(now.Add(380 * 24 * time.Hour)) {
 		t.Fatal("replacement must carry a full validity period")
+	}
+}
+
+// TestSpkiPinForm locks the representation an operator copies into a terminal: the
+// algorithm prefix plus 32 bytes of base64, which zat.CanonicalPin accepts back
+// with or without the prefix.
+func TestSpkiPinForm(t *testing.T) {
+	cert, err := LoadOrGenerate(t.TempDir(), nil, nil, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pin := cert.SPKI()
+	if !strings.HasPrefix(pin, "sha256/") {
+		t.Fatalf("pin missing algorithm prefix: %q", pin)
+	}
+	raw, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(pin, "sha256/"))
+	if err != nil || len(raw) != sha256.Size {
+		t.Fatalf("pin digest is not %d base64 bytes: %q err=%v", sha256.Size, pin, err)
+	}
+	if got := zat.CanonicalPin(strings.TrimPrefix(pin, "sha256/")); got != pin {
+		t.Fatalf("bare digest did not normalise to the pin: %q", got)
+	}
+	if got := zat.CanonicalPin("  " + pin + " "); got != pin {
+		t.Fatalf("padded pin changed: %q", got)
 	}
 }
 

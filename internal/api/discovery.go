@@ -37,11 +37,25 @@ func (a *API) discoverNode(w http.ResponseWriter, r *http.Request) {
 	}
 	mac := hmac.New(sha256.New, []byte(n.Secret))
 	fmt.Fprintf(mac, "%s|%s|%s|%s|%d", nodeID, nonce, a.cfg.DiscoveryID, localIP, port)
-	writeJSON(w, http.StatusOK, map[string]any{
+	resp := map[string]any{
 		"server_id": a.cfg.DiscoveryID,
 		"zat_port":  port,
 		"hmac":      hex.EncodeToString(mac.Sum(nil)),
-	})
+	}
+	// The transport fields ride a second signature rather than widening the first
+	// one: an agent deployed before TLS exists verifies the five-field form and must
+	// keep passing, while an unsigned policy field is one forged LAN packet away from
+	// a silent downgrade to plaintext. An agent that cannot check hmac_tls learns
+	// nothing and keeps the policy it was configured with.
+	if a.zat != nil {
+		mode, pin := a.zat.TLSPolicy(), a.zat.TLSPin()
+		transport := hmac.New(sha256.New, []byte(n.Secret))
+		fmt.Fprintf(transport, "%s|%s|%s|%s|%d|%s|%s", nodeID, nonce, a.cfg.DiscoveryID, localIP, port, mode, pin)
+		resp["zat_tls"] = mode
+		resp["zat_spki"] = pin
+		resp["hmac_tls"] = hex.EncodeToString(transport.Sum(nil))
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func zatPort(addr string) int {

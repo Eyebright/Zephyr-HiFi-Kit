@@ -13,12 +13,15 @@ import (
 	"time"
 
 	"hifihub/agent/internal/serveraddr"
+	"hifihub/zat"
 )
 
 // Config holds all runtime settings for the terminal agent.
 type Config struct {
 	ServerURL     string        // e.g. http://192.168.1.10:8080
 	ZATAddr       string        // server ZAT source TCP addr (default: ServerURL host:7800)
+	ZATTLS        string        // ZAT transport policy: off|auto|require (HIFIHUB_AGENT_ZAT_TLS)
+	ZATSPKI       string        // leaf SubjectPublicKeyInfo pin the source must present (HIFIHUB_AGENT_ZAT_SPKI)
 	Token         string        // one-time registration token (first boot only)
 	NodeID        string        // persisted after successful registration
 	Alias         string        // human-friendly terminal name
@@ -33,6 +36,7 @@ type Config struct {
 	AllowPower    bool          // expose shutdown/reboot in the local UI
 	AllowLocal    bool          // allow local install/uninstall from the UI
 	Discovery     bool          // auto-discover the server when it becomes unreachable
+	MDNS          bool          // prefer an mDNS browse over the /24 sweep (HIFIHUB_AGENT_MDNS)
 	RemoteControl bool          // map Linux input-device media keys to playback controls
 	RemoteDevice  string        // optional /dev/input/event* override
 	AgentVersion  string
@@ -60,6 +64,7 @@ func Default() Config {
 		AllowPower:    true,
 		AllowLocal:    true,
 		Discovery:     true,
+		MDNS:          true,
 		RemoteControl: true,
 		AgentVersion:  BuildVersion,
 		BuildFlavor:   BuildFlavor,
@@ -108,6 +113,23 @@ func Load() Config {
 		if st.ZATAddr != "" {
 			c.ZATAddr = st.ZATAddr
 		}
+		// The transport policy and the pin describe the endpoint they were saved
+		// with, so they are restored here too. An explicit environment value still
+		// wins. A saved "off" is honoured: an operator who switched the terminal off
+		// must not get opportunistic TLS back on the next restart.
+		if c.ZATTLS == "" {
+			c.ZATTLS = normalizeTLS(st.ZATTLS)
+		}
+		if c.ZATSPKI == "" {
+			c.ZATSPKI = strings.TrimSpace(st.ZATSPKI)
+		}
+	}
+	// Opportunistic by default: a terminal that has never been configured tries TLS
+	// and falls back to plaintext when the source refuses, so enabling encryption on
+	// the server needs no fleet-wide env change. A file written before TLS existed
+	// carries no policy and therefore gets this same default.
+	if c.ZATTLS == "" {
+		c.ZATTLS = zat.TLSAuto
 	}
 	// Derive the console bind address from LOCAL_BIND unless LISTEN_ADDR was
 	// set explicitly. The console port is fixed at 8080.
@@ -133,6 +155,12 @@ func apply(c *Config, key, val string) {
 		c.ServerURL = strings.TrimRight(val, "/")
 	case "ZAT_ADDR":
 		c.ZATAddr = val
+	case "ZAT_TLS":
+		// off keeps the pre-TLS plaintext path, auto upgrades only when the source
+		// takes a handshake, require refuses to play over an unencrypted socket.
+		c.ZATTLS = normalizeTLS(val)
+	case "ZAT_SPKI":
+		c.ZATSPKI = normalizePin(val)
 	case "TOKEN":
 		c.Token = val
 	case "NODE_ID":
@@ -171,12 +199,37 @@ func apply(c *Config, key, val string) {
 		c.AllowLocal = parseBool(val)
 	case "SERVER_DISCOVERY":
 		c.Discovery = parseBool(val)
+	case "MDNS":
+		// HIFIHUB_AGENT_MDNS=false skips the browse and goes straight to the /24
+		// sweep, for hosts where UDP/5353 is unavailable or unwanted.
+		c.MDNS = parseBool(val)
 	case "REMOTE_CONTROL":
 		c.RemoteControl = parseBool(val)
 	case "REMOTE_DEVICE":
 		c.RemoteDevice = strings.TrimSpace(val)
 	}
 }
+
+func normalizeTLS(v string) string {
+	s := strings.ToLower(strings.TrimSpace(v))
+	switch s {
+	case "":
+		return ""
+	case "false", "0", "none", "plain", "plaintext":
+		return zat.TLSOff
+	case "required", "strict", "on", "true":
+		return zat.TLSRequire
+	default:
+		// An unreadable value means off rather than silently negotiating: the
+		// operator who meant "require" sees the connection refused by a hardened
+		// source, not a session that quietly stayed plaintext.
+		return zat.TLSMode(s, zat.TLSOff)
+	}
+}
+
+// normalizePin keeps the agent tolerant of a pin pasted with or without its
+// algorithm prefix, since that is how the console and the journal print it.
+func normalizePin(v string) string { return zat.CanonicalPin(v) }
 
 func parseBool(s string) bool {
 	switch strings.ToLower(strings.TrimSpace(s)) {

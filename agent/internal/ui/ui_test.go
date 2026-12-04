@@ -24,6 +24,8 @@ import (
 type fakeBackend struct {
 	lastServerURL string
 	lastZATAddr   string
+	lastZATTLS    string
+	lastZATSPKI   string
 	installed     map[string]bool
 	enabled       map[string]bool
 	lastVersion   string
@@ -117,8 +119,9 @@ func (f *fakeBackend) Configure(app string, cfg map[string]string) error {
 	f.lastConfig = cfg
 	return nil
 }
-func (f *fakeBackend) SetServerEndpoint(serverURL, zatAddr string) (bool, error) {
+func (f *fakeBackend) SetServerEndpoint(serverURL, zatAddr, tlsMode, spki string) (bool, error) {
 	f.lastServerURL, f.lastZATAddr = serverURL, zatAddr
+	f.lastZATTLS, f.lastZATSPKI = tlsMode, spki
 	return true, nil
 }
 
@@ -654,5 +657,30 @@ func TestServerEndpointRequiresSecret(t *testing.T) {
 	}
 	if f.lastServerURL != "http://192.168.0.41:8080" || f.lastZATAddr != "192.168.0.41:7800" {
 		t.Fatalf("endpoint not applied: %+v", f)
+	}
+	if f.lastZATTLS != "" || f.lastZATSPKI != "" {
+		t.Fatalf("a push without transport fields must not invent them: %+v", f)
+	}
+}
+
+// TestServerEndpointCarriesTransportFields covers the 3b payload: the server pushes
+// the policy it accepts on the ZAT port together with the key to pin, and the UI
+// hands both to the backend unchanged.
+func TestServerEndpointCarriesTransportFields(t *testing.T) {
+	f := newFake()
+	srv := httptest.NewServer(New(f).Handler())
+	defer srv.Close()
+	body := `{"server_url":"http://192.168.0.41:8080","zat_addr":"192.168.0.41:7800",` +
+		`"zat_tls":"require","zat_spki":"sha256/AAAA"}`
+	resp, err := http.Post(srv.URL+"/local/api/server-endpoint", "application/json", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	if f.lastZATTLS != "require" || f.lastZATSPKI != "sha256/AAAA" {
+		t.Fatalf("transport not applied: tls=%q spki=%q", f.lastZATTLS, f.lastZATSPKI)
 	}
 }

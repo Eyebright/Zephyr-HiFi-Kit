@@ -5,7 +5,8 @@
    nothing here can reach a management endpoint. */
 const PAIR = {
   mode: "idle", code: "", codeDraft: "", expiresAt: 0, busy: false, note: "", seq: 0,
-  view: null, loadError: "", refreshSeq: 0, rename: "", renameValue: "", tls: null, tlsTried: false
+  view: null, loadError: "", refreshSeq: 0, rename: "", renameValue: "", tls: null, tlsTried: false,
+  zat: null, zatTried: false
 };
 
 function pairRoot() { return $("#pair-gate-root"); }
@@ -188,6 +189,32 @@ function playAccessFlags() {
     ${flag("强制跳转", t.redirect ? "跳转 HTTPS" : "直接访问", t.redirect ? "打开 HTTP 地址会跳到 HTTPS，手机需先信任服务端证书。" : "浏览器可直接使用 HTTP，HTTPS 端口照常可用。", t.redirect ? "info" : "info")}
   </div>`;
 }
+/* The audio path between the source and a terminal is decided by its own policy, so a
+   console that reaches HTTPS can still be pushing PCM in the clear. These are boot-time
+   values plus what each HELLO actually arrived as, which is why the block reports instead
+   of offering a switch. */
+function playTransportFlags() {
+  const z = PAIR.zat;
+  if (!z) return "";
+  const policy = {
+    require: ["强制加密", "终端必须完成 TLS 握手才能播放，握手失败不会回落到明文。", "ok"],
+    auto: ["机会性加密", "终端先尝试 TLS，握手失败或超过 2 秒则以明文继续播放。", "info"],
+    off: ["不加密", "音频以明文传输，终端不会尝试握手。", "warn"],
+  }[z.policy] || ["未启用", "本机没有可报告的 ZAT 音频源。", "muted"];
+  const row = (label, meta, hint, state, tone) => settingsHTML`<div class="play-auth-row"><div class="play-auth-main"><strong>${esc(settingsT(label))}</strong><span class="play-auth-meta">${meta}${hint ? ` · ${esc(settingsT(hint))}` : ""}</span></div>${settingsBadge(state, tone)}</div>`;
+  const t = z.node_transit || {};
+  const counts = settingsT("已加密 {tls} · 明文 {plain} · 不支持 {legacy} · 未连接 {fresh}", {
+    tls: settingsNumber(t.tls || 0), plain: settingsNumber(t.plain || 0),
+    legacy: settingsNumber(t.unsupported || 0), fresh: settingsNumber(t.unknown || 0),
+  });
+  const covered = (t.tls || 0) + (t.plain || 0);
+  return settingsHTML`<h4 class="play-auth-title">${esc(settingsT("音频传输加密"))}</h4><div class="play-auth-list">
+    ${row("音频流策略", esc(String(z.addr || "")), "", policy[0], policy[2])}
+    ${row("证书指纹（SPKI）", `<span class="mono">${esc(z.spki || settingsT("尚未生成证书"))}</span>`, "终端首次连接时记下这段指纹，之后的密钥不同即拒绝。", z.spki ? "可钉扎" : "无密钥", z.spki ? "ok" : "muted")}
+    ${row("终端连接分布", esc(counts), "未连接包含从未上报或更早版本的终端。", covered ? "已统计" : "等待连接", covered ? "info" : "muted")}
+  </div>
+  <div class="play-auth-meta">${esc(settingsT("{count} 台终端纳入统计。", { count: settingsNumber(z.node_total || 0) }))}</div>`;
+}
 function playAuthShell() {
   const view = PAIR.view;
   return settingsHTML`<section class="card" id="play-auth-card">
@@ -195,6 +222,7 @@ function playAuthShell() {
     ${settingsNote("已授权设备可在局域网内控制播放、队列与音量，不能进入设置、操作日志、组件库或终端管理。")}
     ${view ? settingsHTML`<div class="play-auth-meta">${esc(settingsT("授权有效期 {days} 天，到期后需重新配对。", { days: settingsNumber(view.ttlDays) }))}</div>` : ""}
     ${playAccessFlags()}
+    ${playTransportFlags()}
     ${PAIR.loadError ? settingsNote(PAIR.loadError, "err") : ""}
     ${view && !view.available ? settingsNote("播放授权存储不可用，请先在服务端本机完成初始设置。", "err") : ""}
     ${settingsAdmin() ? settingsHTML`${playAuthPending()}${playAuthApprove()}${playAuthGrants()}` : settingsNote("解锁管理员后才能批准配对与管理已授权设备。", "warn")}
@@ -217,7 +245,7 @@ function paintPlayAuth() {
   settingsObserve();
 }
 async function refreshPlayGrants(current = () => true) {
-  if (!settingsAdmin()) { PAIR.view = null; PAIR.loadError = ""; PAIR.tls = null; PAIR.tlsTried = false; paintPlayAuth(); return; }
+  if (!settingsAdmin()) { PAIR.view = null; PAIR.loadError = ""; PAIR.tls = null; PAIR.tlsTried = false; PAIR.zat = null; PAIR.zatTried = false; paintPlayAuth(); return; }
   const seq = ++PAIR.refreshSeq;
   try {
     const r = await api("GET", "/play/grants");
@@ -238,6 +266,17 @@ async function refreshPlayGrants(current = () => true) {
       if (current()) PAIR.tls = t;
     } catch (e) {
       PAIR.tls = null;
+    }
+  }
+  // The transport tally does move while the page is open, but only when a terminal
+  // reconnects, so it follows the same once-per-unlock read as the policy itself.
+  if (!PAIR.zatTried) {
+    PAIR.zatTried = true;
+    try {
+      const z = await api("GET", "/settings/zat");
+      if (current()) PAIR.zat = z;
+    } catch (e) {
+      PAIR.zat = null;
     }
   }
   if (current()) paintPlayAuth();

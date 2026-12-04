@@ -157,6 +157,10 @@ func (a *API) routes() {
 	// the one administrator credential. The password route accepts a bypass that
 	// only the on-host control socket can request, see settings_security.go.
 	a.adminScope("GET /api/v1/settings/tls", a.settingsTLS)
+	// The audio transport is secured independently of the console, so it gets its own
+	// read-only view rather than riding along on a certificate endpoint that reports
+	// 503 whenever HTTPS was never enabled.
+	a.adminScope("GET /api/v1/settings/zat", a.settingsZAT)
 	a.adminScope("POST /api/v1/settings/password", a.changeSettingsAdmin)
 
 	// Play-session pairing. A LAN client may only ask for a pairing and read the

@@ -97,6 +97,15 @@ func New(cfg config.Config) (*Core, error) {
 			}
 			return out
 		})
+	// Transport policy and the pinned key come from the environment or from the
+	// endpoint state, whichever Load resolved. The callback persists a
+	// trust-on-first-use pin so the next boot verifies the same key instead of
+	// trusting whatever handshake arrives.
+	c.zat = c.zat.WithTLS(cfg.ZATTLS, cfg.ZATSPKI, func(pin string) {
+		if err := serveraddr.SavePin(cfg.DataDir, cfg.ZATAddr, pin); err != nil {
+			log.Printf("zat client: persist pinned key: %v", err)
+		}
+	})
 	return c, nil
 }
 
@@ -106,9 +115,11 @@ func (c *Core) State() *state.Store { return c.st }
 // Secret returns the persisted per-node secret (never logged).
 func (c *Core) Secret() string { return c.st.Snapshot().Secret }
 
-// SetServerEndpoint applies the address pushed by the management server. It
-// persists the choice and restarts the agent so HTTP and ZAT reconnect.
-func (c *Core) SetServerEndpoint(serverURL, zatAddr string) (bool, error) {
+// SetServerEndpoint applies the address pushed by the management server, together
+// with the transport it advertises for that address. A moved address restarts the
+// agent so HTTP and ZAT reconnect; a transport-only change for the address already in
+// use is applied live, because restarting would cut off the audio being played.
+func (c *Core) SetServerEndpoint(serverURL, zatAddr, tlsMode, spki string) (bool, error) {
 	serverURL = strings.TrimRight(strings.TrimSpace(serverURL), "/")
 	u, err := url.Parse(serverURL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" ||
@@ -122,14 +133,22 @@ func (c *Core) SetServerEndpoint(serverURL, zatAddr string) (bool, error) {
 	}
 	c.endpointMu.Lock()
 	changed := serverURL != c.cfg.ServerURL || zatAddr != c.cfg.ZATAddr
-	if changed {
-		if err := serveraddr.Save(c.cfg.DataDir, serveraddr.State{ServerURL: serverURL, ZATAddr: zatAddr}); err != nil {
+	prev, _ := serveraddr.Load(c.cfg.DataDir)
+	next := prev.WithTransport(serverURL, zatAddr, tlsMode, spki)
+	transportChanged := next.ZATTLS != c.cfg.ZATTLS || next.ZATSPKI != c.cfg.ZATSPKI
+	if changed || transportChanged {
+		if err := serveraddr.Save(c.cfg.DataDir, next); err != nil {
 			c.endpointMu.Unlock()
 			return false, err
 		}
 		c.cfg.ServerURL, c.cfg.ZATAddr = serverURL, zatAddr
+		c.cfg.ZATTLS, c.cfg.ZATSPKI = next.ZATTLS, next.ZATSPKI
 	}
 	c.endpointMu.Unlock()
+	if !changed && transportChanged {
+		log.Printf("zat transport updated to %s for %s; applies on the next reconnect", next.ZATTLS, zatAddr)
+		c.zat.SetTLS(next.ZATTLS, next.ZATSPKI)
+	}
 	if changed {
 		log.Printf("server endpoint updated to %s; restarting", serverURL)
 		go func() {
@@ -140,6 +159,32 @@ func (c *Core) SetServerEndpoint(serverURL, zatAddr string) (bool, error) {
 		}()
 	}
 	return changed, nil
+}
+
+// ApplyTransport adopts a transport the server advertised for the endpoint already in
+// use. It is the discovery-path counterpart of SetServerEndpoint: persist first, then
+// let the ZAT client pick the values up on its next dial, so a terminal that is
+// rendering audio is not interrupted to re-read a config file.
+func (c *Core) ApplyTransport(tlsMode, spki string) {
+	c.endpointMu.Lock()
+	prev, ok := serveraddr.Load(c.cfg.DataDir)
+	if !ok || prev.ZATAddr == "" {
+		c.endpointMu.Unlock()
+		return
+	}
+	next := prev.WithTransport(prev.ServerURL, prev.ZATAddr, tlsMode, spki)
+	changed := next.ZATTLS != c.cfg.ZATTLS || next.ZATSPKI != c.cfg.ZATSPKI
+	if changed {
+		if err := serveraddr.Save(c.cfg.DataDir, next); err != nil {
+			log.Printf("discover: persist transport: %v", err)
+			changed = false
+		}
+		c.cfg.ZATTLS, c.cfg.ZATSPKI = next.ZATTLS, next.ZATSPKI
+	}
+	c.endpointMu.Unlock()
+	if changed {
+		c.zat.SetTLS(next.ZATTLS, next.ZATSPKI)
+	}
 }
 
 func (c *Core) setPolicy(p serverclient.Policy) {

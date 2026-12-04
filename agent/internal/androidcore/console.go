@@ -45,9 +45,10 @@ func Handler(c *Core) http.Handler {
 		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 		defer cancel()
 		writeJSON(w, map[string]any{
-			"identity": c.Identity(ctx),
-			"playback": c.Playback(),
-			"metrics":  c.Metrics(),
+			"identity":  c.Identity(ctx),
+			"playback":  c.Playback(),
+			"metrics":   c.Metrics(),
+			"transport": c.Transport(),
 		})
 	})
 	mux.HandleFunc("/api/queue", func(w http.ResponseWriter, r *http.Request) {

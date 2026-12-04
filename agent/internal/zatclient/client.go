@@ -15,7 +15,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"net"
 	"strings"
 	"sync"
 	"time"
@@ -63,6 +62,10 @@ type Client struct {
 	devices   func() []zat.ALSADevice
 	newPlayer func() player.Player
 	usb       usbplayer.Provider
+	// ZAT transport: tlsPolicy/tlsPin are read under mu, onPin is set once at boot.
+	tlsPolicy string
+	tlsPin    string
+	onPin     func(string)
 
 	mu         sync.Mutex
 	snap       Snapshot
@@ -114,6 +117,10 @@ func (c *Client) capabilities() zat.Caps {
 		Codecs: []string{"pcm"}, Formats: []zat.Format{zat.S16LE, zat.S24LE, zat.S32LE},
 		Rates: []int{44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000, 705600, 768000}, MaxChannels: 2,
 		MQA: player.SupportsBitPerfect(), DoP: player.SupportsBitPerfect(),
+		// Every build of this client can run the TLS transport, whatever policy the
+		// operator set; the source pairs this bit with what the session actually
+		// was to tell a disabled terminal apart from an agent that predates TLS.
+		TLS: true,
 	}
 	if c.devices != nil {
 		for _, d := range c.devices() {
@@ -262,18 +269,14 @@ func secretHash(secret string) string {
 
 // connectAndServe dials, authenticates and runs one connection to completion.
 func (c *Client) connectAndServe(ctx context.Context, nodeID, secret string) error {
-	d := net.Dialer{Timeout: 10 * time.Second}
-	conn, err := d.DialContext(ctx, "tcp", c.addr)
+	conn, secure, err := c.dial(ctx)
 	if err != nil {
-		return fmt.Errorf("dial %s: %w", c.addr, err)
+		return err
 	}
 	defer conn.Close()
-	if tc, ok := conn.(*net.TCPConn); ok {
-		_ = tc.SetKeepAlive(true)
-		_ = tc.SetKeepAlivePeriod(30 * time.Second)
-	}
 
 	s := newSession(c, conn, nodeID)
+	s.secure = secure
 	c.mu.Lock()
 	c.cur = s
 	c.mu.Unlock()

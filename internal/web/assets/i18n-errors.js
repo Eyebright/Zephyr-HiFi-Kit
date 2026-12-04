@@ -34,6 +34,7 @@ I18n.register("errors", {
   settings_password_hash_failed: ["无法生成新的凭据", "無法產生新憑證", "Unable to derive the new credential"],
   settings_password_save_failed: ["无法保存新密码，原密码仍然有效", "無法儲存新密碼，原密碼仍有效", "Unable to save the new password; the previous one still works"],
   settings_tls_unavailable: ["本机未启用 HTTPS 控制台，请使用 localhost 或 CLI", "本機未啟用 HTTPS 控制台，請使用 localhost 或 CLI", "The HTTPS console is not enabled on this host; use localhost or the CLI"],
+  settings_zat_unavailable: ["本机未启用 ZAT 音频源，无法读取传输状态", "本機未啟用 ZAT 音訊來源，無法讀取傳輸狀態", "The ZAT audio source is not enabled on this host; transport status is unavailable"],
   settings_setup_profile_incomplete: ["管理员已创建，请登录后补全显示名字并继续引导", "管理員已建立，請登入後補全顯示名稱並繼續引導", "Administrator created. Sign in, complete the display name and continue setup"],
   settings_setup_login_required: ["管理员已创建，请重新登录", "管理員已建立，請重新登入", "Administrator created. Please sign in again"],
   settings_setup_required: ["请先初始化管理员", "請先初始化管理員", "Set up the administrator first"],

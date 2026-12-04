@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"hifihub/agent/internal/config"
+	"hifihub/agent/internal/serveraddr"
 	"hifihub/agent/internal/serverclient"
 	"hifihub/agent/internal/state"
 	"hifihub/agent/internal/sysinfo"
@@ -40,6 +41,14 @@ type Config struct {
 	AndroidID  string `json:"android_id"`
 	OSVersion  string `json:"os_version"`
 	ListenAddr string `json:"listen_addr"`
+	// ZATTLS and ZATSPKI are the transport the server advertises for its ZAT source,
+	// passed through from whatever pairing payload the shell received. Both are
+	// optional: the LAN scan that finds the server is unauthenticated and so carries
+	// no transport, and an app upgraded from a stored config written before TLS
+	// existed has neither field. The endpoint state saved on the device, then the
+	// opportunistic default, fill in what the shell cannot.
+	ZATTLS  string `json:"zat_tls"`
+	ZATSPKI string `json:"zat_spki"`
 }
 
 // Core is the assembled Android terminal.
@@ -108,11 +117,51 @@ func New(in Config) (*Core, error) {
 		client: serverclient.New(cfg.ServerURL), arch: "android",
 		machineID: mid, osVersion: in.OSVersion, consoleAddr: consoleAddr,
 	}
+	// Transport resolution, weakest source first: the shell config, then the endpoint
+	// state this device already saved, then opportunistic TLS. WithTransport is what the
+	// Linux agent uses for a server advertisement, so a key the address already earned
+	// is not overwritten by a different one under the same address, and a saved "off"
+	// survives a restart instead of reverting to the default.
+	saved, hadSaved := serveraddr.Load(in.DataDir)
+	resolved := saved.WithTransport(cfg.ServerURL, cfg.ZATAddr, in.ZATTLS, in.ZATSPKI)
+	resolved.ZATTLS = zat.TLSMode(resolved.ZATTLS, zat.TLSAuto)
+	c.cfg.ZATTLS, c.cfg.ZATSPKI = resolved.ZATTLS, resolved.ZATSPKI
+	// SavePin only annotates the endpoint already on file, so the resolved pair has to
+	// be written before the first handshake or the trust-on-first-use pin is discarded
+	// and every boot starts unpinned.
+	if !hadSaved || saved != resolved {
+		if err := serveraddr.Save(in.DataDir, resolved); err != nil {
+			log.Printf("androidcore: persist endpoint: %v", err)
+		}
+	}
 	c.zat = zatclient.New(cfg.ZATAddr, Version,
 		func() (string, string) { s := c.st.Snapshot(); return s.NodeID, s.Secret },
-		func() []zat.ALSADevice { return []zat.ALSADevice{{HW: "default"}} })
+		func() []zat.ALSADevice { return []zat.ALSADevice{{HW: "default"}} }).
+		WithTLS(c.cfg.ZATTLS, c.cfg.ZATSPKI, func(pin string) {
+			if err := serveraddr.SavePin(cfg.DataDir, cfg.ZATAddr, pin); err != nil {
+				log.Printf("zat client: persist pinned key: %v", err)
+			}
+		})
 	installUSB(c.zat)
 	return c, nil
+}
+
+// Transport is the ZAT link view for the shell: the policy in force, the key the
+// terminal verifies the source against, and whether the session up right now is
+// actually encrypted.
+type Transport struct {
+	Policy    string `json:"policy"`
+	SPKI      string `json:"spki"`
+	Encrypted bool   `json:"encrypted"`
+	ZATAddr   string `json:"zat_addr"`
+}
+
+// Transport reports the effective audio transport. An "auto" policy over a plaintext
+// session is the designed fallback, not an error: the source refused the handshake or
+// does not speak TLS at all, and playback continues.
+func (c *Core) Transport() Transport {
+	policy, pin, encrypted := c.zat.Transport()
+	return Transport{Policy: policy, SPKI: pin, Encrypted: encrypted, ZATAddr: c.cfg.ZATAddr}
 }
 
 // persistentMachineID returns a stable per-install id, generating and persisting

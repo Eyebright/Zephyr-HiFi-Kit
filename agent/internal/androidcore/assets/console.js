@@ -4,6 +4,7 @@ const $ = (id) => document.getElementById(id);
 const model = {
   identity: {},
   playback: {},
+  transport: null,
   queue: null,
   queueError: "",
   stateError: "",
@@ -341,6 +342,30 @@ async function loadLyrics(trackID) {
   }
 }
 
+/* The audio link is what the core resolved, not what the shell asked for: "auto" over
+   a plaintext socket is the designed fallback when the source refuses a handshake, so
+   it reads as 明文 rather than as a fault, and only a required handshake that never
+   completed is an error. */
+function transportLabel(p) {
+  const tr = model.transport;
+  if (!tr || !tr.policy) return { text: "检查中", cls: "", title: "尚未取到终端的传输状态。" };
+  if (tr.encrypted) {
+    return {
+      text: "已加密", cls: "link-tls",
+      title: "音频以 TLS 传输。校验的服务端公钥指纹：" + (tr.spki || "首次握手记下（TOFU）"),
+    };
+  }
+  if (tr.policy === "off") return { text: "明文", cls: "link-plain", title: "终端已关闭 ZAT 传输加密。" };
+  if (!p.connected) return { text: "待连接", cls: "", title: "还没有到服务端的 ZAT 会话。" };
+  if (tr.policy === "require") {
+    return { text: "加密失败", cls: "link-failed", title: "服务端要求 TLS，但握手未完成；音频不会退回明文。" };
+  }
+  return {
+    text: "明文", cls: "link-plain",
+    title: "服务端不接受 TLS 握手，音频以明文继续播放。指纹：" + (tr.spki || "尚未记录"),
+  };
+}
+
 function renderConnection() {
   const p = model.playback;
   const id = model.identity;
@@ -366,6 +391,11 @@ function renderConnection() {
   $("terminal-name").textContent = id.alias || "Android 终端";
   $("server-state").textContent = model.stateError ? "接口异常" : id.server_reachable ? "已连接" : "离线";
   $("server-state").title = model.stateError;
+  const link = transportLabel(p);
+  const linkView = $("transport-state");
+  linkView.textContent = link.text;
+  linkView.className = link.cls;
+  linkView.title = link.title;
 }
 
 function renderPlayback() {
@@ -523,6 +553,7 @@ async function loadState() {
     model.stateError = "";
     model.identity = state.identity || {};
     model.playback = state.playback || {};
+    model.transport = state.transport || null;
     const trackID = currentTrackInfo().id;
     if (trackID !== model.lyricsTrackID) {
       model.lyricsTrackID = trackID;

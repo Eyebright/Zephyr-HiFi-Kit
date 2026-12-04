@@ -24,6 +24,7 @@ object ZatCore {
     private external fun nativeStopPlayback(): String
     private external fun nativeSeek(pts: Long): String
     private external fun nativeVolume(v: Int): String
+    private external fun nativeTransport(): String
     private external fun nativeUsbProbe(devHex: String, cfgHex: String, product: String): String
     private external fun nativeUsbRates(rangeHex: String): String
     private external fun nativeUsbPlan(devHex: String, cfgHex: String, obsJSON: String): String
@@ -33,7 +34,10 @@ object ZatCore {
     private external fun nativeUsbToneStat(): String
     private external fun nativeUsbToneStop(): String
 
-    /** Starts the core; returns the console URL, or null on error. */
+    /** Starts the core; returns the console URL, or null on error. The config may
+     *  carry "zat_tls" and "zat_spki" — the transport the server advertises for its
+     *  ZAT source. They are optional: without them the core falls back to the policy
+     *  saved on the device, and to opportunistic TLS if there is none. */
     fun start(cfg: JSONObject): String? {
         val res = runCatching { JSONObject(nativeStart(cfg.toString())) }.getOrNull() ?: return null
         return res.optString("console_url").takeIf { it.isNotEmpty() }
@@ -61,6 +65,16 @@ object ZatCore {
     fun seek(pts: Long) { runCatching { nativeSeek(pts) } }
 
     fun volume(v: Int) { runCatching { nativeVolume(v) } }
+
+    /**
+     * The audio link the core settled on: policy ("off"/"auto"/"require"), the SPKI
+     * key it verifies the source against, and whether the session on the wire is
+     * encrypted. Null while the core is stopped. "auto" with encrypted=false is the
+     * designed fallback — a source that does not speak TLS — not a failure.
+     */
+    fun transport(): JSONObject? = runCatching {
+        JSONObject(nativeTransport()).takeIf { it.optString("policy").isNotEmpty() }
+    }.getOrNull()
 
     /**
      * USB exclusive output: the descriptor blobs are read by the Java USB host

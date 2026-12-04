@@ -24,7 +24,7 @@ func (a *API) pushServerEndpoint(w http.ResponseWriter, r *http.Request) {
 		writeErrorCode(w, http.StatusBadRequest, "bad_request", "终端尚未上报 IP 地址")
 		return
 	}
-	res, err := serverpush.Push(r.Context(), n.NodeID, n.IP, n.Secret, httpPort(a.cfg.ListenAddr), zatPort(a.cfg.ZATAddr))
+	res, err := serverpush.Push(r.Context(), n.NodeID, n.IP, n.Secret, httpPort(a.cfg.ListenAddr), zatPort(a.cfg.ZATAddr), a.zatTransport())
 	if err != nil {
 		fail(w, err)
 		return
@@ -32,6 +32,16 @@ func (a *API) pushServerEndpoint(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok": res.Pushed, "changed": res.Changed, "server_url": res.ServerURL,
 	})
+}
+
+// zatTransport is the encryption this source advertises to terminals. A nil ZAT
+// server (unit fixtures) advertises nothing, which keeps the payload in the shape
+// pre-TLS agents expect.
+func (a *API) zatTransport() serverpush.Transport {
+	if a.zat == nil {
+		return serverpush.Transport{}
+	}
+	return serverpush.Transport{Mode: a.zat.TLSPolicy(), SPKI: a.zat.TLSPin()}
 }
 
 func httpPort(addr string) int {

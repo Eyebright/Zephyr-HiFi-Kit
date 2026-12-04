@@ -63,6 +63,9 @@ type session struct {
 	c      *Client
 	conn   net.Conn
 	nodeID string
+	// secure marks a session that reached the source over TLS. It only shows up as
+	// FlagTLS on outbound frames; the protocol itself is identical either way.
+	secure bool
 
 	wmu sync.Mutex // serializes frame writes
 	seq uint32
@@ -127,6 +130,9 @@ func (s *session) write(t zat.Type, v any) error {
 	f, err := zat.ControlFrame(t, s.seq, v)
 	if err != nil {
 		return err
+	}
+	if s.secure {
+		f.Flags |= zat.FlagTLS
 	}
 	return zat.WriteFrame(s.conn, f)
 }

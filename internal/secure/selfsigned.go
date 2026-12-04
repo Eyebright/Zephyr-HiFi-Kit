@@ -24,6 +24,8 @@ import (
 	"runtime"
 	"sort"
 	"time"
+
+	"hifihub/zat"
 )
 
 const (
@@ -57,6 +59,21 @@ func (c *Certificate) SANs() []string {
 	}
 	return names
 }
+
+// SPKI is the leaf's public-key pin in "sha256/<base64>" form. A ZAT terminal
+// pins this instead of the certificate fingerprint: reissuing the leaf on the
+// same key keeps every pin valid, so rotation does not lock the fleet out.
+func (c *Certificate) SPKI() string {
+	if c == nil || c.TLS.Leaf == nil || len(c.TLS.Leaf.RawSubjectPublicKeyInfo) == 0 {
+		return ""
+	}
+	return SpkiPin(c.TLS.Leaf.RawSubjectPublicKeyInfo)
+}
+
+// SpkiPin renders the SPKI fingerprint of a SubjectPublicKeyInfo DER blob. The
+// format lives in the protocol package because the terminal computes the same pin
+// from the certificate it receives.
+func SpkiPin(spki []byte) string { return zat.SPKIPin(spki) }
 
 // ExpiringSoon reports whether the leaf needs a refresh before browsers start
 // rejecting it.
@@ -260,9 +277,15 @@ func generate(dir string, desiredDNS []string, desiredIP []net.IP, now time.Time
 			return nil, err
 		}
 	}
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	// Reissuing on the stored key is what makes a pin usable: the SAN set grows
+	// whenever the host gains an address and the leaf expires every validity period,
+	// and a terminal that pinned the old key must still be able to connect.
+	key, err := cachedKey(dir)
 	if err != nil {
-		return nil, err
+		key, err = ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			return nil, err
+		}
 	}
 	serial, err := positiveSerial()
 	if err != nil {
@@ -299,6 +322,32 @@ func generate(dir string, desiredDNS []string, desiredIP []net.IP, now time.Time
 		return nil, err
 	}
 	return load(dir, now)
+}
+
+// cachedKey returns the private key already stored in dir. A key that is missing,
+// corrupt, or not ECDSA is an ordinary error here: the caller generates a fresh one
+// and the new pin is what an operator will have to re-verify.
+func cachedKey(dir string) (*ecdsa.PrivateKey, error) {
+	raw, err := os.ReadFile(filepath.Join(dir, keyFileName))
+	if err != nil {
+		return nil, err
+	}
+	blk, _ := pem.Decode(raw)
+	if blk == nil {
+		return nil, errors.New("secure: stored key is not PEM")
+	}
+	if blk.Type == "EC PRIVATE KEY" {
+		return x509.ParseECPrivateKey(blk.Bytes)
+	}
+	parsed, err := x509.ParsePKCS8PrivateKey(blk.Bytes)
+	if err != nil {
+		return nil, err
+	}
+	key, ok := parsed.(*ecdsa.PrivateKey)
+	if !ok {
+		return nil, errors.New("secure: stored key is not an ECDSA key")
+	}
+	return key, nil
 }
 
 func writeCertFile(path string, data []byte, mode fs.FileMode) error {

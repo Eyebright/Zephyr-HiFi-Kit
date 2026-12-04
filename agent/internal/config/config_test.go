@@ -32,4 +32,72 @@ func TestDiscoveredURLOverridesDefault(t *testing.T) {
 	if c.ServerURL != "http://192.168.0.41:8080" || c.ZATAddr != "192.168.0.41:7800" {
 		t.Fatalf("config = %+v", c)
 	}
+	// A state file written before TLS existed carries no transport fields, so the
+	// upgraded terminal falls back to today's opportunistic default: try TLS, and
+	// keep working in plaintext against a source that refuses it.
+	if c.ZATTLS != "auto" || c.ZATSPKI != "" {
+		t.Fatalf("legacy state resolved to %q pin %q", c.ZATTLS, c.ZATSPKI)
+	}
+}
+
+func TestZATTLSPolicyAndPin(t *testing.T) {
+	t.Setenv("HIFIHUB_AGENT_DATA_DIR", t.TempDir())
+	t.Setenv("HIFIHUB_AGENT_ZAT_TLS", "require")
+	t.Setenv("HIFIHUB_AGENT_ZAT_SPKI", " sha256/AAAA ")
+	c := Load()
+	if c.ZATTLS != "require" || c.ZATSPKI != "sha256/AAAA" {
+		t.Fatalf("explicit policy = %q pin %q", c.ZATTLS, c.ZATSPKI)
+	}
+	t.Setenv("HIFIHUB_AGENT_ZAT_TLS", "false")
+	t.Setenv("HIFIHUB_AGENT_ZAT_SPKI", "BBBB")
+	c = Load()
+	if c.ZATTLS != "off" || c.ZATSPKI != "sha256/BBBB" {
+		t.Fatalf("alias policy = %q pin %q", c.ZATTLS, c.ZATSPKI)
+	}
+	// An unreadable value is off, never a silent "probably encrypted".
+	t.Setenv("HIFIHUB_AGENT_ZAT_TLS", "requier")
+	c = Load()
+	if c.ZATTLS != "off" {
+		t.Fatalf("typo resolved to %q, want off", c.ZATTLS)
+	}
+	// With no environment override the persisted endpoint decides.
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "server-url.json"),
+		[]byte(`{"server_url":"http://10.0.0.2:8080","zat_addr":"10.0.0.2:7800","zat_tls":"auto","zat_spki":"sha256/CCCC"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HIFIHUB_AGENT_DATA_DIR", dir)
+	t.Setenv("HIFIHUB_AGENT_ZAT_TLS", "")
+	t.Setenv("HIFIHUB_AGENT_ZAT_SPKI", "")
+	c = Load()
+	if c.ZATTLS != "auto" || c.ZATSPKI != "sha256/CCCC" {
+		t.Fatalf("persisted transport = %q pin %q", c.ZATTLS, c.ZATSPKI)
+	}
+	// The environment still wins over what a previous run recorded.
+	t.Setenv("HIFIHUB_AGENT_ZAT_TLS", "require")
+	if c = Load(); c.ZATTLS != "require" {
+		t.Fatalf("environment did not override the state file: %q", c.ZATTLS)
+	}
+}
+
+// TestPersistedExplicitOffSurvivesDefaultChange is the operator's opt-out guarantee:
+// switching the shipped default to opportunistic TLS must not silently re-enable
+// TLS on a terminal that was told to stay in plaintext.
+func TestPersistedExplicitOffSurvivesDefaultChange(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "server-url.json"),
+		[]byte(`{"server_url":"http://10.0.0.3:8080","zat_addr":"10.0.0.3:7800","zat_tls":"off","zat_spki":"sha256/DDDD"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HIFIHUB_AGENT_DATA_DIR", dir)
+	t.Setenv("HIFIHUB_AGENT_ZAT_TLS", "")
+	t.Setenv("HIFIHUB_AGENT_ZAT_SPKI", "")
+	if c := Load(); c.ZATTLS != "off" || c.ZATSPKI != "sha256/DDDD" {
+		t.Fatalf("persisted off was rewritten to %q pin %q", c.ZATTLS, c.ZATSPKI)
+	}
+	// A terminal with nothing persisted at all gets the opportunistic default.
+	t.Setenv("HIFIHUB_AGENT_DATA_DIR", t.TempDir())
+	if c := Load(); c.ZATTLS != "auto" {
+		t.Fatalf("fresh terminal policy = %q, want auto", c.ZATTLS)
+	}
 }

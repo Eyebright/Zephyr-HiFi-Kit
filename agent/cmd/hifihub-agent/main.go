@@ -87,8 +87,9 @@ func main() {
 	go c.RunZAT(ctx)
 
 	// The server's LAN address is DHCP and may change. When it is unreachable,
-	// scan the local subnet and switch to the address whose reply is signed with
-	// this terminal's node secret.
+	// browse _zephyr-audio._tcp for candidates (falling back to a scan of the
+	// local subnet) and switch to the address whose reply is signed with this
+	// terminal's node secret.
 	if cfg.Discovery {
 		port := 8080
 		if u, err := url.Parse(cfg.ServerURL); err == nil {
@@ -103,6 +104,12 @@ func main() {
 			DataDir:    cfg.DataDir,
 			HTTPPort:   port,
 			Interval:   20 * time.Second,
+			// mDNS first, /24 sweep as the fallback. HIFIHUB_AGENT_MDNS=false skips
+			// the browse for hosts where UDP/5353 is unavailable or unwanted.
+			MDNS: cfg.MDNS,
+			// A transport change for the server already in use is applied to the live
+			// client, so discovery can move the ZAT port onto TLS without a restart.
+			ApplyTransport: c.ApplyTransport,
 			Restart: func() error {
 				return exec.Command("systemctl", "restart", "hifihub-agent.service").Start()
 			},

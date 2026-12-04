@@ -258,8 +258,8 @@ const insertNodeSQL = `INSERT INTO nodes
 	(node_id,alias,node_group,tags,arch,distro,kernel,status,last_seen,bom_id,bom_version,
 	 agent_version,build_flavor,playing,active_proto,dac_holder_pid,cert_fingerprint,registered_at,
 	 note,ip,authorized,authorized_at,play_protect,auto_os_update,os_window,offline_after,
-	 dac_arbitration,dac_device,secret)
-	VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+	 dac_arbitration,dac_device,secret,zat_tls_mode)
+	VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
 
 func (s *Service) insertNode(n domain.Node) error {
 	if n.NodeID == LocalNodeID {
@@ -279,7 +279,7 @@ func (s *Service) insertNode(n domain.Node) error {
 		n.Status, n.LastSeen, n.BomID, n.BomVersion, n.AgentVersion, n.BuildFlavor, boolInt(n.Playing),
 		n.ActiveProto, n.DacHolderPID, n.CertFingerprint, n.RegisteredAt,
 		n.Note, n.IP, boolInt(n.Authorized), n.AuthorizedAt, boolInt(n.PlayProtect),
-		boolInt(n.AutoOSUpdate), n.OSWindow, n.OfflineAfter, n.DacArbitration, n.DacDevice, n.Secret)
+		boolInt(n.AutoOSUpdate), n.OSWindow, n.OfflineAfter, n.DacArbitration, n.DacDevice, n.Secret, n.ZATTLSMode)
 	return err
 }
 
@@ -387,7 +387,7 @@ const nodeCols = `node_id,COALESCE(alias,''),COALESCE(node_group,''),COALESCE(ta
 	COALESCE(note,''),COALESCE(ip,''),authorized,COALESCE(authorized_at,0),play_protect,
 	auto_os_update,COALESCE(os_window,'23:00–07:00'),COALESCE(offline_after,90),
 	COALESCE(dac_arbitration,''),COALESCE(dac_device,''),COALESCE(secret,''),
-	COALESCE(cpu,0),COALESCE(mem_mb,0),COALESCE(temp_c,0)`
+	COALESCE(cpu,0),COALESCE(mem_mb,0),COALESCE(temp_c,0),COALESCE(zat_tls_mode,'')`
 
 func scanNode(row interface{ Scan(...any) error }) (domain.Node, error) {
 	var n domain.Node
@@ -398,7 +398,7 @@ func scanNode(row interface{ Scan(...any) error }) (domain.Node, error) {
 		&n.ActiveProto, &n.DacHolderPID, &n.CertFingerprint, &n.RegisteredAt,
 		&n.Note, &n.IP, &authorized, &n.AuthorizedAt, &playProtect, &autoOS,
 		&n.OSWindow, &n.OfflineAfter, &n.DacArbitration, &n.DacDevice, &n.Secret,
-		&n.CPU, &n.MemMB, &n.TempC)
+		&n.CPU, &n.MemMB, &n.TempC, &n.ZATTLSMode)
 	if err != nil {
 		return n, err
 	}
@@ -615,6 +615,20 @@ func (s *Service) SetPlaying(nodeID string, playing bool, proto string, dacPID i
 	res, err := s.db.Exec(`UPDATE nodes SET playing=?,active_proto=?,dac_holder_pid=?,last_seen=?,status=?
 		WHERE node_id=?`,
 		boolInt(playing), proto, dacPID, time.Now().Unix(), domain.NodeOnline, nodeID)
+	return affected(res, err)
+}
+
+// SetTransport records the ZAT transport a terminal was last seen using: "tls",
+// "plain" (the agent can encrypt but this session did not) or "unsupported" (an agent
+// predating the transport). The ZAT server writes it at HELLO and nothing clears it on
+// disconnect, because the console is describing the terminal rather than a socket that
+// happens to be open. An empty mode is "nothing reported yet", so the call is skipped
+// instead of wiping what a previous session learned.
+func (s *Service) SetTransport(nodeID, mode string) error {
+	if nodeID == LocalNodeID || mode == "" {
+		return nil
+	}
+	res, err := s.db.Exec(`UPDATE nodes SET zat_tls_mode=? WHERE node_id=?`, mode, nodeID)
 	return affected(res, err)
 }
 

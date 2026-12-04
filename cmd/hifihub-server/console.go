@@ -21,6 +21,7 @@ import (
 
 	"hifihub/server/internal/config"
 	"hifihub/server/internal/secure"
+	"hifihub/zat"
 )
 
 type consoleTLS struct {
@@ -64,9 +65,21 @@ func (c *consoleTLS) serve() error {
 
 func (c *consoleTLS) shutdown(ctx context.Context) error { return c.srv.Shutdown(ctx) }
 
+// zatTLSCertificate is the leaf the ZAT source presents after sniffing a TLS
+// ClientHello. Nothing is generated when the policy is off, which keeps a
+// plaintext-only install byte-for-byte on the old path. The console is a TLS
+// listener even when HIFIHUB_HTTPS is disabled, so the leaf is loaded from its own
+// cache rather than from the console handle.
+func zatTLSCertificate(cfg config.Config) (*secure.Certificate, error) {
+	if cfg.ZATTLS == zat.TLSOff {
+		return nil, nil
+	}
+	return consoleCertificate(cfg)
+}
+
 // consoleCertificate prefers an operator-issued pair because that is the only way
 // to avoid a certificate warning entirely. A bad path or PEM falls back to the
-// instance leaf rather than leaving the console without TLS.
+// instance leaf rather than leaving a listener without TLS.
 func consoleCertificate(cfg config.Config) (*secure.Certificate, error) {
 	if strings.TrimSpace(cfg.ProvidedCert) != "" && strings.TrimSpace(cfg.ProvidedKey) != "" {
 		cert, err := secure.LoadUserCertificate(cfg.ProvidedCert, cfg.ProvidedKey)

@@ -79,6 +79,8 @@ func (s *Store) additiveMigrate() error {
 		{"nodes", "cpu", "REAL NOT NULL DEFAULT 0"},
 		{"nodes", "mem_mb", "REAL NOT NULL DEFAULT 0"},
 		{"nodes", "temp_c", "REAL NOT NULL DEFAULT 0"},
+		// nodes: the ZAT transport a terminal last reached the source with (3b).
+		{"nodes", "zat_tls_mode", "TEXT NOT NULL DEFAULT ''"},
 		// alerts: lifecycle status + ack/resolve timestamps (FR-7.1).
 		{"alerts", "kind", "TEXT NOT NULL DEFAULT ''"},
 		{"alerts", "status", "TEXT NOT NULL DEFAULT 'open'"},

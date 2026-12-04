@@ -182,11 +182,21 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun launchWith(server: String, token: String) {
+        val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
         val cfg = baseConfig().apply {
             put("server_url", server)
             put("token", token)
+            // Re-pairing must not erase what this install already learned about the
+            // server's audio link: the policy is the operator's setting and the pinned
+            // key belongs to that host, so dropping them would restart
+            // trust-on-first-use for a key the terminal already verified.
+            val prev = runCatching { JSONObject(prefs.getString(KEY_CONFIG, null) ?: "{}") }.getOrNull()
+            if (prev != null && prev.optString("server_url") == server) {
+                prev.optString("zat_tls").takeIf { it.isNotEmpty() }?.let { put("zat_tls", it) }
+                prev.optString("zat_spki").takeIf { it.isNotEmpty() }?.let { put("zat_spki", it) }
+            }
         }
-        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_CONFIG, cfg.toString()).apply()
+        prefs.edit().putString(KEY_CONFIG, cfg.toString()).apply()
         launch(cfg)
     }
 
