@@ -1275,7 +1275,7 @@ function wzStep1() {
       <div class="mono u-break12">${appH("m909")}: ${esc(i.fingerprint)}</div>
       <div class="ssh-meta">
         <span>${appH("m912")}: ${esc(i.arch || "—")}</span><span>${appH("m911")}: ${esc(i.os_release || "—")}</span>
-        <span>${appH("m913")}: ${esc(i.sudo === "passwordless" ? appT("m914") : appT("m915"))}</span>
+        <span>${appH("m913")}: ${esc(appT(i.sudo === "root" ? "m1002" : i.sudo === "passwordless" ? "m914" : i.sudo === "none" ? "m1003" : "m915"))}</span>
         ${i.has_agent ? `<span class="badge ok">hifihub-agent</span>` : ""}
       </div>
       <div class="f-hint">${appH("m931")}</div>

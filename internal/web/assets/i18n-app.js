@@ -995,6 +995,8 @@ I18n.register("app", {
   "m999": ["入库时代签","入庫時代簽","Signed on import"],
   "m1000": ["无需签名","無需簽名","No signature needed"],
   "m1001": ["保留厂商签名时在此上传 detached .asc；未提供则由服务端本机密钥签名。","保留廠商簽名時在此上傳 detached .asc；未提供则由服務端本機金鑰簽名。","Upload the vendor detached .asc here to keep it; otherwise the server signs with its own key."],
+  "m1002": ["root 登录，无需 sudo","root 登入，無需 sudo","Signed in as root; no sudo needed"],
+  "m1003": ["目标机没有 sudo，请改用 root 账号","目標主機沒有 sudo，請改用 root 帳號","Target has no sudo; sign in as root instead"],
   "m943": ["15 分钟","15 分鐘","15 minutes"],
   "m944": ["30 分钟","30 分鐘","30 minutes"],
   "m945": ["1 小时","1 小時","1 hour"],

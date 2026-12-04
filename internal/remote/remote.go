@@ -36,13 +36,34 @@ type Info struct {
 	Hostname    string `json:"hostname"`
 	Arch        string `json:"arch"`
 	OSRelease   string `json:"os_release"`
-	Sudo        string `json:"sudo"` // passwordless | password
+	Sudo        string `json:"sudo"` // root | passwordless | password | none
 	HasCurl     bool   `json:"has_curl"`
 	HasAgent    bool   `json:"has_agent"`
 	User        string `json:"user"`
 }
 
 var ErrSudoRequired = errors.New("远程用户需要 sudo 密码，请填写密码或改用有免密 sudo 的账号")
+
+// ErrSudoMissing covers minimal audio images that ship no sudo at all; without
+// it a non-root session cannot escalate, so the wizard must say so instead of
+// surfacing the remote shell's "sudo: command not found".
+var ErrSudoMissing = errors.New("目标机没有 sudo 命令，无法提权；请改用 root 账号登录，或先在目标机安装 sudo 后重试")
+
+// sudoMode decides how a remote command obtains root privileges. A root session
+// runs it directly, a host without sudo cannot escalate at all, and the two
+// remaining cases differ only in whether a password has to be fed to sudo.
+func sudoMode(root, hasSudo, passwordless bool) (string, error) {
+	switch {
+	case root:
+		return "root", nil
+	case !hasSudo:
+		return "", ErrSudoMissing
+	case passwordless:
+		return "sudo", nil
+	default:
+		return "sudo-password", nil
+	}
+}
 
 // Probe connects once, captures the host key for user confirmation and
 // gathers the facts needed to choose an agent package.
@@ -71,7 +92,7 @@ func Probe(ctx context.Context, t Target) (Info, error) {
 		{"hostname", &info.Hostname},
 		{"uname -m", &info.Arch},
 		{`. /etc/os-release 2>/dev/null && printf '%s' "$PRETTY_NAME"`, &info.OSRelease},
-		{"if sudo -n true 2>/dev/null; then echo passwordless; else echo password; fi", &info.Sudo},
+		{`if [ "$(id -u)" = 0 ]; then echo root; elif command -v sudo >/dev/null 2>&1; then if sudo -n true 2>/dev/null; then echo passwordless; else echo password; fi; else echo none; fi`, &info.Sudo},
 	} {
 		out, err := run(ctx, cl, c.cmd, nil, 15*time.Second)
 		if err != nil {
@@ -116,20 +137,34 @@ func Install(ctx context.Context, t Target, fingerprint, serverURL, token string
 	}
 	root := strings.TrimSpace(out) == "0"
 
+	hasSudo, passwordless := root, true
+	if !root {
+		if out, err := run(ctx, cl, "command -v sudo >/dev/null 2>&1 && echo yes || echo no", nil, 15*time.Second); err != nil {
+			return fmt.Errorf("查询远程提权方式失败：%w", err)
+		} else {
+			hasSudo = strings.TrimSpace(out) == "yes"
+		}
+		if _, serr := run(ctx, cl, "sudo -n true", nil, 15*time.Second); serr != nil {
+			passwordless = false
+		}
+	}
+	mode, err := sudoMode(root, hasSudo, passwordless)
+	if err != nil {
+		return err
+	}
+
 	sudoPrefix := "sudo -n"
 	sudoStdin := []byte(nil)
-	if !root {
-		if _, serr := run(ctx, cl, "sudo -n true", nil, 15*time.Second); serr != nil {
-			pw := t.SudoPassword
-			if pw == "" && t.Password != "" {
-				pw = t.Password
-			}
-			if pw == "" {
-				return ErrSudoRequired
-			}
-			sudoPrefix = "sudo -S -p ''"
-			sudoStdin = []byte(pw + "\n")
+	if mode == "sudo-password" {
+		pw := t.SudoPassword
+		if pw == "" && t.Password != "" {
+			pw = t.Password
 		}
+		if pw == "" {
+			return ErrSudoRequired
+		}
+		sudoPrefix = "sudo -S -p ''"
+		sudoStdin = []byte(pw + "\n")
 	}
 
 	scriptURL := strings.TrimRight(serverURL, "/") + "/dl/agent-install.sh"
@@ -139,7 +174,7 @@ func Install(ctx context.Context, t Target, fingerprint, serverURL, token string
 	}
 
 	runCmd := "bash /tmp/zephyr-agent-install.sh --server " + quote(serverURL) + " --token " + quote(token)
-	if !root {
+	if mode != "root" {
 		runCmd = sudoPrefix + " " + runCmd
 	}
 	step("install", "正在安装终端 Agent")

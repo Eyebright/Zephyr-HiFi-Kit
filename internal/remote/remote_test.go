@@ -1,9 +1,25 @@
 package remote
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
+
+func TestSudoMode(t *testing.T) {
+	if mode, err := sudoMode(true, false, false); err != nil || mode != "root" {
+		t.Fatalf("root session must run without escalation: %q %v", mode, err)
+	}
+	if _, err := sudoMode(false, false, true); !errors.Is(err, ErrSudoMissing) {
+		t.Fatalf("host without sudo: %v", err)
+	}
+	if mode, err := sudoMode(false, true, true); err != nil || mode != "sudo" {
+		t.Fatalf("passwordless sudo: %q %v", mode, err)
+	}
+	if mode, err := sudoMode(false, true, false); err != nil || mode != "sudo-password" {
+		t.Fatalf("sudo needing a password: %q %v", mode, err)
+	}
+}
 
 func TestQuote(t *testing.T) {
 	cases := map[string]string{
