@@ -32,17 +32,20 @@
   let installed = displayMode?.matches === true || navigator.standalone === true;
   let pendingPrompt = null, prompting = false, installMessage = "", workerFailed = false;
   let registration = null, lastUpdate = 0, mounted = false, shellOffline = false;
-  let controls, panel, connection, installButton, reloadButton, status, workerStatus, offlineText, reconnectButton;
+  let controls, panel, updateOnly, connection, installButton, reloadButton, status, workerStatus, offlineText, reconnectButton;
 
   function render() {
     if (!mounted) return;
     const offline = shellOffline || navigator.onLine === false;
     if (controls) {
+      const waiting = registration?.waiting ? t("update") : "";
+      // An installed window keeps only the notice that an update needs every window closed.
+      // The failure hint points at a reload button this mode no longer shows, so it drops out.
+      workerStatus.textContent = installed ? waiting : workerFailed ? t("workerFailed") : waiting;
+      workerStatus.hidden = !workerStatus.textContent;
       if (installed) {
-        // An installed window has nothing left to install and the app menu already reloads it,
-        // so the block leaves the layout entirely rather than a status line plus dead buttons.
-        controls.replaceChildren();
-        controls.hidden = true;
+        controls.replaceChildren(...(workerStatus.hidden ? [] : updateOnly));
+        controls.hidden = workerStatus.hidden;
       } else {
         controls.replaceChildren(...panel);
         controls.hidden = false;
@@ -52,8 +55,6 @@
         reloadButton.textContent = t(offline ? "reconnect" : "reload");
         status.textContent = t(!secure ? "secure" : !supported ? "unsupported" : installMessage || "manual");
         controls.setAttribute("aria-label", t("installStatus"));
-        workerStatus.textContent = workerFailed ? t("workerFailed") : registration?.waiting ? t("update") : "";
-        workerStatus.hidden = !workerStatus.textContent;
       }
     }
     const notice = document.getElementById("controller-offline");
@@ -154,6 +155,7 @@
       const actions = element("div", "controller-pwa-actions");
       actions.append(installButton, reloadButton);
       panel = [connection, actions, status, workerStatus];
+      updateOnly = [workerStatus];
     }
     const notice = document.getElementById("controller-offline");
     if (notice) {

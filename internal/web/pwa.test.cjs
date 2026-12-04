@@ -395,7 +395,7 @@ test("dismissed and accepted prompts do not claim installation until the appinst
   }
 });
 
-test("an installed window renders no PWA block and returns to one when it leaves app mode", async () => {
+test("an installed window renders no PWA block while no update is pending", async () => {
   const h = runtimeHarness({ standalone: true });
   await tick();
   assert.equal(h.root.hidden, true);
@@ -424,6 +424,34 @@ test("installed windows keep the offline server notice while dropping the instal
   assert.match(h.offline.children[0].textContent, /Connect to your Zephyr server.*offline playback is not supported/);
   await h.offline.children[1].click();
   assert.equal(h.reloads, 1, "the offline notice keeps its own reconnect action");
+});
+
+test("an installed window keeps the pending update notice and drops the rest of the block", async () => {
+  const h = runtimeHarness({ standalone: true });
+  await tick();
+  h.registration.waiting = { postMessage() { assert.fail("no skipWaiting message"); } };
+  await h.installing.dispatch("statechange");
+  assert.equal(h.root.hidden, false);
+  assert.deepEqual(h.root.children, [h.control("update")]);
+  assert.match(h.control("update").textContent, /Close all controller tabs and app windows/);
+  for (const name of ["install", "reload", "connection", "status"]) assert.equal(h.control(name), undefined, name);
+
+  const restored = runtimeHarness({ standalone: true });
+  await tick();
+  restored.registration.waiting = {};
+  restored.navigator.standalone = false;
+  await restored.displayMode.dispatch("change", { matches: false });
+  assert.deepEqual(restored.root.children.map(node => node.className),
+    ["controller-pwa-connection", "controller-pwa-actions", "controller-pwa-status", "controller-pwa-update"]);
+  await restored.displayMode.dispatch("change", { matches: true });
+  assert.equal(restored.root.children.length, 1, "app mode keeps only the update notice");
+});
+
+test("an installed window does not show the reload hint of a failed worker", async () => {
+  const h = runtimeHarness({ standalone: true, rejectRegister: true });
+  await tick();
+  assert.equal(h.root.hidden, true);
+  assert.equal(h.root.children.length, 0);
 });
 
 test("offline notice explicitly requires a server and denies offline playback in all three locales", async () => {
