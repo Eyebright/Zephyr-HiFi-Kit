@@ -387,13 +387,43 @@ test("dismissed and accepted prompts do not claim installation until the appinst
     });
     await h.control("install").click();
     assert.match(h.control("status").textContent, outcome === "accepted" ? /Installation requested/ : /Installation dismissed/);
-    assert.equal(h.control("install").hidden, false);
+    assert.equal(h.root.hidden, false);
+    assert.equal(h.root.children.length, 4, "a browser tab keeps the whole block while installing");
     await h.window.dispatch("appinstalled");
-    assert.equal(h.control("install").hidden, true);
-    assert.equal(h.control("status").textContent, "Running as an app");
+    assert.equal(h.root.hidden, true);
+    assert.equal(h.root.children.length, 0, "an installed window drops the whole block");
   }
+});
+
+test("an installed window renders no PWA block and returns to one when it leaves app mode", async () => {
   const h = runtimeHarness({ standalone: true });
-  assert.equal(h.control("install").hidden, true);
+  await tick();
+  assert.equal(h.root.hidden, true);
+  assert.equal(h.root.children.length, 0);
+  for (const name of ["install", "reload", "connection", "status", "update"]) assert.equal(h.control(name), undefined, name);
+  assert.equal(h.registers.length, 1, "the offline shell is still maintained when installed");
+
+  h.navigator.standalone = false;
+  await h.displayMode.dispatch("change", { matches: false });
+  assert.equal(h.root.hidden, false);
+  assert.match(h.control("connection").textContent, /Network available.*requires a server/);
+  assert.match(h.control("status").textContent, /browser menu or Share menu/);
+  await h.control("reload").click();
+  assert.equal(h.reloads, 1);
+
+  await h.displayMode.dispatch("change", { matches: true });
+  assert.equal(h.root.hidden, true);
+  assert.equal(h.root.children.length, 0);
+});
+
+test("installed windows keep the offline server notice while dropping the install block", async () => {
+  const h = runtimeHarness({ standalone: true, online: false });
+  await tick();
+  assert.equal(h.root.children.length, 0);
+  assert.equal(h.offline.hidden, false);
+  assert.match(h.offline.children[0].textContent, /Connect to your Zephyr server.*offline playback is not supported/);
+  await h.offline.children[1].click();
+  assert.equal(h.reloads, 1, "the offline notice keeps its own reconnect action");
 });
 
 test("offline notice explicitly requires a server and denies offline playback in all three locales", async () => {

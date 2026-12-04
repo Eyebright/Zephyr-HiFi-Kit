@@ -11,6 +11,7 @@
 #controller-install-root { margin-bottom: 12px; }
 #controller-install-root button { min-height: 44px; }
 #controller-install-root p { color: var(--muted); font-size: 12px; line-height: 1.6; }
+#controller-install-root[hidden] { display: none; }
 #controller-offline { position: sticky; top: 60px; z-index: 36; padding: 10px 16px; color: var(--gold); background: var(--surface); border-bottom: 1px solid var(--amber); font-size: 13px; }
 #controller-offline[hidden] { display: none; }
 @media (max-width: 640px) {

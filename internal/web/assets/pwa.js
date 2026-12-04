@@ -4,7 +4,6 @@
   const messages = {
     install: ["添加到主屏幕", "加入主畫面", "Add to Home Screen"],
     installing: ["正在打开安装提示…", "正在開啟安裝提示…", "Opening install prompt…"],
-    installed: ["已作为应用运行", "已作為應用程式執行", "Running as an app"],
     network: ["网络可用；播放控制仍需连接服务器。", "網路可用；播放控制仍需連線至伺服器。", "Network available; playback control still requires a server connection."],
     offline: ["当前离线。请连接到 Zephyr 服务器以控制播放；不支持离线播放。", "目前離線。請連線至 Zephyr 伺服器以控制播放；不支援離線播放。", "You are offline. Connect to your Zephyr server to control playback; offline playback is not supported."],
     reconnect: ["重新连接", "重新連線", "Reconnect"],
@@ -33,21 +32,29 @@
   let installed = displayMode?.matches === true || navigator.standalone === true;
   let pendingPrompt = null, prompting = false, installMessage = "", workerFailed = false;
   let registration = null, lastUpdate = 0, mounted = false, shellOffline = false;
-  let controls, connection, installButton, reloadButton, status, workerStatus, offlineText, reconnectButton;
+  let controls, panel, connection, installButton, reloadButton, status, workerStatus, offlineText, reconnectButton;
 
   function render() {
     if (!mounted) return;
     const offline = shellOffline || navigator.onLine === false;
     if (controls) {
-      connection.textContent = t(offline ? "offline" : "network");
-      installButton.hidden = installed;
-      installButton.disabled = !supported || prompting;
-      installButton.textContent = t(prompting ? "installing" : "install");
-      reloadButton.textContent = t(offline ? "reconnect" : "reload");
-      status.textContent = t(installed ? "installed" : !secure ? "secure" : !supported ? "unsupported" : installMessage || "manual");
-      controls.setAttribute("aria-label", t("installStatus"));
-      workerStatus.textContent = workerFailed ? t("workerFailed") : registration?.waiting ? t("update") : "";
-      workerStatus.hidden = !workerStatus.textContent;
+      if (installed) {
+        // An installed window has nothing left to install and the app menu already reloads it,
+        // so the block leaves the layout entirely rather than a status line plus dead buttons.
+        controls.replaceChildren();
+        controls.hidden = true;
+      } else {
+        controls.replaceChildren(...panel);
+        controls.hidden = false;
+        connection.textContent = t(offline ? "offline" : "network");
+        installButton.disabled = !supported || prompting;
+        installButton.textContent = t(prompting ? "installing" : "install");
+        reloadButton.textContent = t(offline ? "reconnect" : "reload");
+        status.textContent = t(!secure ? "secure" : !supported ? "unsupported" : installMessage || "manual");
+        controls.setAttribute("aria-label", t("installStatus"));
+        workerStatus.textContent = workerFailed ? t("workerFailed") : registration?.waiting ? t("update") : "";
+        workerStatus.hidden = !workerStatus.textContent;
+      }
     }
     const notice = document.getElementById("controller-offline");
     if (notice) {
@@ -146,8 +153,7 @@
       workerStatus.setAttribute("role", "status");
       const actions = element("div", "controller-pwa-actions");
       actions.append(installButton, reloadButton);
-      controls.replaceChildren(connection, actions, status, workerStatus);
-      controls.hidden = false;
+      panel = [connection, actions, status, workerStatus];
     }
     const notice = document.getElementById("controller-offline");
     if (notice) {
