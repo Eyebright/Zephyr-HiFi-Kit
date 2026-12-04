@@ -22,7 +22,14 @@ import (
 // agent uses the records only as probe hints, and the server is accepted after it
 // signs a /api/v1/discover reply with the node secret (PROTOCOL.md §4).
 func Browse(ctx context.Context, window time.Duration) ([]Entry, error) {
-	c, err := browse(ctx, window)
+	return BrowseService(ctx, window, ServiceType)
+}
+
+// BrowseService resolves advertisements of ServiceType or AgentServiceType.
+// An empty serviceType selects the audio service, just like Browse. Results are
+// untrusted discovery hints; callers must authenticate them before use.
+func BrowseService(ctx context.Context, window time.Duration, serviceType string) ([]Entry, error) {
+	c, err := browse(ctx, window, serviceType)
 	return c.entries(), err
 }
 
@@ -31,7 +38,11 @@ func Browse(ctx context.Context, window time.Duration) ([]Entry, error) {
 // which is the normal outcome on a single-server home network. Because the browse
 // runs from an ephemeral port, this works even when avahi holds UDP/5353.
 func TakenInstances(ctx context.Context) (map[string]bool, error) {
-	c, err := browse(ctx, ConflictWindow)
+	return takenInstances(ctx, ServiceType)
+}
+
+func takenInstances(ctx context.Context, serviceType string) (map[string]bool, error) {
+	c, err := browse(ctx, ConflictWindow, serviceType)
 	out := make(map[string]bool, len(c.names))
 	for _, name := range c.instanceNames() {
 		out[name] = true
@@ -39,18 +50,25 @@ func TakenInstances(ctx context.Context) (map[string]bool, error) {
 	return out, err
 }
 
-func browse(ctx context.Context, window time.Duration) (*collector, error) {
+func browse(ctx context.Context, window time.Duration, serviceType string) (*collector, error) {
+	serviceType, err := normalizeServiceType(serviceType)
+	if err != nil {
+		return newCollector(), err
+	}
+	c := newServiceCollector(serviceType)
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if window <= 0 {
 		window = BrowseWindow
 	}
 	conn, err := net.ListenUDP("udp4", &net.UDPAddr{Port: 0})
 	if err != nil {
-		return newCollector(), fmt.Errorf("mdns: browse socket: %w", err)
+		return c, fmt.Errorf("mdns: browse socket: %w", err)
 	}
 	defer conn.Close()
 	group := &net.UDPAddr{IP: net.ParseIP(GroupIPv4), Port: Port}
-	c := newCollector()
-	if err := sendQueries(conn, group, question(ServiceName(), dns.TypePTR)); err != nil {
+	if err := sendQueries(conn, group, question(c.svcType, dns.TypePTR)); err != nil {
 		return c, fmt.Errorf("mdns: browse PTR: %w", err)
 	}
 	deadline := time.Now().Add(window)

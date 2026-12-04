@@ -2,7 +2,9 @@ package mdns
 
 import (
 	"bytes"
+	"context"
 	"net"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -28,6 +30,99 @@ func TestTXTRendersDiscoveryFields(t *testing.T) {
 	want := []string{"port=7800", "ver=1", "caps=flac,alac", "node=srv-9", "http=8080"}
 	if strings.Join(got, " ") != strings.Join(want, " ") {
 		t.Fatalf("TXT = %v, want %v", got, want)
+	}
+}
+
+func TestTXTOverrideIsCopiedAndEmptyPreservesAudio(t *testing.T) {
+	p := Params{Instance: "srv-9", ZATPort: 7800, HTTPPort: 9090}
+	want := TXT(p)
+	p.Text = []string{}
+	if got := TXT(p); !reflect.DeepEqual(got, want) {
+		t.Fatalf("empty Text changed audio TXT: %v", got)
+	}
+	p.Text = []string{"node=unregistered", "pairing=1"}
+	got := TXT(p)
+	if !reflect.DeepEqual(got, p.Text) {
+		t.Fatalf("custom TXT = %v, want %v", got, p.Text)
+	}
+	got[0] = "changed"
+	if p.Text[0] != "node=unregistered" {
+		t.Fatal("TXT returned the caller's slice")
+	}
+	p.Text[1] = "changed"
+	if got[1] != "pairing=1" {
+		t.Fatal("TXT retained the caller's slice")
+	}
+}
+
+func TestServiceTypeValidation(t *testing.T) {
+	for _, serviceType := range []string{"", ServiceType, AgentServiceType} {
+		want := serviceType
+		if want == "" {
+			want = ServiceType
+		}
+		if got, err := normalizeServiceType(serviceType); err != nil || got != want {
+			t.Fatalf("normalize %q = %q, %v", serviceType, got, err)
+		}
+	}
+	if ServiceName() != "_zephyr-audio._tcp.local." {
+		t.Fatalf("legacy service name changed: %s", ServiceName())
+	}
+	for _, serviceType := range []string{"_other._tcp", "_zephyr-agent._udp", AgentServiceType + ".local."} {
+		if _, err := normalizeServiceType(serviceType); err == nil {
+			t.Fatalf("accepted unsupported service %q", serviceType)
+		}
+		// Invalid types must fail before either API opens a socket.
+		if entries, err := BrowseService(context.Background(), 0, serviceType); err == nil || len(entries) != 0 {
+			t.Fatalf("BrowseService(%q) = %v, %v", serviceType, entries, err)
+		}
+		if adv, err := Start(context.Background(), Params{ZATPort: 7800, ServiceType: serviceType}); err == nil || adv != nil {
+			t.Fatalf("Start(%q) = %v, %v", serviceType, adv, err)
+		}
+	}
+}
+
+func testAgentAdvertised() *advertised {
+	return newAdvertised(Params{
+		Instance: "srv-9", ServiceType: AgentServiceType, ZATPort: 17890,
+		HostLabel: "agent-pi", Text: []string{"node=unregistered", "http=17891", "port=9999"},
+	}, "srv-9", []net.IP{net.ParseIP("192.168.1.21")})
+}
+
+func TestAgentAdvertisementAndServiceQueryIsolation(t *testing.T) {
+	agent := testAgentAdvertised()
+	fqdn := "srv-9._zephyr-agent._tcp.local."
+	m := roundTrip(t, agent.announce())
+	if ptr := m.Answer[0].(*dns.PTR); ptr.Hdr.Name != "_zephyr-agent._tcp.local." || ptr.Ptr != fqdn {
+		t.Fatalf("agent PTR = %v", ptr)
+	}
+	if srv := m.Answer[1].(*dns.SRV); srv.Hdr.Name != fqdn || srv.Port != 17890 || srv.Target != "agent-pi.local." {
+		t.Fatalf("agent SRV = %v", srv)
+	}
+	if txt := m.Answer[2].(*dns.TXT); txt.Hdr.Name != fqdn || !reflect.DeepEqual(txt.Txt, agent.text) {
+		t.Fatalf("agent TXT = %v", txt)
+	}
+	if addr := m.Answer[3].(*dns.A); addr.Hdr.Name != "agent-pi.local." || !addr.A.Equal(agent.addrs[0]) {
+		t.Fatalf("agent A = %v", addr)
+	}
+	audio := testAdvertised()
+	for _, a := range []*advertised{audio, agent} {
+		other := agent
+		if a == agent {
+			other = audio
+		}
+		for _, typ := range []uint16{dns.TypePTR, dns.TypeSRV, dns.TypeTXT} {
+			own, foreign := a.service, other.service
+			if typ == dns.TypePTR {
+				own, foreign = a.svcType, other.svcType
+			}
+			if a.answer(&dns.Msg{Question: []dns.Question{question(own, typ)}}) == nil {
+				t.Fatalf("%s did not answer its own %s", a.svcType, dns.TypeToString[typ])
+			}
+			if a.answer(&dns.Msg{Question: []dns.Question{question(foreign, typ)}}) != nil {
+				t.Fatalf("%s answered another service's %s", a.svcType, dns.TypeToString[typ])
+			}
+		}
 	}
 }
 

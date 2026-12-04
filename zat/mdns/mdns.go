@@ -1,5 +1,5 @@
 // Package mdns is the DNS-SD/mDNS subset this product needs to advertise and find
-// ZAT sources on a LAN (PROTOCOL.md §4, §14): one service type, IPv4 only, four
+// ZAT sources and unregistered agents on a LAN: two service types, IPv4 only, four
 // record kinds. It is a hint channel and never an authority — a terminal believes
 // an address only after /api/v1/discover signs it with the node secret.
 //
@@ -12,6 +12,7 @@
 package mdns
 
 import (
+	"fmt"
 	"net"
 	"os"
 	"strconv"
@@ -24,7 +25,9 @@ import (
 // Wire identity of the advertisement (PROTOCOL.md §14).
 const (
 	ServiceType = "_zephyr-audio._tcp"
-	Domain      = "local"
+	// AgentServiceType advertises an unregistered agent's pairing endpoint.
+	AgentServiceType = "_zephyr-agent._tcp"
+	Domain           = "local"
 	// GroupIPv4 and Port are fixed by RFC 6762: every mDNS stack on the LAN
 	// listens there, so the numbers are not configuration.
 	GroupIPv4 = "224.0.0.251"
@@ -71,8 +74,12 @@ const (
 type Params struct {
 	// Instance is usually the server's discovery id.
 	Instance string
-	// ZATPort is the port the SRV record names, HTTPPort the port a terminal
-	// probes for the signed /api/v1/discover reply.
+	// ServiceType selects ServiceType (also the empty default) or AgentServiceType.
+	ServiceType string
+	// Text overrides the audio discovery TXT fields when non-empty.
+	Text []string
+	// ZATPort is the SRV port for either service (the name is kept for compatibility).
+	// HTTPPort is the audio port a terminal probes for the signed discover reply.
 	ZATPort  int
 	HTTPPort int
 	// HostLabel defaults to the machine hostname; it only ever appears as
@@ -87,10 +94,14 @@ type Params struct {
 	Logf func(string, ...any)
 }
 
-// TXT renders the discovery TXT records. `port` is the ZAT source port and
+// TXT returns a copy of non-empty Params.Text, or renders the audio discovery
+// TXT records. `port` is the ZAT source port and
 // `http` only says which port to probe; the ZAT port the terminal must dial comes
 // back signed in the discover reply, so a hostile responder cannot redirect it.
 func TXT(p Params) []string {
+	if len(p.Text) > 0 {
+		return append([]string(nil), p.Text...)
+	}
 	return []string{
 		"port=" + strconv.Itoa(p.ZATPort),
 		"ver=" + p.ProtoVersion,
@@ -139,8 +150,26 @@ func PickName(base string, taken map[string]bool) string {
 	return ""
 }
 
-// ServiceName is the FQDN a terminal browses.
-func ServiceName() string { return dns.Fqdn(ServiceType + "." + Domain) }
+// ServiceName is the audio FQDN a terminal browses.
+func ServiceName() string { return serviceName(ServiceType) }
+
+func normalizeServiceType(serviceType string) (string, error) {
+	switch serviceType {
+	case "", ServiceType:
+		return ServiceType, nil
+	case AgentServiceType:
+		return AgentServiceType, nil
+	default:
+		return "", fmt.Errorf("mdns: unsupported service type %q", serviceType)
+	}
+}
+
+func serviceName(serviceType string) string {
+	if serviceType == "" {
+		serviceType = ServiceType
+	}
+	return dns.Fqdn(serviceType + "." + Domain)
+}
 
 // hostName is the SRV target this machine advertises, or empty when the host has
 // no usable name.
@@ -152,11 +181,11 @@ func hostName() string {
 	return SanitizeInstance(h)
 }
 
-// advertised is the record set one ZAT source owns on the LAN.
+// advertised is the record set one service instance owns on the LAN.
 type advertised struct {
 	label   string // instance label, may carry a collision suffix
-	service string // <label>._zephyr-audio._tcp.local.
-	svcType string // _zephyr-audio._tcp.local.
+	service string // <label>.<service type>.local.
+	svcType string // <service type>.local.
 	host    string // <host>.local.
 	port    uint16
 	text    []string
@@ -170,8 +199,8 @@ func newAdvertised(p Params, label string, addrs []net.IP) *advertised {
 	}
 	return &advertised{
 		label:   label,
-		service: label + "." + ServiceName(),
-		svcType: ServiceName(),
+		service: label + "." + serviceName(p.ServiceType),
+		svcType: serviceName(p.ServiceType),
 		host:    dns.Fqdn(host + "." + Domain),
 		port:    uint16(p.ZATPort),
 		text:    TXT(p),
@@ -334,8 +363,10 @@ type Entry struct {
 	// discovery id after a collision rename.
 	Instance string
 	// Host is the SRV target without its .local suffix.
-	Host    string
-	Addr    net.IP
+	Host string
+	Addr net.IP
+	// ZATPort is the SRV port for either service, with the legacy TXT fallback
+	// allowed only for audio discovery.
 	ZATPort int
 	// HTTPPort is the TXT "http=" hint, 0 when absent.
 	HTTPPort int

@@ -2,6 +2,8 @@ package mdns
 
 import (
 	"net"
+	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -206,6 +208,148 @@ func TestCollectorTakesPortsFromTXTWhenSRVIsAbsent(t *testing.T) {
 	// No address means nothing to dial, so it must not reach the candidate list.
 	if got := c.entries(); len(got) != 0 {
 		t.Fatalf("address-less entry offered: %+v", got)
+	}
+}
+
+func TestCollectorsIsolateServicesWithTheSameInstance(t *testing.T) {
+	audio, agent := testAdvertised(), testAgentAdvertised()
+	for _, order := range [][]*advertised{{audio, agent}, {agent, audio}} {
+		m := &dns.Msg{MsgHdr: dns.MsgHdr{Response: true}, Compress: true}
+		for _, a := range order {
+			m.Answer = append(m.Answer, a.records(DefaultTTL)...)
+		}
+		for _, tc := range []struct {
+			serviceType string
+			want        *advertised
+		}{{ServiceType, audio}, {AgentServiceType, agent}} {
+			c := newServiceCollector(tc.serviceType)
+			c.addMsg(roundTrip(t, m))
+			got := c.entries()
+			if len(got) != 1 || len(c.srv) != 1 || len(c.hosts) != 1 {
+				t.Fatalf("%s mixed instances: %+v", tc.serviceType, got)
+			}
+			e := got[0]
+			if e.Instance != tc.want.label || e.ZATPort != int(tc.want.port) ||
+				e.Host != strings.TrimSuffix(tc.want.host, ".local.") ||
+				!e.Addr.Equal(tc.want.addrs[0]) || !reflect.DeepEqual(e.Text, tc.want.text) {
+				t.Fatalf("%s mixed SRV/TXT/address: %+v", tc.serviceType, e)
+			}
+		}
+	}
+}
+
+func TestAgentCollectorParsesSplitRecordsInAnyOrder(t *testing.T) {
+	a := testAgentAdvertised()
+	for _, order := range [][]int{{0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}} {
+		c := newServiceCollector(AgentServiceType)
+		c.addMsg(roundTrip(t, &dns.Msg{MsgHdr: dns.MsgHdr{Response: true}, Answer: []dns.RR{a.ptr(DefaultTTL)}}))
+		qs := c.followUp()
+		if len(qs) != 2 || qs[0].Name != a.service || qs[0].Qtype != dns.TypeSRV ||
+			qs[1].Name != a.service || qs[1].Qtype != dns.TypeTXT || len(c.followUp()) != 0 {
+			t.Fatalf("agent follow-up = %v", qs)
+		}
+		srv := a.srv(DefaultTTL)
+		srv.Target = strings.ToUpper(srv.Target)
+		records := []dns.RR{srv, a.txt(DefaultTTL), a.aRecords(DefaultTTL)[0]}
+		for _, i := range order {
+			records[i].Header().Name = strings.ToUpper(records[i].Header().Name)
+			// Exercise both sections, across separate packets.
+			c.addMsg(roundTrip(t, &dns.Msg{MsgHdr: dns.MsgHdr{Response: true}, Extra: []dns.RR{records[i]}}))
+			for _, q := range c.followUp() {
+				if q.Qtype != dns.TypeA || q.Name != a.host {
+					t.Fatalf("order %v: unexpected follow-up %v", order, q)
+				}
+			}
+		}
+		got := c.entries()
+		if len(got) != 1 || got[0].ZATPort != 17890 || got[0].HTTPPort != 17891 ||
+			got[0].Host != "agent-pi" || !got[0].Addr.Equal(a.addrs[0]) || !reflect.DeepEqual(got[0].Text, a.text) {
+			t.Fatalf("order %v: entries = %+v", order, got)
+		}
+	}
+}
+
+func TestAgentRequiresRealSRVPortAndAudioKeepsTXTFallback(t *testing.T) {
+	for _, serviceType := range []string{ServiceType, AgentServiceType} {
+		a := newAdvertised(Params{ServiceType: serviceType, HostLabel: "pi", ZATPort: 0, Text: []string{"port=7800"}}, "node", []net.IP{net.ParseIP("192.168.1.22")})
+		c := newServiceCollector(serviceType)
+		c.addMsg(roundTrip(t, &dns.Msg{MsgHdr: dns.MsgHdr{Response: true}, Answer: append([]dns.RR{a.ptr(DefaultTTL), a.txt(DefaultTTL)}, a.aRecords(DefaultTTL)...)}))
+		if len(c.entries()) != 0 {
+			t.Fatal("TXT and A without an SRV produced a candidate")
+		}
+		if serviceType == AgentServiceType && c.srv["node"].ZATPort != 0 {
+			t.Fatal("agent inferred an SRV port from TXT")
+		}
+		// Even with an SRV target present, TXT must not rescue a zero agent port.
+		c.addMsg(roundTrip(t, &dns.Msg{MsgHdr: dns.MsgHdr{Response: true}, Answer: []dns.RR{a.srv(DefaultTTL), a.txt(DefaultTTL)}}))
+		if serviceType == AgentServiceType {
+			if len(c.entries()) != 0 || c.srv["node"].ZATPort != 0 {
+				t.Fatalf("invalid agent SRV was rescued by TXT: %+v", c.entries())
+			}
+		} else if got := c.entries(); len(got) != 1 || got[0].ZATPort != 7800 {
+			t.Fatalf("legacy audio TXT fallback changed: %+v", got)
+		}
+		a.port = 17890
+		c.addMsg(roundTrip(t, &dns.Msg{MsgHdr: dns.MsgHdr{Response: true}, Answer: []dns.RR{a.srv(DefaultTTL)}}))
+		if got := c.entries(); len(got) != 1 || got[0].ZATPort != 17890 {
+			t.Fatalf("real SRV port not used: %+v", got)
+		}
+	}
+}
+
+func TestCollisionNamesAreServiceScoped(t *testing.T) {
+	audio, agent := testAdvertised(), testAgentAdvertised()
+	m := &dns.Msg{MsgHdr: dns.MsgHdr{Response: true}, Answer: []dns.RR{
+		&dns.PTR{Hdr: sharedHeader(audio.svcType, dns.TypePTR, DefaultTTL), Ptr: "audio." + audio.svcType},
+		&dns.PTR{Hdr: sharedHeader(agent.svcType, dns.TypePTR, DefaultTTL), Ptr: "agent." + agent.svcType},
+		audio.ptr(DefaultTTL), agent.ptr(DefaultTTL),
+		// Neither a foreign owner nor a foreign target may claim our label.
+		&dns.PTR{Hdr: sharedHeader(audio.svcType, dns.TypePTR, DefaultTTL), Ptr: "cross." + agent.svcType},
+		&dns.PTR{Hdr: sharedHeader(agent.svcType, dns.TypePTR, DefaultTTL), Ptr: "cross." + audio.svcType},
+	}}
+	for _, tc := range []struct {
+		serviceType, own, other string
+	}{{ServiceType, "audio", "agent"}, {AgentServiceType, "agent", "audio"}} {
+		c := newServiceCollector(tc.serviceType)
+		c.addMsg(roundTrip(t, m))
+		taken := make(map[string]bool)
+		for _, name := range c.instanceNames() {
+			taken[name] = true
+		}
+		if len(taken) != 2 || PickName(tc.own, taken) != tc.own+"-2" || PickName(tc.other, taken) != tc.other ||
+			PickName("srv-9", taken) != "srv-9-2" || PickName("cross", taken) != "cross" {
+			t.Fatalf("%s collision names = %v", tc.serviceType, taken)
+		}
+		for _, q := range c.followUp() {
+			if !strings.HasSuffix(q.Name, "."+serviceName(tc.serviceType)) {
+				t.Fatalf("%s chased a foreign service: %v", tc.serviceType, q)
+			}
+		}
+	}
+}
+
+func TestCollectorBoundsCachesAndStillUpdatesKnownInstances(t *testing.T) {
+	for _, serviceType := range []string{ServiceType, AgentServiceType} {
+		c := newServiceCollector(serviceType)
+		for i := 0; i < maxCollectorHosts+10; i++ {
+			label := "n" + strconv.Itoa(i)
+			a := newAdvertised(Params{ServiceType: serviceType, HostLabel: label, ZATPort: 7800}, label, []net.IP{net.ParseIP("192.168.1.20")})
+			c.addMsg(roundTrip(t, &dns.Msg{MsgHdr: dns.MsgHdr{Response: true}, Answer: []dns.RR{a.ptr(DefaultTTL)}}))
+			c.followUp()
+			c.addMsg(roundTrip(t, &dns.Msg{MsgHdr: dns.MsgHdr{Response: true}, Answer: []dns.RR{a.srv(DefaultTTL), a.txt(DefaultTTL)}}))
+			c.followUp()
+			c.addMsg(roundTrip(t, &dns.Msg{MsgHdr: dns.MsgHdr{Response: true}, Answer: a.aRecords(DefaultTTL)}))
+		}
+		if len(c.names) != maxCollectorInstances || len(c.srv) != maxCollectorInstances ||
+			len(c.hosts) != maxCollectorInstances || len(c.addrs) != maxCollectorHosts || len(c.queried) != 2*maxCollectorInstances {
+			t.Fatalf("unbounded or prematurely full caches: names=%d srv=%d hosts=%d addrs=%d queried=%d",
+				len(c.names), len(c.srv), len(c.hosts), len(c.addrs), len(c.queried))
+		}
+		a := newAdvertised(Params{ServiceType: serviceType, HostLabel: "n0", ZATPort: 17890, Text: []string{"http=17891"}}, "n0", []net.IP{net.ParseIP("192.168.1.20")})
+		c.addMsg(roundTrip(t, a.announce()))
+		if got := c.entries(); len(got) != maxCollectorInstances || got[0].ZATPort != 17890 || got[0].HTTPPort != 17891 {
+			t.Fatalf("full cache stopped updating known entries: %+v", c.srv["n0"])
+		}
 	}
 }
 

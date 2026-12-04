@@ -38,6 +38,12 @@ func Start(ctx context.Context, p Params) (*Advertiser, error) {
 	if p.ZATPort <= 0 || p.ZATPort > 65535 {
 		return nil, errors.New("mdns: missing ZAT port")
 	}
+	serviceType, err := normalizeServiceType(p.ServiceType)
+	if err != nil {
+		return nil, err
+	}
+	p.ServiceType = serviceType
+	p.Text = append([]string(nil), p.Text...)
 	logf := p.Logf
 	if logf == nil {
 		logf = func(string, ...any) {}
@@ -46,7 +52,7 @@ func Start(ctx context.Context, p Params) (*Advertiser, error) {
 	// The collision check browses from an ephemeral port, so it works even while
 	// avahi owns 5353. An unreadable LAN just means we take the preferred name
 	// without asking, which is the normal outcome on a home network.
-	taken, _ := TakenInstances(ctx)
+	taken, _ := takenInstances(ctx, p.ServiceType)
 	name := PickName(base, taken)
 	if name == "" {
 		return nil, fmt.Errorf("mdns: no free instance name for %q", base)

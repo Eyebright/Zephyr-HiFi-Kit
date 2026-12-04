@@ -8,6 +8,13 @@ import (
 	"github.com/miekg/dns"
 )
 
+// Bound retained state during a browse even if a peer floods distinct names.
+// hosts is bounded by srv; queried holds at most two keys per PTR instance.
+const (
+	maxCollectorInstances = 256
+	maxCollectorHosts     = 512
+)
+
 // collector folds mDNS responses into per-instance state. A browse sees packets in
 // no particular order: a responder may answer a PTR with the service records glued
 // on as additionals, or send the SRV/TXT/A later, and any record may be split over
@@ -22,14 +29,16 @@ type collector struct {
 	domain  string
 }
 
-func newCollector() *collector {
+func newCollector() *collector { return newServiceCollector(ServiceType) }
+
+func newServiceCollector(serviceType string) *collector {
 	return &collector{
 		names:   map[string]bool{},
 		srv:     map[string]*Entry{},
 		hosts:   map[string]string{},
 		addrs:   map[string]net.IP{},
 		queried: map[string]bool{},
-		svcType: ServiceName(),
+		svcType: serviceName(serviceType),
 		domain:  "." + Domain,
 	}
 }
@@ -48,7 +57,7 @@ func (c *collector) addMsg(m *dns.Msg) {
 			if !strings.EqualFold(rec.Hdr.Name, c.svcType) {
 				continue
 			}
-			if label, ok := c.instanceLabel(rec.Ptr); ok {
+			if label, ok := c.instanceLabel(rec.Ptr); ok && (c.names[label] || len(c.names) < maxCollectorInstances) {
 				c.names[label] = true
 			}
 		case *dns.SRV:
@@ -58,6 +67,9 @@ func (c *collector) addMsg(m *dns.Msg) {
 			}
 			host := strings.ToLower(rec.Target)
 			e := c.entry(label)
+			if e == nil {
+				continue
+			}
 			e.Host = strings.TrimSuffix(strings.TrimSuffix(host, "."), c.domain)
 			e.ZATPort = int(rec.Port)
 			c.hosts[label] = host
@@ -67,11 +79,14 @@ func (c *collector) addMsg(m *dns.Msg) {
 				continue
 			}
 			e := c.entry(label)
+			if e == nil {
+				continue
+			}
 			e.Text = rec.Txt
 			e.HTTPPort = TXTPort(rec.Txt, "http=", 0)
-			if e.ZATPort == 0 {
-				// Some stacks answer the TXT before the SRV has arrived; the port
-				// hint is enough to start a probe either way.
+			if e.ZATPort == 0 && c.svcType == ServiceName() {
+				// Preserve the audio TXT port fallback. Agents must supply a real,
+				// non-zero SRV port rather than a TXT hint.
 				e.ZATPort = TXTPort(rec.Txt, "port=", 0)
 			}
 		case *dns.A:
@@ -81,17 +96,20 @@ func (c *collector) addMsg(m *dns.Msg) {
 			if !strings.HasSuffix(name, c.domain+".") {
 				continue
 			}
-			if _, ok := c.addrs[name]; !ok {
+			if _, ok := c.addrs[name]; !ok && len(c.addrs) < maxCollectorHosts {
 				c.addrs[name] = rec.A
 			}
 		}
 	}
 }
 
-// entry returns the mutable record for an instance label.
+// entry returns mutable instance state, or nil when the cache is full.
 func (c *collector) entry(label string) *Entry {
 	if e, ok := c.srv[label]; ok {
 		return e
+	}
+	if len(c.srv) >= maxCollectorInstances {
+		return nil
 	}
 	e := &Entry{Instance: label}
 	c.srv[label] = e
@@ -106,16 +124,12 @@ func (c *collector) records(m *dns.Msg) []dns.RR {
 	return append(out, m.Extra...)
 }
 
-// instanceLabel maps "<label>._zephyr-audio._tcp.local." to "label". Anything
+// instanceLabel maps "<label>.<service type>.local." to "label". Anything
 // deeper, shallower, or of another service is not ours. Wire names are fully
 // qualified, so the root dot goes first.
 func (c *collector) instanceLabel(name string) (string, bool) {
 	lower := strings.TrimSuffix(strings.ToLower(name), ".")
-	rest, ok := strings.CutSuffix(lower, c.domain) // drop ".local"
-	if !ok {
-		return "", false
-	}
-	rest, ok = strings.CutSuffix(rest, "."+ServiceType)
+	rest, ok := strings.CutSuffix(lower, "."+strings.TrimSuffix(c.svcType, "."))
 	if !ok {
 		return "", false
 	}
@@ -170,7 +184,7 @@ func (c *collector) followUp() []dns.Question {
 				continue
 			}
 			c.queried["srv:"+label] = true
-			name := label + "." + ServiceName()
+			name := label + "." + c.svcType
 			out = append(out, question(name, dns.TypeSRV), question(name, dns.TypeTXT))
 		case c.hosts[label] != "" && c.addrs[c.hosts[label]] == nil:
 			if c.queried["a:"+label] {
