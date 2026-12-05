@@ -235,6 +235,9 @@ func (a *API) routes() {
 	a.public("POST /api/v1/nodes/register", a.registerNode)
 	a.adminScope("POST /api/v1/nodes/restore", a.restoreNode)
 	a.playScope("GET /api/v1/nodes", a.listNodes)
+	// The console map's one aggregate read. Administrator tier because it carries the
+	// full node rows; a play session keeps using the endpoints its own tier exposes.
+	a.adminScope("GET /api/v1/topology", a.topology)
 	a.adminScope("GET /api/v1/nodes/{id}", a.getNode)
 	a.adminScope("PATCH /api/v1/nodes/{id}", a.patchNode)
 	a.adminScope("DELETE /api/v1/nodes/{id}", a.deleteNode)

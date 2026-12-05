@@ -127,11 +127,12 @@ func projectNodesForPlay(ns []domain.Node) []playNodeView {
 	return out
 }
 
-func (a *API) listNodes(w http.ResponseWriter, r *http.Request) {
+// fleetNodes is the node table with the synthetic local node prepended, so a host that
+// has audio output of its own appears in the fleet the console draws.
+func (a *API) fleetNodes() ([]domain.Node, error) {
 	ns, err := a.nodes.List()
 	if err != nil {
-		fail(w, err)
-		return
+		return nil, err
 	}
 	if a.zat != nil && a.zat.LocalAudioAvailable() {
 		if local, err := a.nodes.Get(node.LocalNodeID); err == nil {
@@ -143,6 +144,15 @@ func (a *API) listNodes(w http.ResponseWriter, r *http.Request) {
 			}
 			ns = append([]domain.Node{local}, ns...)
 		}
+	}
+	return ns, nil
+}
+
+func (a *API) listNodes(w http.ResponseWriter, r *http.Request) {
+	ns, err := a.fleetNodes()
+	if err != nil {
+		fail(w, err)
+		return
 	}
 	if a.requestScope(r) == scopePlay {
 		writeJSON(w, http.StatusOK, projectNodesForPlay(ns))

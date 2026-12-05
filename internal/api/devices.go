@@ -13,10 +13,21 @@ import (
 // report, so the console can render activation and naming controls.
 func (a *API) nodeDevices(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	rows, err := a.nodes.Devices(id)
+	out, err := a.deviceRows(id)
 	if err != nil {
 		writeServiceError(w, http.StatusNotFound, err)
 		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"devices": out, "local": id == node.LocalNodeID})
+}
+
+// deviceRows merges one node's stored outputs with its live agent report. The per-node
+// endpoint and the topology aggregate share it so the two can never disagree about what
+// "present" or "online" meant on a given refresh.
+func (a *API) deviceRows(id string) ([]map[string]any, error) {
+	rows, err := a.nodes.Devices(id)
+	if err != nil {
+		return nil, err
 	}
 	var st zatserver.PlayStatus
 	if a.zat != nil {
@@ -43,7 +54,7 @@ func (a *API) nodeDevices(w http.ResponseWriter, r *http.Request) {
 			"dsp_enabled": d.DSPEnabled, "dsd_mode": d.DSDMode, "local": id == node.LocalNodeID,
 		})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"devices": out, "local": id == node.LocalNodeID})
+	return out, nil
 }
 
 func (a *API) setNodeDeviceDSDMode(w http.ResponseWriter, r *http.Request) {
