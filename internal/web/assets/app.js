@@ -479,7 +479,7 @@ function shellFor(v) {
   // The 播放设备 page carries both halves: the output chooser a phone needs, and the
   // terminal workspace that manages every node and device. The topology map renders over
   // them and reuses the same data, so it must not add a third read.
-  if (v === "devices") return (typeof shellTopology === "function" ? shellTopology() : "") + (typeof shellControllerDevices === "function" ? shellControllerDevices() : "") + shellNodes();
+  if (v === "devices") return (typeof shellTopology === "function" ? shellTopology() : "") + shellNodes();
   return ({ overview: shellOverview, library: shellLibrary, catalog: shellCatalog, keys: shellKeys, audit: shellAudit }[v] || shellOverview)();
 }
 async function refreshFor(v, silent) {
@@ -1059,7 +1059,6 @@ function paintPlayerBar() {
     vol.setAttribute("aria-valuetext", appN(Number(vol.value) / 100, { style: "percent" }));
   }
   paintDeviceMenu("pb", key, !PB.loaded || PB.devicesError || !PB.devices.length);
-  if (typeof paintControllerDevices === "function") paintControllerDevices();
 }
 function playerBarBeginRange(el) {
   if (el.disabled) return;
@@ -5475,7 +5474,7 @@ function onKey(e) {
 function paintSearch() {
   const v = S.view;
   if (v === "overview") { paintOvRecent(); paintOvAlbums(); paintOvPlaylists(); }
-  else if (v === "devices") { paintControllerDevices(); if (typeof paintTerminalSearch === "function") paintTerminalSearch(); }
+  else if (v === "devices") { if (typeof paintTopology === "function") paintTopology(); if (typeof paintTerminalSearch === "function") paintTerminalSearch(); }
   else if (v === "library") libraryBrowserSearch(S.search);
   else if (v === "catalog" || (v === "settings" && SETTINGS.section === "packages")) { paintApps(); paintBoms(); }
   else if (v === "audit") paintAudit();

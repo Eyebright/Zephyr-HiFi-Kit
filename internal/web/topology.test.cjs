@@ -29,7 +29,7 @@ function element(extra = {}) {
   return el;
 }
 
-function harness() {
+function harness(opts = {}) {
   const elements = new Map();
   for (const id of ["terminal-center", "tc-access", "tc-errors", "tc-discovery", "tc-workspace", "nd-chips", "nd-bulk", "nd-table", "tc-seats", "tc-task-filters", "tc-task-list", "tc-task-pages", "drawer-root", "modal-root"]) {
     elements.set("#" + id, element());
@@ -95,6 +95,9 @@ function harness() {
   vm.createContext(context);
   for (const file of ["i18n.js", "i18n-app.js", "i18n-features.js", "i18n-errors.js", "app.js", "controller.js"]) vm.runInContext(fs.readFileSync(path.join(assets, file), "utf8"), context);
   vm.runInContext(fs.readFileSync(path.join(assets, "terminal-center.js"), "utf8"), context);
+  // Preferences are read while the module initialises, so a "returning user" harness has to seed
+  // storage before topology.js runs.
+  Object.assign(h.storage, opts.storage || {});
   vm.runInContext(fs.readFileSync(path.join(assets, "topology.js"), "utf8"), context);
   vm.runInContext(`req = (method, route, opts) => __api(method, route, opts && opts.body ? JSON.parse(opts.body) : undefined);
     toast = __toast; S.view = 'devices';
@@ -133,16 +136,34 @@ function harness() {
   return h;
 }
 
-test("the devices page mounts the topology above the two halves it replaces", async () => {
+test("the devices page is one topology block plus the list workspace, never a second device picker", async () => {
   const h = harness();
   const shell = h.run("shellFor('devices')");
   assert.match(shell, /class="tp-root" data-tp-mode=/, "the map renders first");
-  assert.ok(shell.indexOf("tp-root") < shell.indexOf("controller-devices"), "the map precedes the chooser so the sibling selector can hide it");
-  assert.ok(shell.indexOf("controller-devices") < shell.indexOf('id="terminal-center"'), "the workspace stays mounted as the list view");
-  assert.match(css, /\.tp-root\[data-tp-mode="map"\] ~ \.controller-devices \{ display: none; \}/);
-  assert.match(css, /\.tp-root\[data-tp-mode="map"\] ~ #terminal-center \{ display: none; \}/);
-  assert.match(css, /\.tp-root\[data-tp-mode="list"\] \{ display: none; \}/, "list mode hands the page back to the existing halves");
+  assert.ok(shell.indexOf("tp-root") < shell.indexOf('id="terminal-center"'), "the workspace stays mounted as the list view");
+  assert.equal(shell.indexOf("controller-devices"), -1, "the duplicated phone chooser is gone from the shell");
+  assert.equal((shell.match(/data-node-id=/g) || []).length, 0, "the shell itself lists no devices; paint does");
+  assert.match(css, /\.tp-root\[data-tp-mode="map"\] ~ #terminal-center \{ display: none; \}/, "the map replaces the list");
+  assert.match(css, /\.tp-root\[data-tp-mode="list"\] \.tp-stage, \.tp-root\[data-tp-mode="list"\] \.tp-offline \{ display: none; \}/, "list mode hides the map, not the header");
+  assert.equal(css.includes('.tp-root[data-tp-mode="list"] {'), false, "the whole block is never hidden, or list mode has no way back");
   assert.deepEqual(h.routes(), [], "mounting the shell must not read anything");
+});
+
+test("the 拓扑/列表 switch stays in the header in both modes and remembers the choice", async () => {
+  const h = harness();
+  await h.load();
+  const bar = () => h.root.querySelector(".tp-bar").innerHTML;
+  assert.match(bar(), /data-act="tp-mode" data-mode="list"/);
+  assert.match(bar(), /data-act="tp-mode" data-mode="map"[^>]*aria-pressed="true"/);
+  h.run("ACT['tp-mode']({ mode: 'list' })");
+  assert.match(bar(), /data-act="tp-mode" data-mode="map"[^>]*aria-pressed="false"/, "the map button is still there to switch back");
+  assert.match(bar(), /data-act="tp-mode" data-mode="list"[^>]*aria-pressed="true"/);
+  assert.match(bar(), /播放设备/, "list mode titles the page after the devices, not the map");
+  assert.equal(h.storage["zephyr-topology-mode"], "list", "the choice survives a reload");
+  const fresh = harness({ storage: { "zephyr-topology-mode": "list" } });
+  assert.equal(fresh.run("TOPO.mode"), "list", "a returning user lands where they left off");
+  assert.match(fresh.run("shellFor('devices')"), /data-tp-mode="list"/);
+  assert.match(fresh.run("shellFor('devices')"), /data-act="tp-mode" data-mode="map"/);
 });
 
 test("the map draws server, online terminals and their mounted outputs", async () => {
@@ -428,6 +449,57 @@ test("toggling the view mode repaints the map and leaves the workspace mounted",
   assert.ok(h.elements.get("#terminal-center"), "the workspace element is never unmounted");
 });
 
+test("the list view opens each terminal's outputs once instead of adding another fold", async () => {
+  const h = harness();
+  await h.load();
+  assert.deepEqual(Array.from(h.run("TC.expanded")), [], "the map never needs the row strips");
+  h.run("ACT['tp-mode']({ mode: 'list' })");
+  assert.equal(h.run("JSON.stringify(Array.from(TC.expanded).sort())"), '["local","n1","n2","n3"]');
+  assert.match(h.run("nodeRow(S.nodes[1])"), /aria-expanded="true"/, "the outputs are already on screen");
+  await h.run("ACT['tc-dev-expand']({ id: 'n1' })");
+  await h.run("refreshDevicesView()");
+  assert.equal(h.run("TC.expanded.has('n1')"), false, "collapsing a row by hand is not undone by the next poll");
+});
+
+test("a narrow screen gets the tree: terminals fold open and an output opens the bottom sheet", async () => {
+  const h = harness();
+  await h.load();
+  assert.match(h.run("tpNodeMarkup(S.nodes[1])"), /data-open="yes"/, "a wide screen always shows the outputs");
+  h.run('window.matchMedia = q => ({ matches: String(q).includes("720px") });');
+  const folded = h.run("tpNodeMarkup(S.nodes[1])");
+  assert.match(folded, /data-open="no"/);
+  assert.match(folded, /aria-expanded="false"/, "the fold is announced to screen readers");
+  assert.match(folded, /class="tp-node-fold"/);
+  assert.equal(h.root.dataset.tpSheet, "no", "nothing is open until the user taps an output");
+  await h.run("ACT['tp-select']({ id: 'n1' })");
+  assert.match(h.run("tpNodeMarkup(S.nodes[1])"), /data-open="yes"/, "the first tap on a terminal is its fold");
+  await h.run("ACT['tp-select']({ id: 'n1', key: 'n1::dac' })");
+  assert.equal(h.root.dataset.tpSheet, "yes");
+  assert.match(h.run("tpDetailMarkup()"), /data-act="tp-close"/, "the sheet carries its own dismiss control");
+  await h.run("ACT['tp-close']()");
+  assert.equal(h.root.dataset.tpSheet, "no");
+  assert.equal(h.run("TOPO.device"), "");
+  assert.equal(h.run("TOPO.selected"), "n1", "closing the sheet keeps the terminal selected");
+  assert.match(h.run("tpNodeMarkup(S.nodes[1])"), /data-open="yes"/, "the output list does not fold away under the sheet");
+});
+
+test("terminal and output labels are escaped and management stays out of a non-admin session", async () => {
+  const h = harness();
+  h.authenticated = false;
+  await h.load();
+  h.run(`S.nodes[1].alias = '<img src=x onerror=alert(1)>';
+    S.nodes[1].group = '<script>bad()</script>';
+    S.nodeDevs.n1[0].name = '<b>bold</b> DAC';
+    TC.discovery.items = [{ id: 'd1', ip: '<img src=x onerror=alert(1)>', fingerprint: 'aa' }];`);
+  const html = h.run("tpMapMarkup()");
+  assert.doesNotMatch(html, /<img src=x/, "a hostile alias never becomes markup");
+  assert.doesNotMatch(html, /<script>bad/, "a hostile group label never becomes markup");
+  assert.ok(html.includes("&lt;img src=x onerror=alert(1)&gt;"), "the label is still shown, as text");
+  assert.ok(html.includes("&lt;b&gt;bold&lt;/b&gt; DAC"), "output names go through the same escape");
+  assert.doesNotMatch(html, /data-act="tc-discovery-claim"|data-act="tc-discovery-ignore"/, "a phone session sees no claiming buttons");
+  assert.equal(h.routes().filter(r => r.startsWith("POST") || r.startsWith("DELETE")).length, 0);
+});
+
 test("the audio chain is one bezier per visible terminal, animated only when motion is allowed", async () => {
   const h = harness();
   await h.load();
@@ -446,6 +518,39 @@ test("the audio chain is one bezier per visible terminal, animated only when mot
   h.parts.stage.rect = { left: 0, top: 0, width: 0, height: 0 };
   h.run("tpDrawLinks(tpRoot())");
   assert.equal(h.parts.svg.innerHTML, "", "a collapsed stage draws nothing");
+});
+
+test("a poll that only ticks the heartbeat reuses the cards and patches the counter in place", async () => {
+  const h = harness();
+  await h.load();
+  assert.match(h.run("tpNodeMarkup(S.nodes[1])"), /class="tp-ago" data-ago="\d+"/, "the counter is a slot, not markup text");
+  const first = h.parts.map.innerHTML;
+  assert.ok(first.length);
+  h.parts.map.innerHTML = "sentinel";
+  await h.run("paintTopology()");
+  assert.equal(h.parts.map.innerHTML, "sentinel", "the 4 s cycle must not rebuild cards whose state is unchanged");
+  const ago = String(Math.floor(Date.now() / 1000) - 20);
+  const cell = element({ dataset: { ago } });
+  const blank = element({ dataset: { ago: "" } });
+  h.root.all = { "[data-ago]": [cell, blank] };
+  h.run("paintTopology()");
+  assert.equal(cell.textContent, h.run("tcAgo(" + ago + ")"));
+  assert.equal(blank.textContent, "", "an unreported terminal is left with the fallback already in its markup");
+});
+
+test("a poll that changes nothing does not restart the link animation", async () => {
+  const h = harness();
+  await h.load();
+  const card = (state, rect) => element({ rect, dataset: { state } });
+  h.parts.stage.all = { ".tp-node[data-link]": [card("online", { left: 320, top: 90, width: 280, height: 180 })] };
+  h.run("tpDrawLinks(tpRoot())");
+  assert.equal((h.parts.svg.innerHTML.match(/<path/g) || []).length, 1);
+  h.parts.svg.innerHTML = "sentinel";
+  h.run("tpDrawLinks(tpRoot())");
+  assert.equal(h.parts.svg.innerHTML, "sentinel", "identical geometry is never re-assigned, so the dash phase survives the 4 s cycle");
+  h.parts.stage.all = { ".tp-node[data-link]": [card("online", { left: 120, top: 90, width: 280, height: 180 })] };
+  h.run("tpDrawLinks(tpRoot())");
+  assert.match(h.parts.svg.innerHTML, /<path/, "moved cards are reconnected");
 });
 
 test("painting the topology is scoped to the devices view and to map mode", async () => {

@@ -31,38 +31,6 @@ function controllerNav() {
   root.innerHTML = items.map(([label, target, glyph]) => `<button type="button" data-act="controller-nav" data-target="${target}"${S.view === target ? ' aria-current="page"' : ""}>${icon(glyph, 19)}<span>${esc(controllerT(label))}</span></button>`).join("");
   if (focused) root.querySelector(`[data-target="${focused}"]`)?.focus();
 }
-function shellControllerDevices() {
-  return `<section class="controller-devices"><div class="page-head"><h1>${icon("speaker", 20)} ${esc(controllerT("devices"))}</h1><button type="button" class="btn" data-act="controller-refresh">${icon("refresh", 16)} ${esc(controllerT("refresh"))}</button></div><p class="txt-muted">${esc(controllerT("deviceHint"))}</p><p class="controller-server">${esc(controllerT("server"))} · ${esc(SERVER_BASE || location.origin)}</p><div id="controller-devices-list" aria-live="polite"></div></section>`;
-}
-async function refreshControllerDevices() {
-  PB.nodesAt = 0;
-  await refreshPlayerBar();
-  paintControllerDevices();
-}
-function paintControllerDevices() {
-  const root = $("#controller-devices-list");
-  if (!root || S.view !== "devices") return;
-  const failed = PB.devicesError || PB.nodesError;
-  let html = "";
-  if (!PB.loaded) html = empty("refresh", controllerT("loading"));
-  else if (failed) html = `<div class="banner warn" role="status">${esc(controllerT("failed"))}</div>`;
-  else {
-    const nodes = [...PB.nodes];
-    for (const d of PB.registry) if (!nodes.some(n => n.node_id === d.node_id)) nodes.push({ node_id: d.node_id, alias: d.node_id, status: d.online ? "online" : "offline" });
-    html = nodes.filter(n => hit(n.alias, n.hostname, n.node_id, ...PB.registry.filter(d => d.node_id === n.node_id).map(d => playbackDeviceLabel(d)))).map(n => {
-      const devices = PB.registry.filter(d => d.node_id === n.node_id);
-      return `<article class="card controller-device"><div class="controller-device-head"><h2>${esc(n.alias || n.hostname || n.node_id)}</h2>${statusBadge(n.status)}${n.authorized === undefined ? "" : authBadge(n)}</div>${devices.length ? devices.map(d => {
-        const key = playbackDeviceKey(d), available = !!availablePlaybackDevice(key), selected = key === PB.deviceKey;
-        return `<div class="controller-output"><div><strong>${esc(playbackDeviceLabel(d))}</strong><span>${esc(d.hw || "")} · ${esc(available ? selected ? playbackTargetStatus(key) : I18n.t("features.online") : controllerT("unavailable"))}</span></div><button type="button" class="btn ${selected ? "primary" : "ghost"}" data-act="controller-device" data-device-key="${esc(key)}" aria-pressed="${selected}"${available ? "" : " disabled"}>${esc(controllerT(selected ? "current" : "select"))}</button></div>`;
-      }).join("") : `<p class="txt-muted">${esc(controllerT("noOutput"))}</p>`}</article>`;
-    }).join("") || empty("speaker", controllerT(nodes.length ? "noMatches" : "noDevices"));
-  }
-  if (root.dataset.markup !== html) {
-    const focused = root.contains(document.activeElement) ? document.activeElement.dataset.deviceKey : "";
-    root.innerHTML = html; root.dataset.markup = html;
-    if (focused) Array.from(root.querySelectorAll("button")).find(b => b.dataset.deviceKey === focused && !b.disabled)?.focus({ preventScroll: true });
-  }
-}
 function controllerCast() {
   openLibraryTab("tracks");
   toast(controllerT("castHint"), "info");
@@ -74,22 +42,8 @@ Object.assign(ACT, {
     if (ds.target === "library") return openLibraryTab("albums");
     setView(ds.target === "devices" ? "devices" : "overview");
   },
-  "controller-refresh": () => refreshControllerDevices(),
-  "controller-device": async ds => {
-    if (!requirePlaybackDevice(ds.deviceKey)) return;
-    await selectPlayerBar(ds.deviceKey);
-    paintControllerDevices();
-  },
   "controller-cast": () => controllerCast()
 });
-document.addEventListener("language-changed", () => {
-  controllerNav();
-  if (S.view !== "devices") return;
-  const head = document.querySelector("#view .controller-devices");
-  if (head) {
-    const holder = document.createElement("div");
-    holder.innerHTML = shellControllerDevices();
-    if (holder.firstElementChild) head.replaceWith(holder.firstElementChild);
-  }
-  paintControllerDevices();
-});
+// The phone nav labels are the only controller-owned chrome left in the shell; the device
+// page itself belongs to the topology view.
+document.addEventListener("language-changed", () => controllerNav());

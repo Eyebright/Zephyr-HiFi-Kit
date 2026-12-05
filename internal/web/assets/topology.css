@@ -85,19 +85,39 @@
 .tp-detail .kv { grid-template-columns: minmax(0, 108px) minmax(0, 1fr); }
 .tp-hint { font-size: 11.5px; color: var(--muted); }
 .tp-empty { display: flex; flex-direction: column; gap: 10px; align-items: center; justify-content: center; padding: 28px 16px; border: 1px dashed var(--line); border-radius: var(--r-md); color: var(--muted); text-align: center; }
-/* The map carries the output choices, so the phone-style chooser list stays out of the way. */
-.tp-root[data-tp-mode="map"] ~ .controller-devices { display: none; }
+/* One header bar serves both modes, so switching never leaves the page without a way back. */
 .tp-root[data-tp-mode="map"] ~ #terminal-center { display: none; }
-.tp-root[data-tp-mode="list"] { display: none; }
+.tp-root[data-tp-mode="list"] .tp-stage, .tp-root[data-tp-mode="list"] .tp-offline { display: none; }
+.tp-root[data-tp-mode="list"] ~ #terminal-center { animation: tp-in .16s ease; }
+@media (prefers-reduced-motion: no-preference) {
+.tp-stage { animation: tp-in .16s ease; }
+.tp-node, .tp-dev, .tp-card, .tp-offchip, .tp-dev-body, .tp-node-title { transition: border-color .18s, background-color .18s, opacity .18s, transform .18s, box-shadow .18s; }
+.tp-node:hover, .tp-card:hover { border-color: rgba(var(--amber-rgb),.42); transform: translateY(-1px); }
+.tp-dev:hover { background: rgba(var(--amber-rgb),.05); }
+.tp-node[data-open="yes"] .tp-node-fold svg { transform: rotate(90deg); }
+.tp-node-fold svg { transition: transform .18s ease; }
+}
+@keyframes tp-in { from { opacity: 0; transform: translateY(4px); } }
+.tp-node-fold { display: none; margin-left: auto; color: var(--faint); }
+.tp-close { margin-left: auto; }
 @media (max-width: 900px) {
 .tp-stage { grid-template-columns: minmax(0, 1fr); }
 .tp-detail { position: static; max-height: none; }
 .tp-links { display: none; }
 }
 @media (max-width: 720px) {
-/* Narrow screens keep the chooser they already know until the touch layout lands. */
-.tp-root[data-tp-mode="map"] ~ .controller-devices { display: block; }
+/* Narrow screens get the same information as a vertical tree: server, then terminal cards whose
+   outputs fold open, then a bottom sheet for the output the user tapped. */
+.tp-modes .btn { min-height: 44px; }
+.tp-legend { display: none; }
+.tp-nodes { grid-template-columns: minmax(0, 1fr); }
+.tp-node-fold { display: inline-flex; }
+.tp-node[data-open="no"] .tp-node-devs, .tp-node[data-open="no"] .tp-node-acts { display: none; }
+.tp-detail { position: fixed; left: 0; right: 0; bottom: 0; top: auto; max-height: 74vh; overflow: auto; border-radius: var(--r-lg) var(--r-lg) 0 0; box-shadow: var(--shadow); transform: translateY(102%); opacity: 0; pointer-events: none; transition: transform .2s ease, opacity .2s ease; z-index: 40; }
+.tp-root[data-tp-sheet="yes"] .tp-detail { transform: none; opacity: 1; pointer-events: auto; }
 }
 @media (prefers-reduced-motion: reduce) {
 .tp-node[data-state="playing"] .tp-node-title::after { animation: none; }
+.tp-node, .tp-dev, .tp-card, .tp-offchip, .tp-dev-body, .tp-node-title, .tp-detail, .tp-node-fold svg { transition: none; }
+.tp-stage, .tp-root[data-tp-mode="list"] ~ #terminal-center { animation: none; }
 }

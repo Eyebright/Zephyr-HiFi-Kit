@@ -1,13 +1,4 @@
 #controller-nav { display: none; }
-.controller-server { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; margin: 12px 0 20px; }
-.controller-device { margin-bottom: 12px; }
-.controller-device-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-.controller-device-head h2 { flex: 1 1 180px; margin: 0; font-size: 17px; overflow-wrap: anywhere; }
-.controller-output { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 14px; margin-top: 14px; border-top: 1px solid var(--line); }
-.controller-output > div { min-width: 0; }
-.controller-output strong, .controller-output span { display: block; overflow-wrap: anywhere; }
-.controller-output span { color: var(--muted); font-size: 12px; margin-top: 5px; }
-.controller-output .btn { flex: none; min-height: 44px; }
 #controller-install-root { margin-bottom: 12px; }
 #controller-install-root button { min-height: 44px; }
 #controller-install-root p { color: var(--muted); font-size: 12px; line-height: 1.6; }
@@ -50,7 +41,6 @@
   .modal { max-height: calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); }
   .modal-foot { flex-wrap: wrap; }
   .modal-foot .btn, .tp-node { min-height: 44px; }
-  .controller-devices .page-head { flex-wrap: wrap; }
 }
 @media (max-height: 500px) and (max-width: 980px) {
   .player-bar { position: static; margin: 8px; }

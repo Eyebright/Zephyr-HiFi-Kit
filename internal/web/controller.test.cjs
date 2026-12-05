@@ -43,33 +43,3 @@ test("all cover rendering and direct downloads use the configured base", () => {
   const h = harness("https://music.example");
   assert.match(h.run('coverArt("a", "b", "thumb", 22, "abc")'), /src="https:\/\/music.example\/api\/v1\/covers\/abc\//);
 });
-test("device list escapes labels, distinguishes offline outputs and never exposes management", () => {
-  const h = harness();
-  const root = { dataset: {}, innerHTML: "", contains: () => false };
-  h.elements.set("#controller-devices-list", root);
-  h.run(`S.view="devices"; PB.loaded=true; PB.nodes=[{node_id:"n",alias:"<img onerror=alert(1)>",status:"online",authorized:true}];
-    PB.registry=[{device_key:"n::default",node_id:"n",hw:"default",name:"Living room",present:true,online:true,enabled:true},
-      {device_key:"n::usb",node_id:"n",hw:"usb",name:"Offline DAC",present:true,online:false,enabled:true}];
-    PB.devices=[PB.registry[0]]; PB.deviceKey="n::default"; paintControllerDevices();`);
-  assert.match(root.innerHTML, /&lt;img onerror=alert\(1\)&gt;/);
-  assert.match(root.innerHTML, /已授权/);
-  assert.doesNotMatch(root.innerHTML, /未授权/);
-  h.run('PB.nodes[0].authorized=false;paintControllerDevices()');
-  assert.match(root.innerHTML, /未授权/);
-  assert.match(root.innerHTML, /aria-pressed="true"/);
-  assert.match(root.innerHTML, /data-device-key="n::usb"[^>]+ disabled/);
-  assert.doesNotMatch(root.innerHTML, /data-act="(?:settings|tc-|node-delete|authorize)/);
-  h.run('S.search="nonexistent";paintControllerDevices()');
-  assert.match(root.innerHTML, /没有匹配的设备/);
-  h.run('PB.devicesError=true;paintControllerDevices()');
-  assert.match(root.innerHTML, /无法读取设备状态/);
-  assert.doesNotMatch(root.innerHTML, /data-act="controller-device"/);
-});
-test("empty devices and no-output terminals are honest states", () => {
-  const h = harness(), root = { dataset: {}, innerHTML: "", contains: () => false };
-  h.elements.set("#controller-devices-list", root);
-  h.run('S.view="devices"; PB.loaded=true; paintControllerDevices()');
-  assert.match(root.innerHTML, /尚无播放设备/);
-  h.run('PB.nodes=[{node_id:"n",alias:"Terminal",status:"offline"}];paintControllerDevices()');
-  assert.match(root.innerHTML, /尚无可用音频输出/);
-});
