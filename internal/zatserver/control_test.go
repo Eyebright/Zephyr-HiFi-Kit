@@ -39,7 +39,10 @@ type ctrlOpts struct {
 	outputRate    int
 	rejectRates   map[int]bool
 	rejectSetup   func(zat.Setup) bool
-	statusPTS     *atomic.Uint64
+	// silentSetup acknowledges nothing for the SETUPs it selects, which is how a
+	// terminal that is still busy (or deaf) looks to the server.
+	silentSetup func(zat.Setup) bool
+	statusPTS   *atomic.Uint64
 	persistent    bool
 	deviceUpdates <-chan []zat.ALSADevice
 }
@@ -137,6 +140,10 @@ func runCtrlEndpointOpts(t *testing.T, addr, nodeID, secret string, opts ctrlOpt
 			sid = su.SessionID
 			paused = false
 			mu.Unlock()
+			if opts.silentSetup != nil && opts.silentSetup(su) {
+				events <- ctrlEvent{typ: zat.TypeSetup, setup: su}
+				continue
+			}
 			ok := !opts.rejectRates[su.Rate] && (opts.rejectSetup == nil || !opts.rejectSetup(su))
 			detail := ""
 			if !ok {

@@ -904,12 +904,22 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 	if ps.ctx.Err() != nil {
 		return abort(errSuperseded)
 	}
+	// A timeout says nothing about what the terminal can do. At a queue boundary it
+	// is still tearing down the previous session, and its own stop/drain/open budget
+	// can overrun this wait; treating the silence as incapability drops DoP (or
+	// resamples PCM) for a track the DAC is perfectly able to play. Put one identical
+	// SETUP on the wire before entering the fallback ladder.
+	if !track.MQA && errors.Is(ackErr, errSetupTimeout) {
+		ack, ackErr = s.awaitSetup(e, ps, setup, ctx)
+		slog.Info("zat play setup retry", "node", nodeID, "track", trackID, "ok", ack.OK, "bit_perfect", ack.BitPerfect, "err", ackErr)
+	}
 	if ackErr == nil && ack.OK && (!(track.MQA || dop) || ack.BitPerfect) {
 		ps.bitPerfect = ack.BitPerfect
 	} else if track.MQA {
 		return abort(setupFailure(ack, ackErr))
 	} else {
 		firstFailure := setupFailure(ack, ackErr)
+		dsdRequested := dop
 		convertToPCM := func(rate int) error {
 			if ps.ctx.Err() != nil {
 				return errSuperseded
@@ -978,7 +988,15 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 			}
 			return abort(fmt.Errorf("终端 SETUP 失败（%v），服务端 PCM 回退失败：%w", firstFailure, fallbackErr))
 		}
-		slog.Info("zat pcm fallback ready", "node", nodeID, "track", trackID, "rate", ps.rate, "channels", ps.channels, "format", ps.format)
+		// Losing a DSD/DoP session is audible in the worst way (the DAC hears a
+		// different stream), so it must be visible in the log with the reason that
+		// forced the ladder. Plain PCM renegotiation stays at INFO.
+		level := slog.LevelInfo
+		if dsdRequested {
+			level = slog.LevelWarn
+		}
+		slog.Log(ctx, level, "zat pcm fallback ready", "node", nodeID, "track", trackID, "rate", ps.rate,
+			"channels", ps.channels, "format", ps.format, "dsd", dsdRequested, "reason", firstFailure)
 	}
 
 	startSamples := uint64(0)
@@ -1232,8 +1250,8 @@ func (s *Server) awaitSetup(e *endpoint, ps *playState, setup zat.Setup, ctx con
 		return ack, nil
 	case <-ps.ctx.Done():
 		return zat.SetupAck{}, errSuperseded
-	case <-time.After(8 * time.Second):
-		return zat.SetupAck{}, errors.New("终端 SETUP 超时")
+	case <-time.After(setupWait):
+		return zat.SetupAck{}, errSetupTimeout
 	case <-ctx.Done():
 		return zat.SetupAck{}, ctx.Err()
 	}
@@ -1244,6 +1262,16 @@ func (s *Server) awaitSetup(e *endpoint, ps *playState, setup zat.Setup, ctx con
 // races a user click, not a terminal fault, so the play path must stop quietly
 // instead of retrying with another SETUP.
 var errSuperseded = errors.New("播放被新请求取代")
+
+// errSetupTimeout marks a SETUP whose acknowledgement never arrived. The play path
+// gets one identical retry for it because the terminal may simply have been busy,
+// unlike an explicit refusal, which is a real capability statement.
+var errSetupTimeout = errors.New("终端 SETUP 超时")
+
+// setupWait bounds one SETUP acknowledgement wait. A var so the timeout-driven
+// negotiation paths stay testable without an eight-second suite; production keeps
+// the 8s budget that covers the terminal's stop/drain/open sequence.
+var setupWait = 8 * time.Second
 
 func setupFailure(ack zat.SetupAck, err error) error {
 	if err != nil {
@@ -1315,8 +1343,8 @@ func (s *Server) reSetup(e *endpoint, ps *playState, track library.Track, target
 		e.mu.Unlock()
 	case <-ps.ctx.Done():
 		return ps.ctx.Err()
-	case <-time.After(8 * time.Second):
-		return errors.New("终端 SETUP 超时")
+	case <-time.After(setupWait):
+		return errSetupTimeout
 	}
 	if err := e.control(zat.TypePlay, zat.Play{SessionID: ps.sessionID, StartPTS: target}); err != nil {
 		return err
