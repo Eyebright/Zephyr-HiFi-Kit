@@ -297,7 +297,7 @@
     if (bgmCredit) bgmCredit.innerHTML = creditHtml();
     if (sndBtn) sndBtn.title = T("Sound master switch: mute everything in one click", "声音总开关：一键静音全部声音", "聲音總開關：一鍵靜音全部聲音")
       + " · " + (bgmOn
-        ? T("background music", "背景音乐", "背景音樂") + "《" + trackName() + "》"
+        ? T("background music “", "背景音乐《", "背景音樂《") + trackName() + T("”", "》", "》")
         : T("background music off", "背景音乐已关闭", "背景音樂已關閉"));
   }
   Audio2.onstate = function (running) {
