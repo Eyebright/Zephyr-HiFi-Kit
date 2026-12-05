@@ -12,7 +12,6 @@ const SETTINGS_I18N_ENTRIES = {
   "软件包与源": ["軟體套件與來源", "Packages & sources"],
   "备份与维护": ["備份與維護", "Backup & maintenance"],
   "关于我们": ["關於我們", "About"],
-  "产品介绍、服务端版本与自升级、许可与第三方实现来源": ["產品介紹、伺服器版本與自我更新、授權條款與第三方實作來源", "Product information, server version and updates, licensing and component origins"],
   "请先在设置页解锁管理员；只读浏览不受影响。": ["請先在設定頁解鎖管理員；唯讀瀏覽不受影響。", "Unlock administrator access in Settings first. Read-only browsing remains available."],
   "请先解锁管理员": ["請先解鎖管理員", "Unlock administrator access first"],
   "设置": ["設定", "Settings"],

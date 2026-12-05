@@ -106,7 +106,6 @@ I18n.register("app", {
   "m064": ["返回","返回","Back"],
   "m065": ["主页","主頁","Home"],
   "m066": ["音乐库","音樂庫","Music library"],
-  "m067": ["音频设备","音訊裝置","Audio devices"],
   "m068": ["操作日志","操作日誌","Activity log"],
   "m069": ["设置","設定","Settings"],
   "m070": ["加载失败：","載入失敗：","Failed to load: "],

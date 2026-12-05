@@ -178,7 +178,6 @@ I18n.register("features", {
   favEmpty: ["还没有收藏，播放时点亮爱心或收藏整张专辑。", "尚無收藏，請在播放時點選愛心或收藏整張專輯。", "No favorites yet. Tap the heart during playback or save an entire album."],
   favNoPlayable: ["收藏仍保留，但当前没有可播放文件", "收藏仍保留，但目前沒有可播放的檔案", "Favorite retained, but no playable files are currently available"],
   favReadTrackFailed: ["无法读取收藏曲目", "無法讀取收藏曲目", "Could not load the favorite track"],
-  tcTitle: ["音频设备", "音訊裝置", "Audio devices"],
   tcSubtitle: ["管理播放终端与每台设备的激活、命名、DSD 与均衡。", "管理播放終端與每臺裝置的啟用、命名、DSD 與均衡。", "Manage playback terminals and per-device activation, naming, DSD and EQ."],
   tcLocalPlayback: ["服务端本机播放", "伺服器本機播放", "Server-local playback"],
   tcLocalNote: ["使用服务端系统默认输出；不支持远程终端管理。", "使用伺服器系統預設輸出；不支援遠端終端管理。", "Uses the server's system default output; remote terminal management is unavailable."],
