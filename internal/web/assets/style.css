@@ -543,11 +543,15 @@ img.cover.lb-art, img.cover.big {
 .btn.pc-play { width: 34px; height: 34px; padding: 0; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; }
 /* Full player console */
 .ply-meta { width: min(100%, 620px); min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; margin-block-end: auto; }
-.ply-heading { width: 100%; display: flex; align-items: flex-start; gap: 12px; min-width: 0; }
-.ply-heading-text { flex: 1; min-width: 0; }
-.ply-fav { display: flex; align-items: flex-start; justify-content: flex-end; flex: none; }
+/* The favourite button shares the heading cell rather than taking a lane beside the text: as a
+   flex sibling it shortened the column, so the title and artist centred left of the cover. */
+.ply-heading { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; }
+.ply-heading-text { grid-area: 1 / 1; min-width: 0; }
+.ply-fav { grid-area: 1 / 1; display: flex; align-items: flex-start; align-self: start; justify-content: flex-end; justify-self: end; }
 .ply-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: clamp(24px, 2.5vw, 38px); line-height: 1.16; font-weight: 750; letter-spacing: -.02em; }
-.ply-artist { margin-top: 5px; font-size: clamp(14px, 1.3vw, 17px); color: var(--muted); }
+/* Symmetric because the artist line never wraps: equal side padding keeps its centre on the
+   cover's axis while stopping the ellipsis tail from sliding under the overlaid favourite. */
+.ply-artist { margin-top: 5px; padding-inline: var(--ply-fav-clear, 26px); font-size: clamp(14px, 1.3vw, 17px); color: var(--muted); }
 .ply-album { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--faint); min-width: 0; }
 .ply-tags { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
 .ply-tag { display: inline-flex; align-items: baseline; gap: 5px; max-width: 100%; padding: 4px 8px; border: 1px solid var(--soft); border-radius: 999px; background: rgba(var(--white-rgb),.025); color: var(--muted); font-size: 11px; }
@@ -720,7 +724,7 @@ img.cover.lb-art, img.cover.big {
 .player-bar-text { min-width: 0; flex: 1 1 auto; }
 .player-bar-title { font-size: 14px; font-weight: 600; text-align: center; }
 .player-bar-sub { color: var(--muted); font-size: 11px; text-align: center; }
-.player-bar-state { color: var(--gold); font-size: 10px; text-align: center; }
+.player-bar-state { color: var(--gold); font-size: 10px; }
 .pb-transport-block { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--soft); }
 .player-bar-transport { display: flex; gap: 8px; align-items: center; flex: none; }
 .player-bar-transport .btn:not(.pc-play) { width: 34px; height: 34px; padding: 0; }

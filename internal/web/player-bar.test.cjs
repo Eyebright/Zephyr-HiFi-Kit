@@ -813,12 +813,19 @@ test("the wide console scrolls the cover column instead of spilling onto the doc
   assert.match(split, /\.ply-now \{[^}]*overflow-y: auto[^}]*overscroll-behavior: contain/, "a tall cover-plus-information column scrolls on its own");
 });
 
-test("the dock centres its whole information column over the already centred row", async t => {
+test("the dock centres the track name and artist in its already centred row", async t => {
   const css = fs.readFileSync(path.join(assets, "style.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
   assert.match(css, /\.player-bar-text \{[^}]*flex: 1 1 auto/, "the information column spans the row, so centring is visible instead of hugging the text");
   assert.match(css, /\.player-bar-title \{[^}]*text-align: center/, "the track name reads centred like the console does");
   assert.match(css, /\.player-bar-sub \{[^}]*text-align: center/, "the artist line follows it");
-  assert.match(css, /\.player-bar-state \{[^}]*text-align: center/, "and the status line keeps the column on one axis");
+});
+
+test("the console puts its title and artist on the cover's axis, not beside the favourite", async t => {
+  const css = fs.readFileSync(path.join(assets, "style.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  assert.match(css, /\.ply-heading \{[^}]*display: grid[^}]*grid-template-columns: minmax\(0, 1fr\)/, "the heading is one column, so the favourite cannot steal a lane from the text");
+  assert.match(css, /\.ply-heading-text \{[^}]*grid-area: 1 \/ 1/, "the title and artist own that whole column and centre on it");
+  assert.match(css, /\.ply-fav \{[^}]*grid-area: 1 \/ 1[^}]*justify-self: end/, "the heart keeps its right-edge place as an overlay instead of a sibling box");
+  assert.match(css, /\.ply-artist \{[^}]*padding-inline: var\(--ply-fav-clear/, "the one line that cannot wrap gets symmetric clearance, so its centre does not move");
 });
 
 test("an idle console plays the current queue entry and an empty queue keeps transport disabled", async t => {
