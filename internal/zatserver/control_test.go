@@ -637,6 +637,71 @@ func testDSDDoPStrictPath(t *testing.T, device string) {
 	_ = h.srv.Stop(nodeID)
 }
 
+// A queued DSD album must stay on the DoP path when the server advances to the
+// next track on its own: an auto-advance that silently renegotiates the track as
+// converted PCM loses bit-perfect playback without telling anyone.
+func TestDSDDoPSurvivesQueueAutoAdvance(t *testing.T) {
+	h := setup(t)
+	nodeID, secret := h.register(t, "ep-dop-advance", true)
+	const device = "hw:0,0"
+	if _, err := h.st.DB.Exec(`UPDATE nodes SET dac_device=? WHERE node_id=?`, device, nodeID); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.nodes.SetDeviceEnabled(nodeID, device, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.nodes.SetDeviceDSDMode(nodeID, device, "dop"); err != nil {
+		t.Fatal(err)
+	}
+	m, err := h.lib.AddMount(library.AddMountRequest{Host: "nas", Share: "music"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := t.TempDir()
+	if _, err := h.st.DB.Exec(`UPDATE mounts SET target=?,status='mounted' WHERE id=?`, target, m.ID); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(target, "DSD")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeTestDSF(t, filepath.Join(dir, "one.dsf"))
+	writeTestDSF(t, filepath.Join(dir, "two.dsf"))
+	if _, err := h.lib.Scan(context.Background(), m.ID); err != nil {
+		t.Fatal(err)
+	}
+	tracks, err := h.lib.ListTracks(m.ID)
+	if err != nil || len(tracks) != 2 {
+		t.Fatalf("scan dsd pair: %v len=%d", err, len(tracks))
+	}
+	ready := make(chan struct{}, 1)
+	events := make(chan ctrlEvent, 512)
+	go runCtrlEndpointOpts(t, h.srv.Addr(), nodeID, secret, ctrlOpts{caps: zat.Caps{MaxChannels: 2, DoP: true, ALSADevices: []string{device}, ALSADeviceInfo: []zat.ALSADevice{{HW: device, Name: "Test DAC"}}}, bitPerfect: true, persistent: true}, ready, events)
+	<-ready
+	if err := h.srv.SetQueue(nodeID, []string{tracks[0].ID, tracks[1].ID}, 0); err != nil {
+		t.Fatalf("set queue: %v", err)
+	}
+	if _, err := h.srv.QueueJump(context.Background(), nodeID, 0); err != nil {
+		t.Fatalf("jump: %v", err)
+	}
+	first := waitEvent(t, events, zat.TypeSetup, 5*time.Second)
+	if first.setup.TrackID != tracks[0].ID || !first.setup.DoP {
+		t.Fatalf("first setup = %+v", first.setup)
+	}
+	second := waitEvent(t, events, zat.TypeSetup, 20*time.Second)
+	if second.setup.TrackID != tracks[1].ID {
+		t.Fatalf("auto-advance played %s want %s", second.setup.TrackID, tracks[1].ID)
+	}
+	if !second.setup.DoP || second.setup.DSDRate != 2822400 || second.setup.Rate != 176400 {
+		t.Fatalf("auto-advance lost DoP: %+v", second.setup)
+	}
+	st, err := h.srv.Status(nodeID)
+	if err != nil || !st.DoP || st.Converted {
+		t.Fatalf("DoP status after auto-advance = %+v err=%v", st, err)
+	}
+	_ = h.srv.Stop(nodeID)
+}
+
 func TestDSDRequiresDoPCapability(t *testing.T) {
 	h := setup(t)
 	nodeID, secret := h.register(t, "ep-dop-2", true)
