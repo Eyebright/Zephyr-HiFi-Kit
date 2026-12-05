@@ -9,6 +9,35 @@ Newest first; version numbers match Git tags and GitHub Releases.
 - 三段号标签（`v0.87.1`、`v0.87.2` …）= 安卓热修：只重建并发布 `Zephyr-HiFi-Kit-terminal-<版本>.apk`，服务端与终端沿用上一完整版；打标签前须把该版本同时写入 `agent/internal/androidcore/core.go` 与 `android/app/build.gradle.kts`，CI 会校验；发布后把 `docs/index.html`、`docs/zh.html` 的 APK 下载行改到新补丁号。安卓条目以 `## 0.87.1 — 安卓 …` 形式追加在本文件顶部。
 - 智能体播放插件（`plugins/hifihub-player`）随完整发布分发：`Zephyr-HiFi-Kit-mcp-plugin-<版本>-{windows-amd64,linux-amd64,linux-arm64}.zip`，插件自身保持独立 0.1.x 版本。
 
+## 0.91 — 2026-12-05
+
+**中文**
+
+- 功能面就是 0.90，本版只额外带两项改动，0.90 那条目里的描述原样适用，不再重复一遍。
+- **为什么记为 0.91 而不是 0.90.1**：发布流水线把三段号标签判定为「只重建并发布 APK」的安卓热修线（`.github/workflows/ci.yml` 的 `meta` 作业，约定见本文件顶部）。若按 `v0.90.1` 打标签，Release 里不会有任何服务端产物，一个改了网页与协议的补丁版就没有可下载的包。因此改用两段号走完整发布线，`v0.90` 标签与其 Release 保持原样、不删除。
+- **协议正式切换为 GNU AGPL-3.0**：由 PolyForm Noncommercial 1.0.0 改为 AGPL-3.0，完整条文见 `LICENSE`。协议改动落在 `v0.90` 标签之后的 `main`（`9a6b07c`），本版是第一个按 AGPL-3.0 发布的版本；`v0.90` 及更早版本仍按其发布时的协议，已经取得的副本条款不变。第三方组件继续遵循各自许可，依赖中除 BSD / MIT / Apache-2.0 / Unlicense 外只有一项 MPL-2.0（`hashicorp/golang-lru`，仅存在于测试依赖图，不参与任何二进制链接）。
+- **窄屏输出行的触摸高度**：`<720px` 的拓扑树里，输出设备行与行内按钮加上 `min-height: 44px`。实测原高 37.6px，低于端到端套件的 44px 触摸目标下限；断言本身未放宽，宽屏与 720px 以上布局不变（`1454af3`）。
+- **端到端套件跟随设备页新结构**：设备选择相关的断言从旧的终端中心钩子迁到拓扑钩子（模式切换、终端卡、输出行、`pb-device-pick`、`data-state` / `aria-pressed`），覆盖意图一条不减；设备图同时接收聚合读与逐终端回落读的模拟输出（`a97c4b7`、`df6ca0d`、`e7ccd43`）。
+- **边界不变**：`signature_mode=enforce`、播放门控、路由分层的默认拒绝、自签证书模型与 CSP `frame-ancestors 'none'` / `X-Frame-Options: DENY` 均未削弱；没有新增鉴权开关，也没有改动旧终端的明文回落路径。
+
+**English**
+
+- The feature set is 0.90's; this release adds two changes and the 0.90 entry above describes everything else.
+- **Why 0.91 and not 0.90.1**: the pipeline treats a three-segment tag as an Android-only hotfix line (the `meta` job in `.github/workflows/ci.yml`; see the convention at the top of this file). A `v0.90.1` tag would therefore publish a Release with no server artifact at all — impossible for a patch that changes the web console and the license. So the patch ships as a two-segment release on the full line, and the `v0.90` tag and its release stay exactly as they are.
+- **The license becomes GNU AGPL-3.0**, replacing PolyForm Noncommercial 1.0.0 (full text in `LICENSE`). The change landed on `main` after the `v0.90` tag (`9a6b07c`) and 0.91 is the first release published under it; `v0.90` and earlier keep the terms they were released with, and copies already received are unaffected. Third-party components keep their own licenses — the only non-BSD/MIT/Apache-2.0/Unlicense entry in the dependency set is MPL-2.0 (`hashicorp/golang-lru`), reachable only through a test dependency graph and linked into no binary.
+- **Mobile output rows are thumb-sized**: in the <720px tree each output row and its button now carry `min-height: 44px`. They measured 37.6px against the end-to-end suite's 44px touch-target floor, which was kept as-is rather than relaxed; wide layouts are unchanged (`1454af3`).
+- **The end-to-end suite follows the device page** onto its new hooks (mode switch, terminal cards, output rows, `pb-device-pick`, `data-state` / `aria-pressed`) without dropping a single coverage intent, and the map now receives the mocked outputs on both the aggregate read and the per-terminal fallback (`a97c4b7`, `df6ca0d`, `e7ccd43`).
+- **Nothing was relaxed**: `signature_mode=enforce`, the play gate, deny-by-default route tiers, the self-signed certificate model and CSP `frame-ancestors 'none'` / `X-Frame-Options: DENY` all stand, with no new authentication switch and no change to the legacy plaintext terminal path.
+
+### 推荐与升级注意事项 / Upgrade notes
+
+- **从 0.90 升级到 0.91 只需替换二进制**：本版只改了一条窄屏 CSS 与版本字符串，`hifihub.db`、`settings-admin.json`、曲库索引与播放授权文件都不需要迁移；回滚 = 把 0.90 的可执行文件放回原位并重启。从 0.90 之前的版本升级仍建议全新安装并先备份数据目录（0.90 重做了「播放设备」页，指向旧页面结构的说明与截图会失效）。
+- **`v0.90` 已被 `v0.91` 取代**：0.90 的标签与 Release 不删除、不改写，仍可下载，但日常使用请取 0.91——它是第一个按 AGPL-3.0 发布、且窄屏输出行达到 44px 的版本。
+- **协议**：自 0.91 起适用 GNU AGPL-3.0。它允许商业使用与再分发，附加条件是把修改后的程序通过网络提供给他人使用时，同时提供对应完整源码并保留版权与许可声明。0.90 及更早副本仍按各自发布时的协议（0.88–0.89 为 PolyForm Noncommercial 1.0.0，0.87 及更早为 MIT）。
+- **局域网访问建议用 `http://<主机地址>:8080`**：8443 的叶证书是自签的，SAN 只覆盖 `localhost`、主机名与主机自身 IP，不含 `.local` 名称，浏览器首次访问必然提示一次；这是自签体系的既定行为，不是本版回归。mDNS 组播在部分路由器/AP 下不通时，终端回落网段扫描与签名的 `/api/v1/discover`，人工访问控制台请直接使用 IP。
+- **仍未验证的两项**：真实窄屏手机上的像素观感（本版以端到端套件的 44px 断言验证，未在实机截图核对）；终端重连与 ZAT 的 TLS 版本需要实机通电后回归——本轮验证环境的 5 台真实终端全部离线，只有服务端本机音频在线。待确认终端的「添加 / 忽略」仍标注 beta，首次接入新终端请保留指纹核对。
+- Moving from 0.90 is a binary swap: one narrow-screen CSS rule plus the version string, so the database, administrator settings, library index and play grants need no migration, and rollback is putting the 0.90 executable back. **`v0.90` is superseded by `v0.91`** — its tag and release stay published and downloadable, but 0.91 is the one to use, being the first release under AGPL-3.0 and the first whose mobile output rows reach 44px. Prefer `http://<host>:8080` on a LAN because the self-signed 8443 leaf carries no `.local` name. Still unverified: the pixel result on a real narrow phone (asserted at 44px in the suite, not screenshotted on hardware) and terminal reconnect with its TLS version, since all five real terminals were offline in the verification environment and only the server's own output was reachable.
+
 ## 0.90 — 2026-12-05
 
 **中文**
