@@ -124,7 +124,14 @@ func (s *Server) serveTLS(ctx context.Context, conn net.Conn, br *bufio.Reader) 
 		_ = tc.Close()
 		return nil, fmt.Errorf("handshake: %w", err)
 	}
-	if err := tc.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
+	// The handshake window armed both directions, so release the write half before the
+	// HELLO window starts: a plaintext session is bounded on reads only, and an endpoint
+	// that stopped being writable seconds after connecting can play nothing at all.
+	if err := tc.SetWriteDeadline(time.Time{}); err != nil {
+		_ = tc.Close()
+		return nil, fmt.Errorf("hello window: %w", err)
+	}
+	if err := tc.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
 		_ = tc.Close()
 		return nil, fmt.Errorf("hello deadline: %w", err)
 	}

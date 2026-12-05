@@ -1,6 +1,7 @@
 package zatserver
 
 import (
+	"bufio"
 	"bytes"
 	"crypto/tls"
 	"errors"
@@ -253,6 +254,84 @@ func TestSniffClassification(t *testing.T) {
 	go func() { _, _ = e.Write([]byte("junk")) }()
 	if _, _, err := (&Server{}).upgrade(t.Context(), f); err == nil {
 		t.Fatal("unexpected first bytes accepted")
+	}
+}
+
+// deadlineConn records the deadlines a socket was handed, because a live endpoint's
+// deadlines are invisible from the outside: the only way to prove a session stays
+// writable is to look at what the upgrade left armed.
+type deadlineConn struct {
+	net.Conn
+	readAt, writeAt time.Time
+}
+
+func (c *deadlineConn) SetDeadline(t time.Time) error {
+	if err := c.Conn.SetDeadline(t); err != nil {
+		return err
+	}
+	c.readAt, c.writeAt = t, t
+	return nil
+}
+
+func (c *deadlineConn) SetReadDeadline(t time.Time) error {
+	if err := c.Conn.SetReadDeadline(t); err != nil {
+		return err
+	}
+	c.readAt = t
+	return nil
+}
+
+func (c *deadlineConn) SetWriteDeadline(t time.Time) error {
+	if err := c.Conn.SetWriteDeadline(t); err != nil {
+		return err
+	}
+	c.writeAt = t
+	return nil
+}
+
+// TestTLSUpgradeLeavesTheEndpointWritable pins the asymmetry that a plaintext session
+// never has to worry about: the handshake window bounds both directions, so unless the
+// write half is released when the HELLO window starts, every control frame after those
+// seconds fails with a stale deadline and the terminal can never be told to play.
+func TestTLSUpgradeLeavesTheEndpointWritable(t *testing.T) {
+	h, _ := policyHarness(t, zat.TLSRequire)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	client, err := net.Dial("tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	raw, err := ln.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+
+	br := bufio.NewReaderSize(raw, sniffBufferSize)
+	cli := tls.Client(client, &tls.Config{MinVersion: tls.VersionTLS13, ServerName: "localhost", InsecureSkipVerify: true})
+	done := make(chan error, 1)
+	go func() { done <- cli.HandshakeContext(t.Context()) }()
+	if _, err := br.Peek(sniffBytes); err != nil {
+		t.Fatal(err)
+	}
+	spy := &deadlineConn{Conn: raw}
+	wire, err := h.srv.serveTLS(t.Context(), spy, br)
+	if err != nil {
+		t.Fatalf("serveTLS: %v", err)
+	}
+	defer wire.Close()
+	if err := <-done; err != nil {
+		t.Fatalf("client handshake: %v", err)
+	}
+	if !spy.writeAt.IsZero() {
+		t.Fatalf("authenticated endpoint keeps a write deadline: %v", spy.writeAt)
+	}
+	if spy.readAt.IsZero() {
+		t.Fatal("the HELLO read window was dropped along with it")
 	}
 }
 
