@@ -732,6 +732,23 @@ test("an unchanged console poll leaves the clickable fields and their focus alon
   assert.ok(writes()[3] > before[3], "a changed field is repainted");
 });
 
+test("the console cover survives a queue row without a cover hash", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  const key = deviceKey("a");
+  h.plays[key] = { connected: true, playing: true, state: "playing", track_id: "song-a", title: "Live title", artist: "Live artist", album: "Live album", duration_ms: 180000, rate: 48000, pts: 480000, volume: 60, cover_hash: "status-cover" };
+  h.run(`S.tracks = []; PB.track = null; PB.trackID = ""`);
+  h.queues[key] = { tracks: [{ track_id: "song-a", duration_ms: 180000, cover_hash: null }], position: 0 };
+  await h.tick();
+  assert.match(h.el("ply-cover").innerHTML, /status-cover/, "a null hash on the row must not drop the art");
+  h.run(`S.tracks = [{ id: "song-a", cover_hash: "library-cover" }]`);
+  await h.tick();
+  assert.match(h.el("ply-cover").innerHTML, /library-cover/);
+  assert.doesNotMatch(h.el("ply-cover").innerHTML, /status-cover/, "the library row is the closer truth than the status");
+  const writes = h.el("ply-cover").htmlWrites;
+  await h.tick();
+  assert.equal(h.el("ply-cover").htmlWrites, writes, "an unchanged poll leaves the <img> node alone");
+});
+
 test("the console falls back to the library row when the live status omits year and genre", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
   const key = deviceKey("a");
