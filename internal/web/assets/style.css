@@ -456,11 +456,13 @@ select.inp option { background: var(--card); color: var(--text); }
   display: flex; align-items: center; gap: 10px; padding: 6px 8px;
   border: 1px solid var(--soft); border-radius: var(--r-sm); background: var(--surface);
 }
+.ply-queue .q-row { transition: opacity .12s ease; }
 .q-row.cur { border-color: rgba(var(--cyan-rgb),.45); background: rgba(var(--cyan-rgb),.08); }
 .q-row[data-connected="1"] { cursor: pointer; }
 .q-row[data-connected="1"]:hover { border-color: rgba(var(--cyan-rgb),.35); }
-.q-row.q-drag { border-color: rgba(var(--amber-rgb),.55); background: var(--raised); box-shadow: 0 12px 26px rgba(var(--black-rgb),.42); }
+.q-row.q-drag { position: relative; z-index: 3; border-color: rgba(var(--amber-rgb),.6); background: var(--raised); box-shadow: 0 14px 30px rgba(var(--black-rgb),.48); }
 .ply-queue.dragging { cursor: grabbing; user-select: none; }
+.ply-queue.dragging .q-row:not(.q-drag) { opacity: .72; }
 .q-idx {
   flex: none; width: 20px; display: flex; align-items: center; justify-content: center;
   color: var(--faint); font-size: 12px;

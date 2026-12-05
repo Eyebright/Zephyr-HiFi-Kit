@@ -4083,7 +4083,7 @@ async function queueAfter(deviceKey) {
 }
 
 /* ================= PLAYER CONSOLE ================= */
-const PLY = { deviceKey: "", nodeId: "", dragging: false, volDrag: false, addOpen: false, addTab: "tracks", addBusy: false, addSel: new Set(), addSearch: "", handoffOpen: false, handoffBusy: false, eqOpen: false, eq: null, eqSaveTimer: 0, qRange: { from: 0, to: 0 }, qRowH: 0, qCur: "", qData: null, qRaf: 0 };
+const PLY = { deviceKey: "", nodeId: "", dragging: false, volDrag: false, addOpen: false, addTab: "tracks", addBusy: false, addSel: new Set(), addSearch: "", handoffOpen: false, handoffBusy: false, eqOpen: false, eq: null, eqSaveTimer: 0, qRange: { from: 0, to: 0 }, qRowH: 0, qCur: "", qData: null, qRaf: 0, qHtml: "" };
 async function openPlayer(deviceKey) {
   PLY.dragging = false; PLY.volDrag = false; PLY.addOpen = false; PLY.addTab = "tracks"; PLY.addBusy = false; PLY.addSel = new Set(); PLY.addSearch = ""; PLY.handoffOpen = false; PLY.handoffBusy = false;
   PLY.qRange = { from: 0, to: 0 }; PLY.qRowH = 0; PLY.qCur = ""; PLY.qData = null;
@@ -4098,6 +4098,7 @@ async function openPlayer(deviceKey) {
   if (!S.playlists.length) { const pl = await api("GET", "/playlists").catch(() => []); S.playlists = Array.isArray(pl) ? pl : []; }
   if ($("#ply-body") !== root || PLY.deviceKey !== deviceKey) return;
   root.innerHTML = playerShell();
+  PLY.qHtml = "";
   const queueHost = $("#ply-qlist");
   if (queueHost && typeof queueHost.addEventListener === "function") {
     queueHost.addEventListener("scroll", () => {
@@ -4395,7 +4396,9 @@ function paintPlayerLive() {
   // the centering the user expects when the list first appears.
   const centerQueue = !!queueHost && curKey !== PLY.qCur;
   if (queueHost) PLY.qCur = curKey;
-  paintQueueViewport(queueHost, deviceKey, q, connected, centerQueue);
+  // While a drag owns the rows only the drag handler paints them; a poll landing in
+  // between would rebuild the nodes and cut the animation mid-flight.
+  if (queueHost && !QD.on) paintQueueViewport(queueHost, deviceKey, q, connected, centerQueue);
   paintEqToggle();
 }
 /* ---- sleep timer ---- */
@@ -4530,6 +4533,14 @@ function queueRowHeight(host) {
   const h = first.getBoundingClientRect().height;
   return Number.isFinite(h) && h > 0 ? h + Q_ROW_GAP : 0;
 }
+// The last painted window is remembered so an unchanged poll can keep the row nodes:
+// rebuilding them drops the DOM identity a double click needs and restarts a drag
+// animation on every second.
+function setQueueHTML(host, html) {
+  if (html === PLY.qHtml) return;
+  PLY.qHtml = html;
+  host.innerHTML = html;
+}
 function paintQueueViewport(host, deviceKey, state, connected, center, scrollOnly = false) {
   if (!host) return;
   const q = queueDragView(state) || {};
@@ -4538,7 +4549,7 @@ function paintQueueViewport(host, deviceKey, state, connected, center, scrollOnl
   if (!tracks.length) {
     PLY.qRange = { from: 0, to: 0 }; PLY.qRowH = 0;
     if (cnt) cnt.textContent = "(0)";
-    host.innerHTML = playerQueueList(deviceKey, q, connected);
+    setQueueHTML(host, playerQueueList(deviceKey, q, connected));
     if (typeof host.classList.toggle === "function") host.classList.toggle("fade", false);
     return;
   }
@@ -4562,7 +4573,7 @@ function paintQueueViewport(host, deviceKey, state, connected, center, scrollOnl
   // and centering must measure the viewport it will actually be shown in.
   if (cnt) cnt.textContent = (from > 0 || to < len) ? `(${appN(len)} · ${appN(from + 1)}–${appN(to)})` : `(${appN(len)})`;
   const keepTop = host.scrollTop || 0;
-  host.innerHTML = playerQueueList(deviceKey, q, connected, from, to);
+  setQueueHTML(host, playerQueueList(deviceKey, q, connected, from, to));
   const list = host.querySelector(".q-list");
   const paint = (pitch) => {
     if (list && typeof list.style.setProperty === "function") {
@@ -4602,8 +4613,9 @@ function onQueueDoubleClick(e) {
 }
 /* ---- queue row drag reorder ---- */
 const Q_HOLD_MS = 180, Q_MOVE_PX = 4, Q_EDGE_PX = 26, Q_EDGE_STEP = 24, Q_POLL_HOLD_MS = 2500;
+const Q_FLIP_MS = 140, Q_SETTLE_MS = 160, Q_EASE = "cubic-bezier(.2,.8,.2,1)", Q_LIFT_PX = 12;
 const QD = { armed: false, on: false, pointer: 0, idx: -1, at: 0, count: 0, y: 0, anchor: 0, pitch: 0,
-  touch: false, timer: 0, host: null, until: 0 };
+  touch: false, timer: 0, host: null, until: 0, ghost: null, raf: 0 };
 // The permutation is kept apart from the rows so the virtual list can paint any
 // window of it, and so a drag can be driven from pointer coordinates alone.
 function queueDragOrder() {
@@ -4618,10 +4630,100 @@ function queueDragView(q) {
   const order = queueDragOrder();
   return { ...q, tracks: order.map(i => tracks[i]), position: order.indexOf(q.position || 0), dragOrder: order };
 }
+// Flip the painted rows into `next`: the nodes stay alive, so a neighbour that changed
+// slot glides instead of teleporting. Without layout the move simply happens.
+function queueFlip(list, rows, next, from) {
+  for (const r of rows) if (r.style) { r.style.transition = "none"; r.style.transform = ""; }
+  const before = rows.map(r => Number(r.getBoundingClientRect().top));
+  for (let k = next.length - 1; k >= 0; k--) list.insertBefore(next[k], list.firstElementChild);
+  next.forEach((r, k) => {
+    if (r.classList && r.classList.contains("cur")) return;
+    const cell = typeof r.querySelector === "function" ? r.querySelector(".q-idx") : null;
+    if (cell) cell.textContent = String(from + k + 1);
+  });
+  const moved = [];
+  rows.forEach((r, k) => {
+    if (r === QD.ghost || !r.style) return;
+    const d = before[k] - Number(r.getBoundingClientRect().top);
+    if (!Number.isFinite(d) || Math.abs(d) < 0.5) return;
+    r.style.transform = `translateY(${d}px)`;
+    moved.push(r);
+  });
+  const play = () => { QD.raf = 0; for (const r of moved) { r.style.transition = `transform ${Q_FLIP_MS}ms ${Q_EASE}, opacity .12s ease`; r.style.transform = ""; } };
+  // Two moves in one frame must not leave the earlier play cancelling the newer invert.
+  if (!moved.length || typeof requestAnimationFrame !== "function") play();
+  else { if (QD.raf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(QD.raf); QD.raf = requestAnimationFrame(play); }
+}
+// A commit or a rebound turns the dragged permutation back into the stored order, so the
+// rows are re-numbered. `order` hands back the indexes a refused write never took.
+function queueIndexes(host, from, order) {
+  const rows = host && typeof host.querySelectorAll === "function" ? Array.prototype.slice.call(host.querySelectorAll(".q-row")) : [];
+  rows.forEach((r, k) => { if (r.dataset) r.dataset.idx = String(order ? order[from + k] : from + k); });
+}
+// Remember the frame the live rows now show: an unchanged poll then skips the write and the
+// rows keep the identity a double click and a running animation depend on.
+function queueRemember(deviceKey) {
+  PLY.qHtml = playerQueueList(deviceKey, S.nodeQueue[deviceKey] || {}, true, PLY.qRange.from || 0, PLY.qRange.to || 0);
+}
+// Fly the rows back to the stored order after a drag that never became a write.
+function queueFlipRestore(host) {
+  const list = host && typeof host.querySelector === "function" ? host.querySelector(".q-list") : null;
+  const rows = list && typeof list.querySelectorAll === "function" ? Array.prototype.slice.call(list.querySelectorAll(".q-row")) : [];
+  if (!list || typeof list.insertBefore !== "function" || rows.length < 2) return false;
+  queueFlip(list, rows, rows.slice().sort((a, b) => Number(a.dataset.idx) - Number(b.dataset.idx)), PLY.qRange.from || 0);
+  queueIndexes(host, PLY.qRange.from || 0);
+  queueRemember(PLY.deviceKey);
+  return true;
+}
+// The lifted row keeps its element so its offset can follow the pointer between slots;
+// a rebuild throws it away, so this always reads the live row back out of the list.
+function queueGhost(host) {
+  const rows = host && typeof host.querySelectorAll === "function" ? host.querySelectorAll(".q-row") : [];
+  QD.ghost = Array.prototype.filter.call(rows, r => Number(r.dataset.idx) === QD.idx)[0] || null;
+  if (QD.ghost && QD.ghost.classList) QD.ghost.classList.add("q-drag");
+  return QD.ghost;
+}
+// The row already occupies the slot it reached, so the transform only has to carry the
+// travel that did not fill a whole slot; that keeps pointer and row together.
+function queueLift(host, y) {
+  const g = queueGhost(host);
+  if (!g || !g.style || !QD.pitch) return;
+  const offset = y - QD.anchor - (QD.at - QD.idx) * QD.pitch - (QD.touch ? Q_LIFT_PX : 0);
+  g.style.transform = `translateY(${offset}px) scale(1.02)`;
+}
+function queueDragPaint(host) {
+  const view = queueDragView(S.nodeQueue[PLY.deviceKey] || {}) || {};
+  const list = typeof host.querySelector === "function" ? host.querySelector(".q-list") : null;
+  const rows = list && typeof list.querySelectorAll === "function" ? Array.prototype.slice.call(list.querySelectorAll(".q-row")) : [];
+  const from = PLY.qRange.from || 0, to = PLY.qRange.to || 0;
+  const html = playerQueueList(PLY.deviceKey, view, true, from, to);
+  const want = (view.dragOrder || []).slice(from, to);
+  const by = {};
+  for (const r of rows) by[Number(r.dataset.idx)] = r;
+  // Once the slot crosses the painted window there is nothing left to move, so let the
+  // virtual list rebuild the window around the drag and pick the lifted row back up.
+  if (!list || typeof list.insertBefore !== "function" || want.length !== rows.length || want.some(i => !by[i])) {
+    paintQueueViewport(host, PLY.deviceKey, S.nodeQueue[PLY.deviceKey] || {}, true, false);
+    queueGhost(host);
+    return;
+  }
+  // The nodes already show this frame, so only the memory of it is refreshed.
+  PLY.qHtml = html;
+  queueGhost(host);
+  queueFlip(list, rows, want.map(i => by[i]), from);
+}
 function queueDragRelease() {
   clearTimeout(QD.timer); QD.timer = 0;
+  const host = QD.host, ghost = QD.ghost;
   QD.armed = false; QD.on = false; QD.idx = -1; QD.count = 0; QD.pointer = 0;
-  const host = QD.host; QD.host = null;
+  QD.host = null; QD.ghost = null;
+  if (ghost && ghost.style && ghost.classList) {
+    // The row already sits in the slot it was dropped into, so only the leftover
+    // pointer offset has to glide home.
+    ghost.style.transition = `transform ${Q_SETTLE_MS}ms ${Q_EASE}`;
+    ghost.style.transform = "";
+    ghost.classList.remove("q-drag");
+  }
   if (!host) return;
   if (host.style && typeof host.style.setProperty === "function") host.style.setProperty("touch-action", "");
   if (host.classList && typeof host.classList.toggle === "function") host.classList.toggle("dragging", false);
@@ -4631,6 +4733,7 @@ function queueDragStart() {
   QD.on = true; QD.anchor = QD.y;
   const host = QD.host;
   if (!host) return;
+  queueGhost(host);
   // Touch gestures that were already scrolling must not steal the pointer once
   // the long press wins.
   if (host.style && typeof host.style.setProperty === "function") host.style.setProperty("touch-action", "none");
@@ -4694,23 +4797,26 @@ function onQueuePointerMove(e) {
     queueDragStart();
   }
   if (typeof e.preventDefault === "function") e.preventDefault();
-  const scrolled = queueDragEdge(y);
+  queueDragEdge(y);
   const at = Math.max(0, Math.min(QD.count - 1, QD.idx + Math.round((y - QD.anchor) / QD.pitch)));
-  if (at === QD.at && !scrolled) return;
-  QD.at = at;
-  paintQueueViewport(QD.host, PLY.deviceKey, S.nodeQueue[PLY.deviceKey] || {}, true, false);
+  if (at !== QD.at) {
+    QD.at = at;
+    queueDragPaint(QD.host);
+  }
+  queueLift(QD.host, y);
 }
 function onQueuePointerUp(e) {
   if (!QD.armed || (e && e.pointerId !== undefined && QD.pointer !== e.pointerId)) return;
   const order = QD.on ? queueDragOrder() : null;
   queueDragRelease();
+  // A press that never travelled is a click. Repainting here would rebuild the rows and
+  // the browser could no longer pair the two halves into a double click.
   if (order) queueDragCommit(order);
-  else paintPlayerLive();
 }
 function onQueuePointerCancel() {
-  const wasOn = QD.on;
+  const wasOn = QD.on, host = QD.host;
   queueDragRelease();
-  if (wasOn) paintPlayerLive();
+  if (wasOn && !queueFlipRestore(host)) paintPlayerLive();
 }
 async function queueDragCommit(order) {
   const deviceKey = PLY.deviceKey, q = S.nodeQueue[deviceKey];
@@ -4721,12 +4827,24 @@ async function queueDragCommit(order) {
   const position = order.indexOf(q.position || 0);
   S.nodeQueue[deviceKey] = { ...q, tracks: order.map(i => tracks[i]), position };
   QD.until = Date.now() + Q_POLL_HOLD_MS;
+  // The rows already sit in the committed order, so hand them the new indexes and remember
+  // that frame; a repaint would rebuild them and cut the settle glide in half.
+  queueIndexes($("#ply-qlist"), PLY.qRange.from || 0);
+  queueRemember(deviceKey);
   paintPlayerLive();
   try {
     const r = await api("PUT", `/nodes/${enc(target.id)}/queue`, { track_ids: order.map(i => tracks[i].track_id), position, device_key: deviceKey });
     // The write answers with the stored queue, so polling may take over again.
     if (r && Array.isArray(r.tracks)) { S.nodeQueue[deviceKey] = r; QD.until = 0; }
-  } catch (e) { toast(e.message, "err"); QD.until = 0; }
+  } catch (e) {
+    toast(e.message, "err");
+    S.nodeQueue[deviceKey] = q;
+    QD.until = 0;
+    // Hand the rows their old indexes and fly them back instead of painting over them, so
+    // the refusal reads as a rebound.
+    queueIndexes($("#ply-qlist"), PLY.qRange.from || 0, order);
+    if (queueFlipRestore($("#ply-qlist"))) return;
+  }
   if (PLY.deviceKey === deviceKey) paintPlayerLive();
 }
 

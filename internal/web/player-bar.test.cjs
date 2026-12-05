@@ -74,6 +74,15 @@ function makeDOM() {
       }
     }
     get firstElementChild() { return this.children[0] || null; }
+    appendChild(node) { this.insertBefore(node, null); return node; }
+    insertBefore(node, ref) {
+      if (!node || node === ref) return node;
+      if (node.parentElement) node.parentElement.children.splice(node.parentElement.children.indexOf(node), 1);
+      const at = ref ? this.children.indexOf(ref) : -1;
+      if (at < 0) this.children.push(node); else this.children.splice(at, 0, node);
+      node.parentElement = this;
+      return node;
+    }
     get isConnected() { return this === document || !!this.parentElement?.isConnected; }
     contains(el) { return el === this || this.children.some(c => c.contains(el)); }
     matches(selector) {
@@ -1185,6 +1194,94 @@ test("a touch row needs the long press and shuffle mode refuses the drag", async
   assert.equal(h.calls.filter(c => c.method === "PUT").length, 0, "shuffle keeps the stored order");
   assert.equal(h.run("QD.armed"), false);
   assert.ok(h.actions.some(a => a[1] === "warn"), "shuffle explains why nothing moved");
+});
+
+test("a press that never travels keeps the row a double click depends on", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  const host = h.el("ply-qlist"), rows = () => host.querySelectorAll(".q-row");
+  const row = rows()[1], writes = host.htmlWrites;
+  h.run(`(function () {
+    var target = $('#ply-qlist').querySelectorAll('.q-row')[1];
+    onQueuePointerDown({ pointerId: 41, pointerType: "mouse", button: 0, clientY: 300, target: target, preventDefault: function () {} });
+    QD.pitch = 50;
+    onQueuePointerMove({ pointerId: 41, pointerType: "mouse", clientY: 302, preventDefault: function () {} });
+    onQueuePointerUp({ pointerId: 41, pointerType: "mouse" });
+  })()`);
+  await flush();
+  assert.equal(h.run("QD.armed"), false);
+  assert.equal(h.calls.filter(c => c.method === "PUT").length, 0, "a press that never moved never reorders");
+  await h.tick();
+  assert.equal(host.htmlWrites, writes, "a landing poll leaves the queue rows alone");
+  assert.equal(rows()[1], row, "the row keeps the identity the double click needs");
+  await h.run(`onQueueDoubleClick({target: $('#ply-qlist').querySelectorAll('.q-row')[1].querySelector('.q-title'), preventDefault(){}})`);
+  assert.deepEqual(h.posts().at(-1), { method: "POST", route: deviceRoute("a", "queue/jump"), body: { index: 1 } });
+});
+
+test("a drag glides the live rows and hands the committed order to the same nodes", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  const key = deviceKey("a");
+  h.queues[key] = { tracks: [{ track_id: "song-a" }, { track_id: "song-b" }, { track_id: "song-c" }], position: 2 };
+  await h.tick();
+  const host = h.el("ply-qlist"), rows = () => host.querySelectorAll(".q-row");
+  const lifted = rows()[0], writes = host.htmlWrites;
+  h.run(`(function () {
+    var target = $('#ply-qlist').querySelectorAll('.q-row').filter(function (el) { return el.dataset.idx === "0"; })[0];
+    onQueuePointerDown({ pointerId: 43, pointerType: "mouse", button: 0, clientY: 300, target: target, preventDefault: function () {} });
+    QD.pitch = 50; QD.y = 300; QD.anchor = 300;
+    onQueuePointerMove({ pointerId: 43, pointerType: "mouse", clientY: 350, preventDefault: function () {} });
+  })()`);
+  assert.equal(host.htmlWrites, writes, "the neighbours give way by moving, not by a rebuild");
+  assert.equal(rows()[1], lifted, "the dragged row keeps its element");
+  assert.equal(dragPaint(h), "1,0,2", "the painted slots follow the drag");
+  assert.equal(dragMarked(h, 0), true, "the lifted row is marked");
+  assert.equal(rows()[0].classList.contains("q-drag"), false, "only one row is lifted");
+  h.run(`onQueuePointerMove({ pointerId: 43, pointerType: "mouse", clientY: 368, preventDefault: function () {} })`);
+  assert.equal(dragPaint(h), "1,0,2", "travel shorter than a row does not change the slots");
+  assert.equal(rows()[1].style.transform, "translateY(18px) scale(1.02)", "the row follows the leftover pointer travel");
+  h.run(`onQueuePointerUp({ pointerId: 43, pointerType: "mouse" })`);
+  await flush();
+  assert.equal(rows()[1].style.transition, "transform 160ms cubic-bezier(.2,.8,.2,1)", "the released row glides into its slot");
+  assert.equal(rows()[1].style.transform, "", "nothing is left pinned to the pointer");
+  assert.equal(rows()[1].classList.contains("q-drag"), false, "the row stops being lifted once dropped");
+  assert.equal(host.htmlWrites, writes, "the committed order keeps the very same rows");
+  assert.equal(dragPaint(h), "0,1,2", "the rows carry the indexes they now live at");
+  assert.deepEqual(queueIds(h), ["song-b", "song-a", "song-c"]);
+});
+
+test("a poll landing mid-drag cannot rebuild the rows the pointer is holding", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  const key = deviceKey("a");
+  h.queues[key] = { tracks: [{ track_id: "song-a" }, { track_id: "song-b" }, { track_id: "song-c" }], position: 0 };
+  await h.tick();
+  const host = h.el("ply-qlist"), rows = () => host.querySelectorAll(".q-row");
+  const lifted = rows()[0];
+  const seen = [];
+  await dragRow(h, 1, { idx: 0, mid: async () => {
+    const writes = host.htmlWrites;
+    h.queues[key] = { tracks: [{ track_id: "song-c" }, { track_id: "song-a" }, { track_id: "song-b" }], position: 0 };
+    await h.tick();
+    seen.push([host.htmlWrites === writes, rows()[1] === lifted, dragPaint(h)]);
+  } });
+  assert.deepEqual(seen, [[true, true, "1,0,2"]], "the rows survive the tick untouched");
+  assert.deepEqual(queueIds(h), ["song-b", "song-a", "song-c"]);
+});
+
+test("a refused queue write rebounds the rows onto the stored order", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  const key = deviceKey("a");
+  h.queues[key] = { tracks: [{ track_id: "song-a" }, { track_id: "song-b" }, { track_id: "song-c" }], position: 0 };
+  await h.tick();
+  const host = h.el("ply-qlist"), rows = () => host.querySelectorAll(".q-row");
+  const lifted = rows()[0];
+  h.override = method => { if (method === "PUT") throw new Error("queue locked"); };
+  await dragRow(h, 2, { idx: 0, pointer: 47 });
+  h.override = null;
+  assert.deepEqual(queueIds(h), ["song-a", "song-b", "song-c"], "the optimistic order is rolled back");
+  assert.equal(dragPaint(h), "0,1,2", "the rows fly back to the stored indexes");
+  assert.equal(rows()[0], lifted, "the rebound row is the same element");
+  assert.ok(h.actions.some(a => a[0] === "queue locked" && a[1] === "err"), "the refusal is explained");
+  await h.tick(3000);
+  assert.equal(dragPaint(h), "0,1,2", "polling shows the stored order again");
 });
 
 test("add tracks toggle reflects panel expansion through repaints and language changes", async t => {
