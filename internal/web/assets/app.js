@@ -477,8 +477,9 @@ function viewErrorCard(e) {
 function shellFor(v) {
   if (v === "settings") return shellSettings();
   // The 播放设备 page carries both halves: the output chooser a phone needs, and the
-  // terminal workspace that manages every node and device.
-  if (v === "devices") return (typeof shellControllerDevices === "function" ? shellControllerDevices() : "") + shellNodes();
+  // terminal workspace that manages every node and device. The topology map renders over
+  // them and reuses the same data, so it must not add a third read.
+  if (v === "devices") return (typeof shellTopology === "function" ? shellTopology() : "") + (typeof shellControllerDevices === "function" ? shellControllerDevices() : "") + shellNodes();
   return ({ overview: shellOverview, library: shellLibrary, catalog: shellCatalog, keys: shellKeys, audit: shellAudit }[v] || shellOverview)();
 }
 async function refreshFor(v, silent) {

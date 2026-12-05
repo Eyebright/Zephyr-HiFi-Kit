@@ -203,6 +203,7 @@ function paintTerminalCenter() {
   if (errors) errors.innerHTML = TC.errors.length ? `<div class="banner warn"><div>${TC.errors.map(e => esc(tcT(e.key, e.params))).join("<br>")}</div><button class="btn ghost xs" data-act="refresh-view">${esc(tcT("reload"))}</button></div>` : "";
   paintTerminalDiscovery();
   if (TC.tab === "nodes") paintNodes(); else { paintTerminalFilters(); paintTerminalTasks(); }
+  if (typeof paintTopology === "function") paintTopology();
 }
 function setTerminalTab(tab) {
   if (!["nodes", "tasks"].includes(tab)) return;
@@ -219,7 +220,7 @@ function showTerminalTasks(id = "") {
   else setTerminalTab("tasks");
   return refreshTerminalCenter();
 }
-function paintTerminalSearch() { TC.page = 1; if (TC.tab === "tasks") paintTerminalTasks(); else { paintBulkBar(); paintNodeTable(); } }
+function paintTerminalSearch() { TC.page = 1; if (TC.tab === "tasks") paintTerminalTasks(); else { paintBulkBar(); paintNodeTable(); } if (typeof paintTopology === "function") paintTopology(); }
 function tcNodeName(id) { const n = S.nodes.find(n => n.node_id === id); return n?.alias || shortId(id); }
 function tcFleetNode(n) { return S.upd.fleet?.nodes?.find(x => x.node_id === n.node_id); }
 function tcTargetVersion() { return S.upd.fleet?.target || ""; }

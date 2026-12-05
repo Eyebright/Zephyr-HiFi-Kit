@@ -1,0 +1,91 @@
+/* Device topology view: server → terminals → mounted outputs, drawn with plain
+   DOM plus one SVG overlay. Colours come from the shared variables only. */
+.tp-root { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.tp-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.tp-bar h1 { margin: 0; font-size: 19px; }
+.tp-bar .spacer { flex: 1; }
+.tp-modes { display: flex; gap: 6px; }
+.tp-modes .btn.active { color: var(--gold); background: rgba(var(--amber-rgb),.09); border-color: rgba(var(--amber-rgb),.28); }
+.tp-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; color: var(--muted); font-size: 11.5px; }
+.tp-legend-item { display: inline-flex; align-items: center; gap: 5px; }
+.tp-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--faint); flex: none; }
+.tp-dot-online { background: var(--green); }
+.tp-dot-playing { background: var(--cyan); }
+.tp-dot-pending { background: var(--amber); }
+.tp-dot-offline { background: var(--faint); }
+.tp-stage { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 320px); gap: 16px; align-items: start; }
+.tp-links { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 0; overflow: visible; }
+.tp-link { fill: none; stroke: var(--line); stroke-width: 1.4; }
+.tp-link-live { stroke: var(--cyan); stroke-width: 2; stroke-dasharray: 7 5; }
+.tp-flow { animation: tp-flow 1.1s linear infinite; }
+@keyframes tp-flow { to { stroke-dashoffset: -24; } }
+.tp-map { display: flex; flex-direction: column; gap: 14px; min-width: 0; position: relative; z-index: 1; }
+.tp-server { position: relative; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px 14px; border: 1px solid rgba(var(--amber-rgb),.34); border-radius: var(--r-md); background: rgba(var(--amber-rgb),.06); }
+.tp-server strong { font-size: 14px; }
+.tp-server .sub { font-size: 11.5px; color: var(--muted); }
+.tp-layer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 10.5px; letter-spacing: .12em; text-transform: uppercase; color: var(--faint); font-weight: 700; }
+.tp-nodes { display: grid; grid-template-columns: repeat(auto-fill, minmax(268px, 1fr)); gap: 14px; }
+.tp-node { position: relative; z-index: 1; display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--card); transition: border-color .18s, opacity .18s; }
+.tp-node[data-state="online"] { border-color: rgba(var(--green-rgb),.32); }
+.tp-node[data-state="playing"] { border-color: rgba(var(--cyan-rgb),.52); box-shadow: 0 0 0 1px rgba(var(--cyan-rgb),.22); }
+.tp-node[data-state="playing"] .tp-node-title::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--cyan); animation: tp-breathe 1.8s ease-in-out infinite; }
+.tp-node[data-state="offline"] { opacity: .72; border-style: dashed; }
+.tp-node[data-auth="no"] { border-color: rgba(var(--red-rgb),.4); }
+.tp-node[data-selected="yes"] { border-color: var(--gold); box-shadow: 0 0 0 2px rgba(var(--amber-rgb),.22); }
+@keyframes tp-breathe { 50% { opacity: .35; transform: scale(.82); } }
+.tp-node-title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; border: 0; padding: 0; background: none; color: var(--text); font: inherit; font-size: 14px; font-weight: 600; text-align: left; cursor: pointer; border-radius: var(--r-sm); min-width: 0; overflow-wrap: anywhere; }
+.tp-node-title:hover { color: var(--gold); }
+.tp-node-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11.5px; color: var(--muted); overflow-wrap: anywhere; }
+.tp-dev.tp-chip { padding: 2px 6px; border: 1px solid var(--line); border-radius: var(--r-sm); }
+.tp-dev.tp-chip::before { content: none; }
+.tp-node-devs { display: flex; flex-direction: column; gap: 4px; border-top: 1px solid var(--soft); padding: 8px 0 0 16px; position: relative; }
+.tp-node-devs::before { content: ""; position: absolute; left: 4px; top: 20px; bottom: 6px; width: 1px; background: var(--line); }
+.tp-node-devs .lbl { font-size: 10.5px; letter-spacing: .12em; text-transform: uppercase; color: var(--faint); font-weight: 700; }
+.tp-dev { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 5px 6px; border-radius: var(--r-sm); min-width: 0; }
+.tp-dev::before { content: ""; position: absolute; left: -12px; top: 17px; width: 12px; height: 1px; background: var(--line); }
+.tp-dev[data-state="current"], .tp-dev[data-state="live"] { background: rgba(var(--cyan-rgb),.08); }
+.tp-dev[data-state="current"]::before, .tp-dev[data-state="live"]::before { background: var(--cyan); }
+.tp-dev[data-state="absent"], .tp-dev[data-state="off"] { opacity: .6; }
+.tp-dev[data-selected="yes"] { background: rgba(var(--amber-rgb),.08); }
+.tp-dev-body { display: flex; flex-direction: column; gap: 2px; border: 0; padding: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; min-width: 0; flex: 1; border-radius: var(--r-sm); }
+.tp-dev-body:hover .tp-dev-name { color: var(--gold); }
+.tp-dev-name { font-size: 12.5px; font-weight: 600; overflow-wrap: anywhere; }
+.tp-dev-name::after { content: ""; width: 7px; height: 7px; border-radius: 50%; margin-left: 6px; background: transparent; }
+.tp-dev[data-state="current"] .tp-dev-name::after { background: var(--gold); }
+.tp-dev[data-state="live"] .tp-dev-name::after { background: var(--cyan); }
+.tp-dev-key { font-size: 10.5px; color: var(--muted); font-family: var(--mono); overflow-wrap: anywhere; }
+.tp-dev-acts { display: flex; flex-wrap: wrap; gap: 4px; }
+.tp-node-acts { display: flex; flex-wrap: wrap; gap: 6px; border-top: 1px solid var(--soft); padding-top: 8px; }
+.tp-pending { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px dashed rgba(var(--amber-rgb),.5); border-radius: var(--r-md); background: rgba(var(--amber-rgb),.05); }
+.tp-pending h3 { margin: 0; font-size: 13px; }
+.tp-pending .hint { font-size: 11.5px; color: var(--muted); }
+.tp-pending-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; border-top: 1px solid var(--soft); padding-top: 8px; font-size: 12px; color: var(--muted); }
+.tp-offline { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--soft); border-radius: var(--r-sm); background: rgba(var(--panel-rgb),.4); color: var(--muted); font-size: 12px; }
+.tp-offline .spacer { flex: 1; }
+.tp-offlist { display: flex; flex-wrap: wrap; gap: 8px; }
+.tp-offchip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); border-radius: var(--r-sm); padding: 5px 8px; background: none; color: var(--text); font: inherit; font-size: 12px; cursor: pointer; }
+.tp-offchip:hover { border-color: var(--gold); }
+.tp-detail { position: sticky; top: 12px; display: flex; flex-direction: column; gap: 10px; max-height: calc(100vh - 140px); overflow: auto; padding: 14px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); z-index: 1; }
+.tp-detail-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.tp-detail-head h2 { margin: 0; font-size: 15px; overflow-wrap: anywhere; }
+.tp-detail-acts { display: flex; flex-wrap: wrap; gap: 6px; }
+.tp-detail .tc-tabs { display: none; }
+.tp-detail .kv { grid-template-columns: minmax(0, 108px) minmax(0, 1fr); }
+.tp-hint { font-size: 11.5px; color: var(--muted); }
+.tp-empty { display: flex; flex-direction: column; gap: 10px; align-items: center; justify-content: center; padding: 28px 16px; border: 1px dashed var(--line); border-radius: var(--r-md); color: var(--muted); text-align: center; }
+/* The map carries the output choices, so the phone-style chooser list stays out of the way. */
+.tp-root[data-tp-mode="map"] ~ .controller-devices { display: none; }
+.tp-root[data-tp-mode="map"] ~ #terminal-center { display: none; }
+.tp-root[data-tp-mode="list"] { display: none; }
+@media (max-width: 900px) {
+.tp-stage { grid-template-columns: minmax(0, 1fr); }
+.tp-detail { position: static; max-height: none; }
+.tp-links { display: none; }
+}
+@media (max-width: 720px) {
+/* Narrow screens keep the chooser they already know until the touch layout lands. */
+.tp-root[data-tp-mode="map"] ~ .controller-devices { display: block; }
+}
+@media (prefers-reduced-motion: reduce) {
+.tp-node[data-state="playing"] .tp-node-title::after { animation: none; }
+}

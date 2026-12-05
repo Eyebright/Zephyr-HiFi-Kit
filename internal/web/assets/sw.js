@@ -2,16 +2,16 @@
 
 // Increment for every bundled shell release to keep each snapshot immutable.
 const CACHE_PREFIX = "zephyr-controller-shell-";
-const CACHE_VERSION = "v9";
+const CACHE_VERSION = "v10";
 const CACHE_NAME = CACHE_PREFIX + CACHE_VERSION;
 const SHELL = "/index.html";
 const STATIC_PATHS = Object.freeze([
   SHELL,
   "/style.css", "/library-browser.css", "/settings.css", "/experience.css",
-  "/favorites.css", "/terminal-center.css", "/play-access.css", "/controller.css",
+  "/favorites.css", "/terminal-center.css", "/topology.css", "/play-access.css", "/controller.css",
   "/i18n.js", "/i18n-app.js", "/i18n-settings.js", "/i18n-features.js", "/i18n-errors.js",
   "/app.js", "/library-browser.js", "/settings.js", "/experience.js", "/favorites.js",
-  "/voice-search.js", "/terminal-center.js", "/terminal-install.js", "/play-access.js",
+  "/voice-search.js", "/terminal-center.js", "/topology.js", "/terminal-install.js", "/play-access.js",
   "/controller.js", "/pwa.js", "/manifest.webmanifest",
   "/favicon.svg", "/favicon.ico", "/apple-touch-icon.png", "/pwa-icon-192.png", "/pwa-icon-512.png"
 ]);
