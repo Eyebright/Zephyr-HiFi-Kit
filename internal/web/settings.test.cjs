@@ -52,6 +52,15 @@ function harness() {
   return h;
 }
 
+test("the audio devices section is one jump card to the single devices page", () => {
+  const h = harness();
+  const shell = h.run("settingsSectionShell('devices')");
+  assert.doesNotMatch(shell, /id="terminal-center"|nd-table|tc-workspace/);
+  assert.match(shell, /data-act="settings-goto-devices"/);
+  h.run("ACT['settings-goto-devices']()");
+  assert.equal(h.run("S.view"), "devices");
+});
+
 test("settings render translated labels without changing section identifiers", () => {
   const h = harness();
   const ids = h.run("JSON.stringify(SETTINGS_SECTIONS.map(s => s[0]))");

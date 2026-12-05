@@ -336,11 +336,11 @@ function experiencePaintOnboarding() {
     root.innerHTML = settingsHTML`<section class="xp-onboarding xp-intro card settings-page" aria-labelledby="onboarding-title"><span class="settings-eyebrow">Zephyr HiFi Kit</span><h2 tabindex="-1" id="onboarding-title">如沐和风，音乐随您而行！</h2><p class="xp-intro-lead">配置引导已走完，随时可以在设置中继续调整。</p>${experienceProgress(3, true)}<div id="onboarding-summary">${experienceSummaryContent()}</div><div id="onboarding-error" role="status" aria-live="polite">${experienceErrorContent()}</div><div class="xp-intro-actions">${experienceButton("xp-finish", "开始聆听", { primary: true, admin: true })}${experienceButton("xp-resume", "返回配置", { admin: true })}${experienceButton("xp-skip", "跳过，我自己配置")}</div><p class="settings-small">点击开始聆听后结束引导并进入主页，不会自动播放音乐。</p></section>`;
     experienceApplyAccess(); return;
   }
-  const inPlace = step === 2 ? S.view === "settings" && SETTINGS.section === "folders" : step === 3 ? S.view === "settings" && SETTINGS.section === "devices" : true;
+  const inPlace = step === 2 ? S.view === "settings" && SETTINGS.section === "folders" : step === 3 ? S.view === "devices" : true;
   let content = "";
   if (step === 1) content = experienceBrowserLanguage("onboarding-language-preference") + experienceAuthContent();
   if (step === 2) content = settingsHTML`<p>在下方添加服务端本地目录或 NAS 共享，启用 / 挂载后检测连接并扫描。这里直接复用音乐文件夹管理，不上传原音频。</p><div class="xp-step-actions">${experienceButton("xp-folders", inPlace ? "刷新音乐源状态" : "打开音乐文件夹", { lock: false })}</div>${inPlace ? "" : settingsNote("音乐源控件位于设置 → 音乐文件夹。可随时返回引导，已保存的进度不会丢失。")}`;
-  if (step === 3) content = settingsHTML`<p>使用现有添加终端向导生成注册令牌，在你选择的目标设备上手动安装。注册、上线与授权是不同状态；此引导不会自动安装软件或执行终端命令。</p><div class="xp-step-actions">${experienceButton("xp-add-node", "添加播放终端…", { primary: true, admin: true })}${experienceButton("xp-nodes", "查看终端与真实状态", { lock: false })}${experienceButton("xp-authorization", "查看授权与席位", { lock: false })}</div><p class="settings-small">添加向导关闭后，可在音频设备中查看详情、手动授权和配置 DAC。未配置的项目可稍后在设置中补充，不影响完成设置。</p><div id="onboarding-summary">${experienceSummaryContent()}</div>${experienceButton("xp-summary-refresh", "刷新真实摘要", { lock: false })}`;
+  if (step === 3) content = settingsHTML`<p>使用现有添加终端向导生成注册令牌，在你选择的目标设备上手动安装。注册、上线与授权是不同状态；此引导不会自动安装软件或执行终端命令。</p><div class="xp-step-actions">${experienceButton("xp-add-node", "添加播放终端…", { primary: true, admin: true })}${experienceButton("xp-nodes", "查看终端与真实状态", { lock: false })}${experienceButton("xp-authorization", "查看授权与席位", { lock: false })}</div><p class="settings-small">添加向导关闭后，可在播放设备页查看详情、手动授权和配置 DAC。未配置的项目可稍后在设置中补充，不影响完成设置。</p><div id="onboarding-summary">${experienceSummaryContent()}</div>${experienceButton("xp-summary-refresh", "刷新真实摘要", { lock: false })}`;
   root.innerHTML = settingsHTML`<section class="xp-onboarding${step === 1 ? " xp-identity" : ""} card settings-page" aria-label="首次使用引导"><div class="xp-onboarding-head"><div><span class="settings-eyebrow">Zephyr HiFi Kit</span><h2 tabindex="-1" id="onboarding-title">${esc(settingsNumber(step))}. ${esc(EXPERIENCE_STEPS[step - 1])}</h2></div><span class="settings-small">进度保存在服务端</span></div>${experienceProgress(step)}<div class="xp-step-body">${content}</div><div id="onboarding-error" role="status" aria-live="polite">${experienceErrorContent()}</div><footer class="xp-onboarding-footer">${step > 1 ? experienceButton("xp-step", "上一步", { step: step - 1, admin: true }) : ""}${!inPlace ? experienceButton("xp-resume", "返回引导") : ""}${experienceButton("xp-skip", "跳过，我自己配置")}<span class="spacer"></span>${step === 2 ? experienceButton("xp-step", "稍后配置", { step: step + 1, admin: true }) + experienceButton("xp-step", "下一步", { step: step + 1, primary: true, admin: true }) : step === 3 ? experienceButton("xp-review", "完成配置", { primary: true, admin: true }) : ""}</footer></section>`;
   experienceApplyAccess();
 }
@@ -357,7 +357,7 @@ function experienceShowStep() {
   XP.active = true; XP.stage = "steps";
   const step = experienceStep();
   if (step === 2 && (S.view !== "settings" || SETTINGS.section !== "folders")) openSettings("folders");
-  if (step === 3 && (S.view !== "settings" || SETTINGS.section !== "devices")) openSettings("devices");
+  if (step === 3 && S.view !== "devices") setView("devices");
   experiencePaintOnboarding();
   $("#onboarding-title")?.focus();
   $("#onboarding-root")?.scrollIntoView({ block: "start", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
@@ -578,9 +578,9 @@ Object.assign(ACT, {
   "xp-finish": () => XP.active && XP.stage === "complete" ? experiencePersistStep(3, true) : false,
   "xp-summary-refresh": () => experienceRefreshSummary(),
   "xp-folders": () => { if (settingsHere("folders")) return refreshSettings(); openSettings("folders"); },
-  "xp-nodes": () => { if (settingsHere("devices")) return refreshSettings(); openSettings("devices"); },
+  "xp-nodes": () => { if (S.view === "devices") return refreshCurrent(); setView("devices"); },
   "xp-authorization": () => openSettings("authorization"),
-  "xp-add-node": () => { if (settingsRequireAdmin()) { openSettings("devices"); openWizard(); } }
+  "xp-add-node": () => { if (settingsRequireAdmin()) { setView("devices"); openWizard(); } }
 });
 document.addEventListener("submit", event => {
   const form = event.target.closest("[data-experience-form]"); if (!form) return;

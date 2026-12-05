@@ -475,17 +475,20 @@ function viewErrorCard(e) {
 
 /* ---------- routing ---------- */
 function shellFor(v) {
-  if (v === "devices") return shellControllerDevices();
   if (v === "settings") return shellSettings();
-  return ({ overview: shellOverview, library: shellLibrary, nodes: shellNodes, catalog: shellCatalog, keys: shellKeys, audit: shellAudit }[v] || shellOverview)();
+  // The 播放设备 page carries both halves: the output chooser a phone needs, and the
+  // terminal workspace that manages every node and device.
+  if (v === "devices") return (typeof shellControllerDevices === "function" ? shellControllerDevices() : "") + shellNodes();
+  return ({ overview: shellOverview, library: shellLibrary, catalog: shellCatalog, keys: shellKeys, audit: shellAudit }[v] || shellOverview)();
 }
 async function refreshFor(v, silent) {
   try {
     if (v === "overview") await refreshOverview();
     else if (v === "library") await refreshLibrary();
     else if (v === "settings") await refreshSettings();
-    else if (v === "nodes") await refreshTerminalCenter();
-    else if (v === "devices") await refreshControllerDevices();
+    // The chooser half repaints from the player-bar refresh, so this must not force a
+    // second /nodes read on every poll round.
+    else if (v === "devices") { await refreshTerminalCenter(); await refreshPlayerBar(); }
     else if (v === "catalog") await refreshCatalog();
     else if (v === "keys") await refreshKeys();
     else if (v === "audit") await refreshAudit();
@@ -494,7 +497,7 @@ async function refreshFor(v, silent) {
 function refreshCurrent() { return refreshFor(S.view, true); }
 function setView(v) {
   if (v === "keys" || v === "catalog") { openSettings(v === "keys" ? "authorization" : "packages"); return; }
-  if (v === "nodes") { openSettings("devices"); return; }
+  if (v === "nodes") v = "devices";
   stopPrefix("view:");
   cleanupOverview();
   cleanupTerminalCenter();
@@ -514,7 +517,7 @@ function setView(v) {
     poll("view:main", refreshOverview, 15000);
     poll("view:listening", refreshListening, 30000);
   }
-  else if (v === "nodes") poll("view:main", () => refreshFor(v, true), 4000);
+  else if (v === "devices") poll("view:main", () => refreshFor(v, true), 4000);
   else if (v === "library") poll("view:main", () => refreshLibraryLive(), 3000);
 }
 
@@ -5471,9 +5474,7 @@ function onKey(e) {
 function paintSearch() {
   const v = S.view;
   if (v === "overview") { paintOvRecent(); paintOvAlbums(); paintOvPlaylists(); }
-  else if (v === "nodes") paintTerminalSearch();
-  else if (v === "devices") paintControllerDevices();
-  else if (v === "settings" && typeof SETTINGS !== "undefined" && SETTINGS.section === "devices") paintTerminalSearch();
+  else if (v === "devices") { paintControllerDevices(); if (typeof paintTerminalSearch === "function") paintTerminalSearch(); }
   else if (v === "library") libraryBrowserSearch(S.search);
   else if (v === "catalog" || (v === "settings" && SETTINGS.section === "packages")) { paintApps(); paintBoms(); }
   else if (v === "audit") paintAudit();

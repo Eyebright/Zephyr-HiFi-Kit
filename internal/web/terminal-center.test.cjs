@@ -52,7 +52,7 @@ function harness() {
   vm.createContext(context);
   for (const file of ["i18n.js", "i18n-app.js", "i18n-features.js", "i18n-errors.js", "app.js"]) vm.runInContext(fs.readFileSync(path.join(assets, file), "utf8"), context);
   vm.runInContext(fs.readFileSync(path.join(assets, "terminal-center.js"), "utf8"), context);
-  vm.runInContext(`req = (method, route, opts) => __api(method, route, opts?.body ? JSON.parse(opts.body) : undefined); toast = __toast; S.view = 'nodes'; openDrawer = (title, sub, body, foot, opts) => { drawerCtx = opts.ctx; __drawer(title, sub, body, foot, opts); }; setDrawerBody = html => __drawer('', '', html, '', {}); setDrawerTitle = (title, sub) => { if (hDrawer) { hDrawer.title = title; hDrawer.sub = sub; } }; setDrawerFoot = foot => { if (hDrawer) hDrawer.foot = foot; }; openPlayer = __player; refreshPlayerBar = async () => { __refreshPlayer(); };`, context);
+  vm.runInContext(`req = (method, route, opts) => __api(method, route, opts?.body ? JSON.parse(opts.body) : undefined); toast = __toast; S.view = 'devices'; openDrawer = (title, sub, body, foot, opts) => { drawerCtx = opts.ctx; __drawer(title, sub, body, foot, opts); }; setDrawerBody = html => __drawer('', '', html, '', {}); setDrawerTitle = (title, sub) => { if (hDrawer) { hDrawer.title = title; hDrawer.sub = sub; } }; setDrawerFoot = foot => { if (hDrawer) hDrawer.foot = foot; }; openPlayer = __player; refreshPlayerBar = async () => { __refreshPlayer(); };`, context);
   h.run = source => vm.runInContext(source, context);
   h.context = context;
   h.node = (id, status = "offline") => ({ node_id: id, alias: "终端 " + id, status, arch: "arm64", distro: "debian", playing: false, authorized: true });
@@ -409,7 +409,7 @@ test("terminal language changes retain the workspace and repaint cached tabs wit
   });
 });
 
-test("audio devices live in settings, with no standalone terminal nav or old deployment selectors", () => {
+test("audio devices live on the devices page, with no standalone terminal nav or old deployment selectors", () => {
   const h = harness();
   assert.equal(h.run("NAV.some(x => x.id === 'nodes')"), false);
   assert.equal(h.run("NAV.some(x => x.id === 'deliver')"), false);
@@ -521,19 +521,19 @@ test("refresh prunes removed selections without selecting newly discovered termi
   assert.equal(h.run("S.sel.has('a')"), true);
 });
 
-test("settings audio devices load even after scroll-spy changes section before refresh starts", async () => {
+test("audio devices load even after a settings section change before refresh starts", async () => {
   const h = harness(); h.nodes = [h.node("a")];
-  h.run("SETTINGS={section:'folders'}; S.view='settings'");
+  h.run("SETTINGS={section:'folders'}; S.view='devices'");
   await h.run("refreshTerminalCenter()");
   assert.equal(h.run("S.nodes[0].node_id"), "a");
   assert.equal(h.run("TC.loading"), false);
   assert.match(h.elements.get("#nd-table").innerHTML, /终端 a/);
 });
 
-test("late center response survives settings scroll-spy moving to another section", async () => {
+test("late center response survives a settings section change mid-flight", async () => {
   const h = harness(), pending = deferred();
   h.nodes = [h.node("a")];
-  h.run("SETTINGS={section:'devices'}; S.view='settings'");
+  h.run("SETTINGS={section:'devices'}; S.view='devices'");
   h.override = (_, route) => route === "/nodes" ? pending.promise : undefined;
   const work = h.run("refreshTerminalCenter()");
   h.run("SETTINGS.section='folders'");
@@ -696,7 +696,7 @@ test("opening a device player closes terminal detail and passes the explicit dev
   h.run(`PB.devices=[{node_id:'explicit',device_key:'explicit::hw:3,0',hw:'hw:3,0',name:'Living DAC',enabled:true,present:true,online:true}];
     setView=__view; S.search='keep filter'; S.sel.add('selected'); drawerCtx={kind:'node',id:'explicit'}; drawerOnClose=()=>__toast('drawer-closed');
     ACT['tc-device-player']({id:'explicit',deviceKey:'explicit::hw:3,0'})`);
-  assert.equal(h.run("S.view"), "nodes");
+  assert.equal(h.run("S.view"), "devices");
   assert.equal(h.run("S.search"), "keep filter"); assert.equal(h.run("S.sel.has('selected')"), true);
   assert.equal(h.run("drawerCtx"), null); assert.equal(root.innerHTML, "");
   assert.deepEqual(h.actions, [["drawer-closed"], ["player", "explicit::hw:3,0"]]);

@@ -57,10 +57,10 @@ function tcWorkspace() {
   return `<section class="card"><div class="sec-head tc-node-head"><div class="chips" id="nd-chips"></div><div class="spacer"></div><span id="tc-seats" class="hint"></span>${TC.admin && upgradable ? `<button class="btn ghost sm" data-act="node-upgrade-all">${icon("refresh", 14)} ${esc(tcT("tcUpgradeAll"))} (${esc(I18n.number(upgradable))})</button>` : ""}<button class="btn primary sm" data-act="wz-open">${icon("plus", 14)} ${esc(tcT("tcAdd"))}</button></div><div id="nd-bulk"></div><div id="nd-table"></div></section>`;
 }
 function tcActive() {
-  return S.view === "nodes" || (S.view === "settings" && typeof SETTINGS !== "undefined" && SETTINGS.section === "devices");
+  return S.view === "devices";
 }
 function tcHere(root, epoch) {
-  return $("#terminal-center") === root && TC.epoch === epoch && (S.view === "nodes" || S.view === "settings");
+  return $("#terminal-center") === root && TC.epoch === epoch && S.view === "devices";
 }
 function paintTerminalDiscovery() {
   const el = $("#tc-discovery"); if (!el) return;
@@ -205,14 +205,14 @@ function setTerminalTab(tab) {
   if (!["nodes", "tasks"].includes(tab)) return;
   TC.tab = tab;
   const workspace = $("#tc-workspace");
-  if (!workspace) { setView("nodes"); return; }
+  if (!workspace) { setView("devices"); return; }
   workspace.innerHTML = tcWorkspace();
   $$("[data-act=tc-tab]").forEach(el => { el.classList.toggle("active", el.dataset.tab === tab); el.setAttribute("aria-pressed", String(el.dataset.tab === tab)); });
   paintTerminalCenter();
 }
 function showTerminalTasks(id = "") {
   closeModal(); closeDrawer(); TC.taskNode = id; TC.page = 1;
-  if (!tcActive()) { TC.tab = "tasks"; setView("nodes"); }
+  if (!tcActive()) { TC.tab = "tasks"; setView("devices"); }
   else setTerminalTab("tasks");
   return refreshTerminalCenter();
 }
@@ -584,7 +584,7 @@ async function tcOpenTerminalPlayer(id, preferredKey = "") {
 }
 Object.assign(ACT, {
   "tc-dev-expand": ds => { const id = ds.id; if (TC.expanded.has(id)) TC.expanded.delete(id); else TC.expanded.add(id); paintNodeTable(); },
-  "tc-goto": () => { TC.tab = "nodes"; setView("nodes"); },
+  "tc-goto": () => { TC.tab = "nodes"; setView("devices"); },
   "tc-login": () => openSettings("authorization"),
   "tc-discovery-refresh": () => refreshTerminalCenter(),
   "tc-discovery-claim": ds => tcDiscoveryAction(ds.id, "claim"),

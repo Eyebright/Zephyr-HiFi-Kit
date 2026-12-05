@@ -192,7 +192,7 @@ function settingsSectionShell(id = SETTINGS.section) {
     case "packages": return settingsHTML`<section class="card"><div class="settings-card-head"><h3>${icon("globe", 17)} 安装源管理</h3>${settingsButton("apt-sources", "安装源管理", { icon: "globe" })}</div></section>` + shellCatalog();
     case "maintenance": return settingsMaintenanceShell();
     case "about": return settingsAboutShell();
-    case "devices": return typeof shellNodes === "function" ? shellNodes() : settingsNote("音频设备界面尚未加载，请刷新页面。", "warn");
+    case "devices": return settingsHTML`<section class="card"><h3>${icon("speaker", 17)} 音频设备</h3><p>音频设备管理已集中到「播放设备」页面，这里不再重复一份设备表。</p><div class="acts">${settingsButton("settings-goto-devices", "打开播放设备", { className: "primary" })}</div></section>`;
     default: return settingsFoldersShell();
   }
 }
@@ -332,7 +332,6 @@ async function refreshSettings() {
   settingsError("settings-section-error", "");
   // Register before awaiting so a late response cannot restart a stopped view poll.
   poll("view:server-update", () => { if (settingsHere()) return refreshUpdateLive(); }, 4000);
-  poll("view:devices", () => { if (settingsHere() && SETTINGS.section === "devices" && typeof refreshTerminalCenter === "function") return refreshTerminalCenter(); }, 4000);
   poll("view:playback", () => { if (settingsHere() && SETTINGS.section === "authorization" && $("#play-auth-host") && typeof refreshPlayGrants === "function" && !playAuthBusy()) return refreshPlayGrants(); }, 5000);
   const loaders = [
     () => typeof refreshExperienceProfile === "function" ? refreshExperienceProfile(current) : null,
@@ -341,7 +340,6 @@ async function refreshSettings() {
     () => settingsRefreshFolders(current),
     () => settingsRefreshMaintenance(current),
     () => $("#settings-content-about") ? refreshUpdate() : null,
-    () => typeof refreshTerminalCenter === "function" ? refreshTerminalCenter() : null,
     () => typeof refreshPlayGrants === "function" ? refreshPlayGrants(current) : null
   ];
   const results = await Promise.allSettled(loaders.map(async run => run()));
@@ -868,8 +866,6 @@ function settingsLanguageChanged() {
       settingsPaintSources();
       if (editor) settingsEditMount(editor, true);
       if (countNote) $("#settings-count-note")?.replaceWith(countNote);
-    } else if (id === "devices") {
-      terminalCenterLanguageChanged();
     } else if (id === "about") {
       const update = $("#upd-body");
       old.replaceChildren(...fresh.childNodes);
@@ -888,6 +884,7 @@ function settingsLanguageChanged() {
 Object.assign(ACT, {
   "settings-open": ds => openSettings(ds.section || "profile"),
   "settings-anchor": ds => { SETTINGS.pendingJump = ""; settingsAnchorsJump(ds.anchor || "profile"); },
+  "settings-goto-devices": () => setView("devices"),
   "settings-refresh": () => refreshSettings(),
   "settings-session-refresh": () => settingsRefreshSession(),
   "settings-auth-submit": () => settingsAuthenticate(),

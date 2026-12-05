@@ -84,5 +84,12 @@ Object.assign(ACT, {
 });
 document.addEventListener("language-changed", () => {
   controllerNav();
-  if (S.view === "devices") { $("#view").innerHTML = shellControllerDevices(); paintControllerDevices(); }
+  if (S.view !== "devices") return;
+  const head = document.querySelector("#view .controller-devices");
+  if (head) {
+    const holder = document.createElement("div");
+    holder.innerHTML = shellControllerDevices();
+    if (holder.firstElementChild) head.replaceWith(holder.firstElementChild);
+  }
+  paintControllerDevices();
 });

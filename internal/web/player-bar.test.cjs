@@ -337,7 +337,7 @@ test("real navigation preserves dock DOM, target, focus, drag context and pendin
   const state = h.json("PB"), timer = h.run("polls.get('playback')");
   for (const v of ["library", "nodes", "audit", "settings", "overview"]) {
     h.run(`setView('${v}')`); await h.tick();
-    assert.equal(h.run("S.view"), v === "nodes" ? "settings" : v);
+    assert.equal(h.run("S.view"), v === "nodes" ? "devices" : v);
     assert.equal(h.el("player-bar"), bar); assert.equal(h.el("pb-seek"), seek); assert.equal(h.el("pb-term-wrap"), term);
     for (const field of ["deviceKey", "nodeId", "chosen", "seq", "dragging", "volDrag", "seekContext", "seekPending", "volPending"]) assert.deepEqual(h.json(`PB.${field}`), state[field], `${v}: ${field}`);
     assert.equal(h.document.activeElement, seek); assert.equal(seek.value, "45000"); assert.equal(volume.value, "24");
@@ -863,7 +863,7 @@ test("terminal detail opens the selected console in place; closing it keeps the 
   const h = harness(t); await h.live(); h.run("setView('nodes'); openDrawer('Terminal', '', '', '', {ctx:{kind:'node',id:'b'}})");
   const bar = h.el("player-bar"), timer = h.run("polls.get('playback')");
   await h.run("ACT['tc-device-player']({id:'b',deviceKey:'b::hw:1'})");
-  assert.equal(h.run("S.view"), "settings"); assert.equal(h.run("drawerCtx"), null); assert.equal(h.el("drawer-root").firstElementChild, null);
+  assert.equal(h.run("S.view"), "devices"); assert.equal(h.run("drawerCtx"), null); assert.equal(h.el("drawer-root").firstElementChild, null);
   assert.equal(h.run("PB.deviceKey"), deviceKey("b")); assert.equal(h.run("PLY.deviceKey"), deviceKey("b")); assert.ok(h.el("ply-body"));
   assert.equal(h.run("PB.deviceKey"), deviceKey("b")); assert.equal(h.run("polls.has('player:poll')"), false);
   h.run("closeModal()"); assert.equal(h.el("ply-body"), null); assert.equal(h.run("PLY.deviceKey"), "");
