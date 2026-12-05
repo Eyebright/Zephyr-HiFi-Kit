@@ -515,6 +515,7 @@ I18n.register("features", {
   libQueuePickDevice: ["请先在播放栏选择可用播放设备", "請先在播放列選擇可用播放裝置", "Select an available playback device in the player bar first"],
   libQueueTargetUnavailable: ["所选播放设备已离线或不可用，请重新选择", "所選播放裝置已離線或不可用，請重新選擇", "The selected playback device is offline or unavailable; select another"],
   libSelectPage: ["全选本页", "全選本頁", "Select this page"],
+  libSelectInvert: ["反选", "反選", "Invert selection"],
   libSelectFiltered: ["全选筛选结果", "全選篩選結果", "Select all filtered"],
   libEnqueue: ["加入队列", "加入佇列", "Add to queue"],
   libPlayNext: ["下一首播放", "下一首播放", "Play next"],

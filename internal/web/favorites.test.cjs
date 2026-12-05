@@ -8,7 +8,7 @@ function deferred() { let resolve, reject; const promise = new Promise((a, b) =>
 function harness() {
   const elements = new Map();
   const element = () => ({ innerHTML: "", textContent: "", value: "", dataset: {}, disabled: false, attrs: {}, classList: { toggle() {}, add() {}, remove() {} }, setAttribute(k, v) { this.attrs[k] = v; }, querySelectorAll: () => [] });
-  for (const id of ["view", "pb-favorite", "pb-favorite-album", "pb-favorite-menu", "ov-greeting", "ov-favorites", "lb-header", "lb-body", "lb-pages", "lb-total", "global-search"]) elements.set("#" + id, element());
+  for (const id of ["view", "pb-favorite", "pb-favorite-album", "pb-favorite-menu", "ov-greeting", "ov-favorites", "lb-header", "lb-body", "lb-pages", "lb-total", "global-search", "modal-root"]) elements.set("#" + id, element());
   const h = { elements, calls: [], messages: [], events: {}, pages: {}, states: {}, pushed: [] };
   const context = {
     console, URL, URLSearchParams, AbortController,
@@ -216,7 +216,35 @@ test("album cards keep the heart by the artist and drop playlist entry points", 
   const playBtn = card.match(/<button[^>]*data-mode="play"[^>]*>([\s\S]*?)<\/button>/)[1];
   assert.match(playBtn, /^<svg/);
   assert.doesNotMatch(playBtn, /推送/);
-  assert.equal(h.run(`["album-page-pl","album-sel-pl","track-pl"].every(k=>!ACT[k])`), true);
+  assert.equal(h.run(`["album-page-pl","track-pl"].every(k=>!ACT[k])`), true);
+  assert.equal(h.run(`typeof ACT["album-sel-pl"]`), "function");
+});
+
+// The album page is a track table, so its selection bar owns the playlist action; the album cards
+// above stay free of it. Unplayable rows keep no checkbox on purpose — they cannot be silently
+// counted into a batch, and their badge says why.
+test("the album selection bar reuses the shared playlist picker", async () => {
+  const h = harness();
+  h.override = (_, route) => route.startsWith("/library/related?") ? { items: [] } : undefined;
+  h.run("I18n.setPreference('zh-CN')");
+  h.run(`ALB.loaded = true; ALB.error = null; ALB.artist = "艺术家"; ALB.album = "专辑"; ALB.tracks = [
+    { id: "t1", title: "曲一", decodable: true }, { id: "t2", title: "曲二", decodable: true }, { id: "t3", title: "曲三", decodable: false }]; ALB.sel = new Set(["t1", "t2"])`);
+  h.run("albumPageItems(document.querySelector('#lb-body'))");
+  let html = h.elements.get("#lb-body").innerHTML;
+  assert.match(html, /data-act="album-sel-pl"[^>]*>加列表</);
+  assert.match(html, /data-act="album-sel-invert"/);
+  assert.match(html, /lb-check-space/);
+  h.run(`ACT["album-sel-invert"]()`);
+  assert.equal(h.run("[...ALB.sel].join(',')"), "");
+  h.run("albumPageItems(document.querySelector('#lb-body'))");
+  html = h.elements.get("#lb-body").innerHTML;
+  assert.match(html, /data-act="album-sel-pl" disabled/);
+  h.run(`ACT["album-sel-invert"]()`);
+  assert.equal(h.run("[...ALB.sel].join(',')"), "t1,t2");
+  h.run(`ALB.sel = new Set(["t2"])`);
+  await h.run(`ACT["album-sel-pl"]()`);
+  assert.equal(h.run("PLPICK.ids.join(',')"), "t2");
+  assert.equal(h.calls.filter(c => c.method === "GET" && c.route === "/playlists").length, 1);
 });
 
 test("album browsing hides playlist entry points but tracks keep them", () => {

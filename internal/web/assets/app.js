@@ -3782,7 +3782,7 @@ function paintAlbumSelection() {
   const bar = $("#album-sel-bar"); if (!bar) return;
   const cnt = bar.querySelector(".b-cnt");
   if (cnt) cnt.textContent = typeof lbT === "function" ? lbT("libSelectedCount", { count: I18n.number(ALB.sel.size) }) : String(ALB.sel.size);
-  bar.querySelectorAll('[data-act="album-sel-push"], [data-act="album-sel-clear"]').forEach(b => { b.disabled = ALB.sel.size === 0; });
+  bar.querySelectorAll('[data-act="album-sel-push"], [data-act="album-sel-pl"], [data-act="album-sel-clear"]').forEach(b => { b.disabled = ALB.sel.size === 0; });
 }
 function albumPageHeader(el) {
   if (!el) return;
@@ -3841,7 +3841,9 @@ function albumPageItems(el) {
           <span class="b-cnt">${esc(typeof lbT === "function" ? lbT("libSelectedCount", { count: I18n.number(selCount) }) : String(selCount))}</span>
           <div class="spacer"></div>
           <button class="btn ghost xs" data-act="album-sel-all">${esc(typeof lbT === "function" ? lbT("libSelectPage") : "Select all")}</button>
+          <button class="btn ghost xs" data-act="album-sel-invert">${esc(typeof lbT === "function" ? lbT("libSelectInvert") : "Invert selection")}</button>
           <button class="btn xs" data-act="album-sel-push" ${selCount ? "" : "disabled"}>${appH("m839")}</button>
+          <button class="btn ghost xs" data-act="album-sel-pl" ${selCount ? "" : "disabled"}>${esc(typeof lbT === "function" ? lbT("libAddPlaylistShort") : appT("m836"))}</button>
           <button class="btn ghost xs" data-act="album-sel-clear" ${selCount ? "" : "disabled"}>${esc(typeof lbT === "function" ? lbT("tcClearSelection") : "Clear")}</button>
         </div>
         <div class="lb-list q-list">${rows}</div>
@@ -5167,7 +5169,12 @@ Object.assign(ACT, {
   "album-artist-open": ds => { if (ds.name && typeof openArtistAlbums === "function") return openArtistAlbums(ds.name); },
   "album-cover-zoom": ds => { if (ds.hash) openModal(`${icon("disc", 18)} ${appH("m958")}`, `<img class="album-zoom-img" src="${esc(coverURL(ds.hash, 640))}" alt="">`, `<button class="btn ghost" data-act="modal-close">${appH("m063")}</button>`); },
   "album-sel-all": () => { ALB.tracks.filter(t => t.decodable).forEach(t => ALB.sel.add(t.id)); paintAlbumSelection(); },
+  "album-sel-invert": () => { ALB.tracks.filter(t => t.decodable).forEach(t => { if (ALB.sel.has(t.id)) ALB.sel.delete(t.id); else ALB.sel.add(t.id); }); paintAlbumSelection(); },
   "album-sel-clear": () => { ALB.sel.clear(); paintAlbumSelection(); },
+  "album-sel-pl": () => {
+    const ids = ALB.tracks.filter(t => t.decodable && ALB.sel.has(t.id)).map(t => t.id);
+    if (ids.length) return openPlPicker(ids);
+  },
   "album-sel-push": () => {
     const ids = ALB.tracks.filter(t => t.decodable && ALB.sel.has(t.id)).map(t => t.id);
     if (ids.length) openPushPicker({ trackIDs: ids, label: [ALB.album, artistLabel(ALB.artist)].filter(Boolean).join(" · ") });
