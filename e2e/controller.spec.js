@@ -274,7 +274,7 @@ for (const viewport of VIEWPORTS) {
         await expect(cards).toContainText('已授权');
         await expect(cards).not.toContainText('未授权');
         const devRow = device => cards.locator(`.tp-dev[data-device-key="${device.device_key}"]`);
-        const output = device => row(device).locator('[data-act="pb-device-pick"]');
+        const output = device => devRow(device).locator('[data-act="pb-device-pick"]');
         // A phone folds the outputs under the card, so open it the way a user would.
         if (mobile(page)) {
           await cards.locator('.tp-node-title').click();
