@@ -813,11 +813,12 @@ test("the wide console scrolls the cover column instead of spilling onto the doc
   assert.match(split, /\.ply-now \{[^}]*overflow-y: auto[^}]*overscroll-behavior: contain/, "a tall cover-plus-information column scrolls on its own");
 });
 
-test("the dock centres the track name and artist in its already centred row", async t => {
+test("the dock centres its whole information column over the already centred row", async t => {
   const css = fs.readFileSync(path.join(assets, "style.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
   assert.match(css, /\.player-bar-text \{[^}]*flex: 1 1 auto/, "the information column spans the row, so centring is visible instead of hugging the text");
   assert.match(css, /\.player-bar-title \{[^}]*text-align: center/, "the track name reads centred like the console does");
   assert.match(css, /\.player-bar-sub \{[^}]*text-align: center/, "the artist line follows it");
+  assert.match(css, /\.player-bar-state \{[^}]*text-align: center/, "and the status line keeps the column on one axis");
 });
 
 test("an idle console plays the current queue entry and an empty queue keeps transport disabled", async t => {

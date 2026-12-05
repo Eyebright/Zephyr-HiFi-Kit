@@ -720,7 +720,7 @@ img.cover.lb-art, img.cover.big {
 .player-bar-text { min-width: 0; flex: 1 1 auto; }
 .player-bar-title { font-size: 14px; font-weight: 600; text-align: center; }
 .player-bar-sub { color: var(--muted); font-size: 11px; text-align: center; }
-.player-bar-state { color: var(--gold); font-size: 10px; }
+.player-bar-state { color: var(--gold); font-size: 10px; text-align: center; }
 .pb-transport-block { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--soft); }
 .player-bar-transport { display: flex; gap: 8px; align-items: center; flex: none; }
 .player-bar-transport .btn:not(.pc-play) { width: 34px; height: 34px; padding: 0; }
