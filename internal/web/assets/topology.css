@@ -109,6 +109,9 @@
 /* Narrow screens get the same information as a vertical tree: server, then terminal cards whose
    outputs fold open, then a bottom sheet for the output the user tapped. */
 .tp-modes .btn { min-height: 44px; }
+/* Choosing an output is a thumb tap, so the row and its button carry the same floor the card does;
+   the two text lines inside the button only reach 38px on their own. */
+.tp-dev, .tp-dev-body { min-height: 44px; }
 .tp-legend { display: none; }
 .tp-nodes { grid-template-columns: minmax(0, 1fr); }
 .tp-node-fold { display: inline-flex; }
