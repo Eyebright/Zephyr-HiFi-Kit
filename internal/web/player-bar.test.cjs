@@ -716,6 +716,22 @@ test("the console reports the source sample rate, bit depth and channels", async
   assert.match(h.el("ply-tags").innerHTML, /192 kHz \/ 24 bit \/ —/, "unprobed fields stay visible as placeholders");
 });
 
+test("an unchanged console poll leaves the clickable fields and their focus alone", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')"); await h.tick();
+  const fields = ["ply-title", "ply-artist", "ply-album", "ply-tags"];
+  const writes = () => fields.map(id => h.el(id).htmlWrites);
+  const before = writes();
+  h.run(`document.querySelector('#ply-artist button').focus()`);
+  const focused = h.document.activeElement;
+  assert.equal(focused.dataset.act, "ply-artist-open");
+  await h.tick();
+  assert.deepEqual(writes(), before, "a poll with nothing new must not rewrite the fields");
+  assert.equal(h.document.activeElement, focused, "the keyboard focus stays on the same node");
+  h.queues[deviceKey("a")] = { tracks: [{ track_id: "song-a", duration_ms: 180000, rate: 96000 }], position: 0 };
+  await h.tick();
+  assert.ok(writes()[3] > before[3], "a changed field is repainted");
+});
+
 test("the console falls back to the library row when the live status omits year and genre", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
   const key = deviceKey("a");

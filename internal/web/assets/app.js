@@ -4311,7 +4311,10 @@ function paintPlayerLive() {
   const genres = genreNames(t.genre || "").slice(0, 2);
   let elapsed = rate && p.pts ? p.pts / rate * 1000 : 0;
   if (total && elapsed > total) elapsed = total;
-  const set = (sel, html) => { const el = $(sel); if (el) el.innerHTML = html; };
+  // Several of these fields now hold buttons, and paintPlayerLive runs on the
+  // one-second playback poll, so an identical rewrite would throw away the node
+  // the pointer or the keyboard focus is currently on.
+  const set = (sel, html) => { const el = $(sel); if (el && el.innerHTML !== html) el.innerHTML = html; };
   set("#ply-cover", coverArt(album, artist, "big", 56, t.cover_hash));
   set("#ply-title", hasTrack ? esc(title || "—") : appT("m155"));
   set("#ply-artist", !hasTrack ? appT("m875")
