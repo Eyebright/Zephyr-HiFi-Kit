@@ -262,20 +262,33 @@ for (const viewport of VIEWPORTS) {
         const [speakers, headphones, unavailable] = hardware.devices;
         const key = headphones.device_key;
         await openView(page, 'devices');
-        await page.locator('[data-act="controller-refresh"]').click();
-        const cards = page.locator('#controller-devices-list .controller-device');
+        const mode = name => page.locator(`[data-act="tp-mode"][data-mode="${name}"]`);
+        await reachable(page, mode('map'));
+        await mode('list').click();
+        await expect(page.locator('#view .tp-root')).toHaveAttribute('data-tp-mode', 'list');
+        await mode('map').click();
+        await page.locator('[data-act="tp-refresh"]').click();
+        const cards = page.locator('#view .tp-root .tp-node');
         await expect(cards).toHaveCount(1);
-        await expect(cards.locator('h2')).toHaveText(NODE_ALIAS);
+        await expect(cards.locator('.tp-node-title')).toContainText(NODE_ALIAS);
         await expect(cards).toContainText('已授权');
         await expect(cards).not.toContainText('未授权');
-        const output = device => page.locator(`[data-act="controller-device"][data-device-key="${device.device_key}"]`);
-        await expect(output(unavailable)).toBeDisabled();
-        await expect(output(unavailable).locator('..')).toContainText('不可用');
+        const devRow = device => cards.locator(`.tp-dev[data-device-key="${device.device_key}"]`);
+        const output = device => row(device).locator('[data-act="pb-device-pick"]');
+        // A phone folds the outputs under the card, so open it the way a user would.
+        if (mobile(page)) {
+          await cards.locator('.tp-node-title').click();
+          await expect(cards).toHaveAttribute('data-open', 'yes');
+        }
+        await expect(output(unavailable)).toHaveCount(0);
+        await expect(devRow(unavailable)).toHaveAttribute('data-state', 'absent');
+        await output(speakers).click();
         await expect(output(speakers)).toHaveAttribute('aria-pressed', 'true');
-        await reachable(page, output(headphones), 40);
+        await expect(devRow(speakers)).toHaveAttribute('data-state', 'current');
+        await reachable(page, devRow(headphones).locator('.tp-dev-body'), 40);
+        await expect(output(headphones)).toHaveAttribute('aria-pressed', 'false');
         await output(headphones).click();
         await expect(output(headphones)).toHaveAttribute('aria-pressed', 'true');
-        await expect(output(headphones)).toHaveText('当前设备');
         await expect(output(speakers)).toHaveAttribute('aria-pressed', 'false');
         await expect(page.locator('#pb-node-label')).toHaveText(headphones.name);
         await controllerShell(page);
@@ -351,8 +364,11 @@ for (const viewport of VIEWPORTS) {
         expect(hardware.reads.some(read => read.action === 'play' && read.key === key)).toBe(true);
         expect(hardware.reads.some(read => read.action === 'queue' && read.key === key)).toBe(true);
         await openView(page, 'devices');
+        if (mobile(page) && await cards.getAttribute('data-open') !== 'yes') {
+          await cards.locator('.tp-node-title').click();
+        }
         await expect(output(headphones)).toHaveAttribute('aria-pressed', 'true');
-        await expect(output(headphones).locator('..')).toContainText('正在播放');
+        await expect(devRow(headphones)).toHaveAttribute('data-state', 'current');
         await expect(page.locator('#pb-node-label')).toHaveText(headphones.name);
         await controllerShell(page);
         await page.evaluate(() => window.scrollTo(0, 0));

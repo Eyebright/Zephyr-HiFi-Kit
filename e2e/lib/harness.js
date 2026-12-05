@@ -37,6 +37,16 @@ function nodeRow(page, alias) {
   return page.locator('#nd-table tr', { has: page.locator('button.tc-name', { hasText: alias }) });
 }
 
+// The settings section now only points at the playback-device page, and that page keeps the
+// node table in its list mode, so a spec that needs the table follows the pointer and switches.
+async function openDeviceTable(page) {
+  await openSettings(page, 'devices');
+  await page.locator('[data-act="settings-goto-devices"]').click();
+  await expect(page.locator('#view')).toHaveAttribute('data-view', 'devices');
+  await page.locator('[data-act="tp-mode"][data-mode="list"]').click();
+  await expect(page.locator('#terminal-center')).toBeVisible();
+}
+
 // A grant can only be minted by an administrator on the server host, so the
 // approval goes through the loopback origin where the console issues its own
 // session. The APIRequestContext reaches 127.0.0.1 directly; the browser-only
@@ -73,6 +83,7 @@ module.exports = {
   approvePairing,
   nodeRow,
   openConsole,
+  openDeviceTable,
   openSettings,
   readPairingCode,
 };

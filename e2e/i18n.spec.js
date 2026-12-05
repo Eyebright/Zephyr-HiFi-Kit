@@ -30,7 +30,7 @@ test('saving the server default language repaints the console and can be undone'
   await expect(page.locator('html')).toHaveAttribute('lang', 'en');
   await expect(heading).toHaveText('Settings');
   await expect(overview).toHaveText('Home');
-  await expect(devicesChip).toHaveText('Audio devices');
+  await expect(devicesChip).toHaveText('Devices');
   await expect(page).toHaveTitle(/Operations Console/);
 
   // The default is server state, so the spec puts it back before the next one runs.

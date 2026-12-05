@@ -1,7 +1,7 @@
 const { test, expect } = require('@playwright/test');
 const fs = require('node:fs/promises');
 const {
-  ADMIN_PASSWORD, NODE_ALIAS, REMOTE_URL, approvePairing, nodeRow, openSettings, readPairingCode,
+  ADMIN_PASSWORD, NODE_ALIAS, REMOTE_URL, approvePairing, nodeRow, openDeviceTable, openSettings, readPairingCode,
 } = require('./lib/harness');
 
 // The console unlocks the administrator by itself for a loopback Host, so the
@@ -54,11 +54,11 @@ test('administrator unlock rejects a wrong password and accepts the right one', 
 
   // The play grant lets the terminal list render, but every management control
   // stays behind the administrator unlock.
-  await page.locator('[data-act="settings-anchor"][data-anchor="devices"]').click();
+  await openDeviceTable(page);
   await expect(page.locator('#tc-access .tc-readonly')).toBeVisible();
   await expect(nodeRow(page, NODE_ALIAS)).toBeVisible();
 
-  await page.locator('[data-act="settings-anchor"][data-anchor="profile"]').click();
+  await openSettings(page);
   await page.locator('#settings-password').fill('definitely-not-the-password');
   await page.locator('[data-act="settings-auth-submit"]').click();
   await expect(page.locator('#settings-auth-error')).toContainText('密码不正确或会话未获授权。');
@@ -98,7 +98,7 @@ test('administrator unlock rejects a wrong password and accepts the right one', 
   await expect(page.locator('[data-act="settings-logout"]')).toBeVisible();
   await expect(page.locator('form[data-settings-form="settings-auth-submit"]')).toHaveCount(0);
 
-  await page.locator('[data-act="settings-anchor"][data-anchor="devices"]').click();
+  await openDeviceTable(page);
   await expect(page.locator('#tc-access .tc-readonly')).toHaveCount(0);
   await expect(nodeRow(page, NODE_ALIAS)).toContainText('已授权');
 });

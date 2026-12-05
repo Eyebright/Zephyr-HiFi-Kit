@@ -1,9 +1,9 @@
 const { test, expect } = require('@playwright/test');
-const { NODE_ALIAS, nodeRow, openConsole, openSettings } = require('./lib/harness');
+const { NODE_ALIAS, nodeRow, openConsole, openDeviceTable } = require('./lib/harness');
 
 test('the seeded terminal is listed as authorized and opens its detail drawer', async ({ page }) => {
   await openConsole(page);
-  await openSettings(page, 'devices');
+  await openDeviceTable(page);
 
   // Loopback unlocks the administrator, so the read-only banner must be absent.
   await expect(page.locator('#tc-access .tc-readonly')).toHaveCount(0);
