@@ -9,8 +9,9 @@
 <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
 <meta name="theme-color" content="#07090d">
 <link rel="canonical" href="https://zephyr.hk/zh.html">
+<link rel="alternate" hreflang="zh-Hant" href="https://zephyr.hk/">
 <link rel="alternate" hreflang="zh-CN" href="https://zephyr.hk/zh.html">
-<link rel="alternate" hreflang="en" href="https://zephyr.hk/">
+<link rel="alternate" hreflang="en" href="https://zephyr.hk/en.html">
 <link rel="alternate" hreflang="x-default" href="https://zephyr.hk/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Zephyr HiFi Kit · 和风HiFi音乐播放套件">
@@ -142,9 +143,13 @@
       <a href="#faq" data-spy="faq">FAQ</a>
     </nav>
     <div class="nav-act">
-      <a class="lang-switch" href="index.html" hreflang="en" lang="en" data-lang-switch title="Switch to English">EN</a>
-      <button class="snd" id="snd" type="button" aria-pressed="true" title="声音总开关：一键静音全部声音 · 背景音乐《500 Miles》">
+      <a class="lang-switch" href="index.html" hreflang="zh-Hant" lang="zh-Hant" data-lang-switch title="切换到繁體中文">繁</a>
+      <a class="lang-switch" href="en.html" hreflang="en" lang="en" data-lang-switch title="Switch to English">EN</a>
+      <button class="snd" id="snd" type="button" aria-pressed="true" title="声音总开关：一键静音全部声音 · 背景音乐占位曲">
         <span class="snd-ico" aria-hidden="true"></span><span id="snd-txt">声音 开</span>
+      </button>
+      <button class="snd bgm" id="bgm" type="button" aria-pressed="true" title="背景音乐开关：只作用于本站页面，不影响播放控制台与本机音频">
+        <span class="bgm-ico" aria-hidden="true"></span><span id="bgm-txt">音乐 开</span>
       </button>
       <a class="btn gold sm" href="https://github.com/Eyebright/Zephyr-HiFi-Kit" target="_blank" rel="noopener">
         <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 2-.27c.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
@@ -752,13 +757,14 @@ Set-Location .\Zephyr-HiFi-Kit-server-0.91-windows-amd64
         <div class="foot-eq" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
       </div>
       <div class="foot-col"><h4>产品</h4><a href="#scenarios">适用范围</a><a href="#features">能力</a><a href="#architecture">架构</a><a href="#security">安全</a><a href="#demo">交互演示</a></div>
-      <div class="foot-col"><h4>资源</h4><a href="#install">安装</a><a href="#specs">规格</a><a href="#faq">FAQ</a><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md" target="_blank" rel="noopener">INSTALL.md</a><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases" target="_blank" rel="noopener">全部发布</a><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/CHANGELOG.md" target="_blank" rel="noopener">版本记录</a><a class="lang-switch" href="index.html" hreflang="en" lang="en" data-lang-switch title="Switch to English">English</a></div>
+      <div class="foot-col"><h4>资源</h4><a href="#install">安装</a><a href="#specs">规格</a><a href="#faq">FAQ</a><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md" target="_blank" rel="noopener">INSTALL.md</a><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases" target="_blank" rel="noopener">全部发布</a><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/CHANGELOG.md" target="_blank" rel="noopener">版本记录</a><a class="lang-switch" href="index.html" hreflang="zh-Hant" lang="zh-Hant" data-lang-switch title="切换到繁體中文">繁</a><a class="lang-switch" href="en.html" hreflang="en" lang="en" data-lang-switch title="Switch to English">EN</a></div>
       <div class="foot-col"><h4>联系</h4><a href="mailto:services@zephyr.hk">services@zephyr.hk</a><a href="https://www.zephyr.hk" target="_blank" rel="noopener">www.zephyr.hk</a><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit" target="_blank" rel="noopener">GitHub 仓库</a><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/issues" target="_blank" rel="noopener">问题反馈</a></div>
     </div>
     <div class="foot-bar">
       <span>© 2026 Zephyr HiFi Kit contributors · GNU AGPL-3.0</span>
       <span class="foot-ver">v0.91 · 管理版纯 Go · 音频版 CGO + libFLAC + ALSA · SQLite 单文件</span>
     </div>
+    <p class="foot-credit" data-bgm-credit>背景音乐：<a href="bgm/LICENSE.md">There is Romance</a> · <a href="https://incompetech.com/" rel="noopener">Kevin MacLeod</a> · <a href="http://creativecommons.org/licenses/by/4.0/" rel="license noopener">CC-BY-4.0</a></p>
   </div>
 </footer>
 
@@ -767,6 +773,7 @@ Set-Location .\Zephyr-HiFi-Kit-server-0.91-windows-amd64
 </button>
 <div class="toast-root" id="toast-root" aria-live="polite"></div>
 
+<script src="bgm/config.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

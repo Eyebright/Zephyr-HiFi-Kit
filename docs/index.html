@@ -1,32 +1,33 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="zh-Hant">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Zephyr HiFi Kit 0.91 | Music follows your heart · 和风HiFi音乐播放套件</title>
-<meta name="description" content="Zephyr HiFi Kit (和风HiFi音乐播放套件) 0.91: one library, one set of favorites, one set of habits — your music follows your heart. 0.91 puts the whole fleet on one topology map and serializes concurrent plays on a terminal, so two requests can no longer stack into one DAC; zero-configuration mDNS discovery with a subnet and signed fallback, TLS ZAT streaming with SPKI pinning and a plaintext fallback for terminals that have not upgraded, and a full-screen console with real source specs all carry over. LAN-reachable defaults stay, public or non-private sources still need HTTPS or a connection on the server itself and every route tier stays deny-by-default. Linux multi-arch and Windows amd64 servers, local Windows playback, Linux management and audio terminals, Android APK, content-addressed artwork and signed fleet delivery remain available. Release and artifact availability are subject to the v0.91 automated verification result.">
-<meta name="keywords" content="Zephyr HiFi Kit,和风HiFi音乐播放套件,Hi-Fi fleet management,Roon multi-terminal management,HQPlayer NAA,listening room system,audio showroom,multi-room audio,one library many rooms,music follows your heart,Raspberry Pi Hi-Fi terminal,Linux music server,Windows music server,staged rollout,playback gating,seat licensing,ZAT audio protocol,SMB music library,FLAC decoding,ALSA bit-perfect">
+<title>Zephyr HiFi Kit · 和風HiFi音樂播放套件 0.91 | 如沐和風，音樂隨心而動</title>
+<meta name="description" content="Zephyr HiFi Kit（和風HiFi音樂播放套件）0.91：曲庫、收藏與操作習慣只維護一份，音樂隨心而動。0.91 把「播放設備」頁改成一張拓撲圖，並把同一終端的併發播放請求串行化，兩路請求不再疊進同一個輸出；終端仍透過 mDNS 自動發現伺服器端，連接埠被占或無組播時回落網段掃描與簽名探測，ZAT 推流仍走 TLS 與 SPKI 指紋 pin，尚未升級的終端在預設策略下仍可明文接入，播放控制台繼續鋪滿視口並在寬屏佇列顯示真實源規格。區域網路預設可達、公開/播放/管理員三層預設拒絕、簽名 enforce 均保持不變。提供 Linux 多架構與 Windows amd64 伺服器端、Windows 本機預設輸出、Linux 管理終端和音訊終端、Android APK、內容尋址封面儲存與簽名 fleet 下發。發布與產物可用性以 v0.91 Release 的自動驗證結果為準。">
+<meta name="keywords" content="Zephyr HiFi Kit,和風HiFi音樂播放套件,Hi-Fi 機群管理,Roon 多終端管理,HQPlayer NAA,聽音室系統,音響展廳,多房間音訊,一套曲庫多處聽音,音樂隨心而動,樹莓派 Hi-Fi 終端,Linux 音樂伺服器,Windows 音樂伺服器,灰度下發,播放門控,席位授權,ZAT 音訊協議,SMB 媒體庫,FLAC 解碼,ALSA 位元完美">
 <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
 <meta name="theme-color" content="#07090d">
 <link rel="canonical" href="https://zephyr.hk/">
-<link rel="alternate" hreflang="en" href="https://zephyr.hk/">
+<link rel="alternate" hreflang="zh-Hant" href="https://zephyr.hk/">
 <link rel="alternate" hreflang="zh-CN" href="https://zephyr.hk/zh.html">
+<link rel="alternate" hreflang="en" href="https://zephyr.hk/en.html">
 <link rel="alternate" hreflang="x-default" href="https://zephyr.hk/">
 <meta property="og:type" content="website">
-<meta property="og:site_name" content="Zephyr HiFi Kit · 和风HiFi音乐播放套件">
-<meta property="og:locale" content="en_US">
-<meta property="og:title" content="Zephyr HiFi Kit 0.91 | Music follows your heart · 和风HiFi音乐播放套件">
-<meta property="og:description" content="Zephyr HiFi Kit (和风HiFi音乐播放套件): one library, one set of favorites, one set of habits — your music follows your heart. 0.91 puts the whole fleet on one topology map and serializes concurrent plays on a terminal, so two requests can no longer stack into one DAC; zero-configuration mDNS discovery with a subnet and signed fallback, TLS ZAT streaming with SPKI pinning and a plaintext fallback for terminals that have not upgraded, and a full-screen console with real source specs all carry over. LAN-reachable defaults stay, public or non-private sources still need HTTPS or a connection on the server itself and every route tier stays deny-by-default. Linux / Windows servers, local Windows playback, Android APK, content-addressed artwork and signed fleet delivery remain available. Availability is subject to the v0.91 automated verification result.">
+<meta property="og:site_name" content="Zephyr HiFi Kit · 和風HiFi音樂播放套件">
+<meta property="og:locale" content="zh_TW">
+<meta property="og:title" content="Zephyr HiFi Kit · 和風HiFi音樂播放套件 0.91">
+<meta property="og:description" content="和風HiFi音樂播放套件：曲庫、收藏與操作習慣只維護一份，音樂隨心而動。0.91 把播放設備頁收斂為一張拓撲圖，並串行化同一終端的併發播放請求：整張圖一次讀取、待確認終端與授權控制器上圖、兩路請求不再疊進同一個輸出；終端仍自己找到伺服器端（mDNS 自動發現，連接埠被占或無組播時回落網段掃描與簽名探測），ZAT 推流支援 TLS 與 SPKI 指紋 pin，舊終端在預設策略下仍可明文接入，寬屏佇列顯示碟號、作曲家、年份、容器等真實源規格。區域網路預設可達、公網仍要求 HTTPS 或伺服器端本機連接、公開/播放/管理員三層預設拒絕。Linux / Windows 伺服器端、Windows 本機輸出、Android APK、內容尋址封面與簽名下發繼續提供。發布以 v0.91 自動驗證結果為準。">
 <meta property="og:url" content="https://zephyr.hk/">
 <meta property="og:image" content="https://zephyr.hk/og.png">
 <meta property="og:image:width" content="1536">
 <meta property="og:image:height" content="1024">
-<meta property="og:image:alt" content="Zephyr HiFi Kit · 和风HiFi音乐播放套件 — the single delivery source for your Hi-Fi fleet">
+<meta property="og:image:alt" content="Zephyr HiFi Kit · 和風HiFi音樂播放套件 — Hi-Fi 機群唯一下發源">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Zephyr HiFi Kit · 和风HiFi音乐播放套件 0.91">
-<meta name="twitter:description" content="Zephyr HiFi Kit (和风HiFi音乐播放套件): one library, many listening rooms. 0.91 turns the playback-device page into one topology map and serializes concurrent plays per terminal; mDNS discovery with a subnet fallback and TLS ZAT streaming with SPKI pinning plus a plaintext fallback for older terminals carry over, the LAN stays reachable without a pairing code and public access still needs HTTPS or a server-local connection. Availability is subject to the v0.91 automated verification result.">
+<meta name="twitter:title" content="Zephyr HiFi Kit · 和風HiFi音樂播放套件 0.91">
+<meta name="twitter:description" content="和風HiFi音樂播放套件：一套曲庫，多處聽音。0.91 把播放設備頁改成一張拓撲圖，並串行化同一終端的併發播放請求；終端仍自己找到伺服器端（mDNS 自動發現，無組播時回落網段掃描與簽名探測），ZAT 推流走 TLS 與 SPKI 指紋 pin，未升級終端在預設策略下仍可明文接入。區域網路依舊免配對可達，公網來源仍要求 HTTPS 或伺服器端本機。發布以 v0.91 自動驗證結果為準。">
 <meta name="twitter:image" content="https://zephyr.hk/og.png">
-<meta name="twitter:image:alt" content="Zephyr HiFi Kit · 和风HiFi音乐播放套件 — the single delivery source for your Hi-Fi fleet">
+<meta name="twitter:image:alt" content="Zephyr HiFi Kit · 和風HiFi音樂播放套件 — Hi-Fi 機群唯一下發源">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="icon" href="favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -41,68 +42,68 @@
     {
       "@type": "WebSite",
       "name": "Zephyr HiFi Kit",
-      "alternateName": "和风HiFi音乐播放套件",
+      "alternateName": "和風HiFi音樂播放套件",
       "url": "https://zephyr.hk/",
-      "inLanguage": "en"
+      "inLanguage": "zh-Hant"
     },
     {
       "@type": "SoftwareApplication",
       "name": "Zephyr HiFi Kit",
-      "alternateName": "和风HiFi音乐播放套件",
+      "alternateName": "和風HiFi音樂播放套件",
       "url": "https://zephyr.hk/",
       "image": "https://zephyr.hk/og.png",
       "screenshot": "https://zephyr.hk/og.png",
-      "description": "Zephyr HiFi Kit (和风HiFi音乐播放套件) 0.91: one library, one set of favorites, one set of habits — your music follows your heart. The playback-device page is now one topology map, the whole fleet reads in a single aggregate call, and concurrent plays on one terminal are serialized instead of stacking into the same DAC. Terminals still find the server over mDNS, with a subnet sweep and the signed /api/v1/discover probe as fallback, and ZAT streaming still runs over TLS with SPKI pinning while terminals that have not upgraded can connect in plaintext under the default policy. Administration stays layered into public / play-authorized / administrator with deny-by-default, and the LAN stays reachable without a pairing code. Linux / Windows servers orchestrate Roon / HQPlayer / system updates with signed artifacts, staged rollouts, playback gating, seat licensing, ZAT streaming and local Windows playback. Artwork is content-addressed outside SQLite; availability is subject to the v0.91 automated verification result.",
+      "description": "Zephyr HiFi Kit（和風HiFi音樂播放套件）0.91：曲庫、收藏與操作習慣只維護一份，音樂隨心而動。0.91 將播放設備頁改為單一拓撲視圖，一次 /api/v1/topology 讀完整張圖，並把同一終端的併發播放請求串行化，避免兩路 PCM 疊進同一個輸出；終端發現沿用啟動即發布 _zephyr-audio._tcp.local，連接埠被占或主機無組播接口時回落網段掃描與簽名的 /api/v1/discover 探測；ZAT 推流按首字節嗅探決定 TLS 或明文，終端 pin 伺服器端 SPKI 指紋，未升級終端在預設 auto 策略下仍可明文接入，葉憑證與控制台共用同一張平台金鑰。公網與非私網來源仍要求 HTTPS 或伺服器端本機連接，公開/播放/管理員三層保持預設拒絕。Linux / Windows 伺服器端統一編排 Roon / HQPlayer / 系統更新，支援簽名產物、灰度下發、播放門控、席位授權及 Windows 系統預設輸出本機播放。封面按內容哈希移出 SQLite，發布以 v0.91 自動驗證結果為準。",
       "applicationCategory": "MultimediaApplication",
-      "applicationSubCategory": "Hi-Fi fleet management and artifact delivery",
-      "operatingSystem": "Linux multi-arch server; Windows amd64 server; Linux management and audio terminals amd64 / arm64 / armhf; Android 8.0+ (arm64 / armv7)",
+      "applicationSubCategory": "Hi-Fi 機群管理與產物下發",
+      "operatingSystem": "Linux 多架構伺服器端；Windows amd64 伺服器端；Linux 管理與音訊終端 amd64 / arm64 / armhf；Android 8.0+（arm64 / armv7）",
       "softwareVersion": "0.91",
       "license": "https://www.gnu.org/licenses/agpl-3.0.html",
       "downloadUrl": "https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/tag/v0.91",
       "installUrl": "https://zephyr.hk/#install",
       "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
       "featureList": [
-        "Unified orchestration for multi-terminal Hi-Fi fleets (Roon Bridge / HQPlayer NAA / system updates)",
-        "GPG-signed artifact repository and BOM desired state",
-        "Ring-based staged rollouts with automatic rollback on failure",
-        "Playback gating on both the server and the terminal",
-        "Seat licensing with offline license verification",
-        "Operation log and command channel",
-        "SMB/CIFS library mounts with audio format detection (WAV / FLAC)",
-        "ZAT streaming protocol with bit-perfect ALSA playback on Linux audio terminals (management terminals contain no ALSA playback)",
-        "Local Windows server playback through WinMM and the system default output, without consuming a terminal seat",
-        "Cross-device playback handoff that preserves progress and leaves the source queue intact",
-        "Integrated Add Tracks panel with playlists and playback-device handoff",
-        "Linux terminal compatibility checks and armhf audio packages",
-        "SSH enrollment with a terminal-reachable server URL derived from local network routes",
-        "Local artifact upload with automatic deb/tar.bz2 metadata analysis and signed atomic import",
-        "Mobile fullscreen playback console with safe-area-aware compact layout",
-        "EQ controls that illuminate while the equalizer is enabled",
-        "Linux terminal media-key playback controls with hotplug support",
-        "Release-level album grouping so multi-artist compilations stay together, with localized various-artist names",
-        "Rewritten mojibake scoring, per-track CUE parsing and forced re-parse backfill for existing catalogs",
-        "Albums sorted by newest added first, file modification time for scan-batch ties, plus artist, play-count and seeded random ordering",
-        "Server-signed local packages: uploads are signed with the server keyring before import, no detached .asc required",
-        "Double-click a playback queue row to start that track",
-        "Content-addressed artwork storage with one-time migration, maintenance reporting and whole-directory backup guidance",
-        "Management build: pure-Go single binary, single SQLite file, runs offline on an intranet; audio build: CGO + libFLAC + ALSA"
+        "多終端 Hi-Fi 機群統一編排（Roon Bridge / HQPlayer NAA / 系統更新）",
+        "GPG 簽名產物倉庫與 BOM 期望態",
+        "灰度環下發與失敗自動回滾",
+        "播放門控（伺服器端與終端雙側）",
+        "席位授權與離線許可證驗簽",
+        "操作日誌與命令通道",
+        "SMB/CIFS 媒體庫掛載與音訊格式識別（WAV / FLAC）",
+        "自有 ZAT 協議推流、Linux 音訊終端 ALSA 位元完美播放（管理版終端不含 ALSA 播放）",
+        "Windows 伺服器端經 WinMM 使用系統預設輸出本機播放，不占終端席位",
+        "跨播放設備遷移，保留播放進度與源設備佇列",
+        "添加曲目面板整合播放列表與播放設備遷移",
+        "Linux 終端兼容性檢查與 armhf 音訊包",
+        "SSH 入網根據本地網路路由推導終端可達的伺服器端地址",
+        "本地上傳自動分析 deb/tar.bz2 元資料並簽名原子入庫",
+        "手機播放控制台全屏與安全區緊湊佈局",
+        "EQ 開啟時點亮的均衡器控制",
+        "Linux 終端媒體鍵播放控制與熱插拔支援",
+        "多藝人合輯按發行級統計分組，群星名稱隨介面語言顯示",
+        "反亂碼評分重寫、CUE 逐行解碼與強制重解析存量回填",
+        "專輯預設按最新添加排序，並列改用文件修改時間，支援藝人/播放次數/隨機",
+        "上傳的本地包由伺服器端金鑰環自動代簽後入庫，無需自備 detached 簽名",
+        "雙擊播放控制台佇列行直接播放該曲目",
+        "內容尋址封面儲存、一次性遷移、維護統計與整目錄備份說明",
+        "管理版純 Go 單二進制、SQLite 單文件、可離線內網運行；音訊版 CGO + libFLAC + ALSA"
       ],
       "audience": {
         "@type": "Audience",
-        "audienceType": "Hi-Fi fleet operators, listening rooms, audio showrooms, multi-room audio integrators"
+        "audienceType": "Hi-Fi 機群運維、聽音室、音響展廳、多房間音訊集成商"
       }
     },
     {
       "@type": "FAQPage",
       "mainEntity": [
-        { "@type": "Question", "name": "Does the server need internet access?", "acceptedAnswer": { "@type": "Answer", "text": "No. Master key operations and license issuance can run fully offline, and the whole chain can operate inside an isolated LAN. Terminal installers fetch packages from the server's /dl/ and never reach the public internet." } },
-        { "@type": "Question", "name": "Why no online builds or binary patches?", "acceptedAnswer": { "@type": "Answer", "text": "Online builds would require built-in cross toolchains, which is unacceptable in size and attack surface; binary patches would break the signature chain. Both were removed in favor of one verifiable path: offline/CI build → sign → upload to the repository." } },
-        { "@type": "Question", "name": "Will upgrades interrupt a terminal that is playing?", "acceptedAnswer": { "@type": "Answer", "text": "No. Playback gating runs on both the server and the terminal, and jobs enter waiting_idle until the terminal is free. System upgrades, service stops, and shutdown are blocked during playback as well." } },
-        { "@type": "Question", "name": "How does licensing work?", "acceptedAnswer": { "@type": "Answer", "text": "The server ships with authorization for 3 terminals. Beyond that, a private issuer signs expansion licenses offline; the server verifies them with the issuer's public key and tracks seat usage. Terminals need no certificate." } },
-        { "@type": "Question", "name": "How do staged rollouts advance?", "acceptedAnswer": { "@type": "Answer", "text": "Ring percentages must sum to 100, and the bound BOM version must already be published. While the current ring has unfinished jobs, advancing returns 409 so a failure does not spread. Changes can be undone." } },
-        { "@type": "Question", "name": "Where does console authentication happen?", "acceptedAnswer": { "@type": "Answer", "text": "The console has built-in single-admin authentication; first run walks you through setting the admin name and password. Existing administrators receive a trusted session automatically on the server's own localhost. Remote admin operations are accepted over HTTPS, from the server's own localhost, or — with the shipped default HIFIHUB_ADMIN_ALLOW_HTTP=true — over plain HTTP from a private/LAN address; the backend never trusts TLS forwarding headers from a reverse proxy." } },
-        { "@type": "Question", "name": "What if I delete a BOM version or a terminal by mistake?", "acceptedAnswer": { "@type": "Answer", "text": "BOM keeps its full version history and can be rolled back; a rollback creates a new published version instead of overwriting history. Deregistered terminals can be restored." } },
-        { "@type": "Question", "name": "Which terminal hardware is supported?", "acceptedAnswer": { "@type": "Answer", "text": "Linux installers detect amd64, arm64, and armhf automatically, covering x86 mini PCs, Raspberry Pi 4/5 (64-bit), and Raspberry Pi 2/3 (32-bit). There is also an Android terminal APK for Android 8.0+ devices on arm64 / armv7, with bit-perfect output through AAudio." } }
+        { "@type": "Question", "name": "伺服器端必須聯網嗎？", "acceptedAnswer": { "@type": "Answer", "text": "不需要。主金鑰與許可證簽發都可完全離線，整個鏈路可在隔離 LAN 內閉環運行；終端安裝器從伺服器端 /dl/ 取包，不訪問公網。" } },
+        { "@type": "Question", "name": "為什麼不做線上構建和二進制補丁？", "acceptedAnswer": { "@type": "Answer", "text": "線上構建需內置交叉工具鏈，體積與攻擊面不可接受；二進制補丁會破壞簽名鏈。改為離線/CI 構建 → 簽名 → 上傳入庫的可驗證路徑。" } },
+        { "@type": "Question", "name": "播放中的終端會被升級打斷嗎？", "acceptedAnswer": { "@type": "Answer", "text": "不會。播放門控在伺服器端與終端雙側執行，任務進入 waiting_idle 等待空閒；播放中系統升級、停服務與關機同樣被攔截。" } },
+        { "@type": "Question", "name": "許可證是怎麼工作的？", "acceptedAnswer": { "@type": "Answer", "text": "伺服器端內置 3 臺終端授權；超出可由私有簽發端離線簽發許可證擴容，伺服器端使用簽發公鑰驗簽並統計席位占用；終端無需憑證。" } },
+        { "@type": "Question", "name": "分階段發布怎麼推進？", "acceptedAnswer": { "@type": "Answer", "text": "環百分比合計 100，綁定 BOM 版本必須已發布；當前環有未完成任務時推進返回 409，避免故障擴散；支援撤銷恢復。" } },
+        { "@type": "Question", "name": "控制台的鑑權在哪裡做？", "acceptedAnswer": { "@type": "Answer", "text": "控制台內置單管理員鑑權，首次引導設定管理員名字與密碼。已有管理員從伺服器端本機 localhost 使用時自動獲得可信會話；遠程管理操作仍需登入，可走直連 HTTPS、伺服器端本機 localhost，或在預設 HIFIHUB_ADMIN_ALLOW_HTTP=true 下走來自私網/區域網路地址的明文 HTTP；反向代理的 TLS 轉發頭始終不被信任。" } },
+        { "@type": "Question", "name": "誤刪了 BOM 版本或終端怎麼辦？", "acceptedAnswer": { "@type": "Answer", "text": "BOM 保留完整版本歷史可回滾；回滾生成新的已發布版本而非覆蓋歷史；終端註銷支援撤銷恢復。" } },
+        { "@type": "Question", "name": "支援哪些終端硬體？", "acceptedAnswer": { "@type": "Answer", "text": "Linux 安裝器自動識別 amd64、arm64 與 armhf，覆蓋 x86 小主機、樹莓派 4/5（64 位）與樹莓派 2/3（32 位）；另提供安卓終端 APK，支援 Android 8.0 及以上的 arm64 / armv7 設備，經 AAudio 位元完美出聲。" } }
       ]
     }
   ]
@@ -110,7 +111,7 @@
 </script>
 </head>
 <body>
-<a class="skip" href="#main">Skip to main content</a>
+<a class="skip" href="#main">跳到主內容</a>
 
 <div class="bg-layer" aria-hidden="true">
   <div class="aurora a1"></div>
@@ -122,35 +123,39 @@
 
 <header class="nav" id="nav">
   <div class="nav-in">
-    <a class="brand" href="#top" aria-label="Zephyr HiFi Kit home">
+    <a class="brand" href="#top" aria-label="Zephyr HiFi Kit 首頁">
       <span class="brand-mark" aria-hidden="true">
         <img src="favicon.svg" width="30" height="30" alt="">
       </span>
       <span class="brand-txt">
         <b>Zephyr HiFi Kit</b>
-        <i>和风HiFi音乐播放套件</i>
+        <i>和風HiFi音樂播放套件</i>
       </span>
     </a>
-    <nav class="links" id="nav-links" aria-label="Page navigation">
-      <a href="#scenarios" data-spy="scenarios">Scenarios</a>
-      <a href="#features" data-spy="features">Capabilities</a>
-      <a href="#architecture" data-spy="architecture">Architecture</a>
-      <a href="#security" data-spy="security">Security</a>
-      <a href="#demo" data-spy="demo">Demo</a>
-      <a href="#install" data-spy="install">Install</a>
-      <a href="#specs" data-spy="specs">Specs</a>
+    <nav class="links" id="nav-links" aria-label="頁面導覽">
+      <a href="#scenarios" data-spy="scenarios">場景</a>
+      <a href="#features" data-spy="features">能力</a>
+      <a href="#architecture" data-spy="architecture">架構</a>
+      <a href="#security" data-spy="security">安全</a>
+      <a href="#demo" data-spy="demo">演示</a>
+      <a href="#install" data-spy="install">安裝</a>
+      <a href="#specs" data-spy="specs">規格</a>
       <a href="#faq" data-spy="faq">FAQ</a>
     </nav>
     <div class="nav-act">
-      <a class="lang-switch" href="zh.html" hreflang="zh-CN" lang="zh-CN" data-lang-switch title="切换到中文">中文</a>
-      <button class="snd" id="snd" type="button" aria-pressed="true" title="Sound master switch: mute everything in one click · background music “500 Miles”">
-        <span class="snd-ico" aria-hidden="true"></span><span id="snd-txt">Sound on</span>
+      <a class="lang-switch" href="zh.html" hreflang="zh-CN" lang="zh-CN" data-lang-switch title="切換到簡體中文">簡</a>
+      <a class="lang-switch" href="en.html" hreflang="en" lang="en" data-lang-switch title="Switch to English">EN</a>
+      <button class="snd" id="snd" type="button" aria-pressed="true" title="聲音總開關：一鍵靜音全部聲音 · 背景音樂占位曲">
+        <span class="snd-ico" aria-hidden="true"></span><span id="snd-txt">聲音 開</span>
+      </button>
+      <button class="snd bgm" id="bgm" type="button" aria-pressed="true" title="背景音樂開關：只作用於本站頁面，不影響播放控制台與本機音訊">
+        <span class="bgm-ico" aria-hidden="true"></span><span id="bgm-txt">音樂 開</span>
       </button>
       <a class="btn gold sm" href="https://github.com/Eyebright/Zephyr-HiFi-Kit" target="_blank" rel="noopener">
         <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 2-.27c.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
         GitHub
       </a>
-      <button class="burger" id="burger" type="button" aria-label="Open navigation" aria-expanded="false"><span></span><span></span><span></span></button>
+      <button class="burger" id="burger" type="button" aria-label="展開導覽" aria-expanded="false"><span></span><span></span><span></span></button>
     </div>
   </div>
   <div class="nav-prog" id="nav-prog" aria-hidden="true"></div>
@@ -163,44 +168,43 @@
   <canvas id="hero-cv" aria-hidden="true"></canvas>
   <div class="hero-in">
     <div class="hero-copy">
-      <div class="eyebrow rv" style="--d:0ms"><span class="dot"></span>MUSIC FOLLOWS YOUR HEART · ONE LIBRARY · EVERY ROOM</div>
-      <h1 class="rv" style="--d:70ms">Like a gentle breeze,<br><span class="grad-warm">music follows your heart</span></h1>
+      <div class="eyebrow rv" style="--d:0ms"><span class="dot"></span>MUSIC FOLLOWS YOUR HEART · 一套曲庫 · 多處聽音</div>
+      <h1 class="rv" style="--d:70ms">如沐和風，<br><span class="grad-warm">音樂隨心而動</span></h1>
       <p class="lede rv" style="--d:150ms">
-        Living room, study, listening room, showroom — the library, favorites, and playlists are maintained once, on the server.
-        Wherever you listen, your music and your habits come with you; Roon / HQPlayer / Raspberry Pi / Android terminals share one
-        interface, so changing rooms never means rescanning the library, rebuilding playlists, or relearning the controls. One Linux or
-        Windows server converges the whole fleet: signed artifacts, staged rollouts, playback gating, seat licensing, and bit-perfect
-        delivery of SMB library audio to terminals over the ZAT protocol. <b>Management builds are pure Go with a single SQLite file and
-        an embedded console; audio builds use CGO + libFLAC + ALSA.</b>
+        客廳、書房、聽音室、展廳——曲庫、收藏與播放列表在伺服器端只維護一份，人在哪個聽音環境，
+        音樂與操作習慣就跟到哪裡；Roon / HQPlayer / 樹莓派 / Android 終端共用同一套介面，
+        換房間不用重新掃庫、重建列表、重學操作。一臺 Linux 或 Windows 伺服器端統一收斂機群：簽名產物、
+        灰度下發、播放門控、席位授權，並以自有 ZAT 協議把 SMB 媒體庫音訊
+        位元完美推送到終端出聲。<b>管理版純 Go、SQLite 單文件、控制台內嵌；音訊版 CGO + libFLAC + ALSA。</b>
       </p>
       <div class="hero-cta rv" style="--d:230ms">
-        <a class="btn gold" href="#install">Deploy now<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M3 8h10M9 4l4 4-4 4"/></svg></a>
-        <a class="btn line" href="#demo">Drive the fleet demo</a>
-        <a class="btn ghost" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/tag/v0.91" target="_blank" rel="noopener">Download v0.91</a>
+        <a class="btn gold" href="#install">立即部署<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M3 8h10M9 4l4 4-4 4"/></svg></a>
+        <a class="btn line" href="#demo">操縱機群演示</a>
+        <a class="btn ghost" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/tag/v0.91" target="_blank" rel="noopener">v0.91 下載</a>
       </div>
       <ul class="hero-chips rv" style="--d:310ms">
-        <li><b>9</b>capability domains</li>
-        <li><b>3</b>terminal architectures</li>
-        <li><b>0.91</b>subject to automated verification</li>
-        <li><b>AGPL-3.0</b>copyleft license</li>
+        <li><b>9</b>能力域</li>
+        <li><b>3</b>終端架構</li>
+        <li><b>0.91</b>發布以自動驗證為準</li>
+        <li><b>AGPL-3.0</b>著佐權許可</li>
       </ul>
     </div>
-    <aside class="hero-panel rv" style="--d:380ms" aria-label="Live fleet overview">
+    <aside class="hero-panel rv" style="--d:380ms" aria-label="實時機群概覽">
       <div class="hp-top">
-        <span class="hp-t">FLEET · LIVE OVERVIEW</span>
+        <span class="hp-t">FLEET · 實時概覽</span>
         <span class="hp-live"><i></i>LIVE</span>
       </div>
       <div class="hp-kpis">
-        <div class="hp-k"><b id="hp-online">—</b><span>Online terminals</span></div>
-        <div class="hp-k"><b id="hp-play">—</b><span>Playing now</span></div>
-        <div class="hp-k"><b id="hp-jobs">—</b><span>Rollout jobs</span></div>
+        <div class="hp-k"><b id="hp-online">—</b><span>線上終端</span></div>
+        <div class="hp-k"><b id="hp-play">—</b><span>正在播放</span></div>
+        <div class="hp-k"><b id="hp-jobs">—</b><span>下發任務</span></div>
       </div>
       <div class="hp-spec" id="hp-spec" aria-hidden="true"></div>
       <div class="hp-rows" id="hp-rows"></div>
-      <div class="hp-foot">Interactive demo · locally simulated data, not a real fleet</div>
+      <div class="hp-foot">交互演示 · 本地模擬資料，非真實機群</div>
     </aside>
   </div>
-  <a class="scroll-hint" href="#features" aria-label="Scroll down"><span></span></a>
+  <a class="scroll-hint" href="#features" aria-label="向下滾動"><span></span></a>
 </section>
 
 <!-- ══════════ MARQUEE ══════════ -->
@@ -208,53 +212,53 @@
   <div class="mq-track" id="mq-track"></div>
 </div>
 
-<!-- ══════════ SCENARIOS ══════════ -->
+<!-- ══════════ SCENARIOS / 適用範圍 ══════════ -->
 <section class="sec alt" id="scenarios">
   <div class="wrap">
     <header class="sec-h rv">
-      <span class="kicker">SCENARIOS</span>
-      <h2>What it manages, <span class="grad-warm">and who it is for</span></h2>
-      <p>From a single listening room to a multi-terminal Hi-Fi fleet — Zephyr HiFi Kit converges Roon / HQPlayer playback terminals, x86 mini PCs, and Raspberry Pi ARM terminals onto one Linux or Windows server, with unified orchestration, signed delivery, and staged rollouts. These are the situations it is built for.</p>
+      <span class="kicker">SCENARIOS · 適用範圍</span>
+      <h2>它管哪些機器，<span class="grad-warm">適合誰用</span></h2>
+      <p>從一間聽音室到一片多終端 Hi-Fi 機群——Zephyr HiFi Kit 把 Roon / HQPlayer 播放終端、x86 小主機與樹莓派 ARM 終端收斂到一臺 Linux 或 Windows 伺服器端，統一編排、簽名下發、灰度推進。下面這些場景，都是它的主場。</p>
     </header>
     <div class="bento">
       <article class="cell rv" data-hue="amber">
         <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></div>
-        <h3>Multi-terminal Hi-Fi fleets</h3>
-        <p>One server runs many playback terminals, and Roon Bridge, HQPlayer NAA, and system updates share a single GPG-signed delivery chain: define the desired state once and the whole fleet converges.</p>
-        <div class="agent-tags"><span>Roon Bridge</span><span>HQPlayer NAA</span><span>Fleet orchestration</span></div>
+        <h3>多終端 Hi-Fi 機群</h3>
+        <p>一臺伺服器端統管多臺播放終端，Roon Bridge、HQPlayer NAA 與系統更新走同一條 GPG 簽名下發鏈，期望態一處定義、全機群收斂。</p>
+        <div class="agent-tags"><span>Roon Bridge</span><span>HQPlayer NAA</span><span>多終端編排</span></div>
       </article>
       <article class="cell rv" data-hue="cyan">
         <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2"/><circle cx="12" cy="14" r="3.4"/><circle cx="12" cy="6.5" r="1.4"/></svg></div>
-        <h3>Listening rooms and showrooms</h3>
-        <p>Demo stations and display fleets are orchestrated together and grouped by room or alias. Playback gating intercepts on both sides, so upgrades and service restarts never cut off a listening session.</p>
-        <div class="agent-tags"><span>Listening rooms</span><span>Showrooms</span><span>Playback gating</span></div>
+        <h3>聽音室與音響展廳</h3>
+        <p>試聽位與展示機群集中編排，按房間、別名分組管理；播放門控雙側攔截，升級與停服務絕不中斷正在進行的試聽。</p>
+        <div class="agent-tags"><span>聽音室</span><span>音響展廳</span><span>播放門控</span></div>
       </article>
       <article class="cell rv" data-hue="green">
         <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M9.5 21v-6h5v6"/></svg></div>
-        <h3>Multi-room home audio</h3>
-        <p>A Raspberry Pi or mini PC in every room, one desired state for all of them, and staged upgrades room by room. Terminals join the network with one command, and accidental deletions can be undone.</p>
-        <div class="agent-tags"><span>Multi-room</span><span>Raspberry Pi</span><span>Grouped rollouts</span></div>
+        <h3>家庭多房間音訊</h3>
+        <p>客廳、書房、臥室各一臺樹莓派或小主機，統一期望態、逐房間灰度升級；一條命令入網，誤刪可撤銷恢復。</p>
+        <div class="agent-tags"><span>多房間</span><span>樹莓派</span><span>分組灰度</span></div>
       </article>
       <article class="cell rv" data-hue="violet">
         <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="8" cy="18" r="2"/></svg></div>
-        <h3>Roon / HQPlayer power users</h3>
-        <p>For enthusiasts already running Roon Core or HQPlayer: converge NAA terminals and versions onto one rollback-capable delivery source, with full BOM history kept.</p>
-        <div class="agent-tags"><span>Roon Core</span><span>HQPlayer</span><span>Version rollback</span></div>
+        <h3>Roon / HQPlayer 重度用戶</h3>
+        <p>已在跑 Roon Core / HQPlayer 的發燒友，把 NAA 終端與版本收斂到一個可回滾的下發源，BOM 歷史完整保留、隨時回退。</p>
+        <div class="agent-tags"><span>Roon Core</span><span>HQPlayer</span><span>版本回滾</span></div>
       </article>
       <article class="cell rv" data-hue="magenta">
         <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="16" rx="2"/><path d="M6.5 9l3 3-3 3M12.5 15h5"/></svg></div>
-        <h3>Operators and integrators</h3>
-        <p>Batch deployment and remote operations for clients: seat licensing, ring-by-ring rollouts, an operation log, a dedicated command channel, and mDNS / SSDP network diagnostics — all in one console.</p>
-        <div class="agent-tags"><span>Batch deployment</span><span>Seat licensing</span><span>Operation log</span></div>
+        <h3>運維與集成商</h3>
+        <p>為客戶批量部署與遠程運維：席位授權、灰度環推進、操作日誌、獨立命令通道與 mDNS / SSDP 網路診斷，一個控制台看全。</p>
+        <div class="agent-tags"><span>批量部署</span><span>席位授權</span><span>操作日誌</span></div>
       </article>
       <article class="cell rv" data-hue="blue">
         <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5l-8-3Z"/><path d="M9 12h6"/></svg></div>
-        <h3>Offline and air-gapped networks</h3>
-        <p>Master keys and licenses are issued offline and the server only verifies signatures. A pure-Go single binary with a single SQLite file keeps the whole chain inside an isolated LAN with no internet access.</p>
-        <div class="agent-tags"><span>Offline signing</span><span>Isolated LAN</span><span>Pure Go</span></div>
+        <h3>離線 / 隔離內網</h3>
+        <p>主金鑰與許可證離線簽發，伺服器端只驗簽；純 Go 單二進制、SQLite 單文件，整鏈路可在隔離 LAN 閉環運行，不訪問公網。</p>
+        <div class="agent-tags"><span>離線簽發</span><span>隔離 LAN</span><span>純 Go</span></div>
       </article>
     </div>
-    <p class="scn-plat rv">Server <b>Linux multi-arch / Windows amd64</b> · Management terminals <b>amd64 / arm64 / armhf</b> · Linux audio terminals <b>amd64 / arm64 / armhf</b> (x86 mini PCs · Raspberry Pi 4/5 · Raspberry Pi 2/3) · Apps <b>Roon Bridge / HQPlayer NAA / system updates</b></p>
+    <p class="scn-plat rv">伺服器端 <b>Linux 多架構 / Windows amd64</b> · 管理終端 <b>amd64 / arm64 / armhf</b> · Linux 音訊終端 <b>amd64 / arm64 / armhf</b>（x86 小主機 · 樹莓派 4/5 · 樹莓派 2/3）· 應用 <b>Roon Bridge / HQPlayer NAA / 系統更新</b></p>
   </div>
 </section>
 
@@ -263,71 +267,71 @@
   <div class="wrap">
     <header class="sec-h rv">
       <span class="kicker">01 · CAPABILITIES</span>
-      <h2>Nine domains, <span class="grad-cool">all really implemented</span></h2>
-      <p>Not a roadmap, not placeholders. Every item below has corresponding Go code, API routes, and end-to-end smoke assertions in the repository.</p>
+      <h2>九個域，<span class="grad-cool">全部真實實現</span></h2>
+      <p>不是路線圖，不是占位。以下每一項都在倉庫裏有對應的 Go 代碼、API 路由與端到端冒煙斷言。</p>
     </header>
     <div class="bento">
       <article class="cell big rv" data-hue="amber">
         <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2 3 6.5v11L12 22l9-4.5v-11L12 2Z"/><path d="M3 6.5 12 11l9-4.5M12 11v11"/></svg></div>
-        <h3>Delivery core</h3>
-        <p>An application catalog and multi-arch artifact repository, with GPG verification enforced on ingest. BOM desired state supports draft, validate, publish, import, export, and rollback to history; the job state machine runs from preflight to verification, with automatic rollback on failure.</p>
+        <h3>下發核心</h3>
+        <p>應用目錄與多架構產物倉庫，入庫強制 GPG 驗簽。BOM 期望態支援草稿、校驗、發布、導入、導出與歷史回滾；任務狀態機貫穿預檢到驗證，失敗自動回滾。</p>
         <ul class="ticks">
-          <li>Ingest enforces signature verification; unsigned artifacts are rejected</li>
-          <li>Full BOM version history, rollback to any published version</li>
-          <li>Playback gating: never interrupt playback, services wait for idle</li>
-          <li>10-stage job state machine with a failure rollback chain</li>
+          <li>產物入庫 enforce 驗簽，未簽名直接拒絕</li>
+          <li>BOM 版本歷史完整保留，可回滾到任意已發布版本</li>
+          <li>播放門控：播放中絕不中斷，等空閒再動服務</li>
+          <li>10 段任務狀態機 + 失敗回滾鏈</li>
         </ul>
-        <div class="pipeline" id="feat-pipeline" aria-label="Job state machine"></div>
+        <div class="pipeline" id="feat-pipeline" aria-label="任務狀態機"></div>
       </article>
       <article class="cell rv" data-hue="cyan">
         <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4M7 8h6M7 11h10"/></svg></div>
-        <h3>Terminal lifecycle</h3>
-        <p>One-time registration tokens (TTL optional), a three-step add wizard, terminal configuration panels, and restore after deregistration.</p>
-        <ul class="ticks"><li>Alias · room · desired BOM · DAC arbitration</li><li>Playback protection · maintenance windows · offline threshold</li><li>Deregister with undo, so mistakes are reversible</li></ul>
+        <h3>終端生命週期</h3>
+        <p>一次性註冊令牌（TTL 可選）、三步添加嚮導、終端配置面板，以及註銷後的撤銷恢復。</p>
+        <ul class="ticks"><li>別名 · 房間 · 期望 BOM · DAC 仲裁</li><li>播放保護 · 維護窗口 · 離線閾值</li><li>註銷 + 撤銷恢復，誤操作可回退</li></ul>
       </article>
       <article class="cell rv" data-hue="magenta">
         <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5l-8-3Z"/><path d="m9 12 2 2 4-4"/></svg></div>
-        <h3>Licensing</h3>
-        <p>Offline-signed license activation, real-time seat usage, and per-terminal grant and revoke.</p>
-        <ul class="ticks"><li>Licenses are signed offline; the server only verifies</li><li>License and authorization gates before every rollout</li><li>Seat usage at a glance; overage is blocked immediately</li></ul>
+        <h3>授權與許可</h3>
+        <p>離線簽名許可證啟動，席位實時占用統計，逐終端授權與撤銷。</p>
+        <ul class="ticks"><li>許可證離線簽發，伺服器端只驗簽</li><li>下發前許可證 + 授權雙門禁</li><li>席位占用可視化，超額即時攔截</li></ul>
       </article>
       <article class="cell rv" data-hue="green">
         <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 18V9M9 18V5M14 18v-7M19 18v-4"/><path d="M2 21h20"/></svg></div>
-        <h3>Operations and diagnostics</h3>
-        <p>Remote apt checks and upgrades over a dedicated command channel; mDNS / SSDP / multicast network diagnostics; alerts for a kernel awaiting reboot.</p>
-        <ul class="ticks"><li>Rollouts advance ring by ring; no progress while a ring is incomplete</li><li>System upgrades gated by playback protection on both sides</li><li>Network diagnostics pinpoint discovery protocol faults</li></ul>
+        <h3>運維與診斷</h3>
+        <p>遠程 apt 檢查與升級走獨立命令通道；mDNS / SSDP / 多播網路診斷；內核待重啟告警。</p>
+        <ul class="ticks"><li>分階段發布按環推進，環內未完成禁止推進</li><li>系統升級受播放保護雙側攔截</li><li>網路診斷定位發現協議故障</li></ul>
       </article>
       <article class="cell rv" data-hue="violet">
         <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="8" cy="12" r="4"/><path d="M12 12h9M17 12v3M20 12v2"/></svg></div>
-        <h3>Trust root</h3>
-        <p>An offline master key, controlled signing subkeys, and a server-side public-key trust root split the work; keys can be imported and trust roots exported.</p>
-        <ul class="ticks"><li>The server never holds a private key</li><li>Terminal local console changes require the node key</li><li>Operation log with CSV / JSON export</li></ul>
+        <h3>安全信任根</h3>
+        <p>離線主金鑰、受控簽名子金鑰、伺服器端公鑰信任根三層分工，金鑰導入與信任根導出。</p>
+        <ul class="ticks"><li>伺服器端永不持有私鑰</li><li>終端本地控制台變更需節點金鑰</li><li>操作日誌 + CSV / JSON 導出</li></ul>
       </article>
       <article class="cell rv" data-hue="blue">
         <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></div>
-        <h3>Music and Audio Devices</h3>
-        <p>Start listening from the home page, with a site-wide player bar available on every page; a categorized library and favorites make picking tracks easy, and the Audio Devices manages playback devices in one place.</p>
-        <ul class="ticks"><li>Home page and site-wide player bar</li><li>Categorized library and favorites</li><li>Add and manage terminals in the Audio Devices</li></ul>
+        <h3>音樂與音訊設備</h3>
+        <p>從主頁開始聽音，全站播放欄隨頁可用；分類曲庫與收藏便於選曲，音訊設備集中管理播放設備。</p>
+        <ul class="ticks"><li>主頁與全站播放欄</li><li>分類曲庫與收藏</li><li>音訊設備添加與管理終端</li></ul>
       </article>
       <article class="cell wide rv" data-hue="amber">
         <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10v4M10 10v4M14 10v4M18 10v4"/></svg></div>
-        <h3>Terminal agent</h3>
-        <p>Registration, heartbeat, snapshots; job execution covers apt, dpkg, config rendering, and a systemd unit allowlist; DAC arbitration and local playback protection gates; a built-in local console (services, system updates, network diagnostics, power). It runs as root, but every action is bound by the allowlist and switches.</p>
-        <div class="agent-tags"><span>amd64</span><span>arm64</span><span>armhf</span><span>systemd allowlist</span><span>ALLOW_POWER</span><span>ALLOW_LOCAL</span><span>Node key gate</span></div>
+        <h3>終端 Agent</h3>
+        <p>註冊、心跳、快照；任務執行覆蓋 apt、dpkg、配置渲染與 systemd 單元白名單；DAC 仲裁執行與播放保護本地門禁；自帶本地控制台（服務、系統更新、網路診斷、電源）。以 root 運行，但每個動作都被白名單與開關約束。</p>
+        <div class="agent-tags"><span>amd64</span><span>arm64</span><span>armhf</span><span>systemd 白名單</span><span>ALLOW_POWER</span><span>ALLOW_LOCAL</span><span>節點金鑰門禁</span></div>
       </article>
       <article class="cell wide rv" data-hue="cyan">
         <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M2 12h3l3-7 4 15 3-10 2 4h5"/></svg></div>
-        <h3>Audio stack · the ZAT protocol</h3>
-        <p>Not just orchestrating someone else's playback terminals — Zephyr HiFi Kit is a complete audio path in its own right: the kernel mounts SMB/CIFS libraries, formats such as WAV / FLAC are identified by file header, the server decodes with libFLAC, and audio is streamed to terminals over its own ZAT protocol (sample-clock PTS, node-key authentication, license gating) for bit-perfect ALSA output. The terminal's Now Playing console supports pause, stop, seek, volume, and output device switching, and is wired into playback gating. Real output needs the audio build (CGO); ALSA is a placeholder in the management build.</p>
-        <ul class="ticks"><li>SMB/CIFS kernel mounts plus library scan and ingest, credentials never on the command line</li><li>WAV / FLAC format detection with real libFLAC decoding</li><li>ZAT streaming: sample-clock PTS · node-key authentication · license gating</li><li>Bit-perfect ALSA output plus the Now Playing console on the terminal</li></ul>
-        <div class="agent-tags"><span>SMB / CIFS</span><span>WAV · FLAC</span><span>ZAT protocol</span><span>libFLAC</span><span>ALSA</span><span>Bit-perfect</span><span>Audio build (CGO)</span></div>
+        <h3>音訊解決方案 · 自有 ZAT 協議</h3>
+        <p>不止編排別人的播放終端——Zephyr HiFi Kit 自己就是一條完整音訊鏈路：內核掛載 SMB/CIFS 媒體庫、按文件頭識別 WAV / FLAC 等格式、伺服器端 libFLAC 解碼，經自有 ZAT 協議（取樣時鐘 PTS、節點金鑰鑑權、授權門禁）推流到終端，ALSA 位元完美出聲。終端「正在播放」控制台支援暫停、停止、seek、音量與輸出設備切換，並與播放門控聯動。真實出聲需音訊版（CGO）；管理版 ALSA 為占位。</p>
+        <ul class="ticks"><li>SMB/CIFS 內核掛載 + 媒體庫掃描入庫，憑據不上命令行</li><li>WAV / FLAC 格式識別，libFLAC 真實解碼</li><li>ZAT 推流：取樣時鐘 PTS · 節點金鑰鑑權 · 授權門禁</li><li>終端 ALSA 位元完美輸出 + 正在播放控制台</li></ul>
+        <div class="agent-tags"><span>SMB / CIFS</span><span>WAV · FLAC</span><span>ZAT 協議</span><span>libFLAC</span><span>ALSA</span><span>位元完美</span><span>音訊版 CGO</span></div>
       </article>
       <article class="cell wide rv" data-hue="green">
         <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.6-6.3"/><path d="M21 3v6h-6"/><path d="M12 8v4l3 2"/></svg></div>
-        <h3>Auto-update · server self-upgrade and terminal convergence</h3>
-        <p>The server periodically checks the release source for the latest version, verifies it three ways (feed SHA256 digest, optional GPG signature, and the in-package SHA256SUMS), then atomically swaps the binary and restarts while refreshing the terminal distribution set. Terminal agents always follow the server: signed upgrade commands go out ring by ring, and download, verification, dpkg, and restart are fully automatic; convergence is confirmed only after the heartbeat reports the new version. Failures back off and retry, and once the limit is reached they are suspended with one-click retry, while playing terminals wait for idle on their own. On an offline network, point the release source at a mirror and the loop closes.</p>
-        <ul class="ticks"><li>Triple verification plus atomic swap; a crash never leaves a half-written binary</li><li>Rings advance only when fully aligned; parallelism and retry limits are adjustable</li><li>Playback protection gates both sides, so upgrades never cut the sound</li><li>Live console state: check · upgrade · converge · retry suspended</li></ul>
-        <div class="agent-tags"><span>Release source check</span><span>SHA256 + GPG</span><span>Atomic swap</span><span>Rollout rings</span><span>Backoff retry</span><span>Playback protection</span><span>Offline mirror</span></div>
+        <h3>自動更新 · 伺服器端自升級 + 終端收斂</h3>
+        <p>伺服器端週期檢測發布源最新版本，經 feed SHA256 摘要、可選 GPG 驗簽與包內 SHA256SUMS 三重校驗後原子置換二進制並重啟，同時重新整理終端分發集。終端 Agent 版本恆跟隨伺服器端：按灰度環逐批下發簽名升級命令，下載、校驗、dpkg、重啟全自動，心跳確認版本後才判定收斂；失敗退避重試、達上限掛起可一鍵重試，播放中的終端自動等待空閒。離線內網把發布源指向鏡像即可閉環。</p>
+        <ul class="ticks"><li>三重校驗 + 原子置換，崩潰不留半截二進制</li><li>灰度環整環對齊才推進，並行數與重試上限可調</li><li>播放保護雙側門禁，升級絕不中斷出聲</li><li>控制台實時狀態：檢查 · 升級 · 收斂 · 掛起重試</li></ul>
+        <div class="agent-tags"><span>發布源檢測</span><span>SHA256 + GPG</span><span>原子置換</span><span>灰度環</span><span>退避重試</span><span>播放保護</span><span>離線鏡像</span></div>
       </article>
     </div>
   </div>
@@ -338,13 +342,13 @@
   <div class="wrap">
     <header class="sec-h rv">
       <span class="kicker">02 · ARCHITECTURE</span>
-      <h2>The signing chain decides <span class="grad-warm">who can deliver</span></h2>
-      <p>Artifacts enter the repository from an offline signing host; the server holds only the public-key trust root, and terminals accept only desired states that pass verification.</p>
+      <h2>簽名鏈決定<span class="grad-warm">誰能下發</span></h2>
+      <p>產物從離線簽名主機進入倉庫，伺服器端只持公鑰信任根，終端只接受透過驗簽的期望態。</p>
     </header>
     <div class="arch">
       <div class="arch-sticky">
         <div class="arch-card rv">
-          <svg class="arch-svg" viewBox="0 0 460 520" role="img" aria-label="Signing and delivery architecture diagram">
+          <svg class="arch-svg" viewBox="0 0 460 520" role="img" aria-label="簽名與下發架構圖">
             <defs>
               <linearGradient id="gA" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffd479"/><stop offset="1" stop-color="#f6a821"/></linearGradient>
               <linearGradient id="gC" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#34d3eb"/><stop offset="1" stop-color="#9b8cff"/></linearGradient>
@@ -353,39 +357,39 @@
             </defs>
             <g class="arch-node" data-step="0">
               <rect x="130" y="14" width="200" height="62" rx="12"/>
-              <text x="230" y="40" class="an-t">Offline master key</text>
-              <text x="230" y="60" class="an-s">OFFLINE MASTER · NEVER ONLINE</text>
+              <text x="230" y="40" class="an-t">離線主金鑰</text>
+              <text x="230" y="60" class="an-s">OFFLINE MASTER · 永不聯網</text>
             </g>
             <path class="arch-link" id="al0" d="M230 76 V116" />
             <g class="arch-node" data-step="1">
               <rect x="130" y="116" width="200" height="62" rx="12"/>
-              <text x="230" y="142" class="an-t">Signing subkeys</text>
-              <text x="230" y="162" class="an-s">Controlled signing host · offline/CI build</text>
+              <text x="230" y="142" class="an-t">簽名子金鑰</text>
+              <text x="230" y="162" class="an-s">受控簽名主機 · 離線/CI 構建</text>
             </g>
             <path class="arch-link" id="al1" d="M230 178 V218"/>
             <g class="arch-node" data-step="2">
               <rect x="106" y="218" width="248" height="70" rx="12"/>
-              <text x="230" y="245" class="an-t">Server · public-key trust root</text>
-              <text x="230" y="266" class="an-s">Artifact repo + BOM + jobs + licensing</text>
+              <text x="230" y="245" class="an-t">伺服器端 · 公鑰信任根</text>
+              <text x="230" y="266" class="an-s">產物倉庫 + BOM + 任務 + 授權</text>
             </g>
             <path class="arch-link" id="al2" d="M230 288 V326"/>
             <g class="arch-node" data-step="3">
               <rect x="106" y="326" width="248" height="62" rx="12"/>
-              <text x="230" y="352" class="an-t">enforce verification gate</text>
-              <text x="230" y="372" class="an-s">Unsigned artifacts rejected at ingest / delivery</text>
+              <text x="230" y="352" class="an-t">enforce 驗簽門禁</text>
+              <text x="230" y="372" class="an-s">未簽名產物拒絕入庫 / 拒絕下發</text>
             </g>
             <path class="arch-link" id="al3" d="M230 388 V414 M110 414 H350 M110 414 V440 M230 414 V440 M350 414 V440"/>
             <g class="arch-node leaf" data-step="4">
               <rect x="52" y="440" width="116" height="58" rx="11"/>
-              <text x="110" y="466" class="an-t">Raspberry Pi</text><text x="110" y="484" class="an-s">arm64 / armhf</text>
+              <text x="110" y="466" class="an-t">樹莓派</text><text x="110" y="484" class="an-s">arm64 / armhf</text>
             </g>
             <g class="arch-node leaf" data-step="4">
               <rect x="172" y="440" width="116" height="58" rx="11"/>
-              <text x="230" y="466" class="an-t">x86 mini PC</text><text x="230" y="484" class="an-s">amd64</text>
+              <text x="230" y="466" class="an-t">x86 小主機</text><text x="230" y="484" class="an-s">amd64</text>
             </g>
             <g class="arch-node leaf" data-step="4">
               <rect x="292" y="440" width="116" height="58" rx="11"/>
-              <text x="350" y="466" class="an-t">Playback terminal</text><text x="350" y="484" class="an-s">DAC arbitration</text>
+              <text x="350" y="466" class="an-t">播放終端</text><text x="350" y="484" class="an-s">DAC 仲裁</text>
             </g>
             <circle class="pkt" r="4"><animateMotion dur="2.6s" repeatCount="indefinite" keyPoints="0;1" keyTimes="0;1" calcMode="linear"><mpath href="#al0"/></animateMotion></circle>
             <circle class="pkt c2" r="4"><animateMotion dur="2.6s" begin="0.5s" repeatCount="indefinite"><mpath href="#al1"/></animateMotion></circle>
@@ -394,11 +398,11 @@
         </div>
       </div>
       <ol class="arch-steps">
-        <li class="rv" data-astep="0"><span class="as-n">01</span><div><h4>The master key stays offline</h4><p>The master key lives on media that never touches a network and is used only to issue subkeys and licenses. It never enters the server, and never enters CI.</p></div></li>
-        <li class="rv" data-astep="1"><span class="as-n">02</span><div><h4>Subkeys sign artifacts</h4><p>Builds run on an offline host or in CI, and the signing subkey issues detached signatures over artifacts. The server does no online builds and no binary patching — that would break the signing chain.</p></div></li>
-        <li class="rv" data-astep="2"><span class="as-n">03</span><div><h4>The server holds only public keys</h4><p>The server imports the public key as its trust root and owns the repository, BOM desired states, job orchestration, seat licensing, and the operation log. Private-key exposure shrinks to a single signing host.</p></div></li>
-        <li class="rv" data-astep="3"><span class="as-n">04</span><div><h4>enforce on both gates</h4><p>Ingest and delivery both verify signatures. Production must use <code>enforce</code>; <code>dev</code> is only for local integration testing. Delivery also passes the license and terminal authorization gates.</p></div></li>
-        <li class="rv" data-astep="4"><span class="as-n">05</span><div><h4>Constrained execution on terminals</h4><p>The agent runs as root, but actions are bound three ways by the systemd unit allowlist, <code>ALLOW_POWER</code> / <code>ALLOW_LOCAL</code>, and the node key. Playback protection is enforced on both the server and the terminal.</p></div></li>
+        <li class="rv" data-astep="0"><span class="as-n">01</span><div><h4>主金鑰離線</h4><p>主金鑰儲存在不聯網的介質上，只用於簽發子金鑰與許可證。它從不進入伺服器端，也不進入 CI。</p></div></li>
+        <li class="rv" data-astep="1"><span class="as-n">02</span><div><h4>子金鑰簽名</h4><p>構建在離線主機或 CI 完成，簽名子金鑰對產物出具分離簽名。伺服器端不做線上構建，也不做二進制補丁——那會破壞簽名鏈。</p></div></li>
+        <li class="rv" data-astep="2"><span class="as-n">03</span><div><h4>伺服器端只持公鑰</h4><p>伺服器端導入公鑰作為信任根，負責倉庫、BOM 期望態、任務編排、席位授權與操作日誌。私鑰泄露面被壓縮到簽名主機一處。</p></div></li>
+        <li class="rv" data-astep="3"><span class="as-n">04</span><div><h4>enforce 雙門禁</h4><p>入庫與下發都驗簽。生產必須 <code>enforce</code>；<code>dev</code> 僅用於本地聯調。下發前還要過許可證與終端授權兩道門。</p></div></li>
+        <li class="rv" data-astep="4"><span class="as-n">05</span><div><h4>終端受約束執行</h4><p>Agent 以 root 運行，但動作被 systemd 單元白名單、<code>ALLOW_POWER</code> / <code>ALLOW_LOCAL</code> 與節點金鑰三重約束。播放保護在伺服器端與終端雙側執行。</p></div></li>
       </ol>
     </div>
   </div>
@@ -409,38 +413,38 @@
   <div class="wrap">
     <header class="sec-h rv">
       <span class="kicker">03 · SECURITY</span>
-      <h2>Throw the gates <span class="grad-cool">yourself</span></h2>
-      <p>Below is an interactive replica of the real gate logic: switch the signing mode and playback protection, and watch how artifacts and jobs get through or get blocked.</p>
+      <h2>把門禁<span class="grad-cool">親手撥一遍</span></h2>
+      <p>下面是真實門禁邏輯的可交互復刻：切換簽名模式與播放保護，看產物與任務如何被放行或攔截。</p>
     </header>
     <div class="gate-grid">
       <div class="gate-card rv">
-        <div class="gc-h"><h3>Artifact ingest gate</h3><span class="pill" id="gate-mode-pill">enforce</span></div>
+        <div class="gc-h"><h3>產物入庫門禁</h3><span class="pill" id="gate-mode-pill">enforce</span></div>
         <div class="gc-ctrl">
-          <label class="sw"><input type="checkbox" id="gate-enforce" checked><span class="sw-t"></span><span class="sw-l">Enforce signatures <code>enforce</code></span></label>
-          <label class="sw"><input type="checkbox" id="gate-signed" checked><span class="sw-t"></span><span class="sw-l">Artifact carries a detached signature <code>.asc</code></span></label>
-          <label class="sw"><input type="checkbox" id="gate-trusted" checked><span class="sw-t"></span><span class="sw-l">Signature comes from an imported trust root</span></label>
+          <label class="sw"><input type="checkbox" id="gate-enforce" checked><span class="sw-t"></span><span class="sw-l">強制驗簽 <code>enforce</code></span></label>
+          <label class="sw"><input type="checkbox" id="gate-signed" checked><span class="sw-t"></span><span class="sw-l">產物帶分離簽名 <code>.asc</code></span></label>
+          <label class="sw"><input type="checkbox" id="gate-trusted" checked><span class="sw-t"></span><span class="sw-l">簽名出自已導入信任根</span></label>
         </div>
-        <button class="btn gold block" id="gate-submit" type="button">Upload artifact</button>
+        <button class="btn gold block" id="gate-submit" type="button">上傳產物入庫</button>
         <div class="gate-out" id="gate-out" role="status" aria-live="polite"></div>
       </div>
       <div class="gate-card rv">
-        <div class="gc-h"><h3>Playback delivery gate</h3><span class="pill cyan" id="gate-play-pill">Idle</span></div>
+        <div class="gc-h"><h3>下發播放門控</h3><span class="pill cyan" id="gate-play-pill">空閒</span></div>
         <div class="gc-ctrl">
-          <label class="sw"><input type="checkbox" id="gate-playgate" checked><span class="sw-t"></span><span class="sw-l">Playback gate <code>PLAY_GATE</code></span></label>
-          <label class="sw"><input type="checkbox" id="gate-playing"><span class="sw-t"></span><span class="sw-l">Terminal is playing</span></label>
-          <label class="sw"><input type="checkbox" id="gate-authorized" checked><span class="sw-t"></span><span class="sw-l">Terminal authorized and seats available</span></label>
+          <label class="sw"><input type="checkbox" id="gate-playgate" checked><span class="sw-t"></span><span class="sw-l">播放門控 <code>PLAY_GATE</code></span></label>
+          <label class="sw"><input type="checkbox" id="gate-playing"><span class="sw-t"></span><span class="sw-l">終端正在播放</span></label>
+          <label class="sw"><input type="checkbox" id="gate-authorized" checked><span class="sw-t"></span><span class="sw-l">終端已授權且席位充足</span></label>
         </div>
-        <button class="btn line block" id="gate-deliver" type="button">Deliver BOM to this terminal</button>
+        <button class="btn line block" id="gate-deliver" type="button">向該終端下發 BOM</button>
         <div class="gate-out" id="gate-out2" role="status" aria-live="polite"></div>
       </div>
       <div class="gate-card facts rv">
-        <h3>Invariants</h3>
+        <h3>不變量</h3>
         <ul class="facts-list">
-          <li><b>The server never holds a private key</b><span>Only public-key trust roots are imported; the key import API rejects PRIVATE KEY BLOCK.</span></li>
-          <li><b>Licenses are signed offline</b><span>The server only verifies signatures and counts seats; it never issues licenses.</span></li>
-          <li><b>Agent action allowlist</b><span>systemd unit allowlist + ALLOW_POWER / ALLOW_LOCAL + node key.</span></li>
-          <li><b>Playback protection on both sides</b><span>The server blocks delivery and upgrades, and the terminal's local console likewise blocks service stops and shutdown.</span></li>
-          <li><b>Operation log</b><span>Records admin operations and supports CSV / JSON export.</span></li>
+          <li><b>伺服器端永不持有私鑰</b><span>只導入公鑰信任根；金鑰導入接口拒絕 PRIVATE KEY BLOCK。</span></li>
+          <li><b>許可證離線簽發</b><span>伺服器端只驗簽與統計席位，不生成許可證。</span></li>
+          <li><b>Agent 動作白名單</b><span>systemd 單元白名單 + ALLOW_POWER / ALLOW_LOCAL + 節點金鑰。</span></li>
+          <li><b>播放保護雙側執行</b><span>伺服器端攔截下發與升級，終端本地控制台同樣攔截停服務與關機。</span></li>
+          <li><b>操作日誌</b><span>記錄管理操作，支援 CSV / JSON 導出。</span></li>
         </ul>
       </div>
     </div>
@@ -452,65 +456,65 @@
   <div class="wrap">
     <header class="sec-h rv">
       <span class="kicker">04 · LIVE SIMULATION</span>
-      <h2>Drive <span class="grad-warm">a whole fleet</span> yourself</h2>
-      <p>This fleet is entirely yours to drive: change the terminal count, playback ratio, heartbeat and telemetry, rollout rings, signing mode, and gates, and the picture responds at once. Click any terminal for details, or press Start rollout to run the full job chain.</p>
+      <h2>親手操縱<span class="grad-warm">一整片機群</span></h2>
+      <p>下面這臺機群完全由你驅動：改數量、改播放比例、改心跳與遙測、改灰度環、改簽名模式與門控，畫面立刻響應。點任意終端看詳細資料，按「開始灰度下發」跑完整任務鏈。</p>
     </header>
     <div class="demo">
-      <div class="demo-ctrl" id="demo-ctrl" aria-label="Fleet parameter console">
-        <div class="dc-h"><span class="dc-t">CONTROL DECK</span><span class="dc-sub">13 live parameters</span></div>
+      <div class="demo-ctrl" id="demo-ctrl" aria-label="機群參數控制台">
+        <div class="dc-h"><span class="dc-t">CONTROL DECK</span><span class="dc-sub">13 項實時參數</span></div>
         <div class="dc-body">
-          <div class="ctl"><label for="c-count">Terminals <output id="o-count">18</output></label><input type="range" id="c-count" min="4" max="48" step="1" value="18"></div>
-          <div class="ctl"><label for="c-seats">Licensed seats <output id="o-seats">16</output></label><input type="range" id="c-seats" min="4" max="48" step="1" value="16"></div>
-          <div class="ctl"><label for="c-play">Playing share <output id="o-play">35%</output></label><input type="range" id="c-play" min="0" max="100" step="1" value="35"></div>
-          <div class="ctl"><label for="c-hb">Heartbeat interval <output id="o-hb">15s</output></label><input type="range" id="c-hb" min="5" max="60" step="1" value="15"></div>
-          <div class="ctl"><label for="c-speed">Telemetry rate <output id="o-speed">1.0×</output></label><input type="range" id="c-speed" min="20" max="300" step="5" value="100"></div>
-          <div class="ctl"><label for="c-off">Offline threshold <output id="o-off">45s</output></label><input type="range" id="c-off" min="15" max="180" step="5" value="45"></div>
-          <div class="ctl"><label for="c-glow">Glow intensity <output id="o-glow">60</output></label><input type="range" id="c-glow" min="0" max="100" step="1" value="60"></div>
-          <div class="ctl"><label for="c-size">Node size <output id="o-size">1.0×</output></label><input type="range" id="c-size" min="60" max="180" step="5" value="100"></div>
-          <div class="ctl"><label for="c-orbit">Orbit spread <output id="o-orbit">50</output></label><input type="range" id="c-orbit" min="0" max="100" step="1" value="50"></div>
-          <div class="ctl"><label for="c-links">Links <output id="o-links">On</output></label><input type="range" id="c-links" min="0" max="1" step="1" value="1"></div>
-          <div class="ctl stepper"><label id="l-rings">Rollout rings</label><div class="stp"><button type="button" id="ring-dec" aria-label="Remove a rollout ring">−</button><output id="o-rings">3</output><button type="button" id="ring-inc" aria-label="Add a rollout ring">+</button></div></div>
-          <div class="ctl"><label for="c-mode">Signing mode</label><select id="c-mode"><option value="enforce" selected>enforce · signatures required</option><option value="dev">dev · skip verification</option></select></div>
-          <div class="ctl"><label for="c-theme">Signal palette</label><select id="c-theme"><option value="amber" selected>Amber · tube glow</option><option value="cyan">Signal cyan · cool chain</option><option value="magenta">Magenta · mastering room</option><option value="green">Acid green · monitor desk</option></select></div>
+          <div class="ctl"><label for="c-count">終端數量 <output id="o-count">18</output></label><input type="range" id="c-count" min="4" max="48" step="1" value="18"></div>
+          <div class="ctl"><label for="c-seats">授權席位 <output id="o-seats">16</output></label><input type="range" id="c-seats" min="4" max="48" step="1" value="16"></div>
+          <div class="ctl"><label for="c-play">播放中占比 <output id="o-play">35%</output></label><input type="range" id="c-play" min="0" max="100" step="1" value="35"></div>
+          <div class="ctl"><label for="c-hb">心跳週期 <output id="o-hb">15s</output></label><input type="range" id="c-hb" min="5" max="60" step="1" value="15"></div>
+          <div class="ctl"><label for="c-speed">遙測速率 <output id="o-speed">1.0×</output></label><input type="range" id="c-speed" min="20" max="300" step="5" value="100"></div>
+          <div class="ctl"><label for="c-off">離線閾值 <output id="o-off">45s</output></label><input type="range" id="c-off" min="15" max="180" step="5" value="45"></div>
+          <div class="ctl"><label for="c-glow">輝光強度 <output id="o-glow">60</output></label><input type="range" id="c-glow" min="0" max="100" step="1" value="60"></div>
+          <div class="ctl"><label for="c-size">節點尺寸 <output id="o-size">1.0×</output></label><input type="range" id="c-size" min="60" max="180" step="5" value="100"></div>
+          <div class="ctl"><label for="c-orbit">軌道擴散 <output id="o-orbit">50</output></label><input type="range" id="c-orbit" min="0" max="100" step="1" value="50"></div>
+          <div class="ctl"><label for="c-links">鏈路顯示 <output id="o-links">開</output></label><input type="range" id="c-links" min="0" max="1" step="1" value="1"></div>
+          <div class="ctl stepper"><label id="l-rings">灰度環數</label><div class="stp"><button type="button" id="ring-dec" aria-label="減少灰度環">−</button><output id="o-rings">3</output><button type="button" id="ring-inc" aria-label="增加灰度環">+</button></div></div>
+          <div class="ctl"><label for="c-mode">簽名模式</label><select id="c-mode"><option value="enforce" selected>enforce · 強制驗簽</option><option value="dev">dev · 跳過驗簽</option></select></div>
+          <div class="ctl"><label for="c-theme">信號配色</label><select id="c-theme"><option value="amber" selected>琥珀 · 電子管暖光</option><option value="cyan">信號青 · 冷鏈路</option><option value="magenta">品紅 · 母帶室</option><option value="green">酸綠 · 監聽臺</option></select></div>
           <div class="ctl toggles">
-            <label class="sw sm"><input type="checkbox" id="c-playgate" checked><span class="sw-t"></span><span class="sw-l">Playback gate</span></label>
-            <label class="sw sm"><input type="checkbox" id="c-grid"><span class="sw-t"></span><span class="sw-l">Reference grid</span></label>
-            <label class="sw sm"><input type="checkbox" id="c-ghost"><span class="sw-t"></span><span class="sw-l">Ghost offline nodes</span></label>
+            <label class="sw sm"><input type="checkbox" id="c-playgate" checked><span class="sw-t"></span><span class="sw-l">播放門控</span></label>
+            <label class="sw sm"><input type="checkbox" id="c-grid"><span class="sw-t"></span><span class="sw-l">參考網格</span></label>
+            <label class="sw sm"><input type="checkbox" id="c-ghost"><span class="sw-t"></span><span class="sw-l">幽靈離線節點</span></label>
           </div>
           <div class="dc-btns">
-            <button class="btn gold sm" id="d-run" type="button">Start rollout</button>
-            <button class="btn line sm" id="d-rand" type="button">Randomize</button>
-            <button class="btn ghost sm" id="d-reset" type="button">Reset</button>
-            <button class="btn ghost sm" id="d-export" type="button">Export JSON</button>
+            <button class="btn gold sm" id="d-run" type="button">開始灰度下發</button>
+            <button class="btn line sm" id="d-rand" type="button">隨機化</button>
+            <button class="btn ghost sm" id="d-reset" type="button">重置</button>
+            <button class="btn ghost sm" id="d-export" type="button">導出 JSON</button>
           </div>
         </div>
       </div>
       <div class="demo-stage">
         <div class="ds-bar">
-          <div class="ds-stat"><b id="ds-online">0</b><span>Online</span></div>
-          <div class="ds-stat"><b id="ds-play">0</b><span>Playing</span></div>
-          <div class="ds-stat"><b id="ds-off">0</b><span>Offline</span></div>
-          <div class="ds-stat"><b id="ds-ring">—</b><span>Current ring</span></div>
-          <div class="ds-stat"><b id="ds-seats">0/0</b><span>Seats</span></div>
-          <div class="ds-mode"><span class="pill" id="ds-mode">enforce</span><span class="pill cyan" id="ds-gate">Gate on</span></div>
+          <div class="ds-stat"><b id="ds-online">0</b><span>線上</span></div>
+          <div class="ds-stat"><b id="ds-play">0</b><span>播放中</span></div>
+          <div class="ds-stat"><b id="ds-off">0</b><span>離線</span></div>
+          <div class="ds-stat"><b id="ds-ring">—</b><span>當前環</span></div>
+          <div class="ds-stat"><b id="ds-seats">0/0</b><span>席位</span></div>
+          <div class="ds-mode"><span class="pill" id="ds-mode">enforce</span><span class="pill cyan" id="ds-gate">門控開</span></div>
         </div>
         <div class="ds-canvas-wrap">
           <canvas id="fleet-cv"></canvas>
-          <div class="ds-hint" id="ds-hint">Click a terminal for details · drag a slider to reshape the fleet live</div>
+          <div class="ds-hint" id="ds-hint">點擊終端查看詳細資料 · 拖動滑塊實時改變機群</div>
           <div class="ds-tip" id="ds-tip" hidden></div>
         </div>
-        <div class="ds-rings" id="ds-rings" aria-label="Rollout ring progress"></div>
+        <div class="ds-rings" id="ds-rings" aria-label="灰度環推進"></div>
         <div class="ds-jobs">
-          <div class="dj-h"><span>Job chain · live</span><span id="dj-count">0 jobs</span></div>
+          <div class="dj-h"><span>任務鏈 · 實時</span><span id="dj-count">0 個任務</span></div>
           <div class="dj-list" id="dj-list"></div>
         </div>
       </div>
-      <aside class="demo-detail" id="demo-detail" aria-label="Terminal details" hidden>
-        <div class="dd-h"><b id="dd-alias">—</b><button type="button" id="dd-close" aria-label="Close details">×</button></div>
+      <aside class="demo-detail" id="demo-detail" aria-label="終端詳細資料" hidden>
+        <div class="dd-h"><b id="dd-alias">—</b><button type="button" id="dd-close" aria-label="關閉詳細資料">×</button></div>
         <div class="dd-b" id="dd-body"></div>
       </aside>
     </div>
-    <p class="demo-note">This demo runs entirely in your browser to show the real product's state machine and gate behavior. It connects to no real terminal; the real console is embedded in the server binary.</p>
+    <p class="demo-note">本演示為瀏覽器內本地模擬，用於展示真實產品的狀態機與門禁行為，不連接任何真實終端。真實控制台內嵌在伺服器端二進制中。</p>
   </div>
 </section>
 
@@ -519,98 +523,98 @@
   <div class="wrap">
     <header class="sec-h rv">
       <span class="kicker">05 · DEPLOY</span>
-      <h2>One command to install, <span class="grad-cool">one command to join</span></h2>
-      <p>The server ships as a Linux multi-arch management build, Linux amd64 / arm64 audio builds, and a Windows amd64 build. Linux terminal installers detect amd64 / arm64 / armhf and pull the matching deb from the server's <code>/dl/</code>; management builds contain no ALSA playback, so choose the audio build for real playback. The Android terminal joins the network once you install the APK and enter the server address and token.</p>
+      <h2>一條命令裝機，<span class="grad-cool">一條命令入網</span></h2>
+      <p>伺服器端提供 Linux 多架構管理版、Linux amd64 / arm64 音訊版和 Windows amd64 版。Linux 終端安裝器自動識別 amd64 / arm64 / armhf，從伺服器端 <code>/dl/</code> 拉取對應 deb；管理版不含 ALSA 播放，真實播放請選擇音訊版。安卓終端安裝 APK 後填伺服器端地址與令牌即可入網。</p>
     </header>
     <div class="inst">
       <div class="inst-card rv">
-        <div class="ic-h"><span class="ic-n">A</span><h3>Server · Linux multi-arch management build</h3><span class="pill">systemd</span></div>
+        <div class="ic-h"><span class="ic-n">A</span><h3>伺服器端 · Linux 多架構管理版</h3><span class="pill">systemd</span></div>
         <div class="code" data-copy>
-          <button class="copy" type="button" aria-label="Copy the server install command">Copy</button>
+          <button class="copy" type="button" aria-label="複製伺服器端安裝命令">複製</button>
 <pre><code>sudo apt-get update &amp;&amp; sudo apt-get install -y gnupg
 tar -xzf Zephyr-HiFi-Kit-server-0.91.tar.gz
 cd Zephyr-HiFi-Kit-server-0.91/server
 sudo ./install.sh
 curl -s http://127.0.0.1:8080/api/v1/health</code></pre>
         </div>
-        <p class="ic-p">The installer lays down the binary, the systemd unit, configuration, the public-key trust root, and the <code>/dl</code> distribution directory. Complete first-time admin setup by opening <code>http://localhost:8080/</code> on the server itself, or by reaching the server's localhost through an SSH tunnel. For an encrypted path, serve direct HTTPS with real TLS; with the shipped defaults a browser on the same private network can also administer over plain HTTP, while terminating TLS at a reverse proxy still does not satisfy the admin-operation gate.</p>
+        <p class="ic-p">安裝器落地二進制、systemd 單元、配置、公鑰信任根與 <code>/dl</code> 分發目錄。建議在伺服器端本機開啟 <code>http://localhost:8080/</code>，或經 SSH 隧道訪問伺服器端 localhost，完成首次管理員初始化。需要加密入口時按實際 TLS 配置提供直連 HTTPS；預設值下同處私網的瀏覽器也能用明文 HTTP 完成管理操作，但僅在反向代理終止 TLS 仍不滿足管理操作門禁。</p>
       </div>
       <div class="inst-card rv">
-        <div class="ic-h"><span class="ic-n">B</span><h3>Terminals · one command each</h3><span class="pill cyan">Arch auto-detect</span></div>
-        <p class="ic-p">After initialization, sign in to the console and open Audio Devices → Add terminal. The wizard generates a one-time token and an install command; run it on the target terminal. No admin credentials are needed for this example.</p>
+        <div class="ic-h"><span class="ic-n">B</span><h3>終端 · 每臺一條命令</h3><span class="pill cyan">架構自動識別</span></div>
+        <p class="ic-p">完成初始化並登入控制台後，進入「音訊設備 → 添加終端」，按嚮導生成一次性令牌與安裝命令，再到目標終端執行。無需在此示例中填寫管理員憑據。</p>
         <div class="code" data-copy>
-          <button class="copy" type="button" aria-label="Copy the terminal install command">Copy</button>
-<pre><code>curl -fsSL http://&lt;server-IP&gt;:8080/dl/agent-install.sh | \
-  sudo bash -s -- --server http://&lt;server-IP&gt;:8080 \
-                  --token &lt;one-time-token&gt;</code></pre>
+          <button class="copy" type="button" aria-label="複製終端安裝命令">複製</button>
+<pre><code>curl -fsSL http://&lt;伺服器端IP&gt;:8080/dl/agent-install.sh | \
+  sudo bash -s -- --server http://&lt;伺服器端IP&gt;:8080 \
+                  --token &lt;一次性令牌&gt;</code></pre>
         </div>
-        <p class="ic-p">After the Audio Devices → Add terminal wizard issues a token, it prints the same command. On an offline network you can install the bundled deb directly with <code>dpkg -i</code>. A terminal that registers appears in the console immediately.</p>
+        <p class="ic-p">控制台「音訊設備 → 添加終端」嚮導簽發令牌後會給出同款命令。離線環境可直接 <code>dpkg -i</code> 包內 deb。註冊成功後終端立即出現在控制台。</p>
       </div>
     </div>
     <div class="inst-card rv" id="windows-server">
-      <div class="ic-h"><span class="ic-n">C</span><h3>Server · Windows amd64</h3><span class="pill cyan">PowerShell</span></div>
+      <div class="ic-h"><span class="ic-n">C</span><h3>伺服器端 · Windows amd64</h3><span class="pill cyan">PowerShell</span></div>
       <div class="code" data-copy>
-        <button class="copy" type="button" aria-label="Copy the Windows server start command">Copy</button>
+        <button class="copy" type="button" aria-label="複製 Windows 伺服器端啟動命令">複製</button>
 <pre><code>Expand-Archive -Path .\Zephyr-HiFi-Kit-server-0.91-windows-amd64.zip -DestinationPath .
 Set-Location .\Zephyr-HiFi-Kit-server-0.91-windows-amd64
 .\start.ps1</code></pre>
       </div>
-      <p class="ic-p">The unzipped ZIP root is <code>Zephyr-HiFi-Kit-server-0.91-windows-amd64/</code>, with the EXE, <code>start.ps1</code>, and <code>dist/</code> all at the root — do not descend into <code>server/</code>. <code>start.ps1</code> listens only on HTTP <code>127.0.0.1:8080</code> by default, with ZAT on <code>0.0.0.0:7800</code>. Set the admin account and sign in first at <code>http://localhost:8080/</code> on the same machine.</p>
-      <p class="ic-p">To allow LAN access, set <code>$env:HIFIHUB_LISTEN='0.0.0.0:8080'</code> before starting and configure the firewall as needed, opening only the ports trusted terminals require. Admin setup has to come from the machine's own localhost; afterwards admin operations work over direct HTTPS and, by default (HIFIHUB_ADMIN_ALLOW_HTTP=true), over plain HTTP from a private/LAN address. On a shared network prefer HTTPS, since a cleartext login carries its password in the open, and never work around authentication by widening the listener or forging proxy headers. Never expose passwords, one-time tokens, or node keys. For remote administration, use an SSH tunnel to the server's localhost.</p>
-      <p class="ic-p">Windows is tested locally; v0.91 release and artifact availability are subject to the automated verification result. The Windows server can play locally through <code>local::default</code> using WinMM and the system default output without consuming a terminal seat. This path supports S16LE, the existing sample rates and up to two channels; ffmpeg converts other PCM and DSD defaults to PCM. It supports queues, pause/resume, seeking, stop, software volume and EQ, but not MQA/DoP bit-perfect passthrough or guaranteed native-clock output. For remote playback, the pure-Go server decodes FLAC (16/24/32-bit) and integer-PCM WAV; MQA/MQA-CD and DoP passthrough remain terminal/DAC-dependent, with ffmpeg PCM fallback when DoP is rejected. Native DSD transport is not implemented yet.</p>
+      <p class="ic-p">ZIP 解壓後的根目錄為 <code>Zephyr-HiFi-Kit-server-0.91-windows-amd64/</code>，EXE、<code>start.ps1</code> 與 <code>dist/</code> 均在根目錄，不進入 <code>server/</code>。<code>start.ps1</code> 預設僅監聽 HTTP <code>127.0.0.1:8080</code>，ZAT 監聽 <code>0.0.0.0:7800</code>。先在本機 <code>http://localhost:8080/</code> 設定管理員並登入。</p>
+      <p class="ic-p">需要區域網路接入時，在啟動前設定 <code>$env:HIFIHUB_LISTEN='0.0.0.0:8080'</code>，並按需配置防火牆，僅向可信終端開放所需連接埠。管理員初始化仍須透過本機 localhost；後續管理操作可走直連 HTTPS，或（預設 HIFIHUB_ADMIN_ALLOW_HTTP=true）走來自私網地址的明文 HTTP，共享網路建議改用 HTTPS 以免密碼明文上網，不能透過擴大監聽範圍或僞造代理頭規避認證；勿公開密碼、一次性令牌或節點金鑰。遠程管理可使用 SSH 隧道訪問伺服器端 localhost。</p>
+      <p class="ic-p">Windows 本機已測試；v0.91 的發布與產物可用性以自動驗證結果為準。Windows 伺服器端可經 <code>local::default</code> 使用 WinMM 和系統預設輸出直接播放，不占終端席位；支援 S16LE、既有取樣率與最多雙聲道，其他 PCM 由 ffmpeg 轉換，DSD 預設轉 PCM。本機路徑支援佇列、暫停/恢復、定位、停止、軟體音量與 EQ，但不支援 MQA/DoP 位完美直通，也不保證原生時鐘輸出。遠程播放仍由所選伺服器端/終端構建決定：純 Go 伺服器端解碼 FLAC（16/24/32-bit）與整數 PCM WAV，MQA/MQA-CD 與 DoP 直通依賴終端和 DAC，DoP 被拒絕時用 ffmpeg 轉 PCM 回退；原生 DSD 傳輸尚未實現。</p>
       <a class="dl-item" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v0.91/Zephyr-HiFi-Kit-server-0.91-windows-amd64.zip">
         <span class="dl-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 19h16"/></svg></span>
-        <span class="dl-txt"><b>Zephyr-HiFi-Kit-server-0.91-windows-amd64.zip</b><i>Windows server · amd64 · started with PowerShell</i></span>
-        <span class="dl-go">Download</span>
+        <span class="dl-txt"><b>Zephyr-HiFi-Kit-server-0.91-windows-amd64.zip</b><i>Windows 伺服器端 · amd64 · PowerShell 啟動</i></span>
+        <span class="dl-go">下載</span>
       </a>
     </div>
     <div class="dl-lead rv">
-      <h3>Downloads · v0.91</h3>
-      <p>Zephyr HiFi Kit (和风HiFi音乐播放套件) 0.91 ships packages for server and terminal, in management and audio builds. Release status and artifact availability are subject to the v0.91 release's automated verification result; verify SHA256SUMS after downloading.</p>
+      <h3>安裝包下載 · v0.91</h3>
+      <p>Zephyr HiFi Kit（和風HiFi音樂播放套件）0.91 按伺服器端與終端、管理版與音訊版提供安裝包。發布狀態與產物可用性以 v0.91 Release 的自動驗證結果為準，下載後覈對 SHA256SUMS。</p>
     </div>
     <div class="dl-duo">
       <div class="dl-card rv">
         <div class="dl-h">
-          <h3>Linux server · one per deployment</h3>
-          <span class="pill">install.sh one-step install</span>
+          <h3>Linux 伺服器端 · 每臺部署一份</h3>
+          <span class="pill">install.sh 一鍵裝機</span>
         </div>
         <div class="dl-stack">
           <a class="dl-item" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v0.91/Zephyr-HiFi-Kit-server-0.91.tar.gz">
             <span class="dl-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 19h16"/></svg></span>
-            <span class="dl-txt"><b>Zephyr-HiFi-Kit-server-0.91.tar.gz</b><i>Linux multi-arch management build: server + management terminal debs for three architectures + installer</i></span>
-            <span class="dl-go">Download</span>
+            <span class="dl-txt"><b>Zephyr-HiFi-Kit-server-0.91.tar.gz</b><i>Linux 多架構管理版：伺服器端 + 三架構管理終端 deb + 安裝器</i></span>
+            <span class="dl-go">下載</span>
           </a>
           <div class="dl-sub">
-            <span class="dl-sub-t">Linux audio build (libFLAC decoding on the server + ALSA output on terminals)</span>
+            <span class="dl-sub-t">Linux 音訊版（伺服器端 libFLAC 解碼 + 終端 ALSA 出聲）</span>
             <span class="dl-chips">
               <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v0.91/Zephyr-HiFi-Kit-server-0.91-audio-amd64.tar.gz">x86_64</a>
               <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v0.91/Zephyr-HiFi-Kit-server-0.91-audio-arm64.tar.gz">aarch64</a>
             </span>
           </div>
         </div>
-        <div class="dl-note">Management builds unpack to <code>Zephyr-HiFi-Kit-server-0.91/</code>; enter <code>server/</code> to run the installer. The Linux audio build decodes with libFLAC and ships audio debs in <code>server/dist/</code>; only audio terminals provide ALSA playback. The NAS container image (QNAP / Synology / TrueNAS / Unraid) is <code>ghcr.io/eyebright/zephyr-hifi-kit-server:0.91</code>; see INSTALL.md for deployment steps. Images and downloads are subject to the automated verification result.</div>
+        <div class="dl-note">管理版解壓根目錄為 <code>Zephyr-HiFi-Kit-server-0.91/</code>，進入 <code>server/</code> 執行安裝。Linux 音訊版採用 libFLAC 解碼，<code>server/dist/</code> 內為音訊 deb；音訊終端才提供 ALSA 播放。NAS（威聯通 / 群暉 / TrueNAS / Unraid）容器鏡像為 <code>ghcr.io/eyebright/zephyr-hifi-kit-server:0.91</code>，部署步驟見 INSTALL.md；鏡像與下載包以自動驗證結果為準。</div>
       </div>
       <div class="dl-card rv">
         <div class="dl-h">
-          <h3>Terminals · one per device</h3>
+          <h3>終端 · 每臺設備一份</h3>
           <span class="pill cyan">Linux / Android</span>
         </div>
         <div class="dl-stack">
           <div class="dl-os">
-            <span class="dl-os-t">Linux management terminal · Debian / Raspberry Pi OS</span>
-            <select id="dl-arch" class="dl-sel" aria-label="Linux terminal architecture">
-              <option value="arm64" selected>ARM 64-bit</option>
+            <span class="dl-os-t">Linux 管理終端 · Debian / 樹莓派 OS</span>
+            <select id="dl-arch" class="dl-sel" aria-label="Linux 終端架構">
+              <option value="arm64" selected>ARM 64 位</option>
               <option value="amd64">x86_64</option>
-              <option value="armhf">ARM 32-bit</option>
+              <option value="armhf">ARM 32 位</option>
             </select>
           </div>
           <a class="dl-item" id="dl-deb" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v0.91/Zephyr-HiFi-Kit-terminal-0.91-linux-arm64.deb">
             <span class="dl-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 9h6v6H9z"/></svg></span>
-            <span class="dl-txt"><b id="dl-deb-name">Zephyr-HiFi-Kit-terminal-0.91-linux-arm64.deb</b><i id="dl-deb-meta">Management build · Raspberry Pi 3/4/5 · 64-bit · no ALSA playback</i></span>
-            <span class="dl-go">Download</span>
+            <span class="dl-txt"><b id="dl-deb-name">Zephyr-HiFi-Kit-terminal-0.91-linux-arm64.deb</b><i id="dl-deb-meta">管理版 · 樹莓派 3/4/5 · 64 位 · 不含 ALSA 播放</i></span>
+            <span class="dl-go">下載</span>
           </a>
           <div class="dl-sub">
-            <span class="dl-sub-t">Real Linux playback · audio terminal tar.gz (ALSA)</span>
+            <span class="dl-sub-t">Linux 真實播放 · 音訊終端 tar.gz（ALSA）</span>
             <span class="dl-chips">
               <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v0.91/Zephyr-HiFi-Kit-terminal-0.91-audio-amd64.tar.gz">x86_64</a>
               <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v0.91/Zephyr-HiFi-Kit-terminal-0.91-audio-arm64.tar.gz">aarch64</a>
@@ -619,33 +623,33 @@ Set-Location .\Zephyr-HiFi-Kit-server-0.91-windows-amd64
           </div>
           <a class="dl-item" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v0.91/Zephyr-HiFi-Kit-terminal-0.91.apk">
             <span class="dl-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/></svg></span>
-            <span class="dl-txt"><b>Zephyr-HiFi-Kit-terminal-0.91.apk</b><i>Android terminal · Android 8.0+ · arm64 / armv7</i></span>
-            <span class="dl-go">Download</span>
+            <span class="dl-txt"><b>Zephyr-HiFi-Kit-terminal-0.91.apk</b><i>安卓終端 · Android 8.0+ · arm64 / armv7</i></span>
+            <span class="dl-go">下載</span>
           </a>
         </div>
-        <div class="dl-note">The Linux debs linked above are all management builds and contain no ALSA playback. For real playback, choose the amd64 / arm64 / armhf audio terminal tar.gz and install the deb inside. One-command join fetches the terminal package for the detected architecture from the server's <code>/dl/</code>, so playback capability depends on whether the server distributes the management or the audio build. Get the install command and one-time token from the signed-in console; offline installs can use <code>dpkg -i</code>. For Android, install the APK and enter the server address and one-time token to join.</div>
+        <div class="dl-note">上方直接下載的 Linux deb 均為管理版，不含 ALSA 播放。真實播放請選擇 amd64 / arm64 / armhf 音訊終端 tar.gz，解壓後安裝包內 deb。一鍵入網按架構獲取伺服器端 <code>/dl/</code> 中的終端包，播放能力取決於伺服器端分發的是管理版還是音訊版。請從已登入控制台獲取安裝命令與一次性令牌；離線安裝可用 <code>dpkg -i</code>。安卓安裝 APK 後填伺服器端地址與一次性令牌即入網。</div>
       </div>
     </div>
     <div class="dl-docs">
       <a class="dl-item rv" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/tag/v0.91" target="_blank" rel="noopener">
         <span class="dl-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg></span>
-        <span class="dl-txt"><b>Release notes and checksums</b><i>v0.91 availability is subject to automated verification; verify SHA256SUMS after downloading</i></span>
-        <span class="dl-go">View</span>
+        <span class="dl-txt"><b>Release 說明與校驗和</b><i>v0.91 發布以自動驗證為準，下載後覈對 SHA256SUMS</i></span>
+        <span class="dl-go">查看</span>
       </a>
       <a class="dl-item rv" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md" target="_blank" rel="noopener">
         <span class="dl-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg></span>
-        <span class="dl-txt"><b>Deployment guide · INSTALL.md</b><i>Server install · terminal join · Android setup · auto-update</i></span>
-        <span class="dl-go">View</span>
+        <span class="dl-txt"><b>部署說明 INSTALL.md</b><i>伺服器端裝機 · 終端入網 · 安卓安裝 · 自動更新</i></span>
+        <span class="dl-go">查看</span>
       </a>
       <a class="dl-item rv" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/README.cn.md" target="_blank" rel="noopener" hreflang="zh-CN">
         <span class="dl-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg></span>
-        <span class="dl-txt"><b>Chinese README</b><i>和风HiFi音乐播放套件 · README.cn.md</i></span>
-        <span class="dl-go">View</span>
+        <span class="dl-txt"><b>中文 README</b><i>和風HiFi音樂播放套件 · README.cn.md</i></span>
+        <span class="dl-go">查看</span>
       </a>
       <a class="dl-item rv" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/README.en.md" target="_blank" rel="noopener" hreflang="en">
         <span class="dl-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg></span>
         <span class="dl-txt"><b>English README</b><i>Zephyr HiFi Kit · README.en.md</i></span>
-        <span class="dl-go">View</span>
+        <span class="dl-go">查看</span>
       </a>
     </div>
   </div>
@@ -656,45 +660,45 @@ Set-Location .\Zephyr-HiFi-Kit-server-0.91-windows-amd64
   <div class="wrap">
     <header class="sec-h rv">
       <span class="kicker">06 · SPECIFICATIONS</span>
-      <h2>Specifications</h2>
-      <p>No hidden runtime, no external database service, no container orchestration dependency.</p>
+      <h2>技術規格</h2>
+      <p>沒有隱藏運行時，沒有外部資料庫服務，沒有容器編排依賴。</p>
     </header>
     <div class="spec-grid">
       <div class="spec-card rv">
-        <h3>Server</h3>
+        <h3>伺服器端</h3>
         <table class="spec-t">
-          <tr><th>Language</th><td>Go 1.27+ · management build <code>CGO_ENABLED=0</code></td></tr>
-          <tr><th>Storage</th><td>Single SQLite file (modernc.org/sqlite, pure Go)</td></tr>
-          <tr><th>Console</th><td><code>go:embed</code>-embedded SPA, shipped inside the binary</td></tr>
-          <tr><th>Targets</th><td>Linux multi-arch management build + systemd; Linux amd64 / arm64 audio builds; Windows amd64 + PowerShell</td></tr>
-          <tr><th>Listeners</th><td>Linux installer <code>0.0.0.0:8080</code>; Windows <code>start.ps1</code> defaults to HTTP <code>127.0.0.1:8080</code> with ZAT on <code>0.0.0.0:7800</code>; admin operations from localhost, over direct HTTPS, or over cleartext HTTP from private addresses by default</td></tr>
-          <tr><th>Dependencies</th><td>Linux: gnupg (verification) · cifs-utils (SMB mounts); Windows: install GPG as needed and put ffmpeg on the service account PATH for local PCM/DSD conversion and remote DoP fallback; the Windows ZIP bundles none of them</td></tr>
-          <tr><th>Audio build</th><td>Linux CGO + libFLAC decoding (also needs <code>libflac8</code> / <code>libflac12</code>)</td></tr>
-          <tr><th>License</th><td>GNU AGPL-3.0 (v0.90 and earlier: PolyForm Noncommercial 1.0.0)</td></tr>
+          <tr><th>語言</th><td>Go 1.27+ · 管理版 <code>CGO_ENABLED=0</code></td></tr>
+          <tr><th>儲存</th><td>SQLite 單文件（modernc.org/sqlite，純 Go）</td></tr>
+          <tr><th>控制台</th><td><code>go:embed</code> 內嵌 SPA，隨二進制分發</td></tr>
+          <tr><th>目標</th><td>Linux 多架構管理版 + systemd；Linux amd64 / arm64 音訊版；Windows amd64 + PowerShell</td></tr>
+          <tr><th>監聽</th><td>Linux 安裝版 <code>0.0.0.0:8080</code>；Windows <code>start.ps1</code> 預設 HTTP <code>127.0.0.1:8080</code>、ZAT <code>0.0.0.0:7800</code>；管理操作來自本機 localhost、直連 HTTPS，預設也允許私網地址的明文 HTTP</td></tr>
+          <tr><th>依賴</th><td>Linux：gnupg（驗簽）· cifs-utils（SMB 掛載）；Windows：按功能安裝 GPG，並把 ffmpeg 放入服務賬戶 PATH，用於本機 PCM/DSD 轉換與遠程 DoP 回退；Windows ZIP 不捆綁這些工具</td></tr>
+          <tr><th>音訊版</th><td>Linux CGO + libFLAC 解碼（另需 <code>libflac8</code> / <code>libflac12</code>）</td></tr>
+          <tr><th>許可</th><td>GNU AGPL-3.0（v0.90 及更早為 PolyForm Noncommercial 1.0.0）</td></tr>
         </table>
       </div>
       <div class="spec-card rv">
-        <h3>Terminal agent</h3>
+        <h3>終端 Agent</h3>
         <table class="spec-t">
-          <tr><th>Module</th><td>Standalone Go module · management build uses the standard library only</td></tr>
-          <tr><th>Architectures</th><td>amd64 · arm64 · armhf (GOARM=7)</td></tr>
-          <tr><th>Packaging</th><td>Built-in <code>debpack</code> produces debs; no dpkg-deb or cross gcc needed</td></tr>
-          <tr><th>Privileges</th><td>root, constrained by the systemd unit allowlist</td></tr>
-          <tr><th>Switches</th><td><code>ALLOW_POWER</code> · <code>ALLOW_LOCAL</code></td></tr>
-          <tr><th>Local console</th><td>Port 8080; changes require the node key</td></tr>
-          <tr><th>Heartbeat</th><td>15s by default; offline threshold = 3× heartbeat</td></tr>
-          <tr><th>Audio build</th><td>CGO + ALSA (<code>libasound2</code>) bit-perfect output</td></tr>
+          <tr><th>模塊</th><td>獨立 Go module · 管理版僅標準庫</td></tr>
+          <tr><th>架構</th><td>amd64 · arm64 · armhf（GOARM=7）</td></tr>
+          <tr><th>打包</th><td>內置 <code>debpack</code> 生成 deb，無需 dpkg-deb / 交叉 gcc</td></tr>
+          <tr><th>權限</th><td>root，受 systemd 單元白名單約束</td></tr>
+          <tr><th>開關</th><td><code>ALLOW_POWER</code> · <code>ALLOW_LOCAL</code></td></tr>
+          <tr><th>本地控制台</th><td>連接埠 8080，變更需節點金鑰</td></tr>
+          <tr><th>心跳</th><td>預設 15s，離線閾值 = 3× 心跳</td></tr>
+          <tr><th>音訊版</th><td>CGO + ALSA（<code>libasound2</code>）位元完美輸出</td></tr>
         </table>
       </div>
       <div class="spec-card rv">
-        <h3>Verification</h3>
+        <h3>驗證項目</h3>
         <div class="ver-list">
-          <div class="ver-i"><b>Smoke tests</b><span>Exercise the enforce end-to-end flow and gate behavior</span></div>
-          <div class="ver-i"><b>Build checks</b><span>Server and agent <code>go build / vet / test</code></span></div>
-          <div class="ver-i"><b>Release verification</b><span>v0.91 availability is subject to the GitHub Actions automated verification result and does not mean a new CI has fully passed</span></div>
-          <div class="ver-i"><b>Windows</b><span>Tested locally; the verification state of the downloadable ZIP is subject to the v0.91 release</span></div>
-          <div class="ver-i"><b>Artifact checks</b><span>Installers are checked against SHA256SUMS after each build</span></div>
-          <div class="ver-i"><b>Two viewports</b><span>Check the console for overflow and clipping at desktop 1440 and mobile 515</span></div>
+          <div class="ver-i"><b>冒煙測試</b><span>驗證 enforce 端到端流程與門禁行為</span></div>
+          <div class="ver-i"><b>構建檢查</b><span>伺服器端與 Agent <code>go build / vet / test</code></span></div>
+          <div class="ver-i"><b>發布驗證</b><span>v0.91 發布以 GitHub Actions 自動驗證結果為準，不代表新 CI 已全部透過</span></div>
+          <div class="ver-i"><b>Windows</b><span>本機已測試；下載 ZIP 的驗證狀態以 v0.91 Release 為準</span></div>
+          <div class="ver-i"><b>產物校驗</b><span>構建後覈對安裝包與 SHA256SUMS</span></div>
+          <div class="ver-i"><b>雙視口</b><span>檢查控制台桌面 1440 與移動 515 的溢出與裁剪</span></div>
         </div>
       </div>
     </div>
@@ -706,19 +710,19 @@ Set-Location .\Zephyr-HiFi-Kit-server-0.91-windows-amd64
   <div class="wrap narrow">
     <header class="sec-h rv">
       <span class="kicker">07 · FAQ</span>
-      <h2>Frequently asked questions</h2>
+      <h2>常見問題</h2>
     </header>
     <div class="faq" id="faq-list">
-      <details class="rv"><summary>Does the server need internet access?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>No. Master key operations and license issuance can run fully offline. The server only verifies signatures at ingest and pushes artifacts to terminals at delivery, so the whole chain can run inside an isolated LAN. Terminal installers fetch packages from the server's <code>/dl/</code> and never reach the public internet.</p></div></details>
-      <details class="rv"><summary>Why no online builds or binary patches?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>Online builds would require the server to carry a cross toolchain for every application, which is unacceptable in size and attack surface; binary patches would break the signature chain of signed artifacts. Both were removed in favor of one verifiable path: offline/CI build → sign → upload to the repository.</p></div></details>
-      <details class="rv"><summary>Will upgrades interrupt a terminal that is playing?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>No. Playback gating (FR-3.10) runs on both the server and the terminal: jobs enter <code>waiting_idle</code> until the terminal is free, and system upgrades, service stops, and shutdown are blocked during playback as well. The server returns 409, and the terminal's local console refuses as well.</p></div></details>
-      <details class="rv"><summary>How does licensing work?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>The server ships with authorization for 3 terminals. Beyond that, a private issuer can sign expansion licenses offline; the server verifies them with the issuer's public key and tracks seat usage. Terminals need no certificate.</p></div></details>
-      <details class="rv"><summary>How do staged rollouts advance?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>Ring percentages must sum to 100, and the bound BOM version must already be published. While the current ring still has unfinished jobs, advancing one step returns 409 so a failure does not spread to the next ring. Deleting a rollout does not revoke jobs already delivered, and the change can be undone.</p></div></details>
-      <details class="rv"><summary>Where does console authentication happen?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>The console has built-in single-admin authentication, and first run walks you through setting the admin name and password. Existing administrators receive a trusted session automatically on the server's own localhost. Remote admin operations are accepted over HTTPS, from the server's own localhost, or — with the shipped default HIFIHUB_ADMIN_ALLOW_HTTP=true — over plain HTTP from a private/LAN address; the backend never trusts TLS forwarding headers from reverse proxies.</p></div></details>
-      <details class="rv"><summary>What if I delete a BOM version or a terminal by mistake?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>BOM keeps full version history and can roll back to any published version; a rollback creates a new published version instead of overwriting history. Deregistered terminals can be restored. Destructive actions in the console all come with an undo entry.</p></div></details>
-      <details class="rv"><summary>Which terminal hardware is supported?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>The installer detects amd64, arm64, and armhf automatically, covering x86 mini PCs, Raspberry Pi 4/5 (64-bit), and Raspberry Pi 2/3 (32-bit). The management agent depends only on the standard library, and debs are produced by the built-in debpack, so target machines need no build tools.</p></div></details>
-      <details class="rv"><summary>Is the audio playback real? How do the management and audio builds differ?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>Yes. The management build is pure Go (<code>CGO_ENABLED=0</code>) with placeholder ALSA output, suited to orchestration-only setups without audio hardware; the audio build decodes with CGO + libFLAC and outputs bit-perfect ALSA on the terminal, streamed over the ZAT protocol. Audio packages cover amd64, arm64 and armhf; native amd64/arm64 jobs exercise the ALSA <code>null</code> loopback and FLAC decode round trip, while armhf is cross-built and package-validated. v0.91 results are subject to the release's automated verification record. Both builds share the same engine name, configuration, and systemd unit, so they are interchangeable.</p></div></details>
-      <details class="rv"><summary>How are music libraries connected, and which formats are supported?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>The Linux server mounts SMB/CIFS shares with the kernel's <code>mount.cifs</code> (requires <code>cifs-utils</code>), scans the library, identifies formats by file header (WAV / FLAC and others), and ingests them as playable tracks. During playback the server decodes and streams over ZAT to authorized terminals, which output through ALSA. Mount credentials are written to a restricted file and never appear on the command line or in API responses.</p></div></details>
+      <details class="rv"><summary>伺服器端必須聯網嗎？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>不需要。主金鑰與許可證簽發都可以完全離線。伺服器端只在入庫時驗簽、在下發時把產物推給終端，整個鏈路可以在隔離 LAN 內閉環運行。終端安裝器從伺服器端 <code>/dl/</code> 取包，不訪問公網。</p></div></details>
+      <details class="rv"><summary>為什麼不做線上構建和二進制補丁？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>線上構建要求伺服器端內置各應用的交叉工具鏈，體積與攻擊面都不可接受；二進制補丁會破壞已簽名產物的簽名鏈。兩者都被刪除，改為「離線/CI 構建 → 簽名 → 上傳入庫」這一條可驗證的路徑。</p></div></details>
+      <details class="rv"><summary>播放中的終端會被升級打斷嗎？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>不會。播放門控（FR-3.10）在伺服器端與終端雙側執行：任務進入 <code>waiting_idle</code> 等待空閒，系統升級、停服務與關機在播放中同樣被攔截。伺服器端返回 409，終端本地控制台也拒絕執行。</p></div></details>
+      <details class="rv"><summary>許可證是怎麼工作的？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>伺服器端內置 3 臺終端授權；超出可由私有簽發端離線簽發許可證擴容，伺服器端使用簽發公鑰驗簽並統計席位占用；終端無需憑證。</p></div></details>
+      <details class="rv"><summary>分階段發布怎麼推進？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>環的百分比必須合計 100，綁定的 BOM 版本必須已發布。當前環仍有未完成任務時推進一步會返回 409，避免把故障擴散到下一環。刪除灰度不會撤銷已下發的任務，且支援撤銷恢復。</p></div></details>
+      <details class="rv"><summary>控制台的鑑權在哪裡做？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>控制台內置單管理員鑑權，首次引導設定管理員名字與密碼。已有管理員從伺服器端本機 localhost 使用時自動獲得可信會話；遠程管理操作仍需登入，可走直連 HTTPS、伺服器端本機 localhost，或在預設 HIFIHUB_ADMIN_ALLOW_HTTP=true 下走來自私網/區域網路地址的明文 HTTP；反向代理的 TLS 轉發頭始終不被信任。</p></div></details>
+      <details class="rv"><summary>誤刪了 BOM 版本或終端怎麼辦？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>BOM 保留完整版本歷史，可回滾到任意已發布版本；回滾會生成一個新的已發布版本而不是覆蓋歷史。終端註銷後支援撤銷恢復。破壞性操作在控制台都帶撤銷入口。</p></div></details>
+      <details class="rv"><summary>支援哪些終端硬體？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>安裝器自動識別 amd64、arm64 與 armhf，覆蓋 x86 小主機、樹莓派 4/5（64 位）與樹莓派 2/3（32 位）。管理版 Agent 僅依賴標準庫，deb 由內置 debpack 生成，不需要目標機上有構建工具。</p></div></details>
+      <details class="rv"><summary>音訊播放是真實的嗎？管理版和音訊版有什麼區別？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>真實。管理版純 Go（<code>CGO_ENABLED=0</code>），ALSA 輸出為占位，適用於無音訊硬體的編排場景；音訊版經 CGO + libFLAC 解碼、終端 ALSA 位元完美出聲，走自有 ZAT 協議推流。音訊包覆蓋 amd64、arm64 與 armhf；原生 amd64/arm64 任務執行 ALSA <code>null</code> 迴環和 FLAC 解碼往返，armhf 進行交叉構建與包校驗。v0.91 結果以發布自動驗證記錄為準。兩版引擎名、配置與 systemd 單元一致，可互相替換。</p></div></details>
+      <details class="rv"><summary>媒體庫怎麼接入？支援哪些音訊格式？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>Linux 伺服器端用內核 <code>mount.cifs</code> 掛載 SMB/CIFS 共享（需 <code>cifs-utils</code>），掃描媒體庫並按文件頭識別音訊格式（WAV / FLAC 等），入庫為可播放曲目。播放時伺服器端解碼並經 ZAT 推流到已授權終端，終端 ALSA 輸出。掛載憑據寫入受限文件，絕不出現在命令行或 API 響應裏。</p></div></details>
     </div>
   </div>
 </section>
@@ -728,12 +732,12 @@ Set-Location .\Zephyr-HiFi-Kit-server-0.91-windows-amd64
   <div class="wrap">
     <div class="cta-in rv">
       <span class="kicker">READY TO DEPLOY</span>
-      <h2>Try it now, and let <span class="grad-warm">music follow your heart</span></h2>
-      <p>Choose the 0.91 server and terminal packages and join each terminal with one command; release status is subject to the v0.91 automated verification result.</p>
+      <h2>立刻嘗試，讓<span class="grad-warm">音樂隨心而動</span></h2>
+      <p>選擇 0.91 伺服器端與終端安裝包，每臺終端一條命令入網；發布狀態以 v0.91 自動驗證結果為準。</p>
       <div class="cta-btns">
-        <a class="btn gold lg" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v0.91/Zephyr-HiFi-Kit-server-0.91.tar.gz">Download v0.91</a>
-        <a class="btn line lg" href="https://github.com/Eyebright/Zephyr-HiFi-Kit" target="_blank" rel="noopener">View source</a>
-        <a class="btn ghost lg" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md" target="_blank" rel="noopener">Deployment docs</a>
+        <a class="btn gold lg" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v0.91/Zephyr-HiFi-Kit-server-0.91.tar.gz">下載 v0.91</a>
+        <a class="btn line lg" href="https://github.com/Eyebright/Zephyr-HiFi-Kit" target="_blank" rel="noopener">查看源碼</a>
+        <a class="btn ghost lg" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md" target="_blank" rel="noopener">部署文檔</a>
       </div>
     </div>
   </div>
@@ -747,27 +751,29 @@ Set-Location .\Zephyr-HiFi-Kit-server-0.91-windows-amd64
       <div class="foot-brand">
         <div class="brand">
           <span class="brand-mark" aria-hidden="true"><img src="favicon.svg" width="28" height="28" alt=""></span>
-          <span class="brand-txt"><b>Zephyr HiFi Kit</b><i>和风HiFi音乐播放套件</i></span>
+          <span class="brand-txt"><b>Zephyr HiFi Kit</b><i>和風HiFi音樂播放套件</i></span>
         </div>
-        <p>A music service and terminal delivery platform for home and small commercial Hi-Fi fleets: one library and one set of habits, bit-perfect streaming over the ZAT protocol, music that follows your heart.</p>
+        <p>面向家庭與小型商用 Hi-Fi 機群的音樂服務與終端推送平台：曲庫與操作習慣只維護一份，自有 ZAT 協議位元完美推流，音樂隨心而動。</p>
         <div class="foot-eq" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
       </div>
-      <div class="foot-col"><h4>Product</h4><a href="#scenarios">Scenarios</a><a href="#features">Capabilities</a><a href="#architecture">Architecture</a><a href="#security">Security</a><a href="#demo">Live demo</a></div>
-      <div class="foot-col"><h4>Resources</h4><a href="#install">Install</a><a href="#specs">Specs</a><a href="#faq">FAQ</a><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md" target="_blank" rel="noopener">INSTALL.md</a><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases" target="_blank" rel="noopener">All releases</a><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Changelog</a><a class="lang-switch" href="zh.html" hreflang="zh-CN" lang="zh-CN" data-lang-switch title="切换到中文">中文</a></div>
-      <div class="foot-col"><h4>Contact</h4><a href="mailto:services@zephyr.hk">services@zephyr.hk</a><a href="https://www.zephyr.hk" target="_blank" rel="noopener">www.zephyr.hk</a><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit" target="_blank" rel="noopener">GitHub repository</a><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/issues" target="_blank" rel="noopener">Report an issue</a></div>
+      <div class="foot-col"><h4>產品</h4><a href="#scenarios">適用範圍</a><a href="#features">能力</a><a href="#architecture">架構</a><a href="#security">安全</a><a href="#demo">交互演示</a></div>
+      <div class="foot-col"><h4>資源</h4><a href="#install">安裝</a><a href="#specs">規格</a><a href="#faq">FAQ</a><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md" target="_blank" rel="noopener">INSTALL.md</a><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases" target="_blank" rel="noopener">全部發布</a><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/CHANGELOG.md" target="_blank" rel="noopener">版本記錄</a><a class="lang-switch" href="zh.html" hreflang="zh-CN" lang="zh-CN" data-lang-switch title="切換到簡體中文">簡</a><a class="lang-switch" href="en.html" hreflang="en" lang="en" data-lang-switch title="Switch to English">EN</a></div>
+      <div class="foot-col"><h4>聯繫</h4><a href="mailto:services@zephyr.hk">services@zephyr.hk</a><a href="https://www.zephyr.hk" target="_blank" rel="noopener">www.zephyr.hk</a><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit" target="_blank" rel="noopener">GitHub 倉庫</a><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/issues" target="_blank" rel="noopener">問題反饋</a></div>
     </div>
     <div class="foot-bar">
       <span>© 2026 Zephyr HiFi Kit contributors · GNU AGPL-3.0</span>
-      <span class="foot-ver">v0.91 · management build in pure Go · audio build CGO + libFLAC + ALSA · single-file SQLite</span>
+      <span class="foot-ver">v0.91 · 管理版純 Go · 音訊版 CGO + libFLAC + ALSA · SQLite 單文件</span>
     </div>
+    <p class="foot-credit" data-bgm-credit>背景音樂：<a href="bgm/LICENSE.md">Reawakening</a> · <a href="https://incompetech.com/" rel="noopener">Kevin MacLeod</a> · <a href="http://creativecommons.org/licenses/by/4.0/" rel="license noopener">CC-BY-4.0</a></p>
   </div>
 </footer>
 
-<button class="totop" id="totop" type="button" aria-label="Back to top" hidden>
+<button class="totop" id="totop" type="button" aria-label="回到頂部" hidden>
   <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" d="M8 13V3M4 7l4-4 4 4"/></svg>
 </button>
 <div class="toast-root" id="toast-root" aria-live="polite"></div>
 
+<script src="bgm/config.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
