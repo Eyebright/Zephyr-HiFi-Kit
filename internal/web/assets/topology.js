@@ -63,6 +63,11 @@ function tpNodeState(n) {
 function tpDeviceKey(id, d) {
   return playbackDeviceKey(d) || id + "::" + d.hw;
 }
+// A card already names its terminal, so the address under an output shows only the hardware part.
+function tpDevTail(key) {
+  const cut = key.indexOf("::");
+  return cut > 0 ? key.slice(cut + 2) : key;
+}
 function tpPlayable(n, d) {
   return n.status === "online" && !!d.enabled && !!d.present && !!d.online;
 }
@@ -122,13 +127,13 @@ function tpServerMarkup() {
   </div>`;
 }
 function tpServerChip(n, d) {
-  const key = tpDeviceKey(n.node_id, d);
-  return `<span class="tp-dev tp-chip" data-device-key="${esc(key)}" data-state="${tpDeviceState(n, d, key)}"><span class="tp-dev-name">${esc(tcDeviceName(d))}</span>${tpDeviceActions(n, d, key)}</span>`;
+  const key = tpDeviceKey(n.node_id, d), state = tpDeviceState(n, d, key);
+  return `<span class="tp-dev tp-chip" data-device-key="${esc(key)}" data-state="${state}"><span class="tp-dev-name">${esc(tcDeviceName(d))}</span>${tpDeviceActions(n, d, key, n.playing && (state === "live" || key === PB.deviceKey))}</span>`;
 }
-function tpDeviceActions(n, d, key) {
-  if (!tpPlayable(n, d)) return "";
-  const current = key === PB.deviceKey;
-  return `<span class="tp-dev-acts"><button type="button" class="btn ${current ? "primary" : "ghost"} xs" data-act="pb-device-pick" data-device-key="${esc(key)}" aria-pressed="${current}">${esc(tpT("devCast"))}</button></span>`;
+function tpDeviceActions(n, d, key, stoppable) {
+  const pick = tpPlayable(n, d) ? `<button type="button" class="btn ${key === PB.deviceKey ? "primary" : "ghost"} xs" data-act="pb-device-pick" data-device-key="${esc(key)}" aria-pressed="${key === PB.deviceKey}">${esc(tpT("devCast"))}</button>` : "";
+  const stop = stoppable ? `<button type="button" class="btn ghost xs" data-act="play-stop" data-id="${esc(key)}" title="${esc(tpT("actStop"))}">${icon("stop", 12)}</button>` : "";
+  return pick || stop ? `<span class="tp-dev-acts">${stop}${pick}</span>` : "";
 }
 function tpNodeMarkup(n) {
   const id = n.node_id, devs = S.nodeDevs[id], live = PB.deviceKey && playbackNodeID(PB.deviceKey) === id;
@@ -146,8 +151,8 @@ function tpDeviceRows(n, devs) {
   return devs.map(d => {
     const key = tpDeviceKey(id, d), state = tpDeviceState(n, d, key), stoppable = n.playing && (state === "live" || key === PB.deviceKey);
     return `<div class="tp-dev" data-device-key="${esc(key)}" data-state="${state}" data-selected="${TOPO.device === key ? "yes" : "no"}">
-      <button type="button" class="tp-dev-body" data-act="tp-select" data-id="${esc(id)}" data-key="${esc(key)}"><span class="tp-dev-name">${esc(tcDeviceName(d))}</span><span class="tp-dev-key">${esc(key)}</span></button>
-      <span class="tp-dev-acts">${stoppable ? `<button type="button" class="btn ghost xs" data-act="play-stop" data-id="${esc(key)}" title="${esc(tpT("actStop"))}">${icon("stop", 12)}</button>` : ""}${tpDeviceActions(n, d, key)}</span>
+      <button type="button" class="tp-dev-body" data-act="tp-select" data-id="${esc(id)}" data-key="${esc(key)}" title="${esc(key)}"><span class="tp-dev-name">${esc(tcDeviceName(d))}</span><span class="tp-dev-key">${esc(tpDevTail(key))}</span></button>
+      ${tpDeviceActions(n, d, key, stoppable)}
     </div>`;
   }).join("");
 }

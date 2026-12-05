@@ -135,9 +135,18 @@ test("the map draws server, online terminals and their mounted outputs", async (
   assert.equal((html.match(/class="tp-node"/g) || []).length, 2, "offline terminals are collected outside the map");
   assert.doesNotMatch(html, /阁楼/);
   assert.match(html, /data-node-id="n1"/);
-  assert.match(html, /n1::dac/, "each output shows the key it is addressed by");
+  assert.match(html, /data-key="n1::dac"/, "each output carries the key it is addressed by");
   assert.match(html, /data-node-id="n2"/);
   assert.match(css, /\.tp-node-devs::before/, "outputs hang off their terminal as mounted points");
+});
+
+test("the server card can disconnect the output it is streaming through", async () => {
+  const h = harness();
+  await h.load();
+  h.run("PB.deviceKey = 'local::default'; PB.nodeId = 'local'; S.nodes[0].playing = true");
+  assert.match(h.run("tpServerMarkup()"), /data-act="play-stop" data-id="local::default"/, "a live server output is stoppable from the map");
+  h.run("S.nodes[0].playing = false");
+  assert.doesNotMatch(h.run("tpServerMarkup()"), /play-stop/, "an idle output has nothing to disconnect");
 });
 
 test("node and output state is encoded on the card itself", async () => {
@@ -148,6 +157,7 @@ test("node and output state is encoded on the card itself", async () => {
   assert.match(html, /data-node-id="n2" data-state="online" data-auth="no"/);
   assert.match(html, /data-node-id="n1"[^>]*data-live="yes"/, "the terminal holding the current output is the live one");
   assert.match(html, /data-device-key="n1::dac" data-state="current"/);
+  assert.match(html, /class="tp-dev-key">dac</, "a terminal card labels an output by its hardware part, not by the whole address");
   assert.match(html, /data-device-key="n1::hdmi" data-state="absent"/);
 });
 
