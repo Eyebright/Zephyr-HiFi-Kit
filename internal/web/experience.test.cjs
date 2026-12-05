@@ -997,7 +997,7 @@ test("completion summary excludes archived sources and explicitly describes miss
     if (example.available) assert.ok(html.includes(`<dt>可用音乐源</dt><dd>${example.available}</dd>`));
     if (example.terminals) assert.ok(html.includes(`<dt>播放终端</dt><dd>${example.terminals}</dd>`));
     for (const warning of allWarnings) assert.equal(html.includes(warning), example.warnings.includes(warning), warning);
-    if (example.warnings.length) assert.match(html, /结束引导后可从音乐文件夹或音频设备继续配置/);
+    if (example.warnings.length) assert.match(html, /结束引导后可从音乐文件夹或播放设备继续配置/);
     assert.doesNotMatch(html, /全部就绪|所有.*已配置|自动播放|自动安装/);
     assert.equal(onboardingButton(h, "xp-finish").disabled, false, "missing resources must remain non-blocking");
     assert.equal(writes(h).length, 0);
