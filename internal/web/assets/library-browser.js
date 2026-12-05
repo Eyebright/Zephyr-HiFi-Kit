@@ -363,6 +363,31 @@ async function openLibraryAlbum(artist, album) {
   if (S.view === "library") return refreshLibraryBrowser();
   setView("library");
 }
+// The console's now-playing fields reuse the browse filters the library already
+// serves, so a jump lands on the same album list a library drill would build.
+function openAlbumDrill(label, extra) {
+  if (typeof albumPageReset === "function") albumPageReset();
+  clearTimeout(LB.searchTimer); LB.sel.clear(); S.libTab = "albums";
+  const state = lbState();
+  state.frames = [
+    { get label() { return lbT("albums"); }, query: lbDefaultAlbumsQuery() },
+    { label, query: { ...lbDefaultAlbumsQuery(), ...extra } },
+  ];
+  if (S.view === "library") return refreshLibraryBrowser();
+  setView("library");
+}
+function openLibraryArtist(name) {
+  if (!name) return;
+  // The console shows the track artist, so match on that column rather than the
+  // album-level grouping the artists tab defaults to.
+  openAlbumDrill(name, { artist: name, artist_mode: "track" });
+}
+function openLibraryGenre(name) { if (name) openAlbumDrill(name, { genre: name }); }
+function openLibraryYear(value) {
+  const year = Number(value);
+  if (!Number.isInteger(year) || year < 1) return;
+  openAlbumDrill(String(year), { year });
+}
 // relatedStripHTML renders mini album cards; the album modal reuses it.
 function relatedStripHTML(list) {
   return `<div class="lb-related-row">` + list.map(a => {

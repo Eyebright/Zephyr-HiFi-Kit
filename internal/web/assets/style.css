@@ -547,6 +547,12 @@ img.cover.lb-art, img.cover.big {
 .ply-tag { display: inline-flex; align-items: baseline; gap: 5px; max-width: 100%; padding: 4px 8px; border: 1px solid var(--soft); border-radius: 999px; background: rgba(var(--white-rgb),.025); color: var(--muted); font-size: 11px; }
 .ply-tag span { color: var(--faint); flex: none; }
 .ply-tag b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.ply-link { appearance: none; margin: 0; padding: 0; border: 0; background: none; font: inherit; color: inherit; text-align: inherit; cursor: pointer; max-width: 100%; }
+.ply-artist-name, .ply-album-name { min-width: 0; }
+.ply-link:hover { color: var(--text); text-decoration: underline; }
+.ply-tag.ply-link { padding: 4px 8px; border: 1px solid var(--soft); border-radius: 999px; background: rgba(var(--white-rgb),.025); }
+.ply-tag.ply-link:hover { border-color: var(--line); background: rgba(var(--white-rgb),.06); text-decoration: none; }
+.ply-link:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px; }
 .ply-badges { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
 .ply-dock { position: relative; flex: none; min-width: 0; padding: 12px 14px 8px; border: 1px solid rgba(var(--amber-rgb),.28); border-radius: 16px; background: linear-gradient(180deg, rgba(var(--panel-rgb),.96), rgba(var(--surface-rgb),.98)); box-shadow: 0 -10px 34px rgba(var(--black-rgb),.22), 0 12px 30px rgba(var(--black-rgb),.32); }
 .ply-dock-row { display: grid; grid-template-columns: auto minmax(180px, 1fr) auto; align-items: center; gap: 16px; min-width: 0; }

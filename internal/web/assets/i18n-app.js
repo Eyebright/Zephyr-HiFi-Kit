@@ -892,6 +892,7 @@ I18n.register("app", {
   "plyAddTracksTab": ["单曲","單曲","Tracks"],
   "plyAddPlaylistsTab": ["播放列表","播放清單","Playlists"],
   "plyNoPlaylists": ["暂无播放列表","目前沒有播放清單","No playlists yet"],
+  "plyFieldJump": ["在音乐库中浏览 {name}","在音樂庫中瀏覽 {name}","Browse {name} in the library"],
   "plyHandoff": ["迁移设备","遷移裝置","Move to device"],
   "plyHandoffBusy": ["正在迁移…","正在遷移…","Moving…"],
   "plyHandoffTitle": ["迁移到其他播放设备","遷移至其他播放裝置","Move to another playback device"],

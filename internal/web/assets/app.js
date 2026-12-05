@@ -4273,8 +4273,16 @@ function eqSyncControls() {
   const pv = $("#ply-eq-preamp-val"); if (pv) pv.textContent = appFixed(eq.cfg.preamp, 1);
   const sel = $('#ply-eq [data-change="ply-eq-preset"]'); if (sel) sel.value = eq.cfg.preset;
 }
-function plyTag(label, value) {
-  return `<span class="ply-tag"><span>${esc(label)}</span><b>${esc(value)}</b></span>`;
+function plyTag(label, value, attrs = "") {
+  const body = `<span>${esc(label)}</span><b>${esc(value)}</b>`;
+  return attrs
+    ? `<button type="button" class="ply-tag ply-link" ${attrs}>${body}</button>`
+    : `<span class="ply-tag">${body}</span>`;
+}
+// The console mirrors the browse filters the library already serves, so a field
+// here is a shortcut into the same list rather than a new query surface.
+function plyDrill(act, name) {
+  return `data-act="${act}" data-name="${esc(name)}" title="${appH("plyFieldJump", { name })}"`;
 }
 function paintPlayerLive() {
   const deviceKey = PLY.deviceKey; if (!deviceKey || !$("#ply-body")) return;
@@ -4294,17 +4302,21 @@ function paintPlayerLive() {
   const album = p.album || t.album || "";
   const rate = p.rate || t.rate || 0;
   const total = p.duration_ms || t.duration_ms || 0;
-  const genres = genreNames(t.genre || "").slice(0, 2).join(" / ");
+  const genres = genreNames(t.genre || "").slice(0, 2);
   let elapsed = rate && p.pts ? p.pts / rate * 1000 : 0;
   if (total && elapsed > total) elapsed = total;
   const set = (sel, html) => { const el = $(sel); if (el) el.innerHTML = html; };
   set("#ply-cover", coverArt(album, artist, "big", 56, t.cover_hash));
   set("#ply-title", hasTrack ? esc(title || "—") : appT("m155"));
-  set("#ply-artist", hasTrack ? esc(artist || appT("m117")) : appT("m875"));
-  set("#ply-album", hasTrack ? `${icon("disc", 13)}<span class="truncate">${esc(album || appT("m128"))}</span>` : "");
+  set("#ply-artist", !hasTrack ? appT("m875")
+    : artist ? `<button type="button" class="ply-link ply-artist-name truncate" ${plyDrill("ply-artist-open", artist)}>${esc(artist)}</button>`
+      : esc(appT("m117")));
+  set("#ply-album", !hasTrack ? "" : album
+    ? `${icon("disc", 13)}<button type="button" class="ply-link ply-album-name truncate" data-act="ply-album-open" data-artist="${esc(trackGroupArtist(t))}" data-album="${esc(album)}" title="${appH("plyFieldJump", { name: album })}">${esc(album)}</button>`
+    : `${icon("disc", 13)}<span class="truncate">${esc(appT("m128"))}</span>`);
   const tags = [];
-  if (hasTrack && t.year > 0) tags.push(plyTag(I18n.t("features.years"), String(t.year)));
-  if (hasTrack && genres) tags.push(plyTag(I18n.t("features.genres"), genres));
+  if (hasTrack && t.year > 0) tags.push(plyTag(I18n.t("features.years"), String(t.year), plyDrill("ply-year-open", String(t.year))));
+  if (hasTrack) for (const genre of genres) tags.push(plyTag(I18n.t("features.genres"), genre, plyDrill("ply-genre-open", genre)));
   if (hasTrack && t.track_number > 0) tags.push(plyTag(I18n.t("features.plyTrack"), appN(t.track_number)));
   if (hasTrack && t.disc_number > 0) tags.push(plyTag(I18n.t("features.plyDisc"), appN(t.disc_number)));
   if (hasTrack && t.album_artist && t.album_artist !== artist) tags.push(plyTag(I18n.t("features.libAlbumArtist"), t.album_artist));
@@ -4965,6 +4977,10 @@ Object.assign(ACT, {
   "play-pause": ds => playPause(ds.id),
   "ply-q-up": ds => plyQueueMove(Number(ds.idx), -1),
   "ply-q-down": ds => plyQueueMove(Number(ds.idx), 1),
+  "ply-artist-open": ds => openLibraryArtist(ds.name || ""),
+  "ply-album-open": ds => openLibraryAlbum(ds.artist || "", ds.album || ""),
+  "ply-genre-open": ds => openLibraryGenre(ds.name || ""),
+  "ply-year-open": ds => openLibraryYear(ds.name || ""),
   "ply-add-toggle": () => plyAddToggle(),
   "ply-add-tab": ds => plyAddTab(ds.tab),
   "ply-add-playlist": ds => plyAddPlaylist(ds.id),

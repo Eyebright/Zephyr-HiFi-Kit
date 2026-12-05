@@ -642,9 +642,51 @@ test("the console renders the queue metadata carried by the live status", async 
   }], position: 0 };
   await h.tick();
   assert.match(h.el("ply-tags").innerHTML, /2024/);
-  assert.match(h.el("ply-tags").innerHTML, /Jazz \/ Rock/);
+  assert.match(h.el("ply-tags").innerHTML, /Jazz/);
+  assert.match(h.el("ply-tags").innerHTML, /Rock/);
   assert.match(h.el("ply-tags").innerHTML, /Album artist/);
   assert.match(h.el("ply-tags").innerHTML, /Composer/);
+});
+
+test("the console's now-playing fields jump into the library browse filters", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  const key = deviceKey("a");
+  h.queues[key] = { tracks: [{
+    track_id: "song-a", title: "Live title", artist: "Live artist", album: "Live album",
+    album_artist: "Album artist", genre: "Jazz;Rock", year: 2024, duration_ms: 180000
+  }], position: 0 };
+  await h.tick();
+  assert.match(h.el("ply-artist").innerHTML, /data-act="ply-artist-open" data-name="Live artist"/);
+  assert.match(h.el("ply-album").innerHTML, /data-act="ply-album-open" data-artist="Album artist" data-album="Live album"/);
+  assert.equal(h.run(`[...document.querySelectorAll("#ply-tags [data-act]")].map(el => el.getAttribute("data-act") + ":" + el.getAttribute("data-name")).join(",")`),
+    "ply-year-open:2024,ply-genre-open:Jazz,ply-genre-open:Rock");
+  h.run(`onClick({target: document.querySelector('#ply-artist [data-act="ply-artist-open"]'), preventDefault(){}})`);
+  assert.equal(h.run("S.view"), "library");
+  assert.equal(h.run("S.libTab"), "albums");
+  assert.equal(h.run("LB.states.albums.frames[1].query.artist"), "Live artist");
+  assert.equal(h.run("LB.states.albums.frames[1].query.artist_mode"), "track", "the console shows the track artist");
+  assert.equal(h.run("document.getElementById('ply-body')"), null, "opening the library closes the console");
+  h.run(`ACT["ply-genre-open"]({ name: "Rock" })`);
+  assert.equal(h.run("LB.states.albums.frames.at(-1).query.genre"), "Rock");
+  h.run(`ACT["ply-album-open"]({ artist: "Album artist", album: "Live album" })`);
+  assert.equal(h.run("LB.states.albums.frames.at(-1).query.category"), "tracks");
+  assert.equal(h.run("LB.states.albums.frames.at(-1).query.album"), "Live album");
+  h.run(`ACT["ply-year-open"]({ name: "2024" })`);
+  assert.equal(h.run("LB.states.albums.frames.at(-1).query.year"), 2024);
+  const frames = h.run("LB.states.albums.frames.length");
+  h.run(`ACT["ply-year-open"]({ name: "0" })`);
+  assert.equal(h.run("LB.states.albums.frames.length"), frames, "an unknown year must not open an empty list");
+});
+
+test("the console falls back to the library row when the live status omits year and genre", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  const key = deviceKey("a");
+  h.plays[key] = { connected: true, playing: true, state: "playing", track_id: "song-a", title: "Live title", artist: "Live artist", album: "Live album", duration_ms: 180000, rate: 48000, pts: 480000, volume: 60 };
+  h.queues[key] = { tracks: [{ track_id: "song-a", duration_ms: 180000 }], position: 0 };
+  h.run(`S.tracks = [{ id: "song-a", year: 1999, genre: "Blues" }]`);
+  await h.tick();
+  assert.match(h.el("ply-tags").innerHTML, /1999/);
+  assert.match(h.el("ply-tags").innerHTML, /data-act="ply-genre-open" data-name="Blues"/);
 });
 
 test("the fullscreen console rules keep the dock outside the scrolling main area", async t => {
