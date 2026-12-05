@@ -144,9 +144,13 @@ test("the server card can disconnect the output it is streaming through", async 
   const h = harness();
   await h.load();
   h.run("PB.deviceKey = 'local::default'; PB.nodeId = 'local'; S.nodes[0].playing = true");
-  assert.match(h.run("tpServerMarkup()"), /data-act="play-stop" data-id="local::default"/, "a live server output is stoppable from the map");
+  const live = h.run("tpServerMarkup()");
+  assert.match(live, /data-state="playing" data-live="yes"/, "a streaming server output is both playing and current");
+  assert.match(live, /data-act="play-stop" data-id="local::default"/, "a live server output is stoppable from the map");
   h.run("S.nodes[0].playing = false");
-  assert.doesNotMatch(h.run("tpServerMarkup()"), /play-stop/, "an idle output has nothing to disconnect");
+  const idle = h.run("tpServerMarkup()");
+  assert.doesNotMatch(idle, /play-stop/, "an idle output has nothing to disconnect");
+  assert.match(idle, /data-state="online"/, "pointing at an output is not the same as streaming through it");
 });
 
 test("node and output state is encoded on the card itself", async () => {

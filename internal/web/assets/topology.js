@@ -120,7 +120,7 @@ function tpMapMarkup() {
 function tpServerMarkup() {
   const n = tpServerNode(), devs = S.nodeDevs[n.node_id] || [];
   const live = PB.deviceKey && playbackNodeID(PB.deviceKey) === n.node_id;
-  return `<div class="tp-server" data-server="yes" data-state="${live ? "playing" : tpNodeState(n)}">
+  return `<div class="tp-server" data-server="yes" data-state="${tpNodeState(n)}"${live ? ' data-live="yes"' : ""}>
     <strong>${icon("server", 16)} ${esc(n.alias || tpT("layerServer"))}</strong>${statusBadge(n.status)}
     <span class="sub">${esc(tpT("outputsCount", { count: I18n.number(devs.length) }))}</span>
     ${devs.length ? devs.map(d => tpServerChip(n, d)).join("") : `<span class="sub">${esc(tpT("devNone"))}</span>`}
