@@ -214,6 +214,29 @@ function beginControl(h, kind, value) {
   h.run(`onInput({target: $('#${id}')})`);
   return h.run(`CHG['${id}']($('#${id}'))`);
 }
+// The fake DOM has no layout, so a drag pins the row pitch and drives the pointer
+// handlers the way a real press would: down, optional long press, move, release.
+async function dragRow(h, rows, { idx = 0, type = "mouse", hold = true, pointer = 3, mid = null } = {}) {
+  h.run(`(function () {
+    var row = $('#ply-qlist').querySelectorAll('.q-row').filter(function (el) { return el.dataset.idx === "${idx}"; })[0];
+    onQueuePointerDown({ pointerId: ${pointer}, pointerType: "${type}", button: 0, clientY: 300, target: row, preventDefault: function () {} });
+    QD.pitch = 50; QD.y = 300; QD.anchor = 300;
+  })()`);
+  if (type !== "mouse" && hold) h.run("queueDragHold()");
+  h.run(`onQueuePointerMove({ pointerId: ${pointer}, pointerType: "${type}", clientY: ${300 + rows * 50}, preventDefault: function () {} })`);
+  if (mid) await mid();
+  h.run(`onQueuePointerUp({ pointerId: ${pointer}, pointerType: "${type}" })`);
+  await flush();
+}
+// The fake DOM cannot match class plus attribute in one selector, so read the
+// painted order through the server indexes the rows keep while dragging.
+function dragPaint(h) {
+  return h.run(`$('#ply-qlist').querySelectorAll('.q-row').map(function (el) { return el.dataset.idx; }).join(",")`);
+}
+function dragMarked(h, idx) {
+  return h.run(`$('#ply-qlist').querySelectorAll('.q-row').filter(function (el) { return el.dataset.idx === "${idx}"; })[0].classList.contains("q-drag")`);
+}
+function queueIds(h, key = "a::hw:1") { return h.json(`(S.nodeQueue['${key}'].tracks || []).map(function (t) { return t.track_id; })`); }
 
 test("language changes preserve live playback controls, pending work and selected metadata", async t => {
   const h = harness(t); await h.live();
@@ -1052,6 +1075,77 @@ test("double-clicking a console queue row plays that track without hijacking row
   assert.equal(h.posts().length, 0);
 });
 
+test("dragging a console queue row rewrites the queue and travels with the playing row", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  const key = deviceKey("a");
+  h.queues[key] = { tracks: [{ track_id: "song-a" }, { track_id: "song-b" }, { track_id: "song-c" }], position: 2 };
+  await h.tick();
+  assert.equal(h.el("ply-qlist").querySelectorAll(".q-row").length, 3);
+  assert.equal(h.el("ply-qlist").innerHTML.includes("ply-q-up"), false, "the arrow buttons are gone");
+  assert.equal(h.el("ply-qlist").innerHTML.includes("ply-q-down"), false, "the arrow buttons are gone");
+  const seen = [];
+  await dragRow(h, 2, { mid: () => { seen.push(dragPaint(h), dragMarked(h, 0)); } });
+  assert.deepEqual(seen, ["1,2,0", true], "the rows permute while the pointer travels and the dragged row is marked");
+  assert.deepEqual(queueIds(h), ["song-b", "song-c", "song-a"]);
+  const write = h.calls.filter(c => c.method === "PUT").at(-1);
+  assert.equal(write.route, "/nodes/a/queue");
+  assert.deepEqual(write.body.track_ids, ["song-b", "song-c", "song-a"]);
+  assert.equal(write.body.position, 1, "the playing index follows its track");
+  assert.equal(write.body.device_key, key);
+  assert.equal(h.run("QD.on"), false);
+  h.calls.length = 0;
+  await h.run(`onQueuePointerDown({ pointerId: 11, pointerType: "mouse", button: 0, clientY: 300, target: $('#ply-qlist').querySelectorAll('.q-row')[0].querySelector('[data-act="queue-remove"]'), preventDefault(){ throw new Error('row buttons keep their own click'); } })`);
+  await h.run(`onQueuePointerMove({ pointerId: 11, pointerType: "mouse", clientY: 400, preventDefault: function () {} }); onQueuePointerUp({ pointerId: 11, pointerType: "mouse" })`);
+  assert.equal(h.run("QD.armed"), false, "a press on a row button must not start a drag");
+  assert.equal(h.calls.filter(c => c.method === "PUT").length, 0);
+  h.calls.length = 0;
+  h.run(`(function () {
+    var row = $('#ply-qlist').querySelectorAll('.q-row')[0];
+    onQueuePointerDown({ pointerId: 13, pointerType: "mouse", button: 0, clientY: 300, target: row, preventDefault: function () {} });
+    QD.pitch = 50;
+    onQueuePointerMove({ pointerId: 13, pointerType: "mouse", clientY: 400, preventDefault: function () {} });
+    onQueuePointerCancel({ pointerId: 13, pointerType: "mouse" });
+  })()`);
+  assert.deepEqual(dragPaint(h), "0,1,2", "a lost pointer paints the stored order again");
+  assert.equal(h.calls.filter(c => c.method === "PUT").length, 0, "a cancelled pointer never writes");
+});
+
+test("the queue poll cannot flash an older order over a drag", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  const key = deviceKey("a");
+  const tracks = ids => ids.map(id => ({ track_id: id }));
+  h.queues[key] = { tracks: tracks(["song-a", "song-b", "song-c"]), position: 0 };
+  await h.tick();
+  await dragRow(h, 2, { mid: () => { h.queues[key] = { tracks: tracks(["song-c", "song-a", "song-b"]), position: 0 }; return h.tick(); } });
+  assert.deepEqual(queueIds(h), ["song-b", "song-c", "song-a"], "the in-flight poll must be ignored");
+  h.queues[key] = { tracks: tracks(["song-a", "song-b", "song-c"]), position: 0 };
+  await h.tick();
+  assert.deepEqual(queueIds(h), ["song-b", "song-c", "song-a"], "the window after the drop keeps the order just written");
+  h.now += 3000;
+  await h.tick();
+  assert.deepEqual(queueIds(h), ["song-a", "song-b", "song-c"], "polling resumes once the write is settled");
+});
+
+test("a touch row needs the long press and shuffle mode refuses the drag", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  const key = deviceKey("a");
+  const tracks = ids => ids.map(id => ({ track_id: id }));
+  h.queues[key] = { tracks: tracks(["song-a", "song-b"]), position: 0 };
+  await h.tick();
+  await dragRow(h, 1, { type: "touch", hold: false, pointer: 5 });
+  assert.deepEqual(queueIds(h), ["song-a", "song-b"], "a scrolling finger must not reorder");
+  assert.equal(h.calls.filter(c => c.method === "PUT").length, 0);
+  await dragRow(h, 1, { type: "touch", pointer: 6 });
+  assert.deepEqual(queueIds(h), ["song-b", "song-a"], "the long press starts the same drag");
+  h.queues[key] = { tracks: tracks(["song-a", "song-b"]), position: 0, mode: "shuffle" };
+  await h.tick(3000);
+  h.calls.length = 0; h.actions.length = 0;
+  await dragRow(h, 1, { type: "mouse", pointer: 7 });
+  assert.equal(h.calls.filter(c => c.method === "PUT").length, 0, "shuffle keeps the stored order");
+  assert.equal(h.run("QD.armed"), false);
+  assert.ok(h.actions.some(a => a[1] === "warn"), "shuffle explains why nothing moved");
+});
+
 test("add tracks toggle reflects panel expansion through repaints and language changes", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
   const btn = h.el("ply-add-toggle"), panel = h.el("ply-add");
@@ -1213,9 +1307,10 @@ test("full console add reorder remove clear and playlist append keep the device 
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
   h.run("S.tracks=[{id:'song-c',title:'C',decodable:true}]; PLY.addSel.add('song-c')");
   await h.run("plyAddGo()");
-  h.run("S.nodeQueue['a::hw:1']={tracks:[{track_id:'song-a'},{track_id:'song-b'}],position:0}");
-  await h.run("plyQueueMove(0,1)");
-  h.run("S.nodeQueue['a::hw:1']={tracks:[{track_id:'song-a'},{track_id:'song-b'}],position:0}");
+  h.queues["a::hw:1"] = { tracks: [{ track_id: "song-a" }, { track_id: "song-b" }], position: 0 };
+  await h.tick();
+  await dragRow(h, 1, { pointer: 9 });
+  h.run("QD.until = 0; S.nodeQueue['a::hw:1']={tracks:[{track_id:'song-a'},{track_id:'song-b'}],position:0}");
   await h.run("queueRemove('a::hw:1',1)");
   await h.run("queueClear('a::hw:1')");
   h.override = (_, route) => route === "/playlists/pl" ? { id: "pl", name: "Road", items: [{ track_id: "song-a", missing: false }] } : undefined;

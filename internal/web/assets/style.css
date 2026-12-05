@@ -459,6 +459,8 @@ select.inp option { background: var(--card); color: var(--text); }
 .q-row.cur { border-color: rgba(var(--cyan-rgb),.45); background: rgba(var(--cyan-rgb),.08); }
 .q-row[data-connected="1"] { cursor: pointer; }
 .q-row[data-connected="1"]:hover { border-color: rgba(var(--cyan-rgb),.35); }
+.q-row.q-drag { border-color: rgba(var(--amber-rgb),.55); background: var(--raised); box-shadow: 0 12px 26px rgba(var(--black-rgb),.42); }
+.ply-queue.dragging { cursor: grabbing; user-select: none; }
 .q-idx {
   flex: none; width: 20px; display: flex; align-items: center; justify-content: center;
   color: var(--faint); font-size: 12px;

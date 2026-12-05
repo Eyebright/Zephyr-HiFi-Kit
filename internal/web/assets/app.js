@@ -978,7 +978,9 @@ function refreshPlayerBar() {
       PB.fresh = !!p;
       const previous = S.play[key];
       S.play[key] = p || (previous ? { ...previous, connected: false, playing: false } : { node_id: id, device_key: key, connected: false, playing: false });
-      S.nodeQueue[key] = q;
+      // While a row drag owns the order, and until the write it queued is
+      // certainly reflected server-side, a poll answer would flash the old order.
+      if (!QD.on && !(QD.until && Date.now() < QD.until)) S.nodeQueue[key] = q;
       const trackID = p && p.track_id || "";
       if (trackID !== PB.trackID) {
         PB.trackID = trackID; PB.track = null;
@@ -4502,17 +4504,18 @@ function playerQueueList(deviceKey, q, connected = false, from = 0, to = ((q && 
   const tracks = (q && q.tracks) || [];
   if (!tracks.length) return empty("music", appT("m878"), appH("m879"), true);
   const pos = q.position || 0;
-  return `<div class="q-list">` + tracks.slice(from, to).map((t, k) => { const i = from + k; return `
-    <div class="q-row ${i === pos ? "cur" : ""}" data-idx="${i}" data-connected="${connected ? "1" : "0"}">
-      <span class="q-idx mono">${i === pos ? icon("speaker", 12) : i + 1}</span>
+  // A drag permutes the visible rows while the server keeps its own order, so
+  // the row actions stay bound to the original index and only the painting moves.
+  const src = q.dragOrder || null;
+  return `<div class="q-list">` + tracks.slice(from, to).map((t, k) => { const v = from + k, i = src ? src[v] : v, cur = v === pos; return `
+    <div class="q-row ${cur ? "cur" : ""}${i === QD.idx && QD.on ? " q-drag" : ""}" data-idx="${i}" data-connected="${connected ? "1" : "0"}">
+      <span class="q-idx mono">${cur ? icon("speaker", 12) : v + 1}</span>
       <span class="q-info">
         <span class="q-title truncate">${esc(t.title || t.track_id)}${t.mqa ? " " + badge("MQA", "gold") : ""}${t.codec === "dsd" ? " " + badge("DSD", "gold") : ""}${t.cue_end ? " " + badge("CUE", "gold") : ""}${t.missing ? " " + badge(appT("m348"), "warn") : ""}</span>
         <span class="q-sub txt-faint">${esc([t.artist, t.album].filter(Boolean).join(" · ") || "—")}${t.duration_ms ? " · " + fmtDur(t.duration_ms) : ""}</span>
       </span>
       <span class="q-acts">
-        <button class="btn xs ghost" data-act="ply-q-up" data-idx="${i}" ${i === 0 || !connected ? "disabled" : ""} title="${appH("m852")}">${icon("arrowUp", 12)}</button>
-        <button class="btn xs ghost" data-act="ply-q-down" data-idx="${i}" ${i === tracks.length - 1 || !connected ? "disabled" : ""} title="${appH("m853")}">${icon("arrowDown", 12)}</button>
-        ${i !== pos ? `<button class="btn xs ghost" data-act="queue-jump" data-id="${esc(deviceKey)}" data-idx="${i}" ${connected ? "" : "disabled"} title="${appH("m880")}">${icon("play", 12)}</button>` : ""}
+        ${!cur ? `<button class="btn xs ghost" data-act="queue-jump" data-id="${esc(deviceKey)}" data-idx="${i}" ${connected ? "" : "disabled"} title="${appH("m880")}">${icon("play", 12)}</button>` : ""}
         <button class="btn xs ghost" data-act="queue-remove" data-id="${esc(deviceKey)}" data-idx="${i}" ${connected ? "" : "disabled"} title="${appH("m881")}">${icon("x", 12)}</button>
       </span>
     </div>`; }).join("") + `</div>`;
@@ -4524,9 +4527,10 @@ function queueRowHeight(host) {
   const h = first.getBoundingClientRect().height;
   return Number.isFinite(h) && h > 0 ? h + Q_ROW_GAP : 0;
 }
-function paintQueueViewport(host, deviceKey, q, connected, center, scrollOnly = false) {
+function paintQueueViewport(host, deviceKey, state, connected, center, scrollOnly = false) {
   if (!host) return;
-  const tracks = (q && q.tracks) || [];
+  const q = queueDragView(state) || {};
+  const tracks = q.tracks || [];
   const cnt = $("#ply-qcnt");
   if (!tracks.length) {
     PLY.qRange = { from: 0, to: 0 }; PLY.qRowH = 0;
@@ -4592,6 +4596,135 @@ function onQueueDoubleClick(e) {
   if (!Number.isInteger(idx) || !PLY.deviceKey) return;
   e.preventDefault();
   return queueJump(PLY.deviceKey, idx);
+}
+/* ---- queue row drag reorder ---- */
+const Q_HOLD_MS = 180, Q_MOVE_PX = 4, Q_EDGE_PX = 26, Q_EDGE_STEP = 24, Q_POLL_HOLD_MS = 2500;
+const QD = { armed: false, on: false, pointer: 0, idx: -1, at: 0, count: 0, y: 0, anchor: 0, pitch: 0,
+  touch: false, timer: 0, host: null, until: 0 };
+// The permutation is kept apart from the rows so the virtual list can paint any
+// window of it, and so a drag can be driven from pointer coordinates alone.
+function queueDragOrder() {
+  const out = [];
+  for (let i = 0; i < QD.count; i++) if (i !== QD.idx) out.push(i);
+  out.splice(Math.max(0, Math.min(out.length, QD.at)), 0, QD.idx);
+  return out;
+}
+function queueDragView(q) {
+  const tracks = (q && q.tracks) || [];
+  if (!QD.on || QD.count !== tracks.length) return q;
+  const order = queueDragOrder();
+  return { ...q, tracks: order.map(i => tracks[i]), position: order.indexOf(q.position || 0), dragOrder: order };
+}
+function queueDragRelease() {
+  clearTimeout(QD.timer); QD.timer = 0;
+  QD.armed = false; QD.on = false; QD.idx = -1; QD.count = 0; QD.pointer = 0;
+  const host = QD.host; QD.host = null;
+  if (!host) return;
+  if (host.style && typeof host.style.setProperty === "function") host.style.setProperty("touch-action", "");
+  if (host.classList && typeof host.classList.toggle === "function") host.classList.toggle("dragging", false);
+}
+function queueDragStart() {
+  if (!QD.armed || QD.on) return;
+  QD.on = true; QD.anchor = QD.y;
+  const host = QD.host;
+  if (!host) return;
+  // Touch gestures that were already scrolling must not steal the pointer once
+  // the long press wins.
+  if (host.style && typeof host.style.setProperty === "function") host.style.setProperty("touch-action", "none");
+  if (host.classList && typeof host.classList.toggle === "function") host.classList.toggle("dragging", true);
+}
+function queueDragHold() {
+  QD.timer = 0;
+  queueDragStart();
+}
+function queueDragRow(e, target) {
+  if (e.pointerType === "mouse" && e.button) return null;
+  if (!target || typeof target.closest !== "function") return null;
+  const row = target.closest(".q-row");
+  if (!row || !row.closest("#ply-qlist") || row.dataset.connected !== "1") return null;
+  if (target.closest("button, a, input, select, textarea, label")) return null;
+  const host = row.closest("#ply-qlist"), idx = Number(row.dataset.idx);
+  return { row, host, idx };
+}
+function onQueuePointerDown(e) {
+  if (!e) return;
+  const hit = queueDragRow(e, e.target);
+  if (!hit) return;
+  const q = S.nodeQueue[PLY.deviceKey] || {};
+  if ((q.mode || "sequence") === "shuffle") { toast(appT("plyDragShuffle"), "warn"); return; }
+  const tracks = q.tracks || [];
+  if (!Number.isInteger(hit.idx) || hit.idx < 0 || hit.idx >= tracks.length || tracks.length < 2) return;
+  queueDragRelease();
+  QD.armed = true; QD.idx = hit.idx; QD.at = hit.idx; QD.count = tracks.length;
+  QD.y = Number(e.clientY) || 0; QD.anchor = QD.y; QD.pointer = e.pointerId;
+  QD.touch = e.pointerType !== "mouse"; QD.host = hit.host;
+  QD.pitch = queueRowHeight(hit.host) || Q_ROW_FALLBACK;
+  if (QD.touch) QD.timer = setTimeout(queueDragHold, Q_HOLD_MS);
+}
+function queueDragEdge(clientY) {
+  const host = QD.host;
+  if (!host || typeof host.getBoundingClientRect !== "function") return 0;
+  const r = host.getBoundingClientRect(), h = Number(r.height) || Number(host.clientHeight) || 0;
+  const top = Number(r.top), bottom = Number(r.bottom);
+  if (!h || !Number.isFinite(top) || !Number.isFinite(bottom)) return 0;
+  let want = 0;
+  if (clientY < top + Q_EDGE_PX) want = -Math.min(Q_EDGE_STEP, Math.ceil(top + Q_EDGE_PX - clientY));
+  else if (clientY > bottom - Q_EDGE_PX) want = Math.min(Q_EDGE_STEP, Math.ceil(clientY - (bottom - Q_EDGE_PX)));
+  if (!want) return 0;
+  const from = Number(host.scrollTop) || 0;
+  const to = Math.max(0, Math.min(Math.max(0, (Number(host.scrollHeight) || 0) - h), from + want));
+  const applied = to - from;
+  if (!applied) return 0;
+  host.scrollTop = to;
+  // Rows move with the viewport, so the drag anchor travels with them.
+  QD.anchor -= applied;
+  return applied;
+}
+function onQueuePointerMove(e) {
+  if (!QD.armed || !e || (e.pointerId !== undefined && QD.pointer !== e.pointerId)) return;
+  const y = Number(e.clientY) || 0;
+  if (!QD.on) {
+    const drift = Math.abs(y - QD.y);
+    if (drift < Q_MOVE_PX) { if (QD.touch) QD.y = y; return; }
+    // A finger that travels before the long press wins is scrolling the list.
+    if (QD.touch) { queueDragRelease(); paintPlayerLive(); return; }
+    queueDragStart();
+  }
+  if (typeof e.preventDefault === "function") e.preventDefault();
+  const scrolled = queueDragEdge(y);
+  const at = Math.max(0, Math.min(QD.count - 1, QD.idx + Math.round((y - QD.anchor) / QD.pitch)));
+  if (at === QD.at && !scrolled) return;
+  QD.at = at;
+  paintQueueViewport(QD.host, PLY.deviceKey, S.nodeQueue[PLY.deviceKey] || {}, true, false);
+}
+function onQueuePointerUp(e) {
+  if (!QD.armed || (e && e.pointerId !== undefined && QD.pointer !== e.pointerId)) return;
+  const order = QD.on ? queueDragOrder() : null;
+  queueDragRelease();
+  if (order) queueDragCommit(order);
+  else paintPlayerLive();
+}
+function onQueuePointerCancel() {
+  const wasOn = QD.on;
+  queueDragRelease();
+  if (wasOn) paintPlayerLive();
+}
+async function queueDragCommit(order) {
+  const deviceKey = PLY.deviceKey, q = S.nodeQueue[deviceKey];
+  const tracks = (q && q.tracks) || [];
+  if (order.every((i, v) => i === v)) { paintPlayerLive(); return; }
+  const target = tracks.length === order.length && tracks.every(t => t && t.track_id) ? requirePlaybackDevice(deviceKey) : null;
+  if (!target) { paintPlayerLive(); return; }
+  const position = order.indexOf(q.position || 0);
+  S.nodeQueue[deviceKey] = { ...q, tracks: order.map(i => tracks[i]), position };
+  QD.until = Date.now() + Q_POLL_HOLD_MS;
+  paintPlayerLive();
+  try {
+    const r = await api("PUT", `/nodes/${enc(target.id)}/queue`, { track_ids: order.map(i => tracks[i].track_id), position, device_key: deviceKey });
+    // The write answers with the stored queue, so polling may take over again.
+    if (r && Array.isArray(r.tracks)) { S.nodeQueue[deviceKey] = r; QD.until = 0; }
+  } catch (e) { toast(e.message, "err"); QD.until = 0; }
+  if (PLY.deviceKey === deviceKey) paintPlayerLive();
 }
 
 function plyHandoffTargets() {
@@ -4667,19 +4800,6 @@ async function plyHandoffGo(sourceKey, targetKey) {
   }
 }
 
-async function plyQueueMove(idx, dir) {
-  const deviceKey = PLY.deviceKey, q = S.nodeQueue[deviceKey];
-  const target = requirePlaybackDevice(deviceKey); if (!target || !q) return;
-  const ids = (q.tracks || []).map(t => t.track_id);
-  const j = idx + dir;
-  if (idx < 0 || j < 0 || idx >= ids.length || j >= ids.length) return;
-  [ids[idx], ids[j]] = [ids[j], ids[idx]];
-  let pos = q.position || 0;
-  if (pos === idx) pos = j; else if (pos === j) pos = idx;
-  try { S.nodeQueue[deviceKey] = await api("PUT", `/nodes/${enc(target.id)}/queue`, { track_ids: ids, position: pos, device_key: deviceKey }); }
-  catch (e) { toast(e.message, "err"); }
-  if (PLY.deviceKey === deviceKey) paintPlayerLive();
-}
 function paintPlayerAddToggle() {
   const b = $("#ply-add-toggle"); if (!b) return;
   b.classList.toggle("active", PLY.addOpen);
@@ -4982,8 +5102,6 @@ Object.assign(ACT, {
   "track-next-go": () => trackEnqueueGo(true),
   "player-open": ds => openPlayer(ds.id),
   "play-pause": ds => playPause(ds.id),
-  "ply-q-up": ds => plyQueueMove(Number(ds.idx), -1),
-  "ply-q-down": ds => plyQueueMove(Number(ds.idx), 1),
   "ply-artist-open": ds => openLibraryArtist(ds.name || ""),
   "ply-album-open": ds => openLibraryAlbum(ds.artist || "", ds.album || ""),
   "ply-genre-open": ds => openLibraryGenre(ds.name || ""),
@@ -5255,6 +5373,10 @@ function boot() {
   document.addEventListener("keydown", onKey);
   document.addEventListener("keydown", onHotkey);
   document.addEventListener("pointerdown", e => { if (e.target.matches("#pb-seek, #pb-volume")) playerBarBeginRange(e.target); });
+  document.addEventListener("pointerdown", onQueuePointerDown);
+  document.addEventListener("pointermove", onQueuePointerMove);
+  document.addEventListener("pointerup", onQueuePointerUp);
+  document.addEventListener("pointercancel", onQueuePointerCancel);
   document.addEventListener("pointerup", () => { PB.dragging = PB.volDrag = false; });
   document.addEventListener("pointercancel", e => {
     if (e.target.matches("#pb-seek, #pb-volume")) { PB.dragging = PB.volDrag = false; PB.seekContext = null; e.target.blur(); paintPlayerBar(); }
