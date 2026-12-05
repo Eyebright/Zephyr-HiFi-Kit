@@ -37,11 +37,10 @@ function nodeRow(page, alias) {
   return page.locator('#nd-table tr', { has: page.locator('button.tc-name', { hasText: alias }) });
 }
 
-// The settings section now only points at the playback-device page, and that page keeps the
-// node table in its list mode, so a spec that needs the table follows the pointer and switches.
+// The playback-device page is the only device entry, and it keeps the node table in its list
+// mode, so a spec that needs the table opens the page from the sidebar and switches mode.
 async function openDeviceTable(page) {
-  await openSettings(page, 'devices');
-  await page.locator('[data-act="settings-goto-devices"]').click();
+  await page.locator('#nav [data-act="nav"][data-view="devices"]').click();
   await expect(page.locator('#view')).toHaveAttribute('data-view', 'devices');
   await page.locator('[data-act="tp-mode"][data-mode="list"]').click();
   await expect(page.locator('#terminal-center')).toBeVisible();

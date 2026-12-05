@@ -5257,7 +5257,7 @@ Object.assign(ACT, {
 const CHG = {
   "pb-seek": el => playerBarRangeChange(el, false),
   "pb-volume": el => playerBarRangeChange(el, true),
-  "node-sel-all": el => { const list = filteredNodes().filter(n => !n.local); list.forEach(n => { if (el.checked) S.sel.add(n.node_id); else S.sel.delete(n.node_id); }); paintNodes(); },
+  "node-sel-all": el => { const list = listNodes().filter(n => !n.local); list.forEach(n => { if (el.checked) S.sel.add(n.node_id); else S.sel.delete(n.node_id); }); paintNodes(); },
   "os-pkg": (el, ds) => { if (el.checked) OSC.sel.add(ds.name); else OSC.sel.delete(ds.name); repaintOs(); },
   "os-pkg-all": el => { const pkgs = (OSC.state && OSC.state.packages) || []; pkgs.forEach(p => { if (el.checked) OSC.sel.add(p.name); else OSC.sel.delete(p.name); }); repaintOs(); },
   "cfg-bom": () => paintCfgDrift(),

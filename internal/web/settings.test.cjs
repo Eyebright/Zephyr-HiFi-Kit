@@ -52,13 +52,15 @@ function harness() {
   return h;
 }
 
-test("the audio devices section is one jump card to the single devices page", () => {
+test("the settings page carries no audio-devices section: the sidebar entry is the only one", () => {
   const h = harness();
-  const shell = h.run("settingsSectionShell('devices')");
-  assert.doesNotMatch(shell, /id="terminal-center"|nd-table|tc-workspace/);
-  assert.match(shell, /data-act="settings-goto-devices"/);
-  h.run("ACT['settings-goto-devices']()");
-  assert.equal(h.run("S.view"), "devices");
+  assert.equal(h.run("SETTINGS_SECTIONS.some(s => s[0] === 'devices')"), false);
+  const shell = h.run("shellSettings()");
+  assert.doesNotMatch(shell, /settings-block-devices|settings-content-devices|data-anchor="devices"/);
+  assert.doesNotMatch(shell, /settings-goto-devices/);
+  assert.equal(h.run("ACT['settings-goto-devices'] === undefined"), true);
+  h.open("devices");
+  assert.equal(h.run("SETTINGS.section"), "profile");
 });
 
 test("settings render translated labels without changing section identifiers", () => {
@@ -75,9 +77,9 @@ test("settings render translated labels without changing section identifiers", (
 });
 
 test("settings section jump is repeated after async layout and explicit anchors cancel it", async () => {
-  const h = harness(); h.open("devices");
-  assert.equal(h.run("SETTINGS.pendingJump"), "devices");
-  h.elements.get("#settings-block-devices").scrollIntoView = options => h.scrolls.push({ id: "devices", options });
+  const h = harness(); h.open("authorization");
+  assert.equal(h.run("SETTINGS.pendingJump"), "authorization");
+  h.elements.get("#settings-block-authorization").scrollIntoView = options => h.scrolls.push({ id: "authorization", options });
   h.run(`settingsRefreshSession=async()=>{SETTINGS.session={authenticated:false}};
     refreshKeys=async()=>{}; refreshCatalog=async()=>{}; settingsRefreshAbout=async()=>{};
     settingsRefreshFolders=async()=>{}; settingsRefreshMaintenance=async()=>{};
@@ -85,7 +87,7 @@ test("settings section jump is repeated after async layout and explicit anchors 
   await h.run("refreshSettings()");
   assert.equal(h.run("SETTINGS.pendingJump"), "");
   assert.equal(h.scrolls.length, 1);
-  assert.equal(h.scrolls[0].id, "devices");
+  assert.equal(h.scrolls[0].id, "authorization");
   assert.equal(h.scrolls[0].options.behavior, "auto");
   assert.equal(h.scrolls[0].options.block, "start");
   h.frames.shift()();
@@ -260,7 +262,7 @@ test("album regroup apply does not write while an endpoint is playing", async ()
 test("about is last and removed account/protocol sections fall back safely", () => {
   const h = harness();
   const sections = JSON.parse(h.run("JSON.stringify(SETTINGS_SECTIONS.map(s => s[0]))"));
-  assert.deepEqual(sections, ["profile", "authorization", "folders", "devices", "packages", "maintenance", "about"]);
+  assert.deepEqual(sections, ["profile", "authorization", "folders", "packages", "maintenance", "about"]);
   assert.equal(h.run("typeof settingsAccountsShell"), "undefined");
   assert.equal(h.run("typeof settingsProtocolsShell"), "undefined");
   for (const section of ["accounts", "protocols"]) {

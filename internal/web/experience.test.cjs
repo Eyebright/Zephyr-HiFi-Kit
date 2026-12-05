@@ -121,7 +121,7 @@ function harness(saved, { storage = new Map(), storageFailures = {} } = {}) {
     __wizard: () => h.actions.push(["wizard"])
   };
   context.window = context; vm.createContext(context);
-  for (const file of ["i18n.js", "i18n-app.js", "i18n-settings.js", "i18n-errors.js", "app.js", "settings.js", "experience.js"]) vm.runInContext(fs.readFileSync(path.join(assets, file), "utf8"), context, { filename: file });
+  for (const file of ["i18n.js", "i18n-app.js", "i18n-settings.js", "i18n-errors.js", "app.js", "settings.js", "experience.js", "controller.js"]) vm.runInContext(fs.readFileSync(path.join(assets, file), "utf8"), context, { filename: file });
   vm.runInContext("req=(method, route, opts)=>__api(method, route, opts?.body ? JSON.parse(opts.body) : undefined); toast=__toast; setView=__view; openWizard=__wizard; if(!NAV.some(n=>n.id==='settings')) NAV.push({id:'settings',name:'设置',icon:'settings'}); renderSidebarNav();", context);
   h.run = code => vm.runInContext(code, context); h.elements = elements; h.listeners = listeners; h.document = document;
   h.input = (id, value) => { const el = elements.get("#" + id) || new Element("input", { id }); el.value = value; return el; };
@@ -180,6 +180,17 @@ test("settings is one pinned nav item and renders every section on a single page
   h.run("openSettings('about')");
   assert.equal(h.run("SETTINGS.section"), "about");
   assert.match(h.run("shellSettings()"), /Zephyr HiFi Kit/);
+});
+
+test("播放设备 sits directly under 主页 and every other nav entry keeps its place", () => {
+  const h = harness();
+  const order = h.elements.get("#nav").children.filter(el => el.classList.contains("nav-item"))
+    .map(el => `${el.dataset.act}:${el.dataset.view || el.dataset.tab || ""}`);
+  assert.deepEqual(order, ["nav:overview", "nav:devices", "xp-library-toggle:", "xp-lib-tab:favorites", "xp-playlists-toggle:", "settings-open:"]);
+  assert.equal(h.run("NAV.some(n => n.id === 'devices')"), false);
+  h.run("ACT.nav({ view: 'devices' })");
+  assert.equal(h.run("S.view"), "devices");
+  assert.match(h.elements.get("#nav").innerHTML, /data-act="nav" data-view="devices"[^>]*aria-current="page"/);
 });
 
 test("mobile drawer toggles aria, inert state, overlay and Escape without changing ordinary nav", () => {
@@ -1342,12 +1353,12 @@ test("language changes repaint cached library and audit views without remounting
 
 test("experience delegates settings translation inside the existing view/onboarding preservation boundary", () => {
   const h = harness(), view = h.elements.get("#view"), root = onboarding(h);
-  h.run(`setView('settings'); SETTINGS.section='devices'; S.search='unsaved filter'; S.sel.add('keep');
+  h.run(`setView('settings'); SETTINGS.section='authorization'; S.search='unsaved filter'; S.sel.add('keep');
     window.languagePaints=[];
     const preserveForLanguageTest=experiencePreserveForms;
     experiencePreserveForms=(roots,paint)=>{ window.languageRoots=roots; languagePaints.push('preserve'); preserveForLanguageTest(roots,paint); languagePaints.push('restored'); };
     const settingsForLanguageTest=settingsLanguageChanged;
-    settingsLanguageChanged=()=>{ languagePaints.push('settings'); if (SETTINGS.section==='devices') terminalCenterLanguageChanged(); };
+    settingsLanguageChanged=()=>{ languagePaints.push('settings'); if (SETTINGS.section==='authorization') terminalCenterLanguageChanged(); };
     function terminalCenterLanguageChanged() { languagePaints.push('terminal'); }
     const onboardingForLanguageTest=experiencePaintOnboarding;
     experiencePaintOnboarding=()=>{ languagePaints.push('onboarding'); onboardingForLanguageTest(); };`);
@@ -1356,7 +1367,7 @@ test("experience delegates settings translation inside the existing view/onboard
   h.run("I18n.setPreference('en')");
   assert.deepEqual(Array.from(h.run("languageRoots")), [view, root]);
   assert.deepEqual(Array.from(h.run("languagePaints")), ["preserve", "settings", "terminal", "onboarding", "restored"]);
-  assert.equal(h.run("S.view"), "settings"); assert.equal(h.run("SETTINGS.section"), "devices");
+  assert.equal(h.run("S.view"), "settings"); assert.equal(h.run("SETTINGS.section"), "authorization");
   assert.equal(h.run("S.search"), "unsaved filter");
   assert.equal(h.run("S.sel.has('keep')"), true);
   assert.equal(h.elements.get("#sidebar").getAttribute("aria-label"), h.run("settingsT('主导航')"));

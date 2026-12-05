@@ -16,7 +16,7 @@ test('saving the server default language repaints the console and can be undone'
 
   const overview = page.locator('#nav [data-act="nav"][data-view="overview"] span');
   const heading = page.locator('#settings-page h1');
-  const devicesChip = page.locator('[data-act="settings-anchor"][data-anchor="devices"]');
+  const devicesEntry = page.locator('#nav [data-act="nav"][data-view="devices"] span');
   const language = page.locator('#server-default-language');
 
   await expect(page.locator('html')).toHaveAttribute('lang', 'zh-CN');
@@ -30,7 +30,8 @@ test('saving the server default language repaints the console and can be undone'
   await expect(page.locator('html')).toHaveAttribute('lang', 'en');
   await expect(heading).toHaveText('Settings');
   await expect(overview).toHaveText('Home');
-  await expect(devicesChip).toHaveText('Devices');
+  await expect(devicesEntry).toHaveText('Devices');
+  await expect(page.locator('#settings-page [data-anchor="devices"]')).toHaveCount(0);
   await expect(page).toHaveTitle(/Operations Console/);
 
   // The default is server state, so the spec puts it back before the next one runs.

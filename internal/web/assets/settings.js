@@ -54,7 +54,6 @@ const SETTINGS_SECTIONS = settingsTranslatedList([
   ["profile", "管理员与偏好", "user"],
   ["authorization", "授权信息", "shield"],
   ["folders", "音乐文件夹", "folder"],
-  ["devices", "播放设备", "speaker"],
   ["packages", "软件包与源", "box"],
   ["maintenance", "备份与维护", "database"],
   ["about", "关于我们", "info"]
@@ -192,7 +191,6 @@ function settingsSectionShell(id = SETTINGS.section) {
     case "packages": return settingsHTML`<section class="card"><div class="settings-card-head"><h3>${icon("globe", 17)} 安装源管理</h3>${settingsButton("apt-sources", "安装源管理", { icon: "globe" })}</div></section>` + shellCatalog();
     case "maintenance": return settingsMaintenanceShell();
     case "about": return settingsAboutShell();
-    case "devices": return settingsHTML`<section class="card"><h3>${icon("speaker", 17)} 播放设备</h3><p>音频设备管理已集中到「播放设备」页面，这里不再重复一份设备表。</p><div class="acts">${settingsButton("settings-goto-devices", "打开播放设备", { className: "primary" })}</div></section>`;
     default: return settingsFoldersShell();
   }
 }
@@ -884,7 +882,6 @@ function settingsLanguageChanged() {
 Object.assign(ACT, {
   "settings-open": ds => openSettings(ds.section || "profile"),
   "settings-anchor": ds => { SETTINGS.pendingJump = ""; settingsAnchorsJump(ds.anchor || "profile"); },
-  "settings-goto-devices": () => setView("devices"),
   "settings-refresh": () => refreshSettings(),
   "settings-session-refresh": () => settingsRefreshSession(),
   "settings-auth-submit": () => settingsAuthenticate(),

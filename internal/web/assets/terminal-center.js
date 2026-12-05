@@ -249,6 +249,13 @@ function filteredNodes() {
   const { key, dir } = S.nodeSort;
   return nodes.sort((a, b) => String(a[key] ?? "").localeCompare(String(b[key] ?? ""), "zh", { numeric: true }) * dir);
 }
+// Offline terminals hold no output, so the working list stays with the machines that can actually
+// play; the 离线 chip remains the deliberate way to reach them for rename, upgrade or removal, and
+// the topology tray keeps listing them through filteredNodes.
+function listNodes() {
+  const nodes = filteredNodes();
+  return S.nodeFilter === "all" ? nodes.filter(n => n.status !== "offline") : nodes;
+}
 function paintNodes() { paintNodeChips(); paintBulkBar(); paintNodeTable(); }
 function paintNodeChips() {
   const el = $("#nd-chips"); if (!el) return;
@@ -260,7 +267,7 @@ function paintNodeChips() {
 function paintBulkBar() {
   const el = $("#nd-bulk"); if (!el) return;
   if (!S.sel.size) { el.innerHTML = ""; return; }
-  const visible = filteredNodes().filter(n => S.sel.has(n.node_id)).length;
+  const visible = listNodes().filter(n => S.sel.has(n.node_id)).length;
   const upgradable = S.nodes.filter(n => !n.local && S.sel.has(n.node_id) && tcOutdated(n) && n.status === "online" && n.authorized !== false).length;
   el.innerHTML = `<div class="bulk-bar tc-bulk"><span class="b-cnt">${esc(tcT(visible < S.sel.size ? "tcSelectedHidden" : "tcSelected", { count: I18n.number(S.sel.size), hidden: I18n.number(S.sel.size - visible) }))}</span>
     ${upgradable ? `<button class="btn primary xs" data-act="node-upgrade-selected">${icon("refresh", 13)} ${esc(tcT("tcUpgradeSelected"))}</button>` : ""}
@@ -345,7 +352,7 @@ function paintNodeTable() {
     start: active.selectionStart, end: active.selectionEnd, direction: active.selectionDirection
   } : null;
   if (focus) TC.devEdit.value = focus.value;
-  const list = filteredNodes(), selectable = list.filter(n => !n.local), all = selectable.length > 0 && selectable.every(n => S.sel.has(n.node_id));
+  const list = listNodes(), selectable = list.filter(n => !n.local), all = selectable.length > 0 && selectable.every(n => S.sel.has(n.node_id));
   if (TC.loading) { el.innerHTML = empty("refresh", tcT("tcLoadingNodes"), "", true); return; }
   if (!list.length) { el.innerHTML = empty("server", tcT(S.nodes.length ? "tcNoMatches" : TC.errors.length ? "tcNodesUnavailable" : "tcNoNodes"), "", true); return; }
   el.innerHTML = `<div class="tbl-wrap"><table class="tbl tc-node-table"><thead><tr><th>${selectable.length ? `<label class="check"><input type="checkbox" data-change="node-sel-all" aria-label="${esc(tcT("tcSelectAll"))}" ${all ? "checked" : ""}><span class="box"></span></label>` : ""}</th><th><button class="tc-sort" data-act="nd-sort" data-key="alias">${esc(tcT("node"))} ${S.nodeSort.dir > 0 ? "↑" : "↓"}</button></th><th>${esc(tcT("tcConnectionPlayback"))}</th><th>${esc(tcT("tcAgentVersion"))}</th><th>${esc(tcT("installedServices"))}</th><th>${esc(tcT("tcTaskLicense"))}</th><th>${esc(tcT("tcActions"))}</th></tr></thead><tbody>${list.map(nodeRow).join("")}</tbody></table></div>`;

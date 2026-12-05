@@ -536,7 +536,7 @@ test("refresh prunes removed selections without selecting newly discovered termi
 });
 
 test("audio devices load even after a settings section change before refresh starts", async () => {
-  const h = harness(); h.nodes = [h.node("a")];
+  const h = harness(); h.nodes = [h.node("a", "online")];
   h.run("SETTINGS={section:'folders'}; S.view='devices'");
   await h.run("refreshTerminalCenter()");
   assert.equal(h.run("S.nodes[0].node_id"), "a");
@@ -546,8 +546,8 @@ test("audio devices load even after a settings section change before refresh sta
 
 test("late center response survives a settings section change mid-flight", async () => {
   const h = harness(), pending = deferred();
-  h.nodes = [h.node("a")];
-  h.run("SETTINGS={section:'devices'}; S.view='devices'");
+  h.nodes = [h.node("a", "online")];
+  h.run("SETTINGS={section:'authorization'}; S.view='devices'");
   h.override = (_, route) => route === "/nodes" ? pending.promise : undefined;
   const work = h.run("refreshTerminalCenter()");
   h.run("SETTINGS.section='folders'");
