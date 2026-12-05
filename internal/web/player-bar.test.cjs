@@ -618,7 +618,6 @@ test("the console keeps controls in a bottom dock below the now-playing and queu
   assert.deepEqual(main.children.map(el => el.getAttribute("class")), ["ply-now", "ply-queue-col"]);
   const [now, queue] = main.children;
   assert.equal(now.contains(h.el("ply-cover")), true);
-  assert.equal(now.contains(h.el("ply-info")), true);
   assert.equal(now.contains(h.el("ply-pp")), false);
   assert.equal(queue.contains(h.el("ply-qlist")), true);
   assert.equal(queue.contains(h.el("ply-add")), true);
@@ -630,7 +629,7 @@ test("the console keeps controls in a bottom dock below the now-playing and queu
   assert.equal(dock.contains(h.el("ply-state")), true);
 });
 
-test("the console renders extended queue metadata and audio details", async t => {
+test("the console renders the queue metadata carried by the live status", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
   const key = deviceKey("a");
   h.plays[key] = h.play({ codec: "flac", rate: 96000, channels: 2, buffer_ms: 80 });
@@ -646,37 +645,6 @@ test("the console renders extended queue metadata and audio details", async t =>
   assert.match(h.el("ply-tags").innerHTML, /Jazz \/ Rock/);
   assert.match(h.el("ply-tags").innerHTML, /Album artist/);
   assert.match(h.el("ply-tags").innerHTML, /Composer/);
-  assert.match(h.el("ply-info").innerHTML, /FLAC/);
-  assert.match(h.el("ply-info").innerHTML, /24 bit/);
-  assert.match(h.el("ply-info").innerHTML, /96\.0 kHz/);
-  assert.match(h.el("ply-info").innerHTML, /2 ch/);
-  assert.match(h.el("ply-info").innerHTML, /2\.30 Mbps/);
-  assert.match(h.el("ply-info").innerHTML, /80 ms/);
-  assert.match(h.el("ply-info").innerHTML, /3:00/);
-  assert.match(h.el("ply-info").innerHTML, /1 \/ 1/);
-  assert.match(h.el("ply-info").innerHTML, /Artist\/Album\/Live\.flac/);
-});
-
-test("the console reports DSD source specifications rather than the DoP output rate", async t => {
-  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
-  const key = deviceKey("a");
-  h.plays[key] = h.play({ codec: "dsd", rate: 768000, source_rate: 2822400, source_bits: 1, bit_rate: 5644800, dop: true });
-  h.queues[key] = { tracks: [{ track_id: "song-a", codec: "dsd", container: "dsd", rate: 44100, bits: 16, bit_rate: 1411200 }], position: 0 };
-  await h.tick();
-  assert.match(h.el("ply-info").innerHTML, /DSD64/);
-  assert.match(h.el("ply-info").innerHTML, /1 bit/);
-  assert.match(h.el("ply-info").innerHTML, /5\.64 Mbps/);
-  assert.doesNotMatch(h.el("ply-info").innerHTML, /768\.0 kHz/);
-});
-
-test("the console falls back to queue source metadata when live status omits source rate", async t => {
-  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
-  const key = deviceKey("a");
-  h.plays[key] = h.play({ codec: "dsd", rate: 768000 });
-  h.queues[key] = { tracks: [{ track_id: "song-a", codec: "dsd", container: "dsd", rate: 96000 }], position: 0 };
-  await h.tick();
-  assert.match(h.el("ply-info").innerHTML, /96\.0 kHz/);
-  assert.doesNotMatch(h.el("ply-info").innerHTML, /768\.0 kHz/);
 });
 
 test("the fullscreen console rules keep the dock outside the scrolling main area", async t => {

@@ -547,11 +547,6 @@ img.cover.lb-art, img.cover.big {
 .ply-tag { display: inline-flex; align-items: baseline; gap: 5px; max-width: 100%; padding: 4px 8px; border: 1px solid var(--soft); border-radius: 999px; background: rgba(var(--white-rgb),.025); color: var(--muted); font-size: 11px; }
 .ply-tag span { color: var(--faint); flex: none; }
 .ply-tag b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
-.ply-info { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 16px; width: 100%; margin: 0; }
-.ply-info-item { min-width: 0; padding: 7px 9px; text-align: left; border: 1px solid var(--soft); border-radius: 10px; background: rgba(var(--white-rgb),.018); }
-.ply-info-item.wide { grid-column: 1 / -1; }
-.ply-info-item dt { color: var(--faint); font-size: 10px; letter-spacing: .04em; }
-.ply-info-item dd { margin: 2px 0 0; color: var(--text); font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
 .ply-badges { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
 .ply-dock { position: relative; flex: none; min-width: 0; padding: 12px 14px 8px; border: 1px solid rgba(var(--amber-rgb),.28); border-radius: 16px; background: linear-gradient(180deg, rgba(var(--panel-rgb),.96), rgba(var(--surface-rgb),.98)); box-shadow: 0 -10px 34px rgba(var(--black-rgb),.22), 0 12px 30px rgba(var(--black-rgb),.32); }
 .ply-dock-row { display: grid; grid-template-columns: auto minmax(180px, 1fr) auto; align-items: center; gap: 16px; min-width: 0; }
@@ -623,8 +618,6 @@ img.cover.lb-art, img.cover.big {
 .ply-now { --ply-cover-size: clamp(180px, 26vh, 220px); gap: 12px; }
 .ply-title { -webkit-line-clamp: 1; font-size: 22px; }
 .ply-tags { display: none; }
-.ply-info { gap: 4px 10px; }
-.ply-info-item { padding: 4px 7px; }
 .ply-queue-col { flex-basis: 240px; min-height: 240px; }
 .ply-queue { min-height: 150px; }
 .ply-queue.fade { -webkit-mask-image: none; mask-image: none; }
@@ -633,10 +626,6 @@ img.cover.lb-art, img.cover.big {
 @media (max-width: 640px) {
 .ply-now { --ply-cover-size: clamp(220px, 68vw, 320px); gap: 14px; }
 .ply-meta { gap: 8px; }
-.ply-info { grid-template-columns: minmax(0, 1fr); }
-.ply-info-item { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 5px 7px; }
-.ply-info-item dt { flex: none; }
-.ply-info-item dd { margin: 0; text-align: right; }
 .ply-dock-row { grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .ply-dock .ply-transport { justify-content: center; }
 .ply-dock .ply-seek { width: 100%; }

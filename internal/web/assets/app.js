@@ -4128,7 +4128,6 @@ function playerShell() {
         </div>
         <div class="ply-album" id="ply-album"></div>
         <div class="ply-tags" id="ply-tags"></div>
-        <dl class="ply-info" id="ply-info"></dl>
         <div class="ply-badges" id="ply-badges"></div>
       </div>
     </section>
@@ -4274,23 +4273,8 @@ function eqSyncControls() {
   const pv = $("#ply-eq-preamp-val"); if (pv) pv.textContent = appFixed(eq.cfg.preamp, 1);
   const sel = $('#ply-eq [data-change="ply-eq-preset"]'); if (sel) sel.value = eq.cfg.preset;
 }
-function plyInfoItem(label, value, wide = false) {
-  return `<div class="ply-info-item${wide ? " wide" : ""}"><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`;
-}
 function plyTag(label, value) {
   return `<span class="ply-tag"><span>${esc(label)}</span><b>${esc(value)}</b></span>`;
-}
-function fmtBitrate(bps) {
-  if (!bps) return "—";
-  return bps >= 1000000 ? appFixed(bps / 1000000, 2) + " Mbps" : appN(Math.round(bps / 1000)) + " kbps";
-}
-function fmtSampleRate(rate, codec) {
-  if (!rate) return "—";
-  if (String(codec).toLowerCase() === "dsd" && rate % 44100 === 0) {
-    const multiple = rate / 44100;
-    if (Number.isInteger(multiple) && multiple > 0) return "DSD" + multiple;
-  }
-  return rate >= 1000 ? appFixed(rate / 1000, 1) + " kHz" : appN(rate) + " Hz";
 }
 function paintPlayerLive() {
   const deviceKey = PLY.deviceKey; if (!deviceKey || !$("#ply-body")) return;
@@ -4309,10 +4293,7 @@ function paintPlayerLive() {
   const artist = p.artist || t.artist || "";
   const album = p.album || t.album || "";
   const rate = p.rate || t.rate || 0;
-  const sourceRate = p.source_rate || t.rate || rate || 0;
   const total = p.duration_ms || t.duration_ms || 0;
-  const bits = p.source_bits || t.bits || 0, bitRate = p.bit_rate || t.bit_rate || 0;
-  const container = t.container || p.codec || t.codec || "";
   const genres = genreNames(t.genre || "").slice(0, 2).join(" / ");
   let elapsed = rate && p.pts ? p.pts / rate * 1000 : 0;
   if (total && elapsed > total) elapsed = total;
@@ -4329,17 +4310,6 @@ function paintPlayerLive() {
   if (hasTrack && t.album_artist && t.album_artist !== artist) tags.push(plyTag(I18n.t("features.libAlbumArtist"), t.album_artist));
   if (hasTrack && t.composer) tags.push(plyTag(I18n.t("features.composers"), t.composer));
   set("#ply-tags", tags.join(""));
-  const info = [];
-  if (hasTrack && container) info.push(plyInfoItem(I18n.t("features.plyCodec"), String(container).toUpperCase()));
-  if (hasTrack && bits > 0) info.push(plyInfoItem(I18n.t("features.plyBitDepth"), bits + " bit"));
-  if (hasTrack && sourceRate > 0) info.push(plyInfoItem(I18n.t("features.plySampleRate"), fmtSampleRate(sourceRate, container)));
-  if (hasTrack && (p.channels || t.channels)) info.push(plyInfoItem(I18n.t("features.plyChannels"), appN(p.channels || t.channels) + " ch"));
-  if (hasTrack && bitRate > 0) info.push(plyInfoItem(I18n.t("features.plyBitrate"), fmtBitrate(bitRate)));
-  if (hasTrack && p.buffer_ms != null) info.push(plyInfoItem(I18n.t("features.plyBuffer"), appN(p.buffer_ms) + " ms"));
-  if (hasTrack && total > 0) info.push(plyInfoItem(I18n.t("features.libDuration"), fmtDur(total)));
-  if (hasTrack && tracks.length && pos >= 0 && pos < tracks.length) info.push(plyInfoItem(I18n.t("features.plyQueuePosition"), appN(pos + 1) + " / " + appN(tracks.length)));
-  if (hasTrack && t.rel_path) info.push(plyInfoItem(I18n.t("features.libFilePath"), t.rel_path, true));
-  set("#ply-info", info.join(""));
   set("#ply-badges", (connected ? badge(appT("m817"), "ok") : badge(appT("m877"), "muted")) +
     (p.mqa ? " " + codecMark("mqa", "MQA") + (p.bit_perfect ? " " + badge(appT("mqaBitPerfect"), "ok") : " " + badge(appT("mqaNotBitPerfect"), "warn")) : "") +
     (p.dop ? " " + codecMark("dsd", "DSD") + (p.bit_perfect ? " " + badge(appT("dopBitPerfect"), "ok") : " " + badge(appT("mqaNotBitPerfect"), "warn")) : "") +
