@@ -1,12 +1,12 @@
 # Zephyr HiFi Kit · 和风HiFi音乐播放套件
 
-**版本 / Version: 0.89 · Git tag: `v0.89`**
+**版本 / Version: 0.90 · Git tag: `v0.90`**
 
 面向本地音乐库与网络播放终端的音乐播放及管理套件，提供内嵌 Web 控制台、音乐源管理、曲库浏览、Windows 服务端本机音频输出和 ZAT 音频推送。服务端支持 Linux 与 Windows；实际播放能力取决于解码后端、终端音频构建及设备。
 
 A music playback and management kit for local libraries and network terminals, with an embedded web console, source management, library browsing, local Windows server audio output and ZAT streaming. Servers run on Linux and Windows; playback capabilities depend on the decoder, terminal build and audio device.
 
-0.89 highlights: terminals find the server by themselves — it advertises `_zephyr-audio._tcp.local` over mDNS (new shared `zat/mdns` package, no avahi or Bonjour needed) with a subnet-sweep and signed `/api/v1/discover` fallback, ZAT streaming is now encrypted with first-byte sniffing, SPKI pinning and an `auto`/`off`/`require` policy that still admits older plaintext terminals, the playback console fills the viewport with a wide-screen queue showing real source specs, and five new Playwright specs cover the console flows a gate or language change can silently break. 0.89 更新：终端可自动发现服务端——启动即发布 `_zephyr-audio._tcp.local`（新增 `zat/mdns` 共享包，不依赖 avahi 或 Bonjour），发布失败仍回落网段扫描与签名的 `/api/v1/discover` 探测；ZAT 推流支持 TLS（首字节嗅探、SPKI 指纹 pin、`auto`/`off`/`require` 三档，旧终端可明文回退）并与控制台共用同一张平台叶证书；播放控制台铺满视口、宽屏右列队列并显示真实源规格；新增五条 Playwright 端到端用例与 CI `e2e` job。局域网默认可达、只读“服务端访问方式”区块、`hifihub-server admin` 控制套接字与 PolyForm Noncommercial 1.0.0 许可延续不变。
+0.90 highlights: the playback-device page is one topology view instead of two stacked lists — server in the middle, terminals as cards, outputs underneath, with a persistent 拓扑 / 列表 switch that remembers the choice and a vertical tree with bottom sheets under 720px; the whole map now arrives in one `GET /api/v1/topology` call; pending terminals, authorized controllers and idle links are finally visible, and a terminal can announce itself for enrollment with the admin confirming its fingerprint; concurrent play requests on one terminal are serialized, so two sessions can no longer pile into the same DAC. 0.90 更新：「播放设备」页收敛为单一拓扑视图（服务端居中、终端为卡片、输出挂在卡片下，拓扑/列表切换常驻并记住选择，窄屏为纵向树 + 底部面板）；整张图改由 `GET /api/v1/topology` 一次读取；待确认终端、授权控制器与空闲链路上图，终端可自我申报入网、由管理员核对指纹后添加；同一终端的并发播放请求串行化，不再把两路 PCM 叠进同一个 DAC。0.89 引入的终端零配置发现、ZAT TLS 与 SPKI 指纹 pin、铺满视口的控制台与 `e2e/` Playwright 回归，以及局域网默认可达、只读“服务端访问方式”区块、`hifihub-server admin` 控制套接字与 PolyForm Noncommercial 1.0.0 许可延续不变。
 
 ## 选择语言 / Choose a language
 

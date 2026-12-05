@@ -1,6 +1,6 @@
 # Zephyr HiFi Kit
 
-**和风HiFi音乐播放套件 · Version 0.89 · Release tag `v0.89`**
+**和风HiFi音乐播放套件 · Version 0.90 · Release tag `v0.90`**
 
 [Language selection](README.md) · [简体中文](README.cn.md) · [Installation guide](INSTALL.md) · [Changelog](CHANGELOG.md)
 
@@ -8,15 +8,18 @@ Zephyr HiFi Kit connects music files, a searchable library and local or network 
 
 Servers target Linux amd64/arm64 and Windows amd64. Linux audio terminals use ALSA; Android terminals use AAudio. **The Windows server can play through the system default output directly and can also stream to remote terminals; it is not an automatically registered Windows system service.**
 
-## What is new in 0.89
+## What is new in 0.90
 
-- Terminals find the server without configuration: it advertises `_zephyr-audio._tcp.local` at startup, with TXT records carrying the instance name, ZAT and HTTP ports, protocol version and codec capabilities, so a terminal needs one multicast round-trip instead of a /24 sweep. The discovery layer is a new shared `zat/mdns` package that requires neither avahi nor Bonjour, and a failed advertisement only warns — terminals still fall back to the subnet sweep and the signed `/api/v1/discover` probe.
-- ZAT transport encryption: first-byte sniffing decides TLS or plaintext, `HIFIHUB_ZAT_TLS` offers `auto` (default), `off` and `require`, and terminals pin the server's SPKI fingerprint. ZAT shares the platform leaf with the console, so one key on the host means one fingerprint to verify, and a reissued leaf travels with the server-address push.
-- Playback console: the centred popup now fills the viewport, and on wide windows the queue moves to a right-hand column that scrolls inside itself. Queue entries carry the full track identity (disc/track number, composer, genre, year, container, size), so DSD and DoP show real source specs instead of a codec badge.
-- Terminal management: a rename made in the console no longer reverts when the terminal resends its registration alias, and the brand mark now reaches the server, terminal, Android and website surfaces under test.
-- End-to-end regression: five new Playwright specs in `e2e/` (administrator unlock, navigation, language switch, terminal detail, and the play gate's pairing approve-then-revoke) run against a throwaway seeded server; the administrator password only travels through the environment and tracing stops before it is typed. CI gains an `e2e` job.
-- Carried over: 0.88's LAN-reachable defaults (no forced HTTPS redirect, no pairing code on the local network, cleartext management allowed from private sources), the read-only “How the server is reached” block, headless `hifihub-server admin` over the local control socket, the self-signed HTTPS console and the public / play / administrator route tiers. The license stays PolyForm Noncommercial 1.0.0.
-- Unified release: server, Linux agent, Android core and APK, build scripts, CI, container images, MCP plugin and website downloads all use 0.89.
+- The playback-device page is a topology view: the same devices are no longer listed twice on one page. The server sits in the middle, terminals are cards, their outputs hang underneath and a link means audio is actually flowing. A 拓扑 / 列表 segmented control stays in the page header, remembers the choice, and the list mode opens each terminal's outputs directly. On narrow screens (<720px) it becomes a vertical tree — expand a terminal card, tap an output for a bottom sheet.
+- One request reads the whole map: a new `GET /api/v1/topology` aggregate replaces one call per terminal; sessions that cannot use it fall back to the per-node path and say so on the map.
+- Three groups the map could not show before: newly discovered but unregistered terminals wait outside the ring as dashed cards with inline add / ignore (ignore silences one for a day), authorized playback controllers arrive as cards with a detail and a revoke, and ready-but-silent outputs appear once the idle-links toggle is on. A terminal can now announce itself with nobody typing an address — new enrollment protocol plus an agent mDNS service type, and the server dials back and compares the fingerprint before anything is registered.
+- Concurrent plays no longer stack: the several play requests a single tap can produce within tens of milliseconds are serialized per terminal. Supersede-and-install happens under one lock, SETUP acknowledgements are routed by session, a superseded request stops quietly, identical (terminal, device, track) requests share one execution, and auto-advance is single-flight — so `终端 SETUP 失败（播放被新请求取代）` no longer drags a server-side PCM fallback behind it.
+- Console feel: an unchanged 4-second poll no longer rebuilds the DOM, the cover art resolves to one hash, time-dependent text is patched in place, queue rows reorder by drag while double-click keeps working, and sample rate, bit depth and channel count come from the API instead of being guessed from the container.
+- Operations fixes: the settings device list follows a terminal's heartbeat peer address after a DHCP change, a ZAT TLS connection is no longer overwritten by the plaintext writer when the handshake finishes asynchronously, an acknowledged alert stays quiet for 24 hours per kind and node across restarts, and the installer tells "already root" apart from "sudo is missing".
+- Carried over from 0.89: zero-configuration terminal discovery (`_zephyr-audio._tcp.local`, with the subnet sweep and signed `/api/v1/discover` fallback), ZAT TLS with SPKI pinning, the full-viewport console with real source specs in the queue, and the `e2e/` Playwright suite. From 0.88: the LAN-reachable defaults (no forced HTTPS redirect, no pairing code on the local network, cleartext management allowed from private sources), the read-only “How the server is reached” block, headless `hifihub-server admin` over the local control socket, the self-signed HTTPS console and the public / play / administrator route tiers. The license stays PolyForm Noncommercial 1.0.0.
+- Unified release: server, Linux agent, Android core and APK, build scripts, CI, container images, MCP plugin and website downloads all use 0.90.
+- Upgrading: a clean install is recommended over an in-place upgrade — back up the data directory first. On a LAN, prefer `http://<host>:8080`; 8443 uses the self-signed leaf whose SAN set does not contain a `.local` name, so a browser warns once. See the upgrade notes in [CHANGELOG.md](CHANGELOG.md).
+- Unified release: server, Linux agent, Android core and APK, build scripts, CI, container images, MCP plugin and website downloads all use 0.90.
 
 ## Capabilities and limits
 
@@ -33,7 +36,7 @@ Servers target Linux amd64/arm64 and Windows amd64. Linux audio terminals use AL
 | Agent access | The `hifihub-player` MCP plugin reuses the server admin API for library search, queue and playback control plus per-device equalisation; localhost obtains an admin session automatically while remote deployments supply their own cookie; it bypasses neither seat licensing nor play gates |
 | Maintenance | Music-data export/restore, artwork capacity/missing/orphan reporting and cleanup; exports contain cover metadata only, so artwork files must travel with a whole-data-directory backup. This is not a complete backup of credentials, node identities or original audio files |
 
-This describes source-code capabilities, not acceptance testing on every platform. Release 0.89 follows the CI verification pipeline (including a Windows host job and audio-build tests) and is continuously exercised on the local production server; there is still no claim that every format, DAC, NAS or synchronized multi-room configuration has been verified.
+This describes source-code capabilities, not acceptance testing on every platform. Release 0.90 follows the CI verification pipeline (including a Windows host job and audio-build tests) and is continuously exercised on the local production server; there is still no claim that every format, DAC, NAS or synchronized multi-room configuration has been verified.
 
 ### Choosing an audio build
 
@@ -45,25 +48,25 @@ This describes source-code capabilities, not acceptance testing on every platfor
 - **Android:** AAudio requests exclusive mode first and may fall back to shared mode. Results depend on the device and system audio path.
 - `ffmpeg`, `ffprobe` and GPG are optional external installations, not bundled with the Windows ZIP. See [INSTALL.md](INSTALL.md) for their function-specific uses and current decoding limits; installing tools does not automatically enable every playback format.
 
-## Get 0.89
+## Get 0.90
 
-Choose `v0.89` in the [existing repository's Releases](https://github.com/Eyebright/Zephyr-HiFi-Kit/releases) and verify the published checksums. The naming table below does not assert that assets have already been uploaded.
+Choose `v0.90` in the [existing repository's Releases](https://github.com/Eyebright/Zephyr-HiFi-Kit/releases) and verify the published checksums. The naming table below does not assert that assets have already been uploaded.
 
 | Purpose | Release asset |
 |---|---|
-| Multi-architecture Linux management server | `Zephyr-HiFi-Kit-server-0.89.tar.gz` |
-| Linux audio server | `Zephyr-HiFi-Kit-server-0.89-audio-amd64.tar.gz` / `Zephyr-HiFi-Kit-server-0.89-audio-arm64.tar.gz` |
-| Windows amd64 server | `Zephyr-HiFi-Kit-server-0.89-windows-amd64.zip` |
-| Linux management terminal debs | `Zephyr-HiFi-Kit-terminal-0.89-linux-amd64.deb` / `Zephyr-HiFi-Kit-terminal-0.89-linux-arm64.deb` / `Zephyr-HiFi-Kit-terminal-0.89-linux-armhf.deb` |
-| Linux management terminal collection | `Zephyr-HiFi-Kit-terminal-0.89-linux.tar.gz` |
-| Linux audio terminal bundle | `Zephyr-HiFi-Kit-terminal-0.89-audio-amd64.tar.gz` / `Zephyr-HiFi-Kit-terminal-0.89-audio-arm64.tar.gz` / `Zephyr-HiFi-Kit-terminal-0.89-audio-armhf.tar.gz` |
-| Android terminal | `Zephyr-HiFi-Kit-terminal-0.89.apk` |
-| Agent plugin (MCP) | `Zephyr-HiFi-Kit-mcp-plugin-0.89-windows-amd64.zip` / `-linux-amd64.zip` / `-linux-arm64.zip` |
-| Container image | `ghcr.io/eyebright/zephyr-hifi-kit-server:0.89` |
+| Multi-architecture Linux management server | `Zephyr-HiFi-Kit-server-0.90.tar.gz` |
+| Linux audio server | `Zephyr-HiFi-Kit-server-0.90-audio-amd64.tar.gz` / `Zephyr-HiFi-Kit-server-0.90-audio-arm64.tar.gz` |
+| Windows amd64 server | `Zephyr-HiFi-Kit-server-0.90-windows-amd64.zip` |
+| Linux management terminal debs | `Zephyr-HiFi-Kit-terminal-0.90-linux-amd64.deb` / `Zephyr-HiFi-Kit-terminal-0.90-linux-arm64.deb` / `Zephyr-HiFi-Kit-terminal-0.90-linux-armhf.deb` |
+| Linux management terminal collection | `Zephyr-HiFi-Kit-terminal-0.90-linux.tar.gz` |
+| Linux audio terminal bundle | `Zephyr-HiFi-Kit-terminal-0.90-audio-amd64.tar.gz` / `Zephyr-HiFi-Kit-terminal-0.90-audio-arm64.tar.gz` / `Zephyr-HiFi-Kit-terminal-0.90-audio-armhf.tar.gz` |
+| Android terminal | `Zephyr-HiFi-Kit-terminal-0.90.apk` |
+| Agent plugin (MCP) | `Zephyr-HiFi-Kit-mcp-plugin-0.90-windows-amd64.zip` / `-linux-amd64.zip` / `-linux-arm64.zip` |
+| Container image | `ghcr.io/eyebright/zephyr-hifi-kit-server:0.90` |
 
-The public product name is Zephyr HiFi Kit. **Internal `hifihub` service names, paths, environment variables and APIs remain compatible.** Terminal debs still declare `Package: hifihub-agent`; `/dl/` uses `hifihub-agent_0.89_<arch>.deb` for management and `hifihub-agent_0.89_<arch>_audio.deb` for audio. Do not rename existing configuration just to match the new branding.
+The public product name is Zephyr HiFi Kit. **Internal `hifihub` service names, paths, environment variables and APIs remain compatible.** Terminal debs still declare `Package: hifihub-agent`; `/dl/` uses `hifihub-agent_0.90_<arch>.deb` for management and `hifihub-agent_0.90_<arch>_audio.deb` for audio. Do not rename existing configuration just to match the new branding.
 
-The agent plugin ships with the matching server release: unpack `Zephyr-HiFi-Kit-mcp-plugin-0.89-<platform>.zip` and place the `hifihub-player` folder inside it into your agent's plugin directory. The packaged `.mcp.json` already points at `bin/hifihub-mcp` for that platform. It connects to `http://127.0.0.1:8080` by default and picks up a local admin session; remote deployments must set `HIFIHUB_BASE_URL` and `HIFIHUB_SESSION_COOKIE`. See the [plugin guide](plugins/hifihub-player/README.md).
+The agent plugin ships with the matching server release: unpack `Zephyr-HiFi-Kit-mcp-plugin-0.90-<platform>.zip` and place the `hifihub-player` folder inside it into your agent's plugin directory. The packaged `.mcp.json` already points at `bin/hifihub-mcp` for that platform. It connects to `http://127.0.0.1:8080` by default and picks up a local admin session; remote deployments must set `HIFIHUB_BASE_URL` and `HIFIHUB_SESSION_COOKIE`. See the [plugin guide](plugins/hifihub-player/README.md).
 
 ## Quick start
 
@@ -72,8 +75,8 @@ The agent plugin ships with the matching server release: unpack `Zephyr-HiFi-Kit
 Extract the ZIP and enter its same-named directory in PowerShell:
 
 ```powershell
-Expand-Archive -LiteralPath .\Zephyr-HiFi-Kit-server-0.89-windows-amd64.zip -DestinationPath .
-Set-Location .\Zephyr-HiFi-Kit-server-0.89-windows-amd64
+Expand-Archive -LiteralPath .\Zephyr-HiFi-Kit-server-0.90-windows-amd64.zip -DestinationPath .
+Set-Location .\Zephyr-HiFi-Kit-server-0.90-windows-amd64
 .\start.ps1
 ```
 
@@ -102,7 +105,7 @@ $env:HIFIHUB_UPDATE_FLEET = 'false'
 
 For LAN access, explicitly set `HIFIHUB_LISTEN` to the desired LAN address and permit only trusted LAN peers through the firewall. TCP 8080 is HTTP/API/downloads; TCP 7800 is ZAT. Changing the bind address does not enable remote administrator login. Read the authentication and reverse-proxy limitations below before exposing a listener.
 
-The Windows distribution set contains management terminal packages. For actual Linux-terminal playback, replace `dist/` with the matching 0.89 audio distribution set: update the installer, audio deb and `SHA256SUMS` together. Do this before enabling fleet convergence; otherwise management packages can replace audio-capable terminals. Keep unrelated architecture files and checksums consistent.
+The Windows distribution set contains management terminal packages. For actual Linux-terminal playback, replace `dist/` with the matching 0.90 audio distribution set: update the installer, audio deb and `SHA256SUMS` together. Do this before enabling fleet convergence; otherwise management packages can replace audio-capable terminals. Keep unrelated architecture files and checksums consistent.
 
 Windows upgrades are manual: stop playback and the server process, back up the complete data directory and configuration, replace the program and distribution files, then restart using the same data path. The package does not promise in-place self-update. Local source paths refer to the server, not the browser's computer; Windows SMB access uses the server account's network session and share permissions.
 
@@ -113,8 +116,8 @@ Install on a trusted network. The Linux template defaults to `0.0.0.0:8080`, so 
 ```sh
 sudo apt-get update
 sudo apt-get install -y gnupg
-tar -xzf Zephyr-HiFi-Kit-server-0.89.tar.gz
-cd Zephyr-HiFi-Kit-server-0.89/server
+tar -xzf Zephyr-HiFi-Kit-server-0.90.tar.gz
+cd Zephyr-HiFi-Kit-server-0.90/server
 sudo ./install.sh
 curl -fsS http://127.0.0.1:8080/api/v1/health
 ```
@@ -139,7 +142,7 @@ Audio Devices shows each terminal's current version, the server target version a
 
 ## Upgrades and security
 
-- **Upgrade from 0.4.3 to 0.89 manually once.** The old updater hard-codes the former asset names; the new release cannot repair asset selection in the old running process.
+- **Upgrade from 0.4.3 to 0.90 manually once.** The old updater hard-codes the former asset names; the new release cannot repair asset selection in the old running process.
 - Windows uses manual process replacement with data preservation. Containers are upgraded by replacing the image while retaining the data volume.
 - Linux self-update and terminal convergence depend on enabled settings, suitable assets, verification, runtime permissions and playback gates; unattended upgrades are not guaranteed in every deployment.
 - Keep `HIFIHUB_SIGNATURE_MODE=enforce` in production. Install GPG and import trusted public keys when signature verification is needed. Keep signing private keys offline or on a controlled signing host; release packages must not contain private keys, passwords or private music libraries. Locally supplied packages need no signature of their own: when a detached signature is missing the server signs the artifact with its own key and verifies it before storing it, and `HIFIHUB_SIGNING_KEY` pins the signing key.
@@ -152,7 +155,7 @@ Audio Devices shows each terminal's current version, the server target version a
 Use a Go toolchain satisfying `go.mod` (currently `go 1.27.4`). From the repository root:
 
 ```sh
-VERSION=0.89 sh scripts/build-release.sh
+VERSION=0.90 sh scripts/build-release.sh
 go test ./...
 go -C agent test ./...
 node --test internal/web/*.test.cjs
