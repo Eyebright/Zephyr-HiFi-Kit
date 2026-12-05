@@ -51,6 +51,9 @@ function terminalCenterLanguageChanged() {
   paintTerminalFilters(true);
   paintTerminalCenter();
 }
+// The workspace is a page of its own now, so it repaints its chrome on locale change
+// instead of relying on the settings section that used to host it.
+document.addEventListener("language-changed", () => { if (tcActive()) terminalCenterLanguageChanged(); });
 function tcWorkspace() {
   if (TC.tab === "tasks") return `<section class="card tc-tasks"><div class="tc-task-filters toolbar" id="tc-task-filters"></div><div id="tc-task-list"></div><div id="tc-task-pages" class="tc-pages"></div></section>`;
   const upgradable = S.nodes.filter(n => !n.local && tcOutdated(n) && n.status === "online" && n.authorized !== false).length;

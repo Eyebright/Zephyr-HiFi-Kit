@@ -11,10 +11,11 @@ function harness() {
   const elements = new Map();
   const element = () => ({ innerHTML: "", textContent: "", dataset: {}, contains: () => false, classList: { toggle() {}, add() {}, remove() {} }, setAttribute() {}, querySelectorAll: () => [] });
   for (const id of ["terminal-center", "tc-access", "tc-errors", "tc-discovery", "tc-workspace", "nd-chips", "nd-bulk", "nd-table", "tc-seats", "tc-task-filters", "tc-task-list", "tc-task-pages", "drawer-root", "modal-root"]) elements.set("#" + id, element());
-  const h = { elements, calls: [], nodes: [], jobs: [], rollouts: [], commands: {}, apps: {}, devices: {}, statuses: {}, agents: [], authenticated: false, actions: [], playerRefreshes: 0, sessionEvents: [] };
+  const h = { elements, calls: [], nodes: [], jobs: [], rollouts: [], commands: {}, apps: {}, devices: {}, statuses: {}, agents: [], authenticated: false, actions: [], playerRefreshes: 0, sessionEvents: [], listeners: {} };
+  const on = (type, fn) => { (h.listeners[type] = h.listeners[type] || []).push(fn); };
   const context = {
     console, URL, URLSearchParams, AbortController, setTimeout: () => 1, clearTimeout() {}, setInterval: () => 1, clearInterval() {},
-    document: { hidden: false, activeElement: null, addEventListener() {}, getElementById: () => null, querySelector: s => elements.get(s) || null, querySelectorAll: () => [] },
+    document: { hidden: false, activeElement: null, addEventListener: on, getElementById: () => null, querySelector: s => elements.get(s) || null, querySelectorAll: () => [] },
     navigator: {}, location: { protocol: "http:", host: "localhost" },
     settingsAdmin: () => h.authenticated,
     experienceSessionChanged: (...args) => h.sessionEvents.push(args),
@@ -407,6 +408,19 @@ test("terminal language changes retain the workspace and repaint cached tabs wit
     h.elements.delete("#terminal-center"); h.context.document.createElement = () => assert.fail("missing root must be a no-op");
     assert.doesNotThrow(() => h.run("terminalCenterLanguageChanged()"));
   });
+});
+
+test("the workspace subscribes to locale changes itself, now that it is not hosted by settings", () => {
+  const h = harness();
+  const subscribed = (h.listeners["language-changed"] || []).filter(fn => String(fn).includes("terminalCenterLanguageChanged"));
+  assert.equal(subscribed.length, 1, "terminal-center must register exactly one locale listener");
+  h.run("marks=[]; terminalCenterLanguageChanged = () => marks.push('repaint');");
+  subscribed[0]();
+  assert.deepEqual(Array.from(h.run("marks")), ["repaint"]);
+  h.run("marks.length = 0; S.view = 'overview';");
+  subscribed[0]();
+  assert.deepEqual(Array.from(h.run("marks")), [], "a locale change must not repaint a hidden workspace");
+  assert.deepEqual(h.calls, []);
 });
 
 test("audio devices live on the devices page, with no standalone terminal nav or old deployment selectors", () => {
