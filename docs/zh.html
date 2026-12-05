@@ -559,9 +559,14 @@ curl -s http://127.0.0.1:8080/api/v1/health</code></pre>
 Set-Location .\Zephyr-HiFi-Kit-server-0.91-windows-amd64
 .\start.ps1</code></pre>
       </div>
-      <p class="ic-p">ZIP 解压后的根目录为 <code>Zephyr-HiFi-Kit-server-0.91-windows-amd64/</code>，EXE、<code>start.ps1</code> 与 <code>dist/</code> 均在根目录，不进入 <code>server/</code>。<code>start.ps1</code> 默认仅监听 HTTP <code>127.0.0.1:8080</code>，ZAT 监听 <code>0.0.0.0:7800</code>。先在本机 <code>http://localhost:8080/</code> 设置管理员并登录。</p>
-      <p class="ic-p">需要局域网接入时，在启动前设置 <code>$env:HIFIHUB_LISTEN='0.0.0.0:8080'</code>，并按需配置防火墙，仅向可信终端开放所需端口。管理员初始化仍须通过本机 localhost；后续管理操作可走直连 HTTPS，或（默认 HIFIHUB_ADMIN_ALLOW_HTTP=true）走来自私网地址的明文 HTTP，共享网络建议改用 HTTPS 以免密码明文上网，不能通过扩大监听范围或伪造代理头规避认证；勿公开密码、一次性令牌或节点密钥。远程管理可使用 SSH 隧道访问服务端 localhost。</p>
-      <p class="ic-p">Windows 本机已测试；v0.91 的发布与制品可用性以自动验证结果为准。Windows 服务端可经 <code>local::default</code> 使用 WinMM 和系统默认输出直接播放，不占终端席位；支持 S16LE、既有采样率与最多双声道，其他 PCM 由 ffmpeg 转换，DSD 默认转 PCM。本机路径支持队列、暂停/恢复、定位、停止、软件音量与 EQ，但不支持 MQA/DoP 位完美直通，也不保证原生时钟输出。远程播放仍由所选服务端/终端构建决定：纯 Go 服务端解码 FLAC（16/24/32-bit）与整数 PCM WAV，MQA/MQA-CD 与 DoP 直通依赖终端和 DAC，DoP 被拒绝时用 ffmpeg 转 PCM 回退；原生 DSD 传输尚未实现。</p>
+      <ul class="ticks">
+        <li>下载 <code>Zephyr-HiFi-Kit-server-0.91-windows-amd64.zip</code>：解压后的根目录同名，EXE、<code>start.ps1</code>、<code>dist/</code> 均在根目录，不进入 <code>server/</code>。</li>
+        <li>在该目录执行上方三条命令启动。<code>start.ps1</code> 默认仅监听 HTTP <code>127.0.0.1:8080</code>，ZAT 监听 <code>0.0.0.0:7800</code>。</li>
+        <li>首次使用先在本机打开 <code>http://localhost:8080/</code> 设置管理员并登录；管理员初始化只认本机 localhost。</li>
+        <li>需要局域网接入：启动前设置 <code>$env:HIFIHUB_LISTEN='0.0.0.0:8080'</code>，并按需配置防火墙，仅向可信终端开放所需端口。管理分层门禁与 Linux 版相同（直连 HTTPS，或默认 <code>HIFIHUB_ADMIN_ALLOW_HTTP=true</code> 时接受私网明文 HTTP，共享网络建议 HTTPS）；扩大监听范围或伪造代理头都不能规避认证，远程管理建议走 SSH 隧道。</li>
+        <li>本机播放经 <code>local::default</code> 走 WinMM 与系统默认输出，不占终端席位，支持队列、暂停/恢复、定位、停止、软件音量与 EQ；直接支持 S16LE 与最多双声道，其他 PCM/DSD 由 ffmpeg 转换，不支持 MQA/DoP 位完美直通。</li>
+        <li>远程播放依所选服务端／终端构建而定，原生 DSD 传输尚未实现；完整解码与位完美矩阵见 <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/README.cn.md">README.cn.md</a> 与 <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md">INSTALL.md</a>。</li>
+      </ul>
       <a class="dl-item" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v0.91/Zephyr-HiFi-Kit-server-0.91-windows-amd64.zip">
         <span class="dl-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 19h16"/></svg></span>
         <span class="dl-txt"><b>Zephyr-HiFi-Kit-server-0.91-windows-amd64.zip</b><i>Windows 服务端 · amd64 · PowerShell 启动</i></span>

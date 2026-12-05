@@ -559,9 +559,14 @@ curl -s http://127.0.0.1:8080/api/v1/health</code></pre>
 Set-Location .\Zephyr-HiFi-Kit-server-0.91-windows-amd64
 .\start.ps1</code></pre>
       </div>
-      <p class="ic-p">ZIP 解壓後的根目錄為 <code>Zephyr-HiFi-Kit-server-0.91-windows-amd64/</code>，EXE、<code>start.ps1</code> 與 <code>dist/</code> 均在根目錄，不進入 <code>server/</code>。<code>start.ps1</code> 預設僅監聽 HTTP <code>127.0.0.1:8080</code>，ZAT 監聽 <code>0.0.0.0:7800</code>。先在本機 <code>http://localhost:8080/</code> 設定管理員並登入。</p>
-      <p class="ic-p">需要區域網路接入時，在啟動前設定 <code>$env:HIFIHUB_LISTEN='0.0.0.0:8080'</code>，並按需配置防火牆，僅向可信終端開放所需連接埠。管理員初始化仍須透過本機 localhost；後續管理操作可走直連 HTTPS，或（預設 HIFIHUB_ADMIN_ALLOW_HTTP=true）走來自私網地址的明文 HTTP，共享網路建議改用 HTTPS 以免密碼明文上網，不能透過擴大監聽範圍或僞造代理頭規避認證；勿公開密碼、一次性令牌或節點金鑰。遠程管理可使用 SSH 隧道訪問伺服器端 localhost。</p>
-      <p class="ic-p">Windows 本機已測試；v0.91 的發布與產物可用性以自動驗證結果為準。Windows 伺服器端可經 <code>local::default</code> 使用 WinMM 和系統預設輸出直接播放，不占終端席位；支援 S16LE、既有取樣率與最多雙聲道，其他 PCM 由 ffmpeg 轉換，DSD 預設轉 PCM。本機路徑支援佇列、暫停/恢復、定位、停止、軟體音量與 EQ，但不支援 MQA/DoP 位完美直通，也不保證原生時鐘輸出。遠程播放仍由所選伺服器端/終端構建決定：純 Go 伺服器端解碼 FLAC（16/24/32-bit）與整數 PCM WAV，MQA/MQA-CD 與 DoP 直通依賴終端和 DAC，DoP 被拒絕時用 ffmpeg 轉 PCM 回退；原生 DSD 傳輸尚未實現。</p>
+      <ul class="ticks">
+        <li>下載 <code>Zephyr-HiFi-Kit-server-0.91-windows-amd64.zip</code>：解壓後的根目錄同名，EXE、<code>start.ps1</code>、<code>dist/</code> 均在根目錄，不進入 <code>server/</code>。</li>
+        <li>在該目錄執行上方三條命令啟動。<code>start.ps1</code> 預設僅監聽 HTTP <code>127.0.0.1:8080</code>，ZAT 監聽 <code>0.0.0.0:7800</code>。</li>
+        <li>首次使用先在本機開 <code>http://localhost:8080/</code> 設定管理員並登入；管理員初始化只認本機 localhost。</li>
+        <li>要區域網路接入：啟動前設定 <code>$env:HIFIHUB_LISTEN='0.0.0.0:8080'</code>，並按需配置防火牆，僅向可信終端開放所需連接埠。管理分層門禁與 Linux 版相同（直連 HTTPS，或預設 <code>HIFIHUB_ADMIN_ALLOW_HTTP=true</code> 時接受私網明文 HTTP，共用網路建議 HTTPS）；擴大監聽範圍或僞造代理頭都不能規避認證，遠程管理建議走 SSH 隧道。</li>
+        <li>本機播放經 <code>local::default</code> 走 WinMM 與系統預設輸出，不占終端席位，支援佇列、暫停/恢復、定位、停止、軟體音量與 EQ；直接支援 S16LE 與最多雙聲道，其他 PCM/DSD 由 ffmpeg 轉換，不支援 MQA/DoP 位元完美直通。</li>
+        <li>遠程播放依所選伺服器端／終端構建而定，原生 DSD 傳輸尚未實現；完整解碼與位元完美矩陣見 <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/README.zh-Hant.md">README.zh-Hant.md</a> 與 <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md">INSTALL.md</a>。</li>
+      </ul>
       <a class="dl-item" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v0.91/Zephyr-HiFi-Kit-server-0.91-windows-amd64.zip">
         <span class="dl-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 19h16"/></svg></span>
         <span class="dl-txt"><b>Zephyr-HiFi-Kit-server-0.91-windows-amd64.zip</b><i>Windows 伺服器端 · amd64 · PowerShell 啟動</i></span>
