@@ -57,7 +57,7 @@
       "applicationSubCategory": "Hi-Fi fleet management and artifact delivery",
       "operatingSystem": "Linux multi-arch server; Windows amd64 server; Linux management and audio terminals amd64 / arm64 / armhf; Android 8.0+ (arm64 / armv7)",
       "softwareVersion": "0.90",
-      "license": "https://polyformproject.org/licenses/noncommercial/1.0.0",
+      "license": "https://www.gnu.org/licenses/agpl-3.0.html",
       "downloadUrl": "https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/tag/v0.90",
       "installUrl": "https://zephyr.hk/#install",
       "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
@@ -182,7 +182,7 @@
         <li><b>9</b>capability domains</li>
         <li><b>3</b>terminal architectures</li>
         <li><b>0.90</b>subject to automated verification</li>
-        <li><b>PolyForm</b>noncommercial license</li>
+        <li><b>AGPL-3.0</b>copyleft license</li>
       </ul>
     </div>
     <aside class="hero-panel rv" style="--d:380ms" aria-label="Live fleet overview">
@@ -670,7 +670,7 @@ Set-Location .\Zephyr-HiFi-Kit-server-0.90-windows-amd64
           <tr><th>Listeners</th><td>Linux installer <code>0.0.0.0:8080</code>; Windows <code>start.ps1</code> defaults to HTTP <code>127.0.0.1:8080</code> with ZAT on <code>0.0.0.0:7800</code>; admin operations from localhost, over direct HTTPS, or over cleartext HTTP from private addresses by default</td></tr>
           <tr><th>Dependencies</th><td>Linux: gnupg (verification) · cifs-utils (SMB mounts); Windows: install GPG as needed and put ffmpeg on the service account PATH for local PCM/DSD conversion and remote DoP fallback; the Windows ZIP bundles none of them</td></tr>
           <tr><th>Audio build</th><td>Linux CGO + libFLAC decoding (also needs <code>libflac8</code> / <code>libflac12</code>)</td></tr>
-          <tr><th>License</th><td>PolyForm Noncommercial 1.0.0</td></tr>
+          <tr><th>License</th><td>GNU AGPL-3.0 (v0.90 and earlier: PolyForm Noncommercial 1.0.0)</td></tr>
         </table>
       </div>
       <div class="spec-card rv">
@@ -757,7 +757,7 @@ Set-Location .\Zephyr-HiFi-Kit-server-0.90-windows-amd64
       <div class="foot-col"><h4>Contact</h4><a href="mailto:services@zephyr.hk">services@zephyr.hk</a><a href="https://www.zephyr.hk" target="_blank" rel="noopener">www.zephyr.hk</a><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit" target="_blank" rel="noopener">GitHub repository</a><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/issues" target="_blank" rel="noopener">Report an issue</a></div>
     </div>
     <div class="foot-bar">
-      <span>© 2026 Zephyr HiFi Kit contributors · PolyForm Noncommercial 1.0.0</span>
+      <span>© 2026 Zephyr HiFi Kit contributors · GNU AGPL-3.0</span>
       <span class="foot-ver">v0.90 · management build in pure Go · audio build CGO + libFLAC + ALSA · single-file SQLite</span>
     </div>
   </div>

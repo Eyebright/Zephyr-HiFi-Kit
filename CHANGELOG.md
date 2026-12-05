@@ -52,6 +52,18 @@ The same five points in English:
 - **The add / ignore flow for pending terminals is beta.** Both the server and the terminal side are covered by tests (identity comparison against what was broadcast, dedup by machine id with a half-hour expiry, a 24-hour suppression on ignore, retry when the callback fails), but the flow has **not been completed end to end against a physical new terminal**: the pending list in the verification environment was empty, and only the reconnect and TLS path of already-registered terminals was regression-checked. Keep verifying the fingerprint before adding.
 - **Concurrent play serialization ships for the first time in this release, under limited pressure.** Repeated concurrent requests for one target coalesce into a single execution sharing one session; concurrent requests for different tracks serialize, and the loser ends alone with `播放被新请求取代` plus HTTP 400 instead of a server-side PCM fallback and a second SETUP. Long queue auto-advance runs and sustained pressure on real terminals were **not load-tested**. To roll back, put the previous binary back and restart — configuration and database stay as they are; the `v0.89` tag and its release assets are untouched and `Zephyr-HiFi-Kit-server-0.89-windows-amd64.zip` remains available. Keep a copy of the previous binary before replacing it, and rollback is simply putting that copy back.
 
+### 协议变更 / License change
+
+- 本仓库的开源协议由 PolyForm Noncommercial 1.0.0 改为 **GNU AGPL-3.0**（完整条文见 `LICENSE`）。改动落在 `v0.90` 标签之后的 `main` 上，自下一个发布版本起生效；`v0.90` 及更早版本仍按其发布时的协议（0.88–0.89 为 PolyForm Noncommercial 1.0.0，0.87 及更早为 MIT），已经取得的副本条款不因本次变更而改变。
+- AGPL-3.0 允许商业使用与再分发，附加条件是：把修改后的程序通过网络提供给他人使用时，必须同时让这些人拿到对应完整源码，并保留版权声明与许可文本。
+- 第三方组件继续遵循各自许可。依赖中除 BSD / MIT / Apache-2.0 / Unlicense 之外只有一项 MPL-2.0（`hashicorp/golang-lru`，仅出现在测试依赖图里，不参与任何二进制的链接），没有 GPLv2-only、SSPL、BUSL 之类与 AGPL-3.0 冲突的项；`third_party/` 里内置的每份上游副本都附带其原始许可文本。
+
+License note in English:
+
+- The project moves from PolyForm Noncommercial 1.0.0 to **GNU AGPL-3.0** (full text in `LICENSE`). The change lands on `main` after the `v0.90` tag and takes effect with the next release; `v0.90` and earlier stay under the terms they were published with (PolyForm Noncommercial 1.0.0 for 0.88–0.89, MIT for 0.87 and older), and copies already received keep those terms.
+- AGPL-3.0 permits commercial use and redistribution. Its extra condition: if you offer a modified program to users over a network, you must also make the complete corresponding source available to those users and keep the copyright and license notices intact.
+- Third-party components stay under their own licenses. Apart from BSD / MIT / Apache-2.0 / Unlicense, the only other license in the dependency set is MPL-2.0 (`hashicorp/golang-lru`, reachable only through a test dependency graph and linked into no binary); nothing GPLv2-only, SSPL or BUSL conflicts with AGPL-3.0, and every vendored copy under `third_party/` ships with its upstream license text.
+
 ## 0.89 — 2026-12-04
 
 **中文**

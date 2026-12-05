@@ -280,7 +280,7 @@ test("about is last and removed account/protocol sections fall back safely", () 
   assert.equal(h.calls.length, 0);
 });
 
-test("about includes product, existing links, noncommercial license terms and qualified third-party sources", () => {
+test("about includes product, existing links, copyleft license terms and qualified third-party sources", () => {
   const h = harness(); h.open("about");
   assert.match(h.html, /Zephyr HiFi Kit/);
   assert.match(h.html, /和风HiFi音乐播放套件/);
@@ -290,13 +290,15 @@ test("about includes product, existing links, noncommercial license terms and qu
     assert.ok(h.html.includes(`href="${url}" target="_blank" rel="noopener noreferrer"`));
   }
   const license = fs.readFileSync(path.join(__dirname, "../../LICENSE"), "utf8");
-  assert.match(license, /^PolyForm Noncommercial License 1\.0\.0$/m);
-  assert.match(license, /polyformproject\.org\/licenses\/noncommercial\/1\.0\.0/);
-  assert.match(license, /Any noncommercial purpose is a permitted purpose\./);
+  assert.match(license, /^GNU AFFERO GENERAL PUBLIC LICENSE$/m);
+  assert.match(license, /^Version 3, 19 November 2007$/m);
+  assert.match(license, /^13\. Remote Network Interaction; Use with the GNU General Public License\.$/m);
+  assert.match(license, /^END OF TERMS AND CONDITIONS$/m);
+  assert.match(license, /gnu\.org\/licenses\/agpl-3\.0/);
   assert.ok(license.includes("Copyright (c) 2026 Zephyr HiFi Kit contributors"));
   assert.match(h.html, /Copyright \(c\) 2026 Zephyr HiFi Kit contributors/);
-  assert.match(h.html, /PolyForm Noncommercial 1\.0\.0 许可/);
-  assert.match(h.html, /仅供非商业使用/);
+  assert.match(h.html, /GNU AGPL-3\.0 许可/);
+  assert.match(h.html, /允许商业使用，通过网络提供服务时须同时提供对应源码/);
   assert.match(h.html, /保留版权声明及许可声明/);
   assert.match(h.html, /按“原样”提供，不作任何明示或默示保证/);
   assert.match(h.html, /第三方组件遵循各自许可/);
@@ -309,7 +311,7 @@ test("about includes product, existing links, noncommercial license terms and qu
   assert.match(h.html, /gmrender-resurrect 开源项目/);
   assert.match(h.html, /需自备预编译包或源码构建/);
   assert.match(h.html, /Signalyst networkaudiod 厂商组件，公开获取渠道为厂商官方发布；非开源/);
-  assert.match(h.html, /随本项目源代码公开，采用 PolyForm Noncommercial 1\.0\.0 许可/);
+  assert.match(h.html, /随本项目源代码公开，采用 AGPL-3.0 许可/);
   assert.match(h.html, /不表示任何服务已安装或正在运行/);
   assert.match(h.html, /公开可获取不等于开源或可自由再分发/);
   assert.match(h.html, /在适用法律允许的范围内/);

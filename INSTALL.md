@@ -621,4 +621,4 @@ VERSION=0.90 sh scripts/build-android.sh
 
 仓库包含管理员/源生命周期/前端引导测试、ALSA/FLAC 音频测试及冒烟脚本；测试存在不代表本次已执行，更不代表新认证下 Windows 黄金路径已实测。本次文档以 `internal/api/settings_admin.go`、`internal/api/api.go`、`internal/library/`、`internal/decode/`、`internal/mount/`、`internal/web/assets/experience.js`、`agent/internal/player/`、`packaging/server/start.ps1`、`scripts/build-release.sh` 及相关部署脚本中的实际实现为依据。
 
-官网：https://www.zephyr.hk · 联系：services@zephyr.hk · PolyForm Noncommercial 1.0.0（非商业使用） [LICENSE](LICENSE)
+官网：https://www.zephyr.hk · 联系：services@zephyr.hk · GNU AGPL-3.0 [LICENSE](LICENSE)

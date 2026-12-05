@@ -16,7 +16,8 @@ Zephyr HiFi Kit 把音乐文件、曲库和本地或网络播放设备连接起�
 - 并发播放串行化：一次点按在几十毫秒内产生的多个播放请求不再叠进同一个 DAC。取代旧流的安装步骤收进同一把锁、SETUP 确认按会话路由、被取代的请求安静退出、同一 (终端, 设备, 曲目) 的并发请求共享一次执行、自动切歌单飞；`终端 SETUP 失败（播放被新请求取代）` 之后不会再跟着一条服务端 PCM 回退失败。
 - 控制台手感：4 秒轮询在状态未变时不重建 DOM，封面地址收敛到单一哈希，播放时间类文案改为就地更新；队列支持拖拽排序并保留双击；采样率/位深/声道来自接口真值而不再由容器格式猜测。
 - 运维修正：终端换地址后设置页跟随心跳真实来源；ZAT 的 TLS 连接在握手异步完成时不再被明文写入器覆盖；告警确认后按类型+节点静默 24 小时且重启不丢；安装脚本区分“已是 root”与“缺少 sudo”。
-- 延续能力：0.89 引入的终端零配置发现（`_zephyr-audio._tcp.local`，失败回落网段扫描与签名的 `/api/v1/discover`）、ZAT TLS 与 SPKI 指纹 pin、铺满视口的播放控制台与带真实源规格的队列、`e2e/` Playwright 回归；局域网默认可达、只读“服务端访问方式”区块、无浏览器主机的 `hifihub-server admin` 控制套接字、自签 HTTPS 控制台与公开 / 播放授权 / 管理员三层路由；许可证仍为 PolyForm Noncommercial 1.0.0。
+- 延续能力：0.89 引入的终端零配置发现（`_zephyr-audio._tcp.local`，失败回落网段扫描与签名的 `/api/v1/discover`）、ZAT TLS 与 SPKI 指纹 pin、铺满视口的播放控制台与带真实源规格的队列、`e2e/` Playwright 回归；局域网默认可达、只读“服务端访问方式”区块、无浏览器主机的 `hifihub-server admin` 控制套接字、自签 HTTPS 控制台与公开 / 播放授权 / 管理员三层路由。
+- 许可证变更：本仓库自当前提交起改用 **GNU AGPL-3.0**（完整条文见 [LICENSE](LICENSE)），随下一个发布版本生效。AGPL-3.0 允许商业使用与再分发，但把「通过网络提供服务」也视为分发：只要修改后的版本对外提供网络服务，就必须同时向使用者提供对应完整源码，并保留版权声明与本许可。v0.90 及更早的发布产物仍按其发布时的协议（0.88–0.89 为 PolyForm Noncommercial 1.0.0，0.87 及更早为 MIT），已取得的副本条款不因本次变更而改变。
 - 统一发布：服务端、Linux Agent、安卓核心与 APK、构建脚本、CI、容器镜像、MCP 插件及官网下载入口统一为 0.90。
 - 升级建议：本版建议全新安装而非热升级，升级前备份数据目录；局域网访问建议 `http://<主机地址>:8080`（8443 为自签证书且 SAN 不含 `.local`，浏览器会提示一次）。详见 [CHANGELOG.md](CHANGELOG.md) 的「推荐与升级注意事项」。
 
@@ -139,4 +140,4 @@ node --test internal/web/*.test.cjs
 
 Linux 音频构建另需 CGO、libFLAC、ALSA 开发库；Android 需 SDK/NDK 与 Gradle，详见 [INSTALL.md](INSTALL.md)。以上为复现命令，不代表本次文档更新已运行这些测试。
 
-[官网](https://www.zephyr.hk) · services@zephyr.hk · PolyForm Noncommercial 1.0.0（非商业使用） [LICENSE](LICENSE)
+[官网](https://www.zephyr.hk) · services@zephyr.hk · GNU AGPL-3.0 [LICENSE](LICENSE)
