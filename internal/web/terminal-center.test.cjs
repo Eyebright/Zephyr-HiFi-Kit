@@ -527,6 +527,17 @@ test("selection remains explicit across filters and hidden selections are disclo
   assert.equal(h.run("S.sel.has('b') && !S.sel.has('a')"), true);
 });
 
+test("the 全部 chip counts the terminals the working list actually shows", () => {
+  const h = harness();
+  h.run(`S.nodes = [{node_id:'a', alias:'A', status:'online'}, {node_id:'b', alias:'B', status:'online', playing:true}, {node_id:'c', alias:'C', status:'offline'}];`);
+  assert.equal(h.run("listNodes().length"), 2);
+  h.run("paintNodeChips()");
+  const chips = h.elements.get("#nd-chips").innerHTML;
+  for (const [filter, count] of [["all", 2], ["online", 2], ["offline", 1], ["playing", 1]]) {
+    assert.match(chips, new RegExp('data-f="' + filter + '"[^>]*>[^<]*<span class="cnt">' + count + "</span>"));
+  }
+});
+
 test("refresh prunes removed selections without selecting newly discovered terminals", async () => {
   const h = harness(); h.nodes = [h.node("a"), h.node("b")];
   h.run("S.sel.add('a'); S.sel.add('deleted')");

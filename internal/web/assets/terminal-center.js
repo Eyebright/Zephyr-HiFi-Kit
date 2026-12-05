@@ -259,7 +259,8 @@ function listNodes() {
 function paintNodes() { paintNodeChips(); paintBulkBar(); paintNodeTable(); }
 function paintNodeChips() {
   const el = $("#nd-chips"); if (!el) return;
-  const counts = { all: S.nodes.length, online: S.nodes.filter(n => n.status === "online").length, offline: S.nodes.filter(n => n.status === "offline").length, playing: S.nodes.filter(n => n.status === "online" && n.playing).length };
+  // The 全部 count is the size of the working list, so it leaves out the offline machines listNodes() hides.
+  const counts = { all: S.nodes.filter(n => n.status !== "offline").length, online: S.nodes.filter(n => n.status === "online").length, offline: S.nodes.filter(n => n.status === "offline").length, playing: S.nodes.filter(n => n.status === "online" && n.playing).length };
   el.innerHTML = ["all", "online", "offline", "playing"].map(f => `<button class="chip ${S.nodeFilter === f ? "active" : ""}" data-act="nd-filter" data-f="${f}" aria-pressed="${S.nodeFilter === f}">${esc(tcT(f))}<span class="cnt">${esc(I18n.number(counts[f]))}</span></button>`).join("");
   const seats = $("#tc-seats");
   if (seats) seats.textContent = S.license ? tcT("tcSeats", { count: I18n.number(S.nodes.filter(n => n.authorized && !n.local).length), seats: I18n.number(S.license.effective_seats ?? S.license.seats ?? S.license.builtin_seats ?? 3) }) : tcT("tcLicenseUnread");

@@ -11,7 +11,6 @@ const SETTINGS_I18N_ENTRIES = {
   "服务端本地目录与 NAS 音乐源": ["伺服器本機目錄與 NAS 音樂來源", "Server-local folders and NAS music sources"],
   "软件包与源": ["軟體套件與來源", "Packages & sources"],
   "备份与维护": ["備份與維護", "Backup & maintenance"],
-  "音乐数据概况、备份恢复、分类整理与操作日志清理": ["音樂資料概況、備份還原、分類整理與操作記錄清理", "Music data overview, backup and restore, organization and audit log cleanup"],
   "关于我们": ["關於我們", "About"],
   "产品介绍、服务端版本与自升级、许可与第三方实现来源": ["產品介紹、伺服器版本與自我更新、授權條款與第三方實作來源", "Product information, server version and updates, licensing and component origins"],
   "请先在设置页解锁管理员；只读浏览不受影响。": ["請先在設定頁解鎖管理員；唯讀瀏覽不受影響。", "Unlock administrator access in Settings first. Read-only browsing remains available."],

@@ -52,8 +52,8 @@ const SETTINGS = {
 };
 const SETTINGS_SECTIONS = settingsTranslatedList([
   ["profile", "管理员与偏好", "user"],
-  ["authorization", "授权信息", "shield"],
   ["folders", "音乐文件夹", "folder"],
+  ["authorization", "授权信息", "shield"],
   ["packages", "软件包与源", "box"],
   ["maintenance", "备份与维护", "database"],
   ["about", "关于我们", "info"]
@@ -121,7 +121,10 @@ function shellSettings(languageOnly = false) {
   const section = SETTINGS_SECTIONS.find(x => x[0] === SETTINGS.section) || SETTINGS_SECTIONS[0];
   SETTINGS.section = section[0];
   const anchors = `<nav class="settings-anchors" aria-label="${esc(settingsT("设置分区"))}">${SETTINGS_SECTIONS.map(([id, name]) => `<button class="chip ${id === section[0] ? "active" : ""}" data-act="settings-anchor" data-anchor="${esc(id)}" aria-pressed="${id === section[0]}">${esc(name)}</button>`).join("")}</nav>`;
-  const blocks = SETTINGS_SECTIONS.map(([id, name, ic]) => settingsHTML`<section class="settings-block" id="settings-block-${id}"><header class="settings-section-heading"><h2>${icon(ic, 20)}${esc(name)}</h2></header><div id="settings-content-${id}">${settingsSectionShell(id)}</div></section>`).join("");
+  const block = ([id, name, ic]) => settingsHTML`<section class="settings-block" id="settings-block-${id}"><header class="settings-section-heading"><h2>${icon(ic, 20)}${esc(name)}</h2></header><div id="settings-content-${id}">${settingsSectionShell(id)}</div></section>`;
+  // The counts answer "what is in the library right now", so they sit above the folders they were
+  // scanned from instead of waiting inside 备份与维护; the chip bar stays with the six sections.
+  const blocks = SETTINGS_SECTIONS.map(([id, name, ic]) => (id === "folders" ? settingsStatsBlock() : "") + block([id, name, ic])).join("");
   return settingsHTML`<div id="settings-page" class="settings-page">
     <header class="page-head"><div><span class="settings-eyebrow">Zephyr HiFi Kit / 设置</span><h1>设置</h1></div><div class="ph-actions">${settingsButton("settings-refresh", "刷新状态", { icon: "refresh" })}</div></header>
     <div class="settings-layout"><div class="settings-main"><section id="settings-admin" class="card settings-admin" aria-label="管理员解锁">${settingsNote("正在检查管理员会话…")}</section>
@@ -168,7 +171,8 @@ function settingsInitSpy() {
 }
 function settingsSyncSpy() {
   if (!settingsHere()) return;
-  const blocks = SETTINGS_SECTIONS.map(([id]) => [id, $("#settings-block-" + id)]).filter(([, el]) => el && el.getBoundingClientRect);
+  // 音乐数据概况 keeps no chip of its own, so scrolling across it already arms the anchor below it.
+  const blocks = SETTINGS_SECTIONS.flatMap(([id]) => id === "folders" ? [["folders", $("#settings-block-stats")], ["folders", $("#settings-block-folders")]] : [[id, $("#settings-block-" + id)]]).filter(([, el]) => el && el.getBoundingClientRect);
   if (!blocks.length) return;
   let current = blocks[0][0];
   for (const [id, el] of blocks) {
@@ -193,6 +197,9 @@ function settingsSectionShell(id = SETTINGS.section) {
     case "about": return settingsAboutShell();
     default: return settingsFoldersShell();
   }
+}
+function settingsStatsBlock() {
+  return settingsHTML`<section class="settings-block" id="settings-block-stats"><header class="settings-section-heading"><h2>${icon("gauge", 20)} 音乐数据概况</h2></header><div id="settings-content-stats"><section class="card"><div id="settings-maintenance-counts" class="settings-count-grid">${settingsNote("解锁管理员后读取维护统计。")}</div></section></div></section>`;
 }
 function settingsValidDisplayName(name) { return !!name && Array.from(name).length <= 40 && !/[\u0000-\u001f\u007f-\u009f]/.test(name); }
 function settingsAuthFields(setup, prefix = "settings") {
@@ -414,8 +421,7 @@ function settingsPaintSources() {
         ${settingsButton("settings-mount-action", "全量重扫…", { ...options, legacy: "lib-scan-full", blocked: scanning || !mounted })}
         ${settingsButton("settings-mount-action", archived ? "重新连接" : mounted ? local ? "停用目录" : "卸载共享" : local ? "启用目录" : "挂载共享", { ...options, legacy: mounted ? "lib-unmount" : "lib-mount" })}
         ${settingsButton("settings-mount-test", "连接检测", { ...options, blocked: scanning || (!local && !mounted) })}${settingsButton("settings-mount-edit", "编辑源", { ...options, icon: "edit" })}
-        ${archived ? "" : settingsButton("settings-mount-action", "移除并保留索引…", { ...options, legacy: "lib-archive" })}
-        ${settingsButton("settings-mount-action", "彻底删除索引…", { ...options, legacy: "lib-delete", className: "danger sm" })}</div><div id="scan-prog-${esc(m.id)}" class="settings-scan-prog" role="status"></div><div class="settings-test-result" data-settings-test-result="${esc(m.id)}" role="status"></div></article>`;
+        <span class="settings-source-danger">${archived ? "" : settingsButton("settings-mount-action", "移除并保留索引…", { ...options, legacy: "lib-archive" })}${settingsButton("settings-mount-action", "彻底删除索引…", { ...options, legacy: "lib-delete", className: "danger sm" })}</span></div><div id="scan-prog-${esc(m.id)}" class="settings-scan-prog" role="status"></div><div class="settings-test-result" data-settings-test-result="${esc(m.id)}" role="status"></div></article>`;
   }).join("")}</div>`;
   if (SETTINGS.scanWatch && SETTINGS.scanProgress) settingsPaintScanProg(SETTINGS.scanWatch, SETTINGS.scanProgress);
   settingsApplyAccess();
@@ -538,15 +544,14 @@ function settingsGreetName() {
 }
 
 function settingsMaintenanceShell() {
-  return settingsHTML`<section class="card"><h3>音乐数据概况</h3><div id="settings-maintenance-counts" class="settings-count-grid">${settingsNote("解锁管理员后读取维护统计。")}</div></section>
-    <section class="card"><h3>${icon("edit", 17)} ${settingsT("音乐分类整理")}</h3><p>${settingsT("只补齐曲库标签，不修改音频，不联网识别。")}</p><div class="settings-maintenance-row"><div><strong>${settingsT("未分类曲目整理")}</strong><p>${settingsT("预览专辑分组与未识别曲目；确认后回填。")}</p></div><span class="acts">${settingsButton("metadata-preview", "只读预览", { admin: true, task: "maintenance", icon: "eye" })}${settingsHTML`<button id="metadata-apply" type="button" class="btn danger sm" data-act="metadata-apply" data-settings-admin data-settings-task="maintenance" disabled>${settingsT("按预览整理…")}</button>`}</span></div><div id="metadata-organization-note" class="settings-small" role="status" aria-live="polite">${settingsT("先预览，确认后才会修改曲库。")}</div></section>
+  return settingsHTML`<section class="card"><h3>${icon("edit", 17)} ${settingsT("音乐分类整理")}</h3><p>${settingsT("只补齐曲库标签，不修改音频，不联网识别。")}</p><div class="settings-maintenance-row"><div><strong>${settingsT("未分类曲目整理")}</strong><p>${settingsT("预览专辑分组与未识别曲目；确认后回填。")}</p></div><span class="acts">${settingsButton("metadata-preview", "只读预览", { admin: true, task: "maintenance", icon: "eye" })}${settingsHTML`<button id="metadata-apply" type="button" class="btn danger sm" data-act="metadata-apply" data-settings-admin data-settings-task="maintenance" disabled>${settingsT("按预览整理…")}</button>`}</span></div><div id="metadata-organization-note" class="settings-small" role="status" aria-live="polite">${settingsT("先预览，确认后才会修改曲库。")}</div></section>
     <section class="card"><h3>${icon("edit", 17)} ${settingsT("专辑重新分组")}</h3><p>${settingsT("按每张专辑的艺术家合并合辑卡片，只更新曲库分组，不修改音频或原始标签。")}</p><div class="settings-maintenance-row"><div><strong>${settingsT("合辑专辑分组回填")}</strong><p>${settingsT("先预览卡片数量变化；确认后回填，并同步收藏。")}</p></div><span class="acts">${settingsButton("album-regroup-preview", "预览重新分组", { admin: true, task: "maintenance", icon: "eye" })}<button id="album-regroup-apply" type="button" class="btn danger sm" data-act="album-regroup-apply" data-settings-admin data-settings-task="maintenance" data-settings-blocked="true" disabled>${settingsT("重新分组专辑…")}</button></span></div><div id="album-regroup-note" class="settings-small" role="status" aria-live="polite">${settingsT("先预览，确认后才会修改曲库。")}</div></section>
     <section class="card"><h3>${icon("edit", 17)} 标签编码修复</h3><div class="settings-maintenance-row"><div><strong>乱码标签回填</strong><p>仅修改损坏字段，原音频与曲目 ID 不变。</p></div><span class="acts">${settingsButton("text-repair-preview", "预览乱码修复", { icon: "eye" })}${settingsButton("text-repair-apply", "修复乱码标签…", { admin: true, task: "maintenance", className: "danger sm" })}</span></div><div id="text-repair-note" class="settings-small" role="status"></div></section>
     <div id="settings-maintenance-error" role="status" aria-live="polite"></div>
     <section class="card"><h3>${icon("download", 17)} 音乐数据备份</h3><p>包含音乐源配置、曲库、封面记录、播放列表与播放历史；不含凭据、终端身份、许可证、私钥或原音频。</p><p class="settings-small">封面文件不在 JSON 中；整机迁移请同时备份 artwork 目录。</p><p class="settings-small">备份可能包含目录与收听记录，请妥善保管。</p>${settingsButton("settings-backup", "下载音乐 JSON 备份", { admin: true, task: "maintenance", icon: "download", className: "primary" })}</section>
     <section class="card settings-danger-zone"><h3>${icon("upload", 17)} 从备份恢复</h3><p>恢复会覆盖当前音乐数据。请先备份，并停止播放、卸载所有 SMB 共享。不会恢复凭据、封面文件或原音频；恢复后请检查目录并重扫。</p><fieldset data-settings-admin data-settings-task="maintenance" ${settingsAdmin() ? "" : "disabled"}><label class="field" for="settings-restore-file"><span>选择音乐 JSON 备份（最大 64 MiB）</span><input id="settings-restore-file" class="inp" type="file" accept=".json,application/json" data-change="settings-restore-file"></label><p id="settings-restore-file-note" class="settings-small" role="status">只在你选择文件并点击恢复后读取内容。</p>${settingsButton("settings-restore", "恢复并覆盖音乐数据…", { admin: true, task: "maintenance", className: "danger" })}</fieldset></section>
-    <section class="card"><h3>清理音乐数据</h3><div class="settings-maintenance-row"><div><strong>孤立封面</strong><p>删除无引用封面，不删除原音频。</p></div>${settingsButton("settings-cleanup", "清理孤立封面…", { admin: true, task: "maintenance", kind: "orphan-covers" })}</div><div class="settings-maintenance-row"><div><strong>曲库索引</strong><p>清空索引后需重扫；原音频、播放历史与播放列表不变。</p></div>${settingsButton("settings-cleanup", "清空曲库索引…", { admin: true, task: "maintenance", kind: "catalog", className: "danger sm" })}</div></section>
-    <section class="card"><h3>${icon("audit", 17)} 操作日志清理</h3><p>仅删除此日期之前的数据库操作日志，不影响进程日志。</p><fieldset data-settings-admin data-settings-task="maintenance" ${settingsAdmin() ? "" : "disabled"}><label class="field settings-date-field" for="settings-audit-before"><span>保留此日期及之后的操作日志</span><input id="settings-audit-before" class="inp" type="date" required></label>${settingsButton("settings-cleanup", "按日期清理操作日志…", { admin: true, task: "maintenance", kind: "audit", className: "danger sm" })}</fieldset></section>`;
+    <section class="card settings-danger-zone"><h3>清理音乐数据</h3><div class="settings-maintenance-row"><div><strong>孤立封面</strong><p>删除无引用封面，不删除原音频。</p></div>${settingsButton("settings-cleanup", "清理孤立封面…", { admin: true, task: "maintenance", kind: "orphan-covers" })}</div><div class="settings-maintenance-row"><div><strong>曲库索引</strong><p>清空索引后需重扫；原音频、播放历史与播放列表不变。</p></div>${settingsButton("settings-cleanup", "清空曲库索引…", { admin: true, task: "maintenance", kind: "catalog", className: "danger sm" })}</div></section>
+    <section class="card settings-danger-zone"><h3>${icon("audit", 17)} 操作日志清理</h3><p>仅删除此日期之前的数据库操作日志，不影响进程日志。</p><fieldset data-settings-admin data-settings-task="maintenance" ${settingsAdmin() ? "" : "disabled"}><label class="field settings-date-field" for="settings-audit-before"><span>保留此日期及之后的操作日志</span><input id="settings-audit-before" class="inp" type="date" required></label>${settingsButton("settings-cleanup", "按日期清理操作日志…", { admin: true, task: "maintenance", kind: "audit", className: "danger sm" })}</fieldset></section>`;
 }
 async function settingsRefreshMaintenance(current) {
   if (!settingsAdmin()) {
@@ -835,7 +840,7 @@ function settingsLanguageChanged() {
   [".page-head", ".settings-section-heading", ".settings-anchors"].forEach(swap);
   const admin = $("#settings-admin");
   if (admin) { admin.setAttribute("aria-label", settingsT("管理员解锁")); delete admin.dataset.signature; settingsPaintSession(); }
-  for (const [id] of SETTINGS_SECTIONS) {
+  for (const id of ["stats", ...SETTINGS_SECTIONS.map(entry => entry[0])]) {
     const old = $("#settings-content-" + id), fresh = next.querySelector("#settings-content-" + id);
     if (!old || !fresh) continue;
     if (id === "authorization" || id === "packages") {
@@ -854,6 +859,11 @@ function settingsLanguageChanged() {
         }
         paintApps(); paintBoms();
       }
+    } else if (id === "stats") {
+      // The counts sit in their own block above 音乐文件夹, so this repaint cannot ride on the
+      // maintenance branch any more.
+      old.replaceChildren(...fresh.childNodes);
+      settingsPaintMaintenance();
     } else if (id === "maintenance") {
       old.replaceChildren(...fresh.childNodes);
       settingsPaintMaintenance(); settingsPaintMetadataOrganization();

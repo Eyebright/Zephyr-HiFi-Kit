@@ -260,11 +260,11 @@ function playAuthShell() {
     <div class="settings-card-head"><h3>${icon("wifi", 17)} ${esc(settingsT("手机与平板的播放授权"))}</h3>${view ? badge(settingsT("{count} 台已授权", { count: settingsNumber(view.grants.length) }), "info") : settingsBadge("正在读取…", "warn")}</div>
     ${settingsNote("已授权设备可在局域网内控制播放、队列与音量，不能进入设置、操作日志、组件库或终端管理。")}
     ${view ? settingsHTML`<div class="play-auth-meta">${esc(settingsT("授权有效期 {days} 天，到期后需重新配对。", { days: settingsNumber(view.ttlDays) }))}</div>` : ""}
-    ${playAccessFlags()}
-    ${playTransportFlags()}
     ${PAIR.loadError ? settingsNote(PAIR.loadError, "err") : ""}
     ${view && !view.available ? settingsNote("播放授权存储不可用，请先在服务端本机完成初始设置。", "err") : ""}
     ${settingsAdmin() ? settingsHTML`${playAuthPending()}${playAuthApprove()}${playAuthGrants()}` : settingsNote("解锁管理员后才能批准配对与管理已授权设备。", "warn")}
+    ${playAccessFlags()}
+    ${playTransportFlags()}
     <div id="play-auth-status" role="status" aria-live="polite"></div>
   </section>`;
 }
