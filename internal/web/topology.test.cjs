@@ -479,8 +479,63 @@ test("a narrow screen gets the tree: terminals fold open and an output opens the
   await h.run("ACT['tp-close']()");
   assert.equal(h.root.dataset.tpSheet, "no");
   assert.equal(h.run("TOPO.device"), "");
-  assert.equal(h.run("TOPO.selected"), "n1", "closing the sheet keeps the terminal selected");
+  assert.equal(h.run("TOPO.selected"), "", "the dismiss restores the whole expanded state, not only the sheet");
   assert.match(h.run("tpNodeMarkup(S.nodes[1])"), /data-open="yes"/, "the output list does not fold away under the sheet");
+});
+
+test("every way out of the expanded detail restores the pane, the sheet and the highlight", async () => {
+  const h = harness();
+  await h.load();
+  h.run("TOPO.mode = 'map'; paintTopology()");
+  const tap = (matched) => (h.listeners.click || []).forEach(fn => fn({ target: { closest: sel => (matched.includes(sel) ? {} : null) } }));
+
+  // The reported bug: opening a terminal filled the panel from TOPO.selected, while the X cleared
+  // only TOPO.device, so nothing on a wide screen could empty it again.
+  await h.run("ACT['tp-select']({ id: 'n1' })");
+  assert.equal(h.run("TOPO.selected"), "n1");
+  assert.doesNotMatch(h.run("tpDetailMarkup()"), /class="tp-empty"/, "the node detail is expanded");
+  await h.run("ACT['tp-close']()");
+  assert.equal(h.run("TOPO.selected"), "", "the X releases the pane's own state");
+  assert.equal(h.run("TOPO.device"), "");
+  assert.equal(h.run("TOPO.controller"), "");
+  assert.equal(h.root.dataset.tpSheet, "no");
+  assert.match(h.run("tpDetailMarkup()"), /class="tp-empty"/, "and the panel is empty again");
+  assert.match(h.run("tpNodeMarkup(S.nodes[1])"), /data-selected="no"/, "the node stops being highlighted");
+  assert.match(h.run("tpNodeMarkup(S.nodes[1])"), /aria-pressed="false"/, "announced to screen readers too");
+
+  // Opening an output and tapping the same output again closes it.
+  await h.run("ACT['tp-select']({ id: 'n1', key: 'n1::dac' })");
+  assert.equal(h.root.dataset.tpSheet, "yes");
+  await h.run("ACT['tp-select']({ id: 'n1', key: 'n1::dac' })");
+  assert.equal(h.run("TOPO.device"), "", "a second tap on the same output is the way back down");
+  assert.equal(h.root.dataset.tpSheet, "no");
+  assert.match(h.run("tpDetailMarkup()"), /class="tp-empty"/);
+
+  // A tap on the node title still toggles, and a tap on the grant layer closes over the node.
+  await h.run("ACT['tp-select']({ id: 'n1' }); ACT['tp-select']({ id: 'n1' })");
+  assert.equal(h.run("TOPO.selected"), "");
+  h.run("TOPO.controller = 'g1'");
+  await h.run("ACT['tp-select']({ id: 'n1' })");
+  assert.equal(h.run("TOPO.controller"), "", "the expanded state cannot belong to two things at once");
+
+  // Escape reaches the map because it is part of the page, not a layer.
+  await h.run("ACT['tp-select']({ id: 'n1' })");
+  h.run("onKey({ key: 'Escape' })");
+  assert.equal(h.run("TOPO.selected"), "", "Escape closes the expanded detail");
+  assert.match(h.run("tpDetailMarkup()"), /class="tp-empty"/);
+  h.run("onKey({ key: 'Escape' })");
+  assert.equal(h.run("tpExpanded()"), false, "an already closed map swallows nothing");
+
+  // Tapping empty canvas closes; a tap that already hit a control is left to that control.
+  await h.run("ACT['tp-select']({ id: 'n1' })");
+  tap([".tp-map"]);
+  assert.equal(h.run("TOPO.selected"), "", "empty canvas is a way out");
+  await h.run("ACT['tp-select']({ id: 'n1' })");
+  tap([".tp-map", "[data-act]"]);
+  assert.equal(h.run("TOPO.selected"), "n1", "one click is handled once");
+  assert.equal(h.run("TOPO.selected"), "n1", "the panel is still open from the previous step");
+  tap([".tp-map", ".tp-detail"]);
+  assert.equal(h.run("TOPO.selected"), "n1", "a tap inside the open panel keeps it open");
 });
 
 test("terminal and output labels are escaped and management stays out of a non-admin session", async () => {

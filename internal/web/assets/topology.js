@@ -309,6 +309,21 @@ function paintTopology() {
   tpLoadPlay(TOPO.selected);
   tpScheduleLinks(root);
 }
+// The detail pane follows TOPO.selected, the phone sheet follows TOPO.device and the grant view
+// follows TOPO.controller, so a dismiss that resets one of them leaves the others holding the
+// expanded state open — the header X looked dead on a wide screen. Every way out now goes here.
+function tpExpanded() { return !!(TOPO.selected || TOPO.device || TOPO.controller); }
+function tpClose() {
+  TOPO.selected = "";
+  TOPO.device = "";
+  TOPO.controller = "";
+  paintTopology();
+}
+function tpCloseIfOpen() {
+  if (!tpExpanded() || !tpRoot()) return false;
+  tpClose();
+  return true;
+}
 function tpSetMode(mode) {
   TOPO.mode = mode === "list" ? "list" : "map";
   try { localStorage.setItem(TP_MODE_KEY, TOPO.mode); } catch (e) { /* private mode: the choice just does not survive */ }
@@ -487,6 +502,14 @@ if (typeof window !== "undefined" && window.addEventListener) {
   });
 }
 document.addEventListener("language-changed", () => { if (tpActive()) paintTopology(); });
+// A tap on the canvas between the terminals is the other way out. A tap that already reached a
+// control is left to that control, so the two paths cannot undo each other inside one click.
+document.addEventListener("click", e => {
+  const target = e && e.target;
+  if (!target || typeof target.closest !== "function" || !tpActive()) return;
+  if (target.closest("[data-act]") || target.closest(".tp-detail") || !target.closest(".tp-map")) return;
+  tpCloseIfOpen();
+});
 Object.assign(ACT, {
   "tp-mode": ds => tpSetMode(ds.mode),
   "tp-refresh": () => { TOPO.playLoaded.clear(); TOPO.discoveryAt = 0; TOPO.controllerAt = 0; return refreshDevicesView(); },
@@ -497,18 +520,25 @@ Object.assign(ACT, {
     tpSetMarkup(el, tpOfflineMarkup());
   },
   "tp-select": ds => {
-    if (ds.key) { TOPO.device = ds.key; TOPO.selected = ds.id; }
-    else {
+    if (ds.key) {
+      // Tapping the same output again is the way back down: the sheet had no other dismiss in the
+      // wide layout, where its X only cleared the sheet half of the expanded state.
+      const same = TOPO.device === ds.key;
+      TOPO.device = same ? "" : ds.key;
+      TOPO.selected = same ? "" : ds.id;
+      TOPO.controller = "";
+    } else {
       const was = TOPO.selected === ds.id;
       TOPO.selected = was ? "" : ds.id;
-      if (!was) TOPO.device = "";
+      TOPO.device = "";
+      TOPO.controller = "";
       // The same tap is the tree fold on a phone; on a wide screen the row is always visible.
       if (TOPO.open.has(ds.id)) TOPO.open.delete(ds.id); else TOPO.open.add(ds.id);
     }
     TOPO.playLoaded.delete(TOPO.selected);
     paintTopology();
   },
-  "tp-close": () => { TOPO.device = ""; paintTopology(); },
+  "tp-close": () => tpClose(),
   "tp-cast": ds => tpCast(ds.id),
   "tp-ctrl": ds => {
     TOPO.controller = TOPO.controller === ds.id ? "" : ds.id;
