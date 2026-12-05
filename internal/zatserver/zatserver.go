@@ -138,6 +138,10 @@ type Server struct {
 	libraryGate sync.RWMutex
 	qmu         sync.Mutex // serializes queue read-modify-write cycles
 	handoffMu   sync.Mutex // serializes cross-device queue and session migration
+	flightMu    sync.Mutex // guards flights, the in-flight play requests
+	flights     map[string]*playCall
+	advanceMu   sync.Mutex // guards advancing, one auto-advance per device
+	advancing   map[string]bool
 	detectSem   chan struct{}
 	sleepMu     sync.Mutex
 	sleepStop   map[string]int64
@@ -150,7 +154,7 @@ func New(addr string, nodes *node.Service, lib *library.Service, st *store.Store
 
 func newServer(addr string, nodes *node.Service, lib *library.Service, st *store.Store, sinkFactory localaudio.Factory, localAvailable bool) *Server {
 	s := &Server{addr: addr, nodes: nodes, lib: lib, db: st.DB, conns: map[string]*endpoint{}, detectSem: make(chan struct{}, 2),
-		sleepStop: map[string]int64{}}
+		sleepStop: map[string]int64{}, flights: map[string]*playCall{}, advancing: map[string]bool{}}
 	s.loadSleepTimers()
 	if localAvailable {
 		s.registerLocalAudio(sinkFactory)
@@ -251,13 +255,18 @@ type endpoint struct {
 
 	wmu     sync.Mutex // serializes frame writes
 	ctrlSeq uint32
+	// playMu serializes the supersede-and-install step of a play request: two
+	// concurrent requests must never both see the same e.play, because the one
+	// that installs second would replace it without cancelling it, leaving two
+	// live sessions pushing PCM into one ALSA sink.
+	playMu sync.Mutex
 
-	mu       sync.Mutex
-	setupAck chan zat.SetupAck
-	play     *playState
-	state    zat.State
-	pts      uint64
-	bufferMS int
+	mu        sync.Mutex
+	setupAcks map[string]chan zat.SetupAck // pending SETUP_ACKs routed by session id
+	play      *playState
+	state     zat.State
+	pts       uint64
+	bufferMS  int
 	// Pacing state: keeps in-flight audio near paceMaxMS so control frames
 	// (PAUSE/SEEK/STOP) never queue behind seconds of buffered PCM.
 	bytesPerMS int
@@ -575,15 +584,7 @@ func (e *endpoint) readLoop(ctx context.Context) {
 		case zat.TypeSetupAck:
 			var ack zat.SetupAck
 			if json.Unmarshal(f.Payload, &ack) == nil {
-				e.mu.Lock()
-				ch := e.setupAck
-				e.mu.Unlock()
-				if ch != nil {
-					select {
-					case ch <- ack:
-					default:
-					}
-				}
+				e.deliverSetupAck(ack)
 			}
 		case zat.TypeStatus:
 			var st zat.Status
@@ -656,7 +657,53 @@ func (s *Server) StartPlayDevice(ctx context.Context, nodeID, trackID, deviceKey
 	return s.startPlayDevice(ctx, nodeID, trackID, deviceKey, 0, false)
 }
 
+// playCall lets duplicate play requests for the same terminal and track share a
+// single execution and its result.
+type playCall struct {
+	done      chan struct{}
+	sessionID string
+	err       error
+}
+
+// startPlayDevice coalesces requests that ask for the same thing at the same
+// time. A single gesture in the console can reach this function several times
+// within a few milliseconds (the play tap, the queue starting because it was
+// idle, an auto-advance that has not noticed the tap yet), and each request used
+// to negotiate its own decoder and send its own SETUP.
 func (s *Server) startPlayDevice(ctx context.Context, nodeID, trackID, deviceKey string, startMS uint64, paused bool) (string, error) {
+	if startMS != 0 || paused {
+		return s.startPlayDeviceOnce(ctx, nodeID, trackID, deviceKey, startMS, paused)
+	}
+	key := nodeID + "\x00" + deviceKey + "\x00" + trackID
+	s.flightMu.Lock()
+	if call, ok := s.flights[key]; ok {
+		s.flightMu.Unlock()
+		select {
+		case <-call.done:
+			return call.sessionID, call.err
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+	}
+	if s.flights == nil {
+		s.flights = make(map[string]*playCall, 4)
+	}
+	call := &playCall{done: make(chan struct{})}
+	s.flights[key] = call
+	s.flightMu.Unlock()
+	defer func() {
+		s.flightMu.Lock()
+		if s.flights[key] == call {
+			delete(s.flights, key)
+		}
+		s.flightMu.Unlock()
+		close(call.done)
+	}()
+	call.sessionID, call.err = s.startPlayDeviceOnce(ctx, nodeID, trackID, deviceKey, startMS, paused)
+	return call.sessionID, call.err
+}
+
+func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, deviceKey string, startMS uint64, paused bool) (string, error) {
 	s.libraryGate.RLock()
 	defer s.libraryGate.RUnlock()
 	e, target, err := s.resolveConnectedTarget(nodeID, deviceKey)
@@ -734,24 +781,9 @@ func (s *Server) startPlayDevice(ctx context.Context, nodeID, trackID, deviceKey
 		}
 	}
 
-	// Cancel any prior stream on this endpoint and wait for its teardown so
-	// STOP/SETUP frames and the SETUP_ACK channel never interleave between
-	// concurrent plays (user action vs. queue auto-advance).
-	e.mu.Lock()
-	old := e.play
-	if old != nil {
-		old.cancel()
-		if e.local != nil {
-			e.local.stop()
-		}
-	}
-	e.mu.Unlock()
-	if old != nil {
-		select {
-		case <-old.done:
-		case <-time.After(3 * time.Second):
-		}
-	}
+	// The prior stream is cancelled and awaited further down, in the same
+	// endpoint.playMu section that installs this one. Doing it here, hundreds of
+	// milliseconds earlier, is what let two requests read the same e.play.
 
 	sessionID := "zat-" + uuid.NewString()
 	playCtx, cancel := context.WithCancel(context.Background())
@@ -805,6 +837,29 @@ func (s *Server) startPlayDevice(ctx context.Context, nodeID, trackID, deviceKey
 	}
 	ps.format, ps.channels, ps.device, ps.totalSamples, ps.rate, ps.mqa = format.Format, format.Channels, device, dec.TotalSamples(), format.Rate, track.MQA
 	ps.dop, ps.dsdRate, ps.converted = dop, dsdRate, earlyConverted
+	// Superseding the previous stream and installing this one is a single step.
+	// Reading e.play, cancelling it, waiting for its STOP frame and replacing it
+	// have to be atomic per endpoint: spread across this function they let two
+	// requests that start together (a tap plus a queue auto-advance, or a burst
+	// from the console) each read the same e.play, so the second replaced it
+	// without cancelling the first. Both then waited for an acknowledgement,
+	// only the last SETUP had a reply route, and the terminal rendered two
+	// sessions' PCM into one DAC — audible as tracks interleaving.
+	e.playMu.Lock()
+	old := e.play
+	if old != nil {
+		old.cancel()
+		if e.local != nil {
+			e.local.stop()
+		}
+	}
+	if old != nil {
+		select {
+		case <-old.done:
+		case <-time.After(3 * time.Second):
+			slog.Warn("zat superseded play did not finish in time", "node", nodeID, "session", old.sessionID)
+		}
+	}
 	e.mu.Lock()
 	e.play = ps
 	e.trackID = trackID
@@ -816,6 +871,7 @@ func (s *Server) startPlayDevice(ctx context.Context, nodeID, trackID, deviceKey
 		e.volume = 100 // strict sessions force unity gain on the terminal
 	}
 	e.mu.Unlock()
+	e.playMu.Unlock()
 
 	bytesPerMS := format.Rate * format.Channels * format.Format.BytesPerSample() / 1000
 	if e.local != nil {
@@ -842,6 +898,12 @@ func (s *Server) startPlayDevice(ctx context.Context, nodeID, trackID, deviceKey
 	slog.Info("zat play setup sent", "node", nodeID, "track", trackID, "device", device, "rate", format.Rate)
 	ack, ackErr := s.awaitSetup(e, ps, setup, ctx)
 	slog.Info("zat play setup ack", "node", nodeID, "track", trackID, "ok", ack.OK, "bit_perfect", ack.BitPerfect, "err", ackErr)
+	// A play that a newer request superseded bails here. Falling through to the
+	// PCM fallback would send another SETUP to a terminal the newer request has
+	// already claimed, and report two failures for one event.
+	if ps.ctx.Err() != nil {
+		return abort(errSuperseded)
+	}
 	if ackErr == nil && ack.OK && (!(track.MQA || dop) || ack.BitPerfect) {
 		ps.bitPerfect = ack.BitPerfect
 	} else if track.MQA {
@@ -849,6 +911,9 @@ func (s *Server) startPlayDevice(ctx context.Context, nodeID, trackID, deviceKey
 	} else {
 		firstFailure := setupFailure(ack, ackErr)
 		convertToPCM := func(rate int) error {
+			if ps.ctx.Err() != nil {
+				return errSuperseded
+			}
 			wantFormat := selectFormat(format.Format, caps)
 			wantChannels := selectChannels(format.Channels, caps)
 			dec.Close()
@@ -896,6 +961,9 @@ func (s *Server) startPlayDevice(ctx context.Context, nodeID, trackID, deviceKey
 			fallbackErr = convertToPCM(currentRate)
 		}
 		for fallbackErr != nil {
+			if errors.Is(fallbackErr, errSuperseded) {
+				break
+			}
 			next, ok := nextLowerRate(caps, currentRate)
 			if !ok || tried[next] {
 				break
@@ -905,6 +973,9 @@ func (s *Server) startPlayDevice(ctx context.Context, nodeID, trackID, deviceKey
 			fallbackErr = convertToPCM(next)
 		}
 		if fallbackErr != nil {
+			if errors.Is(fallbackErr, errSuperseded) {
+				return abort(errSuperseded)
+			}
 			return abort(fmt.Errorf("终端 SETUP 失败（%v），服务端 PCM 回退失败：%w", firstFailure, fallbackErr))
 		}
 		slog.Info("zat pcm fallback ready", "node", nodeID, "track", trackID, "rate", ps.rate, "channels", ps.channels, "format", ps.format)
@@ -916,6 +987,11 @@ func (s *Server) startPlayDevice(ctx context.Context, nodeID, trackID, deviceKey
 		if ps.totalSamples > 0 && startSamples > ps.totalSamples {
 			startSamples = ps.totalSamples
 		}
+	}
+	// Last gate before the terminal is told to consume: a PLAY here after we were
+	// superseded would start a second session alongside the newer one.
+	if ps.ctx.Err() != nil {
+		return abort(errSuperseded)
 	}
 	if err := e.control(zat.TypePlay, zat.Play{SessionID: sessionID, StartPTS: startSamples}); err != nil {
 		return abort(err)
@@ -1093,12 +1169,54 @@ func (s *Server) stream(e *endpoint, ps *playState, dec decode.Decoder, track li
 	}
 }
 
+// registerSetupAck reserves the SETUP_ACK channel for one session. Acks are
+// matched by session id rather than by a single slot on the endpoint: when two
+// plays overlap, whichever wrote the slot last would collect both acks and the
+// other would wait out the full timeout and report a phantom failure.
+// The returned release function must run when the wait ends so a stale session
+// cannot keep receiving acks.
+func (e *endpoint) registerSetupAck(sessionID string) (chan zat.SetupAck, func()) {
+	ch := make(chan zat.SetupAck, 1)
+	e.mu.Lock()
+	if e.setupAcks == nil {
+		e.setupAcks = make(map[string]chan zat.SetupAck, 2)
+	}
+	e.setupAcks[sessionID] = ch
+	e.mu.Unlock()
+	return ch, func() {
+		e.mu.Lock()
+		if e.setupAcks[sessionID] == ch {
+			delete(e.setupAcks, sessionID)
+		}
+		e.mu.Unlock()
+	}
+}
+
+// deliverSetupAck hands an acknowledgement to the waiter for its session, and
+// drops it when nobody is waiting (a play that was superseded mid-flight).
+func (e *endpoint) deliverSetupAck(ack zat.SetupAck) {
+	e.mu.Lock()
+	ch := e.setupAcks[ack.SessionID]
+	e.mu.Unlock()
+	if ch == nil {
+		return
+	}
+	select {
+	case ch <- ack:
+	default:
+	}
+}
+
 // awaitSetup sends SETUP and waits for its acknowledgement.
 func (s *Server) awaitSetup(e *endpoint, ps *playState, setup zat.Setup, ctx context.Context) (zat.SetupAck, error) {
-	ackCh := make(chan zat.SetupAck, 1)
-	e.mu.Lock()
-	e.setupAck = ackCh
-	e.mu.Unlock()
+	// A request that a newer play already superseded must not put another SETUP
+	// on the wire: the terminal would open a second render session and interleave
+	// both streams into one DAC.
+	if ps.ctx.Err() != nil {
+		return zat.SetupAck{}, errSuperseded
+	}
+	ackCh, release := e.registerSetupAck(setup.SessionID)
+	defer release()
 	if err := e.control(zat.TypeSetup, setup); err != nil {
 		return zat.SetupAck{}, err
 	}
@@ -1113,13 +1231,19 @@ func (s *Server) awaitSetup(e *endpoint, ps *playState, setup zat.Setup, ctx con
 		}
 		return ack, nil
 	case <-ps.ctx.Done():
-		return zat.SetupAck{}, errors.New("播放被新请求取代")
+		return zat.SetupAck{}, errSuperseded
 	case <-time.After(8 * time.Second):
 		return zat.SetupAck{}, errors.New("终端 SETUP 超时")
 	case <-ctx.Done():
 		return zat.SetupAck{}, ctx.Err()
 	}
 }
+
+// errSuperseded marks a play request that lost to a newer request for the same
+// terminal. It is a normal outcome of a double tap or a queue auto-advance that
+// races a user click, not a terminal fault, so the play path must stop quietly
+// instead of retrying with another SETUP.
+var errSuperseded = errors.New("播放被新请求取代")
 
 func setupFailure(ack zat.SetupAck, err error) error {
 	if err != nil {
@@ -1156,10 +1280,11 @@ func (s *Server) openTrackDecoder(track library.Track, ps *playState) (decode.De
 // SETUP drops stale buffered PCM, then PLAY with StartPTS skips any decoder
 // lead-in. The session id and history are unchanged.
 func (s *Server) reSetup(e *endpoint, ps *playState, track library.Track, target uint64) error {
-	ackCh := make(chan zat.SetupAck, 1)
-	e.mu.Lock()
-	e.setupAck = ackCh
-	e.mu.Unlock()
+	if ps.ctx.Err() != nil {
+		return errSuperseded
+	}
+	ackCh, release := e.registerSetupAck(ps.sessionID)
+	defer release()
 	// The terminal drops its old queue on re-SETUP; restart the pacing window.
 	bytesPerMS := ps.rate * ps.channels * ps.format.BytesPerSample() / 1000
 	if e.local != nil {
@@ -1290,7 +1415,7 @@ func (e *endpoint) clearPlay(ps *playState) {
 	e.mu.Lock()
 	if e.play == ps {
 		e.play = nil
-		e.setupAck = nil
+		delete(e.setupAcks, ps.sessionID)
 		e.outputRate = 0
 		e.srv.syncNodePlayingLocked(e)
 	}

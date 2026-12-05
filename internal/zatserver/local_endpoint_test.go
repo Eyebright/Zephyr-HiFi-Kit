@@ -101,10 +101,9 @@ func TestLocalOutputLifecycle(t *testing.T) {
 		}
 		return sink, nil
 	}
-	ack := make(chan zat.SetupAck, 1)
-	local.mu.Lock()
-	local.setupAck = ack
-	local.mu.Unlock()
+	setup := zat.Setup{SessionID: "local-session", Format: zat.S16LE, Rate: 44100, Channels: 2, ALSADevice: node.LocalDeviceHW}
+	ack, releaseAck := local.registerSetupAck(setup.SessionID)
+	defer releaseAck()
 	if err := h.nodes.SetDeviceVolume(node.LocalNodeID, node.LocalDeviceHW, 35); err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +111,6 @@ func TestLocalOutputLifecycle(t *testing.T) {
 	local.local.volume = 35
 	local.local.mu.Unlock()
 
-	setup := zat.Setup{SessionID: "local-session", Format: zat.S16LE, Rate: 44100, Channels: 2, ALSADevice: node.LocalDeviceHW}
 	if err := local.local.writeFrame(localFrame(t, zat.TypeSetup, setup)); err != nil {
 		t.Fatal(err)
 	}

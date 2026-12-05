@@ -628,6 +628,28 @@ func (s *Server) queueStep(ctx context.Context, target playbackTarget, delta int
 	return s.StartPlayDevice(ctx, target.NodeID, ids[next], target.DeviceKey)
 }
 
+// beginAdvance claims the one auto-advance allowed per device. Every superseded
+// stream still reports its own end, so several finished sessions can each ask
+// for the "next" track; without this they race into startPlayDevice together.
+func (s *Server) beginAdvance(deviceKey string) bool {
+	s.advanceMu.Lock()
+	defer s.advanceMu.Unlock()
+	if s.advancing == nil {
+		s.advancing = make(map[string]bool, 2)
+	}
+	if s.advancing[deviceKey] {
+		return false
+	}
+	s.advancing[deviceKey] = true
+	return true
+}
+
+func (s *Server) endAdvance(deviceKey string) {
+	s.advanceMu.Lock()
+	delete(s.advancing, deviceKey)
+	s.advanceMu.Unlock()
+}
+
 // autoAdvance runs after a stream ends naturally (EOF): if the finished track
 // is still the queued current entry, apply that device's playback mode.
 func (s *Server) autoAdvance(deviceKey, finishedTrackID string) {
@@ -638,6 +660,11 @@ func (s *Server) autoAdvance(deviceKey, finishedTrackID string) {
 	if _, err := parseDeviceKey(nodeID, deviceKey); err != nil {
 		return
 	}
+	if !s.beginAdvance(deviceKey) {
+		slog.Info("zat queue auto-advance skipped", "node", nodeID, "device_key", deviceKey, "track", finishedTrackID)
+		return
+	}
+	defer s.endAdvance(deviceKey)
 	s.qmu.Lock()
 	row, err := s.loadQueue(deviceKey)
 	ids, pos := row.IDs, row.Position

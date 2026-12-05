@@ -172,15 +172,7 @@ func (l *localOutput) setup(setup zat.Setup) error {
 			Format: setup.Format, Rate: setup.Rate, Channels: setup.Channels,
 		},
 	}
-	l.e.mu.Lock()
-	ch := l.e.setupAck
-	l.e.mu.Unlock()
-	if ch != nil {
-		select {
-		case ch <- ack:
-		default:
-		}
-	}
+	l.e.deliverSetupAck(ack)
 	return nil
 }
 
