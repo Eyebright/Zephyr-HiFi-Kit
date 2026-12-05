@@ -717,9 +717,9 @@ img.cover.lb-art, img.cover.big {
 .pb-left { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .pb-meta-row { display: flex; gap: 10px; align-items: center; min-width: 0; }
 .pb-fav { display: flex; align-items: center; justify-self: end; }
-.player-bar-text { min-width: 0; }
-.player-bar-title { font-size: 14px; font-weight: 600; }
-.player-bar-sub { color: var(--muted); font-size: 11px; }
+.player-bar-text { min-width: 0; flex: 1 1 auto; }
+.player-bar-title { font-size: 14px; font-weight: 600; text-align: center; }
+.player-bar-sub { color: var(--muted); font-size: 11px; text-align: center; }
 .player-bar-state { color: var(--gold); font-size: 10px; }
 .pb-transport-block { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--soft); }
 .player-bar-transport { display: flex; gap: 8px; align-items: center; flex: none; }
