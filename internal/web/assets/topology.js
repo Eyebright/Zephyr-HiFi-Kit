@@ -25,7 +25,6 @@ I18n.register("topology", {
   offlineTitle: ["{count} 台终端离线", "{count} 台終端離線", "{count} terminals offline"],
   showOffline: ["展开", "展開", "Show"],
   hideOffline: ["收起", "收起", "Hide"],
-  pendingTitle: ["待确认终端 · {count}", "待確認終端 · {count}", "Terminals pending approval · {count}"],
   pendingHint: ["局域网发现的终端，认领后进入拓扑。", "區域網發現的終端，認領後進入拓撲。", "Terminals found on the network. Claim one to bring it into the topology."],
   detailEmpty: ["选择一个终端，在这里查看详情与推流操作。", "選擇一個終端，在此檢視詳情與推流操作。", "Select a terminal to see its details and cast actions here."],
   devNone: ["无输出设备", "無輸出裝置", "No outputs"],
@@ -38,7 +37,20 @@ I18n.register("topology", {
   actRevoke: ["撤销授权", "撤銷授權", "Revoke access"],
   actStop: ["断开", "斷開", "Stop"],
   actFull: ["完整详情", "完整詳情", "Full details"],
-  modeAria: ["拓扑视图切换", "拓撲視圖切換", "Topology view mode"]
+  modeAria: ["拓扑视图切换", "拓撲視圖切換", "Topology view mode"],
+  pendingLayer: ["待确认 · {count}", "待確認 · {count}", "Pending · {count}"],
+  pendingCardHint: ["局域网发现，尚未入网。", "區域網發現，尚未入網。", "Found on the network, not claimed yet."],
+  ctrlLayer: ["控制器", "控制器", "Controllers"],
+  ctrlHint: ["已授权的播放控制器，可控制播放，不进入管理。", "已授權的播放控制器，可控制播放，不進入管理。", "Authorized playback controllers. They control playback but cannot administer."],
+  ctrlIP: ["来源地址", "來源位址", "Source address"],
+  ctrlUsed: ["最近使用", "最近使用", "Last used"],
+  ctrlAdded: ["授权时间", "授權時間", "Granted"],
+  ctrlNever: ["尚未使用", "尚未使用", "Not used yet"],
+  actRevokeGrant: ["撤销授权", "撤銷授權", "Revoke"],
+  grantRevoked: ["已撤销该控制器的播放授权。", "已撤銷該控制器的播放授權。", "That controller's playback grant was revoked."],
+  idleBtn: ["空闲链路", "空閒鏈路", "Idle links"],
+  idleHint: ["开启后为就绪但未播放的输出画一条静态细线。", "開啟後為就緒但未播放的輸出畫一條靜態細線。", "Draw a static hairline to outputs that are ready but idle."],
+  aggregateFail: ["拓扑聚合读取失败：{message}", "拓撲聚合讀取失敗：{message}", "The topology read failed: {message}"]
 });
 const tpT = (key, params) => I18n.t("topology." + key, params);
 
@@ -48,7 +60,17 @@ function tpDefaultMode() {
 function tpMotionOK() {
   try { return !window.matchMedia("(prefers-reduced-motion: reduce)").matches; } catch (e) { return true; }
 }
-const TOPO = { mode: tpDefaultMode(), selected: "", device: "", offline: false, playLoaded: new Set() };
+const TP_IDLE_KEY = "zephyr-topology-idle-links", TP_SLOW_MS = 15000;
+function tpIdlePref() {
+  try { return localStorage.getItem(TP_IDLE_KEY) === "1"; } catch (e) { return false; }
+}
+// mode: what the user picked. controllers/discoveryAt/controllerAt are the slow layer's
+// own clock, so a 4 s repaint cycle does not turn into a 4 s discovery poll.
+const TOPO = {
+  mode: tpDefaultMode(), selected: "", device: "", offline: false, playLoaded: new Set(),
+  links: {}, idle: tpIdlePref(), controllers: null, controller: "", controllerAt: 0, controllerBlocked: false,
+  discoveryAt: 0, fail: ""
+};
 
 function tpActive() {
   return S.view === "devices" && TOPO.mode === "map";
@@ -75,7 +97,12 @@ function tpDeviceState(n, d, key) {
   if (key === PB.deviceKey) return "current";
   if (!tpPlayable(n, d)) return d.present ? "off" : "absent";
   const play = S.nodePlay[key];
-  return n.playing && play && play.connected !== false ? "live" : "ready";
+  if (play) return n.playing && play.connected !== false ? "live" : "ready";
+  // Before a per-output read lands for this terminal, the aggregate's link row says which
+  // output carries the sound, so a playing terminal is not shown with every output lit.
+  const link = TOPO.links[n.node_id];
+  if (link && link.playing) return link.device_key ? (key === link.device_key ? "live" : "ready") : "live";
+  return "ready";
 }
 function tpTerminals() {
   return filteredNodes().filter(n => !n.local);
@@ -83,8 +110,11 @@ function tpTerminals() {
 function tpServerNode() {
   return S.nodes.find(n => n.local) || { node_id: "local", alias: "", local: true, status: "online" };
 }
+function tpSelectedController() {
+  return (TOPO.controllers || []).find(g => g.id === TOPO.controller) || null;
+}
 function shellTopology() {
-  return `<section class="tp-root" data-tp-mode="${TOPO.mode}">
+  return `<section class="tp-root" data-tp-mode="${TOPO.mode}" data-tp-idle="${TOPO.idle ? "yes" : "no"}">
     <div class="tp-bar" data-markup="">${tpBarMarkup()}</div>
     <div class="tp-stage"><svg class="tp-links" aria-hidden="true"></svg><div class="tp-map" data-markup="">${tpMapMarkup()}</div><aside class="tp-detail" id="tp-detail" aria-live="polite" data-markup="">${tpDetailMarkup()}</aside></div>
     <div class="tp-offline" role="status" data-markup="">${tpOfflineMarkup()}</div>
@@ -102,6 +132,7 @@ function tpBarMarkup() {
     <span class="spacer"></span>
     <div class="tp-legend"><span>${esc(tpT("legend"))}</span>${[["online", tpT("stOnline")], ["playing", tpT("stPlaying")], ["pending", tpT("stPending")], ["offline", tpT("stOffline")]].map(([kind, name]) =>
     `<span class="tp-legend-item"><span class="tp-dot tp-dot-${kind}" aria-hidden="true"></span>${esc(name)}</span>`).join("")}</div>
+    <button type="button" class="btn ghost sm ${TOPO.idle ? "active" : ""}" data-act="tp-idle" aria-pressed="${TOPO.idle}" title="${esc(tpT("idleHint"))}">${icon("activity", 14)} ${esc(tpT("idleBtn"))}</button>
     <button type="button" class="btn ghost sm" data-act="tp-refresh">${icon("refresh", 15)} ${esc(tpT("refresh"))}</button>
     <button type="button" class="btn primary sm" data-act="wz-open">${icon("plus", 14)} ${esc(tpT("addTerminal"))}</button>`;
 }
@@ -110,11 +141,14 @@ function tpMapMarkup() {
   if (TC.loading) return parts.join("") + `<p class="tp-hint">${esc(tpT("loading"))}</p>`;
   const list = tpTerminals(), online = list.filter(n => n.status === "online");
   if (!list.length) {
-    return parts.join("") + `<div class="tp-empty">${icon("server", 24)}<p>${esc(tpT(S.nodes.length > 1 ? "noMatches" : "noNodes"))}</p><button type="button" class="btn primary sm" data-act="wz-open">${icon("plus", 14)} ${esc(tpT("addTerminal"))}</button></div>`;
+    parts.push(`<div class="tp-empty">${icon("server", 24)}<p>${esc(tpT(S.nodes.length > 1 ? "noMatches" : "noNodes"))}</p><button type="button" class="btn primary sm" data-act="wz-open">${icon("plus", 14)} ${esc(tpT("addTerminal"))}</button></div>`);
+  } else {
+    parts.push(`<div class="tp-layer">${esc(tpT("layerTerminals"))} · ${esc(I18n.number(online.length))}</div>`);
+    parts.push(online.length ? `<div class="tp-nodes">${online.map(tpNodeMarkup).join("")}</div>` : `<p class="tp-hint">${esc(tpT("noOnline"))}</p>`);
   }
-  parts.push(`<div class="tp-layer">${esc(tpT("layerTerminals"))} · ${esc(I18n.number(online.length))}</div>`);
-  parts.push(online.length ? `<div class="tp-nodes">${online.map(tpNodeMarkup).join("")}</div>` : `<p class="tp-hint">${esc(tpT("noOnline"))}</p>`);
   if (TC.admin && TC.discovery.items.length) parts.push(tpPendingMarkup(TC.discovery.items));
+  parts.push(tpControllerMarkup());
+  if (TOPO.fail) parts.push(`<p class="tp-fail" role="status">${esc(tpT("aggregateFail", { message: TOPO.fail }))}</p>`);
   return parts.join("");
 }
 function tpServerMarkup() {
@@ -163,11 +197,33 @@ function tpNodeActions(n, devs) {
   const cast = `<button type="button" class="btn ${playable.length ? "primary" : "ghost"} xs" data-act="tp-cast" data-id="${esc(id)}" ${playable.length ? "" : "disabled"} title="${esc(playable.length ? tpT("actCastHint") : tpT("devNone"))}">${icon("send", 12)} ${esc(tpT("actCast"))}</button>`;
   return rename + auth + cast;
 }
+// Pending terminals sit outside the ring as dashed cards: they are candidates, not part of the
+// chain yet. The buttons reuse the workspace handlers so a claim stays single-sourced.
 function tpPendingMarkup(items) {
-  return `<section class="tp-pending"><h3>${esc(tpT("pendingTitle", { count: I18n.number(items.length) }))}</h3><p class="hint">${esc(tpT("pendingHint"))}</p>${items.map(a => {
-    const locked = TC.discovery.pending.has(a.id);
-    return `<div class="tp-pending-row"><span class="tp-dot tp-dot-pending" aria-hidden="true"></span><span class="mono">${esc(a.ip || tcT("notReported"))}</span><span>${esc([a.arch, a.version].filter(Boolean).join(" · "))}</span><span class="spacer"></span><button type="button" class="btn primary xs" data-act="tc-discovery-claim" data-id="${esc(a.id)}" ${locked ? "disabled" : ""}>${esc(tcT("tcDiscoveryAdd"))}</button><button type="button" class="btn ghost xs" data-act="tc-discovery-ignore" data-id="${esc(a.id)}" ${locked ? "disabled" : ""}>${esc(tcT("tcDiscoveryIgnore"))}</button></div>`;
-  }).join("")}</section>`;
+  const d = TC.discovery;
+  return `<div class="tp-layer">${esc(tpT("pendingLayer", { count: I18n.number(items.length) }))}</div>
+    <p class="tp-hint">${esc(tpT("pendingHint"))}</p><div class="tp-pending">${items.map(a => {
+    const locked = d.pending.has(a.id), fp = String(a.fingerprint || "");
+    return `<article class="tp-card" data-tp-kind="pending" data-state="pending"${locked ? ' data-busy="yes"' : ""}>
+      <span class="tp-dot tp-dot-pending" aria-hidden="true"></span><strong class="mono">${esc(a.ip || tcT("notReported"))}</strong>
+      <span class="sub">${esc([a.arch, a.version].filter(Boolean).join(" · ") || tcT("notReported"))}</span>
+      <span class="sub mono" title="${esc(tpT("pendingCardHint"))}">${esc(fp.slice(0, 12) || tcT("notReported"))}</span>${d.errors.has(a.id) ? `<span class="tp-card-err" role="status">${esc(tcT("tcDiscoveryActionFailed", { message: d.errors.get(a.id) }))}</span>` : ""}
+      <span class="tp-card-acts"><button type="button" class="btn primary xs" data-act="tc-discovery-claim" data-id="${esc(a.id)}" ${locked ? "disabled" : ""}>${esc(tcT("tcDiscoveryAdd"))}</button><button type="button" class="btn ghost xs" data-act="tc-discovery-ignore" data-id="${esc(a.id)}" ${locked ? "disabled" : ""}>${esc(tcT("tcDiscoveryIgnore"))}</button></span>
+    </article>`;
+  }).join("")}</div>`;
+}
+function tpControllerMarkup() {
+  const list = TOPO.controllers;
+  if (!Array.isArray(list) || !list.length) return "";
+  return `<div class="tp-layer">${esc(tpT("ctrlLayer"))} · ${esc(I18n.number(list.length))}</div>
+    <p class="tp-hint">${esc(tpT("ctrlHint"))}</p><div class="tp-cards">${list.map(g => {
+    const used = Number(g.last_used_at || 0);
+    return `<article class="tp-card" data-tp-kind="controller" data-grant-id="${esc(g.id)}" data-selected="${TOPO.controller === g.id ? "yes" : "no"}">
+      <button type="button" class="tp-card-title" data-act="tp-ctrl" data-id="${esc(g.id)}" aria-pressed="${TOPO.controller === g.id}">${icon("wifi", 14)}<span>${esc(g.label || tpT("ctrlLayer"))}</span></button>
+      <span class="sub mono">${esc(g.ip || tcT("notReported"))}</span>
+      <span class="sub">${esc(used ? tcAgo(used) : tpT("ctrlNever"))}</span>
+    </article>`;
+  }).join("")}</div>`;
 }
 function tpOfflineMarkup() {
   const offline = tpTerminals().filter(n => n.status !== "online");
@@ -179,7 +235,18 @@ function tpOfflineMarkup() {
 function tpOfflineChip(n) {
   return `<button type="button" class="tp-offchip" data-act="tp-select" data-id="${esc(n.node_id)}" data-state="offline">${icon("speaker", 13)}<span>${esc(n.alias || shortId(n.node_id))}</span><span class="tp-dev-key">${esc(n.last_seen ? tcAgo(n.last_seen) : tcT("notReported"))}</span>${n.authorized === false ? authBadge(n) : ""}</button>`;
 }
+function tpControllerDetail(g) {
+  const used = Number(g.last_used_at || 0), made = Number(g.created_at || 0);
+  return `<div class="tp-detail-head"><h2>${icon("wifi", 16)} ${esc(g.label || tpT("ctrlLayer"))}</h2>${badge(tpT("ctrlLayer"), "info")}</div>
+    <div class="tp-detail-acts"><button type="button" class="btn danger sm" data-act="tp-grant-revoke" data-id="${esc(g.id)}">${icon("stop", 13)} ${esc(tpT("actRevokeGrant"))}</button></div>
+    <dl class="tp-ctrl-info"><dt>${esc(tpT("ctrlIP"))}</dt><dd class="mono">${esc(g.ip || tcT("notReported"))}</dd>
+      <dt>${esc(tpT("ctrlUsed"))}</dt><dd>${esc(used ? tcAgo(used) : tpT("ctrlNever"))}</dd>
+      <dt>${esc(tpT("ctrlAdded"))}</dt><dd>${esc(made ? tcAgo(made) : tcT("notReported"))}</dd></dl>
+    <p class="tp-hint">${esc(tpT("ctrlHint"))}</p>`;
+}
 function tpDetailMarkup() {
+  if (TOPO.controller && !tpSelectedController()) TOPO.controller = "";
+  if (TOPO.controller) return tpControllerDetail(tpSelectedController());
   const n = S.nodes.find(x => x.node_id === TOPO.selected);
   if (!n) return `<div class="tp-empty">${icon("layers", 22)}<p>${esc(tpT("detailEmpty"))}</p></div>`;
   const id = n.node_id, devs = S.nodeDevs[id], playable = Array.isArray(devs) ? devs.filter(d => tpPlayable(n, d)) : [];
@@ -262,12 +329,102 @@ function tpDrawLinks(root) {
       const live = card.dataset.state === "playing" || card.dataset.live === "yes";
       paths += `<path class="tp-link${live ? " tp-link-live" : ""}${flow}" d="${tpCurve(from, to)}"/>`;
     }
+    // The opt-in layer names the outputs that are ready to carry sound but are not doing so;
+    // static and hairline so it reads as potential, never as a second audio chain.
+    if (TOPO.idle) {
+      for (const dev of Array.from(stage.querySelectorAll('.tp-node .tp-dev[data-state="ready"]'))) {
+        const to = tpAnchor(dev, box, "top");
+        if (to) paths += `<path class="tp-link tp-link-idle" d="${tpCurve(from, to)}"/>`;
+      }
+    }
   }
   svg.innerHTML = paths;
 }
 function tpScheduleLinks(root) {
   const draw = () => { if (root.isConnected) tpDrawLinks(root); };
   if (typeof requestAnimationFrame === "function") requestAnimationFrame(draw); else draw();
+}
+function tpStripAggregate(row) {
+  const out = {};
+  for (const key of Object.keys(row)) if (key !== "devices" && key !== "link") out[key] = row[key];
+  return out;
+}
+// One aggregate read for the map: the node rows go to the workspace, while the device rows and
+// link states it carries land in the shared state. A session that cannot read it keeps the
+// per-node path, so pairing a phone never costs the map; any other failure is shown, not hidden.
+async function tpNodesRead(root, epoch) {
+  let value;
+  try { value = await api("GET", "/topology"); }
+  catch (e) {
+    if (e && (e.status === 401 || e.status === 403)) { TOPO.fail = ""; return api("GET", "/nodes"); }
+    TOPO.fail = (e && e.message) || String(e);
+    return api("GET", "/nodes");
+  }
+  if (!tcHere(root, epoch)) return [];
+  const rows = Array.isArray(value && value.nodes) ? value.nodes : [];
+  const links = {}, nodes = [];
+  for (const row of rows) {
+    if (!row || typeof row.node_id !== "string") continue;
+    if ("devices" in row) S.nodeDevs[row.node_id] = Array.isArray(row.devices) ? row.devices : null;
+    links[row.node_id] = row.link || null;
+    nodes.push(tpStripAggregate(row));
+  }
+  TOPO.fail = "";
+  TOPO.links = links;
+  TC.aggregated = true;
+  return nodes;
+}
+function tpSetIdle(on) {
+  TOPO.idle = !!on;
+  try { localStorage.setItem(TP_IDLE_KEY, TOPO.idle ? "1" : "0"); } catch (e) { /* private mode keeps it for the session */ }
+  const root = tpRoot();
+  if (!root) return;
+  root.dataset.tpIdle = TOPO.idle ? "yes" : "no";
+  tpSetMarkup(root.querySelector(".tp-bar"), tpBarMarkup());
+  tpScheduleLinks(root);
+}
+async function tpLoadControllers(force) {
+  if (!TC.admin) { TOPO.controllers = null; TOPO.controller = ""; TOPO.controllerBlocked = false; return; }
+  const now = Date.now();
+  if (!force && (TOPO.controllerBlocked || now - TOPO.controllerAt < TP_SLOW_MS)) return;
+  TOPO.controllerAt = now;
+  try {
+    const value = await api("GET", "/play/grants");
+    TOPO.controllers = Array.isArray(value?.grants) ? value.grants : [];
+    TOPO.controllerBlocked = false;
+  } catch (e) {
+    TOPO.controllers = null;
+    TOPO.controller = "";
+    TOPO.controllerBlocked = e?.status === 403;
+  }
+  if (tpActive()) paintTopology();
+}
+async function tpTickDiscovery(force) {
+  if (!TC.admin) return;
+  const now = Date.now();
+  if (!force && now - TOPO.discoveryAt < TP_SLOW_MS) return;
+  TOPO.discoveryAt = now;
+  await refreshTerminalDiscovery($("#terminal-center"), TC.epoch);
+}
+// The map's own refresh: one aggregate read for the terminals, outputs and links, then the two
+// slow layers on their own clock so the 4 s repaint cycle does not become a 4 s discovery poll.
+async function refreshTopology() {
+  await refreshTerminalCenter(true);
+  await Promise.allSettled([tpTickDiscovery(false), tpLoadControllers(false)]);
+  if (tpActive()) paintTopology();
+}
+// Writes from either half of the devices page come through here: map mode re-reads the aggregate,
+// list mode keeps the workspace's per-node refresh.
+function refreshDevicesView() {
+  return tpActive() ? refreshTopology() : refreshTerminalCenter();
+}
+async function tpRevokeGrant(id) {
+  if (!id || !await terminalRequireAdmin()) return;
+  try { await api("DELETE", `/play/grants/${enc(id)}`, {}); }
+  catch (e) { toast((e && e.message) || String(e), "err"); return; }
+  toast(tpT("grantRevoked"), "ok");
+  if (TOPO.controller === id) TOPO.controller = "";
+  await tpLoadControllers(true);
 }
 if (typeof window !== "undefined" && window.addEventListener) {
   let tpResize = 0;
@@ -282,7 +439,8 @@ if (typeof window !== "undefined" && window.addEventListener) {
 document.addEventListener("language-changed", () => { if (tpActive()) paintTopology(); });
 Object.assign(ACT, {
   "tp-mode": ds => tpSetMode(ds.mode),
-  "tp-refresh": () => { TOPO.playLoaded.clear(); return refreshTerminalCenter(); },
+  "tp-refresh": () => { TOPO.playLoaded.clear(); TOPO.discoveryAt = 0; TOPO.controllerAt = 0; return refreshDevicesView(); },
+  "tp-idle": () => tpSetIdle(!TOPO.idle),
   "tp-offline": () => {
     TOPO.offline = !TOPO.offline;
     const el = $("#view .tp-root .tp-offline");
@@ -294,5 +452,11 @@ Object.assign(ACT, {
     TOPO.playLoaded.delete(TOPO.selected);
     paintTopology();
   },
-  "tp-cast": ds => tpCast(ds.id)
+  "tp-cast": ds => tpCast(ds.id),
+  "tp-ctrl": ds => {
+    TOPO.controller = TOPO.controller === ds.id ? "" : ds.id;
+    if (TOPO.controller) TOPO.selected = "";
+    paintTopology();
+  },
+  "tp-grant-revoke": ds => tpRevokeGrant(ds.id)
 });

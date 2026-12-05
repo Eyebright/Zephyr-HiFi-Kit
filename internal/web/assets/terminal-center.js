@@ -5,7 +5,7 @@ const TC = {
   tab: "nodes", epoch: 0, busy: null, admin: false, loading: true,
   errors: [], commands: [], nodeErrors: {}, taskNode: "", taskType: "all", taskState: "all", page: 1,
   detail: null, detailTab: "overview", fleetError: "", devEdit: null, expanded: new Set(),
-  discovery: tcDiscoveryState()
+  aggregated: false, discovery: tcDiscoveryState()
 };
 function tcDiscoveryState() {
   return { items: [], loading: false, error: "", pending: new Set(), errors: new Map(), request: null };
@@ -116,24 +116,31 @@ async function tcDiscoveryAction(id, action) {
     if (e.status === 401 || e.status === 403) { tcClearDiscovery(); paintTerminalCenter(); return; }
     d.errors.set(id, e.message);
   } finally {
-    if (current()) { d.pending.delete(id); paintTerminalDiscovery(); }
+    if (current()) {
+      d.pending.delete(id);
+      paintTerminalDiscovery();
+      // The map draws the same handles, so a write that drops one has to repaint both halves.
+      if (typeof paintTopology === "function") paintTopology();
+    }
   }
   if (added) {
     if (TC.busy) await TC.busy;
-    if (current()) await refreshTerminalCenter();
+    if (current()) await (typeof refreshDevicesView === "function" ? refreshDevicesView() : refreshTerminalCenter());
   }
 }
-async function refreshTerminalCenter() {
+async function refreshTerminalCenter(aggregate) {
   const root = $("#terminal-center"), epoch = TC.epoch;
   if (!root || !tcHere(root, epoch)) return;
   if (TC.busy) return TC.busy;
   const work = (async () => {
     const access = TC.discovery;
     let discoveryWork;
+    TC.aggregated = false;
     const session = api("GET", "/settings/session").then(value => {
       if (tcHere(root, epoch) && TC.discovery === access) {
         TC.admin = value?.authenticated === true;
-        if (TC.admin) discoveryWork = refreshTerminalDiscovery(root, epoch);
+        // The map reads discovery on its own slow clock instead of once per repaint.
+        if (TC.admin) discoveryWork = aggregate ? Promise.resolve() : refreshTerminalDiscovery(root, epoch);
         else tcClearDiscovery();
       }
       return value;
@@ -141,7 +148,8 @@ async function refreshTerminalCenter() {
       if (tcHere(root, epoch) && TC.discovery === access) tcClearDiscovery();
       throw error;
     });
-    const responses = await Promise.allSettled([api("GET", "/nodes"), api("GET", "/jobs"), api("GET", "/rollouts"), api("GET", "/license"), session, api("GET", "/update/fleet")]);
+    const nodesRead = aggregate && typeof tpNodesRead === "function" ? tpNodesRead(root, epoch) : api("GET", "/nodes");
+    const responses = await Promise.allSettled([nodesRead, api("GET", "/jobs"), api("GET", "/rollouts"), api("GET", "/license"), session, api("GET", "/update/fleet")]);
     if (!tcHere(root, epoch)) return;
     TC.errors = [];
     if (responses[4].status === "rejected") TC.errors.push({ key: "tcSessionUnavailable" });
@@ -161,16 +169,19 @@ async function refreshTerminalCenter() {
     paintTerminalCenter();
     let cursor = 0;
     const results = [];
+    // The aggregate already carried each terminal's outputs; re-reading them per node would undo
+    // the point of the single request.
+    const deviceRead = id => (TC.aggregated ? Promise.resolve({ devices: S.nodeDevs[id] }) : api("GET", `/nodes/${enc(id)}/devices`));
     await Promise.all([discoveryWork, ...Array.from({ length: Math.min(4, S.nodes.length) }, async () => {
       while (cursor < S.nodes.length && tcHere(root, epoch)) {
         const n = S.nodes[cursor++], id = n.node_id;
         const values = n.local ? await Promise.allSettled([
           Promise.resolve([]), Promise.resolve([]), Promise.resolve(null),
-          api("GET", `/nodes/${enc(id)}/devices`)
+          deviceRead(id)
         ]) : await Promise.allSettled([
           api("GET", `/nodes/${enc(id)}/apps`), api("GET", `/nodes/${enc(id)}/commands`),
           n.status === "online" && TC.admin ? api("GET", `/nodes/${enc(id)}/local/api/status`) : Promise.resolve(null),
-          api("GET", `/nodes/${enc(id)}/devices`)
+          deviceRead(id)
         ]);
         results.push({ id, values });
       }

@@ -488,8 +488,8 @@ async function refreshFor(v, silent) {
     else if (v === "library") await refreshLibrary();
     else if (v === "settings") await refreshSettings();
     // The chooser half repaints from the player-bar refresh, so this must not force a
-    // second /nodes read on every poll round.
-    else if (v === "devices") { await refreshTerminalCenter(); await refreshPlayerBar(); }
+    // second /nodes read on every poll round. Map mode folds that read into the aggregate.
+    else if (v === "devices") { await (typeof refreshDevicesView === "function" ? refreshDevicesView() : refreshTerminalCenter()); await refreshPlayerBar(); }
     else if (v === "catalog") await refreshCatalog();
     else if (v === "keys") await refreshKeys();
     else if (v === "audit") await refreshAudit();
