@@ -1,11 +1,10 @@
 "use strict";
 
 // Marketing-site guard: the landing page is Traditional Chinese, the three language
-// pages cross-reference each other, and the per-language background-music placeholders
-// are the files the pages actually load. Everything here is static analysis of docs/.
+// pages cross-reference each other, and the per-language background music is a synthesised
+// piano score with no audio payload anywhere in the tree. Everything here is static analysis of docs/.
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const crypto = require("node:crypto");
 const vm = require("node:vm");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -87,38 +86,76 @@ test("the 404 page and the sitemap cover all three languages", () => {
   assert.equal((sm.match(/<url>/g) || []).length, 3, "sitemap has exactly three pages");
 });
 
-test("background music is configured per page language and the files are the configured ones", () => {
+test("background music is one synthesised piano track per page language, with no audio files", () => {
   const box = { window: {} };
   vm.createContext(box);
   vm.runInContext(read(path.join("bgm", "config.js")), box);
   const cfg = box.window.ZEPHYR_BGM;
   assert.ok(cfg && cfg.tracks, "bgm/config.js must publish window.ZEPHYR_BGM");
+  assert.equal(cfg.engine, "piano-synth", "the site renders its music instead of shipping it");
   assert.equal(typeof cfg.volume, "number");
+  assert.ok(cfg.volume > 0 && cfg.volume <= 1, "the piano bus needs a sane volume");
   assert.match(cfg.storageKey, /^[\w-]+$/);
-  const tracks = cfg.tracks;
-  assert.deepEqual(Object.keys(tracks).sort(), ["en", "zh-CN", "zh-Hant"], "one track per site language");
-  for (const [code, t] of Object.entries(tracks)) {
-    assert.ok(t.file && t.title && t.placeholderFor && t.sha256_16 && t.bytes, code + " track is fully described");
-    assert.deepEqual(Object.keys(PAGES).map(f => PAGES[f]).sort(), Object.keys(tracks).sort(),
-      "track keys must mirror the page languages");
-    const abs = path.join(docs, ...t.file.split("/"));
-    assert.equal(fs.existsSync(abs), true, code + " references an existing file: " + t.file);
-    const buf = fs.readFileSync(abs);
-    assert.equal(buf.length, t.bytes, code + " byte size drifted from the config");
-    assert.equal(crypto.createHash("sha256").update(buf).digest("hex").slice(0, 16), t.sha256_16, code + " audio digest drifted");
-    assert.equal(buf.slice(0, 3).toString("latin1"), "ID3", code + " is not a tagged mp3");
+  assert.equal(typeof cfg.ambience, "number", "the bed needs an explicit mix level");
+  assert.ok(cfg.ambience > 0 && cfg.ambience < 1, "the bed must sit under the piano, not over it");
+  assert.deepEqual(Object.keys(cfg.tracks).sort(), ["en", "zh-CN", "zh-Hant"], "one track per site language");
+  assert.deepEqual(Object.keys(PAGES).map(f => PAGES[f]).sort(), Object.keys(cfg.tracks).sort(),
+    "track keys must mirror the page languages");
+  for (const [code, t] of Object.entries(cfg.tracks)) {
+    assert.ok(t.title && t.title.trim() === t.title && t.title.length > 1, code + " needs a title");
+    assert.ok(t.bpm >= 50 && t.bpm <= 80, code + " must stay in the quiet-piano tempo band");
+    assert.ok(t.root >= 45 && t.root <= 72, code + " root must sit in the piano's low-mid register");
+    const mode = Array.from(t.mode, Number); // the config runs in a vm realm; compare plain numbers
+    assert.deepEqual(mode, [...mode].sort((a, b) => a - b), code + " mode must ascend");
+    assert.equal(new Set(mode).size, 7, code + " mode needs seven distinct degrees");
+    assert.ok(mode[0] === 0 && mode[6] <= 11, code + " mode must start on the root and stay inside the octave");
+    assert.equal(t.chords.length * 4, t.loopBeats, code + " loop has to land on the bar line");
+    assert.ok(t.chords.length >= 4, code + " needs a progression, not a vamp");
+    for (const chord of t.chords) {
+      assert.equal(chord.length, 3, code + " chords are triads");
+      for (const d of chord) assert.ok(Number.isInteger(d) && d >= 0 && d <= 13, code + " chord degree out of range: " + d);
+    }
+    assert.ok(t.melody.length >= 8, code + " melody is empty");
+    for (const note of t.melody) {
+      assert.equal(note.length, 3, code + " melody notes are [degree, beat, beats]");
+      const [deg, beat, dur] = note;
+      assert.ok(Number.isInteger(deg) && deg >= 0 && deg <= 13, code + " melody degree out of range: " + deg);
+      assert.ok(beat >= 0 && beat < t.loopBeats, code + " melody starts outside the loop: " + beat);
+      assert.ok(dur >= 0.5 && dur <= 8 && beat + dur <= t.loopBeats, code + " melody note overruns the loop at " + beat);
+    }
+    assert.ok(new Set(t.melody.map(n => n[1])).size >= 6, code + " melody needs notes spread across the form");
   }
-  // The licence note the attribution relies on must exist and name the source.
+  const scores = Object.values(cfg.tracks).map(t => JSON.stringify([t.mode, t.chords, t.melody, t.bpm]));
+  assert.equal(new Set(scores).size, scores.length, "the three languages must not be the same piece");
+  assert.deepEqual(Object.values(cfg.tracks).map(t => t.title).filter((v, i, a) => a.indexOf(v) !== i), [],
+    "track titles must be unique");
+  assert.notDeepEqual(Array.from(cfg.tracks["zh-Hant"].mode, Number), Array.from(cfg.tracks["zh-CN"].mode, Number),
+    "the pieces differ in mode as well as score");
+
+  // Nothing to download: no audio payloads anywhere under docs/.
+  const media = [];
+  (function walk(dir) {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name === "marketing" || entry.name === "node_modules") continue;
+      const abs = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(abs);
+      else if (/\.(mp3|m4a|aac|ogg|oga|opus|wav|flac)$/i.test(entry.name)) media.push(path.relative(docs, abs));
+    }
+  })(docs);
+  assert.deepEqual(media.sort(), [], "the site must not carry audio files: " + media.join(" "));
+
+  // The note the switch points at must exist and describe the synthesis, not a licence to someone else.
   const lic = read(path.join("bgm", "LICENSE.md"));
-  assert.match(lic, /Kevin MacLeod/);
-  assert.match(lic, /CC-BY-4\.0|Creative Commons/);
+  assert.match(lic, /合成/, "bgm/LICENSE.md explains the synth");
+  assert.equal(/Kevin MacLeod|incompetech|CC-BY|占位/.test(lic), false, "no third-party recording attribution left behind");
   for (const file of Object.keys(PAGES)) {
     const html = read(file);
     assert.match(html, /<script src="bgm\/config\.js"><\/script>\n<script src="app\.js"><\/script>/,
-      file + " loads the track table before the app");
+      file + " loads the score table before the app");
     assert.equal((html.match(/id="bgm"/g) || []).length, 1, file + " has one music toggle");
     assert.equal((html.match(/data-bgm-credit/g) || []).length, 1, file + " has one attribution slot");
     assert.ok(html.includes('href="bgm/LICENSE.md"'), file + " links the licence note");
+    assert.equal(/incompetech|Kevin MacLeod/.test(html), false, file + " must not still credit a recording");
   }
 });
 
@@ -132,7 +169,25 @@ test("site copy resolves through the three-way translator", () => {
     if (MUST_NOT_APPEAR.some(ch => m[2].includes(ch))) unpaired.push(m[2].slice(0, 28));
   }
   assert.deepEqual(unpaired, [], "T() calls whose Chinese copy needs a Traditional form: " + unpaired.join(" | "));
-  // One audio path only: the track is routed through the page graph, never a second element owner.
-  assert.match(js, /createMediaElementSource/);
-  assert.equal((js.match(/new Audio\(/g) || []).length, 1, "exactly one audio element for the site");
+  // One audio path only: every background source lands on the switch's gain, and nothing is streamed.
+  assert.match(js, /this\.bgmGain\.connect\(this\.analyser\);/, "the music switch owns the analyser feed");
+  assert.match(js, /lp\.connect\(this\.bgmGain\);/, "the ambience bed is gated by the music switch");
+  assert.match(js, /dry\.connect\(this\.bgmGain\);/, "the piano is gated by the music switch");
+  assert.match(js, /if \(bgmOn && this\.on && running\) this\.startLoop\(\); else this\.stopLoop\(\);/,
+    "the scheduler has exactly one arming rule, so no path can leave sound behind");
+  assert.equal(js.includes("playFile"), false, "the old file-playback path is gone");
+  // The scheduler used to re-anchor a floating start time whenever the timer ran late, which
+  // stalled the piece after one bar. It now walks a monotonic per-bar timeline.
+  assert.match(js, /this\.loopNext \+= barDur;/, "the loop advances one bar per step");
+  assert.equal(js.includes("loopAt"), false, "no re-anchorable timeline origin left in the loop");
+  // Re-arming used to rewind the counter, so the bars still queued in the lookahead played against
+  // a fresh pass at the same instant. Switching back on now continues the grid that is already live.
+  assert.equal(js.includes("this.loopBar = 0"), false, "arming must not rewind the bar grid");
+  assert.match(js, /if \(!this\.loopNext \|\| this\.loopNext < this\.ctx\.currentTime\) this\.loopNext =/,
+    "arming keeps a queue that is already ahead of the clock");
+  assert.match(js, /bar % \(bars \|\| 1\)\) \* 4/, "the melody re-reads the loop on every repeat");
+  assert.equal((js.match(/new Audio\(/g) || []).length, 0, "the site must not create an audio element");
+  assert.equal(js.includes("createMediaElementSource"), false, "no media element owner anywhere");
+  assert.equal(/500 Miles|Hedy West|Reawakening|There is Romance|Clear Air/.test(js), false,
+    "no transcribed or placeholder recording is named by the site script");
 });

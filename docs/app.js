@@ -42,55 +42,48 @@
     while (toastRoot.children.length > 4) toastRoot.removeChild(toastRoot.firstChild);
   }
 
-  /* ─────────── audio ─────────── */
-  // BGM: "500 Miles" (Five Hundred Miles · Hedy West, 1961), 1=G, 4/4, ♩=66.
-  // Transcribed melody (top voice), encoded as [semitone-from-1, octave, beats].
-  // Semitones: 1=0 2=2 3=4 4=5 5=7 6=9 7=11. Rendered as a soft music box.
-  var BGM_SPB = 60 / 66;
-  var BGM = [
-    /* verse: "If you miss the train I'm on … a hundred miles" */
-    [0,0,.5],[2,0,.5],
-    [4,0,1.5],[4,0,.5],[2,0,.5],[0,0,.5],
-    [4,0,1],[2,0,1],[0,0,2],
-    [2,0,1.5],[4,0,.5],[2,0,.5],[0,0,.5],
-    [9,-1,1],[9,-1,.5],[0,0,.5],
-    [2,0,1.5],[4,0,.5],[2,0,.5],[0,0,.5],
-    [7,-1,1.5],[7,-1,.5],[9,-1,.5],[0,0,.5],
-    [0,0,3],[null,0,1],
-    /* chorus: "A hundred miles, a hundred miles …" */
-    [4,0,1.5],[4,0,.5],[2,0,.5],[0,0,.5],
-    [4,0,1],[2,0,1],[0,0,2],
-    [2,0,1.5],[4,0,.5],[2,0,.5],[0,0,.5],
-    [9,-1,1],[null,0,.5],[9,-1,.5],[0,0,.5],
-    [2,0,1.5],[4,0,.5],[2,0,.5],[0,0,.5],
-    [9,-1,1],[7,-1,.5],[7,-1,.5],
-    [7,-1,.5],[9,-1,.5],[0,0,.5],
-    [0,0,3],[null,0,1]
-  ];
-  var BGM_BASE = 392.0; // G4 = degree 1
-
   /* ─────────── per-language background music ─────────── */
-  // Files, titles, hashes and the licence live in bgm/config.js; swapping a track means
-  // editing that file (or dropping a new mp3 in bgm/), never app.js. The routed element
-  // feeds this page's own analyser/master gain only — the player console keeps its audio path.
+  // Scores, voicing and the loop length live in bgm/config.js; swapping a piece means editing
+  // that file, never app.js. Nothing here loads an audio file: the piano is rendered live into
+  // this page's own audio graph, so there is no noise floor, no download and no licence to carry.
+  // The player console keeps its own audio path and is never touched by this graph.
   var CFG = window.ZEPHYR_BGM || null;
   var LANG_KEY = LANG === "tw" ? "zh-Hant" : LANG === "cn" ? "zh-CN" : "en";
   var TRACK = (CFG && CFG.tracks && CFG.tracks[LANG_KEY]) || null;
-  var BGM_VOL = (CFG && CFG.volume) || 0.28;
+  var BGM_VOL = (CFG && CFG.volume) || 0.42;
   var BGM_STORE = (CFG && CFG.storageKey) || "zephyr-bgm";
+  var SPB = TRACK ? 60 / (TRACK.bpm || 60) : 1;
+  // Pad scaling for the G-major bed below: 0.25 is roughly -12 dB against the old level, which
+  // measured louder than the recordings it sat under. Kept as data so the mix stays reviewable.
+  var AMBIENCE = (CFG && CFG.ambience) || 0.25;
+  // The ARP table is the per-bar texture; a track that omits it falls back to this default.
+  var ARP = (CFG && CFG.arp) || [
+    { beat: 0, deg: 0, oct: -1, dur: 3.4, gain: 0.7 },
+    { beat: 1, deg: 1, oct: 0, dur: 2.2, gain: 0.5 },
+    { beat: 2, deg: 2, oct: 0, dur: 2.2, gain: 0.48 },
+    { beat: 3, deg: 1, oct: 1, dur: 1.8, gain: 0.34 }
+  ];
+  var VOICE = {
+    // [harmonic ratio, level, decay as a multiple of the note length] — a bright-but-soft
+    // attack that dies fast, which is what keeps a synthesised piano from sounding like an organ.
+    partials: [[1, 1, 1.5], [2, 0.38, 0.8], [3, 0.14, 0.5], [4, 0.07, 0.36], [5, 0.035, 0.26], [6, 0.02, 0.2]],
+    base: 0.24, cut: 3600, attack: 0.006, detune: 4,
+    room: { mix: 0.16, time: 0.19, fb: 0.28, cut: 2000 }
+  };
   function bgmStored() {
-    try { var v = localStorage.getItem(BGM_STORE); return v === null ? true : v === "on"; } catch (e) { return true; }
+    // On by default: this page already tried to play its own ambience on load, so a silent
+    // landing page would be a regression. If storage is unavailable the preference cannot be
+    // honoured later, so the safe answer is to stay quiet rather than to play unseen.
+    try { var v = localStorage.getItem(BGM_STORE); return v === null ? true : v === "on"; } catch (e) { return false; }
   }
   function bgmSave(on) {
     try { localStorage.setItem(BGM_STORE, on ? "on" : "off"); } catch (e) {}
   }
-  // On by default: this page already tried to play its own ambience on load, so a silent
-  // landing page would be a regression. The choice is remembered per browser.
   var bgmOn = bgmStored();
   var Audio2 = {
     ctx: null, master: null, analyser: null, data: null, on: true, started: false, nodes: [],
-    musicGain: null, musicTimer: null, mIdx: 0, mNext: 0, mPlayed: 0, blocked: false, onstate: null,
-    bgmEl: null, bgmGain: null, bgmNode: null, bgmError: false, bgmBlocked: false,
+    bgmGain: null, piano: null, lp: null, blocked: false, onstate: null,
+    loopTimer: null, loopBar: 0, loopNext: 0,
     init: function () {
       if (this.ctx) return;
       var AC = window.AudioContext || window.webkitAudioContext;
@@ -102,15 +95,21 @@
       this.analyser.fftSize = 128;
       this.analyser.smoothingTimeConstant = 0.82;
       this.data = new Uint8Array(this.analyser.frequencyBinCount);
-      var lp = this.ctx.createBiquadFilter();
-      lp.type = "lowpass"; lp.frequency.value = 760; lp.Q.value = 0.7;
-      this.lp = lp;
-      lp.connect(this.analyser);
+      // Everything heard as "background" lands on this one gain, so the music switch cannot
+      // leave anything sounding behind — the bed drone and the piano both run through it.
+      this.bgmGain = this.ctx.createGain();
+      this.bgmGain.gain.value = bgmOn ? 1 : 0;
+      this.bgmGain.connect(this.analyser);
       this.analyser.connect(this.master);
       this.master.connect(this.ctx.destination);
-      // G-major bed (G2 D3 G3 B3 D4) so the ambient pad is consonant with
-      // "500 Miles" melody (1=G).
+      // G-major bed (G2 D3 G3 B3 D4) so the ambient pad stays consonant with any of the
+      // three tracks. Scaled by AMBIENCE: it used to sit at a level that measured above the
+      // music it was supposed to underpin.
       var freqs = [98, 146.83, 196, 246.94, 293.66];
+      var lp = this.ctx.createBiquadFilter();
+      lp.type = "lowpass"; lp.frequency.value = 760; lp.Q.value = 0.7;
+      lp.connect(this.bgmGain);
+      this.bed = lp;
       var self = this;
       freqs.forEach(function (f, i) {
         var o = self.ctx.createOscillator();
@@ -118,108 +117,129 @@
         o.frequency.value = f;
         o.detune.value = (i - 2) * 4;
         var g = self.ctx.createGain();
-        g.gain.value = 0.05 / (i + 1);
+        g.gain.value = 0.05 * AMBIENCE / (i + 1);
         var lfo = self.ctx.createOscillator();
         lfo.frequency.value = 0.05 + i * 0.021;
         var lg = self.ctx.createGain();
-        lg.gain.value = 0.03 / (i + 1);
+        lg.gain.value = 0.03 * AMBIENCE / (i + 1);
         lfo.connect(lg); lg.connect(g.gain);
         o.connect(g); g.connect(lp);
         o.start(); lfo.start();
         self.nodes.push(o, lfo);
       });
-      this.musicGain = this.ctx.createGain();
-      this.musicGain.gain.value = 1;
-      this.musicGain.connect(this.analyser);
+      this.buildPiano();
       this.started = true;
-      // A configured track replaces the synthesised melody: one source of music per page.
-      if (TRACK) this.bindFile(); else this.startMusic();
+      if (bgmOn) this.startLoop();
     },
-    bindFile: function () {
-      if (!TRACK || this.bgmEl) return;
-      if (!window.Audio) { this.bgmError = true; this.startMusic(); return; }
-      var el = new Audio();
-      el.preload = "auto";
-      el.loop = true;
-      el.volume = BGM_VOL;
-      el.src = TRACK.file;
+    buildPiano: function () {
+      var dry = this.ctx.createGain();
+      dry.gain.value = 1;
+      dry.connect(this.bgmGain);
+      this.piano = dry;
+      // A short lowpassed feedback delay, no noise-based impulse anywhere: enough room for
+      // the instrument to breathe without adding anything hiss-shaped to the floor.
+      var r = VOICE.room;
+      if (!r || !r.mix) return;
+      var in_ = this.ctx.createGain(); in_.gain.value = r.mix;
+      var dl = this.ctx.createDelay(1); dl.delayTime.value = r.time;
+      var fb = this.ctx.createGain(); fb.gain.value = r.fb;
+      var cut = this.ctx.createBiquadFilter();
+      cut.type = "lowpass"; cut.frequency.value = r.cut; cut.Q.value = 0.5;
+      in_.connect(dl); dl.connect(cut); cut.connect(fb); fb.connect(dl); cut.connect(dry);
+      this.pianoTap = in_;
+    },
+    startLoop: function () {
+      if (!TRACK || this.loopTimer || !this.ctx) return;
       var self = this;
-      el.addEventListener("error", function () {
-        self.bgmError = true;
-        self.startMusic();
-        paintBgm();
-      });
-      this.bgmEl = el;
-      if (this.ctx && !this.bgmNode) {
-        try {
-          this.bgmGain = this.ctx.createGain();
-          this.bgmGain.gain.value = bgmOn ? 1 : 0;
-          this.bgmNode = this.ctx.createMediaElementSource(el);
-          this.bgmNode.connect(this.bgmGain);
-          this.bgmGain.connect(this.analyser);
-        } catch (e) {
-          this.bgmNode = null;
-          el.volume = bgmOn ? BGM_VOL : 0;
-        }
-      }
-      if (!bgmOn) el.pause();
+      // Keep the grid when bars are already queued ahead of the clock. Re-anchoring to zero would
+      // render the same notes twice — the silence of a closed switch hides an alive lookahead queue.
+      if (!this.loopNext || this.loopNext < this.ctx.currentTime) this.loopNext = this.ctx.currentTime + 0.12;
+      this.loopTimer = setInterval(function () { self.tickLoop(); }, 100);
+      this.tickLoop();
     },
-    playFile: function () {
-      if (!TRACK || !bgmOn || !this.on) return;
-      this.bindFile();
-      if (!this.bgmEl) return;
-      var self = this;
-      var p = this.bgmEl.play();
-      if (p && p.then) p.then(function () { self.bgmBlocked = false; paintBgm(); }, function () { self.bgmBlocked = true; paintBgm(); });
+    stopLoop: function () {
+      if (this.loopTimer) { clearInterval(this.loopTimer); this.loopTimer = null; }
     },
-    stopFile: function () {
-      if (this.bgmEl) this.bgmEl.pause();
-    },
-    startMusic: function () {
-      if ((TRACK && !this.bgmError) || this.musicTimer || !this.ctx) return;
-      var self = this;
-      this.mNext = 0;
-      this.musicTimer = setInterval(function () { self.tickMusic(); }, 120);
-    },
-    tickMusic: function () {
-      if (!this.ctx || this.ctx.state !== "running") { this.mNext = 0; return; }
+    tickLoop: function () {
+      if (!this.ctx || this.ctx.state !== "running") return;
       var now = this.ctx.currentTime;
-      if (!this.mNext || this.mNext < now - 0.25) this.mNext = now + 0.08;
-      while (this.mNext < now + 0.7) {
-        var n = BGM[this.mIdx];
-        if (n[0] !== null) this.noteMusic(n, this.mNext);
-        this.mNext += n[2] * BGM_SPB;
-        this.mIdx = (this.mIdx + 1) % BGM.length;
+      var bars = TRACK.chords ? TRACK.chords.length : 1;
+      var barDur = 4 * SPB;
+      // Keep more than one bar queued so a throttled timer (background tab, busy main thread)
+      // cannot empty the queue; the bar grid itself never moves, only the queue head does.
+      var horizon = Math.max(0.7, barDur * 1.5);
+      if (!this.loopNext || this.loopNext < now) this.loopNext = now + 0.05;
+      while (this.loopNext < now + horizon) {
+        this.renderBar(TRACK.chords ? TRACK.chords[this.loopBar % bars] : null, this.loopNext, this.loopBar, bars);
+        this.loopBar++;
+        this.loopNext += barDur;
       }
     },
-    noteMusic: function (n, t) {
-      var f = BGM_BASE * Math.pow(2, (n[0] + 12 * n[1]) / 12);
-      var dur = n[2] * BGM_SPB;
-      var decay = Math.max(0.6, dur * 1.5);
-      var v = 0.6;
-      var partials = [[1, 1, decay], [2, 0.32, decay * 0.6], [4, 0.10, decay * 0.3]];
-      for (var i = 0; i < partials.length; i++) {
+    renderBar: function (chord, t0, bar, bars) {
+      if (!chord) return;
+      var self = this;
+      ARP.forEach(function (v) {
+        // oct shifts by diatonic steps, not semitones: seven degrees make one octave here.
+        var deg = chord[clamp(v.deg | 0, 0, chord.length - 1)] + 7 * (v.oct || 0);
+        self.notePiano(deg, t0 + v.beat * SPB, (v.dur || 1) * SPB, (v.gain || 0.5) * 0.8);
+      });
+      // The melody is written once against the loop, so every repeat has to re-read the same bars.
+      var m0 = (bar % (bars || 1)) * 4, m1 = m0 + 4;
+      (TRACK.melody || []).forEach(function (n) {
+        if (n[1] >= m0 && n[1] < m1) self.notePiano(n[0], t0 + (n[1] - m0) * SPB, Math.max(0.45, n[2] || 1) * SPB * 0.96, 1);
+      });
+    },
+    notePiano: function (deg, t, dur, gain) {
+      if (!this.ctx || !this.piano) return;
+      var mode = TRACK.mode || [0, 2, 4, 5, 7, 9, 11];
+      var idx = ((deg % 7) + 7) % 7;
+      var f = (TRACK.root || 60) + mode[idx] + 12 * Math.floor(deg / 7);
+      var hz = 440 * Math.pow(2, (f - 69) / 12);
+      var v = VOICE.base * (gain || 1) * BGM_VOL * (1 - Math.min(0.34, Math.max(0, (f - 60) - 24) / 60));
+      var lp = this.ctx.createBiquadFilter();
+      lp.type = "lowpass"; lp.Q.value = 0.6;
+      lp.frequency.setValueAtTime(clamp(hz * 7.5, 900, 7200), t);
+      lp.frequency.exponentialRampToValueAtTime(clamp(hz * 2.4, 420, VOICE.cut), t + Math.min(1.4, dur + 0.3));
+      lp.connect(this.pianoTap || this.piano);
+      // A touch of per-note spread so repeated notes do not stack into a single dull pulse.
+      var wob = this.ctx.createOscillator(), wg = this.ctx.createGain();
+      wob.frequency.value = 0.11 + (deg % 5) * 0.03;
+      wg.gain.value = VOICE.detune;
+      wob.connect(wg);
+      var ps = VOICE.partials;
+      for (var i = 0; i < ps.length; i++) {
         var o = this.ctx.createOscillator(), g = this.ctx.createGain();
         o.type = "sine";
-        o.frequency.value = f * partials[i][0];
-        var pv = v * partials[i][1], pd = partials[i][2];
+        o.frequency.value = hz * ps[i][0];
+        o.detune.value = -2 + ((deg * 7 + i * 5) % 5);
+        wg.connect(o.detune);
+        var pd = Math.max(0.5, dur * ps[i][2]) + 0.5 / (1 + ps[i][0]);
         g.gain.setValueAtTime(0.0001, t);
-        g.gain.exponentialRampToValueAtTime(pv, t + 0.008);
+        g.gain.linearRampToValueAtTime(ps[i][1] * v, t + VOICE.attack);
         g.gain.exponentialRampToValueAtTime(0.0001, t + pd);
-        o.connect(g); g.connect(this.musicGain);
-        o.start(t); o.stop(t + pd + 0.05);
+        o.connect(g); g.connect(lp);
+        o.start(t); o.stop(t + pd + 0.04);
       }
-      this.mPlayed++;
+      wob.start(t); wob.stop(t + dur + 0.6);
     },
     resume: function () {
       this.init();
-      if (!this.ctx) { this.playFile(); return Promise.resolve(); }
+      if (!this.ctx) return Promise.resolve();
       var self = this;
       var p = this.ctx.state === "suspended" ? this.ctx.resume() : Promise.resolve();
-      return p.then(function () {
-        self._sync();
-        if (self.ctx && self.ctx.state === "running") self.playFile();
-      }, function () { self._sync(); });
+      return p.then(function () { self._sync(); self.arm(); }, function () { self._sync(); });
+    },
+    // The only place that decides whether the music scheduler may run: switch on, master on,
+    // context actually running. Anything else stops it, so no path can leave sound behind.
+    arm: function () {
+      var running = !!this.ctx && this.ctx.state === "running";
+      if (bgmOn && this.on && running) this.startLoop(); else this.stopLoop();
+    },
+    setBgm: function (v) {
+      bgmOn = v;
+      bgmSave(v);
+      if (this.bgmGain && this.ctx) this.bgmGain.gain.setTargetAtTime(v ? 1 : 0, this.ctx.currentTime, 0.08);
+      this.arm();
     },
     _sync: function () {
       var running = !!this.ctx && this.ctx.state === "running";
@@ -228,7 +248,7 @@
     },
     setOn: function (v) {
       this.on = v;
-      if (v) this.resume(); else this.stopFile();
+      if (v) { this.resume(); } else { this.stopLoop(); }
       if (this.master && this.ctx) {
         var t = this.ctx.currentTime;
         this.master.gain.cancelScheduledValues(t);
@@ -268,28 +288,24 @@
     });
   }
   function trackLabel() {
-    if (!TRACK) return T("synthesised melody", "合成旋律", "合成旋律");
-    return TRACK.placeholderFor
-      ? TRACK.title + T(" (stand-in for ", "（占位替代《", "（佔位替代《") + TRACK.placeholderFor + T(")", "》）", "》）")
-      : TRACK.title;
+    return TRACK
+      ? T("synthesised piano \u201c" + TRACK.title + "\u201d", "合成钢琴《" + TRACK.title + "》", "合成鋼琴《" + TRACK.title + "》")
+      : T("no track configured", "未配置背景曲目", "未配置背景曲目");
   }
   function trackName() {
-    return TRACK ? TRACK.title : T("synthesised melody", "合成旋律", "合成旋律");
+    return TRACK ? TRACK.title : T("synthesised piano", "合成钢琴", "合成鋼琴");
   }
   function creditHtml() {
-    var who = (CFG && CFG.author) || "Kevin MacLeod";
-    var curl = (CFG && CFG.authorUrl) || "https://incompetech.com/";
-    var lic = (CFG && CFG.license) || "CC-BY-4.0";
-    var lurl = (CFG && CFG.licenseUrl) || "http://creativecommons.org/licenses/by/4.0/";
     return T("Background music: ", "背景音乐：", "背景音樂：")
       + '<a href="bgm/LICENSE.md">' + esc(trackLabel()) + "</a> · "
-      + '<a href="' + esc(curl) + '" rel="noopener">' + esc(who) + "</a> · "
-      + '<a href="' + esc(lurl) + '" rel="license noopener">' + esc(lic) + "</a>";
+      + T("rendered live in your browser, no third-party recording",
+          "由浏览器实时合成，无第三方录音",
+          "由瀏覽器即時合成，無第三方錄音");
   }
   function paintBgm() {
     if (!bgmBtn) return;
     bgmBtn.setAttribute("aria-pressed", bgmOn ? "true" : "false");
-    bgmBtn.classList.toggle("pending", !!(bgmOn && Audio2.bgmBlocked && Audio2.on));
+    bgmBtn.classList.toggle("pending", !!(bgmOn && Audio2.blocked));
     if (bgmTxt) bgmTxt.textContent = bgmOn ? T("Music on", "音乐 开", "音樂 開") : T("Music off", "音乐 关", "音樂 關");
     bgmBtn.title = T("Background music · " + trackLabel() + " · this page only, never the player console",
       "背景音乐 · " + trackLabel() + " · 只作用于本站页面，不影响播放控制台",
@@ -306,10 +322,10 @@
     if (running && Audio2.on && !bgmAnnounced) {
       bgmAnnounced = true;
       toast(TRACK
-        ? T("Background music: \u201c" + TRACK.title + "\u201d · Kevin MacLeod · CC-BY-4.0",
-            "背景音乐：《" + TRACK.title + "》· Kevin MacLeod · CC-BY-4.0",
-            "背景音樂：《" + TRACK.title + "》· Kevin MacLeod · CC-BY-4.0")
-        : T("Background music: \u201c500 Miles\u201d", "背景音乐：《500 Miles》", "背景音樂：《500 Miles》"), "info");
+        ? T("Background music: \u201c" + TRACK.title + "\u201d · synthesised piano, no recording",
+            "背景音乐：《" + TRACK.title + "》· 合成钢琴，非录音",
+            "背景音樂：《" + TRACK.title + "》· 合成鋼琴，非錄音")
+        : T("No background track configured for this page", "本页未配置背景曲目", "本頁未設定背景曲目"), "info");
     }
     if (!running && Audio2.on && Audio2.blocked && !blockHinted) {
       blockHinted = true;
@@ -322,10 +338,7 @@
     toast(Audio2.on ? T("Sound enabled", "声音已开启", "聲音已開啟") : T("All sound muted", "全部声音已静音", "全部聲音已靜音"), Audio2.on ? "ok" : "info");
   });
   if (bgmBtn) bgmBtn.addEventListener("click", function () {
-    bgmOn = !bgmOn;
-    bgmSave(bgmOn);
-    if (Audio2.bgmGain && Audio2.ctx) Audio2.bgmGain.gain.setTargetAtTime(bgmOn ? 1 : 0, Audio2.ctx.currentTime, 0.1);
-    if (!bgmOn) Audio2.stopFile(); else if (Audio2.on) Audio2.playFile();
+    Audio2.setBgm(!bgmOn);
     paintBgm();
     toast(bgmOn ? T("Background music resumed", "背景音乐已恢复", "背景音樂已恢復")
                 : T("Background music off · interface sounds stay on", "背景音乐已关闭 · 界面提示音保留", "背景音樂已關閉 · 介面提示音保留"),
@@ -346,9 +359,9 @@
   document.addEventListener("keydown", unlock, { once: false });
   document.addEventListener("touchstart", unlock, { once: false, passive: true });
   document.addEventListener("visibilitychange", function () {
-    // A tab nobody is looking at should not keep streaming music; resume() replays the track.
-    if (document.hidden) Audio2.stopFile();
-    else if (Audio2.on) Audio2.resume();
+    // A tab nobody is looking at should not keep making music; arm() on return restarts the loop.
+    if (document.hidden) Audio2.stopLoop();
+    else Audio2.resume();
   });
   // Attempt true autoplay at open; browsers that permit it (repeat visits /
   // autoplay-allowed settings) start immediately, others fall back to unlock.
