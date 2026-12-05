@@ -86,7 +86,6 @@ I18n.register("features", {
   libName: ["名称", "名稱", "Name"],
   libAdded: ["添加时间", "加入時間", "Date added"],
   libDuration: ["时长", "長度", "Duration"],
-  plyTrack: ["曲目", "曲目", "Track"],
   plyDisc: ["碟片", "碟片", "Disc"],
   plyAudioSpec: ["音质", "音質", "Audio"],
   libArtist: ["艺术家", "藝人", "Artist"],

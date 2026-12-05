@@ -4130,7 +4130,7 @@ function playerShell() {
         </div>
         <div class="ply-album" id="ply-album"></div>
         <div class="ply-tags" id="ply-tags"></div>
-        <div class="ply-badges" id="ply-badges"></div>
+        <div class="ply-badges" id="ply-badges" role="status"></div>
       </div>
     </section>
     <section class="ply-queue-col" aria-label="${appH("m869")}">
@@ -4182,7 +4182,6 @@ function playerShell() {
           </div>
         </div>
       </div>
-      <div class="ply-dock-foot"><div class="f-hint" id="ply-state" role="status"></div></div>
       <div id="ply-eq" class="ply-eq hidden"></div>
     </div>
   </div>`;
@@ -4327,12 +4326,11 @@ function paintPlayerLive() {
     ? `${icon("disc", 13)}<button type="button" class="ply-link ply-album-name truncate" data-act="ply-album-open" data-artist="${esc(trackGroupArtist(t))}" data-album="${esc(album)}" title="${appH("plyFieldJump", { name: album })}">${esc(album)}</button>`
     : `${icon("disc", 13)}<span class="truncate">${esc(appT("m128"))}</span>`);
   const tags = [];
+  if (hasTrack && t.year > 0) tags.push(plyTag(I18n.t("features.years"), String(t.year), plyDrill("ply-year-open", String(t.year))));
+  if (hasTrack) for (const genre of genres) tags.push(plyTag(I18n.t("features.genres"), genre, plyDrill("ply-genre-open", genre)));
   // Source parameters come from the probe columns; the status rate and channel
   // count describe the output stream while the decoder resamples.
   if (hasTrack) tags.push(plyTag(I18n.t("features.plyAudioSpec"), plyAudioSpec(t.rate || p.source_rate || 0, t.bits || p.source_bits || 0, t.channels || 0)));
-  if (hasTrack && t.year > 0) tags.push(plyTag(I18n.t("features.years"), String(t.year), plyDrill("ply-year-open", String(t.year))));
-  if (hasTrack) for (const genre of genres) tags.push(plyTag(I18n.t("features.genres"), genre, plyDrill("ply-genre-open", genre)));
-  if (hasTrack && t.track_number > 0) tags.push(plyTag(I18n.t("features.plyTrack"), appN(t.track_number)));
   if (hasTrack && t.disc_number > 0) tags.push(plyTag(I18n.t("features.plyDisc"), appN(t.disc_number)));
   if (hasTrack && t.album_artist && t.album_artist !== artist) tags.push(plyTag(I18n.t("features.libAlbumArtist"), t.album_artist));
   if (hasTrack && t.composer) tags.push(plyTag(I18n.t("features.composers"), t.composer));
@@ -4378,7 +4376,6 @@ function paintPlayerLive() {
   const mode = q.mode || "sequence";
   paintModePopover("ply", mode, connected);
   paintDeviceMenu("ply", deviceKey, !PB.loaded || PB.devicesError || !PB.devices.length);
-  set("#ply-state", esc(playbackTargetStatus(deviceKey)));
   for (const selector of ["#ply-add-toggle", "#ply-save"]) { const el = $(selector); if (el) el.disabled = !connected; }
   paintPlayerAddToggle();
   const handoff = $("#ply-handoff-toggle");

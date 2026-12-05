@@ -649,7 +649,9 @@ test("the console keeps controls in a bottom dock below the now-playing and queu
   assert.equal(dock.contains(h.el("ply-seek")), true);
   assert.equal(dock.contains(h.el("ply-volume")), true);
   assert.equal(dock.contains(h.el("ply-eq")), true);
-  assert.equal(dock.contains(h.el("ply-state")), true);
+  assert.equal(dock.contains(h.el("ply-state")), false, "the dock keeps no playback status text");
+  assert.equal(h.el("ply-state"), null);
+  assert.match(h.el("ply-badges").innerHTML, /class="badge ok"/, "the info area owns the playing badge");
 });
 
 test("the console renders the queue metadata carried by the live status", async t => {
@@ -664,6 +666,10 @@ test("the console renders the queue metadata carried by the live status", async 
     cover_hash: "cover-song-a", decodable: true
   }], position: 0 };
   await h.tick();
+  const tagValues = (html) => (html.match(/<b>([^<]*)<\/b>/g) || []).map(s => s.slice(3, -4));
+  assert.deepEqual(tagValues(h.el("ply-tags").innerHTML),
+    ["2024", "Jazz", "Rock", "96 kHz / 24 bit / 2 ch", "2", "Album artist", "Composer"],
+    "year and genres lead the tag line and the track number is gone");
   assert.match(h.el("ply-tags").innerHTML, /2024/);
   assert.match(h.el("ply-tags").innerHTML, /Jazz/);
   assert.match(h.el("ply-tags").innerHTML, /Rock/);
@@ -787,6 +793,8 @@ test("the console stacks the cover above the track information at every width", 
   assert.ok(short.includes("--ply-cover-size: clamp(180px, 26vh, 220px)"), "short windows keep a visible cover without stealing queue rows");
   assert.ok(narrow.includes("--ply-cover-size: clamp(220px, 68vw, 320px)"), "phones get a near-full-width cover above the information");
   assert.match(css, /\.ply-meta \{[^}]*width: min\(100%, 620px\)/, "the information column stays readable beside a large cover");
+  assert.match(css, /\.ply-cover \{[^}]*margin-block-start: auto/, "the pair of auto margins centres the block in the tall column");
+  assert.match(css, /\.ply-meta \{[^}]*margin-block-end: auto/, "and collapses to the top once the column has to scroll");
 });
 
 test("the wide console scrolls the cover column instead of spilling onto the dock", async t => {

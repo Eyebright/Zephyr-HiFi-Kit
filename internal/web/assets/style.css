@@ -479,7 +479,9 @@ select.inp option { background: var(--card); color: var(--text); }
 .ply-body > .ply { display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: 12px; height: 100%; min-height: 0; }
 .ply-main { display: flex; flex-direction: column; gap: 16px; min-height: 0; min-width: 0; overflow-y: auto; overscroll-behavior: contain; }
 .ply-now { --ply-cover-size: clamp(300px, min(30vw, 40vh), 420px); display: flex; flex-direction: column; align-items: center; gap: clamp(14px, 2.4vh, 26px); min-width: 0; flex: none; }
-.ply-cover { width: var(--ply-cover-size); height: var(--ply-cover-size); flex: none; }
+/* Paired with .ply-meta's margin-block-end: auto, this centres the information block in
+   the tall console row and collapses to 0 when the column has to scroll. */
+.ply-cover { width: var(--ply-cover-size); height: var(--ply-cover-size); flex: none; margin-block-start: auto; }
 .ply-cover .cover.big { width: 100%; height: 100%; }
 .ply-queue-col { display: flex; flex-direction: column; flex: 1 0 320px; min-width: 0; min-height: 320px; }
 .ply-queue { flex: 1 1 0px; height: 0; min-height: 180px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
@@ -538,7 +540,7 @@ img.cover.lb-art, img.cover.big {
 /* Compact player card (overview / library now-playing) */
 .btn.pc-play { width: 34px; height: 34px; padding: 0; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; }
 /* Full player console */
-.ply-meta { width: min(100%, 620px); min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; }
+.ply-meta { width: min(100%, 620px); min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; margin-block-end: auto; }
 .ply-heading { width: 100%; display: flex; align-items: flex-start; gap: 12px; min-width: 0; }
 .ply-heading-text { flex: 1; min-width: 0; }
 .ply-fav { display: flex; align-items: flex-start; justify-content: flex-end; flex: none; }
@@ -560,7 +562,6 @@ img.cover.lb-art, img.cover.big {
 .ply-dock-row { display: grid; grid-template-columns: auto minmax(180px, 1fr) auto; align-items: center; gap: 16px; min-width: 0; }
 .ply-dock .ply-transport { margin-top: 0; flex-wrap: nowrap; }
 .ply-dock .ply-seek { margin-top: 0; min-width: 0; }
-.ply-dock-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 5px; }
 .ply-controls { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; }
 .ply-src { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .ply-aux { display: flex; align-items: center; gap: 8px; margin-left: auto; }
