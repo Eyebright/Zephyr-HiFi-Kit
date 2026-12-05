@@ -39,11 +39,15 @@ function nodeRow(page, alias) {
 
 // The playback-device page is the only device entry, and it keeps the node table in its list
 // mode, so a spec that needs the table opens the page from the sidebar and switches mode.
+// The seeded terminal has no agent heartbeat, so it is offline: the working list only surfaces
+// it once the 离线 chip is chosen, which is the route the product intends for offline machines.
 async function openDeviceTable(page) {
   await page.locator('#nav [data-act="nav"][data-view="devices"]').click();
   await expect(page.locator('#view')).toHaveAttribute('data-view', 'devices');
   await page.locator('[data-act="tp-mode"][data-mode="list"]').click();
   await expect(page.locator('#terminal-center')).toBeVisible();
+  await page.locator('[data-act="nd-filter"][data-f="offline"]').click();
+  await expect(page.locator('#nd-chips [data-f="offline"]')).toHaveAttribute('aria-pressed', 'true');
 }
 
 // A grant can only be minted by an administrator on the server host, so the
