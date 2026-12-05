@@ -2,7 +2,7 @@
 
 **和风HiFi音乐播放套件 · Version 0.91 · Release tag `v0.91`**
 
-[Language selection](README.md) · [简体中文](README.cn.md) · [Installation guide](INSTALL.md) · [Changelog](CHANGELOG.md)
+[Language selection](README.md) · [繁體中文](README.zh-Hant.md) · [简体中文](README.cn.md) · [Installation guide](INSTALL.md) · [Changelog](CHANGELOG.md)
 
 Zephyr HiFi Kit connects music files, a searchable library and local or network playback devices. The server reads local directories or NAS shares, provides an embedded web console, manages playback queues, plays through the Windows host's default output and streams audio through ZAT (Zephyr Audio Transport). It also provides terminal enrollment, software delivery, licensing and maintenance.
 
@@ -21,7 +21,6 @@ Servers target Linux amd64/arm64 and Windows amd64. Linux audio terminals use AL
 - License change: this repository now ships **GNU AGPL-3.0** (full text in [LICENSE](LICENSE)), effective with 0.91. AGPL-3.0 allows commercial use and redistribution, but treats offering a modified version over a network as distribution: anyone doing so must also offer its complete corresponding source and keep the copyright and license notices. v0.90 and earlier artifacts stay under the terms they were published with (PolyForm Noncommercial 1.0.0 for 0.88–0.89, MIT for 0.87 and older); copies already received keep those terms.
 - Unified release: server, Linux agent, Android core and APK, build scripts, CI, container images, MCP plugin and website downloads all use 0.91.
 - Upgrading: moving from 0.90 is a binary swap — the database, administrator settings, library index and play grants need no migration, since this release changes one narrow-screen CSS rule plus the version string. From anything older than 0.90, a clean install is still recommended; back up the data directory first. On a LAN, prefer `http://<host>:8080`; 8443 uses the self-signed leaf whose SAN set does not contain a `.local` name, so a browser warns once. See the upgrade notes in [CHANGELOG.md](CHANGELOG.md).
-- Unified release: server, Linux agent, Android core and APK, build scripts, CI, container images, MCP plugin and website downloads all use 0.91.
 
 ## Capabilities and limits
 
@@ -165,4 +164,4 @@ node --test internal/web/*.test.cjs
 
 Linux audio builds additionally require CGO and libFLAC/ALSA development libraries. Android builds require the SDK/NDK and Gradle. See [INSTALL.md](INSTALL.md) for details. These are reproduction commands, not a claim that they were executed during this documentation update.
 
-[Website](https://www.zephyr.hk) · services@zephyr.hk · GNU AGPL-3.0 [LICENSE](LICENSE)
+[Website](https://zephyr.hk) · services@zephyr.hk · GNU AGPL-3.0 [LICENSE](LICENSE)

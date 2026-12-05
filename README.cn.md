@@ -2,7 +2,7 @@
 
 **版本 0.91 · 发布标签 `v0.91`**
 
-[语言入口](README.md) · [English](README.en.md) · [安装与部署](INSTALL.md) · [版本更新](CHANGELOG.md)
+[语言入口](README.md) · [繁體中文](README.zh-Hant.md) · [English](README.en.md) · [安装与部署](INSTALL.md) · [版本更新](CHANGELOG.md)
 
 Zephyr HiFi Kit 把音乐文件、曲库和本地或网络播放设备连接起来：服务端读取本地目录或 NAS 共享，通过内嵌 Web 控制台浏览音乐、管理播放队列，支持 Windows 服务端本机默认输出，并经 ZAT（Zephyr Audio Transport）向终端推送音频。同时保留终端注册、软件下发、授权与维护功能。
 
@@ -141,4 +141,4 @@ node --test internal/web/*.test.cjs
 
 Linux 音频构建另需 CGO、libFLAC、ALSA 开发库；Android 需 SDK/NDK 与 Gradle，详见 [INSTALL.md](INSTALL.md)。以上为复现命令，不代表本次文档更新已运行这些测试。
 
-[官网](https://www.zephyr.hk) · services@zephyr.hk · GNU AGPL-3.0 [LICENSE](LICENSE)
+[官网](https://zephyr.hk) · services@zephyr.hk · GNU AGPL-3.0 [LICENSE](LICENSE)

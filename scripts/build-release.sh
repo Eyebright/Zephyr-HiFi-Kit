@@ -31,7 +31,7 @@ require_new_file() {
   [ ! -e "$1" ] && [ ! -L "$1" ] || { echo "refusing existing output: $1" >&2; exit 1; }
 }
 copy_docs() {
-  cp "$ROOT/README.md" "$ROOT/README.cn.md" "$ROOT/README.en.md" "$ROOT/INSTALL.md" "$ROOT/LICENSE" "$1/"
+  cp "$ROOT/README.md" "$ROOT/README.cn.md" "$ROOT/README.zh-Hant.md" "$ROOT/README.en.md" "$ROOT/INSTALL.md" "$ROOT/LICENSE" "$1/"
 }
 checksums() {
   ( cd "$1" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS )

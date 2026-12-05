@@ -160,7 +160,7 @@ jobs:
           Expand-Archive -LiteralPath $zip -DestinationPath $sandbox
           $bundle = Join-Path $sandbox $name
           $exe = Join-Path $bundle 'Zephyr-HiFi-Kit-server.exe'
-          foreach ($file in @('Zephyr-HiFi-Kit-server.exe', 'start.ps1', 'README.cn.md', 'README.en.md', 'INSTALL.md', 'LICENSE', 'SHA256SUMS', 'dist/SHA256SUMS', 'dist/agent-install.sh')) {
+          foreach ($file in @('Zephyr-HiFi-Kit-server.exe', 'start.ps1', 'README.cn.md', 'README.zh-Hant.md', 'README.en.md', 'INSTALL.md', 'LICENSE', 'SHA256SUMS', 'dist/SHA256SUMS', 'dist/agent-install.sh')) {
             if (-not (Test-Path -LiteralPath (Join-Path $bundle $file) -PathType Leaf)) { throw "Missing package file: $file" }
           }
           if (Test-Path -LiteralPath (Join-Path $bundle 'hifihub-server.exe')) { throw 'Unexpected legacy public executable name' }

@@ -2,7 +2,7 @@
 
 **版本 0.91 · Git tag `v0.91`**
 
-[语言入口](README.md) · [中文 README](README.cn.md) · [English README / Windows quick start](README.en.md)
+[语言入口](README.md) · [繁體中文 README](README.zh-Hant.md) · [中文 README](README.cn.md) · [English README / Windows quick start](README.en.md)
 
 本指南区分服务端管理能力、解码能力与终端实际出声能力。Windows 服务端的本机初始化、曲库访问与本机真实播放黄金路径已实测验收；**这并不代表全部平台、音频格式、DAC、NAS 或多房间同步均已通过验收**。
 
