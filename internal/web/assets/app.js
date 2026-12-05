@@ -4284,6 +4284,10 @@ function plyTag(label, value, attrs = "") {
 function plyDrill(act, name) {
   return `data-act="${act}" data-name="${esc(name)}" title="${appH("plyFieldJump", { name })}"`;
 }
+function plyAudioSpec(rate, bits, channels) {
+  const kHz = rate ? (Number.isInteger(rate / 1000) ? appN(rate / 1000) : appFixed(rate / 1000, 1)) + " kHz" : "—";
+  return [kHz, bits ? appN(bits) + " bit" : "—", channels ? appN(channels) + " ch" : "—"].join(" / ");
+}
 function paintPlayerLive() {
   const deviceKey = PLY.deviceKey; if (!deviceKey || !$("#ply-body")) return;
   const p = S.play[deviceKey] || {};
@@ -4315,6 +4319,9 @@ function paintPlayerLive() {
     ? `${icon("disc", 13)}<button type="button" class="ply-link ply-album-name truncate" data-act="ply-album-open" data-artist="${esc(trackGroupArtist(t))}" data-album="${esc(album)}" title="${appH("plyFieldJump", { name: album })}">${esc(album)}</button>`
     : `${icon("disc", 13)}<span class="truncate">${esc(appT("m128"))}</span>`);
   const tags = [];
+  // Source parameters come from the probe columns; the status rate and channel
+  // count describe the output stream while the decoder resamples.
+  if (hasTrack) tags.push(plyTag(I18n.t("features.plyAudioSpec"), plyAudioSpec(t.rate || p.source_rate || 0, t.bits || p.source_bits || 0, t.channels || 0)));
   if (hasTrack && t.year > 0) tags.push(plyTag(I18n.t("features.years"), String(t.year), plyDrill("ply-year-open", String(t.year))));
   if (hasTrack) for (const genre of genres) tags.push(plyTag(I18n.t("features.genres"), genre, plyDrill("ply-genre-open", genre)));
   if (hasTrack && t.track_number > 0) tags.push(plyTag(I18n.t("features.plyTrack"), appN(t.track_number)));

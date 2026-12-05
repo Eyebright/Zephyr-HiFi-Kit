@@ -678,6 +678,21 @@ test("the console's now-playing fields jump into the library browse filters", as
   assert.equal(h.run("LB.states.albums.frames.length"), frames, "an unknown year must not open an empty list");
 });
 
+test("the console reports the source sample rate, bit depth and channels", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  const key = deviceKey("a");
+  h.plays[key] = h.play({ rate: 48000, channels: 2, source_rate: 96000, source_bits: 24 });
+  h.queues[key] = { tracks: [{ track_id: "song-a", duration_ms: 180000 }], position: 0 };
+  await h.tick();
+  assert.match(h.el("ply-tags").innerHTML, /96 kHz \/ 24 bit \/ —/, "the output stream must not masquerade as the source");
+  h.queues[key] = { tracks: [{ track_id: "song-a", duration_ms: 180000, rate: 44100, bits: 16, channels: 2 }], position: 0 };
+  await h.tick();
+  assert.match(h.el("ply-tags").innerHTML, /44\.1 kHz \/ 16 bit \/ 2 ch/);
+  h.queues[key] = { tracks: [{ track_id: "song-a", duration_ms: 180000, rate: 192000 }], position: 0 };
+  await h.tick();
+  assert.match(h.el("ply-tags").innerHTML, /192 kHz \/ 24 bit \/ —/, "unprobed fields stay visible as placeholders");
+});
+
 test("the console falls back to the library row when the live status omits year and genre", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
   const key = deviceKey("a");

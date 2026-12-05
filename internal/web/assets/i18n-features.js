@@ -88,6 +88,7 @@ I18n.register("features", {
   libDuration: ["时长", "長度", "Duration"],
   plyTrack: ["曲目", "曲目", "Track"],
   plyDisc: ["碟片", "碟片", "Disc"],
+  plyAudioSpec: ["音质", "音質", "Audio"],
   libArtist: ["艺术家", "藝人", "Artist"],
   libPlays: ["播放次数", "播放次數", "Play count"],
   libPlaysCount: ["{count} 次播放", "{count} 次播放", "{count} plays"],
