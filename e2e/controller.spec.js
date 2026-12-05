@@ -166,13 +166,18 @@ async function mockPlaybackHardware(page, request) {
       playing: true, state: 'playing', pts: 0 });
   };
   await page.route('**/api/v1/playback/devices', route => route.fulfill({ json: devices }));
-  await page.route('**/api/v1/nodes', route => route.fulfill({ json: [{ ...node, status: 'online' }] }));
+  // The map lists the outputs on the aggregate row, falling back to the per-node read below;
+  // neither is the /playback/devices read the player bar uses, so both carry the mock list.
+  await page.route('**/api/v1/nodes', route => route.fulfill({ json: [{ ...node, devices, status: 'online' }] }));
   await page.route('**/api/v1/nodes/**', async route => {
     const req = route.request();
     const url = new URL(req.url());
     const prefix = `/api/v1/nodes/${node.node_id}/`;
     if (!url.pathname.startsWith(prefix)) return route.fallback();
     const action = url.pathname.slice(prefix.length);
+    // A paired session that holds no play-side admin grant is refused the aggregate, and the map
+    // then reads this list per terminal, so the mocked outputs have to answer here as well.
+    if (action === 'devices' && req.method() === 'GET') return route.fulfill({ json: { devices, local: false } });
     if (!['play', 'queue', 'pause', 'resume', 'queue/next', 'queue/prev', 'volume', 'seek'].includes(action)) {
       return route.fallback();
     }
