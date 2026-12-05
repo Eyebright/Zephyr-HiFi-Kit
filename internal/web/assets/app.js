@@ -851,7 +851,7 @@ function devicePopoverHtml(prefix = "pb") {
 function volumePopoverHtml(prefix = "pb") {
   return `<details class="pop pb-vol" id="${prefix}-vol-wrap"><summary id="${prefix}-vol-btn" aria-label="${appH("m163")}" title="${appH("m163")}">${icon("speaker", 16)}<span class="pb-vol-val mono" id="${prefix}-volume-value">100</span></summary><div class="pop-menu pb-vol-menu"><input id="${prefix}-volume" type="range" min="0" max="100" step="1" value="100" data-change="${prefix}-volume" aria-label="${appH("m163")}" disabled></div></details>`;
 }
-function paintDeviceMenu(prefix, currentKey, disabled) {
+function paintDeviceMenu(prefix, currentKey, disabled, statusText) {
   const menu = document.getElementById(`${prefix}-term-menu`), wrap = document.getElementById(`${prefix}-term-wrap`);
   const label = document.getElementById(`${prefix}-node-label`);
   if (!menu || !wrap) return;
@@ -860,7 +860,8 @@ function paintDeviceMenu(prefix, currentKey, disabled) {
   wrap.dataset.disabled = disabled ? "1" : "0";
   const sum = wrap.querySelector("summary");
   if (sum) {
-    const title = appT("m164") + "：" + txt;
+    // The dock's status row was dropped, so the device faults live in this tooltip instead.
+    const title = appT("m164") + "：" + txt + (statusText ? " · " + statusText : "");
     if (sum.title !== title) { sum.title = title; sum.setAttribute("aria-label", title); }
   }
   const sig = JSON.stringify([PB.devices.map(d => [playbackDeviceKey(d), playbackDeviceLabel(d)]), currentKey, appT("m175"), appT("m176")]);
@@ -895,7 +896,7 @@ function paintBarEq(key) {
 function playerBarShell() {
   return `<section class="player-bar" id="player-bar" aria-label="${appH("m154")}">
     <div class="pb-left">
-      <div class="pb-meta-row"><div id="pb-cover"></div><div class="player-bar-text"><div class="player-bar-title truncate" id="pb-title">${appH("m155")}</div><div class="player-bar-sub truncate" id="pb-sub">${appH("m156")}</div><div class="player-bar-state" id="pb-state" role="status">${appH("m157")}</div><span id="pb-mqa" hidden></span></div></div>
+      <div class="pb-meta-row"><div id="pb-cover"></div><div class="player-bar-text"><div class="player-bar-title truncate" id="pb-title">${appH("m155")}</div><div class="player-bar-sub truncate" id="pb-sub">${appH("m156")}</div><span id="pb-mqa" hidden></span></div></div>
     </div>
     <div class="pb-transport-block">
       <div class="player-bar-transport"><button class="btn ghost" id="pb-prev" data-act="queue-prev" aria-label="${appH("m158")}" title="${appH("m158")}" disabled>${icon("chevL", 17)}</button><button class="btn primary pc-play" id="pb-pause" data-act="play-pause" aria-label="${appH("m159")}" title="${appH("m159")}" disabled>${icon("play", 18)}</button><button class="btn ghost" id="pb-next" data-act="queue-next" aria-label="${appH("m160")}" title="${appH("m160")}" disabled>${icon("chevR", 17)}</button></div>
@@ -1015,8 +1016,6 @@ function paintPlayerBar() {
   const set = (selector, text) => { const el = $(selector); if (el && el.textContent !== text) el.textContent = text; };
   set("#pb-title", title);
   set("#pb-sub", active ? artist + " · " + album : appT("m156"));
-  const status = playbackTargetStatus(key);
-  set("#pb-state", status);
   root.classList.toggle("is-playing", !!(active && p.playing));
   const cover = $("#pb-cover"), hash = active ? (t && t.cover_hash) || p.cover_hash : "";
   const sig = JSON.stringify([album, artist, hash]);
@@ -1058,7 +1057,7 @@ function paintPlayerBar() {
     if (!PB.volDrag && !PB.volPending && document.activeElement !== vol) { vol.value = String(clamp(p.volume == null ? 100 : Number(p.volume), 0, 100)); set("#pb-volume-value", appN(Number(vol.value))); }
     vol.setAttribute("aria-valuetext", appN(Number(vol.value) / 100, { style: "percent" }));
   }
-  paintDeviceMenu("pb", key, !PB.loaded || PB.devicesError || !PB.devices.length);
+  paintDeviceMenu("pb", key, !PB.loaded || PB.devicesError || !PB.devices.length, playbackTargetStatus(key));
 }
 function playerBarBeginRange(el) {
   if (el.disabled) return;
@@ -5467,6 +5466,8 @@ function onKey(e) {
     const m = $("#modal-root"), d = $("#drawer-root");
     if (m && m.firstElementChild) { closeModal(); return; }
     if (d && d.firstElementChild) { closeDrawer(); return; }
+    // The topology map sits in the page rather than in a layer, so it needs its own Escape arm.
+    if (typeof tpCloseIfOpen === "function" && tpCloseIfOpen()) return;
     return;
   }
   if (e.key === "/" && !(e.target.closest && e.target.closest("input, textarea, select"))) {

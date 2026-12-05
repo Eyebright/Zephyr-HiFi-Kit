@@ -431,13 +431,13 @@ test("initial selection prefers an available device and never silently changes a
   assert.equal(h.run("PB.deviceKey"), deviceKey("a")); assert.equal(h.count("/nodes/off/play"), 0);
   await h.run("selectPlayerBar('')"); h.calls.length = 0; await h.tick(6000);
   assert.equal(h.run("PB.deviceKey"), ""); assert.equal(h.run("PB.chosen"), true);
-  assert.match(h.el("pb-state").textContent, /未选择/); assertDisabled(h);
+  assert.match(h.el("pb-term").title, /未选择/); assertDisabled(h);
   assert.deepEqual(h.calls.map(c => c.route), ["/playback/devices", "/nodes"]);
 });
 
 test("no available devices stays disabled and discovery can later select the first device", async t => {
   const h = harness(t); await h.init(); assertDisabled(h);
-  assert.match(h.el("pb-state").textContent, /暂无可用播放设备/); assert.equal(h.run("PB.chosen"), false);
+  assert.match(h.el("pb-term").title, /暂无可用播放设备/); assert.equal(h.run("PB.chosen"), false);
   h.nodes = [h.node("a")]; h.devices = [h.device("a")]; h.plays[deviceKey("a")] = h.play(); await h.tick(5000);
   assert.equal(h.run("PB.deviceKey"), deviceKey("a")); assert.equal(h.run("playerBarConnected()"), true);
 });
@@ -456,7 +456,7 @@ test("offline, removed and reconnected targets retain identity without falling b
     [[], [], /已移除/]
   ]) {
     h.nodes = nodes; h.devices = devices; h.calls.length = 0; await h.tick(5000);
-    assert.equal(h.run("PB.deviceKey"), deviceKey("a")); assert.match(h.el("pb-state").textContent, status); assertDisabled(h);
+    assert.equal(h.run("PB.deviceKey"), deviceKey("a")); assert.match(h.el("pb-term").title, status); assertDisabled(h);
     assert.deepEqual(h.calls.map(c => c.route), ["/playback/devices", "/nodes"]);
   }
   h.nodes = [h.node("b"), h.node("a")]; h.devices = [h.device("b"), h.device("a")]; h.plays[deviceKey("a")] = h.play({ title: "Reconnected" }); await h.tick(5000);
@@ -467,8 +467,8 @@ test("device discovery failure shows an error rather than an empty list and can 
   const h = harness(t);
   h.override = (_, route) => { if (route === "/playback/devices") throw new Error("unavailable"); };
   await h.init(); assertDisabled(h);
-  assert.match(h.el("pb-state").textContent, /播放设备加载失败/);
-  assert.doesNotMatch(h.el("pb-state").textContent, /暂无可用播放设备/); assert.equal(h.run("PB.chosen"), false);
+  assert.match(h.el("pb-term").title, /播放设备加载失败/);
+  assert.doesNotMatch(h.el("pb-term").title, /暂无可用播放设备/); assert.equal(h.run("PB.chosen"), false);
   assert.equal(h.run("PB.busy"), null);
   h.override = null; h.nodes = [h.node("a")]; h.devices = [h.device("a")]; h.plays[deviceKey("a")] = h.play(); await h.tick(5000);
   assert.equal(h.run("PB.deviceKey"), deviceKey("a")); assert.equal(h.run("playerBarConnected()"), true);
@@ -486,10 +486,10 @@ test("node metadata failure does not block available-device playback and recover
 test("failed play fetch and a disconnected ZAT cannot leave stale controls enabled or switch targets", async t => {
   const h = harness(t); await h.live();
   h.override = (_, route) => { if (route === deviceRoute("a", "play")) throw new Error("play failed"); };
-  await h.tick(); assertDisabled(h); assert.match(h.el("pb-state").textContent, /播放状态暂不可用/);
+  await h.tick(); assertDisabled(h); assert.match(h.el("pb-term").title, /播放状态暂不可用/);
   assert.equal(h.run("PB.deviceKey"), deviceKey("a")); assert.equal(h.run("S.play['a::hw:1'].connected"), false);
   h.override = null; h.plays[deviceKey("a")] = h.play({ connected: false }); await h.tick();
-  assertDisabled(h); assert.match(h.el("pb-state").textContent, /ZAT 未连接/);
+  assertDisabled(h); assert.match(h.el("pb-term").title, /ZAT 未连接/);
   h.plays[deviceKey("a")] = h.play(); await h.tick(); assert.equal(h.run("playerBarConnected()"), true);
 });
 
@@ -813,12 +813,16 @@ test("the wide console scrolls the cover column instead of spilling onto the doc
   assert.match(split, /\.ply-now \{[^}]*overflow-y: auto[^}]*overscroll-behavior: contain/, "a tall cover-plus-information column scrolls on its own");
 });
 
-test("the dock centres its whole information column over the already centred row", async t => {
-  const css = fs.readFileSync(path.join(assets, "style.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
-  assert.match(css, /\.player-bar-text \{[^}]*flex: 1 1 auto/, "the information column spans the row, so centring is visible instead of hugging the text");
-  assert.match(css, /\.player-bar-title \{[^}]*text-align: center/, "the track name reads centred like the console does");
-  assert.match(css, /\.player-bar-sub \{[^}]*text-align: center/, "the artist line follows it");
-  assert.match(css, /\.player-bar-state \{[^}]*text-align: center/, "and the status line keeps the column on one axis");
+test("the dock keeps its information left of the controls and parks the faults on the selector", async t => {
+  const sheet = name => fs.readFileSync(path.join(assets, name), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const css = sheet("style.css");
+  assert.doesNotMatch(css, /\.player-bar-text \{[^}]*flex: 1 1 auto/, "the column hugs its glyphs again instead of spanning the row");
+  assert.doesNotMatch(css, /\.player-bar-title \{[^}]*text-align: center/, "the track name reads left-aligned, as it did before the console work");
+  assert.doesNotMatch(css, /\.player-bar-sub \{[^}]*text-align: center/, "and the artist line follows it");
+  assert.ok(!css.includes(".player-bar-state") && !sheet("controller.css").includes(".player-bar-state"), "the status row leaves no rule at any breakpoint");
+  const h = harness(t); await h.init();
+  assert.equal(h.el("pb-state"), null, "the bar renders no status element");
+  assert.match(h.el("pb-term").title, /播放设备：.*暂无可用播放设备/, "the row's device faults moved into the selector's tooltip");
 });
 
 test("the console puts its title and artist on the cover's axis, not beside the favourite", async t => {

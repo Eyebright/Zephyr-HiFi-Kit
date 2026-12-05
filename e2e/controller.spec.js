@@ -346,7 +346,7 @@ for (const viewport of VIEWPORTS) {
 
         await playbackPost(page, hardware, 'pause', key, () => page.locator('#pb-pause').click());
         await expect(page.locator('#player-bar')).not.toHaveClass(/is-playing/);
-        await expect(page.locator('#pb-state')).toContainText('暂停');
+        await expect(page.locator('#pb-term')).toHaveAttribute('title', /暂停/);
         await playbackPost(page, hardware, 'resume', key, () => page.locator('#pb-pause').click());
         await expect(page.locator('#player-bar')).toHaveClass(/is-playing/);
         await playbackPost(page, hardware, 'queue/next', key, () => page.locator('#pb-next').click());

@@ -188,7 +188,6 @@ I18n.register("app", {
   "m154": ["全局播放控制","全域性播放控制","Global playback controls"],
   "m155": ["空闲 · 未推流","空閒 · 未推流","Idle · Not streaming"],
   "m156": ["选择播放设备，从音乐库推送播放","選擇播放裝置，從音樂庫推送播放","Select a playback device and push playback from the music library"],
-  "m157": ["正在连接…","正在連線…","Connecting…"],
   "m158": ["上一首","上一首","Previous track"],
   "m159": ["继续播放","繼續播放","Resume playback"],
   "m160": ["下一首","下一首","Next track"],

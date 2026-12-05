@@ -27,7 +27,6 @@
   .pb-vol-menu { right: auto; left: -70px; min-width: 190px; }
   .pop-item { min-height: 44px; }
   .player-bar-title { font-size: 13px; }
-  .player-bar-state { font-size: 11px; }
   .topbar { padding-left: max(10px, env(safe-area-inset-left)); padding-right: max(10px, env(safe-area-inset-right)); padding-top: env(safe-area-inset-top, 0px); }
   .topbar .icon-btn, #xp-account { min-width: 40px; min-height: 44px; }
   .top-right .conn { padding-inline: 3px; }
