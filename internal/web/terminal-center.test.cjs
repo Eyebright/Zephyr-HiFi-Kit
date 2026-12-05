@@ -618,6 +618,22 @@ test("terminal rows render playback devices as a headerless table with activate 
   assert.match(editing, /data-act="tc-dev-rename-save"/);
 });
 
+// The address the terminal was last heard from and the moment it was heard are two
+// different facts, so the row has to show both.
+test("terminal rows pair the live IP with its report time", () => {
+  const h = harness();
+  h.run("TC.admin=true");
+  const moved = h.run(`nodeRow({node_id:'a',alias:'moode',status:'online',ip:'192.168.1.66',last_seen:Math.floor(Date.now()/1000)-12})`);
+  assert.match(moved, /<div class="sub mono">192\.168\.1\.66<\/div>/);
+  assert.match(moved, /最近心跳 · \d+秒/);
+  const waiting = h.run("nodeRow({node_id:'a',alias:'moode',status:'offline',last_seen:0})");
+  assert.match(waiting, /IP 未上报/);
+  assert.match(waiting, /最近心跳 · 未上报/);
+  const local = h.run("nodeRow({node_id:'local',alias:'本机',status:'online',local:true,last_seen:0})");
+  assert.match(local, /<div class="sub mono">127\.0\.0\.1<\/div>/);
+  assert.doesNotMatch(local, /最近心跳/);
+});
+
 test("device rename draft survives periodic table repaint with focus and caret", () => {
   const h = harness(), table = h.elements.get("#nd-table");
   h.run(`TC.admin=true; TC.loading=false; S.nodes=[{node_id:'a',alias:'moode',status:'online',authorized:true}];

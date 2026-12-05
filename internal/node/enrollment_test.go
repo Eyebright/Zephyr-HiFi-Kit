@@ -42,7 +42,7 @@ func TestEnrollStaysOfflineUntilFirstHeartbeat(t *testing.T) {
 	if s.EnrollmentKnown(n.CertFingerprint, n.IP) {
 		t.Fatal("an unverified terminal counted as known")
 	}
-	if _, err := s.Heartbeat(n.NodeID, Heartbeat{AgentVersion: "0.89"}); err != nil {
+	if _, err := s.Heartbeat(n.NodeID, Heartbeat{AgentVersion: "0.89"}, ""); err != nil {
 		t.Fatal(err)
 	}
 	got, _ = s.Get(n.NodeID)

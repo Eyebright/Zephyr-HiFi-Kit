@@ -1,0 +1,176 @@
+package node
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"hifihub/server/internal/domain"
+)
+
+// registeredNode creates a node the way the console wizard does, with the address
+// seen at registration.
+func registeredNode(t *testing.T, s *Service, ip string) (domain.Node, string) {
+	t.Helper()
+	tok, _, err := s.IssueToken(time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, secret, err := s.Register(RegisterRequest{Token: tok, Alias: "living-pi", Arch: "arm64", MachineID: "mid-" + ip}, ip)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n, secret
+}
+
+// The address shown for a terminal must follow its own traffic: a DHCP lease change
+// repoints the record without minting a new device.
+func TestHeartbeatRepointsMovedNode(t *testing.T) {
+	s := newSvc(t)
+	n, secret := registeredNode(t, s, "192.168.1.31")
+	if _, err := s.db.Exec(`INSERT INTO node_queue(node_id,track_ids) VALUES(?,'["t-1"]')`, n.NodeID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`INSERT INTO playback_queue(device_key,track_ids) VALUES(?,?)`, n.NodeID+"::hw:0", `["t-1"]`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Heartbeat(n.NodeID, Heartbeat{AgentVersion: "0.89"}, "192.168.1.77"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Get(n.NodeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.IP != "192.168.1.77" {
+		t.Fatalf("ip after move = %q", got.IP)
+	}
+	// Same device: identity, secret and the queues bound to them survive the move.
+	if got.NodeID != n.NodeID || got.Alias != n.Alias || got.RegisteredAt != n.RegisteredAt {
+		t.Fatalf("node identity changed: %+v", got)
+	}
+	if ok, err := s.Authenticate(got.NodeID, secret); err != nil || !ok {
+		t.Fatalf("secret no longer authenticates after move: %v %v", ok, err)
+	}
+	var nodeTracks, deviceTracks string
+	if err := s.db.QueryRow(`SELECT track_ids FROM node_queue WHERE node_id=?`, got.NodeID).Scan(&nodeTracks); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.db.QueryRow(`SELECT track_ids FROM playback_queue WHERE device_key=?`, got.NodeID+"::hw:0").Scan(&deviceTracks); err != nil {
+		t.Fatal(err)
+	}
+	if nodeTracks != `["t-1"]` || deviceTracks != `["t-1"]` {
+		t.Fatalf("queues changed on move: %q %q", nodeTracks, deviceTracks)
+	}
+	nodes, err := s.List()
+	if err != nil || len(nodes) != 1 {
+		t.Fatalf("move created a device: %d %v", len(nodes), err)
+	}
+}
+
+// Loopback and unspecified addresses describe the server hearing itself, so they must
+// leave a reachable address in place.
+func TestHeartbeatKeepsAddressOnUnusablePeer(t *testing.T) {
+	s := newSvc(t)
+	n, _ := registeredNode(t, s, "192.168.1.31")
+	for _, peer := range []string{"127.0.0.1", "::1", "0.0.0.0", "::", "unknown", ""} {
+		if _, err := s.Heartbeat(n.NodeID, Heartbeat{AgentVersion: "0.89"}, peer); err != nil {
+			t.Fatalf("peer %q: %v", peer, err)
+		}
+		if got, err := s.Get(n.NodeID); err != nil || got.IP != "192.168.1.31" {
+			t.Fatalf("peer %q overwrote the address: %+v %v", peer, got, err)
+		}
+	}
+	// A link-local or IPv6 lease is still a real address and is adopted.
+	if _, err := s.Heartbeat(n.NodeID, Heartbeat{}, "fd00::12"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Get(n.NodeID); got.IP != "fd00::12" {
+		t.Fatalf("ipv6 lease ignored: %+v", got)
+	}
+}
+
+// A terminal that only shares the server's machine has no other address to show, so
+// loopback is recorded when nothing usable is stored, then replaced as soon as the
+// node is seen from the network.
+func TestHeartbeatRecordsLoopbackOnlyWhenAddressEmpty(t *testing.T) {
+	s := newSvc(t)
+	n, _ := registeredNode(t, s, "")
+	if _, err := s.Heartbeat(n.NodeID, Heartbeat{}, "127.0.0.1"); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.Get(n.NodeID)
+	if got.IP != "127.0.0.1" {
+		t.Fatalf("same-machine node kept an empty address: %+v", got)
+	}
+	if _, err := s.Heartbeat(n.NodeID, Heartbeat{}, "127.0.0.1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Heartbeat(n.NodeID, Heartbeat{}, "192.168.1.9"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ = s.Get(n.NodeID); got.IP != "192.168.1.9" {
+		t.Fatalf("loopback kept over a reachable address: %+v", got)
+	}
+	// Nothing usable and nothing recorded stays empty instead of storing noise.
+	if _, err := s.db.Exec(`UPDATE nodes SET ip='' WHERE node_id=?`, n.NodeID); err != nil {
+		t.Fatal(err)
+	}
+	for _, peer := range []string{"0.0.0.0", "::", "dhcp", ""} {
+		if _, err := s.Heartbeat(n.NodeID, Heartbeat{}, peer); err != nil {
+			t.Fatalf("peer %q: %v", peer, err)
+		}
+		if got, _ := s.Get(n.NodeID); got.IP != "" {
+			t.Fatalf("peer %q recorded on an empty node: %+v", peer, got)
+		}
+	}
+}
+
+// Legacy rows keep the value captured at registration or enrollment until the terminal
+// itself reports in.
+func TestNodeWithoutHeartbeatKeepsStoredAddress(t *testing.T) {
+	s := newSvc(t)
+	n, _ := registeredNode(t, s, "192.168.1.31")
+	if err := s.Snapshot(n.NodeID, Snapshot{Arch: "arm64", Distro: "debian13"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetPlaying(n.NodeID, true, "airplay", 0); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.Get(n.NodeID)
+	if got.IP != "192.168.1.31" {
+		t.Fatalf("non-heartbeat write changed the record: %+v", got)
+	}
+}
+
+func TestHeartbeatRejectsLocalNode(t *testing.T) {
+	s := newSvc(t)
+	if _, err := s.Heartbeat(LocalNodeID, Heartbeat{}, "192.168.1.5"); err != ErrLocalNode {
+		t.Fatalf("local node heartbeat = %v", err)
+	}
+}
+
+func TestLoopbackAddress(t *testing.T) {
+	for _, ip := range []string{"127.0.0.1", "127.5.5.5", "::1", " 127.0.0.1 "} {
+		if got := loopbackAddress(ip); got != strings.TrimSpace(ip) {
+			t.Fatalf("loopbackAddress(%q) = %q", ip, got)
+		}
+	}
+	for _, ip := range []string{"", "0.0.0.0", "::", "192.168.1.9", "localhost", "fe80::1"} {
+		if loopbackAddress(ip) != "" {
+			t.Fatalf("loopbackAddress(%q) should be empty", ip)
+		}
+	}
+}
+
+func TestReachableAddress(t *testing.T) {
+	for _, usable := range []string{"192.168.1.31", "10.0.0.5", "203.0.113.9", "fd00::1", "fe80::1%eth0"} {
+		if !reachableAddress(usable) {
+			t.Fatalf("%q should be usable", usable)
+		}
+	}
+	for _, unusable := range []string{"", "127.0.0.1", "127.5.5.5", "::1", "0.0.0.0", "::", "localhost", "999.1.1.1"} {
+		if reachableAddress(unusable) {
+			t.Fatalf("%q should not be usable", unusable)
+		}
+	}
+}

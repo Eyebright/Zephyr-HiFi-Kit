@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/netip"
 	"runtime"
 	"strings"
 	"sync"
@@ -313,19 +314,51 @@ func (s *Service) Authenticate(nodeID, secret string) (bool, error) {
 	return subtle.ConstantTimeCompare(stored, candidate[:]) == 1, nil
 }
 
+// reachableAddress reports whether an observed peer address is worth storing:
+// loopback means the server heard itself (a same-machine agent or a local probe),
+// and the unspecified address means nothing at all.
+func reachableAddress(ip string) bool {
+	addr, err := netip.ParseAddr(strings.TrimSpace(ip))
+	return err == nil && addr.IsValid() && !addr.IsLoopback() && !addr.IsUnspecified()
+}
+
+// loopbackAddress returns the peer address when it is only reachable from this
+// machine, which is worth recording on a node that has no address at all.
+func loopbackAddress(ip string) string {
+	addr, err := netip.ParseAddr(strings.TrimSpace(ip))
+	if err != nil || !addr.IsLoopback() {
+		return ""
+	}
+	return strings.TrimSpace(ip)
+}
+
 // Heartbeat updates liveness and playback state, returning the policy the agent
 // should apply (play protection, OS-update window, DAC arbitration, etc.).
-func (s *Service) Heartbeat(nodeID string, hb Heartbeat) (HeartbeatResult, error) {
+// peerIP is the address the request actually arrived on, so a terminal that took a
+// new DHCP lease is repointed by its own traffic instead of keeping the address
+// captured when it registered. Only that node row's ip changes: node_id, secret and
+// the queue bindings keyed by them are untouched by definition.
+func (s *Service) Heartbeat(nodeID string, hb Heartbeat, peerIP string) (HeartbeatResult, error) {
 	var res HeartbeatResult
 	if nodeID == LocalNodeID {
 		return res, ErrLocalNode
+	}
+	// An unusable peer address must not overwrite one the server can dial back, and an
+	// absent or unparseable one must not clear the record.
+	peerIP = strings.TrimSpace(peerIP)
+	stored, fallback := "", loopbackAddress(peerIP)
+	if reachableAddress(peerIP) {
+		stored = peerIP
 	}
 	// Older agents omit build_flavor; keep the last reported value instead of
 	// clearing it on every heartbeat.
 	r, err := s.db.Exec(`UPDATE nodes SET status=?,last_seen=?,agent_version=?,
 		build_flavor=CASE WHEN ? <> '' THEN ? ELSE build_flavor END,
+		ip=CASE WHEN ? <> '' THEN ? WHEN COALESCE(ip,'')='' THEN ? ELSE ip END,
 		bom_id=?,bom_version=?,playing=?,active_proto=?,dac_holder_pid=?,cpu=?,mem_mb=?,temp_c=? WHERE node_id=?`,
-		domain.NodeOnline, time.Now().Unix(), hb.AgentVersion, hb.BuildFlavor, hb.BuildFlavor, hb.BomID, hb.BomVersion,
+		domain.NodeOnline, time.Now().Unix(), hb.AgentVersion, hb.BuildFlavor, hb.BuildFlavor,
+		stored, stored, fallback,
+		hb.BomID, hb.BomVersion,
 		boolInt(hb.Playing), hb.ActiveProto, hb.DacHolderPID, hb.CPU, hb.MemMB, hb.TempC, nodeID)
 	if err := affected(r, err); err != nil {
 		return res, err

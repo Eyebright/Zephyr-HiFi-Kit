@@ -211,7 +211,7 @@ func (a *API) heartbeat(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "bad_json", err.Error(), "")
 		return
 	}
-	res, err := a.nodes.Heartbeat(r.PathValue("id"), hb)
+	res, err := a.nodes.Heartbeat(r.PathValue("id"), hb, clientIP(r))
 	if err != nil {
 		fail(w, err)
 		return

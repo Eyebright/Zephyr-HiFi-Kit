@@ -25,7 +25,7 @@ func TestSetTransportSurvivesHeartbeatAndList(t *testing.T) {
 	if err := s.SetTransport(n.NodeID, "tls"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Heartbeat(n.NodeID, Heartbeat{AgentVersion: "0.9", ActiveProto: "zat"}); err != nil {
+	if _, err := s.Heartbeat(n.NodeID, Heartbeat{AgentVersion: "0.9", ActiveProto: "zat"}, ""); err != nil {
 		t.Fatal(err)
 	}
 	got, err := s.Get(n.NodeID)
