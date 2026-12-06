@@ -1,6 +1,6 @@
 # Zephyr HiFi Kit · 和風 HiFi 音樂播放套件
 
-**版本 0.91 · 發布標籤 `v0.91`**
+**版本 0.92 · 發布標籤 `v0.92`**
 
 [語言選擇](README.md) · [简体中文](README.cn.md) · [English](README.en.md) · [安裝與部署](INSTALL.md) · [版本更新紀錄](CHANGELOG.md)
 
@@ -8,19 +8,16 @@ Zephyr HiFi Kit 把音樂檔案、曲庫與本機或網路播放設備接在一�
 
 伺服器端支援 Linux amd64/arm64 與 Windows amd64；Linux 播放終端使用 ALSA 音訊版，Android 終端使用 AAudio。**Windows 伺服器端可以直接走系統預設輸出播放，也能推送到遠端終端；它不是會自動登記的 Windows 系統服務。**
 
-## 0.91 更新重點
+## 0.92 更新重點
 
-- 功能面與 0.90 相同，只多了兩件事：授權條款正式改用 **GNU AGPL-3.0**，以及窄屏（<720px）輸出列補上 44px 觸控高度。版本號記為 0.91 而非 0.90.1，是因為發布流水線把三段式標籤判定為「僅重建 APK」的Android 熱修線，那樣會發出一個沒有伺服器端產物的修訂版。以下各條是 0.90 引入、本版原樣帶過來的能力。
-- 「播放設備」頁改為拓撲視圖：同一批設備不再在頁面上上下列兩遍。伺服器端置中、終端是卡片、輸出掛在卡片下方、連線代表音訊正在串流。「拓撲 / 列表」分段控制常駐在頁首並記住選擇，列表模式直接展開各終端的輸出。窄屏（<720px）轉成直向樹狀：終端卡片可展開或收起，點輸出會彈出底部面板。
-- 一次請求讀完整張圖：新增 `GET /api/v1/topology` 聚合介面，取代「一台終端一次請求」；用不上這個介面時自動退回逐終端路徑，並在圖上說明。
-- 補上圖以前看不見的三類物件：新發現但尚未登記的終端以虛線卡片停在環外，可直接「加入 / 忽略」（忽略會靜默一天）；已授權的播放控制器以卡片呈現（附詳情與撤銷）；空閒但就緒的輸出連結在打開「空閒連結」開關後以細線顯示。終端現在可以在沒人輸入位址的情況下自我申報入網（新增申報協定與終端側 mDNS 服務類型），伺服器端會先回呼核對指紋，之後才登記。
-- 併發播放不再疊音：一次點按在幾十毫秒內產生的多個播放請求不再疊進同一個 DAC，會依終端排隊處理。取代舊流的安裝步驟收進同一把鎖、SETUP 確認依工作階段路由、被取代的請求安靜退場、同一（終端、設備、曲目）的併發請求共用一次執行、自動切歌改為單一在途請求（single-flight）；因此 `終端 SETUP 失敗（播放被新請求取代）` 後面不會再拖出一條伺服器端 PCM 退回失敗。
-- 控制台手感：狀態沒變的 4 秒輪詢不再重建 DOM，封面位址收斂成單一雜湊值，與時間相關的文案改為就地更新；佇列支援拖曳排序並保留雙擊；取樣率、位元深度與聲道數一律取自介面真值，不再由容器格式猜。
-- 維運修正：終端換了位址之後，設定頁會跟隨心跳的實際來源位址；ZAT 的 TLS 連線在交握非同步完成時，不再被明文寫入器蓋掉；告警確認後依「類型＋節點」靜默 24 小時，重新啟動也不會遺失；安裝指令腳本能區分「已經是 root」與「缺少 sudo」。
-- 沿用能力：0.89 的終端零設定探索（`_zephyr-audio._tcp.local`，失敗時退回網段掃描與簽名的 `/api/v1/discover`）、ZAT TLS 與 SPKI 指紋 pin、鋪滿視口的播放控制台與顯示真實來源規格的佇列、`e2e/` Playwright 回歸；以及 0.88 的區網預設可達（不強制 HTTPS 導向、本機網路不要求配對碼、允許來自私密位址的明文管理）、唯讀的「伺服器端存取方式」區塊、無瀏覽器主機的 `hifihub-server admin` 控制 socket、自簽 HTTPS 控制台，以及公開 / 播放 / 管理員三層路由。
-- 授權條款變更：本倉庫自此次提交起改用 **GNU AGPL-3.0**（完整條文見 [LICENSE](LICENSE)），自 0.91 起生效。細節見下方「授權條款（GNU AGPL-3.0）」。
-- 統一發布：伺服器端、Linux Agent、Android 核心與 APK、建置腳本、CI、容器映像、MCP 插件與官網下載入口一律為 0.91。
-- 升級建議：從 0.90 換二進位即可，資料庫、管理員設定、曲庫索引與播放授權檔都不需要遷移（本版只改了一條窄屏 CSS 與版本字串）。從 0.90 之前的版本升級仍建議全新安裝，並先備份資料目錄。區網存取建議用 `http://<主機位址>:8080`（8443 是自簽憑證，且 SAN 不含 `.local`，瀏覽器會提示一次）。詳情見 [CHANGELOG.md](CHANGELOG.md) 的「建議與升級注意事項」。
+- 自動增量掃描：伺服器端按固定間隔（預設 30 分鐘）對已掛載音樂來源執行增量掃描，新拷入的專輯不必手動觸發；它與手動掃描共用同一個掃描槽，槽被佔用時本輪只記日誌、不排隊，掃描結束後才重新計時。
+- 拷貝中的檔案不再讓整輪掃描作廢：當下讀不到的檔案本輪記為「延後」並保留舊索引，下一輪再試；若一輪裡所有檔案都被延後就不寫索引並回報錯誤，失敗的掃描會清掉自己的續掃游標。
+- 設定頁可調：音樂資料夾裡的「自動增量掃描」卡片能開關掃描、修改間隔（1 至 43200 分鐘），僅管理員可讀寫；儲存後立即生效、不必重啟，關閉時正在跑的一輪也會中止；「還原啟動設定」把兩個欄位交還給環境變數（`HIFIHUB_AUTO_SCAN` / `HIFIHUB_AUTO_SCAN_INTERVAL`）。
+- 元件庫可刪除錯誤版本：刪除會一併移走構件與簽章檔；仍被已發布 BOM 或終端安裝紀錄引用時回傳 409 並列出引用方，須先解除引用。唯讀訪客在元件庫與 BOM 表中看不到任何寫入操作。
+- 控制台整理：第三方 APT 安裝來源從軟體套件頁的獨立卡片改為「新增元件」旁的入口；新建元件時可同時填寫 APT 套件名，依已設定來源的發行版代號登記一筆 distro 版本紀錄，未設定時退回 Debian 官方代號。
+- 啟動視窗修正：開機續掃先佔用掃描槽，定時掃描在同一視窗只走「跳過並記日誌」；第一個定時掃描遵守 2 分鐘啟動延遲，續掃結束後不會緊接著重掃同一目錄。
+- 統一發布：伺服器端、Linux Agent、Android 核心與 APK、建置腳本、CI、容器映像、MCP 插件與官網下載入口一律為 0.92。
+- 升級建議：從 0.91 換二進位即可，資料庫、管理員設定、曲庫索引與播放授權檔都不需要遷移；新增的掃描設定保存在伺服器端狀態表，尚未儲存前沿用環境變數預設值。區網存取建議用 `http://<主機位址>:8080`（8443 是自簽憑證，且 SAN 不含 `.local`，瀏覽器會提示一次）。詳情見 [CHANGELOG.md](CHANGELOG.md) 的「建議與升級注意事項」。
 
 ## 目前能力與界線
 
@@ -37,7 +34,7 @@ Zephyr HiFi Kit 把音樂檔案、曲庫與本機或網路播放設備接在一�
 | 智慧代理接入 | `hifihub-player` MCP 插件沿用伺服器端管理 API，提供曲庫檢索、佇列與播放控制、每設備等化；本機自動取得管理工作階段，遠端部署要自備工作階段 Cookie；不會繞過席位授權與播放門控 |
 | 維護 | 音樂資料匯出/還原、封面容量/缺失/孤兒統計與清理；曲庫匯出只含封面中繼資料，封面檔必須跟著整個資料目錄一起備份。這不是包含密碼、節點身分與原始音訊的整機備份 |
 
-以上描述的是原始碼層級的能力，不是各平台的驗收結論。0.91 依 CI 驗證流水線執行（含 Windows 實機任務與音訊建置測試），本機正式環境也持續在跑；仍不宣稱所有格式、每一台 DAC、所有 NAS 或同步多房間組態都已驗證。
+以上描述的是原始碼層級的能力，不是各平台的驗收結論。0.92 依 CI 驗證流水線執行（含 Windows 實機任務與音訊建置測試），本機正式環境也持續在跑；仍不宣稱所有格式、每一台 DAC、所有 NAS 或同步多房間組態都已驗證。
 
 ### 音訊建置怎麼選
 
@@ -49,25 +46,25 @@ Zephyr HiFi Kit 把音樂檔案、曲庫與本機或網路播放設備接在一�
 - **Android**：AAudio 會先要求獨佔模式，必要時退回共用模式；實際結果依設備與系統音訊路徑而異。
 - `ffmpeg`、`ffprobe` 與 GPG 皆為可自行選擇的外部安裝項目，不隨 Windows ZIP 提供。各功能的用途與目前解碼限制見 [INSTALL.md](INSTALL.md)；裝了這些工具不代表所有播放格式就自動可用。
 
-## 取得 0.91
+## 取得 0.92
 
-到[專案 Releases](https://github.com/Eyebright/Zephyr-HiFi-Kit/releases)選 `v0.91`，下載後核對發布用的 SHA-256 校驗碼。下表只說明檔名與用途，不代表資產已上傳完成。
+到[專案 Releases](https://github.com/Eyebright/Zephyr-HiFi-Kit/releases)選 `v0.92`，下載後核對發布用的 SHA-256 校驗碼。下表只說明檔名與用途，不代表資產已上傳完成。
 
 | 用途 | 發布資產 |
 |---|---|
-| 多架構 Linux 管理版伺服器端 | `Zephyr-HiFi-Kit-server-0.91.tar.gz` |
-| Linux 音訊版伺服器端 | `Zephyr-HiFi-Kit-server-0.91-audio-amd64.tar.gz` / `Zephyr-HiFi-Kit-server-0.91-audio-arm64.tar.gz` |
-| Windows amd64 伺服器端 | `Zephyr-HiFi-Kit-server-0.91-windows-amd64.zip` |
-| Linux 管理版終端 deb | `Zephyr-HiFi-Kit-terminal-0.91-linux-amd64.deb` / `Zephyr-HiFi-Kit-terminal-0.91-linux-arm64.deb` / `Zephyr-HiFi-Kit-terminal-0.91-linux-armhf.deb` |
-| Linux 管理版終端合集 | `Zephyr-HiFi-Kit-terminal-0.91-linux.tar.gz` |
-| Linux 音訊終端包 | `Zephyr-HiFi-Kit-terminal-0.91-audio-amd64.tar.gz` / `Zephyr-HiFi-Kit-terminal-0.91-audio-arm64.tar.gz` / `Zephyr-HiFi-Kit-terminal-0.91-audio-armhf.tar.gz` |
-| Android 終端 | `Zephyr-HiFi-Kit-terminal-0.91.apk` |
-| 智慧代理插件（MCP） | `Zephyr-HiFi-Kit-mcp-plugin-0.91-windows-amd64.zip` / `-linux-amd64.zip` / `-linux-arm64.zip` |
-| 容器映像 | `ghcr.io/eyebright/zephyr-hifi-kit-server:0.91` |
+| 多架構 Linux 管理版伺服器端 | `Zephyr-HiFi-Kit-server-0.92.tar.gz` |
+| Linux 音訊版伺服器端 | `Zephyr-HiFi-Kit-server-0.92-audio-amd64.tar.gz` / `Zephyr-HiFi-Kit-server-0.92-audio-arm64.tar.gz` |
+| Windows amd64 伺服器端 | `Zephyr-HiFi-Kit-server-0.92-windows-amd64.zip` |
+| Linux 管理版終端 deb | `Zephyr-HiFi-Kit-terminal-0.92-linux-amd64.deb` / `Zephyr-HiFi-Kit-terminal-0.92-linux-arm64.deb` / `Zephyr-HiFi-Kit-terminal-0.92-linux-armhf.deb` |
+| Linux 管理版終端合集 | `Zephyr-HiFi-Kit-terminal-0.92-linux.tar.gz` |
+| Linux 音訊終端包 | `Zephyr-HiFi-Kit-terminal-0.92-audio-amd64.tar.gz` / `Zephyr-HiFi-Kit-terminal-0.92-audio-arm64.tar.gz` / `Zephyr-HiFi-Kit-terminal-0.92-audio-armhf.tar.gz` |
+| Android 終端 | `Zephyr-HiFi-Kit-terminal-0.92.apk` |
+| 智慧代理插件（MCP） | `Zephyr-HiFi-Kit-mcp-plugin-0.92-windows-amd64.zip` / `-linux-amd64.zip` / `-linux-arm64.zip` |
+| 容器映像 | `ghcr.io/eyebright/zephyr-hifi-kit-server:0.92` |
 
-對外產品名稱統一為 Zephyr HiFi Kit，**內部的 `hifihub` 服務名、路徑、環境變數與 API 維持相容**。終端 deb 的 `Package:` 欄位仍是 `hifihub-agent`；`/dl/` 下管理包使用 `hifihub-agent_0.91_<arch>.deb`，音訊包使用 `hifihub-agent_0.91_<arch>_audio.deb`。不要只為了配合新名字去改現有設定。
+對外產品名稱統一為 Zephyr HiFi Kit，**內部的 `hifihub` 服務名、路徑、環境變數與 API 維持相容**。終端 deb 的 `Package:` 欄位仍是 `hifihub-agent`；`/dl/` 下管理包使用 `hifihub-agent_0.92_<arch>.deb`，音訊包使用 `hifihub-agent_0.92_<arch>_audio.deb`。不要只為了配合新名字去改現有設定。
 
-智慧代理插件與伺服器端同版本發布：解壓縮 `Zephyr-HiFi-Kit-mcp-plugin-0.91-<平台>.zip`，把裡面的 `hifihub-player` 目錄放進智慧代理的插件目錄即可；包內的 `.mcp.json` 已依平台指向對應的 `bin/hifihub-mcp`。預設連線 `http://127.0.0.1:8080` 並自動取得管理工作階段；遠端部署要自行設定 `HIFIHUB_BASE_URL` 與 `HIFIHUB_SESSION_COOKIE`。詳見[插件說明](plugins/hifihub-player/README.md)。
+智慧代理插件與伺服器端同版本發布：解壓縮 `Zephyr-HiFi-Kit-mcp-plugin-0.92-<平台>.zip`，把裡面的 `hifihub-player` 目錄放進智慧代理的插件目錄即可；包內的 `.mcp.json` 已依平台指向對應的 `bin/hifihub-mcp`。預設連線 `http://127.0.0.1:8080` 並自動取得管理工作階段；遠端部署要自行設定 `HIFIHUB_BASE_URL` 與 `HIFIHUB_SESSION_COOKIE`。詳見[插件說明](plugins/hifihub-player/README.md)。
 
 ## 快速開始
 
@@ -76,8 +73,8 @@ Zephyr HiFi Kit 把音樂檔案、曲庫與本機或網路播放設備接在一�
 解開 ZIP，在 PowerShell 中進入解壓後的同名目錄：
 
 ```powershell
-Expand-Archive -LiteralPath .\Zephyr-HiFi-Kit-server-0.91-windows-amd64.zip -DestinationPath .
-Set-Location .\Zephyr-HiFi-Kit-server-0.91-windows-amd64
+Expand-Archive -LiteralPath .\Zephyr-HiFi-Kit-server-0.92-windows-amd64.zip -DestinationPath .
+Set-Location .\Zephyr-HiFi-Kit-server-0.92-windows-amd64
 .\start.ps1
 ```
 
@@ -94,8 +91,8 @@ Windows 發行組合裡的 `dist/` 是管理版終端分發包。要真的用 Li
 ```sh
 sudo apt-get update
 sudo apt-get install -y gnupg
-tar -xzf Zephyr-HiFi-Kit-server-0.91.tar.gz
-cd Zephyr-HiFi-Kit-server-0.91/server
+tar -xzf Zephyr-HiFi-Kit-server-0.92.tar.gz
+cd Zephyr-HiFi-Kit-server-0.92/server
 sudo ./install.sh
 curl -fsS http://127.0.0.1:8080/api/v1/health
 ```
@@ -120,7 +117,7 @@ curl -fsS http://127.0.0.1:8080/api/v1/health
 
 ## 升級與安全
 
-- **從 0.4.3 升到 0.91 必須手動安裝一次**：舊的自動更新器把先前的資產名稱硬碼在裡面，新版本沒法修正舊程序裡的資產選擇。
+- **從 0.4.3 升到 0.92 必須手動安裝一次**：舊的自動更新器把先前的資產名稱硬碼在裡面，新版本沒法修正舊程序裡的資產選擇。
 - Windows 用「停止程序 → 完整備份資料與設定 → 替換程式與分發包 → 保留原資料目錄啟動」的手動方式，不承諾自我更新。容器則換映像、保留資料磁碟區。
 - Linux 的自我更新與終端版本收斂會受啟用狀態、發布資產、驗證結果、執行權限與播放門控影響，不保證每種安裝環境都能無需人工介入完成升級。
 - 正式環境請維持 `HIFIHUB_SIGNATURE_MODE=enforce`；需要簽名驗證時安裝 GPG 並匯入可信公鑰。簽發私鑰留在離線或受控的簽名主機；發布套件裡不應有私鑰、密碼或私人曲庫。使用者自行上傳的本機套件不必自帶簽名：缺少 detached 簽名時，伺服器端會用本機金鑰代簽，入庫前再驗一次；可用 `HIFIHUB_SIGNING_KEY` 固定簽發金鑰。
@@ -133,7 +130,7 @@ curl -fsS http://127.0.0.1:8080/api/v1/health
 使用符合 `go.mod` 需求的 Go 工具鏈（目前宣告 `go 1.27.4`）。在倉庫根目錄執行：
 
 ```sh
-VERSION=0.91 sh scripts/build-release.sh
+VERSION=0.92 sh scripts/build-release.sh
 go test ./...
 go -C agent test ./...
 node --test internal/web/*.test.cjs
@@ -145,7 +142,7 @@ Linux 音訊建置另外需要 CGO 與 libFLAC/ALSA 開發函式庫；Android �
 
 本專案以 **GNU Affero General Public License v3.0** 發布，完整條文見 [LICENSE](LICENSE)。AGPL-3.0 允許商用與再散布，但把「透過網路提供服務」也視為散布：只要你對外提供修改後的版本（例如讓使用者透過網路使用播放控制台或 API），就必須同時提供對應的完整原始碼，並保留版權聲明與本授權條款。
 
-版本分界：0.91 起本倉庫使用 AGPL-3.0；v0.90 及更早的發布資產仍適用當時的條款（0.88–0.89 為 PolyForm Noncommercial 1.0.0，0.87 及更早為 MIT），既已取得之副本不因這次變更而改適用條款。
+版本分界：0.92 起本倉庫使用 AGPL-3.0；v0.90 及更早的發布資產仍適用當時的條款（0.88–0.89 為 PolyForm Noncommercial 1.0.0，0.87 及更早為 MIT），既已取得之副本不因這次變更而改適用條款。
 
 ## 相關文件
 

@@ -9,6 +9,37 @@ Newest first; version numbers match Git tags and GitHub Releases.
 - 三段号标签（`v0.87.1`、`v0.87.2` …）= 安卓热修：只重建并发布 `Zephyr-HiFi-Kit-terminal-<版本>.apk`，服务端与终端沿用上一完整版；打标签前须把该版本同时写入 `agent/internal/androidcore/core.go` 与 `android/app/build.gradle.kts`，CI 会校验；发布后把 `docs/index.html`、`docs/zh.html` 的 APK 下载行改到新补丁号。安卓条目以 `## 0.87.1 — 安卓 …` 形式追加在本文件顶部。
 - 智能体播放插件（`plugins/hifihub-player`）随完整发布分发：`Zephyr-HiFi-Kit-mcp-plugin-<版本>-{windows-amd64,linux-amd64,linux-arm64}.zip`，插件自身保持独立 0.1.x 版本。
 
+## 0.92 — 2026-12-06
+
+**中文**
+
+- **定时增量扫描**：服务端按固定间隔（默认 30 分钟）对已挂载音乐源跑与设置页「更新扫描」相同的增量流程，新拷入的专辑无需再手动触发。它与手动扫描共用同一个扫描槽；到点时槽被占用，本轮只记一条 `定时增量扫描跳过：已有扫描进行中` 并等下一轮，不排队、不堵锁，本轮结束后才重新计时。
+- **扫描容错**：当前读不到的文件本轮记为「延后」并保留旧索引，下一轮重试，不再因为一个正在拷贝的文件让整轮扫描失败；一轮内全部文件都被延后时不写索引并报错；扫描失败会清掉自己的续扫游标，避免坏游标反复阻塞续扫。
+- **设置页开关与间隔**：音乐文件夹新增「自动增量扫描」卡片，可开关扫描并设间隔（1 至 43200 分钟），仅管理员可读写。保存后调度立即按新值计时、无需重启；关闭时正在跑的一轮中止且不改已有索引；「恢复启动配置」把两个字段交还环境变量。`HIFIHUB_AUTO_SCAN`（默认 `true`）与 `HIFIHUB_AUTO_SCAN_INTERVAL`（默认 `30m`）只作为启动默认值，设置页保存过的字段以 `library.autoscan.v1` 为准，未编辑的字段继续跟随环境变量。
+- **组件版本删除**：新增 `DELETE /api/v1/apps/{id}/versions/{ver}/{arch}`，同时移除构件与签名文件；仍被已发布 BOM 或终端安装记录引用时返回 409 `apps_version_in_use` 并列出引用方，必须先解除引用。组件库、版本表与 BOM 表对没有管理员会话的访客不再显示任何写操作。
+- **控制台整理**：第三方 APT 安装源从软件包页的独立卡片改为组件库标题栏「添加组件」旁的并列入口；新建组件时可填写 APT 包名，按已配置源的发行版代号登记一条 distro 版本记录，未配置时回落到 Debian 官方代号 `bookworm · trixie · bullseye`。
+- **设置**：音乐数据概况回到「备份与维护」分区顶部，不再单独占用一个区块与锚点。
+- **启动窗口修正**：开机续扫先占用扫描槽，定时扫描在同一窗口走「跳过并记日志」而不是在扫描锁上排队等续扫结束；`SetAutoScanDefaults` 不再提前唤醒调度器，首个定时扫描遵守 2 分钟启动延迟；续扫结束后按 `last_scan` 判定，不会紧接着重扫同一目录。
+- **统一发布**：服务端、Linux Agent、安卓核心与 APK、构建脚本、CI、容器镜像、MCP 插件及官网下载入口统一为 0.92。
+
+**English**
+
+- **Scheduled incremental scan**: every mounted music source is re-walked on a fixed interval (30 minutes by default) through the same update-mode flow as 更新扫描, so a copied-in album indexes itself. It shares the single scan slot with manual scans: a due pass that finds the slot busy logs `定时增量扫描跳过：已有扫描进行中`, waits for the next round instead of queueing, and only restarts its timer once the round returns.
+- **Scan tolerance**: a file that cannot be read right now is deferred and keeps its old rows for the next pass, so one file being copied no longer fails the whole walk; a round that defers every file writes nothing and reports an error; a failed round clears its own resume cursor so a bad cursor cannot block the next resume.
+- **Switch and interval in settings**: the 自动增量扫描 card under 音乐文件夹 toggles the scan and sets the interval (1–43200 minutes), administrator-only. A save takes effect without a restart, turning it off aborts the pass in flight without touching existing rows, and 恢复启动配置 hands both fields back to the environment. `HIFIHUB_AUTO_SCAN` (default `true`) and `HIFIHUB_AUTO_SCAN_INTERVAL` (default `30m`) are startup defaults only; a field saved in the settings page is served from `library.autoscan.v1` and unedited fields keep following the environment.
+- **Catalog version deletion**: `DELETE /api/v1/apps/{id}/versions/{ver}/{arch}` removes the package and its signature; when a published BOM or a terminal install record still references the version the server answers 409 `apps_version_in_use` and names the references, which have to be detached first. The catalog, version table and BOM table show no write control to visitors without an administrator session.
+- **Console tidy-up**: third-party APT sources leave their own card on the packages page for a sibling button beside 添加组件 in the catalog header; the create form can register a distro-APT version from a package name plus the codenames of the configured sources, falling back to the Debian codenames `bookworm · trixie · bullseye`.
+- **Settings**: 音乐数据概况 returns to the top of 备份与维护 instead of owning a separate block and anchor.
+- **Boot-window fix**: the interrupted-scan resume claims the scan slot first, so a scheduled pass in that window logs a skip instead of queueing on the scan lock behind the resume; `SetAutoScanDefaults` no longer wakes the scheduler early, so the first scheduled pass honours its 2-minute start delay; and because the resume stamps `last_scan`, the source is not walked again right after it.
+- **Unified release**: server, Linux agent, Android core and APK, build scripts, CI, container images, MCP plugin and website downloads all use 0.92.
+
+### 推荐与升级注意事项 / Upgrade notes
+
+- **从 0.91 升级到 0.92 只需替换二进制**：数据库结构未变，新增的扫描设置写入既有的服务端状态表（`server_state` 的 `library.autoscan.v1`），`settings-admin.json`、曲库索引与播放授权文件都不需要迁移。回滚 = 把 0.91 的可执行文件放回原位并重启；0.92 保存过的扫描设置 0.91 不识别，回滚后按环境变量默认值扫描。
+- **定时扫描会占用扫描槽**：定时 pass 与手动扫描、开机续扫互斥。看到 `定时增量扫描跳过：已有扫描进行中` 属于预期，不是错误；扫描进行中在设置页再点「更新扫描」同样会被跳过。
+- **拷贝大目录时**：未完成的文件本轮延后、下一轮再试，索引可能出现「文件已在目录但曲目未出现」的短暂窗口，属预期；日志中的 `deferred` 计数即本轮延后的文件数。
+- Moving from 0.91 is a binary swap: the schema is unchanged, the new scan settings live in the existing `server_state` table (`library.autoscan.v1`), and `settings-admin.json`, the library index and play grants need no migration. Rollback is putting the 0.91 executable back; scan settings saved by 0.92 are not understood by 0.91, which then follows the environment defaults. A scheduled pass shares the scan slot with manual scans and the boot resume — seeing `定时增量扫描跳过：已有扫描进行中` is expected, not an error. While a large folder is being copied, unfinished files are deferred to the next round, so a track may exist on disk a little before it appears in the library; the `deferred` counter in the progress payload reports how many files waited.
+
 ## 0.91 — 2026-12-05
 
 **中文**

@@ -1,12 +1,12 @@
 # Zephyr HiFi Kit · 和风HiFi音乐播放套件
 
-**版本 / Version: 0.91 · Git tag: `v0.91`**
+**版本 / Version: 0.92 · Git tag: `v0.92`**
 
 面向本地音乐库与网络播放终端的音乐播放及管理套件，提供内嵌 Web 控制台、音乐源管理、曲库浏览、Windows 服务端本机音频输出和 ZAT 音频推送。服务端支持 Linux 与 Windows；实际播放能力取决于解码后端、终端音频构建及设备。
 
 A music playback and management kit for local libraries and network terminals, with an embedded web console, source management, library browsing, local Windows server audio output and ZAT streaming. Servers run on Linux and Windows; playback capabilities depend on the decoder, terminal build and audio device.
 
-0.91 highlights: the playback-device page is one topology view instead of two stacked lists — server in the middle, terminals as cards, outputs underneath, with a persistent 拓扑 / 列表 switch that remembers the choice and a vertical tree with bottom sheets under 720px; the whole map now arrives in one `GET /api/v1/topology` call; pending terminals, authorized controllers and idle links are finally visible, and a terminal can announce itself for enrollment with the admin confirming its fingerprint; concurrent play requests on one terminal are serialized, so two sessions can no longer pile into the same DAC. 0.91 更新：「播放设备」页收敛为单一拓扑视图（服务端居中、终端为卡片、输出挂在卡片下，拓扑/列表切换常驻并记住选择，窄屏为纵向树 + 底部面板）；整张图改由 `GET /api/v1/topology` 一次读取；待确认终端、授权控制器与空闲链路上图，终端可自我申报入网、由管理员核对指纹后添加；同一终端的并发播放请求串行化，不再把两路 PCM 叠进同一个 DAC。0.89 引入的终端零配置发现、ZAT TLS 与 SPKI 指纹 pin、铺满视口的控制台与 `e2e/` Playwright 回归，以及局域网默认可达、只读“服务端访问方式”区块与 `hifihub-server admin` 控制套接字延续不变。许可证变更：本仓库自当前提交起采用 **GNU AGPL-3.0**，0.91 是第一个按此协议发布的版本；v0.90 及更早的产物仍按其发布时的协议（0.88–0.89 为 PolyForm Noncommercial 1.0.0，0.87 及更早为 MIT）。This repository now carries GNU AGPL-3.0 in place of PolyForm Noncommercial 1.0.0; 0.91 is the first release published under it, while v0.90 and earlier artifacts keep the terms they were published under.
+0.92 highlights: the server re-walks mounted music sources on a timer (30 minutes by default), so a copied-in album indexes itself; the switch and interval live in settings and apply without a restart, and files mid-copy are deferred instead of failing the whole round. The catalog can delete a wrong build once no published BOM or terminal install record references it, read-only visitors see no write controls, and the APT source manager moves beside 添加组件. The boot resume now owns the scan slot, so a scheduled pass in that window skips instead of queueing a second walk. 0.92 更新：服务端按固定间隔（默认 30 分钟）自动为已挂载音乐源补扫增量，新拷入的专辑无需手动触发；设置页可开关并调整间隔、保存即生效，拷贝中的文件本轮延后而不是让整轮失败。组件库可删除错误版本（仍被已发布 BOM 或终端安装记录引用时拒绝），只读访客看不到写操作，APT 安装源移到「添加组件」旁。开机续扫占用扫描槽，定时扫描在同一窗口跳过而不是排队重扫。许可证自 0.91 起为 **GNU AGPL-3.0**；v0.90 及更早的产物仍按其发布时的协议（0.88–0.89 为 PolyForm Noncommercial 1.0.0，0.87 及更早为 MIT）。
 
 ## 选择语言 / Choose a language
 
