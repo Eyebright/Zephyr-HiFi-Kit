@@ -260,6 +260,17 @@ func main() {
 	}
 	// Recover saved music sources after a reboot (Windows loses its SMB session).
 	go reconnectSources(ctx, lib)
+	// Incremental rescan of the configured music folders: the same update-mode
+	// walk the settings page triggers by hand, so a copied-in album indexes itself
+	// instead of waiting for an operator. The environment supplies the startup
+	// default and a value saved in the settings page overrides it per field, hot,
+	// without a restart. It shares the single scan slot with manual scans and the
+	// resume above, and re-arms only after a pass finishes.
+	lib.SetAutoScanDefaults(library.AutoScanOptions{
+		Enabled:  cfg.LibraryAutoScan,
+		Interval: cfg.LibraryScanInterval,
+	})
+	go lib.AutoScanLoop(ctx)
 
 	if agentDiscovery != nil {
 		go agentDiscovery.Run(ctx, func(p discovery.Pending) bool {

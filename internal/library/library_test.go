@@ -674,7 +674,10 @@ func TestScanPreservesIdentityAndFirstAddedTime(t *testing.T) {
 }
 
 func TestScanFailurePreservesCatalog(t *testing.T) {
-	for _, mode := range []string{"missing root", "canceled", "probe permission failure", "insert failure", "statistics failure"} {
+	// An unreadable audio file is no longer in this list: it is deferred and
+	// retried on the next scan (see TestScanDefersUnreadableFile) instead of
+	// failing a walk that can take tens of minutes over a NAS.
+	for _, mode := range []string{"missing root", "canceled", "insert failure", "statistics failure"} {
 		t.Run(mode, func(t *testing.T) {
 			s, st := newService(t, &fakeRunner{}, t.TempDir())
 			target := t.TempDir()
@@ -701,16 +704,6 @@ func TestScanFailurePreservesCatalog(t *testing.T) {
 				var cancel context.CancelFunc
 				ctx, cancel = context.WithCancel(ctx)
 				cancel()
-			case "probe permission failure":
-				p := filepath.Join(target, "b.wav")
-				if err := os.Chmod(p, 0); err != nil {
-					t.Skipf("cannot deny file reads: %v", err)
-				}
-				t.Cleanup(func() { _ = os.Chmod(p, 0o600) })
-				if f, err := os.Open(p); err == nil {
-					f.Close()
-					t.Skip("host permits reads despite chmod (Windows or privileged user)")
-				}
 			case "insert failure":
 				if _, err := st.DB.Exec(`CREATE TRIGGER fail_rescan BEFORE INSERT ON tracks
 					WHEN NEW.rel_path='b.wav' BEGIN SELECT RAISE(ABORT, 'test insertion failure'); END`); err != nil {
@@ -872,6 +865,31 @@ func TestSMBScanCheckFailurePreservesCatalog(t *testing.T) {
 				return "", nil
 			}
 			result, err := s.ScanChanges(ctx, m.ID, false)
+			if mode == "file removed after scan" {
+				// A file that vanished right after the walk no longer fails the
+				// scan; it is deferred. What must not happen is the stale row being
+				// deleted by a walk that raced the removal, or its identity changing:
+				// the next pass sees the file gone and drops it as usual.
+				if err != nil || result.Deferred != 1 {
+					t.Fatalf("vanished file must defer, not fail: %+v %v", result, err)
+				}
+				if checks != 2 {
+					t.Fatalf("check calls = %d, want 2", checks)
+				}
+				var gone Track
+				for _, tr := range before.Tracks {
+					if tr.RelPath == "song.wav" {
+						gone = tr
+					}
+				}
+				if gone.ID == "" {
+					t.Fatal("fixture lost song.wav")
+				}
+				if kept, kerr := s.GetTrack(gone.ID); kerr != nil || kept.RelPath != "song.wav" {
+					t.Fatalf("deferred scan deleted the vanished row: %+v %v", kept, kerr)
+				}
+				return
+			}
 			if err == nil || result != (ScanResult{}) {
 				t.Fatalf("failed scan returned partial success: %+v %v", result, err)
 			}

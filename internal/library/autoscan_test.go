@@ -1,0 +1,410 @@
+package library
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"hifihub/server/internal/media"
+	"hifihub/server/internal/mount"
+)
+
+func newAutoScanner(s *Service, o AutoScanOptions) *autoScanner {
+	return &autoScanner{s: s, opts: o.normalized(), retrySoon: map[string]bool{}}
+}
+
+func mountScanResult(t *testing.T, s *Service, id string) ScanResult {
+	t.Helper()
+	m, err := s.GetMount(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m.ScanResult
+}
+
+func TestAutoScanPassScansDueSourcesIncrementally(t *testing.T) {
+	s, _ := newService(t, &fakeRunner{}, t.TempDir())
+	dirA, dirB := t.TempDir(), t.TempDir()
+	buildWAV(t, filepath.Join(dirA, "a.wav"))
+	buildWAV(t, filepath.Join(dirB, "b.wav"))
+	a := addMountedLocalSource(t, s, dirA)
+	b := addMountedLocalSource(t, s, dirB)
+	scanner := newAutoScanner(s, AutoScanOptions{Enabled: true, Interval: time.Hour})
+	if scanner.pass(context.Background()) {
+		t.Fatal("clean pass must not request a retry")
+	}
+	for _, m := range []Mount{a, b} {
+		if got := mountScanResult(t, s, m.ID); got != (ScanResult{Count: 1, Added: 1}) {
+			t.Fatalf("auto scan of %s: %+v", m.ID, got)
+		}
+	}
+	first := sourceTracksByPath(t, s, a.ID)["a.wav"]
+	if first.ID == "" {
+		t.Fatalf("auto scan indexed nothing: %+v", first)
+	}
+	// A source scanned moments ago is not due again: the manual scan the operator
+	// just pressed must not be doubled by the scheduler.
+	if scanner.pass(context.Background()); mountScanResult(t, s, a.ID) != (ScanResult{Count: 1, Added: 1}) {
+		t.Fatalf("undue source rescanned: %+v", mountScanResult(t, s, a.ID))
+	}
+	// Once due, the walk runs but re-probes nothing: the stored mtime and size still
+	// match, so the row keeps its identity and the counters say "unchanged".
+	scanner.opts.Interval = time.Nanosecond
+	if scanner.pass(context.Background()) {
+		t.Fatal("clean pass must not request a retry")
+	}
+	if got := mountScanResult(t, s, a.ID); got != (ScanResult{Count: 1, Unchanged: 1}) {
+		t.Fatalf("unchanged file was not skipped: %+v", got)
+	}
+	after := sourceTracksByPath(t, s, a.ID)["a.wav"]
+	if after.ID != first.ID || after.AddedAt != first.AddedAt {
+		t.Fatalf("incremental pass recreated the track: %+v then %+v", first, after)
+	}
+	// Newly copied files are picked up by the next due pass.
+	buildWAV(t, filepath.Join(dirA, "new.wav"))
+	if scanner.pass(context.Background()) {
+		t.Fatal("clean pass must not request a retry")
+	}
+	if got := mountScanResult(t, s, a.ID); got != (ScanResult{Count: 2, Added: 1, Unchanged: 1}) {
+		t.Fatalf("new file missed by auto scan: %+v", got)
+	}
+	if p, err := s.PlaybackPath(sourceTracksByPath(t, s, a.ID)["new.wav"].ID); err != nil || !strings.HasSuffix(p, "new.wav") {
+		t.Fatalf("auto-indexed file not playable: %s %v", p, err)
+	}
+}
+
+func TestAutoScanSkipsBusySlotWithoutQueueing(t *testing.T) {
+	s, _ := newService(t, &fakeRunner{}, t.TempDir())
+	dir := t.TempDir()
+	buildWAV(t, filepath.Join(dir, "a.wav"))
+	m := addMountedLocalSource(t, s, dir)
+	// A manual scan (or the boot resume) already owns the single scan slot.
+	if !s.MarkScanStarted("mnt-manual") {
+		t.Fatal("could not claim the scan slot")
+	}
+	scanner := newAutoScanner(s, AutoScanOptions{Enabled: true, Interval: time.Nanosecond})
+	if scanner.pass(context.Background()) {
+		t.Fatal("busy pass must not request a retry")
+	}
+	if tracks, err := s.ListTracks(m.ID); err != nil || len(tracks) != 0 {
+		t.Fatalf("auto scan started while another scan was running: %+v %v", tracks, err)
+	}
+	if got := mountScanResult(t, s, m.ID); got != (ScanResult{}) {
+		t.Fatalf("auto scan overwrote the running scan: %+v", got)
+	}
+	if p := s.ScanProgress(); !p.Running || p.MountID != "mnt-manual" {
+		t.Fatalf("auto scan clobbered the live progress of the manual scan: %+v", p)
+	}
+	// The skipped trigger is gone, not queued: once the slot frees, the regular
+	// schedule picks the source up on its next pass.
+	s.progUpdate(func(p *ScanProgress) { p.Running = false })
+	if scanner.pass(context.Background()) {
+		t.Fatal("clean pass must not request a retry")
+	}
+	if got := mountScanResult(t, s, m.ID); got != (ScanResult{Count: 1, Added: 1}) {
+		t.Fatalf("source not scanned after the slot freed: %+v", got)
+	}
+}
+
+func TestAutoScanIgnoresSourcesThatAreNotMounted(t *testing.T) {
+	s, _ := newService(t, &fakeRunner{}, t.TempDir())
+	dir := t.TempDir()
+	buildWAV(t, filepath.Join(dir, "a.wav"))
+	m, err := s.AddMount(AddMountRequest{Kind: "local", Path: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	scanner := newAutoScanner(s, AutoScanOptions{Enabled: true, Interval: time.Nanosecond})
+	if scanner.pass(context.Background()) {
+		t.Fatal("unmounted source must not request a retry")
+	}
+	if got := mountScanResult(t, s, m.ID); got != (ScanResult{}) {
+		t.Fatalf("unmounted source was scanned: %+v", got)
+	}
+	// A mounted source that is archived mid-schedule stops being walked too, and any
+	// pending fast retry for it is dropped instead of leaking.
+	if _, err := s.Mount(context.Background(), m.ID); err != nil {
+		t.Fatal(err)
+	}
+	scanner.retrySoon[m.ID] = true
+	if _, err := s.ArchiveMount(context.Background(), m.ID); err != nil {
+		t.Fatal(err)
+	}
+	if scanner.pass(context.Background()) {
+		t.Fatal("archived source must not request a retry")
+	}
+	if scanner.retrySoon[m.ID] {
+		t.Fatal("retry flag survived archiving the source")
+	}
+}
+
+func TestAutoScanRetriesDeferredSourceBeforeTheNextInterval(t *testing.T) {
+	s, _ := newService(t, &fakeRunner{}, t.TempDir())
+	dir := t.TempDir()
+	buildWAV(t, filepath.Join(dir, "done.wav"))
+	buildWAV(t, filepath.Join(dir, "copying.wav"))
+	m := addMountedLocalSource(t, s, dir)
+	orig := scanProbe
+	t.Cleanup(func() { scanProbe = orig })
+	scanProbe = func(p string) (media.ProbeResult, error) {
+		if strings.HasSuffix(p, "copying.wav") {
+			return media.ProbeResult{}, &os.PathError{Op: "open", Path: p, Err: os.ErrPermission}
+		}
+		return orig(p)
+	}
+	scanner := newAutoScanner(s, AutoScanOptions{Enabled: true, Interval: time.Nanosecond})
+	if !scanner.pass(context.Background()) {
+		t.Fatal("a pass that deferred a file must ask for the short retry")
+	}
+	if got := mountScanResult(t, s, m.ID); got.Deferred != 1 || got.Added != 1 {
+		t.Fatalf("copy in flight not reported: %+v", got)
+	}
+	// The copy finished, and the source is nowhere near due: the retry flag is what
+	// brings it back instead of waiting a whole interval for the half-written row.
+	scanProbe = orig
+	scanner.opts.Interval = time.Hour
+	if scanner.pass(context.Background()) {
+		t.Fatal("retry pass was clean")
+	}
+	tracks := sourceTracksByPath(t, s, m.ID)
+	if len(tracks) != 2 {
+		t.Fatalf("deferred file not retried: %+v", tracks)
+	}
+	if _, ok := tracks["copying.wav"]; !ok {
+		t.Fatalf("deferred file missing after retry: %+v", tracks)
+	}
+	if scanner.pass(context.Background()) {
+		t.Fatal("clean pass must not keep asking for a retry")
+	}
+}
+
+func TestAutoScanLoopRunsAndStopsOnCancel(t *testing.T) {
+	s, _ := newService(t, &fakeRunner{}, t.TempDir())
+	dir := t.TempDir()
+	m := addMountedLocalSource(t, s, dir)
+	s.SetAutoScanDefaults(AutoScanOptions{Enabled: true, Interval: 10 * time.Millisecond,
+		DriftDelay: time.Millisecond, StartDelay: time.Millisecond})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		s.AutoScanLoop(ctx)
+		close(done)
+	}()
+	// The loop re-arms after each pass, so a file copied in later is indexed without
+	// anybody pressing the scan button.
+	buildWAV(t, filepath.Join(dir, "dropped.wav"))
+	if !waitForTrack(t, s, m.ID, "dropped.wav", 5*time.Second) {
+		t.Fatal("auto scan loop never indexed the new file")
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("auto scan loop ignored cancellation")
+	}
+}
+
+func TestAutoScanLoopParksWhileDisabledAndResumesWithoutRestart(t *testing.T) {
+	s, _ := newService(t, &fakeRunner{}, t.TempDir())
+	dir := t.TempDir()
+	m := addMountedLocalSource(t, s, dir)
+	s.SetAutoScanDefaults(AutoScanOptions{Enabled: false, Interval: 10 * time.Millisecond,
+		DriftDelay: time.Millisecond, StartDelay: time.Millisecond})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		s.AutoScanLoop(ctx)
+		close(done)
+	}()
+	buildWAV(t, filepath.Join(dir, "dropped.wav"))
+	time.Sleep(200 * time.Millisecond)
+	if len(sourceTracksByPath(t, s, m.ID)) != 0 {
+		t.Fatal("disabled auto scan indexed anyway")
+	}
+	// Turning it on in the settings page wakes the parked loop: no restart, and no
+	// waiting for a StartDelay that only belongs to boot.
+	if _, err := s.UpdateAutoScan(autoScanBool(true), nil); err != nil {
+		t.Fatal(err)
+	}
+	if !waitForTrack(t, s, m.ID, "dropped.wav", 5*time.Second) {
+		t.Fatal("enabling the stored setting did not start scanning")
+	}
+}
+
+func TestAutoScanDisableAbortsTheRunningPass(t *testing.T) {
+	s, _ := newService(t, &fakeRunner{}, t.TempDir())
+	dir := t.TempDir()
+	buildWAV(t, filepath.Join(dir, "a.wav"))
+	addMountedLocalSource(t, s, dir)
+	var aborted int32
+	s.setAutoScanAbort(func() { atomic.AddInt32(&aborted, 1) })
+	if _, err := s.UpdateAutoScan(autoScanBool(false), nil); err != nil {
+		t.Fatal(err)
+	}
+	if atomic.LoadInt32(&aborted) != 1 {
+		t.Fatalf("turning the scan off did not stop the in-flight pass: %d", aborted)
+	}
+	// Turning it back on must not abort anything: no pass is registered.
+	s.UpdateAutoScan(autoScanBool(true), nil)
+	if atomic.LoadInt32(&aborted) != 1 {
+		t.Fatalf("enabling the scan called a stale abort: %d", aborted)
+	}
+}
+
+func TestAutoScanSettingsPrecedenceAndPersistence(t *testing.T) {
+	s, st := newService(t, &fakeRunner{}, t.TempDir())
+	s.SetAutoScanDefaults(AutoScanOptions{Enabled: true, Interval: 20 * time.Minute})
+	if got, err := s.GetAutoScan(); err != nil || got != (AutoScanState{Enabled: true, IntervalMinutes: 20, Source: "config"}) {
+		t.Fatalf("unset settings must follow the environment: %+v %v", got, err)
+	}
+	// Saving only the interval leaves the switch following the environment.
+	got, err := s.UpdateAutoScan(nil, autoScanInt(45))
+	if err != nil || got != (AutoScanState{Enabled: true, IntervalMinutes: 45, Source: "settings"}) {
+		t.Fatalf("interval save: %+v %v", got, err)
+	}
+	var stored string
+	if err := st.DB.QueryRow(`SELECT value FROM server_state WHERE key='library.autoscan.v1'`).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if stored != `{"interval_minutes":45}` {
+		t.Fatalf("only the edited field must persist: %s", stored)
+	}
+	// A field nobody edited keeps following the environment; the saved one does not.
+	s.SetAutoScanDefaults(AutoScanOptions{Enabled: false, Interval: 120 * time.Minute})
+	if got, err := s.GetAutoScan(); err != nil || got.Enabled || got.IntervalMinutes != 45 || got.Source != "settings" {
+		t.Fatalf("saved interval followed the environment: %+v %v", got, err)
+	}
+	// A service built from the same database (a restart) reads the stored field back.
+	other := New(st, mount.NewManager(&fakeRunner{}, t.TempDir()), t.TempDir(), "")
+	other.SetAutoScanDefaults(AutoScanOptions{Enabled: false, Interval: 120 * time.Minute})
+	if got, err := other.GetAutoScan(); err != nil || got.Enabled || got.IntervalMinutes != 45 || got.Source != "settings" {
+		t.Fatalf("stored setting lost across a restart: %+v %v", got, err)
+	}
+	// Switching off persists beside the interval; both then come from the console.
+	if got, err := s.UpdateAutoScan(autoScanBool(false), nil); err != nil || got != (AutoScanState{Enabled: false, IntervalMinutes: 45, Source: "settings"}) {
+		t.Fatalf("switch save: %+v %v", got, err)
+	}
+	// Invalid intervals are rejected without touching what is stored.
+	for _, minutes := range []int{0, -1, MaxAutoScanMinutes + 1, 1 << 30} {
+		if _, err := s.UpdateAutoScan(autoScanBool(true), &minutes); !errors.Is(err, ErrAutoScanInterval) {
+			t.Fatalf("interval %d accepted: %v", minutes, err)
+		}
+	}
+	if _, err := s.UpdateAutoScan(nil, nil); err == nil {
+		t.Fatal("an empty update was accepted")
+	}
+	if got, err := s.GetAutoScan(); err != nil || got.Enabled || got.IntervalMinutes != 45 || got.Source != "settings" {
+		t.Fatalf("rejected update changed the stored setting: %+v %v", got, err)
+	}
+	// Turning the switch back on is possible without re-saving the interval, and a
+	// stored switch keeps beating the environment afterwards.
+	if got, err := s.UpdateAutoScan(autoScanBool(true), nil); err != nil || !got.Enabled || got.IntervalMinutes != 45 {
+		t.Fatalf("switch restore: %+v %v", got, err)
+	}
+	// A corrupt row must not silently fall back to the environment.
+	if _, err := st.DB.Exec(`UPDATE server_state SET value='{"enabled":"yes"}' WHERE key='library.autoscan.v1'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.GetAutoScan(); err == nil {
+		t.Fatal("corrupt stored setting was accepted")
+	}
+}
+
+func TestAutoScanSavedIntervalTakesEffectWithoutRestart(t *testing.T) {
+	s, _ := newService(t, &fakeRunner{}, t.TempDir())
+	dir := t.TempDir()
+	m := addMountedLocalSource(t, s, dir)
+	// The environment starts the scheduler on a fast cycle; the operator then saves
+	// a calm one, and the loop must stop re-walking the source immediately.
+	s.SetAutoScanDefaults(AutoScanOptions{Enabled: true, Interval: 10 * time.Millisecond,
+		DriftDelay: time.Millisecond, StartDelay: time.Millisecond})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go s.AutoScanLoop(ctx)
+	buildWAV(t, filepath.Join(dir, "first.wav"))
+	if !waitForTrack(t, s, m.ID, "first.wav", 5*time.Second) {
+		t.Fatal("the startup interval never scanned")
+	}
+	if _, err := s.UpdateAutoScan(nil, autoScanInt(60)); err != nil {
+		t.Fatal(err)
+	}
+	buildWAV(t, filepath.Join(dir, "second.wav"))
+	time.Sleep(300 * time.Millisecond)
+	if _, ok := sourceTracksByPath(t, s, m.ID)["second.wav"]; ok {
+		t.Fatal("the loop kept scanning on the old interval after the save")
+	}
+	// Handing the value back to the process configuration re-arms the fast cycle, and
+	// the file that arrived during the calm window is indexed without a restart. The
+	// reported minutes are rounded up, so a sub-minute test cycle reads back as 1.
+	if got, err := s.ResetAutoScan(); err != nil || got != (AutoScanState{Enabled: true, IntervalMinutes: 1, Source: "config"}) {
+		t.Fatalf("reset: %+v %v", got, err)
+	}
+	if !waitForTrack(t, s, m.ID, "second.wav", 5*time.Second) {
+		t.Fatal("reset did not return the running loop to the startup configuration")
+	}
+}
+
+func TestAutoScanSaveWakesTheWaitingLoop(t *testing.T) {
+	s, _ := newService(t, &fakeRunner{}, t.TempDir())
+	s.SetAutoScanDefaults(AutoScanOptions{Enabled: true, Interval: time.Hour})
+	wake := s.autoScanNotifier()
+	// Recording the startup configuration is not a reason to scan right now: the
+	// loop keeps its start delay, so no wake may be pending here.
+	if len(wake) != 0 {
+		t.Fatalf("SetAutoScanDefaults queued %d wakes", len(wake))
+	}
+	if _, err := s.UpdateAutoScan(nil, autoScanInt(45)); err != nil {
+		t.Fatal(err)
+	}
+	if len(wake) != 1 {
+		t.Fatalf("a saved interval did not interrupt the wait: %d", len(wake))
+	}
+	<-wake
+	// Turning the scan off must wake the loop as well, otherwise the parked state is
+	// only reached after the whole old interval has elapsed.
+	if _, err := s.UpdateAutoScan(autoScanBool(false), nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(wake) != 1 {
+		t.Fatalf("disabling the scan did not wake the loop: %d", len(wake))
+	}
+	<-wake
+	if _, err := s.ResetAutoScan(); err != nil {
+		t.Fatal(err)
+	}
+	if len(wake) != 1 {
+		t.Fatalf("reset did not wake the loop: %d", len(wake))
+	}
+	// A wake never stacks: the loop is either already due or about to be woken once.
+	for range 3 {
+		if _, err := s.UpdateAutoScan(autoScanBool(true), autoScanInt(1)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(wake) > 1 {
+		t.Fatalf("repeated saves queued %d wakes", len(wake))
+	}
+}
+
+func waitForTrack(t *testing.T, s *Service, id, rel string, within time.Duration) bool {
+	t.Helper()
+	deadline := time.Now().Add(within)
+	for time.Now().Before(deadline) {
+		if _, ok := sourceTracksByPath(t, s, id)[rel]; ok {
+			return true
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	_, ok := sourceTracksByPath(t, s, id)[rel]
+	return ok
+}
+
+func autoScanBool(v bool) *bool { return &v }
+
+func autoScanInt(v int) *int { return &v }

@@ -73,6 +73,11 @@ type ScanResult struct {
 	Removed      int `json:"removed"`
 	CoversFilled int `json:"covers_filled"`
 	TagsRepaired int `json:"tags_repaired"`
+	// Deferred counts files the walk could not describe this round: still being
+	// copied, locked by the copier, or changed after it was read. They keep their
+	// existing index row and are retried by the next scan, so an in-flight copy no
+	// longer aborts the whole walk. omitempty keeps stored scan_result JSON stable.
+	Deferred int `json:"deferred,omitempty"`
 }
 
 // AddMountRequest is the client-supplied share configuration.
@@ -174,6 +179,15 @@ type Service struct {
 	keepCoverBlob bool
 	progMu        sync.Mutex
 	prog          ScanProgress
+	// The periodic incremental scan is configured twice: the process environment
+	// supplies the startup default, the settings page stores an override in
+	// server_state. autoScanMu guards both and the in-flight pass' abort function;
+	// autoScanWake lets a saved change take effect without restarting the server.
+	autoScanMu    sync.Mutex
+	autoScanEnv   AutoScanOptions
+	autoScanOver  AutoScanOverride
+	autoScanWake  chan struct{}
+	autoScanAbort context.CancelFunc
 }
 
 // ScanProgress is the live counter of the single running (or last finished)
@@ -189,6 +203,7 @@ type ScanProgress struct {
 	Unchanged     int    `json:"unchanged"`
 	Removed       int    `json:"removed"`
 	CoversFilled  int    `json:"covers_filled"`
+	Deferred      int    `json:"deferred"`
 	StartedAt     int64  `json:"started_at"`
 	FinishedAt    int64  `json:"finished_at"`
 	Error         string `json:"error"`
@@ -254,7 +269,8 @@ func New(s *store.Store, m mount.Backend, mountRoot, coversDir string) *Service 
 		// extra blob is recoverable, losing one is not.
 		keepBlob = true
 	}
-	return &Service{db: s.DB, mounts: m, mountRoot: mountRoot, art: newCoverStore(coversDir), keepCoverBlob: keepBlob}
+	return &Service{db: s.DB, mounts: m, mountRoot: mountRoot, art: newCoverStore(coversDir),
+		keepCoverBlob: keepBlob, autoScanEnv: DefaultAutoScanOptions(), autoScanWake: make(chan struct{}, 1)}
 }
 
 // spec builds the mount.Spec for a stored mount row.
@@ -511,6 +527,13 @@ var audioExts = map[string]bool{
 	".dff": true, ".aiff": true, ".aif": true, ".wma": true, ".alac": true,
 }
 
+// scanProbe and scanLstat are the two filesystem touchpoints of a walk that a
+// test replaces to reproduce a file that moves on while the scan is reading it.
+var (
+	scanProbe = media.ProbeFile
+	scanLstat = os.Lstat
+)
+
 func (s *Service) Scan(ctx context.Context, id string) (int, error) {
 	result, err := s.ScanChanges(ctx, id, false)
 	return result.Count, err
@@ -519,6 +542,16 @@ func (s *Service) Scan(ctx context.Context, id string) (int, error) {
 // ScanChanges runs a scan and finalizes the live progress counters.
 func (s *Service) ScanChanges(ctx context.Context, id string, full bool) (ScanResult, error) {
 	res, err := s.scanChanges(ctx, id, full)
+	if err != nil {
+		// The persisted walk cursor exists to resume a scan the process could not
+		// finish. A scan that returned is finished, successful or not: leaving its
+		// cursor behind would make the next update pass skip everything before it
+		// without checking. Only this source's cursor is touched, so a failed scan
+		// of another source cannot discard a real resume point.
+		if cm, _, ok := s.InterruptedScan(); ok && cm == id {
+			s.clearScanCursor()
+		}
+	}
 	s.progUpdate(func(p *ScanProgress) {
 		p.Running = false
 		p.FinishedAt = time.Now().Unix()
@@ -527,7 +560,7 @@ func (s *Service) ScanChanges(ctx context.Context, id string, full bool) (ScanRe
 		} else {
 			p.Phase, p.Error = "done", ""
 			p.Added, p.Updated, p.Unchanged, p.Removed = res.Added, res.Updated, res.Unchanged, res.Removed
-			p.CoversFilled = res.CoversFilled
+			p.CoversFilled, p.Deferred = res.CoversFilled, res.Deferred
 		}
 	})
 	return res, err
@@ -628,7 +661,7 @@ func (s *Service) scanChanges(ctx context.Context, id string, full bool) (ScanRe
 	s.progUpdate(func(p *ScanProgress) {
 		p.MountID, p.Running, p.Phase = id, true, "walking"
 		p.TotalEstimate, p.StartedAt = len(previous), time.Now().Unix()
-		p.Walked, p.Added, p.Updated, p.Unchanged, p.Removed, p.CoversFilled, p.Error = 0, 0, 0, 0, 0, 0, ""
+		p.Walked, p.Added, p.Updated, p.Unchanged, p.Removed, p.CoversFilled, p.Deferred, p.Error = 0, 0, 0, 0, 0, 0, 0, ""
 	})
 	now := time.Now().Unix()
 	resumeRel := ""
@@ -735,6 +768,18 @@ func (s *Service) scanChanges(ctx context.Context, id string, full bool) (ScanRe
 		s.progUpdate(func(p *ScanProgress) { p.CoversFilled += filled })
 		return nil
 	}
+	// deferFile records a file the walk reached but could not describe this round
+	// (still being copied, locked by the copier, or changed while it was read).
+	// Its index row survives and the next scan picks it up again, because the
+	// stored mtime/size then no longer match. One in-flight copy must not throw
+	// away tens of minutes of walking over a NAS.
+	deferFile := func(rel string) {
+		if rel != "" {
+			delete(remaining, rel)
+		}
+		result.Deferred++
+		s.progUpdate(func(p *ScanProgress) { p.Deferred++ })
+	}
 	err = filepath.WalkDir(root, func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -803,10 +848,6 @@ func (s *Service) scanChanges(ctx context.Context, id string, full bool) (ScanRe
 			}
 			return nil
 		}
-		info, err := d.Info()
-		if err != nil {
-			return fmt.Errorf("stat %s: %w", p, err)
-		}
 		rel, err := filepath.Rel(root, p)
 		if err != nil {
 			return err
@@ -822,6 +863,14 @@ func (s *Service) scanChanges(ctx context.Context, id string, full bool) (ScanRe
 				return nil
 			}
 			resumeRel = ""
+		}
+		info, err := d.Info()
+		if err != nil {
+			// A stat failure does not mean the file is gone, so it must not drop
+			// the row either: retry it on the next scan.
+			deferFile(rel)
+			s.progUpdate(func(p *ScanProgress) { p.Walked++ })
+			return nil
 		}
 		walkedSinceSave++
 		if walkedSinceSave >= 256 {
@@ -847,9 +896,10 @@ func (s *Service) scanChanges(ctx context.Context, id string, full bool) (ScanRe
 			}
 			return nil
 		}
-		pr, err := media.ProbeFile(p)
+		pr, err := scanProbe(p)
 		if err != nil {
-			return fmt.Errorf("probe %s: %w", p, err)
+			deferFile(rel)
+			return nil
 		}
 		// Tagged MQA is cheap to spot; untagged streams need the first seconds of
 		// PCM. Only new/changed files pay for the sample scan, and the result is
@@ -864,7 +914,10 @@ func (s *Service) scanChanges(ctx context.Context, id string, full bool) (ScanRe
 		tags, err := media.ReadTagsWithEncoding(p, m.TextEncoding)
 		var pathErr *os.PathError
 		if errors.As(err, &pathErr) {
-			return err
+			// Same reasoning as the probe: the file is present, it simply cannot
+			// be read yet, so the existing row stays and the next round retries.
+			deferFile(rel)
+			return nil
 		}
 		old, exists := byPath[rel]
 		trackID, addedAt := old.ID, old.AddedAt
@@ -904,6 +957,12 @@ func (s *Service) scanChanges(ctx context.Context, id string, full bool) (ScanRe
 	})
 	if err != nil {
 		return ScanResult{}, err
+	}
+	if result.Deferred > 0 && result.Added == 0 && result.Updated == 0 && result.Unchanged == 0 {
+		// Nothing at all could be written this round: that is a broken source
+		// (permissions, offline share), not a file being copied, and the caller
+		// must see it as a failure instead of a successful empty scan.
+		return ScanResult{}, fmt.Errorf("曲库扫描失败：%d 个音频文件本轮都无法读取", result.Deferred)
 	}
 	changed, cueStats, err := expandCueJobs(ctx, root, id, cueJobs, changed, remaining, prevByRel, seen, now)
 	if err != nil {
@@ -1035,16 +1094,22 @@ func (s *Service) scanChanges(ctx context.Context, id string, full bool) (ScanRe
 	if !os.SameFile(rootInfo, finalRoot) {
 		return ScanResult{}, fmt.Errorf("扫描期间源目录发生变化，保留已有索引")
 	}
+	// A file that moved on after the walk read it is recorded as deferred
+	// instead of failing the whole scan: what was already written stays valid for
+	// the state that was observed, the stored mtime/size no longer match on the
+	// next pass, and that pass re-reads it. Acting on the drift here (deleting a
+	// row whose Lstat transiently failed) would turn a stalled NAS into mass index
+	// loss, so removal is left to the next walk. The source directory itself being
+	// replaced above stays fatal: that changes what every stored path points at.
 	for p, before := range seen {
 		if err := ctx.Err(); err != nil {
 			return ScanResult{}, err
 		}
-		after, err := os.Lstat(p)
-		if err != nil {
-			return ScanResult{}, err
-		}
-		if !after.Mode().IsRegular() || !os.SameFile(before, after) || before.Size() != after.Size() || !before.ModTime().Equal(after.ModTime()) {
-			return ScanResult{}, fmt.Errorf("扫描期间文件发生变化，保留已有索引：%s", p)
+		after, err := scanLstat(p)
+		if err != nil || !after.Mode().IsRegular() || !os.SameFile(before, after) ||
+			before.Size() != after.Size() || !before.ModTime().Equal(after.ModTime()) {
+			result.Deferred++
+			s.progUpdate(func(pg *ScanProgress) { pg.Deferred++ })
 		}
 	}
 	if err := rememberTrackIdentities(ctx, tx, id); err != nil {

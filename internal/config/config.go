@@ -62,6 +62,13 @@ type Config struct {
 	MountDir string
 	// MountCredDir holds transient 0600 CIFS credential files (root-owned).
 	MountCredDir string
+	// LibraryAutoScan periodically runs the update-mode scan over every mounted
+	// music source, so newly copied albums appear without a manual trigger.
+	// LibraryScanInterval is both the pause between passes and the minimum age of
+	// a source's last successful scan. A second instance sharing a database copy
+	// must switch it off, like the other side-effecting loops.
+	LibraryAutoScan     bool
+	LibraryScanInterval time.Duration
 
 	// Console transport. The administrator context accepts HTTPS or loopback, so
 	// a headless host can bootstrap its own leaf certificate. ProvidedCert and
@@ -154,6 +161,8 @@ func Load() Config {
 	c.ZATAddr = env("HIFIHUB_ZAT_ADDR", "0.0.0.0:7800")
 	c.MountDir = env("HIFIHUB_MOUNT_DIR", "/mnt/zephyr")
 	c.MountCredDir = env("HIFIHUB_MOUNT_CRED_DIR", c.DataDir+"/cifs")
+	c.LibraryAutoScan = envBool("HIFIHUB_AUTO_SCAN", true)
+	c.LibraryScanInterval = envDuration("HIFIHUB_AUTO_SCAN_INTERVAL", 30*time.Minute)
 	// The HTTPS listener mirrors the cleartext bind host, so a loopback-only
 	// instance does not suddenly answer on every interface.
 	c.HTTPSEnabled = envBool("HIFIHUB_HTTPS", true)
