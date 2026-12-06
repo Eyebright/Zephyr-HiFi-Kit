@@ -9,6 +9,22 @@ Newest first; version numbers match Git tags and GitHub Releases.
 - 三段号标签（`v0.87.1`、`v0.87.2` …）= 安卓热修：只重建并发布 `Zephyr-HiFi-Kit-terminal-<版本>.apk`，服务端与终端沿用上一完整版；打标签前须把该版本同时写入 `agent/internal/androidcore/core.go` 与 `android/app/build.gradle.kts`，CI 会校验；发布后把 `docs/index.html`、`docs/zh.html` 的 APK 下载行改到新补丁号。安卓条目以 `## 0.87.1 — 安卓 …` 形式追加在本文件顶部。
 - 智能体播放插件（`plugins/hifihub-player`）随完整发布分发：`Zephyr-HiFi-Kit-mcp-plugin-<版本>-{windows-amd64,linux-amd64,linux-arm64}.zip`，插件自身保持独立 0.1.x 版本。
 
+## 未发布 — Unreleased
+
+**中文**
+
+- **扫描设置下放到每个音乐源**：设置-音乐文件夹不再有全局「自动增量扫描」卡片。每个音乐源在自己的卡片上有一行两态设置：「自动扫描」开关与间隔（分钟，1 至 43200），仅管理员可编辑；新建源默认启用、间隔默认 30 分钟；关掉时该行不再要求填间隔，手动「更新扫描」不受影响。保存后该源立即按新间隔计时、无需重启，若关掉的是正在被扫描的那个源则中止本轮且不动已有索引。页面上没有任何全局开关，`HIFIHUB_AUTO_SCAN`（默认 `true`）退化为进程级总闸与默认值来源，`HIFIHUB_AUTO_SCAN_INTERVAL`（默认 `30m`）是给未填自有间隔的源的默认间隔，两者都只能在启动时设置。
+- **接口下线与兼容读**：`PATCH /api/v1/settings/autoscan`（含「恢复启动配置」）删除，调用返回 405；`GET /api/v1/settings/autoscan` 保留为只读兼容口，回显旧的 `library.autoscan.v1` 与环境变量底值，不再参与调度。错误码 `settings_autoscan_required`、`settings_autoscan_save_failed` 随之移除，`settings_autoscan_invalid` 继续由 `PATCH /api/v1/mounts/{id}` 的越界扫描字段发出。
+- **存量换算**：服务端启动时把 `mounts.auto_scan=-1`（旧的「跟随全局」）按当时生效的全局值一次性换算成 1 或 0，越界的 `scan_interval_min` 归 0；换算幂等，重复启动不再改动数据，合法的用户自有间隔原样保留。
+- **前端缓存**：`sw.js` 的 `CACHE_VERSION` 由 v21 升到 v22。
+
+**English**
+
+- **Scan settings move onto each source**: 音乐文件夹 no longer carries a global 自动增量扫描 card. Every source row has a two-state switch plus an interval in minutes (1–43200), administrator-only; a new source starts enabled on the 30-minute default, and a switched-off source is no longer asked for an interval while manual 更新扫描 keeps working. Saving re-times that source without a restart, and turning off the source being walked aborts the round without touching existing rows. No global control exists on the page: `HIFIHUB_AUTO_SCAN` (default `true`) is now a process-level kill switch and default source, and `HIFIHUB_AUTO_SCAN_INTERVAL` (default `30m`) is the interval for sources without their own value — both are start-time settings only.
+- **Endpoint retirement and compatibility read**: `PATCH /api/v1/settings/autoscan` (write and 恢复启动配置) is deleted and answers 405; `GET /api/v1/settings/autoscan` stays as a read-only compatibility view of the old `library.autoscan.v1` row plus the process defaults, and no longer feeds the scheduler. `settings_autoscan_required` and `settings_autoscan_save_failed` are gone; `settings_autoscan_invalid` is still emitted by `PATCH /api/v1/mounts/{id}` for an out-of-range scan field.
+- **Data conversion**: at boot, stored `mounts.auto_scan=-1` (the legacy "follow the global card") is converted once to 1 or 0 from the global value in force, and out-of-range `scan_interval_min` becomes 0. The statement is idempotent and leaves a valid custom interval untouched.
+- **Front-end cache**: `CACHE_VERSION` in `sw.js` moves from v21 to v22.
+
 ## 0.92 — 2026-12-06
 
 **中文**
