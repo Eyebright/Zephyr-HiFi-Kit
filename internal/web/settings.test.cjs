@@ -761,7 +761,7 @@ function davWizard(authenticated = true) {
   // openModal writes the whole dialog into #modal-root at once; the sandbox has no parser,
   // so the two slots setModalBody/setModalFoot repaint later are filled from the same call.
   h.run(`openModal=(real=>(title,body,foot="",opts={})=>{real(title,body,foot,opts);const b=$(".modal-body"),f=$(".modal-foot");if(b)b.innerHTML=body;if(f)f.innerHTML=foot;})(openModal)`);
-  for (const id of ["dav-err", "dav-url", "dav-path", "dav-user", "dav-pass", "dav-tls", "dav-pin", "dav-name", "dav-encoding"]) h.elements.set("#" + id, stub());
+  for (const id of ["dav-err", "dav-provider", "dav-url", "dav-path", "dav-user", "dav-pass", "dav-tls", "dav-pin", "dav-name", "dav-encoding"]) h.elements.set("#" + id, stub());
   // settingsEditMount reaches for the editor card the shell only exposes as a bare node.
   h.elements.set("#settings-folder-editor", stub({ classList: { add() {}, remove() {} }, scrollIntoView() {} }));
   h.run(`SETTINGS.session={authenticated:${authenticated}};var notices=[];toast=m=>notices.push(m);refreshSettings=async()=>{}`);
@@ -1040,6 +1040,16 @@ test("the WebDAV wizard renders no leftover simplified Chinese in English", asyn
   clean("connect step");
   assert.match(h.body(), /Drive address \(WebDAV URL\)/);
   assert.match(h.foot(), /Test connection/);
+  // Provider names and their hints are part of the connect step, so they belong to the catalog.
+  h.run("CHG['settings-dav-provider']({value:'jianguoyun'})");
+  assert.match(h.body(), /Provider preset/);
+  assert.match(h.body(), /<option value="jianguoyun"[^>]*>Jianguoyun</);
+  assert.match(h.body(), /<option value="synology"[^>]*>Synology \(WebDAV Server\)</);
+  assert.match(h.body(), /Use an app password generated in the web interface/);
+  clean("preset hints in English");
+  h.run("CHG['settings-dav-provider']({value:'custom'})");
+  assert.match(h.body(), /Paste the full address your provider gave you/);
+  clean("custom after a preset");
   h.serve(DAV_LISTING);
   h.fill({ "dav-url": "https://dav.example.com/dav", "dav-path": "/music", "dav-user": "reader", "dav-pass": "hunter2", "dav-tls": "insecure" });
   await h.run("ACT['settings-dav-test']()");
@@ -1075,4 +1085,148 @@ test("the WebDAV wizard renders no leftover simplified Chinese in English", asyn
   assert.match(h.error(), /The WebDAV server rejected the username or password\./);
   assert.match(h.error(), /Original diagnostic: login rejected by dav\.example\.com/);
   assert.doesNotMatch(h.error(), /[\u3400-\u9fff]/, "server failure copy");
+});
+
+/* ---------- provider presets ---------- */
+// A preset is a template, not a mode. It fills the address the provider documents and swaps the
+// wording around it, and nothing else: no field is locked, the credential stays empty, the TLS
+// policy is never chosen for the operator, and the mount contract at the end is the same seven
+// keys the hand-written form has always posted.
+test("the WebDAV connect step offers provider presets that fill templates only", () => {
+  const h = davWizard();
+  h.run("ACT['settings-webdav-add']()");
+  const select = (h.body().match(/<select id="dav-provider"[\s\S]*?<\/select>/) || [""])[0];
+  assert.match(select, /data-change="settings-dav-provider"/);
+  assert.deepEqual([...select.matchAll(/<option value="([^"]+)"([^>]*)>/g)].map(m => [m[1], m[2].includes("selected")]), [
+    ["custom", true], ["jianguoyun", false], ["nextcloud", false], ["synology", false]
+  ]);
+  // 自定义 is the wizard as it shipped first: generic example, generic hints, no help banner.
+  assert.match(h.body(), /placeholder="https:\/\/dav\.example\.com\/dav"/);
+  assert.match(h.body(), /placeholder="\/music"/);
+  assert.doesNotMatch(h.body(), /banner info/, "the default selection adds no help text");
+  h.run("CHG['settings-dav-provider']({value:'jianguoyun'})");
+  assert.equal(h.run("SETTINGS_DAV.provider"), "jianguoyun");
+  assert.equal(h.run("SETTINGS_DAV.url"), "https://dav.jianguoyun.com/dav");
+  assert.equal(h.run("SETTINGS_DAV.root"), "/");
+  assert.match(h.body(), /id="dav-url" class="inp mono"[^>]*value="https:\/\/dav\.jianguoyun\.com\/dav"/);
+  assert.match(h.body(), /坚果云的 WebDAV 地址固定为/);
+  assert.match(h.body(), /id="dav-path" class="inp mono"[^>]*placeholder="\/Music"/);
+  assert.match(h.body(), /placeholder="坚果云账号（邮箱）"/);
+  assert.match(h.body(), /「账户信息 → 安全选项 → 添加应用」生成的应用密码/);
+  assert.match(h.body(), /class="banner info mt8"[^>]*>[\s\S]*应用密码只在创建时显示一次/);
+  // Nothing was decided for the operator: the credential is still blank and TLS is still verify.
+  assert.equal(h.run("SETTINGS_DAV.user"), "");
+  assert.equal(h.run("SETTINGS_DAV.pass"), "");
+  assert.equal(h.run("SETTINGS_DAV.tls"), "verify");
+  assert.equal(h.run("SETTINGS_DAV.pin"), "");
+  for (const field of h.body().matchAll(/<(?:input|select)[^>]*>/g)) {
+    assert.doesNotMatch(field[0], /disabled|readonly/, `${field[0].slice(0, 40)} must stay editable`);
+  }
+  // A template is a syntactically valid address, so the operator can test it straight away.
+  assert.equal(h.run("settingsDavValidUrl('https://cloud.example.com/remote.php/dav/files/USERNAME')"), true);
+});
+
+test("a preset switch keeps hand-typed values and only drops untouched templates", () => {
+  const h = davWizard();
+  h.run("ACT['settings-webdav-add']()");
+  // Nothing typed yet: the first preset fills both address and folder.
+  h.run("CHG['settings-dav-provider']({value:'synology'})");
+  assert.deepEqual([h.run("SETTINGS_DAV.url"), h.run("SETTINGS_DAV.root")], ["https://192.168.0.10:5006", "/Music"]);
+  assert.match(h.body(), /填 DSM 共享文件夹的名字/);
+  // A folder the operator chose outrives the preset that suggested the default one, while the
+  // untouched template is still free to move to the next provider.
+  h.fill({ "dav-path": "/Audiobooks" });
+  h.run("CHG['settings-dav-provider']({value:'nextcloud'})");
+  assert.deepEqual([h.run("SETTINGS_DAV.url"), h.run("SETTINGS_DAV.root")], ["https://cloud.example.com/remote.php/dav/files/USERNAME", "/Audiobooks"]);
+  // 自定义 removes a template the operator never edited and keeps everything they typed.
+  h.run("CHG['settings-dav-provider']({value:'custom'})");
+  assert.deepEqual([h.run("SETTINGS_DAV.url"), h.run("SETTINGS_DAV.root")], ["", "/Audiobooks"]);
+  assert.match(h.body(), /placeholder="\/music"/, "the generic path example is back");
+  // The option list still names every provider, but no provider wording is left in the form.
+  assert.doesNotMatch(h.body(), /应用密码|共享文件夹|设备密码/);
+  assert.doesNotMatch(h.body(), /placeholder="坚果云账号|placeholder="DSM 账号|placeholder="Nextcloud 用户名"/);
+  assert.doesNotMatch(h.body(), /banner info/);
+  // A fully hand-written source is never rewritten by choosing a preset.
+  h.fill({ "dav-url": "https://dav.example.com/dav", "dav-path": "/music" });
+  h.run("CHG['settings-dav-provider']({value:'jianguoyun'})");
+  assert.deepEqual([h.run("SETTINGS_DAV.url"), h.run("SETTINGS_DAV.root")], ["https://dav.example.com/dav", "/music"]);
+  assert.match(h.body(), /id="dav-url" class="inp mono"[^>]*value="https:\/\/dav\.example\.com\/dav"/);
+  // An unknown provider id renders the custom form rather than a half-filled template.
+  h.run("SETTINGS_DAV.provider='who-knows';settingsDavPaint()");
+  assert.match(h.body(), /placeholder="https:\/\/dav\.example\.com\/dav"/);
+  assert.doesNotMatch(h.body(), /banner info/);
+});
+
+test("changing a preset invalidates a test made against another server", async () => {
+  const h = davWizard();
+  h.run("ACT['settings-webdav-add']()");
+  h.run("CHG['settings-dav-provider']({value:'jianguoyun'})");
+  h.fill({ "dav-user": "king@example.com", "dav-pass": "app-password", "dav-tls": "verify" });
+  h.serve(DAV_LISTING);
+  await h.run("ACT['settings-dav-test']()");
+  assert.equal(h.run("SETTINGS_DAV.tested"), true);
+  await h.run("ACT['settings-dav-prev']()");
+  h.run("CHG['settings-dav-provider']({value:'nextcloud'})");
+  assert.equal(h.run("SETTINGS_DAV.tested"), false, "the banner described a different drive");
+  assert.equal(h.run("SETTINGS_DAV.dav").length, 0);
+  assert.match(h.footButton("settings-dav-next"), / disabled/);
+  assert.doesNotMatch(h.body(), /连接成功/, "the stale success banner is gone");
+  // When the address does not move, the successful test still stands.
+  h.fill({ "dav-url": "https://cloud.example.com/remote.php/dav/files/king", "dav-path": "/Music" });
+  h.run("CHG['settings-dav-provider']({value:'synology'})");
+  assert.equal(h.run("SETTINGS_DAV.url"), "https://cloud.example.com/remote.php/dav/files/king");
+  assert.equal(h.run("SETTINGS_DAV.root"), "/Music");
+  assert.equal(h.run("SETTINGS_DAV.tested"), false, "the preset switch above already cleared it");
+  h.serve(DAV_LISTING);
+  await h.run("ACT['settings-dav-test']()");
+  assert.equal(h.run("SETTINGS_DAV.tested"), true);
+  await h.run("ACT['settings-dav-prev']()");
+  // With both fields written by the operator, a new preset only rewords the hints.
+  h.fill({ "dav-path": "/Audiobooks" });
+  h.run("CHG['settings-dav-provider']({value:'nextcloud'})");
+  assert.equal(h.run("SETTINGS_DAV.url"), "https://cloud.example.com/remote.php/dav/files/king");
+  assert.equal(h.run("SETTINGS_DAV.root"), "/Audiobooks");
+  assert.equal(h.run("SETTINGS_DAV.tested"), true, "nothing the probe described changed");
+  assert.match(h.body(), /连接成功/);
+});
+
+test("a WebDAV preset still submits the unchanged mount contract", async () => {
+  const h = davWizard();
+  h.run("ACT['settings-webdav-add']()");
+  h.run("CHG['settings-dav-provider']({value:'jianguoyun'})");
+  h.fill({ "dav-user": "king@example.com", "dav-pass": "app-password" });
+  h.serve(DAV_LISTING);
+  await h.run("ACT['settings-dav-test']()");
+  assert.deepEqual(h.requests.map(r => r.body), [
+    { kind: "webdav", base_url: "https://dav.jianguoyun.com/dav", remote_path: "/", username: "king@example.com", password: "app-password", tls_mode: "verify", cert_pin: "" }
+  ]);
+  await h.run("ACT['settings-dav-pick']({path:'Album A'})");
+  await h.run("ACT['settings-dav-next']()");
+  assert.doesNotMatch(h.body(), /坚果云|服务商预设|应用密码/, "the later steps describe the drive, not a vendor");
+  h.fill({ "dav-name": "网盘音乐" });
+  h.fetchHandler = (route, opts) => {
+    h.requests.push({ route, method: opts.method, headers: opts.headers, body: JSON.parse(opts.body) });
+    return response({ id: "dav-1", kind: "webdav", status: "mounted" });
+  };
+  await h.run("ACT['settings-dav-save']()");
+  const save = h.requests[h.requests.length - 1];
+  assert.equal(Object.keys(save.body).sort().join(","),
+    "auto_scan,base_url,cert_pin,kind,password,remote_path,scan_interval_min,share,text_encoding,tls_mode,username",
+    "the preset contributes no key to the save body");
+  assert.equal(save.body.base_url, "https://dav.jianguoyun.com/dav");
+  assert.equal(save.body.remote_path, "/music/Album A");
+  assert.equal(save.body.share, "网盘音乐");
+  assert.equal(save.body.text_encoding, "auto");
+  assert.equal(h.run("SETTINGS_DAV.provider"), "jianguoyun", "the label is local state only");
+});
+
+test("provider presets are invisible and inert for a locked session", () => {
+  const h = davWizard(false);
+  const shell = h.run("shellSettings()");
+  assert.doesNotMatch(shell, /dav-provider/, "the preset control only exists inside the admin wizard");
+  h.run("CHG['settings-dav-provider']({value:'jianguoyun'})");
+  assert.equal(h.run("SETTINGS_DAV.provider"), "custom");
+  assert.equal(h.run("SETTINGS_DAV.url"), "");
+  assert.equal(h.elements.get(".modal-body").innerHTML, "", "a locked change opens nothing");
+  assert.deepEqual(h.calls, [], "a locked change contacts no endpoint");
 });

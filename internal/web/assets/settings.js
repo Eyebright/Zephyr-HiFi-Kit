@@ -652,16 +652,67 @@ function settingsCloseEditor() {
 const DAV_TLS_MODES = [["verify", "校验系统证书"], ["pin", "钉扎证书指纹"], ["insecure", "不校验证书（危险）"]];
 const DAV_STEPS = ["连接", "浏览目录", "保存为音乐源"];
 const DAV_ENCODINGS = [["auto", "自动（推荐）"], ["utf-8", "UTF-8"], ["gbk", "简体中文（GBK）"], ["big5", "繁体中文（Big5）"], ["shift_jis", "日文（Shift-JIS）"], ["windows-1251", "俄文（Windows-1251）"]];
+// Provider presets spare the operator from typing an address their own provider documents.
+// They are templates, never modes: no field is locked or hidden, the credential is always
+// typed by the operator, the TLS policy is never changed on their behalf, and "自定义" keeps
+// the hand-written form exactly as it was before presets existed. Placeholder text inside a
+// template is an ASCII word (USERNAME) rather than <angle brackets> so the value stays a URL
+// the backend validator accepts as soon as the word is replaced.
+const DAV_PRESET_CUSTOM = "custom";
+const DAV_PROVIDERS = [DAV_PRESET_CUSTOM, "jianguoyun", "nextcloud", "synology"];
+const DAV_PRESETS = {
+  custom: { name: "自定义" },
+  jianguoyun: {
+    name: "坚果云", url: "https://dav.jianguoyun.com/dav", root: "/", pathPlaceholder: "/Music",
+    urlHint: "坚果云的 WebDAV 地址固定为 https://dav.jianguoyun.com/dav，一般不需要改动。",
+    pathHint: "填网盘里的音乐文件夹，例如 /Music；想索引整个网盘就保留 /。",
+    userPlaceholder: "坚果云账号（邮箱）",
+    authHint: "密码请用网页版「账户信息 → 安全选项 → 添加应用」生成的应用密码，登录密码会被拒绝。",
+    help: "应用密码只在创建时显示一次，请当场复制；服务端只读取目录与音频，不会改写网盘内容。"
+  },
+  nextcloud: {
+    name: "Nextcloud", url: "https://cloud.example.com/remote.php/dav/files/USERNAME", root: "/", pathPlaceholder: "/Music",
+    urlHint: "把域名换成你的站点、把 USERNAME 换成登录名；完整地址可在网页端「设置 → WebDAV」看到。",
+    pathHint: "地址已指向该用户的数据根目录，根目录填 /；音乐放在子文件夹时填其路径，例如 /Music。",
+    userPlaceholder: "Nextcloud 用户名",
+    authHint: "站点启用双因子认证时，请在「个人设置 → 安全 → 设备密码」生成专用密码后代替登录密码。",
+    help: "反代后的 Nextcloud 常见端口与路径差异较大，地址或路径不对时可直接改成任意值。"
+  },
+  synology: {
+    name: "群晖（Synology WebDAV Server）", url: "https://192.168.0.10:5006", root: "/Music", pathPlaceholder: "/Music",
+    urlHint: "把 IP 换成 DSM 的地址；WebDAV Server 默认 HTTPS 5006、HTTP 5005，端口需在套件里启用。",
+    pathHint: "填 DSM 共享文件夹的名字，例如 /Music；列表只会显示该账号有权限的文件夹。",
+    userPlaceholder: "DSM 账号",
+    authHint: "用 DSM 账号密码；建议在 DSM 里把该账号对这些共享文件夹的权限设为只读。",
+    help: "DSM 默认是自签证书，系统证书校验不通过时请在高级里改用证书指纹，而不是关闭校验。"
+  }
+};
+// Custom is the absence of a template: an empty address and a "/" start.
+const DAV_CUSTOM_COPY = {
+  url: "", root: "/", urlPlaceholder: "https://dav.example.com/dav", pathPlaceholder: "/music", userPlaceholder: "",
+  urlHint: "整段粘贴服务商给出的地址；账号与密码写在下面，不要塞进地址里。",
+  pathHint: "根目录填 /；部分服务需要子路径，例如 /remote.php/dav/files/账号。",
+  authHint: "", help: ""
+};
 const SETTINGS_DAV = {
-  seq: 0, step: 1, url: "", root: "/", user: "", pass: "", tls: "verify", pin: "",
+  seq: 0, step: 1, provider: DAV_PRESET_CUSTOM, url: "", root: "/", user: "", pass: "", tls: "verify", pin: "",
   tested: false, dav: [], range: "unknown", dir: "/", parent: "", entries: [], truncated: false,
   selected: "", name: "", encoding: "auto"
 };
 function settingsDavReset() {
   Object.assign(SETTINGS_DAV, {
-    step: 1, url: "", root: "/", user: "", pass: "", tls: "verify", pin: "", tested: false,
+    step: 1, provider: DAV_PRESET_CUSTOM, url: "", root: "/", user: "", pass: "", tls: "verify", pin: "", tested: false,
     dav: [], range: "unknown", dir: "/", parent: "", entries: [], truncated: false, selected: "", name: "", encoding: "auto"
   });
+}
+// An unknown id reads as custom so a stale value can never render a half-filled template.
+function settingsDavTemplate(id) { return DAV_PRESETS[id] && DAV_PRESETS[id].url ? DAV_PRESETS[id] : DAV_CUSTOM_COPY; }
+function settingsDavPreset(id) { return DAV_PRESETS[id] && DAV_PRESETS[id].url ? DAV_PRESETS[id] : null; }
+function settingsDavCopy(id) {
+  const preset = settingsDavPreset(id);
+  // Every preset ships a whole documented endpoint as its address template, so the address
+  // placeholder is that template rather than an unrelated example.
+  return preset ? Object.assign({}, DAV_CUSTOM_COPY, preset, { urlPlaceholder: preset.url }) : DAV_CUSTOM_COPY;
 }
 function settingsDavValidUrl(url) {
   const raw = String(url || "").trim();
@@ -710,16 +761,17 @@ function settingsDavSteps() {
   }).join("") + `</div>`;
 }
 function settingsDavConnectBody() {
-  const state = SETTINGS_DAV;
+  const state = SETTINGS_DAV, copy = settingsDavCopy(state.provider);
   return settingsHTML`<div id="dav-err" role="status" aria-live="polite"></div>${settingsDavSteps()}
-    <div class="f-row"><div class="field"><label for="dav-url">${esc(settingsT("网盘地址（WebDAV URL）"))}</label><input id="dav-url" class="inp mono" maxlength="500" autocomplete="off" spellcheck="false" placeholder="https://dav.example.com/dav" value="${esc(state.url)}"><div class="f-hint">${esc(settingsT("整段粘贴服务商给出的地址；账号与密码写在下面，不要塞进地址里。"))}</div></div>
-      <div class="field"><label for="dav-path">${esc(settingsT("起始路径"))}</label><input id="dav-path" class="inp mono" maxlength="500" autocomplete="off" spellcheck="false" placeholder="/music" value="${esc(state.root)}"><div class="f-hint">${esc(settingsT("根目录填 /；部分服务需要子路径，例如 /remote.php/dav/files/账号。"))}</div></div></div>
-    <div class="f-row"><div class="field"><label for="dav-user">${esc(settingsT("用户名（空为匿名）"))}</label><input id="dav-user" class="inp mono" maxlength="200" autocomplete="username" value="${esc(state.user)}"></div>
-      <div class="field"><label for="dav-pass">${esc(settingsT("密码"))}</label><input id="dav-pass" class="inp mono" type="password" maxlength="512" autocomplete="new-password" value="${esc(state.pass)}"><div class="f-hint">${esc(settingsT("密码只留在本次会话的表单里，仅随连接与保存请求发给服务端。"))}</div></div></div>
+    <div class="field"><label for="dav-provider">${esc(settingsT("服务商预设"))}</label><select id="dav-provider" class="inp" data-change="settings-dav-provider">${DAV_PROVIDERS.map(id => settingsHTML`<option value="${id}"${id === (state.provider || DAV_PRESET_CUSTOM) ? " selected" : ""}>${esc(settingsT(DAV_PRESETS[id].name))}</option>`).join("")}</select><div class="f-hint">${esc(settingsT("预设只带出地址模板与填写提示，不会锁定任何字段；账号、密码或令牌仍由你填写。"))}</div></div>
+    <div class="f-row"><div class="field"><label for="dav-url">${esc(settingsT("网盘地址（WebDAV URL）"))}</label><input id="dav-url" class="inp mono" maxlength="500" autocomplete="off" spellcheck="false" placeholder="${esc(copy.urlPlaceholder)}" value="${esc(state.url)}"><div class="f-hint">${esc(settingsT(copy.urlHint))}</div></div>
+      <div class="field"><label for="dav-path">${esc(settingsT("起始路径"))}</label><input id="dav-path" class="inp mono" maxlength="500" autocomplete="off" spellcheck="false" placeholder="${esc(copy.pathPlaceholder)}" value="${esc(state.root)}"><div class="f-hint">${esc(settingsT(copy.pathHint))}</div></div></div>
+    <div class="f-row"><div class="field"><label for="dav-user">${esc(settingsT("用户名（空为匿名）"))}</label><input id="dav-user" class="inp mono" maxlength="200" autocomplete="username" value="${esc(state.user)}"${copy.userPlaceholder ? ` placeholder="${esc(settingsT(copy.userPlaceholder))}"` : ""}></div>
+      <div class="field"><label for="dav-pass">${esc(settingsT("密码"))}</label><input id="dav-pass" class="inp mono" type="password" maxlength="512" autocomplete="new-password" value="${esc(state.pass)}"><div class="f-hint">${esc(settingsT("密码只留在本次会话的表单里，仅随连接与保存请求发给服务端。"))}</div>${copy.authHint ? `<div class="f-hint">${esc(settingsT(copy.authHint))}</div>` : ""}</div></div>
     <details class="settings-advanced"><summary>${esc(settingsT("高级：TLS 校验与证书指纹"))}</summary>
       <div class="field mt8"><label for="dav-tls">${esc(settingsT("TLS 模式"))}</label><select id="dav-tls" class="inp">${DAV_TLS_MODES.map(([value, label]) => settingsHTML`<option value="${value}"${value === state.tls ? " selected" : ""}>${esc(settingsT(label))}</option>`).join("")}</select><div class="f-hint">${esc(settingsT("自签证书的服务端请改用钉扎指纹；“不校验”会接受任意证书，只在排障时短暂使用。"))}</div></div>
       <div class="field"><label for="dav-pin">${esc(settingsT("证书指纹（SPKI base64）"))}</label><input id="dav-pin" class="inp mono" maxlength="120" autocomplete="off" spellcheck="false" value="${esc(state.pin)}"><div class="f-hint">${esc(settingsT("仅在钉扎证书指纹时填写；服务器换证后需要重新填写。"))}</div></div>
-    </details>${state.tested ? settingsHTML`<div class="banner info mt8">${icon("check", 15)}<span>${esc(settingsT("连接成功 · DAV {classes} · {range}", { classes: state.dav.length ? state.dav.join(", ") : "—", range: settingsT(settingsDavRangeLabel(state.range)) }))}</span></div>` : ""}${state.tested && state.range === "unsupported" ? settingsHTML`<div class="banner warn mt8">${icon("alert", 15)}<span>${esc(settingsT("该服务器不支持分段读取，扫描与播放可能不稳定；建议改用 SMB 或本地目录。"))}</span></div>` : ""}${state.tested && state.range === "unknown" ? settingsHTML`<div class="banner info mt8">${icon("info", 15)}<span>${esc(settingsT("服务端未能探测该网盘是否支持分段读取，这不代表网盘不可用。"))}</span></div>` : ""}`;
+    </details>${copy.help ? `<div class="banner info mt8">${icon("info", 15)}<span>${esc(settingsT(copy.help))}</span></div>` : ""}${state.tested ? settingsHTML`<div class="banner info mt8">${icon("check", 15)}<span>${esc(settingsT("连接成功 · DAV {classes} · {range}", { classes: state.dav.length ? state.dav.join(", ") : "—", range: settingsT(settingsDavRangeLabel(state.range)) }))}</span></div>` : ""}${state.tested && state.range === "unsupported" ? settingsHTML`<div class="banner warn mt8">${icon("alert", 15)}<span>${esc(settingsT("该服务器不支持分段读取，扫描与播放可能不稳定；建议改用 SMB 或本地目录。"))}</span></div>` : ""}${state.tested && state.range === "unknown" ? settingsHTML`<div class="banner info mt8">${icon("info", 15)}<span>${esc(settingsT("服务端未能探测该网盘是否支持分段读取，这不代表网盘不可用。"))}</span></div>` : ""}`;
 }
 function settingsDavBrowseBody() {
   const state = SETTINGS_DAV;
@@ -775,6 +827,25 @@ function settingsDavCollect() {
       encoding: $("#dav-encoding")?.value || "auto"
     });
   }
+}
+// Choosing a provider moves templates, never the operator's own work: a field is overwritten
+// only when it is empty or still holds the previously selected preset's value, so hand-typed
+// text survives any switch and going back to 自定义 drops only an untouched template. The
+// TLS policy, the credential and every other field are left alone, and a changed address
+// invalidates a connection test that described some other server.
+function settingsDavProvider(next) {
+  if (!settingsRequireAdmin() || SETTINGS_DAV.step !== 1) return;
+  if (!Object.prototype.hasOwnProperty.call(DAV_PRESETS, next) || next === SETTINGS_DAV.provider) return;
+  settingsDavCollect();
+  const from = settingsDavTemplate(SETTINGS_DAV.provider), to = settingsDavTemplate(next);
+  const url = SETTINGS_DAV.url, root = SETTINGS_DAV.root;
+  SETTINGS_DAV.provider = next;
+  SETTINGS_DAV.url = !url || url === from.url ? to.url : url;
+  SETTINGS_DAV.root = !root || root === from.root ? to.root : root;
+  if (SETTINGS_DAV.url !== url || SETTINGS_DAV.root !== root) {
+    Object.assign(SETTINGS_DAV, { tested: false, dav: [], range: "unknown" });
+  }
+  settingsDavPaint();
 }
 function settingsDavOpen() {
   if (!settingsRequireAdmin()) return;
@@ -1290,7 +1361,8 @@ Object.assign(ACT, {
 });
 Object.assign(CHG, {
   "settings-restore-file": el => settingsRestoreFileChanged(el),
-  "settings-mount-scan": el => settingsScanSync(el.dataset.id)
+  "settings-mount-scan": el => settingsScanSync(el.dataset.id),
+  "settings-dav-provider": el => settingsDavProvider(el.value)
 });
 function settingsCaptureAccess(event) {
   if (!settingsHere() || settingsAdmin()) return;
