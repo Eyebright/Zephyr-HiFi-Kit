@@ -70,6 +70,18 @@ func withBitRate(r ProbeResult, fileSize int64) ProbeResult {
 	return r
 }
 
+// ProbeReader identifies a format in any random-access source, given its total size.
+// This is the remote half of ProbeFile: a WebDAV file is described by one range request
+// for the first 64 KiB, never by downloading it.
+func ProbeReader(r io.ReaderAt, size int64) (ProbeResult, error) {
+	buf := make([]byte, headRead)
+	n, err := r.ReadAt(buf, 0)
+	if err != nil && err != io.ErrUnexpectedEOF && err != io.EOF {
+		return ProbeResult{}, err
+	}
+	return Probe(buf[:n], size), nil
+}
+
 // ProbeFile opens path, reads its head and size, and identifies the format.
 func ProbeFile(path string) (ProbeResult, error) {
 	f, err := os.Open(path)

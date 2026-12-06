@@ -62,6 +62,19 @@ type Config struct {
 	MountDir string
 	// MountCredDir holds transient 0600 CIFS credential files (root-owned).
 	MountCredDir string
+	// SecretsDir holds the master key that seals credentials the server must read
+	// back in full (WebDAV passwords). It sits beside the database on purpose: a
+	// support archive or sync copy of hifihub.db alone must not yield a login,
+	// while an operator who can read the data directory can still decrypt.
+	SecretsDir string
+	// WebDAVDir is the per-source root under which remote sources keep their
+	// scratch files: metadata reads that a container forces to be a whole file
+	// (Ogg/M4A) are fetched here and deleted again. Nothing needed for playback
+	// is stored — remote audio is streamed with range requests.
+	WebDAVDir string
+	// WebDAVConcurrency caps simultaneous HTTP requests to one remote server, so a
+	// scan cannot turn into a flood that a NAS or a public gateway answers with 429.
+	WebDAVConcurrency int
 	// LibraryAutoScan periodically runs the update-mode scan over every mounted
 	// music source, so newly copied albums appear without a manual trigger.
 	// LibraryScanInterval is both the pause between passes and the minimum age of
@@ -161,6 +174,10 @@ func Load() Config {
 	c.ZATAddr = env("HIFIHUB_ZAT_ADDR", "0.0.0.0:7800")
 	c.MountDir = env("HIFIHUB_MOUNT_DIR", "/mnt/zephyr")
 	c.MountCredDir = env("HIFIHUB_MOUNT_CRED_DIR", c.DataDir+"/cifs")
+	// The sealing key lives next to the database it protects, in its own 0600 file.
+	c.SecretsDir = env("HIFIHUB_SECRETS_DIR", c.DataDir+"/secrets")
+	c.WebDAVDir = env("HIFIHUB_WEBDAV_DIR", c.DataDir+"/webdav")
+	c.WebDAVConcurrency = envInt("HIFIHUB_WEBDAV_CONCURRENCY", 4)
 	c.LibraryAutoScan = envBool("HIFIHUB_AUTO_SCAN", true)
 	c.LibraryScanInterval = envDuration("HIFIHUB_AUTO_SCAN_INTERVAL", 30*time.Minute)
 	// The HTTPS listener mirrors the cleartext bind host, so a loopback-only

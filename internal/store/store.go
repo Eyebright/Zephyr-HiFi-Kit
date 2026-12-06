@@ -125,6 +125,18 @@ func (s *Store) additiveMigrate() error {
 		// defaults so an upgraded database behaves as it did before the migration.
 		{"mounts", "auto_scan", "INTEGER NOT NULL DEFAULT -1"},
 		{"mounts", "scan_interval_min", "INTEGER NOT NULL DEFAULT 0"},
+		// mounts: remote WebDAV sources. Only kind='webdav' rows read these, so
+		// existing local and SMB rows keep the empty defaults and their lifecycle
+		// is untouched. base_url is the normalised server root without userinfo,
+		// remote_path the selected folder inside it, tls_mode/cert_pin the
+		// certificate policy, and cred_cipher names how the password column is
+		// stored: 'plain' for every row written before the credential box existed,
+		// 'aes-gcm' once a password is sealed with the per-server master key.
+		{"mounts", "base_url", "TEXT NOT NULL DEFAULT ''"},
+		{"mounts", "remote_path", "TEXT NOT NULL DEFAULT ''"},
+		{"mounts", "tls_mode", "TEXT NOT NULL DEFAULT 'verify'"},
+		{"mounts", "cert_pin", "TEXT NOT NULL DEFAULT ''"},
+		{"mounts", "cred_cipher", "TEXT NOT NULL DEFAULT 'plain'"},
 		{"play_history", "title", "TEXT NOT NULL DEFAULT ''"},
 		{"play_history", "artist", "TEXT NOT NULL DEFAULT ''"},
 		{"play_history", "album", "TEXT NOT NULL DEFAULT ''"},

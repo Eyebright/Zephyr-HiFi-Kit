@@ -50,6 +50,13 @@ func sameSource(a, b Mount) bool {
 		right, rightErr := os.Stat(b.Target)
 		return leftErr == nil && rightErr == nil && os.SameFile(left, right)
 	}
+	if a.Kind == kindWebDAV {
+		// The pair that identifies a remote folder is (server, folder). Comparison is
+		// exact on the path — a cloud drive is case-sensitive in its own way and we will
+		// not guess — and host-name-insensitive, because the same NAS answers both
+		// "Zephyr.local" and "zephyr.local" and re-adding it must not duplicate a library.
+		return strings.EqualFold(a.BaseURL, b.BaseURL) && a.RemotePath == b.RemotePath
+	}
 	return strings.EqualFold(strings.TrimSpace(a.Host), strings.TrimSpace(b.Host)) && a.Share == b.Share
 }
 
@@ -95,6 +102,22 @@ func (s *Service) configuredMount(id string, req AddMountRequest) (Mount, error)
 		}
 		m.Host, m.Share, m.Target = "localhost", label, p
 		m.Username, m.Password, m.Domain, m.Version = "", "", "", ""
+	case kindWebDAV:
+		base, folder, mode, pin, err := normalizeRemote(req.BaseURL, req.RemotePath, req.TLSMode, req.CertPin)
+		if err != nil {
+			return Mount{}, err
+		}
+		remote := remoteMount(id, s.remoteDir(id), base, folder, mode, pin)
+		// The scan fields were validated above and carry over unchanged: a remote source
+		// is scheduled exactly like a share, which is the whole point of reusing mounts.
+		remote.AutoScan, remote.ScanIntervalMin, remote.TextEncoding = m.AutoScan, m.ScanIntervalMin, encoding
+		remote.Username = strings.TrimSpace(req.Username)
+		sealed, cipher, err := s.sealCredential(id, req.Password)
+		if err != nil {
+			return Mount{}, err
+		}
+		remote.Password, remote.CredCipher = sealed, cipher
+		m = remote
 	case "smb":
 		m.Host = strings.ToLower(strings.TrimSpace(m.Host))
 		m.Target = path.Join(s.mountRoot, id)
@@ -132,11 +155,18 @@ func (s *Service) UpdateMount(id string, req AddMountRequest) (Mount, error) {
 	if req.Kind == "" {
 		req.Kind = old.Kind
 	}
-	if req.Password == "" {
+	// An empty password means "leave the credential alone" for every source type, and
+	// for a remote one it must not be re-sealed either: the stored column already holds
+	// ciphertext, and sealing it again would store the ciphertext of a ciphertext.
+	keepCredential := req.Password == ""
+	if keepCredential {
 		req.Password = old.Password
 	}
 	if req.Kind == "local" && req.Path == "" {
 		req.Path = old.Target
+	}
+	if req.Kind == kindWebDAV && strings.TrimSpace(req.BaseURL) == "" {
+		req.BaseURL, req.RemotePath, req.TLSMode, req.CertPin = old.BaseURL, old.RemotePath, old.TLSMode, old.CertPin
 	}
 	if req.TextEncoding == "" {
 		req.TextEncoding = old.TextEncoding
@@ -162,8 +192,12 @@ func (s *Service) UpdateMount(id string, req AddMountRequest) (Mount, error) {
 		(m.Username != old.Username || m.Password != old.Password || m.Domain != old.Domain || m.Version != old.Version || m.Writable != old.Writable) {
 		return Mount{}, fmt.Errorf("请先卸载再修改 SMB 凭据或选项")
 	}
-	_, err = s.db.Exec(`UPDATE mounts SET host=?,share=?,username=?,password=?,domain=?,version=?,text_encoding=?,writable=?,auto_scan=?,scan_interval_min=? WHERE id=?`,
-		m.Host, m.Share, m.Username, m.Password, m.Domain, m.Version, m.TextEncoding, boolInt(m.Writable), m.AutoScan, m.ScanIntervalMin, id)
+	if m.Kind == kindWebDAV && keepCredential {
+		m.Password, m.CredCipher = old.Password, old.CredCipher
+	}
+	_, err = s.db.Exec(`UPDATE mounts SET host=?,share=?,username=?,password=?,domain=?,version=?,text_encoding=?,writable=?,auto_scan=?,scan_interval_min=?,base_url=?,remote_path=?,tls_mode=?,cert_pin=?,cred_cipher=? WHERE id=?`,
+		m.Host, m.Share, m.Username, m.Password, m.Domain, m.Version, m.TextEncoding, boolInt(m.Writable),
+		m.AutoScan, m.ScanIntervalMin, m.BaseURL, m.RemotePath, m.TLSMode, m.CertPin, m.CredCipher, id)
 	if err != nil {
 		return Mount{}, err
 	}
@@ -179,6 +213,10 @@ func (s *Service) UpdateMount(id string, req AddMountRequest) (Mount, error) {
 // TestMount tests directory readability without mounting/unmounting or changing
 // state. Local sources can be tested while unmounted; SMB must already be mounted
 // so testing cannot disrupt a shared system session or production mount.
+//
+// A remote source is the third case: there is no system session to disturb, so a test
+// runs against the server directly and works unmounted. That is what lets the settings
+// page verify a saved source after the password on the cloud side changed.
 func (s *Service) TestMount(ctx context.Context, id string) (Mount, error) {
 	s.sourceMu.Lock()
 	defer s.sourceMu.Unlock()
@@ -188,6 +226,12 @@ func (s *Service) TestMount(ctx context.Context, id string) (Mount, error) {
 	m, err := s.GetMount(id)
 	if err != nil {
 		return m, err
+	}
+	if m.Kind == kindWebDAV {
+		if err := s.probeRemote(ctx, m); err != nil {
+			return m, err
+		}
+		return m, ctx.Err()
 	}
 	if m.Kind != "local" && m.Status != StatusMounted {
 		return m, ErrNotMounted

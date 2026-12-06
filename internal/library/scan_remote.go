@@ -1,0 +1,339 @@
+package library
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"hifihub/server/internal/media"
+	"hifihub/server/internal/webdav"
+
+	"github.com/google/uuid"
+)
+
+// maxRemoteTagFetch caps how much of one file this scan will download just to read
+// its tags. Ogg and MP4 store their tags through a path-based reader (audiometa), so a
+// remote Vorbis or ALAC file has to be materialised to be described at all. Downloading
+// a 2 GB concert recording per album would turn a scan into a backup job, so anything
+// above this limit is indexed from its file name instead, and the row keeps a zero
+// duration rather than a wrong one.
+const maxRemoteTagFetch = 64 << 20
+
+// scanRemoteChanges indexes one WebDAV folder.
+//
+// It shares nothing with the local/SMB walk except the commit rules, because the two
+// differ in every cheap assumption the local walk makes: there is no inode to compare,
+// no directory to stat twice for safety, no sidecar cover to read, and a listing that
+// failed halfway means "unknown", never "gone". What is reused on purpose is the identity
+// table (so a re-added source keeps added_at), the album grouping pass, and the batched
+// commits, so a long walk over a slow uplink still leaves the library usable.
+//
+// Covers, CUE sheets, MQA detection and DSD-over-HTTP are out of scope for a remote
+// source: they all need either a local file or a full download, and the alternative is a
+// scan that silently produces a half-described library. Files in those formats are counted
+// in ScanResult.Skipped and reported to the user as such.
+// scanRemoteChanges runs with s.metadataMu held by scanChanges, which is the only
+// caller: the lock spans the whole walk for every source kind, so a remote scan and a
+// local scan cannot overlap and fight over the single database connection.
+func (s *Service) scanRemoteChanges(ctx context.Context, m Mount, full bool) (ScanResult, error) {
+	result := ScanResult{}
+	if err := ctx.Err(); err != nil {
+		return ScanResult{}, err
+	}
+	id := m.ID
+	client, err := s.mountedRemote(m)
+	if err != nil {
+		return ScanResult{}, err
+	}
+	defer client.Close()
+
+	byPath, err := s.scanIdentities(ctx, id)
+	if err != nil {
+		return ScanResult{}, err
+	}
+	previous, err := s.ListTracks(id)
+	if err != nil {
+		return ScanResult{}, err
+	}
+	remaining := make(map[string]Track, len(previous))
+	for _, t := range previous {
+		remaining[t.RelPath] = t
+	}
+	s.progUpdate(func(p *ScanProgress) {
+		p.MountID, p.Running, p.Phase = id, true, "walking"
+		p.TotalEstimate, p.StartedAt = len(previous), time.Now().Unix()
+		p.Walked, p.Added, p.Updated, p.Unchanged, p.Removed, p.CoversFilled, p.Deferred, p.Error = 0, 0, 0, 0, 0, 0, 0, ""
+	})
+	now := time.Now().Unix()
+	root := s.remoteDir(id)
+	changed := []Track{}
+	batch := []Track{}
+
+	// flush commits what the walk has described so far in its own short transaction.
+	// The database is a single connection, so a walk that holds it open across
+	// thousands of range requests would freeze every other handler.
+	flush := func(rows []Track) error {
+		if len(rows) == 0 {
+			return nil
+		}
+		s.sourceMu.Lock()
+		defer s.sourceMu.Unlock()
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		for _, t := range rows {
+			if err := s.upsertTrack(ctx, tx, t); err != nil {
+				return err
+			}
+		}
+		return tx.Commit()
+	}
+	// deferFile keeps the existing row: a folder that timed out this round is not a
+	// folder whose files were deleted.
+	deferFile := func(rel string) {
+		delete(remaining, rel)
+		result.Deferred++
+		s.progUpdate(func(p *ScanProgress) { p.Deferred++ })
+	}
+
+	_, walkErr := client.ListTree(ctx, func(e webdav.Entry) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		rel, ok := cleanRemotePath(e.Path)
+		if !ok {
+			// The client already refuses paths outside the folder; a name that
+			// still looks like an escape is a server bug and gets dropped rather
+			// than written into a path we later join locally.
+			result.Skipped++
+			return nil
+		}
+		ext := strings.ToLower(path.Ext(e.Name))
+		if !audioExts[ext] {
+			result.Skipped++
+			s.progUpdate(func(p *ScanProgress) { p.Walked++ })
+			return nil
+		}
+		result.Count++
+		s.progUpdate(func(p *ScanProgress) { p.Walked++ })
+		old, live := remaining[rel]
+		delete(remaining, rel)
+		mtime := int64(0)
+		if !e.Mtime.IsZero() {
+			mtime = e.Mtime.UnixNano()
+		}
+		if !full && live && mtime != 0 && old.MtimeNS == mtime && old.Size == e.Size {
+			result.Unchanged++
+			return nil
+		}
+		trackPath := filepath.Join(root, filepath.FromSlash(rel))
+		pr, tags, err := s.describeRemote(ctx, client, root, rel, e, m.TextEncoding)
+		if err != nil {
+			deferFile(rel)
+			return nil
+		}
+		base := strings.TrimSuffix(e.Name, path.Ext(e.Name))
+		title := base
+		if tags.Title != "" {
+			title = tags.Title
+		}
+		title, artist, album, albumArtist := repairTrackText(title, tags.Artist, tags.Album, tags.AlbumArtist, rel)
+		oldIdentity, exists := byPath[rel]
+		trackID, addedAt := oldIdentity.ID, oldIdentity.AddedAt
+		if !exists {
+			trackID, addedAt = "trk-"+uuid.NewString(), now
+		}
+		t := Track{
+			ID: trackID, MountID: id, Path: trackPath, RelPath: rel, AddedAt: addedAt,
+			Title: title, Artist: artist, Album: album, Genre: tags.Genre,
+			AlbumArtist: albumArtist, Composer: tags.Composer, Year: tags.Year,
+			Compilation: tags.Compilation, DiscNumber: tags.DiscNumber, TrackNumber: tags.TrackNumber,
+			Codec: pr.Codec, Container: pr.Container, Rate: pr.Rate, Channels: pr.Channels,
+			Bits: pr.Bits, BitRate: pr.BitRate, TotalSamples: pr.TotalSamples, DurationMS: pr.DurationMS,
+			Decodable: pr.Decodable, Size: e.Size, MtimeNS: mtime, ScannedAt: now,
+			// MQA stays unchecked: detecting it needs the first seconds of PCM, which
+			// over this link means downloading the track to learn one flag.
+		}
+		changed = append(changed, t)
+		batch = append(batch, t)
+		if live {
+			result.Updated++
+		} else {
+			result.Added++
+		}
+		if len(batch) >= 400 {
+			if err := flush(batch); err != nil {
+				return err
+			}
+			batch = batch[:0]
+		}
+		return nil
+	})
+	if walkErr != nil {
+		// A walk that could not even list the mounted folder is a broken source, and
+		// the caller must see the real reason: that is what puts "网盘拒绝了账号或密码"
+		// on the card instead of a successful scan of nothing.
+		if result.Added == 0 && result.Updated == 0 && result.Unchanged == 0 && client.Incomplete() {
+			return result, walkErr
+		}
+		// Partial progress is still progress: what was described is committed below,
+		// and the failure is carried out as the scan's detail text.
+		s.progUpdate(func(p *ScanProgress) { p.Error = remoteDetail(walkErr) })
+	}
+	if result.Deferred > 0 && result.Added == 0 && result.Updated == 0 && result.Unchanged == 0 {
+		return ScanResult{}, fmt.Errorf("网盘扫描失败：%d 个音频文件本轮都无法读取", result.Deferred)
+	}
+	if len(batch) > 0 {
+		if err := flush(batch); err != nil {
+			return ScanResult{}, err
+		}
+	}
+
+	// Deletions need certainty. A walk that was truncated, or that skipped a folder it
+	// could not list, has not seen every file, so everything still unaccounted for is
+	// treated as unchanged and kept.
+	if client.Incomplete() {
+		result.Unchanged += len(remaining)
+		remaining = map[string]Track{}
+	}
+	result.Removed = len(remaining)
+	s.progUpdate(func(p *ScanProgress) {
+		p.Phase = "writing"
+		p.Added, p.Updated, p.Removed = result.Added, result.Updated, result.Removed
+	})
+
+	resolver := metadataScanResolver(previous, changed, remaining)
+	updated := make([]*Track, len(changed))
+	for i := range changed {
+		resolver.apply(&changed[i])
+		updated[i] = &changed[i]
+	}
+	resolver.groupAlbums(updated)
+
+	s.sourceMu.Lock()
+	defer s.sourceMu.Unlock()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return ScanResult{}, err
+	}
+	defer tx.Rollback()
+	if err := rememberTrackIdentities(ctx, tx, id); err != nil {
+		return ScanResult{}, err
+	}
+	for _, t := range remaining {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM tracks WHERE id=?`, t.ID); err != nil {
+			return ScanResult{}, err
+		}
+	}
+	for _, t := range changed {
+		if err := s.upsertTrack(ctx, tx, t); err != nil {
+			return ScanResult{}, err
+		}
+	}
+	repaired, err := s.repairStoredTags(ctx, tx)
+	if err != nil {
+		return ScanResult{}, err
+	}
+	result.TagsRepaired = repaired
+	if err := rememberTrackIdentities(ctx, tx, id); err != nil {
+		return ScanResult{}, err
+	}
+	encoded, err := json.Marshal(result)
+	if err != nil {
+		return ScanResult{}, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE mounts SET last_scan=?,scan_result=? WHERE id=?`, time.Now().Unix(), string(encoded), id); err != nil {
+		return ScanResult{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return ScanResult{}, err
+	}
+	if len(changed) > 0 || result.Removed > 0 || result.TagsRepaired > 0 {
+		if err := s.RebuildArtistIndex(ctx); err != nil {
+			slog.Warn("rebuild artist index", "err", err)
+		}
+	}
+	return result, walkErr
+}
+
+// describeRemote reads just enough of one remote file to index it: the head for the
+// format, then the metadata block for the tags. A Vorbis or MP4 container needs a real
+// path for its tag reader, so those are downloaded first, and only within the size cap.
+func (s *Service) describeRemote(ctx context.Context, client *webdav.Client, root, rel string, e webdav.Entry, encoding string) (media.ProbeResult, media.Tags, error) {
+	obj, err := client.Open(ctx, e.Path)
+	if err != nil {
+		return media.ProbeResult{}, media.Tags{}, err
+	}
+	defer obj.Close()
+	size := obj.Size()
+	if size <= 0 {
+		size = e.Size
+	}
+	pr, err := media.ProbeReader(obj, size)
+	if err != nil {
+		return media.ProbeResult{}, media.Tags{}, err
+	}
+	tags, err := media.ReadTagsReader(obj, size, encoding)
+	if errors.Is(err, media.ErrLocalFileRequired) {
+		return s.describeRemoteMaterialized(ctx, client, root, rel, e, pr, size, encoding)
+	}
+	if err != nil {
+		// A container we can identify but not parse still belongs in the library:
+		// the local walk behaves the same way, and the row is rebuilt on the next
+		// tag repair pass.
+		tags = media.Tags{}
+	}
+	return pr, tags, nil
+}
+
+// describeRemoteMaterialized downloads one file into the source's scratch directory to
+// read tags the path-based reader needs, then removes it. The scratch copy is not a
+// cache: keeping remote files here would double the disk the library needs.
+func (s *Service) describeRemoteMaterialized(ctx context.Context, client *webdav.Client, root, rel string, e webdav.Entry, pr media.ProbeResult, size int64, encoding string) (media.ProbeResult, media.Tags, error) {
+	if size <= 0 || size > maxRemoteTagFetch {
+		return pr, media.Tags{}, nil
+	}
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		return pr, media.Tags{}, err
+	}
+	tmp, err := os.CreateTemp(root, "tags-*"+filepath.Ext(filepath.FromSlash(rel)))
+	if err != nil {
+		return pr, media.Tags{}, err
+	}
+	tmpName := tmp.Name()
+	defer func() {
+		tmp.Close()
+		os.Remove(tmpName)
+	}()
+	obj, err := client.Open(ctx, e.Path)
+	if err != nil {
+		return pr, media.Tags{}, err
+	}
+	defer obj.Close()
+	if _, err := io.Copy(tmp, obj); err != nil {
+		return pr, media.Tags{}, err
+	}
+	if err := tmp.Close(); err != nil {
+		return pr, media.Tags{}, err
+	}
+	tags, err := media.ReadTagsWithEncoding(tmpName, encoding)
+	if err != nil {
+		return pr, media.Tags{}, nil
+	}
+	// The header probe read a 64 KiB head over the network; the local copy is now
+	// authoritative and free, so re-probe it for the fields a partial head can miss.
+	if local, perr := media.ProbeFile(tmpName); perr == nil && local.Codec != "unknown" {
+		pr = local
+	}
+	return pr, tags, nil
+}

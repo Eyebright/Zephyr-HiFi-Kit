@@ -320,6 +320,25 @@ type playState struct {
 	seekWake         chan struct{} // closed on seek; wakes awaitPlaybackEnd
 	pumpCancel       context.CancelFunc
 	lastLocalObserve time.Time
+
+	// Remote (WebDAV) playback. A track with no file is decoded from a loopback stream
+	// URL that internal/remotestream turns into range requests against the share. The URL
+	// is an authorisation, so it has a release: a seek reopens the decoder and the PCM
+	// fallback closes one decoder to open another, which means the session — not any
+	// single decoder — owns it.
+	streamURL     string
+	remoteStream  bool
+	releaseStream func()
+	releaseOnce   sync.Once
+}
+
+// revokeStream ends this session's right to read the remote source. Idempotent: the
+// decoder ladder and the play teardown can both reach it.
+func (ps *playState) revokeStream() {
+	if ps.releaseStream == nil {
+		return
+	}
+	ps.releaseOnce.Do(ps.releaseStream)
 }
 
 func (ps *playState) setPump(cancel context.CancelFunc) {
@@ -703,7 +722,7 @@ func (s *Server) startPlayDevice(ctx context.Context, nodeID, trackID, deviceKey
 	return call.sessionID, call.err
 }
 
-func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, deviceKey string, startMS uint64, paused bool) (string, error) {
+func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, deviceKey string, startMS uint64, paused bool) (sessionID string, err error) {
 	s.libraryGate.RLock()
 	defer s.libraryGate.RUnlock()
 	e, target, err := s.resolveConnectedTarget(nodeID, deviceKey)
@@ -714,33 +733,62 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 	if err != nil {
 		return "", err
 	}
-	if !track.Decodable && track.Codec != "dsd" {
-		return "", fmt.Errorf("该格式暂不支持解码播放：%s", track.Codec)
-	}
-	playbackPath, err := s.lib.PlaybackPath(track.ID)
+	// A WebDAV track has no file for any process to open: PlaybackSource answers with a
+	// loopback stream URL whose byte ranges the server proxies to the share, plus the
+	// release that revokes it. For a local folder or an SMB share it is exactly the path
+	// PlaybackPath always returned, with a release that does nothing.
+	sourcePath, remoteSource, release, err := s.lib.PlaybackSource(ctx, track.ID)
 	if err != nil {
 		return "", err
+	}
+	// Kept separately from sourcePath because ps.streamURL is the branch marker for every
+	// later decoder open: a local file must never look like a session URL.
+	var remoteURL string
+	if remoteSource {
+		remoteURL = sourcePath
+	}
+	// One release for the whole session, reachable from two places: this request's own
+	// failure path, and the teardown of the stream that took ownership. A seek reopens the
+	// decoder and the PCM fallback replaces it, so neither of those may revoke the stream —
+	// but an abort after playState exists must, and both routes run.
+	var revokeOnce sync.Once
+	revoke := func() {
+		revokeOnce.Do(release)
+	}
+	defer func() {
+		if err != nil {
+			revoke()
+		}
+	}()
+	if !remoteSource && !track.Decodable && track.Codec != "dsd" {
+		return "", fmt.Errorf("该格式暂不支持解码播放：%s", track.Codec)
 	}
 	// Untagged MQA streams hide their sync word in the PCM; detect once here and
 	// persist so later plays and the browse UI see the marker without a rescan.
 	// Detection reads over the network mount and has been observed to stall
 	// indefinitely on a dead SMB handle, so it must never hold the play request
-	// hostage: bound it, and let a late result persist in the background.
-	if !track.MQAChecked && mqaCandidate(track) {
-		if res, ok := s.detectMQABounded(playbackPath, track.ID); ok {
+	// hostage: bound it, and let a late result persist in the background. A remote
+	// source is skipped entirely: unfolding needs the same bytes re-read from the start
+	// after the analysis, and a one-shot loopback stream cannot be rewound for that.
+	if !remoteSource && !track.MQAChecked && mqaCandidate(track) {
+		if res, ok := s.detectMQABounded(sourcePath, track.ID); ok {
 			track.MQAChecked = true
 			track.MQA = res.Detected
 		}
 	}
 	slog.Info("zat play prepare", "node", nodeID, "track", trackID, "mqa", track.MQA, "checked", track.MQAChecked)
-	dec, err := openTrackFile(playbackPath, track)
+	e.mu.Lock()
+	caps := e.caps
+	e.mu.Unlock()
+	// The endpoint's capabilities are read before the decoder opens because a remote track
+	// has one decoder only: ffmpeg reading HTTP. internal/decode's native paths need a
+	// seekable file, so the format the terminal asked for has to be known up front rather
+	// than negotiated after a probe.
+	dec, err := s.openTrackSource(sourcePath, track, remoteSource, caps)
 	if err != nil {
 		return "", err
 	}
 	slog.Info("zat play decoder open", "node", nodeID, "track", trackID, "format", dec.Format().Format, "rate", dec.Format().Rate)
-	e.mu.Lock()
-	caps := e.caps
-	e.mu.Unlock()
 	dop, dsdRate := false, 0
 	if info, ok := dec.(interface {
 		DoP() bool
@@ -761,7 +809,7 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 	if dop && s.deviceDSDMode(nodeID, target.HW) != "dop" {
 		want := negotiatePCM(decode.PCMFormat{Format: zat.S24LE, Rate: dec.Format().Rate, Channels: dec.Format().Channels}, caps)
 		dec.Close()
-		nd, ferr := openConvertedPCM(playbackPath, want.Format, want.Rate, want.Channels, track.DurationMS)
+		nd, ferr := openConvertedPCM(sourcePath, want.Format, want.Rate, want.Channels, track.DurationMS)
 		if ferr != nil {
 			return "", fmt.Errorf("DSD 默认 PCM 转换不可用：%w", ferr)
 		}
@@ -772,7 +820,7 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 		want := negotiatePCM(format, caps)
 		if want != format {
 			dec.Close()
-			nd, cerr := openConvertedPCM(playbackPath, want.Format, want.Rate, want.Channels, track.DurationMS)
+			nd, cerr := openConvertedPCM(sourcePath, want.Format, want.Rate, want.Channels, track.DurationMS)
 			if cerr != nil {
 				return "", fmt.Errorf("终端 PCM 能力转换不可用（%d Hz/%d ch/%s）：%w", want.Rate, want.Channels, want.Format, cerr)
 			}
@@ -785,10 +833,11 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 	// endpoint.playMu section that installs this one. Doing it here, hundreds of
 	// milliseconds earlier, is what let two requests read the same e.play.
 
-	sessionID := "zat-" + uuid.NewString()
+	sessionID = "zat-" + uuid.NewString()
 	playCtx, cancel := context.WithCancel(context.Background())
 	ps := &playState{ctx: playCtx, cancel: cancel, done: make(chan struct{}), sessionID: sessionID, trackID: trackID,
-		deviceKey: target.DeviceKey, lockDevice: deviceKey != "", paused: paused, resumeCh: make(chan struct{}), seekWake: make(chan struct{})}
+		deviceKey: target.DeviceKey, lockDevice: deviceKey != "", paused: paused, resumeCh: make(chan struct{}), seekWake: make(chan struct{}),
+		streamURL: remoteURL, remoteStream: remoteSource, releaseStream: revoke}
 	if dop {
 		total := dec.TotalSamples()
 		dur := 0
@@ -892,6 +941,7 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 			e.local.stop()
 		}
 		e.clearPlay(ps)
+		ps.revokeStream()
 		close(ps.done)
 		return "", err
 	}
@@ -927,7 +977,7 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 			wantFormat := selectFormat(format.Format, caps)
 			wantChannels := selectChannels(format.Channels, caps)
 			dec.Close()
-			nd, cerr := openConvertedPCM(playbackPath, wantFormat, rate, wantChannels, track.DurationMS)
+			nd, cerr := openConvertedPCM(sourcePath, wantFormat, rate, wantChannels, track.DurationMS)
 			if cerr != nil {
 				return cerr
 			}
@@ -1181,6 +1231,10 @@ func (s *Server) stream(e *endpoint, ps *playState, dec decode.Decoder, track li
 	e.mu.Unlock()
 	_, _ = s.db.Exec(`UPDATE sessions SET state=?,ended_at=? WHERE id=?`,
 		string(zat.StateStopped), time.Now().Unix(), ps.sessionID)
+	// The decoder is gone, so nobody will read this session's ranges again. Revoking here
+	// rather than at the next idle deadline is what stops a paused-then-abandoned queue
+	// from holding one of the broker's few slots against a NAS that is still streaming.
+	ps.revokeStream()
 	close(ps.done)
 	if reason == "eof" {
 		go s.autoAdvance(ps.deviceKey, ps.trackID)
@@ -1294,6 +1348,15 @@ func openTrackFile(path string, track library.Track) (decode.Decoder, error) {
 // openTrackDecoder reopens the current track for seek, preserving the ffmpeg
 // PCM fallback choice once DoP was rejected.
 func (s *Server) openTrackDecoder(track library.Track, ps *playState) (decode.Decoder, error) {
+	if ps.remoteStream {
+		// The session, not the file, owns the source: the URL stays valid for the whole
+		// play and the broker answers the new decoder's ranges from byte zero. ps.format
+		// is what the terminal was told, so a seek cannot quietly change the output format.
+		if ps.streamURL == "" {
+			return nil, library.ErrRemoteUnavailable
+		}
+		return openConvertedPCM(ps.streamURL, ps.format, ps.rate, ps.channels, track.DurationMS)
+	}
 	path, err := s.lib.PlaybackPath(track.ID)
 	if err != nil {
 		return nil, err

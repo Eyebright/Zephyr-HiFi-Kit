@@ -391,6 +391,11 @@ func (a *API) setNodeDevice(w http.ResponseWriter, r *http.Request) {
 
 // zatControlFail maps transport-control errors to HTTP status codes.
 func zatControlFail(w http.ResponseWriter, err error) {
+	// A WebDAV refusal first: it is the one family where the server is fine and the answer is
+	// about the source, and falling through would report it as a transport or internal error.
+	if remoteControlFail(w, err) {
+		return
+	}
 	switch {
 	case errors.Is(err, zatserver.ErrNotConnected), errors.Is(err, zatserver.ErrNoSession),
 		errors.Is(err, zatserver.ErrDeviceNotActivated), errors.Is(err, zatserver.ErrAudioBackendUnavailable):

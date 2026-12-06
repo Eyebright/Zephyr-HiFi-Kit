@@ -332,6 +332,11 @@ func (a *API) routes() {
 	a.adminScope("GET /api/v1/mounts/{id}", a.getMount)
 	a.adminScope("PATCH /api/v1/mounts/{id}", a.patchMount)
 	a.adminScope("POST /api/v1/mounts/{id}/test", a.testMount)
+	// Remote (WebDAV) sources: the picker runs before a row exists, so the test and
+	// browse routes take credentials in the body and never store them.
+	a.adminScope("POST /api/v1/mounts/remote/test", a.testRemoteMount)
+	a.adminScope("POST /api/v1/mounts/remote/browse", a.browseRemoteMount)
+	a.adminScope("GET /api/v1/mounts/{id}/browse", a.browseMount)
 	a.adminScope("DELETE /api/v1/mounts/{id}", a.withLibraryMaintenance(a.deleteMount))
 	a.adminScope("POST /api/v1/mounts/{id}/mount", a.mountShare)
 	a.adminScope("POST /api/v1/mounts/{id}/unmount", a.unmountShare)

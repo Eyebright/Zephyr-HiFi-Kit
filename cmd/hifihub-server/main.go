@@ -140,6 +140,13 @@ func main() {
 	}
 	mntMgr := mount.NewBackend(mount.ExecRunner{}, cfg.MountCredDir)
 	lib := library.New(st, mntMgr, cfg.MountDir, cfg.CoversDir)
+	// Remote (WebDAV) sources need two directories the local and SMB paths never use:
+	// the key ring that seals their share credentials at rest, and a scratch root for the
+	// few tags that cannot be read from an HTTP range. Set them before anything can scan,
+	// including the interrupted-Resume below, or the first remote row stores its password
+	// in plaintext and every later tag read fails. The key is created on first use, so a
+	// server with no WebDAV source never writes one.
+	lib.SetRemoteSources(cfg.SecretsDir, cfg.WebDAVDir, cfg.WebDAVConcurrency)
 
 	// A scan interrupted by a process restart resumes from its persisted walk
 	// cursor instead of starting over (long NAS walks survive deployments).
@@ -358,6 +365,13 @@ func main() {
 		if err := control.shutdown(shutdownCtx); err != nil {
 			logger.Error("control socket shutdown", "err", err)
 		}
+	}
+	// Last, after the decoders are gone. The WebDAV stream proxy is a loopback listener that
+	// only exists because a play asked for it; leaving it bound means a supervisor restart
+	// finds the old process's port, and a still-running ffmpeg keeps pulling bytes from a
+	// server that has already said goodbye.
+	if err := lib.CloseRemoteSources(); err != nil {
+		logger.Error("remote stream shutdown", "err", err)
 	}
 }
 

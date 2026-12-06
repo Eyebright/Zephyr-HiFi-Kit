@@ -32,6 +32,7 @@ import (
 	"hifihub/server/internal/media"
 	"hifihub/server/internal/mount"
 	"hifihub/server/internal/mqa"
+	"hifihub/server/internal/secretbox"
 	"hifihub/server/internal/store"
 )
 
@@ -62,15 +63,32 @@ type Mount struct {
 	// The startup configuration only gates the whole loop and supplies the default
 	// interval, which is what ScanIntervalMin 0 stands for. A -1 AutoScan is legacy
 	// data that reads as on until the boot migration converts it. See autoScanFor.
-	AutoScan        int        `json:"auto_scan"`
-	ScanIntervalMin int        `json:"scan_interval_min"`
-	Status          string     `json:"status"`
-	Detail          string     `json:"detail"`
-	CreatedAt       int64      `json:"created_at"`
-	MountedAt       int64      `json:"mounted_at"`
-	LastScan        int64      `json:"last_scan"`
-	ScanResult      ScanResult `json:"scan_result"`
-	Reused          bool       `json:"reused,omitempty"`
+	AutoScan        int `json:"auto_scan"`
+	ScanIntervalMin int `json:"scan_interval_min"`
+	// Remote WebDAV sources. Only kind="webdav" rows carry values here: BaseURL is
+	// the normalised server root (scheme://host:port, never userinfo), RemotePath
+	// the selected folder inside it and TLSMode the certificate policy ("verify",
+	// "pin" or "insecure"). CertPin is the SHA-256 fingerprint pinned under
+	// "pin". None of them are meaningful for a local or SMB source, so they stay
+	// out of the JSON there and old clients keep seeing exactly what they did.
+	BaseURL    string `json:"base_url,omitempty"`
+	RemotePath string `json:"remote_path,omitempty"`
+	TLSMode    string `json:"tls_mode,omitempty"`
+	CertPin    string `json:"cert_pin,omitempty"`
+	// CredCipher records how the password column is stored ("plain" for every row
+	// written before the credential box existed, "aes-gcm" once sealed). It is
+	// internal: reading a row never needs the plaintext, so the API surfaces only
+	// HasCredential, which tells the settings page a login is on file without
+	// echoing it.
+	CredCipher    string     `json:"-"`
+	HasCredential bool       `json:"has_credential,omitempty"`
+	Status        string     `json:"status"`
+	Detail        string     `json:"detail"`
+	CreatedAt     int64      `json:"created_at"`
+	MountedAt     int64      `json:"mounted_at"`
+	LastScan      int64      `json:"last_scan"`
+	ScanResult    ScanResult `json:"scan_result"`
+	Reused        bool       `json:"reused,omitempty"`
 }
 
 type ScanResult struct {
@@ -86,6 +104,11 @@ type ScanResult struct {
 	// existing index row and are retried by the next scan, so an in-flight copy no
 	// longer aborts the whole walk. omitempty keeps stored scan_result JSON stable.
 	Deferred int `json:"deferred,omitempty"`
+	// Skipped counts files the walk saw but deliberately did not index: a remote
+	// source is full of .jpg, .log and .nfo next to the music, and a user who added
+	// a whole drive needs to see that those were ignored rather than lost. Local
+	// sources never set it, so omitempty keeps stored scan_result JSON stable.
+	Skipped int `json:"skipped,omitempty"`
 }
 
 // AddMountRequest is the client-supplied share configuration.
@@ -100,6 +123,12 @@ type AddMountRequest struct {
 	Version      string `json:"version"`
 	TextEncoding string `json:"text_encoding"`
 	Writable     bool   `json:"writable"`
+	// Remote (WebDAV) source fields. Password doubles as a bearer token when the
+	// server authenticates with one; Username is then the empty string.
+	BaseURL    string `json:"base_url"`
+	RemotePath string `json:"remote_path"`
+	TLSMode    string `json:"tls_mode"`
+	CertPin    string `json:"cert_pin"`
 	// AutoScan and ScanIntervalMin are deliberately pointers: the whole-object
 	// PATCH semantics backfill an empty string from the stored row, which would
 	// equally swallow "0 = off" and "-1 = follow". A nil field means "not
@@ -188,6 +217,15 @@ type Service struct {
 	mounts     mount.Backend
 	mountRoot  string
 	art        *coverStore
+	// Remote WebDAV sources: where their credentials are sealed, where their
+	// scratch files live, and how many parallel requests one server may see.
+	// boxMu guards the lazily created key ring, so an instance that never gets a
+	// WebDAV source never writes a key file.
+	secretsDir        string
+	webdavDir         string
+	webdavConcurrency int
+	boxMu             sync.Mutex
+	credBox           *secretbox.Box
 	// keepCoverBlob mirrors new art into the legacy covers.data column while an
 	// older database still has it, so a failed offload migration stays revertible.
 	keepCoverBlob bool
@@ -285,7 +323,50 @@ func New(s *store.Store, m mount.Backend, mountRoot, coversDir string) *Service 
 		keepBlob = true
 	}
 	return &Service{db: s.DB, mounts: m, mountRoot: mountRoot, art: newCoverStore(coversDir),
-		keepCoverBlob: keepBlob, autoScanEnv: DefaultAutoScanOptions(), autoScanWake: make(chan struct{}, 1)}
+		keepCoverBlob: keepBlob, autoScanEnv: DefaultAutoScanOptions(), autoScanWake: make(chan struct{}, 1),
+		webdavDir: filepath.Join(s.Dir, "webdav"), webdavConcurrency: 4}
+}
+
+// SetRemoteSources points the service at the directories a WebDAV source needs
+// and at the key ring that seals its credentials.
+//
+// secretsDir holds master.key, one 32-byte AES-256 key per server instance,
+// created on the first WebDAV source that carries a password. It sits beside the
+// database on purpose: someone who can copy hifihub.db can usually read that
+// directory too, but a database that leaks on its own — a support archive, a
+// sync mishap — does not hand over the passwords to the user's cloud drive.
+// Passing an empty secretsDir leaves credentials in plaintext, which is what
+// every row written before the box existed already is.
+//
+// scratchDir is where remote sources keep their transient files: nothing needed
+// for playback is stored (audio is range-streamed), only the metadata reads an
+// Ogg or M4A container forces to be a whole file. concurrency caps simultaneous
+// requests to one server so a scan cannot become a flood a NAS answers with 429.
+func (s *Service) SetRemoteSources(secretsDir, scratchDir string, concurrency int) *Service {
+	s.secretsDir = secretsDir
+	if scratchDir != "" {
+		s.webdavDir = scratchDir
+	}
+	if concurrency > 0 {
+		s.webdavConcurrency = concurrency
+	}
+	return s
+}
+
+// remoteDir is the per-mount scratch root. A WebDAV source has no kernel mount
+// point, so its target column is this directory: it keeps the existing "target is
+// where this source's files are" invariant true without ever being read as a
+// share, and deleting the source can remove it.
+func (s *Service) remoteDir(id string) string {
+	return filepath.Join(s.webdavDir, id)
+}
+
+// mountable reports whether a source occupies a kernel mount that has to be released
+// before the row is archived or deleted. A local folder is a directory and a WebDAV
+// source is an HTTP endpoint; neither has anything for mount.cifs to unmount, and
+// asking for one would be an error the user cannot fix.
+func (s *Service) mountable(m Mount) bool {
+	return m.Kind != "local" && m.Kind != kindWebDAV
 }
 
 // spec builds the mount.Spec for a stored mount row.
@@ -329,8 +410,9 @@ func (s *Service) AddMount(req AddMountRequest) (Mount, error) {
 			if req.ScanIntervalMin == nil {
 				m.ScanIntervalMin = old.ScanIntervalMin
 			}
-			_, err = s.db.Exec(`UPDATE mounts SET status=?,detail='',username=?,password=?,domain=?,version=?,text_encoding=?,writable=?,auto_scan=?,scan_interval_min=? WHERE id=?`,
-				StatusUnmounted, m.Username, m.Password, m.Domain, m.Version, m.TextEncoding, boolInt(m.Writable), m.AutoScan, m.ScanIntervalMin, old.ID)
+			_, err = s.db.Exec(`UPDATE mounts SET status=?,detail='',username=?,password=?,domain=?,version=?,text_encoding=?,writable=?,auto_scan=?,scan_interval_min=?,base_url=?,remote_path=?,tls_mode=?,cert_pin=?,cred_cipher=? WHERE id=?`,
+				StatusUnmounted, m.Username, m.Password, m.Domain, m.Version, m.TextEncoding, boolInt(m.Writable), m.AutoScan, m.ScanIntervalMin,
+				m.BaseURL, m.RemotePath, m.TLSMode, m.CertPin, m.CredCipher, old.ID)
 			if err != nil {
 				return Mount{}, err
 			}
@@ -343,17 +425,18 @@ func (s *Service) AddMount(req AddMountRequest) (Mount, error) {
 		return old, nil
 	}
 	_, err = s.db.Exec(`INSERT INTO mounts
-		(id,host,share,target,username,password,domain,version,text_encoding,writable,status,detail,created_at,mounted_at,kind,auto_scan,scan_interval_min)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		(id,host,share,target,username,password,domain,version,text_encoding,writable,status,detail,created_at,mounted_at,kind,auto_scan,scan_interval_min,base_url,remote_path,tls_mode,cert_pin,cred_cipher)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		id, m.Host, m.Share, m.Target, m.Username, m.Password, m.Domain, m.Version, m.TextEncoding,
-		boolInt(m.Writable), StatusUnmounted, "", time.Now().Unix(), 0, m.Kind, m.AutoScan, m.ScanIntervalMin)
+		boolInt(m.Writable), StatusUnmounted, "", time.Now().Unix(), 0, m.Kind, m.AutoScan, m.ScanIntervalMin,
+		m.BaseURL, m.RemotePath, m.TLSMode, m.CertPin, m.CredCipher)
 	if err != nil {
 		return Mount{}, err
 	}
 	return s.GetMount(id)
 }
 
-const mountCols = `id,host,share,target,username,password,domain,version,text_encoding,writable,status,detail,created_at,mounted_at,kind,last_scan,scan_result,auto_scan,scan_interval_min`
+const mountCols = `id,host,share,target,username,password,domain,version,text_encoding,writable,status,detail,created_at,mounted_at,kind,last_scan,scan_result,auto_scan,scan_interval_min,base_url,remote_path,tls_mode,cert_pin,cred_cipher`
 
 func scanMount(row interface{ Scan(...any) error }) (Mount, error) {
 	var m Mount
@@ -361,11 +444,16 @@ func scanMount(row interface{ Scan(...any) error }) (Mount, error) {
 	var result string
 	err := row.Scan(&m.ID, &m.Host, &m.Share, &m.Target, &m.Username, &m.Password, &m.Domain,
 		&m.Version, &m.TextEncoding, &writable, &m.Status, &m.Detail, &m.CreatedAt, &m.MountedAt, &m.Kind, &m.LastScan, &result,
-		&m.AutoScan, &m.ScanIntervalMin)
+		&m.AutoScan, &m.ScanIntervalMin, &m.BaseURL, &m.RemotePath, &m.TLSMode, &m.CertPin, &m.CredCipher)
 	if err != nil {
 		return m, err
 	}
 	m.Writable = writable == 1
+	// The stored password column holds plaintext for a local or SMB row and a sealed
+	// blob for an encrypted WebDAV row, and nothing here needs to know which: only the
+	// credential helpers read it, and they consult cred_cipher first. What every caller
+	// needs, and what the API is allowed to show, is whether a secret exists at all.
+	m.HasCredential = m.Password != ""
 	err = json.Unmarshal([]byte(result), &m.ScanResult)
 	return m, err
 }
@@ -408,7 +496,7 @@ func (s *Service) ArchiveMount(ctx context.Context, id string) (Mount, error) {
 	if err != nil {
 		return Mount{}, err
 	}
-	if m.Kind != "local" && m.Status == StatusMounted {
+	if s.mountable(m) && m.Status == StatusMounted {
 		if err := s.mounts.Unmount(ctx, m.Target); err != nil {
 			return Mount{}, err
 		}
@@ -429,7 +517,7 @@ func (s *Service) DeleteMount(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	if m.Kind != "local" && m.Status == StatusMounted {
+	if s.mountable(m) && m.Status == StatusMounted {
 		if err := s.mounts.Unmount(ctx, m.Target); err != nil {
 			return err
 		}
@@ -492,6 +580,21 @@ func (s *Service) Mount(ctx context.Context, id string) (Mount, error) {
 	if err != nil {
 		return m, err
 	}
+	if m.Kind == kindWebDAV {
+		// "Mounting" a remote folder is proving we can list it. Nothing kernel-side is
+		// created, so the only state worth recording is whether the server answered, and
+		// the scratch directory that a metadata read may need later.
+		if err := os.MkdirAll(m.Target, 0o700); err != nil {
+			s.setStatus(id, StatusError, err.Error(), 0)
+			return s.GetMount(id)
+		}
+		if err := s.probeRemote(ctx, m); err != nil {
+			s.setStatus(id, StatusError, remoteDetail(err), 0)
+			return s.GetMount(id)
+		}
+		s.setStatus(id, StatusMounted, "", time.Now().Unix())
+		return s.GetMount(id)
+	}
 	if m.Kind == "local" {
 		if _, err := localDirectory(m.Target); err != nil {
 			s.setStatus(id, StatusError, err.Error(), 0)
@@ -527,7 +630,9 @@ func (s *Service) Unmount(ctx context.Context, id string) (Mount, error) {
 	if err != nil {
 		return m, err
 	}
-	if m.Kind == "local" {
+	if m.Kind == "local" || m.Kind == kindWebDAV {
+		// Nothing kernel-side to release; a remote source only stops being scanned and
+		// played, which is a status change.
 		s.setStatus(id, StatusUnmounted, "", 0)
 		return s.GetMount(id)
 	}
@@ -655,6 +760,12 @@ func (s *Service) scanChanges(ctx context.Context, id string, full bool) (ScanRe
 	}
 	if m.Status != StatusMounted {
 		return ScanResult{}, ErrNotMounted
+	}
+	if m.Kind == kindWebDAV {
+		// A remote folder has no local directory to walk, so the filesystem half of
+		// this function cannot apply to it at all. Everything after this point is the
+		// local/SMB path.
+		return s.scanRemoteChanges(ctx, m, full)
 	}
 	if m.Kind != "local" {
 		if err := s.mounts.Check(ctx, m.Target); err != nil {

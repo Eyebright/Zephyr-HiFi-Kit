@@ -66,6 +66,28 @@ func ReadTagsWithEncoding(path, encoding string) (Tags, error) {
 	return readTags(f, st.Size(), encoding)
 }
 
+// ErrLocalFileRequired means a container whose tags this package can only read through
+// a filesystem path (Ogg and MP4-family, via audiometa). A remote source either has the
+// file locally or is described without those tags; inventing a partial reader here would
+// silently report albums with missing titles.
+var ErrLocalFileRequired = errors.New("media: tags need a local file")
+
+// ReadTagsReader reads tags from any random-access source, which is how a WebDAV file is
+// described without downloading it: the readers below seek to a metadata block and stop,
+// so an HTTP range reader with the file's known size answers exactly the questions they
+// ask.
+func ReadTagsReader(r io.ReaderAt, size int64, encoding string) (Tags, error) {
+	var h [12]byte
+	n, err := r.ReadAt(h[:], 0)
+	if err != nil && err != io.EOF {
+		return Tags{}, err
+	}
+	if needsAudioMeta(h[:n]) {
+		return Tags{}, ErrLocalFileRequired
+	}
+	return readTags(r, size, encoding)
+}
+
 func readTags(r io.ReaderAt, size int64, encoding string) (Tags, error) {
 	var h [12]byte
 	n, err := r.ReadAt(h[:], 0)
