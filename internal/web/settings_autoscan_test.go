@@ -84,10 +84,11 @@ func placeholders(text string) []string {
 }
 
 // The card strings of the automatic incremental scan, listed once so the catalog,
-// the module and this test cannot drift apart silently.
+// the module and this test cannot drift apart silently. The global card is the master
+// switch plus the default interval; the rest belong to the per-source override row.
 var autoscanStrings = []string{
 	"自动增量扫描",
-	"服务端按固定间隔为已启用的音乐目录补扫增量，新拷入的曲目无需再手动更新扫描。",
+	"这里是自动增量扫描的总闸与默认值：未单独设置的源按此间隔补扫增量，单个源可在上方「已配置音乐源」卡片里改为不自动扫描或按自己的间隔扫描。总闸关闭时任何源都不会自动扫描，手动更新扫描始终可用。",
 	"解锁管理员后可查看并调整自动增量扫描。",
 	"正在读取自动增量扫描设置…",
 	"当前数值来自设置页保存。",
@@ -95,6 +96,7 @@ var autoscanStrings = []string{
 	"启用自动增量扫描",
 	"扫描间隔（分钟）",
 	"可设 1 至 43200 分钟。保存后立即生效，无需重启服务端；关闭时正在进行的定时扫描也会停止。",
+	"单个音乐源若设置了自有间隔，以该源为准。",
 	"保存扫描设置",
 	"恢复启动配置",
 	"扫描间隔须为 {min} 至 {max} 分钟的整数。",
@@ -103,6 +105,17 @@ var autoscanStrings = []string{
 	"已恢复服务端启动配置的扫描设置。",
 	"管理员会话已失效，请重新解锁后查看自动扫描设置。",
 	"无法读取自动增量扫描设置，音乐目录仍按上次生效的配置扫描，请稍后重试。",
+	"跟随全局",
+	"不自动扫描",
+	"自动扫描",
+	"间隔（分钟）",
+	"留空跟随全局",
+	"请选择自动扫描方式。",
+	"扫描间隔须为 {min} 至 {max} 分钟的整数，或留空跟随全局间隔。",
+	"该音乐源已恢复跟随全局扫描设置。",
+	"该音乐源已退出自动扫描，手动更新扫描不受影响。",
+	"该音乐源会按自己的间隔自动扫描，仍受全局总闸约束。",
+	"自动扫描设置未返回确认，请刷新后重试。",
 }
 
 // TestSettingsAutoScanIsTranslatedAndWired pins the music-library scan card: every
@@ -162,5 +175,55 @@ func TestSettingsAutoScanIsTranslatedAndWired(t *testing.T) {
 	}
 	if !strings.Contains(code, "settingsPaintSources();\n      settingsPaintAutoScan();") {
 		t.Error("a language switch must repaint the scan card from the cached state")
+	}
+}
+
+// TestSettingsSourceScanOverrideIsWired pins the per-source row: it is the only place
+// a single music source's own schedule is written, it goes through the same
+// administrator gate as the rest of the card, and it states both scan columns because
+// the mount endpoint treats an omitted field as "leave the stored value alone".
+func TestSettingsSourceScanOverrideIsWired(t *testing.T) {
+	code := readAsset(t, "settings.js")
+	css := readAsset(t, "settings.css")
+	for _, wiring := range []string{
+		// Rendered for an unlocked console only.
+		`settingsAdmin() ? settingsMountScanRow(m)`,
+		`data-settings-form="settings-mount-scan-save"`,
+		`data-settings-admin data-settings-task="scan:${esc(id)}"`,
+		`data-change="settings-mount-scan"`,
+		// The three stored switch values, and the interval bounds shared with the
+		// global card rather than a second set of numbers.
+		`AUTO_SCAN_MODES = [[-1, "跟随全局"], [0, "不自动扫描"], [1, "自动扫描"]]`,
+		`min="${AUTO_SCAN_MIN}" max="${AUTO_SCAN_MAX}"`,
+		// Both columns are always submitted, and the identity fields go back
+		// unchanged so a schedule edit never reads as moving the source.
+		`auto_scan: read.mode, scan_interval_min: read.minutes`,
+		`{ kind: "local", path: m.target, share: m.share || "", text_encoding: m.text_encoding || "auto" }`,
+		`username: m.username || "", password: ""`,
+	} {
+		if !strings.Contains(code, wiring) {
+			t.Errorf("settings.js lost the per-source scan wiring %q", wiring)
+		}
+	}
+	// Both refusals happen before any request: a locked console cannot write a
+	// schedule, and an out-of-range interval never reaches the server.
+	for _, guard := range []string{
+		`if (!m || SETTINGS.busy.has(task) || !settingsRequireAdmin()) return;`,
+		`if (!read.intervalValid) {`,
+	} {
+		if !strings.Contains(code, guard) {
+			t.Errorf("settings.js lost the per-source scan guard %q", guard)
+		}
+	}
+	for _, handler := range []string{
+		`"settings-mount-scan-save": ds => settingsSaveMountScan(ds.id)`,
+		`"settings-mount-scan": el => settingsScanSync(el.dataset.id)`,
+	} {
+		if !strings.Contains(code, handler) {
+			t.Errorf("settings.js lost the per-source scan handler %q", handler)
+		}
+	}
+	if !strings.Contains(css, ".settings-source-scan") {
+		t.Error("settings.css has no rules for the per-source scan row")
 	}
 }

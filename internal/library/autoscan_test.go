@@ -487,3 +487,160 @@ func waitForTrack(t *testing.T, s *Service, id, rel string, within time.Duration
 func autoScanBool(v bool) *bool { return &v }
 
 func autoScanInt(v int) *int { return &v }
+
+func TestAutoScanForResolvesPerSourceSettings(t *testing.T) {
+	on := AutoScanOptions{Enabled: true, Interval: 30 * time.Minute}.normalized()
+	masterOff := AutoScanOptions{Enabled: false, Interval: 30 * time.Minute}.normalized()
+	for _, c := range []struct {
+		name       string
+		mount      Mount
+		opts       AutoScanOptions
+		wantRun    bool
+		wantMinute time.Duration
+	}{
+		{"follow takes the global pair", Mount{AutoScan: AutoScanFollow}, on, true, 30 * time.Minute},
+		{"source off beats a running master", Mount{AutoScan: AutoScanOff, ScanIntervalMin: 5}, on, false, 5 * time.Minute},
+		{"source on still needs the master", Mount{AutoScan: AutoScanOn}, masterOff, false, 30 * time.Minute},
+		{"source interval wins over the global one", Mount{AutoScan: AutoScanOn, ScanIntervalMin: 5}, on, true, 5 * time.Minute},
+		{"stored zero means global", Mount{AutoScan: AutoScanFollow, ScanIntervalMin: AutoScanFollowInterval}, on, true, 30 * time.Minute},
+		{"a stray stored value follows", Mount{AutoScan: 42}, on, true, 30 * time.Minute},
+	} {
+		run, interval := autoScanFor(c.mount, c.opts)
+		if run != c.wantRun || interval != c.wantMinute {
+			t.Fatalf("%s: got %v %v, want %v %v", c.name, run, interval, c.wantRun, c.wantMinute)
+		}
+	}
+}
+
+func TestAutoScanSourceSwitchKeepsItsSourceOutOfTheWalk(t *testing.T) {
+	s, _ := newService(t, &fakeRunner{}, t.TempDir())
+	dir := t.TempDir()
+	buildWAV(t, filepath.Join(dir, "a.wav"))
+	m := addMountedLocalSource(t, s, dir)
+	if _, err := s.UpdateMount(m.ID, AddMountRequest{Kind: "local", AutoScan: autoScanInt(AutoScanOff)}); err != nil {
+		t.Fatal(err)
+	}
+	scanner := newAutoScanner(s, AutoScanOptions{Enabled: true, Interval: time.Nanosecond})
+	// A pending fast retry must not resurrect a source the operator excluded, and
+	// the flag has to be dropped rather than leak until the source is deleted.
+	scanner.retrySoon[m.ID] = true
+	if scanner.pass(context.Background()) {
+		t.Fatal("a switched-off source must not request a retry")
+	}
+	if got := mountScanResult(t, s, m.ID); got != (ScanResult{}) {
+		t.Fatalf("switched-off source was scanned: %+v", got)
+	}
+	if tracks, err := s.ListTracks(m.ID); err != nil || len(tracks) != 0 {
+		t.Fatalf("switched-off source indexed files: %+v %v", tracks, err)
+	}
+	if scanner.retrySoon[m.ID] {
+		t.Fatal("pending retry survived switching the source off")
+	}
+	// The same source is picked up again the moment it is allowed to be.
+	if _, err := s.UpdateMount(m.ID, AddMountRequest{Kind: "local", AutoScan: autoScanInt(AutoScanFollow)}); err != nil {
+		t.Fatal(err)
+	}
+	if scanner.pass(context.Background()) {
+		t.Fatal("clean pass must not request a retry")
+	}
+	if got := mountScanResult(t, s, m.ID); got != (ScanResult{Count: 1, Added: 1}) {
+		t.Fatalf("source not scanned after being re-enabled: %+v", got)
+	}
+}
+
+func TestAutoScanMasterSwitchClosesEvenAnEagerSource(t *testing.T) {
+	s, _ := newService(t, &fakeRunner{}, t.TempDir())
+	dir := t.TempDir()
+	buildWAV(t, filepath.Join(dir, "a.wav"))
+	m := addMountedLocalSource(t, s, dir)
+	if _, err := s.UpdateMount(m.ID, AddMountRequest{Kind: "local", AutoScan: autoScanInt(AutoScanOn), ScanIntervalMin: autoScanInt(1)}); err != nil {
+		t.Fatal(err)
+	}
+	// The global card is a master switch, not merely a default: a source that asked
+	// to be scanned every minute is still walked by nothing while it is off.
+	scanner := newAutoScanner(s, AutoScanOptions{Enabled: false, Interval: time.Nanosecond})
+	if scanner.pass(context.Background()) {
+		t.Fatal("a closed master switch must not request a retry")
+	}
+	if got := mountScanResult(t, s, m.ID); got != (ScanResult{}) {
+		t.Fatalf("source scanned against the closed master switch: %+v", got)
+	}
+}
+
+func TestAutoScanSourceIntervalOverridesTheGlobalOne(t *testing.T) {
+	s, _ := newService(t, &fakeRunner{}, t.TempDir())
+	dir := t.TempDir()
+	buildWAV(t, filepath.Join(dir, "a.wav"))
+	m := addMountedLocalSource(t, s, dir)
+	scanner := newAutoScanner(s, AutoScanOptions{Enabled: true, Interval: time.Nanosecond})
+	if scanner.pass(context.Background()) {
+		t.Fatal("clean pass must not request a retry")
+	}
+	// Ask for hourly walks. The loop still ticks at its own rate, but this source is
+	// not due, so a file copied in during the hour is not indexed yet.
+	if _, err := s.UpdateMount(m.ID, AddMountRequest{Kind: "local", ScanIntervalMin: autoScanInt(60)}); err != nil {
+		t.Fatal(err)
+	}
+	buildWAV(t, filepath.Join(dir, "b.wav"))
+	if scanner.pass(context.Background()) {
+		t.Fatal("clean pass must not request a retry")
+	}
+	if got := mountScanResult(t, s, m.ID); got != (ScanResult{Count: 1, Added: 1}) {
+		t.Fatalf("source asked for an hour but was rescanned: %+v", got)
+	}
+	// A source that follows the global interval is walked on every tick instead.
+	if _, err := s.UpdateMount(m.ID, AddMountRequest{Kind: "local", ScanIntervalMin: autoScanInt(AutoScanFollowInterval)}); err != nil {
+		t.Fatal(err)
+	}
+	if scanner.pass(context.Background()) {
+		t.Fatal("clean pass must not request a retry")
+	}
+	if got := mountScanResult(t, s, m.ID); got != (ScanResult{Count: 2, Added: 1, Unchanged: 1}) {
+		t.Fatalf("global interval not restored for the source: %+v", got)
+	}
+}
+
+func TestAutoScanNextDelayWaitsForTheShortestScheduledSource(t *testing.T) {
+	s, _ := newService(t, &fakeRunner{}, t.TempDir())
+	add := func(t *testing.T, req AddMountRequest) Mount {
+		t.Helper()
+		dir := t.TempDir()
+		buildWAV(t, filepath.Join(dir, "a.wav"))
+		m, err := s.AddMount(AddMountRequest{Kind: "local", Path: dir, AutoScan: req.AutoScan, ScanIntervalMin: req.ScanIntervalMin})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Mount(context.Background(), m.ID); err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	fast := add(t, AddMountRequest{ScanIntervalMin: autoScanInt(5)})
+	slow := add(t, AddMountRequest{ScanIntervalMin: autoScanInt(600)})
+	closed := add(t, AddMountRequest{AutoScan: autoScanInt(AutoScanOff), ScanIntervalMin: autoScanInt(1)})
+	scanner := newAutoScanner(s, AutoScanOptions{Enabled: true, Interval: time.Hour, DriftDelay: time.Minute, StartDelay: time.Minute})
+	// The loop has to look again when the 5-minute source is due, and neither the
+	// 600-minute source nor the closed 1-minute source may drag that forward.
+	if got := scanner.nextDelay(); got != 5*time.Minute {
+		t.Fatalf("next delay with a 5 minute source: %v", got)
+	}
+	if _, err := s.UpdateMount(fast.ID, AddMountRequest{Kind: "local", AutoScan: autoScanInt(AutoScanOff)}); err != nil {
+		t.Fatal(err)
+	}
+	if got := scanner.nextDelay(); got != time.Hour {
+		t.Fatalf("a closed source must not set the rhythm: %v", got)
+	}
+	// A source that is configured but not mounted is never walked, so it cannot
+	// shorten the wait either.
+	dir := t.TempDir()
+	buildWAV(t, filepath.Join(dir, "a.wav"))
+	if _, err := s.AddMount(AddMountRequest{Kind: "local", Path: dir, ScanIntervalMin: autoScanInt(1)}); err != nil {
+		t.Fatal(err)
+	}
+	if got := scanner.nextDelay(); got != time.Hour {
+		t.Fatalf("an unmounted source must not set the rhythm: %v", got)
+	}
+	if slow.AutoScan != AutoScanFollow || closed.AutoScan != AutoScanOff {
+		t.Fatalf("fixture drift: %+v %+v", slow, closed)
+	}
+}

@@ -517,7 +517,7 @@ const SETTINGS_I18N_ENTRIES = {
   "播放授权界面尚未加载，请刷新页面。": ["播放授權介面尚未載入，請重新整理頁面。", "The playback access interface has not loaded. Refresh the page."],
   "在服务端本机通过 localhost 打开控制台会自动解锁管理员，不会要求输入密码；其他设备需要管理员密码，或只在设置页授予播放配对。": ["在伺服器本機透過 localhost 開啟控制台會自動解鎖管理員，不會要求輸入密碼；其他裝置需要管理員密碼，或只在設定頁授予播放配對。", "Opening the console from localhost on the server unlocks the administrator automatically, without a password prompt. Other devices need the administrator password, or can be given playback pairing only on the settings page."],
   "自动增量扫描": ["自動增量掃描", "Automatic incremental scan"],
-  "服务端按固定间隔为已启用的音乐目录补扫增量，新拷入的曲目无需再手动更新扫描。": ["伺服器按固定間隔為已啟用的音樂目錄補掃增量，新拷入的曲目無需再手動更新掃描。", "Enabled music folders are rescanned on a fixed interval, so newly copied tracks no longer need a manual scan."],
+  "这里是自动增量扫描的总闸与默认值：未单独设置的源按此间隔补扫增量，单个源可在上方「已配置音乐源」卡片里改为不自动扫描或按自己的间隔扫描。总闸关闭时任何源都不会自动扫描，手动更新扫描始终可用。": ["這裡是自動增量掃描的總開關與預設值：未單獨設定的來源依此間隔補掃增量，單一來源可在上方「已設定音樂來源」卡片中改為不自動掃描，或依自己的間隔掃描。總開關關閉時任何來源都不會自動掃描，手動更新掃描始終可用。", "This is the master switch and the default for automatic incremental scanning. Sources without their own setting use this interval; a single source can be set to never auto-scan, or to its own interval, on its card above. While the master switch is off no source auto-scans, and scanning by hand always works."],
   "解锁管理员后可查看并调整自动增量扫描。": ["解鎖管理員後可查看並調整自動增量掃描。", "Unlock the administrator to view and adjust automatic incremental scanning."],
   "正在读取自动增量扫描设置…": ["正在讀取自動增量掃描設定…", "Loading automatic incremental scan settings…"],
   "当前数值来自设置页保存。": ["目前數值來自設定頁儲存。", "These values come from what you saved here."],
@@ -532,6 +532,18 @@ const SETTINGS_I18N_ENTRIES = {
   "自动增量扫描已关闭，正在进行的定时扫描也会停止。": ["自動增量掃描已關閉，正在進行的排程掃描也會停止。", "Automatic incremental scanning is off, so a scheduled scan in progress is stopped too."],
   "已恢复服务端启动配置的扫描设置。": ["已回復為伺服器啟動設定的掃描設定。", "Scan settings restored to the server's startup configuration."],
   "管理员会话已失效，请重新解锁后查看自动扫描设置。": ["管理員工作階段已失效，請重新解鎖後檢視自動掃描設定。", "The administrator session expired. Unlock again before viewing scan settings."],
-  "无法读取自动增量扫描设置，音乐目录仍按上次生效的配置扫描，请稍后重试。": ["無法讀取自動增量掃描設定，音樂目錄仍依上次生效設定掃描，請稍後重試。", "Unable to read automatic scan settings. Folders still use the last effective configuration; try again later."]
+  "无法读取自动增量扫描设置，音乐目录仍按上次生效的配置扫描，请稍后重试。": ["無法讀取自動增量掃描設定，音樂目錄仍依上次生效設定掃描，請稍後重試。", "Unable to read automatic scan settings. Folders still use the last effective configuration; try again later."],
+  "单个音乐源若设置了自有间隔，以该源为准。": ["單一音樂來源若已設定自己的間隔，即以該來源為準。", "A source with its own interval uses that interval instead."],
+  "跟随全局": ["跟隨全域", "Follow the global setting"],
+  "不自动扫描": ["不自動掃描", "Never auto-scan"],
+  "自动扫描": ["自動掃描", "Auto-scan"],
+  "间隔（分钟）": ["間隔（分鐘）", "Interval (minutes)"],
+  "留空跟随全局": ["留空則跟隨全域", "Blank follows the global setting"],
+  "请选择自动扫描方式。": ["請選擇自動掃描方式。", "Choose how this source should auto-scan."],
+  "扫描间隔须为 {min} 至 {max} 分钟的整数，或留空跟随全局间隔。": ["掃描間隔須為 {min} 至 {max} 分鐘的整數，或留空跟隨全域間隔。", "The scan interval must be a whole number of minutes between {min} and {max}, or blank to follow the global interval."],
+  "该音乐源已恢复跟随全局扫描设置。": ["此音樂來源已恢復跟隨全域掃描設定。", "This source follows the global scan settings again."],
+  "该音乐源已退出自动扫描，手动更新扫描不受影响。": ["此音樂來源已退出自動掃描，手動更新掃描不受影響。", "This source no longer auto-scans. Scanning it by hand still works."],
+  "该音乐源会按自己的间隔自动扫描，仍受全局总闸约束。": ["此音樂來源會依自己的間隔自動掃描，仍受全域總開關約束。", "This source auto-scans on its own interval, still subject to the master switch."],
+  "自动扫描设置未返回确认，请刷新后重试。": ["自動掃描設定未返回確認，請重新整理後重試。", "The scan settings did not return a confirmation. Refresh and try again."]
 };
 I18n.register("settings", Object.fromEntries(Object.entries(SETTINGS_I18N_ENTRIES).map(([source, translations]) => [source, [source, ...translations]])));

@@ -117,6 +117,13 @@ func (s *Store) additiveMigrate() error {
 		{"mounts", "text_encoding", "TEXT NOT NULL DEFAULT 'auto'"},
 		{"mounts", "last_scan", "INTEGER NOT NULL DEFAULT 0"},
 		{"mounts", "scan_result", "TEXT NOT NULL DEFAULT '{}'"},
+		// mounts: per-source incremental scan override. auto_scan is tri-state
+		// (-1 follows the global switch, 0 never auto-scans, 1 auto-scans while the
+		// global switch is on) and scan_interval_min is 0 for "use the global
+		// interval". Both default to "follow" so an upgraded database behaves
+		// exactly as before.
+		{"mounts", "auto_scan", "INTEGER NOT NULL DEFAULT -1"},
+		{"mounts", "scan_interval_min", "INTEGER NOT NULL DEFAULT 0"},
 		{"play_history", "title", "TEXT NOT NULL DEFAULT ''"},
 		{"play_history", "artist", "TEXT NOT NULL DEFAULT ''"},
 		{"play_history", "album", "TEXT NOT NULL DEFAULT ''"},

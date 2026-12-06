@@ -609,6 +609,10 @@ func serviceErrorCode(err error, fallback string) string {
 		return "cleanup_invalid"
 	case errors.Is(err, library.ErrLibraryMaintenance):
 		return "maintenance_failed"
+	// A rejected per-source scan override is the same client mistake the global
+	// card reports, so it reuses that dictionary entry instead of adding a code.
+	case errors.Is(err, library.ErrAutoScanInterval), errors.Is(err, library.ErrAutoScanFlag):
+		return "settings_autoscan_invalid"
 	default:
 		return fallback
 	}

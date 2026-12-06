@@ -45,24 +45,31 @@ const (
 
 // Mount is one registered SMB share. Password is write-only (json:"-").
 type Mount struct {
-	Kind         string     `json:"kind"`
-	ID           string     `json:"id"`
-	Host         string     `json:"host"`
-	Share        string     `json:"share"`
-	Target       string     `json:"target"`
-	Username     string     `json:"username"`
-	Password     string     `json:"-"`
-	Domain       string     `json:"domain"`
-	Version      string     `json:"version"`
-	TextEncoding string     `json:"text_encoding"`
-	Writable     bool       `json:"writable"`
-	Status       string     `json:"status"`
-	Detail       string     `json:"detail"`
-	CreatedAt    int64      `json:"created_at"`
-	MountedAt    int64      `json:"mounted_at"`
-	LastScan     int64      `json:"last_scan"`
-	ScanResult   ScanResult `json:"scan_result"`
-	Reused       bool       `json:"reused,omitempty"`
+	Kind         string `json:"kind"`
+	ID           string `json:"id"`
+	Host         string `json:"host"`
+	Share        string `json:"share"`
+	Target       string `json:"target"`
+	Username     string `json:"username"`
+	Password     string `json:"-"`
+	Domain       string `json:"domain"`
+	Version      string `json:"version"`
+	TextEncoding string `json:"text_encoding"`
+	Writable     bool   `json:"writable"`
+	// AutoScan and ScanIntervalMin are this source's own incremental-scan
+	// settings. They never widen what the global switch allows: AutoScanOff keeps
+	// a source out of the schedule even while the global scan runs, and
+	// AutoScanOn still needs the global switch on. ScanIntervalMin is 0 when the
+	// source follows the global interval. See autoScanFor.
+	AutoScan        int        `json:"auto_scan"`
+	ScanIntervalMin int        `json:"scan_interval_min"`
+	Status          string     `json:"status"`
+	Detail          string     `json:"detail"`
+	CreatedAt       int64      `json:"created_at"`
+	MountedAt       int64      `json:"mounted_at"`
+	LastScan        int64      `json:"last_scan"`
+	ScanResult      ScanResult `json:"scan_result"`
+	Reused          bool       `json:"reused,omitempty"`
 }
 
 type ScanResult struct {
@@ -92,6 +99,12 @@ type AddMountRequest struct {
 	Version      string `json:"version"`
 	TextEncoding string `json:"text_encoding"`
 	Writable     bool   `json:"writable"`
+	// AutoScan and ScanIntervalMin are deliberately pointers: the whole-object
+	// PATCH semantics backfill an empty string from the stored row, which would
+	// equally swallow "0 = off" and "-1 = follow". A nil field means "not
+	// mentioned", and only an explicit value stores or changes the override.
+	AutoScan        *int `json:"auto_scan,omitempty"`
+	ScanIntervalMin *int `json:"scan_interval_min,omitempty"`
 }
 
 // Track is one identified audio file in a mounted library.
@@ -305,8 +318,17 @@ func (s *Service) AddMount(req AddMountRequest) (Mount, error) {
 			continue
 		}
 		if old.Status == StatusArchived {
-			_, err = s.db.Exec(`UPDATE mounts SET status=?,detail='',username=?,password=?,domain=?,version=?,text_encoding=?,writable=? WHERE id=?`,
-				StatusUnmounted, m.Username, m.Password, m.Domain, m.Version, m.TextEncoding, boolInt(m.Writable), old.ID)
+			// A re-added source keeps the scan settings it was archived with unless
+			// this request mentions them: an add request that says nothing about
+			// scheduling must not silently reset a tuned source to "follow".
+			if req.AutoScan == nil {
+				m.AutoScan = old.AutoScan
+			}
+			if req.ScanIntervalMin == nil {
+				m.ScanIntervalMin = old.ScanIntervalMin
+			}
+			_, err = s.db.Exec(`UPDATE mounts SET status=?,detail='',username=?,password=?,domain=?,version=?,text_encoding=?,writable=?,auto_scan=?,scan_interval_min=? WHERE id=?`,
+				StatusUnmounted, m.Username, m.Password, m.Domain, m.Version, m.TextEncoding, boolInt(m.Writable), m.AutoScan, m.ScanIntervalMin, old.ID)
 			if err != nil {
 				return Mount{}, err
 			}
@@ -319,24 +341,25 @@ func (s *Service) AddMount(req AddMountRequest) (Mount, error) {
 		return old, nil
 	}
 	_, err = s.db.Exec(`INSERT INTO mounts
-		(id,host,share,target,username,password,domain,version,text_encoding,writable,status,detail,created_at,mounted_at,kind)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		(id,host,share,target,username,password,domain,version,text_encoding,writable,status,detail,created_at,mounted_at,kind,auto_scan,scan_interval_min)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		id, m.Host, m.Share, m.Target, m.Username, m.Password, m.Domain, m.Version, m.TextEncoding,
-		boolInt(m.Writable), StatusUnmounted, "", time.Now().Unix(), 0, m.Kind)
+		boolInt(m.Writable), StatusUnmounted, "", time.Now().Unix(), 0, m.Kind, m.AutoScan, m.ScanIntervalMin)
 	if err != nil {
 		return Mount{}, err
 	}
 	return s.GetMount(id)
 }
 
-const mountCols = `id,host,share,target,username,password,domain,version,text_encoding,writable,status,detail,created_at,mounted_at,kind,last_scan,scan_result`
+const mountCols = `id,host,share,target,username,password,domain,version,text_encoding,writable,status,detail,created_at,mounted_at,kind,last_scan,scan_result,auto_scan,scan_interval_min`
 
 func scanMount(row interface{ Scan(...any) error }) (Mount, error) {
 	var m Mount
 	var writable int
 	var result string
 	err := row.Scan(&m.ID, &m.Host, &m.Share, &m.Target, &m.Username, &m.Password, &m.Domain,
-		&m.Version, &m.TextEncoding, &writable, &m.Status, &m.Detail, &m.CreatedAt, &m.MountedAt, &m.Kind, &m.LastScan, &result)
+		&m.Version, &m.TextEncoding, &writable, &m.Status, &m.Detail, &m.CreatedAt, &m.MountedAt, &m.Kind, &m.LastScan, &result,
+		&m.AutoScan, &m.ScanIntervalMin)
 	if err != nil {
 		return m, err
 	}
@@ -1564,6 +1587,10 @@ func boolInt(b bool) int {
 	}
 	return 0
 }
+
+// intRef backs the tri-state request fields from stored values, so an omitted
+// field can mean "keep what is there" instead of "set it to zero".
+func intRef(v int) *int { return &v }
 
 // ErrNotMounted is returned when playback/scan needs a live mount.
 var ErrNotMounted = fmt.Errorf("共享未挂载")

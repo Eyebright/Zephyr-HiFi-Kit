@@ -59,6 +59,12 @@
 .settings-source-title > span { font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
 .settings-source-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; margin-top: 12px; color: var(--muted); font-size: 12px; }
 .settings-source-detail { margin: 10px 0 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+/* Per-source incremental scan override: the switch, an optional own interval and a
+   save button that stays blocked until the row differs from the stored value. */
+.settings-source-scan { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--soft); }
+.settings-source-scan fieldset { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 8px 12px; }
+.settings-source-scan .field { margin: 0; min-width: 128px; }
+.settings-source-scan .btn { min-height: 38px; }
 .settings-source-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 /* Dropping an index is the only irreversible thing in the row, so it keeps its own separated cluster. */
 .settings-source-actions .settings-source-danger { margin-left: auto; padding-left: 12px; border-left: 1px solid var(--soft); }
@@ -121,6 +127,8 @@
   .settings-source-top > .badge { margin-left: 0; }
   .settings-source { padding: 12px; }
   .settings-source-actions .btn { min-height: 36px; }
+  .settings-source-scan fieldset { align-items: stretch; flex-direction: column; }
+  .settings-source-scan .btn { align-self: flex-start; }
   .settings-count-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (prefers-reduced-motion: reduce) {

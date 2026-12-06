@@ -496,6 +496,143 @@ test("music sources show retained indexes and scan statistics with gated actions
   assert.match(enabled.match(/<button[^>]*data-id="saved"[^>]*data-legacy="lib-scan"[^>]*>/)[0], / disabled/);
 });
 
+// The per-source row is admin-only markup: a locked console must not even receive the
+// controls, so there is nothing for a stray click to submit.
+test("per-source scan controls appear only once the console is unlocked", () => {
+  const h = harness(); h.open("folders");
+  h.run("SETTINGS.mounts=[{id:'a',kind:'local',target:'D:/Music',share:'Music',status:'mounted',auto_scan:0,scan_interval_min:45}]");
+  h.run("settingsPaintSources()");
+  assert.doesNotMatch(h.elements.get("#settings-sources").innerHTML, /settings-source-scan|settings-scan-a-/);
+  h.run("SETTINGS.session={authenticated:true};settingsPaintSources()");
+  const html = h.elements.get("#settings-sources").innerHTML;
+  assert.match(html, /class="settings-source-scan" data-settings-form="settings-mount-scan-save" data-id="a"/);
+  assert.match(html, /<fieldset data-settings-admin data-settings-task="scan:a">/);
+  assert.match(html.split('id="settings-scan-a-interval"')[1].slice(0, 400), /min="1" max="43200" step="1" value="45"/);
+  assert.match(html, /id="settings-scan-a-save"[^>]*data-settings-blocked="true"[^>]* disabled/);
+  // Every authored label of the row is in the catalog, so an English console renders
+  // no leftover simplified Chinese and keeps the server data (the path) intact.
+  h.run("I18n.setPreference('en');settingsPaintSources()");
+  const english = h.elements.get("#settings-sources").innerHTML;
+  assert.doesNotMatch(english.split("settings-source-scan")[1].split("</form>")[0], /[\u3400-\u9fff]/);
+  assert.match(english, /Follow the global setting|Never auto-scan/);
+  assert.match(english, /D:\/Music/);
+});
+
+test("the scan row echoes follow, never and own-interval from the stored columns", () => {
+  const h = harness(); h.open("folders");
+  h.run(`SETTINGS.session={authenticated:true};SETTINGS.mounts=[
+    {id:'follow',kind:'local',target:'D:/a',status:'mounted',auto_scan:-1,scan_interval_min:0},
+    {id:'never',kind:'local',target:'D:/b',status:'mounted',auto_scan:0,scan_interval_min:15},
+    {id:'own',kind:'smb',host:'nas',share:'music',status:'mounted',auto_scan:1,scan_interval_min:45},
+    {id:'broken',kind:'local',target:'D:/d',status:'mounted',auto_scan:7,scan_interval_min:-3}
+  ];settingsPaintSources()`);
+  const html = h.elements.get("#settings-sources").innerHTML;
+  const chosen = id => [...html.split('id="settings-scan-' + id + '-mode"')[1].split("</select>")[0]
+    .matchAll(/<option value="(-?\d+)"( selected)?>/g)].map(m => m[1] + (m[2] ? "=chosen" : "")).join(",");
+  assert.deepEqual([chosen("follow"), chosen("never"), chosen("own"), chosen("broken")],
+    ["-1=chosen,0,1", "-1,0=chosen,1", "-1,0,1=chosen", "-1=chosen,0,1"]);
+  const value = id => html.split('id="settings-scan-' + id + '-interval"')[1].slice(0, 400).match(/ value="([^"]*)"/)[1];
+  assert.deepEqual([value("follow"), value("never"), value("own"), value("broken")], ["", "15", "45", ""]);
+});
+
+// Omitting the fields would mean "keep the stored value", so every save states both
+// columns, and the identity fields go back exactly as they were read.
+test("saving a source schedule PATCHes both scan columns over the whole record", async () => {
+  const h = harness(); h.open("folders");
+  h.run(`SETTINGS.session={authenticated:true};SETTINGS.mounts=[
+    {id:'nas',kind:'smb',host:'NAS',share:'music',target:'/mnt/nas',username:'guest',domain:'WORK',version:'3.1.1',text_encoding:'utf-8',writable:true,status:'mounted',auto_scan:-1,scan_interval_min:0}
+  ];settingsPaintSources();toast=()=>{}`);
+  const bodies = [];
+  h.fetchHandler = (route, opts) => {
+    bodies.push({ route, method: opts.method, body: JSON.parse(opts.body) });
+    return response({ id: 'nas', kind: 'smb', host: 'nas', share: 'music', status: 'mounted', auto_scan: 1, scan_interval_min: 30 });
+  };
+  h.elements.set("#settings-scan-nas-mode", { value: "1" });
+  h.elements.set("#settings-scan-nas-interval", { value: "30" });
+  await h.run("settingsSaveMountScan('nas')");
+  assert.equal(bodies[0].method + " " + bodies[0].route, "PATCH /api/v1/mounts/nas");
+  assert.deepEqual(bodies[0].body, {
+    kind: "smb", host: "NAS", share: "music", username: "guest", password: "", domain: "WORK",
+    version: "3.1.1", text_encoding: "utf-8", writable: true, auto_scan: 1, scan_interval_min: 30
+  });
+  assert.equal(h.run("SETTINGS.mounts[0].auto_scan"), 1);
+  assert.equal(h.run("SETTINGS.mounts[0].scan_interval_min"), 30);
+  assert.deepEqual(h.calls.map(c => c.method), ["PATCH"], "the row updates from the response without re-reading the list");
+  // "Back to follow" is an explicit -1, and a blank interval is an explicit 0.
+  h.elements.get("#settings-scan-nas-mode").value = "-1";
+  h.elements.get("#settings-scan-nas-interval").value = "";
+  await h.run("settingsSaveMountScan('nas')");
+  assert.equal(bodies[1].body.auto_scan, -1);
+  assert.equal(bodies[1].body.scan_interval_min, 0);
+});
+
+test("an unusable interval is refused in the row before any request", async () => {
+  for (const raw of ["0", "-5", "43201", "12.5", "abc"]) {
+    const h = harness(); h.open("folders");
+    h.run(`SETTINGS.session={authenticated:true};SETTINGS.mounts=[
+      {id:'a',kind:'local',target:'D:/M',share:'Music',status:'mounted',auto_scan:-1,scan_interval_min:0}
+    ];settingsPaintSources();toast=()=>{}`);
+    h.fetchHandler = () => { throw new Error("must not reach the server"); };
+    h.elements.set("#settings-scan-a-mode", { value: "1" });
+    h.elements.set("#settings-scan-a-interval", { value: raw, focus() {} });
+    h.elements.set("#settings-scan-error-a", { innerHTML: "" });
+    await h.run("settingsSaveMountScan('a')");
+    assert.deepEqual(h.calls, [], raw);
+    assert.match(h.elements.get("#settings-scan-error-a").innerHTML, /扫描间隔须为 1 至 43,200 分钟的整数，或留空跟随全局间隔/, raw);
+  }
+});
+
+// The save button is the only writer in the row, so it doubles as the validator: it
+// stays blocked while the row matches the stored value or cannot be stored.
+test("the row save button unlocks only on a valid change and greys a useless interval", () => {
+  const h = harness(); h.open("folders");
+  h.run(`SETTINGS.session={authenticated:true};SETTINGS.mounts=[
+    {id:'a',kind:'local',target:'D:/M',share:'Music',status:'mounted',auto_scan:-1,scan_interval_min:60}
+  ];settingsPaintSources()`);
+  const mode = { value: "-1" }, interval = { value: "60" }, save = { dataset: { id: "a" }, disabled: true };
+  h.elements.set("#settings-scan-a-mode", mode);
+  h.elements.set("#settings-scan-a-interval", interval);
+  h.elements.set("#settings-scan-a-save", save);
+  h.run("CHG['settings-mount-scan']({dataset:{id:'a'}})");
+  assert.equal(save.dataset.settingsBlocked, "true");
+  assert.equal(interval.disabled, false);
+  interval.value = "45";
+  h.run("CHG['settings-mount-scan']({dataset:{id:'a'}})");
+  assert.equal(save.dataset.settingsBlocked, undefined);
+  assert.equal(save.disabled, false);
+  mode.value = "0";
+  h.run("CHG['settings-mount-scan']({dataset:{id:'a'}})");
+  assert.equal(interval.disabled, true, "a source that never auto-scans has no interval to edit");
+  assert.equal(save.dataset.settingsBlocked, undefined);
+  interval.value = "43201";
+  h.run("CHG['settings-mount-scan']({dataset:{id:'a'}})");
+  assert.equal(save.dataset.settingsBlocked, "true");
+});
+
+// The global card is still the master switch and the default interval; the per-source
+// row only refines it, and the card keeps its own save path.
+test("the global card keeps its own save path and now reads as a default", async () => {
+  const h = harness(); h.open("folders");
+  const shell = h.run("shellSettings()");
+  assert.match(shell, /这里是自动增量扫描的总闸与默认值/);
+  assert.match(shell, /id="settings-autoscan-body"/);
+  h.run(`SETTINGS.session={authenticated:true};SETTINGS.autoscan={enabled:true,interval_minutes:60,source:'config'};settingsPaintAutoScan();toast=()=>{}`);
+  const body = h.elements.get("#settings-autoscan-body").innerHTML;
+  assert.match(body, /id="settings-autoscan-enabled"[\s\S]*checked/);
+  assert.match(body, /id="settings-autoscan-interval" class="inp" type="number" min="1" max="43200" step="1" value="60"/);
+  assert.match(body, /单个音乐源若设置了自有间隔/);
+  const bodies = [];
+  h.fetchHandler = (route, opts) => {
+    bodies.push(JSON.parse(opts.body));
+    return response({ enabled: true, interval_minutes: 45, source: 'settings' });
+  };
+  h.elements.set("#settings-autoscan-enabled", { checked: true });
+  h.elements.set("#settings-autoscan-interval", { value: "45" });
+  await h.run("settingsSaveAutoScan()");
+  assert.deepEqual(bodies, [{ enabled: true, interval_minutes: 45 }]);
+  assert.equal(h.run("SETTINGS.autoscan.interval_minutes"), 45);
+});
+
 test("source scan actions use incremental by default and confirm full repair", async () => {
   const h = harness(); h.open("folders");
   h.fetchHandler = (route, opts) => {

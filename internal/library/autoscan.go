@@ -57,9 +57,14 @@ func (o AutoScanOptions) normalized() AutoScanOptions {
 	return o
 }
 
-// The settings page edits two of these four values; the rest belong to the
-// process configuration. IntervalMinutes is clamped so a pass cannot be scheduled
-// so tightly that the walk never finishes between runs.
+// The settings page edits two of these four values, and both of those two are a
+// global default plus a master switch: Interval is what a source follows when it
+// carries no interval of its own (and the ceiling on how often the loop looks),
+// while Enabled off keeps every source out of the schedule no matter what it asks
+// for. The other two belong to the process configuration. IntervalMinutes is
+// clamped so a pass cannot be scheduled so tightly that the walk never finishes
+// between runs. Per-source overrides live on the mount row (Mount.AutoScan and
+// Mount.ScanIntervalMin) and are resolved by autoScanFor.
 const (
 	autoScanSettingsKey = "library.autoscan.v1"
 	MinAutoScanMinutes  = 1
@@ -81,6 +86,69 @@ var ErrAutoScanInterval = fmt.Errorf("扫描间隔须为 %d 至 %d 分钟", MinA
 // ErrAutoScanRequired rejects a save that would change nothing, so the console
 // never reports success for a request it should not have sent.
 var ErrAutoScanRequired = errors.New("需要 enabled、interval_minutes 或 reset")
+
+// Per-source scan overrides live on the mount row so one NAS can be left out of
+// the schedule, or scanned on its own rhythm, without touching the global card.
+// Each field carries its own "not said" value: -1 for the switch, 0 for the
+// interval, which is why neither can be stored as a plain zero.
+const (
+	// AutoScanFollow lets the global card decide for this source.
+	AutoScanFollow = -1
+	// AutoScanOff keeps this source out of the schedule even while the global
+	// switch is on. It only affects the schedule: a manual 更新扫描 still works.
+	AutoScanOff = 0
+	// AutoScanOn states the operator's intent explicitly. Behaviour matches
+	// AutoScanFollow today, because the global switch is a master rather than a
+	// default: neither value scans while it is off.
+	AutoScanOn = 1
+	// AutoScanFollowInterval is the stored scan_interval_min meaning "global".
+	AutoScanFollowInterval = 0
+)
+
+// ErrAutoScanFlag rejects anything outside the three documented values so a
+// typo cannot store a source that silently never scans.
+var ErrAutoScanFlag = errors.New("自动扫描开关须为 -1（跟随全局）、0（关闭）或 1（启用）")
+
+// validateAutoScanFlag is the stored-value gate for mounts.auto_scan.
+func validateAutoScanFlag(v int) error {
+	switch v {
+	case AutoScanFollow, AutoScanOff, AutoScanOn:
+		return nil
+	}
+	return ErrAutoScanFlag
+}
+
+// validateAutoScanStoredInterval accepts the per-source interval, where 0 means
+// "follow the global interval" and anything else obeys the same bounds the
+// settings page uses.
+func validateAutoScanStoredInterval(minutes int) error {
+	if minutes == AutoScanFollowInterval {
+		return nil
+	}
+	return validateAutoScanMinutes(minutes)
+}
+
+// autoScanFor resolves what one source actually does under the current global
+// configuration. A source the operator turned off is never walked, and a source
+// turned on still needs the global switch, so the master stays a master.
+// DriftDelay and StartDelay are deliberately not per source: they pace the loop
+// and the boot, not a directory.
+func autoScanFor(m Mount, o AutoScanOptions) (bool, time.Duration) {
+	enabled := o.Enabled
+	if m.AutoScan == AutoScanOff {
+		enabled = false
+	}
+	if m.AutoScan != AutoScanOff && m.AutoScan != AutoScanOn && m.AutoScan != AutoScanFollow {
+		// An out-of-range stored value (a hand-edited row) follows the global
+		// switch rather than disabling a library nobody asked to disable.
+		slog.Warn("音乐源自动扫描取值无效，按跟随全局处理", "mount", m.ID, "auto_scan", m.AutoScan)
+	}
+	interval := o.Interval
+	if m.ScanIntervalMin > AutoScanFollowInterval {
+		interval = minutesToInterval(m.ScanIntervalMin)
+	}
+	return enabled, interval
+}
 
 // AutoScanOverride is what the settings page has actually stored. A nil field
 // keeps following the server's startup configuration, so raising
@@ -343,17 +411,18 @@ type autoScanner struct {
 	retrySoon map[string]bool
 }
 
-// pass scans every mounted source that is due, oldest configuration first.
-// It reports whether any source needs the short retry, and never queues a scan
-// behind one that is already running: the single scan slot is shared with manual
-// scans and the boot resume, and a busy slot ends the pass.
+// pass scans every mounted source whose own settings let it run and that is due,
+// oldest configuration first. A source turned off, or one the global switch has
+// closed, is skipped before its age is looked at. It reports whether any source
+// needs the short retry, and never queues a scan behind one that is already
+// running: the single scan slot is shared with manual scans and the boot resume,
+// and a busy slot ends the pass.
 func (a *autoScanner) pass(ctx context.Context) bool {
 	ms, err := a.s.ListMounts()
 	if err != nil {
 		slog.Warn("定时增量扫描：读取音乐源失败", "err", err)
 		return false
 	}
-	minAge := int64(a.opts.Interval / time.Second)
 	retry := false
 	for _, m := range ms {
 		if ctx.Err() != nil {
@@ -363,9 +432,19 @@ func (a *autoScanner) pass(ctx context.Context) bool {
 			delete(a.retrySoon, m.ID)
 			continue
 		}
-		// A source that has never been scanned, or whose last scan is older than
-		// the interval, is due. One that just failed keeps last_scan at the last
+		// The source's own switch is read before the due test, and its own interval
+		// replaces the global one for the age comparison. The order matters: a source
+		// the operator turned off never gets scanned, so its last_scan keeps ageing,
+		// and testing due-ness first would find it overdue forever.
+		enabled, interval := autoScanFor(m, a.opts)
+		if !enabled {
+			delete(a.retrySoon, m.ID)
+			continue
+		}
+		// A source that has never been scanned, or whose last scan is older than its
+		// own interval, is due. One that just failed keeps last_scan at the last
 		// success, so it stays due and is retried on the next pass.
+		minAge := int64(interval / time.Second)
 		due := m.LastScan <= 0 || minAge <= 0 || time.Now().Unix()-m.LastScan >= minAge
 		if !due && !a.retrySoon[m.ID] {
 			continue
@@ -407,9 +486,10 @@ func (s *Service) setAutoScanAbort(cancel context.CancelFunc) {
 // configuration is re-read before every wait, so turning the scan off or changing
 // the interval in the settings page takes effect without a restart; a disabled
 // scan parks on the wake channel instead of exiting, so re-enabling it works the
-// same way. The wait starts when a pass finishes, so a long NAS walk never
-// overlaps with the next one and a pass that had to skip in-flight copies comes
-// back soon instead of waiting a full interval.
+// same way. Each source's own switch and interval are read in the same pass, so
+// editing one source needs no restart either. The wait starts when a pass
+// finishes, so a long NAS walk never overlaps with the next one and a pass that
+// had to skip in-flight copies comes back soon instead of waiting a full interval.
 func (s *Service) AutoScanLoop(ctx context.Context) {
 	a := &autoScanner{s: s, retrySoon: map[string]bool{}}
 	wake := s.autoScanNotifier()
@@ -438,7 +518,7 @@ func (s *Service) AutoScanLoop(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		next := opts.Interval
+		next := a.nextDelay()
 		if retry && opts.DriftDelay < next {
 			next = opts.DriftDelay
 		}
@@ -457,6 +537,35 @@ func (a *autoScanner) runPass(ctx context.Context) bool {
 		a.s.setAutoScanAbort(nil)
 	}()
 	return a.pass(runCtx)
+}
+
+// nextDelay is how long the loop may idle before it looks again. The global
+// interval is the ceiling, but a source that asked to be scanned sooner must be
+// seen sooner, so the shortest interval among the sources that are actually
+// scheduled wins. This only decides when the loop looks: pass still skips every
+// source whose own age has not elapsed, so a source asking for an hour is not
+// walked on a minute tick. A listing failure keeps the previous global rhythm
+// rather than spinning.
+func (a *autoScanner) nextDelay() time.Duration {
+	next := a.opts.normalized().Interval
+	ms, err := a.s.ListMounts()
+	if err != nil {
+		slog.Warn("定时增量扫描：读取音乐源间隔失败", "err", err)
+		return next
+	}
+	for _, m := range ms {
+		if m.Status != StatusMounted {
+			continue
+		}
+		enabled, interval := autoScanFor(m, a.opts)
+		if !enabled || interval <= 0 {
+			continue
+		}
+		if interval < next {
+			next = interval
+		}
+	}
+	return next
 }
 
 // waitFor returns false as soon as the loop is being stopped, true when d has

@@ -42,6 +42,11 @@ type backupSource struct {
 	Writable  bool   `json:"writable"`
 	Archived  bool   `json:"archived,omitempty"`
 	CreatedAt int64  `json:"created_at"`
+	// The per-source scan schedule is operator configuration like Writable, so it
+	// travels. Pointers keep "this backup predates the feature" (nil, leave the
+	// destination row alone) distinct from a stored 0, which means "off".
+	AutoScan        *int `json:"auto_scan,omitempty"`
+	ScanIntervalMin *int `json:"scan_interval_min,omitempty"`
 }
 
 type backupTrack struct {
@@ -231,9 +236,11 @@ func (s *Service) ExportLibrary(ctx context.Context) ([]byte, error) {
 	if err != nil {
 		return nil, ErrLibraryMaintenance
 	}
-	if err := backupReadRows(ctx, tx, `SELECT id,`+maintenanceOptional(mountCols, "kind", "'smb'")+`,host,share,target,version,writable,created_at,status='archived' FROM mounts ORDER BY id`, func(r *sql.Rows) error {
+	if err := backupReadRows(ctx, tx, `SELECT id,`+maintenanceOptional(mountCols, "kind", "'smb'")+`,host,share,target,version,writable,created_at,status='archived',`+
+		maintenanceOptional(mountCols, "auto_scan", "NULL")+`,`+maintenanceOptional(mountCols, "scan_interval_min", "NULL")+` FROM mounts ORDER BY id`, func(r *sql.Rows) error {
 		var v backupSource
-		if err := r.Scan(&v.ID, &v.Kind, &v.Host, &v.Share, &v.Target, &v.Version, &v.Writable, &v.CreatedAt, &v.Archived); err != nil {
+		if err := r.Scan(&v.ID, &v.Kind, &v.Host, &v.Share, &v.Target, &v.Version, &v.Writable, &v.CreatedAt, &v.Archived,
+			&v.AutoScan, &v.ScanIntervalMin); err != nil {
 			return err
 		}
 		return appendBackupRecord(&b.Sources, v, &encodedBytes)
@@ -419,6 +426,12 @@ func backupLocalTarget(p string) bool {
 
 func validateBackupSource(v backupSource) bool {
 	if !backupSourceID(v.ID) || !backupText(1024, v.Host, v.Share, v.Version) || !backupPathText(v.Target) || v.CreatedAt < 0 {
+		return false
+	}
+	if v.AutoScan != nil && validateAutoScanFlag(*v.AutoScan) != nil {
+		return false
+	}
+	if v.ScanIntervalMin != nil && validateAutoScanStoredInterval(*v.ScanIntervalMin) != nil {
 		return false
 	}
 	switch v.Kind {
@@ -661,6 +674,19 @@ func (s *Service) RestoreLibrary(ctx context.Context, data []byte) error {
 			update += `,kind=excluded.kind`
 		} else if v.Kind != "smb" {
 			return ErrInvalidLibraryBackup
+		}
+		// A backup that predates per-source scan settings (or a destination without
+		// the columns) says nothing, and saying nothing must not quietly reset a
+		// source to "follow the global schedule".
+		if mountCols["auto_scan"] && v.AutoScan != nil {
+			cols += `,auto_scan`
+			args = append(args, *v.AutoScan)
+			update += `,auto_scan=excluded.auto_scan`
+		}
+		if mountCols["scan_interval_min"] && v.ScanIntervalMin != nil {
+			cols += `,scan_interval_min`
+			args = append(args, *v.ScanIntervalMin)
+			update += `,scan_interval_min=excluded.scan_interval_min`
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO mounts (`+cols+`) VALUES (`+backupPlaceholders(len(args))+`) ON CONFLICT(id) DO UPDATE SET `+update, args...); err != nil {
 			return ErrLibraryMaintenance

@@ -1008,3 +1008,108 @@ func TestScanProgressAndCacheStats(t *testing.T) {
 		t.Fatalf("cache stats: %+v", st)
 	}
 }
+
+func TestLibraryBackupCarriesSourceScanOverrides(t *testing.T) {
+	s, _ := maintenanceTestService(t)
+	maintenanceFixture(t, s)
+	maintenanceExec(t, s.db, `UPDATE mounts SET auto_scan=0,scan_interval_min=45 WHERE id='m1'`)
+	data, b := maintenanceExport(t, s)
+	got := b.Sources[0]
+	if got.AutoScan == nil || *got.AutoScan != AutoScanOff || got.ScanIntervalMin == nil || *got.ScanIntervalMin != 45 {
+		t.Fatalf("per-source schedule not exported: %+v", got)
+	}
+	// A stored zero means "off", so it must survive as a value rather than being
+	// dropped by an empty-field rule that an import would read as "no opinion".
+	if !bytes.Contains(data, []byte(`"auto_scan":0`)) {
+		t.Fatalf("off was not exported as off: %s", data)
+	}
+	dest, _ := maintenanceTestService(t)
+	maintenanceFixture(t, dest)
+	maintenanceExec(t, dest.db, `UPDATE mounts SET auto_scan=1,scan_interval_min=7 WHERE id='m1'`)
+	if err := dest.RestoreLibrary(t.Context(), data); err != nil {
+		t.Fatal(err)
+	}
+	var auto, minutes int
+	if err := dest.db.QueryRow(`SELECT auto_scan,scan_interval_min FROM mounts WHERE id='m1'`).Scan(&auto, &minutes); err != nil {
+		t.Fatal(err)
+	}
+	if auto != AutoScanOff || minutes != 45 {
+		t.Fatalf("restored schedule lost: %d %d", auto, minutes)
+	}
+}
+
+func TestLibraryRestoreLegacyBackupLeavesSourceScheduleAlone(t *testing.T) {
+	s, _ := maintenanceTestService(t)
+	maintenanceFixture(t, s)
+	_, b := maintenanceExport(t, s)
+	// Backup taken before per-source scheduling existed: it has no opinion, and
+	// having no opinion must not reset a tuned source back to "follow".
+	b.Sources[0].AutoScan, b.Sources[0].ScanIntervalMin = nil, nil
+	data, err := json.Marshal(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	maintenanceExec(t, s.db, `UPDATE mounts SET auto_scan=0,scan_interval_min=45 WHERE id='m1'`)
+	if err := s.RestoreLibrary(t.Context(), data); err != nil {
+		t.Fatal(err)
+	}
+	var auto, minutes int
+	if err := s.db.QueryRow(`SELECT auto_scan,scan_interval_min FROM mounts WHERE id='m1'`).Scan(&auto, &minutes); err != nil {
+		t.Fatal(err)
+	}
+	if auto != AutoScanOff || minutes != 45 {
+		t.Fatalf("legacy backup reset the schedule: %d %d", auto, minutes)
+	}
+}
+
+func TestLibraryRestoreRejectsImpossibleSourceSchedule(t *testing.T) {
+	s, _ := maintenanceTestService(t)
+	maintenanceFixture(t, s)
+	_, b := maintenanceExport(t, s)
+	b.Sources[0].AutoScan = autoScanInt(AutoScanOn + 1)
+	data, err := json.Marshal(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RestoreLibrary(t.Context(), data); !errors.Is(err, ErrInvalidLibraryBackup) {
+		t.Fatalf("out-of-range auto_scan accepted: %v", err)
+	}
+	_, b = maintenanceExport(t, s)
+	b.Sources[0].AutoScan = nil
+	b.Sources[0].ScanIntervalMin = autoScanInt(MaxAutoScanMinutes + 1)
+	if data, err = json.Marshal(b); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RestoreLibrary(t.Context(), data); !errors.Is(err, ErrInvalidLibraryBackup) {
+		t.Fatalf("out-of-range scan_interval_min accepted: %v", err)
+	}
+}
+
+func TestLibraryBackupWithoutSourceScanColumns(t *testing.T) {
+	s, _ := maintenanceTestService(t)
+	maintenanceFixture(t, s)
+	// Simulate the older schema only in this test's disposable on-disk database.
+	for _, column := range []string{"auto_scan", "scan_interval_min"} {
+		var count int
+		if err := s.db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('mounts') WHERE name=?`, column).Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		if count != 0 {
+			maintenanceExec(t, s.db, `ALTER TABLE mounts DROP COLUMN `+column)
+		}
+	}
+	data, b := maintenanceExport(t, s)
+	if b.Sources[0].AutoScan != nil || b.Sources[0].ScanIntervalMin != nil {
+		t.Fatalf("old schema invented schedule values: %+v", b.Sources[0])
+	}
+	if bytes.Contains(data, []byte(`"auto_scan"`)) || bytes.Contains(data, []byte(`"scan_interval_min"`)) {
+		t.Fatalf("old schema exported schedule keys it cannot read back: %s", data)
+	}
+	if err := s.RestoreLibrary(t.Context(), data); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := maintenanceExport(t, s)
+	if !bytes.Equal(data, after) {
+		t.Fatal("old-schema round trip changed music data")
+	}
+}

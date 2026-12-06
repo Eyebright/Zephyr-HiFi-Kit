@@ -410,3 +410,117 @@ func TestSourceTextEncodingValidation(t *testing.T) {
 		t.Fatalf("encoding must be preserved when omitted: %+v %v", up, err)
 	}
 }
+
+func TestMountScanOverridesAreTriState(t *testing.T) {
+	s, _ := newService(t, &fakeRunner{}, t.TempDir())
+	root := t.TempDir()
+	plain, err := s.AddMount(AddMountRequest{Kind: "local", Path: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A source added without saying anything follows the global card on both axes.
+	if plain.AutoScan != AutoScanFollow || plain.ScanIntervalMin != AutoScanFollowInterval {
+		t.Fatalf("new source must follow the global schedule: %+v", plain)
+	}
+	// An explicit value is stored, including the meaningful zero of "off".
+	off, err := s.UpdateMount(plain.ID, AddMountRequest{Kind: "local", AutoScan: intRef(AutoScanOff), ScanIntervalMin: intRef(45)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if off.AutoScan != AutoScanOff || off.ScanIntervalMin != 45 {
+		t.Fatalf("explicit scan override lost: %+v", off)
+	}
+	if stored, err := s.GetMount(plain.ID); err != nil || stored.AutoScan != AutoScanOff || stored.ScanIntervalMin != 45 {
+		t.Fatalf("override not persisted: %+v %v", stored, err)
+	}
+	// UpdateMount is whole-object, so a request that omits the scan fields must not
+	// have them backfilled into 0/-1 by the empty-value rule that serves password.
+	kept, err := s.UpdateMount(plain.ID, AddMountRequest{Kind: "local", Share: "renamed"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kept.AutoScan != AutoScanOff || kept.ScanIntervalMin != 45 {
+		t.Fatalf("omitted scan override was reset: %+v", kept)
+	}
+	// Returning to "follow" is an explicit instruction, not an omission.
+	back, err := s.UpdateMount(plain.ID, AddMountRequest{Kind: "local", AutoScan: intRef(AutoScanFollow), ScanIntervalMin: intRef(AutoScanFollowInterval)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if back.AutoScan != AutoScanFollow || back.ScanIntervalMin != AutoScanFollowInterval {
+		t.Fatalf("follow not stored: %+v", back)
+	}
+}
+
+func TestMountScanOverrideValidation(t *testing.T) {
+	s, _ := newService(t, &fakeRunner{}, t.TempDir())
+	root := t.TempDir()
+	m, err := s.AddMount(AddMountRequest{Kind: "local", Path: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []struct {
+		name string
+		req  AddMountRequest
+		want error
+	}{
+		{"flag above the tri-state", AddMountRequest{Kind: "local", AutoScan: intRef(AutoScanOn + 1)}, ErrAutoScanFlag},
+		{"flag below the tri-state", AddMountRequest{Kind: "local", AutoScan: intRef(AutoScanFollow - 1)}, ErrAutoScanFlag},
+		{"interval below the floor", AddMountRequest{Kind: "local", ScanIntervalMin: intRef(AutoScanFollowInterval - 1)}, ErrAutoScanInterval},
+		{"interval above the ceiling", AddMountRequest{Kind: "local", ScanIntervalMin: intRef(MaxAutoScanMinutes + 1)}, ErrAutoScanInterval},
+	} {
+		if _, err := s.AddMount(bad.req); !errors.Is(err, bad.want) {
+			t.Fatalf("add rejected with %v for %s, want %v", err, bad.name, bad.want)
+		}
+		if _, err := s.UpdateMount(m.ID, bad.req); !errors.Is(err, bad.want) {
+			t.Fatalf("update rejected with %v for %s, want %v", err, bad.name, bad.want)
+		}
+		// Rejection happens before any write, so the stored schedule survives.
+		stored, err := s.GetMount(m.ID)
+		if err != nil || stored.AutoScan != AutoScanFollow || stored.ScanIntervalMin != AutoScanFollowInterval {
+			t.Fatalf("rejected write changed the stored schedule: %+v %v", stored, err)
+		}
+	}
+	// The bounds are shared with the global card, and both ends are inclusive.
+	for _, minutes := range []int{MinAutoScanMinutes, MaxAutoScanMinutes} {
+		if _, err := s.UpdateMount(m.ID, AddMountRequest{Kind: "local", ScanIntervalMin: intRef(minutes)}); err != nil {
+			t.Fatalf("edge interval %d rejected: %v", minutes, err)
+		}
+	}
+}
+
+func TestArchivedSourceKeepsScanOverrideWhenReAdded(t *testing.T) {
+	s, _ := newService(t, &fakeRunner{}, t.TempDir())
+	root := t.TempDir()
+	first, err := s.AddMount(AddMountRequest{Kind: "local", Path: root, AutoScan: intRef(AutoScanOff), ScanIntervalMin: intRef(90)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ArchiveMount(context.Background(), first.ID); err != nil {
+		t.Fatal(err)
+	}
+	// Re-adding the same directory without mentioning the schedule must not quietly
+	// re-enable a source the operator had excluded.
+	reused, err := s.AddMount(AddMountRequest{Kind: "local", Path: root})
+	if err != nil || !reused.Reused {
+		t.Fatalf("reuse: %+v %v", reused, err)
+	}
+	if reused.AutoScan != AutoScanOff || reused.ScanIntervalMin != 90 {
+		t.Fatalf("archived override dropped on reuse: %+v", reused)
+	}
+	// Archived again, and this time the request says what it wants: the submitted
+	// flag is applied while the untouched interval keeps following the row.
+	if _, err := s.ArchiveMount(context.Background(), first.ID); err != nil {
+		t.Fatal(err)
+	}
+	again, err := s.AddMount(AddMountRequest{Kind: "local", Path: root, AutoScan: intRef(AutoScanOn)})
+	if err != nil || !again.Reused || again.AutoScan != AutoScanOn || again.ScanIntervalMin != 90 {
+		t.Fatalf("explicit reuse: %+v %v", again, err)
+	}
+	// Re-adding a source that is merely unmounted is a no-op, not a silent edit:
+	// scheduling is changed through PATCH, so nothing here may overwrite the row.
+	untouched, err := s.AddMount(AddMountRequest{Kind: "local", Path: root, AutoScan: intRef(AutoScanOff)})
+	if err != nil || !untouched.Reused || untouched.AutoScan != AutoScanOn {
+		t.Fatalf("re-adding a live source changed its schedule: %+v %v", untouched, err)
+	}
+}

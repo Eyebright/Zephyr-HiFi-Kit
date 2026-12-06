@@ -64,7 +64,19 @@ func (s *Service) configuredMount(id string, req AddMountRequest) (Mount, error)
 	}
 	m := Mount{ID: id, Kind: kind, Host: req.Host, Share: req.Share, Username: req.Username,
 		Password: req.Password, Domain: req.Domain, Version: req.Version, TextEncoding: encoding,
-		Writable: req.Writable}
+		Writable: req.Writable, AutoScan: AutoScanFollow, ScanIntervalMin: 0}
+	if req.AutoScan != nil {
+		if err := validateAutoScanFlag(*req.AutoScan); err != nil {
+			return Mount{}, err
+		}
+		m.AutoScan = *req.AutoScan
+	}
+	if req.ScanIntervalMin != nil {
+		if err := validateAutoScanStoredInterval(*req.ScanIntervalMin); err != nil {
+			return Mount{}, err
+		}
+		m.ScanIntervalMin = *req.ScanIntervalMin
+	}
 	switch kind {
 	case "local":
 		p, err := localDirectory(req.Path)
@@ -105,6 +117,9 @@ func (s *Service) configuredMount(id string, req AddMountRequest) (Mount, error)
 // credential. Kind and physical location are immutable: use a new source for a
 // different location, rather than silently reassigning existing track identities.
 // For local sources Share is an optional display name; an omitted Path is kept.
+// The scan fields are the exception to the empty-value backfill: they are
+// pointers, and omitting one leaves that source's schedule untouched. Editing
+// them never needs an unmount, unlike SMB credentials.
 func (s *Service) UpdateMount(id string, req AddMountRequest) (Mount, error) {
 	s.metadataMu.Lock()
 	defer s.metadataMu.Unlock()
@@ -126,6 +141,16 @@ func (s *Service) UpdateMount(id string, req AddMountRequest) (Mount, error) {
 	if req.TextEncoding == "" {
 		req.TextEncoding = old.TextEncoding
 	}
+	// The two scan fields are tri-state pointers, not empty-string fields: an
+	// omitted one keeps the stored override (including an explicit "off"), and
+	// only a submitted value changes it. Backfilling them here is what stops the
+	// whole-object PATCH semantics from swallowing 0 as "not supplied".
+	if req.AutoScan == nil {
+		req.AutoScan = intRef(old.AutoScan)
+	}
+	if req.ScanIntervalMin == nil {
+		req.ScanIntervalMin = intRef(old.ScanIntervalMin)
+	}
 	m, err := s.configuredMount(id, req)
 	if err != nil {
 		return Mount{}, err
@@ -137,8 +162,8 @@ func (s *Service) UpdateMount(id string, req AddMountRequest) (Mount, error) {
 		(m.Username != old.Username || m.Password != old.Password || m.Domain != old.Domain || m.Version != old.Version || m.Writable != old.Writable) {
 		return Mount{}, fmt.Errorf("请先卸载再修改 SMB 凭据或选项")
 	}
-	_, err = s.db.Exec(`UPDATE mounts SET host=?,share=?,username=?,password=?,domain=?,version=?,text_encoding=?,writable=? WHERE id=?`,
-		m.Host, m.Share, m.Username, m.Password, m.Domain, m.Version, m.TextEncoding, boolInt(m.Writable), id)
+	_, err = s.db.Exec(`UPDATE mounts SET host=?,share=?,username=?,password=?,domain=?,version=?,text_encoding=?,writable=?,auto_scan=?,scan_interval_min=? WHERE id=?`,
+		m.Host, m.Share, m.Username, m.Password, m.Domain, m.Version, m.TextEncoding, boolInt(m.Writable), m.AutoScan, m.ScanIntervalMin, id)
 	if err != nil {
 		return Mount{}, err
 	}
