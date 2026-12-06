@@ -26,6 +26,14 @@
   const appStatus = (id, status) => tiT("tiAppStatus", { id, status });
   const aptLabel = a => tiT("tiAPTLabel", { name: a.app.name || a.app.app_id, package: a.version.apt_package || tiT("tiUndeclared"), dependencies: list(a.version.deps_pkgs).join(" / ") || tiT("tiNoDependencies"), upstream: a.app.upstream ? tiT("tiUpstream", { upstream: a.app.upstream }) : "" });
   const bomLabel = b => `${b.bom_id}@${b.version} · ${list(b.apps).map(a => `${a.app_id}@${a.version || a.channel || tiT("tiUnpinnedVersion")}`).join(" / ") || tiT("tiNoApps")}`;
+  // A catalog component with a deliverable artifact is installable on its own;
+  // format=apt has nothing to push and keeps using the distro APT channel.
+  const deliverable = v => ["deb", "tar.bz2"].includes(v.format);
+  const isPublicApp = app => app.origin === "distro" || app.origin === "vendor";
+  const appName = app => text(app.name) || text(app.app_id);
+  const newest = v => Number(v.build_time) || Number(v.published_at) || 0;
+  const componentLabel = it => tiT("tiComponentLabel", { name: appName(it.app), app: it.app.app_id, version: it.version.version,
+    arch: it.version.arch || tiT("unknown"), format: it.version.format || tiT("tiFormatUnknown") });
 
   async function read(path, array = false) {
     try {
@@ -34,9 +42,47 @@
       return { value };
     } catch (e) { return { error: message(e) }; }
   }
+  // The picker mirrors the component library: every live catalog version, split
+  // into public and self-supplied components, plus the published templates an
+  // admin can still deploy as a whole.
+  function installOptions(items) {
+    const byApp = new Map();
+    for (const it of list(items)) {
+      if (!it?.app?.app_id || !it?.version) continue;
+      const kind = it.version.format === "apt" ? "apt" : deliverable(it.version) ? "component" : "";
+      if (!kind) continue;
+      if (!byApp.has(it.app.app_id)) byApp.set(it.app.app_id, []);
+      byApp.get(it.app.app_id).push({ kind, data: it });
+    }
+    const rank = { component: 0, apt: 1 };
+    const apps = [...byApp.values()].sort((x, y) => appName(x[0].data.app).localeCompare(appName(y[0].data.app)));
+    const out = [];
+    for (const group of ["public", "self"]) {
+      for (const picks of apps) {
+        const app = picks[0].data.app;
+        if ((group === "public") !== isPublicApp(app)) continue;
+        for (const p of picks.slice().sort((a, b) => rank[a.kind] - rank[b.kind] || newest(b.data.version) - newest(a.data.version))) {
+          out.push({ key: stable([p.kind, app.app_id, p.data.version.version, p.data.version.arch]), group, kind: p.kind, data: p.data,
+            get label() { return p.kind === "apt" ? aptLabel(p.data) : componentLabel(p.data); } });
+        }
+      }
+    }
+    return out;
+  }
+  function bomOptions(boms) {
+    const out = [];
+    for (const b of list(boms)) {
+      if (b?.status !== "published" || !b.bom_id || !Number.isInteger(b.version) || b.version < 1) continue;
+      out.push({ key: stable(["bom", b.bom_id, b.version]), group: "bom", kind: "bom", data: b, get label() { return bomLabel(b); } });
+    }
+    return out;
+  }
   async function readBase(ids) {
-    const [nodes, apt, boms, targets] = await Promise.all([
-      read("/nodes", true), read("/apt-apps", true), read("/boms?status=published", true),
+    const manage = tcManage();
+    const [nodes, install, boms, targets] = await Promise.all([
+      read("/nodes", true), read("/installables", true),
+      // The template list is administrative; a read-only session never asks for it.
+      manage ? read("/boms?status=published", true) : Promise.resolve({ value: [], skipped: true }),
       Promise.all(ids.map(async id => {
         const [apps, status] = await Promise.all([
           read(`/nodes/${enc(id)}/apps`, true), read(`/nodes/${enc(id)}/local/api/status`)
@@ -44,16 +90,7 @@
         return { id, apps, status };
       }))
     ]);
-    const options = [];
-    for (const a of list(apt.value)) {
-      if (!a?.app?.app_id || !a?.version) continue;
-      options.push({ key: stable(["apt", a.app.app_id, a.version.id || a.version.version, a.version.arch]), kind: "apt", data: a, get label() { return aptLabel(a); } });
-    }
-    for (const b of list(boms.value)) {
-      if (b?.status !== "published" || !b.bom_id || !Number.isInteger(b.version) || b.version < 1) continue;
-      options.push({ key: stable(["bom", b.bom_id, b.version]), kind: "bom", data: b, get label() { return bomLabel(b); } });
-    }
-    return { nodes, apt, boms, targets, options };
+    return { nodes, install, boms, targets, manage, options: installOptions(install.value).concat(bomOptions(boms.value)) };
   }
   async function metadata(choice) {
     if (choice?.kind !== "bom") return {};
@@ -132,8 +169,9 @@
         return row;
       }
       let refs;
-      if (choice.kind === "apt") refs = [{ app_id: choice.data.app.app_id, version: choice.data.version.version, artifact: choice.data.version }];
-      else {
+      if (choice.kind === "apt" || choice.kind === "component") {
+        refs = [{ app_id: choice.data.app.app_id, version: choice.data.version.version, artifact: choice.data.version }];
+      } else {
         const b = choice.data;
         if (meta.latest?.error) row.reasons.push(tiT("tiLatestTemplateFailed", { message: meta.latest.error }));
         else if (stable(meta.latest?.value) !== stable(b)) row.reasons.push(tiT("tiTemplateChanged"));
@@ -148,7 +186,7 @@
         row.current.push(state.label);
         if (!ref.version) row.reasons.push(appStatus(ref.app_id, tiT("tiTemplateUnpinned")));
         if (meta.versions?.[ref.app_id]?.error) row.reasons.push(appStatus(ref.app_id, tiT("tiMetadataFailed", { message: meta.versions[ref.app_id].error })));
-        row.reasons.push(...artifactProblems(v, node, platformOS, choice.kind).map(s => appStatus(ref.app_id, s)));
+        row.reasons.push(...artifactProblems(v, node, platformOS, choice.kind === "apt" ? "apt" : "component").map(s => appStatus(ref.app_id, s)));
         const affected = new Set([ref.app_id, ...list(v?.deps_apps), ...list(v?.deps_pkgs), ...list(v?.units).map(packageName)]);
         for (const service of list(status?.services)) if (service.app_id === ref.app_id) list(service.helpers).forEach(id => affected.add(id));
         for (const id of affected) {
@@ -165,7 +203,7 @@
         } else {
           row.targets.push(`${ref.app_id}@${ref.version || tiT("tiUnpinned")} · ${v?.format || tiT("tiFormatUnknown")}${v?.deps_pkgs?.length ? tiT("tiDependencies", { packages: v.deps_pkgs.join(" / ") }) : ""}`);
           if (state.present && state.versions.length === 1 && state.versions[0] === ref.version) row.same.push(ref.app_id);
-          else row.changes.push(tiT("tiBOMChanges", { action: tiT(state.present ? "tiUpdate" : "tiInstall"), app: `${ref.app_id}@${ref.version}`, dependencies: v?.deps_pkgs?.length ? tiT("tiDependencyChanges", { packages: v.deps_pkgs.join(" / ") }) : "" }));
+          else row.changes.push(tiT(choice.kind === "component" ? "tiComponentChanges" : "tiBOMChanges", { action: tiT(state.present ? "tiUpdate" : "tiInstall"), app: `${ref.app_id}@${ref.version}`, dependencies: v?.deps_pkgs?.length ? tiT("tiDependencyChanges", { packages: v.deps_pkgs.join(" / ") }) : "" }));
         }
       }
       if (row.same.length) row.reasons.push(row.same.length === refs.length
@@ -194,29 +232,42 @@
   function render(c) {
     if (!here(c)) return;
     const options = c.base?.options || [], disabled = c.busy || c.loading || c.finished;
+    const manage = c.base?.manage === true;
     // Rebuild display-only descriptions using the current locale, without fetching or changing targets.
     const rows = c.base && !c.loading ? preview(c.base, c.choice, c.meta || {}) : c.rows || [];
     let body = note(tiT("tiFixedTargets", { count: I18n.number(c.ids.length) }));
     if (c.loading && !c.base) body += note(tiT("tiLoading"));
     if (c.error) body += note(c.error, "err");
-    for (const [nameKey, result] of [["tiAPTServices", c.base?.apt], ["tiPublishedTemplates", c.base?.boms]]) if (result?.error) body += note(tiT("tiSourceReadFailed", { name: tiT(nameKey), message: result.error }), "warn");
-    body += `<div class="field"><label for="ti-source">${esc(tiT("tiUnifiedSource"))}</label><select class="inp" id="ti-source" data-change="ti-source" ${disabled ? "disabled" : ""}><option value="">${esc(tiT("tiSourcePlaceholder"))}</option>${["apt", "bom"].map(kind => `<optgroup label="${esc(tiT(kind === "apt" ? "tiAPTServices" : "tiBOMSource"))}">${options.filter(o => o.kind === kind).map(o => `<option value="${esc(o.key)}" ${o.key === c.key ? "selected" : ""}>${esc(o.label)}</option>`).join("")}</optgroup>`).join("")}</select></div>`;
+    for (const [nameKey, result] of [["tiCatalog", c.base?.install], ["tiPublishedTemplates", c.base?.boms]]) if (result?.error) body += note(tiT("tiSourceReadFailed", { name: tiT(nameKey), message: result.error }), "warn");
+    const groups = [["public", "tiPublicComponents"], ["self", "tiOwnComponents"], ["bom", "tiBOMSource"]];
+    const pick = o => `<option value="${esc(o.key)}" ${o.key === c.key ? "selected" : ""}>${esc(o.label)}</option>`;
+    body += `<div class="field"><label for="ti-source">${esc(tiT("tiUnifiedSource"))}</label><select class="inp" id="ti-source" data-change="ti-source" ${disabled ? "disabled" : ""}><option value="">${esc(tiT("tiSourcePlaceholder"))}</option>${groups.map(([group, label]) => {
+      const items = options.filter(o => o.group === group);
+      return items.length ? `<optgroup label="${esc(tiT(label))}">${items.map(pick).join("")}</optgroup>` : "";
+    }).join("")}</select></div>`;
     if (c.choice?.kind === "apt") body += note(tiT("tiAPTNote"));
+    if (c.choice?.kind === "component") body += note(tiT("tiComponentNote"), "warn");
     if (c.choice?.kind === "bom") body += note(tiT("tiBOMNote"), "warn");
     for (const r of rows) {
       body += `<section class="mt12"><h3>${esc(r.alias)} ${badge(tiT(r.reasons.length ? "tiBlocked" : "tiPreviewPassed"), r.reasons.length ? "warn" : "info")}</h3><div class="kv">${kvRow(tiT("tiNodePlatform"), esc(`${r.id} / ${r.os} / ${r.arch}`))}${kvRow(tiT("tiCurrentVersions"), r.current.map(esc).join("<br>"))}${kvRow(tiT("tiTargetVersions"), r.targets.map(esc).join("<br>") || "—")}${kvRow(tiT("tiChanges"), r.changes.map(esc).join("<br>") || esc(tiT("tiNoChanges")))}</div>${r.reasons.map(s => note(s, "warn")).join("")}</section>`;
     }
     if (c.choice && !valid(c) && !c.finished) body += note(tiT("tiBlockedNote"), "warn");
     if (c.results) body += `<table class="tbl mt12"><thead><tr><th>${esc(tiT("node"))}</th><th>${esc(tiT("tiSubmissionResult"))}</th></tr></thead><tbody>${c.results.map(r => `<tr><td>${esc(r.alias)}<div class="sub">${esc(r.id)}</div></td><td>${esc(display(r.detail))}${r.tasks.length ? `<div class="mono">${r.tasks.map(esc).join("<br>")}</div>` : ""}</td></tr>`).join("")}</tbody></table>` + note(tiT("tiNoRetryNote"));
-    if (!settingsAdmin()) body += note(tiT("tiReadOnly"), "warn");
+    if (!manage) body += note(tiT("tiReadOnly"), "warn");
     setModalBody(body);
-    setModalFoot(`<button class="btn ghost" data-act="ti-close">${esc(tiT(c.busy ? "tiCloseStop" : "close"))}</button><div class="spacer"></div>${!settingsAdmin() ? `<button class="btn ghost" data-act="ti-unlock">${esc(tiT("tiUnlockHint"))}</button>` : ""}${!c.finished ? `<button class="btn ghost" data-act="ti-refresh" ${disabled ? "disabled" : ""}>${esc(tiT("tiRefreshPreview"))}</button><button class="btn primary" data-act="ti-submit" ${disabled || writing || !settingsAdmin() || !valid(c) ? "disabled" : ""}>${esc(c.busy ? tiT("tiSubmitting") : !settingsAdmin() ? tiT("tiUnlockFirst") : tiT("tiConfirmInstall", { count: I18n.number(c.ids.length) }))}</button>` : `<button class="btn primary" data-act="ti-tasks">${esc(tiT("tiViewTasks"))}</button>`}`);
+    // A read-only session gets no write control at all, matching the component
+    // library: the preview stays, the submit button is simply not rendered.
+    setModalFoot(`<button class="btn ghost" data-act="ti-close">${esc(tiT(c.busy ? "tiCloseStop" : "close"))}</button><div class="spacer"></div>${c.finished ? `<button class="btn primary" data-act="ti-tasks">${esc(tiT("tiViewTasks"))}</button>` : manage ? `<button class="btn ghost" data-act="ti-refresh" ${disabled ? "disabled" : ""}>${esc(tiT("tiRefreshPreview"))}</button><button class="btn primary" data-act="ti-submit" ${disabled || writing || !valid(c) ? "disabled" : ""}>${esc(c.busy ? tiT("tiSubmitting") : tiT("tiConfirmInstall", { count: I18n.number(c.ids.length) }))}</button>` : `<button class="btn ghost" data-act="ti-refresh" ${disabled ? "disabled" : ""}>${esc(tiT("tiRefreshPreview"))}</button>`}`);
   }
   async function reload(c) {
     if (!here(c) || c.busy || c.loading || c.finished) return;
     c.loading = true; c.error = ""; render(c);
     try {
-      const [base] = await Promise.all([readBase(c.ids), settingsRefreshSession()]);
+      // The session flag decides whether the administrative template list is read
+      // at all, so it has to settle before the snapshot is taken.
+      await tcRefreshAdmin();
+      if (!here(c)) return;
+      const base = await readBase(c.ids);
       if (!here(c)) return;
       const choice = base.options.find(o => o.key === c.key), meta = await metadata(choice);
       if (!here(c)) return;
@@ -235,9 +286,9 @@
     finally { c.loading = false; render(c); }
   }
   async function recheck(c, expected) {
-    await settingsRefreshSession();
+    await tcRefreshAdmin();
     if (!here(c)) return false;
-    if (!settingsAdmin()) { c.error = localized("tiSessionInvalid"); return false; }
+    if (!tcManage()) { c.error = localized("tiSessionInvalid"); return false; }
     const base = await readBase(c.ids);
     if (!here(c)) return false;
     const choice = base.options.find(o => o.key === c.key), meta = await metadata(choice);
@@ -251,14 +302,14 @@
   }
   async function submit() {
     const c = active;
-    if (!c || !here(c) || c.busy || c.loading || c.finished || writing || !valid(c)) return;
+    if (!c || !here(c) || !tcManage() || c.busy || c.loading || c.finished || writing || !valid(c)) return;
     c.busy = true; c.error = ""; render(c);
     try {
       const expected = c.fingerprint;
       if (!await recheck(c, expected)) return;
       render(c);
       const confirmed = await confirmDlg({ title: tiT("tiConfirmTitle", { count: I18n.number(c.ids.length) }),
-        message: tiT("tiConfirmMessage", { source: c.choice.label, changes: c.rows.map(r => tiT("tiConfirmNode", { name: r.alias, id: r.id, changes: r.changes.join("; ") })).join("\n"), count: I18n.number(c.ids.length), note: tiT(c.choice.kind === "bom" ? "tiConfirmBOM" : "tiConfirmAPT") }),
+        message: tiT("tiConfirmMessage", { source: c.choice.label, changes: c.rows.map(r => tiT("tiConfirmNode", { name: r.alias, id: r.id, changes: r.changes.join("; ") })).join("\n"), count: I18n.number(c.ids.length), note: tiT(c.choice.kind === "bom" ? "tiConfirmBOM" : c.choice.kind === "component" ? "tiConfirmComponent" : "tiConfirmAPT") }),
         okText: tiT("tiSubmitCount", { count: I18n.number(c.ids.length) }), danger: true });
       if (!confirmed || !here(c) || !await recheck(c, expected)) return;
       c.finished = true; writing = true;
@@ -278,6 +329,10 @@
             if (!here(c)) { result.detail = localized("tiClosedBeforeInstall"); break; }
             result.detail = localized("tiSubmittingCommand"); render(c);
             saveTask(await api("POST", `/nodes/${enc(result.id)}/commands`, { type: "apt-install", params: { packages: packages(c.choice.data.version) } }));
+          } else if (c.choice.kind === "component") {
+            const it = c.choice.data;
+            result.detail = localized("tiSubmittingJob"); render(c);
+            saveTask(await api("POST", "/jobs", { node_id: result.id, app_id: it.app.app_id, version: it.version.version, kind: "provision" }));
           } else {
             const b = c.choice.data;
             result.detail = localized("tiSubmittingJob"); render(c);
@@ -313,7 +368,6 @@
     "ti-submit": submit,
     "ti-refresh": () => active && reload(active),
     "ti-close": () => { if (active && here(active)) closeModal(); },
-    "ti-unlock": () => toast(tiT("tiUnlockInstructions"), "warn"),
     "ti-tasks": () => {
       if (!active || !here(active) || !active.finished || active.busy) return;
       closeModal();

@@ -10,6 +10,17 @@ const TC = {
 function tcDiscoveryState() {
   return { items: [], loading: false, error: "", pending: new Set(), errors: new Map(), request: null };
 }
+// Every write control in the device area gates on TC.admin, so the session read
+// lives here instead of each module keeping its own copy of the same flag.
+async function tcRefreshAdmin() {
+  try {
+    const session = await api("GET", "/settings/session");
+    TC.admin = session?.authenticated === true;
+  } catch (e) {
+    TC.admin = false;
+  }
+  return TC.admin;
+}
 function tcClearDiscovery() {
   TC.admin = false; TC.discovery = tcDiscoveryState(); paintTerminalDiscovery();
 }

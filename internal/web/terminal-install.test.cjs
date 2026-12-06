@@ -31,8 +31,12 @@ function harness() {
   const dom = { body: { innerHTML: "" }, foot: { innerHTML: "" }, onClose: null, title: "", open: false };
   const h = { dom, calls: [], confirms: [], toasts: [], paints: [], sessionChecks: 0, admin: true, sessionAdmin: true,
     nodes: [node("a"), node("b")], apps: { a: [], b: [] }, statuses: { a: status("a"), b: status("b") },
-    apt: [{ app: { app_id: "mpd", name: "Music Player Daemon", upstream: "https://www.musicpd.org" },
+    apt: [{ app: { app_id: "mpd", name: "Music Player Daemon", origin: "distro", upstream: "https://www.musicpd.org" },
       version: { id: "mpd-apt", app_id: "mpd", version: "apt", arch: "all", format: "apt", apt_package: "mpd", deps_pkgs: [], distro_support: ["bookworm"] } }],
+    component: [{ app: { app_id: "roonbridge", name: "Roon Bridge", origin: "self", upstream: "https://roonlabs.com" }, version: artifact() }],
+    // The wizard reads one catalog index; the fixtures stay split so tests can
+    // mutate a channel without rebuilding the whole list.
+    get installables() { return [...this.apt, ...this.component]; },
     boms: [{ bom_id: "audio", version: 1, status: "published", apps: [{ app_id: "roonbridge", version: "1.0" }], variables: {}, units_enabled: [] }],
     versions: { roonbridge: [artifact()] }, refreshes: 0, taskViews: 0, confirm: true, noSources: false };
   h.latest = clone(h.boms[0]);
@@ -53,7 +57,7 @@ function harness() {
       }
       if (method === "GET") {
         if (url === "/nodes") return clone(h.nodes);
-        if (url === "/apt-apps") return clone(h.apt);
+        if (url === "/installables") return clone(h.installables);
         if (url === "/boms?status=published") return clone(h.boms);
         if (url === "/boms/audio") return clone(h.latest);
         let match = url.match(/^\/nodes\/([^/]+)\/(apps|local\/api\/status)$/);
@@ -78,8 +82,8 @@ function harness() {
     setModalFoot: html => { assert.ok(dom.open, "closed modal must not be painted"); dom.foot.innerHTML = html; h.paints.push(["foot", html]); },
     confirmDlg: async opts => { h.confirms.push(clone(opts)); return h.onConfirm ? h.onConfirm(opts) : h.confirm; },
     toast: (...args) => h.toasts.push(args),
-    settingsAdmin: () => h.admin,
-    settingsRefreshSession: async () => { h.sessionChecks++; h.admin = h.sessionAdmin; if (h.onSession) await h.onSession(); },
+    tcManage: () => h.admin,
+    tcRefreshAdmin: async () => { h.sessionChecks++; h.admin = h.sessionAdmin; if (h.onSession) await h.onSession(); return h.admin; },
     refreshTerminalCenter: async () => { h.refreshes++; }, showTerminalTasks: () => { h.taskViews++; }
   };
   sandbox.window = sandbox;
@@ -93,11 +97,26 @@ function harness() {
   h.foot = () => dom.foot.innerHTML;
   h.posts = () => h.calls.filter(c => c.method !== "GET");
   h.disabled = () => /data-act="ti-submit"[^>]*\bdisabled\b/.test(h.foot());
+  const decode = value => value.replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">");
+  // Read the rendered picker instead of module internals: group labels, ordering
+  // and the selected key are all part of the contract with the component library.
+  h.options = () => {
+    const select = h.body().match(/<select[^>]*id="ti-source"[\s\S]*?<\/select>/);
+    if (!select) return [];
+    const out = [];
+    const parts = select[0].split(/<optgroup label="([^"]+)">/);
+    for (let i = 1; i < parts.length; i += 2) {
+      for (const m of parts[i + 1].matchAll(/<option value="([^"]+)"([^>]*)>/g)) {
+        out.push({ group: decode(parts[i]), key: decode(m[1]), selected: /\bselected\b/.test(m[2]) });
+      }
+    }
+    return out;
+  };
+  h.keys = () => h.options().map(o => JSON.parse(o.key));
   h.select = async (kind = "apt", id) => {
-    const values = [...h.body().matchAll(/<option value="([^"]+)"/g)].map(m => m[1].replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">"));
-    const key = values.find(value => { const parts = JSON.parse(value); return parts[0] === kind && (!id || parts[1] === id); });
-    assert.ok(key, "source option exists");
-    await sandbox.CHG["ti-source"]({ value: key });
+    const option = h.options().find(o => { const parts = JSON.parse(o.key); return parts[0] === kind && (!id || parts[1] === id); });
+    assert.ok(option, "source option exists");
+    await sandbox.CHG["ti-source"]({ value: option.key });
   };
   return h;
 }
@@ -145,6 +164,62 @@ test("APT options use app/version metadata and disclose candidate rather than pr
   assert.equal(h.disabled(), false);
 });
 
+test("the picker mirrors the component library: origin buckets with the signed artifact ahead of its APT row", async () => {
+  const h = harness();
+  h.component.unshift({ app: h.apt[0].app, version: artifact("mpd", { version: "0.23.13", artifact_path: "repo/mpd.deb", signature: "repo/mpd.deb.sig" }) });
+  await h.open(["a"]);
+  assert.deepEqual(h.keys(), [["component", "mpd", "0.23.13", "arm64"], ["apt", "mpd", "apt", "all"],
+    ["component", "roonbridge", "1.0", "arm64"], ["bom", "audio", 1]]);
+  assert.deepEqual(h.options().map(o => o.group), ["公开组件", "公开组件", "自有组件", "已发布部署模板（BOM）"]);
+  assert.ok(h.options().every(o => !o.selected), "nothing is preselected before the operator chooses");
+  assert.match(h.body(), /Roon Bridge · roonbridge@1\.0 · arm64 \/ deb/);
+  assert.match(h.body(), /请选择公开组件、自有组件或已发布部署模板/);
+});
+
+test("versions with no deliverable artifact are not offered as components", async () => {
+  const h = harness(); h.component[0].version.format = "exe";
+  await h.open(["a"]);
+  assert.deepEqual(h.keys().filter(k => k[0] === "component"), []);
+  assert.deepEqual(h.keys().filter(k => k[0] === "apt").map(k => k[1]), ["mpd"]);
+});
+
+test("component installs pass the same artifact gates as BOM apps", async t => {
+  const cases = [
+    ["unsigned", h => { h.component[0].version.signed = false; }, /不能绕过签名交付/],
+    ["missing signature", h => { h.component[0].version.signature = ""; }, /不能绕过签名交付/],
+    ["missing checksum", h => { h.component[0].version.sha256 = ""; }, /完整性元数据不完整/],
+    ["generic all arch", h => { h.component[0].version.arch = "all"; }, /不能交付 all 架构制品/],
+    ["wrong arch", h => { h.component[0].version.arch = "amd64"; }, /制品架构 amd64 不适配 arm64/],
+    ["unsupported distro", h => { h.component[0].version.distro_support = ["jammy"]; }, /发行版不在制品支持范围/],
+    ["tar.bz2 without distro", h => { h.component[0].version.format = "tar.bz2"; h.component[0].version.artifact_path = "repo/roonbridge.tar.bz2"; h.component[0].version.distro_support = []; }, /不能仅凭 CPU 架构判定兼容/],
+    ["suffix mismatch", h => { h.component[0].version.artifact_path = "repo/roonbridge.exe"; }, /格式声明与归档文件名不符/],
+    ["windows marker", h => { h.component[0].version.artifact_path = "repo/roonbridge_windows_arm64.deb"; }, /非 Linux 包/],
+    ["glibc unknown", h => { h.component[0].version.glibc_min = "2.36"; }, /无法验证/],
+    ["revoked", h => { h.component[0].version.lifecycle = "revoked"; }, /已禁用或撤销/],
+    ["banned", h => { h.component[0].version.banned = true; }, /已禁用或撤销/],
+    ["playing", h => { h.statuses.a.identity.playing = true; }, /播放保护/],
+    ["system owned", h => { h.statuses.a.services[1] = { app_id: "roonbridge", installed: true, source: "system", version: "0.9" }; }, /禁止接管更新/],
+    ["same version installed", h => { h.statuses.a.services[1] = { app_id: "roonbridge", installed: true, source: "server", version: "1.0" }; }, /所有目标版本均已安装，无需安装/]
+  ];
+  for (const [name, alter, expected] of cases) await t.test(name, async () => {
+    const h = harness(); alter(h); await ready(h, "component");
+    assert.ok(h.disabled()); assert.match(h.body(), expected);
+    await h.action("submit"); assert.equal(h.posts().length, 0);
+  });
+});
+
+test("a self-supplied component submits one component job without touching deployment templates", async () => {
+  const h = harness(); await ready(h, "component");
+  assert.match(h.body(), /服务端合成仅含该组件的清单/);
+  assert.match(h.body(), /安装 roonbridge@1\.0，下发并校验服务端签名构件/);
+  assert.equal(h.disabled(), false);
+  await h.action("submit");
+  assert.deepEqual(h.posts(), [{ method: "POST", url: "/jobs", body: { node_id: "a", app_id: "roonbridge", version: "1.0", kind: "provision" } }]);
+  assert.match(h.confirms[0].message, /构件取目录当前登记的签名版本/);
+  assert.match(h.body(), /提交成功，等待终端执行/);
+  assert.ok(!h.calls.some(c => c.url.startsWith("/boms/")), "a component job reads no deployment template");
+});
+
 test("platform and state blockers never infer Linux compatibility from matching CPU architecture", async t => {
   const cases = [
     ["offline", h => { h.nodes[0].status = "offline"; }, /终端离线/],
@@ -187,7 +262,6 @@ test("read failures and unknown inventory cannot be presented as not installed",
     await h.action("submit"); assert.equal(h.posts().length, 0);
   });
 });
-
 test("source system, dependencies and unknown sources prevent takeover", async t => {
   await t.test("system primary", async () => {
     const h = harness(); h.statuses.a.services[0] = { app_id: "mpd", installed: true, source: "system", version: "0.23" };
@@ -216,14 +290,19 @@ test("mixed targets disable the entire round rather than silently skip invalid t
   await h.action("submit"); assert.equal(h.posts().length, 0);
 });
 
-test("read-only preview works while locked; submission revalidates administrator session", async () => {
+test("read-only preview renders no write control; submission revalidates the administrator session", async () => {
   const h = harness(); h.admin = h.sessionAdmin = false;
-  await ready(h); assert.match(h.body(), /Music Player Daemon/); assert.ok(h.disabled());
+  await ready(h); assert.match(h.body(), /Music Player Daemon/);
+  assert.doesNotMatch(h.foot(), /data-act="ti-submit"/); assert.doesNotMatch(h.foot(), /ti-unlock/);
+  assert.match(h.body(), /只读预览可用/);
+  assert.ok(h.sessionChecks > 0, "the picker reads the session instead of trusting a cached flag");
+  assert.ok(!h.calls.some(c => c.url === "/boms?status=published"), "a read-only session never asks for the template list");
   await h.action("submit"); assert.equal(h.posts().length, 0); assert.equal(h.confirms.length, 0);
-  await h.action("unlock"); assert.match(h.toasts.at(-1)[0], /设置页解锁/);
-  h.sessionAdmin = true; await h.action("refresh"); assert.equal(h.disabled(), false);
-  h.sessionAdmin = false; await h.action("submit"); assert.equal(h.posts().length, 0);
-  assert.match(h.body(), /会话未确认或已失效/);
+  h.sessionAdmin = true; await h.action("refresh"); await h.select();
+  assert.equal(h.disabled(), false);
+  assert.ok(h.calls.some(c => c.url === "/boms?status=published"));
+  h.sessionAdmin = false; h.admin = true; await h.action("submit");
+  assert.equal(h.posts().length, 0); assert.match(h.body(), /会话未确认或已失效/);
 });
 
 test("cancelled confirmation performs no writes and allows a later deliberate submission", async () => {
@@ -380,9 +459,17 @@ test("closing during a source request does not submit install or other targets a
   assert.equal(h.posts().length, 1); assert.equal(h.paints.length, paints); assert.equal(h.body(), "其他内容");
 });
 
-test("read errors for one catalog do not invent options or prevent safe use of another source", async () => {
-  const h = harness(); h.intercept = (method, url) => { if (url === "/apt-apps") throw error("目录暂不可用", 503); };
-  await ready(h, "bom"); assert.match(h.body(), /APT 服务读取失败/); assert.equal(h.disabled(), false);
+test("read errors for one catalog do not invent options or prevent safe use of another source", async t => {
+  await t.test("component library", async () => {
+    const h = harness(); h.intercept = (method, url) => { if (url === "/installables") throw error("目录暂不可用", 503); };
+    await ready(h, "bom"); assert.match(h.body(), /组件库读取失败/); assert.equal(h.disabled(), false);
+    assert.deepEqual(h.keys().map(k => k[0]), ["bom"]);
+  });
+  await t.test("published templates", async () => {
+    const h = harness(); h.intercept = (method, url) => { if (url === "/boms?status=published") throw error("目录暂不可用", 503); };
+    await ready(h, "component"); assert.match(h.body(), /已发布模板读取失败/); assert.equal(h.disabled(), false);
+    assert.deepEqual(h.keys().map(k => k[0]), ["apt", "component"]);
+  });
 });
 
 test("untrusted labels and errors are escaped in modal output", async () => {
