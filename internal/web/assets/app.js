@@ -3832,7 +3832,7 @@ function albumRelatedCards(list) {
     </button>`;
   }).join("") + `</div>`;
 }
-function loadAlbumRelated(artist, album, retried) {
+function loadAlbumRelated(artist, album, retryLimit) {
   const el = $("#album-related");
   if (!el) return;
   // Read the mounted grid before hiding it: a hidden grid reports its specified track list rather
@@ -3842,7 +3842,7 @@ function loadAlbumRelated(artist, album, retried) {
   if (!artist || !album) return;
   // Related albums are a grid too: ask for whole rows, using the columns the mounted grid
   // last reported until this one can be measured.
-  const limit = gridPageSize(ALBUM_RELATED_LIMIT, gridColumns("album-related", mounted));
+  const limit = retryLimit > 0 ? retryLimit : gridPageSize(ALBUM_RELATED_LIMIT, gridColumns("album-related", mounted));
   const seq = ++ALB_RELATED.seq;
   ALB_RELATED.artist = artist; ALB_RELATED.album = album; ALB_RELATED.limit = limit;
   api("GET", "/library/related?artist=" + encodeURIComponent(artist) + "&album=" + encodeURIComponent(album) + "&limit=" + limit).then(r => {
@@ -3851,11 +3851,11 @@ function loadAlbumRelated(artist, album, retried) {
     if (!list.length) { el.hidden = true; el.innerHTML = ""; return; }
     el.innerHTML = `<div class="album-related-head">${icon("disc", 14)} ${esc(typeof lbT === "function" ? lbT("relatedAlbums") : "")}</div>` + albumRelatedCards(list);
     el.hidden = false;
-    // The grid is on screen now, so the row math may move once. A second correction is refused:
-    // if the count still disagrees the layout is unstable, and retrying would only loop.
-    if (!retried && gridPageSize(ALBUM_RELATED_LIMIT, gridColumns("album-related", el.querySelector(".album-related-grid"))) !== limit) {
-      loadAlbumRelated(artist, album, true);
-    }
+    // The grid is on screen now, so its columns are finally real. Carry that count into the single
+    // allowed correction instead of measuring again: the section is hidden while refetching, and a
+    // hidden grid cannot report a resolved track list.
+    const want = gridPageSize(ALBUM_RELATED_LIMIT, gridColumns("album-related", el.querySelector(".album-related-grid")));
+    if (!(retryLimit > 0) && want !== limit) loadAlbumRelated(artist, album, want);
   }).catch(() => { if (seq === ALB_RELATED.seq) el.hidden = true; });
 }
 // A resize changes the grid columns, so the section is refetched only when whole rows now

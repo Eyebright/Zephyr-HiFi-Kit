@@ -280,13 +280,17 @@ test("an unstable layout still stops after one correction", async () => {
   h.columns = 4; h.flip = [5, 7];
   h.run("loadAlbumRelated('艺人', '专辑')");
   await flush();
-  assert.deepEqual(relatedLimits(h), [6, 7], "a layout that keeps disagreeing must not retry forever");
-  assert.equal(h.run("ALB_RELATED.limit"), 7);
-  h.columns = 6;
-  h.run("S.view = 'library'; S.libTab = 'albums'; LB.gridAligned = ''; LB.page = null; LB.gridAligning = false; lbFrame().query.offset = 56;");
-  await h.run("refreshLibraryBrowser()");
-  await flush();
-  assert.equal(browseSizes(h).length, 2, "the album wall rebuilds once per page and size");
+  assert.deepEqual(relatedLimits(h), [6, 10], "a layout that keeps disagreeing must not retry forever");
+  assert.equal(h.run("ALB_RELATED.limit"), 10, "the correction carries the measured row count");
+});
+
+test("a wall that keeps disagreeing about its columns stops rebuilding", async () => {
+  const h = harness();
+  h.columns = 6; h.flip = [5, 7];
+  h.run("lbFrame().query.offset = 56;");
+  await h.seedAlbumWall();
+  assert.deepEqual(browseSizes(h), ["28", "28"], "one rebuild is allowed per page and size, then the stamp holds");
+  assert.deepEqual(browseOffsets(h), ["56", "56"]);
 });
 
 test("the measured selectors are the auto-fill grids in the stylesheet", () => {
