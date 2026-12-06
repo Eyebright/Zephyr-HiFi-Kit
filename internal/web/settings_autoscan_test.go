@@ -15,16 +15,13 @@ import (
 // checks keep the contract verifiable from go test as well.
 func loadCatalog(t *testing.T, file string, variants, atLeast int, keyIsSource bool) (map[string][]string, []string) {
 	t.Helper()
-	src, err := os.ReadFile("assets/" + file)
-	if err != nil {
-		t.Fatal(err)
-	}
+	src := readAsset(t, file)
 	// Catalogs key either by authored source text or by an API error code.
 	entry := regexp.MustCompile(`^\s*(?:"([^"]+)"|([A-Za-z_][A-Za-z0-9_]*)): (\[.*\]),?$`)
 	entries := map[string][]string{}
 	seen := map[string]int{}
 	var duplicates []string
-	for _, line := range strings.Split(string(src), "\n") {
+	for _, line := range strings.Split(src, "\n") {
 		parts := entry.FindStringSubmatch(line)
 		if parts == nil {
 			continue
@@ -65,6 +62,17 @@ func loadCatalog(t *testing.T, file string, variants, atLeast int, keyIsSource b
 	return entries, duplicates
 }
 
+// readAsset loads an embedded front-end file and normalizes CRLF checkouts so the
+// assertions do not depend on the git line-ending policy of the build machine.
+func readAsset(t *testing.T, file string) string {
+	t.Helper()
+	src, err := os.ReadFile("assets/" + file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.ReplaceAll(string(src), "\r\n", "\n")
+}
+
 func placeholders(text string) []string {
 	found := regexp.MustCompile(`\{(\w+)\}`).FindAllStringSubmatch(text, -1)
 	out := make([]string, 0, len(found))
@@ -103,11 +111,7 @@ var autoscanStrings = []string{
 func TestSettingsAutoScanIsTranslatedAndWired(t *testing.T) {
 	settings, settingsDuplicates := loadCatalog(t, "i18n-settings.js", 2, 100, true)
 	errorEntries, _ := loadCatalog(t, "i18n-errors.js", 3, 40, false)
-	source, err := os.ReadFile("assets/settings.js")
-	if err != nil {
-		t.Fatal(err)
-	}
-	code := string(source)
+	code := readAsset(t, "settings.js")
 	for _, duplicate := range settingsDuplicates {
 		for _, literal := range autoscanStrings {
 			if duplicate == literal {
