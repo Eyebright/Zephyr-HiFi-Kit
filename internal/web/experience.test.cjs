@@ -1491,12 +1491,9 @@ test("settings translation retains embedded async roots and repaints cached auth
       SETTINGS.maintenance={counts:{tracks:17,mounts:2,playlists:3,history:4,covers:5,audit:6}};`);
     const fixture = () => {
       const content = section === "authorization" ? [languageTree("note"), languageTree("grid", [languageTree("#lic-card"), languageTree("#gpg-card")]), languageTree("banner")]
-        : section === "maintenance" ? []
+        : section === "maintenance" ? [languageTree("#settings-maintenance-counts")]
           : [languageTree("product", [languageTree("update", [languageTree("#upd-body", [languageTree("#upd-server")])])])];
-      // The library counts moved into their own block above 音乐文件夹, so a maintenance repaint
-      // reaches them through the page rather than through its own section.
-      const stats = section === "maintenance" ? [languageTree("#settings-content-stats", [languageTree("#settings-maintenance-counts")])] : [];
-      return languageTree("#settings-page", [languageTree(".page-head"), languageTree("#settings-admin"), languageTree(".settings-anchors"), languageTree(".settings-section-heading"), ...stats, languageTree("#settings-content-" + section, content)]);
+      return languageTree("#settings-page", [languageTree(".page-head"), languageTree("#settings-admin"), languageTree(".settings-anchors"), languageTree(".settings-section-heading"), languageTree("#settings-content-" + section, content)]);
     };
     const page = fixture(), query = h.document.querySelector, queryAll = h.document.querySelectorAll;
     const strip = selector => selector.startsWith("#settings-page ") ? selector.slice("#settings-page ".length) : null;

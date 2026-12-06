@@ -105,13 +105,13 @@ test("settings section jump is repeated after async layout and explicit anchors 
   assert.equal(h.scrolls.some(x => x.id === "folders"), false);
 });
 
-test("the overview block arms the 音乐文件夹 chip instead of leaving the previous one lit", () => {
+test("the anchor chip follows the section that scrolled under the header", () => {
   const h = harness(); h.open("profile");
-  const tops = { profile: 0, stats: 400, folders: 900, authorization: 1500, maintenance: 2500, about: 3000 };
+  const tops = { profile: 0, folders: 400, authorization: 900, maintenance: 1500, about: 2500 };
   for (const id of Object.keys(tops)) h.elements.get("#settings-block-" + id).getBoundingClientRect = () => ({ top: tops[id] });
   h.run("settingsSyncSpy()");
   assert.equal(h.run("SETTINGS.section"), "profile");
-  tops.stats = 100;
+  tops.folders = 100;
   h.run("settingsSyncSpy()");
   assert.equal(h.run("SETTINGS.section"), "folders");
 });
@@ -376,8 +376,8 @@ test("server self-update is merged into the about product card only", () => {
   assert.equal((about.match(/id="upd-body"/g) || []).length, 1);
   assert.doesNotMatch(maintenance, /upd-body|upd-server|服务端自升级/);
   const shell = h.run("shellSettings()");
-  assert.match(shell, /id="settings-block-stats"[\s\S]*?id="settings-block-folders"/);
-  assert.doesNotMatch(maintenance, /音乐数据概况|settings-maintenance-counts/);
+  assert.doesNotMatch(shell, /settings-block-stats|settings-content-stats/);
+  assert.match(maintenance, /^<section class="card"><h3>音乐数据概况<\/h3><div id="settings-maintenance-counts"/);
   assert.equal((shell.match(/settings-maintenance-counts/g) || []).length, 1);
   assert.match(maintenance, /音乐数据备份/);
   assert.equal((about.match(/<section /g) || []).length, 4);
