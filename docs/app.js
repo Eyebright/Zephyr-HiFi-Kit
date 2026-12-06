@@ -1,6 +1,6 @@
 /* ============================================================
    Zephyr HiFi Kit · Product Site
-   Single rAF loop · shared fleet state · WebAudio ambience
+   Single rAF loop · shared fleet state · WebAudio piano
    ============================================================ */
 (function () {
   "use strict";
@@ -53,9 +53,6 @@
   var BGM_VOL = (CFG && CFG.volume) || 0.42;
   var BGM_STORE = (CFG && CFG.storageKey) || "zephyr-bgm";
   var SPB = TRACK ? 60 / (TRACK.bpm || 60) : 1;
-  // Pad scaling for the G-major bed below: 0.25 is roughly -12 dB against the old level, which
-  // measured louder than the recordings it sat under. Kept as data so the mix stays reviewable.
-  var AMBIENCE = (CFG && CFG.ambience) || 0.25;
   // The ARP table is the per-bar texture; a track that omits it falls back to this default.
   var ARP = (CFG && CFG.arp) || [
     { beat: 0, deg: 0, oct: -1, dur: 3.4, gain: 0.7 },
@@ -71,7 +68,7 @@
     room: { mix: 0.16, time: 0.19, fb: 0.28, cut: 2000 }
   };
   function bgmStored() {
-    // On by default: this page already tried to play its own ambience on load, so a silent
+    // On by default: this page already tried to start its music on load, so a silent
     // landing page would be a regression. If storage is unavailable the preference cannot be
     // honoured later, so the safe answer is to stay quiet rather than to play unseen.
     try { var v = localStorage.getItem(BGM_STORE); return v === null ? true : v === "on"; } catch (e) { return false; }
@@ -81,8 +78,8 @@
   }
   var bgmOn = bgmStored();
   var Audio2 = {
-    ctx: null, master: null, analyser: null, data: null, on: true, started: false, nodes: [],
-    bgmGain: null, piano: null, lp: null, blocked: false, onstate: null,
+    ctx: null, master: null, analyser: null, data: null, on: true, started: false,
+    bgmGain: null, piano: null, blocked: false, onstate: null,
     loopTimer: null, loopBar: 0, loopNext: 0,
     init: function () {
       if (this.ctx) return;
@@ -95,38 +92,13 @@
       this.analyser.fftSize = 128;
       this.analyser.smoothingTimeConstant = 0.82;
       this.data = new Uint8Array(this.analyser.frequencyBinCount);
-      // Everything heard as "background" lands on this one gain, so the music switch cannot
-      // leave anything sounding behind — the bed drone and the piano both run through it.
+      // The piano is the only background source, and it lands on this one gain, so the music
+      // switch cannot leave anything sounding behind. No bed, no pad, no idle oscillator.
       this.bgmGain = this.ctx.createGain();
       this.bgmGain.gain.value = bgmOn ? 1 : 0;
       this.bgmGain.connect(this.analyser);
       this.analyser.connect(this.master);
       this.master.connect(this.ctx.destination);
-      // G-major bed (G2 D3 G3 B3 D4) so the ambient pad stays consonant with any of the
-      // three tracks. Scaled by AMBIENCE: it used to sit at a level that measured above the
-      // music it was supposed to underpin.
-      var freqs = [98, 146.83, 196, 246.94, 293.66];
-      var lp = this.ctx.createBiquadFilter();
-      lp.type = "lowpass"; lp.frequency.value = 760; lp.Q.value = 0.7;
-      lp.connect(this.bgmGain);
-      this.bed = lp;
-      var self = this;
-      freqs.forEach(function (f, i) {
-        var o = self.ctx.createOscillator();
-        o.type = i % 2 ? "triangle" : "sine";
-        o.frequency.value = f;
-        o.detune.value = (i - 2) * 4;
-        var g = self.ctx.createGain();
-        g.gain.value = 0.05 * AMBIENCE / (i + 1);
-        var lfo = self.ctx.createOscillator();
-        lfo.frequency.value = 0.05 + i * 0.021;
-        var lg = self.ctx.createGain();
-        lg.gain.value = 0.03 * AMBIENCE / (i + 1);
-        lfo.connect(lg); lg.connect(g.gain);
-        o.connect(g); g.connect(lp);
-        o.start(); lfo.start();
-        self.nodes.push(o, lfo);
-      });
       this.buildPiano();
       this.started = true;
       if (bgmOn) this.startLoop();

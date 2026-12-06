@@ -96,8 +96,10 @@ test("background music is one synthesised piano track per page language, with no
   assert.equal(typeof cfg.volume, "number");
   assert.ok(cfg.volume > 0 && cfg.volume <= 1, "the piano bus needs a sane volume");
   assert.match(cfg.storageKey, /^[\w-]+$/);
-  assert.equal(typeof cfg.ambience, "number", "the bed needs an explicit mix level");
-  assert.ok(cfg.ambience > 0 && cfg.ambience < 1, "the bed must sit under the piano, not over it");
+  // The G-major ambient bed was the reason the switch felt broken; it is gone, and so is its knob.
+  assert.equal("ambience" in cfg, false, "no mix level for a bed that no longer exists");
+  assert.deepEqual(Object.keys(cfg).sort(), ["arp", "engine", "storageKey", "tracks", "volume"],
+    "the score config exposes nothing but the piano");
   assert.deepEqual(Object.keys(cfg.tracks).sort(), ["en", "zh-CN", "zh-Hant"], "one track per site language");
   assert.deepEqual(Object.keys(PAGES).map(f => PAGES[f]).sort(), Object.keys(cfg.tracks).sort(),
     "track keys must mirror the page languages");
@@ -169,10 +171,16 @@ test("site copy resolves through the three-way translator", () => {
     if (MUST_NOT_APPEAR.some(ch => m[2].includes(ch))) unpaired.push(m[2].slice(0, 28));
   }
   assert.deepEqual(unpaired, [], "T() calls whose Chinese copy needs a Traditional form: " + unpaired.join(" | "));
-  // One audio path only: every background source lands on the switch's gain, and nothing is streamed.
+  // One audio path only: the piano is the sole background source, so the switch has nothing to leak.
   assert.match(js, /this\.bgmGain\.connect\(this\.analyser\);/, "the music switch owns the analyser feed");
-  assert.match(js, /lp\.connect\(this\.bgmGain\);/, "the ambience bed is gated by the music switch");
-  assert.match(js, /dry\.connect\(this\.bgmGain\);/, "the piano is gated by the music switch");
+  assert.match(js, /dry\.connect\(this\.bgmGain\);/, "the piano bus is the only source feeding the music switch");
+  assert.equal(/AMBIENCE|this\.bed|\blfo\b/.test(js), false, "the ambient bed, its filter and its modulators are gone");
+  // Building the graph must not start anything: the bed used to open five oscillators plus five LFOs
+  // here and keep them running for the whole visit, audible through nothing but the master switch.
+  const initBody = (js.match(/init: function \(\) \{[\s\S]*?\n    \},/) || [""])[0];
+  assert.ok(initBody.length > 200, "the audio graph still gets built in init()");
+  assert.equal(/createOscillator|createBufferSource|\.start\(/.test(initBody), false, "init() leaves no source running");
+  assert.equal(/\.start\(\s*\)/.test(js), false, "every oscillator is scheduled with a start time and stopped again");
   assert.match(js, /if \(bgmOn && this\.on && running\) this\.startLoop\(\); else this\.stopLoop\(\);/,
     "the scheduler has exactly one arming rule, so no path can leave sound behind");
   assert.equal(js.includes("playFile"), false, "the old file-playback path is gone");

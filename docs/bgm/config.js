@@ -5,8 +5,6 @@ window.ZEPHYR_BGM = {
   engine: "piano-synth",
   // 钢琴总线音量：够听见又不压过讲解文字所需的界面提示音（app.js 里的 Audio2.blip）。
   volume: 0.42,
-  // G 大调氛围床的力度，按旧值的比例给出（0.25 ≈ −12 dB）：它以前比曲子还响，是这个开关「关不掉」的主因。
-  ambience: 0.25,
   // 默认开启，理由见 app.js 里 bgmOn 的注释（改动前页面已在自行尝试自动播放）；用户开关记在 localStorage。
   storageKey: "zephyr-bgm",
   // 每小节织体：beat 为小节内位置（拍），deg 取该小节和弦的第几个音，oct 为八度位移。
