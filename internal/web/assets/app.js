@@ -3986,6 +3986,14 @@ function trackRow(t, index, o) {
   const extra = opts.extra ? `<span class="q-extra txt-faint truncate" title="${esc(opts.extra)}">${esc(opts.extra)}</span>` : "";
   return `<div class="q-row${on ? " selected" : ""}${t.decodable ? "" : " is-missing"}"${act}>${check}<span class="q-idx mono">${esc(String(seq))}</span><span class="q-info"><span class="q-title truncate">${esc(t.title || opts.unknownTitle || "—")}${badges ? " " + badges : ""}</span><span class="q-sub txt-faint">${esc(sub)}</span></span>${extra}<span class="q-acts">${opts.actions || ""}</span></div>`;
 }
+// One button carries both directions of the page selection. It only offers to clear once every
+// playable track on the page is ticked, so a partial selection keeps the way to finish it instead
+// of throwing the ticks away. The count is the decodable one: rows without a file have no checkbox
+// and can never be part of a batch.
+function albumSelToggle(dec, selected) {
+  const all = dec > 0 && selected >= dec;
+  return { all, label: typeof lbT === "function" ? lbT(all ? "tcClearSelection" : "libSelectPage") : (all ? "Clear" : "Select all") };
+}
 function paintAlbumSelection() {
   document.querySelectorAll('#lb-body .q-row[data-act="album-track-play"]').forEach(row => {
     const on = ALB.sel.has(row.dataset.id);
@@ -3996,7 +4004,13 @@ function paintAlbumSelection() {
   const bar = $("#album-sel-bar"); if (!bar) return;
   const cnt = bar.querySelector(".b-cnt");
   if (cnt) cnt.textContent = typeof lbT === "function" ? lbT("libSelectedCount", { count: I18n.number(ALB.sel.size) }) : String(ALB.sel.size);
-  bar.querySelectorAll('[data-act="album-sel-push"], [data-act="album-sel-pl"], [data-act="album-sel-clear"]').forEach(b => { b.disabled = ALB.sel.size === 0; });
+  const toggle = bar.querySelector('[data-act="album-sel-toggle"]');
+  const state = albumSelToggle(ALB.tracks.filter(t => t.decodable).length, ALB.sel.size);
+  if (toggle) {
+    toggle.textContent = state.label;
+    toggle.setAttribute("aria-pressed", state.all ? "true" : "false");
+  }
+  bar.querySelectorAll('[data-act="album-sel-push"], [data-act="album-sel-pl"]').forEach(b => { b.disabled = ALB.sel.size === 0; });
 }
 function albumPageHeader(el) {
   if (!el) return;
@@ -4023,6 +4037,7 @@ function albumPageItems(el) {
     ? `<img class="album-hero-cover" src="${esc(coverURL(hash, 640))}" srcset="${esc(coverURL(hash, 384))} 384w, ${esc(coverURL(hash, 640))} 640w" sizes="220px" alt="${esc(ALB.album)}" loading="eager">`
     : `<div class="album-hero-cover album-hero-empty">${icon("disc", 64)}</div>`;
   const selCount = ALB.sel.size;
+  const selToggle = albumSelToggle(dec, selCount);
   const rows = tracks.map((t, i) => trackRow(t, i, {
     index: t.track_number || i + 1,
     isSelected: x => ALB.sel.has(x.id),
@@ -4054,11 +4069,10 @@ function albumPageItems(el) {
         <div class="album-sel-bar" id="album-sel-bar">
           <span class="b-cnt">${esc(typeof lbT === "function" ? lbT("libSelectedCount", { count: I18n.number(selCount) }) : String(selCount))}</span>
           <div class="spacer"></div>
-          <button class="btn ghost xs" data-act="album-sel-all">${esc(typeof lbT === "function" ? lbT("libSelectPage") : "Select all")}</button>
+          <button class="btn ghost xs" data-act="album-sel-toggle" aria-pressed="${selToggle.all ? "true" : "false"}">${esc(selToggle.label)}</button>
           <button class="btn ghost xs" data-act="album-sel-invert">${esc(typeof lbT === "function" ? lbT("libSelectInvert") : "Invert selection")}</button>
-          <button class="btn xs" data-act="album-sel-push" ${selCount ? "" : "disabled"}>${appH("m839")}</button>
           <button class="btn ghost xs" data-act="album-sel-pl" ${selCount ? "" : "disabled"}>${esc(typeof lbT === "function" ? lbT("libAddPlaylistShort") : appT("m836"))}</button>
-          <button class="btn ghost xs" data-act="album-sel-clear" ${selCount ? "" : "disabled"}>${esc(typeof lbT === "function" ? lbT("tcClearSelection") : "Clear")}</button>
+          <button class="btn xs" data-act="album-sel-push" ${selCount ? "" : "disabled"}>${appH("m839")}</button>
         </div>
         <div class="lb-list q-list">${rows}</div>
       </section>
@@ -5385,9 +5399,13 @@ Object.assign(ACT, {
   "album-page-push": () => { const ids = ALB.tracks.filter(t => t.decodable).map(t => t.id); if (ids.length) openPushPicker({ trackIDs: ids, label: [ALB.album, artistLabel(ALB.artist)].filter(Boolean).join(" · ") }); },
   "album-artist-open": ds => { if (ds.name && typeof openArtistAlbums === "function") return openArtistAlbums(ds.name); },
   "album-cover-zoom": ds => { if (ds.hash) openModal(`${icon("disc", 18)} ${appH("m958")}`, `<img class="album-zoom-img" src="${esc(coverURL(ds.hash, 640))}" alt="">`, `<button class="btn ghost" data-act="modal-close">${appH("m063")}</button>`); },
-  "album-sel-all": () => { ALB.tracks.filter(t => t.decodable).forEach(t => ALB.sel.add(t.id)); paintAlbumSelection(); },
+  "album-sel-toggle": () => {
+    const playable = ALB.tracks.filter(t => t.decodable);
+    if (albumSelToggle(playable.length, ALB.sel.size).all) ALB.sel.clear();
+    else playable.forEach(t => ALB.sel.add(t.id));
+    paintAlbumSelection();
+  },
   "album-sel-invert": () => { ALB.tracks.filter(t => t.decodable).forEach(t => { if (ALB.sel.has(t.id)) ALB.sel.delete(t.id); else ALB.sel.add(t.id); }); paintAlbumSelection(); },
-  "album-sel-clear": () => { ALB.sel.clear(); paintAlbumSelection(); },
   "album-sel-pl": () => {
     const ids = ALB.tracks.filter(t => t.decodable && ALB.sel.has(t.id)).map(t => t.id);
     if (ids.length) return openPlPicker(ids);
