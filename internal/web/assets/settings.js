@@ -54,7 +54,6 @@ const SETTINGS_SECTIONS = settingsTranslatedList([
   ["profile", "管理员与偏好", "user"],
   ["folders", "音乐文件夹", "folder"],
   ["authorization", "授权信息", "shield"],
-  ["packages", "软件包与源", "box"],
   ["maintenance", "备份与维护", "database"],
   ["about", "关于我们", "info"]
 ], [1]);
@@ -123,7 +122,7 @@ function shellSettings(languageOnly = false) {
   const anchors = `<nav class="settings-anchors" aria-label="${esc(settingsT("设置分区"))}">${SETTINGS_SECTIONS.map(([id, name]) => `<button class="chip ${id === section[0] ? "active" : ""}" data-act="settings-anchor" data-anchor="${esc(id)}" aria-pressed="${id === section[0]}">${esc(name)}</button>`).join("")}</nav>`;
   const block = ([id, name, ic]) => settingsHTML`<section class="settings-block" id="settings-block-${id}"><header class="settings-section-heading"><h2>${icon(ic, 20)}${esc(name)}</h2></header><div id="settings-content-${id}">${settingsSectionShell(id)}</div></section>`;
   // The counts answer "what is in the library right now", so they sit above the folders they were
-  // scanned from instead of waiting inside 备份与维护; the chip bar stays with the six sections.
+  // scanned from instead of waiting inside 备份与维护; the chip bar stays with the five sections.
   const blocks = SETTINGS_SECTIONS.map(([id, name, ic]) => (id === "folders" ? settingsStatsBlock() : "") + block([id, name, ic])).join("");
   return settingsHTML`<div id="settings-page" class="settings-page">
     <header class="page-head"><div><span class="settings-eyebrow">Zephyr HiFi Kit / 设置</span><h1>设置</h1></div><div class="ph-actions">${settingsButton("settings-refresh", "刷新状态", { icon: "refresh" })}</div></header>
@@ -192,7 +191,6 @@ function settingsSectionShell(id = SETTINGS.section) {
     // Play authorization lives inside the authorization block, but behind its own
     // host element: its five-second refresh must never rewrite the license cards.
     case "authorization": return settingsNote("公钥仅用于验签；签发私钥不生成、上传或导出。") + shellKeys() + settingsHTML`<div id="play-auth-host">${typeof playAuthShell === "function" ? playAuthShell() : settingsNote("播放授权界面尚未加载，请刷新页面。", "warn")}</div>`;
-    case "packages": return settingsHTML`<section class="card"><div class="settings-card-head"><h3>${icon("globe", 17)} 安装源管理</h3>${settingsButton("apt-sources", "安装源管理", { icon: "globe" })}</div></section>` + shellCatalog();
     case "maintenance": return settingsMaintenanceShell();
     case "about": return settingsAboutShell();
     default: return settingsFoldersShell();
@@ -341,7 +339,6 @@ async function refreshSettings() {
   const loaders = [
     () => typeof refreshExperienceProfile === "function" ? refreshExperienceProfile(current) : null,
     () => refreshKeys(),
-    () => refreshCatalog(),
     () => settingsRefreshFolders(current),
     () => settingsRefreshMaintenance(current),
     () => $("#settings-content-about") ? refreshUpdate() : null,
@@ -843,22 +840,11 @@ function settingsLanguageChanged() {
   for (const id of ["stats", ...SETTINGS_SECTIONS.map(entry => entry[0])]) {
     const old = $("#settings-content-" + id), fresh = next.querySelector("#settings-content-" + id);
     if (!old || !fresh) continue;
-    if (id === "authorization" || id === "packages") {
+    if (id === "authorization") {
       // Retain embedded roots so pending responses can still update them.
-      const count = id === "packages" ? 2 : 1;
-      for (let i = 0; i < count; i++) {
-        const o = old.children[i], f = fresh.children[0];
-        if (o && f) o.replaceWith(f);
-      }
-      if (id === "authorization") { paintLicense(); paintKeys(); }
-      else {
-        for (const cid of ["cat-apps", "cat-boms"]) {
-          const o = $("#" + cid)?.parentElement.querySelector(".sec-head");
-          const f = fresh.querySelector("#" + cid)?.parentElement.querySelector(".sec-head");
-          if (o && f) o.replaceWith(f);
-        }
-        paintApps(); paintBoms();
-      }
+      const o = old.children[0], f = fresh.children[0];
+      if (o && f) o.replaceWith(f);
+      paintLicense(); paintKeys();
     } else if (id === "stats") {
       // The counts sit in their own block above 音乐文件夹, so this repaint cannot ride on the
       // maintenance branch any more.

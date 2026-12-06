@@ -3,7 +3,7 @@
 const XP = {
   profile: null, active: false, stage: "welcome", dismissed: false, loading: false, error: "", busy: null,
   epoch: 0, profileSeq: 0, bootstrapSeq: 0, summarySeq: 0, summary: null,
-  authenticated: false, settingsOpen: false, libraryOpen: true, playlistsOpen: true, mobileOpen: false,
+  authenticated: false, settingsOpen: false, libraryOpen: true, playlistsOpen: true, devicesOpen: true, mobileOpen: false,
   route: "", navEpoch: 0, initialized: false, media: null,
   languageSeq: 0, languageEditSeq: 0, languageBusy: false, languageLoading: false,
   languageLoaded: false, languageDraft: null, languageDirty: false, languageNotice: "", languageNoticeKind: "info",
@@ -28,8 +28,20 @@ const NAV_LIB_TABS = [
   ["composers", "navCatComposers", "edit"],
   ["folders", "navCatFolders", "folder"]
 ];
+// 播放设备 is a group now: the topology map, the working list and the package inventory are three
+// places an operator goes to on that page, not one page with hidden layers.
+const NAV_DEVICE_TABS = [
+  ["map", "navDevicesTopology", "layers"],
+  ["list", "navDevicesList", "listView"],
+  ["packages", "navDevicesPackages", "box"]
+];
+function devicesSubTab() {
+  if (S.view === "packages") return "packages";
+  if (S.view !== "devices") return "";
+  return typeof TOPO !== "undefined" && TOPO.mode === "list" ? "list" : "map";
+}
 function renderSidebarNav(languageOnly = false) {
-  const route = S.view + (S.view === "settings" ? ":" + SETTINGS.section : S.view === "library" ? ":" + (S.libTab || "albums") : "");
+  const route = S.view + (S.view === "settings" ? ":" + SETTINGS.section : S.view === "library" ? ":" + (S.libTab || "albums") : S.view === "devices" ? ":" + devicesSubTab() : "");
   const changed = !languageOnly && route !== XP.route;
   if (changed) {
     XP.route = route; XP.navEpoch++;
@@ -50,9 +62,10 @@ function renderSidebarNav(languageOnly = false) {
   const settings = NAV.find(n => n.id === "settings");
   const settingsActive = S.view === "settings";
   const settingsGroup = settingsHTML`<div class="nav-bottom"><button type="button" class="nav-item${settingsActive ? " active" : ""}" data-act="settings-open" data-section="profile"${settingsActive ? ' aria-current="page"' : ""}>${icon(settings.icon, 17)}<span>${esc(settings.name)}</span></button></div>`;
-  const devices = typeof controllerT === "function" ? item({ id: "devices", name: controllerT("devices"), icon: "speaker" }) : "";
+  const devTab = devicesSubTab();
   // Choosing an output is what the console is opened for, so it sits beside 主页 instead of
   // waiting behind the library group; the mobile drawer renders this same list.
+  const devices = typeof controllerT === "function" ? settingsHTML`<div class="xp-settings-group"><button type="button" class="nav-item xp-settings-toggle${S.view === "devices" || S.view === "packages" ? " active" : ""}" data-act="xp-devices-toggle" aria-expanded="${XP.devicesOpen}" aria-controls="sidebar-devices">${icon("speaker", 17)}<span>${esc(controllerT("devices"))}</span>${icon("chevR", 14, "xp-chevron")}</button><div id="sidebar-devices" class="xp-settings-children"${XP.devicesOpen ? "" : " hidden"}>${NAV_DEVICE_TABS.map(([tab, key, ic]) => settingsHTML`<button type="button" class="xp-settings-link${devTab === tab ? " active" : ""}" data-act="xp-devices-tab" data-tab="${tab}"${devTab === tab ? ' aria-current="page"' : ""}>${icon(ic, 15)}<span>${esc(appT(key))}</span></button>`).join("")}</div></div>` : "";
   nav.innerHTML = [item(NAV[0]), devices, library, aux("favorites", appT("navFavorites"), "heart"), playlists, settingsGroup].join("");
   if (typeof controllerNav === "function") controllerNav();
   const audit = $("#top-audit");
@@ -65,6 +78,13 @@ function renderSidebarNav(languageOnly = false) {
   if (changed) experiencePaintOnboarding();
 }
 function experienceOpenSettings() { XP.settingsOpen = true; toggleExperienceNav(false); }
+// The devices group drives one page with two modes plus the package inventory, so the mode is
+// chosen before the shell renders rather than repainted after it.
+function openDevicesTab(tab) {
+  if (tab === "packages") { setView("packages"); return; }
+  if (typeof tpSetMode === "function") tpSetMode(tab === "list" ? "list" : "map");
+  if (S.view === "devices") renderSidebarNav(); else setView("devices");
+}
 let sidebarPlaylistSig = "";
 // refreshSidebarPlaylists re-renders only when playlist names or counts change.
 function refreshSidebarPlaylists() {
@@ -567,6 +587,12 @@ Object.assign(ACT, {
   "xp-open-playlist": ds => { toggleExperienceNav(false); if (typeof openPlaylistPage === "function") return openPlaylistPage(ds.id); },
   "xp-new-playlist": () => { toggleExperienceNav(false); if (typeof openPlNew === "function") openPlNew([]); },
   "xp-lib-tab": ds => { toggleExperienceNav(false); if (typeof openLibraryTab === "function") return openLibraryTab(ds.tab || "albums"); },
+  "xp-devices-toggle": () => {
+    XP.devicesOpen = !XP.devicesOpen;
+    if (XP.devicesOpen && S.view !== "devices" && S.view !== "packages") return openDevicesTab("map");
+    renderSidebarNav();
+  },
+  "xp-devices-tab": ds => { toggleExperienceNav(false); return openDevicesTab(ds.tab || "map"); },
   "xp-nav-toggle": () => toggleExperienceNav(),
   "xp-nav-close": () => toggleExperienceNav(false),
   "xp-retry": () => bootstrapExperience(),

@@ -54,6 +54,78 @@ function terminalCenterLanguageChanged() {
 // The workspace is a page of its own now, so it repaints its chrome on locale change
 // instead of relying on the settings section that used to host it.
 document.addEventListener("language-changed", () => { if (tcActive()) terminalCenterLanguageChanged(); });
+/* ---------- 软件包与源 (devices sub-page) ---------- */
+// The package inventory used to sit in the settings page. It describes what can be pushed to
+// terminals, so it now hangs off 播放设备 as its own view: one page-head, the repository card and
+// the catalog, without a single /nodes read behind it.
+function shellPackages() {
+  return `<section id="packages-page">
+    <div class="page-head"><div><h1>${icon("box", 20)} ${esc(tcT("tcPackagesTitle"))}</h1><p class="hint">${esc(tcT("tcPackagesIntro"))}</p></div><div class="ph-actions"><button class="btn ghost sm" data-act="refresh-view">${icon("refresh", 15)} ${esc(tcT("refresh"))}</button></div></div>
+    <div id="packages-error" role="status"></div>
+    <div id="packages-access"></div>
+    <section class="card"><div class="settings-card-head"><h3>${icon("globe", 17)} ${esc(tcT("tcSourcesCard"))}</h3><button type="button" class="btn ghost sm" data-act="apt-sources">${icon("globe", 14)} ${esc(tcT("tcSourcesCard"))}</button></div></section>
+    ${shellCatalog()}
+  </section>`;
+}
+async function refreshPackages() {
+  const epoch = TC.epoch;
+  const gone = () => TC.epoch !== epoch || S.view !== "packages";
+  const wasAdmin = TC.admin;
+  try {
+    const session = await api("GET", "/settings/session");
+    if (gone()) return;
+    TC.admin = session?.authenticated === true;
+  } catch (e) {
+    if (gone()) return;
+    TC.admin = false;
+  }
+  if (gone()) return;
+  // setView renders the shell before the session is known, so write controls appear only once the
+  // admin flag flips. Redrawing the static shell beats re-deriving every button in place.
+  if (TC.admin !== wasAdmin) repaintPackagesShell();
+  paintPackagesAccess();
+  try {
+    await refreshCatalog();
+    if (gone()) return;
+    const err = $("#packages-error");
+    if (err) err.innerHTML = "";
+  } catch (e) {
+    if (gone()) return;
+    const err = $("#packages-error");
+    if (err) err.innerHTML = `<div class="banner err"><div>${esc(e.message || String(e))}</div><button class="btn ghost xs" data-act="refresh-view">${esc(tcT("reload"))}</button></div>`;
+  }
+}
+// The shell is rendered before the admin session is known, so a flip means the static chrome has
+// to be drawn again; the catalog hosts are empty at that point and refresh right after.
+function repaintPackagesShell() {
+  const view = $("#view");
+  if (!view || view.dataset.view !== "packages") return;
+  view.innerHTML = shellPackages();
+}
+function paintPackagesAccess() {
+  const el = $("#packages-access"); if (!el) return;
+  el.innerHTML = TC.admin ? "" : `<div class="tc-readonly"><span>${icon("lock", 14)} ${esc(tcT("tcPackagesReadOnly"))}</span><button class="btn ghost xs" data-act="tc-login">${esc(tcT("tcLoginSettings"))}</button></div>`;
+}
+// Locale changes must not replay the catalog reads, so only the static chrome is swapped and the
+// cached application and BOM hosts are painted from state.
+function packagesLanguageChanged() {
+  const root = $("#packages-page"); if (!root) return;
+  const next = document.createElement("div"); next.innerHTML = shellPackages();
+  // The advanced BOM block keeps its open/closed state across a swap because only the summary
+  // element is replaced, never the details wrapper around it.
+  for (const selector of [".page-head", ".settings-card-head", "details.settings-advanced summary"]) {
+    const old = root.querySelector(selector), fresh = next.querySelector(selector);
+    if (old && fresh) old.replaceWith(fresh);
+  }
+  for (const cid of ["cat-apps", "cat-boms"]) {
+    const old = $("#" + cid)?.parentElement?.querySelector(".sec-head");
+    const fresh = next.querySelector("#" + cid)?.parentElement?.querySelector(".sec-head");
+    if (old && fresh) old.replaceWith(fresh);
+  }
+  paintPackagesAccess();
+  paintApps(); paintBoms();
+}
+document.addEventListener("language-changed", () => { if (S.view === "packages") packagesLanguageChanged(); });
 function tcWorkspace() {
   if (TC.tab === "tasks") return `<section class="card tc-tasks"><div class="tc-task-filters toolbar" id="tc-task-filters"></div><div id="tc-task-list"></div><div id="tc-task-pages" class="tc-pages"></div></section>`;
   const upgradable = S.nodes.filter(n => !n.local && tcOutdated(n) && n.status === "online" && n.authorized !== false).length;
@@ -612,7 +684,7 @@ Object.assign(ACT, {
   "tc-discovery-refresh": () => refreshTerminalCenter(),
   "tc-discovery-claim": ds => tcDiscoveryAction(ds.id, "claim"),
   "tc-discovery-ignore": ds => tcDiscoveryAction(ds.id, "ignore"),
-  "tc-packages": () => openSettings("packages"),
+  "tc-packages": () => { closeModal(); setView("packages"); },
   "tc-tab": ds => setTerminalTab(ds.tab),
   "tc-install": ds => openTerminalInstall((ds.id ? [ds.id] : Array.from(S.sel)).filter(id => id !== "local" && S.nodes.some(n => n.node_id === id && !n.local))),
   "node-upgrade": ds => upgradeTerminalNodes([ds.id]),

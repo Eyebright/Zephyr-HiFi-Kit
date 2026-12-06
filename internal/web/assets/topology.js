@@ -327,6 +327,8 @@ function tpCloseIfOpen() {
 function tpSetMode(mode) {
   TOPO.mode = mode === "list" ? "list" : "map";
   try { localStorage.setItem(TP_MODE_KEY, TOPO.mode); } catch (e) { /* private mode: the choice just does not survive */ }
+  // The sidebar mirrors the two modes as sub-entries, so a mode change is also a route change.
+  if (typeof renderSidebarNav === "function") renderSidebarNav();
   if (TOPO.mode === "list" && tpExpandList() && typeof paintNodeTable === "function") paintNodeTable();
   paintTopology();
 }

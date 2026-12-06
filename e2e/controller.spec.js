@@ -96,6 +96,8 @@ async function openView(page, target) {
   if (mobile(page)) await nav(page, target).click();
   else if (target === 'library' || target === 'cast') {
     await page.locator(`#nav [data-act="xp-lib-tab"][data-tab="${target === 'cast' ? 'tracks' : 'albums'}"]`).click();
+  } else if (target === 'devices') {
+    await page.locator('#nav [data-act="xp-devices-tab"][data-tab="map"]').click();
   } else await page.locator(`#nav [data-act="nav"][data-view="${target}"]`).click();
   await expect(page.locator('#view')).toHaveAttribute('data-view', target === 'cast' ? 'library' : target);
   if (mobile(page)) await expect(nav(page, target === 'cast' ? 'library' : target)).toHaveAttribute('aria-current', 'page');

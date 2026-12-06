@@ -174,7 +174,8 @@ test("settings is one pinned nav item and renders every section on a single page
   assert.match(after, /class="nav-item active" data-act="settings-open"/);
   const shell = h.run("shellSettings()");
   assert.match(shell, /settings-anchors/);
-  for (const id of ["profile", "authorization", "folders", "packages", "maintenance", "about"]) assert.ok(shell.includes("settings-block-" + id), id);
+  for (const id of ["profile", "authorization", "folders", "maintenance", "about"]) assert.ok(shell.includes("settings-block-" + id), id);
+  assert.equal(shell.includes("settings-block-packages"), false, "软件包与源 no longer renders inside the settings page");
   assert.equal(h.run("SETTINGS_SECTIONS.at(-1)[0]"), "about");
   assert.doesNotMatch(after, /data-section="(?:accounts|protocols)"|音乐服务账号|协议说明/);
   h.run("openSettings('about')");
@@ -182,15 +183,46 @@ test("settings is one pinned nav item and renders every section on a single page
   assert.match(h.run("shellSettings()"), /Zephyr HiFi Kit/);
 });
 
-test("播放设备 sits directly under 主页 and every other nav entry keeps its place", () => {
+test("播放设备 sits directly under 主页 as a group and every other nav entry keeps its place", () => {
   const h = harness();
   const order = h.elements.get("#nav").children.filter(el => el.classList.contains("nav-item"))
     .map(el => `${el.dataset.act}:${el.dataset.view || el.dataset.tab || ""}`);
-  assert.deepEqual(order, ["nav:overview", "nav:devices", "xp-library-toggle:", "xp-lib-tab:favorites", "xp-playlists-toggle:", "settings-open:"]);
+  assert.deepEqual(order, ["nav:overview", "xp-devices-toggle:", "xp-library-toggle:", "xp-lib-tab:favorites", "xp-playlists-toggle:", "settings-open:"]);
   assert.equal(h.run("NAV.some(n => n.id === 'devices')"), false);
+  assert.match(h.elements.get("#nav").innerHTML, /id="sidebar-devices"[^>]*class="xp-settings-children"/);
+  const tabs = h.run("NAV_DEVICE_TABS.map(t => t[0]).join(',')");
+  assert.equal(tabs, "map,list,packages");
   h.run("ACT.nav({ view: 'devices' })");
   assert.equal(h.run("S.view"), "devices");
-  assert.match(h.elements.get("#nav").innerHTML, /data-act="nav" data-view="devices"[^>]*aria-current="page"/);
+  const nav = h.elements.get("#nav").innerHTML;
+  assert.match(nav, /class="nav-item xp-settings-toggle active" data-act="xp-devices-toggle"/);
+  assert.match(nav, /data-act="xp-devices-tab" data-tab="map"[^>]*aria-current="page"/);
+  assert.doesNotMatch(nav, /data-act="nav" data-view="devices"/);
+});
+
+test("the devices sub-entries route to the map and the package page", () => {
+  const h = harness();
+  h.run("ACT.nav({ view: 'devices' })");
+  h.run("ACT['xp-devices-tab']({ tab: 'packages' })");
+  assert.equal(h.run("S.view"), "packages");
+  assert.equal(h.run("devicesSubTab()"), "packages");
+  const nav = h.elements.get("#nav").innerHTML;
+  assert.match(nav, /data-act="xp-devices-tab" data-tab="packages"[^>]*aria-current="page"/);
+  assert.match(nav, /class="nav-item xp-settings-toggle active" data-act="xp-devices-toggle"/, "the parent stays lit while its package sub-page is open");
+  assert.doesNotMatch(nav, /data-act="xp-devices-tab" data-tab="map"[^>]*aria-current="page"/);
+  h.run("ACT['xp-devices-tab']({ tab: 'map' })");
+  assert.equal(h.run("S.view"), "devices");
+  assert.match(h.elements.get("#nav").innerHTML, /data-act="xp-devices-tab" data-tab="map"[^>]*aria-current="page"/);
+});
+
+test("collapsing the devices group hides its sub-entries and opening it navigates to the map", () => {
+  const h = harness();
+  assert.equal(h.run("XP.devicesOpen"), true);
+  h.run("ACT['xp-devices-toggle']()");
+  assert.match(h.elements.get("#nav").innerHTML, /id="sidebar-devices" class="xp-settings-children" hidden/);
+  h.run("ACT['xp-devices-toggle']()");
+  assert.equal(h.run("S.view"), "devices", "expanding the group from elsewhere lands on the topology");
+  assert.doesNotMatch(h.elements.get("#nav").innerHTML, /id="sidebar-devices" class="xp-settings-children" hidden/);
 });
 
 test("mobile drawer toggles aria, inert state, overlay and Escape without changing ordinary nav", () => {
@@ -1449,8 +1481,8 @@ function languageTree(selector, children = []) {
   node.replaceChildren(...children); return node;
 }
 
-test("settings translation retains embedded async roots and repaints cached authorization, packages, maintenance and about", async t => {
-  for (const section of ["authorization", "packages", "maintenance", "about"]) await t.test(section, async () => {
+test("settings translation retains embedded async roots and repaints cached authorization, maintenance and about", async t => {
+  for (const section of ["authorization", "maintenance", "about"]) await t.test(section, async () => {
     const h = harness();
     h.run(`S.view='settings'; SETTINGS.section=${JSON.stringify(section)}; SETTINGS.epoch=11; SETTINGS.refreshSeq=4;
       SETTINGS.session={authenticated:true}; SETTINGS.busy.add('maintenance');
@@ -1459,9 +1491,8 @@ test("settings translation retains embedded async roots and repaints cached auth
       SETTINGS.maintenance={counts:{tracks:17,mounts:2,playlists:3,history:4,covers:5,audit:6}};`);
     const fixture = () => {
       const content = section === "authorization" ? [languageTree("note"), languageTree("grid", [languageTree("#lic-card"), languageTree("#gpg-card")]), languageTree("banner")]
-        : section === "packages" ? [languageTree("note"), languageTree("sources"), languageTree("apps", [languageTree(".sec-head"), languageTree("#cat-apps")]), languageTree("#bom-report"), languageTree("boms", [languageTree(".sec-head"), languageTree("#cat-boms")])]
-          : section === "maintenance" ? []
-            : [languageTree("product", [languageTree("update", [languageTree("#upd-body", [languageTree("#upd-server")])])])];
+        : section === "maintenance" ? []
+          : [languageTree("product", [languageTree("update", [languageTree("#upd-body", [languageTree("#upd-server")])])])];
       // The library counts moved into their own block above 音乐文件夹, so a maintenance repaint
       // reaches them through the page rather than through its own section.
       const stats = section === "maintenance" ? [languageTree("#settings-content-stats", [languageTree("#settings-maintenance-counts")])] : [];
@@ -1471,13 +1502,12 @@ test("settings translation retains embedded async roots and repaints cached auth
     const strip = selector => selector.startsWith("#settings-page ") ? selector.slice("#settings-page ".length) : null;
     h.document.querySelector = selector => { if (selector === "#settings-page") return page; return page.querySelector(selector.replace(/^#settings-page /, "")) || query(selector); };
     h.document.querySelectorAll = selector => { const inner = strip(selector); if (inner === null) return queryAll(selector); const node = page.querySelector(inner); return node ? [node] : []; };
-    const retainedIDs = section === "authorization" ? ["#lic-card", "#gpg-card"] : section === "packages" ? ["#cat-apps", "#cat-boms", "#bom-report"] : section === "about" ? ["#upd-body", "#upd-server"] : [];
+    const retainedIDs = section === "authorization" ? ["#lic-card", "#gpg-card"] : section === "about" ? ["#upd-body", "#upd-server"] : [];
     const retained = retainedIDs.map(id => page.querySelector(id));
     const admin = page.querySelector("#settings-admin"), content = page.querySelector("#settings-content-" + section);
     const snapshot = h.run("JSON.stringify([S,SETTINGS.epoch,SETTINGS.refreshSeq,SETTINGS.session,Array.from(SETTINGS.busy),SETTINGS.maintenance])");
     for (const locale of ["en", "zh-TW", "zh-CN"]) {
       const oldHeading = page.querySelector(".page-head"), oldSectionHeading = page.querySelector(".settings-section-heading");
-      const oldPackageHeads = section === "packages" ? retained.slice(0, 2).map(node => node.parentElement.querySelector(".sec-head")) : [];
       let next;
       h.document.createElement = tag => { assert.equal(tag, "div"); next = fixture(); return next; };
       h.run(`I18n.setPreference(${JSON.stringify(locale)})`);
@@ -1488,7 +1518,6 @@ test("settings translation retains embedded async roots and repaints cached auth
       assert.equal(page.querySelector("#settings-admin"), admin);
       assert.equal(admin["aria-label"], h.run("settingsT('管理员解锁')"));
       for (const [index, id] of retainedIDs.entries()) assert.equal(page.querySelector(id), retained[index], id + " must survive a language repaint");
-      for (const [index, old] of oldPackageHeads.entries()) assert.notEqual(retained[index].parentElement.querySelector(".sec-head"), old);
       const painted = section === "maintenance" ? page.querySelector("#settings-maintenance-counts").innerHTML : section === "about" ? page.querySelector("#upd-server").innerHTML : retained[0].innerHTML;
       const label = section === "maintenance" ? h.run("settingsT('音乐源')") : section === "about" ? "1.2.3" : h.run(section === "authorization" ? "appT('m430')" : "appT('m375')");
       assert.ok(painted.includes(label), "cached content must be painted, not just the headings");

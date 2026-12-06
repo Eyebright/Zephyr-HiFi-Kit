@@ -107,7 +107,7 @@ test("settings section jump is repeated after async layout and explicit anchors 
 
 test("the overview block arms the 音乐文件夹 chip instead of leaving the previous one lit", () => {
   const h = harness(); h.open("profile");
-  const tops = { profile: 0, stats: 400, folders: 900, authorization: 1500, packages: 2000, maintenance: 2500, about: 3000 };
+  const tops = { profile: 0, stats: 400, folders: 900, authorization: 1500, maintenance: 2500, about: 3000 };
   for (const id of Object.keys(tops)) h.elements.get("#settings-block-" + id).getBoundingClientRect = () => ({ top: tops[id] });
   h.run("settingsSyncSpy()");
   assert.equal(h.run("SETTINGS.section"), "profile");
@@ -273,7 +273,7 @@ test("album regroup apply does not write while an endpoint is playing", async ()
 test("about is last and removed account/protocol sections fall back safely", () => {
   const h = harness();
   const sections = JSON.parse(h.run("JSON.stringify(SETTINGS_SECTIONS.map(s => s[0]))"));
-  assert.deepEqual(sections, ["profile", "folders", "authorization", "packages", "maintenance", "about"]);
+  assert.deepEqual(sections, ["profile", "folders", "authorization", "maintenance", "about"]);
   assert.equal(h.run("typeof settingsAccountsShell"), "undefined");
   assert.equal(h.run("typeof settingsProtocolsShell"), "undefined");
   for (const section of ["accounts", "protocols"]) {
@@ -281,6 +281,11 @@ test("about is last and removed account/protocol sections fall back safely", () 
     assert.equal(h.run("SETTINGS.section"), "profile");
     assert.doesNotMatch(h.html, /音乐服务账号|协议说明/);
   }
+  const shell = h.run("shellSettings()");
+  assert.doesNotMatch(shell, /settings-block-packages|settings-content-packages|data-anchor="packages"/);
+  h.open("packages");
+  assert.equal(h.run("SETTINGS.section"), "profile", "软件包与源 moved to the devices sub-menu and falls back");
+
   h.open("about");
   assert.match(h.html, /关于我们/);
   assert.match(h.html, /id="upd-body"/);

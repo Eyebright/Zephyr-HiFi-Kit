@@ -480,7 +480,10 @@ function shellFor(v) {
   // terminal workspace that manages every node and device. The topology map renders over
   // them and reuses the same data, so it must not add a third read.
   if (v === "devices") return (typeof shellTopology === "function" ? shellTopology() : "") + shellNodes();
-  return ({ overview: shellOverview, library: shellLibrary, catalog: shellCatalog, keys: shellKeys, audit: shellAudit }[v] || shellOverview)();
+  // 软件包与源 left the settings page for the devices sub-menu; the module keeps its own
+  // read set so opening it never pulls the node table behind it.
+  if (v === "packages") return typeof shellPackages === "function" ? shellPackages() : "";
+  return ({ overview: shellOverview, library: shellLibrary, keys: shellKeys, audit: shellAudit }[v] || shellOverview)();
 }
 async function refreshFor(v, silent) {
   try {
@@ -490,14 +493,15 @@ async function refreshFor(v, silent) {
     // The chooser half repaints from the player-bar refresh, so this must not force a
     // second /nodes read on every poll round. Map mode folds that read into the aggregate.
     else if (v === "devices") { await (typeof refreshDevicesView === "function" ? refreshDevicesView() : refreshTerminalCenter()); await refreshPlayerBar(); }
-    else if (v === "catalog") await refreshCatalog();
+    else if (v === "packages") await (typeof refreshPackages === "function" ? refreshPackages() : null);
     else if (v === "keys") await refreshKeys();
     else if (v === "audit") await refreshAudit();
   } catch (e) { if (!silent) viewError(e); }
 }
 function refreshCurrent() { return refreshFor(S.view, true); }
 function setView(v) {
-  if (v === "keys" || v === "catalog") { openSettings(v === "keys" ? "authorization" : "packages"); return; }
+  if (v === "keys") { openSettings("authorization"); return; }
+  if (v === "catalog") v = "packages";
   if (v === "nodes") v = "devices";
   stopPrefix("view:");
   cleanupOverview();
@@ -1931,16 +1935,21 @@ async function cfgDelete() {
 }
 
 /* ================= CATALOG ================= */
+// The catalog is an admin surface that now lives under 播放设备, so the terminal workspace
+// session decides what gets rendered: a read-only visitor sees the same inventory without
+// buttons that can only fail.
+function tcManage() { return typeof TC === "undefined" || TC.admin === true; }
 function shellCatalog() {
+  const manage = tcManage();
   return `<section class="card stagger" style="--i:0">
-      ${secHead(`${icon("box", 17)} ${appH("m369")}`, `<button class="btn primary sm" data-act="app-create">${icon("plus", 14)} ${appH("m370")}</button>`)}
+      ${secHead(`${icon("box", 17)} ${appH("m369")}`, manage ? `<button class="btn primary sm" data-act="app-create">${icon("plus", 14)} ${appH("m370")}</button>` : "")}
       <div id="cat-apps"></div>
     </section>
     <div id="bom-report"></div>
     <details class="settings-advanced mt16 stagger" style="--i:1">
       <summary>${icon("layers", 16)} ${appH("m956")}</summary>
       <section class="card mt12">
-        ${secHead(`${icon("layers", 17)} ${appH("m371")}`, `<button class="btn ghost sm" data-act="bom-import">${icon("upload", 14)} ${appH("m372")}</button><button class="btn primary sm" data-act="bom-new">${icon("plus", 14)} ${appH("m373")}</button>`)}
+        ${secHead(`${icon("layers", 17)} ${appH("m371")}`, manage ? `<button class="btn ghost sm" data-act="bom-import">${icon("upload", 14)} ${appH("m372")}</button><button class="btn primary sm" data-act="bom-new">${icon("plus", 14)} ${appH("m373")}</button>` : "")}
         <div id="cat-boms"></div>
       </section>
     </details>`;
@@ -1964,7 +1973,7 @@ function paintApps() {
   const list = S.apps.filter(a => hit(a.app_id, a.name, a.category, a.upstream, a.license, a.role, a.archs, a.notes));
   if (!list.length) {
     el.innerHTML = empty("box", S.apps.length ? appT("m374") : appT("m375"),
-      S.apps.length ? "" : `<button class="btn primary" data-act="app-create">${icon("plus", 15)} ${appH("m370")}</button>`);
+      S.apps.length || !tcManage() ? "" : `<button class="btn primary" data-act="app-create">${icon("plus", 15)} ${appH("m370")}</button>`);
     return;
   }
   const card = (a, i) => `
@@ -2308,7 +2317,7 @@ function paintBoms() {
   const list = S.boms.filter(b => hit(b.bom_id, b.role, b.status)).sort((a, b) => a.bom_id === b.bom_id ? b.version - a.version : String(a.bom_id).localeCompare(String(b.bom_id)));
   if (!list.length) {
     el.innerHTML = empty("layers", S.boms.length ? appT("m460") : appT("m461"),
-      S.boms.length ? "" : `<button class="btn primary" data-act="bom-new">${icon("plus", 15)} ${appH("m373")}</button>`);
+      S.boms.length || !tcManage() ? "" : `<button class="btn primary" data-act="bom-new">${icon("plus", 15)} ${appH("m373")}</button>`);
     return;
   }
   el.innerHTML = `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>BOM</th><th>${appH("m462")}</th><th>${appH("m048")}</th><th>${appH("m463")}</th><th>${appH("m464")}</th><th>${appH("m399")}</th></tr></thead><tbody>` +
@@ -2559,8 +2568,7 @@ function aptSourceRows() {
       <div class="key-name">${esc(s.name)} ${(s.distros || []).length ? s.distros.map(d => badge(d, "info")).join(" ") : badge(appT("m528"), "info")}</div>
       <div class="key-fp">${esc(s.url)} · ${esc(s.components || "main")}</div>
       <div class="key-meta">${s.key_url ? appH("m529") + esc(s.key_url) : appH("m530")}</div>
-    </div>
-    <button class="row-del" data-act="apt-src-del" data-id="${esc(s.id)}" title="${appH("m531")}">${icon("trash", 15)}</button>
+    </div>${tcManage() ? `<button class="row-del" data-act="apt-src-del" data-id="${esc(s.id)}" title="${appH("m531")}">${icon("trash", 15)}</button>` : ""}
   </div>`).join("");
 }
 async function openAptSources() {
@@ -2572,9 +2580,11 @@ async function openAptSources() {
     if ($("#modal-root .modal") !== root) return;
     if (!Array.isArray(sources)) throw new Error(appT("m534"));
     S.aptSources = sources;
+    const manage = tcManage();
     setModalBody(`
     <div id="apt-src-err"></div>
     <div id="apt-src-list">${aptSourceRows()}</div>
+    ${manage ? `
     <div class="f-row mt12">
       <div class="field"><label>${appH("m427")}</label><input id="apt-src-name" class="inp" maxlength="80" placeholder="${appH("m535")}"></div>
       <div class="field"><label>${appH("m536")}</label><input id="apt-src-distros" class="inp mono" placeholder="${appH("m537")}"></div>
@@ -2583,10 +2593,9 @@ async function openAptSources() {
     <div class="f-row">
       <div class="field"><label>${appH("m539")}</label><input id="apt-src-comp" class="inp mono" placeholder="${appH("m540")}"></div>
       <div class="field"><label>${appH("m541")}</label><input id="apt-src-key" class="inp mono" placeholder="${appH("m542")}"></div>
-    </div>
-    <div class="banner info">${icon("info", 15)}<span>${appH("m543")}</span></div>`);
-    setModalFoot(`<button class="btn ghost" data-act="modal-close">${appH("m040")}</button><div class="spacer"></div><button class="btn primary" data-act="apt-src-add">${icon("plus", 15)} ${appH("m544")}</button>`);
-    settingsApplyAccess();
+    </div>` : ""}
+    <div class="banner info">${icon("info", 15)}<span>${appH(manage ? "m543" : "m1004")}</span></div>`);
+    setModalFoot(`<button class="btn ghost" data-act="modal-close">${appH("m040")}</button>${manage ? `<div class="spacer"></div><button class="btn primary" data-act="apt-src-add">${icon("plus", 15)} ${appH("m544")}</button>` : ""}`);
   } catch (e) {
     if ($("#modal-root .modal") !== root) return;
     setModalBody(empty("alert", appT("m545") + e.message, `<button class="btn" data-act="apt-sources">${appH("m546")}</button>`, true));
@@ -2621,7 +2630,6 @@ async function aptSrcDel(id) {
     if (!Array.isArray(sources)) throw new Error(appT("m534"));
     S.aptSources = sources;
     if (list) list.innerHTML = aptSourceRows();
-    settingsApplyAccess();
   } catch (e) { toast(e.message, "err"); }
 }
 const jobNodes = j => (Array.isArray(j.node_ids) && j.node_ids.length) ? j.node_ids : (j.node_id ? [j.node_id] : []);
@@ -5484,7 +5492,7 @@ function paintSearch() {
   if (v === "overview") { paintOvRecent(); paintOvAlbums(); paintOvPlaylists(); }
   else if (v === "devices") { if (typeof paintTopology === "function") paintTopology(); if (typeof paintTerminalSearch === "function") paintTerminalSearch(); }
   else if (v === "library") libraryBrowserSearch(S.search);
-  else if (v === "catalog" || (v === "settings" && SETTINGS.section === "packages")) { paintApps(); paintBoms(); }
+  else if (v === "packages") { paintApps(); paintBoms(); }
   else if (v === "audit") paintAudit();
 }
 function boot() {

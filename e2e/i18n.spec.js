@@ -16,12 +16,14 @@ test('saving the server default language repaints the console and can be undone'
 
   const overview = page.locator('#nav [data-act="nav"][data-view="overview"] span');
   const heading = page.locator('#settings-page h1');
-  const devicesEntry = page.locator('#nav [data-act="nav"][data-view="devices"] span');
+  const devicesEntry = page.locator('#nav [data-act="xp-devices-toggle"] span');
+  const packagesEntry = page.locator('#nav [data-act="xp-devices-tab"][data-tab="packages"] span');
   const language = page.locator('#server-default-language');
 
   await expect(page.locator('html')).toHaveAttribute('lang', 'zh-CN');
   await expect(overview).toHaveText('主页');
   await expect(heading).toHaveText('设置');
+  await expect(packagesEntry).toHaveText('软件包与源');
   await expect(language).toHaveValue('zh-CN');
 
   await language.selectOption('en');
@@ -31,7 +33,9 @@ test('saving the server default language repaints the console and can be undone'
   await expect(heading).toHaveText('Settings');
   await expect(overview).toHaveText('Home');
   await expect(devicesEntry).toHaveText('Devices');
+  await expect(packagesEntry).toHaveText('Packages & sources');
   await expect(page.locator('#settings-page [data-anchor="devices"]')).toHaveCount(0);
+  await expect(page.locator('#settings-page [data-anchor="packages"], #settings-block-packages')).toHaveCount(0);
   await expect(page).toHaveTitle(/Operations Console/);
 
   // The default is server state, so the spec puts it back before the next one runs.
