@@ -514,7 +514,7 @@ func (a *API) requirePlayScope(next http.HandlerFunc) http.HandlerFunc {
 		case scopeAdmin, scopePlay:
 			next(w, r)
 		default:
-			writeErrorCode(w, http.StatusUnauthorized, "play_pairing_required", "需要播放授权：请在手机或平板上申请配对，并由服务端本机管理员批准一次")
+			writeErrorCode(w, http.StatusUnauthorized, "play_pairing_required", "需要播放授权：请在手机或平板上申请配对，并由已登录的管理员批准一次")
 		}
 	}
 }
@@ -550,7 +550,8 @@ func playSetCookie(w http.ResponseWriter, r *http.Request, name, token string, t
 
 // requestPlayPairing is reachable from any LAN client: it only records a
 // pending request and hands the caller a short-lived pairing cookie. Minting an
-// actual grant requires the administrator on the server host.
+// actual grant requires an authenticated administrator session, from whichever
+// device the operator happens to have the console open on.
 func (a *API) requestPlayPairing(w http.ResponseWriter, r *http.Request) {
 	if !playRequestAllowed(w, r, true) {
 		return

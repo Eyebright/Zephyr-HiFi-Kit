@@ -176,12 +176,16 @@ func testClient(target string) *http.Client {
 	return http.DefaultClient
 }
 
+// adminTestLoopbackPassword is the administrator credential the shared test harness
+// creates over loopback. Tests that sign in as the operator from another device reuse it.
+const adminTestLoopbackPassword = "local-test-admin-only"
+
 func setupTestAdmin(t *testing.T, root string) {
 	t.Helper()
 	jar, _ := cookiejar.New(nil)
 	apiTestClients.Store(root, &http.Client{Jar: jar})
 	t.Cleanup(func() { apiTestClients.Delete(root) })
-	status, _ := doJSON(t, "POST", root+"/api/v1/settings/setup", map[string]string{"password": "local-test-admin-only", "display_name": "测试管理员"})
+	status, _ := doJSON(t, "POST", root+"/api/v1/settings/setup", map[string]string{"password": adminTestLoopbackPassword, "display_name": "测试管理员"})
 	if status != http.StatusCreated && status != http.StatusOK {
 		t.Fatalf("setup test admin: %d", status)
 	}

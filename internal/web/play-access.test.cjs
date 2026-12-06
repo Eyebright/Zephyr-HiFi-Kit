@@ -146,7 +146,7 @@ test("a pairing request paints the code and the approval closes the gate", async
   await h.run('ACT["pair-request"]()');
   const pending = h.html("#pair-gate-root");
   assert.match(pending, /class="pair-code mono"[^>]*dir="ltr">\d{6}<\/div>/, "all six digits stay in reading order without literal spaces");
-  assert.match(pending, /role="status" aria-live="polite">[\s\S]*正在等待服务端本机管理员批准/);
+  assert.match(pending, /role="status" aria-live="polite">[\s\S]*正在等待管理员批准/);
   assert.equal(h.storageWrites.length, 0, "pairing codes stay in memory, not localStorage");
   assert.equal(h.logs, 0, "pairing must not log codes or responses");
   assert.match(pending, /data-pair-count/);
@@ -212,7 +212,7 @@ test("a reload resumes the pairing it cannot show any more", async () => {
   still.fetchHandler = route => (route === "/api/v1/play/pair" ? response({ state: "pending", expires_at: now() + 540 }) : response(visitor));
   await still.run("pairEvaluate()");
   const gate = still.html("#pair-gate-root");
-  assert.match(gate, /role="status" aria-live="polite">[\s\S]*配对请求已提交，正在等待服务端本机管理员批准。/);
+  assert.match(gate, /role="status" aria-live="polite">[\s\S]*配对请求已提交，正在等待管理员批准。/);
   assert.match(gate, /data-pair-count/);
   assert.match(gate, /data-act="pair-cancel"/, "an in-flight request offers cancel, not a duplicate request");
   assert.doesNotMatch(gate, /pair-code/, "the code is not echoed to a device that no longer holds it");
@@ -266,7 +266,7 @@ test("recheck preserves pending requests with and without a remembered code", as
     h.focus("pair-recheck");
     await h.run('ACT["pair-recheck"]()');
     await new Promise(setImmediate); // Session refresh starts the code-free resume asynchronously.
-    assert.match(h.html("#pair-gate-root"), /正在等待服务端本机管理员批准/);
+    assert.match(h.html("#pair-gate-root"), /正在等待管理员批准/);
     assert.equal(h.html("#pair-gate-root").includes("pair-code"), !resumed);
     assert.equal(h.active().dataset.act, "pair-recheck");
     assert.equal(h.calls.filter(c => c.method === "POST").length, 0);
@@ -424,11 +424,11 @@ test("a remote admin denial is explained instead of surfacing the raw diagnostic
   h.session(localHost);
   h.openPlayback();
   h.fetchHandler = route => route === "/api/v1/play/grants"
-    ? errorResponse(403, { code: "admin_local_only", error: { code: "admin_local_only", message: "admin actions require the server host" } })
+    ? errorResponse(403, { code: "settings_secure_context_required", error: { code: "settings_secure_context_required", message: "admin actions require a secure context" } })
     : response({});
   await h.run("refreshPlayGrants()");
-  assert.match(h.html("#play-auth-host"), /管理操作仅可在服务端本机执行。/);
-  assert.doesNotMatch(h.html("#play-auth-host"), /require the server host/);
+  assert.match(h.html("#play-auth-host"), /当前连接不允许管理操作，请改用 HTTPS 地址打开控制台。/);
+  assert.doesNotMatch(h.html("#play-auth-host"), /require a secure context/);
 });
 
 test("the playback access strings are authored in every catalog locale", () => {

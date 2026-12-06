@@ -267,7 +267,9 @@ test("settings auth also includes setup name/confirmation but legacy login only 
   assert.ok(!h.calls.some(c => c.route === "/settings/setup"));
 });
 
-test("insecure remote HTTP and non-local first setup never submit credentials", async () => {
+test("insecure HTTP and an unusable credential store never submit credentials", async () => {
+  // can_setup is a storage verdict, not an address verdict: cleartext has no secure
+  // context, and an unreadable credential store closes the entry until the server is fixed.
   for (const session of [{ secure_context: false, can_setup: false }, { secure_context: true, can_setup: false }]) {
     const h = harness(); Object.assign(h.session, session); await h.run("bootstrapExperience()"); await h.run("ACT['xp-resume']()");
     assert.doesNotMatch(h.elements.get("#onboarding-root").innerHTML, /id="onboarding-password"/);
@@ -277,8 +279,25 @@ test("insecure remote HTTP and non-local first setup never submit credentials", 
   }
 });
 
+test("a remote browser sees and submits the first-setup form", async () => {
+  const h = harness(); Object.assign(h.session, { secure_context: true, can_setup: true, local: false });
+  await h.run("bootstrapExperience()"); await h.run("ACT['xp-resume']()");
+  const root = h.elements.get("#onboarding-root").innerHTML;
+  assert.match(root, /id="onboarding-password"/, "being remote no longer hides the create-admin form");
+  assert.doesNotMatch(root, /服务端本机|无法创建管理员/);
+  h.input("onboarding-name", "客厅"); h.input("onboarding-password", "test-password-only"); h.input("onboarding-password-confirm", "test-password-only");
+  assert.equal(await h.run("ACT['xp-auth']()"), true);
+  const setup = h.calls.find(c => c.route === "/settings/setup");
+  assert.equal(setup.method, "POST");
+  assert.deepEqual(setup.body, { display_name: "客厅", password: "test-password-only" });
+  const card = harness(); Object.assign(card.session, { secure_context: true, can_setup: true, local: false });
+  card.run("openSettings('profile')"); await card.run("settingsRefreshSession()");
+  assert.match(card.elements.get("#settings-admin").innerHTML, /id="settings-password"/);
+  assert.doesNotMatch(card.elements.get("#settings-admin").innerHTML, /服务端本机|无法创建管理员/);
+});
+
 test("a device that cannot authenticate never sees the configuration wizard", async () => {
-  // No TLS means only the server host can submit admin credentials; a phone behind a
+  // No TLS means the console never offers to submit admin credentials; a phone behind a
   // play grant, or a bare LAN browser, must get the console or the pairing gate and
   // never a dead "欢迎使用" form.
   for (const [label, patch, visible] of [

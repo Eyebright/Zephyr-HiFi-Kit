@@ -27,9 +27,9 @@ function pairMarkup() {
     <div class="pair-card">
       <div class="pair-mark">${icon("wifi", 24)}</div>
       <h2>${esc(settingsT("这台设备还没有播放授权"))}</h2>
-      <p>${esc(settingsT("点击申请配对，然后到服务端本机的管理控制台输入下方配对码批准一次。批准后可长期控制播放，无需管理员密码。"))}</p>
+      <p>${esc(settingsT("点击申请配对，然后在任意已登录管理员的控制台里输入下方配对码批准一次。批准后可长期控制播放，无需管理员密码。"))}</p>
       ${pending && PAIR.code ? settingsHTML`<div class="pair-code mono" role="group" aria-label="${esc(settingsT("配对码"))}" dir="ltr">${esc(PAIR.code)}</div>` : ""}
-      ${pending ? settingsHTML`<div role="status" aria-live="polite">${settingsNote("配对请求已提交，正在等待服务端本机管理员批准。", "info")}</div>` : ""}
+      ${pending ? settingsHTML`<div role="status" aria-live="polite">${settingsNote("配对请求已提交，正在等待管理员批准。", "info")}</div>` : ""}
       ${pending && PAIR.expiresAt ? settingsHTML`<div class="pair-count" data-pair-count>${esc(pairRemainingText())}</div>` : ""}
       ${PAIR.note ? settingsHTML`<div role="status" aria-live="polite">${settingsNote(PAIR.note, "warn")}</div>` : ""}
       <div class="pair-actions">${pending ? settingsButton("pair-cancel", "取消申请") : settingsButton("pair-request", PAIR.busy ? "正在申请…" : "申请配对", { className: "primary", blocked: PAIR.busy })}${settingsButton("pair-recheck", "重新检查授权")}</div>
@@ -261,7 +261,7 @@ function playAuthShell() {
     ${settingsNote("已授权设备可在局域网内控制播放、队列与音量，不能进入设置、操作日志、组件库或终端管理。")}
     ${view ? settingsHTML`<div class="play-auth-meta">${esc(settingsT("授权有效期 {days} 天，到期后需重新配对。", { days: settingsNumber(view.ttlDays) }))}</div>` : ""}
     ${PAIR.loadError ? settingsNote(PAIR.loadError, "err") : ""}
-    ${view && !view.available ? settingsNote("播放授权存储不可用，请先在服务端本机完成初始设置。", "err") : ""}
+    ${view && !view.available ? settingsNote("播放授权存储不可用，请先完成服务端初始设置。", "err") : ""}
     ${settingsAdmin() ? settingsHTML`${playAuthPending()}${playAuthApprove()}${playAuthGrants()}` : settingsNote("解锁管理员后才能批准配对与管理已授权设备。", "warn")}
     ${playAccessFlags()}
     ${playTransportFlags()}
@@ -294,7 +294,7 @@ async function refreshPlayGrants(current = () => true) {
   } catch (e) {
     if (!current() || seq !== PAIR.refreshSeq) return;
     PAIR.view = null;
-    PAIR.loadError = e.status === 403 ? "管理操作仅可在服务端本机执行。" : (e.message || "无法读取播放授权。");
+    PAIR.loadError = e.status === 403 ? "当前连接不允许管理操作，请改用 HTTPS 地址打开控制台。" : (e.message || "无法读取播放授权。");
   }
   // The three access switches are boot-time configuration, so read them once per
   // unlock instead of on every five-second refresh that repaints this card.

@@ -65,9 +65,12 @@ func TestSettingsAdminSetupBoundaries(t *testing.T) {
 		tls                                     bool
 		want                                    int
 	}{
+		// Only the transport and the origin can refuse a creation: a remote browser over
+		// cleartext is pushed to the HTTPS listener, and a foreign Host or Origin means
+		// the request is not the console's own. Being remote is not a reason.
 		{"remote", "192.0.2.1:12", "localhost", "http://localhost", "application/json", false, 403},
 		{"rebinding", "127.0.0.1:12", "attacker.example", "http://attacker.example", "application/json", false, 403},
-		{"remote-tls-setup", "192.0.2.1:12", "localhost", "https://localhost", "application/json", true, 403},
+		{"remote-https-setup", "192.0.2.1:12", "localhost", "https://localhost", "application/json", true, 201},
 		{"cross-origin", "127.0.0.1:12", "localhost", "http://attacker.example", "application/json", false, 403},
 		{"missing-origin", "127.0.0.1:12", "localhost", "", "application/json", false, 403},
 		{"null-origin", "127.0.0.1:12", "localhost", "null", "application/json", false, 403},

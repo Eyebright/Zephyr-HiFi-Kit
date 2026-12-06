@@ -171,7 +171,7 @@ func (a *API) routes() {
 
 	// Play-session pairing. A LAN client may only ask for a pairing and read the
 	// state of its own request; minting, renaming and revoking grants belongs to
-	// the administrator on the server host.
+	// an authenticated administrator, on whichever device they manage from.
 	a.public("POST /api/v1/play/pair", a.requestPlayPairing)
 	a.public("GET /api/v1/play/pair", a.pollPlayPairing)
 	a.public("POST /api/v1/play/pair/cancel", a.cancelPlayPairing)

@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -31,6 +32,15 @@ const (
 	settingsCookie     = "zephyr_settings_session"
 	settingsIterations = 600000
 	settingsSessionTTL = 12 * time.Hour
+
+	// Creating the first administrator is open to any address that reaches the
+	// management tier - a server on another machine has nobody sitting in front of
+	// it - so a sliding attempt budget is what stops that one open door from being
+	// squatted by a stream of creations.
+	settingsSetupWindow     = 15 * time.Minute
+	settingsSetupPerAddress = 10
+	settingsSetupTotal      = 30
+	settingsSetupAddressCap = 64
 )
 
 type settingsPassword struct {
@@ -71,7 +81,12 @@ type settingsAdmin struct {
 	sessions    map[[32]byte]time.Time
 	failures    int
 	nextAttempt time.Time
-	now         func() time.Time
+
+	// setupAttempts is the first-run creation budget: source address to the
+	// timestamps of its recent attempts. Entries expire on their own, so the map
+	// never needs cleaning once the bootstrap window closes.
+	setupAttempts map[string][]time.Time
+	now           func() time.Time
 
 	profileInitialized bool
 	profile            *library.SettingsProfile // in-memory fallback only when lib is nil
@@ -88,7 +103,8 @@ type settingsAdmin struct {
 }
 
 func newSettingsAdmin(cfg config.Config) *settingsAdmin {
-	s := &settingsAdmin{dataDir: cfg.DataDir, sessions: make(map[[32]byte]time.Time), now: time.Now,
+	s := &settingsAdmin{dataDir: cfg.DataDir, sessions: make(map[[32]byte]time.Time),
+		setupAttempts: make(map[string][]time.Time), now: time.Now,
 		allowPrivateHTTP: cfg.AdminAllowHTTP}
 	if strings.TrimSpace(cfg.DataDir) == "" {
 		return s
@@ -381,7 +397,7 @@ func (a *API) settingsSession(w http.ResponseWriter, r *http.Request) {
 	if a.admin != nil {
 		a.admin.mu.Lock()
 		configured = a.admin.configured
-		canSetup = !configured && !a.admin.unavailable && strings.TrimSpace(a.admin.dataDir) != "" && local
+		canSetup = !configured && !a.admin.unavailable && strings.TrimSpace(a.admin.dataDir) != ""
 		if canSetup {
 			_, err := a.settingsProfileLocked()
 			canSetup = err == nil
@@ -440,20 +456,112 @@ func settingsReadSetup(w http.ResponseWriter, r *http.Request) (string, string, 
 	return req.Password, name, true
 }
 
+// setupOpen reports whether this instance still has no usable administrator, which is
+// the only thing that makes the creation endpoint reachable. Reaching the server from
+// the network is no longer a reason to refuse it: a machine installed in a cupboard,
+// or running on a Linux box nobody sits at, has to be configurable from a browser on
+// another device. Credentials that exist, or that exist but cannot be read, close it.
+func (s *settingsAdmin) setupOpen() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return !s.configured && !s.unavailable
+}
+
+// allowSetupAttempt records one administrator-creation attempt and reports how long to
+// wait when the budget is already spent. Only well-formed attempts count: a rejected
+// body costs a JSON decode, while a valid one costs 600000 PBKDF2 rounds plus a write,
+// so it is the valid stream that has to be bounded. The per-address window keeps one
+// busy laptop from locking the rest of the house out, and the total keeps a client that
+// rotates its source address from buying a fresh budget every time.
+func (s *settingsAdmin) allowSetupAttempt(ip string) (time.Duration, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.now()
+	if s.setupAttempts == nil {
+		s.setupAttempts = make(map[string][]time.Time)
+	}
+	total := 0
+	for address, times := range s.setupAttempts {
+		kept := times[:0]
+		for _, at := range times {
+			if now.Sub(at) < settingsSetupWindow {
+				kept = append(kept, at)
+			}
+		}
+		if len(kept) == 0 {
+			delete(s.setupAttempts, address)
+			continue
+		}
+		s.setupAttempts[address] = kept
+		total += len(kept)
+	}
+	wait := func(times []time.Time) time.Duration {
+		earliest := times[0]
+		for _, at := range times[1:] {
+			if at.Before(earliest) {
+				earliest = at
+			}
+		}
+		return settingsSetupWindow - now.Sub(earliest)
+	}
+	mine := s.setupAttempts[ip]
+	if len(mine) >= settingsSetupPerAddress || total >= settingsSetupTotal {
+		if len(mine) == 0 {
+			return settingsSetupWindow, false
+		}
+		return wait(mine), false
+	}
+	if _, seen := s.setupAttempts[ip]; !seen && len(s.setupAttempts) >= settingsSetupAddressCap {
+		// Forget whichever address was quietest longest so a flood of source
+		// addresses cannot grow this map without bound.
+		quietest, last := "", time.Time{}
+		for address, times := range s.setupAttempts {
+			if at := times[len(times)-1]; quietest == "" || at.Before(last) {
+				quietest, last = address, at
+			}
+		}
+		delete(s.setupAttempts, quietest)
+	}
+	s.setupAttempts[ip] = append(mine, now)
+	return 0, true
+}
+
+// setupRetryHeader is the Retry-After value for a throttled attempt, rounded up so the
+// caller is never told to come back a fraction of a second before the window moves.
+func setupRetryHeader(wait time.Duration) string {
+	seconds := int64((wait + time.Second - time.Nanosecond) / time.Second)
+	if seconds < 1 {
+		seconds = 1
+	}
+	return strconv.FormatInt(seconds, 10)
+}
+
 func (a *API) setupSettingsAdmin(w http.ResponseWriter, r *http.Request) {
 	if !a.settingsRequestAllowed(w, r, true) {
-		return
-	}
-	if !settingsLocalRequest(r) {
-		writeErrorCode(w, http.StatusForbidden, "settings_local_setup_required", "仅本机 localhost 连接可初始化管理员")
 		return
 	}
 	if a.admin == nil || strings.TrimSpace(a.admin.dataDir) == "" {
 		writeErrorCode(w, http.StatusServiceUnavailable, "settings_data_dir_required", "请先配置数据目录")
 		return
 	}
+	// Once an administrator exists this entry point is closed for good: no remote
+	// caller, from any address, can create a second one or overwrite the first. The
+	// check runs before the body is read so an already-configured server does not
+	// spend attempt budget on requests that can never succeed.
+	if !a.admin.setupOpen() {
+		writeErrorCode(w, http.StatusConflict, "settings_setup_unavailable", "管理员已初始化或不可用")
+		return
+	}
 	password, name, ok := settingsReadSetup(w, r)
 	if !ok {
+		return
+	}
+	if wait, allowed := a.admin.allowSetupAttempt(clientIP(r)); !allowed {
+		w.Header().Set("Retry-After", setupRetryHeader(wait))
+		writeErrorCode(w, http.StatusTooManyRequests, "settings_setup_rate_limited", "管理员初始化尝试过多，请稍后再试")
 		return
 	}
 	s := a.admin

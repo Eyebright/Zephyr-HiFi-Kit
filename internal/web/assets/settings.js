@@ -215,8 +215,8 @@ function settingsPaintSession() {
   }
   const setup = !session.configured, canSubmit = session.secure_context && (!setup || session.can_setup);
   el.innerHTML = settingsHTML`<div class="settings-card-head"><h3>${icon("lock", 17)} 管理员解锁</h3>${settingsBadge("只读浏览", "warn")}</div>
-    <p>${esc(settingsT(setup ? "首次必须在服务端本机 localhost 设置管理员密码，至少 12 个字符。远程访问不能完成首次设置。" : "输入管理员密码以解锁管理操作。"))}</p>
-    ${!session.secure_context ? settingsNote("远程明文 HTTP 不能登录。请使用 HTTPS，或在服务端本机通过 localhost 访问。", "warn") : setup && !session.can_setup ? settingsNote("尚未设置密码，请先在服务端 localhost 完成首次设置。", "warn") : ""}
+    <p>${esc(settingsT(setup ? "首次设置为服务端创建唯一的管理员：填写称呼与至少 12 个字符的密码，在任何能打开本页的设备上都能完成；创建后该入口立即关闭。" : "输入管理员密码以解锁管理操作。"))}</p>
+    ${!session.secure_context ? settingsNote("远程明文 HTTP 不能登录。请使用 HTTPS，或在服务端本机通过 localhost 访问。", "warn") : setup && !session.can_setup ? settingsNote("服务端暂时无法创建管理员：凭据存储或数据目录不可用，请在服务端检查后重试。", "warn") : ""}
     ${canSubmit ? settingsHTML`<form data-settings-form="settings-auth-submit" class="settings-auth-form${setup ? " settings-setup-form" : ""}">${settingsAuthFields(setup)}${settingsButton("settings-auth-submit", SETTINGS.authBusy ? "正在验证…" : setup ? "设置并验证会话" : "解锁管理员", { className: "primary", blocked: SETTINGS.authBusy })}</form>` : ""}
     <div id="settings-auth-error" role="status" aria-live="polite"></div>`;
 }
@@ -273,7 +273,7 @@ async function settingsAuthenticate(options = {}) {
     if (!authenticated) failure = "请求已完成，但未确认已认证会话。请检查浏览器 Cookie 设置，重新登录后继续。";
     if (authenticated && typeof experienceAuthenticated === "function") await experienceAuthenticated(setup, epoch === SETTINGS.epoch && view === S.view);
   } catch (e) {
-    failure = e.status === 401 ? "密码不正确或会话未获授权。" : e.status === 403 ? "当前访问不允许登录或首次设置，请使用 HTTPS / 服务端 localhost。" : e.status === 429 ? "尝试次数过多，请稍后再试。" : "管理员验证或资料读取失败，请重新检查状态后继续。";
+    failure = e.status === 401 ? "密码不正确或会话未获授权。" : e.status === 403 ? "当前访问不允许登录或首次设置，请改用 HTTPS 地址打开控制台。" : e.status === 429 ? "尝试次数过多，请稍后再试。" : e.status === 409 ? "管理员已存在，请改用密码登录。" : "管理员验证或资料读取失败，请重新检查状态后继续。";
     if (seq === SETTINGS.authSeq) await settingsRefreshSession(true);
   } finally {
     password = "";

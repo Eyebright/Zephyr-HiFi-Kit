@@ -323,7 +323,7 @@ function experienceAuthContent() {
   if (!session) return settingsNote(SETTINGS.sessionError || "正在确认管理员会话…", "warn") + experienceButton("xp-retry", "重新检查状态", { lock: false });
   if (session.authenticated) return settingsHTML`<p>请确认首页使用的称呼。已有管理员无需重新设置密码。</p><form data-experience-form="xp-identity-next"><label class="field" for="onboarding-display-name"><span>管理员姓名 / 称呼（必填）</span><input class="inp" id="onboarding-display-name" name="display_name" autocomplete="name" maxlength="80" required value="${esc(XP.profile?.display_name || "")}" data-xp-admin data-xp-lock></label>${experienceButton("xp-identity-next", "保存并继续", { primary: true, admin: true })}</form>`;
   const setup = !session.configured;
-  return settingsHTML`<p>${esc(settingsT(setup ? "先为你的音乐空间设置管理员姓名与密码。首次设置仅允许在服务端本机 localhost 完成，密码至少 12 个字符。" : "已保存引导进度。使用已有管理员密码解锁后继续，不会重设密码。"))}</p>${!session.secure_context ? settingsNote("远程明文 HTTP 不能登录。请改用 HTTPS 或服务端本机 localhost。", "warn") : setup && !session.can_setup ? settingsNote("首次设置必须在服务端本机通过 localhost 完成，远程访问不能创建管理员。", "warn") : settingsHTML`<form class="xp-auth-form" data-experience-form="xp-auth">${settingsAuthFields(setup, "onboarding")}${experienceButton("xp-auth", setup ? "创建管理员并继续" : "登录并继续", { primary: true })}</form>`}<div id="onboarding-auth-error" role="status" aria-live="polite"></div>`;
+  return settingsHTML`<p>${esc(settingsT(setup ? "先为你的音乐空间设置管理员姓名与密码，密码至少 12 个字符。首次设置在任何能打开本页的设备上都能完成，创建管理员后该入口即关闭。" : "已保存引导进度。使用已有管理员密码解锁后继续，不会重设密码。"))}</p>${!session.secure_context ? settingsNote("远程明文 HTTP 不能登录。请改用 HTTPS 或服务端本机 localhost。", "warn") : setup && !session.can_setup ? settingsNote("服务端暂时无法创建管理员：凭据存储或数据目录不可用，请在服务端检查后重试。", "warn") : settingsHTML`<form class="xp-auth-form" data-experience-form="xp-auth">${settingsAuthFields(setup, "onboarding")}${experienceButton("xp-auth", setup ? "创建管理员并继续" : "登录并继续", { primary: true })}</form>`}<div id="onboarding-auth-error" role="status" aria-live="polite"></div>`;
 }
 function experienceErrorContent() { return XP.error ? settingsNote(XP.error, "err") + experienceButton("xp-retry", "重新检查已保存状态", { lock: false }) : ""; }
 function experienceProgress(step, complete = false) {
@@ -331,8 +331,9 @@ function experienceProgress(step, complete = false) {
 }
 function experienceWizardAllowed() {
   // The wizard authenticates or creates the administrator, and there is no TLS here,
-  // so only a secure context — the server host's own localhost — can submit those
-  // credentials. Every other visitor gets the pairing gate, not a dead login form.
+  // so only a secure context - the HTTPS listener, or the server host's own localhost -
+  // can submit those credentials. Every other visitor gets the pairing gate, not a
+  // dead login form.
   const s = SETTINGS.session;
   return settingsAdmin() || !s || s.secure_context !== false;
 }
