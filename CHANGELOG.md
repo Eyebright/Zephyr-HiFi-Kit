@@ -9,7 +9,7 @@ Newest first; version numbers match Git tags and GitHub Releases.
 - 三段号标签（`v0.87.1`、`v0.87.2` …）= 安卓热修：只重建并发布 `Zephyr-HiFi-Kit-terminal-<版本>.apk`，服务端与终端沿用上一完整版；打标签前须把该版本同时写入 `agent/internal/androidcore/core.go` 与 `android/app/build.gradle.kts`，CI 会校验；发布后把 `docs/index.html`、`docs/zh.html` 的 APK 下载行改到新补丁号。安卓条目以 `## 0.87.1 — 安卓 …` 形式追加在本文件顶部。
 - 智能体播放插件（`plugins/hifihub-player`）随完整发布分发：`Zephyr-HiFi-Kit-mcp-plugin-<版本>-{windows-amd64,linux-amd64,linux-arm64}.zip`，插件自身保持独立 0.1.x 版本。
 
-## 未发布 — Unreleased
+## 0.93 — 2026-12-06
 
 **中文**
 
@@ -21,6 +21,7 @@ Newest first; version numbers match Git tags and GitHub Releases.
 - **遥控设备列表搬到播放设备页**：设置-授权信息里的「手机与平板的播放授权」整块移到「播放设备 → 设备列表」下方的「遥控设备列表」卡片，设置侧不再留第二个入口。卡片照旧列出已授权设备与最近使用、等待批准的配对请求，并提供「添加遥控授权」（展开后填 6 位配对码批准，再点一次收起）、「刷新」与逐台「重命名／撤销授权」；「服务端访问方式」与「音频传输加密」两段说明一并跟来，空状态与读取失败提示保持原样。`GET/POST/PATCH/DELETE /api/v1/play/grants*` 与权限判定原样复用，服务端行为零改动；地图视图自己的控制器图层继续独立工作。设备页每 4 秒重绘一次，配对列表按自己的 5 秒节奏读取，只有进入列表或点刷新时才立刻重读。
 - **系统状态显示磁盘**：主页「系统状态」新增磁盘一行，展开后按文件系统列出容量。数据来自 `GET /metrics/server` 的新字段 `disks`：服务端先量自己的数据目录，再量每个音乐源在本机的挂载点，按真实文件系统去重（同一块盘上的多个目录只出一行），顺序保持数据盘在前、其余最多两行。Linux 走 `statfs`，Windows 走 `GetDiskFreeSpaceEx`，两处都给出 `path`/`kind`/`total_bytes`/`used_bytes`/`free_bytes`/`percent`，`used + free` 恒等于 `total`；其他平台不返回磁盘行。卡片沿用既有进度条范式：收起时一行「磁盘 4.2 / 6.9 G · 61 %」，展开后每个卷一条计量条，使用率 ≥85% 文字转琥珀色、条子用默认琥珀渐变，≥95% 条子转红；无数据时显示「—」，不撑破卡片，移动端自动换行。
 - **前端缓存**：`sw.js` 的 `CACHE_VERSION` 由 v15 升到 v29。
+- **统一发布**：服务端、Linux Agent、安卓核心的版本常量与构建脚本、CI 默认版本一并提到 0.93。官网下载入口与 Releases 指针仍留在 0.92，等真正发布那一版时再动。
 
 **English**
 
@@ -32,6 +33,16 @@ Newest first; version numbers match Git tags and GitHub Releases.
 - **Remote controller list moves to the device page**: the 手机与平板的播放授权 block leaves 设置-授权信息 and becomes the 遥控设备列表 card under 播放设备 → 设备列表, with no second entry left in settings. It still lists authorized devices with their last use and the pairing requests waiting for approval, and offers 添加遥控授权 (expand it and type the 6-digit code to approve, click again to fold it away), 刷新 and per-device 重命名／撤销授权; the 服务端访问方式 and 音频传输加密 explanations travel with it, and the empty and failed-read states are unchanged. `GET/POST/PATCH/DELETE /api/v1/play/grants*` and the permission checks are reused as they were, so the server behaves identically, and the map's own controller layer keeps working. The device page repaints every 4 s while the card reads on its own 5 s clock, re-reading immediately only when the list is entered or its refresh is pressed.
 - **Server status shows disk**: 系统状态 on the overview gained a disk row, and expanding the card lists every filesystem. The numbers come from the new `disks` field of `GET /metrics/server`: the server measures its own data directory first, then the local mount point of each music source, de-duplicating by real filesystem (several folders on one volume produce one row) with the data volume kept first and at most two further rows. Linux uses `statfs`, Windows `GetDiskFreeSpaceEx`, and both emit `path`/`kind`/`total_bytes`/`used_bytes`/`free_bytes`/`percent` where `used + free` always equals `total`; other platforms return no disk rows. The card keeps the existing meter idiom — one collapsed line reading 磁盘 4.2 / 6.9 G · 61 %, one bar per volume when expanded, the text turning amber at 85 % and the bar amber-gradient there, red at 95 %. A payload without rows still shows —, the card never overflows and the strip wraps on mobile.
 - **Front-end cache**: `CACHE_VERSION` in `sw.js` moves from v15 to v29.
+- **Unified release**: the server, Linux agent and Android core constants and the version defaults in the build scripts and CI all move to 0.93. Website and GitHub Release download pointers stay on 0.92 until that release is actually published.
+
+### 推荐与升级注意事项 / Upgrade notes
+
+- **从 0.92 升级到 0.93 只需替换二进制**：数据库结构与数据文件都不变，遥控授权只是换了页面入口，`play-grants.json`、配对码与授权判定原样沿用。回滚 = 把 0.92 的可执行文件放回原位并重启。
+- **磁盘行来自免鉴权接口**：`GET /metrics/server` 一直是公开端点，0.93 起它的响应多了 `disks`，同网段访客因此能看到数据目录与每个音乐源挂载点的绝对路径和容量（与原本就公开的 version、uptime、db_bytes 同一层级）。不想暴露就在防火墙侧限制该路径，或继续用 0.92。
+- **Linux 服务端本机出声有前置条件**：机器上要有 `aplay`／`pw-play`／`paplay` 之一，且服务端运行账户在 `audio` 组里；缺一时「系统默认输出」不出现在播放设备列表。本批未在真实 Linux 硬件上做过出声验证，安装脚本会给出检测结果与提示。
+- Moving from 0.92 is a binary swap: the schema and the data files are unchanged, and the remote controller list only moved inside the console — `play-grants.json`, the pairing codes and the grant checks carry over as they were. Rollback is putting the 0.92 executable back and restarting.
+- The disk rows come from an unauthenticated endpoint: `GET /metrics/server` has always been public and now also answers `disks`, so a device on the same LAN can read the absolute path and capacity of the data directory and of every locally mounted source, at the same level as the version, uptime and database size it already revealed. Restrict that path at the firewall, or stay on 0.92, if that exposure is unwanted.
+- Server-local playback on Linux has prerequisites: one of `aplay`, `pw-play` or `paplay` has to exist and the account running the server has to be in the `audio` group, otherwise 系统默认输出 simply does not appear. This batch has not been verified for actual sound on real Linux hardware; the installer reports what it found.
 
 ## 0.92 — 2026-12-06
 
