@@ -47,6 +47,15 @@ type backupSource struct {
 	// destination row alone) distinct from a stored 0, which means "off".
 	AutoScan        *int `json:"auto_scan,omitempty"`
 	ScanIntervalMin *int `json:"scan_interval_min,omitempty"`
+	// A WebDAV source is identified by server plus folder, so those two travel with it,
+	// along with the certificate policy it was reached under. Nothing credential-related
+	// is here: username and password stay on the exporting host, which is what makes a
+	// restored remote source a source the operator has to finish rather than a silent
+	// credential carried across machines.
+	BaseURL    string `json:"base_url,omitempty"`
+	RemotePath string `json:"remote_path,omitempty"`
+	TLSMode    string `json:"tls_mode,omitempty"`
+	CertPin    string `json:"cert_pin,omitempty"`
 }
 
 type backupTrack struct {
@@ -237,11 +246,19 @@ func (s *Service) ExportLibrary(ctx context.Context) ([]byte, error) {
 		return nil, ErrLibraryMaintenance
 	}
 	if err := backupReadRows(ctx, tx, `SELECT id,`+maintenanceOptional(mountCols, "kind", "'smb'")+`,host,share,target,version,writable,created_at,status='archived',`+
-		maintenanceOptional(mountCols, "auto_scan", "NULL")+`,`+maintenanceOptional(mountCols, "scan_interval_min", "NULL")+` FROM mounts ORDER BY id`, func(r *sql.Rows) error {
+		maintenanceOptional(mountCols, "auto_scan", "NULL")+`,`+maintenanceOptional(mountCols, "scan_interval_min", "NULL")+`,`+
+		maintenanceOptional(mountCols, "base_url", "''")+`,`+maintenanceOptional(mountCols, "remote_path", "''")+`,`+
+		maintenanceOptional(mountCols, "tls_mode", "''")+`,`+maintenanceOptional(mountCols, "cert_pin", "''")+` FROM mounts ORDER BY id`, func(r *sql.Rows) error {
 		var v backupSource
 		if err := r.Scan(&v.ID, &v.Kind, &v.Host, &v.Share, &v.Target, &v.Version, &v.Writable, &v.CreatedAt, &v.Archived,
-			&v.AutoScan, &v.ScanIntervalMin); err != nil {
+			&v.AutoScan, &v.ScanIntervalMin, &v.BaseURL, &v.RemotePath, &v.TLSMode, &v.CertPin); err != nil {
 			return err
+		}
+		// A migration backfills tls_mode on every row, so the column is not empty for a local
+		// folder. Leaving it in the file would add a key to every backup, and an older server
+		// refuses a backup with a key it does not know.
+		if v.Kind != kindWebDAV {
+			v.BaseURL, v.RemotePath, v.TLSMode, v.CertPin = "", "", "", ""
 		}
 		return appendBackupRecord(&b.Sources, v, &encodedBytes)
 	}); err != nil {
@@ -424,6 +441,13 @@ func backupLocalTarget(p string) bool {
 	return true
 }
 
+// restoredRemoteNeedsCredentialText is what a restored WebDAV source says about itself.
+// A backup never carries a password, so the row arrives mountable in shape but not in
+// substance: leaving the detail blank would show an ordinary "not mounted" card and the
+// operator would try the same mount that cannot work until they notice there is no
+// credential to send.
+const restoredRemoteNeedsCredentialText = "导入的网盘源没有凭据（账号与密码都不会写入备份），请在「编辑源」中补全后挂载"
+
 func validateBackupSource(v backupSource) bool {
 	if !backupSourceID(v.ID) || !backupText(1024, v.Host, v.Share, v.Version) || !backupPathText(v.Target) || v.CreatedAt < 0 {
 		return false
@@ -443,6 +467,20 @@ func validateBackupSource(v backupSource) bool {
 		return (mount.Spec{Host: v.Host, Share: v.Share, Target: "//" + v.Host + "/" + v.Share, Version: v.Version, Writable: v.Writable}).Validate() == nil
 	case "local":
 		return v.Host == "localhost" && v.Share != "" && backupPathText(v.Share) && !strings.ContainsAny(v.Share, `/\`) && v.Version == "" && backupLocalTarget(v.Target)
+	case kindWebDAV:
+		// The pair that identifies a remote source is the address and the folder inside it,
+		// and both have to survive the round trip as the same canonical text the live
+		// add-source path would have stored. Nothing credential-shaped is ever read from a
+		// backup, so the destination's own stored credential is the only one a restored
+		// source can have.
+		if v.Host == "" || v.Version != "" || v.Writable {
+			return false
+		}
+		base, folder, mode, _, err := normalizeRemote(v.BaseURL, v.RemotePath, v.TLSMode, v.CertPin)
+		if err != nil || base != v.BaseURL || folder != v.RemotePath {
+			return false
+		}
+		return v.TLSMode == "" || mode == v.TLSMode
 	default:
 		return false
 	}
@@ -462,6 +500,21 @@ func (s *Service) restoredSource(v backupSource) (backupSource, error) {
 		if err := (mount.Spec{Host: v.Host, Share: v.Share, Target: v.Target, Version: v.Version, Writable: v.Writable}).Validate(); err != nil {
 			return v, ErrInvalidLibraryBackup
 		}
+	} else if v.Kind == kindWebDAV {
+		// The exported target is a scratch directory on the exporting host, and a remote
+		// source needs one on this host too (the metadata read materialises tiny files in
+		// it). Recompute it from the destination's own layout and canonicalise the four
+		// configuration columns rather than trusting the file's text.
+		base, folder, mode, pin, err := normalizeRemote(v.BaseURL, v.RemotePath, v.TLSMode, v.CertPin)
+		if err != nil {
+			return v, ErrInvalidLibraryBackup
+		}
+		v.BaseURL, v.RemotePath, v.TLSMode, v.CertPin = base, folder, mode, pin
+		v.Target = filepath.Clean(s.remoteDir(v.ID))
+		if !backupPathText(v.Target) {
+			return v, ErrInvalidLibraryBackup
+		}
+		v.Version, v.Writable = "", false
 	} else {
 		v.Target = filepath.Clean(v.Target)
 	}
@@ -469,6 +522,12 @@ func (s *Service) restoredSource(v backupSource) (backupSource, error) {
 }
 
 func sameBackupSourceIdentity(old, next backupSource) bool {
+	if old.Kind == kindWebDAV && next.Kind == kindWebDAV {
+		// For a remote row the target column is a scratch path derived from the id, so
+		// comparing it says nothing. The address and folder are the physical source: a
+		// same-id row pointing somewhere else must not keep its stored password.
+		return strings.EqualFold(old.BaseURL, next.BaseURL) && old.RemotePath == next.RemotePath
+	}
 	// Normalize native separators, but never case-fold: case-sensitive Windows
 	// directories and Linux shares must not inherit another directory's identity.
 	return old.Kind == next.Kind && old.Host == next.Host && old.Share == next.Share && filepath.Clean(old.Target) == filepath.Clean(next.Target)
@@ -628,18 +687,34 @@ func (s *Service) RestoreLibrary(ctx context.Context, data []byte) error {
 		return ErrLibraryBusy
 	}
 	oldSources := map[string]backupSource{}
-	if err := backupReadRows(ctx, tx, `SELECT id,`+maintenanceOptional(mountCols, "kind", "'smb'")+`,host,share,target,version,writable,created_at FROM mounts`, func(r *sql.Rows) error {
+	// Which destinations already hold a credential, by source id. Only the boolean is
+	// read: the password column itself never leaves the database, and an import must not
+	// tell an operator to re-enter a secret that is still on file.
+	knownCredential := map[string]bool{}
+	if err := backupReadRows(ctx, tx, `SELECT id,`+maintenanceOptional(mountCols, "kind", "'smb'")+`,host,share,target,version,writable,created_at,`+
+		maintenanceOptional(mountCols, "base_url", "''")+`,`+maintenanceOptional(mountCols, "remote_path", "''")+`,`+
+		`CASE WHEN COALESCE(password,'')='' THEN 0 ELSE 1 END FROM mounts`, func(r *sql.Rows) error {
 		var v backupSource
-		if err := r.Scan(&v.ID, &v.Kind, &v.Host, &v.Share, &v.Target, &v.Version, &v.Writable, &v.CreatedAt); err != nil {
+		var sealed int
+		if err := r.Scan(&v.ID, &v.Kind, &v.Host, &v.Share, &v.Target, &v.Version, &v.Writable, &v.CreatedAt, &v.BaseURL, &v.RemotePath, &sealed); err != nil {
 			return err
 		}
 		oldSources[v.ID] = v
+		knownCredential[v.ID] = sealed == 1
 		return nil
 	}); err != nil {
 		return ErrLibraryMaintenance
 	}
 	for _, v := range b.Sources {
 		if old, exists := oldSources[v.ID]; exists && (!validateBackupSource(old) || !sameBackupSourceIdentity(old, v)) {
+			return ErrInvalidLibraryBackup
+		}
+	}
+	// A remote row cannot be restored onto a schema without its configuration columns:
+	// writing the id without an address would leave a source that lists as WebDAV and can
+	// never connect. Checked before the first write, like the identity checks above.
+	for _, v := range b.Sources {
+		if v.Kind == kindWebDAV && !(mountCols["base_url"] && mountCols["remote_path"] && mountCols["tls_mode"] && mountCols["cert_pin"]) {
 			return ErrInvalidLibraryBackup
 		}
 	}
@@ -660,7 +735,20 @@ func (s *Service) RestoreLibrary(ctx context.Context, data []byte) error {
 		}
 		cols := `id,host,share,target,version,writable,created_at,status`
 		args := []any{v.ID, v.Host, v.Share, v.Target, v.Version, v.Writable, v.CreatedAt, status}
-		update := `host=excluded.host,share=excluded.share,target=excluded.target,version=excluded.version,writable=excluded.writable,created_at=excluded.created_at,status=excluded.status,detail='',mounted_at=0`
+		// Runtime state a restored source must not inherit from the exporting host. The
+		// detail column carries an empty string for every restored source except an
+		// uncredentialed remote one, handled below, which is why it is written from the row
+		// rather than as a constant in the update clause.
+		detail := ""
+		if v.Kind == kindWebDAV && !knownCredential[v.ID] {
+			// The source is restorable but not playable: say so in the card instead of
+			// leaving an unmounted row whose reason nobody can see. The badge beside it reads
+			// 未保存凭据 from has_credential.
+			detail = restoredRemoteNeedsCredentialText
+		}
+		cols += `,detail`
+		args = append(args, detail)
+		update := `host=excluded.host,share=excluded.share,target=excluded.target,version=excluded.version,writable=excluded.writable,created_at=excluded.created_at,status=excluded.status,detail=excluded.detail,mounted_at=0`
 		// Scan statistics are runtime state, not part of the restored snapshot.
 		if mountCols["last_scan"] {
 			update += `,last_scan=0`
@@ -687,6 +775,11 @@ func (s *Service) RestoreLibrary(ctx context.Context, data []byte) error {
 			cols += `,scan_interval_min`
 			args = append(args, *v.ScanIntervalMin)
 			update += `,scan_interval_min=excluded.scan_interval_min`
+		}
+		if v.Kind == kindWebDAV {
+			cols += `,base_url,remote_path,tls_mode,cert_pin`
+			args = append(args, v.BaseURL, v.RemotePath, v.TLSMode, v.CertPin)
+			update += `,base_url=excluded.base_url,remote_path=excluded.remote_path,tls_mode=excluded.tls_mode,cert_pin=excluded.cert_pin`
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO mounts (`+cols+`) VALUES (`+backupPlaceholders(len(args))+`) ON CONFLICT(id) DO UPDATE SET `+update, args...); err != nil {
 			return ErrLibraryMaintenance
