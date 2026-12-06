@@ -392,6 +392,85 @@ func TestAutoScanSaveWakesTheWaitingLoop(t *testing.T) {
 	}
 }
 
+func TestAutoScanFirstPassWaitsForTheStartDelay(t *testing.T) {
+	s, _ := newService(t, &fakeRunner{}, t.TempDir())
+	dir := t.TempDir()
+	buildWAV(t, filepath.Join(dir, "a.wav"))
+	m := addMountedLocalSource(t, s, dir)
+	// Boot work comes first: sources reconnect and an interrupted scan resumes, so
+	// the scheduler must not walk the library the instant the process is up. The
+	// startup configuration is recorded without a wake, which is what keeps the
+	// first pass behind StartDelay instead of firing it immediately.
+	s.SetAutoScanDefaults(AutoScanOptions{Enabled: true, Interval: time.Hour, StartDelay: time.Second})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go s.AutoScanLoop(ctx)
+	time.Sleep(200 * time.Millisecond)
+	if tracks, err := s.ListTracks(m.ID); err != nil || len(tracks) != 0 {
+		t.Fatalf("the loop scanned before the start delay elapsed: %+v %v", tracks, err)
+	}
+	if !waitForTrack(t, s, m.ID, "a.wav", 5*time.Second) {
+		t.Fatal("the first pass never ran once the start delay elapsed")
+	}
+	if got := mountScanResult(t, s, m.ID); got != (ScanResult{Count: 1, Added: 1}) {
+		t.Fatalf("first pass result: %+v", got)
+	}
+}
+
+func TestAutoScanSkipsTheRoundWhileTheBootResumeWalks(t *testing.T) {
+	s, _ := newService(t, &fakeRunner{}, t.TempDir())
+	dir := t.TempDir()
+	buildWAV(t, filepath.Join(dir, "a.wav"))
+	m := addMountedLocalSource(t, s, dir)
+	// The resume claims the slot for its own mount before it starts walking. A
+	// scheduled pass in the same window therefore skips, rather than queueing on the
+	// scan lock and re-walking the source once the resume finishes.
+	if !s.MarkScanStarted(m.ID) {
+		t.Fatal("could not claim the scan slot for the resume")
+	}
+	if newAutoScanner(s, AutoScanOptions{Enabled: true, Interval: time.Nanosecond}).pass(context.Background()) {
+		t.Fatal("a pass during the resume must not request a retry")
+	}
+	if tracks, err := s.ListTracks(m.ID); err != nil || len(tracks) != 0 {
+		t.Fatalf("the scheduler walked a source the resume owns: %+v %v", tracks, err)
+	}
+	if p := s.ScanProgress(); !p.Running || p.MountID != m.ID {
+		t.Fatalf("the skipped pass clobbered the resume progress: %+v", p)
+	}
+}
+
+func TestAutoScanDoesNotRescanAfterTheResumeWalked(t *testing.T) {
+	s, _ := newService(t, &fakeRunner{}, t.TempDir())
+	dir := t.TempDir()
+	buildWAV(t, filepath.Join(dir, "a.wav"))
+	m := addMountedLocalSource(t, s, dir)
+	if !s.MarkScanStarted(m.ID) {
+		t.Fatal("could not claim the scan slot for the resume")
+	}
+	// The resume walk itself: it releases the slot and stamps last_scan on the way out.
+	if _, err := s.ScanChanges(context.Background(), m.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if p := s.ScanProgress(); p.Running {
+		t.Fatalf("the resume never released the scan slot: %+v", p)
+	}
+	resumed := mountScanResult(t, s, m.ID)
+	if resumed != (ScanResult{Count: 1, Added: 1}) {
+		t.Fatalf("resume result: %+v", resumed)
+	}
+	// The next pass sees a source scanned seconds ago and leaves it alone, so the
+	// startup double walk is gone.
+	if newAutoScanner(s, AutoScanOptions{Enabled: true, Interval: time.Hour}).pass(context.Background()) {
+		t.Fatal("clean pass must not request a retry")
+	}
+	if got := mountScanResult(t, s, m.ID); got != resumed {
+		t.Fatalf("the pass re-walked what the resume just scanned: %+v then %+v", resumed, got)
+	}
+	if p := s.ScanProgress(); p.Running || p.Phase != "done" {
+		t.Fatalf("the pass took over the finished resume: %+v", p)
+	}
+}
+
 func waitForTrack(t *testing.T, s *Service, id, rel string, within time.Duration) bool {
 	t.Helper()
 	deadline := time.Now().Add(within)

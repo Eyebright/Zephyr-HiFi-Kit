@@ -143,15 +143,8 @@ func main() {
 
 	// A scan interrupted by a process restart resumes from its persisted walk
 	// cursor instead of starting over (long NAS walks survive deployments).
-	if mid, _, ok := lib.InterruptedScan(); ok {
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Hour)
-			defer cancel()
-			if _, err := lib.ScanChanges(ctx, mid, false); err != nil {
-				logger.Warn("resume interrupted scan", "mount", mid, "err", err)
-			}
-		}()
-	}
+	startInterruptedScanResume(lib, logger)
+
 	if err := lib.EnsureArtistIndex(context.Background()); err != nil {
 		logger.Warn("artist index", "err", err)
 	}
@@ -358,6 +351,31 @@ func main() {
 			logger.Error("control socket shutdown", "err", err)
 		}
 	}
+}
+
+// startInterruptedScanResume walks the scan the previous process left half-done.
+// It claims the single scan slot first, exactly like a manual scan does, so the
+// scheduled incremental pass sees the slot busy and skips this round instead of
+// queueing a second walk of the same source behind the resume on the scan lock.
+// It reports the mount it was asked to resume and whether that mount got the slot;
+// without a persisted cursor there is nothing to resume and nothing is claimed.
+func startInterruptedScanResume(lib *library.Service, logger *slog.Logger) (string, bool) {
+	mid, _, ok := lib.InterruptedScan()
+	if !ok {
+		return "", false
+	}
+	if !lib.MarkScanStarted(mid) {
+		logger.Info("startup scan resume skipped: another scan is running", "mount", mid)
+		return mid, false
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Hour)
+		defer cancel()
+		if _, err := lib.ScanChanges(ctx, mid, false); err != nil {
+			logger.Warn("resume interrupted scan", "mount", mid, "err", err)
+		}
+	}()
+	return mid, true
 }
 
 // updateLoop drives version convergence on its own cadence: one immediate pass

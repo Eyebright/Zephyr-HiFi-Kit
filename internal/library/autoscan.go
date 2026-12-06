@@ -164,12 +164,13 @@ func (o AutoScanOptions) apply(over AutoScanOverride) AutoScanOptions {
 }
 
 // SetAutoScanDefaults records the process configuration the scheduler starts
-// from and wakes the loop so it picks the values up at once.
+// from. It deliberately does not wake the loop: the scheduler reads these values
+// on its own first pass, so waking it here would fire that pass before the start
+// delay has let the boot work (source reconnect, interrupted-scan resume) settle.
 func (s *Service) SetAutoScanDefaults(o AutoScanOptions) {
 	s.autoScanMu.Lock()
 	s.autoScanEnv = o.normalized()
 	s.autoScanMu.Unlock()
-	s.notifyAutoScan()
 }
 
 // autoScanNotifier returns the shared wake channel, creating it for a Service
