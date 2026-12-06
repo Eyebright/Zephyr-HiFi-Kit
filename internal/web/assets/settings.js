@@ -48,7 +48,6 @@ function settingsTranslatedList(items, columns) {
 const SETTINGS = {
   section: "profile", session: null, sessionError: "", authBusy: false,
   epoch: 0, refreshSeq: 0, sessionSeq: 0, authSeq: 0, busy: new Set(), mounts: [], counts: new Map(),
-  autoscan: null, autoscanError: "",
   maintenance: null, metadataPreview: null, metadataSeq: 0, albumRegroupPreview: null, albumRegroupSeq: 0, observer: null, pendingJump: ""
 };
 const SETTINGS_SECTIONS = settingsTranslatedList([
@@ -308,7 +307,7 @@ async function settingsLogout() {
     SETTINGS.sessionError = "锁定失败，无法确认服务端会话已退出，请重新检查并重试锁定。";
     settingsToast(SETTINGS.sessionError, "err");
   } finally {
-    SETTINGS.authBusy = false; settingsPaintSession(); settingsApplyAccess(); settingsPaintAutoScan();
+    SETTINGS.authBusy = false; settingsPaintSession(); settingsApplyAccess();
     if (typeof experienceSessionChanged === "function") experienceSessionChanged();
   }
 }
@@ -337,7 +336,6 @@ async function refreshSettings() {
     () => typeof refreshExperienceProfile === "function" ? refreshExperienceProfile(current) : null,
     () => refreshKeys(),
     () => settingsRefreshFolders(current),
-    () => settingsRefreshAutoScan(current),
     () => settingsRefreshMaintenance(current),
     () => $("#settings-content-about") ? refreshUpdate() : null,
     () => typeof refreshPlayGrants === "function" ? refreshPlayGrants(current) : null
@@ -361,7 +359,6 @@ function settingsFoldersShell() {
     <form data-settings-form="settings-local-add" class="settings-source-add"><fieldset data-settings-admin data-settings-task="local" ${settingsAdmin() ? "" : "disabled"}><label class="field" for="settings-local-path"><span>服务端绝对目录</span><input id="settings-local-path" class="inp mono" placeholder="例如 /srv/music 或 D:\\Music" required></label>${settingsButton("settings-local-add", "添加本地目录", { icon: "plus", admin: true, task: "local", className: "primary" })}</fieldset></form>
     <div class="settings-card-foot">${settingsButton("settings-nas-add", "添加 NAS 共享", { icon: "folder", admin: true })}</div><div id="settings-folder-error" role="status" aria-live="polite"></div></section>
     <section class="card"><div class="settings-card-head"><h3>已配置音乐源</h3><span id="settings-source-count" class="settings-small">正在读取…</span></div><div id="settings-sources">${settingsNote("正在读取音乐源…")}</div><div id="settings-count-note"></div><p class="settings-small">同一地址会复用索引；跨服务端请使用音乐 JSON 备份。</p></section>
-    <section class="card"><h3>${icon("refresh", 16)} 自动增量扫描</h3><p>这里是自动增量扫描的总闸与默认值：未单独设置的源按此间隔补扫增量，单个源可在上方「已配置音乐源」卡片里改为不自动扫描或按自己的间隔扫描。总闸关闭时任何源都不会自动扫描，手动更新扫描始终可用。</p><div id="settings-autoscan-body">${settingsNote("正在读取自动增量扫描设置…")}</div><div id="settings-autoscan-error" role="status" aria-live="polite"></div></section>
     <section id="settings-folder-editor" class="card hidden" aria-label="编辑音乐源"></section>`;
 }
 function settingsMountKind(m) { return m.kind === "local" ? "local" : "smb"; }
@@ -432,75 +429,80 @@ function settingsPaintScanProg(id, p) {
   el.innerHTML = settingsHTML`<div class="scan-bar${p.total_estimate > 0 ? "" : " indet"}"><span style="width:${pct}%"></span></div>
     <p class="settings-small">${esc(settingsT(phase))} · ${esc(settingsT("已处理 {walked} / 约 {total}", { walked: settingsNumber(p.walked), total: settingsNumber(p.total_estimate) }))} · ${esc(settingsT("新增 {a} · 更新 {b} · 封面回填 {c}", { a: settingsNumber(p.added), b: settingsNumber(p.updated), c: settingsNumber(p.covers_filled) }))}${p.phase === "error" ? " · " + esc(p.error || "") : ""}</p>`;
 }
-// The automatic incremental scan is stored per field, so the card can show which
-// layer last decided a value: a saved console setting or the server's startup
-// configuration. The bounds mirror library.MinAutoScanMinutes/MaxAutoScanMinutes.
-const AUTO_SCAN_MIN = 1, AUTO_SCAN_MAX = 43200;
-// A source carries two own columns: the switch (-1 follows the global card, 0 never
-// auto-scans, 1 asks for the schedule) and the interval (0 = the global one). They are
-// edited as one row because the scheduler reads them as a pair, and a source taken out
-// of the schedule keeps its interval so re-enabling it restores the old rhythm.
-const AUTO_SCAN_MODES = [[-1, "跟随全局"], [0, "不自动扫描"], [1, "自动扫描"]];
+// Automatic incremental scanning is configured per music source: this row is the only
+// entry point. The bounds mirror library.MinAutoScanMinutes/MaxAutoScanMinutes; the
+// startup configuration still supplies the default interval and a server-wide kill
+// switch, but the page has no global control any more.
+const AUTO_SCAN_MIN = 1, AUTO_SCAN_MAX = 43200, AUTO_SCAN_DEFAULT_MINUTES = 30;
 const AUTO_SCAN_TOASTS = {
-  "-1": "该音乐源已恢复跟随全局扫描设置。",
-  "0": "该音乐源已退出自动扫描，手动更新扫描不受影响。",
-  "1": "该音乐源会按自己的间隔自动扫描，仍受全局总闸约束。"
+  off: "该音乐源已退出自动扫描，手动更新扫描不受影响。",
+  on: "该音乐源已启用自动扫描，会按这里的间隔补扫增量。"
 };
+// A source stores auto_scan 0 (off) or 1 (on); the legacy -1 and any value the console
+// could not have written both read as on, which is what the old "follow the global
+// card" row meant. scan_interval_min 0 stands for the startup default, shown here as
+// 30 minutes so the field is never blank.
 function settingsScanStored(m) {
-  const mode = AUTO_SCAN_MODES.some(([value]) => value === m.auto_scan) ? m.auto_scan : -1;
-  const minutes = Number.isFinite(m.scan_interval_min) && m.scan_interval_min > 0 ? m.scan_interval_min : 0;
-  return { mode, minutes };
+  const minutes = Number(m.scan_interval_min);
+  return {
+    enabled: Number(m.auto_scan) !== 0,
+    minutes: Number.isInteger(minutes) && minutes >= AUTO_SCAN_MIN && minutes <= AUTO_SCAN_MAX ? minutes : AUTO_SCAN_DEFAULT_MINUTES
+  };
 }
 function settingsMountScanRow(m) {
   const stored = settingsScanStored(m), id = m.id;
   return settingsHTML`<form class="settings-source-scan" data-settings-form="settings-mount-scan-save" data-id="${esc(id)}"><fieldset data-settings-admin data-settings-task="scan:${esc(id)}">
-    <label class="field" for="settings-scan-${esc(id)}-mode"><span>自动增量扫描</span><select class="inp" id="settings-scan-${esc(id)}-mode" data-id="${esc(id)}" data-change="settings-mount-scan">${AUTO_SCAN_MODES.map(([value, label]) => settingsHTML`<option value="${value}"${value === stored.mode ? " selected" : ""}>${esc(settingsT(label))}</option>`).join("")}</select></label>
-    <label class="field" for="settings-scan-${esc(id)}-interval"><span>间隔（分钟）</span><input class="inp" id="settings-scan-${esc(id)}-interval" data-id="${esc(id)}" data-change="settings-mount-scan" type="number" min="${AUTO_SCAN_MIN}" max="${AUTO_SCAN_MAX}" step="1" value="${stored.minutes || ""}" placeholder="留空跟随全局"></label>
-    ${settingsButton("settings-mount-scan-save", "保存扫描设置", { id, domId: "settings-scan-" + id + "-save", admin: true, task: "scan:" + id, blocked: true })}</fieldset></form>
+    <label class="switch"><input type="checkbox" id="settings-scan-${esc(id)}-enabled" data-id="${esc(id)}" data-change="settings-mount-scan"${stored.enabled ? " checked" : ""}><span class="track"></span><span class="sw-lbl">自动扫描</span></label>
+    <label class="field${stored.enabled ? "" : " hidden"}" id="settings-scan-${esc(id)}-interval-field" for="settings-scan-${esc(id)}-interval"><span>间隔（分钟）</span><input class="inp" id="settings-scan-${esc(id)}-interval" data-id="${esc(id)}" data-change="settings-mount-scan" type="number" min="${AUTO_SCAN_MIN}" max="${AUTO_SCAN_MAX}" step="1" value="${esc(String(stored.minutes))}"${stored.enabled ? "" : " disabled"}"></label>
+    ${settingsButton("settings-mount-scan-save", "保存扫描设置", { id, domId: "settings-scan-" + id + "-save", admin: true, task: "scan:" + id, blocked: true })}
+    <div class="f-hint">${esc(settingsT("关闭后该源只在手动更新扫描时补索引；间隔可设 {min} 至 {max} 分钟，默认为 {default} 分钟。", { min: settingsNumber(AUTO_SCAN_MIN), max: settingsNumber(AUTO_SCAN_MAX), default: settingsNumber(AUTO_SCAN_DEFAULT_MINUTES) }))}</div>
+  </fieldset></form>
   <div id="settings-scan-error-${esc(id)}" role="status"></div>`;
 }
 function settingsScanRead(id) {
-  const mode = Number($("#settings-scan-" + id + "-mode")?.value);
-  const raw = String($("#settings-scan-" + id + "-interval")?.value ?? "").trim();
-  const minutes = raw === "" ? 0 : Number(raw);
+  const enabled = Boolean($("#settings-scan-" + id + "-enabled")?.checked);
+  const minutes = Number(String($("#settings-scan-" + id + "-interval")?.value ?? "").trim());
   return {
-    mode, minutes,
-    modeValid: AUTO_SCAN_MODES.some(([value]) => value === mode),
-    intervalValid: raw === "" || (Number.isInteger(minutes) && minutes >= AUTO_SCAN_MIN && minutes <= AUTO_SCAN_MAX)
+    enabled, minutes,
+    // A source that is switched off has no visible interval, so the hidden field's
+    // leftover number must not decide whether the row can be saved.
+    intervalValid: !enabled || (Number.isInteger(minutes) && minutes >= AUTO_SCAN_MIN && minutes <= AUTO_SCAN_MAX)
   };
 }
 // The row writes only through its own button, so the button is the guard: it stays
-// blocked while the interval is out of range or nothing was changed. The interval is
-// greyed rather than cleared for a source that never auto-scans, because clearing it
-// would store 0 and quietly reset a rhythm the operator set.
+// blocked while the interval is out of range or nothing was changed. Switching a source
+// off hides the interval instead of clearing it, so re-enabling restores the rhythm the
+// operator had set.
 function settingsScanSync(id) {
   const m = SETTINGS.mounts.find(x => x.id === id); if (!m) return;
   const read = settingsScanRead(id), stored = settingsScanStored(m);
-  const interval = $("#settings-scan-" + id + "-interval"), save = $("#settings-scan-" + id + "-save");
-  if (interval) interval.disabled = read.modeValid && read.mode === 0;
+  const field = $("#settings-scan-" + id + "-interval-field"), interval = $("#settings-scan-" + id + "-interval"), save = $("#settings-scan-" + id + "-save");
+  if (field) field.classList.toggle("hidden", !read.enabled);
+  if (interval) interval.disabled = !read.enabled;
   if (!save) return;
-  const blocked = !read.modeValid || !read.intervalValid || SETTINGS.busy.has("scan:" + id) ||
-    (read.mode === stored.mode && read.minutes === stored.minutes);
+  const unchanged = read.enabled === stored.enabled && (!read.enabled || read.minutes === stored.minutes);
+  const blocked = !read.intervalValid || SETTINGS.busy.has("scan:" + id) || unchanged;
   if (blocked) save.dataset.settingsBlocked = "true"; else delete save.dataset.settingsBlocked;
   save.disabled = blocked || !settingsAdmin();
 }
 // PATCH replaces the whole editable record, so the row echoes the source's identity
 // back unchanged — a blank password keeps the stored credential, which never travels
-// to the browser — and states both scan columns explicitly. Leaving them out means
-// "keep what is stored", which cannot express "follow the global card again".
+// to the browser — and states both scan columns explicitly. They are pointers on the
+// server: leaving them out means "keep what is stored", which cannot express a change
+// to the interval the row still shows.
 function settingsScanBody(m, read) {
   const base = settingsMountKind(m) === "local"
     ? { kind: "local", path: m.target, share: m.share || "", text_encoding: m.text_encoding || "auto" }
     : { kind: "smb", host: m.host, share: m.share, username: m.username || "", password: "", domain: m.domain || "", version: m.version || "3.0", text_encoding: m.text_encoding || "auto", writable: !!m.writable };
-  return Object.assign(base, { auto_scan: read.mode, scan_interval_min: read.minutes });
+  const stored = settingsScanStored(m);
+  return Object.assign(base, { auto_scan: read.enabled ? 1 : 0, scan_interval_min: read.enabled ? read.minutes : stored.minutes });
 }
 async function settingsSaveMountScan(id) {
   const m = SETTINGS.mounts.find(x => x.id === id), task = "scan:" + id, errorId = "settings-scan-error-" + id;
   if (!m || SETTINGS.busy.has(task) || !settingsRequireAdmin()) return;
   const read = settingsScanRead(id);
-  if (!read.modeValid) { settingsError(errorId, "请选择自动扫描方式。"); return; }
   if (!read.intervalValid) {
-    settingsError(errorId, settingsT("扫描间隔须为 {min} 至 {max} 分钟的整数，或留空跟随全局间隔。", { min: settingsNumber(AUTO_SCAN_MIN), max: settingsNumber(AUTO_SCAN_MAX) }));
+    settingsError(errorId, settingsT("扫描间隔须为 {min} 至 {max} 分钟的整数。", { min: settingsNumber(AUTO_SCAN_MIN), max: settingsNumber(AUTO_SCAN_MAX) }));
     $("#settings-scan-" + id + "-interval")?.focus?.();
     return;
   }
@@ -510,75 +512,10 @@ async function settingsSaveMountScan(id) {
     const next = await api("PATCH", `/mounts/${enc(id)}`, settingsScanBody(m, read));
     if (!next || next.id !== id) throw new Error("自动扫描设置未返回确认，请刷新后重试。");
     SETTINGS.mounts = SETTINGS.mounts.map(x => x.id === id ? next : x); S.mounts = SETTINGS.mounts;
-    settingsToast(AUTO_SCAN_TOASTS[String(read.mode)], "ok");
+    settingsToast(read.enabled ? AUTO_SCAN_TOASTS.on : AUTO_SCAN_TOASTS.off, "ok");
     settingsPaintSources();
   } catch (e) { await settingsFailure(e, errorId); }
   finally { SETTINGS.busy.delete(task); settingsApplyAccess(); }
-}
-function settingsAutoScanState(s) {
-  if (!s || typeof s.enabled !== "boolean" || !Number.isFinite(Number(s.interval_minutes))) return null;
-  return { enabled: s.enabled, interval_minutes: Math.trunc(Number(s.interval_minutes)), source: s.source === "settings" ? "settings" : "config" };
-}
-function settingsPaintAutoScan() {
-  const el = $("#settings-autoscan-body"); if (!el) return;
-  if (!settingsAdmin()) { SETTINGS.autoscan = null; el.innerHTML = settingsNote("解锁管理员后可查看并调整自动增量扫描。"); return; }
-  if (SETTINGS.autoscanError) { el.innerHTML = settingsNote(SETTINGS.autoscanError, "err"); return; }
-  const s = SETTINGS.autoscan;
-  if (!s) { el.innerHTML = settingsNote("正在读取自动增量扫描设置…"); return; }
-  const origin = s.source === "settings" ? "当前数值来自设置页保存。" : "当前数值来自服务端启动配置，修改后以设置页为准。";
-  el.innerHTML = settingsHTML`<form data-settings-form="settings-autoscan-save"><fieldset data-settings-admin data-settings-task="autoscan">
-    <label class="switch mb12"><input type="checkbox" id="settings-autoscan-enabled"${s.enabled ? " checked" : ""}><span class="track"></span><span class="sw-lbl">启用自动增量扫描</span></label>
-    <div class="settings-form-grid"><label class="field" for="settings-autoscan-interval"><span>扫描间隔（分钟）</span><input id="settings-autoscan-interval" class="inp" type="number" min="${AUTO_SCAN_MIN}" max="${AUTO_SCAN_MAX}" step="1" value="${esc(String(s.interval_minutes))}"></label></div>
-    <div class="f-hint">${esc(settingsT(origin))} ${esc(settingsT("可设 1 至 43200 分钟。保存后立即生效，无需重启服务端；关闭时正在进行的定时扫描也会停止。"))} ${esc(settingsT("单个音乐源若设置了自有间隔，以该源为准。"))}</div>
-    <div class="settings-card-foot">${settingsButton("settings-autoscan-save", "保存扫描设置", { admin: true, task: "autoscan", className: "primary", icon: "check" })}${s.source === "settings" ? settingsButton("settings-autoscan-reset", "恢复启动配置", { admin: true, task: "autoscan" }) : ""}</div>
-  </fieldset></form>`;
-  settingsApplyAccess();
-}
-async function settingsRefreshAutoScan(current) {
-  if (!settingsAdmin()) { SETTINGS.autoscan = null; SETTINGS.autoscanError = ""; settingsPaintAutoScan(); return; }
-  try {
-    const s = settingsAutoScanState(await api("GET", "/settings/autoscan"));
-    if (!current()) return;
-    if (!s) throw new Error("unexpected autoscan payload");
-    SETTINGS.autoscan = s; SETTINGS.autoscanError = "";
-  } catch (e) {
-    if (!current()) return;
-    SETTINGS.autoscan = null;
-    SETTINGS.autoscanError = e.status === 401 ? "管理员会话已失效，请重新解锁后查看自动扫描设置。" : "无法读取自动增量扫描设置，音乐目录仍按上次生效的配置扫描，请稍后重试。";
-  }
-  settingsPaintAutoScan();
-}
-async function settingsSaveAutoScan() {
-  const current = SETTINGS.autoscan;
-  if (!current || SETTINGS.busy.has("autoscan") || !settingsRequireAdmin()) return;
-  const enabled = $("#settings-autoscan-enabled"), minutes = $("#settings-autoscan-interval");
-  const interval = Number(minutes?.value);
-  if (!Number.isInteger(interval) || interval < AUTO_SCAN_MIN || interval > AUTO_SCAN_MAX) {
-    settingsError("settings-autoscan-error", settingsT("扫描间隔须为 {min} 至 {max} 分钟的整数。", { min: settingsNumber(AUTO_SCAN_MIN), max: settingsNumber(AUTO_SCAN_MAX) }));
-    minutes?.focus();
-    return;
-  }
-  settingsError("settings-autoscan-error", "");
-  SETTINGS.busy.add("autoscan"); settingsApplyAccess();
-  try {
-    const next = settingsAutoScanState(await api("PATCH", "/settings/autoscan", { enabled: Boolean(enabled?.checked), interval_minutes: interval }));
-    if (!next) throw new Error("unexpected autoscan response");
-    SETTINGS.autoscan = next;
-    settingsToast(next.enabled ? "自动增量扫描设置已保存，调度立即按新间隔计时。" : "自动增量扫描已关闭，正在进行的定时扫描也会停止。", "ok");
-  } catch (e) { await settingsFailure(e, "settings-autoscan-error"); }
-  finally { SETTINGS.busy.delete("autoscan"); settingsPaintAutoScan(); }
-}
-async function settingsResetAutoScan() {
-  if (!SETTINGS.autoscan || SETTINGS.busy.has("autoscan") || !settingsRequireAdmin()) return;
-  settingsError("settings-autoscan-error", "");
-  SETTINGS.busy.add("autoscan"); settingsApplyAccess();
-  try {
-    const next = settingsAutoScanState(await api("PATCH", "/settings/autoscan", { reset: true }));
-    if (!next) throw new Error("unexpected autoscan response");
-    SETTINGS.autoscan = next;
-    settingsToast("已恢复服务端启动配置的扫描设置。", "ok");
-  } catch (e) { await settingsFailure(e, "settings-autoscan-error"); }
-  finally { SETTINGS.busy.delete("autoscan"); settingsPaintAutoScan(); }
 }
 function settingsAbsolutePath(path) { return /^(?:\/(?!\/)|[a-z]:[\\/]|\\\\[^\\]+\\[^\\]+)/i.test(path); }
 async function settingsLocalAdd() {
@@ -1002,7 +939,6 @@ function settingsLanguageChanged() {
       const countNote = $("#settings-count-note");
       old.replaceChildren(...fresh.childNodes);
       settingsPaintSources();
-      settingsPaintAutoScan();
       if (editor) settingsEditMount(editor, true);
       if (countNote) $("#settings-count-note")?.replaceWith(countNote);
     } else if (id === "about") {
@@ -1035,8 +971,6 @@ Object.assign(ACT, {
   "settings-mount-edit-cancel": () => settingsCloseEditor(),
   "settings-mount-save": ds => settingsSaveMount(ds.id),
   "settings-mount-scan-save": ds => settingsSaveMountScan(ds.id),
-  "settings-autoscan-save": () => settingsSaveAutoScan(),
-  "settings-autoscan-reset": () => settingsResetAutoScan(),
   "settings-backup": () => settingsBackup(),
   "settings-restore": () => settingsRestore(),
   "settings-cleanup": ds => settingsCleanup(ds.kind),

@@ -2,7 +2,6 @@ package library
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -209,7 +208,7 @@ func TestAutoScanLoopRunsAndStopsOnCancel(t *testing.T) {
 	}
 }
 
-func TestAutoScanLoopParksWhileDisabledAndResumesWithoutRestart(t *testing.T) {
+func TestAutoScanLoopParksWhileTheKillSwitchIsOffAndResumesWithoutRestart(t *testing.T) {
 	s, _ := newService(t, &fakeRunner{}, t.TempDir())
 	dir := t.TempDir()
 	m := addMountedLocalSource(t, s, dir)
@@ -227,101 +226,94 @@ func TestAutoScanLoopParksWhileDisabledAndResumesWithoutRestart(t *testing.T) {
 	if len(sourceTracksByPath(t, s, m.ID)) != 0 {
 		t.Fatal("disabled auto scan indexed anyway")
 	}
-	// Turning it on in the settings page wakes the parked loop: no restart, and no
-	// waiting for a StartDelay that only belongs to boot.
-	if _, err := s.UpdateAutoScan(autoScanBool(true), nil); err != nil {
+	// The kill switch parks the loop rather than ending it. Turning the environment back
+	// on and saving any source wakes it, and the parked loop then re-reads the startup
+	// configuration: no restart, and no waiting for a StartDelay that only belongs to
+	// boot.
+	s.SetAutoScanDefaults(AutoScanOptions{Enabled: true, Interval: 10 * time.Millisecond,
+		DriftDelay: time.Millisecond, StartDelay: time.Millisecond})
+	if _, err := s.UpdateMount(m.ID, AddMountRequest{Kind: "local", ScanIntervalMin: autoScanInt(1)}); err != nil {
 		t.Fatal(err)
 	}
 	if !waitForTrack(t, s, m.ID, "dropped.wav", 5*time.Second) {
-		t.Fatal("enabling the stored setting did not start scanning")
+		t.Fatal("waking a parked loop did not start scanning")
 	}
 }
 
-func TestAutoScanDisableAbortsTheRunningPass(t *testing.T) {
+func TestAutoScanSourceSwitchOffAbortsItsOwnWalk(t *testing.T) {
 	s, _ := newService(t, &fakeRunner{}, t.TempDir())
 	dir := t.TempDir()
-	buildWAV(t, filepath.Join(dir, "a.wav"))
-	addMountedLocalSource(t, s, dir)
+	other := t.TempDir()
+	walking := addMountedLocalSource(t, s, dir)
+	bystander := addMountedLocalSource(t, s, other)
 	var aborted int32
 	s.setAutoScanAbort(func() { atomic.AddInt32(&aborted, 1) })
-	if _, err := s.UpdateAutoScan(autoScanBool(false), nil); err != nil {
+	// The scheduler is walking this very source when its row is switched off.
+	if !s.MarkScanStarted(walking.ID) {
+		t.Fatal("could not claim the scan slot")
+	}
+	if _, err := s.UpdateMount(walking.ID, AddMountRequest{Kind: "local", AutoScan: autoScanInt(AutoScanOff)}); err != nil {
 		t.Fatal(err)
 	}
 	if atomic.LoadInt32(&aborted) != 1 {
-		t.Fatalf("turning the scan off did not stop the in-flight pass: %d", aborted)
+		t.Fatalf("switching the walked source off did not stop it: %d", aborted)
 	}
-	// Turning it back on must not abort anything: no pass is registered.
-	s.UpdateAutoScan(autoScanBool(true), nil)
+	// Turning a different source off cannot interrupt a walk that has nothing to do with
+	// it, and switching one back on never aborts anything.
+	if _, err := s.UpdateMount(bystander.ID, AddMountRequest{Kind: "local", AutoScan: autoScanInt(AutoScanOff)}); err != nil {
+		t.Fatal(err)
+	}
+	s.progUpdate(func(p *ScanProgress) { p.Running = false })
+	if _, err := s.UpdateMount(walking.ID, AddMountRequest{Kind: "local", AutoScan: autoScanInt(AutoScanOn)}); err != nil {
+		t.Fatal(err)
+	}
 	if atomic.LoadInt32(&aborted) != 1 {
-		t.Fatalf("enabling the scan called a stale abort: %d", aborted)
+		t.Fatalf("an unrelated switch or an enable called a stale abort: %d", aborted)
 	}
 }
 
-func TestAutoScanSettingsPrecedenceAndPersistence(t *testing.T) {
+// TestAutoScanLegacyGlobalRowIsCompatibilityOnly pins what is left of the removed global
+// card: the stored row is still readable, and it decides nothing any more.
+func TestAutoScanLegacyGlobalRowIsCompatibilityOnly(t *testing.T) {
 	s, st := newService(t, &fakeRunner{}, t.TempDir())
 	s.SetAutoScanDefaults(AutoScanOptions{Enabled: true, Interval: 20 * time.Minute})
 	if got, err := s.GetAutoScan(); err != nil || got != (AutoScanState{Enabled: true, IntervalMinutes: 20, Source: "config"}) {
-		t.Fatalf("unset settings must follow the environment: %+v %v", got, err)
+		t.Fatalf("unset row must report the environment: %+v %v", got, err)
 	}
-	// Saving only the interval leaves the switch following the environment.
-	got, err := s.UpdateAutoScan(nil, autoScanInt(45))
-	if err != nil || got != (AutoScanState{Enabled: true, IntervalMinutes: 45, Source: "settings"}) {
-		t.Fatalf("interval save: %+v %v", got, err)
-	}
-	var stored string
-	if err := st.DB.QueryRow(`SELECT value FROM server_state WHERE key='library.autoscan.v1'`).Scan(&stored); err != nil {
+	if _, err := st.DB.Exec(`INSERT INTO server_state(key,value) VALUES('library.autoscan.v1','{"enabled":false,"interval_minutes":45}')`); err != nil {
 		t.Fatal(err)
 	}
-	if stored != `{"interval_minutes":45}` {
-		t.Fatalf("only the edited field must persist: %s", stored)
+	if got, err := s.GetAutoScan(); err != nil || got != (AutoScanState{Enabled: false, IntervalMinutes: 45, Source: "settings"}) {
+		t.Fatalf("stored row not reported: %+v %v", got, err)
 	}
-	// A field nobody edited keeps following the environment; the saved one does not.
-	s.SetAutoScanDefaults(AutoScanOptions{Enabled: false, Interval: 120 * time.Minute})
-	if got, err := s.GetAutoScan(); err != nil || got.Enabled || got.IntervalMinutes != 45 || got.Source != "settings" {
-		t.Fatalf("saved interval followed the environment: %+v %v", got, err)
+	// The scheduler measures sources against the startup configuration, so a leftover
+	// "off" row cannot idle the library and a leftover interval cannot restyle it.
+	if opts := s.ResolveAutoScan(); !opts.Enabled || opts.Interval != 20*time.Minute {
+		t.Fatalf("legacy row still shapes the schedule: %+v", opts)
 	}
-	// A service built from the same database (a restart) reads the stored field back.
+	// A service built from the same database (a restart) reads the stored row back.
 	other := New(st, mount.NewManager(&fakeRunner{}, t.TempDir()), t.TempDir(), "")
-	other.SetAutoScanDefaults(AutoScanOptions{Enabled: false, Interval: 120 * time.Minute})
-	if got, err := other.GetAutoScan(); err != nil || got.Enabled || got.IntervalMinutes != 45 || got.Source != "settings" {
-		t.Fatalf("stored setting lost across a restart: %+v %v", got, err)
-	}
-	// Switching off persists beside the interval; both then come from the console.
-	if got, err := s.UpdateAutoScan(autoScanBool(false), nil); err != nil || got != (AutoScanState{Enabled: false, IntervalMinutes: 45, Source: "settings"}) {
-		t.Fatalf("switch save: %+v %v", got, err)
-	}
-	// Invalid intervals are rejected without touching what is stored.
-	for _, minutes := range []int{0, -1, MaxAutoScanMinutes + 1, 1 << 30} {
-		if _, err := s.UpdateAutoScan(autoScanBool(true), &minutes); !errors.Is(err, ErrAutoScanInterval) {
-			t.Fatalf("interval %d accepted: %v", minutes, err)
-		}
-	}
-	if _, err := s.UpdateAutoScan(nil, nil); err == nil {
-		t.Fatal("an empty update was accepted")
-	}
-	if got, err := s.GetAutoScan(); err != nil || got.Enabled || got.IntervalMinutes != 45 || got.Source != "settings" {
-		t.Fatalf("rejected update changed the stored setting: %+v %v", got, err)
-	}
-	// Turning the switch back on is possible without re-saving the interval, and a
-	// stored switch keeps beating the environment afterwards.
-	if got, err := s.UpdateAutoScan(autoScanBool(true), nil); err != nil || !got.Enabled || got.IntervalMinutes != 45 {
-		t.Fatalf("switch restore: %+v %v", got, err)
+	other.SetAutoScanDefaults(AutoScanOptions{Enabled: true, Interval: 120 * time.Minute})
+	if got, err := other.GetAutoScan(); err != nil || got != (AutoScanState{Enabled: false, IntervalMinutes: 45, Source: "settings"}) {
+		t.Fatalf("stored row lost across a restart: %+v %v", got, err)
 	}
 	// A corrupt row must not silently fall back to the environment.
 	if _, err := st.DB.Exec(`UPDATE server_state SET value='{"enabled":"yes"}' WHERE key='library.autoscan.v1'`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.GetAutoScan(); err == nil {
-		t.Fatal("corrupt stored setting was accepted")
+		t.Fatal("corrupt stored row was accepted")
 	}
 }
 
-func TestAutoScanSavedIntervalTakesEffectWithoutRestart(t *testing.T) {
+// TestAutoScanSourceIntervalTakesEffectWithoutRestart checks that editing one source's own
+// interval re-times the running loop instead of leaving it on the interval it started with.
+func TestAutoScanSourceIntervalTakesEffectWithoutRestart(t *testing.T) {
 	s, _ := newService(t, &fakeRunner{}, t.TempDir())
 	dir := t.TempDir()
 	m := addMountedLocalSource(t, s, dir)
-	// The environment starts the scheduler on a fast cycle; the operator then saves
-	// a calm one, and the loop must stop re-walking the source immediately.
+	// The environment starts the scheduler on a fast cycle; the source then asks for a
+	// calm one, and the loop must stop re-walking it immediately.
 	s.SetAutoScanDefaults(AutoScanOptions{Enabled: true, Interval: 10 * time.Millisecond,
 		DriftDelay: time.Millisecond, StartDelay: time.Millisecond})
 	ctx, cancel := context.WithCancel(context.Background())
@@ -331,7 +323,7 @@ func TestAutoScanSavedIntervalTakesEffectWithoutRestart(t *testing.T) {
 	if !waitForTrack(t, s, m.ID, "first.wav", 5*time.Second) {
 		t.Fatal("the startup interval never scanned")
 	}
-	if _, err := s.UpdateAutoScan(nil, autoScanInt(60)); err != nil {
+	if _, err := s.UpdateMount(m.ID, AddMountRequest{Kind: "local", AutoScan: autoScanInt(AutoScanOn), ScanIntervalMin: autoScanInt(60)}); err != nil {
 		t.Fatal(err)
 	}
 	buildWAV(t, filepath.Join(dir, "second.wav"))
@@ -339,19 +331,21 @@ func TestAutoScanSavedIntervalTakesEffectWithoutRestart(t *testing.T) {
 	if _, ok := sourceTracksByPath(t, s, m.ID)["second.wav"]; ok {
 		t.Fatal("the loop kept scanning on the old interval after the save")
 	}
-	// Handing the value back to the process configuration re-arms the fast cycle, and
-	// the file that arrived during the calm window is indexed without a restart. The
-	// reported minutes are rounded up, so a sub-minute test cycle reads back as 1.
-	if got, err := s.ResetAutoScan(); err != nil || got != (AutoScanState{Enabled: true, IntervalMinutes: 1, Source: "config"}) {
-		t.Fatalf("reset: %+v %v", got, err)
+	// Handing the interval back to the startup default (a stored 0) re-arms the fast
+	// cycle, and the file that arrived during the calm window is indexed without a
+	// restart. In production that default is 30 minutes unless the environment changed it.
+	if _, err := s.UpdateMount(m.ID, AddMountRequest{Kind: "local", AutoScan: autoScanInt(AutoScanOn), ScanIntervalMin: autoScanInt(AutoScanFollowInterval)}); err != nil {
+		t.Fatal(err)
 	}
 	if !waitForTrack(t, s, m.ID, "second.wav", 5*time.Second) {
-		t.Fatal("reset did not return the running loop to the startup configuration")
+		t.Fatal("a saved source interval did not reach the running loop")
 	}
 }
 
-func TestAutoScanSaveWakesTheWaitingLoop(t *testing.T) {
+func TestAutoScanSourceSaveWakesTheWaitingLoop(t *testing.T) {
 	s, _ := newService(t, &fakeRunner{}, t.TempDir())
+	dir := t.TempDir()
+	m := addMountedLocalSource(t, s, dir)
 	s.SetAutoScanDefaults(AutoScanOptions{Enabled: true, Interval: time.Hour})
 	wake := s.autoScanNotifier()
 	// Recording the startup configuration is not a reason to scan right now: the
@@ -359,31 +353,33 @@ func TestAutoScanSaveWakesTheWaitingLoop(t *testing.T) {
 	if len(wake) != 0 {
 		t.Fatalf("SetAutoScanDefaults queued %d wakes", len(wake))
 	}
-	if _, err := s.UpdateAutoScan(nil, autoScanInt(45)); err != nil {
+	if _, err := s.UpdateMount(m.ID, AddMountRequest{Kind: "local", ScanIntervalMin: autoScanInt(45)}); err != nil {
 		t.Fatal(err)
 	}
 	if len(wake) != 1 {
 		t.Fatalf("a saved interval did not interrupt the wait: %d", len(wake))
 	}
 	<-wake
-	// Turning the scan off must wake the loop as well, otherwise the parked state is
-	// only reached after the whole old interval has elapsed.
-	if _, err := s.UpdateAutoScan(autoScanBool(false), nil); err != nil {
+	// A save that changes neither scan field is not a schedule edit, so it must not
+	// trigger a walk: renaming a source is not "rescan the library now".
+	if _, err := s.UpdateMount(m.ID, AddMountRequest{Kind: "local", Share: "renamed"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(wake) != 0 {
+		t.Fatalf("an edit that touched no scan field queued %d wakes", len(wake))
+	}
+	// Turning the source off wakes the loop too, otherwise the parked state is only
+	// reached after the whole old interval has elapsed.
+	if _, err := s.UpdateMount(m.ID, AddMountRequest{Kind: "local", AutoScan: autoScanInt(AutoScanOff)}); err != nil {
 		t.Fatal(err)
 	}
 	if len(wake) != 1 {
-		t.Fatalf("disabling the scan did not wake the loop: %d", len(wake))
+		t.Fatalf("switching a source off did not wake the loop: %d", len(wake))
 	}
 	<-wake
-	if _, err := s.ResetAutoScan(); err != nil {
-		t.Fatal(err)
-	}
-	if len(wake) != 1 {
-		t.Fatalf("reset did not wake the loop: %d", len(wake))
-	}
 	// A wake never stacks: the loop is either already due or about to be woken once.
-	for range 3 {
-		if _, err := s.UpdateAutoScan(autoScanBool(true), autoScanInt(1)); err != nil {
+	for _, minutes := range []int{5, 10, 15} {
+		if _, err := s.UpdateMount(m.ID, AddMountRequest{Kind: "local", ScanIntervalMin: autoScanInt(minutes)}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -484,13 +480,11 @@ func waitForTrack(t *testing.T, s *Service, id, rel string, within time.Duration
 	return ok
 }
 
-func autoScanBool(v bool) *bool { return &v }
-
 func autoScanInt(v int) *int { return &v }
 
 func TestAutoScanForResolvesPerSourceSettings(t *testing.T) {
 	on := AutoScanOptions{Enabled: true, Interval: 30 * time.Minute}.normalized()
-	masterOff := AutoScanOptions{Enabled: false, Interval: 30 * time.Minute}.normalized()
+	killOff := AutoScanOptions{Enabled: false, Interval: 30 * time.Minute}.normalized()
 	for _, c := range []struct {
 		name       string
 		mount      Mount
@@ -498,17 +492,131 @@ func TestAutoScanForResolvesPerSourceSettings(t *testing.T) {
 		wantRun    bool
 		wantMinute time.Duration
 	}{
-		{"follow takes the global pair", Mount{AutoScan: AutoScanFollow}, on, true, 30 * time.Minute},
-		{"source off beats a running master", Mount{AutoScan: AutoScanOff, ScanIntervalMin: 5}, on, false, 5 * time.Minute},
-		{"source on still needs the master", Mount{AutoScan: AutoScanOn}, masterOff, false, 30 * time.Minute},
-		{"source interval wins over the global one", Mount{AutoScan: AutoScanOn, ScanIntervalMin: 5}, on, true, 5 * time.Minute},
-		{"stored zero means global", Mount{AutoScan: AutoScanFollow, ScanIntervalMin: AutoScanFollowInterval}, on, true, 30 * time.Minute},
-		{"a stray stored value follows", Mount{AutoScan: 42}, on, true, 30 * time.Minute},
+		{"legacy follow reads as scheduled", Mount{AutoScan: AutoScanFollow}, on, true, 30 * time.Minute},
+		{"source off is never walked", Mount{AutoScan: AutoScanOff, ScanIntervalMin: 5}, on, false, 5 * time.Minute},
+		{"source on needs no global enable", Mount{AutoScan: AutoScanOn}, on, true, 30 * time.Minute},
+		{"the startup kill switch still closes everything", Mount{AutoScan: AutoScanOn}, killOff, false, 30 * time.Minute},
+		{"source interval wins over the startup default", Mount{AutoScan: AutoScanOn, ScanIntervalMin: 5}, on, true, 5 * time.Minute},
+		{"stored zero means the startup default", Mount{AutoScan: AutoScanOn, ScanIntervalMin: AutoScanFollowInterval}, on, true, 30 * time.Minute},
+		{"a stray stored value falls back to the default", Mount{AutoScan: 42, ScanIntervalMin: MaxAutoScanMinutes + 5}, on, true, 30 * time.Minute},
+		{"an unset startup interval still means 30 minutes", Mount{AutoScan: AutoScanOn}, AutoScanOptions{Enabled: true}, true, 30 * time.Minute},
 	} {
 		run, interval := autoScanFor(c.mount, c.opts)
 		if run != c.wantRun || interval != c.wantMinute {
 			t.Fatalf("%s: got %v %v, want %v %v", c.name, run, interval, c.wantRun, c.wantMinute)
 		}
+	}
+}
+
+// TestAutoScanNewSourceIsScheduledOnTheDefaultInterval pins the console's contract: adding
+// a source without saying anything about scanning puts it in the schedule, because the
+// per-source row is now the only place that setting exists.
+func TestAutoScanNewSourceIsScheduledOnTheDefaultInterval(t *testing.T) {
+	s, _ := newService(t, &fakeRunner{}, t.TempDir())
+	dir := t.TempDir()
+	buildWAV(t, filepath.Join(dir, "a.wav"))
+	m, err := s.AddMount(AddMountRequest{Kind: "local", Path: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.AutoScan != AutoScanOn || m.ScanIntervalMin != AutoScanFollowInterval {
+		t.Fatalf("new source not scheduled by default: %+v", m)
+	}
+	if _, err := s.Mount(context.Background(), m.ID); err != nil {
+		t.Fatal(err)
+	}
+	// The stored zero resolves to the startup default rather than to "never".
+	run, interval := autoScanFor(m, DefaultAutoScanOptions())
+	if !run || interval != defaultAutoScanInterval {
+		t.Fatalf("new source resolves to %v %v, want true %v", run, interval, defaultAutoScanInterval)
+	}
+	if newAutoScanner(s, DefaultAutoScanOptions()).pass(context.Background()) {
+		t.Fatal("clean pass must not request a retry")
+	}
+	if got := mountScanResult(t, s, m.ID); got != (ScanResult{Count: 1, Added: 1}) {
+		t.Fatalf("a source added with no schedule words was not scanned: %+v", got)
+	}
+}
+
+// TestMigrateAutoScanDefaultsConvertsLegacyRows covers the one-time boot conversion: a
+// source that used to follow the global card ends up stating what that card enforced, and
+// nothing that has already been converted moves again.
+func TestMigrateAutoScanDefaultsConvertsLegacyRows(t *testing.T) {
+	s, st := newService(t, &fakeRunner{}, t.TempDir())
+	legacy := func(t *testing.T, id string, auto, minutes int) {
+		t.Helper()
+		if _, err := s.db.Exec(`UPDATE mounts SET auto_scan=?,scan_interval_min=? WHERE id=?`, auto, minutes, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	storeLegacy := func(t *testing.T, value string) {
+		t.Helper()
+		if _, err := st.DB.Exec(`INSERT INTO server_state(key,value) VALUES('library.autoscan.v1',?)
+			ON CONFLICT(key) DO UPDATE SET value=excluded.value`, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func(t *testing.T, id string) (int, int) {
+		t.Helper()
+		m, err := s.GetMount(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m.AutoScan, m.ScanIntervalMin
+	}
+	plain := addMountedLocalSource(t, s, t.TempDir())
+	eager := addMountedLocalSource(t, s, t.TempDir())
+	legacy(t, plain.ID, AutoScanFollow, AutoScanFollowInterval)
+	legacy(t, eager.ID, AutoScanFollow, 60)
+	s.SetAutoScanDefaults(AutoScanOptions{Enabled: true, Interval: 30 * time.Minute})
+	if changed, err := s.MigrateAutoScanDefaults(); err != nil || changed != 2 {
+		t.Fatalf("migration of two legacy rows: %d %v", changed, err)
+	}
+	// The switch becomes explicit; a source that had asked for an hour keeps it, and the
+	// one that had not keeps the stored zero that stands for the startup default.
+	if auto, minutes := read(t, plain.ID); auto != AutoScanOn || minutes != AutoScanFollowInterval {
+		t.Fatalf("legacy row with no interval: %d/%d", auto, minutes)
+	}
+	if auto, minutes := read(t, eager.ID); auto != AutoScanOn || minutes != 60 {
+		t.Fatalf("legacy row with its own interval: %d/%d", auto, minutes)
+	}
+	if run, interval := autoScanFor(Mount{ID: eager.ID, AutoScan: AutoScanOn, ScanIntervalMin: 60}, s.ResolveAutoScan()); !run || interval != time.Hour {
+		t.Fatalf("converted row does not scan on its own interval: %v %v", run, interval)
+	}
+	// Idempotent: a second boot converts nothing, so the log stays quiet.
+	if changed, err := s.MigrateAutoScanDefaults(); err != nil || changed != 0 {
+		t.Fatalf("second migration run changed %d rows: %v", changed, err)
+	}
+	// A global card that was switched off means those sources were not being walked, so
+	// the conversion must not start scanning a library the operator had closed.
+	off := addMountedLocalSource(t, s, t.TempDir())
+	legacy(t, off.ID, AutoScanFollow, AutoScanFollowInterval)
+	storeLegacy(t, `{"enabled":false}`)
+	if changed, err := s.MigrateAutoScanDefaults(); err != nil || changed != 1 {
+		t.Fatalf("conversion of a row under a closed global switch: %d %v", changed, err)
+	}
+	if auto, minutes := read(t, off.ID); auto != AutoScanOff || minutes != AutoScanFollowInterval {
+		t.Fatalf("row converted to scanning although the global switch was off: %d/%d", auto, minutes)
+	}
+	// Values the console could never have stored are normalised rather than left as noise.
+	stray := addMountedLocalSource(t, s, t.TempDir())
+	legacy(t, stray.ID, 7, MaxAutoScanMinutes+5)
+	if changed, err := s.MigrateAutoScanDefaults(); err != nil || changed != 1 {
+		t.Fatalf("conversion of an out-of-range row: %d %v", changed, err)
+	}
+	if auto, minutes := read(t, stray.ID); auto != AutoScanOff || minutes != AutoScanFollowInterval {
+		t.Fatalf("out-of-range row: %d/%d", auto, minutes)
+	}
+	// A corrupt legacy row cannot decide anything: the environment default, which is on,
+	// is what the rows are converted to, and the boot is not blocked by the failure.
+	corrupt := addMountedLocalSource(t, s, t.TempDir())
+	legacy(t, corrupt.ID, AutoScanFollow, -3)
+	storeLegacy(t, `{"enabled":"yes"}`)
+	if changed, err := s.MigrateAutoScanDefaults(); err != nil || changed != 1 {
+		t.Fatalf("conversion under a corrupt legacy row: %d %v", changed, err)
+	}
+	if auto, minutes := read(t, corrupt.ID); auto != AutoScanOn || minutes != AutoScanFollowInterval {
+		t.Fatalf("corrupt legacy row changed the conversion: %d/%d", auto, minutes)
 	}
 }
 
@@ -537,7 +645,7 @@ func TestAutoScanSourceSwitchKeepsItsSourceOutOfTheWalk(t *testing.T) {
 		t.Fatal("pending retry survived switching the source off")
 	}
 	// The same source is picked up again the moment it is allowed to be.
-	if _, err := s.UpdateMount(m.ID, AddMountRequest{Kind: "local", AutoScan: autoScanInt(AutoScanFollow)}); err != nil {
+	if _, err := s.UpdateMount(m.ID, AddMountRequest{Kind: "local", AutoScan: autoScanInt(AutoScanOn)}); err != nil {
 		t.Fatal(err)
 	}
 	if scanner.pass(context.Background()) {
@@ -556,18 +664,19 @@ func TestAutoScanMasterSwitchClosesEvenAnEagerSource(t *testing.T) {
 	if _, err := s.UpdateMount(m.ID, AddMountRequest{Kind: "local", AutoScan: autoScanInt(AutoScanOn), ScanIntervalMin: autoScanInt(1)}); err != nil {
 		t.Fatal(err)
 	}
-	// The global card is a master switch, not merely a default: a source that asked
-	// to be scanned every minute is still walked by nothing while it is off.
+	// The startup configuration is a kill switch, not merely a default: a source that
+	// asked to be scanned every minute is still walked by nothing while it is off, which
+	// is what keeps scripts/e2e-server.sh and an isolated verification instance quiet.
 	scanner := newAutoScanner(s, AutoScanOptions{Enabled: false, Interval: time.Nanosecond})
 	if scanner.pass(context.Background()) {
-		t.Fatal("a closed master switch must not request a retry")
+		t.Fatal("a closed kill switch must not request a retry")
 	}
 	if got := mountScanResult(t, s, m.ID); got != (ScanResult{}) {
-		t.Fatalf("source scanned against the closed master switch: %+v", got)
+		t.Fatalf("source scanned against the closed kill switch: %+v", got)
 	}
 }
 
-func TestAutoScanSourceIntervalOverridesTheGlobalOne(t *testing.T) {
+func TestAutoScanSourceIntervalBeatsTheStartupDefault(t *testing.T) {
 	s, _ := newService(t, &fakeRunner{}, t.TempDir())
 	dir := t.TempDir()
 	buildWAV(t, filepath.Join(dir, "a.wav"))
@@ -588,7 +697,7 @@ func TestAutoScanSourceIntervalOverridesTheGlobalOne(t *testing.T) {
 	if got := mountScanResult(t, s, m.ID); got != (ScanResult{Count: 1, Added: 1}) {
 		t.Fatalf("source asked for an hour but was rescanned: %+v", got)
 	}
-	// A source that follows the global interval is walked on every tick instead.
+	// A source that stored no interval of its own is walked on the startup rhythm instead.
 	if _, err := s.UpdateMount(m.ID, AddMountRequest{Kind: "local", ScanIntervalMin: autoScanInt(AutoScanFollowInterval)}); err != nil {
 		t.Fatal(err)
 	}
@@ -596,7 +705,7 @@ func TestAutoScanSourceIntervalOverridesTheGlobalOne(t *testing.T) {
 		t.Fatal("clean pass must not request a retry")
 	}
 	if got := mountScanResult(t, s, m.ID); got != (ScanResult{Count: 2, Added: 1, Unchanged: 1}) {
-		t.Fatalf("global interval not restored for the source: %+v", got)
+		t.Fatalf("startup default not restored for the source: %+v", got)
 	}
 }
 
@@ -640,7 +749,7 @@ func TestAutoScanNextDelayWaitsForTheShortestScheduledSource(t *testing.T) {
 	if got := scanner.nextDelay(); got != time.Hour {
 		t.Fatalf("an unmounted source must not set the rhythm: %v", got)
 	}
-	if slow.AutoScan != AutoScanFollow || closed.AutoScan != AutoScanOff {
+	if slow.AutoScan != AutoScanOn || closed.AutoScan != AutoScanOff {
 		t.Fatalf("fixture drift: %+v %+v", slow, closed)
 	}
 }

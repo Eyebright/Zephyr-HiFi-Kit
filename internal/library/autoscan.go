@@ -57,13 +57,14 @@ func (o AutoScanOptions) normalized() AutoScanOptions {
 	return o
 }
 
-// The settings page edits two of these four values, and both of those two are a
-// global default plus a master switch: Interval is what a source follows when it
-// carries no interval of its own (and the ceiling on how often the loop looks),
-// while Enabled off keeps every source out of the schedule no matter what it asks
-// for. The other two belong to the process configuration. IntervalMinutes is
-// clamped so a pass cannot be scheduled so tightly that the walk never finishes
-// between runs. Per-source overrides live on the mount row (Mount.AutoScan and
+// The music folder page now edits one source at a time, so the only global value
+// left is the process configuration: Enabled is a kill switch (HIFIHUB_AUTO_SCAN
+// off keeps every source out of the schedule) and Interval is the default a source
+// falls back to when it carries no interval of its own. The old settings card
+// stored an override in server_state; it is read only to report the legacy value
+// and to convert the sources that used to follow it. IntervalMinutes is clamped so
+// a pass cannot be scheduled so tightly that the walk never finishes between runs.
+// Per-source settings live on the mount row (Mount.AutoScan and
 // Mount.ScanIntervalMin) and are resolved by autoScanFor.
 const (
 	autoScanSettingsKey = "library.autoscan.v1"
@@ -73,7 +74,7 @@ const (
 	autoscanSourceSaved = "settings"
 )
 
-// autoScanSource names where the effective values came from.
+// autoScanSource names where the legacy global values came from.
 func autoScanSource(over AutoScanOverride) string {
 	if over.Enabled == nil && over.IntervalMinutes == nil {
 		return autoscanSourceEnv
@@ -83,31 +84,30 @@ func autoScanSource(over AutoScanOverride) string {
 
 var ErrAutoScanInterval = fmt.Errorf("扫描间隔须为 %d 至 %d 分钟", MinAutoScanMinutes, MaxAutoScanMinutes)
 
-// ErrAutoScanRequired rejects a save that would change nothing, so the console
-// never reports success for a request it should not have sent.
-var ErrAutoScanRequired = errors.New("需要 enabled、interval_minutes 或 reset")
-
-// Per-source scan overrides live on the mount row so one NAS can be left out of
-// the schedule, or scanned on its own rhythm, without touching the global card.
-// Each field carries its own "not said" value: -1 for the switch, 0 for the
-// interval, which is why neither can be stored as a plain zero.
+// Per-source scan settings live on the mount row so one NAS can be left out of
+// the schedule, or scanned on its own rhythm. Each field carries its own "not
+// said" value: -1 for the switch, 0 for the interval, which is why neither can be
+// stored as a plain zero. Both are legacy-tolerant: the console only ever writes
+// 0 or 1, and an interval of 0 stands for the startup default.
 const (
-	// AutoScanFollow lets the global card decide for this source.
+	// AutoScanFollow is the stored value from before the per-source row existed.
+	// It reads as "on" — the startup kill switch still applies — and
+	// MigrateAutoScanDefaults converts the row away from it at boot.
 	AutoScanFollow = -1
-	// AutoScanOff keeps this source out of the schedule even while the global
-	// switch is on. It only affects the schedule: a manual 更新扫描 still works.
+	// AutoScanOff keeps this source out of the schedule. It only affects the
+	// schedule: a manual 更新扫描 still works.
 	AutoScanOff = 0
-	// AutoScanOn states the operator's intent explicitly. Behaviour matches
-	// AutoScanFollow today, because the global switch is a master rather than a
-	// default: neither value scans while it is off.
+	// AutoScanOn puts this source in the schedule on its own interval.
 	AutoScanOn = 1
-	// AutoScanFollowInterval is the stored scan_interval_min meaning "global".
+	// AutoScanFollowInterval is the stored scan_interval_min meaning "use the
+	// startup default", which is 30 minutes unless the environment changed it.
 	AutoScanFollowInterval = 0
 )
 
-// ErrAutoScanFlag rejects anything outside the three documented values so a
-// typo cannot store a source that silently never scans.
-var ErrAutoScanFlag = errors.New("自动扫描开关须为 -1（跟随全局）、0（关闭）或 1（启用）")
+// ErrAutoScanFlag rejects anything outside the documented values so a typo cannot
+// store a source that silently never scans. -1 is still accepted because rows
+// written before the per-source row existed carry it.
+var ErrAutoScanFlag = errors.New("自动扫描开关须为 0（关闭）或 1（启用），-1 为旧数据兼容值")
 
 // validateAutoScanFlag is the stored-value gate for mounts.auto_scan.
 func validateAutoScanFlag(v int) error {
@@ -119,7 +119,7 @@ func validateAutoScanFlag(v int) error {
 }
 
 // validateAutoScanStoredInterval accepts the per-source interval, where 0 means
-// "follow the global interval" and anything else obeys the same bounds the
+// "use the startup default" and anything else obeys the same bounds the
 // settings page uses.
 func validateAutoScanStoredInterval(minutes int) error {
 	if minutes == AutoScanFollowInterval {
@@ -128,42 +128,43 @@ func validateAutoScanStoredInterval(minutes int) error {
 	return validateAutoScanMinutes(minutes)
 }
 
-// autoScanFor resolves what one source actually does under the current global
-// configuration. A source the operator turned off is never walked, and a source
-// turned on still needs the global switch, so the master stays a master.
-// DriftDelay and StartDelay are deliberately not per source: they pace the loop
-// and the boot, not a directory.
-func autoScanFor(m Mount, o AutoScanOptions) (bool, time.Duration) {
-	enabled := o.Enabled
-	if m.AutoScan == AutoScanOff {
-		enabled = false
-	}
+// autoScanFor resolves what one source actually does. The source's own switch
+// decides whether it is scheduled, with the process kill switch on top of it, so a
+// source the operator turned off is never walked and one turned on walks even
+// though no global card is left to enable it. An interval of 0, or a value the
+// console could never have stored, falls back to the startup default. DriftDelay
+// and StartDelay are deliberately not per source: they pace the loop and the boot,
+// not a directory.
+func autoScanFor(m Mount, in AutoScanOptions) (bool, time.Duration) {
+	o := in.normalized()
+	enabled := o.Enabled && m.AutoScan != AutoScanOff
 	if m.AutoScan != AutoScanOff && m.AutoScan != AutoScanOn && m.AutoScan != AutoScanFollow {
-		// An out-of-range stored value (a hand-edited row) follows the global
-		// switch rather than disabling a library nobody asked to disable.
-		slog.Warn("音乐源自动扫描取值无效，按跟随全局处理", "mount", m.ID, "auto_scan", m.AutoScan)
+		// An out-of-range stored value (a hand-edited row) stays scheduled rather
+		// than disabling a library nobody asked to disable.
+		slog.Warn("音乐源自动扫描取值无效，按启用处理", "mount", m.ID, "auto_scan", m.AutoScan)
 	}
 	interval := o.Interval
-	if m.ScanIntervalMin > AutoScanFollowInterval {
+	if m.ScanIntervalMin >= MinAutoScanMinutes && m.ScanIntervalMin <= MaxAutoScanMinutes {
 		interval = minutesToInterval(m.ScanIntervalMin)
 	}
 	return enabled, interval
 }
 
-// AutoScanOverride is what the settings page has actually stored. A nil field
-// keeps following the server's startup configuration, so raising
-// HIFIHUB_AUTO_SCAN_INTERVAL still takes effect until somebody edits that value
-// in the console.
+// AutoScanOverride is what the removed global card used to store in server_state.
+// The scheduler no longer reads it: it only survives so the compatibility GET can
+// report the legacy value, and so the boot migration can convert the sources that
+// used to follow it. A nil field means the process configuration decided it.
 type AutoScanOverride struct {
 	Enabled         *bool `json:"enabled,omitempty"`
 	IntervalMinutes *int  `json:"interval_minutes,omitempty"`
 }
 
-// AutoScanState is the effective configuration the console reads back.
+// AutoScanState is the compatibility view of those legacy global values. Nothing on
+// the settings page edits it any more; each source carries its own settings.
 type AutoScanState struct {
 	Enabled         bool `json:"enabled"`
 	IntervalMinutes int  `json:"interval_minutes"`
-	// Source tells the console whether the values came from a saved setting or
+	// Source tells a reader whether the legacy values came from a saved setting or
 	// still follow the process environment.
 	Source string `json:"source"`
 }
@@ -262,141 +263,106 @@ func (s *Service) notifyAutoScan() {
 	}
 }
 
-// ResolveAutoScan returns the effective options: the stored override wins, and a
-// source that has never been edited follows the process configuration. A storage
-// failure is reported alongside the last known values so the scheduler can keep
-// running on stale-but-safe settings instead of silently scanning everything.
-func (s *Service) ResolveAutoScan() (AutoScanOptions, error) {
+// ResolveAutoScan returns the options a source is measured against: the process
+// configuration only. The stored global override is no longer part of the schedule,
+// because the music folder page now configures every source itself, so raising
+// HIFIHUB_AUTO_SCAN_INTERVAL changes the default for the sources that kept their
+// interval at 0 and HIFIHUB_AUTO_SCAN=false still keeps the whole loop idle.
+func (s *Service) ResolveAutoScan() AutoScanOptions {
 	s.autoScanMu.Lock()
-	base, last := s.autoScanEnv, s.autoScanOver
-	s.autoScanMu.Unlock()
-	over, err := readAutoScanOverride(s.db)
-	if err != nil {
-		slog.Warn("读取定时扫描设置失败，沿用上次生效值", "err", err)
-		return base.apply(last), err
-	}
-	s.autoScanMu.Lock()
-	s.autoScanOver = over
-	s.autoScanMu.Unlock()
-	return base.apply(over), nil
+	defer s.autoScanMu.Unlock()
+	return s.autoScanEnv.normalized()
 }
 
-// GetAutoScan is the console's read view of the effective configuration. A
-// storage failure is returned as an error: the console must not render defaults
-// it just failed to read.
-func (s *Service) GetAutoScan() (AutoScanState, error) {
+// legacyAutoScan reads the global values the removed settings card was enforcing:
+// the process configuration with the stored override on top. Only the compatibility
+// GET and the boot migration look at them.
+func (s *Service) legacyAutoScan() (AutoScanOptions, AutoScanOverride, error) {
 	s.autoScanMu.Lock()
 	base := s.autoScanEnv
 	s.autoScanMu.Unlock()
 	over, err := readAutoScanOverride(s.db)
 	if err != nil {
+		return base.normalized(), AutoScanOverride{}, err
+	}
+	return base.apply(over), over, nil
+}
+
+// GetAutoScan is the compatibility read of the legacy global values. A storage
+// failure is returned as an error: a reader must not be shown defaults the server
+// just failed to read.
+func (s *Service) GetAutoScan() (AutoScanState, error) {
+	o, over, err := s.legacyAutoScan()
+	if err != nil {
 		return AutoScanState{}, err
 	}
-	s.autoScanMu.Lock()
-	s.autoScanOver = over
-	s.autoScanMu.Unlock()
-	o := base.apply(over)
 	return autoScanState(o, over), nil
 }
 
-// UpdateAutoScan stores the console's choices and makes them take effect in the
-// running scheduler: a disabled scan aborts the pass that is walking right now,
-// and any change wakes the loop so the next wait uses the new interval.
-// A nil argument leaves that field following the process configuration.
-func (s *Service) UpdateAutoScan(enabled *bool, minutes *int) (AutoScanState, error) {
-	if enabled == nil && minutes == nil {
-		return AutoScanState{}, ErrAutoScanRequired
-	}
-	if minutes != nil {
-		if err := validateAutoScanMinutes(*minutes); err != nil {
-			return AutoScanState{}, err
-		}
-	}
-	tx, err := s.db.BeginTx(context.Background(), nil)
+// MigrateAutoScanDefaults converts the sources that used to follow the global card
+// to an explicit setting of their own, once, at boot. A row that still says -1 takes
+// the value that card was enforcing: on when the legacy global switch was on, off
+// when it was off. An interval the console could never have stored is normalised to
+// 0, which keeps standing for the startup default of 30 minutes, so a source that
+// asked for its own rhythm keeps it. The statements are idempotent: after a run no
+// row is left outside {0, 1} or with a half-written interval, so restarting repeats
+// the work only in the sense that it changes nothing.
+func (s *Service) MigrateAutoScanDefaults() (int64, error) {
+	o, over, err := s.legacyAutoScan()
 	if err != nil {
-		return AutoScanState{}, err
+		// A corrupt or unreadable legacy row cannot decide anything; the sources
+		// then follow the process configuration, which is what an unset row meant.
+		slog.Warn("读取定时扫描全局旧值失败，按启动配置换算音乐源", "err", err)
+		o, over = s.ResolveAutoScan(), AutoScanOverride{}
 	}
-	defer tx.Rollback()
-	// Reserve the writer before reading, as the other stored settings do.
-	if _, err = tx.Exec(`UPDATE server_state SET value=value WHERE key=?`, autoScanSettingsKey); err != nil {
-		return AutoScanState{}, err
+	target := int64(AutoScanOff)
+	if o.Enabled {
+		target = AutoScanOn
 	}
-	// The stored row, not the in-memory mirror, decides the fields this request
-	// does not mention: two consoles editing different fields must not lose one.
-	merged, err := readAutoScanOverride(tx)
-	if err != nil {
-		return AutoScanState{}, err
+	// Count the sources that are about to change rather than adding up the two
+	// statements: one row can be touched by both, and the caller wants to know how many
+	// music sources the conversion spoke about.
+	var sources int64
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM mounts
+		WHERE (auto_scan<>0 AND auto_scan<>1) OR scan_interval_min<0 OR scan_interval_min>?`,
+		MaxAutoScanMinutes).Scan(&sources); err != nil {
+		return 0, err
 	}
-	if enabled != nil {
-		merged.Enabled = enabled
+	if sources == 0 {
+		return 0, nil
 	}
-	if minutes != nil {
-		merged.IntervalMinutes = minutes
+	if _, err := s.db.Exec(`UPDATE mounts SET auto_scan=? WHERE auto_scan<>0 AND auto_scan<>1`, target); err != nil {
+		return 0, err
 	}
-	encoded, err := json.Marshal(merged)
-	if err != nil {
-		return AutoScanState{}, err
+	if _, err := s.db.Exec(`UPDATE mounts SET scan_interval_min=?
+		WHERE scan_interval_min<0 OR scan_interval_min>?`, AutoScanFollowInterval, MaxAutoScanMinutes); err != nil {
+		return 0, err
 	}
-	if _, err = tx.Exec(`INSERT INTO server_state(key,value) VALUES(?,?)
-		ON CONFLICT(key) DO UPDATE SET value=excluded.value`, autoScanSettingsKey, string(encoded)); err != nil {
-		return AutoScanState{}, err
-	}
-	if err = tx.Commit(); err != nil {
-		return AutoScanState{}, err
-	}
-	s.autoScanMu.Lock()
-	s.autoScanOver = merged
-	base := s.autoScanEnv
-	s.autoScanMu.Unlock()
-	effective := base.apply(merged)
-	s.publishAutoScan(effective)
-	slog.Info("定时增量扫描设置已更新", "enabled", effective.Enabled, "interval", effective.Interval.String())
-	return autoScanState(effective, merged), nil
+	slog.Info("音乐源自动扫描设置已换算为按源数值", "sources", sources, "auto_scan", target,
+		"legacy_enabled", o.Enabled, "legacy_source", autoScanSource(over))
+	return sources, nil
 }
 
-// ResetAutoScan drops the stored override entirely so every field follows the
-// process configuration again, hot, without a restart.
-func (s *Service) ResetAutoScan() (AutoScanState, error) {
-	tx, err := s.db.BeginTx(context.Background(), nil)
-	if err != nil {
-		return AutoScanState{}, err
-	}
-	defer tx.Rollback()
-	if _, err = tx.Exec(`UPDATE server_state SET value=value WHERE key=?`, autoScanSettingsKey); err != nil {
-		return AutoScanState{}, err
-	}
-	if _, err = tx.Exec(`DELETE FROM server_state WHERE key=?`, autoScanSettingsKey); err != nil {
-		return AutoScanState{}, err
-	}
-	if err = tx.Commit(); err != nil {
-		return AutoScanState{}, err
-	}
-	s.autoScanMu.Lock()
-	s.autoScanOver = AutoScanOverride{}
-	effective := s.autoScanEnv.normalized()
-	s.autoScanMu.Unlock()
-	s.publishAutoScan(effective)
-	slog.Info("定时增量扫描设置已恢复启动配置", "enabled", effective.Enabled, "interval", effective.Interval.String())
-	return autoScanState(effective, AutoScanOverride{}), nil
-}
-
-// publishAutoScan makes a freshly effective configuration live: turning the scan
-// off stops the pass that is walking right now, and any change wakes a loop that is
-// waiting out the old delay so it re-times against the new value.
-func (s *Service) publishAutoScan(o AutoScanOptions) {
-	if !o.Enabled {
-		s.autoScanMu.Lock()
-		abort := s.autoScanAbort
-		s.autoScanMu.Unlock()
-		if abort != nil {
-			abort()
+// NotifyMountScanChange makes one source's scan settings live in the running
+// scheduler: the loop wakes so the next wait is timed against the new interval, and
+// when the source that was just turned off is the one being walked right now, that
+// walk is aborted instead of finishing something nobody asked for.
+func (s *Service) NotifyMountScanChange(mountID string, enabled bool) {
+	if !enabled {
+		if p := s.ScanProgress(); p.Running && p.MountID == mountID {
+			s.autoScanMu.Lock()
+			abort := s.autoScanAbort
+			s.autoScanMu.Unlock()
+			if abort != nil {
+				abort()
+			}
 		}
 	}
 	s.notifyAutoScan()
 }
 
-// autoScanState is the console view of an effective option set: the source says
-// which of the two layers last decided a field.
+// autoScanState is the compatibility view of an option set: the source says
+// whether the legacy row or the process configuration last decided a field.
 func autoScanState(o AutoScanOptions, over AutoScanOverride) AutoScanState {
 	return AutoScanState{Enabled: o.Enabled, IntervalMinutes: intervalToMinutes(o.Interval),
 		Source: autoScanSource(over)}
@@ -412,11 +378,11 @@ type autoScanner struct {
 }
 
 // pass scans every mounted source whose own settings let it run and that is due,
-// oldest configuration first. A source turned off, or one the global switch has
-// closed, is skipped before its age is looked at. It reports whether any source
-// needs the short retry, and never queues a scan behind one that is already
-// running: the single scan slot is shared with manual scans and the boot resume,
-// and a busy slot ends the pass.
+// oldest configuration first. A source turned off, or any source at all while the
+// startup kill switch is off, is skipped before its age is looked at. It reports
+// whether any source needs the short retry, and never queues a scan behind one that
+// is already running: the single scan slot is shared with manual scans and the boot
+// resume, and a busy slot ends the pass.
 func (a *autoScanner) pass(ctx context.Context) bool {
 	ms, err := a.s.ListMounts()
 	if err != nil {
@@ -433,9 +399,9 @@ func (a *autoScanner) pass(ctx context.Context) bool {
 			continue
 		}
 		// The source's own switch is read before the due test, and its own interval
-		// replaces the global one for the age comparison. The order matters: a source
-		// the operator turned off never gets scanned, so its last_scan keeps ageing,
-		// and testing due-ness first would find it overdue forever.
+		// replaces the startup default for the age comparison. The order matters: a
+		// source the operator turned off never gets scanned, so its last_scan keeps
+		// ageing, and testing due-ness first would find it overdue forever.
 		enabled, interval := autoScanFor(m, a.opts)
 		if !enabled {
 			delete(a.retrySoon, m.ID)
@@ -475,19 +441,19 @@ func (a *autoScanner) pass(ctx context.Context) bool {
 }
 
 // setAutoScanAbort publishes the cancel function of the pass that is walking now,
-// so saving "off" in the console stops it instead of waiting for the walk to end.
+// so turning off the source it is walking stops that walk instead of waiting for it
+// to end.
 func (s *Service) setAutoScanAbort(cancel context.CancelFunc) {
 	s.autoScanMu.Lock()
 	s.autoScanAbort = cancel
 	s.autoScanMu.Unlock()
 }
 
-// AutoScanLoop runs update-mode scans until ctx is cancelled. The effective
-// configuration is re-read before every wait, so turning the scan off or changing
-// the interval in the settings page takes effect without a restart; a disabled
-// scan parks on the wake channel instead of exiting, so re-enabling it works the
-// same way. Each source's own switch and interval are read in the same pass, so
-// editing one source needs no restart either. The wait starts when a pass
+// AutoScanLoop runs update-mode scans until ctx is cancelled. The startup
+// configuration is re-read before every wait, and every source's own switch and
+// interval are read in the same pass, so editing a source in the settings page takes
+// effect without a restart; a kill-switched scan parks on the wake channel instead of
+// exiting, so re-enabling it works the same way. The wait starts when a pass
 // finishes, so a long NAS walk never overlaps with the next one and a pass that
 // had to skip in-flight copies comes back soon instead of waiting a full interval.
 func (s *Service) AutoScanLoop(ctx context.Context) {
@@ -495,11 +461,11 @@ func (s *Service) AutoScanLoop(ctx context.Context) {
 	wake := s.autoScanNotifier()
 	first := true
 	for {
-		opts, _ := s.ResolveAutoScan()
+		opts := s.ResolveAutoScan()
 		a.opts = opts
 		if !opts.Enabled {
 			if first {
-				slog.Info("定时增量扫描已关闭，音乐源需在设置页手动更新")
+				slog.Info("定时增量扫描已由启动配置关闭，音乐源需手动更新")
 			}
 			first = false
 			if !waitFor(ctx, wake, 0) {
@@ -539,13 +505,12 @@ func (a *autoScanner) runPass(ctx context.Context) bool {
 	return a.pass(runCtx)
 }
 
-// nextDelay is how long the loop may idle before it looks again. The global
-// interval is the ceiling, but a source that asked to be scanned sooner must be
-// seen sooner, so the shortest interval among the sources that are actually
-// scheduled wins. This only decides when the loop looks: pass still skips every
-// source whose own age has not elapsed, so a source asking for an hour is not
-// walked on a minute tick. A listing failure keeps the previous global rhythm
-// rather than spinning.
+// nextDelay is how long the loop may idle before it looks again. The startup
+// interval is the ceiling, but a source that asked to be scanned sooner must be seen
+// sooner, so the shortest interval among the sources that are actually scheduled
+// wins. This only decides when the loop looks: pass still skips every source whose
+// own age has not elapsed, so a source asking for an hour is not walked on a minute
+// tick. A listing failure keeps the previous default rhythm rather than spinning.
 func (a *autoScanner) nextDelay() time.Duration {
 	next := a.opts.normalized().Interval
 	ms, err := a.s.ListMounts()

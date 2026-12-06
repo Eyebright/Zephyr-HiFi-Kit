@@ -411,16 +411,18 @@ func TestSourceTextEncodingValidation(t *testing.T) {
 	}
 }
 
-func TestMountScanOverridesAreTriState(t *testing.T) {
+func TestMountScanSettingsAreStoredPerSource(t *testing.T) {
 	s, _ := newService(t, &fakeRunner{}, t.TempDir())
 	root := t.TempDir()
 	plain, err := s.AddMount(AddMountRequest{Kind: "local", Path: root})
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A source added without saying anything follows the global card on both axes.
-	if plain.AutoScan != AutoScanFollow || plain.ScanIntervalMin != AutoScanFollowInterval {
-		t.Fatalf("new source must follow the global schedule: %+v", plain)
+	// A source added without saying anything is scheduled, on the startup default
+	// interval: the per-source row is the only entry point now, so a new folder that
+	// never indexed itself would look like a broken server.
+	if plain.AutoScan != AutoScanOn || plain.ScanIntervalMin != AutoScanFollowInterval {
+		t.Fatalf("new source must default to scanning on the default interval: %+v", plain)
 	}
 	// An explicit value is stored, including the meaningful zero of "off".
 	off, err := s.UpdateMount(plain.ID, AddMountRequest{Kind: "local", AutoScan: intRef(AutoScanOff), ScanIntervalMin: intRef(45)})
@@ -428,10 +430,10 @@ func TestMountScanOverridesAreTriState(t *testing.T) {
 		t.Fatal(err)
 	}
 	if off.AutoScan != AutoScanOff || off.ScanIntervalMin != 45 {
-		t.Fatalf("explicit scan override lost: %+v", off)
+		t.Fatalf("explicit scan setting lost: %+v", off)
 	}
 	if stored, err := s.GetMount(plain.ID); err != nil || stored.AutoScan != AutoScanOff || stored.ScanIntervalMin != 45 {
-		t.Fatalf("override not persisted: %+v %v", stored, err)
+		t.Fatalf("setting not persisted: %+v %v", stored, err)
 	}
 	// UpdateMount is whole-object, so a request that omits the scan fields must not
 	// have them backfilled into 0/-1 by the empty-value rule that serves password.
@@ -440,15 +442,19 @@ func TestMountScanOverridesAreTriState(t *testing.T) {
 		t.Fatal(err)
 	}
 	if kept.AutoScan != AutoScanOff || kept.ScanIntervalMin != 45 {
-		t.Fatalf("omitted scan override was reset: %+v", kept)
+		t.Fatalf("omitted scan setting was reset: %+v", kept)
 	}
-	// Returning to "follow" is an explicit instruction, not an omission.
+	// The legacy -1 stays writable so a client that has not caught up keeps working; the
+	// boot conversion is what retires it, and it reads as scheduled until then.
 	back, err := s.UpdateMount(plain.ID, AddMountRequest{Kind: "local", AutoScan: intRef(AutoScanFollow), ScanIntervalMin: intRef(AutoScanFollowInterval)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if back.AutoScan != AutoScanFollow || back.ScanIntervalMin != AutoScanFollowInterval {
-		t.Fatalf("follow not stored: %+v", back)
+		t.Fatalf("legacy value not stored: %+v", back)
+	}
+	if run, _ := autoScanFor(back, DefaultAutoScanOptions()); !run {
+		t.Fatal("a legacy follow row must still be scheduled")
 	}
 }
 
@@ -477,11 +483,11 @@ func TestMountScanOverrideValidation(t *testing.T) {
 		}
 		// Rejection happens before any write, so the stored schedule survives.
 		stored, err := s.GetMount(m.ID)
-		if err != nil || stored.AutoScan != AutoScanFollow || stored.ScanIntervalMin != AutoScanFollowInterval {
+		if err != nil || stored.AutoScan != AutoScanOn || stored.ScanIntervalMin != AutoScanFollowInterval {
 			t.Fatalf("rejected write changed the stored schedule: %+v %v", stored, err)
 		}
 	}
-	// The bounds are shared with the global card, and both ends are inclusive.
+	// The bounds are shared with the settings row, and both ends are inclusive.
 	for _, minutes := range []int{MinAutoScanMinutes, MaxAutoScanMinutes} {
 		if _, err := s.UpdateMount(m.ID, AddMountRequest{Kind: "local", ScanIntervalMin: intRef(minutes)}); err != nil {
 			t.Fatalf("edge interval %d rejected: %v", minutes, err)

@@ -117,11 +117,12 @@ func (s *Store) additiveMigrate() error {
 		{"mounts", "text_encoding", "TEXT NOT NULL DEFAULT 'auto'"},
 		{"mounts", "last_scan", "INTEGER NOT NULL DEFAULT 0"},
 		{"mounts", "scan_result", "TEXT NOT NULL DEFAULT '{}'"},
-		// mounts: per-source incremental scan override. auto_scan is tri-state
-		// (-1 follows the global switch, 0 never auto-scans, 1 auto-scans while the
-		// global switch is on) and scan_interval_min is 0 for "use the global
-		// interval". Both default to "follow" so an upgraded database behaves
-		// exactly as before.
+		// mounts: per-source incremental scan settings. auto_scan is 0 (never
+		// auto-scans) or 1 (auto-scans on its own interval); -1 is the legacy
+		// "follow the global card" value that still reads as on and is converted at
+		// boot by library.MigrateAutoScanDefaults. scan_interval_min is 0 for "use
+		// the startup default", which is 30 minutes. Both keep the historical
+		// defaults so an upgraded database behaves as it did before the migration.
 		{"mounts", "auto_scan", "INTEGER NOT NULL DEFAULT -1"},
 		{"mounts", "scan_interval_min", "INTEGER NOT NULL DEFAULT 0"},
 		{"play_history", "title", "TEXT NOT NULL DEFAULT ''"},

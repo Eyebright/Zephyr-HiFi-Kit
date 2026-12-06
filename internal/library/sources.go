@@ -64,7 +64,7 @@ func (s *Service) configuredMount(id string, req AddMountRequest) (Mount, error)
 	}
 	m := Mount{ID: id, Kind: kind, Host: req.Host, Share: req.Share, Username: req.Username,
 		Password: req.Password, Domain: req.Domain, Version: req.Version, TextEncoding: encoding,
-		Writable: req.Writable, AutoScan: AutoScanFollow, ScanIntervalMin: 0}
+		Writable: req.Writable, AutoScan: AutoScanOn, ScanIntervalMin: AutoScanFollowInterval}
 	if req.AutoScan != nil {
 		if err := validateAutoScanFlag(*req.AutoScan); err != nil {
 			return Mount{}, err
@@ -141,8 +141,8 @@ func (s *Service) UpdateMount(id string, req AddMountRequest) (Mount, error) {
 	if req.TextEncoding == "" {
 		req.TextEncoding = old.TextEncoding
 	}
-	// The two scan fields are tri-state pointers, not empty-string fields: an
-	// omitted one keeps the stored override (including an explicit "off"), and
+	// The two scan fields are optional pointers, not empty-string fields: an
+	// omitted one keeps the stored setting (including an explicit "off"), and
 	// only a submitted value changes it. Backfilling them here is what stops the
 	// whole-object PATCH semantics from swallowing 0 as "not supplied".
 	if req.AutoScan == nil {
@@ -166,6 +166,12 @@ func (s *Service) UpdateMount(id string, req AddMountRequest) (Mount, error) {
 		m.Host, m.Share, m.Username, m.Password, m.Domain, m.Version, m.TextEncoding, boolInt(m.Writable), m.AutoScan, m.ScanIntervalMin, id)
 	if err != nil {
 		return Mount{}, err
+	}
+	// The scheduler reads the mount rows itself, so a saved change only needs the
+	// loop woken to be timed against the new interval — plus an abort when the
+	// source it is walking right now was just turned off.
+	if m.AutoScan != old.AutoScan || m.ScanIntervalMin != old.ScanIntervalMin {
+		s.NotifyMountScanChange(id, m.AutoScan != AutoScanOff)
 	}
 	return s.GetMount(id)
 }

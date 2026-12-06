@@ -256,13 +256,21 @@ func main() {
 	// Incremental rescan of the configured music folders: the same update-mode
 	// walk the settings page triggers by hand, so a copied-in album indexes itself
 	// instead of waiting for an operator. The environment supplies the startup
-	// default and a value saved in the settings page overrides it per field, hot,
-	// without a restart. It shares the single scan slot with manual scans and the
-	// resume above, and re-arms only after a pass finishes.
+	// default interval and the kill switch; each music source carries its own switch
+	// and interval, edited on its row in the settings page. The loop shares the single
+	// scan slot with manual scans and the resume above, and re-arms only after a pass
+	// finishes.
 	lib.SetAutoScanDefaults(library.AutoScanOptions{
 		Enabled:  cfg.LibraryAutoScan,
 		Interval: cfg.LibraryScanInterval,
 	})
+	// Sources added before the per-source row existed store "follow the global
+	// card", which no page can show or edit any more. Convert them once, at boot, to
+	// what that card was actually enforcing; the statement is idempotent, so a repeat
+	// start changes nothing. The library logs how many rows it converted.
+	if _, err := lib.MigrateAutoScanDefaults(); err != nil {
+		slog.Warn("音乐源自动扫描设置换算失败，旧数据按启用处理", "err", err)
+	}
 	go lib.AutoScanLoop(ctx)
 
 	if agentDiscovery != nil {

@@ -213,16 +213,27 @@ func TestMountScanOverrideAPIContract(t *testing.T) {
 	if one := mustJSON(t, body); one["share"] != "renamed" || one["auto_scan"] != float64(1) || one["scan_interval_min"] != float64(15) {
 		t.Fatalf("omitted schedule was reset: %s", body)
 	}
-	// Handing a field back to the global card is an explicit value, not an omission.
+	// A source added without saying anything about scanning is scheduled on the default
+	// interval: the per-source row is the only entry point, and a new folder that never
+	// indexes itself would look like a broken server.
+	status, body = doJSON(t, "POST", base+"/mounts", map[string]any{"kind": "local", "path": t.TempDir()})
+	if status != http.StatusCreated {
+		t.Fatalf("add source without a schedule: %d %s", status, body)
+	}
+	if fresh := mustJSON(t, body); fresh["auto_scan"] != float64(1) || fresh["scan_interval_min"] != float64(0) {
+		t.Fatalf("new source does not default to auto scan on the default interval: %s", body)
+	}
+	// -1 is still readable and writable for a client that has not caught up, so an old
+	// script does not start failing; the boot migration converts such rows.
 	status, body = doJSON(t, "PATCH", base+"/mounts/"+id, map[string]any{"kind": "local", "auto_scan": -1, "scan_interval_min": 0})
 	if status != http.StatusOK {
-		t.Fatalf("follow the global card: %d %s", status, body)
+		t.Fatalf("store the legacy follow value: %d %s", status, body)
 	}
 	if one := mustJSON(t, body); one["auto_scan"] != float64(-1) || one["scan_interval_min"] != float64(0) {
-		t.Fatalf("follow not stored: %s", body)
+		t.Fatalf("legacy value not stored: %s", body)
 	}
-	// Rejected values reuse the settings card's dictionary entry, and they must not
-	// be written on the way out.
+	// Rejected values reuse the settings dictionary entry, and they must not be written
+	// on the way out.
 	for _, bad := range []map[string]any{
 		{"kind": "local", "auto_scan": 2},
 		{"kind": "local", "auto_scan": -2},

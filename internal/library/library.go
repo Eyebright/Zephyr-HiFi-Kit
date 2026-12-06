@@ -57,10 +57,11 @@ type Mount struct {
 	TextEncoding string `json:"text_encoding"`
 	Writable     bool   `json:"writable"`
 	// AutoScan and ScanIntervalMin are this source's own incremental-scan
-	// settings. They never widen what the global switch allows: AutoScanOff keeps
-	// a source out of the schedule even while the global scan runs, and
-	// AutoScanOn still needs the global switch on. ScanIntervalMin is 0 when the
-	// source follows the global interval. See autoScanFor.
+	// settings, and the settings page edits nothing else: AutoScanOff keeps the
+	// source out of the schedule, AutoScanOn schedules it on its own interval.
+	// The startup configuration only gates the whole loop and supplies the default
+	// interval, which is what ScanIntervalMin 0 stands for. A -1 AutoScan is legacy
+	// data that reads as on until the boot migration converts it. See autoScanFor.
 	AutoScan        int        `json:"auto_scan"`
 	ScanIntervalMin int        `json:"scan_interval_min"`
 	Status          string     `json:"status"`
@@ -192,13 +193,14 @@ type Service struct {
 	keepCoverBlob bool
 	progMu        sync.Mutex
 	prog          ScanProgress
-	// The periodic incremental scan is configured twice: the process environment
-	// supplies the startup default, the settings page stores an override in
-	// server_state. autoScanMu guards both and the in-flight pass' abort function;
-	// autoScanWake lets a saved change take effect without restarting the server.
+	// The periodic incremental scan is configured by the process environment only:
+	// autoScanEnv is the startup default and the kill switch, and each music source
+	// carries its own switch and interval on its mount row. The settings card that
+	// used to store a global override in server_state is gone; autoScanMu guards the
+	// in-memory copy and the in-flight pass' abort function, and autoScanWake lets a
+	// saved per-source change take effect without restarting the server.
 	autoScanMu    sync.Mutex
 	autoScanEnv   AutoScanOptions
-	autoScanOver  AutoScanOverride
 	autoScanWake  chan struct{}
 	autoScanAbort context.CancelFunc
 }

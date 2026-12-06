@@ -64,6 +64,8 @@
 .settings-source-scan { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--soft); }
 .settings-source-scan fieldset { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 8px 12px; }
 .settings-source-scan .field { margin: 0; min-width: 128px; }
+/* The row's one explanation line owns a line of its own instead of squeezing in beside the button. */
+.settings-source-scan .f-hint { flex-basis: 100%; }
 .settings-source-scan .btn { min-height: 38px; }
 .settings-source-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 /* Dropping an index is the only irreversible thing in the row, so it keeps its own separated cluster. */

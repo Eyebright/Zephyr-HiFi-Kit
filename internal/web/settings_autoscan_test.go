@@ -83,44 +83,67 @@ func placeholders(text string) []string {
 	return out
 }
 
-// The card strings of the automatic incremental scan, listed once so the catalog,
-// the module and this test cannot drift apart silently. The global card is the master
-// switch plus the default interval; the rest belong to the per-source override row.
+// The strings the automatic incremental scan renders, listed once so the catalog, the
+// module and this test cannot drift apart silently. Every one of them belongs to the
+// per-source row: the music folder page has no global scan card any more, so a source's
+// own row is the only entry point and carries the whole explanation.
 var autoscanStrings = []string{
-	"自动增量扫描",
-	"这里是自动增量扫描的总闸与默认值：未单独设置的源按此间隔补扫增量，单个源可在上方「已配置音乐源」卡片里改为不自动扫描或按自己的间隔扫描。总闸关闭时任何源都不会自动扫描，手动更新扫描始终可用。",
-	"解锁管理员后可查看并调整自动增量扫描。",
-	"正在读取自动增量扫描设置…",
-	"当前数值来自设置页保存。",
-	"当前数值来自服务端启动配置，修改后以设置页为准。",
-	"启用自动增量扫描",
-	"扫描间隔（分钟）",
-	"可设 1 至 43200 分钟。保存后立即生效，无需重启服务端；关闭时正在进行的定时扫描也会停止。",
-	"单个音乐源若设置了自有间隔，以该源为准。",
 	"保存扫描设置",
-	"恢复启动配置",
-	"扫描间隔须为 {min} 至 {max} 分钟的整数。",
-	"自动增量扫描设置已保存，调度立即按新间隔计时。",
-	"自动增量扫描已关闭，正在进行的定时扫描也会停止。",
-	"已恢复服务端启动配置的扫描设置。",
-	"管理员会话已失效，请重新解锁后查看自动扫描设置。",
-	"无法读取自动增量扫描设置，音乐目录仍按上次生效的配置扫描，请稍后重试。",
-	"跟随全局",
-	"不自动扫描",
 	"自动扫描",
 	"间隔（分钟）",
-	"留空跟随全局",
-	"请选择自动扫描方式。",
-	"扫描间隔须为 {min} 至 {max} 分钟的整数，或留空跟随全局间隔。",
-	"该音乐源已恢复跟随全局扫描设置。",
+	"关闭后该源只在手动更新扫描时补索引；间隔可设 {min} 至 {max} 分钟，默认为 {default} 分钟。",
+	"扫描间隔须为 {min} 至 {max} 分钟的整数。",
 	"该音乐源已退出自动扫描，手动更新扫描不受影响。",
-	"该音乐源会按自己的间隔自动扫描，仍受全局总闸约束。",
+	"该音乐源已启用自动扫描，会按这里的间隔补扫增量。",
 	"自动扫描设置未返回确认，请刷新后重试。",
 }
 
-// TestSettingsAutoScanIsTranslatedAndWired pins the music-library scan card: every
-// string it renders or toasts needs its zh-TW and en translations, and the module
-// must stay wired to the administrative endpoints.
+// autoscanRetired lists what the removed global card used to render or call. Leaving any
+// of it behind means an orphan key, a dead request, or a second place that appears to
+// configure something the sources actually decide.
+var autoscanRetired = []string{
+	`id="settings-autoscan-body"`,
+	`id="settings-autoscan-error"`,
+	`data-settings-form="settings-autoscan-save"`,
+	`id="settings-autoscan-enabled"`,
+	`id="settings-autoscan-interval"`,
+	`data-settings-task="autoscan"`,
+	`api("GET", "/settings/autoscan")`,
+	`api("PATCH", "/settings/autoscan"`,
+	"settingsPaintAutoScan",
+	"settingsRefreshAutoScan",
+	"settingsSaveAutoScan",
+	"settingsResetAutoScan",
+	"settingsAutoScanState",
+	"AUTO_SCAN_MODES",
+	"跟随全局",
+	"留空跟随全局",
+	"启用自动增量扫描",
+	"恢复启动配置",
+	"不自动扫描",
+	"自动增量扫描",
+}
+
+// TestSettingsAutoScanHasNoGlobalCard pins the removal: the music folder page renders no
+// global switch, no global interval field and no request to the global settings endpoint,
+// and the catalog keeps no orphan entries for them.
+func TestSettingsAutoScanHasNoGlobalCard(t *testing.T) {
+	code := readAsset(t, "settings.js")
+	settings, _ := loadCatalog(t, "i18n-settings.js", 2, 100, true)
+	for _, retired := range autoscanRetired {
+		if strings.Contains(code, retired) {
+			t.Errorf("settings.js still references the global scan card through %q", retired)
+		}
+	}
+	for _, retired := range autoscanRetired {
+		if _, ok := settings[retired]; ok {
+			t.Errorf("i18n-settings.js keeps an orphan entry for the removed card: %q", retired)
+		}
+	}
+}
+
+// TestSettingsAutoScanIsTranslatedAndWired keeps the surviving catalog contract: the codes
+// the server can still answer, and the compatibility read that has no page entry point.
 func TestSettingsAutoScanIsTranslatedAndWired(t *testing.T) {
 	settings, settingsDuplicates := loadCatalog(t, "i18n-settings.js", 2, 100, true)
 	errorEntries, _ := loadCatalog(t, "i18n-errors.js", 3, 40, false)
@@ -141,48 +164,36 @@ func TestSettingsAutoScanIsTranslatedAndWired(t *testing.T) {
 		}
 	}
 	for _, errorCode := range []string{
-		"settings_autoscan_unavailable", "settings_autoscan_read_failed", "settings_autoscan_required",
-		"settings_autoscan_invalid", "settings_autoscan_save_failed",
+		"settings_autoscan_unavailable", "settings_autoscan_read_failed", "settings_autoscan_invalid",
 	} {
 		if _, ok := errorEntries[errorCode]; !ok {
 			t.Errorf("i18n-errors.js: missing entry for %s", errorCode)
 		}
 	}
+	// The global save and reset endpoints are gone, so their codes must not linger as
+	// translations nothing can ever emit.
+	for _, retired := range []string{"settings_autoscan_required", "settings_autoscan_save_failed"} {
+		if _, ok := errorEntries[retired]; ok {
+			t.Errorf("i18n-errors.js keeps %s for an endpoint that no longer exists", retired)
+		}
+	}
+	// One set of bounds for the whole page, and the default interval the stored 0 stands
+	// for, so the row never shows an empty field.
 	for _, wiring := range []string{
-		`id="settings-autoscan-body"`,
-		`id="settings-autoscan-error"`,
-		`data-settings-form="settings-autoscan-save"`,
-		`id="settings-autoscan-enabled"`,
-		`id="settings-autoscan-interval"`,
-		`data-settings-admin data-settings-task="autoscan"`,
-		`api("GET", "/settings/autoscan")`,
-		`api("PATCH", "/settings/autoscan", { enabled:`,
-		`api("PATCH", "/settings/autoscan", { reset: true })`,
-		`"settings-autoscan-save": () => settingsSaveAutoScan()`,
-		`"settings-autoscan-reset": () => settingsResetAutoScan()`,
-		`() => settingsRefreshAutoScan(current)`,
-		`AUTO_SCAN_MIN = 1, AUTO_SCAN_MAX = 43200`,
+		`AUTO_SCAN_MIN = 1, AUTO_SCAN_MAX = 43200, AUTO_SCAN_DEFAULT_MINUTES = 30`,
+		`() => settingsRefreshFolders(current)`,
 	} {
 		if !strings.Contains(code, wiring) {
 			t.Errorf("settings.js lost the automatic scan wiring %q", wiring)
 		}
 	}
-	// A locked console renders the card without ever calling the administrative
-	// endpoint, and the card repaints after every state change.
-	if strings.Contains(code, `settingsAdmin()`) && !strings.Contains(code,
-		`if (!settingsAdmin()) { SETTINGS.autoscan = null; SETTINGS.autoscanError = ""; settingsPaintAutoScan(); return; }`) {
-		t.Error("settingsRefreshAutoScan must not call the admin endpoint while locked")
-	}
-	if !strings.Contains(code, "settingsPaintSources();\n      settingsPaintAutoScan();") {
-		t.Error("a language switch must repaint the scan card from the cached state")
-	}
 }
 
-// TestSettingsSourceScanOverrideIsWired pins the per-source row: it is the only place
-// a single music source's own schedule is written, it goes through the same
-// administrator gate as the rest of the card, and it states both scan columns because
-// the mount endpoint treats an omitted field as "leave the stored value alone".
-func TestSettingsSourceScanOverrideIsWired(t *testing.T) {
+// TestSettingsSourceScanRowIsWired pins the per-source row as the only scan control: it
+// renders a two-state switch with a required interval, goes through the same administrator
+// gate as the rest of the page, and states both scan columns because the mount endpoint
+// treats an omitted field as "leave the stored value alone".
+func TestSettingsSourceScanRowIsWired(t *testing.T) {
 	code := readAsset(t, "settings.js")
 	css := readAsset(t, "settings.css")
 	for _, wiring := range []string{
@@ -191,15 +202,21 @@ func TestSettingsSourceScanOverrideIsWired(t *testing.T) {
 		`data-settings-form="settings-mount-scan-save"`,
 		`data-settings-admin data-settings-task="scan:${esc(id)}"`,
 		`data-change="settings-mount-scan"`,
-		// The three stored switch values, and the interval bounds shared with the
-		// global card rather than a second set of numbers.
-		`AUTO_SCAN_MODES = [[-1, "跟随全局"], [0, "不自动扫描"], [1, "自动扫描"]]`,
+		// Two states on a checkbox rather than a tri-state select, and the interval
+		// field shares the bounds with the validation below instead of a second set.
+		`id="settings-scan-${esc(id)}-enabled"`,
+		`value="${esc(String(stored.minutes))}"`,
 		`min="${AUTO_SCAN_MIN}" max="${AUTO_SCAN_MAX}"`,
+		// A legacy -1 row, or a value the console could not have stored, reads as on.
+		`enabled: Number(m.auto_scan) !== 0`,
 		// Both columns are always submitted, and the identity fields go back
 		// unchanged so a schedule edit never reads as moving the source.
-		`auto_scan: read.mode, scan_interval_min: read.minutes`,
+		`auto_scan: read.enabled ? 1 : 0, scan_interval_min: read.enabled ? read.minutes : stored.minutes`,
 		`{ kind: "local", path: m.target, share: m.share || "", text_encoding: m.text_encoding || "auto" }`,
 		`username: m.username || "", password: ""`,
+		// The switch owns the interval field: off hides it, on requires it.
+		`field.classList.toggle("hidden", !read.enabled)`,
+		`interval.disabled = !read.enabled`,
 	} {
 		if !strings.Contains(code, wiring) {
 			t.Errorf("settings.js lost the per-source scan wiring %q", wiring)
@@ -223,7 +240,9 @@ func TestSettingsSourceScanOverrideIsWired(t *testing.T) {
 			t.Errorf("settings.js lost the per-source scan handler %q", handler)
 		}
 	}
-	if !strings.Contains(css, ".settings-source-scan") {
-		t.Error("settings.css has no rules for the per-source scan row")
+	for _, rule := range []string{".settings-source-scan", ".settings-source-scan .f-hint"} {
+		if !strings.Contains(css, rule) {
+			t.Errorf("settings.css has no rule for the per-source scan row: %s", rule)
+		}
 	}
 }
