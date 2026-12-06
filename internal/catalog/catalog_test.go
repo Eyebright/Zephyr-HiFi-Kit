@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"errors"
 	"path/filepath"
 	"testing"
 
@@ -134,5 +135,68 @@ func TestSeedComponentLibrary(t *testing.T) {
 	}
 	if a, _ := s.GetApp("qbzd"); a.Origin != domain.OriginVendor {
 		t.Fatal("re-seed must preserve origin reclassification")
+	}
+}
+
+func TestVersionBlockersAndDelete(t *testing.T) {
+	s := newSvc(t)
+	if _, err := s.CreateApp(domain.App{AppID: "delme", Name: "Del Me", Category: domain.CategoryRenderer}); err != nil {
+		t.Fatal(err)
+	}
+	v, err := s.AddVersion(domain.AppVersion{AppID: "delme", Version: "1.0", Arch: "arm64", Format: "tar.bz2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AddVersion(domain.AppVersion{AppID: "delme", Version: "2.0", Arch: "arm64", Format: "tar.bz2"}); err != nil {
+		t.Fatal(err)
+	}
+	// Nothing points at 1.0 yet.
+	if blockers, err := s.VersionBlockers("delme", "1.0"); err != nil || len(blockers) != 0 {
+		t.Fatalf("clean version blockers = %+v (%v)", blockers, err)
+	}
+	// A published BOM that pins the version blocks it; a draft and a channel
+	// reference must not, because neither resolves to this concrete artifact.
+	insertBom := func(status, bomID, apps string) {
+		t.Helper()
+		if _, err := s.db.Exec(`INSERT INTO boms(bom_id,version,role,apps,status,created_at,updated_at)
+			VALUES(?,?,?,?,?,?,?)`, bomID, 1, "airplay", apps, status, 1, 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	insertBom("draft", "draft-bom", `[{"app_id":"delme","version":"1.0"}]`)
+	insertBom("published", "loose-bom", `[{"app_id":"delme","channel":"stable"}]`)
+	if blockers, err := s.VersionBlockers("delme", "1.0"); err != nil || len(blockers) != 0 {
+		t.Fatalf("draft/loose references must not block: %+v (%v)", blockers, err)
+	}
+	insertBom("published", "pin-bom", `[{"app_id":"other"},{"app_id":"delme","version":"1.0"}]`)
+	blockers, err := s.VersionBlockers("delme", "1.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(blockers) != 1 || blockers[0].Kind != "bom" || blockers[0].ID != "pin-bom" {
+		t.Fatalf("published pin blockers = %+v", blockers)
+	}
+	// A terminal that reports the version installed blocks it too.
+	if _, err := s.db.Exec(`INSERT INTO installed_apps(node_id,app_id,version) VALUES('n-1','delme','1.0')`); err != nil {
+		t.Fatal(err)
+	}
+	if blockers, err := s.VersionBlockers("delme", "1.0"); err != nil || len(blockers) != 2 {
+		t.Fatalf("bom + node blockers = %+v (%v)", blockers, err)
+	}
+	// The other version is untouched by these references.
+	if blockers, err := s.VersionBlockers("delme", "2.0"); err != nil || len(blockers) != 0 {
+		t.Fatalf("2.0 blockers = %+v (%v)", blockers, err)
+	}
+	if err := s.DeleteVersion(v.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.GetVersion("delme", "1.0", "arm64"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("version survived delete: %v", err)
+	}
+	if err := s.DeleteVersion(v.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("second delete = %v, want ErrNotFound", err)
+	}
+	if vs, err := s.ListVersions("delme"); err != nil || len(vs) != 1 {
+		t.Fatalf("versions after delete = %+v (%v)", vs, err)
 	}
 }

@@ -2003,36 +2003,42 @@ async function openAppModal(id) {
   } catch (e) { closeModal(); toast(e.message, "err"); return; }
   if (!$(".modal") || APPV.id !== id) return;
   setModalBody(appModalBody());
-  setModalFoot(`<button class="btn ghost" data-act="app-upload" data-id="${esc(id)}">${icon("upload", 15)} ${appH("m381")}</button><button class="btn ghost" data-act="app-import-local" data-id="${esc(id)}">${icon("download", 15)} ${appH("m382")}</button><div class="spacer"></div><button class="btn primary" data-act="modal-close">${appH("m040")}</button>`);
+  // A read-only visitor gets no write affordance at all: every one of these calls would
+  // come back 需要管理员登录, so the footer only carries the close button for them.
+  const manage = tcManage();
+  setModalFoot(`${manage ? `<button class="btn ghost" data-act="app-upload" data-id="${esc(id)}">${icon("upload", 15)} ${appH("m381")}</button><button class="btn ghost" data-act="app-import-local" data-id="${esc(id)}">${icon("download", 15)} ${appH("m382")}</button>` : ""}<div class="spacer"></div><button class="btn primary" data-act="modal-close">${appH("m040")}</button>`);
+}
+function lifecycleLabel(state) {
+  return ({ available: appT("m049"), deprecated: appT("m050"), revoked: appT("m051") })[state] || state;
 }
 function appModalBody() {
-  const a = APPV.app || {};
+  const a = APPV.app || {}, manage = tcManage();
   let h = `<div class="kv mb12">` +
     kvRow(appT("m383"), `<span class="mono">${esc(a.app_id || APPV.id)}</span>`) +
     kvRow(appT("m384"), esc(a.name || "—")) +
     kvRow(appT("m385"), catBadge(a.category)) +
-    kvRow(appT("m937"), `<select class="inp sel-w150" data-change="app-origin" data-id="${esc(APPV.id)}">
+    kvRow(appT("m937"), manage ? `<select class="inp sel-w150" data-change="app-origin" data-id="${esc(APPV.id)}">
       <option value="distro" ${a.origin === "distro" ? "selected" : ""}>${appH("m934")}</option>
       <option value="vendor" ${a.origin === "vendor" ? "selected" : ""}>${appH("m935")}</option>
       <option value="self" ${(a.origin || "self") === "self" ? "selected" : ""}>${appH("m936")}</option>
-    </select>`) +
+    </select>` : appOriginBadge(a.origin)) +
     kvRow(appT("m386"), esc(a.upstream || "—")) +
     kvRow(appT("m387"), esc(a.license || "—")) +
     kvRow(appT("m388"), `<span class="mono">${esc(a.default_channel || "stable")}</span>`) +
     kvRow(appT("m389"), a.maintainer_state === "inactive" ? badge(appT("m390"), "err") : badge(appT("m391"), "ok")) +
     `</div><div class="divider"></div><span class="lbl">${appH("m392", { count: appN(APPV.versions.length) })}</span>`;
-  if (!APPV.versions.length) return h + empty("upload", appT("m393"), `<button class="btn primary sm" data-act="app-upload" data-id="${esc(APPV.id)}">${icon("upload", 14)} ${appH("m394")}</button>`, true);
-  h += `<div class="tbl-wrap mt8"><table class="tbl"><thead><tr><th>${appH("m395")}</th><th>${appH("m223")}</th><th>${appH("m396")}</th><th>${appH("m397")}</th><th>SHA256</th><th>${appH("m398")}</th><th>${appH("m399")}</th></tr></thead><tbody>` +
+  if (!APPV.versions.length) return h + empty("upload", appT("m393"), manage ? `<button class="btn primary sm" data-act="app-upload" data-id="${esc(APPV.id)}">${icon("upload", 14)} ${appH("m394")}</button>` : "", true);
+  h += `<div class="tbl-wrap mt8"><table class="tbl"><thead><tr><th>${appH("m395")}</th><th>${appH("m223")}</th><th>${appH("m396")}</th><th>${appH("m397")}</th><th>SHA256</th><th>${appH("m398")}</th>${manage ? `<th>${appH("m399")}</th>` : ""}</tr></thead><tbody>` +
     APPV.versions.map(v => `<tr>
       <td class="cell-mono">${esc(v.version)}<div class="sub">${esc(v.format || "")}</div></td>
       <td class="cell-mono">${esc(v.arch || "—")}</td>
       <td>${v.signed ? badge(appT("m400"), "ok") : badge(appT("m401"), "warn")}${v.banned ? " " + badge(appT("m402"), "err") : ""}</td>
-      <td><select class="inp sel-w104" data-change="ver-lc" data-id="${esc(APPV.id)}" data-ver="${esc(v.version)}" data-arch="${esc(v.arch)}">
-        ${["available", "deprecated", "revoked"].map(s => `<option value="${s}" ${(v.lifecycle || "available") === s ? "selected" : ""}>${({ available: appT("m049"), deprecated: appT("m050"), revoked: appT("m051") })[s]}</option>`).join("")}
-      </select></td>
+      <td>${manage ? `<select class="inp sel-w104" data-change="ver-lc" data-id="${esc(APPV.id)}" data-ver="${esc(v.version)}" data-arch="${esc(v.arch)}">
+        ${["available", "deprecated", "revoked"].map(s => `<option value="${s}" ${(v.lifecycle || "available") === s ? "selected" : ""}>${lifecycleLabel(s)}</option>`).join("")}
+      </select>` : badge(lifecycleLabel(v.lifecycle || "available"), v.lifecycle === "revoked" ? "err" : v.lifecycle === "deprecated" ? "warn" : "ok")}</td>
       <td class="cell-mono sub" title="${esc(v.sha256 || "")}">${esc((v.sha256 || "—").slice(0, 10))}</td>
       <td class="cell-mono sub">${fmtBytes(v.size)}</td>
-      <td class="acts"><button class="btn ${v.banned ? "ghost" : "danger"} xs" data-act="ver-ban" data-id="${esc(APPV.id)}" data-ver="${esc(v.version)}" data-arch="${esc(v.arch)}" data-banned="${v.banned ? "0" : "1"}">${v.banned ? appH("m403") : appH("m404")}</button></td>
+      ${manage ? `<td class="acts"><button class="btn ${v.banned ? "ghost" : "danger"} xs" data-act="ver-ban" data-id="${esc(APPV.id)}" data-ver="${esc(v.version)}" data-arch="${esc(v.arch)}" data-banned="${v.banned ? "0" : "1"}">${v.banned ? appH("m403") : appH("m404")}</button><button class="btn ghost xs" data-act="ver-del" data-id="${esc(APPV.id)}" data-ver="${esc(v.version)}" data-arch="${esc(v.arch)}" title="${appH("m1006")}" aria-label="${appH("m1006")}">${icon("trash", 14)}</button></td>` : ""}
     </tr>`).join("") + `</tbody></table></div>`;
   return h;
 }
@@ -2282,6 +2288,7 @@ async function submitVersion() {
   }
 }
 async function verBan(ds) {
+  if (!tcManage()) return;
   const id = ds.id, ver = ds.ver, arch = ds.arch, banned = ds.banned === "1";
   if (banned) {
     const ok = await confirmDlg({ title: appT("m455"), message: appT("m456", { id: id, version: ver, value: arch }), okText: appT("m404") });
@@ -2294,7 +2301,21 @@ async function verBan(ds) {
     toast(banned ? appT("m457") : appT("m458"), "ok");
   } catch (e) { toast(e.message, "err"); }
 }
+async function verDel(ds) {
+  if (!tcManage()) return;
+  const id = ds.id, ver = ds.ver, arch = ds.arch;
+  const ok = await confirmDlg({ title: appT("m1006", { version: ver, arch: arch }), message: appT("m1007"), okText: appT("m531") });
+  if (!ok) return;
+  try {
+    await api("DELETE", `/apps/${enc(id)}/versions/${enc(ver)}/${enc(arch)}`);
+    APPV.versions = APPV.versions.filter(v => !(v.version === ver && v.arch === arch));
+    if ($(".modal") && APPV.id === id) setModalBody(appModalBody());
+    toast(appT("m1008", { version: ver, arch: arch }), "ok");
+    refreshCatalog().catch(() => {});
+  } catch (e) { toast(e.message, "err"); }
+}
 async function verLifecycle(ds, lc) {
+  if (!tcManage()) return;
   const id = ds.id, ver = ds.ver, arch = ds.arch;
   try {
     await api("POST", `/apps/${enc(id)}/versions/${enc(ver)}/${enc(arch)}/lifecycle`, { lifecycle: lc });
@@ -2303,6 +2324,7 @@ async function verLifecycle(ds, lc) {
   } catch (e) { toast(e.message, "err"); if ($(".modal") && APPV.id === id) setModalBody(appModalBody()); }
 }
 async function setAppOrigin(id, origin) {
+  if (!tcManage()) return;
   try {
     const app = await api("PATCH", `/apps/${enc(id)}`, { origin });
     if (APPV.app) APPV.app = app;
@@ -2320,21 +2342,22 @@ function paintBoms() {
       S.boms.length || !tcManage() ? "" : `<button class="btn primary" data-act="bom-new">${icon("plus", 15)} ${appH("m373")}</button>`);
     return;
   }
-  el.innerHTML = `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>BOM</th><th>${appH("m462")}</th><th>${appH("m048")}</th><th>${appH("m463")}</th><th>${appH("m464")}</th><th>${appH("m399")}</th></tr></thead><tbody>` +
+  const manage = tcManage();
+  el.innerHTML = `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>BOM</th><th>${appH("m462")}</th><th>${appH("m048")}</th><th>${appH("m463")}</th><th>${appH("m464")}</th>${manage ? `<th>${appH("m399")}</th>` : ""}</tr></thead><tbody>` +
     list.map(b => `<tr>
       <td class="cell-mono">${esc(b.bom_id)}<span class="txt-faint">@</span><span class="txt-info">${b.version}</span></td>
       <td>${esc(b.role || "—")}</td>
       <td class="cell-mono sub">${appH("m468", { count: appN((b.apps || []).length) })}</td>
       <td>${b.status === "published" ? badge(appT("m465"), "ok") : badge(appT("m466"), "warn")}</td>
       <td class="sub nowrap">${ago(b.updated_at || b.created_at)}</td>
-      <td class="acts">
+      ${manage ? `<td class="acts">
         <button class="btn ghost xs" data-act="bom-edit" data-id="${esc(b.bom_id)}" data-ver="${b.version}">${icon("edit", 12)} ${appH("m469")}</button>
         <button class="btn ghost xs" data-act="bom-validate" data-id="${esc(b.bom_id)}" data-ver="${b.version}">${appH("m470")}</button>
         ${b.status !== "published" ? `<button class="btn primary xs" data-act="bom-publish" data-id="${esc(b.bom_id)}" data-ver="${b.version}">${appH("m467")}</button>` : ""}
         <button class="btn ghost xs" data-act="bom-history" data-id="${esc(b.bom_id)}" title="${appH("m471")}">${icon("audit", 12)} ${appH("m472")}</button>
         <button class="btn ghost xs" data-act="bom-export" data-id="${esc(b.bom_id)}" data-ver="${b.version}" title="${appH("m473")}">${icon("download", 12)}</button>
         <button class="btn ghost xs" data-act="bom-rollback" data-id="${esc(b.bom_id)}" data-ver="${b.version}" title="${appH("m474")}">${icon("undo", 12)}</button>
-      </td></tr>`).join("") + `</tbody></table></div>`;
+      </td>` : ""}</tr>`).join("") + `</tbody></table></div>`;
 }
 const BOMH = { id: "", versions: [] };
 async function openBomHistory(id) {
@@ -5103,6 +5126,7 @@ Object.assign(ACT, {
   "app-import-local-submit": ds => submitImportLocal(ds.id),
   "up-submit": () => submitVersion(),
   "ver-ban": ds => verBan(ds),
+  "ver-del": ds => verDel(ds),
   "bom-new": () => openBomEditor(),
   "bom-edit": ds => openBomEditor(ds.id, ds.ver),
   "bom-validate": ds => bomValidate(ds),

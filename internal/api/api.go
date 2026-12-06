@@ -193,6 +193,9 @@ func (a *API) routes() {
 	a.adminScope("POST /api/v1/apps/{id}/versions/import-upload/commit", a.commitImportUpload)
 	a.adminScope("POST /api/v1/apps/{id}/versions/{ver}/{arch}/ban", a.banVersion)
 	a.adminScope("POST /api/v1/apps/{id}/versions/{ver}/{arch}/lifecycle", a.lifecycleVersion)
+	// Deleting is not the everyday lever — ban and lifecycle are — but a wrong build
+	// has to be removable once nothing points at it any more.
+	a.adminScope("DELETE /api/v1/apps/{id}/versions/{ver}/{arch}", a.deleteVersion)
 
 	// Open-source APT delivery (phase 2)
 	a.public("GET /api/v1/apt-apps", a.listAptApps)

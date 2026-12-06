@@ -1,6 +1,7 @@
 package api
 
 import (
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -169,4 +170,41 @@ func (a *API) lifecycleVersion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"id": v.ID, "lifecycle": body.Lifecycle})
+}
+
+// deleteVersion retires an artifact registration for good: the row goes and so do
+// the stored package and its signature. A version that a published BOM still pins,
+// or that some terminal reports as installed, is refused with 409 so the
+// administrator detaches it first instead of breaking a running node.
+func (a *API) deleteVersion(w http.ResponseWriter, r *http.Request) {
+	appID, version, arch := r.PathValue("id"), r.PathValue("ver"), r.PathValue("arch")
+	v, err := a.cat.GetVersion(appID, version, arch)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	blockers, err := a.cat.VersionBlockers(appID, version)
+	if err != nil {
+		writeServiceError(w, http.StatusInternalServerError, err, "catalog_unavailable")
+		return
+	}
+	if len(blockers) > 0 {
+		names := make([]string, 0, len(blockers))
+		for _, b := range blockers {
+			if b.Kind == "bom" {
+				names = append(names, "BOM "+b.ID)
+			} else {
+				names = append(names, "终端 "+b.ID)
+			}
+		}
+		writeErr(w, http.StatusConflict, "apps_version_in_use",
+			fmt.Sprintf("该版本仍被 %s 引用，请先解除引用再删除。", strings.Join(names, "、")), strings.Join(names, ", "))
+		return
+	}
+	if err := a.cat.DeleteVersion(v.ID); err != nil {
+		fail(w, err)
+		return
+	}
+	a.discardArtifact(v.ArtifactPath, v.Signature)
+	writeJSON(w, http.StatusOK, map[string]any{"id": v.ID, "deleted": true})
 }

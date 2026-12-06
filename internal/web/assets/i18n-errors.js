@@ -176,6 +176,8 @@ I18n.register("errors", {
   bom_version_not_found: ["BOM 版本不存在。", "BOM 版本不存在。", "The BOM version was not found."],
   bom_publish_failed: ["BOM 发布失败，请检查校验报告。", "BOM 發布失敗，請檢查驗證報告。", "BOM publication failed. Check the validation report."],
   bom_import_failed: ["BOM 导入失败，请检查配置和诊断信息。", "BOM 匯入失敗，請檢查設定與診斷資訊。", "BOM import failed. Check the configuration and diagnostics."],
+  catalog_unavailable: ["读取组件目录失败，请稍后重试。", "讀取元件目錄失敗，請稍後重試。", "Unable to read the component catalog. Try again later."],
+  apps_version_in_use: ["该版本仍被已发布 BOM 或终端安装记录引用，请先解除引用再删除。", "該版本仍被已發布 BOM 或終端安裝記錄引用，請先解除引用後再刪除。", "This version is still referenced by a published BOM or an endpoint install record. Detach it before deleting."],
   maintenance_status_failed: ["读取维护状态失败。", "讀取維護狀態失敗。", "Unable to read maintenance status."],
   seek_position_invalid: ["position_ms 不能为负。", "position_ms 不可為負數。", "position_ms must not be negative."],
   playlist_empty: ["播放列表为空。", "播放清單為空。", "The playlist is empty."],

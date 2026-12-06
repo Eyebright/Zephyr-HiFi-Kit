@@ -232,6 +232,66 @@ func (s *Service) SetLifecycle(id, lifecycle string) error {
 	return affected(res, err)
 }
 
+// VersionBlocker names one live reference that keeps an artifact from being removed.
+type VersionBlocker struct {
+	Kind string `json:"kind"` // bom | node
+	ID   string `json:"id"`
+}
+
+// VersionBlockers lists the published BOMs and terminal installs that still pin an
+// application version. Draft BOMs are deliberately not blockers: they stay editable
+// and are re-validated before publish, so a stale pin there never reaches a node.
+// A BOM that resolves by channel or latest is not a blocker either — that reference
+// survives removing one concrete version, and ban/lifecycle is the tool for it.
+func (s *Service) VersionBlockers(appID, version string) ([]VersionBlocker, error) {
+	out := []VersionBlocker{}
+	rows, err := s.db.Query(`SELECT bom_id, apps FROM boms WHERE status='published'`)
+	if err != nil {
+		return nil, fmt.Errorf("select published boms: %w", err)
+	}
+	for rows.Next() {
+		var bomID, apps string
+		if err := rows.Scan(&bomID, &apps); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		var list []domain.BomApp
+		store.FromJSON(apps, &list)
+		for _, ref := range list {
+			if ref.AppID == appID && ref.Version == version {
+				out = append(out, VersionBlocker{Kind: "bom", ID: bomID})
+				break
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+	// Same single-connection rule as ListAptApps: query after the rows are closed.
+	nodeRows, err := s.db.Query(`SELECT DISTINCT node_id FROM installed_apps WHERE app_id=? AND version=?`, appID, version)
+	if err != nil {
+		return nil, fmt.Errorf("select installed apps: %w", err)
+	}
+	defer nodeRows.Close()
+	for nodeRows.Next() {
+		var nodeID string
+		if err := nodeRows.Scan(&nodeID); err != nil {
+			return nil, err
+		}
+		out = append(out, VersionBlocker{Kind: "node", ID: nodeID})
+	}
+	return out, nodeRows.Err()
+}
+
+// DeleteVersion removes one artifact registration (FR-3.1.6 retirement of a bad
+// build). Callers must drop the stored files and re-check blockers first.
+func (s *Service) DeleteVersion(id string) error {
+	res, err := s.db.Exec(`DELETE FROM app_versions WHERE id=?`, id)
+	return affected(res, err)
+}
+
 // ResolveVersion looks up a version for the node arch, falling back to the
 // architecture-independent "all" entry used by format=apt packages.
 func (s *Service) ResolveVersion(appID, version, arch string) (domain.AppVersion, error) {
