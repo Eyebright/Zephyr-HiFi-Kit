@@ -138,6 +138,71 @@ func TestSeedComponentLibrary(t *testing.T) {
 	}
 }
 
+// TestListInstallables pins the read the install wizard is built on: every live
+// version with its app attached (so origin can split public from self-supplied),
+// signed artifacts included, banned and revoked builds gone.
+func TestListInstallables(t *testing.T) {
+	s := newSvc(t)
+	for _, a := range []domain.App{{AppID: "pub", Name: "Public"}, {AppID: "mine", Name: "Mine"}} {
+		if _, err := s.CreateApp(a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.SetAppOrigin("pub", domain.OriginDistro); err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range []domain.AppVersion{
+		{AppID: "pub", Version: "apt", Arch: "all", Format: "apt", AptPackage: "pub"},
+		{AppID: "pub", Version: "1.0", Arch: "arm64", Format: "deb", Signed: true},
+		{AppID: "pub", Version: "0.9", Arch: "arm64", Format: "deb", Banned: true},
+		{AppID: "mine", Version: "2.0", Arch: "arm64", Format: "tar.bz2", Lifecycle: domain.LifecycleRevoked},
+		{AppID: "mine", Version: "2.1", Arch: "arm64", Format: "tar.bz2"},
+		{AppID: "mine", Version: "2.2", Arch: "arm64", Format: "exe"},
+	} {
+		if _, err := s.AddVersion(v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	in, err := s.ListInstallables()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, i := range in {
+		if i.App.AppID == "" || i.Version.AppID != i.App.AppID {
+			t.Fatalf("installable must pair app and version: %+v", i)
+		}
+		got = append(got, i.App.AppID+"@"+i.Version.Version+"/"+i.Version.Format)
+	}
+	// Ordered by app_id, version. Retired builds are out; the wizard decides which
+	// formats it can deliver, so everything still registered is listed.
+	want := []string{"mine@2.1/tar.bz2", "mine@2.2/exe", "pub@1.0/deb", "pub@apt/apt"}
+	if len(got) != len(want) {
+		t.Fatalf("installables = %v, want %v", got, want)
+	}
+	for i, w := range want {
+		if got[i] != w {
+			t.Fatalf("installables = %v, want %v", got, want)
+		}
+	}
+	for _, i := range in {
+		if i.App.AppID == "pub" && i.App.Origin != domain.OriginDistro {
+			t.Fatalf("public app origin = %q, want distro", i.App.Origin)
+		}
+		if i.App.AppID == "mine" && i.App.Origin != domain.OriginSelf {
+			t.Fatalf("self app origin = %q, want self", i.App.Origin)
+		}
+	}
+	// The APT channel keeps its narrower contract: apt rows only.
+	apt, err := s.ListAptApps()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(apt) != 1 || apt[0].App.AppID != "pub" || apt[0].Version.Format != "apt" {
+		t.Fatalf("apt apps = %+v", apt)
+	}
+}
+
 func TestVersionBlockersAndDelete(t *testing.T) {
 	s := newSvc(t)
 	if _, err := s.CreateApp(domain.App{AppID: "delme", Name: "Del Me", Category: domain.CategoryRenderer}); err != nil {

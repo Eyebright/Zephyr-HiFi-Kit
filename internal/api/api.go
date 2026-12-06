@@ -188,6 +188,9 @@ func (a *API) routes() {
 	a.public("GET /api/v1/apps/{id}", a.getApp)
 	a.adminScope("PATCH /api/v1/apps/{id}", a.updateApp)
 	a.public("GET /api/v1/apps/{id}/versions", a.listVersions)
+	// One read for the install wizard: every live version of every app, with the
+	// app attached, so a self-supplied component is pickable without a template.
+	a.public("GET /api/v1/installables", a.listInstallables)
 	a.adminScope("POST /api/v1/apps/{id}/versions", a.addVersion)
 	a.adminScope("POST /api/v1/apps/{id}/versions/import-local", a.importLocalVersion)
 	a.adminScope("POST /api/v1/apps/{id}/versions/import-upload", a.analyzeImportUpload)

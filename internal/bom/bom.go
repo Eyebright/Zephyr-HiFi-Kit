@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"hifihub/server/internal/catalog"
@@ -33,10 +34,58 @@ type Report struct {
 // OK reports whether the BOM may be published.
 func (r Report) OK() bool { return len(r.Errors) == 0 }
 
+// ComponentBomPrefix marks a single-component manifest that exists only while
+// it is being served. The console's install wizard lets an operator pick one
+// catalog component instead of a whole template; the terminal protocol is
+// BOM-shaped, so the server answers a "component:<app>@<version>" manifest id
+// with a one-app BOM it never stores. Nothing about the agent contract changes.
+const ComponentBomPrefix = "component:"
+
+// ErrReservedBomID reports an id owned by the synthesized component manifests.
+var ErrReservedBomID = errors.New("bom_id is reserved for single-component installs")
+
+// ComponentBomID is the manifest id of one pinned component version.
+func ComponentBomID(appID, version string) string {
+	return ComponentBomPrefix + appID + "@" + version
+}
+
+// SplitComponentBomID reads a synthesized manifest id back into its pin. The id
+// carries exactly one separator, so a pin whose app id or version contains "@"
+// is not encodable; the install API refuses such a pin before creating the job.
+func SplitComponentBomID(bomID string) (domain.BomApp, bool) {
+	if !strings.HasPrefix(bomID, ComponentBomPrefix) {
+		return domain.BomApp{}, false
+	}
+	appID, version, ok := strings.Cut(strings.TrimPrefix(bomID, ComponentBomPrefix), "@")
+	if !ok || appID == "" || version == "" || strings.Contains(version, "@") {
+		return domain.BomApp{}, false
+	}
+	return domain.BomApp{AppID: appID, Version: version}, true
+}
+
+// IsComponentBomID reports whether a manifest id is one of the synthesized pins.
+func IsComponentBomID(bomID string) bool { return strings.HasPrefix(bomID, ComponentBomPrefix) }
+
+// componentBom builds the in-memory BOM behind a synthesized manifest id. It is
+// reported as published because the install path only ever runs published
+// manifests; the catalog gates (artifact present for the node arch, signed, not
+// banned) still run in Validate during precheck.
+func componentBom(bomID string, pin domain.BomApp) domain.Bom {
+	now := time.Now().Unix()
+	return domain.Bom{BomID: bomID, Version: 1, Role: "component",
+		Apps: []domain.BomApp{pin}, DepClosure: []string{},
+		ConfigTemplates: map[string]string{}, Variables: map[string]string{},
+		UnitsEnabled: []string{}, AuxActions: []string{},
+		Status: domain.BomPublished, CreatedAt: now, UpdatedAt: now}
+}
+
 // Create stores a new draft BOM, auto-incrementing the version per bom_id.
 func (s *Service) Create(b domain.Bom) (domain.Bom, error) {
 	if b.BomID == "" {
 		return b, fmt.Errorf("bom_id is required")
+	}
+	if IsComponentBomID(b.BomID) {
+		return b, ErrReservedBomID
 	}
 	var max sql.NullInt64
 	if err := s.db.QueryRow(`SELECT MAX(version) FROM boms WHERE bom_id=?`, b.BomID).Scan(&max); err != nil {
@@ -93,11 +142,16 @@ func (s *Service) Get(bomID string, version int) (domain.Bom, error) {
 	return b, err
 }
 
-// Latest returns the highest version of a BOM.
+// Latest returns the highest version of a BOM. A synthesized component manifest
+// id resolves to its in-memory one-app BOM, which is how a single component
+// reaches a terminal through the same protocol as a full template.
 func (s *Service) Latest(bomID string) (domain.Bom, error) {
 	row := s.db.QueryRow(`SELECT `+bomCols+` FROM boms WHERE bom_id=? ORDER BY version DESC LIMIT 1`, bomID)
 	b, err := scanBom(row)
 	if errors.Is(err, sql.ErrNoRows) {
+		if pin, ok := SplitComponentBomID(bomID); ok {
+			return componentBom(bomID, pin), nil
+		}
 		return b, catalog.ErrNotFound
 	}
 	return b, err

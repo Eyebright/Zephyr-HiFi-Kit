@@ -311,10 +311,41 @@ type AptApp struct {
 	Version domain.AppVersion `json:"version"`
 }
 
+// Installable pairs a catalog app with one version of any format. The install
+// wizard needs both halves at once: the app carries the origin that splits
+// public components from self-supplied ones, the version carries how it reaches
+// a terminal (distro APT candidate or server-delivered signed artifact).
+type Installable struct {
+	App     domain.App        `json:"app"`
+	Version domain.AppVersion `json:"version"`
+}
+
 // ListAptApps returns every catalog app that installs through distro APT.
 func (s *Service) ListAptApps() ([]AptApp, error) {
-	rows, err := s.db.Query(`SELECT ` + versionCols + ` FROM app_versions
-		WHERE format='apt' AND banned=0 AND lifecycle<>'revoked' ORDER BY app_id`)
+	in, err := s.listInstallables(true)
+	if err != nil {
+		return nil, err
+	}
+	out := []AptApp{}
+	for _, i := range in {
+		out = append(out, AptApp{App: i.App, Version: i.Version})
+	}
+	return out, nil
+}
+
+// ListInstallables returns every version still on offer, banned and revoked
+// builds excluded, each with its app attached. Unlike ListAptApps it keeps the
+// deb and tar.bz2 artifacts, so an own-supplied component is selectable without
+// first being wrapped in a deployment template. Which formats a given client can
+// actually deliver is the caller's rule, not the catalog's.
+func (s *Service) ListInstallables() ([]Installable, error) { return s.listInstallables(false) }
+
+func (s *Service) listInstallables(aptOnly bool) ([]Installable, error) {
+	where := `WHERE banned=0 AND lifecycle<>'revoked'`
+	if aptOnly {
+		where += ` AND format='apt'`
+	}
+	rows, err := s.db.Query(`SELECT ` + versionCols + ` FROM app_versions ` + where + ` ORDER BY app_id, version`)
 	if err != nil {
 		return nil, err
 	}
@@ -334,13 +365,13 @@ func (s *Service) ListAptApps() ([]AptApp, error) {
 	rows.Close()
 	// The store serializes on one connection: app lookups must run after the
 	// version rows are closed, never inside the iteration.
-	out := []AptApp{}
+	out := []Installable{}
 	for _, v := range vers {
 		app, err := s.GetApp(v.AppID)
 		if err != nil {
 			continue
 		}
-		out = append(out, AptApp{App: app, Version: v})
+		out = append(out, Installable{App: app, Version: v})
 	}
 	return out, nil
 }

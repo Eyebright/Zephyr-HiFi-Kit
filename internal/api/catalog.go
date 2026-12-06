@@ -18,6 +18,18 @@ func (a *API) listApps(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, apps)
 }
 
+// listInstallables is the install wizard's single read: every catalog version a
+// terminal could still receive, with its app attached so the console can group
+// public components and self-supplied ones without a second round trip.
+func (a *API) listInstallables(w http.ResponseWriter, _ *http.Request) {
+	items, err := a.cat.ListInstallables()
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, items)
+}
+
 func (a *API) createApp(w http.ResponseWriter, r *http.Request) {
 	var app domain.App
 	if err := decode(r, &app); err != nil {

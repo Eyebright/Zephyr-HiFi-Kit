@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"hifihub/server/internal/bom"
 	"hifihub/server/internal/catalog"
 	"hifihub/server/internal/domain"
 )
@@ -35,6 +36,10 @@ func (a *API) createBom(w http.ResponseWriter, r *http.Request) {
 	}
 	b, err := a.boms.Create(b)
 	if err != nil {
+		if errors.Is(err, bom.ErrReservedBomID) {
+			writeErrorCode(w, http.StatusBadRequest, "bom_id_reserved", "bom_id 前缀 component: 由服务端单组件安装保留")
+			return
+		}
 		fail(w, err)
 		return
 	}
