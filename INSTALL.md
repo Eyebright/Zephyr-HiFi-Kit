@@ -100,6 +100,8 @@ Invoke-RestMethod http://localhost:8080/api/v1/health
 | `HIFIHUB_MOUNT_DIR` | 数据目录下 `mounts` | 挂载工作目录；Windows SMB 实际走 UNC |
 | `HIFIHUB_MOUNT_CRED_DIR` | 数据目录下 `cifs` | 凭据工作目录设置；Windows 连接用 WNet API |
 | `HIFIHUB_COVERS_DIR` | 数据目录下 `artwork` | 封面图片按内容哈希存放；曲库备份只记录哈希 |
+| `HIFIHUB_AUTO_SCAN` | `true` | 定时对已挂载音乐源跑增量（更新）扫描的启动默认值，新拷入的专辑无需手动扫描；设置页「自动增量扫描」开关优先于此，用数据库副本跑临时实例时必须设为 `false` |
+| `HIFIHUB_AUTO_SCAN_INTERVAL` | `30m` | 定时扫描间隔的启动默认值，同时是每个源距上次成功扫描的最小间隔；刚手动扫描过的源不会被重复扫；设置页保存过的间隔优先 |
 | `HIFIHUB_NODE_AUTH` | `true` | 强制终端上报与拉命令校验 `X-Node-Secret`；仅显式 `false` 允许无 header 旧终端宽限，错误密钥仍拒绝 |
 | `HIFIHUB_ENDPOINT_PUSH` | `true` | 向离线终端下发服务端地址；用数据库副本跑临时实例时必须设为 `false` |
 | `HIFIHUB_UPDATE_SELF` | `false` | 不启用服务端自更新 |
@@ -320,10 +322,16 @@ HIFIHUB_GPG_HOME=/var/lib/hifihub-server/gnupg
 HIFIHUB_SIGNATURE_MODE=enforce
 HIFIHUB_PLAY_GATE=true
 HIFIHUB_IDLE_TIMEOUT=120m
+HIFIHUB_AUTO_SCAN=true
+HIFIHUB_AUTO_SCAN_INTERVAL=30m
 HIFIHUB_UPDATE_SELF=false
 HIFIHUB_UPDATE_AUTO=false
 HIFIHUB_UPDATE_FLEET=false
 ```
+
+定时扫描与设置页的「更新扫描」走同一条增量流程：mtime 与大小未变的文件只被跳过，不会重新解析标签；正在拷贝的文件本轮记为「延后」并保留旧索引，下一轮（默认一分钟后）再试，不会因为一次拷贝让整轮扫描作废。它与手动扫描共用同一个扫描槽，槽被占用时本次触发只写日志、不排队，扫描结束后才重新计时。临时实例用数据库副本启动时，除 `HIFIHUB_ENDPOINT_PUSH=false` 外也要 `HIFIHUB_AUTO_SCAN=false`，否则两个实例会互相覆盖曲库。日志里出现 `定时增量扫描已启动` 表示开关生效。
+
+设置-音乐文件夹里的「自动增量扫描」卡片可以直接开关扫描并改间隔（1 至 43200 分钟），仅管理员可读写，保存后无需重启服务端：调度器会立即结束等待并按新值计时，关闭时正在跑的那一轮也会中止，中止的扫描不动已有索引。两个环境变量只是启动默认值，一旦在设置页保存过某个字段，该字段就以服务端存储的 `library.autoscan.v1` 为准，改环境变量不再影响它；未编辑过的字段继续跟随环境变量，卡片上的「恢复启动配置」把全部字段交还给环境变量。
 
 管理入口相关的默认值一般无需改动：`HIFIHUB_HTTPS=true`、`HIFIHUB_HTTPS_ADDR=127.0.0.1:8443`（跟随上面的 `HIFIHUB_LISTEN` 主机）、`HIFIHUB_CONTROL_SOCKET=/var/lib/hifihub-server/admin.sock`，另有 `HIFIHUB_HTTPS_REDIRECT=false`、`HIFIHUB_PLAY_PAIRING=false`、`HIFIHUB_ADMIN_ALLOW_HTTP=true` 三个访问开关。要让另一台设备的浏览器访问控制台，把 `HIFIHUB_LISTEN` 改成本机 LAN 地址，另一台设备直接用 `http://<LAN 地址>:8080` 即可播放与管理；TLS 监听随之绑到同一地址，追求加密入口时在防火墙只放行可信网段的 `8443`。把 `HIFIHUB_HTTPS_REDIRECT`、`HIFIHUB_ADMIN_ALLOW_HTTP` 收紧成 `true`/`false` 可退回强制 HTTPS 的严格模式；`HIFIHUB_HTTPS=false` 会退回只有明文入口的旧行为。防火墙仍须只放行可信网段。
 

@@ -48,6 +48,7 @@ function settingsTranslatedList(items, columns) {
 const SETTINGS = {
   section: "profile", session: null, sessionError: "", authBusy: false,
   epoch: 0, refreshSeq: 0, sessionSeq: 0, authSeq: 0, busy: new Set(), mounts: [], counts: new Map(),
+  autoscan: null, autoscanError: "",
   maintenance: null, metadataPreview: null, metadataSeq: 0, albumRegroupPreview: null, albumRegroupSeq: 0, observer: null, pendingJump: ""
 };
 const SETTINGS_SECTIONS = settingsTranslatedList([
@@ -305,7 +306,7 @@ async function settingsLogout() {
     SETTINGS.sessionError = "锁定失败，无法确认服务端会话已退出，请重新检查并重试锁定。";
     settingsToast(SETTINGS.sessionError, "err");
   } finally {
-    SETTINGS.authBusy = false; settingsPaintSession(); settingsApplyAccess();
+    SETTINGS.authBusy = false; settingsPaintSession(); settingsApplyAccess(); settingsPaintAutoScan();
     if (typeof experienceSessionChanged === "function") experienceSessionChanged();
   }
 }
@@ -334,6 +335,7 @@ async function refreshSettings() {
     () => typeof refreshExperienceProfile === "function" ? refreshExperienceProfile(current) : null,
     () => refreshKeys(),
     () => settingsRefreshFolders(current),
+    () => settingsRefreshAutoScan(current),
     () => settingsRefreshMaintenance(current),
     () => $("#settings-content-about") ? refreshUpdate() : null,
     () => typeof refreshPlayGrants === "function" ? refreshPlayGrants(current) : null
@@ -357,6 +359,7 @@ function settingsFoldersShell() {
     <form data-settings-form="settings-local-add" class="settings-source-add"><fieldset data-settings-admin data-settings-task="local" ${settingsAdmin() ? "" : "disabled"}><label class="field" for="settings-local-path"><span>服务端绝对目录</span><input id="settings-local-path" class="inp mono" placeholder="例如 /srv/music 或 D:\\Music" required></label>${settingsButton("settings-local-add", "添加本地目录", { icon: "plus", admin: true, task: "local", className: "primary" })}</fieldset></form>
     <div class="settings-card-foot">${settingsButton("settings-nas-add", "添加 NAS 共享", { icon: "folder", admin: true })}</div><div id="settings-folder-error" role="status" aria-live="polite"></div></section>
     <section class="card"><div class="settings-card-head"><h3>已配置音乐源</h3><span id="settings-source-count" class="settings-small">正在读取…</span></div><div id="settings-sources">${settingsNote("正在读取音乐源…")}</div><div id="settings-count-note"></div><p class="settings-small">同一地址会复用索引；跨服务端请使用音乐 JSON 备份。</p></section>
+    <section class="card"><h3>${icon("refresh", 16)} 自动增量扫描</h3><p>服务端按固定间隔为已启用的音乐目录补扫增量，新拷入的曲目无需再手动更新扫描。</p><div id="settings-autoscan-body">${settingsNote("正在读取自动增量扫描设置…")}</div><div id="settings-autoscan-error" role="status" aria-live="polite"></div></section>
     <section id="settings-folder-editor" class="card hidden" aria-label="编辑音乐源"></section>`;
 }
 function settingsMountKind(m) { return m.kind === "local" ? "local" : "smb"; }
@@ -425,6 +428,75 @@ function settingsPaintScanProg(id, p) {
   const phase = { starting: "扫描准备中", walking: "遍历目录中", writing: "写入索引中", error: "扫描失败" }[p.phase] || p.phase;
   el.innerHTML = settingsHTML`<div class="scan-bar${p.total_estimate > 0 ? "" : " indet"}"><span style="width:${pct}%"></span></div>
     <p class="settings-small">${esc(settingsT(phase))} · ${esc(settingsT("已处理 {walked} / 约 {total}", { walked: settingsNumber(p.walked), total: settingsNumber(p.total_estimate) }))} · ${esc(settingsT("新增 {a} · 更新 {b} · 封面回填 {c}", { a: settingsNumber(p.added), b: settingsNumber(p.updated), c: settingsNumber(p.covers_filled) }))}${p.phase === "error" ? " · " + esc(p.error || "") : ""}</p>`;
+}
+// The automatic incremental scan is stored per field, so the card can show which
+// layer last decided a value: a saved console setting or the server's startup
+// configuration. The bounds mirror library.MinAutoScanMinutes/MaxAutoScanMinutes.
+const AUTO_SCAN_MIN = 1, AUTO_SCAN_MAX = 43200;
+function settingsAutoScanState(s) {
+  if (!s || typeof s.enabled !== "boolean" || !Number.isFinite(Number(s.interval_minutes))) return null;
+  return { enabled: s.enabled, interval_minutes: Math.trunc(Number(s.interval_minutes)), source: s.source === "settings" ? "settings" : "config" };
+}
+function settingsPaintAutoScan() {
+  const el = $("#settings-autoscan-body"); if (!el) return;
+  if (!settingsAdmin()) { SETTINGS.autoscan = null; el.innerHTML = settingsNote("解锁管理员后可查看并调整自动增量扫描。"); return; }
+  if (SETTINGS.autoscanError) { el.innerHTML = settingsNote(SETTINGS.autoscanError, "err"); return; }
+  const s = SETTINGS.autoscan;
+  if (!s) { el.innerHTML = settingsNote("正在读取自动增量扫描设置…"); return; }
+  const origin = s.source === "settings" ? "当前数值来自设置页保存。" : "当前数值来自服务端启动配置，修改后以设置页为准。";
+  el.innerHTML = settingsHTML`<form data-settings-form="settings-autoscan-save"><fieldset data-settings-admin data-settings-task="autoscan">
+    <label class="switch mb12"><input type="checkbox" id="settings-autoscan-enabled"${s.enabled ? " checked" : ""}><span class="track"></span><span class="sw-lbl">启用自动增量扫描</span></label>
+    <div class="settings-form-grid"><label class="field" for="settings-autoscan-interval"><span>扫描间隔（分钟）</span><input id="settings-autoscan-interval" class="inp" type="number" min="${AUTO_SCAN_MIN}" max="${AUTO_SCAN_MAX}" step="1" value="${esc(String(s.interval_minutes))}"></label></div>
+    <div class="f-hint">${esc(settingsT(origin))} ${esc(settingsT("可设 1 至 43200 分钟。保存后立即生效，无需重启服务端；关闭时正在进行的定时扫描也会停止。"))}</div>
+    <div class="settings-card-foot">${settingsButton("settings-autoscan-save", "保存扫描设置", { admin: true, task: "autoscan", className: "primary", icon: "check" })}${s.source === "settings" ? settingsButton("settings-autoscan-reset", "恢复启动配置", { admin: true, task: "autoscan" }) : ""}</div>
+  </fieldset></form>`;
+  settingsApplyAccess();
+}
+async function settingsRefreshAutoScan(current) {
+  if (!settingsAdmin()) { SETTINGS.autoscan = null; SETTINGS.autoscanError = ""; settingsPaintAutoScan(); return; }
+  try {
+    const s = settingsAutoScanState(await api("GET", "/settings/autoscan"));
+    if (!current()) return;
+    if (!s) throw new Error("unexpected autoscan payload");
+    SETTINGS.autoscan = s; SETTINGS.autoscanError = "";
+  } catch (e) {
+    if (!current()) return;
+    SETTINGS.autoscan = null;
+    SETTINGS.autoscanError = e.status === 401 ? "管理员会话已失效，请重新解锁后查看自动扫描设置。" : "无法读取自动增量扫描设置，音乐目录仍按上次生效的配置扫描，请稍后重试。";
+  }
+  settingsPaintAutoScan();
+}
+async function settingsSaveAutoScan() {
+  const current = SETTINGS.autoscan;
+  if (!current || SETTINGS.busy.has("autoscan") || !settingsRequireAdmin()) return;
+  const enabled = $("#settings-autoscan-enabled"), minutes = $("#settings-autoscan-interval");
+  const interval = Number(minutes?.value);
+  if (!Number.isInteger(interval) || interval < AUTO_SCAN_MIN || interval > AUTO_SCAN_MAX) {
+    settingsError("settings-autoscan-error", settingsT("扫描间隔须为 {min} 至 {max} 分钟的整数。", { min: settingsNumber(AUTO_SCAN_MIN), max: settingsNumber(AUTO_SCAN_MAX) }));
+    minutes?.focus();
+    return;
+  }
+  settingsError("settings-autoscan-error", "");
+  SETTINGS.busy.add("autoscan"); settingsApplyAccess();
+  try {
+    const next = settingsAutoScanState(await api("PATCH", "/settings/autoscan", { enabled: Boolean(enabled?.checked), interval_minutes: interval }));
+    if (!next) throw new Error("unexpected autoscan response");
+    SETTINGS.autoscan = next;
+    settingsToast(next.enabled ? "自动增量扫描设置已保存，调度立即按新间隔计时。" : "自动增量扫描已关闭，正在进行的定时扫描也会停止。", "ok");
+  } catch (e) { await settingsFailure(e, "settings-autoscan-error"); }
+  finally { SETTINGS.busy.delete("autoscan"); settingsPaintAutoScan(); }
+}
+async function settingsResetAutoScan() {
+  if (!SETTINGS.autoscan || SETTINGS.busy.has("autoscan") || !settingsRequireAdmin()) return;
+  settingsError("settings-autoscan-error", "");
+  SETTINGS.busy.add("autoscan"); settingsApplyAccess();
+  try {
+    const next = settingsAutoScanState(await api("PATCH", "/settings/autoscan", { reset: true }));
+    if (!next) throw new Error("unexpected autoscan response");
+    SETTINGS.autoscan = next;
+    settingsToast("已恢复服务端启动配置的扫描设置。", "ok");
+  } catch (e) { await settingsFailure(e, "settings-autoscan-error"); }
+  finally { SETTINGS.busy.delete("autoscan"); settingsPaintAutoScan(); }
 }
 function settingsAbsolutePath(path) { return /^(?:\/(?!\/)|[a-z]:[\\/]|\\\\[^\\]+\\[^\\]+)/i.test(path); }
 async function settingsLocalAdd() {
@@ -848,6 +920,7 @@ function settingsLanguageChanged() {
       const countNote = $("#settings-count-note");
       old.replaceChildren(...fresh.childNodes);
       settingsPaintSources();
+      settingsPaintAutoScan();
       if (editor) settingsEditMount(editor, true);
       if (countNote) $("#settings-count-note")?.replaceWith(countNote);
     } else if (id === "about") {
@@ -879,6 +952,8 @@ Object.assign(ACT, {
   "settings-mount-edit": ds => settingsEditMount(ds.id),
   "settings-mount-edit-cancel": () => settingsCloseEditor(),
   "settings-mount-save": ds => settingsSaveMount(ds.id),
+  "settings-autoscan-save": () => settingsSaveAutoScan(),
+  "settings-autoscan-reset": () => settingsResetAutoScan(),
   "settings-backup": () => settingsBackup(),
   "settings-restore": () => settingsRestore(),
   "settings-cleanup": ds => settingsCleanup(ds.kind),

@@ -147,6 +147,7 @@ func (a *API) routes() {
 	a.public("GET /api/v1/settings/profile", a.getSettingsProfile)
 	a.adminScope("PATCH /api/v1/settings/profile", a.updateSettingsProfile)
 	a.registerSettingsLanguageRoutes()
+	a.registerSettingsAutoScanRoutes()
 	a.adminScope("PATCH /api/v1/settings/onboarding", a.updateSettingsOnboarding)
 	a.adminScope("GET /api/v1/settings/maintenance", a.settingsMaintenance)
 	a.adminScope("GET /api/v1/settings/maintenance/text-preview", a.settingsTextRepairPreview)

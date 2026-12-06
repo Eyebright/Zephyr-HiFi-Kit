@@ -515,6 +515,23 @@ const SETTINGS_I18N_ENTRIES = {
   "管理操作仅可在服务端本机执行。": ["管理操作僅可在伺服器本機執行。", "Management actions only run on the server itself."],
   "无法读取播放授权。": ["無法讀取播放授權。", "Unable to read playback access."],
   "播放授权界面尚未加载，请刷新页面。": ["播放授權介面尚未載入，請重新整理頁面。", "The playback access interface has not loaded. Refresh the page."],
-  "在服务端本机通过 localhost 打开控制台会自动解锁管理员，不会要求输入密码；其他设备需要管理员密码，或只在设置页授予播放配对。": ["在伺服器本機透過 localhost 開啟控制台會自動解鎖管理員，不會要求輸入密碼；其他裝置需要管理員密碼，或只在設定頁授予播放配對。", "Opening the console from localhost on the server unlocks the administrator automatically, without a password prompt. Other devices need the administrator password, or can be given playback pairing only on the settings page."]
+  "在服务端本机通过 localhost 打开控制台会自动解锁管理员，不会要求输入密码；其他设备需要管理员密码，或只在设置页授予播放配对。": ["在伺服器本機透過 localhost 開啟控制台會自動解鎖管理員，不會要求輸入密碼；其他裝置需要管理員密碼，或只在設定頁授予播放配對。", "Opening the console from localhost on the server unlocks the administrator automatically, without a password prompt. Other devices need the administrator password, or can be given playback pairing only on the settings page."],
+  "自动增量扫描": ["自動增量掃描", "Automatic incremental scan"],
+  "服务端按固定间隔为已启用的音乐目录补扫增量，新拷入的曲目无需再手动更新扫描。": ["伺服器按固定間隔為已啟用的音樂目錄補掃增量，新拷入的曲目無需再手動更新掃描。", "Enabled music folders are rescanned on a fixed interval, so newly copied tracks no longer need a manual scan."],
+  "解锁管理员后可查看并调整自动增量扫描。": ["解鎖管理員後可查看並調整自動增量掃描。", "Unlock the administrator to view and adjust automatic incremental scanning."],
+  "正在读取自动增量扫描设置…": ["正在讀取自動增量掃描設定…", "Loading automatic incremental scan settings…"],
+  "当前数值来自设置页保存。": ["目前數值來自設定頁儲存。", "These values come from what you saved here."],
+  "当前数值来自服务端启动配置，修改后以设置页为准。": ["目前數值來自伺服器啟動設定，修改後以設定頁為準。", "These values come from the server's startup configuration; saving here overrides them."],
+  "启用自动增量扫描": ["啟用自動增量掃描", "Enable automatic incremental scan"],
+  "扫描间隔（分钟）": ["掃描間隔（分鐘）", "Scan interval (minutes)"],
+  "可设 1 至 43200 分钟。保存后立即生效，无需重启服务端；关闭时正在进行的定时扫描也会停止。": ["可設 1 至 43200 分鐘。儲存後立即生效，無需重新啟動伺服器；關閉時正在進行的排程掃描也會停止。", "Accepts 1-43200 minutes. Saving takes effect immediately without restarting the server, and turning it off stops a scheduled scan in progress."],
+  "保存扫描设置": ["儲存掃描設定", "Save scan settings"],
+  "恢复启动配置": ["回復啟動設定", "Restore startup settings"],
+  "扫描间隔须为 {min} 至 {max} 分钟的整数。": ["掃描間隔須為 {min} 至 {max} 分鐘的整數。", "The scan interval must be a whole number of minutes between {min} and {max}."],
+  "自动增量扫描设置已保存，调度立即按新间隔计时。": ["自動增量掃描設定已儲存，排程立即依新間隔計時。", "Automatic scan settings saved. The scheduler now counts down to the new interval."],
+  "自动增量扫描已关闭，正在进行的定时扫描也会停止。": ["自動增量掃描已關閉，正在進行的排程掃描也會停止。", "Automatic incremental scanning is off, so a scheduled scan in progress is stopped too."],
+  "已恢复服务端启动配置的扫描设置。": ["已回復為伺服器啟動設定的掃描設定。", "Scan settings restored to the server's startup configuration."],
+  "管理员会话已失效，请重新解锁后查看自动扫描设置。": ["管理員工作階段已失效，請重新解鎖後檢視自動掃描設定。", "The administrator session expired. Unlock again before viewing scan settings."],
+  "无法读取自动增量扫描设置，音乐目录仍按上次生效的配置扫描，请稍后重试。": ["無法讀取自動增量掃描設定，音樂目錄仍依上次生效設定掃描，請稍後重試。", "Unable to read automatic scan settings. Folders still use the last effective configuration; try again later."]
 };
 I18n.register("settings", Object.fromEntries(Object.entries(SETTINGS_I18N_ENTRIES).map(([source, translations]) => [source, [source, ...translations]])));
