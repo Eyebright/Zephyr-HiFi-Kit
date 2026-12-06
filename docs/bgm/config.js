@@ -3,8 +3,8 @@
 // 合成引擎与循环/静音逻辑在 app.js 的 Audio2 里，许可与自制说明见 bgm/LICENSE.md。
 window.ZEPHYR_BGM = {
   engine: "piano-synth",
-  // 钢琴总线音量：够听见又不压过讲解文字所需的界面提示音（app.js 里的 Audio2.blip）。
-  volume: 0.42,
+  // 钢琴总线音量：页面已没有声音总开关，这是钢琴唯一的力度旋钮；仍留出余量给界面提示音（app.js 里的 Audio2.blip）。
+  volume: 0.65,
   // 默认开启，理由见 app.js 里 bgmOn 的注释（改动前页面已在自行尝试自动播放）；用户开关记在 localStorage。
   storageKey: "zephyr-bgm",
   // 每小节织体：beat 为小节内位置（拍），deg 取该小节和弦的第几个音，oct 为八度位移。

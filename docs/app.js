@@ -50,7 +50,7 @@
   var CFG = window.ZEPHYR_BGM || null;
   var LANG_KEY = LANG === "tw" ? "zh-Hant" : LANG === "cn" ? "zh-CN" : "en";
   var TRACK = (CFG && CFG.tracks && CFG.tracks[LANG_KEY]) || null;
-  var BGM_VOL = (CFG && CFG.volume) || 0.42;
+  var BGM_VOL = (CFG && CFG.volume) || 0.65;
   var BGM_STORE = (CFG && CFG.storageKey) || "zephyr-bgm";
   var SPB = TRACK ? 60 / (TRACK.bpm || 60) : 1;
   // The ARP table is the per-bar texture; a track that omits it falls back to this default.
@@ -78,16 +78,18 @@
   }
   var bgmOn = bgmStored();
   var Audio2 = {
-    ctx: null, master: null, analyser: null, data: null, on: true, started: false,
+    ctx: null, master: null, analyser: null, data: null, started: false,
     bgmGain: null, piano: null, blocked: false, onstate: null,
     loopTimer: null, loopBar: 0, loopNext: 0,
     init: function () {
       if (this.ctx) return;
       var AC = window.AudioContext || window.webkitAudioContext;
-      if (!AC) { this.on = false; return; }
-      try { this.ctx = new AC(); } catch (e) { this.on = false; return; }
+      if (!AC) return;
+      try { this.ctx = new AC(); } catch (e) { return; }
       this.master = this.ctx.createGain();
-      this.master.gain.value = this.on ? 0.58 : 0;
+      // Fixed output trim for the whole page: there is no master mute any more, only the
+      // music switch below, so the level is set once here and never taken to zero.
+      this.master.gain.value = 0.58;
       this.analyser = this.ctx.createAnalyser();
       this.analyser.fftSize = 128;
       this.analyser.smoothingTimeConstant = 0.82;
@@ -201,11 +203,11 @@
       var p = this.ctx.state === "suspended" ? this.ctx.resume() : Promise.resolve();
       return p.then(function () { self._sync(); self.arm(); }, function () { self._sync(); });
     },
-    // The only place that decides whether the music scheduler may run: switch on, master on,
-    // context actually running. Anything else stops it, so no path can leave sound behind.
+    // The only place that decides whether the music scheduler may run: switch on, context
+    // actually running. Anything else stops it, so no path can leave sound behind.
     arm: function () {
       var running = !!this.ctx && this.ctx.state === "running";
-      if (bgmOn && this.on && running) this.startLoop(); else this.stopLoop();
+      if (bgmOn && running) this.startLoop(); else this.stopLoop();
     },
     setBgm: function (v) {
       bgmOn = v;
@@ -215,20 +217,11 @@
     },
     _sync: function () {
       var running = !!this.ctx && this.ctx.state === "running";
-      this.blocked = this.on && !running;
+      this.blocked = !running;
       if (this.onstate) this.onstate(running);
     },
-    setOn: function (v) {
-      this.on = v;
-      if (v) { this.resume(); } else { this.stopLoop(); }
-      if (this.master && this.ctx) {
-        var t = this.ctx.currentTime;
-        this.master.gain.cancelScheduledValues(t);
-        this.master.gain.setTargetAtTime(v ? 0.58 : 0, t, 0.12);
-      }
-    },
     blip: function (freq, dur, type, vol) {
-      if (!this.on || !this.ctx) return;
+      if (!this.ctx) return;
       var t = this.ctx.currentTime;
       var o = this.ctx.createOscillator(), g = this.ctx.createGain();
       o.type = type || "sine"; o.frequency.setValueAtTime(freq, t);
@@ -240,18 +233,10 @@
       o.start(t); o.stop(t + dur + 0.03);
     },
     spectrum: function () {
-      if (this.analyser && this.on && this.started) { this.analyser.getByteFrequencyData(this.data); return this.data; }
+      if (this.analyser && this.started) { this.analyser.getByteFrequencyData(this.data); return this.data; }
       return null;
     }
   };
-  var sndBtn = $("#snd"), sndTxt = $("#snd-txt");
-  function paintSnd() {
-    if (!sndBtn) return;
-    var pending = Audio2.on && Audio2.blocked;
-    sndBtn.classList.toggle("pending", pending);
-    sndBtn.setAttribute("aria-pressed", (Audio2.on && !Audio2.blocked) ? "true" : "false");
-    if (sndTxt) sndTxt.textContent = !Audio2.on ? T("Sound off", "声音 关", "聲音 關") : (pending ? T("Tap to play", "点按播放", "點按播放") : T("Sound on", "声音 开", "聲音 開"));
-  }
   var bgmAnnounced = false, blockHinted = false;
   var bgmBtn = $("#bgm"), bgmTxt = $("#bgm-txt"), bgmCredit = $("[data-bgm-credit]");
   function esc(s) {
@@ -263,9 +248,6 @@
     return TRACK
       ? T("synthesised piano \u201c" + TRACK.title + "\u201d", "合成钢琴《" + TRACK.title + "》", "合成鋼琴《" + TRACK.title + "》")
       : T("no track configured", "未配置背景曲目", "未配置背景曲目");
-  }
-  function trackName() {
-    return TRACK ? TRACK.title : T("synthesised piano", "合成钢琴", "合成鋼琴");
   }
   function creditHtml() {
     return T("Background music: ", "背景音乐：", "背景音樂：")
@@ -283,15 +265,10 @@
       "背景音乐 · " + trackLabel() + " · 只作用于本站页面，不影响播放控制台",
       "背景音樂 · " + trackLabel() + " · 只作用於本站頁面，不影響播放控制台");
     if (bgmCredit) bgmCredit.innerHTML = creditHtml();
-    if (sndBtn) sndBtn.title = T("Sound master switch: mute everything in one click", "声音总开关：一键静音全部声音", "聲音總開關：一鍵靜音全部聲音")
-      + " · " + (bgmOn
-        ? T("background music “", "背景音乐《", "背景音樂《") + trackName() + T("”", "》", "》")
-        : T("background music off", "背景音乐已关闭", "背景音樂已關閉"));
   }
   Audio2.onstate = function (running) {
-    paintSnd();
     paintBgm();
-    if (running && Audio2.on && !bgmAnnounced) {
+    if (running && !bgmAnnounced) {
       bgmAnnounced = true;
       toast(TRACK
         ? T("Background music: \u201c" + TRACK.title + "\u201d · synthesised piano, no recording",
@@ -299,16 +276,11 @@
             "背景音樂：《" + TRACK.title + "》· 合成鋼琴，非錄音")
         : T("No background track configured for this page", "本页未配置背景曲目", "本頁未設定背景曲目"), "info");
     }
-    if (!running && Audio2.on && Audio2.blocked && !blockHinted) {
+    if (!running && Audio2.blocked && !blockHinted) {
       blockHinted = true;
       toast(T("Autoplay restricted by the browser · tap anywhere on the page to hear audio", "浏览器限制自动播放 · 点按页面任意处即可出声", "瀏覽器限制自動播放 · 點按頁面任意處即可出聲"), "info");
     }
   };
-  if (sndBtn) sndBtn.addEventListener("click", function () {
-    if (Audio2.on && Audio2.blocked) { Audio2.resume(); return; }
-    Audio2.setOn(!Audio2.on); paintSnd(); paintBgm();
-    toast(Audio2.on ? T("Sound enabled", "声音已开启", "聲音已開啟") : T("All sound muted", "全部声音已静音", "全部聲音已靜音"), Audio2.on ? "ok" : "info");
-  });
   if (bgmBtn) bgmBtn.addEventListener("click", function () {
     Audio2.setBgm(!bgmOn);
     paintBgm();
@@ -316,7 +288,6 @@
                 : T("Background music off · interface sounds stay on", "背景音乐已关闭 · 界面提示音保留", "背景音樂已關閉 · 介面提示音保留"),
           bgmOn ? "ok" : "info");
   });
-  paintSnd();
   paintBgm();
   var unlock = function () {
     Audio2.resume().then(function () {

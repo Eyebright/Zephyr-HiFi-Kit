@@ -155,6 +155,7 @@ test("background music is one synthesised piano track per page language, with no
     assert.match(html, /<script src="bgm\/config\.js"><\/script>\n<script src="app\.js"><\/script>/,
       file + " loads the score table before the app");
     assert.equal((html.match(/id="bgm"/g) || []).length, 1, file + " has one music toggle");
+    assert.equal(html.includes('id="snd"'), false, file + " has no separate sound master switch");
     assert.equal((html.match(/data-bgm-credit/g) || []).length, 1, file + " has one attribution slot");
     assert.ok(html.includes('href="bgm/LICENSE.md"'), file + " links the licence note");
     assert.equal(/incompetech|Kevin MacLeod/.test(html), false, file + " must not still credit a recording");
@@ -176,13 +177,16 @@ test("site copy resolves through the three-way translator", () => {
   assert.match(js, /dry\.connect\(this\.bgmGain\);/, "the piano bus is the only source feeding the music switch");
   assert.equal(/AMBIENCE|this\.bed|\blfo\b/.test(js), false, "the ambient bed, its filter and its modulators are gone");
   // Building the graph must not start anything: the bed used to open five oscillators plus five LFOs
-  // here and keep them running for the whole visit, audible through nothing but the master switch.
+  // here and keep them running for the whole visit, audible through nothing but a master switch
+  // that has since been removed as well.
   const initBody = (js.match(/init: function \(\) \{[\s\S]*?\n    \},/) || [""])[0];
   assert.ok(initBody.length > 200, "the audio graph still gets built in init()");
   assert.equal(/createOscillator|createBufferSource|\.start\(/.test(initBody), false, "init() leaves no source running");
   assert.equal(/\.start\(\s*\)/.test(js), false, "every oscillator is scheduled with a start time and stopped again");
-  assert.match(js, /if \(bgmOn && this\.on && running\) this\.startLoop\(\); else this\.stopLoop\(\);/,
+  assert.match(js, /if \(bgmOn && running\) this\.startLoop\(\); else this\.stopLoop\(\);/,
     "the scheduler has exactly one arming rule, so no path can leave sound behind");
+  assert.equal(/#snd|snd-txt|paintSnd|setOn\b|this\.on\b/.test(js), false,
+    "the sound master switch was removed, not left hidden behind a disabled state");
   assert.equal(js.includes("playFile"), false, "the old file-playback path is gone");
   // The scheduler used to re-anchor a floating start time whenever the timer ran late, which
   // stalled the piece after one bar. It now walks a monotonic per-bar timeline.
