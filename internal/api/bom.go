@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -186,6 +187,105 @@ func (a *API) rollbackBom(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, b)
+}
+
+// deleteBom removes a whole BOM including its version history. Live references
+// are refused first so no terminal ends up converging on a manifest that is gone.
+func (a *API) deleteBom(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	blockers, err := a.boms.Blockers(id, bom.AllVersions)
+	if err != nil {
+		writeServiceError(w, http.StatusInternalServerError, err)
+		return
+	}
+	if len(blockers) > 0 {
+		writeBomInUse(w, blockers)
+		return
+	}
+	if err := a.boms.DeleteAll(id); err != nil {
+		if errors.Is(err, catalog.ErrNotFound) {
+			writeBomGone(w, id)
+			return
+		}
+		writeServiceError(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"bom_id": id, "deleted": true})
+}
+
+// deleteBomVersion removes one stored version. The template itself and the other
+// versions stay, so an operator can clean a bad draft without losing history.
+func (a *API) deleteBomVersion(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	ver, err := strconv.Atoi(r.PathValue("ver"))
+	if err != nil || ver <= 0 {
+		writeErrorCode(w, http.StatusBadRequest, "bad_version", "version 必须是正整数")
+		return
+	}
+	vs, err := a.boms.Versions(id)
+	if err != nil {
+		writeServiceError(w, http.StatusInternalServerError, err)
+		return
+	}
+	if len(vs) == 0 {
+		writeBomGone(w, id)
+		return
+	}
+	pinned := false
+	for _, b := range vs {
+		if b.Version == ver {
+			pinned = true
+		}
+	}
+	if !pinned {
+		writeErrorCode(w, http.StatusNotFound, "bom_version_not_found", "BOM 版本不存在")
+		return
+	}
+	blockers, err := a.boms.Blockers(id, ver)
+	if err != nil {
+		writeServiceError(w, http.StatusInternalServerError, err)
+		return
+	}
+	if len(blockers) > 0 {
+		writeBomInUse(w, blockers)
+		return
+	}
+	if err := a.boms.Delete(id, ver); err != nil {
+		if errors.Is(err, catalog.ErrNotFound) {
+			writeErrorCode(w, http.StatusNotFound, "bom_version_not_found", "BOM 版本不存在")
+			return
+		}
+		writeServiceError(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"bom_id": id, "version": ver, "deleted": true})
+}
+
+// writeBomGone answers a delete whose BOM was never stored. The synthesized
+// component manifests are read-only views over the catalog, so they land here too.
+func writeBomGone(w http.ResponseWriter, id string) {
+	writeErrorCode(w, http.StatusNotFound, "bom_not_found", "BOM 不存在："+id, map[string]any{"id": id})
+}
+
+// writeBomInUse names the references that have to be detached first, in the same
+// shape the component-library version delete uses: a localized sentence built
+// from {names} plus the raw list as parameters.
+func writeBomInUse(w http.ResponseWriter, blockers []bom.Blocker) {
+	names := make([]string, 0, len(blockers))
+	for _, b := range blockers {
+		switch b.Kind {
+		case "node":
+			names = append(names, "终端 "+b.ID)
+		case "job":
+			names = append(names, "安装任务 "+b.ID)
+		default:
+			names = append(names, "灰度 "+b.ID)
+		}
+	}
+	list := strings.Join(names, ", ")
+	writeErrorCode(w, http.StatusConflict, "bom_in_use",
+		fmt.Sprintf("该 BOM 仍被 %s 引用，请先解除引用再删除。", list),
+		map[string]any{"names": list})
 }
 
 // safeFilename keeps only filename-safe characters for Content-Disposition.

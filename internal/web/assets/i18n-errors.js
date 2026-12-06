@@ -179,6 +179,7 @@ I18n.register("errors", {
   trust_root_missing: ["尚未设置信任根密钥。", "尚未設定信任根金鑰。", "No trust root key has been configured."],
   bom_unpublished: ["BOM 未发布，不能绑定到终端。", "BOM 尚未發布，無法綁定至終端。", "The BOM is not published and cannot be assigned to an endpoint."],
   bom_version_not_found: ["BOM 版本不存在。", "BOM 版本不存在。", "The BOM version was not found."],
+  bom_in_use: ["该 BOM 仍被 {names} 引用，请先解除绑定或等任务结束后再删除。", "該 BOM 仍被 {names} 引用，請先解除繫結或等任務結束後再刪除。", "This BOM is still referenced by {names}. Unbind it, or wait for the job to finish, before deleting."],
   bom_publish_failed: ["BOM 发布失败，请检查校验报告。", "BOM 發布失敗，請檢查驗證報告。", "BOM publication failed. Check the validation report."],
   bom_import_failed: ["BOM 导入失败，请检查配置和诊断信息。", "BOM 匯入失敗，請檢查設定與診斷資訊。", "BOM import failed. Check the configuration and diagnostics."],
   catalog_unavailable: ["读取组件目录失败，请稍后重试。", "讀取元件目錄失敗，請稍後重試。", "Unable to read the component catalog. Try again later."],

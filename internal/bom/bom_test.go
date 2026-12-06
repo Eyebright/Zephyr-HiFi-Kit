@@ -1,6 +1,7 @@
 package bom
 
 import (
+	"database/sql"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -135,6 +136,167 @@ func TestCreateRejectsReservedIDs(t *testing.T) {
 // TestComponentManifestRunsTheGates is the reason no separate component path
 // exists: the synthesized BOM goes through Validate, so NFR-R7 (artifact must
 // exist for the node arch) and NFR-S2 (it must be signed) still apply.
+// TestDeleteVersionAndWholeBom covers the two removal shapes: one history entry,
+// then the whole bom_id. Absent targets and a synthesized component manifest must
+// report ErrNotFound instead of silently succeeding.
+func TestDeleteVersionAndWholeBom(t *testing.T) {
+	s, _ := newSvc(t)
+	if err := s.DeleteAll("ghost"); !errors.Is(err, catalog.ErrNotFound) {
+		t.Fatalf("delete unknown BOM = %v, want ErrNotFound", err)
+	}
+	if err := s.Delete("ghost", 1); !errors.Is(err, catalog.ErrNotFound) {
+		t.Fatalf("delete unknown version = %v, want ErrNotFound", err)
+	}
+	seed(t, s, "two", 1, domain.BomDraft)
+	seed(t, s, "two", 2, domain.BomDraft)
+	seed(t, s, "keep", 1, domain.BomPublished)
+	// A version is only stored by Create above, so a non-positive pin can never
+	// match a row and must not be treated as "all versions".
+	if err := s.Delete("two", 0); err == nil {
+		t.Fatal("Delete with version 0 must be refused")
+	}
+	if err := s.Delete("two", 9); !errors.Is(err, catalog.ErrNotFound) {
+		t.Fatalf("absent version = %v, want ErrNotFound", err)
+	}
+	if vs := mustVersions(t, s, "two"); len(vs) != 2 {
+		t.Fatalf("refused deletes must change nothing: %+v", vs)
+	}
+	if err := s.Delete("two", 1); err != nil {
+		t.Fatal(err)
+	}
+	vs := mustVersions(t, s, "two")
+	if len(vs) != 1 || vs[0].Version != 2 {
+		t.Fatalf("history after version delete = %+v", vs)
+	}
+	// The newest version is what Latest and the template lists report, so a whole
+	// delete has to take every row with it.
+	if err := s.DeleteAll("two"); err != nil {
+		t.Fatal(err)
+	}
+	if vs := mustVersions(t, s, "two"); len(vs) != 0 {
+		t.Fatalf("rows survived DeleteAll: %+v", vs)
+	}
+	if _, err := s.Latest("two"); !errors.Is(err, catalog.ErrNotFound) {
+		t.Fatalf("latest after DeleteAll = %v, want ErrNotFound", err)
+	}
+	if err := s.DeleteAll("two"); !errors.Is(err, catalog.ErrNotFound) {
+		t.Fatalf("second DeleteAll = %v, want ErrNotFound", err)
+	}
+	if vs := mustVersions(t, s, "keep"); len(vs) != 1 {
+		t.Fatalf("unrelated template changed: %+v", vs)
+	}
+	// Synthesized component manifests own no rows, so they are simply not there to
+	// remove in either shape.
+	if err := s.DeleteAll(ComponentBomID("mpd", "1.0")); !errors.Is(err, catalog.ErrNotFound) {
+		t.Fatalf("synthesized whole delete = %v, want ErrNotFound", err)
+	}
+	if err := s.Delete(ComponentBomID("mpd", "1.0"), 1); !errors.Is(err, catalog.ErrNotFound) {
+		t.Fatalf("synthesized version delete = %v, want ErrNotFound", err)
+	}
+}
+
+// TestBlockersTrackLiveReferences is the reason a delete can be refused: a bound
+// terminal, an unfinished job and an open rollout each name themselves, while
+// finished work and other BOMs stay out of the way.
+func TestBlockersTrackLiveReferences(t *testing.T) {
+	s, _ := newSvc(t)
+	seed(t, s, "used", 1, domain.BomPublished)
+	seed(t, s, "used", 2, domain.BomDraft)
+	seed(t, s, "free", 1, domain.BomPublished)
+	if got := mustBlockers(t, s, "used", AllVersions); len(got) != 0 {
+		t.Fatalf("fresh BOM blockers = %v", got)
+	}
+	insert(t, s.db, `INSERT INTO nodes(node_id,bom_id,bom_version,registered_at) VALUES('n-pin','used',1,1)`)
+	// A legacy binding with no recorded version follows the manifest, so it blocks
+	// any specific version too.
+	insert(t, s.db, `INSERT INTO nodes(node_id,bom_id,bom_version,registered_at) VALUES('n-loose','used',NULL,1)`)
+	// jobs record bom_id only, so an unfinished one blocks every version.
+	insert(t, s.db, `INSERT INTO jobs(id,node_id,bom_id,kind,state,created_at) VALUES('j-open','n-pin','used','upgrade','queued',1)`)
+	// Terminal job states are history, not a reference.
+	for _, state := range []string{domain.JobDone, domain.JobFailedRolledBack, domain.JobFailedUnrecovered, domain.JobSuspended} {
+		insert(t, s.db, `INSERT INTO jobs(id,node_id,bom_id,kind,state,created_at) VALUES(?,?,?,'upgrade',?,1)`,
+			"j-"+state, "n-pin", "used", state)
+	}
+	insert(t, s.db, `INSERT INTO rollouts(id,name,bom_id,bom_version,status,created_at,rings) VALUES('ro-run','canary','used',1,'running',1,'[]')`)
+	insert(t, s.db, `INSERT INTO rollouts(id,name,bom_id,bom_version,status,created_at,rings) VALUES('ro-v2','next','used',2,'pending',1,'[]')`)
+	insert(t, s.db, `INSERT INTO rollouts(id,name,bom_id,bom_version,status,created_at,rings) VALUES('ro-done','old','used',1,'done',1,'[]')`)
+
+	wantAll := []string{"node:n-loose", "node:n-pin", "job:j-open", "rollout:ro-run", "rollout:ro-v2"}
+	if got := mustBlockers(t, s, "used", AllVersions); !sameNames(got, wantAll) {
+		t.Fatalf("whole-BOM blockers = %v, want %v", got, wantAll)
+	}
+	// v1 holds the terminal binding and the running rollout; the pending v2 rollout
+	// and the loose binding still count for v1 because a job blocks every version.
+	wantV1 := []string{"node:n-loose", "node:n-pin", "job:j-open", "rollout:ro-run"}
+	if got := mustBlockers(t, s, "used", 1); !sameNames(got, wantV1) {
+		t.Fatalf("v1 blockers = %v, want %v", got, wantV1)
+	}
+	// v2 has no terminal and no rollout that is still open on it; the queued job is
+	// the only thing holding it, which is exactly what the console has to report.
+	wantV2 := []string{"node:n-loose", "job:j-open", "rollout:ro-v2"}
+	if got := mustBlockers(t, s, "used", 2); !sameNames(got, wantV2) {
+		t.Fatalf("v2 blockers = %v, want %v", got, wantV2)
+	}
+	// Another BOM is never blocked by these references.
+	if got := mustBlockers(t, s, "free", AllVersions); len(got) != 0 {
+		t.Fatalf("unrelated BOM blockers = %v", got)
+	}
+}
+
+func seed(t *testing.T, s *Service, bomID string, version int, status string) {
+	t.Helper()
+	insert(t, s.db, `INSERT INTO boms(bom_id,version,role,apps,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?)`,
+		bomID, version, "renderer", "[]", status, 1, 1)
+}
+
+func insert(t *testing.T, db *sql.DB, query string, args ...any) {
+	t.Helper()
+	if _, err := db.Exec(query, args...); err != nil {
+		t.Fatalf("%s: %v", query, err)
+	}
+}
+
+func mustVersions(t *testing.T, s *Service, bomID string) []domain.Bom {
+	t.Helper()
+	out, err := s.Versions(bomID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func mustBlockers(t *testing.T, s *Service, bomID string, version int) []string {
+	t.Helper()
+	got, err := s.Blockers(bomID, version)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := []string{}
+	for _, b := range got {
+		names = append(names, b.Kind+":"+b.ID)
+	}
+	return names
+}
+
+func sameNames(got, want []string) bool {
+	if len(got) != len(want) {
+		return false
+	}
+	seen := map[string]int{}
+	for _, g := range got {
+		seen[g]++
+	}
+	for _, w := range want {
+		seen[w]--
+	}
+	for _, n := range seen {
+		if n != 0 {
+			return false
+		}
+	}
+	return true
+}
+
 func TestComponentManifestRunsTheGates(t *testing.T) {
 	s, cat := newSvc(t)
 	if _, err := cat.CreateApp(domain.App{AppID: "roonbridge", Name: "Roon Bridge", Category: domain.CategoryRenderer}); err != nil {

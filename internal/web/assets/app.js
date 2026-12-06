@@ -2399,6 +2399,7 @@ function paintBoms() {
         <button class="btn ghost xs" data-act="bom-history" data-id="${esc(b.bom_id)}" title="${appH("m471")}">${icon("audit", 12)} ${appH("m472")}</button>
         <button class="btn ghost xs" data-act="bom-export" data-id="${esc(b.bom_id)}" data-ver="${b.version}" title="${appH("m473")}">${icon("download", 12)}</button>
         <button class="btn ghost xs" data-act="bom-rollback" data-id="${esc(b.bom_id)}" data-ver="${b.version}" title="${appH("m474")}">${icon("undo", 12)}</button>
+        <button class="btn danger xs" data-act="bom-delete" data-id="${esc(b.bom_id)}" title="${appH("m1017")}" aria-label="${appH("m1017")}">${icon("trash", 12)}</button>
       </td>` : ""}</tr>`).join("") + `</tbody></table></div>`;
 }
 const BOMH = { id: "", versions: [] };
@@ -2428,6 +2429,7 @@ function bomHistoryHtml() {
         ${b.status !== "published" ? `<button class="btn primary xs" data-act="bom-hist" data-do="publish" data-id="${esc(b.bom_id)}" data-ver="${b.version}">${appH("m467")}</button>` : ""}
         <button class="btn ghost xs" data-act="bom-hist" data-do="export" data-id="${esc(b.bom_id)}" data-ver="${b.version}" title="${appH("m473")}">${icon("download", 12)}</button>
         <button class="btn ghost xs" data-act="bom-hist" data-do="rollback" data-id="${esc(b.bom_id)}" data-ver="${b.version}" title="${appH("m474")}">${icon("undo", 12)} ${appH("m478")}</button>
+        <button class="btn danger xs" data-act="bom-ver-delete" data-id="${esc(b.bom_id)}" data-ver="${b.version}" title="${appH("m1020", { version: b.version })}" aria-label="${appH("m1020", { version: b.version })}">${icon("trash", 12)}</button>
       </td></tr>`).join("") + `</tbody></table></div>`;
 }
 function bomHistAct(ds) {
@@ -2500,6 +2502,39 @@ async function bomRollback(ds) {
     const b = await api("POST", `/boms/${enc(ds.id)}/rollback`, { version: Number(ds.ver) });
     toast(appT("m498", { id: ds.id, version: ds.ver, version2: b && b.version }), "ok");
     await refreshCatalog();
+  } catch (e) { toast(e.message, "err"); }
+}
+// bomDelete removes a whole template. The server refuses while a terminal, an
+// unfinished job or an open rollout still references it, and that refusal is what
+// the toast reports, so nothing here tries to predict it.
+async function bomDelete(ds) {
+  if (!tcManage()) return;
+  const ok = await confirmDlg({ title: appT("m1017"), message: appT("m1018", { id: ds.id }), okText: appT("m531"), danger: true });
+  if (!ok) return;
+  try {
+    await api("DELETE", `/boms/${enc(ds.id)}`);
+    if ($(".modal") && BOMH.id === ds.id) closeModal();
+    toast(appT("m1019", { id: ds.id }), "ok");
+    refreshCatalog().catch(() => {});
+  } catch (e) { toast(e.message, "err"); }
+}
+// bomDeleteVersion drops one entry from the history. The version the fleet is
+// bound to is refused server-side, so the row simply stays when that happens.
+async function bomDeleteVersion(ds) {
+  if (!tcManage()) return;
+  const ok = await confirmDlg({ title: appT("m1020", { version: ds.ver }), message: appT("m1021", { id: ds.id, version: ds.ver }), okText: appT("m531"), danger: true });
+  if (!ok) return;
+  try {
+    await api("DELETE", `/boms/${enc(ds.id)}/versions/${enc(ds.ver)}`);
+    if (BOMH.id === ds.id) {
+      BOMH.versions = BOMH.versions.filter(v => String(v.version) !== String(ds.ver));
+      if ($(".modal")) {
+        if (BOMH.versions.length) setModalBody(bomHistoryHtml());
+        else closeModal();
+      }
+    }
+    toast(appT("m1022", { id: ds.id, version: ds.ver }), "ok");
+    refreshCatalog().catch(() => {});
   } catch (e) { toast(e.message, "err"); }
 }
 
@@ -5185,6 +5220,8 @@ Object.assign(ACT, {
   "bom-publish": ds => bomPublish(ds),
   "bom-export": ds => bomExport(ds),
   "bom-rollback": ds => bomRollback(ds),
+  "bom-delete": ds => bomDelete(ds),
+  "bom-ver-delete": ds => bomDeleteVersion(ds),
   "bom-history": ds => openBomHistory(ds.id),
   "bom-hist": ds => bomHistAct(ds),
   "bom-import": () => openBomImport(),

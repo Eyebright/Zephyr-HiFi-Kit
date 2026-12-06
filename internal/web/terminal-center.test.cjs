@@ -663,6 +663,51 @@ test("deleting a version confirms first and only then calls the admin route", as
   assert.ok(h.actions.some(a => a[1] === "ok" && /apt/.test(String(a[0]))));
 });
 
+test("BOM rows and history entries delete only after an administrator confirmation", async () => {
+  const h = harness();
+  h.elements.set(".modal-body", { innerHTML: "", scrollTop: 0 });
+  h.elements.set(".modal", {});
+  h.elements.set("#cat-boms", { innerHTML: "" });
+  h.override = (method, route) => {
+    if (method === "DELETE") return { deleted: true };
+    if (route === "/apps" || route === "/boms" || route === "/boms?status=published") return [];
+    if (route === "/settings/session") return { authenticated: true };
+  };
+  const one = [{ bom_id: "living", version: 3, status: "published", apps: [{ app_id: "mpd" }], updated_at: 1 }];
+  const hist = [{ bom_id: "living", version: 3, status: "published", apps: [] }, { bom_id: "living", version: 2, status: "draft", apps: [] }];
+  h.run(`S.search=''; S.boms=${JSON.stringify(one)}; BOMH.id='living'; BOMH.versions=${JSON.stringify(hist)}`);
+  h.run("TC.admin=false; paintBoms()");
+  assert.doesNotMatch(h.elements.get("#cat-boms").innerHTML, /bom-delete/, "a visitor is not offered a delete");
+  h.run("TC.admin=true; paintBoms()");
+  assert.match(h.elements.get("#cat-boms").innerHTML, /data-act="bom-delete" data-id="living"/);
+  const history = h.run("bomHistoryHtml()");
+  for (const ver of [3, 2]) assert.ok(history.includes(`data-act="bom-ver-delete" data-id="living" data-ver="${ver}"`), "v" + ver);
+
+  h.run("TC.admin=false");
+  h.calls.length = 0;
+  await h.run("ACT['bom-delete']({id:'living'})");
+  await h.run("ACT['bom-ver-delete']({id:'living',ver:'2'})");
+  assert.deepEqual(h.calls, [], "a visitor cannot delete even by driving the handlers directly");
+
+  h.run("TC.admin=true; window.dialogs=[]; confirmDlg=async o => { window.dialogs.push(o); return false; }");
+  await h.run("ACT['bom-delete']({id:'living'})");
+  assert.deepEqual(h.calls, [], "a cancelled confirmation sends nothing");
+  assert.equal(h.run("window.dialogs.length"), 1);
+  assert.equal(h.run("window.dialogs[0].danger"), true, "removing a template reads as destructive");
+  assert.match(h.run("window.dialogs[0].message"), /living/, "the confirmation names the template it removes");
+  h.run("confirmDlg=async()=>true");
+  await h.run("ACT['bom-delete']({id:'living'})");
+  assert.deepEqual(h.calls.filter(c => c.method === "DELETE").map(c => c.route), ["/boms/living"]);
+  assert.ok(h.actions.some(a => a[1] === "ok" && /living/.test(String(a[0]))), "the operator is told the template is gone");
+
+  h.calls.length = 0;
+  await h.run("ACT['bom-ver-delete']({id:'living',ver:'2'})");
+  assert.deepEqual(h.calls.filter(c => c.method === "DELETE").map(c => c.route), ["/boms/living/versions/2"]);
+  assert.equal(h.run("JSON.stringify(BOMH.versions.map(v => v.version))"), "[3]", "the history drops the row without a reload");
+  assert.match(h.elements.get(".modal-body").innerHTML, /data-ver="3"/);
+  assert.doesNotMatch(h.elements.get(".modal-body").innerHTML, /data-ver="2"/, "the removed version is gone from the open modal");
+});
+
 test("the package shell grows its write controls once the session turns out to be admin", async () => {
   const h = harness();
   const view = { innerHTML: "", dataset: { view: "packages" } };

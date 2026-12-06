@@ -244,6 +244,116 @@ func (s *Service) Rollback(bomID string, version int) (domain.Bom, error) {
 	return src, nil
 }
 
+// Blocker names one live reference that keeps a BOM from being removed. Same
+// shape as catalog.VersionBlocker, so the console reports both the same way.
+type Blocker struct {
+	Kind string `json:"kind"` // node | job | rollout
+	ID   string `json:"id"`
+}
+
+// AllVersions asks Blockers for references to any version of a BOM.
+const AllVersions = 0
+
+// Blockers lists the terminals, unfinished install jobs and open rollouts that
+// still point at a BOM. Removing a manifest any of them reference would leave a
+// terminal converging on a desired state the server can no longer serve, so the
+// API refuses with 409 until the operator detaches it. A concrete version is
+// only blocked by references pinned to that version; a job records bom_id alone,
+// so an unfinished job blocks every version of its BOM.
+func (s *Service) Blockers(bomID string, version int) ([]Blocker, error) {
+	out := []Blocker{}
+	// node_id is kept for the alias-free operator message: the console shows which
+	// terminal has to be unbound. A binding whose version was never resolved
+	// follows the manifest, so it blocks a specific version too.
+	nodeQuery := `SELECT node_id FROM nodes WHERE bom_id=?`
+	nodeArgs := []any{bomID}
+	if version != AllVersions {
+		nodeQuery += ` AND (bom_version=? OR bom_version IS NULL)`
+		nodeArgs = append(nodeArgs, version)
+	}
+	nodes, err := s.blockerIDs(nodeQuery, nodeArgs...)
+	if err != nil {
+		return nil, fmt.Errorf("select bound nodes: %w", err)
+	}
+	for _, id := range nodes {
+		out = append(out, Blocker{Kind: "node", ID: id})
+	}
+	// Same terminal set as task.IsTerminal. task imports this package, so the
+	// comparison is spelled out here instead of calling it.
+	jobs, err := s.blockerIDs(`SELECT id FROM jobs WHERE bom_id=? AND state NOT IN (?,?,?,?)`,
+		bomID, domain.JobDone, domain.JobFailedRolledBack, domain.JobFailedUnrecovered, domain.JobSuspended)
+	if err != nil {
+		return nil, fmt.Errorf("select open jobs: %w", err)
+	}
+	for _, id := range jobs {
+		out = append(out, Blocker{Kind: "job", ID: id})
+	}
+	rolloutQuery := `SELECT id FROM rollouts WHERE bom_id=? AND status<>?`
+	rolloutArgs := []any{bomID, domain.RolloutDone}
+	if version != AllVersions {
+		rolloutQuery += ` AND bom_version=?`
+		rolloutArgs = append(rolloutArgs, version)
+	}
+	rollouts, err := s.blockerIDs(rolloutQuery, rolloutArgs...)
+	if err != nil {
+		return nil, fmt.Errorf("select open rollouts: %w", err)
+	}
+	for _, id := range rollouts {
+		out = append(out, Blocker{Kind: "rollout", ID: id})
+	}
+	return out, nil
+}
+
+// blockerIDs runs one reference query to completion. The store keeps a single
+// connection, so a caller must never hold an open row set while querying again.
+func (s *Service) blockerIDs(query string, args ...any) ([]string, error) {
+	rows, err := s.db.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
+// Delete removes one stored BOM version, leaving the rest of the history. A
+// synthesized component manifest has no rows, so it reports ErrNotFound like any
+// other absent version. Callers clear Blockers first, the same split
+// catalog.DeleteVersion uses so the HTTP layer can answer 409 with the names.
+func (s *Service) Delete(bomID string, version int) error {
+	if version <= 0 {
+		return fmt.Errorf("version must be a positive integer")
+	}
+	return s.deleteRows(`DELETE FROM boms WHERE bom_id=? AND version=?`, bomID, version)
+}
+
+// DeleteAll removes every stored version of a BOM, history included.
+func (s *Service) DeleteAll(bomID string) error {
+	return s.deleteRows(`DELETE FROM boms WHERE bom_id=?`, bomID)
+}
+
+func (s *Service) deleteRows(query string, args ...any) error {
+	res, err := s.db.Exec(query, args...)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return catalog.ErrNotFound
+	}
+	return nil
+}
+
 // Validate checks a BOM against the catalog and conflict rules. When arch is
 // non-empty, artifact existence is checked for that exact architecture.
 func (s *Service) Validate(b domain.Bom, arch string) Report {

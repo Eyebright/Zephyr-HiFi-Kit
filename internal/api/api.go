@@ -226,6 +226,8 @@ func (a *API) routes() {
 	a.adminScope("POST /api/v1/boms/{id}/versions/{ver}/validate", a.validateBom)
 	a.adminScope("POST /api/v1/boms/{id}/versions/{ver}/publish", a.publishBom)
 	a.adminScope("POST /api/v1/boms/{id}/rollback", a.rollbackBom)
+	a.adminScope("DELETE /api/v1/boms/{id}", a.deleteBom)
+	a.adminScope("DELETE /api/v1/boms/{id}/versions/{ver}", a.deleteBomVersion)
 
 	a.adminScope("GET /api/v1/discovery/agents", a.pendingAgents)
 	a.adminScope("POST /api/v1/discovery/agents/{id}/claim", a.claimAgent)
