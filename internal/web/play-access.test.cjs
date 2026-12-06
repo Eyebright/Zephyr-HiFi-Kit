@@ -103,11 +103,11 @@ function harness() {
   };
   h.html = selector => get(selector).innerHTML;
   h.session = session => h.run(`SETTINGS.session=${JSON.stringify(session)}`);
+  // 遥控设备列表 lives on the devices page, in the list half; the map keeps its own layer.
   h.openPlayback = () => {
-    h.run('S.view="settings"');
-    get("#settings-page");
-    get("#play-auth-host").innerHTML = h.run("playAuthShell()");
-    get("#play-auth-status");
+    h.run('S.view="devices"');
+    get("#remote-auth-host").innerHTML = h.run("playAuthShell()");
+    get("#remote-auth-status");
   };
   return h;
 }
@@ -356,12 +356,14 @@ test("the grants panel keeps a half-typed pairing code across refreshes", async 
   const h = harness();
   h.session(localHost);
   h.openPlayback();
+  h.run("PAIR.addOpen=true;paintPlayAuth()");
   h.fetchHandler = route => (route === "/api/v1/play/grants"
     ? response({ available: true, ttl_days: 180, grants: [], pending: [{ id: "p1", ip: "192.168.0.44", created_at: now(), expires_at: now() + 540 }] })
     : response({}));
+  assert.match(h.html("#remote-auth-host"), /id="play-pair-code"/, "the add entry opens the pairing form");
   h.el("#play-pair-code").value = "305935";
   await h.run("refreshPlayGrants()");
-  assert.match(h.html("#play-auth-host"), /value="305935"/, "the five-second refresh must not discard the code being typed");
+  assert.match(h.html("#remote-auth-host"), /value="305935"/, "a refresh while the form is open must not discard the code being typed");
 
   await h.run("playApproveCode()");
   assert.deepEqual(h.calls.filter(c => c.route.endsWith("/grants/approve")), [{ method: "POST", route: "/api/v1/play/grants/approve" }]);
@@ -380,7 +382,7 @@ test("a failed grant operation stays on screen after the panel repaints", async 
   };
   h.el("#play-pair-code").value = "000000";
   await h.run("playApproveCode()");
-  assert.match(h.html("#play-auth-status"), /没有等待批准的配对请求/, "the localized reason survives the repaint that follows it");
+  assert.match(h.html("#remote-auth-status"), /没有等待批准的配对请求/, "the localized reason survives the repaint that follows it");
 });
 
 test("the grants panel is administrator-only and escapes device labels", async () => {
@@ -389,7 +391,7 @@ test("the grants panel is administrator-only and escapes device labels", async (
   h.openPlayback();
   await h.run("refreshPlayGrants()");
   assert.equal(h.calls.length, 0, "a visitor must not reach the grants endpoint");
-  assert.match(h.html("#play-auth-host"), /解锁管理员后才能批准配对/);
+  assert.match(h.html("#remote-auth-host"), /解锁管理员后才能批准配对/);
 
   h.session(localHost);
   const rows = {
@@ -399,7 +401,7 @@ test("the grants panel is administrator-only and escapes device labels", async (
   };
   h.fetchHandler = route => (route === "/api/v1/play/grants" ? response(rows) : response({ ok: true }));
   await h.run("refreshPlayGrants()");
-  const panel = h.html("#play-auth-host");
+  const panel = h.html("#remote-auth-host");
   assert.match(panel, /&lt;script&gt;bad&lt;\/script&gt;/);
   assert.doesNotMatch(panel, /<script>bad/);
   assert.equal((panel.match(/data-settings-admin/g) || []).length, 4, "approve, reject, rename and revoke are admin-gated");
@@ -407,7 +409,7 @@ test("the grants panel is administrator-only and escapes device labels", async (
   h.el("#play-pair-code").value = "12ab56";
   await h.run("playApproveCode()");
   assert.equal(h.calls.filter(c => c.route.endsWith("/grants/approve")).length, 0, "a non-numeric code is rejected locally");
-  assert.match(h.html("#play-auth-status"), /配对码须为 6 位数字。/);
+  assert.match(h.html("#remote-auth-status"), /配对码须为 6 位数字。/);
   h.el("#play-pair-code").value = "123456";
   await h.run("playApproveCode()");
   assert.deepEqual(h.calls.filter(c => c.route.endsWith("/grants/approve")), [{ method: "POST", route: "/api/v1/play/grants/approve" }]);
@@ -427,8 +429,8 @@ test("a remote admin denial is explained instead of surfacing the raw diagnostic
     ? errorResponse(403, { code: "settings_secure_context_required", error: { code: "settings_secure_context_required", message: "admin actions require a secure context" } })
     : response({});
   await h.run("refreshPlayGrants()");
-  assert.match(h.html("#play-auth-host"), /当前连接不允许管理操作，请改用 HTTPS 地址打开控制台。/);
-  assert.doesNotMatch(h.html("#play-auth-host"), /require a secure context/);
+  assert.match(h.html("#remote-auth-host"), /当前连接不允许管理操作，请改用 HTTPS 地址打开控制台。/);
+  assert.doesNotMatch(h.html("#remote-auth-host"), /require a secure context/);
 });
 
 test("the playback access strings are authored in every catalog locale", () => {
@@ -445,23 +447,53 @@ test("the playback access strings are authored in every catalog locale", () => {
     t.run("paintPlayAuth()");
     t.session(visitor);
     t.run("PAIR.code='123456';PAIR.expiresAt=Math.floor(Date.now()/1000)+600;PAIR.mode='pending';pairPaint()");
-    const html = t.html("#play-auth-host") + t.html("#pair-gate-root");
+    const html = t.html("#remote-auth-host") + t.html("#pair-gate-root");
     assert.doesNotMatch(html, /settings\.\w+|undefined|NaN/, locale);
     if (locale === "en") assert.doesNotMatch(html, /[\u3400-\u9fff]/, locale + " still shows untranslated text");
     if (locale === "zh-TW") assert.match(html, /裝置|授權/, locale);
   }
 });
 
-test("play authorization rides inside the authorization block", () => {
+test("the remote controller list left the settings block for the device list", () => {
   const h = harness();
   assert.doesNotMatch(h.run("JSON.stringify(SETTINGS_SECTIONS.map(s => s[0]))"), /"playback"/);
   h.session(localHost);
   h.run('S.view="settings"');
   const shell = h.run("settingsSectionShell('authorization')");
-  assert.match(shell, /id="play-auth-host"/);
-  assert.match(shell, /id="play-auth-card"/);
-  assert.match(shell, /id="lic-card"/, "the license card stays above the grants card");
-  assert.ok(shell.indexOf('id="lic-card"') < shell.indexOf('id="play-auth-host"'), "play authorization renders after the license cards");
+  assert.doesNotMatch(shell, /play-auth-host|remote-auth-host|play-auth-card|remote-auth-card/, "no second entry survives in settings");
+  assert.match(shell, /id="lic-card"/, "the license cards keep the block to themselves");
+  h.run('S.view="devices"');
+  h.el("#remote-auth-host");
+  h.run("PAIR.view={available:true,ttlDays:180,grants:[],pending:[]};PAIR.addOpen=false;paintPlayAuth()");
+  const card = h.html("#remote-auth-host");
+  assert.match(card, /id="remote-auth-card"/);
+  assert.match(card, /data-act="play-auth-add"/, "the add entry rides with the list");
+  assert.match(card, /data-act="play-auth-refresh"/);
+  assert.doesNotMatch(card, /play-pair-code/, "the pairing form stays folded until it is asked for");
+  h.run('ACT["play-auth-add"]()');
+  assert.match(h.html("#remote-auth-host"), /id="play-pair-code"/, "adding opens the pairing form in place");
+  assert.match(h.html("#remote-auth-host"), /data-act="play-auth-add"/);
+  h.run('ACT["play-auth-add"]()');
+  assert.equal(h.run("PAIR.addOpen"), false, "the same button folds the form away again");
+  assert.doesNotMatch(h.html("#remote-auth-host"), /play-pair-code/);
+});
+
+test("the card reads grants only while the device list is on screen", async () => {
+  const h = harness();
+  h.session(localHost);
+  h.el("#remote-auth-host");
+  h.fetchHandler = route => (route === "/api/v1/play/grants" ? response({ available: true, ttl_days: 180, grants: [], pending: [] }) : response({}));
+  h.run('S.view="settings"');
+  await h.run("refreshPlayAuth(true)");
+  assert.equal(h.calls.length, 0, "a view that does not show the card must not read it");
+  h.run('S.view="devices"');
+  await h.run("refreshPlayAuth(true)");
+  assert.deepEqual(h.calls.filter(c => c.route === "/api/v1/play/grants"), [{ method: "GET", route: "/api/v1/play/grants" }]);
+  const before = h.calls.length;
+  await h.run("refreshPlayAuth(false)");
+  assert.equal(h.calls.length, before, "the four-second device poll reuses the card's own clock");
+  await h.run("refreshPlayAuth(true)");
+  assert.equal(h.calls.filter(c => c.route === "/api/v1/play/grants").length, 2, "a manual refresh steps outside that clock");
 });
 
 test("the settings page states that localhost unlocks without a password", () => {

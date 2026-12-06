@@ -6,8 +6,12 @@
 const PAIR = {
   mode: "idle", code: "", codeDraft: "", expiresAt: 0, busy: false, note: "", seq: 0,
   view: null, loadError: "", refreshSeq: 0, rename: "", renameValue: "", tls: null, tlsTried: false,
-  zat: null, zatTried: false, gateOpen: false, returnFocus: null, inertRoots: []
+  zat: null, zatTried: false, gateOpen: false, returnFocus: null, inertRoots: [],
+  addOpen: false, authAt: 0
 };
+// The remote controller list rides the same slow clock the settings card used: grants
+// change on a pairing, not on a beat, so the four-second device poll must not re-read them.
+const PAIR_AUTH_MS = 5000;
 
 function pairRoot() { return $("#pair-gate-root"); }
 // Only an explicit "play: false, local: false" from a current server may raise
@@ -254,34 +258,52 @@ function playTransportFlags() {
   </div>
   <div class="play-auth-meta">${esc(settingsT("{count} 台终端纳入统计。", { count: settingsNumber(z.node_total || 0) }))}</div>`;
 }
+function playAuthAdd() {
+  if (!PAIR.addOpen) return "";
+  return settingsHTML`<h4 class="play-auth-title">${esc(settingsT("添加遥控授权"))}</h4>
+    ${settingsNote("在手机或平板上打开控制台并点「申请配对」，再把它显示的 6 位配对码填在这里。", "info")}${playAuthApprove()}`;
+}
 function playAuthShell() {
   const view = PAIR.view;
-  return settingsHTML`<section class="card" id="play-auth-card">
-    <div class="settings-card-head"><h3>${icon("wifi", 17)} ${esc(settingsT("手机与平板的播放授权"))}</h3>${view ? badge(settingsT("{count} 台已授权", { count: settingsNumber(view.grants.length) }), "info") : settingsBadge("正在读取…", "warn")}</div>
+  return settingsHTML`<section class="card" id="remote-auth-card">
+    <div class="sec-head"><div class="sec-title">${icon("wifi", 17)} ${esc(settingsT("遥控设备列表"))}</div><div class="spacer"></div>${view ? badge(settingsT("{count} 台已授权", { count: settingsNumber(view.grants.length) }), "info") : settingsBadge("正在读取…", "warn")}${settingsButton("play-auth-add", PAIR.addOpen ? "收起添加" : "添加遥控授权", { admin: true, icon: PAIR.addOpen ? "" : "plus" })}${settingsButton("play-auth-refresh", "刷新", { icon: "refresh" })}</div>
     ${settingsNote("已授权设备可在局域网内控制播放、队列与音量，不能进入设置、操作日志、组件库或终端管理。")}
     ${view ? settingsHTML`<div class="play-auth-meta">${esc(settingsT("授权有效期 {days} 天，到期后需重新配对。", { days: settingsNumber(view.ttlDays) }))}</div>` : ""}
     ${PAIR.loadError ? settingsNote(PAIR.loadError, "err") : ""}
     ${view && !view.available ? settingsNote("播放授权存储不可用，请先完成服务端初始设置。", "err") : ""}
-    ${settingsAdmin() ? settingsHTML`${playAuthPending()}${playAuthApprove()}${playAuthGrants()}` : settingsNote("解锁管理员后才能批准配对与管理已授权设备。", "warn")}
+    ${settingsAdmin() ? settingsHTML`${playAuthPending()}${playAuthAdd()}${playAuthGrants()}` : settingsNote("解锁管理员后才能批准配对与管理已授权设备。", "warn")}
     ${playAccessFlags()}
     ${playTransportFlags()}
-    <div id="play-auth-status" role="status" aria-live="polite"></div>
+    <div id="remote-auth-status" role="status" aria-live="polite"></div>
   </section>`;
+}
+// The remote controller list lives on the devices page, in its list half; the map keeps its own
+// controller layer, so the card must not read or repaint while that half is showing.
+function playAuthHere() {
+  return S.view === "devices" && !(typeof tpActive === "function" && tpActive()) && !!$("#remote-auth-host");
 }
 function playAuthBusy() {
   if (PAIR.rename || SETTINGS.busy.size) return true;
   const a = document.activeElement;
-  return !!(a && a.closest && a.closest("#play-auth-card"));
+  return !!(a && a.closest && a.closest("#remote-auth-card"));
 }
 function paintPlayAuth() {
-  const host = $("#play-auth-host");
-  if (!host || !settingsHere()) return;
-  // The five-second refresh rewrites the card, so carry the half-typed code over
+  const host = $("#remote-auth-host");
+  if (!host || !playAuthHere()) return;
+  // The refresh rewrites the card, so carry the half-typed code over
   // instead of discarding it under the operator's hands.
   const live = $("#play-pair-code");
   if (live) PAIR.codeDraft = live.value;
   host.innerHTML = playAuthShell();
   settingsObserve();
+}
+function refreshPlayAuth(force) {
+  if (!playAuthHere()) return;
+  // Only the background tick has to step around the caret: a click on the card's own refresh
+  // means the operator is focused inside it and still wants the numbers to move.
+  if (!force && (Date.now() - PAIR.authAt < PAIR_AUTH_MS || playAuthBusy())) return;
+  PAIR.authAt = Date.now();
+  return refreshPlayGrants();
 }
 async function refreshPlayGrants(current = () => true) {
   if (!settingsAdmin()) { PAIR.view = null; PAIR.loadError = ""; PAIR.tls = null; PAIR.tlsTried = false; PAIR.zat = null; PAIR.zatTried = false; paintPlayAuth(); return; }
@@ -328,11 +350,11 @@ async function playRun(task, run) {
   finally { SETTINGS.busy.delete(task); settingsApplyAccess(); await refreshPlayGrants(); }
   // The refresh repaints the card, so the reason has to be written afterwards or
   // the operator only ever sees the panel snap back with no explanation.
-  if (failure) settingsError("play-auth-status", failure);
+  if (failure) settingsError("remote-auth-status", failure);
 }
 async function playApproveCode() {
   const input = $("#play-pair-code"), code = (input && input.value || "").trim();
-  if (!/^\d{6}$/.test(code)) { settingsError("play-auth-status", "配对码须为 6 位数字。"); return; }
+  if (!/^\d{6}$/.test(code)) { settingsError("remote-auth-status", "配对码须为 6 位数字。"); return; }
   await playRun("approve", async () => {
     await api("POST", "/play/grants/approve", { code });
     PAIR.codeDraft = "";
@@ -346,9 +368,9 @@ async function playDenyPairing(id) {
   await playRun("pair:" + id, () => api("POST", "/play/grants/deny", { id }));
 }
 async function playGrantRenameSave(id) {
-  const input = $("#play-auth-host") && $(".play-auth-input");
+  const input = $("#remote-auth-host") && $(".play-auth-input");
   const label = (input && input.value || "").trim();
-  if (!label) { settingsError("play-auth-status", "名称不能为空。"); return; }
+  if (!label) { settingsError("remote-auth-status", "名称不能为空。"); return; }
   PAIR.rename = ""; PAIR.renameValue = "";
   await playRun("grant:" + id, () => api("PATCH", "/play/grants/" + encodeURIComponent(id), { label }));
 }
@@ -364,8 +386,10 @@ Object.assign(ACT, {
   "pair-cancel": () => pairCancel(),
   "pair-recheck": () => pairRecheck(),
   "settings-play-approve": () => playApproveCode(),
+  "play-auth-add": () => { PAIR.addOpen = !PAIR.addOpen; paintPlayAuth(); },
+  "play-auth-refresh": () => refreshPlayAuth(true),
   "play-pair-deny": ds => playDenyPairing(ds.id),
-  "play-grant-rename": ds => { const g = ((PAIR.view && PAIR.view.grants) || []).find(x => x.id === ds.id); PAIR.rename = ds.id; PAIR.renameValue = g && g.label || ""; paintPlayAuth(); $("#play-auth-host .play-auth-input")?.focus(); },
+  "play-grant-rename": ds => { const g = ((PAIR.view && PAIR.view.grants) || []).find(x => x.id === ds.id); PAIR.rename = ds.id; PAIR.renameValue = g && g.label || ""; paintPlayAuth(); $("#remote-auth-host .play-auth-input")?.focus(); },
   "play-grant-rename-save": ds => playGrantRenameSave(ds.id),
   "play-grant-rename-cancel": () => { PAIR.rename = ""; PAIR.renameValue = ""; paintPlayAuth(); },
   "play-grant-revoke": ds => playRevokeGrant(ds.id)

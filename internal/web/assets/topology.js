@@ -329,7 +329,12 @@ function tpSetMode(mode) {
   try { localStorage.setItem(TP_MODE_KEY, TOPO.mode); } catch (e) { /* private mode: the choice just does not survive */ }
   // The sidebar mirrors the two modes as sub-entries, so a mode change is also a route change.
   if (typeof renderSidebarNav === "function") renderSidebarNav();
-  if (TOPO.mode === "list" && tpExpandList() && typeof paintNodeTable === "function") paintNodeTable();
+  if (TOPO.mode === "list") {
+    if (tpExpandList() && typeof paintNodeTable === "function") paintNodeTable();
+    // The remote controller list only renders in the list, so entering it reads the grants
+    // right away instead of waiting for the next poll tick.
+    if (typeof refreshPlayAuth === "function") refreshPlayAuth(true);
+  }
   paintTopology();
 }
 async function tpCast(id) {
@@ -475,6 +480,9 @@ async function refreshTopology() {
 function refreshDevicesView() {
   if (tpActive()) return refreshTopology();
   tpExpandList();
+  // The remote controller card renders under this list, so its read belongs here; the map keeps
+  // its own controller layer instead of paying for the card.
+  if (typeof refreshPlayAuth === "function") refreshPlayAuth(false);
   return refreshTerminalCenter();
 }
 // The list view is the same devices the map draws, so entering it opens each terminal's outputs
@@ -514,7 +522,13 @@ document.addEventListener("click", e => {
 });
 Object.assign(ACT, {
   "tp-mode": ds => tpSetMode(ds.mode),
-  "tp-refresh": () => { TOPO.playLoaded.clear(); TOPO.discoveryAt = 0; TOPO.controllerAt = 0; return refreshDevicesView(); },
+  "tp-refresh": () => {
+    TOPO.playLoaded.clear(); TOPO.discoveryAt = 0; TOPO.controllerAt = 0;
+    // The controller card throttles its own reads, so a manual refresh steps outside that clock.
+    const auth = typeof refreshPlayAuth === "function" ? refreshPlayAuth(true) : null;
+    const main = refreshDevicesView();
+    return Promise.all([auth, main]);
+  },
   "tp-idle": () => tpSetIdle(!TOPO.idle),
   "tp-offline": () => {
     TOPO.offline = !TOPO.offline;

@@ -50,6 +50,17 @@ async function openDeviceTable(page) {
   await expect(page.locator('#nd-chips [data-f="offline"]')).toHaveAttribute('aria-pressed', 'true');
 }
 
+// Approving and revoking pairing happens on the playback-device page now: the remote controller
+// list sits under the node list, so a spec that manages grants opens that page in list mode.
+async function openRemoteAuth(page) {
+  await page.locator('#nav [data-act="xp-devices-tab"][data-tab="map"]').click();
+  await expect(page.locator('#view')).toHaveAttribute('data-view', 'devices');
+  await page.locator('[data-act="tp-mode"][data-mode="list"]').click();
+  const card = page.locator('#remote-auth-host #remote-auth-card');
+  await expect(card).toBeVisible();
+  return card;
+}
+
 // A grant can only be minted by an administrator on the server host, so the
 // approval goes through the loopback origin where the console issues its own
 // session. The APIRequestContext reaches 127.0.0.1 directly; the browser-only
@@ -87,6 +98,7 @@ module.exports = {
   nodeRow,
   openConsole,
   openDeviceTable,
+  openRemoteAuth,
   openSettings,
   readPairingCode,
 };

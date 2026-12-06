@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -400,6 +401,45 @@ func TestMetricsAndProxyGuard(t *testing.T) {
 	}
 	if s, _ := doJSON(t, "GET", base+"/nodes/does-not-exist/local/api/status", nil); s != 502 {
 		t.Fatalf("local proxy missing node: %d", s)
+	}
+}
+
+func TestServerMetricsDiskRows(t *testing.T) {
+	_, root, dir := setupFull(t, "dev")
+	resp, err := http.Get(root + "/metrics/server")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mb, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("metrics: %d", resp.StatusCode)
+	}
+	rows, ok := mustJSON(t, mb)["disks"].([]any)
+	if runtime.GOOS != "linux" && runtime.GOOS != "windows" {
+		if len(rows) != 0 {
+			t.Fatalf("no disk reader on %s: %v", runtime.GOOS, rows)
+		}
+		t.Skipf("no disk reader on %s", runtime.GOOS)
+	}
+	if len(rows) == 0 {
+		t.Fatal("data directory must always report a disk row")
+	}
+	row, ok := rows[0].(map[string]any)
+	if !ok || row["kind"] != "data" {
+		t.Fatalf("data row leads: %v", rows[0])
+	}
+	if p, _ := row["path"].(string); !filepath.IsAbs(p) || p != filepath.Clean(dir) {
+		t.Fatalf("data path: %q want %q", p, filepath.Clean(dir))
+	}
+	total, _ := row["total_bytes"].(float64)
+	used, _ := row["used_bytes"].(float64)
+	free, _ := row["free_bytes"].(float64)
+	if total <= 0 || used < 0 || free < 0 || used+free != total {
+		t.Fatalf("bytes must add up: %v", row)
+	}
+	if percent, _ := row["percent"].(float64); percent < 0 || percent > 100 {
+		t.Fatalf("percent bounds: %v", row)
 	}
 }
 

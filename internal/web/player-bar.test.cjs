@@ -442,6 +442,73 @@ test("no available devices stays disabled and discovery can later select the fir
   assert.equal(h.run("PB.deviceKey"), deviceKey("a")); assert.equal(h.run("playerBarConnected()"), true);
 });
 
+test("a transport key without a target opens the device chooser instead of dead-ending", async t => {
+  const h = harness(t); await h.live();
+  h.plays[deviceKey("a")] = h.play({ playing: false, state: "paused" }); await h.tick();
+  await h.run("selectPlayerBar('')");
+  const view = h.run("S.view");
+  assert.equal(h.el("player-bar").dataset.needDevice, "1");
+  for (const [act, intent] of [["play-pause", "play"], ["queue-next", "next"], ["queue-prev", "prev"]]) {
+    h.calls.length = 0;
+    h.run(`ACT['${act}']({id:''})`); await flush();
+    assert.equal(h.el("pb-term-wrap").open, true, act);
+    assert.equal(h.run("PB.pendingTransport.act"), intent, act);
+    assert.equal(h.run("S.view"), view, act);
+    assert.deepEqual(h.posts().map(c => c.route), [], act);
+    h.el("pb-term-wrap").open = false;
+  }
+});
+
+test("the guided chooser replays the intent once a device is picked, then stops", async t => {
+  const h = harness(t); await h.live();
+  h.plays[deviceKey("a")] = h.play({ playing: false, state: "paused" }); await h.tick();
+  await h.run("selectPlayerBar('')");
+  h.run("ACT['play-pause']({id:''})"); await flush(); h.calls.length = 0;
+  await h.run("ACT['pb-device-pick']({deviceKey:'a::hw:1'})"); await flush();
+  assert.equal(h.run("PB.deviceKey"), deviceKey("a")); assert.equal(h.run("PB.pendingTransport"), null);
+  assert.deepEqual(h.posts().map(c => c.route), [deviceRoute("a", "resume")]);
+  // A selected target that dropped off mid-gesture replays against the new device.
+  h.nodes = [h.node("b"), h.node("a", "offline")];
+  h.devices = [h.device("b"), h.device("a", { online: false })]; await h.tick(5000);
+  h.run("ACT['queue-next']({id:'a::hw:1'})"); await flush();
+  assert.equal(h.el("pb-term-wrap").open, true); h.calls.length = 0;
+  await h.run("ACT['pb-device-pick']({deviceKey:'b::hw:1'})"); await flush();
+  assert.deepEqual(h.posts().map(c => c.route), [deviceRoute("b", "queue/next")]);
+  h.run("ACT['play-pause']({id:''})"); await flush();
+  h.now += 61000; h.calls.length = 0;
+  await h.run("ACT['pb-device-pick']({deviceKey:'a::hw:1'})"); await flush();
+  assert.equal(h.run("PB.deviceKey"), deviceKey("a")); assert.equal(h.run("PB.pendingTransport"), null);
+  assert.deepEqual(h.posts().map(c => c.route), [], "an aged intent must not start playback");
+});
+
+test("with nothing to choose the guided transport lands on the device page", async t => {
+  const h = harness(t); await h.init();
+  const view = h.run("S.view"); h.calls.length = 0;
+  h.run("ACT['play-pause']({id:''})"); await flush();
+  assert.equal(h.run("S.view"), "devices"); assert.notEqual(h.run("S.view"), view);
+  assert.equal(h.el("pb-term-wrap").open, undefined); assert.equal(h.run("PB.pendingTransport.act"), "play");
+});
+
+test("a transport key on an available target never opens the chooser", async t => {
+  const h = harness(t); await h.live();
+  assert.equal(h.el("player-bar").dataset.needDevice, "0"); h.calls.length = 0;
+  await h.run("ACT['play-pause']({id:'a::hw:1'})");
+  assert.equal(h.el("pb-term-wrap").open, undefined); assert.equal(h.run("PB.pendingTransport"), null);
+  assert.deepEqual(h.posts().map(c => c.route), [deviceRoute("a", "pause")]);
+});
+
+test("a bar click without a usable target guides instead of opening an empty console", async t => {
+  const h = harness(t); await h.live();
+  Object.getPrototypeOf(h.el("player-bar")).addEventListener = function (name, fn) { if (name === "click") this.onClick = fn; };
+  await h.run("initPlayerBar()"); await h.run("refreshPlayerBar()");
+  h.el("player-bar").onClick({ target: h.el("player-bar").querySelector(".player-bar-transport") }); await flush();
+  assert.equal(h.el("pb-term-wrap").open, undefined); assert.equal(h.run("PB.deviceKey"), deviceKey("a"));
+  await h.run("selectPlayerBar('')"); h.calls.length = 0;
+  h.el("player-bar").onClick({ target: h.el("player-bar").querySelector(".player-bar-transport") }); await flush();
+  assert.equal(h.el("pb-term-wrap").open, true); assert.equal(h.run("PB.pendingTransport"), null);
+  assert.deepEqual(h.posts().map(c => c.route), []);
+});
+
 test("offline terminals expose no devices and never trigger playback reads", async t => {
   const h = harness(t); h.nodes = [h.node("a", "offline"), h.node("b", "offline")]; await h.init();
   assert.equal(h.run("PB.deviceKey"), ""); assertDisabled(h);

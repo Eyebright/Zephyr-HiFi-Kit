@@ -1,5 +1,6 @@
 // Package metrics collects lightweight server self-metrics for
-// GET /metrics/server (version, uptime, CPU, memory, goroutines, DB size).
+// GET /metrics/server (version, uptime, CPU, memory, goroutines, DB size and,
+// through Disks, the capacity of the filesystems the server writes to).
 package metrics
 
 import (

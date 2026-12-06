@@ -875,7 +875,7 @@ const PB = {
   deviceKey: "", nodeId: "", device: null, chosen: false,
   nodes: [], devices: [], registry: [], loaded: false, nodesError: false, devicesError: false, nodesAt: 0,
   seq: 0, busy: null, fresh: false, trackID: "", track: null, dragging: false, volDrag: false,
-  seekContext: null, seekPending: 0, volPending: 0, mutePrev: {}
+  seekContext: null, seekPending: 0, volPending: 0, mutePrev: {}, pendingTransport: null
 };
 function playbackDeviceKey(d) {
   return d && (d.device_key || (d.node_id && d.hw ? d.node_id + "::" + d.hw : "")) || "";
@@ -917,6 +917,22 @@ function requirePlaybackDevice(key, devices = PB.devices) {
     return null;
   }
   return { key: playbackDeviceKey(device), id: device.node_id, device };
+}
+// A transport key with no usable target must land on the chooser instead of a dead
+// button or a bare warning; the picked device replays the intent within one gesture.
+function guidePlaybackDevice(intent) {
+  PB.pendingTransport = intent ? { act: intent, at: Date.now() } : null;
+  const prefix = PLY.deviceKey && $("#ply-body") ? "ply" : "pb";
+  const wrap = PB.loaded && !PB.devicesError && PB.devices.length ? $("#" + prefix + "-term-wrap") : null;
+  if (!wrap) { setView("devices"); return; }
+  closeSleepPopovers();
+  wrap.open = true;
+}
+function takePlaybackIntent(deviceKey, changed) {
+  const pending = PB.pendingTransport;
+  PB.pendingTransport = null;
+  if (!pending || !deviceKey || !changed || Date.now() - pending.at > 60000) return "";
+  return pending.act;
 }
 function devicePopoverHtml(prefix = "pb") {
   return `<details class="pop pb-term" id="${prefix}-term-wrap" data-disabled="1"><summary id="${prefix}-term" aria-label="${appH("m164")}" title="${appH("m164")}">${icon("speaker", 14)}<span class="pb-term-name truncate" id="${prefix}-node-label">—</span></summary><div class="pop-menu pb-term-menu" role="menu" id="${prefix}-term-menu"></div></details>`;
@@ -992,6 +1008,7 @@ function initPlayerBar() {
   const bar = $("#player-bar");
   if (bar && typeof bar.addEventListener === "function") bar.addEventListener("click", e => {
     if (e.target.closest("button,input,select,label,a,summary")) return;
+    if (!availablePlaybackDevice(PB.deviceKey)) { guidePlaybackDevice(""); return; }
     if (PB.deviceKey && typeof openPlayer === "function") openPlayer(PB.deviceKey);
   });
   new ResizeObserver(entries => {
@@ -1005,7 +1022,8 @@ function selectPlayerBar(deviceKey) {
     closeModal();
   }
   PB.chosen = true;
-  if (deviceKey !== PB.deviceKey) {
+  const changed = deviceKey !== PB.deviceKey;
+  if (changed) {
     PB.deviceKey = deviceKey; PB.seq++; PB.busy = null; PB.fresh = false; PB.nodesAt = 0;
     PB.trackID = ""; PB.track = null;
     PB.dragging = PB.volDrag = false; PB.seekContext = null;
@@ -1014,6 +1032,9 @@ function selectPlayerBar(deviceKey) {
   PB.nodeId = playbackNodeID(deviceKey);
   PB.device = availablePlaybackDevice(deviceKey) || (PB.device && playbackDeviceKey(PB.device) === deviceKey ? PB.device : null);
   paintPlayerBar();
+  const intent = takePlaybackIntent(deviceKey, changed);
+  if (intent === "prev" || intent === "next") return queueMove(deviceKey, intent);
+  if (intent === "play") return playPause(deviceKey);
   return refreshPlayerBar();
 }
 function refreshPlayerBar() {
@@ -1080,6 +1101,7 @@ function playerBarConnected() {
 function paintPlayerBar() {
   const root = $("#player-bar"); if (!root) return;
   const key = PB.deviceKey, device = availablePlaybackDevice(key), p = S.play[key] || {};
+  root.dataset.needDevice = device ? "0" : "1";
   const connected = playerBarConnected(), active = connected && (p.playing || p.state === "paused");
   const t = active && p.track_id ? S.tracks.find(t => t.id === p.track_id) || (PB.trackID === p.track_id ? PB.track : null) : null;
   if (typeof paintPlayerFavorite === "function") paintPlayerFavorite(active ? p.track_id || "" : "");
@@ -1164,21 +1186,52 @@ function paintSysStrip() {
   const open = S.alerts.filter(a => a.status === "open").length;
   const cpu = m ? Number(m.cpu_percent) || 0 : null;
   const mem = m ? Number(m.mem_mb) || 0 : null;
+  const disks = sysDisks(m);
   el.innerHTML = secHead(icon("cpu", 17) + appH("m188"),
     `${m ? badge("v" + (m.version || "—"), "gold") : ""}<button class="btn xs ghost" data-act="ov-sys-toggle">${S.sysOpen ? appH("m121") : appH("m189")} ${icon(S.sysOpen ? "arrowUp" : "arrowDown", 12)}</button>`) +
     `<div class="sys-strip">
       <span class="sys-item">${icon("cpu", 13)} CPU <b class="mono">${cpu != null ? appFixed(cpu, 1) + " %" : "—"}</b></span>
       <span class="sys-item">${icon("database", 13)} ${appH("m190")} <b class="mono">${mem != null ? appFixed(mem, 0) + " MB" : "—"}</b></span>
+      <span class="sys-item">${icon("server", 13)} ${appH("sysDisk")} <b class="mono ${disks.length && disks[0].percent >= 85 ? "txt-gold" : ""}">${disks.length ? esc(disks[0].text) : "—"}</b></span>
       <span class="sys-item">${icon("send", 13)} ${appH("m191")} <b class="mono">${esc(typeof (running) === "number" ? appN(running) : (running))}</b></span>
       <span class="sys-item">${icon("download", 13)} ${appH("m192")} <b class="mono">${esc(typeof (pkgs) === "number" ? appN(pkgs) : (pkgs))}</b></span>
       <button class="sys-item link" data-act="bell">${icon("bell", 13)} ${appH("m193")} <b class="mono ${open ? "txt-gold" : ""}">${esc(typeof (open) === "number" ? appN(open) : (open))}</b></button>
     </div>` +
     (S.sysOpen ? `<div class="divider"></div>` + sysDetail() : "");
 }
+// The disk rows ride the same /metrics/server snapshot as CPU and memory: the data directory
+// leads, then one row per further filesystem a music source is mounted on. Colour follows the
+// meters — amber once a volume is nearly full, red when the next scan may not fit.
+function sysDisks(m) {
+  return (m && Array.isArray(m.disks) ? m.disks : []).slice(0, 3).map(d => {
+    const percent = clamp(Math.round(Number(d.percent) || 0), 0, 100);
+    return {
+      percent,
+      label: (d.kind === "music" ? appT("diskMusic") : appT("diskData")) + sysDiskLeaf(d.path),
+      color: percent >= 95 ? "red" : percent >= 85 ? "" : "green",
+      text: sysDiskSpan(d.used_bytes, d.total_bytes) + " · " + appFixed(percent, 0) + " %"
+    };
+  });
+}
+// Only the tail of a mount point tells two music sources apart, and meter() escapes the label,
+// so the leaf stays raw text here.
+function sysDiskLeaf(path) {
+  const leaf = String(path || "").split(/[\\/]+/).filter(Boolean).pop();
+  return leaf ? " " + leaf : "";
+}
+// A filesystem is read in gigabytes with one shared unit, because a music library is never
+// measured in megabytes; only a volume too small to fill a gigabyte falls back to fmtBytes so
+// it does not read as 0.0 G.
+function sysDiskSpan(used, total) {
+  const t = Number(total) || 0, u = Number(used) || 0;
+  if (t < 1073741824 || u < 1073741824) return fmtBytes(u) + " / " + fmtBytes(t);
+  return appFixed(u / 1073741824, 1) + " / " + appFixed(t / 1073741824, 1) + " G";
+}
 function sysDetail() {
   const m = S.metrics;
   if (!m) return empty("cpu", appT("m194"), "", true);
   const cpu = Number(m.cpu_percent) || 0, mem = Number(m.mem_mb) || 0;
+  const disks = sysDisks(m);
   return meter(appT("m195"), cpu, appFixed(cpu, 1) + " %", "cyan") +
     `<div class="kv mt12">` +
     kvRow(appT("m190"), `<span class="mono">${appFixed(mem, 0)} MB</span>`) +
@@ -1187,7 +1240,8 @@ function sysDetail() {
     kvRow(appT("m197"), `<span class="mono">${fmtUp(m.uptime_s)}</span>`) +
     kvRow(appT("m198"), esc(sigModeZh(m.signature_mode))) +
     kvRow(appT("m199"), m.play_gate ? badge(appT("m073"), "ok") : badge(appT("m074"), "muted")) +
-    `</div>`;
+    `</div>` +
+    (disks.length ? `<div class="divider"></div>` + disks.map(d => meter(d.label, d.percent, d.text, d.color)).join("") : "");
 }
 
 /* ---- album aggregation (shared by overview & library) ---- */
@@ -1572,7 +1626,7 @@ const CMD_ZH = { get "os-check"() { return appT("m256"); }, get "os-upgrade"() {
 
 /* ---- shared server-side playback queue actions ---- */
 async function queueMove(deviceKey, dir) {
-  const target = requirePlaybackDevice(deviceKey); if (!target) return;
+  const target = requirePlaybackDevice(deviceKey); if (!target) { guidePlaybackDevice(dir); return; }
   try {
     await api("POST", `/nodes/${enc(target.id)}/queue/${dir}?device_key=${enc(deviceKey)}`);
     toast(dir === "next" ? appT("m263") : appT("m264"), "ok");
@@ -1623,7 +1677,7 @@ function openHotkeys() {
   openModal(`${icon("info", 18)} ${appT("hotkeysTitle")}`, `<div class="q-list">${rows.map(([key, label]) => `<div class="q-row"><span class="hk-key mono">${esc(key)}</span><span class="q-info"><span class="q-title">${esc(label)}</span></span></div>`).join("")}</div><p class="f-hint">${appT("hkNote")}</p>`, `<button class="btn ghost" data-act="modal-close">${appH("m040")}</button>`, { narrow: true });
 }
 async function hotkeyMove(dir) {
-  if (!PB.deviceKey) { toast(appT("m174"), "warn"); return; }
+  if (!PB.deviceKey) { toast(appT("m174"), "warn"); guidePlaybackDevice(dir); return; }
   await queueMove(PB.deviceKey, dir);
 }
 function onHotkey(e) {
@@ -4427,7 +4481,7 @@ async function playStop(deviceKey) {
   await syncPlayUI();
 }
 async function playPause(deviceKey) {
-  const target = requirePlaybackDevice(deviceKey); if (!target) return;
+  const target = requirePlaybackDevice(deviceKey); if (!target) { guidePlaybackDevice("play"); return; }
   const p = S.play[deviceKey] || {};
   try {
     if (p.playing) { await api("POST", `/nodes/${enc(target.id)}/pause?device_key=${enc(deviceKey)}`); toast(appT("m181"), "ok"); }

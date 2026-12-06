@@ -121,7 +121,8 @@ a:hover { color: var(--gold); }
 .k-num small { font-size: 13px; color: var(--faint); font-weight: 500; }
 .meter { margin: 8px 0; }
 .m-top { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
-.m-val { font-family: var(--mono); color: var(--text); }
+.m-top span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.m-val { font-family: var(--mono); color: var(--text); flex: none; }
 .m-track { height: 6px; border-radius: 3px; background: var(--soft); overflow: hidden; }
 .m-fill { height: 100%; border-radius: 3px; background: linear-gradient(90deg, var(--amber), var(--gold)); transition: width .5s ease; }
 .m-fill.cyan { background: linear-gradient(90deg, #1a9db4, var(--cyan)); }
@@ -728,6 +729,8 @@ img.cover.lb-art, img.cover.big {
 .player-bar-transport { display: flex; gap: 8px; align-items: center; flex: none; }
 .player-bar-transport .btn:not(.pc-play) { width: 34px; height: 34px; padding: 0; }
 .player-bar-transport .pc-play { width: 40px; height: 40px; }
+/* Disabled transport keys pass their click to the bar, which opens the device chooser. */
+.player-bar[data-need-device="1"] .player-bar-transport .btn:disabled { pointer-events: none; }
 .player-bar-seek { display: flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 120px; }
 .player-bar-seek > span { color: var(--muted); font-size: 10px; min-width: 30px; text-align: center; }
 .player-bar input[type="range"] { accent-color: var(--amber); height: 22px; margin: 0; cursor: pointer; }

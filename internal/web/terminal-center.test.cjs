@@ -167,6 +167,14 @@ test("list failures are distinct from empty, remain retryable and do not affect 
   assert.equal(h.run("TC.discovery.items.length"), 1);
 });
 
+test("the device list mounts the remote controller card and the tasks tab does not", () => {
+  const h = harness();
+  const nodes = h.run("TC.tab='nodes'; tcWorkspace()");
+  assert.match(nodes, /id="remote-auth-host"/, "遥控设备列表 mounts under the device list");
+  assert.ok(nodes.includes(h.run("tcT('tcAuthHostMissing')")), "a console without the play-access module says so instead of leaving a silent gap");
+  assert.doesNotMatch(h.run("TC.tab='tasks'; tcWorkspace()"), /remote-auth-host/, "one host, on the list that uses it");
+});
+
 test("failed claim and ignore unlock and retain the target for an explicit retry", async t => {
   for (const action of ["claim", "ignore"]) await t.test(action, async () => {
     const h = await discoveryHarness(); let fail = true;

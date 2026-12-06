@@ -184,6 +184,7 @@ I18n.register("features", {
   tcAdvanced: ["高级维护", "進階維護", "Advanced maintenance"],
   tcWorkspace: ["音频设备工作区", "音訊裝置工作區", "Audio devices workspace"],
   tcAdd: ["添加终端", "新增終端", "Add terminal"],
+  tcAuthHostMissing: ["遥控授权列表界面尚未加载，请刷新页面。", "遙控授權列表介面尚未載入，請重新整理頁面。", "The remote controller list has not loaded. Refresh the page."],
   tcDiscoveryFound: ["发现 {count} 台未添加终端", "發現 {count} 臺未新增終端", "Unadded terminals discovered: {count}"],
   tcDiscoveryLoading: ["正在查找未添加终端…", "正在尋找未新增終端…", "Looking for unadded terminals…"],
   tcDiscoveryLoadFailed: ["未添加终端读取失败：{message}", "讀取未新增終端失敗：{message}", "Could not load unadded terminals: {message}"],

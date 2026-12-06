@@ -608,6 +608,26 @@ test("a poll that changes nothing does not restart the link animation", async ()
   assert.match(h.parts.svg.innerHTML, /<path/, "moved cards are reconnected");
 });
 
+test("the device list drives the controller card and the map does not", async () => {
+  const h = harness();
+  await h.load();
+  // play-access.js is not part of this harness, so the card is stubbed at its own entry point:
+  // what matters here is which clock asks it to read.
+  h.run("authCalls=[]; refreshPlayAuth=force=>{authCalls.push(force);return null}");
+  h.run("TOPO.mode='list'");
+  await h.run("refreshDevicesView()");
+  assert.equal(h.run("JSON.stringify(authCalls)"), "[false]", "the device poll asks once on the card's own clock");
+  h.run("authCalls=[]");
+  await h.run("ACT['tp-refresh']()");
+  assert.ok(h.run("authCalls").includes(true), "the bar's refresh steps outside that throttle");
+  h.run("authCalls=[]; tpSetMode('map')");
+  await h.run("refreshDevicesView()");
+  assert.equal(h.run("authCalls.length"), 0, "the map keeps its own controller layer");
+  h.run("authCalls=[]");
+  h.run("ACT['tp-mode']({ mode: 'list' })");
+  assert.equal(h.run("JSON.stringify(authCalls)"), "[true]", "entering the list reads the grants at once");
+});
+
 test("painting the topology is scoped to the devices view and to map mode", async () => {
   const h = harness();
   await h.load();

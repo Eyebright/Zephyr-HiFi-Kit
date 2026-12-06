@@ -1,5 +1,5 @@
 const { test, expect } = require('@playwright/test');
-const { BASE_URL, REMOTE_URL, openSettings, readPairingCode } = require('./lib/harness');
+const { BASE_URL, REMOTE_URL, openRemoteAuth, openSettings, readPairingCode } = require('./lib/harness');
 
 // Pairing is what a device on the network sees, so this spec runs as a client the
 // server reads as remote and keeps a second, on-host console for the operator.
@@ -23,15 +23,13 @@ test('an un-granted device is gated until the server host approves it, and again
   const admin = await host.newPage();
   await admin.goto('/');
   await expect(admin.locator('#view')).toHaveAttribute('data-view', 'overview');
-  await openSettings(admin, 'authorization');
-
-  const panel = admin.locator('#play-auth-host');
-  await expect(panel.locator('#play-auth-card')).toBeVisible();
+  const panel = await openRemoteAuth(admin);
   await expect(panel).toContainText('等待批准');
   const before = await panel.locator('[data-act="play-grant-revoke"]').evaluateAll(els => els.map(el => el.dataset.id));
 
-  await admin.locator('#play-pair-code').fill(code);
-  await admin.locator('[data-act="settings-play-approve"]').click();
+  await panel.locator('[data-act="play-auth-add"]').click();
+  await panel.locator('#play-pair-code').fill(code);
+  await panel.locator('[data-act="settings-play-approve"]').click();
   await expect(panel).toContainText('已授权设备');
 
   let created;
@@ -55,9 +53,9 @@ test('an un-granted device is gated until the server host approves it, and again
   await expect(page.locator('#settings-admin')).toContainText('只读浏览');
   await expect(page.locator('[data-act="settings-logout"]')).toHaveCount(0);
 
-  await admin.locator(`#play-auth-host [data-act="play-grant-revoke"][data-id="${created[0]}"]`).click();
+  await panel.locator(`[data-act="play-grant-revoke"][data-id="${created[0]}"]`).click();
   await admin.locator('#confirm-root [data-act="confirm-ok"]').click();
-  await expect(admin.locator(`#play-auth-host [data-act="play-grant-revoke"][data-id="${created[0]}"]`)).toHaveCount(0);
+  await expect(panel.locator(`[data-act="play-grant-revoke"][data-id="${created[0]}"]`)).toHaveCount(0);
 
   await page.reload();
   await expect(page.locator('.pair-gate')).toBeVisible();

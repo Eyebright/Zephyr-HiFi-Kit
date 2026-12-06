@@ -55,6 +55,19 @@ if command -v ldd >/dev/null 2>&1 && ldd "$BIN_DST" 2>/dev/null | grep -qi 'libF
   log "      安装：apt-get install -y libflac8   （Ubuntu 24.04+ 为 libflac12）"
 fi
 
+# --- server-local playback: a command-line player plus access to the sound card ---
+# 本机播放把 PCM 灌给 aplay/pw-play/paplay 的标准输入，三者都没有就不出现本机设备。
+if command -v aplay >/dev/null 2>&1 || command -v pw-play >/dev/null 2>&1 || command -v paplay >/dev/null 2>&1; then
+  if getent group audio >/dev/null 2>&1 && ! id -nG "$SVC_USER" 2>/dev/null | tr ' ' '\n' | grep -qx audio; then
+    log "提示：要让服务端本机出声，需让 $SVC_USER 能访问声卡设备。"
+    log "      usermod -aG audio $SVC_USER && systemctl restart $UNIT"
+    log "      （这一步会扩大服务账户的设备权限，安装脚本不代为执行。）"
+  fi
+else
+  log "提示：未装 aplay/pw-play/paplay，控制台不会出现“服务端本机音频”设备，终端播放不受影响。"
+  log "      需要本机输出：apt-get install -y alsa-utils"
+fi
+
 # --- conffile (preserve any existing edits) ---
 mkdir -p "$CONF_DIR"
 if [ ! -f "$CONF_DIR/server.env" ]; then

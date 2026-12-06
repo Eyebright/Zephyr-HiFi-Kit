@@ -190,6 +190,17 @@ Windows 服务端启动后，在侧栏「播放设备」页的“服务端本机
 - 本机路径不支持 MQA/DoP 位完美直通，不承诺原采样率/位深或时钟完美；远程 Linux/Android 终端仍按各自构建与设备能力处理。
 - 播放无声时先确认系统默认输出设备与音量，再查看服务端日志中的 WinMM/ffmpeg 错误；不要通过关闭认证、放宽防火墙或更换正式数据目录来排障。
 
+### 2.7 Linux 服务端本机播放
+
+Linux 服务端同样把「服务端本机音频」（`local::default`，显示名“系统默认输出”）作为一个可播放设备列进侧栏「播放设备」页：不注册为终端、不占授权席位，也不能被远程终端管理删除或升级。
+
+- 输出后端是命令行播放器：服务端把 S16LE 裸 PCM 写进 `aplay`、`pw-play` 或 `paplay` 的标准输入，按这台机器实际装了哪套音频栈选择，二进制本身不需要 ALSA 开发库。三者都不存在时，本机设备不出现。
+- 安装 `alsa-utils`（`apt-get install -y alsa-utils`）即可获得 `aplay`；PipeWire 主机上的 `pipewire-alsa`、PulseAudio 主机上的 `pulseaudio-utils` 同样可用。
+- 服务端以 `hifihub-server` 系统账户运行。若 `/dev/snd/*` 属于 `audio` 组，需要 `usermod -aG audio hifihub-server && systemctl restart hifihub-server` 才能出声；这一步扩大服务账户的设备权限，安装脚本只提示、不代为执行。桌面用户会话下的 PipeWire/PulseAudio 通常不需要额外授权。
+- 支持既有采样率中的 192 kHz 及以下、S16LE 与单/双声道；更高的采样率或其他格式、DSD 由 `ffmpeg` 转换后播放，与 Windows 本机播放同一条回退阶梯。软件音量在 DSP 之后、写入播放器之前生效。
+- 暂停会丢弃播放器缓冲里尚未出声的几十毫秒（与 Linux 终端的 ALSA 行为一致），因此恢复播放可能有极小的跳接；不支持 MQA/DoP 位完美直通。
+- 无声时依次核对：设备是否出现在控制台、`journalctl -u hifihub-server` 里的播放器报错（常见为 `Permission denied` 或 `No such device`）、系统默认输出设备与音量。不要用关闭认证、放宽防火墙或更换正式数据目录的方式排障。
+
 ## 3. 管理员、欢迎页与安全上下文
 
 ### 3.1 首次管理员设置

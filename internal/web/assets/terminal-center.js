@@ -61,6 +61,9 @@ function terminalCenterLanguageChanged() {
   if (add) add.innerHTML = icon("plus", 14) + " " + esc(tcT("tcAdd"));
   paintTerminalFilters(true);
   paintTerminalCenter();
+  // The remote controller list is a card of this page, so it re-translates with the rest
+  // of the workspace instead of waiting for its next read.
+  if (typeof paintPlayAuth === "function") paintPlayAuth();
 }
 // The workspace is a page of its own now, so it repaints its chrome on locale change
 // instead of relying on the settings section that used to host it.
@@ -140,7 +143,10 @@ document.addEventListener("language-changed", () => { if (S.view === "packages")
 function tcWorkspace() {
   if (TC.tab === "tasks") return `<section class="card tc-tasks"><div class="tc-task-filters toolbar" id="tc-task-filters"></div><div id="tc-task-list"></div><div id="tc-task-pages" class="tc-pages"></div></section>`;
   const upgradable = S.nodes.filter(n => !n.local && tcOutdated(n) && n.status === "online" && n.authorized !== false).length;
-  return `<section class="card"><div class="sec-head tc-node-head"><div class="chips" id="nd-chips"></div><div class="spacer"></div><span id="tc-seats" class="hint"></span>${TC.admin && upgradable ? `<button class="btn ghost sm" data-act="node-upgrade-all">${icon("refresh", 14)} ${esc(tcT("tcUpgradeAll"))} (${esc(I18n.number(upgradable))})</button>` : ""}<button class="btn primary sm" data-act="wz-open">${icon("plus", 14)} ${esc(tcT("tcAdd"))}</button></div><div id="nd-bulk"></div><div id="nd-table"></div></section>`;
+  // The remote controller list belongs to this workspace, so its host mounts here and the
+  // play-access module paints the card into it.
+  return `<section class="card"><div class="sec-head tc-node-head"><div class="chips" id="nd-chips"></div><div class="spacer"></div><span id="tc-seats" class="hint"></span>${TC.admin && upgradable ? `<button class="btn ghost sm" data-act="node-upgrade-all">${icon("refresh", 14)} ${esc(tcT("tcUpgradeAll"))} (${esc(I18n.number(upgradable))})</button>` : ""}<button class="btn primary sm" data-act="wz-open">${icon("plus", 14)} ${esc(tcT("tcAdd"))}</button></div><div id="nd-bulk"></div><div id="nd-table"></div></section>
+    <div id="remote-auth-host">${typeof playAuthShell === "function" ? playAuthShell() : `<section class="card"><p class="hint">${esc(tcT("tcAuthHostMissing"))}</p></section>`}</div>`;
 }
 function tcActive() {
   return S.view === "devices";

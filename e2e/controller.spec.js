@@ -1,7 +1,7 @@
 const { test, expect } = require('@playwright/test');
 const {
   BASE_URL, REMOTE_URL, NODE_ALIAS, TRACK_TITLES,
-  approvePairing, readPairingCode, openSettings,
+  approvePairing, readPairingCode, openRemoteAuth, openSettings,
 } = require('./lib/harness');
 
 const VIEWPORTS = [
@@ -403,8 +403,8 @@ for (const viewport of VIEWPORTS) {
           const admin = await host.newPage();
           await admin.goto('/');
           await expect(admin.locator('#view')).toHaveAttribute('data-view', 'overview');
-          await openSettings(admin, 'authorization');
-          const revoke = admin.locator(`#play-auth-host [data-act="play-grant-revoke"][data-id="${grant.id}"]`);
+          await openRemoteAuth(admin);
+          const revoke = admin.locator(`#remote-auth-host [data-act="play-grant-revoke"][data-id="${grant.id}"]`);
           await revoke.click();
           await admin.locator('#confirm-root [data-act="confirm-ok"]').click();
           await expect(revoke).toHaveCount(0);

@@ -187,9 +187,9 @@ function settingsSyncSpy() {
 function settingsSectionShell(id = SETTINGS.section) {
   switch (id) {
     case "profile": return typeof experienceProfileShell === "function" ? experienceProfileShell() : settingsNote("管理员资料界面尚未加载，请刷新页面。", "warn");
-    // Play authorization lives inside the authorization block, but behind its own
-    // host element: its five-second refresh must never rewrite the license cards.
-    case "authorization": return settingsNote("公钥仅用于验签；签发私钥不生成、上传或导出。") + shellKeys() + settingsHTML`<div id="play-auth-host">${typeof playAuthShell === "function" ? playAuthShell() : settingsNote("播放授权界面尚未加载，请刷新页面。", "warn")}</div>`;
+    // The phone and tablet access card moved out of this block and into the device list as the
+    // remote controller list; what stays here is the signing material it has always owned.
+    case "authorization": return settingsNote("公钥仅用于验签；签发私钥不生成、上传或导出。") + shellKeys();
     case "maintenance": return settingsMaintenanceShell();
     case "about": return settingsAboutShell();
     default: return settingsFoldersShell();
@@ -210,7 +210,7 @@ function settingsPaintSession() {
     return;
   }
   if (session.authenticated) {
-    el.innerHTML = settingsHTML`<div class="settings-card-head"><h3>${icon("unlock", 17)} 管理员已解锁</h3>${settingsBadge("会话已认证", "ok")}</div><p>离开共享电脑前请锁定。</p>${settingsNote("在服务端本机通过 localhost 打开控制台会自动解锁管理员，不会要求输入密码；其他设备需要管理员密码，或只在设置页授予播放配对。", "info")}${settingsButton("settings-logout", SETTINGS.authBusy ? "正在锁定…" : "锁定管理员", { blocked: SETTINGS.authBusy, icon: "lock" })}`;
+    el.innerHTML = settingsHTML`<div class="settings-card-head"><h3>${icon("unlock", 17)} 管理员已解锁</h3>${settingsBadge("会话已认证", "ok")}</div><p>离开共享电脑前请锁定。</p>${settingsNote("在服务端本机通过 localhost 打开控制台会自动解锁管理员，不会要求输入密码；其他设备需要管理员密码，或只在播放设备的设备列表授予遥控授权。", "info")}${settingsButton("settings-logout", SETTINGS.authBusy ? "正在锁定…" : "锁定管理员", { blocked: SETTINGS.authBusy, icon: "lock" })}`;
     return;
   }
   const setup = !session.configured, canSubmit = session.secure_context && (!setup || session.can_setup);
@@ -331,14 +331,12 @@ async function refreshSettings() {
   settingsError("settings-section-error", "");
   // Register before awaiting so a late response cannot restart a stopped view poll.
   poll("view:server-update", () => { if (settingsHere()) return refreshUpdateLive(); }, 4000);
-  poll("view:playback", () => { if (settingsHere() && SETTINGS.section === "authorization" && $("#play-auth-host") && typeof refreshPlayGrants === "function" && !playAuthBusy()) return refreshPlayGrants(); }, 5000);
   const loaders = [
     () => typeof refreshExperienceProfile === "function" ? refreshExperienceProfile(current) : null,
     () => refreshKeys(),
     () => settingsRefreshFolders(current),
     () => settingsRefreshMaintenance(current),
-    () => $("#settings-content-about") ? refreshUpdate() : null,
-    () => typeof refreshPlayGrants === "function" ? refreshPlayGrants(current) : null
+    () => $("#settings-content-about") ? refreshUpdate() : null
   ];
   const results = await Promise.allSettled(loaders.map(async run => run()));
   if (!current()) return;

@@ -293,8 +293,7 @@ test("about is last and removed account/protocol sections fall back safely", () 
   h.open("playback");
   assert.equal(h.run("SETTINGS.section"), "profile", "the retired playback section falls back to profile");
   h.open("authorization");
-  assert.match(h.html, /id="play-auth-host"/);
-  assert.match(h.html, /播放授权界面尚未加载/, "the play authorization card degrades safely when its module is missing");
+  assert.doesNotMatch(h.html, /play-auth-host|remote-auth-card/, "遥控设备列表 moved to the device list, so settings keeps no second entry");
   assert.equal(h.calls.length, 0);
 });
 
