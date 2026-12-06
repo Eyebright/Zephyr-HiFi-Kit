@@ -430,14 +430,16 @@ test("the package page ships its own shell, async hosts and admin-gated controls
   const guest = h.run("shellPackages()");
   for (const id of ["packages-page", "packages-error", "packages-access", "cat-apps", "cat-boms", "bom-report"]) assert.ok(guest.includes(`id="${id}"`), id);
   assert.match(guest, /data-act="refresh-view"/);
-  assert.match(guest, /data-act="apt-sources"/);
+  assert.doesNotMatch(guest, /data-act="apt-sources"/, "a read-only visitor gets no source entry at all");
+  assert.equal((guest.match(/<section class="card/g) || []).length, 2, "the standalone source card is gone; only the library and the BOM card remain");
   assert.match(guest, /<details class="settings-advanced[^>]*">\s*<summary>/, "the advanced block keeps the summary the locale repaint targets");
   for (const act of ["app-create", "bom-new", "bom-import"]) assert.doesNotMatch(guest, new RegExp(`data-act="${act}"`), act + " must stay hidden from a read-only visitor");
   assert.doesNotMatch(guest, /settings-block-packages|settings-anchors|data-anchor=/, "the moved module carries no settings chrome");
   assert.equal(h.run("shellFor('packages') === shellPackages()"), true);
   h.run("TC.admin=true");
   const admin = h.run("shellPackages()");
-  for (const act of ["app-create", "bom-new", "bom-import"]) assert.match(admin, new RegExp(`data-act="${act}"`), act);
+  for (const act of ["app-create", "apt-sources", "bom-new", "bom-import"]) assert.match(admin, new RegExp(`data-act="${act}"`), act);
+  assert.match(admin, /data-act="apt-sources"[\s\S]*?data-act="app-create"/, "sources is a sibling button beside 添加组件, not a nested section");
 });
 
 test("opening the package page reads the session and the catalog only", async () => {
@@ -495,7 +497,7 @@ test("the package page repaints its chrome per locale without replaying catalog 
   h.elements.set("#packages-error", { innerHTML: "" });
   const parts = new Map();
   const part = key => { const node = { innerHTML: "old " + key, replaceWith(next) { assert.ok(next.innerHTML, key + " replacement must not be empty"); node.innerHTML = next.innerHTML; } }; parts.set(key, node); return node; };
-  for (const key of [".page-head", ".settings-card-head", "details.settings-advanced summary", "head:cat-apps", "head:cat-boms"]) part(key);
+  for (const key of [".page-head", "details.settings-advanced summary", "head:cat-apps", "head:cat-boms"]) part(key);
   const root = { querySelector: selector => parts.get(selector) || null };
   h.elements.set("#packages-page", root);
   for (const cid of ["cat-apps", "cat-boms"]) h.elements.set("#" + cid, { innerHTML: "", parentElement: { querySelector: () => parts.get("head:" + cid) } });
@@ -507,7 +509,6 @@ test("the package page repaints its chrome per locale without replaying catalog 
     querySelector(selector) {
       const slice = re => { const m = fresh.match(re); return m ? { innerHTML: m[1] } : null; };
       if (selector === ".page-head") return slice(/<div class="page-head">([\s\S]*?)<div id="packages-error"/);
-      if (selector === ".settings-card-head") return slice(/<div class="settings-card-head">([\s\S]*?)<\/div><\/section>/);
       if (selector === "details.settings-advanced summary") return slice(/<summary>([\s\S]*?)<\/summary>/);
       const host = selector.match(/^#([\w-]+)$/);
       if (host) return { parentElement: { querySelector: () => slice(new RegExp(`<div class="sec-head">([\\s\\S]*?)<\\/div>\\s*<div id="${host[1]}"`)) } };
@@ -518,16 +519,15 @@ test("the package page repaints its chrome per locale without replaying catalog 
   const state = h.run("JSON.stringify([S,TC])");
   // Translated chrome is HTML-escaped on the way out, so match the escaped form.
   const rx = text => new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/&/g, "&amp;"));
-  for (const [locale, title, sources, advanced, apps, boms, appEmpty, bomEmpty, note] of [
-    ["en", "Packages & sources", "Manage repositories", "deployment templates", "Component library", "Desired-state BOMs", "The library is empty", "No BOMs yet", "read-only"],
-    ["zh-TW", "軟體套件與來源", "安裝來源管理", "部署範本", "組件庫", "BOM 期望態", "組件庫為空", "暫無 BOM", "唯讀瀏覽"],
-    ["zh-CN", "软件包与源", "安装源管理", "部署模板", "组件库", "BOM 期望态", "组件库为空", "暂无 BOM", "只读浏览"]
+  for (const [locale, title, advanced, apps, boms, appEmpty, bomEmpty, note] of [
+    ["en", "Packages & sources", "deployment templates", "Component library", "Desired-state BOMs", "The library is empty", "No BOMs yet", "read-only"],
+    ["zh-TW", "軟體套件與來源", "部署範本", "組件庫", "BOM 期望態", "組件庫為空", "暫無 BOM", "唯讀瀏覽"],
+    ["zh-CN", "软件包与源", "部署模板", "组件库", "BOM 期望态", "组件库为空", "暂无 BOM", "只读浏览"]
   ]) {
     h.run(`I18n.setPreference(${JSON.stringify(locale)})`);
     h.calls.length = 0;
     h.run("packagesLanguageChanged()");
     assert.match(parts.get(".page-head").innerHTML, rx(title));
-    assert.match(parts.get(".settings-card-head").innerHTML, rx(sources));
     assert.match(parts.get("details.settings-advanced summary").innerHTML, rx(advanced), "the collapsed advanced block repaints too");
     assert.match(parts.get("head:cat-apps").innerHTML, rx(apps));
     assert.match(parts.get("head:cat-boms").innerHTML, rx(boms));
@@ -558,12 +558,12 @@ test("the retired catalog route and the devices chip both land on the package su
   assert.equal(h.run("S.view"), "packages", "the retired catalog route must not fall through to the overview");
 });
 
-test("the repository modal hides every write control from a read-only session", async () => {
+test("the source modal renders every write control only for an admin session", async () => {
   const h = harness();
   const body = { innerHTML: "", scrollTop: 0 }, foot = { innerHTML: "" };
   h.elements.set(".modal-body", body);
   h.elements.set(".modal-foot", foot);
-  const sources = [{ id: "s1", name: "Debian 官方", url: "https://deb.debian.org/debian/", components: "main", distros: ["debian"], key_url: "" }];
+  const sources = [{ id: "s1", name: "Debian 官方", url: "https://deb.debian.org/debian/", components: "main", distros: ["bookworm"], key_url: "" }];
   h.override = (_, route) => route === "/apt-sources" ? sources : undefined;
   h.run("TC.admin=false");
   await h.run("openAptSources()");
@@ -571,13 +571,96 @@ test("the repository modal hides every write control from a read-only session", 
   assert.doesNotMatch(body.innerHTML, /data-act="apt-src-del"/, "a visitor must not see a delete control");
   assert.doesNotMatch(body.innerHTML, /id="apt-src-url"/, "the add form is not rendered at all");
   assert.doesNotMatch(foot.innerHTML, /data-act="apt-src-add"/);
-  assert.ok(body.innerHTML.includes(h.run("appH('m1004')")), "the read-only banner explains the limits");
   h.run("TC.admin=true");
   await h.run("openAptSources()");
   assert.match(body.innerHTML, /data-act="apt-src-del"/);
   assert.match(body.innerHTML, /id="apt-src-url"/);
   assert.match(foot.innerHTML, /data-act="apt-src-add"/);
   assert.ok(body.innerHTML.includes(h.run("appH('m543')")));
+  assert.deepEqual(h.calls.map(c => c.method + " " + c.route), ["GET /apt-sources", "GET /apt-sources"]);
+  h.calls.length = 0;
+  h.run("TC.admin=false");
+  assert.equal(await h.run("ACT['apt-src-add']()"), undefined, "a handler cannot be driven past a locked session");
+  assert.equal(await h.run("ACT['apt-src-del']({id:'s1'})"), undefined);
+  assert.deepEqual(h.calls, []);
+});
+
+test("adding a component borrows the source codenames and registers the apt version", async () => {
+  const h = harness();
+  const body = { innerHTML: "", scrollTop: 0 };
+  h.elements.set(".modal-body", body);
+  h.elements.set(".modal-foot", { innerHTML: "" });
+  const modal = h.elements.get("#modal-root");
+  const fields = { "ap-id": "qbzd", "ap-name": "QBZD", "ap-pkg": "shairport-sync", "ap-cat": "renderer", "ap-origin": "distro", "ap-channel": "stable", "ap-up": "", "ap-lic": "", "ap-role": "", "ap-archs": "", "ap-notes": "" };
+  for (const [id, value] of Object.entries(fields)) h.elements.set("#" + id, { value, innerHTML: "" });
+  h.context.document.getElementById = id => h.elements.get("#" + id) || null;
+  h.override = (method, route) => {
+    if (route === "/apt-sources") return [{ id: "s1", name: "Raspberry Pi OS", url: "http://archive.raspberrypi.org/debian/", components: "main", distros: ["Bookworm", "trixie"], key_url: "" }];
+    if (route.startsWith("/apps/qbzd")) return { app_id: "qbzd", name: "QBZD", origin: "distro" };
+    if (method === "GET" && (route === "/apps" || route.startsWith("/boms"))) return [];
+    if (method === "POST") return { app_id: "qbzd" };
+  };
+  h.run("TC.admin=true; S.aptSources=undefined; S.apps=[]; S.boms=[]");
+  h.run("openCreateApp()");
+  assert.match(modal.innerHTML, /APT 包名/, "the form carries the optional apt package field");
+  assert.match(modal.innerHTML, /id="ap-src-note"/, "the form shows which codenames the new version takes");
+  assert.match(h.run("aptDistroNote()"), /Debian 官方代号/, "an unread source list falls back to the Debian codenames");
+  await h.run("preloadAptSources()");
+  assert.equal(h.run("S.aptSources.length"), 1);
+  assert.match(h.run("aptDistroNote()"), /bookworm · trixie/, "codenames come from the configured sources");
+  h.calls.length = 0;
+  await h.run("ACT['app-create-submit']()");
+  const posts = h.calls.filter(c => c.method === "POST");
+  assert.deepEqual(posts.map(c => c.route), ["/apps", "/apps/qbzd/versions"]);
+  assert.deepEqual(JSON.parse(JSON.stringify(posts[1].body)), {
+    version: "apt", arch: "all", format: "apt", apt_package: "shairport-sync",
+    distro_support: ["bookworm", "trixie"], signed: true
+  });
+  assert.ok(h.actions.some(a => String(a[0]).includes("shairport-sync") && a[1] === "ok"), "the registration is confirmed to the operator");
+});
+
+test("the component modal trades its write controls for badges in a read-only session", () => {
+  const h = harness();
+  h.elements.set(".modal-body", { innerHTML: "", scrollTop: 0 });
+  h.elements.set(".modal", {});
+  h.run("TC.admin=false; APPV.id='qbzd'; APPV.app={app_id:'qbzd',name:'QBZD',category:'renderer',origin:'distro'}; APPV.versions=[{version:'apt',arch:'all',format:'apt',signed:true,lifecycle:'available',sha256:'abcd1234ef56',size:1024}]");
+  const guest = h.run("appModalBody()");
+  for (const act of ["ver-lc", "ver-ban", "ver-del", "app-origin", "app-upload", "app-import-local"]) {
+    assert.doesNotMatch(guest, new RegExp(act), act + " must not be offered to a visitor");
+  }
+  assert.match(guest, /class="badge/, "the lifecycle and origin still read as badges");
+  h.run("TC.admin=true");
+  const admin = h.run("appModalBody()");
+  for (const act of ['data-change="ver-lc"', 'data-act="ver-ban"', 'data-act="ver-del"', 'data-change="app-origin"']) {
+    assert.ok(admin.includes(act), act + " must be editable by an admin");
+  }
+  assert.match(admin, new RegExp(h.run("appH('m399')")), "the action column is only headed when it exists");
+});
+
+test("deleting a version confirms first and only then calls the admin route", async () => {
+  const h = harness();
+  h.elements.set(".modal-body", { innerHTML: "", scrollTop: 0 });
+  h.elements.set(".modal", {});
+  h.override = (method, route) => {
+    if (method === "DELETE") return { deleted: true };
+    if (route === "/apps" || route.startsWith("/boms")) return [];
+  };
+  const seed = "APPV.id='qbzd'; APPV.app={app_id:'qbzd'}; APPV.versions=[{version:'apt',arch:'all'},{version:'2.0',arch:'arm64'}]";
+  h.run("TC.admin=false; " + seed);
+  h.calls.length = 0;
+  await h.run("ACT['ver-del']({id:'qbzd',ver:'apt',arch:'all'})");
+  assert.deepEqual(h.calls, [], "a visitor cannot delete even by driving the handler directly");
+  h.run("TC.admin=true; " + seed);
+  h.run("window.dialogs = []; confirmDlg=async opts => { window.dialogs.push(opts); return false; };");
+  await h.run("ACT['ver-del']({id:'qbzd',ver:'apt',arch:'all'})");
+  assert.deepEqual(h.calls, [], "a cancelled confirmation sends nothing");
+  assert.equal(h.run("window.dialogs.length"), 1);
+  assert.match(h.run("window.dialogs[0].title"), /apt/, "the confirmation names the version it removes");
+  h.run("confirmDlg=async()=>true");
+  await h.run("ACT['ver-del']({id:'qbzd',ver:'apt',arch:'all'})");
+  assert.deepEqual(h.calls.filter(c => c.method === "DELETE").map(c => c.route), ["/apps/qbzd/versions/apt/all"]);
+  assert.equal(h.run("JSON.stringify(APPV.versions.map(v => v.version))"), '["2.0"]', "the table drops the removed row without a reload");
+  assert.ok(h.actions.some(a => a[1] === "ok" && /apt/.test(String(a[0]))));
 });
 
 test("the package shell grows its write controls once the session turns out to be admin", async () => {

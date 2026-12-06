@@ -393,7 +393,6 @@ I18n.register("features", {
   tcPackagesTitle: ["软件包与源", "軟體套件與來源", "Packages & sources"],
   tcPackagesIntro: ["维护可下发到终端的应用版本、签名包与 APT 安装源；实际安装仍在设备上执行。", "維護可下發至終端的應用程式版本、簽章套件與 APT 安裝來源；實際安裝仍在裝置上執行。", "Keep the app versions, signed packages and APT repositories that terminals pull from; installs still run on the device."],
   tcPackagesReadOnly: ["只读浏览软件包与安装源；上传、编辑与下发需要管理员会话。", "唯讀瀏覽軟體套件與安裝來源；上傳、編輯與下發需要管理員工作階段。", "Packages and repositories are read-only. Uploading, editing and deploying need an administrator session."],
-  tcSourcesCard: ["安装源管理", "安裝來源管理", "Manage repositories"],
   tcNewRollout: ["新建灰度", "新增分階段發布", "New rollout"],
   tcRolloutsFailed: ["灰度数据读取失败：{message}", "分階段發布資料讀取失敗：{message}", "Could not load rollout data: {message}"],
   tcSessionFailed: ["无法验证管理员会话：{message}", "無法驗證管理員工作階段：{message}", "Could not verify administrator session: {message}"],

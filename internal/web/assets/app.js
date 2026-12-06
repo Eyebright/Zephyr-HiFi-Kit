@@ -1942,7 +1942,7 @@ function tcManage() { return typeof TC === "undefined" || TC.admin === true; }
 function shellCatalog() {
   const manage = tcManage();
   return `<section class="card stagger" style="--i:0">
-      ${secHead(`${icon("box", 17)} ${appH("m369")}`, manage ? `<button class="btn primary sm" data-act="app-create">${icon("plus", 14)} ${appH("m370")}</button>` : "")}
+      ${secHead(`${icon("box", 17)} ${appH("m369")}`, manage ? `<button class="btn ghost sm" data-act="apt-sources">${icon("globe", 14)} ${appH("m532")}</button><button class="btn primary sm" data-act="app-create">${icon("plus", 14)} ${appH("m370")}</button>` : "")}
       <div id="cat-apps"></div>
     </section>
     <div id="bom-report"></div>
@@ -2215,18 +2215,60 @@ function openCreateApp() {
     <div class="field"><label>${appH("m430")}</label><input id="ap-lic" class="inp" placeholder="${appH("m431")}"></div>
     <div class="field"><label>${appH("compRole")}</label><input id="ap-role" class="inp" maxlength="120" placeholder="${appH("compRole")}"></div>
     <div class="field"><label>${appH("compArchs")}</label><input id="ap-archs" class="inp mono" maxlength="120" placeholder="x86_64 / arm64 / armhf"></div>
-    <div class="field"><label>${appH("compNotes")}</label><input id="ap-notes" class="inp" maxlength="200"></div>`,
+    <div class="field"><label>${appH("compNotes")}</label><input id="ap-notes" class="inp" maxlength="200"></div>
+    <div class="divider"></div>
+    <div class="field"><label>${appH("m1009")}</label><input id="ap-pkg" class="inp mono" maxlength="80" placeholder="${appH("m1010")}"><div class="f-hint">${appH("m1011")}</div><div class="f-hint">${appH("m1012")}</div><div class="f-hint" id="ap-src-note">${aptDistroNote()}</div></div>`,
     `<button class="btn ghost" data-act="modal-close">${appH("m063")}</button><div class="spacer"></div><button class="btn primary" data-act="app-create-submit">${icon("check", 15)} ${appH("m432")}</button>`, { narrow: true });
+  preloadAptSources();
+}
+// Installer sources keep their own modal, opened from the button next to 添加组件. The create form
+// only borrows their codenames, so it reads the list once to make its hint true.
+function aptSourceDistros() {
+  const out = [];
+  for (const s of S.aptSources || []) {
+    for (const d of s.distros || []) {
+      const v = String(d).toLowerCase();
+      if (!out.includes(v)) out.push(v);
+    }
+  }
+  return out;
+}
+function aptDistroNote() {
+  const distros = aptSourceDistros();
+  return distros.length ? appH("m1014", { list: distros.join(" · ") }) : appH("m1015");
+}
+async function preloadAptSources() {
+  const note = () => { const el = $("#ap-src-note"); if (el) el.innerHTML = aptDistroNote(); };
+  if (!tcManage()) return;
+  if (Array.isArray(S.aptSources)) return note();
+  try {
+    const sources = await api("GET", "/apt-sources");
+    if (!Array.isArray(sources)) throw new Error(appT("m534"));
+    S.aptSources = sources;
+  } catch (e) {
+    return;
+  }
+  note();
 }
 async function submitCreateApp() {
   const err = $("#ap-err");
   const fail = m => { if (err) err.innerHTML = `<div class="banner err">${icon("alert", 15)}<span>${esc(m)}</span></div>`; };
-  const id = val("ap-id").trim(), name = val("ap-name").trim();
+  const id = val("ap-id").trim(), name = val("ap-name").trim(), pkg = val("ap-pkg").trim();
   if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(id)) return fail(appT("m433"));
   if (!name) return fail(appT("m434"));
   try {
     await api("POST", "/apps", { app_id: id, name, category: val("ap-cat"), origin: val("ap-origin"), upstream: val("ap-up").trim(), license: val("ap-lic").trim(), default_channel: val("ap-channel"), maintainer_state: "active", role: val("ap-role").trim(), archs: val("ap-archs").trim(), notes: val("ap-notes").trim() });
     toast(appT("m435", { id: id }), "ok");
+    if (pkg) {
+      const distros = aptSourceDistros();
+      try {
+        await api("POST", `/apps/${enc(id)}/versions`, {
+          version: "apt", arch: "all", format: "apt", apt_package: pkg,
+          distro_support: distros.length ? distros : ["bookworm", "trixie", "bullseye"], signed: true
+        });
+        toast(appT("m1013", { name: pkg }), "ok");
+      } catch (e2) { toast(appT("m1016", { msg: e2.message }), "err"); }
+    }
     await refreshCatalog(); openAppModal(id);
   } catch (e) { fail(e.message); toast(e.message, "err"); }
 }
@@ -2582,6 +2624,8 @@ async function bomPublishEd() {
 }
 
 /* ================= APT SOURCE MANAGEMENT ================= */
+// Sources are a sibling entry next to 添加组件, not a card of their own: they only matter when a
+// component is added, so the page keeps one small button and the modal keeps the whole form.
 function aptSourceRows() {
   const list = S.aptSources || [];
   if (!list.length) return empty("globe", appT("m527"), "", true);
@@ -2617,15 +2661,22 @@ async function openAptSources() {
       <div class="field"><label>${appH("m539")}</label><input id="apt-src-comp" class="inp mono" placeholder="${appH("m540")}"></div>
       <div class="field"><label>${appH("m541")}</label><input id="apt-src-key" class="inp mono" placeholder="${appH("m542")}"></div>
     </div>` : ""}
-    <div class="banner info">${icon("info", 15)}<span>${appH(manage ? "m543" : "m1004")}</span></div>`);
+    <div class="banner info">${icon("info", 15)}<span>${appH("m543")}</span></div>`);
     setModalFoot(`<button class="btn ghost" data-act="modal-close">${appH("m040")}</button>${manage ? `<div class="spacer"></div><button class="btn primary" data-act="apt-src-add">${icon("plus", 15)} ${appH("m544")}</button>` : ""}`);
   } catch (e) {
     if ($("#modal-root .modal") !== root) return;
     setModalBody(empty("alert", appT("m545") + e.message, `<button class="btn" data-act="apt-sources">${appH("m546")}</button>`, true));
   }
 }
+async function reloadAptSources() {
+  const list = $("#apt-src-list"); if (!list) return;
+  const sources = await api("GET", "/apt-sources");
+  if (!Array.isArray(sources)) throw new Error(appT("m534"));
+  S.aptSources = sources;
+  if ($("#apt-src-list") === list) list.innerHTML = aptSourceRows();
+}
 async function submitAptSource() {
-  const root = $("#modal-root .modal");
+  if (!tcManage()) return;
   const err = $("#apt-src-err");
   const fail = m => { if (err) err.innerHTML = `<div class="banner err">${icon("alert", 15)}<span>${esc(m)}</span></div>`; };
   const name = val("apt-src-name").trim(), url = val("apt-src-url").trim();
@@ -2637,10 +2688,14 @@ async function submitAptSource() {
       distros: splitList(val("apt-src-distros")).map(d => d.toLowerCase())
     });
     toast(appT("m549", { name: name }), "ok");
-    if ($("#modal-root .modal") === root) await openAptSources();
+    for (const id of ["apt-src-name", "apt-src-url", "apt-src-comp", "apt-src-key", "apt-src-distros"]) {
+      const el = $("#" + id); if (el) el.value = "";
+    }
+    await reloadAptSources();
   } catch (e) { fail(e.message); }
 }
 async function aptSrcDel(id) {
+  if (!tcManage()) return;
   const root = $("#modal-root .modal"), list = $("#apt-src-list");
   const s = (S.aptSources || []).find(x => x.id === id);
   const ok = await confirmDlg({ title: appT("m550"), message: appT("m551", { name: s ? s.name : id }), okText: appT("m531") });
@@ -2648,11 +2703,8 @@ async function aptSrcDel(id) {
   try {
     await api("DELETE", `/apt-sources/${enc(id)}`);
     toast(appT("m552"), "ok");
-    const sources = await api("GET", "/apt-sources");
     if ($("#modal-root .modal") !== root || $("#apt-src-list") !== list) return;
-    if (!Array.isArray(sources)) throw new Error(appT("m534"));
-    S.aptSources = sources;
-    if (list) list.innerHTML = aptSourceRows();
+    await reloadAptSources();
   } catch (e) { toast(e.message, "err"); }
 }
 const jobNodes = j => (Array.isArray(j.node_ids) && j.node_ids.length) ? j.node_ids : (j.node_id ? [j.node_id] : []);

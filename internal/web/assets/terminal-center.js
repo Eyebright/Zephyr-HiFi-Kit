@@ -56,14 +56,14 @@ function terminalCenterLanguageChanged() {
 document.addEventListener("language-changed", () => { if (tcActive()) terminalCenterLanguageChanged(); });
 /* ---------- 软件包与源 (devices sub-page) ---------- */
 // The package inventory used to sit in the settings page. It describes what can be pushed to
-// terminals, so it now hangs off 播放设备 as its own view: one page-head, the repository card and
-// the catalog, without a single /nodes read behind it.
+// terminals, so it now hangs off 播放设备 as its own view: one page-head and the catalog, without
+// a single /nodes read behind it. The source card of its own page went too — sources are reached by
+// the button beside 添加组件, which opens their modal.
 function shellPackages() {
   return `<section id="packages-page">
     <div class="page-head"><div><h1>${icon("box", 20)} ${esc(tcT("tcPackagesTitle"))}</h1><p class="hint">${esc(tcT("tcPackagesIntro"))}</p></div><div class="ph-actions"><button class="btn ghost sm" data-act="refresh-view">${icon("refresh", 15)} ${esc(tcT("refresh"))}</button></div></div>
     <div id="packages-error" role="status"></div>
     <div id="packages-access"></div>
-    <section class="card"><div class="settings-card-head"><h3>${icon("globe", 17)} ${esc(tcT("tcSourcesCard"))}</h3><button type="button" class="btn ghost sm" data-act="apt-sources">${icon("globe", 14)} ${esc(tcT("tcSourcesCard"))}</button></div></section>
     ${shellCatalog()}
   </section>`;
 }
@@ -113,7 +113,7 @@ function packagesLanguageChanged() {
   const next = document.createElement("div"); next.innerHTML = shellPackages();
   // The advanced BOM block keeps its open/closed state across a swap because only the summary
   // element is replaced, never the details wrapper around it.
-  for (const selector of [".page-head", ".settings-card-head", "details.settings-advanced summary"]) {
+  for (const selector of [".page-head", "details.settings-advanced summary"]) {
     const old = root.querySelector(selector), fresh = next.querySelector(selector);
     if (old && fresh) old.replaceWith(fresh);
   }
