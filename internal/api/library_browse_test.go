@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -166,5 +167,83 @@ func TestLibraryBrowseRoutesAndManagementBoundary(t *testing.T) {
 	status, body := doJSON(t, "GET", base+"/library/select?category=tracks", nil)
 	if status != 200 || mustJSON(t, body)["total"].(float64) != 0 {
 		t.Fatalf("select: %d %s", status, body)
+	}
+}
+
+func TestMountScanOverrideAPIContract(t *testing.T) {
+	base := setup(t, "dev")
+	status, body := doJSON(t, "POST", base+"/mounts", map[string]any{"kind": "local", "path": t.TempDir(), "auto_scan": 1, "scan_interval_min": 15})
+	if status != http.StatusCreated {
+		t.Fatalf("add source with a schedule: %d %s", status, body)
+	}
+	created := mustJSON(t, body)
+	id := created["id"].(string)
+	if created["auto_scan"] != float64(1) || created["scan_interval_min"] != float64(15) {
+		t.Fatalf("schedule not stored on add: %s", body)
+	}
+	// Both fields are readable on the detail view and the list, including the
+	// follow values, because a missing key is not distinguishable from "off".
+	status, body = doJSON(t, "GET", base+"/mounts/"+id, nil)
+	if status != http.StatusOK {
+		t.Fatalf("get source: %d %s", status, body)
+	}
+	if one := mustJSON(t, body); one["auto_scan"] != float64(1) || one["scan_interval_min"] != float64(15) {
+		t.Fatalf("schedule not returned: %s", body)
+	}
+	status, body = doJSON(t, "GET", base+"/mounts", nil)
+	if status != http.StatusOK {
+		t.Fatalf("list sources: %d %s", status, body)
+	}
+	var listed []any
+	if err := json.Unmarshal(body, &listed); err != nil {
+		t.Fatal(err)
+	}
+	if len(listed) != 1 {
+		t.Fatalf("expected one source: %s", body)
+	}
+	if first := listed[0].(map[string]any); first["auto_scan"] != float64(1) || first["scan_interval_min"] != float64(15) {
+		t.Fatalf("schedule missing from the list: %s", body)
+	}
+	// PATCH keeps the whole-object contract for every other field while leaving an
+	// omitted schedule untouched: renaming the source must not re-enable it.
+	status, body = doJSON(t, "PATCH", base+"/mounts/"+id, map[string]any{"kind": "local", "share": "renamed"})
+	if status != http.StatusOK {
+		t.Fatalf("rename source: %d %s", status, body)
+	}
+	if one := mustJSON(t, body); one["share"] != "renamed" || one["auto_scan"] != float64(1) || one["scan_interval_min"] != float64(15) {
+		t.Fatalf("omitted schedule was reset: %s", body)
+	}
+	// Handing a field back to the global card is an explicit value, not an omission.
+	status, body = doJSON(t, "PATCH", base+"/mounts/"+id, map[string]any{"kind": "local", "auto_scan": -1, "scan_interval_min": 0})
+	if status != http.StatusOK {
+		t.Fatalf("follow the global card: %d %s", status, body)
+	}
+	if one := mustJSON(t, body); one["auto_scan"] != float64(-1) || one["scan_interval_min"] != float64(0) {
+		t.Fatalf("follow not stored: %s", body)
+	}
+	// Rejected values reuse the settings card's dictionary entry, and they must not
+	// be written on the way out.
+	for _, bad := range []map[string]any{
+		{"kind": "local", "auto_scan": 2},
+		{"kind": "local", "auto_scan": -2},
+		{"kind": "local", "scan_interval_min": -1},
+		{"kind": "local", "scan_interval_min": 43201},
+	} {
+		status, body = doJSON(t, "PATCH", base+"/mounts/"+id, bad)
+		one := mustJSON(t, body)
+		if status != http.StatusBadRequest || one["code"] != "bad_request" || one["message_code"] != "errors.settings_autoscan_invalid" {
+			t.Fatalf("rejected %v with %d %s", bad, status, body)
+		}
+	}
+	status, body = doJSON(t, "POST", base+"/mounts", map[string]any{"kind": "local", "path": t.TempDir(), "auto_scan": 7})
+	if status != http.StatusBadRequest || mustJSON(t, body)["message_code"] != "errors.settings_autoscan_invalid" {
+		t.Fatalf("add rejected with %d %s", status, body)
+	}
+	status, body = doJSON(t, "GET", base+"/mounts/"+id, nil)
+	if status != http.StatusOK {
+		t.Fatalf("get after rejections: %d %s", status, body)
+	}
+	if one := mustJSON(t, body); one["auto_scan"] != float64(-1) || one["scan_interval_min"] != float64(0) {
+		t.Fatalf("rejected request changed the stored schedule: %s", body)
 	}
 }

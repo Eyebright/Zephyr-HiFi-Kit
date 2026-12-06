@@ -706,9 +706,78 @@ function paintOvTastes() {
   const rank = d.artists.slice().sort((a, b) => nonnegative(b.listen_ms) - nonnegative(a.listen_ms)).filter(a => nonnegative(a.listen_ms) > 0).slice(0, 5);
   artists.innerHTML = ah + (rank.length ? `<ol class="ov-rank">${rank.map((a, i) => `<li><span class="ov-rank-num mono">${p2(i + 1)}</span><div class="ov-rank-main"><div><span class="truncate">${esc(a.name || appT("m117"))}</span><span class="ov-rank-value">${appH("m118", { value: fmtListen(a.listen_ms), count: nonnegative(a.track_count) })}</span></div><div class="ov-rank-track"><span style="width:${nonnegative(a.listen_ms) / nonnegative(rank[0].listen_ms) * 100}%"></span></div></div></li>`).join("")}</ol>` : empty("music", d.unmeasured_plays ? appT("m119") : appT("m120"), "", true));
 }
+/* Album grids are auto-fill, so their column count follows the container width and a fixed
+   card count leaves holes at the end of the last row. The mounted grid is the only thing that
+   knows the resolved count (its media queries included), so measure it and let it drive the
+   slice length or the request size instead of a constant. */
+const GRID_COLUMNS = {};
+function gridColumnCount(el) {
+  if (!el || typeof window === "undefined" || typeof window.getComputedStyle !== "function") return 0;
+  let tracks = "";
+  try { tracks = window.getComputedStyle(el).gridTemplateColumns || ""; } catch (e) { return 0; }
+  if (!tracks || tracks === "none") return 0;
+  const cols = tracks.trim().split(/\s+/).filter(w => parseFloat(w) > 0).length;
+  return cols > 0 ? cols : 0;
+}
+// Remember the last count per grid so a request issued before its grid is mounted (the first
+// expand, an album hop) still uses the width the page had when it was last on screen.
+function gridColumns(key, el) {
+  const cols = gridColumnCount(el);
+  if (cols) GRID_COLUMNS[key] = cols;
+  return GRID_COLUMNS[key] || 0;
+}
+// Fill whole rows, but never hide cards the library has: when the data runs short the last row
+// simply stays short.
+function gridAlignedCount(total, columns, base) {
+  if (!(total > 0)) return 0;
+  if (total <= base) return total;
+  if (!(columns > 1)) return base;
+  const want = Math.ceil(base / columns) * columns;
+  return want <= total ? want : total;
+}
+// A page size has no total to stop at, so round the base up to the next whole row and keep
+// inside the 1..200 range the browse and related endpoints accept.
+function gridPageSize(base, columns, max) {
+  const size = Number(base) > 0 ? Math.round(Number(base)) : 0;
+  const cap = Number(max) > 0 ? Math.round(Number(max)) : 200;
+  if (size <= 0) return 0;
+  if (!(columns > 1)) return Math.min(size, cap);
+  let want = Math.ceil(size / columns) * columns;
+  if (want > cap) want = Math.floor(cap / columns) * columns;
+  return want > 0 ? Math.min(want, cap) : Math.min(size, cap);
+}
+// Collapsed the row scrolls, so it shows a preview; expanded it becomes a grid whose last row
+// has to be complete. limit is that expanded cap.
+function ovAlbumGrid(el, head, chips, note, list, card, expanded, limit) {
+  const base = expanded ? limit : OVERVIEW_ALBUM_PREVIEW;
+  const mount = count => {
+    el.innerHTML = head + chips + note +
+      `<div class="ov-album-row ${expanded ? "expanded" : ""}">${list.slice(0, count).map(card).join("")}</div>`;
+  };
+  const first = gridAlignedCount(list.length, expanded ? gridColumns("ov-albums", el.querySelector(".ov-album-row")) : 0, base);
+  mount(first);
+  if (!expanded || list.length <= first) return;
+  const want = gridAlignedCount(list.length, gridColumns("ov-albums", el.querySelector(".ov-album-row")), base);
+  if (want !== first) mount(want);
+}
+// Column counts change with the window, so every grid on screen is re-aligned once the resize
+// settles. The overview repaints here; the library grids answer in lbGridResized.
+function gridResized() {
+  Object.keys(GRID_COLUMNS).forEach(key => { delete GRID_COLUMNS[key]; });
+  if (S.view === "overview" && $("#ov-recent")) paintOvRecent();
+  if (typeof lbGridResized === "function") lbGridResized();
+  if (typeof albumRelatedResized === "function") albumRelatedResized();
+}
+if (typeof window !== "undefined" && window.addEventListener) {
+  let gridResizeTimer = 0;
+  window.addEventListener("resize", () => {
+    clearTimeout(gridResizeTimer);
+    gridResizeTimer = setTimeout(gridResized, 200);
+  });
+}
 function ovAlbumHead(title, kind, more, count) {
   return secHead(icon(kind === "recent" ? "clock" : "disc", 17) + " " + esc(title),
-    `${count > 8 ? `<button class="btn xs ghost" data-act="ov-more" data-kind="${kind}" aria-expanded="${more}">${more ? appH("m121") : appH("m122")}</button>` : ""}`);
+    `${count > OVERVIEW_ALBUM_PREVIEW ? `<button class="btn xs ghost" data-act="ov-more" data-kind="${kind}" aria-expanded="${more}">${more ? appH("m121") : appH("m122")}</button>` : ""}`);
 }
 function ovAlbumCard(g, info = {}) {
   const historical = info.history === true, missing = !g;
@@ -762,15 +831,15 @@ function paintOvRecent() {
     const head = ovAlbumHead(appT("m137"), "added", OV.addedMore, addedList.length);
     if (!OV.loaded || OV.tracksError) { el.innerHTML = head + chips + empty(OV.tracksError ? "alert" : "disc", OV.tracksError ? appT("m138") : appT("m139"), OV.tracksError ? ovRetry("ov-library-retry") : "", true); return; }
     const note = addedUnknown ? `<p class="ov-note">${appH("m140", { count: addedUnknown })}</p>` : "";
-    const shown = addedList.slice(0, OV.addedMore ? NEW_ALBUM_LIMIT : 8);
-    el.innerHTML = head + chips + note + (shown.length ? `<div class="ov-album-row ${OV.addedMore ? "expanded" : ""}">${shown.map(a => ovAlbumCard(a.g, { time: a.added })).join("")}</div>` : empty("disc", S.search ? appT("m142") : addedUnknown ? appT("m143") : appT("m144"), `<button class="btn xs ghost" data-act="ov-goto" data-tab="albums">${appH("m145")}</button>`, true));
+    if (!addedList.length) { el.innerHTML = head + chips + note + empty("disc", S.search ? appT("m142") : addedUnknown ? appT("m143") : appT("m144"), `<button class="btn xs ghost" data-act="ov-goto" data-tab="albums">${appH("m145")}</button>`, true); return; }
+    ovAlbumGrid(el, head, chips, note, addedList, a => ovAlbumCard(a.g, { time: a.added }), OV.addedMore, NEW_ALBUM_LIMIT);
     return;
   }
   const head = ovAlbumHead(appT("recentListened"), "recent", OV.recentMore, items.length);
   if (!OV.data) { el.innerHTML = head + chips + ovStatEmpty(); return; }
   const note = OV.tracksError ? `<p class="ov-note">${appH("m133")} ${ovRetry("ov-library-retry")}</p>` : "";
-  const shown = items.slice(0, OV.recentMore ? 45 : 8);
-  el.innerHTML = head + chips + note + (shown.length ? `<div class="ov-album-row ${OV.recentMore ? "expanded" : ""}">${shown.map(it => ovAlbumCard(groups.get(albumKey(it.a)), Object.assign({}, it.a, { history: true, time: it.a.last_played_at }))).join("")}</div>` : empty("disc", S.search ? appT("m135") : appT("m136"), "", true));
+  if (!items.length) { el.innerHTML = head + chips + note + empty("disc", S.search ? appT("m135") : appT("m136"), "", true); return; }
+  ovAlbumGrid(el, head, chips, note, items, it => ovAlbumCard(groups.get(albumKey(it.a)), Object.assign({}, it.a, { history: true, time: it.a.last_played_at })), OV.recentMore, RECENT_ALBUM_LIMIT);
 }
 function paintOvPlaylists() {
   const el = $("#ov-playlists"); if (!el) return;
@@ -1125,6 +1194,10 @@ function sysDetail() {
 const ALBUM_GROUPS_CACHE = new WeakMap();
 const ALBUM_ADDED_CACHE = new WeakMap();
 const NEW_ALBUM_LIMIT = 45;
+// The listening summary hands back 50 albums, so both expanded rows share that ceiling.
+const RECENT_ALBUM_LIMIT = 45;
+// Collapsed each block is a scrolling preview row, not a grid, so it keeps a fixed length.
+const OVERVIEW_ALBUM_PREVIEW = 8;
 function albumGroups() {
   const cached = ALBUM_GROUPS_CACHE.get(S.tracks);
   if (cached) return cached;
@@ -3743,6 +3816,9 @@ async function trackEnqueueGo(next = false) {
   }
 }
 /* ---- album detail ---- */
+const ALBUM_RELATED_LIMIT = 6;
+// The last requested card count, so a resize only refetches when it changes the whole rows.
+const ALB_RELATED = { artist: "", album: "", limit: 0, seq: 0 };
 function albumRelatedCards(list) {
   return `<div class="album-related-grid">` + list.map(a => {
     const cover = a.cover_hash
@@ -3756,18 +3832,39 @@ function albumRelatedCards(list) {
     </button>`;
   }).join("") + `</div>`;
 }
-function loadAlbumRelated(artist, album) {
+function loadAlbumRelated(artist, album, retried) {
   const el = $("#album-related");
   if (!el) return;
+  // Read the mounted grid before hiding it: a hidden grid reports its specified track list rather
+  // than resolved columns, which would make every measurement here disagree with the last one.
+  const mounted = el.querySelector(".album-related-grid");
   el.hidden = true;
   if (!artist || !album) return;
-  api("GET", "/library/related?artist=" + encodeURIComponent(artist) + "&album=" + encodeURIComponent(album) + "&limit=6").then(r => {
-    if (!document.body.contains(el)) return;
+  // Related albums are a grid too: ask for whole rows, using the columns the mounted grid
+  // last reported until this one can be measured.
+  const limit = gridPageSize(ALBUM_RELATED_LIMIT, gridColumns("album-related", mounted));
+  const seq = ++ALB_RELATED.seq;
+  ALB_RELATED.artist = artist; ALB_RELATED.album = album; ALB_RELATED.limit = limit;
+  api("GET", "/library/related?artist=" + encodeURIComponent(artist) + "&album=" + encodeURIComponent(album) + "&limit=" + limit).then(r => {
+    if (seq !== ALB_RELATED.seq || !document.body.contains(el)) return;
     const list = (r && r.items) || [];
     if (!list.length) { el.hidden = true; el.innerHTML = ""; return; }
     el.innerHTML = `<div class="album-related-head">${icon("disc", 14)} ${esc(typeof lbT === "function" ? lbT("relatedAlbums") : "")}</div>` + albumRelatedCards(list);
     el.hidden = false;
-  }).catch(() => { el.hidden = true; });
+    // The grid is on screen now, so the row math may move once. A second correction is refused:
+    // if the count still disagrees the layout is unstable, and retrying would only loop.
+    if (!retried && gridPageSize(ALBUM_RELATED_LIMIT, gridColumns("album-related", el.querySelector(".album-related-grid"))) !== limit) {
+      loadAlbumRelated(artist, album, true);
+    }
+  }).catch(() => { if (seq === ALB_RELATED.seq) el.hidden = true; });
+}
+// A resize changes the grid columns, so the section is refetched only when whole rows now
+// mean a different card count.
+function albumRelatedResized() {
+  const el = $("#album-related");
+  if (!el || el.hidden) return;
+  const columns = gridColumnCount(el.querySelector(".album-related-grid"));
+  if (columns && gridPageSize(ALBUM_RELATED_LIMIT, columns) !== ALB_RELATED.limit) loadAlbumRelated(ALB_RELATED.artist, ALB_RELATED.album);
 }
 function albumPush(key) {
   const g = albumByKey(key); if (!g) { toast(appT("m834"), "warn"); return; }

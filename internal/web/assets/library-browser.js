@@ -4,8 +4,11 @@ const lbT = (key, params) => I18n.t("features." + key, params);
 const LIB_CATEGORIES = [["artists", "artists"], ["albums", "albums"], ["tracks", "tracks"], ["genres", "genres"], ["years", "years"], ["composers", "composers"], ["folders", "libFolders"]].map(([id, key]) => Object.defineProperty([id], 1, { get: () => lbT(key), enumerable: true }));
 const LB = { states: {}, page: null, error: null, busy: false, request: 0, searchTimer: null, sel: new Set(),
   artist: null, artistMode: "", artistAt: 0, artistPage: 1, artistLoading: false, artistError: null,
-  restoreAnchor: null };
+  gridAligning: false, gridAligned: "", restoreAnchor: null };
 const LB_PAGE_SIZES = { artists: 27, albums: 28, tracks: 24 };
+// Only these two tabs lay their cards out in an auto-fill grid; every other category is a
+// single-column list where a page cannot leave holes.
+const LB_GRIDS = { albums: "#lb-body .lb-albums", artists: "#lb-body .lb-artist-grid" };
 const LB_SORTS = {
   albums: [["added", "libAdded"], ["name", "libName"], ["artist", "libArtist"], ["year", "years"], ["plays", "libPlays"], ["random", "libRandom"], ["duration", "libDuration"]],
   tracks: [["name", "libName"], ["artist", "libArtist"], ["year", "years"], ["added", "libAdded"], ["plays", "libPlays"], ["random", "libRandom"], ["duration", "libDuration"]],
@@ -26,7 +29,42 @@ function lbSeed() {
   return raw.replace(/[^0-9a-zA-Z_-]/g, "").slice(0, 20);
 }
 const LB_RELATED = { drillKey: "", drillGroups: null, drillSeq: 0 };
-function lbPageSize(category) { return LB_PAGE_SIZES[category] || 24; }
+// Grid tabs fill whole rows, so their page size follows the columns the mounted grid resolves
+// to; list tabs keep the fixed size.
+function lbPageSize(category) {
+  const base = LB_PAGE_SIZES[category] || 24;
+  return LB_GRIDS[category] ? gridPageSize(base, gridColumns(category, $(LB_GRIDS[category]))) : base;
+}
+/* A page is requested before its grid exists, so the count can be one row short or long. Once
+   the grid is mounted its columns are known: rebuild the page once at that size. The flag keeps
+   a window that is being dragged from firing a request per measured value. */
+function lbAlignGrid(usedSize, rebuild) {
+  const q = lbFrame().query, selector = LB_GRIDS[q.category];
+  if (!selector || LB.gridAligning) return;
+  // Without a real measurement (first paint, a DOM that hides computed styles) the base size
+  // stays, so nothing is refetched on a guess.
+  const columns = gridColumnCount($(selector));
+  const size = gridPageSize(LB_PAGE_SIZES[q.category] || 24, columns);
+  if (!columns || size === usedSize) return;
+  // One rebuild per page and size: when the measurement still disagrees afterwards the layout is
+  // unstable, and asking again would ping-pong requests against the server.
+  const stamp = q.category + ":" + (q.offset || 0) + ":" + size;
+  if (LB.gridAligned === stamp) return;
+  LB.gridAligned = stamp;
+  LB.gridAligning = true;
+  Promise.resolve(rebuild(size)).finally(() => { LB.gridAligning = false; });
+}
+// Resize entry from app.js: the artists index re-slices locally, the album wall keeps its
+// offset (the same albums stay in view) and only the page size changes.
+function lbGridResized() {
+  const q = lbFrame().query, selector = LB_GRIDS[q.category];
+  if (!selector) return;
+  const grid = $(selector);
+  if (!grid) return;
+  if (q.category === "artists") return paintArtistIndex();
+  const size = gridPageSize(LB_PAGE_SIZES.albums, gridColumnCount(grid));
+  if (size && size !== q.page_size) refreshLibraryBrowser();
+}
 const LB_ARTIST_TTL = 5 * 60 * 1000;
 function lbState() {
   const category = S.libTab || "albums";
@@ -208,6 +246,7 @@ function paintLibraryBrowserItems() {
   if (albumDrill && q.artist && q.album) paintDrillRelatedSlots(q.artist, q.album);
   $("#lb-pages").innerHTML = lbServerPager(p);
   lbRestoreAnchor();
+  lbAlignGrid(q.page_size, () => refreshLibraryBrowser());
 }
 function paintArtistIndex() {
   const body = $("#lb-body"); if (!body) return;
@@ -222,6 +261,7 @@ function paintArtistIndex() {
   $("#lb-total").textContent = lbT("libArtistTotal", { count: I18n.number(LB.artist.total), matched: I18n.number(items.length) });
   body.innerHTML = slice.length ? `<div class="lb-artist-grid">${slice.map(lbArtistTile).join("")}</div>` : empty("music", lbT("libNoArtists"), "", true);
   $("#lb-pages").innerHTML = lbArtistPager(LB.artistPage, pages, items.length, size);
+  lbAlignGrid(size, () => paintArtistIndex());
 }
 
 function lbServerPager(p) {
