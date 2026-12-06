@@ -3447,22 +3447,161 @@ function paintAudit() {
   chips.innerHTML = auditChipsHTML();
   tbl.innerHTML = auditTableHTML();
 }
+/* ---- the drawer's own reading of the same log ----
+   The table above stores what the middleware saw: an HTTP verb and a request path.
+   The drawer is the entry an operator actually opens, so it answers what was done,
+   to which device, and how much machine chatter was folded out of the window. */
+const AUD = { rows: [], total: 0, telemetry: 0, filter: "all", loading: false, done: false };
+const AUD_PAGE = 200;
+const AUD_GROUPS = {
+  play: "auditGroupPlay", queue: "auditGroupQueue", device: "auditGroupDevice",
+  library: "auditGroupLibrary", deploy: "auditGroupDeploy", terminal: "auditGroupTerminal",
+  access: "auditGroupAccess", settings: "auditGroupSettings", auth: "auditGroupAuth", other: "auditGroupOther"
+};
+// First match wins, so the specific paths sit above the general ones: without this,
+// a queue skip and a BOM build are both just "POST".
+const AUD_OPS = [
+  [/\/queue\/(next|prev)$/, "queue", "auditOpQueueSkip"],
+  [/\/queue\/jump$/, "queue", "auditOpQueueJump"],
+  [/\/queue\/(enqueue|batch)$/, "queue", "auditOpQueueAdd"],
+  [/\/queue\/mode$/, "queue", "auditOpQueueSet"],
+  [/\/queue$/, "queue", "auditOpQueueSet"],
+  [/\/play$/, "play", "auditOpPlay"],
+  [/\/(pause|resume|stop|seek)$/, "play", "auditOpPlayControl"],
+  [/\/volume$/, "play", "auditOpVolume"],
+  [/\/sleep$/, "play", "auditOpSleep"],
+  [/\/handoff$/, "play", "auditOpHandoff"],
+  [/\/devices?\/[^/]+\/(activate)$/, "device", "auditOpDeviceActivate"],
+  [/\/devices?\/[^/]+\/(dsp|dsd)$/, "device", "auditOpDeviceSound"],
+  [/\/devices?\//, "device", "auditGroupDevice"],
+  [/\/device$/, "device", "auditOpDeviceSwitch"],
+  [/\/server-endpoint$/, "device", "auditOpEndpoint"],
+  [/\/apt-sources\/apply$/, "terminal", "auditOpPackage"],
+  [/\/play\/pair/, "access", "auditOpPair"],
+  [/\/play\/grants/, "access", "auditOpGrant"],
+  [/\/upgrade$/, "deploy", "auditOpUpgrade"],
+  [/\/(boms|apps|apt-apps|apt-sources|repo)\b/, "deploy", "auditOpPackage"],
+  [/\/(rollouts|jobs|update)\b/, "deploy", "auditOpRollout"],
+  [/\/(mounts|library|tracks|playlists|favorites|covers)\b/, "library", "auditGroupLibrary"],
+  [/\/(keys|license)\b/, "settings", "auditOpKeys"],
+  [/\/alerts\b/, "settings", "auditOpAlerts"],
+  [/\/settings\b/, "settings", "auditGroupSettings"],
+  [/\/ssh\b/, "terminal", "auditOpSSH"],
+  [/\/commands\/[^/]+\/result$/, "terminal", "auditOpCommandResult"],
+  [/\/(discovery|commands)\b/, "terminal", "auditOpNode"],
+  [/\/nodes\/token\b/, "terminal", "auditOpToken"],
+  [/\/(authorize|revoke|restore)$/, "terminal", "auditOpNode"],
+  [/\/nodes\b/, "terminal", "auditOpNode"]
+];
+const AUD_ACTS = { node_auth: ["auth", "auditGroupAuth"], agent_claim: ["terminal", "auditOpNode"], reset: ["settings", "auditOpReset"] };
+function auditPath(r) {
+  const m = String(r && r.detail || "").match(/(\/api\/v\d+\/[^\s]+)/);
+  return m ? m[1].replace(/^\/api\/v\d+/, "") : String(r && r.target || "");
+}
+function auditIsTelemetry(r) {
+  const p = auditPath(r);
+  return /\/(heartbeat|snapshot)$/.test(p) || /^(heartbeat|snapshot)$/.test(String(r && r.action));
+}
+// Rows the drawer folds by default. The server already drops heartbeats and snapshots
+// out of an operations page; what is left here is a terminal retrying with a stale
+// secret, which repeats thousands of times without being an operation either.
+function auditFolded(r) { return AUD.filter !== "telemetry" && (auditIsTelemetry(r) || String(r && r.action) === "node_auth"); }
+function auditKind(r) {
+  const named = AUD_ACTS[String(r && r.action)];
+  if (named) return named;
+  if (auditIsTelemetry(r)) return ["other", "auditTelemetry"];
+  const p = auditPath(r);
+  for (const [re, g, key] of AUD_OPS) if (re.test(p)) return [g, key];
+  return ["other", "auditGroupOther"];
+}
+function auditObject(r) {
+  const t = String(r && r.target || "");
+  const n = t ? S.nodes.find(x => x.node_id === t) : null;
+  if (n) return n.alias || shortId(t);
+  if (/^n-/.test(t) || t === "local") return t === "local" ? appT("auditLocalNode") : shortId(t);
+  const segs = (t.startsWith("/") ? t : auditPath(r)).split("/").filter(Boolean);
+  return segs.length ? segs[segs.length - 1] : "—";
+}
+function auditDrawerChipsHTML() {
+  const counts = {};
+  let visible = 0;
+  AUD.rows.forEach(r => { if (auditFolded(r)) return; const g = auditKind(r)[0]; counts[g] = (counts[g] || 0) + 1; visible++; });
+  const keys = Object.keys(counts).sort((a, b) => counts[b] - counts[a]);
+  const chip = (f, label, n) => `<button class="chip ${AUD.filter === f ? "active" : ""}" data-act="audit-filter" data-f="${esc(f)}">${label}${n === undefined ? "" : ` <span class="cnt">${appN(n)}</span>`}</button>`;
+  return chip("all", appH("m738"), visible) +
+    keys.map(g => chip(g, appH(AUD_GROUPS[g]), counts[g])).join("") +
+    chip("telemetry", appH("auditTelemetry"), AUD.telemetry);
+}
+function auditDrawerRow(r) {
+  const [g, key] = auditKind(r);
+  const tone = g === "auth" ? "warn" : /delete|remove|revoke|ban|rollback/.test(String(r.action || "") + auditPath(r)) ? "err"
+    : g === "deploy" || g === "settings" || g === "access" ? "violet" : "info";
+  const raw = `<details class="a-meta"><summary>${appH("auditRaw")}</summary><div>${esc(r.detail || r.action || "")}</div><div class="mono">${esc(r.actor || "—")}${r.ip ? ` · ${esc(r.ip)}` : ""}</div></details>`;
+  return `<tr>
+      <td class="sub nowrap">${fmtTime(r.at)}</td>
+      <td>${badge(appT(key), tone)}</td>
+      <td><span class="audit-target">${esc(auditObject(r))}</span>${raw}</td>
+      <td>${resultBadge(r.result)}</td>
+      <td class="cell-mono sub">${r.duration_ms != null ? r.duration_ms + " ms" : "—"}</td>
+    </tr>`;
+}
+function auditDrawerTableHTML() {
+  let list = AUD.rows.filter(r => !auditFolded(r));
+  if (AUD.filter !== "all" && AUD.filter !== "telemetry") list = list.filter(r => auditKind(r)[0] === AUD.filter);
+  if (AUD.filter === "telemetry") list = AUD.rows.filter(auditIsTelemetry);
+  if (S.search.trim()) list = list.filter(r => hit(r.actor, r.action, r.target, r.detail, r.ip, r.result, appT(auditKind(r)[1]), auditObject(r)));
+  list.sort((a, b) => ts(b.at) - ts(a.at));
+  let h = "";
+  if (AUD.filter === "telemetry") h += `<div class="banner info">${icon("info", 15)}<span>${appH("auditTelemetryNote")}</span></div>`;
+  else {
+    const kept = AUD.rows.filter(r => !auditFolded(r)).length;
+    h += `<div class="banner info">${icon("audit", 15)}<span>${appT("auditFolded", { count: AUD.telemetry + AUD.rows.length - kept })}</span><button class="btn ghost sm" data-act="audit-filter" data-f="telemetry">${appH("auditShowTelemetry")}</button></div>`;
+  }
+  if (!list.length) { h += empty("audit", AUD.rows.length ? appT("m739") : appT("m740"), "", true); return h; }
+  h += `<div class="tbl-wrap audit-tbl"><table class="tbl"><thead><tr><th>${appH("m741")}</th><th>${appH("auditColAction")}</th><th>${appH("auditColObject")}</th><th>${appH("m299")}</th><th>${appH("m300")}</th></tr></thead><tbody>` +
+    list.map(auditDrawerRow).join("") + `</tbody></table></div>`;
+  if (AUD.loading) h += `<div class="f-hint">${appH("auditLoading")}</div>`;
+  else if (!AUD.done) h += `<div class="chips mt12"><button class="btn ghost sm" data-act="audit-more">${icon("arrowDown", 14)} ${appH("auditMore")}</button><span class="sub">${esc(appT("auditShownOf", { shown: AUD.rows.length, total: AUD.total }))}</span></div>`;
+  return h;
+}
+function auditScope() { return AUD.filter === "telemetry" ? "telemetry" : "ops"; }
+async function auditLoad(more) {
+  if (AUD.loading) return;
+  AUD.loading = true;
+  paintAuditDrawer();
+  const offset = more ? AUD.rows.length : 0;
+  try {
+    const r = await api("GET", `/audit?scope=${auditScope()}&limit=${AUD_PAGE}&offset=${offset}&totals=1`);
+    const rows = r && Array.isArray(r.rows) ? r.rows : [];
+    AUD.rows = more ? AUD.rows.concat(rows) : rows;
+    AUD.total = Number(r && r.total) || AUD.rows.length;
+    AUD.telemetry = Number(r && r.telemetry) || 0;
+    AUD.done = rows.length < AUD_PAGE;
+  } catch (e) {
+    AUD.done = true;
+    toast(e.message, "err");
+  }
+  AUD.loading = false;
+  paintAuditDrawer();
+}
 function paintAuditDrawer() {
   if (!drawerCtx || drawerCtx.kind !== "audit") return;
   const chips = $("#au-d-chips"), tbl = $("#au-d-table");
   if (!chips || !tbl) return;
-  chips.innerHTML = auditChipsHTML();
-  tbl.innerHTML = auditTableHTML();
+  setDrawerTitle(`${icon("audit", 18)} ${appH("m068")}`, appT("auditShownOf", { shown: AUD.rows.length, total: AUD.total }));
+  chips.innerHTML = auditDrawerChipsHTML();
+  tbl.innerHTML = auditDrawerTableHTML();
 }
 async function openAuditDrawer() {
+  AUD.rows = []; AUD.total = 0; AUD.telemetry = 0; AUD.filter = "all"; AUD.done = false; AUD.loading = false;
   openDrawer(`${icon("audit", 18)} ${appH("m068")}`, appT("auditDrawerSub"), `<div class="chips mb12" id="au-d-chips"></div><div id="au-d-table"></div>`,
     `<button class="btn ghost sm" data-act="audit-export" data-fmt="csv">${icon("download", 14)} CSV</button><button class="btn ghost sm" data-act="audit-export" data-fmt="json">${icon("download", 14)} JSON</button>`,
     { ctx: { kind: "audit" }, wide: true });
-  if (S.auditFilter !== "all") S.auditFilter = "all";
-  paintAuditDrawer();
-  try { const rows = await api("GET", "/audit?limit=200"); S.audit = Array.isArray(rows) ? rows : []; }
-  catch (e) { toast(e.message, "err"); }
-  paintAuditDrawer();
+  await auditLoad(false);
+}
+function auditMore() {
+  if (AUD.done || AUD.loading) return;
+  auditLoad(true);
 }
 function auditExport(fmt) {
   download(`/audit/export?format=${fmt === "json" ? "json" : "csv"}`);
@@ -5367,7 +5506,16 @@ Object.assign(ACT, {
   "key-trust": ds => keyTrust(ds.id),
   "key-export": () => keyExport(),
   "audit-export": ds => auditExport(ds.fmt),
-  "audit-filter": ds => { S.auditFilter = ds.f; if (drawerCtx && drawerCtx.kind === "audit") paintAuditDrawer(); else paintAudit(); },
+  "audit-filter": ds => {
+    if (drawerCtx && drawerCtx.kind === "audit") {
+      const wasTelemetry = AUD.filter === "telemetry";
+      AUD.filter = ds.f;
+      // Crossing between operations and telemetry changes which rows the server
+      // selects; narrowing to one group only changes what this page renders.
+      if ((ds.f === "telemetry") !== wasTelemetry) auditLoad(false); else paintAuditDrawer();
+    } else { S.auditFilter = ds.f; paintAudit(); }
+  },
+  "audit-more": () => auditMore(),
   "audit-drawer": () => openAuditDrawer(),
   "alert-scan": () => alertScan(),
   "alert-ack-all": () => alertAckAll(),

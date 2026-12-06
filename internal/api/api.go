@@ -646,11 +646,21 @@ func (r *statusRecorder) Flush() {
 
 func (r *statusRecorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
 
+// auditSkip lists the mutations that report terminal state instead of an
+// operation: a heartbeat every few seconds and a snapshot after every change.
+// Together they were 94% of the audit table, which is what made the log unreadable.
+// Liveness already shows on the terminal page, and an unauthenticated heartbeat
+// still writes its own node_auth row, so nothing but the repetition is lost.
+var auditSkip = map[string]bool{
+	"POST /api/v1/nodes/{id}/heartbeat": true,
+	"POST /api/v1/nodes/{id}/snapshot":  true,
+}
+
 // withAudit records every mutation (non-GET/HEAD). Detail carries only the
 // method and path — never request bodies — so secrets are never logged.
 func (a *API) withAudit(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if a.aud == nil || r.Method == http.MethodGet || r.Method == http.MethodHead {
+		if a.aud == nil || r.Method == http.MethodGet || r.Method == http.MethodHead || auditSkip[r.Pattern] {
 			h(w, r)
 			return
 		}

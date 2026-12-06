@@ -5,11 +5,14 @@ import (
 	"net/http"
 	"strconv"
 	"time"
+
+	"hifihub/server/internal/audit"
 )
 
 func (a *API) listAudit(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
 	limit := 0
-	if v := r.URL.Query().Get("limit"); v != "" {
+	if v := q.Get("limit"); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil || n < 0 {
 			writeErrorCode(w, http.StatusBadRequest, "audit_limit_invalid", "limit 必须是非负整数")
@@ -17,12 +20,35 @@ func (a *API) listAudit(w http.ResponseWriter, r *http.Request) {
 		}
 		limit = n
 	}
-	entries, err := a.aud.List(limit)
+	// scope and offset are read-only narrowing for the console drawer. An
+	// unrecognised value means the whole log rather than a fresh error code.
+	offset := 0
+	if v := q.Get("offset"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			offset = n
+		}
+	}
+	scope := q.Get("scope")
+	if scope != "ops" && scope != "telemetry" && scope != "all" {
+		scope = ""
+	}
+	if q.Get("totals") != "1" {
+		entries, err := a.aud.Page(audit.PageQuery{Limit: limit, Offset: offset, Scope: scope})
+		if err != nil {
+			writeServiceError(w, http.StatusInternalServerError, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, entries.Rows)
+		return
+	}
+	// totals=1 is the paged envelope: the drawer needs to name the telemetry it
+	// folds away instead of silently ending the list short of it.
+	page, err := a.aud.Page(audit.PageQuery{Limit: limit, Offset: offset, Scope: scope, WithTotals: true})
 	if err != nil {
 		writeServiceError(w, http.StatusInternalServerError, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, entries)
+	writeJSON(w, http.StatusOK, page)
 }
 
 func (a *API) exportAudit(w http.ResponseWriter, r *http.Request) {

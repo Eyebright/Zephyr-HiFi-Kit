@@ -205,7 +205,9 @@ func (a *API) logNodeAuth(r *http.Request, nodeID, reason, result string) {
 	if a.aud != nil {
 		if err := a.aud.Write(domain.Audit{
 			Actor: "unauthenticated-node", IP: clientIP(r), Action: "node_auth", Target: nodeID,
-			Result: result, Detail: reason + " " + r.Method + " " + r.Pattern,
+			// r.Pattern repeats the method and leaves {id}/{sub} unresolved, which
+			// read as a doubled verb and a route template instead of a request.
+			Result: result, Detail: reason + " " + r.Method + " " + r.URL.Path,
 		}); err != nil {
 			slog.Warn("node authentication audit failed", "err", err)
 		}
