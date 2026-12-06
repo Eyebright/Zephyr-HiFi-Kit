@@ -744,3 +744,335 @@ test("settings refresh is settings-only for every route including removed ones",
     assert.ok(!routes.some(r => /\/play|\/queue|\/tracks/.test(r)));
   }
 });
+
+/* ---------- adding a WebDAV drive ---------- */
+// The wizard renders into one modal whose body settings.js swaps step by step, so the
+// sandbox registers the modal slots and every field a step reads back: an unregistered
+// field reads as an empty value instead of throwing.
+function davWizard(authenticated = true) {
+  const h = harness();
+  h.open("folders");
+  const stub = extra => Object.assign({
+    innerHTML: "", textContent: "", value: "", checked: false, dataset: {}, style: {},
+    querySelector: () => null, querySelectorAll: () => [], setAttribute() {}, removeAttribute() {}, focus() {}
+  }, extra || {});
+  h.elements.set("#modal-root", stub({ firstElementChild: {} }));
+  for (const slot of [".modal", ".modal-body", ".modal-foot"]) h.elements.set(slot, stub());
+  // openModal writes the whole dialog into #modal-root at once; the sandbox has no parser,
+  // so the two slots setModalBody/setModalFoot repaint later are filled from the same call.
+  h.run(`openModal=(real=>(title,body,foot="",opts={})=>{real(title,body,foot,opts);const b=$(".modal-body"),f=$(".modal-foot");if(b)b.innerHTML=body;if(f)f.innerHTML=foot;})(openModal)`);
+  for (const id of ["dav-err", "dav-url", "dav-path", "dav-user", "dav-pass", "dav-tls", "dav-pin", "dav-name", "dav-encoding"]) h.elements.set("#" + id, stub());
+  // settingsEditMount reaches for the editor card the shell only exposes as a bare node.
+  h.elements.set("#settings-folder-editor", stub({ classList: { add() {}, remove() {} }, scrollIntoView() {} }));
+  h.run(`SETTINGS.session={authenticated:${authenticated}};var notices=[];toast=m=>notices.push(m);refreshSettings=async()=>{}`);
+  h.requests = [];
+  h.serve = result => {
+    h.fetchHandler = (route, opts) => {
+      h.requests.push({ route, method: opts.method, headers: opts.headers, body: JSON.parse(opts.body) });
+      return response(result);
+    };
+  };
+  h.fill = values => { for (const [id, value] of Object.entries(values)) h.elements.get("#" + id).value = value; };
+  h.body = () => h.elements.get(".modal-body").innerHTML;
+  h.foot = () => h.elements.get(".modal-foot").innerHTML;
+  h.footButton = act => (h.foot().match(new RegExp('<button[^>]*data-act="' + act + '"[^>]*>[\\s\\S]*?</button>')) || [""])[0];
+  h.rowButton = (act, path) => (h.body().match(new RegExp('<button[^>]*data-act="' + act + '"[^>]*data-path="' + path + '"[^>]*>[\\s\\S]*?</button>')) || [""])[0];
+  h.error = () => h.elements.get("#dav-err").innerHTML;
+  h.connect = async () => {
+    h.run("ACT['settings-webdav-add']()");
+    h.serve(DAV_LISTING);
+    h.fill({ "dav-url": "https://dav.example.com/dav", "dav-path": "/music", "dav-user": "reader", "dav-pass": "hunter2", "dav-tls": "verify" });
+    await h.run("ACT['settings-dav-test']()");
+  };
+  return h;
+}
+const DAV_LISTING = {
+  // Final contract: path is the listed folder mount-relative ("" = the mounted root),
+  // root is the mounted folder as normalised (no leading slash), range_status is
+  // three-state and entries carry no has_audio flag.
+  ok: true, path: "", parent: "", root: "music", dav: ["1", "2"], range_status: "supported",
+  entries: [
+    { name: "Album A", path: "Album A", is_dir: true, mtime: 1700000000 },
+    { name: "Scans", path: "Scans", is_dir: true, mtime: 1700000000 },
+    { name: "note.txt", path: "note.txt", is_dir: false, size: 2097152, mtime: 1700000000 }
+  ]
+};
+const DAV_FIELDS = { kind: "webdav", base_url: "https://dav.example.com/dav", username: "reader", password: "hunter2", tls_mode: "verify", cert_pin: "" };
+
+// A webdav row used to fall through to the SMB template: it claimed "NAS / SMB" and
+// printed an SMB protocol version the source never had.
+test("a WebDAV source row reads as a drive and keeps remote text escaped", () => {
+  const h = harness(); h.open("folders");
+  h.run(`SETTINGS.mounts=[
+    {id:'dav',kind:'webdav',base_url:'https://dav.example.com/dav',remote_path:'/音乐/Album A',share:'我的网盘',target:'/var/lib/zephyr/webdav/dav',tls_mode:'pin',has_credential:true,status:'mounted'},
+    {id:'gone',kind:'webdav',base_url:'https://old.example.com',remote_path:'/',status:'archived',has_credential:false},
+    {id:'evil',kind:'webdav',base_url:'https://x.example.com',remote_path:'/a<img src=x>',status:'error',detail:'listing failed: <script>bad</script>'}
+  ];SETTINGS.counts.set('dav',12);settingsPaintSources()`);
+  const html = h.elements.get("#settings-sources").innerHTML;
+  assert.match(html, /我的网盘 · dav\.example\.com\/音乐\/Album A/);
+  assert.match(html, /WebDAV 网盘/);
+  assert.match(html, /TLS 校验：钉扎证书指纹 · 凭据已保存/);
+  assert.match(html, /未保存凭据/);
+  assert.match(html, /重新添加同一地址即可复用索引；WebDAV 凭据已移除/);
+  assert.match(html, /\/var\/lib\/zephyr\/webdav\/dav/);
+  assert.doesNotMatch(html, /NAS \/ SMB/);
+  assert.doesNotMatch(html, /SMB 3\.\d · (可写|只读)/);
+  assert.match(html, /x\.example\.com\/a&lt;img src=x&gt;/);
+  assert.doesNotMatch(html, /<img src=x>|<script>bad<\/script>/);
+  for (const button of html.matchAll(/<button[^>]*>/g)) assert.match(button[0], / disabled/);
+  h.run("I18n.setPreference('en');SETTINGS.mounts=[{id:'dav',kind:'webdav',base_url:'https://dav.example.com/dav',remote_path:'/music/AlbumA',share:'Drive',target:'/var/lib/zephyr/webdav/dav',tls_mode:'pin',has_credential:true,status:'mounted'},{id:'gone',kind:'webdav',base_url:'https://old.example.com',remote_path:'/music',tls_mode:'insecure',has_credential:false,status:'archived'}];SETTINGS.counts.clear();settingsPaintSources()");
+  const english = h.elements.get("#settings-sources").innerHTML;
+  assert.match(english, /WebDAV drive/);
+  assert.match(english, /TLS verification: Pin certificate fingerprint · Credential stored/);
+  assert.match(english, /TLS verification: Do not verify certificates \(dangerous\) · No credential stored/);
+  assert.match(english, /Drive · dav\.example\.com\/music\/AlbumA/);
+  assert.match(english, /Re-add the same address to reuse its index/);
+  assert.doesNotMatch(english, /[\u3400-\u9fff]/, "the whole row is in the catalog");
+});
+
+test("the WebDAV entry point is admin-only and cannot reach the server while locked", async () => {
+  const h = davWizard(false);
+  const shell = h.run("shellSettings()");
+  const button = (shell.match(/<button[^>]*data-act="settings-webdav-add"[^>]*>[\s\S]*?<\/button>/) || [""])[0];
+  assert.match(button, /添加 WebDAV 网盘/);
+  assert.match(button, /data-settings-admin/);
+  assert.match(button, / disabled/);
+  await h.run("ACT['settings-webdav-add']()");
+  assert.deepEqual(h.calls, [], "a locked click must not contact any endpoint");
+  assert.equal(h.elements.get(".modal-body").innerHTML, "", "the wizard does not open while locked");
+  assert.equal(h.run("SETTINGS_DAV.seq"), 0);
+  assert.match(h.run("notices.join('|')"), /请先在设置页解锁管理员/);
+});
+
+test("the connect step keeps the credential out of the address and gates the next step on a successful test", async () => {
+  const h = davWizard();
+  h.run("ACT['settings-webdav-add']()");
+  assert.equal(h.run("SETTINGS_DAV.seq"), 1);
+  const body = h.body();
+  assert.match(body, /id="dav-url" class="inp mono"/);
+  assert.match(body, /id="dav-path" class="inp mono"/);
+  assert.match(body, /id="dav-user" class="inp mono"/);
+  assert.match(body, /id="dav-pass" class="inp mono" type="password" maxlength="512" autocomplete="new-password"/);
+  assert.match(body, /<select id="dav-tls"/);
+  assert.match(body, /id="dav-pin"/);
+  assert.match(h.footButton("settings-dav-test"), /测试连接/);
+  assert.doesNotMatch(h.footButton("settings-dav-test"), / disabled/);
+  assert.match(h.footButton("settings-dav-next"), / disabled/, "the next step is unreachable until a test succeeded");
+  // An address that hides a credential, or is not an http(s) origin, is refused locally.
+  h.serve(DAV_LISTING);
+  h.fill({ "dav-url": "https://reader:hunter2@dav.example.com/dav", "dav-path": "/music" });
+  await h.run("ACT['settings-dav-test']()");
+  assert.deepEqual(h.requests, []);
+  assert.match(h.error(), /不含账号密码/);
+  assert.equal(h.run("SETTINGS_DAV.tested"), false);
+  h.fill({ "dav-url": "ftp://dav.example.com" });
+  await h.run("ACT['settings-dav-test']()");
+  assert.deepEqual(h.requests, []);
+  // A ../ start is refused too: no probe may escape the mount the operator named.
+  h.fill({ "dav-url": "https://dav.example.com/dav", "dav-path": "/music/../secrets" });
+  await h.run("ACT['settings-dav-test']()");
+  assert.deepEqual(h.requests, []);
+  assert.match(h.error(), /上级目录/);
+  h.fill({ "dav-path": "/music", "dav-user": "reader", "dav-pass": "hunter2", "dav-tls": "pin", "dav-pin": "sha256/AAA" });
+  await h.run("ACT['settings-dav-test']()");
+  assert.deepEqual(h.requests.map(r => [r.route, r.method, r.body]), [
+    ["/api/v1/mounts/remote/test", "POST", { ...DAV_FIELDS, remote_path: "/music", tls_mode: "pin", cert_pin: "sha256/AAA" }]
+  ]);
+  assert.equal(h.requests[0].headers["Content-Type"], "application/json");
+  assert.ok(h.calls.every(c => !c.route.includes("?")), "the credential never travels in a query string");
+  assert.equal(h.run("SETTINGS_DAV.step"), 2);
+  assert.equal(h.run("SETTINGS_DAV.tested"), true);
+  // The test lists the mounted root: dir is mount-relative "/" and the server's normalised
+  // root becomes the join base for saving.
+  assert.equal(h.run("SETTINGS_DAV.dir"), "/");
+  assert.equal(h.run("SETTINGS_DAV.root"), "/music");
+  assert.equal(h.run("SETTINGS_DAV.parent"), "");
+  // Going back shows what the probe learned, including a server without range reads.
+  await h.run("ACT['settings-dav-prev']()");
+  assert.equal(h.run("SETTINGS_DAV.step"), 1);
+  assert.match(h.body(), /连接成功 · DAV 1, 2 · 支持分段读取/);
+  assert.doesNotMatch(h.body(), /banner warn/, "a probed server is not warned about");
+  h.serve({ ...DAV_LISTING, range_status: "unsupported" });
+  await h.run("ACT['settings-dav-test']()");
+  await h.run("ACT['settings-dav-prev']()");
+  assert.match(h.body(), /连接成功 · DAV 1, 2 · 不支持分段读取/);
+  assert.match(h.body(), /不支持分段读取，扫描与播放可能不稳定/);
+  // "unknown" (or an absent probe) says so without steering the operator away from the drive.
+  h.serve({ ok: true, path: "", root: "music", entries: DAV_LISTING.entries });
+  await h.run("ACT['settings-dav-test']()");
+  await h.run("ACT['settings-dav-prev']()");
+  assert.match(h.body(), /连接成功 · DAV — · 分段读取能力未探测/);
+  assert.doesNotMatch(h.body(), /建议改用 SMB/, "an unprobed range must not warn the user away");
+  assert.doesNotMatch(h.body(), /banner warn/);
+  assert.match(h.body(), /未能探测该网盘是否支持分段读取/);
+});
+
+test("the browse step posts only contract keys and lets every folder be picked", async () => {
+  const h = davWizard();
+  await h.connect();
+  const upButton = (h.body().match(/<button[^>]*data-act="settings-dav-up"[^>]*>/) || [""])[0];
+  assert.match(upButton, / disabled/, "an empty parent means the mounted root");
+  assert.match(upButton, /data-settings-blocked="true"/);
+  assert.match(h.body(), /class="mono txt-faint">\/music</, "the header shows the listing joined onto the mount");
+  // The contract has no has_audio flag: every directory row is pickable.
+  assert.match(h.rowButton("settings-dav-pick", "Album A"), /选中此文件夹/);
+  assert.doesNotMatch(h.rowButton("settings-dav-pick", "Album A"), / disabled/);
+  assert.match(h.rowButton("settings-dav-pick", "Scans"), /选中此文件夹/);
+  assert.doesNotMatch(h.rowButton("settings-dav-pick", "Scans"), /data-settings-blocked/);
+  assert.match(h.body(), /note\.txt/);
+  assert.equal(h.rowButton("settings-dav-pick", "note.txt"), "", "a file row offers no folder action");
+  h.requests.length = 0;
+  h.serve({ ok: true, path: "Album A", parent: "", truncated: true, entries: [{ name: "CD 1", path: "Album A/CD 1", is_dir: true, mtime: 1700000000 }] });
+  await h.run("ACT['settings-dav-enter']({path:'Album A'})");
+  assert.deepEqual(h.requests.map(r => [r.route, r.method, r.body]), [[
+    "/api/v1/mounts/remote/browse", "POST", { ...DAV_FIELDS, remote_path: "/music", dir: "/Album A" }
+  ]], "the browse body is the test contract plus dir, nothing else");
+  assert.equal(h.requests[0].headers["Content-Type"], "application/json");
+  assert.equal(Object.keys(h.requests[0].body).sort().join(","), "base_url,cert_pin,dir,kind,password,remote_path,tls_mode,username");
+  assert.match(h.body(), /列表已截断/);
+  assert.match(h.body(), /CD 1/);
+  assert.equal(h.run("SETTINGS_DAV.dir"), "/Album A");
+  assert.equal(h.run("SETTINGS_DAV.selected"), "");
+  assert.match(h.footButton("settings-dav-next"), / disabled/);
+  h.requests.length = 0;
+  await h.run("ACT['settings-dav-enter']({path:'/music/../../etc'})");
+  assert.deepEqual(h.requests, [], "a traversal path from the server is never requested");
+  await h.run("ACT['settings-dav-pick']({path:'Album A/CD 1'})");
+  assert.equal(h.run("SETTINGS_DAV.selected"), "/Album A/CD 1");
+  assert.equal(h.run("SETTINGS_DAV.name"), "CD 1");
+  assert.match(h.body(), /已选择：\/music\/Album A\/CD 1/, "the banner shows the joined server-side path");
+  assert.doesNotMatch(h.footButton("settings-dav-next"), / disabled/);
+  assert.match(h.rowButton("settings-dav-pick", "Album A/CD 1"), /已选中/);
+  await h.run("ACT['settings-dav-pick']({path:'/'})");
+  assert.equal(h.run("SETTINGS_DAV.selected"), "/Album A/CD 1", "the mounted root itself is picked through step 1, not the list");
+  assert.match(h.error(), /请在第 1 步把它填为起始路径/);
+});
+
+test("the review step posts the mount contract and forgets the password when the modal closes", async () => {
+  const h = davWizard();
+  await h.connect();
+  await h.run("ACT['settings-dav-pick']({path:'Album A'})");
+  await h.run("ACT['settings-dav-next']()");
+  assert.equal(h.run("SETTINGS_DAV.step"), 3);
+  assert.match(h.body(), /id="dav-name" class="inp" maxlength="60" value="Album A"/);
+  assert.match(h.body(), /<select id="dav-encoding"/);
+  // The review shows the joined path: the step-1 mount plus the step-2 pick, so the
+  // starting path is never silently dropped from the saved source.
+  assert.match(h.body(), /<span class="lbl">远端目录<\/span><div class="mono">\/music\/Album A<\/div>/);
+  h.fill({ "dav-name": "My drive", "dav-encoding": "gbk" });
+  h.requests.length = 0;
+  h.serve({ id: "m1", kind: "webdav", status: "unmounted", reused: false });
+  await h.run("ACT['settings-dav-save']()");
+  assert.deepEqual(h.requests.map(r => [r.route, r.method]), [["/api/v1/mounts", "POST"]]);
+  assert.deepEqual(Object.keys(h.requests[0].body).sort(), ["auto_scan", "base_url", "cert_pin", "kind", "password", "remote_path", "scan_interval_min", "share", "text_encoding", "tls_mode", "username"]);
+  assert.deepEqual(h.requests[0].body, { ...DAV_FIELDS, remote_path: "/music/Album A", text_encoding: "gbk", share: "My drive", auto_scan: 1, scan_interval_min: 0 });
+  assert.equal(h.elements.get("#modal-root").innerHTML, "", "saving closes the wizard");
+  assert.equal(h.run("SETTINGS_DAV.pass"), "", "closing the wizard drops the password");
+  assert.equal(h.run("SETTINGS.busy.size"), 0);
+  assert.match(h.run("notices.join('|')"), /请先挂载再更新扫描/);
+  // The 201 body carries no password and the painted row renders none: the secret never
+  // comes back out of the server or into the DOM.
+  h.run("SETTINGS.mounts=[{id:'m1',kind:'webdav',base_url:'https://dav.example.com/dav',remote_path:'music/Album A',share:'My drive',tls_mode:'verify',has_credential:true,status:'unmounted'}];settingsPaintSources()");
+  assert.doesNotMatch(h.elements.get("#settings-sources").innerHTML, /hunter2/);
+  // The edit form likewise renders an empty password box for a stored WebDAV row.
+  h.run("settingsEditMount('m1')");
+  const editor = h.elements.get("#settings-folder-editor").innerHTML;
+  assert.match(editor, /id="settings-edit-password" class="inp" type="password"[^>]*>/);
+  assert.doesNotMatch(editor, /id="settings-edit-password"[^>]*value=/);
+  assert.doesNotMatch(editor, /hunter2/);
+
+  const reused = davWizard();
+  await reused.connect();
+  await reused.run("ACT['settings-dav-pick']({path:'Album A'})");
+  await reused.run("ACT['settings-dav-next']()");
+  reused.requests.length = 0;
+  reused.serve({ id: "m1", kind: "webdav", reused: true });
+  await reused.run("ACT['settings-dav-save']()");
+  assert.deepEqual(reused.requests[0].body.remote_path, "/music/Album A");
+  assert.match(reused.run("notices.join('|')"), /已复用现有音乐源与索引/);
+});
+
+test("a refused WebDAV credential is reported in place without leaving the connect step", async () => {
+  const h = davWizard();
+  const detail = "login rejected by dav.example.com";
+  // The API shape is final: {code, message, message_code:"errors.<code>"}; settingsFailure
+  // renders it through I18n.message, so the box shows the catalog sentence, not the raw one.
+  const payload = { code: "remote_auth_failed", message: detail, message_code: "errors.remote_auth_failed" };
+  const message = h.run("I18n.message(" + JSON.stringify(payload) + "," + JSON.stringify(detail) + ")");
+  assert.ok(message.includes("网盘拒绝了账号或密码"), "the localized summary is what the page shows");
+  h.fetchHandler = (route, opts) => {
+    h.requests.push({ route, body: JSON.parse(opts.body) });
+    return Promise.resolve({ ok: false, status: 400, json: async () => payload, text: async () => JSON.stringify(payload) });
+  };
+  h.fill({ "dav-url": "https://dav.example.com/dav", "dav-path": "/music", "dav-user": "reader", "dav-pass": "hunter2" });
+  await h.run("ACT['settings-dav-test']()");
+  assert.equal(h.requests.length, 1);
+  assert.equal(h.run("SETTINGS_DAV.step"), 1);
+  assert.equal(h.run("SETTINGS_DAV.tested"), false);
+  assert.match(h.error(), new RegExp(message.split("\n")[0]));
+  assert.match(h.error(), /原始诊断：/);
+  assert.match(h.error(), new RegExp(detail));
+  assert.match(h.run("notices.join('|')"), new RegExp(detail));
+  assert.match(h.footButton("settings-dav-next"), / disabled/);
+  assert.doesNotMatch(h.footButton("settings-dav-test"), / disabled/, "the test button recovers for a retry");
+  assert.equal(h.run("SETTINGS.busy.size"), 0);
+  // A second contract code surfaces too: an unreachable drive reads as its own localized
+  // summary. It does not end in "_failed", so I18n keeps the raw transport line out.
+  const unreachable = { code: "remote_unreachable", message: "dial tcp: no route to host", message_code: "errors.remote_unreachable" };
+  h.fetchHandler = () => Promise.resolve({ ok: false, status: 502, json: async () => unreachable, text: async () => JSON.stringify(unreachable) });
+  await h.run("ACT['settings-dav-test']()");
+  assert.match(h.error(), /无法连接网盘地址/);
+  assert.doesNotMatch(h.error(), /dial tcp/);
+});
+
+// settings.test.cjs:74 only sees the page shell, so the wizard needs its own English
+// rendering: a leaked source string would otherwise ship simplified Chinese into a modal
+// the operator reaches while unlocked.
+test("the WebDAV wizard renders no leftover simplified Chinese in English", async () => {
+  const h = davWizard();
+  h.run("I18n.setPreference('en')");
+  h.run("ACT['settings-webdav-add']()");
+  const clean = label => {
+    for (const html of [h.elements.get("#modal-root").innerHTML, h.body(), h.foot()]) {
+      assert.doesNotMatch(html, /[\u3400-\u9fff]/, label);
+    }
+  };
+  clean("connect step");
+  assert.match(h.body(), /Drive address \(WebDAV URL\)/);
+  assert.match(h.foot(), /Test connection/);
+  h.serve(DAV_LISTING);
+  h.fill({ "dav-url": "https://dav.example.com/dav", "dav-path": "/music", "dav-user": "reader", "dav-pass": "hunter2", "dav-tls": "insecure" });
+  await h.run("ACT['settings-dav-test']()");
+  clean("browse step");
+  assert.match(h.body(), /Open<\/button>|Select this folder/);
+  await h.run("ACT['settings-dav-pick']({path:'Album A'})");
+  clean("selected row");
+  assert.match(h.body(), /Selected: \/music\/Album A/);
+  await h.run("ACT['settings-dav-next']()");
+  clean("review step");
+  assert.match(h.body(), /Drive address|Remote folder|TLS mode/);
+  assert.match(h.body(), /\/music\/Album A/, "the review step carries the joined path in English too");
+  assert.match(h.foot(), /Save to music sources/);
+  // The three range states render their English copy without leaking source text.
+  h.run("SETTINGS_DAV.step=1");
+  h.run("settingsDavPaint()");
+  assert.match(h.body(), /Connected · DAV 1, 2 · range reads supported/);
+  h.run("SETTINGS_DAV.range='unknown';settingsDavPaint()");
+  assert.match(h.body(), /range support was not probed/);
+  clean("unknown range");
+  // Both failure paths: the local validation copy and the server summary with its
+  // diagnostic line must come out in English too.
+  h.fill({ "dav-url": "ftp://nope" });
+  h.run("SETTINGS_DAV.step=1");
+  await h.run("ACT['settings-dav-test']()");
+  assert.match(h.error(), /starts with http:\/\//);
+  assert.doesNotMatch(h.error(), /[\u3400-\u9fff]/, "validation copy");
+  const detail = "login rejected by dav.example.com";
+  const payload = { code: "remote_auth_failed", message: detail, message_code: "errors.remote_auth_failed" };
+  h.fill({ "dav-url": "https://dav.example.com/dav" });
+  h.fetchHandler = () => Promise.resolve({ ok: false, status: 400, json: async () => payload, text: async () => JSON.stringify(payload) });
+  await h.run("ACT['settings-dav-test']()");
+  assert.match(h.error(), /The WebDAV server rejected the username or password\./);
+  assert.match(h.error(), /Original diagnostic: login rejected by dav\.example\.com/);
+  assert.doesNotMatch(h.error(), /[\u3400-\u9fff]/, "server failure copy");
+});

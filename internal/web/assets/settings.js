@@ -76,7 +76,7 @@ function settingsError(id, message) { const el = $("#" + id); if (el) el.innerHT
 // domId only exists where a script has to reach one specific button again, such as
 // the per-source scan row; every other button is found by its data-act/data-id pair.
 function settingsButton(action, label, opts = {}) {
-  return settingsHTML`<button type="button" class="btn ${opts.className || "ghost sm"}"${opts.domId ? settingsHTML` id="${esc(opts.domId)}"` : ""} data-act="${esc(action)}"${opts.id ? settingsHTML` data-id="${esc(opts.id)}"` : ""}${opts.legacy ? settingsHTML` data-legacy="${esc(opts.legacy)}"` : ""}${opts.kind ? settingsHTML` data-kind="${esc(opts.kind)}"` : ""}${opts.admin ? " data-settings-admin" : ""}${opts.task ? settingsHTML` data-settings-task="${esc(opts.task)}"` : ""}${opts.blocked ? ' data-settings-blocked="true"' : ""}${opts.blocked || (opts.admin && !settingsAdmin()) || SETTINGS.busy.has(opts.task) ? " disabled" : ""}>${opts.icon ? icon(opts.icon, 14) : ""}${esc(settingsT(label))}</button>`;
+  return settingsHTML`<button type="button" class="btn ${opts.className || "ghost sm"}"${opts.domId ? settingsHTML` id="${esc(opts.domId)}"` : ""} data-act="${esc(action)}"${opts.id ? settingsHTML` data-id="${esc(opts.id)}"` : ""}${opts.path ? settingsHTML` data-path="${esc(opts.path)}"` : ""}${opts.legacy ? settingsHTML` data-legacy="${esc(opts.legacy)}"` : ""}${opts.kind ? settingsHTML` data-kind="${esc(opts.kind)}"` : ""}${opts.admin ? " data-settings-admin" : ""}${opts.task ? settingsHTML` data-settings-task="${esc(opts.task)}"` : ""}${opts.blocked ? ' data-settings-blocked="true"' : ""}${opts.blocked || (opts.admin && !settingsAdmin()) || SETTINGS.busy.has(opts.task) ? " disabled" : ""}>${opts.icon ? icon(opts.icon, 14) : ""}${esc(settingsT(label))}</button>`;
 }
 function settingsRequireAdmin() {
   if (settingsAdmin()) return true;
@@ -357,12 +357,44 @@ async function refreshSettings() {
 function settingsFoldersShell() {
   return settingsHTML`<section class="card"><h3>${icon("plus", 16)} 添加音乐源</h3><p>请输入服务端上的绝对目录。</p>
     <form data-settings-form="settings-local-add" class="settings-source-add"><fieldset data-settings-admin data-settings-task="local" ${settingsAdmin() ? "" : "disabled"}><label class="field" for="settings-local-path"><span>服务端绝对目录</span><input id="settings-local-path" class="inp mono" placeholder="例如 /srv/music 或 D:\\Music" required></label>${settingsButton("settings-local-add", "添加本地目录", { icon: "plus", admin: true, task: "local", className: "primary" })}</fieldset></form>
-    <div class="settings-card-foot">${settingsButton("settings-nas-add", "添加 NAS 共享", { icon: "folder", admin: true })}</div><div id="settings-folder-error" role="status" aria-live="polite"></div></section>
+    <div class="settings-card-foot"><span class="btn-row">${settingsButton("settings-nas-add", "添加 NAS 共享", { icon: "folder", admin: true })}${settingsButton("settings-webdav-add", "添加 WebDAV 网盘", { icon: "globe", admin: true })}</span></div><div id="settings-folder-error" role="status" aria-live="polite"></div></section>
     <section class="card"><div class="settings-card-head"><h3>已配置音乐源</h3><span id="settings-source-count" class="settings-small">正在读取…</span></div><div id="settings-sources">${settingsNote("正在读取音乐源…")}</div><div id="settings-count-note"></div><p class="settings-small">同一地址会复用索引；跨服务端请使用音乐 JSON 备份。</p></section>
     <section id="settings-folder-editor" class="card hidden" aria-label="编辑音乐源"></section>`;
 }
-function settingsMountKind(m) { return m.kind === "local" ? "local" : "smb"; }
-function settingsMountLabel(m) { return settingsMountKind(m) === "local" ? m.target : settingsHTML`${m.host}/${m.share}`; }
+// Three source kinds share one card: a server-local folder, an SMB/NAS share and a
+// remote WebDAV drive. Anything that is not explicitly one of the first two stays SMB,
+// because older rows carry no kind column at all.
+function settingsMountKind(m) { return m.kind === "local" ? "local" : m.kind === "webdav" ? "webdav" : "smb"; }
+function settingsDavHost(url) {
+  const raw = String(url || "");
+  try { return new URL(raw).host || raw; } catch (e) { return raw; }
+}
+function settingsMountLabel(m) {
+  const kind = settingsMountKind(m);
+  if (kind === "local") return m.target;
+  if (kind === "webdav") return settingsDavHost(m.base_url) + (settingsDavNormPath(m.remote_path) || "/");
+  return settingsHTML`${m.host}/${m.share}`;
+}
+// A WebDAV source carries an operator-chosen label in the same column SMB uses for the
+// share name, so the card shows both: the label the operator gave it and the remote
+// address the index actually points at.
+function settingsMountTitle(m) {
+  const kind = settingsMountKind(m), label = settingsMountLabel(m);
+  if (kind === "local") return m.share || label;
+  if (kind === "webdav") return m.share ? m.share + " · " + label : label;
+  return label;
+}
+const DAV_TLS_LABELS = { verify: "校验系统证书", pin: "钉扎证书指纹", insecure: "不校验证书（危险）" };
+function settingsDavTls(mode) { return settingsT(DAV_TLS_LABELS[mode] || DAV_TLS_LABELS.verify); }
+// Remote paths are server-controlled text: they only ever travel as a "/"-rooted path, so
+// a listing that tries to walk out of the mounted tree is dropped instead of echoed back.
+function settingsDavNormPath(value) {
+  const raw = String(value ?? "").trim();
+  if (!raw || raw === "." || raw === "/") return "/";
+  const withRoot = raw.startsWith("/") ? raw : "/" + raw;
+  if (withRoot.split("/").includes("..")) return null;
+  return withRoot.length > 1 ? withRoot.replace(/\/+$/, "") : "/";
+}
 async function settingsRefreshFolders(current) {
   const [mounts, browse] = await Promise.allSettled([
     api("GET", "/mounts"), api("GET", "/library/browse?category=folders&page_size=96")
@@ -397,18 +429,19 @@ function settingsPaintSources() {
   const el = $("#settings-sources"); if (!el) return;
   const archivedCount = SETTINGS.mounts.filter(m => m.status === "archived").length;
   const count = $("#settings-source-count"); if (count) count.textContent = settingsT("{configured} 个已配置 · {archived} 个保留索引", { configured: settingsNumber(SETTINGS.mounts.length - archivedCount), archived: settingsNumber(archivedCount) });
-  if (!SETTINGS.mounts.length) { el.innerHTML = settingsNote("还没有音乐源。先添加本地目录或 NAS 共享，然后更新扫描。"); return; }
+  if (!SETTINGS.mounts.length) { el.innerHTML = settingsNote("还没有音乐源。先添加本地目录、NAS 共享或 WebDAV 网盘，然后更新扫描。"); return; }
   el.innerHTML = settingsHTML`<div class="settings-source-list">${SETTINGS.mounts.map(m => {
-    const local = settingsMountKind(m) === "local", mounted = m.status === "mounted", archived = m.status === "archived";
+    const kind = settingsMountKind(m), local = kind === "local", dav = kind === "webdav";
+    const mounted = m.status === "mounted", archived = m.status === "archived";
     const task = "mount:" + m.id, scanning = m.status === "scanning" || SETTINGS.scanWatch === m.id, busy = SETTINGS.busy.has(task) || scanning;
     const options = { id: m.id, admin: true, task, blocked: scanning };
     const status = scanning ? "扫描中" : archived ? "已移除 · 索引保留" : mounted ? local ? "可用" : "已挂载" : m.status === "unmounted" ? local ? "已停用" : "未挂载" : m.status === "error" ? "连接异常" : m.status || "未知";
     const scan = m.scan_result || {};
     const lastScan = Number.isFinite(m.last_scan) && m.last_scan > 0 ? settingsDate(m.last_scan * 1000, { dateStyle: "medium", timeStyle: "medium" }) : settingsT("尚无记录");
-    return settingsHTML`<article class="settings-source"><div class="settings-source-top">${icon(local ? "folder" : "server", 20)}<div class="settings-source-title"><strong>${esc(local ? m.share || settingsMountLabel(m) : settingsMountLabel(m))}</strong><span class="mono">${esc(m.target || "—")}</span></div>${settingsBadge(local ? "本地目录" : "NAS / SMB", local ? "info" : "violet")}</div>
-      <div class="settings-source-meta">${settingsBadge(busy ? "操作进行中" : status, busy ? "info" : mounted ? "ok" : "warn")}<span>${esc(SETTINGS.counts.has(m.id) ? settingsT("{count} 首已索引", { count: settingsNumber(SETTINGS.counts.get(m.id)) }) : settingsT("曲目数 —"))}</span>${local ? "" : settingsHTML`<span>SMB ${esc(m.version || "3.0")} · ${esc(settingsT(m.writable ? "可写" : "只读"))}</span>`}</div>
+    return settingsHTML`<article class="settings-source"><div class="settings-source-top">${icon(local ? "folder" : dav ? "globe" : "server", 20)}<div class="settings-source-title"><strong>${esc(settingsMountTitle(m))}</strong><span class="mono">${esc(m.target || "—")}</span></div>${settingsBadge(local ? "本地目录" : dav ? "WebDAV 网盘" : "NAS / SMB", local ? "info" : dav ? "blue" : "violet")}</div>
+      <div class="settings-source-meta">${settingsBadge(busy ? "操作进行中" : status, busy ? "info" : mounted ? "ok" : "warn")}<span>${esc(SETTINGS.counts.has(m.id) ? settingsT("{count} 首已索引", { count: settingsNumber(SETTINGS.counts.get(m.id)) }) : settingsT("曲目数 —"))}</span>${dav ? settingsHTML`<span>${esc(settingsT("TLS 校验：{mode}", { mode: settingsDavTls(m.tls_mode) }))} · ${esc(settingsT(m.has_credential ? "凭据已保存" : "未保存凭据"))}</span>` : local ? "" : settingsHTML`<span>SMB ${esc(m.version || "3.0")} · ${esc(settingsT(m.writable ? "可写" : "只读"))}</span>`}</div>
       <p class="settings-small">${esc(settingsT("上次成功扫描：{date}", { date: lastScan }))}${esc(m.last_scan > 0 ? settingsT(" · 新增 {added} / 更新 {updated} / 未变 {unchanged} / 缺失 {removed}", { added: settingsNumber(scan.added ?? 0), updated: settingsNumber(scan.updated ?? 0), unchanged: settingsNumber(scan.unchanged ?? 0), removed: settingsNumber(scan.removed ?? 0) }) : settingsT(" · 旧索引仍保留，首次更新会补齐文件指纹"))}</p>
-      ${archived ? settingsHTML`<p class="settings-small">重新添加同一地址或连接即可复用索引；NAS 凭据已移除，需要认证时请先编辑源。</p>` : ""}
+      ${archived ? settingsHTML`<p class="settings-small">${esc(settingsT(dav ? "重新添加同一地址即可复用索引；WebDAV 凭据已移除，需要认证时请先编辑源。" : "重新添加同一地址或连接即可复用索引；NAS 凭据已移除，需要认证时请先编辑源。"))}</p>` : ""}
       ${m.detail ? settingsHTML`<p class="settings-source-detail">${esc(m.detail)}</p>` : ""}
       ${settingsAdmin() ? settingsMountScanRow(m) : ""}
       <div class="settings-source-actions">${settingsButton("settings-mount-action", scanning ? "扫描中…" : "更新扫描", { ...options, icon: "refresh", legacy: "lib-scan", blocked: scanning || !mounted })}
@@ -491,9 +524,14 @@ function settingsScanSync(id) {
 // server: leaving them out means "keep what is stored", which cannot express a change
 // to the interval the row still shows.
 function settingsScanBody(m, read) {
-  const base = settingsMountKind(m) === "local"
+  const kind = settingsMountKind(m);
+  const base = kind === "local"
     ? { kind: "local", path: m.target, share: m.share || "", text_encoding: m.text_encoding || "auto" }
-    : { kind: "smb", host: m.host, share: m.share, username: m.username || "", password: "", domain: m.domain || "", version: m.version || "3.0", text_encoding: m.text_encoding || "auto", writable: !!m.writable };
+    // cert_pin and password go out empty unless the row carried them: the server reads a
+    // blank credential as "keep what is stored", the same rule the password column uses.
+    : kind === "webdav"
+      ? { kind: "webdav", base_url: m.base_url, remote_path: m.remote_path || "/", username: m.username || "", password: "", tls_mode: m.tls_mode || "verify", cert_pin: m.cert_pin || "", text_encoding: m.text_encoding || "auto", share: m.share || "" }
+      : { kind: "smb", host: m.host, share: m.share, username: m.username || "", password: "", domain: m.domain || "", version: m.version || "3.0", text_encoding: m.text_encoding || "auto", writable: !!m.writable };
   const stored = settingsScanStored(m);
   return Object.assign(base, { auto_scan: read.enabled ? 1 : 0, scan_interval_min: read.enabled ? read.minutes : stored.minutes });
 }
@@ -556,26 +594,40 @@ function settingsEditMount(id, languageOnly = false) {
   if (!languageOnly && (!settingsRequireAdmin() || SETTINGS.busy.has("mount:" + id))) return;
   const mount = SETTINGS.mounts.find(m => m.id === id), el = $("#settings-folder-editor");
   if (!mount || !el) return;
-  const local = settingsMountKind(mount) === "local";
+  const kind = settingsMountKind(mount), local = kind === "local", dav = kind === "webdav";
   const field = (name, label, value = "", type = "text") => settingsHTML`<label class="field" for="settings-edit-${name}"><span>${esc(settingsT(label))}</span><input id="settings-edit-${name}" class="inp" type="${type}"${type === "password" ? ' autocomplete="new-password"' : settingsHTML` value="${esc(value)}"`}></label>`;
   const encoding = mount.text_encoding || "auto";
-  const encodingField = settingsHTML`<label class="field" for="settings-edit-encoding"><span>${esc(settingsT("标签/文件名编码"))}</span><select class="inp" id="settings-edit-encoding">${[["auto", "自动（推荐）"], ["utf-8", "UTF-8"], ["gbk", "简体中文（GBK）"], ["big5", "繁体中文（Big5）"], ["shift_jis", "日文（Shift-JIS）"], ["windows-1251", "俄文（Windows-1251）"]].map(([v, label]) => settingsHTML`<option value="${v}"${v === encoding ? " selected" : ""}>${esc(settingsT(label))}</option>`).join("")}</select><div class="f-hint">${esc(settingsT("编码变更后请执行全量重扫以更新已索引的元数据。"))}</div></label>`;
+  const encodingField = settingsHTML`<label class="field" for="settings-edit-encoding"><span>${esc(settingsT("标签/文件名编码"))}</span><select class="inp" id="settings-edit-encoding">${DAV_ENCODINGS.map(([v, label]) => settingsHTML`<option value="${v}"${v === encoding ? " selected" : ""}>${esc(settingsT(label))}</option>`).join("")}</select><div class="f-hint">${esc(settingsT("编码变更后请执行全量重扫以更新已索引的元数据。"))}</div></label>`;
+  const tlsField = settingsHTML`<label class="field" for="settings-edit-tls"><span>${esc(settingsT("TLS 模式"))}</span><select class="inp" id="settings-edit-tls">${DAV_TLS_MODES.map(([v, label]) => settingsHTML`<option value="${v}"${v === (mount.tls_mode || "verify") ? " selected" : ""}>${esc(settingsT(label))}</option>`).join("")}</select><div class="f-hint">${esc(settingsT("自签证书的服务端请改用钉扎指纹；“不校验”会接受任意证书，只在排障时短暂使用。"))}</div></label>`;
+  const identity = local
+    ? field("path", "服务端绝对目录（位置不可修改）", mount.target) + field("label", "音乐源名称", mount.share)
+    : dav
+      ? field("url", "网盘地址（不可修改）", mount.base_url) + field("remote", "远端目录（不可修改）", mount.remote_path) + field("label", "音乐源名称", mount.share) + field("username", "用户名（空为匿名）", mount.username) + field("password", "密码（留空保留）", "", "password") + tlsField + field("pin", "证书指纹（留空保留）", "")
+      : field("host", "主机", mount.host) + field("share", "共享名", mount.share) + field("username", "用户名（空为 guest）", mount.username) + field("password", "密码（留空保留）", "", "password") + field("domain", "域", mount.domain) + settingsHTML`<label class="field" for="settings-edit-version"><span>SMB 版本</span><select class="inp" id="settings-edit-version">${["3.0", "3.1.1", "2.1", "2.0", "1.0"].map(v => settingsHTML`<option${v === (mount.version || "3.0") ? " selected" : ""}>${v}</option>`).join("")}</select></label>`;
   el.classList.remove("hidden");
-  el.innerHTML = settingsHTML`<div class="settings-card-head"><h3>${esc(settingsT("编辑{source}", { source: settingsT(local ? "本地目录" : " NAS 共享") }))}</h3>${settingsButton("settings-mount-edit-cancel", "关闭")}</div><p>更换位置请添加新源并重扫；修改 NAS 凭据前请先卸载。密码留空保留。</p><form data-settings-form="settings-mount-save" data-id="${esc(id)}"><fieldset data-settings-admin data-settings-task="edit:${esc(id)}"><div class="settings-form-grid">${local ? field("path", "服务端绝对目录（位置不可修改）", mount.target) + field("label", "音乐源名称", mount.share) : field("host", "主机", mount.host) + field("share", "共享名", mount.share) + field("username", "用户名（空为 guest）", mount.username) + field("password", "密码（留空保留）", "", "password") + field("domain", "域", mount.domain) + settingsHTML`<label class="field" for="settings-edit-version"><span>SMB 版本</span><select class="inp" id="settings-edit-version">${["3.0", "3.1.1", "2.1", "2.0", "1.0"].map(v => settingsHTML`<option${v === (mount.version || "3.0") ? " selected" : ""}>${v}</option>`).join("")}</select></label>`}${encodingField}</div>${local ? "" : settingsHTML`<label class="settings-checkbox"><input id="settings-edit-writable" type="checkbox" ${mount.writable ? "checked" : ""}>允许写入共享（曲库仅读取；默认只读）</label>`}<div id="settings-edit-error" role="status"></div>${settingsButton("settings-mount-save", "保存音乐源", { id, admin: true, task: "edit:" + id, className: "primary", icon: "check" })}</fieldset></form>`;
-  for (const id of ["settings-edit-path", "settings-edit-host", "settings-edit-share"]) { const input = $("#" + id); if (input) input.readOnly = true; }
+  el.innerHTML = settingsHTML`<div class="settings-card-head"><h3>${esc(settingsT("编辑{source}", { source: settingsT(local ? "本地目录" : dav ? " WebDAV 网盘" : " NAS 共享") }))}</h3>${settingsButton("settings-mount-edit-cancel", "关闭")}</div><p>${dav ? esc(settingsT("更换地址或目录请添加新源并重扫；修改 WebDAV 凭据前请先卸载。密码留空保留。")) : "更换位置请添加新源并重扫；修改 NAS 凭据前请先卸载。密码留空保留。"}</p><form data-settings-form="settings-mount-save" data-id="${esc(id)}"><fieldset data-settings-admin data-settings-task="edit:${esc(id)}"><div class="settings-form-grid">${identity}${encodingField}</div>${local || dav ? "" : settingsHTML`<label class="settings-checkbox"><input id="settings-edit-writable" type="checkbox" ${mount.writable ? "checked" : ""}>允许写入共享（曲库仅读取；默认只读）</label>`}<div id="settings-edit-error" role="status"></div>${settingsButton("settings-mount-save", "保存音乐源", { id, admin: true, task: "edit:" + id, className: "primary", icon: "check" })}</fieldset></form>`;
+  for (const id of ["settings-edit-path", "settings-edit-host", "settings-edit-share", "settings-edit-url", "settings-edit-remote"]) { const input = $("#" + id); if (input) input.readOnly = true; }
   settingsApplyAccess();
   if (!languageOnly) { el.scrollIntoView({ behavior: "smooth", block: "nearest" }); $(local ? "#settings-edit-label" : "#settings-edit-username")?.focus(); }
 }
 async function settingsSaveMount(id) {
   const mount = SETTINGS.mounts.find(m => m.id === id), task = "edit:" + id;
   if (!mount || SETTINGS.busy.has(task) || !settingsRequireAdmin()) return;
-  const local = settingsMountKind(mount) === "local", read = key => $("#settings-edit-" + key)?.value || "";
+  const kind = settingsMountKind(mount), local = kind === "local", dav = kind === "webdav", read = key => $("#settings-edit-" + key)?.value || "";
   const encoding = read("encoding");
-  const body = local ? { kind: "local", path: read("path").trim(), share: read("label").trim(), text_encoding: encoding } : { kind: "smb", host: read("host").trim(), share: read("share").trim(), username: read("username").trim(), password: read("password"), domain: read("domain").trim(), version: read("version"), text_encoding: encoding, writable: !!$("#settings-edit-writable")?.checked };
+  const body = local
+    ? { kind: "local", path: read("path").trim(), share: read("label").trim(), text_encoding: encoding }
+    : dav
+      ? { kind: "webdav", base_url: read("url").trim(), remote_path: read("remote").trim(), share: read("label").trim(), username: read("username").trim(), password: read("password"), tls_mode: read("tls") || "verify", cert_pin: read("pin").trim(), text_encoding: encoding }
+      : { kind: "smb", host: read("host").trim(), share: read("share").trim(), username: read("username").trim(), password: read("password"), domain: read("domain").trim(), version: read("version"), text_encoding: encoding, writable: !!$("#settings-edit-writable")?.checked };
   const password = $("#settings-edit-password"); if (password) password.value = "";
-  if ((local && !settingsAbsolutePath(body.path)) || (!local && (!body.host || !body.share || /[/\\\s]/.test(body.host + body.share)))) {
+  if ((local && !settingsAbsolutePath(body.path)) || (dav && (!settingsDavValidUrl(body.base_url) || !settingsDavNormPath(body.remote_path)))) {
     if (!local) body.password = "";
-    settingsError("settings-edit-error", local ? "请输入服务端绝对目录。" : "请填写主机及单段共享名，不能包含斜杠或空格。"); return;
+    settingsError("settings-edit-error", dav ? "请填写以 http(s):// 开头的网盘地址与远端目录。" : local ? "请输入服务端绝对目录。" : "请填写主机及单段共享名，不能包含斜杠或空格。"); return;
+  }
+  if (!local && !dav && (!body.host || !body.share || /[/\\\s]/.test(body.host + body.share))) {
+    body.password = "";
+    settingsError("settings-edit-error", "请填写主机及单段共享名，不能包含斜杠或空格。"); return;
   }
   SETTINGS.busy.add(task); settingsApplyAccess(); settingsError("settings-edit-error", "");
   try {
@@ -587,6 +639,251 @@ async function settingsSaveMount(id) {
 }
 function settingsCloseEditor() {
   const el = $("#settings-folder-editor"); if (el) { el.innerHTML = ""; el.classList.add("hidden"); }
+}
+
+/* ---------- add a WebDAV drive ---------- */
+// One modal, three steps: connect (probe the server and read its root listing), browse
+// (single-level directories) and save. The modal is opened once and every step swap goes
+// through setModalBody/setModalFoot, so a response that arrives after the operator closed
+// or replaced it is dropped: each request captures SETTINGS_DAV.seq (bumped on open and on
+// close) plus app.js's modalSeq, the same double guard the two-stage import uses.
+// The credential only ever lives in this object and in the POST bodies built from it; the
+// server never returns a password, so nothing can read it back out of a source row.
+const DAV_TLS_MODES = [["verify", "校验系统证书"], ["pin", "钉扎证书指纹"], ["insecure", "不校验证书（危险）"]];
+const DAV_STEPS = ["连接", "浏览目录", "保存为音乐源"];
+const DAV_ENCODINGS = [["auto", "自动（推荐）"], ["utf-8", "UTF-8"], ["gbk", "简体中文（GBK）"], ["big5", "繁体中文（Big5）"], ["shift_jis", "日文（Shift-JIS）"], ["windows-1251", "俄文（Windows-1251）"]];
+const SETTINGS_DAV = {
+  seq: 0, step: 1, url: "", root: "/", user: "", pass: "", tls: "verify", pin: "",
+  tested: false, dav: [], range: "unknown", dir: "/", parent: "", entries: [], truncated: false,
+  selected: "", name: "", encoding: "auto"
+};
+function settingsDavReset() {
+  Object.assign(SETTINGS_DAV, {
+    step: 1, url: "", root: "/", user: "", pass: "", tls: "verify", pin: "", tested: false,
+    dav: [], range: "unknown", dir: "/", parent: "", entries: [], truncated: false, selected: "", name: "", encoding: "auto"
+  });
+}
+function settingsDavValidUrl(url) {
+  const raw = String(url || "").trim();
+  if (!/^https?:\/\/[^\s/?#]+/i.test(raw) || /[\s"']/i.test(raw)) return false;
+  try {
+    const parsed = new URL(raw);
+    return /^https?:$/.test(parsed.protocol) && !!parsed.host && !parsed.username && !parsed.password && !parsed.search && !parsed.hash;
+  } catch (e) { return false; }
+}
+function settingsDavTime(value) {
+  if (value === null || value === undefined || value === "") return "—";
+  const numeric = Number(value);
+  const stamp = Number.isFinite(numeric) ? numeric * 1000 : Date.parse(String(value));
+  return Number.isFinite(stamp) && stamp > 0 ? settingsDate(stamp, { dateStyle: "medium", timeStyle: "short" }) : String(value);
+}
+// The remote server names the folders; those names are untrusted text and every one of
+// them is escaped at the point it enters the markup.
+function settingsDavLeaf(path) { return String(path || "").split("/").filter(Boolean).pop() || ""; }
+// Listing paths from the server are relative to the mounted folder the operator typed in
+// step 1; the mount contract wants a folder relative to the server, so the two halves are
+// joined before saving and the review step shows the joined path, never just the selection.
+function settingsDavJoin(root, sub) {
+  const base = settingsDavNormPath(root), rel = settingsDavNormPath(sub);
+  if (!base || !rel) return null;
+  return settingsDavNormPath((base === "/" ? "" : base) + (rel === "/" ? "" : rel));
+}
+// range_status is three-state: only an explicit "unsupported" earns the warning banner. An
+// "unknown" probe (a folder with no testable file) must not push the operator away from a
+// drive that streams fine.
+function settingsDavRangeLabel(status) { return status === "supported" ? "支持分段读取" : status === "unsupported" ? "不支持分段读取" : "分段读取能力未探测"; }
+function settingsDavBody() {
+  return SETTINGS_DAV.step === 2 ? settingsDavBrowseBody() : SETTINGS_DAV.step === 3 ? settingsDavReviewBody() : settingsDavConnectBody();
+}
+function settingsDavPaint() { setModalBody(settingsDavBody()); setModalFoot(settingsDavFoot()); }
+function settingsDavRequest() {
+  return {
+    kind: "webdav", base_url: SETTINGS_DAV.url, remote_path: SETTINGS_DAV.root,
+    username: SETTINGS_DAV.user, password: SETTINGS_DAV.pass,
+    tls_mode: SETTINGS_DAV.tls || "verify", cert_pin: SETTINGS_DAV.pin || ""
+  };
+}
+function settingsDavSteps() {
+  return `<div class="wz-steps">` + DAV_STEPS.map((label, index) => {
+    const n = index + 1, cls = SETTINGS_DAV.step === n ? "active" : SETTINGS_DAV.step > n ? "done" : "";
+    return `<div class="wz-step ${cls}"><span class="w-dot">${SETTINGS_DAV.step > n ? icon("check", 12) : n}</span><span class="w-lbl">${esc(settingsT(label))}</span></div>` + (n < DAV_STEPS.length ? `<div class="wz-line"></div>` : "");
+  }).join("") + `</div>`;
+}
+function settingsDavConnectBody() {
+  const state = SETTINGS_DAV;
+  return settingsHTML`<div id="dav-err" role="status" aria-live="polite"></div>${settingsDavSteps()}
+    <div class="f-row"><div class="field"><label for="dav-url">${esc(settingsT("网盘地址（WebDAV URL）"))}</label><input id="dav-url" class="inp mono" maxlength="500" autocomplete="off" spellcheck="false" placeholder="https://dav.example.com/dav" value="${esc(state.url)}"><div class="f-hint">${esc(settingsT("整段粘贴服务商给出的地址；账号与密码写在下面，不要塞进地址里。"))}</div></div>
+      <div class="field"><label for="dav-path">${esc(settingsT("起始路径"))}</label><input id="dav-path" class="inp mono" maxlength="500" autocomplete="off" spellcheck="false" placeholder="/music" value="${esc(state.root)}"><div class="f-hint">${esc(settingsT("根目录填 /；部分服务需要子路径，例如 /remote.php/dav/files/账号。"))}</div></div></div>
+    <div class="f-row"><div class="field"><label for="dav-user">${esc(settingsT("用户名（空为匿名）"))}</label><input id="dav-user" class="inp mono" maxlength="200" autocomplete="username" value="${esc(state.user)}"></div>
+      <div class="field"><label for="dav-pass">${esc(settingsT("密码"))}</label><input id="dav-pass" class="inp mono" type="password" maxlength="512" autocomplete="new-password" value="${esc(state.pass)}"><div class="f-hint">${esc(settingsT("密码只留在本次会话的表单里，仅随连接与保存请求发给服务端。"))}</div></div></div>
+    <details class="settings-advanced"><summary>${esc(settingsT("高级：TLS 校验与证书指纹"))}</summary>
+      <div class="field mt8"><label for="dav-tls">${esc(settingsT("TLS 模式"))}</label><select id="dav-tls" class="inp">${DAV_TLS_MODES.map(([value, label]) => settingsHTML`<option value="${value}"${value === state.tls ? " selected" : ""}>${esc(settingsT(label))}</option>`).join("")}</select><div class="f-hint">${esc(settingsT("自签证书的服务端请改用钉扎指纹；“不校验”会接受任意证书，只在排障时短暂使用。"))}</div></div>
+      <div class="field"><label for="dav-pin">${esc(settingsT("证书指纹（SPKI base64）"))}</label><input id="dav-pin" class="inp mono" maxlength="120" autocomplete="off" spellcheck="false" value="${esc(state.pin)}"><div class="f-hint">${esc(settingsT("仅在钉扎证书指纹时填写；服务器换证后需要重新填写。"))}</div></div>
+    </details>${state.tested ? settingsHTML`<div class="banner info mt8">${icon("check", 15)}<span>${esc(settingsT("连接成功 · DAV {classes} · {range}", { classes: state.dav.length ? state.dav.join(", ") : "—", range: settingsT(settingsDavRangeLabel(state.range)) }))}</span></div>` : ""}${state.tested && state.range === "unsupported" ? settingsHTML`<div class="banner warn mt8">${icon("alert", 15)}<span>${esc(settingsT("该服务器不支持分段读取，扫描与播放可能不稳定；建议改用 SMB 或本地目录。"))}</span></div>` : ""}${state.tested && state.range === "unknown" ? settingsHTML`<div class="banner info mt8">${icon("info", 15)}<span>${esc(settingsT("服务端未能探测该网盘是否支持分段读取，这不代表网盘不可用。"))}</span></div>` : ""}`;
+}
+function settingsDavBrowseBody() {
+  const state = SETTINGS_DAV;
+  const rows = state.entries.length ? state.entries.map(entry => {
+    const dir = entry.is_dir === true;
+    // Entry paths arrive mount-relative without a leading slash; everything the wizard
+    // stores is normalised, so the "already selected" comparison runs on normalised text.
+    const chosen = dir && settingsDavNormPath(entry.path) === state.selected;
+    return settingsHTML`<tr><td>${dir ? icon("folder", 15) : icon("music", 15)} ${esc(entry.name || settingsDavLeaf(entry.path) || "—")}</td><td class="mono">${dir ? "" : esc(fmtBytes(entry.size))}</td><td class="mono">${esc(settingsDavTime(entry.mtime))}</td><td class="acts">${dir ? settingsButton("settings-dav-enter", "进入", { icon: "chevR", path: entry.path, admin: true, task: "dav:browse" }) + settingsButton("settings-dav-pick", chosen ? "已选中" : "选中此文件夹", { path: entry.path, admin: true, task: "dav:browse" }) : ""}</td></tr>`;
+  }).join("") : settingsHTML`<tr><td colspan="4">${esc(settingsT("这个目录里没有条目。"))}</td></tr>`;
+  return settingsHTML`<div id="dav-err" role="status" aria-live="polite"></div>${settingsDavSteps()}
+    <div class="settings-card-head"><div><span class="lbl">${esc(settingsT("远端目录"))}</span><div class="mono txt-faint">${esc(settingsDavJoin(state.root, state.dir) || state.dir)}</div></div>
+      <span class="btn-row">${settingsButton("settings-dav-up", "上一级", { icon: "chevL", admin: true, task: "dav:browse", blocked: !state.parent })}${settingsButton("settings-dav-refresh", "刷新", { icon: "refresh", admin: true, task: "dav:browse" })}</span></div>
+    <div class="f-hint">${esc(settingsT("共 {total} 项", { total: settingsNumber(state.entries.length) }))}${state.truncated ? " · " + esc(settingsT("服务器返回的条目过多，列表已截断；请进入更具体的子目录。")) : ""}</div>
+    <div class="tbl-wrap mt8"><table class="tbl"><thead><tr><th>${esc(settingsT("名称"))}</th><th>${esc(settingsT("大小"))}</th><th>${esc(settingsT("修改时间"))}</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>${state.selected ? settingsHTML`<div class="banner info mt8">${icon("folder", 15)}<span>${esc(settingsT("已选择：{path}", { path: settingsDavJoin(state.root, state.selected) || state.selected }))}</span></div>` : ""}`;
+}
+function settingsDavReviewBody() {
+  const state = SETTINGS_DAV;
+  const joined = settingsDavJoin(state.root, state.selected) || state.selected;
+  return settingsHTML`<div id="dav-err" role="status" aria-live="polite"></div>${settingsDavSteps()}
+    <div class="field"><label for="dav-name">${esc(settingsT("音乐源名称"))}</label><input id="dav-name" class="inp" maxlength="60" value="${esc(state.name || settingsDavLeaf(state.selected))}"><div class="f-hint">${esc(settingsT("名称显示在音乐源列表里，之后还可以在编辑源时改。"))}</div></div>
+    <div class="field"><label for="dav-encoding">${esc(settingsT("标签/文件名编码"))}</label><select id="dav-encoding" class="inp">${DAV_ENCODINGS.map(([value, label]) => settingsHTML`<option value="${value}"${value === state.encoding ? " selected" : ""}>${esc(settingsT(label))}</option>`).join("")}</select><div class="f-hint">${esc(settingsT("编码变更后请执行全量重扫以更新已索引的元数据。"))}</div></div>
+    <div class="m-sec"><span class="lbl">${esc(settingsT("网盘地址"))}</span><div class="mono">${esc(state.url)}</div></div>
+    <div class="m-sec"><span class="lbl">${esc(settingsT("远端目录"))}</span><div class="mono">${esc(joined)}</div></div>
+    <div class="m-sec"><span class="lbl">${esc(settingsT("TLS 模式"))}</span><div>${esc(settingsDavTls(state.tls))}</div></div>
+    <div class="banner info">${icon("lock", 15)}<span>${esc(settingsT("保存后服务端不会再返回密码；列表里的凭据状态只表示本机是否存有凭据。"))}</span></div>`;
+}
+function settingsDavFoot() {
+  const state = SETTINGS_DAV, cancel = settingsButton("settings-dav-cancel", "取消", { className: "ghost" }), spacer = `<div class="spacer"></div>`;
+  if (state.step === 1) {
+    return settingsHTML`${cancel}${spacer}${settingsButton("settings-dav-test", SETTINGS.busy.has("dav:test") ? "正在测试连接…" : "测试连接", { admin: true, task: "dav:test" })}${settingsButton("settings-dav-next", "下一步 · 浏览目录", { admin: true, className: "primary", task: "dav:test", blocked: !state.tested })}`;
+  }
+  if (state.step === 2) {
+    return settingsHTML`${settingsButton("settings-dav-prev", "上一步", { className: "ghost" })}${spacer}${settingsButton("settings-dav-next", "下一步 · 确认保存", { admin: true, className: "primary", task: "dav:browse", blocked: !state.selected })}`;
+  }
+  return settingsHTML`${settingsButton("settings-dav-prev", "上一步", { className: "ghost" })}${spacer}${settingsButton("settings-dav-save", SETTINGS.busy.has("dav:save") ? "正在保存…" : "保存到音乐源", { admin: true, className: "primary", icon: "check", task: "dav:save" })}`;
+}
+// Fields are read back into the wizard state before their markup is replaced, so going
+// between steps never loses what the operator typed.
+function settingsDavCollect() {
+  if (SETTINGS_DAV.step === 1) {
+    Object.assign(SETTINGS_DAV, {
+      url: String($("#dav-url")?.value || SETTINGS_DAV.url).trim(),
+      root: String($("#dav-path")?.value || SETTINGS_DAV.root).trim() || "/",
+      user: String($("#dav-user")?.value || "").trim(),
+      pass: String($("#dav-pass")?.value || ""),
+      tls: $("#dav-tls")?.value || SETTINGS_DAV.tls,
+      pin: String($("#dav-pin")?.value || "").trim()
+    });
+  } else if (SETTINGS_DAV.step === 3) {
+    Object.assign(SETTINGS_DAV, {
+      name: String($("#dav-name")?.value || "").trim() || settingsDavLeaf(SETTINGS_DAV.selected),
+      encoding: $("#dav-encoding")?.value || "auto"
+    });
+  }
+}
+function settingsDavOpen() {
+  if (!settingsRequireAdmin()) return;
+  settingsDavReset();
+  SETTINGS_DAV.seq += 1;
+  openModal(settingsHTML`${icon("globe", 18)} 添加 WebDAV 网盘`, settingsDavBody(), settingsDavFoot(), {
+    narrow: true, onClose: () => { SETTINGS_DAV.seq += 1; SETTINGS_DAV.pass = ""; SETTINGS_DAV.tested = false; }
+  });
+}
+function settingsDavStep(next) {
+  if (!settingsRequireAdmin() || next < 1 || next > 3 || next === SETTINGS_DAV.step) return;
+  settingsDavCollect();
+  if (next === 2 && !SETTINGS_DAV.tested) return;
+  if (next === 3 && !SETTINGS_DAV.selected) return;
+  SETTINGS_DAV.step = next;
+  settingsDavPaint();
+}
+async function settingsDavTest() {
+  if (SETTINGS.busy.has("dav:test") || !settingsRequireAdmin()) return;
+  settingsDavCollect();
+  const root = settingsDavNormPath(SETTINGS_DAV.root);
+  if (!settingsDavValidUrl(SETTINGS_DAV.url)) { settingsError("dav-err", "请填写以 http:// 或 https:// 开头、不含账号密码的网盘地址。"); return; }
+  if (!root) { settingsError("dav-err", "起始路径不能包含上级目录（..）。"); return; }
+  SETTINGS_DAV.root = root; SETTINGS_DAV.tested = false;
+  const seq = SETTINGS_DAV.seq, modal = modalSeq;
+  const live = () => seq === SETTINGS_DAV.seq && modal === modalSeq;
+  let result = null, failure = null;
+  SETTINGS.busy.add("dav:test"); setModalFoot(settingsDavFoot());
+  try { result = await api("POST", "/mounts/remote/test", settingsDavRequest()); } catch (e) { failure = e; }
+  SETTINGS.busy.delete("dav:test");
+  if (!live()) return;
+  if (failure) { await settingsFailure(failure, "dav-err"); setModalFoot(settingsDavFoot()); return; }
+  if (!result || result.ok !== true || !Array.isArray(result.entries)) {
+    settingsError("dav-err", "连接测试没有返回目录列表，请检查地址与起始路径后重试。");
+    setModalFoot(settingsDavFoot()); return;
+  }
+  Object.assign(SETTINGS_DAV, {
+    tested: true,
+    range: result.range_status === "supported" || result.range_status === "unsupported" ? result.range_status : "unknown",
+    dav: (Array.isArray(result.dav) ? result.dav : []).map(String),
+    // The answer echoes the normalised mount folder (root) and the listed folder (path,
+    // mount-relative, "" for the mount itself); the wizard tracks the listing in
+    // mount-relative coordinates and joins root back on save.
+    root: settingsDavNormPath(result.root) || SETTINGS_DAV.root,
+    dir: settingsDavNormPath(result.path),
+    parent: "", entries: result.entries, truncated: result.truncated === true, selected: ""
+  });
+  SETTINGS_DAV.step = 2;
+  settingsDavPaint();
+  settingsToast("网盘已连接，请选择要索引的文件夹。", "ok");
+}
+async function settingsDavBrowse(dir) {
+  if (SETTINGS.busy.has("dav:browse") || !settingsRequireAdmin()) return;
+  // The server reports an empty parent at the mounted root: that is the signal that the
+  // wizard cannot go any higher, so an empty request is never turned into "/".
+  if (dir === null || dir === undefined || String(dir).trim() === "") return;
+  const path = settingsDavNormPath(dir);
+  if (!path) return;
+  const seq = SETTINGS_DAV.seq, modal = modalSeq;
+  const live = () => seq === SETTINGS_DAV.seq && modal === modalSeq;
+  let listing = null, failure = null;
+  SETTINGS.busy.add("dav:browse"); settingsDavPaint();
+  try { listing = await api("POST", "/mounts/remote/browse", Object.assign(settingsDavRequest(), { dir: path })); } catch (e) { failure = e; }
+  SETTINGS.busy.delete("dav:browse");
+  if (!live()) return;
+  settingsDavPaint();
+  if (failure) { await settingsFailure(failure, "dav-err"); return; }
+  if (!listing || !Array.isArray(listing.entries)) { settingsError("dav-err", "目录列表读取失败，请重试或换一个子目录。"); return; }
+  const parent = listing.parent === null || listing.parent === undefined || String(listing.parent).trim() === "" ? "" : settingsDavNormPath(listing.parent);
+  Object.assign(SETTINGS_DAV, {
+    dir: settingsDavNormPath(listing.path) || path,
+    parent: parent === null ? "" : parent,
+    entries: listing.entries, truncated: listing.truncated === true
+  });
+  settingsDavPaint();
+}
+function settingsDavPick(path) {
+  if (!settingsRequireAdmin()) return;
+  const chosen = settingsDavNormPath(path);
+  if (!chosen || chosen === "/") { settingsError("dav-err", "请在列表里选择一个子文件夹；想索引挂载目录本身，请在第 1 步把它填为起始路径。"); return; }
+  SETTINGS_DAV.selected = chosen;
+  SETTINGS_DAV.name = settingsDavLeaf(chosen);
+  settingsError("dav-err", "");
+  settingsDavPaint();
+}
+async function settingsDavSave() {
+  if (SETTINGS.busy.has("dav:save") || !settingsRequireAdmin()) return;
+  settingsDavCollect();
+  const chosen = settingsDavNormPath(SETTINGS_DAV.selected);
+  // selected is mount-relative; the created source must carry the mounted folder plus the
+  // picked subfolder, otherwise the starting path typed in step 1 would be dropped.
+  const remote = settingsDavJoin(SETTINGS_DAV.root, chosen);
+  if (!remote || remote === "/") { settingsError("dav-err", "请先在第 2 步选择一个包含音乐的目录。"); return; }
+  SETTINGS_DAV.selected = chosen;
+  const seq = SETTINGS_DAV.seq, modal = modalSeq;
+  const live = () => seq === SETTINGS_DAV.seq && modal === modalSeq;
+  const body = Object.assign(settingsDavRequest(), {
+    remote_path: remote, text_encoding: SETTINGS_DAV.encoding || "auto",
+    share: SETTINGS_DAV.name, auto_scan: 1, scan_interval_min: 0
+  });
+  let created = null, failure = null;
+  SETTINGS.busy.add("dav:save"); setModalFoot(settingsDavFoot());
+  try { created = await api("POST", "/mounts", body); } catch (e) { failure = e; }
+  SETTINGS.busy.delete("dav:save");
+  if (!live()) return;
+  if (failure) { await settingsFailure(failure, "dav-err"); setModalFoot(settingsDavFoot()); return; }
+  settingsToast(created?.reused ? "同一网盘目录已经添加过，已复用现有音乐源与索引。" : "WebDAV 音乐源已添加，请先挂载再更新扫描。", "ok");
+  closeModal();
+  await refreshSettings();
 }
 
 function settingsAboutShell() {
@@ -965,6 +1262,16 @@ Object.assign(ACT, {
   "settings-logout": () => settingsLogout(),
   "settings-local-add": () => settingsLocalAdd(),
   "settings-nas-add": () => { if (settingsRequireAdmin()) openMountAdd(); },
+  "settings-webdav-add": () => settingsDavOpen(),
+  "settings-dav-test": () => settingsDavTest(),
+  "settings-dav-next": () => settingsDavStep(SETTINGS_DAV.step + 1),
+  "settings-dav-prev": () => settingsDavStep(SETTINGS_DAV.step - 1),
+  "settings-dav-up": () => settingsDavBrowse(SETTINGS_DAV.parent),
+  "settings-dav-refresh": () => settingsDavBrowse(SETTINGS_DAV.dir),
+  "settings-dav-enter": ds => settingsDavBrowse(ds.path),
+  "settings-dav-pick": ds => settingsDavPick(ds.path),
+  "settings-dav-save": () => settingsDavSave(),
+  "settings-dav-cancel": () => closeModal(),
   "settings-mount-action": ds => settingsMountAction(ds),
   "settings-mount-test": ds => settingsMountTest(ds.id),
   "settings-mount-edit": ds => settingsEditMount(ds.id),
