@@ -75,24 +75,24 @@ func (s *Service) Devices(nodeID string) ([]Device, error) {
 
 // SyncDevices registers every reported output without changing activation or
 // operator labels, so hotplugged DACs become available in Terminal Center.
-// A row seen for the first time is activated only on the host: these are outputs
-// the machine is presenting right now, and refusing to play until someone clicks
-// "activate" would be a regression for the path that existed before the host had
-// a node row. A terminal's reported list still needs an explicit choice.
+// Being detected is not being chosen: a host output is registered switched off and
+// an operator turns it on to play through it.
 //
-// On the host that adoption also repairs rows the other way: an output registered
-// while the node row was not yet marked local, or by a write that had to create
-// the row to store a name or a volume, came in with the column default of off and
-// nothing ever revisited it. So a host row switches on with enumeration unless an
-// operator has set the switch by hand, which is what enabled_set records.
+// A row an operator has switched by hand is what enabled_set records, and it keeps
+// that state through every later rescan. Rows nobody touched sit at the off default
+// even when an older build forced them on, so an install that was switched on
+// automatically goes back to the state the operator has to opt into.
+//
+// A terminal is left alone: its one seeded row carries the machine default the
+// agent always has, and its reported outputs still wait for an explicit choice.
 func (s *Service) SyncDevices(nodeID string, reported map[string]string) error {
 	n, err := s.Get(nodeID)
 	if err != nil {
 		return err
 	}
-	enabled := 0
+	local := 0
 	if n.Local {
-		enabled = 1
+		local = 1
 	}
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -113,11 +113,11 @@ func (s *Service) SyncDevices(nodeID string, reported map[string]string) error {
 		if hw == "" || len(hw) > 256 {
 			continue
 		}
-		if _, err := tx.Exec(`INSERT INTO node_devices(node_id,hw,reported_name,enabled,sort) VALUES(?,?,?,?,?)
+		if _, err := tx.Exec(`INSERT INTO node_devices(node_id,hw,reported_name,enabled,sort) VALUES(?,?,?,0,?)
 			ON CONFLICT(node_id,hw) DO UPDATE SET
 				reported_name=CASE WHEN excluded.reported_name<>'' THEN excluded.reported_name ELSE node_devices.reported_name END,
-				enabled=CASE WHEN excluded.enabled=1 AND node_devices.enabled_set=0 THEN 1 ELSE node_devices.enabled END`,
-			nodeID, hw, name, enabled, nextSort); err != nil {
+				enabled=CASE WHEN ?=1 AND node_devices.enabled_set=0 THEN 0 ELSE node_devices.enabled END`,
+			nodeID, hw, name, nextSort, local); err != nil {
 			return err
 		}
 		nextSort++

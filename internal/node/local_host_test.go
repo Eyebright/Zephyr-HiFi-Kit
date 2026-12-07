@@ -93,10 +93,10 @@ func TestLocalHostRowStaysServerOwned(t *testing.T) {
 	}
 }
 
-// Enumeration is the host's version of what an agent reports: outputs the machine
-// is presenting now are usable now, while a terminal's list still waits for an
-// explicit activation.
-func TestSyncDevicesActivatesOnlyHostOutputs(t *testing.T) {
+// Enumeration is the host's version of what an agent reports: the outputs the
+// machine is presenting now. Registering one does not choose it, so a host row
+// starts switched off until an operator turns it on.
+func TestSyncDevicesRegistersHostOutputsSwitchedOff(t *testing.T) {
 	s := newSvc(t)
 	term, _ := registeredNode(t, s, "192.168.1.61")
 	if _, err := s.EnsureLocalHost(LocalHostInfo{Arch: "amd64"}); err != nil {
@@ -112,7 +112,7 @@ func TestSyncDevicesActivatesOnlyHostOutputs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(hostRows) != 1 || hostRows[0].HW != "hw:0,0" || !hostRows[0].Enabled || hostRows[0].DSDMode != "pcm" {
+	if len(hostRows) != 1 || hostRows[0].HW != "hw:0,0" || hostRows[0].Enabled || hostRows[0].DSDMode != "pcm" {
 		t.Fatalf("host outputs = %+v", hostRows)
 	}
 	termRows, err := s.Devices(term.NodeID)
@@ -120,7 +120,7 @@ func TestSyncDevicesActivatesOnlyHostOutputs(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A terminal keeps its seeded machine default and waits for the operator to
-	// activate a reported output; the host gets neither treatment.
+	// activate a reported output; the host's list needs the same switch.
 	if len(termRows) != 2 {
 		t.Fatalf("terminal outputs = %+v", termRows)
 	}
@@ -129,9 +129,9 @@ func TestSyncDevicesActivatesOnlyHostOutputs(t *testing.T) {
 			t.Fatalf("reported terminal output auto-activated: %+v", d)
 		}
 	}
-	// A rescan keeps the labels and switches the operator turned off, and only the
-	// newly appearing output is activated.
-	if err := s.SetDeviceEnabled(LocalNodeID, "hw:0,0", false); err != nil {
+	// The switch the operator moved is what carries through a rescan, and the
+	// output that appears with it still starts off.
+	if err := s.SetDeviceEnabled(LocalNodeID, "hw:0,0", true); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.RenameDevice(LocalNodeID, "hw:0,0", "书房音箱"); err != nil {
@@ -150,25 +150,26 @@ func TestSyncDevicesActivatesOnlyHostOutputs(t *testing.T) {
 	for _, d := range after {
 		switch d.HW {
 		case "hw:0,0":
-			if d.Enabled {
-				t.Fatalf("rescan re-activated a disabled output: %+v", d)
+			if !d.Enabled {
+				t.Fatalf("rescan switched off what the operator switched on: %+v", d)
 			}
 			if d.Name != "书房音箱" {
 				t.Fatalf("rescan lost the label: %+v", d)
 			}
 		case "hw:1,0":
-			if !d.Enabled {
-				t.Fatalf("new host output stayed inactive: %+v", d)
+			if d.Enabled {
+				t.Fatalf("newly detected output came up switched on: %+v", d)
 			}
 		}
 	}
 }
 
 // A host output can reach the registry through a label or volume write before
-// enumeration ever saw it, and nothing else revisits those rows. So the next sync
-// switches them on: that is how an install upgraded from before the machine had a
-// node row of its own stops offering no output at all.
-func TestSyncDevicesRepairsRowsCreatedOffEnumeration(t *testing.T) {
+// enumeration ever saw it, which leaves the row on the column default. Neither
+// that row nor one a previous build switched on by itself plays until an operator
+// says so, so the next sync returns anything nobody touched to the off default and
+// leaves every deliberate choice, on or off, exactly where it was.
+func TestSyncDevicesKeepsOnlyOperatorSwitches(t *testing.T) {
 	s := newSvc(t)
 	if _, err := s.EnsureLocalHost(LocalHostInfo{Arch: "amd64"}); err != nil {
 		t.Fatal(err)
@@ -188,8 +189,16 @@ func TestSyncDevicesRepairsRowsCreatedOffEnumeration(t *testing.T) {
 	}
 	for _, d := range before {
 		if d.Enabled {
-			t.Fatalf("an output enumeration never reported is already active: %+v", d)
+			t.Fatalf("an output nobody switched is already active: %+v", d)
 		}
+	}
+	// hw:0,0 stands for a row an older build forced on; hw:1,0 for one the
+	// operator switched on and later rescans must not revisit.
+	if _, err := s.db.Exec(`UPDATE node_devices SET enabled=1 WHERE node_id=? AND hw='hw:0,0'`, LocalNodeID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetDeviceEnabled(LocalNodeID, "hw:1,0", true); err != nil {
+		t.Fatal(err)
 	}
 	reported := map[string]string{"hw:0,0": "Built-in", "hw:1,0": "USB DAC"}
 	if err := s.SyncDevices(LocalNodeID, reported); err != nil {
@@ -200,23 +209,25 @@ func TestSyncDevicesRepairsRowsCreatedOffEnumeration(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, d := range after {
-		if !d.Enabled {
-			t.Fatalf("sync left a present host output switched off: %+v", d)
-		}
 		switch d.HW {
 		case "hw:0,0":
+			if d.Enabled {
+				t.Fatalf("a switch nobody moved stayed on: %+v", d)
+			}
 			if d.Name != "客厅 DAC" || d.Volume != 100 {
-				t.Fatalf("adoption clobbered the operator's label: %+v", d)
+				t.Fatalf("the repair clobbered the operator's label: %+v", d)
 			}
 		case "hw:1,0":
+			if !d.Enabled {
+				t.Fatalf("rescan overwrote the operator's choice: %+v", d)
+			}
 			if d.Volume != 40 {
-				t.Fatalf("adoption clobbered the stored volume: %+v", d)
+				t.Fatalf("rescan clobbered the stored volume: %+v", d)
 			}
 		}
 	}
-	// The repair covers rows nobody touched; a switch an operator moved stays put
-	// through every later rescan.
-	if err := s.SetDeviceEnabled(LocalNodeID, "hw:0,0", false); err != nil {
+	// Switching it back off is a choice too, and survives the same way.
+	if err := s.SetDeviceEnabled(LocalNodeID, "hw:1,0", false); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.SyncDevices(LocalNodeID, reported); err != nil {
@@ -227,8 +238,8 @@ func TestSyncDevicesRepairsRowsCreatedOffEnumeration(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, d := range final {
-		if d.Enabled != (d.HW == "hw:1,0") {
-			t.Fatalf("rescan overwrote the operator's choice: %+v", final)
+		if d.Enabled {
+			t.Fatalf("rescan re-activated what the operator switched off: %+v", final)
 		}
 	}
 }

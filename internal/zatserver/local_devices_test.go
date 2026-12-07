@@ -21,16 +21,43 @@ func localDevice(t *testing.T, st PlayStatus, hw string) PlayDevice {
 	return PlayDevice{}
 }
 
-// The server's own outputs are enumerated, not invented: what the picker offers
-// is what the machine has, each with the name the OS/ALSA reported.
+// The server's own outputs are enumerated, not invented: what the machine has
+// reaches the registry with the name the OS/ALSA reported. Detected is not chosen,
+// so the picker only offers an output once an operator has switched it on, and a
+// later rescan leaves that choice alone.
 func TestLocalDevicesComeFromEnumeration(t *testing.T) {
 	h := setupLocal(t)
 	st, err := h.srv.Status(node.LocalNodeID)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if len(st.PlayDevices) != 0 {
+		t.Fatalf("local devices = %+v, want nothing switched on by itself", st.PlayDevices)
+	}
+	rows, err := h.nodes.Devices(node.LocalNodeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("enumerated rows = %+v, want the two outputs of the machine", rows)
+	}
+	for _, r := range rows {
+		if r.Enabled {
+			t.Fatalf("enumeration activated %s on its own", r.HW)
+		}
+	}
+	for _, hw := range []string{"hw:0,0", "hw:1,0"} {
+		if err := h.nodes.SetDeviceEnabled(node.LocalNodeID, hw, true); err != nil {
+			t.Fatalf("switch %s on: %v", hw, err)
+		}
+	}
+	// This status read re-registers the outputs, the way a hotplug scan does.
+	st, err = h.srv.Status(node.LocalNodeID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(st.PlayDevices) != 2 {
-		t.Fatalf("local devices = %+v, want the two enumerated outputs", st.PlayDevices)
+		t.Fatalf("local devices = %+v, want the two switched-on outputs", st.PlayDevices)
 	}
 	for hw, name := range map[string]string{"hw:0,0": "测试声卡", "hw:1,0": "USB DAC"} {
 		d := localDevice(t, st, hw)
@@ -40,9 +67,6 @@ func TestLocalDevicesComeFromEnumeration(t *testing.T) {
 		if d.DeviceKey != makeDeviceKey(node.LocalNodeID, hw) {
 			t.Errorf("device key = %q", d.DeviceKey)
 		}
-	}
-	if _, err := h.srv.Status(node.LocalNodeID); err != nil {
-		t.Fatal(err)
 	}
 	var keys []string
 	for _, d := range h.srv.ActiveDevices() {
@@ -64,6 +88,12 @@ func TestSetLocalDeviceIsPersisted(t *testing.T) {
 	local.local.factory = func(o localaudio.Open) (localaudio.Sink, error) {
 		opened = append(opened, o.Device)
 		return &fakeLocalSink{align: 4}, nil
+	}
+	if err := h.srv.SetDeviceKey(node.LocalNodeID, "local::hw:1,0", ""); !errors.Is(err, ErrDeviceNotActivated) {
+		t.Fatalf("select a switched-off output = %v, want an activation refusal", err)
+	}
+	if err := h.nodes.SetDeviceEnabled(node.LocalNodeID, "hw:1,0", true); err != nil {
+		t.Fatalf("switch the USB DAC on: %v", err)
 	}
 	if err := h.srv.SetDeviceKey(node.LocalNodeID, "local::hw:1,0", ""); err != nil {
 		t.Fatalf("select the USB DAC: %v", err)
@@ -127,6 +157,20 @@ func TestLocalDevicesRescanOnStatus(t *testing.T) {
 	stubLocalDevices(t, []localaudio.Device{{ID: "hw:2,0", Name: "新接的 DAC"}}, "")
 	st, err := h.srv.Status(node.LocalNodeID)
 	if err != nil {
+		t.Fatal(err)
+	}
+	// A newly plugged output joins the registry switched off like every other host
+	// output; switching it on is what puts it in the picker, and the following
+	// rescans keep that choice.
+	for _, d := range st.PlayDevices {
+		if d.HW == "hw:2,0" {
+			t.Fatalf("hotplugged output came up switched on: %+v", st.PlayDevices)
+		}
+	}
+	if err := h.nodes.SetDeviceEnabled(node.LocalNodeID, "hw:2,0", true); err != nil {
+		t.Fatalf("switch the new DAC on: %v", err)
+	}
+	if st, err = h.srv.Status(node.LocalNodeID); err != nil {
 		t.Fatal(err)
 	}
 	d := localDevice(t, st, "hw:2,0")

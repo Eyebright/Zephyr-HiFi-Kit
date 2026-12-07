@@ -37,27 +37,40 @@ func TestPlaybackDeviceAPIValidation(t *testing.T) {
 		t.Fatalf("offline registry must be an empty array: %s", b)
 	}
 	// The server's own outputs are the enumerated ones, so what this asserts
-	// depends on the test host's audio: an empty enumeration must offer nothing,
-	// and anything offered must be an output enumeration actually found.
+	// depends on the test host's audio: an empty enumeration must offer nothing, and
+	// a machine that has outputs offers none of them until an operator switches one
+	// on. Detecting a card is not choosing it.
 	list, _ := localaudio.Devices()
 	if len(list) == 0 {
 		if local != nil {
 			t.Fatalf("local device must be absent when nothing enumerated: %s", b)
 		}
 	} else {
-		if local == nil || local["node_id"] != "local" || local["online"] != true || local["present"] != true {
-			t.Fatalf("local playback device missing or offline: %s", b)
+		if local != nil {
+			t.Fatalf("an output nobody activated is offered: %s", b)
 		}
-		hw, _ := local["hw"].(string)
-		found := false
-		for _, d := range list {
-			if d.ID == hw {
-				found = true
-				break
+		hw := url.PathEscape(list[0].ID)
+		if s, b := doJSON(t, "POST", base+"/nodes/local/devices/"+hw+"/activate", map[string]any{"enabled": true}); s != 200 {
+			t.Fatalf("activate %q: %d %s", list[0].ID, s, b)
+		}
+		s, b = doJSON(t, "GET", base+"/playback/devices", nil)
+		if s != 200 {
+			t.Fatalf("list after activating: %d %s", s, b)
+		}
+		local = nil
+		if err := json.Unmarshal(b, &devs); err != nil {
+			t.Fatalf("bad playback devices json: %s (%v)", b, err)
+		}
+		for _, d := range devs {
+			if d["local"] == true {
+				local = d
 			}
 		}
-		if !found {
-			t.Fatalf("local device %q is not an enumerated output", hw)
+		if local == nil || local["node_id"] != "local" || local["online"] != true || local["present"] != true {
+			t.Fatalf("activated local device missing: %s", b)
+		}
+		if local["hw"] != list[0].ID {
+			t.Fatalf("activated device = %v, want the enumerated %q", local["hw"], list[0].ID)
 		}
 	}
 
