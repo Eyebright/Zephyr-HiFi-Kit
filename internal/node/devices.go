@@ -1,10 +1,13 @@
 package node
 
 import (
+	"database/sql"
 	"fmt"
 	"sort"
 	"strings"
 	"unicode/utf8"
+
+	"hifihub/server/internal/domain"
 )
 
 // Device is one registered playback output of a terminal. Name is the
@@ -44,7 +47,7 @@ func (s *Service) Devices(nodeID string) ([]Device, error) {
 		if seed == "" {
 			seed = "default"
 		}
-		if _, err := s.db.Exec(`INSERT OR IGNORE INTO node_devices(node_id,hw,name,enabled,sort) VALUES(?,?, '',1,0)`, nodeID, seed); err != nil {
+		if err := s.notifyAffected(s.db.Exec(`INSERT OR IGNORE INTO node_devices(node_id,hw,name,enabled,sort) VALUES(?,?, '',1,0)`, nodeID, seed)); err != nil {
 			return nil, err
 		}
 	}
@@ -124,21 +127,36 @@ func (s *Service) SyncDevices(nodeID string, reported map[string]string) error {
 		hws = append(hws, hw)
 	}
 	sort.Strings(hws)
+	changed := false
 	for _, hw := range hws {
 		name := reported[hw]
 		if hw == "" || len(hw) > 256 {
 			continue
 		}
-		if _, err := tx.Exec(`INSERT INTO node_devices(node_id,hw,reported_name,enabled,sort) VALUES(?,?,?,0,?)
+		res, err := tx.Exec(`INSERT INTO node_devices(node_id,hw,reported_name,enabled,sort) VALUES(?,?,?,0,?)
 			ON CONFLICT(node_id,hw) DO UPDATE SET
 				reported_name=CASE WHEN excluded.reported_name<>'' THEN excluded.reported_name ELSE node_devices.reported_name END,
-				enabled=CASE WHEN ?=1 AND node_devices.enabled_set=0 THEN 0 ELSE node_devices.enabled END`,
-			nodeID, hw, name, nextSort, local); err != nil {
+				enabled=CASE WHEN ?=1 AND node_devices.enabled_set=0 THEN 0 ELSE node_devices.enabled END
+			WHERE (excluded.reported_name<>'' AND node_devices.reported_name IS NOT excluded.reported_name)
+				OR (?=1 AND node_devices.enabled_set=0 AND node_devices.enabled<>0)`,
+			nodeID, hw, name, nextSort, local, local)
+		if err != nil {
 			return err
 		}
+		count, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		changed = changed || count > 0
 		nextSort++
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if changed {
+		s.NotifyChanges()
+	}
+	return nil
 }
 
 // SetDeviceEnabled activates or deactivates one output for the player picker.
@@ -146,15 +164,20 @@ func (s *Service) SetDeviceEnabled(nodeID, hw string, enabled bool) error {
 	if hw == "" {
 		return fmt.Errorf("device hw required")
 	}
-	if _, err := s.Get(nodeID); err != nil {
-		return err
-	}
-	v := 0
-	if enabled {
-		v = 1
-	}
-	_, err := s.db.Exec(`INSERT INTO node_devices(node_id,hw,enabled,enabled_set) VALUES(?,?,?,1)
-		ON CONFLICT(node_id,hw) DO UPDATE SET enabled=excluded.enabled,enabled_set=1`, nodeID, hw, v)
+	_, err := s.updateNode(nodeID, false, func(tx *sql.Tx, _ domain.Node) (bool, error) {
+		res, err := tx.Exec(`INSERT INTO node_devices(node_id,hw,enabled,enabled_set) VALUES(?,?,?,1)
+			ON CONFLICT(node_id,hw) DO UPDATE SET enabled=excluded.enabled,enabled_set=1
+			WHERE node_devices.enabled IS NOT excluded.enabled`, nodeID, hw, boolInt(enabled))
+		if err != nil {
+			return false, err
+		}
+		count, err := res.RowsAffected()
+		if err != nil {
+			return false, err
+		}
+		_, err = tx.Exec(`UPDATE node_devices SET enabled_set=1 WHERE node_id=? AND hw=? AND enabled_set=0`, nodeID, hw)
+		return count > 0, err
+	})
 	return err
 }
 
@@ -174,9 +197,9 @@ func (s *Service) SetDeviceDSDMode(nodeID, hw, mode string) error {
 	if n.Local {
 		mode = "pcm" // 服务端本机解码到 PCM，没有位完美通路。
 	}
-	_, err = s.db.Exec(`INSERT INTO node_devices(node_id,hw,dsd_mode) VALUES(?,?,?)
-		ON CONFLICT(node_id,hw) DO UPDATE SET dsd_mode=excluded.dsd_mode`, nodeID, hw, mode)
-	return err
+	return s.notifyAffected(s.db.Exec(`INSERT INTO node_devices(node_id,hw,dsd_mode) VALUES(?,?,?)
+		ON CONFLICT(node_id,hw) DO UPDATE SET dsd_mode=excluded.dsd_mode
+		WHERE node_devices.dsd_mode IS NOT excluded.dsd_mode`, nodeID, hw, mode))
 }
 
 // SetDeviceVolume stores one output's volume without changing other outputs.
@@ -193,9 +216,9 @@ func (s *Service) SetDeviceVolume(nodeID, hw string, volume int) error {
 	if _, err := s.Get(nodeID); err != nil {
 		return err
 	}
-	_, err := s.db.Exec(`INSERT INTO node_devices(node_id,hw,volume) VALUES(?,?,?)
-		ON CONFLICT(node_id,hw) DO UPDATE SET volume=excluded.volume`, nodeID, hw, volume)
-	return err
+	return s.notifyAffected(s.db.Exec(`INSERT INTO node_devices(node_id,hw,volume) VALUES(?,?,?)
+		ON CONFLICT(node_id,hw) DO UPDATE SET volume=excluded.volume
+		WHERE node_devices.volume IS NOT excluded.volume`, nodeID, hw, volume))
 }
 
 // RenameDevice sets (or clears, with an empty name) the operator label.
@@ -214,7 +237,7 @@ func (s *Service) RenameDevice(nodeID, hw, name string) error {
 	if _, err := s.Get(nodeID); err != nil {
 		return err
 	}
-	_, err := s.db.Exec(`INSERT INTO node_devices(node_id,hw,name) VALUES(?,?,?)
-		ON CONFLICT(node_id,hw) DO UPDATE SET name=excluded.name`, nodeID, hw, name)
-	return err
+	return s.notifyAffected(s.db.Exec(`INSERT INTO node_devices(node_id,hw,name) VALUES(?,?,?)
+		ON CONFLICT(node_id,hw) DO UPDATE SET name=excluded.name
+		WHERE node_devices.name IS NOT excluded.name`, nodeID, hw, name))
 }

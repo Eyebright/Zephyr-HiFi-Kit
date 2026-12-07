@@ -2,11 +2,62 @@ package api
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
+	"strconv"
+	"time"
 
 	"hifihub/server/internal/catalog"
 	"hifihub/server/internal/zatserver"
 )
+
+func (a *API) deviceEvents(w http.ResponseWriter, r *http.Request) {
+	if a.nodes == nil {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
+	scope := a.requestScope(r)
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Accel-Buffering", "no")
+	control := http.NewResponseController(w)
+	defer control.SetWriteDeadline(time.Time{})
+	last := r.Header.Get("Last-Event-ID")
+	tick := time.NewTicker(20 * time.Second)
+	defer tick.Stop()
+	for {
+		if r.Context().Err() != nil {
+			return
+		}
+		_ = control.SetWriteDeadline(time.Now().Add(10 * time.Second))
+		if a.requestScope(r) != scope {
+			_, _ = fmt.Fprint(w, "event: access\ndata: {}\n\n")
+			_ = control.Flush()
+			return
+		}
+		a.play.mu.Lock()
+		a.play.sweep(a.play.now())
+		a.play.mu.Unlock()
+		revision, changed := a.nodes.Changes()
+		id := a.deviceEpoch + ":" + strconv.FormatUint(revision, 10)
+		var err error
+		if id != last {
+			_, err = fmt.Fprintf(w, "id: %s\nevent: devices\ndata: {}\n\n", id)
+			last = id
+		} else {
+			_, err = fmt.Fprint(w, ": keepalive\n\n")
+		}
+		if err != nil || control.Flush() != nil {
+			return
+		}
+		select {
+		case <-r.Context().Done():
+			return
+		case <-changed:
+		case <-tick.C:
+		}
+	}
+}
 
 // nodeDevices lists the registered playback outputs merged with the live
 // report, so the console can render activation and naming controls.

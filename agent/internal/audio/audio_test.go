@@ -21,11 +21,33 @@ func TestParseAplayL(t *testing.T) {
 	if len(devs) != 2 {
 		t.Fatalf("expected 2 devices, got %d: %+v", len(devs), devs)
 	}
-	if devs[1].HW != "hw:1,0" || devs[1].Name != "DAC" {
+	if devs[1].HW != "hw:1,0" || devs[1].Name != "USB Audio DAC · USB Audio" {
 		t.Fatalf("device[1]=%+v", devs[1])
 	}
 	if devs[0].HW != "hw:0,3" {
 		t.Fatalf("device[0]=%+v", devs[0])
+	}
+}
+
+func TestParseAplayLFullNames(t *testing.T) {
+	for _, tt := range []struct {
+		name, card, pcm, want string
+	}{
+		{"card and PCM", "PCH [HDA Intel PCH]", "ALC3253 Analog [ALC3253 Analog]", "HDA Intel PCH · ALC3253 Analog"},
+		{"different output", "PCH [HDA Intel PCH]", "HDMI 0 [HDMI 0]", "HDA Intel PCH · HDMI 0"},
+		{"identical descriptions", "DAC [USB Audio]", "Audio [USB Audio]", "USB Audio"},
+		{"raw names", "Raw Card", "Raw PCM", "Raw Card · Raw PCM"},
+		{"trim descriptions", "DAC [ USB DAC ]", "Audio [ Analog ]", "USB DAC · Analog"},
+		{"empty card", "DAC []", "Audio [Analog]", "Analog"},
+		{"empty descriptions", "DAC []", "Audio []", "ALSA 2,3"},
+		{"unclosed bracket", "Raw [Card", "Analog", "Raw [Card · Analog"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			devs := ParseAplayL("card 2: " + tt.card + ", device 3: " + tt.pcm + "\n  Subdevices: 1/1\ninvalid row")
+			if len(devs) != 1 || devs[0] != (ALSADevice{Card: 2, Device: 3, HW: "hw:2,3", Name: tt.want}) {
+				t.Fatalf("devices = %+v, want full name %q and unchanged hardware identity", devs, tt.want)
+			}
+		})
 	}
 }
 

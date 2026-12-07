@@ -201,11 +201,26 @@ func (s *Server) Serve(ctx context.Context) error {
 			return err
 		}
 	}
+	ctx, cancel := context.WithCancel(ctx)
+	var workers sync.WaitGroup
+	defer func() {
+		cancel()
+		workers.Wait()
+	}()
+	workers.Add(3)
 	go func() {
+		defer workers.Done()
 		<-ctx.Done()
 		s.Close()
 	}()
-	go s.runSleepTimers(ctx)
+	go func() {
+		defer workers.Done()
+		s.runSleepTimers(ctx)
+	}()
+	go func() {
+		defer workers.Done()
+		s.watchLocalDevices(ctx)
+	}()
 	for {
 		conn, err := s.ln.Accept()
 		if err != nil {
@@ -232,9 +247,13 @@ func (s *Server) Close() error {
 	endpoints := make([]*endpoint, 0, len(s.conns))
 	for _, e := range s.conns {
 		endpoints = append(endpoints, e)
+		_ = s.nodes.SetPlaying(e.nodeID, false, "", 0)
 	}
 	s.conns = map[string]*endpoint{}
 	s.mu.Unlock()
+	if len(endpoints) > 0 {
+		s.nodes.NotifyChanges()
+	}
 	for _, e := range endpoints {
 		if e.local != nil {
 			e.mu.Lock()
@@ -294,7 +313,7 @@ type endpoint struct {
 	trackID    string
 	title      string
 	meta       zat.TrackMeta
-	// caps is set at HELLO; STATUS may refresh only the ALSA device lists.
+	// caps is set at HELLO; STATUS may refresh capabilities and device names.
 	caps       zat.Caps
 	alsaDevice string
 	prefDevice string
@@ -543,14 +562,13 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 
 	e := &endpoint{nodeID: hello.NodeID, conn: wire, secure: secure, srv: s, state: zat.StateAuthenticated, caps: hello.Caps, volume: 100}
 	s.mu.Lock()
-	if old, ok := s.conns[hello.NodeID]; ok {
-		if old.conn != nil {
-			_ = old.conn.Close()
-		}
-	}
+	old := s.conns[hello.NodeID]
 	s.conns[hello.NodeID] = e
 	_ = s.nodes.SetPlaying(hello.NodeID, false, "", 0)
 	s.mu.Unlock()
+	if old != nil && old.conn != nil {
+		_ = old.conn.Close()
+	}
 	defer s.unregister(e)
 	reported := make(map[string]string, len(hello.Caps.ALSADevices))
 	for _, d := range hello.Caps.ALSADeviceInfo {
@@ -570,6 +588,7 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 	if err := s.nodes.SetTransport(hello.NodeID, ObservedTransport(wire, hello.Caps)); err != nil {
 		slog.Warn("zat register transport", "node", hello.NodeID, "err", err)
 	}
+	s.nodes.NotifyChanges()
 
 	ack := zat.HelloAck{
 		SessionID:     "",
@@ -605,13 +624,17 @@ func (s *Server) unregister(e *endpoint) {
 		e.play.cancel()
 	}
 	s.mu.Lock()
-	if cur, ok := s.conns[e.nodeID]; ok && cur == e {
+	removed := s.conns[e.nodeID] == e
+	if removed {
 		delete(s.conns, e.nodeID)
 		_ = s.nodes.SetPlaying(e.nodeID, false, "", 0)
 	}
 	s.mu.Unlock()
 	e.mu.Unlock()
-	slog.Info("zat endpoint disconnected", "node", e.nodeID)
+	if removed {
+		s.nodes.NotifyChanges()
+		slog.Info("zat endpoint disconnected", "node", e.nodeID)
+	}
 }
 
 // readLoop consumes endpoint→server frames until the connection closes.

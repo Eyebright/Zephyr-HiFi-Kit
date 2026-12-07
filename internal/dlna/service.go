@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -43,9 +44,10 @@ type Service struct {
 	// searchMu serialises on-demand searches against the scheduled one.
 	searchMu sync.Mutex
 
-	mu      sync.Mutex
-	pending map[string]*Renderer
-	ignored map[string]int64
+	mu       sync.Mutex
+	onChange func()
+	pending  map[string]*Renderer
+	ignored  map[string]int64
 	// caps keeps the last protocol-info answer per renderer. It is what stops one SOAP round
 	// trip from becoming a per-pass habit, and it is how an approved device this process never
 	// saw as a candidate still gets its formats filled in rather than staying blank forever.
@@ -97,6 +99,21 @@ func New(interval time.Duration, ignorePath string, store Store) (*Service, erro
 		return nil, err
 	}
 	return s, nil
+}
+
+func (s *Service) SetOnChange(fn func()) {
+	s.mu.Lock()
+	s.onChange = fn
+	s.mu.Unlock()
+}
+
+// Callbacks may reenter List, so release the inventory lock first.
+func (s *Service) unlockAndNotify(changed bool) {
+	fn := s.onChange
+	s.mu.Unlock()
+	if changed && fn != nil {
+		fn()
+	}
 }
 
 // Run searches once immediately and then on the interval until the context ends.
@@ -168,9 +185,10 @@ func (s *Service) observe(ctx context.Context, r Renderer) {
 		s.fetchCaps(ctx, &r)
 		s.store.Presence(r.UDN, r.Address, r.Caps)
 		s.mu.Lock()
+		_, existed := s.pending[r.UDN]
 		delete(s.pending, r.UDN)
 		delete(s.ignored, r.UDN)
-		s.mu.Unlock()
+		s.unlockAndNotify(existed)
 		return
 	}
 
@@ -194,9 +212,20 @@ func (s *Service) observe(ctx context.Context, r Renderer) {
 	s.fetchCaps(ctx, &r)
 
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	r.ExpiresAt = now.Add(PendingTTL).Unix()
+	prior, exists := s.pending[r.UDN]
+	changed := !exists || !sameCandidate(*prior, r)
 	s.pending[r.UDN] = &r
+	s.unlockAndNotify(changed)
+}
+
+// Renewal timestamps and probe bookkeeping are not inventory changes.
+func sameCandidate(a, b Renderer) bool {
+	return a.UDN == b.UDN && a.Name == b.Name && a.Address == b.Address && a.BaseURL == b.BaseURL &&
+		a.AVTransportURL == b.AVTransportURL && a.RenderingControlURL == b.RenderingControlURL &&
+		a.ConnectionManagerURL == b.ConnectionManagerURL &&
+		slices.Equal(a.Caps.Formats, b.Caps.Formats) && a.Caps.MaxRate == b.Caps.MaxRate &&
+		a.Caps.Gapless == b.Caps.Gapless && a.Caps.Raw == b.Caps.Raw
 }
 
 // fetchCaps fills in the audio a renderer said it accepts. A device description names no mime
@@ -228,18 +257,18 @@ func (s *Service) fetchCaps(ctx context.Context, r *Renderer) {
 	if !entry.answered {
 		return
 	}
-	// The gapless bit is in the description rather than in protocol info, so whichever read last
-	// saw it wins.
+	// Keep the current description's gapless bit alongside the cached protocol-info answer.
+	gapless := r.Caps.Gapless
 	r.Caps = entry.caps
-	r.Caps.Gapless = r.Caps.Gapless || entry.caps.Gapless
+	r.Caps.Gapless = gapless || entry.caps.Gapless
 }
 
 // List returns the candidates, oldest sighting first, so a device that has been waiting for
 // approval does not move under the operator's cursor.
 func (s *Service) List() []Renderer {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.pruneLocked(s.now())
+	gone := s.pruneLocked(s.now())
+	defer func() { s.unlockAndNotify(len(gone) != 0) }()
 	out := make([]Renderer, 0, len(s.pending))
 	for _, r := range s.pending {
 		out = append(out, *r)
@@ -257,8 +286,8 @@ func (s *Service) List() []Renderer {
 // approval has to be for a device this host saw recently enough to still be able to reach.
 func (s *Service) Resolve(udn string) (Renderer, bool) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.pruneLocked(s.now())
+	gone := s.pruneLocked(s.now())
+	defer func() { s.unlockAndNotify(len(gone) != 0) }()
 	r, ok := s.pending[udn]
 	if !ok {
 		return Renderer{}, false
@@ -270,8 +299,9 @@ func (s *Service) Resolve(udn string) (Renderer, bool) {
 // that is already in the list above it.
 func (s *Service) Forget(udn string) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	_, existed := s.pending[udn]
 	delete(s.pending, udn)
+	s.unlockAndNotify(existed)
 }
 
 // Ignore hides a candidate for a day and persists the dismissal, for the same reason the
@@ -279,11 +309,12 @@ func (s *Service) Forget(udn string) {
 // reappear every minute and the operator would keep being asked about it.
 func (s *Service) Ignore(udn string) error {
 	s.mu.Lock()
+	_, existed := s.pending[udn]
 	delete(s.pending, udn)
 	s.ignored[udn] = s.now().Add(ignoreTTL).Unix()
 	raw, err := json.Marshal(s.ignored)
 	path := s.ignorePath
-	s.mu.Unlock()
+	s.unlockAndNotify(existed)
 	if err != nil {
 		return err
 	}
@@ -304,6 +335,7 @@ func (s *Service) Ignore(udn string) error {
 func (s *Service) prune() {
 	s.mu.Lock()
 	gone := s.pruneLocked(s.now())
+	fn := s.onChange
 	s.mu.Unlock()
 	// A candidate that stopped answering loses its cached protocol answer: by the time it is
 	// back its firmware may have changed, and it is a device nobody approved, so asking again
@@ -316,6 +348,9 @@ func (s *Service) prune() {
 		s.mu.Lock()
 		delete(s.caps, udn)
 		s.mu.Unlock()
+	}
+	if len(gone) != 0 && fn != nil {
+		fn()
 	}
 }
 

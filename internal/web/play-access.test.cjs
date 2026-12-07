@@ -499,6 +499,23 @@ test("the card reads grants only while the device list is on screen", async () =
   assert.equal(h.calls.filter(c => c.route === "/api/v1/play/grants").length, 2, "a manual refresh steps outside that clock");
 });
 
+test("inventory events update grant data without replacing a focused pairing draft", async () => {
+  const h = harness(); h.session(localHost); h.openPlayback();
+  const draft = h.el("#play-pair-code"); draft.value = "123";
+  draft.closest = selector => selector === "#remote-auth-card" ? h.el("#remote-auth-host") : null;
+  draft.focus();
+  const before = h.html("#remote-auth-host");
+  h.fetchHandler = route => route === "/api/v1/play/grants"
+    ? response({ available: true, ttl_days: 180, grants: [{ id: "new", label: "New remote" }], pending: [] }) : response({});
+  await h.run("refreshPlayAuth(true, true)");
+  assert.equal(h.run("PAIR.view.grants[0].label"), "New remote");
+  assert.equal(h.run("PAIR.paintPending"), true);
+  assert.equal(h.html("#remote-auth-host"), before); assert.equal(h.active(), draft); assert.equal(draft.value, "123");
+  h.el("#outside").focus(); h.run("paintPlayAuth()");
+  assert.equal(h.run("PAIR.paintPending"), false); assert.equal(h.run("PAIR.codeDraft"), "123");
+  assert.match(h.html("#remote-auth-host"), /New remote/);
+});
+
 test("the settings page states that the local network unlocks without a password", () => {
   const h = harness();
   h.session(localHost);

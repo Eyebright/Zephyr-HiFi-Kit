@@ -3,6 +3,7 @@ package zatserver
 import (
 	"database/sql"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -14,24 +15,25 @@ func (e *endpoint) acceptStatus(st zat.Status, now time.Time) {
 	e.alsaDevice, e.prefDevice, e.underruns = st.ALSADevice, st.PrefDevice, st.Underruns
 	ps := e.play
 	valid := ps != nil && st.SessionID == ps.sessionID && ps.ctx.Err() == nil
-	devicesChanged := false
-	var reportedHWs []string
-	var reportedInfo []zat.ALSADevice
+	previous := e.caps
 	if st.Caps != nil {
-		devicesChanged = !sameStrings(e.caps.ALSADevices, st.Caps.ALSADevices)
 		e.caps = *st.Caps
-		reportedHWs = append([]string(nil), st.Caps.ALSADevices...)
-		reportedInfo = append([]zat.ALSADevice(nil), st.Caps.ALSADeviceInfo...)
 	} else {
-		devicesChanged = st.ALSADevices != nil && !sameStrings(e.caps.ALSADevices, st.ALSADevices)
-		reportedHWs = append([]string(nil), st.ALSADevices...)
-		reportedInfo = append([]zat.ALSADevice(nil), st.ALSADeviceInfo...)
 		if st.ALSADevices != nil {
 			e.caps.ALSADevices = st.ALSADevices
 		}
 		if st.ALSADeviceInfo != nil {
 			e.caps.ALSADeviceInfo = st.ALSADeviceInfo
 		}
+	}
+	devicesChanged := !slices.Equal(previous.ALSADevices, e.caps.ALSADevices) ||
+		!slices.Equal(previous.ALSADeviceInfo, e.caps.ALSADeviceInfo)
+	capsChanged := !sameCaps(previous, e.caps)
+	var reportedHWs []string
+	var reportedInfo []zat.ALSADevice
+	if devicesChanged {
+		reportedHWs = slices.Clone(e.caps.ALSADevices)
+		reportedInfo = slices.Clone(e.caps.ALSADeviceInfo)
 	}
 	if valid {
 		e.pts, e.bufferMS, e.lastStatus, e.sentSince = st.PTS, st.BufferMS, now, 0
@@ -55,11 +57,23 @@ func (e *endpoint) acceptStatus(st zat.Status, now time.Time) {
 			slog.Warn("zat sync devices", "node", e.nodeID, "err", err)
 		}
 	}
+	if capsChanged {
+		// Removed hardware retains its settings row but still invalidates live inventory.
+		e.srv.nodes.NotifyChanges()
+	}
 	if valid {
 		if err := ps.listening.observe(e.srv.db, st, now); err != nil {
 			slog.Warn("zat record listening", "node", e.nodeID, "err", err)
 		}
 	}
+}
+
+// Omitted and empty capability lists are equivalent; playback progress is excluded.
+func sameCaps(a, b zat.Caps) bool {
+	return a.MaxChannels == b.MaxChannels && a.MQA == b.MQA && a.DoP == b.DoP && a.TLS == b.TLS &&
+		slices.Equal(a.Codecs, b.Codecs) && slices.Equal(a.Formats, b.Formats) &&
+		slices.Equal(a.Rates, b.Rates) && slices.Equal(a.Power, b.Power) &&
+		slices.Equal(a.ALSADevices, b.ALSADevices) && slices.Equal(a.ALSADeviceInfo, b.ALSADeviceInfo)
 }
 
 func sameStrings(a, b []string) bool {

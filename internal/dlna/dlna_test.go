@@ -3,10 +3,12 @@ package dlna
 import (
 	"context"
 	"encoding/xml"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -489,4 +491,246 @@ func TestCanonicalFormatAndNames(t *testing.T) {
 	if got := cleanName(long); len(got)%3 != 0 || len(got) > 64 {
 		t.Fatalf("truncation %d bytes", len(got))
 	}
+}
+
+func expectRendererChanges(t *testing.T, s *Service, want int32, action func()) {
+	t.Helper()
+	var calls atomic.Int32
+	s.SetOnChange(func() {
+		s.List()
+		calls.Add(1)
+	})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		action()
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("candidate callback deadlocked")
+	}
+	if got := calls.Load(); got != want {
+		t.Fatalf("notifications = %d, want %d", got, want)
+	}
+}
+
+func TestRendererChangeNotifications(t *testing.T) {
+	s := newTestService(t, nil)
+	r := Renderer{UDN: "uuid:candidate", Name: "Speaker", Address: "192.168.1.40", BaseURL: "http://192.168.1.40"}
+	// A cached refusal keeps observation local and leaves the supplied description caps intact.
+	s.caps[r.UDN] = capsEntry{}
+	expectRendererChanges(t, s, 1, func() { s.observe(context.Background(), r) })
+	first := s.List()[0]
+	now := s.now().Add(time.Minute)
+	s.now = func() time.Time { return now }
+	expectRendererChanges(t, s, 0, func() { s.observe(context.Background(), r) })
+	got := s.List()[0]
+	if got.ExpiresAt <= first.ExpiresAt || got.DiscoveredAt != first.DiscoveredAt {
+		t.Fatal("renewal did not preserve discovery time and extend expiry")
+	}
+	for _, tc := range []struct {
+		name   string
+		change func(*Renderer)
+	}{
+		{"name", func(r *Renderer) { r.Name = "Bedroom" }},
+		{"address", func(r *Renderer) { r.Address = "192.168.1.41" }},
+		{"base URL", func(r *Renderer) { r.BaseURL = "http://192.168.1.41:5000" }},
+		{"transport", func(r *Renderer) { r.AVTransportURL = r.BaseURL + "/av" }},
+		{"control", func(r *Renderer) { r.RenderingControlURL = r.BaseURL + "/rc" }},
+		{"connection manager", func(r *Renderer) { r.ConnectionManagerURL = r.BaseURL + "/cm" }},
+		{"formats", func(r *Renderer) { r.Caps.Formats = []string{"flac"} }},
+		{"max rate", func(r *Renderer) { r.Caps.MaxRate = 192000 }},
+		{"gapless", func(r *Renderer) { r.Caps.Gapless = true }},
+		{"raw capabilities", func(r *Renderer) { r.Caps.Raw = "http-get:*:audio/flac:*" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.change(&r)
+			expectRendererChanges(t, s, 1, func() { s.observe(context.Background(), r) })
+			expectRendererChanges(t, s, 0, func() { s.observe(context.Background(), r) })
+		})
+	}
+	r.Caps.Formats = append([]string(nil), r.Caps.Formats...)
+	expectRendererChanges(t, s, 0, func() { s.observe(context.Background(), r) })
+	a := s.List()[0]
+	b := a
+	b.DiscoveredAt++
+	b.ExpiresAt++
+	b.CapsFetched = !b.CapsFetched
+	if !sameCandidate(a, b) {
+		t.Fatal("renewal or probe bookkeeping counts as an inventory change")
+	}
+	a.Caps.Formats, b.Caps.Formats = nil, []string{}
+	if !sameCandidate(a, b) {
+		t.Fatal("empty format slices count as an inventory change")
+	}
+}
+
+func TestRendererCachedCapsPreserveGaplessChanges(t *testing.T) {
+	s := newTestService(t, nil)
+	r := Renderer{UDN: "uuid:candidate"}
+	s.caps[r.UDN] = capsEntry{answered: true, caps: Capabilities{Formats: []string{"flac"}}}
+	expectRendererChanges(t, s, 1, func() { s.observe(context.Background(), r) })
+	r.Caps.Gapless = true
+	expectRendererChanges(t, s, 1, func() { s.observe(context.Background(), r) })
+	if got := s.List()[0].Caps; !got.Gapless || len(got.Formats) != 1 {
+		t.Fatalf("description capabilities lost to cache: %+v", got)
+	}
+	expectRendererChanges(t, s, 0, func() { s.observe(context.Background(), r) })
+	r.Caps.Gapless = false
+	expectRendererChanges(t, s, 1, func() { s.observe(context.Background(), r) })
+}
+
+func TestRendererRemovalNotifications(t *testing.T) {
+	for _, method := range []string{"forget", "ignore", "ignore write error", "approved"} {
+		t.Run(method, func(t *testing.T) {
+			store := &fakeStore{approved: map[string]bool{}}
+			s := newTestService(t, store)
+			r := Renderer{UDN: "uuid:candidate"}
+			s.caps[r.UDN] = capsEntry{}
+			s.observe(context.Background(), r)
+			if method == "ignore write error" {
+				s.ignorePath = filepath.Join(t.TempDir(), "missing", "ignored.json")
+			}
+			remove := func() {
+				switch method {
+				case "forget":
+					s.Forget(r.UDN)
+				case "ignore", "ignore write error":
+					err := s.Ignore(r.UDN)
+					if (err != nil) != (method == "ignore write error") {
+						t.Errorf("ignore: %v", err)
+					}
+				case "approved":
+					store.approved[r.UDN] = true
+					s.observe(context.Background(), r)
+				}
+			}
+			expectRendererChanges(t, s, 1, remove)
+			if len(s.List()) != 0 {
+				t.Fatal("candidate was not removed")
+			}
+			expectRendererChanges(t, s, 0, remove)
+			if method != "forget" {
+				expectRendererChanges(t, s, 0, func() { s.observe(context.Background(), r) })
+			}
+		})
+	}
+}
+
+func TestRendererExpiryNotificationsCoalesce(t *testing.T) {
+	for _, method := range []string{"list", "resolve expired", "resolve missing", "resolve live", "prune", "search empty", "search error", "run"} {
+		t.Run(method, func(t *testing.T) {
+			s := newTestService(t, nil)
+			now := s.now()
+			s.now = func() time.Time { return now }
+			for _, udn := range []string{"uuid:expired-a", "uuid:expired-b", "uuid:live"} {
+				s.caps[udn] = capsEntry{}
+				s.observe(context.Background(), Renderer{UDN: udn})
+			}
+			now = now.Add(time.Minute)
+			s.observe(context.Background(), Renderer{UDN: "uuid:live"})
+			now = now.Add(PendingTTL - time.Minute)
+			expectRendererChanges(t, s, 1, func() {
+				switch method {
+				case "list":
+					s.List()
+				case "resolve expired":
+					if _, ok := s.Resolve("uuid:expired-a"); ok {
+						t.Error("expired candidate resolved")
+					}
+				case "resolve missing":
+					s.Resolve("missing")
+				case "resolve live":
+					if _, ok := s.Resolve("uuid:live"); !ok {
+						t.Error("live candidate missing")
+					}
+				case "prune":
+					s.prune()
+				case "search empty":
+					s.Search(context.Background())
+				case "search error":
+					s.search = func(context.Context) ([]advertisement, error) { return nil, errors.New("unavailable") }
+					s.Search(context.Background())
+				case "run":
+					ctx, cancel := context.WithCancel(context.Background())
+					cancel()
+					s.Run(ctx)
+				}
+			})
+			if got := s.List(); len(got) != 1 || got[0].UDN != "uuid:live" {
+				t.Fatalf("remaining candidates: %+v", got)
+			}
+			expectRendererChanges(t, s, 0, func() {
+				s.List()
+				s.Resolve("missing")
+				s.prune()
+			})
+		})
+	}
+}
+
+func TestRendererSearchHeartbeatDoesNotNotify(t *testing.T) {
+	srv, probes := rendererServer(t, "http-get:*:audio/flac:*")
+	s := newTestService(t, nil, advertisement{Location: srv.URL + "/desc.xml"})
+	s.client = srv.Client()
+	expectRendererChanges(t, s, 1, func() { s.Search(context.Background()) })
+	now := s.now().Add(time.Minute)
+	s.now = func() time.Time { return now }
+	expectRendererChanges(t, s, 0, func() { s.Search(context.Background()) })
+	if atomic.LoadInt32(probes) != 1 {
+		t.Fatal("search repeated capability probe")
+	}
+	s.search = func(context.Context) ([]advertisement, error) { return nil, errors.New("unavailable") }
+	expectRendererChanges(t, s, 0, func() {
+		s.Search(context.Background())
+		s.Search(context.Background()) // warning bookkeeping is silent too
+	})
+	s.Forget(s.List()[0].UDN)
+	s.ignored["uuid:ignored"] = now.Unix()
+	expectRendererChanges(t, s, 0, func() { s.prune() })
+}
+
+func TestRendererOnChangeRegistration(t *testing.T) {
+	s := newTestService(t, nil)
+	r := Renderer{UDN: "uuid:candidate"}
+	s.caps[r.UDN] = capsEntry{}
+	var calls atomic.Int32
+	fn := func() {
+		s.List()
+		s.SetOnChange(nil)
+		calls.Add(1)
+	}
+	s.SetOnChange(fn)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.observe(context.Background(), r)
+		s.Forget(r.UDN)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("callback cannot replace its registration")
+	}
+	if calls.Load() != 1 {
+		t.Fatal("nil callback did not disable notifications")
+	}
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 100; i++ {
+			s.SetOnChange(fn)
+			s.SetOnChange(nil)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 100; i++ {
+			s.observe(context.Background(), r)
+			s.Forget(r.UDN)
+		}
+	}()
+	wg.Wait()
 }

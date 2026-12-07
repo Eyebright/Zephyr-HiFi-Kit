@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"reflect"
 	"runtime"
 	"strings"
 	"sync"
@@ -25,8 +26,84 @@ import (
 // Service manages nodes and registration tokens.
 type Service struct {
 	enrollmentMu sync.Mutex
+	changesMu    sync.Mutex
+	revision     uint64
+	changes      chan struct{}
 	db           *sql.DB
 	offlineAfter time.Duration
+}
+
+// NotifyChanges invalidates every current inventory subscription.
+func (s *Service) NotifyChanges() {
+	s.changesMu.Lock()
+	defer s.changesMu.Unlock()
+	s.revision++
+	if s.changes != nil {
+		close(s.changes)
+	}
+	s.changes = make(chan struct{})
+}
+
+// Changes atomically snapshots the revision and the next change notification.
+func (s *Service) Changes() (uint64, <-chan struct{}) {
+	s.changesMu.Lock()
+	defer s.changesMu.Unlock()
+	if s.changes == nil {
+		s.changes = make(chan struct{})
+	}
+	return s.revision, s.changes
+}
+
+func sameNodeState(a, b domain.Node) bool {
+	a.LastSeen, b.LastSeen = 0, 0
+	a.CPU, b.CPU = 0, 0
+	a.MemMB, b.MemMB = 0, 0
+	a.TempC, b.TempC = 0, 0
+	a.Secret, b.Secret = "", ""
+	return reflect.DeepEqual(a, b)
+}
+
+// Compare committed state; SQLite counts matched rows even when their values are unchanged.
+func (s *Service) updateNode(nodeID string, allowInsert bool, update func(*sql.Tx, domain.Node) (bool, error)) (domain.Node, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return domain.Node{}, err
+	}
+	defer tx.Rollback()
+	before, err := scanNode(tx.QueryRow(`SELECT `+nodeCols+` FROM nodes WHERE node_id=?`, nodeID))
+	if errors.Is(err, sql.ErrNoRows) {
+		if !allowInsert {
+			return domain.Node{}, catalog.ErrNotFound
+		}
+	} else if err != nil {
+		return domain.Node{}, err
+	}
+	changed, err := update(tx, before)
+	if err != nil {
+		return domain.Node{}, err
+	}
+	after, err := scanNode(tx.QueryRow(`SELECT `+nodeCols+` FROM nodes WHERE node_id=?`, nodeID))
+	if err != nil {
+		return domain.Node{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return domain.Node{}, err
+	}
+	if changed || !sameNodeState(before, after) {
+		s.NotifyChanges()
+	}
+	return after, nil
+}
+
+func (s *Service) notifyAffected(res sql.Result, err error) error {
+	if err != nil {
+		return err
+	}
+	count, err := res.RowsAffected()
+	if err == nil && count > 0 {
+		s.NotifyChanges()
+	}
+	return err
 }
 
 // New creates a node service.
@@ -84,7 +161,9 @@ func (s *Service) EnsureLocalHost(info LocalHostInfo) (domain.Node, error) {
 		info.Arch = runtime.GOARCH
 	}
 	now := time.Now().Unix()
-	_, err := s.db.Exec(`INSERT INTO nodes
+	device := s.migratedLocalDevice()
+	return s.updateNode(LocalNodeID, true, func(tx *sql.Tx, _ domain.Node) (bool, error) {
+		_, err := tx.Exec(`INSERT INTO nodes
 		(node_id,alias,node_group,tags,arch,distro,kernel,status,last_seen,agent_version,build_flavor,
 		 playing,active_proto,registered_at,authorized,play_protect,auto_os_update,os_window,offline_after,
 		 dac_device,kind)
@@ -101,13 +180,11 @@ func (s *Service) EnsureLocalHost(info LocalHostInfo) (domain.Node, error) {
 		 offline_after=CASE WHEN offline_after=0 THEN excluded.offline_after ELSE offline_after END,
 		 dac_device=CASE WHEN dac_device='' THEN excluded.dac_device ELSE dac_device END,
 		 kind=excluded.kind`,
-		LocalNodeID, info.Alias, info.Arch, info.Distro, info.Kernel, domain.NodeOnline, now,
-		info.ServerVersion, now, DefaultOSWindow, 90, s.migratedLocalDevice(),
-	)
-	if err != nil {
-		return domain.Node{}, err
-	}
-	return s.Get(LocalNodeID)
+			LocalNodeID, info.Alias, info.Arch, info.Distro, info.Kernel, domain.NodeOnline, now,
+			info.ServerVersion, now, DefaultOSWindow, 90, device,
+		)
+		return false, err
+	})
 }
 
 // migratedLocalDevice reads the output choice from before the host had a row.
@@ -316,12 +393,22 @@ func (s *Service) Register(req RegisterRequest, ip string) (domain.Node, string,
 	if n.Alias == "" {
 		n.Alias = n.NodeID
 	}
-	if err := s.insertNode(n); err != nil {
+	tx, err := s.db.Begin()
+	if err != nil {
 		return n, "", err
 	}
-	if _, err := s.db.Exec(`UPDATE registration_tokens SET used=1,node_id=? WHERE token=?`, n.NodeID, req.Token); err != nil {
+	defer tx.Rollback()
+	if err := insertNode(tx, n); err != nil {
 		return n, "", err
 	}
+	res, err := tx.Exec(`UPDATE registration_tokens SET used=1,node_id=? WHERE token=? AND used=0`, n.NodeID, req.Token)
+	if err := affected(res, err); err != nil {
+		return n, "", err
+	}
+	if err := tx.Commit(); err != nil {
+		return n, "", err
+	}
+	s.NotifyChanges()
 	return n, secret, nil
 }
 
@@ -341,6 +428,18 @@ const insertNodeSQL = `INSERT INTO nodes
 	VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'agent')`
 
 func (s *Service) insertNode(n domain.Node) error {
+	if err := insertNode(s.db, n); err != nil {
+		return err
+	}
+	s.NotifyChanges()
+	return nil
+}
+
+type sqlExecutor interface {
+	Exec(string, ...any) (sql.Result, error)
+}
+
+func insertNode(db sqlExecutor, n domain.Node) error {
 	if n.NodeID == LocalNodeID {
 		// The host row is written by EnsureLocalHost, never by a registration, so
 		// a terminal cannot take its identifier and its output list.
@@ -360,7 +459,7 @@ func (s *Service) insertNode(n domain.Node) error {
 		digest := sha256.Sum256([]byte(n.Secret))
 		secretHash = hex.EncodeToString(digest[:])
 	}
-	_, err := s.db.Exec(insertNodeSQL,
+	_, err := db.Exec(insertNodeSQL,
 		n.NodeID, n.Alias, n.Group, store.ToJSON(n.Tags), n.Arch, n.Distro, n.Kernel,
 		n.Status, n.LastSeen, n.BomID, n.BomVersion, n.AgentVersion, n.BuildFlavor, boolInt(n.Playing),
 		n.ActiveProto, n.DacHolderPID, n.CertFingerprint, n.RegisteredAt,
@@ -425,18 +524,17 @@ func (s *Service) Heartbeat(nodeID string, hb Heartbeat, peerIP string) (Heartbe
 	}
 	// Older agents omit build_flavor; keep the last reported value instead of
 	// clearing it on every heartbeat.
-	r, err := s.db.Exec(`UPDATE nodes SET status=?,last_seen=?,agent_version=?,
+	n, err := s.updateNode(nodeID, false, func(tx *sql.Tx, _ domain.Node) (bool, error) {
+		_, err := tx.Exec(`UPDATE nodes SET status=?,last_seen=?,agent_version=?,
 		build_flavor=CASE WHEN ? <> '' THEN ? ELSE build_flavor END,
 		ip=CASE WHEN ? <> '' THEN ? WHEN COALESCE(ip,'')='' THEN ? ELSE ip END,
 		bom_id=?,bom_version=?,playing=?,active_proto=?,dac_holder_pid=?,cpu=?,mem_mb=?,temp_c=? WHERE node_id=?`,
-		domain.NodeOnline, time.Now().Unix(), hb.AgentVersion, hb.BuildFlavor, hb.BuildFlavor,
-		stored, stored, fallback,
-		hb.BomID, hb.BomVersion,
-		boolInt(hb.Playing), hb.ActiveProto, hb.DacHolderPID, hb.CPU, hb.MemMB, hb.TempC, nodeID)
-	if err := affected(r, err); err != nil {
-		return res, err
-	}
-	n, err := s.Get(nodeID)
+			domain.NodeOnline, time.Now().Unix(), hb.AgentVersion, hb.BuildFlavor, hb.BuildFlavor,
+			stored, stored, fallback,
+			hb.BomID, hb.BomVersion,
+			boolInt(hb.Playing), hb.ActiveProto, hb.DacHolderPID, hb.CPU, hb.MemMB, hb.TempC, nodeID)
+		return false, err
+	})
 	if err != nil {
 		return res, err
 	}
@@ -454,43 +552,53 @@ func (s *Service) Heartbeat(nodeID string, hb Heartbeat, peerIP string) (Heartbe
 
 // Snapshot updates system info and replaces the installed-app inventory.
 func (s *Service) Snapshot(nodeID string, snap Snapshot) error {
-	n, err := s.Get(nodeID)
-	if err != nil {
-		return err
-	}
-	// Agents keep reporting the name stored at first registration forever, so a
-	// plain write would revert admin renames on every snapshot. Only a node that
-	// still has no real name (empty, or the node_id placeholder) adopts the report.
-	alias := snap.Alias
-	if n.Alias != "" && n.Alias != n.NodeID {
-		alias = n.Alias
-	}
-	_, err = s.db.Exec(`UPDATE nodes SET alias=?,node_group=?,tags=?,arch=?,distro=?,kernel=?,last_seen=CASE WHEN last_seen=0 THEN 0 ELSE ? END,status=CASE WHEN last_seen=0 THEN status ELSE ? END
+	_, err := s.updateNode(nodeID, false, func(tx *sql.Tx, n domain.Node) (bool, error) {
+		before, err := installedApps(tx, nodeID)
+		if err != nil {
+			return false, err
+		}
+		// Agents keep reporting the name stored at first registration forever, so a
+		// plain write would revert admin renames on every snapshot. Only a node that
+		// still has no real name (empty, or the node_id placeholder) adopts the report.
+		alias := snap.Alias
+		if n.Alias != "" && n.Alias != n.NodeID {
+			alias = n.Alias
+		}
+		_, err = tx.Exec(`UPDATE nodes SET alias=?,node_group=?,tags=?,arch=?,distro=?,kernel=?,last_seen=CASE WHEN last_seen=0 THEN 0 ELSE ? END,status=CASE WHEN last_seen=0 THEN status ELSE ? END
 		WHERE node_id=?`,
-		alias, snap.Group, store.ToJSON(snap.Tags), snap.Arch, snap.Distro, snap.Kernel,
-		time.Now().Unix(), domain.NodeOnline, nodeID)
-	if err != nil {
-		return err
-	}
-	if _, err := s.db.Exec(`DELETE FROM installed_apps WHERE node_id=?`, nodeID); err != nil {
-		return err
-	}
-	for _, a := range snap.Apps {
-		_, err := s.db.Exec(`INSERT INTO installed_apps
+			alias, snap.Group, store.ToJSON(snap.Tags), snap.Arch, snap.Distro, snap.Kernel,
+			time.Now().Unix(), domain.NodeOnline, nodeID)
+		if err != nil {
+			return false, err
+		}
+		if _, err := tx.Exec(`DELETE FROM installed_apps WHERE node_id=?`, nodeID); err != nil {
+			return false, err
+		}
+		for _, a := range snap.Apps {
+			_, err := tx.Exec(`INSERT INTO installed_apps
 			(node_id,app_id,version,package,unit,enabled,config_hash,build_flags,source)
 			VALUES(?,?,?,?,?,?,?,?,?)`,
-			nodeID, a.AppID, a.Version, a.Package, a.Unit, boolInt(a.Enabled), a.ConfigHash,
-			store.ToJSON(a.BuildFlags), a.Source)
-		if err != nil {
-			return err
+				nodeID, a.AppID, a.Version, a.Package, a.Unit, boolInt(a.Enabled), a.ConfigHash,
+				store.ToJSON(a.BuildFlags), a.Source)
+			if err != nil {
+				return false, err
+			}
 		}
-	}
-	return nil
+		after, err := installedApps(tx, nodeID)
+		return !reflect.DeepEqual(before, after), err
+	})
+	return err
 }
 
 // InstalledApps returns the reported inventory for a node.
 func (s *Service) InstalledApps(nodeID string) ([]domain.InstalledApp, error) {
-	rows, err := s.db.Query(`SELECT node_id,app_id,COALESCE(version,''),COALESCE(package,''),
+	return installedApps(s.db, nodeID)
+}
+
+func installedApps(db interface {
+	Query(string, ...any) (*sql.Rows, error)
+}, nodeID string) ([]domain.InstalledApp, error) {
+	rows, err := db.Query(`SELECT node_id,app_id,COALESCE(version,''),COALESCE(package,''),
 		COALESCE(unit,''),enabled,COALESCE(config_hash,''),COALESCE(build_flags,'[]'),COALESCE(source,'')
 		FROM installed_apps WHERE node_id=? ORDER BY app_id`, nodeID)
 	if err != nil {
@@ -508,6 +616,9 @@ func (s *Service) InstalledApps(nodeID string) ([]domain.InstalledApp, error) {
 		}
 		a.Enabled = enabled == 1
 		store.FromJSON(flags, &a.BuildFlags)
+		if a.BuildFlags == nil {
+			a.BuildFlags = []string{}
+		}
 		out = append(out, a)
 	}
 	return out, rows.Err()
@@ -586,89 +697,95 @@ func (s *Service) List() ([]domain.Node, error) {
 // Patch applies a partial update with validation (FR-4 management). BOM
 // existence/publish state is validated by the API layer before calling Patch.
 func (s *Service) Patch(nodeID string, p Patch) (domain.Node, error) {
-	var n domain.Node
-	if _, err := s.Get(nodeID); err != nil {
-		return n, err
-	}
-	sets := []string{}
-	args := []any{}
-	add := func(col string, val any) {
-		sets = append(sets, col+"=?")
-		args = append(args, val)
-	}
-	if p.Alias != nil {
-		alias := strings.TrimSpace(*p.Alias)
-		if alias == "" {
-			return n, fmt.Errorf("别名不能为空")
+	return s.updateNode(nodeID, false, func(tx *sql.Tx, _ domain.Node) (bool, error) {
+		sets := []string{}
+		args := []any{}
+		add := func(col string, val any) {
+			sets = append(sets, col+"=?")
+			args = append(args, val)
 		}
-		if len([]rune(alias)) > 40 {
-			return n, fmt.Errorf("别名长度不能超过 40 个字符")
+		if p.Alias != nil {
+			alias := strings.TrimSpace(*p.Alias)
+			if alias == "" {
+				return false, fmt.Errorf("别名不能为空")
+			}
+			if len([]rune(alias)) > 40 {
+				return false, fmt.Errorf("别名长度不能超过 40 个字符")
+			}
+			var count int
+			if err := tx.QueryRow(`SELECT COUNT(*) FROM nodes WHERE alias=? AND node_id<>?`, alias, nodeID).Scan(&count); err != nil {
+				return false, err
+			}
+			if count > 0 {
+				return false, fmt.Errorf("别名已存在：%s", alias)
+			}
+			add("alias", alias)
 		}
-		var count int
-		if err := s.db.QueryRow(`SELECT COUNT(*) FROM nodes WHERE alias=? AND node_id<>?`, alias, nodeID).Scan(&count); err != nil {
-			return n, err
+		if p.Group != nil {
+			if len([]rune(*p.Group)) > 24 {
+				return false, fmt.Errorf("分组长度不能超过 24 个字符")
+			}
+			add("node_group", *p.Group)
 		}
-		if count > 0 {
-			return n, fmt.Errorf("别名已存在：%s", alias)
+		if p.Note != nil {
+			if len([]rune(*p.Note)) > 200 {
+				return false, fmt.Errorf("备注长度不能超过 200 个字符")
+			}
+			add("note", *p.Note)
 		}
-		add("alias", alias)
-	}
-	if p.Group != nil {
-		if len([]rune(*p.Group)) > 24 {
-			return n, fmt.Errorf("分组长度不能超过 24 个字符")
+		if p.BomID != nil {
+			add("bom_id", *p.BomID)
 		}
-		add("node_group", *p.Group)
-	}
-	if p.Note != nil {
-		if len([]rune(*p.Note)) > 200 {
-			return n, fmt.Errorf("备注长度不能超过 200 个字符")
+		if p.BomVersion != nil {
+			add("bom_version", *p.BomVersion)
 		}
-		add("note", *p.Note)
-	}
-	if p.BomID != nil {
-		add("bom_id", *p.BomID)
-	}
-	if p.BomVersion != nil {
-		add("bom_version", *p.BomVersion)
-	}
-	if p.DacArbitration != nil {
-		add("dac_arbitration", *p.DacArbitration)
-	}
-	if p.DacDevice != nil {
-		add("dac_device", *p.DacDevice)
-	}
-	if p.PlayProtect != nil {
-		add("play_protect", boolInt(*p.PlayProtect))
-	}
-	if p.AutoOSUpdate != nil {
-		add("auto_os_update", boolInt(*p.AutoOSUpdate))
-	}
-	if p.OSWindow != nil {
-		add("os_window", *p.OSWindow)
-	}
-	if p.OfflineAfter != nil {
-		v := *p.OfflineAfter
-		if v < 30 {
-			v = 30
+		if p.DacArbitration != nil {
+			add("dac_arbitration", *p.DacArbitration)
 		}
-		if v > 3600 {
-			v = 3600
+		if p.DacDevice != nil {
+			add("dac_device", *p.DacDevice)
 		}
-		add("offline_after", v)
-	}
-	if len(sets) > 0 {
-		args = append(args, nodeID)
-		if _, err := s.db.Exec(`UPDATE nodes SET `+strings.Join(sets, ",")+` WHERE node_id=?`, args...); err != nil {
-			return n, err
+		if p.PlayProtect != nil {
+			add("play_protect", boolInt(*p.PlayProtect))
 		}
-	}
-	return s.Get(nodeID)
+		if p.AutoOSUpdate != nil {
+			add("auto_os_update", boolInt(*p.AutoOSUpdate))
+		}
+		if p.OSWindow != nil {
+			add("os_window", *p.OSWindow)
+		}
+		if p.OfflineAfter != nil {
+			v := *p.OfflineAfter
+			if v < 30 {
+				v = 30
+			}
+			if v > 3600 {
+				v = 3600
+			}
+			add("offline_after", v)
+		}
+		if len(sets) > 0 {
+			args = append(args, nodeID)
+			if _, err := tx.Exec(`UPDATE nodes SET `+strings.Join(sets, ",")+` WHERE node_id=?`, args...); err != nil {
+				return false, err
+			}
+		}
+		return false, nil
+	})
 }
 
 // Delete removes a node and its derived state. It refuses while playing
 // (FR-3.10). Rollout ring membership is stripped by the caller (rollouts svc).
 func (s *Service) Delete(nodeID string) (domain.Node, error) {
-	n, err := s.Get(nodeID)
+	tx, err := s.db.Begin()
+	if err != nil {
+		return domain.Node{}, err
+	}
+	defer tx.Rollback()
+	n, err := scanNode(tx.QueryRow(`SELECT `+nodeCols+` FROM nodes WHERE node_id=?`, nodeID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return n, catalog.ErrNotFound
+	}
 	if err != nil {
 		return n, err
 	}
@@ -687,10 +804,14 @@ func (s *Service) Delete(nodeID string) (domain.Node, error) {
 		`DELETE FROM drifts WHERE node_id=?`,
 		`DELETE FROM sessions WHERE node_id=?`,
 	} {
-		if _, err := s.db.Exec(q, nodeID); err != nil {
+		if _, err := tx.Exec(q, nodeID); err != nil {
 			return n, err
 		}
 	}
+	if err := tx.Commit(); err != nil {
+		return n, err
+	}
+	s.NotifyChanges()
 	return n, nil
 }
 
@@ -728,18 +849,23 @@ func (s *Service) Restore(n domain.Node) (domain.Node, error) {
 
 // SetAuthorized marks a node authorized (license seat consumed) or revoked.
 func (s *Service) SetAuthorized(nodeID string, authorized bool) error {
-	// The host row is authorized by definition and holds no seat, so there is
-	// nothing here to grant or revoke.
-	if s.IsLocal(nodeID) {
-		return ErrLocalNode
-	}
-	var at int64
-	if authorized {
-		at = time.Now().Unix()
-	}
-	res, err := s.db.Exec(`UPDATE nodes SET authorized=?,authorized_at=? WHERE node_id=?`,
-		boolInt(authorized), at, nodeID)
-	return affected(res, err)
+	_, err := s.updateNode(nodeID, false, func(tx *sql.Tx, n domain.Node) (bool, error) {
+		// The host row is authorized by definition and holds no seat.
+		if n.Local {
+			return false, ErrLocalNode
+		}
+		if n.Authorized == authorized {
+			return false, nil
+		}
+		var at int64
+		if authorized {
+			at = time.Now().Unix()
+		}
+		_, err := tx.Exec(`UPDATE nodes SET authorized=?,authorized_at=? WHERE node_id=?`,
+			boolInt(authorized), at, nodeID)
+		return false, err
+	})
+	return err
 }
 
 // SetPlaying records live playback state for a node: the playing flag, active
@@ -747,10 +873,13 @@ func (s *Service) SetAuthorized(nodeID string, authorized bool) error {
 // when a terminal starts/stops a stream so the play gate (FR-3.10) and console
 // reflect reality without waiting for the agent's next heartbeat.
 func (s *Service) SetPlaying(nodeID string, playing bool, proto string, dacPID int) error {
-	res, err := s.db.Exec(`UPDATE nodes SET playing=?,active_proto=?,dac_holder_pid=?,last_seen=CASE WHEN last_seen=0 THEN 0 ELSE ? END,status=CASE WHEN last_seen=0 THEN status ELSE ? END
-		WHERE node_id=?`,
-		boolInt(playing), proto, dacPID, time.Now().Unix(), domain.NodeOnline, nodeID)
-	return affected(res, err)
+	_, err := s.updateNode(nodeID, false, func(tx *sql.Tx, _ domain.Node) (bool, error) {
+		_, err := tx.Exec(`UPDATE nodes SET playing=?,active_proto=?,dac_holder_pid=?,last_seen=CASE WHEN last_seen=0 THEN 0 ELSE ? END,status=CASE WHEN last_seen=0 THEN status ELSE ? END
+			WHERE node_id=?`,
+			boolInt(playing), proto, dacPID, time.Now().Unix(), domain.NodeOnline, nodeID)
+		return false, err
+	})
+	return err
 }
 
 // SetTransport records the ZAT transport a terminal was last seen using: "tls",
@@ -765,8 +894,11 @@ func (s *Service) SetTransport(nodeID, mode string) error {
 	if mode == "" || s.IsLocal(nodeID) {
 		return nil
 	}
-	res, err := s.db.Exec(`UPDATE nodes SET zat_tls_mode=? WHERE node_id=?`, mode, nodeID)
-	return affected(res, err)
+	_, err := s.updateNode(nodeID, false, func(tx *sql.Tx, _ domain.Node) (bool, error) {
+		_, err := tx.Exec(`UPDATE nodes SET zat_tls_mode=? WHERE node_id=?`, mode, nodeID)
+		return false, err
+	})
+	return err
 }
 
 // AuthorizedCount returns the number of currently authorized nodes (seats used).
@@ -795,7 +927,11 @@ func (s *Service) SweepOffline() (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	return res.RowsAffected()
+	count, err := res.RowsAffected()
+	if err == nil && count > 0 {
+		s.NotifyChanges()
+	}
+	return count, err
 }
 
 func affected(res sql.Result, err error) error {

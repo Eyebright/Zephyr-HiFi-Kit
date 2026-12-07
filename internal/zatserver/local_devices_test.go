@@ -3,11 +3,15 @@ package zatserver
 import (
 	"context"
 	"errors"
+	"net"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"hifihub/server/internal/localaudio"
 	"hifihub/server/internal/node"
+	"hifihub/server/internal/store"
 )
 
 func localDevice(t *testing.T, st PlayStatus, hw string) PlayDevice {
@@ -197,6 +201,120 @@ func TestLocalDevicesRescanOnStatus(t *testing.T) {
 	}
 	if !gone {
 		t.Fatalf("unplugged output dropped its row: %+v", rows)
+	}
+}
+
+func TestLocalInventoryRevisions(t *testing.T) {
+	h := setupLocal(t)
+	e := h.srv.endpoint(node.LocalNodeID)
+	rescan := func(changed bool) {
+		t.Helper()
+		assertInventoryRevision(t, h.nodes, changed, func() { h.srv.syncLocalDevices(e) })
+	}
+	rescan(false)
+	stubLocalDevices(t, []localaudio.Device{{ID: "hw:0,0", Name: "Renamed card"}, {ID: "hw:1,0", Name: "USB DAC"}}, "")
+	rescan(true)
+	rescan(false)
+	rows, err := h.nodes.Devices(node.LocalNodeID)
+	if err != nil || len(rows) != 2 || rows[0].ReportedName != "Renamed card" {
+		t.Fatalf("local name-only change not persisted: %+v, %v", rows, err)
+	}
+	// Enumeration order is not an inventory change.
+	stubLocalDevices(t, []localaudio.Device{{ID: "hw:1,0", Name: "USB DAC"}, {ID: "hw:0,0", Name: "Renamed card"}}, "")
+	rescan(false)
+	stubLocalDevices(t, nil, "")
+	rescan(true)
+	rescan(false)
+	rows, err = h.nodes.Devices(node.LocalNodeID)
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("unplug lost retained configuration: %+v, %v", rows, err)
+	}
+	stubLocalDevices(t, nil, "No outputs available")
+	rescan(true)
+	rescan(false)
+
+	// The first heartbeat may fill the host's address. Subsequent resource
+	// sampling / last_seen alone must not invalidate inventory.
+	for i := 0; i < 2; i++ {
+		if _, err := h.st.DB.Exec(`UPDATE nodes SET last_seen=0 WHERE node_id=?`, node.LocalNodeID); err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			h.srv.syncLocalDevices(e)
+		} else {
+			rescan(false)
+		}
+	}
+}
+
+func TestLocalHotplugDetectedWithoutStatusPolling(t *testing.T) {
+	h := setupLocal(t)
+	_, changed := h.nodes.Changes()
+	stubLocalDevices(t, []localaudio.Device{{ID: "hw:2,0", Name: "Background USB DAC"}}, "")
+	select {
+	case <-changed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Serve did not detect local hotplug without a status read")
+	}
+	e := h.srv.endpoint(node.LocalNodeID)
+	e.mu.Lock()
+	ids := append([]string(nil), e.caps.ALSADevices...)
+	e.mu.Unlock()
+	if !sameStrings(ids, []string{"hw:2,0"}) {
+		t.Fatalf("background hotplug not reflected in capabilities: %v", ids)
+	}
+	rows, err := h.nodes.Devices(node.LocalNodeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range rows {
+		if row.HW == "hw:2,0" && row.ReportedName == "Background USB DAC" {
+			return
+		}
+	}
+	t.Fatalf("background hotplug not persisted: %+v", rows)
+}
+
+type failedAcceptListener struct {
+	err    error
+	closed chan struct{}
+	once   sync.Once
+}
+
+func (l *failedAcceptListener) Accept() (net.Conn, error) { return nil, l.err }
+func (l *failedAcceptListener) Addr() net.Addr            { return &net.TCPAddr{} }
+func (l *failedAcceptListener) Close() error {
+	l.once.Do(func() { close(l.closed) })
+	return nil
+}
+
+func TestServeCancelsWorkersOnAcceptFailure(t *testing.T) {
+	stubLocalDevices(t, []localaudio.Device{{ID: "hw:0,0", Name: "DAC"}}, "")
+	st, err := store.Open(t.TempDir() + "/serve.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	nodes := node.New(st, time.Minute)
+	srv := newServer("127.0.0.1:0", nodes, nil, st, nil, true)
+	want := errors.New("listener failed")
+	ln := &failedAcceptListener{err: want, closed: make(chan struct{})}
+	srv.ln = ln
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := srv.Serve(ctx); !errors.Is(err, want) {
+		t.Fatalf("Serve error = %v, want %v", err, want)
+	}
+	if ctx.Err() != nil {
+		t.Fatal("Serve cancelled the caller's context")
+	}
+	select {
+	case <-ln.closed:
+	default:
+		t.Fatal("Serve left its shutdown worker waiting after an early return")
+	}
+	if srv.LocalAudioAvailable() {
+		t.Fatal("Serve returned before its workers and endpoints shut down")
 	}
 }
 

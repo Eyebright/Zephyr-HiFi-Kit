@@ -9,7 +9,79 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
+
+func TestPlayInventoryNotifiesOnlyVisibleChanges(t *testing.T) {
+	base, _, _, a := setupFullAPI(t, "dev")
+	pairingGate(a)
+	client := newLANClient(t, a)
+	revision, _ := a.nodes.Changes()
+	check := func(changed bool) {
+		t.Helper()
+		next, _ := a.nodes.Changes()
+		if (next != revision) != changed {
+			t.Fatalf("inventory revision changed=%t, want %t", next != revision, changed)
+		}
+		revision = next
+	}
+	code := client.requestPairingCode(t)
+	check(true)
+	if status := client.call("GET", "/play/pair", "").Code; status != http.StatusOK {
+		t.Fatal("pending pairing read failed")
+	}
+	check(false)
+	if status, _ := doJSON(t, "POST", base+"/play/grants/approve", map[string]any{"code": code}); status != http.StatusCreated {
+		t.Fatal("pair approval failed")
+	}
+	check(true)
+	client.awaitGrant(t)
+	grants, _ := a.play.views()
+	check(false)
+	if len(grants) != 1 {
+		t.Fatalf("grant count=%d", len(grants))
+	}
+	id := grants[0].ID
+	if !a.play.renameGrant(id, grants[0].Label) {
+		t.Fatal("unchanged rename failed")
+	}
+	check(false)
+	if !a.play.renameGrant(id, "Renamed remote") {
+		t.Fatal("rename failed")
+	}
+	check(true)
+	if !a.play.match(client.cookies[playCookie]) {
+		t.Fatal("grant not accepted")
+	}
+	check(false)
+	if !a.play.revokeGrant(id) {
+		t.Fatal("revoke failed")
+	}
+	check(true)
+	if a.play.revokeGrant(id) || a.play.renameGrant(id, "Absent") || a.play.denyPairing("absent") {
+		t.Fatal("missing row accepted")
+	}
+	check(false)
+
+	other := newLANClient(t, a)
+	other.requestPairingCode(t)
+	check(true)
+	_, pending := a.play.views()
+	if len(pending) != 1 || !a.play.denyPairing(pending[0].ID) {
+		t.Fatal("pending denial failed")
+	}
+	check(true)
+	newLANClient(t, a).requestPairingCode(t)
+	check(true)
+	a.play.mu.Lock()
+	future := time.Now().Add(playPairTTL + time.Minute)
+	a.play.now = func() time.Time { return future }
+	a.play.sweep(future)
+	a.play.mu.Unlock()
+	check(true)
+	a.play.views()
+	check(false)
+}
 
 const playTestOrigin = "http://music.lan:8080"
 

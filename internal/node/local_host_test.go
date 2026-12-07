@@ -289,4 +289,90 @@ func TestHostAliasRowIsListedOnlyOnTerminals(t *testing.T) {
 	}
 }
 
+func TestLocalHostAndDeviceChanges(t *testing.T) {
+	s := newSvc(t)
+	info := LocalHostInfo{Arch: "amd64", Distro: "Debian", Kernel: "6", ServerVersion: "1"}
+	ensure := func() error { _, err := s.EnsureLocalHost(info); return err }
+	checkChange(t, s, true, ensure)
+	checkChange(t, s, false, ensure)
+	checkChange(t, s, true, func() error {
+		_, err := s.Heartbeat(LocalNodeID, Heartbeat{AgentVersion: info.ServerVersion, CPU: 1}, "127.0.0.1")
+		return err
+	})
+	checkChange(t, s, false, ensure)
+	checkChange(t, s, false, func() error {
+		_, err := s.Heartbeat(LocalNodeID, Heartbeat{AgentVersion: info.ServerVersion, CPU: 20}, "127.0.0.1")
+		return err
+	})
+	info.ServerVersion = "2"
+	checkChange(t, s, true, ensure)
+	checkChange(t, s, false, ensure)
+	checkChange(t, s, false, func() error { return s.SetTransport(LocalNodeID, "tls") })
+
+	reported := map[string]string{"hw:0": "Built-in", "hw:1": "USB DAC"}
+	sync := func() error { return s.SyncDevices(LocalNodeID, reported) }
+	checkChange(t, s, true, sync)
+	checkChange(t, s, false, sync)
+	checkChange(t, s, false, func() error { return s.SetDeviceEnabled(LocalNodeID, "hw:0", false) })
+	var enabledSet int
+	if err := s.db.QueryRow(`SELECT enabled_set FROM node_devices WHERE node_id=? AND hw='hw:0'`, LocalNodeID).Scan(&enabledSet); err != nil || enabledSet != 1 {
+		t.Fatalf("unchanged explicit switch was not remembered: %d, %v", enabledSet, err)
+	}
+	for _, write := range []func() error{
+		func() error { return s.SetDeviceEnabled(LocalNodeID, "hw:0", true) },
+		func() error { return s.RenameDevice(LocalNodeID, "hw:0", "Room DAC") },
+		func() error { return s.SetDeviceVolume(LocalNodeID, "hw:0", 40) },
+	} {
+		checkChange(t, s, true, write)
+		checkChange(t, s, false, write)
+	}
+	checkChange(t, s, false, func() error { return s.SetDeviceDSDMode(LocalNodeID, "hw:0", "dop") })
+	checkChange(t, s, false, sync)
+	reported["hw:0"] = "New reported name"
+	checkChange(t, s, true, sync)
+	checkChange(t, s, false, sync)
+	reported["hw:0"] = ""
+	checkChange(t, s, false, sync)
+	delete(reported, "hw:1")
+	checkChange(t, s, false, sync)
+	reported["hw:2"] = "New output"
+	checkChange(t, s, true, sync)
+	if _, err := s.db.Exec(`UPDATE node_devices SET enabled=1 WHERE node_id=? AND hw='hw:2'`, LocalNodeID); err != nil {
+		t.Fatal(err)
+	}
+	checkChange(t, s, true, sync)
+	checkChange(t, s, false, sync)
+	checkChange(t, s, false, func() error { _, err := s.Devices(LocalNodeID); return err })
+
+	n, _ := registeredNode(t, s, "192.168.1.10")
+	checkChange(t, s, true, func() error { _, err := s.Devices(n.NodeID); return err })
+	checkChange(t, s, false, func() error { _, err := s.Devices(n.NodeID); return err })
+	checkChange(t, s, true, func() error { return s.SyncDevices(n.NodeID, reported) })
+	checkChange(t, s, false, func() error { return s.SyncDevices(n.NodeID, reported) })
+	checkChange(t, s, true, func() error { return s.SetDeviceDSDMode(n.NodeID, "hw:0", "dop") })
+	checkChange(t, s, false, func() error { return s.SetDeviceDSDMode(n.NodeID, "hw:0", "dop") })
+	checkChange(t, s, false, func() error { return s.SetDeviceVolume(n.NodeID, "hw:0", 120) })
+	checkChange(t, s, true, func() error { return s.SetDeviceVolume(n.NodeID, "hw:0", -1) })
+	checkChange(t, s, false, func() error { return s.SetDeviceVolume(n.NodeID, "hw:0", -20) })
+}
+
+func TestSyncDevicesRollbackDoesNotNotify(t *testing.T) {
+	s := newSvc(t)
+	n, _ := registeredNode(t, s, "192.168.1.10")
+	if _, err := s.db.Exec(`CREATE TRIGGER reject_device BEFORE INSERT ON node_devices
+		WHEN NEW.hw='b' BEGIN SELECT RAISE(ABORT,'rejected'); END`); err != nil {
+		t.Fatal(err)
+	}
+	checkChange(t, s, false, func() error {
+		if err := s.SyncDevices(n.NodeID, map[string]string{"a": "first", "b": "rejected"}); err == nil {
+			t.Fatal("sync succeeded despite rejected device")
+		}
+		return nil
+	})
+	var count int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM node_devices WHERE node_id=?`, n.NodeID).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("failed sync committed rows: %d, %v", count, err)
+	}
+}
+
 func strPtr(s string) *string { return &s }

@@ -237,6 +237,106 @@ func TestDLNAPresenceIsTheHeartbeat(t *testing.T) {
 	}
 }
 
+func TestDLNAOnlyNotifiesRealChanges(t *testing.T) {
+	s := newSvc(t)
+	var r DLNARenderer
+	checkChange(t, s, true, func() error { var err error; r, err = approvedRenderer(s); return err })
+	approve := func() error { _, err := s.ApproveDLNA(r); return err }
+	checkChange(t, s, false, approve)
+	presence := func() error { _, err := s.DLNAPresence(r.NodeID, r.Address, r.Caps); return err }
+	for i := 0; i < 3; i++ {
+		if _, err := s.db.Exec(`UPDATE nodes SET last_seen=1 WHERE node_id=?`, r.NodeID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.db.Exec(`UPDATE dlna_renderers SET last_seen=1 WHERE node_id=?`, r.NodeID); err != nil {
+			t.Fatal(err)
+		}
+		checkChange(t, s, false, presence)
+		if got, err := s.GetDLNA(r.NodeID); err != nil || got.LastSeen <= 1 {
+			t.Fatal("presence did not refresh its lease")
+		}
+	}
+	checkChange(t, s, false, func() error { _, err := s.DLNAPresence(r.NodeID, "", DLNACaps{}); return err })
+	checkChange(t, s, true, func() error { return s.SetDLNAOffline(r.NodeID) })
+	checkChange(t, s, false, func() error { return s.SetDLNAOffline(r.NodeID) })
+	checkChange(t, s, true, presence)
+	checkChange(t, s, false, presence)
+	r.Address = "192.168.0.71:49152"
+	checkChange(t, s, true, presence)
+	checkChange(t, s, false, presence)
+	r.Caps.MaxRate = 96000
+	checkChange(t, s, true, presence)
+	checkChange(t, s, false, presence)
+	r.Caps.Formats = []string{"lpcm"}
+	checkChange(t, s, true, presence)
+	checkChange(t, s, false, presence)
+	r.Caps.Gapless = false
+	checkChange(t, s, true, presence)
+	checkChange(t, s, false, presence)
+	r.Name = "New reported name"
+	checkChange(t, s, true, approve)
+	checkChange(t, s, false, approve)
+	r.AVTURL = "http://192.168.0.71:49152/new-control"
+	checkChange(t, s, true, approve)
+	checkChange(t, s, false, approve)
+	checkChange(t, s, true, func() error { return s.SetDeviceEnabled(r.NodeID, DLNADeviceHW, false) })
+	checkChange(t, s, true, approve)
+	checkChange(t, s, false, approve)
+	checkChange(t, s, true, func() error { return s.RemoveDLNA(r.NodeID) })
+	checkChange(t, s, false, func() error { return s.SetDLNAOffline(r.NodeID) })
+	checkChange(t, s, false, func() error {
+		if err := s.RemoveDLNA(r.NodeID); err == nil {
+			t.Fatal("removed renderer removed again")
+		}
+		return nil
+	})
+}
+
+func TestDLNAFailedWritesDoNotNotify(t *testing.T) {
+	s := newSvc(t)
+	if _, err := s.db.Exec(`CREATE TRIGGER reject_renderer BEFORE INSERT ON node_devices
+		BEGIN SELECT RAISE(ABORT,'rejected'); END`); err != nil {
+		t.Fatal(err)
+	}
+	checkChange(t, s, false, func() error {
+		if _, err := approvedRenderer(s); err == nil {
+			t.Fatal("approval succeeded despite rejected output")
+		}
+		return nil
+	})
+	var count int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM nodes`).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("failed approval left a node: %d, %v", count, err)
+	}
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM dlna_renderers`).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("failed approval left a renderer: %d, %v", count, err)
+	}
+	if _, err := s.db.Exec(`DROP TRIGGER reject_renderer`); err != nil {
+		t.Fatal(err)
+	}
+	r, err := approvedRenderer(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetDLNAOffline(r.NodeID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`CREATE TRIGGER reject_caps BEFORE UPDATE ON node_devices
+		BEGIN SELECT RAISE(ABORT,'rejected'); END`); err != nil {
+		t.Fatal(err)
+	}
+	checkChange(t, s, false, func() error {
+		if _, err := s.DLNAPresence(r.NodeID, "new-address", DLNACaps{MaxRate: 96000}); err == nil {
+			t.Fatal("presence succeeded despite rejected capabilities")
+		}
+		return nil
+	})
+	got, err := s.GetDLNA(r.NodeID)
+	if err != nil || got.Online || got.Address != r.Address || got.Caps.MaxRate != r.Caps.MaxRate {
+		t.Fatalf("failed presence committed changes: %+v, %v", got, err)
+	}
+}
+
 func TestRemoveDLNA(t *testing.T) {
 	h := newDLNAHarness(t)
 	s := h.svc

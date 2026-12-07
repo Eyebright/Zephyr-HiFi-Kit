@@ -33,8 +33,9 @@ type localOutput struct {
 	e       *endpoint
 	factory localaudio.Factory
 
-	opMu    sync.Mutex
-	audioMu sync.Mutex
+	opMu        sync.Mutex
+	audioMu     sync.Mutex
+	inventoryMu sync.Mutex // serializes background and status-triggered rescans
 
 	mu           sync.Mutex
 	sink         localaudio.Sink
@@ -78,26 +79,48 @@ func (s *Server) registerLocalAudio(factory localaudio.Factory) {
 		slog.Warn("zat host node", "err", err)
 	}
 	s.syncLocalDevices(e)
+	s.nodes.NotifyChanges()
+}
+
+// Detect hotplug without browser polling; Serve owns cancellation.
+func (s *Server) watchLocalDevices(ctx context.Context) {
+	if !s.LocalAudioAvailable() {
+		return
+	}
+	ticker := time.NewTicker(2 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if e := s.endpoint(node.LocalNodeID); e != nil && e.local != nil {
+				s.syncLocalDevices(e)
+			}
+		}
+	}
 }
 
 // syncLocalDevices keeps the host node row current: its outputs, its version and
-// its own resource usage. It runs at startup and on every status read, so
+// its own resource usage. It runs at startup, in Serve and on every status read, so
 // plugging in a USB DAC reaches the server the same way an agent's ALSA rescan
 // reaches a terminal. localaudio caches the enumeration, so refreshing is cheap
 // until the device list actually changes; the row's identity and last_seen do
 // not depend on that cache, because the console shows a stale CPU number far
 // more readily than it notices a stale alias.
 func (s *Server) syncLocalDevices(e *endpoint) {
+	e.local.inventoryMu.Lock()
+	defer e.local.inventoryMu.Unlock()
 	list, detail := localDevices()
 	e.mu.Lock()
-	changed := detail != e.localDetail || len(list) != len(e.caps.ALSADevices)
+	changed := detail != e.localDetail || len(list) != len(e.caps.ALSADevices) || len(list) != len(e.caps.ALSADeviceInfo)
 	if !changed {
-		known := make(map[string]bool, len(e.caps.ALSADevices))
-		for _, hw := range e.caps.ALSADevices {
-			known[hw] = true
+		known := make(map[string]string, len(e.caps.ALSADeviceInfo))
+		for _, d := range e.caps.ALSADeviceInfo {
+			known[d.HW] = d.Name
 		}
 		for _, d := range list {
-			if !known[d.ID] {
+			if name, ok := known[d.ID]; !ok || name != d.Name {
 				changed = true
 				break
 			}
@@ -124,6 +147,8 @@ func (s *Server) syncLocalDevices(e *endpoint) {
 		if err := s.nodes.SyncDevices(node.LocalNodeID, reported); err != nil {
 			slog.Warn("zat host devices", "err", err)
 		}
+		// Removed hardware retains its configuration row, but is no longer present.
+		s.nodes.NotifyChanges()
 	}
 	s.hostHeartbeat(playing)
 }

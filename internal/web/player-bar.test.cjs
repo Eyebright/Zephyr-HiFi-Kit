@@ -124,13 +124,25 @@ function makeDOM() {
 }
 
 function harness(t) {
-  const h = { calls: [], unexpected: [], actions: [], nodes: [], devices: [], plays: {}, queues: {}, intervals: new Map(), observers: [], now: 100000 };
-  const document = makeDOM(); let timer = 0;
+  const h = { calls: [], unexpected: [], actions: [], nodes: [], devices: [], plays: {}, queues: {}, intervals: new Map(), timeouts: new Map(), sources: [], observers: [], now: 100000 };
+  const document = makeDOM(); let timer = 0, deviceRevision = 0;
   const context = {
     console, URL, URLSearchParams, AbortController, document,
     navigator: {}, location: { protocol: "http:", host: "localhost" },
     renderSidebarNav() {}, bootstrapExperience() {},
-    setTimeout: () => ++timer, clearTimeout() {},
+    setTimeout: (fn, ms = 0) => { const id = ++timer; h.timeouts.set(id, { fn, ms, at: h.now + ms }); return id; },
+    clearTimeout: id => h.timeouts.delete(id),
+    EventSource: class {
+      constructor(url) { this.url = url; this.readyState = 0; this.listeners = new Map(); h.sources.push(this); }
+      addEventListener(name, fn) {
+        if (!this.listeners.has(name)) this.listeners.set(name, []);
+        this.listeners.get(name).push(fn);
+      }
+      emit(name, event = {}) { for (const fn of this.listeners.get(name) || []) fn(event); }
+      open() { this.readyState = 1; this.emit("open"); }
+      reconnect() { this.readyState = 0; this.emit("error"); this.open(); }
+      close() { this.readyState = 2; }
+    },
     setInterval: (fn, ms) => { const id = ++timer; h.intervals.set(id, { fn, ms }); return id; },
     clearInterval: id => h.intervals.delete(id),
     ResizeObserver: class {
@@ -198,6 +210,24 @@ function harness(t) {
   };
   h.tick = async (ms = 1000) => {
     h.now += ms; h.intervals.get(h.run("polls.get('playback')")).fn(); await flush();
+  };
+  // Inventory changes are explicit SSE messages, never a side effect of a playback tick.
+  h.deviceEvent = (revision = String(++deviceRevision), source = h.sources.at(-1)) => {
+    assert.ok(source, "initPlayerBar must start the device event stream");
+    source.emit("devices", { lastEventId: String(revision), data: "{}" });
+  };
+  // Advance only the inventory debounce; unrelated UI timeouts remain inert.
+  // This step may leave a deliberately deferred API read in flight for race tests.
+  h.advanceDeviceEvents = async (ms = 120) => {
+    h.now += ms;
+    const id = h.run("DEVICE_EVENTS.timer"), task = h.timeouts.get(id);
+    if (task && task.at <= h.now) { h.timeouts.delete(id); task.fn(); }
+    await flush();
+  };
+  h.drainDeviceEvents = async () => {
+    await h.advanceDeviceEvents();
+    for (let i = 0; i < 20 && h.run("DEVICE_EVENTS.busy"); i++) await flush();
+    assert.deepEqual(h.json("[DEVICE_EVENTS.busy, DEVICE_EVENTS.pending, DEVICE_EVENTS.timer]"), [false, false, 0], "device events must drain without a retry timer");
   };
   h.live = async (id = "a") => {
     h.nodes = [h.node(id), h.node("b")]; h.devices = [h.device(id), h.device("b")];
@@ -363,17 +393,201 @@ test("date filter and playback target are independent; listening stats always ag
   assert.deepEqual(h.json("PB.nodes.map(n=>n.node_id)"), ["a", "b"]);
 });
 
-test("same-target refresh returns one shared promise and reads discovery only every five seconds", async t => {
+test("same-target refresh shares one promise and one-second playback ticks never poll inventory", async t => {
   const h = harness(t); await h.live(); h.calls.length = 0;
   const pending = deferred(); h.override = (method, route) => route === deviceRoute("a", "play") ? pending.promise : undefined;
   const first = h.run("refreshPlayerBar()"), second = h.run("refreshPlayerBar()");
   assert.equal(first, second); assert.equal(h.count(deviceRoute("a", "play")), 1); assert.equal(h.count(deviceRoute("a", "queue")), 1);
   assert.equal(h.count("/nodes"), 0); assert.equal(h.count("/playback/devices"), 0);
   pending.resolve(h.play()); await first; h.override = null;
-  for (let i = 0; i < 4; i++) await h.tick();
-  assert.equal(h.count("/nodes"), 0); assert.equal(h.count("/playback/devices"), 0); assert.equal(h.count(deviceRoute("a", "play")), 5);
-  await h.tick(); assert.equal(h.count("/nodes"), 1); assert.equal(h.count("/playback/devices"), 1); assert.equal(h.count(deviceRoute("a", "play")), 6);
-  assert.ok(h.calls.every(c => ["/nodes", "/playback/devices", deviceRoute("a", "play"), deviceRoute("a", "queue")].includes(c.route)));
+  for (let i = 0; i < 60; i++) await h.tick();
+  assert.equal(h.count("/nodes"), 0); assert.equal(h.count("/playback/devices"), 0);
+  assert.equal(h.count(deviceRoute("a", "play")), 61); assert.equal(h.count(deviceRoute("a", "queue")), 61);
+  assert.ok(h.calls.every(c => [deviceRoute("a", "play"), deviceRoute("a", "queue")].includes(c.route)));
+});
+
+test("device events use one stream and ignore duplicate revisions, empty IDs and reconnects without redraw", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  assert.equal(h.sources.length, 1); assert.equal(h.sources[0].url, "/api/v1/devices/events");
+  assert.equal(h.count("/nodes"), 1); assert.equal(h.count("/playback/devices"), 1);
+  const source = h.sources[0]; source.open();
+  h.deviceEvent("inventory-1"); await h.drainDeviceEvents();
+  const revision = h.run("PB.inventoryRevision"), nodesAt = h.run("PB.nodesAt");
+  const menus = [h.el("pb-term-menu"), h.el("ply-term-menu")];
+  const writes = menus.map(menu => menu.htmlWrites), buttons = menus.map(menu => menu.firstElementChild);
+  const roots = [h.el("player-bar"), h.el("ply-body")], rootWrites = roots.map(root => root.htmlWrites);
+  h.calls.length = 0;
+  for (let i = 0; i < 3; i++) {
+    source.reconnect(); h.run("startDeviceEvents()"); h.deviceEvent("inventory-1");
+    source.emit("devices", { data: '{"revision":"not-an-event-id"}' }); h.deviceEvent("");
+    await h.drainDeviceEvents();
+  }
+  assert.equal(h.sources.length, 1); assert.deepEqual(h.calls, []);
+  assert.equal(h.run("PB.inventoryRevision"), revision); assert.equal(h.run("PB.nodesAt"), nodesAt);
+  assert.deepEqual(menus.map(menu => menu.htmlWrites), writes);
+  assert.deepEqual(menus.map(menu => menu.firstElementChild), buttons);
+  assert.deepEqual(roots.map(root => root.htmlWrites), rootWrites);
+  assert.equal(h.el("player-bar"), roots[0]); assert.equal(h.el("ply-body"), roots[1]);
+});
+
+test("a new device revision updates dock and console menus without a playback tick or remount", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  const bar = h.el("player-bar"), consoleRoot = h.el("ply-body"), seek = h.el("pb-seek");
+  const menus = [h.el("pb-term-menu"), h.el("ply-term-menu")], writes = menus.map(menu => menu.htmlWrites);
+  h.calls.length = 0;
+  h.nodes = [h.node("a"), h.node("c")];
+  h.devices = [h.device("a", { name: "Renamed output" }), h.device("c")];
+  h.deviceEvent();
+  assert.equal(h.run("PB.nodesAt"), 0); assert.equal(h.calls.length, 0);
+  await h.drainDeviceEvents();
+  assert.equal(h.count("/nodes"), 1); assert.equal(h.count("/playback/devices"), 1);
+  assert.deepEqual(h.json("PB.nodes.map(n => n.node_id)"), ["a", "c"]);
+  assert.equal(h.run("PB.deviceKey"), deviceKey("a")); assert.equal(h.run("PLY.deviceKey"), deviceKey("a"));
+  assert.equal(h.el("pb-node-label").textContent, "Renamed output"); assert.equal(h.el("ply-node-label").textContent, "Renamed output");
+  for (const [i, menu] of menus.entries()) {
+    assert.equal(menu.htmlWrites, writes[i] + 1); assert.match(menu.innerHTML, /c::hw:1/); assert.doesNotMatch(menu.innerHTML, /b::hw:1/);
+  }
+  assert.equal(h.el("player-bar"), bar); assert.equal(h.el("ply-body"), consoleRoot); assert.equal(h.el("pb-seek"), seek);
+  assert.equal(h.run("playerBarConnected()"), true);
+});
+
+test("switching or clearing dock and console selections reuses inventory", async t => {
+  const h = harness(t); await h.live();
+  const nodesAt = h.run("PB.nodesAt"), revision = h.run("PB.inventoryRevision"), timer = h.run("polls.get('playback')");
+  h.calls.length = 0;
+  for (const key of [deviceKey("b"), deviceKey("a"), "", deviceKey("a")]) {
+    await h.run(`selectPlayerBar('${key}')`); await h.tick(); assert.equal(h.run("PB.deviceKey"), key);
+  }
+  await h.run("openPlayer('b::hw:1')");
+  await h.run("ACT['ply-device-pick']({deviceKey:'a::hw:1'})");
+  await h.run("ACT['pb-device-pick']({deviceKey:'b::hw:1'})");
+  for (let i = 0; i < 30; i++) await h.tick();
+  assert.equal(h.run("PB.deviceKey"), deviceKey("b")); assert.equal(h.run("PLY.deviceKey"), deviceKey("b"));
+  assert.equal(h.el("pb-title").textContent, "Target B"); assert.equal(h.el("ply-title").innerHTML, "Target B");
+  assert.equal(h.count("/nodes"), 0); assert.equal(h.count("/playback/devices"), 0);
+  assert.equal(h.run("PB.nodesAt"), nodesAt); assert.equal(h.run("PB.inventoryRevision"), revision);
+  assert.equal(h.run("polls.get('playback')"), timer);
+});
+
+test("the devices page has no four-second inventory poll but retains the one-second playback tick", async t => {
+  const h = harness(t); await h.live();
+  h.run("var deviceViewRefreshes = 0; refreshTerminalCenter = async () => { deviceViewRefreshes++; }; setView('devices')"); await flush();
+  assert.equal(h.run("deviceViewRefreshes"), 1);
+  assert.equal(h.run("polls.has('view:main')"), false);
+  assert.equal([...h.intervals.values()].some(timer => timer.ms === 4000), false);
+  assert.equal(h.intervals.get(h.run("polls.get('playback')")).ms, 1000);
+  h.calls.length = 0;
+  for (let i = 0; i < 60; i++) await h.tick();
+  assert.equal(h.run("deviceViewRefreshes"), 1);
+  assert.equal(h.count("/nodes"), 0); assert.equal(h.count("/playback/devices"), 0);
+  assert.equal(h.count(deviceRoute("a", "play")), 60); assert.equal(h.count(deviceRoute("a", "queue")), 60);
+  h.devices = [h.device("a", { name: "Changed on devices page" }), h.device("b")];
+  h.deviceEvent(); await h.drainDeviceEvents();
+  assert.equal(h.run("deviceViewRefreshes"), 2);
+  assert.equal(h.count("/nodes"), 1); assert.equal(h.count("/playback/devices"), 1);
+  assert.equal(h.el("pb-node-label").textContent, "Changed on devices page");
+});
+
+test("device event bursts coalesce into one inventory read after the 120ms debounce", async t => {
+  const h = harness(t); await h.live(); h.calls.length = 0;
+  const revision = h.run("PB.inventoryRevision"), menu = h.el("pb-term-menu"), writes = menu.htmlWrites;
+  h.deviceEvent(); const timer = h.run("DEVICE_EVENTS.timer");
+  assert.equal(h.timeouts.get(timer).ms, 120);
+  await h.advanceDeviceEvents(59);
+  h.devices = [h.device("a", { name: "Intermediate name" }), h.device("b")]; h.deviceEvent();
+  h.devices = [h.device("a", { name: "Final name" }), h.device("b")]; h.deviceEvent();
+  assert.equal(h.run("DEVICE_EVENTS.timer"), timer); assert.equal(h.run("PB.inventoryRevision"), revision + 3);
+  await h.advanceDeviceEvents(60);
+  assert.equal(h.calls.length, 0); assert.equal(menu.htmlWrites, writes);
+  await h.advanceDeviceEvents(1); await h.drainDeviceEvents();
+  assert.equal(h.count("/nodes"), 1); assert.equal(h.count("/playback/devices"), 1);
+  assert.equal(h.el("pb-node-label").textContent, "Final name"); assert.equal(menu.htmlWrites, writes + 1);
+  assert.ok(h.run("PB.nodesAt") > 0); assert.equal(h.run("PB.busy"), null);
+});
+
+test("pending device changes wait for both playback and terminal work before refreshing the latest inventory", async t => {
+  const h = harness(t); await h.live();
+  h.run("var deviceViewRefreshes = 0; refreshTerminalCenter = async () => { deviceViewRefreshes++; }; setView('devices')"); await flush();
+  const pending = deferred(); let reads = 0;
+  h.override = (_, route) => route === deviceRoute("a", "play") && ++reads === 1 ? pending.promise : undefined;
+  const playback = h.run("refreshPlayerBar()");
+  h.run("var releaseTerminalWork; TC.busy = new Promise(resolve => { releaseTerminalWork = resolve; })");
+  h.calls.length = 0; h.deviceEvent(); await h.advanceDeviceEvents();
+  assert.equal(h.run("DEVICE_EVENTS.busy"), true); assert.equal(h.calls.length, 0);
+  h.devices = [h.device("a", { name: "Latest while busy" }), h.device("b")]; h.deviceEvent();
+  pending.resolve(h.play()); await playback; await flush();
+  assert.equal(h.count("/nodes"), 0); assert.equal(h.count("/playback/devices"), 0);
+  assert.equal(h.run("deviceViewRefreshes"), 1, "terminal refresh must wait for TC.busy too");
+  h.run("TC.busy = null; releaseTerminalWork()"); await h.drainDeviceEvents();
+  assert.equal(h.count("/nodes"), 1); assert.equal(h.count("/playback/devices"), 1);
+  assert.ok(h.run("deviceViewRefreshes") > 1);
+  assert.equal(h.el("pb-node-label").textContent, "Latest while busy");
+  assert.equal(h.run("PB.busy"), null); assert.equal(h.run("TC.busy"), null); assert.ok(h.run("PB.nodesAt") > 0);
+});
+
+test("a rejected in-flight terminal refresh does not discard a pending device event", async t => {
+  const h = harness(t); await h.live(); h.calls.length = 0;
+  h.run("var rejectTerminalWork; TC.busy = new Promise((resolve, reject) => { rejectTerminalWork = reject; })");
+  h.deviceEvent(); await h.advanceDeviceEvents();
+  h.devices = [h.device("a", { name: "Recovered after failed request" }), h.device("b")];
+  h.run("TC.busy = null; rejectTerminalWork(new Error('terminal read failed'))");
+  await h.drainDeviceEvents();
+  assert.equal(h.count("/nodes"), 1); assert.equal(h.count("/playback/devices"), 1);
+  assert.equal(h.el("pb-node-label").textContent, "Recovered after failed request");
+});
+
+test("session changes replace the event stream and ignore stale source messages", async t => {
+  const h = harness(t); await h.live(); const old = h.sources[0];
+  h.run("startDeviceEvents(true)"); assert.equal(old.readyState, 2); assert.equal(h.sources.length, 2);
+  h.calls.length = 0; h.deviceEvent("obsolete", old); await h.drainDeviceEvents();
+  assert.deepEqual(h.calls, []);
+  h.deviceEvent("current"); await h.drainDeviceEvents();
+  assert.equal(h.count("/nodes"), 1); assert.equal(h.count("/playback/devices"), 1);
+});
+
+for (const startedBy of ["event drain", "playback tick"]) {
+  test(`an inventory event arriving during an in-flight ${startedBy} is not lost`, async t => {
+    const h = harness(t); await h.live(); h.calls.length = 0;
+    const pending = deferred(), oldDevices = h.devices; let reads = 0;
+    h.override = (_, route) => route === "/playback/devices" && ++reads === 1 ? pending.promise : undefined;
+    h.deviceEvent();
+    if (startedBy === "event drain") await h.advanceDeviceEvents();
+    else await h.tick();
+    assert.equal(h.count("/nodes"), 1); assert.equal(h.count("/playback/devices"), 1);
+    assert.ok(h.run("PB.busy"));
+    h.nodes = [h.node("b")]; h.devices = [h.device("b", { name: "Only remaining output" })]; h.deviceEvent();
+    const revision = h.run("PB.inventoryRevision");
+    pending.resolve(oldDevices); await h.drainDeviceEvents();
+    assert.equal(h.count("/nodes"), 2); assert.equal(h.count("/playback/devices"), 2);
+    assert.deepEqual(h.json("PB.nodes.map(n => n.node_id)"), ["b"]);
+    assert.deepEqual(h.json("PB.registry.map(d => d.device_key)"), [deviceKey("b")]);
+    assert.equal(h.run("PB.devices[0].name"), "Only remaining output");
+    assert.equal(h.run("PB.inventoryRevision"), revision); assert.ok(h.run("PB.nodesAt") > 0);
+    assert.equal(h.run("PB.deviceKey"), deviceKey("a")); assertDisabled(h);
+    assert.match(h.el("pb-term").title, /已移除/); assert.equal(h.run("PB.busy"), null);
+    for (let i = 0; i < 10; i++) await h.tick();
+    assert.equal(h.count("/nodes"), 2); assert.equal(h.count("/playback/devices"), 2);
+  });
+}
+
+test("a failed event refresh neither retries forever nor leaves the inventory permanently failed", async t => {
+  const h = harness(t); await h.live(); h.calls.length = 0;
+  h.override = (_, route) => { if (["/nodes", "/playback/devices"].includes(route)) throw new Error("inventory unavailable"); };
+  h.deviceEvent("failed-revision"); await h.drainDeviceEvents();
+  assertDisabled(h); assert.equal(h.run("PB.deviceKey"), deviceKey("a"));
+  assert.equal(h.run("PB.nodesError"), true); assert.equal(h.run("PB.devicesError"), true);
+  assert.match(h.el("pb-term").title, /播放设备加载失败/);
+  assert.equal(h.run("PB.busy"), null);
+  h.sources[0].reconnect(); h.deviceEvent("failed-revision"); await h.drainDeviceEvents();
+  for (let i = 0; i < 30; i++) await h.tick();
+  assert.equal(h.count("/nodes"), 1); assert.equal(h.count("/playback/devices"), 1);
+  assert.equal(h.count(deviceRoute("a", "play")), 0); assertDisabled(h);
+  h.override = null; h.devices = [h.device("a", { name: "Recovered output" }), h.device("b")];
+  h.run("invalidateDeviceInventory()"); await h.drainDeviceEvents();
+  assert.equal(h.count("/nodes"), 2); assert.equal(h.count("/playback/devices"), 2);
+  assert.equal(h.run("PB.nodesError"), false); assert.equal(h.run("PB.devicesError"), false);
+  assert.equal(h.run("playerBarConnected()"), true); assert.equal(h.el("pb-node-label").textContent, "Recovered output");
+  assert.doesNotMatch(h.el("pb-term").title, /播放设备加载失败/);
 });
 
 test("hidden tabs receive initial paint but pause subsequent playback ticks and resume on visibility", async t => {
@@ -381,7 +595,7 @@ test("hidden tabs receive initial paint but pause subsequent playback ticks and 
   assert.equal(h.count(deviceRoute("a", "play")), 1);
   h.calls.length = 0; await h.tick(6000); await h.tick(); assert.equal(h.calls.length, 0);
   h.document.hidden = false; await h.tick();
-  assert.deepEqual(h.calls.map(c => c.route), ["/playback/devices", "/nodes", deviceRoute("a", "play"), deviceRoute("a", "queue")]);
+  assert.deepEqual(h.calls.map(c => c.route), [deviceRoute("a", "play"), deviceRoute("a", "queue")]);
   assert.equal(h.el("pb-title").textContent, "Live title");
 });
 
@@ -404,13 +618,14 @@ test("late discovery from an old target cannot replace nodes or the explicit new
   h.plays[deviceKey("a")] = h.play({ title: "Target A" }); h.plays[deviceKey("b")] = h.play({ title: "Target B" });
   await h.init();
   let reads = 0; h.override = (_, route) => route === "/nodes" && ++reads === 1 ? pending.promise : undefined;
-  h.run("PB.nodesAt=0"); const old = h.run("refreshPlayerBar()");
+  h.deviceEvent(); const old = h.run("refreshPlayerBar()");
   await flush();
   assert.equal(h.run("PB.deviceKey"), deviceKey("a"));
   await h.run("selectPlayerBar('b::hw:1')");
   pending.resolve([h.node("obsolete")]); await old;
   assert.equal(h.run("PB.deviceKey"), deviceKey("b")); assert.deepEqual(h.json("PB.nodes.map(n=>n.node_id)"), ["a", "b"]);
   assert.equal(h.el("pb-title").textContent, "Target B"); assert.equal(h.count("/nodes/obsolete/play"), 0);
+  await h.drainDeviceEvents();
 });
 
 test("late play and queue from a previous target cannot overwrite data or release a newer single-flight", async t => {
@@ -432,13 +647,18 @@ test("initial selection prefers an available device and never silently changes a
   await h.run("selectPlayerBar('')"); h.calls.length = 0; await h.tick(6000);
   assert.equal(h.run("PB.deviceKey"), ""); assert.equal(h.run("PB.chosen"), true);
   assert.match(h.el("pb-term").title, /未选择/); assertDisabled(h);
+  assert.deepEqual(h.calls, [], "clearing selection and ticking must not reload inventory");
+  h.nodes = [h.node("a"), h.node("b")]; h.devices = [h.device("a"), h.device("b")];
+  h.deviceEvent(); await h.drainDeviceEvents();
+  assert.equal(h.run("PB.deviceKey"), ""); assertDisabled(h);
   assert.deepEqual(h.calls.map(c => c.route), ["/playback/devices", "/nodes"]);
 });
 
 test("no available devices stays disabled and discovery can later select the first device", async t => {
   const h = harness(t); await h.init(); assertDisabled(h);
   assert.match(h.el("pb-term").title, /暂无可用播放设备/); assert.equal(h.run("PB.chosen"), false);
-  h.nodes = [h.node("a")]; h.devices = [h.device("a")]; h.plays[deviceKey("a")] = h.play(); await h.tick(5000);
+  h.nodes = [h.node("a")]; h.devices = [h.device("a")]; h.plays[deviceKey("a")] = h.play();
+  h.deviceEvent(); await h.drainDeviceEvents();
   assert.equal(h.run("PB.deviceKey"), deviceKey("a")); assert.equal(h.run("playerBarConnected()"), true);
 });
 
@@ -469,7 +689,7 @@ test("the guided chooser replays the intent once a device is picked, then stops"
   assert.deepEqual(h.posts().map(c => c.route), [deviceRoute("a", "resume")]);
   // A selected target that dropped off mid-gesture replays against the new device.
   h.nodes = [h.node("b"), h.node("a", "offline")];
-  h.devices = [h.device("b"), h.device("a", { online: false })]; await h.tick(5000);
+  h.devices = [h.device("b"), h.device("a", { online: false })]; h.deviceEvent(); await h.drainDeviceEvents();
   h.run("ACT['queue-next']({id:'a::hw:1'})"); await flush();
   assert.equal(h.el("pb-term-wrap").open, true); h.calls.length = 0;
   await h.run("ACT['pb-device-pick']({deviceKey:'b::hw:1'})"); await flush();
@@ -522,32 +742,47 @@ test("offline, removed and reconnected targets retain identity without falling b
     [[h.node("b")], [h.device("b")], /已移除/],
     [[], [], /已移除/]
   ]) {
-    h.nodes = nodes; h.devices = devices; h.calls.length = 0; await h.tick(5000);
+    h.nodes = nodes; h.devices = devices; h.calls.length = 0; h.deviceEvent(); await h.drainDeviceEvents();
     assert.equal(h.run("PB.deviceKey"), deviceKey("a")); assert.match(h.el("pb-term").title, status); assertDisabled(h);
     assert.deepEqual(h.calls.map(c => c.route), ["/playback/devices", "/nodes"]);
   }
-  h.nodes = [h.node("b"), h.node("a")]; h.devices = [h.device("b"), h.device("a")]; h.plays[deviceKey("a")] = h.play({ title: "Reconnected" }); await h.tick(5000);
+  h.nodes = [h.node("b"), h.node("a")]; h.devices = [h.device("b"), h.device("a")]; h.plays[deviceKey("a")] = h.play({ title: "Reconnected" });
+  h.deviceEvent(); await h.drainDeviceEvents();
   assert.equal(h.run("PB.deviceKey"), deviceKey("a")); assert.equal(h.el("pb-title").textContent, "Reconnected"); assert.equal(h.run("playerBarConnected()"), true);
 });
 
-test("device discovery failure shows an error rather than an empty list and can recover", async t => {
+test("device discovery failure stays visible without polling retries and recovers on explicit invalidation", async t => {
   const h = harness(t);
   h.override = (_, route) => { if (route === "/playback/devices") throw new Error("unavailable"); };
   await h.init(); assertDisabled(h);
   assert.match(h.el("pb-term").title, /播放设备加载失败/);
   assert.doesNotMatch(h.el("pb-term").title, /暂无可用播放设备/); assert.equal(h.run("PB.chosen"), false);
   assert.equal(h.run("PB.busy"), null);
-  h.override = null; h.nodes = [h.node("a")]; h.devices = [h.device("a")]; h.plays[deviceKey("a")] = h.play(); await h.tick(5000);
+  for (let i = 0; i < 30; i++) await h.tick();
+  assert.equal(h.count("/nodes"), 1); assert.equal(h.count("/playback/devices"), 1);
+  assert.match(h.el("pb-term").title, /播放设备加载失败/); assertDisabled(h);
+  h.override = null; h.nodes = [h.node("a")]; h.devices = [h.device("a")]; h.plays[deviceKey("a")] = h.play();
+  h.run("invalidateDeviceInventory()"); await h.drainDeviceEvents();
+  assert.equal(h.count("/nodes"), 2); assert.equal(h.count("/playback/devices"), 2);
+  assert.equal(h.run("PB.devicesError"), false);
   assert.equal(h.run("PB.deviceKey"), deviceKey("a")); assert.equal(h.run("playerBarConnected()"), true);
+  assert.doesNotMatch(h.el("pb-term").title, /播放设备加载失败/);
 });
 
-test("node metadata failure does not block available-device playback and recovers on the next discovery tick", async t => {
+test("node metadata failure leaves playback available and retries only after explicit invalidation", async t => {
   const h = harness(t); await h.live(); h.calls.length = 0;
   h.override = (_, route) => { if (route === "/nodes") throw new Error("metadata failed"); };
-  await h.tick(5000); assert.equal(h.run("playerBarConnected()"), true); assert.equal(h.run("PB.deviceKey"), deviceKey("a"));
-  assert.equal(h.count(deviceRoute("a", "play")), 1);
-  await h.tick(); assert.equal(h.count("/nodes"), 1, "failed discovery must still be throttled");
-  h.override = null; await h.tick(4000); assert.equal(h.run("playerBarConnected()"), true);
+  h.deviceEvent(); await h.drainDeviceEvents();
+  assert.equal(h.run("playerBarConnected()"), true); assert.equal(h.run("PB.deviceKey"), deviceKey("a"));
+  assert.equal(h.run("PB.nodesError"), true); assert.equal(h.count(deviceRoute("a", "play")), 1);
+  for (let i = 0; i < 30; i++) await h.tick();
+  assert.equal(h.count("/nodes"), 1); assert.equal(h.count("/playback/devices"), 1);
+  assert.equal(h.count(deviceRoute("a", "play")), 31);
+  h.override = null; h.nodes = [{ ...h.node("a"), alias: "Recovered node" }, h.node("b")];
+  h.run("invalidateDeviceInventory()"); await h.drainDeviceEvents();
+  assert.equal(h.count("/nodes"), 2); assert.equal(h.count("/playback/devices"), 2);
+  assert.equal(h.run("PB.nodesError"), false); assert.equal(h.run("PB.nodes[0].alias"), "Recovered node");
+  assert.equal(h.run("playerBarConnected()"), true);
 });
 
 test("failed play fetch and a disconnected ZAT cannot leave stale controls enabled or switch targets", async t => {
@@ -1016,7 +1251,7 @@ test("offline or removed console targets disable live controls but preserve stop
     [[h.node("a", "offline"), h.node("b")], [h.device("a", { online: false }), h.device("b")]],
     [[h.node("b")], [h.device("b")]]
   ]) {
-    h.nodes = nodes; h.devices = devices; await h.tick(5000);
+    h.nodes = nodes; h.devices = devices; h.deviceEvent(); await h.drainDeviceEvents();
     assert.equal(h.run("S.play['a::hw:1'].connected"), true, "exercise stale cached playback, not a new disconnected response");
     assert.equal(h.run("PB.deviceKey"), deviceKey("a")); assert.equal(h.run("PLY.deviceKey"), deviceKey("a")); assertDisabled(h);
     for (const id of ["ply-prev", "ply-next", "ply-pp", "ply-seek", "ply-volume"]) assert.equal(h.el(id).disabled, true, id);
@@ -1025,7 +1260,7 @@ test("offline or removed console targets disable live controls but preserve stop
     assert.match(h.el("ply-term-menu").innerHTML, /b::hw:1/);
     assert.doesNotMatch(h.el("ply-term-menu").innerHTML, /a::hw:1/);
   }
-  h.nodes = [h.node("a"), h.node("b")]; h.devices = [h.device("a"), h.device("b")]; await h.tick(5000);
+  h.nodes = [h.node("a"), h.node("b")]; h.devices = [h.device("a"), h.device("b")]; h.deviceEvent(); await h.drainDeviceEvents();
   assert.equal(h.el("ply-pp").disabled, false); assert.equal(h.el("ply-next").disabled, false); assert.equal(h.el("ply-term-wrap").dataset.disabled, "0");
 });
 
@@ -1045,7 +1280,7 @@ test("a status read that finishes after hot-removal preserves the session needed
 
 test("stop posts the stable device key without requiring current activation or presence", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
-  h.nodes = [h.node("a", "offline")]; h.devices = []; await h.tick(5000);
+  h.nodes = [h.node("a", "offline")]; h.devices = []; h.deviceEvent(); await h.drainDeviceEvents();
   h.run("syncPlayUI = async () => {}"); h.calls.length = 0; h.actions.length = 0;
   await h.run("playStop('a::hw:1')");
   assert.deepEqual(h.calls, [{ method: "POST", route: deviceRoute("a", "stop"), body: {} }]);
@@ -1448,7 +1683,7 @@ test("handoff cancellation and stale console or target choices never submit", as
   h.run("closeModal()"); h.run("ACT['confirm-ok']()"); await pending;
   assert.equal(h.count("/playback/handoff"), 0); assert.equal(h.el("ply-body"), null);
   await h.run("openPlayer('a::hw:1')");
-  h.devices = [h.device("a"), h.device("b", { online: false })]; await h.tick(5000);
+  h.devices = [h.device("a"), h.device("b", { online: false })]; h.deviceEvent(); await h.drainDeviceEvents();
   h.run("ACT['ply-handoff-toggle']()");
   assert.equal(h.document.querySelectorAll("[data-act='ply-handoff-pick']").length, 0);
   await h.run("plyHandoffPick('b::hw:1')");

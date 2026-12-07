@@ -69,6 +69,7 @@ type playVault struct {
 	pairings  []*playPairing
 	corrupt   bool
 	lastSweep time.Time
+	onChange  func()
 }
 
 func newPlayVault(cfg config.Config) *playVault {
@@ -170,13 +171,24 @@ func (v *playVault) sweep(now time.Time) {
 	}
 	v.lastSweep = now
 	kept := v.pairings[:0]
+	changed := false
 	for _, p := range v.pairings {
 		if now.After(p.expiresAt) || (p.approved && p.delivered) {
+			changed = changed || !p.approved
 			continue
 		}
 		kept = append(kept, p)
 	}
 	v.pairings = kept
+	if changed {
+		v.changed()
+	}
+}
+
+func (v *playVault) changed() {
+	if v.onChange != nil {
+		v.onChange()
+	}
 }
 
 func playLabel(agent string) string {
@@ -285,6 +297,7 @@ func (v *playVault) approveByCode(code string) (playGrant, string, error) {
 		v.grants = v.grants[:len(v.grants)-1]
 		return playGrant{}, "", err
 	}
+	v.changed()
 	return grant, match.token, nil
 }
 
@@ -297,6 +310,7 @@ func (v *playVault) denyPairing(id string) bool {
 	for i, p := range v.pairings {
 		if p.id == id && !p.approved {
 			v.pairings = append(v.pairings[:i], v.pairings[i+1:]...)
+			v.changed()
 			return true
 		}
 	}
@@ -312,6 +326,7 @@ func (v *playVault) revokeGrant(id string) bool {
 	for i, g := range v.grants {
 		if g.ID == id {
 			v.grants = append(v.grants[:i], v.grants[i+1:]...)
+			v.changed()
 			return v.save() == nil
 		}
 	}
@@ -326,7 +341,12 @@ func (v *playVault) renameGrant(id, label string) bool {
 	defer v.mu.Unlock()
 	for i, g := range v.grants {
 		if g.ID == id {
-			v.grants[i].Label = playLabel(label)
+			label = playLabel(label)
+			if g.Label == label {
+				return true
+			}
+			v.grants[i].Label = label
+			v.changed()
 			return v.save() == nil
 		}
 	}
@@ -349,6 +369,7 @@ func (v *playVault) match(secret string) bool {
 		}
 		if g.CreatedAt == 0 || now.Unix()-g.CreatedAt > int64(playGrantTTL.Seconds()) {
 			v.grants = append(v.grants[:i], v.grants[i+1:]...)
+			v.changed()
 			_ = v.save()
 			return false
 		}
@@ -582,6 +603,7 @@ func (a *API) requestPlayPairing(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v.pairings = append(v.pairings, p)
+	v.changed()
 	playSetCookie(w, r, pairCookie, p.secret, playPairTTL)
 	writeJSON(w, http.StatusCreated, map[string]any{"code": p.code, "expires_at": p.expiresAt.Unix(), "approved": false})
 }

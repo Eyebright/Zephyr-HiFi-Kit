@@ -44,9 +44,16 @@ func ParseAplayL(out string) []ALSADevice {
 		}
 		card, _ := strconv.Atoi(m[1])
 		dev, _ := strconv.Atoi(m[3])
-		name := strings.TrimSpace(m[2])
-		if bracket := strings.Index(name, "["); bracket >= 0 {
-			name = strings.TrimSpace(name[:bracket])
+		name := bracketOrRaw(m[2])
+		if description := bracketOrRaw(m[4]); description != "" && description != name {
+			if name == "" {
+				name = description
+			} else {
+				name += " · " + description
+			}
+		}
+		if name == "" {
+			name = fmt.Sprintf("ALSA %d,%d", card, dev)
 		}
 		devs = append(devs, ALSADevice{
 			Card: card, Device: dev, Name: name,
@@ -54,6 +61,17 @@ func ParseAplayL(out string) []ALSADevice {
 		})
 	}
 	return devs
+}
+
+// bracketOrRaw prefers ALSA's full description to its short card/PCM identifier.
+func bracketOrRaw(text string) string {
+	text = strings.TrimSpace(text)
+	if start := strings.IndexByte(text, '['); start >= 0 {
+		if end := strings.LastIndexByte(text, ']'); end > start {
+			return strings.TrimSpace(text[start+1 : end])
+		}
+	}
+	return strings.TrimSuffix(text, ",")
 }
 
 // CardsSignature returns the raw /proc/asound/cards content, a cheap hotplug

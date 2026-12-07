@@ -165,6 +165,85 @@ func TestStatusCapabilitiesRefresh(t *testing.T) {
 	}
 }
 
+func TestStatusInventoryRevisions(t *testing.T) {
+	h := setup(t)
+	nodeID, _ := h.register(t, "status-revisions", true)
+	e := &endpoint{nodeID: nodeID, srv: h.srv}
+	caps := zat.Caps{
+		Rates: []int{44100}, ALSADevices: []string{"hw:0,0"},
+		ALSADeviceInfo: []zat.ALSADevice{{HW: "hw:0,0", Name: "Old name"}},
+	}
+	report := func(st zat.Status, changed bool) {
+		t.Helper()
+		assertInventoryRevision(t, h.nodes, changed, func() { e.acceptStatus(st, time.Now()) })
+	}
+	report(zat.Status{Caps: &caps}, true)
+	report(zat.Status{Caps: &caps, PTS: 123, BufferMS: 200, Underruns: 1}, false)
+	report(zat.Status{PTS: 456, BufferMS: 300, Underruns: 2}, false)
+
+	caps.ALSADeviceInfo = []zat.ALSADevice{{HW: "hw:0,0", Name: "HDA Intel PCH · ALC3253 Analog"}}
+	report(zat.Status{Caps: &caps}, true)
+	report(zat.Status{Caps: &caps}, false)
+	rows, err := h.nodes.Devices(nodeID)
+	if err != nil || len(rows) != 2 || rows[1].HW != "hw:0,0" || rows[1].ReportedName != caps.ALSADeviceInfo[0].Name {
+		t.Fatalf("name-only caps not persisted: %+v, %v", rows, err)
+	}
+
+	legacy := zat.Status{ALSADeviceInfo: []zat.ALSADevice{{HW: "hw:0,0", Name: "Legacy renamed DAC"}}}
+	report(legacy, true)
+	report(legacy, false)
+	rows, err = h.nodes.Devices(nodeID)
+	if err != nil || len(rows) != 2 || rows[1].ReportedName != "Legacy renamed DAC" || !sameStrings(e.caps.ALSADevices, caps.ALSADevices) {
+		t.Fatalf("name-only legacy status not merged: %+v caps=%+v err=%v", rows, e.caps, err)
+	}
+
+	// SyncDevices intentionally keeps unplugged configuration rows. Both report
+	// shapes must invalidate the live inventory even when no database row changes.
+	report(zat.Status{ALSADevices: []string{}, ALSADeviceInfo: []zat.ALSADevice{}}, true)
+	report(zat.Status{ALSADevices: []string{}, ALSADeviceInfo: []zat.ALSADevice{}}, false)
+	report(zat.Status{Caps: &caps}, true)
+	caps.ALSADevices, caps.ALSADeviceInfo = nil, nil
+	report(zat.Status{Caps: &caps}, true)
+	report(zat.Status{Caps: &caps}, false)
+	rows, err = h.nodes.Devices(nodeID)
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("removal discarded the configured output: %+v, %v", rows, err)
+	}
+}
+
+func TestStatusCapabilityOnlyRevisions(t *testing.T) {
+	h := setup(t)
+	nodeID, _ := h.register(t, "capability-revisions", true)
+	e := &endpoint{nodeID: nodeID, srv: h.srv}
+	for _, tt := range []struct {
+		name string
+		caps zat.Caps
+	}{
+		{"codecs", zat.Caps{Codecs: []string{"pcm_s16le"}}},
+		{"formats", zat.Caps{Formats: []zat.Format{zat.S24LE}}},
+		{"rates", zat.Caps{Rates: []int{192000}}},
+		{"channels", zat.Caps{MaxChannels: 8}},
+		{"MQA", zat.Caps{MQA: true}},
+		{"DoP", zat.Caps{DoP: true}},
+		{"TLS", zat.Caps{TLS: true}},
+		{"power", zat.Caps{Power: []string{"reboot"}}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			e.caps = zat.Caps{}
+			assertInventoryRevision(t, h.nodes, true, func() {
+				e.acceptStatus(zat.Status{Caps: &tt.caps}, time.Now())
+			})
+			assertInventoryRevision(t, h.nodes, false, func() {
+				e.acceptStatus(zat.Status{Caps: &tt.caps, PTS: 999, BufferMS: 100}, time.Now())
+			})
+		})
+	}
+	if !sameCaps(zat.Caps{}, zat.Caps{Codecs: []string{}, Formats: []zat.Format{}, Rates: []int{},
+		ALSADevices: []string{}, ALSADeviceInfo: []zat.ALSADevice{}, Power: []string{}}) {
+		t.Fatal("empty and omitted capability lists must compare equal")
+	}
+}
+
 func TestListeningIgnoresStaleSessionAndDisconnectedStatus(t *testing.T) {
 	st := listeningStore(t)
 	ctx, cancel := context.WithCancel(context.Background())

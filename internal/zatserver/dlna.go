@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -30,10 +31,12 @@ type dlnaOutput struct {
 	udn    string
 	client *http.Client
 
-	mu     sync.Mutex
-	avtURL string
-	rcURL  string
-	cmURL  string
+	mu      sync.Mutex
+	avtURL  string
+	rcURL   string
+	cmURL   string
+	address string
+	caps    node.DLNACaps
 }
 
 // EnableDLNA wires the SSDP discovery loop to this server's device registry and publishes the
@@ -44,6 +47,7 @@ func (s *Server) EnableDLNA(interval time.Duration, ignorePath string) (*dlna.Se
 	if err != nil {
 		return nil, err
 	}
+	svc.SetOnChange(s.nodes.NotifyChanges)
 	s.dlnaMu.Lock()
 	s.dlnaSvc = svc
 	s.dlnaMu.Unlock()
@@ -74,22 +78,35 @@ func (s *Server) SyncDLNAEndpoints() {
 // SyncDLNA makes one renderer selectable without disturbing what it is doing: a
 // renderer that changed address while playing keeps its session and gets new control URLs.
 func (s *Server) SyncDLNA(r node.DLNARenderer) {
+	// Serialize discovery and approval without holding s.mu while taking e.mu.
+	s.dlnaMu.Lock()
+	changed := s.syncDLNA(r)
+	s.dlnaMu.Unlock()
+	if changed {
+		s.nodes.NotifyChanges()
+	}
+}
+
+func (s *Server) syncDLNA(r node.DLNARenderer) bool {
 	e := s.endpoint(r.NodeID)
 	if e != nil && e.dlna != nil {
-		e.dlna.setTargets(r.AVTURL, r.RCURL, r.CMURL)
+		changed := e.dlna.updateRenderer(r)
+		e.mu.Lock()
+		previous := e.caps
 		// The rate ceiling is the one part of a sighting that can arrive after the endpoint:
 		// protocol info is a separate round trip, so the first pass may have registered the
 		// renderer before this server learned how fast it will go. Zero means it never said,
 		// and the ordinary ladder stays.
 		if r.Caps.MaxRate > 0 {
-			e.mu.Lock()
 			e.caps.Rates = dlnaRates(r.Caps.MaxRate)
-			e.mu.Unlock()
 		}
-		return
+		e.caps.ALSADeviceInfo = []zat.ALSADevice{{HW: node.DLNADeviceHW, Name: r.Name}}
+		changed = !sameCaps(previous, e.caps) || changed
+		e.mu.Unlock()
+		return changed
 	}
-	out := &dlnaOutput{nodeID: r.NodeID, udn: r.UDN, avtURL: r.AVTURL, rcURL: r.RCURL, cmURL: r.CMURL,
-		client: dlna.NewHTTPClient()}
+	out := &dlnaOutput{nodeID: r.NodeID, udn: r.UDN, client: dlna.NewHTTPClient()}
+	out.updateRenderer(r)
 	e = &endpoint{
 		nodeID: r.NodeID,
 		srv:    s,
@@ -113,11 +130,14 @@ func (s *Server) SyncDLNA(r node.DLNARenderer) {
 	s.mu.Lock()
 	s.conns[r.NodeID] = e
 	s.mu.Unlock()
+	return true
 }
 
 // ForgetDLNA drops a renderer's endpoint, used when its approval is revoked. The node
 // row is deleted by the caller; leaving the endpoint behind would keep the device selectable.
 func (s *Server) ForgetDLNA(nodeID string) {
+	s.dlnaMu.Lock()
+	defer s.dlnaMu.Unlock()
 	e := s.endpoint(nodeID)
 	if e == nil || e.dlna == nil {
 		return
@@ -143,10 +163,15 @@ func dlnaRates(maxRate int) []int {
 	return out
 }
 
-func (o *dlnaOutput) setTargets(avtURL, rcURL, cmURL string) {
+func (o *dlnaOutput) updateRenderer(r node.DLNARenderer) bool {
 	o.mu.Lock()
-	o.avtURL, o.rcURL, o.cmURL = avtURL, rcURL, cmURL
-	o.mu.Unlock()
+	defer o.mu.Unlock()
+	changed := o.avtURL != r.AVTURL || o.rcURL != r.RCURL || o.cmURL != r.CMURL || o.address != r.Address ||
+		o.caps.MaxRate != r.Caps.MaxRate || o.caps.Gapless != r.Caps.Gapless || !slices.Equal(o.caps.Formats, r.Caps.Formats)
+	o.avtURL, o.rcURL, o.cmURL, o.address = r.AVTURL, r.RCURL, r.CMURL, r.Address
+	o.caps = r.Caps
+	o.caps.Formats = slices.Clone(r.Caps.Formats)
+	return changed
 }
 
 func (o *dlnaOutput) targets() (avtURL, rcURL, cmURL string) {

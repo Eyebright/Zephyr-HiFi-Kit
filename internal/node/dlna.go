@@ -3,6 +3,7 @@ package node
 import (
 	"database/sql"
 	"errors"
+	"reflect"
 	"strings"
 	"time"
 
@@ -90,9 +91,14 @@ func (s *Service) ApproveDLNA(r DLNARenderer) (DLNARenderer, error) {
 	if r.NodeID == "" {
 		return DLNARenderer{}, errors.New("node: renderer has no node id")
 	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return DLNARenderer{}, err
+	}
+	defer tx.Rollback()
 	now := time.Now().Unix()
 	var existing string
-	err := s.db.QueryRow(`SELECT node_id FROM dlna_renderers WHERE udn=?`, r.UDN).Scan(&existing)
+	err = tx.QueryRow(`SELECT node_id FROM dlna_renderers WHERE udn=?`, r.UDN).Scan(&existing)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return DLNARenderer{}, err
 	}
@@ -101,7 +107,15 @@ func (s *Service) ApproveDLNA(r DLNARenderer) (DLNARenderer, error) {
 	} else {
 		r.NodeID = existing
 	}
-	if _, err := s.db.Exec(`INSERT INTO nodes
+	beforeNode, err := scanNode(tx.QueryRow(`SELECT `+nodeCols+` FROM nodes WHERE node_id=?`, r.NodeID))
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return DLNARenderer{}, err
+	}
+	before, err := scanDLNARow(tx.QueryRow(dlnaSelect+` WHERE d.node_id=?`, r.NodeID).Scan)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return DLNARenderer{}, err
+	}
+	if _, err := tx.Exec(`INSERT INTO nodes
 		(node_id,alias,status,last_seen,registered_at,authorized,authorized_at,kind,ip,dac_device,build_flavor,offline_after)
 		VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(node_id) DO UPDATE SET
@@ -113,21 +127,33 @@ func (s *Service) ApproveDLNA(r DLNARenderer) (DLNARenderer, error) {
 		"", int64(s.offlineAfter/time.Second)); err != nil {
 		return DLNARenderer{}, err
 	}
-	if _, err := s.db.Exec(`INSERT INTO dlna_renderers
+	if _, err := tx.Exec(`INSERT INTO dlna_renderers
 		(node_id,udn,name,address,avt_url,rc_url,cm_url,approved_at,last_seen) VALUES(?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(node_id) DO UPDATE SET udn=excluded.udn,name=excluded.name,address=excluded.address,
 			avt_url=excluded.avt_url,rc_url=excluded.rc_url,cm_url=excluded.cm_url,last_seen=excluded.last_seen`,
 		r.NodeID, r.UDN, r.Name, r.Address, r.AVTURL, r.RCURL, r.CMURL, now, now); err != nil {
 		return DLNARenderer{}, err
 	}
-	r.DeviceKey = r.NodeID + "::" + DLNADeviceHW
-	if err := s.upsertDLNADevice(r); err != nil {
+	deviceChanged, err := upsertDLNADevice(tx, r)
+	if err != nil {
 		return DLNARenderer{}, err
 	}
-	// The console is handed the row as stored rather than the argument it sent: the device key,
-	// the approval time and whether the renderer answers come from the database, and a caller
-	// that reads them back gets the same truth the device list will show.
-	return s.GetDLNA(r.NodeID)
+	afterNode, err := scanNode(tx.QueryRow(`SELECT `+nodeCols+` FROM nodes WHERE node_id=?`, r.NodeID))
+	if err != nil {
+		return DLNARenderer{}, err
+	}
+	after, err := scanDLNARow(tx.QueryRow(dlnaSelect+` WHERE d.node_id=?`, r.NodeID).Scan)
+	if err != nil {
+		return DLNARenderer{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return DLNARenderer{}, err
+	}
+	before.LastSeen = after.LastSeen
+	if deviceChanged || !sameNodeState(beforeNode, afterNode) || !reflect.DeepEqual(before, after) {
+		s.NotifyChanges()
+	}
+	return after, nil
 }
 
 // upsertDLNADevice writes the one output row a renderer contributes. The row is enabled by
@@ -137,25 +163,25 @@ func (s *Service) ApproveDLNA(r DLNARenderer) (DLNARenderer, error) {
 // The advertised name goes into reported_name, the column that means "what the device called
 // itself"; name stays empty so the operator's own label, if they set one, is what the console
 // keeps showing.
-func (s *Service) upsertDLNADevice(r DLNARenderer) error {
-	formats := strings.Join(r.Caps.Formats, ",")
-	gapless := 0
-	if r.Caps.Gapless {
-		gapless = 1
-	}
-	res, err := s.db.Exec(`UPDATE node_devices SET transport='dlna',formats=?,max_rate=?,gapless=?,reported_name=?,enabled=1,enabled_set=1
-		WHERE node_id=? AND hw=?`, formats, r.Caps.MaxRate, gapless, r.Name, r.NodeID, DLNADeviceHW)
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n > 0 {
-		return nil
-	}
-	_, err = s.db.Exec(`INSERT INTO node_devices
+func upsertDLNADevice(tx *sql.Tx, r DLNARenderer) (bool, error) {
+	res, err := tx.Exec(`INSERT INTO node_devices
 		(node_id,hw,name,reported_name,enabled,enabled_set,sort,volume,transport,formats,max_rate,gapless)
-		VALUES(?,?,'',?,1,1,(SELECT COALESCE(MAX(sort),-1)+1 FROM node_devices WHERE node_id=?),100,'dlna',?,?,?)`,
-		r.NodeID, DLNADeviceHW, r.Name, r.NodeID, formats, r.Caps.MaxRate, gapless)
-	return err
+		VALUES(?,?,'',?,1,1,(SELECT COALESCE(MAX(sort),-1)+1 FROM node_devices WHERE node_id=?),100,'dlna',?,?,?)
+		ON CONFLICT(node_id,hw) DO UPDATE SET transport='dlna',formats=excluded.formats,
+			max_rate=excluded.max_rate,gapless=excluded.gapless,reported_name=excluded.reported_name,enabled=1,enabled_set=1
+		WHERE node_devices.transport IS NOT 'dlna' OR node_devices.formats IS NOT excluded.formats
+			OR node_devices.max_rate IS NOT excluded.max_rate OR node_devices.gapless IS NOT excluded.gapless
+			OR node_devices.reported_name IS NOT excluded.reported_name OR node_devices.enabled<>1`,
+		r.NodeID, DLNADeviceHW, r.Name, r.NodeID, strings.Join(r.Caps.Formats, ","), r.Caps.MaxRate, boolInt(r.Caps.Gapless))
+	if err != nil {
+		return false, err
+	}
+	count, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	_, err = tx.Exec(`UPDATE node_devices SET enabled_set=1 WHERE node_id=? AND hw=? AND enabled_set=0`, r.NodeID, DLNADeviceHW)
+	return count > 0, err
 }
 
 // GetDLNA returns one approved renderer by node id.
@@ -220,42 +246,46 @@ func (s *Service) DLNAUDNs() (map[string]bool, error) {
 // that stopped answering is swept offline by the ordinary stale-node sweep, because presence
 // is the only heartbeat one of these rows can have.
 func (s *Service) DLNAPresence(nodeID, address string, caps DLNACaps) (bool, error) {
-	now := time.Now().Unix()
-	var was string
-	if err := s.db.QueryRow(`SELECT status FROM nodes WHERE node_id=? AND kind=?`,
-		nodeID, domain.NodeKindDLNA).Scan(&was); err != nil {
-		return false, err
-	}
-	args := []any{now, nodeID}
-	update := `UPDATE dlna_renderers SET last_seen=? WHERE node_id=?`
-	if address != "" {
-		update = `UPDATE dlna_renderers SET address=?,last_seen=? WHERE node_id=?`
-		args = []any{address, now, nodeID}
-	}
-	if _, err := s.db.Exec(update, args...); err != nil {
-		return false, err
-	}
-	if address != "" {
-		if _, err := s.db.Exec(`UPDATE nodes SET ip=? WHERE node_id=?`, address, nodeID); err != nil {
+	wasOnline := false
+	_, err := s.updateNode(nodeID, false, func(tx *sql.Tx, n domain.Node) (bool, error) {
+		if !domain.IsDLNANode(n) {
+			return false, ErrNotDLNA
+		}
+		wasOnline = n.Status == domain.NodeOnline
+		now := time.Now().Unix()
+		changed := false
+		if address != "" {
+			res, err := tx.Exec(`UPDATE dlna_renderers SET address=? WHERE node_id=? AND address IS NOT ?`, address, nodeID, address)
+			if err != nil {
+				return false, err
+			}
+			count, err := res.RowsAffected()
+			if err != nil {
+				return false, err
+			}
+			changed = count > 0
+		}
+		if _, err := tx.Exec(`UPDATE dlna_renderers SET last_seen=? WHERE node_id=?`, now, nodeID); err != nil {
 			return false, err
 		}
-	}
-	if _, err := s.db.Exec(`UPDATE nodes SET status=?,last_seen=? WHERE node_id=?`,
-		domain.NodeOnline, now, nodeID); err != nil {
+		if _, err := tx.Exec(`UPDATE nodes SET status=?,last_seen=?,ip=CASE WHEN ?<>'' THEN ? ELSE ip END WHERE node_id=?`,
+			domain.NodeOnline, now, address, address, nodeID); err != nil {
+			return false, err
+		}
+		capsChanged, err := setDLNACaps(tx, nodeID, caps)
+		return changed || capsChanged, err
+	})
+	if err != nil {
 		return false, err
 	}
-	if err := s.setDLNACaps(nodeID, caps); err != nil {
-		return false, err
-	}
-	return was == domain.NodeOnline, nil
+	return wasOnline, nil
 }
 
 // SetDLNAOffline marks a renderer unreachable when a control call proves it, so the console
 // does not keep offering a device that answered a search minutes ago and is gone now.
 func (s *Service) SetDLNAOffline(nodeID string) error {
-	_, err := s.db.Exec(`UPDATE nodes SET status=? WHERE node_id=? AND kind=?`,
-		domain.NodeOffline, nodeID, domain.NodeKindDLNA)
-	return err
+	return s.notifyAffected(s.db.Exec(`UPDATE nodes SET status=? WHERE node_id=? AND kind=? AND status<>?`,
+		domain.NodeOffline, nodeID, domain.NodeKindDLNA, domain.NodeOffline))
 }
 
 // RemoveDLNA deletes a renderer's addressing, device and node rows. What is bound to its
@@ -290,23 +320,30 @@ func (s *Service) RemoveDLNA(nodeID string) error {
 		{`DELETE FROM playback_sleep_timer WHERE device_key=?`, []any{key}},
 		{`DELETE FROM nodes WHERE node_id=? AND kind=?`, []any{nodeID, domain.NodeKindDLNA}},
 	}
+	var res sql.Result
 	for _, q := range stmts {
-		if _, err := tx.Exec(q.stmt, q.args...); err != nil {
+		res, err = tx.Exec(q.stmt, q.args...)
+		if err != nil {
 			return err
 		}
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	return s.notifyAffected(res, nil)
 }
 
-func (s *Service) setDLNACaps(nodeID string, caps DLNACaps) error {
+func setDLNACaps(tx *sql.Tx, nodeID string, caps DLNACaps) (bool, error) {
 	if len(caps.Formats) == 0 && caps.MaxRate == 0 && !caps.Gapless {
-		return nil
+		return false, nil
 	}
-	gapless := 0
-	if caps.Gapless {
-		gapless = 1
+	formats, gapless := strings.Join(caps.Formats, ","), boolInt(caps.Gapless)
+	res, err := tx.Exec(`UPDATE node_devices SET formats=?,max_rate=?,gapless=? WHERE node_id=? AND hw=?
+		AND (formats IS NOT ? OR max_rate IS NOT ? OR gapless IS NOT ?)`,
+		formats, caps.MaxRate, gapless, nodeID, DLNADeviceHW, formats, caps.MaxRate, gapless)
+	if err != nil {
+		return false, err
 	}
-	_, err := s.db.Exec(`UPDATE node_devices SET formats=?,max_rate=?,gapless=? WHERE node_id=? AND hw=?`,
-		strings.Join(caps.Formats, ","), caps.MaxRate, gapless, nodeID, DLNADeviceHW)
-	return err
+	count, err := res.RowsAffected()
+	return count > 0, err
 }

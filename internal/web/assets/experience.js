@@ -198,6 +198,9 @@ function experienceSessionChanged(invalidate = false) {
     // Keep the mutation lock until its request settles; late results are discarded.
   }
   XP.authenticated = authenticated;
+  if ((changed || invalidate) && typeof startDeviceEvents === "function") {
+    startDeviceEvents(true); invalidateDeviceInventory();
+  }
   if (changed || invalidate || !SETTINGS.session) experiencePaintOnboarding();
   experienceApplyAccess();
 }

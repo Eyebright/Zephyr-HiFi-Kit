@@ -475,22 +475,20 @@ async function tpTickDiscovery(force) {
   TOPO.discoveryAt = now;
   await refreshTerminalDiscovery($("#terminal-center"), TC.epoch);
 }
-// The map's own refresh: one aggregate read for the terminals, outputs and links, then the two
-// slow layers on their own clock so the 4 s repaint cycle does not become a 4 s discovery poll.
-async function refreshTopology() {
+async function refreshTopology(force = false) {
   await refreshTerminalCenter(true);
-  await Promise.allSettled([tpTickDiscovery(false), tpLoadControllers(false)]);
+  await Promise.allSettled([tpTickDiscovery(force), tpLoadControllers(force)]);
   if (tpActive()) paintTopology();
 }
 // Writes from either half of the devices page come through here: map mode re-reads the aggregate,
 // list mode keeps the workspace's per-node refresh.
-function refreshDevicesView() {
-  if (tpActive()) return refreshTopology();
+function refreshDevicesView(force = false) {
+  if (tpActive()) return refreshTopology(force);
   tpExpandList();
   // The remote controller card renders under this list, so its read belongs here; the map keeps
   // its own controller layer instead of paying for the card.
-  if (typeof refreshPlayAuth === "function") refreshPlayAuth(false);
-  return refreshTerminalCenter();
+  const auth = typeof refreshPlayAuth === "function" ? refreshPlayAuth(force, true) : null;
+  return Promise.all([auth, refreshTerminalCenter()]);
 }
 // The list view is the same devices the map draws, so entering it opens each terminal's outputs
 // once instead of leaving a second layer to unfold. A manual collapse still sticks.
@@ -531,10 +529,8 @@ Object.assign(ACT, {
   "tp-mode": ds => tpSetMode(ds.mode),
   "tp-refresh": () => {
     TOPO.playLoaded.clear(); TOPO.discoveryAt = 0; TOPO.controllerAt = 0;
-    // The controller card throttles its own reads, so a manual refresh steps outside that clock.
-    const auth = typeof refreshPlayAuth === "function" ? refreshPlayAuth(true) : null;
-    const main = refreshDevicesView();
-    return Promise.all([auth, main]);
+    invalidateDeviceInventory();
+    return refreshDeviceInventory();
   },
   "tp-idle": () => tpSetIdle(!TOPO.idle),
   "tp-offline": () => {

@@ -3,6 +3,7 @@ package zatserver
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -112,6 +113,64 @@ func TestEnableDLNARegistersApprovedRenderers(t *testing.T) {
 	st, err := h.srv.StatusDevice(reg.NodeID, reg.DeviceKey)
 	if err != nil || !st.Connected {
 		t.Fatalf("renderer not registered at startup: %+v %v", st, err)
+	}
+}
+
+func TestDLNAInventoryRevisions(t *testing.T) {
+	h := setup(t)
+	reg := approvedRenderer(t, h)
+	assertInventoryRevision(t, h.nodes, true, func() { h.srv.SyncDLNA(reg) })
+	e := h.srv.endpoint(reg.NodeID)
+	reg.LastSeen++
+	assertInventoryRevision(t, h.nodes, false, func() { h.srv.SyncDLNA(reg) })
+	for _, tt := range []struct {
+		name   string
+		update func()
+	}{
+		{"address", func() { reg.Address = "192.168.0.61:49152" }},
+		{"AVTransport URL", func() { reg.AVTURL += "/new" }},
+		{"RenderingControl URL", func() { reg.RCURL += "/new" }},
+		{"ConnectionManager URL", func() { reg.CMURL = "http://192.168.0.61/cm" }},
+		{"rate", func() { reg.Caps.MaxRate = 192000 }},
+		{"formats", func() { reg.Caps.Formats = []string{"lpcm", "flac"} }},
+		{"gapless", func() { reg.Caps.Gapless = true }},
+		{"name", func() { reg.Name = "Renamed renderer" }},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.update()
+			assertInventoryRevision(t, h.nodes, true, func() { h.srv.SyncDLNA(reg) })
+			assertInventoryRevision(t, h.nodes, false, func() { h.srv.SyncDLNA(reg) })
+			if h.srv.endpoint(reg.NodeID) != e {
+				t.Fatal("inventory refresh replaced the endpoint")
+			}
+		})
+	}
+	e.mu.Lock()
+	name := e.caps.ALSADeviceInfo[0].Name
+	e.mu.Unlock()
+	if name != reg.Name {
+		t.Fatalf("renderer output name not refreshed: %q", name)
+	}
+	assertInventoryRevision(t, h.nodes, true, func() { h.srv.ForgetDLNA(reg.NodeID) })
+	assertInventoryRevision(t, h.nodes, false, func() { h.srv.ForgetDLNA(reg.NodeID) })
+}
+
+func TestConcurrentSyncDLNAInsertsOnce(t *testing.T) {
+	h := setup(t)
+	reg := approvedRenderer(t, h)
+	before, _ := h.nodes.Changes()
+	var workers sync.WaitGroup
+	for i := 0; i < 12; i++ {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			h.srv.SyncDLNA(reg)
+		}()
+	}
+	workers.Wait()
+	after, _ := h.nodes.Changes()
+	if after != before+1 {
+		t.Fatalf("identical concurrent sightings produced %d revisions, want one insertion", after-before)
 	}
 }
 

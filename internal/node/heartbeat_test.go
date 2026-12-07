@@ -2,6 +2,7 @@ package node
 
 import (
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -193,6 +194,106 @@ func TestLoopbackAddress(t *testing.T) {
 		if loopbackAddress(ip) != "" {
 			t.Fatalf("loopbackAddress(%q) should be empty", ip)
 		}
+	}
+}
+
+func TestHeartbeatOnlyNotifiesStateChanges(t *testing.T) {
+	s := newSvc(t)
+	n, _ := registeredNode(t, s, "192.168.1.31")
+	hb := Heartbeat{AgentVersion: "1", BuildFlavor: "full"}
+	peer := n.IP
+	beat := func() error { _, err := s.Heartbeat(n.NodeID, hb, peer); return err }
+	checkChange(t, s, true, beat)
+	for i := 0; i < 3; i++ {
+		if _, err := s.db.Exec(`UPDATE nodes SET last_seen=1 WHERE node_id=?`, n.NodeID); err != nil {
+			t.Fatal(err)
+		}
+		hb.CPU, hb.MemMB, hb.TempC = float64(i+1), float64(i+2), float64(i+3)
+		checkChange(t, s, false, beat)
+		got, err := s.Get(n.NodeID)
+		if err != nil || got.LastSeen <= 1 || got.CPU != hb.CPU || got.MemMB != hb.MemMB || got.TempC != hb.TempC {
+			t.Fatalf("quiet heartbeat did not persist telemetry: %+v, %v", got, err)
+		}
+	}
+	hb.BuildFlavor = ""
+	peer = "127.0.0.1"
+	checkChange(t, s, false, beat)
+	for _, change := range []func(){
+		func() { hb.AgentVersion = "2" },
+		func() { hb.BuildFlavor = "minimal" },
+		func() { hb.BomID = "bom" },
+		func() { hb.BomVersion = 2 },
+		func() { hb.Playing = true },
+		func() { hb.ActiveProto = "zat" },
+		func() { hb.DacHolderPID = 42 },
+		func() { peer = "192.168.1.32" },
+	} {
+		change()
+		checkChange(t, s, true, beat)
+		checkChange(t, s, false, beat)
+	}
+	checkChange(t, s, false, func() error {
+		var wg sync.WaitGroup
+		for i := 0; i < 12; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if err := beat(); err != nil {
+					t.Error(err)
+				}
+			}()
+		}
+		wg.Wait()
+		return nil
+	})
+}
+
+func TestOfflineTransportAndAuthorizationChanges(t *testing.T) {
+	s := newSvc(t)
+	n, _ := registeredNode(t, s, "192.168.1.31")
+	for _, mode := range []string{"tls", "plain", "unsupported"} {
+		checkChange(t, s, true, func() error { return s.SetTransport(n.NodeID, mode) })
+		checkChange(t, s, false, func() error { return s.SetTransport(n.NodeID, mode) })
+	}
+	checkChange(t, s, false, func() error { return s.SetTransport(n.NodeID, "") })
+	checkChange(t, s, false, func() error { return s.SetAuthorized(n.NodeID, false) })
+	checkChange(t, s, true, func() error { return s.SetAuthorized(n.NodeID, true) })
+	if _, err := s.db.Exec(`UPDATE nodes SET authorized_at=1 WHERE node_id=?`, n.NodeID); err != nil {
+		t.Fatal(err)
+	}
+	checkChange(t, s, false, func() error { return s.SetAuthorized(n.NodeID, true) })
+	if got, err := s.Get(n.NodeID); err != nil || got.AuthorizedAt != 1 {
+		t.Fatal("repeated authorization changed its timestamp")
+	}
+	checkChange(t, s, true, func() error { return s.SetAuthorized(n.NodeID, false) })
+	checkChange(t, s, false, func() error { return s.SetAuthorized(n.NodeID, false) })
+	if _, err := s.db.Exec(`UPDATE nodes SET last_seen=1 WHERE node_id=?`, n.NodeID); err != nil {
+		t.Fatal(err)
+	}
+	checkChange(t, s, true, func() error {
+		count, err := s.SweepOffline()
+		if count != 1 {
+			t.Fatalf("offline count = %d", count)
+		}
+		return err
+	})
+	checkChange(t, s, false, func() error { _, err := s.SweepOffline(); return err })
+	checkChange(t, s, true, func() error { _, err := s.Heartbeat(n.NodeID, Heartbeat{}, n.IP); return err })
+	checkChange(t, s, false, func() error { _, err := s.Heartbeat(n.NodeID, Heartbeat{}, n.IP); return err })
+	checkChange(t, s, true, func() error { return s.SetPlaying(n.NodeID, true, "zat", 42) })
+	checkChange(t, s, false, func() error { return s.SetPlaying(n.NodeID, true, "zat", 42) })
+	for _, write := range []func() error{
+		func() error { return s.SetTransport("missing", "tls") },
+		func() error { return s.SetAuthorized("missing", true) },
+		func() error { return s.SetPlaying("missing", true, "zat", 42) },
+		func() error { _, err := s.Heartbeat("missing", Heartbeat{}, ""); return err },
+	} {
+		checkChange(t, s, false, func() error {
+			if err := write(); err == nil {
+				t.Fatal("unknown node write succeeded")
+			}
+			return nil
+		})
 	}
 }
 

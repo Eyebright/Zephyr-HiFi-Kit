@@ -2,8 +2,11 @@ package discovery
 
 import (
 	"errors"
+	"fmt"
 	"net"
 	"path/filepath"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -167,4 +170,203 @@ func TestProbeMismatchAndUnsafeHints(t *testing.T) {
 	if s.Observe(e) {
 		t.Fatal("TXT/SRV mismatch accepted")
 	}
+}
+
+// Every notification is checked with a reentrant List call and must complete before
+// the mutating operation returns, without relying on an asynchronous worker.
+func expectPendingChanges(t *testing.T, s *Service, want int32, action func()) {
+	t.Helper()
+	var calls atomic.Int32
+	s.SetOnChange(func() {
+		s.List()
+		calls.Add(1)
+	})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		action()
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("candidate callback deadlocked")
+	}
+	if got := calls.Load(); got != want {
+		t.Fatalf("notifications = %d, want %d", got, want)
+	}
+}
+
+func TestPendingChangeNotifications(t *testing.T) {
+	s, now := service(t)
+	e := advertisement("a", "192.168.1.21")
+	expectPendingChanges(t, s, 0, func() {
+		s.List()
+		s.Observe(advertisement("unsafe", "8.8.8.8"))
+	})
+	expectPendingChanges(t, s, 1, func() { s.Observe(e) })
+	first := s.List()[0]
+	*now = now.Add(time.Minute)
+	expectPendingChanges(t, s, 0, func() { s.Observe(e) })
+	m, _ := enrollment.ParseTXT(e.Text)
+	m.Version = "0.90"
+	e.Text = m.TXT()
+	expectPendingChanges(t, s, 1, func() { s.Observe(e) })
+	p := s.List()[0]
+	if p.ID == first.ID {
+		t.Fatal("identity update retained the old handle")
+	}
+	expectPendingChanges(t, s, 0, func() {
+		if _, err := s.Begin(p.ID); err != nil {
+			t.Error(err)
+		}
+		s.Observe(e)
+		if err := s.Ignore(p.ID); !errors.Is(err, ErrBusy) {
+			t.Errorf("ignore busy: %v", err)
+		}
+		s.Finish(p, false)
+	})
+	expectPendingChanges(t, s, 1, func() { s.Finish(p, true) })
+	expectPendingChanges(t, s, 0, func() { s.Finish(p, true) })
+	e.Addr = net.ParseIP("192.168.1.22")
+	expectPendingChanges(t, s, 1, func() { s.Observe(e) })
+	p = s.List()[0]
+	expectPendingChanges(t, s, 1, func() {
+		if err := s.Ignore(p.ID); err != nil {
+			t.Error(err)
+		}
+	})
+	expectPendingChanges(t, s, 0, func() {
+		s.Observe(e)
+		if err := s.Ignore(p.ID); !errors.Is(err, ErrNotFound) {
+			t.Errorf("ignore missing: %v", err)
+		}
+	})
+	*now = now.Add(IgnoreTTL)
+	expectPendingChanges(t, s, 0, func() { s.prune() }) // ignore/rate expiry only
+}
+
+func TestPendingExpiryNotificationsCoalesce(t *testing.T) {
+	for _, method := range []string{"list", "begin missing", "begin live", "begin busy", "ignore missing", "ignore live", "ignore busy", "observe duplicate", "observe busy", "observe ignored", "observe limited", "observe new", "prune"} {
+		t.Run(method, func(t *testing.T) {
+			s, now := service(t)
+			s.Observe(advertisement("expired-a", "192.168.1.22"))
+			s.Observe(advertisement("expired-b", "192.168.1.23"))
+			*now = now.Add(PendingTTL - time.Minute)
+			e := advertisement("live", "192.168.1.21")
+			s.Observe(e)
+			m, _ := enrollment.ParseTXT(e.Text)
+			p := s.pending[key(m, e.Addr.String())]
+			if method == "begin busy" || method == "ignore busy" || method == "observe busy" {
+				if _, err := s.Begin(p.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if method == "observe ignored" {
+				if err := s.Ignore(p.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if method == "observe limited" {
+				s.rate[p.IP] = []time.Time{*now, *now, *now}
+			}
+			*now = now.Add(time.Minute)
+			expectPendingChanges(t, s, 1, func() {
+				switch method {
+				case "list":
+					s.List()
+				case "begin missing":
+					if _, err := s.Begin("missing"); !errors.Is(err, ErrNotFound) {
+						t.Errorf("begin missing: %v", err)
+					}
+				case "begin live", "begin busy":
+					s.Begin(p.ID)
+				case "ignore missing":
+					if err := s.Ignore("missing"); !errors.Is(err, ErrNotFound) {
+						t.Errorf("ignore missing: %v", err)
+					}
+				case "ignore live", "ignore busy":
+					s.Ignore(p.ID)
+				case "observe duplicate", "observe busy", "observe ignored":
+					s.Observe(e)
+				case "observe limited", "observe new":
+					s.Observe(advertisement("new", p.IP))
+				case "prune":
+					s.prune()
+				}
+			})
+			expectPendingChanges(t, s, 0, func() { s.List() })
+		})
+	}
+}
+
+func TestPendingRateLimitedIdentityDeletionNotifies(t *testing.T) {
+	s, _ := service(t)
+	e := advertisement("a", "192.168.1.21")
+	s.Observe(e)
+	s.Observe(advertisement("b", e.Addr.String()))
+	s.Observe(advertisement("c", e.Addr.String()))
+	expectPendingChanges(t, s, 0, func() { s.Observe(advertisement("d", e.Addr.String())) })
+	m, _ := enrollment.ParseTXT(e.Text)
+	m.Version = "0.90"
+	e.Text = m.TXT()
+	expectPendingChanges(t, s, 1, func() {
+		if s.Observe(e) {
+			t.Error("rate-limited replacement admitted")
+		}
+	})
+	if len(s.List()) != 2 {
+		t.Fatal("old identity not removed")
+	}
+	expectPendingChanges(t, s, 0, func() { s.Observe(e) })
+}
+
+func TestPendingBusyExpiryDoesNotNotifyUntilRemoved(t *testing.T) {
+	s, now := service(t)
+	s.Observe(advertisement("a", "192.168.1.21"))
+	p := s.List()[0]
+	s.Begin(p.ID)
+	*now = now.Add(PendingTTL)
+	expectPendingChanges(t, s, 0, func() { s.prune() })
+	expectPendingChanges(t, s, 1, func() { s.Finish(p, true) })
+}
+
+func TestPendingOnChangeRegistration(t *testing.T) {
+	s, _ := service(t)
+	var calls atomic.Int32
+	fn := func() {
+		s.List()
+		s.SetOnChange(nil)
+		calls.Add(1)
+	}
+	s.SetOnChange(fn)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.Observe(advertisement("first", "192.168.1.21"))
+		s.Observe(advertisement("second", "192.168.1.22"))
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("callback cannot replace its registration")
+	}
+	if calls.Load() != 1 {
+		t.Fatal("nil callback did not disable notifications")
+	}
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 100; i++ {
+			s.SetOnChange(fn)
+			s.SetOnChange(nil)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 100; i++ {
+			s.Observe(advertisement(fmt.Sprintf("node-%d", i), fmt.Sprintf("192.168.2.%d", i+1)))
+		}
+	}()
+	wg.Wait()
 }

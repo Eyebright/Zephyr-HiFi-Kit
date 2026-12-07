@@ -522,7 +522,7 @@ function setView(v) {
     poll("view:main", refreshOverview, 15000);
     poll("view:listening", refreshListening, 30000);
   }
-  else if (v === "devices") poll("view:main", () => refreshFor(v, true), 4000);
+  else if (v === "devices" && typeof startTerminalTaskPolling === "function") startTerminalTaskPolling();
   else if (v === "library") poll("view:main", () => refreshLibraryLive(), 3000);
 }
 
@@ -875,10 +875,51 @@ function paintModePopover(prefix, mode, enabled) {
 }
 const PB = {
   deviceKey: "", nodeId: "", device: null, chosen: false,
-  nodes: [], devices: [], registry: [], loaded: false, nodesError: false, devicesError: false, nodesAt: 0,
+  nodes: [], devices: [], registry: [], loaded: false, nodesError: false, devicesError: false, nodesAt: 0, inventoryRevision: 0,
   seq: 0, busy: null, fresh: false, trackID: "", track: null, dragging: false, volDrag: false,
   seekContext: null, seekPending: 0, volPending: 0, mutePrev: {}, pendingTransport: null
 };
+const DEVICE_EVENTS = { source: null, last: "", timer: 0, busy: false, pending: false };
+function invalidateDeviceInventory() {
+  PB.inventoryRevision++; PB.nodesAt = 0;
+  DEVICE_EVENTS.pending = true;
+  if (DEVICE_EVENTS.timer || DEVICE_EVENTS.busy) return;
+  DEVICE_EVENTS.timer = setTimeout(() => { DEVICE_EVENTS.timer = 0; refreshDeviceInventory(); }, 120);
+}
+async function refreshDeviceInventory() {
+  if (DEVICE_EVENTS.busy) return;
+  DEVICE_EVENTS.busy = true;
+  try {
+    while (DEVICE_EVENTS.pending) {
+      DEVICE_EVENTS.pending = false;
+      await Promise.allSettled([PB.busy, typeof TC !== "undefined" ? TC.busy : null]);
+      await Promise.allSettled([
+        refreshPlayerBar(),
+        S.view === "devices" ? (typeof refreshDevicesView === "function" ? refreshDevicesView(true) : refreshTerminalCenter()) : null
+      ]);
+    }
+  } finally { DEVICE_EVENTS.busy = false; }
+}
+function startDeviceEvents(restart = false) {
+  if (typeof EventSource !== "function") return;
+  if (restart && DEVICE_EVENTS.source) { DEVICE_EVENTS.source.close(); DEVICE_EVENTS.source = null; }
+  if (DEVICE_EVENTS.source?.readyState === 2) DEVICE_EVENTS.source = null;
+  if (DEVICE_EVENTS.source) return;
+  const source = new EventSource("/api/v1/devices/events");
+  DEVICE_EVENTS.source = source;
+  source.addEventListener("devices", event => {
+    if (DEVICE_EVENTS.source !== source || !event.lastEventId || event.lastEventId === DEVICE_EVENTS.last) return;
+    DEVICE_EVENTS.last = event.lastEventId;
+    invalidateDeviceInventory();
+  });
+  source.addEventListener("access", async () => {
+    if (DEVICE_EVENTS.source !== source) return;
+    source.close(); DEVICE_EVENTS.source = null;
+    if (typeof settingsRefreshSession === "function") await settingsRefreshSession();
+    invalidateDeviceInventory();
+    startDeviceEvents();
+  });
+}
 function playbackDeviceKey(d) {
   return d && (d.device_key || (d.node_id && d.hw ? d.node_id + "::" + d.hw : "")) || "";
 }
@@ -1016,6 +1057,7 @@ function initPlayerBar() {
   new ResizeObserver(entries => {
     document.documentElement.style.setProperty("--player-bar-height", Math.ceil(entries[0].target.getBoundingClientRect().height) + "px");
   }).observe($("#player-bar"));
+  startDeviceEvents();
   poll("playback", refreshPlayerBar, 1000, true);
 }
 function selectPlayerBar(deviceKey) {
@@ -1026,7 +1068,7 @@ function selectPlayerBar(deviceKey) {
   PB.chosen = true;
   const changed = deviceKey !== PB.deviceKey;
   if (changed) {
-    PB.deviceKey = deviceKey; PB.seq++; PB.busy = null; PB.fresh = false; PB.nodesAt = 0;
+    PB.deviceKey = deviceKey; PB.seq++; PB.busy = null; PB.fresh = false;
     PB.trackID = ""; PB.track = null;
     PB.dragging = PB.volDrag = false; PB.seekContext = null;
     PB.seekPending = PB.volPending = 0;
@@ -1044,13 +1086,14 @@ function refreshPlayerBar() {
   if (PB.busy) return PB.busy;
   const seq = PB.seq;
   const work = (async () => {
-    if (!PB.loaded || Date.now() - PB.nodesAt >= 5000) {
+    if (!PB.loaded || !PB.nodesAt) {
+      const revision = PB.inventoryRevision;
       const [devices, nodes] = await Promise.all([
         api("GET", "/playback/devices").catch(() => null),
         api("GET", "/nodes").catch(() => null)
       ]);
       if (seq !== PB.seq) return;
-      PB.loaded = true; PB.devicesError = !Array.isArray(devices); PB.nodesError = !Array.isArray(nodes); PB.nodesAt = Date.now();
+      PB.loaded = true; PB.devicesError = !Array.isArray(devices); PB.nodesError = !Array.isArray(nodes); PB.nodesAt = revision === PB.inventoryRevision ? Date.now() || 1 : 0;
       if (Array.isArray(nodes)) PB.nodes = nodes;
       if (Array.isArray(devices)) {
         PB.registry = devices.filter(d => {
@@ -5351,7 +5394,10 @@ function plySaveQueue() {
 const ACT = {
   "nav": ds => setView(ds.view),
   "bell": () => openAlerts(),
-  "refresh-view": () => S.view === "overview" ? Promise.all([refreshOverview(), refreshListening(true)]) : refreshFor(S.view),
+  "refresh-view": () => {
+    if (S.view === "devices") { invalidateDeviceInventory(); return refreshDeviceInventory(); }
+    return S.view === "overview" ? Promise.all([refreshOverview(), refreshListening(true)]) : refreshFor(S.view);
+  },
   "goto-add-node": () => { setView("nodes"); openWizard(); },
   "goto-keys": () => { closeModal(); closeDrawer(); setView("keys"); },
   "modal-close": () => closeModal(),

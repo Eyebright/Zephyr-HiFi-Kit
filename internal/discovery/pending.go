@@ -48,6 +48,22 @@ type Service struct {
 	busy       map[string]bool
 	now        func() time.Time
 	ignorePath string
+	onChange   func()
+}
+
+func (s *Service) SetOnChange(fn func()) {
+	s.mu.Lock()
+	s.onChange = fn
+	s.mu.Unlock()
+}
+
+// Callbacks may reenter List, so release the inventory lock first.
+func (s *Service) unlockAndNotify(changed bool) {
+	fn := s.onChange
+	s.mu.Unlock()
+	if changed && fn != nil {
+		fn()
+	}
 }
 
 func New(ignorePath string) (*Service, error) {
@@ -79,10 +95,17 @@ func key(m enrollment.Metadata, ip string) string {
 }
 
 func (s *Service) prune() {
+	s.mu.Lock()
+	s.unlockAndNotify(s.pruneLocked())
+}
+
+func (s *Service) pruneLocked() bool {
+	changed := false
 	now := s.now()
 	for k, p := range s.pending {
 		if now.Unix() >= p.ExpiresAt && !s.busy[k] {
 			delete(s.pending, k)
+			changed = true
 		}
 	}
 	for k, until := range s.ignored {
@@ -101,6 +124,7 @@ func (s *Service) prune() {
 			s.rate[ip] = times[i:]
 		}
 	}
+	return changed
 }
 
 func (s *Service) Observe(e mdns.Entry) bool {
@@ -111,8 +135,8 @@ func (s *Service) Observe(e mdns.Entry) bool {
 	ip := e.Addr.String()
 	k := key(m, ip)
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.prune()
+	changed := s.pruneLocked()
+	defer func() { s.unlockAndNotify(changed) }()
 	if s.ignored[k] > s.now().Unix() || s.busy[k] {
 		return false
 	}
@@ -120,20 +144,24 @@ func (s *Service) Observe(e mdns.Entry) bool {
 		return false
 	}
 	// A changed identity invalidates the old approval handle even when rate-limited.
-	delete(s.pending, k)
+	if _, ok := s.pending[k]; ok {
+		delete(s.pending, k)
+		changed = true
+	}
 	if len(s.rate[ip]) >= 3 || len(s.pending) >= maxEntries || (s.rate[ip] == nil && len(s.rate) >= maxEntries) {
 		return false
 	}
 	now := s.now()
 	s.rate[ip] = append(s.rate[ip], now)
 	s.pending[k] = Pending{Metadata: m, ID: uuid.NewString(), IP: ip, DiscoveredAt: now.Unix(), ExpiresAt: now.Add(PendingTTL).Unix()}
+	changed = true
 	return true
 }
 
 func (s *Service) List() []Pending {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.prune()
+	changed := s.pruneLocked()
+	defer func() { s.unlockAndNotify(changed) }()
 	out := make([]Pending, 0, len(s.pending))
 	for _, p := range s.pending {
 		out = append(out, p)
@@ -149,8 +177,8 @@ func (s *Service) List() []Pending {
 
 func (s *Service) Begin(id string) (Pending, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.prune()
+	changed := s.pruneLocked()
+	defer func() { s.unlockAndNotify(changed) }()
 	for k, p := range s.pending {
 		if p.ID != id {
 			continue
@@ -169,18 +197,19 @@ func (s *Service) Begin(id string) (Pending, error) {
 
 func (s *Service) Finish(p Pending, remove bool) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	k := key(p.Metadata, p.IP)
 	delete(s.busy, k)
+	_, exists := s.pending[k]
 	if remove {
 		delete(s.pending, k)
 	}
+	s.unlockAndNotify(remove && exists)
 }
 
 func (s *Service) Ignore(id string) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.prune()
+	changed := s.pruneLocked()
+	defer func() { s.unlockAndNotify(changed) }()
 	for k, p := range s.pending {
 		if p.ID != id {
 			continue
@@ -206,6 +235,7 @@ func (s *Service) Ignore(id string) error {
 			}
 		}
 		delete(s.pending, k)
+		changed = true
 		return nil
 	}
 	return ErrNotFound
@@ -231,9 +261,7 @@ func (s *Service) Run(ctx context.Context, known func(Pending) bool) {
 				s.Observe(e)
 			}
 		}
-		s.mu.Lock()
 		s.prune()
-		s.mu.Unlock()
 		timer := time.NewTimer(delay)
 		select {
 		case <-ctx.Done():

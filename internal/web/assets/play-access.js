@@ -7,10 +7,8 @@ const PAIR = {
   mode: "idle", code: "", codeDraft: "", expiresAt: 0, busy: false, note: "", seq: 0,
   view: null, loadError: "", refreshSeq: 0, rename: "", renameValue: "", tls: null, tlsTried: false,
   zat: null, zatTried: false, gateOpen: false, returnFocus: null, inertRoots: [],
-  addOpen: false, authAt: 0
+  addOpen: false, authAt: 0, paintPending: false
 };
-// The remote controller list rides the same slow clock the settings card used: grants
-// change on a pairing, not on a beat, so the four-second device poll must not re-read them.
 const PAIR_AUTH_MS = 5000;
 
 function pairRoot() { return $("#pair-gate-root"); }
@@ -341,18 +339,24 @@ function paintPlayAuth() {
   // instead of discarding it under the operator's hands.
   const live = $("#play-pair-code");
   if (live) PAIR.codeDraft = live.value;
-  host.innerHTML = playAuthShell();
+  PAIR.paintPending = false;
+  const html = playAuthShell();
+  if (host.innerHTML !== html) host.innerHTML = html;
   settingsObserve();
 }
-function refreshPlayAuth(force) {
+function refreshPlayAuth(force, preserveFocus = false) {
   if (!playAuthHere()) return;
   // Only the background tick has to step around the caret: a click on the card's own refresh
   // means the operator is focused inside it and still wants the numbers to move.
   if (!force && (Date.now() - PAIR.authAt < PAIR_AUTH_MS || playAuthBusy())) return;
   PAIR.authAt = Date.now();
-  return refreshPlayGrants();
+  return refreshPlayGrants(() => true, preserveFocus);
 }
-async function refreshPlayGrants(current = () => true) {
+document.addEventListener("focusout", () => {
+  if (!PAIR.paintPending) return;
+  setTimeout(() => { if (PAIR.paintPending && !playAuthBusy()) paintPlayAuth(); }, 0);
+});
+async function refreshPlayGrants(current = () => true, preserveFocus = false) {
   if (!settingsAdmin()) { PAIR.view = null; PAIR.loadError = ""; PAIR.tls = null; PAIR.tlsTried = false; PAIR.zat = null; PAIR.zatTried = false; paintPlayAuth(); return; }
   const seq = ++PAIR.refreshSeq;
   try {
@@ -387,7 +391,10 @@ async function refreshPlayGrants(current = () => true) {
       PAIR.zat = null;
     }
   }
-  if (current()) paintPlayAuth();
+  if (current()) {
+    if (preserveFocus && playAuthBusy()) PAIR.paintPending = true;
+    else paintPlayAuth();
+  }
 }
 async function playRun(task, run) {
   if (SETTINGS.busy.has(task)) return;

@@ -8,12 +8,12 @@ const TC = {
   aggregated: false, discovery: tcDiscoveryState(), dlna: tcDLNAState()
 };
 function tcDiscoveryState() {
-  return { items: [], loading: false, error: "", pending: new Set(), errors: new Map(), request: null };
+  return { items: [], loaded: false, loading: false, error: "", pending: new Set(), errors: new Map(), request: null };
 }
 // UPnP renderers are discovered by the server itself, so their candidate list lives only as
 // long as a device keeps answering (three minutes) and the search is worth re-running by hand.
 function tcDLNAState() {
-  return { enabled: true, candidates: [], devices: [], loading: false, searching: false, error: "", pending: new Set(), errors: new Map() };
+  return { enabled: true, candidates: [], devices: [], loaded: false, loading: false, searching: false, error: "", pending: new Set(), errors: new Map() };
 }
 // Every write control in the device area gates on TC.admin, so the session read
 // lives here instead of each module keeping its own copy of the same flag.
@@ -177,7 +177,8 @@ function paintTerminalDiscovery() {
 async function refreshTerminalDiscovery(root = $("#terminal-center"), epoch = TC.epoch) {
   if (!root || !tcHere(root, epoch) || !TC.admin) return;
   const d = TC.discovery, request = { handled: new Set() };
-  d.request = request; d.loading = true; d.error = ""; paintTerminalDiscovery();
+  d.request = request; d.loading = !d.loaded; d.error = "";
+  if (d.loading) paintTerminalDiscovery();
   const current = () => tcHere(root, epoch) && TC.admin && TC.discovery === d && d.request === request;
   try {
     const agents = await api("GET", "/discovery/agents");
@@ -190,7 +191,7 @@ async function refreshTerminalDiscovery(root = $("#terminal-center"), epoch = TC
     if (e.status === 401 || e.status === 403) { tcClearDiscovery(); paintTerminalCenter(); return; }
     d.error = e.message;
   } finally {
-    if (current()) { d.loading = false; d.request = null; paintTerminalDiscovery(); }
+    if (current()) { d.loaded = true; d.loading = false; d.request = null; paintTerminalDiscovery(); }
   }
 }
 async function tcDiscoveryAction(id, action) {
@@ -278,7 +279,8 @@ function applyTerminalDLNA(d, value) {
 async function refreshTerminalDLNA(root = $("#terminal-center"), epoch = TC.epoch) {
   if (!root || !tcHere(root, epoch) || !TC.admin) return;
   const d = TC.dlna;
-  d.loading = true; d.error = ""; paintTerminalDLNA();
+  d.loading = !d.loaded; d.error = "";
+  if (d.loading) paintTerminalDLNA();
   try {
     const value = await api("GET", "/dlna/devices");
     if (!tcHere(root, epoch) || TC.dlna !== d) return;
@@ -288,7 +290,7 @@ async function refreshTerminalDLNA(root = $("#terminal-center"), epoch = TC.epoc
     if (e.status === 401 || e.status === 403) { tcClearDiscovery(); paintTerminalCenter(); return; }
     d.error = e.message;
   } finally {
-    if (tcHere(root, epoch) && TC.dlna === d) { d.loading = false; paintTerminalDLNA(); }
+    if (tcHere(root, epoch) && TC.dlna === d) { d.loaded = true; d.loading = false; paintTerminalDLNA(); }
   }
 }
 // The server-side search is a real M-ROUND rather than a cache read, so it takes seconds and
@@ -386,8 +388,6 @@ async function refreshTerminalCenter(aggregate) {
     S.license = responses[3].status === "fulfilled" ? responses[3].value : null;
     TC.fleetError = responses[5].status === "rejected" ? responses[5].reason.message : "";
     S.upd.fleet = responses[5].status === "fulfilled" ? responses[5].value : null;
-    TC.loading = false;
-    paintTerminalCenter();
     let cursor = 0;
     const results = [];
     // The aggregate already carried each terminal's outputs; re-reading them per node would undo
@@ -422,6 +422,7 @@ async function refreshTerminalCenter(aggregate) {
         TC.errors.push({ key: "tcCommandsRefreshFailed", params: { name: tcNodeName(id) } });
       }
     }
+    TC.loading = false;
     paintTerminalCenter();
   })();
   TC.busy = work;
@@ -437,9 +438,34 @@ function paintTerminalCenter() {
   if (TC.tab === "nodes") paintNodes(); else { paintTerminalFilters(); paintTerminalTasks(); }
   if (typeof paintTopology === "function") paintTopology();
 }
+function startTerminalTaskPolling() {
+  stopPoll("view:tasks");
+  if (S.view === "devices" && TC.tab === "tasks") poll("view:tasks", refreshTerminalTaskRecords, 4000, true);
+}
+async function refreshTerminalTaskRecords() {
+  if (TC.taskBusy || TC.busy || !tcActive() || TC.tab !== "tasks") return;
+  const epoch = TC.epoch;
+  TC.taskBusy = true;
+  try {
+    const ids = S.nodes.filter(n => !n.local).map(n => n.node_id);
+    const results = await Promise.allSettled([
+      api("GET", "/jobs"), api("GET", "/rollouts"), api("GET", "/update/fleet"),
+      ...ids.map(id => api("GET", `/nodes/${enc(id)}/commands`))
+    ]);
+    if (epoch !== TC.epoch || !tcActive() || TC.tab !== "tasks") return;
+    if (results[0].status === "fulfilled") S.jobs = results[0].value || [];
+    if (results[1].status === "fulfilled") S.rollouts = results[1].value || [];
+    if (results[2].status === "fulfilled") S.upd.fleet = results[2].value;
+    ids.forEach((id, i) => {
+      if (results[i + 3].status === "fulfilled") TC.commands = TC.commands.filter(c => c.node_id !== id).concat(results[i + 3].value || []);
+    });
+    paintTerminalTasks();
+  } finally { TC.taskBusy = false; }
+}
 function setTerminalTab(tab) {
   if (!["nodes", "tasks"].includes(tab)) return;
   TC.tab = tab;
+  startTerminalTaskPolling();
   const workspace = $("#tc-workspace");
   if (!workspace) { setView("devices"); return; }
   workspace.innerHTML = tcWorkspace();
@@ -558,7 +584,7 @@ function tcDeviceTable(n, devices, opts = {}) {
       : `<div class="tc-dev-name-line"><span class="tc-dev-name">${esc(tcDeviceName(d))}</span>${editable && TC.admin ? `<button class="btn ghost xs" data-act="tc-dev-rename" data-id="${esc(id)}" data-hw="${esc(d.hw)}" title="${esc(tcT("tcDevRename"))}">${icon("edit", 12)} ${esc(tcT("tcDevRename"))}</button>` : ""}</div>`;
     const activateCell = editable ? `<td><label class="switch sm" title="${esc(tcT("tcDevActivate"))}"><input type="checkbox" data-change="tc-dev-act" data-id="${esc(id)}" data-hw="${esc(d.hw)}" ${d.enabled ? "checked" : ""} ${TC.admin ? "" : "disabled"} aria-label="${esc(tcT("tcDevActivate"))} ${esc(label)}"><span class="track"></span></label></td>` : "";
     const playCell = editable ? "" : `<td>${playable ? terminalPlaySummary(opts.playStates?.[deviceKey]) : ""}</td>`;
-    return `<tr class="tc-device-row ${d.enabled ? "on" : ""} ${d.present ? "" : "absent"}">${activateCell}<td>${nameCell}</td><td class="mono tc-dev-key">${esc(deviceKey)}</td><td><div class="tc-dev-states">${states.join("")}</div>${showDSD ? `<select class="inp xs tc-dev-dsd" data-change="tc-dev-dsd" data-id="${esc(id)}" data-hw="${esc(d.hw)}" aria-label="${esc(tcT("tcDsdMode"))}" title="${esc(tcT("tcDsdMode"))}"><option value="pcm" ${d.dsd_mode !== "dop" ? "selected" : ""}>${esc(tcT("tcDsdPcm"))}</option><option value="dop" ${d.dsd_mode === "dop" ? "selected" : ""}>${esc(tcT("tcDsdDop"))}</option></select>` : ""}</td>${playCell}</tr>`;
+    return `<tr class="tc-device-row ${d.enabled ? "on" : ""} ${d.present ? "" : "absent"}">${activateCell}<td>${nameCell}</td><td class="mono tc-dev-key">${esc(deviceKey.slice(deviceKey.indexOf("::") + 2))}</td><td><div class="tc-dev-states">${states.join("")}</div>${showDSD ? `<select class="inp xs tc-dev-dsd" data-change="tc-dev-dsd" data-id="${esc(id)}" data-hw="${esc(d.hw)}" aria-label="${esc(tcT("tcDsdMode"))}" title="${esc(tcT("tcDsdMode"))}"><option value="pcm" ${d.dsd_mode !== "dop" ? "selected" : ""}>${esc(tcT("tcDsdPcm"))}</option><option value="dop" ${d.dsd_mode === "dop" ? "selected" : ""}>${esc(tcT("tcDsdDop"))}</option></select>` : ""}</td>${playCell}</tr>`;
   }).join("");
   return `<div class="tc-device-table-wrap${opts.inline ? " inline" : ""}"><table class="tbl tc-device-table"><tbody>${rows}</tbody></table></div>`;
 }
@@ -584,6 +610,12 @@ function paintNodeTable() {
     start: active.selectionStart, end: active.selectionEnd, direction: active.selectionDirection
   } : null;
   if (focus) TC.devEdit.value = focus.value;
+  const signature = JSON.stringify([tcT("tcPlayDevices"), TC.loading, TC.admin, TC.errors, TC.nodeErrors, TC.fleetError,
+    TC.devEdit, [...TC.expanded], [...S.sel], S.search, S.nodeFilter, S.nodeSort, S.nodes, S.nodeDevs,
+    S.nodeSvc, S.nodeApps, S.upd.fleet, TC.commands, S.jobs, S.rollouts],
+    (key, value) => ["last_seen", "cpu", "mem_mb", "temp_c"].includes(key) ? undefined : value);
+  if (el.dataset.inventory === signature) return;
+  el.dataset.inventory = signature;
   const list = listNodes(), selectable = list.filter(n => !n.local), all = selectable.length > 0 && selectable.every(n => S.sel.has(n.node_id));
   if (TC.loading) { el.innerHTML = empty("refresh", tcT("tcLoadingNodes"), "", true); return; }
   if (!list.length) { el.innerHTML = empty("server", tcT(S.nodes.length ? "tcNoMatches" : TC.errors.length ? "tcNodesUnavailable" : "tcNoNodes"), "", true); return; }

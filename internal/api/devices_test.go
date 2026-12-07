@@ -1,14 +1,125 @@
 package api
 
 import (
+	"bufio"
+	"context"
 	"encoding/json"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"hifihub/server/internal/localaudio"
 )
+
+func readDeviceEvent(t *testing.T, reader *bufio.Reader) string {
+	t.Helper()
+	var frame strings.Builder
+	for {
+		line, err := reader.ReadString('\n')
+		if err != nil {
+			t.Fatalf("event stream read: %v", err)
+		}
+		frame.WriteString(line)
+		if line == "\n" {
+			return frame.String()
+		}
+	}
+}
+
+func TestDeviceEventsRevisionAndReconnect(t *testing.T) {
+	base, _, _, a := setupFullAPI(t, "dev")
+	open := func(last string) (*http.Response, *bufio.Reader) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		t.Cleanup(cancel)
+		req, err := http.NewRequestWithContext(ctx, "GET", base+"/devices/events", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Last-Event-ID", last)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { resp.Body.Close() })
+		if resp.StatusCode != 200 || resp.Header.Get("Content-Type") != "text/event-stream" || resp.Header.Get("Cache-Control") != "no-store" {
+			t.Fatalf("stream headers: %d %v", resp.StatusCode, resp.Header)
+		}
+		return resp, bufio.NewReader(resp.Body)
+	}
+	resp, reader := open("")
+	first := readDeviceEvent(t, reader)
+	if !strings.Contains(first, "event: devices\ndata: {}\n") {
+		t.Fatalf("unexpected initial event: %q", first)
+	}
+	a.nodes.NotifyChanges()
+	next := readDeviceEvent(t, reader)
+	if next == first || !strings.Contains(next, "event: devices\ndata: {}\n") {
+		t.Fatalf("revision did not change: %q", next)
+	}
+	last := strings.TrimPrefix(strings.Split(next, "\n")[0], "id: ")
+	resp.Body.Close()
+	resume, resumed := open(last)
+	if frame := readDeviceEvent(t, resumed); frame != ": keepalive\n\n" {
+		t.Fatalf("unchanged reconnect sent inventory invalidation: %q", frame)
+	}
+	resume.Body.Close()
+	_, restarted := open("previous-process:0")
+	if frame := readDeviceEvent(t, restarted); !strings.HasPrefix(frame, "id: "+a.deviceEpoch+":") {
+		t.Fatalf("server restart did not reset revision: %q", frame)
+	}
+}
+
+func TestDeviceEventsRequireScopeAndCloseOnRevocation(t *testing.T) {
+	base, _, _, a := setupFullAPI(t, "dev")
+	pairingGate(a)
+	client := newLANClient(t, a)
+	if w := client.call("GET", "/devices/events", ""); w.Code != http.StatusUnauthorized {
+		t.Fatalf("anonymous stream = %d", w.Code)
+	}
+	if w := client.send("GET", "/devices/events", "", func(r *http.Request) { r.Header.Set("Origin", "https://foreign.invalid") }); w.Code != http.StatusForbidden {
+		t.Fatalf("cross-origin stream = %d", w.Code)
+	}
+	pairAndApprove(t, base, client)
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.RemoteAddr = "192.168.10.30:50000"
+		a.Handler().ServeHTTP(w, r)
+	}))
+	defer proxy.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, "GET", proxy.URL+"/api/v1/devices/events", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, value := range client.cookies {
+		req.AddCookie(&http.Cookie{Name: name, Value: value})
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("paired stream = %d", resp.StatusCode)
+	}
+	reader := bufio.NewReader(resp.Body)
+	readDeviceEvent(t, reader)
+	grants, _ := a.play.views()
+	if len(grants) != 1 || !a.play.revokeGrant(grants[0].ID) {
+		t.Fatal("revoke failed")
+	}
+	if frame := readDeviceEvent(t, reader); frame != "event: access\ndata: {}\n\n" {
+		t.Fatalf("revoked stream did not stop: %q", frame)
+	}
+	if _, err := reader.ReadByte(); err != io.EOF {
+		t.Fatalf("revoked stream remains open: %v", err)
+	}
+}
 
 func TestPlaybackDeviceAPIValidation(t *testing.T) {
 	base := setup(t, "dev")

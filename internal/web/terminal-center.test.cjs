@@ -72,6 +72,51 @@ async function discoveryHarness() {
   return h;
 }
 
+test("a subsequent inventory refresh keeps discovery results visible without a loading flash", async () => {
+  const h = await discoveryHarness(), result = deferred(), started = deferred();
+  const before = h.elements.get("#tc-discovery").innerHTML;
+  h.override = (_, route) => {
+    if (route === "/discovery/agents") { started.resolve(); return result.promise; }
+  };
+  const work = h.run("refreshTerminalCenter()");
+  await started.promise;
+  assert.equal(h.run("TC.discovery.loading"), false);
+  assert.equal(h.run("TC.dlna.loading"), false);
+  assert.equal(h.elements.get("#tc-discovery").innerHTML, before);
+  result.resolve(h.agents); await work;
+  assert.doesNotMatch(h.elements.get("#tc-discovery").innerHTML, /正在查找/);
+});
+
+test("heartbeat timestamps and telemetry do not replace the device table", async () => {
+  const h = harness(); h.nodes = [h.node("a", "online")];
+  h.devices.a = [{hw:"hw:0,0", reported_name:"HDA Intel PCH · ALC3253 Analog", enabled:true, present:true, online:true}];
+  await h.run("refreshTerminalCenter()");
+  h.run("TC.expanded.add('a'); paintNodeTable()");
+  const table = h.elements.get("#nd-table");
+  let html = table.innerHTML, writes = 0;
+  Object.defineProperty(table, "innerHTML", { get: () => html, set: value => { html = value; writes++; } });
+  h.nodes[0].last_seen = 12345; h.nodes[0].cpu = 70; h.nodes[0].mem_mb = 123; h.nodes[0].temp_c = 40;
+  await h.run("refreshTerminalCenter()");
+  assert.equal(writes, 0);
+  assert.match(html, /HDA Intel PCH · ALC3253 Analog/);
+  assert.match(html, /tc-dev-key">hw:0,0<\/td>/);
+  assert.doesNotMatch(html, /a::hw:0,0/);
+  h.devices.a[0].name = "书房 DAC";
+  await h.run("refreshTerminalCenter()");
+  assert.equal(writes, 1);
+  assert.match(html, /书房 DAC/);
+  assert.doesNotMatch(html, /HDA Intel PCH · ALC3253 Analog/);
+  assert.equal(h.run("playbackDeviceKey({node_id:'a',hw:'hw:0,0'})"), "a::hw:0,0");
+});
+
+test("task polling never reloads the device inventory", async () => {
+  const h = harness(); h.nodes = [h.node("a", "online")];
+  await h.run("refreshTerminalCenter()");
+  h.run("TC.tab='tasks'"); h.calls.length = 0;
+  await h.run("refreshTerminalTaskRecords()");
+  assert.deepEqual(h.calls.map(c => c.route), ["/jobs", "/rollouts", "/update/fleet", "/nodes/a/commands"]);
+});
+
 test("discovery is queried only after an authenticated session and keeps the manual wizard", async () => {
   const h = harness(), session = deferred(), started = deferred(), list = deferred();
   h.agents = [discoveryAgent()]; h.authenticated = true;
@@ -782,7 +827,7 @@ test("local server node is visible but excluded from selection, seats and remote
   h.run("TC.expanded.add('local'); TC.admin=true; paintNodeTable()");
   const html = h.elements.get("#nd-table").innerHTML;
   assert.match(html, /服务端本机播放/);
-  assert.match(html, /local::hw:0,0/);
+  assert.match(html, /tc-dev-key">hw:0,0<\/td>/);
   assert.ok(html.includes("扬声器 (Synaptics HD Audio)"));
   assert.doesNotMatch(html, /local::default/);
   assert.doesNotMatch(html, /data-change="node-sel" data-id="local"/);
@@ -807,7 +852,7 @@ test("local server node drawer only reads devices and playback without remote co
   assert.ok(!h.calls.some(c => c.route === "/nodes/local/apps" || c.route === "/nodes/local/local/api/status"));
   assert.equal(h.drawer.foot, "");
   assert.match(h.drawer.body, /服务端本机播放/);
-  assert.match(h.drawer.body, /local::hw:0,0/);
+  assert.match(h.drawer.body, /tc-dev-key">hw:0,0<\/td>/);
   assert.match(h.drawer.body, /data-change="tc-dev-act" data-id="local"/);
   assert.doesNotMatch(h.drawer.body, /tc-dev-dsd" data-change="tc-dev-dsd" data-id="local"/);
   assert.doesNotMatch(h.drawer.body, /local::default/);
@@ -1043,8 +1088,8 @@ test("terminal rows render playback devices as a headerless table with activate 
   assert.equal((html.match(/<tr class="tc-device-row/g) || []).length, 2);
   assert.match(html, /客厅 DAC/);
   assert.match(html, /data-change="tc-dev-act" data-id="a" data-hw="hw:3,0" checked/);
-  assert.match(html, /a::hw:3,0/);
-  assert.match(html, /a::hw:2,0/);
+  assert.match(html, /tc-dev-key">hw:3,0<\/td>/);
+  assert.match(html, /tc-dev-key">hw:2,0<\/td>/);
   assert.match(html, /Headphones/);
   assert.match(html, /未上报/);
   assert.match(html, /data-act="tc-dev-rename" data-id="a" data-hw="hw:2,0"/);
@@ -1116,7 +1161,7 @@ test("terminal detail reads each playable device summary but never a duplicate q
   assert.deepEqual(reads.map(c => new URLSearchParams(c.route.split("?")[1]).get("device_key")), ["a::hw:1,0", "a::hw:2,0"]);
   assert.ok(h.calls.every(c => !c.route.endsWith("/queue")));
   const html = h.run("nodeDrawerBody(TC.detail, [])");
-  assert.match(html, /a::hw:1,0/); assert.match(html, /a::hw:2,0/); assert.match(html, /a::hw:3,0/);
+  assert.match(html, /tc-dev-key">hw:1,0<\/td>/); assert.match(html, /tc-dev-key">hw:2,0<\/td>/); assert.match(html, /tc-dev-key">hw:3,0<\/td>/);
   assert.doesNotMatch(html, /播放队列|node-q-prev/);
 });
 

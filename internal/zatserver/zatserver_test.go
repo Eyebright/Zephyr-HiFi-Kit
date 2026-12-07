@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -69,18 +70,63 @@ func setupServer(t *testing.T, localAvailable bool) *harness {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	go srv.Serve(ctx)
-	t.Cleanup(func() { cancel(); srv.Close(); st.Close() })
+	served := make(chan struct{})
+	go func() {
+		defer close(served)
+		srv.Serve(ctx)
+	}()
+	t.Cleanup(func() { cancel(); srv.Close(); <-served; st.Close() })
 	return &harness{srv: srv, nodes: nodes, lib: lib, st: st}
+}
+
+// Keep the enumeration function stable while Serve's worker is running. Tests
+// can replace the fixture concurrently with a background hotplug check.
+var localDeviceFixture = struct {
+	sync.RWMutex
+	enumerate func() ([]localaudio.Device, string)
+}{enumerate: localDevices}
+
+func init() {
+	localDevices = func() ([]localaudio.Device, string) {
+		localDeviceFixture.RLock()
+		defer localDeviceFixture.RUnlock()
+		return localDeviceFixture.enumerate()
+	}
 }
 
 func stubLocalDevices(t *testing.T, list []localaudio.Device, detail string) {
 	t.Helper()
-	original := localDevices
-	localDevices = func() ([]localaudio.Device, string) {
+	localDeviceFixture.Lock()
+	original := localDeviceFixture.enumerate
+	localDeviceFixture.enumerate = func() ([]localaudio.Device, string) {
 		return append([]localaudio.Device(nil), list...), detail
 	}
-	t.Cleanup(func() { localDevices = original })
+	localDeviceFixture.Unlock()
+	t.Cleanup(func() {
+		localDeviceFixture.Lock()
+		localDeviceFixture.enumerate = original
+		localDeviceFixture.Unlock()
+	})
+}
+
+func assertInventoryRevision(t *testing.T, nodes *node.Service, changed bool, update func()) {
+	t.Helper()
+	before, next := nodes.Changes()
+	update()
+	after, _ := nodes.Changes()
+	if (after != before) != changed {
+		t.Fatalf("inventory revision %d -> %d, want changed=%v", before, after, changed)
+	}
+	select {
+	case <-next:
+		if !changed {
+			t.Fatal("unchanged inventory woke subscribers")
+		}
+	default:
+		if changed {
+			t.Fatal("inventory change did not wake subscribers")
+		}
+	}
 }
 
 func (h *harness) register(t *testing.T, alias string, authorized bool) (nodeID, secret string) {
@@ -99,6 +145,84 @@ func (h *harness) register(t *testing.T, alias string, authorized bool) (nodeID,
 		}
 	}
 	return n.NodeID, sec
+}
+
+func TestConnectionInventoryRevisions(t *testing.T) {
+	h := setup(t)
+	nodeID, secret := h.register(t, "connection-revisions", true)
+	connect := func() <-chan struct{} {
+		t.Helper()
+		server, client := net.Pipe()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			h.srv.handleConn(context.Background(), server)
+		}()
+		t.Cleanup(func() { client.Close(); <-done })
+		_ = client.SetDeadline(time.Now().Add(3 * time.Second))
+		if err := zat.WriteFrame(client, helloPayload(nodeID, secret)); err != nil {
+			t.Fatal(err)
+		}
+		wantFrame(t, client, zat.TypeHelloAck)
+		return done
+	}
+	var oldDone <-chan struct{}
+	assertInventoryRevision(t, h.nodes, true, func() { oldDone = connect() })
+	old := h.srv.endpoint(nodeID)
+	assertInventoryRevision(t, h.nodes, true, func() { connect() })
+	current := h.srv.endpoint(nodeID)
+	if old == current || current == nil {
+		t.Fatal("new connection did not replace the old endpoint")
+	}
+	select {
+	case <-oldDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("replaced connection did not exit")
+	}
+	if err := h.nodes.SetPlaying(nodeID, true, "zat", 0); err != nil {
+		t.Fatal(err)
+	}
+	assertInventoryRevision(t, h.nodes, false, func() { h.srv.unregister(old) })
+	n, err := h.nodes.Get(nodeID)
+	if err != nil || !n.Playing || h.srv.endpoint(nodeID) != current {
+		t.Fatalf("stale unregister changed the replacement: %+v, %v", n, err)
+	}
+	assertInventoryRevision(t, h.nodes, true, func() { h.srv.unregister(current) })
+	assertInventoryRevision(t, h.nodes, false, func() { h.srv.unregister(current) })
+	if h.srv.Connected(nodeID) {
+		t.Fatal("removed endpoint still connected")
+	}
+}
+
+func TestCloseClearsDetachedPlaybackState(t *testing.T) {
+	h := setup(t)
+	nodeID, _ := h.register(t, "close-playing", true)
+	server, client := net.Pipe()
+	defer client.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	e := &endpoint{nodeID: nodeID, conn: server, srv: h.srv, play: &playState{ctx: ctx, cancel: cancel}}
+	h.srv.mu.Lock()
+	h.srv.conns[nodeID] = e
+	h.srv.mu.Unlock()
+	if err := h.nodes.SetPlaying(nodeID, true, "zat", 123); err != nil {
+		t.Fatal(err)
+	}
+	h.srv.Close()
+	n, err := h.nodes.Get(nodeID)
+	if err != nil || n.Playing || n.ActiveProto != "" || n.DacHolderPID != 0 {
+		t.Fatalf("close retained playback state: %+v, %v", n, err)
+	}
+	h.srv.unregister(e)
+	if h.srv.Connected(nodeID) {
+		t.Fatal("closed endpoint remains connected")
+	}
+}
+
+func TestCloseInventoryRevisionOnlyOnce(t *testing.T) {
+	h := setupLocal(t)
+	assertInventoryRevision(t, h.nodes, true, func() { h.srv.Close() })
+	assertInventoryRevision(t, h.nodes, false, func() { h.srv.Close() })
 }
 
 // addWAVTrack mounts a temp share, writes a ramp WAV, scans and returns the track.

@@ -82,6 +82,7 @@ type API struct {
 	admin        *settingsAdmin
 	play         *playVault
 	mux          *http.ServeMux
+	deviceEpoch  string
 
 	sshMu   sync.Mutex
 	sshJobs map[string]*sshInstallJob
@@ -104,6 +105,13 @@ func New(cfg config.Config, d Deps) *API {
 	}
 	a.admin = newSettingsAdmin(cfg)
 	a.play = newPlayVault(cfg)
+	a.deviceEpoch = uuid.NewString()
+	if a.nodes != nil {
+		a.play.onChange = a.nodes.NotifyChanges
+		if a.discovery != nil {
+			a.discovery.SetOnChange(a.nodes.NotifyChanges)
+		}
+	}
 	if err := a.initializeSettingsProfile(); err != nil {
 		slog.Error("settings profile initialization failed", "err", err)
 	}
@@ -140,6 +148,7 @@ func (a *API) routes() {
 	// enforce their own transport, origin and rate rules, so they must not also
 	// demand a session.
 	a.public("GET /api/v1/health", a.health)
+	a.playScope("GET /api/v1/devices/events", a.deviceEvents)
 	a.public("GET /api/v1/discover", a.discoverNode)
 	a.public("GET /api/v1/settings/session", a.settingsSession)
 	a.public("POST /api/v1/settings/setup", a.setupSettingsAdmin)
