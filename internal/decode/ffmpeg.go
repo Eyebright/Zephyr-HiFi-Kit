@@ -25,8 +25,21 @@ type ffmpegDecoder struct {
 
 // FFmpegAvailable reports whether an ffmpeg executable is usable.
 func FFmpegAvailable() bool {
-	_, err := exec.LookPath(ffmpegPath())
-	return err == nil
+	_, ok := FFmpegExecutable()
+	return ok
+}
+
+// FFmpegExecutable resolves the ffmpeg the decoder would actually run — the
+// HIFIHUB_FFMPEG override first, then PATH — and reports whether it is usable.
+// The installer, the startup log and playback all describe this one binary, so
+// a missing dependency is named where the operator is looking instead of
+// surfacing only when a conversion is attempted.
+func FFmpegExecutable() (string, bool) {
+	path, err := exec.LookPath(ffmpegPath())
+	if err != nil {
+		return "", false
+	}
+	return path, true
 }
 
 func ffmpegPath() string {
@@ -71,7 +84,10 @@ func OpenFFmpegPCMFormat(path string, format zat.Format, rate, channels, duratio
 		return nil, err
 	}
 	if !FFmpegAvailable() {
-		return nil, fmt.Errorf("decode: ffmpeg not found for PCM conversion")
+		// ffmpeg is an install-time dependency (install.sh / the container image /
+		// the Windows start script check for it), so name the fix, not just the
+		// symptom: install it, or point HIFIHUB_FFMPEG at an existing binary.
+		return nil, fmt.Errorf("decode: ffmpeg not found for PCM conversion（安装 ffmpeg 或用 HIFIHUB_FFMPEG 指向可执行文件）")
 	}
 	cmd := exec.Command(ffmpegPath(),
 		"-nostdin", "-hide_banner", "-v", "error",
