@@ -157,6 +157,7 @@ sleep 1
 systemctl --no-pager --full status "$UNIT" 2>/dev/null || true
 
 log "完成。服务端监听 :8080，管理控制台 https :8443（跟随 HIFIHUB_LISTEN 的绑定地址），签名模式 enforce。"
+log "播放到 UPnP/DLNA 音箱时另开音频拉流端口 :7900（HIFIHUB_DLNA_STREAM_ADDR），音箱需能访问该端口；它只服务本进程签发的一次性播放令牌，不指向任何文件路径。"
 log "健康检查：curl -s http://127.0.0.1:8080/api/v1/health"
 log "有浏览器的主机：本机打开 http://localhost:8080/ 完成管理员初始化。"
 log "无浏览器的主机：hifihub-server admin init 走本机控制套接字，admin cert show 打印需要核对的证书指纹。"

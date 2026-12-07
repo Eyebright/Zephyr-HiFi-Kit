@@ -48,7 +48,8 @@ ENV HIFIHUB_LISTEN=0.0.0.0:8080 \
     HIFIHUB_UPDATE_FLEET=false \
     HIFIHUB_MOUNT_DIR=/mnt/zephyr
 VOLUME /data
-EXPOSE 8080 7800
+# 7900 is the audio a DLNA renderer pulls; 8080 and 7800 are the console and the ZAT terminals.
+EXPOSE 8080 7800 7900
 USER hifihub-server
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD curl -fsS http://127.0.0.1:8080/api/v1/health || exit 1

@@ -23,6 +23,7 @@ if ([string]::IsNullOrEmpty($env:HIFIHUB_DATA_DIR)) {
 }
 Set-DefaultEnvironment 'HIFIHUB_LISTEN' '127.0.0.1:8080'
 Set-DefaultEnvironment 'HIFIHUB_ZAT_ADDR' '0.0.0.0:7800'
+Set-DefaultEnvironment 'HIFIHUB_DLNA_STREAM_ADDR' '0.0.0.0:7900'
 Set-DefaultEnvironment 'HIFIHUB_DIST_DIR' (Join-Path $PSScriptRoot 'dist')
 Set-DefaultEnvironment 'HIFIHUB_GPG_HOME' (Join-Path $env:HIFIHUB_DATA_DIR 'gnupg')
 Set-DefaultEnvironment 'HIFIHUB_MOUNT_DIR' (Join-Path $env:HIFIHUB_DATA_DIR 'mounts')
