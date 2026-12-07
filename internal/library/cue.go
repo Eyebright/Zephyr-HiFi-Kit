@@ -217,6 +217,7 @@ func expandCueJobs(ctx context.Context, root, mountID string, jobs []cueJob, cha
 						old.Title == t.Title && old.Artist == t.Artist && old.Album == t.Album && old.AlbumArtist == t.AlbumArtist && old.Genre == t.Genre && old.Year == t.Year {
 						stats.unchanged++
 						if old.CoverHash == "" {
+							old.Path = audioAbs
 							stats.needsCover = append(stats.needsCover, old)
 						}
 						delete(remaining, relV)

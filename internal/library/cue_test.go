@@ -201,6 +201,43 @@ func TestCueTextRefreshesRowWithoutAMtimeMove(t *testing.T) {
 	}
 }
 
+func TestScanBackfillsCueCoverFromVirtualStoredPath(t *testing.T) {
+	root := t.TempDir()
+	audioPath := filepath.Join(root, "image#mix.wav")
+	writeCueWAV(t, audioPath, 2*44100)
+	cue := "TITLE \"Cue Album\"\nPERFORMER \"Album Artist\"\nFILE \"image#mix.wav\" WAVE\n  TRACK 01 AUDIO\n    TITLE \"One\"\n    INDEX 01 00:00:00\n"
+	if err := os.WriteFile(filepath.Join(root, "album.cue"), []byte(cue), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s, st := newService(t, &fakeRunner{}, t.TempDir())
+	m := addMountedLocalSource(t, s, root)
+	if _, err := s.ScanChanges(context.Background(), m.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	before, err := s.ListTracks(m.ID)
+	if err != nil || len(before) != 1 {
+		t.Fatalf("tracks = %+v, %v", before, err)
+	}
+	old := before[0]
+	if _, err := st.DB.Exec(`UPDATE tracks SET path=? WHERE id=?`, filepath.Join(root, old.RelPath), old.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ScanChanges(context.Background(), m.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "folder.png"), maintenancePNG(t, 75), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err := s.ScanChanges(context.Background(), m.ID, false)
+	if err != nil || res.CoversFilled != 1 || res.Unchanged != 1 || res.Added != 0 || res.Removed != 0 {
+		t.Fatalf("backfill = %+v, %v", res, err)
+	}
+	got, err := s.GetTrack(old.ID)
+	if err != nil || got.CoverHash == "" || got.AddedAt != old.AddedAt || got.CueStart != old.CueStart || got.CueEnd != old.CueEnd {
+		t.Fatalf("track = %+v, %v", got, err)
+	}
+}
+
 func TestScanKeepsImageWhenCueAudioMissing(t *testing.T) {
 	root := t.TempDir()
 	writeCueWAV(t, filepath.Join(root, "image.wav"), 44100)
