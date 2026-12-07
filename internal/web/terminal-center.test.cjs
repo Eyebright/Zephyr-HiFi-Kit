@@ -853,24 +853,28 @@ test("a power action confirms twice, posts to the node endpoint and forgets the 
   assert.ok(h.actions.some(a => a[1] === "ok"));
 });
 
-test("the overview power card appears only for an administrator with advertised verbs", async () => {
+// The home page is where a session lands, so it is the worst place for a reboot
+// button: one stray scroll from the now-playing strip and the server is offline. The
+// verbs still drive the node drawer and the terminal tables, where the machine being
+// acted on is named on screen; the overview neither draws a power control nor asks
+// for the capability list it would have filled it.
+test("the home page carries no power entry", async () => {
   const h = harness();
   const local = { node_id: "local", alias: "服务端主机", status: "online", arch: "amd64", authorized: true, local: true };
   h.authenticated = true;
   h.nodes = [local]; h.power.local = ["reboot", "shutdown"];
-  const card = { innerHTML: "", hidden: true, dataset: {}, attrs: {}, classList: { toggle() {}, add() {}, remove() {}, contains: () => false }, setAttribute() {}, querySelector: () => null, querySelectorAll: () => [] };
-  h.elements.set("#ov-power", card);
-  h.run(`S.nodes=[${JSON.stringify(local)}]; S.nodePower={}; S.view="overview";`);
-  h.run("paintHostPowerCard()");
-  assert.equal(card.hidden, true, "an unread capability list is not a button");
-  h.run("S.nodePower={local:['reboot','shutdown']}");
-  h.run("paintHostPowerCard()");
-  assert.equal(card.hidden, false);
-  assert.match(card.innerHTML, /data-act="node-reboot" data-id="local"/);
-  assert.match(card.innerHTML, /data-act="node-shutdown" data-id="local"/);
-  h.authenticated = false;
-  h.run("paintHostPowerCard()");
-  assert.equal(card.hidden, true);
+  h.run(`S.nodes=[${JSON.stringify(local)}]; S.nodePower={local:['reboot','shutdown']}; S.view="overview";`);
+  assert.doesNotMatch(h.run("shellOverview()"), /ov-power|node-reboot|node-shutdown|node-suspend/,
+    "the overview shell must not hold a power card");
+  await h.run("paintOverview()");
+  assert.equal(h.calls.some(c => /\/power$/.test(c.route)), false, "painting the overview must not read power verbs");
+
+  const src = fs.readFileSync(path.join(assets, "app.js"), "utf8");
+  const batch = src.slice(src.indexOf("async function refreshOverview"), src.indexOf("async function refreshListening"));
+  assert.doesNotMatch(batch, /\/power/, "the overview refresh stopped fetching the host's power verbs");
+  assert.match(batch, /osupdates/, "the system strip keeps its own read");
+  assert.equal(/paintHostPowerCard/.test(src) || /paintHostPowerCard/.test(fs.readFileSync(path.join(assets, "terminal-center.js"), "utf8")), false,
+    "the renderer left with the card");
 });
 
 test("persisted commands survive a fresh UI context and do not need online terminals", async () => {

@@ -634,17 +634,10 @@ async function nodePower(id, action) {
   delete S.nodePower[id];
   if (S.view === "overview") refreshOverview(); else await refreshTerminalCenter();
 }
-// The host tail card is the administrator's power switch for the machine the server runs
-// on. Nothing is drawn when the verbs list is empty, which is the same honest answer the
-// drawer gives: offline, pre-HOST_ACTION, or a logind policy that refuses.
-function paintHostPowerCard() {
-  const el = $("#ov-power"); if (!el) return;
-  const host = S.nodes.find(n => n.local);
-  const acts = host ? tcPowerButtons(host, canManage()) : "";
-  el.hidden = !acts;
-  el.innerHTML = acts ? secHead(icon("power", 17) + esc(tcT("ovPowerTitle")), "") +
-    `<div class="acts">${acts}</div><p class="hint">${esc(tcT("ovPowerNote"))}</p>` : "";
-}
+// Power actions live where the machine they act on is described: the host's detail
+// panel in the topology view and the device/terminal tables. The home page used to carry
+// a card of its own for the server host, which put a reboot button one scroll away from
+// the now-playing strip; the drawer answers the same need with the node named in it.
 function terminalPlaySummary(p) {
   if (!p) return `<span class="hint">${esc(tcT("tcPlaybackFailed"))}</span>`;
   return `<span>${esc(p.connected ? p.title ? p.title : tcT(p.state === "paused" ? "tcPaused" : "tcZATNoTrack") : tcT("tcZATDisconnected"))}</span><span class="hint">${esc([p.artist, p.album].filter(Boolean).join(" · "))}</span>`;
