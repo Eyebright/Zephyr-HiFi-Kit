@@ -205,8 +205,8 @@ Linux 服务端同样在侧栏「播放设备」页列出「服务端本机音�
 
 服务端主机在控制台里是一台 `kind=local` 的终端节点：设备列表、播放、队列、音量与其他终端走同一套节点接口，没有“本机”特殊分支。电源按钮出现在两处——拓扑图里点开主机节点的详情面板、主页尾部的“主机电源”卡片——两处都只对管理员渲染，点击需要二次确认；拓扑聚合接口 `/topology` 的 `link.power` 已经带上实时能力，画这张图不需要为每个节点再多发一次请求。三个动词（重启、关机、挂起）来自 `caps.power`，也就是那台机器当时真实可用的能力，不写进数据库：终端离线或 agent 版本早于 `HOST_ACTION` 时列表为空，界面自然不出现按钮，无需重新配对。协议细节见 PROTOCOL.md §7.2。
 
-- 服务端进程不需要 root，也不需要为它单独提权。两个进程都只调用 `systemctl reboot|poweroff|suspend`，由 logind 判定权限；能否执行先用 `systemctl can-reboot` 等探测，只有回答 `yes` 才对外声明，回答 `challenge`（需要图形界面确认）按不可用处理。
-- `install.sh` 会把 `90-hifihub-server-power.rules` 装进 `/etc/polkit-1/rules.d/`（已有文件不覆盖），随后用 `runuser -u hifihub-server -- systemctl can-*` 打印三个动词的实际判定。Arch 上没有跑安装脚本的主机，手工复制同一文件即可：`install -m 0644 -o root -g root 90-hifihub-server-power.rules /etc/polkit-1/rules.d/`；polkitd 自己监听该目录，无需重启服务。
+- 服务端进程不需要 root，也不需要为它单独提权。执行走 `systemctl reboot|poweroff|suspend`，能力探测走 logind 的 `CanReboot`/`CanPowerOff`/`CanSuspend` D-Bus 方法（`busctl call`），两者受同一份策略判定，所以不会出现"有按钮却失败"。systemd 并没有 `systemctl can-reboot` 这种子命令，任何主机上它都只会回答 unknown，因此这里必须直接问 logind。只有回答 `yes` 才对外声明，`challenge`（需要图形界面确认）按不可用处理。
+- `install.sh` 会把 `90-hifihub-server-power.rules` 装进 `/etc/polkit-1/rules.d/`（已有文件不覆盖），随后用 `runuser -u hifihub-server -- busctl call org.freedesktop.login1 … Can*` 打印三个动词的实际判定。Arch 上没有跑安装脚本的主机，手工复制同一文件即可：`install -m 0644 -o root -g root 90-hifihub-server-power.rules /etc/polkit-1/rules.d/`；polkitd 自己监听该目录，无需重启服务。若主机根本没装 polkit（Arch 的精简镜像就是如此），logind 会拒绝非 root 调用，主机按钮不出现——要么装上 polkit 再放规则，要么把电源动作交给终端侧的 agent。
 - 规则只针对 `hifihub-server` 这个 uid 与 `login1` 的六个动作 ID，不含其他账户、其他动作，也不改变单元的 `NoNewPrivileges=true` 与 `ProtectSystem=strict`。回滚：`rm /etc/polkit-1/rules.d/90-hifihub-server-power.rules && systemctl try-restart polkit`；`uninstall.sh` 在删除二进制与单元时一并移除。
 - 挂起与关机打断正在推送的音频：执行前服务端先 STOP/TEARDOWN 停流，否则 ALSA 管道里残留的 PCM 会在恢复后变成一串噪声。挂起本身不会丢曲库或配置，但恢复播放要重新点。
 - 电源请求只记在管理员接口上（`POST /api/v1/nodes/{id}/power`，adminScope），审计里除通用的一行外还有 `node_power` 一行记录实际动词；终端侧还要满足 agent 自己的 `HIFIHUB_AGENT_ALLOW_POWER`（Linux 默认为 `true`，Android 终端固定关闭），两道都放行才会执行。

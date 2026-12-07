@@ -75,7 +75,7 @@ fi
 POLKIT_DIR="/etc/polkit-1/rules.d"
 POLKIT_RULE="$POLKIT_DIR/90-hifihub-server-power.rules"
 if [ ! -d "$POLKIT_DIR" ]; then
-  log "提示：本机没有 polkit rules.d，主机电源按钮会报权限不足；终端电源不受影响。"
+  log "提示：本机没有 polkit rules.d，logind 会拒绝服务账号的电源动作，主机按钮不出现；终端电源不受影响。"
 elif [ ! -f "$SCRIPT_DIR/90-hifihub-server-power.rules" ]; then
   log "提示：安装包里缺少 90-hifihub-server-power.rules，未改动 $POLKIT_DIR。"
 elif [ -f "$POLKIT_RULE" ]; then
@@ -86,10 +86,18 @@ else
 fi
 
 # polkitd 自己监听 rules.d，无需重启；这里只是把结果读回来给你看。
-if command -v runuser >/dev/null 2>&1; then
-  for verb in reboot poweroff suspend; do
-    verdict=$(runuser -u "$SVC_USER" -- systemctl "can-$verb" 2>/dev/null) || verdict="无法探测"
-    log "  $SVC_USER can-$verb = $verdict（只有 yes 才在控制台出现该按钮）"
+# 判定来自 logind 的 Can* 方法，服务端探测的正是同一个调用；systemctl 没有 can-* 子命令。
+if command -v runuser >/dev/null 2>&1 && command -v busctl >/dev/null 2>&1; then
+  for pair in "reboot:CanReboot" "poweroff:CanPowerOff" "suspend:CanSuspend"; do
+    verb=${pair%%:*}
+    method=${pair#*:}
+    verdict=$(runuser -u "$SVC_USER" -- busctl call org.freedesktop.login1 \
+      /org/freedesktop/login1 org.freedesktop.login1.Manager "$method" 2>/dev/null) || verdict=""
+    case "$verdict" in
+      *yes*) verdict=yes ;;
+      "") verdict="无法探测" ;;
+    esac
+    log "  $SVC_USER $verb = $verdict（只有 yes 才在控制台出现该按钮）"
   done
 fi
 

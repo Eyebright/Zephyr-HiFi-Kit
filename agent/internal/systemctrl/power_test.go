@@ -9,8 +9,9 @@ import (
 	"hifihub/zat"
 )
 
-// policyRunner answers `systemctl can-*` from a verdict table and records every
-// command, so a test can prove nothing ran when a verb was refused.
+// policyRunner answers logind's Can* methods from a verdict table and records every
+// command, so a test can prove nothing ran when a verb was refused — and that the
+// probe went over D-Bus instead of a systemctl verb no systemd implements.
 type policyRunner struct {
 	verdicts map[string]string
 	calls    []string
@@ -18,9 +19,15 @@ type policyRunner struct {
 }
 
 func (p *policyRunner) Run(_ context.Context, name string, args ...string) (string, error) {
-	verb := strings.Join(args, " ")
-	p.calls = append(p.calls, name+" "+verb)
-	if v, ok := p.verdicts[verb]; ok {
+	line := name + " " + strings.Join(args, " ")
+	p.calls = append(p.calls, line)
+	if name == loginBinary {
+		if v, ok := p.verdicts[args[len(args)-1]]; ok {
+			return `s "` + v + `"` + "\n", nil
+		}
+		return "", p.err
+	}
+	if v, ok := p.verdicts[strings.Join(args, " ")]; ok {
 		return v, nil
 	}
 	return "", p.err
@@ -30,15 +37,26 @@ func (p *policyRunner) Run(_ context.Context, name string, args ...string) (stri
 // "challenge" needs a human at a polkit prompt, which a headless terminal does
 // not have, so it counts as no.
 func TestPowerActionsProbesPolicy(t *testing.T) {
-	off := New(&policyRunner{verdicts: map[string]string{"can-reboot": "yes"}}, false)
+	off := New(&policyRunner{verdicts: map[string]string{"CanReboot": "yes"}}, false)
 	if got := off.PowerActions(); got != nil {
 		t.Fatalf("allow_power=false advertised %v", got)
 	}
 	on := New(&policyRunner{verdicts: map[string]string{
-		"can-reboot": "yes", "can-poweroff": "no", "can-suspend": "challenge",
+		"CanReboot": "yes", "CanPowerOff": "no", "CanSuspend": "challenge",
 	}}, true)
 	if got := on.PowerActions(); strings.Join(got, ",") != zat.PowerReboot {
 		t.Fatalf("verdicts = %v, want only reboot", got)
+	}
+	probed := &policyRunner{verdicts: map[string]string{"CanReboot": "yes"}}
+	New(probed, true).PowerActions()
+	if len(probed.calls) != len(powerActions) {
+		t.Fatalf("probe calls = %v, want one per verb", probed.calls)
+	}
+	for i, a := range powerActions {
+		want := loginBinary + " " + strings.Join(probeArgs(a.method), " ")
+		if probed.calls[i] != want {
+			t.Fatalf("call %d = %q, want %q", i, probed.calls[i], want)
+		}
 	}
 	// A machine with no systemd answers nothing at all; that is a missing
 	// capability, not a failure the agent should report.
