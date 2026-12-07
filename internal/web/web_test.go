@@ -195,7 +195,7 @@ func TestControllerAssets(t *testing.T) {
 		}
 	}
 	body := get(t, h, "/").Body.String()
-	for _, marker := range []string{`rel="manifest"`, `id="controller-nav"`, `id="controller-offline"`, `id="controller-install-root"`} {
+	for _, marker := range []string{`rel="manifest"`, `id="controller-nav"`, `id="controller-offline"`, `id="controller-install-hint"`} {
 		if !strings.Contains(body, marker) {
 			t.Fatalf("controller shell missing %s", marker)
 		}

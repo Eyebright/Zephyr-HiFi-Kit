@@ -255,6 +255,13 @@ select.inp option { background: var(--card); color: var(--text); }
 .c-msg { font-size: 13px; color: var(--muted); margin-bottom: 18px; overflow-wrap: anywhere; }
 .c-btns { display: flex; gap: 8px; justify-content: flex-end; }
 .toast-root { position: fixed; right: 18px; bottom: calc(var(--player-bar-height, 130px) + 32px + env(safe-area-inset-bottom, 0px)); z-index: 100; display: flex; flex-direction: column; gap: 9px; max-width: min(400px, calc(100vw - 36px)); }
+/* 一次性安装提示浮在播放条上方：不遮播放控制，也压在模态层之下。 */
+.controller-pwa-hint { position: fixed; left: calc(var(--sidebar-w) + 26px); bottom: calc(var(--player-bar-height, 130px) + 32px + env(safe-area-inset-bottom, 0px)); z-index: 90; display: flex; align-items: center; gap: 10px; max-width: min(420px, calc(100vw - var(--sidebar-w) - 52px)); padding: 10px 12px; background: linear-gradient(180deg, #1a2130, #141926); border: 1px solid var(--line); border-left: 3px solid var(--amber); border-radius: var(--r-sm); box-shadow: var(--shadow); font-size: 13px; }
+.controller-pwa-hint[hidden] { display: none; }
+.controller-pwa-hint span, .controller-pwa-hint button { overflow-wrap: anywhere; text-align: left; }
+.controller-pwa-hint-action { border: 0; padding: 0; background: none; color: var(--gold); font: inherit; cursor: pointer; }
+.controller-pwa-hint-close { flex: none; width: 26px; height: 26px; padding: 0; border: 1px solid var(--line); border-radius: 50%; background: none; color: var(--muted); font-size: 15px; line-height: 1; cursor: pointer; }
+.controller-pwa-hint-close:hover { color: var(--text); }
 .toast { display: flex; align-items: center; gap: 10px; padding: 11px 14px; background: linear-gradient(180deg, #1a2130, #141926); border: 1px solid var(--line); border-left: 3px solid var(--blue); border-radius: var(--r-sm); box-shadow: var(--shadow); font-size: 13px; animation: toastIn .22s cubic-bezier(.2,.7,.3,1) both; }
 @keyframes toastIn { from { transform: translateX(30px); opacity: 0; } to { transform: none; opacity: 1; } }
 .toast.out { animation: toastOut .2s ease both; }
@@ -439,6 +446,7 @@ select.inp option { background: var(--card); color: var(--text); }
 .modal-backdrop { padding: 3vh 10px 10px; }
 .modal { max-height: 94vh; }
 .toast-root { right: 10px; left: 10px; bottom: calc(var(--player-bar-height, 114px) + 24px + env(safe-area-inset-bottom, 0px)); max-width: none; }
+.controller-pwa-hint { left: 10px; right: 10px; bottom: calc(var(--player-bar-height, 114px) + 24px + env(safe-area-inset-bottom, 0px)); max-width: none; }
 .tp-node { flex-wrap: wrap; }
 .tp-nbadges { justify-content: flex-start; }
 /* The push footer keeps its three actions on one phone row: the icon carries the
