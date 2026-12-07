@@ -520,3 +520,21 @@ test("the pairing form and the request rows keep one button column", () => {
   assert.match(css, /\.play-auth-form \{[^}]*flex-wrap: wrap/, "a longer label in another locale takes the button onto its own line instead of crushing the code box");
   assert.match(css, /\.play-auth-form \.field \{[^}]*margin-bottom: 0/, "the stacked field margin must not drop the button below the input");
 });
+
+test("row actions line up in one rail and the card keeps its block gap", () => {
+  const h = harness();
+  h.session(localHost);
+  h.run('S.view="devices"');
+  h.el("#remote-auth-host");
+  h.run('PAIR.view={available:true,ttlDays:180,grants:[{id:"g1",label:"Tablet",ip:"192.168.0.31",created_at:1700000000,last_used_at:1700000600},{id:"g2",label:"Phone",ip:"192.168.0.32",created_at:1700000000}],pending:[{id:"p1",label:"Laptop",ip:"192.168.0.44",created_at:1700000000,expires_at:Math.floor(Date.now()/1000)+540}]};paintPlayAuth()');
+  const card = h.html("#remote-auth-host");
+  assert.equal((card.match(/class="play-auth-acts"/g) || []).length, 3, "every row carries its actions in the rail, none in the name column");
+  const css = fs.readFileSync(path.join(assets, "play-access.css"), "utf8");
+  assert.match(css, /\.play-auth-acts \{[^}]*display: grid/, "the rail is a grid so cells match across rows");
+  assert.match(css, /\.play-auth-acts \{[^}]*grid-template-columns: repeat\(2, 7\.5rem\)/, "fixed cells: a longer label cannot widen a row out of line");
+  assert.match(css, /\.play-auth-acts \{[^}]*justify-content: end/, "the rail rides the right edge of the row");
+  assert.match(css, /\.play-auth-acts > \.btn:last-child \{[^}]*grid-column: 2/, "a one-action row keeps its button in the right cell");
+  assert.match(css, /\.play-auth-acts > \.btn \{[^}]*white-space: normal/, "long labels wrap inside the cell instead of overflowing it");
+  assert.match(css, /@media \(max-width: 640px\)[\s\S]*?\.play-auth-acts \{[^}]*grid-column: 1 \/ -1[\s\S]*?repeat\(auto-fit, minmax\(7rem, 1fr\)\)/, "on a narrow row the rail takes the full width and lets the buttons stack");
+  assert.match(css, /#terminal-center > \.card \+ #remote-auth-host > \.card \{[^}]*margin-top: 16px/, "the controller card is not a sibling of the table card, so it needs its own gap");
+});
