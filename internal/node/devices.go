@@ -26,11 +26,11 @@ func (s *Service) Devices(nodeID string) ([]Device, error) {
 	if err != nil {
 		return nil, err
 	}
-	// The server's own outputs come from enumeration, not from a seeded
-	// fallback row: an unset preference stays unset and plays through the
-	// machine default, and a stale choice shows up as unavailable instead of
-	// inventing a device nobody picked. See SyncLocalDevices.
-	if nodeID != LocalNodeID {
+	// The host's outputs come from enumeration, not from a seeded fallback row:
+	// an unset preference stays unset and plays through the machine default, and a
+	// stale choice shows up as unavailable instead of inventing a device nobody
+	// picked. A terminal's agent always has a machine default, so its row counts.
+	if !n.Local {
 		seed := n.DacDevice
 		if seed == "" {
 			seed = "default"
@@ -55,7 +55,7 @@ func (s *Service) Devices(nodeID string) ([]Device, error) {
 		}
 		d.Enabled = enabled != 0
 		d.DSPEnabled = dspEnabled != 0
-		if nodeID == LocalNodeID {
+		if n.Local {
 			// The server's own outputs decode DSD to PCM; there is no bit path.
 			d.DSDMode = "pcm"
 		} else if d.DSDMode != "dop" {
@@ -68,12 +68,18 @@ func (s *Service) Devices(nodeID string) ([]Device, error) {
 
 // SyncDevices registers every reported output without changing activation or
 // operator labels, so hotplugged DACs become available in Terminal Center.
+// A row seen for the first time is activated only on the host: these are outputs
+// the machine is presenting right now, and refusing to play until someone clicks
+// "activate" would be a regression for the path that existed before the host had
+// a node row. A terminal's reported list still needs an explicit choice.
 func (s *Service) SyncDevices(nodeID string, reported map[string]string) error {
-	if nodeID == LocalNodeID {
-		return ErrLocalNode
-	}
-	if _, err := s.Get(nodeID); err != nil {
+	n, err := s.Get(nodeID)
+	if err != nil {
 		return err
+	}
+	enabled := 0
+	if n.Local {
+		enabled = 1
 	}
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -94,76 +100,9 @@ func (s *Service) SyncDevices(nodeID string, reported map[string]string) error {
 		if hw == "" || len(hw) > 256 {
 			continue
 		}
-		if _, err := tx.Exec(`INSERT INTO node_devices(node_id,hw,reported_name,sort) VALUES(?,?,?,?)
+		if _, err := tx.Exec(`INSERT INTO node_devices(node_id,hw,reported_name,enabled,sort) VALUES(?,?,?,?,?)
 			ON CONFLICT(node_id,hw) DO UPDATE SET reported_name=CASE WHEN excluded.reported_name<>'' THEN excluded.reported_name ELSE node_devices.reported_name END`,
-			nodeID, hw, name, nextSort); err != nil {
-			return err
-		}
-		nextSort++
-	}
-	return tx.Commit()
-}
-
-// SetLocalDevice records which of the server's own outputs playback uses, the
-// same way a terminal's preferred DAC is stored. An empty hw clears the choice,
-// which means "play through the machine default".
-func (s *Service) SetLocalDevice(hw string) error {
-	if hw == "" {
-		hw = LocalDeviceHW
-	}
-	if len(hw) > 256 {
-		return fmt.Errorf("device hw too long")
-	}
-	if _, err := s.Get(LocalNodeID); err != nil {
-		return err
-	}
-	_, err := s.db.Exec(`INSERT INTO server_state(key,value) VALUES(?,?)
-		ON CONFLICT(key) DO UPDATE SET value=excluded.value`, localDeviceStateKey, hw)
-	return err
-}
-
-// SyncLocalDevices registers the outputs enumerated on the server's own
-// machine. Rows the operator has already seen keep their activation and label,
-// so a rescan after hotplug does not undo a choice; rows seen for the first
-// time are activated, because unlike a terminal's DAC list these are outputs
-// the machine is presenting right now and refusing to play until someone
-// clicks "activate" would be a regression for the built-in path.
-func (s *Service) SyncLocalDevices(reported map[string]string) error {
-	if _, err := s.Get(LocalNodeID); err != nil {
-		return err
-	}
-	tx, err := s.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	var nextSort int
-	if err := tx.QueryRow(`SELECT COALESCE(MAX(sort),-1)+1 FROM node_devices WHERE node_id=?`, LocalNodeID).Scan(&nextSort); err != nil {
-		return err
-	}
-	hws := make([]string, 0, len(reported))
-	for hw := range reported {
-		hws = append(hws, hw)
-	}
-	sort.Strings(hws)
-	for _, hw := range hws {
-		name := reported[hw]
-		if hw == "" || len(hw) > 256 {
-			continue
-		}
-		var known int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM node_devices WHERE node_id=? AND hw=?`, LocalNodeID, hw).Scan(&known); err != nil {
-			return err
-		}
-		if known > 0 {
-			if _, err := tx.Exec(`UPDATE node_devices SET reported_name=CASE WHEN ?<>'' THEN ? ELSE reported_name END
-				WHERE node_id=? AND hw=?`, name, name, LocalNodeID, hw); err != nil {
-				return err
-			}
-			continue
-		}
-		if _, err := tx.Exec(`INSERT INTO node_devices(node_id,hw,reported_name,enabled,sort) VALUES(?,?,?,1,?)`,
-			LocalNodeID, hw, name, nextSort); err != nil {
+			nodeID, hw, name, enabled, nextSort); err != nil {
 			return err
 		}
 		nextSort++
@@ -197,13 +136,14 @@ func (s *Service) SetDeviceDSDMode(nodeID, hw, mode string) error {
 	if mode != "pcm" && mode != "dop" {
 		return fmt.Errorf("invalid dsd mode %q", mode)
 	}
-	if nodeID == LocalNodeID {
-		mode = "pcm" // 服务端本机解码到 PCM，没有位完美通路。
-	}
-	if _, err := s.Get(nodeID); err != nil {
+	n, err := s.Get(nodeID)
+	if err != nil {
 		return err
 	}
-	_, err := s.db.Exec(`INSERT INTO node_devices(node_id,hw,dsd_mode) VALUES(?,?,?)
+	if n.Local {
+		mode = "pcm" // 服务端本机解码到 PCM，没有位完美通路。
+	}
+	_, err = s.db.Exec(`INSERT INTO node_devices(node_id,hw,dsd_mode) VALUES(?,?,?)
 		ON CONFLICT(node_id,hw) DO UPDATE SET dsd_mode=excluded.dsd_mode`, nodeID, hw, mode)
 	return err
 }

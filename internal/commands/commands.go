@@ -13,6 +13,7 @@ import (
 
 	"hifihub/server/internal/catalog"
 	"hifihub/server/internal/domain"
+	"hifihub/server/internal/node"
 	"hifihub/server/internal/store"
 )
 
@@ -44,12 +45,18 @@ func (s *Service) Create(nodeID, typ string, params domain.CommandParams) (domai
 		return c, fmt.Errorf("无效的命令类型：%s", typ)
 	}
 	var playing, protect int
-	err := s.db.QueryRow(`SELECT playing,play_protect FROM nodes WHERE node_id=?`, nodeID).Scan(&playing, &protect)
+	var kind string
+	err := s.db.QueryRow(`SELECT playing,play_protect,COALESCE(kind,'agent') FROM nodes WHERE node_id=?`, nodeID).Scan(&playing, &protect, &kind)
 	if errors.Is(err, sql.ErrNoRows) {
 		return c, catalog.ErrNotFound
 	}
 	if err != nil {
 		return c, err
+	}
+	if kind == domain.NodeKindLocal {
+		// Every command type is an agent operation and the server's own machine
+		// runs no agent, so a queued command would sit pending forever.
+		return c, node.ErrLocalNode
 	}
 	if (typ == domain.CommandOSUpgrade || typ == domain.CommandAgentUpgrade || typ == domain.CommandAptInstall) && playing == 1 && protect == 1 {
 		if typ == domain.CommandAptInstall {

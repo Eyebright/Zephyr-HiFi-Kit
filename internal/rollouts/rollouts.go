@@ -86,6 +86,9 @@ func (s *Service) Create(name, bomID string, bomVersion int, specs []RingSpec) (
 	}
 	eligible := []domain.Node{}
 	for _, n := range all {
+		if n.Local {
+			continue // a BOM rollout installs through the agent; the host has none
+		}
 		if n.Status == domain.NodeOnline && n.Authorized {
 			eligible = append(eligible, n)
 		}

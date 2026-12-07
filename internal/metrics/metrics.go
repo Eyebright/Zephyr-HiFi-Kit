@@ -13,6 +13,14 @@ import (
 // -ldflags "-X hifihub/server/internal/metrics.Version=x.y.z".
 var Version = "0.94"
 
+// processStart anchors the CPU average for callers that have no Collector, such
+// as the host node row: the machine running the server has no agent to report its
+// own usage, so the server publishes these numbers for it.
+var processStart = time.Now()
+
+// ProcessStats returns this process's CPU average and resident memory in MB.
+func ProcessStats() (cpuPercent, memMB float64) { return processStats(time.Since(processStart)) }
+
 // Collector snapshots process and store metrics.
 type Collector struct {
 	start  time.Time

@@ -49,6 +49,11 @@ func (s *Service) CreateJob(nodeID, bomID string, bomVersion int, kind string) (
 	if err != nil {
 		return j, fmt.Errorf("node: %w", err)
 	}
+	if n.Local {
+		// A job drives an agent through its phases; the host has none, so the
+		// queue would never advance past "queued".
+		return j, node.ErrLocalNode
+	}
 	// Seat gate: the node must hold an authorized seat (built-in grant or
 	// licensed) before any job can be queued.
 	if !n.Authorized {

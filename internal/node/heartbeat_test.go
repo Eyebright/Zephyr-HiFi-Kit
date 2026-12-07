@@ -142,10 +142,44 @@ func TestNodeWithoutHeartbeatKeepsStoredAddress(t *testing.T) {
 	}
 }
 
-func TestHeartbeatRejectsLocalNode(t *testing.T) {
+func TestHostRowSurvivesHeartbeatAndSweep(t *testing.T) {
 	s := newSvc(t)
-	if _, err := s.Heartbeat(LocalNodeID, Heartbeat{}, "192.168.1.5"); err != ErrLocalNode {
-		t.Fatalf("local node heartbeat = %v", err)
+	if _, err := s.EnsureLocalHost(LocalHostInfo{Arch: "amd64", ServerVersion: "0.94"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Heartbeat(LocalNodeID, Heartbeat{AgentVersion: "0.94", CPU: 1.5, MemMB: 42}, "127.0.0.1"); err != nil {
+		t.Fatalf("host heartbeat: %v", err)
+	}
+	got, err := s.Get(LocalNodeID)
+	if err != nil || got.Kind != domain.NodeKindLocal || !got.Local {
+		t.Fatalf("host row after heartbeat: %+v (%v)", got, err)
+	}
+	if got.IP != "127.0.0.1" {
+		t.Fatalf("host address = %q, want loopback", got.IP)
+	}
+	// A quiet console must not make the server's own machine look unreachable:
+	// the row is only as alive as this process, and this process is asking.
+	if _, err := s.db.Exec(`UPDATE nodes SET last_seen=0 WHERE node_id=?`, LocalNodeID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SweepOffline(); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.Get(LocalNodeID); err != nil || got.Status != domain.NodeOnline {
+		t.Fatalf("host swept offline: %+v (%v)", got, err)
+	}
+	// The host is authorized without holding a licence seat.
+	if n, err := s.AuthorizedCount(); err != nil || n != 0 {
+		t.Fatalf("host holds a seat: %d (%v)", n, err)
+	}
+	// The fleet table leads with this machine, the way the console's map does.
+	remote, _ := registeredNode(t, s, "192.168.1.50")
+	listed, err := s.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listed) != 2 || listed[0].NodeID != LocalNodeID || listed[1].NodeID != remote.NodeID {
+		t.Fatalf("fleet order = %+v", listed)
 	}
 }
 

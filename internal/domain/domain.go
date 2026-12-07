@@ -173,7 +173,13 @@ type Node struct {
 	OfflineAfter   int    `json:"offline_after"`
 	DacArbitration string `json:"dac_arbitration"`
 	DacDevice      string `json:"dac_device"`
-	Local          bool   `json:"local,omitempty"`
+	// Kind tells a terminal the agent installed on a remote machine apart from
+	// the machine running the server itself. Empty means NodeKindAgent, so rows
+	// written before the column existed keep behaving like terminals.
+	Kind string `json:"kind"`
+	// Local is Kind == NodeKindLocal, kept as its own field because the console
+	// and the play-node view already speak in terms of "is this this machine".
+	Local bool `json:"local,omitempty"`
 
 	// Last reported resource usage, refreshed by every heartbeat (FR-4).
 	CPU   float64 `json:"cpu"`
@@ -191,6 +197,18 @@ const (
 	NodeOffline = "offline"
 	NodeUnknown = "unknown"
 )
+
+// Node kinds. A 'local' node is the machine running the server: it carries the
+// outputs enumeration found on that machine and is written by the server itself,
+// so it is managed like a terminal but has no agent to dispatch commands to.
+const (
+	NodeKindAgent = "agent"
+	NodeKindLocal = "local"
+)
+
+// IsLocalNode reports whether a node row describes the server's own machine.
+// Rows predating the kind column are terminals.
+func IsLocalNode(n Node) bool { return n.Kind == NodeKindLocal }
 
 // InstalledApp is the per-node reported state of one application (FR-3.6).
 type InstalledApp struct {

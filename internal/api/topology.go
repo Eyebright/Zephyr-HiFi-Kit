@@ -31,7 +31,7 @@ type topologyNode struct {
 // Everything here is a stored read: no locks, no transaction, no agent dialing, so a
 // terminal that is merely offline still appears with its last known outputs.
 func (a *API) topology(w http.ResponseWriter, r *http.Request) {
-	ns, err := a.fleetNodes()
+	ns, err := a.nodes.List()
 	if err != nil {
 		fail(w, err)
 		return

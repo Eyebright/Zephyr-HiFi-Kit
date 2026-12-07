@@ -64,7 +64,10 @@ func TestSetTransportSurvivesHeartbeatAndList(t *testing.T) {
 	if got, err := s.Get(n.NodeID); err != nil || got.ZATTLSMode != "plain" {
 		t.Fatalf("mode after a downgrade = %q", got.ZATTLSMode)
 	}
-	// The in-process sink has no transport, so the local row stays unwritable.
+	// The in-process sink has no transport, so the host row stays unwritable.
+	if _, err := s.EnsureLocalHost(LocalHostInfo{Arch: "amd64"}); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.SetTransport(LocalNodeID, "tls"); err != nil {
 		t.Fatalf("local node transport: %v", err)
 	}

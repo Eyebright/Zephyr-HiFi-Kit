@@ -82,6 +82,12 @@ func (s *Store) additiveMigrate() error {
 		{"nodes", "cpu", "REAL NOT NULL DEFAULT 0"},
 		{"nodes", "mem_mb", "REAL NOT NULL DEFAULT 0"},
 		{"nodes", "temp_c", "REAL NOT NULL DEFAULT 0"},
+		// nodes: 'agent' is a terminal that registered over its own connection;
+		// 'local' is the server's own machine, written by the server at startup.
+		// The distinction replaces the scattered nodeID == "local" comparisons: the
+		// host row is managed like any terminal, but nothing may dispatch remote
+		// commands, install packages or consume a license seat through it.
+		{"nodes", "kind", "TEXT NOT NULL DEFAULT 'agent'"},
 		// nodes: the ZAT transport a terminal last reached the source with (3b).
 		{"nodes", "zat_tls_mode", "TEXT NOT NULL DEFAULT ''"},
 		// alerts: lifecycle status + ack/resolve timestamps (FR-7.1).

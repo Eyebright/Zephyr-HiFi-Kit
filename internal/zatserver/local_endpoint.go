@@ -6,8 +6,11 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"time"
 
+	"hifihub/server/internal/hostinfo"
 	"hifihub/server/internal/localaudio"
+	"hifihub/server/internal/metrics"
 	"hifihub/server/internal/node"
 	"hifihub/zat"
 )
@@ -55,21 +58,27 @@ func (s *Server) registerLocalAudio(factory localaudio.Factory) {
 	s.mu.Lock()
 	s.conns[node.LocalNodeID] = e
 	s.mu.Unlock()
+	host := hostinfo.Current()
+	if _, err := s.nodes.EnsureLocalHost(node.LocalHostInfo{
+		Arch: host.Arch, Distro: host.Distro, Kernel: host.Kernel, ServerVersion: metrics.Version,
+	}); err != nil {
+		slog.Warn("zat host node", "err", err)
+	}
 	s.syncLocalDevices(e)
 }
 
-// syncLocalDevices refreshes the server machine's own outputs: the list a
-// playback session is validated against, and the rows the picker offers. It runs
-// at startup and on every status read, so plugging in a USB DAC reaches the
-// server the same way an agent's ALSA rescan reaches a terminal. localaudio
-// caches the enumeration, so this is cheap until the signature changes.
+// syncLocalDevices keeps the host node row current: its outputs, its version and
+// its own resource usage. It runs at startup and on every status read, so
+// plugging in a USB DAC reaches the server the same way an agent's ALSA rescan
+// reaches a terminal. localaudio caches the enumeration, so refreshing is cheap
+// until the device list actually changes; the row's identity and last_seen do
+// not depend on that cache, because the console shows a stale CPU number far
+// more readily than it notices a stale alias.
 func (s *Server) syncLocalDevices(e *endpoint) {
 	list, detail := localDevices()
 	e.mu.Lock()
-	changed := detail != e.localDetail
-	if len(list) != len(e.caps.ALSADevices) {
-		changed = true
-	} else {
+	changed := detail != e.localDetail || len(list) != len(e.caps.ALSADevices)
+	if !changed {
 		known := make(map[string]bool, len(e.caps.ALSADevices))
 		for _, hw := range e.caps.ALSADevices {
 			known[hw] = true
@@ -81,6 +90,7 @@ func (s *Server) syncLocalDevices(e *endpoint) {
 			}
 		}
 	}
+	playing := e.play != nil
 	if changed {
 		e.localDetail = detail
 		ids := make([]string, 0, len(list))
@@ -93,15 +103,46 @@ func (s *Server) syncLocalDevices(e *endpoint) {
 		e.caps.ALSADeviceInfo = info
 	}
 	e.mu.Unlock()
-	if !changed {
+	if changed {
+		reported := make(map[string]string, len(list))
+		for _, d := range list {
+			reported[d.ID] = d.Name
+		}
+		if err := s.nodes.SyncDevices(node.LocalNodeID, reported); err != nil {
+			slog.Warn("zat host devices", "err", err)
+		}
+	}
+	s.hostHeartbeat(playing)
+}
+
+// hostHeartbeatInterval matches what an agent waits between heartbeats. A console
+// poll must not rewrite the row on every read: two fleet reads would then disagree
+// about this machine's CPU and memory, and numbers that jitter on refresh say
+// nothing about the load. The playing flag does not wait — syncNodePlayingLocked
+// writes it the moment a stream starts or stops.
+const hostHeartbeatInterval = 15 * time.Second
+
+// hostHeartbeat refreshes the fields a terminal would report about itself. The
+// machine running the server has no agent, so the server publishes its own
+// process numbers: version, whether it is the active player, CPU and memory.
+func (s *Server) hostHeartbeat(playing bool) {
+	proto := ""
+	if playing {
+		proto = "zat"
+	}
+	n, err := s.nodes.Host()
+	if err == nil && time.Since(time.Unix(n.LastSeen, 0)) < hostHeartbeatInterval {
 		return
 	}
-	reported := make(map[string]string, len(list))
-	for _, d := range list {
-		reported[d.ID] = d.Name
-	}
-	if err := s.nodes.SyncLocalDevices(reported); err != nil {
-		slog.Warn("zat local devices", "err", err)
+	cpu, mem := metrics.ProcessStats()
+	if _, err := s.nodes.Heartbeat(node.LocalNodeID, node.Heartbeat{
+		AgentVersion: metrics.Version,
+		Playing:      playing,
+		ActiveProto:  proto,
+		CPU:          cpu,
+		MemMB:        mem,
+	}, "127.0.0.1"); err != nil {
+		slog.Warn("zat host heartbeat", "err", err)
 	}
 }
 

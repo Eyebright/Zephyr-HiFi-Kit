@@ -161,7 +161,10 @@ func (s *Service) Receipt() (Receipt, error) {
 		return Receipt{}, err
 	}
 	var used int
-	if err := s.db.QueryRow(`SELECT COUNT(*) FROM nodes WHERE authorized=1`).Scan(&used); err != nil {
+	// Seats count terminals, not machines: the host row is authorized by
+	// definition and nobody bought a licence for the server's own machine.
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM nodes WHERE authorized=1 AND COALESCE(kind,'agent')<>?`,
+		domain.NodeKindLocal).Scan(&used); err != nil {
 		return Receipt{}, err
 	}
 	id, err := s.serverID()

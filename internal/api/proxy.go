@@ -33,6 +33,13 @@ func (a *API) proxyToNode(w http.ResponseWriter, r *http.Request, keepPrefix boo
 		writeErrorCode(w, http.StatusBadGateway, "node_console_unavailable", "终端不在线或不存在，无法连接终端控制台")
 		return
 	}
+	if n.Local {
+		// The host row is the machine running this process: nothing was installed
+		// over the network, so there is no agent console to dial. Its management
+		// surfaces are the node API itself.
+		writeErrorCode(w, http.StatusMethodNotAllowed, "node_local_no_agent", "服务端本机节点没有终端控制台")
+		return
+	}
 	target, err := url.Parse("http://" + net.JoinHostPort(n.IP, "8080"))
 	if err != nil {
 		writeErrorCode(w, http.StatusBadGateway, "node_address_invalid", "终端地址无效")

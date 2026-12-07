@@ -702,6 +702,18 @@ func TestDSDDoPSurvivesQueueAutoAdvance(t *testing.T) {
 	if !second.setup.DoP || second.setup.DSDRate != 2822400 || second.setup.Rate != 176400 {
 		t.Fatalf("auto-advance lost DoP: %+v", second.setup)
 	}
+	// The status carries DoP from the running session, so wait for this session's
+	// PLAY rather than reading one that is set up but not started.
+	started := false
+	startDeadline := time.After(5 * time.Second)
+	for !started {
+		select {
+		case ev := <-events:
+			started = ev.typ == zat.TypePlay && ev.play.SessionID == second.setup.SessionID
+		case <-startDeadline:
+			t.Fatal("auto-advance set up the second track but never played it")
+		}
+	}
 	st, err := h.srv.Status(nodeID)
 	if err != nil || !st.DoP || st.Converted {
 		t.Fatalf("DoP status after auto-advance = %+v err=%v", st, err)

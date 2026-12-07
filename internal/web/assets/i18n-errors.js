@@ -168,6 +168,8 @@ I18n.register("errors", {
   signature_file_unreadable: ["无法读取签名文件，请检查路径和访问权限。", "無法讀取簽章檔案，請檢查路徑與存取權限。", "Unable to read the signature file. Check the path and access permissions."],
   signature_path_absolute_required: ["签名文件必须填写 .asc 的绝对路径，不能填写 enforce/dev 等模式名。", "簽章檔案必須填寫 .asc 的絕對路徑，不能填寫 enforce/dev 等模式名稱。", "The signature must be an absolute .asc file path, not a mode such as enforce or dev."],
   node_console_unavailable: ["终端不在线或不存在，无法连接终端控制台。", "終端離線或不存在，無法連線至終端控制台。", "The endpoint is offline or missing, so its console cannot be reached."],
+  node_local_no_agent: ["服务端本机节点没有终端控制台，请使用节点管理页面。", "服務端本機節點沒有終端控制台，請使用節點管理頁面。", "The server's own machine has no endpoint console; use the node management page."],
+  local_node_no_agent: ["服务端本机节点没有终端代理，无法下发终端类操作。", "服務端本機節點沒有終端代理，無法派送終端類操作。", "The server's own machine runs no endpoint agent, so endpoint operations cannot be queued for it."],
   node_address_invalid: ["终端地址无效。", "終端位址無效。", "The endpoint address is invalid."],
   node_console_connect_failed: ["无法连接终端控制台服务。", "無法連線至終端控制台服務。", "Unable to connect to the endpoint console service."],
   track_id_required: ["track_id 不能为空。", "track_id 不可為空。", "track_id is required."],

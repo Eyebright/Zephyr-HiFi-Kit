@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"hifihub/server/internal/domain"
-	"hifihub/server/internal/node"
 	"hifihub/server/internal/secure"
 	"hifihub/server/internal/zatserver"
 )
@@ -95,7 +94,7 @@ func (a *API) settingsZAT(w http.ResponseWriter, r *http.Request) {
 	total := 0
 	if ns, err := a.nodes.List(); err == nil {
 		for _, n := range ns {
-			if n.NodeID == node.LocalNodeID {
+			if n.Local {
 				continue // the in-process sink has no transport to report
 			}
 			total++

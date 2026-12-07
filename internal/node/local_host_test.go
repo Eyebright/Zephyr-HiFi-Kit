@@ -1,0 +1,167 @@
+package node
+
+import (
+	"errors"
+	"testing"
+
+	"hifihub/server/internal/domain"
+)
+
+// The host row replaces the synthetic local node, so the state that node used to
+// carry has to arrive in the row: the saved output choice lives in server_state
+// on every install that predates this change.
+func TestEnsureLocalHostMigratesTheSavedDevice(t *testing.T) {
+	s := newSvc(t)
+	if _, err := s.db.Exec(`INSERT INTO server_state(key,value) VALUES(?,?)
+		ON CONFLICT(key) DO UPDATE SET value=excluded.value`, "local_dac_device", "hw:1,0"); err != nil {
+		t.Fatal(err)
+	}
+	n, err := s.EnsureLocalHost(LocalHostInfo{Arch: "amd64", Distro: "Debian GNU/Linux 13", Kernel: "6.12.9", ServerVersion: "0.94"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n.DacDevice != "hw:1,0" {
+		t.Fatalf("saved choice lost: %+v", n)
+	}
+	if n.Kind != domain.NodeKindLocal || !n.Local || !n.Authorized || n.Status != domain.NodeOnline {
+		t.Fatalf("host row = %+v", n)
+	}
+	if n.Alias != LocalNodeAlias || n.OSWindow != DefaultOSWindow || n.OfflineAfter != 90 {
+		t.Fatalf("host defaults = %+v", n)
+	}
+	if n.AgentVersion != "0.94" || n.Distro != "Debian GNU/Linux 13" || n.Kernel != "6.12.9" {
+		t.Fatalf("host identity = %+v", n)
+	}
+}
+
+// Startup runs on every boot, so nothing the operator set may be reset by it —
+// the same rule a terminal's heartbeat follows.
+func TestEnsureLocalHostKeepsOperatorEdits(t *testing.T) {
+	s := newSvc(t)
+	if _, err := s.EnsureLocalHost(LocalHostInfo{Arch: "amd64", ServerVersion: "0.94"}); err != nil {
+		t.Fatal(err)
+	}
+	alias, note := "客厅主机", "接 USB DAC"
+	window, offline := "01:00–02:00", 300
+	if _, err := s.Patch(LocalNodeID, Patch{Alias: &alias, Note: &note, OSWindow: &window, OfflineAfter: &offline}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Patch(LocalNodeID, Patch{DacDevice: strPtr("hw:2,0")}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.EnsureLocalHost(LocalHostInfo{Arch: "amd64", ServerVersion: "0.95"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Alias != alias || got.Note != note || got.OSWindow != window || got.OfflineAfter != offline {
+		t.Fatalf("restart reset the operator's edits: %+v", got)
+	}
+	if got.DacDevice != "hw:2,0" {
+		t.Fatalf("restart reset the chosen output: %q", got.DacDevice)
+	}
+	if got.AgentVersion != "0.95" {
+		t.Fatalf("version not refreshed: %+v", got)
+	}
+	listed, err := s.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listed) != 1 || listed[0].NodeID != LocalNodeID {
+		t.Fatalf("host row duplicated: %+v", listed)
+	}
+}
+
+// The host row is written by the server. A terminal must not be able to claim it
+// over the wire, and the console must not be able to unregister the machine it is
+// running on.
+func TestLocalHostRowStaysServerOwned(t *testing.T) {
+	s := newSvc(t)
+	if _, err := s.EnsureLocalHost(LocalHostInfo{Arch: "amd64"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Delete(LocalNodeID); !errors.Is(err, ErrLocalNode) {
+		t.Fatalf("delete host = %v", err)
+	}
+	if _, err := s.Restore(domain.Node{NodeID: LocalNodeID, Alias: "squatter"}); !errors.Is(err, ErrLocalNode) {
+		t.Fatalf("restore as host = %v", err)
+	}
+	if ok, err := s.Authenticate(LocalNodeID, "anything"); ok || err != nil {
+		t.Fatalf("authenticate as host = %v %v", ok, err)
+	}
+	if err := s.SetAuthorized(LocalNodeID, false); !errors.Is(err, ErrLocalNode) {
+		t.Fatalf("revoke host = %v", err)
+	}
+}
+
+// Enumeration is the host's version of what an agent reports: outputs the machine
+// is presenting now are usable now, while a terminal's list still waits for an
+// explicit activation.
+func TestSyncDevicesActivatesOnlyHostOutputs(t *testing.T) {
+	s := newSvc(t)
+	term, _ := registeredNode(t, s, "192.168.1.61")
+	if _, err := s.EnsureLocalHost(LocalHostInfo{Arch: "amd64"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SyncDevices(LocalNodeID, map[string]string{"hw:0,0": "Built-in"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SyncDevices(term.NodeID, map[string]string{"hw:0,0": "USB DAC"}); err != nil {
+		t.Fatal(err)
+	}
+	hostRows, err := s.Devices(LocalNodeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hostRows) != 1 || hostRows[0].HW != "hw:0,0" || !hostRows[0].Enabled || hostRows[0].DSDMode != "pcm" {
+		t.Fatalf("host outputs = %+v", hostRows)
+	}
+	termRows, err := s.Devices(term.NodeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A terminal keeps its seeded machine default and waits for the operator to
+	// activate a reported output; the host gets neither treatment.
+	if len(termRows) != 2 {
+		t.Fatalf("terminal outputs = %+v", termRows)
+	}
+	for _, d := range termRows {
+		if d.HW == "hw:0,0" && d.Enabled {
+			t.Fatalf("reported terminal output auto-activated: %+v", d)
+		}
+	}
+	// A rescan keeps the labels and switches the operator turned off, and only the
+	// newly appearing output is activated.
+	if err := s.SetDeviceEnabled(LocalNodeID, "hw:0,0", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RenameDevice(LocalNodeID, "hw:0,0", "书房音箱"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SyncDevices(LocalNodeID, map[string]string{"hw:0,0": "Built-in", "hw:1,0": "DAC"}); err != nil {
+		t.Fatal(err)
+	}
+	after, err := s.Devices(LocalNodeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after) != 2 {
+		t.Fatalf("hotplugged output missing: %+v", after)
+	}
+	for _, d := range after {
+		switch d.HW {
+		case "hw:0,0":
+			if d.Enabled {
+				t.Fatalf("rescan re-activated a disabled output: %+v", d)
+			}
+			if d.Name != "书房音箱" {
+				t.Fatalf("rescan lost the label: %+v", d)
+			}
+		case "hw:1,0":
+			if !d.Enabled {
+				t.Fatalf("new host output stayed inactive: %+v", d)
+			}
+		}
+	}
+}
+
+func strPtr(s string) *string { return &s }

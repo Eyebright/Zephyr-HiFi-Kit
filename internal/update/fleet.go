@@ -61,6 +61,12 @@ func (s *Service) fleetTick(ctx context.Context, dryRun, force bool) FleetReport
 	now := time.Now().Unix()
 
 	for _, n := range ns {
+		if n.Local {
+			// The host row is this very process: there is no agent to upgrade, and
+			// listing it would make the server look like a terminal that converged
+			// by itself. Its self-update lives in the server-update panel.
+			continue
+		}
 		row := rows[n.NodeID]
 		row.NodeID = n.NodeID
 		row.Current = n.AgentVersion

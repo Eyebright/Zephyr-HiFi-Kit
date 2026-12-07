@@ -97,11 +97,11 @@ func (s *Server) resolveTargetEndpoint(nodeID, deviceKey string, e *endpoint) (p
 	}
 	// The server's own machine needs no registry row for an unset choice: with
 	// nobody having picked an output, playback uses whatever the OS routes to.
-	// An explicit local::default is still a stale preference and stays subject
-	// to the activation check, so it reads as "choose again" rather than silently
-	// overriding a real device.
-	implicitLocal := nodeID == node.LocalNodeID && !explicit && t.HW == node.LocalDeviceHW
-	if !activated && !implicitLocal {
+	// An explicit default on that row is still a stale preference and stays
+	// subject to the activation check, so it reads as "choose again" rather than
+	// silently overriding a real device.
+	implicitDefault := n.Local && !explicit && t.HW == node.LocalDeviceHW
+	if !activated && !implicitDefault {
 		return playbackTarget{}, fmt.Errorf("%w：%s", ErrDeviceNotActivated, t.HW)
 	}
 	if e == nil {
@@ -118,7 +118,7 @@ func (s *Server) resolveTargetEndpoint(nodeID, deviceKey string, e *endpoint) (p
 		e.mu.Unlock()
 		return playbackTarget{}, ErrNotConnected
 	}
-	known := (t.HW == "default" && nodeID != node.LocalNodeID) || implicitLocal
+	known := (t.HW == "default" && !n.Local) || implicitDefault
 	for _, hw := range e.caps.ALSADevices {
 		if hw == t.HW {
 			known = true
@@ -168,15 +168,8 @@ func (s *Server) activeDevices() []PlayDevice {
 			}
 		}
 	}
-	if s.LocalAudioAvailable() {
-		if st, err := s.Status(node.LocalNodeID); err == nil {
-			for _, d := range st.PlayDevices {
-				if d.Present {
-					out = append(out, d)
-				}
-			}
-		}
-	}
+	// The host row is part of List now, so its outputs come through the same
+	// status read as a terminal's.
 	return out
 }
 

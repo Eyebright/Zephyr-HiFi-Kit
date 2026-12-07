@@ -122,6 +122,7 @@ func TestServiceErrorsUseIdentityAndPreserveDiagnostics(t *testing.T) {
 	}{
 		{catalog.ErrNotFound, "not_found"}, {license.ErrInactive, "license_required"},
 		{task.ErrNodeUnauthorized, "node_unauthorized"}, {node.ErrPlaying, "node_playing"},
+		{node.ErrLocalNode, "local_node_no_agent"},
 		{commands.ErrPlaying, "upgrade_playing"}, {commands.ErrPlayingInstall, "install_playing"},
 		{update.ErrBusy, "update_busy"}, {rollouts.ErrRingBusy, "rollout_ring_busy"},
 		{zatserver.ErrNotConnected, "zat_not_connected"}, {zatserver.ErrAudioBackendUnavailable, "audio_backend_unavailable"}, {zatserver.ErrInvalidDeviceKey, "invalid_playback_device"},

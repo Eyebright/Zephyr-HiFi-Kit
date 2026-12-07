@@ -5,7 +5,6 @@ import (
 	"net/http"
 
 	"hifihub/server/internal/catalog"
-	"hifihub/server/internal/node"
 	"hifihub/server/internal/zatserver"
 )
 
@@ -18,7 +17,7 @@ func (a *API) nodeDevices(w http.ResponseWriter, r *http.Request) {
 		writeServiceError(w, http.StatusNotFound, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"devices": out, "local": id == node.LocalNodeID})
+	writeJSON(w, http.StatusOK, map[string]any{"devices": out, "local": a.nodes.IsLocal(id)})
 }
 
 // deviceRows merges one node's stored outputs with its live agent report. The per-node
@@ -42,6 +41,7 @@ func (a *API) deviceRows(id string) ([]map[string]any, error) {
 		present[hw] = true
 	}
 	out := make([]map[string]any, 0, len(rows))
+	host := a.nodes.IsLocal(id)
 	for _, d := range rows {
 		reported := d.ReportedName
 		if reported == "" {
@@ -50,8 +50,8 @@ func (a *API) deviceRows(id string) ([]map[string]any, error) {
 		out = append(out, map[string]any{
 			"hw": d.HW, "name": d.Name, "reported_name": reported,
 			"enabled": d.Enabled, "sort": d.Sort, "volume": d.Volume, "device_key": id + "::" + d.HW,
-			"present": (d.HW == "default" && id != node.LocalNodeID) || present[d.HW], "online": st.Connected,
-			"dsp_enabled": d.DSPEnabled, "dsd_mode": d.DSDMode, "local": id == node.LocalNodeID,
+			"present": (d.HW == "default" && !host) || present[d.HW], "online": st.Connected,
+			"dsp_enabled": d.DSPEnabled, "dsd_mode": d.DSDMode, "local": host,
 		})
 	}
 	return out, nil

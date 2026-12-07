@@ -46,32 +46,90 @@ const (
 	LocalDeviceHW = "default"
 )
 
+// LocalNodeAlias names the host row until the operator renames it, the same way
+// a terminal is labelled until someone gives it a room name.
+const LocalNodeAlias = "服务端本机音频"
+
 var ErrLocalNode = errors.New("服务端本机节点不支持远程终端管理")
 
-// localDeviceStateKey holds the server machine's own output choice. There is no
-// nodes row for the virtual local node, so the preference lives beside the
-// other server-level settings.
+// localDeviceStateKey held the server machine's own output choice before the
+// host had a nodes row. EnsureLocalHost carries that value into dac_device once;
+// nothing writes or reads it afterwards, so the legacy spelling stays as is.
 const localDeviceStateKey = "local_dac_device"
 
-// localDevice returns the output the local node plays through: the saved choice,
-// or the machine default when nobody has picked one.
-func (s *Service) localDevice() string {
+// LocalHostInfo describes the machine running the server. Fields a host cannot
+// report are left empty, which is how the console shows it as this machine
+// instead of an address it would then try to dial.
+type LocalHostInfo struct {
+	Alias  string
+	Arch   string
+	Distro string
+	Kernel string
+	// ServerVersion is the build the host is running. A terminal reports its own
+	// agent version; the host row carries the server's, so the fleet table can
+	// show one version column for both.
+	ServerVersion string
+}
+
+// EnsureLocalHost writes the row for the server's own machine, the way an
+// agent's registration writes its terminal's row. It runs at startup on a host
+// that has an audio output to play through, and is idempotent: a rename, a group,
+// a note and the chosen output survive a restart, while the fields that describe
+// the hardware are refreshed.
+func (s *Service) EnsureLocalHost(info LocalHostInfo) (domain.Node, error) {
+	if info.Alias == "" {
+		info.Alias = LocalNodeAlias
+	}
+	if info.Arch == "" {
+		info.Arch = runtime.GOARCH
+	}
+	now := time.Now().Unix()
+	_, err := s.db.Exec(`INSERT INTO nodes
+		(node_id,alias,node_group,tags,arch,distro,kernel,status,last_seen,agent_version,build_flavor,
+		 playing,active_proto,registered_at,authorized,play_protect,auto_os_update,os_window,offline_after,
+		 dac_device,kind)
+		VALUES(?,?,'','[]',?,?,?,?,?,?,'',0,'',?,1,0,0,?,?,?,'local')
+		ON CONFLICT(node_id) DO UPDATE SET
+		 alias=CASE WHEN alias<>'' THEN alias ELSE excluded.alias END,
+		 arch=excluded.arch,
+		 distro=CASE WHEN excluded.distro<>'' THEN excluded.distro ELSE distro END,
+		 kernel=CASE WHEN excluded.kernel<>'' THEN excluded.kernel ELSE kernel END,
+		 agent_version=excluded.agent_version,
+		 status=excluded.status,
+		 registered_at=CASE WHEN registered_at=0 THEN excluded.registered_at ELSE registered_at END,
+		 os_window=CASE WHEN os_window='' THEN excluded.os_window ELSE os_window END,
+		 offline_after=CASE WHEN offline_after=0 THEN excluded.offline_after ELSE offline_after END,
+		 dac_device=CASE WHEN dac_device='' THEN excluded.dac_device ELSE dac_device END,
+		 kind=excluded.kind`,
+		LocalNodeID, info.Alias, info.Arch, info.Distro, info.Kernel, domain.NodeOnline, now,
+		info.ServerVersion, now, DefaultOSWindow, 90, s.migratedLocalDevice(),
+	)
+	if err != nil {
+		return domain.Node{}, err
+	}
+	return s.Get(LocalNodeID)
+}
+
+// migratedLocalDevice reads the output choice from before the host had a row.
+// An unreadable value is not a reason to refuse the row: playback then starts on
+// the machine default and the operator picks again.
+func (s *Service) migratedLocalDevice() string {
 	var hw string
 	_ = s.db.QueryRow(`SELECT value FROM server_state WHERE key=?`, localDeviceStateKey).Scan(&hw)
-	if hw == "" {
-		return LocalDeviceHW
-	}
 	return hw
 }
 
-func (s *Service) localNode() domain.Node {
-	now := time.Now().Unix()
-	return domain.Node{
-		NodeID: LocalNodeID, Alias: "服务端本机音频", Arch: runtime.GOARCH,
-		Status: domain.NodeOnline, LastSeen: now, RegisteredAt: now,
-		Authorized: true, PlayProtect: false, OSWindow: DefaultOSWindow,
-		OfflineAfter: 90, DacDevice: s.localDevice(), Local: true,
-	}
+// IsLocal reports whether nodeID names the server's own machine. It reads the row
+// rather than comparing identifiers, because from here on the host is an ordinary
+// node and only its kind separates it from a terminal.
+func (s *Service) IsLocal(nodeID string) bool {
+	n, err := s.Get(nodeID)
+	return err == nil && n.Kind == domain.NodeKindLocal
+}
+
+// Host returns the server machine's own node.
+func (s *Service) Host() (domain.Node, error) {
+	return s.Get(LocalNodeID)
 }
 
 // RegisterRequest is sent by a fresh agent with its one-time token.
@@ -279,11 +337,13 @@ const insertNodeSQL = `INSERT INTO nodes
 	(node_id,alias,node_group,tags,arch,distro,kernel,status,last_seen,bom_id,bom_version,
 	 agent_version,build_flavor,playing,active_proto,dac_holder_pid,cert_fingerprint,registered_at,
 	 note,ip,authorized,authorized_at,play_protect,auto_os_update,os_window,offline_after,
-	 dac_arbitration,dac_device,secret,secret_hash,zat_tls_mode)
-	VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+	 dac_arbitration,dac_device,secret,secret_hash,zat_tls_mode,kind)
+	VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'agent')`
 
 func (s *Service) insertNode(n domain.Node) error {
 	if n.NodeID == LocalNodeID {
+		// The host row is written by EnsureLocalHost, never by a registration, so
+		// a terminal cannot take its identifier and its output list.
 		return ErrLocalNode
 	}
 	if n.Tags == nil {
@@ -356,9 +416,6 @@ func loopbackAddress(ip string) string {
 // the queue bindings keyed by them are untouched by definition.
 func (s *Service) Heartbeat(nodeID string, hb Heartbeat, peerIP string) (HeartbeatResult, error) {
 	var res HeartbeatResult
-	if nodeID == LocalNodeID {
-		return res, ErrLocalNode
-	}
 	// An unusable peer address must not overwrite one the server can dial back, and an
 	// absent or unparseable one must not clear the record.
 	peerIP = strings.TrimSpace(peerIP)
@@ -397,9 +454,6 @@ func (s *Service) Heartbeat(nodeID string, hb Heartbeat, peerIP string) (Heartbe
 
 // Snapshot updates system info and replaces the installed-app inventory.
 func (s *Service) Snapshot(nodeID string, snap Snapshot) error {
-	if nodeID == LocalNodeID {
-		return ErrLocalNode
-	}
 	n, err := s.Get(nodeID)
 	if err != nil {
 		return err
@@ -466,7 +520,7 @@ const nodeCols = `node_id,COALESCE(alias,''),COALESCE(node_group,''),COALESCE(ta
 	COALESCE(note,''),COALESCE(ip,''),authorized,COALESCE(authorized_at,0),play_protect,
 	auto_os_update,COALESCE(os_window,'23:00–07:00'),COALESCE(offline_after,90),
 	COALESCE(dac_arbitration,''),COALESCE(dac_device,''),COALESCE(secret,''),
-	COALESCE(cpu,0),COALESCE(mem_mb,0),COALESCE(temp_c,0),COALESCE(zat_tls_mode,'')`
+	COALESCE(cpu,0),COALESCE(mem_mb,0),COALESCE(temp_c,0),COALESCE(zat_tls_mode,''),COALESCE(kind,'agent')`
 
 func scanNode(row interface{ Scan(...any) error }) (domain.Node, error) {
 	var n domain.Node
@@ -477,7 +531,7 @@ func scanNode(row interface{ Scan(...any) error }) (domain.Node, error) {
 		&n.ActiveProto, &n.DacHolderPID, &n.CertFingerprint, &n.RegisteredAt,
 		&n.Note, &n.IP, &authorized, &n.AuthorizedAt, &playProtect, &autoOS,
 		&n.OSWindow, &n.OfflineAfter, &n.DacArbitration, &n.DacDevice, &n.Secret,
-		&n.CPU, &n.MemMB, &n.TempC, &n.ZATTLSMode)
+		&n.CPU, &n.MemMB, &n.TempC, &n.ZATTLSMode, &n.Kind)
 	if err != nil {
 		return n, err
 	}
@@ -485,6 +539,7 @@ func scanNode(row interface{ Scan(...any) error }) (domain.Node, error) {
 	n.Authorized = authorized == 1
 	n.PlayProtect = playProtect == 1
 	n.AutoOSUpdate = autoOS == 1
+	n.Local = n.Kind == domain.NodeKindLocal
 	store.FromJSON(tags, &n.Tags)
 	if n.Tags == nil {
 		n.Tags = []string{}
@@ -494,9 +549,6 @@ func scanNode(row interface{ Scan(...any) error }) (domain.Node, error) {
 
 // Get returns one node.
 func (s *Service) Get(nodeID string) (domain.Node, error) {
-	if nodeID == LocalNodeID {
-		return s.localNode(), nil
-	}
 	row := s.db.QueryRow(`SELECT `+nodeCols+` FROM nodes WHERE node_id=?`, nodeID)
 	n, err := scanNode(row)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -505,9 +557,11 @@ func (s *Service) Get(nodeID string) (domain.Node, error) {
 	return n, err
 }
 
-// List returns all nodes.
+// List returns all nodes, the host first: it is the machine the operator is
+// standing at, and it used to be prepended by the API for exactly that reason.
 func (s *Service) List() ([]domain.Node, error) {
-	rows, err := s.db.Query(`SELECT ` + nodeCols + ` FROM nodes ORDER BY alias`)
+	rows, err := s.db.Query(`SELECT ` + nodeCols + ` FROM nodes
+		ORDER BY CASE WHEN kind='local' THEN 0 ELSE 1 END, alias`)
 	if err != nil {
 		return nil, err
 	}
@@ -527,9 +581,6 @@ func (s *Service) List() ([]domain.Node, error) {
 // existence/publish state is validated by the API layer before calling Patch.
 func (s *Service) Patch(nodeID string, p Patch) (domain.Node, error) {
 	var n domain.Node
-	if nodeID == LocalNodeID {
-		return n, ErrLocalNode
-	}
 	if _, err := s.Get(nodeID); err != nil {
 		return n, err
 	}
@@ -671,7 +722,9 @@ func (s *Service) Restore(n domain.Node) (domain.Node, error) {
 
 // SetAuthorized marks a node authorized (license seat consumed) or revoked.
 func (s *Service) SetAuthorized(nodeID string, authorized bool) error {
-	if nodeID == LocalNodeID {
+	// The host row is authorized by definition and holds no seat, so there is
+	// nothing here to grant or revoke.
+	if s.IsLocal(nodeID) {
 		return ErrLocalNode
 	}
 	var at int64
@@ -688,9 +741,6 @@ func (s *Service) SetAuthorized(nodeID string, authorized bool) error {
 // when a terminal starts/stops a stream so the play gate (FR-3.10) and console
 // reflect reality without waiting for the agent's next heartbeat.
 func (s *Service) SetPlaying(nodeID string, playing bool, proto string, dacPID int) error {
-	if nodeID == LocalNodeID {
-		return nil
-	}
 	res, err := s.db.Exec(`UPDATE nodes SET playing=?,active_proto=?,dac_holder_pid=?,last_seen=CASE WHEN last_seen=0 THEN 0 ELSE ? END,status=CASE WHEN last_seen=0 THEN status ELSE ? END
 		WHERE node_id=?`,
 		boolInt(playing), proto, dacPID, time.Now().Unix(), domain.NodeOnline, nodeID)
@@ -704,7 +754,9 @@ func (s *Service) SetPlaying(nodeID string, playing bool, proto string, dacPID i
 // happens to be open. An empty mode is "nothing reported yet", so the call is skipped
 // instead of wiping what a previous session learned.
 func (s *Service) SetTransport(nodeID, mode string) error {
-	if nodeID == LocalNodeID || mode == "" {
+	// The host's sink is in this process: there is no transport to record, and a
+	// stray report must not make the security page count the server as a TLS node.
+	if mode == "" || s.IsLocal(nodeID) {
 		return nil
 	}
 	res, err := s.db.Exec(`UPDATE nodes SET zat_tls_mode=? WHERE node_id=?`, mode, nodeID)
@@ -712,18 +764,25 @@ func (s *Service) SetTransport(nodeID, mode string) error {
 }
 
 // AuthorizedCount returns the number of currently authorized nodes (seats used).
+// The host row is authorized without holding a seat: nobody bought a licence for
+// the machine the server already runs on.
 func (s *Service) AuthorizedCount() (int, error) {
 	var c int
-	err := s.db.QueryRow(`SELECT COUNT(*) FROM nodes WHERE authorized=1`).Scan(&c)
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM nodes WHERE authorized=1 AND COALESCE(kind,'agent')<>?`,
+		domain.NodeKindLocal).Scan(&c)
 	return c, err
 }
 
 // SweepOffline marks nodes offline when their last heartbeat is older than the
-// per-node offline_after threshold (FR-4.3).
+// per-node offline_after threshold (FR-4.3). The host row is excluded: it
+// describes the machine running this process, so the only honest heartbeat it
+// can have is the one the server writes while it is running, and a quiet console
+// must not make the server's own machine look unreachable.
 func (s *Service) SweepOffline() (int64, error) {
 	now := time.Now().Unix()
-	res, err := s.db.Exec(`UPDATE nodes SET status=? WHERE status=? AND last_seen < (? - offline_after)`,
-		domain.NodeOffline, domain.NodeOnline, now)
+	res, err := s.db.Exec(`UPDATE nodes SET status=? WHERE status=? AND last_seen < (? - offline_after)
+		AND COALESCE(kind,'agent')<>?`,
+		domain.NodeOffline, domain.NodeOnline, now, domain.NodeKindLocal)
 	if err != nil {
 		return 0, err
 	}
