@@ -17,14 +17,18 @@ import (
 	"hifihub/server/internal/license"
 	"hifihub/server/internal/node"
 	"hifihub/server/internal/store"
+	"hifihub/server/internal/update"
 )
 
 // Alert kinds produced by Scan.
 const (
-	KindRebootRequired  = "reboot_required"
-	KindLicenseExpired  = "license_expired"
-	KindLicenseExpiring = "license_expiring"
-	KindSeatsFull       = "seats_full"
+	KindRebootRequired   = "reboot_required"
+	KindLicenseExpired   = "license_expired"
+	KindLicenseExpiring  = "license_expiring"
+	KindSeatsFull        = "seats_full"
+	KindUpdateAvailable  = "update_available"
+	KindUpdateApplied    = "update_applied"
+	KindUpdateFailed     = "update_failed"
 )
 
 // AckSilenceSeconds is the quiet window that an acknowledgement opens for its
@@ -42,11 +46,18 @@ type Service struct {
 	nodes *node.Service
 	lic   *license.Service
 	cmds  *commands.Service
+	upd   *update.Service
 }
 
 // New creates an alerts service.
 func New(s *store.Store, n *node.Service, l *license.Service, c *commands.Service) *Service {
 	return &Service{db: s.DB, nodes: n, lic: l, cmds: c}
+}
+
+// SetUpdateService wires the update service for lifecycle alerts. Called after
+// the update service is created to avoid circular initialization order.
+func (s *Service) SetUpdateService(u *update.Service) {
+	s.upd = u
 }
 
 const alertCols = `id,first_at,CASE WHEN COALESCE(kind,'')='' THEN rule ELSE kind END,
@@ -211,6 +222,63 @@ func (s *Service) Scan() (int, error) {
 			count++
 		}
 	}
+	// Update lifecycle alerts.
+	if s.upd != nil {
+		st := s.upd.ServerStatus()
+		if st.Available && (!st.AutoApply || st.State == "waiting_idle") {
+			msg := fmt.Sprintf("新版本 %s 可用", st.Latest)
+			if !st.AutoApply {
+				msg += "，自动升级已关闭"
+			} else if st.State == "waiting_idle" {
+				msg += "，等待空闲后自动升级"
+			}
+			raised, err := s.upsertOpen(KindUpdateAvailable, "", domain.SeverityInfo, msg, now)
+			if err != nil {
+				return count, err
+			}
+			if raised {
+				count++
+			}
+		} else {
+			// Auto-resolve update_available when condition clears.
+			if err := s.resolveByKind(KindUpdateAvailable, ""); err != nil {
+				return count, err
+			}
+		}
+		if st.State == "idle" && st.Latest != "" && st.Current == st.Latest {
+			// Restart completed successfully — raise a transient info alert.
+			raised, err := s.upsertOpen(KindUpdateApplied, "", domain.SeverityInfo,
+				fmt.Sprintf("已升级到 %s", st.Current), now)
+			if err != nil {
+				return count, err
+			}
+			if raised {
+				count++
+			}
+			// Immediately resolve it — this is a success notification, not a persistent condition.
+			if err := s.resolveByKind(KindUpdateApplied, ""); err != nil {
+				return count, err
+			}
+		}
+		if st.State == "failed" {
+			msg := "升级失败"
+			if st.LastError != "" {
+				msg += "：" + st.LastError
+			}
+			raised, err := s.upsertOpen(KindUpdateFailed, "", domain.SeverityWarning, msg, now)
+			if err != nil {
+				return count, err
+			}
+			if raised {
+				count++
+			}
+		} else {
+			// Auto-resolve update_failed when condition clears.
+			if err := s.resolveByKind(KindUpdateFailed, ""); err != nil {
+				return count, err
+			}
+		}
+	}
 	return count, nil
 }
 
@@ -254,4 +322,12 @@ func (s *Service) silenced(kind, nodeID string, now int64) (bool, error) {
 		return false, err
 	}
 	return true, nil
+}
+
+// resolveByKind marks all open alerts of the given kind and node as resolved.
+// Used for auto-resolution when a condition clears.
+func (s *Service) resolveByKind(kind, nodeID string) error {
+	_, err := s.db.Exec(`UPDATE alerts SET status=?,resolved_at=? WHERE kind=? AND COALESCE(node_id,'')=? AND status=?`,
+		domain.AlertResolved, time.Now().Unix(), kind, nodeID, domain.AlertOpen)
+	return err
 }

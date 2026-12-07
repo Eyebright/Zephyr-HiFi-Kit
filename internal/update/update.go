@@ -98,7 +98,9 @@ func New(s *store.Store, n *node.Service, c *commands.Service, t *task.Service, 
 		store.FromJSON(raw, &st)
 		if st.Current != "" {
 			// A restart recorded before the process died means the swap landed.
-			if st.State == "restarting" && st.Current == opt.Current {
+			// Compare the feed version (Latest) that was applied against the running
+			// version (opt.Current). If they match, the new version is now live.
+			if st.State == "restarting" && st.Latest != "" && st.Latest == opt.Current {
 				st.State = "idle"
 				st.Detail = "自升级完成，已运行新版本"
 				st.RestartReq = false

@@ -166,7 +166,7 @@ func TestNewRestoresRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	prior := domain.ServerUpdateState{Current: "0.4.0", State: "restarting", RestartReq: true}
+	prior := domain.ServerUpdateState{Current: "0.3.0", Latest: "0.4.0", State: "restarting", RestartReq: true}
 	if _, err := st.DB.Exec(`INSERT INTO server_state(key,value) VALUES('update.server',?)`, store.ToJSON(prior)); err != nil {
 		t.Fatal(err)
 	}

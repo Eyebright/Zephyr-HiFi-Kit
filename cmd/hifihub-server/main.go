@@ -26,6 +26,7 @@ import (
 	"hifihub/server/internal/catalog"
 	"hifihub/server/internal/commands"
 	"hifihub/server/internal/config"
+	"hifihub/server/internal/decode"
 	"hifihub/server/internal/discovery"
 	"hifihub/server/internal/dlna"
 	"hifihub/server/internal/domain"
@@ -60,6 +61,15 @@ func main() {
 	slog.SetDefault(logger)
 
 	cfg := config.Load()
+	// ffmpeg 是安装期依赖（install.sh 会检测并自动补装，容器镜像内置，
+	// start.ps1 缺失时给出安装命令）。启动时把解析到的可执行文件记一笔，
+	// 缺失则点名警告：DSD→PCM 转换与网盘在线播放到时会明确报错，
+	// 但管理与原生 S16LE 播放不受影响，所以不阻断启动。
+	if path, ok := decode.FFmpegExecutable(); ok {
+		slog.Info("ffmpeg ready", "path", path)
+	} else {
+		slog.Warn("未找到 ffmpeg：DSD→PCM 转换与网盘在线播放需要它。Linux：apt-get install -y ffmpeg；Windows：winget install Gyan.FFmpeg；或用 HIFIHUB_FFMPEG 指向可执行文件后重启服务端")
+	}
 	if err := os.MkdirAll(cfg.ArtifactsDir, 0o755); err != nil {
 		logger.Error("create artifacts dir", "err", err)
 		os.Exit(1)
@@ -186,6 +196,7 @@ func main() {
 		StageDir:     cfg.UpdateStageDir,
 		Restart:      restart,
 	})
+	alts.SetUpdateService(upd)
 
 	var agentDiscovery *discovery.Service
 	if cfg.DiscoveryEnabled && cfg.MDNSEnabled {
