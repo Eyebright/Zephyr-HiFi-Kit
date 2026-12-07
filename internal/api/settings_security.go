@@ -68,13 +68,13 @@ func (a *API) settingsTLS(w http.ResponseWriter, r *http.Request) {
 		"expiring_soon": cert.ExpiringSoon(now),
 		"sans":          secure.SortedNames(cert.SANs()),
 		"https_addr":    a.cfg.HTTPSAddr,
-		"redirect":      a.cfg.HTTPSEnabled && a.cfg.RedirectHTTPS,
+		"redirect":      a.httpsRedirectAvailable() && a.HTTPSRedirectEnabled(),
 		// The two gates that decide what a cleartext LAN request may do: whether
 		// playback needs an approved pairing, and whether management answers off
-		// the host without TLS. The third says whether that network doubles as the
-		// operator, password-free.
-		"play_pairing": a.cfg.PlayPairing,
-		"admin_http":   a.cfg.AdminAllowHTTP,
+		// the host without TLS. Both are live switches (settings_access.go). The
+		// third says whether that network doubles as the operator, password-free.
+		"play_pairing": a.pairingRequired(),
+		"admin_http":   a.accessSnapshot().AdminHTTP,
 		"lan_admin":    a.cfg.LANAdmin,
 	})
 }

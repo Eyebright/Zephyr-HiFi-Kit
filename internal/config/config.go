@@ -94,11 +94,15 @@ type Config struct {
 	// RedirectHTTPS forces browser documents from the cleartext port to the TLS
 	// listener. It is opt-in: untrusted self-signed certificates make the jump a
 	// dead end on phones, and the plain port stays fully usable without it.
+	// The value only seeds the running switch — the console moves it without a
+	// restart and the stored row wins on the next boot.
 	RedirectHTTPS bool
 	// AdminAllowHTTP lets the management tier answer private-network requests
 	// over cleartext. Credentials and session cookies then travel unencrypted, so
 	// it is meant for a trusted home network and can be switched off to demand
-	// HTTPS or loopback again. Same-origin and CSRF checks are unaffected.
+	// HTTPS or loopback again. Same-origin and CSRF checks are unaffected. Like
+	// the redirect, this is the seed of a switch the console can move while the
+	// process runs.
 	AdminAllowHTTP bool
 	// LANAdmin treats a request whose real source is the local network as the
 	// operator standing at the machine: the management tier opens without a
@@ -112,7 +116,9 @@ type Config struct {
 	LANAdmin bool
 	// PlayPairing requires an approved pairing cookie before another device may
 	// reach the playback tier. Off by default: a home LAN is expected to just
-	// work, and the gate can be turned on to reclaim per-device approval.
+	// work, and the gate can be turned on to reclaim per-device approval. It is
+	// the seed of a live switch, so the console can close or open the gate without
+	// restarting the process.
 	PlayPairing bool
 	// ControlSocket is the on-host management channel the admin CLI connects to.
 	// Filesystem permission on that socket is the trust anchor, so no token,

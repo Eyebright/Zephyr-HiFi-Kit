@@ -107,6 +107,7 @@ func New(cfg config.Config, d Deps) *API {
 	if err := a.initializeSettingsProfile(); err != nil {
 		slog.Error("settings profile initialization failed", "err", err)
 	}
+	a.initializeAccessFlags()
 	a.routes()
 	return a
 }
@@ -149,6 +150,7 @@ func (a *API) routes() {
 	a.adminScope("PATCH /api/v1/settings/profile", a.updateSettingsProfile)
 	a.registerSettingsLanguageRoutes()
 	a.registerSettingsAutoScanRoutes()
+	a.registerSettingsAccessRoutes()
 	a.adminScope("PATCH /api/v1/settings/onboarding", a.updateSettingsOnboarding)
 	a.adminScope("GET /api/v1/settings/maintenance", a.settingsMaintenance)
 	a.adminScope("GET /api/v1/settings/maintenance/text-preview", a.settingsTextRepairPreview)

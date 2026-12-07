@@ -404,7 +404,7 @@ test("the grants panel is administrator-only and escapes device labels", async (
   const panel = h.html("#remote-auth-host");
   assert.match(panel, /&lt;script&gt;bad&lt;\/script&gt;/);
   assert.doesNotMatch(panel, /<script>bad/);
-  assert.equal((panel.match(/data-settings-admin/g) || []).length, 4, "approve, reject, rename and revoke are admin-gated");
+  assert.equal((panel.match(/data-settings-admin/g) || []).length, 10, "approve, reject, rename, revoke plus the six access states are admin-gated");
 
   h.el("#play-pair-code").value = "12ab56";
   await h.run("playApproveCode()");
@@ -444,10 +444,13 @@ test("the playback access strings are authored in every catalog locale", () => {
     t.session(localHost);
     t.run('PAIR.view={available:true,ttlDays:180,grants:[{id:"g1",label:"Tablet",ip:"192.168.0.31",created_at:1700000000,last_used_at:1700000600}],pending:[{id:"p1",label:"Phone",ip:"192.168.0.44",created_at:1700000000,expires_at:Math.floor(Date.now()/1000)+540}]}');
     t.openPlayback();
-    t.run("paintPlayAuth()");
+    // Both states of every access switch have to be authored, not only the live one.
+    t.run('PAIR.tls={play_pairing:true,admin_http:false,redirect:true};PAIR.tlsTried=true;paintPlayAuth()');
+    const onStates = t.html("#remote-auth-host");
+    t.run('PAIR.tls={play_pairing:false,admin_http:true,redirect:false};paintPlayAuth()');
     t.session(visitor);
     t.run("PAIR.code='123456';PAIR.expiresAt=Math.floor(Date.now()/1000)+600;PAIR.mode='pending';pairPaint()");
-    const html = t.html("#remote-auth-host") + t.html("#pair-gate-root");
+    const html = t.html("#remote-auth-host") + onStates + t.html("#pair-gate-root");
     assert.doesNotMatch(html, /settings\.\w+|undefined|NaN/, locale);
     if (locale === "en") assert.doesNotMatch(html, /[\u3400-\u9fff]/, locale + " still shows untranslated text");
     if (locale === "zh-TW") assert.match(html, /裝置|授權/, locale);
@@ -544,4 +547,88 @@ test("row actions line up in one rail and the card keeps its block gap", () => {
   assert.match(tc, /<div id="tc-workspace">\$\{tcWorkspace\(\)\}<\/div>/, "the workspace wraps the node card and the controller host");
   assert.match(css, /#terminal-center \.card \+ #remote-auth-host > \.card \{[^}]*margin-top: 16px/, "descendant combinator, so the gap applies through the wrapper");
   assert.doesNotMatch(css, /#terminal-center > \.card \+ #remote-auth-host/, "no child combinator: the host is not a child of the shell");
+});
+
+// The three access rows used to report a boot-time environment; they now move the running
+// gates, so each one has to offer both states and patch the one it was clicked on.
+test("the access rows are switches, not badges", () => {
+  const h = harness();
+  h.session(localHost);
+  h.run('S.view="devices"');
+  h.el("#remote-auth-host");
+  h.run('PAIR.tls={play_pairing:false,admin_http:true,redirect:false};PAIR.tlsTried=true;paintPlayAuth()');
+  const card = h.html("#remote-auth-host");
+  assert.equal((card.match(/data-act="play-access-set"/g) || []).length, 6, "three rows, two states each");
+  for (const kind of ["play_pairing=1", "play_pairing=0", "admin_http=1", "admin_http=0", "redirect_https=1", "redirect_https=0"]) {
+    assert.match(card, new RegExp(`data-kind="${kind}"`), `the rail offers ${kind}`);
+    assert.match(card, new RegExp(`data-kind="${kind}"[^>]*data-settings-admin`), `${kind} is administrator-gated`);
+  }
+  // The state the server reported is the filled button, so the row reads without a legend.
+  assert.match(card, /class="btn primary xs"[^>]*data-kind="admin_http=1"/, "cleartext management is the live state");
+  assert.match(card, /class="btn ghost xs"[^>]*data-kind="admin_http=0"/);
+  assert.match(card, /class="btn primary xs"[^>]*data-kind="play_pairing=0"/, "pairing off is the live state");
+  assert.match(card, /class="btn primary xs"[^>]*data-kind="redirect_https=0"/, "direct access is the live state");
+  assert.doesNotMatch(card.slice(card.indexOf("服务端访问方式"), card.indexOf("服务端访问方式") + 4000), /play-auth-list"><div class="play-auth-row"><div class="play-auth-main"><strong>播放配对<\/strong>.*settings-badge/, "no badge survives in a switch row");
+  // The switches share the grants rail's two fixed cells, so the three rows line up the way
+  // the device list above them does instead of shrinking to each label.
+  assert.equal((card.match(/class="play-auth-acts" role="group"[^>]*><button[^>]*data-act="play-access-set"/g) || []).length, 3, "each switch rides the same action column");
+  const css = fs.readFileSync(path.join(assets, "play-access.css"), "utf8");
+  assert.match(css, /\.play-auth-acts \{[^}]*grid-template-columns: repeat\(2, 7\.5rem\)/, "the switch keeps the two-cell rail that lines the rows up");
+});
+
+test("an access switch patches the one field and keeps the row honest", async () => {
+  const h = harness();
+  h.session(localHost);
+  h.openPlayback();
+  const writes = [];
+  let tlsReads = 0;
+  h.fetchHandler = (route, opts = {}) => {
+    const method = opts.method || "GET";
+    if (route === "/api/v1/settings/tls") { tlsReads++; return response({ play_pairing: false, admin_http: true, redirect: false }); }
+    if (route === "/api/v1/settings/access" && method === "PATCH") {
+      writes.push(JSON.parse(opts.body));
+      const body = writes.at(-1);
+      return response({
+        play_pairing: !!body.play_pairing, admin_http: body.admin_http !== false,
+        redirect_https: !!body.redirect_https, https_enabled: false, stored: true,
+      });
+    }
+    return response({ available: true, ttl_days: 180, grants: [], pending: [] });
+  };
+  await h.run("refreshPlayGrants()");
+  assert.equal(tlsReads, 1, "the card reads the running state once per unlock");
+  await h.run("playAccessSet('play_pairing=1')");
+  assert.equal(writes.length, 1, "one click is one write");
+  assert.deepEqual(writes[0], { play_pairing: true }, "only the clicked switch is sent");
+  // The repaint reads PAIR.tls, so the response has to land there or the row snaps back.
+  assert.equal(h.run("PAIR.tls.play_pairing"), true);
+  assert.equal(tlsReads, 1, "the repaint comes from the response, not a second GET");
+  await h.run("playAccessSet('redirect_https=1')");
+  assert.deepEqual(writes.at(-1), { redirect_https: true }, "the row sends the API field, not its own key");
+  assert.equal(h.run("PAIR.tls.redirect"), true, "the response key is folded back into the tls snapshot");
+  await h.run("playAccessSet('https_enabled=1')");
+  await h.run("playAccessSet('')");
+  assert.equal(writes.length, 2, "only a field the card rendered may be written");
+  // A refusal leaves the state alone: the row keeps reporting what the server said before.
+  h.fetchHandler = route => route === "/api/v1/settings/access"
+    ? errorResponse(409, { code: "settings_access_redirect_unavailable", error: { code: "settings_access_redirect_unavailable", message: "no https listener" } })
+    : response({ available: true, ttl_days: 180, grants: [], pending: [] });
+  const before = h.run("JSON.stringify(PAIR.tls)");
+  await h.run("playAccessSet('admin_http=0')");
+  assert.equal(h.run("JSON.stringify(PAIR.tls)"), before, "a refused change does not repaint as if it landed");
+  assert.match(h.html("#remote-auth-status"), /本机未监听 HTTPS/);
+});
+
+test("the audio transport rows stay read-only", () => {
+  const h = harness();
+  h.session(localHost);
+  h.run('S.view="devices"');
+  h.el("#remote-auth-host");
+  h.run('PAIR.tls={play_pairing:true,admin_http:false,redirect:true};PAIR.zat={policy:"auto",addr:"0.0.0.0:7800",spki:"abc",node_total:3,node_transit:{tls:2,plain:1}};PAIR.zatTried=true;paintPlayAuth()');
+  const card = h.html("#remote-auth-host");
+  const transport = card.slice(card.indexOf("音频传输加密"));
+  assert.ok(transport.length > 20, "the transport block still reports");
+  assert.doesNotMatch(transport, /play-access-set/, "no switch belongs to the audio path");
+  assert.match(transport, /settings-badge|class="badge/, "the transport rows keep their badges");
+  assert.match(card.slice(card.indexOf("服务端访问方式"), card.indexOf("音频传输加密")), /跳转 HTTPS/, "the redirect row shows its live state");
 });

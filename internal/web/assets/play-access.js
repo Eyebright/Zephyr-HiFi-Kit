@@ -219,18 +219,65 @@ function playAuthGrants() {
   if (!list.length) return settingsNote("还没有已授权的设备。", "info");
   return settingsHTML`<h4 class="play-auth-title">${esc(settingsT("已授权设备"))}</h4><div class="play-auth-list">${list.map(g => g.id === PAIR.rename ? settingsHTML`<div class="play-auth-row"><div class="play-auth-main play-auth-edit"><input class="inp sm play-auth-input" value="${esc(PAIR.renameValue)}" maxlength="120" aria-label="${esc(settingsT("设备名称"))}">${settingsButton("play-grant-rename-save", "保存名称", { className: "primary xs", id: g.id })}${settingsButton("play-grant-rename-cancel", "取消修改", { className: "ghost xs" })}</div></div>` : settingsHTML`<div class="play-auth-row"><div class="play-auth-main"><strong>${esc(g.label || settingsT("未命名设备"))}</strong><span class="mono">${esc(g.ip || "—")}</span></div><div class="play-auth-meta">${esc(playAuthUsed(g))}</div><div class="play-auth-acts">${settingsButton("play-grant-rename", "重命名", { className: "ghost xs", admin: true, id: g.id, icon: "edit" })}${settingsButton("play-grant-revoke", "撤销授权", { className: "ghost xs", admin: true, id: g.id, task: "grant:" + g.id, icon: "trash" })}</div></div>`).join("")}</div>`;
 }
-/* The three switches that decide what a LAN request may do. They are boot-time
-   environment, deliberately read-only here: a page that could flip them over the
-   network would widen the surface it is reporting on. */
+/* The three switches that decide what a LAN request may do. They are live settings, not
+   boot-time environment: the server keeps them in the database and the guards re-read them
+   on every request, so the row offers the two states instead of reporting what the process
+   happened to start with. Only an administrator may move them, and every PATCH is audited. */
+const ACCESS_ROWS = [
+  {
+    field: "play_pairing", label: "播放配对",
+    states: [
+      { label: "需要配对", hint: "只有批准过的设备能控制播放、队列与音量。" },
+      { label: "免配对", hint: "局域网内的设备无需配对即可控制播放。" },
+    ],
+  },
+  {
+    field: "admin_http", label: "明文管理",
+    states: [
+      { label: "HTTP 可用", hint: "管理操作的密码和会话在局域网内以明文传输，公网地址不受影响。" },
+      { label: "仅 HTTPS", hint: "管理操作需要 HTTPS 或服务端本机连接。" },
+    ],
+  },
+  {
+    field: "redirect", body: "redirect_https", label: "强制跳转",
+    states: [
+      { label: "跳转 HTTPS", hint: "打开 HTTP 地址会跳到 HTTPS，手机需先信任服务端证书。" },
+      { label: "直接访问", hint: "浏览器可直接使用 HTTP，HTTPS 端口照常可用。" },
+    ],
+  },
+];
 function playAccessFlags() {
   const t = PAIR.tls;
   if (!t) return "";
-  const flag = (label, state, hint, tone) => settingsHTML`<div class="play-auth-row"><div class="play-auth-main"><strong>${esc(settingsT(label))}</strong><span class="play-auth-meta">${esc(settingsT(hint))}</span></div>${settingsBadge(state, tone)}</div>`;
-  return settingsHTML`<h4 class="play-auth-title">${esc(settingsT("服务端访问方式"))}</h4><div class="play-auth-list">
-    ${flag("播放配对", t.play_pairing ? "需要配对" : "免配对", t.play_pairing ? "只有批准过的设备能控制播放、队列与音量。" : "局域网内的设备无需配对即可控制播放。", t.play_pairing ? "ok" : "info")}
-    ${flag("明文管理", t.admin_http ? "HTTP 可用" : "仅 HTTPS", t.admin_http ? "管理操作的密码和会话在局域网内以明文传输，公网地址不受影响。" : "管理操作需要 HTTPS 或服务端本机连接。", t.admin_http ? "warn" : "ok")}
-    ${flag("强制跳转", t.redirect ? "跳转 HTTPS" : "直接访问", t.redirect ? "打开 HTTP 地址会跳到 HTTPS，手机需先信任服务端证书。" : "浏览器可直接使用 HTTP，HTTPS 端口照常可用。", t.redirect ? "info" : "info")}
-  </div>`;
+  const row = (spec) => {
+    const body = spec.body || spec.field;
+    const on = t[spec.field] === true;
+    const task = "access:" + body;
+    const state = (i) => settingsButton("play-access-set", spec.states[i].label, {
+      className: (i === 0) === on ? "primary xs" : "ghost xs",
+      kind: body + "=" + (i === 0 ? "1" : "0"), task, admin: true,
+    });
+    return settingsHTML`<div class="play-auth-row"><div class="play-auth-main"><strong>${esc(settingsT(spec.label))}</strong><span class="play-auth-meta">${esc(settingsT(spec.states[on ? 0 : 1].hint))}</span></div><div class="play-auth-acts" role="group" aria-label="${esc(settingsT(spec.label))}">${state(0)}${state(1)}</div></div>`;
+  };
+  return settingsHTML`<h4 class="play-auth-title">${esc(settingsT("服务端访问方式"))}</h4><div class="play-auth-list">${ACCESS_ROWS.map(row).join("")}</div>`;
+}
+async function playAccessSet(spec) {
+  const split = String(spec || "").split("=");
+  const body = split[0], next = split[1] === "1";
+  // Only a field the card itself rendered may be sent, so a tampered data-kind cannot
+  // turn this handler into a writer for whatever the PATCH endpoint understands.
+  const current = ACCESS_ROWS.find(r => (r.body || r.field) === body);
+  if (!current) return;
+  await playRun("access:" + body, async () => {
+    const r = await api("PATCH", "/settings/access", { [body]: next });
+    if (!r) return;
+    // The card paints from the once-fetched /settings/tls snapshot, which now has to carry
+    // what the PATCH just confirmed; otherwise the row repaints from the pre-change state.
+    PAIR.tls = Object.assign({}, PAIR.tls, {
+      play_pairing: r.play_pairing, admin_http: r.admin_http, redirect: r.redirect_https,
+    });
+    settingsToast(settingsT("已更新服务端访问方式。"), "ok");
+  });
 }
 /* The audio path between the source and a terminal is decided by its own policy, so a
    console that reaches HTTPS can still be pushing PCM in the clear. These are boot-time
@@ -318,8 +365,8 @@ async function refreshPlayGrants(current = () => true) {
     PAIR.view = null;
     PAIR.loadError = e.status === 403 ? "当前连接不允许管理操作，请改用 HTTPS 地址打开控制台。" : (e.message || "无法读取播放授权。");
   }
-  // The three access switches are boot-time configuration, so read them once per
-  // unlock instead of on every five-second refresh that repaints this card.
+  // The access switches only move when this card PATCHes them, so one read per unlock is
+  // enough; a change to PAIR.tls comes from the response, not from polling.
   if (!PAIR.tlsTried) {
     PAIR.tlsTried = true;
     try {
@@ -392,5 +439,6 @@ Object.assign(ACT, {
   "play-grant-rename": ds => { const g = ((PAIR.view && PAIR.view.grants) || []).find(x => x.id === ds.id); PAIR.rename = ds.id; PAIR.renameValue = g && g.label || ""; paintPlayAuth(); $("#remote-auth-host .play-auth-input")?.focus(); },
   "play-grant-rename-save": ds => playGrantRenameSave(ds.id),
   "play-grant-rename-cancel": () => { PAIR.rename = ""; PAIR.renameValue = ""; paintPlayAuth(); },
-  "play-grant-revoke": ds => playRevokeGrant(ds.id)
+  "play-grant-revoke": ds => playRevokeGrant(ds.id),
+  "play-access-set": ds => playAccessSet(ds.kind)
 });

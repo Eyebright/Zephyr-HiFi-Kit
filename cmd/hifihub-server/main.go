@@ -230,10 +230,12 @@ func main() {
 			"socket", cfg.ControlSocket, "err", err)
 	}
 	// The redirect is only installed once a TLS listener actually exists, so a
-	// browser is never sent to a port that refuses connections.
+	// browser is never sent to a port that refuses connections. Whether it acts on
+	// a given request is decided per request, so the console can move the switch
+	// without a restart.
 	plain := http.Handler(root)
-	if console != nil && cfg.RedirectHTTPS {
-		plain = api.BrowserHTTPSRedirect(cfg)(root)
+	if console != nil {
+		plain = api.BrowserHTTPSRedirectLive(cfg, a.HTTPSRedirectEnabled)(root)
 	}
 
 	srv := &http.Server{

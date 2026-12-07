@@ -237,9 +237,7 @@ func TestAdminLoginOverCleartextLAN(t *testing.T) {
 		!strings.Contains(w.Body.String(), "settings_secure_context_required") {
 		t.Fatalf("cleartext management with the flag off: %d %s", w.Code, w.Body.String())
 	}
-	a.admin.mu.Lock()
-	a.admin.allowPrivateHTTP = true
-	a.admin.mu.Unlock()
+	a.admin.access.adminHTTP.Store(true)
 
 	w := cleartextLogin("192.168.0.30:50000")
 	if w.Code != http.StatusOK {
@@ -272,9 +270,7 @@ func TestAdminLoginOverCleartextLAN(t *testing.T) {
 	if a.admin.authenticated(httptest.NewRecorder(), cleartextRequest(cookie, "192.0.2.10:50000")) {
 		t.Fatal("a loopback-issued session replayed from the internet was accepted")
 	}
-	a.admin.mu.Lock()
-	a.admin.allowPrivateHTTP = false
-	a.admin.mu.Unlock()
+	a.admin.access.adminHTTP.Store(false)
 	if a.admin.authenticated(httptest.NewRecorder(), cleartextRequest(session, "192.168.0.30:50000")) {
 		t.Fatal("the LAN session outlived the flag that issued it")
 	}

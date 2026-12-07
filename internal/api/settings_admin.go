@@ -97,20 +97,22 @@ type settingsAdmin struct {
 	// against the browser warning; the private key is never part of it.
 	console *secure.Certificate
 
-	// allowPrivateHTTP mirrors HIFIHUB_ADMIN_ALLOW_HTTP: the management tier also
-	// answers cleartext requests whose source is a private network address.
-	allowPrivateHTTP bool
+	// access carries the two gates the console can move while the process runs, so
+	// they are live values rather than a copy of the boot environment. HIFIHUB_
+	// ADMIN_ALLOW_HTTP and HIFIHUB_PLAY_PAIRING seed them; a stored row overrides
+	// after a restart. See settings_access.go.
+	access accessLive
 	// lanAdmin mirrors HIFIHUB_LAN_ADMIN: a request that really came from the local
 	// network acts as the operator without a password. It is a privilege decision,
-	// not a transport one, so it is kept apart from allowPrivateHTTP and it reads
+	// not a transport one, so it is kept apart from the transport gates and it reads
 	// the resolved source (settingsClientIP), never the peer alone.
 	lanAdmin bool
 }
 
 func newSettingsAdmin(cfg config.Config) *settingsAdmin {
 	s := &settingsAdmin{dataDir: cfg.DataDir, sessions: make(map[[32]byte]time.Time),
-		setupAttempts: make(map[string][]time.Time), now: time.Now,
-		allowPrivateHTTP: cfg.AdminAllowHTTP, lanAdmin: cfg.LANAdmin}
+		setupAttempts: make(map[string][]time.Time), now: time.Now, lanAdmin: cfg.LANAdmin}
+	s.access.seed(cfg)
 	if strings.TrimSpace(cfg.DataDir) == "" {
 		return s
 	}
@@ -295,7 +297,7 @@ func (s *settingsAdmin) secureContext(r *http.Request) bool {
 	if r.TLS != nil || settingsLocalRequest(r) {
 		return true
 	}
-	return s != nil && s.allowPrivateHTTP && settingsPrivateRequest(r)
+	return s != nil && s.access.adminHTTP.Load() && settingsPrivateRequest(r)
 }
 
 // adminSecureContext exposes the same decision to the API-layer guards.

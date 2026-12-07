@@ -35,7 +35,7 @@ func newLANClient(t *testing.T, a *API) *lanClient {
 // pairingGate re-enables the per-device approval. It ships off, so a test that
 // walks the pairing dance has to ask for the gate instead of assuming it.
 func pairingGate(a *API) {
-	a.cfg.PlayPairing = true
+	a.admin.access.playPairing.Store(true)
 }
 
 func (c *lanClient) send(method, path, body string, tweak func(*http.Request)) *httptest.ResponseRecorder {
@@ -392,7 +392,7 @@ func TestLoopbackConsoleNeedsNoCookie(t *testing.T) {
 	}
 	// And with the gate off, which is how the server ships, the grant keys on the
 	// peer address, so an internet-facing source is still refused.
-	a.cfg.PlayPairing = false
+	a.admin.access.playPairing.Store(false)
 	if w := call("GET", "/nodes", "203.0.113.9:50000", "localhost:8080", ""); w.Code != http.StatusUnauthorized {
 		t.Fatalf("public peer spoofed localhost: %d %s", w.Code, w.Body.String())
 	}
@@ -445,7 +445,7 @@ func TestSessionReportsOpenLanPlay(t *testing.T) {
 	}
 	// A public address sees play=false whichever way the flag is set, because the
 	// grant keys on the peer address rather than on the Host header.
-	a.cfg.PlayPairing = false
+	a.admin.access.playPairing.Store(false)
 	public := func(path string) map[string]any {
 		w := c.send("GET", path, "", func(r *http.Request) { r.RemoteAddr = "203.0.113.9:50000" })
 		return mustJSON(t, w.Body.Bytes())

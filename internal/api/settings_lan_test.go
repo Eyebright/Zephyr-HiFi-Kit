@@ -215,7 +215,7 @@ func TestSettingsSessionGrantsTheLocalNetworkWithoutAPassword(t *testing.T) {
 func TestLocalNetworkCountsAsAdminForPlayback(t *testing.T) {
 	a := lanTestAPI(t, true)
 	adminTestSetup(t, a)
-	a.cfg.PlayPairing = true
+	a.admin.access.playPairing.Store(true)
 	if got := a.requestScope(lanRequest(http.MethodGet, "192.168.0.24:24680", "192.168.0.6:8080", false)); got != scopeAdmin {
 		t.Fatalf("lan scope = %d, want admin", got)
 	}
@@ -224,6 +224,9 @@ func TestLocalNetworkCountsAsAdminForPlayback(t *testing.T) {
 	}
 	off := lanTestAPI(t, false)
 	off.cfg = a.cfg
+	// The gates are live values, so a second instance has to be told about them the
+	// way a boot would: the copied config alone no longer carries the pairing switch.
+	off.admin.access.playPairing.Store(true)
 	off.cfg.LANAdmin = false
 	if got := off.requestScope(lanRequest(http.MethodGet, "192.168.0.24:24680", "192.168.0.6:8080", false)); got != scopeNone {
 		t.Fatalf("lan scope with the grant off = %d, want none", got)

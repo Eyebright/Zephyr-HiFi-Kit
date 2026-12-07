@@ -9,7 +9,9 @@ import (
 )
 
 func redirectHandler(cfg config.Config) http.Handler {
-	return BrowserHTTPSRedirect(cfg)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	// The middleware reads the switch per request; a boot-time test pins it to what the
+	// environment said, which is the same thing a process with no stored row does.
+	return BrowserHTTPSRedirectLive(cfg, func() bool { return cfg.RedirectHTTPS })(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(r.URL.Path))
 	}))

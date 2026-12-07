@@ -542,6 +542,7 @@ const SETTINGS_I18N_ENTRIES = {
   "播放授权存储不可用，请先完成服务端初始设置。": ["播放授權儲存不可用，請先完成伺服器初始設定。", "The playback access store is unavailable. Finish the server's initial setup first."],
   "解锁管理员后才能批准配对与管理已授权设备。": ["解鎖管理員後才能批准配對與管理已授權裝置。", "Unlock the administrator to approve pairing and manage authorized devices."],
   "服务端访问方式": ["伺服器存取方式", "How the server is reached"],
+  "已更新服务端访问方式。": ["已更新伺服器存取方式。", "Server access settings updated."],
   "播放配对": ["播放配對", "Playback pairing"],
   "需要配对": ["需要配對", "Pairing required"],
   "免配对": ["免配對", "No pairing"],

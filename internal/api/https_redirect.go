@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-// BrowserHTTPSRedirect sends only browser document requests to the TLS listener.
+// BrowserHTTPSRedirectLive sends only browser document requests to the TLS listener.
 //
 // The narrow rule matters: terminals post JSON and pull artifact packages over
 // cleartext and cannot be asked to trust an instance leaf, so they must keep
@@ -19,10 +19,18 @@ import (
 //
 // Loopback is exempt because the administrator context already trusts it, and a
 // redirect there would break the documented 127.0.0.1 workflow.
-func BrowserHTTPSRedirect(cfg config.Config) func(http.Handler) http.Handler {
+//
+// The switch is read per request rather than closed over at construction, so the
+// console can turn it on and off without a restart. The boot-time gate stays inside:
+// enabling the switch with no usable TLS listener is refused by the settings endpoint
+// and, defensively, does nothing here.
+func BrowserHTTPSRedirectLive(cfg config.Config, enabled func() bool) func(http.Handler) http.Handler {
 	// An empty listen address means no TLS listener is actually open, so sending a
 	// browser there would only produce a connection error.
-	if !cfg.HTTPSEnabled || !cfg.RedirectHTTPS || strings.TrimSpace(cfg.HTTPSAddr) == "" {
+	live := func() bool {
+		return cfg.HTTPSEnabled && strings.TrimSpace(cfg.HTTPSAddr) != "" && enabled != nil && enabled()
+	}
+	if !cfg.HTTPSEnabled || strings.TrimSpace(cfg.HTTPSAddr) == "" {
 		return func(next http.Handler) http.Handler { return next }
 	}
 	httpsHostPort := func(r *http.Request) string {
@@ -41,7 +49,7 @@ func BrowserHTTPSRedirect(cfg config.Config) func(http.Handler) http.Handler {
 	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if settingsLocalRequest(r) || !browserNavigation(r) {
+			if !live() || settingsLocalRequest(r) || !browserNavigation(r) {
 				next.ServeHTTP(w, r)
 				return
 			}

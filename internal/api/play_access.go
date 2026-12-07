@@ -485,11 +485,12 @@ func (a *API) requestScope(r *http.Request) int {
 	if settingsLocalRequest(r) {
 		return scopePlay
 	}
-	// Pairing is opt-in. With the gate off, a request that already cleared the play
+	// Pairing is a live switch: the environment seeds it and the console can move it
+	// without a restart. With the gate off, a request that already cleared the play
 	// tier's origin checks may act on playback from any local address, which is the
 	// home-LAN behaviour expected out of the box. With it on, only an approved
 	// pairing or play cookie reaches this tier from another machine.
-	if !a.cfg.PlayPairing && settingsLANRequest(r) {
+	if !a.pairingRequired() && settingsLANRequest(r) {
 		return scopePlay
 	}
 	return scopeNone
