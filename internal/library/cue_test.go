@@ -3,6 +3,7 @@ package library
 import (
 	"context"
 	"encoding/binary"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -103,6 +104,100 @@ FILE "image.wav" WAVE
 	}
 	if tracks, _ := s.ListTracks(m.ID); len(tracks) != 3 {
 		t.Fatalf("incremental tracks = %d", len(tracks))
+	}
+}
+
+// Two sheets can declare the same image when a converter drops a copy beside the
+// original. The copy is named so that it sorts first, so ranking, not walk order,
+// decides which one the album text comes from.
+func TestScanReadsTheRealSheetNotAConverterCopy(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "Album")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeCueWAV(t, filepath.Join(dir, "image.wav"), 2*44100)
+	primary := "TITLE \"Real Album\"\nFILE \"image.wav\" WAVE\n  TRACK 01 AUDIO\n    TITLE \"One\"\n    INDEX 01 00:00:00\n  TRACK 02 AUDIO\n    TITLE \"Two\"\n    INDEX 01 00:01:00\n"
+	sidecar := "TITLE \"Converted Album\"\nFILE \"image.wav\" WAVE\n  TRACK 01 AUDIO\n    TITLE \"One\"\n    INDEX 01 00:00:00\n  TRACK 02 AUDIO\n    TITLE \"Two\"\n    INDEX 01 00:01:00\n"
+	if err := os.WriteFile(filepath.Join(dir, "album.cue"), []byte(primary), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".album.cue.GB18030.cue"), []byte(sidecar), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !cueDerived("Album/.album.cue.GB18030.cue") || !cueDerived("Album/album.cue.gbk.cue") || cueDerived("Album/album.cue") {
+		t.Fatal("sheet ranking misclassified")
+	}
+	s, _ := newService(t, &fakeRunner{}, t.TempDir())
+	m := addMountedLocalSource(t, s, root)
+	if _, err := s.ScanChanges(context.Background(), m.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	tracks, _ := s.ListTracks(m.ID)
+	if len(tracks) != 2 {
+		t.Fatalf("tracks = %+v", tracks)
+	}
+	for _, tr := range tracks {
+		if tr.Album != "Real Album" {
+			t.Fatalf("track %d album = %q, want the sheet the user has", tr.TrackNumber, tr.Album)
+		}
+	}
+	// With the real sheet gone the copy still describes the image: ranking
+	// demotes it, it does not discard it.
+	if err := os.Remove(filepath.Join(dir, "album.cue")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ScanChanges(context.Background(), m.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if tracks, _ = s.ListTracks(m.ID); len(tracks) != 2 || tracks[0].Album != "Converted Album" {
+		t.Fatalf("fallback tracks = %+v", tracks)
+	}
+}
+
+// The point of comparing the sheet text is the case where nothing on disk moved:
+// the same file, the same mtime, but read differently than before.
+func TestCueTextRefreshesRowWithoutAMtimeMove(t *testing.T) {
+	root := t.TempDir()
+	writeCueWAV(t, filepath.Join(root, "image.wav"), 2*44100)
+	abs := filepath.Join(root, "album.cue")
+	cue := "TITLE \"New Album\"\nFILE \"image.wav\" WAVE\n  TRACK 01 AUDIO\n    TITLE \"One\"\n    INDEX 01 00:00:00\n"
+	if err := os.WriteFile(abs, []byte(cue), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(abs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	job, ok := newCueJob(root, abs, info, "")
+	if !ok {
+		t.Fatal("cue not parsed")
+	}
+	image, err := os.Stat(filepath.Join(root, "image.wav"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mtime := image.ModTime().UnixNano()
+	if cueMT := info.ModTime().UnixNano(); cueMT > mtime {
+		mtime = cueMT
+	}
+	source := Track{RelPath: "image.wav", Path: filepath.Join(root, "image.wav"), Album: "New Album", Rate: 44100, Channels: 2, Bits: 16,
+		Codec: "pcm_16le", Container: "wav", TotalSamples: 2 * 44100, Size: image.Size(), MtimeNS: mtime}
+	stale := source
+	stale.RelPath, stale.Album, stale.Title, stale.CueStart, stale.CueEnd = "image.wav#01", "Old Album", "One", 0, 2*44100
+	changed := []Track{source}
+	prev := map[string]Track{"image.wav": source, "image.wav#01": stale}
+	remaining := map[string]Track{"image.wav": source, "image.wav#01": stale}
+	seen := map[string]fs.FileInfo{source.Path: image}
+	out, stats, err := expandCueJobs(context.Background(), root, "mnt-1", []cueJob{job}, changed, remaining, prev, seen, 1_700_000_000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stats.updated != 1 || stats.unchanged != 0 {
+		t.Fatalf("stats = %+v", stats)
+	}
+	if len(out) != 1 || out[0].RelPath != "image.wav#01" || out[0].Album != "New Album" {
+		t.Fatalf("out = %+v", out)
 	}
 }
 

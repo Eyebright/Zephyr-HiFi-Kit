@@ -23,9 +23,6 @@ func TestDecodeCueTextUTF16(t *testing.T) {
 }
 
 func TestDecodeCueTextDecodesPerLine(t *testing.T) {
-	if _, ok := decodeWithEncoding([]byte{0xb1, 0xb1, 0xb7, 0xe7}, EncodingGBK); !ok {
-		t.Skip("legacy code-page transcoding is unavailable on this platform")
-	}
 	// One unreadable comment byte must not push the whole release onto the
 	// wrong codepage: a line-based decode keeps the ASCII keywords parseable
 	// and still reads the GBK title.

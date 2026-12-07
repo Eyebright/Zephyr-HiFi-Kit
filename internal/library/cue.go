@@ -24,6 +24,15 @@ type cueJob struct {
 	sheet   media.CueSheet
 }
 
+// Converter copies may sort before their originals but must not override them.
+func cueDerived(rel string) bool {
+	name := path.Base(rel)
+	if strings.HasPrefix(name, ".") {
+		return true
+	}
+	return strings.Contains(strings.ToLower(strings.TrimSuffix(name, ".cue")), ".cue.")
+}
+
 func newCueJob(root, abs string, info fs.FileInfo, encoding string) (cueJob, bool) {
 	sheet, err := media.ReadCueSheet(abs, encoding)
 	if err != nil {
@@ -105,7 +114,16 @@ func expandCueJobs(ctx context.Context, root, mountID string, jobs []cueJob, cha
 	}
 	drop := make(map[int]bool)
 	processed := make(map[string]bool)
-	sort.Slice(jobs, func(i, j int) bool { return jobs[i].rel < jobs[j].rel })
+	// One audio image gets one sheet. A converter's copy loses to the sheet it
+	// was made from; between equals the name decides, so the choice does not
+	// depend on walk order.
+	sort.SliceStable(jobs, func(i, j int) bool {
+		a, b := cueDerived(jobs[i].rel), cueDerived(jobs[j].rel)
+		if a != b {
+			return !a
+		}
+		return jobs[i].rel < jobs[j].rel
+	})
 	for _, job := range jobs {
 		if err := ctx.Err(); err != nil {
 			return changed, stats, err
@@ -190,7 +208,12 @@ func expandCueJobs(ctx context.Context, root, mountID string, jobs []cueJob, cha
 				}
 				if old, exists := prev[relV]; exists {
 					t.AddedAt = old.AddedAt
-					if old.MtimeNS == wantMtime && old.Size == t.Size && old.CueStart == t.CueStart && old.CueEnd == t.CueEnd && old.TotalSamples == t.TotalSamples {
+					// The sheet is part of this track's identity: when a different
+					// file starts declaring the image, or the same one is read under a
+					// working codepage, the new text has to land on an update scan
+					// rather than wait for a full rescan.
+					if old.MtimeNS == wantMtime && old.Size == t.Size && old.CueStart == t.CueStart && old.CueEnd == t.CueEnd && old.TotalSamples == t.TotalSamples &&
+						old.Title == t.Title && old.Artist == t.Artist && old.Album == t.Album && old.AlbumArtist == t.AlbumArtist && old.Genre == t.Genre && old.Year == t.Year {
 						stats.unchanged++
 						delete(remaining, relV)
 						produced++
