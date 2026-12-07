@@ -6,8 +6,11 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+
+	"golang.org/x/text/encoding/simplifiedchinese"
 )
 
 func writeCueWAV(t *testing.T, path string, frames int) {
@@ -235,6 +238,59 @@ func TestScanBackfillsCueCoverFromVirtualStoredPath(t *testing.T) {
 	got, err := s.GetTrack(old.ID)
 	if err != nil || got.CoverHash == "" || got.AddedAt != old.AddedAt || got.CueStart != old.CueStart || got.CueEnd != old.CueEnd {
 		t.Fatalf("track = %+v, %v", got, err)
+	}
+}
+
+func TestScanGBKCueKeepsTextAndIdentityWhileBackfilling(t *testing.T) {
+	root := t.TempDir()
+	writeCueWAV(t, filepath.Join(root, "image.wav"), 2*44100)
+	text := "PERFORMER \"古漩\"\nTITLE \"漩曲重逢 (HDCD)\"\nFILE \"image.wav\" WAVE\n  TRACK 01 AUDIO\n    TITLE \"重逢\"\n    INDEX 01 00:00:00\n  TRACK 02 AUDIO\n    TITLE \"我有一段情\"\n    INDEX 01 00:01:00\n"
+	data, err := simplifiedchinese.GB18030.NewEncoder().Bytes([]byte(text))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, contents := range map[string][]byte{"album.cue": data, ".album.cue.GB18030.cue": []byte(text)} {
+		if err := os.WriteFile(filepath.Join(root, name), contents, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s, _ := newService(t, &fakeRunner{}, t.TempDir())
+	m := addMountedLocalSource(t, s, root)
+	if _, err := s.ScanChanges(context.Background(), m.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	before, err := s.ListTracks(m.ID)
+	if err != nil || len(before) != 2 {
+		t.Fatalf("tracks = %+v, %v", before, err)
+	}
+	titles := map[int]string{1: "重逢", 2: "我有一段情"}
+	for _, tr := range before {
+		if tr.Title != titles[tr.TrackNumber] || tr.Album != "漩曲重逢 (HDCD)" || tr.Artist != "古漩" || tr.AlbumArtist != "古漩" {
+			t.Fatalf("decoded text = %+v", tr)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "folder.png"), maintenancePNG(t, 75), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for pass := 0; pass < 2; pass++ {
+		res, err := s.ScanChanges(context.Background(), m.ID, false)
+		wantFilled := 0
+		if pass == 0 {
+			wantFilled = 2
+		}
+		if err != nil || res.CoversFilled != wantFilled || res.Added != 0 || res.Updated != 0 || res.Removed != 0 {
+			t.Fatalf("scan %d = %+v, %v", pass, res, err)
+		}
+		for _, old := range before {
+			got, err := s.GetTrack(old.ID)
+			if err != nil || got.CoverHash == "" {
+				t.Fatalf("track = %+v, %v", got, err)
+			}
+			got.CoverHash = old.CoverHash
+			if !reflect.DeepEqual(got, old) {
+				t.Fatalf("scan %d changed track identity or text: before=%+v after=%+v", pass, old, got)
+			}
+		}
 	}
 }
 

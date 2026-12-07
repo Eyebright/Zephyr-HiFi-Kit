@@ -90,15 +90,69 @@ func decodeCueText(data []byte, encoding string) string {
 	return strings.Join(decoded, "\n")
 }
 
-// decodeLine keeps every CUE line, even one the configured codepage cannot
-// read: structure keywords are ASCII and must survive so the sheet stays
-// parseable. Undecodable text stays byte-transparent and is dropped later by
-// Tags.set, which falls back to the filename.
 func decodeLine(b []byte, encoding string) string {
-	if s := decodeTagText(b, encoding); s != "" || len(bytes.Trim(b, "\x00")) == 0 {
-		return s
+	line := string(b)
+	command := strings.TrimLeft(line, " \t\r")
+	i := strings.IndexAny(command, " \t")
+	if i < 0 {
+		return line
 	}
-	return string(b)
+	key, rest := strings.ToUpper(command[:i]), strings.TrimLeft(command[i:], " \t")
+	switch key {
+	case "TITLE", "PERFORMER", "FILE":
+	case "REM":
+		i = strings.IndexAny(rest, " \t")
+		if i < 0 || (!strings.EqualFold(rest[:i], "GENRE") && !strings.EqualFold(rest[:i], "DATE")) {
+			return line
+		}
+		rest = strings.TrimLeft(rest[i:], " \t")
+	default:
+		return line
+	}
+	payload := cueQuoted(rest)
+	if payload == "" {
+		return line
+	}
+	text := decodeCuePayload([]byte(payload), encoding)
+	if text == "" && len(strings.Trim(payload, "\x00")) != 0 {
+		return line
+	}
+	start := len(line) - len(rest) + strings.Index(rest, payload)
+	return line[:start] + text + line[start+len(payload):]
+}
+
+func decodeCuePayload(b []byte, encoding string) string {
+	enc, ok := NormalizeTextEncoding(encoding)
+	if !ok || enc != EncodingAuto || utf8.Valid(b) {
+		return decodeTagText(b, encoding)
+	}
+	highBytes := 0
+	for _, v := range b {
+		if v >= utf8.RuneSelf {
+			highBytes++
+		}
+	}
+	best, bestScore := "", -1<<30
+	for _, candidate := range legacyEncodings {
+		text, ok := decodeWithEncoding(b, candidate)
+		if !ok {
+			continue
+		}
+		// ASCII suffixes carry no codepage evidence and must not dilute non-ASCII text.
+		evidence := strings.Map(func(r rune) rune {
+			if r < utf8.RuneSelf {
+				return -1
+			}
+			return r
+		}, text)
+		if score := candidateScore(evidence, candidate, highBytes); score > bestScore {
+			best, bestScore = text, score
+		}
+	}
+	if bestScore <= 0 {
+		return ""
+	}
+	return best
 }
 
 // cueText keeps decoded text only when it is valid UTF-8. A line no codec
