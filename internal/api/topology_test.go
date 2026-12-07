@@ -139,4 +139,17 @@ func TestTopologyCarriesAdminFieldsAndNoSecret(t *testing.T) {
 	if link == nil || link["connected"] != false || link["playing"] != false {
 		t.Fatalf("an unconnected terminal needs an idle link statement: %v", row["link"])
 	}
+	// The map reads its power verbs from the same live endpoint as the per-node route, so
+	// an absent terminal has to be silent in both: a verb list the console cannot use
+	// would be a button that fails after the confirmation.
+	if got, ok := link["power"]; ok {
+		t.Fatalf("a terminal with no live endpoint must not advertise verbs: %v", got)
+	}
+	s, b := doJSON(t, "GET", base+"/nodes/"+id+"/power", nil)
+	if s != 200 {
+		t.Fatalf("power capabilities: %d %s", s, b)
+	}
+	if acts, _ := mustJSON(t, b)["actions"].([]any); len(acts) != 0 {
+		t.Fatalf("the aggregate and GET /nodes/%s/power disagree: %v", id, acts)
+	}
 }

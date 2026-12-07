@@ -63,7 +63,7 @@ const SETTINGS_LEGACY_MANAGE = new Set([
   "bom-new", "bom-edit", "bom-import", "bom-import-submit", "bom-publish", "bom-rollback", "bom-save-ed", "bom-publish-ed",
   "bom-validate", "bom-validate-ed", "apt-src-add", "apt-src-del",
   "upd-check", "upd-apply", "upd-auto",
-  "node-config", "node-os", "node-net", "node-console", "node-reboot", "node-shutdown", "cfg-save", "cfg-delete", "cfg-auth", "cfg-revoke",
+  "node-config", "node-os", "node-net", "node-console", "node-reboot", "node-shutdown", "node-suspend", "cfg-save", "cfg-delete", "cfg-auth", "cfg-revoke",
   "play-stop", "play-pause", "queue-prev", "queue-next", "queue-jump", "queue-remove", "queue-clear", "track-enqueue-go"
 ]);
 

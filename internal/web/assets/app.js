@@ -427,7 +427,7 @@ const S = {
   view: "overview", search: "",
   health: null, metrics: null,
   nodes: [], apps: [], boms: [], pubBoms: [], jobs: [], rollouts: [], alerts: [], keys: [], license: null, audit: [],
-  nodeApps: {}, nodeOs: {}, nodePlay: {}, nodeQueue: {}, nodeSvc: {}, nodeDevs: {},
+  nodeApps: {}, nodeOs: {}, nodePlay: {}, nodeQueue: {}, nodeSvc: {}, nodeDevs: {}, nodePower: {},
   nodeFilter: "all", nodeSort: { key: "alias", dir: 1 }, sel: new Set(),
   alertFilter: "open", auditFilter: "all",
   mounts: [], tracks: [], libMount: "", play: {},
@@ -580,7 +580,8 @@ function shellOverview() {
     </div>
     <section class="card mt16" id="ov-favorites" aria-label="${appH("m083")}"></section>
     <section class="card mt16 ov-shortcuts" id="ov-playlists"></section>
-    <section class="card mt16 ov-system" id="ov-sys"></section>`;
+    <section class="card mt16 ov-system" id="ov-sys"></section>
+    <section class="card mt16 ov-power" id="ov-power" hidden></section>`;
 }
 async function refreshOverview() {
   if (S.view !== "overview" || OV.busy) return;
@@ -612,11 +613,21 @@ async function refreshOverview() {
     paintBell(); paintOverview();
     if (typeof refreshFavoritePreview === "function") refreshFavoritePreview();
     // OS update state is a management read: asking for it from a play session would
-    // only add a denial to the operation log on every overview refresh.
-    const updates = canManage() ? await Promise.all(S.nodes.filter(n => n.status === "online").map(async n =>
-      [n.node_id, await api("GET", `/nodes/${enc(n.node_id)}/osupdates`).catch(() => null)])) : [];
+    // only add a denial to the operation log on every overview refresh. The host's
+    // power verbs ride along for the same reason — they are live capabilities, so the
+    // tail card shows what logind allows right now instead of a remembered guess.
+    const host = S.nodes.find(n => n.local);
+    const [updates, hostPower] = canManage() ? await Promise.all([
+      Promise.all(S.nodes.filter(n => n.status === "online").map(async n =>
+        [n.node_id, await api("GET", `/nodes/${enc(n.node_id)}/osupdates`).catch(() => null)])),
+      host ? api("GET", `/nodes/${enc(host.node_id)}/power`).catch(() => null) : Promise.resolve(null)
+    ]) : [[], null];
     if (S.view !== "overview" || epoch !== OV.epoch) return;
     for (const [id, o] of updates) if (o) S.nodeOs[id] = o;
+    if (host) {
+      if (Array.isArray(hostPower?.actions)) S.nodePower[host.node_id] = hostPower.actions;
+      else delete S.nodePower[host.node_id];
+    }
     paintSysStrip();
   } finally { if (epoch === OV.epoch) OV.busy = false; }
 }
@@ -645,7 +656,7 @@ function ovSetDays(days) {
   $$("[data-act='ov-days']").forEach(b => { const on = Number(b.dataset.days) === days; b.classList.toggle("active", on); b.setAttribute("aria-pressed", String(on)); });
   refreshListening(true);
 }
-function paintOverview() { paintLibStats(); paintListening(); paintOvPlaylists(); paintSysStrip(); if (typeof paintFavoritePreview === "function") paintFavoritePreview(); }
+function paintOverview() { paintLibStats(); paintListening(); paintOvPlaylists(); paintSysStrip(); if (typeof paintHostPowerCard === "function") paintHostPowerCard(); if (typeof paintFavoritePreview === "function") paintFavoritePreview(); }
 function paintListening() {
   paintOverviewKpis(); paintOvRecent(); paintOvTastes();
 }

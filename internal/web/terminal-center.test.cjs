@@ -11,7 +11,7 @@ function harness() {
   const elements = new Map();
   const element = () => ({ innerHTML: "", textContent: "", dataset: {}, contains: () => false, classList: { toggle() {}, add() {}, remove() {} }, setAttribute() {}, querySelectorAll: () => [] });
   for (const id of ["terminal-center", "tc-access", "tc-errors", "tc-discovery", "tc-workspace", "nd-chips", "nd-bulk", "nd-table", "tc-seats", "tc-task-filters", "tc-task-list", "tc-task-pages", "drawer-root", "modal-root"]) elements.set("#" + id, element());
-  const h = { elements, calls: [], nodes: [], jobs: [], rollouts: [], commands: {}, apps: {}, devices: {}, statuses: {}, agents: [], authenticated: false, actions: [], playerRefreshes: 0, sessionEvents: [], listeners: {} };
+  const h = { elements, calls: [], nodes: [], jobs: [], rollouts: [], commands: {}, apps: {}, devices: {}, statuses: {}, power: {}, agents: [], authenticated: false, actions: [], playerRefreshes: 0, sessionEvents: [], listeners: {} };
   const on = (type, fn) => { (h.listeners[type] = h.listeners[type] || []).push(fn); };
   const context = {
     console, URL, URLSearchParams, AbortController, setTimeout: () => 1, clearTimeout() {}, setInterval: () => 1, clearInterval() {},
@@ -39,6 +39,7 @@ function harness() {
         if (match[2] === "apps") return h.apps[id] || [];
         if (match[2] === "devices") return { devices: h.devices[id] || [] };
         if (match[2] === "local/api/status") return h.statuses[id];
+        if (match[2] === "power") return { actions: h.power[id] || [] };
         if (match[2] === "play") return { connected: false, device_key: new URLSearchParams(query).get("device_key") };
       }
       throw new Error("Unexpected route: " + route);
@@ -806,7 +807,70 @@ test("local server node drawer only reads devices and playback without remote co
   assert.match(h.drawer.body, /data-change="tc-dev-act" data-id="local"/);
   assert.doesNotMatch(h.drawer.body, /tc-dev-dsd" data-change="tc-dev-dsd" data-id="local"/);
   assert.doesNotMatch(h.drawer.body, /local::default/);
-  assert.doesNotMatch(h.drawer.body, /data-act="tc-detail-tab"|data-act="tc-install"|data-act="node-reboot"|data-act="node-auth"/);
+  assert.doesNotMatch(h.drawer.body, /data-act="tc-detail-tab"|data-act="tc-install"|data-act="node-auth"|data-act="node-reboot"|data-act="node-shutdown"|data-act="node-suspend"/);
+});
+
+// The verbs come from the live endpoint, never from the node kind: an offline machine, an
+// agent that predates HOST_ACTION and a host whose logind policy refuses all answer an
+// empty list, and each of them must get no button rather than one that fails on click.
+test("power buttons follow the verbs a node advertises, for the host and terminals alike", async () => {
+  const h = harness();
+  const local = { node_id: "local", alias: "服务端主机", status: "online", arch: "amd64", authorized: true, local: true };
+  h.nodes = [local, h.node("a", "online")];
+  h.power.local = ["reboot", "suspend"];
+  h.power.a = ["shutdown"];
+  h.run(`TC.admin=true; S.nodes=[${JSON.stringify(local)},${JSON.stringify(h.node("a", "online"))}];`);
+  await h.run("openNodeDrawer('local')");
+  assert.match(h.drawer.body, /data-act="node-reboot" data-id="local"/);
+  assert.match(h.drawer.body, /data-act="node-suspend" data-id="local"/);
+  assert.doesNotMatch(h.drawer.body, /data-act="node-shutdown"/);
+  await h.run("openNodeDrawer('a')");
+  const maintenance = h.run("TC.detailTab='maintenance'; nodeDrawerBody(S.nodes.find(n => n.node_id === 'a'), [])");
+  assert.match(maintenance, /data-act="node-shutdown" data-id="a"/);
+  assert.doesNotMatch(maintenance, /data-act="node-reboot"|data-act="node-suspend"/);
+  h.run("S.nodePower.a = []");
+  assert.equal(h.run("tcPowerButtons(S.nodes.find(n => n.node_id === 'a'))"), "");
+});
+
+test("a power action confirms twice, posts to the node endpoint and forgets the verbs", async () => {
+  const h = harness();
+  const local = { node_id: "local", alias: "服务端主机", status: "online", arch: "amd64", authorized: true, local: true };
+  h.nodes = [local]; h.power.local = ["reboot"]; h.authenticated = true;
+  h.run(`S.nodes=[${JSON.stringify(local)}]; S.nodePower={local:["reboot"]}; window.dialogs=[]; confirmDlg=async o => { window.dialogs.push(o); return false; };`);
+  await h.run("ACT['node-reboot']({id:'local'})");
+  assert.equal(h.calls.some(c => c.method !== "GET"), false, "a cancelled power action must not write");
+  const [dialog] = JSON.parse(h.run("JSON.stringify(window.dialogs)"));
+  assert.match(dialog.message, /服务端主机/);
+
+  h.run("confirmDlg=async()=>true; window.dialogs=[];");
+  h.override = (method, route, body) => {
+    if (method === "POST" && route === "/nodes/local/power") { h.posted = body; return { ok: true }; }
+    return undefined;
+  };
+  await h.run("ACT['node-reboot']({id:'local'})");
+  assert.deepEqual(JSON.parse(JSON.stringify(h.posted)), { action: "reboot" });
+  assert.equal(h.run("JSON.stringify(S.nodePower)"), "{}", "the machine is going away, so its verbs are dropped");
+  assert.ok(h.actions.some(a => a[1] === "ok"));
+});
+
+test("the overview power card appears only for an administrator with advertised verbs", async () => {
+  const h = harness();
+  const local = { node_id: "local", alias: "服务端主机", status: "online", arch: "amd64", authorized: true, local: true };
+  h.authenticated = true;
+  h.nodes = [local]; h.power.local = ["reboot", "shutdown"];
+  const card = { innerHTML: "", hidden: true, dataset: {}, attrs: {}, classList: { toggle() {}, add() {}, remove() {}, contains: () => false }, setAttribute() {}, querySelector: () => null, querySelectorAll: () => [] };
+  h.elements.set("#ov-power", card);
+  h.run(`S.nodes=[${JSON.stringify(local)}]; S.nodePower={}; S.view="overview";`);
+  h.run("paintHostPowerCard()");
+  assert.equal(card.hidden, true, "an unread capability list is not a button");
+  h.run("S.nodePower={local:['reboot','shutdown']}");
+  h.run("paintHostPowerCard()");
+  assert.equal(card.hidden, false);
+  assert.match(card.innerHTML, /data-act="node-reboot" data-id="local"/);
+  assert.match(card.innerHTML, /data-act="node-shutdown" data-id="local"/);
+  h.authenticated = false;
+  h.run("paintHostPowerCard()");
+  assert.equal(card.hidden, true);
 });
 
 test("persisted commands survive a fresh UI context and do not need online terminals", async () => {

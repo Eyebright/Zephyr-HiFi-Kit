@@ -22,7 +22,7 @@
 @keyframes tp-flow { to { stroke-dashoffset: -24; } }
 .tp-map { display: flex; flex-direction: column; gap: 14px; min-width: 0; position: relative; z-index: 1; }
 .tp-server { position: relative; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px 14px; border: 1px solid rgba(var(--amber-rgb),.34); border-radius: var(--r-md); background: rgba(var(--amber-rgb),.06); }
-.tp-server strong { font-size: 14px; }
+.tp-server[data-selected="yes"] { border-color: var(--gold); box-shadow: 0 0 0 2px rgba(var(--amber-rgb),.22); }
 .tp-server .sub { font-size: 11.5px; color: var(--muted); }
 .tp-layer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 10.5px; letter-spacing: .12em; text-transform: uppercase; color: var(--faint); font-weight: 700; }
 .tp-nodes { display: grid; grid-template-columns: repeat(auto-fill, minmax(268px, 1fr)); gap: 14px; }
@@ -91,7 +91,7 @@
 .tp-root[data-tp-mode="list"] ~ #terminal-center { animation: tp-in .16s ease; }
 @media (prefers-reduced-motion: no-preference) {
 .tp-stage { animation: tp-in .16s ease; }
-.tp-node, .tp-dev, .tp-card, .tp-offchip, .tp-dev-body, .tp-node-title { transition: border-color .18s, background-color .18s, opacity .18s, transform .18s, box-shadow .18s; }
+.tp-node, .tp-server, .tp-dev, .tp-card, .tp-offchip, .tp-dev-body, .tp-node-title { transition: border-color .18s, background-color .18s, opacity .18s, transform .18s, box-shadow .18s; }
 .tp-node:hover, .tp-card:hover { border-color: rgba(var(--amber-rgb),.42); transform: translateY(-1px); }
 .tp-dev:hover { background: rgba(var(--amber-rgb),.05); }
 .tp-node[data-open="yes"] .tp-node-fold svg { transform: rotate(90deg); }

@@ -203,7 +203,7 @@ Linux 服务端同样在侧栏「播放设备」页列出「服务端本机音�
 
 ### 2.8 服务端主机电源控制
 
-服务端主机在控制台里是一台 `kind=local` 的终端节点：设备列表、播放、队列、音量与其他终端走同一套节点接口，电源按钮也在同一个位置，没有“本机”特殊分支。三个动词（重启、关机、挂起）来自 `caps.power`，也就是那台机器当时真实可用的能力，不写进数据库：终端离线或 agent 版本早于 `HOST_ACTION` 时列表为空，界面自然不出现按钮，无需重新配对。协议细节见 PROTOCOL.md §7.2。
+服务端主机在控制台里是一台 `kind=local` 的终端节点：设备列表、播放、队列、音量与其他终端走同一套节点接口，没有“本机”特殊分支。电源按钮出现在两处——拓扑图里点开主机节点的详情面板、主页尾部的“主机电源”卡片——两处都只对管理员渲染，点击需要二次确认；拓扑聚合接口 `/topology` 的 `link.power` 已经带上实时能力，画这张图不需要为每个节点再多发一次请求。三个动词（重启、关机、挂起）来自 `caps.power`，也就是那台机器当时真实可用的能力，不写进数据库：终端离线或 agent 版本早于 `HOST_ACTION` 时列表为空，界面自然不出现按钮，无需重新配对。协议细节见 PROTOCOL.md §7.2。
 
 - 服务端进程不需要 root，也不需要为它单独提权。两个进程都只调用 `systemctl reboot|poweroff|suspend`，由 logind 判定权限；能否执行先用 `systemctl can-reboot` 等探测，只有回答 `yes` 才对外声明，回答 `challenge`（需要图形界面确认）按不可用处理。
 - `install.sh` 会把 `90-hifihub-server-power.rules` 装进 `/etc/polkit-1/rules.d/`（已有文件不覆盖），随后用 `runuser -u hifihub-server -- systemctl can-*` 打印三个动词的实际判定。Arch 上没有跑安装脚本的主机，手工复制同一文件即可：`install -m 0644 -o root -g root 90-hifihub-server-power.rules /etc/polkit-1/rules.d/`；polkitd 自己监听该目录，无需重启服务。

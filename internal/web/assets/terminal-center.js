@@ -540,11 +540,12 @@ async function openNodeDrawer(id) {
     busy = true;
     try {
       const n = await api("GET", `/nodes/${enc(id)}`);
+      const powerRead = TC.admin ? api("GET", `/nodes/${enc(id)}/power`) : Promise.resolve(null);
       const responses = n.local ? await Promise.allSettled([
-        Promise.resolve({ devices: [] }), api("GET", `/nodes/${enc(id)}/devices`), Promise.resolve(null)
+        Promise.resolve({ devices: [] }), api("GET", `/nodes/${enc(id)}/devices`), Promise.resolve(null), powerRead
       ]) : await Promise.allSettled([
         api("GET", `/nodes/${enc(id)}/apps`), api("GET", `/nodes/${enc(id)}/devices`),
-        n.status === "online" && TC.admin ? api("GET", `/nodes/${enc(id)}/local/api/status`) : Promise.resolve(null)
+        n.status === "online" && TC.admin ? api("GET", `/nodes/${enc(id)}/local/api/status`) : Promise.resolve(null), powerRead
       ]);
       if (drawerCtx !== context) return;
       S.nodeApps[id] = responses[0].status === "fulfilled" ? (Array.isArray(responses[0].value) ? responses[0].value : responses[0].value?.apps || []) : null;
@@ -553,6 +554,7 @@ async function openNodeDrawer(id) {
         : null;
       S.nodeDevs[id] = devices;
       S.nodeSvc[id] = responses[2].status === "fulfilled" && Array.isArray(responses[2].value?.services) ? responses[2].value.services : null;
+      S.nodePower[id] = responses[3].status === "fulfilled" && Array.isArray(responses[3].value?.actions) ? responses[3].value.actions : null;
       const playable = (devices || []).filter(d => n.status === "online" && d.enabled && d.present && d.online);
       const statuses = await Promise.allSettled(playable.map(d => api("GET", `/nodes/${enc(id)}/play?device_key=${enc(playbackDeviceKey(d))}`)));
       if (drawerCtx !== context) return;
@@ -573,7 +575,7 @@ async function openNodeDrawer(id) {
 function nodeDrawerBody(n, apps) {
   const id = n.node_id;
   if (n.local) {
-    return `<div class="d-sec"><span class="lbl">${esc(tcT("tcLocalPlayback"))}</span><div class="kv">${kvRow(tcT("tcConnection"), statusBadge(n.status))}${kvRow(tcT("tcSystemArch"), esc(n.arch || tcT("notReported")))}</div><p class="hint">${esc(tcT("tcLocalNote"))}</p>${tcLocalDeviceSection(n)}</div><div class="d-sec"><span class="lbl">${esc(tcT("tcPlayback"))}</span>${terminalPlaybackSection(n)}</div>`;
+    return `<div class="d-sec"><span class="lbl">${esc(tcT("tcLocalPlayback"))}</span><div class="kv">${kvRow(tcT("tcConnection"), statusBadge(n.status))}${kvRow(tcT("tcSystemArch"), esc(n.arch || tcT("notReported")))}</div><p class="hint">${esc(tcT("tcLocalNote"))}</p>${tcLocalDeviceSection(n)}</div><div class="d-sec"><span class="lbl">${esc(tcT("tcPlayback"))}</span>${terminalPlaybackSection(n)}<div class="acts mt8">${tcPowerButtons(n)}</div></div>`;
   }
   let html = `<nav class="tc-tabs" aria-label="${esc(tcT("tcNodeDetails"))}">${[["overview", tcT("tcOverview")], ["services", tcT("installedServices")], ["maintenance", tcT("tcMaintenance")]].map(([key, name]) => `<button class="btn ghost sm ${TC.detailTab === key ? "active" : ""}" data-act="tc-detail-tab" data-tab="${key}" aria-pressed="${TC.detailTab === key}">${esc(name)}</button>`).join("")}</nav>`;
   if (n.status !== "online") html += `<div class="banner warn">${esc(tcT("tcOfflineWarning", { time: tcAgo(n.last_seen) }))}</div>`;
@@ -595,32 +597,53 @@ function nodeDrawerBody(n, apps) {
     <div class="d-sec"><span class="lbl">${esc(tcT("tcResources"))}</span><div class="tc-resources"><div><span>CPU</span><strong>${esc(n.cpu == null ? tcT("unknown") : I18n.number(Number(n.cpu) / 100, { style: "percent", minimumFractionDigits: 1, maximumFractionDigits: 1 }))}</strong></div><div><span>${esc(tcT("tcMemory"))}</span><strong>${esc(n.mem_mb == null ? tcT("unknown") : I18n.number(Number(n.mem_mb), { maximumFractionDigits: 0 }) + " MB")}</strong></div><div><span>${esc(tcT("tcTemperature"))}</span><strong>${esc(n.temp_c ? I18n.number(Number(n.temp_c), { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + " °C" : tcT("notReported"))}</strong></div></div></div>`;
 }
 function tcSourceBadge(source) { return source === "system" ? badge(tcT("sourceSystem"), "info") : ["server", "managed"].includes(source) ? badge(tcT("sourceServer"), "ok") : badge(source || tcT("sourceUnknown"), "muted"); }
-function tcPowerButtons(n) {
-  if (n.local || n.status !== "online" || !TC.admin || n.arch === "android") return "";
-  const id = esc(n.node_id);
-  return `<button class="btn ghost sm" data-act="node-reboot" data-id="${id}">${esc(tcT("tcReboot"))}</button><button class="btn danger sm" data-act="node-shutdown" data-id="${id}">${esc(tcT("tcShutdown"))}</button>`;
+// Each surface passes its own admin flag: the terminal centre caches the session read on
+// TC.admin, while the overview gates on canManage() and may paint before this view has
+// ever mounted. Both come from GET /settings/session, and the route is adminScope anyway.
+function tcPowerButtons(n, admin = TC.admin) {
+  if (!admin || n.status !== "online") return "";
+  const acts = Array.isArray(S.nodePower[n.node_id]) ? S.nodePower[n.node_id] : [];
+  // An empty list is the honest answer for a machine that is offline, an agent that
+  // predates HOST_ACTION and a host whose logind policy says no — all three get no
+  // buttons rather than a button that errors after the confirmation.
+  return [["reboot", "node-reboot", "tcReboot", "ghost sm"], ["shutdown", "node-shutdown", "tcShutdown", "danger sm"], ["suspend", "node-suspend", "tcSuspend", "ghost sm"]]
+    .filter(([verb]) => acts.includes(verb))
+    .map(([, act, key, cls]) => `<button class="btn ${cls}" data-act="${act}" data-id="${esc(n.node_id)}">${esc(tcT(key))}</button>`).join("");
 }
+const POWER_CONFIRM = {
+  reboot: ["tcReboot", "tcRebootConfirm", false],
+  shutdown: ["tcShutdown", "tcShutdownConfirm", true],
+  suspend: ["tcSuspend", "tcSuspendConfirm", false],
+};
 async function nodePower(id, action) {
-  const target = S.nodes.find(x => x.node_id === id) || TC.detail;
-  if (target?.local || id === "local") return;
   if (!await terminalRequireAdmin()) return;
-  const n = target;
-  const name = n?.alias || shortId(id);
-  const reboot = action === "reboot";
-  const ok = await confirmDlg({
-    title: tcT(reboot ? "tcReboot" : "tcShutdown"),
-    message: tcT(reboot ? "tcRebootConfirm" : "tcShutdownConfirm", { name }),
-    okText: tcT(reboot ? "tcReboot" : "tcShutdown"),
-    danger: !reboot
-  });
-  if (!ok) return;
+  const target = S.nodes.find(x => x.node_id === id) || TC.detail;
+  const name = target?.alias || shortId(id);
+  const [titleKey, messageKey, danger] = POWER_CONFIRM[action] || POWER_CONFIRM.reboot;
+  if (!await confirmDlg({
+    title: tcT(titleKey), message: tcT(messageKey, { name }), okText: tcT(titleKey), danger
+  })) return;
   try {
-    await api("POST", `/nodes/${enc(id)}/local/api/power`, { action });
-    toast(tcT(reboot ? "tcRebootSent" : "tcShutdownSent", { name }), "ok");
+    await api("POST", `/nodes/${enc(id)}/power`, { action });
+    toast(tcT("tcPowerSent", { name, action: tcT(titleKey) }), "ok");
   } catch (e) {
     toast(tcT("tcPowerFailed", { message: e.message }), "err");
   }
-  await refreshTerminalCenter();
+  // The machine is going away, so its capabilities are the first thing to forget:
+  // a rebooted terminal comes back with whatever its policy allows at that point.
+  delete S.nodePower[id];
+  if (S.view === "overview") refreshOverview(); else await refreshTerminalCenter();
+}
+// The host tail card is the administrator's power switch for the machine the server runs
+// on. Nothing is drawn when the verbs list is empty, which is the same honest answer the
+// drawer gives: offline, pre-HOST_ACTION, or a logind policy that refuses.
+function paintHostPowerCard() {
+  const el = $("#ov-power"); if (!el) return;
+  const host = S.nodes.find(n => n.local);
+  const acts = host ? tcPowerButtons(host, canManage()) : "";
+  el.hidden = !acts;
+  el.innerHTML = acts ? secHead(icon("power", 17) + esc(tcT("ovPowerTitle")), "") +
+    `<div class="acts">${acts}</div><p class="hint">${esc(tcT("ovPowerNote"))}</p>` : "";
 }
 function terminalPlaySummary(p) {
   if (!p) return `<span class="hint">${esc(tcT("tcPlaybackFailed"))}</span>`;
@@ -717,6 +740,7 @@ Object.assign(ACT, {
   "node-upgrade": ds => upgradeTerminalNodes([ds.id]),
   "node-reboot": ds => nodePower(ds.id, "reboot"),
   "node-shutdown": ds => nodePower(ds.id, "shutdown"),
+  "node-suspend": ds => nodePower(ds.id, "suspend"),
   "node-upgrade-selected": () => upgradeTerminalNodes(Array.from(S.sel)),
   "node-upgrade-all": () => upgradeTerminalNodes(S.nodes.filter(n => !n.local && tcOutdated(n) && n.status === "online" && n.authorized !== false).map(n => n.node_id)),
   "node-delete": async ds => {

@@ -184,12 +184,35 @@ test("the server card can disconnect the output it is streaming through", async 
   await h.load();
   h.run("PB.deviceKey = 'local::default'; PB.nodeId = 'local'; S.nodes[0].playing = true");
   const live = h.run("tpServerMarkup()");
-  assert.match(live, /data-state="playing" data-live="yes"/, "a streaming server output is both playing and current");
+  assert.match(live, /data-state="playing"[^>]*data-live="yes"/, "a streaming server output is both playing and current");
   assert.match(live, /data-act="play-stop" data-id="local::default"/, "a live server output is stoppable from the map");
   h.run("S.nodes[0].playing = false");
   const idle = h.run("tpServerMarkup()");
   assert.doesNotMatch(idle, /play-stop/, "an idle output has nothing to disconnect");
   assert.match(idle, /data-state="online"/, "pointing at an output is not the same as streaming through it");
+});
+
+test("the host card opens in the detail pane like any terminal", async () => {
+  const h = harness();
+  h.authenticated = true;
+  h.fix();
+  h.links = { local: { connected: true, playing: false, power: ["reboot", "suspend"] } };
+  await h.run("refreshTopology()");
+  assert.match(h.run("tpServerMarkup()"), /data-act="tp-select" data-id="local"/, "the server card is selectable");
+  assert.equal(h.run("TOPO.selected"), "", "the map still opens collapsed");
+  await h.run("ACT['tp-select']({ id: 'local' })");
+  assert.equal(h.run("TOPO.selected"), "local");
+  assert.match(h.run("tpServerMarkup()"), /data-selected="yes"/, "the selected host card is highlighted");
+  const detail = h.run("tpDetailMarkup()");
+  assert.match(detail, /data-act="node-reboot" data-id="local"/);
+  assert.match(detail, /data-act="node-suspend" data-id="local"/);
+  assert.doesNotMatch(detail, /data-act="node-shutdown"/, "an unadvertised verb gets no button");
+  assert.doesNotMatch(detail, /data-act="node-auth"|data-act="node-delete"|data-act="tc-install"/, "agent-only chrome stays off the host");
+  assert.equal(h.routes().some(r => /\/power$/.test(r)), false, "the aggregate already carried the verbs");
+
+  h.links = { local: { connected: false, playing: false } };
+  await h.run("refreshTopology()");
+  assert.doesNotMatch(h.run("tpDetailMarkup()"), /data-act="node-reboot"/, "an offline host loses its buttons with its link");
 });
 
 test("node and output state is encoded on the card itself", async () => {
@@ -249,6 +272,9 @@ test("the aggregate carries the map in one request", async () => {
   assert.equal(h.run("S.nodes.map(n => n.node_id).join(',')"), "local,n1,n2,n3");
   assert.equal(h.run("S.nodes.some(n => 'devices' in n || 'link' in n)"), false, "the aggregate's extra keys stay out of the node rows");
   assert.equal(h.run("tpDeviceState(S.nodes[1], { hw: 'dac', enabled: true, present: true, online: true }, 'n1::dac')"), "current", "the player bar still wins over the link row");
+  h.links = { local: { connected: true, playing: false, power: ["reboot", "suspend"] } };
+  await h.run("refreshTopology()");
+  assert.deepEqual(JSON.parse(h.run("JSON.stringify(S.nodePower)")), { local: ["reboot", "suspend"] }, "the link row carries the verbs, so the map needs no extra read");
   h.links = { n1: { connected: true, playing: true, device_key: "n1::hdmi", state: "playing" } };
   h.run("S.nodePlay = {}; PB.deviceKey = ''");
   await h.run("refreshTopology()");

@@ -183,8 +183,10 @@ function tpMapMarkup() {
 function tpServerMarkup() {
   const n = tpServerNode(), devs = S.nodeDevs[n.node_id] || [];
   const live = PB.deviceKey && playbackNodeID(PB.deviceKey) === n.node_id;
-  return `<div class="tp-server" data-server="yes" data-state="${tpNodeState(n)}"${live ? ' data-live="yes"' : ""}>
-    <strong>${icon("server", 16)} ${esc(n.alias || tpT("layerServer"))}</strong>${statusBadge(n.status)}
+  // The host opens the same detail pane as a terminal, so its card carries the node
+  // identifier and the selection state; only agent-only chrome stays off it.
+  return `<div class="tp-server" data-server="yes" data-state="${tpNodeState(n)}" data-selected="${TOPO.selected === n.node_id ? "yes" : "no"}"${live ? ' data-live="yes"' : ""}>
+    <button type="button" class="tp-node-title" data-act="tp-select" data-id="${esc(n.node_id)}" aria-pressed="${TOPO.selected === n.node_id}">${icon("server", 16)}<span>${esc(n.alias || tpT("layerServer"))}</span>${statusBadge(n.status)}</button>
     <span class="sub">${esc(tpT("outputsCount", { count: I18n.number(devs.length) }))}</span>
     ${devs.length ? devs.map(d => tpServerChip(n, d)).join("") : `<span class="sub">${esc(tpT("devNone"))}</span>`}
   </div>`;
@@ -429,6 +431,11 @@ async function tpNodesRead(root, epoch) {
     if (!row || typeof row.node_id !== "string") continue;
     if ("devices" in row) S.nodeDevs[row.node_id] = Array.isArray(row.devices) ? row.devices : null;
     links[row.node_id] = row.link || null;
+    // The link row is the live endpoint's own answer, so it carries the power verbs: the map
+    // and the detail pane need no extra read, and a node that advertises none has no
+    // power field at all.
+    const power = Array.isArray(row.link && row.link.power) ? row.link.power : null;
+    if (power) S.nodePower[row.node_id] = power; else delete S.nodePower[row.node_id];
     nodes.push(tpStripAggregate(row));
   }
   TOPO.fail = "";
