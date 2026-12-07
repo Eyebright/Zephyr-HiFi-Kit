@@ -370,20 +370,27 @@ select.inp option { background: var(--card); color: var(--text); }
 .app-name { font-weight: 800; font-size: 14.5px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .app-meta { font-size: 12px; color: var(--muted); display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 /* ---- music library: push-play device picker ---- */
-.tp-track { padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--r-md); background: linear-gradient(160deg, var(--card), rgba(var(--panel-rgb),.6)); }
-.tp-title { font-weight: 800; font-size: 15px; margin-bottom: 5px; }
-.tp-meta { display: flex; gap: 7px; flex-wrap: wrap; align-items: center; font-size: 12px; color: var(--muted); }
-.tp-nodes { display: flex; flex-direction: column; gap: 8px; }
-.tp-node { display: flex; align-items: center; gap: 11px; padding: 11px 13px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); cursor: pointer; transition: all .15s ease; }
-.tp-node:hover { border-color: var(--faint); transform: translateY(-1px); }
-.tp-node.sel { border-color: var(--amber); background: rgba(var(--amber-rgb),.09); box-shadow: 0 0 0 1px rgba(var(--amber-rgb),.3); }
-.tp-radio { width: 16px; height: 16px; flex: none; border-radius: 50%; border: 1.5px solid var(--faint); position: relative; transition: all .15s; }
-.tp-node.sel .tp-radio { border-color: var(--amber); }
-.tp-node.sel .tp-radio::after { content: ""; position: absolute; inset: 3px; border-radius: 50%; background: var(--amber); }
-.tp-ninfo { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-.tp-nalias { font-weight: 700; font-size: 13.5px; }
-.tp-nmeta { font-size: 11px; color: var(--faint); }
-.tp-nbadges { display: flex; gap: 5px; flex-wrap: wrap; justify-content: flex-end; }
+.pp-modal .modal-head, .pp-modal .modal-foot { flex: none; }
+.pp-modal .modal-body { min-height: 0; }
+.pp-help { width: 20px; height: 20px; padding: 0; flex: none; border: 1px solid var(--line); border-radius: 50%; background: transparent; color: var(--muted); font: inherit; font-size: 12px; cursor: help; }
+.pp-track { padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--r-md); background: linear-gradient(160deg, var(--card), rgba(var(--panel-rgb),.6)); }
+.pp-title { font-weight: 800; font-size: 15px; margin-bottom: 5px; }
+.pp-track-meta { display: flex; gap: 7px; flex-wrap: wrap; align-items: center; font-size: 12px; color: var(--muted); }
+.pp-list { display: flex; flex-direction: column; gap: 8px; }
+.pp-list[hidden] { display: none; }
+.pp-row { display: flex; align-items: center; gap: 11px; width: 100%; min-width: 0; padding: 11px 13px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); color: var(--text); font: inherit; text-align: left; cursor: pointer; transition: border-color .15s, background .15s; }
+.pp-row:hover { border-color: var(--faint); }
+.pp-row.sel { border-color: var(--amber); background: rgba(var(--amber-rgb),.09); box-shadow: 0 0 0 1px rgba(var(--amber-rgb),.3); }
+.pp-row:focus-visible, .pp-group-head:focus-visible, .pp-help:focus-visible { outline: 2px solid var(--amber); outline-offset: 3px; }
+.pp-radio { width: 16px; height: 16px; flex: none; border-radius: 50%; border: 1.5px solid var(--faint); position: relative; }
+.pp-row.sel .pp-radio { border-color: var(--amber); }
+.pp-row.sel .pp-radio::after { content: ""; position: absolute; inset: 3px; border-radius: 50%; background: var(--amber); }
+.pp-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.pp-name { font-weight: 700; font-size: 13.5px; }
+.pp-meta { font-size: 11px; color: var(--faint); overflow-wrap: anywhere; }
+.pp-badges { display: flex; flex: none; gap: 5px; flex-wrap: wrap; justify-content: flex-end; max-width: 35%; }
+.pp-group-head { display: flex; align-items: center; gap: 8px; width: 100%; margin-bottom: 8px; padding: 7px 2px; border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
+.pp-group-head .hint { margin-left: auto; }
 .upd-pane { border: 1px solid var(--soft); border-radius: var(--r-md); background: var(--surface); padding: 15px 16px; min-width: 0; }
 .upd-pane-t { display: flex; align-items: center; gap: 8px; font-size: 13.5px; font-weight: 700; margin-bottom: 13px; flex-wrap: wrap; }
 .upd-pane-t .ic { color: var(--amber); }
@@ -432,8 +439,6 @@ select.inp option { background: var(--card); color: var(--text); }
 .modal { max-height: 94vh; }
 .toast-root { right: 10px; left: 10px; bottom: calc(var(--player-bar-height, 114px) + 24px + env(safe-area-inset-bottom, 0px)); max-width: none; }
 .controller-pwa-hint { left: 10px; right: 10px; bottom: calc(var(--player-bar-height, 114px) + 24px + env(safe-area-inset-bottom, 0px)); max-width: none; }
-.tp-node { flex-wrap: wrap; }
-.tp-nbadges { justify-content: flex-start; }
 /* The push footer keeps its three actions on one phone row: the icon carries the
    meaning, so the label is what gives way. Titles stay for the tooltip. */
 .modal-foot .btn-label { display: none; }

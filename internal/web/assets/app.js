@@ -3825,7 +3825,7 @@ async function libDelete(id) {
 async function libRefresh() { if (typeof LB !== "undefined") { LB.artist = null; LB.artistAt = 0; } try { await refreshCurrent(); toast(appT("m807"), "ok"); } catch (e) { toast(e.message, "err"); } }
 
 /* ---- push playback: available-device picker (single track / album / playlist) ---- */
-const TP = { cur: null, trackIDs: [], track: null, label: "", playlistID: "", sel: "", picked: false, devices: [], loaded: false, error: false, busy: false };
+const TP = { cur: null, trackIDs: [], track: null, label: "", playlistID: "", sel: "", picked: false, devices: [], loaded: false, error: false, busy: false, collapsed: new Set() };
 async function openTrackPlay(trackID) {
   const t = await api("GET", `/tracks/${enc(trackID)}`);
   await openPushPicker({ trackIDs: [trackID], track: t, label: t.title || appT("m171") });
@@ -3858,44 +3858,61 @@ async function refreshPushDevices(selection = TP.cur) {
 async function openPushPicker(opts) {
   TP.cur = opts; TP.trackIDs = opts.trackIDs; TP.track = opts.track || null;
   TP.label = opts.label || ""; TP.playlistID = opts.playlistID || ""; TP.sel = ""; TP.picked = false; TP.devices = []; TP.loaded = false; TP.error = false; TP.busy = false;
-  openModal(`${icon("send", 18)} ${appH("m809")}`, `<div id="tp-body">${empty("refresh", appT("m172"), "", true)}</div>`,
+  TP.collapsed.clear();
+  openModal(`${icon("send", 18)} ${appH("m809")} <button type="button" class="pp-help" title="${appH("m820")}" aria-label="${appH("m820")}">?</button>`, `<div id="tp-body">${empty("refresh", appT("m172"), "", true)}</div>`,
     `<div class="spacer"></div><button class="btn" id="tp-next" data-act="track-next-go" disabled title="${appH("m810")}">${icon("chevR", 15)}<span class="btn-label">${appH("m810")}</span></button><button class="btn" id="tp-enq" data-act="track-enqueue-go" disabled title="${appH("m811")}">${icon("plus", 15)}<span class="btn-label">${appH("m811")}</span></button><button class="btn primary" id="tp-go" data-act="track-play-go" disabled title="${appH("m809")}">${icon("play", 15)}<span class="btn-label">${appH("m809")}</span></button>`, { narrow: true });
+  $(".modal").classList.add("pp-modal");
   await refreshPushDevices(opts);
 }
 function paintTrackPlay() {
   const body = $("#tp-body"); if (!body) return;
+  const active = body.contains(document.activeElement) ? document.activeElement?.closest("[data-act]") : null;
+  const scroll = body.parentElement.scrollTop;
   const t = TP.track || {};
   const head = TP.track
-    ? `<div class="tp-track">
-      <div class="tp-title truncate">${esc(t.title || appT("m171"))}</div>
-      <div class="tp-meta">${esc(t.artist || "—")} · ${esc(t.album || "—")} ${codecBadge(t.codec)} <span class="mono">${t.rate ? appFixed(t.rate / 1000, 1) + " kHz" : ""}${t.channels ? " · " + t.channels + " ch" : ""}${t.bits ? " · " + t.bits + " bit" : ""}</span></div>
+    ? `<div class="pp-track">
+      <div class="pp-title truncate">${esc(t.title || appT("m171"))}</div>
+      <div class="pp-track-meta">${esc(t.artist || "—")} · ${esc(t.album || "—")} ${codecBadge(t.codec)} <span class="mono">${t.rate ? appFixed(t.rate / 1000, 1) + " kHz" : ""}${t.channels ? " · " + t.channels + " ch" : ""}${t.bits ? " · " + t.bits + " bit" : ""}</span></div>
     </div>`
-    : `<div class="tp-track">
-      <div class="tp-title truncate">${esc(TP.label)}</div>
-      <div class="tp-meta">${appH("m814", { count: appN(TP.trackIDs.length) })}${TP.playlistID ? appH("m812") : appH("m813")}</div>
+    : `<div class="pp-track">
+      <div class="pp-title truncate">${esc(TP.label)}</div>
+      <div class="pp-track-meta">${appH("m814", { count: appN(TP.trackIDs.length) })}${TP.playlistID ? appH("m812") : appH("m813")}</div>
     </div>`;
   let h = head + `<div class="divider"></div><span class="lbl">${appH("m815", { count: appN(TP.devices.length) })}</span>`;
   if (!TP.loaded) h += empty("refresh", appT("m172"), "", true);
-  else if (TP.error) h += empty("alert", appT("m968"), `<button class="btn ghost sm" data-act="tp-refresh">${icon("refresh", 14)} ${appH("m072")}</button>`, true);
+  else if (TP.error) h += empty("alert", appT("m968"), `<button class="btn ghost sm" data-act="pp-refresh">${icon("refresh", 14)} ${appH("m072")}</button>`, true);
   else if (!TP.devices.length) {
     h += empty("speaker", appT("m816"), `<button class="btn ghost sm" data-act="tp-goto-nodes">${icon("server", 14)} ${appH("m683")}</button>`, true);
   } else {
-    h += `<div class="tp-nodes">` + TP.devices.map(d => {
+    const row = d => {
       const key = playbackDeviceKey(d), sel = TP.sel === key;
       const node = S.nodes.find(n => n.node_id === d.node_id) || {};
-      return `<div class="tp-node ${sel ? "sel" : ""}" data-act="tp-pick" data-id="${esc(key)}" role="button" tabindex="0">
-        <span class="tp-radio"></span>
-        <span class="tp-ninfo">
-          <span class="tp-nalias truncate">${esc(playbackDeviceLabel(d, TP.devices))}</span>
-          <span class="tp-nmeta mono">${esc(d.hw)}${node.ip ? " · " + esc(node.ip) : ""}</span>
+      const meta = [node.alias || shortId(d.node_id), String(d.hw || "").replace(/^hw:/, ""), node.ip].filter(Boolean).join(" · ");
+      return `<button type="button" class="pp-row ${sel ? "sel" : ""}" data-act="pp-pick" data-id="${esc(key)}" aria-pressed="${sel}">
+        <span class="pp-radio" aria-hidden="true"></span>
+        <span class="pp-info">
+          <span class="pp-name truncate">${esc(playbackDeviceLabel(d, TP.devices))}</span>
+          <span class="pp-meta">${esc(meta)}</span>
         </span>
-        <span class="tp-nbadges">${badge(appT("m817"), "ok")}</span>
-      </div>`;
-    }).join("") + `</div>`;
-    h += `<div class="f-hint mt8">${appH("m820")}</div>`;
+        <span class="pp-badges">${d.transport === "dlna" ? badge(appT("ppRenderer"), "info") : ""}</span>
+      </button>`;
+    };
+    if (TP.devices.length > 12) {
+      const groups = new Map();
+      for (const d of TP.devices) {
+        if (!groups.has(d.node_id)) groups.set(d.node_id, []);
+        groups.get(d.node_id).push(d);
+      }
+      h += `<div class="pp-list">` + [...groups].map(([id, devices], i) => {
+        const node = S.nodes.find(n => n.node_id === id) || {}, collapsed = TP.collapsed.has(id);
+        return `<section class="pp-group"><button type="button" class="pp-group-head" data-act="pp-group" data-id="${esc(id)}" aria-expanded="${!collapsed}" aria-controls="pp-group-${i}">${icon(collapsed ? "chevR" : "chevD", 14)}<span class="truncate">${esc(node.alias || shortId(id))}</span><span class="hint">${appN(devices.length)}</span></button><div id="pp-group-${i}" class="pp-list" ${collapsed ? "hidden" : ""}>${devices.map(row).join("")}</div></section>`;
+      }).join("") + `</div>`;
+    } else h += `<div class="pp-list">${TP.devices.map(row).join("")}</div>`;
   }
   if (TP.picked && (!TP.loaded || TP.error || !availablePlaybackDevice(TP.sel, TP.devices))) h += `<div class="banner warn mt12">${icon("alert", 15)}<span>${appH("m970")}</span></div>`;
   body.innerHTML = h;
+  if (active) [...body.querySelectorAll("[data-act]")].find(el => el.dataset.act === active.dataset.act && el.dataset.id === active.dataset.id)?.focus({ preventScroll: true });
+  body.parentElement.scrollTop = scroll;
   const selected = !!availablePlaybackDevice(TP.sel, TP.devices);
   const go = $("#tp-go"); if (go) go.disabled = !selected || TP.busy;
   const enq = $("#tp-enq"); if (enq) enq.disabled = !selected || TP.busy;
@@ -5590,8 +5607,9 @@ Object.assign(ACT, {
   "pl-rename-submit": ds => plRenameSubmit(ds.id),
   "pl-delete": ds => plDelete(ds.id),
   "track-play": ds => openTrackPlay(ds.id),
-  "tp-pick": ds => { if (availablePlaybackDevice(ds.id, TP.devices)) { TP.sel = ds.id; TP.picked = true; paintTrackPlay(); } },
-  "tp-refresh": () => refreshPushDevices(),
+  "pp-pick": ds => { if (availablePlaybackDevice(ds.id, TP.devices)) { TP.sel = ds.id; TP.picked = true; paintTrackPlay(); } },
+  "pp-group": ds => { if (TP.collapsed.has(ds.id)) TP.collapsed.delete(ds.id); else TP.collapsed.add(ds.id); paintTrackPlay(); },
+  "pp-refresh": () => refreshPushDevices(),
   "tp-goto-nodes": () => { closeModal(); setView("nodes"); },
   "track-play-go": () => trackPlayGo(),
   "play-stop": ds => playStop(ds.id),

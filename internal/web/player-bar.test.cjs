@@ -1818,6 +1818,91 @@ test("push dialog footer drops cancel and keeps every action icon-first", async 
   }
 });
 
+test("push picker has isolated single-column rows and short device metadata", async t => {
+  const h = harness(t); await h.live();
+  h.nodes[0].alias = "书房"; h.nodes[0].ip = "192.0.2.10";
+  h.devices[0] = h.device("a", { hw: "hw:0,0", device_key: "a::hw:0,0", name: "桌面 DAC" });
+  h.devices[1].transport = "dlna";
+  await h.run("openPushPicker({trackIDs:['song-a'],label:'Album'})");
+  const body = h.el("tp-body"), rows = body.querySelectorAll(".pp-row");
+  assert.equal(rows.length, 2);
+  assert.match(body.innerHTML, /桌面 DAC/);
+  assert.match(body.innerHTML, /书房 · 0,0 · 192\.0\.2\.10/);
+  assert.doesNotMatch(body.innerHTML, /class="tp-|ZAT 已连接|替换队列/);
+  assert.equal(rows[0].tagName, "BUTTON", "native buttons support Enter and Space");
+  assert.equal(rows[0].dataset.id, "a::hw:0,0", "routing keeps the complete key");
+  rows[0].focus(); body.parentElement.scrollTop = 120;
+  h.run("onClick({target:document.activeElement,preventDefault(){}})");
+  assert.equal(h.run("TP.sel"), "a::hw:0,0");
+  assert.equal(h.document.activeElement.dataset.id, "a::hw:0,0");
+  assert.equal(h.document.activeElement.isConnected, true);
+  assert.equal(h.document.activeElement.getAttribute("aria-pressed"), "true");
+  assert.equal(body.parentElement.scrollTop, 120);
+  assert.ok(h.document.querySelector(".pp-modal"));
+  assert.equal(h.document.querySelector(".pp-help").getAttribute("title"), h.run("appT('m820')"));
+  for (const [locale, label] of [["en", "UPnP renderer"], ["zh-TW", "UPnP 算繪器"], ["zh-CN", "UPnP 渲染器"]]) {
+    h.run(`I18n.setPreference('${locale}'); paintTrackPlay()`);
+    assert.ok(body.innerHTML.includes(label));
+    assert.ok(!body.innerHTML.includes(h.run("appT('m817')")));
+  }
+});
+
+test("push picker groups only above twelve devices and preserves collapse and focus", async t => {
+  const h = harness(t); await h.live();
+  h.devices = Array.from({ length: 12 }, (_, i) => h.device(i < 6 ? "a" : "b", { hw: `hw:${i},0`, device_key: `${i < 6 ? "a" : "b"}::hw:${i},0` }));
+  await h.run("openPushPicker({trackIDs:['song-a'],label:'Album'})");
+  assert.equal(h.el("tp-body").querySelectorAll(".pp-group").length, 0);
+  h.devices.push(h.device("b", { hw: "hw:12,0", device_key: "b::hw:12,0" }));
+  await h.run("refreshPushDevices()");
+  assert.equal(h.el("tp-body").querySelectorAll(".pp-group").length, 2);
+  const group = h.el("tp-body").querySelector(".pp-group-head");
+  group.focus();
+  h.run("onClick({target:document.activeElement,preventDefault(){}})");
+  assert.equal(h.document.activeElement.getAttribute("aria-expanded"), "false");
+  assert.equal(h.document.activeElement.dataset.id, "a");
+  assert.ok(h.el(h.document.activeElement.getAttribute("aria-controls")).getAttribute("hidden") !== null);
+  await h.run("refreshPushDevices()");
+  assert.equal(h.document.activeElement.dataset.id, "a");
+  assert.equal(h.document.activeElement.getAttribute("aria-expanded"), "false");
+  await h.run("ACT['pp-pick']({id:'b::hw:12,0'})");
+  assert.equal(h.run("TP.collapsed.has('a')"), true);
+  assert.equal(h.run("TP.sel"), "b::hw:12,0");
+  await h.run("openPushPicker({trackIDs:['song-b'],label:'Other'})");
+  assert.equal(h.run("TP.collapsed.size"), 0, "a new picker starts expanded");
+});
+
+test("push picker loads once without timers and its retry is independent of topology", async t => {
+  const h = harness(t); await h.live();
+  h.run(fs.readFileSync(path.join(assets, "topology.js"), "utf8"));
+  h.calls.length = 0;
+  const timers = [h.timeouts.size, h.intervals.size];
+  h.override = (method, route) => { if (route === "/playback/devices") throw new Error("offline"); };
+  await h.run("openPushPicker({trackIDs:['song-a'],label:'Album'})");
+  assert.equal(h.el("tp-body").querySelector('[data-act="pp-refresh"]').tagName, "BUTTON");
+  assert.equal(h.run("TP.error"), true);
+  assert.deepEqual([h.timeouts.size, h.intervals.size], timers);
+  assert.equal(h.calls.filter(c => c.route === "/playback/devices").length, 1);
+  h.override = null;
+  await h.run("ACT['pp-refresh']()");
+  assert.equal(h.run("TP.error"), false);
+  assert.equal(h.el("tp-body").querySelectorAll(".pp-row").length, 2);
+  const count = h.calls.filter(c => c.route === "/playback/devices").length;
+  for (let i = 0; i < 3; i++) await h.tick();
+  assert.equal(h.calls.filter(c => c.route === "/playback/devices").length, count);
+  assert.deepEqual([h.timeouts.size, h.intervals.size], timers);
+});
+
+test("push picker CSS cannot collide with topology and keeps footer outside scrolling", () => {
+  const css = fs.readFileSync(path.join(assets, "style.css"), "utf8");
+  assert.doesNotMatch(css, /\.tp-(?:node|nodes|radio|ninfo|nalias|nmeta|nbadges)\b/);
+  assert.match(css, /\.pp-list\s*\{[^}]*flex-direction:\s*column/);
+  assert.match(css, /\.pp-row:focus-visible/);
+  assert.match(css, /\.pp-list\[hidden\]\s*\{\s*display:\s*none/);
+  assert.match(css, /\.pp-modal \.modal-foot\s*\{\s*flex:\s*none/);
+  assert.match(css, /\.pp-modal \.modal-body\s*\{\s*min-height:\s*0/);
+  assert.match(css, /\.modal\.narrow\s*\{\s*width:\s*540px/);
+});
+
 test("adding tracks to a playlist remembers which tracks were picked", async t => {
   const h = harness(t); await h.live(); h.run("S.view='nodes'");
   h.override = (method, route) => {
