@@ -31,15 +31,13 @@ func TestParseAplayL(t *testing.T) {
 	}
 }
 
-func TestParseAplayLNames(t *testing.T) {
-	out := "default\n    ALSA software placeholder for the default\n" +
-		"front:1\n    FRONT:1\n" +
-		"pulse\n    PulseAudio sound server\n" +
-		"pipewire\n    PipeWire sound server\n" +
-		"hw:0,0\n    HDA Intel PCH, ALC892 Analog\n"
-	want := []string{"default", "front:1", "pulse", "pipewire", "hw:0,0"}
-	if got := parseAplayLNames(out); !reflect.DeepEqual(got, want) {
-		t.Fatalf("parseAplayLNames = %v, want %v", got, want)
+func TestParseAplayLSkipsSoundServerAliases(t *testing.T) {
+	// An `aplay -L` blob: alias names with a description under each. None of them
+	// name a card and a device, so none of them are outputs a person can pick.
+	aliasOnly := "default\n    Default Audio Device\nsysdefault\n    System Default\n" +
+		"pulse\n    PulseAudio Sound Server\npipewire\n    PipeWire Sound Server\n"
+	if got := parseAplayL(aliasOnly); len(got) != 0 {
+		t.Fatalf("aliases became devices: %+v", got)
 	}
 }
 

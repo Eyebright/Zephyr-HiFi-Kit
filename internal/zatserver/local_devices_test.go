@@ -85,8 +85,10 @@ func TestSetLocalDeviceIsPersisted(t *testing.T) {
 	h.srv.Stop(node.LocalNodeID)
 }
 
-// A device that vanishes keeps its row (so the operator's labels survive) but
-// stops being selectable, which is how a stale choice reads in the picker.
+// The machine default is the alias the enumerated cards resolve to, not an output
+// of its own, so it stays out of the picker even when a row for it was activated.
+// A hand-made choice of local::default must still be refused rather than silently
+// played, while an unset choice keeps reaching that same alias.
 func TestStaleLocalDeviceNeedsReselecting(t *testing.T) {
 	h := setupLocal(t)
 	if err := h.nodes.SetDeviceEnabled(node.LocalNodeID, node.LocalDeviceHW, true); err != nil {
@@ -96,20 +98,21 @@ func TestStaleLocalDeviceNeedsReselecting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	for _, d := range st.PlayDevices {
+		if d.HW == node.LocalDeviceHW {
+			t.Fatalf("the machine default is offered as an output: %+v", st.PlayDevices)
+		}
+	}
 	var opened []string
 	local := h.srv.endpoint(node.LocalNodeID)
 	local.local.factory = func(o localaudio.Open) (localaudio.Sink, error) {
 		opened = append(opened, o.Device)
 		return &fakeLocalSink{align: 4}, nil
 	}
-	stale := localDevice(t, st, node.LocalDeviceHW)
-	if stale.Present {
-		t.Fatalf("local::default must not look usable when enumeration does not report it: %+v", stale)
-	}
 	trackID, _ := h.addWAVTrack(t, 2000)
 	if _, err := h.srv.StartPlayDevice(context.Background(), node.LocalNodeID, trackID,
-		makeDeviceKey(node.LocalNodeID, node.LocalDeviceHW)); !errors.Is(err, ErrUnknownDevice) {
-		t.Fatalf("explicit stale device = %v, want unknown device", err)
+		makeDeviceKey(node.LocalNodeID, node.LocalDeviceHW)); !errors.Is(err, ErrDeviceNotActivated) {
+		t.Fatalf("explicit alias device = %v, want an activation refusal", err)
 	}
 	if _, err := h.srv.StartPlay(context.Background(), node.LocalNodeID, trackID); err != nil {
 		t.Fatalf("an unset choice still plays through the machine default: %v", err)

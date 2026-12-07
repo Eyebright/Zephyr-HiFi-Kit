@@ -161,6 +161,11 @@ func (s *Store) additiveMigrate() error {
 		{"node_devices", "reported_name", "TEXT NOT NULL DEFAULT ''"},
 		{"node_devices", "volume", "INTEGER NOT NULL DEFAULT 100"},
 		{"node_devices", "dsd_mode", "TEXT NOT NULL DEFAULT 'pcm'"},
+		// enabled_set marks the rows whose activation an operator chose by hand.
+		// The host's outputs are switched on by enumeration unless this says
+		// otherwise, which is what lets a row created before the host had a
+		// node row of its own stop being stuck off forever.
+		{"node_devices", "enabled_set", "INTEGER NOT NULL DEFAULT 0"},
 		{"playback_device_dsp", "mode", "TEXT NOT NULL DEFAULT 'graphic'"},
 		{"playback_device_dsp", "peq", "TEXT NOT NULL DEFAULT '[]'"},
 		// node_queue: per-terminal playback mode + frozen shuffle order.
@@ -715,6 +720,7 @@ CREATE TABLE IF NOT EXISTS node_devices (
   hw      TEXT NOT NULL,
   name    TEXT NOT NULL DEFAULT '',
   enabled INTEGER NOT NULL DEFAULT 0,
+  enabled_set INTEGER NOT NULL DEFAULT 0,
   sort    INTEGER NOT NULL DEFAULT 0,
   volume  INTEGER NOT NULL DEFAULT 100,
   PRIMARY KEY (node_id, hw)

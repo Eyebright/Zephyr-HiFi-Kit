@@ -53,6 +53,13 @@ func (s *Service) Devices(nodeID string) ([]Device, error) {
 		if err := rows.Scan(&d.HW, &d.Name, &d.ReportedName, &enabled, &d.Sort, &d.Volume, &dspEnabled, &d.DSDMode); err != nil {
 			return nil, err
 		}
+		if n.Local && d.HW == LocalDeviceHW {
+			// "default" names no output on the machine running the server: it is the
+			// alias ALSA resolves to whatever the card table points at. A session
+			// with no chosen device still plays through it, but listing it beside
+			// the cards it stands for only offers a second way to be wrong.
+			continue
+		}
 		d.Enabled = enabled != 0
 		d.DSPEnabled = dspEnabled != 0
 		if n.Local {
@@ -72,6 +79,12 @@ func (s *Service) Devices(nodeID string) ([]Device, error) {
 // the machine is presenting right now, and refusing to play until someone clicks
 // "activate" would be a regression for the path that existed before the host had
 // a node row. A terminal's reported list still needs an explicit choice.
+//
+// On the host that adoption also repairs rows the other way: an output registered
+// while the node row was not yet marked local, or by a write that had to create
+// the row to store a name or a volume, came in with the column default of off and
+// nothing ever revisited it. So a host row switches on with enumeration unless an
+// operator has set the switch by hand, which is what enabled_set records.
 func (s *Service) SyncDevices(nodeID string, reported map[string]string) error {
 	n, err := s.Get(nodeID)
 	if err != nil {
@@ -101,7 +114,9 @@ func (s *Service) SyncDevices(nodeID string, reported map[string]string) error {
 			continue
 		}
 		if _, err := tx.Exec(`INSERT INTO node_devices(node_id,hw,reported_name,enabled,sort) VALUES(?,?,?,?,?)
-			ON CONFLICT(node_id,hw) DO UPDATE SET reported_name=CASE WHEN excluded.reported_name<>'' THEN excluded.reported_name ELSE node_devices.reported_name END`,
+			ON CONFLICT(node_id,hw) DO UPDATE SET
+				reported_name=CASE WHEN excluded.reported_name<>'' THEN excluded.reported_name ELSE node_devices.reported_name END,
+				enabled=CASE WHEN excluded.enabled=1 AND node_devices.enabled_set=0 THEN 1 ELSE node_devices.enabled END`,
 			nodeID, hw, name, enabled, nextSort); err != nil {
 			return err
 		}
@@ -122,8 +137,8 @@ func (s *Service) SetDeviceEnabled(nodeID, hw string, enabled bool) error {
 	if enabled {
 		v = 1
 	}
-	_, err := s.db.Exec(`INSERT INTO node_devices(node_id,hw,enabled) VALUES(?,?,?)
-		ON CONFLICT(node_id,hw) DO UPDATE SET enabled=excluded.enabled`, nodeID, hw, v)
+	_, err := s.db.Exec(`INSERT INTO node_devices(node_id,hw,enabled,enabled_set) VALUES(?,?,?,1)
+		ON CONFLICT(node_id,hw) DO UPDATE SET enabled=excluded.enabled,enabled_set=1`, nodeID, hw, v)
 	return err
 }
 

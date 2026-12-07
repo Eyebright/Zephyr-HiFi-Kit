@@ -11,30 +11,18 @@ import (
 	"time"
 )
 
-// 服务端本机的 ALSA 出口枚举。口径与终端 agent 一致：稳定 id 是 hw:card,device，
-// 可读名取声卡的长名字；再补上 aplay -L 里的声音服务出口（default/pulse/pipewire），
-// 因为这些出口后面接的是 PipeWire/Pulse，而不是某一块声卡，不能用 -D hw 打开。
+// 服务端本机的 ALSA 出口枚举：只列 aplay -l 报出来的真实声卡，稳定 id 是
+// hw:卡,设备，可读名取声卡的长名字。default/sysdefault 只是内核给某块声卡起的别名，
+// pulse/pipewire 接的是声音服务而不是某个输出口——把它们列进选择器等于同一块声卡出现
+// 两遍，还多给一个打不开的名字。没被选为偏好设备时照样按机器默认出声，
+// candidates 里那几条通路一条没删，只是不再作为可选设备上报。
 const (
 	pulseDeviceID      = "pulse"
 	pipewireDeviceID   = "pipewire"
-	pulseDeviceName    = "PulseAudio 声音服务"
-	pipewireDeviceName = "PipeWire 声音服务"
 	enumerateTimeout   = 3 * time.Second
 	procASoundCards    = "/proc/asound/cards"
 	devSound           = "/dev/snd"
 )
-
-// alsaExitOrder lists the aplay -L names this build knows how to open. Anything
-// else in that list is a plugin alias around a card that aplay -l already
-// reported, so listing it twice would only make the picker noisier.
-var alsaExitOrder = []string{defaultDeviceID, "sysdefault", pulseDeviceID, pipewireDeviceID}
-
-var alsaExitNames = map[string]string{
-	defaultDeviceID:  defaultDeviceName,
-	"sysdefault":     defaultDeviceName,
-	pulseDeviceID:    pulseDeviceName,
-	pipewireDeviceID: pipewireDeviceName,
-}
 
 // deviceProbe is the cheap hotplug signature: the card table procfs keeps for
 // the kernel, plus which player binaries are installed. No subprocess.
@@ -56,7 +44,6 @@ func deviceProbe() string {
 
 func devices() ([]Device, string) {
 	list, detail := enumerateALSA()
-	list = append(list, enumerateSoundServers()...)
 	if len(list) > 0 {
 		// A device to pick beats a complaint about the list that produced it; a
 		// session that cannot open one reports that where the user is looking.
@@ -97,43 +84,6 @@ func cardsReported() bool {
 	// The file always lists "card N" lines once a card is bound; the no-hardware
 	// case prints an empty table with a footer.
 	return strings.Contains(string(cards), "card ")
-}
-
-// enumerateSoundServers adds the exits that reach the running sound server
-// instead of a card: the ALSA names aplay -L advertises, then the server's own
-// client when alsa-utils is missing but the server tools are not.
-func enumerateSoundServers() []Device {
-	var list []Device
-	add := func(id string) {
-		name := alsaExitNames[id]
-		if name == "" {
-			name = id
-		}
-		for _, existing := range list {
-			if existing.Name == name {
-				return
-			}
-		}
-		list = append(list, Device{ID: id, Name: name})
-	}
-	if out, err := runPlayer("aplay", "-L"); err == nil {
-		names := parseAplayLNames(out)
-		for _, want := range alsaExitOrder {
-			for _, got := range names {
-				if got == want {
-					add(want)
-					break
-				}
-			}
-		}
-	}
-	if _, err := exec.LookPath(pwPlayBin); err == nil {
-		add(pipewireDeviceID)
-	}
-	if _, err := exec.LookPath(paplayBin); err == nil {
-		add(pulseDeviceID)
-	}
-	return list
 }
 
 func runPlayer(bin string, args ...string) (string, error) {

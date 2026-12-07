@@ -51,16 +51,3 @@ func bracketOrRaw(text string) string {
 	}
 	return strings.TrimSuffix(text, ",")
 }
-
-// parseAplayLNames returns the ALSA device names from `aplay -L`, where a name
-// starts at column 0 and its description is the indented line below it.
-func parseAplayLNames(out string) []string {
-	var names []string
-	for _, line := range strings.Split(out, "\n") {
-		if line == "" || strings.HasPrefix(line, " ") || strings.HasPrefix(line, "\t") {
-			continue
-		}
-		names = append(names, strings.TrimSpace(line))
-	}
-	return names
-}

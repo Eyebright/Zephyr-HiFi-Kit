@@ -164,4 +164,118 @@ func TestSyncDevicesActivatesOnlyHostOutputs(t *testing.T) {
 	}
 }
 
+// A host output can reach the registry through a label or volume write before
+// enumeration ever saw it, and nothing else revisits those rows. So the next sync
+// switches them on: that is how an install upgraded from before the machine had a
+// node row of its own stops offering no output at all.
+func TestSyncDevicesRepairsRowsCreatedOffEnumeration(t *testing.T) {
+	s := newSvc(t)
+	if _, err := s.EnsureLocalHost(LocalHostInfo{Arch: "amd64"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RenameDevice(LocalNodeID, "hw:0,0", "客厅 DAC"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetDeviceVolume(LocalNodeID, "hw:1,0", 40); err != nil {
+		t.Fatal(err)
+	}
+	before, err := s.Devices(LocalNodeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(before) != 2 {
+		t.Fatalf("side-path writes created no rows: %+v", before)
+	}
+	for _, d := range before {
+		if d.Enabled {
+			t.Fatalf("an output enumeration never reported is already active: %+v", d)
+		}
+	}
+	reported := map[string]string{"hw:0,0": "Built-in", "hw:1,0": "USB DAC"}
+	if err := s.SyncDevices(LocalNodeID, reported); err != nil {
+		t.Fatal(err)
+	}
+	after, err := s.Devices(LocalNodeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range after {
+		if !d.Enabled {
+			t.Fatalf("sync left a present host output switched off: %+v", d)
+		}
+		switch d.HW {
+		case "hw:0,0":
+			if d.Name != "客厅 DAC" || d.Volume != 100 {
+				t.Fatalf("adoption clobbered the operator's label: %+v", d)
+			}
+		case "hw:1,0":
+			if d.Volume != 40 {
+				t.Fatalf("adoption clobbered the stored volume: %+v", d)
+			}
+		}
+	}
+	// The repair covers rows nobody touched; a switch an operator moved stays put
+	// through every later rescan.
+	if err := s.SetDeviceEnabled(LocalNodeID, "hw:0,0", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SyncDevices(LocalNodeID, reported); err != nil {
+		t.Fatal(err)
+	}
+	final, err := s.Devices(LocalNodeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range final {
+		if d.Enabled != (d.HW == "hw:1,0") {
+			t.Fatalf("rescan overwrote the operator's choice: %+v", final)
+		}
+	}
+}
+
+// "default" is a real sink on a terminal — the agent's machine default — but on
+// the host it is only the alias the cards resolve to. The host's row keeps its
+// settings so an unset preference still works; it just stops being listed.
+func TestHostAliasRowIsListedOnlyOnTerminals(t *testing.T) {
+	s := newSvc(t)
+	term, _ := registeredNode(t, s, "192.168.1.62")
+	if _, err := s.EnsureLocalHost(LocalHostInfo{Arch: "amd64"}); err != nil {
+		t.Fatal(err)
+	}
+	reported := map[string]string{LocalDeviceHW: "默认输出", "hw:0,0": "Built-in"}
+	if err := s.SyncDevices(LocalNodeID, reported); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SyncDevices(term.NodeID, reported); err != nil {
+		t.Fatal(err)
+	}
+	hostRows, err := s.Devices(LocalNodeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hostRows) != 1 || hostRows[0].HW != "hw:0,0" {
+		t.Fatalf("host lists the alias as an output: %+v", hostRows)
+	}
+	var kept int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM node_devices WHERE node_id=? AND hw=?`, LocalNodeID, LocalDeviceHW).Scan(&kept); err != nil {
+		t.Fatal(err)
+	}
+	if kept != 1 {
+		t.Fatalf("the alias row vanished, so its volume and saved choice have nowhere to live")
+	}
+	termRows, err := s.Devices(term.NodeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var alias bool
+	for _, d := range termRows {
+		if d.HW == LocalDeviceHW {
+			alias = true
+		}
+	}
+	if !alias {
+		t.Fatalf("terminal lost its machine default: %+v", termRows)
+	}
+}
+
 func strPtr(s string) *string { return &s }
