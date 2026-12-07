@@ -855,6 +855,8 @@ I18n.register("app", {
   "m867": ["{name}（{count} 首）","{name}（{count} 首）","{name} ({count} tracks)"],
   "m868": ["播放 / 暂停","播放 / 暫停","Play / Pause"],
   "m869": ["播放队列","播放佇列","Playback queue"],
+  "queueDurationHours": ["{hours} 小时 {minutes} 分","{hours} 小時 {minutes} 分","{hours} hr {minutes} min"],
+  "queueDurationMinutes": ["{minutes} 分 {seconds} 秒","{minutes} 分 {seconds} 秒","{minutes} min {seconds} sec"],
   "m870": ["添加曲目","新增曲目","Add tracks"],
   "plyAddTracksTab": ["单曲","單曲","Tracks"],
   "plyAddPlaylistsTab": ["播放列表","播放清單","Playlists"],

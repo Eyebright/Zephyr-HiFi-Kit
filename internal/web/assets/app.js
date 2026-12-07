@@ -4925,14 +4925,23 @@ function setQueueHTML(host, html) {
   PLY.qHtml = html;
   host.innerHTML = html;
 }
+function playerQueueDuration(tracks) {
+  const seconds = Math.floor(tracks.reduce((total, track) => total + (Number.isFinite(track?.duration_ms) ? Math.max(0, track.duration_ms) : 0), 0) / 1000);
+  const hours = Math.floor(seconds / 3600), minutes = Math.floor(seconds / 60) % 60;
+  return hours ? appT("queueDurationHours", { hours: appN(hours), minutes: appN(minutes) })
+    : appT("queueDurationMinutes", { minutes: appN(minutes), seconds: appN(seconds % 60) });
+}
 function paintQueueViewport(host, deviceKey, state, connected, center, scrollOnly = false) {
   if (!host) return;
   const q = queueDragView(state) || {};
   const tracks = q.tracks || [];
   const cnt = $("#ply-qcnt");
+  // Set the heading before painting: its width can reflow the console height, and
+  // centering must measure the viewport it will actually be shown in. A scroll-only
+  // repaint keeps the text it already has.
+  if (cnt && !scrollOnly) cnt.textContent = `(${playerQueueDuration(tracks)})`;
   if (!tracks.length) {
     PLY.qRange = { from: 0, to: 0 }; PLY.qRowH = 0;
-    if (cnt) cnt.textContent = "(0)";
     setQueueHTML(host, playerQueueList(deviceKey, q, connected));
     if (typeof host.classList.toggle === "function") host.classList.toggle("fade", false);
     return;
@@ -4953,9 +4962,6 @@ function paintQueueViewport(host, deviceKey, state, connected, center, scrollOnl
     to = Math.min(len, anchor + view + 2 * Q_BUFFER);
   }
   PLY.qRange = { from, to };
-  // Update the counter before painting: its width can reflow the console height,
-  // and centering must measure the viewport it will actually be shown in.
-  if (cnt) cnt.textContent = (from > 0 || to < len) ? `(${appN(len)} · ${appN(from + 1)}–${appN(to)})` : `(${appN(len)})`;
   const keepTop = host.scrollTop || 0;
   setQueueHTML(host, playerQueueList(deviceKey, q, connected, from, to));
   const list = host.querySelector(".q-list");

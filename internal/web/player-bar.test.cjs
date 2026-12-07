@@ -1606,6 +1606,58 @@ test("a refused queue write rebounds the rows onto the stored order", async t =>
   assert.equal(dragPaint(h), "0,1,2", "polling shows the stored order again");
 });
 
+test("console queue heading shows total duration and updates on add remove and clear", async t => {
+  const h = harness(t); await h.live();
+  const key = deviceKey("a");
+  h.queues[key] = { tracks: [{ track_id: "song-a", duration_ms: 720000 }, { track_id: "song-b", duration_ms: 30000 }], position: 0 };
+  await h.run("openPlayer('a::hw:1')");
+  assert.equal(h.el("ply-qcnt").textContent, "(12 分 30 秒)");
+  h.queues[key].tracks.push({ track_id: "song-c", duration_ms: 10770000 });
+  await h.tick();
+  assert.equal(h.el("ply-qcnt").textContent, "(3 小时 12 分)");
+  h.queues[key].tracks.reverse();
+  await h.tick();
+  assert.equal(h.el("ply-qcnt").textContent, "(3 小时 12 分)");
+  h.override = (method, route, body) => {
+    if (method === "PUT" && route === "/nodes/a/queue") {
+      h.queues[key] = { tracks: body.track_ids.map(id => h.queues[key].tracks.find(t => t.track_id === id)), position: body.position };
+      return h.queues[key];
+    }
+  };
+  await h.run("queueRemove('a::hw:1',0)");
+  assert.equal(h.el("ply-qcnt").textContent, "(12 分 30 秒)");
+  await h.run("queueClear('a::hw:1')");
+  assert.equal(h.el("ply-qcnt").textContent, "(0 分 0 秒)");
+});
+
+test("queue duration counts duplicates, handles missing durations and localizes boundaries", async t => {
+  const h = harness(t);
+  for (const [durations, expected] of [
+    [[], "0 分 0 秒"], [[59999], "0 分 59 秒"], [[60000], "1 分 0 秒"],
+    [[3599999], "59 分 59 秒"], [[3600000], "1 小时 0 分"],
+    [[500, 500], "0 分 1 秒"], [[60000, 60000], "2 分 0 秒"], [[null, -1000, "bad"], "0 分 0 秒"]
+  ]) assert.equal(h.run(`playerQueueDuration(${JSON.stringify(durations)}.map(duration_ms=>({track_id:'same',duration_ms})))`), expected);
+  h.run("I18n.setPreference('en')");
+  assert.equal(h.run("playerQueueDuration([{duration_ms:11520000}])"), "3 hr 12 min");
+  assert.equal(h.run("playerQueueDuration([{duration_ms:750000}])"), "12 min 30 sec");
+  h.run("I18n.setPreference('zh-TW')");
+  assert.equal(h.run("playerQueueDuration([{duration_ms:11520000}])"), "3 小時 12 分");
+});
+
+test("scrolling a long queued list keeps the total duration heading", async t => {
+  const h = harness(t); await h.live();
+  h.queues[deviceKey("a")] = { tracks: Array.from({ length: 1000 }, (_, i) => ({ track_id: `song-${i}`, duration_ms: 60000 })), position: 0 };
+  await h.run("openPlayer('a::hw:1')");
+  const host = h.el("ply-qlist");
+  assert.equal(h.el("ply-qcnt").textContent, "(16 小时 40 分)");
+  const writes = host.htmlWrites;
+  h.run("PLY.qRowH = 40");
+  host.clientHeight = 400; host.scrollTop = 20000;
+  h.run("paintQueueViewport(document.getElementById('ply-qlist'),'a::hw:1',S.nodeQueue['a::hw:1'],true,false,true)");
+  assert.equal(host.htmlWrites, writes, "a scrolled repaint must not rebuild the rows");
+  assert.equal(h.el("ply-qcnt").textContent, "(16 小时 40 分)", "a scrolled repaint must not rewrite the heading");
+});
+
 test("add tracks toggle reflects panel expansion through repaints and language changes", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
   const btn = h.el("ply-add-toggle"), panel = h.el("ply-add");
@@ -1665,7 +1717,7 @@ test("console handoff lists available targets, confirms replacement and follows 
   assert.equal(h.count("/playback/handoff"), 1);
   assert.equal(h.run("PB.deviceKey"), "b::hw:1"); assert.equal(h.run("PLY.deviceKey"), "b::hw:1");
   assert.equal(h.el("ply-pp").dataset.id, "b::hw:1"); assert.equal(h.el("ply-title").innerHTML, "Moved A");
-  assert.equal(h.el("ply-qcnt").textContent, "(2)"); assert.equal(h.run("PLY.handoffOpen"), false);
+  assert.equal(h.el("ply-qcnt").textContent, "(0 min 0 sec)"); assert.equal(h.run("PLY.handoffOpen"), false);
   assert.deepEqual(h.json("S.nodeQueue['b::hw:1'].shuffle_order"), [1, 0]);
   assert.equal(h.queues["a::hw:1"].tracks.length, 2, "successful handoff must preserve the source queue");
   assert.equal(h.queues["a::hw:1"].mode, "shuffle");
