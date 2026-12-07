@@ -25,8 +25,9 @@ const (
 	drainTick = 20 * time.Millisecond
 	// 比时钟略微提前出料，避免服务端调度抖动让设备断粮。
 	leadTime = 40 * time.Millisecond
-	// 播放器打不开设备会立刻退出。等满这段时间再判失败，zatserver 的采样率回退阶梯
-	// 才有机会换一档重开；等太久则拖住 SETUP。
+	// 播放器打不开设备会立刻退出。这段时间之内死掉算「这一档出口打不开」，换下一档候选；
+	// 之后死算运行期故障，直接报错。只用来给死亡分类，不是 newSink 的等待——阻塞等它会把
+	// SETUP 拖住，换曲时多出半秒空白。
 	settleWait = 300 * time.Millisecond
 	// 在途窗口上限，与 Windows 实现的三缓冲同量级：写满即阻塞解码泵，防止整首曲子堆进内存。
 	bufferCeil = 256 * 1024
@@ -106,20 +107,27 @@ var deviceIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:/=,-]{0,127}$
 // play on an output nobody chose — while the sound-server ids use that server's
 // own client, which is the only way to reach it when ALSA has no plugin.
 func candidates(device string) ([]playerSpec, error) {
-	switch {
-	case device == "" || device == defaultDeviceID:
+	if device == "" || device == defaultDeviceID {
 		return defaultCandidates(), nil
+	}
+	// id 会变成命令行参数，所以任何写法都先过同一套字符集，hw: 前缀也不例外。
+	if !deviceIDPattern.MatchString(device) {
+		return nil, fmt.Errorf("%w（%s）", ErrUnknownDevice, device)
+	}
+	switch {
 	case strings.HasPrefix(device, "hw:"):
+		// 兜底那一档只能写成 plughw:C,D：plug 的参数位是卡号，所以 plug:hw:0,0 和
+		// plug:0,0 在真机上都是 Unknown PCM，只有 plughw:0,0 是 ALSA 认的「带转换的 hw」，
+		// 与终端 agent 的 alsaDeviceArgs 同一口径。
+		plug := "plughw:" + strings.TrimPrefix(device, "hw:")
 		return []playerSpec{aplaySpec(device, true), aplaySpec(device, false),
-			aplaySpec("plug"+device, true), aplaySpec("plug"+device, false)}, nil
+			aplaySpec(plug, true), aplaySpec(plug, false)}, nil
 	case device == pipewireDeviceID:
 		return []playerSpec{pwPlaySpec(), aplaySpec(device, true)}, nil
 	case device == pulseDeviceID:
 		return []playerSpec{paplaySpec(), aplaySpec(device, true)}, nil
-	case deviceIDPattern.MatchString(device):
-		return []playerSpec{aplaySpec(device, true), aplaySpec(device, false)}, nil
 	default:
-		return nil, fmt.Errorf("%w（%s）", ErrUnknownDevice, device)
+		return []playerSpec{aplaySpec(device, true), aplaySpec(device, false)}, nil
 	}
 }
 
@@ -152,24 +160,26 @@ type pipeSink struct {
 	lead     int64
 	cands    []playerSpec
 
-	mu     sync.Mutex
-	cond   *sync.Cond
-	idx    int
-	cmd    *exec.Cmd
-	pipeW  *os.File
-	reaped chan struct{}
-	stderr *tailBuffer
-	gen    uint64
+	mu        sync.Mutex
+	cond      *sync.Cond
+	idx       int
+	openFails int
+	cmd       *exec.Cmd
+	pipeW     *os.File
+	reaped    chan struct{}
+	stderr    *tailBuffer
+	gen       uint64
 
-	buf    []byte
-	handed int64
-	base   int64
-	clock  time.Time
-	volume int
-	paused bool
-	closed bool
-	err    error
-	done   chan struct{}
+	buf     []byte
+	handed  int64
+	base    int64
+	clock   time.Time
+	started time.Time
+	volume  int
+	paused  bool
+	closed  bool
+	err     error
+	done    chan struct{}
 }
 
 func newSink(device string, rate, channels, volume int) (Sink, error) {
@@ -239,19 +249,27 @@ func (s *pipeSink) startLocked() error {
 		go func() {
 			werr := cmd.Wait()
 			s.mu.Lock()
-			// 主动 Kill（暂停、跳转、停止）带回来的退出码不是故障，只有还在播的时候才算。
-			if werr != nil && !s.closed && !s.paused && gen == s.gen {
-				s.failLocked(fmt.Errorf("%s：%v%s", spec.bin, werr, tails.detail()))
+			if gen == s.gen {
+				// 进程已经没了，本代的句柄就地回收。不先摘掉 cmd 的话，下面 failLocked 里的
+				// killLocked 会来等这个 goroutine 稍后才 close 的 reaped：等自己 = 死锁，
+				// 播放器每自行退出一次就漏一个管道 fd 和一个 goroutine。
+				s.cmd, s.stderr = nil, nil
+				if s.pipeW == pw {
+					s.pipeW = nil
+					_ = pw.Close()
+				}
+				if s.reaped == reaped {
+					s.reaped = nil
+				}
+				if werr != nil {
+					s.failOrRetryLocked(fmt.Errorf("%s：%v%s", spec.bin, werr, tails.detail()))
+				}
 			}
 			s.mu.Unlock()
 			close(reaped)
-			s.mu.Lock()
-			if s.reaped == reaped {
-				s.reaped = nil
-			}
-			s.mu.Unlock()
 		}()
 		s.cmd, s.pipeW, s.stderr, s.reaped, s.gen = cmd, pw, tails, reaped, gen
+		s.started = time.Now()
 		s.idx = j
 		return nil
 	}
@@ -278,7 +296,16 @@ func (s *pipeSink) pacer() {
 
 // drainLocked 按真实时钟出料。调用方持锁。
 func (s *pipeSink) drainLocked() {
-	if s.paused || s.err != nil || len(s.buf) == 0 {
+	if s.paused || s.err != nil {
+		return
+	}
+	if len(s.buf) == 0 {
+		// 断料期间不记账：源卡住时若让时钟继续跑，数据回来那一刻就要把欠下的几秒
+		// 一次性灌进管道，写不进去便撞上 writeTimeout，整条会话以「写入本机音频失败」
+		// 收场。重起时钟，最多缺一个 tick。
+		if !s.clock.IsZero() {
+			s.clock, s.base = time.Now(), s.handed
+		}
 		return
 	}
 	if s.cmd == nil {
@@ -313,13 +340,16 @@ func (s *pipeSink) drainLocked() {
 		return
 	}
 	if werr != nil {
-		if !s.paused && s.err == nil {
-			s.failLocked(fmt.Errorf("写入本机音频失败：%w", werr))
-		}
+		s.failOrRetryLocked(fmt.Errorf("写入本机音频失败：%w", werr))
 		return
 	}
 	s.buf = append(s.buf[:0], s.buf[n:]...)
 	s.handed += int64(n / s.align)
+	// 活过 open 窗口才算这一档真的通了：打不开出口的播放器也会先把标准输入收满 64 KB
+	// 再退出，用「写进去了」当信号会把阶梯计数一次次清零，阶梯永远走不完。
+	if time.Since(s.started) >= settleWait {
+		s.openFails = 0
+	}
 	s.cond.Broadcast()
 }
 
@@ -331,16 +361,37 @@ func (s *pipeSink) failLocked(err error) {
 	s.cond.Broadcast()
 }
 
-// killLocked 停掉当前播放器并等它确实退出。进程一死，管道和设备缓冲里没播出去的数据
-// 一起丢掉——这与终端 agent 的 ALSA 后端一致：暂停是 drop 而不是排队等待。
-func (s *pipeSink) killLocked() {
-	if s.cmd == nil {
+// failOrRetryLocked 给一次播放器死亡分类，调用方持锁：刚起来就死（settleWait 之内）说明
+// 这一档出口打不开——多半是终端中心选的这台设备不吃这个格式——换下一档候选继续，阶梯走完
+// 才把原因交给会话。分类放在这里而不是让 newSink 等一场必然的失败，SETUP 才不会多拖半秒，
+// 换曲时不会凭空多出一段空白。主动 Kill（暂停、跳转、停止）带回来的退出码不算故障。
+func (s *pipeSink) failOrRetryLocked(err error) {
+	if s.err != nil || s.closed || s.paused {
 		return
 	}
+	if time.Since(s.started) >= settleWait || s.openFails >= len(s.cands)-1 {
+		s.failLocked(err)
+		return
+	}
+	s.openFails++
+	s.gen++ // 这一档作废，它自己的收割协程不能再计入一次死亡
+	s.killLocked()
+	s.cond.Broadcast()
+}
+
+// killLocked 停掉当前播放器并等它确实退出。进程一死，管道和设备缓冲里没播出去的数据
+// 一起丢掉——这与终端 agent 的 ALSA 后端一致：暂停是 drop 而不是排队等待。
+// 播放器自己退出的时候 cmd 已经被收割协程摘掉，管道仍要在这里关掉，否则每次重启漏一个 fd。
+func (s *pipeSink) killLocked() {
 	pipe, reaped := s.pipeW, s.reaped
-	proc := s.cmd.Process
+	var proc *os.Process
+	if s.cmd != nil {
+		proc = s.cmd.Process
+	}
 	s.cmd, s.pipeW, s.stderr = nil, nil, nil
-	_ = proc.Kill()
+	if proc != nil {
+		_ = proc.Kill()
+	}
 	if reaped != nil {
 		s.mu.Unlock()
 		<-reaped
@@ -463,6 +514,7 @@ func (s *pipeSink) Reset() {
 	s.gen++
 	s.buf = s.buf[:0]
 	s.handed, s.base = 0, 0
+	s.openFails = 0
 	s.clock = time.Time{}
 	s.paused = false
 	s.err = nil

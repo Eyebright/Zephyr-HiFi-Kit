@@ -3,10 +3,12 @@
 package localaudio
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -65,19 +67,56 @@ func TestAvailableAndOpenNeedAPlayer(t *testing.T) {
 	}
 }
 
-func TestNewSinkSurfacesPlayerOpenFailure(t *testing.T) {
-	useFakePlayer(t, `echo "aplay: main: audio open error: Permission denied" >&2; exit 1`)
-	if !available() {
-		t.Fatal("the fake player is on PATH")
+// TestSinkWalksCandidatesWhenThePlayerDiesOnOpen 覆盖「终端中心选中的出口打不开」：
+// 播放器一起来就退出。SETUP 不能为一次必然的失败先卡住半秒（换曲就成了一段空白），
+// 但候选阶梯必须一档档走完，最后把播放器自己那句 ALSA 原因交给会话——悄悄停在打不开
+// 的那一档，或者无限重起，都是回归。
+func TestSinkWalksCandidatesWhenThePlayerDiesOnOpen(t *testing.T) {
+	dir := useFakePlayer(t, `echo x >> "$ZEPHYR_FAKE_LOG"; echo "aplay: main: audio open error: Permission denied" >&2; exit 1`)
+	logPath := filepath.Join(dir, "tries")
+	t.Setenv("ZEPHYR_FAKE_LOG", logPath)
+	// 只留 aplay 那两档，尝试次数才好数：真机上装没装 pw-play/paplay 与本用例无关。
+	pw, pa := pwPlayBin, paplayBin
+	pwPlayBin, paplayBin = filepath.Join(dir, "no-pw-play"), filepath.Join(dir, "no-paplay")
+	t.Cleanup(func() { pwPlayBin, paplayBin = pw, pa })
+	want := len(resolvedPlayers(defaultCandidates()))
+	if want < 2 {
+		t.Fatalf("the ladder has %d rungs, nothing to walk", want)
 	}
 	s, err := newSink("", 44100, 2, 100)
-	if err == nil {
-		s.Close()
-		t.Fatal("a player that dies on open must fail SETUP, otherwise the rate fallback never runs")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(err.Error(), "Permission denied") {
-		t.Fatalf("the player's own reason must reach the log: %v", err)
+	defer s.Close()
+	if err := s.Write(make([]byte, 4096)); err != nil {
+		t.Fatal(err)
 	}
+	var werr error
+	if !waitFor(t, 8*time.Second, "every candidate refused and the reason surfaced", func() bool {
+		werr = s.Write(make([]byte, 4096))
+		return werr != nil && strings.Contains(werr.Error(), "Permission denied")
+	}) {
+		t.Fatalf("%d candidates, %d players started, session error %v", want, attempts(t, logPath), werr)
+	}
+	if got := attempts(t, logPath); got < want {
+		t.Fatalf("the ladder stopped early: %d players started for %d candidates", got, want)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if got := attempts(t, logPath); got > want {
+		t.Fatalf("the ladder never stops: %d players started for %d candidates", got, want)
+	}
+}
+
+func attempts(t *testing.T, path string) int {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return 0
+		}
+		t.Fatal(err)
+	}
+	return bytes.Count(b, []byte("\n"))
 }
 
 func TestSinkRejectsRatesThePlayerCannotTake(t *testing.T) {
@@ -93,7 +132,7 @@ func TestSinkRejectsRatesThePlayerCannotTake(t *testing.T) {
 }
 
 func TestSinkFeedsThePlayerWithGainApplied(t *testing.T) {
-	dir := useFakePlayer(t, `cat >> "$ZEPHYR_FAKE_OUT"`)
+	dir := useFakePlayer(t, `exec cat >> "$ZEPHYR_FAKE_OUT"`)
 	out := filepath.Join(dir, "out")
 	t.Setenv("ZEPHYR_FAKE_OUT", out)
 
@@ -159,7 +198,7 @@ func TestSinkFeedsThePlayerWithGainApplied(t *testing.T) {
 }
 
 func TestSinkResetDropsWhatWasNotPlayed(t *testing.T) {
-	dir := useFakePlayer(t, `cat >> "$ZEPHYR_FAKE_OUT"`)
+	dir := useFakePlayer(t, `exec cat >> "$ZEPHYR_FAKE_OUT"`)
 	out := filepath.Join(dir, "out")
 	t.Setenv("ZEPHYR_FAKE_OUT", out)
 
@@ -188,6 +227,45 @@ func TestSinkResetDropsWhatWasNotPlayed(t *testing.T) {
 	}
 	if !waitFor(t, 5*time.Second, "post-seek audio to reach the player", func() bool { return written(t, out) > quiet }) {
 		t.Fatal("nothing was played after Reset")
+	}
+}
+
+func TestSinkDoesNotBankFeedCreditWhileStarved(t *testing.T) {
+	// 源断料两秒（网络挂载卡住、解码慢）之后数据回来：欠下的时间不能变成一次灌进
+	// 管道的爆发，爆发写不完就是「写入本机音频失败」，整条会话跟着没。
+	dir := useFakePlayer(t, `exec cat >> "$ZEPHYR_FAKE_OUT"`)
+	out := filepath.Join(dir, "out")
+	t.Setenv("ZEPHYR_FAKE_OUT", out)
+
+	const rate = 8000
+	s, err := newSink("", rate, 1, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.Write(make([]byte, rate)); err != nil { // 半秒，让时钟起算
+		t.Fatal(err)
+	}
+	if !waitFor(t, 5*time.Second, "the first half second to reach the player", func() bool {
+		return written(t, out) >= rate
+	}) {
+		t.Fatal("nothing reached the player")
+	}
+	time.Sleep(2 * time.Second)
+	fed := written(t, out)
+	if err := s.Write(make([]byte, rate*2)); err != nil { // 一秒的新数据
+		t.Fatalf("audio arriving after a stall must keep playing, not fail the session: %v", err)
+	}
+	time.Sleep(150 * time.Millisecond)
+	if got := written(t, out); got > fed+rate {
+		t.Fatalf("%d bytes landed at once after a stall; the feed stays paced", got-fed)
+	}
+	pos, err := s.Position()
+	if err != nil {
+		t.Fatalf("a starved sink reported %v", err)
+	}
+	if pos > uint64(fed/2)+rate/2 {
+		t.Fatalf("position counted the stalled seconds as played: %d frames", pos)
 	}
 }
 
@@ -243,6 +321,35 @@ func TestCandidatesMapsDeviceToPlayer(t *testing.T) {
 	if _, err := candidates(pipewireDeviceID); err != nil {
 		t.Fatal(err)
 	}
+	names := deviceArgs(t, mustSpecs(t, "hw:1,0"))
+	if want := []string{"hw:1,0", "hw:1,0", "plughw:1,0", "plughw:1,0"}; !reflect.DeepEqual(names, want) {
+		t.Fatalf("hw:1,0 ladder opens %v, want %v", names, want)
+	}
+}
+
+func mustSpecs(t *testing.T, device string) []playerSpec {
+	t.Helper()
+	specs, err := candidates(device)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return specs
+}
+
+// deviceArgs 取每一档候选真正交给 aplay 的 -D 名字： ALSA 的插件名有固定写法，
+// plug:hw:1,0 与 plug:1,0 在真机上都是「Unknown PCM」，只有 plughw:1,0 打得开。
+func deviceArgs(t *testing.T, specs []playerSpec) []string {
+	t.Helper()
+	var names []string
+	for _, spec := range specs {
+		args := spec.args(44100, 2)
+		for i, arg := range args {
+			if arg == "-D" && i+1 < len(args) {
+				names = append(names, args[i+1])
+			}
+		}
+	}
+	return names
 }
 
 func TestCandidatesRejectsUnknownDeviceNames(t *testing.T) {
