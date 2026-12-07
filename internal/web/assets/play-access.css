@@ -33,7 +33,7 @@ body.play-tier .topbar .bell { display: none; }
    table card is not a sibling of it and nothing separates the two: without this the
    list ends and the section title starts on the next line, welded together. 16px is
    the gap every other block on this page keeps. */
-#terminal-center > .card + #remote-auth-host > .card { margin-top: 16px; }
+#terminal-center .card + #remote-auth-host > .card { margin-top: 16px; }
 .play-auth-title { margin: 16px 0 7px; font-size: 12.5px; font-weight: 600; color: var(--muted); }
 .play-auth-list { display: flex; flex-direction: column; gap: 8px; }
 .play-auth-row {
