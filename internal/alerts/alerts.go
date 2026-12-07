@@ -14,7 +14,9 @@ import (
 	"hifihub/server/internal/catalog"
 	"hifihub/server/internal/commands"
 	"hifihub/server/internal/domain"
+	"hifihub/server/internal/library"
 	"hifihub/server/internal/license"
+	"hifihub/server/internal/metrics"
 	"hifihub/server/internal/node"
 	"hifihub/server/internal/store"
 	"hifihub/server/internal/update"
@@ -22,13 +24,16 @@ import (
 
 // Alert kinds produced by Scan.
 const (
-	KindRebootRequired   = "reboot_required"
-	KindLicenseExpired   = "license_expired"
-	KindLicenseExpiring  = "license_expiring"
-	KindSeatsFull        = "seats_full"
-	KindUpdateAvailable  = "update_available"
-	KindUpdateApplied    = "update_applied"
-	KindUpdateFailed     = "update_failed"
+	KindRebootRequired    = "reboot_required"
+	KindLicenseExpired    = "license_expired"
+	KindLicenseExpiring   = "license_expiring"
+	KindSeatsFull         = "seats_full"
+	KindUpdateAvailable   = "update_available"
+	KindUpdateApplied     = "update_applied"
+	KindUpdateFailed      = "update_failed"
+	KindMountAnomaly      = "mount_anomaly"
+	KindDiskSpace         = "disk_space"
+	KindFleetUpdateFailed = "fleet_update_failed"
 )
 
 // AckSilenceSeconds is the quiet window that an acknowledgement opens for its
@@ -42,22 +47,28 @@ const AckSilenceSeconds = 24 * 60 * 60
 
 // Service reads/writes the alerts table and scans alert rules.
 type Service struct {
-	db    *sql.DB
-	nodes *node.Service
-	lic   *license.Service
-	cmds  *commands.Service
-	upd   *update.Service
+	db      *sql.DB
+	nodes   *node.Service
+	lic     *license.Service
+	cmds    *commands.Service
+	upd     *update.Service
+	lib     *library.Service
+	dataDir string
 }
 
 // New creates an alerts service.
-func New(s *store.Store, n *node.Service, l *license.Service, c *commands.Service) *Service {
-	return &Service{db: s.DB, nodes: n, lic: l, cmds: c}
+func New(s *store.Store, n *node.Service, l *license.Service, c *commands.Service, dataDir string) *Service {
+	return &Service{db: s.DB, nodes: n, lic: l, cmds: c, dataDir: dataDir}
 }
 
-// SetUpdateService wires the update service for lifecycle alerts. Called after
-// the update service is created to avoid circular initialization order.
+// SetUpdateService wires the update service for lifecycle alerts.
 func (s *Service) SetUpdateService(u *update.Service) {
 	s.upd = u
+}
+
+// SetLibraryService wires the library service for mount health alerts.
+func (s *Service) SetLibraryService(l *library.Service) {
+	s.lib = l
 }
 
 const alertCols = `id,first_at,CASE WHEN COALESCE(kind,'')='' THEN rule ELSE kind END,
@@ -279,6 +290,97 @@ func (s *Service) Scan() (int, error) {
 			}
 		}
 	}
+	// Mount health alerts.
+	if s.lib != nil {
+		mounts, err := s.lib.ListMounts()
+		if err != nil {
+			return count, err
+		}
+		for _, m := range mounts {
+			if m.Status == "error" {
+				msg := fmt.Sprintf("音乐源 %s 异常", m.Share)
+				if m.Detail != "" {
+					msg += "：" + m.Detail
+				}
+				raised, err := s.upsertOpen(KindMountAnomaly, m.ID, domain.SeverityWarning, msg, now)
+				if err != nil {
+					return count, err
+				}
+				if raised {
+					count++
+				}
+			} else {
+				// Auto-resolve when mount recovers.
+				if err := s.resolveByKind(KindMountAnomaly, m.ID); err != nil {
+					return count, err
+				}
+			}
+		}
+	}
+	// Disk pressure alerts.
+	targets := []metrics.DiskTarget{{Path: s.dataDir, Kind: "data"}}
+	if s.lib != nil {
+		mounts, err := s.lib.ListMounts()
+		if err != nil {
+			return count, err
+		}
+		for _, m := range mounts {
+			if m.Target != "" {
+				targets = append(targets, metrics.DiskTarget{Path: m.Target, Kind: "music"})
+			}
+		}
+	}
+	disks := metrics.Disks(targets)
+	for _, d := range disks {
+		if d.Percent >= 97 {
+			msg := fmt.Sprintf("磁盘 %s 使用率 %d%%，严重不足", d.Path, d.Percent)
+			raised, err := s.upsertOpen(KindDiskSpace, d.Path, domain.SeverityCritical, msg, now)
+			if err != nil {
+				return count, err
+			}
+			if raised {
+				count++
+			}
+		} else if d.Percent >= 90 {
+			msg := fmt.Sprintf("磁盘 %s 使用率 %d%%，空间不足", d.Path, d.Percent)
+			raised, err := s.upsertOpen(KindDiskSpace, d.Path, domain.SeverityWarning, msg, now)
+			if err != nil {
+				return count, err
+			}
+			if raised {
+				count++
+			}
+		} else {
+			// Auto-resolve when disk usage drops below threshold.
+			if err := s.resolveByKind(KindDiskSpace, d.Path); err != nil {
+				return count, err
+			}
+		}
+	}
+	// Fleet update failure alert.
+	if s.upd != nil {
+		fleetReport := s.upd.FleetStatus()
+		for _, ns := range fleetReport.Nodes {
+			if ns.State == "suspended" {
+				msg := fmt.Sprintf("终端 %s 升级失败，已暂停", ns.NodeID)
+				if ns.Detail != "" {
+					msg += "：" + ns.Detail
+				}
+				raised, err := s.upsertOpen(KindFleetUpdateFailed, ns.NodeID, domain.SeverityWarning, msg, now)
+				if err != nil {
+					return count, err
+				}
+				if raised {
+					count++
+				}
+			} else {
+				// Auto-resolve when fleet update recovers.
+				if err := s.resolveByKind(KindFleetUpdateFailed, ns.NodeID); err != nil {
+					return count, err
+				}
+			}
+		}
+	}
 	return count, nil
 }
 
@@ -330,4 +432,28 @@ func (s *Service) resolveByKind(kind, nodeID string) error {
 	_, err := s.db.Exec(`UPDATE alerts SET status=?,resolved_at=? WHERE kind=? AND COALESCE(node_id,'')=? AND status=?`,
 		domain.AlertResolved, time.Now().Unix(), kind, nodeID, domain.AlertOpen)
 	return err
+}
+
+// Cleanup removes resolved or acknowledged alerts older than the given cutoff,
+// plus audit log rows older than the cutoff. Returns the number of rows deleted.
+func (s *Service) Cleanup(cutoff int64) (int64, error) {
+	var total int64
+	// Delete resolved/acked alerts older than cutoff.
+	res, err := s.db.Exec(`DELETE FROM alerts WHERE (status=? OR status=?) AND COALESCE(resolved_at,ack_at,0)<?`,
+		domain.AlertResolved, domain.AlertAck, cutoff)
+	if err != nil {
+		return 0, err
+	}
+	if n, _ := res.RowsAffected(); n > 0 {
+		total += n
+	}
+	// Delete audit rows older than cutoff.
+	res, err = s.db.Exec(`DELETE FROM audit WHERE at<?`, cutoff)
+	if err != nil {
+		return total, err
+	}
+	if n, _ := res.RowsAffected(); n > 0 {
+		total += n
+	}
+	return total, nil
 }

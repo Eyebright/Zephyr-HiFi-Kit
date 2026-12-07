@@ -125,7 +125,7 @@ func main() {
 		logger.Warn("seed app origins", "err", err)
 	}
 	aud := audit.New(st)
-	alts := alerts.New(st, nodes, lic, cmds)
+	alts := alerts.New(st, nodes, lic, cmds, cfg.DataDir)
 	tasks := task.New(st, nodes, boms, cat, cfg.PlayGateEnabled, cfg.IdleWaitTimeout)
 	rolls := rollouts.New(st, nodes, tasks, boms)
 	met := metrics.New(cfg.DBPath)
@@ -151,6 +151,7 @@ func main() {
 	}
 	mntMgr := mount.NewBackend(mount.ExecRunner{}, cfg.MountCredDir)
 	lib := library.New(st, mntMgr, cfg.MountDir, cfg.CoversDir)
+	alts.SetLibraryService(lib)
 	// Remote (WebDAV) sources need two directories the local and SMB paths never use:
 	// the key ring that seals their share credentials at rest, and a scratch root for the
 	// few tags that cannot be read from an HTTP range. Set them before anything can scan,
@@ -454,6 +455,8 @@ func updateLoop(ctx context.Context, upd *update.Service, interval time.Duration
 func backgroundLoop(ctx context.Context, nodes *node.Service, tasks *task.Service, alts *alerts.Service) {
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
+	cleanupTicker := time.NewTicker(6 * time.Hour)
+	defer cleanupTicker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
@@ -475,6 +478,14 @@ func backgroundLoop(ctx context.Context, nodes *node.Service, tasks *task.Servic
 						slog.Warn("recheck waiting job", "job", j.ID, "err", err)
 					}
 				}
+			}
+		case <-cleanupTicker.C:
+			// Delete resolved/acknowledged alerts and audit rows older than 30 days.
+			cutoff := time.Now().AddDate(0, 0, -30).Unix()
+			if n, err := alts.Cleanup(cutoff); err != nil {
+				slog.Warn("alert cleanup", "err", err)
+			} else if n > 0 {
+				slog.Info("cleaned up old alerts and audit rows", "count", n)
 			}
 		}
 	}

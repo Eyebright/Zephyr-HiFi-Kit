@@ -81,7 +81,7 @@ func setupFullAPI(t *testing.T, sigMode string) (base, root, dir string, api *AP
 	cmds := commands.New(st)
 	aptSrc := aptsrc.New(st)
 	aud := audit.New(st)
-	alts := alerts.New(st, nodes, lic, cmds)
+	alts := alerts.New(st, nodes, lic, cmds, dir)
 	tasks := task.New(st, nodes, boms, cat, cfg.PlayGateEnabled, cfg.IdleWaitTimeout)
 	rolls := rollouts.New(st, nodes, tasks, boms)
 	met := metrics.New(cfg.DBPath)
