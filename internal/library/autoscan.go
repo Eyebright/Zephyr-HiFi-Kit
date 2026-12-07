@@ -394,50 +394,59 @@ func (a *autoScanner) pass(ctx context.Context) bool {
 		if ctx.Err() != nil {
 			return retry
 		}
-		if m.Status != StatusMounted {
-			delete(a.retrySoon, m.ID)
-			continue
-		}
-		// The source's own switch is read before the due test, and its own interval
-		// replaces the startup default for the age comparison. The order matters: a
-		// source the operator turned off never gets scanned, so its last_scan keeps
-		// ageing, and testing due-ness first would find it overdue forever.
-		enabled, interval := autoScanFor(m, a.opts)
-		if !enabled {
-			delete(a.retrySoon, m.ID)
-			continue
-		}
-		// A source that has never been scanned, or whose last scan is older than its
-		// own interval, is due. One that just failed keeps last_scan at the last
-		// success, so it stays due and is retried on the next pass.
-		minAge := int64(interval / time.Second)
-		due := m.LastScan <= 0 || minAge <= 0 || time.Now().Unix()-m.LastScan >= minAge
-		if !due && !a.retrySoon[m.ID] {
-			continue
-		}
-		if !a.s.MarkScanStarted(m.ID) {
-			slog.Info("定时增量扫描跳过：已有扫描进行中", "mount", m.ID)
-			return retry
-		}
-		res, err := a.s.ScanChanges(ctx, m.ID, false)
-		if err != nil {
-			slog.Warn("定时增量扫描失败", "mount", m.ID, "err", err)
-		} else {
-			slog.Info("定时增量扫描完成", "mount", m.ID, "count", res.Count,
-				"added", res.Added, "updated", res.Updated, "unchanged", res.Unchanged,
-				"removed", res.Removed, "deferred", res.Deferred)
-		}
-		if res.Deferred > 0 {
-			a.retrySoon[m.ID] = true
-			retry = true
-		} else {
-			delete(a.retrySoon, m.ID)
-		}
-		if ctx.Err() != nil {
+		retrySource, busy := a.scanSource(ctx, m)
+		retry = retry || retrySource
+		if busy {
 			return retry
 		}
 	}
 	return retry
+}
+
+func (a *autoScanner) scanSource(ctx context.Context, m Mount) (retry, busy bool) {
+	if !a.s.metadataMu.TryLock() {
+		return false, true
+	}
+	defer a.s.metadataMu.Unlock()
+	// Recheck under the same lock as settings saves so a stale pass cannot start a walk.
+	current, err := a.s.GetMount(m.ID)
+	if err != nil {
+		slog.Warn("定时增量扫描：读取音乐源失败", "mount", m.ID, "err", err)
+		return false, false
+	}
+	m = current
+	if m.Status != StatusMounted {
+		delete(a.retrySoon, m.ID)
+		return false, false
+	}
+	enabled, interval := autoScanFor(m, a.opts)
+	if !enabled {
+		delete(a.retrySoon, m.ID)
+		return false, false
+	}
+	minAge := int64(interval / time.Second)
+	due := m.LastScan <= 0 || minAge <= 0 || time.Now().Unix()-m.LastScan >= minAge
+	if !due && !a.retrySoon[m.ID] {
+		return false, false
+	}
+	if !a.s.MarkScanStarted(m.ID) {
+		slog.Info("定时增量扫描跳过：已有扫描进行中", "mount", m.ID)
+		return false, true
+	}
+	res, err := a.s.scanChangesLocked(ctx, m.ID, false)
+	if err != nil {
+		slog.Warn("定时增量扫描失败", "mount", m.ID, "err", err)
+	} else {
+		slog.Info("定时增量扫描完成", "mount", m.ID, "count", res.Count,
+			"added", res.Added, "updated", res.Updated, "unchanged", res.Unchanged,
+			"removed", res.Removed, "deferred", res.Deferred)
+	}
+	if res.Deferred > 0 {
+		a.retrySoon[m.ID] = true
+		return true, false
+	}
+	delete(a.retrySoon, m.ID)
+	return false, false
 }
 
 // setAutoScanAbort publishes the cancel function of the pass that is walking now,

@@ -306,6 +306,58 @@ func TestAutoScanLegacyGlobalRowIsCompatibilityOnly(t *testing.T) {
 	}
 }
 
+func TestAutoScanRechecksSavedSettingsBeforeWalking(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		req  AddMountRequest
+	}{
+		{"longer interval", AddMountRequest{Kind: "local", ScanIntervalMin: autoScanInt(60)}},
+		{"disabled", AddMountRequest{Kind: "local", AutoScan: autoScanInt(AutoScanOff)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _ := newService(t, &fakeRunner{}, t.TempDir())
+			dir := t.TempDir()
+			m := addMountedLocalSource(t, s, dir)
+			buildWAV(t, filepath.Join(dir, "first.wav"))
+			if _, err := s.ScanChanges(context.Background(), m.ID, false); err != nil {
+				t.Fatal(err)
+			}
+			stale, err := s.GetMount(m.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.UpdateMount(m.ID, tc.req); err != nil {
+				t.Fatal(err)
+			}
+			buildWAV(t, filepath.Join(dir, "second.wav"))
+			a := &autoScanner{s: s, opts: AutoScanOptions{Enabled: true, Interval: time.Millisecond}, retrySoon: map[string]bool{}}
+			if retry, busy := a.scanSource(context.Background(), stale); retry || busy {
+				t.Fatalf("skipped source: retry=%v busy=%v", retry, busy)
+			}
+			if _, ok := sourceTracksByPath(t, s, m.ID)["second.wav"]; ok {
+				t.Fatal("a stale source snapshot overrode saved scan settings")
+			}
+			if s.ScanProgress().Running {
+				t.Fatal("skipped source claimed the scan slot")
+			}
+		})
+	}
+}
+
+func TestAutoScanDoesNotQueueBehindMetadataChanges(t *testing.T) {
+	s, _ := newService(t, &fakeRunner{}, t.TempDir())
+	m := addMountedLocalSource(t, s, t.TempDir())
+	a := &autoScanner{s: s, opts: AutoScanOptions{Enabled: true, Interval: time.Millisecond}, retrySoon: map[string]bool{}}
+	s.metadataMu.Lock()
+	defer s.metadataMu.Unlock()
+	if retry, busy := a.scanSource(context.Background(), m); retry || !busy {
+		t.Fatalf("locked metadata: retry=%v busy=%v", retry, busy)
+	}
+	if s.ScanProgress().Running {
+		t.Fatal("busy source claimed the scan slot")
+	}
+}
+
 // TestAutoScanSourceIntervalTakesEffectWithoutRestart checks that editing one source's own
 // interval re-times the running loop instead of leaving it on the interval it started with.
 func TestAutoScanSourceIntervalTakesEffectWithoutRestart(t *testing.T) {

@@ -671,6 +671,12 @@ func (s *Service) Scan(ctx context.Context, id string) (int, error) {
 
 // ScanChanges runs a scan and finalizes the live progress counters.
 func (s *Service) ScanChanges(ctx context.Context, id string, full bool) (ScanResult, error) {
+	s.metadataMu.Lock()
+	defer s.metadataMu.Unlock()
+	return s.scanChangesLocked(ctx, id, full)
+}
+
+func (s *Service) scanChangesLocked(ctx context.Context, id string, full bool) (ScanResult, error) {
 	res, err := s.scanChanges(ctx, id, full)
 	if err != nil {
 		// The persisted walk cursor exists to resume a scan the process could not
@@ -724,8 +730,6 @@ func (s *Service) upsertTrack(ctx context.Context, tx *sql.Tx, t Track) error {
 }
 
 func (s *Service) scanChanges(ctx context.Context, id string, full bool) (ScanResult, error) {
-	s.metadataMu.Lock()
-	defer s.metadataMu.Unlock()
 	result := ScanResult{}
 	if err := ctx.Err(); err != nil {
 		return ScanResult{}, err
