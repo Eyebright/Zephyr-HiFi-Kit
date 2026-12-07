@@ -5,10 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -29,6 +32,9 @@ type Store interface {
 	// Presence records where an approved renderer answered from just now, so a device that
 	// rebooted and changed address is reachable again on the next pass.
 	Presence(udn, address string, caps Capabilities)
+	// Remembered returns the addresses the approved renderers were last seen at. They are what
+	// a direct probe is sent to when a device stays quiet during the multicast round.
+	Remembered() []string
 }
 
 // Service is the candidate list plus the search loop that keeps it honest.
@@ -40,6 +46,9 @@ type Service struct {
 	now        func() time.Time
 
 	search func(context.Context) ([]advertisement, error)
+	// searchHosts is the direct probe of the addresses a device was last seen at, separate
+	// from search so a pass that found everything on multicast sends nothing else.
+	searchHosts func(context.Context, []string) ([]advertisement, error)
 
 	// searchMu serialises on-demand searches against the scheduled one.
 	searchMu sync.Mutex
@@ -80,6 +89,7 @@ func New(interval time.Duration, ignorePath string, store Store) (*Service, erro
 		ignored:    map[string]int64{},
 		caps:       map[string]capsEntry{},
 	}
+	s.searchHosts = SearchHosts
 	if ignorePath == "" {
 		return s, nil
 	}
@@ -156,21 +166,79 @@ func (s *Service) pass(ctx context.Context) {
 		} else {
 			slog.Debug("dlna discovery unavailable", "err", err)
 		}
-		s.prune()
-		return
 	}
+	answered := map[string]bool{}
 	for _, ad := range ads {
 		if ctx.Err() != nil {
 			return
 		}
-		r, err := lookupRenderer(ctx, s.client, ad.Location)
-		if err != nil {
-			slog.Debug("dlna description", "err", err)
-			continue
+		answered[ad.From] = true
+		if host := locationHost(ad.Location); host != "" {
+			answered[host] = true
 		}
-		s.observe(ctx, r)
+		s.file(ctx, ad)
+	}
+	// Approved devices that the broadcast did not bring back get asked directly, once, in the
+	// same window. A device behind a segment that does not forward multicast is otherwise
+	// forever "offline" in the console despite being exactly where the operator put it.
+	if hosts := s.unanswered(answered); len(hosts) > 0 && s.searchHosts != nil {
+		direct, err := s.searchHosts(ctx, hosts)
+		if err != nil {
+			slog.Debug("dlna direct probe", "err", err)
+		}
+		for _, ad := range direct {
+			if ctx.Err() != nil {
+				break
+			}
+			s.file(ctx, ad)
+		}
 	}
 	s.prune()
+}
+
+// unanswered returns the remembered addresses that no reply named this pass.
+func (s *Service) unanswered(answered map[string]bool) []string {
+	if s.store == nil {
+		return nil
+	}
+	var out []string
+	for _, h := range s.store.Remembered() {
+		h = hostOnly(strings.TrimSpace(h))
+		if h != "" && !answered[h] {
+			out = append(out, h)
+		}
+	}
+	return out
+}
+
+// hostOnly drops the port a remembered address carries, so it lines up with the bare source
+// address of an answer. Comparing "192.168.0.60:49152" against "192.168.0.60" would otherwise
+// probe a device that just announced itself, on every pass, forever.
+func hostOnly(v string) string {
+	if h, _, err := net.SplitHostPort(v); err == nil {
+		return h
+	}
+	return v
+}
+
+// file fetches one advertisement's description and files the renderer it describes.
+func (s *Service) file(ctx context.Context, ad advertisement) {
+	r, err := lookupRenderer(ctx, s.client, ad.Location)
+	if err != nil {
+		slog.Debug("dlna description", "err", err)
+		return
+	}
+	s.observe(ctx, r)
+}
+
+// locationHost is the host part of a device description URL, which is the address a direct
+// probe has to match against to know a device already answered.
+func locationHost(location string) string {
+	u, err := url.Parse(location)
+	if err != nil {
+		return ""
+	}
+	return u.Hostname()
 }
 
 // observe files one renderer: an approved device gets its presence refreshed, a dismissed

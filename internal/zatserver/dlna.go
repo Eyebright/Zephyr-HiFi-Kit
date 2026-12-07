@@ -13,10 +13,15 @@ import (
 	"hifihub/zat"
 )
 
-// ErrRendererNotPlayable says a renderer is registered and selectable but this build does not
-// yet push audio to it. It is a real answer rather than a placeholder: the device list shows
-// the output, choosing it is remembered, and playback refuses instead of pretending.
-var ErrRendererNotPlayable = errors.New("DLNA 设备尚未支持推流播放，可选中但无法出声")
+// ErrRendererNotPlayable says a renderer is registered and selectable but this process has no
+// audio pull endpoint, so there is no URL it could be given. It is a real answer rather than a
+// placeholder: the device list shows the output, choosing it is remembered, and playback refuses
+// instead of pretending.
+var ErrRendererNotPlayable = errors.New("DLNA 设备暂不可播放：服务端未开启音频拉流端口")
+
+// ErrRendererPushUnsupported says the impossible thing: a renderer takes no PCM over a socket.
+// Accepting a frame quietly is what would let a play report success from a silent speaker.
+var ErrRendererPushUnsupported = errors.New("DLNA 设备不接受服务端推送的音频，播放由设备拉流")
 
 // dlnaOutput is the in-process stand-in for one approved UPnP renderer. It exists so that a
 // renderer is a device like any other: it has a node row, an output row, a device key the
@@ -62,6 +67,64 @@ func (s *Server) DLNA() *dlna.Service {
 	return s.dlnaSvc
 }
 
+// EnableDLNAStream starts the HTTP listener renderers fetch audio from, and says which port the
+// console's cover URLs live on.
+//
+// It is a separate call from EnableDLNA because it is the part that opens a port on the LAN: an
+// operator who turned discovery on should not get an inbound audio listener they did not ask
+// for, and one who bound a second address for their speakers should be able to name it. artPort
+// is the management API's own port — the cover route is public because a terminal renders album
+// art straight from the server, so a renderer can be pointed at the same URL a browser uses.
+func (s *Server) EnableDLNAStream(addr, hostOverride string, artPort int) error {
+	broker, err := dlna.NewPullBroker(addr)
+	if err != nil {
+		return err
+	}
+	s.dlnaMu.Lock()
+	if s.dlnaPull != nil {
+		// Startup order says this cannot happen, and a listener nobody can close is worse than
+		// a dropped call, so the previous one is shut down rather than leaked.
+		_ = s.dlnaPull.Close()
+	}
+	s.dlnaPull = broker
+	s.dlnaStreamHost = hostOverride
+	s.dlnaArtPort = artPort
+	s.dlnaMu.Unlock()
+	slog.Info("dlna audio pull endpoint", "addr", broker.Addr(), "art_port", artPort)
+	return nil
+}
+
+// DLNAStreamAddr is the address the audio pull listener ended up on, empty when there is none.
+// The console shows it because an operator opening a firewall needs the number, not a guess.
+func (s *Server) DLNAStreamAddr() string {
+	b := s.pullBroker()
+	if b == nil {
+		return ""
+	}
+	return b.Addr()
+}
+
+// pullBroker returns the audio listener. It is read under dlnaMu because EnableDLNAStream can
+// run after the first play request has already been served by another goroutine.
+func (s *Server) pullBroker() *dlna.Broker {
+	b, _, _ := s.dlnaStreamSettings()
+	return b
+}
+
+// dlnaStreamSettings reads the three things a play needs from the listener: the broker itself,
+// an operator's override of the address a renderer dials, and the port the covers are served
+// on. One acquisition for all three so a play cannot combine a new broker with an old override.
+func (s *Server) dlnaStreamSettings() (pull *dlna.Broker, hostOverride string, artPort int) {
+	s.dlnaMu.Lock()
+	defer s.dlnaMu.Unlock()
+	return s.dlnaPull, s.dlnaStreamHost, s.dlnaArtPort
+}
+
+// dlnaHTTPClient is the seam for the transport every renderer control call rides on. Production
+// uses the client that dials private addresses only; a test with a fake device on loopback
+// replaces it, because nothing in a unit test can advertise a LAN address.
+var dlnaHTTPClient = dlna.NewHTTPClient
+
 // SyncDLNAEndpoints registers an endpoint for every approved renderer. Called at startup and
 // after an approval, because a renderer's node row outlives the process that discovered it.
 func (s *Server) SyncDLNAEndpoints() {
@@ -90,6 +153,12 @@ func (s *Server) SyncDLNA(r node.DLNARenderer) {
 func (s *Server) syncDLNA(r node.DLNARenderer) bool {
 	e := s.endpoint(r.NodeID)
 	if e != nil && e.dlna != nil {
+		// Where the device is controlled from is the one part of a sighting a live session has
+		// to act on: a renderer that changed address mid-play is otherwise a speaker that went
+		// quiet while the console still shows a track. A capability change is not — the play
+		// already chose its format, and re-pushing on every discovery pass is what a poll looks
+		// like from the device's side.
+		moved := e.dlna.movedTo(r)
 		changed := e.dlna.updateRenderer(r)
 		e.mu.Lock()
 		previous := e.caps
@@ -103,9 +172,12 @@ func (s *Server) syncDLNA(r node.DLNARenderer) bool {
 		e.caps.ALSADeviceInfo = []zat.ALSADevice{{HW: node.DLNADeviceHW, Name: r.Name}}
 		changed = !sameCaps(previous, e.caps) || changed
 		e.mu.Unlock()
+		if moved {
+			go s.dlnaRepush(r.NodeID)
+		}
 		return changed
 	}
-	out := &dlnaOutput{nodeID: r.NodeID, udn: r.UDN, client: dlna.NewHTTPClient()}
+	out := &dlnaOutput{nodeID: r.NodeID, udn: r.UDN, client: dlnaHTTPClient()}
 	out.updateRenderer(r)
 	e = &endpoint{
 		nodeID: r.NodeID,
@@ -174,6 +246,16 @@ func (o *dlnaOutput) updateRenderer(r node.DLNARenderer) bool {
 	return changed
 }
 
+// movedTo reports whether a sighting came in from a different address than the one this output
+// was controlled at before. Both ends have to be known: an empty address is a row that has not
+// been refreshed rather than a device that roamed, and re-pushing on the first pass after a
+// restart would interrupt a play that never moved.
+func (o *dlnaOutput) movedTo(r node.DLNARenderer) bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.address != "" && r.Address != "" && o.address != r.Address
+}
+
 func (o *dlnaOutput) targets() (avtURL, rcURL, cmURL string) {
 	o.mu.Lock()
 	avtURL, rcURL, cmURL = o.avtURL, o.rcURL, o.cmURL
@@ -181,11 +263,46 @@ func (o *dlnaOutput) targets() (avtURL, rcURL, cmURL string) {
 	return
 }
 
+// hostAddress is the address the renderer was last seen at, which is what decides the local
+// interface its pull URL has to name.
+func (o *dlnaOutput) hostAddress() string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.address
+}
+
+// capabilities reports the format tokens and the rate ceiling from the device's own
+// GetProtocolInfo answer. An empty list means it never said, which the format choice reads as
+// "unrestricted, fall back to PCM" rather than "refuses everything".
+func (o *dlnaOutput) capabilities() (formats []string, maxRate int) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return slices.Clone(o.caps.Formats), o.caps.MaxRate
+}
+
+// renderer is the device this endpoint controls: the control URLs plus the HTTP client that
+// every SOAP call rides on.
+func (o *dlnaOutput) renderer() dlna.Renderer {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return dlna.Renderer{
+		UDN: o.udn, Address: o.address,
+		AVTransportURL: o.avtURL, RenderingControlURL: o.rcURL, ConnectionManagerURL: o.cmURL,
+	}
+}
+
+// rendererAt is the SOAP target for one endpoint, or nil when it is not a renderer.
+func (e *endpoint) dlnaRenderer() *dlnaOutput {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.dlna
+}
+
 // writeFrame is the single place a ZAT frame would leave for this endpoint. Nothing goes:
 // a renderer takes no PCM over a socket, and silently accepting a frame would let a play
 // request report success while the device stayed quiet.
 func (o *dlnaOutput) writeFrame(zat.Frame) error {
-	return ErrRendererNotPlayable
+	return ErrRendererPushUnsupported
 }
 
 // dlnaRegistry is the discovery loop's view of the device registry: approval is stored in the
@@ -197,6 +314,24 @@ type dlnaRegistry struct {
 func (d dlnaRegistry) Approved(udn string) bool {
 	_, ok := d.srv.nodes.FindDLNA(udn)
 	return ok
+}
+
+// Remembered lists where the approved renderers were last seen, which is what a pass sends its
+// direct probe to. The address comes from the row rather than from memory because a restart
+// should not make an approved speaker unfindable until the multicast round happens to work.
+func (d dlnaRegistry) Remembered() []string {
+	list, err := d.srv.nodes.ListDLNA()
+	if err != nil {
+		slog.Debug("dlna remembered addresses", "err", err)
+		return nil
+	}
+	out := make([]string, 0, len(list))
+	for _, r := range list {
+		if r.Address != "" {
+			out = append(out, r.Address)
+		}
+	}
+	return out
 }
 
 // Presence records that an approved renderer answered. Presence is the only heartbeat these

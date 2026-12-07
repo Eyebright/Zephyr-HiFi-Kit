@@ -60,8 +60,14 @@ func TestDLNARendererIsSelectable(t *testing.T) {
 	}
 
 	// Playback refuses, and refuses before a decoder opens: an unknown track id would be
-	// the earlier error on every other path.
-	if _, err := h.srv.StartPlayDevice(context.Background(), reg.NodeID, "trk-does-not-exist", reg.DeviceKey); !errors.Is(err, ErrRendererNotPlayable) {
+	// the earlier error on every other path, and a renderer with no audio pull listener has
+	// no URL to hand out — reporting success there is a console showing a track while the
+	// speaker stays silent.
+	if _, err := h.srv.StartPlayDevice(context.Background(), reg.NodeID, "trk-does-not-exist", reg.DeviceKey); err == nil {
+		t.Fatal("an unknown track played")
+	}
+	trackID, _ := h.addWAVTrack(t, 4410)
+	if _, err := h.srv.StartPlayDevice(context.Background(), reg.NodeID, trackID, reg.DeviceKey); !errors.Is(err, ErrRendererNotPlayable) {
 		t.Fatalf("play = %v", err)
 	}
 	if err := h.srv.PauseDevice(reg.NodeID, reg.DeviceKey); !errors.Is(err, ErrNoSession) {

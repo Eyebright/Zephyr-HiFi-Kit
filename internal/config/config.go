@@ -164,6 +164,15 @@ type Config struct {
 	// the node staleness threshold: a renderer's only heartbeat is being answered by,
 	// so a device stops looking online after a couple of missed passes.
 	DLNAInterval time.Duration
+	// DLNAStreamAddr is where the audio pull listener binds. A renderer is handed a URL
+	// instead of a stream of bytes, so playing to one needs a port it can dial on this
+	// host — the only inbound audio surface in the product. Paths in that URL are opaque
+	// tokens this process minted, never files, so a wrong token has nowhere to go.
+	DLNAStreamAddr string
+	// DLNAStreamHost, when set, is the address a renderer is told to dial. It exists for
+	// the host whose route to its speakers comes out of an interface the console cannot
+	// guess — a VLAN, a bridge, an alias — where naming the wrong address plays silence.
+	DLNAStreamHost string
 
 	// ZATTLS is the transport policy of the ZAT source: "auto" upgrades a
 	// connection that starts a TLS handshake and serves the rest in plaintext,
@@ -231,6 +240,8 @@ func Load() Config {
 	c.MDNSEnabled = envBool("HIFIHUB_MDNS", true)
 	c.DLNAEnabled = envBool("HIFIHUB_DLNA", true)
 	c.DLNAInterval = envDuration("HIFIHUB_DLNA_INTERVAL", time.Minute)
+	c.DLNAStreamAddr = env("HIFIHUB_DLNA_STREAM_ADDR", "0.0.0.0:7900")
+	c.DLNAStreamHost = env("HIFIHUB_DLNA_STREAM_HOST", "")
 	c.ZATTLS = zatTLSPolicy(env("HIFIHUB_ZAT_TLS", "auto"))
 	c.EndpointPushEnabled = envBool("HIFIHUB_ENDPOINT_PUSH", true)
 	c.DiscoveryID = loadDiscoveryID(c.DataDir)

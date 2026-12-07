@@ -218,6 +218,18 @@ func main() {
 			logger.Error("load dlna renderer ignore state", "err", err)
 			os.Exit(1)
 		}
+		// A renderer is handed a URL rather than a stream of bytes, so playing to one needs a
+		// listener the device can dial. This is the only inbound audio port in the product, and
+		// it is a separate bind from the management API on purpose: the paths it serves are
+		// tokens this process minted, never files, and it needs no exemption on the port that
+		// serves settings, mounts and audit logs.
+		//
+		// A failure to bind is a warning, not an exit: the console and every other output still
+		// work, the renderers stay listed, and a play says so instead of the server refusing to
+		// start because a port was taken.
+		if err := zat.EnableDLNAStream(cfg.DLNAStreamAddr, cfg.DLNAStreamHost, listenPort(cfg.ListenAddr)); err != nil {
+			logger.Warn("dlna audio pull endpoint", "addr", cfg.DLNAStreamAddr, "err", err)
+		}
 	}
 
 	a := api.New(cfg, api.Deps{

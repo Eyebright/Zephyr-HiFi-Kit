@@ -153,6 +153,16 @@ type Server struct {
 	// dlnaSvc is the SSDP discovery loop, set only when DLNA support is enabled.
 	dlnaMu  sync.Mutex
 	dlnaSvc *dlna.Service
+	// dlnaPull is the HTTP listener an approved renderer fetches audio from. It is the one
+	// inbound audio surface in the product, and it is a separate port from the management API
+	// on purpose: a renderer authenticates with nothing but the token in its URL.
+	dlnaPull *dlna.Broker
+	// dlnaStreamHost overrides the address a renderer is told to dial, for a host whose route
+	// lookup does not name the interface the device can actually reach.
+	dlnaStreamHost string
+	// dlnaArtPort is the TCP port of the public cover endpoint. Zero means artwork is left out
+	// of the metadata rather than pointed at an address the device cannot resolve.
+	dlnaArtPort int
 }
 
 // New builds a ZAT server. st is used to record playback sessions.
@@ -274,6 +284,10 @@ func (s *Server) Close() error {
 		}
 		_ = e.conn.Close()
 	}
+	// The pull listener outlives no session: after the endpoints are gone there is no play left
+	// for a token to authorise, and a LAN port that serves audio with no log is not worth
+	// keeping open for the seconds between shutdown and exit.
+	_ = s.pullBroker().Close()
 	if s.ln != nil {
 		return s.ln.Close()
 	}
@@ -352,6 +366,10 @@ type playState struct {
 	converted    bool
 	bitPerfect   bool
 	dsp          *dsp.Engine
+	// dlna is set for a renderer session: the pull stream the device was given and the
+	// position bookkeeping behind it. A renderer takes no frames, so nothing here is consulted
+	// by the pump — it is consulted by the poll that asks the device where it has got to.
+	dlna *dlnaSession
 
 	mu               sync.Mutex
 	paused           bool
@@ -501,6 +519,12 @@ func (e *endpoint) writeFrame(f zat.Frame) error {
 }
 
 func (e *endpoint) control(t zat.Type, v any) error {
+	if e.dlna != nil {
+		// A renderer has no socket to write to, so a control frame becomes the SOAP action it
+		// names. Frames with no renderer equivalent answer nil: the device is fetching a URL,
+		// and there is no SETUP for it to acknowledge.
+		return e.dlnaControl(t, v)
+	}
 	f, err := zat.ControlFrame(t, atomic.AddUint32(&e.ctrlSeq, 1), v)
 	if err != nil {
 		return err
@@ -777,11 +801,6 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 	if err != nil {
 		return "", err
 	}
-	if e.dlna != nil {
-		// Refuse before a decoder opens: a renderer pulls bytes from a URL, so running the
-		// PCM pipeline here would read the whole file for audio that has nowhere to go.
-		return "", ErrRendererNotPlayable
-	}
 	track, err := s.lib.GetTrack(trackID)
 	if err != nil {
 		return "", err
@@ -813,6 +832,13 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 			revoke()
 		}
 	}()
+	if e.dlna != nil {
+		// A renderer pulls, so no decoder is opened here and no PCM pipeline is started: this
+		// names a URL, tells the device, and lets the session's own poll follow it. The play
+		// request returns as soon as the device has accepted the URI.
+		sessionID, err = s.dlnaPlay(e, target, track, sourcePath, remoteSource, startMS, paused)
+		return sessionID, err
+	}
 	if !remoteSource && !track.Decodable && track.Codec != "dsd" {
 		return "", fmt.Errorf("该格式暂不支持解码播放：%s", track.Codec)
 	}
@@ -1572,7 +1598,14 @@ func (s *Server) syncNodePlayingLocked(e *endpoint) {
 	if s.conns[e.nodeID] != e {
 		return
 	}
-	_ = s.nodes.SetPlaying(e.nodeID, e.play != nil, "zat", 0)
+	// The protocol names how this node is being fed, and the console shows it. A renderer is
+	// served by an HTTP pull the device starts itself, which is not the ZAT stream and must not
+	// be reported as though it were.
+	proto := "zat"
+	if e.dlna != nil {
+		proto = "upnp"
+	}
+	_ = s.nodes.SetPlaying(e.nodeID, e.play != nil, proto, 0)
 }
 
 // Stop cancels the active stream and waits for teardown. It is idempotent.

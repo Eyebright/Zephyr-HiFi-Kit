@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // GetProtocolInfo asks one renderer what it will accept.
@@ -139,6 +140,42 @@ func (r Renderer) GetPositionInfo(ctx context.Context, client *http.Client) (tra
 	}
 	return out["TrackURI"], out["TrackDuration"], out["RelTime"], nil
 }
+
+// Seek moves the renderer within the current track. Absolute time is the unit every
+// renderer implements; REL_TIME and ABS_COUNT are optional, and a device that supports
+// none of them answers with a 701-ish fault this surfaces as an error.
+func (r Renderer) Seek(ctx context.Context, client *http.Client, target time.Duration) error {
+	if r.AVTransportURL == "" {
+		return fmt.Errorf("dlna: renderer lacks AVTransport")
+	}
+	_, err := Call(ctx, client, r.AVTransportURL, ServiceAVTransport, "Seek", []Arg{
+		{Name: "InstanceID", Value: "0"},
+		{Name: "Unit", Value: "ABS_TIME"},
+		{Name: "Target", Value: timeString(target)},
+	})
+	return err
+}
+
+// GetTransportInfo reports where the transport is: STOPPED, PLAYING, PAUSED_PLAYING,
+// TRANSITIONING or NO_MEDIA, plus its state change. This is the cheap question — one short
+// reply, no position parsing — so it is what a liveness poll asks between position reads.
+func (r Renderer) GetTransportInfo(ctx context.Context, client *http.Client) (state, status string, err error) {
+	if r.AVTransportURL == "" {
+		return "", "", fmt.Errorf("dlna: renderer lacks AVTransport")
+	}
+	out, err := Call(ctx, client, r.AVTransportURL, ServiceAVTransport, "GetTransportInfo", []Arg{
+		{Name: "InstanceID", Value: "0"},
+	})
+	if err != nil {
+		return "", "", err
+	}
+	return out["CurrentTransportState"], out["CurrentTransportStatus"], nil
+}
+
+// ClockSeconds reads a UPnP clock string ("0:03:24", "00:03:24.500") into seconds. A device
+// that answers NOT_IMPLEMENTED for a position it does not track returns false rather than a
+// confident zero, which is the difference between a stalled player and a silent one.
+func ClockSeconds(v string) (float64, bool) { return parseTimeSeconds(v) }
 
 // SetVolume sets the master volume. The level is 0–100; the renderer may clamp it.
 func (r Renderer) SetVolume(ctx context.Context, client *http.Client, level int) error {

@@ -75,7 +75,49 @@ func Search(ctx context.Context) ([]advertisement, error) {
 	if sent == 0 {
 		return nil, errors.New("dlna: no interface could send a search")
 	}
+	return collect(ctx, conns)
+}
 
+// SearchHosts probes the named addresses directly, one M-SEARCH each, and collects the answers.
+//
+// Multicast is the ordinary way a renderer is found, and the ordinary way it is missed: a
+// container bridge that does not forward the group, a switch that dropped it while a port
+// renegotiated, or a device in standby that only answers something addressed to it. An
+// operator who approved a renderer once has told this server where it lives, so the next pass
+// asks that address rather than waiting for a self-report that may never come — which is also
+// what wakes a device that powers its network stack down between plays.
+//
+// Only private addresses are dialled, for the same reason a multicast reply's LOCATION is
+// checked: a stored row must not turn this process into a client of a host the LAN never named.
+func SearchHosts(ctx context.Context, hosts []string) ([]advertisement, error) {
+	if len(hosts) == 0 {
+		return nil, nil
+	}
+	c, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4zero})
+	if err != nil {
+		return nil, err
+	}
+	defer c.Close()
+	payload := []byte(searchRequest(rendererTarget))
+	sent := 0
+	for _, h := range hosts {
+		ip := net.ParseIP(hostOnly(strings.TrimSpace(h)))
+		if ip == nil || !ip.IsPrivate() || ctx.Err() != nil {
+			continue
+		}
+		if _, err := c.WriteTo(payload, &net.UDPAddr{IP: ip, Port: ssdpPort}); err == nil {
+			sent++
+		}
+	}
+	if sent == 0 {
+		return nil, errors.New("dlna: no remembered address could be probed")
+	}
+	return collect(ctx, []*net.UDPConn{c})
+}
+
+// collect reads one search window's replies from the given sockets, keyed so a device that
+// answers both a multicast round and a direct probe is filed once.
+func collect(ctx context.Context, conns []*net.UDPConn) ([]advertisement, error) {
 	seen := map[string]advertisement{}
 	buf := make([]byte, maxSSDPDatagram)
 	deadline := time.Now().Add(searchWindow)
@@ -88,6 +130,9 @@ func Search(ctx context.Context) ([]advertisement, error) {
 			wait = searchSlice
 		}
 		for _, c := range conns {
+			if ctx.Err() != nil {
+				break
+			}
 			if err := c.SetReadDeadline(time.Now().Add(wait)); err != nil {
 				continue
 			}

@@ -124,6 +124,16 @@ func canonicalFormat(mime string) string {
 	return canonicalFormats[mime]
 }
 
+// FormatToken is the capability token a codec name maps onto, so a play can ask the same
+// question the discovery loop asked: does this device take this file.
+func FormatToken(mime string) string { return canonicalFormat(mime) }
+
+// SupportsFormat reports whether an advertised format list accepts one token. It is the
+// exported form of the check the candidate list uses, because the play path needs the same
+// answer as the picker: an empty list means nothing was advertised, and the LPCM default is
+// what the pull endpoint falls back to.
+func SupportsFormat(formats []string, token string) bool { return supportsFormat(formats, token) }
+
 // supportsFormat reports whether an advertised format list accepts one token. An empty
 // list means nothing was advertised, and the LPCM default still plays, so it is treated as
 // "unrestricted" rather than "nothing".

@@ -237,9 +237,10 @@ func TestGetProtocolInfo(t *testing.T) {
 
 // fakeStore is the approved side of the database.
 type fakeStore struct {
-	approved map[string]bool
-	seen     map[string]string
-	caps     map[string]Capabilities
+	approved   map[string]bool
+	remembered []string
+	seen       map[string]string
+	caps       map[string]Capabilities
 }
 
 func (f *fakeStore) Approved(udn string) bool { return f.approved[udn] }
@@ -255,6 +256,10 @@ func (f *fakeStore) Presence(udn, address string, caps Capabilities) {
 	f.caps[udn] = caps
 }
 
+// Remembered keeps the test store's answer empty unless a test fills it: a pass must not open a
+// multicast socket just because a device row exists.
+func (f *fakeStore) Remembered() []string { return f.remembered }
+
 func newTestService(t *testing.T, store Store, ads ...advertisement) *Service {
 	t.Helper()
 	s, err := New(time.Minute, filepath.Join(t.TempDir(), "dlna-ignored.json"), store)
@@ -262,6 +267,7 @@ func newTestService(t *testing.T, store Store, ads ...advertisement) *Service {
 		t.Fatal(err)
 	}
 	s.search = func(context.Context) ([]advertisement, error) { return ads, nil }
+	s.searchHosts = func(context.Context, []string) ([]advertisement, error) { return nil, nil }
 	now := time.Unix(1_700_000_000, 0)
 	s.now = func() time.Time { return now }
 	return s
@@ -389,6 +395,31 @@ func TestUnansweredProbeIsNotRepeated(t *testing.T) {
 	s.pass(context.Background())
 	if n := atomic.LoadInt32(&probes); n != 1 {
 		t.Fatalf("a device that never answered was asked %d times", n)
+	}
+}
+
+// A renderer behind a segment that does not forward multicast answers nothing until it is asked
+// directly, and the addresses to ask are the ones the approved rows were last seen at. One that
+// just announced itself must not be probed a second time in the same pass.
+func TestPassProbesRememberedAddressesThatStayedQuiet(t *testing.T) {
+	srv, _ := rendererServer(t, "http-get:*:audio/flac:*")
+	store := &fakeStore{remembered: []string{"192.168.1.40:49152", "192.0.2.10:49152", ""}}
+	s := newTestService(t, store, advertisement{Location: srv.URL + "/desc.xml", From: "192.168.1.40"})
+	s.client = srv.Client()
+	var probed []string
+	s.searchHosts = func(_ context.Context, hosts []string) ([]advertisement, error) {
+		probed = append(probed, hosts...)
+		if len(hosts) == 0 {
+			return nil, nil
+		}
+		return []advertisement{{Location: srv.URL + "/desc.xml", From: hosts[0]}}, nil
+	}
+	s.pass(context.Background())
+	if len(probed) != 1 || probed[0] != "192.0.2.10" {
+		t.Fatalf("direct probe went to %v, want the one silent address without its port", probed)
+	}
+	if len(s.List()) != 1 {
+		t.Fatalf("candidates %d, want the answered and the probed device filed as one row", len(s.List()))
 	}
 }
 
