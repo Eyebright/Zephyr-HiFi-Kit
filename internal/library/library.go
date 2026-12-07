@@ -797,7 +797,11 @@ func (s *Service) scanChanges(ctx context.Context, id string, full bool) (ScanRe
 	backfill := []Track{}
 	seen := map[string]fs.FileInfo{}
 	cueJobs := []cueJob{}
-	coverCache := map[string]string{}
+	coverCache := &scanCoverCache{
+		files:       map[string]string{},
+		albums:      map[coverAlbumKey]string{},
+		sidecarMiss: map[string]bool{},
+	}
 	batchChanged := []Track{}
 	batchBackfill := []Track{}
 	// Batched commits keep the index visible and restart-safe during long
@@ -810,7 +814,7 @@ func (s *Service) scanChanges(ctx context.Context, id string, full bool) (ScanRe
 		}
 		list := make([]resolved, 0, len(batch))
 		for _, t := range batch {
-			h, c, rerr := s.readCover(ctx, t.Path, t.Container, root, coverCache)
+			h, c, rerr := s.readCover(ctx, t, root, coverCache)
 			if rerr != nil {
 				return rerr
 			}
@@ -824,7 +828,7 @@ func (s *Service) scanChanges(ctx context.Context, id string, full bool) (ScanRe
 		for _, r := range list {
 			hash := r.hash
 			if hash == "" && len(r.c.Data) > 0 {
-				h, cerr := s.commitCover(ctx, tx, r.c, filepath.Dir(r.t.Path), coverCache, now)
+				h, cerr := s.commitCover(ctx, tx, r.c, r.t.Path, coverCache, now)
 				if cerr != nil {
 					return cerr
 				}
@@ -845,7 +849,7 @@ func (s *Service) scanChanges(ctx context.Context, id string, full bool) (ScanRe
 		}
 		list := make([]resolved, 0, len(batch))
 		for _, t := range batch {
-			h, c, rerr := s.readCover(ctx, t.Path, t.Container, root, coverCache)
+			h, c, rerr := s.readCover(ctx, t, root, coverCache)
 			if rerr != nil {
 				return rerr
 			}
@@ -859,18 +863,20 @@ func (s *Service) scanChanges(ctx context.Context, id string, full bool) (ScanRe
 		for i := range list {
 			r := &list[i]
 			if r.hash == "" && len(r.c.Data) > 0 {
-				h, cerr := s.commitCover(ctx, tx, r.c, filepath.Dir(r.t.Path), coverCache, now)
+				h, cerr := s.commitCover(ctx, tx, r.c, r.t.Path, coverCache, now)
 				if cerr != nil {
 					return cerr
 				}
 				r.hash = h
 			}
+			// Unchanged tracks already carry their finalized album identity.
+			coverCache.share(r.t, r.hash)
 		}
 		filled := 0
 		for _, r := range list {
 			hash := r.hash
 			if hash == "" {
-				hash = coverCacheHash(coverCache[filepath.Dir(r.t.Path)])
+				hash = coverCache.sharedHash(r.t)
 			}
 			if hash == "" {
 				continue
@@ -1121,7 +1127,7 @@ func (s *Service) scanChanges(ctx context.Context, id string, full bool) (ScanRe
 	}
 	changedCovers := make([]resolvedCover, len(changed))
 	for i, t := range changed {
-		h, c, rerr := s.readCover(ctx, t.Path, t.Container, root, coverCache)
+		h, c, rerr := s.readCover(ctx, t, root, coverCache)
 		if rerr != nil {
 			return ScanResult{}, rerr
 		}
@@ -1129,7 +1135,7 @@ func (s *Service) scanChanges(ctx context.Context, id string, full bool) (ScanRe
 	}
 	backfillCovers := make([]resolvedCover, len(backfill))
 	for i, t := range backfill {
-		h, c, rerr := s.readCover(ctx, t.Path, t.Container, root, coverCache)
+		h, c, rerr := s.readCover(ctx, t, root, coverCache)
 		if rerr != nil {
 			return ScanResult{}, rerr
 		}
@@ -1148,63 +1154,67 @@ func (s *Service) scanChanges(ctx context.Context, id string, full bool) (ScanRe
 			return ScanResult{}, err
 		}
 	}
-	for i, t := range changed {
+	for i := range changed {
+		t := &changed[i]
 		hash := changedCovers[i].hash
 		if hash == "" && len(changedCovers[i].c.Data) > 0 {
-			hash, err = s.commitCover(ctx, tx, changedCovers[i].c, filepath.Dir(t.Path), coverCache, now)
+			hash, err = s.commitCover(ctx, tx, changedCovers[i].c, t.Path, coverCache, now)
 			if err != nil {
 				return ScanResult{}, err
 			}
 		}
 		t.CoverHash = hash
-		if err := s.upsertTrack(ctx, tx, t); err != nil {
+		if err := s.upsertTrack(ctx, tx, *t); err != nil {
 			return ScanResult{}, err
 		}
-	}
-	// Album-level fill: a later sibling may have resolved art for tracks that
-	// were walked earlier in the same directory (WAV before an embedded FLAC).
-	for _, t := range changed {
-		if t.CoverHash != "" {
-			continue
-		}
-		hash := coverCacheHash(coverCache[filepath.Dir(t.Path)])
-		if hash == "" {
-			continue
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE tracks SET cover_hash=? WHERE id=?`, hash, t.ID); err != nil {
-			return ScanResult{}, err
-		}
-		result.CoversFilled++
-		s.progUpdate(func(p *ScanProgress) { p.CoversFilled++ })
 	}
 	for i := range backfillCovers {
 		cover := &backfillCovers[i]
 		if cover.hash == "" && len(cover.c.Data) > 0 {
-			cover.hash, err = s.commitCover(ctx, tx, cover.c, filepath.Dir(backfill[i].Path), coverCache, now)
+			cover.hash, err = s.commitCover(ctx, tx, cover.c, backfill[i].Path, coverCache, now)
 			if err != nil {
 				return ScanResult{}, err
 			}
 		}
 	}
-	// Backfilling artwork must leave unchanged track tags intact.
+	// Early batches precede metadata resolution, so rebuild sharing from finalized identities.
+	clear(coverCache.albums)
+	for _, t := range changed {
+		coverCache.share(t, t.CoverHash)
+	}
 	for i, t := range backfill {
-		hash := backfillCovers[i].hash
+		coverCache.share(t, backfillCovers[i].hash)
+	}
+	fillCover := func(t Track, hash string) error {
 		if hash == "" {
-			hash = coverCacheHash(coverCache[filepath.Dir(t.Path)])
+			hash = coverCache.sharedHash(t)
 		}
 		if hash == "" {
-			continue
+			return nil
 		}
 		updated, err := tx.ExecContext(ctx, `UPDATE tracks SET cover_hash=? WHERE id=? AND cover_hash=''`, hash, t.ID)
 		if err != nil {
-			return ScanResult{}, err
+			return err
 		}
 		n, err := updated.RowsAffected()
 		if err != nil {
-			return ScanResult{}, err
+			return err
 		}
 		result.CoversFilled += int(n)
 		s.progUpdate(func(p *ScanProgress) { p.CoversFilled += int(n) })
+		return nil
+	}
+	for _, t := range changed {
+		if t.CoverHash == "" {
+			if err := fillCover(t, ""); err != nil {
+				return ScanResult{}, err
+			}
+		}
+	}
+	for i, t := range backfill {
+		if err := fillCover(t, backfillCovers[i].hash); err != nil {
+			return ScanResult{}, err
+		}
 	}
 	// Stock tracks written by lossy taggers keep '?'; the fallback only needs
 	// stored paths, so no file is reopened here.
@@ -1302,27 +1312,38 @@ func rememberTrackIdentities(ctx context.Context, tx *sql.Tx, mountID string) er
 	return err
 }
 
-const coverSidecarNone = "\x00sidecar-none"
-
-func coverCacheHash(state string) string {
-	if state == coverSidecarNone {
-		return ""
-	}
-	return state
+type coverAlbumKey struct {
+	dir, album, artist string
 }
 
-// cachedCoverHash honours a directory-cached hash only while its bytes are still
-// reachable. A database restored without its artwork directory must fall back to
-// re-extracting, not keep pointing tracks at pictures nobody can serve.
-func (s *Service) cachedCoverHash(cache map[string]string, dir string) string {
-	hash := coverCacheHash(cache[dir])
-	if hash == "" {
-		return ""
+type scanCoverCache struct {
+	files       map[string]string // physical paths, including shared CUE images
+	albums      map[coverAlbumKey]string
+	sidecarMiss map[string]bool
+}
+
+func albumCoverKey(t Track) (coverAlbumKey, bool) {
+	artist := t.AlbumArtist
+	if artist == "" {
+		artist = t.Artist
 	}
-	if s.art.Exists(hash) || s.legacyCoverHasBytes(hash) {
-		return hash
+	if t.Album == "" || strings.HasPrefix(t.Album, unidentifiedAlbumPrefix) || artist == "" {
+		return coverAlbumKey{}, false
 	}
-	delete(cache, dir)
+	return coverAlbumKey{filepath.Dir(t.Path), t.Album, artist}, true
+}
+
+// share must only receive finalized metadata and this file's own resolved art.
+func (cache *scanCoverCache) share(t Track, hash string) {
+	if key, ok := albumCoverKey(t); ok && hash != "" && cache.albums[key] == "" {
+		cache.albums[key] = hash
+	}
+}
+
+func (cache *scanCoverCache) sharedHash(t Track) string {
+	if key, ok := albumCoverKey(t); ok {
+		return cache.albums[key]
+	}
 	return ""
 }
 
@@ -1337,44 +1358,42 @@ func (s *Service) legacyCoverHasBytes(hash string) bool {
 	return size > 0
 }
 
-// readCover resolves album art without touching the database: cached hash
-// first, then the embedded picture, then sidecar images. Network reads must
-// stay outside DB transactions because the pool holds a single connection.
-func (s *Service) readCover(ctx context.Context, p, container, root string, cache map[string]string) (string, media.Cover, error) {
+// Network reads and legacy blob checks must precede transactions on the single-connection pool.
+func (s *Service) readCover(ctx context.Context, t Track, root string, cache *scanCoverCache) (string, media.Cover, error) {
 	if err := ctx.Err(); err != nil {
 		return "", media.Cover{}, err
 	}
-	dir := filepath.Dir(p)
-	if hash := s.cachedCoverHash(cache, dir); hash != "" {
-		return hash, media.Cover{}, nil
+	if hash := cache.files[t.Path]; hash != "" {
+		// A restored database may refer to missing artwork files.
+		if s.art.Exists(hash) || s.legacyCoverHasBytes(hash) {
+			return hash, media.Cover{}, nil
+		}
+		delete(cache.files, t.Path)
 	}
-	state := cache[dir]
-	// One file without embedded art must not suppress pictures in later siblings.
-	c, err := media.ReadEmbeddedCover(p, container)
+	c, err := media.ReadEmbeddedCover(t.Path, t.Container)
 	if err == nil {
 		return "", c, nil
 	}
 	if !errors.Is(err, media.ErrNoCover) {
 		return "", media.Cover{}, err
 	}
-	if state != coverSidecarNone {
+	dir := filepath.Dir(t.Path)
+	if !cache.sidecarMiss[dir] {
 		c, err := sidecarCover(dir, root)
 		if err == nil {
 			return "", c, nil
 		}
-		cache[dir] = coverSidecarNone
+		cache.sidecarMiss[dir] = true
 	}
 	return "", media.Cover{}, nil
 }
 
-// commitCover stores resolved art inside the given transaction and caches the
-// hash by directory.
-func (s *Service) commitCover(ctx context.Context, tx *sql.Tx, c media.Cover, dir string, cache map[string]string, now int64) (string, error) {
+func (s *Service) commitCover(ctx context.Context, tx *sql.Tx, c media.Cover, path string, cache *scanCoverCache, now int64) (string, error) {
 	hash, err := s.coverBytes(ctx, tx, c, now)
 	if err != nil {
 		return "", err
 	}
-	cache[dir] = hash
+	cache.files[path] = hash
 	return hash, nil
 }
 

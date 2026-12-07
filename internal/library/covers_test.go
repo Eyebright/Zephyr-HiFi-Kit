@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"fmt"
 	"image"
@@ -12,6 +13,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -114,9 +116,11 @@ func TestScanBackfillsEmbeddedCoverAfterSiblingMiss(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			s, st := newService(t, &fakeRunner{}, t.TempDir())
 			root := t.TempDir()
-			buildWAV(t, filepath.Join(root, "a.wav"))
+			wav := filepath.Join(root, "a.wav")
+			buildWAV(t, wav)
+			addWAVTags(t, wav, [2]string{"IART", "Sibling Artist"}, [2]string{"IPRD", "Sibling Album"})
 			art := maintenancePNG(t, 75)
-			buildFLACCover(t, filepath.Join(root, "b.flac"), art)
+			buildTaggedCoverFLAC(t, filepath.Join(root, "b.flac"), art, "ARTIST=Sibling Artist", "ALBUM=Sibling Album")
 			m := addMountedLocalSource(t, s, root)
 			if _, err := s.ScanChanges(context.Background(), m.ID, true); err != nil {
 				t.Fatal(err)
@@ -246,6 +250,272 @@ func TestScanCoverBackfillCountsBatchesOnce(t *testing.T) {
 	for _, tr := range tracks {
 		if tr.CoverHash == "" {
 			t.Fatalf("missing cover: %s", tr.RelPath)
+		}
+	}
+}
+
+func buildTaggedCoverFLAC(t *testing.T, path string, art []byte, entries ...string) {
+	t.Helper()
+	if len(art) == 0 {
+		buildFLAC(t, path)
+	} else {
+		buildFLACCover(t, path, art)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(art) > 0 {
+		b[26] &^= 0x80 // the picture is followed by Vorbis comments
+	}
+	comment := binary.LittleEndian.AppendUint32(nil, 0)
+	comment = binary.LittleEndian.AppendUint32(comment, uint32(len(entries)))
+	for _, entry := range entries {
+		comment = binary.LittleEndian.AppendUint32(comment, uint32(len(entry)))
+		comment = append(comment, entry...)
+	}
+	b = append(b, 0x84, byte(len(comment)>>16), byte(len(comment)>>8), byte(len(comment)))
+	b = append(b, comment...)
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func assertCoverScanCycles(t *testing.T, s *Service, m Mount, want map[string][]byte, ownCovers int) {
+	t.Helper()
+	covered := 0
+	for _, art := range want {
+		if len(art) > 0 {
+			covered++
+		}
+	}
+	before := map[string]Track{}
+	for stage, name := range []string{"first-scan", "cleared-cover-update", "repeat-update"} {
+		t.Run(name, func(t *testing.T) {
+			if stage == 1 {
+				if _, err := s.db.Exec(`UPDATE tracks SET cover_hash='' WHERE mount_id=?`, m.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			added, unchanged, filled := 0, len(want), 0
+			if stage == 0 {
+				added, unchanged, filled = len(want), 0, covered-ownCovers
+			} else if stage == 1 {
+				filled = covered
+			}
+			res, err := s.ScanChanges(t.Context(), m.ID, stage == 0)
+			if err != nil || res.Count != len(want) || res.Added != added || res.Unchanged != unchanged ||
+				res.Updated != 0 || res.Removed != 0 || res.CoversFilled != filled {
+				t.Fatalf("scan = %+v, %v; want added=%d unchanged=%d filled=%d", res, err, added, unchanged, filled)
+			}
+			tracks, err := s.ListTracks(m.ID)
+			if err != nil || len(tracks) != len(want) {
+				t.Fatalf("tracks count = %d, %v", len(tracks), err)
+			}
+			for _, tr := range tracks {
+				art, ok := want[tr.RelPath]
+				if !ok {
+					t.Fatalf("unexpected track: %+v", tr)
+				}
+				if len(art) == 0 {
+					if tr.CoverHash != "" {
+						t.Fatalf("unrelated album inherited cover: %+v", tr)
+					}
+				} else {
+					_, got, err := s.GetCover(tr.CoverHash)
+					if err != nil || !bytes.Equal(got, art) {
+						t.Fatalf("wrong cover for %s (album=%q artist=%q albumArtist=%q): %v", tr.RelPath, tr.Album, tr.Artist, tr.AlbumArtist, err)
+					}
+				}
+				if stage == 0 {
+					before[tr.RelPath] = tr
+				} else if !reflect.DeepEqual(tr, before[tr.RelPath]) {
+					t.Fatalf("backfill changed track fields: before=%+v after=%+v", before[tr.RelPath], tr)
+				}
+			}
+		})
+	}
+}
+
+func TestScanCoverSharingUsesAlbumIdentity(t *testing.T) {
+	type identity struct{ album, artist, albumArtist string }
+	for _, tc := range []struct {
+		name   string
+		first  identity
+		second identity
+	}{
+		{"different-albums", identity{"First Album", "Same Artist", ""}, identity{"Second Album", "Same Artist", ""}},
+		{"different-artists", identity{"Same Album", "First Artist", ""}, identity{"Same Album", "Second Artist", ""}},
+		{"different-album-artists", identity{"Same Album", "Guest", "First Band"}, identity{"Same Album", "Guest", "Second Band"}},
+	} {
+		for _, count := range []int{9, 405} {
+			t.Run(fmt.Sprintf("%s/%d", tc.name, count), func(t *testing.T) {
+				s, _ := newService(t, &fakeRunner{}, t.TempDir())
+				root := t.TempDir()
+				ids := []identity{tc.first, tc.second, {"No Picture", "Other Artist", ""}}
+				art := [][]byte{maintenancePNG(t, 75), maintenancePNG(t, 90), nil}
+				want := map[string][]byte{}
+				ownCovers := 0
+				for i := 0; i < count; i++ {
+					group := i % len(ids)
+					id := ids[group]
+					name := fmt.Sprintf("%03d.flac", i)
+					var embedded []byte
+					// Put donors on both sides of the 400-track batch boundary.
+					if i < 3 || i >= count-3 {
+						embedded = art[group]
+					}
+					if len(embedded) > 0 {
+						ownCovers++
+					}
+					buildTaggedCoverFLAC(t, filepath.Join(root, name), embedded,
+						"TITLE="+name, "ALBUM="+id.album, "ARTIST="+id.artist, "ALBUMARTIST="+id.albumArtist)
+					want[name] = art[group]
+				}
+				m := addMountedLocalSource(t, s, root)
+				assertCoverScanCycles(t, s, m, want, ownCovers)
+			})
+		}
+	}
+}
+
+func TestScanCoverSharingPreservesEachEmbeddedPicture(t *testing.T) {
+	for _, count := range []int{3, 401} {
+		t.Run(fmt.Sprint(count), func(t *testing.T) {
+			s, _ := newService(t, &fakeRunner{}, t.TempDir())
+			root := t.TempDir()
+			first, last := maintenancePNG(t, 75), maintenancePNG(t, 90)
+			want := map[string][]byte{}
+			for i := 0; i < count; i++ {
+				name := fmt.Sprintf("%03d.flac", i)
+				var art []byte
+				want[name] = first
+				if i == 1 {
+					art = first
+				} else if i == count-1 {
+					art = last
+					want[name] = last
+				}
+				buildTaggedCoverFLAC(t, filepath.Join(root, name), art,
+					"TITLE="+name, "ALBUM=Shared Album", "ARTIST=Shared Artist")
+			}
+			m := addMountedLocalSource(t, s, root)
+			assertCoverScanCycles(t, s, m, want, 2)
+		})
+	}
+}
+
+func TestScanCoverSharingAcrossChangedAndBackfill(t *testing.T) {
+	for _, newDonor := range []bool{false, true} {
+		t.Run(fmt.Sprintf("new-donor=%t", newDonor), func(t *testing.T) {
+			s, _ := newService(t, &fakeRunner{}, t.TempDir())
+			root := t.TempDir()
+			art := maintenancePNG(t, 75)
+			var oldArt, newArt []byte
+			if newDonor {
+				newArt = art
+			} else {
+				oldArt = art
+			}
+			buildTaggedCoverFLAC(t, filepath.Join(root, "old.flac"), oldArt, "ALBUM=Album", "ARTIST=Artist")
+			m := addMountedLocalSource(t, s, root)
+			if _, err := s.ScanChanges(t.Context(), m.ID, true); err != nil {
+				t.Fatal(err)
+			}
+			before, err := s.ListTracks(m.ID)
+			if err != nil || len(before) != 1 {
+				t.Fatalf("initial tracks = %+v, %v", before, err)
+			}
+			if _, err := s.db.Exec(`UPDATE tracks SET cover_hash='' WHERE mount_id=?`, m.ID); err != nil {
+				t.Fatal(err)
+			}
+			buildTaggedCoverFLAC(t, filepath.Join(root, "new.flac"), newArt, "ALBUM=Album", "ARTIST=Artist")
+			filled := 2
+			if newDonor {
+				filled = 1 // new tracks' own pictures are not fallback updates
+			}
+			res, err := s.ScanChanges(t.Context(), m.ID, false)
+			if err != nil || res.Added != 1 || res.Unchanged != 1 || res.CoversFilled != filled {
+				t.Fatalf("mixed backfill = %+v, %v", res, err)
+			}
+			tracks, err := s.ListTracks(m.ID)
+			if err != nil || len(tracks) != 2 {
+				t.Fatalf("tracks = %+v, %v", tracks, err)
+			}
+			for _, tr := range tracks {
+				_, got, err := s.GetCover(tr.CoverHash)
+				if err != nil || !bytes.Equal(got, art) {
+					t.Fatalf("mixed backfill lost cover: %+v, %v", tr, err)
+				}
+				if tr.RelPath == "old.flac" {
+					tr.CoverHash = before[0].CoverHash
+					if !reflect.DeepEqual(tr, before[0]) {
+						t.Fatalf("unchanged track fields changed: before=%+v after=%+v", before[0], tr)
+					}
+				}
+			}
+			res, err = s.ScanChanges(t.Context(), m.ID, false)
+			if err != nil || res.Unchanged != 2 || res.CoversFilled != 0 {
+				t.Fatalf("repeat mixed backfill = %+v, %v", res, err)
+			}
+		})
+	}
+}
+
+func TestReadCoverValidatesFileCache(t *testing.T) {
+	for _, legacy := range []bool{false, true} {
+		t.Run(fmt.Sprintf("legacy=%t", legacy), func(t *testing.T) {
+			s, _ := newService(t, &fakeRunner{}, t.TempDir())
+			root := t.TempDir()
+			art, cached := maintenancePNG(t, 75), maintenancePNG(t, 90)
+			path := filepath.Join(root, "image.flac")
+			buildFLACCover(t, path, art)
+			hash := seedStoredCover(t, s, cached, 1)
+			tr := Track{Path: path, Container: "flac"}
+			cache := &scanCoverCache{
+				files:       map[string]string{path: hash},
+				albums:      map[coverAlbumKey]string{},
+				sidecarMiss: map[string]bool{},
+			}
+			if got, c, err := s.readCover(t.Context(), tr, root, cache); err != nil || got != hash || len(c.Data) != 0 {
+				t.Fatalf("file cache not reused: %q, %v", got, err)
+			}
+			s.art.Remove([]string{hash})
+			if legacy {
+				if _, err := s.db.Exec(`ALTER TABLE covers ADD COLUMN data BLOB`); err != nil {
+					t.Fatal(err)
+				}
+				s.keepCoverBlob = true
+				if _, err := s.db.Exec(`UPDATE covers SET data=? WHERE hash=?`, cached, hash); err != nil {
+					t.Fatal(err)
+				}
+				if got, c, err := s.readCover(t.Context(), tr, root, cache); err != nil || got != hash || len(c.Data) != 0 {
+					t.Fatalf("legacy bytes not reused: %q, %v", got, err)
+				}
+				if _, err := s.db.Exec(`UPDATE covers SET data=NULL WHERE hash=?`, hash); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, c, err := s.readCover(t.Context(), tr, root, cache)
+			if err != nil || got != "" || !bytes.Equal(c.Data, art) || cache.files[path] != "" {
+				t.Fatalf("missing original not re-extracted: hash=%q cover-bytes=%d err=%v", got, len(c.Data), err)
+			}
+		})
+	}
+}
+
+func TestCoverSharingRejectsUnknownIdentity(t *testing.T) {
+	for _, tr := range []Track{
+		{Album: "", Artist: "Known Artist"},
+		{Album: unidentifiedAlbumPrefix + "Loose", Artist: "Known Artist"},
+		{Album: "Known Album"},
+	} {
+		tr.Path = filepath.Join(t.TempDir(), "first.flac")
+		cache := &scanCoverCache{albums: map[coverAlbumKey]string{}}
+		cache.share(tr, strings.Repeat("a", 64))
+		tr.Path = filepath.Join(filepath.Dir(tr.Path), "sibling.flac")
+		if got := cache.sharedHash(tr); got != "" || len(cache.albums) != 0 {
+			t.Fatalf("unknown identity shared a cover: %+v, %q", tr, got)
 		}
 	}
 }
