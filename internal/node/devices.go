@@ -26,12 +26,18 @@ func (s *Service) Devices(nodeID string) ([]Device, error) {
 	if err != nil {
 		return nil, err
 	}
-	seed := n.DacDevice
-	if seed == "" {
-		seed = "default"
-	}
-	if _, err := s.db.Exec(`INSERT OR IGNORE INTO node_devices(node_id,hw,name,enabled,sort) VALUES(?,?, '',1,0)`, nodeID, seed); err != nil {
-		return nil, err
+	// The server's own outputs come from enumeration, not from a seeded
+	// fallback row: an unset preference stays unset and plays through the
+	// machine default, and a stale choice shows up as unavailable instead of
+	// inventing a device nobody picked. See SyncLocalDevices.
+	if nodeID != LocalNodeID {
+		seed := n.DacDevice
+		if seed == "" {
+			seed = "default"
+		}
+		if _, err := s.db.Exec(`INSERT OR IGNORE INTO node_devices(node_id,hw,name,enabled,sort) VALUES(?,?, '',1,0)`, nodeID, seed); err != nil {
+			return nil, err
+		}
 	}
 	rows, err := s.db.Query(`SELECT d.hw,d.name,d.reported_name,d.enabled,d.sort,d.volume,COALESCE(e.enabled,0),d.dsd_mode
 		FROM node_devices d LEFT JOIN playback_device_dsp e ON e.device_key = d.node_id || '::' || d.hw
@@ -50,9 +56,7 @@ func (s *Service) Devices(nodeID string) ([]Device, error) {
 		d.Enabled = enabled != 0
 		d.DSPEnabled = dspEnabled != 0
 		if nodeID == LocalNodeID {
-			if d.ReportedName == "" {
-				d.ReportedName = "系统默认输出"
-			}
+			// The server's own outputs decode DSD to PCM; there is no bit path.
 			d.DSDMode = "pcm"
 		} else if d.DSDMode != "dop" {
 			d.DSDMode = "pcm"
@@ -100,13 +104,77 @@ func (s *Service) SyncDevices(nodeID string, reported map[string]string) error {
 	return tx.Commit()
 }
 
+// SetLocalDevice records which of the server's own outputs playback uses, the
+// same way a terminal's preferred DAC is stored. An empty hw clears the choice,
+// which means "play through the machine default".
+func (s *Service) SetLocalDevice(hw string) error {
+	if hw == "" {
+		hw = LocalDeviceHW
+	}
+	if len(hw) > 256 {
+		return fmt.Errorf("device hw too long")
+	}
+	if _, err := s.Get(LocalNodeID); err != nil {
+		return err
+	}
+	_, err := s.db.Exec(`INSERT INTO server_state(key,value) VALUES(?,?)
+		ON CONFLICT(key) DO UPDATE SET value=excluded.value`, localDeviceStateKey, hw)
+	return err
+}
+
+// SyncLocalDevices registers the outputs enumerated on the server's own
+// machine. Rows the operator has already seen keep their activation and label,
+// so a rescan after hotplug does not undo a choice; rows seen for the first
+// time are activated, because unlike a terminal's DAC list these are outputs
+// the machine is presenting right now and refusing to play until someone
+// clicks "activate" would be a regression for the built-in path.
+func (s *Service) SyncLocalDevices(reported map[string]string) error {
+	if _, err := s.Get(LocalNodeID); err != nil {
+		return err
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var nextSort int
+	if err := tx.QueryRow(`SELECT COALESCE(MAX(sort),-1)+1 FROM node_devices WHERE node_id=?`, LocalNodeID).Scan(&nextSort); err != nil {
+		return err
+	}
+	hws := make([]string, 0, len(reported))
+	for hw := range reported {
+		hws = append(hws, hw)
+	}
+	sort.Strings(hws)
+	for _, hw := range hws {
+		name := reported[hw]
+		if hw == "" || len(hw) > 256 {
+			continue
+		}
+		var known int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM node_devices WHERE node_id=? AND hw=?`, LocalNodeID, hw).Scan(&known); err != nil {
+			return err
+		}
+		if known > 0 {
+			if _, err := tx.Exec(`UPDATE node_devices SET reported_name=CASE WHEN ?<>'' THEN ? ELSE reported_name END
+				WHERE node_id=? AND hw=?`, name, name, LocalNodeID, hw); err != nil {
+				return err
+			}
+			continue
+		}
+		if _, err := tx.Exec(`INSERT INTO node_devices(node_id,hw,reported_name,enabled,sort) VALUES(?,?,?,1,?)`,
+			LocalNodeID, hw, name, nextSort); err != nil {
+			return err
+		}
+		nextSort++
+	}
+	return tx.Commit()
+}
+
 // SetDeviceEnabled activates or deactivates one output for the player picker.
 func (s *Service) SetDeviceEnabled(nodeID, hw string, enabled bool) error {
 	if hw == "" {
 		return fmt.Errorf("device hw required")
-	}
-	if nodeID == LocalNodeID && (hw != LocalDeviceHW || !enabled) {
-		return ErrLocalNode
 	}
 	if _, err := s.Get(nodeID); err != nil {
 		return err
@@ -130,10 +198,7 @@ func (s *Service) SetDeviceDSDMode(nodeID, hw, mode string) error {
 		return fmt.Errorf("invalid dsd mode %q", mode)
 	}
 	if nodeID == LocalNodeID {
-		if hw != LocalDeviceHW {
-			return ErrLocalNode
-		}
-		mode = "pcm"
+		mode = "pcm" // 服务端本机解码到 PCM，没有位完美通路。
 	}
 	if _, err := s.Get(nodeID); err != nil {
 		return err
@@ -147,9 +212,6 @@ func (s *Service) SetDeviceDSDMode(nodeID, hw, mode string) error {
 func (s *Service) SetDeviceVolume(nodeID, hw string, volume int) error {
 	if hw == "" {
 		return fmt.Errorf("device hw required")
-	}
-	if nodeID == LocalNodeID && hw != LocalDeviceHW {
-		return ErrLocalNode
 	}
 	if volume < 0 {
 		volume = 0
@@ -167,9 +229,6 @@ func (s *Service) SetDeviceVolume(nodeID, hw string, volume int) error {
 
 // RenameDevice sets (or clears, with an empty name) the operator label.
 func (s *Service) RenameDevice(nodeID, hw, name string) error {
-	if nodeID == LocalNodeID {
-		return ErrLocalNode
-	}
 	if hw == "" {
 		return fmt.Errorf("device hw required")
 	}

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"hifihub/server/internal/library"
+	"hifihub/server/internal/localaudio"
 	"hifihub/server/internal/mount"
 	"hifihub/server/internal/node"
 	"hifihub/server/internal/store"
@@ -47,6 +48,10 @@ func setupLocal(t *testing.T) *harness {
 
 func setupServer(t *testing.T, localAvailable bool) *harness {
 	t.Helper()
+	// The server machine's own outputs come from enumeration, which on a test
+	// host is whatever audio that box happens to have. Stub it so local-device
+	// assertions mean the same thing everywhere.
+	stubLocalDevices(t, []localaudio.Device{{ID: "hw:0,0", Name: "测试声卡"}, {ID: "hw:1,0", Name: "USB DAC"}}, "")
 	dir := t.TempDir()
 	st, err := store.Open(filepath.Join(dir, "test.db"))
 	if err != nil {
@@ -67,6 +72,15 @@ func setupServer(t *testing.T, localAvailable bool) *harness {
 	go srv.Serve(ctx)
 	t.Cleanup(func() { cancel(); srv.Close(); st.Close() })
 	return &harness{srv: srv, nodes: nodes, lib: lib, st: st}
+}
+
+func stubLocalDevices(t *testing.T, list []localaudio.Device, detail string) {
+	t.Helper()
+	original := localDevices
+	localDevices = func() ([]localaudio.Device, string) {
+		return append([]localaudio.Device(nil), list...), detail
+	}
+	t.Cleanup(func() { localDevices = original })
 }
 
 func (h *harness) register(t *testing.T, alias string, authorized bool) (nodeID, secret string) {

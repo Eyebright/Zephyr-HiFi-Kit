@@ -48,13 +48,29 @@ const (
 
 var ErrLocalNode = errors.New("服务端本机节点不支持远程终端管理")
 
-func localNode() domain.Node {
+// localDeviceStateKey holds the server machine's own output choice. There is no
+// nodes row for the virtual local node, so the preference lives beside the
+// other server-level settings.
+const localDeviceStateKey = "local_dac_device"
+
+// localDevice returns the output the local node plays through: the saved choice,
+// or the machine default when nobody has picked one.
+func (s *Service) localDevice() string {
+	var hw string
+	_ = s.db.QueryRow(`SELECT value FROM server_state WHERE key=?`, localDeviceStateKey).Scan(&hw)
+	if hw == "" {
+		return LocalDeviceHW
+	}
+	return hw
+}
+
+func (s *Service) localNode() domain.Node {
 	now := time.Now().Unix()
 	return domain.Node{
 		NodeID: LocalNodeID, Alias: "服务端本机音频", Arch: runtime.GOARCH,
 		Status: domain.NodeOnline, LastSeen: now, RegisteredAt: now,
 		Authorized: true, PlayProtect: false, OSWindow: DefaultOSWindow,
-		OfflineAfter: 90, DacDevice: LocalDeviceHW, Local: true,
+		OfflineAfter: 90, DacDevice: s.localDevice(), Local: true,
 	}
 }
 
@@ -479,7 +495,7 @@ func scanNode(row interface{ Scan(...any) error }) (domain.Node, error) {
 // Get returns one node.
 func (s *Service) Get(nodeID string) (domain.Node, error) {
 	if nodeID == LocalNodeID {
-		return localNode(), nil
+		return s.localNode(), nil
 	}
 	row := s.db.QueryRow(`SELECT `+nodeCols+` FROM nodes WHERE node_id=?`, nodeID)
 	n, err := scanNode(row)

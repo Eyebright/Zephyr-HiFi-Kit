@@ -180,7 +180,7 @@ I18n.register("features", {
   favReadTrackFailed: ["无法读取收藏曲目", "無法讀取收藏曲目", "Could not load the favorite track"],
   tcSubtitle: ["管理播放终端与每台设备的激活、命名、DSD 与均衡。", "管理播放終端與每臺裝置的啟用、命名、DSD 與均衡。", "Manage playback terminals and per-device activation, naming, DSD and EQ."],
   tcLocalPlayback: ["服务端本机播放", "伺服器本機播放", "Server-local playback"],
-  tcLocalNote: ["使用服务端系统默认输出；不支持远程终端管理。", "使用伺服器系統預設輸出；不支援遠端終端管理。", "Uses the server's system default output; remote terminal management is unavailable."],
+  tcLocalNote: ["播放走服务端本机的音频输出，可在下方选择设备；未选择时使用系统默认输出。不支持远程终端管理。", "播放走伺服器本機的音訊輸出，可在下方選擇裝置；未選擇時使用系統預設輸出。不支援遠端終端管理。", "Playback runs through the server's own audio outputs; pick a device below, or the system default when none is chosen. Remote terminal management is unavailable."],
   tcAdvanced: ["高级维护", "進階維護", "Advanced maintenance"],
   tcWorkspace: ["音频设备工作区", "音訊裝置工作區", "Audio devices workspace"],
   tcAdd: ["添加终端", "新增終端", "Add terminal"],

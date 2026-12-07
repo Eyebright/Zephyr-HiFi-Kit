@@ -104,6 +104,7 @@ I18n.register("errors", {
   audio_backend_unavailable: ["终端安装的是管理包，未包含 ZAT 音频播放后端；请安装对应架构的音频包后再播放。", "終端安裝的是管理套件，未包含 ZAT 音訊播放後端；請安裝對應架構的音訊套件後再播放。", "This endpoint has the management package, which lacks the ZAT audio backend. Install the audio package for its architecture before playing."],
   invalid_playback_device: ["播放设备标识无效，请重新选择播放设备。", "播放裝置識別碼無效，請重新選擇播放裝置。", "The playback device identifier is invalid. Select a playback device again."],
   unknown_audio_device: ["终端未上报该 ALSA 输出设备。", "終端未回報此 ALSA 輸出裝置。", "The endpoint has not reported this ALSA output device."],
+  local_device_unavailable: ["服务端本机没有该音频输出设备，请在终端中心重新选择。", "服務端本機沒有此音訊輸出裝置，請在終端中心重新選擇。", "The server has no such audio output device. Select a playback device again in the Terminals view."],
   device_not_activated: ["播放设备未激活，请先在「播放设备」页激活。", "播放裝置未啟用，請先在「播放裝置」頁啟用。", "Playback device is not activated; activate it on the Devices page first."],
   device_name_invalid: ["设备名称最多40个字符且不含控制字符，留空恢复上报名称。", "裝置名稱最多40個字元且不含控制字元，留空恢復上報名稱。", "Device name must be at most 40 characters without control characters; empty restores the reported name."],
   no_playback_session: ["当前没有正在播放的会话。", "目前沒有正在播放的工作階段。", "There is no active playback session."],

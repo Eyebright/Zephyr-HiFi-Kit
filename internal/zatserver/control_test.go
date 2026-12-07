@@ -33,16 +33,16 @@ type ctrlEvent struct {
 }
 
 type ctrlOpts struct {
-	caps          zat.Caps
-	bitPerfect    bool
-	openedRate    int
-	outputRate    int
-	rejectRates   map[int]bool
-	rejectSetup   func(zat.Setup) bool
+	caps        zat.Caps
+	bitPerfect  bool
+	openedRate  int
+	outputRate  int
+	rejectRates map[int]bool
+	rejectSetup func(zat.Setup) bool
 	// silentSetup acknowledges nothing for the SETUPs it selects, which is how a
 	// terminal that is still busy (or deaf) looks to the server.
-	silentSetup func(zat.Setup) bool
-	statusPTS   *atomic.Uint64
+	silentSetup   func(zat.Setup) bool
+	statusPTS     *atomic.Uint64
 	persistent    bool
 	deviceUpdates <-chan []zat.ALSADevice
 }

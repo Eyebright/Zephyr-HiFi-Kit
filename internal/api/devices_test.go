@@ -36,12 +36,29 @@ func TestPlaybackDeviceAPIValidation(t *testing.T) {
 	if len(remote) != 0 {
 		t.Fatalf("offline registry must be an empty array: %s", b)
 	}
-	if localaudio.Available() {
-		if local == nil || local["node_id"] != "local" || local["device_key"] != "local::default" || local["online"] != true {
+	// The server's own outputs are the enumerated ones, so what this asserts
+	// depends on the test host's audio: an empty enumeration must offer nothing,
+	// and anything offered must be an output enumeration actually found.
+	list, _ := localaudio.Devices()
+	if len(list) == 0 {
+		if local != nil {
+			t.Fatalf("local device must be absent when nothing enumerated: %s", b)
+		}
+	} else {
+		if local == nil || local["node_id"] != "local" || local["online"] != true || local["present"] != true {
 			t.Fatalf("local playback device missing or offline: %s", b)
 		}
-	} else if local != nil {
-		t.Fatalf("local playback device must be absent on unsupported platforms: %s", b)
+		hw, _ := local["hw"].(string)
+		found := false
+		for _, d := range list {
+			if d.ID == hw {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("local device %q is not an enumerated output", hw)
+		}
 	}
 
 	invalid := "not-a-device-key"

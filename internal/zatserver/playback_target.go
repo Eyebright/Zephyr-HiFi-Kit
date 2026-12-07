@@ -95,7 +95,13 @@ func (s *Server) resolveTargetEndpoint(nodeID, deviceKey string, e *endpoint) (p
 			break
 		}
 	}
-	if !activated {
+	// The server's own machine needs no registry row for an unset choice: with
+	// nobody having picked an output, playback uses whatever the OS routes to.
+	// An explicit local::default is still a stale preference and stays subject
+	// to the activation check, so it reads as "choose again" rather than silently
+	// overriding a real device.
+	implicitLocal := nodeID == node.LocalNodeID && !explicit && t.HW == node.LocalDeviceHW
+	if !activated && !implicitLocal {
 		return playbackTarget{}, fmt.Errorf("%w：%s", ErrDeviceNotActivated, t.HW)
 	}
 	if e == nil {
@@ -112,7 +118,7 @@ func (s *Server) resolveTargetEndpoint(nodeID, deviceKey string, e *endpoint) (p
 		e.mu.Unlock()
 		return playbackTarget{}, ErrNotConnected
 	}
-	known := t.HW == "default"
+	known := (t.HW == "default" && nodeID != node.LocalNodeID) || implicitLocal
 	for _, hw := range e.caps.ALSADevices {
 		if hw == t.HW {
 			known = true

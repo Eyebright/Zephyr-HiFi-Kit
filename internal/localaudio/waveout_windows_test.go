@@ -15,7 +15,7 @@ func TestWaveOutHardwareProbe(t *testing.T) {
 	if os.Getenv("HIFIHUB_TEST_WAVEOUT") != "1" {
 		t.Skip("set HIFIHUB_TEST_WAVEOUT=1 to test the system output device")
 	}
-	sink, err := New(zat.S16LE, 96000, 2, 0)
+	sink, err := New(Open{Format: zat.S16LE, Rate: 96000, Channels: 2, Volume: 0})
 	if err != nil {
 		t.Fatal(err)
 	}

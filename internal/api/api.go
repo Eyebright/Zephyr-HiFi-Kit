@@ -26,6 +26,7 @@ import (
 	"hifihub/server/internal/keys"
 	"hifihub/server/internal/library"
 	"hifihub/server/internal/license"
+	"hifihub/server/internal/localaudio"
 	"hifihub/server/internal/metrics"
 	"hifihub/server/internal/node"
 	"hifihub/server/internal/repo"
@@ -582,6 +583,8 @@ func serviceErrorCode(err error, fallback string) string {
 		return "invalid_playback_device"
 	case errors.Is(err, zatserver.ErrUnknownDevice):
 		return "unknown_audio_device"
+	case errors.Is(err, localaudio.ErrUnknownDevice):
+		return "local_device_unavailable"
 	case errors.Is(err, zatserver.ErrDeviceNotActivated):
 		return "device_not_activated"
 	case errors.Is(err, zatserver.ErrNoSession):

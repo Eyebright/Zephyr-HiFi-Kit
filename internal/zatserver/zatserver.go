@@ -279,14 +279,17 @@ type endpoint struct {
 	caps       zat.Caps
 	alsaDevice string
 	prefDevice string
-	underruns  int
-	volume     int // last server-set soft volume; STATUS does not carry it
-	mqa        bool
-	dop        bool
-	dsdRate    int
-	converted  bool
-	bitPerfect bool
-	outputRate int
+	// localDetail explains, for the server's own output, why the enumerated
+	// device list is empty or partial. Empty when enumeration is healthy.
+	localDetail string
+	underruns   int
+	volume      int // last server-set soft volume; STATUS does not carry it
+	mqa         bool
+	dop         bool
+	dsdRate     int
+	converted   bool
+	bitPerfect  bool
+	outputRate  int
 }
 
 // playState is one active push-playback stream.
@@ -1822,7 +1825,11 @@ func (s *Server) playDevices(nodeID string, reported []string, info []zat.ALSADe
 		if name == "" {
 			name = r.HW
 		}
-		out = append(out, PlayDevice{NodeID: nodeID, DeviceKey: makeDeviceKey(nodeID, r.HW), HW: r.HW, Name: name, Present: r.HW == "default" || present[r.HW], Online: s.endpoint(nodeID) != nil, Volume: r.Volume, DSPEnabled: r.DSPEnabled, Local: nodeID == node.LocalNodeID})
+		// A terminal's agent always has a machine default, so that row counts as
+		// present. On the server itself only what enumeration found counts, which
+		// is how a leftover local::default shows up as needing a new choice.
+		isPresent := (r.HW == "default" && nodeID != node.LocalNodeID) || present[r.HW]
+		out = append(out, PlayDevice{NodeID: nodeID, DeviceKey: makeDeviceKey(nodeID, r.HW), HW: r.HW, Name: name, Present: isPresent, Online: s.endpoint(nodeID) != nil, Volume: r.Volume, DSPEnabled: r.DSPEnabled, Local: nodeID == node.LocalNodeID})
 	}
 	return out
 }
@@ -1897,10 +1904,12 @@ func (s *Server) SetDeviceKey(nodeID, deviceKey, device string) error {
 	if !activated {
 		return ErrDeviceNotActivated
 	}
-	if nodeID != node.LocalNodeID {
-		if _, err := s.nodes.Patch(nodeID, node.Patch{DacDevice: &device}); err != nil {
+	if nodeID == node.LocalNodeID {
+		if err := s.nodes.SetLocalDevice(device); err != nil {
 			return err
 		}
+	} else if _, err := s.nodes.Patch(nodeID, node.Patch{DacDevice: &device}); err != nil {
+		return err
 	}
 	return e.control(zat.TypeSetDevice, zat.SetDevice{Device: device})
 }

@@ -1,0 +1,108 @@
+const { test, expect } = require('@playwright/test');
+const { BASE_URL, nodeRow, openConsole, openDeviceTable } = require('./lib/harness');
+
+const LOCAL_ALIAS = '服务端本机音频';
+
+// The loopback origin is the administrator session, so these reads are the same
+// ones the console issues for itself.
+async function apiGet(request, route) {
+  const res = await request.get(`${BASE_URL}/api/v1${route}`, { headers: { Origin: BASE_URL } });
+  expect(res.status(), await res.text()).toBe(200);
+  return res.json();
+}
+
+// The server's own outputs are enumerated rather than invented, so what shows up
+// depends on the audio the test host has. Both branches are asserted: whatever
+// the registry lists must be on screen, and a machine with nothing to enumerate
+// must not be shown a phantom device.
+// The list mode remembers which rows were opened, so a spec expands only when the
+// row is still folded and never races the poll that repaints the table.
+async function expandDevices(row) {
+  const toggle = row.locator('[data-act="tc-dev-expand"][data-id="local"]');
+  if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click();
+}
+
+// The console repaints the row on its own poll, so the checkbox is not a
+// trustworthy signal that a click landed: under load it can show the previous
+// value long after the write. Each attempt therefore asks the server first and
+// only clicks while the server still disagrees, which also keeps a slow repaint
+// from being mistaken for a lost click and writing twice.
+async function setActivation(page, request, hw, want) {
+  const pick = page.locator(`#nd-table input[data-change="tc-dev-act"][data-hw="${hw}"]`);
+  // The checkbox is the visually-hidden half of the switch; an operator toggles
+  // it by clicking the track.
+  const track = pick.locator('xpath=ancestor::label[1]');
+  await expect(async () => {
+    const rows = (await apiGet(request, '/nodes/local/devices')).devices;
+    if (rows.find(d => d.hw === hw).enabled === want) return;
+    await track.click({ timeout: 2000 });
+    throw new Error(`clicked the switch, server still says enabled=${want}`);
+  }, `the switch must set ${hw} to enabled=${want}`).toPass({ timeout: 30_000, intervals: [300] });
+  await expect.poll(() => pick.isChecked(), { timeout: 25_000 }).toBe(want);
+}
+
+test('the server machine lists its own enumerated audio outputs', async ({ page, request }) => {
+  const registry = await apiGet(request, '/nodes/local/devices');
+  const aggregate = await apiGet(request, '/playback/devices');
+  const localKeys = aggregate.filter(d => d.node_id === 'local').map(d => d.device_key).sort();
+  // The picker offers the activated outputs; a row that is registered but switched
+  // off is deliberately absent, so the comparison is against the activated subset.
+  const activated = registry.devices.filter(d => d.enabled).map(d => d.device_key).sort();
+  expect(localKeys, `registry=${JSON.stringify(registry.devices.map(d => [d.hw, d.enabled, d.present]))} picker=${JSON.stringify(aggregate.filter(d => d.node_id === 'local').map(d => [d.hw, d.present]))}`).toEqual(activated);
+  if (registry.devices.length) {
+    expect(activated.length, 'an output enumerated for the first time starts activated').toBe(registry.devices.length);
+  }
+
+  await openConsole(page);
+  await openDeviceTable(page);
+  // openDeviceTable reveals the offline seeded terminal; the server's own node is online,
+  // so the working list has to be read through the online filter instead.
+  await page.locator('#nd-chips [data-act="nd-filter"][data-f="online"]').click();
+  const row = nodeRow(page, LOCAL_ALIAS);
+  await expect(row).toBeVisible();
+  await expandDevices(row);
+
+  if (!registry.devices.length) {
+    await expect(page.locator('#nd-table')).toContainText('暂无登记设备');
+    return;
+  }
+  for (const d of registry.devices) {
+    const key = page.locator('#nd-table .tc-dev-key', { hasText: `local::${d.hw}` });
+    await expect(key).toHaveCount(1);
+    await expect(key.locator('xpath=ancestor::tr[1]')).toContainText(d.name || d.reported_name || d.hw);
+    // The DSD route belongs to terminals with a bit path; the local sink only converts.
+    await expect(key.locator('xpath=ancestor::tr[1]')).not.toContainText('DSD 输出');
+  }
+  const hw = registry.devices[0].hw;
+  const pick = page.locator(`#nd-table input[data-change="tc-dev-act"][data-hw="${hw}"]`);
+  await expect(pick).toBeEnabled();
+
+  // Activation is an operator write, so it goes through the switch on the page
+  // that holds the administrator session.
+  const before = registry.devices[0].enabled;
+  await setActivation(page, request, hw, !before);
+  const flipped = await apiGet(request, '/nodes/local/devices');
+  expect(flipped.devices.find(d => d.hw === hw).enabled, 'the activation must persist').toBe(!before);
+  await setActivation(page, request, hw, before);
+});
+
+// A stale choice is the interesting failure: the output stays listed so the operator
+// can see what was picked, but it reads as unavailable and the cast picker drops it.
+test('an output the server no longer has is listed but not selectable', async ({ page, request }) => {
+  const registry = await apiGet(request, '/nodes/local/devices');
+  const stale = registry.devices.find(d => !d.present);
+  test.skip(!stale, 'every registered output is present on this host');
+  const aggregate = await apiGet(request, '/playback/devices');
+  const row = aggregate.find(d => d.node_id === 'local' && d.hw === stale.hw);
+  expect(row, 'a gone output must still be reported so its label survives').toBeTruthy();
+  expect(row.present).toBe(false);
+
+  await openConsole(page);
+  await openDeviceTable(page);
+  await page.locator('#nd-chips [data-act="nd-filter"][data-f="online"]').click();
+  const node = nodeRow(page, LOCAL_ALIAS);
+  await expandDevices(node);
+  const tr = page.locator('#nd-table .tc-dev-key', { hasText: `local::${stale.hw}` }).locator('xpath=ancestor::tr[1]');
+  await expect(tr).toContainText('未上报');
+  await expect(tr.locator('[data-act="pb-device-pick"]')).toHaveCount(0);
+});

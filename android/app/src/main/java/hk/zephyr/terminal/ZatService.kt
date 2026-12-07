@@ -22,6 +22,7 @@ class ZatService : Service() {
     override fun onCreate() {
         super.onCreate()
         UsbPlaybackHost.get(this).attach()
+        AudioOutputHost.get(this).attach()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null

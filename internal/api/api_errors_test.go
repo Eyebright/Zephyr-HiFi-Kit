@@ -25,6 +25,7 @@ import (
 	"hifihub/server/internal/commands"
 	"hifihub/server/internal/library"
 	"hifihub/server/internal/license"
+	"hifihub/server/internal/localaudio"
 	"hifihub/server/internal/node"
 	"hifihub/server/internal/rollouts"
 	"hifihub/server/internal/task"
@@ -125,6 +126,7 @@ func TestServiceErrorsUseIdentityAndPreserveDiagnostics(t *testing.T) {
 		{update.ErrBusy, "update_busy"}, {rollouts.ErrRingBusy, "rollout_ring_busy"},
 		{zatserver.ErrNotConnected, "zat_not_connected"}, {zatserver.ErrAudioBackendUnavailable, "audio_backend_unavailable"}, {zatserver.ErrInvalidDeviceKey, "invalid_playback_device"},
 		{zatserver.ErrUnknownDevice, "unknown_audio_device"}, {zatserver.ErrDeviceNotActivated, "device_not_activated"},
+		{localaudio.ErrUnknownDevice, "local_device_unavailable"},
 		{zatserver.ErrNoSession, "no_playback_session"}, {zatserver.ErrQueueEmpty, "queue_empty"},
 		{zatserver.ErrQueueEnd, "queue_end"}, {zatserver.ErrQueueIndex, "queue_index_invalid"},
 		{library.ErrNotMounted, "source_not_mounted"}, {library.ErrLibraryBusy, "library_busy"},

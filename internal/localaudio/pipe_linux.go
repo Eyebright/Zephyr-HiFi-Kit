@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -40,33 +41,102 @@ type playerSpec struct {
 	args func(rate, channels int) []string
 }
 
+// The command-line players this sink knows. Variables so a test can point them
+// at a stub; production leaves them alone.
+var (
+	aplayBin  = "aplay"
+	pwPlayBin = "pw-play"
+	paplayBin = "paplay"
+)
+
 // 候选按优先级排列：ALSA 直出最通用（PipeWire 主机上 pipewire-alsa 也吃这一套），其后是
 // 纯 PipeWire、纯 PulseAudio 的客户端。末位是不带延迟参数的 aplay，供不认 --buffer-time
 // 的老版本 alsa-utils 兜底。打开时逐个试，先起来的那个胜出并被记住。
-var playerCandidates = []playerSpec{
-	{"aplay", func(r, c int) []string {
-		return []string{"-q", "-t", "raw", "-f", "S16_LE", "-c", strconv.Itoa(c), "-r", strconv.Itoa(r),
-			"--buffer-time=100000", "-"}
-	}},
-	{"pw-play", func(r, c int) []string {
-		return []string{"--rate=" + strconv.Itoa(r), "--channels=" + strconv.Itoa(c),
-			"--format=s16", "--latency=50ms", "-"}
-	}},
-	{"paplay", func(r, c int) []string {
-		return []string{"--raw", "--format=s16le", "--rate=" + strconv.Itoa(r), "--channels=" + strconv.Itoa(c), "-"}
-	}},
-	{"aplay", func(r, c int) []string {
-		return []string{"-q", "-t", "raw", "-f", "S16_LE", "-c", strconv.Itoa(c), "-r", strconv.Itoa(r), "-"}
-	}},
+func defaultCandidates() []playerSpec {
+	return []playerSpec{
+		{aplayBin, func(r, c int) []string {
+			return []string{"-q", "-t", "raw", "-f", "S16_LE", "-c", strconv.Itoa(c), "-r", strconv.Itoa(r),
+				"--buffer-time=100000", "-"}
+		}},
+		{pwPlayBin, func(r, c int) []string {
+			return []string{"--rate=" + strconv.Itoa(r), "--channels=" + strconv.Itoa(c),
+				"--format=s16", "--latency=50ms", "-"}
+		}},
+		{paplayBin, func(r, c int) []string {
+			return []string{"--raw", "--format=s16le", "--rate=" + strconv.Itoa(r), "--channels=" + strconv.Itoa(c), "-"}
+		}},
+		{aplayBin, func(r, c int) []string {
+			return []string{"-q", "-t", "raw", "-f", "S16_LE", "-c", strconv.Itoa(c), "-r", strconv.Itoa(r), "-"}
+		}},
+	}
 }
 
-func available() bool { return len(resolvedPlayers()) > 0 }
+// aplaySpec is `aplay` aimed at one ALSA name. bufferTime keeps the device
+// latency the default ladder uses.
+func aplaySpec(device string, bufferTime bool) playerSpec {
+	return playerSpec{aplayBin, func(r, c int) []string {
+		args := []string{"-q"}
+		if device != "" {
+			args = append(args, "-D", device)
+		}
+		args = append(args, "-t", "raw", "-f", "S16_LE", "-c", strconv.Itoa(c), "-r", strconv.Itoa(r))
+		if bufferTime {
+			args = append(args, "--buffer-time=100000")
+		}
+		return append(args, "-")
+	}}
+}
+
+func pwPlaySpec() playerSpec {
+	return playerSpec{pwPlayBin, func(r, c int) []string {
+		return []string{"--rate=" + strconv.Itoa(r), "--channels=" + strconv.Itoa(c), "--format=s16", "--latency=50ms", "-"}
+	}}
+}
+
+func paplaySpec() playerSpec {
+	return playerSpec{paplayBin, func(r, c int) []string {
+		return []string{"--raw", "--format=s16le", "--rate=" + strconv.Itoa(r), "--channels=" + strconv.Itoa(c), "-"}
+	}}
+}
+
+var deviceIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:/=,-]{0,127}$`)
+
+// candidates maps one enumerated device id onto the players that can reach it.
+// A hw: device gets ALSA only — quietly falling back to the machine default would
+// play on an output nobody chose — while the sound-server ids use that server's
+// own client, which is the only way to reach it when ALSA has no plugin.
+func candidates(device string) ([]playerSpec, error) {
+	switch {
+	case device == "" || device == defaultDeviceID:
+		return defaultCandidates(), nil
+	case strings.HasPrefix(device, "hw:"):
+		return []playerSpec{aplaySpec(device, true), aplaySpec(device, false),
+			aplaySpec("plug"+device, true), aplaySpec("plug"+device, false)}, nil
+	case device == pipewireDeviceID:
+		return []playerSpec{pwPlaySpec(), aplaySpec(device, true)}, nil
+	case device == pulseDeviceID:
+		return []playerSpec{paplaySpec(), aplaySpec(device, true)}, nil
+	case deviceIDPattern.MatchString(device):
+		return []playerSpec{aplaySpec(device, true), aplaySpec(device, false)}, nil
+	default:
+		return nil, fmt.Errorf("%w（%s）", ErrUnknownDevice, device)
+	}
+}
+
+func deviceLabel(device string) string {
+	if device == "" {
+		return defaultDeviceName
+	}
+	return device
+}
+
+func available() bool { return len(resolvedPlayers(defaultCandidates())) > 0 }
 
 // resolvedPlayers 每次开机都重新查 PATH：音频工具链完全可能在服务端装好之后才补上，
 // 而这条路只在建立播放会话时走一次，不值得缓存。
-func resolvedPlayers() []playerSpec {
-	out := make([]playerSpec, 0, len(playerCandidates))
-	for _, p := range playerCandidates {
+func resolvedPlayers(specs []playerSpec) []playerSpec {
+	out := make([]playerSpec, 0, len(specs))
+	for _, p := range specs {
 		if path, err := exec.LookPath(p.bin); err == nil {
 			p.bin = path
 			out = append(out, p)
@@ -102,20 +172,24 @@ type pipeSink struct {
 	done   chan struct{}
 }
 
-func newSink(rate, channels, volume int) (Sink, error) {
+func newSink(device string, rate, channels, volume int) (Sink, error) {
 	if rate <= 0 || channels <= 0 || channels > 2 {
 		return nil, fmt.Errorf("无效的本地音频参数：%d Hz/%d ch", rate, channels)
 	}
 	if rate > maxLocalRate {
 		return nil, fmt.Errorf("本地音频输出最高支持 %d Hz", maxLocalRate)
 	}
-	cands := resolvedPlayers()
+	wanted, err := candidates(device)
+	if err != nil {
+		return nil, err
+	}
+	cands := resolvedPlayers(wanted)
 	if len(cands) == 0 {
-		return nil, errors.New("未找到 aplay/pw-play/paplay，服务端无法在本机出声")
+		return nil, fmt.Errorf("未找到 %s 可用的播放器（aplay/pw-play/paplay），服务端无法在本机出声", deviceLabel(device))
 	}
 	s := &pipeSink{
 		rate: rate, channels: channels, align: channels * 2,
-		lead: int64(rate) * int64(leadTime) / int64(time.Second),
+		lead:  int64(rate) * int64(leadTime) / int64(time.Second),
 		cands: cands, volume: clampVolume(volume), buf: make([]byte, 0, bufferCeil),
 		done: make(chan struct{}),
 	}

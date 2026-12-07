@@ -5,7 +5,19 @@ package player
 /*
 #cgo LDFLAGS: -laaudio
 #include <aaudio/AAudio.h>
+#include <dlfcn.h>
 #include <stdlib.h>
+
+typedef aaudio_result_t (*zatSetDeviceIdFn)(AAudioStreamBuilder *, int32_t);
+
+// AAudioStreamBuilder_setDeviceId is API 28+. Calling it by name would make
+// libaaudio fail to resolve on API 26/27, so the symbol is looked up at runtime:
+// -1 means this Android cannot route, 1 means it refused this device id.
+static inline int zatApplyDeviceId(AAudioStreamBuilder *b, int32_t id) {
+    zatSetDeviceIdFn fn = (zatSetDeviceIdFn)dlsym(RTLD_DEFAULT, "AAudioStreamBuilder_setDeviceId");
+    if (fn == NULL) return -1;
+    return fn(b, id) == AAUDIO_OK ? 0 : 1;
+}
 */
 import "C"
 
@@ -23,9 +35,9 @@ import (
 // the ALSA backend: blocking writes pace the source at the sample clock. SHARED
 // sharing lets the Android mixer resample to the device's native clock so every
 // source rate plays reliably (PROTOCOL.md §9); AAudio cannot guarantee MQA bits.
-// AAudio has no ALSA device names; the negotiated device string is ignored and
-// the default output is used. S24_LE maps to AAUDIO_FORMAT_PCM_I24_PACKED (3-byte
-// packed little-endian), matching the wire format exactly.
+// AAudio has no ALSA names, so an "and:<n>" device is applied through its Android
+// AudioManager id; any other name routes to the default output. S24_LE maps to
+// AAUDIO_FORMAT_PCM_I24_PACKED (3-byte packed little-endian), matching the wire format exactly.
 type aaudioPlayer struct {
 	stream     *C.AAudioStream
 	frameBytes int
@@ -36,6 +48,11 @@ type aaudioPlayer struct {
 	rs         *resampler
 	opened     openCombo
 	floatOut   bool
+	// device is the output the server asked for; scoped/deviceID carry its Android
+	// AudioManager id when that name is routable ("and:<n>").
+	device   string
+	deviceID int32
+	scoped   bool
 }
 
 // openCombo records the builder parameters that actually opened on this
@@ -68,7 +85,7 @@ func aaudioFormat(f zat.Format) (C.aaudio_format_t, error) {
 // 0 leaves the sample rate unset so AAudio picks the device's native clock; the
 // caller then resamples the source to that rate. Forcing a specific rate makes
 // USB DACs re-enumerate and drop the stream (AAUDIO_ERROR_DISCONNECTED).
-func openAAudio(sf C.aaudio_format_t, rate, channels int, exclusive bool, perf C.aaudio_performance_mode_t) (*C.AAudioStream, C.aaudio_result_t) {
+func openAAudio(sf C.aaudio_format_t, rate, channels int, exclusive bool, perf C.aaudio_performance_mode_t, deviceID int32, scoped bool) (*C.AAudioStream, C.aaudio_result_t) {
 	var b *C.AAudioStreamBuilder
 	if rc := C.AAudio_createStreamBuilder(&b); rc != C.AAUDIO_OK {
 		return nil, rc
@@ -81,6 +98,16 @@ func openAAudio(sf C.aaudio_format_t, rate, channels int, exclusive bool, perf C
 	}
 	C.AAudioStreamBuilder_setChannelCount(b, C.int32_t(channels))
 	C.AAudioStreamBuilder_setPerformanceMode(b, perf)
+	if scoped {
+		switch C.zatApplyDeviceId(b, C.int32_t(deviceID)) {
+		case 0:
+		case -1:
+			// API < 28: the mixer picks the output, as it did before routing existed.
+			slog.Warn("aaudio output routing needs Android 9; playing through the default output")
+		default:
+			return nil, C.AAUDIO_ERROR_UNAVAILABLE
+		}
+	}
 	// setUsage/setContentType are API 28+; omitted to keep the minSdk 26 (Android
 	// 8.0) floor. The default output attributes are correct for music playback.
 	if exclusive {
@@ -116,7 +143,7 @@ func (p *aaudioPlayer) openStreamNegotiated(rate, channels int) (*C.AAudioStream
 	}
 	var lastRC C.aaudio_result_t
 	for _, c := range ladder {
-		s, rc := openAAudio(c.sf, c.rate, channels, false, c.perf)
+		s, rc := openAAudio(c.sf, c.rate, channels, false, c.perf, p.deviceID, p.scoped)
 		if rc == C.AAUDIO_OK {
 			p.opened = c
 			slog.Info("aaudio stream opened",
@@ -124,13 +151,17 @@ func (p *aaudioPlayer) openStreamNegotiated(rate, channels int) (*C.AAudioStream
 				"stream_rate", int(C.AAudioStream_getSampleRate(s)),
 				"performance_mode", int(c.perf),
 				"requested_format", int(c.sf),
-				"stream_format", int(C.AAudioStream_getFormat(s)))
+				"stream_format", int(C.AAudioStream_getFormat(s)),
+				"device", p.device)
 			return s, nil
 		}
 		lastRC = rc
 		if rc != C.AAUDIO_ERROR_ILLEGAL_ARGUMENT && rc != C.AAUDIO_ERROR_INVALID_FORMAT {
 			break
 		}
+	}
+	if p.scoped {
+		return nil, fmt.Errorf("player: AAudio cannot open output %q: %d", p.device, int(lastRC))
 	}
 	return nil, fmt.Errorf("player: AAudioStreamBuilder_openStream: %d", int(lastRC))
 }
@@ -151,6 +182,11 @@ func (p *aaudioPlayer) Open(format zat.Format, rate, channels int, device string
 	// The source is then resampled to whatever rate the stream actually runs at.
 	p.sf = sf
 	p.opened = openCombo{}
+	p.device = device
+	p.deviceID, p.scoped = 0, false
+	if id, ok := androidDeviceID(device); ok {
+		p.deviceID, p.scoped = int32(id), true
+	}
 	s, err := p.openStreamNegotiated(rate, channels)
 	if err != nil {
 		return err

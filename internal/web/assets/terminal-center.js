@@ -405,6 +405,8 @@ function tcDeviceName(d) {
 }
 function tcDeviceTable(n, devices, opts = {}) {
   const id = n.node_id, editable = !!opts.editable;
+  // The server's own outputs decode DSD to PCM, so that choice is not theirs to make.
+  const showDSD = editable && TC.admin && !opts.local;
   const rows = devices.map(d => {
     const deviceKey = playbackDeviceKey(d) || id + "::" + d.hw;
     const label = tcDeviceName(d);
@@ -424,15 +426,23 @@ function tcDeviceTable(n, devices, opts = {}) {
       : `<div class="tc-dev-name-line"><span class="tc-dev-name">${esc(tcDeviceName(d))}</span>${editable && TC.admin ? `<button class="btn ghost xs" data-act="tc-dev-rename" data-id="${esc(id)}" data-hw="${esc(d.hw)}" title="${esc(tcT("tcDevRename"))}">${icon("edit", 12)} ${esc(tcT("tcDevRename"))}</button>` : ""}</div>`;
     const activateCell = editable ? `<td><label class="switch sm" title="${esc(tcT("tcDevActivate"))}"><input type="checkbox" data-change="tc-dev-act" data-id="${esc(id)}" data-hw="${esc(d.hw)}" ${d.enabled ? "checked" : ""} ${TC.admin ? "" : "disabled"} aria-label="${esc(tcT("tcDevActivate"))} ${esc(label)}"><span class="track"></span></label></td>` : "";
     const playCell = editable ? "" : `<td>${playable ? terminalPlaySummary(opts.playStates?.[deviceKey]) : ""}</td>`;
-    return `<tr class="tc-device-row ${d.enabled ? "on" : ""} ${d.present ? "" : "absent"}">${activateCell}<td>${nameCell}</td><td class="mono tc-dev-key">${esc(deviceKey)}</td><td><div class="tc-dev-states">${states.join("")}</div>${editable && TC.admin ? `<select class="inp xs tc-dev-dsd" data-change="tc-dev-dsd" data-id="${esc(id)}" data-hw="${esc(d.hw)}" aria-label="${esc(tcT("tcDsdMode"))}" title="${esc(tcT("tcDsdMode"))}"><option value="pcm" ${d.dsd_mode !== "dop" ? "selected" : ""}>${esc(tcT("tcDsdPcm"))}</option><option value="dop" ${d.dsd_mode === "dop" ? "selected" : ""}>${esc(tcT("tcDsdDop"))}</option></select>` : ""}</td>${playCell}</tr>`;
+    return `<tr class="tc-device-row ${d.enabled ? "on" : ""} ${d.present ? "" : "absent"}">${activateCell}<td>${nameCell}</td><td class="mono tc-dev-key">${esc(deviceKey)}</td><td><div class="tc-dev-states">${states.join("")}</div>${showDSD ? `<select class="inp xs tc-dev-dsd" data-change="tc-dev-dsd" data-id="${esc(id)}" data-hw="${esc(d.hw)}" aria-label="${esc(tcT("tcDsdMode"))}" title="${esc(tcT("tcDsdMode"))}"><option value="pcm" ${d.dsd_mode !== "dop" ? "selected" : ""}>${esc(tcT("tcDsdPcm"))}</option><option value="dop" ${d.dsd_mode === "dop" ? "selected" : ""}>${esc(tcT("tcDsdDop"))}</option></select>` : ""}</td>${playCell}</tr>`;
   }).join("");
   return `<div class="tc-device-table-wrap${opts.inline ? " inline" : ""}"><table class="tbl tc-device-table"><tbody>${rows}</tbody></table></div>`;
+}
+// The server machine's own outputs come from enumeration, so the drawer gives
+// them the same activation and naming controls a terminal's DAC list has.
+function tcLocalDeviceSection(n) {
+  const devs = S.nodeDevs[n.node_id];
+  if (!Array.isArray(devs)) return `<div class="tc-dev-empty"><span class="lbl">${esc(tcT("tcPlayDevices"))}</span><span class="sub">${esc(tcT("tcDevsNotLoaded"))}</span></div>`;
+  if (!devs.length) return `<div class="tc-dev-empty"><span class="lbl">${esc(tcT("tcPlayDevices"))}</span><span class="sub">${esc(tcT("tcNoDevs"))}</span></div>`;
+  return `<div class="lbl tc-dev-title">${esc(tcT("tcPlayDevices"))}</div>${tcDeviceTable(n, devs, { editable: true, local: true })}`;
 }
 function tcDevStrip(n) {
   const id = n.node_id, devs = S.nodeDevs[id];
   if (!Array.isArray(devs)) return `<tr class="tc-dev-row"><td colspan="7"><div class="tc-dev-empty"><span class="lbl">${esc(tcT("tcPlayDevices"))}</span><span class="sub">${esc(tcT("tcDevsNotLoaded"))}</span></div></td></tr>`;
   if (!devs.length) return `<tr class="tc-dev-row"><td colspan="7"><div class="tc-dev-empty"><span class="lbl">${esc(tcT("tcPlayDevices"))}</span><span class="sub">${esc(tcT("tcNoDevs"))}</span></div></td></tr>`;
-  return `<tr class="tc-dev-row"><td colspan="7">${tcDeviceTable(n, devs, { editable: !n.local, inline: true })}</td></tr>`;
+  return `<tr class="tc-dev-row"><td colspan="7">${tcDeviceTable(n, devs, { editable: true, local: n.local, inline: true })}</td></tr>`;
 }
 function paintNodeTable() {
   const el = $("#nd-table"); if (!el) return;
@@ -563,7 +573,7 @@ async function openNodeDrawer(id) {
 function nodeDrawerBody(n, apps) {
   const id = n.node_id;
   if (n.local) {
-    return `<div class="d-sec"><span class="lbl">${esc(tcT("tcLocalPlayback"))}</span><div class="kv">${kvRow(tcT("tcConnection"), statusBadge(n.status))}${kvRow(tcT("tcSystemArch"), esc(n.arch || tcT("notReported")))}${kvRow(tcT("tcPlayDevices"), esc((S.nodeDevs[id] || []).map(tcDeviceName).join(" / ") || tcT("tcNoDevs")))}</div><p class="hint">${esc(tcT("tcLocalNote"))}</p></div><div class="d-sec"><span class="lbl">${esc(tcT("tcPlayback"))}</span>${terminalPlaybackSection(n)}</div>`;
+    return `<div class="d-sec"><span class="lbl">${esc(tcT("tcLocalPlayback"))}</span><div class="kv">${kvRow(tcT("tcConnection"), statusBadge(n.status))}${kvRow(tcT("tcSystemArch"), esc(n.arch || tcT("notReported")))}</div><p class="hint">${esc(tcT("tcLocalNote"))}</p>${tcLocalDeviceSection(n)}</div><div class="d-sec"><span class="lbl">${esc(tcT("tcPlayback"))}</span>${terminalPlaybackSection(n)}</div>`;
   }
   let html = `<nav class="tc-tabs" aria-label="${esc(tcT("tcNodeDetails"))}">${[["overview", tcT("tcOverview")], ["services", tcT("installedServices")], ["maintenance", tcT("tcMaintenance")]].map(([key, name]) => `<button class="btn ghost sm ${TC.detailTab === key ? "active" : ""}" data-act="tc-detail-tab" data-tab="${key}" aria-pressed="${TC.detailTab === key}">${esc(name)}</button>`).join("")}</nav>`;
   if (n.status !== "online") html += `<div class="banner warn">${esc(tcT("tcOfflineWarning", { time: tcAgo(n.last_seen) }))}</div>`;

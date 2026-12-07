@@ -30,6 +30,7 @@ object ZatCore {
     private external fun nativeUsbPlan(devHex: String, cfgHex: String, obsJSON: String): String
     private external fun nativeUsbValidate(iface: Int, alt: Int, replyHex: String): String
     private external fun nativeUsbSetDevices(devicesJSON: String): String
+    private external fun nativeAudioSetDevices(devicesJSON: String): String
     private external fun nativeUsbToneStart(reqJSON: String): String
     private external fun nativeUsbToneStat(): String
     private external fun nativeUsbToneStop(): String
@@ -100,6 +101,10 @@ object ZatCore {
         runCatching { JSONObject(nativeUsbValidate(iface, alt, replyHex)) }.getOrNull()
 
     fun usbDevices(devicesJSON: String) { runCatching { nativeUsbSetDevices(devicesJSON) } }
+
+    /** The phone's own outputs, as [{"hw":"and:<id>","name":...}]. Reported at
+     *  startup and whenever the audio routing changes. */
+    fun audioDevices(devicesJSON: String) { runCatching { nativeAudioSetDevices(devicesJSON) } }
 
     /** Called by Go on its render thread; the host only performs USB operations. */
     @JvmStatic

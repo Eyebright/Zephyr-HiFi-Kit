@@ -761,7 +761,10 @@ test("local server node is visible but excluded from selection, seats and remote
   const local = { node_id: "local", alias: "服务端本机音频", status: "online", arch: "amd64", playing: false, authorized: true, local: true };
   const remote = h.node("a", "online");
   h.nodes = [local, remote];
-  h.devices.local = [{ hw: "default", name: "系统默认输出", enabled: true, present: true, online: true, dsd_mode: "pcm" }];
+  h.devices.local = [
+    { hw: "hw:0,0", name: "扬声器 (Synaptics HD Audio)", reported_name: "扬声器 (Synaptics HD Audio)", enabled: true, present: true, online: true, dsd_mode: "pcm", local: true },
+    { hw: "hw:1,0", name: "", reported_name: "USB DAC", enabled: false, present: false, online: true, dsd_mode: "pcm", local: true },
+  ];
   h.run("S.sel.add('local'); TC.admin=true; TC.loading=false");
   await h.run("refreshTerminalCenter()");
   assert.equal(h.run("S.sel.has('local')"), false);
@@ -771,30 +774,38 @@ test("local server node is visible but excluded from selection, seats and remote
   assert.equal(h.run("S.sel.has('local')"), false);
   assert.equal(h.run("S.sel.has('a')"), true);
   assert.doesNotMatch(h.elements.get("#tc-seats").textContent, /2 \/ 3/);
-  h.run("TC.expanded.add('local'); paintNodeTable()");
+  h.run("TC.expanded.add('local'); TC.admin=true; paintNodeTable()");
   const html = h.elements.get("#nd-table").innerHTML;
   assert.match(html, /服务端本机播放/);
-  assert.match(html, /local::default/);
+  assert.match(html, /local::hw:0,0/);
+  assert.ok(html.includes("扬声器 (Synaptics HD Audio)"));
+  assert.doesNotMatch(html, /local::default/);
   assert.doesNotMatch(html, /data-change="node-sel" data-id="local"/);
   assert.doesNotMatch(html, /data-act="tc-install" data-id="local"/);
   assert.doesNotMatch(html, /data-act="node-delete" data-id="local"/);
-  assert.doesNotMatch(html, /data-change="tc-dev-act" data-id="local"/);
-  assert.doesNotMatch(html, /data-act="tc-dev-rename" data-id="local"/);
+  // Enumeration gives the server's own outputs the same controls a terminal's DACs have,
+  // minus the DSD route: the local sink only ever decodes DSD to PCM.
+  assert.equal((html.match(/data-change="tc-dev-act" data-id="local"/g) || []).length, 2);
+  assert.equal((html.match(/data-act="tc-dev-rename" data-id="local"/g) || []).length, 2);
+  assert.doesNotMatch(html, /tc-dev-dsd" data-change="tc-dev-dsd" data-id="local"/);
 });
 
 test("local server node drawer only reads devices and playback without remote controls", async () => {
   const h = harness();
   const local = { node_id: "local", alias: "服务端本机音频", status: "online", arch: "amd64", authorized: true, local: true };
   h.nodes = [local];
-  h.devices.local = [{ hw: "default", name: "系统默认输出", enabled: true, present: true, online: true }];
+  h.devices.local = [{ hw: "hw:0,0", name: "扬声器 (Synaptics HD Audio)", reported_name: "扬声器 (Synaptics HD Audio)", enabled: true, present: true, online: true, dsd_mode: "pcm", local: true }];
   h.run("TC.admin=true");
   await h.run("openNodeDrawer('local')");
   assert.ok(h.calls.some(c => c.route === "/nodes/local/devices"));
-  assert.ok(h.calls.some(c => c.route === "/nodes/local/play?device_key=local%3A%3Adefault"));
+  assert.ok(h.calls.some(c => c.route === "/nodes/local/play?device_key=local%3A%3Ahw%3A0%2C0"));
   assert.ok(!h.calls.some(c => c.route === "/nodes/local/apps" || c.route === "/nodes/local/local/api/status"));
   assert.equal(h.drawer.foot, "");
   assert.match(h.drawer.body, /服务端本机播放/);
-  assert.match(h.drawer.body, /local::default/);
+  assert.match(h.drawer.body, /local::hw:0,0/);
+  assert.match(h.drawer.body, /data-change="tc-dev-act" data-id="local"/);
+  assert.doesNotMatch(h.drawer.body, /tc-dev-dsd" data-change="tc-dev-dsd" data-id="local"/);
+  assert.doesNotMatch(h.drawer.body, /local::default/);
   assert.doesNotMatch(h.drawer.body, /data-act="tc-detail-tab"|data-act="tc-install"|data-act="node-reboot"|data-act="node-auth"/);
 });
 

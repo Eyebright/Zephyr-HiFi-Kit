@@ -346,7 +346,7 @@ func TestRequireLeavesLocalEndpointAlone(t *testing.T) {
 	h.srv.WithTLS(zat.TLSRequire, cert)
 	local := h.srv.endpoint(node.LocalNodeID).local
 	sink := &fakeLocalSink{align: 4}
-	local.factory = func(zat.Format, int, int, int) (localaudio.Sink, error) { return sink, nil }
+	local.factory = func(localaudio.Open) (localaudio.Sink, error) { return sink, nil }
 	trackID, pcm := h.addWAVTrack(t, 2000)
 	if _, err := h.srv.StartPlay(t.Context(), node.LocalNodeID, trackID); err != nil {
 		t.Fatalf("local StartPlay under require: %v", err)

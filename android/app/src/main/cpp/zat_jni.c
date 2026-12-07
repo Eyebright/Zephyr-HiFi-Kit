@@ -25,6 +25,7 @@ extern char *ZatUsbToneStat(void);
 extern char *ZatUsbToneStop(void);
 extern void ZatSetJNI(JavaVM *vm, jclass cls);
 extern char *ZatUsbSetDevices(char *devicesJSON);
+extern char *ZatAudioSetDevices(char *devicesJSON);
 extern void ZatFree(char *p);
 
 static JavaVM *jni_vm;
@@ -159,6 +160,14 @@ JNIEXPORT jstring JNICALL
 Java_hk_zephyr_terminal_ZatCore_nativeUsbSetDevices(JNIEnv *env, jobject thiz, jstring devices) {
     const char *d = (*env)->GetStringUTFChars(env, devices, NULL);
     char *res = ZatUsbSetDevices((char *)d);
+    (*env)->ReleaseStringUTFChars(env, devices, d);
+    return take(env, res);
+}
+
+JNIEXPORT jstring JNICALL
+Java_hk_zephyr_terminal_ZatCore_nativeAudioSetDevices(JNIEnv *env, jobject thiz, jstring devices) {
+    const char *d = (*env)->GetStringUTFChars(env, devices, NULL);
+    char *res = ZatAudioSetDevices((char *)d);
     (*env)->ReleaseStringUTFChars(env, devices, d);
     return take(env, res);
 }

@@ -56,6 +56,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
         UsbPlaybackHost.get(this).attach()
+        AudioOutputHost.get(this).attach()
         setup = findViewById(R.id.setup)
         topbar = findViewById(R.id.topbar)
         web = findViewById(R.id.webview)

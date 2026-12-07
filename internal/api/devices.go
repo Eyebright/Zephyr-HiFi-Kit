@@ -50,7 +50,7 @@ func (a *API) deviceRows(id string) ([]map[string]any, error) {
 		out = append(out, map[string]any{
 			"hw": d.HW, "name": d.Name, "reported_name": reported,
 			"enabled": d.Enabled, "sort": d.Sort, "volume": d.Volume, "device_key": id + "::" + d.HW,
-			"present": d.HW == "default" || present[d.HW], "online": st.Connected,
+			"present": (d.HW == "default" && id != node.LocalNodeID) || present[d.HW], "online": st.Connected,
 			"dsp_enabled": d.DSPEnabled, "dsd_mode": d.DSDMode, "local": id == node.LocalNodeID,
 		})
 	}

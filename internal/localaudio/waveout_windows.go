@@ -25,6 +25,8 @@ var (
 	waveOutReset           = winmm.NewProc("waveOutReset")
 	waveOutClose           = winmm.NewProc("waveOutClose")
 	waveOutGetPosition     = winmm.NewProc("waveOutGetPosition")
+	waveOutGetNumDevs      = winmm.NewProc("waveOutGetNumDevs")
+	waveOutGetDevCaps      = winmm.NewProc("waveOutGetDevCapsW")
 	createEvent            = kernel32.NewProc("CreateEventW")
 	setEvent               = kernel32.NewProc("SetEvent")
 	closeHandle            = kernel32.NewProc("CloseHandle")
@@ -90,7 +92,7 @@ type waveOutSink struct {
 
 func available() bool { return true }
 
-func newSink(rate, channels, volume int) (Sink, error) {
+func newSink(device string, rate, channels, volume int) (Sink, error) {
 	if rate <= 0 || channels <= 0 || channels > 2 {
 		return nil, fmt.Errorf("无效的本地音频参数：%d Hz/%d ch", rate, channels)
 	}
@@ -109,12 +111,17 @@ func newSink(rate, channels, volume int) (Sink, error) {
 		formatTag: 1, channels: uint16(channels), samplesPerSec: uint32(rate),
 		avgBytesPerSec: uint32(rate) * uint32(align), blockAlign: align, bitsPerSample: 16,
 	}
+	index, label, err := waveOutIndex(device)
+	if err != nil {
+		_, _, _ = closeHandle.Call(event)
+		return nil, err
+	}
 	var handle uintptr
-	code, _, _ := waveOutOpen.Call(uintptr(unsafe.Pointer(&handle)), waveMapper,
+	code, _, _ := waveOutOpen.Call(uintptr(unsafe.Pointer(&handle)), index,
 		uintptr(unsafe.Pointer(&format)), event, 0, waveCallbackEvent)
 	if code != 0 {
 		_, _, _ = closeHandle.Call(event)
-		return nil, fmt.Errorf("打开系统默认音频输出失败（winmm %d）", code)
+		return nil, fmt.Errorf("打开音频输出「%s」失败（winmm %d）", label, code)
 	}
 	s := &waveOutSink{
 		handle: handle, event: event, align: align, volume: volume,

@@ -4,12 +4,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
 
 	"hifihub/server/internal/localaudio"
 	"hifihub/server/internal/node"
 	"hifihub/zat"
 )
+
+// localDevices is the enumeration seam: the same list the terminal center
+// shows for the server's own machine. Tests replace it.
+var localDevices = localaudio.Devices
 
 type localOutput struct {
 	e       *endpoint
@@ -38,12 +43,10 @@ func (s *Server) registerLocalAudio(factory localaudio.Factory) {
 		state:  zat.StateIdle,
 		volume: volume,
 		caps: zat.Caps{
-			Codecs:         []string{"pcm_s16le"},
-			Formats:        []zat.Format{zat.S16LE},
-			Rates:          serverPCMRates,
-			MaxChannels:    2,
-			ALSADevices:    []string{node.LocalDeviceHW},
-			ALSADeviceInfo: []zat.ALSADevice{{HW: node.LocalDeviceHW, Name: "系统默认输出"}},
+			Codecs:      []string{"pcm_s16le"},
+			Formats:     []zat.Format{zat.S16LE},
+			Rates:       serverPCMRates,
+			MaxChannels: 2,
 		},
 		alsaDevice: node.LocalDeviceHW,
 		prefDevice: node.LocalDeviceHW,
@@ -52,6 +55,54 @@ func (s *Server) registerLocalAudio(factory localaudio.Factory) {
 	s.mu.Lock()
 	s.conns[node.LocalNodeID] = e
 	s.mu.Unlock()
+	s.syncLocalDevices(e)
+}
+
+// syncLocalDevices refreshes the server machine's own outputs: the list a
+// playback session is validated against, and the rows the picker offers. It runs
+// at startup and on every status read, so plugging in a USB DAC reaches the
+// server the same way an agent's ALSA rescan reaches a terminal. localaudio
+// caches the enumeration, so this is cheap until the signature changes.
+func (s *Server) syncLocalDevices(e *endpoint) {
+	list, detail := localDevices()
+	e.mu.Lock()
+	changed := detail != e.localDetail
+	if len(list) != len(e.caps.ALSADevices) {
+		changed = true
+	} else {
+		known := make(map[string]bool, len(e.caps.ALSADevices))
+		for _, hw := range e.caps.ALSADevices {
+			known[hw] = true
+		}
+		for _, d := range list {
+			if !known[d.ID] {
+				changed = true
+				break
+			}
+		}
+	}
+	if changed {
+		e.localDetail = detail
+		ids := make([]string, 0, len(list))
+		info := make([]zat.ALSADevice, 0, len(list))
+		for _, d := range list {
+			ids = append(ids, d.ID)
+			info = append(info, zat.ALSADevice{HW: d.ID, Name: d.Name})
+		}
+		e.caps.ALSADevices = ids
+		e.caps.ALSADeviceInfo = info
+	}
+	e.mu.Unlock()
+	if !changed {
+		return
+	}
+	reported := make(map[string]string, len(list))
+	for _, d := range list {
+		reported[d.ID] = d.Name
+	}
+	if err := s.nodes.SyncLocalDevices(reported); err != nil {
+		slog.Warn("zat local devices", "err", err)
+	}
 }
 
 func (s *Server) LocalAudioAvailable() bool {
@@ -122,7 +173,7 @@ func (l *localOutput) writeFrame(f zat.Frame) error {
 		if err := json.Unmarshal(f.Payload, &setDevice); err != nil {
 			return err
 		}
-		if setDevice.Device != node.LocalDeviceHW {
+		if !l.knowsDevice(setDevice.Device) {
 			return ErrUnknownDevice
 		}
 		l.e.mu.Lock()
@@ -136,12 +187,29 @@ func (l *localOutput) writeFrame(f zat.Frame) error {
 	}
 }
 
-func (l *localOutput) setup(setup zat.Setup) error {
-	if setup.ALSADevice != node.LocalDeviceHW {
-		return ErrUnknownDevice
+// knowsDevice reports whether the machine currently has this output. The
+// unresolved default is always accepted: it names no hardware, just whatever
+// the OS routes to, which is what a session with no chosen device gets.
+func (l *localOutput) knowsDevice(device string) bool {
+	if device == "" || device == node.LocalDeviceHW {
+		return true
 	}
+	l.e.mu.Lock()
+	defer l.e.mu.Unlock()
+	for _, hw := range l.e.caps.ALSADevices {
+		if hw == device {
+			return true
+		}
+	}
+	return false
+}
+
+func (l *localOutput) setup(setup zat.Setup) error {
 	if setup.Format != zat.S16LE {
 		return errors.New("本地音频仅支持 S16LE PCM")
+	}
+	if !l.knowsDevice(setup.ALSADevice) {
+		return localaudio.ErrUnknownDevice
 	}
 	l.opMu.Lock()
 	defer l.opMu.Unlock()
@@ -152,7 +220,10 @@ func (l *localOutput) setup(setup zat.Setup) error {
 	l.mu.Lock()
 	volume := l.volume
 	l.mu.Unlock()
-	sink, err := l.factory(setup.Format, setup.Rate, setup.Channels, volume)
+	sink, err := l.factory(localaudio.Open{
+		Format: setup.Format, Rate: setup.Rate, Channels: setup.Channels,
+		Volume: volume, Device: setup.ALSADevice,
+	})
 	if err != nil {
 		return fmt.Errorf("打开本地音频输出失败：%w", err)
 	}
@@ -301,6 +372,7 @@ func (e *endpoint) refreshLocalPosition() (uint64, zat.State, bool) {
 	if e.local == nil {
 		return 0, zat.StateIdle, false
 	}
+	e.srv.syncLocalDevices(e)
 	pts, err := e.local.position()
 	e.mu.Lock()
 	if err == nil && e.play != nil {

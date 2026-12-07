@@ -4,6 +4,7 @@ package localaudio
 
 import (
 	"encoding/binary"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,7 +12,7 @@ import (
 	"time"
 )
 
-// 这些用例把 playerCandidates 换成临时目录里的脚本，因此不依赖测试机上装的是
+// 这些用例把 aplayBin 指向临时目录里的脚本，因此不依赖测试机上装的是
 // ALSA、PipeWire 还是 PulseAudio；时间边界都留了余量，慢机器上也不会翻车。
 
 // useFakePlayer 用一个 shell 脚本冒充命令行播放器：参数按真实调用收下，数据从标准输入走。
@@ -22,9 +23,9 @@ func useFakePlayer(t *testing.T, body string) string {
 	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	old := playerCandidates
-	playerCandidates = []playerSpec{{bin: path, args: func(int, int) []string { return nil }}}
-	t.Cleanup(func() { playerCandidates = old })
+	old := aplayBin
+	aplayBin = path
+	t.Cleanup(func() { aplayBin = old })
 	return dir
 }
 
@@ -59,7 +60,7 @@ func TestAvailableAndOpenNeedAPlayer(t *testing.T) {
 	if available() {
 		t.Fatal("no command-line player exists on this PATH, so local output must stay unavailable")
 	}
-	if _, err := newSink(44100, 2, 80); err == nil {
+	if _, err := newSink("", 44100, 2, 80); err == nil {
 		t.Fatal("opening local output without a player must fail")
 	}
 }
@@ -69,7 +70,7 @@ func TestNewSinkSurfacesPlayerOpenFailure(t *testing.T) {
 	if !available() {
 		t.Fatal("the fake player is on PATH")
 	}
-	s, err := newSink(44100, 2, 100)
+	s, err := newSink("", 44100, 2, 100)
 	if err == nil {
 		s.Close()
 		t.Fatal("a player that dies on open must fail SETUP, otherwise the rate fallback never runs")
@@ -82,11 +83,11 @@ func TestNewSinkSurfacesPlayerOpenFailure(t *testing.T) {
 func TestSinkRejectsRatesThePlayerCannotTake(t *testing.T) {
 	useFakePlayer(t, "cat")
 	for _, rate := range []int{352800, 768000} {
-		if _, err := newSink(rate, 2, 100); err == nil {
+		if _, err := newSink("", rate, 2, 100); err == nil {
 			t.Fatalf("%d Hz must be refused so the fallback ladder resamples it", rate)
 		}
 	}
-	if _, err := newSink(44100, 6, 100); err == nil {
+	if _, err := newSink("", 44100, 6, 100); err == nil {
 		t.Fatal("local output is stereo at most")
 	}
 }
@@ -97,7 +98,7 @@ func TestSinkFeedsThePlayerWithGainApplied(t *testing.T) {
 	t.Setenv("ZEPHYR_FAKE_OUT", out)
 
 	const rate, frames = 8000, 8000
-	s, err := newSink(rate, 1, 50) // 50% 音量：增益必须在服务端做完
+	s, err := newSink("", rate, 1, 50) // 50% 音量：增益必须在服务端做完
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +163,7 @@ func TestSinkResetDropsWhatWasNotPlayed(t *testing.T) {
 	out := filepath.Join(dir, "out")
 	t.Setenv("ZEPHYR_FAKE_OUT", out)
 
-	s, err := newSink(8000, 1, 100)
+	s, err := newSink("", 8000, 1, 100)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,4 +205,60 @@ func decode(t *testing.T, path string) []int16 {
 		out[i] = int16(binary.LittleEndian.Uint16(b[i*2:]))
 	}
 	return out
+}
+
+// TestCandidatesMapsDeviceToPlayer 覆盖「枚举出的 id 必须真的能打开对应出口」这条口径：
+// hw 设备只能用自己的 ALSA 名字（悄悄回退到机器默认会在没人选的输出上出声），声音服务
+// 用自己的客户端，杂七杂八的插件名只能原样传给 -D。
+func TestCandidatesMapsDeviceToPlayer(t *testing.T) {
+	cases := []struct {
+		device string
+		want   []string // 第一条候选必须出现的参数
+	}{
+		{"", nil},
+		{defaultDeviceID, nil},
+		{"hw:1,0", []string{"-D", "hw:1,0"}},
+		{"plug:hw:1,0", []string{"-D", "plug:hw:1,0"}},
+		{"iec958", []string{"-D", "iec958"}},
+		{pulseDeviceID, []string{"--raw"}},
+	}
+	for _, tc := range cases {
+		specs, err := candidates(tc.device)
+		if err != nil {
+			t.Fatalf("%q: %v", tc.device, err)
+		}
+		if len(specs) == 0 {
+			t.Fatalf("%q: no player can reach it", tc.device)
+		}
+		if tc.want == nil {
+			continue
+		}
+		args := specs[0].args(44100, 2)
+		for _, want := range tc.want {
+			if !contains(args, want) {
+				t.Fatalf("%q -> %s %v, want %q", tc.device, specs[0].bin, args, want)
+			}
+		}
+	}
+	if _, err := candidates(pipewireDeviceID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCandidatesRejectsUnknownDeviceNames(t *testing.T) {
+	// id 会变成命令行参数，所以只接受 ALSA 名字用得上的字符集。
+	for _, device := range []string{"hw:0;rm -rf /", "$(id)", " -Dfoo", "plug:hw:0,0\nX-Token", "卡"} {
+		if _, err := candidates(device); !errors.Is(err, ErrUnknownDevice) {
+			t.Fatalf("%q must be refused, got %v", device, err)
+		}
+	}
+}
+
+func contains(haystack []string, needle string) bool {
+	for _, s := range haystack {
+		if s == needle {
+			return true
+		}
+	}
+	return false
 }

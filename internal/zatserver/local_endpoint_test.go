@@ -95,9 +95,12 @@ func TestLocalOutputLifecycle(t *testing.T) {
 		t.Fatal("local endpoint unavailable")
 	}
 	sink := &fakeLocalSink{align: 4}
-	local.local.factory = func(format zat.Format, rate, channels, volume int) (localaudio.Sink, error) {
-		if format != zat.S16LE || rate != 44100 || channels != 2 || volume != 35 {
-			t.Fatalf("factory params = %s/%d/%d/%d", format, rate, channels, volume)
+	local.local.factory = func(o localaudio.Open) (localaudio.Sink, error) {
+		if o.Format != zat.S16LE || o.Rate != 44100 || o.Channels != 2 || o.Volume != 35 {
+			t.Fatalf("factory params = %s/%d/%d/%d", o.Format, o.Rate, o.Channels, o.Volume)
+		}
+		if o.Device != node.LocalDeviceHW {
+			t.Fatalf("factory device = %q, want the machine default", o.Device)
 		}
 		return sink, nil
 	}
@@ -187,7 +190,7 @@ func TestLocalStopUnblocksWrite(t *testing.T) {
 	h := setupLocal(t)
 	local := h.srv.endpoint(node.LocalNodeID).local
 	sink := &blockingLocalSink{started: make(chan struct{}), release: make(chan struct{})}
-	local.factory = func(zat.Format, int, int, int) (localaudio.Sink, error) { return sink, nil }
+	local.factory = func(localaudio.Open) (localaudio.Sink, error) { return sink, nil }
 	if err := local.setup(zat.Setup{SessionID: "blocked", Format: zat.S16LE, Rate: 44100, Channels: 2, ALSADevice: node.LocalDeviceHW}); err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +213,7 @@ func TestLocalPlaybackRoundTripAndMQAGuard(t *testing.T) {
 	h := setupLocal(t)
 	local := h.srv.endpoint(node.LocalNodeID).local
 	sink := &fakeLocalSink{align: 4}
-	local.factory = func(zat.Format, int, int, int) (localaudio.Sink, error) { return sink, nil }
+	local.factory = func(localaudio.Open) (localaudio.Sink, error) { return sink, nil }
 	trackID, pcm := h.addWAVTrack(t, 4000)
 	if _, err := h.st.DB.Exec(`UPDATE tracks SET path=? WHERE id=?`, filepath.Join(t.TempDir(), "untrusted.wav"), trackID); err != nil {
 		t.Fatal(err)

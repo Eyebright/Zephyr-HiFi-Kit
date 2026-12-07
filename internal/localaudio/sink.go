@@ -9,6 +9,10 @@ import (
 
 var ErrStopped = errors.New("本地音频输出已停止")
 
+// ErrUnknownDevice rejects a stored preference that the machine no longer has.
+// It is a state, not a crash: the operator picks another output.
+var ErrUnknownDevice = errors.New("服务端本机没有该音频输出设备，请在终端中心重新选择")
+
 type Sink interface {
 	Write([]byte) error
 	Pause() error
@@ -19,13 +23,24 @@ type Sink interface {
 	Close() error
 }
 
-type Factory func(zat.Format, int, int, int) (Sink, error)
+// Open is one playback session's request: the format the sink will be fed and
+// the local output it must reach. An empty Device means the machine's default
+// output, which is what a session gets before anyone has chosen.
+type Open struct {
+	Format   zat.Format
+	Rate     int
+	Channels int
+	Volume   int
+	Device   string
+}
+
+type Factory func(Open) (Sink, error)
 
 func Available() bool { return available() }
 
-func New(format zat.Format, rate, channels, volume int) (Sink, error) {
-	if format != zat.S16LE {
+func New(o Open) (Sink, error) {
+	if o.Format != zat.S16LE {
 		return nil, fmt.Errorf("本地音频仅支持 S16LE PCM")
 	}
-	return newSink(rate, channels, volume)
+	return newSink(o.Device, o.Rate, o.Channels, o.Volume)
 }

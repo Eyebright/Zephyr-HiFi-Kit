@@ -136,7 +136,7 @@ func New(in Config) (*Core, error) {
 	}
 	c.zat = zatclient.New(cfg.ZATAddr, Version,
 		func() (string, string) { s := c.st.Snapshot(); return s.NodeID, s.Secret },
-		func() []zat.ALSADevice { return []zat.ALSADevice{{HW: "default"}} }).
+		func() []zat.ALSADevice { return androidAudio.list() }).
 		WithTLS(c.cfg.ZATTLS, c.cfg.ZATSPKI, func(pin string) {
 			if err := serveraddr.SavePin(cfg.DataDir, cfg.ZATAddr, pin); err != nil {
 				log.Printf("zat client: persist pinned key: %v", err)
