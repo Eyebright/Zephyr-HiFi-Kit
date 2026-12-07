@@ -2963,110 +2963,6 @@ async function jobRbComplete(id) {
   } catch (e) { toast(e.message, "err"); }
 }
 
-/* ================= ROLLOUTS ================= */
-function ringStatusZh(s) { return ({ pending: appT("m031"), running: appT("m032"), done: appT("m033"), failed: appT("m034") })[s] || s || appT("m031"); }
-function paintRollouts() {
-  const el = $("#dl-rollouts"); if (!el) return;
-  if (!S.rollouts.length) { el.innerHTML = empty("branch", appT("m575"), `<button class="btn primary sm" data-act="ro-create">${icon("plus", 13)} ${appH("m576")}</button>`, true); return; }
-  el.innerHTML = S.rollouts.map(ro => {
-    const rings = ro.rings || [];
-    const done = ro.status === "done";
-    const segs = rings.map((r, i) => {
-      const cls = r.status === "done" ? "done" : r.status === "failed" ? "failed" : (i === ro.current_ring && !done ? "active" : "");
-      const flex = clamp(r.percent || 1, 1, 100);
-      return `<div class="ring-seg ${cls}" style="flex:${flex}" title="${esc(r.name)} · ${r.percent}% · ${ringStatusZh(r.status)}">
-        <div class="r-name">${esc(r.name || appT("m577") + (i + 1))}</div>
-        <div class="r-pct">${esc(typeof (r.percent || 0) === "number" ? appN(r.percent || 0) : (r.percent || 0))}%</div>
-        <div class="r-nodes">${appH("m578", { count: appN((r.nodes || []).length) })} ${ringStatusZh(r.status)}</div>
-      </div>`;
-    }).join("");
-    const canAdv = !done && ro.status !== "failed";
-    return `<div class="rollout-card">
-      <div class="ro-top">
-        <span class="ro-name">${esc(ro.name || shortId(ro.id))}</span>
-        ${done ? badge(appT("m021"), "ok") : ro.status === "failed" ? badge(appT("m579"), "err") : badge(appT("m580"), "info")}
-        <span class="tag-mono">${esc(ro.bom_id)}@${ro.bom_version || 0}</span>
-        <div class="spacer"></div>
-        ${canAdv ? `<button class="btn cyan xs" data-act="ro-advance" data-id="${esc(ro.id)}">${icon("chevR", 12)} ${appH("m581")}</button>` : ""}
-        <button class="btn ghost xs" data-act="ro-delete" data-id="${esc(ro.id)}">${icon("trash", 12)} ${appH("m531")}</button>
-      </div>
-      <div class="rings">${segs || `<span class="hint">${appH("m582")}</span>`}</div>
-      <div class="hint">${appH("m583", { count: Math.min((ro.current_ring || 0) + 1, rings.length), count2: appN(rings.length), time: ago(ro.created_at) })}</div>
-    </div>`;
-  }).join("");
-}
-const ROD = { rings: [] };
-function openRolloutCreate() {
-  const pub = (S.pubBoms || []).slice().sort((a, b) => a.bom_id === b.bom_id ? b.version - a.version : String(a.bom_id).localeCompare(String(b.bom_id)));
-  ROD.rings = [{ get name() { return appT("m584"); }, percent: 10 }, { get name() { return appT("m585"); }, percent: 40 }, { get name() { return appT("m586"); }, percent: 50 }];
-  const bomOpts = pub.length ? pub.map(b => { const v = `${b.bom_id}@${b.version}`; return `<option value="${esc(v)}">${esc(v)} · ${esc(b.role || appT("m316"))}</option>`; }).join("") : `<option value="">${appH("m587")}</option>`;
-  openModal(`${icon("branch", 18)} ${appH("m588")}`, `
-    <div id="ro-err"></div>
-    <div class="f-row">
-      <div class="field"><label>${appH("m427")}</label><input id="ro-name" class="inp" maxlength="60" placeholder="${appH("m589")}"></div>
-      <div class="field"><label>${appH("m590")}</label><select id="ro-bom" class="inp">${bomOpts}</select></div>
-    </div>
-    <div class="banner info">${icon("info", 15)}<span>${appH("m591")}</span></div>
-    <div class="m-sec"><span class="lbl">${appH("m592")}</span>
-      <div id="ro-rings">${roRingsHtml()}</div>
-      <div class="btn-row"><button class="btn ghost sm" data-act="ro-ring-add">${icon("plus", 13)} ${appH("m593")}</button><div class="spacer"></div><span class="tag-mono" id="ro-sum"></span></div>
-    </div>`,
-    `<button class="btn ghost" data-act="modal-close">${appH("m063")}</button><div class="spacer"></div><button class="btn primary" data-act="ro-submit" ${pub.length ? "" : "disabled"}>${icon("branch", 15)} ${appH("m594")}</button>`, { narrow: true });
-  paintRoSum();
-}
-function roRingsHtml() {
-  return ROD.rings.map((r, i) => `<div class="ring-row" data-i="${i}">
-    <input class="inp ro-name-i" placeholder="${appH("m595")}" value="${esc(r.name)}" maxlength="30">
-    <input class="inp mono ro-pct-i ring-pct" type="number" min="1" max="100" data-change="ro-pct" data-i="${i}" value="${r.percent}">
-    <button class="row-del" data-act="ro-ring-del" data-i="${i}" title="${appH("m516")}" aria-label="${appH("m516")}">${icon("x", 14)}</button>
-  </div>`).join("");
-}
-function readRoRings() {
-  return $$("#ro-rings .ring-row").map(row => ({ name: ($(".ro-name-i", row) || {}).value || "", percent: Number(($(".ro-pct-i", row) || {}).value) || 0 }));
-}
-function paintRoSum() {
-  const rings = readRoRings(); const sum = rings.reduce((s, r) => s + r.percent, 0);
-  const el = $("#ro-sum"); if (el) { el.textContent = appT("m596", { value: sum }); el.className = "tag-mono " + (sum !== 100 ? "txt-err" : "txt-ok"); }
-}
-function roRingAdd() { ROD.rings = readRoRings(); ROD.rings.push({ get name() { return appT("m597"); }, percent: 10 }); const el = $("#ro-rings"); if (el) el.innerHTML = roRingsHtml(); paintRoSum(); }
-function roRingDel(i) { ROD.rings = readRoRings(); ROD.rings.splice(i, 1); if (!ROD.rings.length) ROD.rings.push({ get name() { return appT("m586"); }, percent: 100 }); const el = $("#ro-rings"); if (el) el.innerHTML = roRingsHtml(); paintRoSum(); }
-async function roSubmit() {
-  const err = $("#ro-err");
-  const fail = m => { if (err) err.innerHTML = `<div class="banner err">${icon("alert", 15)}<span>${esc(m)}</span></div>`; };
-  const name = val("ro-name").trim();
-  if (!name) return fail(appT("m598"));
-  const sel = val("ro-bom");
-  if (!sel) return fail(appT("m599"));
-  const at = sel.lastIndexOf("@");
-  const rings = readRoRings().filter(r => r.name.trim());
-  if (!rings.length) return fail(appT("m600"));
-  for (const r of rings) if (r.percent < 1 || r.percent > 100) return fail(appT("m601", { name: r.name }));
-  const sum = rings.reduce((s, r) => s + r.percent, 0);
-  if (sum !== 100) return fail(appT("m602", { value: sum }));
-  try {
-    await api("POST", "/rollouts", { name, bom_id: sel.slice(0, at), bom_version: Number(sel.slice(at + 1)) || 0, rings: rings.map(r => ({ name: r.name.trim(), percent: r.percent })) });
-    toast(appT("m603", { name: name }), "ok");
-    closeModal(); await refreshTerminalCenter();
-  } catch (e) { fail(e.message); toast(e.message, "err"); }
-}
-async function roAdvance(id) {
-  try {
-    const ro = await api("POST", `/rollouts/${enc(id)}/advance`);
-    toast(ro && ro.status === "done" ? appT("m604") : appT("m605"), "ok");
-    await refreshTerminalCenter();
-  } catch (e) { toast(e.status === 409 ? appT("m606") : e.message, "err"); }
-}
-async function roDelete(id) {
-  const ro = S.rollouts.find(r => r.id === id);
-  const ok = await confirmDlg({ title: appT("m607"), message: appT("m608", { name: (ro && ro.name) || shortId(id) }), okText: appT("m531") });
-  if (!ok) return;
-  try {
-    await api("DELETE", `/rollouts/${enc(id)}`);
-    toast(appT("m609"), "ok");
-    await refreshTerminalCenter();
-  } catch (e) { toast(e.message, "err"); }
-}
-
 /* ================= AUTO UPDATE ================= */
 const updateReads = new WeakMap();
 const UPD_STATE_ZH = {
@@ -5544,12 +5440,6 @@ Object.assign(ACT, {
   "job-open": ds => openJobDrawer(ds.id),
   "job-advance": ds => jobAdvance(ds.id),
   "job-rb-complete": ds => jobRbComplete(ds.id),
-  "ro-create": () => openRolloutCreate(),
-  "ro-submit": () => roSubmit(),
-  "ro-ring-add": () => roRingAdd(),
-  "ro-ring-del": ds => roRingDel(Number(ds.i)),
-  "ro-advance": ds => roAdvance(ds.id),
-  "ro-delete": ds => roDelete(ds.id),
   "upd-check": () => updCheck(),
   "upd-apply": () => updApply(),
   "upd-converge": () => updConverge(),
@@ -5737,7 +5627,6 @@ const CHG = {
   },
   "ver-lc": (el, ds) => verLifecycle(ds, el.value),
   "app-origin": (el, ds) => setAppOrigin(ds.id, el.value),
-  "ro-pct": () => paintRoSum(),
   "upd-auto": el => updAuto(el),
   "upd-policy": () => updPolicySave(),
   "lic-pfile": el => fileToText(el, txt => { const t = $("#lic-payload"); if (t) t.value = txt; }),
@@ -5898,7 +5787,6 @@ function onInput(e) {
   if (t.id === "ply-volume") { PLY.volDrag = true; const v = $("#ply-volume-value"); if (v) v.textContent = appN(Number(t.value)); return; }
   if (t.id === "ply-add-search") { PLY.addSearch = t.value; paintPlayerAddList(); return; }
   if (t.classList && t.classList.contains("tc-dev-input")) { if (typeof TC !== "undefined" && TC.devEdit) TC.devEdit.value = t.value; return; }
-  if (t.classList && t.classList.contains("ro-pct-i")) paintRoSum();
 }
 function onKey(e) {
   if (e.key === "Escape") {

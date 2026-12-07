@@ -423,7 +423,6 @@ async function refreshTerminalCenter(aggregate) {
       }
     }
     paintTerminalCenter();
-    if ($("#dl-rollouts")) paintRollouts();
   })();
   TC.busy = work;
   try { await work; } finally { if (TC.busy === work) TC.busy = null; }
@@ -783,16 +782,14 @@ function terminalPlaybackSection(n) {
 }
 async function openTerminalAdvanced() {
   closeDrawer();
-  openModal(tcT("tcAdvancedTitle"), `<div id="tc-advanced"><p class="hint">${esc(tcT("tcGlobalMaintenanceNote"))}</p><div class="d-sec"><span class="lbl">${esc(tcT("tcAgentPolicy"))}</span><div id="upd-body" data-update-scope="fleet"><div id="upd-policy"></div><div id="upd-fleet" class="mt16"></div></div></div><details class="tc-advanced-details"><summary>${esc(tcT("tcAdvancedRollouts"))}</summary><p class="hint">${esc(tcT("tcRolloutNote"))}</p><div class="acts"><button class="btn ghost sm" data-act="tc-packages">${esc(tcT("tcManagePackages"))}</button><button class="btn primary sm" data-act="ro-create">${esc(tcT("tcNewRollout"))}</button></div><div id="dl-rollouts"></div></details></div>`, `<button class="btn ghost" data-act="modal-close">${esc(tcT("close"))}</button>`, { onClose: () => stopPoll("tc:advanced") });
+  openModal(tcT("tcAdvancedTitle"), `<div id="tc-advanced"><p class="hint">${esc(tcT("tcGlobalMaintenanceNote"))}</p><div class="d-sec"><span class="lbl">${esc(tcT("tcAgentPolicy"))}</span><div id="upd-body" data-update-scope="fleet"><div id="upd-policy"></div><div id="upd-fleet" class="mt16"></div></div></div><div class="d-sec"><span class="lbl">${esc(tcT("tcPackagesSection"))}</span><div class="acts"><button class="btn ghost sm" data-act="tc-packages">${esc(tcT("tcManagePackages"))}</button></div></div></div>`, `<button class="btn ghost" data-act="modal-close">${esc(tcT("close"))}</button>`, { onClose: () => stopPoll("tc:advanced") });
   const root = $("#tc-advanced");
   await refreshUpdate();
   if ($("#tc-advanced") !== root) return;
-  try {
-    const [boms, rollouts] = await Promise.all([api("GET", "/boms?status=published"), api("GET", "/rollouts")]);
-    if ($("#tc-advanced") !== root) return;
-    S.pubBoms = boms || []; S.rollouts = rollouts || []; paintRollouts();
-  } catch (e) { if ($("#tc-advanced") === root) $("#dl-rollouts").innerHTML = `<div class="banner err">${esc(tcT("tcRolloutsFailed", { message: e.message }))}</div>`; }
-  if ($("#tc-advanced") === root) poll("tc:advanced", refreshUpdateLive, 4000);
+  // Staged rollouts stay on the backend — the batches they created are still part of task
+  // history — but this build offers no way to start or advance one from here, so the modal
+  // reads only what it can act on. The packages view loads the BOM catalog itself.
+  poll("tc:advanced", refreshUpdateLive, 4000);
 }
 async function upgradeTerminalNodes(ids) {
   if (!await terminalRequireAdmin()) return;

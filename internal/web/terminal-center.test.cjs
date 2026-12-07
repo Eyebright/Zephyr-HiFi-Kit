@@ -894,8 +894,18 @@ test("persisted commands survive a fresh UI context and do not need online termi
   }
 });
 
-test("task normalization retains distinct backend types, unknown results and raw states", () => {
-  const h = harness();
+test("the advanced modal offers no rollout entry while history keeps rollout records", async () => {
+  const h = harness(); h.authenticated = true;
+  await h.run("openTerminalAdvanced()");
+  const modal = h.elements.get("#modal-root").innerHTML;
+  assert.ok(modal.includes('data-act="tc-packages"'), "the packages button stays reachable from advanced maintenance");
+  assert.doesNotMatch(modal, /data-act="ro-|灰度发布|rollout/i, "no staged-rollout controls in the advanced modal");
+  assert.ok(!h.calls.some(c => c.route === "/rollouts" || c.route.startsWith("/boms")), "the modal does not read tables it cannot act on");
+  h.run("S.jobs = []; S.rollouts = [{id:'r', name:'灰度', status:'running', created_at:2, rings:[{nodes:['a'], jobs:['j']}]}]; TC.commands = [];");
+  assert.ok(JSON.parse(h.run("JSON.stringify(terminalTaskRecords())")).some(r => r.kind === "rollout"), "past rollout batches stay in task history");
+});
+
+test("task normalization retains distinct backend types, unknown results and raw states", () => {  const h = harness();
   h.run(`S.jobs = [{id:'j', node_id:'a', bom_id:'audio', state:'waiting_idle', phases:[], created_at:1}];
     S.rollouts = [{id:'r', name:'灰度', status:'running', created_at:2, rings:[{nodes:['a'], jobs:['j']}]}];
     TC.commands = [{id:'c', node_id:'a', type:'agent-upgrade', status:'done', created_at:3}, {id:'p', node_id:'a', type:'apt-source', status:'pending', created_at:4}];`);
