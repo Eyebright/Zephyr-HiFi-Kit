@@ -1,6 +1,6 @@
 # Zephyr HiFi Kit
 
-**和风HiFi音乐播放套件 · Version 0.93 · Release tag `v0.93`**
+**和风HiFi音乐播放套件 · Version 0.94 · Release tag `v0.94`**
 
 [Language selection](README.md) · [繁體中文](README.zh-Hant.md) · [简体中文](README.cn.md) · [Installation guide](INSTALL.md) · [Changelog](CHANGELOG.md)
 
@@ -8,16 +8,16 @@ Zephyr HiFi Kit connects music files, a searchable library and local or network 
 
 Servers target Linux amd64/arm64 and Windows amd64. Linux audio terminals use ALSA; Android terminals use AAudio. **Both the Linux and Windows server can play through the system default output directly and can also stream to remote terminals; the Windows side is not an automatically registered system service.**
 
-## What is new in 0.93
+## What is new in 0.94
 
-- Scan settings move onto each source: the global 自动增量扫描 card leaves 音乐文件夹 and every source gets a two-state row on its own card — switch plus an interval of 1–43200 minutes — with a new source starting enabled on the 30-minute default and manual 更新扫描 unaffected. `PATCH /api/v1/settings/autoscan` is retired and answers 405, `GET` stays as a read-only compatibility view, `HIFIHUB_AUTO_SCAN` / `HIFIHUB_AUTO_SCAN_INTERVAL` become a process-level kill switch and the default interval, and the legacy "follow the global card" value is converted once at first start.
-- Server-local playback on Linux: the server's own output now appears in 播放设备 as `local::default` (labelled 系统默认输出) and shares the existing decode, DSP, queue and status path with the Windows implementation, registering no terminal and consuming no licence seat. S16LE PCM is piped into `aplay`, `pw-play` or `paplay` and released against the real clock, so release binaries stay pure Go and never link libasound; with none of the three commands installed the device simply does not appear.
-- Guidance when the bar has no output: pressing play, previous or next in the bottom control bar (or Space and the arrow keys) with no usable playback device no longer does nothing — the press opens the existing playback-device picker, or the 播放设备 page when there is nothing to pick, and the one press is replayed after a device is chosen, within the same gesture and for a minute at most.
-- Remote controller list moves to the device page: the 手机与平板的播放授权 block leaves 设置-授权信息 for a 遥控设备列表 card under 播放设备 → 设备列表, bringing its pairing-code approval, rename, revoke, refresh and both explanation panels with it and leaving no second entry behind. `GET/POST/PATCH/DELETE /api/v1/play/grants*` and the permission checks are reused unchanged, so the server behaves identically, and the map keeps its own controller layer.
-- Server status shows disk: 系统状态 on the overview gained a disk row, and expanding it lists every filesystem. The numbers come from the new `disks` field of `GET /metrics/server` — the data directory first, then the local mount point of each music source, de-duplicated by real filesystem — measured with `statfs` on Linux and `GetDiskFreeSpaceEx` on Windows, amber from 85 % used and red from 95 %.
-- Front-end cache: `CACHE_VERSION` in `sw.js` moves from v15 to v29.
-- Unified release: server, Linux agent, Android core and APK, build scripts, CI, container images, MCP plugin and website downloads all use 0.93.
-- Upgrading: moving from 0.92 is a binary swap — the schema, `settings-admin.json`, the library index and the play-grant file need no migration, and the remote controller list only moved inside the console. The disk rows are read from the unauthenticated `GET /metrics/server`, so restrict that path, or stay on 0.92, if exposing the data directory and mount paths is unwanted. Server-local output on Linux needs one of `aplay`, `pw-play` or `paplay` and an account in the `audio` group, and it has not been verified for actual sound on real hardware. On a LAN still prefer `http://<host>:8080`; 8443 uses the self-signed leaf whose SAN set does not contain a `.local` name, so a browser warns once. See the upgrade notes in [CHANGELOG.md](CHANGELOG.md).
+- Server-local outputs are enumerated for real: the server machine's entry in 播放设备 is no longer an invented `local::default` but the outputs the host actually has right now. Windows reads the active endpoints under `MMDevices\Audio\Render`, ids of the form `win:<guid>`, mapped to waveOut indices by their composed label, with `win:waveN` reserved for drivers only waveOut can open; Linux merges the `hw:C,D` entries of `aplay -l` with the `aplay -L`／PipeWire／PulseAudio sinks, naming them through `pw-play`／`paplay`. One standard across the three platforms: enumeration, readable names, stable ids, hotplug rescan, an explicit error when an output will not open.
+- Local outputs are managed like a terminal's: an enumerated output enters the device table carrying the name the OS reported, and gets the same activation and rename controls as a terminal DAC. The server's own path always decodes to PCM, so no DSD column is offered. A hotplug is picked up by the next status read, an output that disappears keeps its row and label but reads as unavailable, and selecting it explicitly raises the new `local_device_unavailable` code with its three-language entries. With nothing chosen playback still uses the machine default, and an old `local::default` preference is never rewritten silently — it reads as "choose again".
+- The Android terminal reaches the same standard: Kotlin enumerates `AudioManager.getDevices(GET_DEVICES_OUTPUTS)`, re-reports through `AudioDeviceCallback`, names outputs `and:<id>`, and AAudio routes with `AAudioStreamBuilder_setDeviceId` resolved via `dlsym` to keep the API 26 floor — below Android 9 it falls back to the default output and logs it.
+- The install chain is completed: the install entry leaves the sidebar for a one-time popup and the long explanations are deleted. On the first page open a single operation path floats above the player bar (iPhone/iPad: 分享 → 添加到主屏幕; Android: ⋮ → 安装应用; elsewhere 浏览器菜单 → 添加到主屏幕); it has a close button, answers Esc, and closing it once records `zephyr.pwa.installHint` in `localStorage` so it never auto-opens again. Nothing appears in a standalone window or in a browser without a Service Worker, `file:` included. On HTTPS with a `beforeinstallprompt` in hand that same line is the install button itself.
+- Copy trimmed: the offline note collapses to one line, Offline unavailable — connect to a server; the 网络可用；播放控制仍需连接服务器 sentence is deleted outright and a failed cache now reads Offline unavailable — reload to retry. Manifest icons declare the `any maskable` purpose and `index.html` carries `apple-mobile-web-app-title`.
+- Front-end cache: `CACHE_VERSION` in `sw.js` moves from v29 to v31.
+- Unified release: server, Linux agent, Android core and APK, build scripts, CI, container images, MCP plugin and website downloads all use 0.94.
+- Upgrading: moving from 0.93 is a binary swap — the schema, the library index and the grant files need no migration. The server-local output choice lives in a new `server_state` key and an unset one still means the machine default. Server-local sound on Linux still needs one of `aplay`, `pw-play` or `paplay` plus a server account that may reach the audio devices (a systemd `SupplementaryGroups=audio` drop-in is the deployment-side way). See 推荐与升级注意事项 in [CHANGELOG.md](CHANGELOG.md).
 
 ## Capabilities and limits
 
@@ -34,37 +34,37 @@ Servers target Linux amd64/arm64 and Windows amd64. Linux audio terminals use AL
 | Agent access | The `hifihub-player` MCP plugin reuses the server admin API for library search, queue and playback control plus per-device equalisation; localhost obtains an admin session automatically while remote deployments supply their own cookie; it bypasses neither seat licensing nor play gates |
 | Maintenance | Music-data export/restore, artwork capacity/missing/orphan reporting and cleanup; exports contain cover metadata only, so artwork files must travel with a whole-data-directory backup. This is not a complete backup of credentials, node identities or original audio files |
 
-This describes source-code capabilities, not acceptance testing on every platform. Release 0.93 follows the CI verification pipeline (including a Windows host job and audio-build tests) and is continuously exercised on the local production server; there is still no claim that every format, DAC, NAS or synchronized multi-room configuration has been verified.
+This describes source-code capabilities, not acceptance testing on every platform. Release 0.94 follows the CI verification pipeline (including a Windows host job and audio-build tests) and is continuously exercised on the local production server; there is still no claim that every format, DAC, NAS or synchronized multi-room configuration has been verified.
 
 ### Choosing an audio build
 
 - **Management server:** the pure-Go build decodes FLAC (16/24/32-bit) and supported integer PCM WAV; the Linux CGO audio build uses libFLAC. MQA / MQA-CD is detected and passed through bit-perfectly to the DAC (no resampling, software volume locked); unfolding stays in the DAC. DSD defaults to PCM conversion; bit-perfect DoP requires explicit per-device selection, with an ffmpeg PCM fallback when DoP is rejected; native DSD transport is still planned.
-- **Local server audio:** `local::default` writes to the system default output without consuming a terminal seat — WinMM on Windows, S16LE PCM piped into `aplay`, `pw-play` or `paplay` on Linux. Both support S16LE, the existing sample-rate list and up to two channels; ffmpeg converts other PCM/DSD input. MQA/DoP bit-perfect passthrough is not supported. Linux needs one of those three commands and an account in the `audio` group.
+- **Local server audio:** the outputs enumerated on the server machine are offered and playback uses the one you pick, without consuming a terminal seat — WinMM on Windows, S16LE PCM piped into `aplay`, `pw-play` or `paplay` on Linux. Both support S16LE, the existing sample-rate list and up to two channels; ffmpeg converts other PCM/DSD input. MQA/DoP bit-perfect passthrough is not supported. Linux needs one of those three commands and an account in the `audio` group.
 - **Management Linux terminal:** no ALSA playback backend. It supports management and delivery, not audible ZAT playback. Install an audio terminal build to play music.
 - **Audio Linux terminal:** CGO + ALSA. Preserving the original sample rate and bit depth depends on the DAC, device selection, volume and other settings; “bit-perfect” output is not an unconditional guarantee.
 - **Linux terminal support matrix:** Ubuntu 22.04/24.04, Debian 12 and Raspberry Pi OS Bookworm are the initially supported releases; derivatives whose `ID_LIKE` points at Debian/Ubuntu (such as Armbian) install after a warning. Management and audio packages cover amd64, arm64 and armhf; Raspberry Pi OS does not support amd64. Terminals with a sound card prefer the audio package. The installer and terminal console both report compatibility checks.
 - **Android:** AAudio requests exclusive mode first and may fall back to shared mode. Results depend on the device and system audio path.
 - `ffmpeg`, `ffprobe` and GPG are optional external installations, not bundled with the Windows ZIP. See [INSTALL.md](INSTALL.md) for their function-specific uses and current decoding limits; installing tools does not automatically enable every playback format.
 
-## Get 0.93
+## Get 0.94
 
-Choose `v0.93` in the [existing repository's Releases](https://github.com/Eyebright/Zephyr-HiFi-Kit/releases) and verify the published checksums. The naming table below does not assert that assets have already been uploaded.
+Choose `v0.94` in the [existing repository's Releases](https://github.com/Eyebright/Zephyr-HiFi-Kit/releases) and verify the published checksums. The naming table below does not assert that assets have already been uploaded.
 
 | Purpose | Release asset |
 |---|---|
-| Multi-architecture Linux management server | `Zephyr-HiFi-Kit-server-0.93.tar.gz` |
-| Linux audio server | `Zephyr-HiFi-Kit-server-0.93-audio-amd64.tar.gz` / `Zephyr-HiFi-Kit-server-0.93-audio-arm64.tar.gz` |
-| Windows amd64 server | `Zephyr-HiFi-Kit-server-0.93-windows-amd64.zip` |
-| Linux management terminal debs | `Zephyr-HiFi-Kit-terminal-0.93-linux-amd64.deb` / `Zephyr-HiFi-Kit-terminal-0.93-linux-arm64.deb` / `Zephyr-HiFi-Kit-terminal-0.93-linux-armhf.deb` |
-| Linux management terminal collection | `Zephyr-HiFi-Kit-terminal-0.93-linux.tar.gz` |
-| Linux audio terminal bundle | `Zephyr-HiFi-Kit-terminal-0.93-audio-amd64.tar.gz` / `Zephyr-HiFi-Kit-terminal-0.93-audio-arm64.tar.gz` / `Zephyr-HiFi-Kit-terminal-0.93-audio-armhf.tar.gz` |
-| Android terminal | `Zephyr-HiFi-Kit-terminal-0.93.apk` |
-| Agent plugin (MCP) | `Zephyr-HiFi-Kit-mcp-plugin-0.93-windows-amd64.zip` / `-linux-amd64.zip` / `-linux-arm64.zip` |
-| Container image | `ghcr.io/eyebright/zephyr-hifi-kit-server:0.93` |
+| Multi-architecture Linux management server | `Zephyr-HiFi-Kit-server-0.94.tar.gz` |
+| Linux audio server | `Zephyr-HiFi-Kit-server-0.94-audio-amd64.tar.gz` / `Zephyr-HiFi-Kit-server-0.94-audio-arm64.tar.gz` |
+| Windows amd64 server | `Zephyr-HiFi-Kit-server-0.94-windows-amd64.zip` |
+| Linux management terminal debs | `Zephyr-HiFi-Kit-terminal-0.94-linux-amd64.deb` / `Zephyr-HiFi-Kit-terminal-0.94-linux-arm64.deb` / `Zephyr-HiFi-Kit-terminal-0.94-linux-armhf.deb` |
+| Linux management terminal collection | `Zephyr-HiFi-Kit-terminal-0.94-linux.tar.gz` |
+| Linux audio terminal bundle | `Zephyr-HiFi-Kit-terminal-0.94-audio-amd64.tar.gz` / `Zephyr-HiFi-Kit-terminal-0.94-audio-arm64.tar.gz` / `Zephyr-HiFi-Kit-terminal-0.94-audio-armhf.tar.gz` |
+| Android terminal | `Zephyr-HiFi-Kit-terminal-0.94.apk` |
+| Agent plugin (MCP) | `Zephyr-HiFi-Kit-mcp-plugin-0.94-windows-amd64.zip` / `-linux-amd64.zip` / `-linux-arm64.zip` |
+| Container image | `ghcr.io/eyebright/zephyr-hifi-kit-server:0.94` |
 
-The public product name is Zephyr HiFi Kit. **Internal `hifihub` service names, paths, environment variables and APIs remain compatible.** Terminal debs still declare `Package: hifihub-agent`; `/dl/` uses `hifihub-agent_0.93_<arch>.deb` for management and `hifihub-agent_0.93_<arch>_audio.deb` for audio. Do not rename existing configuration just to match the new branding.
+The public product name is Zephyr HiFi Kit. **Internal `hifihub` service names, paths, environment variables and APIs remain compatible.** Terminal debs still declare `Package: hifihub-agent`; `/dl/` uses `hifihub-agent_0.94_<arch>.deb` for management and `hifihub-agent_0.94_<arch>_audio.deb` for audio. Do not rename existing configuration just to match the new branding.
 
-The agent plugin ships with the matching server release: unpack `Zephyr-HiFi-Kit-mcp-plugin-0.93-<platform>.zip` and place the `hifihub-player` folder inside it into your agent's plugin directory. The packaged `.mcp.json` already points at `bin/hifihub-mcp` for that platform. It connects to `http://127.0.0.1:8080` by default and picks up a local admin session; remote deployments must set `HIFIHUB_BASE_URL` and `HIFIHUB_SESSION_COOKIE`. See the [plugin guide](plugins/hifihub-player/README.md).
+The agent plugin ships with the matching server release: unpack `Zephyr-HiFi-Kit-mcp-plugin-0.94-<platform>.zip` and place the `hifihub-player` folder inside it into your agent's plugin directory. The packaged `.mcp.json` already points at `bin/hifihub-mcp` for that platform. It connects to `http://127.0.0.1:8080` by default and picks up a local admin session; remote deployments must set `HIFIHUB_BASE_URL` and `HIFIHUB_SESSION_COOKIE`. See the [plugin guide](plugins/hifihub-player/README.md).
 
 ## Quick start
 
@@ -73,8 +73,8 @@ The agent plugin ships with the matching server release: unpack `Zephyr-HiFi-Kit
 Extract the ZIP and enter its same-named directory in PowerShell:
 
 ```powershell
-Expand-Archive -LiteralPath .\Zephyr-HiFi-Kit-server-0.93-windows-amd64.zip -DestinationPath .
-Set-Location .\Zephyr-HiFi-Kit-server-0.93-windows-amd64
+Expand-Archive -LiteralPath .\Zephyr-HiFi-Kit-server-0.94-windows-amd64.zip -DestinationPath .
+Set-Location .\Zephyr-HiFi-Kit-server-0.94-windows-amd64
 .\start.ps1
 ```
 
@@ -103,7 +103,7 @@ $env:HIFIHUB_UPDATE_FLEET = 'false'
 
 For LAN access, explicitly set `HIFIHUB_LISTEN` to the desired LAN address and permit only trusted LAN peers through the firewall. TCP 8080 is HTTP/API/downloads; TCP 7800 is ZAT. Changing the bind address does not enable remote administrator login. Read the authentication and reverse-proxy limitations below before exposing a listener.
 
-The Windows distribution set contains management terminal packages. For actual Linux-terminal playback, replace `dist/` with the matching 0.93 audio distribution set: update the installer, audio deb and `SHA256SUMS` together. Do this before enabling fleet convergence; otherwise management packages can replace audio-capable terminals. Keep unrelated architecture files and checksums consistent.
+The Windows distribution set contains management terminal packages. For actual Linux-terminal playback, replace `dist/` with the matching 0.94 audio distribution set: update the installer, audio deb and `SHA256SUMS` together. Do this before enabling fleet convergence; otherwise management packages can replace audio-capable terminals. Keep unrelated architecture files and checksums consistent.
 
 Windows upgrades are manual: stop playback and the server process, back up the complete data directory and configuration, replace the program and distribution files, then restart using the same data path. The package does not promise in-place self-update. Local source paths refer to the server, not the browser's computer; Windows SMB access uses the server account's network session and share permissions.
 
@@ -114,8 +114,8 @@ Install on a trusted network. The Linux template defaults to `0.0.0.0:8080`, so 
 ```sh
 sudo apt-get update
 sudo apt-get install -y gnupg
-tar -xzf Zephyr-HiFi-Kit-server-0.93.tar.gz
-cd Zephyr-HiFi-Kit-server-0.93/server
+tar -xzf Zephyr-HiFi-Kit-server-0.94.tar.gz
+cd Zephyr-HiFi-Kit-server-0.94/server
 sudo ./install.sh
 curl -fsS http://127.0.0.1:8080/api/v1/health
 ```
@@ -140,7 +140,7 @@ Audio Devices shows each terminal's current version, the server target version a
 
 ## Upgrades and security
 
-- **Upgrade from 0.4.3 to 0.93 manually once.** The old updater hard-codes the former asset names; the new release cannot repair asset selection in the old running process.
+- **Upgrade from 0.4.3 to 0.94 manually once.** The old updater hard-codes the former asset names; the new release cannot repair asset selection in the old running process.
 - Windows uses manual process replacement with data preservation. Containers are upgraded by replacing the image while retaining the data volume.
 - Linux self-update and terminal convergence depend on enabled settings, suitable assets, verification, runtime permissions and playback gates; unattended upgrades are not guaranteed in every deployment.
 - Keep `HIFIHUB_SIGNATURE_MODE=enforce` in production. Install GPG and import trusted public keys when signature verification is needed. Keep signing private keys offline or on a controlled signing host; release packages must not contain private keys, passwords or private music libraries. Locally supplied packages need no signature of their own: when a detached signature is missing the server signs the artifact with its own key and verifies it before storing it, and `HIFIHUB_SIGNING_KEY` pins the signing key.
@@ -153,7 +153,7 @@ Audio Devices shows each terminal's current version, the server target version a
 Use a Go toolchain satisfying `go.mod` (currently `go 1.27.4`). From the repository root:
 
 ```sh
-VERSION=0.93 sh scripts/build-release.sh
+VERSION=0.94 sh scripts/build-release.sh
 go test ./...
 go -C agent test ./...
 node --test internal/web/*.test.cjs
