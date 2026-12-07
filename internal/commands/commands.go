@@ -53,10 +53,15 @@ func (s *Service) Create(nodeID, typ string, params domain.CommandParams) (domai
 	if err != nil {
 		return c, err
 	}
-	if kind == domain.NodeKindLocal {
+	switch kind {
+	case domain.NodeKindLocal:
 		// Every command type is an agent operation and the server's own machine
 		// runs no agent, so a queued command would sit pending forever.
 		return c, node.ErrLocalNode
+	case domain.NodeKindDLNA:
+		// A renderer is driven over UPnP and runs no agent of its own: the same reasoning
+		// applies, and the queue would only accumulate commands nothing can ever fetch.
+		return c, node.ErrNotTerminal
 	}
 	if (typ == domain.CommandOSUpgrade || typ == domain.CommandAgentUpgrade || typ == domain.CommandAptInstall) && playing == 1 && protect == 1 {
 		if typ == domain.CommandAptInstall {

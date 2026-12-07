@@ -1,0 +1,492 @@
+package dlna
+
+import (
+	"context"
+	"encoding/xml"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+const description = `<?xml version="1.0"?>
+<root xmlns="urn:schemas-upnp-org:device-1-0">
+ <specVersion><major>1</major><minor>0</minor></specVersion>
+ <device>
+  <friendlyName>  Living Room
+ Speaker	</friendlyName>
+  <UDN>uuid:80:aa:eb:11:22:33:44:55-udav:1</UDN>
+  <serviceList>
+   <service><serviceType>urn:schemas-upnp-org:service:ConnectionManager:1</serviceType><controlURL>/CM/control</controlURL></service>
+   <service><serviceType>urn:schemas-upnp-org:service:AVTransport:1</serviceType><controlURL>AV/control</controlURL></service>
+   <service><serviceType>urn:schemas-upnp-org:service:RenderingControl:1</serviceType><controlURL>/RC/control</controlURL></service>
+   <service><serviceType>urn:schemas-avt-org:avtransport:extension:gapless:1</serviceType><controlURL>/GAP</controlURL></service>
+  </serviceList>
+ </device>
+</root>`
+
+func TestParseDescription(t *testing.T) {
+	r, err := parseDescription([]byte(description), "http://192.168.1.40:5000/desc.xml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Name != "Living Room Speaker" {
+		t.Fatalf("name %q", r.Name)
+	}
+	if r.Address != "192.168.1.40" || r.BaseURL != "http://192.168.1.40:5000" {
+		t.Fatalf("base %+v", r)
+	}
+	// A relative controlURL is resolved against the description's own path, so a device
+	// that omits the leading slash still gets a URL that can be posted to.
+	if r.AVTransportURL != "http://192.168.1.40:5000/AV/control" ||
+		r.RenderingControlURL != "http://192.168.1.40:5000/RC/control" ||
+		r.ConnectionManagerURL != "http://192.168.1.40:5000/CM/control" {
+		t.Fatalf("urls %+v", r)
+	}
+	if !r.Caps.Gapless || !r.Playable() {
+		t.Fatalf("caps %+v", r.Caps)
+	}
+	if r.NodeID() != parseNodeID(r.NodeID()) {
+		t.Fatalf("node id %q is not stable-shaped", r.NodeID())
+	}
+	other := r
+	other.UDN = "uuid:other"
+	if other.NodeID() == r.NodeID() {
+		t.Fatal("two renderers share a node id")
+	}
+
+	for _, bad := range []string{
+		`<root><device><friendlyName>TV</friendlyName><UDN>uuid:tv</UDN></device></root>`,
+		`<root><device><friendlyName>TV</friendlyName><serviceList><service>` +
+			`<serviceType>` + ServiceAVTransport + `</serviceType><controlURL>/a</controlURL>` +
+			`</service></serviceList></device></root>`,
+	} {
+		if _, err := parseDescription([]byte(bad), "http://192.168.1.9/d"); err == nil {
+			t.Fatal("unplayable device accepted")
+		}
+	}
+}
+
+func parseNodeID(v string) string {
+	if !strings.HasPrefix(v, "dlna-") || len(v) != len("dlna-")+16 {
+		return ""
+	}
+	return v
+}
+
+func TestParseResponse(t *testing.T) {
+	raw := "HTTP/1.1 200 OK\r\nCACHE-CONTROL: max-age=1800\r\n" +
+		"ST: urn:schemas-upnp-org:device:MediaRenderer:1\r\n" +
+		"USN: uuid:x::urn:schemas-upnp-org:device:MediaRenderer:1\r\n" +
+		"LOCATION: http://192.168.1.40:5000/desc.xml\r\n\r\n"
+	ad, ok := parseResponse([]byte(raw))
+	if !ok || ad.Location == "" || ad.USN == "" {
+		t.Fatalf("reply rejected: %+v", ad)
+	}
+	// A device that answers with the root-device target is still a renderer candidate; the
+	// description decides.
+	stRoot := strings.Replace(raw, "MediaRenderer:1", "rootdevice", 2)
+	if _, ok := parseResponse([]byte(stRoot)); !ok {
+		t.Fatal("rootdevice reply dropped")
+	}
+	for _, bad := range []string{
+		"NOTIFY * HTTP/1.1\r\nSERVER: upnp/1.0\r\n",
+		"HTTP/1.1 500 Oh\r\nLOCATION: http://192.168.1.40/d\r\n\r\n",
+		strings.Replace(raw, "MediaRenderer:1", "MediaServer:1", 2),
+		"HTTP/1.1 200 OK\r\nST: ssdp:all\r\n\r\n",
+	} {
+		if _, ok := parseResponse([]byte(bad)); ok {
+			t.Fatalf("accepted %q", bad)
+		}
+	}
+}
+
+func TestParseSinks(t *testing.T) {
+	caps := parseSinks("http-get:*:audio/mpeg:*,http-get:*:audio/flac:*,http-get:*:audio/l16;rate=192000;channels=2:*,x-radio:*:audio/mpeg:*")
+	if caps.Formats == nil {
+		t.Fatal("no formats")
+	}
+	want := map[string]bool{"mp3": true, "flac": true, "lpcm": true}
+	for _, f := range caps.Formats {
+		if !want[f] {
+			t.Fatalf("unexpected format %q in %v", f, caps.Formats)
+		}
+		delete(want, f)
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing formats %v", caps.Formats)
+	}
+	if caps.MaxRate != 192000 {
+		t.Fatalf("max rate %d", caps.MaxRate)
+	}
+	if !strings.Contains(caps.Raw, "audio/l16") {
+		t.Fatal("raw sink string dropped")
+	}
+	// A device that advertised only things this server cannot produce still gets LPCM: the
+	// fallback the MVP streams, and what every renderer must accept.
+	only := parseSinks("http-get:*:audio/vnd.dlna.adts:*")
+	if len(only.Formats) != 1 || only.Formats[0] != formatLPCM {
+		t.Fatalf("unknown-only sink list %+v", only.Formats)
+	}
+	if empty := parseSinks(""); len(empty.Formats) != 1 || empty.Formats[0] != formatLPCM {
+		t.Fatalf("silent sink list %+v", empty.Formats)
+	}
+	if !supportsFormat(nil, "flac") || !supportsFormat(only.Formats, "lpcm") || supportsFormat(only.Formats, "dsf") {
+		t.Fatal("format gate")
+	}
+}
+
+func TestSOAPCallReadsChildrenAndFaults(t *testing.T) {
+	var gotBody, gotAction, gotCT string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotCT = r.Header.Get("Content-Type")
+		gotAction = r.Header.Get("SOAPAction")
+		body := make([]byte, r.ContentLength)
+		_, _ = r.Body.Read(body)
+		gotBody = string(body)
+		if strings.Contains(r.URL.Path, "fault") {
+			w.Header().Set("Content-Type", "text/xml")
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte(`<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body>` +
+				`<s:Fault><faultcode>s:Client</faultcode><faultstring>Invalid Argument</faultstring>` +
+				`<detail><UPnPError><errorCode>402</errorCode></UPnPError></detail></s:Fault></s:Body></s:Envelope>`))
+			return
+		}
+		_, _ = w.Write([]byte(`<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body>` +
+			`<GetPositionInfoResponse xmlns="urn:schemas-upnp-org:service:AVTransport:1">` +
+			`<RelTime>0:01:02</RelTime><TrackDuration>0:03:04</TrackDuration>` +
+			`<Nest><RelTime>ignored</RelTime></Nest></GetPositionInfoResponse></s:Body></s:Envelope>`))
+	}))
+	defer srv.Close()
+
+	out, err := Call(context.Background(), srv.Client(), srv.URL, ServiceAVTransport, "GetPositionInfo",
+		[]Arg{{"InstanceID", "0"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out["RelTime"] != "0:01:02" || out["TrackDuration"] != "0:03:04" {
+		t.Fatalf("outputs %+v", out)
+	}
+	if len(out) != 2 {
+		t.Fatalf("nested elements leaked into outputs: %+v", out)
+	}
+	if gotAction != `"`+ServiceAVTransport+`#GetPositionInfo"` {
+		t.Fatalf("SOAPAction %q", gotAction)
+	}
+	if !strings.Contains(gotBody, "InstanceID") || !strings.Contains(gotCT, "text/xml") {
+		t.Fatalf("envelope %q / %q", gotBody, gotCT)
+	}
+	// The argument has to land inside the action element, and the service type must be the
+	// namespace it is declared against — that is how a device knows which service to run.
+	var sent struct {
+		Body struct {
+			Get struct {
+				InstanceID string `xml:"InstanceID"`
+			} `xml:"GetPositionInfo"`
+		}
+	}
+	if err := xml.Unmarshal([]byte(gotBody), &sent); err != nil {
+		t.Fatalf("envelope does not parse: %v (%s)", err, gotBody)
+	}
+	if sent.Body.Get.InstanceID != "0" {
+		t.Fatalf("argument not inside the action: %s", gotBody)
+	}
+	if !strings.Contains(gotBody, ServiceAVTransport) {
+		t.Fatal("service namespace missing")
+	}
+
+	if _, err := Call(context.Background(), srv.Client(), srv.URL+"/fault", ServiceAVTransport, "Play", nil); err == nil {
+		t.Fatal("fault accepted")
+	} else if !strings.Contains(err.Error(), "402") {
+		t.Fatalf("fault code lost: %v", err)
+	}
+
+	// An action name comes from a device description, so it has to be a name before it is
+	// put into an XML element.
+	if _, err := Call(context.Background(), srv.Client(), srv.URL, ServiceAVTransport, "Evil<", nil); err == nil {
+		t.Fatal("action injection accepted")
+	}
+}
+
+func TestGetProtocolInfo(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.Contains(r.Header.Get("SOAPAction"), "GetProtocolInfo") {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(`<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body>` +
+			`<GetProtocolInfoResponse xmlns="urn:schemas-upnp-org:service:ConnectionManager:1">` +
+			`<Sink>http-get:*:audio/flac:*,http-get:*:audio/wav:*</Sink><Source/></GetProtocolInfoResponse>` +
+			`</s:Body></s:Envelope>`))
+	}))
+	defer srv.Close()
+	r := Renderer{UDN: "uuid:x", ConnectionManagerURL: srv.URL}
+	caps, err := r.GetProtocolInfo(context.Background(), srv.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(caps.Formats) != 2 || caps.Formats[0] != "flac" || caps.Formats[1] != "wav" {
+		t.Fatalf("formats %v", caps.Formats)
+	}
+}
+
+// fakeStore is the approved side of the database.
+type fakeStore struct {
+	approved map[string]bool
+	seen     map[string]string
+	caps     map[string]Capabilities
+}
+
+func (f *fakeStore) Approved(udn string) bool { return f.approved[udn] }
+
+func (f *fakeStore) Presence(udn, address string, caps Capabilities) {
+	if f.seen == nil {
+		f.seen = map[string]string{}
+	}
+	if f.caps == nil {
+		f.caps = map[string]Capabilities{}
+	}
+	f.seen[udn] = address
+	f.caps[udn] = caps
+}
+
+func newTestService(t *testing.T, store Store, ads ...advertisement) *Service {
+	t.Helper()
+	s, err := New(time.Minute, filepath.Join(t.TempDir(), "dlna-ignored.json"), store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.search = func(context.Context) ([]advertisement, error) { return ads, nil }
+	now := time.Unix(1_700_000_000, 0)
+	s.now = func() time.Time { return now }
+	return s
+}
+
+func rendererServer(t *testing.T, sink string) (*httptest.Server, *int32) {
+	t.Helper()
+	var probes int32
+	mux := http.NewServeMux()
+	mux.HandleFunc("/desc.xml", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(description))
+	})
+	mux.HandleFunc("/CM/control", func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&probes, 1)
+		_, _ = w.Write([]byte(`<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body>` +
+			`<GetProtocolInfoResponse xmlns="urn:schemas-upnp-org:service:ConnectionManager:1"><Sink>` +
+			sink + `</Sink></GetProtocolInfoResponse></s:Body></s:Envelope>`))
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return srv, &probes
+}
+
+func TestPassListsCandidatesWithCapabilities(t *testing.T) {
+	srv, probes := rendererServer(t, "http-get:*:audio/flac:*")
+	s := newTestService(t, &fakeStore{}, advertisement{Location: srv.URL + "/desc.xml", From: "192.168.1.40"})
+	// The strict client would refuse the loopback test server; a real deployment only ever
+	// reaches a private address, which is the rule the production client enforces.
+	s.client = srv.Client()
+	s.pass(context.Background())
+	list := s.List()
+	if len(list) != 1 {
+		t.Fatalf("candidates %d", len(list))
+	}
+	got := list[0]
+	if got.UDN == "" || got.AVTransportURL == "" || got.ExpiresAt <= s.now().Unix() {
+		t.Fatalf("candidate %+v", got)
+	}
+	if len(got.Caps.Formats) != 1 || got.Caps.Formats[0] != "flac" {
+		t.Fatalf("capabilities %+v", got.Caps)
+	}
+	if !got.CapsFetched || atomic.LoadInt32(probes) != 1 {
+		t.Fatalf("protocol info probed %d times", atomic.LoadInt32(probes))
+	}
+	s.pass(context.Background())
+	if len(s.List()) != 1 || !s.List()[0].CapsFetched {
+		t.Fatal("candidate lost across passes")
+	}
+	// Carrying the flag across is not enough: an advertisement says nothing about mime types,
+	// so the answer from the earlier probe is the only reason the row still has formats.
+	if got := s.List()[0].Caps.Formats; len(got) != 1 || got[0] != "flac" {
+		t.Fatalf("capabilities dropped by the repeat advertisement: %+v", s.List()[0].Caps)
+	}
+	// The second pass must not turn discovery into a control request per device per minute.
+	if n := atomic.LoadInt32(probes); n != 1 {
+		t.Fatalf("protocol info re-probed on the next pass (%d)", n)
+	}
+	if _, ok := s.Resolve(got.UDN); !ok {
+		t.Fatal("candidate not resolvable")
+	}
+}
+
+func TestPassRecordsApprovedPresence(t *testing.T) {
+	srv, probes := rendererServer(t, "http-get:*:audio/mpeg:*")
+	store := &fakeStore{approved: map[string]bool{"uuid:80:aa:eb:11:22:33:44:55-udav:1": true}}
+	s := newTestService(t, store, advertisement{Location: srv.URL + "/desc.xml"})
+	s.client = srv.Client()
+	s.pass(context.Background())
+	if len(s.List()) != 0 {
+		t.Fatal("an approved renderer stayed on the candidate list")
+	}
+	if len(store.seen) != 1 {
+		t.Fatalf("presence not recorded: %v", store.seen)
+	}
+	// Presence carries what the device said it accepts. A renderer approved by an earlier run of
+	// this server has no candidate row left, so the description alone would leave its capability
+	// columns blank forever — one protocol-info call is what fills them in.
+	udn := "uuid:80:aa:eb:11:22:33:44:55-udav:1"
+	if got := store.caps[udn].Formats; len(got) != 1 || got[0] != "mp3" {
+		t.Fatalf("approved device presence %+v", store.caps[udn])
+	}
+	s.pass(context.Background())
+	if len(store.seen) != 1 {
+		t.Fatalf("presence rows %d", len(store.seen))
+	}
+	// Asking once is the whole bargain: the second pass must not turn discovery into a control
+	// request per device per minute.
+	if n := atomic.LoadInt32(probes); n != 1 {
+		t.Fatalf("approved device cost %d control requests", n)
+	}
+	if len(store.caps[udn].Formats) != 1 {
+		t.Fatalf("second pass dropped the capabilities: %+v", store.caps[udn])
+	}
+}
+
+func TestUnansweredProbeIsNotRepeated(t *testing.T) {
+	// A renderer that will not say what it accepts still gets listed — the description proves it
+	// is a device — but the refusal has to be remembered, or discovery asks a silent box for
+	// protocol info once a minute forever.
+	var probes int32
+	mux := http.NewServeMux()
+	mux.HandleFunc("/desc.xml", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(description))
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&probes, 1)
+		http.Error(w, "no", http.StatusNotFound)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	s := newTestService(t, &fakeStore{}, advertisement{Location: srv.URL + "/desc.xml"})
+	s.client = srv.Client()
+	s.pass(context.Background())
+	list := s.List()
+	if len(list) != 1 {
+		t.Fatalf("candidates %d", len(list))
+	}
+	if !list[0].CapsFetched {
+		t.Fatal("a refused probe counted as never attempted")
+	}
+	if len(list[0].Caps.Formats) != 0 {
+		t.Fatalf("capabilities invented for a silent device: %+v", list[0].Caps.Formats)
+	}
+	s.pass(context.Background())
+	s.pass(context.Background())
+	if n := atomic.LoadInt32(&probes); n != 1 {
+		t.Fatalf("a device that never answered was asked %d times", n)
+	}
+}
+
+func TestIgnoreSurvivesAndExpires(t *testing.T) {
+	srv, _ := rendererServer(t, "http-get:*:audio/mpeg:*")
+	ad := advertisement{Location: srv.URL + "/desc.xml"}
+	s := newTestService(t, &fakeStore{}, ad)
+	s.client = srv.Client()
+	s.pass(context.Background())
+	if len(s.List()) != 1 {
+		t.Fatal("candidate missing before dismissal")
+	}
+	if err := s.Ignore(s.List()[0].UDN); err != nil {
+		t.Fatal(err)
+	}
+	s.pass(context.Background())
+	if len(s.List()) != 0 {
+		t.Fatal("dismissed renderer returned on the next pass")
+	}
+
+	restarted, err := New(time.Minute, s.ignorePath, &fakeStore{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	restarted.search = s.search
+	restarted.client = srv.Client()
+	restarted.now = func() time.Time { return time.Unix(1_700_000_000, 0) }
+	restarted.pass(context.Background())
+	if len(restarted.List()) != 0 {
+		t.Fatal("dismissal was not persisted")
+	}
+
+	// After a day the device is worth asking about again.
+	restarted.now = func() time.Time { return time.Unix(1_700_000_000, 0).Add(25 * time.Hour) }
+	restarted.pass(context.Background())
+	if len(restarted.List()) != 1 {
+		t.Fatal("ignore TTL never expires")
+	}
+}
+
+func TestPendingExpiry(t *testing.T) {
+	srv, _ := rendererServer(t, "")
+	now := time.Unix(1_700_000_000, 0)
+	s := newTestService(t, &fakeStore{}, advertisement{Location: srv.URL + "/desc.xml"})
+	s.client = srv.Client()
+	s.now = func() time.Time { return now }
+	s.pass(context.Background())
+	if len(s.List()) != 1 {
+		t.Fatal("no candidate")
+	}
+	now = now.Add(PendingTTL + time.Second)
+	if len(s.List()) != 0 {
+		t.Fatal("candidate outlived its TTL")
+	}
+	if _, ok := s.Resolve("uuid:80:aa:eb:11:22:33:44:55-udav:1"); ok {
+		t.Fatal("stale candidate resolvable")
+	}
+	// Rediscovery after expiry restarts the clock rather than keeping the old sighting.
+	now = now.Add(-time.Minute)
+	s.pass(context.Background())
+	if got := s.List(); len(got) != 1 || got[0].DiscoveredAt != now.Unix() {
+		t.Fatalf("rediscovery %+v", got)
+	}
+}
+
+func TestSearchSocketsFallback(t *testing.T) {
+	// A search must open at least one socket or it silently finds nothing, so the wildcard
+	// fallback is the contract worth pinning.
+	conns, err := searchSockets()
+	if err != nil {
+		t.Skipf("no usable socket on this host: %v", err)
+	}
+	defer func() {
+		for _, c := range conns {
+			_ = c.Close()
+		}
+	}()
+	if len(conns) == 0 {
+		t.Fatal("no sockets")
+	}
+}
+
+func TestCanonicalFormatAndNames(t *testing.T) {
+	for mime, want := range map[string]string{
+		"Audio/X-WAV":          "wav",
+		"audio/l16;rate=96000": formatLPCM,
+		"video/mp4":            "m4a",
+		"application/ogg":      "ogg",
+		"audio/unknown":        "",
+	} {
+		if got := canonicalFormat(mime); got != want {
+			t.Fatalf("%s -> %q, want %q", mime, got, want)
+		}
+	}
+	if cleanName("  a\x00b\tc\n d  ") != "ab c d" {
+		t.Fatalf("name cleaning %q", cleanName("  a\x00b\tc\n d  "))
+	}
+	// A long non-ASCII name is cut on a rune boundary, never mid-character.
+	long := strings.Repeat("音", 40)
+	if got := cleanName(long); len(got)%3 != 0 || len(got) > 64 {
+		t.Fatalf("truncation %d bytes", len(got))
+	}
+}

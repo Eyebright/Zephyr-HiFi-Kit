@@ -5,10 +5,15 @@ const TC = {
   tab: "nodes", epoch: 0, busy: null, admin: false, loading: true,
   errors: [], commands: [], nodeErrors: {}, taskNode: "", taskType: "all", taskState: "all", page: 1,
   detail: null, detailTab: "overview", fleetError: "", devEdit: null, expanded: new Set(),
-  aggregated: false, discovery: tcDiscoveryState()
+  aggregated: false, discovery: tcDiscoveryState(), dlna: tcDLNAState()
 };
 function tcDiscoveryState() {
   return { items: [], loading: false, error: "", pending: new Set(), errors: new Map(), request: null };
+}
+// UPnP renderers are discovered by the server itself, so their candidate list lives only as
+// long as a device keeps answering (three minutes) and the search is worth re-running by hand.
+function tcDLNAState() {
+  return { enabled: true, candidates: [], devices: [], loading: false, searching: false, error: "", pending: new Set(), errors: new Map() };
 }
 // Every write control in the device area gates on TC.admin, so the session read
 // lives here instead of each module keeping its own copy of the same flag.
@@ -22,7 +27,8 @@ async function tcRefreshAdmin() {
   return TC.admin;
 }
 function tcClearDiscovery() {
-  TC.admin = false; TC.discovery = tcDiscoveryState(); paintTerminalDiscovery();
+  TC.admin = false; TC.discovery = tcDiscoveryState(); TC.dlna = tcDLNAState();
+  paintTerminalDiscovery(); paintTerminalDLNA();
 }
 function tcTime(value) {
   const time = ts(value);
@@ -146,7 +152,8 @@ function tcWorkspace() {
   // The remote controller list belongs to this workspace, so its host mounts here and the
   // play-access module paints the card into it.
   return `<section class="card"><div class="sec-head tc-node-head"><div class="chips" id="nd-chips"></div><div class="spacer"></div><span id="tc-seats" class="hint"></span>${TC.admin && upgradable ? `<button class="btn ghost sm" data-act="node-upgrade-all">${icon("refresh", 14)} ${esc(tcT("tcUpgradeAll"))} (${esc(I18n.number(upgradable))})</button>` : ""}<button class="btn primary sm" data-act="wz-open">${icon("plus", 14)} ${esc(tcT("tcAdd"))}</button></div><div id="nd-bulk"></div><div id="nd-table"></div></section>
-    <div id="remote-auth-host">${typeof playAuthShell === "function" ? playAuthShell() : `<section class="card"><p class="hint">${esc(tcT("tcAuthHostMissing"))}</p></section>`}</div>`;
+    <div id="remote-auth-host">${typeof playAuthShell === "function" ? playAuthShell() : `<section class="card"><p class="hint">${esc(tcT("tcAuthHostMissing"))}</p></section>`}</div>
+    <div id="tc-dlna" aria-live="polite"></div>`;
 }
 function tcActive() {
   return S.view === "devices";
@@ -217,20 +224,145 @@ async function tcDiscoveryAction(id, action) {
     if (current()) await (typeof refreshDevicesView === "function" ? refreshDevicesView() : refreshTerminalCenter());
   }
 }
+// The advertised format list is long on some firmwares, so the row reports the ceiling and the
+// gapless flag rather than transcribing the device description.
+function tcDLNACaps(caps) {
+  const bits = [];
+  const formats = (Array.isArray(caps?.formats) ? caps.formats : []).slice(0, 4).join(" / ");
+  if (formats) bits.push(`<span>${esc(formats)}</span>`);
+  if (caps?.max_rate) bits.push(`<span>${esc(tcT("tcDLNAMaxRate", { rate: I18n.number(caps.max_rate) }))}</span>`);
+  if (caps?.gapless) bits.push(`<span>${esc(tcT("tcDLNAGapless"))}</span>`);
+  return bits;
+}
+function paintTerminalDLNA() {
+  const el = $("#tc-dlna");
+  if (!el) return;
+  // Renderers are approved by an operator, never paired, so the list is admin-only like the
+  // rest of the device area. Map mode owns its own surfaces, exactly as the controller card
+  // does, and when the discovery loop is switched off the whole card is absent rather than an
+  // empty section explaining a feature nobody deployed.
+  if (!TC.admin || TC.tab !== "nodes" || !TC.dlna.enabled) { el.innerHTML = ""; return; }
+  if (typeof tpActive === "function" && tpActive()) { el.innerHTML = ""; return; }
+  const d = TC.dlna;
+  const status = d.error
+    ? `<div class="banner warn"><span>${esc(tcT("tcDLNALoadFailed", { message: d.error }))}</span><button class="btn ghost xs" data-act="tc-dlna-refresh" ${d.loading ? "disabled" : ""}>${esc(tcT("retry"))}</button></div>`
+    : "";
+  const info = (parts) => `<div class="tc-discovery-info">${parts.filter(Boolean).join("")}</div>`;
+  const name = (value) => `<span>${esc(value || tcT("notReported"))}</span>`;
+  const addr = (value) => `<span class="mono">${esc(value || tcT("notReported"))}</span>`;
+  const note = (key) => d.errors.has(key) ? `<span class="tc-discovery-error" role="status">${esc(tcT("tcDLNAActionFailed", { message: d.errors.get(key) }))}</span>` : "";
+  const candidates = d.candidates.map(c => {
+    const locked = d.pending.has(c.udn);
+    return `<div class="tc-discovery-row">${info([name(c.name), addr(c.address), ...tcDLNACaps(c), note(c.udn)])}<div class="acts"><button class="btn primary sm" data-act="tc-dlna-approve" data-id="${esc(c.udn)}" ${locked ? "disabled" : ""}>${esc(tcT("tcDLNAApprove"))}</button><button class="btn ghost sm" data-act="tc-dlna-ignore" data-id="${esc(c.udn)}" title="${esc(tcT("tcDLNAIgnoreHint"))}" ${locked ? "disabled" : ""}>${esc(tcT("tcDLNAIgnore"))}</button></div></div>`;
+  }).join("");
+  const devices = d.devices.map(r => {
+    const locked = d.pending.has(r.node_id);
+    return `<div class="tc-discovery-row">${info([name(r.name), addr(r.address), statusBadge(r.online ? "online" : "offline"), ...tcDLNACaps(r.caps), note(r.node_id)])}<div class="acts"><button class="btn ghost sm" data-act="tc-dlna-forget" data-id="${esc(r.node_id)}" title="${esc(tcT("tcDLNAForgetHint"))}" ${locked ? "disabled" : ""}>${esc(tcT("tcDLNAForget"))}</button></div></div>`;
+  }).join("");
+  const busy = d.searching || d.loading;
+  const body = candidates + devices;
+  if (!body && !status && !busy) { el.innerHTML = ""; return; }
+  const title = d.candidates.length
+    ? tcT("tcDLNAFound", { count: I18n.number(d.candidates.length) })
+    : tcT("tcDLNATitle");
+  el.innerHTML = `<section class="card tc-discovery tc-dlna"><div class="tc-dlna-head"><h3>${esc(title)}</h3><button class="btn ghost sm" data-act="tc-dlna-search" ${busy ? "disabled" : ""}>${icon("refresh", 14)} ${esc(d.searching ? tcT("tcDLNASearching") : tcT("tcDLNASearch"))}</button></div>${status}${busy && !body ? `<p class="hint">${esc(tcT("tcDLNALoading"))}</p>` : ""}${body}</section>`;
+}
+function applyTerminalDLNA(d, value) {
+  d.enabled = value?.enabled !== false;
+  d.candidates = Array.isArray(value?.candidates) ? value.candidates : [];
+  d.devices = Array.isArray(value?.devices) ? value.devices : [];
+  for (const key of Array.from(d.errors.keys())) {
+    if (!d.candidates.some(c => c.udn === key) && !d.devices.some(r => r.node_id === key)) d.errors.delete(key);
+  }
+}
+async function refreshTerminalDLNA(root = $("#terminal-center"), epoch = TC.epoch) {
+  if (!root || !tcHere(root, epoch) || !TC.admin) return;
+  const d = TC.dlna;
+  d.loading = true; d.error = ""; paintTerminalDLNA();
+  try {
+    const value = await api("GET", "/dlna/devices");
+    if (!tcHere(root, epoch) || TC.dlna !== d) return;
+    applyTerminalDLNA(d, value);
+  } catch (e) {
+    if (!tcHere(root, epoch) || TC.dlna !== d) return;
+    if (e.status === 401 || e.status === 403) { tcClearDiscovery(); paintTerminalCenter(); return; }
+    d.error = e.message;
+  } finally {
+    if (tcHere(root, epoch) && TC.dlna === d) { d.loading = false; paintTerminalDLNA(); }
+  }
+}
+// The server-side search is a real M-ROUND rather than a cache read, so it takes seconds and
+// answers with the same payload as the list — the card updates from it directly.
+async function searchTerminalDLNA() {
+  const root = $("#terminal-center"), epoch = TC.epoch, d = TC.dlna;
+  if (!root || !tcHere(root, epoch) || !TC.admin || d.searching) return;
+  d.searching = true; d.error = ""; paintTerminalDLNA();
+  try {
+    if (!await terminalRequireAdmin() || !tcHere(root, epoch) || TC.dlna !== d) return;
+    const value = await api("POST", "/dlna/search", {});
+    if (!tcHere(root, epoch) || TC.dlna !== d) return;
+    applyTerminalDLNA(d, value);
+  } catch (e) {
+    if (!tcHere(root, epoch) || TC.dlna !== d) return;
+    if (e.status === 401 || e.status === 403) { tcClearDiscovery(); paintTerminalCenter(); return; }
+    d.error = e.message;
+  } finally {
+    if (tcHere(root, epoch) && TC.dlna === d) { d.searching = false; paintTerminalDLNA(); }
+  }
+}
+async function tcDLNAAction(id, action) {
+  const root = $("#terminal-center"), epoch = TC.epoch, d = TC.dlna;
+  if (!root || !tcHere(root, epoch) || !TC.admin || d.pending.has(id)) return;
+  const current = () => tcHere(root, epoch) && TC.admin && TC.dlna === d;
+  d.pending.add(id); d.errors.delete(id); paintTerminalDLNA();
+  let needsNodes = false;
+  try {
+    if (!await terminalRequireAdmin() || !current()) return;
+    if (action === "forget") await api("DELETE", `/dlna/devices/${enc(id)}`);
+    else await api("POST", `/dlna/devices/${enc(id)}/${action}`, {});
+    if (!current()) return;
+    if (action === "approve") {
+      d.candidates = d.candidates.filter(c => c.udn !== id);
+      toast(tcT("tcDLNAApproved"), "ok");
+      needsNodes = true;
+    } else if (action === "ignore") {
+      d.candidates = d.candidates.filter(c => c.udn !== id);
+      toast(tcT("tcDLNAIgnored"), "ok");
+    } else {
+      d.devices = d.devices.filter(r => r.node_id !== id);
+      toast(tcT("tcDLNAForgotten"), "ok");
+      needsNodes = true;
+    }
+  } catch (e) {
+    if (!current()) return;
+    if (e.status === 401 || e.status === 403) { tcClearDiscovery(); paintTerminalCenter(); return; }
+    d.errors.set(id, e.message);
+  } finally {
+    if (current()) { d.pending.delete(id); paintTerminalDLNA(); }
+  }
+  if (needsNodes) {
+    if (TC.busy) await TC.busy;
+    if (current()) await (typeof refreshDevicesView === "function" ? refreshDevicesView() : refreshTerminalCenter());
+  }
+}
 async function refreshTerminalCenter(aggregate) {
   const root = $("#terminal-center"), epoch = TC.epoch;
   if (!root || !tcHere(root, epoch)) return;
   if (TC.busy) return TC.busy;
   const work = (async () => {
     const access = TC.discovery;
-    let discoveryWork;
+    let discoveryWork, dlnaWork;
     TC.aggregated = false;
     const session = api("GET", "/settings/session").then(value => {
       if (tcHere(root, epoch) && TC.discovery === access) {
         TC.admin = value?.authenticated === true;
         // The map reads discovery on its own slow clock instead of once per repaint.
-        if (TC.admin) discoveryWork = aggregate ? Promise.resolve() : refreshTerminalDiscovery(root, epoch);
-        else tcClearDiscovery();
+        if (TC.admin) {
+          if (!aggregate) {
+            discoveryWork = refreshTerminalDiscovery(root, epoch);
+            dlnaWork = refreshTerminalDLNA(root, epoch);
+          }
+        } else tcClearDiscovery();
       }
       return value;
     }, error => {
@@ -243,7 +375,7 @@ async function refreshTerminalCenter(aggregate) {
     TC.errors = [];
     if (responses[4].status === "rejected") TC.errors.push({ key: "tcSessionUnavailable" });
     if (responses[0].status === "rejected") {
-      TC.loading = false; TC.errors.push({ key: "tcNodesRefreshFailed", params: { message: responses[0].reason.message } }); paintTerminalCenter(); await discoveryWork; return;
+      TC.loading = false; TC.errors.push({ key: "tcNodesRefreshFailed", params: { message: responses[0].reason.message } }); paintTerminalCenter(); await Promise.allSettled([discoveryWork, dlnaWork]); return;
     }
     S.nodes = responses[0].value || [];
     for (const id of S.sel) if (id === "local" || !S.nodes.some(n => n.node_id === id && !n.local)) S.sel.delete(id);
@@ -261,7 +393,7 @@ async function refreshTerminalCenter(aggregate) {
     // The aggregate already carried each terminal's outputs; re-reading them per node would undo
     // the point of the single request.
     const deviceRead = id => (TC.aggregated ? Promise.resolve({ devices: S.nodeDevs[id] }) : api("GET", `/nodes/${enc(id)}/devices`));
-    await Promise.all([discoveryWork, ...Array.from({ length: Math.min(4, S.nodes.length) }, async () => {
+    await Promise.all([discoveryWork, dlnaWork, ...Array.from({ length: Math.min(4, S.nodes.length) }, async () => {
       while (cursor < S.nodes.length && tcHere(root, epoch)) {
         const n = S.nodes[cursor++], id = n.node_id;
         const values = n.local ? await Promise.allSettled([
@@ -302,6 +434,7 @@ function paintTerminalCenter() {
   if (access) access.innerHTML = TC.admin ? "" : `<div class="tc-readonly"><span>${icon("lock", 14)} ${esc(tcT("tcReadOnly"))}</span><button class="btn ghost xs" data-act="tc-login">${esc(tcT("tcLoginSettings"))}</button></div>`;
   if (errors) errors.innerHTML = TC.errors.length ? `<div class="banner warn"><div>${TC.errors.map(e => esc(tcT(e.key, e.params))).join("<br>")}</div><button class="btn ghost xs" data-act="refresh-view">${esc(tcT("reload"))}</button></div>` : "";
   paintTerminalDiscovery();
+  paintTerminalDLNA();
   if (TC.tab === "nodes") paintNodes(); else { paintTerminalFilters(); paintTerminalTasks(); }
   if (typeof paintTopology === "function") paintTopology();
 }
@@ -727,6 +860,19 @@ Object.assign(ACT, {
   "tc-discovery-refresh": () => refreshTerminalCenter(),
   "tc-discovery-claim": ds => tcDiscoveryAction(ds.id, "claim"),
   "tc-discovery-ignore": ds => tcDiscoveryAction(ds.id, "ignore"),
+  "tc-dlna-search": () => searchTerminalDLNA(),
+  "tc-dlna-refresh": () => refreshTerminalDLNA(),
+  "tc-dlna-approve": ds => tcDLNAAction(ds.id, "approve"),
+  "tc-dlna-ignore": ds => tcDLNAAction(ds.id, "ignore"),
+  "tc-dlna-forget": async ds => {
+    const r = TC.dlna.devices.find(x => x.node_id === ds.id);
+    const ok = await confirmDlg({
+      title: tcT("tcDLNAForgetTitle"),
+      message: tcT("tcDLNAForgetMsg", { name: r?.name || shortId(ds.id) }),
+      okText: tcT("tcDLNAForget"),
+    });
+    if (ok) await tcDLNAAction(ds.id, "forget");
+  },
   "tc-packages": () => { closeModal(); setView("packages"); },
   "tc-tab": ds => setTerminalTab(ds.tab),
   "tc-install": ds => openTerminalInstall((ds.id ? [ds.id] : Array.from(S.sel)).filter(id => id !== "local" && S.nodes.some(n => n.node_id === id && !n.local))),

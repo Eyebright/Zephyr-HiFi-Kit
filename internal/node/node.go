@@ -559,9 +559,15 @@ func (s *Service) Get(nodeID string) (domain.Node, error) {
 
 // List returns all nodes, the host first: it is the machine the operator is
 // standing at, and it used to be prepended by the API for exactly that reason.
+//
+// Approved UPnP renderers are excluded. This list is what the update poller, the fleet
+// rollouts and the console proxies iterate, and all of them talk to an agent process —
+// a renderer has none, so it would only produce failures. Service.ListDLNA is the
+// renderer-shaped view of the same rows.
 func (s *Service) List() ([]domain.Node, error) {
-	rows, err := s.db.Query(`SELECT ` + nodeCols + ` FROM nodes
-		ORDER BY CASE WHEN kind='local' THEN 0 ELSE 1 END, alias`)
+	rows, err := s.db.Query(`SELECT `+nodeCols+` FROM nodes
+		WHERE COALESCE(kind,'agent')<>?
+		ORDER BY CASE WHEN kind='local' THEN 0 ELSE 1 END, alias`, domain.NodeKindDLNA)
 	if err != nil {
 		return nil, err
 	}
@@ -765,11 +771,14 @@ func (s *Service) SetTransport(nodeID, mode string) error {
 
 // AuthorizedCount returns the number of currently authorized nodes (seats used).
 // The host row is authorized without holding a seat: nobody bought a licence for
-// the machine the server already runs on.
+// the machine the server already runs on. Neither does an approved UPnP renderer —
+// it ships no agent, so it carries none of the per-seat distribution cost, and a
+// licence limit must not silently block the approval of a device on the LAN.
 func (s *Service) AuthorizedCount() (int, error) {
 	var c int
-	err := s.db.QueryRow(`SELECT COUNT(*) FROM nodes WHERE authorized=1 AND COALESCE(kind,'agent')<>?`,
-		domain.NodeKindLocal).Scan(&c)
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM nodes WHERE authorized=1
+		AND COALESCE(kind,'agent') NOT IN (?,?)`,
+		domain.NodeKindLocal, domain.NodeKindDLNA).Scan(&c)
 	return c, err
 }
 

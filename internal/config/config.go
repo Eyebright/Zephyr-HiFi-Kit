@@ -155,6 +155,16 @@ type Config struct {
 	// logged as a warning and the signed /24 probe keeps working.
 	MDNSEnabled bool
 
+	// DLNAEnabled turns on UPnP renderer discovery and the registry that turns an
+	// approved renderer into a selectable output. The searches are outgoing only —
+	// an M-SEARCH is a datagram to the multicast group, never a bound listener — so
+	// this switch opens no port and makes nothing on the host reachable.
+	DLNAEnabled bool
+	// DLNAInterval is how often renderers are searched for. It must stay well under
+	// the node staleness threshold: a renderer's only heartbeat is being answered by,
+	// so a device stops looking online after a couple of missed passes.
+	DLNAInterval time.Duration
+
 	// ZATTLS is the transport policy of the ZAT source: "auto" upgrades a
 	// connection that starts a TLS handshake and serves the rest in plaintext,
 	// "off" never speaks TLS (the pre-TLS behaviour), "require" refuses
@@ -219,6 +229,8 @@ func Load() Config {
 	c.UpdateStageDir = env("HIFIHUB_UPDATE_STAGE_DIR", c.DataDir+"/update")
 	c.DiscoveryEnabled = envBool("HIFIHUB_DISCOVERY", true)
 	c.MDNSEnabled = envBool("HIFIHUB_MDNS", true)
+	c.DLNAEnabled = envBool("HIFIHUB_DLNA", true)
+	c.DLNAInterval = envDuration("HIFIHUB_DLNA_INTERVAL", time.Minute)
 	c.ZATTLS = zatTLSPolicy(env("HIFIHUB_ZAT_TLS", "auto"))
 	c.EndpointPushEnabled = envBool("HIFIHUB_ENDPOINT_PUSH", true)
 	c.DiscoveryID = loadDiscoveryID(c.DataDir)

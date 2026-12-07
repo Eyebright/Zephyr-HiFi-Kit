@@ -272,5 +272,9 @@ I18n.register("errors", {
   ssh_busy: ["已有两个 SSH 安装任务在进行，请稍后再试。", "已有兩個 SSH 安裝工作在進行，請稍後再試。", "Two SSH installs are already running. Try again later."],
   ssh_job_not_found: ["SSH 安装任务不存在或已过期。", "SSH 安裝工作不存在或已過期。", "The SSH install job does not exist or has expired."],
   sleep_minutes_invalid: ["定时时长需为 1 到 1440 分钟。", "定時長度需為 1 到 1440 分鐘。", "The timer duration must be 1–1440 minutes."],
-  sleep_cancel_failed: ["取消定时失败，请稍后重试。", "取消定時失敗，請稍後重試。", "Unable to cancel the sleep timer. Try again later."]
+  sleep_cancel_failed: ["取消定时失败，请稍后重试。", "取消定時失敗，請稍後重試。", "Unable to cancel the sleep timer. Try again later."],
+  dlna_list_failed: ["无法读取 UPnP 推流设备列表，请稍后重试。", "無法讀取 UPnP 串流裝置清單，請稍後重試。", "Unable to read the UPnP stream device list. Try again later."],
+  dlna_approve_failed: ["无法批准该 UPnP 推流设备，请检查设备是否仍在局域网内。", "無法批准該 UPnP 串流裝置，請檢查裝置是否仍在區域網路內。", "Unable to approve that UPnP stream device. Check that it is still on this network."],
+  dlna_ignore_failed: ["无法忽略该 UPnP 推流设备，请稍后重试。", "無法忽略該 UPnP 串流裝置，請稍後重試。", "Unable to ignore that UPnP stream device. Try again later."],
+  dlna_remove_failed: ["无法移除该 UPnP 推流设备，请查看诊断信息。", "無法移除該 UPnP 串流裝置，請查看診斷資訊。", "Unable to remove that UPnP stream device. See the diagnostic information."]
 });

@@ -27,6 +27,7 @@ import (
 	"github.com/google/uuid"
 
 	"hifihub/server/internal/decode"
+	"hifihub/server/internal/dlna"
 	"hifihub/server/internal/dsp"
 	"hifihub/server/internal/library"
 	"hifihub/server/internal/localaudio"
@@ -60,6 +61,10 @@ type PlayDevice struct {
 	Volume     int    `json:"volume"`
 	DSPEnabled bool   `json:"dsp_enabled"`
 	Local      bool   `json:"local,omitempty"`
+	// Transport names how the server reaches this output. Empty means an ALSA card
+	// driven by an agent; "dlna" is a renderer the server tells to pull a stream, and
+	// the console labels it as one.
+	Transport string `json:"transport,omitempty"`
 }
 
 type PlayStatus struct {
@@ -145,6 +150,9 @@ type Server struct {
 	detectSem   chan struct{}
 	sleepMu     sync.Mutex
 	sleepStop   map[string]int64
+	// dlnaSvc is the SSDP discovery loop, set only when DLNA support is enabled.
+	dlnaMu  sync.Mutex
+	dlnaSvc *dlna.Service
 }
 
 // New builds a ZAT server. st is used to record playback sessions.
@@ -237,6 +245,14 @@ func (s *Server) Close() error {
 			e.local.stop()
 			continue
 		}
+		if e.dlna != nil {
+			e.mu.Lock()
+			if e.play != nil {
+				e.play.cancel()
+			}
+			e.mu.Unlock()
+			continue
+		}
 		_ = e.conn.Close()
 	}
 	if s.ln != nil {
@@ -251,6 +267,9 @@ type endpoint struct {
 	conn   net.Conn
 	srv    *Server
 	local  *localOutput
+	// dlna marks an endpoint that stands for a UPnP renderer instead of a socket: an
+	// approved device the console can select, and that takes no PCM over a connection.
+	dlna   *dlnaOutput
 	secure bool // the connection was upgraded to TLS
 
 	wmu     sync.Mutex // serializes frame writes
@@ -448,6 +467,9 @@ var errSeekInterrupt = errors.New("seek interrupt")
 func (e *endpoint) writeFrame(f zat.Frame) error {
 	if e.local != nil {
 		return e.local.writeFrame(f)
+	}
+	if e.dlna != nil {
+		return e.dlna.writeFrame(f)
 	}
 	// FlagTLS only tells a peer that the frame arrived encrypted; nothing in the
 	// protocol changes because of it, so a terminal predating TLS parses it as usual.
@@ -731,6 +753,11 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 	e, target, err := s.resolveConnectedTarget(nodeID, deviceKey)
 	if err != nil {
 		return "", err
+	}
+	if e.dlna != nil {
+		// Refuse before a decoder opens: a renderer pulls bytes from a URL, so running the
+		// PCM pipeline here would read the whole file for audio that has nowhere to go.
+		return "", ErrRendererNotPlayable
 	}
 	track, err := s.lib.GetTrack(trackID)
 	if err != nil {
@@ -1832,7 +1859,11 @@ func (s *Server) playDevices(nodeID string, reported []string, info []zat.ALSADe
 		// present. On the server itself only what enumeration found counts, which
 		// is how a leftover default shows up as needing a new choice.
 		isPresent := (r.HW == "default" && !host) || present[r.HW]
-		out = append(out, PlayDevice{NodeID: nodeID, DeviceKey: makeDeviceKey(nodeID, r.HW), HW: r.HW, Name: name, Present: isPresent, Online: s.endpoint(nodeID) != nil, Volume: r.Volume, DSPEnabled: r.DSPEnabled, Local: host})
+		transport := ""
+		if r.Transport != "alsa" {
+			transport = r.Transport
+		}
+		out = append(out, PlayDevice{NodeID: nodeID, DeviceKey: makeDeviceKey(nodeID, r.HW), HW: r.HW, Name: name, Present: isPresent, Online: s.endpoint(nodeID) != nil, Volume: r.Volume, DSPEnabled: r.DSPEnabled, Local: host, Transport: transport})
 	}
 	return out
 }

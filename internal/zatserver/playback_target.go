@@ -170,6 +170,27 @@ func (s *Server) activeDevices() []PlayDevice {
 	}
 	// The host row is part of List now, so its outputs come through the same
 	// status read as a terminal's.
+	//
+	// An approved UPnP renderer is not in that list: every background job that reads it
+	// (updates, fleet rollouts, the console proxies) drives an agent, and a renderer runs
+	// none. Its outputs come from the registry instead.
+	renderers, err := s.nodes.ListDLNA()
+	if err == nil {
+		for _, r := range renderers {
+			if !r.Online {
+				continue
+			}
+			st, err := s.Status(r.NodeID)
+			if err != nil || !st.Connected {
+				continue
+			}
+			for _, d := range st.PlayDevices {
+				if d.Present {
+					out = append(out, d)
+				}
+			}
+		}
+	}
 	return out
 }
 

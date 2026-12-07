@@ -1,0 +1,337 @@
+package dlna
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"os"
+	"sort"
+	"sync"
+	"time"
+)
+
+// ignoreTTL is how long a dismissed renderer stays away. A device that answers every search
+// would otherwise reappear in the approval list every minute forever.
+const ignoreTTL = 24 * time.Hour
+
+// ErrNotFound means a renderer is neither on the candidate list nor remembered.
+var ErrNotFound = errors.New("dlna: renderer is not on the candidate list")
+
+// Store is the discovery loop's view of the database. Keeping it an interface means this
+// package does not import the node service, and the loop stays testable without a SQLite
+// file.
+type Store interface {
+	// Approved reports whether a renderer's UDN is already in the fleet.
+	Approved(udn string) bool
+	// Presence records where an approved renderer answered from just now, so a device that
+	// rebooted and changed address is reachable again on the next pass.
+	Presence(udn, address string, caps Capabilities)
+}
+
+// Service is the candidate list plus the search loop that keeps it honest.
+type Service struct {
+	interval   time.Duration
+	ignorePath string
+	store      Store
+	client     *http.Client
+	now        func() time.Time
+
+	search func(context.Context) ([]advertisement, error)
+
+	// searchMu serialises on-demand searches against the scheduled one.
+	searchMu sync.Mutex
+
+	mu      sync.Mutex
+	pending map[string]*Renderer
+	ignored map[string]int64
+	// caps keeps the last protocol-info answer per renderer. It is what stops one SOAP round
+	// trip from becoming a per-pass habit, and it is how an approved device this process never
+	// saw as a candidate still gets its formats filled in rather than staying blank forever.
+	caps   map[string]capsEntry
+	warned bool
+}
+
+// capsEntry is one protocol-info read: what the device answered, and whether it answered at all.
+// Remembering the refusal is what keeps a silent renderer off the per-pass request list.
+type capsEntry struct {
+	caps     Capabilities
+	answered bool
+}
+
+// New builds the discovery service. An empty ignorePath keeps dismissals in memory, which is
+// right for tests and wrong for a server an operator expects to stay quiet about a device
+// they dismissed.
+func New(interval time.Duration, ignorePath string, store Store) (*Service, error) {
+	if interval <= 0 {
+		interval = DefaultInterval
+	}
+	s := &Service{
+		interval:   interval,
+		ignorePath: ignorePath,
+		store:      store,
+		client:     newDescriptionClient(),
+		now:        time.Now,
+		search:     Search,
+		pending:    map[string]*Renderer{},
+		ignored:    map[string]int64{},
+		caps:       map[string]capsEntry{},
+	}
+	if ignorePath == "" {
+		return s, nil
+	}
+	raw, err := os.ReadFile(ignorePath)
+	switch {
+	case err == nil:
+		if len(raw) > 256*1024 {
+			return nil, errors.New("dlna: ignore state is too large")
+		}
+		if err := json.Unmarshal(raw, &s.ignored); err != nil {
+			return nil, err
+		}
+		if s.ignored == nil {
+			s.ignored = map[string]int64{}
+		}
+	case !os.IsNotExist(err):
+		return nil, err
+	}
+	return s, nil
+}
+
+// Run searches once immediately and then on the interval until the context ends.
+func (s *Service) Run(ctx context.Context) {
+	s.pass(ctx)
+	t := time.NewTicker(s.interval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			s.pass(ctx)
+		}
+	}
+}
+
+// Search runs one discovery round when asked instead of on the tick, so the console's
+// "重新搜索" gives an answer in seconds rather than at the next scheduled pass. It is
+// serialised: two overlapping searches would open twice the sockets for the same result.
+func (s *Service) Search(ctx context.Context) {
+	s.searchMu.Lock()
+	defer s.searchMu.Unlock()
+	s.pass(ctx)
+}
+
+// pass runs one discovery round.
+func (s *Service) pass(ctx context.Context) {
+	ads, err := s.search(ctx)
+	if err != nil {
+		// A host with no multicast route is a normal state for a server in a container, so
+		// this warns once and is quiet afterwards: an empty candidate list already says as
+		// much, and a log line every minute teaches nobody anything.
+		s.mu.Lock()
+		first := !s.warned
+		s.warned = true
+		s.mu.Unlock()
+		if first {
+			slog.Warn("dlna discovery unavailable", "err", err)
+		} else {
+			slog.Debug("dlna discovery unavailable", "err", err)
+		}
+		s.prune()
+		return
+	}
+	for _, ad := range ads {
+		if ctx.Err() != nil {
+			return
+		}
+		r, err := lookupRenderer(ctx, s.client, ad.Location)
+		if err != nil {
+			slog.Debug("dlna description", "err", err)
+			continue
+		}
+		s.observe(ctx, r)
+	}
+	s.prune()
+}
+
+// observe files one renderer: an approved device gets its presence refreshed, a dismissed
+// device stays away, and anything else joins the list the console shows.
+func (s *Service) observe(ctx context.Context, r Renderer) {
+	now := s.now()
+	if s.store != nil && s.store.Approved(r.UDN) {
+		// An approved device is asked what it accepts once, then left alone. Without this the
+		// row written at approval is the only capability record the server has, and a renderer
+		// approved in an earlier lifetime — or after a database restore — would stream forever
+		// with nothing but the description's guess about it.
+		s.fetchCaps(ctx, &r)
+		s.store.Presence(r.UDN, r.Address, r.Caps)
+		s.mu.Lock()
+		delete(s.pending, r.UDN)
+		delete(s.ignored, r.UDN)
+		s.mu.Unlock()
+		return
+	}
+
+	// A candidate that keeps answering keeps the clock from its first sighting, so a device the
+	// operator has been ignoring since boot does not look like it just appeared.
+	s.mu.Lock()
+	if until, ok := s.ignored[r.UDN]; ok {
+		if until > now.Unix() {
+			s.mu.Unlock()
+			return
+		}
+		delete(s.ignored, r.UDN)
+	}
+	if prior, ok := s.pending[r.UDN]; ok {
+		r.DiscoveredAt = prior.DiscoveredAt
+	} else {
+		r.DiscoveredAt = now.Unix()
+	}
+	s.mu.Unlock()
+
+	s.fetchCaps(ctx, &r)
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r.ExpiresAt = now.Add(PendingTTL).Unix()
+	s.pending[r.UDN] = &r
+}
+
+// fetchCaps fills in the audio a renderer said it accepts. A device description names no mime
+// types, so the answer only comes from a GetProtocolInfo call; this asks for it once per device
+// and replays the cached answer afterwards, because a discovery loop that made a control request
+// per device per minute would be indistinguishable from a monitoring system.
+func (s *Service) fetchCaps(ctx context.Context, r *Renderer) {
+	s.mu.Lock()
+	entry, asked := s.caps[r.UDN]
+	s.mu.Unlock()
+	if !asked {
+		caps, err := r.GetProtocolInfo(ctx, s.client)
+		if err != nil {
+			slog.Debug("dlna protocol info", "udn", r.UDN, "err", err)
+			s.mu.Lock()
+			s.caps[r.UDN] = capsEntry{}
+			s.mu.Unlock()
+			// Asked and refused still counts as asked. The flag says this device was not simply
+			// skipped, and it is what keeps the next pass from dialing a box that will not answer.
+			r.CapsFetched = true
+			return
+		}
+		entry = capsEntry{caps: caps, answered: true}
+		s.mu.Lock()
+		s.caps[r.UDN] = entry
+		s.mu.Unlock()
+	}
+	r.CapsFetched = true
+	if !entry.answered {
+		return
+	}
+	// The gapless bit is in the description rather than in protocol info, so whichever read last
+	// saw it wins.
+	r.Caps = entry.caps
+	r.Caps.Gapless = r.Caps.Gapless || entry.caps.Gapless
+}
+
+// List returns the candidates, oldest sighting first, so a device that has been waiting for
+// approval does not move under the operator's cursor.
+func (s *Service) List() []Renderer {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.pruneLocked(s.now())
+	out := make([]Renderer, 0, len(s.pending))
+	for _, r := range s.pending {
+		out = append(out, *r)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].DiscoveredAt == out[j].DiscoveredAt {
+			return out[i].Name < out[j].Name
+		}
+		return out[i].DiscoveredAt < out[j].DiscoveredAt
+	})
+	return out
+}
+
+// Resolve returns one candidate by UDN. An entry that has aged out is not resolvable: an
+// approval has to be for a device this host saw recently enough to still be able to reach.
+func (s *Service) Resolve(udn string) (Renderer, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.pruneLocked(s.now())
+	r, ok := s.pending[udn]
+	if !ok {
+		return Renderer{}, false
+	}
+	return *r, true
+}
+
+// Forget drops a candidate once it has been approved, so the console stops offering a device
+// that is already in the list above it.
+func (s *Service) Forget(udn string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.pending, udn)
+}
+
+// Ignore hides a candidate for a day and persists the dismissal, for the same reason the
+// terminal discovery list persists it: a device that keeps answering searches would otherwise
+// reappear every minute and the operator would keep being asked about it.
+func (s *Service) Ignore(udn string) error {
+	s.mu.Lock()
+	delete(s.pending, udn)
+	s.ignored[udn] = s.now().Add(ignoreTTL).Unix()
+	raw, err := json.Marshal(s.ignored)
+	path := s.ignorePath
+	s.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	if path == "" {
+		return nil
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
+func (s *Service) prune() {
+	s.mu.Lock()
+	gone := s.pruneLocked(s.now())
+	s.mu.Unlock()
+	// A candidate that stopped answering loses its cached protocol answer: by the time it is
+	// back its firmware may have changed, and it is a device nobody approved, so asking again
+	// costs one round trip. An approved renderer has no candidate row to expire and is left
+	// alone — that is what keeps presence from becoming a control request every minute.
+	for _, udn := range gone {
+		if s.store != nil && s.store.Approved(udn) {
+			continue
+		}
+		s.mu.Lock()
+		delete(s.caps, udn)
+		s.mu.Unlock()
+	}
+}
+
+func (s *Service) pruneLocked(now time.Time) []string {
+	stamp := now.Unix()
+	var gone []string
+	for udn, r := range s.pending {
+		if r.ExpiresAt <= stamp {
+			delete(s.pending, udn)
+			gone = append(gone, udn)
+		}
+	}
+	for udn, until := range s.ignored {
+		if until <= stamp {
+			delete(s.ignored, udn)
+		}
+	}
+	return gone
+}

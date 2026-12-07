@@ -200,15 +200,25 @@ const (
 
 // Node kinds. A 'local' node is the machine running the server: it carries the
 // outputs enumeration found on that machine and is written by the server itself,
-// so it is managed like a terminal but has no agent to dispatch commands to.
+// so it is managed like a terminal but has no agent to dispatch commands to. A
+// 'dlna' node is a UPnP renderer the server drives from here — no agent, no
+// secret, no connection to proxy through, and its liveness comes from discovery
+// rather than from a heartbeat.
 const (
 	NodeKindAgent = "agent"
 	NodeKindLocal = "local"
+	NodeKindDLNA  = "dlna"
 )
 
 // IsLocalNode reports whether a node row describes the server's own machine.
 // Rows predating the kind column are terminals.
 func IsLocalNode(n Node) bool { return n.Kind == NodeKindLocal }
+
+// IsDLNANode reports whether a node row is a renderer driven over UPnP. Anything
+// that assumes an agent on the other end — commands, packages, a proxy, a license
+// seat — has to say no to these, because the only thing reachable is SOAP on the
+// device's own HTTP port.
+func IsDLNANode(n Node) bool { return n.Kind == NodeKindDLNA }
 
 // InstalledApp is the per-node reported state of one application (FR-3.6).
 type InstalledApp struct {

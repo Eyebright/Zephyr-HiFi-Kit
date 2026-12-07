@@ -236,6 +236,14 @@ func (a *API) routes() {
 	a.adminScope("POST /api/v1/discovery/agents/{id}/claim", a.claimAgent)
 	a.adminScope("POST /api/v1/discovery/agents/{id}/ignore", a.ignoreAgent)
 
+	// UPnP renderers: discovered by SSDP, approved by the operator, then an ordinary
+	// selectable output. adminScope because approval trusts a device on the LAN.
+	a.adminScope("GET /api/v1/dlna/devices", a.dlnaDevices)
+	a.adminScope("POST /api/v1/dlna/search", a.searchDLNA)
+	a.adminScope("POST /api/v1/dlna/devices/{udn}/approve", a.approveDLNA)
+	a.adminScope("POST /api/v1/dlna/devices/{udn}/ignore", a.ignoreDLNA)
+	a.adminScope("DELETE /api/v1/dlna/devices/{id}", a.forgetDLNA)
+
 	// Agent registration consumes a token; reports and command polling verify node secrets.
 	a.adminScope("POST /api/v1/nodes/token", a.issueToken)
 	a.adminScope("GET /api/v1/nodes/install-info", a.installInfo)

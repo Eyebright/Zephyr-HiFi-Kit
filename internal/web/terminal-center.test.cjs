@@ -10,8 +10,8 @@ function deferred() { let resolve, reject; const promise = new Promise((r, j) =>
 function harness() {
   const elements = new Map();
   const element = () => ({ innerHTML: "", textContent: "", dataset: {}, contains: () => false, classList: { toggle() {}, add() {}, remove() {} }, setAttribute() {}, querySelectorAll: () => [] });
-  for (const id of ["terminal-center", "tc-access", "tc-errors", "tc-discovery", "tc-workspace", "nd-chips", "nd-bulk", "nd-table", "tc-seats", "tc-task-filters", "tc-task-list", "tc-task-pages", "drawer-root", "modal-root"]) elements.set("#" + id, element());
-  const h = { elements, calls: [], nodes: [], jobs: [], rollouts: [], commands: {}, apps: {}, devices: {}, statuses: {}, power: {}, agents: [], authenticated: false, actions: [], playerRefreshes: 0, sessionEvents: [], listeners: {} };
+  for (const id of ["terminal-center", "tc-access", "tc-errors", "tc-discovery", "tc-dlna", "tc-workspace", "nd-chips", "nd-bulk", "nd-table", "tc-seats", "tc-task-filters", "tc-task-list", "tc-task-pages", "drawer-root", "modal-root"]) elements.set("#" + id, element());
+  const h = { elements, calls: [], nodes: [], jobs: [], rollouts: [], commands: {}, apps: {}, devices: {}, statuses: {}, power: {}, agents: [], dlna: { enabled: true, candidates: [], devices: [] }, authenticated: false, actions: [], playerRefreshes: 0, sessionEvents: [], listeners: {} };
   const on = (type, fn) => { (h.listeners[type] = h.listeners[type] || []).push(fn); };
   const context = {
     console, URL, URLSearchParams, AbortController, setTimeout: () => 1, clearTimeout() {}, setInterval: () => 1, clearInterval() {},
@@ -22,9 +22,13 @@ function harness() {
     __api: async (method, route, body) => {
       h.calls.push({ method, route, body });
       if (h.override) { const value = await h.override(method, route, body); if (value !== undefined) return value; }
+      if (method === "POST" && route === "/dlna/search") return h.dlna;
+      if (method === "POST" && /^\/dlna\/devices\/[^/]+\/(approve|ignore)$/.test(route)) return h.dlnaWrite || { node_id: "dlna-1" };
+      if (method === "DELETE" && /^\/dlna\/devices\//.test(route)) return { removed: true };
       assert.equal(method, "GET");
       if (route === "/nodes") return h.nodes;
       if (route === "/discovery/agents") return h.agents;
+      if (route === "/dlna/devices") return h.dlna;
       if (route === "/jobs") return h.jobs;
       if (route === "/rollouts") return h.rollouts;
       if (route === "/license") return { effective_seats: 3, builtin_seats: 3 };
@@ -1280,4 +1284,130 @@ test("device activation and naming use the registry endpoints", async () => {
   h.context.control = control;
   await h.run("ACT['tc-dev-rename-save']({id:'a',hw:'hw:1,0'}, control)");
   assert.deepEqual(JSON.parse(JSON.stringify(h.calls.find(c => c.method === "PATCH").body)), { name: "Living DAC" });
+});
+
+/* ---------- UPnP / DLNA 推流设备 ---------- */
+const dlnaCandidate = (udn = "uuid:living-room-renderer") => ({
+  udn, name: "客厅功放", address: "192.168.0.31", formats: ["audio/L16;rate=44100", "audio/L16;rate=48000"],
+  max_rate: 192000, gapless: true, discovered_at: 10, expires_at: 200
+});
+const dlnaDevice = (id = "dlna-a1b2c3d4", over = {}) => ({
+  node_id: id, udn: "uuid:living-room-renderer", name: "客厅功放", address: "192.168.0.31",
+  device_key: id + "::upnp", caps: { formats: ["wav"], max_rate: 96000, gapless: false },
+  online: true, approved_at: 10, last_seen: 20, ...over
+});
+async function dlnaHarness(devices, candidates) {
+  const h = harness();
+  h.authenticated = true;
+  h.dlna = { enabled: true, candidates: candidates === undefined ? [dlnaCandidate()] : candidates, devices: devices === undefined ? [] : devices };
+  await h.run("refreshTerminalCenter()");
+  return h;
+}
+
+test("renderers are read only for an admin and the card vanishes when discovery is off", async () => {
+  const h = harness();
+  h.dlna = { enabled: true, candidates: [dlnaCandidate()], devices: [] };
+  await h.run("refreshTerminalCenter()");
+  assert.equal(h.calls.some(c => c.route === "/dlna/devices"), false, "a guest never reads the renderer list");
+  assert.equal(h.elements.get("#tc-dlna").innerHTML, "", "and sees no card");
+  h.authenticated = true;
+  await h.run("refreshTerminalCenter()");
+  assert.ok(h.calls.some(c => c.method === "GET" && c.route === "/dlna/devices"), "an admin read goes out once the session is known");
+  const html = h.elements.get("#tc-dlna").innerHTML;
+  assert.match(html, /客厅功放/);
+  assert.match(html, /data-act="tc-dlna-approve"/);
+  assert.match(html, /data-act="tc-dlna-ignore"/);
+  assert.match(html, /<span class="mono">192\.168\.0\.31<\/span>/, "the address is what identifies the row");
+  assert.match(html, /data-id="uuid:living-room-renderer"/, "the write targets carry the udn the approve route expects");
+  h.dlna = { enabled: false, candidates: [], devices: [] };
+  h.calls.length = 0;
+  await h.run("refreshTerminalCenter()");
+  assert.equal(h.elements.get("#tc-dlna").innerHTML, "", "a server deployed without discovery shows no dead card");
+});
+
+test("an approved renderer is listed as removable and keeps its capability report", async () => {
+  const h = await dlnaHarness([dlnaDevice("dlna-a1b2c3d4"), dlnaDevice("dlna-9f8e7d6c", { name: "书房音箱", online: false })], []);
+  const html = h.elements.get("#tc-dlna").innerHTML;
+  assert.match(html, /data-act="tc-dlna-forget"/);
+  assert.match(html, /书房音箱/);
+  assert.match(html, /96,000 Hz/, "the advertised ceiling is what the row reports");
+  assert.equal(h.run("JSON.stringify(TC.dlna.devices.map(r => r.online))"), "[true,false]", "approval is not a claim that the device answers");
+});
+
+test("approving posts the encoded udn once and reloads the device list", async () => {
+  const h = await dlnaHarness([], [dlnaCandidate("uuid:Salone/1")]);
+  h.calls.length = 0;
+  h.dlnaWrite = dlnaDevice();
+  h.dlna = { enabled: true, candidates: [], devices: [dlnaDevice()] };
+  await h.run("ACT['tc-dlna-approve']({id:'uuid:Salone/1'})");
+  assert.deepEqual(h.calls.filter(c => c.method === "POST").map(c => c.route), ["/dlna/devices/" + encodeURIComponent("uuid:Salone/1") + "/approve"], "one write per click");
+  assert.equal(h.run("TC.dlna.candidates.length"), 0);
+  assert.equal(h.run("TC.dlna.devices.length"), 1, "the renderer is a device now");
+  assert.ok(h.calls.some(c => c.method === "GET" && c.route === "/nodes"), "and the workspace reloads to carry it");
+  assert.ok(h.actions.some(a => a[1] === "ok"));
+});
+
+test("ignoring dismisses the candidate without touching the rest of the workspace", async () => {
+  const h = await dlnaHarness();
+  h.calls.length = 0;
+  await h.run("ACT['tc-dlna-ignore']({id:'uuid:living-room-renderer'})");
+  assert.deepEqual(h.calls.filter(c => c.route !== "/settings/session").map(c => c.method + " " + c.route), ["POST /dlna/devices/" + encodeURIComponent("uuid:living-room-renderer") + "/ignore"]);
+  assert.equal(h.run("TC.dlna.candidates.length"), 0);
+  assert.equal(h.calls.some(c => c.method === "GET" && c.route === "/nodes"), false, "dismissing a device reloads nothing else");
+});
+
+test("removing a renderer confirms first, then revokes it", async () => {
+  const h = await dlnaHarness([dlnaDevice()], []);
+  h.run("window.dialogs=[]; confirmDlg=async o => { window.dialogs.push(o); return false; };");
+  h.calls.length = 0;
+  await h.run("ACT['tc-dlna-forget']({id:'dlna-a1b2c3d4'})");
+  assert.deepEqual(h.calls, [], "a cancelled confirmation sends nothing");
+  assert.equal(h.run("window.dialogs[0].message.includes('客厅功放')"), true, "the confirmation names the device it revokes");
+  h.run("confirmDlg=async()=>true");
+  h.dlna = { enabled: true, candidates: [], devices: [] };
+  await h.run("ACT['tc-dlna-forget']({id:'dlna-a1b2c3d4'})");
+  assert.deepEqual(h.calls.filter(c => c.method === "DELETE").map(c => c.route), ["/dlna/devices/dlna-a1b2c3d4"]);
+  assert.equal(h.run("TC.dlna.devices.length"), 0);
+});
+
+test("a failed renderer action stays on the row instead of dropping the device", async () => {
+  const h = await dlnaHarness();
+  h.override = (method, route) => {
+    if (method === "POST" && route.endsWith("/approve")) { const e = new Error("该设备未同时提供播放与音量控制服务，无法作为播放终端"); e.status = 409; throw e; }
+  };
+  h.calls.length = 0;
+  await h.run("ACT['tc-dlna-approve']({id:'uuid:living-room-renderer'})");
+  assert.equal(h.run("TC.dlna.candidates.length"), 1, "a device that cannot be approved is still a device that was found");
+  assert.match(h.elements.get("#tc-dlna").innerHTML, /tc-discovery-error/);
+  assert.match(h.elements.get("#tc-dlna").innerHTML, /无法作为播放终端/);
+  assert.match(h.elements.get("#tc-dlna").innerHTML, /data-act="tc-dlna-approve"/, "and it can be retried");
+});
+
+test("the manual search waits for the server round and repaints from its payload", async () => {
+  const h = await dlnaHarness([], []);
+  const gate = deferred();
+  h.override = (method, route) => { if (method === "POST" && route === "/dlna/search") return gate.promise; };
+  h.calls.length = 0;
+  const work = h.run("searchTerminalDLNA()");
+  assert.match(h.elements.get("#tc-dlna").innerHTML, /data-act="tc-dlna-search" disabled/, "the button cannot be pressed twice while the search runs");
+  gate.resolve({ enabled: true, candidates: [dlnaCandidate()], devices: [] });
+  await work;
+  assert.deepEqual(h.calls.filter(c => c.route !== "/settings/session").map(c => c.method + " " + c.route), ["POST /dlna/search"]);
+  assert.equal(h.run("TC.dlna.candidates.length"), 1);
+  assert.doesNotMatch(h.elements.get("#tc-dlna").innerHTML, /data-act="tc-dlna-search" disabled/);
+});
+
+test("losing the admin session clears the renderer card as it clears terminal discovery", async () => {
+  const h = await dlnaHarness([dlnaDevice()], [dlnaCandidate()]);
+  assert.match(h.elements.get("#tc-dlna").innerHTML, /data-act="tc-dlna-forget"/);
+  h.run("tcClearDiscovery()");
+  assert.equal(h.elements.get("#tc-dlna").innerHTML, "");
+  assert.equal(h.run("TC.dlna.devices.length"), 0);
+});
+
+test("map mode leaves the renderer card to the list view, like the controller card", async () => {
+  const h = await dlnaHarness([dlnaDevice()], []);
+  assert.match(h.elements.get("#tc-dlna").innerHTML, /data-act="tc-dlna-forget"/);
+  h.run("tpActive=()=>true; paintTerminalDLNA();");
+  assert.equal(h.elements.get("#tc-dlna").innerHTML, "", "the map paints its own surfaces, not this list");
 });

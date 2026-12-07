@@ -166,6 +166,16 @@ func (s *Store) additiveMigrate() error {
 		// otherwise, which is what lets a row created before the host had a
 		// node row of its own stop being stuck off forever.
 		{"node_devices", "enabled_set", "INTEGER NOT NULL DEFAULT 0"},
+		// node_devices: what kind of output a row is and what it can accept. An ALSA row
+		// stays 'alsa'; a UPnP renderer carries 'dlna' plus the capability its description
+		// and GetProtocolInfo produced, which is what decides the container it is handed and
+		// the highest rate the encoder may aim for. Formats is a comma list of the short
+		// tokens (lpcm, wav, flac, mp3, …), empty meaning "nothing was advertised", which
+		// still plays LPCM.
+		{"node_devices", "transport", "TEXT NOT NULL DEFAULT 'alsa'"},
+		{"node_devices", "formats", "TEXT NOT NULL DEFAULT ''"},
+		{"node_devices", "max_rate", "INTEGER NOT NULL DEFAULT 0"},
+		{"node_devices", "gapless", "INTEGER NOT NULL DEFAULT 0"},
 		{"playback_device_dsp", "mode", "TEXT NOT NULL DEFAULT 'graphic'"},
 		{"playback_device_dsp", "peq", "TEXT NOT NULL DEFAULT '[]'"},
 		// node_queue: per-terminal playback mode + frozen shuffle order.
@@ -724,6 +734,23 @@ CREATE TABLE IF NOT EXISTS node_devices (
   sort    INTEGER NOT NULL DEFAULT 0,
   volume  INTEGER NOT NULL DEFAULT 100,
   PRIMARY KEY (node_id, hw)
+);
+
+-- dlna_renderers: the UPnP renderers an operator approved, and where each one was last
+-- reachable. A renderer is a node row (kind='dlna') plus one device row, but its identity is
+-- a UDN, and a UDN is not a legal node id; this table is the map between the two. It also
+-- holds the control URLs, which are the only way to reach a device that does not answer
+-- searches from the port it advertised.
+CREATE TABLE IF NOT EXISTS dlna_renderers (
+  node_id     TEXT PRIMARY KEY,
+  udn         TEXT NOT NULL UNIQUE,
+  name        TEXT NOT NULL DEFAULT '',
+  address     TEXT NOT NULL DEFAULT '',
+  avt_url     TEXT NOT NULL DEFAULT '',
+  rc_url      TEXT NOT NULL DEFAULT '',
+  cm_url      TEXT NOT NULL DEFAULT '',
+  approved_at INTEGER NOT NULL DEFAULT 0,
+  last_seen   INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS play_history (

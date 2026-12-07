@@ -3,6 +3,7 @@ package node
 import (
 	"fmt"
 	"sort"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -17,6 +18,14 @@ type Device struct {
 	Volume       int    `json:"volume"`
 	DSPEnabled   bool   `json:"dsp_enabled"`
 	DSDMode      string `json:"dsd_mode"`
+	// Transport says how the server reaches this output: "alsa" for a sound card an
+	// agent drives, "dlna" for a renderer the server tells to pull a stream. Without
+	// it every output looks like a local card, and the console cannot say why one of
+	// them has no sample-rate readout.
+	Transport string   `json:"transport,omitempty"`
+	Formats   []string `json:"formats,omitempty"`
+	MaxRate   int      `json:"max_rate,omitempty"`
+	Gapless   bool     `json:"gapless,omitempty"`
 }
 
 // Devices lists the registered outputs, seeding the terminal's current
@@ -39,7 +48,8 @@ func (s *Service) Devices(nodeID string) ([]Device, error) {
 			return nil, err
 		}
 	}
-	rows, err := s.db.Query(`SELECT d.hw,d.name,d.reported_name,d.enabled,d.sort,d.volume,COALESCE(e.enabled,0),d.dsd_mode
+	rows, err := s.db.Query(`SELECT d.hw,d.name,d.reported_name,d.enabled,d.sort,d.volume,COALESCE(e.enabled,0),d.dsd_mode,
+		COALESCE(d.transport,'alsa'),COALESCE(d.formats,''),COALESCE(d.max_rate,0),COALESCE(d.gapless,0)
 		FROM node_devices d LEFT JOIN playback_device_dsp e ON e.device_key = d.node_id || '::' || d.hw
 		WHERE d.node_id=? ORDER BY d.sort, d.hw`, nodeID)
 	if err != nil {
@@ -49,10 +59,16 @@ func (s *Service) Devices(nodeID string) ([]Device, error) {
 	var out []Device
 	for rows.Next() {
 		var d Device
-		var enabled, dspEnabled int
-		if err := rows.Scan(&d.HW, &d.Name, &d.ReportedName, &enabled, &d.Sort, &d.Volume, &dspEnabled, &d.DSDMode); err != nil {
+		var enabled, dspEnabled, gapless int
+		var formats string
+		if err := rows.Scan(&d.HW, &d.Name, &d.ReportedName, &enabled, &d.Sort, &d.Volume, &dspEnabled, &d.DSDMode,
+			&d.Transport, &formats, &d.MaxRate, &gapless); err != nil {
 			return nil, err
 		}
+		if formats != "" {
+			d.Formats = strings.Split(formats, ",")
+		}
+		d.Gapless = gapless != 0
 		if n.Local && d.HW == LocalDeviceHW {
 			// "default" names no output on the machine running the server: it is the
 			// alias ALSA resolves to whatever the card table points at. A session

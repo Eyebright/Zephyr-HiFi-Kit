@@ -27,6 +27,7 @@ import (
 	"hifihub/server/internal/commands"
 	"hifihub/server/internal/config"
 	"hifihub/server/internal/discovery"
+	"hifihub/server/internal/dlna"
 	"hifihub/server/internal/domain"
 	"hifihub/server/internal/keys"
 	"hifihub/server/internal/library"
@@ -195,6 +196,18 @@ func main() {
 		}
 	}
 
+	// UPnP renderers are found by SSDP searches and driven over SOAP. Enabling this registers
+	// the renderers the operator already approved, so they are selectable before the first
+	// search completes.
+	var dlnaDiscovery *dlna.Service
+	if cfg.DLNAEnabled {
+		dlnaDiscovery, err = zat.EnableDLNA(cfg.DLNAInterval, filepath.Join(cfg.DataDir, "dlna-ignored.json"))
+		if err != nil {
+			logger.Error("load dlna renderer ignore state", "err", err)
+			os.Exit(1)
+		}
+	}
+
 	a := api.New(cfg, api.Deps{
 		Cat: cat, Repo: rp, Boms: boms, Nodes: nodes, Tasks: tasks,
 		License: lic, Keys: ks, Audit: aud, Alerts: alts, Commands: cmds, AptSrc: aptSrc,
@@ -286,6 +299,9 @@ func main() {
 		go agentDiscovery.Run(ctx, func(p discovery.Pending) bool {
 			return nodes.EnrollmentKnown(p.Fingerprint, p.IP)
 		})
+	}
+	if dlnaDiscovery != nil {
+		go dlnaDiscovery.Run(ctx)
 	}
 
 	go backgroundLoop(ctx, nodes, tasks, alts)

@@ -162,9 +162,11 @@ func (s *Service) Receipt() (Receipt, error) {
 	}
 	var used int
 	// Seats count terminals, not machines: the host row is authorized by
-	// definition and nobody bought a licence for the server's own machine.
-	if err := s.db.QueryRow(`SELECT COUNT(*) FROM nodes WHERE authorized=1 AND COALESCE(kind,'agent')<>?`,
-		domain.NodeKindLocal).Scan(&used); err != nil {
+	// definition and nobody bought a licence for the server's own machine. An
+	// approved UPnP renderer holds no seat either — it runs no agent, so approving a
+	// device on the LAN cannot be blocked by, or silently consume, a licence limit.
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM nodes WHERE authorized=1 AND COALESCE(kind,'agent') NOT IN (?,?)`,
+		domain.NodeKindLocal, domain.NodeKindDLNA).Scan(&used); err != nil {
 		return Receipt{}, err
 	}
 	id, err := s.serverID()
