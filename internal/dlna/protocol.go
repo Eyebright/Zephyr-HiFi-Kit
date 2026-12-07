@@ -2,6 +2,7 @@ package dlna
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -70,4 +71,105 @@ func parseSinks(sink string) Capabilities {
 	}
 	caps.Raw = sink
 	return caps
+}
+
+// SetAVTransportURI tells the renderer what to play. The URI must be reachable from the device;
+// the server's raw-stream endpoint is the usual target.
+func (r Renderer) SetAVTransportURI(ctx context.Context, client *http.Client, uri, metadata string) error {
+	if r.AVTransportURL == "" {
+		return fmt.Errorf("dlna: renderer lacks AVTransport")
+	}
+	_, err := Call(ctx, client, r.AVTransportURL, ServiceAVTransport, "SetAVTransportURI", []Arg{
+		{Name: "InstanceID", Value: "0"},
+		{Name: "CurrentURI", Value: uri},
+		{Name: "CurrentURIMetaData", Value: metadata},
+	})
+	return err
+}
+
+// Play starts or resumes playback.
+func (r Renderer) Play(ctx context.Context, client *http.Client, speed string) error {
+	if r.AVTransportURL == "" {
+		return fmt.Errorf("dlna: renderer lacks AVTransport")
+	}
+	if speed == "" {
+		speed = "1"
+	}
+	_, err := Call(ctx, client, r.AVTransportURL, ServiceAVTransport, "Play", []Arg{
+		{Name: "InstanceID", Value: "0"},
+		{Name: "Speed", Value: speed},
+	})
+	return err
+}
+
+// Stop halts playback and resets the transport to idle.
+func (r Renderer) Stop(ctx context.Context, client *http.Client) error {
+	if r.AVTransportURL == "" {
+		return fmt.Errorf("dlna: renderer lacks AVTransport")
+	}
+	_, err := Call(ctx, client, r.AVTransportURL, ServiceAVTransport, "Stop", []Arg{
+		{Name: "InstanceID", Value: "0"},
+	})
+	return err
+}
+
+// Pause suspends playback. The renderer may not support it; a caller that gets an error should
+// fall back to Stop.
+func (r Renderer) Pause(ctx context.Context, client *http.Client) error {
+	if r.AVTransportURL == "" {
+		return fmt.Errorf("dlna: renderer lacks AVTransport")
+	}
+	_, err := Call(ctx, client, r.AVTransportURL, ServiceAVTransport, "Pause", []Arg{
+		{Name: "InstanceID", Value: "0"},
+	})
+	return err
+}
+
+// GetPositionInfo asks the renderer where it is in the current track. The response includes the
+// track URI, duration, and current position as time strings (HH:MM:SS).
+func (r Renderer) GetPositionInfo(ctx context.Context, client *http.Client) (trackURI, duration, position string, err error) {
+	if r.AVTransportURL == "" {
+		return "", "", "", fmt.Errorf("dlna: renderer lacks AVTransport")
+	}
+	out, err := Call(ctx, client, r.AVTransportURL, ServiceAVTransport, "GetPositionInfo", []Arg{
+		{Name: "InstanceID", Value: "0"},
+	})
+	if err != nil {
+		return "", "", "", err
+	}
+	return out["TrackURI"], out["TrackDuration"], out["RelTime"], nil
+}
+
+// SetVolume sets the master volume. The level is 0–100; the renderer may clamp it.
+func (r Renderer) SetVolume(ctx context.Context, client *http.Client, level int) error {
+	if r.RenderingControlURL == "" {
+		return fmt.Errorf("dlna: renderer lacks RenderingControl")
+	}
+	if level < 0 {
+		level = 0
+	}
+	if level > 100 {
+		level = 100
+	}
+	_, err := Call(ctx, client, r.RenderingControlURL, ServiceRenderingControl, "SetVolume", []Arg{
+		{Name: "InstanceID", Value: "0"},
+		{Name: "Channel", Value: "Master"},
+		{Name: "DesiredVolume", Value: strconv.Itoa(level)},
+	})
+	return err
+}
+
+// GetVolume reads the master volume.
+func (r Renderer) GetVolume(ctx context.Context, client *http.Client) (int, error) {
+	if r.RenderingControlURL == "" {
+		return 0, fmt.Errorf("dlna: renderer lacks RenderingControl")
+	}
+	out, err := Call(ctx, client, r.RenderingControlURL, ServiceRenderingControl, "GetVolume", []Arg{
+		{Name: "InstanceID", Value: "0"},
+		{Name: "Channel", Value: "Master"},
+	})
+	if err != nil {
+		return 0, err
+	}
+	return strconv.Atoi(out["CurrentVolume"])
 }
