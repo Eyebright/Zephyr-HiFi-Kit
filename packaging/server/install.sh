@@ -88,17 +88,28 @@ fi
 # polkitd 自己监听 rules.d，无需重启；这里只是把结果读回来给你看。
 # 判定来自 logind 的 Can* 方法，服务端探测的正是同一个调用；systemctl 没有 can-* 子命令。
 if command -v runuser >/dev/null 2>&1 && command -v busctl >/dev/null 2>&1; then
+  any_yes=""
   for pair in "reboot:CanReboot" "poweroff:CanPowerOff" "suspend:CanSuspend"; do
     verb=${pair%%:*}
     method=${pair#*:}
     verdict=$(runuser -u "$SVC_USER" -- busctl call org.freedesktop.login1 \
       /org/freedesktop/login1 org.freedesktop.login1.Manager "$method" 2>/dev/null) || verdict=""
     case "$verdict" in
-      *yes*) verdict=yes ;;
+      *yes*) verdict=yes; any_yes=1 ;;
       "") verdict="无法探测" ;;
     esac
     log "  $SVC_USER $verb = $verdict（只有 yes 才在控制台出现该按钮）"
   done
+  # 规则装了却一个 yes 都没有，几乎都不是策略写错，而是 polkitd 压根没在跑：
+  # Arch 的 polkit 128 用 sysusers 的 "u!" 建用户，systemd 256 解析不了就悄悄跳过，
+  # 单元停在 status=217/USER；换成 dbus-broker，策略里的用户名是在 broker 启动时
+  # 换成 uid 的，事后补建的用户它不认，polkitd 会报 Lost the name 后退出。
+  if [ -z "$any_yes" ] && [ -d "$POLKIT_DIR" ]; then
+    log "提示：三个动作都不是 yes。若 polkitd 没在运行（systemctl is-active polkit），按顺序试："
+    log "      id polkitd 若报无此用户：写 /etc/sysusers.d/polkit.conf（g polkitd 102 / u polkitd 102）再 systemd-sysusers"
+    log "      总线是 dbus-broker 时：systemctl reload dbus-broker"
+    log "      systemctl start polkit，然后 systemctl restart $UNIT —— 主机的能力在服务启动时读一次"
+  fi
 fi
 
 # --- conffile (preserve any existing edits) ---
