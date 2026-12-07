@@ -149,12 +149,121 @@ func TestRequireRefusesPlaintext(t *testing.T) {
 	if _, err := zat.ReadFrame(conn); !errors.Is(err, io.EOF) && err == nil {
 		t.Fatalf("read after refusal = %v, want connection closed", err)
 	}
+	if h.srv.endpoint(id) != nil {
+		t.Fatal("refused plaintext established a session")
+	}
 	// The same source still accepts a terminal that upgrades.
 	secureConn := dialSecure(t, h.srv.Addr())
 	if err := zat.WriteFrame(secureConn, helloPayload(id, secret)); err != nil {
 		t.Fatal(err)
 	}
 	wantFrame(t, secureConn, zat.TypeHelloAck)
+}
+
+func TestRequireConsumesSegmentedHelloBeforeRefusal(t *testing.T) {
+	s := (&Server{}).WithTLS(zat.TLSRequire, nil)
+	var frame bytes.Buffer
+	if err := zat.WriteFrame(&frame, helloPayload("pi-segmented", "secret")); err != nil {
+		t.Fatal(err)
+	}
+	client, server := net.Pipe()
+	defer client.Close()
+	defer server.Close()
+	for _, conn := range []net.Conn{client, server} {
+		if err := conn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	done := make(chan struct{})
+	var writeErr error
+	go func() {
+		defer close(done)
+		if _, writeErr = client.Write(frame.Bytes()[:zat.HeaderSize]); writeErr != nil {
+			return
+		}
+		_, writeErr = client.Write(frame.Bytes()[zat.HeaderSize:])
+	}()
+	defer func() {
+		client.Close()
+		server.Close()
+		<-done
+	}()
+
+	wire, secure, err := s.upgrade(t.Context(), server)
+	server.Close()
+	<-done
+	if writeErr != nil {
+		t.Fatalf("upgrade returned before consuming the complete HELLO: %v", writeErr)
+	}
+	if !errors.Is(err, errPlaintextRefused) {
+		t.Fatalf("upgrade = %v, want errPlaintextRefused", err)
+	}
+	if wire != nil || secure {
+		t.Fatalf("refused HELLO returned wire=%v secure=%v", wire, secure)
+	}
+}
+
+func TestRequireRejectsMalformedHello(t *testing.T) {
+	var frame bytes.Buffer
+	if err := zat.WriteFrame(&frame, helloPayload("pi-malformed", "secret")); err != nil {
+		t.Fatal(err)
+	}
+	badVersion := bytes.Clone(frame.Bytes()[:zat.HeaderSize])
+	badVersion[4] = zat.Version + 1
+	oversized := make([]byte, zat.HeaderSize)
+	zat.EncodeHeader(oversized, zat.Header{
+		Version: zat.Version, Type: zat.TypeHello, PayloadLen: zat.MaxPayload + 1,
+	})
+	for _, tc := range []struct {
+		name string
+		data []byte
+		want error
+	}{
+		{"bad version", badVersion, zat.ErrBadVersion},
+		{"oversized payload", oversized, zat.ErrPayloadTooBig},
+		{"short header", frame.Bytes()[:zat.HeaderSize-1], zat.ErrShortHeader},
+		{"truncated payload", frame.Bytes()[:frame.Len()-1], zat.ErrTruncated},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := (&Server{}).WithTLS(zat.TLSRequire, nil)
+			client, server := net.Pipe()
+			defer client.Close()
+			defer server.Close()
+			for _, conn := range []net.Conn{client, server} {
+				if err := conn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			done := make(chan struct{})
+			var writeErr error
+			go func() {
+				defer close(done)
+				defer client.Close()
+				_, writeErr = client.Write(tc.data)
+			}()
+			defer func() {
+				client.Close()
+				server.Close()
+				<-done
+			}()
+
+			wire, secure, err := s.upgrade(t.Context(), server)
+			server.Close()
+			<-done
+			if writeErr != nil {
+				t.Fatalf("write malformed HELLO: %v", writeErr)
+			}
+			if !errors.Is(err, tc.want) || err == tc.want {
+				t.Fatalf("upgrade = %v, want wrapped %v", err, tc.want)
+			}
+			if errors.Is(err, errPlaintextRefused) {
+				t.Fatalf("malformed HELLO marked as plaintext refusal: %v", err)
+			}
+			if wire != nil || secure {
+				t.Fatalf("malformed HELLO returned wire=%v secure=%v", wire, secure)
+			}
+		})
+	}
 }
 
 // TestOffNeverHandshakes pins the "off is byte-for-byte today's behaviour" claim: no
@@ -244,9 +353,29 @@ func TestSniffClassification(t *testing.T) {
 	c, d := net.Pipe()
 	defer c.Close()
 	defer d.Close()
-	go func() { _, _ = c.Write(head) }()
+	for _, conn := range []net.Conn{c, d} {
+		if err := conn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	done := make(chan struct{})
+	var writeErr error
+	go func() {
+		defer close(done)
+		writeErr = zat.WriteFrame(c, helloPayload("pi-sniff", "secret"))
+	}()
+	defer func() {
+		c.Close()
+		d.Close()
+		<-done
+	}()
 	if _, _, err := required.upgrade(t.Context(), d); !errors.Is(err, errPlaintextRefused) {
 		t.Fatalf("require with plaintext = %v, want errPlaintextRefused", err)
+	}
+	d.Close()
+	<-done
+	if writeErr != nil {
+		t.Fatalf("write plaintext HELLO: %v", writeErr)
 	}
 	e, f := net.Pipe()
 	defer e.Close()

@@ -100,6 +100,10 @@ func (s *Server) upgrade(ctx context.Context, conn net.Conn) (net.Conn, bool, er
 	}
 	if bytes.HasPrefix(head, []byte(zat.Magic)) {
 		if s.TLSPolicy() == zat.TLSRequire {
+			// Consume the frame so unread HELLO bytes cannot reset the refusal response.
+			if _, err := zat.ReadFrame(br); err != nil {
+				return nil, false, fmt.Errorf("read plaintext frame before refusal: %w", err)
+			}
 			return nil, false, fmt.Errorf("%w: this source requires TLS", errPlaintextRefused)
 		}
 		return &peekedConn{Conn: conn, r: br}, false, nil
