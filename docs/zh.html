@@ -295,7 +295,7 @@
       <article class="cell rv" data-hue="green">
         <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 18V9M9 18V5M14 18v-7M19 18v-4"/><path d="M2 21h20"/></svg></div>
         <h3>运维与诊断</h3>
-        <p>远程 apt 检查与升级走独立命令通道；mDNS / SSDP / 多播网络诊断；内核待重启告警。</p>
+        <p>远程 apt 检查与升级走独立命令通道；mDNS / SSDP / 多播网络诊断；内核待重启消息。</p>
         <ul class="ticks"><li>灰度发布按环推进，环内未完成禁止推进</li><li>系统升级受播放保护双侧拦截</li><li>网络诊断定位发现协议故障</li></ul>
       </article>
       <article class="cell rv" data-hue="violet">
@@ -674,7 +674,7 @@ Set-Location .\Zephyr-HiFi-Kit-server-0.94-windows-amd64
           <tr><th>控制台</th><td><code>go:embed</code> 内嵌 SPA，随二进制分发</td></tr>
           <tr><th>目标</th><td>Linux 多架构管理版 + systemd；Linux amd64 / arm64 音频版；Windows amd64 + PowerShell</td></tr>
           <tr><th>监听</th><td>Linux 安装版 <code>0.0.0.0:8080</code>；Windows <code>start.ps1</code> 默认 HTTP <code>127.0.0.1:8080</code>、ZAT <code>0.0.0.0:7800</code>；管理操作来自本机 localhost、直连 HTTPS，默认也允许私网地址的明文 HTTP</td></tr>
-          <tr><th>依赖</th><td>Linux：gnupg（验签）· cifs-utils（SMB 挂载）；Windows：按功能安装 GPG，并把 ffmpeg 放入服务账户 PATH，用于本机 PCM/DSD 转换与远程 DoP 回退；Windows ZIP 不捆绑这些工具</td></tr>
+          <tr><th>依赖</th><td>Linux：gnupg（验签）· cifs-utils（SMB 挂载）；ffmpeg 为安装期依赖——Linux 安装脚本缺失时自动 apt-get install（HIFIHUB_SKIP_FFMPEG=1 跳过），容器镜像内置，Windows start.ps1 启动检测缺失时给出 winget install Gyan.FFmpeg（ZIP 不捆绑），自备二进制可用 HIFIHUB_FFMPEG 指定；GPG 按功能安装；ffmpeg 用于本机 PCM/DSD 转换、远程 DoP 回退与网盘在线播放</td></tr>
           <tr><th>音频版</th><td>Linux CGO + libFLAC 解码（另需 <code>libflac8</code> / <code>libflac12</code>）</td></tr>
           <tr><th>许可</th><td>GNU AGPL-3.0（v0.90 及更早为 PolyForm Noncommercial 1.0.0）</td></tr>
         </table>

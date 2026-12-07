@@ -56,13 +56,13 @@ func ackThenSetAckAt(t *testing.T, s *Service, id string, at int64) {
 func TestAckSilencesOnlyItsOwnKindAndNode(t *testing.T) {
 	now := time.Now().Unix()
 	s := openStore(t, filepath.Join(t.TempDir(), "alerts.db"))
-	a := raise(t, s, KindNodeOffline, "n-1", now)
+	a := raise(t, s, KindRebootRequired, "n-1", now)
 	if _, err := s.Ack(a.ID); err != nil {
 		t.Fatal(err)
 	}
 
-	// The same node going offline again inside the window raises nothing at all.
-	if raised, err := s.upsertOpen(KindNodeOffline, "n-1", domain.SeverityCritical, "still offline", now+3600); err != nil || raised {
+	// The same node failing the same rule again inside the window raises nothing at all.
+	if raised, err := s.upsertOpen(KindRebootRequired, "n-1", domain.SeverityCritical, "still pending", now+3600); err != nil || raised {
 		t.Fatalf("silenced repeat raised=%v err=%v", raised, err)
 	}
 	if got := count(t, s, domain.AlertOpen); got != 0 {
@@ -73,7 +73,7 @@ func TestAckSilencesOnlyItsOwnKindAndNode(t *testing.T) {
 	}
 
 	// Another node, and another rule on the same node, are separate silence keys.
-	for _, probe := range []struct{ kind, node string }{{KindNodeOffline, "n-2"}, {KindRebootRequired, "n-1"}} {
+	for _, probe := range []struct{ kind, node string }{{KindRebootRequired, "n-2"}, {KindSeatsFull, "n-1"}} {
 		if raised, err := s.upsertOpen(probe.kind, probe.node, domain.SeverityWarning, probe.kind, now+3600); err != nil || !raised {
 			t.Fatalf("kind=%s node=%s raised=%v err=%v", probe.kind, probe.node, raised, err)
 		}
@@ -86,7 +86,7 @@ func TestAckSilencesOnlyItsOwnKindAndNode(t *testing.T) {
 func TestAckSilenceWindowBoundary(t *testing.T) {
 	s := openStore(t, filepath.Join(t.TempDir(), "alerts.db"))
 	ackedAt := int64(1_700_000_000)
-	a := raise(t, s, KindNodeOffline, "n-1", ackedAt)
+	a := raise(t, s, KindRebootRequired, "n-1", ackedAt)
 	ackThenSetAckAt(t, s, a.ID, ackedAt)
 
 	for _, probe := range []struct {
@@ -98,14 +98,14 @@ func TestAckSilenceWindowBoundary(t *testing.T) {
 		{"exactly when the window ends", ackedAt + AckSilenceSeconds, false},
 		{"after the window ended", ackedAt + AckSilenceSeconds + 7200, false},
 	} {
-		quiet, err := s.silenced(KindNodeOffline, "n-1", probe.now)
+		quiet, err := s.silenced(KindRebootRequired, "n-1", probe.now)
 		if err != nil || quiet != probe.quiet {
 			t.Fatalf("%s: quiet=%v want=%v err=%v", probe.name, quiet, probe.quiet, err)
 		}
 	}
 
 	// A fault still burning when the window closes raises once again.
-	if raised, err := s.upsertOpen(KindNodeOffline, "n-1", domain.SeverityCritical, "still offline", ackedAt+AckSilenceSeconds); err != nil || !raised {
+	if raised, err := s.upsertOpen(KindRebootRequired, "n-1", domain.SeverityCritical, "still pending", ackedAt+AckSilenceSeconds); err != nil || !raised {
 		t.Fatalf("expired window raised=%v err=%v", raised, err)
 	}
 	if got := count(t, s, domain.AlertOpen); got != 1 {
@@ -116,14 +116,14 @@ func TestAckSilenceWindowBoundary(t *testing.T) {
 func TestAckSilenceIsNotExtendedByRepeatedScans(t *testing.T) {
 	s := openStore(t, filepath.Join(t.TempDir(), "alerts.db"))
 	ackedAt := int64(1_700_000_000)
-	a := raise(t, s, KindNodeOffline, "n-1", ackedAt)
+	a := raise(t, s, KindRebootRequired, "n-1", ackedAt)
 	ackThenSetAckAt(t, s, a.ID, ackedAt)
 	for at := ackedAt + 60; at < ackedAt+AckSilenceSeconds; at += 900 {
-		if raised, err := s.upsertOpen(KindNodeOffline, "n-1", domain.SeverityCritical, "offline", at); err != nil || raised {
+		if raised, err := s.upsertOpen(KindRebootRequired, "n-1", domain.SeverityCritical, "pending", at); err != nil || raised {
 			t.Fatalf("at %d raised=%v err=%v", at, raised, err)
 		}
 	}
-	quiet, err := s.silenced(KindNodeOffline, "n-1", ackedAt+AckSilenceSeconds)
+	quiet, err := s.silenced(KindRebootRequired, "n-1", ackedAt+AckSilenceSeconds)
 	if err != nil || quiet {
 		t.Fatalf("silence was extended by the repeats: quiet=%v err=%v", quiet, err)
 	}
@@ -139,13 +139,13 @@ func TestAckSilenceIsNotExtendedByRepeatedScans(t *testing.T) {
 func TestResolveEndsTheSilenceWindow(t *testing.T) {
 	s := openStore(t, filepath.Join(t.TempDir(), "alerts.db"))
 	ackedAt := int64(1_700_000_000)
-	a := raise(t, s, KindNodeOffline, "n-1", ackedAt)
+	a := raise(t, s, KindRebootRequired, "n-1", ackedAt)
 	ackThenSetAckAt(t, s, a.ID, ackedAt)
 	if _, err := s.Resolve(a.ID); err != nil {
 		t.Fatal(err)
 	}
 	// A resolved key is a fresh event, even one second after the acknowledgement.
-	if raised, err := s.upsertOpen(KindNodeOffline, "n-1", domain.SeverityCritical, "offline again", ackedAt+1); err != nil || !raised {
+	if raised, err := s.upsertOpen(KindRebootRequired, "n-1", domain.SeverityCritical, "pending again", ackedAt+1); err != nil || !raised {
 		t.Fatalf("after resolve raised=%v err=%v", raised, err)
 	}
 	if got := count(t, s, domain.AlertResolved); got != 1 {
@@ -161,7 +161,7 @@ func TestAckSilenceSurvivesRestart(t *testing.T) {
 	}
 	s := &Service{db: st.DB}
 	now := time.Now().Unix()
-	a := raise(t, s, KindNodeOffline, "n-1", now)
+	a := raise(t, s, KindRebootRequired, "n-1", now)
 	if _, err := s.Ack(a.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +170,7 @@ func TestAckSilenceSurvivesRestart(t *testing.T) {
 	}
 
 	again := openStore(t, path)
-	if raised, err := again.upsertOpen(KindNodeOffline, "n-1", domain.SeverityCritical, "offline", time.Now().Unix()); err != nil || raised {
+	if raised, err := again.upsertOpen(KindRebootRequired, "n-1", domain.SeverityCritical, "pending", time.Now().Unix()); err != nil || raised {
 		t.Fatalf("after restart raised=%v err=%v", raised, err)
 	}
 	if got := count(t, again, domain.AlertOpen); got != 0 {

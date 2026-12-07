@@ -205,7 +205,10 @@ func (s *Store) additiveMigrate() error {
 	if err := s.backfillListeningSnapshots(); err != nil {
 		return err
 	}
-	return s.migratePlaybackDeviceState()
+	if err := s.migratePlaybackDeviceState(); err != nil {
+		return err
+	}
+	return s.deleteNodeOfflineAlerts()
 }
 
 // Reopening covers legacy writes without replacing existing hashes or raw outbound HMAC keys.
@@ -334,6 +337,31 @@ func (s *Store) addColumnIfMissing(table, name, decl string) error {
 	}
 	_, err = s.DB.Exec(`ALTER TABLE ` + table + ` ADD COLUMN ` + name + ` ` + decl)
 	return err
+}
+
+// deleteNodeOfflineAlerts removes legacy node_offline alert rows. The node_offline
+// rule was removed in the message-center rebrand; this migration cleans up any
+// rows created by older versions.
+func (s *Store) deleteNodeOfflineAlerts() error {
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var done bool
+	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM server_state WHERE key='migration_delete_node_offline_alerts_v1')`).Scan(&done); err != nil {
+		return err
+	}
+	if done {
+		return nil
+	}
+	if _, err := tx.Exec(`DELETE FROM alerts WHERE kind='node_offline'`); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`INSERT INTO server_state(key,value) VALUES('migration_delete_node_offline_alerts_v1','1')`); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 const schema = `

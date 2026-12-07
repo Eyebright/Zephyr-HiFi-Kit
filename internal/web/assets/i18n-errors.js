@@ -215,7 +215,7 @@ I18n.register("errors", {
   favorite_json_invalid: ["无效收藏 JSON。", "無效的收藏 JSON。", "The favorites JSON is invalid."],
   restore_library_busy: ["请先卸载所有 SMB 共享，并等待扫描或来源更新结束后再恢复。", "請先卸載所有 SMB 共用，並等待掃描或來源更新結束後再還原。", "Unmount all SMB shares and wait for scans or source updates to finish before restoring."],
   restore_failed: ["恢复失败，曲库未更改。", "還原失敗，曲庫未變更。", "Restore failed. The library was not changed."],
-  alert_update_failed: ["告警状态更新失败，请刷新后重试。", "警示狀態更新失敗，請重新整理後重試。", "Unable to update the alert state. Refresh and try again."],
+  alert_update_failed: ["消息状态更新失败，请刷新后重试。", "訊息狀態更新失敗，請重新整理後重試。", "Unable to update the message state. Refresh and try again."],
   cleanup_confirmation_required: ["需要 CLEAN 确认和有效清理参数。", "需要 CLEAN 確認與有效清理參數。", "CLEAN confirmation and valid cleanup parameters are required."],
   cleanup_failed: ["清理失败，数据未更改。", "清理失敗，資料未變更。", "Cleanup failed. The data was not changed."],
   key_import_failed: ["公钥导入失败，请检查密钥格式。", "公鑰匯入失敗，請檢查金鑰格式。", "Public key import failed. Check the key format."],

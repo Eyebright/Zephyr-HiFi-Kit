@@ -779,7 +779,7 @@ input.invalid,select.invalid,textarea.invalid{border-color:var(--red);box-shadow
     <input id="global-search" type="search" placeholder="搜索应用 / 终端 / BOM / 任务…" autocomplete="off">
   </div>
   <div class="health" id="health"><span class="dot"></span>连接中…</div>
-  <button class="icon-btn bell" id="bell-btn" data-act="alerts-open" title="告警中心"></button>
+  <button class="icon-btn bell" id="bell-btn" data-act="alerts-open" title="消息中心"></button>
   <button class="role-pill" id="role-pill" data-act="role-toggle" title="切换角色"></button>
   <button class="icon-btn on" id="sound-btn" title="界面音效"></button>
 </header>
@@ -1222,8 +1222,8 @@ async function route(method,path,body){
  if(method==='DELETE'&&(r=m(/^\/roonpkgs\/([^/]+)$/))){const i=DB.roonpkgs.findIndex(x=>x.id===r[1]);if(i<0)err('安装包不存在');DB.roonpkgs.splice(i,1);return {ok:true};}
  // ---- alerts (FR-7.1) ----
  if(method==='GET'&&path==='/alerts')return DB.alerts;
- if(method==='POST'&&(r=m(/^\/alerts\/([^/]+)\/ack$/))){const a=DB.alerts.find(a=>a.id===r[1]);if(!a)err('告警不存在');a.status='acked';a.acked_by=state.role==='readonly'?'viewer':'admin';return a;}
- if(method==='POST'&&(r=m(/^\/alerts\/([^/]+)\/resolve$/))){const a=DB.alerts.find(a=>a.id===r[1]);if(!a)err('告警不存在');a.status='resolved';return a;}
+ if(method==='POST'&&(r=m(/^\/alerts\/([^/]+)\/ack$/))){const a=DB.alerts.find(a=>a.id===r[1]);if(!a)err('消息不存在');a.status='acked';a.acked_by=state.role==='readonly'?'viewer':'admin';return a;}
+ if(method==='POST'&&(r=m(/^\/alerts\/([^/]+)\/resolve$/))){const a=DB.alerts.find(a=>a.id===r[1]);if(!a)err('消息不存在');a.status='resolved';return a;}
  if(method==='POST'&&path==='/alerts/scan'){scanAlerts();return DB.alerts;}
  // ---- audit (FR-7.2) ----
  if(method==='GET'&&path==='/audit')return DB.audit;
@@ -1379,7 +1379,7 @@ function counts(){return {overview:'',nodes:DB.nodes.length,catalog:DB.apps.leng
 function renderNav(){const c=counts();$('#nav').innerHTML=VIEWS.map(([k,label,ic])=>`<button data-act="nav" data-view="${k}" class="${state.view===k?'active':''}">${icon(ic)}<span>${label}</span>${c[k]!==''&&c[k]!==0?`<span class="count">${c[k]}</span>`:''}</button>`).join('');}
 function setView(v){state.view=v;state.sel.clear();state.q='';$('#global-search').value='';renderNav();render();updateBulk();}
 function guard(){if(state.role==='readonly'){toast('只读角色：无法执行变更操作，请切换为管理员','err');Sound.err();return false;}return true;}
-function updateBell(){const b=$('#bell-btn');if(!b)return;const n=DB.alerts.filter(a=>a.status==='active').length;const crit=DB.alerts.some(a=>a.status==='active'&&a.severity==='critical');b.innerHTML=icon('bell',18)+(n?`<span class="bdg" style="${crit?'':'background:var(--amber);box-shadow:0 0 8px rgba(246,168,33,.6)'}">${n>99?'99+':n}</span>`:'');b.title=n?`${n} 条待处理告警`:'告警中心 · 无待处理';}
+function updateBell(){const b=$('#bell-btn');if(!b)return;const n=DB.alerts.filter(a=>a.status==='active').length;const crit=DB.alerts.some(a=>a.status==='active'&&a.severity==='critical');b.innerHTML=icon('bell',18)+(n?`<span class="bdg" style="${crit?'':'background:var(--amber);box-shadow:0 0 8px rgba(246,168,33,.6)'}">${n>99?'99+':n}</span>`:'');b.title=n?`${n} 条待处理消息`:'消息中心 · 无待处理';}
 function renderRole(){const p=$('#role-pill');if(!p)return;const ro=state.role==='readonly';p.classList.toggle('readonly',ro);p.innerHTML=icon(ro?'eye':'shield',15)+`<span>${ro?'只读':'管理员'}</span>`;p.title=ro?'当前只读账号：点击切换为管理员':'当前管理员：点击切换为只读账号';
  const rb=$('#role-banner');if(rb)rb.innerHTML=ro?`<div style="max-width:1280px;margin:0 auto;padding:14px 26px 0"><div class="banner warn" style="margin:0">${icon('eye',18)}<span><b>只读账号</b> · 可查看、诊断、校验与导出；所有变更（创建 / 下发 / 升级 / 删除 / 重启等）已被拦截。点击右上角角色徽标切换为管理员。</span></div></div>`:'';}
 function toggleRole(){state.role=state.role==='readonly'?'admin':'readonly';renderRole();toast(state.role==='readonly'?'已切换为只读账号 · 变更操作将被拦截':'已切换为管理员 · 可执行全部操作','info');render();}
@@ -1513,7 +1513,7 @@ async function viewOverview(){
   ${stat('k-running',k.running,'运行服务','signal','var(--cyan)','AirPlay / RAAT / NAA / QPlay')}
   ${stat('k-cpu',k.cpu,'服务端 CPU','chip','var(--amber)','8 核 · load '+k.load)}
   ${stat('k-mem',k.mem,'服务端内存','database','var(--violet)','共 '+k.memTotal+' GB')}
-  ${stat('k-alerts',k.alerts,'待处理告警','bell',k.crit?'var(--red)':'var(--green)',k.crit+' 严重')}
+  ${stat('k-alerts',k.alerts,'待处理消息','bell',k.crit?'var(--red)':'var(--green)',k.crit+' 严重')}
  </div>
  <div class="card srv-core-card enter section" style="--i:6">
   ${pt('server','服务端消耗','Zephyr HiFi Kit 主机资源与同机核心服务实时监控')}
@@ -2767,7 +2767,7 @@ async function osUpgrade(id,onlySel){
 /* ============================ alert center (FR-7.1) ============================ */
 function sevBadge(s){const m={critical:['err','严重'],warning:['warn','警告'],info:['info','提示']};const r=m[s]||['muted',s];return `<span class="badge ${r[0]}">${r[1]}</span>`;}
 async function openAlerts(){
- drawer('告警中心',`<div id="alerts-body"><div class="empty">${icon('refresh',26)}<div>加载中…</div></div></div>`,`<button class="btn ghost" data-act="close-drawer">关闭</button>`,'wide');
+ drawer('消息中心',`<div id="alerts-body"><div class="empty">${icon('refresh',26)}<div>加载中…</div></div></div>`,`<button class="btn ghost" data-act="close-drawer">关闭</button>`,'wide');
  await viewAlerts();
 }
 async function viewAlerts(){
@@ -2791,18 +2791,18 @@ async function viewAlerts(){
   ${miniStat(cnt.critical,'严重待处理','alert','var(--red)')}
   ${miniStat(cnt.warning,'警告待处理','alert','var(--amber)')}
   ${miniStat(cnt.info,'提示','info','var(--cyan)')}
-  ${miniStat(DB.alerts.length,'告警总数','bell','var(--violet)')}
+  ${miniStat(DB.alerts.length,'消息总数','bell','var(--violet)')}
  </div>
- <div class="banner info">${icon('bell',18)}<span><b>FR-7.1 告警</b> · 同规则同节点 10 分钟去重聚簇（×N）。<b>四协议任一播放中抑制 warning</b>；静音时段 23:30–07:30 仅 critical。措辞面向家人：哪台机器、哪个协议、怎么修。</span></div>
- <div class="card enter" style="--i:0"><div class="panel-title">告警列表 <span class="hint">${alerts.length} 条</span></div>
-  <div class="toolbar">${chips}<span class="spacer"></span><button class="btn ghost sm" data-act="alert-scan">${icon('refresh',14)}扫描告警</button><button class="btn ghost sm" data-act="alert-ack-all">${icon('check',14)}全部确认</button></div>
-  ${rows||`<div class="empty">${icon('checkCircle',30)}<div>无匹配告警</div></div>`}</div>`;
+ <div class="banner info">${icon('bell',18)}<span><b>FR-7.1 消息</b> · 同规则同节点 10 分钟去重聚簇（×N）。<b>四协议任一播放中抑制 warning</b>；静音时段 23:30–07:30 仅 critical。措辞面向家人：哪台机器、哪个协议、怎么修。</span></div>
+ <div class="card enter" style="--i:0"><div class="panel-title">消息列表 <span class="hint">${alerts.length} 条</span></div>
+  <div class="toolbar">${chips}<span class="spacer"></span><button class="btn ghost sm" data-act="alert-scan">${icon('refresh',14)}扫描消息</button><button class="btn ghost sm" data-act="alert-ack-all">${icon('check',14)}全部确认</button></div>
+  ${rows||`<div class="empty">${icon('checkCircle',30)}<div>无匹配消息</div></div>`}</div>`;
  countUp();
 }
-async function alertAck(id){await api('POST','/alerts/'+id+'/ack');toast('告警已确认','ok');viewAlerts();updateBell();renderNav();}
-async function alertResolve(id){await api('POST','/alerts/'+id+'/resolve');toast('告警已解决','ok');viewAlerts();updateBell();renderNav();}
-async function alertScan(){await api('POST','/alerts/scan');toast('已按当前状态扫描告警','ok');viewAlerts();updateBell();renderNav();}
-async function alertAckAll(){if(!guard())return;const act=DB.alerts.filter(a=>a.status==='active');for(const a of act){await api('POST','/alerts/'+a.id+'/ack');}toast('已确认 '+act.length+' 条告警','ok');viewAlerts();updateBell();renderNav();}
+async function alertAck(id){await api('POST','/alerts/'+id+'/ack');toast('消息已确认','ok');viewAlerts();updateBell();renderNav();}
+async function alertResolve(id){await api('POST','/alerts/'+id+'/resolve');toast('消息已解决','ok');viewAlerts();updateBell();renderNav();}
+async function alertScan(){await api('POST','/alerts/scan');toast('已按当前状态扫描消息','ok');viewAlerts();updateBell();renderNav();}
+async function alertAckAll(){if(!guard())return;const act=DB.alerts.filter(a=>a.status==='active');for(const a of act){await api('POST','/alerts/'+a.id+'/ack');}toast('已确认 '+act.length+' 条消息','ok');viewAlerts();updateBell();renderNav();}
 
 /* ============================ audit log (FR-7.2) ============================ */
 function downloadFile(name,content,mime){const blob=new Blob([content],{type:mime||'text/plain;charset=utf-8'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1500);}
@@ -2814,7 +2814,7 @@ async function viewAudit(){
  const chips=[['all','全部'],['ok','成功'],['fail','失败']].map(([k,l])=>`<button class="chip ${f===k?'active':''}" data-act="filter" data-view="audit" data-filter="${k}">${l}</button>`).join('');
  const trs=rows.map(a=>`<tr class="clickable" data-act="audit-view" data-id="${a.id}"><td class="mono">${fmtTime(a.at)}</td><td>${esc(a.actor)}</td><td class="mono">${esc(a.ip)}</td><td><span class="audit-act">${esc(a.action)}</span></td><td>${esc(a.target)}</td><td>${a.result==='ok'?'<span class="badge ok">成功</span>':'<span class="badge err">失败</span>'}</td><td>${a.dur?a.dur+'s':'—'}</td></tr>`).join('');
  $('#view').innerHTML=`
- <div class="banner info">${icon('audit',18)}<span><b>FR-7.2 审计</b> · append-only 防篡改，UI 不可删除。覆盖登录、入库、BOM 变更、下发执行、危险操作、强制放行、告警确认、配置修改。默认留存 1 年，可导出 CSV。</span></div>
+ <div class="banner info">${icon('audit',18)}<span><b>FR-7.2 审计</b> · append-only 防篡改，UI 不可删除。覆盖登录、入库、BOM 变更、下发执行、危险操作、强制放行、消息确认、配置修改。默认留存 1 年，可导出 CSV。</span></div>
  <div class="card enter" style="--i:0"><div class="panel-title">审计记录 <span class="hint">${rows.length} 条</span></div>
   <div class="toolbar">${chips}<span class="spacer"></span><button class="btn ghost sm" data-act="audit-csv">${icon('download',14)}导出 CSV</button><button class="btn ghost sm" data-act="audit-json">${icon('download',14)}导出 JSON</button></div>
   <div class="table-scroll"><table><thead><tr><th>时间</th><th>操作人</th><th>IP</th><th>动作</th><th>目标</th><th>结果</th><th>耗时</th></tr></thead>

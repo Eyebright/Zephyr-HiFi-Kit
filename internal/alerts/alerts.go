@@ -1,5 +1,6 @@
-// Package alerts implements deduplicated operational alerts and the rule scan
-// (FR-7.1): offline nodes, pending reboots, license expiry and full seats.
+// Package alerts implements deduplicated operational messages and the rule scan
+// (FR-7.1): pending reboots, license expiry, full seats, update lifecycle,
+// music-source health and disk pressure.
 package alerts
 
 import (
@@ -20,7 +21,6 @@ import (
 
 // Alert kinds produced by Scan.
 const (
-	KindNodeOffline     = "node_offline"
 	KindRebootRequired  = "reboot_required"
 	KindLicenseExpired  = "license_expired"
 	KindLicenseExpiring = "license_expiring"
@@ -102,7 +102,7 @@ func (s *Service) Ack(id string) (domain.Alert, error) {
 		return a, err
 	}
 	if a.Status == domain.AlertResolved {
-		return a, fmt.Errorf("告警已解决，无法确认")
+		return a, fmt.Errorf("消息已解决，无法确认")
 	}
 	if a.Status != domain.AlertAck {
 		if _, err := s.db.Exec(`UPDATE alerts SET status=?,ack_at=? WHERE id=?`,
@@ -148,16 +148,6 @@ func (s *Service) Scan() (int, error) {
 		return 0, err
 	}
 	for _, n := range nodes {
-		if n.LastSeen > 0 && now-n.LastSeen > int64(n.OfflineAfter) {
-			raised, err := s.upsertOpen(KindNodeOffline, n.NodeID, domain.SeverityCritical,
-				fmt.Sprintf("终端 %s 离线超过 %d 秒", n.Alias, n.OfflineAfter), now)
-			if err != nil {
-				return count, err
-			}
-			if raised {
-				count++
-			}
-		}
 		st, err := s.cmds.OSUpdates(n.NodeID)
 		if err == nil && st.RebootRequired {
 			raised, err := s.upsertOpen(KindRebootRequired, n.NodeID, domain.SeverityWarning,
