@@ -98,12 +98,13 @@ func lookupSeen(seen map[string]fs.FileInfo, abs string) (fs.FileInfo, bool) {
 type cueExpandStats struct {
 	added, updated, unchanged    int
 	droppedAdded, droppedUpdated int
+	needsCover                   []Track
 }
 
 // expandCueJobs replaces image tracks referenced by cue sheets with virtual
 // sample-window tracks. Only WAV (PCM) and FLAC images are split; other codecs
 // keep the whole-file track because no bit-perfect window decoder exists.
-func expandCueJobs(ctx context.Context, root, mountID string, jobs []cueJob, changed []Track, remaining map[string]Track, prev map[string]Track, seen map[string]fs.FileInfo, now int64) ([]Track, cueExpandStats, error) {
+func expandCueJobs(ctx context.Context, root, mountID string, jobs []cueJob, changed []Track, remaining map[string]Track, prev map[string]Track, seen map[string]fs.FileInfo, now int64, full bool) ([]Track, cueExpandStats, error) {
 	stats := cueExpandStats{}
 	if len(jobs) == 0 {
 		return changed, stats, nil
@@ -212,9 +213,12 @@ func expandCueJobs(ctx context.Context, root, mountID string, jobs []cueJob, cha
 					// file starts declaring the image, or the same one is read under a
 					// working codepage, the new text has to land on an update scan
 					// rather than wait for a full rescan.
-					if old.MtimeNS == wantMtime && old.Size == t.Size && old.CueStart == t.CueStart && old.CueEnd == t.CueEnd && old.TotalSamples == t.TotalSamples &&
+					if !full && old.MtimeNS == wantMtime && old.Size == t.Size && old.CueStart == t.CueStart && old.CueEnd == t.CueEnd && old.TotalSamples == t.TotalSamples &&
 						old.Title == t.Title && old.Artist == t.Artist && old.Album == t.Album && old.AlbumArtist == t.AlbumArtist && old.Genre == t.Genre && old.Year == t.Year {
 						stats.unchanged++
+						if old.CoverHash == "" {
+							stats.needsCover = append(stats.needsCover, old)
+						}
 						delete(remaining, relV)
 						produced++
 						continue

@@ -723,30 +723,6 @@ func (s *Service) upsertTrack(ctx context.Context, tx *sql.Tx, t Track) error {
 	return err
 }
 
-// backfillRead resolves art for an unchanged track without DB access: cached
-// album art first, then sidecar images, then the embedded picture.
-func (s *Service) backfillRead(ctx context.Context, t Track, root string, cache map[string]string) (string, media.Cover, error) {
-	dir := filepath.Dir(t.Path)
-	hash := s.cachedCoverHash(cache, dir)
-	state := cache[dir]
-	if hash != "" {
-		return hash, media.Cover{}, nil
-	}
-	if state == "" {
-		if c, cerr := sidecarCover(dir, root); cerr == nil {
-			return "", c, nil
-		}
-		cache[dir] = coverSidecarNone
-	}
-	if cache[dir] != coverEmbeddedNone {
-		if c, cerr := media.ReadEmbeddedCover(t.Path, t.Container); cerr == nil {
-			return "", c, nil
-		}
-		cache[dir] = coverEmbeddedNone
-	}
-	return "", media.Cover{}, nil
-}
-
 func (s *Service) scanChanges(ctx context.Context, id string, full bool) (ScanResult, error) {
 	s.metadataMu.Lock()
 	defer s.metadataMu.Unlock()
@@ -865,7 +841,7 @@ func (s *Service) scanChanges(ctx context.Context, id string, full bool) (ScanRe
 		}
 		list := make([]resolved, 0, len(batch))
 		for _, t := range batch {
-			h, c, rerr := s.backfillRead(ctx, t, root, coverCache)
+			h, c, rerr := s.readCover(ctx, t.Path, t.Container, root, coverCache)
 			if rerr != nil {
 				return rerr
 			}
@@ -876,26 +852,34 @@ func (s *Service) scanChanges(ctx context.Context, id string, full bool) (ScanRe
 			return berr
 		}
 		defer tx.Rollback()
-		filled := 0
-		for _, r := range list {
-			hash := r.hash
-			if hash == "" && len(r.c.Data) == 0 {
-				hash = coverCacheHash(coverCache[filepath.Dir(r.t.Path)])
-			}
-			if hash == "" && len(r.c.Data) > 0 {
+		for i := range list {
+			r := &list[i]
+			if r.hash == "" && len(r.c.Data) > 0 {
 				h, cerr := s.commitCover(ctx, tx, r.c, filepath.Dir(r.t.Path), coverCache, now)
 				if cerr != nil {
 					return cerr
 				}
-				hash = h
+				r.hash = h
+			}
+		}
+		filled := 0
+		for _, r := range list {
+			hash := r.hash
+			if hash == "" {
+				hash = coverCacheHash(coverCache[filepath.Dir(r.t.Path)])
 			}
 			if hash == "" {
 				continue
 			}
-			if _, uerr := tx.ExecContext(ctx, `UPDATE tracks SET cover_hash=? WHERE id=?`, hash, r.t.ID); uerr != nil {
+			updated, uerr := tx.ExecContext(ctx, `UPDATE tracks SET cover_hash=? WHERE id=? AND cover_hash=''`, hash, r.t.ID)
+			if uerr != nil {
 				return uerr
 			}
-			filled++
+			n, uerr := updated.RowsAffected()
+			if uerr != nil {
+				return uerr
+			}
+			filled += int(n)
 		}
 		if cerr := tx.Commit(); cerr != nil {
 			return cerr
@@ -1100,13 +1084,14 @@ func (s *Service) scanChanges(ctx context.Context, id string, full bool) (ScanRe
 		// must see it as a failure instead of a successful empty scan.
 		return ScanResult{}, fmt.Errorf("曲库扫描失败：%d 个音频文件本轮都无法读取", result.Deferred)
 	}
-	changed, cueStats, err := expandCueJobs(ctx, root, id, cueJobs, changed, remaining, prevByRel, seen, now)
+	changed, cueStats, err := expandCueJobs(ctx, root, id, cueJobs, changed, remaining, prevByRel, seen, now, full)
 	if err != nil {
 		return ScanResult{}, err
 	}
 	result.Added = max(0, result.Added+cueStats.added-cueStats.droppedAdded)
 	result.Updated = max(0, result.Updated+cueStats.updated-cueStats.droppedUpdated)
 	result.Unchanged += cueStats.unchanged
+	backfill = append(backfill, cueStats.needsCover...)
 	result.Removed = len(remaining)
 	s.progUpdate(func(p *ScanProgress) {
 		p.Phase = "writing"
@@ -1140,7 +1125,7 @@ func (s *Service) scanChanges(ctx context.Context, id string, full bool) (ScanRe
 	}
 	backfillCovers := make([]resolvedCover, len(backfill))
 	for i, t := range backfill {
-		h, c, rerr := s.backfillRead(ctx, t, root, coverCache)
+		h, c, rerr := s.readCover(ctx, t.Path, t.Container, root, coverCache)
 		if rerr != nil {
 			return ScanResult{}, rerr
 		}
@@ -1188,28 +1173,34 @@ func (s *Service) scanChanges(ctx context.Context, id string, full bool) (ScanRe
 		result.CoversFilled++
 		s.progUpdate(func(p *ScanProgress) { p.CoversFilled++ })
 	}
-	// Unchanged tracks keep their tags, but art may have appeared (or become
-	// readable) since the last scan; fill only empty covers. Sidecar first
-	// (cheap directory listing), then the container's embedded picture.
-	for i, t := range backfill {
-		hash := backfillCovers[i].hash
-		if hash == "" && len(backfillCovers[i].c.Data) == 0 {
-			hash = coverCacheHash(coverCache[filepath.Dir(t.Path)])
-		}
-		if hash == "" && len(backfillCovers[i].c.Data) > 0 {
-			hash, err = s.commitCover(ctx, tx, backfillCovers[i].c, filepath.Dir(t.Path), coverCache, now)
+	for i := range backfillCovers {
+		cover := &backfillCovers[i]
+		if cover.hash == "" && len(cover.c.Data) > 0 {
+			cover.hash, err = s.commitCover(ctx, tx, cover.c, filepath.Dir(backfill[i].Path), coverCache, now)
 			if err != nil {
 				return ScanResult{}, err
 			}
 		}
+	}
+	// Backfilling artwork must leave unchanged track tags intact.
+	for i, t := range backfill {
+		hash := backfillCovers[i].hash
+		if hash == "" {
+			hash = coverCacheHash(coverCache[filepath.Dir(t.Path)])
+		}
 		if hash == "" {
 			continue
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE tracks SET cover_hash=? WHERE id=?`, hash, t.ID); err != nil {
+		updated, err := tx.ExecContext(ctx, `UPDATE tracks SET cover_hash=? WHERE id=? AND cover_hash=''`, hash, t.ID)
+		if err != nil {
 			return ScanResult{}, err
 		}
-		result.CoversFilled++
-		s.progUpdate(func(p *ScanProgress) { p.CoversFilled++ })
+		n, err := updated.RowsAffected()
+		if err != nil {
+			return ScanResult{}, err
+		}
+		result.CoversFilled += int(n)
+		s.progUpdate(func(p *ScanProgress) { p.CoversFilled += int(n) })
 	}
 	// Stock tracks written by lossy taggers keep '?'; the fallback only needs
 	// stored paths, so no file is reopened here.
@@ -1307,15 +1298,10 @@ func rememberTrackIdentities(ctx context.Context, tx *sql.Tx, mountID string) er
 	return err
 }
 
-// Directory cover cache sentinels: "-e" means the first embedded scan found no
-// art, "-s" means the sidecar lookup found no image. A cached hash always wins.
-const (
-	coverEmbeddedNone = "\x00embed-none"
-	coverSidecarNone  = "\x00sidecar-none"
-)
+const coverSidecarNone = "\x00sidecar-none"
 
 func coverCacheHash(state string) string {
-	if state == coverEmbeddedNone || state == coverSidecarNone {
+	if state == coverSidecarNone {
 		return ""
 	}
 	return state
@@ -1359,16 +1345,13 @@ func (s *Service) readCover(ctx context.Context, p, container, root string, cach
 		return hash, media.Cover{}, nil
 	}
 	state := cache[dir]
-	// Embedded art wins. A miss leaves the directory uncached so later siblings
-	// are still opened: track 1 often carries no picture while track 2 does.
-	if state != coverEmbeddedNone {
-		c, err := media.ReadEmbeddedCover(p, container)
-		if err == nil {
-			return "", c, nil
-		}
-		if !errors.Is(err, media.ErrNoCover) {
-			return "", media.Cover{}, err
-		}
+	// One file without embedded art must not suppress pictures in later siblings.
+	c, err := media.ReadEmbeddedCover(p, container)
+	if err == nil {
+		return "", c, nil
+	}
+	if !errors.Is(err, media.ErrNoCover) {
+		return "", media.Cover{}, err
 	}
 	if state != coverSidecarNone {
 		c, err := sidecarCover(dir, root)

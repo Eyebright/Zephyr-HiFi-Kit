@@ -87,47 +87,63 @@ func id3Location(r io.ReaderAt, size int64) (int64, int64, error) {
 		if size < 28 {
 			return 0, 0, ErrNoCover
 		}
-		var p [16]byte
+		var p [8]byte
 		if _, err := r.ReadAt(p[:], 20); err != nil {
 			return 0, 0, err
 		}
-		offset := int64(binary.LittleEndian.Uint64(p[:8]))
-		n := int64(binary.LittleEndian.Uint64(p[8:]))
-		if offset < 28 || offset > size {
+		offset := binary.LittleEndian.Uint64(p[:])
+		if offset < 28 || offset >= uint64(size) {
 			return 0, 0, ErrNoCover
 		}
-		if n > 0 && n <= maxTagBytes && n <= size-offset {
-			return offset, n, nil
-		}
-		return offset, size - offset, nil
+		return int64(offset), size - int64(offset), nil
 	case "RIFF", "FORM":
-		return chunkID3(r, size, 12, false)
+		var order binary.ByteOrder = binary.LittleEndian
+		if string(h[:4]) == "FORM" {
+			order = binary.BigEndian
+		}
+		n := int64(order.Uint32(h[4:8]))
+		if n < 4 || n > size-8 {
+			return 0, 0, ErrNoCover
+		}
+		return chunkID3(r, n+8, 12, 8, order)
 	case "FRM8":
-		return chunkID3(r, size, 11, true)
+		if size < 16 {
+			return 0, 0, ErrNoCover
+		}
+		n := binary.BigEndian.Uint64(h[4:12])
+		if n < 4 || n > uint64(size-12) {
+			return 0, 0, ErrNoCover
+		}
+		return chunkID3(r, int64(n)+12, 16, 12, binary.BigEndian)
 	}
 	return 0, 0, ErrNoCover
 }
 
-func chunkID3(r io.ReaderAt, size, off int64, be bool) (int64, int64, error) {
-	for i := 0; off+8 <= size && i < maxTagBlocks; i++ {
-		var ch [8]byte
-		if _, err := r.ReadAt(ch[:], off); err != nil {
+func chunkID3(r io.ReaderAt, size, off, headerSize int64, order binary.ByteOrder) (int64, int64, error) {
+	for i := 0; off <= size-headerSize && i < maxTagBlocks; i++ {
+		var ch [12]byte
+		if _, err := r.ReadAt(ch[:headerSize], off); err != nil {
 			return 0, 0, err
 		}
-		var n int64
-		if be {
-			n = int64(binary.BigEndian.Uint32(ch[4:8]))
-		} else {
-			n = int64(binary.LittleEndian.Uint32(ch[4:8]))
+		n := uint64(order.Uint32(ch[4:8]))
+		if headerSize == 12 {
+			n = order.Uint64(ch[4:12])
 		}
-		body := off + 8
+		body := off + headerSize
+		if n > uint64(size-body) {
+			return 0, 0, ErrNoCover
+		}
+		padded := n + n%2
+		if padded > uint64(size-body) {
+			return 0, 0, ErrNoCover
+		}
 		if string(ch[:4]) == "ID3 " || string(ch[:4]) == "id3 " {
-			if n > maxTagBytes || body+n > size {
+			if n > maxTagBytes {
 				return 0, 0, ErrNoCover
 			}
-			return body, n, nil
+			return body, int64(n), nil
 		}
-		off = body + n + n%2
+		off = body + int64(padded)
 	}
 	return 0, 0, ErrNoCover
 }

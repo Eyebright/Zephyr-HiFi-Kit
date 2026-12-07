@@ -80,37 +80,188 @@ func le64(n int64) []byte {
 	return b[:]
 }
 
+func coverDSF(data []byte, pointer uint64) []byte {
+	out := append([]byte("DSD "), le64(28)...)
+	out = append(out, le64(int64(28+len(data)))...)
+	out = append(out, make([]byte, 8)...)
+	binary.LittleEndian.PutUint64(out[20:28], pointer)
+	return append(out, data...)
+}
+
+func coverID3Chunk(id string, data []byte, order binary.ByteOrder, wide bool) []byte {
+	headerSize := 8
+	if wide {
+		headerSize = 12
+	}
+	out := make([]byte, headerSize)
+	copy(out, id)
+	if wide {
+		order.PutUint64(out[4:], uint64(len(data)))
+	} else {
+		order.PutUint32(out[4:], uint32(len(data)))
+	}
+	out = append(out, data...)
+	if len(data)%2 != 0 {
+		out = append(out, 0)
+	}
+	return out
+}
+
+func coverID3Container(container string, chunks ...[]byte) []byte {
+	var out []byte
+	switch container {
+	case "wav":
+		out = []byte("RIFF\x00\x00\x00\x00WAVE")
+	case "aiff":
+		out = []byte("FORM\x00\x00\x00\x00AIFF")
+	case "dff":
+		out = []byte("FRM8\x00\x00\x00\x00\x00\x00\x00\x00DSD ")
+	}
+	for _, chunk := range chunks {
+		out = append(out, chunk...)
+	}
+	switch container {
+	case "wav":
+		binary.LittleEndian.PutUint32(out[4:8], uint32(len(out)-8))
+	case "aiff":
+		binary.BigEndian.PutUint32(out[4:8], uint32(len(out)-8))
+	case "dff":
+		binary.BigEndian.PutUint64(out[4:12], uint64(len(out)-12))
+	}
+	return out
+}
+
 func TestReadID3CoverContainers(t *testing.T) {
 	img := testPNG(t)
 	blob := id3Blob(apicFrame("image/png", 3, img))
-	wav := append([]byte("RIFF"), 0, 0, 0, 0)
-	wav = append(wav, "WAVE"...)
-	wav = append(wav, "ID3 "...)
-	wav = append(wav, byte(len(blob)), byte(len(blob)>>8), byte(len(blob)>>16), byte(len(blob)>>24))
-	wav = append(wav, blob...)
-	binary.LittleEndian.PutUint32(wav[4:8], uint32(len(wav)-8))
-	dsf := append([]byte("DSD "), le64(28)...)
-	dsf = append(dsf, le64(int64(28+len(blob)))...)
-	dsf = append(dsf, le64(28)...)
-	dsf = append(dsf, blob...)
+	wav := coverID3Container("wav",
+		coverID3Chunk("fmt ", make([]byte, 16), binary.LittleEndian, false),
+		coverID3Chunk("data", make([]byte, 32), binary.LittleEndian, false),
+		coverID3Chunk("JUNK", []byte{1, 2, 3}, binary.LittleEndian, false),
+		coverID3Chunk("id3 ", blob, binary.LittleEndian, false))
+	dff := coverID3Container("dff",
+		coverID3Chunk("FVER", []byte{1, 5, 0, 0}, binary.BigEndian, true),
+		coverID3Chunk("DSD ", []byte{1, 2, 3}, binary.BigEndian, true),
+		coverID3Chunk("ID3 ", blob, binary.BigEndian, true))
+	aiff := coverID3Container("aiff",
+		coverID3Chunk("COMM", make([]byte, 18), binary.BigEndian, false),
+		coverID3Chunk("NAME", []byte("odd"), binary.BigEndian, false),
+		coverID3Chunk("ID3 ", blob, binary.BigEndian, false))
 	cases := []struct {
-		name      string
 		container string
 		data      []byte
 	}{
-		{"t.mp3", "mp3", blob},
-		{"t.dsf", "dsf", dsf},
-		{"t.wav", "wav", wav},
+		{"mp3", blob},
+		{"dsf", coverDSF(blob, 28)},
+		{"wav", wav},
+		{"dff", dff},
+		{"aiff", aiff},
 	}
 	for _, c := range cases {
-		p := writeTemp(t, c.name, c.data)
-		got, err := ReadEmbeddedCover(p, c.container)
-		if err != nil {
-			t.Fatalf("%s: %v", c.name, err)
+		t.Run(c.container, func(t *testing.T) {
+			p := writeTemp(t, "t."+c.container, c.data)
+			got, err := ReadEmbeddedCover(p, c.container)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(got.Data, img) || got.MIME != "image/png" {
+				t.Fatal("cover mismatch")
+			}
+		})
+	}
+}
+
+func TestID3LocationDSF(t *testing.T) {
+	for _, data := range [][]byte{{1}, {1, 0, 0, 0, 0, 0, 0, 0, 0, 0}} {
+		dsf := coverDSF(data, 28)
+		off, n, err := id3Location(bytes.NewReader(dsf), int64(len(dsf)))
+		if err != nil || off != 28 || n != int64(len(data)) {
+			t.Fatalf("payload %d: got (%d, %d, %v)", len(data), off, n, err)
 		}
-		if !bytes.Equal(got.Data, img) || got.MIME != "image/png" {
-			t.Fatalf("%s: cover mismatch", c.name)
-		}
+	}
+	blob := id3Blob(apicFrame("image/png", 3, testPNG(t)))
+	for _, tc := range []struct {
+		name string
+		data []byte
+	}{
+		{"no metadata", coverDSF(blob, 0)},
+		{"header only", coverDSF(nil, 0)},
+		{"pointer inside header", coverDSF(blob, 27)},
+		{"pointer at EOF", coverDSF(blob, uint64(28+len(blob)))},
+		{"pointer beyond EOF", coverDSF(blob, uint64(29+len(blob)))},
+		{"pointer high bit", coverDSF(blob, 1<<63)},
+		{"pointer overflow", coverDSF(blob, ^uint64(0))},
+		{"short header", coverDSF(nil, 28)[:27]},
+		{"short tag", coverDSF([]byte("ID3"), 28)},
+		{"oversized tag", coverDSF(id3Blob(apicFrame("image/png", 3, testPNG(t)), make([]byte, maxTagBytes)), 28)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := writeTemp(t, "t.dsf", tc.data)
+			if _, err := ReadEmbeddedCover(p, "dsf"); err != ErrNoCover {
+				t.Fatalf("want ErrNoCover, got %v", err)
+			}
+		})
+	}
+}
+
+func TestReadID3CoverChunkBounds(t *testing.T) {
+	blob := id3Blob(apicFrame("image/png", 3, testPNG(t)))
+	for _, container := range []string{"wav", "aiff", "dff"} {
+		t.Run(container, func(t *testing.T) {
+			var order binary.ByteOrder = binary.BigEndian
+			if container == "wav" {
+				order = binary.LittleEndian
+			}
+			wide := container == "dff"
+			chunk := func(id string, data []byte) []byte {
+				return coverID3Chunk(id, data, order, wide)
+			}
+			id3 := chunk("ID3 ", blob)
+			headerSize := len(chunk("JUNK", nil))
+			badSize := func(id string, n uint64) []byte {
+				out := chunk(id, nil)
+				if wide {
+					order.PutUint64(out[4:], n)
+				} else {
+					order.PutUint32(out[4:], uint32(n))
+				}
+				return coverID3Container(container, out, id3)
+			}
+			shortForm := coverID3Container(container, id3)
+			longForm := bytes.Clone(shortForm)
+			if wide {
+				order.PutUint64(shortForm[4:], 4)
+				order.PutUint64(longForm[4:], ^uint64(0))
+			} else {
+				order.PutUint32(shortForm[4:], 4)
+				order.PutUint32(longForm[4:], ^uint32(0))
+			}
+			for _, tc := range []struct {
+				name string
+				data []byte
+			}{
+				{"short form header", coverID3Container(container)[:11]},
+				{"tag outside form", shortForm},
+				{"form length overflow", longForm},
+				{"short chunk header", coverID3Container(container, id3[:headerSize-1])},
+				{"ID3 beyond EOF", badSize("ID3 ", 1<<32-1)},
+				{"non-ID3 beyond EOF", badSize("JUNK", 1<<32-1)},
+				{"ID3 length overflow", badSize("ID3 ", ^uint64(0))},
+				{"non-ID3 length overflow", badSize("JUNK", ^uint64(0))},
+				{"ID3 signed overflow", badSize("ID3 ", 1<<63-1)},
+				{"non-ID3 high bit", badSize("JUNK", 1<<63|1<<32-1)},
+				{"missing padding", coverID3Container(container, chunk("JUNK", []byte{1})[:headerSize+1])},
+				{"oversized ID3", coverID3Container(container, chunk("ID3 ", append(bytes.Clone(blob), make([]byte, maxTagBytes)...)))},
+				{"too many chunks", coverID3Container(container, bytes.Repeat(chunk("JUNK", nil), maxTagBlocks), id3)},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					p := writeTemp(t, "t."+container, tc.data)
+					if _, err := ReadEmbeddedCover(p, container); err != ErrNoCover {
+						t.Fatalf("want ErrNoCover, got %v", err)
+					}
+				})
+			}
+		})
 	}
 }
 

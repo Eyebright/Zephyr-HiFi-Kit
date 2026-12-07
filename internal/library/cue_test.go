@@ -189,7 +189,7 @@ func TestCueTextRefreshesRowWithoutAMtimeMove(t *testing.T) {
 	prev := map[string]Track{"image.wav": source, "image.wav#01": stale}
 	remaining := map[string]Track{"image.wav": source, "image.wav#01": stale}
 	seen := map[string]fs.FileInfo{source.Path: image}
-	out, stats, err := expandCueJobs(context.Background(), root, "mnt-1", []cueJob{job}, changed, remaining, prev, seen, 1_700_000_000)
+	out, stats, err := expandCueJobs(context.Background(), root, "mnt-1", []cueJob{job}, changed, remaining, prev, seen, 1_700_000_000, false)
 	if err != nil {
 		t.Fatal(err)
 	}

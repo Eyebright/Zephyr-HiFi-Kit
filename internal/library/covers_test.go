@@ -2,12 +2,15 @@ package library
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"image"
 	"image/color"
 	"image/jpeg"
 	"image/png"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -100,6 +103,151 @@ func seedStoredCover(t *testing.T, s *Service, data []byte, createdAt int64) str
 		t.Fatal(err)
 	}
 	return hash
+}
+
+func TestScanBackfillsEmbeddedCoverAfterSiblingMiss(t *testing.T) {
+	for _, withSidecar := range []bool{false, true} {
+		name := "embedded-only"
+		if withSidecar {
+			name = "embedded-before-sidecar"
+		}
+		t.Run(name, func(t *testing.T) {
+			s, st := newService(t, &fakeRunner{}, t.TempDir())
+			root := t.TempDir()
+			buildWAV(t, filepath.Join(root, "a.wav"))
+			art := maintenancePNG(t, 75)
+			buildFLACCover(t, filepath.Join(root, "b.flac"), art)
+			m := addMountedLocalSource(t, s, root)
+			if _, err := s.ScanChanges(context.Background(), m.ID, true); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := st.DB.Exec(`UPDATE tracks SET cover_hash='' WHERE mount_id=?`, m.ID); err != nil {
+				t.Fatal(err)
+			}
+			if withSidecar {
+				if err := os.WriteFile(filepath.Join(root, "folder.png"), maintenancePNG(t, 90), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			res, err := s.ScanChanges(context.Background(), m.ID, false)
+			if err != nil || res.Unchanged != 2 || res.CoversFilled != 2 {
+				t.Fatalf("backfill = %+v, %v", res, err)
+			}
+			tracks, err := s.ListTracks(m.ID)
+			if err != nil || len(tracks) != 2 {
+				t.Fatalf("tracks = %+v, %v", tracks, err)
+			}
+			for _, tr := range tracks {
+				if tr.CoverHash == "" {
+					t.Fatalf("missing cover: %+v", tr)
+				}
+				if tr.RelPath == "b.flac" || !withSidecar {
+					_, got, err := s.GetCover(tr.CoverHash)
+					if err != nil || !bytes.Equal(got, art) {
+						t.Fatalf("embedded art lost for %s: %v", tr.RelPath, err)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestScanBackfillsCueCoversWithoutChangingTrackIdentity(t *testing.T) {
+	s, _ := newService(t, &fakeRunner{}, t.TempDir())
+	root := t.TempDir()
+	writeCueWAV(t, filepath.Join(root, "image.wav"), 2*44100)
+	cue := "TITLE \"Cue Album\"\nPERFORMER \"Album Artist\"\nFILE \"image.wav\" WAVE\n  TRACK 01 AUDIO\n    TITLE \"One\"\n    INDEX 01 00:00:00\n  TRACK 02 AUDIO\n    TITLE \"Two\"\n    INDEX 01 00:01:00\n"
+	if err := os.WriteFile(filepath.Join(root, "album.cue"), []byte(cue), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m := addMountedLocalSource(t, s, root)
+	if _, err := s.ScanChanges(context.Background(), m.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	before, err := s.ListTracks(m.ID)
+	if err != nil || len(before) != 2 {
+		t.Fatalf("initial tracks = %+v, %v", before, err)
+	}
+	identities := map[string]Track{}
+	for _, tr := range before {
+		if tr.CoverHash != "" {
+			t.Fatalf("unexpected initial cover: %+v", tr)
+		}
+		identities[tr.ID] = tr
+	}
+	art := maintenancePNG(t, 75)
+	coverPath := filepath.Join(root, "folder.png")
+	if err := os.WriteFile(coverPath, art, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err := s.ScanChanges(context.Background(), m.ID, false)
+	if err != nil || res.CoversFilled != 2 || res.Added != 0 || res.Updated != 0 || res.Removed != 0 {
+		t.Fatalf("cue backfill = %+v, %v", res, err)
+	}
+	tracks, err := s.ListTracks(m.ID)
+	if err != nil || len(tracks) != 2 {
+		t.Fatalf("tracks = %+v, %v", tracks, err)
+	}
+	for _, tr := range tracks {
+		old, ok := identities[tr.ID]
+		if !ok || tr.AddedAt != old.AddedAt || tr.CueStart != old.CueStart || tr.CueEnd != old.CueEnd {
+			t.Fatalf("identity changed: %+v", tr)
+		}
+		_, got, err := s.GetCover(tr.CoverHash)
+		if err != nil || !bytes.Equal(got, art) {
+			t.Fatalf("cue cover mismatch: %v", err)
+		}
+	}
+	res, err = s.ScanChanges(context.Background(), m.ID, false)
+	if err != nil || res.CoversFilled != 0 {
+		t.Fatalf("repeat backfill = %+v, %v", res, err)
+	}
+	art = maintenancePNG(t, 90)
+	if err := os.WriteFile(coverPath, art, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ScanChanges(context.Background(), m.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	tracks, err = s.ListTracks(m.ID)
+	if err != nil || len(tracks) != 2 {
+		t.Fatalf("rescanned tracks = %+v, %v", tracks, err)
+	}
+	for _, tr := range tracks {
+		_, got, err := s.GetCover(tr.CoverHash)
+		if err != nil || !bytes.Equal(got, art) {
+			t.Fatalf("full scan kept old cue cover: %v", err)
+		}
+	}
+}
+
+func TestScanCoverBackfillCountsBatchesOnce(t *testing.T) {
+	s, _ := newService(t, &fakeRunner{}, t.TempDir())
+	root := t.TempDir()
+	const count = 401
+	for i := 0; i < count; i++ {
+		buildWAV(t, filepath.Join(root, fmt.Sprintf("%03d.wav", i)))
+	}
+	m := addMountedLocalSource(t, s, root)
+	if _, err := s.ScanChanges(context.Background(), m.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "folder.png"), maintenancePNG(t, 75), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err := s.ScanChanges(context.Background(), m.ID, false)
+	if err != nil || res.CoversFilled != count || res.Unchanged != count {
+		t.Fatalf("batch backfill = %+v, %v", res, err)
+	}
+	tracks, err := s.ListTracks(m.ID)
+	if err != nil || len(tracks) != count {
+		t.Fatalf("tracks count = %d, %v", len(tracks), err)
+	}
+	for _, tr := range tracks {
+		if tr.CoverHash == "" {
+			t.Fatalf("missing cover: %s", tr.RelPath)
+		}
+	}
 }
 
 func TestSidecarParent(t *testing.T) {
