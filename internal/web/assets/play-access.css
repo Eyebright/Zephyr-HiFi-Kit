@@ -41,8 +41,12 @@ body.play-tier .topbar .bell { display: none; }
 .play-auth-meta { color: var(--muted); font-size: 12px; }
 .play-auth-acts { display: flex; gap: 6px; }
 .play-auth-edit { flex-direction: row; align-items: center; gap: 6px; }
-.play-auth-form { display: flex; align-items: flex-end; gap: 10px; margin: 14px 0 4px; }
-.play-auth-form .field { flex: 1; min-width: 0; }
+.play-auth-form { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 10px; margin: 14px 0 4px; }
+/* A stacked .field carries a bottom margin for the next field; in a one-line row it
+   would hang the button below the input instead of level with it. The floor lets a
+   longer label in another locale take the button down with it rather than crush a
+   six-character code box. */
+.play-auth-form .field { flex: 1 1 12ch; min-width: 12ch; margin-bottom: 0; }
 @media (max-width: 640px) {
   .play-auth-row { grid-template-columns: minmax(0, 1fr) auto; }
   .play-auth-meta { grid-column: 1 / -1; }

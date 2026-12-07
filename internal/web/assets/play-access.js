@@ -197,7 +197,7 @@ async function pairRecheck() {
 function playAuthPending() {
   const list = PAIR.view && PAIR.view.pending || [];
   if (!list.length) return settingsNote("当前没有等待批准的配对请求。", "info");
-  return settingsHTML`<h4 class="play-auth-title">${esc(settingsT("等待批准"))}</h4><div class="play-auth-list">${list.map(p => settingsHTML`<div class="play-auth-row"><div class="play-auth-main"><strong>${esc(p.label || settingsT("未命名设备"))}</strong><span class="mono">${esc(p.ip || "—")}</span></div><div class="play-auth-meta">${esc(playAuthExpiry(p))}</div>${settingsButton("play-pair-deny", "拒绝配对", { admin: true, id: p.id, task: "pair:" + p.id, icon: "x" })}</div>`).join("")}</div>`;
+  return settingsHTML`<h4 class="play-auth-title">${esc(settingsT("等待批准"))}</h4><div class="play-auth-list">${list.map(p => settingsHTML`<div class="play-auth-row"><div class="play-auth-main"><strong>${esc(p.label || settingsT("未命名设备"))}</strong><span class="mono">${esc(p.ip || "—")}</span></div><div class="play-auth-meta">${esc(playAuthExpiry(p))}</div><div class="play-auth-acts">${settingsButton("play-pair-deny", "拒绝配对", { className: "ghost xs", admin: true, id: p.id, task: "pair:" + p.id, icon: "x" })}</div></div>`).join("")}</div>`;
 }
 function playAuthExpiry(p) {
   const left = Number(p.expires_at) - Math.floor(Date.now() / 1000);

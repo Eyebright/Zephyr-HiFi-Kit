@@ -504,3 +504,19 @@ test("the settings page states that localhost unlocks without a password", () =>
   h.run("settingsPaintSession()");
   assert.match(h.html("#settings-admin"), /在服务端本机通过 localhost 打开控制台会自动解锁管理员/);
 });
+
+test("the pairing form and the request rows keep one button column", () => {
+  const h = harness();
+  h.session(localHost);
+  h.run('S.view="devices"');
+  h.el("#remote-auth-host");
+  h.run('PAIR.view={available:true,ttlDays:180,grants:[{id:"g1",label:"Tablet",ip:"192.168.0.31",created_at:1700000000,last_used_at:1700000600}],pending:[{id:"p1",label:"Phone",ip:"192.168.0.44",created_at:1700000000,expires_at:Math.floor(Date.now()/1000)+540}]};PAIR.addOpen=true;paintPlayAuth()');
+  const card = h.html("#remote-auth-host");
+  assert.match(card, /id="play-pair-code"/, "the open add panel carries the pairing form");
+  assert.match(card, /class="play-auth-acts"><button[^>]*data-act="play-pair-deny"/, "a pending row parks its button in the list's action column");
+  assert.match(card, /class="play-auth-acts"><button[^>]*data-act="play-grant-rename"/, "the grants row uses the same column");
+  const css = fs.readFileSync(path.join(assets, "play-access.css"), "utf8");
+  assert.match(css, /\.play-auth-form \{[^}]*align-items: flex-end/, "the button rides the input's bottom edge");
+  assert.match(css, /\.play-auth-form \{[^}]*flex-wrap: wrap/, "a longer label in another locale takes the button onto its own line instead of crushing the code box");
+  assert.match(css, /\.play-auth-form \.field \{[^}]*margin-bottom: 0/, "the stacked field margin must not drop the button below the input");
+});
