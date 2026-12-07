@@ -38,7 +38,8 @@ checksums() {
 }
 server_files() {
   cp "$ROOT/packaging/server/install.sh" "$ROOT/packaging/server/uninstall.sh" \
-    "$ROOT/packaging/server/server.env" "$ROOT/packaging/server/hifihub-server.service" "$1/"
+    "$ROOT/packaging/server/server.env" "$ROOT/packaging/server/hifihub-server.service" \
+    "$ROOT/packaging/server/90-hifihub-server-power.rules" "$1/"
   chmod +x "$1/install.sh" "$1/uninstall.sh"
 }
 

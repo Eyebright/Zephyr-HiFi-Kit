@@ -62,6 +62,11 @@ type Client struct {
 	devices   func() []zat.ALSADevice
 	newPlayer func() player.Player
 	usb       usbplayer.Provider
+	// powerActions lists the HOST_ACTION verbs this machine accepts and powerRun
+	// performs one. Both stay nil where there is no power path, which is how the
+	// agent says "no buttons" without inventing a flag for it.
+	powerActions func() []string
+	powerRun     func(action string) error
 	// Address, transport and pin callback form one generation, guarded by mu.
 	tlsPolicy          string
 	tlsPin             string
@@ -98,6 +103,14 @@ func (c *Client) WithUSBProvider(p usbplayer.Provider) *Client {
 	if devs := p.Devices(); c.PreferredDevice() == "" && len(devs) > 0 {
 		c.SetDevice(devs[0].ID)
 	}
+	return c
+}
+
+// WithPower wires this machine's power verbs: actions is read at HELLO so a
+// policy change lands on the next reconnect, run performs one verb.
+func (c *Client) WithPower(actions func() []string, run func(action string) error) *Client {
+	c.powerActions = actions
+	c.powerRun = run
 	return c
 }
 
@@ -140,6 +153,9 @@ func (c *Client) capabilities() zat.Caps {
 			}
 			caps.DoP = caps.DoP || d.DoP
 		}
+	}
+	if c.powerActions != nil {
+		caps.Power = c.powerActions()
 	}
 	return caps
 }

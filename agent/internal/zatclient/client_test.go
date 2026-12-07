@@ -502,6 +502,111 @@ func TestSetDeviceFromSource(t *testing.T) {
 	}
 }
 
+// caps.power is the whole reason a server shows a power control, so the agent
+// advertises exactly what it was wired with, runs only that, and stops the stream
+// before handing the machine to systemd. A verb it never offered is refused with a
+// non-fatal ERROR, leaving the session and the connection standing.
+func TestHostActionFromSource(t *testing.T) {
+	fp := &testPlayer{}
+	src := newFakeSource(t)
+	defer src.close()
+	var mu sync.Mutex
+	var ran []string
+	powerErr := error(nil)
+	var cli *Client
+	run := func(action string) error {
+		mu.Lock()
+		defer mu.Unlock()
+		ran = append(ran, action)
+		if cli.Playing() {
+			powerErr = errors.New("power action ran while playback was still live")
+		}
+		return nil
+	}
+	cli = newTestClient(src.addr(), fp).WithPower(
+		func() []string { return []string{zat.PowerReboot} }, run)
+	c := cli
+	done := runClient(c)
+	src.accept()
+	helloFrame := src.read()
+	if helloFrame.Type != zat.TypeHello {
+		t.Fatalf("expected HELLO, got %s", helloFrame.Type)
+	}
+	var hello zat.Hello
+	if err := json.Unmarshal(helloFrame.Payload, &hello); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(hello.Caps.Power, []string{zat.PowerReboot}) {
+		t.Fatalf("caps.power = %v", hello.Caps.Power)
+	}
+	src.send(zat.TypeHelloAck, zat.HelloAck{PrebufferMS: 200})
+
+	src.send(zat.TypeHostAction, zat.HostAction{Action: zat.PowerSuspend})
+	deadline := time.Now().Add(3 * time.Second)
+	_ = src.conn.SetReadDeadline(deadline)
+	var refused *zat.Error
+	for time.Now().Before(deadline) && refused == nil {
+		fr, err := zat.ReadFrame(src.conn)
+		if err != nil {
+			break
+		}
+		if fr.Type == zat.TypeHostAction {
+			t.Fatal("the agent echoed the host action back")
+		}
+		if fr.Type == zat.TypeError {
+			var ze zat.Error
+			_ = json.Unmarshal(fr.Payload, &ze)
+			refused = &ze
+		}
+	}
+	if refused == nil || refused.Code != zat.ErrPowerUnsupported || refused.Fatal {
+		t.Fatalf("unadvertised action = %+v", refused)
+	}
+	_ = src.conn.SetReadDeadline(time.Time{})
+	if !c.Snapshot().Connected {
+		t.Fatal("a refused host action dropped the connection")
+	}
+	mu.Lock()
+	if len(ran) != 0 {
+		t.Fatalf("unadvertised action ran: %v", ran)
+	}
+	mu.Unlock()
+
+	src.send(zat.TypeSetup, zat.Setup{SessionID: "s-1", TrackID: "trk-1", Format: zat.S16LE, Rate: 44100, Channels: 2, ALSADevice: "default"})
+	src.read() // SETUP_ACK
+	src.send(zat.TypePlay, zat.Play{SessionID: "s-1"})
+	src.sendAudio(0, rampPCM(1000, 2, 2))
+	waitPlaying(t, c, true)
+	src.send(zat.TypeHostAction, zat.HostAction{Action: zat.PowerReboot})
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		done2 := len(ran) > 0
+		mu.Unlock()
+		if done2 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !reflect.DeepEqual(ran, []string{zat.PowerReboot}) {
+		t.Fatalf("advertised action never ran: %v", ran)
+	}
+	if powerErr != nil {
+		t.Fatal(powerErr)
+	}
+	if c.Playing() {
+		t.Fatal("still playing after the host action")
+	}
+	src.close()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("client did not finish")
+	}
+}
+
 func TestSetupDeviceLockOverridesLocalPreference(t *testing.T) {
 	fp := &testPlayer{}
 	src := newFakeSource(t)

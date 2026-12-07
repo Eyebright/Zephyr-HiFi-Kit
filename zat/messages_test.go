@@ -114,7 +114,43 @@ func TestTypeStrings(t *testing.T) {
 	if TypeAudio.String() != "AUDIO" || TypeHello.String() != "HELLO" {
 		t.Fatal("type string mismatch")
 	}
+	if TypeHostAction.String() != "HOST_ACTION" {
+		t.Fatalf("host action string = %q", TypeHostAction.String())
+	}
 	if Type(0xFF).String() != "UNKNOWN(0xff)" {
 		t.Fatalf("unknown type string = %q", Type(0xFF).String())
+	}
+}
+
+// Power is the one capability a sink may not have, so its absence has to stay
+// invisible: an agent built before HOST_ACTION decodes the same Caps it always
+// did, and the console reads a missing field as "no power buttons".
+func TestHostActionJSONContract(t *testing.T) {
+	f, err := ControlFrame(TypeHostAction, 9, HostAction{Action: PowerSuspend})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got HostAction
+	if err := UnmarshalPayload(f.Payload, &got); err != nil || got.Action != PowerSuspend {
+		t.Fatalf("host action roundtrip = %+v err %v", got, err)
+	}
+	off, err := MarshalPayload(Caps{Codecs: []string{"pcm"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(off, []byte("power")) {
+		t.Fatalf("caps without power leaked the field: %s", off)
+	}
+	on, err := MarshalPayload(Caps{Codecs: []string{"pcm"}, Power: []string{PowerReboot, PowerShutdown}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(on, &m); err != nil {
+		t.Fatal(err)
+	}
+	list, ok := m["power"].([]any)
+	if !ok || len(list) != 2 || list[0] != PowerReboot {
+		t.Fatalf("power wire shape changed: %s", on)
 	}
 }

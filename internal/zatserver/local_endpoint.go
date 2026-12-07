@@ -1,6 +1,7 @@
 package zatserver
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"hifihub/server/internal/hostinfo"
+	"hifihub/server/internal/hostpower"
 	"hifihub/server/internal/localaudio"
 	"hifihub/server/internal/metrics"
 	"hifihub/server/internal/node"
@@ -18,6 +20,14 @@ import (
 // localDevices is the enumeration seam: the same list the terminal center
 // shows for the server's own machine. Tests replace it.
 var localDevices = localaudio.Devices
+
+// hostPower and hostPowerCapabilities are the power seams for the in-process
+// endpoint: asking a machine to reboot is not something a test suite can let
+// through, and the advertised verbs depend on the host's logind policy.
+var (
+	hostPower             = hostpower.Do
+	hostPowerCapabilities = hostpower.Capabilities
+)
 
 type localOutput struct {
 	e       *endpoint
@@ -50,6 +60,9 @@ func (s *Server) registerLocalAudio(factory localaudio.Factory) {
 			Formats:     []zat.Format{zat.S16LE},
 			Rates:       serverPCMRates,
 			MaxChannels: 2,
+			// The host's power verbs come from logind itself, so a machine whose
+			// policy denies reboot shows no reboot button.
+			Power: hostPowerCapabilities(),
 		},
 		alsaDevice: node.LocalDeviceHW,
 		prefDevice: node.LocalDeviceHW,
@@ -223,6 +236,15 @@ func (l *localOutput) writeFrame(f zat.Frame) error {
 		return nil
 	case zat.TypeTrackMeta:
 		return nil
+	case zat.TypeHostAction:
+		var host zat.HostAction
+		if err := json.Unmarshal(f.Payload, &host); err != nil {
+			return err
+		}
+		// The stream is already stopped by the time this arrives: audio outlives
+		// neither a reboot nor a suspend, and a half-written ALSA buffer is exactly
+		// what would come back as noise.
+		return hostPower(context.Background(), host.Action)
 	default:
 		return fmt.Errorf("本地音频不支持帧类型 %s", f.Type)
 	}

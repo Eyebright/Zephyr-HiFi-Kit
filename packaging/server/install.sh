@@ -68,6 +68,31 @@ else
   log "      需要本机输出：apt-get install -y alsa-utils"
 fi
 
+# --- 主机电源控制授权 ---
+# 服务端进程不跑 root：重启/关机/挂起交给 systemctl，也就是交给 logind，
+# 能不能执行由这条 polkit 规则决定。规则只针对 $SVC_USER 与三个动词，
+# 卸载脚本会删除它；单独删文件 + systemctl try-restart polkit 即可回滚。
+POLKIT_DIR="/etc/polkit-1/rules.d"
+POLKIT_RULE="$POLKIT_DIR/90-hifihub-server-power.rules"
+if [ ! -d "$POLKIT_DIR" ]; then
+  log "提示：本机没有 polkit rules.d，主机电源按钮会报权限不足；终端电源不受影响。"
+elif [ ! -f "$SCRIPT_DIR/90-hifihub-server-power.rules" ]; then
+  log "提示：安装包里缺少 90-hifihub-server-power.rules，未改动 $POLKIT_DIR。"
+elif [ -f "$POLKIT_RULE" ]; then
+  log "保留已有电源授权规则 $POLKIT_RULE（未覆盖）"
+else
+  install -m 0644 -o root -g root "$SCRIPT_DIR/90-hifihub-server-power.rules" "$POLKIT_RULE"
+  log "安装主机电源授权规则 -> $POLKIT_RULE"
+fi
+
+# polkitd 自己监听 rules.d，无需重启；这里只是把结果读回来给你看。
+if command -v runuser >/dev/null 2>&1; then
+  for verb in reboot poweroff suspend; do
+    verdict=$(runuser -u "$SVC_USER" -- systemctl "can-$verb" 2>/dev/null) || verdict="无法探测"
+    log "  $SVC_USER can-$verb = $verdict（只有 yes 才在控制台出现该按钮）"
+  done
+fi
+
 # --- conffile (preserve any existing edits) ---
 mkdir -p "$CONF_DIR"
 if [ ! -f "$CONF_DIR/server.env" ]; then

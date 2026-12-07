@@ -29,6 +29,11 @@ type Caps struct {
 	// encrypted, so the two together separate "plaintext by choice" from an agent
 	// that predates the transport. Absent means the latter.
 	TLS bool `json:"tls,omitempty"`
+	// Power lists the HOST_ACTION actions this machine will accept, by name. An
+	// endpoint that can do nothing about its own power state, or an agent that
+	// predates the message, leaves it empty rather than claiming a verb it will
+	// refuse — the console shows a power control only for what is listed here.
+	Power []string `json:"power,omitempty"`
 }
 
 // Hello is sent sink→source to authenticate and declare capabilities.
@@ -119,6 +124,23 @@ type Volume struct {
 // suggestion. Like the local console's device picker it applies at next SETUP.
 type SetDevice struct {
 	Device string `json:"device"`
+}
+
+// Power actions accepted in HostAction. They are the machine's own power state,
+// never a stream control, and a sink refuses anything it did not list in
+// Caps.Power.
+const (
+	PowerReboot   = "reboot"
+	PowerShutdown = "shutdown"
+	PowerSuspend  = "suspend"
+)
+
+// HostAction asks the machine at the other end of the session to reboot, power
+// off or suspend itself. It carries no session id because it is about the host,
+// not about a stream: the sink stops any live session first, then acts. An
+// unknown or unadvertised action is refused with ERROR/power_unsupported.
+type HostAction struct {
+	Action string `json:"action"`
 }
 
 // Status is the periodic sink→source report.
@@ -214,6 +236,7 @@ const (
 	ErrSessionTimeout    = "session_timeout"
 	ErrMountFailed       = "mount_failed"
 	ErrTLSRequired       = "tls_required"
+	ErrPowerUnsupported  = "power_unsupported"
 	ErrInternal          = "internal"
 )
 

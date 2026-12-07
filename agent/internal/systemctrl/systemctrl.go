@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"hifihub/agent/internal/model"
+	"hifihub/zat"
 )
 
 // Runner executes a system command and returns combined output.
@@ -153,25 +154,7 @@ func (c *Controller) DaemonReload() error {
 }
 
 // Reboot reboots the terminal (gated by allowPower).
-func (c *Controller) Reboot() error {
-	if !c.allowPower {
-		return fmt.Errorf("power actions are disabled on this terminal")
-	}
-	out, err := c.run.Run(context.Background(), "systemctl", "reboot")
-	if err != nil {
-		return fmt.Errorf("reboot: %w (%s)", err, strings.TrimSpace(out))
-	}
-	return nil
-}
+func (c *Controller) Reboot() error { return c.Power(zat.PowerReboot) }
 
 // Shutdown powers off the terminal (gated by allowPower).
-func (c *Controller) Shutdown() error {
-	if !c.allowPower {
-		return fmt.Errorf("power actions are disabled on this terminal")
-	}
-	out, err := c.run.Run(context.Background(), "systemctl", "poweroff")
-	if err != nil {
-		return fmt.Errorf("poweroff: %w (%s)", err, strings.TrimSpace(out))
-	}
-	return nil
-}
+func (c *Controller) Shutdown() error { return c.Power(zat.PowerShutdown) }

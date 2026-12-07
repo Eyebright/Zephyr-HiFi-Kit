@@ -112,6 +112,11 @@ func newCore(cfg config.Config, machineID string) (*Core, error) {
 			}
 			return out
 		})
+	// The terminal's power verbs travel as a capability, probed when the source
+	// asks rather than at startup, so an operator toggling allow_power or a policy
+	// change lands on the next HELLO. A machine that will do nothing reports
+	// nothing, and the server shows no buttons for it.
+	c.zat = c.zat.WithPower(c.PowerActions, c.Power)
 	// Transport policy and the pinned key come from the environment or from the
 	// endpoint state, whichever Load resolved. The callback persists a
 	// trust-on-first-use pin so the next boot verifies the same key instead of
@@ -571,13 +576,14 @@ func (c *Core) Configure(appID string, cfg map[string]string) error {
 	return c.ex.Configure(appID, cfg)
 }
 
-// Power reboots or shuts down the terminal.
-func (c *Core) Power(action string) error {
-	if action == "reboot" {
-		return c.ctl.Reboot()
-	}
-	return c.ctl.Shutdown()
-}
+// Power reboots, shuts down or suspends the terminal. The verbs are the ones the
+// protocol names; anything else, and anything the operator disabled with
+// allow_power, is refused by the system controller.
+func (c *Core) Power(action string) error { return c.ctl.Power(action) }
+
+// PowerActions lists what this machine will actually do, for the HELLO caps the
+// server reads to decide whether to offer a power control at all.
+func (c *Core) PowerActions() []string { return c.ctl.PowerActions() }
 
 // --- background loops ---
 

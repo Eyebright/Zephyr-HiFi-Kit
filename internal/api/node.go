@@ -250,6 +250,8 @@ func (a *API) nodeSubresource(w http.ResponseWriter, r *http.Request) {
 		a.requireSettingsAdmin(a.nodeNetDiag)(w, r)
 	case "devices":
 		a.requirePlayScope(a.nodeDevices)(w, r)
+	case "power":
+		a.requireSettingsAdmin(a.nodePowerActions)(w, r)
 	case "commands":
 		a.listCommands(w, r)
 	case "play":

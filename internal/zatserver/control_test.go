@@ -28,6 +28,7 @@ type ctrlEvent struct {
 	play     zat.Play
 	seek     zat.Seek
 	volume   zat.Volume
+	hostAct  string
 	audioPTS uint64
 	audioLen int
 }
@@ -184,6 +185,12 @@ func runCtrlEndpointOpts(t *testing.T, addr, nodeID, secret string, opts ctrlOpt
 			var v zat.Volume
 			_ = json.Unmarshal(fr.Payload, &v)
 			events <- ctrlEvent{typ: zat.TypeVolume, volume: v}
+		case zat.TypeHostAction:
+			// The fake endpoint keeps running: a real machine would be rebooting,
+			// and the test needs to see the frame rather than a dropped connection.
+			var ha zat.HostAction
+			_ = json.Unmarshal(fr.Payload, &ha)
+			events <- ctrlEvent{typ: zat.TypeHostAction, hostAct: ha.Action}
 		case zat.TypeAudio:
 			ap, err := zat.DecodeAudio(fr.Payload)
 			if err != nil {

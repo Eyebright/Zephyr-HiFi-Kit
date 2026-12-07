@@ -257,6 +257,7 @@ func (a *API) routes() {
 	a.public("POST /api/v1/nodes/{id}/snapshot", a.snapshot)
 	a.adminScope("POST /api/v1/nodes/{id}/commands", a.createCommand)
 	a.adminScope("POST /api/v1/nodes/{id}/upgrade", a.nodeUpgrade)
+	a.adminScope("POST /api/v1/nodes/{id}/power", a.nodePower)
 	a.adminScope("POST /api/v1/nodes/{id}/devices/{hw}/activate", a.nodeDeviceActivate)
 	a.adminScope("PATCH /api/v1/nodes/{id}/devices/{hw}", a.nodeDeviceRename)
 	a.playScope("GET /api/v1/nodes/{id}/devices/{hw}/dsp", a.nodeDeviceDSP)
@@ -579,6 +580,10 @@ func serviceErrorCode(err error, fallback string) string {
 		return "rollout_ring_busy"
 	case errors.Is(err, zatserver.ErrNotConnected):
 		return "zat_not_connected"
+	case errors.Is(err, zatserver.ErrPowerUnknown):
+		return "power_action_invalid"
+	case errors.Is(err, zatserver.ErrPowerUnsupported):
+		return "power_unsupported"
 	case errors.Is(err, zatserver.ErrAudioBackendUnavailable):
 		return "audio_backend_unavailable"
 	case errors.Is(err, zatserver.ErrInvalidDeviceKey):

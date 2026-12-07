@@ -201,6 +201,7 @@ TCP 保证有序可靠，简化垂直切片）。v0.2 再拆分控制/音频通�
 | 0x10 | AUDIO | source→sink | 二进制 | PCM 帧（见 5.3） |
 | 0x11 | TRACK_META | source→sink | JSON | 正在播放元数据（标题/艺术家/专辑/时长/封面 URL） |
 | 0x12 | SET_DEVICE | source→sink | JSON | 兼容用首选 ALSA 输出（仅未锁定的 SETUP 生效） |
+| 0x13 | HOST_ACTION | source→sink | JSON | 主机自身电源动作，仅 `caps.power` 声明过的动词 |
 
 ### 5.3 音频帧 payload（二进制，大端）
 
@@ -283,10 +284,12 @@ ZAT 帧本身不加密，加密发生在它下面一层：源端按 §5.1 的嗅
   "caps": { "codecs": ["pcm"], "formats": ["S16_LE","S24_LE","S32_LE"],
             "rates": [44100,48000,88200,96000,176400,192000],
             "max_channels": 2, "alsa_devices": ["hw:0,0","hw:1,0"],
-            "tls": true } }
+            "tls": true, "power": ["reboot","shutdown","suspend"] } }
 // caps.tls 是能力位（这个构建会讲 ZAT-over-TLS），不是「本次已加密」的声明；缺失
 // 才代表终端早于该传输。源端把能力位与本连接的实际传输一起写入节点的
 // zat_tls_mode（tls/plain/unsupported），见 §5.4。
+// caps.power 列出这台机器愿意执行的 HOST_ACTION 动作；省略或空数组表示「没有电源
+// 控制」，源端据此决定是否显示按钮，因此旧终端不需要重新配对。
 
 // HELLO_ACK (source→sink)
 { "session_id": "s-123", "server_version": "0.4.0",
@@ -319,6 +322,9 @@ ZAT 帧本身不加密，加密发生在它下面一层：源端按 §5.1 的嗅
 
 // SET_DEVICE (source→sink；兼容用终端偏好，仅 lock_device=false 时生效)
 { "device": "hw:1,0" }
+
+// HOST_ACTION (source→sink；action ∈ {reboot, shutdown, suspend}，且必须出现在本连接 HELLO 的 caps.power 里)
+{ "action": "reboot" }
 
 // TRACK_META (source→sink)
 { "track_id":"t-1","title":"…","artist":"…","album":"…",
@@ -371,6 +377,14 @@ IDLE ──HELLO──> AUTHENTICATED ──SETUP──> READY ──PLAY──>
 - 全局播放器只接受已激活、终端在线且设备当前存在的目标。显式目标在首次 SETUP、seek 重开和 DSD 回退重开时均携带 `lock_device=true`；终端本地偏好不能覆盖它。
 - 队列、播放模式、音量和睡眠定时按 `device_key` 隔离；自动续播沿用当前设备。节点级 `Playing` 是所有设备播放态的聚合安全信号，用于删除、维护和升级门控。
 - STOP 只校验设备标识格式并停止匹配的当前流，不要求设备仍在线或仍存在，以便 DAC 拔除或停用后仍能清理会话。
+
+### 7.2 主机电源控制
+
+- 电源动作不属于任何会话：`HOST_ACTION` 只带 `action`，不带 `session_id`。sink 先停掉当前流（等价于 STOP + TEARDOWN），再执行动作，否则挂起/关机把 PCM 卡在管道里，恢复后是一串噪声而不是静音。
+- 服务端主机的动作由服务端进程自己执行（`internal/hostpower`），终端主机的动作由 agent 执行并受 `allow_power` 门控；两者都把动词交给 `systemctl`，也就是交给 logind，进程本身不需要 root，权限来自一条只授予 `Reboot`/`PowerOff`/`Suspend` 的 polkit 规则。
+- 未声明的动词由 sink 回 `ERROR{code:"power_unsupported"}`（非 fatal，会话继续）；三个动词之外的字符串在服务端就被白名单挡下（HTTP 400 `power_action_invalid`），不会变成任何一端的命令参数。成功执行则连接随机器断电/挂起消失，服务端按断连处理，节点行留在原地等下一次心跳。
+- 控制台入口是管理员接口：`GET /api/v1/nodes/{id}/power` 读实时能力（离线或未升级的终端返回空列表），`POST /api/v1/nodes/{id}/power` 带 `{"action":"reboot|shutdown|suspend"}` 执行。两条都走 adminScope 安全上下文；动作与结果另记一行审计（`node_power`），因为通用审计只记方法与路径、不记请求体，而重启与关机的后果并不相同。
+- 旧终端不报 `caps.power`，控制台因此不显示电源按钮——不需要重新配对，也不会有人对着没升级的终端点关机。
 
 ---
 
@@ -454,6 +468,7 @@ IDLE ──HELLO──> AUTHENTICATED ──SETUP──> READY ──PLAY──>
 | `overrun` | 否 | 终端缓冲溢出，已丢弃旧帧 |
 | `session_timeout` | 是 | 保活超时 |
 | `mount_failed` | 是 | SMB/CIFS 挂载失败（服务端，会话前） |
+| `power_unsupported` | 否 | HOST_ACTION 的动词未在本端 `caps.power` 中声明 |
 | `internal` | 是 | 未分类错误 |
 
 ---

@@ -1,0 +1,31 @@
+// Zephyr HiFi Kit — let the unprivileged server service ask logind for the three
+// power verbs the console exposes. Without it, polkit treats a system service as a
+// session-less caller and answers "challenge", i.e. "go type a password into a
+// graphical prompt that will never appear", so reboot/shutdown/suspend fail with no
+// usable reason. The server process itself still runs as $SVC_USER with
+// NoNewPrivileges and ProtectSystem=strict: this grants three D-Bus method calls,
+// not root.
+//
+// polkit reads rules.d in lexical order and stops at the first rule that answers,
+// so 90- keeps it ahead of nothing important and behind the distro's own 10-/50-
+// rules. Action ids are matched exactly; no other uid and no other action is
+// affected. Rollback = delete this file and reload polkit:
+//   rm /etc/polkit-1/rules.d/90-hifihub-server-power.rules
+//   systemctl try-restart polkit
+polkit.addRule(function (action, subject) {
+  var verbs = [
+    'org.freedesktop.login1.reboot',
+    'org.freedesktop.login1.power-off',
+    'org.freedesktop.login1.suspend',
+    // logind checks the "-multiple-sessions" id instead when someone else is
+    // logged in; without these the same button works at the console and fails
+    // the moment a desktop session is open.
+    'org.freedesktop.login1.reboot-multiple-sessions',
+    'org.freedesktop.login1.power-off-multiple-sessions',
+    'org.freedesktop.login1.suspend-multiple-sessions',
+  ];
+  if (subject.user === 'hifihub-server' && verbs.indexOf(action.id) !== -1) {
+    return polkit.Result.YES;
+  }
+  return polkit.Result.NOT_HANDLED;
+});

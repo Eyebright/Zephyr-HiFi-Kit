@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -492,6 +493,10 @@ func (s *session) readLoop(ctx context.Context, prebufferMS int) error {
 			var d zat.SetDevice
 			_ = json.Unmarshal(fr.Payload, &d)
 			s.c.SetDevice(d.Device)
+		case zat.TypeHostAction:
+			var a zat.HostAction
+			_ = json.Unmarshal(fr.Payload, &a)
+			s.hostAction(a)
 		case zat.TypeTrackMeta:
 			var m zat.TrackMeta
 			if json.Unmarshal(fr.Payload, &m) == nil {
@@ -612,6 +617,28 @@ func (s *session) handleAudio(ctx context.Context, fr zat.Frame) {
 	case s.pcmCh <- audioChunk{pcm: ap.PCM, pts: ap.PTS, samples: samples}:
 		s.addQueued(int64(len(ap.PCM)))
 	case <-ctx.Done():
+	}
+}
+
+// hostAction serves HOST_ACTION. A verb this agent never advertised is refused
+// on the wire, non-fatally, so the session survives a wrong click. Anything the
+// machine does accept stops the stream first: PCM still in flight when logind
+// takes the box down comes back as noise, and on suspend the ALSA handle is
+// simply gone.
+func (s *session) hostAction(a zat.HostAction) {
+	s.mu.Lock()
+	sid := s.sessionID
+	s.mu.Unlock()
+	if s.c.powerRun == nil || s.c.powerActions == nil || !slices.Contains(s.c.powerActions(), a.Action) {
+		_ = s.write(zat.TypeError, zat.Error{
+			SessionID: sid, Code: zat.ErrPowerUnsupported, Fatal: false,
+			Detail: "power action " + a.Action + " is not advertised here",
+		})
+		return
+	}
+	s.stopPlayback()
+	if err := s.c.powerRun(a.Action); err != nil {
+		_ = s.write(zat.TypeError, zat.Error{SessionID: sid, Code: zat.ErrInternal, Fatal: false, Detail: err.Error()})
 	}
 }
 

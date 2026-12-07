@@ -126,6 +126,7 @@ func TestServiceErrorsUseIdentityAndPreserveDiagnostics(t *testing.T) {
 		{commands.ErrPlaying, "upgrade_playing"}, {commands.ErrPlayingInstall, "install_playing"},
 		{update.ErrBusy, "update_busy"}, {rollouts.ErrRingBusy, "rollout_ring_busy"},
 		{zatserver.ErrNotConnected, "zat_not_connected"}, {zatserver.ErrAudioBackendUnavailable, "audio_backend_unavailable"}, {zatserver.ErrInvalidDeviceKey, "invalid_playback_device"},
+		{zatserver.ErrPowerUnknown, "power_action_invalid"}, {zatserver.ErrPowerUnsupported, "power_unsupported"},
 		{zatserver.ErrUnknownDevice, "unknown_audio_device"}, {zatserver.ErrDeviceNotActivated, "device_not_activated"},
 		{localaudio.ErrUnknownDevice, "local_device_unavailable"},
 		{zatserver.ErrNoSession, "no_playback_session"}, {zatserver.ErrQueueEmpty, "queue_empty"},

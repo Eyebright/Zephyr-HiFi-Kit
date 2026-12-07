@@ -41,6 +41,9 @@ const (
 	TypeAudio     Type = 0x10
 	TypeTrackMeta Type = 0x11
 	TypeSetDevice Type = 0x12
+	// TypeHostAction asks the machine at the other end to change its own power
+	// state. It is optional: a sink that does not advertise caps.power never sees it.
+	TypeHostAction Type = 0x13
 )
 
 // String renders a type for logs/audit (never includes secrets).
@@ -80,6 +83,8 @@ func (t Type) String() string {
 		return "TRACK_META"
 	case TypeSetDevice:
 		return "SET_DEVICE"
+	case TypeHostAction:
+		return "HOST_ACTION"
 	default:
 		return fmt.Sprintf("UNKNOWN(0x%02x)", byte(t))
 	}
