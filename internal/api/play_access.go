@@ -473,7 +473,7 @@ func sameOriginRequest(w http.ResponseWriter, r *http.Request, mutation bool) bo
 }
 
 func (a *API) requestScope(r *http.Request) int {
-	if a.admin != nil && a.admin.validSession(r) {
+	if a.administrator(r) {
 		return scopeAdmin
 	}
 	if a.play != nil && a.play.match(pairOrPlayCookie(r)) {
@@ -486,10 +486,10 @@ func (a *API) requestScope(r *http.Request) int {
 		return scopePlay
 	}
 	// Pairing is opt-in. With the gate off, a request that already cleared the play
-	// tier's origin checks may act on playback from any private address, which is
-	// the home-LAN behaviour expected out of the box. With it on, only an approved
+	// tier's origin checks may act on playback from any local address, which is the
+	// home-LAN behaviour expected out of the box. With it on, only an approved
 	// pairing or play cookie reaches this tier from another machine.
-	if !a.cfg.PlayPairing && settingsPrivateRequest(r) {
+	if !a.cfg.PlayPairing && settingsLANRequest(r) {
 		return scopePlay
 	}
 	return scopeNone

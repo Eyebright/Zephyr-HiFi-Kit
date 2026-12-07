@@ -496,13 +496,14 @@ test("the card reads grants only while the device list is on screen", async () =
   assert.equal(h.calls.filter(c => c.route === "/api/v1/play/grants").length, 2, "a manual refresh steps outside that clock");
 });
 
-test("the settings page states that localhost unlocks without a password", () => {
+test("the settings page states that the local network unlocks without a password", () => {
   const h = harness();
   h.session(localHost);
   h.run('S.view="settings"');
   h.el("#settings-admin");
   h.run("settingsPaintSession()");
-  assert.match(h.html("#settings-admin"), /在服务端本机通过 localhost 打开控制台会自动解锁管理员/);
+  assert.match(h.html("#settings-admin"), /从服务端本机或同一内网打开控制台会自动解锁管理员/);
+  assert.match(h.html("#settings-admin"), /HIFIHUB_LAN_ADMIN=0/, "the note names the switch that puts the password back");
 });
 
 test("the pairing form and the request rows keep one button column", () => {

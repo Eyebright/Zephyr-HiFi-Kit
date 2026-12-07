@@ -100,12 +100,17 @@ type settingsAdmin struct {
 	// allowPrivateHTTP mirrors HIFIHUB_ADMIN_ALLOW_HTTP: the management tier also
 	// answers cleartext requests whose source is a private network address.
 	allowPrivateHTTP bool
+	// lanAdmin mirrors HIFIHUB_LAN_ADMIN: a request that really came from the local
+	// network acts as the operator without a password. It is a privilege decision,
+	// not a transport one, so it is kept apart from allowPrivateHTTP and it reads
+	// the resolved source (settingsClientIP), never the peer alone.
+	lanAdmin bool
 }
 
 func newSettingsAdmin(cfg config.Config) *settingsAdmin {
 	s := &settingsAdmin{dataDir: cfg.DataDir, sessions: make(map[[32]byte]time.Time),
 		setupAttempts: make(map[string][]time.Time), now: time.Now,
-		allowPrivateHTTP: cfg.AdminAllowHTTP}
+		allowPrivateHTTP: cfg.AdminAllowHTTP, lanAdmin: cfg.LANAdmin}
 	if strings.TrimSpace(cfg.DataDir) == "" {
 		return s
 	}
@@ -204,10 +209,88 @@ func settingsPrivateRequest(r *http.Request) bool {
 	return ip.IsLoopback() || ip.IsPrivate()
 }
 
+// settingsClientIP resolves where a request really came from, which is what the
+// privilege tiers are judged on. The peer address is the answer unless the peer is
+// itself inside the local network: a machine behind you on the LAN is where a reverse
+// proxy terminates TLS and hands the connection over, so its account of the original
+// client (X-Forwarded-For) is worth reading. From any other socket the header is text
+// the client typed, so it is dropped and the peer stands.
+//
+// The asymmetry is deliberate and fails closed. A client outside cannot add a local
+// claim it did not have, and a proxy cannot be talked into one from the internet. A
+// proxy inside can only move a request out of the grant, by naming - or failing to name
+// readably - the client behind it. That is the double-NAT and guest-VLAN case, and the
+// reason to ask a proxy at all: an address nobody resolved is treated as a stranger,
+// because the alternative is trusting whatever the chain did not say.
+func settingsClientIP(r *http.Request) (net.IP, bool) {
+	remote, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return nil, false
+	}
+	peer := net.ParseIP(remote)
+	if peer == nil {
+		return nil, false
+	}
+	if !settingsLANIP(peer) {
+		return peer, true
+	}
+	client, forwarded, ok := settingsForwardedClient(r)
+	if forwarded && !ok {
+		return nil, false
+	}
+	if forwarded {
+		return client, true
+	}
+	return peer, true
+}
+
+// settingsForwardedClient reads the chain a proxy wrote. forwarded says a header exists
+// at all, ok says its first entry - the client the first proxy accepted - is an address.
+// A repeated header is not a chain but two accounts of one, and "unknown" is a proxy
+// admitting it did not know: either way the answer is unreadable, not absent.
+func settingsForwardedClient(r *http.Request) (ip net.IP, forwarded, ok bool) {
+	values, present := r.Header["X-Forwarded-For"]
+	if !present {
+		return nil, false, false
+	}
+	if len(values) != 1 {
+		return nil, true, false
+	}
+	left, _, _ := strings.Cut(values[0], ",")
+	left = strings.Trim(strings.TrimSpace(left), "[]")
+	if h, _, err := net.SplitHostPort(left); err == nil {
+		left = h
+	}
+	if left == "" || strings.EqualFold(left, "unknown") {
+		return nil, true, false
+	}
+	ip = net.ParseIP(left)
+	return ip, true, ip != nil
+}
+
+// settingsLANIP reports whether an address is the machine's own or belongs to a network
+// that cannot be reached from outside it. Link-local and carrier-grade-NAT ranges are
+// not on it: the first is what a host falls back to when it has no route, the second is
+// someone else's network that happens to look internal.
+func settingsLANIP(ip net.IP) bool {
+	return ip != nil && (ip.IsLoopback() || ip.IsPrivate())
+}
+
+// settingsLANRequest reports whether the source of a request is the local network:
+// the machine's own address or a range that cannot be reached from outside it. It
+// answers who is asking rather than how it arrived, so a request pushed through a
+// proxy on the server is judged by the client behind that proxy.
+func settingsLANRequest(r *http.Request) bool {
+	ip, ok := settingsClientIP(r)
+	return ok && settingsLANIP(ip)
+}
+
 // secureContext decides whether the management tier may act on this request.
-// Deliberately ignores Forwarded/X-Forwarded-*: a remote cleartext request must
+// Deliberately judges the socket, not a header: a remote cleartext request must
 // not become privileged by claiming that a proxy used TLS. Allowing cleartext
-// management is opt-in and stays limited to private source addresses.
+// management is opt-in and stays limited to private source addresses. Where a claim
+// about the client address is what matters, the LAN administrator grant, that is
+// decided by settingsClientIP under its own rules.
 func (s *settingsAdmin) secureContext(r *http.Request) bool {
 	if r.TLS != nil || settingsLocalRequest(r) {
 		return true
@@ -222,6 +305,38 @@ func (a *API) adminSecureContext(r *http.Request) bool {
 		admin = a.admin
 	}
 	return admin.secureContext(r)
+}
+
+// lanAdministrator reports whether this request stands on the operator's own network
+// and may therefore act as the administrator without a password. A local network is
+// the place the user's speakers, phone and laptop already live; making them type a
+// secret to change the volume they are listening to is friction with no adversary
+// behind it. Everything the password was protecting stays protected: the transport
+// gate, the same-origin and CSRF checks that ran before this, and the credential
+// itself, which is never revealed by the grant.
+//
+// The risk it accepts is that any device on the LAN now holds the management tier, so
+// a guest Wi-Fi client or a compromised smart plug is one address away from
+// administration. HIFIHUB_LAN_ADMIN=0 puts the password back on every device; scoping
+// the trusted network to a VLAN of one is the answer that keeps the convenience.
+func (s *settingsAdmin) lanAdministrator(r *http.Request) bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lanAdmin && s.configured && !s.unavailable && s.secureContext(r) && settingsLANRequest(r)
+}
+
+// administrator reports whether a request carries the management tier: either a live
+// session from the password login, or the local-network grant that stands in for one.
+// Callers that also need the cookie - the console page, the audit actor - read the
+// session directly; this is the yes/no every guard wants.
+func (a *API) administrator(r *http.Request) bool {
+	if a.admin.validSession(r) {
+		return true
+	}
+	return a.admin.lanAdministrator(r)
 }
 
 type localChannelKey struct{}
@@ -393,6 +508,9 @@ func (a *API) settingsSession(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	auth := a.admin.authenticated(w, r)
 	local := settingsLocalRequest(r)
+	// Read before the lock below: lanAdministrator takes it, and the session this
+	// handler issues is written after that lock is released.
+	lan := a.admin.lanAdministrator(r)
 	configured, canSetup := false, false
 	if a.admin != nil {
 		a.admin.mu.Lock()
@@ -404,10 +522,12 @@ func (a *API) settingsSession(w http.ResponseWriter, r *http.Request) {
 		}
 		available := !a.admin.unavailable
 		a.admin.mu.Unlock()
-		// Same-machine (loopback) access is trusted: once an admin exists, issue a
-		// session automatically so local use never prompts for the password.
-		// Remote clients still must authenticate explicitly.
-		if local && !auth && configured && available {
+		// Access from the machine itself, or from its local network while that grant
+		// is on, is trusted: once an admin exists a session is issued automatically, so
+		// neither asks for the password. The cookie makes the rest of the visit look
+		// like a login to every other guard. Clients beyond both are remote and must
+		// authenticate explicitly.
+		if (local || lan) && !auth && configured && available {
 			if err := a.admin.issueSession(w, r); err == nil {
 				auth = true
 			}
@@ -682,7 +802,9 @@ func (a *API) requireSettingsAdmin(next http.HandlerFunc) http.HandlerFunc {
 		if !a.settingsRequestAllowed(w, r, mutation) {
 			return
 		}
-		if !a.admin.authenticated(w, r) {
+		// The network grant is asked first: an admin whose access comes from it has no
+		// cookie to validate, and authenticated() would answer by clearing one.
+		if !a.admin.lanAdministrator(r) && !a.admin.authenticated(w, r) {
 			writeErrorCode(w, http.StatusUnauthorized, "settings_login_required", "需要管理员登录")
 			return
 		}

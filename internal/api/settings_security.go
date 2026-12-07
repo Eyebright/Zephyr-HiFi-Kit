@@ -71,9 +71,11 @@ func (a *API) settingsTLS(w http.ResponseWriter, r *http.Request) {
 		"redirect":      a.cfg.HTTPSEnabled && a.cfg.RedirectHTTPS,
 		// The two gates that decide what a cleartext LAN request may do: whether
 		// playback needs an approved pairing, and whether management answers off
-		// the host without TLS.
+		// the host without TLS. The third says whether that network doubles as the
+		// operator, password-free.
 		"play_pairing": a.cfg.PlayPairing,
 		"admin_http":   a.cfg.AdminAllowHTTP,
+		"lan_admin":    a.cfg.LANAdmin,
 	})
 }
 

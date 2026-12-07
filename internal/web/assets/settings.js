@@ -210,7 +210,7 @@ function settingsPaintSession() {
     return;
   }
   if (session.authenticated) {
-    el.innerHTML = settingsHTML`<div class="settings-card-head"><h3>${icon("unlock", 17)} 管理员已解锁</h3>${settingsBadge("会话已认证", "ok")}</div><p>离开共享电脑前请锁定。</p>${settingsNote("在服务端本机通过 localhost 打开控制台会自动解锁管理员，不会要求输入密码；其他设备需要管理员密码，或只在播放设备的设备列表授予遥控授权。", "info")}${settingsButton("settings-logout", SETTINGS.authBusy ? "正在锁定…" : "锁定管理员", { blocked: SETTINGS.authBusy, icon: "lock" })}`;
+    el.innerHTML = settingsHTML`<div class="settings-card-head"><h3>${icon("unlock", 17)} 管理员已解锁</h3>${settingsBadge("会话已认证", "ok")}</div><p>离开共享电脑前请锁定。</p>${settingsNote("从服务端本机或同一内网打开控制台会自动解锁管理员，不会要求输入密码；内网以外的访问仍需管理员密码。来源按实际连接地址判断，只有本机或内网代理转发的请求才采信 X-Forwarded-For；设 HIFIHUB_LAN_ADMIN=0 可让所有设备都要密码。", "info")}${settingsButton("settings-logout", SETTINGS.authBusy ? "正在锁定…" : "锁定管理员", { blocked: SETTINGS.authBusy, icon: "lock" })}`;
     return;
   }
   const setup = !session.configured, canSubmit = session.secure_context && (!setup || session.can_setup);

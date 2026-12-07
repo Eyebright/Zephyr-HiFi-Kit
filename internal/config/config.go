@@ -100,6 +100,16 @@ type Config struct {
 	// it is meant for a trusted home network and can be switched off to demand
 	// HTTPS or loopback again. Same-origin and CSRF checks are unaffected.
 	AdminAllowHTTP bool
+	// LANAdmin treats a request whose real source is the local network as the
+	// operator standing at the machine: the management tier opens without a
+	// password. On by default, because a home server is managed from a sofa, not
+	// from a terminal. Switch it off to require the password from every device
+	// again, including the ones behind the router. The source is the address the
+	// socket saw, or the address a proxy on this machine said it forwarded; a
+	// forwarded header from anywhere else never changes the answer, so a client on
+	// the internet cannot claim its way in. Transport, same-origin and CSRF checks
+	// still apply first.
+	LANAdmin bool
 	// PlayPairing requires an approved pairing cookie before another device may
 	// reach the playback tier. Off by default: a home LAN is expected to just
 	// work, and the gate can be turned on to reclaim per-device approval.
@@ -188,6 +198,7 @@ func Load() Config {
 	c.ProvidedKey = env("HIFIHUB_TLS_KEY", "")
 	c.RedirectHTTPS = envBool("HIFIHUB_HTTPS_REDIRECT", false)
 	c.AdminAllowHTTP = envBool("HIFIHUB_ADMIN_ALLOW_HTTP", true)
+	c.LANAdmin = envBool("HIFIHUB_LAN_ADMIN", true)
 	c.PlayPairing = envBool("HIFIHUB_PLAY_PAIRING", false)
 	c.ControlSocket = env("HIFIHUB_CONTROL_SOCKET", c.DataDir+"/admin.sock")
 	c.OfflineAfter = 3 * c.HeartbeatInterval

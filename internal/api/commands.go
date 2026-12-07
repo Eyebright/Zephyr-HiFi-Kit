@@ -36,7 +36,7 @@ func (a *API) createCommand(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) listCommands(w http.ResponseWriter, r *http.Request) {
-	if _, present := r.Header["X-Node-Secret"]; !present && a.admin.validSession(r) {
+	if _, present := r.Header["X-Node-Secret"]; !present && a.administrator(r) {
 		if !a.settingsRequestAllowed(w, r, false) {
 			return
 		}

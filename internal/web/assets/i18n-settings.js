@@ -604,7 +604,7 @@ const SETTINGS_I18N_ENTRIES = {
   "配对码须为 6 位数字。": ["配對碼須為 6 位數字。", "The pairing code must be 6 digits."],
   "当前连接不允许管理操作，请改用 HTTPS 地址打开控制台。": ["目前的連線不允許管理操作，請改用 HTTPS 網址開啟控制台。", "This connection does not allow management actions. Open the console over its HTTPS address instead."],
   "无法读取播放授权。": ["無法讀取播放授權。", "Unable to read playback access."],
-  "在服务端本机通过 localhost 打开控制台会自动解锁管理员，不会要求输入密码；其他设备需要管理员密码，或只在播放设备的设备列表授予遥控授权。": ["在伺服器本機透過 localhost 開啟控制台會自動解鎖管理員，不會要求輸入密碼；其他裝置需要管理員密碼，或只在播放裝置的裝置清單授予遙控授權。", "Opening the console from localhost on the server unlocks the administrator automatically, without a password prompt. Other devices need the administrator password, or can be given remote access on the device list."],
+  "从服务端本机或同一内网打开控制台会自动解锁管理员，不会要求输入密码；内网以外的访问仍需管理员密码。来源按实际连接地址判断，只有本机或内网代理转发的请求才采信 X-Forwarded-For；设 HIFIHUB_LAN_ADMIN=0 可让所有设备都要密码。": ["在伺服器本機或同一區域網路開啟控制台會自動解鎖管理員，不會要求輸入密碼；網路以外的存取仍需管理員密碼。來源依實際連線位址判斷，只有本機或區域網路代理轉送的請求才採信 X-Forwarded-For；設定 HIFIHUB_LAN_ADMIN=0 可讓所有裝置都要密碼。", "Opening the console from the server itself or from the same local network unlocks the administrator without a password prompt. Anywhere else still needs it. The source is the address the connection arrived from, and X-Forwarded-For is believed only from a proxy on this machine or inside that network; set HIFIHUB_LAN_ADMIN=0 to ask every device for the password."],
   "保存扫描设置": ["儲存掃描設定", "Save scan settings"],
   "自动扫描": ["自動掃描", "Auto-scan"],
   "间隔（分钟）": ["間隔（分鐘）", "Interval (minutes)"],

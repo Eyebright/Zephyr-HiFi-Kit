@@ -250,9 +250,10 @@ ssh -N -L 18080:127.0.0.1:8080 user@server-host
 - `HIFIHUB_HTTPS`（默认 `true`）打开独立 TLS 监听；`HIFIHUB_HTTPS_ADDR` 默认沿用 `HIFIHUB_LISTEN` 的绑定地址、端口换成 `8443`，所以只绑 `127.0.0.1` 的实例不会突然对所有网卡开放管理入口。
 - 首次启动自动生成本机自签叶证书并复用，缓存在 `<DataDir>/tls/console.pem` 与 `console.key`（私钥 0600）；ECDSA P-256、有效期约 397 天、提前 30 天续签，SAN 含 `localhost`、`127.0.0.1`、`::1`、主机名与本机 LAN 地址。用 `HIFIHUB_TLS_CERT` / `HIFIHUB_TLS_KEY` 指向自己签发的证书对可消除浏览器告警，该证书对不可用时回落到本机自签叶。
 - `HIFIHUB_HTTPS_REDIRECT`（默认 `false`）只把浏览器文档请求（`GET`/`HEAD` 且 `Accept` 首项为 `text/html`/`application/xhtml+xml`）以 `308` 跳到 HTTPS；`Location` 的主名只取本机实际可达的地址。终端的 JSON 调用与 `/dl/` 包下载、以及 loopback 请求都不跳转，机器流量不受影响。默认关闭意味着 HTTP 地址直接可用，手机不必先信任自签证书；设为 `true` 才强制跳转。
-- `HIFIHUB_PLAY_PAIRING`（默认 `false`）控制局域网浏览器是否需要配对码。关闭时，来自私网地址的未登录请求直接进入播放层（播放、队列、音量），不进入设置、日志、组件库或终端管理；开启时须由服务端本机或已解锁的管理员批准 6 位配对码，`admin pair approve` 同样可用。
+- `HIFIHUB_PLAY_PAIRING`（默认 `false`）控制局域网浏览器是否需要配对码。关闭时，来自私网地址的未登录请求直接进入播放层（播放、队列、音量），不进入设置、日志、组件库或终端管理；开启时须由服务端本机或已解锁的管理员批准 6 位配对码，`admin pair approve` 同样可用。`HIFIHUB_LAN_ADMIN=true`（默认值）下内网来源本身就是管理员，配对门只对内网以外的设备生效。
 - `HIFIHUB_ADMIN_ALLOW_HTTP`（默认 `true`）控制管理操作是否接受明文 HTTP。开启时私网来源也能登录与执行管理动作，代价是密码与会话 Cookie 在同一网络内以明文传输；关闭后管理只接受 HTTPS 或服务端本机连接。公网、非私网来源与转发头伪造在任何取值下都不被信任。
-- 三个开关都是启动环境变量，界面上的“设置 → 播放授权 → 服务端访问方式”只读显示其当前状态，页面不能在网络上翻转它们。
+- `HIFIHUB_LAN_ADMIN`（默认 `true`）控制内网来源是否免密即为管理员。开启时，来自服务端本机或私网地址的请求直接拥有管理分层，不必再输密码：判断依据是连接真实的来源地址，只有该地址本身位于本机或内网时，反向代理写的 `X-Forwarded-For` 才会被采用——它可能把一条连接判成外部来源，绝不会替外部连接伪造出内网。公网来源、跨站请求、非同源与 CSRF 检查、非 JSON 提交一律照旧；要区分 TLS 与否仍由上面的 `HIFIHUB_ADMIN_ALLOW_HTTP` 决定。把它设为 `false` 就恢复成所有设备都要密码（服务端本机浏览器仍由会话接口自动登录，那是原有的行为）。代价要清楚：同一内网的任何设备都等于管理员，访客 Wi-Fi 或被入侵的 IoT 设备也在内，因此更稳的做法是把要管理的设备放进单独网段，再用这个开关控制是否免密。
+- 四个开关都是启动环境变量，界面上的“设置 → 播放授权 → 服务端访问方式”只读显示其当前状态，页面不能在网络上翻转它们。
 - HTTPS 服务起来之前不会安装跳转，避免把浏览器送向一个拒绝连接的端口；TLS 监听启动失败只影响加密入口，明文与 ZAT 服务照常运行。
 
 管理员安全上下文只接受请求自身的 TLS 状态或严格的 localhost 连接（回环来源 IP 且 Host 为 `localhost`/回环 IP），以及同源校验，**故意不信任 `Forwarded` / `X-Forwarded-*`**。因此“在 Nginx/Caddy 终止 TLS，再加 `X-Forwarded-Proto: https`”仍然不被视为受支持的认证路径；容器端口转发也不保证服务端看到 loopback。不要通过伪造 Origin/Host 或关闭校验来迁就部署。
@@ -356,7 +357,7 @@ HIFIHUB_UPDATE_FLEET=false
 
 设置-音乐文件夹里每个音乐源自带一行扫描设置：「自动扫描」开关与间隔（1 至 43200 分钟），仅管理员可编辑，页面不再有全局开关。新建的源默认启用，间隔存 0 表示用默认的 30 分钟；关掉某个源只是把它移出定时扫描，手动「更新扫描」照常。保存后无需重启服务端：调度器立即结束等待并按该源的新间隔计时，若关掉的是正在被扫描的那个源，本轮中止且不动已有索引。`HIFIHUB_AUTO_SCAN` 仍是进程级总闸，关掉后任何源都不跑定时扫描，`HIFIHUB_AUTO_SCAN_INTERVAL` 是给未填自有间隔的源的默认间隔，两者只能在启动时经环境变量设置。升级到本版时，服务端启动会把旧的「跟随全局」值（`auto_scan=-1`）按当时生效的全局值一次性换算成每源的 0 或 1，越界的 `scan_interval_min` 归 0，该换算幂等，重复启动不再改动数据。
 
-管理入口相关的默认值一般无需改动：`HIFIHUB_HTTPS=true`、`HIFIHUB_HTTPS_ADDR=127.0.0.1:8443`（跟随上面的 `HIFIHUB_LISTEN` 主机）、`HIFIHUB_CONTROL_SOCKET=/var/lib/hifihub-server/admin.sock`，另有 `HIFIHUB_HTTPS_REDIRECT=false`、`HIFIHUB_PLAY_PAIRING=false`、`HIFIHUB_ADMIN_ALLOW_HTTP=true` 三个访问开关。要让另一台设备的浏览器访问控制台，把 `HIFIHUB_LISTEN` 改成本机 LAN 地址，另一台设备直接用 `http://<LAN 地址>:8080` 即可播放与管理；TLS 监听随之绑到同一地址，追求加密入口时在防火墙只放行可信网段的 `8443`。把 `HIFIHUB_HTTPS_REDIRECT`、`HIFIHUB_ADMIN_ALLOW_HTTP` 收紧成 `true`/`false` 可退回强制 HTTPS 的严格模式；`HIFIHUB_HTTPS=false` 会退回只有明文入口的旧行为。防火墙仍须只放行可信网段。
+管理入口相关的默认值一般无需改动：`HIFIHUB_HTTPS=true`、`HIFIHUB_HTTPS_ADDR=127.0.0.1:8443`（跟随上面的 `HIFIHUB_LISTEN` 主机）、`HIFIHUB_CONTROL_SOCKET=/var/lib/hifihub-server/admin.sock`，另有 `HIFIHUB_HTTPS_REDIRECT=false`、`HIFIHUB_PLAY_PAIRING=false`、`HIFIHUB_ADMIN_ALLOW_HTTP=true`、`HIFIHUB_LAN_ADMIN=true` 四个访问开关。要让另一台设备的浏览器访问控制台，把 `HIFIHUB_LISTEN` 改成本机 LAN 地址，另一台设备直接用 `http://<LAN 地址>:8080` 即可播放与管理——默认下这台设备处在同一内网，进控制台就是管理员，不再要求输入密码；TLS 监听随之绑到同一地址，追求加密入口时在防火墙只放行可信网段的 `8443`。把 `HIFIHUB_HTTPS_REDIRECT`、`HIFIHUB_ADMIN_ALLOW_HTTP`、`HIFIHUB_LAN_ADMIN` 收紧成 `true`/`false`/`false` 可退回强制 HTTPS、每台设备都要密码的严格模式；`HIFIHUB_HTTPS=false` 会退回只有明文入口的旧行为。防火墙仍须只放行可信网段。
 
 上述更新值是本指南的保守配置，不是通用代码默认值（见第 9 节）。需要 LAN 终端时选择适当 LAN 绑定并配置防火墙。
 
