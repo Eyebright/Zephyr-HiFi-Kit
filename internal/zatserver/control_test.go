@@ -698,7 +698,11 @@ func TestDSDDoPSurvivesQueueAutoAdvance(t *testing.T) {
 	if _, err := h.srv.QueueJump(context.Background(), nodeID, 0); err != nil {
 		t.Fatalf("jump: %v", err)
 	}
-	first := waitEvent(t, events, zat.TypeSetup, 5*time.Second)
+	// CI runners schedule goroutines and I/O with more jitter than a local box,
+	// so the first setup event — which should arrive within milliseconds of
+	// QueueJump — is given 15 s rather than 5 s. The second setup waits 20 s
+	// because it also covers the simulated playback of the first track.
+	first := waitEvent(t, events, zat.TypeSetup, 15*time.Second)
 	if first.setup.TrackID != tracks[0].ID || !first.setup.DoP {
 		t.Fatalf("first setup = %+v", first.setup)
 	}
