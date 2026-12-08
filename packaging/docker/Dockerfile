@@ -56,7 +56,7 @@ COPY --from=build /out/hifihub-server /usr/bin/hifihub-server
 # inventory travel with the binary, as upstream publishes them with every release.
 COPY packaging/cliairplay/LICENSE /usr/share/doc/cliairplay/LICENSE
 COPY packaging/cliairplay/THIRD_PARTY_NOTICES.md /usr/share/doc/cliairplay/THIRD_PARTY_NOTICES.md
-COPY README.md README.cn.md README.en.md INSTALL.md LICENSE /usr/share/doc/Zephyr-HiFi-Kit/
+COPY README.md README.cn.md README.en.md INSTALL.md LICENSE NOTICE THIRD_PARTY_NOTICES.md /usr/share/doc/Zephyr-HiFi-Kit/
 # Self-upgrade replaces the binary and restarts a systemd unit; containers have
 # neither, so image refresh is the upgrade path. Management dist must not
 # converge an audio fleet to a non-audio agent; enable fleet only deliberately.

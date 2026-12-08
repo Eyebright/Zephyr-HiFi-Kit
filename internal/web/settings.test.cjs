@@ -307,12 +307,23 @@ test("about includes product, existing links, copyleft license terms and qualifi
     assert.ok(h.html.includes(`href="${url}" target="_blank" rel="noopener noreferrer"`));
   }
   const license = fs.readFileSync(path.join(__dirname, "../../LICENSE"), "utf8");
-  assert.match(license, /^GNU AFFERO GENERAL PUBLIC LICENSE$/m);
-  assert.match(license, /^Version 3, 19 November 2007$/m);
-  assert.match(license, /^13\. Remote Network Interaction; Use with the GNU General Public License\.$/m);
-  assert.match(license, /^END OF TERMS AND CONDITIONS$/m);
-  assert.match(license, /gnu\.org\/licenses\/agpl-3\.0/);
-  assert.ok(license.includes("Copyright (c) 2026 Zephyr HiFi Kit contributors"));
+  // LICENSE carries the unmodified FSF text, whose headings keep the official indentation.
+  assert.match(license, /^\s*GNU AFFERO GENERAL PUBLIC LICENSE$/m);
+  assert.match(license, /^\s*Version 3, 19 November 2007$/m);
+  assert.match(license, /^\s*13\. Remote Network Interaction; Use with the GNU General Public License\.$/m);
+  assert.match(license, /^\s*END OF TERMS AND CONDITIONS$/m);
+  assert.match(license, /Copyright \(C\) 2007 Free Software Foundation/);
+  assert.doesNotMatch(license, /Zephyr HiFi Kit/, "LICENSE must stay the pure FSF text");
+  // Project copyright and the AGPL §7 required notice live in NOTICE.
+  const notice = fs.readFileSync(path.join(__dirname, "../../NOTICE"), "utf8");
+  assert.ok(notice.includes("Copyright (c) 2026 Zephyr HiFi Kit contributors"));
+  assert.match(notice, /GNU Affero General Public License/);
+  assert.match(notice, /services@zephyr\.hk/);
+  // Third-party material is inventoried separately and names the runtime components.
+  const thirdParty = fs.readFileSync(path.join(__dirname, "../../THIRD_PARTY_NOTICES.md"), "utf8");
+  assert.match(thirdParty, /third_party\/bitio/);
+  assert.match(thirdParty, /nqptp/);
+  assert.match(thirdParty, /Apache-2\.0/);
   assert.match(h.html, /Copyright \(c\) 2026 Zephyr HiFi Kit contributors/);
   assert.match(h.html, /GNU AGPL-3\.0 许可/);
   assert.match(h.html, /允许商业使用，通过网络提供服务时须同时提供对应源码/);

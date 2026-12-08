@@ -100,7 +100,7 @@ cp "$OUT/hifihub-agent_${VERSION}_${ARCH}.deb" "$TERMINAL/agent/"
 cp "$OUT/install.sh" "$TERMINAL/agent/install.sh"
 cp "$OUT/install.sh" "$TERMINAL/agent/agent-install.sh"
 ( cd "$TERMINAL/agent" && sha256sum hifihub-agent_"$VERSION"_"$ARCH".deb agent-install.sh > SHA256SUMS )
-cp "$ROOT/README.md" "$ROOT/README.cn.md" "$ROOT/README.zh-Hant.md" "$ROOT/README.en.md" "$ROOT/INSTALL.md" "$ROOT/LICENSE" "$TERMINAL/"
+cp "$ROOT/README.md" "$ROOT/README.cn.md" "$ROOT/README.zh-Hant.md" "$ROOT/README.en.md" "$ROOT/INSTALL.md" "$ROOT/LICENSE" "$ROOT/NOTICE" "$ROOT/THIRD_PARTY_NOTICES.md" "$TERMINAL/"
 ( cd "$TERMINAL" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS )
 ( cd "$ROOT/release" && tar -czf "$TARBALL" "$NAME" )
 echo "terminal: $TARBALL"

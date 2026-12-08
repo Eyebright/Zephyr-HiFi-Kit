@@ -91,6 +91,8 @@ build_target() {
   cp "$PLUGIN_SRC/README.md" "$PLUGIN_SRC/.mcp.json" "$stage/"
   cp -R "$PLUGIN_SRC/.qoder-plugin" "$PLUGIN_SRC/skills" "$stage/"
   [ -f "$ROOT/LICENSE" ] && cp "$ROOT/LICENSE" "$stage/"
+  [ -f "$ROOT/NOTICE" ] && cp "$ROOT/NOTICE" "$stage/"
+  [ -f "$ROOT/THIRD_PARTY_NOTICES.md" ] && cp "$ROOT/THIRD_PARTY_NOTICES.md" "$stage/"
 
   # The packaged manifest points at the exact file inside this archive, and the
   # README records which product release the bundle was cut from.

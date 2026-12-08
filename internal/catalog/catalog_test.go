@@ -3,6 +3,7 @@ package catalog
 import (
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"hifihub/server/internal/domain"
@@ -56,6 +57,27 @@ func TestSeedAptApps(t *testing.T) {
 	if up.App.Origin != "distro" {
 		t.Fatalf("apt seed origin = %q, want distro", up.App.Origin)
 	}
+	// SPDX strings follow the upstream COPYING files.
+	if mp, err := s.GetApp("mpd"); err != nil || mp.License != "GPL-2.0-or-later" {
+		t.Fatalf("mpd license = %q %v", mp.License, err)
+	}
+	if up.App.License != "GPL-2.0-or-later" {
+		t.Fatalf("upmpdcli license = %q", up.App.License)
+	}
+	// A catalog seeded before the correction converges once the v1 marker is
+	// absent: the v2 seed refreshes license on existing rows.
+	if _, err := s.db.Exec(`UPDATE apps SET license='GPL-2.0' WHERE app_id='mpd'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`DELETE FROM server_state WHERE key='seed_apt_apps_v2'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SeedAptApps(); err != nil {
+		t.Fatal(err)
+	}
+	if mp, _ := s.GetApp("mpd"); mp.License != "GPL-2.0-or-later" {
+		t.Fatalf("license refresh: %q", mp.License)
+	}
 }
 
 func TestAppOriginSeedAndReclassify(t *testing.T) {
@@ -108,7 +130,7 @@ func TestSeedComponentLibrary(t *testing.T) {
 	if err := s.SeedComponentLibrary(); err != nil {
 		t.Fatal(err)
 	}
-	ids := []string{"roonbridge", "networkaudiod", "shairport-sync", "gmediarender", "librespot", "squeezelite", "snapclient", "qbzd"}
+	ids := []string{"roonbridge", "networkaudiod", "shairport-sync", "nqptp", "gmediarender", "librespot", "squeezelite", "snapclient", "qbzd"}
 	for _, id := range ids {
 		a, err := s.GetApp(id)
 		if err != nil {
@@ -118,15 +140,43 @@ func TestSeedComponentLibrary(t *testing.T) {
 			t.Fatalf("%s: missing component metadata %+v", id, a)
 		}
 	}
-	for _, id := range []string{"squeezelite", "snapclient", "librespot"} {
+	for _, id := range []string{"squeezelite", "snapclient", "librespot", "nqptp"} {
 		if _, err := s.GetVersion(id, "apt", "all"); err != nil {
 			t.Fatalf("%s apt version: %v", id, err)
 		}
 	}
-	if a, _ := s.GetApp("gmediarender"); !a.SelfBuildRequired {
+	// AirPlay 2 needs nqptp in the catalog, not only in the BOM validator.
+	nq, err := s.GetApp("nqptp")
+	if err != nil {
+		t.Fatalf("nqptp: %v", err)
+	}
+	if nq.Category != domain.CategoryDependency || nq.License != "GPL-2.0" {
+		t.Fatalf("nqptp metadata: %+v", nq)
+	}
+	if v, err := s.ResolveVersion("nqptp", "apt", "arm64"); err != nil || v.AptPackage != "nqptp" {
+		t.Fatalf("nqptp apt resolve: %v %+v", err, v)
+	}
+	if sq, _ := s.GetApp("squeezelite"); sq.License != "GPL-3.0-or-later" {
+		t.Fatalf("squeezelite license = %q", sq.License)
+	}
+	gm, err := s.GetApp("gmediarender")
+	if err != nil {
+		t.Fatalf("gmediarender: %v", err)
+	}
+	if gm.License != "GPL-2.0" || !strings.Contains(gm.Notes, "源码提供义务") {
+		t.Fatalf("gmediarender metadata: %+v", gm)
+	}
+	if !gm.SelfBuildRequired {
 		t.Fatal("gmediarender should require self-supplied build")
 	}
-	// Re-seed refreshes metadata but preserves admin reclassification.
+	// Re-seed (v2 marker cleared) refreshes metadata but preserves origin.
+	if _, err := s.db.Exec(`UPDATE apps SET license='GPL-3.0' WHERE app_id='squeezelite'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`DELETE FROM server_state WHERE key='seed_component_lib_v2'`); err != nil {
+		t.Fatal(err)
+	}
+	// Admin reclassification happens before the re-run.
 	if _, err := s.SetAppOrigin("qbzd", domain.OriginVendor); err != nil {
 		t.Fatal(err)
 	}
@@ -135,6 +185,9 @@ func TestSeedComponentLibrary(t *testing.T) {
 	}
 	if a, _ := s.GetApp("qbzd"); a.Origin != domain.OriginVendor {
 		t.Fatal("re-seed must preserve origin reclassification")
+	}
+	if sq, _ := s.GetApp("squeezelite"); sq.License != "GPL-3.0-or-later" {
+		t.Fatalf("re-seed must refresh license: %q", sq.License)
 	}
 }
 

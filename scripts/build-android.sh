@@ -92,7 +92,7 @@ if [ -e "$DOCS" ]; then
   }
 fi
 mkdir -p "$DOCS"
-cp "$ROOT/README.md" "$ROOT/README.cn.md" "$ROOT/README.zh-Hant.md" "$ROOT/README.en.md" "$ROOT/INSTALL.md" "$ROOT/LICENSE" "$DOCS/"
+cp "$ROOT/README.md" "$ROOT/README.cn.md" "$ROOT/README.zh-Hant.md" "$ROOT/README.en.md" "$ROOT/INSTALL.md" "$ROOT/LICENSE" "$ROOT/NOTICE" "$ROOT/THIRD_PARTY_NOTICES.md" "$DOCS/"
 
 echo "== assembling APK (Gradle) =="
 command -v gradle >/dev/null 2>&1 || { echo "gradle not found on PATH" >&2; exit 1; }

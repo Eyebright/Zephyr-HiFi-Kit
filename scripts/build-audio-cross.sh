@@ -101,7 +101,7 @@ build_target() {
   cp "$OUT/install.sh" "$terminal/agent/install.sh"
   cp "$OUT/install.sh" "$terminal/agent/agent-install.sh"
   ( cd "$terminal/agent" && sha256sum hifihub-agent_"$VERSION"_"$arch".deb agent-install.sh > SHA256SUMS )
-  cp "$ROOT/README.md" "$ROOT/README.cn.md" "$ROOT/README.zh-Hant.md" "$ROOT/README.en.md" "$ROOT/INSTALL.md" "$ROOT/LICENSE" "$terminal/"
+  cp "$ROOT/README.md" "$ROOT/README.cn.md" "$ROOT/README.zh-Hant.md" "$ROOT/README.en.md" "$ROOT/INSTALL.md" "$ROOT/LICENSE" "$ROOT/NOTICE" "$ROOT/THIRD_PARTY_NOTICES.md" "$terminal/"
   ( cd "$terminal" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS )
   ( cd "$ROOT/release" && tar -czf "$terminal.tar.gz" "$name" )
 

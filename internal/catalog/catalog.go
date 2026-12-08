@@ -378,9 +378,11 @@ func (s *Service) listInstallables(aptOnly bool) ([]Installable, error) {
 
 // SeedAptApps registers the open-source audio services once (idempotent via a
 // server_state marker): they install from distro APT, not from signed artifacts.
+// The v2 marker also refreshes the license field of rows that already exist, so
+// catalogs seeded before the SPDX strings were corrected converge on restart.
 func (s *Service) SeedAptApps() error {
 	var done string
-	err := s.db.QueryRow(`SELECT value FROM server_state WHERE key='seed_apt_apps_v1'`).Scan(&done)
+	err := s.db.QueryRow(`SELECT value FROM server_state WHERE key='seed_apt_apps_v2'`).Scan(&done)
 	if err == nil && done == "1" {
 		return nil
 	}
@@ -394,9 +396,9 @@ func (s *Service) SeedAptApps() error {
 		unit string
 	}{
 		{domain.App{AppID: "mpd", Name: "Music Player Daemon", Category: domain.CategoryRenderer, Origin: domain.OriginDistro,
-			Upstream: "https://www.musicpd.org", License: "GPL-2.0"}, "mpd", nil, "mpd.service"},
+			Upstream: "https://www.musicpd.org", License: "GPL-2.0-or-later"}, "mpd", nil, "mpd.service"},
 		{domain.App{AppID: "upmpdcli", Name: "UPnP Media Renderer (upmpdcli)", Category: domain.CategoryRenderer, Origin: domain.OriginDistro,
-			Upstream: "https://www.lesbonscomptes.com/upmpdcli/", License: "GPL-2.0"}, "upmpdcli", []string{"mpd"}, "upmpdcli.service"},
+			Upstream: "https://www.lesbonscomptes.com/upmpdcli/", License: "GPL-2.0-or-later"}, "upmpdcli", []string{"mpd"}, "upmpdcli.service"},
 		{domain.App{AppID: "shairport-sync", Name: "AirPlay 1 接收器 (shairport-sync)", Category: domain.CategoryRenderer, Origin: domain.OriginDistro,
 			Upstream: "https://github.com/mikebrady/shairport-sync", License: "MIT"}, "shairport-sync", nil, "shairport-sync.service"},
 	}
@@ -405,6 +407,9 @@ func (s *Service) SeedAptApps() error {
 			if _, err := s.CreateApp(sd.app); err != nil {
 				return err
 			}
+		} else if _, err := s.db.Exec(`UPDATE apps SET license=? WHERE app_id=?`,
+			sd.app.License, sd.app.AppID); err != nil {
+			return err
 		}
 		if _, err := s.GetVersion(sd.app.AppID, "apt", "all"); err != nil {
 			v := domain.AppVersion{
@@ -418,7 +423,7 @@ func (s *Service) SeedAptApps() error {
 			}
 		}
 	}
-	_, err = s.db.Exec(`INSERT INTO server_state(key,value) VALUES('seed_apt_apps_v1','1')
+	_, err = s.db.Exec(`INSERT INTO server_state(key,value) VALUES('seed_apt_apps_v2','1')
 		ON CONFLICT(key) DO UPDATE SET value='1'`)
 	return err
 }
@@ -455,11 +460,13 @@ func (s *Service) SeedCommercialApps() error {
 
 // SeedComponentLibrary registers the reference component list (protocol
 // endpoints and renderers) with role/architecture/install-strategy metadata.
-// Existing entries keep their origin and versions; only descriptive metadata
-// is refreshed so admin reclassifications survive re-seeding.
+// Existing entries keep their origin and versions; only descriptive metadata —
+// including the SPDX license string — is refreshed so admin reclassifications
+// survive re-seeding while corrected licenses reach older catalogs. The v2
+// marker triggers that one-off refresh on databases seeded under v1.
 func (s *Service) SeedComponentLibrary() error {
 	var done string
-	err := s.db.QueryRow(`SELECT value FROM server_state WHERE key='seed_component_lib_v1'`).Scan(&done)
+	err := s.db.QueryRow(`SELECT value FROM server_state WHERE key='seed_component_lib_v2'`).Scan(&done)
 	if err == nil && done == "1" {
 		return nil
 	}
@@ -486,18 +493,23 @@ func (s *Service) SeedComponentLibrary() error {
 			Role:  "AirPlay 1 / AirPlay 2 接收端（RAOP）",
 			Archs: "x86_64 / arm64 / armhf（Linux/BSD）",
 			Notes: "经典无损 16/44.1 ALAC，新协议栈可做 AirPlay 2；发行版 APT 安装"}, "shairport-sync", "shairport-sync.service"},
+		{domain.App{AppID: "nqptp", Name: "nqptp (AirPlay 2 PTP 时钟)", Category: domain.CategoryDependency, Origin: domain.OriginDistro,
+			Upstream: "https://github.com/mikebrady/nqptp", License: "GPL-2.0",
+			Role:  "AirPlay 2 时钟同步，shairport-sync 的伴生进程",
+			Archs: "x86_64 / arm64 / armhf（Linux）",
+			Notes: "AirPlay 2 必需，与 shairport-sync 同 BOM 校验（FR-3.8.2）；发行版 APT 安装"}, "nqptp", "nqptp.service"},
 		{domain.App{AppID: "gmediarender", Name: "gmrender-resurrect (gmediarender)", Category: domain.CategoryRenderer, Origin: domain.OriginSelf,
 			Upstream: "https://github.com/hzeller/gmrender-resurrect", License: "GPL-2.0", SelfBuildRequired: true,
 			Role:  "UPnP/DLNA 渲染端",
 			Archs: "x86_64 / arm64 / armhf",
-			Notes: "支持到 24/192 hi-res；bookworm 无现成包，需自备预编译 tar.bz2 或源码构建"}, "", ""},
+			Notes: "支持到 24/192 hi-res；bookworm 无现成包，需自备预编译 tar.bz2 或源码构建；二进制不由本项目分发，GPL-2.0 的源码提供义务由构建方或转交方承担"}, "", ""},
 		{domain.App{AppID: "librespot", Name: "librespot", Category: domain.CategoryRenderer, Origin: domain.OriginDistro,
 			Upstream: "https://github.com/librespot-org/librespot", License: "MIT",
 			Role:  "Spotify Connect 接收端",
 			Archs: "x86_64 / arm64 / armhf（Linux/BSD）",
 			Notes: "开源，跑在 SBC/NAS 上即可被 Spotify App 发现；包由 moode 源提供，纯 Debian 需自备构建"}, "librespot", ""},
 		{domain.App{AppID: "squeezelite", Name: "Squeezelite", Category: domain.CategoryRenderer, Origin: domain.OriginDistro,
-			Upstream: "https://github.com/ralph-irving/squeezelite", License: "GPL-3.0",
+			Upstream: "https://github.com/ralph-irving/squeezelite", License: "GPL-3.0-or-later",
 			Role:  "LMS/Squeezebox 软解端点",
 			Archs: "x86_64 / arm64 / armhf",
 			Notes: "LMS 生态的标准软解播放器；发行版 APT 安装"}, "squeezelite", "squeezelite.service"},
@@ -517,8 +529,8 @@ func (s *Service) SeedComponentLibrary() error {
 			if _, err := s.CreateApp(sd.app); err != nil {
 				return err
 			}
-		} else if _, err := s.db.Exec(`UPDATE apps SET role=?, archs=?, notes=? WHERE app_id=?`,
-			sd.app.Role, sd.app.Archs, sd.app.Notes, sd.app.AppID); err != nil {
+		} else if _, err := s.db.Exec(`UPDATE apps SET role=?, archs=?, notes=?, license=? WHERE app_id=?`,
+			sd.app.Role, sd.app.Archs, sd.app.Notes, sd.app.License, sd.app.AppID); err != nil {
 			return err
 		}
 		if sd.pkg == "" {
@@ -539,7 +551,7 @@ func (s *Service) SeedComponentLibrary() error {
 			}
 		}
 	}
-	_, err = s.db.Exec(`INSERT INTO server_state(key,value) VALUES('seed_component_lib_v1','1')
+	_, err = s.db.Exec(`INSERT INTO server_state(key,value) VALUES('seed_component_lib_v2','1')
 		ON CONFLICT(key) DO UPDATE SET value='1'`)
 	return err
 }
