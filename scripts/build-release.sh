@@ -42,6 +42,13 @@ server_files() {
     "$ROOT/packaging/server/90-hifihub-server-power.rules" "$1/"
   chmod +x "$1/install.sh" "$1/uninstall.sh"
 }
+# AirPlay output needs the upstream sidecar, so the Linux bundles carry it. fetch-cliairplay.sh
+# verifies every file against packaging/cliairplay/SHA256SUMS and fails the build on a mismatch or a
+# missing download: a release is never assembled around a binary nobody checked. The Windows bundle
+# gets none — that platform refuses AirPlay and says so in the console.
+sidecar_files() {
+  sh "$ROOT/scripts/fetch-cliairplay.sh" "$1/cliairplay"
+}
 
 if [ -x "$HOME/sdk/go/bin/go" ]; then
   export GOROOT="$HOME/sdk/go"
@@ -72,6 +79,7 @@ if [ "${AUDIO:-0}" = "1" ]; then
   mkdir -p "$OUT/server/dist"
   cp "$ROOT/bin/audio/$VERSION/hifihub-server" "$OUT/server/hifihub-server-linux-$NATIVE"
   server_files "$OUT/server"
+  sidecar_files "$OUT/server"
   cp -R "$RELEASE/Zephyr-HiFi-Kit-terminal-$VERSION-audio-$NATIVE/agent" "$OUT/agent"
   cp "$OUT/agent/hifihub-agent_${VERSION}_${NATIVE}.deb" "$OUT/agent/agent-install.sh" \
     "$OUT/agent/SHA256SUMS" "$OUT/server/dist/"
@@ -116,6 +124,7 @@ done
 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "$LDFLAGS" \
   -o "$WINDOWS/Zephyr-HiFi-Kit-server.exe" ./cmd/hifihub-server
 server_files "$OUT/server"
+sidecar_files "$OUT/server"
 cp "$ROOT/packaging/server/start.ps1" "$WINDOWS/start.ps1"
 
 # Stage intermediate binaries in the guarded version directory, not a shared

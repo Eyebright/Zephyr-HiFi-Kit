@@ -25,6 +25,13 @@ RUN CGO_ENABLED=1 GOOS=linux GOARCH=${TARGETARCH} \
 FROM debian:bookworm-slim
 LABEL org.opencontainers.image.source="https://github.com/Eyebright/Zephyr-HiFi-Kit" \
       org.opencontainers.image.title="Zephyr HiFi Kit"
+# The AirPlay sidecar is pinned to one upstream release and verified by hash, the same pair recorded
+# in packaging/cliairplay/{VERSION,SHA256SUMS}. The build fails closed on a mismatch or an unreachable
+# download: an image with an unverified player binary is not an image anyone should deploy.
+ARG TARGETARCH
+ARG CLIAIRPLAY_VERSION=0.5.24
+ARG CLIAIRPLAY_SHA256_X86_64=e853f12f76945fbee8ff060eeafab546933db74c921e9237454184b8a159b5be
+ARG CLIAIRPLAY_SHA256_AARCH64=691183af1e10514d237c15405e0ca533dad1733c3588978e9b348d93595e8ef5
 RUN apt-get update \
  && apt-get install -y --no-install-recommends gnupg libflac12 curl ca-certificates \
  && rm -rf /var/lib/apt/lists/* \
@@ -32,7 +39,23 @@ RUN apt-get update \
  && useradd --uid 1000 --gid 1000 --home-dir /data --shell /usr/sbin/nologin hifihub-server \
  && mkdir -p /data/dist /data/gnupg /mnt/zephyr \
  && chown -R hifihub-server:hifihub-server /data /mnt/zephyr
+RUN set -eu; \
+    case "${TARGETARCH:-$(dpkg --print-architecture)}" in \
+      amd64) target=x86_64; sum="$CLIAIRPLAY_SHA256_X86_64" ;; \
+      arm64) target=aarch64; sum="$CLIAIRPLAY_SHA256_AARCH64" ;; \
+      *) echo "no cliairplay release asset for architecture ${TARGETARCH:-unknown}" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL --retry 3 -o /tmp/cliairplay \
+      "https://github.com/music-assistant/airplay-cli/releases/download/v${CLIAIRPLAY_VERSION}/cliairplay-linux-${target}"; \
+    echo "${sum}  /tmp/cliairplay" | sha256sum --check; \
+    install -m 0755 /tmp/cliairplay /usr/bin/cliairplay; \
+    /usr/bin/cliairplay --check; \
+    rm -f /tmp/cliairplay
 COPY --from=build /out/hifihub-server /usr/bin/hifihub-server
+# cliairplay is GPL-3.0 and ships as a separate process; its license text and its own component
+# inventory travel with the binary, as upstream publishes them with every release.
+COPY packaging/cliairplay/LICENSE /usr/share/doc/cliairplay/LICENSE
+COPY packaging/cliairplay/THIRD_PARTY_NOTICES.md /usr/share/doc/cliairplay/THIRD_PARTY_NOTICES.md
 COPY README.md README.cn.md README.en.md INSTALL.md LICENSE /usr/share/doc/Zephyr-HiFi-Kit/
 # Self-upgrade replaces the binary and restarts a systemd unit; containers have
 # neither, so image refresh is the upgrade path. Management dist must not

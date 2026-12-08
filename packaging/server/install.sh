@@ -68,6 +68,41 @@ else
   log "      需要本机输出：apt-get install -y alsa-utils"
 fi
 
+# --- AirPlay 输出 sidecar（cliairplay）---
+# AirPlay 是 Linux 服务端独有的输出路径：服务端把 PCM 灌进 cliairplay 子进程，由它负责 AirPlay 2 与 RAOP。
+# 发布包自带固定版本的二进制（scripts/fetch-cliairplay.sh 已按上游 SHA256SUMS 校验过），这里再校验一次：
+# 校验不过就中止安装，因为那意味着装进去的已经不是我们发布的那个文件。文件本身缺失只提示不中止——
+# DLNA 与终端播放都不依赖它，控制台的 AirPlay 卡片会给出「未找到可用的 cliairplay」这条可解释的原因。
+# HIFIHUB_CLIAIRPLAY 可指向自备的可执行文件，与服务端同目录的二进制也会自动被找到。
+SIDECAR_DIR="$SCRIPT_DIR/cliairplay"
+SIDECAR=""
+case "$ARCH" in
+  x86_64|amd64)  SIDECAR="$SIDECAR_DIR/cliairplay-linux-x86_64" ;;
+  aarch64|arm64) SIDECAR="$SIDECAR_DIR/cliairplay-linux-aarch64" ;;
+esac
+SIDECAR_DST="/usr/bin/cliairplay"
+if [ -z "$SIDECAR" ] || [ ! -f "$SIDECAR" ]; then
+  log "提示：安装包未自带 cliairplay，AirPlay 输出不可用（DLNA 与终端播放不受影响）。"
+  log "      自备方式：安装到 $SIDECAR_DST，或在 $CONF_DIR/server.env 写 HIFIHUB_CLIAIRPLAY=/path/to/cliairplay。"
+elif ! command -v sha256sum >/dev/null 2>&1; then
+  die "缺少 sha256sum，无法校验安装包自带的 cliairplay。装好 coreutils 再运行，或先删除 $SIDECAR 以跳过 AirPlay 输出。"
+elif ! ( cd "$SIDECAR_DIR" && sha256sum --check --status SHA256SUMS ); then
+  die "cliairplay 校验失败：与 $SIDECAR_DIR/SHA256SUMS 不符，已中止安装（请重新解压发布包）。"
+else
+  log "安装 AirPlay sidecar -> $SIDECAR_DST"
+  install -m 0755 "$SIDECAR" "$SIDECAR_DST"
+  install -d -m 0755 /usr/share/doc/cliairplay
+  install -m 0644 "$SIDECAR_DIR/LICENSE" /usr/share/doc/cliairplay/LICENSE
+  install -m 0644 "$SIDECAR_DIR/THIRD_PARTY_NOTICES.md" /usr/share/doc/cliairplay/THIRD_PARTY_NOTICES.md
+  if sidecar_out="$("$SIDECAR_DST" --check 2>&1)"; then
+    sidecar_line=$(printf '%s\n' "$sidecar_out" | head -n1)
+    log "cliairplay 自检：${sidecar_line:-无输出}"
+  else
+    log "警告：$SIDECAR_DST --check 没能运行（glibc 或架构不匹配？）。"
+    log "      服务端会把 AirPlay 输出标为不可用并说明原因，其他播放路径不受影响。"
+  fi
+fi
+
 # --- 主机电源控制授权 ---
 # 服务端进程不跑 root：重启/关机/挂起交给 systemctl，也就是交给 logind，
 # 能不能执行由这条 polkit 规则决定。规则只针对 $SVC_USER 与三个动词，

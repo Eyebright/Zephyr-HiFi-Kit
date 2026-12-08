@@ -12,6 +12,10 @@ build-trackrow/
 *.tar.gz
 *.asc.bak
 
+# scripts/fetch-cliairplay.sh drops the pinned sidecar binaries beside the pin; the pin
+# (VERSION, SHA256SUMS, LICENSE, THIRD_PARTY_NOTICES.md) is what belongs in git.
+packaging/cliairplay/cliairplay-linux-*
+
 # license issuer (private: never commit source, docs, ledgers or key material)
 license-manager/
 

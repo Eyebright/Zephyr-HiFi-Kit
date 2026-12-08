@@ -42,6 +42,9 @@ type Hello struct {
 	SecretSHA256 string `json:"secret_sha256"`
 	AgentVersion string `json:"agent_version"`
 	Caps         Caps   `json:"caps"`
+	// UDPPort is the port the agent's clock sync UDP socket is bound to.
+	// Zero means the agent does not support clock sync (older version).
+	UDPPort int `json:"udp_port,omitempty"`
 }
 
 // HelloAck is sent source→sink with the session id and server capabilities.
@@ -155,6 +158,9 @@ type Status struct {
 	OutputRate   int    `json:"output_rate,omitempty"`
 	ClockPPM     int    `json:"clock_ppm"`
 	DacHolderPID int    `json:"dac_holder_pid"`
+	// ClockOffsetNS is the estimated offset between server and agent clocks.
+	// Positive means agent clock is ahead of server clock. Zero means no measurement yet.
+	ClockOffsetNS int64 `json:"clock_offset_ns,omitempty"`
 	// Optional hotplug refresh: present only when the endpoint's playback
 	// device list changed since HELLO, so older sources simply ignore it.
 	ALSADevices    []string     `json:"alsa_devices,omitempty"`
@@ -221,6 +227,16 @@ type Ping struct {
 }
 type Pong struct {
 	Nonce string `json:"nonce"`
+}
+
+// ClockSyncMessage carries the server's estimated clock offset to the agent.
+// The agent uses it to align its local clock with the server's for playback scheduling.
+type ClockSyncMessage struct {
+	// OffsetNS is the estimated offset: agent_clock = server_clock + offset.
+	// Positive means agent clock is ahead of server clock.
+	OffsetNS int64 `json:"offset_ns"`
+	// RTTNs is the round-trip time of the UDP ping/pong exchange.
+	RTTNs int64 `json:"rtt_ns"`
 }
 
 // Error codes (PROTOCOL.md §12).

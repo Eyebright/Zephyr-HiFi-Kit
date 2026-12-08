@@ -163,6 +163,8 @@ type Server struct {
 	// dlnaArtPort is the TCP port of the public cover endpoint. Zero means artwork is left out
 	// of the metadata rather than pointed at an address the device cannot resolve.
 	dlnaArtPort int
+	// clockSync manages UDP-based clock synchronization with agents.
+	clockSync *clockSync
 }
 
 // New builds a ZAT server. st is used to record playback sessions.
@@ -172,12 +174,27 @@ func New(addr string, nodes *node.Service, lib *library.Service, st *store.Store
 
 func newServer(addr string, nodes *node.Service, lib *library.Service, st *store.Store, sinkFactory localaudio.Factory, localAvailable bool) *Server {
 	s := &Server{addr: addr, nodes: nodes, lib: lib, db: st.DB, conns: map[string]*endpoint{}, detectSem: make(chan struct{}, 2),
-		sleepStop: map[string]int64{}, flights: map[string]*playCall{}, advancing: map[string]bool{}}
+		sleepStop: map[string]int64{}, flights: map[string]*playCall{}, advancing: map[string]bool{}, clockSync: newClockSync()}
+	s.clockSync.sendClockSync = s.sendClockSyncToAgent
 	s.loadSleepTimers()
 	if localAvailable {
 		s.registerLocalAudio(sinkFactory)
 	}
 	return s
+}
+
+// sendClockSyncToAgent sends a CLOCK_SYNC frame to the specified agent with the estimated offset.
+func (s *Server) sendClockSyncToAgent(nodeID string, offsetNs, rttNs int64) {
+	s.mu.Lock()
+	e, ok := s.conns[nodeID]
+	s.mu.Unlock()
+	if !ok || e == nil {
+		return
+	}
+	msg := zat.ClockSyncMessage{OffsetNS: offsetNs, RTTNs: rttNs}
+	if err := e.control(zat.TypeClockSync, msg); err != nil {
+		slog.Debug("clock sync send to agent", "node", nodeID, "err", err)
+	}
 }
 
 func (s *Server) WithLibraryMaintenance(fn func()) {
@@ -202,6 +219,41 @@ func (s *Server) Listen() error {
 	}
 	s.ln = ln
 	return nil
+}
+
+// ListenClockSync binds the UDP listener for clock synchronization.
+// The UDP address is derived from the bound TCP address by incrementing the
+// port by 1, so 0.0.0.0:7800 gives 0.0.0.0:7801. The bound listener is
+// preferred over the configured address because tests and single-host setups
+// bind port 0 and only learn the real port after Listen.
+func (s *Server) ListenClockSync() error {
+	host, port, err := net.SplitHostPort(s.clockSyncBase())
+	if err != nil {
+		return err
+	}
+	portNum, err := net.LookupPort("udp", port)
+	if err != nil {
+		return err
+	}
+	if portNum >= 65535 {
+		return fmt.Errorf("zat: no UDP port above %d for clock sync", portNum)
+	}
+	udpAddr := net.JoinHostPort(host, fmt.Sprintf("%d", portNum+1))
+	return s.clockSync.Listen(udpAddr)
+}
+
+// clockSyncBase is the TCP address the UDP sync port is derived from.
+func (s *Server) clockSyncBase() string {
+	if s.ln != nil {
+		return s.ln.Addr().String()
+	}
+	return s.addr
+}
+
+// ClockSyncAddr returns the bound UDP address for clock sync, or "" when the
+// server is running without it.
+func (s *Server) ClockSyncAddr() string {
+	return s.clockSync.Addr()
 }
 
 // Serve accepts connections until ctx is cancelled.
@@ -231,6 +283,21 @@ func (s *Server) Serve(ctx context.Context) error {
 		defer workers.Done()
 		s.watchLocalDevices(ctx)
 	}()
+	// Clock sync is best effort: playback over TCP does not depend on the UDP
+	// side, so a busy or blocked sync port is reported and skipped instead of
+	// taking the transport down with it. With no socket bound, clockSync.Serve
+	// returns on its own and no worker is started.
+	if err := s.ListenClockSync(); err != nil {
+		slog.Warn("zat clock sync unavailable: terminal clocks stay unsynchronised",
+			"base", s.clockSyncBase(), "err", err)
+	} else {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			s.clockSync.Serve(ctx)
+		}()
+		slog.Info("zat clock sync listening", "udp", s.clockSync.Addr())
+	}
 	for {
 		conn, err := s.ln.Accept()
 		if err != nil {
@@ -288,6 +355,7 @@ func (s *Server) Close() error {
 	// for a token to authorise, and a LAN port that serves audio with no log is not worth
 	// keeping open for the seconds between shutdown and exit.
 	_ = s.pullBroker().Close()
+	s.clockSync.Stop()
 	if s.ln != nil {
 		return s.ln.Close()
 	}
@@ -593,7 +661,20 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 	if old != nil && old.conn != nil {
 		_ = old.conn.Close()
 	}
-	defer s.unregister(e)
+	// Register with clock sync if the agent reported a UDP port. The address is
+	// kept so the teardown can match it: a reconnecting terminal is already
+	// registered under a new socket by then and must not be dropped.
+	var clockAddr *net.UDPAddr
+	if hello.UDPPort > 0 {
+		if tcpAddr, ok := conn.RemoteAddr().(*net.TCPAddr); ok {
+			clockAddr = &net.UDPAddr{IP: tcpAddr.IP, Port: hello.UDPPort, Zone: tcpAddr.Zone}
+			s.clockSync.Register(hello.NodeID, clockAddr)
+		}
+	}
+	defer func() {
+		s.clockSync.Unregister(hello.NodeID, clockAddr)
+		s.unregister(e)
+	}()
 	reported := make(map[string]string, len(hello.Caps.ALSADevices))
 	for _, d := range hello.Caps.ALSADeviceInfo {
 		reported[d.HW] = d.Name

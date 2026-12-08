@@ -44,6 +44,9 @@ const (
 	// TypeHostAction asks the machine at the other end to change its own power
 	// state. It is optional: a sink that does not advertise caps.power never sees it.
 	TypeHostAction Type = 0x13
+	// TypeClockSync carries the server's estimated clock offset to the agent.
+	// The agent uses it to align its local clock with the server's.
+	TypeClockSync Type = 0x14
 )
 
 // String renders a type for logs/audit (never includes secrets).
@@ -85,6 +88,8 @@ func (t Type) String() string {
 		return "SET_DEVICE"
 	case TypeHostAction:
 		return "HOST_ACTION"
+	case TypeClockSync:
+		return "CLOCK_SYNC"
 	default:
 		return fmt.Sprintf("UNKNOWN(0x%02x)", byte(t))
 	}

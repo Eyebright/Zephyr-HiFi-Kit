@@ -164,6 +164,10 @@ jobs:
             if (-not (Test-Path -LiteralPath (Join-Path $bundle $file) -PathType Leaf)) { throw "Missing package file: $file" }
           }
           if (Test-Path -LiteralPath (Join-Path $bundle 'hifihub-server.exe')) { throw 'Unexpected legacy public executable name' }
+          # AirPlay is a Linux-only output path: cliairplay publishes no Windows binary, and the server
+          # reports the platform reason instead of offering a switch. A sidecar in this bundle would be a
+          # file that can never run, so its absence is part of the contract.
+          if (Test-Path -LiteralPath (Join-Path $bundle 'cliairplay')) { throw 'Windows bundle must not ship the AirPlay sidecar' }
           foreach ($line in Get-Content -LiteralPath (Join-Path $bundle 'SHA256SUMS')) {
             if ($line -notmatch '^([a-fA-F0-9]{64}) [ *](.+)$') { throw "Invalid checksum line: $line" }
             $expected = $Matches[1]
@@ -278,6 +282,28 @@ jobs:
             VERSION="0.94"
           fi
           TEST=1 AUDIO=1 VERSION="$VERSION" sh scripts/build-release.sh
+
+      - name: Assert the audio bundle carries the AirPlay sidecar
+        run: |
+          # build-release.sh fetched the sidecar through scripts/fetch-cliairplay.sh, which fails the
+          # build on a missing download or a hash that differs from packaging/cliairplay/SHA256SUMS.
+          # This step asserts the result actually landed in the tarball: a bundle whose AirPlay
+          # directory is empty would install a server that lists speakers it can never drive.
+          case "$(uname -m)" in
+            x86_64|amd64) want=cliairplay-linux-x86_64 ;;
+            aarch64|arm64) want=cliairplay-linux-aarch64 ;;
+            *) echo "unexpected runner arch: $(uname -m)"; exit 1 ;;
+          esac
+          tarball=$(ls release/Zephyr-HiFi-Kit-server-*-audio-*.tar.gz | head -n1)
+          [ -n "$tarball" ] || { echo "no server audio bundle built"; exit 1; }
+          tar -tzf "$tarball" > /tmp/bundle-list.txt
+          grep -q "/server/cliairplay/$want\$" /tmp/bundle-list.txt \
+            || { echo "bundle $tarball is missing cliairplay/$want"; exit 1; }
+          for f in VERSION SHA256SUMS LICENSE THIRD_PARTY_NOTICES.md; do
+            grep -q "/server/cliairplay/$f\$" /tmp/bundle-list.txt \
+              || { echo "bundle $tarball is missing cliairplay/$f"; exit 1; }
+          done
+          echo "airplay sidecar present in $(basename "$tarball"): $want"
 
       - name: Upload audio bundle artifact (non-tag builds)
         if: github.ref_type != 'tag'

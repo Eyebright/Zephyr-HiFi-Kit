@@ -73,6 +73,8 @@ type Client struct {
 	onPin              func(string)
 	endpointGeneration uint64
 
+	clockSync *agentClockSync
+
 	mu         sync.Mutex
 	snap       Snapshot
 	prefDevice string
@@ -88,6 +90,7 @@ func New(addr, version string, creds func() (string, string), devices func() []z
 		addr: addr, version: version, creds: creds, devices: devices,
 		newPlayer: player.New,
 		snap:      Snapshot{State: string(zat.StateIdle), Volume: 100},
+		clockSync: newAgentClockSync(),
 	}
 }
 
@@ -286,6 +289,16 @@ func secretHash(secret string) string {
 
 // connectAndServe dials, authenticates and runs one connection to completion.
 func (c *Client) connectAndServe(ctx context.Context, nodeID, secret string) error {
+	// Start clock sync UDP listener before dialing so we can include the port in Hello.
+	if err := c.clockSync.Listen(); err != nil {
+		log.Printf("zat client: clock sync listen: %v", err)
+	}
+	defer c.clockSync.Stop()
+
+	clockCtx, clockCancel := context.WithCancel(ctx)
+	defer clockCancel()
+	go c.clockSync.Serve(clockCtx)
+
 	conn, secure, err := c.dial(ctx)
 	if err != nil {
 		return err
@@ -312,7 +325,8 @@ func (c *Client) connectAndServe(ctx context.Context, nodeID, secret string) err
 	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
 	hello := zat.Hello{
 		NodeID: nodeID, SecretSHA256: secretHash(secret), AgentVersion: c.version,
-		Caps: c.capabilities(),
+		Caps:    c.capabilities(),
+		UDPPort: c.clockSync.Port(),
 	}
 	if err := s.write(zat.TypeHello, hello); err != nil {
 		return fmt.Errorf("hello: %w", err)

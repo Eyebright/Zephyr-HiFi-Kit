@@ -497,6 +497,11 @@ func (s *session) readLoop(ctx context.Context, prebufferMS int) error {
 			var a zat.HostAction
 			_ = json.Unmarshal(fr.Payload, &a)
 			s.hostAction(a)
+		case zat.TypeClockSync:
+			var msg zat.ClockSyncMessage
+			if json.Unmarshal(fr.Payload, &msg) == nil {
+				s.c.clockSync.SetOffset(msg.OffsetNS)
+			}
 		case zat.TypeTrackMeta:
 			var m zat.TrackMeta
 			if json.Unmarshal(fr.Payload, &m) == nil {
@@ -708,6 +713,8 @@ func (s *session) statusLoop(ctx context.Context) {
 				BufferMS: s.bufferMSLocked(), ALSADevice: s.device, OutputRate: s.actualRate,
 				PrefDevice:  s.c.PreferredDevice(),
 				ALSADevices: hws, ALSADeviceInfo: info, Caps: caps,
+				ClockOffsetNS: s.c.clockSync.Offset(),
+				ClockPPM:      s.c.clockSync.DriftPPM(),
 			}
 			s.mu.Unlock()
 			// Report even before the first SETUP so the source can monitor the
