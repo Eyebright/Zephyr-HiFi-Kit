@@ -16,6 +16,8 @@ Zephyr HiFi Kit 把音樂檔案、曲庫與本機或網路播放設備接在一�
 - 安裝鏈路補齊：安裝入口從側欄整體搬進一次性彈窗，長段說明刪乾淨。首次開啟頁面时在播放列上方浮出一行操作路徑（iPhone/iPad：「分享 → 加入主畫面」；Android：「⋮ → 安裝應用程式」；其餘：「瀏覽器選單 → 加入主畫面」），帶關閉按鈕、Esc 也能關，關一次寫進 `localStorage`（`zephyr.pwa.installHint`）後不再自動彈；已處於 standalone、或瀏覽器沒有 Service Worker（含以 `file:` 開啟）時完全不彈。HTTPS 且瀏覽器給出 `beforeinstallprompt` 時，那行本身就是安裝按鈕。
 - 文案精簡：離線提示壓成一句「離線不可用，需連線至伺服器」，「網路可用；播放控制仍需連線伺服器」整句刪除，快取準備失敗壓成「離線不可用，重新載入可重試」；manifest 圖示補上 `any maskable` 用途，`index.html` 補 `apple-mobile-web-app-title`。
 - 前端快取：`sw.js` 的 `CACHE_VERSION` 由 v29 升到 v31。
+- 網路播放輸出統一走「播放設備」這一道閘門：UPnP/DLNA 渲染器與 AirPlay 喇叭（AirPlay 僅限 Linux 伺服器端）由發現迴圈搜尋到就登記進清單，但**預設未啟用**；舊版的「批准」按鈕與並行的批准清單取消，批准與啟用原是同一個決定的兩次表達。伺服器端在每條推送入口（DLNA/AirPlay 的播放與佇列、快速播放與自動播放、舊介面相容路徑）先讀 `node_devices.enabled`，未啟用直接回報 `device_not_activated` 並指名該設備，不建立輸出端點、不啟動 sidecar、也不送一格音訊。啟用狀態依穩定識別存檔（DLNA 認 UDN，AirPlay 認裝置識別碼/MAC），換 IP、重新發現或伺服器重啟都不遺失；不應答只標「離線」，不自動刪除列。播放途中關掉開關會立刻停止該設備的播放並釋放端點（DLNA 真的對喇叭發一次 `Stop`，AirPlay 結束 sidecar 程序），並寫入操作日誌。從舊版升級時做一次性的對應，已批准的設備變成已啟用，不會升完就集體失效。播放目標選擇器只列已啟用且在線的設備，`GET /api/v1/devices/network` 一次給出兩類設備與「已發現但無法驅動」的候選。
+- AirPlay 輸出（僅限 Linux 伺服器端）：伺服器端多了一條與 DLNA 並列的網路輸出路徑——解碼後的 S16LE 裸 PCM 從標準輸入餵給 `cliairplay`，播放控制走一條命名管道，RAOP / AirPlay 2 的握手、加密與時序都交給上游處理。喇叭的發現沿用 ZAT 的 mDNS / DNS-SD 堆疊，同時瀏覽 `_raop._tcp` 與 `_airplay._tcp`：預設每 3 分鐘做一次、每次 2 秒的瀏覽視窗，候選喇叭 9 分鐘不應答才離開清單，手動「忽略」記 24 天，與 DLNA 共用同一套習慣。本版固定輸出 44100／16／立體聲，一台喇叭一支 `cliairplay`、一次只推一台，多房間留待後續版本。需要配對的 AirPlay 2 喇叭走螢幕上 PIN 碼的配對流程，設了密碼的經典 RAOP 則填密碼欄；配對憑證與喇叭密碼一律不回傳客戶端、不寫日誌、也不放進錯誤文案。發布包與容器映像自帶固定版本的 `cliairplay`（0.5.24），建置期與安裝期各按上游 SHA-256 驗證一次，自備的二進位可用 `HIFIHUB_CLIAIRPLAY` 指定。平台限制來自上游產物本身：cliairplay 只發布 Linux 二進位，因此 Windows 伺服器端的 AirPlay 區塊只說明原因、不出現可點的開關。
 - 統一發布：伺服器端、Linux Agent、Android 核心與 APK、建置腳本、CI、容器映像、MCP 插件與官網下載入口一律為 0.94。
 - 升級建議：從 0.93 換二進位即可，資料庫結構、曲庫索引與播放授權檔都不需要遷移；伺服器端本機的輸出選擇記在 `server_state` 的新鍵，未選擇時仍走系統預設。Linux 本機發聲仍需要機器上有 `aplay`／`pw-play`／`paplay` 之一，且伺服器執行帳戶能存取音訊設備（部署側可用 systemd `SupplementaryGroups=audio`）。詳見 [CHANGELOG.md](CHANGELOG.md) 的「建議與升級注意事項」。
 
@@ -26,7 +28,8 @@ Zephyr HiFi Kit 把音樂檔案、曲庫與本機或網路播放設備接在一�
 | 音樂來源 | 伺服器端本機絕對路徑、SMB/NAS 共用區；Windows 走系統 SMB/UNC 工作階段，Linux 有 CIFS 後端，也能讀已掛載的目錄 |
 | 來源生命週期 | 同一個實際來源會沿用既有來源；預設增量掃描，依檔案大小與修改時間跳過未變動者；可完整重掃；歸檔保留索引與來源身分，不刪除原始音樂 |
 | 曲庫 | 藝人、專輯、曲目、類型、年份、作曲家、資料夾瀏覽；搜尋、排序、分頁、收藏、播放列表、歷史與收聽統計 |
-| 播放 | ZAT 串流與伺服器端本機輸出（Windows 經 WinMM，Linux 經 aplay/pw-play/paplay）；每個播放設備獨立的佇列與模式（空閒設備入佇列即播）、暫停/續播/停止、跳轉、音量、16 段 EQ/PEQ 與睡眠計時器。遠端終端支援 DSD 的 PCM 與 DoP；本機 PCM 輸出不支援 MQA/DoP 位元完美直通 |
+| 播放 | ZAT 串流、伺服器端本機輸出（Windows 經 WinMM，Linux 經 aplay/pw-play/paplay）與網路輸出（UPnP/DLNA 渲染器，AirPlay 喇叭僅限 Linux 伺服器端）；每個播放設備獨立的佇列與模式（空閒設備入佇列即播）、暫停/續播/停止、跳轉、音量、16 段 EQ/PEQ 與睡眠計時器。遠端終端支援 DSD 的 PCM 與 DoP；本機 PCM 輸出不支援 MQA/DoP 位元完美直通 |
+| 網路播放輸出 | UPnP/DLNA 渲染器與（僅 Linux 伺服器端）AirPlay 喇叭由發現迴圈直接登記進「播放設備」，**預設未啟用**；任何推送入口都會先查啟用狀態，未啟用即回報 `device_not_activated`，不建立輸出端點、不啟動 sidecar、不送音訊。啟用狀態跟著穩定識別（DLNA UDN、AirPlay 裝置 id）走，換 IP、重新發現或伺服器重啟都不遺失；離線只標離線，不自動刪除。DLNA 由喇叭自行到一次性權令的拉流埠 `7900` 取音訊，防火牆需為可信網段放行該埠 |
 | 管理員 | 單一管理員、工作階段 Cookie 與姓名／稱呼；本機 localhost 自動取得信任工作階段，遠端管理仍須明確登入；不是多使用者帳號系統，也沒有角色切換，敏感處理程序在伺服器端會再次驗證 |
 | 首次使用 | 可跳過的歡迎頁與三步驟引導；姓名／稱呼與進度會持久保存；跳過不會建立密碼、不會自動裝終端、也不會繞過權限 |
 | 終端 | 一次性註冊令牌、SSH 自動安裝（需確認主機指紋）、上線狀態、逐台終端授權、DAC 與播放保護設定、Linux 軟體安裝與系統維護 |
@@ -40,11 +43,12 @@ Zephyr HiFi Kit 把音樂檔案、曲庫與本機或網路播放設備接在一�
 
 - **管理版伺服器端**：純 Go 建置可解碼 FLAC（16/24/32-bit）與受支援的整數 PCM WAV；Linux 的 CGO 音訊版使用 libFLAC。MQA / MQA-CD 可辨識並位元完美直通給 DAC（不重取樣、軟體音量鎖定），展開交給 DAC；DSD 預設轉成 PCM，位元完美的 DoP 需要按播放設備明確選用，DoP 被拒時退回 ffmpeg PCM；原生 DSD 傳輸仍在後續版本規劃中。
 - **伺服器端本機音訊**：枚舉本機真實輸出（`win:<guid>`／`hw:C,D`／PipeWire·Pulse sink），選哪台走哪台，不占終端席位；未選擇時走系統預設設備。Windows 經 WinMM，Linux 把 S16LE 裸 PCM 交由 `aplay`／`pw-play`／`paplay`；兩者都支援 S16LE、既有取樣率與最多雙聲道，其他 PCM/DSD 由 ffmpeg 轉換；不支援 MQA/DoP 位元完美直通。Linux 端需要裝有上述任一命令，並且執行帳號在 `audio` 群組內。
+- **AirPlay 輸出**：只有 Linux 伺服器端能做 AirPlay 發送端，因為上游 `cliairplay` 只發布 Linux 二進位。解碼後的 S16LE PCM（44.1 kHz／立體聲，DSD 與更高取樣率先轉成 PCM）從標準輸入餵給 `cliairplay`，RAOP 與 AirPlay 2 的會話由它建立；喇叭是被推的一方，不會回頭連伺服器端，所以不必額外開放監聽埠，前提是伺服器端與喇叭在同一可達網段、mDNS 組播通得過去。一次只推一台喇叭，多房間留待後續版本；`cliairplay` 缺失或驗證不過時，這條路徑顯示原因並停用，其他播放不受影響。
 - **管理版 Linux 終端**：沒有 ALSA 播放後端，只能管理與接收下發，不能真的用 ZAT 發聲。要播放請改裝音訊版終端。
 - **音訊版 Linux 終端**：CGO + ALSA。能否保留原始取樣率與位元深度，取決於 DAC、設備選擇、音量等設定，「位元完美」不是無條件保證。
 - **Linux 終端支援矩陣**：首批正式支援 Ubuntu 22.04/24.04、Debian 12 與 Raspberry Pi OS Bookworm；`ID_LIKE` 指向 Debian/Ubuntu 的同源衍生版（例如 Armbian）會在警告後繼續安裝。管理包與音訊包都提供 amd64、arm64、armhf；Raspberry Pi OS 不支援 amd64。有聲卡的終端優先裝音訊包。安裝腳本與終端控制台都會顯示相容性檢查結果。
 - **Android**：AAudio 會先要求獨佔模式，必要時退回共用模式；實際結果依設備與系統音訊路徑而異。
-- `ffmpeg`、`ffprobe` 與 GPG 皆為可自行選擇的外部安裝項目，不隨 Windows ZIP 提供。各功能的用途與目前解碼限制見 [INSTALL.md](INSTALL.md)；裝了這些工具不代表所有播放格式就自動可用。
+- `ffmpeg` 為安裝期依賴：Linux 安裝腳本偵測到缺失時會自動安裝（容器鏡像已內建），Windows 啟動腳本偵測到缺失時給出 `winget install Gyan.FFmpeg` 命令，ZIP 仍不捆綁外部工具；自備的二進位可用 `HIFIHUB_FFMPEG` 指定。`ffprobe` 與 GPG 仍為按功能自行選擇的安裝項目，各功能的用途與目前解碼限制見 [INSTALL.md](INSTALL.md)；裝了這些工具不代表所有播放格式就自動可用。
 
 ## 取得 0.94
 
@@ -55,6 +59,7 @@ Zephyr HiFi Kit 把音樂檔案、曲庫與本機或網路播放設備接在一�
 | 多架構 Linux 管理版伺服器端 | `Zephyr-HiFi-Kit-server-0.94.tar.gz` |
 | Linux 音訊版伺服器端 | `Zephyr-HiFi-Kit-server-0.94-audio-amd64.tar.gz` / `Zephyr-HiFi-Kit-server-0.94-audio-arm64.tar.gz` |
 | Windows amd64 伺服器端 | `Zephyr-HiFi-Kit-server-0.94-windows-amd64.zip` |
+| Windows amd64 伺服器端安裝程式（可選，按目前使用者安裝） | `Zephyr-HiFi-Kit-server-0.94-windows-amd64-setup.exe` |
 | Linux 管理版終端 deb | `Zephyr-HiFi-Kit-terminal-0.94-linux-amd64.deb` / `Zephyr-HiFi-Kit-terminal-0.94-linux-arm64.deb` / `Zephyr-HiFi-Kit-terminal-0.94-linux-armhf.deb` |
 | Linux 管理版終端合集 | `Zephyr-HiFi-Kit-terminal-0.94-linux.tar.gz` |
 | Linux 音訊終端包 | `Zephyr-HiFi-Kit-terminal-0.94-audio-amd64.tar.gz` / `Zephyr-HiFi-Kit-terminal-0.94-audio-arm64.tar.gz` / `Zephyr-HiFi-Kit-terminal-0.94-audio-armhf.tar.gz` |
@@ -81,6 +86,8 @@ Set-Location .\Zephyr-HiFi-Kit-server-0.94-windows-amd64
 開啟 `http://localhost:8080/`。啟動腳本預設 HTTP `127.0.0.1:8080`、ZAT `0.0.0.0:7800`，資料存放在 `$env:LOCALAPPDATA\Zephyr-HiFi-Kit\data`。搬移安裝時，要在啟動前用 `HIFIHUB_DATA_DIR` 指回原本的資料目錄。這個腳本預設關閉伺服器端自我更新、自動套用更新與終端版本收斂。要直接發聲時，在側欄「播放設備」頁選「伺服器端本機音訊」，詳見 [INSTALL.md](INSTALL.md) 2.6。
 
 如果 PowerShell 的執行原則限制腳本，不要全域關閉執行原則；[安裝指南](INSTALL.md)給了手動設定環境變數後直接執行 EXE 的等價做法。要開放區網存取，必須明確設定 `HIFIHUB_LISTEN`、防火牆只放行給可信區網對端，並留意 TLS/反代限制。TCP 8080 是 HTTP/API/下載，TCP 7800 是 ZAT。改綁定位址不會同時開啟遠端管理員登入；在開放任何監聽之前，請先讀下面的驗證與反向代理說明。
+
+同一版另有一個 `Zephyr-HiFi-Kit-server-0.94-windows-amd64-setup.exe`：它裝的就是上面那個 ZIP 的目錄內容，按目前使用者放到 `%LOCALAPPDATA%\Zephyr-HiFi-Kit\server`，提供開始功能表入口與選用的登入自啟；不註冊 Windows 服務、不開放防火牆規則、也不動執行原則，解除安裝時只刪程式目錄、保留資料目錄。詳見 [INSTALL.md](INSTALL.md) 2.10。
 
 Windows 發行組合裡的 `dist/` 是管理版終端分發包。要真的用 Linux 終端播放，請依 [INSTALL.md](INSTALL.md) 換成同版本、相符架構的音訊分發包（安裝腳本、音訊 deb 與 `SHA256SUMS` 要一起更新），並先完成這一步再開啟自動收斂；否則管理包可能把有音訊能力的終端蓋掉。Windows 的升級是手動流程：停止播放與伺服器程序 → 完整備份資料目錄與設定 → 替換程式與分發包 → 用同一個資料路徑重新啟動。本包不承諾原地自我更新。本機來源路徑指的是伺服器端那台電腦，不是瀏覽器所在的電腦；Windows 讀取 SMB 共用時用的是伺服器端帳號的網路工作階段與共用權限。
 
@@ -140,7 +147,7 @@ Linux 音訊建置另外需要 CGO 與 libFLAC/ALSA 開發函式庫；Android �
 
 ## 授權條款（GNU AGPL-3.0）
 
-本專案以 **GNU Affero General Public License v3.0** 發布，完整條文見 [LICENSE](LICENSE)。AGPL-3.0 允許商用與再散布，但把「透過網路提供服務」也視為散布：只要你對外提供修改後的版本（例如讓使用者透過網路使用播放控制台或 API），就必須同時提供對應的完整原始碼，並保留版權聲明與本授權條款。
+本專案以 **GNU Affero General Public License v3.0** 發布，完整條文見 [LICENSE](LICENSE)（該檔為 FSF 官方條文原文）。版權聲明與必要聲明（Required Notice）見 [NOTICE](NOTICE)，隨附與運行的第三方元件許可見 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。AGPL-3.0 允許商用與再散布，但把「透過網路提供服務」也視為散布：只要你對外提供修改後的版本（例如讓使用者透過網路使用播放控制台或 API），就必須同時提供對應的完整原始碼，並保留版權聲明與本授權條款。
 
 版本分界：0.94 起本倉庫使用 AGPL-3.0；v0.90 及更早的發布資產仍適用當時的條款（0.88–0.89 為 PolyForm Noncommercial 1.0.0，0.87 及更早為 MIT），既已取得之副本不因這次變更而改適用條款。
 
@@ -151,4 +158,4 @@ Linux 音訊建置另外需要 CGO 與 libFLAC/ALSA 開發函式庫；Android �
 - [智慧代理插件 / Agent plugin](plugins/hifihub-player/README.md)
 - [專案倉庫 / Repository](https://github.com/Eyebright/Zephyr-HiFi-Kit) · [官網 / Website](https://zephyr.hk) · services@zephyr.hk
 
-GNU AGPL-3.0 · [LICENSE](LICENSE)
+GNU AGPL-3.0 · [LICENSE](LICENSE) · [NOTICE](NOTICE) · [第三方授權聲明](THIRD_PARTY_NOTICES.md)

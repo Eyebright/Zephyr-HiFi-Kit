@@ -16,6 +16,7 @@
 | Linux amd64 服务端音频包 | `Zephyr-HiFi-Kit-server-0.94-audio-amd64.tar.gz` |
 | Linux arm64 服务端音频包 | `Zephyr-HiFi-Kit-server-0.94-audio-arm64.tar.gz` |
 | Windows amd64 服务端 | `Zephyr-HiFi-Kit-server-0.94-windows-amd64.zip` |
+| Windows amd64 服务端安装程序（可选，见 2.10） | `Zephyr-HiFi-Kit-server-0.94-windows-amd64-setup.exe` |
 | Linux amd64 终端管理 deb | `Zephyr-HiFi-Kit-terminal-0.94-linux-amd64.deb` |
 | Linux arm64 终端管理 deb | `Zephyr-HiFi-Kit-terminal-0.94-linux-arm64.deb` |
 | Linux armhf 终端管理 deb | `Zephyr-HiFi-Kit-terminal-0.94-linux-armhf.deb` |
@@ -40,6 +41,13 @@ Zephyr-HiFi-Kit-server-0.94/
 │   ├── uninstall.sh
 │   ├── server.env
 │   ├── hifihub-server.service
+│   ├── cliairplay/
+│   │   ├── cliairplay-linux-x86_64
+│   │   ├── cliairplay-linux-aarch64
+│   │   ├── VERSION
+│   │   ├── SHA256SUMS
+│   │   ├── LICENSE
+│   │   └── THIRD_PARTY_NOTICES.md
 │   └── dist/
 │       ├── agent-install.sh
 │       ├── hifihub-agent_0.94_amd64.deb
@@ -50,7 +58,7 @@ Zephyr-HiFi-Kit-server-0.94/
 └── SHA256SUMS
 ```
 
-`agent/` 是终端分发副本。Linux 服务端音频包按架构提供，使用相应音频构建与分发集。独立音频终端包中包含 `agent-install.sh`、对应架构的 `hifihub-agent_0.94_<amd64|arm64|armhf>.deb`，以及配套 `SHA256SUMS`。
+`agent/` 是终端分发副本。`server/cliairplay/` 是 AirPlay 输出用的上游 sidecar：`VERSION` 与 `SHA256SUMS` 记的就是本次发布固定的上游版本与逐文件校验和（与仓库 `packaging/cliairplay/` 同一份），`LICENSE` 与 `THIRD_PARTY_NOTICES.md` 是上游的许可原文与组件清单，`install.sh` 会一并装到 `/usr/share/doc/cliairplay/`。Windows 包不含该目录，该平台的 AirPlay 开关不会出现。Linux 服务端音频包按架构提供，使用相应音频构建与分发集。独立音频终端包中包含 `agent-install.sh`、对应架构的 `hifihub-agent_0.94_<amd64|arm64|armhf>.deb`，以及配套 `SHA256SUMS`。
 
 **品牌名不是内部协议迁移。** Linux 安装后的二进制、systemd 服务、`/etc/hifihub`、环境变量 `HIFIHUB_*`、`/api/v1/` 和 `/dl/` 保持原名。对外终端 deb 更名，但内部 `Package: hifihub-agent`、安装服务 `hifihub-agent` 不变；不要把现有服务和目录手工改名。
 
@@ -58,17 +66,20 @@ Zephyr-HiFi-Kit-server-0.94/
 
 ### 2.1 解压和启动
 
-适用于 Windows amd64。无需安装 Linux、systemd 或 ALSA；这是前台服务端进程，启动脚本不负责注册 Windows Service。服务端可通过 WinMM 使用系统默认音频输出直接播放，也可继续向远程终端推流。先确认 HTTP 8080、ZAT TCP 7800 未被其他程序占用。
+适用于 Windows amd64。无需安装 Linux、systemd 或 ALSA；这是前台服务端进程，启动脚本不负责注册 Windows Service。服务端可通过 WinMM 使用系统默认音频输出直接播放，也可继续向远程终端推流。先确认 HTTP 8080、ZAT TCP 7800 未被其他程序占用。本节按解压即用写；想把它装成有开始菜单入口、可选登录自启、并能正常卸载的程序，见 2.10。
 
-解压目录根应直接包含 `Zephyr-HiFi-Kit-server.exe`、`start.ps1`、`dist/` 和随包 README，而不是再套一层 `server/`：
+解压目录根应直接包含 `Zephyr-HiFi-Kit-server.exe`、`start.ps1`、`dist/`、`remote/` 和随包 README，而不是再套一层 `server/`：
 
 ```text
 Zephyr-HiFi-Kit-server-0.94-windows-amd64/
 ├── Zephyr-HiFi-Kit-server.exe
 ├── start.ps1
 ├── dist/
+├── remote/
 └── README（随包说明）
 ```
+
+`remote/` 是桌面遥控客户端：`zephyr-remote.exe` 是双击即用的图形界面（WebView2 外壳，启动后在局域网自动发现服务端），`zephyr-remote-cli.exe` 供脚本与定时任务做播放控制，`WebView2Loader.dll` 必须与图形界面 exe 同目录。
 
 在下载目录打开 PowerShell：
 
@@ -162,13 +173,13 @@ $env:HIFIHUB_LISTEN = '0.0.0.0:8080'
 
 ### 2.5 外部依赖与 Windows 音频边界
 
-外部工具按功能单独安装到可信位置，需供服务端启动账户访问；若需 PATH，在启动服务端的 PowerShell 会话中配置，安装后重启进程。Windows ZIP 不打包这些工具、私钥、密码或私人音乐库。
+外部工具按功能单独安装到可信位置，需供服务端启动账户访问；若需 PATH，在启动服务端的 PowerShell 会话中配置，安装后重启进程。Windows ZIP 不打包这些工具、私钥、密码或私人音乐库。例外是 `ffmpeg`：它已按安装期依赖处理，Linux 安装脚本与容器镜像会自动确保，Windows 侧由 `start.ps1` 与服务端启动日志检测并给出安装命令。
 
 | 工具 / 功能 | 是否需要 |
 |---|---|
 | GPG（可执行文件 `gpg`） | 单纯启动控制台不要求；`enforce` 制品验签、公钥管理、签名许可证验证时需要。未安装时相关操作失败，不应改用 `dev` 绕过 |
 | `ffprobe` | 可选的人工媒体参数诊断工具；当前扫描使用项目内格式探测代码，不能把系统安装了 ffprobe 当作扫描已覆盖所有格式 |
-| `ffmpeg` | Windows 本机播放需要它转换不受 WinMM 直接支持的 PCM/DSD 输入；也用于远程 DoP 被拒绝后的 PCM 回退。未安装或不在启动账户 PATH 时，这些转换路径失败，但原生 S16LE 本机播放不依赖它 |
+| `ffmpeg` | **安装期依赖**：Windows 本机播放需要它转换不受 WinMM 直接支持的 PCM/DSD 输入；也用于远程 DoP 被拒绝后的 PCM 回退与网盘在线播放。Linux `install.sh` 检测缺失时自动 `apt-get install -y ffmpeg`（`HIFIHUB_SKIP_FFMPEG=1` 跳过），容器镜像已内置，Windows `start.ps1` 与服务端启动日志检测缺失时给出 `winget install Gyan.FFmpeg`；自备二进制可用 `HIFIHUB_FFMPEG` 指向可执行文件。未安装或不在启动账户 PATH 时，这些转换路径明确报错而非静默失败，但原生 S16LE 本机播放不依赖它 |
 | Linux `libFLAC` / ALSA | 不适用于 Windows 终端输出；服务端原生 FLAC 解码是 Linux CGO 构建能力，ALSA 是 Linux 音频终端能力 |
 
 当前纯 Go/Windows 解码路径支持 FLAC（16/24/32-bit）与受支持的整数 PCM WAV；Linux CGO 音频版继续使用 libFLAC。Windows 本机输出仅直接支持 S16LE、既有采样率与最多双声道，其他 PCM 由 ffmpeg 转换，DSD 默认转 PCM；MQA/DoP 位完美直通只适用于支持的远程终端路径，不适用于 WinMM 本机输出。音频格式与设备是否可播放应以所用构建和终端能力为准。
@@ -185,7 +196,7 @@ Windows 的 `dist/` 默认放管理版 Linux 终端，**没有 ALSA 实际播放
 Windows 服务端启动后，在侧栏「播放设备」页的“服务端本机音频”里选择一台真实输出：列表来自注册表 `MMDevices\Audio\Render` 的当前活动端点，设备号形如 `win:<guid>`（只有 waveOut 打得开、注册表未列出的驱动记作 `win:waveN`），显示名取系统回报的设备名。这些条目只在本机 Windows 构建出现，不注册为终端、不占授权席位，也不能被远程终端管理操作删除或升级。没有选择任何一台时仍走系统默认输出；某台从系统消失后，它的行与改名保留但标记为不可用，显式选择会报“设备不可用”，重选一台即可。
 
 - 输出后端为 WinMM，按所选端点对应的 waveOut 设备出声，未选择时用系统默认音频设备；不依赖 WASAPI 独占模式，也不保证绕过系统混音器。
-- 支持既有采样率、S16LE 与最多双声道；其他 PCM 由 `ffmpeg` 转换，DSD 默认转 PCM。若需转换，把可信的 `ffmpeg` 放入启动账户可访问的 PATH 后重启服务端。
+- 支持既有采样率、S16LE 与最多双声道；其他 PCM 由 `ffmpeg` 转换，DSD 默认转 PCM。若需转换，把可信的 `ffmpeg` 放入启动账户可访问的 PATH 后重启服务端；`start.ps1` 启动时会检测 ffmpeg，缺失时给出 `winget install Gyan.FFmpeg` 提示（不代装、不静默失败），也可用 `HIFIHUB_FFMPEG` 指向自备的可执行文件。
 - 复用播放队列、播放模式、暂停/恢复、定位、停止、音量、16 段 EQ/PEQ、定时关闭、历史统计和自动续播；软件音量在解码与服务端 DSP 之后、WinMM 输出之前生效。
 - 本机路径不支持 MQA/DoP 位完美直通，不承诺原采样率/位深或时钟完美；远程 Linux/Android 终端仍按各自构建与设备能力处理。
 - 播放无声时先确认系统默认输出设备与音量，再查看服务端日志中的 WinMM/ffmpeg 错误；不要通过关闭认证、放宽防火墙或更换正式数据目录来排障。
@@ -212,6 +223,36 @@ Linux 服务端同样在侧栏「播放设备」页列出「服务端本机音�
 - 规则只针对 `hifihub-server` 这个 uid 与 `login1` 的六个动作 ID，不含其他账户、其他动作，也不改变单元的 `NoNewPrivileges=true` 与 `ProtectSystem=strict`。回滚：`rm /etc/polkit-1/rules.d/90-hifihub-server-power.rules && systemctl try-restart polkit`；`uninstall.sh` 在删除二进制与单元时一并移除。判定为 `yes` 的只有这个账户，别的非特权用户仍回答 `challenge`，可以用 `runuser -u nobody -- busctl call …` 做负对照。
 - 挂起与关机打断正在推送的音频：执行前服务端先 STOP/TEARDOWN 停流，否则 ALSA 管道里残留的 PCM 会在恢复后变成一串噪声。挂起本身不会丢曲库或配置，但恢复播放要重新点。
 - 电源请求只记在管理员接口上（`POST /api/v1/nodes/{id}/power`，adminScope），审计里除通用的一行外还有 `node_power` 一行记录实际动词；终端侧还要满足 agent 自己的 `HIFIHUB_AGENT_ALLOW_POWER`（Linux 默认为 `true`，Android 终端固定关闭），两道都放行才会执行。
+
+### 2.9 网络播放输出（UPnP / DLNA、AirPlay）：先启用，再推送
+
+局域网里那些服务端自己驱动的输出——UPnP / DLNA 渲染器，以及启用 AirPlay 后的 AirPlay 音箱——都列在侧栏「播放设备」页的**网络播放设备**卡片里，与终端的 DAC 用同一个开关。**发现和启用是两件事**：搜索到就能看见行，但默认是关的；没被打开的设备不是播放目标，也不会出现在播放页的目标选择器里。旧版那个「批准」按钮已经取消，批准列表和这个开关是同一件事，控制台只剩这一处入口，别处不再有第二套放行机制。
+
+- 服务端默认每 `HIFIHUB_DLNA_INTERVAL`（1 分钟）做一次 SSDP 搜索，`HIFIHUB_DLNA=false` 整体关闭；卡片里的「重新搜索」只触发一次即时的 M-SEARCH，用来等刚上电的音箱。AirPlay 走 mDNS 连续监听，不需要手动搜索，因此那一行只在服务端真的跑着对应发现循环时出现。
+- 未启用的设备**任何推送入口都会被拒**：DLNA/AirPlay 的播放与队列接口、快捷播放与自动播放、以及旧的兼容路径，都会先查 `node_devices.enabled`，未启用直接返回错误码 `device_not_activated` 与「设备未启用」文案，同时不建立输出端点、不启动 sidecar、不发一帧音频。界面上遇到这种情况会指名那台设备，不会假装在播。
+- 启用状态按**稳定标识**存库，不认 IP：DLNA 认 UDN（节点行形如 `dlna-<16 位十六进制>`），AirPlay 认设备标识/MAC。音箱换了地址、重新被发现、服务端重启，开关都照旧；设备一段时间不应答只标成「离线」，行和启用状态都留着，不会被自动删掉。想彻底移除用卡片上的「移除」（连带删除其队列、音量与 DSP 设置，播放历史保留），临时不想看见用「忽略」（24 小时内不再列出）。
+- 升级到本版时服务端启动会做一次性的映射：过去已批准的 DLNA 设备变成「已启用」，批准后又被手动关掉的仍是未启用，只有批准记录却没有设备行的补建一行并置为已启用。这一步由 `server_state` 的 `dlna_device_gate_v1` 标记守着，重复启动不再改动数据，因此升级后设备不会集体失效，也不需要重新搜索一遍。
+- 正在播放时把开关关掉，服务端立即停止该设备的播放并释放它的端点：DLNA 会真的向音箱发一次 `Stop`，AirPlay 结束它的 sidecar 进程；这一笔写进操作日志。重新打开即可再次推送，不必等待下一轮发现。
+- DLNA 是「服务端给出一个一次性令牌地址，音箱自己来拉」，所以音箱必须能访问 `HIFIHUB_DLNA_STREAM_ADDR`（默认 `0.0.0.0:7900`）。这张卡片会把实际推流地址显示出来，方便照它在防火墙只放行可信网段的该端口；7900 只服务本进程签发的一次性播放令牌，不指向任何文件路径。多网卡或容器场景用 `HIFIHUB_DLNA_STREAM_HOST` 指定音箱应当访问的地址。
+- AirPlay 由服务端 spawn 的 `cliairplay` 子进程出声（PCM 走标准输入，暂停/续播/停止走命名管道），仅 Linux 可用（Windows 与安卓没有上游构建），设备同样落在这张卡片和同一个开关之下。0.94 起 Linux 服务端发布包与容器镜像自带按版本固定的上游二进制：版本与 SHA-256 记在 `packaging/cliairplay/`，构建与安装两处都会校验，对不上就不出包、也不装机（详见 4.1）。sidecar 缺失或版本太旧时，卡片会给出可解释的不可用原因，DLNA 与终端播放照常工作，不会因为一条走不通的输出路径影响其他路径。发现默认每 `HIFIHUB_AIRPLAY_INTERVAL`（3 分钟）重跑一轮，`HIFIHUB_AIRPLAY=false` 整体关闭；多网卡主机用 `HIFIHUB_AIRPLAY_IF` / `HIFIHUB_AIRPLAY_PUBLISH_IP` 指定走哪张网卡的地址。
+
+### 2.10 安装程序（可选）
+
+ZIP 仍是基准产物。`Zephyr-HiFi-Kit-server-0.94-windows-amd64-setup.exe` 只是把同一份 bundle 放到固定位置，再给这台机器一个开机自启入口和一条真正的卸载路径：它由 `scripts/build-windows-installer.sh`（Inno Setup 6）在流水线的 Windows 作业里从已经逐文件校验过的目录编译，不是另一条构建线，里面没有第二个服务端可执行文件，也没有 ZIP 之外的内容。
+
+| 事项 | 安装程序的做法 |
+|---|---|
+| 位置 | 当前用户的 `%LOCALAPPDATA%\Zephyr-HiFi-Kit\server`，与 `start.ps1` 已经在用的数据目录 `%LOCALAPPDATA%\Zephyr-HiFi-Kit\data` 同一棵树；ZIP 路线与安装程序路线因此不需要解释两套目录 |
+| 权限 | `PrivilegesRequired=lowest`：不要管理员、不写 HKLM、不改系统 PATH、不改执行策略、不注册 Windows Service，也不添加防火墙规则；要 LAN 访问仍按 2.4 自行放行 |
+| 架构 | `x64compatible`：32 位 x86 Windows 装不上，Windows on ARM 走系统自带的 x64 模拟。发布集只有 amd64 服务端二进制，没有 windows/arm64 版本 |
+| 自启 | 可选任务，默认勾上、可在向导里取消：在当前用户的「启动」文件夹放一个跑 `start.ps1` 的快捷方式（隐藏窗口）。Task Manager 的「启动」页看得见它，不碰注册表也能关掉 |
+| 入口 | 开始菜单三项：「启动服务端」「打开控制台」（`http://localhost:8080/`）与「Zephyr HiFi Kit Remote」（遥控客户端）；另有一个默认不勾选的任务在桌面放遥控快捷方式 |
+| 配置 | 不写注册表也不生成配置文件；换数据目录、改监听地址仍按 2.2 的表在启动前设环境变量 |
+
+- 不做服务是有意为之：服务端按设计是前台进程，落成 Windows Service 就进了 Session 0，那里的 WinMM 打不开任何输出端点，本机播放直接没声。登录自启是这一版对「一直开着」最诚实的近似。
+- 安装前若发现 `Zephyr-HiFi-Kit-server.exe` 正在运行，会先说明「将结束它，本机播放会停」再动手；选否则中止安装，不会留下半套文件假装成功。完成页默认勾选「启动服务端」（隐藏窗口），另有一个默认不勾选的「打开遥控」——还没配置音乐源时遥控打开只会面对一个空目标，留给「装在 hi-fi PC、人坐在沙发上」的场景自己点；静默安装两个都不执行，免得无人请求就出声或弹窗。
+- 卸载从「安装或卸载程序」里的 `Zephyr HiFi Kit Server 0.94` 进入：先结束服务端进程，再删程序目录，**不动数据目录**——曲库索引、封面、设置与终端授权文件都留在 `%LOCALAPPDATA%\Zephyr-HiFi-Kit\data`，卸载结束会打印该位置，删不删由操作者决定。同 9.4：卸载程序不等于在服务端注销终端。
+- 校验口径：包内 `SHA256SUMS` 描述程序目录本身，发布页的 `SHA256SUMS` 覆盖包括安装程序在内的全部资产。要逐文件核对内容，仍可用 2.1 的解压路线。
 
 ## 3. 管理员、欢迎页与安全上下文
 
@@ -331,7 +372,9 @@ cd server
 sudo ./install.sh
 ```
 
-安装器按架构安装 `/usr/bin/hifihub-server`，创建 `/var/lib/hifihub-server`，复制分发集到其 `dist/`，安装并启动 `hifihub-server.service`。同目录有 `trust-root.asc` 时可导入公钥；必须先独立核实来源和指纹。
+安装器按架构安装 `/usr/bin/hifihub-server`，创建 `/var/lib/hifihub-server`，复制分发集到其 `dist/`，安装并启动 `hifihub-server.service`。同目录有 `trust-root.asc` 时可导入公钥；必须先独立核实来源和指纹。ffmpeg 是安装期依赖：安装脚本检测缺失时在 apt 系主机上自动 `apt-get install -y ffmpeg`（设 `HIFIHUB_SKIP_FFMPEG=1` 跳过、非 apt 主机只给出手动命令），自备二进制可在 `/etc/hifihub/server.env` 用 `HIFIHUB_FFMPEG` 指定。
+
+Linux 发布包另自带 AirPlay 输出用的 `cliairplay` sidecar（`server/cliairplay/`）：安装脚本按包内 `SHA256SUMS` 再校验一次本机架构那一份，校验不过直接中止安装（说明解出来的文件不是发布包里的原始文件），通过后装到 `/usr/bin/cliairplay`，并把上游 `LICENSE` 与 `THIRD_PARTY_NOTICES.md` 放到 `/usr/share/doc/cliairplay/`；随后运行一次 `cliairplay --check` 把结果打在安装日志里。包内没有该目录（自行裁剪、旧包升级）时只提示不中止——DLNA 与终端播放都不依赖它，控制台的 AirPlay 卡片会给出「未找到可用的 cliairplay」这条原因。自备或自行构建的 sidecar 用 `HIFIHUB_CLIAIRPLAY` 指定路径；卸载脚本保留 `/usr/bin/cliairplay`（上游通用二进制，可能被其他程序共用），需要时自行删除。
 
 ### 4.2 配置与检查
 
@@ -522,7 +565,8 @@ docker pull ghcr.io/eyebright/zephyr-hifi-kit-server:0.94
 可参考仓库 `packaging/docker/compose.yml`，核对镜像标签为 `0.94`。关键部署要点：
 
 - 持久数据挂到 `/data`，分发集挂到 `/data/dist`；镜像中的服务用户为 `hifihub-server`（UID/GID 1000），宿主目录须授予必要权限，勿对整个宿主目录放宽权限。
-- 真实播放使用音频版终端分发集。服务端镜像包含 Linux libFLAC 解码能力，不意味着挂入的管理版终端 deb 有 ALSA。
+- 真实播放使用音频版终端分发集。服务端镜像包含 Linux libFLAC 解码能力，不意味着挂入的管理版终端 deb 有 ALSA。镜像已内置 ffmpeg（安装期依赖：DSD→PCM 转换与网盘在线播放），换自建基础镜像部署时须自行保证 ffmpeg 可用。
+- AirPlay 输出同样开箱可用：镜像构建时按 `packaging/cliairplay/` 的版本与 SHA-256 拉取上游 `cliairplay` 装到 `/usr/bin/cliairplay`，取不到或对不上哈希时镜像构建直接失败，不会产出一个「有 AirPlay 菜单但没有 sidecar」的镜像；自建镜像省略这一步也可以，服务端只会把 AirPlay 标为不可用并说明原因，其余输出路径不受影响。音箱由服务端向外连接，不需要为它额外暴露容器端口；但要确认容器所在的网络能收 mDNS（`224.0.0.251:5353`）——bridge 网络下这通常意味着把容器挂到宿主网络，或用 `HIFIHUB_AIRPLAY_IF` / `HIFIHUB_AIRPLAY_PUBLISH_IP` 指明出口与对外公布的地址。
 - 宿主预挂载 NAS，再以只读 bind 暴露给容器；在控制台添加容器内本地路径。
 - HTTP 8080 与 ZAT TCP 7800 分别限制到可信网络；不需要公网直连，也不建议 privileged。
 - 容器通过更换镜像并保留 `/data` 升级，`HIFIHUB_UPDATE_SELF=false`、`HIFIHUB_UPDATE_AUTO=false`。终端收敛可单独启用，但先确认分发集与镜像版本、音频能力一致。
@@ -574,7 +618,7 @@ Linux 服务端使用 0.94 包内 `server/uninstall.sh`，保留配置和数据�
 sudo apt-get remove hifihub-agent
 ```
 
-Windows 停止进程后可移除程序目录，数据目录按需要保留并先备份。卸载程序不等于服务端注销终端；如不再使用该设备，应在控制台处理注销和席位释放。
+Windows 停止进程后可移除程序目录，数据目录按需要保留并先备份；用 2.10 的安装程序装的，从「安装或卸载程序」卸载即可——它只删程序目录，数据目录留着并告知位置。卸载程序不等于服务端注销终端；如不再使用该设备，应在控制台处理注销和席位释放。
 
 ## 10. 排障与逐步验证
 
@@ -630,6 +674,17 @@ VERSION=0.94 AUDIO=1 TEST=1 sh scripts/build-release.sh
 # VERSION=0.94 TEST=1 sh scripts/build-audio.sh
 ```
 
+Windows 安装程序只能在 Windows 主机上编译，需要 Inno Setup 6.3 或更新（`x64compatible` 这个架构标识从 6.3 起才有），输入是 `build-release.sh` 已经生成的那个 bundle 目录：
+
+```sh
+# Git Bash / MSYS，仓库根目录：
+VERSION=0.94 sh scripts/build-windows-installer.sh
+# ISCC.exe 不在默认位置时：
+HIFIHUB_ISCC='C:\Program Files (x86)\Inno Setup 6\ISCC.exe' VERSION=0.94 sh scripts/build-windows-installer.sh
+```
+
+脚本先核对 bundle 里的必需文件、拒绝混进 `cliairplay` 的目录，再调用 ISCC 产出 `release/Zephyr-HiFi-Kit-server-0.94-windows-amd64-setup.exe` 并打印它的 SHA-256；产物缺失或明显过小就报错退出。找不到 ISCC 或版本太旧时直接停下并给出 `winget install JRSoftware.InnoSetup`，不会留下半成品。CI 的 `windows` 作业做同一件事，并把该 exe 列为发布必需资产，缺了就发不出 release（见 2.10）。
+
 构建脚本拒绝覆盖已有的非空版本输出目录；重建前请先保留并移走旧输出，不要直接删除可能需要的发布产物。前端测试还需安装支持 `node --test` 的 Node.js。
 
 `build-audio-cross.sh` 提供 arm64 与 armhf CGO 音频终端交叉构建，并生成对应的音频发布包。CI 的 `audio-armhf` 任务会安装 `gcc-arm-linux-gnueabihf` 与 `libasound2-dev:armhf` 后执行：
@@ -653,4 +708,4 @@ VERSION=0.94 sh scripts/build-android.sh
 
 仓库包含管理员/源生命周期/前端引导测试、ALSA/FLAC 音频测试及冒烟脚本；测试存在不代表本次已执行，更不代表新认证下 Windows 黄金路径已实测。本次文档以 `internal/api/settings_admin.go`、`internal/api/api.go`、`internal/library/`、`internal/decode/`、`internal/mount/`、`internal/web/assets/experience.js`、`agent/internal/player/`、`packaging/server/start.ps1`、`scripts/build-release.sh` 及相关部署脚本中的实际实现为依据。
 
-官网：https://www.zephyr.hk · 联系：services@zephyr.hk · GNU AGPL-3.0 [LICENSE](LICENSE)
+官网：https://www.zephyr.hk · 联系：services@zephyr.hk · GNU AGPL-3.0 [LICENSE](LICENSE) · [NOTICE](NOTICE) · [第三方许可声明](THIRD_PARTY_NOTICES.md)

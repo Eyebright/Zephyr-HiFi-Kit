@@ -563,12 +563,20 @@ Set-Location .\Zephyr-HiFi-Kit-server-0.94-windows-amd64
         <li>要區域網路接入：啟動前設定 <code>$env:HIFIHUB_LISTEN='0.0.0.0:8080'</code>，並按需配置防火牆，僅向可信終端開放所需連接埠。管理分層門禁與 Linux 版相同（直連 HTTPS，或預設 <code>HIFIHUB_ADMIN_ALLOW_HTTP=true</code> 時接受私網明文 HTTP，共用網路建議 HTTPS）；擴大監聽範圍或僞造代理頭都不能規避認證，遠程管理建議走 SSH 隧道。</li>
         <li>本機播放依真實枚舉列出本機目前的輸出（Windows 活動端點、Linux <code>hw:C,D</code> 與 PipeWire/Pulse sink），未選擇時走系統預設輸出，不占終端席位，支援佇列、暫停/恢復、定位、停止、軟體音量與 EQ；直接支援 S16LE 與最多雙聲道，其他 PCM/DSD 由 ffmpeg 轉換，不支援 MQA/DoP 位元完美直通。</li>
         <li>遠程播放依所選伺服器端／終端構建而定，原生 DSD 傳輸尚未實現；完整解碼與位元完美矩陣見 <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/README.zh-Hant.md">README.zh-Hant.md</a> 與 <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md">INSTALL.md</a>。</li>
+        <li>不想手工解壓：同版另有一個 <code>Zephyr-HiFi-Kit-server-0.94-windows-amd64-setup.exe</code>，裝的就是這個 ZIP 的目錄內容，按目前使用者安裝，提供開始功能表入口與選用的登入自啟，不註冊服務、不改防火牆與執行原則，解除安裝只刪程式目錄並保留資料目錄。詳見 <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md">INSTALL.md</a> 2.10。</li>
       </ul>
+      <div class="dl-stack">
       <a class="dl-item" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v0.94/Zephyr-HiFi-Kit-server-0.94-windows-amd64.zip">
         <span class="dl-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 19h16"/></svg></span>
         <span class="dl-txt"><b>Zephyr-HiFi-Kit-server-0.94-windows-amd64.zip</b><i>Windows 伺服器端 · amd64 · PowerShell 啟動</i></span>
         <span class="dl-go">下載</span>
       </a>
+      <a class="dl-item" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v0.94/Zephyr-HiFi-Kit-server-0.94-windows-amd64-setup.exe">
+        <span class="dl-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 19h16"/></svg></span>
+        <span class="dl-txt"><b>Zephyr-HiFi-Kit-server-0.94-windows-amd64-setup.exe</b><i>Windows 伺服器端 · amd64 · 安裝程式（可選，按目前使用者安裝）</i></span>
+        <span class="dl-go">下載</span>
+      </a>
+      </div>
     </div>
     <div class="dl-lead rv">
       <h3>安裝包下載 · v0.94</h3>
@@ -676,7 +684,7 @@ Set-Location .\Zephyr-HiFi-Kit-server-0.94-windows-amd64
           <tr><th>監聽</th><td>Linux 安裝版 <code>0.0.0.0:8080</code>；Windows <code>start.ps1</code> 預設 HTTP <code>127.0.0.1:8080</code>、ZAT <code>0.0.0.0:7800</code>；管理操作來自本機 localhost、直連 HTTPS，預設也允許私網地址的明文 HTTP</td></tr>
           <tr><th>依賴</th><td>Linux：gnupg（驗簽）· cifs-utils（SMB 掛載）；ffmpeg 為安裝期依賴——Linux 安裝腳本缺失時自動 apt-get install（HIFIHUB_SKIP_FFMPEG=1 跳過），容器鏡像內建，Windows start.ps1 啟動偵測缺失時給出 winget install Gyan.FFmpeg（ZIP 不捆綁），自備二進位可用 HIFIHUB_FFMPEG 指定；GPG 按功能安裝；ffmpeg 用於本機 PCM/DSD 轉換、遠程 DoP 回退與網盤線上播放</td></tr>
           <tr><th>音訊版</th><td>Linux CGO + libFLAC 解碼（另需 <code>libflac8</code> / <code>libflac12</code>）</td></tr>
-          <tr><th>許可</th><td>GNU AGPL-3.0（v0.90 及更早為 PolyForm Noncommercial 1.0.0）</td></tr>
+          <tr><th>許可</th><td>GNU AGPL-3.0（v0.90 及更早為 PolyForm Noncommercial 1.0.0）；版權與必要聲明見 <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/NOTICE" target="_blank" rel="noopener">NOTICE</a>，第三方元件許可見 <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/THIRD_PARTY_NOTICES.md" target="_blank" rel="noopener">THIRD_PARTY_NOTICES.md</a></td></tr>
         </table>
       </div>
       <div class="spec-card rv">

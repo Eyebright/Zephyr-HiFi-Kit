@@ -16,6 +16,8 @@ Zephyr HiFi Kit 把音乐文件、曲库和本地或网络播放设备连接起�
 - 安装链路补齐：安装入口从侧栏整体搬进一次性弹窗，长段说明删干净。首次打开页面时在播放条上方浮出一行操作路径（iPhone/iPad：「分享 → 添加到主屏幕」；安卓：「⋮ → 安装应用」；其余：「浏览器菜单 → 添加到主屏幕」），带关闭按钮、Esc 也能关，关一次写进 `localStorage`（`zephyr.pwa.installHint`）后不再自动弹；已处于 standalone、或浏览器没有 Service Worker（含以 `file:` 打开）时完全不弹。HTTPS 且浏览器给出 `beforeinstallprompt` 时，那一行本身就是安装按钮。
 - 文案精简：离线提示压成一句「离线不可用，需连接服务器」，「网络可用；播放控制仍需连接服务器」整句删除，缓存准备失败压成「离线不可用，重新加载可重试」；manifest 图标补 `any maskable` 用途，`index.html` 补 `apple-mobile-web-app-title`。
 - 前端缓存：`sw.js` 的 `CACHE_VERSION` 由 v29 升到 v31。
+- 网络播放输出统一走「播放设备」这一道闸门：UPnP / DLNA 渲染器与 AirPlay 音箱（AirPlay 仅 Linux 服务端）由发现循环搜索到就登记进列表，但**默认未启用**；旧版的「批准」按钮和并行的批准列表取消，批准与启用原是同一决定的两次表达。服务端在每条推送入口（DLNA/AirPlay 的播放与队列、快捷播放与自动播放、旧接口兼容路径）先读 `node_devices.enabled`，未启用直接返回 `device_not_activated` 并指名设备，既不建立端点、也不启动 sidecar、更不发一帧音频。启用状态按稳定标识存库（DLNA 认 UDN，AirPlay 认设备标识/MAC），换 IP、重新发现、服务重启都不丢，不应答只标「离线」而不自动删行；播放途中关掉开关会立即停止该设备播放并释放端点（DLNA 真发一次 `Stop`，AirPlay 结束 sidecar）并记入操作日志。从旧版升级时做一次性的映射，已批准的设备变成已启用，不会升级完集体失效。播放目标选择器只列已启用且在线的设备，`GET /api/v1/devices/network` 一次给出两类设备与「已发现但不可驱动」的候选。
+- AirPlay 输出（仅 Linux 服务端）：服务端新增一条与 DLNA 并列的网络输出路径——把 S16LE 裸 PCM 灌进 `cliairplay` 子进程的标准输入，播放控制走命名管道，RAOP / AirPlay 2 的握手、加密与时序由上游完成。音箱发现复用 ZAT 的 mDNS / DNS-SD 栈，同时浏览 `_raop._tcp` 与 `_airplay._tcp`，默认每 3 分钟做一次、每次 2 秒；候选音箱 9 分钟不应答才离开列表，手动「忽略」记 24 天，与 DLNA 同一套习惯。本版固定 44100／16／立体声，一台音箱一个进程、一次只推一台，多房间留后续版本。需要配对的 AirPlay 2 音箱走屏上 PIN 配对，有密码的经典 RAOP 填密码框；配对凭据与接收端密码不回传客户端、不写日志、不进错误文案。发布包与容器镜像自带固定版本的 `cliairplay`（0.5.24），构建期与安装期各按上游 SHA-256 校验一次，自备二进制用 `HIFIHUB_CLIAIRPLAY` 指定。平台限制来自上游本身：cliairplay 只发布 Linux 二进制，所以 Windows 服务端的 AirPlay 区块只显示原因、不出现可点的开关。
 - 统一发布：服务端、Linux Agent、安卓核心与 APK、构建脚本、CI、容器镜像、MCP 插件及官网下载入口统一为 0.94。
 - 升级建议：从 0.93 换二进制即可，数据库结构与曲库索引、播放授权文件都不需要迁移；服务端本机的输出选择记在 `server_state` 的新键里，未选择时仍走系统默认。Linux 本机出声仍需要机器上有 `aplay`／`pw-play`／`paplay` 之一，且服务端运行账户能访问音频设备（部署侧可用 systemd `SupplementaryGroups=audio`）。详见 [CHANGELOG.md](CHANGELOG.md) 的「推荐与升级注意事项」。
 
@@ -26,7 +28,7 @@ Zephyr HiFi Kit 把音乐文件、曲库和本地或网络播放设备连接起�
 | 音乐源 | 服务端本地绝对路径、SMB/NAS；Windows 通过系统 SMB/UNC 会话连接，Linux 使用 CIFS 后端，也可添加预挂载目录 |
 | 源生命周期 | 同一实际来源复用已有源；默认增量扫描，按文件大小与修改时间跳过未变化文件；可完全重新扫描；归档保留索引与来源身份，不删除原始音乐 |
 | 曲库 | 艺术家、专辑、曲目、流派、年份、作曲家、文件夹浏览；搜索、排序、分页、收藏、播放列表、历史与聆听统计 |
-| 播放 | ZAT 推流与服务端本机输出（Windows 经 WinMM，Linux 经 aplay/pw-play/paplay）；每播放设备独立队列与模式（空闲设备入队即播）、暂停/恢复/停止、定位、音量、16 段 EQ/PEQ 与定时关闭；远程终端支持 DSD PCM/DoP，本机 PCM 输出不支持 MQA/DoP 位完美直通 |
+| 播放 | ZAT 推流、服务端本机输出（Windows 经 WinMM，Linux 经 aplay/pw-play/paplay）与网络输出（UPnP / DLNA 渲染器，AirPlay 音箱仅 Linux 服务端）；每播放设备独立队列与模式（空闲设备入队即播）、暂停/恢复/停止、定位、音量、16 段 EQ/PEQ 与定时关闭；远程终端支持 DSD PCM/DoP，本机 PCM 输出不支持 MQA/DoP 位完美直通 |
 | 管理员 | 单管理员、会话 Cookie 与姓名/称呼；本机 localhost 自动获得可信会话，远程管理仍需显式登录；不是多用户账号系统或角色切换，敏感接口在服务端再次校验 |
 | 首次使用 | 可跳过的欢迎页与三步引导；称呼和进度持久化；跳过不会创建密码、自动安装终端或绕过权限 |
 | 终端管理 | 一次性注册令牌、SSH 自动安装（主机指纹确认）、在线状态、逐终端授权、DAC 与播放保护配置、Linux 软件安装及系统维护 |
@@ -40,11 +42,12 @@ Zephyr HiFi Kit 把音乐文件、曲库和本地或网络播放设备连接起�
 
 - **管理版服务端**：纯 Go 构建可解码 FLAC（16/24/32-bit）与受支持的整数 PCM WAV；Linux CGO 音频版继续使用 libFLAC。MQA / MQA-CD 可识别并位完美直通至 DAC（不重采样、锁定软件音量），展开由 DAC 完成；DSD 默认转换为 PCM，按播放设备显式选择 DoP 后才位完美直通；不支持 DoP 时使用 ffmpeg PCM 回退；原生 DSD 传输待后续版本。
 - **服务端本机音频**：枚举本机真实输出（`win:<guid>`／`hw:C,D`／PipeWire·Pulse sink），选哪台走哪台，不占终端席位；未选择时走系统默认设备。Windows 经 WinMM，Linux 把 S16LE 裸 PCM 交给 `aplay`／`pw-play`／`paplay`；两者都支持 S16LE、既有采样率与最多双声道，其他 PCM/DSD 由 ffmpeg 转换；不支持 MQA/DoP 位完美直通。Linux 侧需要机器上装有上述任一命令且运行账户在 `audio` 组里。
+- **AirPlay 输出**：只有 Linux 服务端能当 AirPlay 发送端，因为上游 `cliairplay` 只发布 Linux 二进制。服务端把解码后的 S16LE PCM（44.1 kHz／立体声，DSD 与更高码率先转成 PCM）灌进 cliairplay 子进程，RAOP 与 AirPlay 2 的会话由上游建立；音箱是被推的一方，不会反向连服务端，因此不需要额外开放监听端口，前提是服务端与音箱在同一可达网段、mDNS 组播能通。一台音箱一个进程、一次只推一台，多房间留后续版本；未装或校验不过 cliairplay 时，这一条路径显示原因并停用，其他播放不受影响。
 - **管理版 Linux 终端**：没有 ALSA 播放后端，用于管理与下发，不具备 ZAT 实际出声能力。真实播放须换装音频版终端。
 - **音频版 Linux 终端**：CGO + ALSA；输出能否保持原采样率/位深取决于 DAC、设备选择和音量等设置，不作无条件“比特完美”保证。
 - **Linux 终端支持矩阵**：首批正式支持 Ubuntu 22.04/24.04、Debian 12、Raspberry Pi OS Bookworm；`ID_LIKE` 指向 Debian/Ubuntu 的同源衍生版（如 Armbian）在警告后安装。管理包与音频包均提供 amd64、arm64、armhf；Raspberry Pi OS 不支持 amd64。有声卡的终端优先安装音频包。安装脚本与终端控制台都会给出兼容性检测结果。
 - **Android**：AAudio 优先请求独占模式，失败时可回退共享模式；实际效果取决于设备和系统音频路径。
-- `ffmpeg`、`ffprobe`、GPG 均不随 Windows 包捆绑。其按功能安装的用途与当前解码限制见 [INSTALL.md](INSTALL.md)；不要假定安装外部工具便自动扩展所有播放能力。
+- `ffmpeg` 是安装期依赖：Linux 安装脚本检测缺失时自动安装（容器镜像已内置），Windows 启动脚本检测缺失时给出 `winget install Gyan.FFmpeg` 命令，ZIP 仍不捆绑外部工具；自备二进制可用 `HIFIHUB_FFMPEG` 指定。`ffprobe`、GPG 仍按功能自选，用途与当前解码限制见 [INSTALL.md](INSTALL.md)；不要假定安装外部工具便自动扩展所有播放能力。
 
 ## 获取 0.94
 
@@ -55,6 +58,7 @@ Zephyr HiFi Kit 把音乐文件、曲库和本地或网络播放设备连接起�
 | Linux 多架构服务端管理包 | `Zephyr-HiFi-Kit-server-0.94.tar.gz` |
 | Linux 服务端音频包 | `Zephyr-HiFi-Kit-server-0.94-audio-amd64.tar.gz` / `Zephyr-HiFi-Kit-server-0.94-audio-arm64.tar.gz` |
 | Windows amd64 服务端 | `Zephyr-HiFi-Kit-server-0.94-windows-amd64.zip` |
+| Windows amd64 服务端安装程序（可选，按当前用户安装） | `Zephyr-HiFi-Kit-server-0.94-windows-amd64-setup.exe` |
 | Linux 终端管理 deb | `Zephyr-HiFi-Kit-terminal-0.94-linux-amd64.deb` / `Zephyr-HiFi-Kit-terminal-0.94-linux-arm64.deb` / `Zephyr-HiFi-Kit-terminal-0.94-linux-armhf.deb` |
 | Linux 终端管理合集 | `Zephyr-HiFi-Kit-terminal-0.94-linux.tar.gz` |
 | Linux 音频终端包 | `Zephyr-HiFi-Kit-terminal-0.94-audio-amd64.tar.gz` / `Zephyr-HiFi-Kit-terminal-0.94-audio-arm64.tar.gz` / `Zephyr-HiFi-Kit-terminal-0.94-audio-armhf.tar.gz` |
@@ -81,6 +85,8 @@ Set-Location .\Zephyr-HiFi-Kit-server-0.94-windows-amd64
 打开 `http://localhost:8080/`。脚本默认 HTTP `127.0.0.1:8080`、ZAT `0.0.0.0:7800`，数据放在 `$env:LOCALAPPDATA\Zephyr-HiFi-Kit\data`。迁移时在启动前用 `HIFIHUB_DATA_DIR` 指回原数据目录。脚本默认关闭服务端自更新、自动安装更新与终端版本收敛。需要直接出声时，在侧栏「播放设备」页选择“服务端本机音频”，详见 [INSTALL.md](INSTALL.md) 2.6。
 
 若 PowerShell 执行策略限制脚本，不要全局关闭执行策略；[安装指南](INSTALL.md)提供手动设置环境变量并直接运行 EXE 的等价方法。LAN 访问须明确配置 `HIFIHUB_LISTEN`、仅向可信 LAN 开放防火墙，并考虑 TLS/反代限制。
+
+同版本另有 `Zephyr-HiFi-Kit-server-0.94-windows-amd64-setup.exe`：装的就是上面这个 ZIP 的目录内容，按当前用户放到 `%LOCALAPPDATA%\Zephyr-HiFi-Kit\server`，给开始菜单入口和可选的登录自启，不注册 Windows 服务、不改防火墙与执行策略，卸载只删程序目录并保留数据目录。详见 [安装指南](INSTALL.md) 2.10。
 
 ### Linux 服务端
 
@@ -138,4 +144,4 @@ node --test internal/web/*.test.cjs
 
 Linux 音频构建另需 CGO、libFLAC、ALSA 开发库；Android 需 SDK/NDK 与 Gradle，详见 [INSTALL.md](INSTALL.md)。以上为复现命令，不代表本次文档更新已运行这些测试。
 
-[官网](https://zephyr.hk) · services@zephyr.hk · GNU AGPL-3.0 [LICENSE](LICENSE)
+[官网](https://zephyr.hk) · services@zephyr.hk · GNU AGPL-3.0 [LICENSE](LICENSE) · [NOTICE](NOTICE) · [第三方许可声明](THIRD_PARTY_NOTICES.md)

@@ -564,12 +564,20 @@ Set-Location .\Zephyr-HiFi-Kit-server-0.94-windows-amd64
         <li>For LAN access set <code>$env:HIFIHUB_LISTEN='0.0.0.0:8080'</code> before starting and open only the ports trusted terminals need in the firewall. The admin tiers match the Linux card (direct HTTPS, or plain HTTP from a private address while <code>HIFIHUB_ADMIN_ALLOW_HTTP=true</code>); widening the listener or forging proxy headers never bypasses authentication, and an SSH tunnel is the usual way to administer remotely.</li>
         <li>Local playback lists the outputs the machine actually has — active Windows endpoints, Linux <code>hw:C,D</code> plus PipeWire/Pulse sinks — and uses the system default when nothing is picked, without consuming a terminal seat: queues, pause/resume, seeking, stop, software volume and EQ, in S16LE up to two channels, with ffmpeg converting other PCM/DSD. MQA/DoP bit-perfect passthrough is not supported.</li>
         <li>Remote playback depends on the server and terminal build chosen, and native DSD transport is not implemented yet — the full decode matrix is in <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/README.en.md">README.en.md</a> and <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md">INSTALL.md</a>.</li>
+        <li>Prefer not to unzip by hand? The same release carries <code>Zephyr-HiFi-Kit-server-0.94-windows-amd64-setup.exe</code>, which installs exactly the directory above: per user, with Start Menu entries and an optional start-at-sign-in task, no service registration and no firewall or execution-policy change, and an uninstall that keeps the data directory. See <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md">INSTALL.md</a> 2.10.</li>
       </ul>
+      <div class="dl-stack">
       <a class="dl-item" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v0.94/Zephyr-HiFi-Kit-server-0.94-windows-amd64.zip">
         <span class="dl-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 19h16"/></svg></span>
         <span class="dl-txt"><b>Zephyr-HiFi-Kit-server-0.94-windows-amd64.zip</b><i>Windows server · amd64 · started with PowerShell</i></span>
         <span class="dl-go">Download</span>
       </a>
+      <a class="dl-item" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v0.94/Zephyr-HiFi-Kit-server-0.94-windows-amd64-setup.exe">
+        <span class="dl-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 19h16"/></svg></span>
+        <span class="dl-txt"><b>Zephyr-HiFi-Kit-server-0.94-windows-amd64-setup.exe</b><i>Windows server · amd64 · installer (optional, per user)</i></span>
+        <span class="dl-go">Download</span>
+      </a>
+      </div>
     </div>
     <div class="dl-lead rv">
       <h3>Downloads · v0.94</h3>
@@ -675,9 +683,9 @@ Set-Location .\Zephyr-HiFi-Kit-server-0.94-windows-amd64
           <tr><th>Console</th><td><code>go:embed</code>-embedded SPA, shipped inside the binary</td></tr>
           <tr><th>Targets</th><td>Linux multi-arch management build + systemd; Linux amd64 / arm64 audio builds; Windows amd64 + PowerShell</td></tr>
           <tr><th>Listeners</th><td>Linux installer <code>0.0.0.0:8080</code>; Windows <code>start.ps1</code> defaults to HTTP <code>127.0.0.1:8080</code> with ZAT on <code>0.0.0.0:7800</code>; admin operations from localhost, over direct HTTPS, or over cleartext HTTP from private addresses by default</td></tr>
-          <tr><th>Dependencies</th><td>Linux: gnupg (verification) · cifs-utils (SMB mounts); Windows: install GPG as needed and put ffmpeg on the service account PATH for local PCM/DSD conversion and remote DoP fallback; the Windows ZIP bundles none of them</td></tr>
+          <tr><th>Dependencies</th><td>Linux: gnupg (verification) · cifs-utils (SMB mounts); ffmpeg is an install-time dependency — the Linux installer runs apt-get install when it is missing (skip with HIFIHUB_SKIP_FFMPEG=1), the container image ships it, and start.ps1 on Windows detects its absence and prints winget install Gyan.FFmpeg (the ZIP bundles nothing); point HIFIHUB_FFMPEG at a self-supplied binary; GPG as needed; ffmpeg covers local PCM/DSD conversion, remote DoP fallback and WebDAV streaming</td></tr>
           <tr><th>Audio build</th><td>Linux CGO + libFLAC decoding (also needs <code>libflac8</code> / <code>libflac12</code>)</td></tr>
-          <tr><th>License</th><td>GNU AGPL-3.0 (v0.90 and earlier: PolyForm Noncommercial 1.0.0)</td></tr>
+          <tr><th>License</th><td>GNU AGPL-3.0 (v0.90 and earlier: PolyForm Noncommercial 1.0.0); copyright and the required notice live in <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/NOTICE" target="_blank" rel="noopener">NOTICE</a>, third-party terms in <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/THIRD_PARTY_NOTICES.md" target="_blank" rel="noopener">THIRD_PARTY_NOTICES.md</a></td></tr>
         </table>
       </div>
       <div class="spec-card rv">
