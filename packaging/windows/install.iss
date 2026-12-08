@@ -91,7 +91,7 @@ Name: "{userprograms}\Zephyr HiFi Kit Remote"; Filename: "{app}\remote\zephyr-re
 Name: "{userdesktop}\Zephyr HiFi Kit Remote"; Filename: "{app}\remote\zephyr-remote.exe"; Tasks: desktopicon; Comment: "Control Zephyr HiFi Kit playback"
 ; {autostart} is the current user's Startup folder: visible in Explorer and in Task Manager's Startup
 ; tab, removable by the user without a registry editor, and deleted again by the uninstaller.
-Name: "{autostart}\{#MyAppName}"; Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\start.ps1"""; WorkingDir: "{app}"; IconFilename: "{app}\Zephyr-HiFi-Kit-server.exe"; Tasks: autostart
+Name: "{userstartup}\{#MyAppName}"; Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\start.ps1"""; WorkingDir: "{app}"; IconFilename: "{app}\Zephyr-HiFi-Kit-server.exe"; Tasks: autostart
 
 [Tasks]
 Name: "autostart"; Description: "Start the server when this user signs in"; GroupDescription: "Startup: server-local audio needs a signed-in session. If the machine is left at the lock screen, WinMM output may be unavailable."
