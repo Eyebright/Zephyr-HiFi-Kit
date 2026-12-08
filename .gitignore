@@ -11,6 +11,9 @@ build-trackrow/
 *.deb
 *.tar.gz
 *.asc.bak
+# a server binary built at the repository root by hand; /hifihub-server is anchored so the
+# cmd/hifihub-server source directory stays visible to git
+/hifihub-server
 
 # scripts/fetch-cliairplay.sh drops the pinned sidecar binaries beside the pin; the pin
 # (VERSION, SHA256SUMS, LICENSE, THIRD_PARTY_NOTICES.md) is what belongs in git.
