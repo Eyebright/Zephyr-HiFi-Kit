@@ -2,6 +2,7 @@ package library
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -146,4 +147,60 @@ func assertScanSnapshot(t *testing.T, s *Service, id string) map[string]Track {
 		t.Fatal(err)
 	}
 	return sourceTracksByPath(t, s, id)
+}
+
+func TestScanRefusesToWipeAnEmptySource(t *testing.T) {
+	s, _ := newService(t, &fakeRunner{}, t.TempDir())
+	target := t.TempDir()
+	m := addMountedLocalSource(t, s, target)
+	buildWAV(t, filepath.Join(target, "a.wav"))
+	buildWAV(t, filepath.Join(target, "b.wav"))
+	before := assertScanSnapshot(t, s, m.ID)
+	// The host mount vanished: the source directory is now empty. A 2026-12-08
+	// scan read exactly this state and deleted 32310 rows.
+	for _, name := range []string{"a.wav", "b.wav"} {
+		if err := os.Remove(filepath.Join(target, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx := context.Background()
+	res, err := s.ScanChanges(ctx, m.ID, false)
+	if !errors.Is(err, ErrEmptySource) {
+		t.Fatalf("an empty source must fail the scan: %+v %v", res, err)
+	}
+	if res != (ScanResult{}) {
+		t.Fatalf("a refused scan must not report counters: %+v", res)
+	}
+	if kept := sourceTracksByPath(t, s, m.ID); len(kept) != len(before) {
+		t.Fatalf("refused scan deleted rows: %+v", kept)
+	}
+	mount, merr := s.GetMount(m.ID)
+	if merr != nil || mount.Status != StatusError || mount.Detail == "" {
+		t.Fatalf("refused scan must mark the source broken: %+v %v", mount, merr)
+	}
+	// The source is in the error state now, so further scans are refused at the
+	// gate until the operator reconnects it; the rows must survive that too.
+	if _, err := s.ScanChanges(ctx, m.ID, true); err == nil {
+		t.Fatal("a broken source must refuse further scans")
+	}
+	if kept := sourceTracksByPath(t, s, m.ID); len(kept) != len(before) {
+		t.Fatalf("refused rescan deleted rows: %+v", kept)
+	}
+	// The share is back: reconnecting and scanning restores every row with its
+	// identity, so playlists and favorites keep pointing at the same tracks.
+	buildWAV(t, filepath.Join(target, "a.wav"))
+	buildWAV(t, filepath.Join(target, "b.wav"))
+	if _, err := s.Mount(ctx, m.ID); err != nil {
+		t.Fatal(err)
+	}
+	res, err = s.ScanChanges(ctx, m.ID, false)
+	if err != nil || res.Updated != len(before) {
+		t.Fatalf("scan after reconnecting: %+v %v", res, err)
+	}
+	after := sourceTracksByPath(t, s, m.ID)
+	for rel, old := range before {
+		if got, ok := after[rel]; !ok || got.ID != old.ID || got.AddedAt != old.AddedAt {
+			t.Fatalf("identity lost after recovery for %s: %+v", rel, got)
+		}
+	}
 }

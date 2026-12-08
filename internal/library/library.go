@@ -1102,6 +1102,16 @@ func (s *Service) scanChanges(ctx context.Context, id string, full bool) (ScanRe
 	result.Updated = max(0, result.Updated+cueStats.updated-cueStats.droppedUpdated)
 	result.Unchanged += cueStats.unchanged
 	backfill = append(backfill, cueStats.needsCover...)
+	// A walk that offered no audio file at all while the index still holds rows
+	// is not a trusted deletion signal: the host mount may have vanished and left
+	// an empty directory in its place, and a full scan runs on the same walk, so
+	// it gets the same guard. The rows stay, the source is marked broken so the
+	// mount-anomaly alert fires, and the operator reconnects it once the share is
+	// back; genuinely emptying a source is done by removing it.
+	if len(remaining) > 0 && result.Added == 0 && result.Updated == 0 && result.Unchanged == 0 {
+		s.setStatus(id, StatusError, fmt.Sprintf("扫描未发现任何音频文件，已保留 %d 条曲目索引", len(remaining)), 0)
+		return ScanResult{}, fmt.Errorf("%w：源目录本轮没有发现任何音频文件，但曲库仍有 %d 条曲目，为防误删已全部保留。请确认 NAS 共享或挂载已恢复后重新连接该源再扫描；若确已清空该目录，请移除并重新添加此音乐源", ErrEmptySource, len(remaining))
+	}
 	result.Removed = len(remaining)
 	s.progUpdate(func(p *ScanProgress) {
 		p.Phase = "writing"
@@ -1713,3 +1723,9 @@ func intRef(v int) *int { return &v }
 
 // ErrNotMounted is returned when playback/scan needs a live mount.
 var ErrNotMounted = fmt.Errorf("共享未挂载")
+
+// ErrEmptySource marks a scan that saw no audio file at all while the source
+// still owns index rows — the signature of a lost host mount or an offline NAS
+// presenting an empty directory, not of a user emptying their library. Such a
+// scan refuses to delete; callers match it with errors.Is.
+var ErrEmptySource = errors.New("曲库扫描中止")

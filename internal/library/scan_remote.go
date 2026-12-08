@@ -206,6 +206,14 @@ func (s *Service) scanRemoteChanges(ctx context.Context, m Mount, full bool) (Sc
 		result.Unchanged += len(remaining)
 		remaining = map[string]Track{}
 	}
+	// What survives the keep-all above is a complete listing with no audio file at
+	// all while the index still holds rows: the same not-a-deletion-order guard the
+	// local walk applies, because an empty share answers a mount that moved, not a
+	// user who deleted their library.
+	if len(remaining) > 0 && result.Added == 0 && result.Updated == 0 && result.Unchanged == 0 {
+		s.setStatus(id, StatusError, fmt.Sprintf("扫描未发现任何音频文件，已保留 %d 条曲目索引", len(remaining)), 0)
+		return ScanResult{}, fmt.Errorf("%w：网盘目录本轮没有发现任何音频文件，但曲库仍有 %d 条曲目，为防误删已全部保留。请确认网盘可访问后重新连接该源再扫描；若确已清空该目录，请移除并重新添加此音乐源", ErrEmptySource, len(remaining))
+	}
 	result.Removed = len(remaining)
 	s.progUpdate(func(p *ScanProgress) {
 		p.Phase = "writing"
