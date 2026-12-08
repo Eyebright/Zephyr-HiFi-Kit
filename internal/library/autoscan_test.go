@@ -96,7 +96,7 @@ func TestAutoScanSkipsBusySlotWithoutQueueing(t *testing.T) {
 	if got := mountScanResult(t, s, m.ID); got != (ScanResult{}) {
 		t.Fatalf("auto scan overwrote the running scan: %+v", got)
 	}
-	if p := s.ScanProgress(); !p.Running || p.MountID != "mnt-manual" {
+	if p := s.ScanProgress(); !p.Running || p.SourceID != "mnt-manual" {
 		t.Fatalf("auto scan clobbered the live progress of the manual scan: %+v", p)
 	}
 	// The skipped trigger is gone, not queued: once the slot frees, the regular
@@ -482,7 +482,7 @@ func TestAutoScanSkipsTheRoundWhileTheBootResumeWalks(t *testing.T) {
 	if tracks, err := s.ListTracks(m.ID); err != nil || len(tracks) != 0 {
 		t.Fatalf("the scheduler walked a source the resume owns: %+v %v", tracks, err)
 	}
-	if p := s.ScanProgress(); !p.Running || p.MountID != m.ID {
+	if p := s.ScanProgress(); !p.Running || p.SourceID != m.ID {
 		t.Fatalf("the skipped pass clobbered the resume progress: %+v", p)
 	}
 }

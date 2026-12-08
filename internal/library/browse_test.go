@@ -13,9 +13,9 @@ func browseYear(n int) *int         { return &n }
 
 func seedBrowseTrack(t *testing.T, s *Service, tr Track) {
 	t.Helper()
-	_, err := s.db.Exec(`INSERT INTO tracks(id,mount_id,path,rel_path,title,artist,album,genre,album_artist,composer,year,
+	_, err := s.db.Exec(`INSERT INTO tracks(id,source_id,path,rel_path,title,artist,album,genre,album_artist,composer,year,
 		disc_number,track_number,cover_hash,duration_ms,added_at,mtime_ns,scanned_at,decodable) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		tr.ID, tr.MountID, "/test/"+tr.RelPath, tr.RelPath, tr.Title, tr.Artist, tr.Album, tr.Genre, tr.AlbumArtist, tr.Composer, tr.Year,
+		tr.ID, tr.SourceID, "/test/"+tr.RelPath, tr.RelPath, tr.Title, tr.Artist, tr.Album, tr.Genre, tr.AlbumArtist, tr.Composer, tr.Year,
 		tr.DiscNumber, tr.TrackNumber, tr.CoverHash, tr.DurationMS, tr.AddedAt, tr.MtimeNS, 1, boolInt(tr.Decodable))
 	if err != nil {
 		t.Fatal(err)
@@ -44,7 +44,7 @@ func TestBrowseAlbumGroupCollapsesCompilation(t *testing.T) {
 		{ID: "g5", Title: "Solo", Artist: "Alpha", Album: "Solitude", RelPath: "Alpha/Solitude/01 Solo.wav", Decodable: true, DurationMS: 5000, AddedAt: 50, AlbumGroupArtist: "Alpha", AlbumGroupKind: AlbumGroupSingle},
 	}
 	for _, tr := range grouped {
-		tr.MountID = m.ID
+		tr.SourceID = m.ID
 		seedGroupedTrack(t, s, tr)
 	}
 	albums := mustBrowse(t, s, BrowseQuery{Category: "albums"})
@@ -98,7 +98,7 @@ func browseFixture(t *testing.T) (*Service, string) {
 		{ID: "e", Title: "Unknown", RelPath: "Other/e.wav", Decodable: true, DurationMS: 5000, AddedAt: 50},
 	}
 	for _, tr := range tracks {
-		tr.MountID = m.ID
+		tr.SourceID = m.ID
 		seedBrowseTrack(t, s, tr)
 	}
 	return s, m.ID
@@ -149,7 +149,7 @@ func TestBrowseSevenCategoriesAndPinyin(t *testing.T) {
 	if track.Items[0].Track == nil || track.Items[0].Track.AlbumArtist != "王菲" || track.Items[0].Track.Composer != "Bach, Johann Sebastian; Mozart" || track.Items[0].Track.TrackNumber != 2 {
 		t.Fatalf("track metadata: %+v", track)
 	}
-	folders := mustBrowse(t, s, BrowseQuery{Category: "folders", MountID: m})
+	folders := mustBrowse(t, s, BrowseQuery{Category: "folders", SourceID: m})
 	if folders.Total != 5 || folders.TotalTracks != 5 {
 		t.Fatalf("folders: %+v", folders)
 	}
@@ -213,7 +213,7 @@ func decadeBrowseFixture(t *testing.T) *Service {
 		{ID: "after", Year: 1990},
 		{ID: "last", Year: 9999},
 	} {
-		tr.MountID, tr.RelPath, tr.Title = m.ID, tr.ID+".wav", tr.ID
+		tr.SourceID, tr.RelPath, tr.Title = m.ID, tr.ID+".wav", tr.ID
 		tr.Decodable, tr.DurationMS = true, 1000
 		seedBrowseTrack(t, s, tr)
 	}
@@ -337,7 +337,7 @@ func TestBrowseYearRangeAlbumDrilldownAndSelection(t *testing.T) {
 	for i := range wantIDs {
 		id := fmt.Sprintf("t%02d", i)
 		wantIDs[i] = id
-		seedBrowseTrack(t, s, Track{ID: id, MountID: m.ID, RelPath: id + ".wav", Title: id, Artist: "Guest", AlbumArtist: "Band", Album: fmt.Sprintf("Album %02d", i), Year: 1980 + i%10, Decodable: true})
+		seedBrowseTrack(t, s, Track{ID: id, SourceID: m.ID, RelPath: id + ".wav", Title: id, Artist: "Guest", AlbumArtist: "Band", Album: fmt.Sprintf("Album %02d", i), Year: 1980 + i%10, Decodable: true})
 	}
 	for _, tr := range []Track{
 		{ID: "before", Artist: "Band", Album: "Album 00", Year: 1979, Decodable: true},
@@ -346,7 +346,7 @@ func TestBrowseYearRangeAlbumDrilldownAndSelection(t *testing.T) {
 		{ID: "undecodable", Artist: "Band", Album: "Album 00", Year: 1985},
 		{ID: "other-artist", Artist: "Solo", Album: "Album 00", Year: 1989, Decodable: true},
 	} {
-		tr.MountID, tr.RelPath, tr.Title = m.ID, tr.ID+".wav", tr.ID
+		tr.SourceID, tr.RelPath, tr.Title = m.ID, tr.ID+".wav", tr.ID
 		seedBrowseTrack(t, s, tr)
 	}
 	decades := mustBrowse(t, s, BrowseQuery{Category: "years", Artist: browseString("Band"), Q: "1985"})
@@ -405,7 +405,7 @@ func TestBrowseYearRangeAlbumDrilldownAndSelection(t *testing.T) {
 		('empty','localhost','Empty','/empty',1,'local'),('outside','localhost','Outside','/outside',1,'local')`); err != nil {
 		t.Fatal(err)
 	}
-	seedBrowseTrack(t, s, Track{ID: "outside", MountID: "outside", RelPath: "outside.wav", Year: 1990, Decodable: true})
+	seedBrowseTrack(t, s, Track{ID: "outside", SourceID: "outside", RelPath: "outside.wav", Year: 1990, Decodable: true})
 	q = BrowseQuery{Category: "folders", YearFrom: browseYear(1980), YearTo: browseYear(1989)}
 	page := mustBrowse(t, s, q)
 	ids, err = s.SelectTracks(q)
@@ -446,7 +446,7 @@ func TestBrowsePaginationSortAndSelection(t *testing.T) {
 	s, _ := newService(t, &fakeRunner{}, t.TempDir())
 	m := insertMounted(t, s, t.TempDir())
 	for i := 0; i < 60; i++ {
-		seedBrowseTrack(t, s, Track{ID: fmt.Sprintf("t%02d", i), MountID: m.ID, RelPath: fmt.Sprintf("%02d.wav", i), Title: "相同", Artist: "王菲", Album: "Album", Year: 2000 + i, AddedAt: int64(i), DurationMS: i, Decodable: i%2 == 0})
+		seedBrowseTrack(t, s, Track{ID: fmt.Sprintf("t%02d", i), SourceID: m.ID, RelPath: fmt.Sprintf("%02d.wav", i), Title: "相同", Artist: "王菲", Album: "Album", Year: 2000 + i, AddedAt: int64(i), DurationMS: i, Decodable: i%2 == 0})
 	}
 	seen := map[string]bool{}
 	for p := 1; p <= 3; p++ {
@@ -497,10 +497,10 @@ func TestBrowseAlbumSortRules(t *testing.T) {
 	s, _ := newService(t, &fakeRunner{}, t.TempDir())
 	m := insertMounted(t, s, t.TempDir())
 	for _, tr := range []Track{
-		{ID: "f1", MountID: m.ID, Title: "Fresh", Artist: "Mid Artist", Album: "Fresh", RelPath: "Mid/Fresh/01.wav", Decodable: true, AddedAt: 30},
-		{ID: "m1", MountID: m.ID, Title: "Late Night", Artist: "Alpha", Album: "Midnight", RelPath: "Alpha/Midnight/01.wav", Decodable: true, AddedAt: 20},
-		{ID: "o1", MountID: m.ID, Title: "Old One", Artist: "Zeta", Album: "Oldies", RelPath: "Zeta/Oldies/01.wav", Decodable: true, AddedAt: 10},
-		{ID: "o2", MountID: m.ID, Title: "Old Two", Artist: "Zeta", Album: "Oldies", RelPath: "Zeta/Oldies/02.wav", Decodable: true, AddedAt: 11},
+		{ID: "f1", SourceID: m.ID, Title: "Fresh", Artist: "Mid Artist", Album: "Fresh", RelPath: "Mid/Fresh/01.wav", Decodable: true, AddedAt: 30},
+		{ID: "m1", SourceID: m.ID, Title: "Late Night", Artist: "Alpha", Album: "Midnight", RelPath: "Alpha/Midnight/01.wav", Decodable: true, AddedAt: 20},
+		{ID: "o1", SourceID: m.ID, Title: "Old One", Artist: "Zeta", Album: "Oldies", RelPath: "Zeta/Oldies/01.wav", Decodable: true, AddedAt: 10},
+		{ID: "o2", SourceID: m.ID, Title: "Old Two", Artist: "Zeta", Album: "Oldies", RelPath: "Zeta/Oldies/02.wav", Decodable: true, AddedAt: 11},
 	} {
 		seedBrowseTrack(t, s, tr)
 	}
@@ -590,9 +590,9 @@ func TestBrowseAddedTieUsesFileMtime(t *testing.T) {
 	s, _ := newService(t, &fakeRunner{}, t.TempDir())
 	m := insertMounted(t, s, t.TempDir())
 	for _, tr := range []Track{
-		{ID: "z1", MountID: m.ID, Title: "Zebra", Artist: "Zeta", Album: "Zebra", RelPath: "Zeta/Zebra/01.wav", Decodable: true, AddedAt: 40, MtimeNS: 200},
-		{ID: "a1", MountID: m.ID, Title: "Apple", Artist: "Alpha", Album: "Apple", RelPath: "Alpha/Apple/01.wav", Decodable: true, AddedAt: 40, MtimeNS: 100},
-		{ID: "o1", MountID: m.ID, Title: "Old", Artist: "Alpha", Album: "Old", RelPath: "Alpha/Old/01.wav", Decodable: true, AddedAt: 30, MtimeNS: 900},
+		{ID: "z1", SourceID: m.ID, Title: "Zebra", Artist: "Zeta", Album: "Zebra", RelPath: "Zeta/Zebra/01.wav", Decodable: true, AddedAt: 40, MtimeNS: 200},
+		{ID: "a1", SourceID: m.ID, Title: "Apple", Artist: "Alpha", Album: "Apple", RelPath: "Alpha/Apple/01.wav", Decodable: true, AddedAt: 40, MtimeNS: 100},
+		{ID: "o1", SourceID: m.ID, Title: "Old", Artist: "Alpha", Album: "Old", RelPath: "Alpha/Old/01.wav", Decodable: true, AddedAt: 30, MtimeNS: 900},
 	} {
 		seedBrowseTrack(t, s, tr)
 	}
@@ -617,15 +617,15 @@ func TestBrowseAddedTieUsesFileMtime(t *testing.T) {
 
 func TestBrowseFoldersAndSelection(t *testing.T) {
 	s, m := browseFixture(t)
-	page := mustBrowse(t, s, BrowseQuery{Category: "folders", MountID: m, Directory: "中文"})
+	page := mustBrowse(t, s, BrowseQuery{Category: "folders", SourceID: m, Directory: "中文"})
 	if page.Total != 1 || page.Items[0].Kind != "folder" || page.Items[0].Directory != "中文/子目录" || page.Items[0].TrackCount != 1 {
 		t.Fatalf("direct child: %+v", page)
 	}
-	page = mustBrowse(t, s, BrowseQuery{Category: "folders", MountID: m, Directory: "中文/子目录"})
+	page = mustBrowse(t, s, BrowseQuery{Category: "folders", SourceID: m, Directory: "中文/子目录"})
 	if page.Total != 1 || page.Items[0].Track == nil || page.Items[0].Track.ID != "a" {
 		t.Fatalf("directory track: %+v", page)
 	}
-	page = mustBrowse(t, s, BrowseQuery{Category: "folders", MountID: m, Q: "子目录", Recursive: true})
+	page = mustBrowse(t, s, BrowseQuery{Category: "folders", SourceID: m, Q: "子目录", Recursive: true})
 	if page.Total != 2 || page.TotalTracks != 1 {
 		t.Fatalf("recursive search: %+v", page)
 	}
@@ -633,10 +633,10 @@ func TestBrowseFoldersAndSelection(t *testing.T) {
 		q BrowseQuery
 		n int
 	}{
-		{BrowseQuery{Category: "folders", MountID: m}, 2},
-		{BrowseQuery{Category: "folders", MountID: m, Recursive: true}, 4},
-		{BrowseQuery{Category: "tracks", MountID: m, Directory: "中文"}, 0},
-		{BrowseQuery{Category: "tracks", MountID: m, Directory: "中文", Recursive: true}, 1},
+		{BrowseQuery{Category: "folders", SourceID: m}, 2},
+		{BrowseQuery{Category: "folders", SourceID: m, Recursive: true}, 4},
+		{BrowseQuery{Category: "tracks", SourceID: m, Directory: "中文"}, 0},
+		{BrowseQuery{Category: "tracks", SourceID: m, Directory: "中文", Recursive: true}, 1},
 		{BrowseQuery{Category: "albums", Artist: browseString("王菲"), Album: browseString("同名")}, 2},
 	} {
 		ids, err := s.SelectTracks(tc.q)
@@ -659,8 +659,8 @@ func TestBrowseRejectsInvalidQuery(t *testing.T) {
 	for _, q := range []BrowseQuery{
 		{Category: "sql"}, {Field: "title; DROP TABLE tracks"}, {Sort: "title"}, {Direction: "ASC;--"}, {ArtistMode: "both"},
 		{Page: -1}, {PageSize: -24}, {PageSize: 201}, {Offset: -1}, {Page: int(^uint(0) >> 1)}, {Initial: "AB"}, {Initial: "1"},
-		{Directory: "../outside", MountID: "m"}, {Directory: "nested/../outside", MountID: "m"}, {Directory: "/absolute", MountID: "m"},
-		{Directory: "C:\\outside", MountID: "m"}, {Directory: "album"}, {Year: browseYear(-1)},
+		{Directory: "../outside", SourceID: "m"}, {Directory: "nested/../outside", SourceID: "m"}, {Directory: "/absolute", SourceID: "m"},
+		{Directory: "C:\\outside", SourceID: "m"}, {Directory: "album"}, {Year: browseYear(-1)},
 		{YearFrom: browseYear(1980)}, {YearTo: browseYear(1989)},
 		{YearFrom: browseYear(0), YearTo: browseYear(9)},
 		{YearFrom: browseYear(-1), YearTo: browseYear(1989)},
@@ -685,7 +685,7 @@ func TestSelectTracksLimitIsNotSilent(t *testing.T) {
 	s, _ := newService(t, &fakeRunner{}, t.TempDir())
 	m := insertMounted(t, s, t.TempDir())
 	_, err := s.db.Exec(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<10001)
-		INSERT INTO tracks(id,mount_id,path,rel_path,title,scanned_at,decodable)
+		INSERT INTO tracks(id,source_id,path,rel_path,title,scanned_at,decodable)
 		SELECT 't'||i,?,'/test/'||i,i||'.wav','Track',1,1 FROM n`, m.ID)
 	if err != nil {
 		t.Fatal(err)

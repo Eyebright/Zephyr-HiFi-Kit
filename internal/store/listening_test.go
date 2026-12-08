@@ -25,7 +25,7 @@ func listeningHistoryFixture(t *testing.T, withSnapshots bool) (string, *sql.DB)
 	t.Cleanup(func() { db.Close() })
 	_, err = db.Exec(`
 		CREATE TABLE tracks (
-			id TEXT PRIMARY KEY, mount_id TEXT NOT NULL,
+			id TEXT PRIMARY KEY, source_id TEXT NOT NULL,
 			title TEXT NOT NULL DEFAULT '', artist TEXT NOT NULL DEFAULT '',
 			album TEXT NOT NULL DEFAULT '', cover_hash TEXT NOT NULL DEFAULT '',
 			duration_ms INTEGER NOT NULL DEFAULT 0
@@ -144,7 +144,7 @@ func TestListeningHistorySnapshotMigration(t *testing.T) {
 			check()
 			for _, change := range []string{
 				`UPDATE tracks SET title='Retagged',artist='Retagged',album='Retagged',genre='Retagged',cover_hash='retagged-cover';
-				 INSERT INTO tracks(id,mount_id,title,artist,album,genre,cover_hash) VALUES('gone','m','New title','New artist','New album','New genre','new-cover');
+				 INSERT INTO tracks(id,source_id,title,artist,album,genre,cover_hash) VALUES('gone','m','New title','New artist','New album','New genre','new-cover');
 				 INSERT INTO play_history(id,node_id,track_id,started_at) VALUES('late-legacy','n','t1',200)`,
 				`DELETE FROM tracks`,
 			} {

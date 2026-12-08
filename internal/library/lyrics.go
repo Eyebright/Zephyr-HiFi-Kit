@@ -138,7 +138,7 @@ func (s *Service) GetLyrics(ctx context.Context, trackID string) (Lyrics, error)
 	if err != nil {
 		return cached, s.keepCachedLyrics(cached, err)
 	}
-	m, err := s.GetMount(t.MountID)
+	m, err := s.GetMount(t.SourceID)
 	if err != nil {
 		return cached, s.keepCachedLyrics(cached, err)
 	}

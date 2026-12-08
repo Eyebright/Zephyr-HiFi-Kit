@@ -60,7 +60,7 @@ type backupSource struct {
 
 type backupTrack struct {
 	ID          string `json:"id"`
-	MountID     string `json:"mount_id"`
+	SourceID     string `json:"source_id"`
 	Path        string `json:"path"`
 	RelPath     string `json:"rel_path"`
 	Title       string `json:"title"`
@@ -104,7 +104,7 @@ func (v backupTrack) audioRelPath() (string, bool) {
 
 type backupTrackIdentity struct {
 	ID      string `json:"id"`
-	MountID string `json:"mount_id"`
+	SourceID string `json:"source_id"`
 	RelPath string `json:"rel_path"`
 	AddedAt int64  `json:"added_at"`
 }
@@ -258,25 +258,28 @@ func (s *Service) ExportLibrary(ctx context.Context) ([]byte, error) {
 		// folder. Leaving it in the file would add a key to every backup, and an older server
 		// refuses a backup with a key it does not know.
 		if v.Kind != kindWebDAV {
-			v.BaseURL, v.RemotePath, v.TLSMode, v.CertPin = "", "", "", ""
+			v.BaseURL, v.TLSMode, v.CertPin = "", "", ""
+		}
+		if v.Kind != kindWebDAV && v.Kind != kindBaidu {
+			v.RemotePath = ""
 		}
 		return appendBackupRecord(&b.Sources, v, &encodedBytes)
 	}); err != nil {
 		return nil, ErrLibraryMaintenance
 	}
-	query := `SELECT id,mount_id,path,rel_path,title,artist,album,` + maintenanceOptional(trackCols, "album_artist", "''") + `,` + maintenanceOptional(trackCols, "composer", "''") + `,` + maintenanceOptional(trackCols, "year", "0") + `,` + maintenanceOptional(trackCols, "disc_number", "0") + `,` + maintenanceOptional(trackCols, "track_number", "0") + `,genre,` + maintenanceOptional(trackCols, "compilation", "0") + `,` + maintenanceOptional(trackCols, "album_group_artist", "''") + `,` + maintenanceOptional(trackCols, "album_group_kind", "''") + `,added_at,codec,container,rate,channels,bits,` + maintenanceOptional(trackCols, "bit_rate", "0") + `,total_samples,duration_ms,decodable,size,` + maintenanceOptional(trackCols, "mtime_ns", "0") + `,` + maintenanceOptional(trackCols, "cue_start", "0") + `,` + maintenanceOptional(trackCols, "cue_end", "0") + `,scanned_at,cover_hash FROM tracks ORDER BY id`
+	query := `SELECT id,source_id,path,rel_path,title,artist,album,` + maintenanceOptional(trackCols, "album_artist", "''") + `,` + maintenanceOptional(trackCols, "composer", "''") + `,` + maintenanceOptional(trackCols, "year", "0") + `,` + maintenanceOptional(trackCols, "disc_number", "0") + `,` + maintenanceOptional(trackCols, "track_number", "0") + `,genre,` + maintenanceOptional(trackCols, "compilation", "0") + `,` + maintenanceOptional(trackCols, "album_group_artist", "''") + `,` + maintenanceOptional(trackCols, "album_group_kind", "''") + `,added_at,codec,container,rate,channels,bits,` + maintenanceOptional(trackCols, "bit_rate", "0") + `,total_samples,duration_ms,decodable,size,` + maintenanceOptional(trackCols, "mtime_ns", "0") + `,` + maintenanceOptional(trackCols, "cue_start", "0") + `,` + maintenanceOptional(trackCols, "cue_end", "0") + `,scanned_at,cover_hash FROM tracks ORDER BY id`
 	if err := backupReadRows(ctx, tx, query, func(r *sql.Rows) error {
 		var v backupTrack
-		if err := r.Scan(&v.ID, &v.MountID, &v.Path, &v.RelPath, &v.Title, &v.Artist, &v.Album, &v.AlbumArtist, &v.Composer, &v.Year, &v.DiscNumber, &v.TrackNumber, &v.Genre, &v.Compilation, &v.AlbumGroupArtist, &v.AlbumGroupKind, &v.AddedAt, &v.Codec, &v.Container, &v.Rate, &v.Channels, &v.Bits, &v.BitRate, &v.TotalSamples, &v.DurationMS, &v.Decodable, &v.Size, &v.MtimeNS, &v.CueStart, &v.CueEnd, &v.ScannedAt, &v.CoverHash); err != nil {
+		if err := r.Scan(&v.ID, &v.SourceID, &v.Path, &v.RelPath, &v.Title, &v.Artist, &v.Album, &v.AlbumArtist, &v.Composer, &v.Year, &v.DiscNumber, &v.TrackNumber, &v.Genre, &v.Compilation, &v.AlbumGroupArtist, &v.AlbumGroupKind, &v.AddedAt, &v.Codec, &v.Container, &v.Rate, &v.Channels, &v.Bits, &v.BitRate, &v.TotalSamples, &v.DurationMS, &v.Decodable, &v.Size, &v.MtimeNS, &v.CueStart, &v.CueEnd, &v.ScannedAt, &v.CoverHash); err != nil {
 			return err
 		}
 		return appendBackupRecord(&b.Tracks, v, &encodedBytes)
 	}); err != nil {
 		return nil, ErrLibraryMaintenance
 	}
-	if err := backupReadRows(ctx, tx, `SELECT id,mount_id,rel_path,added_at FROM (`+allTrackIdentities+`) ORDER BY id`, func(r *sql.Rows) error {
+	if err := backupReadRows(ctx, tx, `SELECT id,source_id,rel_path,added_at FROM (`+allTrackIdentities+`) ORDER BY id`, func(r *sql.Rows) error {
 		var v backupTrackIdentity
-		if err := r.Scan(&v.ID, &v.MountID, &v.RelPath, &v.AddedAt); err != nil {
+		if err := r.Scan(&v.ID, &v.SourceID, &v.RelPath, &v.AddedAt); err != nil {
 			return err
 		}
 		return appendBackupRecord(&b.TrackIdentities, v, &encodedBytes)
@@ -481,6 +484,14 @@ func validateBackupSource(v backupSource) bool {
 			return false
 		}
 		return v.TLSMode == "" || mode == v.TLSMode
+	case kindBaidu:
+		// A Baidu source is identified by account and folder. The credential (OAuth token)
+		// is never in the backup; the restored source needs re-authorisation.
+		if v.Host == "" || v.Version != "" || v.Writable {
+			return false
+		}
+		_, ok := cleanRemotePath(v.RemotePath)
+		return ok
 	default:
 		return false
 	}
@@ -515,6 +526,17 @@ func (s *Service) restoredSource(v backupSource) (backupSource, error) {
 			return v, ErrInvalidLibraryBackup
 		}
 		v.Version, v.Writable = "", false
+	} else if v.Kind == kindBaidu {
+		folder, ok := cleanRemotePath(v.RemotePath)
+		if !ok {
+			return v, ErrInvalidLibraryBackup
+		}
+		v.RemotePath = folder
+		v.Target = filepath.Clean(s.remoteDir(v.ID))
+		if !backupPathText(v.Target) {
+			return v, ErrInvalidLibraryBackup
+		}
+		v.BaseURL, v.TLSMode, v.CertPin, v.Version, v.Writable = "", "", "", "", false
 	} else {
 		v.Target = filepath.Clean(v.Target)
 	}
@@ -527,6 +549,9 @@ func sameBackupSourceIdentity(old, next backupSource) bool {
 		// comparing it says nothing. The address and folder are the physical source: a
 		// same-id row pointing somewhere else must not keep its stored password.
 		return strings.EqualFold(old.BaseURL, next.BaseURL) && old.RemotePath == next.RemotePath
+	}
+	if old.Kind == kindBaidu && next.Kind == kindBaidu {
+		return strings.EqualFold(old.Host, next.Host) && old.RemotePath == next.RemotePath
 	}
 	// Normalize native separators, but never case-fold: case-sensitive Windows
 	// directories and Linux shares must not inherit another directory's identity.
@@ -572,17 +597,17 @@ func validateLibraryBackup(b *libraryBackup) error {
 	identities := map[[2]string]backupTrackIdentity{}
 	identityIDs := map[string]bool{}
 	for _, v := range b.TrackIdentities {
-		key := [2]string{v.MountID, v.RelPath}
-		if !add(identityIDs, v.ID) || !sources[v.MountID] || identities[key].ID != "" || !backupRelPath(v.RelPath) || v.AddedAt < 0 {
+		key := [2]string{v.SourceID, v.RelPath}
+		if !add(identityIDs, v.ID) || !sources[v.SourceID] || identities[key].ID != "" || !backupRelPath(v.RelPath) || v.AddedAt < 0 {
 			return ErrInvalidLibraryBackup
 		}
 		identities[key] = v
 	}
 	paths := map[[2]string]bool{}
 	for _, v := range b.Tracks {
-		key := [2]string{v.MountID, v.RelPath}
+		key := [2]string{v.SourceID, v.RelPath}
 		_, validAudioRel := v.audioRelPath()
-		if !add(tracks, v.ID) || !sources[v.MountID] || paths[key] || identities[key].ID != v.ID || identities[key].AddedAt != v.AddedAt || !backupPathText(v.Path) || !backupRelPath(v.RelPath) || !validAudioRel || !backupText(4096, v.Title, v.Artist, v.Album, v.AlbumArtist, v.Composer, v.Genre, v.AlbumGroupArtist, v.AlbumGroupKind) || !backupText(128, v.Codec, v.Container) || (v.CoverHash != "" && !covers[v.CoverHash]) || v.Year < 0 || v.Year > 9999 || v.DiscNumber < 0 || v.TrackNumber < 0 || v.Rate < 0 || v.Channels < 0 || v.Bits < 0 || v.TotalSamples < 0 || v.CueStart < 0 || v.CueEnd < v.CueStart || v.DurationMS < 0 || v.Size < 0 || v.AddedAt < 0 || v.ScannedAt < 0 {
+		if !add(tracks, v.ID) || !sources[v.SourceID] || paths[key] || identities[key].ID != v.ID || identities[key].AddedAt != v.AddedAt || !backupPathText(v.Path) || !backupRelPath(v.RelPath) || !validAudioRel || !backupText(4096, v.Title, v.Artist, v.Album, v.AlbumArtist, v.Composer, v.Genre, v.AlbumGroupArtist, v.AlbumGroupKind) || !backupText(128, v.Codec, v.Container) || (v.CoverHash != "" && !covers[v.CoverHash]) || v.Year < 0 || v.Year > 9999 || v.DiscNumber < 0 || v.TrackNumber < 0 || v.Rate < 0 || v.Channels < 0 || v.Bits < 0 || v.TotalSamples < 0 || v.CueStart < 0 || v.CueEnd < v.CueStart || v.DurationMS < 0 || v.Size < 0 || v.AddedAt < 0 || v.ScannedAt < 0 {
 			return ErrInvalidLibraryBackup
 		}
 		paths[key] = true
@@ -658,7 +683,7 @@ func (s *Service) RestoreLibrary(ctx context.Context, data []byte) error {
 		if !ok {
 			return ErrInvalidLibraryBackup
 		}
-		v.Path = filepath.Join(sourceTargets[v.MountID], filepath.FromSlash(audioRel))
+		v.Path = filepath.Join(sourceTargets[v.SourceID], filepath.FromSlash(audioRel))
 	}
 	if !s.sourceMu.TryLock() {
 		return ErrLibraryBusy
@@ -717,6 +742,9 @@ func (s *Service) RestoreLibrary(ctx context.Context, data []byte) error {
 		if v.Kind == kindWebDAV && !(mountCols["base_url"] && mountCols["remote_path"] && mountCols["tls_mode"] && mountCols["cert_pin"]) {
 			return ErrInvalidLibraryBackup
 		}
+		if v.Kind == kindBaidu && !(mountCols["remote_path"]) {
+			return ErrInvalidLibraryBackup
+		}
 	}
 	// All source identity checks happen before the first write, not merely before
 	// commit: same-ID credentials may only survive for unchanged physical sources.
@@ -740,7 +768,7 @@ func (s *Service) RestoreLibrary(ctx context.Context, data []byte) error {
 		// uncredentialed remote one, handled below, which is why it is written from the row
 		// rather than as a constant in the update clause.
 		detail := ""
-		if v.Kind == kindWebDAV && !knownCredential[v.ID] {
+		if (v.Kind == kindWebDAV || v.Kind == kindBaidu) && !knownCredential[v.ID] {
 			// The source is restorable but not playable: say so in the card instead of
 			// leaving an unmounted row whose reason nobody can see. The badge beside it reads
 			// 未保存凭据 from has_credential.
@@ -817,13 +845,13 @@ func (s *Service) RestoreLibrary(ctx context.Context, data []byte) error {
 		}
 	}
 	for _, v := range b.TrackIdentities {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO track_identities(id,mount_id,rel_path,added_at) VALUES(?,?,?,?)`, v.ID, v.MountID, v.RelPath, v.AddedAt); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO track_identities(id,source_id,rel_path,added_at) VALUES(?,?,?,?)`, v.ID, v.SourceID, v.RelPath, v.AddedAt); err != nil {
 			return ErrLibraryMaintenance
 		}
 	}
 	for _, v := range b.Tracks {
-		cols := `id,mount_id,path,rel_path,title,artist,album,genre,added_at,codec,container,rate,channels,bits,total_samples,duration_ms,decodable,size,scanned_at,cover_hash`
-		args := []any{v.ID, v.MountID, v.Path, v.RelPath, v.Title, v.Artist, v.Album, v.Genre, v.AddedAt, v.Codec, v.Container, v.Rate, v.Channels, v.Bits, v.TotalSamples, v.DurationMS, v.Decodable, v.Size, v.ScannedAt, v.CoverHash}
+		cols := `id,source_id,path,rel_path,title,artist,album,genre,added_at,codec,container,rate,channels,bits,total_samples,duration_ms,decodable,size,scanned_at,cover_hash`
+		args := []any{v.ID, v.SourceID, v.Path, v.RelPath, v.Title, v.Artist, v.Album, v.Genre, v.AddedAt, v.Codec, v.Container, v.Rate, v.Channels, v.Bits, v.TotalSamples, v.DurationMS, v.Decodable, v.Size, v.ScannedAt, v.CoverHash}
 		for _, field := range []struct {
 			name    string
 			value   any

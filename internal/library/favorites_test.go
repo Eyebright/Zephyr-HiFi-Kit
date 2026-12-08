@@ -31,10 +31,10 @@ func favoriteExec(t *testing.T, s *Service, query string, args ...any) {
 	}
 }
 
-func seedFavoriteTrack(t *testing.T, s *Service, mountID, id, title, artist, albumArtist, album string, decodable bool) {
+func seedFavoriteTrack(t *testing.T, s *Service, sourceID, id, title, artist, albumArtist, album string, decodable bool) {
 	t.Helper()
-	favoriteExec(t, s, `INSERT INTO tracks(id,mount_id,path,rel_path,title,artist,album_artist,album,cover_hash,duration_ms,codec,decodable,scanned_at)
-		VALUES(?,?,?,?,?,?,?,?,?,60000,'flac',?,1)`, id, mountID, "/test/"+id+".flac", id+".flac", title, artist, albumArtist, album, "cover-"+id, boolInt(decodable))
+	favoriteExec(t, s, `INSERT INTO tracks(id,source_id,path,rel_path,title,artist,album_artist,album,cover_hash,duration_ms,codec,decodable,scanned_at)
+		VALUES(?,?,?,?,?,?,?,?,?,60000,'flac',?,1)`, id, sourceID, "/test/"+id+".flac", id+".flac", title, artist, albumArtist, album, "cover-"+id, boolInt(decodable))
 }
 
 func mustFavoritePage(t *testing.T, s *Service, q FavoriteQuery) FavoritePage {

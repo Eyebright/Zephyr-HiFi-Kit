@@ -10,19 +10,20 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/mozillazg/go-pinyin"
 	"modernc.org/sqlite"
+
+	"hifihub/server/internal/textnorm"
 )
 
 // BrowseQuery uses pointers to distinguish no filter from an unknown (empty/0)
-// entity. Directory is a slash-separated path relative to MountID, never an OS
+// entity. Directory is a slash-separated path relative to SourceID, never an OS
 // path. YearFrom/YearTo form an inclusive range and cannot be combined with Year.
 // Page is one-based (0 defaults to 1); PageSize defaults to 20 and accepts
 // 1..200. Offset, when >0, overrides Page so callers can preserve a position
 // while the adaptive page size changes. Seed makes sort=random stable across
 // pages: the same seed always replays the same order.
 type BrowseQuery struct {
-	Category, Q, Field, Sort, Direction, ArtistMode, Initial, MountID, Directory, Seed string
+	Category, Q, Field, Sort, Direction, ArtistMode, Initial, SourceID, Directory, Seed string
 	Artist, Album, Genre, Composer                                                     *string
 	Year, YearFrom, YearTo                                                             *int
 	Page, PageSize, Offset                                                             int
@@ -39,7 +40,7 @@ type BrowsePage struct {
 	Items       []BrowseItem `json:"items"`
 }
 
-// Album identity is (Artist, Value); folder identity is (MountID, Directory).
+// Album identity is (Artist, Value); folder identity is (SourceID, Directory).
 // Other entity values may be empty; year 0 is represented by Value "0".
 type BrowseItem struct {
 	Kind       string `json:"kind"`
@@ -57,7 +58,7 @@ type BrowseItem struct {
 	AlbumCount int    `json:"album_count"`
 	DurationMS int64  `json:"duration_ms"`
 	PlayCount  int64  `json:"play_count,omitempty"`
-	MountID    string `json:"mount_id"`
+	SourceID    string `json:"source_id"`
 	Directory  string `json:"directory"`
 	Initial    string `json:"initial"`
 	Track      *Track `json:"track,omitempty"`
@@ -112,11 +113,10 @@ func init() {
 	}
 }
 
-func pinyinKey(s string) string {
-	a := pinyin.NewArgs()
-	a.Fallback = func(r rune, _ pinyin.Args) []string { return []string{string(r)} }
-	return strings.ToLower(strings.Join(pinyin.LazyPinyin(strings.TrimSpace(s), a), ""))
-}
+// pinyinKey is the sort key the browse views order and initial-group by. The rules
+// live in internal/textnorm so the cover filler can use the same romanisation to
+// decide whether two Chinese album names are the same record.
+func pinyinKey(s string) string { return textnorm.PinyinKey(s) }
 
 func browseInitial(s string) string {
 	key := pinyinKey(s)
@@ -247,7 +247,7 @@ func normalizeBrowse(q BrowseQuery) (BrowseQuery, error) {
 			q.Directory = ""
 		}
 	}
-	if q.Directory != "" && q.MountID == "" {
+	if q.Directory != "" && q.SourceID == "" {
 		return q, fmt.Errorf("目录筛选需要音乐源")
 	}
 	return q, nil
@@ -272,8 +272,8 @@ func browseSQL(q BrowseQuery, selecting bool) (string, []any) {
 	where := []string{"1=1"}
 	args := []any{}
 	add := func(expr string, val any) { where = append(where, expr); args = append(args, val) }
-	if q.MountID != "" {
-		add("t.mount_id=?", q.MountID)
+	if q.SourceID != "" {
+		add("t.source_id=?", q.SourceID)
 	}
 	if q.Artist != nil {
 		add(artist+"=?", *q.Artist)
@@ -300,7 +300,7 @@ func browseSQL(q BrowseQuery, selecting bool) (string, []any) {
 	if prefix != "" {
 		prefix += "/"
 	}
-	if q.Directory != "" || (q.Category == "folders" && q.MountID != "") {
+	if q.Directory != "" || (q.Category == "folders" && q.SourceID != "") {
 		if q.Recursive || (q.Category == "folders" && !selecting) {
 			if prefix != "" {
 				where = append(where, `substr(t.rel_path,1,?)=?`)
@@ -310,7 +310,7 @@ func browseSQL(q BrowseQuery, selecting bool) (string, []any) {
 			add(`library_dir(t.rel_path)=?`, q.Directory)
 		}
 	}
-	sources := q.Category == "folders" && q.MountID == ""
+	sources := q.Category == "folders" && q.SourceID == ""
 	// Named categories search whole entities rather than a subset of their tracks.
 	// Other fields retain their track-level search semantics.
 	entitySearch := (q.Category == "genres" && q.Field == "genre") || (q.Category == "composers" && q.Field == "composer")
@@ -351,17 +351,17 @@ func browseSQL(q BrowseQuery, selecting bool) (string, []any) {
 		decade := `CAST(MAX(1,b.year/10*10) AS TEXT)||'–'||CAST(b.year/10*10+9 AS TEXT)`
 		identity = `'year',CASE WHEN b.year=0 THEN '' ELSE ` + decade + ` END,CASE WHEN b.year=0 THEN '0' ELSE ` + decade + ` END,'','','','',''`
 	case "tracks":
-		identity = `'track',b.title,b.id,b.artist,b.album,b.mount_id,library_dir(b.rel_path),b.id`
+		identity = `'track',b.title,b.id,b.artist,b.album,b.source_id,library_dir(b.rel_path),b.id`
 	case "folders":
 		if sources {
 			identity = `'source',m.share,m.id,'','',m.id,'',''`
-			from = `mounts m LEFT JOIN base b ON b.mount_id=m.id`
+			from = `mounts m LEFT JOIN base b ON b.source_id=m.id`
 		} else {
 			// substr is character-based, not byte-based (Chinese directories).
 			rest := fmt.Sprintf("substr(b.rel_path,%d)", len([]rune(prefix))+1)
 			child := `substr(` + rest + `,1,instr(` + rest + `,'/')-1)`
 			// Prefix originates in a bound parameter, never interpolated SQL.
-			identity = `'folder',` + child + `,?||` + child + `,'','',b.mount_id,?||` + child + `,''`
+			identity = `'folder',` + child + `,?||` + child + `,'','',b.source_id,?||` + child + `,''`
 			args = append(args, prefix, prefix)
 			from += ` WHERE instr(` + rest + `,'/')>0`
 		}
@@ -374,7 +374,7 @@ func browseSQL(q BrowseQuery, selecting bool) (string, []any) {
 	base += `raw(id,cover_hash,duration_ms,added_at,mtime_ns,year,browse_artist,album,genre,` + columns + `) AS (`
 	raw := `SELECT ` + metadata + `,` + identity + ` FROM ` + from
 	if q.Category == "folders" && !sources {
-		raw += ` UNION ALL SELECT ` + metadata + `,'track',b.title,b.id,b.artist,b.album,b.mount_id,library_dir(b.rel_path),b.id FROM base b`
+		raw += ` UNION ALL SELECT ` + metadata + `,'track',b.title,b.id,b.artist,b.album,b.source_id,library_dir(b.rel_path),b.id FROM base b`
 		if !q.Recursive {
 			raw += ` WHERE library_dir(b.rel_path)=?`
 			args = append(args, q.Directory)
@@ -482,7 +482,7 @@ func (s *Service) Browse(query BrowseQuery) (BrowsePage, error) {
 	for rows.Next() {
 		var item BrowseItem
 		var trackID string
-		if err := rows.Scan(&item.Kind, &item.Name, &item.Value, &item.Artist, &item.Album, &item.Year, &item.CoverHash, &item.Genre, &item.TrackCount, &item.AlbumCount, &item.DurationMS, &item.PlayCount, &item.MountID, &item.Directory, &item.Initial, &trackID, &item.Favorite); err != nil {
+		if err := rows.Scan(&item.Kind, &item.Name, &item.Value, &item.Artist, &item.Album, &item.Year, &item.CoverHash, &item.Genre, &item.TrackCount, &item.AlbumCount, &item.DurationMS, &item.PlayCount, &item.SourceID, &item.Directory, &item.Initial, &trackID, &item.Favorite); err != nil {
 			rows.Close()
 			return page, err
 		}
@@ -535,7 +535,7 @@ func (s *Service) Browse(query BrowseQuery) (BrowsePage, error) {
 // trackOrder mirrors entityOrder for the raw track rows a selection plays, so
 // "random"/"plays" reorder the queue the same way the grid is ordered.
 func trackOrder(q BrowseQuery) (string, []any) {
-	tiebreak := `library_sort(t.title),t.title,t.artist,t.album,t.mount_id,library_dir(t.rel_path),t.id`
+	tiebreak := `library_sort(t.title),t.title,t.artist,t.album,t.source_id,library_dir(t.rel_path),t.id`
 	if q.Sort == "added" {
 		tiebreak = "t.mtime_ns " + q.Direction + "," + tiebreak
 	}

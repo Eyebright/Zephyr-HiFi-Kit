@@ -24,7 +24,7 @@ var (
 
 type MetadataOrganizationChange struct {
 	ID             string `json:"id"`
-	MountID        string `json:"mount_id"`
+	SourceID        string `json:"mount_id"`
 	RelPath        string `json:"rel_path"`
 	Codec          string `json:"codec"`
 	Container      string `json:"container"`
@@ -426,7 +426,7 @@ func (s *Service) previewMetadataOrganizationCandidate(tr Track, resolver *metad
 			result.issue = err
 			return result
 		}
-		m := mounts[tr.MountID]
+		m := mounts[tr.SourceID]
 		tags, tagErr := media.ReadTagsWithEncoding(p, m.TextEncoding)
 		result.tagRead = true
 		if tagErr != nil {
@@ -514,7 +514,7 @@ func addMetadataRules(rules map[string]int, tags, pathFill metadataFill) map[str
 
 func metadataUpdateFor(before, after Track) (metadataOrganizationUpdate, bool) {
 	update := metadataOrganizationUpdate{change: MetadataOrganizationChange{
-		ID: before.ID, MountID: before.MountID, RelPath: before.RelPath, Codec: before.Codec, Container: before.Container,
+		ID: before.ID, SourceID: before.SourceID, RelPath: before.RelPath, Codec: before.Codec, Container: before.Container,
 		Title: before.Title, Artist: before.Artist, Album: before.Album, AlbumArtist: before.AlbumArtist,
 		NewTitle: after.Title, NewArtist: after.Artist, NewAlbum: after.Album, NewAlbumArtist: after.AlbumArtist,
 		NewAlbumGroupArtist: after.AlbumGroupArtist, NewAlbumGroupKind: after.AlbumGroupKind,

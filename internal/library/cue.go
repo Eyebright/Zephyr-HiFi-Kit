@@ -198,7 +198,7 @@ func expandCueJobs(ctx context.Context, root, mountID string, jobs []cueJob, cha
 					trArtist = artist
 				}
 				t := Track{
-					ID: cueSplitID(mountID, audioRel, tr.Number), MountID: mountID,
+					ID: cueSplitID(mountID, audioRel, tr.Number), SourceID: mountID,
 					Path: audioAbs, RelPath: relV, AddedAt: now,
 					Title: title, Artist: trArtist, Album: album, AlbumArtist: artist,
 					Genre: sheet.Genre, Year: sheet.Year, DiscNumber: 1, TrackNumber: tr.Number,

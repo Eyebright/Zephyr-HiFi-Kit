@@ -307,9 +307,9 @@ func TestTrackBitRatePersistenceAndFallback(t *testing.T) {
 	}
 	defer tx.Rollback()
 	for _, track := range []Track{
-		{ID: "pcm", MountID: m.ID, Path: "/pcm.wav", RelPath: "pcm.wav", Title: "PCM", Codec: "pcm_s16le", Rate: 44100, Channels: 2, Bits: 16, TotalSamples: 44100, DurationMS: 1000, Size: 176400, Decodable: true},
-		{ID: "flac", MountID: m.ID, Path: "/flac.flac", RelPath: "flac.flac", Title: "FLAC", Codec: "flac", Rate: 96000, Channels: 2, Bits: 24, BitRate: 2304000, TotalSamples: 96000, DurationMS: 1000, Size: 288000, Decodable: true},
-		{ID: "old", MountID: m.ID, Path: "/old.mp3", RelPath: "old.mp3", Title: "Old", Codec: "mp3", Rate: 44100, Channels: 2, TotalSamples: 44100, DurationMS: 1000, Size: 40000, Decodable: true},
+		{ID: "pcm", SourceID: m.ID, Path: "/pcm.wav", RelPath: "pcm.wav", Title: "PCM", Codec: "pcm_s16le", Rate: 44100, Channels: 2, Bits: 16, TotalSamples: 44100, DurationMS: 1000, Size: 176400, Decodable: true},
+		{ID: "flac", SourceID: m.ID, Path: "/flac.flac", RelPath: "flac.flac", Title: "FLAC", Codec: "flac", Rate: 96000, Channels: 2, Bits: 24, BitRate: 2304000, TotalSamples: 96000, DurationMS: 1000, Size: 288000, Decodable: true},
+		{ID: "old", SourceID: m.ID, Path: "/old.mp3", RelPath: "old.mp3", Title: "Old", Codec: "mp3", Rate: 44100, Channels: 2, TotalSamples: 44100, DurationMS: 1000, Size: 40000, Decodable: true},
 	} {
 		if err := s.upsertTrack(ctx, tx, track); err != nil {
 			t.Fatal(err)
@@ -750,13 +750,13 @@ func snapshotSourceCatalog(t *testing.T, s *Service, id string) sourceCatalogSna
 		t.Fatal(err)
 	}
 	out.Identities = make(map[string]backupTrackIdentity)
-	rows, err := s.db.Query(`SELECT id,mount_id,rel_path,added_at FROM track_identities WHERE mount_id=?`, id)
+	rows, err := s.db.Query(`SELECT id,source_id,rel_path,added_at FROM track_identities WHERE source_id=?`, id)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for rows.Next() {
 		var v backupTrackIdentity
-		if err := rows.Scan(&v.ID, &v.MountID, &v.RelPath, &v.AddedAt); err != nil {
+		if err := rows.Scan(&v.ID, &v.SourceID, &v.RelPath, &v.AddedAt); err != nil {
 			rows.Close()
 			t.Fatal(err)
 		}

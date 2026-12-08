@@ -38,11 +38,11 @@ func (s *Service) PlaybackSource(ctx context.Context, trackID string) (playbackP
 	if err != nil {
 		return "", false, noop, err
 	}
-	m, err := s.GetMount(t.MountID)
+	m, err := s.GetMount(t.SourceID)
 	if err != nil {
 		return "", false, noop, err
 	}
-	if m.Kind != kindWebDAV {
+	if m.Kind != kindWebDAV && m.Kind != kindBaidu {
 		p, perr := s.PlaybackPath(trackID)
 		if perr != nil {
 			return "", false, noop, perr
@@ -55,14 +55,14 @@ func (s *Service) PlaybackSource(ctx context.Context, trackID string) (playbackP
 	return s.remotePlaybackSource(ctx, t, m)
 }
 
-// remotePlaybackSource authorises one WebDAV play and returns its stream URL.
+// remotePlaybackSource is the common gate for every cloud play. Everything that can make a
+// remote track unplayable is checked HERE, before the caller spends a decoder on it, because
+// the alternative is a play that fails inside ffmpeg after the terminal has been handed a
+// SETUP: the user hears nothing and the log says "invalid data".
 //
-// Everything that can make a remote track unplayable is checked HERE, before the caller
-// spends a decoder on it, because the alternative is a play that fails inside ffmpeg after
-// the terminal has been handed a SETUP: the user hears nothing and the log says "invalid
-// data". The checks cost one credential unlock and two small requests, and they are the
-// only place the difference between "your NAS is asleep" and "your NAS cannot stream" can
-// still be stated honestly.
+// WebDAV has an extra pre-flight: the NAS must prove it honours Range, or every seek would
+// download the whole file. Baidu's dlink is a CDN URL that is known to support Range, so the
+// probe is skipped and the broker goes straight to opening the stream.
 func (s *Service) remotePlaybackSource(ctx context.Context, t Track, m Mount) (string, bool, func(), error) {
 	noop := func() {}
 	if m.Status != StatusMounted {
@@ -81,30 +81,27 @@ func (s *Service) remotePlaybackSource(ctx context.Context, t Track, m Mount) (s
 	if t.CueEnd > t.CueStart {
 		return "", false, noop, fmt.Errorf("%w（CUE 分轨）", ErrRemotePath)
 	}
-	client, err := s.mountedRemote(m)
-	if err != nil {
-		return "", false, noop, remoteCredentialError(err)
-	}
-	defer client.Close()
-	// The probe is what makes the "该网盘不支持分段播放" refusal true rather than inferred.
-	// Accept-Ranges is a claim a proxy can lie about, and a server that answers 200 to a
-	// range request turns every seek into a full download that the decoder then misreads as
-	// the track. webdav.Object already refuses such a read; refusing here says so before a
-	// decoder is started and before the terminal is told anything.
-	probe, cancel := context.WithTimeout(ctx, remoteProbeTimeout)
-	defer cancel()
-	supports, err := client.SupportsRange(probe, rel)
-	if err != nil {
-		return "", false, noop, remoteUpstreamError(err)
-	}
-	if !supports {
-		return "", false, noop, ErrRemoteNoRange
+	// WebDAV needs the Range probe: a NAS that answers 200 to a range request turns every
+	// seek into a full download that the decoder then misreads as the track. Baidu's dlink
+	// is a CDN URL that is known to support Range, so the probe is skipped.
+	if m.Kind == kindWebDAV {
+		client, err := s.mountedRemoteRaw(m)
+		if err != nil {
+			return "", false, noop, remoteCredentialError(err)
+		}
+		defer client.Close()
+		probe, cancel := context.WithTimeout(ctx, remoteProbeTimeout)
+		defer cancel()
+		supports, err := client.SupportsRange(probe, rel)
+		if err != nil {
+			return "", false, noop, remoteUpstreamError(err)
+		}
+		if !supports {
+			return "", false, noop, ErrRemoteNoRange
+		}
 	}
 	broker, err := s.remoteBroker(func(ctx context.Context, trackID string) (remotestream.ReaderAtCloser, int64, string, error) {
-		// The mount is the one this session was authorised against: the credential is read
-		// from its row on every range request, so a password change is picked up without a
-		// restart and nothing is cached with the session.
-		return s.openRemoteStream(ctx, m.ID, trackID)
+		return s.openCloudStream(ctx, m.ID, trackID)
 	})
 	if err != nil {
 		return "", false, noop, fmt.Errorf("%w：%s", ErrRemoteUnavailable, remoteDetail(err))
@@ -239,24 +236,38 @@ func UnsupportedRemotePlayback(err error) (bool, string) {
 	return false, err.Error()
 }
 
-// openRemoteStream is the remotestream dealer: it turns a track id into one opened remote
-// object for the lifetime of one range request.
+// openCloudStream is the remotestream dealer: it turns a track id into one opened remote
+// object for the lifetime of one range request. It dispatches by mount kind so the broker
+// does not need to know whether the bytes come from a WebDAV NAS or a Baidu dlink.
 //
 // The client is built per request rather than cached with the session on purpose. The
-// credential is decrypted here and handed straight to SetBasicAuth inside the WebDAV
-// package; caching a client would cache the password for as long as the session lives,
-// across pauses and source edits, and a source whose password was changed would keep being
-// read with the old one. One HEAD per range request is the price, and a decoder asks for a
-// handful of ranges per track.
-func (s *Service) openRemoteStream(ctx context.Context, mountID, trackID string) (remotestream.ReaderAtCloser, int64, string, error) {
+// credential is decrypted here and handed straight to the client; caching would keep the
+// password for as long as the session lives, across pauses and source edits, and a source
+// whose password was changed would keep being read with the old one. One HEAD per range
+// request is the price, and a decoder asks for a handful of ranges per track.
+func (s *Service) openCloudStream(ctx context.Context, mountID, trackID string) (remotestream.ReaderAtCloser, int64, string, error) {
 	t, err := s.GetTrack(trackID)
 	if err != nil {
 		return nil, 0, "", err
 	}
-	m, err := s.GetMount(remoteFirstOf(mountID, t.MountID))
+	m, err := s.GetMount(remoteFirstOf(mountID, t.SourceID))
 	if err != nil {
 		return nil, 0, "", err
 	}
+	switch m.Kind {
+	case kindWebDAV:
+		return s.openRemoteStream(ctx, m, t)
+	case kindBaidu:
+		return s.openBaiduStream(ctx, m, t)
+	default:
+		return nil, 0, "", ErrRemoteOffline
+	}
+}
+
+// openRemoteStream opens one WebDAV track for streaming. The credential is decrypted from
+// the mount row, a fresh client is built, and the file is opened. The returned object wraps
+// the webdav.Object so Close releases both the body and the idle connection.
+func (s *Service) openRemoteStream(ctx context.Context, m Mount, t Track) (remotestream.ReaderAtCloser, int64, string, error) {
 	if m.Kind != kindWebDAV || m.Status != StatusMounted {
 		return nil, 0, "", ErrRemoteOffline
 	}
@@ -264,7 +275,7 @@ func (s *Service) openRemoteStream(ctx context.Context, mountID, trackID string)
 	if !ok || rel == "" {
 		return nil, 0, "", ErrRemotePath
 	}
-	client, err := s.mountedRemote(m)
+	client, err := s.mountedRemoteRaw(m)
 	if err != nil {
 		return nil, 0, "", remoteCredentialError(err)
 	}
@@ -280,6 +291,37 @@ func (s *Service) openRemoteStream(ctx context.Context, mountID, trackID string)
 		size = t.Size
 	}
 	return &remoteObject{Object: obj, client: client}, size, remoteContentType(rel), nil
+}
+
+// openBaiduStream opens one Baidu track for streaming. The dlink returned by the Baidu API
+// is a CDN URL that supports Range requests, which is what makes streaming possible. The
+// access token is refreshed as part of Open (the dlink itself is unauthenticated), and the
+// returned object wraps the baiduObject so Close releases the client.
+func (s *Service) openBaiduStream(ctx context.Context, m Mount, t Track) (remotestream.ReaderAtCloser, int64, string, error) {
+	if m.Kind != kindBaidu || m.Status != StatusMounted {
+		return nil, 0, "", ErrRemoteOffline
+	}
+	rel, ok := cleanRemotePath(t.RelPath)
+	if !ok || rel == "" {
+		return nil, 0, "", ErrRemotePath
+	}
+	rc, err := s.mountedCloudClient(m)
+	if err != nil {
+		return nil, 0, "", remoteCredentialError(err)
+	}
+	// Persist the token after use: Open may have refreshed an expired access token, and
+	// the refreshed value must survive to the next play so it does not refresh again.
+	defer s.saveBaiduToken(m.ID, rc)
+	obj, err := rc.Open(ctx, rel)
+	if err != nil {
+		rc.Close()
+		return nil, 0, "", baiduUpstreamError(err)
+	}
+	size := obj.Size()
+	if size <= 0 {
+		size = t.Size
+	}
+	return &baiduStreamObject{obj: obj, client: rc}, size, remoteContentType(rel), nil
 }
 
 // remoteObject couples an opened WebDAV object to the client that made it: Close has to
@@ -317,6 +359,46 @@ func (o *remoteObject) ReadAt(p []byte, off int64) (int, error) {
 }
 
 var _ remotestream.ReaderAtCloser = (*remoteObject)(nil)
+
+// baiduStreamObject couples an opened Baidu object to the client that made it: Close has to
+// release the client as well as the body, or a long queue leaks one HTTP client per track.
+type baiduStreamObject struct {
+	obj    RemoteObject
+	client RemoteClient
+}
+
+func (o *baiduStreamObject) ReadAt(p []byte, off int64) (int, error) {
+	return o.obj.ReadAt(p, off)
+}
+
+func (o *baiduStreamObject) Close() error {
+	err := o.obj.Close()
+	o.client.Close()
+	return err
+}
+
+var _ remotestream.ReaderAtCloser = (*baiduStreamObject)(nil)
+
+// baiduUpstreamError maps a Baidu API failure onto the message a play request returns.
+func baiduUpstreamError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, ErrCredentialUnreadable) {
+		return err
+	}
+	msg := err.Error()
+	if strings.Contains(msg, "token") || strings.Contains(msg, "31045") {
+		return fmt.Errorf("%w：%s", ErrRemoteAuth, baiduDetail(err))
+	}
+	if strings.Contains(msg, "not found") || strings.Contains(msg, "errno 6") {
+		return fmt.Errorf("%w：%s", remotestream.ErrNotFound, baiduDetail(err))
+	}
+	if strings.Contains(msg, "connection") || strings.Contains(msg, "dial") {
+		return fmt.Errorf("%w：%s", ErrRemoteOffline, baiduDetail(err))
+	}
+	return fmt.Errorf("%w：%s", ErrRemoteUnavailable, baiduDetail(err))
+}
 
 // remoteContentType names the container for the proxy response. ffmpeg probes the bytes
 // either way; the header exists so a browser or a support log pointed at the loopback port

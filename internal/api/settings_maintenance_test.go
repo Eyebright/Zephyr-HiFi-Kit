@@ -93,7 +93,7 @@ func TestSettingsMetadataOrganizationSkipUnavailable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec(`INSERT INTO tracks(id,mount_id,path,rel_path,title,scanned_at) VALUES('missing',?,?,'missing.wav','Missing',1)`, m.ID, filepath.Join(root, "missing.wav")); err != nil {
+	if _, err := st.DB.Exec(`INSERT INTO tracks(id,source_id,path,rel_path,title,scanned_at) VALUES('missing',?,?,'missing.wav','Missing',1)`, m.ID, filepath.Join(root, "missing.wav")); err != nil {
 		t.Fatal(err)
 	}
 	previewR := adminTestRequest("GET", "")
@@ -132,7 +132,7 @@ func TestSettingsMaintenanceBackupRestoreAndCleanup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec(`INSERT INTO tracks(id,mount_id,path,rel_path,title,scanned_at) VALUES('t',?,?,'file.flac','Title',1)`, m.ID, filepath.Join(m.Target, "file.flac")); err != nil {
+	if _, err := st.DB.Exec(`INSERT INTO tracks(id,source_id,path,rel_path,title,scanned_at) VALUES('t',?,?,'file.flac','Title',1)`, m.ID, filepath.Join(m.Target, "file.flac")); err != nil {
 		t.Fatal(err)
 	}
 	call := func(h http.HandlerFunc, method, body string) *httptest.ResponseRecorder {

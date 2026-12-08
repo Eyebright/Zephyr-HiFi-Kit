@@ -44,9 +44,9 @@ func newResumeLibrary(t *testing.T) (*library.Service, *store.Store, library.Mou
 	return lib, st, m
 }
 
-func setScanCursor(t *testing.T, st *store.Store, mountID, rel string) {
+func setScanCursor(t *testing.T, st *store.Store, sourceID, rel string) {
 	t.Helper()
-	for _, kv := range [][2]string{{"scan_cursor_mount", mountID}, {"scan_cursor_rel", rel}} {
+	for _, kv := range [][2]string{{"scan_cursor_mount", sourceID}, {"scan_cursor_rel", rel}} {
 		if _, err := st.DB.Exec(`INSERT INTO server_state(key,value) VALUES(?,?)
 			ON CONFLICT(key) DO UPDATE SET value=excluded.value`, kv[0], kv[1]); err != nil {
 			t.Fatal(err)
@@ -108,7 +108,7 @@ func TestStartInterruptedScanResumeBacksOffWhenTheSlotIsBusy(t *testing.T) {
 	if mid != m.ID || claimed {
 		t.Fatalf("resume reported %q=%v while a scan was running", mid, claimed)
 	}
-	if p := lib.ScanProgress(); !p.Running || p.MountID != "mnt-manual" {
+	if p := lib.ScanProgress(); !p.Running || p.SourceID != "mnt-manual" {
 		t.Fatalf("the skipped resume clobbered the live scan: %+v", p)
 	}
 }

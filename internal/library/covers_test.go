@@ -125,7 +125,7 @@ func TestScanBackfillsEmbeddedCoverAfterSiblingMiss(t *testing.T) {
 			if _, err := s.ScanChanges(context.Background(), m.ID, true); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := st.DB.Exec(`UPDATE tracks SET cover_hash='' WHERE mount_id=?`, m.ID); err != nil {
+			if _, err := st.DB.Exec(`UPDATE tracks SET cover_hash='' WHERE source_id=?`, m.ID); err != nil {
 				t.Fatal(err)
 			}
 			if withSidecar {
@@ -293,7 +293,7 @@ func assertCoverScanCycles(t *testing.T, s *Service, m Mount, want map[string][]
 	for stage, name := range []string{"first-scan", "cleared-cover-update", "repeat-update"} {
 		t.Run(name, func(t *testing.T) {
 			if stage == 1 {
-				if _, err := s.db.Exec(`UPDATE tracks SET cover_hash='' WHERE mount_id=?`, m.ID); err != nil {
+				if _, err := s.db.Exec(`UPDATE tracks SET cover_hash='' WHERE source_id=?`, m.ID); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -426,7 +426,7 @@ func TestScanCoverSharingAcrossChangedAndBackfill(t *testing.T) {
 			if err != nil || len(before) != 1 {
 				t.Fatalf("initial tracks = %+v, %v", before, err)
 			}
-			if _, err := s.db.Exec(`UPDATE tracks SET cover_hash='' WHERE mount_id=?`, m.ID); err != nil {
+			if _, err := s.db.Exec(`UPDATE tracks SET cover_hash='' WHERE source_id=?`, m.ID); err != nil {
 				t.Fatal(err)
 			}
 			buildTaggedCoverFLAC(t, filepath.Join(root, "new.flac"), newArt, "ALBUM=Album", "ARTIST=Artist")

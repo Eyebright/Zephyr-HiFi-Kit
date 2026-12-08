@@ -31,7 +31,7 @@ func favoriteTestAPI(t *testing.T) (*API, *store.Store) {
 	a.public("PUT /api/v1/favorites", a.saveFavorite)
 	a.public("DELETE /api/v1/favorites", a.deleteFavorite)
 	if _, err := st.DB.Exec(`INSERT INTO mounts(id,host,share,target,created_at) VALUES('m','nas','music','/unused',1);
-		INSERT INTO tracks(id,mount_id,path,rel_path,title,artist,album_artist,album,cover_hash,duration_ms,decodable,scanned_at) VALUES
+		INSERT INTO tracks(id,source_id,path,rel_path,title,artist,album_artist,album,cover_hash,duration_ms,decodable,scanned_at) VALUES
 		('t1','m','/unused/1','1','100%_live\set','Guest','Band','Shared','cover1',60000,1,1),
 		('t2','m','/unused/2','2','Second','Band','','Shared','cover2',90000,1,1),
 		('unknown','m','/unused/3','3','Unknown','','','','',0,0,1)`); err != nil {

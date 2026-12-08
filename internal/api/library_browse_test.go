@@ -75,7 +75,7 @@ func TestLibraryBrowseDecadeRangeContract(t *testing.T) {
 	}
 	for i, year := range years {
 		id := fmt.Sprintf("t%02d", i)
-		if _, err := st.DB.Exec(`INSERT INTO tracks(id,mount_id,path,rel_path,title,artist,album,year,scanned_at,decodable)
+		if _, err := st.DB.Exec(`INSERT INTO tracks(id,source_id,path,rel_path,title,artist,album,year,scanned_at,decodable)
 			VALUES(?,'decades',?,?,?,?,?,?,1,1)`, id, "/decades/"+id+".wav", id+".wav", id, "Band", "Album "+id, year); err != nil {
 			t.Fatal(err)
 		}

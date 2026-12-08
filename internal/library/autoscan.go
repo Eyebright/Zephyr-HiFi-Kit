@@ -349,7 +349,7 @@ func (s *Service) MigrateAutoScanDefaults() (int64, error) {
 // walk is aborted instead of finishing something nobody asked for.
 func (s *Service) NotifyMountScanChange(mountID string, enabled bool) {
 	if !enabled {
-		if p := s.ScanProgress(); p.Running && p.MountID == mountID {
+		if p := s.ScanProgress(); p.Running && p.SourceID == mountID {
 			s.autoScanMu.Lock()
 			abort := s.autoScanAbort
 			s.autoScanMu.Unlock()

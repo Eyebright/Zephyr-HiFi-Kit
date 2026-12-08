@@ -216,7 +216,7 @@ func newRemoteService(t *testing.T) (*Service, *fakeRunner, string) {
 func rsRows(t *testing.T, svc *Service, id string) int {
 	t.Helper()
 	var n int
-	if err := svc.db.QueryRow(`SELECT COUNT(*) FROM tracks WHERE mount_id=?`, id).Scan(&n); err != nil {
+	if err := svc.db.QueryRow(`SELECT COUNT(*) FROM tracks WHERE source_id=?`, id).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	return n

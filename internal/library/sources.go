@@ -15,7 +15,55 @@ import (
 )
 
 // localDirectory validates, but never creates, a server-side directory.
-func localDirectory(p string) (string, error) {
+// When the service has allowedRoots configured, the resolved path must fall
+// within one of them; symlinks that escape every allowed root are refused.
+func (s *Service) localDirectory(p string) (string, error) {
+	resolved, err := resolveLocalDir(p)
+	if err != nil {
+		return "", err
+	}
+	s.sourceMu.Lock()
+	roots := append([]string(nil), s.allowedRoots...)
+	s.sourceMu.Unlock()
+	if len(roots) > 0 {
+		ok := false
+		for _, r := range roots {
+			if withinRoot(r, resolved) {
+				ok = true
+				break
+			}
+		}
+		if !ok {
+			return "", fmt.Errorf("路径不在允许的根目录下")
+		}
+	}
+	return resolved, nil
+}
+
+// localDirectoryNoLock is the same check but assumes the caller already holds
+// sourceMu (e.g. AddMount, configuredMount). This avoids a self-deadlock.
+func (s *Service) localDirectoryNoLock(p string) (string, error) {
+	resolved, err := resolveLocalDir(p)
+	if err != nil {
+		return "", err
+	}
+	if len(s.allowedRoots) > 0 {
+		ok := false
+		for _, r := range s.allowedRoots {
+			if withinRoot(r, resolved) {
+				ok = true
+				break
+			}
+		}
+		if !ok {
+			return "", fmt.Errorf("路径不在允许的根目录下")
+		}
+	}
+	return resolved, nil
+}
+
+// resolveLocalDir is the pure filesystem validation shared by both lock modes.
+func resolveLocalDir(p string) (string, error) {
 	if !filepath.IsAbs(p) || strings.ContainsAny(p, "\x00\r\n") {
 		return "", fmt.Errorf("本地目录必须是服务端绝对路径")
 	}
@@ -57,6 +105,11 @@ func sameSource(a, b Mount) bool {
 		// "Zephyr.local" and "zephyr.local" and re-adding it must not duplicate a library.
 		return strings.EqualFold(a.BaseURL, b.BaseURL) && a.RemotePath == b.RemotePath
 	}
+	if a.Kind == kindBaidu {
+		// A Baidu source is identified by the account (host field stores the Baidu UID
+		// or username) and the mounted folder path.
+		return strings.EqualFold(a.Host, b.Host) && a.RemotePath == b.RemotePath
+	}
 	return strings.EqualFold(strings.TrimSpace(a.Host), strings.TrimSpace(b.Host)) && a.Share == b.Share
 }
 
@@ -86,7 +139,7 @@ func (s *Service) configuredMount(id string, req AddMountRequest) (Mount, error)
 	}
 	switch kind {
 	case "local":
-		p, err := localDirectory(req.Path)
+		p, err := s.localDirectoryNoLock(req.Path)
 		if err != nil {
 			return Mount{}, err
 		}
@@ -118,6 +171,21 @@ func (s *Service) configuredMount(id string, req AddMountRequest) (Mount, error)
 		}
 		remote.Password, remote.CredCipher = sealed, cipher
 		m = remote
+	case kindBaidu:
+		// A Baidu source is configured via OAuth: the credential is the token JSON,
+		// the host is the Baidu account name, and the remote path is the music folder.
+		folder, ok := cleanRemotePath(req.RemotePath)
+		if !ok {
+			return Mount{}, configErrorf("音乐文件夹路径不合法")
+		}
+		bm := baiduMount(id, s.remoteDir(id), req.Host, folder)
+		bm.AutoScan, bm.ScanIntervalMin, bm.TextEncoding = m.AutoScan, m.ScanIntervalMin, encoding
+		sealed, cipher, err := s.sealCredential(id, req.Password)
+		if err != nil {
+			return Mount{}, err
+		}
+		bm.Password, bm.CredCipher = sealed, cipher
+		m = bm
 	case "smb":
 		m.Host = strings.ToLower(strings.TrimSpace(m.Host))
 		m.Target = path.Join(s.mountRoot, id)
@@ -168,6 +236,9 @@ func (s *Service) UpdateMount(id string, req AddMountRequest) (Mount, error) {
 	if req.Kind == kindWebDAV && strings.TrimSpace(req.BaseURL) == "" {
 		req.BaseURL, req.RemotePath, req.TLSMode, req.CertPin = old.BaseURL, old.RemotePath, old.TLSMode, old.CertPin
 	}
+	if req.Kind == kindBaidu && req.Host == "" {
+		req.Host, req.RemotePath = old.Host, old.RemotePath
+	}
 	if req.TextEncoding == "" {
 		req.TextEncoding = old.TextEncoding
 	}
@@ -193,6 +264,9 @@ func (s *Service) UpdateMount(id string, req AddMountRequest) (Mount, error) {
 		return Mount{}, fmt.Errorf("请先卸载再修改 SMB 凭据或选项")
 	}
 	if m.Kind == kindWebDAV && keepCredential {
+		m.Password, m.CredCipher = old.Password, old.CredCipher
+	}
+	if m.Kind == kindBaidu && keepCredential {
 		m.Password, m.CredCipher = old.Password, old.CredCipher
 	}
 	_, err = s.db.Exec(`UPDATE mounts SET host=?,share=?,username=?,password=?,domain=?,version=?,text_encoding=?,writable=?,auto_scan=?,scan_interval_min=?,base_url=?,remote_path=?,tls_mode=?,cert_pin=?,cred_cipher=? WHERE id=?`,
@@ -236,7 +310,7 @@ func (s *Service) TestMount(ctx context.Context, id string) (Mount, error) {
 	if m.Kind != "local" && m.Status != StatusMounted {
 		return m, ErrNotMounted
 	}
-	p, err := localDirectory(m.Target)
+	p, err := s.localDirectoryNoLock(m.Target)
 	if err != nil {
 		return m, err
 	}

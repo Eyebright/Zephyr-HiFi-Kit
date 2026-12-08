@@ -87,7 +87,7 @@ func rsGet(t *testing.T, url, rangeHeader string) (int, http.Header, []byte) {
 // becomes a loopback URL, the proxy turns the decoder's range into a range against the share,
 // and the release takes that authorisation away again.
 func TestPlaybackSourceServesRemoteBytesEndToEnd(t *testing.T) {
-	svc, _, mountID, tracks := rsMountedService(t, 1)
+	svc, _, sourceID, tracks := rsMountedService(t, 1)
 	track := tracks[0]
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -145,7 +145,7 @@ func TestPlaybackSourceServesRemoteBytesEndToEnd(t *testing.T) {
 	if n := broker.Sessions(); n != 0 {
 		t.Errorf("broker sessions = %d after release, want 0", n)
 	}
-	if _, err := svc.GetMount(mountID); err != nil {
+	if _, err := svc.GetMount(sourceID); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -254,8 +254,8 @@ func TestPlaybackSourceRefusesASourceThatIsNotThere(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("offline", func(t *testing.T) {
-		svc, _, mountID, tracks := rsMountedService(t, 1)
-		if _, err := svc.Unmount(context.Background(), mountID); err != nil {
+		svc, _, sourceID, tracks := rsMountedService(t, 1)
+		if _, err := svc.Unmount(context.Background(), sourceID); err != nil {
 			t.Fatalf("unmount: %v", err)
 		}
 		_, remote, release, err := svc.PlaybackSource(ctx, tracks[0].ID)

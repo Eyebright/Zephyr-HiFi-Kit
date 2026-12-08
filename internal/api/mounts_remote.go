@@ -137,6 +137,8 @@ func remoteErrorStatus(err error) (int, string) {
 		return http.StatusBadGateway, remoteCodeTLSUntrusted
 	case webdav.KindRateLimited:
 		return http.StatusTooManyRequests, remoteCodeRateLimited
+	case webdav.KindInsufficientStorage:
+		return http.StatusInsufficientStorage, remoteCodeInsufficientStorage
 	case webdav.KindUnreachable:
 		return http.StatusBadGateway, remoteCodeUnreachable
 	}
@@ -161,6 +163,7 @@ const (
 	remoteCodeMalformed            = "remote_malformed"
 	remoteCodeTLSUntrusted         = "remote_tls_untrusted"
 	remoteCodeRateLimited          = "remote_rate_limited"
+	remoteCodeInsufficientStorage  = "remote_insufficient_storage"
 	remoteCodeUnreachable          = "remote_unreachable"
 	remoteCodeCredentialUnreadable = "remote_credential_unreadable"
 	remoteCodeFailed               = "remote_source_failed"

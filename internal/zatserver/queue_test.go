@@ -16,7 +16,7 @@ import (
 )
 
 // tempMount creates a mount row backed by a temp dir (no real CIFS mount).
-func (h *harness) tempMount(t *testing.T) (mountID, target string) {
+func (h *harness) tempMount(t *testing.T) (sourceID, target string) {
 	t.Helper()
 	m, err := h.lib.AddMount(library.AddMountRequest{Host: "nas", Share: "music"})
 	if err != nil {
@@ -79,7 +79,7 @@ func TestQueueIncludesSourceMetadata(t *testing.T) {
 
 func (h *harness) addTwoTracks(t *testing.T) (a, b string, pcmA, pcmB []byte) {
 	t.Helper()
-	mountID, target := h.tempMount(t)
+	sourceID, target := h.tempMount(t)
 	dir := filepath.Join(target, "Artist", "Album")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
@@ -88,10 +88,10 @@ func (h *harness) addTwoTracks(t *testing.T) (a, b string, pcmA, pcmB []byte) {
 	pcmB = rampPCM(3000, 2, 2)
 	writeWAV(t, filepath.Join(dir, "alpha.wav"), 44100, 2, 16, pcmA)
 	writeWAV(t, filepath.Join(dir, "beta.wav"), 44100, 2, 16, pcmB)
-	if _, err := h.lib.Scan(context.Background(), mountID); err != nil {
+	if _, err := h.lib.Scan(context.Background(), sourceID); err != nil {
 		t.Fatal(err)
 	}
-	tracks, err := h.lib.ListTracks(mountID)
+	tracks, err := h.lib.ListTracks(sourceID)
 	if err != nil || len(tracks) != 2 {
 		t.Fatalf("scan: %v len=%d", err, len(tracks))
 	}
@@ -422,7 +422,7 @@ func TestQueueEditsStartPlaybackWhenIdle(t *testing.T) {
 // addTracks scans one mount holding the named WAVs and returns title->track ID.
 func (h *harness) addTracks(t *testing.T, names ...string) map[string]string {
 	t.Helper()
-	mountID, target := h.tempMount(t)
+	sourceID, target := h.tempMount(t)
 	dir := filepath.Join(target, "Artist", "Album")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
@@ -430,10 +430,10 @@ func (h *harness) addTracks(t *testing.T, names ...string) map[string]string {
 	for i, name := range names {
 		writeWAV(t, filepath.Join(dir, name+".wav"), 44100, 2, 16, rampPCM(2000+i*100, 2, 2))
 	}
-	if _, err := h.lib.Scan(context.Background(), mountID); err != nil {
+	if _, err := h.lib.Scan(context.Background(), sourceID); err != nil {
 		t.Fatal(err)
 	}
-	tracks, err := h.lib.ListTracks(mountID)
+	tracks, err := h.lib.ListTracks(sourceID)
 	if err != nil || len(tracks) != len(names) {
 		t.Fatalf("scan: %v len=%d", err, len(tracks))
 	}

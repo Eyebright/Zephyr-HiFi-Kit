@@ -187,6 +187,15 @@ func (s *Store) additiveMigrate() error {
 		// yet" is what decides whether the row is retried, so it must survive a restart.
 		{"track_lyrics", "provider_id", "TEXT NOT NULL DEFAULT ''"},
 		{"track_lyrics", "fetched_at", "INTEGER NOT NULL DEFAULT 0"},
+		// mounts: source-model fields. root_path is the filesystem root the scanner
+		// and playback resolver derive absolute paths from; for existing rows it is
+		// backfilled from target. volume_uuid identifies a removable drive (USB);
+		// last_seen_at records when the source was last reachable; label is the
+		// operator-chosen display name independent of the share/host columns.
+		{"mounts", "root_path", "TEXT NOT NULL DEFAULT ''"},
+		{"mounts", "volume_uuid", "TEXT NOT NULL DEFAULT ''"},
+		{"mounts", "last_seen_at", "INTEGER NOT NULL DEFAULT 0"},
+		{"mounts", "label", "TEXT NOT NULL DEFAULT ''"},
 	}
 	for _, c := range cols {
 		if err := s.addColumnIfMissing(c.table, c.name, c.decl); err != nil {
@@ -217,7 +226,10 @@ func (s *Store) additiveMigrate() error {
 	if err := s.migrateDLNADeviceGate(); err != nil {
 		return err
 	}
-	return s.deleteNodeOfflineAlerts()
+	if err := s.deleteNodeOfflineAlerts(); err != nil {
+		return err
+	}
+	return s.migrateSourceModel()
 }
 
 // migrateDLNADeviceGate turns renderers an older build had approved into enabled outputs.
@@ -425,6 +437,102 @@ func (s *Store) deleteNodeOfflineAlerts() error {
 		return err
 	}
 	return tx.Commit()
+}
+
+// migrateSourceModel renames the mount_id column to source_id in the tracks,
+// track_identities and album_cover_jobs tables and backfills root_path on the
+// mounts table from the existing target column. The migration is guarded by a
+// server_state marker so it runs exactly once and is safe to re-open on an
+// already-migrated database (idempotent). The mounts table itself keeps its
+// name so that foreign-key references from tracks and track_identities remain
+// valid without a full table rebuild; only the child column name changes.
+func (s *Store) migrateSourceModel() error {
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var done bool
+	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM server_state WHERE key='migration_source_model_v1')`).Scan(&done); err != nil {
+		return err
+	}
+	if done {
+		return nil
+	}
+	// Rename mount_id → source_id only when the old column still exists.
+	// Fresh databases already carry source_id from the schema constant.
+	if s.hasColumn(tx, "tracks", "mount_id") {
+		if _, err := tx.Exec(`ALTER TABLE tracks RENAME COLUMN mount_id TO source_id`); err != nil {
+			return fmt.Errorf("rename tracks.mount_id: %w", err)
+		}
+	}
+	if s.hasColumn(tx, "track_identities", "mount_id") {
+		if _, err := tx.Exec(`ALTER TABLE track_identities RENAME COLUMN mount_id TO source_id`); err != nil {
+			return fmt.Errorf("rename track_identities.mount_id: %w", err)
+		}
+	}
+	if s.hasColumn(tx, "album_cover_jobs", "mount_id") {
+		// album_cover_jobs has two source concepts: mount_id (which music source
+		// the album belongs to) and source_id (cover image provenance). Rename
+		// the provenance column first to avoid a name collision.
+		if s.hasColumn(tx, "album_cover_jobs", "source_id") {
+			if _, err := tx.Exec(`ALTER TABLE album_cover_jobs RENAME COLUMN source_id TO cover_source_id`); err != nil {
+				return fmt.Errorf("rename album_cover_jobs.source_id: %w", err)
+			}
+		}
+		if _, err := tx.Exec(`ALTER TABLE album_cover_jobs RENAME COLUMN mount_id TO source_id`); err != nil {
+			return fmt.Errorf("rename album_cover_jobs.mount_id: %w", err)
+		}
+	}
+	// Rename the legacy index to match the new column name.
+	if s.hasIndex(tx, "idx_tracks_mount") {
+		if _, err := tx.Exec(`DROP INDEX IF EXISTS idx_tracks_mount`); err != nil {
+			return fmt.Errorf("drop legacy index: %w", err)
+		}
+	}
+	if _, err := tx.Exec(`CREATE INDEX IF NOT EXISTS idx_tracks_source ON tracks(source_id)`); err != nil {
+		return fmt.Errorf("create source index: %w", err)
+	}
+	// Backfill root_path from target for existing mount rows. For local and SMB
+	// sources target already holds the filesystem root; for remote sources the
+	// column is a scratch directory that the scanner resolves differently, so
+	// leaving root_path empty is correct (the library layer fills it at use).
+	if _, err := tx.Exec(`UPDATE mounts SET root_path = target WHERE root_path = '' AND kind IN ('local','smb')`); err != nil {
+		return fmt.Errorf("backfill root_path: %w", err)
+	}
+	if _, err := tx.Exec(`INSERT INTO server_state(key,value) VALUES('migration_source_model_v1','1')`); err != nil {
+		return fmt.Errorf("mark source model migration: %w", err)
+	}
+	return tx.Commit()
+}
+
+// hasColumn reports whether the named column exists in the given table.
+func (s *Store) hasColumn(tx *sql.Tx, table, column string) bool {
+	rows, err := tx.Query(`PRAGMA table_info(` + table + `)`)
+	if err != nil {
+		return false
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cid int
+		var name, colType string
+		var notNull, pk int
+		var dflt any
+		if err := rows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk); err != nil {
+			return false
+		}
+		if name == column {
+			return true
+		}
+	}
+	return false
+}
+
+// hasIndex reports whether the named index exists in the database.
+func (s *Store) hasIndex(tx *sql.Tx, name string) bool {
+	var n int
+	err := tx.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name=?`, name).Scan(&n)
+	return err == nil && n > 0
 }
 
 const schema = `
@@ -704,7 +812,7 @@ CREATE TABLE IF NOT EXISTS mounts (
 
 CREATE TABLE IF NOT EXISTS tracks (
   id            TEXT PRIMARY KEY,
-  mount_id      TEXT NOT NULL REFERENCES mounts(id),
+  source_id     TEXT NOT NULL REFERENCES mounts(id),
   path          TEXT NOT NULL,
   rel_path      TEXT NOT NULL,
   title         TEXT NOT NULL DEFAULT '',
@@ -723,9 +831,9 @@ CREATE TABLE IF NOT EXISTS tracks (
   mqa_checked   INTEGER NOT NULL DEFAULT 0,
   size          INTEGER NOT NULL DEFAULT 0,
   scanned_at    INTEGER NOT NULL,
-  UNIQUE(mount_id, rel_path)
+  UNIQUE(source_id, rel_path)
 );
-CREATE INDEX IF NOT EXISTS idx_tracks_mount ON tracks(mount_id);
+CREATE INDEX IF NOT EXISTS idx_tracks_source ON tracks(source_id);
 
 -- Materialized artist index: artist grouping and pinyin keys are computed once
 -- per scan instead of on every browse request.
@@ -752,10 +860,10 @@ CREATE TABLE IF NOT EXISTS artist_index_meta (
 -- Identity survives catalog cleanup and temporarily missing files, but not source deletion.
 CREATE TABLE IF NOT EXISTS track_identities (
   id       TEXT PRIMARY KEY,
-  mount_id TEXT NOT NULL REFERENCES mounts(id) ON DELETE CASCADE,
+  source_id TEXT NOT NULL REFERENCES mounts(id) ON DELETE CASCADE,
   rel_path TEXT NOT NULL,
   added_at INTEGER NOT NULL CHECK (added_at >= 0),
-  UNIQUE(mount_id, rel_path)
+  UNIQUE(source_id, rel_path)
 );
 
 -- Covers hold metadata only: the bytes live in the content-addressed artwork
@@ -767,6 +875,51 @@ CREATE TABLE IF NOT EXISTS covers (
   mime       TEXT NOT NULL,
   created_at INTEGER NOT NULL
 );
+
+-- Where an album cover came from. Its own table rather than columns on covers:
+-- library.MigrateCovers rebuilds covers from hash/mime/created_at only, and the music
+-- library backup exports those three, so provenance written here survives both instead
+-- of being silently dropped. Keyed by hash because the same picture can be the answer
+-- for two albums and only needs one origin.
+CREATE TABLE IF NOT EXISTS cover_provenance (
+  hash         TEXT PRIMARY KEY,
+  source       TEXT NOT NULL,
+  source_id    TEXT NOT NULL DEFAULT '',
+  source_url   TEXT NOT NULL DEFAULT '',
+  width        INTEGER NOT NULL DEFAULT 0,
+  height       INTEGER NOT NULL DEFAULT 0,
+  bytes        INTEGER NOT NULL DEFAULT 0,
+  license_note TEXT NOT NULL DEFAULT '',
+  fetched_at   INTEGER NOT NULL DEFAULT 0
+);
+
+-- The cover-fill queue: which albums are still missing art, what the last attempt
+-- concluded, and when the next one may run. It doubles as the negative-result cache, so
+-- an album the services have no answer for is not asked about again for a month.
+CREATE TABLE IF NOT EXISTS album_cover_jobs (
+  album_key       TEXT PRIMARY KEY,
+  source_id       TEXT NOT NULL DEFAULT '',
+  directory       TEXT NOT NULL DEFAULT '',
+  album           TEXT NOT NULL,
+  album_artist    TEXT NOT NULL,
+  mbid            TEXT NOT NULL DEFAULT '',
+  rgmbid          TEXT NOT NULL DEFAULT '',
+  state           TEXT NOT NULL DEFAULT 'queued',
+  source          TEXT NOT NULL DEFAULT '',
+  cover_source_id TEXT NOT NULL DEFAULT '',
+  cover_hash      TEXT NOT NULL DEFAULT '',
+  score           INTEGER NOT NULL DEFAULT 0,
+  score_breakdown TEXT NOT NULL DEFAULT '{}',
+  candidates      TEXT NOT NULL DEFAULT '[]',
+  attempts        INTEGER NOT NULL DEFAULT 0,
+  last_error      TEXT NOT NULL DEFAULT '',
+  next_at         INTEGER NOT NULL DEFAULT 0,
+  fetched_at      INTEGER NOT NULL DEFAULT 0,
+  reviewed        INTEGER NOT NULL DEFAULT 0,
+  updated_at      INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS album_cover_jobs_due ON album_cover_jobs(state, next_at);
 
 CREATE TABLE IF NOT EXISTS track_lyrics (
   track_id        TEXT PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
@@ -810,6 +963,19 @@ CREATE TABLE IF NOT EXISTS playback_device_dsp (
   preset     TEXT NOT NULL DEFAULT 'flat',
   preamp     REAL NOT NULL DEFAULT 0,
   bands      TEXT NOT NULL DEFAULT '[0,0,0,0,0,0,0,0,0,0]',
+  updated_at INTEGER NOT NULL DEFAULT 0
+);
+
+-- Curves the listener named and kept, shared by every device. The device keeps its own
+-- playback_device_dsp row; this table only stores what a preset dropdown can offer.
+CREATE TABLE IF NOT EXISTS dsp_user_presets (
+  id         TEXT PRIMARY KEY,
+  name       TEXT NOT NULL,
+  preamp     REAL NOT NULL DEFAULT 0,
+  bands      TEXT NOT NULL DEFAULT '[]',
+  mode       TEXT NOT NULL DEFAULT 'graphic',
+  peq        TEXT NOT NULL DEFAULT '[]',
+  created_at INTEGER NOT NULL DEFAULT 0,
   updated_at INTEGER NOT NULL DEFAULT 0
 );
 

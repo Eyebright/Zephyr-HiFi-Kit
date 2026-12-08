@@ -9,12 +9,12 @@ import (
 	"hifihub/server/internal/store"
 )
 
-func seedTrack(t *testing.T, st *store.Store, mountID, id, title string) {
+func seedTrack(t *testing.T, st *store.Store, sourceID, id, title string) {
 	t.Helper()
 	_, err := st.DB.Exec(`INSERT INTO tracks
-		(id,mount_id,path,rel_path,title,artist,album,duration_ms,decodable,scanned_at)
+		(id,source_id,path,rel_path,title,artist,album,duration_ms,decodable,scanned_at)
 		VALUES(?,?,?,?,?,?,?,?,1,?)`,
-		id, mountID, "/music/"+id+".flac", id+".flac", title, "Artist", "Album", 60000, time.Now().Unix())
+		id, sourceID, "/music/"+id+".flac", id+".flac", title, "Artist", "Album", 60000, time.Now().Unix())
 	if err != nil {
 		t.Fatal(err)
 	}

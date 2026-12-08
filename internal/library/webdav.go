@@ -52,9 +52,10 @@ const (
 // client sent a typo.
 var remoteTLSModes = map[string]bool{webdav.TLSVerify: true, webdav.TLSPin: true, webdav.TLSInsecure: true}
 
-// RemoteEntry is one folder or file inside a remote source, as the settings page's folder
-// picker needs it.
-type RemoteEntry struct {
+// RemoteBrowseEntry is one folder or file inside a remote source, as the settings page's folder
+// picker needs it. Distinct from the internal RemoteEntry the scan pipeline uses: this one
+// carries JSON tags and unix-second mtime for the API response.
+type RemoteBrowseEntry struct {
 	Path  string `json:"path"`
 	Name  string `json:"name"`
 	IsDir bool   `json:"is_dir"`
@@ -79,7 +80,7 @@ type RemoteEntry struct {
 type RemoteListing struct {
 	Path      string        `json:"path"`
 	Parent    string        `json:"parent,omitempty"`
-	Entries   []RemoteEntry `json:"entries"`
+	Entries   []RemoteBrowseEntry `json:"entries"`
 	HasMore   bool          `json:"has_more,omitempty"`
 	Truncated bool          `json:"truncated,omitempty"`
 	Dav       []string      `json:"dav,omitempty"`
@@ -233,10 +234,10 @@ func remoteMount(id, dir, base, folder, mode, pin string) Mount {
 	}
 }
 
-// remoteClient builds a client for a stored row without touching its credential, so the
-// caller decides how the secret is obtained (a saved row decrypts, a form does not need
-// to).
-func (s *Service) remoteClient(m Mount, secret string) (*webdav.Client, error) {
+// remoteClientRaw builds the underlying webdav.Client. TestRemoteConnection needs the
+// raw client for Options and SupportsRange; every other caller uses remoteClient which
+// wraps it behind RemoteClient.
+func (s *Service) remoteClientRaw(m Mount, secret string) (*webdav.Client, error) {
 	timeout := remoteProbeTimeout
 	if m.Status == StatusMounted {
 		timeout = remoteListTimeout
@@ -254,14 +255,36 @@ func (s *Service) remoteClient(m Mount, secret string) (*webdav.Client, error) {
 	})
 }
 
+// remoteClient builds a client for a stored row without touching its credential, so the
+// caller decides how the secret is obtained (a saved row decrypts, a form does not need
+// to).
+func (s *Service) remoteClient(m Mount, secret string) (RemoteClient, error) {
+	c, err := s.remoteClientRaw(m, secret)
+	if err != nil {
+		return nil, err
+	}
+	return newWebdavClient(c), nil
+}
+
 // mountedRemote reads a stored source's credential and opens a client for it. The caller
 // must Close the client.
-func (s *Service) mountedRemote(m Mount) (*webdav.Client, error) {
+func (s *Service) mountedRemote(m Mount) (RemoteClient, error) {
 	secret, err := s.openCredential(m)
 	if err != nil {
 		return nil, err
 	}
 	return s.remoteClient(m, secret)
+}
+
+// mountedRemoteRaw is the playback path's version of mountedRemote: it returns the
+// underlying *webdav.Client so the stream can call SupportsRange and embed the object
+// for ReadAt. Baidu and OneDrive will have their own playback paths.
+func (s *Service) mountedRemoteRaw(m Mount) (*webdav.Client, error) {
+	secret, err := s.openCredential(m)
+	if err != nil {
+		return nil, err
+	}
+	return s.remoteClientRaw(m, secret)
 }
 
 func (s *Service) remoteConcurrency() int {
@@ -293,19 +316,20 @@ func (s *Service) TestRemoteConnection(ctx context.Context, req AddMountRequest)
 	}
 	m := remoteMount("preview", "", base, folder, mode, pin)
 	m.Username = strings.TrimSpace(req.Username)
-	client, err := s.remoteClient(m, req.Password)
+	raw, err := s.remoteClientRaw(m, req.Password)
 	if err != nil {
 		return RemoteListing{}, err
 	}
-	defer client.Close()
+	defer raw.Close()
+	client := newWebdavClient(raw)
 	probeCtx, cancel := context.WithTimeout(ctx, remoteListTimeout)
 	defer cancel()
 	listing, err := listRemote(probeCtx, client, "", folder)
 	if err != nil {
 		return RemoteListing{}, err
 	}
-	listing.Dav, _ = client.Options(probeCtx)
-	listing.RangeStatus = rangeStatus(probeCtx, client, listing.Entries)
+	listing.Dav, _ = raw.Options(probeCtx)
+	listing.RangeStatus = rangeStatus(probeCtx, raw, listing.Entries)
 	return listing, nil
 }
 
@@ -313,7 +337,7 @@ func (s *Service) TestRemoteConnection(ctx context.Context, req AddMountRequest)
 // reported as unknown rather than unsupported: an empty directory says nothing about the
 // server's Range handling, and a false "unsupported" would send the user away from a
 // source that works.
-func rangeStatus(ctx context.Context, client *webdav.Client, entries []RemoteEntry) string {
+func rangeStatus(ctx context.Context, client *webdav.Client, entries []RemoteBrowseEntry) string {
 	for _, e := range entries {
 		if e.IsDir || e.Size <= 0 {
 			continue
@@ -375,7 +399,7 @@ func (s *Service) BrowseMount(ctx context.Context, id, rel string) (RemoteListin
 //
 // root is the mounted folder, echoed so the dialog can label the listing; it is never
 // used to build a request.
-func listRemote(ctx context.Context, client *webdav.Client, rel, root string) (RemoteListing, error) {
+func listRemote(ctx context.Context, client RemoteClient, rel, root string) (RemoteListing, error) {
 	clean, ok := cleanRemotePath(rel)
 	if !ok {
 		return RemoteListing{}, configErrorf("浏览路径不合法")
@@ -384,14 +408,14 @@ func listRemote(ctx context.Context, client *webdav.Client, rel, root string) (R
 	if err != nil {
 		return RemoteListing{}, err
 	}
-	out := RemoteListing{Path: clean, Root: root, Parent: parentRel(clean), Entries: make([]RemoteEntry, 0, len(entries))}
+	out := RemoteListing{Path: clean, Root: root, Parent: parentRel(clean), Entries: make([]RemoteBrowseEntry, 0, len(entries))}
 	for _, e := range entries {
 		if len(out.Entries) >= maxRemoteBrowseEntries {
 			out.HasMore = true
 			out.Truncated = true
 			break
 		}
-		item := RemoteEntry{Path: e.Path, Name: e.Name, IsDir: e.IsDir, Size: e.Size}
+		item := RemoteBrowseEntry{Path: e.Path, Name: e.Name, IsDir: e.IsDir, Size: e.Size}
 		if !e.Mtime.IsZero() {
 			item.MTime = e.Mtime.Unix()
 		}

@@ -51,7 +51,17 @@ func (a *API) settingsMaintenance(w http.ResponseWriter, r *http.Request) {
 			writeErrorCode(w, http.StatusInternalServerError, "maintenance_status_failed", "读取维护状态失败")
 			return
 		}
-		writeJSON(w, http.StatusOK, stats)
+		// The maintenance page is where a cover rollback gets decided, so it carries the queue's
+		// own numbers too rather than making the console ask a second time. A counts read that
+		// fails is reported as absent, never as an empty queue.
+		payload := struct {
+			library.LibraryMaintenanceStats
+			CoverFill *library.CoverFillCounts `json:"cover_fill,omitempty"`
+		}{LibraryMaintenanceStats: stats}
+		if counts, countsErr := a.lib.CoverFillCounts(r.Context()); countsErr == nil {
+			payload.CoverFill = &counts
+		}
+		writeJSON(w, http.StatusOK, payload)
 	})(w, r)
 }
 

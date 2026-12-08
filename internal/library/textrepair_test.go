@@ -69,7 +69,7 @@ func TestRepairTrackTextMojibake(t *testing.T) {
 func TestPreviewAndApplyTextRepair(t *testing.T) {
 	s, m := browseFixture(t)
 	seedBrowseTrack(t, s, Track{
-		ID: "bad1", MountID: m, RelPath: "英文人声/01 - Dreaming My Dreams 梦中有你.wav",
+		ID: "bad1", SourceID: m, RelPath: "英文人声/01 - Dreaming My Dreams 梦中有你.wav",
 		Title: "????", Artist: "??", Album: "????15", AlbumArtist: "??",
 		Codec: "pcm_s16le", DurationMS: 1000, AddedAt: 5,
 	})

@@ -13,7 +13,7 @@ func TestPreviewAndRegroupAlbums(t *testing.T) {
 	// track's own artist, so one sampler occupies four cards.
 	for i, artist := range []string{"Alpha", "Beta", "Gamma", "Delta"} {
 		seedBrowseTrack(t, s, Track{
-			ID: fmt.Sprintf("g%d", i+1), MountID: m.ID, Title: fmt.Sprintf("Track %d", i+1),
+			ID: fmt.Sprintf("g%d", i+1), SourceID: m.ID, Title: fmt.Sprintf("Track %d", i+1),
 			Artist: artist, Album: "国语经典101", RelPath: fmt.Sprintf("Sampler/国语经典101/0%d Track %d.wav", i+1, i+1),
 			Decodable: true, DurationMS: 1000 * (i + 1), AddedAt: int64(i + 1),
 		})

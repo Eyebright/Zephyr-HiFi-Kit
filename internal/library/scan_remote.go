@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"hifihub/server/internal/media"
-	"hifihub/server/internal/webdav"
 
 	"github.com/google/uuid"
 )
@@ -49,7 +48,7 @@ func (s *Service) scanRemoteChanges(ctx context.Context, m Mount, full bool) (Sc
 		return ScanResult{}, err
 	}
 	id := m.ID
-	client, err := s.mountedRemote(m)
+	client, err := s.mountedCloudClient(m)
 	if err != nil {
 		return ScanResult{}, err
 	}
@@ -68,7 +67,7 @@ func (s *Service) scanRemoteChanges(ctx context.Context, m Mount, full bool) (Sc
 		remaining[t.RelPath] = t
 	}
 	s.progUpdate(func(p *ScanProgress) {
-		p.MountID, p.Running, p.Phase = id, true, "walking"
+		p.SourceID, p.Running, p.Phase = id, true, "walking"
 		p.TotalEstimate, p.StartedAt = len(previous), time.Now().Unix()
 		p.Walked, p.Added, p.Updated, p.Unchanged, p.Removed, p.CoversFilled, p.Deferred, p.Error = 0, 0, 0, 0, 0, 0, 0, ""
 	})
@@ -106,7 +105,7 @@ func (s *Service) scanRemoteChanges(ctx context.Context, m Mount, full bool) (Sc
 		s.progUpdate(func(p *ScanProgress) { p.Deferred++ })
 	}
 
-	_, walkErr := client.ListTree(ctx, func(e webdav.Entry) error {
+	_, walkErr := client.ListTree(ctx, func(e RemoteEntry) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -154,7 +153,7 @@ func (s *Service) scanRemoteChanges(ctx context.Context, m Mount, full bool) (Sc
 			trackID, addedAt = "trk-"+uuid.NewString(), now
 		}
 		t := Track{
-			ID: trackID, MountID: id, Path: trackPath, RelPath: rel, AddedAt: addedAt,
+			ID: trackID, SourceID: id, Path: trackPath, RelPath: rel, AddedAt: addedAt,
 			Title: title, Artist: artist, Album: album, Genre: tags.Genre,
 			AlbumArtist: albumArtist, Composer: tags.Composer, Year: tags.Year,
 			Compilation: tags.Compilation, DiscNumber: tags.DiscNumber, TrackNumber: tags.TrackNumber,
@@ -190,6 +189,9 @@ func (s *Service) scanRemoteChanges(ctx context.Context, m Mount, full bool) (Sc
 		// and the failure is carried out as the scan's detail text.
 		s.progUpdate(func(p *ScanProgress) { p.Error = remoteDetail(walkErr) })
 	}
+	// A long walk may have triggered a token refresh inside the client; persist the
+	// current token so the next scan (or play) does not have to refresh again.
+	s.saveBaiduToken(id, client)
 	if result.Deferred > 0 && result.Added == 0 && result.Updated == 0 && result.Unchanged == 0 {
 		return ScanResult{}, fmt.Errorf("网盘扫描失败：%d 个音频文件本轮都无法读取", result.Deferred)
 	}
@@ -271,13 +273,19 @@ func (s *Service) scanRemoteChanges(ctx context.Context, m Mount, full bool) (Sc
 			slog.Warn("rebuild artist index", "err", err)
 		}
 	}
+	// Same advisory hand-off as a local scan: a WebDAV source's albums are filled from the
+	// user's own files first, which for a remote share means whatever the scan already read,
+	// and only then from the online levels.
+	if _, err := s.EnqueueCoverJobs(ctx); err != nil {
+		slog.Warn("专辑封面补全入队失败", "err", err)
+	}
 	return result, walkErr
 }
 
 // describeRemote reads just enough of one remote file to index it: the head for the
 // format, then the metadata block for the tags. A Vorbis or MP4 container needs a real
 // path for its tag reader, so those are downloaded first, and only within the size cap.
-func (s *Service) describeRemote(ctx context.Context, client *webdav.Client, root, rel string, e webdav.Entry, encoding string) (media.ProbeResult, media.Tags, error) {
+func (s *Service) describeRemote(ctx context.Context, client RemoteClient, root, rel string, e RemoteEntry, encoding string) (media.ProbeResult, media.Tags, error) {
 	obj, err := client.Open(ctx, e.Path)
 	if err != nil {
 		return media.ProbeResult{}, media.Tags{}, err
@@ -307,7 +315,7 @@ func (s *Service) describeRemote(ctx context.Context, client *webdav.Client, roo
 // describeRemoteMaterialized downloads one file into the source's scratch directory to
 // read tags the path-based reader needs, then removes it. The scratch copy is not a
 // cache: keeping remote files here would double the disk the library needs.
-func (s *Service) describeRemoteMaterialized(ctx context.Context, client *webdav.Client, root, rel string, e webdav.Entry, pr media.ProbeResult, size int64, encoding string) (media.ProbeResult, media.Tags, error) {
+func (s *Service) describeRemoteMaterialized(ctx context.Context, client RemoteClient, root, rel string, e RemoteEntry, pr media.ProbeResult, size int64, encoding string) (media.ProbeResult, media.Tags, error) {
 	if size <= 0 || size > maxRemoteTagFetch {
 		return pr, media.Tags{}, nil
 	}

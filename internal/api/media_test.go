@@ -136,7 +136,7 @@ func TestLocalMountScanModesAndArchiveAdminBoundary(t *testing.T) {
 	}
 	readTracks := func() []library.Track {
 		t.Helper()
-		status, body := doJSON(t, "GET", base+"/tracks?mount_id="+id, nil)
+		status, body := doJSON(t, "GET", base+"/tracks?source_id="+id, nil)
 		var tracks []library.Track
 		if status != http.StatusOK {
 			t.Fatalf("get tracks: %d %s", status, body)

@@ -65,7 +65,7 @@ func maintenanceFixture(t *testing.T, s *Service) {
 	for _, shade := range []uint8{50, 100, 150} {
 		coverHashes = append(coverHashes, seedStoredCover(t, s, maintenancePNG(t, shade), 10))
 	}
-	maintenanceExec(t, s.db, `INSERT INTO tracks(id,mount_id,path,rel_path,title,artist,album,scanned_at,cover_hash) VALUES('t1','m1',?,'one.flac','current title','current artist','current album',10,?)`, filepath.Join(source.Target, "one.flac"), coverHashes[0])
+	maintenanceExec(t, s.db, `INSERT INTO tracks(id,source_id,path,rel_path,title,artist,album,scanned_at,cover_hash) VALUES('t1','m1',?,'one.flac','current title','current artist','current album',10,?)`, filepath.Join(source.Target, "one.flac"), coverHashes[0])
 	maintenanceExec(t, s.db, `INSERT INTO playlists(id,name,created_at,updated_at) VALUES('p1','Favorites',10,10)`)
 	maintenanceExec(t, s.db, `INSERT INTO playlist_items(playlist_id,position,track_id) VALUES('p1',0,'t1')`)
 	maintenanceExec(t, s.db, `INSERT INTO play_history(id,node_id,track_id,started_at,title,artist,album,genre,cover_hash,measured) VALUES('h1','old-node','missing-track',10,'historic title','historic artist','historic album','historic genre',?,1)`, coverHashes[1])
@@ -327,7 +327,7 @@ func TestLibraryRestoreLegacyBackupScanDefaults(t *testing.T) {
 	}
 	var mtimeNS, lastScan int64
 	var status, scanResult string
-	if err := s.db.QueryRow(`SELECT t.mtime_ns,m.status,m.last_scan,m.scan_result FROM tracks t JOIN mounts m ON m.id=t.mount_id WHERE t.id='t1'`).Scan(&mtimeNS, &status, &lastScan, &scanResult); err != nil {
+	if err := s.db.QueryRow(`SELECT t.mtime_ns,m.status,m.last_scan,m.scan_result FROM tracks t JOIN mounts m ON m.id=t.source_id WHERE t.id='t1'`).Scan(&mtimeNS, &status, &lastScan, &scanResult); err != nil {
 		t.Fatal(err)
 	}
 	if mtimeNS != 0 || status != "unmounted" || lastScan != 0 || scanResult != "{}" {
@@ -387,7 +387,7 @@ func TestLibraryRestoreStrictValidation(t *testing.T) {
 	}{
 		{"version", func(b *libraryBackup) { b.SchemaVersion = 2 }},
 		{"missing-array", func(b *libraryBackup) { b.History = nil }},
-		{"missing-source", func(b *libraryBackup) { b.Tracks[0].MountID = "absent" }},
+		{"missing-source", func(b *libraryBackup) { b.Tracks[0].SourceID = "absent" }},
 		{"missing-playlist", func(b *libraryBackup) { b.PlaylistItems[0].PlaylistID = "absent" }},
 		{"missing-history", func(b *libraryBackup) { b.Daily[0].HistoryID = "absent" }},
 		{"missing-cover", func(b *libraryBackup) { b.History[0].CoverHash = strings.Repeat("0", 64) }},
@@ -644,8 +644,8 @@ func TestRestoreDerivesPathsAndAllowsOfflineLocalSources(t *testing.T) {
 		{ID: "local", Kind: "local", Host: "localhost", Share: "Local music", Target: offline},
 	}
 	for _, v := range b.Sources {
-		b.Tracks = append(b.Tracks, backupTrack{ID: "track-" + v.ID, MountID: v.ID, Path: "/arbitrary/private.wav", RelPath: "Album/song.wav", AddedAt: 17})
-		b.TrackIdentities = append(b.TrackIdentities, backupTrackIdentity{ID: "track-" + v.ID, MountID: v.ID, RelPath: "Album/song.wav", AddedAt: 17})
+		b.Tracks = append(b.Tracks, backupTrack{ID: "track-" + v.ID, SourceID: v.ID, Path: "/arbitrary/private.wav", RelPath: "Album/song.wav", AddedAt: 17})
+		b.TrackIdentities = append(b.TrackIdentities, backupTrackIdentity{ID: "track-" + v.ID, SourceID: v.ID, RelPath: "Album/song.wav", AddedAt: 17})
 	}
 	data, err := json.Marshal(b)
 	if err != nil {
@@ -878,7 +878,7 @@ func TestCleanupScanRestoresPlaylistIdentityAndAddedTime(t *testing.T) {
 					t.Fatal(err)
 				}
 				maintenanceExec(t, s.db, `INSERT INTO mounts(id,kind,host,share,target,version,created_at) VALUES(?,'local','localhost','Music',?,'',1)`, m.ID, resolved)
-				maintenanceExec(t, s.db, `INSERT INTO track_identities(id,mount_id,rel_path,added_at) VALUES('stale',?,'song.wav',999),('extra',?,'extra.wav',999)`, m.ID, m.ID)
+				maintenanceExec(t, s.db, `INSERT INTO track_identities(id,source_id,rel_path,added_at) VALUES('stale',?,'song.wav',999),('extra',?,'extra.wav',999)`, m.ID, m.ID)
 				if err := s.RestoreLibrary(t.Context(), data); err != nil {
 					t.Fatal(err)
 				}
@@ -944,7 +944,7 @@ func TestBackupIdentityValidation(t *testing.T) {
 	}{
 		{"required", func(b *libraryBackup) { b.TrackIdentities = nil }},
 		{"missing-current", func(b *libraryBackup) { b.TrackIdentities = []backupTrackIdentity{} }},
-		{"unknown-source", func(b *libraryBackup) { b.TrackIdentities[0].MountID = "unknown" }},
+		{"unknown-source", func(b *libraryBackup) { b.TrackIdentities[0].SourceID = "unknown" }},
 		{"duplicate-id", func(b *libraryBackup) {
 			v := b.TrackIdentities[0]
 			v.RelPath = "other.wav"
@@ -997,7 +997,7 @@ func TestScanProgressAndCacheStats(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := s.ScanProgress()
-	if p.Running || p.Phase != "done" || p.Walked != 1 || p.MountID != m.ID {
+	if p.Running || p.Phase != "done" || p.Walked != 1 || p.SourceID != m.ID {
 		t.Fatalf("progress after scan: %+v", p)
 	}
 	st, err := s.LibraryMaintenanceStatus()

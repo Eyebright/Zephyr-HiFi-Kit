@@ -153,7 +153,7 @@ func TestLocalScanChangesIncrementalAndFull(t *testing.T) {
 	}
 	// Deliberately stale catalog metadata proves an update scan does not re-probe
 	// unchanged files or rewrite even their ScannedAt/AddedAt fields.
-	if _, err := st.DB.Exec(`UPDATE tracks SET title='catalog-only',scanned_at=1,added_at=42 WHERE mount_id=?`, m.ID); err != nil {
+	if _, err := st.DB.Exec(`UPDATE tracks SET title='catalog-only',scanned_at=1,added_at=42 WHERE source_id=?`, m.ID); err != nil {
 		t.Fatal(err)
 	}
 	before := sourceTracksByPath(t, s, m.ID)
@@ -200,7 +200,7 @@ func TestLocalScanChangesIncrementalAndFull(t *testing.T) {
 	if legacy.Title != "Modified" || legacy.MtimeNS == 0 || legacy.ID != after["same-size.wav"].ID || legacy.AddedAt != after["same-size.wav"].AddedAt {
 		t.Fatalf("legacy mtime did not force refresh: %+v", legacy)
 	}
-	if _, err := st.DB.Exec(`UPDATE tracks SET title='stale-full',scanned_at=1 WHERE mount_id=?`, m.ID); err != nil {
+	if _, err := st.DB.Exec(`UPDATE tracks SET title='stale-full',scanned_at=1 WHERE source_id=?`, m.ID); err != nil {
 		t.Fatal(err)
 	}
 	fullBefore := sourceTracksByPath(t, s, m.ID)

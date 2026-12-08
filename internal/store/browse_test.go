@@ -18,7 +18,7 @@ func TestBrowseAdditiveMigrationPreservesFrozenHistory(t *testing.T) {
 	}
 	// The old schema has none of the new descriptive columns or source kind.
 	_, err = db.Exec(`INSERT INTO mounts(id,host,share,target,created_at) VALUES('m','nas','music','/music',1);
-		INSERT INTO tracks(id,mount_id,path,rel_path,title,artist,album,scanned_at) VALUES('t','m','/music/a.wav','a.wav','Changed title','Changed artist','Changed album',2);
+		INSERT INTO tracks(id,source_id,path,rel_path,title,artist,album,scanned_at) VALUES('t','m','/music/a.wav','a.wav','Changed title','Changed artist','Changed album',2);
 		ALTER TABLE play_history ADD COLUMN title TEXT NOT NULL DEFAULT '';
 		ALTER TABLE play_history ADD COLUMN artist TEXT NOT NULL DEFAULT '';
 		ALTER TABLE play_history ADD COLUMN album TEXT NOT NULL DEFAULT '';
@@ -50,7 +50,7 @@ func TestBrowseAdditiveMigrationPreservesFrozenHistory(t *testing.T) {
 		}
 		var mtimeNS, lastScan int64
 		var status, result, title string
-		if err := s.DB.QueryRow(`SELECT t.mtime_ns,m.last_scan,m.status,m.scan_result,t.title FROM tracks t JOIN mounts m ON m.id=t.mount_id WHERE t.id='t'`).Scan(&mtimeNS, &lastScan, &status, &result, &title); err != nil {
+		if err := s.DB.QueryRow(`SELECT t.mtime_ns,m.last_scan,m.status,m.scan_result,t.title FROM tracks t JOIN mounts m ON m.id=t.source_id WHERE t.id='t'`).Scan(&mtimeNS, &lastScan, &status, &result, &title); err != nil {
 			t.Fatal(err)
 		}
 		if title != "Changed title" {
@@ -95,7 +95,7 @@ func TestTrackIdentityAdditiveMigrationAndConstraints(t *testing.T) {
 			t.Fatal(err)
 		}
 		if i == 0 {
-			if _, err := s.DB.Exec(`INSERT INTO track_identities(id,mount_id,rel_path,added_at) VALUES('t','m','a.wav',17)`); err != nil {
+			if _, err := s.DB.Exec(`INSERT INTO track_identities(id,source_id,rel_path,added_at) VALUES('t','m','a.wav',17)`); err != nil {
 				t.Fatal(err)
 			}
 		}

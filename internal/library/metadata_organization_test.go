@@ -9,11 +9,11 @@ import (
 	"time"
 )
 
-func seedOrganizationTrack(t *testing.T, s *Service, mountID, root string, tr Track) {
+func seedOrganizationTrack(t *testing.T, s *Service, sourceID, root string, tr Track) {
 	t.Helper()
 	_, err := s.db.Exec(`INSERT INTO tracks
-		(id,mount_id,path,rel_path,title,artist,album,album_artist,disc_number,track_number,cue_start,scanned_at,decodable)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`, tr.ID, mountID, filepath.Join(root, filepath.FromSlash(tr.RelPath)), tr.RelPath,
+		(id,source_id,path,rel_path,title,artist,album,album_artist,disc_number,track_number,cue_start,scanned_at,decodable)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`, tr.ID, sourceID, filepath.Join(root, filepath.FromSlash(tr.RelPath)), tr.RelPath,
 		tr.Title, tr.Artist, tr.Album, tr.AlbumArtist, tr.DiscNumber, tr.TrackNumber, tr.CueStart, 1, boolInt(tr.Decodable))
 	if err != nil {
 		t.Fatal(err)

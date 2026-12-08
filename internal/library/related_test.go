@@ -2,9 +2,9 @@ package library
 
 import "testing"
 
-func seedRelatedTrack(t *testing.T, s *Service, mountID string, tr Track) {
+func seedRelatedTrack(t *testing.T, s *Service, sourceID string, tr Track) {
 	t.Helper()
-	tr.MountID = mountID
+	tr.SourceID = sourceID
 	tr.Decodable = true
 	if tr.RelPath == "" {
 		tr.RelPath = tr.ID + ".flac"
