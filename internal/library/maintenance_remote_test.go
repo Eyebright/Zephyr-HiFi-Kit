@@ -176,8 +176,14 @@ func TestLibraryBackupWithoutRemoteFieldsStillImports(t *testing.T) {
 		t.Fatalf("legacy-shaped backup refused: %v", err)
 	}
 	after, _ := maintenanceExport(t, dest)
-	if !bytes.Equal(data, after) {
-		t.Fatal("importing an old backup into a remote-capable server changed the music data")
+	// One field cannot travel: an SMB source is mounted under wherever this installation keeps its
+	// mounts, so the restore recomputes the target — and every track path built from it — from the
+	// destination's own root. Compare against that expectation rather than against the file's bytes,
+	// which is also what makes this assertion mean the same thing on a host whose target is a UNC
+	// share and never contains the root at all.
+	want := bytes.ReplaceAll(data, []byte(src.mountRoot), []byte(dest.mountRoot))
+	if !bytes.Equal(want, after) {
+		t.Fatalf("importing an old backup into a remote-capable server changed the music data:\n%s\n%s", want, after)
 	}
 }
 
