@@ -71,6 +71,9 @@ func (c *collector) addMsg(m *dns.Msg) {
 				continue
 			}
 			e.Host = strings.TrimSuffix(strings.TrimSuffix(host, "."), c.domain)
+			// Kept case-folded and qualified because this is the name the A question
+			// is asked with; the wire may spell the same host in any case.
+			e.HostFQDN = dns.Fqdn(host)
 			e.ZATPort = int(rec.Port)
 			c.hosts[label] = host
 		case *dns.TXT:
@@ -127,6 +130,12 @@ func (c *collector) records(m *dns.Msg) []dns.RR {
 // instanceLabel maps "<label>.<service type>.local." to "label". Anything
 // deeper, shallower, or of another service is not ours. Wire names are fully
 // qualified, so the root dot goes first.
+//
+// "Deeper" is the conservative half of the rule: a label that contains a dot cannot
+// be told apart from a subdomain, so an instance whose name carries an escaped dot
+// is dropped rather than guessed at. Third-party device names do hit this, and a
+// general browse inherits the same bound — which is why the caller reads the display
+// name from TXT instead of trusting a name that might be two labels wide.
 func (c *collector) instanceLabel(name string) (string, bool) {
 	lower := strings.TrimSuffix(strings.ToLower(name), ".")
 	rest, ok := strings.CutSuffix(lower, "."+strings.TrimSuffix(c.svcType, "."))

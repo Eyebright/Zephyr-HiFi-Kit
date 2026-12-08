@@ -1,6 +1,7 @@
 package localaudio
 
 import (
+	"regexp"
 	"sync"
 	"time"
 )
@@ -19,7 +20,19 @@ const (
 type Device struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
+	// Transport names how the server reaches this output. Empty means a sound card
+	// driven by a local player; a registered remote output sets it ("airplay"), which
+	// is how the picker can say why one entry has a sample-rate ceiling.
+	Transport string `json:"transport,omitempty"`
+	// MaxRate is the ceiling the output accepts, 0 when it has none. It trims the
+	// PCM ladder the play path negotiates against.
+	MaxRate int `json:"max_rate,omitempty"`
 }
+
+// deviceIDPattern bounds what a device id may contain. An id reaches command lines
+// and database keys, so a discovered name cannot become either of those freely; it
+// also caps the length, because a picker has to show the whole thing.
+var deviceIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:/=,-]{0,127}$`)
 
 // Enumeration can be slow (Linux shells out to aplay) while callers ask on every
 // status refresh, so results are cached. The cheap signature invalidates the

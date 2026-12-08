@@ -276,5 +276,14 @@ I18n.register("errors", {
   dlna_list_failed: ["无法读取 UPnP 推流设备列表，请稍后重试。", "無法讀取 UPnP 串流裝置清單，請稍後重試。", "Unable to read the UPnP stream device list. Try again later."],
   dlna_approve_failed: ["无法批准该 UPnP 推流设备，请检查设备是否仍在局域网内。", "無法批准該 UPnP 串流裝置，請檢查裝置是否仍在區域網路內。", "Unable to approve that UPnP stream device. Check that it is still on this network."],
   dlna_ignore_failed: ["无法忽略该 UPnP 推流设备，请稍后重试。", "無法忽略該 UPnP 串流裝置，請稍後重試。", "Unable to ignore that UPnP stream device. Try again later."],
-  dlna_remove_failed: ["无法移除该 UPnP 推流设备，请查看诊断信息。", "無法移除該 UPnP 串流裝置，請查看診斷資訊。", "Unable to remove that UPnP stream device. See the diagnostic information."]
+  dlna_remove_failed: ["无法移除该 UPnP 推流设备，请查看诊断信息。", "無法移除該 UPnP 串流裝置，請查看診斷資訊。", "Unable to remove that UPnP stream device. See the diagnostic information."],
+  airplay_list_failed: ["无法读取 AirPlay 音箱列表，请稍后重试。", "無法讀取 AirPlay 音箱清單，請稍後重試。", "Unable to read the AirPlay speaker list. Try again later."],
+  airplay_ignore_failed: ["无法忽略该 AirPlay 音箱，请稍后重试。", "無法忽略該 AirPlay 音箱，請稍後重試。", "Unable to ignore that AirPlay speaker. Try again later."],
+  airplay_remove_failed: ["无法移除该 AirPlay 音箱，请查看诊断信息。", "無法移除該 AirPlay 音箱，請查看診斷資訊。", "Unable to remove that AirPlay speaker. See the diagnostic information."],
+  airplay_sidecar_unavailable: ["本机暂时无法驱动 AirPlay 音箱，请先安装 AirPlay 输出组件。", "本機暫時無法驅動 AirPlay 音箱，請先安裝 AirPlay 輸出元件。", "This server cannot drive AirPlay speakers right now. Install the AirPlay output component first."],
+  airplay_pair_failed: ["无法开始 AirPlay 配对，请确认音箱已开机并与服务端在同一网络。", "無法開始 AirPlay 配對，請確認音箱已開機且與服務端在同一網路。", "Unable to start AirPlay pairing. Check that the speaker is on and on the same network as the server."],
+  airplay_pin_required: ["请输入音箱上显示的配对码。", "請輸入音箱上顯示的配對碼。", "Enter the pairing code shown on the speaker."],
+  airplay_pair_send_failed: ["无法把配对码送达到音箱，请重新开始配对。", "無法把配對碼送達音箱，請重新開始配對。", "The pairing code could not be delivered. Start the pairing again."],
+  airplay_password_invalid: ["AirPlay 密码不符合要求，请重新输入。", "AirPlay 密碼不符合要求，請重新輸入。", "That AirPlay password is not acceptable. Enter it again."],
+  airplay_speaker_unavailable: ["该 AirPlay 音箱当前无法使用，请重新搜索设备。", "該 AirPlay 音箱目前無法使用，請重新搜尋裝置。", "That AirPlay speaker cannot be used right now. Search for devices again."]
 });

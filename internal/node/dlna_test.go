@@ -27,8 +27,10 @@ func newDLNAHarness(t *testing.T) *dlnaHarness {
 	return &dlnaHarness{svc: New(st, 45*time.Second), db: st.DB}
 }
 
-func approvedRenderer(s *Service) (DLNARenderer, error) {
-	return s.ApproveDLNA(DLNARenderer{
+// registeredRenderer is one sighting of the discovery loop's answer: a row exists, and nothing
+// more. The device behind it starts switched off.
+func registeredRenderer(s *Service) (DLNARenderer, error) {
+	return s.RegisterDLNA(DLNARenderer{
 		NodeID:  "dlna-0123456789abcdef",
 		UDN:     "uuid:7c9a1f4b-0000-1111-2222-333344445555",
 		Name:    "客厅功放",
@@ -40,10 +42,10 @@ func approvedRenderer(s *Service) (DLNARenderer, error) {
 	})
 }
 
-func TestApproveDLNARegistersOneOutput(t *testing.T) {
+func TestRegisterDLNARegistersOneSwitchedOffOutput(t *testing.T) {
 	h := newDLNAHarness(t)
 	s := h.svc
-	reg, err := approvedRenderer(s)
+	reg, err := registeredRenderer(s)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +76,9 @@ func TestApproveDLNARegistersOneOutput(t *testing.T) {
 		t.Fatalf("devices = %+v", devices)
 	}
 	d := devices[0]
-	if d.HW != DLNADeviceHW || !d.Enabled || d.Transport != "dlna" {
+	// Being found is not being chosen: discovery writes the row exactly like a freshly
+	// detected sound card, switched off, and only 播放设备管理 can switch it on.
+	if d.HW != DLNADeviceHW || d.Enabled || d.Transport != "dlna" {
 		t.Fatalf("device = %+v", d)
 	}
 	if d.Name != "" || d.ReportedName != "客厅功放" {
@@ -98,8 +102,14 @@ func TestApproveDLNARegistersOneOutput(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(renderers) != 1 || !renderers[0].Online {
+	if len(renderers) != 1 || !renderers[0].Online || renderers[0].Enabled {
 		t.Fatalf("renderers = %+v", renderers)
+	}
+	if err := s.SetDeviceEnabled(reg.NodeID, DLNADeviceHW, true); err != nil {
+		t.Fatal(err)
+	}
+	if renderers, err = s.ListDLNA(); err != nil || len(renderers) != 1 || !renderers[0].Enabled {
+		t.Fatalf("the switch did not reach the registry view: %+v %v", renderers, err)
 	}
 	udns, err := s.DLNAUDNs()
 	if err != nil {
@@ -116,19 +126,22 @@ func TestApproveDLNARegistersOneOutput(t *testing.T) {
 	}
 }
 
-func TestApproveDLNAKeepsIdentityAndUserChoices(t *testing.T) {
+func TestRegisterDLNAKeepsIdentityAndUserChoices(t *testing.T) {
 	h := newDLNAHarness(t)
 	s := h.svc
-	first, err := approvedRenderer(s)
+	first, err := registeredRenderer(s)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := s.SetDeviceVolume(first.NodeID, DLNADeviceHW, 37); err != nil {
 		t.Fatal(err)
 	}
+	if err := s.SetDeviceEnabled(first.NodeID, DLNADeviceHW, true); err != nil {
+		t.Fatal(err)
+	}
 	// The device rebooted and DHCP handed it another address, and its firmware now
 	// advertises a different friendly name.
-	second, err := s.ApproveDLNA(DLNARenderer{
+	second, err := s.RegisterDLNA(DLNARenderer{
 		NodeID:  "dlna-ffffffffffffffff",
 		UDN:     first.UDN,
 		Name:    " living room",
@@ -140,7 +153,12 @@ func TestApproveDLNAKeepsIdentityAndUserChoices(t *testing.T) {
 		t.Fatal(err)
 	}
 	if second.NodeID != first.NodeID {
-		t.Fatalf("re-approval minted a new node: %q vs %q", second.NodeID, first.NodeID)
+		t.Fatalf("a second sighting minted a new node: %q vs %q", second.NodeID, first.NodeID)
+	}
+	// Matching is by UDN, so the operator's decision follows the speaker across its address,
+	// which is the difference between a device and a DHCP lease.
+	if !second.Enabled {
+		t.Fatalf("switch lost when the address moved: %+v", second)
 	}
 	if second.DeviceKey != first.DeviceKey {
 		t.Fatal("device key changed, which would orphan the queue bound to it")
@@ -159,8 +177,8 @@ func TestApproveDLNAKeepsIdentityAndUserChoices(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(devices) != 1 || devices[0].Volume != 37 {
-		t.Fatalf("volume lost on re-approval: %+v", devices)
+	if len(devices) != 1 || devices[0].Volume != 37 || !devices[0].Enabled {
+		t.Fatalf("choices lost on re-registration: %+v", devices)
 	}
 	rows, err := h.db.Query(`SELECT node_id FROM dlna_renderers`)
 	if err != nil {
@@ -179,7 +197,7 @@ func TestApproveDLNAKeepsIdentityAndUserChoices(t *testing.T) {
 func TestDLNAPresenceIsTheHeartbeat(t *testing.T) {
 	h := newDLNAHarness(t)
 	s := h.svc
-	reg, err := approvedRenderer(s)
+	reg, err := registeredRenderer(s)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,8 +258,8 @@ func TestDLNAPresenceIsTheHeartbeat(t *testing.T) {
 func TestDLNAOnlyNotifiesRealChanges(t *testing.T) {
 	s := newSvc(t)
 	var r DLNARenderer
-	checkChange(t, s, true, func() error { var err error; r, err = approvedRenderer(s); return err })
-	approve := func() error { _, err := s.ApproveDLNA(r); return err }
+	checkChange(t, s, true, func() error { var err error; r, err = registeredRenderer(s); return err })
+	approve := func() error { _, err := s.RegisterDLNA(r); return err }
 	checkChange(t, s, false, approve)
 	presence := func() error { _, err := s.DLNAPresence(r.NodeID, r.Address, r.Caps); return err }
 	for i := 0; i < 3; i++ {
@@ -279,8 +297,13 @@ func TestDLNAOnlyNotifiesRealChanges(t *testing.T) {
 	r.AVTURL = "http://192.168.0.71:49152/new-control"
 	checkChange(t, s, true, approve)
 	checkChange(t, s, false, approve)
+	// The switch is the operator's alone, in both directions: a sighting refreshes the
+	// addressing and never flips the enabled column, so the console cannot watch a device it
+	// just switched off come back on by itself.
+	checkChange(t, s, false, approve)
+	checkChange(t, s, true, func() error { return s.SetDeviceEnabled(r.NodeID, DLNADeviceHW, true) })
+	checkChange(t, s, false, approve)
 	checkChange(t, s, true, func() error { return s.SetDeviceEnabled(r.NodeID, DLNADeviceHW, false) })
-	checkChange(t, s, true, approve)
 	checkChange(t, s, false, approve)
 	checkChange(t, s, true, func() error { return s.RemoveDLNA(r.NodeID) })
 	checkChange(t, s, false, func() error { return s.SetDLNAOffline(r.NodeID) })
@@ -299,8 +322,8 @@ func TestDLNAFailedWritesDoNotNotify(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkChange(t, s, false, func() error {
-		if _, err := approvedRenderer(s); err == nil {
-			t.Fatal("approval succeeded despite rejected output")
+		if _, err := registeredRenderer(s); err == nil {
+			t.Fatal("registration succeeded despite rejected output")
 		}
 		return nil
 	})
@@ -314,7 +337,7 @@ func TestDLNAFailedWritesDoNotNotify(t *testing.T) {
 	if _, err := s.db.Exec(`DROP TRIGGER reject_renderer`); err != nil {
 		t.Fatal(err)
 	}
-	r, err := approvedRenderer(s)
+	r, err := registeredRenderer(s)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -340,7 +363,7 @@ func TestDLNAFailedWritesDoNotNotify(t *testing.T) {
 func TestRemoveDLNA(t *testing.T) {
 	h := newDLNAHarness(t)
 	s := h.svc
-	reg, err := approvedRenderer(s)
+	reg, err := registeredRenderer(s)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -381,5 +404,65 @@ func TestRemoveDLNA(t *testing.T) {
 	}
 	if err := s.RemoveDLNA("nope"); err == nil {
 		t.Fatal("unknown node deleted")
+	}
+}
+
+// Reopening the file is what a service restart is to this package: the switch lives in the
+// database, so a speaker the operator enabled has to still be enabled after the process that
+// learned it is gone, and one they left off has to still be off.
+func TestDLNAEnabledStateSurvivesReopen(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "restart.db")
+	first, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := New(first, 45*time.Second)
+	on, err := svc.RegisterDLNA(DLNARenderer{
+		NodeID: "dlna-0123456789abcdef", UDN: "uuid:aaaa-1111", Name: "客厅功放",
+		Address: "192.168.0.50:49152", AVTURL: "http://192.168.0.50/avt", RCURL: "http://192.168.0.50/rc",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	off, err := svc.RegisterDLNA(DLNARenderer{
+		NodeID: "dlna-fedcba9876543210", UDN: "uuid:bbbb-2222", Name: "书房音箱",
+		Address: "192.168.0.51:49152", AVTURL: "http://192.168.0.51/avt", RCURL: "http://192.168.0.51/rc",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.SetDeviceEnabled(on.NodeID, DLNADeviceHW, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.SetDLNAOffline(off.NodeID); err != nil {
+		t.Fatal(err)
+	}
+	first.Close()
+
+	second, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer second.Close()
+	svc = New(second, 45*time.Second)
+	list, err := svc.ListDLNA()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 2 {
+		t.Fatalf("renderers after restart = %+v", list)
+	}
+	byUDN := map[string]DLNARenderer{}
+	for _, r := range list {
+		byUDN[r.UDN] = r
+	}
+	if !byUDN[on.UDN].Enabled {
+		t.Fatalf("enabled output was forgotten over restart: %+v", byUDN[on.UDN])
+	}
+	if byUDN[off.UDN].Enabled {
+		t.Fatalf("a device nobody switched on came back enabled: %+v", byUDN[off.UDN])
+	}
+	if byUDN[off.UDN].Online {
+		t.Fatal("offline renderer came back online without answering a search")
 	}
 }

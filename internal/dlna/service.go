@@ -17,7 +17,7 @@ import (
 )
 
 // ignoreTTL is how long a dismissed renderer stays away. A device that answers every search
-// would otherwise reappear in the approval list every minute forever.
+// would otherwise reappear in the device list every minute forever.
 const ignoreTTL = 24 * time.Hour
 
 // ErrNotFound means a renderer is neither on the candidate list nor remembered.
@@ -27,12 +27,19 @@ var ErrNotFound = errors.New("dlna: renderer is not on the candidate list")
 // package does not import the node service, and the loop stays testable without a SQLite
 // file.
 type Store interface {
-	// Approved reports whether a renderer's UDN is already in the fleet.
-	Approved(udn string) bool
-	// Presence records where an approved renderer answered from just now, so a device that
+	// Registered reports whether a renderer's UDN is already in the device registry.
+	Registered(udn string) bool
+	// Register puts one playable renderer in the registry as an output that is switched off.
+	// Being found is not being chosen: the operator enables it in 播放设备管理, and nothing in
+	// this package decides whether it may be driven.
+	Register(r Renderer) error
+	// Remove deletes a renderer's registry rows. The caller suppresses it for ignoreTTL first,
+	// so a device that is merely offline is never removed by this path.
+	Remove(udn string) error
+	// Presence records where a registered renderer answered from just now, so a device that
 	// rebooted and changed address is reachable again on the next pass.
 	Presence(udn, address string, caps Capabilities)
-	// Remembered returns the addresses the approved renderers were last seen at. They are what
+	// Remembered returns the addresses the registered renderers were last seen at. They are what
 	// a direct probe is sent to when a device stays quiet during the multicast round.
 	Remembered() []string
 }
@@ -245,11 +252,11 @@ func locationHost(location string) string {
 // device stays away, and anything else joins the list the console shows.
 func (s *Service) observe(ctx context.Context, r Renderer) {
 	now := s.now()
-	if s.store != nil && s.store.Approved(r.UDN) {
-		// An approved device is asked what it accepts once, then left alone. Without this the
-		// row written at approval is the only capability record the server has, and a renderer
-		// approved in an earlier lifetime — or after a database restore — would stream forever
-		// with nothing but the description's guess about it.
+	if s.store != nil && s.store.Registered(r.UDN) {
+		// A registered device is asked what it accepts once, then left alone. Without this the
+		// row written at registration is the only capability record the server has, and a
+		// renderer registered in an earlier lifetime — or after a database restore — would stream
+		// forever with nothing but the description's guess about it.
 		s.fetchCaps(ctx, &r)
 		s.store.Presence(r.UDN, r.Address, r.Caps)
 		s.mu.Lock()
@@ -278,6 +285,27 @@ func (s *Service) observe(ctx context.Context, r Renderer) {
 	s.mu.Unlock()
 
 	s.fetchCaps(ctx, &r)
+
+	// Finding a renderer that can actually be driven registers it. This used to stop at an
+	// approval prompt because registering was the same act as enabling, and that coupling is
+	// gone: the row this writes is switched off, so the discovery loop can be trusted with the
+	// whole LAN and 播放设备管理 stays the only thing that makes a device pushable.
+	//
+	// A renderer missing one of the two services stays a candidate rather than becoming a row:
+	// the console has to be able to say "found, but it cannot be driven", and a device that
+	// gains the service on its next firmware update is registered by the pass after it.
+	if s.store != nil && r.Playable() {
+		if err := s.store.Register(r); err != nil {
+			slog.Warn("dlna register renderer", "udn", r.UDN, "err", err)
+		} else {
+			s.store.Presence(r.UDN, r.Address, r.Caps)
+			s.mu.Lock()
+			_, existed := s.pending[r.UDN]
+			delete(s.pending, r.UDN)
+			s.unlockAndNotify(existed)
+			return
+		}
+	}
 
 	s.mu.Lock()
 	r.ExpiresAt = now.Add(PendingTTL).Unix()
@@ -363,8 +391,8 @@ func (s *Service) Resolve(udn string) (Renderer, bool) {
 	return *r, true
 }
 
-// Forget drops a candidate once it has been approved, so the console stops offering a device
-// that is already in the list above it.
+// Forget drops a candidate, for the caller that has just made the device something else — an
+// approval from a stale console page, say — so the list stops offering a device twice.
 func (s *Service) Forget(udn string) {
 	s.mu.Lock()
 	_, existed := s.pending[udn]
@@ -372,9 +400,13 @@ func (s *Service) Forget(udn string) {
 	s.unlockAndNotify(existed)
 }
 
-// Ignore hides a candidate for a day and persists the dismissal, for the same reason the
+// Ignore hides a renderer for a day and persists the dismissal, for the same reason the
 // terminal discovery list persists it: a device that keeps answering searches would otherwise
 // reappear every minute and the operator would keep being asked about it.
+//
+// Because discovery now registers what it finds, dismissing also deletes the rows a previous
+// pass wrote. An offline device is never touched here — this runs on an operator's click, which
+// is the only thing that removes an enabled record in this design.
 func (s *Service) Ignore(udn string) error {
 	s.mu.Lock()
 	_, existed := s.pending[udn]
@@ -382,9 +414,15 @@ func (s *Service) Ignore(udn string) error {
 	s.ignored[udn] = s.now().Add(ignoreTTL).Unix()
 	raw, err := json.Marshal(s.ignored)
 	path := s.ignorePath
+	store := s.store
 	s.unlockAndNotify(existed)
 	if err != nil {
 		return err
+	}
+	if store != nil {
+		if err := store.Remove(udn); err != nil {
+			return err
+		}
 	}
 	if path == "" {
 		return nil
@@ -406,11 +444,12 @@ func (s *Service) prune() {
 	fn := s.onChange
 	s.mu.Unlock()
 	// A candidate that stopped answering loses its cached protocol answer: by the time it is
-	// back its firmware may have changed, and it is a device nobody approved, so asking again
-	// costs one round trip. An approved renderer has no candidate row to expire and is left
-	// alone — that is what keeps presence from becoming a control request every minute.
+	// back its firmware may have changed, and it is a device the server has no rows for, so
+	// asking again costs one round trip. A registered renderer has no candidate row to expire
+	// and is left alone — that is what keeps presence from becoming a control request every
+	// minute.
 	for _, udn := range gone {
-		if s.store != nil && s.store.Approved(udn) {
+		if s.store != nil && s.store.Registered(udn) {
 			continue
 		}
 		s.mu.Lock()

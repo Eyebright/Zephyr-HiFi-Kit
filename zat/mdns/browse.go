@@ -33,6 +33,33 @@ func BrowseService(ctx context.Context, window time.Duration, serviceType string
 	return c.entries(), err
 }
 
+// BrowseType resolves advertisements of any DNS-SD service type, given as
+// "_name._tcp"/"_name._udp" with or without the ".local" suffix, and returns one
+// Entry per instance the LAN was able to describe.
+//
+// It is the same browse Browse runs, deliberately: the query still leaves an
+// ephemeral port with the unicast-response bit set and the records still travel the
+// PTR -> SRV+TXT -> A chase, so looking up hardware this package does not model
+// costs no socket on UDP/5353 and cannot take that port away from avahi. A second,
+// service-specific resolver elsewhere in the product would have to re-earn both
+// properties, which is the reason this entry point lives here instead.
+//
+// What comes back is a hint, never an authority, and the boundaries are the
+// collector's: an instance only appears once its SRV port and an IPv4 A record for
+// its host are both known, host names come back case-folded because DNS labels are
+// case-insensitive (both the stripped label and the qualified form, since a
+// third-party SRV target is only ever meaningful qualified), instance names arrive in
+// DNS text form, and only a ".local" host is resolved, so a device reachable over IPv6
+// only or living in another zone is simply absent.
+func BrowseType(ctx context.Context, window time.Duration, serviceType string) ([]Entry, error) {
+	normalized, err := normalizeBrowseType(serviceType)
+	if err != nil {
+		return nil, err
+	}
+	c, err := browseNormalized(ctx, window, normalized)
+	return c.entries(), err
+}
+
 // TakenInstances browses the service type and returns the instance names already
 // claimed. A LAN without a multicast responder yields an empty map and no error,
 // which is the normal outcome on a single-server home network. Because the browse
@@ -55,6 +82,14 @@ func browse(ctx context.Context, window time.Duration, serviceType string) (*col
 	if err != nil {
 		return newCollector(), err
 	}
+	return browseNormalized(ctx, window, serviceType)
+}
+
+// browseNormalized runs the query loop for a type some normalizer already accepted.
+// Splitting it here is what keeps Browse, TakenInstances and BrowseType sharing one
+// set of sockets and one chase order instead of each re-deciding what a compliant
+// mDNS query looks like.
+func browseNormalized(ctx context.Context, window time.Duration, serviceType string) (*collector, error) {
 	c := newServiceCollector(serviceType)
 	if ctx == nil {
 		ctx = context.Background()

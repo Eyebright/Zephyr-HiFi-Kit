@@ -10,12 +10,12 @@ import (
 	"hifihub/server/internal/domain"
 )
 
-// DLNADeviceHW is the single output an approved renderer contributes. A UPnP MediaRenderer is
+// DLNADeviceHW is the single output a registered renderer contributes. A UPnP MediaRenderer is
 // one playable thing, not a card with several sinks, and the device key has to survive a
 // reboot and an address change — so it names the transport rather than the hardware.
 const DLNADeviceHW = "upnp"
 
-// ErrNotDLNA means a node id is not an approved renderer.
+// ErrNotDLNA means a node id is not a registered renderer.
 var ErrNotDLNA = errors.New("node: not a DLNA renderer")
 
 // ErrNotTerminal says a node is driven over the network by the server itself rather than by
@@ -29,28 +29,34 @@ type DLNACaps struct {
 	Gapless bool     `json:"gapless"`
 }
 
-// DLNARenderer is one approved UPnP renderer: its node row, its device key and the addresses
+// DLNARenderer is one registered UPnP renderer: its node row, its device key and the addresses
 // needed to control it.
 type DLNARenderer struct {
-	NodeID     string   `json:"node_id"`
-	UDN        string   `json:"udn"`
-	Name       string   `json:"name"`
-	Address    string   `json:"address"`
-	AVTURL     string   `json:"-"`
-	RCURL      string   `json:"-"`
-	CMURL      string   `json:"-"`
-	DeviceKey  string   `json:"device_key"`
-	Caps       DLNACaps `json:"caps"`
-	Online     bool     `json:"online"`
-	ApprovedAt int64    `json:"approved_at"`
-	LastSeen   int64    `json:"last_seen"`
+	NodeID    string   `json:"node_id"`
+	UDN       string   `json:"udn"`
+	Name      string   `json:"name"`
+	Address   string   `json:"address"`
+	AVTURL    string   `json:"-"`
+	RCURL     string   `json:"-"`
+	CMURL     string   `json:"-"`
+	DeviceKey string   `json:"device_key"`
+	Caps      DLNACaps `json:"caps"`
+	Online    bool     `json:"online"`
+	// Enabled is the one switch that makes this renderer pushable, and it lives on the device
+	// row rather than here: the 播放设备管理 toggle and this list read the same column, so there
+	// is no second approval to fall out of step with.
+	Enabled bool `json:"enabled"`
+	// ApprovedAt is when the renderer first entered the registry. It orders the list and is the
+	// upgrade-migration marker for devices an older build had approved; it gates nothing.
+	ApprovedAt int64 `json:"approved_at"`
+	LastSeen   int64 `json:"last_seen"`
 }
 
 // dlnaSelect reads a renderer, the capability row of its output and its node status in one
 // statement: split across queries, the list would depend on which of them a rescan happened to
 // interrupt, and status is the column the stale-node sweep writes.
 const dlnaSelect = `SELECT d.node_id,d.udn,d.name,d.address,d.avt_url,d.rc_url,d.cm_url,d.approved_at,d.last_seen,
-	COALESCE(v.formats,''),COALESCE(v.max_rate,0),COALESCE(v.gapless,0),COALESCE(n.status,'unknown')
+	COALESCE(v.formats,''),COALESCE(v.max_rate,0),COALESCE(v.gapless,0),COALESCE(n.status,'unknown'),COALESCE(v.enabled,0)
 	FROM dlna_renderers d
 	LEFT JOIN node_devices v ON v.node_id=d.node_id AND v.hw='` + DLNADeviceHW + `'
 	LEFT JOIN nodes n ON n.node_id=d.node_id`
@@ -61,11 +67,13 @@ func scanDLNARow(scan func(dest ...any) error) (DLNARenderer, error) {
 		formats string
 		gapless int
 		status  string
+		enabled int
 	)
 	err := scan(&r.NodeID, &r.UDN, &r.Name, &r.Address, &r.AVTURL, &r.RCURL, &r.CMURL,
-		&r.ApprovedAt, &r.LastSeen, &formats, &r.Caps.MaxRate, &gapless, &status)
+		&r.ApprovedAt, &r.LastSeen, &formats, &r.Caps.MaxRate, &gapless, &status, &enabled)
 	r.DeviceKey = r.NodeID + "::" + DLNADeviceHW
 	r.Online = status == domain.NodeOnline
+	r.Enabled = enabled != 0
 	r.Caps.Gapless = gapless != 0
 	if formats != "" {
 		r.Caps.Formats = strings.Split(formats, ",")
@@ -73,17 +81,23 @@ func scanDLNARow(scan func(dest ...any) error) (DLNARenderer, error) {
 	return r, err
 }
 
-// ApproveDLNA registers one renderer as a node with a single output. Re-approving the same
-// UDN keeps its node id, so the queue, volume and DSP bound to that device key survive a
-// re-approval — which is how a device that rebooted and changed address comes back as the
-// same player rather than as a new one with an empty queue.
+// RegisterDLNA puts one discovered renderer into the registry as a node with a single output.
+// Re-registering the same UDN keeps its node id, so the queue, volume and DSP bound to that
+// device key survive a reboot and an address change — the device comes back as the same player
+// rather than as a new one with an empty queue.
 //
-// No agent machinery is involved: no secret, no certificate, no registration token. The
-// operator's approval is what makes a renderer trusted, and that decision is this row.
+// Registration is not permission. The row it writes starts switched off, exactly like a freshly
+// detected sound card, and the only thing that makes a renderer pushable is the 播放设备管理
+// switch on its device row. That is deliberate: discovery now writes these rows on its own, so
+// a build that treated discovery as an opt-in to playback would turn an unrelated neighbour's
+// speaker into a target the moment it answered a search.
+//
+// No agent machinery is involved: no secret, no certificate, no registration token. What makes
+// one trusted is the operator switching it on, and that decision is the enabled column.
 //
 // The node's alias is written once. A renderer's friendly name is whatever its firmware
 // advertises, and a firmware update is not a reason to throw away a name the operator typed.
-func (s *Service) ApproveDLNA(r DLNARenderer) (DLNARenderer, error) {
+func (s *Service) RegisterDLNA(r DLNARenderer) (DLNARenderer, error) {
 	r.UDN = strings.TrimSpace(r.UDN)
 	if r.UDN == "" {
 		return DLNARenderer{}, errors.New("node: renderer has no udn")
@@ -156,9 +170,11 @@ func (s *Service) ApproveDLNA(r DLNARenderer) (DLNARenderer, error) {
 	return after, nil
 }
 
-// upsertDLNADevice writes the one output row a renderer contributes. The row is enabled by
-// definition: approval is an operator's choice, which is a stronger statement than the
-// enumeration default that leaves a freshly detected ALSA card switched off.
+// upsertDLNADevice writes the one output row a renderer contributes. A row that does not exist
+// yet is created switched off and untouched-by-the-operator, because discovery is what calls
+// this now and being found is not being chosen. A row that exists keeps its enabled,
+// enabled_set, operator label and sort position through every later sighting: the switch is the
+// operator's, and an address or capability refresh must not reach it.
 //
 // The advertised name goes into reported_name, the column that means "what the device called
 // itself"; name stays empty so the operator's own label, if they set one, is what the console
@@ -166,25 +182,23 @@ func (s *Service) ApproveDLNA(r DLNARenderer) (DLNARenderer, error) {
 func upsertDLNADevice(tx *sql.Tx, r DLNARenderer) (bool, error) {
 	res, err := tx.Exec(`INSERT INTO node_devices
 		(node_id,hw,name,reported_name,enabled,enabled_set,sort,volume,transport,formats,max_rate,gapless)
-		VALUES(?,?,'',?,1,1,(SELECT COALESCE(MAX(sort),-1)+1 FROM node_devices WHERE node_id=?),100,'dlna',?,?,?)
+		VALUES(?,?,'',?,0,0,(SELECT COALESCE(MAX(sort),-1)+1 FROM node_devices WHERE node_id=?),100,'dlna',?,?,?)
 		ON CONFLICT(node_id,hw) DO UPDATE SET transport='dlna',formats=excluded.formats,
-			max_rate=excluded.max_rate,gapless=excluded.gapless,reported_name=excluded.reported_name,enabled=1,enabled_set=1
+			max_rate=excluded.max_rate,gapless=excluded.gapless,
+			reported_name=CASE WHEN excluded.reported_name<>'' AND node_devices.reported_name IS NOT excluded.reported_name
+				THEN excluded.reported_name ELSE node_devices.reported_name END
 		WHERE node_devices.transport IS NOT 'dlna' OR node_devices.formats IS NOT excluded.formats
 			OR node_devices.max_rate IS NOT excluded.max_rate OR node_devices.gapless IS NOT excluded.gapless
-			OR node_devices.reported_name IS NOT excluded.reported_name OR node_devices.enabled<>1`,
+			OR (excluded.reported_name<>'' AND node_devices.reported_name IS NOT excluded.reported_name)`,
 		r.NodeID, DLNADeviceHW, r.Name, r.NodeID, strings.Join(r.Caps.Formats, ","), r.Caps.MaxRate, boolInt(r.Caps.Gapless))
 	if err != nil {
 		return false, err
 	}
 	count, err := res.RowsAffected()
-	if err != nil {
-		return false, err
-	}
-	_, err = tx.Exec(`UPDATE node_devices SET enabled_set=1 WHERE node_id=? AND hw=? AND enabled_set=0`, r.NodeID, DLNADeviceHW)
 	return count > 0, err
 }
 
-// GetDLNA returns one approved renderer by node id.
+// GetDLNA returns one registered renderer by node id.
 func (s *Service) GetDLNA(nodeID string) (DLNARenderer, error) {
 	row := s.db.QueryRow(dlnaSelect+` WHERE d.node_id=?`, nodeID)
 	r, err := scanDLNARow(row.Scan)
@@ -194,7 +208,7 @@ func (s *Service) GetDLNA(nodeID string) (DLNARenderer, error) {
 	return r, err
 }
 
-// FindDLNA returns one approved renderer by the UDN it advertised.
+// FindDLNA returns one registered renderer by the UDN it advertised.
 func (s *Service) FindDLNA(udn string) (DLNARenderer, bool) {
 	row := s.db.QueryRow(dlnaSelect+` WHERE d.udn=?`, udn)
 	r, err := scanDLNARow(row.Scan)
@@ -204,9 +218,10 @@ func (s *Service) FindDLNA(udn string) (DLNARenderer, bool) {
 	return r, true
 }
 
-// ListDLNA lists every approved renderer, newest approval first.
+// ListDLNA lists every registered renderer, oldest registration last: a device that has been
+// in the registry longest is the one the operator has already made choices about.
 func (s *Service) ListDLNA() ([]DLNARenderer, error) {
-	rows, err := s.db.Query(dlnaSelect + ` ORDER BY d.approved_at DESC, d.name`)
+	rows, err := s.db.Query(dlnaSelect + ` ORDER BY d.name, d.approved_at DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -222,8 +237,9 @@ func (s *Service) ListDLNA() ([]DLNARenderer, error) {
 	return out, rows.Err()
 }
 
-// DLNAUDNs returns the UDNs already approved, which is how the discovery loop tells a device
-// it may drive from a device it must first ask about.
+// DLNAUDNs returns the UDNs already in the registry, which is how the discovery loop tells a
+// device it tracks from a device it has to add. Being listed says nothing about whether the
+// operator switched it on: that is the device row's enabled column.
 func (s *Service) DLNAUDNs() (map[string]bool, error) {
 	rows, err := s.db.Query(`SELECT udn FROM dlna_renderers`)
 	if err != nil {

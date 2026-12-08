@@ -30,6 +30,29 @@ const description = `<?xml version="1.0"?>
  </device>
 </root>`
 
+// descriptionNoRC is a device that answers a MediaRenderer search but exposes no volume control.
+// Some streamers and most TVs do this, and none of them can be driven as a speaker.
+const descriptionNoRC = `<?xml version="1.0"?>
+<root xmlns="urn:schemas-upnp-org:device-1-0">
+ <specVersion><major>1</major><minor>0</minor></specVersion>
+ <device>
+  <friendlyName>Kitchen TV</friendlyName>
+  <UDN>uuid:tv-no-volume</UDN>
+  <serviceList>
+   <service><serviceType>urn:schemas-upnp-org:service:ConnectionManager:1</serviceType><controlURL>/CM/control</controlURL></service>
+   <service><serviceType>urn:schemas-upnp-org:service:AVTransport:1</serviceType><controlURL>AV/control</controlURL></service>
+  </serviceList>
+ </device>
+</root>`
+
+// The parse gate is what keeps an undis drivable device out of both lists: a description without
+// volume control is not a speaker, and discovery never files it as a candidate either.
+func TestParseDescriptionRefusesUndrivableDevice(t *testing.T) {
+	if _, err := parseDescription([]byte(descriptionNoRC), "http://192.168.1.40:5000/desc.xml"); err == nil {
+		t.Fatal("a device with no RenderingControl parsed as a renderer")
+	}
+}
+
 func TestParseDescription(t *testing.T) {
 	r, err := parseDescription([]byte(description), "http://192.168.1.40:5000/desc.xml")
 	if err != nil {
@@ -235,15 +258,38 @@ func TestGetProtocolInfo(t *testing.T) {
 	}
 }
 
-// fakeStore is the approved side of the database.
+// fakeStore is the registry side of the database: which UDNs have rows, which addresses they
+// answered from, and what a pass wrote into the capability columns.
 type fakeStore struct {
-	approved   map[string]bool
-	remembered []string
-	seen       map[string]string
-	caps       map[string]Capabilities
+	registered  map[string]bool
+	registerErr error
+	removed     []string
+	remembered  []string
+	seen        map[string]string
+	caps        map[string]Capabilities
 }
 
-func (f *fakeStore) Approved(udn string) bool { return f.approved[udn] }
+func (f *fakeStore) Registered(udn string) bool { return f.registered[udn] }
+
+func (f *fakeStore) Register(r Renderer) error {
+	if f.registerErr != nil {
+		return f.registerErr
+	}
+	if f.registered == nil {
+		f.registered = map[string]bool{}
+	}
+	f.registered[r.UDN] = true
+	return nil
+}
+
+func (f *fakeStore) Remove(udn string) error {
+	if f.registerErr != nil {
+		return f.registerErr
+	}
+	f.removed = append(f.removed, udn)
+	delete(f.registered, udn)
+	return nil
+}
 
 func (f *fakeStore) Presence(udn, address string, caps Capabilities) {
 	if f.seen == nil {
@@ -293,7 +339,7 @@ func rendererServer(t *testing.T, sink string) (*httptest.Server, *int32) {
 
 func TestPassListsCandidatesWithCapabilities(t *testing.T) {
 	srv, probes := rendererServer(t, "http-get:*:audio/flac:*")
-	s := newTestService(t, &fakeStore{}, advertisement{Location: srv.URL + "/desc.xml", From: "192.168.1.40"})
+	s := newTestService(t, nil, advertisement{Location: srv.URL + "/desc.xml", From: "192.168.1.40"})
 	// The strict client would refuse the loopback test server; a real deployment only ever
 	// reaches a private address, which is the rule the production client enforces.
 	s.client = srv.Client()
@@ -330,24 +376,27 @@ func TestPassListsCandidatesWithCapabilities(t *testing.T) {
 	}
 }
 
-func TestPassRecordsApprovedPresence(t *testing.T) {
+func TestPassRecordsRegisteredPresence(t *testing.T) {
 	srv, probes := rendererServer(t, "http-get:*:audio/mpeg:*")
-	store := &fakeStore{approved: map[string]bool{"uuid:80:aa:eb:11:22:33:44:55-udav:1": true}}
+	store := &fakeStore{registered: map[string]bool{"uuid:80:aa:eb:11:22:33:44:55-udav:1": true}}
 	s := newTestService(t, store, advertisement{Location: srv.URL + "/desc.xml"})
 	s.client = srv.Client()
 	s.pass(context.Background())
 	if len(s.List()) != 0 {
-		t.Fatal("an approved renderer stayed on the candidate list")
+		t.Fatal("a registered renderer stayed on the candidate list")
+	}
+	if len(store.registered) != 1 {
+		t.Fatalf("a pass registered the device again: %v", store.registered)
 	}
 	if len(store.seen) != 1 {
 		t.Fatalf("presence not recorded: %v", store.seen)
 	}
-	// Presence carries what the device said it accepts. A renderer approved by an earlier run of
+	// Presence carries what the device said it accepts. A renderer registered by an earlier run of
 	// this server has no candidate row left, so the description alone would leave its capability
 	// columns blank forever — one protocol-info call is what fills them in.
 	udn := "uuid:80:aa:eb:11:22:33:44:55-udav:1"
 	if got := store.caps[udn].Formats; len(got) != 1 || got[0] != "mp3" {
-		t.Fatalf("approved device presence %+v", store.caps[udn])
+		t.Fatalf("registered device presence %+v", store.caps[udn])
 	}
 	s.pass(context.Background())
 	if len(store.seen) != 1 {
@@ -356,7 +405,7 @@ func TestPassRecordsApprovedPresence(t *testing.T) {
 	// Asking once is the whole bargain: the second pass must not turn discovery into a control
 	// request per device per minute.
 	if n := atomic.LoadInt32(probes); n != 1 {
-		t.Fatalf("approved device cost %d control requests", n)
+		t.Fatalf("registered device cost %d control requests", n)
 	}
 	if len(store.caps[udn].Formats) != 1 {
 		t.Fatalf("second pass dropped the capabilities: %+v", store.caps[udn])
@@ -378,7 +427,7 @@ func TestUnansweredProbeIsNotRepeated(t *testing.T) {
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	s := newTestService(t, &fakeStore{}, advertisement{Location: srv.URL + "/desc.xml"})
+	s := newTestService(t, nil, advertisement{Location: srv.URL + "/desc.xml"})
 	s.client = srv.Client()
 	s.pass(context.Background())
 	list := s.List()
@@ -399,7 +448,7 @@ func TestUnansweredProbeIsNotRepeated(t *testing.T) {
 }
 
 // A renderer behind a segment that does not forward multicast answers nothing until it is asked
-// directly, and the addresses to ask are the ones the approved rows were last seen at. One that
+// directly, and the addresses to ask are the ones the registered rows were last seen at. One that
 // just announced itself must not be probed a second time in the same pass.
 func TestPassProbesRememberedAddressesThatStayedQuiet(t *testing.T) {
 	srv, _ := rendererServer(t, "http-get:*:audio/flac:*")
@@ -418,15 +467,87 @@ func TestPassProbesRememberedAddressesThatStayedQuiet(t *testing.T) {
 	if len(probed) != 1 || probed[0] != "192.0.2.10" {
 		t.Fatalf("direct probe went to %v, want the one silent address without its port", probed)
 	}
+	if len(s.List()) != 0 {
+		t.Fatalf("candidates %d, want the answered and the probed device filed as one registry row", len(s.List()))
+	}
+	if len(store.registered) != 1 {
+		t.Fatalf("registered %v, want the two sightings of one UDN filed as one device", store.registered)
+	}
+}
+
+// Discovery registers what it can drive, switched off. This is the whole reason the 播放设备管理
+// switch is the only gate: a pass over the LAN must be able to run on its own without this
+// server having decided that a neighbour's speaker is a playback target.
+func TestPassRegistersPlayableRenderer(t *testing.T) {
+	srv, probes := rendererServer(t, "http-get:*:audio/flac:*")
+	store := &fakeStore{}
+	s := newTestService(t, store, advertisement{Location: srv.URL + "/desc.xml", From: "192.168.1.40"})
+	s.client = srv.Client()
+	s.pass(context.Background())
+	udn := "uuid:80:aa:eb:11:22:33:44:55-udav:1"
+	if !store.registered[udn] {
+		t.Fatalf("registry %v", store.registered)
+	}
+	if store.seen[udn] == "" {
+		t.Fatalf("presence never recorded: %v", store.seen)
+	}
+	if got := store.caps[udn].Formats; len(got) != 1 || got[0] != "flac" {
+		t.Fatalf("capabilities never reached the row: %+v", store.caps[udn])
+	}
+	if len(s.List()) != 0 {
+		t.Fatal("a registered device stayed on the candidate list")
+	}
+	s.pass(context.Background())
+	if n := atomic.LoadInt32(probes); n != 1 {
+		t.Fatalf("registration turned discovery into %d control requests", n)
+	}
+}
+
+// When the registry cannot take the row, the device still has to be listed: a pass that found a
+// speaker and could not write it down would otherwise look like a pass that found nothing, and
+// the operator would search again instead of reading the error.
+func TestPassKeepsCandidateWhenRegistrationFails(t *testing.T) {
+	srv, _ := rendererServer(t, "http-get:*:audio/flac:*")
+	store := &fakeStore{registerErr: errors.New("disk full")}
+	s := newTestService(t, store, advertisement{Location: srv.URL + "/desc.xml", From: "192.168.1.40"})
+	s.client = srv.Client()
+	s.pass(context.Background())
+	if len(store.registered) != 0 {
+		t.Fatalf("a failed registration was recorded: %v", store.registered)
+	}
 	if len(s.List()) != 1 {
-		t.Fatalf("candidates %d, want the answered and the probed device filed as one row", len(s.List()))
+		t.Fatalf("candidates %d, want the device left listed with an explanation", len(s.List()))
+	}
+}
+
+// Dismissing a device that discovery had already registered has to delete the rows too, or the
+// console keeps offering a speaker the operator just said they do not want.
+func TestIgnoreRemovesRegisteredRows(t *testing.T) {
+	srv, _ := rendererServer(t, "http-get:*:audio/mpeg:*")
+	store := &fakeStore{}
+	s := newTestService(t, store, advertisement{Location: srv.URL + "/desc.xml"})
+	s.client = srv.Client()
+	s.pass(context.Background())
+	udn := "uuid:80:aa:eb:11:22:33:44:55-udav:1"
+	if !store.registered[udn] {
+		t.Fatal("device never registered")
+	}
+	if err := s.Ignore(udn); err != nil {
+		t.Fatal(err)
+	}
+	if len(store.removed) != 1 || store.removed[0] != udn {
+		t.Fatalf("dismissal did not reach the registry: %v", store.removed)
+	}
+	s.pass(context.Background())
+	if store.registered[udn] {
+		t.Fatal("a dismissed device was registered again on the same pass")
 	}
 }
 
 func TestIgnoreSurvivesAndExpires(t *testing.T) {
 	srv, _ := rendererServer(t, "http-get:*:audio/mpeg:*")
 	ad := advertisement{Location: srv.URL + "/desc.xml"}
-	s := newTestService(t, &fakeStore{}, ad)
+	s := newTestService(t, nil, ad)
 	s.client = srv.Client()
 	s.pass(context.Background())
 	if len(s.List()) != 1 {
@@ -440,7 +561,7 @@ func TestIgnoreSurvivesAndExpires(t *testing.T) {
 		t.Fatal("dismissed renderer returned on the next pass")
 	}
 
-	restarted, err := New(time.Minute, s.ignorePath, &fakeStore{})
+	restarted, err := New(time.Minute, s.ignorePath, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -463,7 +584,7 @@ func TestIgnoreSurvivesAndExpires(t *testing.T) {
 func TestPendingExpiry(t *testing.T) {
 	srv, _ := rendererServer(t, "")
 	now := time.Unix(1_700_000_000, 0)
-	s := newTestService(t, &fakeStore{}, advertisement{Location: srv.URL + "/desc.xml"})
+	s := newTestService(t, nil, advertisement{Location: srv.URL + "/desc.xml"})
 	s.client = srv.Client()
 	s.now = func() time.Time { return now }
 	s.pass(context.Background())
@@ -613,9 +734,9 @@ func TestRendererCachedCapsPreserveGaplessChanges(t *testing.T) {
 }
 
 func TestRendererRemovalNotifications(t *testing.T) {
-	for _, method := range []string{"forget", "ignore", "ignore write error", "approved"} {
+	for _, method := range []string{"forget", "ignore", "ignore write error", "registered"} {
 		t.Run(method, func(t *testing.T) {
-			store := &fakeStore{approved: map[string]bool{}}
+			store := &fakeStore{registered: map[string]bool{}}
 			s := newTestService(t, store)
 			r := Renderer{UDN: "uuid:candidate"}
 			s.caps[r.UDN] = capsEntry{}
@@ -632,8 +753,8 @@ func TestRendererRemovalNotifications(t *testing.T) {
 					if (err != nil) != (method == "ignore write error") {
 						t.Errorf("ignore: %v", err)
 					}
-				case "approved":
-					store.approved[r.UDN] = true
+				case "registered":
+					store.registered[r.UDN] = true
 					s.observe(context.Background(), r)
 				}
 			}

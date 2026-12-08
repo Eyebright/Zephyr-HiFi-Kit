@@ -12,10 +12,14 @@ import (
 
 // UPnP renderers are managed here rather than through the agent-pairing endpoints because
 // there is nothing to pair: a renderer runs no agent, holds no secret and is never dialled
-// back. What makes one trusted is this operator's approval, and the audit trail of that
-// decision is the adminScope wrapper around the POST below.
+// back. Discovery registers what it finds, and what makes one usable is the switch on its
+// device row — the same 播放设备管理 entry an ALSA card or an AirPlay speaker uses, so this
+// file holds no state of its own. The audit trail of a removal is the adminScope wrapper
+// around the POST below.
 
-// dlnaCandidate is one renderer that answered a search but has not been approved.
+// dlnaCandidate is one renderer that answered a search and has no registry row: either it
+// cannot be driven as a player, or registering it failed. A device that can be driven is
+// registered by the pass that found it and shows up in Devices, switched off.
 type dlnaCandidate struct {
 	UDN        string   `json:"udn"`
 	Name       string   `json:"name"`
@@ -23,6 +27,7 @@ type dlnaCandidate struct {
 	Formats    []string `json:"formats"`
 	MaxRate    int      `json:"max_rate"`
 	Gapless    bool     `json:"gapless"`
+	Playable   bool     `json:"playable"`
 	Discovered int64    `json:"discovered_at"`
 	ExpiresAt  int64    `json:"expires_at"`
 }
@@ -71,14 +76,16 @@ func candidateView(rd dlna.Renderer) dlnaCandidate {
 	}
 	return dlnaCandidate{
 		UDN: rd.UDN, Name: rd.Name, Address: rd.Address, Formats: formats,
-		MaxRate: rd.Caps.MaxRate, Gapless: rd.Caps.Gapless,
+		MaxRate: rd.Caps.MaxRate, Gapless: rd.Caps.Gapless, Playable: rd.Playable(),
 		Discovered: rd.DiscoveredAt, ExpiresAt: rd.ExpiresAt,
 	}
 }
 
-// approveDLNA turns a discovered renderer into a node with one output. The device must still
-// be in the pending list: approving from a stale console page would register a device whose
-// control URLs are no longer the ones it answered with.
+// approveDLNA is the pre-0.94 entry point, kept so a script or an open console tab aimed at the
+// old button still gets an answer instead of a 404. It no longer makes a device playable:
+// discovery registers a renderer it can drive, and the only thing that switches an output on is
+// 播放设备管理, so this reads the row back. A device that has never been seen is still refused —
+// an approval has to be for something this host found recently enough to reach.
 func (a *API) approveDLNA(w http.ResponseWriter, r *http.Request) {
 	svc := a.dlnaService()
 	if svc == nil {
@@ -86,16 +93,21 @@ func (a *API) approveDLNA(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	udn := strings.TrimSpace(r.PathValue("udn"))
+	if reg, ok := a.nodes.FindDLNA(udn); ok {
+		a.zat.SyncDLNA(reg)
+		writeJSON(w, http.StatusOK, reg)
+		return
+	}
 	rd, ok := svc.Resolve(udn)
 	if !ok {
-		writeError(w, http.StatusNotFound, "设备已不在发现列表中，请重新搜索后再批准")
+		writeError(w, http.StatusNotFound, "设备已不在发现列表中，请重新搜索")
 		return
 	}
 	if !rd.Playable() {
 		writeError(w, http.StatusConflict, "该设备未同时提供播放与音量控制服务，无法作为播放终端")
 		return
 	}
-	reg, err := a.nodes.ApproveDLNA(node.DLNARenderer{
+	reg, err := a.nodes.RegisterDLNA(node.DLNARenderer{
 		NodeID:  rd.NodeID(),
 		UDN:     rd.UDN,
 		Name:    rd.Name,
@@ -110,13 +122,14 @@ func (a *API) approveDLNA(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The pending entry goes: from here the registry is the source of truth, and leaving
-	// the same device in both lists would offer a second approval for it.
+	// the same device in both lists would offer it twice.
 	svc.Forget(udn)
 	a.zat.SyncDLNA(reg)
 	writeJSON(w, http.StatusOK, reg)
 }
 
-// ignoreDLNA dismisses a renderer for a while without deleting anything. A device that keeps
+// ignoreDLNA dismisses a renderer for a day: its registry rows go, and the discovery loop
+// leaves it alone until the dismissal ages out. A device that keeps
 // advertising itself would otherwise reappear in the list the moment the console refreshed.
 func (a *API) ignoreDLNA(w http.ResponseWriter, r *http.Request) {
 	svc := a.dlnaService()
@@ -146,8 +159,10 @@ func (a *API) searchDLNA(w http.ResponseWriter, r *http.Request) {
 	a.dlnaDevices(w, r)
 }
 
-// forgetDLNA revokes an approved renderer: its node, output and queue rows go, and so does the
-// endpoint that made it selectable.
+// forgetDLNA removes a registered renderer: its node, output and queue rows go, and so does the
+// endpoint that made it selectable. Unlike 忽略 this does not suppress anything, so a device
+// that is still on the network comes back on the next pass — which is how an operator undoing a
+// removal by accident gets the row without a search.
 func (a *API) forgetDLNA(w http.ResponseWriter, r *http.Request) {
 	nodeID := strings.TrimSpace(r.PathValue("id"))
 	if nodeID == "" {

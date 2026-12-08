@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -39,11 +40,19 @@ func deviceProbe() string {
 			signature += "|" + bin + "="
 		}
 	}
+	// A network output appearing or disappearing is a hotplug event of exactly the same
+	// kind, and it arrives without touching /proc: the registry's generation is the only
+	// thing that says a speaker was just switched on.
+	signature += "|remote=" + strconv.FormatInt(remoteGeneration(), 10)
 	return signature
 }
 
 func devices() ([]Device, string) {
 	list, detail := enumerateALSA()
+	// Registered remote outputs are outputs of this machine, so they are enumerated with
+	// the sound cards rather than in a list of their own: one picker, one device key
+	// namespace, one activation gate for everything the server can play through.
+	list = append(list, remoteDevices()...)
 	if len(list) > 0 {
 		// A device to pick beats a complaint about the list that produced it; a
 		// session that cannot open one reports that where the user is looking.

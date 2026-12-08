@@ -20,6 +20,7 @@ import (
 
 	"hifihub/server/internal/catalog"
 	"hifihub/server/internal/domain"
+	"hifihub/server/internal/secretbox"
 	"hifihub/server/internal/store"
 )
 
@@ -31,6 +32,13 @@ type Service struct {
 	changes      chan struct{}
 	db           *sql.DB
 	offlineAfter time.Duration
+	// secretsDir and the box built from it serve the AirPlay pairing credential and passcode,
+	// the two values a device row has to give back in full. The key is the same master.key the
+	// library seals a WebDAV password with, so an instance keeps one secret file to back up and
+	// a restored database either opens both kinds of credential or neither.
+	boxMu      sync.Mutex
+	credBox    *secretbox.Box
+	secretsDir string
 }
 
 // NotifyChanges invalidates every current inventory subscription.

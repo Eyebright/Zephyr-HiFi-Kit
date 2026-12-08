@@ -260,6 +260,14 @@ func (l *localOutput) writeFrame(f zat.Frame) error {
 		l.e.mu.Unlock()
 		return nil
 	case zat.TypeTrackMeta:
+		var meta zat.TrackMeta
+		if err := json.Unmarshal(f.Payload, &meta); err != nil {
+			return err
+		}
+		// A sound card has nowhere to show this, so the sink decides by not implementing
+		// the optional half. A network receiver does show it, and the frame the terminal
+		// path already sends is the only source the speaker would otherwise lack.
+		l.writeMeta(meta)
 		return nil
 	case zat.TypeHostAction:
 		var host zat.HostAction
@@ -345,6 +353,25 @@ func (l *localOutput) writeAudio(pcm []byte) error {
 		return localaudio.ErrStopped
 	}
 	return sink.Write(pcm)
+}
+
+// writeMeta forwards what is playing to an output that can show it. A sink that
+// cannot simply is not one: the terminal path sends this frame for every track, and
+// a sound card has no screen to put it on.
+func (l *localOutput) writeMeta(meta zat.TrackMeta) {
+	l.mu.Lock()
+	sink := l.sink
+	l.mu.Unlock()
+	if sink == nil {
+		return
+	}
+	shown, ok := sink.(localaudio.MetaSink)
+	if !ok {
+		return
+	}
+	if err := shown.WriteMeta(meta); err != nil {
+		slog.Debug("local audio metadata", "err", err)
+	}
 }
 
 func (l *localOutput) play(play zat.Play) error {

@@ -147,6 +147,14 @@ func (a *API) nodeDeviceActivate(w http.ResponseWriter, r *http.Request) {
 		writeServiceError(w, http.StatusNotFound, err)
 		return
 	}
+	// The flag is what every push path reads, and this is the only place it is written, which
+	// makes this switch the one gate for ALSA cards, terminals, renderers and AirPlay speakers
+	// alike. What the server still has to do is make the change take effect on the device: stop
+	// what is playing through an output that was just switched off, and give a switched-on one
+	// back its endpoint.
+	if a.zat != nil {
+		a.zat.DeviceEnabledChanged(r.PathValue("id"), r.PathValue("hw"), body.Enabled)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "device_key": r.PathValue("id") + "::" + r.PathValue("hw")})
 }
 

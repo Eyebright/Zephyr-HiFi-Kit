@@ -294,7 +294,7 @@ func rendererHarness(t *testing.T, frames int) (*harness, *fakeRenderer, node.DL
 	dlnaHTTPClient = func() *http.Client { return srv.Client() }
 	t.Cleanup(func() { dlnaHTTPClient = original })
 	trackID, pcm := h.addWAVTrack(t, frames)
-	reg, err := h.nodes.ApproveDLNA(node.DLNARenderer{
+	reg, err := h.nodes.RegisterDLNA(node.DLNARenderer{
 		NodeID:  "dlna-play-1",
 		UDN:     "uuid:play-1",
 		Name:    "书房音箱",
@@ -307,6 +307,9 @@ func rendererHarness(t *testing.T, frames int) (*harness, *fakeRenderer, node.DL
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Registered by discovery, then switched on: a renderer nobody enabled has no endpoint, and
+	// this helper exists to test what happens once one is playing.
+	reg = enableRenderer(t, h, reg)
 	h.srv.SyncDLNA(reg)
 	// The override is what makes a loopback device reachable from a test: the production answer
 	// is a route lookup, and a test's "renderer" is a goroutine in this process.
@@ -507,9 +510,16 @@ func TestDLNARepushesAfterTheRendererMoves(t *testing.T) {
 
 	moved := reg
 	moved.Address = "192.0.2.77"
-	if _, err := h.nodes.ApproveDLNA(moved); err != nil {
+	if _, err := h.nodes.RegisterDLNA(moved); err != nil {
 		t.Fatal(err)
 	}
+	// Identity is the UDN, so the move lands on the same node and keeps the switch the operator
+	// had already thrown — otherwise a DHCP renewal would read as a new speaker.
+	fresh, ok := h.nodes.FindDLNA(moved.UDN)
+	if !ok || fresh.NodeID != reg.NodeID || fresh.DeviceKey != reg.DeviceKey || !fresh.Enabled {
+		t.Fatalf("the address move lost the device: %+v %v", fresh, ok)
+	}
+	moved = fresh
 	h.srv.SyncDLNA(moved)
 	waitFor(t, 8*time.Second, func() bool { return dev.count("SetAVTransportURI") >= 2 })
 	if dev.count("Play") < 2 {

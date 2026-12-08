@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"hifihub/server/internal/catalog"
 	"hifihub/server/internal/dlna"
 	"hifihub/server/internal/node"
 	"hifihub/zat"
@@ -125,8 +126,9 @@ func (s *Server) dlnaStreamSettings() (pull *dlna.Broker, hostOverride string, a
 // replaces it, because nothing in a unit test can advertise a LAN address.
 var dlnaHTTPClient = dlna.NewHTTPClient
 
-// SyncDLNAEndpoints registers an endpoint for every approved renderer. Called at startup and
-// after an approval, because a renderer's node row outlives the process that discovered it.
+// SyncDLNAEndpoints registers an endpoint for every renderer the operator has switched on.
+// Called at startup and after a discovery pass, because a renderer's node row outlives the
+// process that discovered it.
 func (s *Server) SyncDLNAEndpoints() {
 	list, err := s.nodes.ListDLNA()
 	if err != nil {
@@ -138,10 +140,11 @@ func (s *Server) SyncDLNAEndpoints() {
 	}
 }
 
-// SyncDLNA makes one renderer selectable without disturbing what it is doing: a
-// renderer that changed address while playing keeps its session and gets new control URLs.
+// SyncDLNA makes one renderer selectable while it is switched on, without disturbing what it is
+// doing: a renderer that changed address while playing keeps its session and gets new control
+// URLs. A renderer the operator switched off loses its endpoint instead — see syncDLNA.
 func (s *Server) SyncDLNA(r node.DLNARenderer) {
-	// Serialize discovery and approval without holding s.mu while taking e.mu.
+	// Serialize discovery and device changes without holding s.mu while taking e.mu.
 	s.dlnaMu.Lock()
 	changed := s.syncDLNA(r)
 	s.dlnaMu.Unlock()
@@ -151,6 +154,20 @@ func (s *Server) SyncDLNA(r node.DLNARenderer) {
 }
 
 func (s *Server) syncDLNA(r node.DLNARenderer) bool {
+	if !r.Enabled {
+		// The 播放设备管理 switch is the only thing that makes an output pushable, and an
+		// endpoint is what makes a device selectable, polled, and repushed when its address
+		// moves. Discovery registers renderers nobody has asked about, so an unswitched device
+		// keeps its rows and gets no endpoint; a device switched off mid-play loses both, because
+		// a speaker that keeps playing after its switch went down is the bug this whole gate
+		// exists to prevent.
+		e := s.endpoint(r.NodeID)
+		if e == nil || e.dlna == nil {
+			return false
+		}
+		s.unregister(e)
+		return true
+	}
 	e := s.endpoint(r.NodeID)
 	if e != nil && e.dlna != nil {
 		// Where the device is controlled from is the one part of a sighting a live session has
@@ -311,9 +328,49 @@ type dlnaRegistry struct {
 	srv *Server
 }
 
-func (d dlnaRegistry) Approved(udn string) bool {
+func (d dlnaRegistry) Registered(udn string) bool {
 	_, ok := d.srv.nodes.FindDLNA(udn)
 	return ok
+}
+
+// Register puts one renderer the discovery loop just found into the registry as a switched-off
+// output. It does not make the device playable: that is the operator's switch in 播放设备管理,
+// and every push path checks it. Discovery may therefore run on its own without this server
+// having decided anything about a neighbour's speaker.
+func (d dlnaRegistry) Register(r dlna.Renderer) error {
+	_, err := d.srv.nodes.RegisterDLNA(dlnaRendererRow(r))
+	return err
+}
+
+// Remove deletes a dismissed renderer's rows and its endpoint. A UDN this server never
+// registered is not an error: the console dismisses candidates from the discovery list too.
+func (d dlnaRegistry) Remove(udn string) error {
+	r, ok := d.srv.nodes.FindDLNA(udn)
+	if !ok {
+		return nil
+	}
+	err := d.srv.nodes.RemoveDLNA(r.NodeID)
+	if err != nil && !errors.Is(err, catalog.ErrNotFound) {
+		return err
+	}
+	d.srv.ForgetDLNA(r.NodeID)
+	return nil
+}
+
+// dlnaRendererRow is the addressing a discovery sighting carries, in the shape the registry
+// stores. Control URLs are kept out of the console's JSON because a renderer is driven by
+// whatever URL it answered on, not by one an operator can type.
+func dlnaRendererRow(rd dlna.Renderer) node.DLNARenderer {
+	return node.DLNARenderer{
+		NodeID:  rd.NodeID(),
+		UDN:     rd.UDN,
+		Name:    rd.Name,
+		Address: rd.Address,
+		AVTURL:  rd.AVTransportURL,
+		RCURL:   rd.RenderingControlURL,
+		CMURL:   rd.ConnectionManagerURL,
+		Caps:    node.DLNACaps{Formats: rd.Caps.Formats, MaxRate: rd.Caps.MaxRate, Gapless: rd.Caps.Gapless},
+	}
 }
 
 // Remembered lists where the approved renderers were last seen, which is what a pass sends its

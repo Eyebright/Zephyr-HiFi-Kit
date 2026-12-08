@@ -26,6 +26,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"hifihub/server/internal/airplay"
 	"hifihub/server/internal/decode"
 	"hifihub/server/internal/dlna"
 	"hifihub/server/internal/dsp"
@@ -46,8 +47,10 @@ var ErrAudioBackendUnavailable = errors.New("终端安装的是管理包，未�
 // ErrUnknownDevice is returned when a device is not in the terminal's reported list.
 var ErrUnknownDevice = errors.New("终端未上报该 ALSA 输出设备")
 
-// ErrDeviceNotActivated rejects outputs the operator has not activated.
-var ErrDeviceNotActivated = errors.New("播放设备未激活，请先在终端中心激活")
+// ErrDeviceNotActivated rejects outputs the operator has not switched on in 播放设备管理. It is
+// the one gate every push path shares — sound card, terminal DAC, DLNA renderer, AirPlay
+// speaker — so an output that was merely discovered cannot be played to from any entry point.
+var ErrDeviceNotActivated = errors.New("播放设备未激活，请先在「播放设备」中激活该设备")
 
 // PlayStatus is the live playback state of one terminal, for the console.
 // PlayDevice is one activated playback output offered to the player picker.
@@ -165,11 +168,30 @@ type Server struct {
 	dlnaArtPort int
 	// clockSync manages UDP-based clock synchronization with agents.
 	clockSync *clockSync
+	// airplaySvc is the DNS-SD browse loop and airplaySidecar the binary its sessions run. Both are
+	// nil when AirPlay is switched off or this platform cannot drive a speaker — which is every
+	// platform but Linux, because the sidecar is published for Linux only.
+	airplayMu      sync.Mutex
+	airplaySvc     *airplay.Service
+	airplaySidecar *airplay.Sidecar
+	airplayPairer  *airplay.Pairer
+	airplayIdentity airplay.Identity
+	airplayDebug   int
+	// airplaySpecs records what each published output was built from, so a browse pass that saw the
+	// same speaker the same way does not replace a spec — and a live session's scratch directory —
+	// behind the operator's back.
+	airplaySpecs map[string]string
 }
 
 // New builds a ZAT server. st is used to record playback sessions.
+//
+// The host's in-process endpoint is registered wherever this build can own an output at all: a
+// sound-card player, or — on Linux — a network receiver driven by a sidecar. Asking only about a
+// player would leave an AirPlay-only machine without the node its speaker rows hang off: no entry in
+// the terminal center, no switch in 播放设备管理 for a discovered receiver, and a play request that
+// answers "终端未连接" about a machine that is running the server.
 func New(addr string, nodes *node.Service, lib *library.Service, st *store.Store) *Server {
-	return newServer(addr, nodes, lib, st, localaudio.New, localaudio.Available())
+	return newServer(addr, nodes, lib, st, localaudio.New, localaudio.Available() || localaudio.RemoteSupported)
 }
 
 func newServer(addr string, nodes *node.Service, lib *library.Service, st *store.Store, sinkFactory localaudio.Factory, localAvailable bool) *Server {
@@ -2042,6 +2064,11 @@ func (s *Server) SetDeviceKey(nodeID, deviceKey, device string) error {
 	}
 	e := s.endpoint(nodeID)
 	if e == nil {
+		// The same two answers a play gives: an output that exists but was switched off is the
+		// device gate, not a cable that came loose.
+		if err := s.disabledDeviceReason(nodeID, device); err != nil {
+			return err
+		}
 		return ErrNotConnected
 	}
 	if device == "" {

@@ -3,8 +3,10 @@ package zatserver
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 
+	"hifihub/server/internal/domain"
 	"hifihub/server/internal/node"
 )
 
@@ -50,6 +52,12 @@ func (s *Server) resolveConnectedTarget(nodeID, deviceKey string) (*endpoint, pl
 	}
 	e := s.endpoint(nodeID)
 	if e == nil {
+		// An output the operator switched off has no endpoint on purpose, so "not connected"
+		// would be a lie that sends them looking for a cable. Ask the registry which of the two
+		// it is before answering.
+		if err := s.notConnectedReason(nodeID, deviceKey); err != nil {
+			return nil, playbackTarget{}, err
+		}
 		return nil, playbackTarget{}, ErrNotConnected
 	}
 	target, err := s.resolveTargetEndpoint(nodeID, deviceKey, e)
@@ -57,6 +65,47 @@ func (s *Server) resolveConnectedTarget(nodeID, deviceKey string) (*endpoint, pl
 		return nil, playbackTarget{}, err
 	}
 	return e, target, nil
+}
+
+// notConnectedReason turns "this node has no endpoint" into the message that fits the reason.
+func (s *Server) notConnectedReason(nodeID, deviceKey string) error {
+	if deviceKey != "" {
+		t, err := parseDeviceKey(nodeID, deviceKey)
+		if err != nil {
+			return nil
+		}
+		return s.disabledDeviceReason(nodeID, t.HW)
+	}
+	return s.disabledDeviceReason(nodeID, s.activeTarget(nodeID).HW)
+}
+
+// disabledDeviceReason answers for one output the caller named: an existing row the operator left
+// switched off is the device-gate error, because the only thing between them and sound is the
+// switch in 播放设备管理. Anything else — no such row, a registry read that failed, an enabled
+// output with no connection — returns nil and the caller keeps the ordinary not-connected answer,
+// which is the truthful one there.
+func (s *Server) disabledDeviceReason(nodeID, hw string) error {
+	if hw == "" {
+		return nil
+	}
+	// The distinction is by what an endpoint means for this node. On a terminal it is a live
+	// socket: when it is gone the machine is offline, and "switch it on" would be an answer to a
+	// question nobody asked until it dials back in. A network output has no socket to lose — a
+	// renderer's endpoint and an AirPlay speaker's registered output are both taken away by the
+	// operator's switch and by nothing else, so the gate is the honest answer.
+	if n, err := s.nodes.Get(nodeID); err != nil || (n.Kind != domain.NodeKindDLNA && n.Kind != domain.NodeKindLocal) {
+		return nil
+	}
+	rows, err := s.nodes.Devices(nodeID)
+	if err != nil {
+		return nil
+	}
+	for _, d := range rows {
+		if d.HW == hw && !d.Enabled {
+			return fmt.Errorf("%w：%s", ErrDeviceNotActivated, hw)
+		}
+	}
+	return nil
 }
 
 func (s *Server) resolveTargetEndpoint(nodeID, deviceKey string, e *endpoint) (playbackTarget, error) {
@@ -143,6 +192,56 @@ func (s *Server) targetNodeID(key string) (string, error) {
 	return id, nil
 }
 
+// DeviceEnabledChanged is the playback side of the 播放设备管理 switch. The flag itself is the
+// node service's, and every push path already reads it through resolveTarget; what is left for
+// the server to do is make the switch take effect on the thing it switches off:
+//
+//   - whatever is playing through that output stops, so a speaker does not keep singing after
+//     its switch went down;
+//   - an output that is no longer pushable loses the endpoint that made it selectable, which is
+//     also what tears down a renderer's control polling and a remote output's sidecar;
+//   - an output switched back on gets its endpoint and sidecar again.
+//
+// It runs on its own goroutine because stopping a session waits for the pump to finish, and an
+// operator toggling a switch should not watch the request hang behind a device that has stopped
+// answering. The registry row is already committed when this is called, so a play request that
+// arrives in the meantime is rejected rather than served by the old state.
+func (s *Server) DeviceEnabledChanged(nodeID, hw string, enabled bool) {
+	key := makeDeviceKey(nodeID, hw)
+	go func() {
+		if !enabled {
+			if err := s.StopDevice(nodeID, key); err != nil && !errors.Is(err, ErrNotConnected) && !errors.Is(err, ErrInvalidDeviceKey) {
+				slog.Warn("zat device disable stop", "device", key, "err", err)
+			}
+		}
+		s.refreshDeviceOutputs(nodeID)
+		slog.Info("zat device gate", "device", key, "enabled", enabled)
+	}()
+}
+
+// refreshDeviceOutputs re-derives the outputs a node offers from the registry, which is what
+// applies a switch the operator just moved. Renderers are the case that needs a call of its own
+// because nothing dials in from them: there is no HELLO that would notice the change.
+//
+// It reads the row rather than asking whether the discovery loop is running. A renderer registered
+// last week is still registered when DLNA discovery is switched off today, and an output that is
+// no longer allowed to play has to lose the endpoint that plays through it either way.
+//
+// An AirPlay speaker is the same shape of problem one level down: it is a device of the host node,
+// so the toggle arrives here with the host's node id, and the output it switches is a row in the
+// localaudio table rather than an endpoint. The whole list is re-derived because the speaker that
+// just went off has to lose its registered spec, and one that came back on needs the credential and
+// the live address read from the registry again.
+func (s *Server) refreshDeviceOutputs(nodeID string) {
+	if r, err := s.nodes.GetDLNA(nodeID); err == nil {
+		s.SyncDLNA(r)
+	}
+	if nodeID == node.LocalNodeID {
+		s.SyncAirPlaySpeakers()
+	}
+	s.nodes.NotifyChanges()
+}
+
 // ActiveDevices lists activated outputs that are online and currently present.
 func (s *Server) ActiveDevices() []PlayDevice {
 	return s.activeDevices()
@@ -171,7 +270,7 @@ func (s *Server) activeDevices() []PlayDevice {
 	// The host row is part of List now, so its outputs come through the same
 	// status read as a terminal's.
 	//
-	// An approved UPnP renderer is not in that list: every background job that reads it
+	// A registered UPnP renderer is not in that list: every background job that reads it
 	// (updates, fleet rollouts, the console proxies) drives an agent, and a renderer runs
 	// none. Its outputs come from the registry instead.
 	renderers, err := s.nodes.ListDLNA()

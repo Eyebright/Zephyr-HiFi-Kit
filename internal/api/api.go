@@ -252,6 +252,26 @@ func (a *API) routes() {
 	a.adminScope("POST /api/v1/dlna/devices/{udn}/approve", a.approveDLNA)
 	a.adminScope("POST /api/v1/dlna/devices/{udn}/ignore", a.ignoreDLNA)
 	a.adminScope("DELETE /api/v1/dlna/devices/{id}", a.forgetDLNA)
+	// The merged network list is what 播放设备管理 reads: DLNA renderers and AirPlay speakers in
+	// one table, one enabled column each, no second approval anywhere. Reading it is a playback
+	// concern, not an admin one — the page shows it to anyone who can see the device list.
+	a.playScope("GET /api/v1/devices/network", a.networkDevices)
+
+	// AirPlay speakers: found by an mDNS browse, registered as switched-off outputs of the machine
+	// running the server, and driven by a sidecar process. adminScope for the same reason renderers
+	// are: these calls trust a device the LAN advertised, and pairing starts a process. Activation,
+	// renaming and volume are not here — a speaker's device row is a host-node row, so the ordinary
+	// /nodes/{id}/devices endpoints already serve it.
+	a.adminScope("GET /api/v1/airplay/devices", a.airPlaySpeakers)
+	a.adminScope("POST /api/v1/airplay/search", a.searchAirPlay)
+	a.adminScope("POST /api/v1/airplay/devices/{id}/ignore", a.ignoreAirPlay)
+	a.adminScope("DELETE /api/v1/airplay/devices/{id}", a.forgetAirPlay)
+	a.adminScope("POST /api/v1/airplay/devices/{id}/pair", a.startAirPlayPairing)
+	a.adminScope("GET /api/v1/airplay/devices/{id}/pair", a.airPlayPairStatus)
+	a.adminScope("POST /api/v1/airplay/devices/{id}/pair/pin", a.sendAirPlayPairingPIN)
+	a.adminScope("POST /api/v1/airplay/devices/{id}/pair/cancel", a.cancelAirPlayPairing)
+	a.adminScope("POST /api/v1/airplay/devices/{id}/password", a.setAirPlayPassword)
+	a.adminScope("DELETE /api/v1/airplay/devices/{id}/credential", a.clearAirPlayCredential)
 
 	// Agent registration consumes a token; reports and command polling verify node secrets.
 	a.adminScope("POST /api/v1/nodes/token", a.issueToken)

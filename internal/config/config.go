@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -174,6 +175,26 @@ type Config struct {
 	// guess — a VLAN, a bridge, an alias — where naming the wrong address plays silence.
 	DLNAStreamHost string
 
+	// AirPlayEnabled turns on AirPlay speaker discovery. It is Linux-only and the reason is
+	// the sidecar: cliairplay publishes Linux binaries, so a Windows or macOS server has
+	// nothing to feed a speaker with. The console reads this switch back as part of why a
+	// machine shows no AirPlay controls, which is the honest answer rather than an empty list.
+	AirPlayEnabled bool
+	// AirPlayInterval is how often speakers are browsed for. Longer than the DLNA pass because
+	// a DNS-SD browse is traffic on the LAN's shared UDP/5353, and a speaker that has been
+	// asleep since the last pass is not going to appear in the next sixty seconds.
+	AirPlayInterval time.Duration
+	// Cliairplay names the sidecar binary, the same way HIFIHUB_FFMPEG names ffmpeg: an
+	// absolute path is used as written, a bare name is looked up on PATH. Empty means search
+	// beside the server executable first, then PATH, which is what a release bundle and a distro
+	// package each need without being told apart.
+	Cliairplay string
+	// AirPlayInterface and AirPlayPublishIP pin the sidecar to one network interface, for a
+	// host whose speakers are reachable only through an address the console cannot guess. Both
+	// are the DLNA stream-host knob with the same purpose, on the outbound side.
+	AirPlayInterface string
+	AirPlayPublishIP string
+
 	// ZATTLS is the transport policy of the ZAT source: "auto" upgrades a
 	// connection that starts a TLS handshake and serves the rest in plaintext,
 	// "off" never speaks TLS (the pre-TLS behaviour), "require" refuses
@@ -242,6 +263,15 @@ func Load() Config {
 	c.DLNAInterval = envDuration("HIFIHUB_DLNA_INTERVAL", time.Minute)
 	c.DLNAStreamAddr = env("HIFIHUB_DLNA_STREAM_ADDR", "0.0.0.0:7900")
 	c.DLNAStreamHost = env("HIFIHUB_DLNA_STREAM_HOST", "")
+	// AirPlay is on where a sidecar could exist at all: upstream publishes Linux binaries, so a
+	// Windows server would be running a browse loop whose only outcome is "no cliairplay". The
+	// switch is still an operator's, and the console states the platform reason rather than
+	// offering a control that cannot do anything.
+	c.AirPlayEnabled = envBool("HIFIHUB_AIRPLAY", runtime.GOOS == "linux")
+	c.AirPlayInterval = envDuration("HIFIHUB_AIRPLAY_INTERVAL", 3*time.Minute)
+	c.Cliairplay = env("HIFIHUB_CLIAIRPLAY", "")
+	c.AirPlayInterface = env("HIFIHUB_AIRPLAY_IF", "")
+	c.AirPlayPublishIP = env("HIFIHUB_AIRPLAY_PUBLISH_IP", "")
 	c.ZATTLS = zatTLSPolicy(env("HIFIHUB_ZAT_TLS", "auto"))
 	c.EndpointPushEnabled = envBool("HIFIHUB_ENDPOINT_PUSH", true)
 	c.DiscoveryID = loadDiscoveryID(c.DataDir)

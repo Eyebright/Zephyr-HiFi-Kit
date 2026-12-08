@@ -11,9 +11,11 @@ import (
 	"hifihub/zat"
 )
 
-func approvedRenderer(t *testing.T, h *harness) node.DLNARenderer {
+// discoveryRenderer is one sighting handed to the registry: rows exist, the device is switched
+// off. Tests that need to actually play enable it first, because that is the product rule.
+func discoveryRenderer(t *testing.T, h *harness) node.DLNARenderer {
 	t.Helper()
-	reg, err := h.nodes.ApproveDLNA(node.DLNARenderer{
+	reg, err := h.nodes.RegisterDLNA(node.DLNARenderer{
 		NodeID:  "dlna-a1b2c3d4e5f60718",
 		UDN:     "uuid:11112222-3333-4444-5555-666677778888",
 		Name:    "书房音箱",
@@ -26,6 +28,29 @@ func approvedRenderer(t *testing.T, h *harness) node.DLNARenderer {
 		t.Fatal(err)
 	}
 	return reg
+}
+
+// enableRenderer is the operator's half: the 播放设备管理 switch, then the endpoint refresh that
+// switch triggers. A test that calls it is asserting about a device somebody chose.
+func enableRenderer(t *testing.T, h *harness, reg node.DLNARenderer) node.DLNARenderer {
+	t.Helper()
+	if err := h.nodes.SetDeviceEnabled(reg.NodeID, node.DLNADeviceHW, true); err != nil {
+		t.Fatal(err)
+	}
+	fresh, ok := h.nodes.FindDLNA(reg.UDN)
+	if !ok {
+		t.Fatal("renderer row vanished")
+	}
+	return fresh
+}
+
+func approvedRenderer(t *testing.T, h *harness) node.DLNARenderer {
+	t.Helper()
+	reg := discoveryRenderer(t, h)
+	if reg.Enabled {
+		t.Fatal("discovery switched the device on")
+	}
+	return enableRenderer(t, h, reg)
 }
 
 // An approved renderer must behave like an output the operator picked, in every place the
@@ -200,4 +225,91 @@ func TestSyncDLNAKeepsEndpointAndRefreshesTargets(t *testing.T) {
 	if avt != reg.AVTURL {
 		t.Fatalf("control url not refreshed: %q", avt)
 	}
+}
+
+// 播放设备管理 is the only thing between a device and sound. A renderer that discovery found has
+// no endpoint, is not offered as a target, and every push entry refuses it with the message that
+// names the switch — including the compatibility paths a script might still call.
+func TestDisabledRendererIsNotAPlaybackTarget(t *testing.T) {
+	h := setup(t)
+	reg := discoveryRenderer(t, h)
+	h.srv.SyncDLNA(reg)
+	if h.srv.endpoint(reg.NodeID) != nil {
+		t.Fatal("discovery built an endpoint for a device nobody enabled")
+	}
+	if _, err := h.srv.StatusDevice(reg.NodeID, reg.DeviceKey); err == nil {
+		t.Fatal("a disabled renderer answers a status read")
+	}
+	if deviceOffered(h, reg.DeviceKey) {
+		t.Fatal("a disabled renderer is offered as a playback target")
+	}
+	trackID, _ := h.addWAVTrack(t, 4410)
+	if _, err := h.srv.StartPlayDevice(context.Background(), reg.NodeID, trackID, reg.DeviceKey); !errors.Is(err, ErrDeviceNotActivated) {
+		t.Fatalf("play on a disabled renderer = %v, want the device-gate error", err)
+	}
+	if err := h.srv.SetQueueDevice(reg.NodeID, reg.DeviceKey, []string{trackID}, 0); !errors.Is(err, ErrDeviceNotActivated) {
+		t.Fatalf("queue on a disabled renderer = %v", err)
+	}
+	if err := h.srv.SetDeviceKey(reg.NodeID, reg.DeviceKey, ""); !errors.Is(err, ErrDeviceNotActivated) {
+		t.Fatalf("choosing a disabled renderer as the default = %v", err)
+	}
+
+	// Switching it on is the only step that changes any of this, and it needs no new search:
+	// the rows already exist, so the endpoint is rebuilt from the database.
+	h.srv.SyncDLNA(enableRenderer(t, h, reg))
+	if e := h.srv.endpoint(reg.NodeID); e == nil || e.dlna == nil {
+		t.Fatal("the switch did not create the endpoint")
+	}
+	if _, err := h.srv.StatusDevice(reg.NodeID, reg.DeviceKey); err != nil {
+		t.Fatalf("status after enabling = %v", err)
+	}
+	if !deviceOffered(h, reg.DeviceKey) {
+		t.Fatal("enabled renderer still absent from the target list")
+	}
+}
+
+// The switch has to reach the speaker: a device that keeps making noise after its switch went
+// down is what turns a device list into decoration, and the endpoint that polls and repushes it
+// has to go with it.
+func TestSwitchingOffStopsRendererPlayback(t *testing.T) {
+	h, dev, reg, trackID, _ := rendererHarness(t, 44100*60)
+	playRenderer(t, h, reg, trackID)
+	if dev.count("Play") != 1 {
+		t.Fatalf("device saw %v", dev.calls)
+	}
+	if err := h.nodes.SetDeviceEnabled(reg.NodeID, node.DLNADeviceHW, false); err != nil {
+		t.Fatal(err)
+	}
+	// The row is what the push paths read, so the refusal begins the moment the switch moves —
+	// before the endpoint that still exists has been refreshed away.
+	if _, err := h.srv.resolveTarget(reg.NodeID, reg.DeviceKey); !errors.Is(err, ErrDeviceNotActivated) {
+		t.Fatalf("target after the switch = %v", err)
+	}
+	h.srv.DeviceEnabledChanged(reg.NodeID, node.DLNADeviceHW, false)
+	waitFor(t, 5*time.Second, func() bool { return h.srv.endpoint(reg.NodeID) == nil })
+	if h.srv.endpoint(reg.NodeID) != nil {
+		t.Fatal("the endpoint survived its switch")
+	}
+	waitFor(t, 5*time.Second, func() bool { return dev.count("Stop") == 1 })
+	if dev.count("Stop") != 1 {
+		t.Fatalf("the speaker was never told to stop: %v", dev.calls)
+	}
+	if deviceOffered(h, reg.DeviceKey) {
+		t.Fatal("a switched-off renderer is still offered as a target")
+	}
+	// Back on, it is playable again without waiting for the next discovery pass.
+	h.srv.SyncDLNA(enableRenderer(t, h, reg))
+	if _, err := h.srv.StatusDevice(reg.NodeID, reg.DeviceKey); err != nil {
+		t.Fatalf("status after switching back on = %v", err)
+	}
+}
+
+// deviceOffered reports whether the playback target list contains one device key.
+func deviceOffered(h *harness, deviceKey string) bool {
+	for _, d := range h.srv.ActiveDevices() {
+		if d.DeviceKey == deviceKey {
+			return true
+		}
+	}
+	return false
 }

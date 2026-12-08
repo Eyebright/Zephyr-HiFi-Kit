@@ -208,7 +208,64 @@ func (s *Store) additiveMigrate() error {
 	if err := s.migratePlaybackDeviceState(); err != nil {
 		return err
 	}
+	if err := s.migrateDLNADeviceGate(); err != nil {
+		return err
+	}
 	return s.deleteNodeOfflineAlerts()
+}
+
+// migrateDLNADeviceGate turns renderers an older build had approved into enabled outputs.
+//
+// Before 0.94 the DLNA approval button wrote the device row itself, switched on. From 0.94 the
+// only thing that makes an output pushable is the 播放设备管理 switch, and discovery registers
+// what it finds switched off — so an upgrade would otherwise leave every speaker the operator
+// had already approved sitting in the list disabled, mid-library, with nothing saying why.
+//
+// One-time, and deliberately narrow:
+//
+//	registered, device row on, nobody's hand on it   → left alone
+//	registered, device row off and never switched   → switched on (an approval was a choice)
+//	registered, device row off because it was off   → left off; the operator turned it off
+//	                                             = enabled_set, which only a switch writes
+//	registered with no device row at all            → created switched on
+//
+// It runs before the discovery loop starts, so rows this version created itself — off, and
+// never switched — cannot be read as an old approval.
+func (s *Store) migrateDLNADeviceGate() error {
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var done bool
+	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM server_state WHERE key='dlna_device_gate_v1')`).Scan(&done); err != nil {
+		return err
+	}
+	if done {
+		return nil
+	}
+	// The match is on hw rather than transport: an older build could write the output row before
+	// it stamped the transport column, and a renderer row nobody has switched is what has to be
+	// recognised, not a row that happens to carry a label.
+	if _, err := tx.Exec(`UPDATE node_devices SET enabled=1,enabled_set=1,transport='dlna'
+		WHERE hw='upnp' AND enabled=0 AND enabled_set=0
+			AND node_id IN (SELECT node_id FROM dlna_renderers WHERE approved_at>0)`); err != nil {
+		return fmt.Errorf("enable approved dlna devices: %w", err)
+	}
+	// Capability columns are left at their defaults: the next discovery pass reads the device's
+	// own protocol info and fills them, and inventing a format list here would be a guess an
+	// operator could not see the basis for.
+	if _, err := tx.Exec(`INSERT INTO node_devices
+		(node_id,hw,name,reported_name,enabled,enabled_set,sort,volume,transport)
+		SELECT d.node_id,'upnp','',COALESCE(d.name,''),1,1,0,100,'dlna' FROM dlna_renderers d
+		WHERE d.approved_at>0 AND NOT EXISTS(
+			SELECT 1 FROM node_devices v WHERE v.node_id=d.node_id AND v.hw='upnp')`); err != nil {
+		return fmt.Errorf("backfill dlna device rows: %w", err)
+	}
+	if _, err := tx.Exec(`INSERT INTO server_state(key,value) VALUES('dlna_device_gate_v1','1')`); err != nil {
+		return fmt.Errorf("mark dlna device gate: %w", err)
+	}
+	return tx.Commit()
 }
 
 // Reopening covers legacy writes without replacing existing hashes or raw outbound HMAC keys.
@@ -779,6 +836,37 @@ CREATE TABLE IF NOT EXISTS dlna_renderers (
   cm_url      TEXT NOT NULL DEFAULT '',
   approved_at INTEGER NOT NULL DEFAULT 0,
   last_seen   INTEGER NOT NULL DEFAULT 0
+);
+
+-- airplay_speakers: the AirPlay outputs discovery has seen, and what each one needs to be driven
+-- again. An AirPlay speaker is not a node of its own: it is one more output of the machine running
+-- the server, reached by a sidecar process rather than by ALSA, so its device row lives in
+-- node_devices beside the sound cards with hw = the id the speaker advertised. That id is stable
+-- across an address change, which is why it can be the primary key here while a renderer needs the
+-- separate udn/node_id map above. The address, port and TXT records are the connection details a
+-- restart has to restore without waiting for the next browse; cred_cipher names how the pairing
+-- credential is stored, mirroring mounts.cred_cipher, and password is the AirPlay passcode a
+-- secured receiver asks for — both sealed, both never sent back out. cred_kind says which sidecar
+-- flag the credential belongs to ('auth' for an AirPlay 2 pairing blob, 'secret' for a legacy RAOP
+-- one). The two are not interchangeable, so reading the kind back off the value length would just
+-- produce a session that fails with an authentication error nobody can explain.
+CREATE TABLE IF NOT EXISTS airplay_speakers (
+  hw          TEXT PRIMARY KEY,
+  name        TEXT NOT NULL DEFAULT '',
+  address     TEXT NOT NULL DEFAULT '',
+  port        INTEGER NOT NULL DEFAULT 0,
+  host        TEXT NOT NULL DEFAULT '',
+  model       TEXT NOT NULL DEFAULT '',
+  airplay2    INTEGER NOT NULL DEFAULT 0,
+  txt         TEXT NOT NULL DEFAULT '',
+  raop        TEXT NOT NULL DEFAULT '',
+  max_rate    INTEGER NOT NULL DEFAULT 0,
+  added_at    INTEGER NOT NULL DEFAULT 0,
+  last_seen   INTEGER NOT NULL DEFAULT 0,
+  cred_cipher TEXT NOT NULL DEFAULT 'plain',
+  cred_kind   TEXT NOT NULL DEFAULT '',
+  credential  TEXT NOT NULL DEFAULT '',
+  password    TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS play_history (

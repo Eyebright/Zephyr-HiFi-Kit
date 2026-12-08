@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"hifihub/server/internal/airplay"
 	"hifihub/server/internal/alerts"
 	"hifihub/server/internal/api"
 	"hifihub/server/internal/aptsrc"
@@ -159,6 +160,12 @@ func main() {
 	// in plaintext and every later tag read fails. The key is created on first use, so a
 	// server with no WebDAV source never writes one.
 	lib.SetRemoteSources(cfg.SecretsDir, cfg.WebDAVDir, cfg.WebDAVConcurrency)
+	// An AirPlay pairing result and a receiver's passcode are the same kind of secret as a WebDAV
+	// password — needed in full at session start, never shown again — so they are sealed with the
+	// same master.key and live in the same directory. A backup of <DataDir> therefore restores every
+	// credential the server holds, and one without it says so instead of playing a speaker that
+	// cannot be re-paired.
+	nodes.SetAirPlaySecretsDir(cfg.SecretsDir)
 
 	// A scan interrupted by a process restart resumes from its persisted walk
 	// cursor instead of starting over (long NAS walks survive deployments).
@@ -229,6 +236,34 @@ func main() {
 		// start because a port was taken.
 		if err := zat.EnableDLNAStream(cfg.DLNAStreamAddr, cfg.DLNAStreamHost, listenPort(cfg.ListenAddr)); err != nil {
 			logger.Warn("dlna audio pull endpoint", "addr", cfg.DLNAStreamAddr, "err", err)
+		}
+	}
+
+	// AirPlay speakers are found by a DNS-SD browse and fed by a sidecar process running on this
+	// machine, which makes one an output of the host rather than a node: its device row sits beside
+	// the sound cards, the 播放设备管理 switch gates it, and its queue is keyed the same way.
+	// Enabling it republishes the speakers already switched on, so they are selectable before the
+	// first browse completes.
+	//
+	// A failure is a warning rather than an exit, because AirPlay is one output among several: a
+	// server with no cliairplay installed, or one started on a platform the sidecar is not published
+	// for, still plays through its DAC and its terminals, and the console reports why.
+	var airplayDiscovery *airplay.Service
+	if cfg.AirPlayEnabled {
+		airplayDiscovery, err = zat.EnableAirPlay(zatserver.AirPlayConfig{
+			Interval: cfg.AirPlayInterval,
+			IgnorePath: filepath.Join(cfg.DataDir, "airplay-ignored.json"),
+			Sidecar:    cfg.Cliairplay,
+			SidecarDir: executableDir(),
+			// The per-instance id is what a pairing is computed from: a receiver pairs with this
+			// sender, so a DACP id that changed on restart would silently invalidate every
+			// ceremony the operator completed.
+			IdentitySeed: cfg.DiscoveryID,
+			IfaceIP:      cfg.AirPlayInterface,
+			PublishIP:    cfg.AirPlayPublishIP,
+		})
+		if err != nil {
+			logger.Warn("airplay outputs", "err", err)
 		}
 	}
 
@@ -326,6 +361,9 @@ func main() {
 	}
 	if dlnaDiscovery != nil {
 		go dlnaDiscovery.Run(ctx)
+	}
+	if airplayDiscovery != nil {
+		go airplayDiscovery.Run(ctx)
 	}
 
 	go backgroundLoop(ctx, nodes, tasks, alts)
@@ -580,6 +618,18 @@ func advertiseZAT(ctx context.Context, cfg config.Config, zatAddr string, logger
 		"service", adv.Instance()+"."+mdns.ServiceType,
 		"domain", mdns.Domain,
 		"txt", strings.Join(adv.TXT(), " "))
+}
+
+// executableDir is where the running server binary lives, which is the directory a release bundle
+// puts its sidecars in. An empty answer means "do not look beside the binary", leaving PATH and
+// HIFIHUB_CLIAIRPLAY — a go-run or a systemd unit with an odd WorkingDirectory still finds the
+// sidecar the usual way.
+func executableDir() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	return filepath.Dir(exe)
 }
 
 func listenPort(addr string) int {

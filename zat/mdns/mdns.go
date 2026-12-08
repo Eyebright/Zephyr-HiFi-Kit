@@ -3,6 +3,12 @@
 // record kinds. It is a hint channel and never an authority — a terminal believes
 // an address only after /api/v1/discover signs it with the node secret.
 //
+// BrowseType widens the reading half to a service type this package does not model.
+// Only the name the query asks about changes: a caller looking for third-party
+// hardware gets the same sockets, the same chase and the same untrusted records,
+// because the alternative is a second DNS stack that has to rediscover why the query
+// leaves from an ephemeral port.
+//
 // The sockets are opened by hand, on net + golang.org/x/{net,sys} +
 // github.com/miekg/dns, because they must carry SO_REUSEADDR and SO_REUSEPORT.
 // A Raspberry Pi OS image ships avahi on UDP/5353, and Linux lets two sockets
@@ -162,6 +168,50 @@ func normalizeServiceType(serviceType string) (string, error) {
 	default:
 		return "", fmt.Errorf("mdns: unsupported service type %q", serviceType)
 	}
+}
+
+// normalizeBrowseType is the validation a general browse applies. It is wider than
+// normalizeServiceType on purpose: resolving third-party hardware means asking about
+// a service this package has never heard of, and refusing that here would only push
+// a second DNS stack into whatever module needs it. The shape check is what stays —
+// "_name._tcp" plus an optional ".local" — because the answer is pasted straight into
+// a query name, and a stray dot or label would re-parent the question onto some other
+// service type and hand its records to us as if they were the ones we asked for.
+//
+// Both spellings a caller actually meets are accepted, since a browse that already ran
+// reports the wire form while a constant gives the short one. The ZAT types keep their
+// own stricter validator: advertising is not browsing, and a node must never be able
+// to claim a service type the protocol does not define.
+func normalizeBrowseType(serviceType string) (string, error) {
+	name := strings.ToLower(strings.TrimSpace(serviceType))
+	name = strings.TrimSuffix(strings.TrimSuffix(name, "."), "."+Domain)
+	service, transport, ok := strings.Cut(name, ".")
+	if !ok || !dnsServiceLabel(service) {
+		return "", fmt.Errorf("mdns: unsupported service type %q", serviceType)
+	}
+	// Only the two transports DNS-SD defines for instance names; the literal
+	// comparison also rejects a transport that still carries a dot.
+	if transport != "_tcp" && transport != "_udp" {
+		return "", fmt.Errorf("mdns: unsupported transport in service type %q", serviceType)
+	}
+	return service + "." + transport, nil
+}
+
+// dnsServiceLabel reports whether label has the DNS-SD shape "_name". The leading
+// underscore is what marks a service rather than a host, and the length bound is
+// the one label limit the rest of the package states as MaxLabels.
+func dnsServiceLabel(label string) bool {
+	if len(label) < 2 || len(label) > MaxLabels || label[0] != '_' {
+		return false
+	}
+	for i := 1; i < len(label); i++ {
+		switch c := label[i]; {
+		case c >= 'a' && c <= 'z', c >= '0' && c <= '9', c == '-', c == '_':
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func serviceName(serviceType string) string {
@@ -360,17 +410,31 @@ func suppressed(have map[string]uint32, rr dns.RR) bool {
 // Entry is one advertisement a browse resolved far enough to act on.
 type Entry struct {
 	// Instance is the DNS instance label, which may differ from the server's
-	// discovery id after a collision rename.
+	// discovery id after a collision rename. It is the label in DNS text form:
+	// characters a label may carry but a text name may not come escaped, which only
+	// ever shows up on third-party services, because a ZAT id is sanitized before it
+	// is published. The escaped form is the queryable one, so it is what a caller
+	// that has to ask about this instance again must use.
 	Instance string
 	// Host is the SRV target without its .local suffix.
 	Host string
-	Addr net.IP
+	// HostFQDN is the same SRV target as a browser has to re-query it: fully
+	// qualified and lowercased, so it is a complete DNS name rather than a label.
+	// Both forms are kept because they answer different callers — ZAT compares Host
+	// against a hostname, while a third-party service such as RAOP only ever names
+	// a device by its whole "<label>.local." SRV target.
+	HostFQDN string
+	Addr     net.IP
 	// ZATPort is the SRV port for either service, with the legacy TXT fallback
-	// allowed only for audio discovery.
+	// allowed only for audio discovery. A general browse gets the SRV port here and
+	// never the TXT fallback, which is ZAT-specific.
 	ZATPort int
 	// HTTPPort is the TXT "http=" hint, 0 when absent.
 	HTTPPort int
-	Text     []string
+	// Text is the TXT character-strings exactly as they came off the wire, so a
+	// caller can read keys this package does not know. A long value may arrive
+	// split over more than one string, which is legal and why no parsing happens here.
+	Text []string
 }
 
 // TXTPort reads a numeric key from TXT records, def when absent or malformed.

@@ -23,6 +23,14 @@ type Sink interface {
 	Close() error
 }
 
+// MetaSink is the optional half of Sink for outputs that can show what is
+// playing. The TRACK_META frame already reaches every endpoint, so an output that
+// can display it only needs a way to be told; a sound card stays silent here and
+// the play path treats that as normal.
+type MetaSink interface {
+	WriteMeta(meta zat.TrackMeta) error
+}
+
 // Open is one playback session's request: the format the sink will be fed and
 // the local output it must reach. An empty Device means the machine's default
 // output, which is what a session gets before anyone has chosen.

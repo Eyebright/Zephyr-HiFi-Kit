@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -31,6 +30,8 @@ const (
 	settleWait = 300 * time.Millisecond
 	// 在途窗口上限，与 Windows 实现的三缓冲同量级：写满即阻塞解码泵，防止整首曲子堆进内存。
 	bufferCeil = 256 * 1024
+	// 远端出口停止播放时，给 stop 指令留出走到接收端的时间。
+	gracefulStopWait = 400 * time.Millisecond
 	// aplay 只接受 2000–192000 Hz，更高的采样率在这里拒绝，由回退阶梯降到支持的一档。
 	maxLocalRate = 192000
 	// 单次写入的超时：播放器卡死时不能把暂停/停止一起拖住。
@@ -40,6 +41,9 @@ const (
 type playerSpec struct {
 	bin  string
 	args func(rate, channels int) []string
+	// remote 只有注册过的远端出口才非空：命令管道、运行期指令、播放器报回来的行。
+	// 本机声卡那一档档候选永远是 nil，出料与重起的路径与从前一模一样。
+	remote *remoteCtl
 }
 
 // The command-line players this sink knows. Variables so a test can point them
@@ -55,18 +59,18 @@ var (
 // 的老版本 alsa-utils 兜底。打开时逐个试，先起来的那个胜出并被记住。
 func defaultCandidates() []playerSpec {
 	return []playerSpec{
-		{aplayBin, func(r, c int) []string {
+		{bin: aplayBin, args: func(r, c int) []string {
 			return []string{"-q", "-t", "raw", "-f", "S16_LE", "-c", strconv.Itoa(c), "-r", strconv.Itoa(r),
 				"--buffer-time=100000", "-"}
 		}},
-		{pwPlayBin, func(r, c int) []string {
+		{bin: pwPlayBin, args: func(r, c int) []string {
 			return []string{"--rate=" + strconv.Itoa(r), "--channels=" + strconv.Itoa(c),
 				"--format=s16", "--latency=50ms", "-"}
 		}},
-		{paplayBin, func(r, c int) []string {
+		{bin: paplayBin, args: func(r, c int) []string {
 			return []string{"--raw", "--format=s16le", "--rate=" + strconv.Itoa(r), "--channels=" + strconv.Itoa(c), "-"}
 		}},
-		{aplayBin, func(r, c int) []string {
+		{bin: aplayBin, args: func(r, c int) []string {
 			return []string{"-q", "-t", "raw", "-f", "S16_LE", "-c", strconv.Itoa(c), "-r", strconv.Itoa(r), "-"}
 		}},
 	}
@@ -75,7 +79,7 @@ func defaultCandidates() []playerSpec {
 // aplaySpec is `aplay` aimed at one ALSA name. bufferTime keeps the device
 // latency the default ladder uses.
 func aplaySpec(device string, bufferTime bool) playerSpec {
-	return playerSpec{aplayBin, func(r, c int) []string {
+	return playerSpec{bin: aplayBin, args: func(r, c int) []string {
 		args := []string{"-q"}
 		if device != "" {
 			args = append(args, "-D", device)
@@ -89,24 +93,34 @@ func aplaySpec(device string, bufferTime bool) playerSpec {
 }
 
 func pwPlaySpec() playerSpec {
-	return playerSpec{pwPlayBin, func(r, c int) []string {
+	return playerSpec{bin: pwPlayBin, args: func(r, c int) []string {
 		return []string{"--rate=" + strconv.Itoa(r), "--channels=" + strconv.Itoa(c), "--format=s16", "--latency=50ms", "-"}
 	}}
 }
 
 func paplaySpec() playerSpec {
-	return playerSpec{paplayBin, func(r, c int) []string {
+	return playerSpec{bin: paplayBin, args: func(r, c int) []string {
 		return []string{"--raw", "--format=s16le", "--rate=" + strconv.Itoa(r), "--channels=" + strconv.Itoa(c), "-"}
 	}}
 }
-
-var deviceIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:/=,-]{0,127}$`)
 
 // candidates maps one enumerated device id onto the players that can reach it.
 // A hw: device gets ALSA only — quietly falling back to the machine default would
 // play on an output nobody chose — while the sound-server ids use that server's
 // own client, which is the only way to reach it when ALSA has no plugin.
-func candidates(device string) ([]playerSpec, error) {
+func candidates(device string, rate, channels int) ([]playerSpec, error) {
+	if spec, ok := remoteSpecFor(device); ok {
+		if spec.Rate > 0 && rate != spec.Rate {
+			// 采样率天花板由播放路径照着设备档位收敛，走到这里说明那份能力过期了。
+			// 直接拒绝比把错速率塞进管道好：SETUP 失败会触发回退阶梯，下一档就对了。
+			return nil, fmt.Errorf("远端音频输出只接受 %d Hz（请求 %d Hz）", spec.Rate, rate)
+		}
+		p, err := remotePlayerSpec(spec)
+		if err != nil {
+			return nil, err
+		}
+		return []playerSpec{p}, nil
+	}
 	if device == "" || device == defaultDeviceID {
 		return defaultCandidates(), nil
 	}
@@ -138,7 +152,7 @@ func deviceLabel(device string) string {
 	return device
 }
 
-func available() bool { return len(resolvedPlayers(defaultCandidates())) > 0 }
+func available() bool { return len(resolvedPlayers(defaultCandidates())) > 0 || hasRemotes() }
 
 // resolvedPlayers 每次开机都重新查 PATH：音频工具链完全可能在服务端装好之后才补上，
 // 而这条路只在建立播放会话时走一次，不值得缓存。
@@ -168,6 +182,7 @@ type pipeSink struct {
 	pipeW     *os.File
 	reaped    chan struct{}
 	stderr    *tailBuffer
+	remote    *remoteCtl
 	gen       uint64
 
 	buf     []byte
@@ -189,7 +204,7 @@ func newSink(device string, rate, channels, volume int) (Sink, error) {
 	if rate > maxLocalRate {
 		return nil, fmt.Errorf("本地音频输出最高支持 %d Hz", maxLocalRate)
 	}
-	wanted, err := candidates(device)
+	wanted, err := candidates(device, rate, channels)
 	if err != nil {
 		return nil, err
 	}
@@ -229,13 +244,24 @@ func (s *pipeSink) startLocked() error {
 	for i := 0; i < len(s.cands); i++ {
 		j := (s.idx + 1 + i) % len(s.cands)
 		spec := s.cands[j]
+		if spec.remote != nil {
+			if err := s.openRemoteLocked(spec.remote); err != nil {
+				return err
+			}
+		}
 		pr, pw, err := os.Pipe()
 		if err != nil {
 			return fmt.Errorf("创建本地音频管道失败：%w", err)
 		}
 		cmd := exec.Command(spec.bin, spec.args(s.rate, s.channels)...)
 		tails := &tailBuffer{}
-		cmd.Stdin, cmd.Stdout, cmd.Stderr = pr, nil, tails
+		cmd.Stdin, cmd.Stderr = pr, tails
+		if spec.remote != nil {
+			// 远端播放器把 [STATUS]/[EVENT] 分两路吐出来，两路都得读；扫描器顺手把原文
+			// 留进 tails，失败信息里那句真实原因仍然从 tails 取。
+			scan := &lineScanner{ctl: spec.remote, tail: tails}
+			cmd.Stdout, cmd.Stderr = scan, scan
+		}
 		gen := s.gen + 1
 		if err := cmd.Start(); err != nil {
 			pr.Close()
@@ -269,6 +295,15 @@ func (s *pipeSink) startLocked() error {
 			close(reaped)
 		}()
 		s.cmd, s.pipeW, s.stderr, s.reaped, s.gen = cmd, pw, tails, reaped, gen
+		if spec.remote != nil {
+			// 打开写端会一直等到播放器去读命令管道，所以放到协程里：SETUP 不能为一次
+			// 阻塞的 open 等在那里。指令先排队，接上就补发。
+			go spec.remote.attach()
+			spec.remote.queueAll(spec.remote.spec.StartCmd)
+			if spec.remote.spec.VolumeCmd != nil {
+				spec.remote.queue(spec.remote.spec.VolumeCmd(s.volume))
+			}
+		}
 		s.started = time.Now()
 		s.idx = j
 		return nil
@@ -289,6 +324,7 @@ func (s *pipeSink) pacer() {
 			s.mu.Unlock()
 			return
 		}
+		s.consumeRemoteLocked()
 		s.drainLocked()
 		s.mu.Unlock()
 	}
@@ -383,7 +419,7 @@ func (s *pipeSink) failOrRetryLocked(err error) {
 // 一起丢掉——这与终端 agent 的 ALSA 后端一致：暂停是 drop 而不是排队等待。
 // 播放器自己退出的时候 cmd 已经被收割协程摘掉，管道仍要在这里关掉，否则每次重启漏一个 fd。
 func (s *pipeSink) killLocked() {
-	pipe, reaped := s.pipeW, s.reaped
+	pipe, reaped, remote := s.pipeW, s.reaped, s.remote
 	var proc *os.Process
 	if s.cmd != nil {
 		proc = s.cmd.Process
@@ -399,6 +435,10 @@ func (s *pipeSink) killLocked() {
 	}
 	if pipe != nil {
 		_ = pipe.Close()
+	}
+	if remote != nil {
+		// 进程换了，命令管道得重新接：旧写端后面已经没有读者了。
+		remote.detach()
 	}
 }
 
@@ -418,6 +458,9 @@ func (s *pipeSink) Write(pcm []byte) error {
 		return s.err
 	}
 	volume := s.volume
+	if s.remote != nil && s.remote.spec.VolumeCmd != nil {
+		volume = 100 // 音量交给接收端，样本原样过去。
+	}
 	for len(s.buf)+len(pcm) > bufferCeil {
 		if s.closed || s.err != nil {
 			if s.err != nil {
@@ -425,6 +468,7 @@ func (s *pipeSink) Write(pcm []byte) error {
 			}
 			return ErrStopped
 		}
+		s.consumeRemoteLocked()
 		s.drainLocked()
 		if len(s.buf)+len(pcm) > bufferCeil {
 			s.cond.Wait()
@@ -452,8 +496,13 @@ func (s *pipeSink) Pause() error {
 		return nil
 	}
 	s.paused = true
-	// 停表并杀掉播放器：handed 就是恢复播放的起点，位置从这一刻冻住。
+	// 停表：handed 就是恢复播放的起点，位置从这一刻冻住。
 	s.clock = time.Time{}
+	if s.remote != nil && s.remote.queueAll(s.remote.spec.PauseCmd) {
+		// 远端出口暂停是写一条指令，不是杀进程：连接和会话留着，接收端不会在每次
+		// 暂停时掉线重连。
+		return nil
+	}
 	s.killLocked()
 	return nil
 }
@@ -468,6 +517,9 @@ func (s *pipeSink) Resume() error {
 		return nil
 	}
 	s.paused = false
+	if s.remote != nil && s.cmd != nil {
+		s.remote.queueAll(s.remote.spec.ResumeCmd)
+	}
 	s.cond.Broadcast()
 	return nil
 }
@@ -475,7 +527,12 @@ func (s *pipeSink) Resume() error {
 func (s *pipeSink) SetVolume(volume int) {
 	s.mu.Lock()
 	s.volume = clampVolume(volume)
+	remote := s.remote
 	s.mu.Unlock()
+	if remote != nil && remote.spec.VolumeCmd != nil {
+		// 网络接收端的音量是它自己的事：把电平交给设备，样本就不用再过一遍软件增益。
+		remote.queue(remote.spec.VolumeCmd(volume))
+	}
 }
 
 func (s *pipeSink) Position() (uint64, error) {
@@ -518,7 +575,9 @@ func (s *pipeSink) Reset() {
 	s.clock = time.Time{}
 	s.paused = false
 	s.err = nil
-	s.killLocked()
+	if s.remote == nil || !s.remote.queueAll(s.remote.spec.FlushCmd) {
+		s.killLocked()
+	}
 	s.cond.Broadcast()
 }
 
@@ -533,10 +592,27 @@ func (s *pipeSink) Close() error {
 	s.closed = true
 	s.gen++
 	done := s.done
+	remote := s.remote
+	stopping := remote != nil && len(remote.spec.StopCmd) > 0 && s.reaped != nil
+	if stopping {
+		// 先让 stop 指令走到接收端再动手杀：会话体面结束，扬声器上显示的是停止播放，
+		// 不是一个断掉的连接。等不到就照杀不误。
+		remote.queueAll(remote.spec.StopCmd)
+		reaped := s.reaped
+		s.mu.Unlock()
+		select {
+		case <-reaped:
+		case <-time.After(gracefulStopWait):
+		}
+		s.mu.Lock()
+	}
 	s.killLocked()
 	s.cond.Broadcast()
 	s.mu.Unlock()
 	<-done
+	if remote != nil {
+		remote.close()
+	}
 	return nil
 }
 

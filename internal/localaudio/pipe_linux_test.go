@@ -301,7 +301,7 @@ func TestCandidatesMapsDeviceToPlayer(t *testing.T) {
 		{pulseDeviceID, []string{"--raw"}},
 	}
 	for _, tc := range cases {
-		specs, err := candidates(tc.device)
+		specs, err := candidates(tc.device, 44100, 2)
 		if err != nil {
 			t.Fatalf("%q: %v", tc.device, err)
 		}
@@ -318,7 +318,7 @@ func TestCandidatesMapsDeviceToPlayer(t *testing.T) {
 			}
 		}
 	}
-	if _, err := candidates(pipewireDeviceID); err != nil {
+	if _, err := candidates(pipewireDeviceID, 44100, 2); err != nil {
 		t.Fatal(err)
 	}
 	names := deviceArgs(t, mustSpecs(t, "hw:1,0"))
@@ -329,7 +329,7 @@ func TestCandidatesMapsDeviceToPlayer(t *testing.T) {
 
 func mustSpecs(t *testing.T, device string) []playerSpec {
 	t.Helper()
-	specs, err := candidates(device)
+	specs, err := candidates(device, 44100, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -355,7 +355,7 @@ func deviceArgs(t *testing.T, specs []playerSpec) []string {
 func TestCandidatesRejectsUnknownDeviceNames(t *testing.T) {
 	// id 会变成命令行参数，所以只接受 ALSA 名字用得上的字符集。
 	for _, device := range []string{"hw:0;rm -rf /", "$(id)", " -Dfoo", "plug:hw:0,0\nX-Token", "卡"} {
-		if _, err := candidates(device); !errors.Is(err, ErrUnknownDevice) {
+		if _, err := candidates(device, 44100, 2); !errors.Is(err, ErrUnknownDevice) {
 			t.Fatalf("%q must be refused, got %v", device, err)
 		}
 	}

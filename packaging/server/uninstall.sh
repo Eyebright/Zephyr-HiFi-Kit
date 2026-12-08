@@ -19,6 +19,11 @@ if [ -f /etc/polkit-1/rules.d/90-hifihub-server-power.rules ]; then
 fi
 
 echo "已移除服务端二进制与 systemd 单元。"
+# cliairplay 是上游通用二进制：可能被别的程序（如 Music Assistant）共用，卸载脚本不代删。
+if [ -f /usr/bin/cliairplay ]; then
+  rm -rf /usr/share/doc/cliairplay
+  echo "保留 /usr/bin/cliairplay（AirPlay 输出 sidecar，上游通用二进制）；不需要时自行 rm -f /usr/bin/cliairplay。"
+fi
 echo "配置 /etc/hifihub/server.env 与数据 /var/lib/hifihub-server 已保留。"
 echo "如需彻底清除（不可恢复）："
 echo "  rm -rf /etc/hifihub/server.env /var/lib/hifihub-server && userdel hifihub-server"
