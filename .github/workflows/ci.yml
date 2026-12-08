@@ -63,6 +63,12 @@ jobs:
         working-directory: agent
         run: go test ./...
 
+      # The committed icons must be exactly what cmd/brandicon renders from the brand source: a
+      # hand-edited PNG that drifts from packaging/brand/zephyr-mark.svg is a bug nobody notices
+      # until a release ships a console icon that does not match its own installer.
+      - name: Brand icon drift check
+        run: go run ./cmd/brandicon -check
+
       - name: End-to-end smoke test (enforce mode)
         run: sh scripts/smoke-test.sh
 

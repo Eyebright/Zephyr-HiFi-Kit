@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Zephyr HiFi Kit — brand mark, vector source.
+
+  This is the single source of truth for every icon the project ships. cmd/brandicon reads the
+  geometry below and rasterises it, so the Windows .ico, the PWA icons, the Apple touch icon and
+  the favicon can never drift apart: nobody hand-copies a PNG into three asset directories any
+  more. Change a number here and run `go run ./cmd/brandicon`, and every consumer is rebuilt from
+  the same shape.
+
+  The geometry is measured, not guessed. The numbers below come from coverage-weighted subpixel
+  edge extraction on the icon that was already in the console (the harnesses lived in
+  .tmp-iconwork: zglyph printed thresholded row spans, cornermap printed per-pixel ink coverage
+  around the corners, edgefit fitted the caps and the diagonal). The redraw reproduces them:
+
+    canvas            512 x 512, dark ground #080A0E full bleed
+    amber square      x 16..497 (481 px), corner radius 116
+    amber gradient    diagonal, #F7AD2B top-left -> #FDCB68 bottom-right
+    Z ink             #080A0E (the same colour as the ground, so the letter reads as a cut-out)
+    Z bars            horizontal capsules: top y 162..201 (centre 181.5, radius 19.5, cap
+                      centres x 151.7 and 362.4); bottom y 313..351 (centre 332.1, radius 19.15,
+                      cap centres x 150.7 and 362.7). Outermost ink: x 132..382.
+    Z diagonal        band between x = 581.74 - 1.4y and x = 650.44 - 1.4y: slope exactly
+                      -1.4 px per row (about 35.5 degrees, NOT 45), horizontal cross-section
+                      68.7 px = 39.9 px perpendicular — the same stroke weight as the bars.
+                      Square-ended, clipped flush to the bar gap y 201..313; the polygon below
+                      carries its four measured corners. At the junctions the band tucks inside
+                      the bar outline: row 200 is bar only, row 201 is diagonal alone.
+
+  Two earlier readings were wrong and cost a redraw each: a bounding-box scan clipped at x 372
+  trimmed nine pixels off every bar end, and a 45-degree sine slipped into the width conversion
+  gave the diagonal 46.5 px perpendicular (11 px too fat), which made it poke past the bar
+  outline at both junctions. Both are recorded here so nobody re-derives them.
+
+  The design intent, for anyone tempted to "improve" it: a warm amber tile with a heavy rounded Z.
+  The rounded caps and the shallow diagonal are the character of the mark. Keep the stroke weight;
+  the letter must stay readable at 16 px, which is why every stroke is ~39 px and not a hairline.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <title>Zephyr HiFi Kit</title>
+  <defs>
+    <!-- Diagonal gradient: the measured stops are the top-left and bottom-right corners of the
+         amber square, so the ramp spans the tile and not the canvas. -->
+    <linearGradient id="amber" gradientUnits="userSpaceOnUse" x1="16" y1="16" x2="496" y2="496">
+      <stop offset="0" stop-color="#F7AD2B"/>
+      <stop offset="1" stop-color="#FDCB68"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Dark ground, full bleed. The 512 px master is opaque on purpose: Windows renders an .ico
+       entry with a transparent border as a black box on a light taskbar, and the mark already
+       carried this ground in the console. -->
+  <rect width="512" height="512" fill="#080A0E"/>
+
+  <!-- Amber tile. -->
+  <rect x="16" y="16" width="481" height="481" rx="116" ry="116" fill="url(#amber)"/>
+
+  <!-- Z ink. The bars are round-capped strokes (centre line to centre line, width = diameter);
+       the diagonal is the measured parallelogram, square-ended so the junctions stay flush. -->
+  <g fill="#080A0E" stroke="#080A0E">
+    <!-- Top bar: centre y = 181.5, cap centres x 151.7 and 362.4, radius 19.5. -->
+    <line x1="151.7" y1="181.5" x2="362.4" y2="181.5" stroke-width="39" stroke-linecap="round"/>
+    <!-- Diagonal: corners (300.34,201) (369.04,201) (212.24,313) (143.54,313), from the measured
+         edge lines at the bar-gap boundaries. -->
+    <polygon points="300.34,201 369.04,201 212.24,313 143.54,313" stroke="none"/>
+    <!-- Bottom bar: centre y = 332.1, cap centres x 150.7 and 362.7, radius 19.15. -->
+    <line x1="150.7" y1="332.1" x2="362.7" y2="332.1" stroke-width="38.3" stroke-linecap="round"/>
+  </g>
+</svg>

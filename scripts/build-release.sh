@@ -50,6 +50,31 @@ sidecar_files() {
   sh "$ROOT/scripts/fetch-cliairplay.sh" "$1/cliairplay"
 }
 
+# Windows version resources. goversioninfo is a build tool, not a distributed component (the same
+# stance as Inno Setup): it compiles the brand icon and the release version into a .syso the Go
+# linker picks up automatically, so Explorer shows ProductName/FileVersion/CompanyName and the
+# brand icon instead of Go's blank defaults. The version comes from the release's VERSION, so the
+# resource can never disagree with the binary it is embedded in. The .syso is named for
+# windows/amd64 so a cross build of another platform cannot pick it up, and each one is removed
+# again right after its own exe is linked, because a left-behind resource would silently ride
+# along with the next build of the same package. -skip-versioninfo is the tool's flags-only
+# mode: without it the CLI insists on reading a versioninfo.json that this tree does not keep,
+# and every field below is supplied on the command line instead.
+GOVERSIONINFO=github.com/josephspurrier/goversioninfo/cmd/goversioninfo@v1.4.0
+embed_windows_version_info() {
+  # embed_windows_version_info <package dir> <file description>
+  major=${VERSION%%.*}; minor=${VERSION#*.}; minor=${minor%%.*}
+  ( cd "$ROOT" && go run "$GOVERSIONINFO" -64 -skip-versioninfo \
+      -icon packaging/brand/app.ico \
+      -product-name "Zephyr HiFi Kit" \
+      -company "Zephyr HiFi Kit contributors" \
+      -copyright "Copyright (c) 2026 Zephyr HiFi Kit contributors" \
+      -description "$2" \
+      -ver-major "$major" -ver-minor "$minor" -ver-patch 0 -ver-build 0 \
+      -file-version "$major.$minor.0.0" -product-version "$VERSION" \
+      -o "$1/resource_windows_amd64.syso" )
+}
+
 if [ -x "$HOME/sdk/go/bin/go" ]; then
   export GOROOT="$HOME/sdk/go"
   export PATH="$GOROOT/bin:$PATH"
@@ -121,8 +146,10 @@ for arch in amd64 arm64; do
   GOOS=linux GOARCH="$arch" go build -trimpath -ldflags "$LDFLAGS" \
     -o "$OUT/server/hifihub-server-linux-$arch" ./cmd/hifihub-server
 done
+embed_windows_version_info cmd/hifihub-server "Zephyr HiFi Kit music server"
 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "$LDFLAGS" \
   -o "$WINDOWS/Zephyr-HiFi-Kit-server.exe" ./cmd/hifihub-server
+rm "$ROOT/cmd/hifihub-server/resource_windows_amd64.syso"
 server_files "$OUT/server"
 sidecar_files "$OUT/server"
 cp "$ROOT/packaging/server/start.ps1" "$WINDOWS/start.ps1"
