@@ -254,6 +254,48 @@ jobs:
             }
           }
 
+      # The installer is built here rather than in the Linux build job for two reasons: ISCC is a Windows
+      # tool, and its payload has to be the exact bundle this job just verified file by file. A release
+      # therefore never ships an installer assembled from a directory nobody checked.
+      - name: Build the Windows installer
+        shell: bash
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION="0.94"
+          fi
+          if ! choco install innosetup -y --no-progress; then
+            echo "choco failed, trying winget"
+            winget install --id JRSoftware.InnoSetup -e --accept-source-agreements --accept-package-agreements
+          fi
+          work="$(cygpath -u "$RUNNER_TEMP")/management-artifact"
+          zip="$work/Zephyr-HiFi-Kit-server-$VERSION-windows-amd64.zip"
+          bundle="$work/Zephyr-HiFi-Kit-server-$VERSION-windows-amd64"
+          [ -f "$zip" ] || { echo "Missing Windows bundle: $zip"; exit 1; }
+          rm -rf "$bundle"
+          powershell.exe -NoProfile -NonInteractive -Command \
+            "Expand-Archive -LiteralPath '$(cygpath -w "$zip")' -DestinationPath '$(cygpath -w "$work")'"
+          VERSION="$VERSION" BUNDLE="$bundle" sh scripts/build-windows-installer.sh
+
+      - name: Upload installer artifact (non-tag builds)
+        if: github.ref_type != 'tag'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Zephyr-HiFi-Kit-windows-installer
+          path: release/Zephyr-HiFi-Kit-server-*-windows-amd64-setup.exe
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Attach Windows installer to release (tag builds)
+        if: github.ref_type == 'tag'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload "$GITHUB_REF_NAME" \
+            release/Zephyr-HiFi-Kit-server-*-windows-amd64-setup.exe --clobber
+
   # Audio backend verification + audio-enabled release assets. The CGO libFLAC
   # decoder and ALSA sink cannot be built on the pure-Go build host, so this job
   # compiles them on native Linux runners (amd64 + arm64) and exercises the real
@@ -746,6 +788,7 @@ jobs:
           for file in \
             "Zephyr-HiFi-Kit-server-$VERSION.tar.gz" \
             "Zephyr-HiFi-Kit-server-$VERSION-windows-amd64.zip" \
+            "Zephyr-HiFi-Kit-server-$VERSION-windows-amd64-setup.exe" \
             "Zephyr-HiFi-Kit-terminal-$VERSION-linux.tar.gz" \
             "Zephyr-HiFi-Kit-terminal-$VERSION.apk" \
             "android-update.json"; do
