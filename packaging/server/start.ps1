@@ -52,6 +52,29 @@ if (-not (Test-Path -LiteralPath $env:HIFIHUB_DIST_DIR -PathType Container)) {
     throw "Distribution directory not found: $env:HIFIHUB_DIST_DIR"
 }
 
+# ffmpeg is an install-time dependency: DSD->PCM conversion and WebDAV online
+# playback decode through it. This script never changes the system, so a
+# missing ffmpeg is detected here and pointed at the fix instead of being
+# installed silently; the server repeats the same lookup in its startup log
+# and failing conversions report the missing tool instead of staying silent.
+$ffmpeg = $env:HIFIHUB_FFMPEG
+if ($ffmpeg) {
+    if (-not (Test-Path -LiteralPath $ffmpeg -PathType Leaf)) {
+        Write-Warning "HIFIHUB_FFMPEG points to a missing file: $ffmpeg"
+        $ffmpeg = $null
+    }
+} else {
+    $ffmpegCommand = Get-Command ffmpeg -CommandType Application -ErrorAction SilentlyContinue |
+        Select-Object -First 1
+    if ($null -ne $ffmpegCommand) { $ffmpeg = $ffmpegCommand.Source }
+}
+if (-not $ffmpeg) {
+    Write-Warning ('ffmpeg not found: DSD->PCM conversion and WebDAV online playback will ' +
+        'fail with an explicit error (native S16LE playback is unaffected). Install it ' +
+        '(winget install Gyan.FFmpeg) or set HIFIHUB_FFMPEG to an executable path, ' +
+        'then restart the server.')
+}
+
 # Direct invocation preserves the caller's environment and exit status. The
 # executable and default dist never depend on the caller's working directory.
 & $server

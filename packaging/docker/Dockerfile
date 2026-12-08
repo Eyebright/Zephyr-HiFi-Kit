@@ -32,8 +32,10 @@ ARG TARGETARCH
 ARG CLIAIRPLAY_VERSION=0.5.24
 ARG CLIAIRPLAY_SHA256_X86_64=e853f12f76945fbee8ff060eeafab546933db74c921e9237454184b8a159b5be
 ARG CLIAIRPLAY_SHA256_AARCH64=691183af1e10514d237c15405e0ca533dad1733c3588978e9b348d93595e8ef5
+# ffmpeg is a declared install-time dependency of the image: DSD->PCM
+# conversion and WebDAV online playback decode through it on every server.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends gnupg libflac12 curl ca-certificates \
+ && apt-get install -y --no-install-recommends gnupg libflac12 curl ca-certificates ffmpeg \
  && rm -rf /var/lib/apt/lists/* \
  && groupadd --gid 1000 hifihub-server \
  && useradd --uid 1000 --gid 1000 --home-dir /data --shell /usr/sbin/nologin hifihub-server \

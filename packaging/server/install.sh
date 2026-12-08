@@ -38,6 +38,30 @@ if ! command -v mount.cifs >/dev/null 2>&1; then
   log "      安装：apt-get install -y cifs-utils   （或 dnf install -y cifs-utils）"
 fi
 
+# --- ffmpeg：安装期依赖 ---
+# 服务端所有 DSD→PCM 转换与网盘（WebDAV）在线播放都以 ffmpeg 为唯一解码器。
+# 缺失时自动补装（apt 系）；非 apt 主机或安装失败只提示命令，不阻断安装：
+# 管理与原生 S16LE 播放不依赖它，相关播放在运行时会明确报「需要 ffmpeg」。
+# HIFIHUB_SKIP_FFMPEG=1 跳过自动安装；HIFIHUB_FFMPEG 可指向自备的可执行文件。
+if ffmpeg_found="$(command -v ffmpeg 2>/dev/null)"; then
+  log "ffmpeg 已就绪：$ffmpeg_found"
+elif [ "${HIFIHUB_SKIP_FFMPEG:-0}" = "1" ]; then
+  log "提示：HIFIHUB_SKIP_FFMPEG=1，跳过 ffmpeg 安装。DSD 转换与网盘在线播放需要 ffmpeg，缺失时这些播放会明确报错。"
+elif command -v apt-get >/dev/null 2>&1; then
+  log "未找到 ffmpeg（安装期依赖），尝试 apt-get install -y ffmpeg …"
+  if apt-get install -y ffmpeg >/dev/null 2>&1 ||
+     { apt-get update -qq && apt-get install -y ffmpeg >/dev/null 2>&1; }; then
+    log "ffmpeg 安装完成：$(command -v ffmpeg || echo '不在 PATH，请检查')"
+  else
+    log "警告：ffmpeg 自动安装失败。请手动执行：apt-get install -y ffmpeg"
+    log "      或把自备的可执行文件路径写入 $CONF_DIR/server.env 的 HIFIHUB_FFMPEG，再 systemctl restart $UNIT"
+  fi
+else
+  log "警告：未找到 ffmpeg，且本机无 apt-get，无法自动安装。"
+  log "      请手动执行：dnf install -y ffmpeg   （或发行版等价命令）"
+  log "      或把自备的可执行文件路径写入 $CONF_DIR/server.env 的 HIFIHUB_FFMPEG，再 systemctl restart $UNIT"
+fi
+
 # --- dedicated unprivileged service user ---
 if ! id "$SVC_USER" >/dev/null 2>&1; then
   NOLOGIN=$(command -v nologin || echo /usr/sbin/nologin)
