@@ -84,6 +84,13 @@ type Config struct {
 	LibraryAutoScan     bool
 	LibraryScanInterval time.Duration
 
+	// AllowedRoots restricts which server-side directories may be added as
+	// local music sources. When empty, any absolute path is accepted (the
+	// pre-source-model behaviour). When set, a local source's root_path must
+	// fall within one of the listed directories; the check is applied after
+	// symlink resolution so a link that escapes an allowed root is refused.
+	AllowedRoots []string
+
 	// LyricsOnline lets the server ask LRCLIB for a song whose file and sidecar carry
 	// no lyrics. Requests are paced and cached, and a failure leaves playback alone, but
 	// an instance that should not reach the internet at all switches this off.
@@ -93,6 +100,24 @@ type Config struct {
 	LyricsOnline bool
 	LyricsBase   string
 	LyricsGap    time.Duration
+	// Album covers the library does not have are filled from the open music databases:
+	// MusicBrainz says which release an album is, Cover Art Archive has its picture. See
+	// internal/library/coverfill.go for the level order and the confidence bar.
+	// CoversOnline is the master switch for anything that leaves the machine; with it off
+	// the fill still reads the user's own files and asks nothing of anyone.
+	// CoversAutoFill lets a finished scan queue the albums it left without art.
+	// CoversMBBase and CoversCAABase point at private mirrors (empty means the public
+	// services), and CoversGap overrides the pause between requests, which each client
+	// raises to the floor its service documents: MusicBrainz 1050ms, the archive 150ms.
+	CoversOnline     bool
+	CoversAutoFill   bool
+	CoversDeezer     bool
+	CoversMBBase     string
+	CoversCAABase    string
+	CoversGap        time.Duration
+	CoversBatch      int
+	CoversPassInterv time.Duration
+	CoversMinScore   int
 
 	// Console transport. The administrator context accepts HTTPS or loopback, so
 	// a headless host can bootstrap its own leaf certificate. ProvidedCert and
@@ -246,6 +271,13 @@ func Load() Config {
 	c.WebDAVConcurrency = envInt("HIFIHUB_WEBDAV_CONCURRENCY", 4)
 	c.LibraryAutoScan = envBool("HIFIHUB_AUTO_SCAN", true)
 	c.LibraryScanInterval = envDuration("HIFIHUB_AUTO_SCAN_INTERVAL", 30*time.Minute)
+	if v := os.Getenv("HIFIHUB_ALLOWED_ROOTS"); v != "" {
+		for _, r := range strings.Split(v, ",") {
+			if r = strings.TrimSpace(r); r != "" {
+				c.AllowedRoots = append(c.AllowedRoots, r)
+			}
+		}
+	}
 	// The lyrics provider is on by default: it is the difference between a terminal that
 	// shows words for a bare MP3 and one that shows nothing. HIFIHUB_LRCLIB_BASE moves
 	// the lookups to a private mirror, which is also how an air-gapped installation
@@ -253,6 +285,19 @@ func Load() Config {
 	c.LyricsOnline = envBool("HIFIHUB_LYRICS_ONLINE", true)
 	c.LyricsBase = env("HIFIHUB_LRCLIB_BASE", "")
 	c.LyricsGap = envDuration("HIFIHUB_LRCLIB_GAP", 0)
+	// Cover filling is on by default for the same reason lyrics are: an album without a
+	// picture is the difference between a shelf and a database. Deezer stays off — its
+	// terms and its behaviour for third-party clients are unverified, so it is not a
+	// default, and the level is not implemented.
+	c.CoversOnline = envBool("HIFIHUB_COVERS_ONLINE", true)
+	c.CoversAutoFill = envBool("HIFIHUB_COVERS_AUTO_FILL", true)
+	c.CoversDeezer = envBool("HIFIHUB_COVERS_DEEZER", false)
+	c.CoversMBBase = env("HIFIHUB_COVERS_MB_BASE", "")
+	c.CoversCAABase = env("HIFIHUB_COVERS_CAA_BASE", "")
+	c.CoversGap = envDuration("HIFIHUB_COVERS_GAP", 0)
+	c.CoversBatch = envInt("HIFIHUB_COVERS_BATCH", 200)
+	c.CoversPassInterv = envDuration("HIFIHUB_COVERS_PASS_INTERVAL", 15*time.Minute)
+	c.CoversMinScore = envInt("HIFIHUB_COVERS_MIN_SCORE", 70)
 	// The HTTPS listener mirrors the cleartext bind host, so a loopback-only
 	// instance does not suddenly answer on every interface.
 	c.HTTPSEnabled = envBool("HIFIHUB_HTTPS", true)
