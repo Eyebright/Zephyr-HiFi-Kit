@@ -3,6 +3,7 @@ package decode
 import (
 	"io"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"hifihub/zat"
@@ -14,6 +15,31 @@ func TestFFmpegPathEnvOverride(t *testing.T) {
 		t.Fatalf("ffmpegPath = %q", got)
 	}
 	os.Unsetenv("HIFIHUB_FFMPEG")
+}
+
+func TestFFmpegExecutable(t *testing.T) {
+	// The override is honored by the resolver the installer-facing code uses:
+	// an existing executable is reported with its resolved path, a missing one
+	// is reported unavailable instead of silently falling back to PATH.
+	self, err := filepath.Abs(os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HIFIHUB_FFMPEG", self)
+	path, ok := FFmpegExecutable()
+	if !ok || path != self {
+		t.Fatalf("FFmpegExecutable = %q, %t want %q", path, ok, self)
+	}
+	if !FFmpegAvailable() {
+		t.Fatal("FFmpegAvailable = false with an existing override")
+	}
+	t.Setenv("HIFIHUB_FFMPEG", filepath.Join(t.TempDir(), "no-such-ffmpeg"))
+	if _, ok := FFmpegExecutable(); ok {
+		t.Fatal("FFmpegExecutable resolved a missing override")
+	}
+	if FFmpegAvailable() {
+		t.Fatal("FFmpegAvailable = true with a missing override")
+	}
 }
 
 func TestFFmpegPCMOutput(t *testing.T) {
