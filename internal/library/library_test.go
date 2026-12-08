@@ -1173,14 +1173,21 @@ func TestPruneCoversPreservesHistoryReferences(t *testing.T) {
 			m := insertMounted(t, s, target)
 			p := filepath.Join(target, "history.flac")
 			buildFLACCover(t, p, maintenancePNG(t, 125))
+			// A second track stays behind so the removal scan below is a real partial
+			// deletion: a scan that finds no audio file at all is refused outright
+			// (see TestScanRefusesToWipeAnEmptySource) and would not prune anything.
+			buildFLAC(t, filepath.Join(target, "keeper.flac"))
 			if _, err := s.Scan(context.Background(), m.ID); err != nil {
 				t.Fatal(err)
 			}
 			tracks, err := s.ListTracks(m.ID)
-			if err != nil || len(tracks) != 1 || tracks[0].CoverHash == "" {
+			if err != nil || len(tracks) != 2 {
 				t.Fatalf("cover track: %+v, %v", tracks, err)
 			}
-			tr := tracks[0]
+			tr := sourceTracksByPath(t, s, m.ID)["history.flac"]
+			if tr.CoverHash == "" {
+				t.Fatalf("scanned flac kept no cover: %+v", tr)
+			}
 			if _, err := st.DB.Exec(`INSERT INTO play_history(id,node_id,track_id,started_at,cover_hash) VALUES('history','node',?,1,?)`, tr.ID, tr.CoverHash); err != nil {
 				t.Fatal(err)
 			}
@@ -1189,7 +1196,7 @@ func TestPruneCoversPreservesHistoryReferences(t *testing.T) {
 				if err := os.Remove(p); err != nil {
 					t.Fatal(err)
 				}
-				if n, err := s.Scan(context.Background(), m.ID); err != nil || n != 0 {
+				if n, err := s.Scan(context.Background(), m.ID); err != nil || n != 1 {
 					t.Fatalf("rescan after removal: %d, %v", n, err)
 				}
 			} else if err := s.DeleteMount(context.Background(), m.ID); err != nil {

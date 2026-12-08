@@ -256,14 +256,18 @@ func TestFavoriteStableTrackRestoresAfterRescan(t *testing.T) {
 	m := insertMounted(t, s, target)
 	path := filepath.Join(target, "song.wav")
 	buildWAV(t, path)
+	// A second track stays in the source: removing every file is refused as an
+	// empty-source scan (see TestScanRefusesToWipeAnEmptySource), so this test must
+	// exercise the partial deletion an operator actually performs.
+	buildWAV(t, filepath.Join(target, "keeper.wav"))
 	if _, err := s.Scan(context.Background(), m.ID); err != nil {
 		t.Fatal(err)
 	}
 	tracks, err := s.ListTracks(m.ID)
-	if err != nil || len(tracks) != 1 {
+	if err != nil || len(tracks) != 2 {
 		t.Fatalf("scan: %+v %v", tracks, err)
 	}
-	id := tracks[0].ID
+	id := sourceTracksByPath(t, s, m.ID)["song.wav"].ID
 	mustSaveFavorite(t, s, FavoriteRequest{Kind: "track", TrackID: id})
 	before := mustFavoritePage(t, s, FavoriteQuery{}).Items[0]
 	if err := os.Remove(path); err != nil {
