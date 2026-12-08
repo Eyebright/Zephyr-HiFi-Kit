@@ -11,11 +11,11 @@
 .tc-discovery-info > .mono { color: var(--text); }
 .tc-discovery-error { flex-basis: 100%; color: var(--red); }
 .tc-discovery-row .btn { min-height: 36px; }
-/* The renderer card borrows the discovery row anatomy; only its head puts the search button on
-   the title line, because a UPnP search is something the operator starts on purpose. */
-.tc-dlna-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
-.tc-dlna-head h3 { margin: 0; }
-.tc-dlna-head .btn { min-height: 36px; }
+/* The network-output card borrows the discovery row anatomy; only its head puts the search button
+   on the title line, because a UPnP search is something the operator starts on purpose. */
+.tc-network-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+.tc-network-head h3 { margin: 0; }
+.tc-network-head .btn { min-height: 36px; }
 .tc-node-head { flex-wrap: wrap; gap: 10px; }
 .tc-node-head .chips { flex-wrap: wrap; }
 .tc-name, .tc-sort { border: 0; padding: 0; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }

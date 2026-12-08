@@ -5,16 +5,20 @@ const TC = {
   tab: "nodes", epoch: 0, busy: null, admin: false, loading: true,
   errors: [], commands: [], nodeErrors: {}, taskNode: "", taskType: "all", taskState: "all", page: 1,
   detail: null, detailTab: "overview", fleetError: "", devEdit: null, expanded: new Set(),
-  aggregated: false, discovery: tcDiscoveryState(), dlna: tcDLNAState()
+  aggregated: false, discovery: tcDiscoveryState(), network: tcNetworkState()
 };
 function tcDiscoveryState() {
   return { items: [], loaded: false, loading: false, error: "", pending: new Set(), errors: new Map(), request: null };
 }
-// UPnP renderers are discovered by the server itself, so their candidate list lives only as
-// long as a device keeps answering (three minutes) and the search is worth re-running by hand.
-function tcDLNAState() {
-  return { enabled: true, candidates: [], devices: [], loaded: false, loading: false, searching: false, error: "", pending: new Set(), errors: new Map() };
+// The network outputs are the ones this server finds by itself — UPnP renderers and AirPlay
+// speakers. They share one list because they are one product idea: found by the server, switched
+// on by the operator, and unusable until that switch moves. A device that only answers searches
+// lives here as long as it keeps answering, so the pass is worth re-running by hand.
+function tcNetworkState() {
+  return { dlna: false, airplay: false, devices: [], candidates: [], stream: "", airplayReason: "", airplayDetail: "", airplayVersion: "", loaded: false, loading: false, searching: false, error: "", pending: new Set(), errors: new Map() };
 }
+// A server started without either discovery loop has nothing for this card to say about the room.
+const tcNetworkRuns = (d) => !!(d.dlna || d.airplay);
 // Every write control in the device area gates on TC.admin, so the session read
 // lives here instead of each module keeping its own copy of the same flag.
 async function tcRefreshAdmin() {
@@ -27,8 +31,8 @@ async function tcRefreshAdmin() {
   return TC.admin;
 }
 function tcClearDiscovery() {
-  TC.admin = false; TC.discovery = tcDiscoveryState(); TC.dlna = tcDLNAState();
-  paintTerminalDiscovery(); paintTerminalDLNA();
+  TC.admin = false; TC.discovery = tcDiscoveryState(); TC.network = tcNetworkState();
+  paintTerminalDiscovery(); paintTerminalNetwork();
 }
 function tcTime(value) {
   const time = ts(value);
@@ -153,7 +157,7 @@ function tcWorkspace() {
   // play-access module paints the card into it.
   return `<section class="card"><div class="sec-head tc-node-head"><div class="chips" id="nd-chips"></div><div class="spacer"></div><span id="tc-seats" class="hint"></span>${TC.admin && upgradable ? `<button class="btn ghost sm" data-act="node-upgrade-all">${icon("refresh", 14)} ${esc(tcT("tcUpgradeAll"))} (${esc(I18n.number(upgradable))})</button>` : ""}<button class="btn primary sm" data-act="wz-open">${icon("plus", 14)} ${esc(tcT("tcAdd"))}</button></div><div id="nd-bulk"></div><div id="nd-table"></div></section>
     <div id="remote-auth-host">${typeof playAuthShell === "function" ? playAuthShell() : `<section class="card"><p class="hint">${esc(tcT("tcAuthHostMissing"))}</p></section>`}</div>
-    <div id="tc-dlna" aria-live="polite"></div>`;
+    <div id="tc-network" aria-live="polite"></div>`;
 }
 function tcActive() {
   return S.view === "devices";
@@ -227,112 +231,320 @@ async function tcDiscoveryAction(id, action) {
 }
 // The advertised format list is long on some firmwares, so the row reports the ceiling and the
 // gapless flag rather than transcribing the device description.
-function tcDLNACaps(caps) {
+function tcNetworkCaps(row) {
+  const caps = row.caps || row;
   const bits = [];
   const formats = (Array.isArray(caps?.formats) ? caps.formats : []).slice(0, 4).join(" / ");
   if (formats) bits.push(`<span>${esc(formats)}</span>`);
-  if (caps?.max_rate) bits.push(`<span>${esc(tcT("tcDLNAMaxRate", { rate: I18n.number(caps.max_rate) }))}</span>`);
-  if (caps?.gapless) bits.push(`<span>${esc(tcT("tcDLNAGapless"))}</span>`);
+  if (caps?.max_rate) bits.push(`<span>${esc(tcT("tcNetworkMaxRate", { rate: I18n.number(caps.max_rate) }))}</span>`);
+  if (caps?.gapless) bits.push(`<span>${esc(tcT("tcNetworkGapless"))}</span>`);
   return bits;
 }
-function paintTerminalDLNA() {
-  const el = $("#tc-dlna");
+// Two speakers can share a name and still be different machines; the kind is what makes a failure
+// message mean something, so it is said out loud rather than left to the order of the list.
+function tcNetworkKindBadge(kind) {
+  const key = kind === "airplay" ? "tcNetworkKindAirPlay" : kind === "dlna" ? "tcNetworkKindDLNA" : "";
+  return key ? badge(tcT(key), "info") : "";
+}
+// What a speaker needs before it can play, said on its row rather than discovered when a play
+// refuses: "已配对" is the fact an operator looks for, and "需要密码" is the reason a first attempt
+// failed. A renderer has neither — it is driven with a URL — so an empty answer is the norm there.
+function tcAirPlayBadges(r) {
+  if (r.kind !== "airplay") return [];
+  const bits = [];
+  if (r.has_credential) bits.push(badge(tcT(r.credential_kind === "secret" ? "tcAirPlayPairedLegacy" : "tcAirPlayPaired"), "ok"));
+  if (r.secured) bits.push(badge(tcT(r.has_password ? "tcAirPlayPasswordSet" : "tcAirPlayPasswordNeeded"), r.has_password ? "ok" : "warn"));
+  return bits;
+}
+// The pairing controls sit on the row because they belong to one speaker: a passcode is typed at the
+// receiver and a PIN is read off it, so the device has to be named in the control.
+function tcAirPlayActions(r, locked) {
+  if (r.kind !== "airplay") return "";
+  const id = esc(r.id);
+  const pair = `<button class="btn ghost sm" data-act="tc-airplay-pair" data-id="${id}" ${locked ? "disabled" : ""}>${esc(tcT(r.has_credential ? "tcAirPlayRepair" : "tcAirPlayPair"))}</button>`;
+  const pass = `<button class="btn ghost sm" data-act="tc-airplay-password" data-id="${id}" ${locked ? "disabled" : ""}>${esc(tcT("tcAirPlayPassword"))}</button>`;
+  const unpair = (r.has_credential || r.has_password)
+    ? `<button class="btn ghost sm" data-act="tc-airplay-unpair" data-id="${id}" ${locked ? "disabled" : ""}>${esc(tcT("tcAirPlayUnpair"))}</button>`
+    : "";
+  return pair + pass + unpair;
+}
+// A candidate is a device that answered a search and could not be written as an output. Its row has
+// no switch to offer, so the reason is the whole of what the console can tell the operator.
+const tcNetworkReasons = { no_playback_control: "tcNetworkReasonUndrivable", no_stream: "tcNetworkReasonNoStream" };
+// Why this machine cannot drive a speaker, in the operator's words. A missing binary and a platform
+// that has none are different fixes, so the code is mapped rather than the detail printed.
+const tcAirPlayReasons = {
+  platform_unsupported: "tcAirPlayReasonPlatform", sidecar_missing: "tcAirPlayReasonMissing",
+  sidecar_too_old: "tcAirPlayReasonOld", sidecar_unusable: "tcAirPlayReasonUnusable",
+  disabled: "tcAirPlayReasonDisabled"
+};
+// A renderer's row is addressed by its own node; a speaker is a device of the host node, so its
+// row's node_id names the machine rather than the speaker. The stable id is the one that survives an
+// address change, and it is what the AirPlay routes take.
+const tcNetworkForgetID = (r) => r && r.kind === "airplay" ? r.id : r?.node_id;
+function paintTerminalNetwork() {
+  const el = $("#tc-network");
   if (!el) return;
-  // Renderers are approved by an operator, never paired, so the list is admin-only like the
-  // rest of the device area. Map mode owns its own surfaces, exactly as the controller card
-  // does, and when the discovery loop is switched off the whole card is absent rather than an
-  // empty section explaining a feature nobody deployed.
-  if (!TC.admin || TC.tab !== "nodes" || !TC.dlna.enabled) { el.innerHTML = ""; return; }
+  // Network outputs are switched on by an operator and paired with nobody, so the list is
+  // admin-only like the rest of the device area. Map mode owns its own surfaces, and a server
+  // without either discovery loop shows no card rather than an empty section about a feature
+  // nobody deployed.
+  if (!TC.admin || TC.tab !== "nodes" || !tcNetworkRuns(TC.network)) { el.innerHTML = ""; return; }
   if (typeof tpActive === "function" && tpActive()) { el.innerHTML = ""; return; }
-  const d = TC.dlna;
+  const d = TC.network;
   const status = d.error
-    ? `<div class="banner warn"><span>${esc(tcT("tcDLNALoadFailed", { message: d.error }))}</span><button class="btn ghost xs" data-act="tc-dlna-refresh" ${d.loading ? "disabled" : ""}>${esc(tcT("retry"))}</button></div>`
+    ? `<div class="banner warn"><span>${esc(tcT("tcNetworkLoadFailed", { message: d.error }))}</span><button class="btn ghost xs" data-act="tc-network-refresh" ${d.loading ? "disabled" : ""}>${esc(tcT("retry"))}</button></div>`
     : "";
   const info = (parts) => `<div class="tc-discovery-info">${parts.filter(Boolean).join("")}</div>`;
   const name = (value) => `<span>${esc(value || tcT("notReported"))}</span>`;
   const addr = (value) => `<span class="mono">${esc(value || tcT("notReported"))}</span>`;
-  const note = (key) => d.errors.has(key) ? `<span class="tc-discovery-error" role="status">${esc(tcT("tcDLNAActionFailed", { message: d.errors.get(key) }))}</span>` : "";
-  const candidates = d.candidates.map(c => {
-    const locked = d.pending.has(c.udn);
-    return `<div class="tc-discovery-row">${info([name(c.name), addr(c.address), ...tcDLNACaps(c), note(c.udn)])}<div class="acts"><button class="btn primary sm" data-act="tc-dlna-approve" data-id="${esc(c.udn)}" ${locked ? "disabled" : ""}>${esc(tcT("tcDLNAApprove"))}</button><button class="btn ghost sm" data-act="tc-dlna-ignore" data-id="${esc(c.udn)}" title="${esc(tcT("tcDLNAIgnoreHint"))}" ${locked ? "disabled" : ""}>${esc(tcT("tcDLNAIgnore"))}</button></div></div>`;
-  }).join("");
+  const note = (key) => d.errors.has(key) ? `<span class="tc-discovery-error" role="status">${esc(tcT("tcNetworkActionFailed", { message: d.errors.get(key) }))}</span>` : "";
   const devices = d.devices.map(r => {
-    const locked = d.pending.has(r.node_id);
-    return `<div class="tc-discovery-row">${info([name(r.name), addr(r.address), statusBadge(r.online ? "online" : "offline"), ...tcDLNACaps(r.caps), note(r.node_id)])}<div class="acts"><button class="btn ghost sm" data-act="tc-dlna-forget" data-id="${esc(r.node_id)}" title="${esc(tcT("tcDLNAForgetHint"))}" ${locked ? "disabled" : ""}>${esc(tcT("tcDLNAForget"))}</button></div></div>`;
+    const key = tcNetworkForgetID(r);
+    const locked = d.pending.has(key);
+    // The switch is the same control, and the same API call, that an ALSA card's row uses: one
+    // entry point decides what may be pushed to, whatever the transport is.
+    const toggle = `<label class="switch sm" title="${esc(tcT("tcDevActivate"))}"><input type="checkbox" data-change="tc-dev-act" data-id="${esc(r.node_id)}" data-hw="${esc(r.hw)}" ${r.enabled ? "checked" : ""} ${locked || !r.registered ? "disabled" : ""} aria-label="${esc(tcT("tcDevActivate"))} ${esc(r.name || r.node_id)}"><span class="track"></span></label>`;
+    return `<div class="tc-discovery-row">${info([name(r.name), tcNetworkKindBadge(r.kind), addr(r.address), statusBadge(r.online ? "online" : "offline"), ...tcNetworkCaps(r), ...tcAirPlayBadges(r), note(key)])}<div class="acts">${toggle}${tcAirPlayActions(r, locked)}<button class="btn ghost sm" data-act="tc-network-forget" data-id="${esc(key)}" data-kind="${esc(r.kind)}" title="${esc(tcT("tcNetworkForgetHint"))}" ${locked ? "disabled" : ""}>${esc(tcT("tcNetworkForget"))}</button></div></div>`;
+  }).join("");
+  const candidates = d.candidates.map(c => {
+    const locked = d.pending.has(c.id);
+    const reason = tcNetworkReasons[c.reason] ? `<span class="tc-discovery-error">${esc(tcT(tcNetworkReasons[c.reason]))}</span>` : "";
+    return `<div class="tc-discovery-row">${info([name(c.name), tcNetworkKindBadge(c.kind), addr(c.address), ...tcNetworkCaps(c), reason, note(c.id)])}<div class="acts"><button class="btn ghost sm" data-act="tc-network-ignore" data-id="${esc(c.id)}" data-kind="${esc(c.kind)}" title="${esc(tcT("tcNetworkIgnoreHint"))}" ${locked ? "disabled" : ""}>${esc(tcT("tcNetworkIgnore"))}</button></div></div>`;
   }).join("");
   const busy = d.searching || d.loading;
-  const body = candidates + devices;
-  if (!body && !status && !busy) { el.innerHTML = ""; return; }
+  const body = devices + candidates;
+  // An unusable sidecar is not an empty room: the browse found speakers this server cannot feed, and
+  // the only honest card says which of the two it is.
+  const blocked = d.airplay && d.airplayReason && tcAirPlayReasons[d.airplayReason]
+    ? `<p class="hint">${esc(tcT(tcAirPlayReasons[d.airplayReason]))}${d.airplayDetail ? ` <span class="tc-airplay-detail mono">${esc(d.airplayDetail)}</span>` : ""}</p>`
+    : "";
+  if (!body && !status && !busy && !blocked) { el.innerHTML = ""; return; }
   const title = d.candidates.length
-    ? tcT("tcDLNAFound", { count: I18n.number(d.candidates.length) })
-    : tcT("tcDLNATitle");
-  el.innerHTML = `<section class="card tc-discovery tc-dlna"><div class="tc-dlna-head"><h3>${esc(title)}</h3><button class="btn ghost sm" data-act="tc-dlna-search" ${busy ? "disabled" : ""}>${icon("refresh", 14)} ${esc(d.searching ? tcT("tcDLNASearching") : tcT("tcDLNASearch"))}</button></div>${status}${busy && !body ? `<p class="hint">${esc(tcT("tcDLNALoading"))}</p>` : ""}${body}</section>`;
+    ? tcT("tcNetworkFound", { count: I18n.number(d.candidates.length) })
+    : tcT("tcNetworkTitle");
+  // One button for one card: the card merges two transports, and an operator who switched a speaker
+  // on thirty seconds ago wants the answer now rather than at the next scheduled pass.
+  const search = (d.dlna || d.airplay) ? `<button class="btn ghost sm" data-act="tc-network-search" ${busy ? "disabled" : ""}>${icon("refresh", 14)} ${esc(d.searching ? tcT("tcNetworkSearching") : tcT("tcNetworkSearch"))}</button>` : "";
+  const stream = d.stream ? `<p class="hint">${esc(tcT("tcNetworkStream", { address: d.stream }))}</p>` : "";
+  el.innerHTML = `<section class="card tc-discovery tc-network"><div class="tc-network-head"><h3>${esc(title)}</h3>${search}</div>${status}${busy && !body ? `<p class="hint">${esc(tcT("tcNetworkLoading"))}</p>` : ""}${blocked}${body}${stream}</section>`;
 }
-function applyTerminalDLNA(d, value) {
-  d.enabled = value?.enabled !== false;
-  d.candidates = Array.isArray(value?.candidates) ? value.candidates : [];
+function applyTerminalNetwork(d, value) {
+  d.dlna = value?.dlna === true;
+  d.airplay = value?.airplay === true;
   d.devices = Array.isArray(value?.devices) ? value.devices : [];
+  d.candidates = Array.isArray(value?.candidates) ? value.candidates : [];
+  d.stream = value?.stream_addr || "";
+  d.airplayReason = value?.airplay_reason || "";
+  d.airplayDetail = value?.airplay_detail || "";
+  d.airplayVersion = value?.airplay_version || "";
   for (const key of Array.from(d.errors.keys())) {
-    if (!d.candidates.some(c => c.udn === key) && !d.devices.some(r => r.node_id === key)) d.errors.delete(key);
+    if (!d.candidates.some(c => c.id === key) && !d.devices.some(r => r.id === key || r.node_id === key)) d.errors.delete(key);
   }
 }
-async function refreshTerminalDLNA(root = $("#terminal-center"), epoch = TC.epoch) {
+async function refreshTerminalNetwork(root = $("#terminal-center"), epoch = TC.epoch) {
   if (!root || !tcHere(root, epoch) || !TC.admin) return;
-  const d = TC.dlna;
+  const d = TC.network;
   d.loading = !d.loaded; d.error = "";
-  if (d.loading) paintTerminalDLNA();
+  if (d.loading) paintTerminalNetwork();
   try {
-    const value = await api("GET", "/dlna/devices");
-    if (!tcHere(root, epoch) || TC.dlna !== d) return;
-    applyTerminalDLNA(d, value);
+    const value = await api("GET", "/devices/network");
+    if (!tcHere(root, epoch) || TC.network !== d) return;
+    applyTerminalNetwork(d, value);
   } catch (e) {
-    if (!tcHere(root, epoch) || TC.dlna !== d) return;
+    if (!tcHere(root, epoch) || TC.network !== d) return;
     if (e.status === 401 || e.status === 403) { tcClearDiscovery(); paintTerminalCenter(); return; }
     d.error = e.message;
   } finally {
-    if (tcHere(root, epoch) && TC.dlna === d) { d.loaded = true; d.loading = false; paintTerminalDLNA(); }
+    if (tcHere(root, epoch) && TC.network === d) { d.loaded = true; d.loading = false; paintTerminalNetwork(); }
   }
 }
-// The server-side search is a real M-ROUND rather than a cache read, so it takes seconds and
-// answers with the same payload as the list — the card updates from it directly.
-async function searchTerminalDLNA() {
-  const root = $("#terminal-center"), epoch = TC.epoch, d = TC.dlna;
+// The search is a real M-ROUND rather than a cache read, so it takes seconds. Its own answer covers
+// one transport only, so the card is repainted from the merged list once it lands.
+async function searchTerminalNetwork() {
+  const root = $("#terminal-center"), epoch = TC.epoch, d = TC.network;
   if (!root || !tcHere(root, epoch) || !TC.admin || d.searching) return;
-  d.searching = true; d.error = ""; paintTerminalDLNA();
+  d.searching = true; d.error = ""; paintTerminalNetwork();
   try {
-    if (!await terminalRequireAdmin() || !tcHere(root, epoch) || TC.dlna !== d) return;
-    const value = await api("POST", "/dlna/search", {});
-    if (!tcHere(root, epoch) || TC.dlna !== d) return;
-    applyTerminalDLNA(d, value);
+    if (!await terminalRequireAdmin() || !tcHere(root, epoch) || TC.network !== d) return;
+    // Both passes, because the card is one list: a speaker that woke up and a renderer that was
+    // just plugged in should both answer the one button the operator pressed.
+    if (d.dlna) await api("POST", "/dlna/search", {});
+    if (!tcHere(root, epoch) || TC.network !== d) return;
+    if (d.airplay) await api("POST", "/airplay/search", {});
+    if (!tcHere(root, epoch) || TC.network !== d) return;
+    await refreshTerminalNetwork(root, epoch);
   } catch (e) {
-    if (!tcHere(root, epoch) || TC.dlna !== d) return;
+    if (!tcHere(root, epoch) || TC.network !== d) return;
     if (e.status === 401 || e.status === 403) { tcClearDiscovery(); paintTerminalCenter(); return; }
     d.error = e.message;
   } finally {
-    if (tcHere(root, epoch) && TC.dlna === d) { d.searching = false; paintTerminalDLNA(); }
+    if (tcHere(root, epoch) && TC.network === d) { d.searching = false; paintTerminalNetwork(); }
   }
 }
-async function tcDLNAAction(id, action) {
-  const root = $("#terminal-center"), epoch = TC.epoch, d = TC.dlna;
-  if (!root || !tcHere(root, epoch) || !TC.admin || d.pending.has(id)) return;
-  const current = () => tcHere(root, epoch) && TC.admin && TC.dlna === d;
-  d.pending.add(id); d.errors.delete(id); paintTerminalDLNA();
+// A pairing is a conversation with a process on the server: it prints a prompt, the operator reads a
+// PIN at the speaker, types it here, and the job ends with a credential stored or a reason given.
+// That is minutes, not a request, so the modal polls and the job outlives the tab being closed.
+let tcPairing = null;
+function tcPairStop() {
+  if (tcPairing?.timer) clearInterval(tcPairing.timer);
+  tcPairing = null;
+}
+function tcPairBody(id, snap, error) {
+  const lines = Array.isArray(snap?.lines) ? snap.lines.slice(-12) : [];
+  const running = snap?.state === "running";
+  const log = lines.length
+    ? `<pre class="tc-pair-log mono">${lines.map(l => esc(l)).join("\n")}</pre>`
+    : "";
+  const state = error
+    ? `<p class="tc-discovery-error">${esc(error)}</p>`
+    : snap
+      ? `<p class="hint">${esc(snap.detail || tcT(running ? "tcAirPlayPairWaiting" : snap.state === "done" ? "tcAirPlayPairDone" : "tcAirPlayPairFailed"))}</p>`
+      : `<p class="hint">${esc(tcT("tcAirPlayPairStarting"))}</p>`;
+  const pin = running
+    ? `<div class="field"><label>${esc(tcT("tcAirPlayPinLabel"))}</label><input class="inp mono tc-pair-pin" inputmode="numeric" autocomplete="off" placeholder="${esc(tcT("tcAirPlayPinHint"))}"></div>`
+    : "";
+  return `<div class="tc-pair">${state}${pin}${log}</div>`;
+}
+function tcPairFoot(id) {
+  const close = `<button class="btn ghost" data-act="modal-close">${esc(tcT("close"))}</button>`;
+  if (tcPairing?.state !== "running") return close;
+  // Cancelling is offered while the job runs, and closing the modal is not: the process keeps
+  // waiting for a PIN either way, and a tab that only closed leaves it there.
+  return `${close}<button class="btn ghost" data-act="tc-airplay-cancel" data-id="${esc(id)}">${esc(tcT("tcAirPlayPairCancel"))}</button><button class="btn primary" data-act="tc-airplay-pin" data-id="${esc(id)}">${esc(tcT("tcAirPlayPinSend"))}</button>`;
+}
+function tcPairPaint(id, snap, error) {
+  if (!tcPairing || tcPairing.id !== id) return;
+  tcPairing.state = snap?.state || tcPairing.state;
+  setModalBody(tcPairBody(id, snap, error));
+  setModalFoot(tcPairFoot(id));
+  const input = $(".tc-pair-pin");
+  if (input && !tcPairing.touched && tcPairing.state === "running") { input.focus(); tcPairing.touched = true; }
+}
+async function tcAirPlayPair(id) {
+  const row = tcNetworkRow(id);
+  const title = tcT("tcAirPlayPairTitle", { name: row?.name || shortId(id) });
+  tcPairStop();
+  tcPairing = { id, timer: null, state: "running" };
+  openModal(title, tcPairBody(id, null, ""), `<button class="btn ghost" data-act="modal-close">${esc(tcT("close"))}</button>`, {
+    narrow: true, onClose: tcPairStop
+  });
+  try {
+    const snap = await api("POST", `/airplay/devices/${enc(id)}/pair`, {});
+    if (!tcPairing || tcPairing.id !== id) return;
+    tcPairPaint(id, snap, "");
+    tcPairing.timer = setInterval(() => tcPairPoll(id), 2000);
+    await tcPairPoll(id);
+  } catch (e) {
+    if (!tcPairing || tcPairing.id !== id) return;
+    tcPairing.state = "failed";
+    tcPairPaint(id, null, e.message);
+  }
+}
+async function tcPairPoll(id) {
+  if (!tcPairing || tcPairing.id !== id) return;
+  let value;
+  try {
+    value = await api("GET", `/airplay/devices/${enc(id)}/pair`);
+  } catch (e) {
+    if (tcPairing && tcPairing.id === id) tcPairPaint(id, null, e.message);
+    return;
+  }
+  if (!tcPairing || tcPairing.id !== id) return;
+  const snap = value?.job;
+  tcPairPaint(id, snap, "");
+  if (snap && snap.state !== "running") {
+    tcPairStop();
+    if (snap.state === "done") toast(tcT("tcAirPlayPairDone"), "ok");
+    await refreshTerminalNetwork();
+    if (typeof refreshDevicesView === "function") await refreshDevicesView();
+  }
+}
+async function tcAirPlaySendPIN(id) {
+  const input = $(".tc-pair-pin");
+  const pin = String(input?.value || "").trim();
+  if (!pin) { toast(tcT("tcAirPlayPinRequired"), "warn"); return; }
+  try {
+    const snap = await api("POST", `/airplay/devices/${enc(id)}/pair/pin`, { pin });
+    if (!tcPairing || tcPairing.id !== id) return;
+    input.value = "";
+    tcPairPaint(id, snap, "");
+  } catch (e) {
+    if (tcPairing && tcPairing.id === id) tcPairPaint(id, null, e.message);
+  }
+}
+async function tcAirPlayCancelPair(id) {
+  try { await api("POST", `/airplay/devices/${enc(id)}/pair/cancel`, {}); } catch (e) { /* the job may already be over */ }
+  tcPairStop();
+  closeModal();
+  toast(tcT("tcAirPlayPairCancelled"), "ok");
+}
+// The passcode belongs to the receiver and this server only ever sends it back, so the box starts
+// empty by design: a console that shows a stored secret is a secret in a response body.
+async function tcAirPlayPassword(id) {
+  const row = tcNetworkRow(id);
+  openModal(tcT("tcAirPlayPasswordTitle", { name: row?.name || shortId(id) }), `
+    <div class="field"><label>${esc(tcT("tcAirPlayPasswordLabel"))}</label>
+    <input class="inp tc-ap-pass" type="password" autocomplete="off" placeholder="${esc(tcT("tcAirPlayPasswordHint"))}"></div>
+    <p class="hint">${esc(tcT("tcAirPlayPasswordHelp"))}</p>`, `
+    <button class="btn ghost" data-act="modal-close">${esc(tcT("close"))}</button>
+    <button class="btn primary" data-act="tc-airplay-password-save" data-id="${esc(id)}">${esc(appT("m858"))}</button>`, { narrow: true });
+}
+async function tcAirPlaySavePassword(id) {
+  const input = $(".tc-ap-pass");
+  const password = String(input?.value || "");
+  try {
+    await api("POST", `/airplay/devices/${enc(id)}/password`, { password });
+    closeModal();
+    toast(password.trim() ? tcT("tcAirPlayPasswordSaved") : tcT("tcAirPlayPasswordCleared"), "ok");
+    await refreshTerminalNetwork();
+  } catch (e) {
+    toast(e.message, "err");
+  }
+}
+async function tcAirPlayUnpair(id) {
+  const row = tcNetworkRow(id);
+  const ok = await confirmDlg({
+    title: tcT("tcAirPlayUnpairTitle"),
+    message: tcT("tcAirPlayUnpairMsg", { name: row?.name || shortId(id) }),
+    okText: tcT("tcAirPlayUnpair")
+  });
+  if (!ok) return;
+  try {
+    // Both secrets go: a stored pairing and a stored passcode are the two things a receiver may
+    // have been changed to reject, and clearing one while the other stays would leave a session
+    // that fails for a reason nobody can see.
+    await api("DELETE", `/airplay/devices/${enc(id)}/credential`);
+    await api("POST", `/airplay/devices/${enc(id)}/password`, { password: "" });
+    toast(tcT("tcAirPlayUnpaired"), "ok");
+    await refreshTerminalNetwork();
+    if (typeof refreshDevicesView === "function") await refreshDevicesView();
+  } catch (e) {
+    toast(e.message, "err");
+  }
+}
+async function tcNetworkAction(row, action) {
+  const root = $("#terminal-center"), epoch = TC.epoch, d = TC.network;
+  const forget = action === "forget";
+  const id = forget ? tcNetworkForgetID(row) : row?.id;
+  if (!root || !tcHere(root, epoch) || !TC.admin || !id || d.pending.has(id)) return;
+  const current = () => tcHere(root, epoch) && TC.admin && TC.network === d;
+  const route = row.kind === "airplay" ? "/airplay" : "/dlna";
+  d.pending.add(id); d.errors.delete(id); paintTerminalNetwork();
   let needsNodes = false;
   try {
     if (!await terminalRequireAdmin() || !current()) return;
-    if (action === "forget") await api("DELETE", `/dlna/devices/${enc(id)}`);
-    else await api("POST", `/dlna/devices/${enc(id)}/${action}`, {});
+    if (forget) await api("DELETE", `${route}/devices/${enc(id)}`);
+    else await api("POST", `${route}/devices/${enc(id)}/ignore`, {});
     if (!current()) return;
-    if (action === "approve") {
-      d.candidates = d.candidates.filter(c => c.udn !== id);
-      toast(tcT("tcDLNAApproved"), "ok");
-      needsNodes = true;
-    } else if (action === "ignore") {
-      d.candidates = d.candidates.filter(c => c.udn !== id);
-      toast(tcT("tcDLNAIgnored"), "ok");
+    if (action === "ignore") {
+      d.candidates = d.candidates.filter(c => c.id !== id);
+      toast(tcT("tcNetworkIgnored"), "ok");
     } else {
-      d.devices = d.devices.filter(r => r.node_id !== id);
-      toast(tcT("tcDLNAForgotten"), "ok");
+      // Drop the one row that was removed. A speaker shares its node_id with every other output of
+      // the host, so only the stable id can tell them apart.
+      d.devices = d.devices.filter(r => tcNetworkForgetID(r) !== id);
+      toast(tcT("tcNetworkForgotten"), "ok");
       needsNodes = true;
     }
   } catch (e) {
@@ -340,12 +552,18 @@ async function tcDLNAAction(id, action) {
     if (e.status === 401 || e.status === 403) { tcClearDiscovery(); paintTerminalCenter(); return; }
     d.errors.set(id, e.message);
   } finally {
-    if (current()) { d.pending.delete(id); paintTerminalDLNA(); }
+    if (current()) { d.pending.delete(id); paintTerminalNetwork(); }
   }
   if (needsNodes) {
     if (TC.busy) await TC.busy;
     if (current()) await (typeof refreshDevicesView === "function" ? refreshDevicesView() : refreshTerminalCenter());
   }
+}
+// Both halves of the card address the same rows, so an action looks a row up across them rather
+// than being told which list a click came from.
+function tcNetworkRow(id) {
+  const d = TC.network;
+  return d.devices.concat(d.candidates).find(r => r.node_id === id || r.id === id);
 }
 async function refreshTerminalCenter(aggregate) {
   const root = $("#terminal-center"), epoch = TC.epoch;
@@ -353,7 +571,7 @@ async function refreshTerminalCenter(aggregate) {
   if (TC.busy) return TC.busy;
   const work = (async () => {
     const access = TC.discovery;
-    let discoveryWork, dlnaWork;
+    let discoveryWork, networkWork;
     TC.aggregated = false;
     const session = api("GET", "/settings/session").then(value => {
       if (tcHere(root, epoch) && TC.discovery === access) {
@@ -362,7 +580,7 @@ async function refreshTerminalCenter(aggregate) {
         if (TC.admin) {
           if (!aggregate) {
             discoveryWork = refreshTerminalDiscovery(root, epoch);
-            dlnaWork = refreshTerminalDLNA(root, epoch);
+            networkWork = refreshTerminalNetwork(root, epoch);
           }
         } else tcClearDiscovery();
       }
@@ -377,7 +595,7 @@ async function refreshTerminalCenter(aggregate) {
     TC.errors = [];
     if (responses[4].status === "rejected") TC.errors.push({ key: "tcSessionUnavailable" });
     if (responses[0].status === "rejected") {
-      TC.loading = false; TC.errors.push({ key: "tcNodesRefreshFailed", params: { message: responses[0].reason.message } }); paintTerminalCenter(); await Promise.allSettled([discoveryWork, dlnaWork]); return;
+      TC.loading = false; TC.errors.push({ key: "tcNodesRefreshFailed", params: { message: responses[0].reason.message } }); paintTerminalCenter(); await Promise.allSettled([discoveryWork, networkWork]); return;
     }
     S.nodes = responses[0].value || [];
     for (const id of S.sel) if (id === "local" || !S.nodes.some(n => n.node_id === id && !n.local)) S.sel.delete(id);
@@ -393,7 +611,7 @@ async function refreshTerminalCenter(aggregate) {
     // The aggregate already carried each terminal's outputs; re-reading them per node would undo
     // the point of the single request.
     const deviceRead = id => (TC.aggregated ? Promise.resolve({ devices: S.nodeDevs[id] }) : api("GET", `/nodes/${enc(id)}/devices`));
-    await Promise.all([discoveryWork, dlnaWork, ...Array.from({ length: Math.min(4, S.nodes.length) }, async () => {
+    await Promise.all([discoveryWork, networkWork, ...Array.from({ length: Math.min(4, S.nodes.length) }, async () => {
       while (cursor < S.nodes.length && tcHere(root, epoch)) {
         const n = S.nodes[cursor++], id = n.node_id;
         const values = n.local ? await Promise.allSettled([
@@ -434,7 +652,7 @@ function paintTerminalCenter() {
   if (access) access.innerHTML = TC.admin ? "" : `<div class="tc-readonly"><span>${icon("lock", 14)} ${esc(tcT("tcReadOnly"))}</span><button class="btn ghost xs" data-act="tc-login">${esc(tcT("tcLoginSettings"))}</button></div>`;
   if (errors) errors.innerHTML = TC.errors.length ? `<div class="banner warn"><div>${TC.errors.map(e => esc(tcT(e.key, e.params))).join("<br>")}</div><button class="btn ghost xs" data-act="refresh-view">${esc(tcT("reload"))}</button></div>` : "";
   paintTerminalDiscovery();
-  paintTerminalDLNA();
+  paintTerminalNetwork();
   if (TC.tab === "nodes") paintNodes(); else { paintTerminalFilters(); paintTerminalTasks(); }
   if (typeof paintTopology === "function") paintTopology();
 }
@@ -561,6 +779,13 @@ function nodeRow(n) {
 function tcDeviceName(d) {
   return d.name || d.reported_name || (d.hw === "default" ? appT("m262") : d.hw || "—");
 }
+// A network output is listed beside a sound card and looks the same until it fails, so the row
+// says which protocol drives it. The kind is what tells an operator whether "not connected" means
+// a cable or a speaker that left the Wi-Fi.
+function tcKindBadge(d) {
+  const key = d.transport === "airplay" ? "tcNetworkKindAirPlay" : d.transport === "dlna" ? "tcNetworkKindDLNA" : "";
+  return key ? ` ${badge(tcT(key), "info")}` : "";
+}
 function tcDeviceTable(n, devices, opts = {}) {
   const id = n.node_id, editable = !!opts.editable;
   // The server's own outputs decode DSD to PCM, so that choice is not theirs to make.
@@ -581,7 +806,7 @@ function tcDeviceTable(n, devices, opts = {}) {
     }
     const nameCell = editing
       ? `<div class="tc-dev-edit"><input class="inp sm tc-dev-input" data-id="${esc(id)}" data-hw="${esc(d.hw)}" value="${esc(TC.devEdit.value)}" maxlength="40" aria-label="${esc(tcT("tcDevRename"))}"><button class="btn primary xs" data-act="tc-dev-rename-save" data-id="${esc(id)}" data-hw="${esc(d.hw)}" title="${esc(appT("m858"))}">${icon("check", 12)}</button><button class="btn ghost xs" data-act="tc-dev-rename-cancel" title="${esc(appT("m063"))}">${icon("x", 12)}</button></div>`
-      : `<div class="tc-dev-name-line"><span class="tc-dev-name">${esc(tcDeviceName(d))}</span>${editable && TC.admin ? `<button class="btn ghost xs" data-act="tc-dev-rename" data-id="${esc(id)}" data-hw="${esc(d.hw)}" title="${esc(tcT("tcDevRename"))}">${icon("edit", 12)} ${esc(tcT("tcDevRename"))}</button>` : ""}</div>`;
+      : `<div class="tc-dev-name-line"><span class="tc-dev-name">${esc(tcDeviceName(d))}</span>${tcKindBadge(d)}${editable && TC.admin ? `<button class="btn ghost xs" data-act="tc-dev-rename" data-id="${esc(id)}" data-hw="${esc(d.hw)}" title="${esc(tcT("tcDevRename"))}">${icon("edit", 12)} ${esc(tcT("tcDevRename"))}</button>` : ""}</div>`;
     const activateCell = editable ? `<td><label class="switch sm" title="${esc(tcT("tcDevActivate"))}"><input type="checkbox" data-change="tc-dev-act" data-id="${esc(id)}" data-hw="${esc(d.hw)}" ${d.enabled ? "checked" : ""} ${TC.admin ? "" : "disabled"} aria-label="${esc(tcT("tcDevActivate"))} ${esc(label)}"><span class="track"></span></label></td>` : "";
     const playCell = editable ? "" : `<td>${playable ? terminalPlaySummary(opts.playStates?.[deviceKey]) : ""}</td>`;
     return `<tr class="tc-device-row ${d.enabled ? "on" : ""} ${d.present ? "" : "absent"}">${activateCell}<td>${nameCell}</td><td class="mono tc-dev-key">${esc(deviceKey.slice(deviceKey.indexOf("::") + 2))}</td><td><div class="tc-dev-states">${states.join("")}</div>${showDSD ? `<select class="inp xs tc-dev-dsd" data-change="tc-dev-dsd" data-id="${esc(id)}" data-hw="${esc(d.hw)}" aria-label="${esc(tcT("tcDsdMode"))}" title="${esc(tcT("tcDsdMode"))}"><option value="pcm" ${d.dsd_mode !== "dop" ? "selected" : ""}>${esc(tcT("tcDsdPcm"))}</option><option value="dop" ${d.dsd_mode === "dop" ? "selected" : ""}>${esc(tcT("tcDsdDop"))}</option></select>` : ""}</td>${playCell}</tr>`;
@@ -889,18 +1114,23 @@ Object.assign(ACT, {
   "tc-discovery-refresh": () => refreshTerminalCenter(),
   "tc-discovery-claim": ds => tcDiscoveryAction(ds.id, "claim"),
   "tc-discovery-ignore": ds => tcDiscoveryAction(ds.id, "ignore"),
-  "tc-dlna-search": () => searchTerminalDLNA(),
-  "tc-dlna-refresh": () => refreshTerminalDLNA(),
-  "tc-dlna-approve": ds => tcDLNAAction(ds.id, "approve"),
-  "tc-dlna-ignore": ds => tcDLNAAction(ds.id, "ignore"),
-  "tc-dlna-forget": async ds => {
-    const r = TC.dlna.devices.find(x => x.node_id === ds.id);
+  "tc-network-search": () => searchTerminalNetwork(),
+  "tc-network-refresh": () => refreshTerminalNetwork(),
+  "tc-network-ignore": ds => tcNetworkAction(tcNetworkRow(ds.id), "ignore"),
+  "tc-airplay-pair": ds => tcAirPlayPair(ds.id),
+  "tc-airplay-pin": ds => tcAirPlaySendPIN(ds.id),
+  "tc-airplay-cancel": ds => tcAirPlayCancelPair(ds.id),
+  "tc-airplay-password": ds => tcAirPlayPassword(ds.id),
+  "tc-airplay-password-save": ds => tcAirPlaySavePassword(ds.id),
+  "tc-airplay-unpair": ds => tcAirPlayUnpair(ds.id),
+  "tc-network-forget": async ds => {
+    const r = tcNetworkRow(ds.id);
     const ok = await confirmDlg({
-      title: tcT("tcDLNAForgetTitle"),
-      message: tcT("tcDLNAForgetMsg", { name: r?.name || shortId(ds.id) }),
-      okText: tcT("tcDLNAForget"),
+      title: tcT("tcNetworkForgetTitle"),
+      message: tcT("tcNetworkForgetMsg", { name: r?.name || shortId(ds.id) }),
+      okText: tcT("tcNetworkForget"),
     });
-    if (ok) await tcDLNAAction(ds.id, "forget");
+    if (ok) await tcNetworkAction(r, "forget");
   },
   "tc-packages": () => { closeModal(); setView("packages"); },
   "tc-tab": ds => setTerminalTab(ds.tab),
