@@ -345,6 +345,17 @@ func main() {
 		Enabled:  cfg.LibraryAutoScan,
 		Interval: cfg.LibraryScanInterval,
 	})
+	// Lyric levels are the file's own tags, then a sidecar beside it, then LRCLIB. The
+	// last one only runs for a track the first two could not answer, and it identifies
+	// this build the way the service asks callers to, because a community database has
+	// to be able to tell a player from a scraper. A lookup that fails is cached as
+	// "not yet known" and retried on a schedule, never while playback waits.
+	lib.SetLyricsOptions(library.LyricsOptions{
+		Online:    cfg.LyricsOnline,
+		Base:      cfg.LyricsBase,
+		UserAgent: "ZephyrMusic/" + metrics.Version,
+		Gap:       cfg.LyricsGap,
+	})
 	// Sources added before the per-source row existed store "follow the global
 	// card", which no page can show or edit any more. Convert them once, at boot, to
 	// what that card was actually enforcing; the statement is idempotent, so a repeat

@@ -29,6 +29,7 @@ import (
 	"github.com/google/uuid"
 
 	"hifihub/server/internal/catalog"
+	"hifihub/server/internal/lrclib"
 	"hifihub/server/internal/media"
 	"hifihub/server/internal/mount"
 	"hifihub/server/internal/mqa"
@@ -241,6 +242,13 @@ type Service struct {
 	autoScanEnv   AutoScanOptions
 	autoScanWake  chan struct{}
 	autoScanAbort context.CancelFunc
+	// Lyrics are read from the source mount and, when the operator opts in, asked of
+	// LRCLIB. lyricsMu guards the settings and the lazily built client; the client
+	// itself serialises its own requests, so a server process never has two lookups in
+	// flight. See internal/library/lyrics.go for the level order and the caching rules.
+	lyricsMu     sync.Mutex
+	lyrics       LyricsOptions
+	lyricsClient *lrclib.Client
 }
 
 // ScanProgress is the live counter of the single running (or last finished)

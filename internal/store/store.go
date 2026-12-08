@@ -181,6 +181,12 @@ func (s *Store) additiveMigrate() error {
 		// node_queue: per-terminal playback mode + frozen shuffle order.
 		{"node_queue", "mode", "TEXT NOT NULL DEFAULT 'sequence'"},
 		{"node_queue", "shuffle_order", "TEXT NOT NULL DEFAULT '[]'"},
+		// track_lyrics: the online lyrics lookup leaves a receipt. provider_id is the
+		// entry the text came from, fetched_at is when the last request was answered or
+		// failed — the difference between "this song has no lyrics" and "we could not ask
+		// yet" is what decides whether the row is retried, so it must survive a restart.
+		{"track_lyrics", "provider_id", "TEXT NOT NULL DEFAULT ''"},
+		{"track_lyrics", "fetched_at", "INTEGER NOT NULL DEFAULT 0"},
 	}
 	for _, c := range cols {
 		if err := s.addColumnIfMissing(c.table, c.name, c.decl); err != nil {
@@ -770,7 +776,9 @@ CREATE TABLE IF NOT EXISTS track_lyrics (
   lines           TEXT NOT NULL DEFAULT '[]',
   source_mtime_ns INTEGER NOT NULL DEFAULT 0,
   source_size     INTEGER NOT NULL DEFAULT 0,
-  updated_at      INTEGER NOT NULL DEFAULT 0
+  updated_at      INTEGER NOT NULL DEFAULT 0,
+  provider_id     TEXT NOT NULL DEFAULT '',
+  fetched_at      INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS node_queue (

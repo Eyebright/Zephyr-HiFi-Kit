@@ -113,6 +113,9 @@ Invoke-RestMethod http://localhost:8080/api/v1/health
 | `HIFIHUB_COVERS_DIR` | 数据目录下 `artwork` | 封面图片按内容哈希存放；曲库备份只记录哈希 |
 | `HIFIHUB_AUTO_SCAN` | `true` | 定时增量（更新）扫描的进程级总闸与启动默认值：关掉后任何音乐源都不跑定时扫描，源级已启用的也不例外；用数据库副本跑临时实例时必须设为 `false`。每源自己的开关在设置-音乐文件夹里编辑 |
 | `HIFIHUB_AUTO_SCAN_INTERVAL` | `30m` | 未填自有间隔的音乐源使用的默认定时间隔；设置页里填过间隔的源按该源的分钟数（1 至 43200）计时，存储值为 0 即用这里的默认；刚手动扫描过的源不会被重复扫 |
+| `HIFIHUB_LYRICS_ONLINE` | `true` | 歌词第三级（在线歌词库 LRCLIB）的总闸：仅当音频内嵌标签与同名 `.lrc`/`.ttml`/`.elrc` 侧车都没有歌词时才发请求。置 `false` 后服务端完全不联网取歌词，内嵌与侧车照常；离线主机、不想让任何出站请求进入歌词链的场景设为 `false` |
+| `HIFIHUB_LRCLIB_BASE` | 空（`https://lrclib.net`） | 歌词库地址，可指向自建镜像；镜像在内网时用它把歌词链留在本地网络里 |
+| `HIFIHUB_LRCLIB_GAP` | `300ms` | 两次歌词请求之间的最小间隔，客户端会夹到 200–500ms 带内；命中与未命中都落库，同一曲目不再重复请求 |
 | `HIFIHUB_NODE_AUTH` | `true` | 强制终端上报与拉命令校验 `X-Node-Secret`；仅显式 `false` 允许无 header 旧终端宽限，错误密钥仍拒绝 |
 | `HIFIHUB_ENDPOINT_PUSH` | `true` | 向离线终端下发服务端地址；用数据库副本跑临时实例时必须设为 `false` |
 | `HIFIHUB_UPDATE_SELF` | `false` | 不启用服务端自更新 |

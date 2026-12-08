@@ -84,6 +84,16 @@ type Config struct {
 	LibraryAutoScan     bool
 	LibraryScanInterval time.Duration
 
+	// LyricsOnline lets the server ask LRCLIB for a song whose file and sidecar carry
+	// no lyrics. Requests are paced and cached, and a failure leaves playback alone, but
+	// an instance that should not reach the internet at all switches this off.
+	// LyricsBase points at a private mirror; empty means the public deployment.
+	// LyricsGap is the pause between two lookups and is clamped by the client into the
+	// band the service documents.
+	LyricsOnline bool
+	LyricsBase   string
+	LyricsGap    time.Duration
+
 	// Console transport. The administrator context accepts HTTPS or loopback, so
 	// a headless host can bootstrap its own leaf certificate. ProvidedCert and
 	// ProvidedKey switch to an operator-issued pair (a LAN CA) so no certificate
@@ -236,6 +246,13 @@ func Load() Config {
 	c.WebDAVConcurrency = envInt("HIFIHUB_WEBDAV_CONCURRENCY", 4)
 	c.LibraryAutoScan = envBool("HIFIHUB_AUTO_SCAN", true)
 	c.LibraryScanInterval = envDuration("HIFIHUB_AUTO_SCAN_INTERVAL", 30*time.Minute)
+	// The lyrics provider is on by default: it is the difference between a terminal that
+	// shows words for a bare MP3 and one that shows nothing. HIFIHUB_LRCLIB_BASE moves
+	// the lookups to a private mirror, which is also how an air-gapped installation
+	// keeps the feature while sending nothing out.
+	c.LyricsOnline = envBool("HIFIHUB_LYRICS_ONLINE", true)
+	c.LyricsBase = env("HIFIHUB_LRCLIB_BASE", "")
+	c.LyricsGap = envDuration("HIFIHUB_LRCLIB_GAP", 0)
 	// The HTTPS listener mirrors the cleartext bind host, so a loopback-only
 	// instance does not suddenly answer on every interface.
 	c.HTTPSEnabled = envBool("HIFIHUB_HTTPS", true)

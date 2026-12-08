@@ -290,15 +290,18 @@ function renderLyrics() {
   if (model.lyricsBusy && !lyrics) {
     status.textContent = "读取中";
     title.textContent = "正在读取歌词";
-    detail.textContent = "服务端正在提取内嵌歌词或同名 LRC 文件";
+    detail.textContent = "服务端正在提取内嵌歌词、同名歌词文件，或查询在线歌词库";
     list.replaceChildren();
     empty.hidden = false;
     return;
   }
-  if (!lyrics || lyrics.source === "none" || !Array.isArray(lyrics.lines) || !lyrics.lines.length) {
-    status.textContent = "暂无歌词";
-    title.textContent = "暂无歌词";
-    detail.textContent = "可在音频中内嵌歌词，或放置同名 .lrc 文件后重新播放";
+  if (!lyrics || lyrics.source === "none" || lyrics.source === "pending" || !Array.isArray(lyrics.lines) || !lyrics.lines.length) {
+    // A pending row means the server could not ask the online library yet (rate limit or
+    // outage), which is not the same statement as "this song has no lyrics".
+    const pending = lyrics && lyrics.source === "pending";
+    status.textContent = pending ? "歌词待补" : "暂无歌词";
+    title.textContent = pending ? "歌词待补" : "暂无歌词";
+    detail.textContent = pending ? "在线歌词库暂未回答，服务端会自动重试；也可在音频中内嵌歌词或放置同名歌词文件" : "可在音频中内嵌歌词，或放置同名 .lrc / .ttml / .elrc 文件后重新播放";
     footer.textContent = "歌词由服务端统一缓存";
     list.replaceChildren();
     empty.hidden = false;
@@ -306,7 +309,7 @@ function renderLyrics() {
   }
   empty.hidden = true;
   status.textContent = lyrics.synced ? "LRC 同步" : "纯文本";
-  footer.textContent = lyrics.source === "embedded" ? "内嵌歌词 · 服务端缓存" : lyrics.source === "sidecar" ? "同名 LRC 文件 · 服务端缓存" : "服务端缓存歌词";
+  footer.textContent = lyrics.source === "embedded" ? "内嵌歌词 · 服务端缓存" : lyrics.source === "sidecar" ? "同名歌词文件 · 服务端缓存" : lyrics.source === "lrclib" ? "LRCLIB 在线歌词 · 服务端缓存" : "服务端缓存歌词";
   const signature = JSON.stringify([lyrics.track_id, lyrics.source, lyrics.synced, lyrics.lines]);
   if (signature !== model.lyricsSignature) {
     model.lyricsSignature = signature;

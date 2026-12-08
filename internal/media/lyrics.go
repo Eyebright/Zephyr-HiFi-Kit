@@ -19,7 +19,7 @@ const maxLyricsBytes = 256 << 10
 
 // ReadEmbeddedLyrics extracts unsynchronised or synchronised lyrics from the
 // container's native tag area. Containers without a lyrics convention report
-// ErrNoLyrics so callers can fall back to a same-name .lrc sidecar.
+// ErrNoLyrics so callers can fall back to a same-name sidecar.
 func ReadEmbeddedLyrics(path, container, encoding string) (string, error) {
 	switch container {
 	case "flac", "mp3", "dsf", "dff", "wav", "aiff", "adts":
@@ -35,7 +35,9 @@ func ReadEmbeddedLyrics(path, container, encoding string) (string, error) {
 	return "", ErrNoLyrics
 }
 
-// SidecarLyricsPath finds a same-name .lrc file next to the audio file.
+// SidecarLyricsPath finds a same-name lyric file next to the audio file, preferring
+// .lrc, then .ttml, then .elrc. One directory read serves the whole priority list,
+// which matters on a network share.
 func SidecarLyricsPath(audioPath string) (string, bool) {
 	dir := filepath.Dir(audioPath)
 	base := filepath.Base(audioPath)
@@ -44,21 +46,45 @@ func SidecarLyricsPath(audioPath string) (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	for _, e := range entries {
-		if e.IsDir() || !strings.EqualFold(e.Name(), stem+".lrc") {
-			continue
-		}
-		return filepath.Join(dir, e.Name()), true
-	}
-	return "", false
+	return pickSidecarLyrics(entries, dir, stem)
 }
 
-// ReadSidecarLyrics reads a same-name .lrc file using the source text encoding.
+// pickSidecarLyrics walks the directory entries once and keeps the highest-priority
+// spelling it finds.
+func pickSidecarLyrics(entries []os.DirEntry, dir, stem string) (string, bool) {
+	var best string
+	rank := len(sidecarLyricsExts)
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		name := e.Name()
+		if !strings.EqualFold(strings.TrimSuffix(name, filepath.Ext(name)), stem) {
+			continue
+		}
+		for i, ext := range sidecarLyricsExts {
+			if i < rank && strings.EqualFold(filepath.Ext(name), ext) {
+				best, rank = filepath.Join(dir, name), i
+				break
+			}
+		}
+	}
+	return best, best != ""
+}
+
+// ReadSidecarLyrics reads a same-name lyric file using the source text encoding and
+// returns it in the cached LRC form, converting a .ttml sidecar on the way in.
 func ReadSidecarLyrics(audioPath, encoding string) (string, error) {
 	p, ok := SidecarLyricsPath(audioPath)
 	if !ok {
 		return "", ErrNoLyrics
 	}
+	return ReadSidecarLyricsFile(p, encoding)
+}
+
+// ReadSidecarLyricsFile reads one lyric file by path, so a cached sidecar path can be
+// re-read without repeating the directory scan that found it.
+func ReadSidecarLyricsFile(p, encoding string) (string, error) {
 	f, err := os.Open(p)
 	if err != nil {
 		return "", err
@@ -82,7 +108,13 @@ func ReadSidecarLyrics(audioPath, encoding string) (string, error) {
 	if strings.TrimSpace(text) == "" {
 		return "", ErrNoLyrics
 	}
-	return text, nil
+	normal, ok := NormalizeLyricsText(SidecarLyricsFormat(p), text)
+	if !ok || strings.TrimSpace(normal) == "" {
+		// A sidecar the converter cannot read is not lyrics: handing raw XML or a
+		// malformed document to the LRC parser would display tag soup.
+		return "", ErrNoLyrics
+	}
+	return normal, nil
 }
 
 func (tags *Tags) setLyrics(value string) {
