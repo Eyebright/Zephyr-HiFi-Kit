@@ -2200,7 +2200,7 @@ function appModalBody() {
     kvRow(appT("m389"), a.maintainer_state === "inactive" ? badge(appT("m390"), "err") : badge(appT("m391"), "ok")) +
     `</div><div class="divider"></div><span class="lbl">${appH("m392", { count: appN(APPV.versions.length) })}</span>`;
   if (!APPV.versions.length) return h + empty("upload", appT("m393"), manage ? `<button class="btn primary sm" data-act="app-upload" data-id="${esc(APPV.id)}">${icon("upload", 14)} ${appH("m394")}</button>` : "", true);
-  h += `<div class="tbl-wrap mt8"><table class="tbl"><thead><tr><th>${appH("m395")}</th><th>${appH("m223")}</th><th>${appH("m396")}</th><th>${appH("m397")}</th><th>SHA256</th><th>${appH("m398")}</th>${manage ? `<th>${appH("m399")}</th>` : ""}</tr></thead><tbody>` +
+  h += `<div class="tbl-wrap mt8"><table class="tbl"><thead><tr><th>${appH("m395")}</th><th>${appH("m223")}</th><th>${appH("m396")}</th><th>${appH("m397")}</th><th>SHA256</th><th>${appH("m398")}</th>${manage ? `<th class="u-right">${appH("m399")}</th>` : ""}</tr></thead><tbody>` +
     APPV.versions.map(v => `<tr>
       <td class="cell-mono">${esc(v.version)}<div class="sub">${esc(v.format || "")}</div></td>
       <td class="cell-mono">${esc(v.arch || "—")}</td>

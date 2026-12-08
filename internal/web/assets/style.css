@@ -880,7 +880,7 @@ img.cover.lb-art, img.cover.big {
 /* ---- utility & component helpers (phase 2 style unification) ---- */
 .u-flex1 { flex: 1; min-width: 0; }
 .u-flex1x { flex: 1; }
-.u-right { text-align: right; }
+.u-right, .tbl th.u-right { text-align: right; }
 .u-fs11 { font-size: 11px; }
 .u-break12 { font-size: 12px; overflow-wrap: anywhere; }
 .min0 { min-width: 0; }
