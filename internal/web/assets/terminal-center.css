@@ -4,6 +4,12 @@
 .tc-tabs .btn.active { color: var(--gold); background: rgba(var(--amber-rgb),.09); border-color: rgba(var(--amber-rgb),.28); }
 .tc-readonly { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; color: var(--muted); font-size: 12px; margin-bottom: 14px; }
 .tc-readonly > span { display: inline-flex; align-items: center; gap: 8px; }
+/* The workspace stacks the device list, then the network speakers, then the controller list. Each
+   block after the first is a plain host div that can be empty while nothing was found, and an empty
+   one must not contribute its own share of the gap: applied to the non-empty hosts only, 16px is the
+   distance every other block on this page keeps. */
+#tc-workspace > :not(:empty) { margin-top: 16px; }
+#tc-workspace > :first-child { margin-top: 0; }
 .tc-discovery { padding: 14px 16px; margin-bottom: 16px; }
 .tc-discovery h3 { margin: 0 0 8px; font-size: 14px; font-weight: 600; }
 .tc-discovery-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--soft); }
