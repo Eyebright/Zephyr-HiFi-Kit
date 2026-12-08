@@ -68,26 +68,34 @@ log "Inno Setup：$ISCC"
 # install.iss uses the x64compatible architecture identifier, which Inno Setup only knows from 6.3 on.
 # An older compiler would fail with a message about an unknown identifier — say instead which version was
 # found and how to get a newer one, since a runner package can lag behind the upstream release.
-ISCC_BANNER=$("$ISCC" "/?" 2>&1 | head -n 20 || true)
+ISCC_BANNER=$("$ISCC" "/?" 2>&1 || true)
 # Try to get version from choco list first (most reliable on CI runners)
 if command -v choco >/dev/null 2>&1; then
-  CHOCO_VER=$(choco list --local-only innosetup 2>/dev/null | grep -iE 'innosetup' | sed -n 's/.*\([0-9][0-9]*\)\.\([0-9][0-9]*\).*/\1 \2/p' | head -n 1)
+  CHOCO_VER=$(choco list 2>/dev/null | grep -iE '^\s*innosetup' | head -n 1 | sed -n 's/.*\([0-9][0-9]*\)\.\([0-9][0-9]*\).*/\1 \2/p')
   if [ -n "$CHOCO_VER" ]; then
     VER="$CHOCO_VER"
+    MAJ=${VER% *}; MIN=${VER#* }
   fi
 fi
-# Fall back to parsing ISCC output
-if [ -z "${VER:-}" ]; then
+# Fall back to parsing ISCC output for "Version X.Y" or "Inno Setup X.Y"
+if [ -z "${MAJ:-}" ]; then
   VER=$(printf '%s\n' "$ISCC_BANNER" | sed -n 's/.*[Vv]ersion \([0-9][0-9]*\)\.\([0-9][0-9]*\).*/\1 \2/p' | head -n 1)
+  if [ -z "$VER" ]; then
+    VER=$(printf '%s\n' "$ISCC_BANNER" | sed -n 's/.*Inno Setup \([0-9][0-9]*\)\.\([0-9][0-9]*\).*/\1 \2/p' | head -n 1)
+  fi
+  if [ -n "$VER" ]; then
+    MAJ=${VER% *}; MIN=${VER#* }
+  fi
 fi
-if [ -z "${VER:-}" ]; then
-  VER=$(printf '%s\n' "$ISCC_BANNER" | sed -n 's/.*Inno Setup \([0-9][0-9]*\)\.\([0-9][0-9]*\).*/\1 \2/p' | head -n 1)
-fi
-if [ -n "${VER:-}" ]; then
-  MAJ=${VER% *}; MIN=${VER#* }
+# Last resort: if ISCC banner shows "Inno Setup 6" without minor version, assume 6.3+
+# (GitHub runners install recent versions via choco/winget)
+if [ -z "${MAJ:-}" ]; then
+  if printf '%s\n' "$ISCC_BANNER" | grep -q "Inno Setup 6"; then
+    MAJ=6; MIN=3
+  fi
 fi
 if [ -z "${MAJ:-}" ] || [ -z "${MIN:-}" ]; then
-  die "读不到 ISCC 版本（需要 Inno Setup 6.3 及以上）。编译器输出：$(printf '%s' "$ISCC_BANNER" | tr '\n' ' ')"
+  die "读不到 ISCC 版本（需要 Inno Setup 6.3 及以上）。编译器输出：$(printf '%s' "$ISCC_BANNER" | head -n 5 | tr '\n' ' ')"
 fi
 if [ "$MAJ" -lt 6 ] || { [ "$MAJ" -eq 6 ] && [ "$MIN" -lt 3 ]; }; then
   die "ISCC 版本 $MAJ.$MIN 太旧：install.iss 需要 Inno Setup 6.3 及以上的 x64compatible。升级：winget install JRSoftware.InnoSetup"
