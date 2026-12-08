@@ -394,12 +394,43 @@ jobs:
         run: |
           set -euo pipefail
           sudo dpkg --add-architecture armhf
-          sh scripts/ci-apt.sh apt-get update
-          sh scripts/ci-apt.sh apt-get install -y --no-install-recommends \
-            gcc-arm-linux-gnueabihf \
-            libasound2-dev:armhf
+          host_arch="$(dpkg --print-architecture)"
+          apt_root="/var/lib/apt/zephyr-armhf"
+          sudo install -d -m 0755 "$apt_root/host-lists" "$apt_root/armhf-lists"
+          sudo install -d -o _apt -g root -m 0700 \
+            "$apt_root/host-lists/partial" "$apt_root/armhf-lists/partial"
+          sudo tee "$apt_root/host.list" >/dev/null <<EOF
+          deb [arch=${host_arch}] http://archive.ubuntu.com/ubuntu noble main universe
+          deb [arch=${host_arch}] http://archive.ubuntu.com/ubuntu noble-updates main universe
+          deb [arch=${host_arch}] http://security.ubuntu.com/ubuntu noble-security main universe
+          EOF
+          sudo tee "$apt_root/armhf.list" >/dev/null <<'EOF'
+          deb [arch=armhf] http://ports.ubuntu.com/ubuntu-ports noble main universe
+          deb [arch=armhf] http://ports.ubuntu.com/ubuntu-ports noble-updates main universe
+          EOF
+          apt_common=(
+            -o Dir::Etc::sourceparts=-
+            -o APT::Get::List-Cleanup=0
+            -o Acquire::Retries=5
+          )
+          sh scripts/ci-apt.sh apt-get "${apt_common[@]}" \
+            -o Dir::Etc::sourcelist="$apt_root/host.list" \
+            -o Dir::State::lists="$apt_root/host-lists" update
+          sh scripts/ci-apt.sh apt-get "${apt_common[@]}" \
+            -o Dir::Etc::sourcelist="$apt_root/host.list" \
+            -o Dir::State::lists="$apt_root/host-lists" \
+            install -y "pkg-config:${host_arch}" "gcc-arm-linux-gnueabihf:${host_arch}"
+          sh scripts/ci-apt.sh apt-get "${apt_common[@]}" \
+            -o Dir::Etc::sourcelist="$apt_root/armhf.list" \
+            -o Dir::State::lists="$apt_root/armhf-lists" update
+          sh scripts/ci-apt.sh apt-get "${apt_common[@]}" \
+            -o Dir::Etc::sourcelist="$apt_root/armhf.list" \
+            -o Dir::State::lists="$apt_root/armhf-lists" \
+            install -y --no-install-recommends libasound2-dev:armhf
+          test "$(dpkg-query -W -f='${Architecture}' "gcc-arm-linux-gnueabihf:${host_arch}")" = "$host_arch"
+          test "$(dpkg-query -W -f='${Architecture}' gcc-13-arm-linux-gnueabihf)" = "$host_arch"
+          test "$(dpkg-query -W -f='${Architecture}' libasound2-dev:armhf)" = armhf
           arm-linux-gnueabihf-gcc --version >/dev/null
-          dpkg-query -W -f='${Architecture}\n' libasound2-dev:armhf | grep -q '^armhf$'
 
       - name: Cross-build armhf audio agent and terminal bundle
         env:

@@ -68,10 +68,32 @@ log "Inno Setup：$ISCC"
 # install.iss uses the x64compatible architecture identifier, which Inno Setup only knows from 6.3 on.
 # An older compiler would fail with a message about an unknown identifier — say instead which version was
 # found and how to get a newer one, since a runner package can lag behind the upstream release.
-ISCC_BANNER=$("$ISCC" "/?" 2>&1 | head -n 5 || true)
+ISCC_BANNER=$("$ISCC" "/?" 2>&1 | head -n 20 || true)
+# Try multiple version formats: "Version X.Y", "Inno Setup X.Y", or "Inno Setup X"
 VER=$(printf '%s\n' "$ISCC_BANNER" | sed -n 's/.*[Vv]ersion \([0-9][0-9]*\)\.\([0-9][0-9]*\).*/\1 \2/p' | head -n 1)
-MAJ=${VER% *}; MIN=${VER#* }
-if [ -z "$MAJ" ] || [ -z "$MIN" ]; then
+if [ -z "$VER" ]; then
+  VER=$(printf '%s\n' "$ISCC_BANNER" | sed -n 's/.*Inno Setup \([0-9][0-9]*\)\.\([0-9][0-9]*\).*/\1 \2/p' | head -n 1)
+fi
+if [ -z "$VER" ]; then
+  # Try to get major version only from "Inno Setup X" format
+  MAJ=$(printf '%s\n' "$ISCC_BANNER" | sed -n 's/.*Inno Setup \([0-9][0-9]*\).*/\1/p' | head -n 1)
+  if [ -n "$MAJ" ]; then
+    MIN=0
+  fi
+fi
+if [ -z "${VER:-}" ] && [ -z "${MAJ:-}" ]; then
+  # Fall back to choco list if available
+  if command -v choco >/dev/null 2>&1; then
+    CHOCO_VER=$(choco list --local-only innosetup 2>/dev/null | grep -i innosetup | sed 's/.*\([0-9][0-9]*\)\.\([0-9][0-9]*\).*/\1 \2/' | head -n 1)
+    if [ -n "$CHOCO_VER" ]; then
+      VER="$CHOCO_VER"
+    fi
+  fi
+fi
+if [ -n "${VER:-}" ]; then
+  MAJ=${VER% *}; MIN=${VER#* }
+fi
+if [ -z "${MAJ:-}" ] || [ -z "${MIN:-}" ]; then
   die "读不到 ISCC 版本（需要 Inno Setup 6.3 及以上）。编译器输出：$(printf '%s' "$ISCC_BANNER" | tr '\n' ' ')"
 fi
 if [ "$MAJ" -lt 6 ] || { [ "$MAJ" -eq 6 ] && [ "$MIN" -lt 3 ]; }; then
