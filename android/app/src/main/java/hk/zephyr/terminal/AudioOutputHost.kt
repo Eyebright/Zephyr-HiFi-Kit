@@ -61,12 +61,10 @@ class AudioOutputHost private constructor(context: Context) {
         AudioDeviceInfo.TYPE_WIRED_HEADSET -> "Wired headset"
         AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> "Headphones"
         AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> "Bluetooth"
-        AudioDeviceInfo.TYPE_BLE -> "Bluetooth LE"
         AudioDeviceInfo.TYPE_USB_HEADSET -> "USB headset"
         AudioDeviceInfo.TYPE_LINE_ANALOG -> "Line out"
         AudioDeviceInfo.TYPE_LINE_DIGITAL -> "Digital out"
         AudioDeviceInfo.TYPE_HDMI -> "HDMI"
-        AudioDeviceInfo.TYPE_AUDIO_BUS -> "Audio bus"
         else -> "Audio output $type"
     }
 }
