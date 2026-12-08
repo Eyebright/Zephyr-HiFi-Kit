@@ -150,6 +150,25 @@ embed_windows_version_info cmd/hifihub-server "Zephyr HiFi Kit music server"
 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "$LDFLAGS" \
   -o "$WINDOWS/Zephyr-HiFi-Kit-server.exe" ./cmd/hifihub-server
 rm "$ROOT/cmd/hifihub-server/resource_windows_amd64.syso"
+
+# The remote client rides in the Windows bundle under remote/: one CLI exe for scripts and cron,
+# one GUI exe for double-click, and the WebView2 loader the GUI resolves beside itself
+# (packaging/webview2/ records the provenance and the pinned hash). The GUI build is a
+# windowsgui-subsystem binary so double-click opens the window, not a console, and stamps
+# defaultMode=gui so the window is the entry point rather than a verb; both exes carry the same
+# brand icon and version resource.
+echo "== building windows remote =="
+mkdir -p "$WINDOWS/remote"
+REMOTE_LDFLAGS="-s -w -X main.version=$VERSION"
+embed_windows_version_info cmd/zephyr-remote "Zephyr HiFi Kit remote (command line)"
+GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "$REMOTE_LDFLAGS" \
+  -o "$WINDOWS/remote/zephyr-remote-cli.exe" ./cmd/zephyr-remote
+rm "$ROOT/cmd/zephyr-remote/resource_windows_amd64.syso"
+embed_windows_version_info cmd/zephyr-remote "Zephyr HiFi Kit remote"
+GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-H windowsgui $REMOTE_LDFLAGS -X main.defaultMode=gui" \
+  -o "$WINDOWS/remote/zephyr-remote.exe" ./cmd/zephyr-remote
+rm "$ROOT/cmd/zephyr-remote/resource_windows_amd64.syso"
+cp "$ROOT/packaging/webview2/WebView2Loader.dll" "$WINDOWS/remote/"
 server_files "$OUT/server"
 sidecar_files "$OUT/server"
 cp "$ROOT/packaging/server/start.ps1" "$WINDOWS/start.ps1"
