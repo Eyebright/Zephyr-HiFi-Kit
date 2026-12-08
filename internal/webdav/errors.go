@@ -23,19 +23,20 @@ import (
 // Stable short names returned by Kind. The API layer persists these, so adding
 // a name is fine but renaming one is a breaking change for stored alerts.
 const (
-	KindInvalidURL       = "invalid_url"
-	KindTLSConfig        = "tls_config"
-	KindAuth             = "auth"
-	KindNotFound         = "not_found"
-	KindForbidden        = "forbidden"
-	KindUnreachable      = "unreachable"
-	KindTLSUntrusted     = "tls_untrusted"
-	KindRateLimited      = "rate_limited"
-	KindMalformed        = "malformed"
-	KindRangeUnsupported = "range_unsupported"
-	KindListingTooLarge  = "listing_too_large"
-	KindPathEscape       = "path_escape"
-	KindUnknown          = "unknown"
+	KindInvalidURL          = "invalid_url"
+	KindTLSConfig           = "tls_config"
+	KindAuth                = "auth"
+	KindNotFound            = "not_found"
+	KindForbidden           = "forbidden"
+	KindUnreachable         = "unreachable"
+	KindTLSUntrusted        = "tls_untrusted"
+	KindRateLimited         = "rate_limited"
+	KindMalformed           = "malformed"
+	KindRangeUnsupported    = "range_unsupported"
+	KindListingTooLarge     = "listing_too_large"
+	KindPathEscape          = "path_escape"
+	KindInsufficientStorage = "insufficient_storage"
+	KindUnknown             = "unknown"
 )
 
 // Error is the only error type this package raises for protocol work. Kind
@@ -133,6 +134,10 @@ var (
 	// folder. We later feed the relative path to filepath.Join on our side, so
 	// an unvalidated ".." here is a write-outside-the-cache bug, not cosmetic.
 	ErrPathEscape = sentinel(KindPathEscape, "server returned a path outside the mounted folder")
+	// ErrInsufficientStorage is 507: the server refused the listing because it would
+	// exceed its own storage or memory quota. Distinct from a generic 500 so the
+	// operator can see "the NAS is full" rather than "server error".
+	ErrInsufficientStorage = sentinel(KindInsufficientStorage, "server has insufficient storage")
 )
 
 // newError builds a classified error carrying the operation and mount-relative
@@ -167,6 +172,9 @@ func statusError(op string, status int, header http.Header, path string) *Error 
 		e.Kind = KindRateLimited
 		e.Message = "server asked us to back off"
 		e.RetryAfter = parseRetryAfter(header, time.Now())
+	case status == http.StatusInsufficientStorage:
+		e.Kind = KindInsufficientStorage
+		e.Message = "server has insufficient storage"
 	case status >= 500:
 		e.Kind = KindUnreachable
 		e.Message = "server error"

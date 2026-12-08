@@ -116,6 +116,15 @@ Invoke-RestMethod http://localhost:8080/api/v1/health
 | `HIFIHUB_LYRICS_ONLINE` | `true` | 歌词第三级（在线歌词库 LRCLIB）的总闸：仅当音频内嵌标签与同名 `.lrc`/`.ttml`/`.elrc` 侧车都没有歌词时才发请求。置 `false` 后服务端完全不联网取歌词，内嵌与侧车照常；离线主机、不想让任何出站请求进入歌词链的场景设为 `false` |
 | `HIFIHUB_LRCLIB_BASE` | 空（`https://lrclib.net`） | 歌词库地址，可指向自建镜像；镜像在内网时用它把歌词链留在本地网络里 |
 | `HIFIHUB_LRCLIB_GAP` | `300ms` | 两次歌词请求之间的最小间隔，客户端会夹到 200–500ms 带内；命中与未命中都落库，同一曲目不再重复请求 |
+| `HIFIHUB_COVERS_ONLINE` | `true` | 专辑封面在线级（MusicBrainz 与 Cover Art Archive）的总闸：仅当音频内嵌封面与同目录 sidecar 图都拿不出可用图片时才发请求。置 `false` 后服务端完全不联网补封面，本地两级照常，已排队的专辑只挂起不外发 |
+| `HIFIHUB_COVERS_AUTO_FILL` | `true` | 扫描收尾自动把「没有封面的专辑」加入补全队列；置 `false` 后不再有自动入队，已有队列仍按其他开关处理 |
+| `HIFIHUB_COVERS_DEEZER` | `false` | Deezer 兜底级。默认关闭且 P0 未实现：该站接口形状与第三方抓取条款未核实，开启也不会产生请求，留作运维的显式选择 |
+| `HIFIHUB_COVERS_MB_BASE` | 空（`https://musicbrainz.org`） | MusicBrainz 地址，可指向自建镜像；内网镜像可让补全留在本地网络 |
+| `HIFIHUB_COVERS_CAA_BASE` | 空（`https://coverartarchive.org`） | Cover Art Archive 地址，同上 |
+| `HIFIHUB_COVERS_GAP` | `0`（用各源下限） | 出站间隔覆写，只能调慢：客户端把它夹到各服务自己的下限之上（MusicBrainz ≥1050ms、Cover Art Archive ≥150ms） |
+| `HIFIHUB_COVERS_BATCH` | `200` | 单轮补全处理的专辑数上限，配合每轮 20 分钟墙上时限，避免大曲库首轮把出站点占满 |
+| `HIFIHUB_COVERS_PASS_INTERVAL` | `15m` | 两轮补全之间的基础间隔，实际等待带随机抖动（MusicBrainz 明确反对整点批量查询）；积压超过单轮上限时改用更短间隔 |
+| `HIFIHUB_COVERS_MIN_SCORE` | `70` | 自动写库的置信度阈值，按标题/艺人/年份/曲目数与来源权威性打分。低于阈值的只记作业状态，不写封面 |
 | `HIFIHUB_NODE_AUTH` | `true` | 强制终端上报与拉命令校验 `X-Node-Secret`；仅显式 `false` 允许无 header 旧终端宽限，错误密钥仍拒绝 |
 | `HIFIHUB_ENDPOINT_PUSH` | `true` | 向离线终端下发服务端地址；用数据库副本跑临时实例时必须设为 `false` |
 | `HIFIHUB_UPDATE_SELF` | `false` | 不启用服务端自更新 |
@@ -123,6 +132,8 @@ Invoke-RestMethod http://localhost:8080/api/v1/health
 | `HIFIHUB_UPDATE_FLEET` | `false` | 不自动向终端收敛版本；按需显式启用 |
 
 二进制直接运行的通用默认值不等于上述脚本默认值。例如通用 HTTP 默认是 `0.0.0.0:8080`，分发目录默认是 Linux 路径，因此不要不带配置直接双击 EXE。
+
+**封面补全的出站与离线口径**：补全链先读用户自己的文件（音频内嵌封面、同目录 sidecar 图），两级都落空才会联网。联网时发往 MusicBrainz 与 Cover Art Archive 的是**专辑名与艺人名**（不是文件内容、不是曲库路径），扫描后自动补全默认开启，因此一次大曲库扫描会把该曲库的专辑清单发给这两个公共站点。不希望任何专辑名离开本地网络的，设 `HIFIHUB_COVERS_ONLINE=false` 只保留本地两级；要保留在线能力但不出公网，把 `HIFIHUB_COVERS_MB_BASE` / `HIFIHUB_COVERS_CAA_BASE` 指向内网镜像。取回的封面图版权归原版权方，服务端只写入本机曲库、不做聚合导出；每张在线图在 `cover_provenance` 表里记录来源与原始 URL，便于事后核对与删除。该表**不在音乐库 JSON 备份里**：要完整保留补全来源记录，请备份整个数据目录。
 
 数据库默认位于数据目录的 `hifihub.db`，管理员凭据文件为 `settings-admin.json`。迁移时保留整个数据目录，并在启动前指向原目录：
 

@@ -48,7 +48,7 @@ function settingsTranslatedList(items, columns) {
 const SETTINGS = {
   section: "profile", session: null, sessionError: "", authBusy: false,
   epoch: 0, refreshSeq: 0, sessionSeq: 0, authSeq: 0, busy: new Set(), mounts: [], counts: new Map(),
-  maintenance: null, metadataPreview: null, metadataSeq: 0, albumRegroupPreview: null, albumRegroupSeq: 0, observer: null, pendingJump: ""
+  maintenance: null, metadataPreview: null, metadataSeq: 0, albumRegroupPreview: null, albumRegroupSeq: 0, observer: null, pendingJump: "", eq: null
 };
 const SETTINGS_SECTIONS = settingsTranslatedList([
   ["profile", "管理员与偏好", "user"],
@@ -186,7 +186,9 @@ function settingsSyncSpy() {
 }
 function settingsSectionShell(id = SETTINGS.section) {
   switch (id) {
-    case "profile": return typeof experienceProfileShell === "function" ? experienceProfileShell() : settingsNote("管理员资料界面尚未加载，请刷新页面。", "warn");
+    // The EQ card rides along with the profile block: it is a listening preference the operator
+    // tunes once per speaker, not a section of its own, and SETTINGS_SECTIONS stays five anchors.
+    case "profile": return (typeof experienceProfileShell === "function" ? experienceProfileShell() : settingsNote("管理员资料界面尚未加载，请刷新页面。", "warn")) + settingsEQShell();
     // The phone and tablet access card moved out of this block and into the device list as the
     // remote controller list; what stays here is the signing material it has always owned.
     case "authorization": return settingsNote("公钥仅用于验签；签发私钥不生成、上传或导出。") + shellKeys();
@@ -336,6 +338,7 @@ async function refreshSettings() {
     () => refreshKeys(),
     () => settingsRefreshFolders(current),
     () => settingsRefreshMaintenance(current),
+    () => settingsRefreshEQ(current),
     () => $("#settings-content-about") ? refreshUpdate() : null
   ];
   const results = await Promise.allSettled(loaders.map(async run => run()));
@@ -355,14 +358,14 @@ async function refreshSettings() {
 function settingsFoldersShell() {
   return settingsHTML`<section class="card"><h3>${icon("plus", 16)} 添加音乐源</h3><p>请输入服务端上的绝对目录。</p>
     <form data-settings-form="settings-local-add" class="settings-source-add"><fieldset data-settings-admin data-settings-task="local" ${settingsAdmin() ? "" : "disabled"}><label class="field" for="settings-local-path"><span>服务端绝对目录</span><input id="settings-local-path" class="inp mono" placeholder="例如 /srv/music 或 D:\\Music" required></label>${settingsButton("settings-local-add", "添加本地目录", { icon: "plus", admin: true, task: "local", className: "primary" })}</fieldset></form>
-    <div class="settings-card-foot"><span class="btn-row">${settingsButton("settings-nas-add", "添加 NAS 共享", { icon: "folder", admin: true })}${settingsButton("settings-webdav-add", "添加 WebDAV 网盘", { icon: "globe", admin: true })}</span></div><div id="settings-folder-error" role="status" aria-live="polite"></div></section>
+    <div class="settings-card-foot"><span class="btn-row">${settingsButton("settings-nas-add", "添加 NAS 共享", { icon: "folder", admin: true })}${settingsButton("settings-webdav-add", "添加 WebDAV 网盘", { icon: "globe", admin: true })}${settingsButton("settings-baidu-add", "添加百度网盘", { icon: "cloud", admin: true })}</span></div><div id="settings-folder-error" role="status" aria-live="polite"></div></section>
     <section class="card"><div class="settings-card-head"><h3>已配置音乐源</h3><span id="settings-source-count" class="settings-small">正在读取…</span></div><div id="settings-sources">${settingsNote("正在读取音乐源…")}</div><div id="settings-count-note"></div><p class="settings-small">同一地址会复用索引；跨服务端请使用音乐 JSON 备份。</p></section>
     <section id="settings-folder-editor" class="card hidden" aria-label="编辑音乐源"></section>`;
 }
 // Three source kinds share one card: a server-local folder, an SMB/NAS share and a
 // remote WebDAV drive. Anything that is not explicitly one of the first two stays SMB,
 // because older rows carry no kind column at all.
-function settingsMountKind(m) { return m.kind === "local" ? "local" : m.kind === "webdav" ? "webdav" : "smb"; }
+function settingsMountKind(m) { return m.kind === "local" ? "local" : m.kind === "webdav" ? "webdav" : m.kind === "baidu" ? "baidu" : "smb"; }
 function settingsDavHost(url) {
   const raw = String(url || "");
   try { return new URL(raw).host || raw; } catch (e) { return raw; }
@@ -371,6 +374,7 @@ function settingsMountLabel(m) {
   const kind = settingsMountKind(m);
   if (kind === "local") return m.target;
   if (kind === "webdav") return settingsDavHost(m.base_url) + (settingsDavNormPath(m.remote_path) || "/");
+  if (kind === "baidu") return (m.host || "百度网盘") + ":" + (settingsDavNormPath(m.remote_path) || "/");
   return settingsHTML`${m.host}/${m.share}`;
 }
 // A WebDAV source carries an operator-chosen label in the same column SMB uses for the
@@ -380,6 +384,7 @@ function settingsMountTitle(m) {
   const kind = settingsMountKind(m), label = settingsMountLabel(m);
   if (kind === "local") return m.share || label;
   if (kind === "webdav") return m.share ? m.share + " · " + label : label;
+  if (kind === "baidu") return m.share ? m.share + " · " + label : label;
   return label;
 }
 const DAV_TLS_LABELS = { verify: "校验系统证书", pin: "钉扎证书指纹", insecure: "不校验证书（危险）" };
@@ -415,7 +420,7 @@ async function settingsRefreshFolders(current) {
     }
     if (!current()) return;
     for (const item of items) {
-      if (item.kind === "source" && item.mount_id && typeof item.track_count === "number" && Number.isFinite(item.track_count) && item.track_count >= 0) SETTINGS.counts.set(item.mount_id, item.track_count);
+      if (item.kind === "source" && item.source_id && typeof item.track_count === "number" && Number.isFinite(item.track_count) && item.track_count >= 0) SETTINGS.counts.set(item.source_id, item.track_count);
     }
     const note = $("#settings-count-note"); if (note) note.innerHTML = partial ? settingsNote("部分源计数读取失败，以 — 标记；可刷新重试，不影响源管理。", "warn") : "";
   } else {
@@ -429,17 +434,17 @@ function settingsPaintSources() {
   const count = $("#settings-source-count"); if (count) count.textContent = settingsT("{configured} 个已配置 · {archived} 个保留索引", { configured: settingsNumber(SETTINGS.mounts.length - archivedCount), archived: settingsNumber(archivedCount) });
   if (!SETTINGS.mounts.length) { el.innerHTML = settingsNote("还没有音乐源。先添加本地目录、NAS 共享或 WebDAV 网盘，然后更新扫描。"); return; }
   el.innerHTML = settingsHTML`<div class="settings-source-list">${SETTINGS.mounts.map(m => {
-    const kind = settingsMountKind(m), local = kind === "local", dav = kind === "webdav";
+    const kind = settingsMountKind(m), local = kind === "local", dav = kind === "webdav", baidu = kind === "baidu";
     const mounted = m.status === "mounted", archived = m.status === "archived";
     const task = "mount:" + m.id, scanning = m.status === "scanning" || SETTINGS.scanWatch === m.id, busy = SETTINGS.busy.has(task) || scanning;
     const options = { id: m.id, admin: true, task, blocked: scanning };
     const status = scanning ? "扫描中" : archived ? "已移除 · 索引保留" : mounted ? local ? "可用" : "已挂载" : m.status === "unmounted" ? local ? "已停用" : "未挂载" : m.status === "error" ? "连接异常" : m.status || "未知";
     const scan = m.scan_result || {};
     const lastScan = Number.isFinite(m.last_scan) && m.last_scan > 0 ? settingsDate(m.last_scan * 1000, { dateStyle: "medium", timeStyle: "medium" }) : settingsT("尚无记录");
-    return settingsHTML`<article class="settings-source"><div class="settings-source-top">${icon(local ? "folder" : dav ? "globe" : "server", 20)}<div class="settings-source-title"><strong>${esc(settingsMountTitle(m))}</strong><span class="mono">${esc(m.target || "—")}</span></div>${settingsBadge(local ? "本地目录" : dav ? "WebDAV 网盘" : "NAS / SMB", local ? "info" : dav ? "blue" : "violet")}</div>
-      <div class="settings-source-meta">${settingsBadge(busy ? "操作进行中" : status, busy ? "info" : mounted ? "ok" : "warn")}<span>${esc(SETTINGS.counts.has(m.id) ? settingsT("{count} 首已索引", { count: settingsNumber(SETTINGS.counts.get(m.id)) }) : settingsT("曲目数 —"))}</span>${dav ? settingsHTML`<span>${esc(settingsT("TLS 校验：{mode}", { mode: settingsDavTls(m.tls_mode) }))} · ${esc(settingsT(m.has_credential ? "凭据已保存" : "未保存凭据"))}</span>` : local ? "" : settingsHTML`<span>SMB ${esc(m.version || "3.0")} · ${esc(settingsT(m.writable ? "可写" : "只读"))}</span>`}</div>
+    return settingsHTML`<article class="settings-source"><div class="settings-source-top">${icon(local ? "folder" : dav ? "globe" : baidu ? "cloud" : "server", 20)}<div class="settings-source-title"><strong>${esc(settingsMountTitle(m))}</strong><span class="mono">${esc(m.target || "—")}</span></div>${settingsBadge(local ? "本地目录" : dav ? "WebDAV 网盘" : baidu ? "百度网盘" : "NAS / SMB", local ? "info" : dav ? "blue" : baidu ? "blue" : "violet")}</div>
+      <div class="settings-source-meta">${settingsBadge(busy ? "操作进行中" : status, busy ? "info" : mounted ? "ok" : "warn")}<span>${esc(SETTINGS.counts.has(m.id) ? settingsT("{count} 首已索引", { count: settingsNumber(SETTINGS.counts.get(m.id)) }) : settingsT("曲目数 —"))}</span>${dav ? settingsHTML`<span>${esc(settingsT("TLS 校验：{mode}", { mode: settingsDavTls(m.tls_mode) }))} · ${esc(settingsT(m.has_credential ? "凭据已保存" : "未保存凭据"))}</span>` : baidu ? settingsHTML`<span>${esc(settingsT(m.has_credential ? "授权令牌已保存" : "未授权"))}</span>` : local ? "" : settingsHTML`<span>SMB ${esc(m.version || "3.0")} · ${esc(settingsT(m.writable ? "可写" : "只读"))}</span>`}</div>
       <p class="settings-small">${esc(settingsT("上次成功扫描：{date}", { date: lastScan }))}${esc(m.last_scan > 0 ? settingsT(" · 新增 {added} / 更新 {updated} / 未变 {unchanged} / 缺失 {removed}", { added: settingsNumber(scan.added ?? 0), updated: settingsNumber(scan.updated ?? 0), unchanged: settingsNumber(scan.unchanged ?? 0), removed: settingsNumber(scan.removed ?? 0) }) : settingsT(" · 旧索引仍保留，首次更新会补齐文件指纹"))}</p>
-      ${archived ? settingsHTML`<p class="settings-small">${esc(settingsT(dav ? "重新添加同一地址即可复用索引；WebDAV 凭据已移除，需要认证时请先编辑源。" : "重新添加同一地址或连接即可复用索引；NAS 凭据已移除，需要认证时请先编辑源。"))}</p>` : ""}
+      ${archived ? settingsHTML`<p class="settings-small">${esc(settingsT(dav ? "重新添加同一地址即可复用索引；WebDAV 凭据已移除，需要认证时请先编辑源。" : baidu ? "重新添加同一目录即可复用索引；百度网盘授权已移除，需要时请先重新授权。" : "重新添加同一地址或连接即可复用索引；NAS 凭据已移除，需要认证时请先编辑源。"))}</p>` : ""}
       ${m.detail ? settingsHTML`<p class="settings-source-detail">${esc(m.detail)}</p>` : ""}
       ${settingsAdmin() ? settingsMountScanRow(m) : ""}
       <div class="settings-source-actions">${settingsButton("settings-mount-action", scanning ? "扫描中…" : "更新扫描", { ...options, icon: "refresh", legacy: "lib-scan", blocked: scanning || !mounted })}
@@ -529,7 +534,9 @@ function settingsScanBody(m, read) {
     // blank credential as "keep what is stored", the same rule the password column uses.
     : kind === "webdav"
       ? { kind: "webdav", base_url: m.base_url, remote_path: m.remote_path || "/", username: m.username || "", password: "", tls_mode: m.tls_mode || "verify", cert_pin: m.cert_pin || "", text_encoding: m.text_encoding || "auto", share: m.share || "" }
-      : { kind: "smb", host: m.host, share: m.share, username: m.username || "", password: "", domain: m.domain || "", version: m.version || "3.0", text_encoding: m.text_encoding || "auto", writable: !!m.writable };
+      : kind === "baidu"
+        ? { kind: "baidu", host: m.host, remote_path: m.remote_path || "/", password: "", text_encoding: m.text_encoding || "auto", share: m.share || "" }
+        : { kind: "smb", host: m.host, share: m.share, username: m.username || "", password: "", domain: m.domain || "", version: m.version || "3.0", text_encoding: m.text_encoding || "auto", writable: !!m.writable };
   const stored = settingsScanStored(m);
   return Object.assign(base, { auto_scan: read.enabled ? 1 : 0, scan_interval_min: read.enabled ? read.minutes : stored.minutes });
 }
@@ -592,7 +599,7 @@ function settingsEditMount(id, languageOnly = false) {
   if (!languageOnly && (!settingsRequireAdmin() || SETTINGS.busy.has("mount:" + id))) return;
   const mount = SETTINGS.mounts.find(m => m.id === id), el = $("#settings-folder-editor");
   if (!mount || !el) return;
-  const kind = settingsMountKind(mount), local = kind === "local", dav = kind === "webdav";
+  const kind = settingsMountKind(mount), local = kind === "local", dav = kind === "webdav", baidu = kind === "baidu";
   const field = (name, label, value = "", type = "text") => settingsHTML`<label class="field" for="settings-edit-${name}"><span>${esc(settingsT(label))}</span><input id="settings-edit-${name}" class="inp" type="${type}"${type === "password" ? ' autocomplete="new-password"' : settingsHTML` value="${esc(value)}"`}></label>`;
   const encoding = mount.text_encoding || "auto";
   const encodingField = settingsHTML`<label class="field" for="settings-edit-encoding"><span>${esc(settingsT("标签/文件名编码"))}</span><select class="inp" id="settings-edit-encoding">${DAV_ENCODINGS.map(([v, label]) => settingsHTML`<option value="${v}"${v === encoding ? " selected" : ""}>${esc(settingsT(label))}</option>`).join("")}</select><div class="f-hint">${esc(settingsT("编码变更后请执行全量重扫以更新已索引的元数据。"))}</div></label>`;
@@ -601,9 +608,11 @@ function settingsEditMount(id, languageOnly = false) {
     ? field("path", "服务端绝对目录（位置不可修改）", mount.target) + field("label", "音乐源名称", mount.share)
     : dav
       ? field("url", "网盘地址（不可修改）", mount.base_url) + field("remote", "远端目录（不可修改）", mount.remote_path) + field("label", "音乐源名称", mount.share) + field("username", "用户名（空为匿名）", mount.username) + field("password", "密码（留空保留）", "", "password") + tlsField + field("pin", "证书指纹（留空保留）", "")
-      : field("host", "主机", mount.host) + field("share", "共享名", mount.share) + field("username", "用户名（空为 guest）", mount.username) + field("password", "密码（留空保留）", "", "password") + field("domain", "域", mount.domain) + settingsHTML`<label class="field" for="settings-edit-version"><span>SMB 版本</span><select class="inp" id="settings-edit-version">${["3.0", "3.1.1", "2.1", "2.0", "1.0"].map(v => settingsHTML`<option${v === (mount.version || "3.0") ? " selected" : ""}>${v}</option>`).join("")}</select></label>`;
+      : baidu
+        ? field("host", "百度账号（不可修改）", mount.host) + field("remote", "远端目录（不可修改）", mount.remote_path) + field("label", "音乐源名称", mount.share)
+        : field("host", "主机", mount.host) + field("share", "共享名", mount.share) + field("username", "用户名（空为 guest）", mount.username) + field("password", "密码（留空保留）", "", "password") + field("domain", "域", mount.domain) + settingsHTML`<label class="field" for="settings-edit-version"><span>SMB 版本</span><select class="inp" id="settings-edit-version">${["3.0", "3.1.1", "2.1", "2.0", "1.0"].map(v => settingsHTML`<option${v === (mount.version || "3.0") ? " selected" : ""}>${v}</option>`).join("")}</select></label>`;
   el.classList.remove("hidden");
-  el.innerHTML = settingsHTML`<div class="settings-card-head"><h3>${esc(settingsT("编辑{source}", { source: settingsT(local ? "本地目录" : dav ? " WebDAV 网盘" : " NAS 共享") }))}</h3>${settingsButton("settings-mount-edit-cancel", "关闭")}</div><p>${dav ? esc(settingsT("更换地址或目录请添加新源并重扫；修改 WebDAV 凭据前请先卸载。密码留空保留。")) : "更换位置请添加新源并重扫；修改 NAS 凭据前请先卸载。密码留空保留。"}</p><form data-settings-form="settings-mount-save" data-id="${esc(id)}"><fieldset data-settings-admin data-settings-task="edit:${esc(id)}"><div class="settings-form-grid">${identity}${encodingField}</div>${local || dav ? "" : settingsHTML`<label class="settings-checkbox"><input id="settings-edit-writable" type="checkbox" ${mount.writable ? "checked" : ""}>允许写入共享（曲库仅读取；默认只读）</label>`}<div id="settings-edit-error" role="status"></div>${settingsButton("settings-mount-save", "保存音乐源", { id, admin: true, task: "edit:" + id, className: "primary", icon: "check" })}</fieldset></form>`;
+  el.innerHTML = settingsHTML`<div class="settings-card-head"><h3>${esc(settingsT("编辑{source}", { source: settingsT(local ? "本地目录" : dav ? " WebDAV 网盘" : baidu ? " 百度网盘" : " NAS 共享") }))}</h3>${settingsButton("settings-mount-edit-cancel", "关闭")}</div><p>${dav ? esc(settingsT("更换地址或目录请添加新源并重扫；修改 WebDAV 凭据前请先卸载。密码留空保留。")) : baidu ? esc(settingsT("更换目录请添加新源并重扫；百度网盘授权过期时请先重新授权。")) : "更换位置请添加新源并重扫；修改 NAS 凭据前请先卸载。密码留空保留。"}</p><form data-settings-form="settings-mount-save" data-id="${esc(id)}"><fieldset data-settings-admin data-settings-task="edit:${esc(id)}"><div class="settings-form-grid">${identity}${encodingField}</div>${local || dav || baidu ? "" : settingsHTML`<label class="settings-checkbox"><input id="settings-edit-writable" type="checkbox" ${mount.writable ? "checked" : ""}>允许写入共享（曲库仅读取；默认只读）</label>`}<div id="settings-edit-error" role="status"></div>${settingsButton("settings-mount-save", "保存音乐源", { id, admin: true, task: "edit:" + id, className: "primary", icon: "check" })}</fieldset></form>`;
   for (const id of ["settings-edit-path", "settings-edit-host", "settings-edit-share", "settings-edit-url", "settings-edit-remote"]) { const input = $("#" + id); if (input) input.readOnly = true; }
   settingsApplyAccess();
   if (!languageOnly) { el.scrollIntoView({ behavior: "smooth", block: "nearest" }); $(local ? "#settings-edit-label" : "#settings-edit-username")?.focus(); }
@@ -611,19 +620,21 @@ function settingsEditMount(id, languageOnly = false) {
 async function settingsSaveMount(id) {
   const mount = SETTINGS.mounts.find(m => m.id === id), task = "edit:" + id;
   if (!mount || SETTINGS.busy.has(task) || !settingsRequireAdmin()) return;
-  const kind = settingsMountKind(mount), local = kind === "local", dav = kind === "webdav", read = key => $("#settings-edit-" + key)?.value || "";
+  const kind = settingsMountKind(mount), local = kind === "local", dav = kind === "webdav", baidu = kind === "baidu", read = key => $("#settings-edit-" + key)?.value || "";
   const encoding = read("encoding");
   const body = local
     ? { kind: "local", path: read("path").trim(), share: read("label").trim(), text_encoding: encoding }
     : dav
       ? { kind: "webdav", base_url: read("url").trim(), remote_path: read("remote").trim(), share: read("label").trim(), username: read("username").trim(), password: read("password"), tls_mode: read("tls") || "verify", cert_pin: read("pin").trim(), text_encoding: encoding }
-      : { kind: "smb", host: read("host").trim(), share: read("share").trim(), username: read("username").trim(), password: read("password"), domain: read("domain").trim(), version: read("version"), text_encoding: encoding, writable: !!$("#settings-edit-writable")?.checked };
+      : baidu
+        ? { kind: "baidu", host: read("host").trim(), remote_path: read("remote").trim(), share: read("label").trim(), password: "", text_encoding: encoding }
+        : { kind: "smb", host: read("host").trim(), share: read("share").trim(), username: read("username").trim(), password: read("password"), domain: read("domain").trim(), version: read("version"), text_encoding: encoding, writable: !!$("#settings-edit-writable")?.checked };
   const password = $("#settings-edit-password"); if (password) password.value = "";
   if ((local && !settingsAbsolutePath(body.path)) || (dav && (!settingsDavValidUrl(body.base_url) || !settingsDavNormPath(body.remote_path)))) {
     if (!local) body.password = "";
     settingsError("settings-edit-error", dav ? "请填写以 http(s):// 开头的网盘地址与远端目录。" : local ? "请输入服务端绝对目录。" : "请填写主机及单段共享名，不能包含斜杠或空格。"); return;
   }
-  if (!local && !dav && (!body.host || !body.share || /[/\\\s]/.test(body.host + body.share))) {
+  if (!local && !dav && !baidu && (!body.host || !body.share || /[/\\\s]/.test(body.host + body.share))) {
     body.password = "";
     settingsError("settings-edit-error", "请填写主机及单段共享名，不能包含斜杠或空格。"); return;
   }
@@ -955,6 +966,224 @@ async function settingsDavSave() {
   await refreshSettings();
 }
 
+/* ---------- add a Baidu Netdisk source ---------- */
+// The Baidu wizard is simpler than WebDAV: there is no URL, TLS or password to type.
+// Step 1 opens a popup for the user to log in to Baidu; step 2 browses directories;
+// step 3 saves the source. The OAuth token JSON is the credential and is sealed before
+// storage, exactly like a WebDAV password.
+const BAIDU_STEPS = ["授权", "浏览目录", "保存为音乐源"];
+const BAIDU_ENCODINGS = [["auto", "自动（推荐）"], ["utf-8", "UTF-8"], ["gbk", "简体中文（GBK）"]];
+const SETTINGS_BAUDU = {
+  seq: 0, step: 1, account: "", access_token: "", refresh_token: "",
+  dir: "", parent: "", entries: [], truncated: false, selected: "", name: "", encoding: "auto"
+};
+function settingsBaiduReset() {
+  Object.assign(SETTINGS_BAUDU, {
+    step: 1, account: "", access_token: "", refresh_token: "",
+    dir: "", parent: "", entries: [], truncated: false, selected: "", name: "", encoding: "auto"
+  });
+}
+function settingsBaiduBody() {
+  return SETTINGS_BAUDU.step === 2 ? settingsBaiduBrowseBody() : SETTINGS_BAUDU.step === 3 ? settingsBaiduReviewBody() : settingsBaiduAuthBody();
+}
+function settingsBaiduPaint() { setModalBody(settingsBaiduBody()); setModalFoot(settingsBaiduFoot()); }
+function settingsBaiduSteps() {
+  return `<div class="wz-steps">` + BAIDU_STEPS.map((label, index) => {
+    const n = index + 1, cls = SETTINGS_BAUDU.step === n ? "active" : SETTINGS_BAUDU.step > n ? "done" : "";
+    return `<div class="wz-step ${cls}"><span class="w-dot">${SETTINGS_BAUDU.step > n ? icon("check", 12) : n}</span><span class="w-lbl">${esc(settingsT(label))}</span></div>` + (n < BAIDU_STEPS.length ? `<div class="wz-line"></div>` : "");
+  }).join("") + `</div>`;
+}
+function settingsBaiduAuthBody() {
+  const state = SETTINGS_BAUDU;
+  const authorized = !!state.access_token;
+  return settingsHTML`<div id="baidu-err" role="status" aria-live="polite"></div>${settingsBaiduSteps()}
+    <div class="banner info">${icon("cloud", 15)}<span>${esc(settingsT("百度网盘通过 OAuth 授权访问，服务端不会存储你的百度登录密码。"))}</span></div>
+    <div class="field mt8"><label>${esc(settingsT("百度账号"))}</label><div class="mono">${authorized ? esc(state.account || "已授权") : esc(settingsT("尚未授权"))}</div></div>
+    ${authorized ? settingsHTML`<div class="banner info mt8">${icon("check", 15)}<span>${esc(settingsT("授权成功，请点击下一步浏览网盘目录。"))}</span></div>` : ""}`;
+}
+function settingsBaiduBrowseBody() {
+  const state = SETTINGS_BAUDU;
+  const rows = state.entries.length ? state.entries.map(entry => {
+    const dir = entry.is_dir === true;
+    const chosen = dir && settingsDavNormPath(entry.path) === state.selected;
+    return settingsHTML`<tr><td>${dir ? icon("folder", 15) : icon("music", 15)} ${esc(entry.name || settingsDavLeaf(entry.path) || "—")}</td><td class="mono">${dir ? "" : esc(fmtBytes(entry.size))}</td><td class="mono">${esc(settingsDavTime(entry.mtime))}</td><td class="acts">${dir ? settingsButton("settings-baidu-enter", "进入", { icon: "chevR", path: entry.path, admin: true, task: "baidu:browse" }) + settingsButton("settings-baidu-pick", chosen ? "已选中" : "选中此文件夹", { path: entry.path, admin: true, task: "baidu:browse" }) : ""}</td></tr>`;
+  }).join("") : settingsHTML`<tr><td colspan="4">${esc(settingsT("这个目录里没有条目。"))}</td></tr>`;
+  return settingsHTML`<div id="baidu-err" role="status" aria-live="polite"></div>${settingsBaiduSteps()}
+    <div class="settings-card-head"><div><span class="lbl">${esc(settingsT("网盘目录"))}</span><div class="mono txt-faint">${esc(state.dir || "/")}</div></div>
+      <span class="btn-row">${settingsButton("settings-baidu-up", "上一级", { icon: "chevL", admin: true, task: "baidu:browse", blocked: !state.parent })}${settingsButton("settings-baidu-refresh", "刷新", { icon: "refresh", admin: true, task: "baidu:browse" })}</span></div>
+    <div class="f-hint">${esc(settingsT("共 {total} 项", { total: settingsNumber(state.entries.length) }))}${state.truncated ? " · " + esc(settingsT("服务器返回的条目过多，列表已截断；请进入更具体的子目录。")) : ""}</div>
+    <div class="tbl-wrap mt8"><table class="tbl"><thead><tr><th>${esc(settingsT("名称"))}</th><th>${esc(settingsT("大小"))}</th><th>${esc(settingsT("修改时间"))}</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>${state.selected ? settingsHTML`<div class="banner info mt8">${icon("folder", 15)}<span>${esc(settingsT("已选择：{path}", { path: state.selected || "/" }))}</span></div>` : ""}`;
+}
+function settingsBaiduReviewBody() {
+  const state = SETTINGS_BAUDU;
+  return settingsHTML`<div id="baidu-err" role="status" aria-live="polite"></div>${settingsBaiduSteps()}
+    <div class="field"><label for="baidu-name">${esc(settingsT("音乐源名称"))}</label><input id="baidu-name" class="inp" maxlength="60" value="${esc(state.name || settingsDavLeaf(state.selected) || "百度网盘")}"><div class="f-hint">${esc(settingsT("名称显示在音乐源列表里，之后还可以在编辑源时改。"))}</div></div>
+    <div class="field"><label for="baidu-encoding">${esc(settingsT("标签/文件名编码"))}</label><select id="baidu-encoding" class="inp">${BAIDU_ENCODINGS.map(([value, label]) => settingsHTML`<option value="${value}"${value === state.encoding ? " selected" : ""}>${esc(settingsT(label))}</option>`).join("")}</select></div>
+    <div class="m-sec"><span class="lbl">${esc(settingsT("百度账号"))}</span><div class="mono">${esc(state.account || "—")}</div></div>
+    <div class="m-sec"><span class="lbl">${esc(settingsT("远端目录"))}</span><div class="mono">${esc(state.selected || "/")}</div></div>
+    <div class="banner info">${icon("lock", 15)}<span>${esc(settingsT("保存后授权令牌会加密存储；百度网盘的访问权限取决于授权时同意的范围。"))}</span></div>`;
+}
+function settingsBaiduFoot() {
+  const state = SETTINGS_BAUDU, cancel = settingsButton("settings-baidu-cancel", "取消", { className: "ghost" }), spacer = `<div class="spacer"></div>`;
+  if (state.step === 1) {
+    return settingsHTML`${cancel}${spacer}${settingsButton("settings-baidu-auth", SETTINGS.busy.has("baidu:auth") ? "正在授权…" : "授权登录百度", { admin: true, task: "baidu:auth", className: "primary" })}${settingsButton("settings-baidu-next", "下一步 · 浏览目录", { admin: true, className: "primary", task: "baidu:next", blocked: !state.access_token })}`;
+  }
+  if (state.step === 2) {
+    return settingsHTML`${settingsButton("settings-baidu-prev", "上一步", { className: "ghost" })}${spacer}${settingsButton("settings-baidu-next", "下一步 · 确认保存", { admin: true, className: "primary", task: "baidu:next", blocked: !state.selected })}`;
+  }
+  return settingsHTML`${settingsButton("settings-baidu-prev", "上一步", { className: "ghost" })}${spacer}${settingsButton("settings-baidu-save", SETTINGS.busy.has("baidu:save") ? "正在保存…" : "保存到音乐源", { admin: true, className: "primary", icon: "check", task: "baidu:save" })}`;
+}
+function settingsBaiduOpen() {
+  if (!settingsRequireAdmin()) return;
+  settingsBaiduReset();
+  SETTINGS_BAUDU.seq += 1;
+  openModal(settingsHTML`${icon("cloud", 18)} 添加百度网盘`, settingsBaiduBody(), settingsBaiduFoot(), {
+    narrow: true, onClose: () => { SETTINGS_BAUDU.seq += 1; }
+  });
+}
+function settingsBaiduStep(next) {
+  if (!settingsRequireAdmin() || next < 1 || next > 3 || next === SETTINGS_BAUDU.step) return;
+  if (next === 2 && !SETTINGS_BAUDU.access_token) return;
+  if (next === 3 && !SETTINGS_BAUDU.selected) return;
+  // Collect review-step fields before leaving step 3.
+  if (SETTINGS_BAUDU.step === 3) {
+    Object.assign(SETTINGS_BAUDU, {
+      name: String($("#baidu-name")?.value || "").trim() || settingsDavLeaf(SETTINGS_BAUDU.selected) || "百度网盘",
+      encoding: $("#baidu-encoding")?.value || "auto"
+    });
+  }
+  SETTINGS_BAUDU.step = next;
+  settingsBaiduPaint();
+  // Auto-load root listing when entering step 2.
+  if (next === 2 && !SETTINGS_BAUDU.entries.length) {
+    settingsBaiduBrowse("");
+  }
+}
+async function settingsBaiduAuth() {
+  if (SETTINGS.busy.has("baidu:auth") || !settingsRequireAdmin()) return;
+  const seq = SETTINGS_BAUDU.seq, modal = modalSeq;
+  const live = () => seq === SETTINGS_BAUDU.seq && modal === modalSeq;
+  SETTINGS.busy.add("baidu:auth"); setModalFoot(settingsBaiduFoot());
+  let authResult = null, failure = null;
+  try { authResult = await api("POST", "/mounts/baidu/auth", {}); } catch (e) { failure = e; }
+  SETTINGS.busy.delete("baidu:auth");
+  if (!live()) return;
+  if (failure) { await settingsFailure(failure, "baidu-err"); setModalFoot(settingsBaiduFoot()); return; }
+  if (!authResult || !authResult.auth_url) {
+    settingsError("baidu-err", "未能获取授权链接，请重试。");
+    setModalFoot(settingsBaiduFoot()); return;
+  }
+  // Open the authorization URL in a popup. The user logs in, Baidu redirects to our
+  // localhost callback listener, and the popup URL changes to include the code.
+  // We poll the popup location to extract it; the server-side listener also captures
+  // the code independently, so either path yields the authorization code.
+  const popup = window.open(authResult.auth_url, "baidu_auth", "width=600,height=700,scrollbars=yes");
+  const code = await new Promise((resolve) => {
+    const check = setInterval(() => {
+      if (!popup || popup.closed) { clearInterval(check); resolve(""); return; }
+      try {
+        const url = new URL(popup.location.href);
+        if (url.searchParams.get("code")) {
+          const code = url.searchParams.get("code");
+          popup.close();
+          clearInterval(check);
+          resolve(code);
+        }
+      } catch (e) { /* cross-origin, keep waiting */ }
+    }, 500);
+    // Timeout after 2 minutes.
+    setTimeout(() => { clearInterval(check); resolve(""); }, 120000);
+  });
+  if (!code) {
+    if (!live()) return;
+    settingsError("baidu-err", "授权未完成，请重试。");
+    setModalFoot(settingsBaiduFoot()); return;
+  }
+  // Exchange the code for tokens.
+  SETTINGS.busy.add("baidu:auth"); setModalFoot(settingsBaiduFoot());
+  let tokenResult = null;
+  try { tokenResult = await api("POST", "/mounts/baidu/token", { code: code, redirect_uri: authResult.redirect_uri || "" }); } catch (e) { failure = e; }
+  SETTINGS.busy.delete("baidu:auth");
+  if (!live()) return;
+  if (failure) { await settingsFailure(failure, "baidu-err"); setModalFoot(settingsBaiduFoot()); return; }
+  if (!tokenResult || !tokenResult.ok || !tokenResult.access_token) {
+    settingsError("baidu-err", "授权令牌交换失败，请重试。");
+    setModalFoot(settingsBaiduFoot()); return;
+  }
+  Object.assign(SETTINGS_BAUDU, {
+    account: tokenResult.account || "百度网盘用户",
+    access_token: tokenResult.access_token,
+    refresh_token: tokenResult.refresh_token || ""
+  });
+  settingsBaiduPaint();
+  settingsToast("百度网盘授权成功，请选择要索引的文件夹。", "ok");
+}
+async function settingsBaiduBrowse(dir) {
+  if (SETTINGS.busy.has("baidu:browse") || !settingsRequireAdmin()) return;
+  const path = dir != null ? settingsDavNormPath(dir) : "";
+  const seq = SETTINGS_BAUDU.seq, modal = modalSeq;
+  const live = () => seq === SETTINGS_BAUDU.seq && modal === modalSeq;
+  let listing = null, failure = null;
+  SETTINGS.busy.add("baidu:browse"); settingsBaiduPaint();
+  try {
+    listing = await api("POST", "/mounts/baidu/browse", {
+      access_token: SETTINGS_BAUDU.access_token,
+      refresh_token: SETTINGS_BAUDU.refresh_token,
+      dir: path
+    });
+  } catch (e) { failure = e; }
+  SETTINGS.busy.delete("baidu:browse");
+  if (!live()) return;
+  settingsBaiduPaint();
+  if (failure) { await settingsFailure(failure, "baidu-err"); return; }
+  if (!listing || !Array.isArray(listing.entries)) { settingsError("baidu-err", "目录列表读取失败，请重试或换一个子目录。"); return; }
+  const parent = listing.parent === null || listing.parent === undefined || String(listing.parent).trim() === "" ? "" : settingsDavNormPath(listing.parent);
+  Object.assign(SETTINGS_BAUDU, {
+    dir: settingsDavNormPath(listing.path) || path,
+    parent: parent === null ? "" : parent,
+    entries: listing.entries, truncated: listing.truncated === true
+  });
+  settingsBaiduPaint();
+}
+function settingsBaiduPick(path) {
+  if (!settingsRequireAdmin()) return;
+  const chosen = settingsDavNormPath(path);
+  if (!chosen) { settingsError("baidu-err", "请在列表里选择一个文件夹。"); return; }
+  SETTINGS_BAUDU.selected = chosen;
+  SETTINGS_BAUDU.name = settingsDavLeaf(chosen) || "百度网盘";
+  settingsError("baidu-err", "");
+  settingsBaiduPaint();
+}
+async function settingsBaiduSave() {
+  if (SETTINGS.busy.has("baidu:save") || !settingsRequireAdmin()) return;
+  // Collect review-step fields.
+  Object.assign(SETTINGS_BAUDU, {
+    name: String($("#baidu-name")?.value || "").trim() || settingsDavLeaf(SETTINGS_BAUDU.selected) || "百度网盘",
+    encoding: $("#baidu-encoding")?.value || "auto"
+  });
+  const chosen = SETTINGS_BAUDU.selected;
+  if (!chosen) { settingsError("baidu-err", "请先在第 2 步选择一个包含音乐的目录。"); return; }
+  const seq = SETTINGS_BAUDU.seq, modal = modalSeq;
+  const live = () => seq === SETTINGS_BAUDU.seq && modal === modalSeq;
+  // The credential is the OAuth token JSON, sealed by the server.
+  const tokenJSON = JSON.stringify({ access_token: SETTINGS_BAUDU.access_token, refresh_token: SETTINGS_BAUDU.refresh_token });
+  const body = {
+    kind: "baidu", host: SETTINGS_BAUDU.account, remote_path: chosen,
+    password: tokenJSON, share: SETTINGS_BAUDU.name,
+    text_encoding: SETTINGS_BAUDU.encoding || "auto",
+    auto_scan: 1, scan_interval_min: 0
+  };
+  let created = null, failure = null;
+  SETTINGS.busy.add("baidu:save"); setModalFoot(settingsBaiduFoot());
+  try { created = await api("POST", "/mounts", body); } catch (e) { failure = e; }
+  SETTINGS.busy.delete("baidu:save");
+  if (!live()) return;
+  if (failure) { await settingsFailure(failure, "baidu-err"); setModalFoot(settingsBaiduFoot()); return; }
+  settingsToast(created?.reused ? "同一百度网盘目录已经添加过，已复用现有音乐源与索引。" : "百度网盘音乐源已添加，请先挂载再更新扫描。", "ok");
+  closeModal();
+  await refreshSettings();
+}
+
 function settingsAboutShell() {
   const components = [
     ["QPlay", "当前尚未提供 QPlay 组件，不包含腾讯官方实现。"],
@@ -993,6 +1222,7 @@ function settingsGreetName() {
 
 function settingsMaintenanceShell() {
   return settingsHTML`<section class="card"><h3>音乐数据概况</h3><div id="settings-maintenance-counts" class="settings-count-grid">${settingsNote("解锁管理员后读取维护统计。")}</div></section>
+    <section class="card"><h3>${icon("image", 17)} 封面补全</h3><p>为曲库里没有封面的专辑从在线源补图；只写记录，不修改原音频。</p><div id="settings-cover-fill-body">${settingsNote("解锁管理员后读取封面补全状态。")}</div><div id="settings-cover-fill-error" role="status" aria-live="polite"></div></section>
     <section class="card"><h3>${icon("edit", 17)} ${settingsT("音乐分类整理")}</h3><p>${settingsT("只补齐曲库标签，不修改音频，不联网识别。")}</p><div class="settings-maintenance-row"><div><strong>${settingsT("未分类曲目整理")}</strong><p>${settingsT("预览专辑分组与未识别曲目；确认后回填。")}</p></div><span class="acts">${settingsButton("metadata-preview", "只读预览", { admin: true, task: "maintenance", icon: "eye" })}${settingsHTML`<button id="metadata-apply" type="button" class="btn danger sm" data-act="metadata-apply" data-settings-admin data-settings-task="maintenance" disabled>${settingsT("按预览整理…")}</button>`}</span></div><div id="metadata-organization-note" class="settings-small" role="status" aria-live="polite">${settingsT("先预览，确认后才会修改曲库。")}</div></section>
     <section class="card"><h3>${icon("edit", 17)} ${settingsT("专辑重新分组")}</h3><p>${settingsT("按每张专辑的艺术家合并合辑卡片，只更新曲库分组，不修改音频或原始标签。")}</p><div class="settings-maintenance-row"><div><strong>${settingsT("合辑专辑分组回填")}</strong><p>${settingsT("先预览卡片数量变化；确认后回填，并同步收藏。")}</p></div><span class="acts">${settingsButton("album-regroup-preview", "预览重新分组", { admin: true, task: "maintenance", icon: "eye" })}<button id="album-regroup-apply" type="button" class="btn danger sm" data-act="album-regroup-apply" data-settings-admin data-settings-task="maintenance" data-settings-blocked="true" disabled>${settingsT("重新分组专辑…")}</button></span></div><div id="album-regroup-note" class="settings-small" role="status" aria-live="polite">${settingsT("先预览，确认后才会修改曲库。")}</div></section>
     <section class="card"><h3>${icon("edit", 17)} 标签编码修复</h3><div class="settings-maintenance-row"><div><strong>乱码标签回填</strong><p>仅修改损坏字段，原音频与曲目 ID 不变。</p></div><span class="acts">${settingsButton("text-repair-preview", "预览乱码修复", { icon: "eye" })}${settingsButton("text-repair-apply", "修复乱码标签…", { admin: true, task: "maintenance", className: "danger sm" })}</span></div><div id="text-repair-note" class="settings-small" role="status"></div></section>
@@ -1035,6 +1265,317 @@ function settingsPaintMaintenance() {
   const mb = n => (Number(n) / 1048576).toFixed(1) + " MB";
   const tiles = [["mounts", "音乐源"], ["history", "历史记录"], ["covers", "封面"], ["audit", "操作日志"], ["covers_bytes", "封面占用", mb], ["covers_orphan", "孤立封面"], ["covers_missing", "封面文件缺失"], ["lyrics", "歌词缓存"], ["lyrics_bytes", "歌词占用", mb], ["lyrics_synced", "同步歌词"]];
   el.innerHTML = tiles.map(([key, label, fmt]) => settingsHTML`<div class="settings-count"><span>${esc(settingsT(label))}</span><strong>${typeof counts?.[key] === "number" && Number.isFinite(counts[key]) && counts[key] >= 0 ? esc(fmt ? fmt(counts[key]) : settingsNumber(counts[key])) : "—"}</strong></div>`).join("");
+  settingsPaintCoverFill();
+}
+// --- 封面补全 ---
+// The cover worker runs on its own pace; this card just reads the queue and hands the operator two
+// buttons: one to re-queue every album still missing a picture, and one to roll back the ones the
+// server fetched online. The preview endpoint is the gate before the rollback, so an operator sees
+// what will be cleared before confirming.
+const SETTINGS_COVER_FILL_TASK = "cover-fill";
+function settingsPaintCoverFill() {
+  const el = $("#settings-cover-fill-body"); if (!el) return;
+  const result = SETTINGS.maintenance;
+  if (!result || !settingsAdmin()) { el.innerHTML = settingsNote("解锁管理员后读取封面补全状态。"); return; }
+  const cf = result.cover_fill;
+  if (!cf) { el.innerHTML = settingsNote("服务端未返回封面补全统计，请刷新后重试。"); return; }
+  const locked = !settingsAdmin() || SETTINGS.busy.has(SETTINGS_COVER_FILL_TASK);
+  const status = [];
+  if (cf.online) status.push(settingsT("在线补图已开启"));
+  if (cf.auto_fill) status.push(settingsT("扫描后自动补全"));
+  if (cf.deezer) status.push(settingsT("Deezer 兜底已开启"));
+  if (!status.length) status.push(settingsT("在线补图已关闭"));
+  const tiles = [
+    ["albums_missing", "待补专辑"],
+    ["queued", "已入队"],
+    ["running", "正在处理"],
+    ["pending", "等待中"],
+    ["manual", "手动标记"],
+    ["resolved", "已解决"],
+    ["disabled", "已禁用"],
+    ["reviewed", "已审阅"],
+    ["online_covers", "在线封面"]
+  ];
+  const grid = tiles.map(([key, label]) => settingsHTML`<div class="settings-count"><span>${esc(settingsT(label))}</span><strong>${typeof cf[key] === "number" && Number.isFinite(cf[key]) && cf[key] >= 0 ? esc(settingsNumber(cf[key])) : "—"}</strong></div>`).join("");
+  el.innerHTML = settingsHTML`<p class="settings-small">${esc(status.join(" · "))}</p>
+    <div class="settings-count-grid">${grid}</div>
+    <div class="settings-maintenance-row"><div><strong>${settingsT("立即补全封面")}</strong><p>${settingsT("把曲库里还没有封面的专辑全部入队，由后台 worker 按节奏处理。")}</p></div><span class="acts">${settingsButton("settings-cover-fill-run", SETTINGS.busy.has(SETTINGS_COVER_FILL_TASK) ? "正在入队…" : "立即补全封面", { admin: true, task: SETTINGS_COVER_FILL_TASK, icon: "refresh" })}</span></div>
+    <div class="settings-maintenance-row"><div><strong>${settingsT("回滚在线封面")}</strong><p>${settingsT("只清除服务端从在线源补来的封面；专辑自带的图片与已审阅的封面不受影响。")}</p></div><span class="acts">${settingsButton("settings-cover-fill-reset", "回滚在线封面…", { admin: true, task: SETTINGS_COVER_FILL_TASK, className: "danger sm" })}</span></div>`;
+}
+async function settingsCoverFillRun() {
+  if (!settingsRequireAdmin() || SETTINGS.busy.has(SETTINGS_COVER_FILL_TASK)) return;
+  SETTINGS.busy.add(SETTINGS_COVER_FILL_TASK); settingsApplyAccess(); settingsPaintCoverFill();
+  settingsError("settings-cover-fill-error", "");
+  try {
+    const result = await api("POST", "/settings/maintenance/cover-fill");
+    if (!result || typeof result.enqueued !== "number" || result.enqueued < 0) throw new Error("服务端未返回入队数，请刷新后重试。");
+    SETTINGS.maintenance = { ...SETTINGS.maintenance, cover_fill: result.status };
+    settingsPaintCoverFill();
+    settingsToast(settingsT("已入队 {count} 张专辑。", { count: settingsNumber(result.enqueued) }), "ok");
+  } catch (e) {
+    settingsError("settings-cover-fill-error", settingsFailure(e, settingsT("封面补全未能入队，曲库未被修改。")));
+  } finally {
+    SETTINGS.busy.delete(SETTINGS_COVER_FILL_TASK); settingsApplyAccess(); settingsPaintCoverFill();
+  }
+}
+async function settingsCoverFillReset() {
+  if (!settingsRequireAdmin() || SETTINGS.busy.has(SETTINGS_COVER_FILL_TASK)) return;
+  SETTINGS.busy.add(SETTINGS_COVER_FILL_TASK); settingsApplyAccess(); settingsPaintCoverFill();
+  settingsError("settings-cover-fill-error", "");
+  try {
+    const preview = await api("GET", "/settings/maintenance/cover-fill-preview");
+    if (!preview || typeof preview.albums !== "number" || typeof preview.images !== "number") throw new Error("读取封面回滚预览失败，请刷新后重试。");
+    if (preview.albums === 0 && preview.images === 0) {
+      settingsToast(settingsT("没有可回滚的在线封面。"), "warn");
+      return;
+    }
+    const confirmed = await confirmDlg({
+      title: settingsT("回滚在线封面？"),
+      message: settingsT("即将清除 {albums} 张专辑的 {images} 张在线封面；{kept} 张专辑自带或已审阅的封面不受影响。", { albums: settingsNumber(preview.albums), images: settingsNumber(preview.images), kept: settingsNumber(preview.kept) }),
+      okText: settingsT("确认回滚"),
+      danger: true
+    });
+    if (!confirmed) return;
+    const result = await api("POST", "/settings/maintenance/cover-fill/reset", { confirm: "RESET" });
+    if (!result || typeof result.albums !== "number" || typeof result.images !== "number") throw new Error("服务端未返回回滚结果，请刷新后重试。");
+    SETTINGS.maintenance = { ...SETTINGS.maintenance, cover_fill: { ...SETTINGS.maintenance?.cover_fill, online_covers: Math.max(0, (SETTINGS.maintenance?.cover_fill?.online_covers || 0) - result.images) } };
+    settingsPaintCoverFill();
+    settingsToast(settingsT("已清除 {albums} 张专辑的 {images} 张在线封面。", { albums: settingsNumber(result.albums), images: settingsNumber(result.images) }), "ok");
+  } catch (e) {
+    settingsError("settings-cover-fill-error", settingsFailure(e, settingsT("封面回滚失败，请刷新状态核实。")));
+  } finally {
+    SETTINGS.busy.delete(SETTINGS_COVER_FILL_TASK); settingsApplyAccess(); settingsPaintCoverFill();
+  }
+}
+// --- 播放均衡（EQ）---
+// The playback console owns the full editor; this card is the admin console's way into the same
+// per-device memory, plus the one thing the console never had: naming a curve and keeping it.
+// Writes use the released PUT endpoint, so a curve saved here is exactly what a terminal plays with
+// after a restart. app.js keeps its own band list rather than a shared module.
+const SETTINGS_EQ_FREQ = ["25", "40", "63", "100", "160", "250", "400", "630", "1k", "1.6k", "2.5k", "4k", "6.3k", "10k", "16k", "20k"];
+const SETTINGS_EQ_TASK = "eq";
+// seq drops a late device read after the operator switched output; timer folds a slider drag into
+// one write.
+const SETTINGS_EQ = { seq: 0, timer: 0 };
+function settingsEQPresetName(p) { return (typeof I18n !== "undefined" && I18n.locale === "en" ? p.name_en : p.name_zh) || p.name_zh || p.id; }
+function settingsEQFixed(value) { return settingsNumber(Number(value), { minimumFractionDigits: 1, maximumFractionDigits: 1 }); }
+function settingsEQDeviceKey(eq) { return eq && eq.node && eq.hw ? `${eq.node}::${eq.hw}` : ""; }
+function settingsEQChosen() {
+  const eq = SETTINGS.eq; if (!eq) return null;
+  return eq.devices.find(d => d.node === eq.node && d.hw === eq.hw) || null;
+}
+// A UPnP renderer dials the stream URL the server minted for it, so the PCM pump this card
+// configures never runs for it. Saying so beats a slider panel that silently does nothing.
+function settingsEQTransportNote(device) {
+  if (device && (device.transport || "alsa") === "dlna") return settingsNote("该输出是 UPnP 渲染器，由设备自行拉取音频流，服务端 EQ 对它无效。", "warn");
+  return "";
+}
+// The panel needs exactly 16 gains and numbers the engine accepts, whatever an older device row or
+// a partially upgraded server answers with.
+function settingsEQReadConfig(raw) {
+  const bands = Array.isArray(raw?.bands) ? raw.bands.slice(0, SETTINGS_EQ_FREQ.length).map(x => Math.max(-12, Math.min(12, Number(x) || 0))) : [];
+  while (bands.length < SETTINGS_EQ_FREQ.length) bands.push(0);
+  return {
+    enabled: !!raw?.enabled, preset: raw?.preset || "custom", preamp: Math.max(-12, Math.min(6, Number(raw?.preamp) || 0)),
+    bands, mode: raw?.mode === "peq" ? "peq" : "graphic", peq: Array.isArray(raw?.peq) ? raw.peq.slice(0, 8) : []
+  };
+}
+// The curve label tells an operator whether a saved preset is worth applying without opening a chart.
+function settingsEQCurveLabel(p) {
+  if (p.mode === "peq") return settingsT("{count} 段 PEQ", { count: settingsNumber((p.peq || []).length) });
+  const gains = (p.bands || []).map(Number).filter(x => Number.isFinite(x) && x !== 0);
+  if (!gains.length) return settingsT("平直曲线");
+  const peak = gains.reduce((a, b) => Math.abs(b) > Math.abs(a) ? b : a, 0);
+  return settingsT("{count} 段已调，峰值 {peak} dB", { count: settingsNumber(gains.length), peak: settingsEQFixed(peak) });
+}
+function settingsEQShell() {
+  return settingsHTML`<section class="card settings-eq"><h3>${icon("sliders", 17)} 播放均衡（EQ）</h3>
+    <p>曲线按播放设备保存：服务端在出料前处理 PCM，终端无需改动，重启后沿用这里的曲线。</p>
+    <div id="settings-eq-body">${settingsNote("正在读取播放设备…")}</div>
+    <div id="settings-eq-error" role="status" aria-live="polite"></div></section>`;
+}
+function settingsEQStatusText() {
+  const eq = SETTINGS.eq;
+  if (!eq) return "";
+  if (SETTINGS.busy.has(SETTINGS_EQ_TASK)) return settingsT("正在保存…");
+  if (eq.savedAt) return settingsT("曲线已保存 · {time}", { time: settingsDate(eq.savedAt, { hour: "2-digit", minute: "2-digit", second: "2-digit" }) });
+  return settingsT("调整后自动保存，并立刻作用于正在播放的曲目。");
+}
+function settingsEQPanel() {
+  const eq = SETTINGS.eq;
+  if (!eq) return settingsNote("解锁管理员后可读取并保存每台播放设备的均衡曲线。");
+  if (!eq.devices.length) return settingsNote("还没有播放设备。先添加终端，或在播放设备页启用服务端本机输出。");
+  const cfg = eq.cfg, chosen = settingsEQChosen(), locked = !settingsAdmin() || SETTINGS.busy.has(SETTINGS_EQ_TASK);
+  if (!cfg) return settingsNote("正在读取该设备的均衡曲线…");
+  const options = eq.devices.map(d => settingsHTML`<option value="${esc(`${d.node}::${d.hw}`)}"${d.node === eq.node && d.hw === eq.hw ? " selected" : ""}>${esc(`${d.alias} · ${d.name}`)}</option>`).join("");
+  const presetOptions = eq.presets.map(p => settingsHTML`<option value="${esc(p.id)}"${cfg.preset === p.id ? " selected" : ""}>${esc(settingsEQPresetName(p))}</option>`).join("");
+  const savedRows = eq.presets.filter(p => p.user).map(p => settingsHTML`<div class="settings-eq-preset"><span>${esc(settingsEQPresetName(p))}</span><span class="mono settings-small">${esc(settingsEQCurveLabel(p))}</span>${settingsButton("settings-eq-preset-delete", "删除预设", { admin: true, task: SETTINGS_EQ_TASK, id: p.id })}</div>`).join("");
+  const bands = SETTINGS_EQ_FREQ.map((freq, i) => settingsHTML`<label class="eq-band"><input type="range" min="-12" max="12" step="0.5" value="${cfg.bands[i]}" data-change="settings-eq-band" data-band="${i}" aria-label="${esc(freq)} Hz"><span class="eq-band-val mono" id="settings-eq-band-${i}">${esc(settingsEQFixed(cfg.bands[i]))}</span><span class="eq-band-freq mono">${esc(freq)}</span></label>`).join("");
+  return settingsHTML`<div class="settings-eq-head">
+      <label class="field"><span>播放设备</span><select class="inp" data-change="settings-eq-device" data-settings-admin data-settings-task="${SETTINGS_EQ_TASK}" aria-label="播放设备"${locked ? " disabled" : ""}>${options}</select></label>
+      <label class="switch sm" title="启用 EQ"><input type="checkbox" data-change="settings-eq-enabled" data-settings-admin data-settings-task="${SETTINGS_EQ_TASK}"${cfg.enabled ? " checked" : ""}${eq.bypass || locked ? " disabled" : ""} aria-label="启用 EQ"><span class="track"></span></label>
+      ${settingsButton("settings-eq-refresh", "刷新 EQ", { icon: "refresh" })}
+    </div>
+    ${eq.bypass ? settingsNote("该设备正在跑位完美会话（MQA 或 DoP），服务端已自动旁路 EQ。", "warn") : ""}
+    ${settingsEQTransportNote(chosen)}
+    <div class="eq-row">
+      <label class="field"><span>预设曲线</span><select class="inp" data-change="settings-eq-preset" aria-label="预设曲线">${presetOptions}<option value="custom"${eq.presets.some(p => p.id === cfg.preset) ? "" : " selected"}>自定义</option></select></label>
+      <label class="field eq-preamp"><span>前置增益 <span class="mono" id="settings-eq-preamp-val">${esc(settingsEQFixed(cfg.preamp))}</span> dB</span><input type="range" min="-12" max="6" step="0.5" value="${cfg.preamp}" data-change="settings-eq-preamp" aria-label="前置增益"></label>
+    </div>
+    ${cfg.mode === "peq" ? settingsNote("该设备保存的是参数均衡（PEQ）曲线，频段滑杆无法表示它；请在播放控制台编辑各段参数。", "warn") : settingsHTML`<div class="eq-bands">${bands}</div>`}
+    <div class="settings-eq-foot">
+      <label class="field"><span>预设名称</span><input class="inp" id="settings-eq-preset-name" maxlength="40" placeholder="例如：书房 · 低音 +3" data-settings-admin data-settings-task="${SETTINGS_EQ_TASK}"${locked ? " disabled" : ""}></label>
+      ${settingsButton("settings-eq-preset-save", "保存当前曲线为预设", { admin: true, task: SETTINGS_EQ_TASK })}
+    </div>
+    ${savedRows ? settingsHTML`<div class="settings-eq-list"><h4>已保存的预设</h4>${savedRows}</div>` : ""}
+    <p class="settings-small" id="settings-eq-status" role="status">${esc(settingsEQStatusText())}</p>`;
+}
+function settingsPaintEQ() {
+  const el = $("#settings-eq-body"); if (!el) return;
+  const eq = SETTINGS.eq;
+  const signature = JSON.stringify([eq ? eq.devices.map(d => `${d.node}::${d.hw}`) : null, settingsEQDeviceKey(eq), eq ? eq.cfg : null, eq ? eq.bypass : false, eq ? eq.presets : null, typeof I18n !== "undefined" ? I18n.locale : "zh-CN"]);
+  if (el.dataset.signature === signature) return;
+  el.dataset.signature = signature;
+  el.innerHTML = settingsEQPanel();
+}
+function settingsPaintEQStatus() {
+  const el = $("#settings-eq-status"); if (el) el.textContent = settingsEQStatusText();
+}
+// One read of every node's outputs rather than a second endpoint: the card is meant to look at the
+// same rows the device list already shows, and a console page tolerates a few small requests.
+async function settingsRefreshEQ(current) {
+  if (!$("#settings-eq-body")) return;
+  const seq = ++SETTINGS_EQ.seq;
+  const alive = () => (!current || current()) && seq === SETTINGS_EQ.seq;
+  if (!settingsAdmin()) { SETTINGS.eq = null; settingsPaintEQ(); return; }
+  settingsError("settings-eq-error", "");
+  try {
+    const nodes = await api("GET", "/nodes");
+    if (!alive()) return;
+    const devices = [];
+    for (const n of Array.isArray(nodes) ? nodes : []) {
+      if (!n || !n.node_id) continue;
+      const read = await api("GET", `/nodes/${enc(n.node_id)}/devices`).catch(() => null);
+      if (!alive()) return;
+      for (const d of read?.devices || []) {
+        if (!d || !d.hw) continue;
+        devices.push({ node: n.node_id, alias: n.alias || n.name || n.node_id, hw: d.hw, name: d.name || d.reported_name || d.hw, transport: d.transport || "alsa" });
+      }
+    }
+    const presets = await api("GET", "/dsp/presets");
+    if (!alive()) return;
+    const remembered = settingsEQDeviceKey(SETTINGS.eq);
+    const picked = devices.find(d => `${d.node}::${d.hw}` === remembered) || devices[0] || null;
+    SETTINGS.eq = { devices, presets: Array.isArray(presets) ? presets : [], node: picked ? picked.node : "", hw: picked ? picked.hw : "", cfg: null, bypass: false, savedAt: 0, dirty: false };
+    settingsPaintEQ();
+    if (picked) await settingsLoadEQDevice(alive);
+  } catch (e) {
+    if (alive()) await settingsFailure(e, "settings-eq-error");
+  }
+}
+async function settingsLoadEQDevice(alive) {
+  const eq = SETTINGS.eq; if (!eq || !eq.node || !eq.hw) return;
+  const seq = SETTINGS_EQ.seq;
+  const settled = () => (!alive || alive()) && seq === SETTINGS_EQ.seq;
+  try {
+    const raw = await api("GET", `/nodes/${enc(eq.node)}/devices/${enc(eq.hw)}/dsp`);
+    if (!settled()) return;
+    eq.cfg = settingsEQReadConfig(raw); eq.bypass = !!raw?.bypass; eq.savedAt = 0; eq.dirty = false;
+    settingsPaintEQ();
+  } catch (e) { if (settled()) await settingsFailure(e, "settings-eq-error"); }
+}
+// Slider drags would otherwise be one PUT per step. The server cross-fades coefficients over a
+// short ramp, so one write per burst is both enough and click-free; a write that arrives while an
+// earlier one is still in flight stays queued instead of being dropped.
+function settingsEQSaveSoon() {
+  const eq = SETTINGS.eq; if (!eq) return;
+  eq.dirty = true;
+  clearTimeout(SETTINGS_EQ.timer);
+  SETTINGS_EQ.timer = setTimeout(settingsEQSave, 400);
+}
+async function settingsEQSave() {
+  clearTimeout(SETTINGS_EQ.timer);
+  const eq = SETTINGS.eq;
+  if (!eq || !eq.cfg || !eq.node || !eq.hw || !eq.dirty || !settingsAdmin()) return;
+  if (SETTINGS.busy.has(SETTINGS_EQ_TASK)) { SETTINGS_EQ.timer = setTimeout(settingsEQSave, 300); return; }
+  const seq = SETTINGS_EQ.seq, node = eq.node, hw = eq.hw;
+  const cfg = JSON.parse(JSON.stringify(eq.cfg));
+  eq.dirty = false;
+  SETTINGS.busy.add(SETTINGS_EQ_TASK); settingsApplyAccess(); settingsPaintEQStatus();
+  try {
+    await api("PUT", `/nodes/${enc(node)}/devices/${enc(hw)}/dsp`, cfg);
+    if (seq !== SETTINGS_EQ.seq || !SETTINGS.eq) return;
+    SETTINGS.eq.savedAt = Date.now();
+    settingsPaintEQStatus();
+  } catch (e) {
+    if (seq === SETTINGS_EQ.seq) await settingsFailure(e, "settings-eq-error");
+  } finally {
+    SETTINGS.busy.delete(SETTINGS_EQ_TASK); settingsApplyAccess();
+  }
+}
+function settingsEQPickDevice(key) {
+  const eq = SETTINGS.eq; if (!eq) return;
+  const at = key.indexOf("::");
+  const node = at > 0 ? key.slice(0, at) : "", hw = at > 0 ? key.slice(at + 2) : "";
+  if (!node || !hw || (node === eq.node && hw === eq.hw)) return;
+  clearTimeout(SETTINGS_EQ.timer);
+  SETTINGS_EQ.seq++;
+  eq.node = node; eq.hw = hw; eq.cfg = null; eq.bypass = false; eq.savedAt = 0; eq.dirty = false;
+  settingsPaintEQ();
+  settingsLoadEQDevice();
+}
+function settingsEQPickPreset(id) {
+  const eq = SETTINGS.eq; if (!eq || !eq.cfg) return;
+  const preset = eq.presets.find(p => p.id === id);
+  if (!preset) { eq.cfg.preset = id; return; }
+  // Choosing a curve moves the sliders; the enable switch stays as the listener left it.
+  const curve = settingsEQReadConfig(preset);
+  eq.cfg.preset = preset.id; eq.cfg.preamp = curve.preamp; eq.cfg.mode = curve.mode; eq.cfg.peq = curve.peq; eq.cfg.bands = curve.bands;
+}
+async function settingsEQPresetSave() {
+  const eq = SETTINGS.eq;
+  if (!eq || !eq.cfg || SETTINGS.busy.has(SETTINGS_EQ_TASK) || !settingsRequireAdmin()) return;
+  const input = $("#settings-eq-preset-name"), name = (input?.value || "").trim();
+  if (!name || Array.from(name).length > 40) { settingsError("settings-eq-error", "请填写 1-40 个字符的预设名称。"); return; }
+  const seq = SETTINGS_EQ.seq;
+  SETTINGS.busy.add(SETTINGS_EQ_TASK); settingsApplyAccess();
+  try {
+    const saved = await api("POST", "/dsp/presets", { name, config: eq.cfg });
+    if (!saved || !saved.id) throw new Error("服务端未返回预设标识，请刷新后重试。");
+    const presets = await api("GET", "/dsp/presets");
+    if (seq !== SETTINGS_EQ.seq || !SETTINGS.eq) return;
+    SETTINGS.eq.presets = Array.isArray(presets) ? presets : SETTINGS.eq.presets;
+    // Naming the curve also points this device at it, so the dropdown label stays the truth.
+    SETTINGS.eq.cfg.preset = saved.id;
+    await api("PUT", `/nodes/${enc(SETTINGS.eq.node)}/devices/${enc(SETTINGS.eq.hw)}/dsp`, SETTINGS.eq.cfg);
+    if (seq !== SETTINGS_EQ.seq || !SETTINGS.eq) return;
+    SETTINGS.eq.savedAt = Date.now();
+    if (input) input.value = "";
+    settingsToast(settingsT("已保存预设「{name}」。", { name: settingsEQPresetName(saved) }), "ok");
+    settingsPaintEQ();
+  } catch (e) { await settingsFailure(e, "settings-eq-error"); }
+  finally { SETTINGS.busy.delete(SETTINGS_EQ_TASK); settingsApplyAccess(); }
+}
+async function settingsEQPresetDelete(id) {
+  const eq = SETTINGS.eq;
+  if (!eq || SETTINGS.busy.has(SETTINGS_EQ_TASK) || !settingsRequireAdmin()) return;
+  const preset = eq.presets.find(p => p.id === id);
+  if (!preset) return;
+  const ok = await confirmDlg({ title: settingsT("删除 EQ 预设？"), message: settingsT("删除「{name}」只把它从下拉列表移除；正在使用该曲线的设备保持现有增益不变。", { name: settingsEQPresetName(preset) }), okText: settingsT("删除预设") });
+  if (!ok) return;
+  const seq = SETTINGS_EQ.seq;
+  SETTINGS.busy.add(SETTINGS_EQ_TASK); settingsApplyAccess();
+  try {
+    await api("DELETE", `/dsp/presets/${enc(id)}`);
+    if (seq !== SETTINGS_EQ.seq || !SETTINGS.eq) return;
+    // The device row keeps the gains it was built from; the server downgrades the dead label
+    // when it reads the curve back, so no rewrite is needed here.
+    SETTINGS.eq.presets = SETTINGS.eq.presets.filter(p => p.id !== id);
+    if (SETTINGS.eq.cfg && SETTINGS.eq.cfg.preset === id) SETTINGS.eq.cfg.preset = "custom";
+    settingsToast("预设已删除。", "ok");
+    settingsPaintEQ();
+  } catch (e) { await settingsFailure(e, "settings-eq-error"); }
+  finally { SETTINGS.busy.delete(SETTINGS_EQ_TASK); settingsApplyAccess(); }
 }
 async function settingsEnsureIdle() {
   const nodes = await api("GET", "/nodes");
@@ -1341,6 +1882,16 @@ Object.assign(ACT, {
   "settings-dav-pick": ds => settingsDavPick(ds.path),
   "settings-dav-save": () => settingsDavSave(),
   "settings-dav-cancel": () => closeModal(),
+  "settings-baidu-add": () => settingsBaiduOpen(),
+  "settings-baidu-auth": () => settingsBaiduAuth(),
+  "settings-baidu-next": () => settingsBaiduStep(SETTINGS_BAUDU.step + 1),
+  "settings-baidu-prev": () => settingsBaiduStep(SETTINGS_BAUDU.step - 1),
+  "settings-baidu-up": () => settingsBaiduBrowse(SETTINGS_BAUDU.parent),
+  "settings-baidu-refresh": () => settingsBaiduBrowse(SETTINGS_BAUDU.dir),
+  "settings-baidu-enter": ds => settingsBaiduBrowse(ds.path),
+  "settings-baidu-pick": ds => settingsBaiduPick(ds.path),
+  "settings-baidu-save": () => settingsBaiduSave(),
+  "settings-baidu-cancel": () => closeModal(),
   "settings-mount-action": ds => settingsMountAction(ds),
   "settings-mount-test": ds => settingsMountTest(ds.id),
   "settings-mount-edit": ds => settingsEditMount(ds.id),
@@ -1350,17 +1901,42 @@ Object.assign(ACT, {
   "settings-backup": () => settingsBackup(),
   "settings-restore": () => settingsRestore(),
   "settings-cleanup": ds => settingsCleanup(ds.kind),
+  "settings-cover-fill-run": () => settingsCoverFillRun(),
+  "settings-cover-fill-reset": () => settingsCoverFillReset(),
   "metadata-preview": () => settingsMetadataPreview(),
   "metadata-apply": () => settingsMetadataApply(),
   "album-regroup-preview": () => settingsAlbumRegroupPreview(),
   "album-regroup-apply": () => settingsAlbumRegroupApply(),
   "text-repair-preview": () => settingsTextRepairPreview(),
-  "text-repair-apply": () => settingsTextRepairApply()
+  "text-repair-apply": () => settingsTextRepairApply(),
+  "settings-eq-refresh": () => settingsRefreshEQ(),
+  "settings-eq-preset-save": () => settingsEQPresetSave(),
+  "settings-eq-preset-delete": ds => settingsEQPresetDelete(ds.id)
 });
 Object.assign(CHG, {
   "settings-restore-file": el => settingsRestoreFileChanged(el),
   "settings-mount-scan": el => settingsScanSync(el.dataset.id),
-  "settings-dav-provider": el => settingsDavProvider(el.value)
+  "settings-dav-provider": el => settingsDavProvider(el.value),
+  "settings-eq-device": el => settingsEQPickDevice(el.value),
+  "settings-eq-enabled": el => { const eq = SETTINGS.eq; if (!eq || !eq.cfg) return; eq.cfg.enabled = el.checked; eq.savedAt = 0; settingsPaintEQStatus(); settingsEQSaveSoon(); },
+  // Picking a preset rewrites the whole slider set, so the panel repaints; a slider move only
+  // updates its own readout, which keeps the drag under the pointer.
+  "settings-eq-preset": el => { settingsEQPickPreset(el.value); settingsPaintEQ(); settingsEQSaveSoon(); },
+  "settings-eq-band": el => {
+    const eq = SETTINGS.eq; if (!eq || !eq.cfg) return;
+    const i = Number(el.dataset.band), gain = Number(el.value);
+    eq.cfg.bands[i] = gain; eq.cfg.preset = "custom"; eq.savedAt = 0;
+    const lab = $(`#settings-eq-band-${i}`); if (lab) lab.textContent = settingsEQFixed(gain);
+    const sel = $('#settings-eq-body [data-change="settings-eq-preset"]'); if (sel) sel.value = "custom";
+    settingsPaintEQStatus(); settingsEQSaveSoon();
+  },
+  "settings-eq-preamp": el => {
+    const eq = SETTINGS.eq; if (!eq || !eq.cfg) return;
+    eq.cfg.preamp = Number(el.value); eq.cfg.preset = "custom"; eq.savedAt = 0;
+    const val = $("#settings-eq-preamp-val"); if (val) val.textContent = settingsEQFixed(el.value);
+    const sel = $('#settings-eq-body [data-change="settings-eq-preset"]'); if (sel) sel.value = "custom";
+    settingsPaintEQStatus(); settingsEQSaveSoon();
+  }
 });
 function settingsCaptureAccess(event) {
   if (!settingsHere() || settingsAdmin()) return;

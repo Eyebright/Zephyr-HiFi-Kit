@@ -214,6 +214,23 @@ func parseID3v2(r io.ReaderAt, offset, available int64, encoding string) (Tags, 
 			}
 			return
 		}
+		// MusicBrainz identifiers live in two frames id3Field has no opinion about:
+		// TXXX holds a free-text description and its value, UFID an owner and an
+		// identifier. Picard writes the album id into TXXX and the recording id into
+		// UFID, and MP3 is never handed to audiometa (needsAudioMeta only matches Ogg
+		// and MP4), so reading them here is the only way the cover filler gets a key.
+		if id == "TXXX" || id == "TXX" {
+			if desc, value, ok := id3UserTextFrame(data, encoding); ok {
+				tags.set(desc, value)
+			}
+			return
+		}
+		if id == "UFID" || id == "UFI" {
+			if owner, value, ok := id3UniqueFileID(data); ok && owner == musicBrainzOwner {
+				tags.set("MUSICBRAINZ_TRACKID", value)
+			}
+			return
+		}
 		if field != "" && len(data) <= maxTagValueBytes+1 {
 			for _, value := range id3TextValues(data, version, encoding) {
 				tags.set(field, value)
@@ -221,6 +238,49 @@ func parseID3v2(r io.ReaderAt, offset, available int64, encoding string) (Tags, 
 		}
 	})
 	return tags, err
+}
+
+// musicBrainzOwner is the UFID owner that means "this is a MusicBrainz recording
+// id". The frame is shared with Amazon's ASIN and every other registry, so the owner
+// decides whether the payload is an identifier at all.
+const musicBrainzOwner = "http://musicbrainz.org"
+
+// id3UserTextFrame splits a TXXX (v2.3/2.4) or TXX (v2.2) frame into description and
+// value. The terminator is one byte for Latin-1 and UTF-8 and two for UTF-16, and it
+// has to be cut at an even offset for the 16-bit codings or a description whose
+// second byte happens to be zero swallows part of the value.
+func id3UserTextFrame(data []byte, encoding string) (desc, value string, ok bool) {
+	if len(data) < 3 {
+		return "", "", false
+	}
+	coding := data[0]
+	if coding > 3 {
+		return "", "", false
+	}
+	raw, rest, ok := cutID3LyricsString(coding, data[1:])
+	if !ok {
+		return "", "", false
+	}
+	desc = strings.TrimSpace(decodeID3LyricsText(coding, raw, encoding))
+	value = strings.TrimSpace(decodeID3LyricsText(coding, rest, encoding))
+	if desc == "" || value == "" {
+		return "", "", false
+	}
+	return desc, value, true
+}
+
+// id3UniqueFileID splits a UFID frame at the owner's terminating NUL. The identifier
+// after it is binary and at most 64 bytes, which is why it is not run through the
+// text decoder: an MBID is ASCII, and re-decoding it would let a legacy codepage
+// rewrite it into something that is not.
+func id3UniqueFileID(data []byte) (owner, id string, ok bool) {
+	i := bytes.IndexByte(data, 0)
+	if i <= 0 || i+1 >= len(data) {
+		return "", "", false
+	}
+	owner = string(data[:i])
+	id = strings.TrimRight(string(data[i+1:]), "\x00")
+	return owner, id, owner != "" && id != ""
 }
 
 // walkID3v2 iterates the frames of an ID3v2 tag, handing each decoded frame

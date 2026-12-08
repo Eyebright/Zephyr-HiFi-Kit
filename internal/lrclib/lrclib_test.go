@@ -261,23 +261,16 @@ func TestRetryAfterAcceptsHTTPDate(t *testing.T) {
 	}
 }
 
-func TestNormalizeNameDropsDecorations(t *testing.T) {
-	for _, pair := range [][2]string{
-		{"Song (Live at Royal Albert Hall)", "song"},
-		{"歌 [现场版]", "歌"},
-		{"Don't Stop Me Now - 1991 Remaster", "dontstopmenow1991remaster"},
-	} {
-		if got := normalizeName(pair[0]); got != pair[1] {
-			t.Fatalf("normalizeName(%q) = %q, want %q", pair[0], got, pair[1])
-		}
+// Name normalisation itself is covered in internal/textnorm, which owns the rules.
+// What matters here is that a decorated tag still matches the entry LRCLIB carries.
+func TestScoreMatchIgnoresDecorationsAndRejectsCovers(t *testing.T) {
+	q := Query{Artist: "Queen", Title: "Don't Stop Me Now", Album: "Jazz"}
+	hit := Lyrics{TrackName: "Don't Stop Me Now", ArtistName: "Queen", AlbumName: "Jazz", Synced: "[00:01.00]a"}
+	if scoreMatch(hit, q) <= 0 {
+		t.Fatal("an exact entry must score above the rejection threshold")
 	}
-	// The annotation is stripped with its contents, so a file tagged "Song (Live)"
-	// matches the plain title the database carries — and a title that only shares the
-	// words does not.
-	if !sameName("Song (Live)", "song") {
-		t.Fatal("bracketed decoration must not decide a title match")
-	}
-	if sameName("Song (Live)", "song live") {
-		t.Fatal("a title without the decoration is not the same as one spelled it out")
+	cover := Lyrics{TrackName: "Don't Stop Me Now", ArtistName: "Weird Al", Synced: "[00:01.00]a"}
+	if scoreMatch(cover, q) != -1 {
+		t.Fatal("a different artist on the same title is not the song the library holds")
 	}
 }

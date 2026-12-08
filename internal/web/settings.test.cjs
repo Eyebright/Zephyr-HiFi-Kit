@@ -1240,3 +1240,215 @@ test("provider presets are invisible and inert for a locked session", () => {
   assert.equal(h.elements.get(".modal-body").innerHTML, "", "a locked change opens nothing");
   assert.deepEqual(h.calls, [], "a locked change contacts no endpoint");
 });
+
+test("the EQ card tunes one device and keeps named curves", async () => {
+  const h = harness(); h.open("profile");
+  h.run("SETTINGS.session={authenticated:true};toast=()=>{};confirmDlg=async()=>true");
+  const zero = new Array(16).fill(0);
+  let presets = [
+    { id: "flat", name_zh: "平直", name_en: "Flat", preamp: 0, bands: zero.slice() },
+    { id: "rock", name_zh: "摇滚", name_en: "Rock", preamp: -1, bands: zero.slice() }
+  ];
+  let stored = { enabled: false, preset: "flat", preamp: 0, bands: zero.slice(), mode: "graphic", peq: [] };
+  let bypass = false;
+  const writes = [];
+  h.fetchHandler = (route, opts = {}) => {
+    const method = opts.method || "GET";
+    if (route === "/api/v1/nodes") return response([{ node_id: "node-1", alias: "书房主机" }, { node_id: "node-2", alias: "客厅" }]);
+    if (route === "/api/v1/nodes/node-1/devices") return response({ devices: [{ hw: "hw:1,0", name: "USB DAC", transport: "alsa" }] });
+    if (route === "/api/v1/nodes/node-2/devices") return response({ devices: [{ hw: "dlna-1", reported_name: "Renderer", transport: "dlna" }] });
+    if (route === "/api/v1/dsp/presets" && method === "GET") return response(presets);
+    if (route === "/api/v1/dsp/presets" && method === "POST") {
+      const body = JSON.parse(opts.body);
+      const view = { id: "saved-1", name_zh: body.name, name_en: body.name, preamp: body.config.preamp, bands: body.config.bands, mode: body.config.mode, user: true };
+      presets = presets.concat([view]);
+      return response(view);
+    }
+    if (route === "/api/v1/dsp/presets/saved-1" && method === "DELETE") { presets = presets.filter(p => p.id !== "saved-1"); return response({ deleted: true }); }
+    if (route === "/api/v1/nodes/node-1/devices/hw%3A1%2C0/dsp") {
+      if (method === "PUT") { const cfg = JSON.parse(opts.body); writes.push(cfg); stored = cfg; return response({ ok: true }); }
+      return response({ ...stored, bypass });
+    }
+    if (route === "/api/v1/nodes/node-2/devices/dlna-1/dsp") {
+      if (method === "PUT") { const cfg = JSON.parse(opts.body); writes.push(cfg); stored = cfg; return response({ ok: true }); }
+      return response({ ...stored, bypass });
+    }
+    throw new Error("unexpected EQ request " + method + " " + route);
+  };
+  await h.run("settingsRefreshEQ()");
+  assert.equal(h.run("SETTINGS.eq.node"), "node-1", "the first output is the one shown");
+  const panel = () => h.elements.get("#settings-eq-body").innerHTML;
+  assert.match(panel(), /书房主机 · USB DAC/, "the picker names the terminal and the output together");
+  assert.equal((panel().match(/data-change="settings-eq-band"/g) || []).length, 16, "every band gets one slider");
+  assert.equal((panel().match(/data-change="settings-eq-preset"/g) || []).length, 1);
+  assert.doesNotMatch(panel(), /UPnP 渲染器/, "an ALSA card has nothing to warn about");
+  assert.deepEqual(writes, [], "reading a curve sends no write");
+
+  h.run("CHG['settings-eq-band']({dataset:{band:'0'},value:'3'})");
+  assert.equal(h.run("SETTINGS.eq.cfg.bands[0]"), 3);
+  assert.equal(h.run("SETTINGS.eq.cfg.preset"), "custom", "a hand move stops naming a reference curve");
+  assert.equal(h.run("SETTINGS.eq.dirty"), true);
+  await h.run("settingsEQSave()");
+  assert.deepEqual(writes.map(w => [w.bands[0], w.preset, w.enabled]), [[3, "custom", false]], "one write per burst, switch untouched");
+  assert.equal(h.run("SETTINGS.eq.dirty"), false);
+  assert.equal(h.run("SETTINGS.busy.has('eq')"), false, "the busy flag is released even after a save");
+
+  // Naming a curve keeps it: the preset joins the dropdown and the device is pointed at it.
+  h.elements.set("#settings-eq-preset-name", { value: "书房 + 低音", dataset: {} });
+  await h.run("ACT['settings-eq-preset-save']()");
+  assert.equal(h.run("SETTINGS.eq.cfg.preset"), "saved-1");
+  assert.equal(writes.length, 2, "the saved name is written back to the device too");
+  assert.equal(writes[1].preset, "saved-1");
+  assert.match(panel(), /书房 \+ 低音/, "the saved curve is listed for deletion");
+  assert.equal(h.run("SETTINGS.eq.devices.length"), 2);
+
+  await h.run("ACT['settings-eq-preset-delete']({id:'saved-1'})");
+  assert.equal(h.run("SETTINGS.eq.presets.some(p => p.id === 'saved-1')"), false);
+  assert.equal(h.run("SETTINGS.eq.cfg.preset"), "custom", "a device left pointing at a deleted curve reads as custom");
+  assert.equal(writes.length, 2, "deleting a preset rewrites no device");
+
+  // Another output means another memory, and a renderer has to be told it is out of reach.
+  bypass = true;
+  await h.run("(async () => { CHG['settings-eq-device']({value:'node-2::dlna-1'}); await settingsLoadEQDevice(); })()");
+  assert.equal(h.run("SETTINGS.eq.hw"), "dlna-1");
+  assert.match(panel(), /UPnP 渲染器/, "a pull-based renderer cannot be equalised by the server");
+  assert.match(panel(), /位完美会话/, "a bit-perfect session shows the bypass it is running");
+  assert.match(panel(), /<input type="checkbox"[^>]*disabled/, "the enable switch is off-limits while bypassed");
+
+  // A locked console browses nothing and writes nothing.
+  h.run("SETTINGS.session={authenticated:false}");
+  await h.run("settingsRefreshEQ()");
+  assert.equal(h.run("SETTINGS.eq"), null);
+  assert.match(panel(), /解锁管理员/, "the card says what unlocks it");
+  assert.equal(writes.length, 2, "locking the page sent no further write");
+});
+
+// The card is authored in simplified Chinese and translated by literal, so an English console that
+// still shows a sentence from the source means a missing dictionary entry rather than a bug in the panel.
+test("the EQ card speaks every console language", async () => {
+  const h = harness(); h.open("profile");
+  h.run("SETTINGS.session={authenticated:true};toast=()=>{};confirmDlg=async()=>true");
+  const zero = new Array(16).fill(0);
+  let bypass = false;
+  h.fetchHandler = (route, opts = {}) => {
+    const method = opts.method || "GET";
+    if (route === "/api/v1/nodes") return response([{ node_id: "study", alias: "Study" }]);
+    if (route === "/api/v1/nodes/study/devices") return response({ devices: [{ hw: "card0", name: "USB DAC", transport: "dlna" }] });
+    if (route === "/api/v1/dsp/presets") return response([
+      { id: "flat", name_zh: "Flat", name_en: "Flat", preamp: 0, bands: zero.slice() },
+      { id: "warm", name_zh: "Warm", name_en: "Warm", preamp: -2, bands: [6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -3, 0], mode: "graphic", user: true },
+      { id: "wide", name_zh: "Wide", name_en: "Wide", mode: "peq", peq: [{ type: "peaking", freq: 120, gain: 2, q: 0.8 }, { type: "lowshelf", freq: 40, gain: 1.5, q: 0.7 }], user: true }
+    ]);
+    if (route === "/api/v1/nodes/study/devices/card0/dsp") return response({ enabled: true, preset: "flat", preamp: 0, bands: zero.slice(), mode: "graphic", peq: [], bypass });
+    throw new Error("unexpected locale request " + method + " " + route);
+  };
+  for (const locale of ["zh-CN", "zh-TW", "en"]) {
+    h.run(`I18n.setPreference(${JSON.stringify(locale)})`);
+    await h.run("settingsRefreshEQ()");
+    const panel = h.elements.get("#settings-eq-body").innerHTML;
+    assert.equal((panel.match(/data-change="settings-eq-band"/g) || []).length, 16, locale + " renders the full slider set");
+    assert.match(panel, /settings-eq-preset-name/, locale + " keeps the save field");
+    if (locale === "en") {
+      assert.doesNotMatch(panel, /[\u3400-\u9fff]/, "English still shows authored Chinese: " + panel.replace(/\s+/g, " ").slice(0, 400));
+      assert.match(panel, /Playback device|Preset curve|Preamp/);
+      assert.match(panel, /2 PEQ bands/, "a stored PEQ curve is described rather than left blank");
+      assert.match(panel, /2 bands adjusted, peak 6\.0 dB/);
+      assert.match(panel, /Delete preset/, "a stored curve offers removal; a reference curve does not");
+    }
+    if (locale === "zh-TW") assert.match(panel, /播放設備|前置增益/);
+  }
+  bypass = true;
+  h.run("I18n.setPreference('en')");
+  await h.run("settingsRefreshEQ()");
+  const warn = h.elements.get("#settings-eq-body").innerHTML;
+  assert.match(warn, /renderer|bit-perfect/i, "the two limits are explained in the operator's language");
+  assert.doesNotMatch(warn, /[\u3400-\u9fff]/);
+});
+
+// The cover fill card sits in the maintenance section and gives the operator two buttons: one to
+// re-queue every album still missing a picture, and one to roll back the ones the server fetched
+// online. The preview endpoint is the gate before the rollback, so an operator sees what will be
+// cleared before confirming.
+test("the cover fill card re-queues missing albums and rolls back online covers", async () => {
+  const h = harness(); h.open("maintenance");
+  h.run("SETTINGS.session={authenticated:true};toast=()=>{};confirmDlg=async()=>true");
+  let coverFill = {
+    online: true, auto_fill: true, deezer: false, min_score: 70, batch: 10,
+    albums_missing: 42, queued: 5, running: 2, pending: 3, manual: 1, resolved: 30, disabled: 0, reviewed: 4, online_covers: 20
+  };
+  let preview = { albums: 15, images: 20, kept: 5, applied: false };
+  let reset = { albums: 15, images: 20, kept: 5, applied: true };
+  const posts = [];
+  h.fetchHandler = (route, opts = {}) => {
+    const method = opts.method || "GET";
+    if (route === "/api/v1/settings/maintenance") return response({ counts: { mounts: 1, history: 100, covers: 50, audit: 200, covers_bytes: 1048576, covers_orphan: 3, covers_missing: 42, lyrics: 10, lyrics_bytes: 524288, lyrics_synced: 8 }, cover_fill: coverFill });
+    if (route === "/api/v1/settings/maintenance/cover-fill" && method === "POST") {
+      posts.push("fill");
+      coverFill = { ...coverFill, queued: coverFill.queued + coverFill.albums_missing, albums_missing: 0 };
+      return response({ enqueued: 42, status: coverFill });
+    }
+    if (route === "/api/v1/settings/maintenance/cover-fill-preview" && method === "GET") return response(preview);
+    if (route === "/api/v1/settings/maintenance/cover-fill/reset" && method === "POST") {
+      const body = JSON.parse(opts.body);
+      if (body.confirm !== "RESET") throw new Error("reset without confirm");
+      posts.push("reset");
+      coverFill = { ...coverFill, online_covers: coverFill.online_covers - reset.images };
+      return response(reset);
+    }
+    throw new Error("unexpected cover fill request " + method + " " + route);
+  };
+  await h.run("settingsRefreshMaintenance(() => true)");
+  const panel = () => h.elements.get("#settings-cover-fill-body").innerHTML;
+  assert.match(panel(), /在线补图已开启/, "the status line reads the online flag");
+  assert.match(panel(), /扫描后自动补全/, "the status line reads the auto-fill flag");
+  assert.doesNotMatch(panel(), /Deezer 兜底已开启/, "a disabled fallback is not listed");
+  assert.match(panel(), /42/, "the missing count is shown");
+  assert.match(panel(), /20/, "the online cover count is shown");
+  assert.match(panel(), /立即补全封面/, "the fill button is present");
+  assert.match(panel(), /回滚在线封面/, "the rollback button is present");
+
+  // The fill button queues without a confirmation dialog; the rollback previews first.
+  await h.run("ACT['settings-cover-fill-run']()");
+  assert.deepEqual(posts, ["fill"], "the fill button posts once");
+  assert.equal(h.run("SETTINGS.maintenance.cover_fill.albums_missing"), 0, "the missing count drops to zero after enqueue");
+  assert.equal(h.run("SETTINGS.busy.has('cover-fill')"), false, "the busy flag is released after the fill");
+
+  // The rollback previews, confirms, then posts; a cancelled confirm stops the write.
+  h.run("confirmDlg=async()=>false");
+  await h.run("ACT['settings-cover-fill-reset']()");
+  assert.deepEqual(posts, ["fill"], "a cancelled confirm sends no reset");
+  h.run("confirmDlg=async()=>true");
+  await h.run("ACT['settings-cover-fill-reset']()");
+  assert.deepEqual(posts, ["fill", "reset"], "a confirmed reset posts once");
+  assert.equal(h.run("SETTINGS.maintenance.cover_fill.online_covers"), 0, "the online cover count drops after rollback");
+  assert.equal(h.run("SETTINGS.busy.has('cover-fill')"), false, "the busy flag is released after the reset");
+});
+
+// The cover fill card is authored in simplified Chinese and translated by literal, so an English
+// console that still shows a sentence from the source means a missing dictionary entry.
+test("the cover fill card speaks every console language", async () => {
+  const h = harness(); h.open("maintenance");
+  h.run("SETTINGS.session={authenticated:true};toast=()=>{};confirmDlg=async()=>true");
+  const coverFill = {
+    online: true, auto_fill: false, deezer: true, min_score: 70, batch: 10,
+    albums_missing: 10, queued: 0, running: 0, pending: 0, manual: 0, resolved: 5, disabled: 0, reviewed: 2, online_covers: 8
+  };
+  h.fetchHandler = (route) => {
+    if (route === "/api/v1/settings/maintenance") return response({ counts: { mounts: 1, history: 0, covers: 0, audit: 0, covers_bytes: 0, covers_orphan: 0, covers_missing: 10, lyrics: 0, lyrics_bytes: 0, lyrics_synced: 0 }, cover_fill: coverFill });
+    throw new Error("unexpected locale request " + route);
+  };
+  for (const locale of ["zh-CN", "zh-TW", "en"]) {
+    h.run(`I18n.setPreference(${JSON.stringify(locale)})`);
+    await h.run("settingsRefreshMaintenance(() => true)");
+    const panel = h.elements.get("#settings-cover-fill-body").innerHTML;
+    assert.match(panel, /立即补全封面|立即補全封面|Fill covers now/, locale + " renders the fill button");
+    assert.match(panel, /回滚在线封面|復原線上封面|Roll back online covers/, locale + " renders the rollback button");
+    if (locale === "en") {
+      assert.doesNotMatch(panel, /[\u3400-\u9fff]/, "English still shows authored Chinese: " + panel.replace(/\s+/g, " ").slice(0, 400));
+      assert.match(panel, /Online cover fill is on/, "the online flag is translated");
+      assert.match(panel, /Deezer fallback is on/, "the Deezer flag is translated");
+      assert.match(panel, /Albums to fill|Enqueued|Online covers/, "the count labels are translated");
+    }
+    if (locale === "zh-TW") assert.match(panel, /封面補全|線上封面/);
+  }
+});

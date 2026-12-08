@@ -86,6 +86,7 @@ type Client struct {
 	tr      *http.Transport
 	sleep   func(time.Duration)
 	listMax int
+	digest  *digestState // cached Digest challenge for Digest auth
 
 	mu         sync.Mutex
 	incomplete bool
@@ -170,6 +171,7 @@ func New(cfg Config) (*Client, error) {
 		tr:      tr,
 		sleep:   time.Sleep,
 		listMax: listMax,
+		digest:  &digestState{},
 	}
 	c.meta = &http.Client{
 		Transport: tr,
@@ -342,7 +344,10 @@ func (c *Client) build(ctx context.Context, r request) (*http.Request, error) {
 		return nil, newError(KindInvalidURL, r.op, r.rel, "cannot build request URL")
 	}
 	// Credentials go in a header, never in the URL.
-	if c.cfg.Username != "" || c.cfg.Password != "" {
+	// Try Digest auth first if we have a cached challenge; fall back to Basic.
+	if auth := c.digest.get(c.pathFor(r), c.cfg.Username, c.cfg.Password, r.method); auth != "" {
+		req.Header.Set("Authorization", auth)
+	} else if c.cfg.Username != "" || c.cfg.Password != "" {
 		req.SetBasicAuth(c.cfg.Username, c.cfg.Password)
 	}
 	if r.body != "" {
@@ -362,6 +367,7 @@ func (c *Client) build(ctx context.Context, r request) (*http.Request, error) {
 // during the NAS's boot storm deserves another attempt instead of a failed scan.
 func (c *Client) send(ctx context.Context, r request) (*http.Response, error) {
 	var last *Error
+	digestRetry := false
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		if attempt > 1 {
 			if err := c.pause(ctx, attempt, r, last); err != nil {
@@ -402,6 +408,18 @@ func (c *Client) send(ctx context.Context, r request) (*http.Response, error) {
 			e.Message = "server redirected the request; the configured URL is probably missing a path component"
 			drain(resp)
 			return nil, e
+		}
+		// Handle 401 with Digest challenge: parse the challenge, cache it, and retry once.
+		// This retry does not count against maxAttempts because it is an auth negotiation,
+		// not a transient failure.
+		if resp.StatusCode == http.StatusUnauthorized && !digestRetry {
+			if ch := parseDigestChallenge(resp.Header); ch != nil {
+				c.digest.set(ch)
+				digestRetry = true
+				drain(resp)
+				attempt-- // Do not count this as a real attempt.
+				continue
+			}
 		}
 		e := statusError(r.op, resp.StatusCode, resp.Header, r.rel)
 		if r.keepBody && isDepthStatus(resp.StatusCode) {

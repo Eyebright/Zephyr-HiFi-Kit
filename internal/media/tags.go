@@ -26,6 +26,20 @@ type Tags struct {
 	// Compilation marks a various-artist release; it decides album grouping
 	// when no album-artist tag is present.
 	Compilation bool
+	// MusicBrainzAlbumID is the release identifier Picard and MusicBrainz-based
+	// taggers write (Vorbis MUSICBRAINZ_ALBUMID, ID3 TXXX "MusicBrainz Album Id",
+	// MP4 freeform atom). It is the only key that turns a library album into one
+	// exact Cover Art Archive item, which is why the cover filler asks for it
+	// before it searches by name.
+	MusicBrainzAlbumID string
+	// MusicBrainzReleaseGroupID is the same idea one level up: the work's release
+	// group, whose archive entry is the artwork shared by every pressing.
+	MusicBrainzReleaseGroupID string
+	// MusicBrainzRecordingID names the track, not the album: ID3 carries it in the
+	// UFID frame owned by musicbrainz.org and Vorbis in MUSICBRAINZ_TRACKID. It
+	// cannot address cover art directly, but it lists the releases a recording
+	// actually appears on, which beats guessing from a name.
+	MusicBrainzRecordingID string
 }
 
 const (
@@ -310,6 +324,54 @@ func (tags *Tags) parseWAVInfo(b []byte, encoding string) error {
 	return nil
 }
 
+// mbIDField names which identifier a raw tag key carries. Taggers disagree about
+// separators (Vorbis writes MUSICBRAINZ_ALBUMID, an ID3 TXXX description reads
+// "MusicBrainz Album Id") and about the album/release wording, so the key is folded
+// before it is matched. Returns "", "release", "releasegroup" or "recording".
+func mbIDField(key string) string {
+	k := strings.ToUpper(strings.TrimSpace(key))
+	if !strings.HasPrefix(k, "MUSICBRAINZ") {
+		return ""
+	}
+	k = strings.NewReplacer("-", "_", " ", "_").Replace(k)
+	for strings.Contains(k, "__") {
+		k = strings.ReplaceAll(k, "__", "_")
+	}
+	switch k {
+	case "MUSICBRAINZ_ALBUMID", "MUSICBRAINZ_ALBUM_ID", "MUSICBRAINZ_RELEASEID", "MUSICBRAINZ_RELEASE_ID", "MUSICBRAINZ_ALBUM_RELEASEID", "MUSICBRAINZ_ALBUM_RELEASE_ID":
+		return "release"
+	case "MUSICBRAINZ_RELEASEGROUPID", "MUSICBRAINZ_RELEASE_GROUP_ID":
+		return "releasegroup"
+	case "MUSICBRAINZ_TRACKID", "MUSICBRAINZ_TRACK_ID", "MUSICBRAINZ_RECORDINGID", "MUSICBRAINZ_RECORDING_ID":
+		return "recording"
+	}
+	return ""
+}
+
+// normalizeMBID accepts the canonical 8-4-4-4-12 identifier form and nothing else.
+// A tagger that wrote a free-text URL, an Amazon ASIN, or an empty comment into a
+// MusicBrainz frame must not send the server a lookup that can only fail, so a value
+// that is not an identifier reads as absent. Braces are trimmed because Picard's
+// ID3 compatibility mode writes {uuid}.
+func normalizeMBID(value string) (string, bool) {
+	v := strings.ToLower(strings.Trim(strings.TrimSpace(value), "{}"))
+	if len(v) != 36 {
+		return "", false
+	}
+	for i, r := range v {
+		switch {
+		case i == 8 || i == 13 || i == 18 || i == 23:
+			if r != '-' {
+				return "", false
+			}
+		case (r >= '0' && r <= '9') || (r >= 'a' && r <= 'f'):
+		default:
+			return "", false
+		}
+	}
+	return v, true
+}
+
 func isCompilationKey(key string) bool {
 	// Vorbis uses COMPILATION, iTunes-style ID3 uses TCMP and MP4 uses cpil.
 	switch key {
@@ -340,6 +402,30 @@ func (tags *Tags) set(key, value string) {
 		return
 	}
 	value = strings.TrimSpace(strings.Trim(value, "\x00"))
+	if field := mbIDField(key); field != "" {
+		// A MusicBrainz frame is only interesting as an identifier: a tagger that
+		// wrote a URL or an ASIN into it gets nothing, so the cover filler cannot
+		// send a lookup that can only fail.
+		id, ok := normalizeMBID(value)
+		if !ok {
+			return
+		}
+		switch field {
+		case "release":
+			if tags.MusicBrainzAlbumID == "" {
+				tags.MusicBrainzAlbumID = id
+			}
+		case "releasegroup":
+			if tags.MusicBrainzReleaseGroupID == "" {
+				tags.MusicBrainzReleaseGroupID = id
+			}
+		case "recording":
+			if tags.MusicBrainzRecordingID == "" {
+				tags.MusicBrainzRecordingID = id
+			}
+		}
+		return
+	}
 	var dst *string
 	var number *int
 	switch key {

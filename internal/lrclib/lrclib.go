@@ -19,7 +19,8 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode"
+
+	"hifihub/server/internal/textnorm"
 )
 
 // DefaultBase is the public deployment. An operator can point a private mirror at
@@ -294,19 +295,19 @@ func (c *Client) accepts(l Lyrics, q Query) bool {
 func scoreMatch(l Lyrics, q Query) int {
 	score := 0
 	switch {
-	case sameName(l.TrackName, q.Title) || sameName(l.Name, q.Title):
+	case textnorm.Same(l.TrackName, q.Title) || textnorm.Same(l.Name, q.Title):
 		score += 8
 	default:
 		return -1
 	}
-	if q.Artist != "" && (sameName(l.ArtistName, q.Artist) || containsName(l.ArtistName, q.Artist)) {
+	if q.Artist != "" && (textnorm.Same(l.ArtistName, q.Artist) || textnorm.Contains(l.ArtistName, q.Artist)) {
 		score += 4
 	} else if q.Artist != "" {
 		// A different artist on the same title is how a covers collection answers;
 		// it is not the song the library is holding.
 		return -1
 	}
-	if q.Album != "" && sameName(l.AlbumName, q.Album) {
+	if q.Album != "" && textnorm.Same(l.AlbumName, q.Album) {
 		score += 2
 	}
 	if strings.TrimSpace(l.File) != "" {
@@ -381,61 +382,9 @@ func clampWait(d time.Duration) time.Duration {
 	return d
 }
 
-// sameName compares two titles the way a library has to: a tag written
-// "Come On (Feat. Nobody)" names the same song as "Come On", and the case, the
-// spacing and the punctuation of a rip are not the service's fault.
-func sameName(a, b string) bool {
-	x, y := normalizeName(a), normalizeName(b)
-	return x != "" && x == y
-}
-
-// containsName covers the compound credits LRCLIB stores, where the artist field
-// is "Foo, Bar" or "Foo & Bar" and the tag only carries one of them.
-func containsName(list, want string) bool {
-	x, y := normalizeName(want), normalizeName(list)
-	if x == "" || y == "" {
-		return false
-	}
-	for _, part := range strings.FieldsFunc(list, func(r rune) bool {
-		return r == ',' || r == ';' || r == '&' || r == '/' || r == '、' || r == '，' || r == '＆'
-	}) {
-		if normalizeName(part) == x {
-			return true
-		}
-	}
-	return strings.Contains(y, x)
-}
-
-func normalizeName(s string) string {
-	s = strings.ToLower(strings.TrimSpace(s))
-	// Drop the bracketed annotations a release puts on a title, then everything
-	// that is not a letter or a digit: CJK titles keep their characters, so the
-	// comparison stays meaningful there.
-	var b strings.Builder
-	depth := 0
-	for _, r := range s {
-		switch r {
-		case '(', '[', '{', '【', '（', '《', '〈':
-			depth++
-		case ')', ']', '}', '】', '）', '》', '〉':
-			if depth > 0 {
-				depth--
-			}
-		default:
-			if depth > 0 {
-				continue
-			}
-			if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || isLetter(r) {
-				b.WriteRune(r)
-			}
-		}
-	}
-	return b.String()
-}
-
-func isLetter(r rune) bool {
-	return r > 127 && (unicode.IsLetter(r) || unicode.IsDigit(r))
-}
+// The name comparisons this package needs live in internal/textnorm, which the cover
+// filler scores with too: one yardstick for "is this the recording the library is
+// holding", shared by every online source the server asks.
 
 func snippet(body []byte) string {
 	s := strings.TrimSpace(string(body))

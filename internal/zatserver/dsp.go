@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"hifihub/server/internal/dsp"
 	"hifihub/zat"
 )
@@ -65,6 +67,9 @@ func (s *Server) DeviceDSP(nodeID, deviceKey string) (dsp.Config, bool, error) {
 	if err != nil {
 		return dsp.Config{}, false, err
 	}
+	// A saved preset can be deleted while a device still names it. The curve stays — it is the
+	// device's own — but the label has to fall back, or the console shows nothing selected.
+	cfg.Preset = s.presetLabel(cfg.Preset)
 	bypass := false
 	if _, ps, perr := s.activePlay(nodeID, target.DeviceKey); perr == nil && ps != nil {
 		ps.mu.Lock()
@@ -81,10 +86,8 @@ func (s *Server) SetDeviceDSP(nodeID, deviceKey string, cfg dsp.Config) error {
 		return err
 	}
 	cfg = dsp.Normalize(cfg)
-	if cfg.Preset != "custom" {
-		if _, ok := dsp.PresetByID(cfg.Preset); !ok {
-			return fmt.Errorf("未知 EQ 预设：%s", cfg.Preset)
-		}
+	if !s.knownPreset(cfg.Preset) {
+		return fmt.Errorf("未知 EQ 预设：%s", cfg.Preset)
 	}
 	if err := s.saveDeviceDSP(target.DeviceKey, cfg); err != nil {
 		return err
@@ -131,4 +134,120 @@ func processAudioFrame(ps *playState, f zat.Frame) {
 	if eng != nil {
 		eng.Process(f.Payload[off:])
 	}
+}
+
+// --- saved EQ presets ---
+//
+// A preset is a curve the listener named; the device keeps its own memory of what it is playing
+// with. Storing the two separately is what lets one curve be tried on a second DAC without
+// rewriting either.
+
+// DSPPresets answers the dropdown: the reference curves first, then whatever was saved, oldest
+// first so editing a preset cannot make it jump to another position in the list.
+func (s *Server) DSPPresets() ([]dsp.PresetView, error) {
+	out := dsp.BuiltInViews()
+	rows, err := s.db.Query(`SELECT id,name,preamp,bands,mode,peq FROM dsp_user_presets ORDER BY created_at,id`)
+	if err != nil {
+		return out, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var p dsp.SavedPreset
+		var bands, peq string
+		if err := rows.Scan(&p.ID, &p.Name, &p.Preamp, &bands, &p.Mode, &peq); err != nil {
+			return out, err
+		}
+		if json.Unmarshal([]byte(bands), &p.Bands) != nil {
+			p.Bands = make([]float64, dsp.BandCount)
+		}
+		if json.Unmarshal([]byte(peq), &p.PEQ) != nil {
+			p.PEQ = nil
+		}
+		// Reading back through Config clamps a row written by an older build, so the sliders and
+		// the engine can never disagree about what a preset means.
+		cfg := p.Config()
+		out = append(out, dsp.PresetView{ID: p.ID, NameZH: p.Name, NameEN: p.Name, Preamp: cfg.Preamp, Bands: cfg.Bands, Mode: cfg.Mode, PEQ: cfg.PEQ, User: true})
+	}
+	return out, rows.Err()
+}
+
+// SaveDSPPreset keeps a curve under a name. Reusing a name replaces that preset rather than adding
+// a second one with the same label: "save" from a slider panel is expected to be pressed again after
+// a tweak.
+func (s *Server) SaveDSPPreset(name string, cfg dsp.Config) (dsp.PresetView, error) {
+	name = strings.TrimSpace(name)
+	if !dsp.ValidPresetName(name) {
+		return dsp.PresetView{}, dsp.ErrPresetName
+	}
+	id := ""
+	err := s.db.QueryRow(`SELECT id FROM dsp_user_presets WHERE name=? COLLATE NOCASE`, name).Scan(&id)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return dsp.PresetView{}, err
+	}
+	if id == "" {
+		var count int
+		if err := s.db.QueryRow(`SELECT COUNT(*) FROM dsp_user_presets`).Scan(&count); err != nil {
+			return dsp.PresetView{}, err
+		}
+		if count >= dsp.MaxUserPresets {
+			return dsp.PresetView{}, dsp.ErrPresetLimit
+		}
+		id = uuid.NewString()
+	}
+	saved, err := dsp.NormalizeSaved(id, name, cfg)
+	if err != nil {
+		return dsp.PresetView{}, err
+	}
+	bands, err := json.Marshal(saved.Bands)
+	if err != nil {
+		return dsp.PresetView{}, err
+	}
+	peq, err := json.Marshal(saved.PEQ)
+	if err != nil {
+		return dsp.PresetView{}, err
+	}
+	now := time.Now().Unix()
+	if _, err := s.db.Exec(`INSERT INTO dsp_user_presets(id,name,preamp,bands,mode,peq,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)
+		ON CONFLICT(id) DO UPDATE SET name=excluded.name,preamp=excluded.preamp,bands=excluded.bands,mode=excluded.mode,peq=excluded.peq,updated_at=excluded.updated_at`,
+		saved.ID, saved.Name, saved.Preamp, string(bands), saved.Mode, string(peq), now, now); err != nil {
+		return dsp.PresetView{}, err
+	}
+	return saved.View(), nil
+}
+
+// DeleteDSPPreset forgets one saved curve. A device that names it keeps its own gains; only the
+// dropdown entry goes away, which is why DeviceDSP downgrades an unrecognised label to custom.
+func (s *Server) DeleteDSPPreset(id string) error {
+	if _, ok := dsp.PresetByID(id); ok {
+		return dsp.ErrPresetBuiltIn
+	}
+	res, err := s.db.Exec(`DELETE FROM dsp_user_presets WHERE id=?`, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return dsp.ErrPresetMissing
+	}
+	return nil
+}
+
+// knownPreset accepts a label the console could honestly have picked: the reference curves, a
+// saved one, or custom for a hand-dialed slider set.
+func (s *Server) knownPreset(id string) bool {
+	if id == "" || id == "custom" {
+		return true
+	}
+	if _, ok := dsp.PresetByID(id); ok {
+		return true
+	}
+	var one int
+	return s.db.QueryRow(`SELECT 1 FROM dsp_user_presets WHERE id=?`, id).Scan(&one) == nil
+}
+
+// presetLabel is knownPreset's mirror: keep a recognised name, downgrade anything else.
+func (s *Server) presetLabel(id string) string {
+	if s.knownPreset(id) {
+		return id
+	}
+	return "custom"
 }

@@ -29,6 +29,7 @@ import (
 	"hifihub/server/internal/localaudio"
 	"hifihub/server/internal/metrics"
 	"hifihub/server/internal/node"
+	"hifihub/server/internal/oauthcallback"
 	"hifihub/server/internal/repo"
 	"hifihub/server/internal/rollouts"
 	"hifihub/server/internal/task"
@@ -91,6 +92,9 @@ type API struct {
 	importMu  sync.Mutex
 	imports   map[string]*stagedImport
 	importSem chan struct{}
+
+	baiduOAuthMu sync.Mutex
+	baiduOAuth   *oauthcallback.Listener
 }
 
 // New builds the API and registers routes.
@@ -168,6 +172,7 @@ func (a *API) routes() {
 	a.adminScope("POST /api/v1/settings/maintenance/metadata-organize", a.withLibraryMaintenance(a.settingsMetadataOrganizationApply))
 	a.adminScope("GET /api/v1/settings/maintenance/album-regroup-preview", a.settingsAlbumRegroupPreview)
 	a.adminScope("POST /api/v1/settings/maintenance/album-regroup", a.withLibraryMaintenance(a.settingsAlbumRegroupApply))
+	a.registerSettingsCoverRoutes()
 	a.adminScope("POST /api/v1/settings/backup", a.exportSettingsBackup)
 	a.adminScope("POST /api/v1/settings/restore", a.withLibraryMaintenance(a.restoreSettingsBackup))
 	a.adminScope("POST /api/v1/settings/cleanup", a.withLibraryMaintenance(a.cleanupSettingsLibrary))
@@ -303,6 +308,9 @@ func (a *API) routes() {
 	a.adminScope("PUT /api/v1/nodes/{id}/devices/{hw}/dsp", a.setNodeDeviceDSP)
 	a.adminScope("PATCH /api/v1/nodes/{id}/devices/{hw}/dsd", a.setNodeDeviceDSDMode)
 	a.playScope("GET /api/v1/dsp/presets", a.dspPresets)
+	// Saving a curve under a name is an operator's act, so it is admin-gated like the device write.
+	a.adminScope("POST /api/v1/dsp/presets", a.dspPresetSave)
+	a.adminScope("DELETE /api/v1/dsp/presets/{id}", a.dspPresetDelete)
 	a.adminScope("POST /api/v1/nodes/{id}/apt-sources/apply", a.applyAptSources)
 	// GET node sub-resources are dispatched through one single-segment wildcard
 	// instead of separate literal routes: a literal "/nodes/token/{token}" would
@@ -378,6 +386,11 @@ func (a *API) routes() {
 	a.adminScope("POST /api/v1/mounts/remote/test", a.testRemoteMount)
 	a.adminScope("POST /api/v1/mounts/remote/browse", a.browseRemoteMount)
 	a.adminScope("GET /api/v1/mounts/{id}/browse", a.browseMount)
+	// Baidu Netdisk: OAuth flow and folder browser.
+	a.adminScope("POST /api/v1/mounts/baidu/auth", a.baiduAuth)
+	a.adminScope("POST /api/v1/mounts/baidu/token", a.baiduToken)
+	a.adminScope("POST /api/v1/mounts/baidu/browse", a.baiduBrowse)
+	a.adminScope("POST /api/v1/mounts/local/browse", a.browseLocalDirectory)
 	a.adminScope("DELETE /api/v1/mounts/{id}", a.withLibraryMaintenance(a.deleteMount))
 	a.adminScope("POST /api/v1/mounts/{id}/mount", a.mountShare)
 	a.adminScope("POST /api/v1/mounts/{id}/unmount", a.unmountShare)

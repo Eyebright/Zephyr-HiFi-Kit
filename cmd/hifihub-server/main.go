@@ -251,7 +251,7 @@ func main() {
 	var airplayDiscovery *airplay.Service
 	if cfg.AirPlayEnabled {
 		airplayDiscovery, err = zat.EnableAirPlay(zatserver.AirPlayConfig{
-			Interval: cfg.AirPlayInterval,
+			Interval:   cfg.AirPlayInterval,
 			IgnorePath: filepath.Join(cfg.DataDir, "airplay-ignored.json"),
 			Sidecar:    cfg.Cliairplay,
 			SidecarDir: executableDir(),
@@ -364,6 +364,24 @@ func main() {
 		slog.Warn("音乐源自动扫描设置换算失败，旧数据按启用处理", "err", err)
 	}
 	go lib.AutoScanLoop(ctx)
+	// Album covers follow the lyrics' shape with the same politeness: the file's own picture,
+	// then a sidecar, then Cover Art Archive for the release the tags name, then a
+	// MusicBrainz search that has to survive the album's own metadata. Nothing is written
+	// that cannot pass the confidence bar, a rate limit is retried rather than answered, and
+	// Deezer — the one source nobody has verified for third-party clients — stays off.
+	lib.SetCoverOptions(library.CoverOptions{
+		Online:       cfg.CoversOnline,
+		AutoFill:     cfg.CoversAutoFill,
+		Deezer:       cfg.CoversDeezer,
+		MBBase:       cfg.CoversMBBase,
+		CAABase:      cfg.CoversCAABase,
+		UserAgent:    "ZephyrMusic/" + metrics.Version,
+		Gap:          cfg.CoversGap,
+		Batch:        cfg.CoversBatch,
+		PassInterval: cfg.CoversPassInterv,
+		MinScore:     cfg.CoversMinScore,
+	})
+	go lib.CoverFillLoop(ctx)
 
 	if agentDiscovery != nil {
 		go agentDiscovery.Run(ctx, func(p discovery.Pending) bool {

@@ -41,6 +41,18 @@ func preferTags(primary, fallback Tags) Tags {
 	if primary.TrackNumber == 0 {
 		primary.TrackNumber = fallback.TrackNumber
 	}
+	// The identifiers are what the cover filler keys on, so an album whose native
+	// ID3 block is empty still gets the release-group hint its embedded Vorbis
+	// comment carried (and the other way round).
+	if primary.MusicBrainzAlbumID == "" {
+		primary.MusicBrainzAlbumID = fallback.MusicBrainzAlbumID
+	}
+	if primary.MusicBrainzReleaseGroupID == "" {
+		primary.MusicBrainzReleaseGroupID = fallback.MusicBrainzReleaseGroupID
+	}
+	if primary.MusicBrainzRecordingID == "" {
+		primary.MusicBrainzRecordingID = fallback.MusicBrainzRecordingID
+	}
 	return primary
 }
 
@@ -216,6 +228,12 @@ func readAudioMetaTags(path string) (Tags, error) {
 		tags.set("TRACKNUMBER", strconv.Itoa(file.Tags.TrackNumber))
 	}
 	tags.set("COMPILATION", file.Tags.GetBest("COMPILATION", "TCMP", "cpil"))
+	// audiometa types the release and track identifiers but not the release group, and
+	// a freeform atom is spelled with spaces ("MusicBrainz Album Id") rather than the
+	// Vorbis underscore form, so both spellings are offered to GetBest.
+	tags.set("MUSICBRAINZ_ALBUMID", file.Tags.MusicBrainzAlbumID)
+	tags.set("MUSICBRAINZ_TRACKID", file.Tags.MusicBrainzTrackID)
+	tags.set("MUSICBRAINZ_RELEASEGROUPID", file.Tags.GetBest("MUSICBRAINZ_RELEASEGROUPID", "MUSICBRAINZ RELEASE GROUP ID", "MUSICBRAINZ_RELEASE_GROUP_ID"))
 	return tags, nil
 }
 
