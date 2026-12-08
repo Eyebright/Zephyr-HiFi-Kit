@@ -57,3 +57,7 @@ android/local.properties
 e2e/node_modules/
 test-results/
 playwright-report/
+
+# launch-week marketing drafts: channel copy, poster scripts and the personal
+# screen recordings they are cut from. Local working material, not product source.
+docs/marketing/
