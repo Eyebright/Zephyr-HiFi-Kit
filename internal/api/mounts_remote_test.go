@@ -83,7 +83,8 @@ func loadErrorDictionary(t *testing.T) map[string]bool {
 	}
 	entry := regexp.MustCompile(`^\s*(\w+): (\[.*\]),?$`)
 	out := map[string]bool{}
-	for _, line := range strings.Split(string(data), "\n") {
+	for _, raw := range strings.Split(string(data), "\n") {
+		line := strings.TrimRight(raw, "\r")
 		parts := entry.FindStringSubmatch(line)
 		if parts == nil {
 			continue

@@ -425,10 +425,13 @@ jobs:
           sh scripts/ci-apt.sh apt-get "${apt_common[@]}" \
             -o Dir::Etc::sourcelist="$apt_root/armhf.list" \
             -o Dir::State::lists="$apt_root/armhf-lists" \
-            install -y --no-install-recommends libasound2-dev:armhf
+            install -y --no-install-recommends \
+              libc6:armhf libgcc-s1:armhf libstdc++6:armhf \
+              libasound2:armhf libasound2-dev:armhf
           test "$(dpkg-query -W -f='${Architecture}' "gcc-arm-linux-gnueabihf:${host_arch}")" = "$host_arch"
           test "$(dpkg-query -W -f='${Architecture}' gcc-13-arm-linux-gnueabihf)" = "$host_arch"
           test "$(dpkg-query -W -f='${Architecture}' libasound2-dev:armhf)" = armhf
+          test "$(dpkg-query -W -f='${Architecture}' libc6:armhf)" = armhf
           arm-linux-gnueabihf-gcc --version >/dev/null
 
       - name: Cross-build armhf audio agent and terminal bundle
