@@ -437,9 +437,19 @@ jobs:
           sh scripts/ci-apt.sh apt-get "${apt_common[@]}" \
             -o Dir::Etc::sourcelist="$apt_root/armhf.list" \
             -o Dir::State::lists="$apt_root/armhf-lists" update
+          # The armhf install must resolve against BOTH index sets. With only the
+          # armhf lists every installed amd64 essential (apt, libc6, dpkg) has no
+          # candidate, so the Multi-Arch same version match for libc6 has nowhere to
+          # go and pkgProblemResolver reports unavoidable breaks instead of pairing
+          # the amd64 upgrade. Merge the fetched lists and point apt at one combined
+          # source file for the transaction.
+          sudo install -d -m 0755 "$apt_root/merged-lists"
+          sudo cp -a "$apt_root/host-lists/." "$apt_root/merged-lists/"
+          sudo cp -a "$apt_root/armhf-lists/." "$apt_root/merged-lists/"
+          cat "$apt_root/host.list" "$apt_root/armhf.list" | sudo tee "$apt_root/combined.list" >/dev/null
           sh scripts/ci-apt.sh apt-get "${apt_common[@]}" \
-            -o Dir::Etc::sourcelist="$apt_root/armhf.list" \
-            -o Dir::State::lists="$apt_root/armhf-lists" \
+            -o Dir::Etc::sourcelist="$apt_root/combined.list" \
+            -o Dir::State::lists="$apt_root/merged-lists" \
             install -y --no-install-recommends libasound2-dev:armhf
           test "$(dpkg-query -W -f='${Architecture}' "gcc-arm-linux-gnueabihf:${host_arch}")" = "$host_arch"
           test "$(dpkg-query -W -f='${Architecture}' gcc-13-arm-linux-gnueabihf)" = "$host_arch"
