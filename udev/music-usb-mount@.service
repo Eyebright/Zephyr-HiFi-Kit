@@ -1,0 +1,22 @@
+# Zephyr HiFi Kit — one instance per USB block device (udev SYSTEMD_WANTS in
+# udev/99-music-usb.rules). %i is the kernel name, e.g. music-usb-mount@sdb1.
+#
+# Type=oneshot + RemainAfterExit keeps the unit "active" while the volume is
+# mounted; BindsTo ties its lifetime to the device unit, so unplugging the
+# drive stops it and ExecStop performs the unmount plus the "disappeared"
+# notification. The helper runs as root: mounting is its whole job, and the
+# server never needs mount privileges.
+[Unit]
+Description=Zephyr HiFi Kit USB music volume %i
+BindsTo=dev-%i.device
+After=dev-%i.device
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# Coldplug can beat systemd-tmpfiles-setup; run the same tmpfiles line the
+# package installs so /run/music-usb always ends up owned by the service user
+# before anything mounts inside it (the "-" keeps this non-fatal).
+ExecStartPre=-/usr/bin/systemd-tmpfiles --create /usr/lib/tmpfiles.d/hifihub-usb.conf
+ExecStart=/usr/local/libexec/music-usb-mount add %i
+ExecStop=/usr/local/libexec/music-usb-mount remove %i

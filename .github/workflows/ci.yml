@@ -82,6 +82,23 @@ jobs:
           fi
           VERSION="$VERSION" sh scripts/build-release.sh
 
+      # USB volume discovery only works if the bundle actually carries the chain:
+      # the udev rule, the template unit and both helper binaries install.sh
+      # expects. A release missing one of these silently degrades every server
+      # install to "no USB prompt", so the bundle contents are asserted here.
+      - name: USB discovery chain ships in the Linux server bundle
+        if: needs.meta.outputs.android_only != 'true'
+        run: |
+          tarball=$(ls release/Zephyr-HiFi-Kit-server-*.tar.gz | head -n1)
+          tar -tzf "$tarball" > /tmp/usb-bundle-list.txt
+          for f in 99-music-usb.rules 'music-usb-mount@.service' \
+                   music-usb-mount-linux-amd64 music-usb-mount-linux-arm64; do
+            grep -q "/server/udev/$f\$" /tmp/usb-bundle-list.txt \
+              || { echo "bundle $tarball is missing udev/$f"; exit 1; }
+          done
+          grep -q "/server/tmpfiles-hifihub-usb.conf\$" /tmp/usb-bundle-list.txt \
+            || { echo "bundle $tarball is missing tmpfiles-hifihub-usb.conf"; exit 1; }
+
       - name: Package the MCP player plugin
         if: needs.meta.outputs.android_only != 'true'
         run: |

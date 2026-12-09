@@ -430,40 +430,55 @@ curl -fsSI http://127.0.0.1:8080/dl/agent-install.sh
 
 ### 4.3 USB 音乐源权限配置
 
-Linux 服务端的 USB 音乐源自动检测依赖 udev 规则与 systemd-mount，需要 root 权限安装规则，但服务本身仍以 `hifihub-server` 非 root 用户运行。
+Linux 服务端的 U 盘自动发现由三段组成，`server/install.sh` 会随服务端一次装好（这三步需要 root），服务本身仍以 `hifihub-server` 非 root 用户运行：
 
-**安装 udev 规则**（首次部署时执行一次）：
+- `/etc/udev/rules.d/99-music-usb.rules` —— 分区出现时只拉起模板单元，不直接执行挂载。发布包 `server/udev/` 内是唯一的权威规则文件，只有一条触发路径，不会双触发
+- `/etc/systemd/system/music-usb-mount@.service` —— `Type=oneshot` + `RemainAfterExit`，并以 `BindsTo` 绑定设备单元：拔盘时单元随之停止，`ExecStop` 自动卸载并通知服务端
+- `/usr/local/libexec/music-usb-mount` —— root 运行的挂载 helper：用 `systemd-mount` 把分区只读挂到 `/run/music-usb/<UUID>`，再向服务端 socket `/run/music-usb/events.sock` 写 `appeared` / `disappeared` 事件
+
+**install.sh 自动执行的安装**（等价的手动命令，首次部署执行一次）：
 
 ```sh
-# 安装规则文件
-sudo install -m 0644 -o root -g root \
-  server/udev/99-music-usb.rules /etc/udev/rules.d/
+# 三段文件就位（<arch> 为 amd64 或 arm64），外加 tmpfiles 条目
+sudo mkdir -p /usr/local/libexec
+sudo install -m 0644 -o root -g root server/udev/99-music-usb.rules /etc/udev/rules.d/99-music-usb.rules
+sudo install -m 0755 -o root -g root server/udev/music-usb-mount-linux-<arch> /usr/local/libexec/music-usb-mount
+sudo install -m 0644 -o root -g root 'server/udev/music-usb-mount@.service' /etc/systemd/system/music-usb-mount@.service
+sudo install -m 0644 -o root -g root server/tmpfiles-hifihub-usb.conf /usr/lib/tmpfiles.d/hifihub-usb.conf
+sudo systemd-tmpfiles --create /usr/lib/tmpfiles.d/hifihub-usb.conf
 
-# 重新加载规则
-sudo udevadm control --reload-rules
-sudo udevadm trigger
+# 重新加载
+sudo systemctl daemon-reload
+sudo udevadm control --reload-rules && sudo udevadm trigger
 
-# 验证规则已加载
+# 验证规则已命中（应看到 SYSTEMD_WANTS=music-usb-mount@…）
 udevadm info --query=property --name=/dev/sdb1 | grep -i music
 ```
 
 **权限模型**：
 
-- **udev 规则**以 root 安装到 `/etc/udev/rules.d/`，但规则本身只触发 systemd 服务，不直接执行挂载
-- **systemd-mount** 由 udev 通过 `TAG+="systemd"` 和 `ENV{SYSTEMD_WANTS}+="music-usb-mount@%k.service"` 触发，运行在系统级 systemd 实例中，拥有 root 权限
-- **服务端进程**以 `hifihub-server` 用户运行，只读访问 `/run/music-usb/<UUID>` 挂载点，不需要 root 权限
-- **挂载点** `/run/music-usb/` 由 systemd-tmpfiles 创建（规则安装时已配置），权限为 0755，所有用户可读
+- **udev 规则**以 root 安装到 `/etc/udev/rules.d/`，规则本身只触发 systemd 模板单元，不直接执行挂载
+- **挂载**由模板单元以 root 调用 helper 完成（systemd-mount 运行在系统级实例中）；FAT/NTFS 系文件系统会附加 `fmask=0133,dmask=0022`，保证服务端只读可访问
+- **挂载目录** `/run/music-usb/`：由 tmpfiles.d（安装到 `/usr/lib/tmpfiles.d/hifihub-usb.conf`）以 `hifihub-server` 属主创建，helper 需要时也会以 root 补建并修正时序；服务端单元不使用 `RuntimeDirectory=`，因为挂载点本身就是该目录的子目录，systemd 对 runtime 目录的递归 chown/删除会撞上已挂载的只读文件系统导致服务崩溃循环
+- **服务端进程**以 `hifihub-server` 用户运行，只读访问 `/run/music-usb/<UUID>` 挂载点并向 socket 收事件，不需要 root 权限
+- 挂载成功只代表「被发现」：服务端登记为**待确认**，是否添加为音乐源由用户在控制台决定
 
-**没有 udev 规则时的表现**：
+**行为边界**：
 
-- 服务端启动日志显示 `USB 卷监控不可用 platform=linux err="udev socket not available"`
-- 控制台不会报错，USB 音乐源功能不可用
+- 内部固定磁盘即使被规则匹配，helper 也会经 sysfs 判定「非热插拔介质」而跳过（原因写入 journal，退出码 0），不会出现在发现卡片里
+- swap、LVM 等元数据分区不挂载；无 UUID 的分区无法跨插拔追踪，同样跳过并写明原因
+- 挂载失败时 helper 以非零码退出、原因入 journal：`systemctl status music-usb-mount@<dev>` 查看
+- 服务端尚未启动时事件最多重试约 6 秒；仍未送达也不丢——服务端每次启动会扫描挂载表自动补录（开机前就插着的 U 盘同样能被发现）
+
+**没有 udev 链路时的表现**（降级模式，不是错误状态）：
+
+- 服务端不会报错；socket 正常监听，但没有任何进程向它写事件
+- 控制台不会出现「发现的 U 盘」卡片；手动方式见下
 - 其他功能（网络源、本地源、播放、终端管理）正常工作
-- 这是降级模式，不是错误状态
 
 **手动挂载替代方案**（不推荐，仅用于调试）：
 
-如果不想安装 udev 规则，可以手动挂载 USB 设备并作为本地源添加：
+如果不想安装 udev 链路，可以手动挂载 USB 设备并作为本地源添加：
 
 ```sh
 # 手动挂载（需要 root）
@@ -476,16 +491,17 @@ sudo mount -o ro,nosuid,nodev /dev/sdb1 /run/music-usb/MY-USB-UUID
 
 **卸载**：
 
+`uninstall.sh` 会自动移除规则、helper 与模板单元并重载 udev（已挂载的卷不受影响），不需要手动操作。手动清理等价于：
+
 ```sh
-# 删除 udev 规则
-sudo rm /etc/udev/rules.d/99-music-usb.rules
+sudo rm -f /etc/udev/rules.d/99-music-usb.rules /usr/local/libexec/music-usb-mount /etc/systemd/system/music-usb-mount@.service /usr/lib/tmpfiles.d/hifihub-usb.conf
+sudo systemctl daemon-reload
 sudo udevadm control --reload-rules
 
-# 清理挂载点（systemd-tmpfiles 会在重启后自动清理 /run 下的临时目录）
-sudo rmdir /run/music-usb/* 2>/dev/null || true
+# 停止仍在运行的模板单元实例会顺带卸载仍挂着的卷（ExecStop）；
+# /run 是 tmpfs，重启后必然清空
+sudo systemctl stop 'music-usb-mount@*' 2>/dev/null || true
 ```
-
-`uninstall.sh` 会自动删除 udev 规则，不需要手动操作。
 
 ## 5. 音乐源与扫描
 

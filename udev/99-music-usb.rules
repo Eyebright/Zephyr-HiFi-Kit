@@ -1,14 +1,20 @@
-# udev rule for USB music sources
-# Install to /etc/udev/rules.d/99-music-usb.rules
-# Reload with: sudo udevadm control --reload-rules && sudo udevadm trigger
-
-# Match block devices with filesystems (USB drives, SD cards)
-ACTION=="add", SUBSYSTEM=="block", KERNEL=="sd*[0-9]|mmcblk*[0-9]", ENV{ID_FS_TYPE}!="", \
+# Zephyr HiFi Kit — USB music volume discovery.
+# Install to /etc/udev/rules.d/99-music-usb.rules (packaging/server/install.sh
+# does this) and reload with: sudo udevadm control --reload-rules
+#
+# One authoritative path only. On add we hand the device to systemd
+# (music-usb-mount@.service, Type=oneshot + RemainAfterExit): the unit mounts
+# the partition read-only under /run/music-usb/<UUID> and posts an "appeared"
+# line to the server watcher socket. Removal is NOT a second rule line — the
+# template unit is BoundTo dev-%i.device, so when the partition disappears the
+# unit stops and its ExecStop unmounts and posts "disappeared". A RUN+= line
+# beside this would fire the same work twice from two engines; it stays out.
+#
+# swap is excluded here and non-mountable metadata is filtered again in the
+# helper. Internal disks can still match the rule on legacy SATA machines; the
+# helper consults sysfs (internal/volume IsHotplugBlock) and refuses to mount
+# anything that is not hotplug media, so a fixed disk never lands in the
+# managed root where the server would file it for confirmation.
+ACTION=="add", SUBSYSTEM=="block", KERNEL=="sd*[0-9]|mmcblk*[0-9]|nvme*n*p[0-9]", \
+    ENV{ID_FS_TYPE}!="", ENV{ID_FS_TYPE}!="swap", \
     TAG+="systemd", ENV{SYSTEMD_WANTS}+="music-usb-mount@%k.service"
-
-# Alternative: if systemd-mount is preferred over custom service
-ACTION=="add", SUBSYSTEM=="block", KERNEL=="sd*[0-9]|mmcblk*[0-9]", ENV{ID_FS_TYPE}!="", \
-    RUN+="/usr/local/libexec/music-usb-mount add %k %E{ID_FS_UUID} %E{ID_FS_LABEL}"
-
-ACTION=="remove", SUBSYSTEM=="block", KERNEL=="sd*[0-9]|mmcblk*[0-9]", ENV{ID_FS_TYPE}!="", \
-    RUN+="/usr/local/libexec/music-usb-mount remove %E{ID_FS_UUID}"

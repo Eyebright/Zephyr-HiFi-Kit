@@ -15,14 +15,26 @@ Restart=on-failure
 RestartSec=5
 LimitNOFILE=65536
 MemoryMax=512M
+# USB volume discovery: the watcher listens on /run/music-usb/events.sock for
+# notifications written by the root-side mount helper. The socket directory
+# is owned by the service user through tmpfiles.d (packaging/server/
+# tmpfiles-hifihub-usb.conf), deliberately NOT RuntimeDirectory=: the helper
+# mounts the volumes as subdirectories of /run/music-usb, and systemd chowns
+# runtime directories recursively on start and deletes them on stop, which
+# fails with EROFS against a live read-only mount (crash loop on every start
+# with a drive plugged in).
 
 # Hardening: the server only serves HTTP, reads artifacts and runs gpg verify.
 # It never needs root. All writable state lives under /var/lib/hifihub-server.
+# /run/music-usb is listed explicitly because ProtectSystem=strict makes the
+# rest of /run read-only and the watcher binds its socket there (a
+# RuntimeDirectory= would do the same, but its recursive chown/cleanup
+# collides with mounted volumes — see tmpfiles-hifihub-usb.conf).
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
-ReadWritePaths=/var/lib/hifihub-server
+ReadWritePaths=/var/lib/hifihub-server /run/music-usb
 
 [Install]
 WantedBy=multi-user.target
