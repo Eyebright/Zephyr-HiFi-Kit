@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"log"
 	"mime"
 	"net"
 	"net/http"
@@ -573,11 +572,6 @@ func (a *API) settingsSession(w http.ResponseWriter, r *http.Request) {
 	canPlay := auth
 	if !canPlay {
 		canPlay = a.requestScope(r) != scopeNone
-	}
-	// DEBUG: Log session endpoint values for e2e test debugging
-	if os.Getenv("HIFIHUB_DEBUG_SESSION") != "" {
-		log.Printf("[DEBUG] session endpoint: remote=%s host=%s local=%v lan=%v auth=%v canPlay=%v",
-			r.RemoteAddr, r.Host, local, lan, auth, canPlay)
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"configured": configured, "authenticated": auth, "can_setup": canSetup, "secure_context": a.adminSecureContext(r), "local": local, "play": canPlay})
 }
