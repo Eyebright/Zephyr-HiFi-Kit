@@ -1,0 +1,14 @@
+# udev rule for USB music sources
+# Install to /etc/udev/rules.d/99-music-usb.rules
+# Reload with: sudo udevadm control --reload-rules && sudo udevadm trigger
+
+# Match block devices with filesystems (USB drives, SD cards)
+ACTION=="add", SUBSYSTEM=="block", KERNEL=="sd*[0-9]|mmcblk*[0-9]", ENV{ID_FS_TYPE}!="", \
+    TAG+="systemd", ENV{SYSTEMD_WANTS}+="music-usb-mount@%k.service"
+
+# Alternative: if systemd-mount is preferred over custom service
+ACTION=="add", SUBSYSTEM=="block", KERNEL=="sd*[0-9]|mmcblk*[0-9]", ENV{ID_FS_TYPE}!="", \
+    RUN+="/usr/local/libexec/music-usb-mount add %k %E{ID_FS_UUID} %E{ID_FS_LABEL}"
+
+ACTION=="remove", SUBSYSTEM=="block", KERNEL=="sd*[0-9]|mmcblk*[0-9]", ENV{ID_FS_TYPE}!="", \
+    RUN+="/usr/local/libexec/music-usb-mount remove %E{ID_FS_UUID}"

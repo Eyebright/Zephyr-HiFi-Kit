@@ -337,6 +337,7 @@ async function refreshSettings() {
     () => typeof refreshExperienceProfile === "function" ? refreshExperienceProfile(current) : null,
     () => refreshKeys(),
     () => settingsRefreshFolders(current),
+    () => settingsRefreshAllowedRoots(),
     () => settingsRefreshMaintenance(current),
     () => settingsRefreshEQ(current),
     () => $("#settings-content-about") ? refreshUpdate() : null
@@ -356,11 +357,12 @@ async function refreshSettings() {
 }
 
 function settingsFoldersShell() {
-  return settingsHTML`<section class="card"><h3>${icon("plus", 16)} 添加音乐源</h3><p>请输入服务端上的绝对目录。</p>
-    <form data-settings-form="settings-local-add" class="settings-source-add"><fieldset data-settings-admin data-settings-task="local" ${settingsAdmin() ? "" : "disabled"}><label class="field" for="settings-local-path"><span>服务端绝对目录</span><input id="settings-local-path" class="inp mono" placeholder="例如 /srv/music 或 D:\\Music" required></label>${settingsButton("settings-local-add", "添加本地目录", { icon: "plus", admin: true, task: "local", className: "primary" })}</fieldset></form>
-    <div class="settings-card-foot"><span class="btn-row">${settingsButton("settings-nas-add", "添加 NAS 共享", { icon: "folder", admin: true })}${settingsButton("settings-webdav-add", "添加 WebDAV 网盘", { icon: "globe", admin: true })}${settingsButton("settings-baidu-add", "添加百度网盘", { icon: "cloud", admin: true })}</span></div><div id="settings-folder-error" role="status" aria-live="polite"></div></section>
-    <section class="card"><div class="settings-card-head"><h3>已配置音乐源</h3><span id="settings-source-count" class="settings-small">正在读取…</span></div><div id="settings-sources">${settingsNote("正在读取音乐源…")}</div><div id="settings-count-note"></div><p class="settings-small">同一地址会复用索引；跨服务端请使用音乐 JSON 备份。</p></section>
-    <section id="settings-folder-editor" class="card hidden" aria-label="编辑音乐源"></section>`;
+  return settingsHTML`<section class="card"><h3>${icon("plus", 16)} ${settingsT("添加音乐源")}</h3><p>${settingsT("请输入服务端上的绝对目录。")}</p>
+    <form data-settings-form="settings-local-add" class="settings-source-add"><fieldset data-settings-admin data-settings-task="local" ${settingsAdmin() ? "" : "disabled"}><label class="field" for="settings-local-path"><span>${settingsT("服务端绝对目录")}</span><input id="settings-local-path" class="inp mono" placeholder="${settingsT("例如 /srv/music 或 D:\\Music")}" required></label>${settingsButton("settings-local-add", settingsT("添加本地目录"), { icon: "plus", admin: true, task: "local", className: "primary" })}</fieldset></form>
+    <div class="settings-card-foot"><span class="btn-row">${settingsButton("settings-nas-add", settingsT("添加 NAS 共享"), { icon: "folder", admin: true })}${settingsButton("settings-webdav-add", settingsT("添加 WebDAV 网盘"), { icon: "globe", admin: true })}${settingsButton("settings-baidu-add", settingsT("添加百度网盘"), { icon: "cloud", admin: true })}</span></div><div id="settings-folder-error" role="status" aria-live="polite"></div></section>
+    <section id="settings-allowed-roots" class="card"><div class="settings-card-head"><h3>${icon("shield", 16)} ${settingsT("本地目录白名单")}</h3><span id="settings-roots-status" class="settings-small"></span></div><p class="settings-small">${settingsT("限定添加本地音乐源时可浏览的顶层目录。留空则不限制。")}</p><div id="settings-roots-list"></div><form data-settings-form="settings-roots-save" class="settings-source-add"><fieldset data-settings-admin ${settingsAdmin() ? "" : "disabled"}><label class="field" for="settings-roots-input"><span>${settingsT("白名单路径（每行一个绝对路径）")}</span><textarea id="settings-roots-input" class="inp mono" rows="3" placeholder="/srv/music&#10;/mnt/nas/music"></textarea></label><div id="settings-roots-error" role="status" aria-live="polite"></div>${settingsButton("settings-roots-save", settingsT("保存白名单"), { icon: "check", admin: true, className: "primary" })}</fieldset></form></section>
+    <section class="card"><div class="settings-card-head"><h3>${settingsT("已配置音乐源")}</h3><span id="settings-source-count" class="settings-small">${settingsT("正在读取…")}</span></div><div id="settings-sources">${settingsNote("正在读取音乐源…")}</div><div id="settings-count-note"></div><p class="settings-small">${settingsT("同一地址会复用索引；跨服务端请使用音乐 JSON 备份。")}</p></section>
+    <section id="settings-folder-editor" class="card hidden" aria-label="${settingsT("编辑音乐源")}"></section>`;
 }
 // Three source kinds share one card: a server-local folder, an SMB/NAS share and a
 // remote WebDAV drive. Anything that is not explicitly one of the first two stays SMB,
@@ -427,6 +429,51 @@ async function settingsRefreshFolders(current) {
     const el = $("#settings-count-note"); if (el) el.innerHTML = settingsNote("目录曲目计数暂不可用，源管理仍可使用；不会退回全量曲目请求。", "warn");
   }
   settingsPaintSources();
+}
+// settingsRefreshAllowedRoots loads the persisted whitelist and paints it into the
+// folders card. A missing row means the environment variable is the only source, so
+// the card shows the current roots but marks them as env-only.
+async function settingsRefreshAllowedRoots() {
+  const el = $("#settings-roots-list"); if (!el) return;
+  const status = $("#settings-roots-status");
+  try {
+    const data = await api("GET", "/settings/allowed-roots");
+    if (!data || !Array.isArray(data.roots)) throw new Error(settingsT("白名单响应格式不正确"));
+    SETTINGS.allowedRoots = data.roots;
+    settingsPaintAllowedRoots(data.roots, data.stored, data.env_only);
+    if (status) status.textContent = data.env_only ? settingsT("仅环境变量") : data.stored ? settingsT("已保存") : "";
+  } catch (e) {
+    el.innerHTML = settingsNote(settingsT("白名单读取失败：") + esc(e.message), "warn");
+  }
+}
+function settingsPaintAllowedRoots(roots, stored, envOnly) {
+  const el = $("#settings-roots-list"); if (!el) return;
+  const input = $("#settings-roots-input");
+  if (input) input.value = roots.join("\n");
+  if (!roots.length) {
+    el.innerHTML = settingsNote(envOnly ? settingsT("环境变量未设置，任何绝对目录均可添加。") : settingsT("白名单为空，任何绝对目录均可添加。"), stored || envOnly ? "info" : "");
+    return;
+  }
+  el.innerHTML = settingsHTML`<ul class="settings-roots-list">${roots.map(r => settingsHTML`<li class="mono">${esc(r)}</li>`).join("")}</ul>`;
+}
+// settingsSaveAllowedRoots persists the whitelist from the textarea. Empty input
+// clears the row so the environment variable takes over again.
+async function settingsSaveAllowedRoots() {
+  const input = $("#settings-roots-input"); if (!input) return;
+  const errEl = $("#settings-roots-error");
+  const roots = input.value.split("\n").map(s => s.trim()).filter(Boolean);
+  try {
+    SETTINGS.busy.add("settings-roots-save");
+    const data = await api("PATCH", "/settings/allowed-roots", { roots });
+    if (errEl) errEl.innerHTML = "";
+    settingsPaintAllowedRoots(data.roots, data.stored, data.env_only);
+    const status = $("#settings-roots-status");
+    if (status) status.textContent = data.stored ? settingsT("已保存") : "";
+  } catch (e) {
+    if (errEl) errEl.innerHTML = settingsNote(settingsT("保存失败：") + esc(e.message), "error");
+  } finally {
+    SETTINGS.busy.delete("settings-roots-save");
+  }
 }
 function settingsPaintSources() {
   const el = $("#settings-sources"); if (!el) return;
@@ -792,10 +839,35 @@ function settingsDavBrowseBody() {
     return settingsHTML`<tr><td>${dir ? icon("folder", 15) : icon("music", 15)} ${esc(entry.name || settingsDavLeaf(entry.path) || "—")}</td><td class="mono">${dir ? "" : esc(fmtBytes(entry.size))}</td><td class="mono">${esc(settingsDavTime(entry.mtime))}</td><td class="acts">${dir ? settingsButton("settings-dav-enter", "进入", { icon: "chevR", path: entry.path, admin: true, task: "dav:browse" }) + settingsButton("settings-dav-pick", chosen ? "已选中" : "选中此文件夹", { path: entry.path, admin: true, task: "dav:browse" }) : ""}</td></tr>`;
   }).join("") : settingsHTML`<tr><td colspan="4">${esc(settingsT("这个目录里没有条目。"))}</td></tr>`;
   return settingsHTML`<div id="dav-err" role="status" aria-live="polite"></div>${settingsDavSteps()}
-    <div class="settings-card-head"><div><span class="lbl">${esc(settingsT("远端目录"))}</span><div class="mono txt-faint">${esc(settingsDavJoin(state.root, state.dir) || state.dir)}</div></div>
-      <span class="btn-row">${settingsButton("settings-dav-up", "上一级", { icon: "chevL", admin: true, task: "dav:browse", blocked: !state.parent })}${settingsButton("settings-dav-refresh", "刷新", { icon: "refresh", admin: true, task: "dav:browse" })}</span></div>
+    ${settingsDavBreadcrumb()}
     <div class="f-hint">${esc(settingsT("共 {total} 项", { total: settingsNumber(state.entries.length) }))}${state.truncated ? " · " + esc(settingsT("服务器返回的条目过多，列表已截断；请进入更具体的子目录。")) : ""}</div>
     <div class="tbl-wrap mt8"><table class="tbl"><thead><tr><th>${esc(settingsT("名称"))}</th><th>${esc(settingsT("大小"))}</th><th>${esc(settingsT("修改时间"))}</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>${state.selected ? settingsHTML`<div class="banner info mt8">${icon("folder", 15)}<span>${esc(settingsT("已选择：{path}", { path: settingsDavJoin(state.root, state.selected) || state.selected }))}</span></div>` : ""}`;
+}
+// settingsDavBreadcrumb builds a clickable path trail from the root to the current
+// directory. Each segment navigates to that level; the last segment is the current
+// directory and stays plain text so the operator sees where they are.
+function settingsDavBreadcrumb() {
+  const state = SETTINGS_DAV;
+  const parts = String(state.dir || "/").split("/").filter(Boolean);
+  const crumbs = [{ label: settingsDavLeaf(state.root) || "/", path: "/" }];
+  let accum = "";
+  for (const p of parts) {
+    accum += (accum ? "/" : "") + p;
+    crumbs.push({ label: p, path: accum });
+  }
+  // A single-segment root with no sub-path gets no breadcrumb trail; the "上一级" button
+  // and the path text above the table are enough.
+  if (crumbs.length <= 1) {
+    return settingsHTML`<div class="settings-card-head"><div><span class="lbl">${esc(settingsT("远端目录"))}</span><div class="mono txt-faint">${esc(settingsDavJoin(state.root, state.dir) || state.dir)}</div></div>
+      <span class="btn-row">${settingsButton("settings-dav-up", "上一级", { icon: "chevL", admin: true, task: "dav:browse", blocked: !state.parent })}${settingsButton("settings-dav-refresh", "刷新", { icon: "refresh", admin: true, task: "dav:browse" })}</span></div>`;
+  }
+  const last = crumbs.length - 1;
+  const trail = crumbs.map((c, i) => {
+    if (i === last) return settingsHTML`<span class="dav-crumb-current">${esc(c.label)}</span>`;
+    return settingsButton("settings-dav-enter", c.label, { icon: "", path: c.path, admin: true, task: "dav:browse", className: "dav-crumb-link" });
+  });
+  return settingsHTML`<div class="dav-breadcrumb"><span class="lbl">${esc(settingsT("远端目录"))}</span><nav class="dav-crumb-trail" aria-label="${esc(settingsT("目录导航"))}">${trail.reduce((acc, el, i) => i > 0 ? acc + settingsHTML`<span class="dav-crumb-sep">/</span>` + el : acc + el, "")}</nav>
+    <span class="btn-row">${settingsButton("settings-dav-up", "上一级", { icon: "chevL", admin: true, task: "dav:browse", blocked: !state.parent })}${settingsButton("settings-dav-refresh", "刷新", { icon: "refresh", admin: true, task: "dav:browse" })}</span></div>`;
 }
 function settingsDavReviewBody() {
   const state = SETTINGS_DAV;
@@ -1871,6 +1943,7 @@ Object.assign(ACT, {
   "settings-auth-submit": () => settingsAuthenticate(),
   "settings-logout": () => settingsLogout(),
   "settings-local-add": () => settingsLocalAdd(),
+  "settings-roots-save": () => settingsSaveAllowedRoots(),
   "settings-nas-add": () => { if (settingsRequireAdmin()) openMountAdd(); },
   "settings-webdav-add": () => settingsDavOpen(),
   "settings-dav-test": () => settingsDavTest(),

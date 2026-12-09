@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -44,6 +45,8 @@ import (
 	"hifihub/server/internal/store"
 	"hifihub/server/internal/task"
 	"hifihub/server/internal/update"
+	"hifihub/server/internal/volume"
+	"hifihub/server/internal/watch"
 	"hifihub/server/internal/web"
 	"hifihub/server/internal/zatserver"
 
@@ -364,6 +367,35 @@ func main() {
 		slog.Warn("音乐源自动扫描设置换算失败，旧数据按启用处理", "err", err)
 	}
 	go lib.AutoScanLoop(ctx)
+
+	// USB volume monitoring: watches for removable drives and auto-registers them
+	// as music sources. The watcher is platform-specific (udev on Linux, volume
+	// enumeration on Windows). A nil watcher means the platform doesn't support
+	// it; the library still works, just without removable sources.
+	if volWatcher, err := volume.NewWatcher(); err != nil {
+		slog.Warn("USB 卷监控不可用", "platform", "unsupported", "err", err)
+	} else {
+		volMgr := volume.NewManager(volWatcher, lib, 800*time.Millisecond)
+		go func() {
+			slog.Info("USB 卷监控已启动", "platform", runtime.GOOS)
+			volMgr.Run(ctx)
+		}()
+	}
+
+	// File system watch: monitors local and removable sources for changes and
+	// triggers incremental scans. Network sources (WebDAV, Baidu) are not watched;
+	// they continue to use scheduled incremental scans.
+	if watchMgr, err := watch.NewManager(watch.DefaultConfig(), lib); err != nil {
+		slog.Warn("文件监听不可用", "err", err)
+	} else {
+		lib.SetWatchStarter(watchMgr)
+		go func() {
+			<-ctx.Done()
+			watchMgr.Close()
+		}()
+		slog.Info("文件监听已启动")
+	}
+
 	// Album covers follow the lyrics' shape with the same politeness: the file's own picture,
 	// then a sidecar, then Cover Art Archive for the release the tags name, then a
 	// MusicBrainz search that has to survive the album's own metadata. Nothing is written
@@ -502,7 +534,8 @@ func startInterruptedScanResume(lib *library.Service, logger *slog.Logger) (stri
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Hour)
 		defer cancel()
-		if _, err := lib.ScanChanges(ctx, mid, false); err != nil {
+		defer lib.FinishScan(mid)
+		if _, err := lib.ScanChangesForAPI(ctx, mid, false); err != nil {
 			logger.Warn("resume interrupted scan", "mount", mid, "err", err)
 		}
 	}()

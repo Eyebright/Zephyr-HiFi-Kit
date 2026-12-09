@@ -99,16 +99,16 @@ func TestStartInterruptedScanResumeClaimsTheSlotAndWalks(t *testing.T) {
 func TestStartInterruptedScanResumeBacksOffWhenTheSlotIsBusy(t *testing.T) {
 	lib, st, m := newResumeLibrary(t)
 	setScanCursor(t, st, m.ID, "")
-	// A manual scan that is already running when the process comes up wins the slot;
-	// the resume must log and skip rather than queue a second walk.
-	if !lib.MarkScanStarted("mnt-manual") {
+	// A scan for the same source is already running; the resume must skip.
+	if !lib.MarkScanStarted(m.ID) {
 		t.Fatal("could not claim the scan slot for the manual scan")
 	}
 	mid, claimed := startInterruptedScanResume(lib, discardLogger())
 	if mid != m.ID || claimed {
-		t.Fatalf("resume reported %q=%v while a scan was running", mid, claimed)
+		t.Fatalf("resume reported %q=%v while the same source was being scanned", mid, claimed)
 	}
-	if p := lib.ScanProgress(); !p.Running || p.SourceID != "mnt-manual" {
+	if p := lib.ScanProgressFor(m.ID); !p.Running {
 		t.Fatalf("the skipped resume clobbered the live scan: %+v", p)
 	}
+	lib.FinishScan(m.ID)
 }

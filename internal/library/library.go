@@ -81,6 +81,7 @@ type Source struct {
 	LastScan      int64      `json:"last_scan"`
 	LastSeenAt    int64      `json:"last_seen_at"`
 	Label         string     `json:"label"`
+	Removable     bool       `json:"removable,omitempty"`
 	ScanResult    ScanResult `json:"scan_result"`
 	Reused        bool       `json:"reused,omitempty"`
 }
@@ -205,9 +206,12 @@ func (t Track) EffectiveBitRate() int {
 
 // Service manages mounts and the scanned track catalog.
 type Service struct {
-	sourceMu   sync.Mutex // serialize source lifecycle changes and scans
-	metadataMu sync.Mutex // serialize scans with metadata organization apply
+	sourceMu   sync.Mutex // serialize source lifecycle changes
+	metadataMu sync.Mutex // serialize metadata organization apply (backup/restore)
 	artistMu   sync.Mutex // serialize artist-index rebuilds
+	// scheduler manages per-source scan locks and concurrent progress tracking.
+	// It replaces the old single-slot scan model with parallel per-source scans.
+	scheduler *scanScheduler
 	db         *sql.DB
 	mounts     mount.Backend
 	mountRoot  string
@@ -224,8 +228,6 @@ type Service struct {
 	// keepCoverBlob mirrors new art into the legacy covers.data column while an
 	// older database still has it, so a failed offload migration stays revertible.
 	keepCoverBlob bool
-	progMu        sync.Mutex
-	prog          ScanProgress
 	// The periodic incremental scan is configured by the process environment only:
 	// autoScanEnv is the startup default and the kill switch, and each music source
 	// carries its own switch and interval on its mount row. The settings card that
@@ -256,6 +258,17 @@ type Service struct {
 	// allowedRoots restricts which server-side directories may be added as
 	// local music sources. An empty list means any absolute path is accepted.
 	allowedRoots []string
+	// watchStarter is notified when local/removable sources come online or go
+	// offline, so the file system watcher can start/stop monitoring them.
+	// It is nil when no watch manager is configured (e.g., tests).
+	watchStarter WatchStarter
+}
+
+// WatchStarter is the interface the library uses to notify the file system
+// watcher about source lifecycle changes. The watch.Manager implements this.
+type WatchStarter interface {
+	StartWatch(sourceID, rootPath string) error
+	StopWatch(sourceID string) error
 }
 
 // ScanProgress is the live counter of the single running (or last finished)
@@ -277,22 +290,60 @@ type ScanProgress struct {
 	Error         string `json:"error"`
 }
 
-// MarkScanStarted claims the single scan slot; false means a scan is running.
+// MarkScanStarted claims the per-source scan slot; false means a scan is already
+// running for this source. Multiple sources can scan in parallel.
 func (s *Service) MarkScanStarted(id string) bool {
-	s.progMu.Lock()
-	defer s.progMu.Unlock()
-	if s.prog.Running {
+	if !s.scheduler.lockSource(id) {
 		return false
 	}
-	s.prog = ScanProgress{SourceID: id, Running: true, Phase: "starting", StartedAt: time.Now().Unix()}
+	s.scheduler.setProgress(id, &ScanProgress{SourceID: id, Running: true, Phase: "starting", StartedAt: time.Now().Unix()})
 	return true
 }
 
-// ScanProgress returns a copy of the live scan counters.
+// FinishScan releases the per-source scan lock. It should be called when a scan
+// that was started with MarkScanStarted completes, whether successfully or not.
+func (s *Service) FinishScan(id string) {
+	s.scheduler.unlockSource(id)
+}
+
+// ScanProgress returns a copy of the live scan counters for one source.
+// For backward compatibility, if id is empty, it returns the first running scan.
 func (s *Service) ScanProgress() ScanProgress {
-	s.progMu.Lock()
-	defer s.progMu.Unlock()
-	return s.prog
+	return s.ScanProgressFor("")
+}
+
+// ScanProgressFor returns a copy of the live scan counters for the given source.
+// If id is empty, it returns the first running scan found, or the most recent
+// completed scan if none are running.
+func (s *Service) ScanProgressFor(id string) ScanProgress {
+	if id == "" {
+		// Backward compatibility: return first running or most recent
+		all := s.scheduler.allProgress()
+		for _, p := range all {
+			if p.Running {
+				return p
+			}
+		}
+		// Return most recent by StartedAt
+		var latest ScanProgress
+		for _, p := range all {
+			if p.StartedAt > latest.StartedAt {
+				latest = p
+			}
+		}
+		return latest
+	}
+	return s.scheduler.getProgress(id)
+}
+
+// AllScanProgress returns a snapshot of all scan progress, keyed by source ID.
+func (s *Service) AllScanProgress() map[string]ScanProgress {
+	return s.scheduler.allProgress()
+}
+
+// CancelScan aborts a running scan for the given source.
+func (s *Service) CancelScan(id string) bool {
+	return s.scheduler.cancelScan(id)
 }
 
 // InterruptedScan reports the persisted walk cursor of a scan that did not
@@ -332,6 +383,55 @@ func (s *Service) AllowedRoots() []string {
 	return append([]string(nil), s.allowedRoots...)
 }
 
+const settingsAllowedRootsKey = "settings.allowed_roots.v1"
+
+// GetStoredAllowedRoots returns the persisted allowed roots and whether a stored
+// row exists. A missing row is not an error: the caller keeps the env defaults.
+func (s *Service) GetStoredAllowedRoots() ([]string, bool, error) {
+	var value string
+	err := s.db.QueryRow(`SELECT value FROM server_state WHERE key=?`, settingsAllowedRootsKey).Scan(&value)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	var roots []string
+	if err := json.Unmarshal([]byte(value), &roots); err != nil {
+		return nil, false, err
+	}
+	return roots, true, nil
+}
+
+// UpdateStoredAllowedRoots persists the allowed roots list. An empty slice clears
+// the row so the environment variable takes over again.
+func (s *Service) UpdateStoredAllowedRoots(roots []string) error {
+	tx, err := s.db.BeginTx(context.Background(), nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if len(roots) == 0 {
+		if _, err = tx.Exec(`DELETE FROM server_state WHERE key=?`, settingsAllowedRootsKey); err != nil {
+			return err
+		}
+	} else {
+		value, err := json.Marshal(roots)
+		if err != nil {
+			return err
+		}
+		if _, err = tx.Exec(`INSERT INTO server_state(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, settingsAllowedRootsKey, string(value)); err != nil {
+			return err
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	// Update the in-memory copy so the change takes effect immediately.
+	s.SetAllowedRoots(roots)
+	return nil
+}
+
 // BrowseLocalDirectory validates a path for the directory browser: it must be
 // an absolute path that resolves to an existing directory within the allowed
 // roots (when configured). The resolved, symlink-free path is returned.
@@ -340,9 +440,37 @@ func (s *Service) BrowseLocalDirectory(p string) (string, error) {
 }
 
 func (s *Service) progUpdate(fn func(p *ScanProgress)) {
-	s.progMu.Lock()
-	fn(&s.prog)
-	s.progMu.Unlock()
+	// Update all running scans, or the most recent if none are running.
+	// This preserves backward compatibility with code that doesn't specify a source.
+	all := s.scheduler.allProgress()
+	for id, p := range all {
+		if p.Running {
+			pp := p
+			fn(&pp)
+			s.scheduler.setProgress(id, &pp)
+			return
+		}
+	}
+	// No running scan; update the most recent one
+	var latestID string
+	var latest ScanProgress
+	for id, p := range all {
+		if p.StartedAt > latest.StartedAt {
+			latest = p
+			latestID = id
+		}
+	}
+	if latestID != "" {
+		fn(&latest)
+		s.scheduler.setProgress(latestID, &latest)
+	}
+}
+
+// progUpdateFor updates progress for a specific source.
+func (s *Service) progUpdateFor(id string, fn func(p *ScanProgress)) {
+	p := s.scheduler.getProgress(id)
+	fn(&p)
+	s.scheduler.setProgress(id, &p)
 }
 
 // New builds a library service. mountRoot is the parent directory under which
@@ -361,7 +489,7 @@ func New(s *store.Store, m mount.Backend, mountRoot, coversDir string) *Service 
 	}
 	return &Service{db: s.DB, mounts: m, mountRoot: mountRoot, art: newCoverStore(coversDir),
 		keepCoverBlob: keepBlob, autoScanEnv: DefaultAutoScanOptions(), autoScanWake: make(chan struct{}, 1),
-		coverWake: make(chan struct{}, 1),
+		coverWake: make(chan struct{}, 1), scheduler: newScanScheduler(),
 		webdavDir: filepath.Join(s.Dir, "webdav"), webdavConcurrency: 4}
 }
 
@@ -389,6 +517,27 @@ func (s *Service) SetRemoteSources(secretsDir, scratchDir string, concurrency in
 		s.webdavConcurrency = concurrency
 	}
 	return s
+}
+
+// SetWatchStarter injects the file system watch manager so the library can
+// notify it when local/removable sources come online or go offline.
+func (s *Service) SetWatchStarter(ws WatchStarter) *Service {
+	s.watchStarter = ws
+	return s
+}
+
+// ScanIncremental triggers an incremental scan for the given source.
+// This implements the watch.Scanner interface.
+func (s *Service) ScanIncremental(ctx context.Context, sourceID string) error {
+	_, err := s.ScanChanges(ctx, sourceID, false)
+	return err
+}
+
+// ScanFull triggers a full rescan for the given source.
+// This implements the watch.Scanner interface.
+func (s *Service) ScanFull(ctx context.Context, sourceID string) error {
+	_, err := s.ScanChanges(ctx, sourceID, true)
+	return err
 }
 
 // remoteDir is the per-mount scratch root. A WebDAV source has no kernel mount
@@ -474,7 +623,7 @@ func (s *Service) AddMount(req AddMountRequest) (Mount, error) {
 	return s.GetMount(id)
 }
 
-const sourceCols = `id,host,share,target,username,password,domain,version,text_encoding,writable,status,detail,created_at,mounted_at,kind,last_scan,scan_result,auto_scan,scan_interval_min,base_url,remote_path,tls_mode,cert_pin,cred_cipher,root_path,volume_uuid,last_seen_at,label`
+const sourceCols = `id,host,share,target,username,password,domain,version,text_encoding,writable,status,detail,created_at,mounted_at,kind,last_scan,scan_result,auto_scan,scan_interval_min,base_url,remote_path,tls_mode,cert_pin,cred_cipher,root_path,volume_uuid,last_seen_at,label,removable`
 
 // mountCols is the legacy name for sourceCols.
 const mountCols = sourceCols
@@ -483,14 +632,16 @@ func scanSource(row interface{ Scan(...any) error }) (Source, error) {
 	var m Source
 	var writable int
 	var result string
+	var removable int
 	err := row.Scan(&m.ID, &m.Host, &m.Share, &m.Target, &m.Username, &m.Password, &m.Domain,
 		&m.Version, &m.TextEncoding, &writable, &m.Status, &m.Detail, &m.CreatedAt, &m.MountedAt, &m.Kind, &m.LastScan, &result,
 		&m.AutoScan, &m.ScanIntervalMin, &m.BaseURL, &m.RemotePath, &m.TLSMode, &m.CertPin, &m.CredCipher,
-		&m.RootPath, &m.VolumeUUID, &m.LastSeenAt, &m.Label)
+		&m.RootPath, &m.VolumeUUID, &m.LastSeenAt, &m.Label, &removable)
 	if err != nil {
 		return m, err
 	}
 	m.Writable = writable == 1
+	m.Removable = removable == 1
 	m.HasCredential = m.Password != ""
 	err = json.Unmarshal([]byte(result), &m.ScanResult)
 	return m, err
@@ -722,11 +873,32 @@ func (s *Service) Scan(ctx context.Context, id string) (int, error) {
 	return result.Count, err
 }
 
-// ScanChanges runs a scan and finalizes the live progress counters.
+// ScanChanges runs a scan with per-source locking. Multiple sources can scan
+// in parallel; the same source cannot be scanned twice concurrently.
 func (s *Service) ScanChanges(ctx context.Context, id string, full bool) (ScanResult, error) {
-	s.metadataMu.Lock()
-	defer s.metadataMu.Unlock()
-	return s.scanChangesLocked(ctx, id, full)
+	// The per-source lock is acquired by MarkScanStarted; if it fails, another
+	// scan is already running for this source.
+	if !s.MarkScanStarted(id) {
+		return ScanResult{}, fmt.Errorf("source %s is already being scanned", id)
+	}
+	// Set up cancellation so the scan can be aborted.
+	scanCtx, cancel := context.WithCancel(ctx)
+	s.scheduler.setCancel(id, cancel)
+	defer func() {
+		cancel()
+		s.scheduler.unlockSource(id)
+	}()
+	return s.scanChangesLocked(scanCtx, id, full)
+}
+
+// ScanChangesForAPI runs a scan assuming the caller has already acquired the
+// per-source lock via MarkScanStarted. The caller must call FinishScan when done.
+func (s *Service) ScanChangesForAPI(ctx context.Context, id string, full bool) (ScanResult, error) {
+	// Set up cancellation so the scan can be aborted.
+	scanCtx, cancel := context.WithCancel(ctx)
+	s.scheduler.setCancel(id, cancel)
+	defer cancel()
+	return s.scanChangesLocked(scanCtx, id, full)
 }
 
 func (s *Service) scanChangesLocked(ctx context.Context, id string, full bool) (ScanResult, error) {
@@ -741,7 +913,7 @@ func (s *Service) scanChangesLocked(ctx context.Context, id string, full bool) (
 			s.clearScanCursor()
 		}
 	}
-	s.progUpdate(func(p *ScanProgress) {
+	s.progUpdateFor(id, func(p *ScanProgress) {
 		p.Running = false
 		p.FinishedAt = time.Now().Unix()
 		if err != nil {
@@ -827,7 +999,7 @@ func (s *Service) scanChanges(ctx context.Context, id string, full bool) (ScanRe
 		remaining[t.RelPath] = t
 		prevByRel[t.RelPath] = t
 	}
-	s.progUpdate(func(p *ScanProgress) {
+	s.progUpdateFor(id, func(p *ScanProgress) {
 		p.SourceID, p.Running, p.Phase = id, true, "walking"
 		p.TotalEstimate, p.StartedAt = len(previous), time.Now().Unix()
 		p.Walked, p.Added, p.Updated, p.Unchanged, p.Removed, p.CoversFilled, p.Deferred, p.Error = 0, 0, 0, 0, 0, 0, 0, ""
@@ -948,7 +1120,7 @@ func (s *Service) scanChanges(ctx context.Context, id string, full bool) (ScanRe
 			return cerr
 		}
 		result.CoversFilled += filled
-		s.progUpdate(func(p *ScanProgress) { p.CoversFilled += filled })
+		s.progUpdateFor(id, func(p *ScanProgress) { p.CoversFilled += filled })
 		return nil
 	}
 	// deferFile records a file the walk reached but could not describe this round
@@ -961,7 +1133,7 @@ func (s *Service) scanChanges(ctx context.Context, id string, full bool) (ScanRe
 			delete(remaining, rel)
 		}
 		result.Deferred++
-		s.progUpdate(func(p *ScanProgress) { p.Deferred++ })
+		s.progUpdateFor(id, func(p *ScanProgress) { p.Deferred++ })
 	}
 	err = filepath.WalkDir(root, func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -1011,7 +1183,7 @@ func (s *Service) scanChanges(ctx context.Context, id string, full bool) (ScanRe
 							}
 						}
 						result.Unchanged += n
-						s.progUpdate(func(p *ScanProgress) { p.Walked += n })
+						s.progUpdateFor(id, func(p *ScanProgress) { p.Walked += n })
 						return filepath.SkipDir
 					}
 				}
@@ -1042,7 +1214,7 @@ func (s *Service) scanChanges(ctx context.Context, id string, full bool) (ScanRe
 				// and move on without re-probing over the network.
 				delete(remaining, rel)
 				result.Unchanged++
-				s.progUpdate(func(p *ScanProgress) { p.Walked++ })
+				s.progUpdateFor(id, func(p *ScanProgress) { p.Walked++ })
 				return nil
 			}
 			resumeRel = ""
@@ -1052,7 +1224,7 @@ func (s *Service) scanChanges(ctx context.Context, id string, full bool) (ScanRe
 			// A stat failure does not mean the file is gone, so it must not drop
 			// the row either: retry it on the next scan.
 			deferFile(rel)
-			s.progUpdate(func(p *ScanProgress) { p.Walked++ })
+			s.progUpdateFor(id, func(p *ScanProgress) { p.Walked++ })
 			return nil
 		}
 		walkedSinceSave++
@@ -1064,7 +1236,7 @@ func (s *Service) scanChanges(ctx context.Context, id string, full bool) (ScanRe
 		delete(remaining, rel)
 		seen[p] = info
 		result.Count++
-		s.progUpdate(func(p *ScanProgress) { p.Walked++ })
+		s.progUpdateFor(id, func(p *ScanProgress) { p.Walked++ })
 		if !full && live && oldTrack.MtimeNS != 0 && oldTrack.MtimeNS == info.ModTime().UnixNano() && oldTrack.Size == info.Size() {
 			result.Unchanged++
 			if oldTrack.CoverHash == "" {
@@ -1166,7 +1338,7 @@ func (s *Service) scanChanges(ctx context.Context, id string, full bool) (ScanRe
 		return ScanResult{}, fmt.Errorf("%w：源目录本轮没有发现任何音频文件，但曲库仍有 %d 条曲目，为防误删已全部保留。请确认 NAS 共享或挂载已恢复后重新连接该源再扫描；若确已清空该目录，请移除并重新添加此音乐源", ErrEmptySource, len(remaining))
 	}
 	result.Removed = len(remaining)
-	s.progUpdate(func(p *ScanProgress) {
+	s.progUpdateFor(id, func(p *ScanProgress) {
 		p.Phase = "writing"
 		p.Added, p.Updated, p.Removed = result.Added, result.Updated, result.Removed
 	})
@@ -1264,7 +1436,7 @@ func (s *Service) scanChanges(ctx context.Context, id string, full bool) (ScanRe
 			return err
 		}
 		result.CoversFilled += int(n)
-		s.progUpdate(func(p *ScanProgress) { p.CoversFilled += int(n) })
+		s.progUpdateFor(id, func(p *ScanProgress) { p.CoversFilled += int(n) })
 		return nil
 	}
 	for _, t := range changed {
@@ -1313,7 +1485,7 @@ func (s *Service) scanChanges(ctx context.Context, id string, full bool) (ScanRe
 		if err != nil || !after.Mode().IsRegular() || !os.SameFile(before, after) ||
 			before.Size() != after.Size() || !before.ModTime().Equal(after.ModTime()) {
 			result.Deferred++
-			s.progUpdate(func(pg *ScanProgress) { pg.Deferred++ })
+			s.progUpdateFor(id, func(pg *ScanProgress) { pg.Deferred++ })
 		}
 	}
 	if err := rememberTrackIdentities(ctx, tx, id); err != nil {

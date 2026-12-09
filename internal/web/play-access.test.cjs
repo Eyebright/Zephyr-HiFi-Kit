@@ -558,12 +558,13 @@ test("row actions line up in one rail and the card keeps its block gap", () => {
   assert.match(css, /\.play-auth-acts > \.btn \{[^}]*white-space: normal/, "long labels wrap inside the cell instead of overflowing it");
   assert.match(css, /@media \(max-width: 640px\)[\s\S]*?\.play-auth-acts \{[^}]*grid-column: 1 \/ -1[\s\S]*?repeat\(auto-fit, minmax\(7rem, 1fr\)\)/, "on a narrow row the rail takes the full width and lets the buttons stack");
   // The card gap has to survive the workspace wrapper: #remote-auth-host mounts inside
-  // #tc-workspace, so a child combinator under #terminal-center never matches and the
-  // two blocks weld themselves together again.
+  // #tc-workspace, so the gap rule lives in terminal-center.css and targets non-empty
+  // children of the workspace rather than a fixed sibling selector.
   const tc = fs.readFileSync(path.join(assets, "terminal-center.js"), "utf8");
   assert.match(tc, /<div id="tc-workspace">\$\{tcWorkspace\(\)\}<\/div>/, "the workspace wraps the node card and the controller host");
-  assert.match(css, /#terminal-center \.card \+ #remote-auth-host > \.card \{[^}]*margin-top: 16px/, "descendant combinator, so the gap applies through the wrapper");
-  assert.doesNotMatch(css, /#terminal-center > \.card \+ #remote-auth-host/, "no child combinator: the host is not a child of the shell");
+  const tcCss = fs.readFileSync(path.join(assets, "terminal-center.css"), "utf8");
+  assert.match(tcCss, /#tc-workspace > :not\(:empty\) \{[^}]*margin-top: 16px/, "the workspace owns the 16px gap for non-empty children");
+  assert.doesNotMatch(css, /#terminal-center > .card \+ #remote-auth-host/, "no child combinator: the host is not a child of the shell");
 });
 
 // The three access rows used to report a boot-time environment; they now move the running

@@ -66,7 +66,7 @@ func (s *Service) scanRemoteChanges(ctx context.Context, m Mount, full bool) (Sc
 	for _, t := range previous {
 		remaining[t.RelPath] = t
 	}
-	s.progUpdate(func(p *ScanProgress) {
+	s.progUpdateFor(id, func(p *ScanProgress) {
 		p.SourceID, p.Running, p.Phase = id, true, "walking"
 		p.TotalEstimate, p.StartedAt = len(previous), time.Now().Unix()
 		p.Walked, p.Added, p.Updated, p.Unchanged, p.Removed, p.CoversFilled, p.Deferred, p.Error = 0, 0, 0, 0, 0, 0, 0, ""
@@ -102,7 +102,7 @@ func (s *Service) scanRemoteChanges(ctx context.Context, m Mount, full bool) (Sc
 	deferFile := func(rel string) {
 		delete(remaining, rel)
 		result.Deferred++
-		s.progUpdate(func(p *ScanProgress) { p.Deferred++ })
+		s.progUpdateFor(id, func(p *ScanProgress) { p.Deferred++ })
 	}
 
 	_, walkErr := client.ListTree(ctx, func(e RemoteEntry) error {
@@ -120,11 +120,11 @@ func (s *Service) scanRemoteChanges(ctx context.Context, m Mount, full bool) (Sc
 		ext := strings.ToLower(path.Ext(e.Name))
 		if !audioExts[ext] {
 			result.Skipped++
-			s.progUpdate(func(p *ScanProgress) { p.Walked++ })
+			s.progUpdateFor(id, func(p *ScanProgress) { p.Walked++ })
 			return nil
 		}
 		result.Count++
-		s.progUpdate(func(p *ScanProgress) { p.Walked++ })
+		s.progUpdateFor(id, func(p *ScanProgress) { p.Walked++ })
 		old, live := remaining[rel]
 		delete(remaining, rel)
 		mtime := int64(0)
@@ -187,7 +187,7 @@ func (s *Service) scanRemoteChanges(ctx context.Context, m Mount, full bool) (Sc
 		}
 		// Partial progress is still progress: what was described is committed below,
 		// and the failure is carried out as the scan's detail text.
-		s.progUpdate(func(p *ScanProgress) { p.Error = remoteDetail(walkErr) })
+		s.progUpdateFor(id, func(p *ScanProgress) { p.Error = remoteDetail(walkErr) })
 	}
 	// A long walk may have triggered a token refresh inside the client; persist the
 	// current token so the next scan (or play) does not have to refresh again.
@@ -217,7 +217,7 @@ func (s *Service) scanRemoteChanges(ctx context.Context, m Mount, full bool) (Sc
 		return ScanResult{}, fmt.Errorf("%w：网盘目录本轮没有发现任何音频文件，但曲库仍有 %d 条曲目，为防误删已全部保留。请确认网盘可访问后重新连接该源再扫描；若确已清空该目录，请移除并重新添加此音乐源", ErrEmptySource, len(remaining))
 	}
 	result.Removed = len(remaining)
-	s.progUpdate(func(p *ScanProgress) {
+	s.progUpdateFor(id, func(p *ScanProgress) {
 		p.Phase = "writing"
 		p.Added, p.Updated, p.Removed = result.Added, result.Updated, result.Removed
 	})

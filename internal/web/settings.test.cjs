@@ -416,7 +416,7 @@ test("disabled self-update hides only its region and recovers without hiding pro
 
 test("about refresh reads update status while locked, without metrics, terminal or music requests", async () => {
   const h = harness(); h.open("about");
-  h.run("refreshKeys=async()=>{};refreshCatalog=async()=>{};settingsRefreshFolders=async()=>{};settingsRefreshMaintenance=async()=>{}");
+  h.run("refreshKeys=async()=>{};refreshCatalog=async()=>{};settingsRefreshFolders=async()=>{};settingsRefreshMaintenance=async()=>{};settingsRefreshAllowedRoots=async()=>{}");
   h.fetchHandler = route => {
     if (route === "/api/v1/settings/session") return response({ configured: true, authenticated: false, can_setup: false, secure_context: true });
     if (route === "/api/v1/update/status") return updateStatus({ current: "0.85" });

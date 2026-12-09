@@ -196,6 +196,7 @@ func (s *Store) additiveMigrate() error {
 		{"mounts", "volume_uuid", "TEXT NOT NULL DEFAULT ''"},
 		{"mounts", "last_seen_at", "INTEGER NOT NULL DEFAULT 0"},
 		{"mounts", "label", "TEXT NOT NULL DEFAULT ''"},
+		{"mounts", "removable", "INTEGER NOT NULL DEFAULT 0"},
 	}
 	for _, c := range cols {
 		if err := s.addColumnIfMissing(c.table, c.name, c.decl); err != nil {

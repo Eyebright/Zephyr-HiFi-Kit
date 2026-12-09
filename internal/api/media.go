@@ -143,7 +143,8 @@ func (a *API) scanMount(w http.ResponseWriter, r *http.Request) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Hour)
 		defer cancel()
-		if _, err := a.lib.ScanChanges(ctx, id, mode == "full"); err != nil {
+		defer a.lib.FinishScan(id)
+		if _, err := a.lib.ScanChangesForAPI(ctx, id, mode == "full"); err != nil {
 			slog.Warn("mount scan failed", "mount", id, "err", err)
 		}
 	}()
@@ -155,7 +156,8 @@ func (a *API) scanProgress(w http.ResponseWriter, r *http.Request) {
 		writeErrorCode(w, http.StatusServiceUnavailable, "library_unavailable", "媒体库未启用")
 		return
 	}
-	writeJSON(w, http.StatusOK, a.lib.ScanProgress())
+	id := r.PathValue("id")
+	writeJSON(w, http.StatusOK, a.lib.ScanProgressFor(id))
 }
 
 func (a *API) archiveMount(w http.ResponseWriter, r *http.Request) {

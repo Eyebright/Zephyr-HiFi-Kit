@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -377,76 +378,100 @@ type autoScanner struct {
 	retrySoon map[string]bool
 }
 
-// pass scans every mounted source whose own settings let it run and that is due,
-// oldest configuration first. A source turned off, or any source at all while the
-// startup kill switch is off, is skipped before its age is looked at. It reports
-// whether any source needs the short retry, and never queues a scan behind one that
-// is already running: the single scan slot is shared with manual scans and the boot
-// resume, and a busy slot ends the pass.
+// pass scans every mounted source whose own settings let it run and that is due.
+// Multiple sources can scan in parallel; each source's scan is independent.
+// A source turned off, or any source at all while the startup kill switch is off,
+// is skipped before its age is looked at. It reports whether any source needs
+// the short retry.
 func (a *autoScanner) pass(ctx context.Context) bool {
 	ms, err := a.s.ListMounts()
 	if err != nil {
 		slog.Warn("定时增量扫描：读取音乐源失败", "err", err)
 		return false
 	}
-	retry := false
+	// Collect sources that are due for scanning
+	due := []Mount{}
 	for _, m := range ms {
 		if ctx.Err() != nil {
-			return retry
+			break
 		}
-		retrySource, busy := a.scanSource(ctx, m)
-		retry = retry || retrySource
-		if busy {
-			return retry
+		if a.isDue(m) {
+			due = append(due, m)
 		}
+	}
+	if len(due) == 0 {
+		return false
+	}
+	// Launch scans in parallel, one goroutine per source
+	var wg sync.WaitGroup
+	retryCh := make(chan string, len(due))
+	for _, m := range due {
+		wg.Add(1)
+		go func(m Mount) {
+			defer wg.Done()
+			retry := a.scanSource(ctx, m)
+			if retry {
+				retryCh <- m.ID
+			}
+		}(m)
+	}
+	// Wait for all scans to complete
+	wg.Wait()
+	close(retryCh)
+	// Collect retry requests
+	retry := false
+	for id := range retryCh {
+		a.retrySoon[id] = true
+		retry = true
 	}
 	return retry
 }
 
-func (a *autoScanner) scanSource(ctx context.Context, m Mount) (retry, busy bool) {
-	if !a.s.metadataMu.TryLock() {
-		return false, true
-	}
-	defer a.s.metadataMu.Unlock()
-	// Recheck under the same lock as settings saves so a stale pass cannot start a walk.
-	current, err := a.s.GetMount(m.ID)
-	if err != nil {
-		slog.Warn("定时增量扫描：读取音乐源失败", "mount", m.ID, "err", err)
-		return false, false
-	}
-	m = current
+// isDue reports whether a source is due for a scan based on its interval and last scan time.
+func (a *autoScanner) isDue(m Mount) bool {
 	if m.Status != StatusMounted {
 		delete(a.retrySoon, m.ID)
-		return false, false
+		return false
 	}
 	enabled, interval := autoScanFor(m, a.opts)
 	if !enabled {
 		delete(a.retrySoon, m.ID)
-		return false, false
+		return false
 	}
 	minAge := int64(interval / time.Second)
 	due := m.LastScan <= 0 || minAge <= 0 || time.Now().Unix()-m.LastScan >= minAge
-	if !due && !a.retrySoon[m.ID] {
-		return false, false
-	}
-	if !a.s.MarkScanStarted(m.ID) {
-		slog.Info("定时增量扫描跳过：已有扫描进行中", "mount", m.ID)
-		return false, true
-	}
-	res, err := a.s.scanChangesLocked(ctx, m.ID, false)
+	return due || a.retrySoon[m.ID]
+}
+
+func (a *autoScanner) scanSource(ctx context.Context, m Mount) (retry bool) {
+	// Recheck the source state; it may have changed since isDue
+	current, err := a.s.GetMount(m.ID)
 	if err != nil {
-		slog.Warn("定时增量扫描失败", "mount", m.ID, "err", err)
+		slog.Warn("定时增量扫描：读取音乐源失败", "mount", m.ID, "err", err)
+		return false
+	}
+	m = current
+	if !a.isDue(m) {
+		return false
+	}
+	// ScanChanges handles per-source locking and cancellation
+	res, err := a.s.ScanChanges(ctx, m.ID, false)
+	if err != nil {
+		if ctx.Err() != nil {
+			slog.Info("定时增量扫描已取消", "mount", m.ID)
+		} else {
+			slog.Warn("定时增量扫描失败", "mount", m.ID, "err", err)
+		}
 	} else {
 		slog.Info("定时增量扫描完成", "mount", m.ID, "count", res.Count,
 			"added", res.Added, "updated", res.Updated, "unchanged", res.Unchanged,
 			"removed", res.Removed, "deferred", res.Deferred)
 	}
 	if res.Deferred > 0 {
-		a.retrySoon[m.ID] = true
-		return true, false
+		return true
 	}
 	delete(a.retrySoon, m.ID)
-	return false, false
+	return false
 }
 
 // setAutoScanAbort publishes the cancel function of the pass that is walking now,

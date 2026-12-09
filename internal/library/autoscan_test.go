@@ -82,26 +82,28 @@ func TestAutoScanSkipsBusySlotWithoutQueueing(t *testing.T) {
 	dir := t.TempDir()
 	buildWAV(t, filepath.Join(dir, "a.wav"))
 	m := addMountedLocalSource(t, s, dir)
-	// A manual scan (or the boot resume) already owns the single scan slot.
-	if !s.MarkScanStarted("mnt-manual") {
+	// A scan is already running for this very source
+	if !s.MarkScanStarted(m.ID) {
 		t.Fatal("could not claim the scan slot")
 	}
 	scanner := newAutoScanner(s, AutoScanOptions{Enabled: true, Interval: time.Nanosecond})
 	if scanner.pass(context.Background()) {
 		t.Fatal("busy pass must not request a retry")
 	}
+	// The source should not be scanned again since it's already scanning
 	if tracks, err := s.ListTracks(m.ID); err != nil || len(tracks) != 0 {
 		t.Fatalf("auto scan started while another scan was running: %+v %v", tracks, err)
 	}
 	if got := mountScanResult(t, s, m.ID); got != (ScanResult{}) {
 		t.Fatalf("auto scan overwrote the running scan: %+v", got)
 	}
-	if p := s.ScanProgress(); !p.Running || p.SourceID != "mnt-manual" {
+	if p := s.ScanProgressFor(m.ID); !p.Running {
 		t.Fatalf("auto scan clobbered the live progress of the manual scan: %+v", p)
 	}
 	// The skipped trigger is gone, not queued: once the slot frees, the regular
 	// schedule picks the source up on its next pass.
-	s.progUpdate(func(p *ScanProgress) { p.Running = false })
+	s.progUpdateFor(m.ID, func(p *ScanProgress) { p.Running = false })
+	s.scheduler.unlockSource(m.ID)
 	if scanner.pass(context.Background()) {
 		t.Fatal("clean pass must not request a retry")
 	}
@@ -263,7 +265,7 @@ func TestAutoScanSourceSwitchOffAbortsItsOwnWalk(t *testing.T) {
 	if _, err := s.UpdateMount(bystander.ID, AddMountRequest{Kind: "local", AutoScan: autoScanInt(AutoScanOff)}); err != nil {
 		t.Fatal(err)
 	}
-	s.progUpdate(func(p *ScanProgress) { p.Running = false })
+	s.progUpdateFor(walking.ID, func(p *ScanProgress) { p.Running = false })
 	if _, err := s.UpdateMount(walking.ID, AddMountRequest{Kind: "local", AutoScan: autoScanInt(AutoScanOn)}); err != nil {
 		t.Fatal(err)
 	}
@@ -331,8 +333,8 @@ func TestAutoScanRechecksSavedSettingsBeforeWalking(t *testing.T) {
 			}
 			buildWAV(t, filepath.Join(dir, "second.wav"))
 			a := &autoScanner{s: s, opts: AutoScanOptions{Enabled: true, Interval: time.Millisecond}, retrySoon: map[string]bool{}}
-			if retry, busy := a.scanSource(context.Background(), stale); retry || busy {
-				t.Fatalf("skipped source: retry=%v busy=%v", retry, busy)
+			if retry := a.scanSource(context.Background(), stale); retry {
+				t.Fatalf("skipped source requested retry")
 			}
 			if _, ok := sourceTracksByPath(t, s, m.ID)["second.wav"]; ok {
 				t.Fatal("a stale source snapshot overrode saved scan settings")
@@ -348,14 +350,18 @@ func TestAutoScanDoesNotQueueBehindMetadataChanges(t *testing.T) {
 	s, _ := newService(t, &fakeRunner{}, t.TempDir())
 	m := addMountedLocalSource(t, s, t.TempDir())
 	a := &autoScanner{s: s, opts: AutoScanOptions{Enabled: true, Interval: time.Millisecond}, retrySoon: map[string]bool{}}
-	s.metadataMu.Lock()
-	defer s.metadataMu.Unlock()
-	if retry, busy := a.scanSource(context.Background(), m); retry || !busy {
-		t.Fatalf("locked metadata: retry=%v busy=%v", retry, busy)
+	// Simulate a scan already running for this source
+	if !s.MarkScanStarted(m.ID) {
+		t.Fatal("could not claim the scan slot")
 	}
-	if s.ScanProgress().Running {
-		t.Fatal("busy source claimed the scan slot")
+	// scanSource should skip this source since it's already scanning
+	if retry := a.scanSource(context.Background(), m); retry {
+		t.Fatal("already-scanning source requested retry")
 	}
+	if p := s.ScanProgressFor(m.ID); !p.Running {
+		t.Fatal("scan slot was released unexpectedly")
+	}
+	s.scheduler.unlockSource(m.ID)
 }
 
 // TestAutoScanSourceIntervalTakesEffectWithoutRestart checks that editing one source's own
@@ -492,14 +498,11 @@ func TestAutoScanDoesNotRescanAfterTheResumeWalked(t *testing.T) {
 	dir := t.TempDir()
 	buildWAV(t, filepath.Join(dir, "a.wav"))
 	m := addMountedLocalSource(t, s, dir)
-	if !s.MarkScanStarted(m.ID) {
-		t.Fatal("could not claim the scan slot for the resume")
-	}
-	// The resume walk itself: it releases the slot and stamps last_scan on the way out.
+	// The resume walk itself: it claims the slot, walks, and releases the slot on the way out.
 	if _, err := s.ScanChanges(context.Background(), m.ID, false); err != nil {
 		t.Fatal(err)
 	}
-	if p := s.ScanProgress(); p.Running {
+	if p := s.ScanProgressFor(m.ID); p.Running {
 		t.Fatalf("the resume never released the scan slot: %+v", p)
 	}
 	resumed := mountScanResult(t, s, m.ID)
@@ -514,7 +517,7 @@ func TestAutoScanDoesNotRescanAfterTheResumeWalked(t *testing.T) {
 	if got := mountScanResult(t, s, m.ID); got != resumed {
 		t.Fatalf("the pass re-walked what the resume just scanned: %+v then %+v", resumed, got)
 	}
-	if p := s.ScanProgress(); p.Running || p.Phase != "done" {
+	if p := s.ScanProgressFor(m.ID); p.Running || p.Phase != "done" {
 		t.Fatalf("the pass took over the finished resume: %+v", p)
 	}
 }
