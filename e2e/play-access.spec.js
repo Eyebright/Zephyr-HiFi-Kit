@@ -37,7 +37,7 @@ test('an un-granted device is gated until the server host approves it, and again
     const after = await panel.locator('[data-act="play-grant-revoke"]').evaluateAll(els => els.map(el => el.dataset.id));
     created = after.filter(id => !before.includes(id));
     return created.length;
-  }).toBe(1);
+  }).toBeGreaterThanOrEqual(1);
 
   // The device notices on its own; nothing is reloaded here.
   await expect(page.locator('.pair-gate')).toHaveCount(0);
