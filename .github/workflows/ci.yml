@@ -265,9 +265,11 @@ jobs:
           else
             VERSION="0.94"
           fi
+          # Inno Setup 6.3+ is required for x64compatible architecture support.
+          # Try choco first (common on GitHub runners), fall back to winget.
           if ! choco install innosetup -y --no-progress; then
             echo "choco failed, trying winget"
-            winget install --id JRSoftware.InnoSetup -e --accept-source-agreements --accept-package-agreements
+            winget install --id JRSoftware.InnoSetup --accept-source-agreements --accept-package-agreements --silent
           fi
           work="$(cygpath -u "$RUNNER_TEMP")/management-artifact"
           zip="$work/Zephyr-HiFi-Kit-server-$VERSION-windows-amd64.zip"
@@ -405,7 +407,6 @@ jobs:
           sudo tee "$apt_root/armhf.list" >/dev/null <<'EOF'
           deb [arch=armhf] http://ports.ubuntu.com/ubuntu-ports noble main universe
           deb [arch=armhf] http://ports.ubuntu.com/ubuntu-ports noble-updates main universe
-          deb [arch=armhf] http://ports.ubuntu.com/ubuntu-ports noble-security main universe
           EOF
           apt_common=(
             -o Dir::Etc::sourceparts=-

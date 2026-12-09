@@ -68,6 +68,7 @@ printf 'fake agent deb for smoke\n' > "$TMP/dist/hifihub-agent_0.1.0_amd64.deb"
 ( cd "$TMP/dist" && sha256sum agent-install.sh hifihub-agent_0.1.0_amd64.deb > SHA256SUMS )
 MSYS_NO_PATHCONV=1 HIFIHUB_LISTEN="127.0.0.1:$PORT" HIFIHUB_DATA_DIR="$TW/data" \
 HIFIHUB_GPG_HOME="$TMP/gnupg" HIFIHUB_DIST_DIR="$TW/dist" HIFIHUB_SIGNATURE_MODE=enforce HIFIHUB_PLAY_GATE=true \
+HIFIHUB_LAN_ADMIN=0 \
   "$TMP/hifihub-server$EXE" > "$TMP/server.log" 2>&1 &
 SRV=$!
 
