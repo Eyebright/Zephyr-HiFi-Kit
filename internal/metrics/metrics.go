@@ -11,7 +11,7 @@ import (
 
 // Version is the server build version; overridable at link time via
 // -ldflags "-X hifihub/server/internal/metrics.Version=x.y.z".
-var Version = "0.94"
+var Version = "0.95"
 
 // processStart anchors the CPU average for callers that have no Collector, such
 // as the host node row: the machine running the server has no agent to report its

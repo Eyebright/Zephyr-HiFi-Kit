@@ -1,6 +1,6 @@
 # Zephyr HiFi Kit · 和風 HiFi 音樂播放套件
 
-**版本 0.94 · 發布標籤 `v0.94`**
+**版本 0.95 · 發布標籤 `v0.95`**
 
 [語言選擇](README.md) · [简体中文](README.cn.md) · [English](README.en.md) · [安裝與部署](INSTALL.md) · [版本更新紀錄](CHANGELOG.md)
 
@@ -8,7 +8,7 @@ Zephyr HiFi Kit 把音樂檔案、曲庫與本機或網路播放設備接在一�
 
 伺服器端支援 Linux amd64/arm64 與 Windows amd64；Linux 播放終端使用 ALSA 音訊版，Android 終端使用 AAudio。**Linux 與 Windows 伺服器端都能直接走系統預設輸出播放，也能推送到遠端終端；Windows 側不是會自動登記的系統服務。**
 
-## 0.94 更新重點
+## 0.95 更新重點
 
 - 伺服器端本機音訊設備真實枚舉：「播放設備」裡的伺服器端本機輸出不再是一條憑空的 `local::default`，而是這台機器目前真實擁有的輸出。Windows 讀取註冊表 `MMDevices\Audio\Render` 的活動端點，設備號形如 `win:<guid>`，依組合名稱對應到 waveOut 索引，只有 waveOut 打得開、註冊表未列出的驅動記作 `win:waveN`；Linux 合併 `aplay -l` 的 `hw:C,D` 與 `aplay -L`／PipeWire／PulseAudio 的 sink，命名出口走 `pw-play`／`paplay`。三個平台一套口徑：枚舉、可讀名、穩定 id、熱插拔重掃、打不開明確報錯。
 - 本機輸出與終端同權管理：枚舉到的輸出帶著系統回報的名字進入音訊設備表，和終端 DAC 一樣支援啟用與改名；伺服器端本機一律解碼成 PCM，因而不提供 DSD 輸出欄。插拔後下一次狀態讀取即重掃，設備消失後列與標籤保留但標記為不可用，顯式選擇時回報新錯誤碼 `local_device_unavailable`（三語詞條已補）。沒有選擇輸出時仍走系統預設，行為與舊版一致；舊的 `local::default` 偏好不會被靜默改寫，以「設備不可用／需重選」處理。
@@ -18,7 +18,7 @@ Zephyr HiFi Kit 把音樂檔案、曲庫與本機或網路播放設備接在一�
 - 前端快取：`sw.js` 的 `CACHE_VERSION` 由 v29 升到 v31。
 - 網路播放輸出統一走「播放設備」這一道閘門：UPnP/DLNA 渲染器與 AirPlay 喇叭（AirPlay 僅限 Linux 伺服器端）由發現迴圈搜尋到就登記進清單，但**預設未啟用**；舊版的「批准」按鈕與並行的批准清單取消，批准與啟用原是同一個決定的兩次表達。伺服器端在每條推送入口（DLNA/AirPlay 的播放與佇列、快速播放與自動播放、舊介面相容路徑）先讀 `node_devices.enabled`，未啟用直接回報 `device_not_activated` 並指名該設備，不建立輸出端點、不啟動 sidecar、也不送一格音訊。啟用狀態依穩定識別存檔（DLNA 認 UDN，AirPlay 認裝置識別碼/MAC），換 IP、重新發現或伺服器重啟都不遺失；不應答只標「離線」，不自動刪除列。播放途中關掉開關會立刻停止該設備的播放並釋放端點（DLNA 真的對喇叭發一次 `Stop`，AirPlay 結束 sidecar 程序），並寫入操作日誌。從舊版升級時做一次性的對應，已批准的設備變成已啟用，不會升完就集體失效。播放目標選擇器只列已啟用且在線的設備，`GET /api/v1/devices/network` 一次給出兩類設備與「已發現但無法驅動」的候選。
 - AirPlay 輸出（僅限 Linux 伺服器端）：伺服器端多了一條與 DLNA 並列的網路輸出路徑——解碼後的 S16LE 裸 PCM 從標準輸入餵給 `cliairplay`，播放控制走一條命名管道，RAOP / AirPlay 2 的握手、加密與時序都交給上游處理。喇叭的發現沿用 ZAT 的 mDNS / DNS-SD 堆疊，同時瀏覽 `_raop._tcp` 與 `_airplay._tcp`：預設每 3 分鐘做一次、每次 2 秒的瀏覽視窗，候選喇叭 9 分鐘不應答才離開清單，手動「忽略」記 24 天，與 DLNA 共用同一套習慣。本版固定輸出 44100／16／立體聲，一台喇叭一支 `cliairplay`、一次只推一台，多房間留待後續版本。需要配對的 AirPlay 2 喇叭走螢幕上 PIN 碼的配對流程，設了密碼的經典 RAOP 則填密碼欄；配對憑證與喇叭密碼一律不回傳客戶端、不寫日誌、也不放進錯誤文案。發布包與容器映像自帶固定版本的 `cliairplay`（0.5.24），建置期與安裝期各按上游 SHA-256 驗證一次，自備的二進位可用 `HIFIHUB_CLIAIRPLAY` 指定。平台限制來自上游產物本身：cliairplay 只發布 Linux 二進位，因此 Windows 伺服器端的 AirPlay 區塊只說明原因、不出現可點的開關。
-- 統一發布：伺服器端、Linux Agent、Android 核心與 APK、建置腳本、CI、容器映像、MCP 插件與官網下載入口一律為 0.94。
+- 統一發布：伺服器端、Linux Agent、Android 核心與 APK、建置腳本、CI、容器映像、MCP 插件與官網下載入口一律為 0.95。
 - 升級建議：從 0.93 換二進位即可，資料庫結構、曲庫索引與播放授權檔都不需要遷移；伺服器端本機的輸出選擇記在 `server_state` 的新鍵，未選擇時仍走系統預設。Linux 本機發聲仍需要機器上有 `aplay`／`pw-play`／`paplay` 之一，且伺服器執行帳戶能存取音訊設備（部署側可用 systemd `SupplementaryGroups=audio`）。詳見 [CHANGELOG.md](CHANGELOG.md) 的「建議與升級注意事項」。
 
 ## 目前能力與界線
@@ -37,7 +37,7 @@ Zephyr HiFi Kit 把音樂檔案、曲庫與本機或網路播放設備接在一�
 | 智慧代理接入 | `hifihub-player` MCP 插件沿用伺服器端管理 API，提供曲庫檢索、佇列與播放控制、每設備等化；本機自動取得管理工作階段，遠端部署要自備工作階段 Cookie；不會繞過席位授權與播放門控 |
 | 維護 | 音樂資料匯出/還原、封面容量/缺失/孤兒統計與清理；曲庫匯出只含封面中繼資料，封面檔必須跟著整個資料目錄一起備份。這不是包含密碼、節點身分與原始音訊的整機備份 |
 
-以上描述的是原始碼層級的能力，不是各平台的驗收結論。0.94 依 CI 驗證流水線執行（含 Windows 實機任務與音訊建置測試），本機正式環境也持續在跑；仍不宣稱所有格式、每一台 DAC、所有 NAS 或同步多房間組態都已驗證。
+以上描述的是原始碼層級的能力，不是各平台的驗收結論。0.95 依 CI 驗證流水線執行（含 Windows 實機任務與音訊建置測試），本機正式環境也持續在跑；仍不宣稱所有格式、每一台 DAC、所有 NAS 或同步多房間組態都已驗證。
 
 ### 音訊建置怎麼選
 
@@ -50,26 +50,26 @@ Zephyr HiFi Kit 把音樂檔案、曲庫與本機或網路播放設備接在一�
 - **Android**：AAudio 會先要求獨佔模式，必要時退回共用模式；實際結果依設備與系統音訊路徑而異。
 - `ffmpeg` 為安裝期依賴：Linux 安裝腳本偵測到缺失時會自動安裝（容器鏡像已內建），Windows 啟動腳本偵測到缺失時給出 `winget install Gyan.FFmpeg` 命令，ZIP 仍不捆綁外部工具；自備的二進位可用 `HIFIHUB_FFMPEG` 指定。`ffprobe` 與 GPG 仍為按功能自行選擇的安裝項目，各功能的用途與目前解碼限制見 [INSTALL.md](INSTALL.md)；裝了這些工具不代表所有播放格式就自動可用。
 
-## 取得 0.94
+## 取得 0.95
 
-到[專案 Releases](https://github.com/Eyebright/Zephyr-HiFi-Kit/releases)選 `v0.94`，下載後核對發布用的 SHA-256 校驗碼。下表只說明檔名與用途，不代表資產已上傳完成。
+到[專案 Releases](https://github.com/Eyebright/Zephyr-HiFi-Kit/releases)選 `v0.95`，下載後核對發布用的 SHA-256 校驗碼。下表只說明檔名與用途，不代表資產已上傳完成。
 
 | 用途 | 發布資產 |
 |---|---|
-| 多架構 Linux 管理版伺服器端 | `Zephyr-HiFi-Kit-server-0.94.tar.gz` |
-| Linux 音訊版伺服器端 | `Zephyr-HiFi-Kit-server-0.94-audio-amd64.tar.gz` / `Zephyr-HiFi-Kit-server-0.94-audio-arm64.tar.gz` |
-| Windows amd64 伺服器端 | `Zephyr-HiFi-Kit-server-0.94-windows-amd64.zip` |
-| Windows amd64 伺服器端安裝程式（可選，按目前使用者安裝） | `Zephyr-HiFi-Kit-server-0.94-windows-amd64-setup.exe` |
-| Linux 管理版終端 deb | `Zephyr-HiFi-Kit-terminal-0.94-linux-amd64.deb` / `Zephyr-HiFi-Kit-terminal-0.94-linux-arm64.deb` / `Zephyr-HiFi-Kit-terminal-0.94-linux-armhf.deb` |
-| Linux 管理版終端合集 | `Zephyr-HiFi-Kit-terminal-0.94-linux.tar.gz` |
-| Linux 音訊終端包 | `Zephyr-HiFi-Kit-terminal-0.94-audio-amd64.tar.gz` / `Zephyr-HiFi-Kit-terminal-0.94-audio-arm64.tar.gz` / `Zephyr-HiFi-Kit-terminal-0.94-audio-armhf.tar.gz` |
-| Android 終端 | `Zephyr-HiFi-Kit-terminal-0.94.apk` |
-| 智慧代理插件（MCP） | `Zephyr-HiFi-Kit-mcp-plugin-0.94-windows-amd64.zip` / `-linux-amd64.zip` / `-linux-arm64.zip` |
-| 容器映像 | `ghcr.io/eyebright/zephyr-hifi-kit-server:0.94` |
+| 多架構 Linux 管理版伺服器端 | `Zephyr-HiFi-Kit-server-0.95.tar.gz` |
+| Linux 音訊版伺服器端 | `Zephyr-HiFi-Kit-server-0.95-audio-amd64.tar.gz` / `Zephyr-HiFi-Kit-server-0.95-audio-arm64.tar.gz` |
+| Windows amd64 伺服器端 | `Zephyr-HiFi-Kit-server-0.95-windows-amd64.zip` |
+| Windows amd64 伺服器端安裝程式（可選，按目前使用者安裝） | `Zephyr-HiFi-Kit-server-0.95-windows-amd64-setup.exe` |
+| Linux 管理版終端 deb | `Zephyr-HiFi-Kit-terminal-0.95-linux-amd64.deb` / `Zephyr-HiFi-Kit-terminal-0.95-linux-arm64.deb` / `Zephyr-HiFi-Kit-terminal-0.95-linux-armhf.deb` |
+| Linux 管理版終端合集 | `Zephyr-HiFi-Kit-terminal-0.95-linux.tar.gz` |
+| Linux 音訊終端包 | `Zephyr-HiFi-Kit-terminal-0.95-audio-amd64.tar.gz` / `Zephyr-HiFi-Kit-terminal-0.95-audio-arm64.tar.gz` / `Zephyr-HiFi-Kit-terminal-0.95-audio-armhf.tar.gz` |
+| Android 終端 | `Zephyr-HiFi-Kit-terminal-0.95.apk` |
+| 智慧代理插件（MCP） | `Zephyr-HiFi-Kit-mcp-plugin-0.95-windows-amd64.zip` / `-linux-amd64.zip` / `-linux-arm64.zip` |
+| 容器映像 | `ghcr.io/eyebright/zephyr-hifi-kit-server:0.95` |
 
-對外產品名稱統一為 Zephyr HiFi Kit，**內部的 `hifihub` 服務名、路徑、環境變數與 API 維持相容**。終端 deb 的 `Package:` 欄位仍是 `hifihub-agent`；`/dl/` 下管理包使用 `hifihub-agent_0.94_<arch>.deb`，音訊包使用 `hifihub-agent_0.94_<arch>_audio.deb`。不要只為了配合新名字去改現有設定。
+對外產品名稱統一為 Zephyr HiFi Kit，**內部的 `hifihub` 服務名、路徑、環境變數與 API 維持相容**。終端 deb 的 `Package:` 欄位仍是 `hifihub-agent`；`/dl/` 下管理包使用 `hifihub-agent_0.95_<arch>.deb`，音訊包使用 `hifihub-agent_0.95_<arch>_audio.deb`。不要只為了配合新名字去改現有設定。
 
-智慧代理插件與伺服器端同版本發布：解壓縮 `Zephyr-HiFi-Kit-mcp-plugin-0.94-<平台>.zip`，把裡面的 `hifihub-player` 目錄放進智慧代理的插件目錄即可；包內的 `.mcp.json` 已依平台指向對應的 `bin/hifihub-mcp`。預設連線 `http://127.0.0.1:8080` 並自動取得管理工作階段；遠端部署要自行設定 `HIFIHUB_BASE_URL` 與 `HIFIHUB_SESSION_COOKIE`。詳見[插件說明](plugins/hifihub-player/README.md)。
+智慧代理插件與伺服器端同版本發布：解壓縮 `Zephyr-HiFi-Kit-mcp-plugin-0.95-<平台>.zip`，把裡面的 `hifihub-player` 目錄放進智慧代理的插件目錄即可；包內的 `.mcp.json` 已依平台指向對應的 `bin/hifihub-mcp`。預設連線 `http://127.0.0.1:8080` 並自動取得管理工作階段；遠端部署要自行設定 `HIFIHUB_BASE_URL` 與 `HIFIHUB_SESSION_COOKIE`。詳見[插件說明](plugins/hifihub-player/README.md)。
 
 ## 快速開始
 
@@ -78,8 +78,8 @@ Zephyr HiFi Kit 把音樂檔案、曲庫與本機或網路播放設備接在一�
 解開 ZIP，在 PowerShell 中進入解壓後的同名目錄：
 
 ```powershell
-Expand-Archive -LiteralPath .\Zephyr-HiFi-Kit-server-0.94-windows-amd64.zip -DestinationPath .
-Set-Location .\Zephyr-HiFi-Kit-server-0.94-windows-amd64
+Expand-Archive -LiteralPath .\Zephyr-HiFi-Kit-server-0.95-windows-amd64.zip -DestinationPath .
+Set-Location .\Zephyr-HiFi-Kit-server-0.95-windows-amd64
 .\start.ps1
 ```
 
@@ -87,7 +87,7 @@ Set-Location .\Zephyr-HiFi-Kit-server-0.94-windows-amd64
 
 如果 PowerShell 的執行原則限制腳本，不要全域關閉執行原則；[安裝指南](INSTALL.md)給了手動設定環境變數後直接執行 EXE 的等價做法。要開放區網存取，必須明確設定 `HIFIHUB_LISTEN`、防火牆只放行給可信區網對端，並留意 TLS/反代限制。TCP 8080 是 HTTP/API/下載，TCP 7800 是 ZAT。改綁定位址不會同時開啟遠端管理員登入；在開放任何監聽之前，請先讀下面的驗證與反向代理說明。
 
-同一版另有一個 `Zephyr-HiFi-Kit-server-0.94-windows-amd64-setup.exe`：它裝的就是上面那個 ZIP 的目錄內容，按目前使用者放到 `%LOCALAPPDATA%\Zephyr-HiFi-Kit\server`，提供開始功能表入口與選用的登入自啟；不註冊 Windows 服務、不開放防火牆規則、也不動執行原則，解除安裝時只刪程式目錄、保留資料目錄。詳見 [INSTALL.md](INSTALL.md) 2.10。
+同一版另有一個 `Zephyr-HiFi-Kit-server-0.95-windows-amd64-setup.exe`：它裝的就是上面那個 ZIP 的目錄內容，按目前使用者放到 `%LOCALAPPDATA%\Zephyr-HiFi-Kit\server`，提供開始功能表入口與選用的登入自啟；不註冊 Windows 服務、不開放防火牆規則、也不動執行原則，解除安裝時只刪程式目錄、保留資料目錄。詳見 [INSTALL.md](INSTALL.md) 2.10。
 
 Windows 發行組合裡的 `dist/` 是管理版終端分發包。要真的用 Linux 終端播放，請依 [INSTALL.md](INSTALL.md) 換成同版本、相符架構的音訊分發包（安裝腳本、音訊 deb 與 `SHA256SUMS` 要一起更新），並先完成這一步再開啟自動收斂；否則管理包可能把有音訊能力的終端蓋掉。Windows 的升級是手動流程：停止播放與伺服器程序 → 完整備份資料目錄與設定 → 替換程式與分發包 → 用同一個資料路徑重新啟動。本包不承諾原地自我更新。本機來源路徑指的是伺服器端那台電腦，不是瀏覽器所在的電腦；Windows 讀取 SMB 共用時用的是伺服器端帳號的網路工作階段與共用權限。
 
@@ -98,8 +98,8 @@ Windows 發行組合裡的 `dist/` 是管理版終端分發包。要真的用 Li
 ```sh
 sudo apt-get update
 sudo apt-get install -y gnupg
-tar -xzf Zephyr-HiFi-Kit-server-0.94.tar.gz
-cd Zephyr-HiFi-Kit-server-0.94/server
+tar -xzf Zephyr-HiFi-Kit-server-0.95.tar.gz
+cd Zephyr-HiFi-Kit-server-0.95/server
 sudo ./install.sh
 curl -fsS http://127.0.0.1:8080/api/v1/health
 ```
@@ -124,7 +124,7 @@ curl -fsS http://127.0.0.1:8080/api/v1/health
 
 ## 升級與安全
 
-- **從 0.4.3 升到 0.94 必須手動安裝一次**：舊的自動更新器把先前的資產名稱硬碼在裡面，新版本沒法修正舊程序裡的資產選擇。
+- **從 0.4.3 升到 0.95 必須手動安裝一次**：舊的自動更新器把先前的資產名稱硬碼在裡面，新版本沒法修正舊程序裡的資產選擇。
 - Windows 用「停止程序 → 完整備份資料與設定 → 替換程式與分發包 → 保留原資料目錄啟動」的手動方式，不承諾自我更新。容器則換映像、保留資料磁碟區。
 - Linux 的自我更新與終端版本收斂會受啟用狀態、發布資產、驗證結果、執行權限與播放門控影響，不保證每種安裝環境都能無需人工介入完成升級。
 - 正式環境請維持 `HIFIHUB_SIGNATURE_MODE=enforce`；需要簽名驗證時安裝 GPG 並匯入可信公鑰。簽發私鑰留在離線或受控的簽名主機；發布套件裡不應有私鑰、密碼或私人曲庫。使用者自行上傳的本機套件不必自帶簽名：缺少 detached 簽名時，伺服器端會用本機金鑰代簽，入庫前再驗一次；可用 `HIFIHUB_SIGNING_KEY` 固定簽發金鑰。
@@ -137,7 +137,7 @@ curl -fsS http://127.0.0.1:8080/api/v1/health
 使用符合 `go.mod` 需求的 Go 工具鏈（目前宣告 `go 1.27.4`）。在倉庫根目錄執行：
 
 ```sh
-VERSION=0.94 sh scripts/build-release.sh
+VERSION=0.95 sh scripts/build-release.sh
 go test ./...
 go -C agent test ./...
 node --test internal/web/*.test.cjs
@@ -149,7 +149,7 @@ Linux 音訊建置另外需要 CGO 與 libFLAC/ALSA 開發函式庫；Android �
 
 本專案以 **GNU Affero General Public License v3.0** 發布，完整條文見 [LICENSE](LICENSE)（該檔為 FSF 官方條文原文）。版權聲明與必要聲明（Required Notice）見 [NOTICE](NOTICE)，隨附與運行的第三方元件許可見 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。AGPL-3.0 允許商用與再散布，但把「透過網路提供服務」也視為散布：只要你對外提供修改後的版本（例如讓使用者透過網路使用播放控制台或 API），就必須同時提供對應的完整原始碼，並保留版權聲明與本授權條款。
 
-版本分界：0.94 起本倉庫使用 AGPL-3.0；v0.90 及更早的發布資產仍適用當時的條款（0.88–0.89 為 PolyForm Noncommercial 1.0.0，0.87 及更早為 MIT），既已取得之副本不因這次變更而改適用條款。
+版本分界：0.95 起本倉庫使用 AGPL-3.0；v0.90 及更早的發布資產仍適用當時的條款（0.88–0.89 為 PolyForm Noncommercial 1.0.0，0.87 及更早為 MIT），既已取得之副本不因這次變更而改適用條款。
 
 ## 相關文件
 

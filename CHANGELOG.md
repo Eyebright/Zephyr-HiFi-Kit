@@ -9,6 +9,24 @@ Newest first; version numbers match Git tags and GitHub Releases.
 - 三段号标签（`v0.87.1`、`v0.87.2` …）= 安卓热修：只重建并发布 `Zephyr-HiFi-Kit-terminal-<版本>.apk`，服务端与终端沿用上一完整版；打标签前须把该版本同时写入 `agent/internal/androidcore/core.go` 与 `android/app/build.gradle.kts`，CI 会校验；发布后把 `docs/index.html`、`docs/zh.html` 的 APK 下载行改到新补丁号。安卓条目以 `## 0.87.1 — 安卓 …` 形式追加在本文件顶部。
 - 智能体播放插件（`plugins/hifihub-player`）随完整发布分发：`Zephyr-HiFi-Kit-mcp-plugin-<版本>-{windows-amd64,linux-amd64,linux-arm64}.zip`，插件自身保持独立 0.1.x 版本。
 
+## 0.95 — 2026-12-09
+
+**中文**
+
+- **Source 模型与迁移**：`mounts` 表的 `mount_id` 列统一更名为 `source_id`，全库引用同步迁移；新增 `cover/preset` 表与外键关联。迁移脚本为 additive，旧库升级无需重建。
+- **本地文件夹与白名单**：新增本地文件夹源类型，支持 `allowed_roots` 白名单限制可添加的根目录，防止误挂系统目录。
+- **扫描器按源并行**：扫描调度器改为每源独立锁，多源可并行扫描；同源仍串行，避免重复入库。
+- **Watch 增量监听**：新增 `internal/watch` 包，基于 fsnotify 实现跨平台文件事件监听（Linux inotify / Windows ReadDirectoryChangesW）。本地源与可移动源上线时自动注册监听，2 秒防抖合并事件后触发增量扫描；新目录自动纳入监听，目录删除/rename 清理 watch；事件缓冲超阈值或内核队列溢出时降级为全量重扫。网络源（WebDAV/百度网盘）不注册 watch，继续走定时增量扫。
+- **Linux/Windows U 盘热插拔**：Linux 通过 udev 规则自动挂载 U 盘到 `/run/music-usb/<UUID>`（只读），Windows 通过事件驱动监听卷设备接口。U 盘插入后自动创建 removable 源并触发扫描，拔出后源标 offline 但保留曲目记录，重插后走增量扫恢复。
+
+**English**
+
+- **Source model and migration**: the `mount_id` column in `mounts` is renamed to `source_id` with a full-database reference migration; new `cover/preset` tables with foreign-key associations. The migration is additive; upgrading an existing database does not require a rebuild.
+- **Local folders and whitelist**: a new local-folder source type with an `allowed_roots` whitelist that restricts which root directories may be added, preventing accidental mounting of system directories.
+- **Per-source parallel scanner**: the scan scheduler now uses per-source locks so multiple sources can scan in parallel; the same source still scans serially to avoid duplicate ingestion.
+- **Watch-based incremental monitoring**: a new `internal/watch` package built on fsnotify provides cross-platform file-event monitoring (inotify on Linux, ReadDirectoryChangesW on Windows). Local and removable sources automatically register watches when they come online; events are debounced for 2 seconds and then trigger an incremental scan. New directories are auto-watched, directory removal/rename cleans up watches; when the event buffer exceeds the threshold or the kernel queue overflows, the manager degrades to a full rescan. Network sources (WebDAV, Baidu) do not register watches and continue to use scheduled incremental scans.
+- **Linux/Windows USB hotplug**: on Linux, udev rules auto-mount USB drives to `/run/music-usb/<UUID>` (read-only); on Windows, an event-driven watcher monitors the volume device interface. Plugging in a USB drive automatically creates a removable source and triggers a scan; unplugging marks the source offline but preserves track records; replugging resumes with an incremental scan.
+
 ## 0.94 — 2026-12-07
 
 **中文**
