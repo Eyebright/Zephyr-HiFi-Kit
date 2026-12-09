@@ -810,6 +810,22 @@ CREATE TABLE IF NOT EXISTS mounts (
   created_at INTEGER NOT NULL,
   mounted_at INTEGER NOT NULL DEFAULT 0
 );
+-- volume_discoveries: USB volumes the watcher found but the operator has not
+-- approved yet. An appeared event for an unknown volume is recorded here as
+-- pending (never mounted or scanned); "ignore" keeps the UUID as ignored so the
+-- volume stops prompting, and "unignore" files it pending again. A volume whose
+-- confirmation created a mounts row leaves this table entirely: the source row
+-- is the durable "trust" record, and replugs follow it without a prompt.
+CREATE TABLE IF NOT EXISTS volume_discoveries (
+  uuid        TEXT PRIMARY KEY,
+  mount_point TEXT NOT NULL,
+  label       TEXT NOT NULL DEFAULT '',
+  fs_type     TEXT NOT NULL DEFAULT '',
+  total_bytes INTEGER NOT NULL DEFAULT 0,
+  state       TEXT NOT NULL DEFAULT 'pending',
+  first_seen  INTEGER NOT NULL,
+  last_seen   INTEGER NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS tracks (
   id            TEXT PRIMARY KEY,
@@ -834,7 +850,10 @@ CREATE TABLE IF NOT EXISTS tracks (
   scanned_at    INTEGER NOT NULL,
   UNIQUE(source_id, rel_path)
 );
-CREATE INDEX IF NOT EXISTS idx_tracks_source ON tracks(source_id);
+-- idx_tracks_source is created by migrateSourceModel, not here: pre-rename
+-- databases still carry tracks(mount_id) at schema-batch time, and an index on
+-- a not-yet-existing column would abort the batch (the same rule the cover
+-- indexes in additiveMigrate follow).
 
 -- Materialized artist index: artist grouping and pinyin keys are computed once
 -- per scan instead of on every browse request.

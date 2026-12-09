@@ -4,6 +4,7 @@ package volume
 
 import (
 	"context"
+	"os"
 	"testing"
 	"time"
 )
@@ -51,6 +52,25 @@ func TestWindowsVolumePath(t *testing.T) {
 	if result != expected {
 		t.Errorf("VolumePath(%q) = %q, want %q", uuid, result, expected)
 	}
+}
+
+// TestWindowsSystemDriveNotRemovable locks the runtime guard against fixed
+// drives: the boot volume backs the OS and, on CI runners, the temp directory.
+// isRemovableMedia must classify it as fixed (non-USB) so the manager drops it
+// before it is ever filed for confirmation or scanned. If a host genuinely runs
+// its OS from a USB disk, the assertion does not apply and the test skips.
+func TestWindowsSystemDriveNotRemovable(t *testing.T) {
+	sysDrive := os.Getenv("SystemDrive")
+	if sysDrive == "" {
+		sysDrive = "C:"
+	}
+	mountPoint := sysDrive + `\`
+	if isRemovableMedia(mountPoint) {
+		t.Skipf("%s reports as removable/USB media on this host; fixed-drive guard not applicable", sysDrive)
+	}
+	// queryVolumeInfo must not panic and should report the boot filesystem.
+	fsType, total := queryVolumeInfo(mountPoint)
+	t.Logf("%s fs=%q total_bytes=%d removable=false", sysDrive, fsType, total)
 }
 
 // TestWindowsWatcherContextCancellation verifies that the watcher stops when

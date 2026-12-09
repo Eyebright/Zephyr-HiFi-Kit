@@ -521,15 +521,24 @@ func (s *Service) mountRoots(ctx context.Context) map[string]string {
 	if err != nil {
 		return map[string]string{}
 	}
-	defer rows.Close()
-	roots := map[string]string{}
+	type mountTarget struct{ id, target string }
+	targets := []mountTarget{}
 	for rows.Next() {
-		var id, target string
-		if err := rows.Scan(&id, &target); err != nil {
-			return roots
+		var t mountTarget
+		if err := rows.Scan(&t.id, &t.target); err != nil {
+			rows.Close()
+			return map[string]string{}
 		}
-		if root, err := s.localDirectory(target); err == nil {
-			roots[id] = root
+		targets = append(targets, t)
+	}
+	// Drain the query before resolving anything: the pool keeps one connection,
+	// and localDirectory takes sourceMu. Doing both at once deadlocks against any
+	// caller that holds sourceMu while waiting for that connection (Mount).
+	rows.Close()
+	roots := map[string]string{}
+	for _, t := range targets {
+		if root, err := s.localDirectory(t.target); err == nil {
+			roots[t.id] = root
 		}
 	}
 	return roots
