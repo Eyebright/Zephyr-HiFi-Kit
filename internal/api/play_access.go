@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -327,8 +328,14 @@ func (v *playVault) revokeGrant(id string) bool {
 		if g.ID == id {
 			v.grants = append(v.grants[:i], v.grants[i+1:]...)
 			v.changed()
+			if os.Getenv("HIFIHUB_DEBUG_SESSION") != "" {
+				log.Printf("[DEBUG] play grant revoked: id=%s remaining_grants=%d", id, len(v.grants))
+			}
 			return v.save() == nil
 		}
+	}
+	if os.Getenv("HIFIHUB_DEBUG_SESSION") != "" {
+		log.Printf("[DEBUG] play grant revoke FAILED: id=%s not_found grants_total=%d", id, len(v.grants))
 	}
 	return false
 }
@@ -377,7 +384,13 @@ func (v *playVault) match(secret string) bool {
 			v.grants[i].LastUsed = now.Unix()
 			_ = v.save()
 		}
+		if os.Getenv("HIFIHUB_DEBUG_SESSION") != "" {
+			log.Printf("[DEBUG] play grant matched: id=%s grants_total=%d", g.ID, len(v.grants))
+		}
 		return true
+	}
+	if os.Getenv("HIFIHUB_DEBUG_SESSION") != "" {
+		log.Printf("[DEBUG] play grant NOT matched: secret_len=%d grants_total=%d", len(secret), len(v.grants))
 	}
 	return false
 }
