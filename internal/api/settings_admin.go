@@ -282,28 +282,37 @@ func settingsLANIP(ip net.IP) bool {
 // the machine's own address or a range that cannot be reached from outside it. It
 // answers who is asking rather than how it arrived, so a request pushed through a
 // proxy on the server is judged by the client behind that proxy. When a loopback
-// peer addresses the server by a non-local name, the request is treated as remote:
-// the client is simulating a distinct host (e.g. e2e tests using host resolution).
+// peer addresses the server by a non-local, non-private name, the request is
+// treated as remote: the client is simulating a distinct host (e.g. e2e tests
+// using custom host resolution).
 func settingsLANRequest(r *http.Request) bool {
 	ip, ok := settingsClientIP(r)
 	if !ok || !settingsLANIP(ip) {
 		return false
 	}
-	// A loopback peer that addresses the server by a non-local name is not a LAN
+	// A loopback peer that addresses the server by a public name is not a LAN
 	// client: it is simulating a remote host. Check the Host header to exclude this,
 	// but only for loopback peers. Private-network peers are trusted regardless of
 	// the Host header they use, since they are genuinely on the local network.
 	if ip.IsLoopback() {
 		authority, ok := settingsAuthority(r.Host, "http")
 		if !ok {
-			return false
+			// An invalid or empty Host header from a loopback peer is still trusted:
+			// the peer itself is local.
+			return true
 		}
 		host, _, _ := net.SplitHostPort(authority)
 		if host == "localhost" {
 			return true
 		}
 		hostIP := net.ParseIP(host)
-		return hostIP != nil && hostIP.IsLoopback()
+		if hostIP != nil {
+			// Accept loopback and private IPs; reject public IPs.
+			return hostIP.IsLoopback() || hostIP.IsPrivate()
+		}
+		// A non-IP hostname (e.g. "zephyr-e2e.test") from a loopback peer is treated
+		// as remote, since it is not a recognized local name.
+		return false
 	}
 	return true
 }
