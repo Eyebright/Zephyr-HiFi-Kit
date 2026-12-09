@@ -153,6 +153,7 @@ jobs:
           name: Zephyr-HiFi-Kit-management
           path: ${{ runner.temp }}/management-artifact
       - name: Windows package and isolated launcher smoke test
+        timeout-minutes: 5
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -220,9 +221,9 @@ jobs:
               }
               if ($null -eq $health -or $health.status -ne 'ok' -or $health.platform -ne 'windows') { throw 'Windows health check failed' }
               if ($health.version -cne $version -or $health.signature_mode -ne 'enforce' -or $health.play_gate -ne $true) { throw 'Version or protection defaults changed' }
-              $metrics = Invoke-RestMethod "$base/metrics/server"
+              $metrics = Invoke-RestMethod "$base/metrics/server" -TimeoutSec 10
               if ($metrics.version -cne $version) { throw 'Metrics version mismatch' }
-              $html = (Invoke-WebRequest "$base/").Content
+              $html = (Invoke-WebRequest "$base/" -TimeoutSec 10).Content
               if ($html -notmatch 'Zephyr HiFi Kit') { throw 'Console brand missing' }
               # Version convergence is administrator surface, so a fresh instance has to
               # open the session its local setup call issues before the policy is readable.
@@ -231,13 +232,13 @@ jobs:
               }
               try {
                 Invoke-RestMethod -Method Post -Uri "$base/api/v1/settings/setup" -ContentType 'application/json' `
-                  -Headers @{ Origin = $base } -Body $bootstrap -SessionVariable admin | Out-Null
+                  -Headers @{ Origin = $base } -Body $bootstrap -SessionVariable admin -TimeoutSec 10 | Out-Null
               } catch { throw "Local admin bootstrap failed: $($_.Exception.Message)" }
-              $update = Invoke-RestMethod "$base/api/v1/update/status" -WebSession $admin
+              $update = Invoke-RestMethod "$base/api/v1/update/status" -WebSession $admin -TimeoutSec 10
               if ($update.server.auto_apply -ne $false -or $update.policy.enabled -ne $false -or $update.server.checked_at) { throw 'Automatic updates must be off' }
               foreach ($file in @('agent-install.sh', 'SHA256SUMS', "hifihub-agent_${version}_amd64.deb", "hifihub-agent_${version}_arm64.deb", "hifihub-agent_${version}_armhf.deb")) {
                 $download = Join-Path $sandbox "$mode-$file"
-                Invoke-WebRequest "$base/dl/$file" -OutFile $download
+                Invoke-WebRequest "$base/dl/$file" -OutFile $download -TimeoutSec 30
                 if ((Get-FileHash -LiteralPath $download).Hash -ne (Get-FileHash -LiteralPath (Join-Path $dist $file)).Hash) { throw "dist download mismatch: $file" }
               }
               if ((Get-Content -LiteralPath $sentinel -Raw).Trim() -ne 'preserve-existing-data') { throw 'Existing data was changed' }
@@ -248,9 +249,22 @@ jobs:
               }
             } finally {
               # Stop only the executable in this isolated package, then its shell.
-              Get-Process -Name 'Zephyr-HiFi-Kit-server' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe } | Stop-Process -Force
-              if (-not $process.HasExited) { Stop-Process -Id $process.Id -Force }
-              Get-Content -LiteralPath $stdout, $stderr
+              # Use a timeout to prevent the finally block from hanging indefinitely.
+              $serverProc = Get-Process -Name 'Zephyr-HiFi-Kit-server' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe }
+              if ($serverProc) {
+                $serverProc | Stop-Process -Force
+                if (-not $serverProc.WaitForExit(5000)) {
+                  Write-Warning "Server process did not exit within 5 seconds"
+                }
+              }
+              if (-not $process.HasExited) {
+                $process | Stop-Process -Force
+                if (-not $process.WaitForExit(5000)) {
+                  Write-Warning "Launcher process did not exit within 5 seconds"
+                }
+              }
+              if (Test-Path -LiteralPath $stdout) { Get-Content -LiteralPath $stdout -ErrorAction SilentlyContinue }
+              if (Test-Path -LiteralPath $stderr) { Get-Content -LiteralPath $stderr -ErrorAction SilentlyContinue }
             }
           }
 
