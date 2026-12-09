@@ -80,3 +80,64 @@ func TestWindowsWatcherContextCancellation(t *testing.T) {
 		}
 	}
 }
+
+// TestWindowsPollingBaselineIsSilent locks the fix for the boot-time full-drive
+// scans: the startup enumeration of existing volumes is the baseline of "already
+// present", so the polling loop must not report those volumes as appeared. An
+// appeared event for C: or D: is what auto-registered the fixed system drives as
+// music sources and hung /metrics/server behind their ScanChanges walk.
+func TestWindowsPollingBaselineIsSilent(t *testing.T) {
+	existing, err := enumerateVolumes()
+	if err != nil {
+		t.Skipf("no volume access in this environment: %v", err)
+	}
+	w := &windowsWatcher{usePolling: true}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	ch := make(chan Event, 64)
+	done := make(chan struct{})
+	go func() {
+		w.runPolling(ctx, ch, existing)
+		close(done)
+	}()
+	deadline := time.After(2500 * time.Millisecond)
+	for {
+		select {
+		case <-done:
+			return
+		case ev, ok := <-ch:
+			if !ok {
+				return
+			}
+			if ev.Kind != EventAppeared {
+				continue
+			}
+			for _, vol := range existing {
+				if vol.uuid == ev.UUID {
+					t.Fatalf("boot-time volume %s (%s) reported as appeared", ev.UUID, ev.MountPoint)
+				}
+			}
+		case <-deadline:
+			// Give the loop a moment to shut down, then drain any late event.
+			cancel()
+			<-done
+			for {
+				select {
+				case ev, ok := <-ch:
+					if !ok {
+						return
+					}
+					if ev.Kind == EventAppeared {
+						for _, vol := range existing {
+							if vol.uuid == ev.UUID {
+								t.Fatalf("boot-time volume %s (%s) reported as appeared", ev.UUID, ev.MountPoint)
+							}
+						}
+					}
+				default:
+					return
+				}
+			}
+		}
+	}
+}

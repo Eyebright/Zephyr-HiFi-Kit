@@ -84,23 +84,16 @@ func (w *windowsWatcher) Run(ctx context.Context) <-chan Event {
 	ch := make(chan Event, 16)
 	go func() {
 		defer close(ch)
-		// Enumerate existing volumes first.
+		// Enumerate existing volumes ONLY as the baseline of "already present" so the
+		// first change we report is a real plug/unplug after boot. We must NOT emit
+		// EventAppeared for them: that would auto-register every fixed drive (C:, D:,
+		// system/recovery partitions) as a removable music source and kick a full
+		// drive-wide ScanChanges at startup, saturating the single SQLite connection
+		// and hanging /metrics/server. This mirrors Linux, where udev only fires
+		// ACTION=="add" on genuine insertions and never enumerates fixed disks.
 		existing, err := enumerateVolumes()
 		if err != nil {
 			slog.Warn("枚举现有卷失败", "err", err)
-		}
-		for _, vol := range existing {
-			select {
-			case <-ctx.Done():
-				return
-			case ch <- Event{
-				Kind:       EventAppeared,
-				UUID:       vol.uuid,
-				Label:      vol.label,
-				MountPoint: vol.mountPoint,
-				At:         time.Now(),
-			}:
-			}
 		}
 
 		// Try event-driven first, fall back to polling.
