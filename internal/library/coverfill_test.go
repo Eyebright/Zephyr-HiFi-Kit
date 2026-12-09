@@ -51,6 +51,12 @@ func newCoverFixture(t *testing.T) *coverFixture {
 	t.Helper()
 	s, _ := newService(t, &fakeRunner{}, t.TempDir())
 	root := t.TempDir()
+	// Normalize the root path to match what localDirectory/resolveLocalDir returns.
+	// On Windows GitHub runners, t.TempDir() may return a short path (e.g., RUNNER~1)
+	// that filepath.EvalSymlinks resolves to a long path, causing path comparisons to fail.
+	if resolved, err := filepath.EvalSymlinks(filepath.Clean(root)); err == nil {
+		root = resolved
+	}
 	fx := &coverFixture{t: t, svc: s, root: root, mount: insertMounted(t, s, root)}
 	fx.albumDir = filepath.Join(root, "The Beatles", "Abbey Road")
 	if err := os.MkdirAll(fx.albumDir, 0o755); err != nil {
