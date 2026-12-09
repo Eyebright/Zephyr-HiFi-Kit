@@ -326,11 +326,11 @@ for (const viewport of VIEWPORTS) {
         await reachable(page, cast, 40);
         await cast.click();
         await expect(page.locator('#tp-body')).toBeVisible();
-        await expect(page.locator('#tp-body .tp-title')).toHaveText('Aurora');
-        await expect(page.locator('#tp-body .tp-node')).toHaveCount(2);
-        const target = page.locator(`#tp-body [data-act="tp-pick"][data-id="${key}"]`);
+        await expect(page.locator('#tp-body .pp-title')).toHaveText('Aurora');
+        await expect(page.locator('#tp-body .pp-row')).toHaveCount(2);
+        const target = page.locator(`#tp-body [data-act="pp-pick"][data-id="${key}"]`);
         await expect(target).toHaveClass(/sel/);
-        await page.locator(`#tp-body [data-act="tp-pick"][data-id="${speakers.device_key}"]`).click();
+        await page.locator(`#tp-body [data-act="pp-pick"][data-id="${speakers.device_key}"]`).click();
         await expect(target).not.toHaveClass(/sel/);
         await reachable(page, target);
         await target.click();
