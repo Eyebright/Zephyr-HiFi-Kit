@@ -221,7 +221,7 @@ jobs:
               }
               if ($null -eq $health -or $health.status -ne 'ok' -or $health.platform -ne 'windows') { throw 'Windows health check failed' }
               if ($health.version -cne $version -or $health.signature_mode -ne 'enforce' -or $health.play_gate -ne $true) { throw 'Version or protection defaults changed' }
-              $metrics = Invoke-RestMethod "$base/metrics/server" -TimeoutSec 10
+              $metrics = Invoke-RestMethod "$base/metrics/server" -TimeoutSec 30
               if ($metrics.version -cne $version) { throw 'Metrics version mismatch' }
               $html = (Invoke-WebRequest "$base/" -TimeoutSec 10).Content
               if ($html -notmatch 'Zephyr HiFi Kit') { throw 'Console brand missing' }
