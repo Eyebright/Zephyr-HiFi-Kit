@@ -25,7 +25,14 @@ test('an un-granted device is gated until the server host approves it, and again
   await expect(admin.locator('#view')).toHaveAttribute('data-view', 'overview');
   const panel = await openRemoteAuth(admin);
   await expect(panel).toContainText('等待批准');
-  const before = await panel.locator('[data-act="play-grant-revoke"]').evaluateAll(els => els.map(el => el.dataset.id));
+  // The panel defers its repaint while a control inside the card keeps focus, so
+  // DOM reads mid-flow can still show a stale grant list. The API is the
+  // authoritative snapshot: diffing it before/after the approval pins this
+  // device's grant even when earlier specs left other grants in the list.
+  const grantIDs = () => admin.evaluate(() => fetch('/api/v1/play/grants')
+    .then((response) => response.json())
+    .then((body) => (body.grants || []).map((grant) => grant.id)));
+  const before = await grantIDs();
 
   await panel.locator('[data-act="play-auth-add"]').click();
   await panel.locator('#play-pair-code').fill(code);
@@ -34,10 +41,9 @@ test('an un-granted device is gated until the server host approves it, and again
 
   let created;
   await expect.poll(async () => {
-    const after = await panel.locator('[data-act="play-grant-revoke"]').evaluateAll(els => els.map(el => el.dataset.id));
-    created = after.filter(id => !before.includes(id));
+    created = (await grantIDs()).filter((id) => !before.includes(id));
     return created.length;
-  }).toBeGreaterThanOrEqual(1);
+  }).toBe(1);
 
   // The device notices on its own; nothing is reloaded here.
   await expect(page.locator('.pair-gate')).toHaveCount(0);
