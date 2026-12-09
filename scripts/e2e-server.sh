@@ -52,6 +52,12 @@ cleanup() {
     wait "$SRV" 2>/dev/null || true
   fi
   GNUPGHOME="$TMP/gnupg" gpgconf --kill gpg-agent 2>/dev/null || true
+  # Dump server logs for debugging before cleanup
+  if [ -s "$TMP/server.log" ]; then
+    echo "=== e2e-server.log (last 100 lines) ===" >&2
+    tail -100 "$TMP/server.log" >&2
+    echo "=== end e2e-server.log ===" >&2
+  fi
   rm -rf "$TMP"
   rm -f "$CONTROL/stop"
   rmdir "$CONTROL"
