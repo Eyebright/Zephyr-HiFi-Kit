@@ -1076,6 +1076,7 @@ function selectPlayerBar(deviceKey) {
   PB.nodeId = playbackNodeID(deviceKey);
   PB.device = availablePlaybackDevice(deviceKey) || (PB.device && playbackDeviceKey(PB.device) === deviceKey ? PB.device : null);
   paintPlayerBar();
+  if (typeof paintTopology === "function" && typeof tpActive === "function" && tpActive()) paintTopology();
   const intent = takePlaybackIntent(deviceKey, changed);
   if (intent === "prev" || intent === "next") return queueMove(deviceKey, intent);
   if (intent === "play") return playPause(deviceKey);
