@@ -56,7 +56,10 @@ function fmtBytes(n) {
   return appFixed(n / 1073741824, 2) + " GB";
 }
 function shortId(s) { s = String(s ?? ""); return s.length > 16 ? s.slice(0, 12) + "…" : s; }
-function badge(text, kind) { return `<span class="badge ${kind || ""}">${esc(text)}</span>`; }
+function badge(text, kind, title) {
+  const tip = title ? ` title="${esc(title)}"` : "";
+  return `<span class="badge ${kind || ""}"${tip}>${esc(text)}</span>`;
+}
 function splitList(s) { return String(s ?? "").split(/[,，\s]+/).map(x => x.trim()).filter(Boolean); }
 
 /* ---------- inline SVG icons ---------- */
@@ -122,9 +125,9 @@ const ICONS = {
 function icon(name, size = 16, cls = "") {
   return `<svg class="ic ${cls}" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ICONS.info}</svg>`;
 }
-function codecMark(kind, label) {
+function codecMark(kind, label, title) {
   const name = kind === "mqa" ? "mqa" : kind === "pcm" ? "refresh" : "wave";
-  return `<span class="codec-icon ${kind}" title="${esc(label)}">${icon(name, 12)}<b>${esc(label)}</b></span>`;
+  return `<span class="codec-icon ${kind}" title="${esc(title || label)}">${icon(name, 12)}<b>${esc(label)}</b></span>`;
 }
 
 /* ---------- domain badges ---------- */
@@ -3694,6 +3697,11 @@ function fmtDur(ms) {
 function codecBadge(c) {
   const k = String(c || "").toLowerCase();
   const lossless = ["flac", "alac", "pcm", "wav", "aiff", "dsd"];
+  // A DTS disc is neither: the container says PCM 16-bit and the payload is a surround
+  // bitstream, so it cannot pass through bit-perfect and it is not lossless. It gets its
+  // own colour and a one-line explanation instead of the amber "unrecognised" badge,
+  // because "why is my WAV playing hiss" is answered by this row.
+  if (k === "dts" || k === "dca") return badge("DTS", "blue", I18n.t("features.dtsDisc"));
   const kind = !k || k === "unknown" ? "muted" : lossless.some(x => k.includes(x)) ? "ok" : "warn";
   return badge(c || appT("m005"), kind);
 }
@@ -4757,6 +4765,9 @@ function paintPlayerLive() {
     (p.mqa ? " " + codecMark("mqa", "MQA") + (p.bit_perfect ? " " + badge(appT("mqaBitPerfect"), "ok") : " " + badge(appT("mqaNotBitPerfect"), "warn")) : "") +
     (p.dop ? " " + codecMark("dsd", "DSD") + (p.bit_perfect ? " " + badge(appT("dopBitPerfect"), "ok") : " " + badge(appT("mqaNotBitPerfect"), "warn")) : "") +
     (p.converted ? " " + codecMark("pcm", "DSD→PCM") : "") +
+    // A DTS disc is decoded by the server into stereo PCM: not bit-perfect, not DSD, and
+    // the reason the file's own "WAV" label does not describe what the DAC is receiving.
+    (hasTrack && String(t.codec || (libraryTrack && libraryTrack.codec) || "").toLowerCase() === "dts" ? " " + codecMark("dts", "DTS→PCM", I18n.t("features.dtsDisc")) : "") +
     (playing ? " " + badge(appT("m819"), "ok") : paused ? " " + badge(appT("m181"), "warn") : "") +
     (p.underruns ? " " + badge("underrun ×" + p.underruns, "warn") : ""));
   const sleepAt = Number(p.sleep_stop_at) || 0;

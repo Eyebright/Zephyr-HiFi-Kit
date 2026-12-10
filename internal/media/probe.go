@@ -13,7 +13,7 @@ import (
 
 // ProbeResult is the identified format of one audio file.
 type ProbeResult struct {
-	Codec        string `json:"codec"`     // flac, pcm_s16le, mp3, aac, alac, vorbis, dsd, unknown
+	Codec        string `json:"codec"`     // flac, pcm_s16le, dts, mp3, aac, alac, vorbis, dsd, unknown
 	Container    string `json:"container"` // flac, wav, mp3, m4a, ogg, adts, dsf, dff
 	Rate         int    `json:"rate"`
 	Channels     int    `json:"channels"`
@@ -21,8 +21,12 @@ type ProbeResult struct {
 	BitRate      int    `json:"bit_rate"` // bits/s; average for compressed formats
 	TotalSamples uint64 `json:"total_samples"`
 	DurationMS   int    `json:"duration_ms"`
-	Decodable    bool   `json:"decodable"` // v0.1: flac + wav only
+	Decodable    bool   `json:"decodable"` // flac + wav; a dts payload needs ffmpeg
 	MQA          bool   `json:"mqa"`       // tagged MQA; untagged files are found by sample analysis
+	// PCMCodec is what the container itself declared when Codec ends up "dts": a DTS CD's fmt
+	// chunk promises pcm_s16le, and if a decoder check rejects the bitstream reading that is the
+	// codec to go back to. Internal, not part of the API payload.
+	PCMCodec string `json:"-"`
 }
 
 // headRead is how many leading bytes ProbeFile reads for identification.
@@ -98,7 +102,11 @@ func ProbeFile(path string) (ProbeResult, error) {
 	if err != nil && err != io.ErrUnexpectedEOF && err != io.EOF {
 		return ProbeResult{}, err
 	}
-	return Probe(buf[:n], st.Size()), nil
+	res := Probe(buf[:n], st.Size())
+	if res.Codec == "dts" {
+		res = confirmDTSFile(path, res)
+	}
+	return res, nil
 }
 
 func ms(samples uint64, rate int) int {
@@ -199,6 +207,7 @@ func probeWAV(h []byte) ProbeResult {
 	r := ProbeResult{Container: "wav", Decodable: true}
 	var fmtSeen bool
 	var dataSize uint32
+	var dataOff int
 	p := 12
 	for p+8 <= len(h) {
 		id := string(h[p : p+4])
@@ -216,6 +225,7 @@ func probeWAV(h []byte) ProbeResult {
 			}
 		case "data":
 			dataSize = size
+			dataOff = data
 		}
 		// Chunks are word-aligned.
 		adv := int(size)
@@ -236,6 +246,15 @@ func probeWAV(h []byte) ProbeResult {
 			r.TotalSamples = uint64(dataSize) / uint64(bytesPerFrame)
 			r.DurationMS = ms(r.TotalSamples, r.Rate)
 		}
+	}
+	// A DTS CD's WAV lies about its payload: fmt promises 44.1k/16/2 because that is what a
+	// CD drive must report, and the frames begin where the samples would. The numbers above
+	// still hold, because packing 14 bitstream bits into each 16-bit word keeps the frame at
+	// 1024 declared samples — but the codec has to come from the bytes.
+	if fmtSeen && dataOff > 0 && strings.HasPrefix(r.Codec, "pcm") && detectDTS(h[dataOff:]) {
+		r.PCMCodec = r.Codec
+		r.Codec = "dts"
+		r.MQA = false
 	}
 	return r
 }

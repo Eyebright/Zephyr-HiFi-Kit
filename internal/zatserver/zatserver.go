@@ -970,7 +970,9 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 	if err != nil {
 		return "", err
 	}
-	slog.Info("zat play decoder open", "node", nodeID, "track", trackID, "format", dec.Format().Format, "rate", dec.Format().Rate)
+	slog.Info("zat play decoder open", "node", nodeID, "track", trackID, "codec", track.Codec,
+		"format", dec.Format().Format, "rate", dec.Format().Rate, "channels", dec.Format().Channels,
+		"cue_start", track.CueStart, "cue_end", track.CueEnd)
 	dop, dsdRate := false, 0
 	if info, ok := dec.(interface {
 		DoP() bool
@@ -991,7 +993,7 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 	if dop && s.deviceDSDMode(nodeID, target.HW) != "dop" {
 		want := negotiatePCM(decode.PCMFormat{Format: zat.S24LE, Rate: dec.Format().Rate, Channels: dec.Format().Channels}, caps)
 		dec.Close()
-		nd, ferr := openConvertedPCM(sourcePath, want.Format, want.Rate, want.Channels, track.DurationMS)
+		nd, ferr := openConvertedWindow(sourcePath, want.Format, want.Rate, want.Channels, track.CueStart, track.CueEnd, track.DurationMS)
 		if ferr != nil {
 			return "", fmt.Errorf("DSD 默认 PCM 转换不可用：%w", ferr)
 		}
@@ -1002,7 +1004,7 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 		want := negotiatePCM(format, caps)
 		if want != format {
 			dec.Close()
-			nd, cerr := openConvertedPCM(sourcePath, want.Format, want.Rate, want.Channels, track.DurationMS)
+			nd, cerr := openConvertedWindow(sourcePath, want.Format, want.Rate, want.Channels, track.CueStart, track.CueEnd, track.DurationMS)
 			if cerr != nil {
 				return "", fmt.Errorf("终端 PCM 能力转换不可用（%d Hz/%d ch/%s）：%w", want.Rate, want.Channels, want.Format, cerr)
 			}
@@ -1159,7 +1161,7 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 			wantFormat := selectFormat(format.Format, caps)
 			wantChannels := selectChannels(format.Channels, caps)
 			dec.Close()
-			nd, cerr := openConvertedPCM(sourcePath, wantFormat, rate, wantChannels, track.DurationMS)
+			nd, cerr := openConvertedWindow(sourcePath, wantFormat, rate, wantChannels, track.CueStart, track.CueEnd, track.DurationMS)
 			if cerr != nil {
 				return cerr
 			}
@@ -1544,7 +1546,7 @@ func (s *Server) openTrackDecoder(track library.Track, ps *playState) (decode.De
 		return nil, err
 	}
 	if ps.converted {
-		return openConvertedPCM(path, ps.format, ps.rate, ps.channels, track.DurationMS)
+		return openConvertedWindow(path, ps.format, ps.rate, ps.channels, track.CueStart, track.CueEnd, track.DurationMS)
 	}
 	return openTrackFile(path, track)
 }

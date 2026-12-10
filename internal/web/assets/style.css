@@ -842,6 +842,7 @@ img.cover.lb-art, img.cover.big {
 .codec-icon b { font-weight: 700; letter-spacing: .3px; }
 .codec-icon.dsd { border-color: rgba(var(--violet-rgb),.5); background: rgba(var(--violet-rgb),.1); color: var(--violet); }
 .codec-icon.pcm { border-color: rgba(var(--amber-rgb),.45); background: rgba(var(--amber-rgb),.08); color: var(--amber); }
+.codec-icon.dts { border-color: rgba(var(--blue-rgb),.45); background: rgba(var(--blue-rgb),.1); color: var(--blue); }
 #ply-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .codec-icon[hidden] { display: none !important; }
 .voice-field { position: relative; display: flex; flex: 1 1 auto; min-width: 0; }

@@ -109,6 +109,7 @@ I18n.register("errors", {
   rollout_ring_busy: ["当前环仍有未完成任务，请等待任务结束后再推进。", "目前的環仍有未完成工作，請等待工作結束後再推進。", "The current rollout ring has unfinished tasks. Wait before advancing."],
   zat_not_connected: ["终端未连接 ZAT 服务。", "終端尚未連線至 ZAT 服務。", "The endpoint is not connected to the ZAT service."],
   audio_backend_unavailable: ["终端安装的是管理包，未包含 ZAT 音频播放后端；请安装对应架构的音频包后再播放。", "終端安裝的是管理套件，未包含 ZAT 音訊播放後端；請安裝對應架構的音訊套件後再播放。", "This endpoint has the management package, which lacks the ZAT audio backend. Install the audio package for its architecture before playing."],
+  dts_ffmpeg_missing: ["播放 DTS 碟需要服务器上的 ffmpeg，当前未找到。请安装 ffmpeg（或把 HIFIHUB_FFMPEG 指向它）后重试。", "播放 DTS 光碟需要伺服器上的 ffmpeg，目前找不到。請安裝 ffmpeg（或將 HIFIHUB_FFMPEG 指向它）後重試。", "Playing a DTS disc needs ffmpeg on the server, which was not found. Install ffmpeg (or point HIFIHUB_FFMPEG at it) and try again."],
   invalid_playback_device: ["播放设备标识无效，请重新选择播放设备。", "播放裝置識別碼無效，請重新選擇播放裝置。", "The playback device identifier is invalid. Select a playback device again."],
   unknown_audio_device: ["终端未上报该 ALSA 输出设备。", "終端未回報此 ALSA 輸出裝置。", "The endpoint has not reported this ALSA output device."],
   local_device_unavailable: ["服务端本机没有该音频输出设备，请在终端中心重新选择。", "服務端本機沒有此音訊輸出裝置，請在終端中心重新選擇。", "The server has no such audio output device. Select a playback device again in the Terminals view."],

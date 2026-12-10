@@ -88,6 +88,7 @@ I18n.register("features", {
   libDuration: ["时长", "長度", "Duration"],
   plyDisc: ["碟片", "碟片", "Disc"],
   plyAudioSpec: ["音质", "音質", "Audio"],
+  dtsDisc: ["DTS 环绕碟：文件头写的是 PCM，实际是环绕码流，播放时由服务器解码并降混为立体声。", "DTS 環繞光碟：檔案頭寫的是 PCM，實際是環繞碼流，播放時由伺服器解碼並降混為立體聲。", "A DTS surround disc: the file header claims PCM but the payload is a surround bitstream, so the server decodes it and downmixes to stereo."],
   libArtist: ["艺术家", "藝人", "Artist"],
   libPlays: ["播放次数", "播放次數", "Play count"],
   libPlaysCount: ["{count} 次播放", "{count} 次播放", "{count} plays"],

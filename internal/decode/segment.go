@@ -36,6 +36,61 @@ func OpenSegment(path string, start, end uint64) (Decoder, error) {
 	return &segmentDecoder{Decoder: d, start: start, end: end}, nil
 }
 
+// SeekSample moves the window's read head to a position inside the window.
+//
+// Without this, a seek asked of a segmented track has no way to reach the inner
+// decoder: the streamer only looks for SeekSample on the Decoder it was handed, finds
+// none, and reads-and-discards its way there — which for a DTS disc means decoding
+// minutes of audio to move two minutes along. Forward motion is answered the same way
+// the first read was (native seek when the source has one, discarding when it does
+// not); a backward move on a source that cannot rewind is reported rather than
+// silently played from wherever the pipe happened to be.
+func (d *segmentDecoder) SeekSample(target uint64) error {
+	bpf := uint64(d.Format().BytesPerFrame())
+	if bpf == 0 {
+		return fmt.Errorf("decode: invalid frame size")
+	}
+	window := d.end - d.start
+	if target > window {
+		target = window
+	}
+	sk, seekable := d.Decoder.(interface{ SeekSample(uint64) error })
+	if !d.skipped {
+		// Nothing has been consumed: the source still sits at the head of the file, so the
+		// window's own offset has to be crossed together with the seek target.
+		d.skipped, d.produced = true, target
+		if seekable {
+			return sk.SeekSample(d.start + target)
+		}
+		_, err := io.CopyN(io.Discard, d.Decoder, int64((d.start+target)*uint64(bpf)))
+		if err == io.EOF {
+			return nil
+		}
+		return err
+	}
+	at := d.start + d.produced
+	want := d.start + target
+	if want == at {
+		return nil
+	}
+	if want > at && !seekable {
+		d.produced = target
+		_, err := io.CopyN(io.Discard, d.Decoder, int64((want-at)*uint64(bpf)))
+		if err == io.EOF {
+			return nil
+		}
+		return err
+	}
+	if !seekable {
+		return fmt.Errorf("decode: cannot rewind this stream to sample %d", want)
+	}
+	if err := sk.SeekSample(want); err != nil {
+		return err
+	}
+	d.produced = target
+	return nil
+}
+
 func (d *segmentDecoder) Read(p []byte) (int, error) {
 	bpf := uint64(d.Format().BytesPerFrame())
 	if bpf == 0 {

@@ -675,6 +675,11 @@ func serviceErrorCode(err error, fallback string) string {
 		return "dop_device_requires_hw"
 	case errors.Is(err, zatserver.ErrDoPLocked):
 		return "dop_volume_locked"
+	case errors.Is(err, zatserver.ErrDTSNoFFmpeg):
+		// A DTS disc has no pure-Go decoder in this build: ffmpeg is not a preference, it is
+		// the only thing that reads the format. Naming it beats "decode failed", which leaves
+		// the operator looking at the music source instead of at the server package list.
+		return "dts_ffmpeg_missing"
 	case errors.Is(err, library.ErrNotMounted):
 		return "source_not_mounted"
 	case errors.Is(err, library.ErrLibraryBusy):

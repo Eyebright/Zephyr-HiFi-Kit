@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strconv"
 	"sync"
 
 	"hifihub/zat"
@@ -76,6 +77,37 @@ func ffmpegPCMOutput(format zat.Format) (codec, muxer string, err error) {
 // OpenFFmpegPCMFormat converts path with a high-quality swresample filter and
 // emits the requested packed little-endian PCM format.
 func OpenFFmpegPCMFormat(path string, format zat.Format, rate, channels, durationMS int) (Decoder, error) {
+	return OpenFFmpegPCMWindow(path, format, rate, channels, 0, 0, durationMS)
+}
+
+// ffmpegPCMArgs builds the conversion command, including the CUE window when one is set.
+func ffmpegPCMArgs(path, codec, muxer string, rate, channels int, start, end uint64) []string {
+	af := "aresample=resampler=swr:filter_size=64:phase_shift=10:cutoff=0.95"
+	args := []string{"-nostdin", "-hide_banner", "-v", "error"}
+	if end > start {
+		// atrim goes first so its sample numbers are in the source's clock, before any
+		// resampling in the chain changes what a sample is worth.
+		af = fmt.Sprintf("atrim=end_sample=%d,%s", end-start, af)
+	}
+	if start > 0 {
+		// Nine decimals resolves finer than one sample at any rate served here.
+		args = append(args, "-ss", strconv.FormatFloat(float64(start)/float64(rate), 'f', 9, 64))
+	}
+	return append(args, "-i", path, "-map", "0:a:0", "-af", af,
+		"-f", muxer, "-acodec", codec,
+		"-ar", fmt.Sprint(rate), "-ac", fmt.Sprint(channels), "pipe:1")
+}
+
+// OpenFFmpegPCMWindow converts only the [start, end) sample window of path, for a
+// CUE virtual track whose source is a whole-disc image.
+//
+// Before this existed every conversion path handed ffmpeg the file and the segment's
+// duration: the terminal was told the track was four minutes long and the decoder
+// happily streamed the sixty-one minutes it was reading, so a converted CUE track
+// overran into the next song and the progress bar disagreed with the audio. The head
+// moves with -ss, which the demuxer answers with an accurate drop, and the tail is cut
+// with atrim rather than -t because a sample count cannot round.
+func OpenFFmpegPCMWindow(path string, format zat.Format, rate, channels int, start, end uint64, durationMS int) (Decoder, error) {
 	if rate <= 0 || channels <= 0 {
 		return nil, fmt.Errorf("decode: invalid ffmpeg target %d Hz/%d ch", rate, channels)
 	}
@@ -89,12 +121,8 @@ func OpenFFmpegPCMFormat(path string, format zat.Format, rate, channels, duratio
 		// symptom: install it, or point HIFIHUB_FFMPEG at an existing binary.
 		return nil, fmt.Errorf("decode: ffmpeg not found for PCM conversion（安装 ffmpeg 或用 HIFIHUB_FFMPEG 指向可执行文件）")
 	}
-	cmd := exec.Command(ffmpegPath(),
-		"-nostdin", "-hide_banner", "-v", "error",
-		"-i", path, "-map", "0:a:0",
-		"-af", "aresample=resampler=swr:filter_size=64:phase_shift=10:cutoff=0.95",
-		"-f", muxer, "-acodec", codec,
-		"-ar", fmt.Sprint(rate), "-ac", fmt.Sprint(channels), "pipe:1")
+	args := ffmpegPCMArgs(path, codec, muxer, rate, channels, start, end)
+	cmd := exec.Command(ffmpegPath(), args...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, err

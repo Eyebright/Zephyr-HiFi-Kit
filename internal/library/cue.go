@@ -145,7 +145,11 @@ func expandCueJobs(ctx context.Context, root, mountID string, jobs []cueJob, cha
 			if !srcOK || src.Rate <= 0 || src.TotalSamples == 0 {
 				continue
 			}
-			if src.Codec != "flac" && !strings.HasPrefix(src.Codec, "pcm_") {
+			// A DTS disc is still a CD image with a sheet over it: the payload is a surround
+			// bitstream, but the boundaries are ordinary CD frames and the decoder converts one
+			// window at a time. Skipping it here would collapse the album into a single
+			// hour-long row with no track list.
+			if src.Codec != "flac" && src.Codec != "dts" && !strings.HasPrefix(src.Codec, "pcm_") {
 				continue
 			}
 			info, ok := lookupSeen(seen, audioAbs)

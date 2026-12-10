@@ -46,6 +46,11 @@ func Open(path string) (Decoder, error) {
 		return openFLAC(path, pr)
 	case "pcm_s16le", "pcm_s24le", "pcm_s32le", "pcm":
 		return openWAV(path)
+	case "dts":
+		// A DTS disc declares itself as 16-bit PCM in fmt and is not: streaming those bytes
+		// to a DAC is the hiss this decoder exists to replace. ffmpeg reads the frames, so
+		// the file plays, downmixed and limited, as PCM.
+		return openDTS(path, pr)
 	case "dsd":
 		return openDSD(path, pr)
 	default:
