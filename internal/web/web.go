@@ -50,7 +50,6 @@ func Handler() http.Handler {
 	})
 	indexETag := etag(index)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-cache")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
@@ -59,7 +58,15 @@ func Handler() http.Handler {
 			name = "index.html"
 		}
 		file, ok := files[name]
+		// index.html lives in the asset map but is the release pointer the SW
+		// pins against, so it keeps the shell's revalidate-always policy.
+		if name == "index.html" {
+			ok = false
+		}
 		if !ok {
+			// The SPA shell stays revalidate-always: it is the pointer to the
+			// current release, and the entry point the SW pins against.
+			w.Header().Set("Cache-Control", "no-cache")
 			if r.Header.Get("If-None-Match") == indexETag {
 				w.WriteHeader(http.StatusNotModified)
 				return
@@ -69,6 +76,10 @@ func Handler() http.Handler {
 			_, _ = w.Write(index)
 			return
 		}
+		// Named-but-unhashed assets get short freshness instead of no-cache:
+		// the ETag is the content hash, so a stale copy costs at most the TTL
+		// and a release costs zero revalidation storms on the 15s polls.
+		w.Header().Set("Cache-Control", "public, max-age=300")
 		if r.Header.Get("If-None-Match") == file.etag {
 			w.WriteHeader(http.StatusNotModified)
 			return

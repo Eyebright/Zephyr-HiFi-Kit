@@ -858,6 +858,34 @@ CREATE TABLE IF NOT EXISTS artist_index_meta (
   tracks    INTEGER NOT NULL DEFAULT 0
 );
 
+-- Per-track materializations of the browse SQL functions (pinyin sort keys,
+-- initials, genre/composer JSON expansion, album directory). Rebuilt by
+-- library.RebuildTrackKeys after every scan, text repair and metadata apply;
+-- browse queries COALESCE these with the UDF so a row that predates the last
+-- rebuild still reads correctly, it just pays the callback for that row.
+CREATE TABLE IF NOT EXISTS track_keys (
+  id            TEXT PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
+  sort_title    TEXT,
+  initial_title TEXT,
+  sort_album    TEXT,
+  initial_album TEXT,
+  sort_artist   TEXT,
+  initial_artist TEXT,
+  sort_group    TEXT,
+  initial_group TEXT,
+  rel_dir       TEXT,
+  genre_json    TEXT,
+  composer_json TEXT
+);
+
+-- Unfiltered library counters for the home page, written by the same rebuild
+-- pass as track_keys so a scan commit updates both together.
+CREATE TABLE IF NOT EXISTS library_stats (
+  key      TEXT PRIMARY KEY,
+  value    INTEGER NOT NULL DEFAULT 0,
+  built_at INTEGER NOT NULL DEFAULT 0
+);
+
 -- Identity survives catalog cleanup and temporarily missing files, but not source deletion.
 CREATE TABLE IF NOT EXISTS track_identities (
   id       TEXT PRIMARY KEY,

@@ -2,7 +2,7 @@
 
 // Increment for every bundled shell release to keep each snapshot immutable.
 const CACHE_PREFIX = "zephyr-controller-shell-";
-const CACHE_VERSION = "v42";
+const CACHE_VERSION = "v45";
 const CACHE_NAME = CACHE_PREFIX + CACHE_VERSION;
 const SHELL = "/index.html";
 const STATIC_PATHS = Object.freeze([
@@ -22,9 +22,12 @@ function staticURL(path) {
   return new URL(path, self.location.origin).href;
 }
 
-function anonymousRequest(path) {
+// The install snapshot must bypass the HTTP cache so it captures the current
+// release; runtime network-first reads use the default mode and let the
+// per-asset Cache-Control (max-age=300 + ETag) do the work.
+function anonymousRequest(path, cacheMode = "no-cache") {
   return new Request(staticURL(path), {
-    credentials: "omit", mode: "same-origin", cache: "no-cache", redirect: "error"
+    credentials: "omit", mode: "same-origin", cache: cacheMode, redirect: "error"
   });
 }
 
@@ -119,8 +122,9 @@ async function networkFirst(path, event) {
   if (path === SHELL) offlinePages.delete(event.resultingClientId);
   if (path !== SHELL && offlinePages.has(event.clientId)) return cachedAsset(path);
   try {
-    // Runtime responses never overwrite the snapshot, and HTTP errors remain visible.
-    return await fetch(anonymousRequest(path));
+    // Runtime responses never overwrite the snapshot; the HTTP cache answers
+    // within each asset's freshness window and revalidates cheaply via 304.
+    return await fetch(anonymousRequest(path, "default"));
   } catch {
     if (path !== SHELL) return Response.error();
     const response = await cachedAsset(SHELL);

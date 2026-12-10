@@ -655,6 +655,7 @@ const SETTINGS_I18N_ENTRIES = {
   "调整后自动保存，并立刻作用于正在播放的曲目。": ["調整後自動儲存，並立即作用於播放中的曲目。", "Changes save on their own and apply to the track that is playing."],
   "解锁管理员后可读取并保存每台播放设备的均衡曲线。": ["解鎖管理員後可讀取並儲存每台播放設備的均衡曲線。", "Unlock the administrator to read and save each device's EQ curve."],
   "还没有播放设备。先添加终端，或在播放设备页启用服务端本机输出。": ["尚無播放設備。請先新增終端，或在播放設備頁啟用服務端本機輸出。", "No playback devices yet. Add a terminal, or enable the server's own sound card on the playback devices page."],
+  "暂无已启用的播放设备，请先在播放设备列表中启用。": ["暫無已啟用的播放設備，請先在播放設備清單中啟用。", "No enabled playback devices yet. Enable one in the playback device list first."],
   "播放设备": ["播放設備", "Playback device"],
   "预设曲线": ["預設曲線", "Preset curve"],
   "启用 EQ": ["啟用 EQ", "Enable EQ"],

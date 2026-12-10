@@ -244,6 +244,9 @@ func (s *Service) ApplyTextRepair(ctx context.Context) (int, error) {
 		if err := s.RebuildArtistIndex(ctx); err != nil {
 			return n, err
 		}
+		if err := s.RebuildTrackKeys(ctx); err != nil {
+			return n, err
+		}
 		// Repaired album names and artists move tracks between cards, so the
 		// derived grouping is recomputed from the corrected rows.
 		if _, err := s.RegroupAlbums(ctx); err != nil {

@@ -556,14 +556,18 @@ function paintBell() {
 // Listening filters and playback target deliberately have separate state.
 const OV = {
   days: 7, data: null, error: "", statsBusy: false, statsSeq: 0,
-  epoch: 0, busy: false, loaded: false, tracksError: false, playlistsError: false, nodesError: false,
+  epoch: 0, busy: false, loaded: false, newAlbumsError: false, playlistsError: false, nodesError: false,
+  // The overview reads the lightweight new-albums/stats endpoints instead of
+  // the whole /tracks dump; the library only loads when a view needs it.
+  newAlbums: [], newAlbumsUnknown: 0,
   recentMore: false, addedMore: false, recentTab: "tracks"
 };
 function cleanupOverview() {
   OV.epoch++; OV.statsSeq++;
   OV.busy = OV.statsBusy = false;
   OV.data = null; OV.error = ""; OV.loaded = false;
-  OV.nodesError = OV.tracksError = OV.playlistsError = false;
+  OV.nodesError = OV.newAlbumsError = OV.playlistsError = false;
+  OV.newAlbums = []; OV.newAlbumsUnknown = 0;
 }
 function shellOverview() {
   return `<header class="ov-head">
@@ -587,20 +591,25 @@ async function refreshOverview() {
   OV.busy = true;
   const epoch = OV.epoch;
   try {
-    const [nodes, tracks, playlists, metrics, jobs, alerts, libT, libA, libAr, libG] = await Promise.all([
-      api("GET", "/nodes").catch(() => null), api("GET", "/tracks").catch(() => null),
+    // Home must not drag the whole catalog on screen: new-albums and stats are
+    // precomputed server-side, /tracks loads only when a view needs it.
+    const [nodes, newAlbums, stats, playlists, metrics, jobs, alerts] = await Promise.all([
+      api("GET", "/nodes").catch(() => null), api("GET", "/library/new-albums").catch(() => null),
+      api("GET", "/library/stats").catch(() => null),
       api("GET", "/playlists").catch(() => null), rootJson("/metrics/server").catch(() => null),
-      api("GET", "/jobs").catch(() => null), canManage() ? api("GET", "/alerts").catch(() => null) : Promise.resolve(null),
-      api("GET", "/library/browse?category=tracks&page_size=1").catch(() => null),
-      api("GET", "/library/browse?category=albums&page_size=1").catch(() => null),
-      api("GET", "/library/browse?category=artists&page_size=1").catch(() => null),
-      api("GET", "/library/browse?category=genres&page_size=1").catch(() => null)
+      api("GET", "/jobs").catch(() => null), canManage() ? api("GET", "/alerts").catch(() => null) : Promise.resolve(null)
     ]);
-    OV.lib = { tracks: libT?.total, albums: libA?.total, artists: libAr?.total, genres: libG?.total };
+    OV.newAlbumsError = !newAlbums || !Array.isArray(newAlbums.items);
+    OV.lib = stats && typeof stats === "object" ? stats : null;
     if (S.view !== "overview" || epoch !== OV.epoch) return;
-    OV.nodesError = !Array.isArray(nodes); OV.tracksError = !Array.isArray(tracks); OV.playlistsError = !Array.isArray(playlists);
+    OV.nodesError = !Array.isArray(nodes); OV.playlistsError = !Array.isArray(playlists);
     if (Array.isArray(nodes)) S.nodes = nodes;
-    if (Array.isArray(tracks)) S.tracks = tracks;
+    if (newAlbums && Array.isArray(newAlbums.items)) {
+      OV.newAlbums = newAlbums.items;
+      OV.newAlbumsUnknown = Number(newAlbums.unknown_added) || 0;
+    } else {
+      OV.newAlbums = []; OV.newAlbumsUnknown = 0;
+    }
     if (Array.isArray(playlists)) {
       S.playlists = playlists;
       if (typeof refreshSidebarPlaylists === "function") refreshSidebarPlaylists();
@@ -785,10 +794,15 @@ function ovAlbumCard(g, info = {}) {
   const historical = info.history === true, missing = !g;
   const album = historical ? info.album : g.album, artist = historical ? info.artist : g.artist;
   const hash = historical ? info.cover_hash : albumCoverHash(g);
-  const playable = !missing && g.tracks.some(t => t.decodable);
-  const key = g ? esc(albumKey(g)) : "";
+  // A missing group usually just means the overview never pulled /tracks (it no
+  // longer does). The album key alone opens the album page and pushes through
+  // the server-side selection, so keyed cards stay live; only a keyless card
+  // falls back to the unavailable state.
+  const key = esc(missing ? JSON.stringify([artist || "", album || ""]) : albumKey(g));
+  const openable = !missing || historical;
+  const playable = missing ? openable && OV.loaded && !OV.newAlbumsError : g.tracks.some(t => t.decodable);
   const count = appT(historical ? "listenedTracks" : "m151", { count: historical ? info.track_count : g.tracks.length });
-  const unavailable = !OV.loaded ? appT("m125") : OV.tracksError ? appT("m126") : appT("m127");
+  const unavailable = !OV.loaded ? appT("m125") : OV.newAlbumsError ? appT("m126") : appT("m127");
   const favArtist = missing ? (artist || "") : albumGroupArtist(g);
   const meta = missing ? { year: 0, genres: [] } : albumGroupMeta(g);
   const metaText = [meta.year > 0 ? String(meta.year) : "", meta.genres.slice(0, 2).join(" / ")].filter(Boolean).join(" · ");
@@ -797,24 +811,29 @@ function ovAlbumCard(g, info = {}) {
     ? `<span class="ov-album-artist truncate">${esc(artistLabel(artist) || appT("m117"))}</span>`
     : `<button class="ov-album-artist truncate" data-act="artist-albums" data-name="${esc(favArtist || artist || "")}">${esc(artistLabel(artist) || appT("m117"))}</button>`;
   return `<article class="ov-album">
-    <button class="ov-album-open" ${missing ? 'disabled aria-disabled="true"' : `data-act="album-open" data-ak="${key}"`} ${missing ? `title="${esc(unavailable)}"` : ""} aria-label="${appH("m130", { value: album || appT("m128") })}">
+    <button class="ov-album-open" ${openable ? `data-act="album-open" data-ak="${key}"` : 'disabled aria-disabled="true"'} ${openable ? "" : `title="${esc(unavailable)}"`} aria-label="${appH("m130", { value: album || appT("m128") })}">
       <span class="al-cover">${hash ? `<img class="al-img" src="${esc(coverURL(hash, 384))}" alt="" loading="lazy">` : icon("disc", 30)}<span class="al-cnt mono">${esc(count)}</span></span>
       <span class="al-name truncate">${esc(album || appT("m128"))}</span>
     </button>
     <div class="ov-album-artist-line">${artistLine}${heart}</div>
     ${metaText ? `<div class="al-meta mono truncate">${esc(metaText)}</div>` : ""}
-    <div class="ov-album-foot"><span class="hint truncate" title="${esc(info.time ? fmtTime(info.time) : "")}">${info.time ? ago(info.time) : ""}</span><button class="btn xs ghost" data-act="album-push" data-ak="${key}" ${playable ? "" : "disabled"} title="${missing ? esc(unavailable) : appH("m129")}" aria-label="${appH("m131", { value: album || appT("m128") })}">${icon("send", 12)}</button></div>
+    <div class="ov-album-foot"><span class="hint truncate" title="${esc(info.time ? fmtTime(info.time) : "")}">${info.time ? ago(info.time) : ""}</span><button class="btn xs ghost" data-act="album-push" data-ak="${key}" ${playable ? "" : "disabled"} title="${playable ? appH("m129") : esc(unavailable)}" aria-label="${appH("m131", { value: album || appT("m128") })}">${icon("send", 12)}</button></div>
   </article>`;
 }
-function ovAddedAlbums(groups) {
-  const cached = ALBUM_ADDED_CACHE.get(groups);
-  if (cached) return cached;
-  const list = groups.map(g => {
-    const times = g.tracks.map(t => ts(t.added_at)).filter(t => t > 0);
-    return { g, added: times.length ? Math.max(...times) : 0 };
-  }).sort((a, b) => b.added - a.added || albumKey(a.g).localeCompare(albumKey(b.g), "zh"));
-  ALBUM_ADDED_CACHE.set(groups, list);
-  return list;
+// ovAddedAlbumsFromServer adapts the /library/new-albums rows to the group
+// shape ovAlbumCard renders: synthetic tracks carry the cover/year/genre the
+// first card needs and the decodable flags the play button checks, so the home
+// page never needs the raw /tracks dump. The server list is already newest
+// first and capped (200 groups), which comfortably covers the 45-card ceiling.
+function ovAddedAlbumsFromServer() {
+  return (Array.isArray(OV.newAlbums) ? OV.newAlbums : []).map(a => {
+    const tracks = [];
+    for (let i = 0; i < Math.max(1, Number(a.track_count) || 1); i++) tracks.push({ decodable: i < (Number(a.decodable_count) || 0) });
+    tracks[0].cover_hash = a.cover_hash || "";
+    tracks[0].year = Number(a.year) || 0;
+    tracks[0].genre = a.genre || "";
+    return { g: { artist: a.artist || "", album: a.album || "", tracks }, added: ts(a.added_at) || 0 };
+  });
 }
 // paintOvRecent renders one merged card with two views: recently listened
 // (tracks and albums interleaved by last play) and newly added albums.
@@ -822,16 +841,16 @@ function paintOvRecent() {
   const el = $("#ov-recent"); if (!el) return;
   const tab = OV.recentTab === "added" ? "added" : "recent";
   if (typeof ensureAlbumFavorites === "function") ensureAlbumFavorites();
-  const groups = new Map(OV.loaded && !OV.tracksError ? albumGroups().map(g => [albumKey(g), g]) : []);
+  const groups = new Map(albumGroups().map(g => [albumKey(g), g]));
   const albums = OV.data && Array.isArray(OV.data.recent_albums) ? OV.data.recent_albums.filter(g => hit(g.artist, g.album)) : [];
   const items = albums.map(a => ({ time: a.last_played_at || 0, a })).sort((x, y) => y.time - x.time);
-  const addedAll = ovAddedAlbums(albumGroups());
-  const addedUnknown = addedAll.filter(a => !a.added).length;
+  const addedAll = ovAddedAlbumsFromServer();
+  const addedUnknown = OV.newAlbumsUnknown;
   const addedList = addedAll.filter(a => a.added && hit(a.g.artist, a.g.album));
   const chips = `<div class="ov-recent-tabs" role="tablist">${[["recent", appT("recentListened"), items.length], ["added", appT("m137"), addedList.length]].map(([id, label, count]) => `<button class="chip ${tab === id ? "active" : ""}" role="tab" aria-selected="${tab === id}" data-act="ov-recent-tab" data-tab="${id}">${esc(label)}<span class="cnt">${esc(I18n.number(count))}</span></button>`).join("")}</div>`;
   if (tab === "added") {
     const head = ovAlbumHead(appT("m137"), "added", OV.addedMore, addedList.length);
-    if (!OV.loaded || OV.tracksError) { el.innerHTML = head + chips + empty(OV.tracksError ? "alert" : "disc", OV.tracksError ? appT("m138") : appT("m139"), OV.tracksError ? ovRetry("ov-library-retry") : "", true); return; }
+    if (!OV.loaded || OV.newAlbumsError) { el.innerHTML = head + chips + empty(OV.newAlbumsError ? "alert" : "disc", OV.newAlbumsError ? appT("m138") : appT("m139"), OV.newAlbumsError ? ovRetry("ov-library-retry") : "", true); return; }
     const note = addedUnknown ? `<p class="ov-note">${appH("m140", { count: addedUnknown })}</p>` : "";
     if (!addedList.length) { el.innerHTML = head + chips + note + empty("disc", S.search ? appT("m142") : addedUnknown ? appT("m143") : appT("m144"), `<button class="btn xs ghost" data-act="ov-goto" data-tab="albums">${appH("m145")}</button>`, true); return; }
     ovAlbumGrid(el, head, chips, note, addedList, a => ovAlbumCard(a.g, { time: a.added }), OV.addedMore, NEW_ALBUM_LIMIT);
@@ -839,7 +858,7 @@ function paintOvRecent() {
   }
   const head = ovAlbumHead(appT("recentListened"), "recent", OV.recentMore, items.length);
   if (!OV.data) { el.innerHTML = head + chips + ovStatEmpty(); return; }
-  const note = OV.tracksError ? `<p class="ov-note">${appH("m133")} ${ovRetry("ov-library-retry")}</p>` : "";
+  const note = OV.newAlbumsError ? `<p class="ov-note">${appH("m133")} ${ovRetry("ov-library-retry")}</p>` : "";
   if (!items.length) { el.innerHTML = head + chips + note + empty("disc", S.search ? appT("m135") : appT("m136"), "", true); return; }
   ovAlbumGrid(el, head, chips, note, items, it => ovAlbumCard(groups.get(albumKey(it.a)), Object.assign({}, it.a, { history: true, time: it.a.last_played_at })), OV.recentMore, RECENT_ALBUM_LIMIT);
 }
@@ -1229,7 +1248,6 @@ function paintSysStrip() {
   const m = S.metrics;
   const running = S.jobs.filter(jobActive).length;
   let pkgs = 0; S.nodes.forEach(n => { const o = S.nodeOs[n.node_id]; if (o && Array.isArray(o.packages)) pkgs += o.packages.length; });
-  const open = S.alerts.filter(a => a.status === "open").length;
   const cpu = m ? Number(m.cpu_percent) || 0 : null;
   const mem = m ? Number(m.mem_mb) || 0 : null;
   const disks = sysDisks(m);
@@ -1241,7 +1259,6 @@ function paintSysStrip() {
       <span class="sys-item">${icon("server", 13)} ${appH("sysDisk")} <b class="mono ${disks.length && disks[0].percent >= 85 ? "txt-gold" : ""}">${disks.length ? esc(disks[0].text) : "—"}</b></span>
       <span class="sys-item">${icon("send", 13)} ${appH("m191")} <b class="mono">${esc(typeof (running) === "number" ? appN(running) : (running))}</b></span>
       <span class="sys-item">${icon("download", 13)} ${appH("m192")} <b class="mono">${esc(typeof (pkgs) === "number" ? appN(pkgs) : (pkgs))}</b></span>
-      <button class="sys-item link" data-act="bell">${icon("bell", 13)} ${appH("m193")} <b class="mono ${open ? "txt-gold" : ""}">${esc(typeof (open) === "number" ? appN(open) : (open))}</b></button>
     </div>` +
     (S.sysOpen ? `<div class="divider"></div>` + sysDetail() : "");
 }
@@ -1292,7 +1309,6 @@ function sysDetail() {
 
 /* ---- album aggregation (shared by overview & library) ---- */
 const ALBUM_GROUPS_CACHE = new WeakMap();
-const ALBUM_ADDED_CACHE = new WeakMap();
 const NEW_ALBUM_LIMIT = 45;
 // The listening summary hands back 50 albums, so both expanded rows share that ceiling.
 const RECENT_ALBUM_LIMIT = 45;
@@ -3245,10 +3261,13 @@ function shellKeys() {
     <div class="banner info mt16">${icon("server", 16)}<span>${appH("m682")}</span><button class="btn ghost sm" data-act="tc-goto">${appH("m683")}</button></div>`;
 }
 async function refreshKeys() {
+  // On the settings page the terminal list is also what the speaker card reads; share the
+  // request instead of sending it twice.
+  const nodesRead = typeof settingsNodesShared === "function" ? settingsNodesShared() : api("GET", "/nodes");
   const [lic, keys, nodes] = await Promise.all([
     api("GET", "/license").catch(() => null),
     api("GET", "/keys").catch(() => []),
-    api("GET", "/nodes").catch(() => [])
+    nodesRead.catch(() => [])
   ]);
   S.license = lic; S.keys = Array.isArray(keys) ? keys : []; S.nodes = Array.isArray(nodes) ? nodes : [];
   paintLicense(); paintKeys();
@@ -4018,8 +4037,21 @@ function albumRelatedResized() {
   const columns = gridColumnCount(el.querySelector(".album-related-grid"));
   if (columns && gridPageSize(ALBUM_RELATED_LIMIT, columns) !== ALB_RELATED.limit) loadAlbumRelated(ALB_RELATED.artist, ALB_RELATED.album);
 }
-function albumPush(key) {
-  const g = albumByKey(key); if (!g) { toast(appT("m834"), "warn"); return; }
+async function albumPush(key) {
+  const g = albumByKey(key);
+  if (!g) {
+    // The overview no longer loads /tracks, so most home-page pushes land here:
+    // resolve the same album group server-side through the browse selection.
+    let artist = "", album = "";
+    try { const parts = JSON.parse(key); artist = parts[0] || ""; album = parts[1] || ""; } catch (e) { /* legacy key */ }
+    if (!album && !artist) { toast(appT("m834"), "warn"); return; }
+    const q = "category=albums&artist=" + enc(artist) + "&album=" + enc(album);
+    const res = await api("GET", `/library/select?${q}`).catch(() => null);
+    const ids = res && Array.isArray(res.track_ids) ? res.track_ids : [];
+    if (!ids.length) { toast(appT(res ? "m840" : "m126"), "warn"); return; }
+    openPushPicker({ trackIDs: ids, label: (album || appT("m128")) + " · " + (artistLabel(artist) || appT("m117")) });
+    return;
+  }
   const ids = g.tracks.filter(t => t.decodable).map(t => t.id);
   if (!ids.length) { toast(appT("m840"), "warn"); return; }
   openPushPicker({ trackIDs: ids, label: (g.album || appT("m128")) + " · " + (artistLabel(g.artist) || appT("m117")) });
@@ -5880,7 +5912,7 @@ function onKey(e) {
 }
 function paintSearch() {
   const v = S.view;
-  if (v === "overview") { paintOvRecent(); paintOvAlbums(); paintOvPlaylists(); }
+  if (v === "overview") { paintOvRecent(); paintOvPlaylists(); }
   else if (v === "devices") { if (typeof paintTopology === "function") paintTopology(); if (typeof paintTerminalSearch === "function") paintTerminalSearch(); }
   else if (v === "library") libraryBrowserSearch(S.search);
   else if (v === "packages") { paintApps(); paintBoms(); }

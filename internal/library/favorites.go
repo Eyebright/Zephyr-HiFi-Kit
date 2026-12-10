@@ -263,7 +263,13 @@ func (s *Service) SaveFavorite(req FavoriteRequest) error {
 	if err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	// A cached browse page painted this heart unfilled; retire that payload with
+	// the row instead of letting the grid serve a stale one until its TTL ends.
+	s.BumpLibraryGeneration()
+	return nil
 }
 
 func favoriteIdentity(req FavoriteRequest) (string, []any) {
@@ -278,6 +284,13 @@ func (s *Service) DeleteFavorite(req FavoriteRequest) error {
 		return err
 	}
 	where, args := favoriteIdentity(req)
-	_, err := s.db.Exec(`DELETE FROM favorites WHERE `+where, args...)
-	return err
+	res, err := s.db.Exec(`DELETE FROM favorites WHERE `+where, args...)
+	if err != nil {
+		return err
+	}
+	// Only a row that actually went away invalidates the cached grids.
+	if n, err := res.RowsAffected(); err == nil && n > 0 {
+		s.BumpLibraryGeneration()
+	}
+	return nil
 }

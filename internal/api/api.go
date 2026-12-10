@@ -95,6 +95,10 @@ type API struct {
 
 	baiduOAuthMu sync.Mutex
 	baiduOAuth   *oauthcallback.Listener
+
+	// pages caches the JSON of library reads that are expensive to compute and cheap
+	// to repeat (browse, related, a selection, the artist index). See response_cache.go.
+	pages *pageCache
 }
 
 // New builds the API and registers routes.
@@ -109,6 +113,7 @@ func New(cfg config.Config, d Deps) *API {
 	}
 	a.admin = newSettingsAdmin(cfg)
 	a.play = newPlayVault(cfg)
+	a.pages = newPageCache(libraryCacheTTL, libraryCacheMaxBytes)
 	a.deviceEpoch = uuid.NewString()
 	if a.nodes != nil {
 		a.play.onChange = a.nodes.NotifyChanges
@@ -403,6 +408,8 @@ func (a *API) routes() {
 	a.playScope("GET /api/v1/library/related", a.relatedAlbums)
 	a.playScope("GET /api/v1/library/select", a.selectLibraryTracks)
 	a.playScope("GET /api/v1/library/artist-index", a.artistIndex)
+	a.playScope("GET /api/v1/library/new-albums", a.libraryNewAlbums)
+	a.playScope("GET /api/v1/library/stats", a.libraryStats)
 	a.playScope("GET /api/v1/tracks", a.listTracks)
 	a.playScope("GET /api/v1/tracks/{id}", a.getTrack)
 	a.public("GET /api/v1/tracks/{id}/lyrics", a.getTrackLyrics)

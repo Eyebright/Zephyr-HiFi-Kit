@@ -1587,21 +1587,23 @@ test("album groups use the server group artist and keep localized various artist
   assert.equal(h.run("albumKey(albumGroups().find(g => g.album === 'HIFI试音极品1·完美女声精选'))"), JSON.stringify(["Various Artists", "HIFI试音极品1·完美女声精选"]));
 });
 
-test("new albums sort by the latest added track, cache groups and cap at 45", () => {
+test("new albums render from the lightweight server feed capped at 45", () => {
   const h = harness();
-  h.run(`S.tracks = [
-    { artist: 'A', album: 'Old', added_at: 5, duration_ms: 1 },
-    { artist: 'A', album: 'Old', added_at: 100, duration_ms: 1 },
-    { artist: 'B', album: 'Newest', added_at: 200, duration_ms: 1 },
-    { artist: 'C', album: 'Mixed', added_at: 0, duration_ms: 1 },
-    { artist: 'C', album: 'Mixed', added_at: 150, duration_ms: 1 },
-    { artist: 'D', album: 'Unknown', added_at: 0, duration_ms: 1 }
-  ];`);
-  const order = h.run("JSON.stringify(ovAddedAlbums(albumGroups()).filter(x => x.added > 0).map(x => [x.g.album, x.added]))");
-  assert.equal(order, JSON.stringify([["Newest", 200], ["Mixed", 150], ["Old", 100]]));
-  assert.equal(h.run("albumGroups() === albumGroups()"), true, "album grouping must be cached");
-  assert.equal(h.run("ovAddedAlbums(albumGroups()) === ovAddedAlbums(albumGroups())"), true, "added ordering must be cached");
+  h.run(`OV.loaded = true; OV.newAlbumsError = false; OV.newAlbumsUnknown = 1;
+    OV.newAlbums = [
+      { artist: 'B', album: 'Newest', cover_hash: 'c2', track_count: 1, decodable_count: 1, year: 2020, genre: 'Pop', added_at: 200 },
+      { artist: 'C', album: 'Mixed', cover_hash: '', track_count: 2, decodable_count: 1, year: 0, genre: '', added_at: 150 },
+      { artist: 'A', album: 'Old', cover_hash: 'c1', track_count: 3, decodable_count: 0, year: 1999, genre: 'Rock; Pop', added_at: 100 }
+    ];`);
+  const rows = JSON.parse(h.run("JSON.stringify(ovAddedAlbumsFromServer().map(x => [x.g.album, x.added, x.g.tracks.length, x.g.tracks.some(t => t.decodable)]))"));
+  // The server list is already newest-first; the adapter keeps that order and
+  // rebuilds the group shape ovAlbumCard needs (track count, decodability).
+  assert.deepEqual(rows, [["Newest", 200, 1, true], ["Mixed", 150, 2, true], ["Old", 100, 3, false]]);
+  const meta = JSON.parse(h.run("(() => { const g = ovAddedAlbumsFromServer()[2].g; return JSON.stringify([albumCoverHash(g), albumGroupMeta(g).year, albumGroupMeta(g).genres]); })()"));
+  assert.deepEqual(meta, ["c1", 1999, ["Rock", "Pop"]]);
   assert.equal(h.run("NEW_ALBUM_LIMIT"), 45);
+  assert.doesNotMatch(h.run("ovAlbumCard(ovAddedAlbumsFromServer()[0].g, { time: 200 })"), /album-push[^>]*disabled/, "a decodable synthetic group is playable");
+  assert.match(h.run("ovAlbumCard(ovAddedAlbumsFromServer()[2].g, { time: 100 })"), /album-push[^>]*disabled/, "an undecodable group stays unplayable");
 });
 const REACHABLE = "http://192.168.0.16:8080";
 function wizardHarness(probe = {}) {

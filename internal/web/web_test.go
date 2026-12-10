@@ -139,8 +139,17 @@ func TestConsoleSharesTheWebsiteBrandIcon(t *testing.T) {
 
 func TestConsoleResourcesRevalidateAfterUpgrade(t *testing.T) {
 	h := Handler()
-	for _, path := range []string{"/", "/app.js", "/i18n.js", "/i18n-app.js", "/some/deep/link"} {
+	// The shell is the release pointer and must always revalidate.
+	for _, path := range []string{"/", "/some/deep/link"} {
 		if got := get(t, h, path).Header().Get("Cache-Control"); got != "no-cache" {
+			t.Fatalf("%s cache-control = %q", path, got)
+		}
+	}
+	// Named assets carry a content-hash ETag, so a short freshness window
+	// costs at most the TTL after an upgrade and spares the 15s polls a
+	// revalidation storm (they must still answer 304 after the TTL).
+	for _, path := range []string{"/app.js", "/i18n.js", "/i18n-app.js"} {
+		if got := get(t, h, path).Header().Get("Cache-Control"); got != "public, max-age=300" {
 			t.Fatalf("%s cache-control = %q", path, got)
 		}
 	}
@@ -190,8 +199,13 @@ func TestControllerAssets(t *testing.T) {
 		if rec.Code != http.StatusOK || !strings.Contains(rec.Header().Get("Content-Type"), asset.mime) {
 			t.Fatalf("%s: status %d, type %s", asset.path, rec.Code, rec.Header().Get("Content-Type"))
 		}
-		if rec.Header().Get("Cache-Control") != "no-cache" || rec.Header().Get("ETag") == "" {
-			t.Fatalf("%s must revalidate after upgrade", asset.path)
+		// Assets revalidate within the short max-age window via their ETag;
+		// the SPA shell itself (no-cache) is checked separately.
+		if got := rec.Header().Get("Cache-Control"); got != "public, max-age=300" && got != "no-cache" {
+			t.Fatalf("%s cache-control = %q", asset.path, got)
+		}
+		if rec.Header().Get("ETag") == "" {
+			t.Fatalf("%s must carry an ETag for upgrade revalidation", asset.path)
 		}
 	}
 	body := get(t, h, "/").Body.String()

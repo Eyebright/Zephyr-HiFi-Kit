@@ -522,14 +522,23 @@ func (s *Service) mountRoots(ctx context.Context) map[string]string {
 		return map[string]string{}
 	}
 	defer rows.Close()
-	roots := map[string]string{}
+	type mountRow struct{ id, target string }
+	var pending []mountRow
 	for rows.Next() {
-		var id, target string
-		if err := rows.Scan(&id, &target); err != nil {
-			return roots
+		var m mountRow
+		if err := rows.Scan(&m.id, &m.target); err != nil {
+			return map[string]string{}
 		}
-		if root, err := s.localDirectory(target); err == nil {
-			roots[id] = root
+		pending = append(pending, m)
+	}
+	// Release the single SQLite connection before taking sourceMu: iterating
+	// open rows while blocking on the lock deadlocks against Mount/statusSet,
+	// which holds the lock and waits for that same connection.
+	rows.Close()
+	roots := map[string]string{}
+	for _, m := range pending {
+		if root, err := s.localDirectory(m.target); err == nil {
+			roots[m.id] = root
 		}
 	}
 	return roots
@@ -1050,6 +1059,10 @@ func (s *Service) commitCoverImage(ctx context.Context, job coverJob, data []byt
 	if err := tx.Commit(); err != nil {
 		return "", err
 	}
+	if filled > 0 {
+		// Grid pages cached a minute ago still show the bare cover for this album.
+		s.BumpLibraryGeneration()
+	}
 	return hash, nil
 }
 
@@ -1495,6 +1508,8 @@ func (s *Service) ResetCoverFill(ctx context.Context) (CoverResetReport, error) 
 	// The pictures are files, so the sweep that deletes them has to run after the references are
 	// really gone. Without this the rolled-back art sits on disk until the next scan.
 	s.pruneCovers()
+	// Whatever the grids cached was painted with the rolled-back covers.
+	s.BumpLibraryGeneration()
 	return report, nil
 }
 

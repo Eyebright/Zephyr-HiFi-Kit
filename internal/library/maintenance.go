@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"log/slog"
 	"path"
 	"path/filepath"
 	"runtime"
@@ -896,7 +897,21 @@ func (s *Service) RestoreLibrary(ctx context.Context, data []byte) error {
 	if err := tx.Commit(); err != nil {
 		return ErrLibraryMaintenance
 	}
+	// The restored catalog is a different library than the one the materialized keys
+	// and counters describe, so they are rebuilt here rather than waiting for the
+	// next scan or restart.
+	s.rebuildSnapshotAfterSwap(ctx, "restore")
 	return nil
+}
+
+// rebuildSnapshotAfterSwap refreshes track_keys, the library counters and the
+// per-source counts after a write that replaced the whole catalog. Failures are
+// logged, not returned: the data write already succeeded, and browse keeps working
+// through the UDF fallback while the snapshot lags.
+func (s *Service) rebuildSnapshotAfterSwap(ctx context.Context, what string) {
+	if err := s.RebuildTrackKeys(ctx); err != nil {
+		slog.Warn("rebuild track keys after "+what, "err", err)
+	}
 }
 
 func backupPlaceholders(n int) string { return strings.TrimSuffix(strings.Repeat("?,", n), ",") }
@@ -1027,6 +1042,11 @@ func (s *Service) CleanLibrary(ctx context.Context, kind string, before int64) (
 		return 0, ErrLibraryMaintenance
 	}
 	s.art.Remove(doomed)
+	if kind == "catalog" {
+		// The counters, the materialized keys and the per-source rows all described
+		// the catalog that was just emptied; the folders card would keep showing it.
+		s.rebuildSnapshotAfterSwap(ctx, "cleanup")
+	}
 	return n, nil
 }
 

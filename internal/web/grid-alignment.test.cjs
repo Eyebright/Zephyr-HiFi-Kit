@@ -99,9 +99,11 @@ function harness({ resizable = false } = {}) {
   h.html = id => h.elements.get("#" + id).innerHTML;
   // 60 library albums, 50 recently played ones (the listening summary stops at 50).
   h.seedOverview = () => h.run(`
-    S.view = "overview"; S.search = ""; OV.loaded = true; OV.tracksError = false; OV.recentTab = "recent";
+    S.view = "overview"; S.search = ""; OV.loaded = true; OV.newAlbumsError = false; OV.recentTab = "recent";
     OV.recentMore = false; OV.addedMore = false;
     S.tracks = Array.from({ length: 60 }, (_, i) => ({ id: 't' + i, artist: '艺人', album: '专辑 ' + i, duration_ms: 1000, decodable: true, added_at: 100 + i }));
+    OV.newAlbums = Array.from({ length: 60 }, (_, i) => ({ artist: '艺人', album: '专辑 ' + (59 - i), cover_hash: 'c' + (59 - i), track_count: 1, decodable_count: 1, year: 0, genre: '', added_at: 160 - i, mtime: 0 }));
+    OV.newAlbumsUnknown = 0;
     OV.data = { listen_ms: 1000, track_count: 60, album_count: 50, artist_count: 1, unmeasured_plays: 0, genres: [], artists: [],
       recent_albums: Array.from({ length: 50 }, (_, i) => ({ artist: '艺人', album: '专辑 ' + i, last_played_at: 900 - i, cover_hash: 'c' + i, track_count: 1 })) };
   `);

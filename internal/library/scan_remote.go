@@ -272,6 +272,9 @@ func (s *Service) scanRemoteChanges(ctx context.Context, m Mount, full bool) (Sc
 		if err := s.RebuildArtistIndex(ctx); err != nil {
 			slog.Warn("rebuild artist index", "err", err)
 		}
+		if err := s.RebuildTrackKeys(ctx); err != nil {
+			slog.Warn("rebuild track keys", "err", err)
+		}
 	}
 	// Same advisory hand-off as a local scan: a WebDAV source's albums are filled from the
 	// user's own files first, which for a remote share means whatever the scan already read,

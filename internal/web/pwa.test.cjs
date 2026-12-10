@@ -198,7 +198,9 @@ test("network-first navigation and static assets revalidate without partially re
     const result = await h.request(url, options);
     assert.equal(result.intercepted, true);
     assert.equal(await result.response.text(), "fresh release");
-    assert.equal(h.fetched.at(-1).cache, "no-cache");
+    // Runtime reads defer to the HTTP cache (max-age + ETag); only the
+    // install snapshot forces revalidation.
+    assert.equal(h.fetched.at(-1).cache, "default");
   }
   const cache = await h.caches.open(h.name);
   assert.equal(await (await cache.match(origin + "/index.html")).text(), "cached:/index.html");

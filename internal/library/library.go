@@ -24,6 +24,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -209,6 +210,7 @@ type Service struct {
 	sourceMu   sync.Mutex // serialize source lifecycle changes
 	metadataMu sync.Mutex // serialize metadata organization apply (backup/restore)
 	artistMu   sync.Mutex // serialize artist-index rebuilds
+	keyMu      sync.Mutex // serialize track-key/stats rebuilds
 	// scheduler manages per-source scan locks and concurrent progress tracking.
 	// It replaces the old single-slot scan model with parallel per-source scans.
 	scheduler *scanScheduler
@@ -258,6 +260,11 @@ type Service struct {
 	// allowedRoots restricts which server-side directories may be added as
 	// local music sources. An empty list means any absolute path is accepted.
 	allowedRoots []string
+	// libraryGen counts the writes that change what a browse page contains (the
+	// materialized keys and counters, favorites, backfilled covers). The console's
+	// short-lived response cache keys on it, so a mutation invalidates every cached
+	// page in one atomic step instead of needing a per-endpoint purge.
+	libraryGen atomic.Int64
 	// watchStarter is notified when local/removable sources come online or go
 	// offline, so the file system watcher can start/stop monitoring them.
 	// It is nil when no watch manager is configured (e.g., tests).
@@ -607,6 +614,7 @@ func (s *Service) AddMount(req AddMountRequest) (Mount, error) {
 			if err != nil {
 				return Mount{}, err
 			}
+			s.SeedSourceCount(old.ID)
 		}
 		old.Reused = true
 		return old, nil
@@ -620,6 +628,9 @@ func (s *Service) AddMount(req AddMountRequest) (Mount, error) {
 	if err != nil {
 		return Mount{}, err
 	}
+	// The source list and the folders card are cached together, so the new row's count
+	// has to be there before either page is painted again.
+	s.SeedSourceCount(id)
 	return s.GetMount(id)
 }
 
@@ -727,6 +738,11 @@ func (s *Service) DeleteMount(ctx context.Context, id string) error {
 	}
 	if err := tx.Commit(); err != nil {
 		return err
+	}
+	// The counters and materialized keys describe the catalog that just lost a
+	// whole source; without this they would sit stale until the next scan.
+	if err := s.RebuildTrackKeys(ctx); err != nil {
+		slog.Warn("rebuild track keys", "err", err)
 	}
 	s.pruneCovers()
 	return nil
@@ -1504,6 +1520,9 @@ func (s *Service) scanChanges(ctx context.Context, id string, full bool) (ScanRe
 	if len(changed) > 0 || len(remaining) > 0 || result.CoversFilled > 0 || result.TagsRepaired > 0 {
 		if err := s.RebuildArtistIndex(ctx); err != nil {
 			slog.Warn("rebuild artist index", "err", err)
+		}
+		if err := s.RebuildTrackKeys(ctx); err != nil {
+			slog.Warn("rebuild track keys", "err", err)
 		}
 	}
 	s.pruneCovers()

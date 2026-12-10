@@ -48,7 +48,8 @@ function settingsTranslatedList(items, columns) {
 const SETTINGS = {
   section: "profile", session: null, sessionError: "", authBusy: false,
   epoch: 0, refreshSeq: 0, sessionSeq: 0, authSeq: 0, busy: new Set(), mounts: [], counts: new Map(),
-  maintenance: null, metadataPreview: null, metadataSeq: 0, albumRegroupPreview: null, albumRegroupSeq: 0, observer: null, pendingJump: "", eq: null
+  maintenance: null, metadataPreview: null, metadataSeq: 0, albumRegroupPreview: null, albumRegroupSeq: 0, observer: null, pendingJump: "", eq: null,
+  loaded: new Set(), nodesRead: null
 };
 const SETTINGS_SECTIONS = settingsTranslatedList([
   ["profile", "管理员与偏好", "user"],
@@ -118,7 +119,13 @@ function settingsObserve() {
   settingsApplyAccess();
 }
 function shellSettings(languageOnly = false) {
-  if (!languageOnly) { SETTINGS.epoch++; settingsInvalidateMetadata(false); }
+  if (!languageOnly) {
+    SETTINGS.epoch++;
+    // A rebuilt page has to read its blocks again, and the old observer is watching nodes
+    // that are no longer in the document.
+    settingsForgetBlocks();
+    settingsInvalidateMetadata(false);
+  }
   const section = SETTINGS_SECTIONS.find(x => x[0] === SETTINGS.section) || SETTINGS_SECTIONS[0];
   SETTINGS.section = section[0];
   const anchors = `<nav class="settings-anchors" aria-label="${esc(settingsT("设置分区"))}">${SETTINGS_SECTIONS.map(([id, name]) => `<button class="chip ${id === section[0] ? "active" : ""}" data-act="settings-anchor" data-anchor="${esc(id)}" aria-pressed="${id === section[0]}">${esc(name)}</button>`).join("")}</nav>`;
@@ -146,6 +153,9 @@ function openSettings(section = "profile") {
 function settingsAnchorsJump(id, smooth = true) {
   if (!SETTINGS_SECTIONS.some(x => x[0] === id)) return;
   SETTINGS.section = id;
+  // The chip click is the operator asking for that block now, so its data starts with the
+  // scroll instead of waiting for the observer to catch up.
+  void settingsLoadSection(id);
   document.querySelectorAll("#settings-page .settings-anchors .chip").forEach(chip => {
     const active = chip.dataset.anchor === id;
     chip.classList.toggle("active", active);
@@ -322,6 +332,77 @@ async function settingsFailure(e, target) {
   const message = e.status === 401 ? "管理员会话已失效，请重新解锁后重试。" : e.message || "操作失败，请重试。";
   settingsError(target, message); settingsToast(message, "err");
 }
+// Each block of the single settings page owns the readers that fill it. The profile block
+// is what the operator sees first; the music-source block, the maintenance card and the
+// update card used to all fire on open, and the source alone cost seconds of whole-library
+// aggregation. Data now arrives with the block it paints.
+const SETTINGS_SECTION_LOADERS = {
+  profile: [
+    current => typeof refreshExperienceProfile === "function" ? refreshExperienceProfile(current) : null,
+    current => settingsRefreshEQ(current)
+  ],
+  folders: [
+    current => settingsRefreshFolders(current),
+    () => settingsRefreshAllowedRoots()
+  ],
+  authorization: [() => refreshKeys()],
+  maintenance: [current => settingsRefreshMaintenance(current)],
+  about: [current => {
+    if (!$("#settings-content-about")) return null;
+    // The four-second status tick only matters while the card that shows it exists, so it
+    // starts with the block instead of with the page. A pass that was already superseded
+    // must not restart a stopped poll, so it is registered only while this one is live.
+    if (!current || current()) poll("view:server-update", () => { if (settingsHere()) return refreshUpdateLive(); }, 4000);
+    return refreshUpdate();
+  }]
+};
+// A lazy load has no refresh sequence to belong to: it carries its own epoch so a rebuild of
+// the page discards a response that lands after the shell was replaced.
+function settingsSectionGuard() {
+  const epoch = SETTINGS.epoch;
+  return () => settingsHere() && epoch === SETTINGS.epoch;
+}
+// settingsLoadSection runs one block's readers once and remembers the block, so scrolling
+// back or clicking the anchor again does not repeat the work. Failures come back as settled
+// results rather than throwing: a card that cannot read must not stop the rest of the page.
+function settingsLoadSection(id, force, current) {
+  const loaders = SETTINGS_SECTION_LOADERS[id];
+  if (!loaders || (!force && SETTINGS.loaded.has(id))) return Promise.resolve([]);
+  SETTINGS.loaded.add(id);
+  const guard = current || settingsSectionGuard();
+  return Promise.allSettled(loaders.map(async run => run(guard))).then(results => {
+    // An aborted pass painted nothing; forget the block so the next pass tries again.
+    if (!guard()) SETTINGS.loaded.delete(id);
+    return results;
+  });
+}
+let settingsBlockWatcher = null;
+// settingsForgetBlocks drops both the record of which blocks were read and the observer
+// watching them: the elements it was handed may already be gone, and the next pass over the
+// page has to read them again.
+function settingsForgetBlocks() {
+  SETTINGS.loaded.clear();
+  if (settingsBlockWatcher) { settingsBlockWatcher.disconnect(); settingsBlockWatcher = null; }
+}
+// Watching the blocks is what keeps the request list honest: an off-screen card asks for
+// nothing. Where the platform has no observer, the caller loads everything instead.
+function settingsWatchBlocks() {
+  if (typeof IntersectionObserver !== "function") return false;
+  if (settingsBlockWatcher) settingsBlockWatcher.disconnect();
+  settingsBlockWatcher = new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      const id = String(entry.target.id || "").replace("settings-block-", "");
+      settingsBlockWatcher.unobserve(entry.target);
+      void settingsLoadSection(id);
+    }
+  }, { rootMargin: "400px 0px" });
+  for (const [id] of SETTINGS_SECTIONS) {
+    const el = $("#settings-block-" + id);
+    if (el && !SETTINGS.loaded.has(id)) settingsBlockWatcher.observe(el);
+  }
+  return true;
+}
 async function refreshSettings() {
   if (!settingsHere()) return;
   settingsObserve();
@@ -331,18 +412,12 @@ async function refreshSettings() {
   await settingsRefreshSession();
   if (!current()) return;
   settingsError("settings-section-error", "");
-  // Register before awaiting so a late response cannot restart a stopped view poll.
-  poll("view:server-update", () => { if (settingsHere()) return refreshUpdateLive(); }, 4000);
-  const loaders = [
-    () => typeof refreshExperienceProfile === "function" ? refreshExperienceProfile(current) : null,
-    () => refreshKeys(),
-    () => settingsRefreshFolders(current),
-    () => settingsRefreshAllowedRoots(),
-    () => settingsRefreshMaintenance(current),
-    () => settingsRefreshEQ(current),
-    () => $("#settings-content-about") ? refreshUpdate() : null
-  ];
-  const results = await Promise.allSettled(loaders.map(async run => run()));
+  // The top of the page, wherever the operator asked to land, and anything this page has
+  // already shown are refreshed; the rest waits for the observer.
+  const seen = new Set(["profile", SETTINGS.section, SETTINGS.pendingJump, ...SETTINGS.loaded]);
+  if (!settingsWatchBlocks()) for (const [id] of SETTINGS_SECTIONS) seen.add(id);
+  const groups = await Promise.all([...seen].map(id => settingsLoadSection(id, true, current)));
+  const results = groups.flat();
   if (!current()) return;
   const failed = results.find(r => r.status === "rejected");
   if (failed) await settingsFailure(failed.reason, "settings-section-error");
@@ -400,34 +475,33 @@ function settingsDavNormPath(value) {
   if (withRoot.split("/").includes("..")) return null;
   return withRoot.length > 1 ? withRoot.replace(/\/+$/, "") : "/";
 }
+// The card needs one number per source, so it reads the materialized per-source rows out
+// of /library/stats instead of the folders browse. That endpoint grouped the whole catalog
+// to answer it: 2.5 s of the single SQLite connection for a card that shows a dozen rows,
+// and every page beyond the first had to be fetched one after another.
 async function settingsRefreshFolders(current) {
-  const [mounts, browse] = await Promise.allSettled([
-    api("GET", "/mounts"), api("GET", "/library/browse?category=folders&page_size=96")
+  const [mounts, stats] = await Promise.allSettled([
+    api("GET", "/mounts"), api("GET", "/library/stats")
   ]);
   if (!current()) return;
   if (mounts.status === "rejected") throw mounts.reason;
   if (!Array.isArray(mounts.value)) throw new Error("音乐源响应格式不正确");
   SETTINGS.mounts = mounts.value; S.mounts = mounts.value;
   SETTINGS.counts = new Map();
-  if (browse.status === "fulfilled" && Array.isArray(browse.value?.items)) {
-    const items = browse.value.items.slice();
-    let partial = false;
-    const pages = Math.ceil((Number(browse.value.total) || SETTINGS.mounts.length) / 96);
-    for (let page = 2; page <= pages; page++) {
-      try {
-        const more = await api("GET", `/library/browse?category=folders&page_size=96&page=${page}`);
-        if (!current()) return;
-        if (Array.isArray(more?.items)) items.push(...more.items); else partial = true;
-      } catch (e) { partial = true; }
-    }
-    if (!current()) return;
-    for (const item of items) {
-      if (item.kind === "source" && item.source_id && typeof item.track_count === "number" && Number.isFinite(item.track_count) && item.track_count >= 0) SETTINGS.counts.set(item.source_id, item.track_count);
-    }
-    const note = $("#settings-count-note"); if (note) note.innerHTML = partial ? settingsNote("部分源计数读取失败，以 — 标记；可刷新重试，不影响源管理。", "warn") : "";
-  } else {
-    const el = $("#settings-count-note"); if (el) el.innerHTML = settingsNote("目录曲目计数暂不可用，源管理仍可使用；不会退回全量曲目请求。", "warn");
+  const note = $("#settings-count-note");
+  const counts = stats.status === "fulfilled" && stats.value && typeof stats.value === "object" ? stats.value : null;
+  if (!counts) {
+    if (note) note.innerHTML = settingsNote("目录曲目计数暂不可用，源管理仍可使用；不会退回全量曲目请求。", "warn");
+    settingsPaintSources();
+    return;
   }
+  // A source with no row is a source that has never been counted, not a source with no
+  // music, so it is left out of the map and the card marks it with — like before.
+  for (const m of SETTINGS.mounts) {
+    const count = Number(counts["source_tracks:" + m.id]);
+    if (Number.isFinite(count) && count >= 0) SETTINGS.counts.set(m.id, count);
+  }
+  if (note) note.innerHTML = "";
   settingsPaintSources();
 }
 // settingsRefreshAllowedRoots loads the persisted whitelist and paints it into the
@@ -1476,7 +1550,7 @@ function settingsEQStatusText() {
 function settingsEQPanel() {
   const eq = SETTINGS.eq;
   if (!eq) return settingsNote("解锁管理员后可读取并保存每台播放设备的均衡曲线。");
-  if (!eq.devices.length) return settingsNote("还没有播放设备。先添加终端，或在播放设备页启用服务端本机输出。");
+  if (!eq.devices.length) return settingsNote(eq.total ? "暂无已启用的播放设备，请先在播放设备列表中启用。" : "还没有播放设备。先添加终端，或在播放设备页启用服务端本机输出。");
   const cfg = eq.cfg, chosen = settingsEQChosen(), locked = !settingsAdmin() || SETTINGS.busy.has(SETTINGS_EQ_TASK);
   if (!cfg) return settingsNote("正在读取该设备的均衡曲线…");
   const options = eq.devices.map(d => settingsHTML`<option value="${esc(`${d.node}::${d.hw}`)}"${d.node === eq.node && d.hw === eq.hw ? " selected" : ""}>${esc(`${d.alias} · ${d.name}`)}</option>`).join("");
@@ -1513,6 +1587,22 @@ function settingsPaintEQ() {
 function settingsPaintEQStatus() {
   const el = $("#settings-eq-status"); if (el) el.textContent = settingsEQStatusText();
 }
+// The page reads the terminal list in more than one card: the seat summary on the
+// authorization block and the speaker picker on the EQ card both start from the same rows.
+// Sharing one in-flight read keeps the two cards looking at the same snapshot; the promise is
+// dropped as soon as it settles, so the next refresh sees the new terminals. Callers ask for
+// it lazily, which leaves a locked page issuing no request at all.
+function settingsNodesShared() {
+  if (SETTINGS.nodesRead) return SETTINGS.nodesRead;
+  const read = api("GET", "/nodes").then(nodes => {
+    const list = Array.isArray(nodes) ? nodes : [];
+    S.nodes = list;
+    return list;
+  });
+  SETTINGS.nodesRead = read;
+  read.catch(() => {}).then(() => { if (SETTINGS.nodesRead === read) SETTINGS.nodesRead = null; });
+  return read;
+}
 // One read of every node's outputs rather than a second endpoint: the card is meant to look at the
 // same rows the device list already shows, and a console page tolerates a few small requests.
 async function settingsRefreshEQ(current) {
@@ -1522,15 +1612,25 @@ async function settingsRefreshEQ(current) {
   if (!settingsAdmin()) { SETTINGS.eq = null; settingsPaintEQ(); return; }
   settingsError("settings-eq-error", "");
   try {
-    const nodes = await api("GET", "/nodes");
+    const nodes = await settingsNodesShared();
+    if (!alive()) return;
+    // Every terminal answers on its own connection, so the reads run together instead of
+    // queueing behind each other. Promise.all keeps the node order the remembered device
+    // lookup below depends on.
+    const reads = await Promise.all((Array.isArray(nodes) ? nodes : []).filter(n => n && n.node_id).map(async n => {
+      const read = await api("GET", `/nodes/${enc(n.node_id)}/devices`).catch(() => null);
+      return { node: n, read };
+    }));
     if (!alive()) return;
     const devices = [];
-    for (const n of Array.isArray(nodes) ? nodes : []) {
-      if (!n || !n.node_id) continue;
-      const read = await api("GET", `/nodes/${enc(n.node_id)}/devices`).catch(() => null);
-      if (!alive()) return;
+    let totalSeen = 0;
+    for (const { node: n, read } of reads) {
       for (const d of read?.devices || []) {
         if (!d || !d.hw) continue;
+        totalSeen++;
+        // The EQ panel tunes speakers the operator actually turned on: disabled
+        // rows would only produce curves nothing plays through.
+        if (!d.enabled) continue;
         devices.push({ node: n.node_id, alias: n.alias || n.name || n.node_id, hw: d.hw, name: d.name || d.reported_name || d.hw, transport: d.transport || "alsa" });
       }
     }
@@ -1538,7 +1638,7 @@ async function settingsRefreshEQ(current) {
     if (!alive()) return;
     const remembered = settingsEQDeviceKey(SETTINGS.eq);
     const picked = devices.find(d => `${d.node}::${d.hw}` === remembered) || devices[0] || null;
-    SETTINGS.eq = { devices, presets: Array.isArray(presets) ? presets : [], node: picked ? picked.node : "", hw: picked ? picked.hw : "", cfg: null, bypass: false, savedAt: 0, dirty: false };
+    SETTINGS.eq = { devices, total: totalSeen, presets: Array.isArray(presets) ? presets : [], node: picked ? picked.node : "", hw: picked ? picked.hw : "", cfg: null, bypass: false, savedAt: 0, dirty: false };
     settingsPaintEQ();
     if (picked) await settingsLoadEQDevice(alive);
   } catch (e) {
@@ -1699,6 +1799,11 @@ function settingsInvalidateMetadata(repaint = true) {
   SETTINGS.metadataPreview = null;
   SETTINGS.albumRegroupSeq++;
   SETTINGS.albumRegroupPreview = null;
+  // Every call site means "what this page holds is no longer trustworthy" (the session
+  // flipped, a destructive action wiped the catalog, the server rejected a token), and a
+  // locked page reads different rows than an unlocked one. Forgetting which blocks already
+  // have data is what makes the next pass fill them again instead of leaving a skeleton.
+  settingsForgetBlocks();
   if (repaint && settingsHere()) { settingsPaintMetadataOrganization(); settingsPaintAlbumRegroup(); }
 }
 function settingsPaintMetadataOrganization() {

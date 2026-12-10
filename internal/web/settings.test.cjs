@@ -39,7 +39,9 @@ function harness() {
       for (const match of h.html.matchAll(/<[^>]*\bid="([^"]+)"[^>]*>/g)) {
         const dataset = {};
         for (const attr of match[0].matchAll(/\bdata-([\w-]+)="([^"]*)"/g)) dataset[attr[1].replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = attr[2];
-        elements.set("#" + match[1], element("", dataset));
+        // The id is carried like a real element's so code that maps a node back to the
+        // block it belongs to (the intersection watcher) works here too.
+        elements.set("#" + match[1], Object.assign(element("", dataset), { id: match[1] }));
       }
     }
   };
@@ -755,6 +757,125 @@ test("settings refresh is settings-only for every route including removed ones",
   }
 });
 
+/* ---------- lazy blocks on one scrolling page ---------- */
+// The observer double records which blocks the page asked to watch and lets the test report
+// them as visible, so this covers the request timing rather than the browser's layout.
+const drain = async () => { for (let i = 0; i < 30; i++) await Promise.resolve(); };
+
+test("a settings block below the fold reads its data when it comes into view", async () => {
+  const h = harness(); h.open("profile");
+  h.run(`__blocks=[]; IntersectionObserver=class {
+    constructor(cb){ this.cb=cb; this.targets=[]; __blocks.push(this); }
+    observe(el){ this.targets.push(el); }
+    unobserve(el){ this.targets=this.targets.filter(t=>t!==el); }
+    disconnect(){ this.targets=[]; }
+  };
+  __reveal=id=>{ for (const o of __blocks) { const t=o.targets.find(e=>e.id==="settings-block-"+id); if(!t) continue; o.unobserve(t); o.cb([{target:t,isIntersecting:true}]); } };
+  RAN=[]; __polls=[]; setInterval=(fn,ms)=>{ __polls.push(ms); return 1; }; clearInterval=()=>{}; toast=()=>{};
+  settingsRefreshSession=async()=>{ SETTINGS.session={configured:true,authenticated:true,can_setup:false,secure_context:true}; };
+  refreshExperienceProfile=async()=>{ RAN.push("profile"); };
+  settingsRefreshEQ=async()=>{};
+  settingsRefreshFolders=async()=>{ RAN.push("folders"); };
+  settingsRefreshAllowedRoots=async()=>{};
+  refreshKeys=async()=>{ RAN.push("authorization"); };
+  settingsRefreshMaintenance=async()=>{ RAN.push("maintenance"); };
+  refreshUpdate=async()=>{ RAN.push("about"); };`);
+  await h.run("refreshSettings()");
+  assert.equal(JSON.stringify(h.run("RAN")), JSON.stringify(["profile"]), "only the block on screen reads: " + h.run("RAN"));
+  assert.equal(h.run("__polls.length"), 0, "the update tick belongs to the card that shows it");
+  assert.equal(h.run("SETTINGS.loaded.has('maintenance')"), false);
+  assert.equal(h.run("SETTINGS.loaded.has('about')"), false);
+
+  // The anchor chip is an explicit request for that block, so it loads with the jump.
+  h.run("settingsAnchorsJump('maintenance')");
+  await drain();
+  assert.ok(h.run("RAN").includes("maintenance"), "jumping to a block must fill it");
+  // Scrolling the update card into view starts its status tick; it never ran before.
+  h.run("__reveal('about')");
+  await drain();
+  assert.ok(h.run("RAN").includes("about"), "revealing the about block must read it");
+  assert.ok(h.run("__polls").includes(4000), "revealing the update card starts its status tick");
+  assert.equal(h.run("SETTINGS.loaded.has('about')"), true);
+  // Revealing the same block twice does not read it again, and losing the session
+  // forgets every block so the next pass re-reads what is on screen.
+  h.run("RAN=[]; __reveal('about'); settingsAnchorsJump('about')");
+  await drain();
+  assert.equal(JSON.stringify(h.run("RAN")), "[]", "a block already filled stays filled: " + h.run("RAN"));
+  h.run("SETTINGS.session={configured:true,authenticated:false,can_setup:false,secure_context:true}; SETTINGS.sessionSeq++; settingsInvalidateMetadata(false); RAN=[]");
+  await h.run("refreshSettings()");
+  // Forgetting the blocks makes the ones the operator can see (the top of the page and the
+  // section the anchors last landed on) read again, while a block that was never shown stays
+  // unread.
+  assert.equal(JSON.stringify(h.run("RAN").slice().sort()), JSON.stringify(["about", "profile"]), "what is on screen reads again: " + h.run("RAN"));
+  assert.equal(h.run("SETTINGS.loaded.has('about')"), true);
+  assert.equal(h.run("SETTINGS.loaded.has('folders')"), false, "an unfilled block stays unfilled");
+});
+
+test("a page without intersection support reads every block, as before", async () => {
+  const h = harness(); h.open("profile");
+  h.run(`RAN=[]; toast=()=>{};
+    settingsRefreshSession=async()=>{ SETTINGS.session={configured:true,authenticated:true,can_setup:false,secure_context:true}; };
+    refreshExperienceProfile=async()=>{ RAN.push("profile"); }; settingsRefreshEQ=async()=>{};
+    settingsRefreshFolders=async()=>{ RAN.push("folders"); }; settingsRefreshAllowedRoots=async()=>{};
+    refreshKeys=async()=>{ RAN.push("authorization"); }; settingsRefreshMaintenance=async()=>{ RAN.push("maintenance"); };
+    refreshUpdate=async()=>{ RAN.push("about"); };`);
+  await h.run("refreshSettings()");
+  assert.equal(h.run("RAN.length"), 5, "no observer means nothing is deferred: " + h.run("RAN"));
+});
+
+test("the settings page reads terminals once and asks each one for outputs together", async () => {
+  const h = harness(); h.open("profile");
+  h.run("SETTINGS.session={authenticated:true};toast=()=>{}");
+  const zero = new Array(16).fill(0);
+  const dsp = { enabled: false, preset: "flat", preamp: 0, bands: zero.slice(), mode: "graphic", peq: [] };
+  const gates = {};
+  h.fetchHandler = route => {
+    if (route === "/api/v1/license") return response(null);
+    if (route === "/api/v1/keys") return response([]);
+    if (route === "/api/v1/nodes") return response([{ node_id: "slow", alias: "Slow" }, { node_id: "fast", alias: "Fast" }]);
+    if (route === "/api/v1/nodes/slow/devices") { const d = deferred(); gates.slow = d; return d.promise; }
+    if (route === "/api/v1/nodes/fast/devices") return response({ devices: [{ hw: "dlna-9", name: "Renderer", transport: "dlna", enabled: true }] });
+    if (route === "/api/v1/dsp/presets") return response([]);
+    if (route.endsWith("/dsp")) return response(dsp);
+    throw new Error("Unexpected mock request: " + route);
+  };
+  const both = h.run("Promise.all([refreshKeys(), settingsRefreshEQ(() => true)])");
+  await drain();
+  assert.equal(h.calls.filter(c => c.route === "/api/v1/nodes").length, 1, "the seat card and the speaker card share one terminal read");
+  assert.equal(h.calls.filter(c => c.route.endsWith("/devices")).length, 2, "a slow terminal must not hold the next one hostage");
+  gates.slow.resolve(response({ devices: [{ hw: "hw:1,0", name: "USB DAC", transport: "alsa", enabled: true }] }));
+  await both;
+  // Node order is what the remembered-device lookup reads, so it survives the overlap.
+  assert.equal(h.run("SETTINGS.eq.devices.map(d => d.node).join(',')"), "slow,fast");
+});
+
+test("the source card counts from the materialized stats, never a folders browse", async () => {
+  const h = harness(); h.open("folders");
+  h.fetchHandler = route => {
+    if (route === "/api/v1/mounts") return response([{ id: "active", kind: "local", target: "D:/Music", share: "Music", status: "mounted" }, { id: "quiet", kind: "local", target: "D:/Quiet", share: "Quiet", status: "unmounted" }]);
+    if (route === "/api/v1/library/stats") return response({ tracks: 6, albums: 1, "source_tracks:active": 6 });
+    throw new Error("Unexpected mock request: " + route);
+  };
+  await h.run("settingsRefreshFolders(() => true)");
+  const routes = h.calls.map(c => c.route);
+  assert.ok(routes.includes("/api/v1/library/stats"), routes.join(" "));
+  assert.equal(routes.some(r => r.includes("category=folders")), false, "the whole-library grouping query must stay off this card");
+  assert.equal(h.run("SETTINGS.counts.get('active')"), 6);
+  assert.equal(h.run("SETTINGS.counts.has('quiet')"), false, "a source with no row is marked —, not counted as zero");
+  assert.match(h.elements.get("#settings-sources").innerHTML, /6 首已索引/);
+  assert.equal(h.elements.get("#settings-count-note").innerHTML, "");
+
+  // A stats outage degrades to the note instead of falling back to the heavy browse.
+  const h2 = harness(); h2.open("folders");
+  h2.fetchHandler = route => route === "/api/v1/mounts"
+    ? response([{ id: "active", kind: "local", target: "D:/Music", share: "Music", status: "mounted" }])
+    : errorResponse(500, "server_error");
+  await h2.run("settingsRefreshFolders(() => true)");
+  assert.match(h2.elements.get("#settings-count-note").innerHTML, /计数暂不可用/);
+  assert.equal(h2.run("SETTINGS.counts.size"), 0);
+  assert.equal(h2.calls.filter(c => c.route.includes("category=folders")).length, 0);
+});
+
 /* ---------- adding a WebDAV drive ---------- */
 // The wizard renders into one modal whose body settings.js swaps step by step, so the
 // sandbox registers the modal slots and every field a step reads back: an unregistered
@@ -1255,8 +1376,8 @@ test("the EQ card tunes one device and keeps named curves", async () => {
   h.fetchHandler = (route, opts = {}) => {
     const method = opts.method || "GET";
     if (route === "/api/v1/nodes") return response([{ node_id: "node-1", alias: "书房主机" }, { node_id: "node-2", alias: "客厅" }]);
-    if (route === "/api/v1/nodes/node-1/devices") return response({ devices: [{ hw: "hw:1,0", name: "USB DAC", transport: "alsa" }] });
-    if (route === "/api/v1/nodes/node-2/devices") return response({ devices: [{ hw: "dlna-1", reported_name: "Renderer", transport: "dlna" }] });
+    if (route === "/api/v1/nodes/node-1/devices") return response({ devices: [{ hw: "hw:1,0", name: "USB DAC", transport: "alsa", enabled: true }] });
+    if (route === "/api/v1/nodes/node-2/devices") return response({ devices: [{ hw: "dlna-1", reported_name: "Renderer", transport: "dlna", enabled: true }] });
     if (route === "/api/v1/dsp/presets" && method === "GET") return response(presets);
     if (route === "/api/v1/dsp/presets" && method === "POST") {
       const body = JSON.parse(opts.body);
@@ -1333,7 +1454,7 @@ test("the EQ card speaks every console language", async () => {
   h.fetchHandler = (route, opts = {}) => {
     const method = opts.method || "GET";
     if (route === "/api/v1/nodes") return response([{ node_id: "study", alias: "Study" }]);
-    if (route === "/api/v1/nodes/study/devices") return response({ devices: [{ hw: "card0", name: "USB DAC", transport: "dlna" }] });
+    if (route === "/api/v1/nodes/study/devices") return response({ devices: [{ hw: "card0", name: "USB DAC", transport: "dlna", enabled: true }] });
     if (route === "/api/v1/dsp/presets") return response([
       { id: "flat", name_zh: "Flat", name_en: "Flat", preamp: 0, bands: zero.slice() },
       { id: "warm", name_zh: "Warm", name_en: "Warm", preamp: -2, bands: [6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -3, 0], mode: "graphic", user: true },
@@ -1363,6 +1484,51 @@ test("the EQ card speaks every console language", async () => {
   const warn = h.elements.get("#settings-eq-body").innerHTML;
   assert.match(warn, /renderer|bit-perfect/i, "the two limits are explained in the operator's language");
   assert.doesNotMatch(warn, /[\u3400-\u9fff]/);
+});
+
+// The picker exists to tune speakers that actually sound: disabled rows would
+// collect curves nothing plays through. When every enumerated output is off,
+// the card says to enable one in the device list instead of dead-ending.
+test("the EQ device picker lists only enabled outputs and explains an empty one", async () => {
+  const h = harness(); h.open("profile");
+  h.run("SETTINGS.session={authenticated:true};toast=()=>{}");
+  h.fetchHandler = route => {
+    if (route === "/api/v1/nodes") return response([{ node_id: "node-1", alias: "书房主机" }]);
+    if (route === "/api/v1/nodes/node-1/devices") return response({ devices: [{ hw: "hw:1,0", name: "USB DAC", enabled: false }, { hw: "hw:2,0", name: "HDMI", enabled: true }] });
+    if (route === "/api/v1/dsp/presets") return response([]);
+    if (route === "/api/v1/nodes/node-1/devices/hw%3A2%2C0/dsp") return response({ enabled: false, preset: "flat", preamp: 0, bands: [], mode: "graphic", peq: [] });
+    throw new Error("unexpected EQ request " + route);
+  };
+  await h.run("settingsRefreshEQ()");
+  const panel = () => h.elements.get("#settings-eq-body").innerHTML;
+  assert.match(panel(), /书房主机 · HDMI/, "the enabled output is chosen and shown");
+  assert.doesNotMatch(panel(), /USB DAC/, "a disabled output stays out of the picker");
+  h.fetchHandler = route => {
+    if (route === "/api/v1/nodes") return response([{ node_id: "node-1", alias: "书房主机" }]);
+    if (route === "/api/v1/nodes/node-1/devices") return response({ devices: [{ hw: "hw:1,0", name: "USB DAC", enabled: false }] });
+    if (route === "/api/v1/dsp/presets") return response([]);
+    throw new Error("unexpected EQ request " + route);
+  };
+  await h.run("settingsRefreshEQ()");
+  assert.equal(h.run("SETTINGS.eq.devices.length"), 0);
+  assert.equal(h.run("SETTINGS.eq.total"), 1, "the card still knows outputs exist, just none are on");
+  assert.match(panel(), /暂无已启用的播放设备/);
+  assert.doesNotMatch(panel(), /undefined|NaN/);
+});
+
+// The EQ card is mounted beside the profile wrapper, not inside it, so neither
+// `.card ~ .card` on the block nor the wrapper's own rule spaces it. The CSS
+// must keep an explicit 16px gap for the trailing card in both profile shapes
+// (wrapper present or the fallback note), and the mount must stay a sibling.
+test("the EQ card keeps the stacked-card gap after the profile block", () => {
+  const css = fs.readFileSync(path.join(assets, "settings.css"), "utf8");
+  assert.match(css, /#settings-content-profile > \* \+ \.settings-eq \{ margin-top: 16px; \}/,
+    "the sibling-mounted EQ card keeps the 16px card-stack rhythm");
+  assert.doesNotMatch(css, /\.settings-eq[^{]*\{[^}]*margin:\s*-/, "no negative-margin patch on the EQ card");
+  const h = harness();
+  const shell = h.run("settingsSectionShell('profile')");
+  assert.match(shell, /<section class="card settings-eq">/, "the EQ card rides as the block's trailing card");
+  assert.equal((shell.match(/settings-eq/g) || []).length >= 1, true);
 });
 
 // The cover fill card sits in the maintenance section and gives the operator two buttons: one to

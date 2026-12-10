@@ -177,6 +177,9 @@ func main() {
 	if err := lib.EnsureArtistIndex(context.Background()); err != nil {
 		logger.Warn("artist index", "err", err)
 	}
+	if err := lib.EnsureTrackKeys(context.Background()); err != nil {
+		logger.Warn("track keys", "err", err)
+	}
 	zat := zatserver.New(cfg.ZATAddr, nodes, lib, st)
 	// The ZAT source shares the platform leaf with the console: one key on the
 	// host, one fingerprint for an operator to pin. A missing pair degrades to
@@ -278,11 +281,14 @@ func main() {
 
 	// Root mux: REST API under /api/v1/, agent distribution files under /dl/,
 	// self metrics under /metrics/, embedded management console at /.
-	root := http.NewServeMux()
-	root.Handle("/api/v1/", a.Handler())
-	root.Handle("/dl/", a.Handler())
-	root.Handle("/metrics/", a.Handler())
-	root.Handle("/", web.Handler())
+	mux := http.NewServeMux()
+	mux.Handle("/api/v1/", a.Handler())
+	mux.Handle("/dl/", a.Handler())
+	mux.Handle("/metrics/", a.Handler())
+	mux.Handle("/", web.Handler())
+	// One compression layer in front of every console transport: SSE, range
+	// reads and /dl/ artifacts pass through, JSON and static text get gzipped.
+	root := web.Gzip(mux)
 
 	// Console transports. Both are optional: a failure here must not stop the
 	// plain listener, because on a single-host install the loopback path is still
