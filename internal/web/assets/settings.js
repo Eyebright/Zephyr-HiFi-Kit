@@ -345,13 +345,13 @@ async function settingsLogout() {
     if (typeof experienceSessionChanged === "function") experienceSessionChanged();
   }
 }
-async function settingsFailure(e, target) {
+async function settingsFailure(e, target, fallback) {
   if (e.status === 401) {
     SETTINGS.session = null;
     settingsInvalidateMetadata();
     await settingsRefreshSession();
   }
-  const message = e.status === 401 ? "管理员会话已失效，请重新解锁后重试。" : e.message || "操作失败，请重试。";
+  const message = e.status === 401 ? "管理员会话已失效，请重新解锁后重试。" : e.message || fallback || "操作失败，请重试。";
   settingsError(target, message); settingsToast(message, "err");
 }
 // Each block of the single settings page owns the readers that fill it. The profile block
@@ -1534,7 +1534,48 @@ function settingsPaintLyrics() {
   const coverage = settingsCountNumber(counts?.lyrics) && tracks > 0 ? settingsNumber(Math.round(have / tracks * 100)) + "%" : "—";
   const grid = [...tiles, ...sources].map(([key, label, fmt]) => settingsHTML`<div class="settings-count"><span>${esc(settingsT(label))}</span><strong>${settingsCountNumber(counts?.[key]) ? esc(fmt ? fmt(counts[key]) : settingsNumber(counts[key])) : "—"}</strong></div>`).join("") +
     settingsHTML`<div class="settings-count"><span>${esc(settingsT("歌词覆盖"))}</span><strong>${esc(coverage)}</strong></div>`;
-  el.innerHTML = settingsHTML`<div class="settings-count-grid">${grid}</div>${have === 0 ? settingsNote("曲库还没有歌词缓存。扫描带词文件或在终端播放后这里才会出现记录。") : ""}`;
+  const online = result.lyrics_online_enabled === true;
+  const notes = [online ? settingsT("在线抓取已开启") : settingsT("在线抓取已关闭")];
+  if (!online && settingsCountNumber(counts?.lyrics_pending) && counts.lyrics_pending > 0) notes.push(settingsT("有待补歌词，但在线抓取已关闭；开启后播放时才会补上。"));
+  el.innerHTML = settingsHTML`<div class="settings-count-grid">${grid}</div>
+    <p class="settings-small">${esc(notes.join(" · "))}</p>
+    ${have === 0 ? settingsNote("曲库还没有歌词缓存。扫描带词文件或在终端播放后这里才会出现记录。") : ""}
+    <div class="settings-maintenance-row"><div><strong>${settingsT("清理在线歌词")}</strong><p>${settingsT("删除在线抓到的歌词，以及它留下的未命中与待补记录；下次播放重新查找。内嵌与同名侧车歌词不受影响。")}</p></div><span class="acts">${settingsButton("settings-lyrics-clear", SETTINGS.busy.has(SETTINGS_LYRICS_TASK) ? "正在清理…" : "清理在线歌词…", { admin: true, task: SETTINGS_LYRICS_TASK, kind: "online" })}</span></div>
+    <div class="settings-maintenance-row"><div><strong>${settingsT("清空全部歌词缓存")}</strong><p>${settingsT("连内嵌与侧车歌词的缓存一起删除。原音频与同名 .lrc 文件不变，重扫或播放后缓存重建。")}</p></div><span class="acts">${settingsButton("settings-lyrics-clear", "清空全部歌词缓存…", { admin: true, task: SETTINGS_LYRICS_TASK, kind: "all", className: "danger sm" })}</span></div>`;
+}
+// --- 歌词缓存清理 ---
+// A lyric row is a cache: deleting one costs a re-read or a request to the provider on the next
+// listen, and nothing else. The card therefore previews first and shows the exact row count in the
+// confirmation, so an operator clears the online answers without emptying the local reads by accident.
+const SETTINGS_LYRICS_TASK = "lyrics-clear";
+async function settingsLyricsClear(scope) {
+  if (!settingsRequireAdmin() || SETTINGS.busy.has(SETTINGS_LYRICS_TASK)) return;
+  const wanted = scope === "all" ? "all" : "online";
+  SETTINGS.busy.add(SETTINGS_LYRICS_TASK); settingsApplyAccess(); settingsPaintLyrics();
+  settingsError("settings-lyrics-error", "");
+  try {
+    const preview = await api("GET", "/settings/maintenance/lyrics-preview?scope=" + wanted);
+    if (!preview || typeof preview.rows !== "number" || preview.rows < 0 || typeof preview.bytes !== "number") throw new Error("服务端未返回歌词预览，请刷新后重试。");
+    if (preview.rows === 0) {
+      settingsToast(settingsT(wanted === "all" ? "歌词缓存已经是空的。" : "没有在线抓取的歌词可清理。"), "warn");
+      return;
+    }
+    const confirmed = await confirmDlg({
+      title: settingsT(wanted === "all" ? "清空全部歌词缓存？" : "清理在线歌词？"),
+      message: settingsT("即将删除 {rows} 条歌词缓存（约 {size}）。原音频与歌词文件不受影响，播放时会重新建立缓存。", { rows: settingsNumber(preview.rows), size: settingsMegabytes(preview.bytes) }),
+      okText: settingsT(wanted === "all" ? "确认清空" : "确认清理"),
+      danger: true
+    });
+    if (!confirmed) return;
+    const result = await api("POST", "/settings/maintenance/lyrics/clear", { scope: wanted, confirm: "RESET" });
+    if (!result || result.applied !== true || typeof result.deleted !== "number") throw new Error("服务端未返回清理结果，请刷新后核实。");
+    settingsToast(settingsT("已清理 {rows} 条歌词缓存。", { rows: settingsNumber(result.deleted) }), "ok");
+    await settingsRefreshMaintenance(() => true);
+  } catch (e) {
+    await settingsFailure(e, "settings-lyrics-error", settingsT("歌词缓存清理失败，请刷新状态核实。"));
+  } finally {
+    SETTINGS.busy.delete(SETTINGS_LYRICS_TASK); settingsApplyAccess(); settingsPaintLyrics();
+  }
 }
 // --- 封面补全 ---
 // The cover worker runs on its own pace; this card just reads the queue and hands the operator two
@@ -1582,7 +1623,7 @@ async function settingsCoverFillRun() {
     settingsPaintCoverFill();
     settingsToast(settingsT("已入队 {count} 张专辑。", { count: settingsNumber(result.enqueued) }), "ok");
   } catch (e) {
-    settingsError("settings-cover-fill-error", settingsFailure(e, settingsT("封面补全未能入队，曲库未被修改。")));
+    await settingsFailure(e, "settings-cover-fill-error", settingsT("封面补全未能入队，曲库未被修改。"));
   } finally {
     SETTINGS.busy.delete(SETTINGS_COVER_FILL_TASK); settingsApplyAccess(); settingsPaintCoverFill();
   }
@@ -1611,7 +1652,7 @@ async function settingsCoverFillReset() {
     settingsPaintCoverFill();
     settingsToast(settingsT("已清除 {albums} 张专辑的 {images} 张在线封面。", { albums: settingsNumber(result.albums), images: settingsNumber(result.images) }), "ok");
   } catch (e) {
-    settingsError("settings-cover-fill-error", settingsFailure(e, settingsT("封面回滚失败，请刷新状态核实。")));
+    await settingsFailure(e, "settings-cover-fill-error", settingsT("封面回滚失败，请刷新状态核实。"));
   } finally {
     SETTINGS.busy.delete(SETTINGS_COVER_FILL_TASK); settingsApplyAccess(); settingsPaintCoverFill();
   }
@@ -1967,6 +2008,7 @@ Object.assign(ACT, {
   "settings-cleanup": ds => settingsCleanup(ds.kind),
   "settings-cover-fill-run": () => settingsCoverFillRun(),
   "settings-cover-fill-reset": () => settingsCoverFillReset(),
+  "settings-lyrics-clear": ds => settingsLyricsClear(ds.kind),
   "metadata-preview": () => settingsMetadataPreview(),
   "metadata-apply": () => settingsMetadataApply(),
   "album-regroup-preview": () => settingsAlbumRegroupPreview(),

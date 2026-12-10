@@ -54,10 +54,14 @@ func (a *API) settingsMaintenance(w http.ResponseWriter, r *http.Request) {
 		// The maintenance page is where a cover rollback gets decided, so it carries the queue's
 		// own numbers too rather than making the console ask a second time. A counts read that
 		// fails is reported as absent, never as an empty queue.
+		// lyrics_online_enabled is the switch the lyric card reads to explain a pending queue: it lives
+		// in the process configuration, not the database, so no count can imply it. The name keeps
+		// "lyrics_online" free for the per-source count in the stats.
 		payload := struct {
 			library.LibraryMaintenanceStats
-			CoverFill *library.CoverFillCounts `json:"cover_fill,omitempty"`
-		}{LibraryMaintenanceStats: stats}
+			CoverFill           *library.CoverFillCounts `json:"cover_fill,omitempty"`
+			LyricsOnlineEnabled bool                     `json:"lyrics_online_enabled"`
+		}{LibraryMaintenanceStats: stats, LyricsOnlineEnabled: a.lib.LyricsOnlineEnabled()}
 		if counts, countsErr := a.lib.CoverFillCounts(r.Context()); countsErr == nil {
 			payload.CoverFill = &counts
 		}

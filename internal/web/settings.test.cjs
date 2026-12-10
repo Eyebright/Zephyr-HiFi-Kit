@@ -1542,9 +1542,14 @@ test("the cover card reports art usage and owns the orphan cleanup", async () =>
 test("the lyrics card splits cached sources and tolerates an older server", async () => {
   const h = harness(); h.open("maintenance");
   h.run("SETTINGS.session={authenticated:true};toast=()=>{}");
-  let counts = maintenanceCounts;
+  let payload = {
+    tracks: 850, albums: 42, playlists: 6, mounts: 3, history: 120, audit: 30, lyrics: 300,
+    lyrics_bytes: 1572864, lyrics_synced: 120, lyrics_embedded: 180, lyrics_sidecar: 40,
+    lyrics_online: 80, lyrics_none: 550, lyrics_pending: 12, lyrics_online_enabled: true,
+    cover_fill: coverFillStatus,
+  };
   h.fetchHandler = route => {
-    if (route === "/api/v1/settings/maintenance") return response({ counts, cover_fill: coverFillStatus });
+    if (route === "/api/v1/settings/maintenance") return response(payload);
     throw new Error("unexpected maintenance request " + route);
   };
   await h.run("settingsRefreshMaintenance(() => true)");
@@ -1560,17 +1565,24 @@ test("the lyrics card splits cached sources and tolerates an older server", asyn
   assert.match(lyrics(), /<span>歌词覆盖<\/span><strong>35%<\/strong>/, "coverage is 300 of 850 tracks");
   assert.doesNotMatch(lyrics(), /曲库还没有歌词缓存/, "a populated cache does not show the empty state");
 
-  // A 0.96 server has no lyrics_source columns yet: the card must still read what exists.
-  counts = { tracks: 850, lyrics: 300, lyrics_bytes: 1572864, lyrics_synced: 120 };
+  // An older server answers without the source split: the card must still read what exists.
+  payload = { tracks: 850, lyrics: 300, lyrics_bytes: 1572864, lyrics_synced: 120, lyrics_online_enabled: true };
   await h.run("settingsRefreshMaintenance(() => true)");
   assert.match(lyrics(), /<span>歌词缓存<\/span><strong>300<\/strong>/, "the basic counts still render");
   for (const label of ["内嵌歌词", "侧车歌词", "在线歌词", "无歌词", "待补歌词"]) {
-    assert.doesNotMatch(lyrics(), new RegExp(label), label + " is hidden until the server reports it");
+    assert.doesNotMatch(lyrics(), new RegExp("<span>" + label + "</span>"), label + " is hidden until the server reports it");
   }
   assert.match(lyrics(), /<span>歌词覆盖<\/span><strong>35%<\/strong>/, "coverage only needs the two shared fields");
+  assert.match(lyrics(), /在线抓取已开启/, "the switch is stated even without the split");
+
+  // A closed switch explains a queue that will not drain by itself.
+  payload = { tracks: 850, lyrics: 300, lyrics_bytes: 1572864, lyrics_synced: 120, lyrics_pending: 12 };
+  await h.run("settingsRefreshMaintenance(() => true)");
+  assert.match(lyrics(), /在线抓取已关闭/, "the switch reads as off");
+  assert.match(lyrics(), /有待补歌词/, "and the pending queue is called out");
 
   // An empty library says so instead of showing a grid of zeros.
-  counts = { tracks: 40, lyrics: 0, lyrics_bytes: 0, lyrics_synced: 0 };
+  payload = { tracks: 40, lyrics: 0, lyrics_bytes: 0, lyrics_synced: 0, lyrics_online_enabled: true };
   await h.run("settingsRefreshMaintenance(() => true)");
   assert.match(lyrics(), /曲库还没有歌词缓存/, "the empty state explains where records come from");
 });
@@ -1613,4 +1625,79 @@ test("locked sessions keep the cover and lyrics cards as notes", () => {
     assert.equal(h.run("SETTINGS.maintenance"), null, "a locked refresh drops the cached stats");
     assert.deepEqual(h.calls, [], "and sends no maintenance request");
   });
+});
+
+// Clearing the lyric cache costs a re-lookup on the next listen, so the card previews first and only
+// writes the scope the operator confirmed.
+test("the lyrics card previews a clear and writes only the confirmed scope", async () => {
+  const h = harness(); h.open("maintenance");
+  h.run("SETTINGS.session={authenticated:true};confirmDlg=async()=>true;TOASTS=[];toast=(m,k)=>TOASTS.push(m+'|'+(k||''))");
+  let preview = { scope: "online", rows: 3, bytes: 2048, applied: false };
+  const posts = [];
+  h.fetchHandler = (route, opts = {}) => {
+    const method = opts.method || "GET";
+    if (route === "/api/v1/settings/maintenance") return response({ tracks: 40, lyrics: 12, lyrics_bytes: 2048, lyrics_online_enabled: true });
+    if (method === "GET" && route.startsWith("/api/v1/settings/maintenance/lyrics-preview")) {
+      const scope = route.split("scope=")[1];
+      if (scope !== "online" && scope !== "all") throw new Error("unknown preview scope " + scope);
+      return response({ ...preview, scope });
+    }
+    if (method === "POST" && route === "/api/v1/settings/maintenance/lyrics/clear") {
+      const body = JSON.parse(opts.body);
+      if (body.confirm !== "RESET") throw new Error("clear accepted without a RESET confirm: " + opts.body);
+      posts.push(body.scope);
+      return response({ scope: body.scope, deleted: preview.rows, freed_bytes: preview.bytes, applied: true });
+    }
+    throw new Error("unexpected lyrics request " + method + " " + route);
+  };
+  await h.run("settingsRefreshMaintenance(() => true)");
+  const body = () => h.elements.get("#settings-lyrics-body").innerHTML;
+  assert.match(body(), /data-act="settings-lyrics-clear" data-kind="online"/, "the online scope has its own button");
+  assert.match(body(), /class="btn danger sm" data-act="settings-lyrics-clear" data-kind="all"/, "clearing everything is marked dangerous");
+
+  // A cancelled dialog reads the preview and stops before the write.
+  h.run("confirmDlg=async()=>false");
+  await h.run("ACT['settings-lyrics-clear']({ kind: 'online' })");
+  assert.deepEqual(posts, [], "a cancelled confirm sends no write");
+  assert.ok(h.calls.some(c => c.route.startsWith("/api/v1/settings/maintenance/lyrics-preview")), "but it did ask for the preview");
+  assert.equal(h.run("SETTINGS.busy.has('lyrics-clear')"), false, "the card is interactive again");
+
+  h.run("confirmDlg=async()=>true");
+  await h.run("ACT['settings-lyrics-clear']({ kind: 'online' })");
+  assert.deepEqual(posts, ["online"], "a confirmed clear posts its own scope once");
+  assert.equal(h.run("SETTINGS.busy.has('lyrics-clear')"), false, "and releases the card afterwards");
+  assert.ok(h.run("TOASTS").some(t => t.startsWith("已清理")), "the toast reports the deleted rows");
+  assert.equal(h.calls.filter(c => c.route === "/api/v1/settings/maintenance").length, 2, "the card re-reads the stats it changed");
+
+  // The other scope travels unchanged.
+  posts.length = 0;
+  await h.run("ACT['settings-lyrics-clear']({ kind: 'all' })");
+  assert.deepEqual(posts, ["all"], "the whole cache is a separate decision");
+
+  // Nothing to delete is reported without a confirmation prompt at all.
+  posts.length = 0;
+  preview = { scope: "online", rows: 0, bytes: 0, applied: false };
+  h.run("TOASTS=[]");
+  await h.run("ACT['settings-lyrics-clear']({ kind: 'online' })");
+  assert.deepEqual(posts, [], "an empty preview sends no write");
+  assert.ok(h.run("TOASTS").some(t => t.includes("没有在线抓取的歌词可清理")), "and the card says so");
+});
+
+// A stale or failing write must not leave the card guessing: the numbers come from the server again
+// and the error lands inside the lyrics card rather than the shared maintenance strip.
+test("a failed lyrics clear reports itself inside the card", async () => {
+  const h = harness(); h.open("maintenance");
+  h.run("SETTINGS.session={authenticated:true};confirmDlg=async()=>true;toast=()=>{}");
+  h.fetchHandler = (route, opts = {}) => {
+    const method = opts.method || "GET";
+    if (route === "/api/v1/settings/maintenance") return response({ tracks: 40, lyrics: 12, lyrics_bytes: 2048 });
+    if (method === "GET" && route.startsWith("/api/v1/settings/maintenance/lyrics-preview")) return response({ scope: "all", rows: 4, bytes: 4096, applied: false });
+    if (method === "POST" && route === "/api/v1/settings/maintenance/lyrics/clear") return errorResponse(500, "lyrics_clear_failed");
+    throw new Error("unexpected lyrics failure request " + method + " " + route);
+  };
+  await h.run("settingsRefreshMaintenance(() => true)");
+  await h.run("ACT['settings-lyrics-clear']({ kind: 'all' })");
+  assert.match(h.elements.get("#settings-lyrics-error").innerHTML, /歌词缓存清理失败/, "the card carries its own failure line");
+  assert.equal(h.run("SETTINGS.busy.has('lyrics-clear')"), false, "the buttons come back for a retry");
+  assert.match(h.elements.get("#settings-lyrics-body").innerHTML, /清空全部歌词缓存…/, "and the label is no longer the in-progress one");
 });
