@@ -144,7 +144,7 @@ test("metadata organization preview is read-only and allows an explicit unavaila
   assert.deepEqual(h.calls, [{ method: "GET", route: "/api/v1/settings/maintenance/metadata-preview" }]);
   assert.equal(h.run("SETTINGS.metadataPreview.count"), 2);
   const note = h.elements.get("#metadata-organization-note").innerHTML;
-  assert.match(note, /待整理 2 首/);
+  assert.match(note, /待补齐 2 首/);
   assert.match(note, /&lt;script&gt;bad&lt;\/script&gt;/);
   assert.doesNotMatch(note, /<script>bad/);
   assert.match(note, /1 首音乐源不可用/);
@@ -171,7 +171,7 @@ test("metadata organization apply requires a usable preview, confirmation and id
   assert.deepEqual(posted, [{ confirm: "ORGANIZE", preview_token: "preview-token", skip_unavailable: true }]);
   assert.equal(h.run("SETTINGS.metadataPreview"), null);
   assert.equal(h.run("SETTINGS.busy.has('maintenance')"), false);
-  assert.match(h.elements.get("#metadata-organization-note").innerHTML, /先预览，确认后才会修改曲库/);
+  assert.equal(h.elements.get("#metadata-organization-note").innerHTML, "", "the note clears with the preview");
 
   h.run("SETTINGS.metadataPreview={count:2,estimated_albums:1,unavailable:0,preview_token:'clean-token'}");
   h.fetchHandler = (route, opts) => {
@@ -201,7 +201,7 @@ test("metadata organization rejects an incomplete preview token", async () => {
   await h.run("ACT['metadata-preview']()");
   assert.equal(h.run("SETTINGS.metadataPreview"), null);
   assert.equal(h.elements.get("#metadata-apply").dataset.settingsBlocked, "true");
-  assert.match(h.elements.get("#settings-maintenance-error").innerHTML, /分类预览结果无效/);
+  assert.match(h.elements.get("#settings-maintenance-error").innerHTML, /补齐预览结果无效/);
 });
 
 test("late metadata preview cannot restore data after logout, session loss or view changes", async () => {
@@ -237,54 +237,59 @@ test("metadata preview mismatch clears the apply token and requires a new previe
   assert.match(h.elements.get("#settings-maintenance-error").innerHTML, /请重新预览/);
 });
 
-test("album regroup preview is read-only and enables apply only for real changes", async () => {
+// Album regrouping lost its own card in 0.97: the tag fill and the damaged-tag repair each regroup the
+// rows they touch, and the console no longer offers a library-wide regroup button. These tests pin the
+// merged card and the confirm/idle contract the repair apply now shares with the backend.
+test("the maintenance shell offers one repair card with two fill/repair actions", () => {
   const h = harness(); h.open("maintenance");
-  h.run("SETTINGS.session={authenticated:true};toast=()=>{}");
-  const preview = { updated: 12, albums_before: 9, albums_after: 6, favorite_migrated: 2, favorite_merged: 1 };
-  h.fetchHandler = route => { assert.equal(route, "/api/v1/settings/maintenance/album-regroup-preview"); return response(preview); };
-  await h.run("ACT['album-regroup-preview']()");
-  assert.deepEqual(h.calls, [{ method: "GET", route: "/api/v1/settings/maintenance/album-regroup-preview" }]);
-  assert.equal(h.run("SETTINGS.albumRegroupPreview.updated"), 12);
-  assert.equal(h.elements.get("#album-regroup-apply").dataset.settingsBlocked, "false");
-  assert.match(h.elements.get("#album-regroup-note").innerHTML, /卡片由 9 张合并为 6 张/);
-
-  h.calls.length = 0;
-  h.fetchHandler = route => { assert.equal(route, "/api/v1/settings/maintenance/album-regroup-preview"); return response({ ...preview, updated: 0, albums_before: 6, albums_after: 6 }); };
-  await h.run("ACT['album-regroup-preview']()");
-  assert.equal(h.elements.get("#album-regroup-apply").dataset.settingsBlocked, "true");
-  assert.match(h.elements.get("#album-regroup-note").innerHTML, /没有需要重新分组/);
+  const shell = h.run("settingsMaintenanceShell()");
+  assert.doesNotMatch(shell, /album-regroup/, "regrouping is folded into the actions that touch those rows");
+  assert.equal(h.run("typeof ACT['album-regroup-preview']"), "undefined");
+  assert.equal(h.run("typeof ACT['album-regroup-apply']"), "undefined");
+  assert.match(shell, /曲库信息修复/, "one card covers both repairs");
+  assert.match(shell, /补齐缺失标签/);
+  assert.match(shell, /修复乱码标签/);
+  assert.equal((shell.match(/先预览，确认后才写曲库/g) || []).length, 1, "the preview-then-write note is stated once");
+  assert.equal(shell.split('<section class="card').length - 1, 7, "seven cards remain in the maintenance section");
+  let at = -1;
+  for (const title of ["音乐数据概况", "封面管理", "歌词管理", "曲库信息修复", "音乐数据备份", "从备份恢复", "数据清理"]) {
+    const found = shell.indexOf(title);
+    assert.ok(found > at, title + " opens after the previous card");
+    at = found;
+  }
 });
 
-test("album regroup apply requires confirmation and idle endpoints before posting", async () => {
+test("damaged-tag repair confirms before it writes and posts the REPAIR token", async () => {
   const h = harness(); h.open("maintenance");
-  h.run("SETTINGS.session={authenticated:true};toast=()=>{};refreshSettings=async()=>{}");
-  await h.run("ACT['album-regroup-apply']()");
-  assert.equal(h.calls.length, 0);
-  h.run("SETTINGS.albumRegroupPreview={updated:12,albums_before:9,albums_after:6,favorite_migrated:2,favorite_merged:1};var confirmed=false;confirmDlg=async()=>confirmed");
-  await h.run("ACT['album-regroup-apply']()");
-  assert.equal(h.calls.length, 0);
+  h.run("SETTINGS.session={authenticated:true};toast=()=>{};refreshSettings=async()=>{};var confirmed=false;confirmDlg=async()=>confirmed");
+  h.fetchHandler = route => route === "/api/v1/settings/maintenance/text-preview" ? response({ count: 4 }) : response([]);
+  await h.run("ACT['text-repair-apply']()");
+  assert.deepEqual(h.calls, [{ method: "GET", route: "/api/v1/settings/maintenance/text-preview" }], "a declined dialog writes nothing");
   h.run("confirmed=true");
   const posted = [];
   h.fetchHandler = (route, opts) => {
     if (route === "/api/v1/nodes") return response([]);
-    assert.equal(route, "/api/v1/settings/maintenance/album-regroup");
+    if (route === "/api/v1/settings/maintenance/text-preview") return response({ count: 4 });
+    assert.equal(route, "/api/v1/settings/maintenance/text-repair");
     posted.push(JSON.parse(opts.body));
-    return response({ updated: 12, albums: 6, favorite_migrated: 2, favorite_merged: 1 });
+    return response({ updated: 4 });
   };
-  await h.run("ACT['album-regroup-apply']()");
-  assert.deepEqual(posted, [{ confirm: "REGROUP" }]);
-  assert.equal(h.run("SETTINGS.albumRegroupPreview"), null);
+  await h.run("ACT['text-repair-apply']()");
+  assert.deepEqual(posted, [{ confirm: "REPAIR" }]);
   assert.equal(h.run("SETTINGS.busy.has('maintenance')"), false);
-  assert.equal(h.elements.get("#album-regroup-apply").dataset.settingsBlocked, "true");
 });
 
-test("album regroup apply does not write while an endpoint is playing", async () => {
+test("damaged-tag repair does not write while an endpoint is playing", async () => {
   const h = harness(); h.open("maintenance");
-  h.run("SETTINGS.session={authenticated:true};SETTINGS.albumRegroupPreview={updated:12,albums_before:9,albums_after:6,favorite_migrated:2,favorite_merged:1};toast=()=>{};confirmDlg=async()=>true;refreshSettings=async()=>{}");
-  h.fetchHandler = route => { assert.equal(route, "/api/v1/nodes"); return response([{ playing: true }]); };
-  await h.run("ACT['album-regroup-apply']()");
-  assert.deepEqual(h.calls, [{ method: "GET", route: "/api/v1/nodes" }]);
-  assert.equal(h.run("SETTINGS.albumRegroupPreview.updated"), 12);
+  h.run("SETTINGS.session={authenticated:true};toast=()=>{};confirmDlg=async()=>true;refreshSettings=async()=>{}");
+  const routes = [];
+  h.fetchHandler = route => {
+    routes.push(route);
+    return route === "/api/v1/nodes" ? response([{ playing: true }]) : response({ count: 4 });
+  };
+  await h.run("ACT['text-repair-apply']()");
+  assert.ok(routes.includes("/api/v1/nodes"), routes.join(","));
+  assert.equal(routes.includes("/api/v1/settings/maintenance/text-repair"), false, "the write waits for idle endpoints");
   assert.match(h.elements.get("#settings-maintenance-error").innerHTML, /正在播放/);
 });
 
@@ -513,7 +518,7 @@ test("music sources show retained indexes and scan statistics with gated actions
   assert.match(html, /重新连接/);
   assert.match(html, /NAS 凭据已移除/);
   assert.match(html, /移除并保留索引/);
-  assert.match(html, /彻底删除索引/);
+  assert.match(html, /删除该源及其索引/);
   assert.match(html, /data-legacy="lib-scan-full"/);
   assert.match(html, /&lt;script&gt;bad&lt;\/script&gt;/);
   assert.doesNotMatch(html, /<script>bad|<img src=x>/);
@@ -732,7 +737,7 @@ test("retaining an index and permanent deletion are separate confirmed requests"
     {method:"POST",route:"/api/v1/mounts/a/archive"}, {method:"DELETE",route:"/api/v1/mounts/a"}
   ]);
   assert.match(h.run("dialogs[0].message"), /索引、封面、播放列表与历史仍保留/);
-  assert.match(h.run("dialogs[1].message"), /同地址下次需重新建立索引/);
+  assert.match(h.run("dialogs[1].message"), /同一地址下次添加要重新扫描/);
 });
 
 test("source management actions reject locked, duplicate and unknown operations", async () => {
@@ -1499,8 +1504,8 @@ test("covers and lyrics get their own cards in the maintenance section", () => {
   assert.match(shell, /歌词管理/, "the lyrics card is titled");
   assert.ok(shell.indexOf('id="settings-cover-fill-body"') > shell.indexOf('id="settings-covers-body"'), "the fill block lives inside the covers card");
   assert.ok(shell.indexOf('id="settings-cover-fill-body"') < shell.indexOf('id="settings-lyrics-body"'), "the lyrics card opens after it");
-  const danger = shell.slice(shell.indexOf("清理音乐数据"));
-  assert.match(danger, /曲库索引/, "the index reset still lives in the danger zone");
+  const danger = shell.slice(shell.indexOf("数据清理"));
+  assert.match(danger, /曲目索引/, "the index reset still lives in the danger zone");
   assert.doesNotMatch(danger, /孤立封面/, "the orphan-cover row moved to the covers card");
   const overview = shell.slice(0, shell.indexOf("封面管理"));
   assert.doesNotMatch(overview, /封面|歌词/, "nothing cover or lyric related stays in the overview");
@@ -1603,7 +1608,7 @@ test("the cover and lyrics cards speak every console language", async () => {
     assert.ok(covers.includes(t("孤立封面")), locale + " labels the orphan row");
     assert.ok(lyrics.includes(t("歌词缓存")), locale + " labels the lyrics cache");
     assert.ok(covers.includes(t("清理孤立封面…")), locale + " offers the cleanup");
-    assert.ok(covers.includes(t("清理不再被曲库或播放历史引用的封面记录与图片文件，不删除原音频。")), locale + " explains the cleanup");
+    assert.ok(covers.includes(t("删除已无引用的封面记录与图片文件。")), locale + " explains the cleanup");
     assert.ok(lyrics.includes(t("歌词覆盖")), locale + " labels the coverage tile");
     if (locale === "en") {
       const joined = (covers + lyrics).replace(/\s+/g, " ");
