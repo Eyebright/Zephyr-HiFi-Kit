@@ -1284,7 +1284,8 @@ async function settingsBaiduAuth() {
     setModalFoot(settingsBaiduFoot()); return;
   }
   // Open the authorization URL in a popup. The user logs in, Baidu redirects to our
-  // localhost callback listener, and the popup URL changes to include the code.
+  // callback listener (http://zephyr.local:18931/callback), and the popup URL changes
+  // to include the code.
   // We poll the popup location to extract it; the server-side listener also captures
   // the code independently, so either path yields the authorization code.
   const popup = window.open(authResult.auth_url, "baidu_auth", "width=600,height=700,scrollbars=yes");

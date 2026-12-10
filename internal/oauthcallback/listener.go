@@ -3,8 +3,9 @@
 //
 // Cloud music sources (Baidu, OneDrive) use the authorization-code flow: the user's
 // browser is sent to the provider's login page, which redirects back to a URL on this
-// server. Because the server may be running on a headless NAS, the redirect target is
-// always a loopback address and the listener is started on demand by the handler that
+// server. The redirect target must match, host and port, what is registered in the
+// provider console - for Baidu that is http://zephyr.local:18931/callback - so the
+// listener binds every interface and is started on demand by the handler that
 // initiates the flow.
 package oauthcallback
 
@@ -18,11 +19,18 @@ import (
 	"time"
 )
 
-// CallbackPort is the fixed loopback port the OAuth callback listener binds.
+// CallbackPort is the fixed port the OAuth callback listener binds.
 // Cloud providers (Baidu, OneDrive) require the redirect URI to be pre-registered
 // and match exactly, so a random port is not usable. 18931 is high enough to avoid
 // well-known services and low enough to be memorable for the security-settings page.
 const CallbackPort = 18931
+
+// callbackHost is the hostname in the registered redirect URI. It must match the
+// 回调地址 entered in the provider console (Baidu open platform app "zephyrmusic"),
+// otherwise the provider refuses the authorization request. zephyr.local is the
+// mDNS name every device on the LAN resolves to this server; "localhost" only
+// worked while the browser ran on the server host itself.
+const callbackHost = "zephyr.local"
 
 // Result is what the provider sent back. Code is non-empty on success; Error is the
 // provider's error code when the user denies access or the request is malformed.
@@ -41,17 +49,20 @@ type Listener struct {
 	once     sync.Once
 }
 
-// Start binds the fixed loopback port and starts serving. The returned RedirectURL is
-// what the caller puts in the OAuth redirect_uri parameter — it always uses "localhost"
-// so the registered URI is stable regardless of IPv4/IPv6 resolution.
+// Start binds the fixed callback port on every interface and starts serving. The
+// returned RedirectURL is what the caller puts in the OAuth redirect_uri parameter —
+// the provider redirects the user's browser (which may be on any LAN device) straight
+// back to this host, so a loopback-only bind is not enough.
 //
-// The listener tries 127.0.0.1 first and falls back to [::1] so that the redirect URL
-// works regardless of how the browser resolves "localhost".
+// The wildcard bind also answers loopback requests, so the console keeps working when
+// opened from the server host itself.
 func Start() (*Listener, error) {
-	addr := fmt.Sprintf("127.0.0.1:%d", CallbackPort)
+	addr := fmt.Sprintf(":%d", CallbackPort)
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
-		addr = fmt.Sprintf("[::1]:%d", CallbackPort)
+		// IPv6-less kernels can reject the dual-stack wildcard; IPv4 is all the
+		// LAN callback needs.
+		addr = fmt.Sprintf("0.0.0.0:%d", CallbackPort)
 		ln, err = net.Listen("tcp", addr)
 		if err != nil {
 			return nil, fmt.Errorf("oauthcallback: listen %d: %w", CallbackPort, err)
@@ -67,12 +78,12 @@ func Start() (*Listener, error) {
 	return l, nil
 }
 
-// RedirectURL is the callback address the provider should redirect to.
-// The URL always uses "localhost" as the host because OAuth providers register the
-// redirect URI by name; the listener itself binds the numeric loopback so the port
-// resolution is unambiguous on the wire.
+// RedirectURL is the callback address the provider should redirect to. The host is
+// the mDNS name registered in the provider console, so the URI is stable no matter
+// which LAN address the server currently holds; Start binds every interface so the
+// browser request reaches it.
 func (l *Listener) RedirectURL() string {
-	return fmt.Sprintf("http://localhost:%d/callback", CallbackPort)
+	return fmt.Sprintf("http://%s:%d/callback", callbackHost, CallbackPort)
 }
 
 // Wait blocks until the callback arrives, ctx expires, or timeout elapses. The server
