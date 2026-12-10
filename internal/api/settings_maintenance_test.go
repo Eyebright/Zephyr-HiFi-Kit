@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -185,6 +186,99 @@ func TestSettingsMaintenanceBackupRestoreAndCleanup(t *testing.T) {
 	w = call(a.cleanupSettingsLibrary, "POST", `{"kind":"/private/log","confirm":"CLEAN"}`)
 	if w.Code != 400 || strings.Contains(w.Body.String(), "/private/log") {
 		t.Fatal("path accepted or leaked")
+	}
+}
+
+// TestSettingsTextRepairConfirmation pins the maintenance contract the console ships with: the tag
+// repair needs a REPAIR token and an idle library. A page cached from an earlier release posts without
+// the token, so the rejection has to be explicit rather than a silent write.
+func TestSettingsTextRepairConfirmation(t *testing.T) {
+	a, st, cookie := maintenanceTestAPI(t)
+	call := func(body string) *httptest.ResponseRecorder {
+		r := adminTestRequest("POST", body)
+		r.AddCookie(cookie)
+		w := httptest.NewRecorder()
+		a.settingsTextRepairApply(w, r)
+		return w
+	}
+	for _, body := range []string{`{}`, `{"confirm":"CLEAN"}`} {
+		if w := call(body); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "text_repair_confirmation_required") {
+			t.Fatalf("missing token %q: %d %s", body, w.Code, w.Body.String())
+		}
+	}
+	if w := call(`{"confirm":"REPAIR"}`); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"updated":0`) {
+		t.Fatalf("empty repair: %d %s", w.Code, w.Body.String())
+	}
+	if _, err := st.DB.Exec(`INSERT INTO nodes(node_id,playing,registered_at) VALUES('repair-node',1,1)`); err != nil {
+		t.Fatal(err)
+	}
+	if w := call(`{"confirm":"REPAIR"}`); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "maintenance_playback_active") {
+		t.Fatalf("playing repair: %d %s", w.Code, w.Body.String())
+	}
+}
+
+// TestSettingsOrphanCoverPreview checks the numbers the cleanup dialog quotes: only artwork that no
+// track, history row or favorite references counts, and its bytes come from the file the row names.
+// The library-wide cleanup also has to wait for playback to stop, like the catalog reset does.
+func TestSettingsOrphanCoverPreview(t *testing.T) {
+	coversDir := t.TempDir()
+	a := adminTestAPI(t)
+	st, err := store.Open(filepath.Join(t.TempDir(), "api-orphan.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	a.lib = library.New(st, nil, t.TempDir(), coversDir)
+	a.nodes = node.New(st, time.Minute)
+	a.zat = zatserver.New("127.0.0.1:0", a.nodes, a.lib, st)
+	cookie := adminTestSetup(t, a)
+
+	doomed := strings.Repeat("a", 64)
+	kept := strings.Repeat("b", 64)
+	payload := []byte("zephyr-artwork-bytes")
+	full := filepath.Join(coversDir, doomed[:2], doomed)
+	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(full, payload, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.Exec(`INSERT INTO covers(hash,mime,created_at) VALUES(?,?,1),(?,?,1)`, doomed, "image/jpeg", kept, "image/jpeg"); err != nil {
+		t.Fatal(err)
+	}
+	m, err := a.lib.AddMount(library.AddMountRequest{Kind: "local", Path: t.TempDir(), Share: "orphan"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.Exec(`INSERT INTO tracks(id,source_id,path,rel_path,title,cover_hash,scanned_at) VALUES('t',?,?,?,'Song',?,1)`,
+		m.ID, filepath.Join(m.Target, "s.flac"), "s.flac", kept); err != nil {
+		t.Fatal(err)
+	}
+
+	r := adminTestRequest("GET", "")
+	r.AddCookie(cookie)
+	w := httptest.NewRecorder()
+	a.settingsOrphanCoverPreview(w, r)
+	if w.Code != http.StatusOK {
+		t.Fatalf("preview: %d %s", w.Code, w.Body.String())
+	}
+	var preview library.OrphanCoverPreview
+	if err := json.Unmarshal(w.Body.Bytes(), &preview); err != nil {
+		t.Fatal(err)
+	}
+	if preview.Rows != 1 || preview.Bytes != int64(len(payload)) {
+		t.Fatalf("preview numbers: %+v", preview)
+	}
+
+	if _, err := st.DB.Exec(`INSERT INTO nodes(node_id,playing,registered_at) VALUES('orphan-node',1,1)`); err != nil {
+		t.Fatal(err)
+	}
+	cleanup := adminTestRequest("POST", `{"kind":"orphan-covers","confirm":"CLEAN"}`)
+	cleanup.AddCookie(cookie)
+	w = httptest.NewRecorder()
+	a.cleanupSettingsLibrary(w, cleanup)
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "maintenance_playback_active") {
+		t.Fatalf("playing cleanup: %d %s", w.Code, w.Body.String())
 	}
 }
 
