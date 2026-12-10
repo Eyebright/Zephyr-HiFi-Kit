@@ -3264,8 +3264,8 @@ function shellKeys() {
     <div class="banner info mt16">${icon("server", 16)}<span>${appH("m682")}</span><button class="btn ghost sm" data-act="tc-goto">${appH("m683")}</button></div>`;
 }
 async function refreshKeys() {
-  // On the settings page the terminal list is also what the speaker card reads; share the
-  // request instead of sending it twice.
+  // The seat summary rides the settings page's single-flight terminal read so a repaint and the
+  // loader cannot send the same request twice.
   const nodesRead = typeof settingsNodesShared === "function" ? settingsNodesShared() : api("GET", "/nodes");
   const [lic, keys, nodes] = await Promise.all([
     api("GET", "/license").catch(() => null),

@@ -790,7 +790,6 @@ test("a settings block below the fold reads its data when it comes into view", a
   RAN=[]; __polls=[]; setInterval=(fn,ms)=>{ __polls.push(ms); return 1; }; clearInterval=()=>{}; toast=()=>{};
   settingsRefreshSession=async()=>{ SETTINGS.session={configured:true,authenticated:true,can_setup:false,secure_context:true}; };
   refreshExperienceProfile=async()=>{ RAN.push("profile"); };
-  settingsRefreshEQ=async()=>{};
   settingsRefreshFolders=async()=>{ RAN.push("folders"); };
   settingsRefreshAllowedRoots=async()=>{};
   refreshKeys=async()=>{ RAN.push("authorization"); };
@@ -831,7 +830,7 @@ test("a page without intersection support reads every block, as before", async (
   const h = harness(); h.open("profile");
   h.run(`RAN=[]; toast=()=>{};
     settingsRefreshSession=async()=>{ SETTINGS.session={configured:true,authenticated:true,can_setup:false,secure_context:true}; };
-    refreshExperienceProfile=async()=>{ RAN.push("profile"); }; settingsRefreshEQ=async()=>{};
+    refreshExperienceProfile=async()=>{ RAN.push("profile"); };
     settingsRefreshFolders=async()=>{ RAN.push("folders"); }; settingsRefreshAllowedRoots=async()=>{};
     refreshKeys=async()=>{ RAN.push("authorization"); }; settingsRefreshMaintenance=async()=>{ RAN.push("maintenance"); };
     refreshUpdate=async()=>{ RAN.push("about"); };`);
@@ -839,30 +838,20 @@ test("a page without intersection support reads every block, as before", async (
   assert.equal(h.run("RAN.length"), 5, "no observer means nothing is deferred: " + h.run("RAN"));
 });
 
-test("the settings page reads terminals once and asks each one for outputs together", async () => {
-  const h = harness(); h.open("profile");
+test("the authorization card shares one terminal read across overlapping refreshes", async () => {
+  const h = harness(); h.open("authorization");
   h.run("SETTINGS.session={authenticated:true};toast=()=>{}");
-  const zero = new Array(16).fill(0);
-  const dsp = { enabled: false, preset: "flat", preamp: 0, bands: zero.slice(), mode: "graphic", peq: [] };
-  const gates = {};
   h.fetchHandler = route => {
     if (route === "/api/v1/license") return response(null);
     if (route === "/api/v1/keys") return response([]);
     if (route === "/api/v1/nodes") return response([{ node_id: "slow", alias: "Slow" }, { node_id: "fast", alias: "Fast" }]);
-    if (route === "/api/v1/nodes/slow/devices") { const d = deferred(); gates.slow = d; return d.promise; }
-    if (route === "/api/v1/nodes/fast/devices") return response({ devices: [{ hw: "dlna-9", name: "Renderer", transport: "dlna", enabled: true }] });
-    if (route === "/api/v1/dsp/presets") return response([]);
-    if (route.endsWith("/dsp")) return response(dsp);
     throw new Error("Unexpected mock request: " + route);
   };
-  const both = h.run("Promise.all([refreshKeys(), settingsRefreshEQ(() => true)])");
-  await drain();
-  assert.equal(h.calls.filter(c => c.route === "/api/v1/nodes").length, 1, "the seat card and the speaker card share one terminal read");
-  assert.equal(h.calls.filter(c => c.route.endsWith("/devices")).length, 2, "a slow terminal must not hold the next one hostage");
-  gates.slow.resolve(response({ devices: [{ hw: "hw:1,0", name: "USB DAC", transport: "alsa", enabled: true }] }));
+  // A loader, a language repaint and a session flip can all land in the same frame.
+  const both = h.run("Promise.all([refreshKeys(), refreshKeys()])");
   await both;
-  // Node order is what the remembered-device lookup reads, so it survives the overlap.
-  assert.equal(h.run("SETTINGS.eq.devices.map(d => d.node).join(',')"), "slow,fast");
+  assert.equal(h.calls.filter(c => c.route === "/api/v1/nodes").length, 1, "the seat summary reads the terminals once");
+  assert.equal(h.run("S.nodes.map(n => n.node_id).join(',')"), "slow,fast", "and keeps the server order the summary renders");
 });
 
 test("the source card counts from the materialized stats, never a folders browse", async () => {
@@ -1406,175 +1395,6 @@ test("provider presets are invisible and inert for a locked session", () => {
   assert.equal(h.run("SETTINGS_DAV.url"), "");
   assert.equal(h.elements.get(".modal-body").innerHTML, "", "a locked change opens nothing");
   assert.deepEqual(h.calls, [], "a locked change contacts no endpoint");
-});
-
-test("the EQ card tunes one device and keeps named curves", async () => {
-  const h = harness(); h.open("profile");
-  h.run("SETTINGS.session={authenticated:true};toast=()=>{};confirmDlg=async()=>true");
-  const zero = new Array(16).fill(0);
-  let presets = [
-    { id: "flat", name_zh: "平直", name_en: "Flat", preamp: 0, bands: zero.slice() },
-    { id: "rock", name_zh: "摇滚", name_en: "Rock", preamp: -1, bands: zero.slice() }
-  ];
-  let stored = { enabled: false, preset: "flat", preamp: 0, bands: zero.slice(), mode: "graphic", peq: [] };
-  let bypass = false;
-  const writes = [];
-  h.fetchHandler = (route, opts = {}) => {
-    const method = opts.method || "GET";
-    if (route === "/api/v1/nodes") return response([{ node_id: "node-1", alias: "书房主机" }, { node_id: "node-2", alias: "客厅" }]);
-    if (route === "/api/v1/nodes/node-1/devices") return response({ devices: [{ hw: "hw:1,0", name: "USB DAC", transport: "alsa", enabled: true }] });
-    if (route === "/api/v1/nodes/node-2/devices") return response({ devices: [{ hw: "dlna-1", reported_name: "Renderer", transport: "dlna", enabled: true }] });
-    if (route === "/api/v1/dsp/presets" && method === "GET") return response(presets);
-    if (route === "/api/v1/dsp/presets" && method === "POST") {
-      const body = JSON.parse(opts.body);
-      const view = { id: "saved-1", name_zh: body.name, name_en: body.name, preamp: body.config.preamp, bands: body.config.bands, mode: body.config.mode, user: true };
-      presets = presets.concat([view]);
-      return response(view);
-    }
-    if (route === "/api/v1/dsp/presets/saved-1" && method === "DELETE") { presets = presets.filter(p => p.id !== "saved-1"); return response({ deleted: true }); }
-    if (route === "/api/v1/nodes/node-1/devices/hw%3A1%2C0/dsp") {
-      if (method === "PUT") { const cfg = JSON.parse(opts.body); writes.push(cfg); stored = cfg; return response({ ok: true }); }
-      return response({ ...stored, bypass });
-    }
-    if (route === "/api/v1/nodes/node-2/devices/dlna-1/dsp") {
-      if (method === "PUT") { const cfg = JSON.parse(opts.body); writes.push(cfg); stored = cfg; return response({ ok: true }); }
-      return response({ ...stored, bypass });
-    }
-    throw new Error("unexpected EQ request " + method + " " + route);
-  };
-  await h.run("settingsRefreshEQ()");
-  assert.equal(h.run("SETTINGS.eq.node"), "node-1", "the first output is the one shown");
-  const panel = () => h.elements.get("#settings-eq-body").innerHTML;
-  assert.match(panel(), /书房主机 · USB DAC/, "the picker names the terminal and the output together");
-  assert.equal((panel().match(/data-change="settings-eq-band"/g) || []).length, 16, "every band gets one slider");
-  assert.equal((panel().match(/data-change="settings-eq-preset"/g) || []).length, 1);
-  assert.doesNotMatch(panel(), /UPnP 渲染器/, "an ALSA card has nothing to warn about");
-  assert.deepEqual(writes, [], "reading a curve sends no write");
-
-  h.run("CHG['settings-eq-band']({dataset:{band:'0'},value:'3'})");
-  assert.equal(h.run("SETTINGS.eq.cfg.bands[0]"), 3);
-  assert.equal(h.run("SETTINGS.eq.cfg.preset"), "custom", "a hand move stops naming a reference curve");
-  assert.equal(h.run("SETTINGS.eq.dirty"), true);
-  await h.run("settingsEQSave()");
-  assert.deepEqual(writes.map(w => [w.bands[0], w.preset, w.enabled]), [[3, "custom", false]], "one write per burst, switch untouched");
-  assert.equal(h.run("SETTINGS.eq.dirty"), false);
-  assert.equal(h.run("SETTINGS.busy.has('eq')"), false, "the busy flag is released even after a save");
-
-  // Naming a curve keeps it: the preset joins the dropdown and the device is pointed at it.
-  h.elements.set("#settings-eq-preset-name", { value: "书房 + 低音", dataset: {} });
-  await h.run("ACT['settings-eq-preset-save']()");
-  assert.equal(h.run("SETTINGS.eq.cfg.preset"), "saved-1");
-  assert.equal(writes.length, 2, "the saved name is written back to the device too");
-  assert.equal(writes[1].preset, "saved-1");
-  assert.match(panel(), /书房 \+ 低音/, "the saved curve is listed for deletion");
-  assert.equal(h.run("SETTINGS.eq.devices.length"), 2);
-
-  await h.run("ACT['settings-eq-preset-delete']({id:'saved-1'})");
-  assert.equal(h.run("SETTINGS.eq.presets.some(p => p.id === 'saved-1')"), false);
-  assert.equal(h.run("SETTINGS.eq.cfg.preset"), "custom", "a device left pointing at a deleted curve reads as custom");
-  assert.equal(writes.length, 2, "deleting a preset rewrites no device");
-
-  // Another output means another memory, and a renderer has to be told it is out of reach.
-  bypass = true;
-  await h.run("(async () => { CHG['settings-eq-device']({value:'node-2::dlna-1'}); await settingsLoadEQDevice(); })()");
-  assert.equal(h.run("SETTINGS.eq.hw"), "dlna-1");
-  assert.match(panel(), /UPnP 渲染器/, "a pull-based renderer cannot be equalised by the server");
-  assert.match(panel(), /位完美会话/, "a bit-perfect session shows the bypass it is running");
-  assert.match(panel(), /<input type="checkbox"[^>]*disabled/, "the enable switch is off-limits while bypassed");
-
-  // A locked console browses nothing and writes nothing.
-  h.run("SETTINGS.session={authenticated:false}");
-  await h.run("settingsRefreshEQ()");
-  assert.equal(h.run("SETTINGS.eq"), null);
-  assert.match(panel(), /解锁管理员/, "the card says what unlocks it");
-  assert.equal(writes.length, 2, "locking the page sent no further write");
-});
-
-// The card is authored in simplified Chinese and translated by literal, so an English console that
-// still shows a sentence from the source means a missing dictionary entry rather than a bug in the panel.
-test("the EQ card speaks every console language", async () => {
-  const h = harness(); h.open("profile");
-  h.run("SETTINGS.session={authenticated:true};toast=()=>{};confirmDlg=async()=>true");
-  const zero = new Array(16).fill(0);
-  let bypass = false;
-  h.fetchHandler = (route, opts = {}) => {
-    const method = opts.method || "GET";
-    if (route === "/api/v1/nodes") return response([{ node_id: "study", alias: "Study" }]);
-    if (route === "/api/v1/nodes/study/devices") return response({ devices: [{ hw: "card0", name: "USB DAC", transport: "dlna", enabled: true }] });
-    if (route === "/api/v1/dsp/presets") return response([
-      { id: "flat", name_zh: "Flat", name_en: "Flat", preamp: 0, bands: zero.slice() },
-      { id: "warm", name_zh: "Warm", name_en: "Warm", preamp: -2, bands: [6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -3, 0], mode: "graphic", user: true },
-      { id: "wide", name_zh: "Wide", name_en: "Wide", mode: "peq", peq: [{ type: "peaking", freq: 120, gain: 2, q: 0.8 }, { type: "lowshelf", freq: 40, gain: 1.5, q: 0.7 }], user: true }
-    ]);
-    if (route === "/api/v1/nodes/study/devices/card0/dsp") return response({ enabled: true, preset: "flat", preamp: 0, bands: zero.slice(), mode: "graphic", peq: [], bypass });
-    throw new Error("unexpected locale request " + method + " " + route);
-  };
-  for (const locale of ["zh-CN", "zh-TW", "en"]) {
-    h.run(`I18n.setPreference(${JSON.stringify(locale)})`);
-    await h.run("settingsRefreshEQ()");
-    const panel = h.elements.get("#settings-eq-body").innerHTML;
-    assert.equal((panel.match(/data-change="settings-eq-band"/g) || []).length, 16, locale + " renders the full slider set");
-    assert.match(panel, /settings-eq-preset-name/, locale + " keeps the save field");
-    if (locale === "en") {
-      assert.doesNotMatch(panel, /[\u3400-\u9fff]/, "English still shows authored Chinese: " + panel.replace(/\s+/g, " ").slice(0, 400));
-      assert.match(panel, /Playback device|Preset curve|Preamp/);
-      assert.match(panel, /2 PEQ bands/, "a stored PEQ curve is described rather than left blank");
-      assert.match(panel, /2 bands adjusted, peak 6\.0 dB/);
-      assert.match(panel, /Delete preset/, "a stored curve offers removal; a reference curve does not");
-    }
-    if (locale === "zh-TW") assert.match(panel, /播放設備|前置增益/);
-  }
-  bypass = true;
-  h.run("I18n.setPreference('en')");
-  await h.run("settingsRefreshEQ()");
-  const warn = h.elements.get("#settings-eq-body").innerHTML;
-  assert.match(warn, /renderer|bit-perfect/i, "the two limits are explained in the operator's language");
-  assert.doesNotMatch(warn, /[\u3400-\u9fff]/);
-});
-
-// The picker exists to tune speakers that actually sound: disabled rows would
-// collect curves nothing plays through. When every enumerated output is off,
-// the card says to enable one in the device list instead of dead-ending.
-test("the EQ device picker lists only enabled outputs and explains an empty one", async () => {
-  const h = harness(); h.open("profile");
-  h.run("SETTINGS.session={authenticated:true};toast=()=>{}");
-  h.fetchHandler = route => {
-    if (route === "/api/v1/nodes") return response([{ node_id: "node-1", alias: "书房主机" }]);
-    if (route === "/api/v1/nodes/node-1/devices") return response({ devices: [{ hw: "hw:1,0", name: "USB DAC", enabled: false }, { hw: "hw:2,0", name: "HDMI", enabled: true }] });
-    if (route === "/api/v1/dsp/presets") return response([]);
-    if (route === "/api/v1/nodes/node-1/devices/hw%3A2%2C0/dsp") return response({ enabled: false, preset: "flat", preamp: 0, bands: [], mode: "graphic", peq: [] });
-    throw new Error("unexpected EQ request " + route);
-  };
-  await h.run("settingsRefreshEQ()");
-  const panel = () => h.elements.get("#settings-eq-body").innerHTML;
-  assert.match(panel(), /书房主机 · HDMI/, "the enabled output is chosen and shown");
-  assert.doesNotMatch(panel(), /USB DAC/, "a disabled output stays out of the picker");
-  h.fetchHandler = route => {
-    if (route === "/api/v1/nodes") return response([{ node_id: "node-1", alias: "书房主机" }]);
-    if (route === "/api/v1/nodes/node-1/devices") return response({ devices: [{ hw: "hw:1,0", name: "USB DAC", enabled: false }] });
-    if (route === "/api/v1/dsp/presets") return response([]);
-    throw new Error("unexpected EQ request " + route);
-  };
-  await h.run("settingsRefreshEQ()");
-  assert.equal(h.run("SETTINGS.eq.devices.length"), 0);
-  assert.equal(h.run("SETTINGS.eq.total"), 1, "the card still knows outputs exist, just none are on");
-  assert.match(panel(), /暂无已启用的播放设备/);
-  assert.doesNotMatch(panel(), /undefined|NaN/);
-});
-
-// The EQ card is mounted beside the profile wrapper, not inside it, so neither
-// `.card ~ .card` on the block nor the wrapper's own rule spaces it. The CSS
-// must keep an explicit 16px gap for the trailing card in both profile shapes
-// (wrapper present or the fallback note), and the mount must stay a sibling.
-test("the EQ card keeps the stacked-card gap after the profile block", () => {
-  const css = fs.readFileSync(path.join(assets, "settings.css"), "utf8");
-  assert.match(css, /#settings-content-profile > \* \+ \.settings-eq \{ margin-top: 16px; \}/,
-    "the sibling-mounted EQ card keeps the 16px card-stack rhythm");
-  assert.doesNotMatch(css, /\.settings-eq[^{]*\{[^}]*margin:\s*-/, "no negative-margin patch on the EQ card");
-  const h = harness();
-  const shell = h.run("settingsSectionShell('profile')");
-  assert.match(shell, /<section class="card settings-eq">/, "the EQ card rides as the block's trailing card");
-  assert.equal((shell.match(/settings-eq/g) || []).length >= 1, true);
 });
 
 // The cover fill card sits in the maintenance section and gives the operator two buttons: one to

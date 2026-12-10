@@ -49,7 +49,7 @@ const SETTINGS = {
   section: "profile", session: null, sessionError: "", authBusy: false,
   epoch: 0, refreshSeq: 0, sessionSeq: 0, authSeq: 0, busy: new Set(), mounts: [], counts: new Map(),
   discoveries: null, ignoredOpen: false,
-  maintenance: null, metadataPreview: null, metadataSeq: 0, albumRegroupPreview: null, albumRegroupSeq: 0, observer: null, pendingJump: "", eq: null,
+  maintenance: null, metadataPreview: null, metadataSeq: 0, albumRegroupPreview: null, albumRegroupSeq: 0, observer: null, pendingJump: "",
   loaded: new Set(), nodesRead: null
 };
 // 授权信息排在最后：许可证与公钥是装机时才看的内容，日常运维到「关于我们」为止。
@@ -198,9 +198,9 @@ function settingsSyncSpy() {
 }
 function settingsSectionShell(id = SETTINGS.section) {
   switch (id) {
-    // The EQ card rides along with the profile block: it is a listening preference the operator
-    // tunes once per speaker, not a section of its own, and SETTINGS_SECTIONS stays five anchors.
-    case "profile": return (typeof experienceProfileShell === "function" ? experienceProfileShell() : settingsNote("管理员资料界面尚未加载，请刷新页面。", "warn")) + settingsEQShell();
+    // The EQ editor is not here: the curve belongs to the output that is making sound, and the
+    // playback console sits next to it.
+    case "profile": return typeof experienceProfileShell === "function" ? experienceProfileShell() : settingsNote("管理员资料界面尚未加载，请刷新页面。", "warn");
     // The phone and tablet access card moved out of this block and into the device list as the
     // remote controller list; what stays here is the signing material it has always owned.
     case "authorization": return settingsNote("公钥仅用于验签；签发私钥不生成、上传或导出。") + shellKeys();
@@ -369,8 +369,7 @@ function settingsPaintKeysLocked() {
 }
 const SETTINGS_SECTION_LOADERS = {
   profile: [
-    current => typeof refreshExperienceProfile === "function" ? refreshExperienceProfile(current) : null,
-    current => settingsRefreshEQ(current)
+    current => typeof refreshExperienceProfile === "function" ? refreshExperienceProfile(current) : null
   ],
   folders: [
     current => settingsRefreshFolders(current),
@@ -1588,105 +1587,11 @@ async function settingsCoverFillReset() {
     SETTINGS.busy.delete(SETTINGS_COVER_FILL_TASK); settingsApplyAccess(); settingsPaintCoverFill();
   }
 }
-// --- 播放均衡（EQ）---
-// The playback console owns the full editor; this card is the admin console's way into the same
-// per-device memory, plus the one thing the console never had: naming a curve and keeping it.
-// Writes use the released PUT endpoint, so a curve saved here is exactly what a terminal plays with
-// after a restart. app.js keeps its own band list rather than a shared module.
-const SETTINGS_EQ_FREQ = ["25", "40", "63", "100", "160", "250", "400", "630", "1k", "1.6k", "2.5k", "4k", "6.3k", "10k", "16k", "20k"];
-const SETTINGS_EQ_TASK = "eq";
-// seq drops a late device read after the operator switched output; timer folds a slider drag into
-// one write.
-const SETTINGS_EQ = { seq: 0, timer: 0 };
-function settingsEQPresetName(p) { return (typeof I18n !== "undefined" && I18n.locale === "en" ? p.name_en : p.name_zh) || p.name_zh || p.id; }
-function settingsEQFixed(value) { return settingsNumber(Number(value), { minimumFractionDigits: 1, maximumFractionDigits: 1 }); }
-function settingsEQDeviceKey(eq) { return eq && eq.node && eq.hw ? `${eq.node}::${eq.hw}` : ""; }
-function settingsEQChosen() {
-  const eq = SETTINGS.eq; if (!eq) return null;
-  return eq.devices.find(d => d.node === eq.node && d.hw === eq.hw) || null;
-}
-// A UPnP renderer dials the stream URL the server minted for it, so the PCM pump this card
-// configures never runs for it. Saying so beats a slider panel that silently does nothing.
-function settingsEQTransportNote(device) {
-  if (device && (device.transport || "alsa") === "dlna") return settingsNote("该输出是 UPnP 渲染器，由设备自行拉取音频流，服务端 EQ 对它无效。", "warn");
-  return "";
-}
-// The panel needs exactly 16 gains and numbers the engine accepts, whatever an older device row or
-// a partially upgraded server answers with.
-function settingsEQReadConfig(raw) {
-  const bands = Array.isArray(raw?.bands) ? raw.bands.slice(0, SETTINGS_EQ_FREQ.length).map(x => Math.max(-12, Math.min(12, Number(x) || 0))) : [];
-  while (bands.length < SETTINGS_EQ_FREQ.length) bands.push(0);
-  return {
-    enabled: !!raw?.enabled, preset: raw?.preset || "custom", preamp: Math.max(-12, Math.min(6, Number(raw?.preamp) || 0)),
-    bands, mode: raw?.mode === "peq" ? "peq" : "graphic", peq: Array.isArray(raw?.peq) ? raw.peq.slice(0, 8) : []
-  };
-}
-// The curve label tells an operator whether a saved preset is worth applying without opening a chart.
-function settingsEQCurveLabel(p) {
-  if (p.mode === "peq") return settingsT("{count} 段 PEQ", { count: settingsNumber((p.peq || []).length) });
-  const gains = (p.bands || []).map(Number).filter(x => Number.isFinite(x) && x !== 0);
-  if (!gains.length) return settingsT("平直曲线");
-  const peak = gains.reduce((a, b) => Math.abs(b) > Math.abs(a) ? b : a, 0);
-  return settingsT("{count} 段已调，峰值 {peak} dB", { count: settingsNumber(gains.length), peak: settingsEQFixed(peak) });
-}
-function settingsEQShell() {
-  return settingsHTML`<section class="card settings-eq"><h3>${icon("sliders", 17)} 播放均衡（EQ）</h3>
-    <p>曲线按播放设备保存：服务端在出料前处理 PCM，终端无需改动，重启后沿用这里的曲线。</p>
-    <div id="settings-eq-body">${settingsNote("正在读取播放设备…")}</div>
-    <div id="settings-eq-error" role="status" aria-live="polite"></div></section>`;
-}
-function settingsEQStatusText() {
-  const eq = SETTINGS.eq;
-  if (!eq) return "";
-  if (SETTINGS.busy.has(SETTINGS_EQ_TASK)) return settingsT("正在保存…");
-  if (eq.savedAt) return settingsT("曲线已保存 · {time}", { time: settingsDate(eq.savedAt, { hour: "2-digit", minute: "2-digit", second: "2-digit" }) });
-  return settingsT("调整后自动保存，并立刻作用于正在播放的曲目。");
-}
-function settingsEQPanel() {
-  const eq = SETTINGS.eq;
-  if (!eq) return settingsNote("解锁管理员后可读取并保存每台播放设备的均衡曲线。");
-  if (!eq.devices.length) return settingsNote(eq.total ? "暂无已启用的播放设备，请先在播放设备列表中启用。" : "还没有播放设备。先添加终端，或在播放设备页启用服务端本机输出。");
-  const cfg = eq.cfg, chosen = settingsEQChosen(), locked = !settingsAdmin() || SETTINGS.busy.has(SETTINGS_EQ_TASK);
-  if (!cfg) return settingsNote("正在读取该设备的均衡曲线…");
-  const options = eq.devices.map(d => settingsHTML`<option value="${esc(`${d.node}::${d.hw}`)}"${d.node === eq.node && d.hw === eq.hw ? " selected" : ""}>${esc(`${d.alias} · ${d.name}`)}</option>`).join("");
-  const presetOptions = eq.presets.map(p => settingsHTML`<option value="${esc(p.id)}"${cfg.preset === p.id ? " selected" : ""}>${esc(settingsEQPresetName(p))}</option>`).join("");
-  const savedRows = eq.presets.filter(p => p.user).map(p => settingsHTML`<div class="settings-eq-preset"><span>${esc(settingsEQPresetName(p))}</span><span class="mono settings-small">${esc(settingsEQCurveLabel(p))}</span>${settingsButton("settings-eq-preset-delete", "删除预设", { admin: true, task: SETTINGS_EQ_TASK, id: p.id })}</div>`).join("");
-  const bands = SETTINGS_EQ_FREQ.map((freq, i) => settingsHTML`<label class="eq-band"><input type="range" min="-12" max="12" step="0.5" value="${cfg.bands[i]}" data-change="settings-eq-band" data-band="${i}" aria-label="${esc(freq)} Hz"><span class="eq-band-val mono" id="settings-eq-band-${i}">${esc(settingsEQFixed(cfg.bands[i]))}</span><span class="eq-band-freq mono">${esc(freq)}</span></label>`).join("");
-  return settingsHTML`<div class="settings-eq-head">
-      <label class="field"><span>播放设备</span><select class="inp" data-change="settings-eq-device" data-settings-admin data-settings-task="${SETTINGS_EQ_TASK}" aria-label="播放设备"${locked ? " disabled" : ""}>${options}</select></label>
-      <label class="switch sm" title="启用 EQ"><input type="checkbox" data-change="settings-eq-enabled" data-settings-admin data-settings-task="${SETTINGS_EQ_TASK}"${cfg.enabled ? " checked" : ""}${eq.bypass || locked ? " disabled" : ""} aria-label="启用 EQ"><span class="track"></span></label>
-      ${settingsButton("settings-eq-refresh", "刷新 EQ", { icon: "refresh" })}
-    </div>
-    ${eq.bypass ? settingsNote("该设备正在跑位完美会话（MQA 或 DoP），服务端已自动旁路 EQ。", "warn") : ""}
-    ${settingsEQTransportNote(chosen)}
-    <div class="eq-row">
-      <label class="field"><span>预设曲线</span><select class="inp" data-change="settings-eq-preset" aria-label="预设曲线">${presetOptions}<option value="custom"${eq.presets.some(p => p.id === cfg.preset) ? "" : " selected"}>自定义</option></select></label>
-      <label class="field eq-preamp"><span>前置增益 <span class="mono" id="settings-eq-preamp-val">${esc(settingsEQFixed(cfg.preamp))}</span> dB</span><input type="range" min="-12" max="6" step="0.5" value="${cfg.preamp}" data-change="settings-eq-preamp" aria-label="前置增益"></label>
-    </div>
-    ${cfg.mode === "peq" ? settingsNote("该设备保存的是参数均衡（PEQ）曲线，频段滑杆无法表示它；请在播放控制台编辑各段参数。", "warn") : settingsHTML`<div class="eq-bands">${bands}</div>`}
-    <div class="settings-eq-foot">
-      <label class="field"><span>预设名称</span><input class="inp" id="settings-eq-preset-name" maxlength="40" placeholder="例如：书房 · 低音 +3" data-settings-admin data-settings-task="${SETTINGS_EQ_TASK}"${locked ? " disabled" : ""}></label>
-      ${settingsButton("settings-eq-preset-save", "保存当前曲线为预设", { admin: true, task: SETTINGS_EQ_TASK })}
-    </div>
-    ${savedRows ? settingsHTML`<div class="settings-eq-list"><h4>已保存的预设</h4>${savedRows}</div>` : ""}
-    <p class="settings-small" id="settings-eq-status" role="status">${esc(settingsEQStatusText())}</p>`;
-}
-function settingsPaintEQ() {
-  const el = $("#settings-eq-body"); if (!el) return;
-  const eq = SETTINGS.eq;
-  const signature = JSON.stringify([eq ? eq.devices.map(d => `${d.node}::${d.hw}`) : null, settingsEQDeviceKey(eq), eq ? eq.cfg : null, eq ? eq.bypass : false, eq ? eq.presets : null, typeof I18n !== "undefined" ? I18n.locale : "zh-CN"]);
-  if (el.dataset.signature === signature) return;
-  el.dataset.signature = signature;
-  el.innerHTML = settingsEQPanel();
-}
-function settingsPaintEQStatus() {
-  const el = $("#settings-eq-status"); if (el) el.textContent = settingsEQStatusText();
-}
-// The page reads the terminal list in more than one card: the seat summary on the
-// authorization block and the speaker picker on the EQ card both start from the same rows.
-// Sharing one in-flight read keeps the two cards looking at the same snapshot; the promise is
-// dropped as soon as it settles, so the next refresh sees the new terminals. Callers ask for
-// it lazily, which leaves a locked page issuing no request at all.
+// The authorization card counts the seats on the terminals, so a session read needs the
+// node list too. refreshKeys runs on more than one trigger — the loader, a language repaint, a
+// session flip — and one in-flight read keeps those from doubling up on the same request. The
+// promise is dropped as soon as it settles, so the next refresh sees the new terminals, and a
+// locked page asks for it lazily and issues nothing at all.
 function settingsNodesShared() {
   if (SETTINGS.nodesRead) return SETTINGS.nodesRead;
   const read = api("GET", "/nodes").then(nodes => {
@@ -1697,152 +1602,6 @@ function settingsNodesShared() {
   SETTINGS.nodesRead = read;
   read.catch(() => {}).then(() => { if (SETTINGS.nodesRead === read) SETTINGS.nodesRead = null; });
   return read;
-}
-// One read of every node's outputs rather than a second endpoint: the card is meant to look at the
-// same rows the device list already shows, and a console page tolerates a few small requests.
-async function settingsRefreshEQ(current) {
-  if (!$("#settings-eq-body")) return;
-  const seq = ++SETTINGS_EQ.seq;
-  const alive = () => (!current || current()) && seq === SETTINGS_EQ.seq;
-  if (!settingsAdmin()) { SETTINGS.eq = null; settingsPaintEQ(); return; }
-  settingsError("settings-eq-error", "");
-  try {
-    const nodes = await settingsNodesShared();
-    if (!alive()) return;
-    // Every terminal answers on its own connection, so the reads run together instead of
-    // queueing behind each other. Promise.all keeps the node order the remembered device
-    // lookup below depends on.
-    const reads = await Promise.all((Array.isArray(nodes) ? nodes : []).filter(n => n && n.node_id).map(async n => {
-      const read = await api("GET", `/nodes/${enc(n.node_id)}/devices`).catch(() => null);
-      return { node: n, read };
-    }));
-    if (!alive()) return;
-    const devices = [];
-    let totalSeen = 0;
-    for (const { node: n, read } of reads) {
-      for (const d of read?.devices || []) {
-        if (!d || !d.hw) continue;
-        totalSeen++;
-        // The EQ panel tunes speakers the operator actually turned on: disabled
-        // rows would only produce curves nothing plays through.
-        if (!d.enabled) continue;
-        devices.push({ node: n.node_id, alias: n.alias || n.name || n.node_id, hw: d.hw, name: d.name || d.reported_name || d.hw, transport: d.transport || "alsa" });
-      }
-    }
-    const presets = await api("GET", "/dsp/presets");
-    if (!alive()) return;
-    const remembered = settingsEQDeviceKey(SETTINGS.eq);
-    const picked = devices.find(d => `${d.node}::${d.hw}` === remembered) || devices[0] || null;
-    SETTINGS.eq = { devices, total: totalSeen, presets: Array.isArray(presets) ? presets : [], node: picked ? picked.node : "", hw: picked ? picked.hw : "", cfg: null, bypass: false, savedAt: 0, dirty: false };
-    settingsPaintEQ();
-    if (picked) await settingsLoadEQDevice(alive);
-  } catch (e) {
-    if (alive()) await settingsFailure(e, "settings-eq-error");
-  }
-}
-async function settingsLoadEQDevice(alive) {
-  const eq = SETTINGS.eq; if (!eq || !eq.node || !eq.hw) return;
-  const seq = SETTINGS_EQ.seq;
-  const settled = () => (!alive || alive()) && seq === SETTINGS_EQ.seq;
-  try {
-    const raw = await api("GET", `/nodes/${enc(eq.node)}/devices/${enc(eq.hw)}/dsp`);
-    if (!settled()) return;
-    eq.cfg = settingsEQReadConfig(raw); eq.bypass = !!raw?.bypass; eq.savedAt = 0; eq.dirty = false;
-    settingsPaintEQ();
-  } catch (e) { if (settled()) await settingsFailure(e, "settings-eq-error"); }
-}
-// Slider drags would otherwise be one PUT per step. The server cross-fades coefficients over a
-// short ramp, so one write per burst is both enough and click-free; a write that arrives while an
-// earlier one is still in flight stays queued instead of being dropped.
-function settingsEQSaveSoon() {
-  const eq = SETTINGS.eq; if (!eq) return;
-  eq.dirty = true;
-  clearTimeout(SETTINGS_EQ.timer);
-  SETTINGS_EQ.timer = setTimeout(settingsEQSave, 400);
-}
-async function settingsEQSave() {
-  clearTimeout(SETTINGS_EQ.timer);
-  const eq = SETTINGS.eq;
-  if (!eq || !eq.cfg || !eq.node || !eq.hw || !eq.dirty || !settingsAdmin()) return;
-  if (SETTINGS.busy.has(SETTINGS_EQ_TASK)) { SETTINGS_EQ.timer = setTimeout(settingsEQSave, 300); return; }
-  const seq = SETTINGS_EQ.seq, node = eq.node, hw = eq.hw;
-  const cfg = JSON.parse(JSON.stringify(eq.cfg));
-  eq.dirty = false;
-  SETTINGS.busy.add(SETTINGS_EQ_TASK); settingsApplyAccess(); settingsPaintEQStatus();
-  try {
-    await api("PUT", `/nodes/${enc(node)}/devices/${enc(hw)}/dsp`, cfg);
-    if (seq !== SETTINGS_EQ.seq || !SETTINGS.eq) return;
-    SETTINGS.eq.savedAt = Date.now();
-    settingsPaintEQStatus();
-  } catch (e) {
-    if (seq === SETTINGS_EQ.seq) await settingsFailure(e, "settings-eq-error");
-  } finally {
-    SETTINGS.busy.delete(SETTINGS_EQ_TASK); settingsApplyAccess();
-  }
-}
-function settingsEQPickDevice(key) {
-  const eq = SETTINGS.eq; if (!eq) return;
-  const at = key.indexOf("::");
-  const node = at > 0 ? key.slice(0, at) : "", hw = at > 0 ? key.slice(at + 2) : "";
-  if (!node || !hw || (node === eq.node && hw === eq.hw)) return;
-  clearTimeout(SETTINGS_EQ.timer);
-  SETTINGS_EQ.seq++;
-  eq.node = node; eq.hw = hw; eq.cfg = null; eq.bypass = false; eq.savedAt = 0; eq.dirty = false;
-  settingsPaintEQ();
-  settingsLoadEQDevice();
-}
-function settingsEQPickPreset(id) {
-  const eq = SETTINGS.eq; if (!eq || !eq.cfg) return;
-  const preset = eq.presets.find(p => p.id === id);
-  if (!preset) { eq.cfg.preset = id; return; }
-  // Choosing a curve moves the sliders; the enable switch stays as the listener left it.
-  const curve = settingsEQReadConfig(preset);
-  eq.cfg.preset = preset.id; eq.cfg.preamp = curve.preamp; eq.cfg.mode = curve.mode; eq.cfg.peq = curve.peq; eq.cfg.bands = curve.bands;
-}
-async function settingsEQPresetSave() {
-  const eq = SETTINGS.eq;
-  if (!eq || !eq.cfg || SETTINGS.busy.has(SETTINGS_EQ_TASK) || !settingsRequireAdmin()) return;
-  const input = $("#settings-eq-preset-name"), name = (input?.value || "").trim();
-  if (!name || Array.from(name).length > 40) { settingsError("settings-eq-error", "请填写 1-40 个字符的预设名称。"); return; }
-  const seq = SETTINGS_EQ.seq;
-  SETTINGS.busy.add(SETTINGS_EQ_TASK); settingsApplyAccess();
-  try {
-    const saved = await api("POST", "/dsp/presets", { name, config: eq.cfg });
-    if (!saved || !saved.id) throw new Error("服务端未返回预设标识，请刷新后重试。");
-    const presets = await api("GET", "/dsp/presets");
-    if (seq !== SETTINGS_EQ.seq || !SETTINGS.eq) return;
-    SETTINGS.eq.presets = Array.isArray(presets) ? presets : SETTINGS.eq.presets;
-    // Naming the curve also points this device at it, so the dropdown label stays the truth.
-    SETTINGS.eq.cfg.preset = saved.id;
-    await api("PUT", `/nodes/${enc(SETTINGS.eq.node)}/devices/${enc(SETTINGS.eq.hw)}/dsp`, SETTINGS.eq.cfg);
-    if (seq !== SETTINGS_EQ.seq || !SETTINGS.eq) return;
-    SETTINGS.eq.savedAt = Date.now();
-    if (input) input.value = "";
-    settingsToast(settingsT("已保存预设「{name}」。", { name: settingsEQPresetName(saved) }), "ok");
-    settingsPaintEQ();
-  } catch (e) { await settingsFailure(e, "settings-eq-error"); }
-  finally { SETTINGS.busy.delete(SETTINGS_EQ_TASK); settingsApplyAccess(); }
-}
-async function settingsEQPresetDelete(id) {
-  const eq = SETTINGS.eq;
-  if (!eq || SETTINGS.busy.has(SETTINGS_EQ_TASK) || !settingsRequireAdmin()) return;
-  const preset = eq.presets.find(p => p.id === id);
-  if (!preset) return;
-  const ok = await confirmDlg({ title: settingsT("删除 EQ 预设？"), message: settingsT("删除「{name}」只把它从下拉列表移除；正在使用该曲线的设备保持现有增益不变。", { name: settingsEQPresetName(preset) }), okText: settingsT("删除预设") });
-  if (!ok) return;
-  const seq = SETTINGS_EQ.seq;
-  SETTINGS.busy.add(SETTINGS_EQ_TASK); settingsApplyAccess();
-  try {
-    await api("DELETE", `/dsp/presets/${enc(id)}`);
-    if (seq !== SETTINGS_EQ.seq || !SETTINGS.eq) return;
-    // The device row keeps the gains it was built from; the server downgrades the dead label
-    // when it reads the curve back, so no rewrite is needed here.
-    SETTINGS.eq.presets = SETTINGS.eq.presets.filter(p => p.id !== id);
-    if (SETTINGS.eq.cfg && SETTINGS.eq.cfg.preset === id) SETTINGS.eq.cfg.preset = "custom";
-    settingsToast("预设已删除。", "ok");
-    settingsPaintEQ();
-  } catch (e) { await settingsFailure(e, "settings-eq-error"); }
-  finally { SETTINGS.busy.delete(SETTINGS_EQ_TASK); settingsApplyAccess(); }
 }
 async function settingsEnsureIdle() {
   const nodes = await api("GET", "/nodes");
@@ -2185,34 +1944,11 @@ Object.assign(ACT, {
   "album-regroup-apply": () => settingsAlbumRegroupApply(),
   "text-repair-preview": () => settingsTextRepairPreview(),
   "text-repair-apply": () => settingsTextRepairApply(),
-  "settings-eq-refresh": () => settingsRefreshEQ(),
-  "settings-eq-preset-save": () => settingsEQPresetSave(),
-  "settings-eq-preset-delete": ds => settingsEQPresetDelete(ds.id)
 });
 Object.assign(CHG, {
   "settings-restore-file": el => settingsRestoreFileChanged(el),
   "settings-mount-scan": el => settingsScanSync(el.dataset.id),
   "settings-dav-provider": el => settingsDavProvider(el.value),
-  "settings-eq-device": el => settingsEQPickDevice(el.value),
-  "settings-eq-enabled": el => { const eq = SETTINGS.eq; if (!eq || !eq.cfg) return; eq.cfg.enabled = el.checked; eq.savedAt = 0; settingsPaintEQStatus(); settingsEQSaveSoon(); },
-  // Picking a preset rewrites the whole slider set, so the panel repaints; a slider move only
-  // updates its own readout, which keeps the drag under the pointer.
-  "settings-eq-preset": el => { settingsEQPickPreset(el.value); settingsPaintEQ(); settingsEQSaveSoon(); },
-  "settings-eq-band": el => {
-    const eq = SETTINGS.eq; if (!eq || !eq.cfg) return;
-    const i = Number(el.dataset.band), gain = Number(el.value);
-    eq.cfg.bands[i] = gain; eq.cfg.preset = "custom"; eq.savedAt = 0;
-    const lab = $(`#settings-eq-band-${i}`); if (lab) lab.textContent = settingsEQFixed(gain);
-    const sel = $('#settings-eq-body [data-change="settings-eq-preset"]'); if (sel) sel.value = "custom";
-    settingsPaintEQStatus(); settingsEQSaveSoon();
-  },
-  "settings-eq-preamp": el => {
-    const eq = SETTINGS.eq; if (!eq || !eq.cfg) return;
-    eq.cfg.preamp = Number(el.value); eq.cfg.preset = "custom"; eq.savedAt = 0;
-    const val = $("#settings-eq-preamp-val"); if (val) val.textContent = settingsEQFixed(el.value);
-    const sel = $('#settings-eq-body [data-change="settings-eq-preset"]'); if (sel) sel.value = "custom";
-    settingsPaintEQStatus(); settingsEQSaveSoon();
-  }
 });
 function settingsCaptureAccess(event) {
   if (!settingsHere() || settingsAdmin()) return;
