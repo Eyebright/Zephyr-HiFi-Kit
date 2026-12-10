@@ -61,7 +61,7 @@ type backupSource struct {
 
 type backupTrack struct {
 	ID          string `json:"id"`
-	SourceID     string `json:"source_id"`
+	SourceID    string `json:"source_id"`
 	Path        string `json:"path"`
 	RelPath     string `json:"rel_path"`
 	Title       string `json:"title"`
@@ -104,10 +104,10 @@ func (v backupTrack) audioRelPath() (string, bool) {
 }
 
 type backupTrackIdentity struct {
-	ID      string `json:"id"`
+	ID       string `json:"id"`
 	SourceID string `json:"source_id"`
-	RelPath string `json:"rel_path"`
-	AddedAt int64  `json:"added_at"`
+	RelPath  string `json:"rel_path"`
+	AddedAt  int64  `json:"added_at"`
 }
 
 // backupCover carries album art metadata. Current exports never carry Data:
@@ -931,6 +931,14 @@ type LibraryMaintenanceStats struct {
 	LyricsBytes   int64 `json:"lyrics_bytes"`
 	LyricsSynced  int64 `json:"lyrics_synced"`
 	Albums        int64 `json:"albums"`
+	// Lyrics are cached per track, so the source split answers "where did the words come
+	// from" without a second read. embedded+sidecar+online+none covers every track: none
+	// counts the ones with no text, which includes a pending lookup and a confirmed miss.
+	LyricsEmbedded int64 `json:"lyrics_embedded"`
+	LyricsSidecar  int64 `json:"lyrics_sidecar"`
+	LyricsOnline   int64 `json:"lyrics_online"`
+	LyricsNone     int64 `json:"lyrics_none"`
+	LyricsPending  int64 `json:"lyrics_pending"`
 }
 
 func (s *Service) LibraryMaintenanceStatus() (LibraryMaintenanceStats, error) {
@@ -943,9 +951,15 @@ func (s *Service) LibraryMaintenanceStatus() (LibraryMaintenanceStats, error) {
 		(SELECT COUNT(*) FROM track_lyrics),
 		(SELECT COALESCE(SUM(LENGTH(text)),0) FROM track_lyrics),
 		(SELECT COALESCE(SUM(synced),0) FROM track_lyrics),
-		(SELECT COUNT(*) FROM (SELECT DISTINCT album, `+albumArtistSQL+` FROM tracks t WHERE t.album<>''))`).
+		(SELECT COUNT(*) FROM (SELECT DISTINCT album, `+albumArtistSQL+` FROM tracks t WHERE t.album<>'')),
+		(SELECT COUNT(*) FROM track_lyrics WHERE source='`+lyricsSourceEmbedded+`'),
+		(SELECT COUNT(*) FROM track_lyrics WHERE source='`+lyricsSourceSidecar+`'),
+		(SELECT COUNT(*) FROM track_lyrics WHERE source='`+lyricsSourceOnline+`'),
+		(SELECT COUNT(*) FROM tracks t LEFT JOIN track_lyrics l ON l.track_id=t.id WHERE l.track_id IS NULL OR trim(l.text)=''),
+		(SELECT COUNT(*) FROM track_lyrics WHERE source='`+lyricsSourcePending+`')`).
 		Scan(&out.Tracks, &out.Mounts, &out.Playlists, &out.History, &out.Covers, &out.Audit,
-			&out.CoversOrphan, &out.Lyrics, &out.LyricsBytes, &out.LyricsSynced, &out.Albums)
+			&out.CoversOrphan, &out.Lyrics, &out.LyricsBytes, &out.LyricsSynced, &out.Albums,
+			&out.LyricsEmbedded, &out.LyricsSidecar, &out.LyricsOnline, &out.LyricsNone, &out.LyricsPending)
 	if err != nil {
 		return out, ErrLibraryMaintenance
 	}
