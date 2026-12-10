@@ -178,10 +178,13 @@ func TestSettingsAutoScanIsTranslatedAndWired(t *testing.T) {
 		}
 	}
 	// One set of bounds for the whole page, and the default interval the stored 0 stands
-	// for, so the row never shows an empty field.
+	// for, so the row never shows an empty field. The folder loader is pinned in the shape
+	// SETTINGS_SECTION_LOADERS now calls it with (run(guard)), i.e. the freshness guard
+	// arrives as a parameter rather than being closed over, so a rewrite that quietly
+	// drops the guard still fails here.
 	for _, wiring := range []string{
 		`AUTO_SCAN_MIN = 1, AUTO_SCAN_MAX = 43200, AUTO_SCAN_DEFAULT_MINUTES = 30`,
-		`() => settingsRefreshFolders(current)`,
+		`current => settingsRefreshFolders(current)`,
 	} {
 		if !strings.Contains(code, wiring) {
 			t.Errorf("settings.js lost the automatic scan wiring %q", wiring)

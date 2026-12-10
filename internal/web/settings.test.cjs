@@ -14,7 +14,22 @@ const updateStatus = (server = {}) => response({ server: { state: "idle", curren
 // Isolated DOM and fetch doubles: never starts a browser or contacts a server.
 function harness() {
   const elements = new Map();
-  const element = (textContent = "", dataset = {}) => ({ textContent, innerHTML: "", dataset: { ...dataset }, style: {}, querySelector: () => null, querySelectorAll: () => [], setAttribute() {}, removeAttribute() {} });
+  // A stub element carries a working classList because the settings cards hide and reveal
+  // themselves through it (the discovered-USB card folds away when nothing is pending), and
+  // an assertion that a block was hidden has to be able to run against something real.
+  const element = (textContent = "", dataset = {}) => {
+    const cls = new Set();
+    return {
+      textContent, innerHTML: "", dataset: { ...dataset }, style: {},
+      classList: {
+        add: (...names) => names.forEach(n => cls.add(n)),
+        remove: (...names) => names.forEach(n => cls.delete(n)),
+        toggle: (name, on) => { if (on === undefined) { if (cls.has(name)) cls.delete(name); else cls.add(name); } else if (on) cls.add(name); else cls.delete(name); return cls.has(name); },
+        contains: name => cls.has(name)
+      },
+      querySelector: () => null, querySelectorAll: () => [], setAttribute() {}, removeAttribute() {}
+    };
+  };
   const h = { elements, calls: [], frames: [], scrolls: [] };
   const context = {
     console, URL, URLSearchParams, AbortController,
@@ -29,6 +44,7 @@ function harness() {
       assert.equal(opts.method || "GET", "GET");
       if (route === "/api/v1/settings/session") return response({ configured: true, authenticated: false, can_setup: false, secure_context: true });
       if (route === "/api/v1/update/status") return updateStatus();
+      if (route === "/api/v1/volumes/discoveries") return response({ pending: [], ignored: [] });
       throw new Error("Unexpected mock request: " + route);
     },
     __view: view => {
@@ -874,6 +890,36 @@ test("the source card counts from the materialized stats, never a folders browse
   assert.match(h2.elements.get("#settings-count-note").innerHTML, /计数暂不可用/);
   assert.equal(h2.run("SETTINGS.counts.size"), 0);
   assert.equal(h2.calls.filter(c => c.route.includes("category=folders")).length, 0);
+});
+
+// The discovered-USB card rides the same read as the source card, so it is painted from the
+// same function: a pending volume has to surface with its confirm controls, and an empty list
+// has to fold the card away instead of leaving an empty panel on the page.
+test("a pending USB volume shows the confirmation card and an empty list folds it", async () => {
+  const volume = { uuid: "ABCD-1234", label: "试音古璇", mount_point: "/run/music-usb/ABCD-1234", fs_type: "vfat", total_bytes: 34359738368, online: true };
+  const h = harness(); h.open("folders");
+  h.fetchHandler = route => {
+    if (route === "/api/v1/mounts") return response([]);
+    if (route === "/api/v1/library/stats") return response({});
+    if (route === "/api/v1/volumes/discoveries") return response({ pending: [volume], ignored: [] });
+    throw new Error("Unexpected mock request: " + route);
+  };
+  await h.run("settingsRefreshFolders(() => true)");
+  assert.equal(h.run("SETTINGS.discoveries.pending.length"), 1);
+  assert.equal(h.elements.get("#settings-discoveries").classList.contains("hidden"), false);
+  const body = h.elements.get("#settings-discoveries-body").innerHTML;
+  assert.match(body, /试音古璇/);
+  assert.match(body, /挂载为音乐源/, "the card offers confirmation, not automatic ingestion");
+  assert.match(body, /确认后才会挂载并扫描/);
+  assert.match(h.elements.get("#settings-discoveries-count").textContent, /1 个待确认/);
+
+  // Nothing pending and nothing ignored: the card is hidden, and a discovery failure leaves
+  // source management working (the folders read above still throws only on its own failure).
+  const h2 = harness(); h2.open("folders");
+  h2.fetchHandler = route => route === "/api/v1/volumes/discoveries" ? errorResponse(404, "not_found") : response(route === "/api/v1/mounts" ? [] : {});
+  await h2.run("settingsRefreshFolders(() => true)");
+  assert.equal(h2.run("SETTINGS.discoveries.pending.length"), 0);
+  assert.equal(h2.elements.get("#settings-discoveries").classList.contains("hidden"), true);
 });
 
 /* ---------- adding a WebDAV drive ---------- */
