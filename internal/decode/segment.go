@@ -25,6 +25,13 @@ func OpenSegment(path string, start, end uint64) (Decoder, error) {
 	if err != nil {
 		return nil, err
 	}
+	return segmentWindow(d, start, end)
+}
+
+// segmentWindow wraps an already-open decoder as the [start, end) window of its own sample
+// clock. It is OpenSegment's second half, separated so a decoder that was opened against a
+// specific target contract (the bitstream re-aim) can be windowed without a second probe.
+func segmentWindow(d Decoder, start, end uint64) (Decoder, error) {
 	total := d.TotalSamples()
 	if end == 0 || end > total {
 		end = total
@@ -34,6 +41,48 @@ func OpenSegment(path string, start, end uint64) (Decoder, error) {
 		return nil, fmt.Errorf("decode: empty sample window %d-%d", start, end)
 	}
 	return &segmentDecoder{Decoder: d, start: start, end: end}, nil
+}
+
+// Reaimable is the optional interface of a decoder whose output contract can be changed
+// without opening a different source.
+type Reaimable interface {
+	Reaim(target PCMFormat) (Decoder, error)
+}
+
+// Reaim is defined on the wrapper rather than promoted from the inner decoder: the window is
+// a property of this track, and a cue segment of a surround disc has to keep it while its
+// sample format changes.
+func (d *segmentDecoder) Reaim(target PCMFormat) (Decoder, error) {
+	inner, ok := d.Decoder.(Reaimable)
+	if !ok {
+		return nil, fmt.Errorf("decode: this source cannot be served as %s", target.Format)
+	}
+	n, err := inner.Reaim(target)
+	if err != nil {
+		return nil, err
+	}
+	return &segmentDecoder{Decoder: n, start: d.start, end: d.end}, nil
+}
+
+// Format reports the inner decoder's contract, which is the one the window is measured in.
+func (d *segmentDecoder) Bitstream() bool {
+	b, ok := d.Decoder.(interface{ Bitstream() bool })
+	return ok && b.Bitstream()
+}
+
+// Reaim re-aims a decoder at the terminal's PCM contract. ok is false when the decoder is a
+// plain file decoder, which is the caller's signal to use the generic conversion it would have
+// used before; err is set only when the source *is* a bitstream but the target is impossible.
+func Reaim(d Decoder, target PCMFormat) (nd Decoder, ok bool, err error) {
+	r, can := d.(Reaimable)
+	if !can {
+		return nil, false, nil
+	}
+	n, err := r.Reaim(target)
+	if err != nil {
+		return nil, true, err
+	}
+	return n, true, nil
 }
 
 // SeekSample moves the window's read head to a position inside the window.

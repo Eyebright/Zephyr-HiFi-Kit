@@ -63,8 +63,7 @@ const dtsSeekMargin uint64 = 1024
 // reach it costs one second of CPU per two minutes of music.
 type dtsDecoder struct {
 	path   string
-	rate   int
-	format PCMFormat
+	format PCMFormat // the disc's rate plus the sample format the terminal was given
 	total  uint64
 
 	cmd    *exec.Cmd
@@ -93,23 +92,60 @@ func dtsOutput(rate int) PCMFormat {
 //
 // The output format is fixed at S24LE/stereo rather than negotiated here: terminals
 // advertise pcm_s24le unconditionally, and zatserver's own capability check still
-// runs on the returned format, so a device that cannot take it falls through to the
-// regular conversion path exactly as it does for any other track.
+// runs on the returned format, so a device that cannot take it re-aims the same chain
+// with OpenBitstreamAt instead of falling through to the generic conversion.
 func openDTS(path string, pr media.ProbeResult) (Decoder, error) {
 	if !FFmpegAvailable() {
 		return nil, fmt.Errorf("%w（安装 ffmpeg 或用 HIFIHUB_FFMPEG 指向可执行文件）", ErrNoFFmpeg)
 	}
 	format := dtsOutput(pr.Rate)
-	d := &dtsDecoder{
-		path:   path,
-		rate:   format.Rate,
-		format: format,
-		total:  uint64(max(pr.DurationMS, 0)) * uint64(format.Rate) / 1000,
-	}
+	total := uint64(max(pr.DurationMS, 0)) * uint64(format.Rate) / 1000
+	return newDTSDecoder(path, format, total)
+}
+
+// newDTSDecoder spawns the conversion for a target contract whose length is already known.
+func newDTSDecoder(path string, format PCMFormat, total uint64) (Decoder, error) {
+	d := &dtsDecoder{path: path, format: format, total: total}
 	if err := d.restart(0); err != nil {
 		return nil, err
 	}
 	return d, nil
+}
+
+// Bitstream marks the decoder that shells out to a real decoder rather than reading the
+// samples the file header claims. zatserver needs to tell the two apart: the generic
+// conversion of the same path trusts that header, and on a DTS disc the header is a lie.
+func (d *dtsDecoder) Bitstream() bool { return true }
+
+// IsBitstream reports whether a decoder came from the bitstream path.
+func IsBitstream(d Decoder) bool {
+	b, ok := d.(interface{ Bitstream() bool })
+	return ok && b.Bitstream()
+}
+
+// Reaim returns the same source, decoded into the terminal's PCM contract instead of the
+// default 24-bit one. The downmix and the limiter chain are unchanged and the window is
+// inherited, because for a bitstream track the sample format is a property of the ffmpeg
+// command rather than of the file.
+//
+// The rate is not negotiable, and a target that changes it is refused rather than quietly
+// honoured: the console's positions and the cue window are counted in the disc's own samples,
+// so a chain emitting a different clock would place every seek and every track boundary in the
+// wrong spot. A device that cannot take 44.1 kHz is not what a DTS CD is played on, and an
+// error is better than audio that starts in the wrong track.
+func (d *dtsDecoder) Reaim(target PCMFormat) (Decoder, error) {
+	if target.Rate != d.format.Rate {
+		return nil, fmt.Errorf("decode: this disc is %d Hz, cannot be served at %d Hz", d.format.Rate, target.Rate)
+	}
+	if target.Channels != 2 {
+		return nil, fmt.Errorf("decode: a DTS disc downmixes to 2 channels, not %d", target.Channels)
+	}
+	switch target.Format {
+	case zat.S16LE, zat.S24LE, zat.S32LE:
+	default:
+		return nil, fmt.Errorf("decode: bitstream target format %q is not packed PCM", target.Format)
+	}
+	return newDTSDecoder(d.path, target, d.total)
 }
 
 func (d *dtsDecoder) Format() PCMFormat    { return d.format }
@@ -118,7 +154,11 @@ func (d *dtsDecoder) TotalSamples() uint64 { return d.total }
 // restart replaces the running ffmpeg with one whose next sample is `from`.
 func (d *dtsDecoder) restart(from uint64) error {
 	bpf := d.format.BytesPerFrame()
-	cmd := exec.Command(ffmpegPath(), dtsArgs(d.path, d.rate, from)...)
+	args, err := dtsArgs(d.path, d.format, from)
+	if err != nil {
+		return err
+	}
+	cmd := exec.Command(ffmpegPath(), args...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return err
@@ -137,7 +177,11 @@ func (d *dtsDecoder) restart(from uint64) error {
 }
 
 // dtsArgs builds the conversion command for a DTS disc, starting at sample `from`.
-func dtsArgs(path string, rate int, from uint64) []string {
+func dtsArgs(path string, out PCMFormat, from uint64) ([]string, error) {
+	codec, muxer, err := ffmpegPCMOutput(out.Format)
+	if err != nil {
+		return nil, err
+	}
 	// The child is aimed at a point before the target and the remainder is cut with
 	// atrim, so the worst case of a build that rounds the seek to a frame boundary is
 	// starting a little late — never bleeding the previous track in, which is what a
@@ -151,7 +195,7 @@ func dtsArgs(path string, rate int, from uint64) []string {
 	if seekFrom > 0 {
 		// Nine decimals is finer than one sample at any rate this serves, and the number is
 		// what the child is asked for, not what it is expected to round to.
-		args = append(args, "-ss", strconv.FormatFloat(float64(seekFrom)/float64(rate), 'f', 9, 64))
+		args = append(args, "-ss", strconv.FormatFloat(float64(seekFrom)/float64(out.Rate), 'f', 9, 64))
 	}
 	af := dtsFilter
 	if skip > 0 {
@@ -161,8 +205,8 @@ func dtsArgs(path string, rate int, from uint64) []string {
 	}
 	return append(args, "-i", path, "-map", "0:a:0",
 		"-af", af,
-		"-f", "s24le", "-acodec", "pcm_s24le",
-		"-ac", "2", "-ar", strconv.Itoa(rate), "pipe:1")
+		"-f", muxer, "-acodec", codec,
+		"-ac", strconv.Itoa(out.Channels), "-ar", strconv.Itoa(out.Rate), "pipe:1"), nil
 }
 
 // delivered is the sample position of the next byte the pipe will return.

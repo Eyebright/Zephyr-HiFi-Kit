@@ -17,7 +17,7 @@ import (
 // decoder never insists on a codec the file did not earn.
 
 func TestDTSArgsDownmixThenLimit(t *testing.T) {
-	joined := strings.Join(dtsArgs("/music/CDImage.wav", 44100, 0), " ")
+	joined := dtsJoined(t, "/music/CDImage.wav", s24At(44100), 0)
 	for _, want := range []string{
 		"-probesize 262144",
 		"-af aformat=sample_fmts=s32:channel_layouts=stereo,alimiter=limit=0.95:level=false",
@@ -53,13 +53,46 @@ func TestDTSArgsDownmixThenLimit(t *testing.T) {
 	}
 }
 
+// s24At is the contract openDTS serves by default, spelled out so the argument tests read
+// like the capability they are pinning rather than like a struct literal.
+func s24At(rate int) PCMFormat { return PCMFormat{Format: zat.S24LE, Rate: rate, Channels: 2} }
+
+// dtsJoined runs the argument builder and fails the test if it refuses the contract.
+func dtsJoined(t *testing.T, path string, out PCMFormat, from uint64) string {
+	t.Helper()
+	args, err := dtsArgs(path, out, from)
+	if err != nil {
+		t.Fatalf("dtsArgs(%s, %+v) = %v", path, out, err)
+	}
+	return strings.Join(args, " ")
+}
+
+// TestDTSArgsHonourTheTerminalFormat is the server-machine case: the built-in sound card is
+// served through a command-line player that accepts 16-bit PCM only, so the surround chain has
+// to arrive as pcm_s16le without losing the downmix or the guard. Emitting the file's own
+// pretend-PCM bytes instead is what plays as hiss.
+func TestDTSArgsHonourTheTerminalFormat(t *testing.T) {
+	joined := dtsJoined(t, "/music/CDImage.wav", PCMFormat{Format: zat.S16LE, Rate: 44100, Channels: 2}, 0)
+	for _, want := range []string{"-f s16le", "-acodec pcm_s16le", "-ar 44100", "-ac 2"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("16-bit target missing %q\nfull: %s", want, joined)
+		}
+	}
+	if !strings.Contains(joined, "aformat=sample_fmts=s32:channel_layouts=stereo,alimiter=limit=0.95:level=false") {
+		t.Errorf("the downmix and the guard are the point of this chain: %s", joined)
+	}
+	if strings.Contains(joined, "pcm_s24le") {
+		t.Errorf("the target format must not leak the default: %s", joined)
+	}
+}
+
 func TestDTSArgsSeekLandsBehindTheTarget(t *testing.T) {
 	// 11700024 is the cue_start of track 2 of the disc this path was written for. The
 	// measured behaviour of ffmpeg's input seek on that file is exact, but the argument
 	// builder keeps one frame of slack and trims it back off, so a build that rounds the
 	// drop to a DTS frame boundary starts late by at most a frame instead of carrying the
 	// previous track's tail into this one.
-	joined := strings.Join(dtsArgs("a.wav", 44100, 11700024), " ")
+	joined := dtsJoined(t, "a.wav", s24At(44100), 11700024)
 	if !strings.Contains(joined, "-ss 265.283446712") {
 		t.Errorf("expected a seek to one frame before the target, got %s", joined)
 	}
@@ -69,7 +102,7 @@ func TestDTSArgsSeekLandsBehindTheTarget(t *testing.T) {
 }
 
 func TestDTSArgsSmallOffsetDoesNotSeekBelowZero(t *testing.T) {
-	joined := strings.Join(dtsArgs("a.wav", 44100, 500), " ")
+	joined := dtsJoined(t, "a.wav", s24At(44100), 500)
 	if strings.Contains(joined, " -ss ") {
 		t.Errorf("no seek is needed inside the first frame: %s", joined)
 	}

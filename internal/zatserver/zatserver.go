@@ -454,8 +454,12 @@ type playState struct {
 	dop          bool
 	dsdRate      int
 	converted    bool
-	bitPerfect   bool
-	dsp          *dsp.Engine
+	// bitstream is the contract a surround disc was re-aimed at, zero when the source is a
+	// file whose own header can be trusted. A seek has to rebuild the same chain rather than
+	// the generic conversion, which would read the fake PCM header and stream the bitstream.
+	bitstream  decode.PCMFormat
+	bitPerfect bool
+	dsp        *dsp.Engine
 	// dlna is set for a renderer session: the pull stream the device was given and the
 	// position bookkeeping behind it. A renderer takes no frames, so nothing here is consulted
 	// by the pump — it is consulted by the poll that asks the device where it has got to.
@@ -990,6 +994,8 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 	// SETUP ack cannot reveal that. Default DSD to safe server-side PCM; DoP is
 	// opt-in per device for confirmed DoP-capable DACs.
 	earlyConverted := false
+	// bitstreamTarget is the contract a surround disc ends up served at, empty otherwise.
+	var bitstreamTarget decode.PCMFormat
 	if dop && s.deviceDSDMode(nodeID, target.HW) != "dop" {
 		want := negotiatePCM(decode.PCMFormat{Format: zat.S24LE, Rate: dec.Format().Rate, Channels: dec.Format().Channels}, caps)
 		dec.Close()
@@ -1003,13 +1009,15 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 	if !dop && !track.MQA {
 		want := negotiatePCM(format, caps)
 		if want != format {
+			nd, isBit, cerr := convertedSource(sourcePath, dec, want, track.CueStart, track.CueEnd, track.DurationMS)
 			dec.Close()
-			nd, cerr := openConvertedWindow(sourcePath, want.Format, want.Rate, want.Channels, track.CueStart, track.CueEnd, track.DurationMS)
 			if cerr != nil {
 				return "", fmt.Errorf("终端 PCM 能力转换不可用（%d Hz/%d ch/%s）：%w", want.Rate, want.Channels, want.Format, cerr)
 			}
-			dec, earlyConverted = nd, true
-			format = dec.Format()
+			dec, format, earlyConverted = nd, nd.Format(), true
+			if isBit {
+				bitstreamTarget = want
+			}
 		}
 	}
 
@@ -1070,6 +1078,7 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 	}
 	ps.format, ps.channels, ps.device, ps.totalSamples, ps.rate, ps.mqa = format.Format, format.Channels, device, dec.TotalSamples(), format.Rate, track.MQA
 	ps.dop, ps.dsdRate, ps.converted = dop, dsdRate, earlyConverted
+	ps.bitstream = bitstreamTarget
 	// Superseding the previous stream and installing this one is a single step.
 	// Reading e.play, cancelling it, waiting for its STOP frame and replacing it
 	// have to be atomic per endpoint: spread across this function they let two
@@ -1160,10 +1169,29 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 			}
 			wantFormat := selectFormat(format.Format, caps)
 			wantChannels := selectChannels(format.Channels, caps)
+			want := decode.PCMFormat{Format: wantFormat, Rate: rate, Channels: wantChannels}
+			bitstream := decode.IsBitstream(dec)
 			dec.Close()
-			nd, cerr := openConvertedWindow(sourcePath, wantFormat, rate, wantChannels, track.CueStart, track.CueEnd, track.DurationMS)
+			var nd decode.Decoder
+			var cerr error
+			if bitstream {
+				// Same reason as the capability downgrade above: the generic conversion believes
+				// the disc's own header. A terminal that needs a different *rate* cannot be served
+				// at all, because the cue window and every seek position are disc samples.
+				if rate != format.Rate {
+					return fmt.Errorf("环绕碟按 %d Hz 解码，终端要求的 %d Hz 会移动曲目边界", format.Rate, rate)
+				}
+				nd, cerr = reopenBitstreamSource(sourcePath, track.CueStart, track.CueEnd, want)
+			} else {
+				nd, cerr = openConvertedWindow(sourcePath, wantFormat, rate, wantChannels, track.CueStart, track.CueEnd, track.DurationMS)
+			}
 			if cerr != nil {
 				return cerr
+			}
+			if bitstream {
+				// Only once the new chain exists: a seek must rebuild this contract, and a failed
+				// attempt has to leave the session on whatever path it actually ended up on.
+				ps.bitstream = want
 			}
 			dec = nd
 			format = dec.Format()
@@ -1545,10 +1573,72 @@ func (s *Server) openTrackDecoder(track library.Track, ps *playState) (decode.De
 	if err != nil {
 		return nil, err
 	}
+	return reopenLocalSource(path, track, ps)
+}
+
+// reopenLocalSource is openTrackDecoder's file half, split out so the routing between the three
+// ways a reopened track can be produced is testable without a library, a disc or ffmpeg. The
+// order is the point: a surround disc outranks the generic window conversion, because the
+// conversion would ask ffmpeg to read the WAV as the PCM its header claims — the noise this path
+// exists to prevent — and a seek that fell off the disc chain would also change what the
+// terminal was promised.
+var reopenLocalSource = func(path string, track library.Track, ps *playState) (decode.Decoder, error) {
+	if ps.bitstream.Rate > 0 {
+		return reopenBitstreamSource(path, track.CueStart, track.CueEnd, ps.bitstream)
+	}
 	if ps.converted {
 		return openConvertedWindow(path, ps.format, ps.rate, ps.channels, track.CueStart, track.CueEnd, track.DurationMS)
 	}
 	return openTrackFile(path, track)
+}
+
+// convertedSource picks the decoder that serves the terminal's PCM contract for a track whose
+// first decoder did not. A bitstream disc is re-aimed, which keeps the downmix and the limiter in
+// the chain; anything else takes the generic window conversion, which is correct exactly when the
+// file's own header describes its audio. The second result says the disc chain was used, and the
+// seek path needs it to rebuild the same one rather than falling back to the generic converter.
+var convertedSource = func(path string, dec decode.Decoder, want decode.PCMFormat, start, end uint64, durationMS int) (decode.Decoder, bool, error) {
+	if decode.IsBitstream(dec) {
+		nd, err := reopenBitstream(dec, want)
+		if err != nil {
+			return nil, true, err
+		}
+		return nd, true, nil
+	}
+	nd, err := openConvertedWindow(path, want.Format, want.Rate, want.Channels, start, end, durationMS)
+	if err != nil {
+		return nil, false, err
+	}
+	return nd, false, nil
+}
+
+// reopenBitstream is the re-aim seam for the capability downgrade: it turns the decoder that
+// was just opened into one that serves the terminal's format. It is a var so the routing tests
+// can watch which chain a surround track ends up on without ffmpeg or a disc.
+var reopenBitstream = func(dec decode.Decoder, want decode.PCMFormat) (decode.Decoder, error) {
+	nd, ok, err := decode.Reaim(dec, want)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, fmt.Errorf("decode: this source cannot be served as %s", want.Format)
+	}
+	return nd, nil
+}
+
+// reopenBitstreamSource is the same re-aim on the seek path, where no decoder is in hand: the
+// source is opened, windowed like any other cue track, and aimed at the stored contract.
+var reopenBitstreamSource = func(path string, start, end uint64, target decode.PCMFormat) (decode.Decoder, error) {
+	dec, err := decode.OpenSegment(path, start, end)
+	if err != nil {
+		return nil, err
+	}
+	nd, err := reopenBitstream(dec, target)
+	dec.Close()
+	if err != nil {
+		return nil, err
+	}
+	return nd, nil
 }
 
 // reSetup rebuilds the terminal's render session at a seek target: a fresh
