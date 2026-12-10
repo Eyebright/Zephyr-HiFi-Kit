@@ -32,6 +32,7 @@ const (
 	KindUpdateApplied     = "update_applied"
 	KindUpdateFailed      = "update_failed"
 	KindMountAnomaly      = "mount_anomaly"
+	KindVolumePending     = "volume_pending"
 	KindDiskSpace         = "disk_space"
 	KindFleetUpdateFailed = "fleet_update_failed"
 )
@@ -317,6 +318,42 @@ func (s *Service) Scan() (int, error) {
 			}
 		}
 	}
+	// USB discovery prompts: every pending volume keeps one open info alert
+	// (keyed by volume UUID) until the operator mounts or ignores it. Ignoring
+	// and confirmation both remove the row from the pending list, which is what
+	// auto-resolves the notice here.
+	if s.lib != nil {
+		discoveries, err := s.lib.ListDiscoveredVolumes()
+		if err != nil {
+			return count, err
+		}
+		pending := map[string]bool{}
+		for _, d := range discoveries {
+			if d.State != library.DiscoveryPending {
+				continue
+			}
+			pending[d.UUID] = true
+			name := d.Label
+			if name == "" {
+				name = d.MountPoint
+			}
+			msg := "发现 U 盘 " + name + "（" + volumeSizeText(d.TotalBytes)
+			if d.FsType != "" {
+				msg += " " + d.FsType
+			}
+			msg += "），等待确认是否添加为音乐源"
+			raised, err := s.upsertOpen(KindVolumePending, d.UUID, domain.SeverityInfo, msg, now)
+			if err != nil {
+				return count, err
+			}
+			if raised {
+				count++
+			}
+		}
+		if err := s.resolvePendingVolumes(pending); err != nil {
+			return count, err
+		}
+	}
 	// Disk pressure alerts.
 	targets := []metrics.DiskTarget{{Path: s.dataDir, Kind: "data"}}
 	if s.lib != nil {
@@ -432,6 +469,52 @@ func (s *Service) resolveByKind(kind, nodeID string) error {
 	_, err := s.db.Exec(`UPDATE alerts SET status=?,resolved_at=? WHERE kind=? AND COALESCE(node_id,'')=? AND status=?`,
 		domain.AlertResolved, time.Now().Unix(), kind, nodeID, domain.AlertOpen)
 	return err
+}
+
+// resolvePendingVolumes closes volume_pending alerts whose UUID is no longer
+// awaiting confirmation (mounted, ignored or removed since the last scan).
+func (s *Service) resolvePendingVolumes(stillPending map[string]bool) error {
+	rows, err := s.db.Query(`SELECT DISTINCT COALESCE(node_id,'') FROM alerts WHERE kind=? AND status=?`,
+		KindVolumePending, domain.AlertOpen)
+	if err != nil {
+		return err
+	}
+	stale := []string{}
+	for rows.Next() {
+		var uuid string
+		if err := rows.Scan(&uuid); err != nil {
+			rows.Close()
+			return err
+		}
+		if !stillPending[uuid] {
+			stale = append(stale, uuid)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	for _, uuid := range stale {
+		if err := s.resolveByKind(KindVolumePending, uuid); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// volumeSizeText renders a capacity for the alert message; an unreadable
+// capacity shows as unknown rather than a misleading zero.
+func volumeSizeText(bytes int64) string {
+	if bytes <= 0 {
+		return "容量未知"
+	}
+	const gib = 1024 * 1024 * 1024
+	const mib = 1024 * 1024
+	if bytes >= gib {
+		return fmt.Sprintf("%.0fGB", float64(bytes)/gib)
+	}
+	return fmt.Sprintf("%.0fMB", float64(bytes)/mib)
 }
 
 // Cleanup removes resolved or acknowledged alerts older than the given cutoff,

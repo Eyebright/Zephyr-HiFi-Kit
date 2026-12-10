@@ -8,6 +8,11 @@
 // The library keeps tracks indexed by source id; a disappearing drive marks
 // the source offline but never deletes rows, so a replug restores the index
 // with an incremental scan rather than a full rebuild.
+//
+// A first-time volume is not registered automatically: the manager only files
+// it for operator confirmation (see library.DiscoveredVolume). An operator
+// approves it once, and every later replug of that same volume UUID follows
+// the saved source without another prompt.
 package volume
 
 import (
@@ -30,6 +35,16 @@ type Event struct {
 	// Label is the human-readable volume label, if any. Used as the default
 	// source name when a new source is registered.
 	Label string
+	// FsType is the filesystem name (exFAT, NTFS, ext4, ...). The confirmation
+	// prompt shows it; empty when the platform could not read it.
+	FsType string
+	// TotalBytes is the volume's total capacity, shown in the confirmation
+	// prompt. Zero when the platform could not read it.
+	TotalBytes int64
+	// Removable reports that the volume arrived through USB or is otherwise
+	// removable media. The manager drops appeared events for fixed disks, so an
+	// internal SATA/NVMe volume never reaches the library at all.
+	Removable bool
 	// At is when the platform reported the event. The manager uses it for
 	// debouncing, not for storage.
 	At time.Time
@@ -62,9 +77,13 @@ type Watcher interface {
 // it as an interface lets the unit tests substitute a fake without pulling in
 // SQLite.
 type Library interface {
-	// VolumeAppeared registers or re-enables a source for the volume. It
-	// returns the source id so the caller can track scans.
-	VolumeAppeared(ctx context.Context, uuid, mountPoint, label string) (sourceID string, err error)
+	// VolumeAppeared records a discovered volume. A volume the operator has
+	// already confirmed (a source row carries its UUID) is brought online and
+	// rescanned; any other volume is only filed as pending confirmation, never
+	// mounted or scanned, until the operator approves it in the console. It
+	// returns the source id when the volume was registered as a source, and an
+	// empty id when it was filed for confirmation or ignored.
+	VolumeAppeared(ctx context.Context, ev Event) (sourceID string, err error)
 	// VolumeDisappeared marks the source offline. It must not delete tracks.
 	VolumeDisappeared(ctx context.Context, uuid string) error
 }
@@ -125,7 +144,15 @@ func (m *Manager) Run(ctx context.Context) {
 				if ev.MountPoint == "" {
 					continue
 				}
-				if _, err := m.lib.VolumeAppeared(ctx, ev.UUID, ev.MountPoint, ev.Label); err != nil {
+				// Fixed disks never enter the confirm flow at all: the watcher
+				// marks every appeared event with its media type, and anything
+				// that is not USB/removable is dropped here rather than reaching
+				// the library (the v0.95 boot-enumeration fix stopped the
+				// startup case; this stops a fixed volume mounted at runtime).
+				if !ev.Removable {
+					continue
+				}
+				if _, err := m.lib.VolumeAppeared(ctx, ev); err != nil {
 					// Logged inside the library; the manager's job is to keep
 					// the loop alive for the next event.
 					continue

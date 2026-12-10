@@ -21,6 +21,11 @@ var (
 	procFindVolumeClose               = modkernel32.NewProc("FindVolumeClose")
 	procGetVolumePathNamesForVolumeName = modkernel32.NewProc("GetVolumePathNamesForVolumeNameW")
 	procGetVolumeInformation          = modkernel32.NewProc("GetVolumeInformationW")
+	procGetDriveType                  = modkernel32.NewProc("GetDriveTypeW")
+	procGetDiskFreeSpaceExW           = modkernel32.NewProc("GetDiskFreeSpaceExW")
+	procCreateFileW                   = modkernel32.NewProc("CreateFileW")
+	procDeviceIoControl               = modkernel32.NewProc("DeviceIoControl")
+	procCloseHandle                   = modkernel32.NewProc("CloseHandle")
 
 	moduser32 = syscall.NewLazyDLL("user32.dll")
 	procRegisterClassExW          = moduser32.NewProc("RegisterClassExW")
@@ -177,11 +182,15 @@ func (w *windowsWatcher) runEventDriven(ctx context.Context, ch chan<- Event, ex
 							}
 
 							// Get mount point for appeared events.
-							var mountPoint, label string
+							var mountPoint, label, fsType string
+							var totalBytes int64
+							var removable bool
 							if kind == EventAppeared {
 								if mps, err := getVolumeMountPoints(name); err == nil && len(mps) > 0 {
 									mountPoint = mps[0]
 									label = getVolumeLabel(mountPoint)
+									fsType, totalBytes = queryVolumeInfo(mountPoint)
+									removable = isRemovableMedia(mountPoint)
 								}
 							}
 
@@ -195,6 +204,9 @@ func (w *windowsWatcher) runEventDriven(ctx context.Context, ch chan<- Event, ex
 										UUID:       uuid,
 										Label:      label,
 										MountPoint: mountPoint,
+										FsType:     fsType,
+										TotalBytes: totalBytes,
+										Removable:  removable,
 										At:         time.Now(),
 									}:
 									case <-ctx.Done():
@@ -260,6 +272,9 @@ func (w *windowsWatcher) runPolling(ctx context.Context, ch chan<- Event, existi
 						UUID:       vol.uuid,
 						Label:      vol.label,
 						MountPoint: vol.mountPoint,
+						FsType:     vol.fsType,
+						TotalBytes: vol.totalBytes,
+						Removable:  vol.removable,
 						At:         time.Now(),
 					}:
 					case <-ctx.Done():
@@ -433,6 +448,124 @@ type volumeInfo struct {
 	uuid       string
 	label      string
 	mountPoint string
+	fsType     string
+	totalBytes int64
+	removable  bool
+}
+
+// Windows drive-type return codes from GetDriveTypeW.
+const (
+	DRIVE_NO_ROOT_DIR = 1
+	DRIVE_REMOVABLE   = 2
+	DRIVE_FIXED       = 3
+	DRIVE_REMOTE      = 4
+	DRIVE_CDROM       = 5
+	DRIVE_RAMDISK     = 6
+)
+
+// STORAGE_BUS_TYPE.BusTypeUsb and the query IOCTL for USB-bus detection.
+const (
+	busTypeUsb             = 7
+	ioctlStorageQueryProperty = 0x002D1400
+	storageDeviceProperty   = 0
+)
+
+// queryVolumeInfo fills the filesystem name and total capacity for a mount
+// point. A failure leaves the field empty/zero: the confirmation prompt simply
+// shows less, and discovery must never be blocked on a metadata read.
+func queryVolumeInfo(mountPoint string) (fsType string, totalBytes int64) {
+	var volumeName [syscall.MAX_PATH]uint16
+	var fsName [syscall.MAX_PATH]uint16
+	var serial, maxComponent, flags uint32
+	ret, _, _ := procGetVolumeInformation.Call(
+		uintptr(unsafe.Pointer(syscall.StringToUTF16Ptr(mountPoint))),
+		uintptr(unsafe.Pointer(&volumeName[0])),
+		uintptr(syscall.MAX_PATH),
+		uintptr(unsafe.Pointer(&serial)),
+		uintptr(unsafe.Pointer(&maxComponent)),
+		uintptr(unsafe.Pointer(&flags)),
+		uintptr(unsafe.Pointer(&fsName[0])),
+		uintptr(syscall.MAX_PATH),
+	)
+	if ret != 0 {
+		fsType = syscall.UTF16ToString(fsName[:])
+	}
+	var freeAvailable, total, free uint64
+	ret, _, _ = procGetDiskFreeSpaceExW.Call(
+		uintptr(unsafe.Pointer(syscall.StringToUTF16Ptr(mountPoint))),
+		uintptr(unsafe.Pointer(&freeAvailable)),
+		uintptr(unsafe.Pointer(&total)),
+		uintptr(unsafe.Pointer(&free)),
+	)
+	if ret != 0 {
+		totalBytes = int64(total)
+	}
+	return fsType, totalBytes
+}
+
+// isRemovableMedia reports whether the volume at mountPoint arrived through
+// USB or is otherwise removable media. Fixed internal disks (the C:/D: drives
+// that hung the v0.95 boot scan) return false, so the manager drops them before
+// they can ever be filed for confirmation or scanned.
+func isRemovableMedia(mountPoint string) bool {
+	driveType, _, _ := procGetDriveType.Call(
+		uintptr(unsafe.Pointer(syscall.StringToUTF16Ptr(mountPoint))),
+	)
+	switch driveType {
+	case DRIVE_REMOVABLE:
+		return true
+	case DRIVE_FIXED:
+		// An externally-attached disk in a USB enclosure still reports as fixed
+		// media; confirm it is on the USB bus before treating it as a source.
+		return busTypeIsUSB(mountPoint)
+	default:
+		return false
+	}
+}
+
+// busTypeIsUSB opens \\.\X: and reads STORAGE_DEVICE_DESCRIPTOR.BusType. It
+// returns false for any failure, so an inaccessible or non-USB disk is never
+// mistaken for removable media.
+func busTypeIsUSB(mountPoint string) bool {
+	root := mountPoint
+	if len(root) >= 2 && root[1] == ':' {
+		root = `\\.\` + root[:2]
+	} else {
+		return false
+	}
+	handle, _, _ := procCreateFileW.Call(
+		uintptr(unsafe.Pointer(syscall.StringToUTF16Ptr(root))),
+		0, // query only, no read/write access needed
+		uintptr(0x00000001|0x00000002), // FILE_SHARE_READ|FILE_SHARE_WRITE
+		0,
+		3, // OPEN_EXISTING
+		0,
+		0,
+	)
+	if handle == uintptr(^uint32(0)) || handle == 0 { // INVALID_HANDLE_VALUE
+		return false
+	}
+	defer procCloseHandle.Call(handle)
+	// STORAGE_PROPERTY_QUERY: PropertyId, QueryType (both DWORD), then bytes.
+	var query [8]byte // storageDeviceProperty (0), StandardQuery (0)
+	var desc [256]byte
+	var returned uint32
+	ret, _, _ := procDeviceIoControl.Call(
+		handle,
+		uintptr(ioctlStorageQueryProperty),
+		uintptr(unsafe.Pointer(&query[0])),
+		uintptr(len(query)),
+		uintptr(unsafe.Pointer(&desc[0])),
+		uintptr(len(desc)),
+		uintptr(unsafe.Pointer(&returned)),
+		0,
+	)
+	if ret == 0 || returned < 20 {
+		return false
+	}
+	// BusType is a DWORD at offset 16 in STORAGE_DEVICE_DESCRIPTOR.
+	bus := *(*uint32)(unsafe.Pointer(&desc[16]))
+	return bus == busTypeUsb
 }
 
 // enumerateVolumes returns all currently mounted volumes with their UUIDs.
@@ -471,10 +604,14 @@ func enumerateVolumes() ([]volumeInfo, error) {
 				if mp != "" && len(mp) >= 2 && mp[1] == ':' {
 					// This is a drive letter like "C:\"
 					label := getVolumeLabel(mp)
+					fsType, total := queryVolumeInfo(mp)
 					volumes = append(volumes, volumeInfo{
 						uuid:       uuid,
 						label:      label,
 						mountPoint: mp,
+						fsType:     fsType,
+						totalBytes: total,
+						removable:  isRemovableMedia(mp),
 					})
 				}
 			}

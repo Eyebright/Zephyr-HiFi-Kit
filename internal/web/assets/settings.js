@@ -48,6 +48,7 @@ function settingsTranslatedList(items, columns) {
 const SETTINGS = {
   section: "profile", session: null, sessionError: "", authBusy: false,
   epoch: 0, refreshSeq: 0, sessionSeq: 0, authSeq: 0, busy: new Set(), mounts: [], counts: new Map(),
+  discoveries: null, ignoredOpen: false,
   maintenance: null, metadataPreview: null, metadataSeq: 0, albumRegroupPreview: null, albumRegroupSeq: 0, observer: null, pendingJump: "", eq: null,
   loaded: new Set(), nodesRead: null
 };
@@ -435,6 +436,7 @@ function settingsFoldersShell() {
   return settingsHTML`<section class="card"><h3>${icon("plus", 16)} ${settingsT("添加音乐源")}</h3><p>${settingsT("请输入服务端上的绝对目录。")}</p>
     <form data-settings-form="settings-local-add" class="settings-source-add"><fieldset data-settings-admin data-settings-task="local" ${settingsAdmin() ? "" : "disabled"}><label class="field" for="settings-local-path"><span>${settingsT("服务端绝对目录")}</span><input id="settings-local-path" class="inp mono" placeholder="${settingsT("例如 /srv/music 或 D:\\Music")}" required></label>${settingsButton("settings-local-add", settingsT("添加本地目录"), { icon: "plus", admin: true, task: "local", className: "primary" })}</fieldset></form>
     <div class="settings-card-foot"><span class="btn-row">${settingsButton("settings-nas-add", settingsT("添加 NAS 共享"), { icon: "folder", admin: true })}${settingsButton("settings-webdav-add", settingsT("添加 WebDAV 网盘"), { icon: "globe", admin: true })}${settingsButton("settings-baidu-add", settingsT("添加百度网盘"), { icon: "cloud", admin: true })}</span></div><div id="settings-folder-error" role="status" aria-live="polite"></div></section>
+    <section id="settings-discoveries" class="card hidden" aria-label="${settingsT("发现的 U 盘")}"><div class="settings-card-head"><h3>${icon("box", 16)} ${settingsT("发现的 U 盘")}</h3><span id="settings-discoveries-count" class="settings-small"></span></div><div id="settings-discoveries-body"></div></section>
     <section id="settings-allowed-roots" class="card"><div class="settings-card-head"><h3>${icon("shield", 16)} ${settingsT("本地目录白名单")}</h3><span id="settings-roots-status" class="settings-small"></span></div><p class="settings-small">${settingsT("限定添加本地音乐源时可浏览的顶层目录。留空则不限制。")}</p><div id="settings-roots-list"></div><form data-settings-form="settings-roots-save" class="settings-source-add"><fieldset data-settings-admin ${settingsAdmin() ? "" : "disabled"}><label class="field" for="settings-roots-input"><span>${settingsT("白名单路径（每行一个绝对路径）")}</span><textarea id="settings-roots-input" class="inp mono" rows="3" placeholder="/srv/music&#10;/mnt/nas/music"></textarea></label><div id="settings-roots-error" role="status" aria-live="polite"></div>${settingsButton("settings-roots-save", settingsT("保存白名单"), { icon: "check", admin: true, className: "primary" })}</fieldset></form></section>
     <section class="card"><div class="settings-card-head"><h3>${settingsT("已配置音乐源")}</h3><span id="settings-source-count" class="settings-small">${settingsT("正在读取…")}</span></div><div id="settings-sources">${settingsNote("正在读取音乐源…")}</div><div id="settings-count-note"></div><p class="settings-small">${settingsT("同一地址会复用索引；跨服务端请使用音乐 JSON 备份。")}</p></section>
     <section id="settings-folder-editor" class="card hidden" aria-label="${settingsT("编辑音乐源")}"></section>`;
@@ -442,6 +444,60 @@ function settingsFoldersShell() {
 // Three source kinds share one card: a server-local folder, an SMB/NAS share and a
 // remote WebDAV drive. Anything that is not explicitly one of the first two stays SMB,
 // because older rows carry no kind column at all.
+// --- USB volume discovery (confirm before mounting) ---
+// A freshly plugged USB volume only files a pending card here; nothing mounts
+// or scans until the operator clicks. Ignoring remembers the volume UUID so
+// replugs stay silent, and the ignored list stays reachable via 恢复.
+function settingsVolumeSize(bytes) {
+  const n = Number(bytes);
+  if (!Number.isFinite(n) || n <= 0) return settingsT("容量未知");
+  const gib = 1024 * 1024 * 1024, mib = 1024 * 1024;
+  if (n >= gib) return settingsT("{size} GB", { size: settingsNumber(Math.round(n / gib)) });
+  return settingsT("{size} MB", { size: settingsNumber(Math.round(n / mib)) });
+}
+function settingsDiscoveryName(d) { return d.label || d.mount_point || d.uuid; }
+function settingsPaintDiscoveries() {
+  const card = $("#settings-discoveries"); if (!card) return;
+  const body = $("#settings-discoveries-body"); if (!body) return;
+  const ds = SETTINGS.discoveries;
+  if (!ds || (!ds.pending.length && !ds.ignored.length)) { card.classList.add("hidden"); return; }
+  card.classList.remove("hidden");
+  const count = $("#settings-discoveries-count");
+  if (count) count.textContent = ds.pending.length ? settingsT("{count} 个待确认", { count: settingsNumber(ds.pending.length) }) : settingsT("全部已处理");
+  const rows = ds.pending.map(d => {
+    const task = "volume:" + d.uuid, busy = SETTINGS.busy.has(task);
+    return settingsHTML`<article class="settings-source"><div class="settings-source-top">${icon("box", 20)}<div class="settings-source-title"><strong>${esc(settingsDiscoveryName(d))}</strong><span class="mono">${esc(d.mount_point || "—")}</span></div>${settingsBadge(d.fs_type || "USB", "blue")}</div>
+      <div class="settings-source-meta">${settingsBadge(busy ? "处理中…" : d.online ? "在位" : "已拔出", busy ? "info" : d.online ? "ok" : "warn")}<span>${esc(settingsVolumeSize(d.total_bytes))}</span>${d.label ? settingsHTML`<span class="mono">${esc(d.uuid)}</span>` : ""}</div>
+      <div class="settings-source-actions">${settingsButton("settings-volume-mount", "挂载为音乐源", { id: d.uuid, admin: true, task, icon: "plus", className: "primary sm", blocked: !d.online || busy })}${settingsButton("settings-volume-ignore", "忽略", { id: d.uuid, admin: true, task, blocked: busy })}</div></article>`;
+  }).join("");
+  let ignoredBlock = "";
+  if (ds.ignored.length) {
+    const open = SETTINGS.ignoredOpen;
+    ignoredBlock = settingsHTML`<div class="settings-ignored-volumes">
+      ${settingsButton("settings-volume-toggle-ignored", open ? settingsT("收起已忽略的 U 盘") : settingsT("{count} 个 U 盘已忽略", { count: settingsNumber(ds.ignored.length) }), {})}
+      ${open ? settingsHTML`<ul class="settings-roots-list">${ds.ignored.map(d => settingsHTML`<li><span>${esc(settingsDiscoveryName(d))} · ${esc(settingsVolumeSize(d.total_bytes))}</span><span class="btn-row">${settingsButton("settings-volume-unignore", "恢复提示", { id: d.uuid, admin: true, task: "volume:" + d.uuid, icon: "undo" })}</span></li>`).join("")}</ul>` : ""}</div>`;
+  }
+  body.innerHTML = (rows ? settingsHTML`<div class="settings-source-list">${rows}</div>` : "") + settingsHTML`${settingsNote("确认后才会挂载并扫描；忽略记住卷 UUID，下次插入不再提示。", "info")}` + ignoredBlock;
+  settingsApplyAccess();
+}
+async function settingsVolumeAction(uuid, action, okMessage) {
+  if (!settingsRequireAdmin()) return;
+  const task = "volume:" + uuid;
+  if (SETTINGS.busy.has(task)) return;
+  try {
+    SETTINGS.busy.add(task);
+    settingsPaintDiscoveries();
+    await api("POST", `/volumes/${encodeURIComponent(uuid)}/${action}`, null);
+    if (action === "unignore") SETTINGS.ignoredOpen = true;
+    if (okMessage) settingsToast(okMessage, "ok");
+    if (action === "mount") await refreshSettings(); else settingsRefreshFolders(() => true);
+  } catch (e) {
+    settingsToast(e.message || settingsT("操作失败，请稍后重试。"), "err");
+  } finally {
+    SETTINGS.busy.delete(task);
+    settingsPaintDiscoveries();
+  }
+}
 function settingsMountKind(m) { return m.kind === "local" ? "local" : m.kind === "webdav" ? "webdav" : m.kind === "baidu" ? "baidu" : "smb"; }
 function settingsDavHost(url) {
   const raw = String(url || "");
@@ -480,10 +536,18 @@ function settingsDavNormPath(value) {
 // to answer it: 2.5 s of the single SQLite connection for a card that shows a dozen rows,
 // and every page beyond the first had to be fetched one after another.
 async function settingsRefreshFolders(current) {
-  const [mounts, stats] = await Promise.allSettled([
-    api("GET", "/mounts"), api("GET", "/library/stats")
+  const [mounts, stats, discoveries] = await Promise.allSettled([
+    api("GET", "/mounts"), api("GET", "/library/stats"), api("GET", "/volumes/discoveries")
   ]);
   if (!current()) return;
+  // A discovery-list failure must not block source management; the card just
+  // stays hidden until the next refresh.
+  if (discoveries.status === "fulfilled" && Array.isArray(discoveries.value?.pending)) {
+    SETTINGS.discoveries = { pending: discoveries.value.pending, ignored: Array.isArray(discoveries.value.ignored) ? discoveries.value.ignored : [] };
+  } else if (SETTINGS.discoveries === null) {
+    SETTINGS.discoveries = { pending: [], ignored: [] };
+  }
+  settingsPaintDiscoveries();
   if (mounts.status === "rejected") throw mounts.reason;
   if (!Array.isArray(mounts.value)) throw new Error("音乐源响应格式不正确");
   SETTINGS.mounts = mounts.value; S.mounts = mounts.value;
@@ -2071,6 +2135,10 @@ Object.assign(ACT, {
   "settings-baidu-save": () => settingsBaiduSave(),
   "settings-baidu-cancel": () => closeModal(),
   "settings-mount-action": ds => settingsMountAction(ds),
+  "settings-volume-mount": ds => settingsVolumeAction(ds.id, "mount", "U 盘已挂载并添加为音乐源，正在扫描。"),
+  "settings-volume-ignore": ds => settingsVolumeAction(ds.id, "ignore", "已忽略该 U 盘，再次插入不会提示。"),
+  "settings-volume-unignore": ds => settingsVolumeAction(ds.id, "unignore", "已恢复该 U 盘的确认提示。"),
+  "settings-volume-toggle-ignored": () => { SETTINGS.ignoredOpen = !SETTINGS.ignoredOpen; settingsPaintDiscoveries(); },
   "settings-mount-test": ds => settingsMountTest(ds.id),
   "settings-mount-edit": ds => settingsEditMount(ds.id),
   "settings-mount-edit-cancel": () => settingsCloseEditor(),

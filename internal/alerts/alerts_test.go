@@ -177,3 +177,46 @@ func TestAckSilenceSurvivesRestart(t *testing.T) {
 		t.Fatalf("open alerts after restart = %d, want the window kept on disk", got)
 	}
 }
+
+func TestVolumePendingAlertLifecycle(t *testing.T) {
+	now := time.Now().Unix()
+	s := openStore(t, filepath.Join(t.TempDir(), "alerts.db"))
+	raised, err := s.upsertOpen(KindVolumePending, "usb-1", domain.SeverityInfo, "发现 U 盘 A", now)
+	if err != nil || !raised {
+		t.Fatalf("first raise: raised=%v err=%v", raised, err)
+	}
+	// Still pending: refreshed in place, no duplicate row.
+	if _, err := s.upsertOpen(KindVolumePending, "usb-1", domain.SeverityInfo, "发现 U 盘 A", now+60); err != nil {
+		t.Fatal(err)
+	}
+	if got := count(t, s, domain.AlertOpen); got != 1 {
+		t.Fatalf("open alerts = %d, want 1", got)
+	}
+	// The volume is still on the pending list: the alert stays open.
+	if err := s.resolvePendingVolumes(map[string]bool{"usb-1": true}); err != nil {
+		t.Fatal(err)
+	}
+	if got := count(t, s, domain.AlertOpen); got != 1 {
+		t.Fatalf("open alerts after keep = %d, want 1", got)
+	}
+	// Mounted/ignored/removed: pending list no longer carries it, so the
+	// notice is auto-resolved on the next scan.
+	if err := s.resolvePendingVolumes(map[string]bool{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := count(t, s, domain.AlertOpen); got != 0 {
+		t.Fatalf("open alerts after resolve = %d, want 0", got)
+	}
+}
+
+func TestVolumeSizeText(t *testing.T) {
+	if got := volumeSizeText(0); got != "容量未知" {
+		t.Errorf("zero = %q", got)
+	}
+	if got := volumeSizeText(32 * 1024 * 1024 * 1024); got != "32GB" {
+		t.Errorf("32GiB = %q", got)
+	}
+	if got := volumeSizeText(512 * 1024 * 1024); got != "512MB" {
+		t.Errorf("512MiB = %q", got)
+	}
+}

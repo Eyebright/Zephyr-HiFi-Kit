@@ -404,6 +404,12 @@ func (a *API) routes() {
 	a.adminScope("POST /api/v1/mounts/{id}/scan", a.scanMount)
 	a.adminScope("GET /api/v1/mounts/{id}/scan/progress", a.scanProgress)
 	a.adminScope("POST /api/v1/mounts/{id}/archive", a.archiveMount)
+	// USB discovery confirm-first: a new volume only files a pending card; the
+	// operator mounts it, ignores it (remembered by UUID) or restores the prompt.
+	a.adminScope("GET /api/v1/volumes/discoveries", a.listDiscoveredVolumes)
+	a.adminScope("POST /api/v1/volumes/{uuid}/mount", a.mountDiscoveredVolume)
+	a.adminScope("POST /api/v1/volumes/{uuid}/ignore", a.ignoreDiscoveredVolume)
+	a.adminScope("POST /api/v1/volumes/{uuid}/unignore", a.unignoreDiscoveredVolume)
 	a.playScope("GET /api/v1/library/browse", a.browseLibrary)
 	a.playScope("GET /api/v1/library/related", a.relatedAlbums)
 	a.playScope("GET /api/v1/library/select", a.selectLibraryTracks)

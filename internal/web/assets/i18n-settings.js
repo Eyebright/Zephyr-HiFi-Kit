@@ -711,6 +711,25 @@ const SETTINGS_I18N_ENTRIES = {
   "读取封面回滚预览失败，请刷新后重试。": ["讀取封面復原預覽失敗，請重新整理後重試。", "Reading the cover rollback preview failed. Refresh and try again."],
   "服务端未返回入队数，请刷新后重试。": ["服務端未返回入隊數，請重新整理後重試。", "The server did not return the enqueue count. Refresh and try again."],
   "服务端未返回回滚结果，请刷新后重试。": ["服務端未返回復原結果，請重新整理後重試。", "The server did not return the rollback result. Refresh and try again."],
-  "封面回滚失败，请刷新状态核实。": ["封面復原失敗，請重新整理狀態核實。", "Cover rollback failed. Refresh the status to verify."]
+  "封面回滚失败，请刷新状态核实。": ["封面復原失敗，請重新整理狀態核實。", "Cover rollback failed. Refresh the status to verify."],
+  "发现的 U 盘": ["發現的 U 盤", "Discovered USB drives"],
+  "{count} 个待确认": ["{count} 個待確認", "{count} awaiting confirmation"],
+  "全部已处理": ["全部已處理", "All handled"],
+  "容量未知": ["容量未知", "Capacity unknown"],
+  "{size} GB": ["{size} GB", "{size} GB"],
+  "{size} MB": ["{size} MB", "{size} MB"],
+  "处理中…": ["處理中…", "Working…"],
+  "在位": ["在位", "Connected"],
+  "已拔出": ["已拔出", "Removed"],
+  "挂载为音乐源": ["掛載為音樂來源", "Mount as music source"],
+  "忽略": ["忽略", "Ignore"],
+  "{count} 个 U 盘已忽略": ["{count} 個 U 盤已忽略", "{count} USB drives ignored"],
+  "收起已忽略的 U 盘": ["收合已忽略的 U 盤", "Hide ignored USB drives"],
+  "恢复提示": ["恢復提示", "Restore prompt"],
+  "确认后才会挂载并扫描；忽略记住卷 UUID，下次插入不再提示。": ["確認後才會掛載並掃描；忽略會記住卷 UUID，下次插入不再提示。", "It mounts and scans only after you confirm; ignoring remembers the volume UUID so replugs stay silent."],
+  "U 盘已挂载并添加为音乐源，正在扫描。": ["U 盤已掛載並新增為音樂來源，正在掃描。", "USB drive mounted and added as a music source; scanning."],
+  "已忽略该 U 盘，再次插入不会提示。": ["已忽略該 U 盤，再次插入不會提示。", "This USB drive is ignored; replugging it will not prompt again."],
+  "已恢复该 U 盘的确认提示。": ["已恢復該 U 盤的確認提示。", "The confirmation prompt for this USB drive is restored."],
+  "操作失败，请稍后重试。": ["操作失敗，請稍後重試。", "The operation failed. Try again later."]
 };
 I18n.register("settings", Object.fromEntries(Object.entries(SETTINGS_I18N_ENTRIES).map(([source, translations]) => [source, [source, ...translations]])));

@@ -171,6 +171,46 @@ if command -v runuser >/dev/null 2>&1 && command -v busctl >/dev/null 2>&1; then
   fi
 fi
 
+# --- USB 卷发现链路：udev 规则 + 挂载 helper + 模板单元 ---
+# 插盘时 udev 以 root 拉起 music-usb-mount@<dev>.service：helper 把分区只读挂到
+# /run/music-usb/<UUID>，再向服务端 socket 写一条 appeared 事件；服务端只登记
+# 「待确认」，注册音乐源仍需用户在控制台点确认。整条链路要写 /etc/udev 与
+# /etc/systemd，root 权限，uninstall.sh 对称移除。
+# 发布包自带 udev/（规则、模板单元、按架构编译的 helper）；缺件只提示不中止——
+# 网络源与终端播放不依赖它，表现回退为「插入 U 盘不会自动出现发现卡片」。
+UDEV_SRC="$SCRIPT_DIR/udev"
+USB_BIN=""
+case "$ARCH" in
+  x86_64|amd64)  USB_BIN="$UDEV_SRC/music-usb-mount-linux-amd64" ;;
+  aarch64|arm64) USB_BIN="$UDEV_SRC/music-usb-mount-linux-arm64" ;;
+esac
+if [ ! -f "$UDEV_SRC/99-music-usb.rules" ] || [ ! -f "$UDEV_SRC/music-usb-mount@.service" ] || [ ! -f "$USB_BIN" ]; then
+  log "提示：安装包未包含 udev/ 组件（规则、模板单元或本机架构的 helper），U 盘自动发现未安装。"
+  log "      手动方式见 INSTALL.md 第 4.3 节；其余功能不受影响。"
+else
+  mkdir -p /usr/local/libexec
+  install -m 0644 -o root -g root "$UDEV_SRC/99-music-usb.rules" /etc/udev/rules.d/99-music-usb.rules
+  install -m 0755 -o root -g root "$USB_BIN" /usr/local/libexec/music-usb-mount
+  install -m 0644 -o root -g root "$UDEV_SRC/music-usb-mount@.service" /etc/systemd/system/music-usb-mount@.service
+  # 服务账户要能在 /run/music-usb 里绑 socket，目录属主必须是它；用 tmpfiles 而不是
+  # 单元的 RuntimeDirectory=（挂载点就在该目录下，systemd 的递归 chown/删除会 EROFS）。
+  if [ -f "$SCRIPT_DIR/tmpfiles-hifihub-usb.conf" ] && command -v systemd-tmpfiles >/dev/null 2>&1; then
+    install -m 0644 -o root -g root "$SCRIPT_DIR/tmpfiles-hifihub-usb.conf" /usr/lib/tmpfiles.d/hifihub-usb.conf
+    systemd-tmpfiles --create /usr/lib/tmpfiles.d/hifihub-usb.conf 2>/dev/null || true
+    log "已安装 /usr/lib/tmpfiles.d/hifihub-usb.conf（/run/music-usb 属主 $SVC_USER）"
+  else
+    log "警告：缺少 systemd-tmpfiles 或 tmpfiles-hifihub-usb.conf，/run/music-usb 属主未自动保证。"
+    log "      helper 会以 root 建目录，但服务端可能无法绑定 events.sock（见 INSTALL.md 4.3）。"
+  fi
+  systemctl daemon-reload
+  if udevadm control --reload-rules && udevadm trigger; then
+    log "已安装 U 盘发现链路：/etc/udev/rules.d/99-music-usb.rules + /usr/local/libexec/music-usb-mount"
+  else
+    log "警告：udevadm 重载失败（systemd-udev 未运行？），插入 U 盘可能不会触发发现。"
+    log "      排查：systemctl status systemd-udev，然后重跑 udevadm control --reload-rules"
+  fi
+fi
+
 # --- conffile (preserve any existing edits) ---
 mkdir -p "$CONF_DIR"
 if [ ! -f "$CONF_DIR/server.env" ]; then

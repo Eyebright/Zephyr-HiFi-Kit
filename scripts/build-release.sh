@@ -39,8 +39,14 @@ checksums() {
 server_files() {
   cp "$ROOT/packaging/server/install.sh" "$ROOT/packaging/server/uninstall.sh" \
     "$ROOT/packaging/server/server.env" "$ROOT/packaging/server/hifihub-server.service" \
-    "$ROOT/packaging/server/90-hifihub-server-power.rules" "$1/"
+    "$ROOT/packaging/server/90-hifihub-server-power.rules" \
+    "$ROOT/packaging/server/tmpfiles-hifihub-usb.conf" "$1/"
   chmod +x "$1/install.sh" "$1/uninstall.sh"
+  # USB volume discovery chain: install.sh needs the udev rule, the template
+  # unit and the per-arch mount helper beside it (udev/music-usb-mount-linux-*.
+  # binaries are built by the callers, the rule and unit ship verbatim).
+  mkdir -p "$1/udev"
+  cp "$ROOT/udev/99-music-usb.rules" "$ROOT/udev/music-usb-mount@.service" "$1/udev/"
 }
 # AirPlay output needs the upstream sidecar, so the Linux bundles carry it. fetch-cliairplay.sh
 # verifies every file against packaging/cliairplay/SHA256SUMS and fails the build on a mismatch or a
@@ -104,6 +110,9 @@ if [ "${AUDIO:-0}" = "1" ]; then
   mkdir -p "$OUT/server/dist"
   cp "$ROOT/bin/audio/$VERSION/hifihub-server" "$OUT/server/hifihub-server-linux-$NATIVE"
   server_files "$OUT/server"
+  # USB mount helper: pure Go, no CGO, same cross build as everything else.
+  go build -trimpath -ldflags "-s -w" \
+    -o "$OUT/server/udev/music-usb-mount-linux-$NATIVE" ./cmd/music-usb-mount
   sidecar_files "$OUT/server"
   cp -R "$RELEASE/Zephyr-HiFi-Kit-terminal-$VERSION-audio-$NATIVE/agent" "$OUT/agent"
   cp "$OUT/agent/hifihub-agent_${VERSION}_${NATIVE}.deb" "$OUT/agent/agent-install.sh" \
@@ -137,7 +146,7 @@ case "$(uname -s)" in
   *) command -v zip >/dev/null 2>&1 || { echo "install zip to build the Windows archive" >&2; exit 1; }
      ZIP_TOOL=zip ;;
 esac
-mkdir -p "$OUT/server/dist" "$OUT/agent" "$TERMINAL" "$WINDOWS"
+mkdir -p "$OUT/server/dist" "$OUT/server/udev" "$OUT/agent" "$TERMINAL" "$WINDOWS"
 
 # Embedded console; only the public verifier is part of these binaries.
 echo "== building servers =="
@@ -145,6 +154,10 @@ LDFLAGS="-s -w -X hifihub/server/internal/metrics.Version=$VERSION"
 for arch in amd64 arm64; do
   GOOS=linux GOARCH="$arch" go build -trimpath -ldflags "$LDFLAGS" \
     -o "$OUT/server/hifihub-server-linux-$arch" ./cmd/hifihub-server
+  # The USB mount helper is pure Go (no CGO): udev runs it as root before the
+  # server is necessarily up, so it must be a static single file like the rest.
+  GOOS=linux GOARCH="$arch" go build -trimpath -ldflags "-s -w" \
+    -o "$OUT/server/udev/music-usb-mount-linux-$arch" ./cmd/music-usb-mount
 done
 embed_windows_version_info cmd/hifihub-server "Zephyr HiFi Kit music server"
 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "$LDFLAGS" \

@@ -521,24 +521,24 @@ func (s *Service) mountRoots(ctx context.Context) map[string]string {
 	if err != nil {
 		return map[string]string{}
 	}
-	defer rows.Close()
-	type mountRow struct{ id, target string }
-	var pending []mountRow
+	type mountTarget struct{ id, target string }
+	targets := []mountTarget{}
 	for rows.Next() {
-		var m mountRow
-		if err := rows.Scan(&m.id, &m.target); err != nil {
+		var t mountTarget
+		if err := rows.Scan(&t.id, &t.target); err != nil {
+			rows.Close()
 			return map[string]string{}
 		}
-		pending = append(pending, m)
+		targets = append(targets, t)
 	}
-	// Release the single SQLite connection before taking sourceMu: iterating
-	// open rows while blocking on the lock deadlocks against Mount/statusSet,
-	// which holds the lock and waits for that same connection.
+	// Drain the query before resolving anything: the pool keeps one connection,
+	// and localDirectory takes sourceMu. Doing both at once deadlocks against any
+	// caller that holds sourceMu while waiting for that connection (Mount).
 	rows.Close()
 	roots := map[string]string{}
-	for _, m := range pending {
-		if root, err := s.localDirectory(m.target); err == nil {
-			roots[m.id] = root
+	for _, t := range targets {
+		if root, err := s.localDirectory(t.target); err == nil {
+			roots[t.id] = root
 		}
 	}
 	return roots
