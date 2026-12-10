@@ -22,7 +22,10 @@ Newest first; version numbers match Git tags and GitHub Releases.
 - **U 盘首次插入改为待确认**：不再自动注册成源、也不自动扫描，而是登记为待确认发现并亮一次铃铛告警；确认一次即成为已保存的可移动源，之后每次热插拔静默沿用。忽略/重新载入、未确认行的消失清理、固定盘的开机防护在两套 watcher 上口径一致，设置页新增「发现的 U 盘」卡片。顺带修掉封面回填的死锁：`mountRoots` 现在先把查询行排空再进 `localDirectory`，避免与单连接 SQLite 池下的 `Mount` 互等。
 - **udev 挂载链随服务端发布包分发**：`99-music-usb.rules`、`music-usb-mount@.service`、tmpfiles.d 配置与 `music-usb-mount` helper（amd64/arm64）都打进 bundle，安装与卸载对称，CI 断言包内内容。helper 以 root 按 UUID 只读挂载到 `/run/music-usb`，遇固定盘或不合法 UUID 明确拒绝，规则只设 `SYSTEMD_WANTS` 因而不会双触发，拔出靠 `BindsTo` 的 `dev-%i` 与 `ExecStop` 收尾。运行目录属主从 `RuntimeDirectory=` 改为 tmpfiles.d 条目——递归 chown 会撞上活动的只读挂载并以 EROFS 崩溃循环；`/run/music-usb` 同时列入 `ProtectSystem=strict` 下的 `ReadWritePaths`。
 - **OAuth 回调跨设备可用**：回调监听绑到 `:port`（取不到具体地址时回落 `0.0.0.0`），重定向统一为 `http://zephyr.local:18931/callback`，授权不再只能在服务端本机完成。
-- **前端缓存**：`sw.js` 的 `CACHE_VERSION` 升到 v46。
+- **设置页改版**：授权信息（许可证与验签公钥）移到「关于我们」之后成为最后的一块，并且只有管理员解锁后才读取；管理员卡折叠进「怎么称呼你」称呼卡，解锁后不再单占一块；均衡器卡从设置页整张撤下；封面与歌词拆成两张独立维护卡，歌词统计按音源拆分，歌词卡还能预览并清理自己那一份缓存。
+- **播放控制台的均衡器随身份变化**：管理员解锁前只读（滑杆、开关、重置、PEQ 行全部禁用并出一条只读提示），解锁后可编辑并管理预设——命名保存、列表摘要、删除一次到位。
+- **音乐库「文件目录」可以下钻了**：目录视图此前把 `mount_id` 发给只解析 `source_id` 的 browse 接口，点源卡片仍渲染源列表、递归勾选框永不出现；现在两种行都映射进 `source_id`，专辑页跳转也构造 `source_id` 查询。
+- **前端缓存**：`sw.js` 的 `CACHE_VERSION` 随本批每次前端改动递增，收口时到 v53。
 - **统一发布**：服务端、Linux Agent、安卓核心与 APK、构建脚本、CI、容器镜像、MCP 插件及官网下载入口统一为 0.96。
 
 **English**
@@ -36,7 +39,10 @@ Newest first; version numbers match Git tags and GitHub Releases.
 - **A first-time USB volume waits for an operator**: it is filed as a pending discovery with a bell alert instead of being registered and scanned automatically; confirming it once turns it into a saved removable source and every later replug follows it silently. Ignore/re-inject, disappearance cleanup for unconfirmed rows and the fixed-disk boot guard are covered on both watchers, and the settings console gains the discovered-USB card. The cover-fill deadlock goes with it: `mountRoots` now drains its rows before `localDirectory` takes `sourceMu`, which circularized against `Mount` under the single-connection SQLite pool.
 - **The udev mount chain ships in the server release**: `99-music-usb.rules`, `music-usb-mount@.service`, the tmpfiles.d entry and the `music-usb-mount` helper (amd64 and arm64) are in the bundle, install and uninstall are symmetric, and CI asserts the contents. The helper runs as root, mounts read-only under `/run/music-usb` by UUID, refuses fixed disks and unusable UUIDs loudly, and the rule only sets `SYSTEMD_WANTS` so there is no double-fire — removal rides the `BindsTo` `dev-%i` and `ExecStop`. Runtime directory ownership moved from `RuntimeDirectory=` (its recursive chown crash-loops with EROFS against a live read-only mount) to a tmpfiles.d entry, with `/run/music-usb` listed in `ReadWritePaths` under `ProtectSystem=strict`.
 - **OAuth callbacks work from another device**: the listener binds `:port` (falling back to `0.0.0.0`) and the redirect is `http://zephyr.local:18931/callback`, so authorization no longer has to happen on the server machine itself.
-- **Front-end cache**: `CACHE_VERSION` in `sw.js` moves to v46.
+- **The settings console is restructured**: licensing (the licence card and the signing keys) moves behind the About block and becomes the last thing on the page, and its readers only run once an administrator has unlocked; the admin card collapses into the name card instead of standing on its own when unlocked; the equalizer card leaves the settings page entirely; covers and lyrics get their own maintenance cards, the lyric statistics split per music source, and the lyric card can preview and clear its own cache.
+- **The console equalizer follows the session**: read-only until an administrator unlocks — sliders, the enable switch, reset and every PEQ row are disabled behind a notice — and once unlocked it is editable and manages presets, with named saves, a curve summary per saved row, and deletion.
+- **The library folders view drills down**: the view was sending `mount_id` to a browse endpoint that only parses `source_id`, so clicking a source card re-rendered the source list and the recursive checkbox never appeared. Both row kinds now map into `source_id`, and the album jump builds a `source_id` query.
+- **Front-end cache**: `CACHE_VERSION` in `sw.js` steps forward with every front-end change in this batch and lands on v53.
 - **Unified release**: the server, Linux agent, Android core and APK version constants, the CI default version, the container image tags, the install documents and the website and APK download links all move to 0.96.
 
 ### 推荐与升级注意事项 / Upgrade notes
