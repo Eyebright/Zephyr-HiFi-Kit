@@ -1979,6 +1979,8 @@ test("adding tracks to a playlist remembers which tracks were picked", async t =
 
 test("per-device EQ panel loads, edits, saves and bypasses bit-perfect independently", async t => {
   const h = harness(t); await h.live();
+  // 曲线写入是管理员接口，测试先给出已解锁会话，只读门禁另有专门的用例。
+  h.run("SETTINGS.session={configured:true,authenticated:true,secure_context:true,can_setup:false}");
   const presets = [
     { id: "flat", name_zh: "平直", name_en: "Flat", preamp: 0, bands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
     { id: "bass", name_zh: "低音增强", name_en: "Bass", preamp: -3, bands: [6, 5, 4, 2, 0, 0, 0, 0, 0, 0] }
@@ -2046,6 +2048,7 @@ test("EQ buttons light from the device EQ switch instead of the panel state", as
   h.devices = [h.device("a", { dsp_enabled: true }), h.device("b")];
   h.plays[deviceKey("a")] = h.play(); h.plays[deviceKey("b")] = h.play({ track_id: "song-b", session_id: "session-b" });
   h.queues[deviceKey("a")] = { tracks: ["song-a"], position: 0 }; h.queues[deviceKey("b")] = { tracks: ["song-b"], position: 0 };
+  h.run("SETTINGS.session={configured:true,authenticated:true,secure_context:true,can_setup:false}");
   await h.init();
 
   const lit = id => h.el(id).classList.contains("on");
@@ -2080,4 +2083,100 @@ test("EQ buttons light from the device EQ switch instead of the panel state", as
   assert.equal(lit("pb-eq"), true, "the switch state drives the dock even for a bit-perfect device");
   assert.equal(lit("ply-eq-toggle"), true);
   assert.equal(h.el("ply-eq-toggle").disabled, true, "a bypassed EQ stays uneditable");
+});
+
+test("the console EQ panel is read-only until the administrator unlocks", async t => {
+  const h = harness(t); await h.live();
+  const cfgs = { a: { enabled: false, preset: "flat", preamp: 0, bands: new Array(16).fill(0), bypass: false } };
+  h.override = (method, route, body) => {
+    if (route === "/dsp/presets") return [{ id: "flat", name_zh: "平直", name_en: "Flat", preamp: 0, bands: new Array(16).fill(0) }];
+    const m = route.match(/^\/nodes\/([^/]+)\/devices\/([^/]+)\/dsp$/);
+    if (m) {
+      const id = decodeURIComponent(m[1]);
+      if (method === "GET") return cfgs[id];
+      if (method === "PUT") { cfgs[id] = { ...cfgs[id], ...body }; return { ok: true }; }
+    }
+    return undefined;
+  };
+  h.run("SETTINGS.session={configured:true,authenticated:false,secure_context:true,can_setup:false}");
+  await h.run("openPlayer('a::hw:1')");
+  h.run("PLY.eqOpen=true");
+  await h.run("loadPlayerEQ()");
+  const html = h.el("ply-eq").innerHTML;
+  assert.match(html, /均衡曲线仅管理员可调整/, "the panel says why it is frozen");
+  assert.equal((html.match(/data-change="ply-eq-band"[^>]*disabled/g) || []).length, 16, "every slider is locked");
+  assert.match(html, /data-change="ply-eq-enabled"[^>]*disabled/);
+  assert.doesNotMatch(html, /ply-eq-preset-save/, "the writer entry does not exist for a visitor");
+  h.calls.length = 0;
+  h.run("CHG['ply-eq-band']({value:'6',dataset:{band:'0'}})");
+  await h.run("savePlayerEQ()");
+  await flush();
+  assert.equal(h.calls.some(c => c.method === "PUT"), false, "a visitor drag never reaches the admin route");
+  assert.equal(cfgs.a.bands[0], 0);
+  h.run("SETTINGS.session.authenticated=true; paintPlayerEQ()");
+  const unlocked = h.el("ply-eq").innerHTML;
+  assert.doesNotMatch(unlocked, /均衡曲线仅管理员可调整/, "unlocking repaints the same panel without a reload");
+  assert.match(unlocked, /data-act="ply-eq-preset-save"/);
+  assert.equal((unlocked.match(/data-change="ply-eq-band"[^>]*disabled/g) || []).length, 0);
+});
+
+test("the console names a saved curve and forgets it again", async t => {
+  const h = harness(t); await h.live();
+  const preset = { id: "p1", name_zh: "书房", name_en: "Study", user: true, mode: "graphic", preamp: -2, bands: [6, 5, 4, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] };
+  const presets = [{ id: "flat", name_zh: "平直", name_en: "Flat", preamp: 0, bands: new Array(16).fill(0) }, preset];
+  const cfgs = { a: { enabled: true, preset: "flat", preamp: 0, bands: new Array(16).fill(0), bypass: false } };
+  h.override = (method, route, body) => {
+    if (route === "/dsp/presets" && method === "GET") return presets;
+    if (route === "/dsp/presets" && method === "POST") { presets.push({ ...preset, id: "p2", name: body.name, user: true }); return { id: "p2", name_zh: body.name, user: true, ...body.config }; }
+    if (route === "/dsp/presets/p1" && method === "DELETE") return { deleted: true };
+    const m = route.match(/^\/nodes\/([^/]+)\/devices\/([^/]+)\/dsp$/);
+    if (m) {
+      const id = decodeURIComponent(m[1]);
+      if (method === "GET") return cfgs[id];
+      if (method === "PUT") { cfgs[id] = { ...cfgs[id], ...body }; return { ok: true }; }
+    }
+    return undefined;
+  };
+  h.run("SETTINGS.session={configured:true,authenticated:true,secure_context:true,can_setup:false}");
+  await h.run("openPlayer('a::hw:1')");
+  h.run("PLY.eqOpen=true");
+  await h.run("loadPlayerEQ()");
+  const html = h.el("ply-eq").innerHTML;
+  assert.match(html, /data-act="ply-eq-preset-del" data-id="p1"/, "a saved curve can be removed");
+  assert.match(html, /4 段已调，峰值 6\.0 dB/, "the row states what the curve does");
+  assert.equal((html.match(/data-act="ply-eq-preset-del"/g) || []).length, 1, "reference curves are not offered for deletion");
+  h.el("ply-eq-preset-name").value = "书房 · 低音";
+  h.run("CHG['ply-eq-band']({value:'3',dataset:{band:'4'}})");
+  await h.run("ACT['ply-eq-preset-save']()");
+  await flush();
+  const save = h.calls.find(c => c.method === "POST" && c.route === "/dsp/presets");
+  assert.equal(save.body.name, "书房 · 低音");
+  assert.equal(save.body.config.bands[4], 3, "the preset keeps the curve on screen");
+  assert.equal(cfgs.a.preset, "p2", "naming a curve also points the device at it");
+  assert.deepEqual(h.actions.at(-1), ["已保存预设「书房 · 低音」。", "ok"]);
+  h.run("confirmDlg=async()=>true; PLY.eq.cfg.preset='p1'");
+  await h.run("ACT['ply-eq-preset-del']({ id: 'p1' })");
+  await flush();
+  assert.ok(h.calls.some(c => c.method === "DELETE" && c.route === "/dsp/presets/p1"));
+  assert.equal(h.run("PLY.eq.presets.some(p => p.id === 'p1')"), false);
+  assert.equal(h.run("PLY.eq.cfg.preset"), "custom", "the dead label falls back instead of saving a dangling preset");
+  assert.deepEqual(h.actions.at(-1), ["预设已删除。", "ok"]);
+});
+
+test("a UPnP renderer says the server EQ cannot reach it", async t => {
+  const h = harness(t);
+  h.nodes = [h.node("a")];
+  h.devices = [h.device("a", { transport: "dlna" })];
+  h.override = (method, route) => {
+    if (route === "/dsp/presets") return [{ id: "flat", name_zh: "平直", name_en: "Flat", preamp: 0, bands: new Array(16).fill(0) }];
+    if (/\/devices\/hw%3A1\/dsp$/.test(route)) return { enabled: false, preset: "flat", preamp: 0, bands: new Array(16).fill(0), bypass: false };
+    return undefined;
+  };
+  h.run("SETTINGS.session={configured:true,authenticated:true,secure_context:true,can_setup:false}");
+  await h.init();
+  await h.run("openPlayer('a::hw:1')");
+  h.run("PLY.eqOpen=true");
+  await h.run("loadPlayerEQ()");
+  assert.equal(h.run("PLY.eq.dlna"), true);
+  assert.match(h.el("ply-eq").innerHTML, /UPnP 渲染器/);
 });

@@ -31,6 +31,9 @@ var ErrLibraryMaintenance = errors.New("library maintenance failed")
 var ErrLibraryBusy = errors.New("library scan or source operation in progress")
 var ErrInvalidLibraryCleanup = errors.New("invalid cleanup kind or cutoff")
 
+// ErrInvalidLyricsScope rejects a lyric cleanup that names nothing the cache stores.
+var ErrInvalidLyricsScope = errors.New("invalid lyrics clear scope")
+
 // These DTOs and SQL column lists are deliberately independent of Mount/Track:
 // adding a credential or runtime field to those types cannot leak it in backups.
 type backupSource struct {
@@ -61,7 +64,7 @@ type backupSource struct {
 
 type backupTrack struct {
 	ID          string `json:"id"`
-	SourceID     string `json:"source_id"`
+	SourceID    string `json:"source_id"`
 	Path        string `json:"path"`
 	RelPath     string `json:"rel_path"`
 	Title       string `json:"title"`
@@ -104,10 +107,10 @@ func (v backupTrack) audioRelPath() (string, bool) {
 }
 
 type backupTrackIdentity struct {
-	ID      string `json:"id"`
+	ID       string `json:"id"`
 	SourceID string `json:"source_id"`
-	RelPath string `json:"rel_path"`
-	AddedAt int64  `json:"added_at"`
+	RelPath  string `json:"rel_path"`
+	AddedAt  int64  `json:"added_at"`
 }
 
 // backupCover carries album art metadata. Current exports never carry Data:
@@ -931,6 +934,14 @@ type LibraryMaintenanceStats struct {
 	LyricsBytes   int64 `json:"lyrics_bytes"`
 	LyricsSynced  int64 `json:"lyrics_synced"`
 	Albums        int64 `json:"albums"`
+	// Lyrics are cached per track, so the source split answers "where did the words come
+	// from" without a second read. embedded+sidecar+online+none covers every track: none
+	// counts the ones with no text, which includes a pending lookup and a confirmed miss.
+	LyricsEmbedded int64 `json:"lyrics_embedded"`
+	LyricsSidecar  int64 `json:"lyrics_sidecar"`
+	LyricsOnline   int64 `json:"lyrics_online"`
+	LyricsNone     int64 `json:"lyrics_none"`
+	LyricsPending  int64 `json:"lyrics_pending"`
 }
 
 func (s *Service) LibraryMaintenanceStatus() (LibraryMaintenanceStats, error) {
@@ -943,9 +954,15 @@ func (s *Service) LibraryMaintenanceStatus() (LibraryMaintenanceStats, error) {
 		(SELECT COUNT(*) FROM track_lyrics),
 		(SELECT COALESCE(SUM(LENGTH(text)),0) FROM track_lyrics),
 		(SELECT COALESCE(SUM(synced),0) FROM track_lyrics),
-		(SELECT COUNT(*) FROM (SELECT DISTINCT album, `+albumArtistSQL+` FROM tracks t WHERE t.album<>''))`).
+		(SELECT COUNT(*) FROM (SELECT DISTINCT album, `+albumArtistSQL+` FROM tracks t WHERE t.album<>'')),
+		(SELECT COUNT(*) FROM track_lyrics WHERE source='`+lyricsSourceEmbedded+`'),
+		(SELECT COUNT(*) FROM track_lyrics WHERE source='`+lyricsSourceSidecar+`'),
+		(SELECT COUNT(*) FROM track_lyrics WHERE source='`+lyricsSourceOnline+`'),
+		(SELECT COUNT(*) FROM tracks t LEFT JOIN track_lyrics l ON l.track_id=t.id WHERE l.track_id IS NULL OR trim(l.text)=''),
+		(SELECT COUNT(*) FROM track_lyrics WHERE source='`+lyricsSourcePending+`')`).
 		Scan(&out.Tracks, &out.Mounts, &out.Playlists, &out.History, &out.Covers, &out.Audit,
-			&out.CoversOrphan, &out.Lyrics, &out.LyricsBytes, &out.LyricsSynced, &out.Albums)
+			&out.CoversOrphan, &out.Lyrics, &out.LyricsBytes, &out.LyricsSynced, &out.Albums,
+			&out.LyricsEmbedded, &out.LyricsSidecar, &out.LyricsOnline, &out.LyricsNone, &out.LyricsPending)
 	if err != nil {
 		return out, ErrLibraryMaintenance
 	}
@@ -1053,3 +1070,86 @@ func (s *Service) CleanLibrary(ctx context.Context, kind string, before int64) (
 // orphanCoverPredicate matches artwork no track, play-history row or favorite
 // references any more. LibraryMaintenanceStatus counts it, CleanLibrary deletes it.
 const orphanCoverPredicate = `NOT EXISTS(SELECT 1 FROM tracks WHERE tracks.cover_hash=covers.hash) AND NOT EXISTS(SELECT 1 FROM play_history WHERE play_history.cover_hash=covers.hash) AND NOT EXISTS(SELECT 1 FROM favorites WHERE favorites.cover_hash=covers.hash)`
+
+// lyricsClearScope maps a lyric cleanup to the cache rows it takes back. "online" removes what the
+// provider fetched together with the misses and queued lookups it left behind, so the next play
+// asks again; "all" also drops the words read off the files, which a scan or a play re-derives from
+// the audio and its sidecar. Neither touches the audio or a .lrc file: the cache is a cache.
+func lyricsClearScope(scope string) (string, bool) {
+	switch scope {
+	case "online":
+		return `source IN ('` + lyricsSourceOnline + "','" + lyricsSourceNone + "','" + lyricsSourcePending + `')`, true
+	case "all":
+		return `1=1`, true
+	default:
+		return "", false
+	}
+}
+
+// LyricsClearPreview is what a lyric cleanup would take back. Nothing is written until ClearLyrics.
+type LyricsClearPreview struct {
+	Scope string `json:"scope"`
+	Rows  int64  `json:"rows"`
+	Bytes int64  `json:"bytes"`
+}
+
+// LyricsClearReport is the cleanup's own answer rather than a second status read: the page marks the
+// freed space with the same numbers it just deleted.
+type LyricsClearReport struct {
+	Scope   string `json:"scope"`
+	Deleted int64  `json:"deleted"`
+	Freed   int64  `json:"freed_bytes"`
+	Applied bool   `json:"applied"`
+}
+
+func (s *Service) PreviewLyricsClear(ctx context.Context, scope string) (LyricsClearPreview, error) {
+	predicate, ok := lyricsClearScope(scope)
+	if !ok {
+		return LyricsClearPreview{}, ErrInvalidLyricsScope
+	}
+	out := LyricsClearPreview{Scope: scope}
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*),COALESCE(SUM(LENGTH(text)),0) FROM track_lyrics WHERE `+predicate).
+		Scan(&out.Rows, &out.Bytes)
+	if err != nil {
+		return out, ErrLibraryMaintenance
+	}
+	return out, nil
+}
+
+// ClearLyrics empties the lyric cache for one scope. The bytes are summed before the DELETE because
+// the rows are the only list of their own size, and the whole thing sits behind the same source lock
+// a scan takes so cleanup never races a writer.
+func (s *Service) ClearLyrics(ctx context.Context, scope string) (LyricsClearReport, error) {
+	predicate, ok := lyricsClearScope(scope)
+	if !ok {
+		return LyricsClearReport{}, ErrInvalidLyricsScope
+	}
+	report := LyricsClearReport{Scope: scope}
+	if !s.sourceMu.TryLock() {
+		return report, ErrLibraryBusy
+	}
+	defer s.sourceMu.Unlock()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return report, ErrLibraryMaintenance
+	}
+	defer tx.Rollback()
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*),COALESCE(SUM(LENGTH(text)),0) FROM track_lyrics WHERE `+predicate).
+		Scan(&report.Deleted, &report.Freed); err != nil {
+		return report, ErrLibraryMaintenance
+	}
+	result, err := tx.ExecContext(ctx, `DELETE FROM track_lyrics WHERE `+predicate)
+	if err != nil {
+		return report, ErrLibraryMaintenance
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return report, ErrLibraryMaintenance
+	}
+	report.Deleted = n
+	if err := tx.Commit(); err != nil {
+		return report, ErrLibraryMaintenance
+	}
+	report.Applied = true
+	return report, nil
+}

@@ -288,10 +288,10 @@ test("album regroup apply does not write while an endpoint is playing", async ()
   assert.match(h.elements.get("#settings-maintenance-error").innerHTML, /正在播放/);
 });
 
-test("about is last and removed account/protocol sections fall back safely", () => {
+test("authorization is last and removed account/protocol sections fall back safely", () => {
   const h = harness();
   const sections = JSON.parse(h.run("JSON.stringify(SETTINGS_SECTIONS.map(s => s[0]))"));
-  assert.deepEqual(sections, ["profile", "folders", "authorization", "maintenance", "about"]);
+  assert.deepEqual(sections, ["profile", "folders", "maintenance", "about", "authorization"]);
   assert.equal(h.run("typeof settingsAccountsShell"), "undefined");
   assert.equal(h.run("typeof settingsProtocolsShell"), "undefined");
   for (const section of ["accounts", "protocols"]) {
@@ -790,7 +790,6 @@ test("a settings block below the fold reads its data when it comes into view", a
   RAN=[]; __polls=[]; setInterval=(fn,ms)=>{ __polls.push(ms); return 1; }; clearInterval=()=>{}; toast=()=>{};
   settingsRefreshSession=async()=>{ SETTINGS.session={configured:true,authenticated:true,can_setup:false,secure_context:true}; };
   refreshExperienceProfile=async()=>{ RAN.push("profile"); };
-  settingsRefreshEQ=async()=>{};
   settingsRefreshFolders=async()=>{ RAN.push("folders"); };
   settingsRefreshAllowedRoots=async()=>{};
   refreshKeys=async()=>{ RAN.push("authorization"); };
@@ -831,7 +830,7 @@ test("a page without intersection support reads every block, as before", async (
   const h = harness(); h.open("profile");
   h.run(`RAN=[]; toast=()=>{};
     settingsRefreshSession=async()=>{ SETTINGS.session={configured:true,authenticated:true,can_setup:false,secure_context:true}; };
-    refreshExperienceProfile=async()=>{ RAN.push("profile"); }; settingsRefreshEQ=async()=>{};
+    refreshExperienceProfile=async()=>{ RAN.push("profile"); };
     settingsRefreshFolders=async()=>{ RAN.push("folders"); }; settingsRefreshAllowedRoots=async()=>{};
     refreshKeys=async()=>{ RAN.push("authorization"); }; settingsRefreshMaintenance=async()=>{ RAN.push("maintenance"); };
     refreshUpdate=async()=>{ RAN.push("about"); };`);
@@ -839,30 +838,20 @@ test("a page without intersection support reads every block, as before", async (
   assert.equal(h.run("RAN.length"), 5, "no observer means nothing is deferred: " + h.run("RAN"));
 });
 
-test("the settings page reads terminals once and asks each one for outputs together", async () => {
-  const h = harness(); h.open("profile");
+test("the authorization card shares one terminal read across overlapping refreshes", async () => {
+  const h = harness(); h.open("authorization");
   h.run("SETTINGS.session={authenticated:true};toast=()=>{}");
-  const zero = new Array(16).fill(0);
-  const dsp = { enabled: false, preset: "flat", preamp: 0, bands: zero.slice(), mode: "graphic", peq: [] };
-  const gates = {};
   h.fetchHandler = route => {
     if (route === "/api/v1/license") return response(null);
     if (route === "/api/v1/keys") return response([]);
     if (route === "/api/v1/nodes") return response([{ node_id: "slow", alias: "Slow" }, { node_id: "fast", alias: "Fast" }]);
-    if (route === "/api/v1/nodes/slow/devices") { const d = deferred(); gates.slow = d; return d.promise; }
-    if (route === "/api/v1/nodes/fast/devices") return response({ devices: [{ hw: "dlna-9", name: "Renderer", transport: "dlna", enabled: true }] });
-    if (route === "/api/v1/dsp/presets") return response([]);
-    if (route.endsWith("/dsp")) return response(dsp);
     throw new Error("Unexpected mock request: " + route);
   };
-  const both = h.run("Promise.all([refreshKeys(), settingsRefreshEQ(() => true)])");
-  await drain();
-  assert.equal(h.calls.filter(c => c.route === "/api/v1/nodes").length, 1, "the seat card and the speaker card share one terminal read");
-  assert.equal(h.calls.filter(c => c.route.endsWith("/devices")).length, 2, "a slow terminal must not hold the next one hostage");
-  gates.slow.resolve(response({ devices: [{ hw: "hw:1,0", name: "USB DAC", transport: "alsa", enabled: true }] }));
+  // A loader, a language repaint and a session flip can all land in the same frame.
+  const both = h.run("Promise.all([refreshKeys(), refreshKeys()])");
   await both;
-  // Node order is what the remembered-device lookup reads, so it survives the overlap.
-  assert.equal(h.run("SETTINGS.eq.devices.map(d => d.node).join(',')"), "slow,fast");
+  assert.equal(h.calls.filter(c => c.route === "/api/v1/nodes").length, 1, "the seat summary reads the terminals once");
+  assert.equal(h.run("S.nodes.map(n => n.node_id).join(',')"), "slow,fast", "and keeps the server order the summary renders");
 });
 
 test("the source card counts from the materialized stats, never a folders browse", async () => {
@@ -1408,175 +1397,6 @@ test("provider presets are invisible and inert for a locked session", () => {
   assert.deepEqual(h.calls, [], "a locked change contacts no endpoint");
 });
 
-test("the EQ card tunes one device and keeps named curves", async () => {
-  const h = harness(); h.open("profile");
-  h.run("SETTINGS.session={authenticated:true};toast=()=>{};confirmDlg=async()=>true");
-  const zero = new Array(16).fill(0);
-  let presets = [
-    { id: "flat", name_zh: "平直", name_en: "Flat", preamp: 0, bands: zero.slice() },
-    { id: "rock", name_zh: "摇滚", name_en: "Rock", preamp: -1, bands: zero.slice() }
-  ];
-  let stored = { enabled: false, preset: "flat", preamp: 0, bands: zero.slice(), mode: "graphic", peq: [] };
-  let bypass = false;
-  const writes = [];
-  h.fetchHandler = (route, opts = {}) => {
-    const method = opts.method || "GET";
-    if (route === "/api/v1/nodes") return response([{ node_id: "node-1", alias: "书房主机" }, { node_id: "node-2", alias: "客厅" }]);
-    if (route === "/api/v1/nodes/node-1/devices") return response({ devices: [{ hw: "hw:1,0", name: "USB DAC", transport: "alsa", enabled: true }] });
-    if (route === "/api/v1/nodes/node-2/devices") return response({ devices: [{ hw: "dlna-1", reported_name: "Renderer", transport: "dlna", enabled: true }] });
-    if (route === "/api/v1/dsp/presets" && method === "GET") return response(presets);
-    if (route === "/api/v1/dsp/presets" && method === "POST") {
-      const body = JSON.parse(opts.body);
-      const view = { id: "saved-1", name_zh: body.name, name_en: body.name, preamp: body.config.preamp, bands: body.config.bands, mode: body.config.mode, user: true };
-      presets = presets.concat([view]);
-      return response(view);
-    }
-    if (route === "/api/v1/dsp/presets/saved-1" && method === "DELETE") { presets = presets.filter(p => p.id !== "saved-1"); return response({ deleted: true }); }
-    if (route === "/api/v1/nodes/node-1/devices/hw%3A1%2C0/dsp") {
-      if (method === "PUT") { const cfg = JSON.parse(opts.body); writes.push(cfg); stored = cfg; return response({ ok: true }); }
-      return response({ ...stored, bypass });
-    }
-    if (route === "/api/v1/nodes/node-2/devices/dlna-1/dsp") {
-      if (method === "PUT") { const cfg = JSON.parse(opts.body); writes.push(cfg); stored = cfg; return response({ ok: true }); }
-      return response({ ...stored, bypass });
-    }
-    throw new Error("unexpected EQ request " + method + " " + route);
-  };
-  await h.run("settingsRefreshEQ()");
-  assert.equal(h.run("SETTINGS.eq.node"), "node-1", "the first output is the one shown");
-  const panel = () => h.elements.get("#settings-eq-body").innerHTML;
-  assert.match(panel(), /书房主机 · USB DAC/, "the picker names the terminal and the output together");
-  assert.equal((panel().match(/data-change="settings-eq-band"/g) || []).length, 16, "every band gets one slider");
-  assert.equal((panel().match(/data-change="settings-eq-preset"/g) || []).length, 1);
-  assert.doesNotMatch(panel(), /UPnP 渲染器/, "an ALSA card has nothing to warn about");
-  assert.deepEqual(writes, [], "reading a curve sends no write");
-
-  h.run("CHG['settings-eq-band']({dataset:{band:'0'},value:'3'})");
-  assert.equal(h.run("SETTINGS.eq.cfg.bands[0]"), 3);
-  assert.equal(h.run("SETTINGS.eq.cfg.preset"), "custom", "a hand move stops naming a reference curve");
-  assert.equal(h.run("SETTINGS.eq.dirty"), true);
-  await h.run("settingsEQSave()");
-  assert.deepEqual(writes.map(w => [w.bands[0], w.preset, w.enabled]), [[3, "custom", false]], "one write per burst, switch untouched");
-  assert.equal(h.run("SETTINGS.eq.dirty"), false);
-  assert.equal(h.run("SETTINGS.busy.has('eq')"), false, "the busy flag is released even after a save");
-
-  // Naming a curve keeps it: the preset joins the dropdown and the device is pointed at it.
-  h.elements.set("#settings-eq-preset-name", { value: "书房 + 低音", dataset: {} });
-  await h.run("ACT['settings-eq-preset-save']()");
-  assert.equal(h.run("SETTINGS.eq.cfg.preset"), "saved-1");
-  assert.equal(writes.length, 2, "the saved name is written back to the device too");
-  assert.equal(writes[1].preset, "saved-1");
-  assert.match(panel(), /书房 \+ 低音/, "the saved curve is listed for deletion");
-  assert.equal(h.run("SETTINGS.eq.devices.length"), 2);
-
-  await h.run("ACT['settings-eq-preset-delete']({id:'saved-1'})");
-  assert.equal(h.run("SETTINGS.eq.presets.some(p => p.id === 'saved-1')"), false);
-  assert.equal(h.run("SETTINGS.eq.cfg.preset"), "custom", "a device left pointing at a deleted curve reads as custom");
-  assert.equal(writes.length, 2, "deleting a preset rewrites no device");
-
-  // Another output means another memory, and a renderer has to be told it is out of reach.
-  bypass = true;
-  await h.run("(async () => { CHG['settings-eq-device']({value:'node-2::dlna-1'}); await settingsLoadEQDevice(); })()");
-  assert.equal(h.run("SETTINGS.eq.hw"), "dlna-1");
-  assert.match(panel(), /UPnP 渲染器/, "a pull-based renderer cannot be equalised by the server");
-  assert.match(panel(), /位完美会话/, "a bit-perfect session shows the bypass it is running");
-  assert.match(panel(), /<input type="checkbox"[^>]*disabled/, "the enable switch is off-limits while bypassed");
-
-  // A locked console browses nothing and writes nothing.
-  h.run("SETTINGS.session={authenticated:false}");
-  await h.run("settingsRefreshEQ()");
-  assert.equal(h.run("SETTINGS.eq"), null);
-  assert.match(panel(), /解锁管理员/, "the card says what unlocks it");
-  assert.equal(writes.length, 2, "locking the page sent no further write");
-});
-
-// The card is authored in simplified Chinese and translated by literal, so an English console that
-// still shows a sentence from the source means a missing dictionary entry rather than a bug in the panel.
-test("the EQ card speaks every console language", async () => {
-  const h = harness(); h.open("profile");
-  h.run("SETTINGS.session={authenticated:true};toast=()=>{};confirmDlg=async()=>true");
-  const zero = new Array(16).fill(0);
-  let bypass = false;
-  h.fetchHandler = (route, opts = {}) => {
-    const method = opts.method || "GET";
-    if (route === "/api/v1/nodes") return response([{ node_id: "study", alias: "Study" }]);
-    if (route === "/api/v1/nodes/study/devices") return response({ devices: [{ hw: "card0", name: "USB DAC", transport: "dlna", enabled: true }] });
-    if (route === "/api/v1/dsp/presets") return response([
-      { id: "flat", name_zh: "Flat", name_en: "Flat", preamp: 0, bands: zero.slice() },
-      { id: "warm", name_zh: "Warm", name_en: "Warm", preamp: -2, bands: [6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -3, 0], mode: "graphic", user: true },
-      { id: "wide", name_zh: "Wide", name_en: "Wide", mode: "peq", peq: [{ type: "peaking", freq: 120, gain: 2, q: 0.8 }, { type: "lowshelf", freq: 40, gain: 1.5, q: 0.7 }], user: true }
-    ]);
-    if (route === "/api/v1/nodes/study/devices/card0/dsp") return response({ enabled: true, preset: "flat", preamp: 0, bands: zero.slice(), mode: "graphic", peq: [], bypass });
-    throw new Error("unexpected locale request " + method + " " + route);
-  };
-  for (const locale of ["zh-CN", "zh-TW", "en"]) {
-    h.run(`I18n.setPreference(${JSON.stringify(locale)})`);
-    await h.run("settingsRefreshEQ()");
-    const panel = h.elements.get("#settings-eq-body").innerHTML;
-    assert.equal((panel.match(/data-change="settings-eq-band"/g) || []).length, 16, locale + " renders the full slider set");
-    assert.match(panel, /settings-eq-preset-name/, locale + " keeps the save field");
-    if (locale === "en") {
-      assert.doesNotMatch(panel, /[\u3400-\u9fff]/, "English still shows authored Chinese: " + panel.replace(/\s+/g, " ").slice(0, 400));
-      assert.match(panel, /Playback device|Preset curve|Preamp/);
-      assert.match(panel, /2 PEQ bands/, "a stored PEQ curve is described rather than left blank");
-      assert.match(panel, /2 bands adjusted, peak 6\.0 dB/);
-      assert.match(panel, /Delete preset/, "a stored curve offers removal; a reference curve does not");
-    }
-    if (locale === "zh-TW") assert.match(panel, /播放設備|前置增益/);
-  }
-  bypass = true;
-  h.run("I18n.setPreference('en')");
-  await h.run("settingsRefreshEQ()");
-  const warn = h.elements.get("#settings-eq-body").innerHTML;
-  assert.match(warn, /renderer|bit-perfect/i, "the two limits are explained in the operator's language");
-  assert.doesNotMatch(warn, /[\u3400-\u9fff]/);
-});
-
-// The picker exists to tune speakers that actually sound: disabled rows would
-// collect curves nothing plays through. When every enumerated output is off,
-// the card says to enable one in the device list instead of dead-ending.
-test("the EQ device picker lists only enabled outputs and explains an empty one", async () => {
-  const h = harness(); h.open("profile");
-  h.run("SETTINGS.session={authenticated:true};toast=()=>{}");
-  h.fetchHandler = route => {
-    if (route === "/api/v1/nodes") return response([{ node_id: "node-1", alias: "书房主机" }]);
-    if (route === "/api/v1/nodes/node-1/devices") return response({ devices: [{ hw: "hw:1,0", name: "USB DAC", enabled: false }, { hw: "hw:2,0", name: "HDMI", enabled: true }] });
-    if (route === "/api/v1/dsp/presets") return response([]);
-    if (route === "/api/v1/nodes/node-1/devices/hw%3A2%2C0/dsp") return response({ enabled: false, preset: "flat", preamp: 0, bands: [], mode: "graphic", peq: [] });
-    throw new Error("unexpected EQ request " + route);
-  };
-  await h.run("settingsRefreshEQ()");
-  const panel = () => h.elements.get("#settings-eq-body").innerHTML;
-  assert.match(panel(), /书房主机 · HDMI/, "the enabled output is chosen and shown");
-  assert.doesNotMatch(panel(), /USB DAC/, "a disabled output stays out of the picker");
-  h.fetchHandler = route => {
-    if (route === "/api/v1/nodes") return response([{ node_id: "node-1", alias: "书房主机" }]);
-    if (route === "/api/v1/nodes/node-1/devices") return response({ devices: [{ hw: "hw:1,0", name: "USB DAC", enabled: false }] });
-    if (route === "/api/v1/dsp/presets") return response([]);
-    throw new Error("unexpected EQ request " + route);
-  };
-  await h.run("settingsRefreshEQ()");
-  assert.equal(h.run("SETTINGS.eq.devices.length"), 0);
-  assert.equal(h.run("SETTINGS.eq.total"), 1, "the card still knows outputs exist, just none are on");
-  assert.match(panel(), /暂无已启用的播放设备/);
-  assert.doesNotMatch(panel(), /undefined|NaN/);
-});
-
-// The EQ card is mounted beside the profile wrapper, not inside it, so neither
-// `.card ~ .card` on the block nor the wrapper's own rule spaces it. The CSS
-// must keep an explicit 16px gap for the trailing card in both profile shapes
-// (wrapper present or the fallback note), and the mount must stay a sibling.
-test("the EQ card keeps the stacked-card gap after the profile block", () => {
-  const css = fs.readFileSync(path.join(assets, "settings.css"), "utf8");
-  assert.match(css, /#settings-content-profile > \* \+ \.settings-eq \{ margin-top: 16px; \}/,
-    "the sibling-mounted EQ card keeps the 16px card-stack rhythm");
-  assert.doesNotMatch(css, /\.settings-eq[^{]*\{[^}]*margin:\s*-/, "no negative-margin patch on the EQ card");
-  const h = harness();
-  const shell = h.run("settingsSectionShell('profile')");
-  assert.match(shell, /<section class="card settings-eq">/, "the EQ card rides as the block's trailing card");
-  assert.equal((shell.match(/settings-eq/g) || []).length >= 1, true);
-});
-
 // The cover fill card sits in the maintenance section and gives the operator two buttons: one to
 // re-queue every album still missing a picture, and one to roll back the ones the server fetched
 // online. The preview endpoint is the gate before the rollback, so an operator sees what will be
@@ -1663,4 +1483,221 @@ test("the cover fill card speaks every console language", async () => {
     }
     if (locale === "zh-TW") assert.match(panel, /封面補全|線上封面/);
   }
+});
+
+// The maintenance section used to mix three subjects into one grid. The overview now answers only
+// "how big is the library"; covers and lyrics each own a card, and the orphan-cover cleanup row
+// moved out of the danger zone with the numbers it acts on.
+test("covers and lyrics get their own cards in the maintenance section", () => {
+  const h = harness();
+  const shell = h.run("settingsMaintenanceShell()");
+  for (const id of ["settings-maintenance-counts", "settings-covers-body", "settings-cover-fill-body", "settings-lyrics-body", "settings-lyrics-error"]) {
+    assert.equal((shell.split('id="' + id + '"').length) - 1, 1, id + " appears once in the shell");
+  }
+  assert.match(shell, /<h3>音乐数据概况<\/h3>/, "the overview keeps its own heading");
+  assert.match(shell, /封面管理/, "the covers card is titled");
+  assert.match(shell, /歌词管理/, "the lyrics card is titled");
+  assert.ok(shell.indexOf('id="settings-cover-fill-body"') > shell.indexOf('id="settings-covers-body"'), "the fill block lives inside the covers card");
+  assert.ok(shell.indexOf('id="settings-cover-fill-body"') < shell.indexOf('id="settings-lyrics-body"'), "the lyrics card opens after it");
+  const danger = shell.slice(shell.indexOf("清理音乐数据"));
+  assert.match(danger, /曲库索引/, "the index reset still lives in the danger zone");
+  assert.doesNotMatch(danger, /孤立封面/, "the orphan-cover row moved to the covers card");
+  const overview = shell.slice(0, shell.indexOf("封面管理"));
+  assert.doesNotMatch(overview, /封面|歌词/, "nothing cover or lyric related stays in the overview");
+});
+
+const maintenanceCounts = {
+  tracks: 850, albums: 42, playlists: 6, mounts: 3, history: 120, audit: 30,
+  covers: 95, cover_files: 88, covers_bytes: 3145728, covers_orphan: 7, covers_missing: 21,
+  lyrics: 300, lyrics_bytes: 1572864, lyrics_synced: 120,
+  lyrics_embedded: 180, lyrics_sidecar: 40, lyrics_online: 80, lyrics_none: 550, lyrics_pending: 12,
+};
+const coverFillStatus = {
+  online: true, auto_fill: false, deezer: false, min_score: 70, batch: 10,
+  albums_missing: 21, queued: 0, running: 0, pending: 0, manual: 0, resolved: 9, disabled: 0, reviewed: 3, online_covers: 6,
+};
+
+test("the cover card reports art usage and owns the orphan cleanup", async () => {
+  const h = harness(); h.open("maintenance");
+  h.run("SETTINGS.session={authenticated:true};toast=()=>{};confirmDlg=async()=>true");
+  h.fetchHandler = route => {
+    if (route === "/api/v1/settings/maintenance") return response({ counts: maintenanceCounts, cover_fill: coverFillStatus });
+    throw new Error("unexpected maintenance request " + route);
+  };
+  await h.run("settingsRefreshMaintenance(() => true)");
+  const overview = h.elements.get("#settings-maintenance-counts").innerHTML;
+  assert.match(overview, /<span>曲目<\/span><strong>850<\/strong>/, "the overview starts with the track count");
+  assert.match(overview, /<span>专辑<\/span><strong>42<\/strong>/, "albums join the overview from the same read");
+  assert.doesNotMatch(overview, /封面|歌词/, "the overview no longer mixes art into the library size");
+  const covers = h.elements.get("#settings-covers-body").innerHTML;
+  assert.match(covers, /<span>封面记录<\/span><strong>95<\/strong>/, "the record count is shown");
+  assert.match(covers, /<span>封面文件<\/span><strong>88<\/strong>/, "the file count is shown");
+  assert.match(covers, /<span>封面占用<\/span><strong>3\.0 MB<\/strong>/, "storage is reported in megabytes");
+  assert.match(covers, /<span>孤立封面<\/span><strong>7<\/strong>/, "the orphan count stays with the cleaner");
+  assert.match(covers, /<span>封面文件缺失<\/span><strong>21<\/strong>/, "missing files join the cover picture");
+  assert.match(covers, /data-act="settings-cleanup" data-kind="orphan-covers"/, "the cleanup acts on orphan covers only");
+  assert.match(h.elements.get("#settings-cover-fill-body").innerHTML, /<h4>在线补全<\/h4>/, "the fill block sits under its own heading");
+});
+
+test("the lyrics card splits cached sources and tolerates an older server", async () => {
+  const h = harness(); h.open("maintenance");
+  h.run("SETTINGS.session={authenticated:true};toast=()=>{}");
+  let payload = {
+    tracks: 850, albums: 42, playlists: 6, mounts: 3, history: 120, audit: 30, lyrics: 300,
+    lyrics_bytes: 1572864, lyrics_synced: 120, lyrics_embedded: 180, lyrics_sidecar: 40,
+    lyrics_online: 80, lyrics_none: 550, lyrics_pending: 12, lyrics_online_enabled: true,
+    cover_fill: coverFillStatus,
+  };
+  h.fetchHandler = route => {
+    if (route === "/api/v1/settings/maintenance") return response(payload);
+    throw new Error("unexpected maintenance request " + route);
+  };
+  await h.run("settingsRefreshMaintenance(() => true)");
+  const lyrics = () => h.elements.get("#settings-lyrics-body").innerHTML;
+  assert.match(lyrics(), /<span>歌词缓存<\/span><strong>300<\/strong>/, "the cache count is shown");
+  assert.match(lyrics(), /<span>歌词占用<\/span><strong>1\.5 MB<\/strong>/, "storage is reported in megabytes");
+  assert.match(lyrics(), /<span>同步歌词<\/span><strong>120<\/strong>/, "synced lyrics are counted");
+  assert.match(lyrics(), /<span>内嵌歌词<\/span><strong>180<\/strong>/, "the embedded split is read");
+  assert.match(lyrics(), /<span>侧车歌词<\/span><strong>40<\/strong>/, "the sidecar split is read");
+  assert.match(lyrics(), /<span>在线歌词<\/span><strong>80<\/strong>/, "the online split is read");
+  assert.match(lyrics(), /<span>无歌词<\/span><strong>550<\/strong>/, "tracks without lyrics are counted");
+  assert.match(lyrics(), /<span>待补歌词<\/span><strong>12<\/strong>/, "pending lyric jobs are counted");
+  assert.match(lyrics(), /<span>歌词覆盖<\/span><strong>35%<\/strong>/, "coverage is 300 of 850 tracks");
+  assert.doesNotMatch(lyrics(), /曲库还没有歌词缓存/, "a populated cache does not show the empty state");
+
+  // An older server answers without the source split: the card must still read what exists.
+  payload = { tracks: 850, lyrics: 300, lyrics_bytes: 1572864, lyrics_synced: 120, lyrics_online_enabled: true };
+  await h.run("settingsRefreshMaintenance(() => true)");
+  assert.match(lyrics(), /<span>歌词缓存<\/span><strong>300<\/strong>/, "the basic counts still render");
+  for (const label of ["内嵌歌词", "侧车歌词", "在线歌词", "无歌词", "待补歌词"]) {
+    assert.doesNotMatch(lyrics(), new RegExp("<span>" + label + "</span>"), label + " is hidden until the server reports it");
+  }
+  assert.match(lyrics(), /<span>歌词覆盖<\/span><strong>35%<\/strong>/, "coverage only needs the two shared fields");
+  assert.match(lyrics(), /在线抓取已开启/, "the switch is stated even without the split");
+
+  // A closed switch explains a queue that will not drain by itself.
+  payload = { tracks: 850, lyrics: 300, lyrics_bytes: 1572864, lyrics_synced: 120, lyrics_pending: 12 };
+  await h.run("settingsRefreshMaintenance(() => true)");
+  assert.match(lyrics(), /在线抓取已关闭/, "the switch reads as off");
+  assert.match(lyrics(), /有待补歌词/, "and the pending queue is called out");
+
+  // An empty library says so instead of showing a grid of zeros.
+  payload = { tracks: 40, lyrics: 0, lyrics_bytes: 0, lyrics_synced: 0, lyrics_online_enabled: true };
+  await h.run("settingsRefreshMaintenance(() => true)");
+  assert.match(lyrics(), /曲库还没有歌词缓存/, "the empty state explains where records come from");
+});
+
+test("the cover and lyrics cards speak every console language", async () => {
+  const h = harness(); h.open("maintenance");
+  h.run("SETTINGS.session={authenticated:true};toast=()=>{}");
+  h.fetchHandler = route => {
+    if (route === "/api/v1/settings/maintenance") return response({ counts: maintenanceCounts, cover_fill: coverFillStatus });
+    throw new Error("unexpected locale request " + route);
+  };
+  for (const locale of ["zh-CN", "zh-TW", "en"]) {
+    h.run(`I18n.setPreference(${JSON.stringify(locale)})`);
+    await h.run("settingsRefreshMaintenance(() => true)");
+    const covers = h.elements.get("#settings-covers-body").innerHTML;
+    const lyrics = h.elements.get("#settings-lyrics-body").innerHTML;
+    const t = key => h.run(`settingsT(${JSON.stringify(key)})`);
+    assert.ok(covers.includes(t("孤立封面")), locale + " labels the orphan row");
+    assert.ok(lyrics.includes(t("歌词缓存")), locale + " labels the lyrics cache");
+    assert.ok(covers.includes(t("清理孤立封面…")), locale + " offers the cleanup");
+    assert.ok(covers.includes(t("清理不再被曲库或播放历史引用的封面记录与图片文件，不删除原音频。")), locale + " explains the cleanup");
+    assert.ok(lyrics.includes(t("歌词覆盖")), locale + " labels the coverage tile");
+    if (locale === "en") {
+      const joined = (covers + lyrics).replace(/\s+/g, " ");
+      assert.doesNotMatch(joined, /[㐀-鿿]/, "English still shows authored Chinese: " + joined.slice(0, 300));
+      assert.match(joined, /Cover records|Cover files|Cover storage|Missing cover files/, "the cover tiles are translated");
+      assert.match(joined, /Embedded lyrics|Sidecar lyrics|Online lyrics|No lyrics|Lyrics to fill|Lyric coverage/, "the lyrics tiles are translated");
+    }
+    if (locale === "zh-TW") assert.match(lyrics, /內嵌歌詞|側車歌詞/);
+  }
+});
+
+test("locked sessions keep the cover and lyrics cards as notes", () => {
+  const h = harness(); h.open("maintenance");
+  const shell = h.run("settingsMaintenanceShell()");
+  assert.match(shell, /解锁管理员后读取封面统计。/, "the covers card opens with the unlock note");
+  assert.match(shell, /解锁管理员后读取歌词统计。/, "the lyrics card opens with the unlock note");
+  h.run("SETTINGS.session={authenticated:false};SETTINGS.maintenance={counts:{tracks:850,covers:95,lyrics:300}}");
+  return h.run("settingsRefreshMaintenance(() => true)").then(() => {
+    assert.equal(h.run("SETTINGS.maintenance"), null, "a locked refresh drops the cached stats");
+    assert.deepEqual(h.calls, [], "and sends no maintenance request");
+  });
+});
+
+// Clearing the lyric cache costs a re-lookup on the next listen, so the card previews first and only
+// writes the scope the operator confirmed.
+test("the lyrics card previews a clear and writes only the confirmed scope", async () => {
+  const h = harness(); h.open("maintenance");
+  h.run("SETTINGS.session={authenticated:true};confirmDlg=async()=>true;TOASTS=[];toast=(m,k)=>TOASTS.push(m+'|'+(k||''))");
+  let preview = { scope: "online", rows: 3, bytes: 2048, applied: false };
+  const posts = [];
+  h.fetchHandler = (route, opts = {}) => {
+    const method = opts.method || "GET";
+    if (route === "/api/v1/settings/maintenance") return response({ tracks: 40, lyrics: 12, lyrics_bytes: 2048, lyrics_online_enabled: true });
+    if (method === "GET" && route.startsWith("/api/v1/settings/maintenance/lyrics-preview")) {
+      const scope = route.split("scope=")[1];
+      if (scope !== "online" && scope !== "all") throw new Error("unknown preview scope " + scope);
+      return response({ ...preview, scope });
+    }
+    if (method === "POST" && route === "/api/v1/settings/maintenance/lyrics/clear") {
+      const body = JSON.parse(opts.body);
+      if (body.confirm !== "RESET") throw new Error("clear accepted without a RESET confirm: " + opts.body);
+      posts.push(body.scope);
+      return response({ scope: body.scope, deleted: preview.rows, freed_bytes: preview.bytes, applied: true });
+    }
+    throw new Error("unexpected lyrics request " + method + " " + route);
+  };
+  await h.run("settingsRefreshMaintenance(() => true)");
+  const body = () => h.elements.get("#settings-lyrics-body").innerHTML;
+  assert.match(body(), /data-act="settings-lyrics-clear" data-kind="online"/, "the online scope has its own button");
+  assert.match(body(), /class="btn danger sm" data-act="settings-lyrics-clear" data-kind="all"/, "clearing everything is marked dangerous");
+
+  // A cancelled dialog reads the preview and stops before the write.
+  h.run("confirmDlg=async()=>false");
+  await h.run("ACT['settings-lyrics-clear']({ kind: 'online' })");
+  assert.deepEqual(posts, [], "a cancelled confirm sends no write");
+  assert.ok(h.calls.some(c => c.route.startsWith("/api/v1/settings/maintenance/lyrics-preview")), "but it did ask for the preview");
+  assert.equal(h.run("SETTINGS.busy.has('lyrics-clear')"), false, "the card is interactive again");
+
+  h.run("confirmDlg=async()=>true");
+  await h.run("ACT['settings-lyrics-clear']({ kind: 'online' })");
+  assert.deepEqual(posts, ["online"], "a confirmed clear posts its own scope once");
+  assert.equal(h.run("SETTINGS.busy.has('lyrics-clear')"), false, "and releases the card afterwards");
+  assert.ok(h.run("TOASTS").some(t => t.startsWith("已清理")), "the toast reports the deleted rows");
+  assert.equal(h.calls.filter(c => c.route === "/api/v1/settings/maintenance").length, 2, "the card re-reads the stats it changed");
+
+  // The other scope travels unchanged.
+  posts.length = 0;
+  await h.run("ACT['settings-lyrics-clear']({ kind: 'all' })");
+  assert.deepEqual(posts, ["all"], "the whole cache is a separate decision");
+
+  // Nothing to delete is reported without a confirmation prompt at all.
+  posts.length = 0;
+  preview = { scope: "online", rows: 0, bytes: 0, applied: false };
+  h.run("TOASTS=[]");
+  await h.run("ACT['settings-lyrics-clear']({ kind: 'online' })");
+  assert.deepEqual(posts, [], "an empty preview sends no write");
+  assert.ok(h.run("TOASTS").some(t => t.includes("没有在线抓取的歌词可清理")), "and the card says so");
+});
+
+// A stale or failing write must not leave the card guessing: the numbers come from the server again
+// and the error lands inside the lyrics card rather than the shared maintenance strip.
+test("a failed lyrics clear reports itself inside the card", async () => {
+  const h = harness(); h.open("maintenance");
+  h.run("SETTINGS.session={authenticated:true};confirmDlg=async()=>true;toast=()=>{}");
+  h.fetchHandler = (route, opts = {}) => {
+    const method = opts.method || "GET";
+    if (route === "/api/v1/settings/maintenance") return response({ tracks: 40, lyrics: 12, lyrics_bytes: 2048 });
+    if (method === "GET" && route.startsWith("/api/v1/settings/maintenance/lyrics-preview")) return response({ scope: "all", rows: 4, bytes: 4096, applied: false });
+    if (method === "POST" && route === "/api/v1/settings/maintenance/lyrics/clear") return errorResponse(500, "lyrics_clear_failed");
+    throw new Error("unexpected lyrics failure request " + method + " " + route);
+  };
+  await h.run("settingsRefreshMaintenance(() => true)");
+  await h.run("ACT['settings-lyrics-clear']({ kind: 'all' })");
+  assert.match(h.elements.get("#settings-lyrics-error").innerHTML, /歌词缓存清理失败/, "the card carries its own failure line");
+  assert.equal(h.run("SETTINGS.busy.has('lyrics-clear')"), false, "the buttons come back for a retry");
+  assert.match(h.elements.get("#settings-lyrics-body").innerHTML, /清空全部歌词缓存…/, "and the label is no longer the in-progress one");
 });

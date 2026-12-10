@@ -28,16 +28,18 @@
 .settings-note.err > .ic { color: var(--red); }
 .settings-admin { border-color: rgba(var(--amber-rgb),.3); background: linear-gradient(125deg, rgba(var(--amber-rgb),.055), var(--card) 65%); }
 .settings-admin .settings-note { margin: 12px 0; }
+/* 已解锁时管理员卡整块留白不如收起来：节点设 hidden，锚点条直接顶上去。 */
+.settings-admin[hidden] { display: none; }
+/* 会话状态与锁定入口跟在称呼卡末尾，用一条虚线分开填写区与会话区。 */
+.settings-session-foot { margin-top: 14px; padding-top: 12px; border-top: 1px dashed var(--line); }
+.settings-session-foot:empty { margin-top: 0; padding-top: 0; border-top: 0; }
+.settings-session-foot .settings-note { margin: 10px 0 12px; }
 .settings-auth-form { display: flex; align-items: flex-end; gap: 12px; max-width: 620px; }
 .settings-auth-form .field { flex: 1; margin: 0; }
 .settings-auth-form .btn { min-height: 40px; }
 .settings-setup-form { display: grid; grid-template-columns: minmax(0, 1fr); max-width: 460px; }
 .settings-setup-form .btn { justify-self: start; }
 #settings-profile-content > .card + .card { margin-top: 16px; }
-/* The EQ card rides after the profile wrapper as its sibling, so the `.card ~
-   .card` rhythm above cannot see a preceding card and the two modules glue.
-   Give the trailing card the same 16px stack spacing the settings cards use. */
-#settings-content-profile > * + .settings-eq { margin-top: 16px; }
 #settings-profile-content form { max-width: 460px; }
 .settings-language-card .field { width: min(100%, 320px); margin: 0; }
 .settings-language-card select { width: 100%; min-height: 40px; }
@@ -181,16 +183,3 @@
 .settings-scan-prog .scan-bar > span { display: block; height: 100%; background: linear-gradient(90deg, var(--amber), var(--gold)); transition: width .4s; }
 .settings-scan-prog .scan-bar.indet > span { width: 35% !important; animation: scan-indet 1.1s ease-in-out infinite alternate; }
 @keyframes scan-indet { from { margin-left: 0; } to { margin-left: 65%; } }
-
-/* Playback EQ card. The band sliders themselves come from style.css; this lays out the picker
-   rows so the card reads like the rest of the page instead of a second console. */
-.settings-eq-head { display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; }
-.settings-eq-head .field { flex: 1 1 220px; margin: 0; }
-.settings-eq-foot { display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
-.settings-eq-foot .field { flex: 1 1 220px; margin: 0; }
-.settings-eq-foot .btn { min-height: 38px; }
-.settings-eq-list { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--soft); }
-.settings-eq-list h4 { margin: 0 0 4px; font-size: 13px; color: var(--muted); }
-.settings-eq-preset { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 7px 0; border-bottom: 1px solid var(--line); }
-.settings-eq-preset > span:first-child { flex: 1 1 140px; overflow-wrap: anywhere; }
-.settings-eq-preset .btn { margin-left: auto; }

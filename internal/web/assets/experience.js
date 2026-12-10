@@ -202,6 +202,8 @@ function experienceSessionChanged(invalidate = false) {
     startDeviceEvents(true); invalidateDeviceInventory();
   }
   if (changed || invalidate || !SETTINGS.session) experiencePaintOnboarding();
+  // 控制台 EQ 面板的读写权限跟着会话走：解锁后不必刷新页面就能拖动滑杆。
+  if (changed && typeof paintPlayerEQ === "function") paintPlayerEQ();
   experienceApplyAccess();
 }
 function experienceAuthenticationStarted() {
@@ -228,7 +230,7 @@ function experienceButton(action, label, options = {}) {
 }
 function experienceProfileShell() { return settingsHTML`<div id="settings-profile-content">${experienceProfileContent()}</div>`; }
 function experienceProfileContent() {
-  return settingsHTML`<section class="card"><h3>${icon("user", 17)} 怎么称呼你？</h3>${!XP.profile ? settingsNote("正在读取管理员资料…") : settingsHTML`<form data-experience-form="xp-profile-save"><label class="field" for="settings-display-name"><span>管理员姓名 / 称呼（必填）</span><input class="inp" id="settings-display-name" name="display_name" autocomplete="name" maxlength="80" required value="${esc(XP.profile.display_name)}" data-xp-admin data-xp-lock${!settingsAdmin() || XP.busy ? " disabled" : ""}></label>${experienceButton("xp-profile-save", "保存称呼", { primary: true, admin: true })}</form>`}<div id="settings-profile-error" role="status" aria-live="polite"></div>${XP.profile && !XP.profile.onboarding_complete ? experienceButton("xp-resume", "继续使用引导") : ""}</section>${experienceLanguageCard()}`;
+  return settingsHTML`<section class="card"><h3>${icon("user", 17)} 怎么称呼你？</h3>${!XP.profile ? settingsNote("正在读取管理员资料…") : settingsHTML`<form data-experience-form="xp-profile-save"><label class="field" for="settings-display-name"><span>管理员姓名 / 称呼（必填）</span><input class="inp" id="settings-display-name" name="display_name" autocomplete="name" maxlength="80" required value="${esc(XP.profile.display_name)}" data-xp-admin data-xp-lock${!settingsAdmin() || XP.busy ? " disabled" : ""}></label>${experienceButton("xp-profile-save", "保存称呼", { primary: true, admin: true })}</form>`}<div id="settings-profile-error" role="status" aria-live="polite"></div>${XP.profile && !XP.profile.onboarding_complete ? experienceButton("xp-resume", "继续使用引导") : ""}${typeof settingsSessionFooter === "function" ? settingsSessionFooter() : ""}</section>${experienceLanguageCard()}`;
 }
 function experienceLanguageOptions(value, preference = false) {
   const options = preference ? [["server", settingsT("服务端默认")], ["browser", settingsT("跟随浏览器")]] : [];

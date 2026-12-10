@@ -180,6 +180,7 @@ func (a *API) routes() {
 	a.adminScope("GET /api/v1/settings/maintenance/album-regroup-preview", a.settingsAlbumRegroupPreview)
 	a.adminScope("POST /api/v1/settings/maintenance/album-regroup", a.withLibraryMaintenance(a.settingsAlbumRegroupApply))
 	a.registerSettingsCoverRoutes()
+	a.registerSettingsLyricsRoutes()
 	a.adminScope("POST /api/v1/settings/backup", a.exportSettingsBackup)
 	a.adminScope("POST /api/v1/settings/restore", a.withLibraryMaintenance(a.restoreSettingsBackup))
 	a.adminScope("POST /api/v1/settings/cleanup", a.withLibraryMaintenance(a.cleanupSettingsLibrary))

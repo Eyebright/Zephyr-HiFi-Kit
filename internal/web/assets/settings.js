@@ -49,15 +49,16 @@ const SETTINGS = {
   section: "profile", session: null, sessionError: "", authBusy: false,
   epoch: 0, refreshSeq: 0, sessionSeq: 0, authSeq: 0, busy: new Set(), mounts: [], counts: new Map(),
   discoveries: null, ignoredOpen: false,
-  maintenance: null, metadataPreview: null, metadataSeq: 0, albumRegroupPreview: null, albumRegroupSeq: 0, observer: null, pendingJump: "", eq: null,
+  maintenance: null, metadataPreview: null, metadataSeq: 0, albumRegroupPreview: null, albumRegroupSeq: 0, observer: null, pendingJump: "",
   loaded: new Set(), nodesRead: null
 };
+// 授权信息排在最后：许可证与公钥是装机时才看的内容，日常运维到「关于我们」为止。
 const SETTINGS_SECTIONS = settingsTranslatedList([
   ["profile", "管理员与偏好", "user"],
   ["folders", "音乐文件夹", "folder"],
-  ["authorization", "授权信息", "shield"],
   ["maintenance", "备份与维护", "database"],
-  ["about", "关于我们", "info"]
+  ["about", "关于我们", "info"],
+  ["authorization", "授权信息", "shield"]
 ], [1]);
 const SETTINGS_LEGACY_MANAGE = new Set([
   "lic-open", "lic-submit", "key-import", "key-import-submit", "key-trust", "node-auth", "node-revoke", "goto-add-node",
@@ -197,9 +198,9 @@ function settingsSyncSpy() {
 }
 function settingsSectionShell(id = SETTINGS.section) {
   switch (id) {
-    // The EQ card rides along with the profile block: it is a listening preference the operator
-    // tunes once per speaker, not a section of its own, and SETTINGS_SECTIONS stays five anchors.
-    case "profile": return (typeof experienceProfileShell === "function" ? experienceProfileShell() : settingsNote("管理员资料界面尚未加载，请刷新页面。", "warn")) + settingsEQShell();
+    // The EQ editor is not here: the curve belongs to the output that is making sound, and the
+    // playback console sits next to it.
+    case "profile": return typeof experienceProfileShell === "function" ? experienceProfileShell() : settingsNote("管理员资料界面尚未加载，请刷新页面。", "warn");
     // The phone and tablet access card moved out of this block and into the device list as the
     // remote controller list; what stays here is the signing material it has always owned.
     case "authorization": return settingsNote("公钥仅用于验签；签发私钥不生成、上传或导出。") + shellKeys();
@@ -219,19 +220,39 @@ function settingsPaintSession() {
   if (el.dataset.signature === signature) return;
   el.dataset.signature = signature;
   if (!session) {
-    el.innerHTML = settingsHTML`<h3>${icon("lock", 17)} 管理员解锁</h3>${settingsNote(SETTINGS.sessionError || "正在检查管理员会话…", SETTINGS.sessionError ? "err" : "info")}${settingsButton("settings-session-refresh", "重新检查")}`;
+    el.hidden = false;
+    // 没有独立的「重新检查」按钮：页面顶部的「刷新状态」第一步就是复查会话。
+    el.innerHTML = settingsHTML`<h3>${icon("lock", 17)} 管理员解锁</h3>${settingsNote(SETTINGS.sessionError || "正在检查管理员会话…", SETTINGS.sessionError ? "err" : "info")}`;
+    settingsPaintSessionFooter();
     return;
   }
   if (session.authenticated) {
-    el.innerHTML = settingsHTML`<div class="settings-card-head"><h3>${icon("unlock", 17)} 管理员已解锁</h3>${settingsBadge("会话已认证", "ok")}</div><p>离开共享电脑前请锁定。</p>${settingsNote("从服务端本机或同一内网打开控制台会自动解锁管理员，不会要求输入密码；内网以外的访问仍需管理员密码。来源按实际连接地址判断，只有本机或内网代理转发的请求才采信 X-Forwarded-For；设 HIFIHUB_LAN_ADMIN=0 可让所有设备都要密码。", "info")}${settingsButton("settings-logout", SETTINGS.authBusy ? "正在锁定…" : "锁定管理员", { blocked: SETTINGS.authBusy, icon: "lock" })}`;
+    // 已解锁时这一整块不再占位：管理员状态与锁定入口都搬到了称呼卡底部。节点留在原处
+    // 只设 hidden，语言重绘与 `$("#settings-password")` 一类的定位不用关心卡片是否存在。
+    el.hidden = true; el.innerHTML = "";
+    settingsPaintSessionFooter();
     return;
   }
   const setup = !session.configured, canSubmit = session.secure_context && (!setup || session.can_setup);
+  el.hidden = false;
   el.innerHTML = settingsHTML`<div class="settings-card-head"><h3>${icon("lock", 17)} 管理员解锁</h3>${settingsBadge("只读浏览", "warn")}</div>
     <p>${esc(settingsT(setup ? "首次设置为服务端创建唯一的管理员：填写称呼与至少 12 个字符的密码，在任何能打开本页的设备上都能完成；创建后该入口立即关闭。" : "输入管理员密码以解锁管理操作。"))}</p>
     ${!session.secure_context ? settingsNote("远程明文 HTTP 不能登录。请使用 HTTPS，或在服务端本机通过 localhost 访问。", "warn") : setup && !session.can_setup ? settingsNote("服务端暂时无法创建管理员：凭据存储或数据目录不可用，请在服务端检查后重试。", "warn") : ""}
     ${canSubmit ? settingsHTML`<form data-settings-form="settings-auth-submit" class="settings-auth-form${setup ? " settings-setup-form" : ""}">${settingsAuthFields(setup)}${settingsButton("settings-auth-submit", SETTINGS.authBusy ? "正在验证…" : setup ? "设置并验证会话" : "解锁管理员", { className: "primary", blocked: SETTINGS.authBusy })}</form>` : ""}
     <div id="settings-auth-error" role="status" aria-live="polite"></div>`;
+  settingsPaintSessionFooter();
+}
+// 解锁之后，管理员状态与「锁定管理员」入口跟在称呼卡底部：设置页只保留一个会话入口，
+// 未解锁时这里什么都不渲染，解锁表单仍在上方的管理员卡里。
+function settingsSessionFooterInner() {
+  if (!settingsAdmin()) return "";
+  return settingsHTML`<div class="settings-card-head"><h4>${icon("unlock", 16)} 管理员已解锁</h4>${settingsBadge("会话已认证", "ok")}</div><p>离开共享电脑前请锁定。</p>${settingsNote("从服务端本机或同一内网打开控制台会自动解锁管理员，不会要求输入密码；内网以外的访问仍需管理员密码。来源按实际连接地址判断，只有本机或内网代理转发的请求才采信 X-Forwarded-For；设 HIFIHUB_LAN_ADMIN=0 可让所有设备都要密码。", "info")}${settingsButton("settings-logout", SETTINGS.authBusy ? "正在锁定…" : "锁定管理员", { blocked: SETTINGS.authBusy, icon: "lock" })}`;
+}
+function settingsSessionFooter() { return settingsHTML`<div id="settings-session-footer" class="settings-session-foot">${settingsSessionFooterInner()}</div>`; }
+function settingsPaintSessionFooter() {
+  const box = $("#settings-session-footer"); if (!box) return;
+  const html = settingsSessionFooterInner();
+  if (box.innerHTML !== html) box.innerHTML = html;
 }
 async function settingsRefreshSession(duringAuth = false) {
   if (SETTINGS.authBusy && !duringAuth) return SETTINGS.session;
@@ -324,29 +345,37 @@ async function settingsLogout() {
     if (typeof experienceSessionChanged === "function") experienceSessionChanged();
   }
 }
-async function settingsFailure(e, target) {
+async function settingsFailure(e, target, fallback) {
   if (e.status === 401) {
     SETTINGS.session = null;
     settingsInvalidateMetadata();
     await settingsRefreshSession();
   }
-  const message = e.status === 401 ? "管理员会话已失效，请重新解锁后重试。" : e.message || "操作失败，请重试。";
+  const message = e.status === 401 ? "管理员会话已失效，请重新解锁后重试。" : e.message || fallback || "操作失败，请重试。";
   settingsError(target, message); settingsToast(message, "err");
 }
 // Each block of the single settings page owns the readers that fill it. The profile block
 // is what the operator sees first; the music-source block, the maintenance card and the
 // update card used to all fire on open, and the source alone cost seconds of whole-library
 // aggregation. Data now arrives with the block it paints.
+// 授权信息只在管理员会话下读取：许可证密钥、座位数与验签公钥都是管理员才需要看的内容，
+// 锁定状态下卡片保留原位，只换成一句说明，避免「未激活」之类的误读。
+function settingsPaintKeysLocked() {
+  const note = settingsNote("解锁管理员后查看许可证与验签公钥。", "info");
+  const lic = $("#lic-card");
+  if (lic) lic.innerHTML = settingsHTML`<h3>${icon("shield", 17)} 许可证</h3>${note}`;
+  const gpg = $("#gpg-card");
+  if (gpg) gpg.innerHTML = settingsHTML`<h3>${icon("key", 17)} 验签公钥</h3>${note}`;
+}
 const SETTINGS_SECTION_LOADERS = {
   profile: [
-    current => typeof refreshExperienceProfile === "function" ? refreshExperienceProfile(current) : null,
-    current => settingsRefreshEQ(current)
+    current => typeof refreshExperienceProfile === "function" ? refreshExperienceProfile(current) : null
   ],
   folders: [
     current => settingsRefreshFolders(current),
     () => settingsRefreshAllowedRoots()
   ],
-  authorization: [() => refreshKeys()],
+  authorization: [() => settingsAdmin() ? refreshKeys() : settingsPaintKeysLocked()],
   maintenance: [current => settingsRefreshMaintenance(current)],
   about: [current => {
     if (!$("#settings-content-about")) return null;
@@ -1433,14 +1462,15 @@ function settingsGreetName() {
 
 function settingsMaintenanceShell() {
   return settingsHTML`<section class="card"><h3>音乐数据概况</h3><div id="settings-maintenance-counts" class="settings-count-grid">${settingsNote("解锁管理员后读取维护统计。")}</div></section>
-    <section class="card"><h3>${icon("image", 17)} 封面补全</h3><p>为曲库里没有封面的专辑从在线源补图；只写记录，不修改原音频。</p><div id="settings-cover-fill-body">${settingsNote("解锁管理员后读取封面补全状态。")}</div><div id="settings-cover-fill-error" role="status" aria-live="polite"></div></section>
+    <section class="card"><h3>${icon("grid", 17)} ${settingsT("封面管理")}</h3><p>${settingsT("封面记录与图片都存在服务端；这里读用量、补图并清理，原音频不受影响。")}</p><div id="settings-covers-body">${settingsNote("解锁管理员后读取封面统计。")}</div><div id="settings-cover-fill-body">${settingsNote("解锁管理员后读取封面补全状态。")}</div><div id="settings-cover-fill-error" role="status" aria-live="polite"></div></section>
+    <section class="card"><h3>${icon("listView", 17)} ${settingsT("歌词管理")}</h3><p>${settingsT("歌词按曲目缓存在服务端；终端播放时按需在线拉取，这里只读统计与清理。")}</p><div id="settings-lyrics-body">${settingsNote("解锁管理员后读取歌词统计。")}</div><div id="settings-lyrics-error" role="status" aria-live="polite"></div></section>
     <section class="card"><h3>${icon("edit", 17)} ${settingsT("音乐分类整理")}</h3><p>${settingsT("只补齐曲库标签，不修改音频，不联网识别。")}</p><div class="settings-maintenance-row"><div><strong>${settingsT("未分类曲目整理")}</strong><p>${settingsT("预览专辑分组与未识别曲目；确认后回填。")}</p></div><span class="acts">${settingsButton("metadata-preview", "只读预览", { admin: true, task: "maintenance", icon: "eye" })}${settingsHTML`<button id="metadata-apply" type="button" class="btn danger sm" data-act="metadata-apply" data-settings-admin data-settings-task="maintenance" disabled>${settingsT("按预览整理…")}</button>`}</span></div><div id="metadata-organization-note" class="settings-small" role="status" aria-live="polite">${settingsT("先预览，确认后才会修改曲库。")}</div></section>
     <section class="card"><h3>${icon("edit", 17)} ${settingsT("专辑重新分组")}</h3><p>${settingsT("按每张专辑的艺术家合并合辑卡片，只更新曲库分组，不修改音频或原始标签。")}</p><div class="settings-maintenance-row"><div><strong>${settingsT("合辑专辑分组回填")}</strong><p>${settingsT("先预览卡片数量变化；确认后回填，并同步收藏。")}</p></div><span class="acts">${settingsButton("album-regroup-preview", "预览重新分组", { admin: true, task: "maintenance", icon: "eye" })}<button id="album-regroup-apply" type="button" class="btn danger sm" data-act="album-regroup-apply" data-settings-admin data-settings-task="maintenance" data-settings-blocked="true" disabled>${settingsT("重新分组专辑…")}</button></span></div><div id="album-regroup-note" class="settings-small" role="status" aria-live="polite">${settingsT("先预览，确认后才会修改曲库。")}</div></section>
     <section class="card"><h3>${icon("edit", 17)} 标签编码修复</h3><div class="settings-maintenance-row"><div><strong>乱码标签回填</strong><p>仅修改损坏字段，原音频与曲目 ID 不变。</p></div><span class="acts">${settingsButton("text-repair-preview", "预览乱码修复", { icon: "eye" })}${settingsButton("text-repair-apply", "修复乱码标签…", { admin: true, task: "maintenance", className: "danger sm" })}</span></div><div id="text-repair-note" class="settings-small" role="status"></div></section>
     <div id="settings-maintenance-error" role="status" aria-live="polite"></div>
     <section class="card"><h3>${icon("download", 17)} 音乐数据备份</h3><p>包含音乐源配置、曲库、封面记录、播放列表与播放历史；不含凭据、终端身份、许可证、私钥或原音频。</p><p class="settings-small">封面文件不在 JSON 中；整机迁移请同时备份 artwork 目录。</p><p class="settings-small">备份可能包含目录与收听记录，请妥善保管。</p>${settingsButton("settings-backup", "下载音乐 JSON 备份", { admin: true, task: "maintenance", icon: "download", className: "primary" })}</section>
     <section class="card settings-danger-zone"><h3>${icon("upload", 17)} 从备份恢复</h3><p>恢复会覆盖当前音乐数据。请先备份，并停止播放、卸载所有 SMB 共享。不会恢复凭据、封面文件或原音频；恢复后请检查目录并重扫。</p><fieldset data-settings-admin data-settings-task="maintenance" ${settingsAdmin() ? "" : "disabled"}><label class="field" for="settings-restore-file"><span>选择音乐 JSON 备份（最大 64 MiB）</span><input id="settings-restore-file" class="inp" type="file" accept=".json,application/json" data-change="settings-restore-file"></label><p id="settings-restore-file-note" class="settings-small" role="status">只在你选择文件并点击恢复后读取内容。</p>${settingsButton("settings-restore", "恢复并覆盖音乐数据…", { admin: true, task: "maintenance", className: "danger" })}</fieldset></section>
-    <section class="card settings-danger-zone"><h3>清理音乐数据</h3><div class="settings-maintenance-row"><div><strong>孤立封面</strong><p>删除无引用封面，不删除原音频。</p></div>${settingsButton("settings-cleanup", "清理孤立封面…", { admin: true, task: "maintenance", kind: "orphan-covers" })}</div><div class="settings-maintenance-row"><div><strong>曲库索引</strong><p>清空索引后需重扫；原音频、播放历史与播放列表不变。</p></div>${settingsButton("settings-cleanup", "清空曲库索引…", { admin: true, task: "maintenance", kind: "catalog", className: "danger sm" })}</div></section>
+    <section class="card settings-danger-zone"><h3>清理音乐数据</h3><div class="settings-maintenance-row"><div><strong>曲库索引</strong><p>清空索引后需重扫；原音频、播放历史与播放列表不变。</p></div>${settingsButton("settings-cleanup", "清空曲库索引…", { admin: true, task: "maintenance", kind: "catalog", className: "danger sm" })}</div></section>
     <section class="card settings-danger-zone"><h3>${icon("audit", 17)} 操作日志清理</h3><p>仅删除此日期之前的数据库操作日志，不影响进程日志。</p><fieldset data-settings-admin data-settings-task="maintenance" ${settingsAdmin() ? "" : "disabled"}><label class="field settings-date-field" for="settings-audit-before"><span>保留此日期及之后的操作日志</span><input id="settings-audit-before" class="inp" type="date" required></label>${settingsButton("settings-cleanup", "按日期清理操作日志…", { admin: true, task: "maintenance", kind: "audit", className: "danger sm" })}</fieldset></section>`;
 }
 async function settingsRefreshMaintenance(current) {
@@ -1466,6 +1496,8 @@ async function settingsRefreshMaintenance(current) {
   }
   settingsPaintMaintenance();
 }
+const settingsMegabytes = n => (Number(n) / 1048576).toFixed(1) + " MB";
+function settingsCountNumber(value) { return typeof value === "number" && Number.isFinite(value) && value >= 0; }
 function settingsPaintMaintenance() {
   const result = SETTINGS.maintenance;
   if (!result || !settingsAdmin()) {
@@ -1473,10 +1505,77 @@ function settingsPaintMaintenance() {
     return;
   }
   const counts = result?.counts || result, el = $("#settings-maintenance-counts"); if (!el) return;
-  const mb = n => (Number(n) / 1048576).toFixed(1) + " MB";
-  const tiles = [["mounts", "音乐源"], ["history", "历史记录"], ["covers", "封面"], ["audit", "操作日志"], ["covers_bytes", "封面占用", mb], ["covers_orphan", "孤立封面"], ["covers_missing", "封面文件缺失"], ["lyrics", "歌词缓存"], ["lyrics_bytes", "歌词占用", mb], ["lyrics_synced", "同步歌词"]];
-  el.innerHTML = tiles.map(([key, label, fmt]) => settingsHTML`<div class="settings-count"><span>${esc(settingsT(label))}</span><strong>${typeof counts?.[key] === "number" && Number.isFinite(counts[key]) && counts[key] >= 0 ? esc(fmt ? fmt(counts[key]) : settingsNumber(counts[key])) : "—"}</strong></div>`).join("");
+  // 概况只回答曲库有多大；封面与歌词的附属数据各自成卡，读一张卡不必再扫一眼另一张。
+  const tiles = [["tracks", "曲目"], ["albums", "专辑"], ["playlists", "播放列表"], ["mounts", "音乐源"], ["history", "历史记录"], ["audit", "操作日志"]];
+  el.innerHTML = tiles.map(([key, label]) => settingsHTML`<div class="settings-count"><span>${esc(settingsT(label))}</span><strong>${settingsCountNumber(counts?.[key]) ? esc(settingsNumber(counts[key])) : "—"}</strong></div>`).join("");
+  settingsPaintCovers();
   settingsPaintCoverFill();
+  settingsPaintLyrics();
+}
+function settingsPaintCovers() {
+  const el = $("#settings-covers-body"); if (!el) return;
+  const result = SETTINGS.maintenance;
+  if (!result || !settingsAdmin()) { el.innerHTML = settingsNote("解锁管理员后读取封面统计。"); return; }
+  const counts = result?.counts || result;
+  const tiles = [["covers", "封面记录"], ["cover_files", "封面文件"], ["covers_bytes", "封面占用", settingsMegabytes], ["covers_orphan", "孤立封面"], ["covers_missing", "封面文件缺失"]];
+  const grid = tiles.map(([key, label, fmt]) => settingsHTML`<div class="settings-count"><span>${esc(settingsT(label))}</span><strong>${settingsCountNumber(counts?.[key]) ? esc(fmt ? fmt(counts[key]) : settingsNumber(counts[key])) : "—"}</strong></div>`).join("");
+  el.innerHTML = settingsHTML`<div class="settings-count-grid">${grid}</div>
+    <div class="settings-maintenance-row"><div><strong>${settingsT("孤立封面")}</strong><p>${settingsT("清理不再被曲库或播放历史引用的封面记录与图片文件，不删除原音频。")}</p></div>${settingsButton("settings-cleanup", "清理孤立封面…", { admin: true, task: "maintenance", kind: "orphan-covers" })}</div>`;
+}
+function settingsPaintLyrics() {
+  const el = $("#settings-lyrics-body"); if (!el) return;
+  const result = SETTINGS.maintenance;
+  if (!result || !settingsAdmin()) { el.innerHTML = settingsNote("解锁管理员后读取歌词统计。"); return; }
+  const counts = result?.counts || result;
+  const tiles = [["lyrics", "歌词缓存"], ["lyrics_bytes", "歌词占用", settingsMegabytes], ["lyrics_synced", "同步歌词"]];
+  // 歌词来源拆分是 0.97 服务端才有的字段；旧服务端不返回时这一行干脆不出现。
+  const sources = [["lyrics_embedded", "内嵌歌词"], ["lyrics_sidecar", "侧车歌词"], ["lyrics_online", "在线歌词"], ["lyrics_none", "无歌词"], ["lyrics_pending", "待补歌词"]].filter(([key]) => settingsCountNumber(counts?.[key]));
+  const tracks = Number(counts?.tracks), have = Number(counts?.lyrics);
+  const coverage = settingsCountNumber(counts?.lyrics) && tracks > 0 ? settingsNumber(Math.round(have / tracks * 100)) + "%" : "—";
+  const grid = [...tiles, ...sources].map(([key, label, fmt]) => settingsHTML`<div class="settings-count"><span>${esc(settingsT(label))}</span><strong>${settingsCountNumber(counts?.[key]) ? esc(fmt ? fmt(counts[key]) : settingsNumber(counts[key])) : "—"}</strong></div>`).join("") +
+    settingsHTML`<div class="settings-count"><span>${esc(settingsT("歌词覆盖"))}</span><strong>${esc(coverage)}</strong></div>`;
+  const online = result.lyrics_online_enabled === true;
+  const notes = [online ? settingsT("在线抓取已开启") : settingsT("在线抓取已关闭")];
+  if (!online && settingsCountNumber(counts?.lyrics_pending) && counts.lyrics_pending > 0) notes.push(settingsT("有待补歌词，但在线抓取已关闭；开启后播放时才会补上。"));
+  el.innerHTML = settingsHTML`<div class="settings-count-grid">${grid}</div>
+    <p class="settings-small">${esc(notes.join(" · "))}</p>
+    ${have === 0 ? settingsNote("曲库还没有歌词缓存。扫描带词文件或在终端播放后这里才会出现记录。") : ""}
+    <div class="settings-maintenance-row"><div><strong>${settingsT("清理在线歌词")}</strong><p>${settingsT("删除在线抓到的歌词，以及它留下的未命中与待补记录；下次播放重新查找。内嵌与同名侧车歌词不受影响。")}</p></div><span class="acts">${settingsButton("settings-lyrics-clear", SETTINGS.busy.has(SETTINGS_LYRICS_TASK) ? "正在清理…" : "清理在线歌词…", { admin: true, task: SETTINGS_LYRICS_TASK, kind: "online" })}</span></div>
+    <div class="settings-maintenance-row"><div><strong>${settingsT("清空全部歌词缓存")}</strong><p>${settingsT("连内嵌与侧车歌词的缓存一起删除。原音频与同名 .lrc 文件不变，重扫或播放后缓存重建。")}</p></div><span class="acts">${settingsButton("settings-lyrics-clear", "清空全部歌词缓存…", { admin: true, task: SETTINGS_LYRICS_TASK, kind: "all", className: "danger sm" })}</span></div>`;
+}
+// --- 歌词缓存清理 ---
+// A lyric row is a cache: deleting one costs a re-read or a request to the provider on the next
+// listen, and nothing else. The card therefore previews first and shows the exact row count in the
+// confirmation, so an operator clears the online answers without emptying the local reads by accident.
+const SETTINGS_LYRICS_TASK = "lyrics-clear";
+async function settingsLyricsClear(scope) {
+  if (!settingsRequireAdmin() || SETTINGS.busy.has(SETTINGS_LYRICS_TASK)) return;
+  const wanted = scope === "all" ? "all" : "online";
+  SETTINGS.busy.add(SETTINGS_LYRICS_TASK); settingsApplyAccess(); settingsPaintLyrics();
+  settingsError("settings-lyrics-error", "");
+  try {
+    const preview = await api("GET", "/settings/maintenance/lyrics-preview?scope=" + wanted);
+    if (!preview || typeof preview.rows !== "number" || preview.rows < 0 || typeof preview.bytes !== "number") throw new Error("服务端未返回歌词预览，请刷新后重试。");
+    if (preview.rows === 0) {
+      settingsToast(settingsT(wanted === "all" ? "歌词缓存已经是空的。" : "没有在线抓取的歌词可清理。"), "warn");
+      return;
+    }
+    const confirmed = await confirmDlg({
+      title: settingsT(wanted === "all" ? "清空全部歌词缓存？" : "清理在线歌词？"),
+      message: settingsT("即将删除 {rows} 条歌词缓存（约 {size}）。原音频与歌词文件不受影响，播放时会重新建立缓存。", { rows: settingsNumber(preview.rows), size: settingsMegabytes(preview.bytes) }),
+      okText: settingsT(wanted === "all" ? "确认清空" : "确认清理"),
+      danger: true
+    });
+    if (!confirmed) return;
+    const result = await api("POST", "/settings/maintenance/lyrics/clear", { scope: wanted, confirm: "RESET" });
+    if (!result || result.applied !== true || typeof result.deleted !== "number") throw new Error("服务端未返回清理结果，请刷新后核实。");
+    settingsToast(settingsT("已清理 {rows} 条歌词缓存。", { rows: settingsNumber(result.deleted) }), "ok");
+    await settingsRefreshMaintenance(() => true);
+  } catch (e) {
+    await settingsFailure(e, "settings-lyrics-error", settingsT("歌词缓存清理失败，请刷新状态核实。"));
+  } finally {
+    SETTINGS.busy.delete(SETTINGS_LYRICS_TASK); settingsApplyAccess(); settingsPaintLyrics();
+  }
 }
 // --- 封面补全 ---
 // The cover worker runs on its own pace; this card just reads the queue and hands the operator two
@@ -1508,7 +1607,7 @@ function settingsPaintCoverFill() {
     ["online_covers", "在线封面"]
   ];
   const grid = tiles.map(([key, label]) => settingsHTML`<div class="settings-count"><span>${esc(settingsT(label))}</span><strong>${typeof cf[key] === "number" && Number.isFinite(cf[key]) && cf[key] >= 0 ? esc(settingsNumber(cf[key])) : "—"}</strong></div>`).join("");
-  el.innerHTML = settingsHTML`<p class="settings-small">${esc(status.join(" · "))}</p>
+  el.innerHTML = settingsHTML`<h4>${settingsT("在线补全")}</h4><p class="settings-small">${esc(status.join(" · "))}</p>
     <div class="settings-count-grid">${grid}</div>
     <div class="settings-maintenance-row"><div><strong>${settingsT("立即补全封面")}</strong><p>${settingsT("把曲库里还没有封面的专辑全部入队，由后台 worker 按节奏处理。")}</p></div><span class="acts">${settingsButton("settings-cover-fill-run", SETTINGS.busy.has(SETTINGS_COVER_FILL_TASK) ? "正在入队…" : "立即补全封面", { admin: true, task: SETTINGS_COVER_FILL_TASK, icon: "refresh" })}</span></div>
     <div class="settings-maintenance-row"><div><strong>${settingsT("回滚在线封面")}</strong><p>${settingsT("只清除服务端从在线源补来的封面；专辑自带的图片与已审阅的封面不受影响。")}</p></div><span class="acts">${settingsButton("settings-cover-fill-reset", "回滚在线封面…", { admin: true, task: SETTINGS_COVER_FILL_TASK, className: "danger sm" })}</span></div>`;
@@ -1524,7 +1623,7 @@ async function settingsCoverFillRun() {
     settingsPaintCoverFill();
     settingsToast(settingsT("已入队 {count} 张专辑。", { count: settingsNumber(result.enqueued) }), "ok");
   } catch (e) {
-    settingsError("settings-cover-fill-error", settingsFailure(e, settingsT("封面补全未能入队，曲库未被修改。")));
+    await settingsFailure(e, "settings-cover-fill-error", settingsT("封面补全未能入队，曲库未被修改。"));
   } finally {
     SETTINGS.busy.delete(SETTINGS_COVER_FILL_TASK); settingsApplyAccess(); settingsPaintCoverFill();
   }
@@ -1553,110 +1652,16 @@ async function settingsCoverFillReset() {
     settingsPaintCoverFill();
     settingsToast(settingsT("已清除 {albums} 张专辑的 {images} 张在线封面。", { albums: settingsNumber(result.albums), images: settingsNumber(result.images) }), "ok");
   } catch (e) {
-    settingsError("settings-cover-fill-error", settingsFailure(e, settingsT("封面回滚失败，请刷新状态核实。")));
+    await settingsFailure(e, "settings-cover-fill-error", settingsT("封面回滚失败，请刷新状态核实。"));
   } finally {
     SETTINGS.busy.delete(SETTINGS_COVER_FILL_TASK); settingsApplyAccess(); settingsPaintCoverFill();
   }
 }
-// --- 播放均衡（EQ）---
-// The playback console owns the full editor; this card is the admin console's way into the same
-// per-device memory, plus the one thing the console never had: naming a curve and keeping it.
-// Writes use the released PUT endpoint, so a curve saved here is exactly what a terminal plays with
-// after a restart. app.js keeps its own band list rather than a shared module.
-const SETTINGS_EQ_FREQ = ["25", "40", "63", "100", "160", "250", "400", "630", "1k", "1.6k", "2.5k", "4k", "6.3k", "10k", "16k", "20k"];
-const SETTINGS_EQ_TASK = "eq";
-// seq drops a late device read after the operator switched output; timer folds a slider drag into
-// one write.
-const SETTINGS_EQ = { seq: 0, timer: 0 };
-function settingsEQPresetName(p) { return (typeof I18n !== "undefined" && I18n.locale === "en" ? p.name_en : p.name_zh) || p.name_zh || p.id; }
-function settingsEQFixed(value) { return settingsNumber(Number(value), { minimumFractionDigits: 1, maximumFractionDigits: 1 }); }
-function settingsEQDeviceKey(eq) { return eq && eq.node && eq.hw ? `${eq.node}::${eq.hw}` : ""; }
-function settingsEQChosen() {
-  const eq = SETTINGS.eq; if (!eq) return null;
-  return eq.devices.find(d => d.node === eq.node && d.hw === eq.hw) || null;
-}
-// A UPnP renderer dials the stream URL the server minted for it, so the PCM pump this card
-// configures never runs for it. Saying so beats a slider panel that silently does nothing.
-function settingsEQTransportNote(device) {
-  if (device && (device.transport || "alsa") === "dlna") return settingsNote("该输出是 UPnP 渲染器，由设备自行拉取音频流，服务端 EQ 对它无效。", "warn");
-  return "";
-}
-// The panel needs exactly 16 gains and numbers the engine accepts, whatever an older device row or
-// a partially upgraded server answers with.
-function settingsEQReadConfig(raw) {
-  const bands = Array.isArray(raw?.bands) ? raw.bands.slice(0, SETTINGS_EQ_FREQ.length).map(x => Math.max(-12, Math.min(12, Number(x) || 0))) : [];
-  while (bands.length < SETTINGS_EQ_FREQ.length) bands.push(0);
-  return {
-    enabled: !!raw?.enabled, preset: raw?.preset || "custom", preamp: Math.max(-12, Math.min(6, Number(raw?.preamp) || 0)),
-    bands, mode: raw?.mode === "peq" ? "peq" : "graphic", peq: Array.isArray(raw?.peq) ? raw.peq.slice(0, 8) : []
-  };
-}
-// The curve label tells an operator whether a saved preset is worth applying without opening a chart.
-function settingsEQCurveLabel(p) {
-  if (p.mode === "peq") return settingsT("{count} 段 PEQ", { count: settingsNumber((p.peq || []).length) });
-  const gains = (p.bands || []).map(Number).filter(x => Number.isFinite(x) && x !== 0);
-  if (!gains.length) return settingsT("平直曲线");
-  const peak = gains.reduce((a, b) => Math.abs(b) > Math.abs(a) ? b : a, 0);
-  return settingsT("{count} 段已调，峰值 {peak} dB", { count: settingsNumber(gains.length), peak: settingsEQFixed(peak) });
-}
-function settingsEQShell() {
-  return settingsHTML`<section class="card settings-eq"><h3>${icon("sliders", 17)} 播放均衡（EQ）</h3>
-    <p>曲线按播放设备保存：服务端在出料前处理 PCM，终端无需改动，重启后沿用这里的曲线。</p>
-    <div id="settings-eq-body">${settingsNote("正在读取播放设备…")}</div>
-    <div id="settings-eq-error" role="status" aria-live="polite"></div></section>`;
-}
-function settingsEQStatusText() {
-  const eq = SETTINGS.eq;
-  if (!eq) return "";
-  if (SETTINGS.busy.has(SETTINGS_EQ_TASK)) return settingsT("正在保存…");
-  if (eq.savedAt) return settingsT("曲线已保存 · {time}", { time: settingsDate(eq.savedAt, { hour: "2-digit", minute: "2-digit", second: "2-digit" }) });
-  return settingsT("调整后自动保存，并立刻作用于正在播放的曲目。");
-}
-function settingsEQPanel() {
-  const eq = SETTINGS.eq;
-  if (!eq) return settingsNote("解锁管理员后可读取并保存每台播放设备的均衡曲线。");
-  if (!eq.devices.length) return settingsNote(eq.total ? "暂无已启用的播放设备，请先在播放设备列表中启用。" : "还没有播放设备。先添加终端，或在播放设备页启用服务端本机输出。");
-  const cfg = eq.cfg, chosen = settingsEQChosen(), locked = !settingsAdmin() || SETTINGS.busy.has(SETTINGS_EQ_TASK);
-  if (!cfg) return settingsNote("正在读取该设备的均衡曲线…");
-  const options = eq.devices.map(d => settingsHTML`<option value="${esc(`${d.node}::${d.hw}`)}"${d.node === eq.node && d.hw === eq.hw ? " selected" : ""}>${esc(`${d.alias} · ${d.name}`)}</option>`).join("");
-  const presetOptions = eq.presets.map(p => settingsHTML`<option value="${esc(p.id)}"${cfg.preset === p.id ? " selected" : ""}>${esc(settingsEQPresetName(p))}</option>`).join("");
-  const savedRows = eq.presets.filter(p => p.user).map(p => settingsHTML`<div class="settings-eq-preset"><span>${esc(settingsEQPresetName(p))}</span><span class="mono settings-small">${esc(settingsEQCurveLabel(p))}</span>${settingsButton("settings-eq-preset-delete", "删除预设", { admin: true, task: SETTINGS_EQ_TASK, id: p.id })}</div>`).join("");
-  const bands = SETTINGS_EQ_FREQ.map((freq, i) => settingsHTML`<label class="eq-band"><input type="range" min="-12" max="12" step="0.5" value="${cfg.bands[i]}" data-change="settings-eq-band" data-band="${i}" aria-label="${esc(freq)} Hz"><span class="eq-band-val mono" id="settings-eq-band-${i}">${esc(settingsEQFixed(cfg.bands[i]))}</span><span class="eq-band-freq mono">${esc(freq)}</span></label>`).join("");
-  return settingsHTML`<div class="settings-eq-head">
-      <label class="field"><span>播放设备</span><select class="inp" data-change="settings-eq-device" data-settings-admin data-settings-task="${SETTINGS_EQ_TASK}" aria-label="播放设备"${locked ? " disabled" : ""}>${options}</select></label>
-      <label class="switch sm" title="启用 EQ"><input type="checkbox" data-change="settings-eq-enabled" data-settings-admin data-settings-task="${SETTINGS_EQ_TASK}"${cfg.enabled ? " checked" : ""}${eq.bypass || locked ? " disabled" : ""} aria-label="启用 EQ"><span class="track"></span></label>
-      ${settingsButton("settings-eq-refresh", "刷新 EQ", { icon: "refresh" })}
-    </div>
-    ${eq.bypass ? settingsNote("该设备正在跑位完美会话（MQA 或 DoP），服务端已自动旁路 EQ。", "warn") : ""}
-    ${settingsEQTransportNote(chosen)}
-    <div class="eq-row">
-      <label class="field"><span>预设曲线</span><select class="inp" data-change="settings-eq-preset" aria-label="预设曲线">${presetOptions}<option value="custom"${eq.presets.some(p => p.id === cfg.preset) ? "" : " selected"}>自定义</option></select></label>
-      <label class="field eq-preamp"><span>前置增益 <span class="mono" id="settings-eq-preamp-val">${esc(settingsEQFixed(cfg.preamp))}</span> dB</span><input type="range" min="-12" max="6" step="0.5" value="${cfg.preamp}" data-change="settings-eq-preamp" aria-label="前置增益"></label>
-    </div>
-    ${cfg.mode === "peq" ? settingsNote("该设备保存的是参数均衡（PEQ）曲线，频段滑杆无法表示它；请在播放控制台编辑各段参数。", "warn") : settingsHTML`<div class="eq-bands">${bands}</div>`}
-    <div class="settings-eq-foot">
-      <label class="field"><span>预设名称</span><input class="inp" id="settings-eq-preset-name" maxlength="40" placeholder="例如：书房 · 低音 +3" data-settings-admin data-settings-task="${SETTINGS_EQ_TASK}"${locked ? " disabled" : ""}></label>
-      ${settingsButton("settings-eq-preset-save", "保存当前曲线为预设", { admin: true, task: SETTINGS_EQ_TASK })}
-    </div>
-    ${savedRows ? settingsHTML`<div class="settings-eq-list"><h4>已保存的预设</h4>${savedRows}</div>` : ""}
-    <p class="settings-small" id="settings-eq-status" role="status">${esc(settingsEQStatusText())}</p>`;
-}
-function settingsPaintEQ() {
-  const el = $("#settings-eq-body"); if (!el) return;
-  const eq = SETTINGS.eq;
-  const signature = JSON.stringify([eq ? eq.devices.map(d => `${d.node}::${d.hw}`) : null, settingsEQDeviceKey(eq), eq ? eq.cfg : null, eq ? eq.bypass : false, eq ? eq.presets : null, typeof I18n !== "undefined" ? I18n.locale : "zh-CN"]);
-  if (el.dataset.signature === signature) return;
-  el.dataset.signature = signature;
-  el.innerHTML = settingsEQPanel();
-}
-function settingsPaintEQStatus() {
-  const el = $("#settings-eq-status"); if (el) el.textContent = settingsEQStatusText();
-}
-// The page reads the terminal list in more than one card: the seat summary on the
-// authorization block and the speaker picker on the EQ card both start from the same rows.
-// Sharing one in-flight read keeps the two cards looking at the same snapshot; the promise is
-// dropped as soon as it settles, so the next refresh sees the new terminals. Callers ask for
-// it lazily, which leaves a locked page issuing no request at all.
+// The authorization card counts the seats on the terminals, so a session read needs the
+// node list too. refreshKeys runs on more than one trigger — the loader, a language repaint, a
+// session flip — and one in-flight read keeps those from doubling up on the same request. The
+// promise is dropped as soon as it settles, so the next refresh sees the new terminals, and a
+// locked page asks for it lazily and issues nothing at all.
 function settingsNodesShared() {
   if (SETTINGS.nodesRead) return SETTINGS.nodesRead;
   const read = api("GET", "/nodes").then(nodes => {
@@ -1667,152 +1672,6 @@ function settingsNodesShared() {
   SETTINGS.nodesRead = read;
   read.catch(() => {}).then(() => { if (SETTINGS.nodesRead === read) SETTINGS.nodesRead = null; });
   return read;
-}
-// One read of every node's outputs rather than a second endpoint: the card is meant to look at the
-// same rows the device list already shows, and a console page tolerates a few small requests.
-async function settingsRefreshEQ(current) {
-  if (!$("#settings-eq-body")) return;
-  const seq = ++SETTINGS_EQ.seq;
-  const alive = () => (!current || current()) && seq === SETTINGS_EQ.seq;
-  if (!settingsAdmin()) { SETTINGS.eq = null; settingsPaintEQ(); return; }
-  settingsError("settings-eq-error", "");
-  try {
-    const nodes = await settingsNodesShared();
-    if (!alive()) return;
-    // Every terminal answers on its own connection, so the reads run together instead of
-    // queueing behind each other. Promise.all keeps the node order the remembered device
-    // lookup below depends on.
-    const reads = await Promise.all((Array.isArray(nodes) ? nodes : []).filter(n => n && n.node_id).map(async n => {
-      const read = await api("GET", `/nodes/${enc(n.node_id)}/devices`).catch(() => null);
-      return { node: n, read };
-    }));
-    if (!alive()) return;
-    const devices = [];
-    let totalSeen = 0;
-    for (const { node: n, read } of reads) {
-      for (const d of read?.devices || []) {
-        if (!d || !d.hw) continue;
-        totalSeen++;
-        // The EQ panel tunes speakers the operator actually turned on: disabled
-        // rows would only produce curves nothing plays through.
-        if (!d.enabled) continue;
-        devices.push({ node: n.node_id, alias: n.alias || n.name || n.node_id, hw: d.hw, name: d.name || d.reported_name || d.hw, transport: d.transport || "alsa" });
-      }
-    }
-    const presets = await api("GET", "/dsp/presets");
-    if (!alive()) return;
-    const remembered = settingsEQDeviceKey(SETTINGS.eq);
-    const picked = devices.find(d => `${d.node}::${d.hw}` === remembered) || devices[0] || null;
-    SETTINGS.eq = { devices, total: totalSeen, presets: Array.isArray(presets) ? presets : [], node: picked ? picked.node : "", hw: picked ? picked.hw : "", cfg: null, bypass: false, savedAt: 0, dirty: false };
-    settingsPaintEQ();
-    if (picked) await settingsLoadEQDevice(alive);
-  } catch (e) {
-    if (alive()) await settingsFailure(e, "settings-eq-error");
-  }
-}
-async function settingsLoadEQDevice(alive) {
-  const eq = SETTINGS.eq; if (!eq || !eq.node || !eq.hw) return;
-  const seq = SETTINGS_EQ.seq;
-  const settled = () => (!alive || alive()) && seq === SETTINGS_EQ.seq;
-  try {
-    const raw = await api("GET", `/nodes/${enc(eq.node)}/devices/${enc(eq.hw)}/dsp`);
-    if (!settled()) return;
-    eq.cfg = settingsEQReadConfig(raw); eq.bypass = !!raw?.bypass; eq.savedAt = 0; eq.dirty = false;
-    settingsPaintEQ();
-  } catch (e) { if (settled()) await settingsFailure(e, "settings-eq-error"); }
-}
-// Slider drags would otherwise be one PUT per step. The server cross-fades coefficients over a
-// short ramp, so one write per burst is both enough and click-free; a write that arrives while an
-// earlier one is still in flight stays queued instead of being dropped.
-function settingsEQSaveSoon() {
-  const eq = SETTINGS.eq; if (!eq) return;
-  eq.dirty = true;
-  clearTimeout(SETTINGS_EQ.timer);
-  SETTINGS_EQ.timer = setTimeout(settingsEQSave, 400);
-}
-async function settingsEQSave() {
-  clearTimeout(SETTINGS_EQ.timer);
-  const eq = SETTINGS.eq;
-  if (!eq || !eq.cfg || !eq.node || !eq.hw || !eq.dirty || !settingsAdmin()) return;
-  if (SETTINGS.busy.has(SETTINGS_EQ_TASK)) { SETTINGS_EQ.timer = setTimeout(settingsEQSave, 300); return; }
-  const seq = SETTINGS_EQ.seq, node = eq.node, hw = eq.hw;
-  const cfg = JSON.parse(JSON.stringify(eq.cfg));
-  eq.dirty = false;
-  SETTINGS.busy.add(SETTINGS_EQ_TASK); settingsApplyAccess(); settingsPaintEQStatus();
-  try {
-    await api("PUT", `/nodes/${enc(node)}/devices/${enc(hw)}/dsp`, cfg);
-    if (seq !== SETTINGS_EQ.seq || !SETTINGS.eq) return;
-    SETTINGS.eq.savedAt = Date.now();
-    settingsPaintEQStatus();
-  } catch (e) {
-    if (seq === SETTINGS_EQ.seq) await settingsFailure(e, "settings-eq-error");
-  } finally {
-    SETTINGS.busy.delete(SETTINGS_EQ_TASK); settingsApplyAccess();
-  }
-}
-function settingsEQPickDevice(key) {
-  const eq = SETTINGS.eq; if (!eq) return;
-  const at = key.indexOf("::");
-  const node = at > 0 ? key.slice(0, at) : "", hw = at > 0 ? key.slice(at + 2) : "";
-  if (!node || !hw || (node === eq.node && hw === eq.hw)) return;
-  clearTimeout(SETTINGS_EQ.timer);
-  SETTINGS_EQ.seq++;
-  eq.node = node; eq.hw = hw; eq.cfg = null; eq.bypass = false; eq.savedAt = 0; eq.dirty = false;
-  settingsPaintEQ();
-  settingsLoadEQDevice();
-}
-function settingsEQPickPreset(id) {
-  const eq = SETTINGS.eq; if (!eq || !eq.cfg) return;
-  const preset = eq.presets.find(p => p.id === id);
-  if (!preset) { eq.cfg.preset = id; return; }
-  // Choosing a curve moves the sliders; the enable switch stays as the listener left it.
-  const curve = settingsEQReadConfig(preset);
-  eq.cfg.preset = preset.id; eq.cfg.preamp = curve.preamp; eq.cfg.mode = curve.mode; eq.cfg.peq = curve.peq; eq.cfg.bands = curve.bands;
-}
-async function settingsEQPresetSave() {
-  const eq = SETTINGS.eq;
-  if (!eq || !eq.cfg || SETTINGS.busy.has(SETTINGS_EQ_TASK) || !settingsRequireAdmin()) return;
-  const input = $("#settings-eq-preset-name"), name = (input?.value || "").trim();
-  if (!name || Array.from(name).length > 40) { settingsError("settings-eq-error", "请填写 1-40 个字符的预设名称。"); return; }
-  const seq = SETTINGS_EQ.seq;
-  SETTINGS.busy.add(SETTINGS_EQ_TASK); settingsApplyAccess();
-  try {
-    const saved = await api("POST", "/dsp/presets", { name, config: eq.cfg });
-    if (!saved || !saved.id) throw new Error("服务端未返回预设标识，请刷新后重试。");
-    const presets = await api("GET", "/dsp/presets");
-    if (seq !== SETTINGS_EQ.seq || !SETTINGS.eq) return;
-    SETTINGS.eq.presets = Array.isArray(presets) ? presets : SETTINGS.eq.presets;
-    // Naming the curve also points this device at it, so the dropdown label stays the truth.
-    SETTINGS.eq.cfg.preset = saved.id;
-    await api("PUT", `/nodes/${enc(SETTINGS.eq.node)}/devices/${enc(SETTINGS.eq.hw)}/dsp`, SETTINGS.eq.cfg);
-    if (seq !== SETTINGS_EQ.seq || !SETTINGS.eq) return;
-    SETTINGS.eq.savedAt = Date.now();
-    if (input) input.value = "";
-    settingsToast(settingsT("已保存预设「{name}」。", { name: settingsEQPresetName(saved) }), "ok");
-    settingsPaintEQ();
-  } catch (e) { await settingsFailure(e, "settings-eq-error"); }
-  finally { SETTINGS.busy.delete(SETTINGS_EQ_TASK); settingsApplyAccess(); }
-}
-async function settingsEQPresetDelete(id) {
-  const eq = SETTINGS.eq;
-  if (!eq || SETTINGS.busy.has(SETTINGS_EQ_TASK) || !settingsRequireAdmin()) return;
-  const preset = eq.presets.find(p => p.id === id);
-  if (!preset) return;
-  const ok = await confirmDlg({ title: settingsT("删除 EQ 预设？"), message: settingsT("删除「{name}」只把它从下拉列表移除；正在使用该曲线的设备保持现有增益不变。", { name: settingsEQPresetName(preset) }), okText: settingsT("删除预设") });
-  if (!ok) return;
-  const seq = SETTINGS_EQ.seq;
-  SETTINGS.busy.add(SETTINGS_EQ_TASK); settingsApplyAccess();
-  try {
-    await api("DELETE", `/dsp/presets/${enc(id)}`);
-    if (seq !== SETTINGS_EQ.seq || !SETTINGS.eq) return;
-    // The device row keeps the gains it was built from; the server downgrades the dead label
-    // when it reads the curve back, so no rewrite is needed here.
-    SETTINGS.eq.presets = SETTINGS.eq.presets.filter(p => p.id !== id);
-    if (SETTINGS.eq.cfg && SETTINGS.eq.cfg.preset === id) SETTINGS.eq.cfg.preset = "custom";
-    settingsToast("预设已删除。", "ok");
-    settingsPaintEQ();
-  } catch (e) { await settingsFailure(e, "settings-eq-error"); }
-  finally { SETTINGS.busy.delete(SETTINGS_EQ_TASK); settingsApplyAccess(); }
 }
 async function settingsEnsureIdle() {
   const nodes = await api("GET", "/nodes");
@@ -2079,7 +1938,7 @@ function settingsLanguageChanged() {
       // Retain embedded roots so pending responses can still update them.
       const o = old.children[0], f = fresh.children[0];
       if (o && f) o.replaceWith(f);
-      paintLicense(); paintKeys();
+      if (settingsAdmin()) { paintLicense(); paintKeys(); } else settingsPaintKeysLocked();
     } else if (id === "maintenance") {
       old.replaceChildren(...fresh.childNodes);
       settingsPaintMaintenance(); settingsPaintMetadataOrganization();
@@ -2109,7 +1968,6 @@ Object.assign(ACT, {
   "settings-open": ds => openSettings(ds.section || "profile"),
   "settings-anchor": ds => { SETTINGS.pendingJump = ""; settingsAnchorsJump(ds.anchor || "profile"); },
   "settings-refresh": () => refreshSettings(),
-  "settings-session-refresh": () => settingsRefreshSession(),
   "settings-auth-submit": () => settingsAuthenticate(),
   "settings-logout": () => settingsLogout(),
   "settings-local-add": () => settingsLocalAdd(),
@@ -2150,40 +2008,18 @@ Object.assign(ACT, {
   "settings-cleanup": ds => settingsCleanup(ds.kind),
   "settings-cover-fill-run": () => settingsCoverFillRun(),
   "settings-cover-fill-reset": () => settingsCoverFillReset(),
+  "settings-lyrics-clear": ds => settingsLyricsClear(ds.kind),
   "metadata-preview": () => settingsMetadataPreview(),
   "metadata-apply": () => settingsMetadataApply(),
   "album-regroup-preview": () => settingsAlbumRegroupPreview(),
   "album-regroup-apply": () => settingsAlbumRegroupApply(),
   "text-repair-preview": () => settingsTextRepairPreview(),
   "text-repair-apply": () => settingsTextRepairApply(),
-  "settings-eq-refresh": () => settingsRefreshEQ(),
-  "settings-eq-preset-save": () => settingsEQPresetSave(),
-  "settings-eq-preset-delete": ds => settingsEQPresetDelete(ds.id)
 });
 Object.assign(CHG, {
   "settings-restore-file": el => settingsRestoreFileChanged(el),
   "settings-mount-scan": el => settingsScanSync(el.dataset.id),
   "settings-dav-provider": el => settingsDavProvider(el.value),
-  "settings-eq-device": el => settingsEQPickDevice(el.value),
-  "settings-eq-enabled": el => { const eq = SETTINGS.eq; if (!eq || !eq.cfg) return; eq.cfg.enabled = el.checked; eq.savedAt = 0; settingsPaintEQStatus(); settingsEQSaveSoon(); },
-  // Picking a preset rewrites the whole slider set, so the panel repaints; a slider move only
-  // updates its own readout, which keeps the drag under the pointer.
-  "settings-eq-preset": el => { settingsEQPickPreset(el.value); settingsPaintEQ(); settingsEQSaveSoon(); },
-  "settings-eq-band": el => {
-    const eq = SETTINGS.eq; if (!eq || !eq.cfg) return;
-    const i = Number(el.dataset.band), gain = Number(el.value);
-    eq.cfg.bands[i] = gain; eq.cfg.preset = "custom"; eq.savedAt = 0;
-    const lab = $(`#settings-eq-band-${i}`); if (lab) lab.textContent = settingsEQFixed(gain);
-    const sel = $('#settings-eq-body [data-change="settings-eq-preset"]'); if (sel) sel.value = "custom";
-    settingsPaintEQStatus(); settingsEQSaveSoon();
-  },
-  "settings-eq-preamp": el => {
-    const eq = SETTINGS.eq; if (!eq || !eq.cfg) return;
-    eq.cfg.preamp = Number(el.value); eq.cfg.preset = "custom"; eq.savedAt = 0;
-    const val = $("#settings-eq-preamp-val"); if (val) val.textContent = settingsEQFixed(el.value);
-    const sel = $('#settings-eq-body [data-change="settings-eq-preset"]'); if (sel) sel.value = "custom";
-    settingsPaintEQStatus(); settingsEQSaveSoon();
-  }
 });
 function settingsCaptureAccess(event) {
   if (!settingsHere() || settingsAdmin()) return;

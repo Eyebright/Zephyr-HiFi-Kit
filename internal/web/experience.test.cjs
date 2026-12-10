@@ -176,7 +176,7 @@ test("settings is one pinned nav item and renders every section on a single page
   assert.match(shell, /settings-anchors/);
   for (const id of ["profile", "authorization", "folders", "maintenance", "about"]) assert.ok(shell.includes("settings-block-" + id), id);
   assert.equal(shell.includes("settings-block-packages"), false, "软件包与源 no longer renders inside the settings page");
-  assert.equal(h.run("SETTINGS_SECTIONS.at(-1)[0]"), "about");
+  assert.equal(h.run("SETTINGS_SECTIONS.at(-1)[0]"), "authorization");
   assert.doesNotMatch(after, /data-section="(?:accounts|protocols)"|音乐服务账号|协议说明/);
   h.run("openSettings('about')");
   assert.equal(h.run("SETTINGS.section"), "about");
@@ -265,6 +265,19 @@ test("settings auth also includes setup name/confirmation but legacy login only 
   h.input("settings-password", "test-password-only"); await h.run("settingsAuthenticate()");
   assert.deepEqual(h.calls.find(c => c.route === "/settings/login").body, { password: "test-password-only" });
   assert.ok(!h.calls.some(c => c.route === "/settings/setup"));
+});
+
+test("the lock entry rides in the profile card once the administrator is unlocked", () => {
+  const h = harness(); h.run("openSettings('profile')");
+  const locked = h.run("experienceProfileContent()");
+  assert.match(locked, /id="settings-session-footer"/, "the footer slot is always part of the name card");
+  assert.doesNotMatch(locked, /data-act="settings-logout"/, "a locked visit has nothing to lock and keeps the form in the admin card");
+  h.run("SETTINGS.session={configured:true,authenticated:true,secure_context:true,can_setup:false}");
+  const unlocked = h.run("experienceProfileContent()");
+  assert.match(unlocked, /data-act="settings-logout"/);
+  assert.match(unlocked, /会话已认证/);
+  assert.match(unlocked, /HIFIHUB_LAN_ADMIN=0/, "the auto-unlock explanation follows the button");
+  assert.match(h.run("shellSettings()"), /<section id="settings-admin"/, "the admin card stays in the skeleton so a lock can bring it back");
 });
 
 test("insecure HTTP and an unusable credential store never submit credentials", async () => {
@@ -1537,7 +1550,7 @@ test("settings translation retains embedded async roots and repaints cached auth
       const painted = section === "maintenance" ? page.querySelector("#settings-maintenance-counts").innerHTML : section === "about" ? page.querySelector("#upd-server").innerHTML : retained[0].innerHTML;
       const label = section === "maintenance" ? h.run("settingsT('音乐源')") : section === "about" ? "1.2.3" : h.run(section === "authorization" ? "appT('m430')" : "appT('m375')");
       assert.ok(painted.includes(label), "cached content must be painted, not just the headings");
-      if (section === "maintenance") { assert.match(painted, />2</); assert.doesNotMatch(painted, />17</); }
+      if (section === "maintenance") { assert.match(painted, />2</); assert.match(painted, />17</); }
       if (section === "about") assert.match(page.querySelector("#upd-server").innerHTML, /1\.2\.3/);
       assert.equal(h.run("JSON.stringify([S,SETTINGS.epoch,SETTINGS.refreshSeq,SETTINGS.session,Array.from(SETTINGS.busy),SETTINGS.maintenance])"), snapshot);
       assert.deepEqual(h.calls, []); assert.deepEqual(h.actions, []);
