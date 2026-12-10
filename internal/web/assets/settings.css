@@ -28,6 +28,12 @@
 .settings-note.err > .ic { color: var(--red); }
 .settings-admin { border-color: rgba(var(--amber-rgb),.3); background: linear-gradient(125deg, rgba(var(--amber-rgb),.055), var(--card) 65%); }
 .settings-admin .settings-note { margin: 12px 0; }
+/* 已解锁时管理员卡整块留白不如收起来：节点设 hidden，锚点条直接顶上去。 */
+.settings-admin[hidden] { display: none; }
+/* 会话状态与锁定入口跟在称呼卡末尾，用一条虚线分开填写区与会话区。 */
+.settings-session-foot { margin-top: 14px; padding-top: 12px; border-top: 1px dashed var(--line); }
+.settings-session-foot:empty { margin-top: 0; padding-top: 0; border-top: 0; }
+.settings-session-foot .settings-note { margin: 10px 0 12px; }
 .settings-auth-form { display: flex; align-items: flex-end; gap: 12px; max-width: 620px; }
 .settings-auth-form .field { flex: 1; margin: 0; }
 .settings-auth-form .btn { min-height: 40px; }

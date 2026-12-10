@@ -521,9 +521,18 @@ test("the settings page states that the local network unlocks without a password
   h.session(localHost);
   h.run('S.view="settings"');
   h.el("#settings-admin");
+  h.el("#settings-session-footer");
   h.run("settingsPaintSession()");
-  assert.match(h.html("#settings-admin"), /从服务端本机或同一内网打开控制台会自动解锁管理员/);
-  assert.match(h.html("#settings-admin"), /HIFIHUB_LAN_ADMIN=0/, "the note names the switch that puts the password back");
+  assert.match(h.html("#settings-session-footer"), /从服务端本机或同一内网打开控制台会自动解锁管理员/);
+  assert.match(h.html("#settings-session-footer"), /HIFIHUB_LAN_ADMIN=0/, "the note names the switch that puts the password back");
+  assert.match(h.html("#settings-session-footer"), /data-act="settings-logout"/, "the lock entry rides with the session note");
+  assert.equal(h.el("#settings-admin").hidden, true, "an unlocked session keeps the admin card hidden rather than removing it");
+  assert.equal(h.html("#settings-admin"), "");
+  h.session(visitor);
+  h.run("settingsPaintSession()");
+  assert.match(h.html("#settings-admin"), /id="settings-password"/, "a locked session brings the unlock form back");
+  assert.equal(h.el("#settings-admin").hidden, false);
+  assert.equal(h.html("#settings-session-footer"), "");
 });
 
 test("the pairing form and the request rows keep one button column", () => {

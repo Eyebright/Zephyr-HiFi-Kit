@@ -267,6 +267,19 @@ test("settings auth also includes setup name/confirmation but legacy login only 
   assert.ok(!h.calls.some(c => c.route === "/settings/setup"));
 });
 
+test("the lock entry rides in the profile card once the administrator is unlocked", () => {
+  const h = harness(); h.run("openSettings('profile')");
+  const locked = h.run("experienceProfileContent()");
+  assert.match(locked, /id="settings-session-footer"/, "the footer slot is always part of the name card");
+  assert.doesNotMatch(locked, /data-act="settings-logout"/, "a locked visit has nothing to lock and keeps the form in the admin card");
+  h.run("SETTINGS.session={configured:true,authenticated:true,secure_context:true,can_setup:false}");
+  const unlocked = h.run("experienceProfileContent()");
+  assert.match(unlocked, /data-act="settings-logout"/);
+  assert.match(unlocked, /会话已认证/);
+  assert.match(unlocked, /HIFIHUB_LAN_ADMIN=0/, "the auto-unlock explanation follows the button");
+  assert.match(h.run("shellSettings()"), /<section id="settings-admin"/, "the admin card stays in the skeleton so a lock can bring it back");
+});
+
 test("insecure HTTP and an unusable credential store never submit credentials", async () => {
   // can_setup is a storage verdict, not an address verdict: cleartext has no secure
   // context, and an unreadable credential store closes the entry until the server is fixed.

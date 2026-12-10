@@ -220,19 +220,39 @@ function settingsPaintSession() {
   if (el.dataset.signature === signature) return;
   el.dataset.signature = signature;
   if (!session) {
-    el.innerHTML = settingsHTML`<h3>${icon("lock", 17)} 管理员解锁</h3>${settingsNote(SETTINGS.sessionError || "正在检查管理员会话…", SETTINGS.sessionError ? "err" : "info")}${settingsButton("settings-session-refresh", "重新检查")}`;
+    el.hidden = false;
+    // 没有独立的「重新检查」按钮：页面顶部的「刷新状态」第一步就是复查会话。
+    el.innerHTML = settingsHTML`<h3>${icon("lock", 17)} 管理员解锁</h3>${settingsNote(SETTINGS.sessionError || "正在检查管理员会话…", SETTINGS.sessionError ? "err" : "info")}`;
+    settingsPaintSessionFooter();
     return;
   }
   if (session.authenticated) {
-    el.innerHTML = settingsHTML`<div class="settings-card-head"><h3>${icon("unlock", 17)} 管理员已解锁</h3>${settingsBadge("会话已认证", "ok")}</div><p>离开共享电脑前请锁定。</p>${settingsNote("从服务端本机或同一内网打开控制台会自动解锁管理员，不会要求输入密码；内网以外的访问仍需管理员密码。来源按实际连接地址判断，只有本机或内网代理转发的请求才采信 X-Forwarded-For；设 HIFIHUB_LAN_ADMIN=0 可让所有设备都要密码。", "info")}${settingsButton("settings-logout", SETTINGS.authBusy ? "正在锁定…" : "锁定管理员", { blocked: SETTINGS.authBusy, icon: "lock" })}`;
+    // 已解锁时这一整块不再占位：管理员状态与锁定入口都搬到了称呼卡底部。节点留在原处
+    // 只设 hidden，语言重绘与 `$("#settings-password")` 一类的定位不用关心卡片是否存在。
+    el.hidden = true; el.innerHTML = "";
+    settingsPaintSessionFooter();
     return;
   }
   const setup = !session.configured, canSubmit = session.secure_context && (!setup || session.can_setup);
+  el.hidden = false;
   el.innerHTML = settingsHTML`<div class="settings-card-head"><h3>${icon("lock", 17)} 管理员解锁</h3>${settingsBadge("只读浏览", "warn")}</div>
     <p>${esc(settingsT(setup ? "首次设置为服务端创建唯一的管理员：填写称呼与至少 12 个字符的密码，在任何能打开本页的设备上都能完成；创建后该入口立即关闭。" : "输入管理员密码以解锁管理操作。"))}</p>
     ${!session.secure_context ? settingsNote("远程明文 HTTP 不能登录。请使用 HTTPS，或在服务端本机通过 localhost 访问。", "warn") : setup && !session.can_setup ? settingsNote("服务端暂时无法创建管理员：凭据存储或数据目录不可用，请在服务端检查后重试。", "warn") : ""}
     ${canSubmit ? settingsHTML`<form data-settings-form="settings-auth-submit" class="settings-auth-form${setup ? " settings-setup-form" : ""}">${settingsAuthFields(setup)}${settingsButton("settings-auth-submit", SETTINGS.authBusy ? "正在验证…" : setup ? "设置并验证会话" : "解锁管理员", { className: "primary", blocked: SETTINGS.authBusy })}</form>` : ""}
     <div id="settings-auth-error" role="status" aria-live="polite"></div>`;
+  settingsPaintSessionFooter();
+}
+// 解锁之后，管理员状态与「锁定管理员」入口跟在称呼卡底部：设置页只保留一个会话入口，
+// 未解锁时这里什么都不渲染，解锁表单仍在上方的管理员卡里。
+function settingsSessionFooterInner() {
+  if (!settingsAdmin()) return "";
+  return settingsHTML`<div class="settings-card-head"><h4>${icon("unlock", 16)} 管理员已解锁</h4>${settingsBadge("会话已认证", "ok")}</div><p>离开共享电脑前请锁定。</p>${settingsNote("从服务端本机或同一内网打开控制台会自动解锁管理员，不会要求输入密码；内网以外的访问仍需管理员密码。来源按实际连接地址判断，只有本机或内网代理转发的请求才采信 X-Forwarded-For；设 HIFIHUB_LAN_ADMIN=0 可让所有设备都要密码。", "info")}${settingsButton("settings-logout", SETTINGS.authBusy ? "正在锁定…" : "锁定管理员", { blocked: SETTINGS.authBusy, icon: "lock" })}`;
+}
+function settingsSessionFooter() { return settingsHTML`<div id="settings-session-footer" class="settings-session-foot">${settingsSessionFooterInner()}</div>`; }
+function settingsPaintSessionFooter() {
+  const box = $("#settings-session-footer"); if (!box) return;
+  const html = settingsSessionFooterInner();
+  if (box.innerHTML !== html) box.innerHTML = html;
 }
 async function settingsRefreshSession(duringAuth = false) {
   if (SETTINGS.authBusy && !duringAuth) return SETTINGS.session;
@@ -2119,7 +2139,6 @@ Object.assign(ACT, {
   "settings-open": ds => openSettings(ds.section || "profile"),
   "settings-anchor": ds => { SETTINGS.pendingJump = ""; settingsAnchorsJump(ds.anchor || "profile"); },
   "settings-refresh": () => refreshSettings(),
-  "settings-session-refresh": () => settingsRefreshSession(),
   "settings-auth-submit": () => settingsAuthenticate(),
   "settings-logout": () => settingsLogout(),
   "settings-local-add": () => settingsLocalAdd(),
