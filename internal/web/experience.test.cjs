@@ -176,7 +176,7 @@ test("settings is one pinned nav item and renders every section on a single page
   assert.match(shell, /settings-anchors/);
   for (const id of ["profile", "authorization", "folders", "maintenance", "about"]) assert.ok(shell.includes("settings-block-" + id), id);
   assert.equal(shell.includes("settings-block-packages"), false, "软件包与源 no longer renders inside the settings page");
-  assert.equal(h.run("SETTINGS_SECTIONS.at(-1)[0]"), "about");
+  assert.equal(h.run("SETTINGS_SECTIONS.at(-1)[0]"), "authorization");
   assert.doesNotMatch(after, /data-section="(?:accounts|protocols)"|音乐服务账号|协议说明/);
   h.run("openSettings('about')");
   assert.equal(h.run("SETTINGS.section"), "about");

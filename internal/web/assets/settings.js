@@ -52,12 +52,13 @@ const SETTINGS = {
   maintenance: null, metadataPreview: null, metadataSeq: 0, albumRegroupPreview: null, albumRegroupSeq: 0, observer: null, pendingJump: "", eq: null,
   loaded: new Set(), nodesRead: null
 };
+// 授权信息排在最后：许可证与公钥是装机时才看的内容，日常运维到「关于我们」为止。
 const SETTINGS_SECTIONS = settingsTranslatedList([
   ["profile", "管理员与偏好", "user"],
   ["folders", "音乐文件夹", "folder"],
-  ["authorization", "授权信息", "shield"],
   ["maintenance", "备份与维护", "database"],
-  ["about", "关于我们", "info"]
+  ["about", "关于我们", "info"],
+  ["authorization", "授权信息", "shield"]
 ], [1]);
 const SETTINGS_LEGACY_MANAGE = new Set([
   "lic-open", "lic-submit", "key-import", "key-import-submit", "key-trust", "node-auth", "node-revoke", "goto-add-node",
@@ -337,6 +338,15 @@ async function settingsFailure(e, target) {
 // is what the operator sees first; the music-source block, the maintenance card and the
 // update card used to all fire on open, and the source alone cost seconds of whole-library
 // aggregation. Data now arrives with the block it paints.
+// 授权信息只在管理员会话下读取：许可证密钥、座位数与验签公钥都是管理员才需要看的内容，
+// 锁定状态下卡片保留原位，只换成一句说明，避免「未激活」之类的误读。
+function settingsPaintKeysLocked() {
+  const note = settingsNote("解锁管理员后查看许可证与验签公钥。", "info");
+  const lic = $("#lic-card");
+  if (lic) lic.innerHTML = settingsHTML`<h3>${icon("shield", 17)} 许可证</h3>${note}`;
+  const gpg = $("#gpg-card");
+  if (gpg) gpg.innerHTML = settingsHTML`<h3>${icon("key", 17)} 验签公钥</h3>${note}`;
+}
 const SETTINGS_SECTION_LOADERS = {
   profile: [
     current => typeof refreshExperienceProfile === "function" ? refreshExperienceProfile(current) : null,
@@ -346,7 +356,7 @@ const SETTINGS_SECTION_LOADERS = {
     current => settingsRefreshFolders(current),
     () => settingsRefreshAllowedRoots()
   ],
-  authorization: [() => refreshKeys()],
+  authorization: [() => settingsAdmin() ? refreshKeys() : settingsPaintKeysLocked()],
   maintenance: [current => settingsRefreshMaintenance(current)],
   about: [current => {
     if (!$("#settings-content-about")) return null;
@@ -2079,7 +2089,7 @@ function settingsLanguageChanged() {
       // Retain embedded roots so pending responses can still update them.
       const o = old.children[0], f = fresh.children[0];
       if (o && f) o.replaceWith(f);
-      paintLicense(); paintKeys();
+      if (settingsAdmin()) { paintLicense(); paintKeys(); } else settingsPaintKeysLocked();
     } else if (id === "maintenance") {
       old.replaceChildren(...fresh.childNodes);
       settingsPaintMaintenance(); settingsPaintMetadataOrganization();

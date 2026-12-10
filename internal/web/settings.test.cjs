@@ -288,10 +288,10 @@ test("album regroup apply does not write while an endpoint is playing", async ()
   assert.match(h.elements.get("#settings-maintenance-error").innerHTML, /正在播放/);
 });
 
-test("about is last and removed account/protocol sections fall back safely", () => {
+test("authorization is last and removed account/protocol sections fall back safely", () => {
   const h = harness();
   const sections = JSON.parse(h.run("JSON.stringify(SETTINGS_SECTIONS.map(s => s[0]))"));
-  assert.deepEqual(sections, ["profile", "folders", "authorization", "maintenance", "about"]);
+  assert.deepEqual(sections, ["profile", "folders", "maintenance", "about", "authorization"]);
   assert.equal(h.run("typeof settingsAccountsShell"), "undefined");
   assert.equal(h.run("typeof settingsProtocolsShell"), "undefined");
   for (const section of ["accounts", "protocols"]) {
