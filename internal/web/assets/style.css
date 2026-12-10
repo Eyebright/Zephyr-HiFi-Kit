@@ -607,6 +607,12 @@ img.cover.lb-art, img.cover.big {
 .peq-f { display: flex; align-items: center; gap: 4px; }
 .peq-f span { font-size: 10px; color: var(--muted); }
 .peq-f .inp { width: 76px; }
+.eq-preset-foot { display: flex; align-items: flex-end; gap: 10px; margin-top: 14px; padding-top: 12px; border-top: 1px dashed var(--line); }
+.eq-preset-foot .field { flex: 1 1 180px; margin: 0; }
+.eq-preset-list { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; }
+.eq-preset-row { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+.eq-preset-row > span:first-child { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.eq-preset-row .f-hint { flex: 1 1 auto; text-align: right; }
 .acts { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 /* The console owns the whole viewport at every width: the queue needs the height the
    rest of the shell leaves, and a centred popup would squeeze it down to a few rows. */

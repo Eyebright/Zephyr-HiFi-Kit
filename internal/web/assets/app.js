@@ -4508,7 +4508,7 @@ async function queueAfter(deviceKey) {
 }
 
 /* ================= PLAYER CONSOLE ================= */
-const PLY = { deviceKey: "", nodeId: "", dragging: false, volDrag: false, addOpen: false, addTab: "tracks", addBusy: false, addSel: new Set(), addSearch: "", handoffOpen: false, handoffBusy: false, eqOpen: false, eq: null, eqSaveTimer: 0, qRange: { from: 0, to: 0 }, qRowH: 0, qCur: "", qData: null, qRaf: 0, qHtml: "" };
+const PLY = { deviceKey: "", nodeId: "", dragging: false, volDrag: false, addOpen: false, addTab: "tracks", addBusy: false, addSel: new Set(), addSearch: "", handoffOpen: false, handoffBusy: false, eqOpen: false, eq: null, eqSaveTimer: 0, eqBusy: false, qRange: { from: 0, to: 0 }, qRowH: 0, qCur: "", qData: null, qRaf: 0, qHtml: "" };
 async function openPlayer(deviceKey) {
   PLY.dragging = false; PLY.volDrag = false; PLY.addOpen = false; PLY.addTab = "tracks"; PLY.addBusy = false; PLY.addSel = new Set(); PLY.addSearch = ""; PLY.handoffOpen = false; PLY.handoffBusy = false;
   PLY.qRange = { from: 0, to: 0 }; PLY.qRowH = 0; PLY.qCur = ""; PLY.qData = null;
@@ -4614,31 +4614,52 @@ function playerShell() {
 }
 
 const EQ_FREQ = ["25", "40", "63", "100", "160", "250", "400", "630", "1k", "1.6k", "2.5k", "4k", "6.3k", "10k", "16k", "20k"];
-function eqPresetName(p) { return I18n.locale === "en" ? p.name_en : p.name_zh; }
+function eqPresetName(p) { return (I18n.locale === "en" ? p.name_en : p.name_zh) || p.name_zh || p.id; }
+// 曲线写入走 adminScope 接口：只有播放授权的会话也能打开这个面板，但每拖一格滑杆都会
+// 换来一个 401。所以按会话收成只读，写入入口（预设区）干脆不渲染。
+function eqCanManage() {
+  const session = typeof SETTINGS !== "undefined" ? SETTINGS.session : null;
+  if (session) return session.authenticated === true;
+  return tcManage();
+}
+// 预设下拉里只有名字，看不出曲线差在哪，列表补一行摘要。
+function eqCurveLabel(p) {
+  if (p.mode === "peq") return appT("eqCurvePeq", { count: appN((p.peq || []).length) });
+  const gains = (p.bands || []).map(Number).filter(x => Number.isFinite(x) && x !== 0);
+  if (!gains.length) return appT("eqCurveFlat");
+  const peak = gains.reduce((a, b) => Math.abs(b) > Math.abs(a) ? b : a, 0);
+  return appT("eqCurveBands", { count: appN(gains.length), peak: appFixed(peak, 1) });
+}
 function eqPanelHtml() {
   const eq = PLY.eq; if (!eq) return empty("refresh", appT("m865"), "", true);
   const cfg = eq.cfg;
   const peq = cfg.mode === "peq";
+  const manage = eqCanManage() && !PLY.eqBusy;
+  const lock = manage ? "" : " disabled";
   const presetOpts = eq.presets.map(p => `<option value="${esc(p.id)}" ${cfg.preset === p.id ? "selected" : ""}>${esc(eqPresetName(p))}</option>`).join("") +
     `<option value="custom" ${cfg.preset === "custom" ? "selected" : ""}>${appH("eqCustom")}</option>`;
-  const bands = EQ_FREQ.map((freq, i) => { const g = Number(cfg.bands?.[i]) || 0; return `<label class="eq-band"><input type="range" min="-12" max="12" step="0.5" value="${g}" data-change="ply-eq-band" data-band="${i}" aria-label="${esc(freq)} Hz"><span class="eq-band-val mono" id="ply-eq-band-${i}">${appFixed(g, 1)}</span><span class="eq-band-freq mono">${esc(freq)}</span></label>`; }).join("");
+  const bands = EQ_FREQ.map((freq, i) => { const g = Number(cfg.bands?.[i]) || 0; return `<label class="eq-band"><input type="range" min="-12" max="12" step="0.5" value="${g}" data-change="ply-eq-band" data-band="${i}" aria-label="${esc(freq)} Hz"${lock}><span class="eq-band-val mono" id="ply-eq-band-${i}">${appFixed(g, 1)}</span><span class="eq-band-freq mono">${esc(freq)}</span></label>`; }).join("");
   const peqRows = (cfg.peq || []).map((b, i) => `<div class="peq-row">
-    <select class="inp xs" data-change="ply-peq-type" data-index="${i}" aria-label="${appH("eqPeqType")}">${["peaking", "lowshelf", "highshelf"].map(t => `<option value="${t}" ${b.type === t ? "selected" : ""}>${appH(t === "peaking" ? "eqPeaking" : t === "lowshelf" ? "eqLowShelf" : "eqHighShelf")}</option>`).join("")}</select>
-    <label class="peq-f"><span class="mono">${appH("eqFreq")}</span><input class="inp xs" type="number" min="20" max="20000" step="1" value="${Math.round(b.freq)}" data-change="ply-peq-freq" data-index="${i}"></label>
-    <label class="peq-f"><span class="mono">${appH("eqGain")}</span><input class="inp xs" type="number" min="-24" max="24" step="0.5" value="${b.gain}" data-change="ply-peq-gain" data-index="${i}"></label>
-    <label class="peq-f"><span class="mono">Q</span><input class="inp xs" type="number" min="0.1" max="10" step="0.1" value="${b.q}" data-change="ply-peq-q" data-index="${i}"></label>
-    <button class="btn xs ghost" data-act="ply-peq-del" data-index="${i}" title="${appH("eqPeqDel")}">${icon("trash", 12)}</button>
+    <select class="inp xs" data-change="ply-peq-type" data-index="${i}" aria-label="${appH("eqPeqType")}"${lock}>${["peaking", "lowshelf", "highshelf"].map(t => `<option value="${t}" ${b.type === t ? "selected" : ""}>${appH(t === "peaking" ? "eqPeaking" : t === "lowshelf" ? "eqLowShelf" : "eqHighShelf")}</option>`).join("")}</select>
+    <label class="peq-f"><span class="mono">${appH("eqFreq")}</span><input class="inp xs" type="number" min="20" max="20000" step="1" value="${Math.round(b.freq)}" data-change="ply-peq-freq" data-index="${i}"${lock}></label>
+    <label class="peq-f"><span class="mono">${appH("eqGain")}</span><input class="inp xs" type="number" min="-24" max="24" step="0.5" value="${b.gain}" data-change="ply-peq-gain" data-index="${i}"${lock}></label>
+    <label class="peq-f"><span class="mono">Q</span><input class="inp xs" type="number" min="0.1" max="10" step="0.1" value="${b.q}" data-change="ply-peq-q" data-index="${i}"${lock}></label>
+    <button class="btn xs ghost" data-act="ply-peq-del" data-index="${i}" title="${appH("eqPeqDel")}"${lock}>${icon("trash", 12)}</button>
   </div>`).join("");
+  const savedRows = eq.presets.filter(p => p.user).map(p => `<div class="eq-preset-row"><span>${esc(eqPresetName(p))}</span><span class="mono f-hint">${esc(eqCurveLabel(p))}</span><button class="btn xs ghost" data-act="ply-eq-preset-del" data-id="${esc(p.id)}" title="${appH("eqPresetDelete")}"${lock}>${icon("trash", 12)}</button></div>`).join("");
   return `<div class="sec-head"><div class="sec-title">${icon("sliders", 16)} ${appH("eqTitle")}</div><div class="spacer"></div>
-    <label class="switch sm" title="${appH("eqEnable")}"><input type="checkbox" data-change="ply-eq-enabled" ${cfg.enabled ? "checked" : ""} ${eq.bypass ? "disabled" : ""} aria-label="${appH("eqEnable")}"><span class="track"></span></label>
-    <button class="btn xs ghost" data-act="ply-eq-reset">${appH("eqReset")}</button></div>
+    <label class="switch sm" title="${appH("eqEnable")}"><input type="checkbox" data-change="ply-eq-enabled" ${cfg.enabled ? "checked" : ""} ${eq.bypass || !manage ? "disabled" : ""} aria-label="${appH("eqEnable")}"><span class="track"></span></label>
+    <button class="btn xs ghost" data-act="ply-eq-reset"${lock}>${appH("eqReset")}</button></div>
     ${eq.bypass ? `<div class="banner warn mt8">${appH("eqBypass")}</div>` : ""}
+    ${eq.dlna ? `<div class="banner warn mt8">${appH("eqDlnaNote")}</div>` : ""}
+    ${manage ? "" : `<div class="banner warn mt8">${appH("eqReadOnly")}</div>`}
     <div class="eq-row">
-      <label class="field"><span>${appH("eqMode")}</span><select class="inp" data-change="ply-eq-mode" aria-label="${appH("eqMode")}"><option value="graphic" ${!peq ? "selected" : ""}>${appH("eqGraphic")}</option><option value="peq" ${peq ? "selected" : ""}>${appH("eqPeq")}</option></select></label>
-      ${peq ? "" : `<label class="field"><span>${appH("eqPreset")}</span><select class="inp" data-change="ply-eq-preset" aria-label="${appH("eqPreset")}">${presetOpts}</select></label>`}
-      <label class="field eq-preamp"><span>${appH("eqPreamp")} <span id="ply-eq-preamp-val" class="mono">${appFixed(cfg.preamp, 1)}</span> dB</span><input type="range" min="-12" max="6" step="0.5" value="${cfg.preamp}" data-change="ply-eq-preamp" aria-label="${appH("eqPreamp")}"></label>
+      <label class="field"><span>${appH("eqMode")}</span><select class="inp" data-change="ply-eq-mode" aria-label="${appH("eqMode")}"${lock}><option value="graphic" ${!peq ? "selected" : ""}>${appH("eqGraphic")}</option><option value="peq" ${peq ? "selected" : ""}>${appH("eqPeq")}</option></select></label>
+      ${peq ? "" : `<label class="field"><span>${appH("eqPreset")}</span><select class="inp" data-change="ply-eq-preset" aria-label="${appH("eqPreset")}"${lock}>${presetOpts}</select></label>`}
+      <label class="field eq-preamp"><span>${appH("eqPreamp")} <span id="ply-eq-preamp-val" class="mono">${appFixed(cfg.preamp, 1)}</span> dB</span><input type="range" min="-12" max="6" step="0.5" value="${cfg.preamp}" data-change="ply-eq-preamp" aria-label="${appH("eqPreamp")}"${lock}></label>
     </div>
-    ${peq ? `<div class="peq-list">${peqRows || `<div class="f-hint">${appH("eqPeqEmpty")}</div>`}</div><button class="btn xs ghost mt8" data-act="ply-peq-add">${icon("plus", 12)} ${appH("eqPeqAdd")}</button>` : `<div class="eq-bands">${bands}</div>`}`;
+    ${peq ? `<div class="peq-list">${peqRows || `<div class="f-hint">${appH("eqPeqEmpty")}</div>`}</div><button class="btn xs ghost mt8" data-act="ply-peq-add"${lock}>${icon("plus", 12)} ${appH("eqPeqAdd")}</button>` : `<div class="eq-bands">${bands}</div>`}
+    ${manage ? `<div class="eq-preset-foot"><label class="field"><span>${appH("eqPresetName")}</span><input class="inp" id="ply-eq-preset-name" maxlength="40" placeholder="${appH("eqPresetPlaceholder")}"></label><button class="btn xs ghost" data-act="ply-eq-preset-save">${appH("eqPresetSave")}</button></div>${savedRows ? `<div class="eq-preset-list"><div class="sec-title">${appH("eqPresetSaved")}</div>${savedRows}</div>` : ""}` : ""}`;
 }
 function paintPlayerEQ() {
   const el = $("#ply-eq"); if (!el) return;
@@ -4664,9 +4685,10 @@ async function loadPlayerEQ() {
       api("GET", `/nodes/${enc(PLY.nodeId)}/devices/${enc(hw)}/dsp`)
     ]);
     if (PLY.deviceKey !== deviceKey) return;
-    PLY.eq = { presets: Array.isArray(presets) ? presets : [], cfg: { enabled: !!cfg.enabled, preset: cfg.preset || "flat", preamp: Number(cfg.preamp) || 0, bands: Array.isArray(cfg.bands) ? cfg.bands.slice(0, EQ_FREQ.length) : new Array(EQ_FREQ.length).fill(0), mode: cfg.mode === "peq" ? "peq" : "graphic", peq: Array.isArray(cfg.peq) ? cfg.peq.slice(0, 8) : [] }, bypass: !!cfg.bypass };
-    while (PLY.eq.cfg.bands.length < EQ_FREQ.length) PLY.eq.cfg.bands.push(0);
     const known = (PB.registry || []).find(x => playbackDeviceKey(x) === deviceKey);
+    // DLNA 渲染器由设备自己出声，终端的增益链不经过它，EQ 开关在服务端就是 bypass。
+    PLY.eq = { presets: Array.isArray(presets) ? presets : [], cfg: { enabled: !!cfg.enabled, preset: cfg.preset || "flat", preamp: Number(cfg.preamp) || 0, bands: Array.isArray(cfg.bands) ? cfg.bands.slice(0, EQ_FREQ.length) : new Array(EQ_FREQ.length).fill(0), mode: cfg.mode === "peq" ? "peq" : "graphic", peq: Array.isArray(cfg.peq) ? cfg.peq.slice(0, 8) : [] }, bypass: !!cfg.bypass, dlna: known?.transport === "dlna" };
+    while (PLY.eq.cfg.bands.length < EQ_FREQ.length) PLY.eq.cfg.bands.push(0);
     if (known) known.dsp_enabled = PLY.eq.cfg.enabled;
     paintPlayerEQ();
     paintBarEq(PB.deviceKey);
@@ -4680,6 +4702,8 @@ function eqScheduleSave() {
 }
 async function savePlayerEQ() {
   const eq = PLY.eq, deviceKey = PLY.deviceKey; if (!eq || !deviceKey) return;
+  // 面板按会话收成只读，这里再兜一道：访客的拖拽改动留在内存，不发写入请求。
+  if (!eqCanManage()) return;
   const hw = deviceKey.slice(PLY.nodeId.length + 2);
   try {
     await api("PUT", `/nodes/${enc(PLY.nodeId)}/devices/${enc(hw)}/dsp`, eq.cfg);
@@ -4689,6 +4713,41 @@ async function savePlayerEQ() {
     paintEqToggle();
     paintBarEq(PB.deviceKey);
   } catch (e) { toast(e.message, "err"); }
+}
+async function eqPresetSave() {
+  const eq = PLY.eq; if (!eq || PLY.eqBusy || !eqCanManage()) return;
+  const input = $("#ply-eq-preset-name"), name = (input?.value || "").trim();
+  if (!name || Array.from(name).length > 40) { toast(appT("eqPresetNameRequired"), "warn"); return; }
+  const deviceKey = PLY.deviceKey;
+  PLY.eqBusy = true; paintPlayerEQ();
+  try {
+    const saved = await api("POST", "/dsp/presets", { name, config: eq.cfg });
+    if (!saved || !saved.id) throw new Error(appT("eqPresetSaveFailed"));
+    const presets = await api("GET", "/dsp/presets");
+    if (PLY.eq !== eq) return;
+    eq.presets = Array.isArray(presets) ? presets : eq.presets;
+    // 命名曲线同时把设备指到它，下拉框显示的名字才和实际增益一致。
+    eq.cfg.preset = saved.id;
+    await api("PUT", `/nodes/${enc(PLY.nodeId)}/devices/${enc(deviceKey.slice(PLY.nodeId.length + 2))}/dsp`, eq.cfg);
+    if (input) input.value = "";
+    toast(appT("eqPresetSavedToast", { name: eqPresetName(saved) }), "ok");
+  } catch (e) { toast(e.message, "err"); }
+  finally { PLY.eqBusy = false; paintPlayerEQ(); }
+}
+async function eqPresetDelete(id) {
+  const eq = PLY.eq; if (!eq || PLY.eqBusy || !eqCanManage()) return;
+  const preset = eq.presets.find(p => p.id === id); if (!preset) return;
+  const ok = await confirmDlg({ title: appT("eqPresetDeleteTitle"), message: appT("eqPresetDeleteMessage", { name: eqPresetName(preset) }), okText: appT("eqPresetDelete") });
+  if (!ok) return;
+  PLY.eqBusy = true; paintPlayerEQ();
+  try {
+    await api("DELETE", `/dsp/presets/${enc(id)}`);
+    // 设备行保留它由哪条曲线建出的增益；服务端读回时会把失效的标签降级为自定义。
+    eq.presets = eq.presets.filter(p => p.id !== id);
+    if (eq.cfg.preset === id) eq.cfg.preset = "custom";
+    toast(appT("eqPresetDeleted"), "ok");
+  } catch (e) { toast(e.message, "err"); }
+  finally { PLY.eqBusy = false; paintPlayerEQ(); }
 }
 function eqSyncControls() {
   const eq = PLY.eq; if (!eq) return;
@@ -5829,6 +5888,8 @@ Object.assign(ACT, {
     PLY.eq.cfg.preset = "custom";
     paintPlayerEQ(); eqScheduleSave();
   },
+  "ply-eq-preset-save": () => eqPresetSave(),
+  "ply-eq-preset-del": ds => eqPresetDelete(ds.id),
   "ply-peq-del": ds => {
     if (!PLY.eq) return;
     PLY.eq.cfg.peq.splice(Number(ds.index), 1);

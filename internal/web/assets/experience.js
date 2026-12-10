@@ -202,6 +202,8 @@ function experienceSessionChanged(invalidate = false) {
     startDeviceEvents(true); invalidateDeviceInventory();
   }
   if (changed || invalidate || !SETTINGS.session) experiencePaintOnboarding();
+  // 控制台 EQ 面板的读写权限跟着会话走：解锁后不必刷新页面就能拖动滑杆。
+  if (changed && typeof paintPlayerEQ === "function") paintPlayerEQ();
   experienceApplyAccess();
 }
 function experienceAuthenticationStarted() {
