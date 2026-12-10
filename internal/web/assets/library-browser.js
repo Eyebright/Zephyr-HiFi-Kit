@@ -106,7 +106,7 @@ function paintLibraryBrowserHeader() {
       <label>${esc(lbT("libSort"))}<select class="inp" data-change="lb-sort" aria-label="${esc(lbT("libSortLabel"))}">${lbOptions(categorySorts, q.sort)}</select></label>
       ${q.sort === "random" ? `<button class="btn ghost" data-act="lb-reshuffle" aria-label="${esc(lbT("libReshuffle"))}">${icon("modeShuffle", 14)} ${esc(lbT("libReshuffle"))}</button>` : `<button class="btn ghost" data-act="lb-direction" aria-label="${esc(lbT("libDirection"))}">${esc(lbT(q.direction === "asc" ? "libAscending" : "libDescending"))}</button>`}
       ${S.libTab === "artists" ? `<label>${esc(lbT("libArtistMode"))}<select class="inp" data-change="lb-artist-mode" aria-label="${esc(lbT("libArtistMode"))}">${lbOptions([["album", lbT("libAlbumArtistMode")], ["track", lbT("libTrackArtistMode")]], q.artist_mode)}</select></label>` : ""}
-      ${q.category === "folders" && q.mount_id ? `<label class="lb-recursive"><input type="checkbox" data-change="lb-recursive" ${q.recursive ? "checked" : ""}>${esc(lbT("libRecursive"))}</label>` : ""}
+      ${q.category === "folders" && q.source_id ? `<label class="lb-recursive"><input type="checkbox" data-change="lb-recursive" ${q.recursive ? "checked" : ""}>${esc(lbT("libRecursive"))}</label>` : ""}
     </div>
     ${q.category === "artists" && lbState().frames.length === 1 ? lbArtistInitials(q) : ""}
     ${q.category === "years" ? `<div class="f-hint lb-note">${esc(lbT("libYearsNote"))}</div>` : ""}
@@ -373,7 +373,7 @@ function lbItemQuery(item) {
       q.category = "albums";
       break;
     case "composer": q.composer = item.value; q.category = "albums"; break;
-    case "source": case "folder": q.category = "folders"; q.mount_id = item.mount_id; q.directory = item.directory || ""; q.recursive = false; break;
+    case "source": case "folder": q.category = "folders"; q.source_id = item.source_id || item.mount_id; q.directory = item.directory || ""; q.recursive = false; break;
   }
   return q;
 }
