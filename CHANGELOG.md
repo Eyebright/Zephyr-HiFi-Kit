@@ -9,6 +9,30 @@ Newest first; version numbers match Git tags and GitHub Releases.
 - 三段号标签（`v0.87.1`、`v0.87.2` …）= 安卓热修：只重建并发布 `Zephyr-HiFi-Kit-terminal-<版本>.apk`，服务端与终端沿用上一完整版；打标签前须把该版本同时写入 `agent/internal/androidcore/core.go` 与 `android/app/build.gradle.kts`，CI 会校验；发布后把 `docs/index.html`、`docs/zh.html` 的 APK 下载行改到新补丁号。安卓条目以 `## 0.87.1 — 安卓 …` 形式追加在本文件顶部。
 - 智能体播放插件（`plugins/hifihub-player`）随完整发布分发：`Zephyr-HiFi-Kit-mcp-plugin-<版本>-{windows-amd64,linux-amd64,linux-arm64}.zip`，插件自身保持独立 0.1.x 版本。
 
+## 0.97 — 设置页文案与备份维护整合（开发中，未发布）
+
+**中文**
+
+- **备份与维护从十张卡收成七张**：「音乐分类整理」「专辑重新分组」「标签编码修复」合成一张「曲库信息修复」，两条动作分别是「补齐缺失标签」与「修复乱码标签」；两张危险卡合成一张「数据清理」，含「全部曲目索引」与「操作日志」两行。专辑重新分组不再有独立入口——重新读取全部文件、补齐缺失标签与修复乱码标签都会重算所触曲目的分组，因此 `/settings/maintenance/album-regroup` 端点仍为升级回填保留，界面上没有按钮不等于路由无人调用。
+- **术语统一**：曲库语境的「元数据」在界面与词条里一律改称「标签」（全部标签、补齐缺失标签、修复乱码标签，以及 `metadata_confirmation_required` 等错误码文案）。软件包、制品与 APT 的 metadata 是另一回事，仍写作「元数据」，本批不改。
+- **危险动作先给数字**：清空全部曲目索引的确认框带上当前曲数；清理孤立封面先读 `GET /settings/maintenance/orphan-covers-preview` 拿记录条数与占用字节再进确认框；索引清空与封面清理都过空闲门禁，播放中返回 409 `maintenance_playback_active`。
+- **`POST /settings/maintenance/text-repair` 补 confirm 契约（不兼容变更）**：现在必须带 `{"confirm":"REPAIR"}`，缺失或错值返回 400 `text_repair_confirmation_required`，随后仍受维护态包装与空闲门禁约束。仍缓存 v53 之前控制台页面的浏览器点「修复乱码标签」会直接吃到这个 400 并读到「需要 REPAIR 确认才能修复乱码标签」，直到 service worker 取到本版（`CACHE_VERSION` v54）。前端同步改为：预览 → 确认框 → 空闲检查 → 提交。
+- **文案精简十五组**：含「全量重扫…」→「重新读取全部文件…」、「彻底删除索引…」→「删除该源及其索引…」、删除重复出现的「先预览，确认后才会修改曲库」与清空索引的三套解释、备份/恢复/封面/歌词说明各收成一句。
+- **词条清理**：`i18n-settings.js` 移除 88 条界面上已无引用的键，补入本批合并卡、预览与确认文案；`i18n-features.js` 的 `libAllMetadata` 改「全部标签」；`i18n-errors.js` 补 `text_repair_confirmation_required`。
+- **测试连锁**：`settings.test.cjs` 的卡序与文案断言随改版更新，并新增两条 text-repair 契约测试（未确认不写入、播放中不写入）与一条「一张修复卡、无 regroup 入口」的结构测试；前端 709 项、`go test ./...` 全绿。
+- **本批未收口**：只改实现，未部署、未推送、未打标签；真机浏览器上的设置页交互（拖拽、确认框文案换行）没有复测。
+
+**English**
+
+- **Backup and maintenance collapses from ten cards to seven**: the metadata organiser, the album regroup and the tag-encoding repair merge into one library-info repair card offering *fill missing tags* and *repair damaged tags*, and the two danger cards become a single data-cleanup card with an all-track-indexes row and an audit-log row. Album regrouping loses its own button because the re-scan, the fill and the damaged-tag repair each regroup the rows they touch; `/settings/maintenance/album-regroup` stays for upgrade backfill, and an absent control is not an unused route.
+- **Terminology**: every library sense of metadata now reads tags across the three languages, including the related error strings. Package, artifact and APT metadata is a different concept and deliberately keeps its wording.
+- **Numbers before destruction**: clearing all track indexes quotes the current track count, and the orphan-cover cleanup first reads `GET /settings/maintenance/orphan-covers-preview` for the row count and byte total before the dialog opens. Both, plus the cover cleanup, sit behind the idle gate and answer 409 `maintenance_playback_active` while anything is playing.
+- **`POST /settings/maintenance/text-repair` gains a confirm token (breaking)**: the body must carry `{"confirm":"REPAIR"}` or the server answers 400 `text_repair_confirmation_required`, after which the maintenance wrapper and idle gate still apply. A console cached from v53 or earlier hits that 400 and shows the confirmation message until the service worker reaches v54. The front end now previews, confirms, checks idle and only then posts.
+- **Fifteen copy compressions**, including 全量重扫… → 重新读取全部文件… (reread all files), 彻底删除索引… → 删除该源及其索引… (delete this source and its index), the removal of the duplicated preview-then-write sentence and the three competing explanations of the index reset.
+- **Catalogues**: 88 unreferenced keys leave `i18n-settings.js`, the new merged-card and dialog strings arrive, `libAllMetadata` becomes 全部标签 and `text_repair_confirmation_required` joins `i18n-errors.js`.
+- **Tests follow**: card-order and copy assertions in `settings.test.cjs` are rewritten with the new shell, plus two text-repair contract tests (no write without confirmation, no write while playing) and one structure test asserting a single repair card with no regroup entry. 709 front-end tests and `go test ./...` pass.
+- **Not done in this batch**: implementation only — nothing deployed, pushed or tagged, and no live-browser re-check of the settings page.
+
 ## 0.96 — 2026-12-10
 
 **中文**
