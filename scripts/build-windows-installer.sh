@@ -16,7 +16,7 @@
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-VERSION="${VERSION:-0.94}"
+VERSION="${VERSION:-0.96}"
 BUNDLE="${BUNDLE:-$ROOT/release/Zephyr-HiFi-Kit-server-$VERSION-windows-amd64}"
 DEST="${DEST:-$ROOT/release}"
 SCRIPT="$ROOT/packaging/windows/install.iss"

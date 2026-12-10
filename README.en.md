@@ -1,6 +1,6 @@
 # Zephyr HiFi Kit
 
-**和风HiFi音乐播放套件 · Version 0.95 · Release tag `v0.95`**
+**和风HiFi音乐播放套件 · Version 0.96 · Release tag `v0.96`**
 
 [Language selection](README.md) · [繁體中文](README.zh-Hant.md) · [简体中文](README.cn.md) · [Installation guide](INSTALL.md) · [Changelog](CHANGELOG.md)
 
@@ -8,18 +8,18 @@ Zephyr HiFi Kit connects music files, a searchable library and local or network 
 
 Servers target Linux amd64/arm64 and Windows amd64. Linux audio terminals use ALSA; Android terminals use AAudio. **Both the Linux and Windows server can play through the system default output directly and can also stream to remote terminals; the Windows side is not an automatically registered system service.**
 
-## What is new in 0.95
+## What is new in 0.96
 
-- Server-local outputs are enumerated for real: the server machine's entry in 播放设备 is no longer an invented `local::default` but the outputs the host actually has right now. Windows reads the active endpoints under `MMDevices\Audio\Render`, ids of the form `win:<guid>`, mapped to waveOut indices by their composed label, with `win:waveN` reserved for drivers only waveOut can open; Linux merges the `hw:C,D` entries of `aplay -l` with the `aplay -L`／PipeWire／PulseAudio sinks, naming them through `pw-play`／`paplay`. One standard across the three platforms: enumeration, readable names, stable ids, hotplug rescan, an explicit error when an output will not open.
-- Local outputs are managed like a terminal's: an enumerated output enters the device table carrying the name the OS reported, and gets the same activation and rename controls as a terminal DAC. The server's own path always decodes to PCM, so no DSD column is offered. A hotplug is picked up by the next status read, an output that disappears keeps its row and label but reads as unavailable, and selecting it explicitly raises the new `local_device_unavailable` code with its three-language entries. With nothing chosen playback still uses the machine default, and an old `local::default` preference is never rewritten silently — it reads as "choose again".
-- The Android terminal reaches the same standard: Kotlin enumerates `AudioManager.getDevices(GET_DEVICES_OUTPUTS)`, re-reports through `AudioDeviceCallback`, names outputs `and:<id>`, and AAudio routes with `AAudioStreamBuilder_setDeviceId` resolved via `dlsym` to keep the API 26 floor — below Android 9 it falls back to the default output and logs it.
-- Network outputs are found, then switched on. UPnP/DLNA renderers (and AirPlay speakers, Linux servers only) are listed in 播放设备 under one card, registered by discovery and stored **switched off**: the old 批准 button is gone because approval and the enable switch were the same decision made twice. Every push entry point — the DLNA/AirPlay play and queue APIs, quick and automatic playback, the compatibility routes — checks `node_devices.enabled` first and answers `device_not_activated` without building an endpoint, starting a sidecar or sending a frame, so nothing silently "plays" to a device nobody chose. The flag is keyed to the stable identity (DLNA UDN, AirPlay device id), so a new IP, a restart or a re-discovery keeps the choice; a silent device is marked offline rather than deleted. Flipping the switch off mid-track stops that output for real (a SOAP `Stop` to a renderer, the sidecar killed for AirPlay) and audits it. Existing approved renderers are mapped to enabled once at startup, so the upgrade strands nothing.
-- AirPlay output lands on Linux servers: the server gains an output path beside DLNA — S16LE PCM is piped into the standard input of a `cliairplay` child process and controlled through a named pipe, so the RAOP / AirPlay 2 handshake, encryption and timing stay upstream. Speakers are discovered with the same mDNS/DNS-SD stack ZAT uses, browsing both `_raop._tcp` and `_airplay._tcp`: a 2-second pass every 3 minutes by default, a candidate leaving the list after 9 silent minutes and a manual ignore lasting 24 days, the same habits as the DLNA list. This release sends 44.1 kHz/16-bit/stereo, one process per speaker and one speaker at a time. Speakers that require pairing get the on-screen PIN flow, legacy RAOP behind a password gets the password field, and pairing credentials or passcodes never leave the server — not in a response, a log line or an error message. The Linux bundle and the container image ship a pinned `cliairplay` 0.5.24 verified against the upstream SHA-256 list at build time and again at install time; `HIFIHUB_CLIAIRPLAY` points at a binary you supply. The platform rule comes from the upstream artifact: cliairplay publishes Linux binaries only, so a Windows server states the reason instead of showing a switch.
-- The install chain is completed: the install entry leaves the sidebar for a one-time popup and the long explanations are deleted. On the first page open a single operation path floats above the player bar (iPhone/iPad: 分享 → 添加到主屏幕; Android: ⋮ → 安装应用; elsewhere 浏览器菜单 → 添加到主屏幕); it has a close button, answers Esc, and closing it once records `zephyr.pwa.installHint` in `localStorage` so it never auto-opens again. Nothing appears in a standalone window or in a browser without a Service Worker, `file:` included. On HTTPS with a `beforeinstallprompt` in hand that same line is the install button itself.
-- Copy trimmed: the offline note collapses to one line, Offline unavailable — connect to a server; the 网络可用；播放控制仍需连接服务器 sentence is deleted outright and a failed cache now reads Offline unavailable — reload to retry. Manifest icons declare the `any maskable` purpose and `index.html` carries `apple-mobile-web-app-title`.
-- Front-end cache: `CACHE_VERSION` in `sw.js` moves from v29 to v31.
-- Unified release: server, Linux agent, Android core and APK, build scripts, CI, container images, MCP plugin and website downloads all use 0.95.
-- Upgrading: moving from 0.93 is a binary swap — the schema, the library index and the grant files need no migration. The server-local output choice lives in a new `server_state` key and an unset one still means the machine default. Server-local sound on Linux still needs one of `aplay`, `pw-play` or `paplay` plus a server account that may reach the audio devices (a systemd `SupplementaryGroups=audio` drop-in is the deployment-side way). See 推荐与升级注意事项 in [CHANGELOG.md](CHANGELOG.md).
+- Home page and console performance: the overview no longer pulls the whole `/tracks` dump. Two read-only endpoints serve it instead — `/api/v1/library/new-albums` pages a precomputed newest-first album list, and `/api/v1/library/stats` reads the statistic rows `rebuildTrackKeys` already writes (per-source counts land in `source_tracks:<id>`, so the mount cards need no browse walk at all); the settings page loads its sections in chunks behind one shared `/nodes` read. Those reads are pure and repeated, so they share a response cache keyed by request URI plus library generation (30s TTL, 4 MiB FIFO, weak ETag for 304s), and every path that changes catalog data advances the generation: index rebuild, favorites, cover-fill commits and the library-swap maintenance operations. One gzip layer sits in front of every console transport, with SSE, range reads and `/dl/` artifacts passing through. Measured on the production instance over the real 21k-track library: stats 1.6s cold and 8ms warm, new-albums steady at about 0.37s.
+- DTS-in-WAV discs actually play. A DTS CD rips as a plain WAV whose header promises 44.1kHz/16-bit stereo PCM while the data chunk carries a surround bitstream; the server used to hand that to the DAC as PCM, which came out as hiss with nothing in the log. Detection rebuilds the stream from its 14-bit packing (on a real disc the sync word `0x7FFE8001` sits at bit offset 2 and recurs every 28,672 bits — exactly one 1024-sample DTS frame at 44.1kHz), demands one constant sync distance across a megabyte and frame headers that agree with the first frame, then lets the decoder that has to play the file settle the remaining candidates: ffmpeg answers `Audio: dts` for the disc and `pcm_s16le` for the rip, which measured clean across the whole library. A local confirmation is bounded to 3 seconds and fails open, because a surround disc mislabelled as PCM plays as noise while the opposite mistake only costs a transcode.
+- The playback chain: ffmpeg decodes dca, downmixes with `-ac 2`, takes the rate from device capability and outputs `s24le`, with the limiter named inside the filter graph. Both the order and the sample format are load bearing — a limiter ahead of the layout conversion only sees seven channels that are each below full scale and ignores their sum, and a layout-only `aformat` lets negotiation pick float, where ffmpeg 6.1's matrix carries +3dB of coherent gain. Measured on the same window: the float chain arrives with hundreds of pegged samples about 9dB hotter than the integer one, while the integer limiter is provably transparent (-24.84dBFS rms with it, -24.85 without) and still catches a hot sum (+6dB stress: 0 pegged samples against 10,739 without it).
+- CUE segments now survive the conversion. `openConvertedWindow` seeks the input one frame behind the target, trims that margin with `atrim` in the source clock and cuts the tail by `end_sample` rather than a rounded `-t`; the track table persists `cue_start`/`cue_end` with the matching frame arithmetic. The library row can only say PCM because the header lies, so the badge reads the probe's confirmed layout instead and shows DTS with a one-line explanation, and a server without ffmpeg reports the new `dts_ffmpeg_missing` code (three-language strings added) rather than a generic decode failure.
+- A first-time USB volume waits for an operator. It is filed as a pending discovery with a bell alert instead of being registered and scanned automatically; confirming it once turns it into a saved removable source and every later replug follows it silently. Ignore/re-inject, disappearance cleanup for unconfirmed rows and the fixed-disk boot guard are covered on both watchers, and the settings page gains a discovered-USB card. The cover-fill deadlock goes with it: `mountRoots` now drains its rows before `localDirectory` takes `sourceMu`, which circularized against `Mount` under the single-connection SQLite pool.
+- The udev mount chain ships in the server release: `99-music-usb.rules`, `music-usb-mount@.service`, the tmpfiles.d entry and the `music-usb-mount` helper (amd64 and arm64) are in the bundle with symmetric install and uninstall, and CI asserts the contents. The helper runs as root, mounts read-only under `/run/music-usb` by UUID, refuses fixed disks loudly, and fires once because the rule only sets `SYSTEMD_WANTS` while removal rides the `BindsTo` dev-%i and `ExecStop`. Runtime directory ownership moved from `RuntimeDirectory=` — whose recursive chown hits a live read-only mount and crash-loops on EROFS — to a tmpfiles.d entry, with `/run/music-usb` listed in `ReadWritePaths` under `ProtectSystem=strict`.
+- OAuth callbacks work from another device: the listener binds `:port` (falling back to `0.0.0.0`) and the redirect is `http://zephyr.local:18931/callback`, so authorization no longer has to happen on the server machine itself.
+- Front-end cache: `CACHE_VERSION` in `sw.js` moves to v46.
+- Unified release: server, Linux agent, Android core and APK, build scripts, CI, container images, MCP plugin and website downloads all use 0.96.
+- Upgrading: from 0.95 this is a binary swap — the schema, the library index and the grant files need no migration. DTS surround discs and the transcode path depend on ffmpeg (see [INSTALL.md](INSTALL.md)); on Linux, re-run the installer to lay down the udev rule, helper, unit and tmpfiles entry, and a volume still needs one confirmation before it enters the library. See the upgrade notes in [CHANGELOG.md](CHANGELOG.md).
 
 ## Capabilities and limits
 
@@ -37,7 +37,7 @@ Servers target Linux amd64/arm64 and Windows amd64. Linux audio terminals use AL
 | Agent access | The `hifihub-player` MCP plugin reuses the server admin API for library search, queue and playback control plus per-device equalisation; localhost obtains an admin session automatically while remote deployments supply their own cookie; it bypasses neither seat licensing nor play gates |
 | Maintenance | Music-data export/restore, artwork capacity/missing/orphan reporting and cleanup; exports contain cover metadata only, so artwork files must travel with a whole-data-directory backup. This is not a complete backup of credentials, node identities or original audio files |
 
-This describes source-code capabilities, not acceptance testing on every platform. Release 0.95 follows the CI verification pipeline (including a Windows host job and audio-build tests) and is continuously exercised on the local production server; there is still no claim that every format, DAC, NAS or synchronized multi-room configuration has been verified.
+This describes source-code capabilities, not acceptance testing on every platform. Release 0.96 follows the CI verification pipeline (including a Windows host job and audio-build tests) and is continuously exercised on the local production server; there is still no claim that every format, DAC, NAS or synchronized multi-room configuration has been verified.
 
 ### Choosing an audio build
 
@@ -50,26 +50,26 @@ This describes source-code capabilities, not acceptance testing on every platfor
 - **Android:** AAudio requests exclusive mode first and may fall back to shared mode. Results depend on the device and system audio path.
 - `ffmpeg` is an install-time dependency: the Linux installer installs it when missing (and the container image ships it), while the Windows start script detects its absence and prints a `winget install Gyan.FFmpeg` command — the ZIP still bundles no external tools. Set `HIFIHUB_FFMPEG` to point at a self-supplied binary. `ffprobe` and GPG remain optional per-feature installs; see [INSTALL.md](INSTALL.md) for their uses and current decoding limits — installing tools does not automatically enable every playback format.
 
-## Get 0.95
+## Get 0.96
 
-Choose `v0.95` in the [existing repository's Releases](https://github.com/Eyebright/Zephyr-HiFi-Kit/releases) and verify the published checksums. The naming table below does not assert that assets have already been uploaded.
+Choose `v0.96` in the [existing repository's Releases](https://github.com/Eyebright/Zephyr-HiFi-Kit/releases) and verify the published checksums. The naming table below does not assert that assets have already been uploaded.
 
 | Purpose | Release asset |
 |---|---|
-| Multi-architecture Linux management server | `Zephyr-HiFi-Kit-server-0.95.tar.gz` |
-| Linux audio server | `Zephyr-HiFi-Kit-server-0.95-audio-amd64.tar.gz` / `Zephyr-HiFi-Kit-server-0.95-audio-arm64.tar.gz` |
-| Windows amd64 server | `Zephyr-HiFi-Kit-server-0.95-windows-amd64.zip` |
-| Windows amd64 server installer (optional, per-user) | `Zephyr-HiFi-Kit-server-0.95-windows-amd64-setup.exe` |
-| Linux management terminal debs | `Zephyr-HiFi-Kit-terminal-0.95-linux-amd64.deb` / `Zephyr-HiFi-Kit-terminal-0.95-linux-arm64.deb` / `Zephyr-HiFi-Kit-terminal-0.95-linux-armhf.deb` |
-| Linux management terminal collection | `Zephyr-HiFi-Kit-terminal-0.95-linux.tar.gz` |
-| Linux audio terminal bundle | `Zephyr-HiFi-Kit-terminal-0.95-audio-amd64.tar.gz` / `Zephyr-HiFi-Kit-terminal-0.95-audio-arm64.tar.gz` / `Zephyr-HiFi-Kit-terminal-0.95-audio-armhf.tar.gz` |
-| Android terminal | `Zephyr-HiFi-Kit-terminal-0.95.apk` |
-| Agent plugin (MCP) | `Zephyr-HiFi-Kit-mcp-plugin-0.95-windows-amd64.zip` / `-linux-amd64.zip` / `-linux-arm64.zip` |
-| Container image | `ghcr.io/eyebright/zephyr-hifi-kit-server:0.95` |
+| Multi-architecture Linux management server | `Zephyr-HiFi-Kit-server-0.96.tar.gz` |
+| Linux audio server | `Zephyr-HiFi-Kit-server-0.96-audio-amd64.tar.gz` / `Zephyr-HiFi-Kit-server-0.96-audio-arm64.tar.gz` |
+| Windows amd64 server | `Zephyr-HiFi-Kit-server-0.96-windows-amd64.zip` |
+| Windows amd64 server installer (optional, per-user) | `Zephyr-HiFi-Kit-server-0.96-windows-amd64-setup.exe` |
+| Linux management terminal debs | `Zephyr-HiFi-Kit-terminal-0.96-linux-amd64.deb` / `Zephyr-HiFi-Kit-terminal-0.96-linux-arm64.deb` / `Zephyr-HiFi-Kit-terminal-0.96-linux-armhf.deb` |
+| Linux management terminal collection | `Zephyr-HiFi-Kit-terminal-0.96-linux.tar.gz` |
+| Linux audio terminal bundle | `Zephyr-HiFi-Kit-terminal-0.96-audio-amd64.tar.gz` / `Zephyr-HiFi-Kit-terminal-0.96-audio-arm64.tar.gz` / `Zephyr-HiFi-Kit-terminal-0.96-audio-armhf.tar.gz` |
+| Android terminal | `Zephyr-HiFi-Kit-terminal-0.96.apk` |
+| Agent plugin (MCP) | `Zephyr-HiFi-Kit-mcp-plugin-0.96-windows-amd64.zip` / `-linux-amd64.zip` / `-linux-arm64.zip` |
+| Container image | `ghcr.io/eyebright/zephyr-hifi-kit-server:0.96` |
 
-The public product name is Zephyr HiFi Kit. **Internal `hifihub` service names, paths, environment variables and APIs remain compatible.** Terminal debs still declare `Package: hifihub-agent`; `/dl/` uses `hifihub-agent_0.95_<arch>.deb` for management and `hifihub-agent_0.95_<arch>_audio.deb` for audio. Do not rename existing configuration just to match the new branding.
+The public product name is Zephyr HiFi Kit. **Internal `hifihub` service names, paths, environment variables and APIs remain compatible.** Terminal debs still declare `Package: hifihub-agent`; `/dl/` uses `hifihub-agent_0.96_<arch>.deb` for management and `hifihub-agent_0.96_<arch>_audio.deb` for audio. Do not rename existing configuration just to match the new branding.
 
-The agent plugin ships with the matching server release: unpack `Zephyr-HiFi-Kit-mcp-plugin-0.95-<platform>.zip` and place the `hifihub-player` folder inside it into your agent's plugin directory. The packaged `.mcp.json` already points at `bin/hifihub-mcp` for that platform. It connects to `http://127.0.0.1:8080` by default and picks up a local admin session; remote deployments must set `HIFIHUB_BASE_URL` and `HIFIHUB_SESSION_COOKIE`. See the [plugin guide](plugins/hifihub-player/README.md).
+The agent plugin ships with the matching server release: unpack `Zephyr-HiFi-Kit-mcp-plugin-0.96-<platform>.zip` and place the `hifihub-player` folder inside it into your agent's plugin directory. The packaged `.mcp.json` already points at `bin/hifihub-mcp` for that platform. It connects to `http://127.0.0.1:8080` by default and picks up a local admin session; remote deployments must set `HIFIHUB_BASE_URL` and `HIFIHUB_SESSION_COOKIE`. See the [plugin guide](plugins/hifihub-player/README.md).
 
 ## Quick start
 
@@ -78,8 +78,8 @@ The agent plugin ships with the matching server release: unpack `Zephyr-HiFi-Kit
 Extract the ZIP and enter its same-named directory in PowerShell:
 
 ```powershell
-Expand-Archive -LiteralPath .\Zephyr-HiFi-Kit-server-0.95-windows-amd64.zip -DestinationPath .
-Set-Location .\Zephyr-HiFi-Kit-server-0.95-windows-amd64
+Expand-Archive -LiteralPath .\Zephyr-HiFi-Kit-server-0.96-windows-amd64.zip -DestinationPath .
+Set-Location .\Zephyr-HiFi-Kit-server-0.96-windows-amd64
 .\start.ps1
 ```
 
@@ -108,9 +108,9 @@ $env:HIFIHUB_UPDATE_FLEET = 'false'
 
 For LAN access, explicitly set `HIFIHUB_LISTEN` to the desired LAN address and permit only trusted LAN peers through the firewall. TCP 8080 is HTTP/API/downloads; TCP 7800 is ZAT. Changing the bind address does not enable remote administrator login. Read the authentication and reverse-proxy limitations below before exposing a listener.
 
-The same release also carries `Zephyr-HiFi-Kit-server-0.95-windows-amd64-setup.exe`. It installs exactly the directory above, per user, under `%LOCALAPPDATA%\Zephyr-HiFi-Kit\server`, with Start Menu entries and an optional start-at-sign-in task; it registers no Windows Service, changes no firewall rule or execution policy, and its uninstaller removes program files while leaving the data directory alone. See [INSTALL.md](INSTALL.md) section 2.10.
+The same release also carries `Zephyr-HiFi-Kit-server-0.96-windows-amd64-setup.exe`. It installs exactly the directory above, per user, under `%LOCALAPPDATA%\Zephyr-HiFi-Kit\server`, with Start Menu entries and an optional start-at-sign-in task; it registers no Windows Service, changes no firewall rule or execution policy, and its uninstaller removes program files while leaving the data directory alone. See [INSTALL.md](INSTALL.md) section 2.10.
 
-The Windows distribution set contains management terminal packages. For actual Linux-terminal playback, replace `dist/` with the matching 0.95 audio distribution set: update the installer, audio deb and `SHA256SUMS` together. Do this before enabling fleet convergence; otherwise management packages can replace audio-capable terminals. Keep unrelated architecture files and checksums consistent.
+The Windows distribution set contains management terminal packages. For actual Linux-terminal playback, replace `dist/` with the matching 0.96 audio distribution set: update the installer, audio deb and `SHA256SUMS` together. Do this before enabling fleet convergence; otherwise management packages can replace audio-capable terminals. Keep unrelated architecture files and checksums consistent.
 
 Windows upgrades are manual: stop playback and the server process, back up the complete data directory and configuration, replace the program and distribution files, then restart using the same data path. The package does not promise in-place self-update. Local source paths refer to the server, not the browser's computer; Windows SMB access uses the server account's network session and share permissions.
 
@@ -121,8 +121,8 @@ Install on a trusted network. The Linux template defaults to `0.0.0.0:8080`, so 
 ```sh
 sudo apt-get update
 sudo apt-get install -y gnupg
-tar -xzf Zephyr-HiFi-Kit-server-0.95.tar.gz
-cd Zephyr-HiFi-Kit-server-0.95/server
+tar -xzf Zephyr-HiFi-Kit-server-0.96.tar.gz
+cd Zephyr-HiFi-Kit-server-0.96/server
 sudo ./install.sh
 curl -fsS http://127.0.0.1:8080/api/v1/health
 ```
@@ -147,7 +147,7 @@ Audio Devices shows each terminal's current version, the server target version a
 
 ## Upgrades and security
 
-- **Upgrade from 0.4.3 to 0.95 manually once.** The old updater hard-codes the former asset names; the new release cannot repair asset selection in the old running process.
+- **Upgrade from 0.4.3 to 0.96 manually once.** The old updater hard-codes the former asset names; the new release cannot repair asset selection in the old running process.
 - Windows uses manual process replacement with data preservation. Containers are upgraded by replacing the image while retaining the data volume.
 - Linux self-update and terminal convergence depend on enabled settings, suitable assets, verification, runtime permissions and playback gates; unattended upgrades are not guaranteed in every deployment.
 - Keep `HIFIHUB_SIGNATURE_MODE=enforce` in production. Install GPG and import trusted public keys when signature verification is needed. Keep signing private keys offline or on a controlled signing host; release packages must not contain private keys, passwords or private music libraries. Locally supplied packages need no signature of their own: when a detached signature is missing the server signs the artifact with its own key and verifies it before storing it, and `HIFIHUB_SIGNING_KEY` pins the signing key.
@@ -160,7 +160,7 @@ Audio Devices shows each terminal's current version, the server target version a
 Use a Go toolchain satisfying `go.mod` (currently `go 1.27.4`). From the repository root:
 
 ```sh
-VERSION=0.95 sh scripts/build-release.sh
+VERSION=0.96 sh scripts/build-release.sh
 go test ./...
 go -C agent test ./...
 node --test internal/web/*.test.cjs

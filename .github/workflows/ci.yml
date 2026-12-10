@@ -78,7 +78,7 @@ jobs:
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             VERSION="${GITHUB_REF_NAME#v}"
           else
-            VERSION="0.95"
+            VERSION="0.96"
           fi
           VERSION="$VERSION" sh scripts/build-release.sh
 
@@ -105,7 +105,7 @@ jobs:
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             VERSION="${GITHUB_REF_NAME#v}"
           else
-            VERSION="0.95"
+            VERSION="0.96"
           fi
           VERSION="$VERSION" sh scripts/build-plugin.sh
 
@@ -174,7 +174,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $version = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME.Substring(1) } else { '0.95' }
+          $version = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME.Substring(1) } else { '0.96' }
           $name = "Zephyr-HiFi-Kit-server-$version-windows-amd64"
           $zip = Join-Path $env:RUNNER_TEMP "management-artifact/$name.zip"
           if (-not (Test-Path -LiteralPath $zip -PathType Leaf)) { throw "Missing Windows release: $zip" }
@@ -294,7 +294,7 @@ jobs:
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             VERSION="${GITHUB_REF_NAME#v}"
           else
-            VERSION="0.95"
+            VERSION="0.96"
           fi
           # Inno Setup 6.3+ is required for x64compatible architecture support.
           # Try choco first (common on GitHub runners), fall back to winget.
@@ -360,7 +360,7 @@ jobs:
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             VERSION="${GITHUB_REF_NAME#v}"
           else
-            VERSION="0.95"
+            VERSION="0.96"
           fi
           TEST=1 AUDIO=1 VERSION="$VERSION" sh scripts/build-release.sh
 
@@ -475,7 +475,7 @@ jobs:
 
       - name: Cross-build armhf audio agent and terminal bundle
         env:
-          VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '0.95' }}
+          VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '0.96' }}
         run: |
           TARGETS=armhf VERSION="${VERSION#v}" sh scripts/build-audio-cross.sh
           test -s "release/Zephyr-HiFi-Kit-terminal-${VERSION#v}-audio-armhf.tar.gz"
@@ -572,7 +572,7 @@ jobs:
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             VERSION="${GITHUB_REF_NAME#v}"
           else
-            VERSION="0.95"
+            VERSION="0.96"
           fi
           VERSION="$VERSION" sh scripts/build-android.sh
 
@@ -698,7 +698,7 @@ jobs:
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             VERSION="${GITHUB_REF_NAME#v}"
           else
-            VERSION="0.95"
+            VERSION="0.96"
           fi
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
 

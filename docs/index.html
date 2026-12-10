@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Zephyr HiFi Kit · 和風HiFi音樂播放套件 0.95 | 如沐和風，音樂隨心而動</title>
-<meta name="description" content="Zephyr HiFi Kit（和風HiFi音樂播放套件）0.95：曲庫、收藏與操作習慣只維護一份，音樂隨心而動。0.95 讓伺服器端本機輸出只列真實枚舉到的播放設備，選哪台走哪台，啟用、改名與熱插拔與終端同口徑；元件庫可刪除仍未被引用的錯誤版本；終端仍透過 mDNS 自動發現伺服器端，連接埠被占或無組播時回落網段掃描與簽名探測，ZAT 推流仍走 TLS 與 SPKI 指紋 pin，尚未升級的終端在預設策略下仍可明文接入，播放控制台繼續鋪滿視口並在寬屏佇列顯示真實源規格。區域網路預設可達、公開/播放/管理員三層預設拒絕、簽名 enforce 均保持不變。提供 Linux 多架構與 Windows amd64 伺服器端、Windows 本機預設輸出、Linux 管理終端和音訊終端、Android APK、內容尋址封面儲存與簽名 fleet 下發。發布與產物可用性以 v0.95 Release 的自動驗證結果為準。">
+<title>Zephyr HiFi Kit · 和風HiFi音樂播放套件 0.96 | 如沐和風，音樂隨心而動</title>
+<meta name="description" content="Zephyr HiFi Kit（和風HiFi音樂播放套件）0.96：曲庫、收藏與操作習慣只維護一份，音樂隨心而動。0.96 把控制台首屏改成預計算讀取——新增 new-albums 與 stats 兩個唯讀端點、依請求 URI 與曲庫代號失效的只讀回應快取（弱 ETag 走 304）與控制台統一的一層 gzip，設定頁分塊載入並共用一次節點讀取；DTS-in-WAV 環繞碟真正能播，14bit 打包的環繞碼流經「同步距離恆定 + ffmpeg 限期確認」識別後以 -ac 2 降混成雙聲道 PCM 並在濾波器圖內限幅，CUE 分段跨轉換保留，缺少 ffmpeg 時回報 dts_ffmpeg_missing 而非籠統的解碼失敗；U 碟首次插入改為待確認發現並亮一次告警，udev 規則、掛載 helper、systemd 範本單元與 tmpfiles 設定一併隨發布包分發並由 CI 斷言內容；OAuth 回調改綁埠口並走 zephyr.local，跨裝置也能完成授權。終端發現沿用啟動即發布的 mDNS，埠口被占或無組播時回落網段掃描與簽名探測，ZAT 推流仍走 TLS 與 SPKI 指紋 pin，尚未升級的終端在預設策略下仍可明文接入，播放控制台繼續鋪滿視口並在寬屏佇列顯示真實源規格。區域網路預設可達、公開/播放/管理員三層預設拒絕、簽名 enforce 均保持不變。提供 Linux 多架構與 Windows amd64 伺服器端、Windows 本機預設輸出、Linux 管理終端和音訊終端、Android APK、內容尋址封面儲存與簽名 fleet 下發。發布與產物可用性以 v0.96 Release 的自動驗證結果為準。">
 <meta name="keywords" content="Zephyr HiFi Kit,和風HiFi音樂播放套件,Hi-Fi 機群管理,Roon 多終端管理,HQPlayer NAA,聽音室系統,音響展廳,多房間音訊,一套曲庫多處聽音,音樂隨心而動,樹莓派 Hi-Fi 終端,Linux 音樂伺服器,Windows 音樂伺服器,灰度下發,播放門控,席位授權,ZAT 音訊協議,SMB 媒體庫,FLAC 解碼,ALSA 位元完美">
 <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
 <meta name="theme-color" content="#07090d">
@@ -16,16 +16,16 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Zephyr HiFi Kit · 和風HiFi音樂播放套件">
 <meta property="og:locale" content="zh_TW">
-<meta property="og:title" content="Zephyr HiFi Kit · 和風HiFi音樂播放套件 0.95">
-<meta property="og:description" content="和風HiFi音樂播放套件：曲庫、收藏與操作習慣只維護一份，音樂隨心而動。0.95 讓伺服器端本機輸出只列真實枚舉到的播放設備，選哪台走哪台，啟用、改名與熱插拔與終端同口徑；元件庫可刪除仍未被引用的錯誤版本；終端仍自己找到伺服器端（mDNS 自動發現，連接埠被占或無組播時回落網段掃描與簽名探測），ZAT 推流支援 TLS 與 SPKI 指紋 pin，舊終端在預設策略下仍可明文接入，寬屏佇列顯示碟號、作曲家、年份、容器等真實源規格。區域網路預設可達、公網仍要求 HTTPS 或伺服器端本機連接、公開/播放/管理員三層預設拒絕。Linux / Windows 伺服器端、Windows 本機輸出、Android APK、內容尋址封面與簽名下發繼續提供。發布以 v0.95 自動驗證結果為準。">
+<meta property="og:title" content="Zephyr HiFi Kit · 和風HiFi音樂播放套件 0.96">
+<meta property="og:description" content="和風HiFi音樂播放套件：曲庫、收藏與操作習慣只維護一份，音樂隨心而動。0.96 讓首屏改吃預計算讀取（new-albums 與 stats 兩個唯讀端點、依曲庫代號失效的回應快取與統一 gzip、設定頁分塊載入），DTS-in-WAV 環繞碟識別後降混成 PCM 播出（限幅在濾波器圖內、CUE 分段跨轉換保留、缺 ffmpeg 回報 dts_ffmpeg_missing），U 碟首次插入改為待確認發現且 udev 掛載鏈隨發布包分發，OAuth 回調改走 zephyr.local 因而跨裝置可用；終端仍自己找到伺服器端（mDNS 自動發現，埠口被占或無組播時回落網段掃描與簽名探測），ZAT 推流支援 TLS 與 SPKI 指紋 pin，舊終端在預設策略下仍可明文接入，寬屏佇列顯示碟號、作曲家、年份、容器等真實源規格。區域網路預設可達、公網仍要求 HTTPS 或伺服器端本機連接、公開/播放/管理員三層預設拒絕。Linux / Windows 伺服器端、Windows 本機輸出、Android APK、內容尋址封面與簽名下發繼續提供。發布以 v0.96 自動驗證結果為準。">
 <meta property="og:url" content="https://zephyr.hk/">
 <meta property="og:image" content="https://zephyr.hk/og.png">
 <meta property="og:image:width" content="1536">
 <meta property="og:image:height" content="1024">
 <meta property="og:image:alt" content="Zephyr HiFi Kit · 和風HiFi音樂播放套件 — Hi-Fi 機群唯一下發源">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Zephyr HiFi Kit · 和風HiFi音樂播放套件 0.95">
-<meta name="twitter:description" content="和風HiFi音樂播放套件：一套曲庫，多處聽音。0.95 讓伺服器端本機輸出只列真實枚舉到的播放設備，選哪台走哪台，啟用、改名與熱插拔與終端同口徑；元件庫可刪除仍未被引用的錯誤版本；終端仍自己找到伺服器端（mDNS 自動發現，無組播時回落網段掃描與簽名探測），ZAT 推流走 TLS 與 SPKI 指紋 pin，未升級終端在預設策略下仍可明文接入。區域網路依舊免配對可達，公網來源仍要求 HTTPS 或伺服器端本機。發布以 v0.95 自動驗證結果為準。">
+<meta name="twitter:title" content="Zephyr HiFi Kit · 和風HiFi音樂播放套件 0.96">
+<meta name="twitter:description" content="和風HiFi音樂播放套件：一套曲庫，多處聽音。0.96 把控制台首屏改成預計算讀取並加上依曲庫代號失效的回應快取與統一 gzip，DTS-in-WAV 環繞碟真正能播（識別 + ffmpeg 限期確認 + -ac 2 降混限幅），U 碟首次插入改為待確認發現、udev 規則與掛載 helper 隨發布包分發，OAuth 回調走 zephyr.local 讓跨裝置授權可用。終端仍自己找到伺服器端（mDNS 自動發現，無組播時回落網段掃描與簽名探測），ZAT 推流走 TLS 與 SPKI 指紋 pin，未升級終端在預設策略下仍可明文接入。區域網路依舊免配對可達，公網來源仍要求 HTTPS 或伺服器端本機。發布以 v0.96 自動驗證結果為準。">
 <meta name="twitter:image" content="https://zephyr.hk/og.png">
 <meta name="twitter:image:alt" content="Zephyr HiFi Kit · 和風HiFi音樂播放套件 — Hi-Fi 機群唯一下發源">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
@@ -53,13 +53,13 @@
       "url": "https://zephyr.hk/",
       "image": "https://zephyr.hk/og.png",
       "screenshot": "https://zephyr.hk/og.png",
-      "description": "Zephyr HiFi Kit（和風HiFi音樂播放套件）0.95：曲庫、收藏與操作習慣只維護一份，音樂隨心而動。0.95 讓伺服器端本機輸出只列真實枚舉到的播放設備，選哪台走哪台，啟用、改名與熱插拔與終端同口徑；元件庫可刪除仍未被引用的錯誤版本；終端發現沿用啟動即發布 _zephyr-audio._tcp.local，連接埠被占或主機無組播接口時回落網段掃描與簽名的 /api/v1/discover 探測；ZAT 推流按首字節嗅探決定 TLS 或明文，終端 pin 伺服器端 SPKI 指紋，未升級終端在預設 auto 策略下仍可明文接入，葉憑證與控制台共用同一張平台金鑰。公網與非私網來源仍要求 HTTPS 或伺服器端本機連接，公開/播放/管理員三層保持預設拒絕。Linux / Windows 伺服器端統一編排 Roon / HQPlayer / 系統更新，支援簽名產物、灰度下發、播放門控、席位授權及 Windows 系統預設輸出本機播放。封面按內容哈希移出 SQLite，發布以 v0.95 自動驗證結果為準。",
+      "description": "Zephyr HiFi Kit（和風HiFi音樂播放套件）0.96：曲庫、收藏與操作習慣只維護一份，音樂隨心而動。0.96 把控制台首屏改成預計算讀取：新增 /api/v1/library/new-albums 與 /api/v1/library/stats 兩個唯讀端點（統計列由索引重建順帶寫好），只讀回應快取依請求 URI 與曲庫代號尋址並用弱 ETag 走 304，任何改動曲庫資料的路徑都會推進代號，控制台所有傳輸前統一掛一層 gzip（SSE、range 讀取與 /dl/ 產物直通），設定頁分塊載入並共用一次節點讀取；DTS-in-WAV 環繞碟改由 ffmpeg 解 dca 後以 -ac 2 降混成 s24le 並在濾波器圖內限幅，識別靠 14bit 打包重建的恆定同步距離加本地候選 3 秒期限的 ffmpeg 確認，CUE 分段以 cue_start/cue_end 跨轉換保留，缺少 ffmpeg 時回報 dts_ffmpeg_missing；U 碟首次插入登記為待確認發現並亮一次告警，確認後才入庫，udev 規則、music-usb-mount helper、systemd 範本單元與 tmpfiles 設定隨伺服器端發布包分發且 CI 斷言內容；OAuth 回調監聽綁 :port 並把重新導向指向 http://zephyr.local:18931/callback。終端發現沿用啟動即發布 _zephyr-audio._tcp.local，埠口被占或主機無組播介面時回落網段掃描與簽名的 /api/v1/discover 探測；ZAT 推流按首位元組嗅探決定 TLS 或明文，終端 pin 伺服器端 SPKI 指紋，未升級終端在預設 auto 策略下仍可明文接入，葉憑證與控制台共用同一張平台金鑰。公網與非私網來源仍要求 HTTPS 或伺服器端本機連接，公開/播放/管理員三層保持預設拒絕。封面按內容哈希移出 SQLite，發布以 v0.96 自動驗證結果為準。",
       "applicationCategory": "MultimediaApplication",
       "applicationSubCategory": "Hi-Fi 機群管理與產物下發",
       "operatingSystem": "Linux 多架構伺服器端；Windows amd64 伺服器端；Linux 管理與音訊終端 amd64 / arm64 / armhf；Android 8.0+（arm64 / armv7）",
-      "softwareVersion": "0.95",
+      "softwareVersion": "0.96",
       "license": "https://www.gnu.org/licenses/agpl-3.0.html",
-      "downloadUrl": "https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/tag/v0.95",
+      "downloadUrl": "https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/tag/v0.96",
       "installUrl": "https://zephyr.hk/#install",
       "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
       "featureList": [
@@ -177,12 +177,12 @@
       <div class="hero-cta rv" style="--d:230ms">
         <a class="btn gold" href="#install">立即部署<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M3 8h10M9 4l4 4-4 4"/></svg></a>
         <a class="btn line" href="#demo">操縱機群演示</a>
-        <a class="btn ghost" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/tag/v0.95" target="_blank" rel="noopener">v0.95 下載</a>
+        <a class="btn ghost" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/tag/v0.96" target="_blank" rel="noopener">v0.96 下載</a>
       </div>
       <ul class="hero-chips rv" style="--d:310ms">
         <li><b>9</b>能力域</li>
         <li><b>3</b>終端架構</li>
-        <li><b>0.95</b>發布以自動驗證為準</li>
+        <li><b>0.96</b>發布以自動驗證為準</li>
         <li><b>AGPL-3.0</b>著佐權許可</li>
       </ul>
     </div>
@@ -529,8 +529,8 @@
         <div class="code" data-copy>
           <button class="copy" type="button" aria-label="複製伺服器端安裝命令">複製</button>
 <pre><code>sudo apt-get update &amp;&amp; sudo apt-get install -y gnupg
-tar -xzf Zephyr-HiFi-Kit-server-0.95.tar.gz
-cd Zephyr-HiFi-Kit-server-0.95/server
+tar -xzf Zephyr-HiFi-Kit-server-0.96.tar.gz
+cd Zephyr-HiFi-Kit-server-0.96/server
 sudo ./install.sh
 curl -s http://127.0.0.1:8080/api/v1/health</code></pre>
         </div>
@@ -552,35 +552,35 @@ curl -s http://127.0.0.1:8080/api/v1/health</code></pre>
       <div class="ic-h"><span class="ic-n">C</span><h3>伺服器端 · Windows amd64</h3><span class="pill cyan">PowerShell</span></div>
       <div class="code" data-copy>
         <button class="copy" type="button" aria-label="複製 Windows 伺服器端啟動命令">複製</button>
-<pre><code>Expand-Archive -Path .\Zephyr-HiFi-Kit-server-0.95-windows-amd64.zip -DestinationPath .
-Set-Location .\Zephyr-HiFi-Kit-server-0.95-windows-amd64
+<pre><code>Expand-Archive -Path .\Zephyr-HiFi-Kit-server-0.96-windows-amd64.zip -DestinationPath .
+Set-Location .\Zephyr-HiFi-Kit-server-0.96-windows-amd64
 .\start.ps1</code></pre>
       </div>
       <ul class="ticks">
-        <li>下載 <code>Zephyr-HiFi-Kit-server-0.95-windows-amd64.zip</code>：解壓後的根目錄同名，EXE、<code>start.ps1</code>、<code>dist/</code> 均在根目錄，不進入 <code>server/</code>。</li>
+        <li>下載 <code>Zephyr-HiFi-Kit-server-0.96-windows-amd64.zip</code>：解壓後的根目錄同名，EXE、<code>start.ps1</code>、<code>dist/</code> 均在根目錄，不進入 <code>server/</code>。</li>
         <li>在該目錄執行上方三條命令啟動。<code>start.ps1</code> 預設僅監聽 HTTP <code>127.0.0.1:8080</code>，ZAT 監聽 <code>0.0.0.0:7800</code>。</li>
         <li>首次使用先在本機開 <code>http://localhost:8080/</code> 設定管理員並登入；管理員初始化只認本機 localhost。</li>
         <li>要區域網路接入：啟動前設定 <code>$env:HIFIHUB_LISTEN='0.0.0.0:8080'</code>，並按需配置防火牆，僅向可信終端開放所需連接埠。管理分層門禁與 Linux 版相同（直連 HTTPS，或預設 <code>HIFIHUB_ADMIN_ALLOW_HTTP=true</code> 時接受私網明文 HTTP，共用網路建議 HTTPS）；擴大監聽範圍或僞造代理頭都不能規避認證，遠程管理建議走 SSH 隧道。</li>
         <li>本機播放依真實枚舉列出本機目前的輸出（Windows 活動端點、Linux <code>hw:C,D</code> 與 PipeWire/Pulse sink），未選擇時走系統預設輸出，不占終端席位，支援佇列、暫停/恢復、定位、停止、軟體音量與 EQ；直接支援 S16LE 與最多雙聲道，其他 PCM/DSD 由 ffmpeg 轉換，不支援 MQA/DoP 位元完美直通。</li>
         <li>遠程播放依所選伺服器端／終端構建而定，原生 DSD 傳輸尚未實現；完整解碼與位元完美矩陣見 <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/README.zh-Hant.md">README.zh-Hant.md</a> 與 <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md">INSTALL.md</a>。</li>
-        <li>不想手工解壓：同版另有一個 <code>Zephyr-HiFi-Kit-server-0.95-windows-amd64-setup.exe</code>，裝的就是這個 ZIP 的目錄內容，按目前使用者安裝，提供開始功能表入口與選用的登入自啟，不註冊服務、不改防火牆與執行原則，解除安裝只刪程式目錄並保留資料目錄。詳見 <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md">INSTALL.md</a> 2.10。</li>
+        <li>不想手工解壓：同版另有一個 <code>Zephyr-HiFi-Kit-server-0.96-windows-amd64-setup.exe</code>，裝的就是這個 ZIP 的目錄內容，按目前使用者安裝，提供開始功能表入口與選用的登入自啟，不註冊服務、不改防火牆與執行原則，解除安裝只刪程式目錄並保留資料目錄。詳見 <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md">INSTALL.md</a> 2.10。</li>
       </ul>
       <div class="dl-stack">
-      <a class="dl-item" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v0.95/Zephyr-HiFi-Kit-server-0.95-windows-amd64.zip">
+      <a class="dl-item" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v0.96/Zephyr-HiFi-Kit-server-0.96-windows-amd64.zip">
         <span class="dl-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 19h16"/></svg></span>
-        <span class="dl-txt"><b>Zephyr-HiFi-Kit-server-0.95-windows-amd64.zip</b><i>Windows 伺服器端 · amd64 · PowerShell 啟動</i></span>
+        <span class="dl-txt"><b>Zephyr-HiFi-Kit-server-0.96-windows-amd64.zip</b><i>Windows 伺服器端 · amd64 · PowerShell 啟動</i></span>
         <span class="dl-go">下載</span>
       </a>
-      <a class="dl-item" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v0.95/Zephyr-HiFi-Kit-server-0.95-windows-amd64-setup.exe">
+      <a class="dl-item" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v0.96/Zephyr-HiFi-Kit-server-0.96-windows-amd64-setup.exe">
         <span class="dl-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 19h16"/></svg></span>
-        <span class="dl-txt"><b>Zephyr-HiFi-Kit-server-0.95-windows-amd64-setup.exe</b><i>Windows 伺服器端 · amd64 · 安裝程式（可選，按目前使用者安裝）</i></span>
+        <span class="dl-txt"><b>Zephyr-HiFi-Kit-server-0.96-windows-amd64-setup.exe</b><i>Windows 伺服器端 · amd64 · 安裝程式（可選，按目前使用者安裝）</i></span>
         <span class="dl-go">下載</span>
       </a>
       </div>
     </div>
     <div class="dl-lead rv">
-      <h3>安裝包下載 · v0.95</h3>
-      <p>Zephyr HiFi Kit（和風HiFi音樂播放套件）0.95 按伺服器端與終端、管理版與音訊版提供安裝包。發布狀態與產物可用性以 v0.95 Release 的自動驗證結果為準，下載後覈對 SHA256SUMS。</p>
+      <h3>安裝包下載 · v0.96</h3>
+      <p>Zephyr HiFi Kit（和風HiFi音樂播放套件）0.96 按伺服器端與終端、管理版與音訊版提供安裝包。發布狀態與產物可用性以 v0.96 Release 的自動驗證結果為準，下載後覈對 SHA256SUMS。</p>
     </div>
     <div class="dl-duo">
       <div class="dl-card rv">
@@ -589,20 +589,20 @@ Set-Location .\Zephyr-HiFi-Kit-server-0.95-windows-amd64
           <span class="pill">install.sh 一鍵裝機</span>
         </div>
         <div class="dl-stack">
-          <a class="dl-item" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v0.95/Zephyr-HiFi-Kit-server-0.95.tar.gz">
+          <a class="dl-item" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v0.96/Zephyr-HiFi-Kit-server-0.96.tar.gz">
             <span class="dl-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 19h16"/></svg></span>
-            <span class="dl-txt"><b>Zephyr-HiFi-Kit-server-0.95.tar.gz</b><i>Linux 多架構管理版：伺服器端 + 三架構管理終端 deb + 安裝器</i></span>
+            <span class="dl-txt"><b>Zephyr-HiFi-Kit-server-0.96.tar.gz</b><i>Linux 多架構管理版：伺服器端 + 三架構管理終端 deb + 安裝器</i></span>
             <span class="dl-go">下載</span>
           </a>
           <div class="dl-sub">
             <span class="dl-sub-t">Linux 音訊版（伺服器端 libFLAC 解碼 + 終端 ALSA 出聲）</span>
             <span class="dl-chips">
-              <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v0.95/Zephyr-HiFi-Kit-server-0.95-audio-amd64.tar.gz">x86_64</a>
-              <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v0.95/Zephyr-HiFi-Kit-server-0.95-audio-arm64.tar.gz">aarch64</a>
+              <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v0.96/Zephyr-HiFi-Kit-server-0.96-audio-amd64.tar.gz">x86_64</a>
+              <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v0.96/Zephyr-HiFi-Kit-server-0.96-audio-arm64.tar.gz">aarch64</a>
             </span>
           </div>
         </div>
-        <div class="dl-note">管理版解壓根目錄為 <code>Zephyr-HiFi-Kit-server-0.95/</code>，進入 <code>server/</code> 執行安裝。Linux 音訊版採用 libFLAC 解碼，<code>server/dist/</code> 內為音訊 deb；音訊終端才提供 ALSA 播放。NAS（威聯通 / 群暉 / TrueNAS / Unraid）容器鏡像為 <code>ghcr.io/eyebright/zephyr-hifi-kit-server:0.95</code>，部署步驟見 INSTALL.md；鏡像與下載包以自動驗證結果為準。</div>
+        <div class="dl-note">管理版解壓根目錄為 <code>Zephyr-HiFi-Kit-server-0.96/</code>，進入 <code>server/</code> 執行安裝。Linux 音訊版採用 libFLAC 解碼，<code>server/dist/</code> 內為音訊 deb；音訊終端才提供 ALSA 播放。NAS（威聯通 / 群暉 / TrueNAS / Unraid）容器鏡像為 <code>ghcr.io/eyebright/zephyr-hifi-kit-server:0.96</code>，部署步驟見 INSTALL.md；鏡像與下載包以自動驗證結果為準。</div>
       </div>
       <div class="dl-card rv">
         <div class="dl-h">
@@ -618,22 +618,22 @@ Set-Location .\Zephyr-HiFi-Kit-server-0.95-windows-amd64
               <option value="armhf">ARM 32 位</option>
             </select>
           </div>
-          <a class="dl-item" id="dl-deb" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v0.95/Zephyr-HiFi-Kit-terminal-0.95-linux-arm64.deb">
+          <a class="dl-item" id="dl-deb" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v0.96/Zephyr-HiFi-Kit-terminal-0.96-linux-arm64.deb">
             <span class="dl-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 9h6v6H9z"/></svg></span>
-            <span class="dl-txt"><b id="dl-deb-name">Zephyr-HiFi-Kit-terminal-0.95-linux-arm64.deb</b><i id="dl-deb-meta">管理版 · 樹莓派 3/4/5 · 64 位 · 不含 ALSA 播放</i></span>
+            <span class="dl-txt"><b id="dl-deb-name">Zephyr-HiFi-Kit-terminal-0.96-linux-arm64.deb</b><i id="dl-deb-meta">管理版 · 樹莓派 3/4/5 · 64 位 · 不含 ALSA 播放</i></span>
             <span class="dl-go">下載</span>
           </a>
           <div class="dl-sub">
             <span class="dl-sub-t">Linux 真實播放 · 音訊終端 tar.gz（ALSA）</span>
             <span class="dl-chips">
-              <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v0.95/Zephyr-HiFi-Kit-terminal-0.95-audio-amd64.tar.gz">x86_64</a>
-              <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v0.95/Zephyr-HiFi-Kit-terminal-0.95-audio-arm64.tar.gz">aarch64</a>
-              <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v0.95/Zephyr-HiFi-Kit-terminal-0.95-audio-armhf.tar.gz">armhf</a>
+              <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v0.96/Zephyr-HiFi-Kit-terminal-0.96-audio-amd64.tar.gz">x86_64</a>
+              <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v0.96/Zephyr-HiFi-Kit-terminal-0.96-audio-arm64.tar.gz">aarch64</a>
+              <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v0.96/Zephyr-HiFi-Kit-terminal-0.96-audio-armhf.tar.gz">armhf</a>
             </span>
           </div>
-          <a class="dl-item" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v0.95/Zephyr-HiFi-Kit-terminal-0.95.apk">
+          <a class="dl-item" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v0.96/Zephyr-HiFi-Kit-terminal-0.96.apk">
             <span class="dl-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/></svg></span>
-            <span class="dl-txt"><b>Zephyr-HiFi-Kit-terminal-0.95.apk</b><i>安卓終端 · Android 8.0+ · arm64 / armv7</i></span>
+            <span class="dl-txt"><b>Zephyr-HiFi-Kit-terminal-0.96.apk</b><i>安卓終端 · Android 8.0+ · arm64 / armv7</i></span>
             <span class="dl-go">下載</span>
           </a>
         </div>
@@ -641,9 +641,9 @@ Set-Location .\Zephyr-HiFi-Kit-server-0.95-windows-amd64
       </div>
     </div>
     <div class="dl-docs">
-      <a class="dl-item rv" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/tag/v0.95" target="_blank" rel="noopener">
+      <a class="dl-item rv" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/tag/v0.96" target="_blank" rel="noopener">
         <span class="dl-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg></span>
-        <span class="dl-txt"><b>Release 說明與校驗和</b><i>v0.95 發布以自動驗證為準，下載後覈對 SHA256SUMS</i></span>
+        <span class="dl-txt"><b>Release 說明與校驗和</b><i>v0.96 發布以自動驗證為準，下載後覈對 SHA256SUMS</i></span>
         <span class="dl-go">查看</span>
       </a>
       <a class="dl-item rv" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md" target="_blank" rel="noopener">
@@ -705,8 +705,8 @@ Set-Location .\Zephyr-HiFi-Kit-server-0.95-windows-amd64
         <div class="ver-list">
           <div class="ver-i"><b>冒煙測試</b><span>驗證 enforce 端到端流程與門禁行為</span></div>
           <div class="ver-i"><b>構建檢查</b><span>伺服器端與 Agent <code>go build / vet / test</code></span></div>
-          <div class="ver-i"><b>發布驗證</b><span>v0.95 發布以 GitHub Actions 自動驗證結果為準，不代表新 CI 已全部透過</span></div>
-          <div class="ver-i"><b>Windows</b><span>本機已測試；下載 ZIP 的驗證狀態以 v0.95 Release 為準</span></div>
+          <div class="ver-i"><b>發布驗證</b><span>v0.96 發布以 GitHub Actions 自動驗證結果為準，不代表新 CI 已全部透過</span></div>
+          <div class="ver-i"><b>Windows</b><span>本機已測試；下載 ZIP 的驗證狀態以 v0.96 Release 為準</span></div>
           <div class="ver-i"><b>產物校驗</b><span>構建後覈對安裝包與 SHA256SUMS</span></div>
           <div class="ver-i"><b>雙視口</b><span>檢查控制台桌面 1440 與移動 515 的溢出與裁剪</span></div>
         </div>
@@ -731,7 +731,7 @@ Set-Location .\Zephyr-HiFi-Kit-server-0.95-windows-amd64
       <details class="rv"><summary>控制台的鑑權在哪裡做？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>控制台內置單管理員鑑權，首次引導設定管理員名字與密碼。已有管理員從伺服器端本機 localhost 使用時自動獲得可信會話；遠程管理操作仍需登入，可走直連 HTTPS、伺服器端本機 localhost，或在預設 HIFIHUB_ADMIN_ALLOW_HTTP=true 下走來自私網/區域網路地址的明文 HTTP；反向代理的 TLS 轉發頭始終不被信任。</p></div></details>
       <details class="rv"><summary>誤刪了 BOM 版本或終端怎麼辦？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>BOM 保留完整版本歷史，可回滾到任意已發布版本；回滾會生成一個新的已發布版本而不是覆蓋歷史。終端註銷後支援撤銷恢復。破壞性操作在控制台都帶撤銷入口。</p></div></details>
       <details class="rv"><summary>支援哪些終端硬體？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>安裝器自動識別 amd64、arm64 與 armhf，覆蓋 x86 小主機、樹莓派 4/5（64 位）與樹莓派 2/3（32 位）。管理版 Agent 僅依賴標準庫，deb 由內置 debpack 生成，不需要目標機上有構建工具。</p></div></details>
-      <details class="rv"><summary>音訊播放是真實的嗎？管理版和音訊版有什麼區別？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>真實。管理版純 Go（<code>CGO_ENABLED=0</code>），ALSA 輸出為占位，適用於無音訊硬體的編排場景；音訊版經 CGO + libFLAC 解碼、終端 ALSA 位元完美出聲，走自有 ZAT 協議推流。音訊包覆蓋 amd64、arm64 與 armhf；原生 amd64/arm64 任務執行 ALSA <code>null</code> 迴環和 FLAC 解碼往返，armhf 進行交叉構建與包校驗。v0.95 結果以發布自動驗證記錄為準。兩版引擎名、配置與 systemd 單元一致，可互相替換。</p></div></details>
+      <details class="rv"><summary>音訊播放是真實的嗎？管理版和音訊版有什麼區別？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>真實。管理版純 Go（<code>CGO_ENABLED=0</code>），ALSA 輸出為占位，適用於無音訊硬體的編排場景；音訊版經 CGO + libFLAC 解碼、終端 ALSA 位元完美出聲，走自有 ZAT 協議推流。音訊包覆蓋 amd64、arm64 與 armhf；原生 amd64/arm64 任務執行 ALSA <code>null</code> 迴環和 FLAC 解碼往返，armhf 進行交叉構建與包校驗。v0.96 結果以發布自動驗證記錄為準。兩版引擎名、配置與 systemd 單元一致，可互相替換。</p></div></details>
       <details class="rv"><summary>媒體庫怎麼接入？支援哪些音訊格式？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>Linux 伺服器端用內核 <code>mount.cifs</code> 掛載 SMB/CIFS 共享（需 <code>cifs-utils</code>），掃描媒體庫並按文件頭識別音訊格式（WAV / FLAC 等），入庫為可播放曲目。播放時伺服器端解碼並經 ZAT 推流到已授權終端，終端 ALSA 輸出。掛載憑據寫入受限文件，絕不出現在命令行或 API 響應裏。</p></div></details>
     </div>
   </div>
@@ -743,9 +743,9 @@ Set-Location .\Zephyr-HiFi-Kit-server-0.95-windows-amd64
     <div class="cta-in rv">
       <span class="kicker">READY TO DEPLOY</span>
       <h2>立刻嘗試，讓<span class="grad-warm">音樂隨心而動</span></h2>
-      <p>選擇 0.95 伺服器端與終端安裝包，每臺終端一條命令入網；發布狀態以 v0.95 自動驗證結果為準。</p>
+      <p>選擇 0.96 伺服器端與終端安裝包，每臺終端一條命令入網；發布狀態以 v0.96 自動驗證結果為準。</p>
       <div class="cta-btns">
-        <a class="btn gold lg" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v0.95/Zephyr-HiFi-Kit-server-0.95.tar.gz">下載 v0.95</a>
+        <a class="btn gold lg" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v0.96/Zephyr-HiFi-Kit-server-0.96.tar.gz">下載 v0.96</a>
         <a class="btn line lg" href="https://github.com/Eyebright/Zephyr-HiFi-Kit" target="_blank" rel="noopener">查看源碼</a>
         <a class="btn ghost lg" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md" target="_blank" rel="noopener">部署文檔</a>
       </div>
@@ -772,7 +772,7 @@ Set-Location .\Zephyr-HiFi-Kit-server-0.95-windows-amd64
     </div>
     <div class="foot-bar">
       <span>© 2026 Zephyr HiFi Kit contributors · GNU AGPL-3.0</span>
-      <span class="foot-ver">v0.95 · 管理版純 Go · 音訊版 CGO + libFLAC + ALSA · SQLite 單文件</span>
+      <span class="foot-ver">v0.96 · 管理版純 Go · 音訊版 CGO + libFLAC + ALSA · SQLite 單文件</span>
     </div>
     <p class="foot-credit" data-bgm-credit>背景音樂：<a href="bgm/LICENSE.md">合成鋼琴《細雨集》</a> · 由瀏覽器即時合成，無第三方錄音</p>
   </div>
