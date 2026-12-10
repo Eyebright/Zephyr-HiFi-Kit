@@ -1550,7 +1550,7 @@ test("settings translation retains embedded async roots and repaints cached auth
       const painted = section === "maintenance" ? page.querySelector("#settings-maintenance-counts").innerHTML : section === "about" ? page.querySelector("#upd-server").innerHTML : retained[0].innerHTML;
       const label = section === "maintenance" ? h.run("settingsT('音乐源')") : section === "about" ? "1.2.3" : h.run(section === "authorization" ? "appT('m430')" : "appT('m375')");
       assert.ok(painted.includes(label), "cached content must be painted, not just the headings");
-      if (section === "maintenance") { assert.match(painted, />2</); assert.doesNotMatch(painted, />17</); }
+      if (section === "maintenance") { assert.match(painted, />2</); assert.match(painted, />17</); }
       if (section === "about") assert.match(page.querySelector("#upd-server").innerHTML, /1\.2\.3/);
       assert.equal(h.run("JSON.stringify([S,SETTINGS.epoch,SETTINGS.refreshSeq,SETTINGS.session,Array.from(SETTINGS.busy),SETTINGS.maintenance])"), snapshot);
       assert.deepEqual(h.calls, []); assert.deepEqual(h.actions, []);

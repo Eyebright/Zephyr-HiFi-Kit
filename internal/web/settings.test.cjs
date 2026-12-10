@@ -1484,3 +1484,133 @@ test("the cover fill card speaks every console language", async () => {
     if (locale === "zh-TW") assert.match(panel, /封面補全|線上封面/);
   }
 });
+
+// The maintenance section used to mix three subjects into one grid. The overview now answers only
+// "how big is the library"; covers and lyrics each own a card, and the orphan-cover cleanup row
+// moved out of the danger zone with the numbers it acts on.
+test("covers and lyrics get their own cards in the maintenance section", () => {
+  const h = harness();
+  const shell = h.run("settingsMaintenanceShell()");
+  for (const id of ["settings-maintenance-counts", "settings-covers-body", "settings-cover-fill-body", "settings-lyrics-body", "settings-lyrics-error"]) {
+    assert.equal((shell.split('id="' + id + '"').length) - 1, 1, id + " appears once in the shell");
+  }
+  assert.match(shell, /<h3>音乐数据概况<\/h3>/, "the overview keeps its own heading");
+  assert.match(shell, /封面管理/, "the covers card is titled");
+  assert.match(shell, /歌词管理/, "the lyrics card is titled");
+  assert.ok(shell.indexOf('id="settings-cover-fill-body"') > shell.indexOf('id="settings-covers-body"'), "the fill block lives inside the covers card");
+  assert.ok(shell.indexOf('id="settings-cover-fill-body"') < shell.indexOf('id="settings-lyrics-body"'), "the lyrics card opens after it");
+  const danger = shell.slice(shell.indexOf("清理音乐数据"));
+  assert.match(danger, /曲库索引/, "the index reset still lives in the danger zone");
+  assert.doesNotMatch(danger, /孤立封面/, "the orphan-cover row moved to the covers card");
+  const overview = shell.slice(0, shell.indexOf("封面管理"));
+  assert.doesNotMatch(overview, /封面|歌词/, "nothing cover or lyric related stays in the overview");
+});
+
+const maintenanceCounts = {
+  tracks: 850, albums: 42, playlists: 6, mounts: 3, history: 120, audit: 30,
+  covers: 95, cover_files: 88, covers_bytes: 3145728, covers_orphan: 7, covers_missing: 21,
+  lyrics: 300, lyrics_bytes: 1572864, lyrics_synced: 120,
+  lyrics_embedded: 180, lyrics_sidecar: 40, lyrics_online: 80, lyrics_none: 550, lyrics_pending: 12,
+};
+const coverFillStatus = {
+  online: true, auto_fill: false, deezer: false, min_score: 70, batch: 10,
+  albums_missing: 21, queued: 0, running: 0, pending: 0, manual: 0, resolved: 9, disabled: 0, reviewed: 3, online_covers: 6,
+};
+
+test("the cover card reports art usage and owns the orphan cleanup", async () => {
+  const h = harness(); h.open("maintenance");
+  h.run("SETTINGS.session={authenticated:true};toast=()=>{};confirmDlg=async()=>true");
+  h.fetchHandler = route => {
+    if (route === "/api/v1/settings/maintenance") return response({ counts: maintenanceCounts, cover_fill: coverFillStatus });
+    throw new Error("unexpected maintenance request " + route);
+  };
+  await h.run("settingsRefreshMaintenance(() => true)");
+  const overview = h.elements.get("#settings-maintenance-counts").innerHTML;
+  assert.match(overview, /<span>曲目<\/span><strong>850<\/strong>/, "the overview starts with the track count");
+  assert.match(overview, /<span>专辑<\/span><strong>42<\/strong>/, "albums join the overview from the same read");
+  assert.doesNotMatch(overview, /封面|歌词/, "the overview no longer mixes art into the library size");
+  const covers = h.elements.get("#settings-covers-body").innerHTML;
+  assert.match(covers, /<span>封面记录<\/span><strong>95<\/strong>/, "the record count is shown");
+  assert.match(covers, /<span>封面文件<\/span><strong>88<\/strong>/, "the file count is shown");
+  assert.match(covers, /<span>封面占用<\/span><strong>3\.0 MB<\/strong>/, "storage is reported in megabytes");
+  assert.match(covers, /<span>孤立封面<\/span><strong>7<\/strong>/, "the orphan count stays with the cleaner");
+  assert.match(covers, /<span>封面文件缺失<\/span><strong>21<\/strong>/, "missing files join the cover picture");
+  assert.match(covers, /data-act="settings-cleanup" data-kind="orphan-covers"/, "the cleanup acts on orphan covers only");
+  assert.match(h.elements.get("#settings-cover-fill-body").innerHTML, /<h4>在线补全<\/h4>/, "the fill block sits under its own heading");
+});
+
+test("the lyrics card splits cached sources and tolerates an older server", async () => {
+  const h = harness(); h.open("maintenance");
+  h.run("SETTINGS.session={authenticated:true};toast=()=>{}");
+  let counts = maintenanceCounts;
+  h.fetchHandler = route => {
+    if (route === "/api/v1/settings/maintenance") return response({ counts, cover_fill: coverFillStatus });
+    throw new Error("unexpected maintenance request " + route);
+  };
+  await h.run("settingsRefreshMaintenance(() => true)");
+  const lyrics = () => h.elements.get("#settings-lyrics-body").innerHTML;
+  assert.match(lyrics(), /<span>歌词缓存<\/span><strong>300<\/strong>/, "the cache count is shown");
+  assert.match(lyrics(), /<span>歌词占用<\/span><strong>1\.5 MB<\/strong>/, "storage is reported in megabytes");
+  assert.match(lyrics(), /<span>同步歌词<\/span><strong>120<\/strong>/, "synced lyrics are counted");
+  assert.match(lyrics(), /<span>内嵌歌词<\/span><strong>180<\/strong>/, "the embedded split is read");
+  assert.match(lyrics(), /<span>侧车歌词<\/span><strong>40<\/strong>/, "the sidecar split is read");
+  assert.match(lyrics(), /<span>在线歌词<\/span><strong>80<\/strong>/, "the online split is read");
+  assert.match(lyrics(), /<span>无歌词<\/span><strong>550<\/strong>/, "tracks without lyrics are counted");
+  assert.match(lyrics(), /<span>待补歌词<\/span><strong>12<\/strong>/, "pending lyric jobs are counted");
+  assert.match(lyrics(), /<span>歌词覆盖<\/span><strong>35%<\/strong>/, "coverage is 300 of 850 tracks");
+  assert.doesNotMatch(lyrics(), /曲库还没有歌词缓存/, "a populated cache does not show the empty state");
+
+  // A 0.96 server has no lyrics_source columns yet: the card must still read what exists.
+  counts = { tracks: 850, lyrics: 300, lyrics_bytes: 1572864, lyrics_synced: 120 };
+  await h.run("settingsRefreshMaintenance(() => true)");
+  assert.match(lyrics(), /<span>歌词缓存<\/span><strong>300<\/strong>/, "the basic counts still render");
+  for (const label of ["内嵌歌词", "侧车歌词", "在线歌词", "无歌词", "待补歌词"]) {
+    assert.doesNotMatch(lyrics(), new RegExp(label), label + " is hidden until the server reports it");
+  }
+  assert.match(lyrics(), /<span>歌词覆盖<\/span><strong>35%<\/strong>/, "coverage only needs the two shared fields");
+
+  // An empty library says so instead of showing a grid of zeros.
+  counts = { tracks: 40, lyrics: 0, lyrics_bytes: 0, lyrics_synced: 0 };
+  await h.run("settingsRefreshMaintenance(() => true)");
+  assert.match(lyrics(), /曲库还没有歌词缓存/, "the empty state explains where records come from");
+});
+
+test("the cover and lyrics cards speak every console language", async () => {
+  const h = harness(); h.open("maintenance");
+  h.run("SETTINGS.session={authenticated:true};toast=()=>{}");
+  h.fetchHandler = route => {
+    if (route === "/api/v1/settings/maintenance") return response({ counts: maintenanceCounts, cover_fill: coverFillStatus });
+    throw new Error("unexpected locale request " + route);
+  };
+  for (const locale of ["zh-CN", "zh-TW", "en"]) {
+    h.run(`I18n.setPreference(${JSON.stringify(locale)})`);
+    await h.run("settingsRefreshMaintenance(() => true)");
+    const covers = h.elements.get("#settings-covers-body").innerHTML;
+    const lyrics = h.elements.get("#settings-lyrics-body").innerHTML;
+    const t = key => h.run(`settingsT(${JSON.stringify(key)})`);
+    assert.ok(covers.includes(t("孤立封面")), locale + " labels the orphan row");
+    assert.ok(lyrics.includes(t("歌词缓存")), locale + " labels the lyrics cache");
+    assert.ok(covers.includes(t("清理孤立封面…")), locale + " offers the cleanup");
+    assert.ok(covers.includes(t("清理不再被曲库或播放历史引用的封面记录与图片文件，不删除原音频。")), locale + " explains the cleanup");
+    assert.ok(lyrics.includes(t("歌词覆盖")), locale + " labels the coverage tile");
+    if (locale === "en") {
+      const joined = (covers + lyrics).replace(/\s+/g, " ");
+      assert.doesNotMatch(joined, /[㐀-鿿]/, "English still shows authored Chinese: " + joined.slice(0, 300));
+      assert.match(joined, /Cover records|Cover files|Cover storage|Missing cover files/, "the cover tiles are translated");
+      assert.match(joined, /Embedded lyrics|Sidecar lyrics|Online lyrics|No lyrics|Lyrics to fill|Lyric coverage/, "the lyrics tiles are translated");
+    }
+    if (locale === "zh-TW") assert.match(lyrics, /內嵌歌詞|側車歌詞/);
+  }
+});
+
+test("locked sessions keep the cover and lyrics cards as notes", () => {
+  const h = harness(); h.open("maintenance");
+  const shell = h.run("settingsMaintenanceShell()");
+  assert.match(shell, /解锁管理员后读取封面统计。/, "the covers card opens with the unlock note");
+  assert.match(shell, /解锁管理员后读取歌词统计。/, "the lyrics card opens with the unlock note");
+  h.run("SETTINGS.session={authenticated:false};SETTINGS.maintenance={counts:{tracks:850,covers:95,lyrics:300}}");
+  return h.run("settingsRefreshMaintenance(() => true)").then(() => {
+    assert.equal(h.run("SETTINGS.maintenance"), null, "a locked refresh drops the cached stats");
+    assert.deepEqual(h.calls, [], "and sends no maintenance request");
+  });
+});

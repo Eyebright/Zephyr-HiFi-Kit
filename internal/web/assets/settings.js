@@ -1462,14 +1462,15 @@ function settingsGreetName() {
 
 function settingsMaintenanceShell() {
   return settingsHTML`<section class="card"><h3>音乐数据概况</h3><div id="settings-maintenance-counts" class="settings-count-grid">${settingsNote("解锁管理员后读取维护统计。")}</div></section>
-    <section class="card"><h3>${icon("image", 17)} 封面补全</h3><p>为曲库里没有封面的专辑从在线源补图；只写记录，不修改原音频。</p><div id="settings-cover-fill-body">${settingsNote("解锁管理员后读取封面补全状态。")}</div><div id="settings-cover-fill-error" role="status" aria-live="polite"></div></section>
+    <section class="card"><h3>${icon("grid", 17)} ${settingsT("封面管理")}</h3><p>${settingsT("封面记录与图片都存在服务端；这里读用量、补图并清理，原音频不受影响。")}</p><div id="settings-covers-body">${settingsNote("解锁管理员后读取封面统计。")}</div><div id="settings-cover-fill-body">${settingsNote("解锁管理员后读取封面补全状态。")}</div><div id="settings-cover-fill-error" role="status" aria-live="polite"></div></section>
+    <section class="card"><h3>${icon("listView", 17)} ${settingsT("歌词管理")}</h3><p>${settingsT("歌词按曲目缓存在服务端；终端播放时按需在线拉取，这里只读统计与清理。")}</p><div id="settings-lyrics-body">${settingsNote("解锁管理员后读取歌词统计。")}</div><div id="settings-lyrics-error" role="status" aria-live="polite"></div></section>
     <section class="card"><h3>${icon("edit", 17)} ${settingsT("音乐分类整理")}</h3><p>${settingsT("只补齐曲库标签，不修改音频，不联网识别。")}</p><div class="settings-maintenance-row"><div><strong>${settingsT("未分类曲目整理")}</strong><p>${settingsT("预览专辑分组与未识别曲目；确认后回填。")}</p></div><span class="acts">${settingsButton("metadata-preview", "只读预览", { admin: true, task: "maintenance", icon: "eye" })}${settingsHTML`<button id="metadata-apply" type="button" class="btn danger sm" data-act="metadata-apply" data-settings-admin data-settings-task="maintenance" disabled>${settingsT("按预览整理…")}</button>`}</span></div><div id="metadata-organization-note" class="settings-small" role="status" aria-live="polite">${settingsT("先预览，确认后才会修改曲库。")}</div></section>
     <section class="card"><h3>${icon("edit", 17)} ${settingsT("专辑重新分组")}</h3><p>${settingsT("按每张专辑的艺术家合并合辑卡片，只更新曲库分组，不修改音频或原始标签。")}</p><div class="settings-maintenance-row"><div><strong>${settingsT("合辑专辑分组回填")}</strong><p>${settingsT("先预览卡片数量变化；确认后回填，并同步收藏。")}</p></div><span class="acts">${settingsButton("album-regroup-preview", "预览重新分组", { admin: true, task: "maintenance", icon: "eye" })}<button id="album-regroup-apply" type="button" class="btn danger sm" data-act="album-regroup-apply" data-settings-admin data-settings-task="maintenance" data-settings-blocked="true" disabled>${settingsT("重新分组专辑…")}</button></span></div><div id="album-regroup-note" class="settings-small" role="status" aria-live="polite">${settingsT("先预览，确认后才会修改曲库。")}</div></section>
     <section class="card"><h3>${icon("edit", 17)} 标签编码修复</h3><div class="settings-maintenance-row"><div><strong>乱码标签回填</strong><p>仅修改损坏字段，原音频与曲目 ID 不变。</p></div><span class="acts">${settingsButton("text-repair-preview", "预览乱码修复", { icon: "eye" })}${settingsButton("text-repair-apply", "修复乱码标签…", { admin: true, task: "maintenance", className: "danger sm" })}</span></div><div id="text-repair-note" class="settings-small" role="status"></div></section>
     <div id="settings-maintenance-error" role="status" aria-live="polite"></div>
     <section class="card"><h3>${icon("download", 17)} 音乐数据备份</h3><p>包含音乐源配置、曲库、封面记录、播放列表与播放历史；不含凭据、终端身份、许可证、私钥或原音频。</p><p class="settings-small">封面文件不在 JSON 中；整机迁移请同时备份 artwork 目录。</p><p class="settings-small">备份可能包含目录与收听记录，请妥善保管。</p>${settingsButton("settings-backup", "下载音乐 JSON 备份", { admin: true, task: "maintenance", icon: "download", className: "primary" })}</section>
     <section class="card settings-danger-zone"><h3>${icon("upload", 17)} 从备份恢复</h3><p>恢复会覆盖当前音乐数据。请先备份，并停止播放、卸载所有 SMB 共享。不会恢复凭据、封面文件或原音频；恢复后请检查目录并重扫。</p><fieldset data-settings-admin data-settings-task="maintenance" ${settingsAdmin() ? "" : "disabled"}><label class="field" for="settings-restore-file"><span>选择音乐 JSON 备份（最大 64 MiB）</span><input id="settings-restore-file" class="inp" type="file" accept=".json,application/json" data-change="settings-restore-file"></label><p id="settings-restore-file-note" class="settings-small" role="status">只在你选择文件并点击恢复后读取内容。</p>${settingsButton("settings-restore", "恢复并覆盖音乐数据…", { admin: true, task: "maintenance", className: "danger" })}</fieldset></section>
-    <section class="card settings-danger-zone"><h3>清理音乐数据</h3><div class="settings-maintenance-row"><div><strong>孤立封面</strong><p>删除无引用封面，不删除原音频。</p></div>${settingsButton("settings-cleanup", "清理孤立封面…", { admin: true, task: "maintenance", kind: "orphan-covers" })}</div><div class="settings-maintenance-row"><div><strong>曲库索引</strong><p>清空索引后需重扫；原音频、播放历史与播放列表不变。</p></div>${settingsButton("settings-cleanup", "清空曲库索引…", { admin: true, task: "maintenance", kind: "catalog", className: "danger sm" })}</div></section>
+    <section class="card settings-danger-zone"><h3>清理音乐数据</h3><div class="settings-maintenance-row"><div><strong>曲库索引</strong><p>清空索引后需重扫；原音频、播放历史与播放列表不变。</p></div>${settingsButton("settings-cleanup", "清空曲库索引…", { admin: true, task: "maintenance", kind: "catalog", className: "danger sm" })}</div></section>
     <section class="card settings-danger-zone"><h3>${icon("audit", 17)} 操作日志清理</h3><p>仅删除此日期之前的数据库操作日志，不影响进程日志。</p><fieldset data-settings-admin data-settings-task="maintenance" ${settingsAdmin() ? "" : "disabled"}><label class="field settings-date-field" for="settings-audit-before"><span>保留此日期及之后的操作日志</span><input id="settings-audit-before" class="inp" type="date" required></label>${settingsButton("settings-cleanup", "按日期清理操作日志…", { admin: true, task: "maintenance", kind: "audit", className: "danger sm" })}</fieldset></section>`;
 }
 async function settingsRefreshMaintenance(current) {
@@ -1495,6 +1496,8 @@ async function settingsRefreshMaintenance(current) {
   }
   settingsPaintMaintenance();
 }
+const settingsMegabytes = n => (Number(n) / 1048576).toFixed(1) + " MB";
+function settingsCountNumber(value) { return typeof value === "number" && Number.isFinite(value) && value >= 0; }
 function settingsPaintMaintenance() {
   const result = SETTINGS.maintenance;
   if (!result || !settingsAdmin()) {
@@ -1502,10 +1505,36 @@ function settingsPaintMaintenance() {
     return;
   }
   const counts = result?.counts || result, el = $("#settings-maintenance-counts"); if (!el) return;
-  const mb = n => (Number(n) / 1048576).toFixed(1) + " MB";
-  const tiles = [["mounts", "音乐源"], ["history", "历史记录"], ["covers", "封面"], ["audit", "操作日志"], ["covers_bytes", "封面占用", mb], ["covers_orphan", "孤立封面"], ["covers_missing", "封面文件缺失"], ["lyrics", "歌词缓存"], ["lyrics_bytes", "歌词占用", mb], ["lyrics_synced", "同步歌词"]];
-  el.innerHTML = tiles.map(([key, label, fmt]) => settingsHTML`<div class="settings-count"><span>${esc(settingsT(label))}</span><strong>${typeof counts?.[key] === "number" && Number.isFinite(counts[key]) && counts[key] >= 0 ? esc(fmt ? fmt(counts[key]) : settingsNumber(counts[key])) : "—"}</strong></div>`).join("");
+  // 概况只回答曲库有多大；封面与歌词的附属数据各自成卡，读一张卡不必再扫一眼另一张。
+  const tiles = [["tracks", "曲目"], ["albums", "专辑"], ["playlists", "播放列表"], ["mounts", "音乐源"], ["history", "历史记录"], ["audit", "操作日志"]];
+  el.innerHTML = tiles.map(([key, label]) => settingsHTML`<div class="settings-count"><span>${esc(settingsT(label))}</span><strong>${settingsCountNumber(counts?.[key]) ? esc(settingsNumber(counts[key])) : "—"}</strong></div>`).join("");
+  settingsPaintCovers();
   settingsPaintCoverFill();
+  settingsPaintLyrics();
+}
+function settingsPaintCovers() {
+  const el = $("#settings-covers-body"); if (!el) return;
+  const result = SETTINGS.maintenance;
+  if (!result || !settingsAdmin()) { el.innerHTML = settingsNote("解锁管理员后读取封面统计。"); return; }
+  const counts = result?.counts || result;
+  const tiles = [["covers", "封面记录"], ["cover_files", "封面文件"], ["covers_bytes", "封面占用", settingsMegabytes], ["covers_orphan", "孤立封面"], ["covers_missing", "封面文件缺失"]];
+  const grid = tiles.map(([key, label, fmt]) => settingsHTML`<div class="settings-count"><span>${esc(settingsT(label))}</span><strong>${settingsCountNumber(counts?.[key]) ? esc(fmt ? fmt(counts[key]) : settingsNumber(counts[key])) : "—"}</strong></div>`).join("");
+  el.innerHTML = settingsHTML`<div class="settings-count-grid">${grid}</div>
+    <div class="settings-maintenance-row"><div><strong>${settingsT("孤立封面")}</strong><p>${settingsT("清理不再被曲库或播放历史引用的封面记录与图片文件，不删除原音频。")}</p></div>${settingsButton("settings-cleanup", "清理孤立封面…", { admin: true, task: "maintenance", kind: "orphan-covers" })}</div>`;
+}
+function settingsPaintLyrics() {
+  const el = $("#settings-lyrics-body"); if (!el) return;
+  const result = SETTINGS.maintenance;
+  if (!result || !settingsAdmin()) { el.innerHTML = settingsNote("解锁管理员后读取歌词统计。"); return; }
+  const counts = result?.counts || result;
+  const tiles = [["lyrics", "歌词缓存"], ["lyrics_bytes", "歌词占用", settingsMegabytes], ["lyrics_synced", "同步歌词"]];
+  // 歌词来源拆分是 0.97 服务端才有的字段；旧服务端不返回时这一行干脆不出现。
+  const sources = [["lyrics_embedded", "内嵌歌词"], ["lyrics_sidecar", "侧车歌词"], ["lyrics_online", "在线歌词"], ["lyrics_none", "无歌词"], ["lyrics_pending", "待补歌词"]].filter(([key]) => settingsCountNumber(counts?.[key]));
+  const tracks = Number(counts?.tracks), have = Number(counts?.lyrics);
+  const coverage = settingsCountNumber(counts?.lyrics) && tracks > 0 ? settingsNumber(Math.round(have / tracks * 100)) + "%" : "—";
+  const grid = [...tiles, ...sources].map(([key, label, fmt]) => settingsHTML`<div class="settings-count"><span>${esc(settingsT(label))}</span><strong>${settingsCountNumber(counts?.[key]) ? esc(fmt ? fmt(counts[key]) : settingsNumber(counts[key])) : "—"}</strong></div>`).join("") +
+    settingsHTML`<div class="settings-count"><span>${esc(settingsT("歌词覆盖"))}</span><strong>${esc(coverage)}</strong></div>`;
+  el.innerHTML = settingsHTML`<div class="settings-count-grid">${grid}</div>${have === 0 ? settingsNote("曲库还没有歌词缓存。扫描带词文件或在终端播放后这里才会出现记录。") : ""}`;
 }
 // --- 封面补全 ---
 // The cover worker runs on its own pace; this card just reads the queue and hands the operator two
@@ -1537,7 +1566,7 @@ function settingsPaintCoverFill() {
     ["online_covers", "在线封面"]
   ];
   const grid = tiles.map(([key, label]) => settingsHTML`<div class="settings-count"><span>${esc(settingsT(label))}</span><strong>${typeof cf[key] === "number" && Number.isFinite(cf[key]) && cf[key] >= 0 ? esc(settingsNumber(cf[key])) : "—"}</strong></div>`).join("");
-  el.innerHTML = settingsHTML`<p class="settings-small">${esc(status.join(" · "))}</p>
+  el.innerHTML = settingsHTML`<h4>${settingsT("在线补全")}</h4><p class="settings-small">${esc(status.join(" · "))}</p>
     <div class="settings-count-grid">${grid}</div>
     <div class="settings-maintenance-row"><div><strong>${settingsT("立即补全封面")}</strong><p>${settingsT("把曲库里还没有封面的专辑全部入队，由后台 worker 按节奏处理。")}</p></div><span class="acts">${settingsButton("settings-cover-fill-run", SETTINGS.busy.has(SETTINGS_COVER_FILL_TASK) ? "正在入队…" : "立即补全封面", { admin: true, task: SETTINGS_COVER_FILL_TASK, icon: "refresh" })}</span></div>
     <div class="settings-maintenance-row"><div><strong>${settingsT("回滚在线封面")}</strong><p>${settingsT("只清除服务端从在线源补来的封面；专辑自带的图片与已审阅的封面不受影响。")}</p></div><span class="acts">${settingsButton("settings-cover-fill-reset", "回滚在线封面…", { admin: true, task: SETTINGS_COVER_FILL_TASK, className: "danger sm" })}</span></div>`;
