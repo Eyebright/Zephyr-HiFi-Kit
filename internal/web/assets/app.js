@@ -5250,7 +5250,6 @@ function onQueuePointerDown(e) {
   const hit = queueDragRow(e, e.target);
   if (!hit) return;
   const q = S.nodeQueue[PLY.deviceKey] || {};
-  if ((q.mode || "sequence") === "shuffle") { toast(appT("plyDragShuffle"), "warn"); return; }
   const tracks = q.tracks || [];
   if (!Number.isInteger(hit.idx) || hit.idx < 0 || hit.idx >= tracks.length || tracks.length < 2) return;
   queueDragRelease();
@@ -5751,9 +5750,11 @@ Object.assign(ACT, {
     const target = requirePlaybackDevice(deviceKey); if (!target || !ds.mode) return;
     const def = PB_MODES.find(x => x[0] === ds.mode) || PB_MODES[0];
     try {
-      await api("POST", `/nodes/${enc(target.id)}/queue/mode`, { mode: ds.mode, device_key: deviceKey });
-      if (S.nodeQueue[deviceKey]) S.nodeQueue[deviceKey].mode = ds.mode;
-      toast(appT("queueModeChanged", { mode: appT(def[2]) }), "ok");
+      const r = await api("POST", `/nodes/${enc(target.id)}/queue/mode`, { mode: ds.mode, device_key: deviceKey });
+      if (r && Array.isArray(r.tracks)) S.nodeQueue[deviceKey] = r;
+      else if (S.nodeQueue[deviceKey]) S.nodeQueue[deviceKey].mode = ds.mode;
+      if (ds.mode === "shuffle") toast(appT("plyShuffleLocked"), "ok");
+      else toast(appT("queueModeChanged", { mode: appT(def[2]) }), "ok");
       closeSleepPopovers();
       await refreshPlayerBar();
       if (inConsole && PLY.deviceKey === deviceKey) paintPlayerLive();

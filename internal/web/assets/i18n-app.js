@@ -883,7 +883,7 @@ I18n.register("app", {
   "plyAddPlaylistsTab": ["播放列表","播放清單","Playlists"],
   "plyNoPlaylists": ["暂无播放列表","目前沒有播放清單","No playlists yet"],
   "plyFieldJump": ["在音乐库中浏览 {name}","在音樂庫中瀏覽 {name}","Browse {name} in the library"],
-  "plyDragShuffle": ["随机播放模式下不能拖动排序","隨機播放模式下無法拖動排序","Drag to reorder is unavailable in shuffle mode"],
+  "plyShuffleLocked": ["已按随机顺序锁定队列，可拖动调整","已按隨機順序鎖定佇列，可拖動調整","Queue locked into its shuffled order — drag to adjust"],
   "plyHandoff": ["迁移设备","遷移裝置","Move to device"],
   "plyHandoffBusy": ["正在迁移…","正在遷移…","Moving…"],
   "plyHandoffTitle": ["迁移到其他播放设备","遷移至其他播放裝置","Move to another playback device"],
