@@ -1,12 +1,12 @@
 #!/bin/sh
 # Zephyr HiFi Kit — pure-Go Linux management + Windows release builder.
 # Internal hifihub names are retained for the Linux installer and /dl/ clients.
-#   sh scripts/build-release.sh              # default version 0.96
-#   VERSION=0.96 sh scripts/build-release.sh
+#   sh scripts/build-release.sh              # default version 0.97
+#   VERSION=0.97 sh scripts/build-release.sh
 #   AUDIO=1 sh scripts/build-release.sh      # native Linux audio bundles
 set -eu
 
-VERSION="${VERSION:-0.96}"
+VERSION="${VERSION:-0.97}"
 case "$VERSION" in
   [0-9]*) ;;
   *) echo "version must start with a digit" >&2; exit 1 ;;
