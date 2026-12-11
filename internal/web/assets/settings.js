@@ -1312,11 +1312,13 @@ async function settingsBaiduAuth() {
     settingsError("baidu-err", "未能获取授权链接，请重试。");
     setModalFoot(settingsBaiduFoot()); return;
   }
-  // Open the authorization URL in a popup. The user logs in, Baidu redirects to our
-  // callback listener (http://zephyr.local:18931/callback), and the popup URL changes
-  // to include the code.
-  // We poll the popup location to extract it; the server-side listener also captures
-  // the code independently, so either path yields the authorization code.
+  // Open the authorization URL in a popup. Baidu redirects it to our local callback
+  // listener (http://zephyr.local:18931/callback), which is a different origin than the
+  // console (https://zephyr.local): reading popup.location.href throws there, and the
+  // callback page closes itself before a same-origin read could ever win the race. A
+  // blocked popup has no location at all. Polling is therefore only a lucky fast path -
+  // the listener captures the redirect on its own, so the code read here is an
+  // optimisation and never a precondition for finishing the authorization.
   const popup = window.open(authResult.auth_url, "baidu_auth", "width=600,height=700,scrollbars=yes");
   const code = await new Promise((resolve) => {
     const check = setInterval(() => {
@@ -1331,21 +1333,28 @@ async function settingsBaiduAuth() {
         }
       } catch (e) { /* cross-origin, keep waiting */ }
     }, 500);
-    // Timeout after 2 minutes.
+    // Stop polling after 2 minutes. An empty code is the normal outcome, not a failure.
     setTimeout(() => { clearInterval(check); resolve(""); }, 120000);
   });
-  if (!code) {
-    if (!live()) return;
-    settingsError("baidu-err", "授权未完成，请重试。");
-    setModalFoot(settingsBaiduFoot()); return;
-  }
-  // Exchange the code for tokens.
+  // Exchange the code for tokens whatever the popup yielded, and even when no popup opened:
+  // the request handler uses the code its own listener captured whenever the body sends none.
   SETTINGS.busy.add("baidu:auth"); setModalFoot(settingsBaiduFoot());
   let tokenResult = null;
-  try { tokenResult = await api("POST", "/mounts/baidu/token", { code: code, redirect_uri: authResult.redirect_uri || "" }); } catch (e) { failure = e; }
+  try { tokenResult = await api("POST", "/mounts/baidu/token", { code: code || "", redirect_uri: authResult.redirect_uri || "" }); } catch (e) { failure = e; }
   SETTINGS.busy.delete("baidu:auth");
   if (!live()) return;
-  if (failure) { await settingsFailure(failure, "baidu-err"); setModalFoot(settingsBaiduFoot()); return; }
+  if (failure) {
+    // A timeout means the server never saw the redirect, so the blocker is this device
+    // reaching the listener rather than the login itself. Name the address instead of the
+    // old vague "授权未完成", which sent people back to the same dead end.
+    if (failure.code === "oauth_callback_timeout") {
+      let callback = "zephyr.local:18931";
+      try { callback = new URL(authResult.redirect_uri).host || callback; } catch (e) { /* keep the documented default */ }
+      settingsError("baidu-err", settingsT("未收到百度网盘的授权回调，请确认这台设备能打开 {host} 后重试。", { host: callback }));
+      setModalFoot(settingsBaiduFoot()); return;
+    }
+    await settingsFailure(failure, "baidu-err"); setModalFoot(settingsBaiduFoot()); return;
+  }
   if (!tokenResult || !tokenResult.ok || !tokenResult.access_token) {
     settingsError("baidu-err", "授权令牌交换失败，请重试。");
     setModalFoot(settingsBaiduFoot()); return;

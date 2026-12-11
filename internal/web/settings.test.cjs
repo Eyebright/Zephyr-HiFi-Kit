@@ -1706,3 +1706,75 @@ test("a failed lyrics clear reports itself inside the card", async () => {
   assert.equal(h.run("SETTINGS.busy.has('lyrics-clear')"), false, "the buttons come back for a retry");
   assert.match(h.elements.get("#settings-lyrics-body").innerHTML, /清空全部歌词缓存…/, "and the label is no longer the in-progress one");
 });
+
+
+// The Baidu popup lands on http://zephyr.local:18931/callback, which is cross-origin to the
+// console and closes itself, so the code is normally unreadable here. Until 0.97 the flow
+// treated that as "授权未完成" and never called the token endpoint, which left the server's
+// own captured callback unused. These tests pin the new contract: polling always ends in a
+// token request, and only that request can fail.
+test("the baidu authorize flow hands the exchange to the server even without a readable popup", async () => {
+  const popups = {
+    "blocked by the browser": "null",
+    "cross-origin and self-closing": '({ location: { get href() { throw new Error("cross-origin"); } }, close() {} })'
+  };
+  for (const [name, popupExpr] of Object.entries(popups)) {
+    const h = harness();
+    h.elements.set("#baidu-err", { innerHTML: "" });
+    h.run(`SETTINGS.session={authenticated:true};toast=()=>{};window.open=()=>${popupExpr};
+      setInterval=()=>1;clearInterval=()=>{};setTimeout=(fn,ms)=>{ if (ms === 120000) fn(); return 1; }`);
+    const posted = [];
+    h.fetchHandler = (route, opts) => {
+      if (route === "/api/v1/mounts/baidu/auth") return response({ auth_url: "https://open.baidu.com/connect?", redirect_uri: "http://zephyr.local:18931/callback" });
+      assert.equal(route, "/api/v1/mounts/baidu/token", name);
+      posted.push(JSON.parse(opts.body));
+      return response({ ok: true, access_token: "at", refresh_token: "rt", account: "music" });
+    };
+    await h.run("settingsBaiduAuth()");
+    assert.deepEqual(posted, [{ code: "", redirect_uri: "http://zephyr.local:18931/callback" }], name);
+    assert.equal(h.run("SETTINGS_BAUDU.access_token"), "at", name);
+    assert.equal(h.run("SETTINGS_BAUDU.refresh_token"), "rt", name);
+    assert.equal(h.run("SETTINGS.busy.has('baidu:auth')"), false, name);
+    assert.equal(h.elements.get("#baidu-err").innerHTML, "", name);
+  }
+});
+
+test("a baidu popup that does expose the code still sends it to the token endpoint", async () => {
+  const h = harness();
+  h.elements.set("#baidu-err", { innerHTML: "" });
+  // The tick is deferred because the poller clears its own handle: calling it synchronously
+  // reads `check` before setInterval returns, and the reference error lands in the same
+  // catch block that swallows a cross-origin read. setTimeout stays silent so only the
+  // popup-supplied code can finish the wait.
+  h.run('SETTINGS.session={authenticated:true};toast=()=>{};window.open=()=>({location:{href:"http://zephyr.local:18931/callback?code=popup-code"},close(){}});' +
+    "setInterval=(fn)=>{ Promise.resolve().then(fn); return 1 };clearInterval=()=>{};setTimeout=()=>1");
+  const posted = [];
+  h.fetchHandler = (route, opts) => {
+    if (route === "/api/v1/mounts/baidu/auth") return response({ auth_url: "https://open.baidu.com/connect?", redirect_uri: "http://zephyr.local:18931/callback" });
+    assert.equal(route, "/api/v1/mounts/baidu/token");
+    posted.push(JSON.parse(opts.body));
+    return response({ ok: true, access_token: "at2", refresh_token: "rt2", account: "music" });
+  };
+  await h.run("settingsBaiduAuth()");
+  assert.deepEqual(posted, [{ code: "popup-code", redirect_uri: "http://zephyr.local:18931/callback" }]);
+  assert.equal(h.run("SETTINGS_BAUDU.access_token"), "at2");
+});
+
+test("a missing baidu callback names the listener instead of a vague failure", async () => {
+  for (const [locale, expected] of [["zh-CN", /未收到百度网盘的授权回调/], ["en", /No authorization callback reached the server/]]) {
+    const h = harness();
+    h.elements.set("#baidu-err", { innerHTML: "" });
+    h.run(`I18n.setPreference(${JSON.stringify(locale)});SETTINGS.session={authenticated:true};toast=()=>{};window.open=()=>null;
+      setInterval=()=>1;clearInterval=()=>{};setTimeout=(fn,ms)=>{ if (ms === 120000) fn(); return 1; }`);
+    h.fetchHandler = route => route === "/api/v1/mounts/baidu/auth"
+      ? response({ auth_url: "https://open.baidu.com/connect?", redirect_uri: "http://192.168.0.6:18931/callback" })
+      : errorResponse(504, "oauth_callback_timeout");
+    await h.run("settingsBaiduAuth()");
+    const note = h.elements.get("#baidu-err").innerHTML;
+    assert.match(note, expected, locale);
+    assert.ok(note.includes("192.168.0.6:18931"), locale + " names the address from the redirect_uri");
+    assert.doesNotMatch(note, /授权未完成/, locale);
+    assert.equal(h.run("SETTINGS_BAUDU.access_token"), "", locale + " keeps the account unauthorized");
+    assert.equal(h.run("SETTINGS.busy.has('baidu:auth')"), false, locale);
+  }
+});

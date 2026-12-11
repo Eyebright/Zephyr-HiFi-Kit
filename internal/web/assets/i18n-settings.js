@@ -145,7 +145,7 @@ const SETTINGS_I18N_ENTRIES = {
   "百度网盘通过 OAuth 授权访问，服务端不会存储你的百度登录密码。": ["百度網盤透過 OAuth 授權存取，伺服器不會儲存你的百度登入密碼。", "Baidu Netdisk is accessed via OAuth authorization. The server never stores your Baidu login password."],
   "授权登录百度": ["授權登入百度", "Authorize with Baidu"],
   "授权成功，请点击下一步浏览网盘目录。": ["授權成功，請點擊下一步瀏覽網盤目錄。", "Authorization succeeded. Click Next to browse your drive folders."],
-  "授权未完成，请重试。": ["授權未完成，請重試。", "Authorization was not completed. Please try again."],
+  "未收到百度网盘的授权回调，请确认这台设备能打开 {host} 后重试。": ["未收到百度網盤的授權回呼，請確認這臺裝置能開啟 {host} 後重試。", "No authorization callback reached the server. Make sure this device can open {host}, then try again."],
   "授权令牌交换失败，请重试。": ["授權權杖交換失敗，請重試。", "Token exchange failed. Please try again."],
   "未能获取授权链接，请重试。": ["未能取得授權連結，請重試。", "Could not obtain the authorization URL. Please try again."],
   "百度网盘授权成功，请选择要索引的文件夹。": ["百度網盤授權成功，請選取要建立索引的目錄。", "Baidu Netdisk authorized. Select the folder to index."],
