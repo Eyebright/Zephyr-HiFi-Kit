@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"hifihub/server/internal/library"
+	"hifihub/server/internal/store"
 )
 
 func TestMountCRUDAndRedaction(t *testing.T) {
@@ -396,7 +397,7 @@ func TestTrackLyricsNotFound(t *testing.T) {
 }
 
 func TestSetQueueModeAPI(t *testing.T) {
-	base, _, _, a := setupFullAPI(t, "dev")
+	base, _, dir, a := setupFullAPI(t, "dev")
 	nodeID := registerNode(t, base, "mode-ep")
 	url := base + "/nodes/" + nodeID + "/queue/mode"
 
@@ -405,21 +406,68 @@ func TestSetQueueModeAPI(t *testing.T) {
 		t.Fatalf("invalid mode: %d %s", s, b)
 	}
 
+	// Seed a real queue so the shuffle response can be checked end to end.
+	st, err := store.Open(filepath.Join(dir, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if _, err := st.DB.Exec(`INSERT INTO mounts(id,host,share,target,created_at,kind) VALUES('modesrc','localhost','Mode','/mode',1,'local')`); err != nil {
+		t.Fatal(err)
+	}
+	seed := []string{"ma", "mb", "mc", "md"}
+	for _, id := range seed {
+		if _, err := st.DB.Exec(`INSERT INTO tracks(id,source_id,path,rel_path,title,artist,album,year,scanned_at,decodable)
+			VALUES(?,'modesrc',?,?,?,?,?,2000,1,1)`, id, "/mode/"+id+".wav", id+".wav", id, "Band", "Album"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if s, b := doJSON(t, "PUT", base+"/nodes/"+nodeID+"/queue", map[string]any{"track_ids": seed, "position": 0}); s != http.StatusOK {
+		t.Fatalf("seed queue: %d %s", s, b)
+	}
+
 	s, b := doJSON(t, "POST", url, map[string]any{"mode": "shuffle"})
 	if s != http.StatusOK {
 		t.Fatalf("set shuffle: %d %s", s, b)
 	}
-	if m := mustJSON(t, b); m["mode"] != "shuffle" {
+	m := mustJSON(t, b)
+	if m["mode"] != "shuffle" {
 		t.Fatalf("shuffle mode not echoed: %s", b)
 	}
+	// The permutation is materialised into tracks itself: no separate
+	// shuffle_order in the response, the current track is anchored first.
+	if _, ok := m["shuffle_order"]; ok {
+		t.Fatalf("shuffle response still carries shuffle_order: %s", b)
+	}
+	tracks, _ := m["tracks"].([]any)
+	if len(tracks) != len(seed) {
+		t.Fatalf("shuffle response tracks: %s", b)
+	}
+	got := make([]string, 0, len(tracks))
+	for _, tr := range tracks {
+		got = append(got, tr.(map[string]any)["track_id"].(string))
+	}
+	seen := map[string]bool{}
+	for _, id := range got {
+		seen[id] = true
+	}
+	if len(seen) != len(seed) || !seen[seed[0]] || got[0] != seed[0] || m["position"].(float64) != 0 {
+		t.Fatalf("materialised shuffle order %v does not anchor the current track over %v", got, seed)
+	}
+
 	s, b = doJSON(t, "POST", url, map[string]any{"mode": "loop_all"})
 	if s != http.StatusOK || mustJSON(t, b)["mode"] != "loop_all" {
 		t.Fatalf("set loop_all: %d %s", s, b)
 	}
-	// GET /nodes/{id}/queue exposes the persisted mode.
+	// GET /nodes/{id}/queue exposes the persisted mode and the materialised
+	// order without a shuffle_order field.
 	s, b = doJSON(t, "GET", base+"/nodes/"+nodeID+"/queue", nil)
-	if s != http.StatusOK || mustJSON(t, b)["mode"] != "loop_all" {
+	gotQueue := mustJSON(t, b)
+	if s != http.StatusOK || gotQueue["mode"] != "loop_all" {
 		t.Fatalf("queue mode not exposed: %d %s", s, b)
+	}
+	if _, ok := gotQueue["shuffle_order"]; ok {
+		t.Fatalf("queue after shuffle still exposes shuffle_order: %s", b)
 	}
 
 	// Playback mode is a per-terminal playback control: a paired phone changes it

@@ -136,7 +136,10 @@ func (a *API) cleanupSettingsLibrary(w http.ResponseWriter, r *http.Request) {
 			writeErrorCode(w, http.StatusBadRequest, "cleanup_confirmation_required", "需要 CLEAN 确认和有效清理参数")
 			return
 		}
-		if req.Kind == "catalog" && !a.settingsLibraryIdle(w) {
+		// Both library-wide cleanups rewrite what playback and the cover worker read, so neither runs
+		// while a node is playing: "catalog" drops every track row, and "orphan-covers" unlinks artwork
+		// that a concurrent scan may be about to reference again.
+		if (req.Kind == "catalog" || req.Kind == "orphan-covers") && !a.settingsLibraryIdle(w) {
 			return
 		}
 		n, err := a.lib.CleanLibrary(r.Context(), req.Kind, req.Before)
@@ -154,6 +157,24 @@ func (a *API) cleanupSettingsLibrary(w http.ResponseWriter, r *http.Request) {
 		}
 		// "audit" means database audit records only, never filesystem logs.
 		writeJSON(w, http.StatusOK, map[string]any{"kind": req.Kind, "deleted": n})
+	})(w, r)
+}
+
+// settingsOrphanCoverPreview counts the artwork an orphan cleanup would remove; read-only.
+// The console shows these two numbers in the confirmation because the cleanup itself is the
+// only place the doomed hashes were ever listed.
+func (a *API) settingsOrphanCoverPreview(w http.ResponseWriter, r *http.Request) {
+	a.requireSettingsAdmin(func(w http.ResponseWriter, r *http.Request) {
+		if a.lib == nil {
+			writeErrorCode(w, http.StatusServiceUnavailable, "library_unavailable", "曲库不可用")
+			return
+		}
+		preview, err := a.lib.PreviewOrphanCovers(r.Context())
+		if err != nil {
+			writeErrorCode(w, http.StatusInternalServerError, "maintenance_status_failed", "读取孤立封面预览失败")
+			return
+		}
+		writeJSON(w, http.StatusOK, preview)
 	})(w, r)
 }
 
@@ -242,6 +263,11 @@ func (a *API) settingsAlbumRegroupPreview(w http.ResponseWriter, r *http.Request
 
 // settingsAlbumRegroupApply writes the derived album-group columns for rows a
 // scan has not grouped yet, so an upgraded library merges without a re-scan.
+// Since 0.97 the settings console has no button for it: a full re-scan, the tag
+// repair and the missing-tag organize all regroup the rows they touch, so the
+// entry point was folded into the "重新读取全部文件" copy. The endpoint stays for
+// an upgrade backfill where reading every file is the expensive part; do not
+// treat an absent UI control as an unused route.
 func (a *API) settingsAlbumRegroupApply(w http.ResponseWriter, r *http.Request) {
 	a.requireSettingsAdmin(func(w http.ResponseWriter, r *http.Request) {
 		if a.lib == nil {
@@ -265,10 +291,24 @@ func (a *API) settingsAlbumRegroupApply(w http.ResponseWriter, r *http.Request) 
 }
 
 // settingsTextRepairApply rewrites damaged tags from stored paths.
+// It now demands the same confirmation contract as the other maintenance writes: a REPAIR
+// token and an idle library. This is intentionally a breaking change for a cached console —
+// an old settings.js posts without confirm and gets 400 text_repair_confirmation_required
+// instead of silently rewriting rows. The sw CACHE_VERSION bump is what carries the new page.
 func (a *API) settingsTextRepairApply(w http.ResponseWriter, r *http.Request) {
 	a.requireSettingsAdmin(func(w http.ResponseWriter, r *http.Request) {
 		if a.lib == nil {
 			writeErrorCode(w, http.StatusServiceUnavailable, "library_unavailable", "曲库不可用")
+			return
+		}
+		var req struct {
+			Confirm string `json:"confirm"`
+		}
+		if err := decodeSettingsJSON(http.MaxBytesReader(w, r.Body, 4096), &req); err != nil || req.Confirm != "REPAIR" {
+			writeErrorCode(w, http.StatusBadRequest, "text_repair_confirmation_required", "需要 REPAIR 确认才能修复乱码标签")
+			return
+		}
+		if !a.settingsLibraryIdle(w) {
 			return
 		}
 		n, err := a.lib.ApplyTextRepair(r.Context())

@@ -1153,3 +1153,36 @@ func (s *Service) ClearLyrics(ctx context.Context, scope string) (LyricsClearRep
 	report.Applied = true
 	return report, nil
 }
+
+// OrphanCoverPreview is what an orphan cleanup would take back. Rows counts the cover records the
+// orphan predicate matches; bytes sums the artwork files behind them. The cleanup deletes both, so the
+// confirmation needs the same two numbers the row shows.
+type OrphanCoverPreview struct {
+	Rows  int64 `json:"rows"`
+	Bytes int64 `json:"bytes"`
+}
+
+// PreviewOrphanCovers counts orphan cover records and their artwork files without writing anything, so
+// the cleanup dialog can state a number the way the lyric and cover-fill previews do.
+func (s *Service) PreviewOrphanCovers(ctx context.Context) (OrphanCoverPreview, error) {
+	out := OrphanCoverPreview{}
+	rows, err := s.db.QueryContext(ctx, `SELECT hash FROM covers WHERE `+orphanCoverPredicate)
+	if err != nil {
+		return out, ErrLibraryMaintenance
+	}
+	defer rows.Close()
+	hashes := []string{}
+	for rows.Next() {
+		var h string
+		if err := rows.Scan(&h); err != nil {
+			return out, ErrLibraryMaintenance
+		}
+		hashes = append(hashes, h)
+	}
+	if err := rows.Err(); err != nil {
+		return out, ErrLibraryMaintenance
+	}
+	out.Rows = int64(len(hashes))
+	out.Bytes = s.art.OriginalBytes(hashes)
+	return out, nil
+}

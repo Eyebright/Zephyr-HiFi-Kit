@@ -65,7 +65,7 @@ I18n.register("features", {
   libArtistName: ["艺术家名字", "藝人名稱", "Artist name"],
   libAlbumArtist: ["专辑 / 艺术家", "專輯 / 藝人", "Album / artist"],
   libAlbumName: ["专辑名", "專輯名稱", "Album name"],
-  libAllMetadata: ["全部元数据", "所有中繼資料", "All metadata"],
+  libAllMetadata: ["全部标签", "所有標籤", "All tags"],
   libTrackName: ["曲目名", "曲目名稱", "Track title"],
   libFilePath: ["文件路径", "檔案路徑", "File path"],
   libGenreName: ["风格名称", "曲風名稱", "Genre name"],

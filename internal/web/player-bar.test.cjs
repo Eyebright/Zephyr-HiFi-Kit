@@ -1498,7 +1498,7 @@ test("the queue poll cannot flash an older order over a drag", async t => {
   assert.deepEqual(queueIds(h), ["song-a", "song-b", "song-c"], "polling resumes once the write is settled");
 });
 
-test("a touch row needs the long press and shuffle mode refuses the drag", async t => {
+test("a touch row needs the long press and shuffle still allows the drag", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
   const key = deviceKey("a");
   const tracks = ids => ids.map(id => ({ track_id: id }));
@@ -1513,9 +1513,10 @@ test("a touch row needs the long press and shuffle mode refuses the drag", async
   await h.tick(3000);
   h.calls.length = 0; h.actions.length = 0;
   await dragRow(h, 1, { type: "mouse", pointer: 7 });
-  assert.equal(h.calls.filter(c => c.method === "PUT").length, 0, "shuffle keeps the stored order");
+  assert.equal(h.calls.filter(c => c.method === "PUT").length, 1, "shuffle drags and commits the new order");
+  assert.deepEqual(queueIds(h), ["song-b", "song-a"], "the shuffled list accepts the reorder");
   assert.equal(h.run("QD.armed"), false);
-  assert.ok(h.actions.some(a => a[1] === "warn"), "shuffle explains why nothing moved");
+  assert.ok(!h.actions.some(a => a[1] === "warn"), "shuffle no longer refuses the drag");
 });
 
 test("a press that never travels keeps the row a double click depends on", async t => {
@@ -1703,9 +1704,9 @@ test("console handoff lists available targets, confirms replacement and follows 
   h.override = (method, route, body) => {
     if (method !== "POST" || route !== "/playback/handoff") return undefined;
     assert.deepEqual(body, { source_device_key: "a::hw:1", target_device_key: "b::hw:1", session_id: "session-a", allow_replace: true });
-    h.queues["a::hw:1"] = { tracks: [{ track_id: "song-a" }, { track_id: "song-b" }], position: 0, mode: "shuffle", shuffle_order: [1, 0] };
+    h.queues["a::hw:1"] = { tracks: [{ track_id: "song-a" }, { track_id: "song-b" }], position: 0, mode: "shuffle" };
     h.plays["a::hw:1"] = h.play({ connected: true, playing: false, state: "idle", session_id: "", track_id: "", title: "" });
-    const queue = { tracks: [{ track_id: "song-a" }, { track_id: "song-b" }], position: 0, mode: "shuffle", shuffle_order: [1, 0] };
+    const queue = { tracks: [{ track_id: "song-a" }, { track_id: "song-b" }], position: 0, mode: "shuffle" };
     const status = h.play({ session_id: "session-moved", title: "Moved A", volume: 27 });
     h.queues["b::hw:1"] = queue; h.plays["b::hw:1"] = status;
     return { source_device_key: "a::hw:1", target_device_key: "b::hw:1", session_id: status.session_id, queue, status };
@@ -1718,7 +1719,7 @@ test("console handoff lists available targets, confirms replacement and follows 
   assert.equal(h.run("PB.deviceKey"), "b::hw:1"); assert.equal(h.run("PLY.deviceKey"), "b::hw:1");
   assert.equal(h.el("ply-pp").dataset.id, "b::hw:1"); assert.equal(h.el("ply-title").innerHTML, "Moved A");
   assert.equal(h.el("ply-qcnt").textContent, "(0 min 0 sec)"); assert.equal(h.run("PLY.handoffOpen"), false);
-  assert.deepEqual(h.json("S.nodeQueue['b::hw:1'].shuffle_order"), [1, 0]);
+  assert.deepEqual(h.json("S.nodeQueue['b::hw:1'].tracks.map(function (tr) { return tr.track_id; })"), ["song-a", "song-b"]);
   assert.equal(h.queues["a::hw:1"].tracks.length, 2, "successful handoff must preserve the source queue");
   assert.equal(h.queues["a::hw:1"].mode, "shuffle");
   assert.equal(h.plays["a::hw:1"].session_id, "", "successful handoff must stop the source session");

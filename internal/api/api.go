@@ -174,7 +174,11 @@ func (a *API) routes() {
 	a.adminScope("PATCH /api/v1/settings/onboarding", a.updateSettingsOnboarding)
 	a.adminScope("GET /api/v1/settings/maintenance", a.settingsMaintenance)
 	a.adminScope("GET /api/v1/settings/maintenance/text-preview", a.settingsTextRepairPreview)
-	a.adminScope("POST /api/v1/settings/maintenance/text-repair", a.settingsTextRepairApply)
+	// The tag repair rewrites rows and rebuilds the artist/track keys, so it is wrapped and
+	// confirmed like every other maintenance write. A console cached before 0.97 posts without a
+	// token and is rejected with 400 rather than getting a silent write.
+	a.adminScope("POST /api/v1/settings/maintenance/text-repair", a.withLibraryMaintenance(a.settingsTextRepairApply))
+	a.adminScope("GET /api/v1/settings/maintenance/orphan-covers-preview", a.settingsOrphanCoverPreview)
 	a.adminScope("GET /api/v1/settings/maintenance/metadata-preview", a.settingsMetadataOrganizationPreview)
 	a.adminScope("POST /api/v1/settings/maintenance/metadata-organize", a.withLibraryMaintenance(a.settingsMetadataOrganizationApply))
 	a.adminScope("GET /api/v1/settings/maintenance/album-regroup-preview", a.settingsAlbumRegroupPreview)

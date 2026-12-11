@@ -510,11 +510,35 @@ func queuePosition(t *testing.T, h *harness, nodeID string) (int, string, QueueS
 	return q.Position, q.Tracks[q.Position].TrackID, q
 }
 
+// queueIDs returns the track ids of a queue state, i.e. its playback order.
+func queueIDs(q QueueState) []string {
+	out := make([]string, 0, len(q.Tracks))
+	for _, tr := range q.Tracks {
+		out = append(out, tr.TrackID)
+	}
+	return out
+}
+
+// storedQueueIDs reads the persisted track_ids column directly.
+func storedQueueIDs(t *testing.T, h *harness, deviceKey string) []string {
+	t.Helper()
+	var idsJSON string
+	if err := h.st.DB.QueryRow(`SELECT track_ids FROM playback_queue WHERE device_key=?`, deviceKey).Scan(&idsJSON); err != nil {
+		t.Fatalf("read queue row: %v", err)
+	}
+	var ids []string
+	if err := json.Unmarshal([]byte(idsJSON), &ids); err != nil {
+		t.Fatalf("stored track_ids: %v", err)
+	}
+	return ids
+}
+
 func TestQueueModePersistenceAndLegacyRows(t *testing.T) {
 	h := setup(t)
 	nodeID, _ := h.register(t, "mode", true)
 	ids := h.addTracks(t, "a", "b", "c")
 	list := []string{ids["a"], ids["b"], ids["c"]}
+	devKey := makeDeviceKey(nodeID, "default")
 	if err := h.srv.SetQueue(nodeID, list, 0); err != nil {
 		t.Fatal(err)
 	}
@@ -533,50 +557,65 @@ func TestQueueModePersistenceAndLegacyRows(t *testing.T) {
 		t.Fatal("ValidQueueMode accepted an unknown mode")
 	}
 
-	// Enabling shuffle freezes a permutation of the current queue.
+	// Enabling shuffle materialises a permutation into track_ids itself: the
+	// current track stays at the cursor, the stored shuffle_order stays empty.
 	q, err = h.srv.SetQueueMode(nodeID, QueueModeShuffle)
-	if err != nil || q.Mode != QueueModeShuffle || len(q.ShuffleOrder) != 3 || !sameMultiset(q.ShuffleOrder, list) {
+	if err != nil || q.Mode != QueueModeShuffle || len(q.ShuffleOrder) != 0 || len(q.Tracks) != 3 {
 		t.Fatalf("enable shuffle: %+v %v", q, err)
 	}
-	mode, order, _ := storedQueueMeta(t, h, makeDeviceKey(nodeID, "default"))
-	if mode != QueueModeShuffle || !equalStrings(order, q.ShuffleOrder) {
-		t.Fatalf("shuffle not persisted: mode=%q order=%v", mode, order)
+	materialised := queueIDs(q)
+	if !sameMultiset(materialised, list) {
+		t.Fatalf("materialised order is not a permutation of the queue: %v", materialised)
+	}
+	if q.Position != 0 || materialised[0] != ids["a"] {
+		t.Fatalf("shuffle did not anchor the current track: pos=%d ids=%v", q.Position, materialised)
+	}
+	mode, order, _ := storedQueueMeta(t, h, devKey)
+	if mode != QueueModeShuffle || len(order) != 0 || !equalStrings(storedQueueIDs(t, h, devKey), materialised) {
+		t.Fatalf("shuffle not materialised in storage: mode=%q order=%v ids=%v", mode, order, storedQueueIDs(t, h, devKey))
 	}
 
-	// A repeated shuffle request keeps the frozen order.
+	// A repeated shuffle request keeps the materialised order (no re-shuffle).
 	again, err := h.srv.SetQueueMode(nodeID, QueueModeShuffle)
-	if err != nil || !equalStrings(again.ShuffleOrder, order) {
-		t.Fatalf("frozen order changed: %v %v", again.ShuffleOrder, err)
+	if err != nil || !equalStrings(queueIDs(again), materialised) || again.Position != 0 || len(again.ShuffleOrder) != 0 {
+		t.Fatalf("repeated shuffle re-rolled the order: %+v %v", again, err)
 	}
 
-	// Leaving shuffle clears the order.
+	// Leaving shuffle keeps the shuffled order as the new linear order.
 	q, err = h.srv.SetQueueMode(nodeID, QueueModeLoopOne)
-	if err != nil || q.Mode != QueueModeLoopOne || len(q.ShuffleOrder) != 0 {
-		t.Fatalf("loop_one mode: %+v %v", q, err)
+	if err != nil || q.Mode != QueueModeLoopOne || len(q.ShuffleOrder) != 0 || !equalStrings(queueIDs(q), materialised) {
+		t.Fatalf("loop_one mode dropped the shuffled order: %+v %v", q, err)
 	}
 	if _, err := h.srv.SetQueueMode(nodeID, "bogus"); !errors.Is(err, ErrQueueMode) {
 		t.Fatalf("expected ErrQueueMode, got %v", err)
 	}
 
-	// A queue edit keeps the mode but drops a now-stale shuffle order.
-	if _, err := h.srv.SetQueueMode(nodeID, QueueModeShuffle); err != nil {
+	// Re-enabling shuffle re-rolls from the current track and stays anchored.
+	if _, err := h.srv.SetQueueMode(nodeID, QueueModeSequence); err != nil {
 		t.Fatal(err)
 	}
+	q, err = h.srv.SetQueueMode(nodeID, QueueModeShuffle)
+	if err != nil || q.Position != 0 || queueIDs(q)[0] != ids["a"] || !sameMultiset(queueIDs(q), list) || len(q.ShuffleOrder) != 0 {
+		t.Fatalf("re-enabled shuffle: %+v %v", q, err)
+	}
+
+	// A whole-table edit while shuffling keeps the mode and the user's new order.
 	if err := h.srv.SetQueue(nodeID, []string{ids["a"], ids["b"], ids["c"], ids["a"]}, 0); err != nil {
 		t.Fatal(err)
 	}
 	q, err = h.srv.Queue(nodeID)
-	if err != nil || q.Mode != QueueModeShuffle || len(q.ShuffleOrder) != 0 {
-		t.Fatalf("stale order survived a queue edit: %+v %v", q, err)
+	if err != nil || q.Mode != QueueModeShuffle || len(q.ShuffleOrder) != 0 ||
+		!equalStrings(queueIDs(q), []string{ids["a"], ids["b"], ids["c"], ids["a"]}) {
+		t.Fatalf("queue edit during shuffle: %+v %v", q, err)
 	}
 
 	// Rows written without the mode column behave as sequence.
-	if _, err := h.st.DB.Exec(`DELETE FROM playback_queue WHERE device_key=?`, makeDeviceKey(nodeID, "default")); err != nil {
+	if _, err := h.st.DB.Exec(`DELETE FROM playback_queue WHERE device_key=?`, devKey); err != nil {
 		t.Fatal(err)
 	}
 	idsJSON, _ := json.Marshal(list)
 	if _, err := h.st.DB.Exec(`INSERT INTO playback_queue(device_key,track_ids,position,updated_at) VALUES(?,?,?,?)`,
-		makeDeviceKey(nodeID, "default"), string(idsJSON), 1, 7); err != nil {
+		devKey, string(idsJSON), 1, 7); err != nil {
 		t.Fatal(err)
 	}
 	q, err = h.srv.Queue(nodeID)
@@ -587,8 +626,31 @@ func TestQueueModePersistenceAndLegacyRows(t *testing.T) {
 	if err := h.srv.SetQueue(nodeID, list, 0); err != nil {
 		t.Fatal(err)
 	}
-	if mode, order, _ = storedQueueMeta(t, h, makeDeviceKey(nodeID, "default")); mode != QueueModeSequence || len(order) != 0 {
+	if mode, order, _ = storedQueueMeta(t, h, devKey); mode != QueueModeSequence || len(order) != 0 {
 		t.Fatalf("legacy edit persisted mode=%q order=%v", mode, order)
+	}
+
+	// A legacy shuffle row (frozen shuffle_order column, cursor mid-list) is
+	// materialised lazily by the next step: ids fold in the frozen order, the
+	// cursor follows the current track, and the order column clears.
+	orderJSON, _ := json.Marshal([]string{ids["c"], ids["b"], ids["a"]})
+	if _, err := h.st.DB.Exec(`DELETE FROM playback_queue WHERE device_key=?`, devKey); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.DB.Exec(`INSERT INTO playback_queue(device_key,track_ids,position,updated_at,mode,shuffle_order) VALUES(?,?,?,?,?,?)`,
+		devKey, string(idsJSON), 1, 9, QueueModeShuffle, string(orderJSON)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.srv.QueueNext(context.Background(), nodeID); !errors.Is(err, ErrNotConnected) {
+		t.Fatalf("legacy shuffle next: %v", err)
+	}
+	// Materialised playback order is [c,b,a]; the cursor sat on b (index 1), so
+	// the step lands on a (index 2).
+	if mode, order, pos := storedQueueMeta(t, h, devKey); mode != QueueModeShuffle || len(order) != 0 || pos != 2 {
+		t.Fatalf("legacy shuffle row not materialised by step: mode=%q order=%v pos=%d", mode, order, pos)
+	}
+	if got := storedQueueIDs(t, h, devKey); !equalStrings(got, []string{ids["c"], ids["b"], ids["a"]}) {
+		t.Fatalf("materialised ids dropped the frozen order: %v", got)
 	}
 }
 
@@ -720,7 +782,7 @@ func TestQueueModeLoopOneRepeatsAndManualNextAdvances(t *testing.T) {
 	}
 }
 
-func TestQueueModeShuffleFixedOrderCycle(t *testing.T) {
+func TestQueueModeShuffleMaterialisedCycle(t *testing.T) {
 	h := setup(t)
 	nodeID, _ := h.register(t, "shuffle", true)
 	ids := h.addTracks(t, "a", "b", "c", "d", "e")
@@ -728,36 +790,34 @@ func TestQueueModeShuffleFixedOrderCycle(t *testing.T) {
 	if err := h.srv.SetQueue(nodeID, list, 0); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.srv.SetQueueMode(nodeID, QueueModeShuffle); err != nil {
-		t.Fatal(err)
-	}
-	q, err := h.srv.Queue(nodeID)
+	q, err := h.srv.SetQueueMode(nodeID, QueueModeShuffle)
 	if err != nil {
 		t.Fatal(err)
 	}
-	frozen := append([]string(nil), q.ShuffleOrder...)
-	if len(frozen) != len(list) || !sameMultiset(frozen, list) {
-		t.Fatalf("shuffle order is not a permutation of the queue: %v", frozen)
+	// The shuffled order lives in track_ids: current track anchored at the
+	// front, no separate frozen permutation stored.
+	playing := queueIDs(q)
+	if len(q.ShuffleOrder) != 0 || q.Position != 0 || playing[0] != ids["a"] || !sameMultiset(playing, list) {
+		t.Fatalf("shuffle not materialised: pos=%d ids=%v order=%v", q.Position, playing, q.ShuffleOrder)
 	}
 
-	// Natural EOF walks the frozen order exactly once, with no immediate repeat,
-	// then wraps back to the starting track.
-	start := q.Tracks[q.Position].TrackID
-	at := indexOf(frozen, start)
+	// Natural EOF walks the materialised order exactly once, with no immediate
+	// repeat, then wraps back to the starting track. The order never re-rolls.
+	start := playing[0]
 	cur := start
-	visited := make([]string, 0, len(frozen))
-	for i := 0; i < len(frozen); i++ {
+	visited := make([]string, 0, len(playing))
+	for i := 0; i < len(playing); i++ {
 		h.srv.autoAdvance(makeDeviceKey(nodeID, "default"), cur)
 		pos, tr, st := queuePosition(t, h, nodeID)
-		want := frozen[(indexOf(frozen, cur)+1)%len(frozen)]
-		if tr != want || pos != indexOf(list, want) {
+		want := playing[(indexOf(playing, cur)+1)%len(playing)]
+		if tr != want || pos != (indexOf(playing, cur)+1)%len(playing) {
 			t.Fatalf("shuffle step %d: got pos=%d track=%s want %s", i, pos, tr, want)
 		}
 		if tr == cur {
 			t.Fatalf("immediate repeat of %s inside one shuffle cycle", cur)
 		}
-		if !equalStrings(st.ShuffleOrder, frozen) {
-			t.Fatalf("shuffle order drifted mid-cycle: %v", st.ShuffleOrder)
+		if !equalStrings(queueIDs(st), playing) || len(st.ShuffleOrder) != 0 {
+			t.Fatalf("shuffle order drifted mid-cycle: ids=%v order=%v", queueIDs(st), st.ShuffleOrder)
 		}
 		visited = append(visited, tr)
 		cur = tr
@@ -765,20 +825,16 @@ func TestQueueModeShuffleFixedOrderCycle(t *testing.T) {
 	if cur != start {
 		t.Fatalf("shuffle cycle did not return to the start: %s != %s", cur, start)
 	}
-	expected := make([]string, 0, len(frozen))
-	for i := 1; i <= len(frozen); i++ {
-		expected = append(expected, frozen[(at+i)%len(frozen)])
-	}
-	if !equalStrings(visited, expected) {
-		t.Fatalf("shuffle cycle order %v != frozen order %v", visited, expected)
+	if !equalStrings(visited, append(playing[1:], playing[0])) {
+		t.Fatalf("shuffle cycle order %v != materialised order %v", visited, playing)
 	}
 
-	// Manual next/prev follow the same frozen order and wrap.
+	// Manual next/prev follow the same materialised order and wrap.
 	if _, err := h.srv.QueueNext(context.Background(), nodeID); !errors.Is(err, ErrNotConnected) {
 		t.Fatalf("shuffle next: %v", err)
 	}
-	if _, tr, _ := queuePosition(t, h, nodeID); tr != frozen[(at+1)%len(frozen)] {
-		t.Fatalf("shuffle manual next: %s want %s", tr, frozen[(at+1)%len(frozen)])
+	if pos, tr, _ := queuePosition(t, h, nodeID); tr != playing[1] || pos != 1 {
+		t.Fatalf("shuffle manual next: pos=%d track=%s want %s", pos, tr, playing[1])
 	}
 	if _, err := h.srv.QueuePrev(context.Background(), nodeID); !errors.Is(err, ErrNotConnected) {
 		t.Fatalf("shuffle prev: %v", err)
@@ -789,26 +845,36 @@ func TestQueueModeShuffleFixedOrderCycle(t *testing.T) {
 	if _, err := h.srv.QueuePrev(context.Background(), nodeID); !errors.Is(err, ErrNotConnected) {
 		t.Fatalf("shuffle prev wrap: %v", err)
 	}
-	if _, tr, _ := queuePosition(t, h, nodeID); tr != frozen[(at-1+len(frozen))%len(frozen)] {
-		t.Fatalf("shuffle manual prev wrap: %s want %s", tr, frozen[(at-1+len(frozen))%len(frozen)])
+	if _, tr, _ := queuePosition(t, h, nodeID); tr != playing[len(playing)-1] {
+		t.Fatalf("shuffle manual prev wrap: %s want %s", tr, playing[len(playing)-1])
 	}
 
-	// Queue edits invalidate the frozen order; the next advance regenerates one.
-	newList := []string{ids["c"], ids["d"], ids["e"]}
-	if err := h.srv.SetQueue(nodeID, newList, 0); err != nil {
+	// A drag-style reorder while shuffling becomes the playback order as-is:
+	// no re-roll, no regeneration, and steps continue from the new index.
+	dragged := []string{ids["e"], ids["d"], ids["c"], ids["b"], ids["a"]}
+	if err := h.srv.SetQueue(nodeID, dragged, 0); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, q := queuePosition(t, h, nodeID); q.Mode != QueueModeShuffle || len(q.ShuffleOrder) != 0 {
-		t.Fatalf("edited queue kept a stale shuffle order: %+v", q.ShuffleOrder)
+	_, _, q = queuePosition(t, h, nodeID)
+	if q.Mode != QueueModeShuffle || len(q.ShuffleOrder) != 0 || !equalStrings(queueIDs(q), dragged) {
+		t.Fatalf("reorder during shuffle was not honoured: %+v", q)
 	}
 	if _, err := h.srv.QueueNext(context.Background(), nodeID); !errors.Is(err, ErrNotConnected) {
-		t.Fatalf("shuffle next after edit: %v", err)
+		t.Fatalf("shuffle next after reorder: %v", err)
 	}
-	_, tr, q := queuePosition(t, h, nodeID)
-	if len(q.ShuffleOrder) != len(newList) || !sameMultiset(q.ShuffleOrder, newList) {
-		t.Fatalf("lazy shuffle regeneration failed: %v", q.ShuffleOrder)
+	if pos, tr, q := queuePosition(t, h, nodeID); pos != 1 || tr != ids["d"] || len(q.ShuffleOrder) != 0 {
+		t.Fatalf("shuffle step after reorder: pos=%d track=%s order=%v", pos, tr, q.ShuffleOrder)
 	}
-	if want := q.ShuffleOrder[(indexOf(q.ShuffleOrder, newList[0])+1)%len(newList)]; tr != want {
-		t.Fatalf("lazy shuffle next: %s want %s", tr, want)
+
+	// Appending tracks (enqueue-style edit) extends the materialised order at
+	// the tail without re-rolling what is already stored.
+	if err := h.srv.SetQueue(nodeID, []string{ids["d"], ids["a"], ids["b"]}, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.srv.QueueNext(context.Background(), nodeID); !errors.Is(err, ErrNotConnected) {
+		t.Fatalf("shuffle next after trim: %v", err)
+	}
+	if pos, tr, q := queuePosition(t, h, nodeID); pos != 1 || tr != ids["a"] || q.Mode != QueueModeShuffle || len(q.ShuffleOrder) != 0 {
+		t.Fatalf("shuffle step after trim: pos=%d track=%s %+v", pos, tr, q)
 	}
 }
