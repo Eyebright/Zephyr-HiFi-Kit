@@ -162,16 +162,17 @@ test("navigation and page headings use home and operation log labels without cha
   assert.doesNotMatch(h.elements.get("#nav").innerHTML, /data-view="audit"/);
 });
 
-test("settings is one pinned nav item and renders every section on a single page", () => {
+test("settings left the sidebar for the account menu and still renders every section on a single page", () => {
   const h = harness();
   assert.equal(h.run("SETTINGS_SECTIONS[0][0]"), "profile");
-  const html = h.elements.get("#nav").innerHTML;
-  assert.match(html, /class="nav-bottom"/);
-  assert.ok(html.indexOf('data-act="settings-open"') > html.indexOf('data-tab="playlists"'));
-  assert.doesNotMatch(html, /sidebar-settings/);
+  assert.doesNotMatch(h.elements.get("#nav").innerHTML, /data-act="settings-open"/);
+  const markup = fs.readFileSync(path.join(assets, "index.html"), "utf8");
+  assert.match(markup, /<details class="pop" id="xp-account"><summary id="xp-account-btn"[^>]*>[\s\S]*?<div class="pop-menu" role="menu"><button type="button" class="pop-item" role="menuitem" data-act="settings-open" data-section="profile"/);
   h.run("openSettings('folders')");
   const after = h.elements.get("#nav").innerHTML;
-  assert.match(after, /class="nav-item active" data-act="settings-open"/);
+  assert.equal(h.run("S.view"), "settings");
+  assert.doesNotMatch(after, /nav-item active" data-act="settings-open"/, "the sidebar never lights a settings entry");
+  assert.doesNotMatch(after, /sidebar-settings/);
   const shell = h.run("shellSettings()");
   assert.match(shell, /settings-anchors/);
   for (const id of ["profile", "authorization", "folders", "maintenance", "about"]) assert.ok(shell.includes("settings-block-" + id), id);
@@ -183,46 +184,32 @@ test("settings is one pinned nav item and renders every section on a single page
   assert.match(h.run("shellSettings()"), /Zephyr HiFi Kit/);
 });
 
-test("播放设备 sits directly under 主页 as a group and every other nav entry keeps its place", () => {
+test("播放设备 is one pinned nav item where 设置 used to be and every other nav entry keeps its place", () => {
   const h = harness();
   const order = h.elements.get("#nav").children.filter(el => el.classList.contains("nav-item"))
     .map(el => `${el.dataset.act}:${el.dataset.view || el.dataset.tab || ""}`);
-  assert.deepEqual(order, ["nav:overview", "xp-devices-toggle:", "xp-library-toggle:", "xp-lib-tab:favorites", "xp-playlists-toggle:", "settings-open:"]);
+  assert.deepEqual(order, ["nav:overview", "xp-library-toggle:", "xp-lib-tab:favorites", "xp-playlists-toggle:", "xp-devices-open:"]);
   assert.equal(h.run("NAV.some(n => n.id === 'devices')"), false);
-  assert.match(h.elements.get("#nav").innerHTML, /id="sidebar-devices"[^>]*class="xp-settings-children"/);
-  const tabs = h.run("NAV_DEVICE_TABS.map(t => t[0]).join(',')");
-  assert.equal(tabs, "map,list,packages");
+  const html = h.elements.get("#nav").innerHTML;
+  assert.match(html, /class="nav-bottom"[^>]*><button type="button" class="nav-item" data-act="xp-devices-open"/);
+  assert.doesNotMatch(html, /xp-devices-toggle|xp-devices-tab|sidebar-devices|settings-open/);
+  h.mobile = true; h.run("experienceInit(); toggleExperienceNav(true)");
+  assert.doesNotMatch(h.elements.get("#nav").innerHTML, /data-act="settings-open"/, "the mobile drawer keeps no dead settings entry");
   h.run("ACT.nav({ view: 'devices' })");
   assert.equal(h.run("S.view"), "devices");
-  const nav = h.elements.get("#nav").innerHTML;
-  assert.match(nav, /class="nav-item xp-settings-toggle active" data-act="xp-devices-toggle"/);
-  assert.match(nav, /data-act="xp-devices-tab" data-tab="map"[^>]*aria-current="page"/);
-  assert.doesNotMatch(nav, /data-act="nav" data-view="devices"/);
+  assert.match(h.elements.get("#nav").innerHTML, /class="nav-item active" data-act="xp-devices-open"[^>]*aria-current="page"/);
 });
 
-test("the devices sub-entries route to the map and the package page", () => {
+test("the pinned devices entry opens the playback devices page and stays lit on the package page", async () => {
   const h = harness();
-  h.run("ACT.nav({ view: 'devices' })");
-  h.run("ACT['xp-devices-tab']({ tab: 'packages' })");
-  assert.equal(h.run("S.view"), "packages");
-  assert.equal(h.run("devicesSubTab()"), "packages");
-  const nav = h.elements.get("#nav").innerHTML;
-  assert.match(nav, /data-act="xp-devices-tab" data-tab="packages"[^>]*aria-current="page"/);
-  assert.match(nav, /class="nav-item xp-settings-toggle active" data-act="xp-devices-toggle"/, "the parent stays lit while its package sub-page is open");
-  assert.doesNotMatch(nav, /data-act="xp-devices-tab" data-tab="map"[^>]*aria-current="page"/);
-  h.run("ACT['xp-devices-tab']({ tab: 'map' })");
+  h.run("ACT.nav({ view: 'packages' })");
+  assert.match(h.elements.get("#nav").innerHTML, /class="nav-item active" data-act="xp-devices-open"[^>]*aria-current="page"/, "the pinned entry stays lit while its package sub-page is open");
+  h.run("ACT['xp-devices-open']()");
+  assert.deepEqual(h.actions.at(-1), ["view", "devices"]);
   assert.equal(h.run("S.view"), "devices");
-  assert.match(h.elements.get("#nav").innerHTML, /data-act="xp-devices-tab" data-tab="map"[^>]*aria-current="page"/);
-});
-
-test("collapsing the devices group hides its sub-entries and opening it navigates to the map", () => {
-  const h = harness();
-  assert.equal(h.run("XP.devicesOpen"), true);
-  h.run("ACT['xp-devices-toggle']()");
-  assert.match(h.elements.get("#nav").innerHTML, /id="sidebar-devices" class="xp-settings-children" hidden/);
-  h.run("ACT['xp-devices-toggle']()");
-  assert.equal(h.run("S.view"), "devices", "expanding the group from elsewhere lands on the topology");
-  assert.doesNotMatch(h.elements.get("#nav").innerHTML, /id="sidebar-devices" class="xp-settings-children" hidden/);
+  const before = h.actions.length;
+  await h.run("ACT['xp-devices-open']()");
+  assert.equal(h.actions.length, before, "already on the devices page: the entry only refreshes");
 });
 
 test("mobile drawer toggles aria, inert state, overlay and Escape without changing ordinary nav", () => {
@@ -373,15 +360,15 @@ test("account label falls back when no name is saved and loads a saved name whil
     assert.equal(h.elements.get("#xp-account-label").textContent, "管理员");
     await h.run("bootstrapExperience()");
     assert.equal(h.elements.get("#xp-account-label").textContent, display_name.trim() || "管理员");
-    const button = h.elements.get("#xp-account");
-    assert.equal(button.attrs["aria-label"], display_name.trim() ? "测试称呼 · 管理员与偏好" : "管理员与偏好");
-    assert.equal(button.attrs.title, display_name.trim() || "管理员与偏好");
+    const trigger = h.elements.get("#xp-account-btn");
+    assert.equal(trigger.attrs["aria-label"], display_name.trim() ? "测试称呼 · 管理员与偏好" : "管理员与偏好");
+    assert.equal(trigger.attrs.title, display_name.trim() || "管理员与偏好");
     assert.equal(h.run("settingsAdmin()"), false);
     h.run("ACT['settings-open']({section:'profile'})");
     assert.equal(h.run("S.view"), "settings");
     assert.equal(h.run("SETTINGS.section"), "profile");
-    assert.equal(button.dataset.act, "settings-open");
-    assert.equal(button.dataset.section, "profile");
+    assert.equal(h.run("XP.settingsOpen"), true);
+    assert.equal(h.elements.get("#xp-account").tagName, "details", "the account area is a menu whose settings item unlocks through the settings page itself");
   }
 });
 
@@ -406,7 +393,7 @@ test("failed or unconfirmed name saves leave the account label unchanged", async
     };
     assert.equal(await h.run("experienceSaveName('settings-display-name')"), false);
     assert.equal(h.elements.get("#xp-account-label").textContent, "测试管理员");
-    assert.equal(h.elements.get("#xp-account").attrs.title, "测试管理员");
+    assert.equal(h.elements.get("#xp-account-btn").attrs.title, "测试管理员");
   }
 });
 
@@ -419,7 +406,7 @@ test("a late profile refresh cannot overwrite the newly saved account label", as
   assert.equal(await h.run("experienceSaveName('settings-display-name')"), true);
   pending.resolve(profile(3)); await refresh;
   assert.equal(h.elements.get("#xp-account-label").textContent, "新称呼");
-  assert.equal(h.elements.get("#xp-account").attrs["aria-label"], "新称呼 · 管理员与偏好");
+  assert.equal(h.elements.get("#xp-account-btn").attrs["aria-label"], "新称呼 · 管理员与偏好");
 });
 
 test("name save is authenticated, emits profile-updated and preserves progress", async () => {
@@ -428,7 +415,7 @@ test("name save is authenticated, emits profile-updated and preserves progress",
   assert.equal(h.elements.get("#xp-account-label").textContent, "测试管理员");
   assert.equal(await h.run("experienceSaveName('settings-display-name')"), true);
   assert.equal(h.elements.get("#xp-account-label").textContent, "新称呼");
-  assert.equal(h.elements.get("#xp-account").attrs.title, "新称呼");
+  assert.equal(h.elements.get("#xp-account-btn").attrs.title, "新称呼");
   assert.equal(h.state().display_name, "新称呼"); assert.equal(h.state().onboarding_step, 3);
   assert.equal(h.events.filter(e => e.type === "profile-updated").at(-1).detail.display_name, "新称呼");
   h.input("settings-display-name", " "); assert.equal(await h.run("experienceSaveName('settings-display-name')"), false);
@@ -579,12 +566,12 @@ test("names follow the backend 40 Unicode character limit and render as escaped 
   assert.doesNotMatch(h.run("experienceProfileContent()"), /<img/);
   assert.match(h.run("experienceProfileContent()"), /&lt;img/);
   assert.equal(label.textContent, name);
-  assert.equal(h.elements.get("#xp-account").attrs.title, name);
+  assert.equal(h.elements.get("#xp-account-btn").attrs.title, name);
   const longName = "𠮷".repeat(40);
   h.input("settings-display-name", longName);
   assert.equal(await h.run("experienceSaveName('settings-display-name')"), true);
   assert.equal(label.textContent, longName);
-  assert.equal(h.elements.get("#xp-account").attrs.title, longName);
+  assert.equal(h.elements.get("#xp-account-btn").attrs.title, longName);
 });
 
 test("invalid complete-at-step-two profile is rejected instead of hiding onboarding", async () => {
@@ -1435,7 +1422,8 @@ test("experience delegates settings translation inside the existing view/onboard
   assert.equal(h.run("S.search"), "unsaved filter");
   assert.equal(h.run("S.sel.has('keep')"), true);
   assert.equal(h.elements.get("#sidebar").getAttribute("aria-label"), h.run("settingsT('主导航')"));
-  assert.match(h.elements.get("#nav").innerHTML, /Settings/);
+  assert.match(h.elements.get("#nav").innerHTML, /Devices/, "the pinned devices entry repaints with the sidebar");
+  assert.equal(h.elements.get("#xp-account-settings").textContent, "Settings", "the account menu settings item follows the language");
   assert.deepEqual(h.calls, []); assert.deepEqual(h.actions, []);
 });
 

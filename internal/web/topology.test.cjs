@@ -240,6 +240,35 @@ test("offline terminals collapse into a tray that reveals them on demand", async
   assert.match(open, /aria-expanded="true"/);
 });
 
+test("the host card folds its outputs into a list that opens on demand and survives reloads", async () => {
+  const h = harness();
+  await h.load();
+  const closed = h.run("tpServerMarkup()");
+  assert.match(closed, /data-act="tp-server-devs" aria-expanded="false">展开输出</, "the folded card offers to open the list");
+  assert.match(closed, /1 个输出/);
+  assert.doesNotMatch(closed, /data-device-key="local::default"/, "a folded card hides the output rows");
+  assert.doesNotMatch(closed, /class="tp-dev tp-chip"/, "the chip row is gone");
+  h.run("ACT['tp-server-devs']()");
+  assert.equal(h.run("TOPO.serverOpen"), true);
+  assert.equal(h.storage["zephyr-topology-server-outputs"], "1", "the choice survives a reload");
+  assert.match(h.parts.map.innerHTML, /<div class="tp-node-devs"><span class="lbl">输出设备<\/span><div class="tp-dev" data-device-key="local::default"/, "the opened list reuses the terminal output rows");
+  assert.match(h.parts.map.innerHTML, /data-act="tp-server-devs" aria-expanded="true">收起输出</);
+  h.run("ACT['tp-server-devs']()");
+  assert.equal(h.storage["zephyr-topology-server-outputs"], "0");
+  assert.doesNotMatch(h.parts.map.innerHTML, /data-device-key="local::default"/);
+  const fresh = harness({ storage: { "zephyr-topology-server-outputs": "1" } });
+  assert.equal(fresh.run("TOPO.serverOpen"), true, "a returning user keeps the fold they left");
+});
+
+test("a streaming host output stays visible even while the fold is closed", async () => {
+  const h = harness();
+  await h.load();
+  h.run("PB.deviceKey = 'local::default'; PB.nodeId = 'local'; S.nodes[0].playing = true");
+  const live = h.run("tpServerMarkup()");
+  assert.match(live, /data-device-key="local::default"/, "the live output must stay reachable");
+  assert.doesNotMatch(live, /data-act="tp-server-devs"/, "there is nothing to fold away while the host is carrying the sound");
+});
+
 test("discovered terminals await approval inside the map, reusing the workspace actions", async () => {
   const h = harness();
   h.authenticated = true;

@@ -1,6 +1,6 @@
 /* Sidebar is the only settings navigation. Mobile uses the same real drawer. */
 .xp-account-label { min-width: 0; max-width: 10em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#xp-account, #xp-account > .ic { flex: none; }
+#xp-account, #xp-account > summary, #xp-account > summary > .ic { flex: none; }
 .xp-settings-group { margin-top: 10px; padding-top: 12px; border-top: 1px solid var(--soft); }
 .xp-settings-toggle { width: 100%; }
 .xp-settings-toggle .xp-chevron { margin-left: auto; transition: transform .18s; }

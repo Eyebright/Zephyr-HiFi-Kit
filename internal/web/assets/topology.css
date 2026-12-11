@@ -37,8 +37,7 @@
 .tp-node-title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; border: 0; padding: 0; background: none; color: var(--text); font: inherit; font-size: 14px; font-weight: 600; text-align: left; cursor: pointer; border-radius: var(--r-sm); min-width: 0; overflow-wrap: anywhere; }
 .tp-node-title:hover { color: var(--gold); }
 .tp-node-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11.5px; color: var(--muted); overflow-wrap: anywhere; }
-.tp-dev.tp-chip { padding: 2px 6px; border: 1px solid var(--line); border-radius: var(--r-sm); }
-.tp-dev.tp-chip::before { content: none; }
+.tp-server .tp-node-devs { flex: 1 0 100%; }
 .tp-node-devs { display: flex; flex-direction: column; gap: 4px; border-top: 1px solid var(--soft); padding: 8px 0 0 16px; position: relative; }
 .tp-node-devs::before { content: ""; position: absolute; left: 4px; top: 20px; bottom: 6px; width: 1px; background: var(--line); }
 .tp-node-devs .lbl { font-size: 10.5px; letter-spacing: .12em; text-transform: uppercase; color: var(--faint); font-weight: 700; }

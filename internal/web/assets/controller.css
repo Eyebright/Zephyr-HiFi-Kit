@@ -29,7 +29,7 @@
   .pop-item { min-height: 44px; }
   .player-bar-title { font-size: 13px; }
   .topbar { padding-left: max(10px, env(safe-area-inset-left)); padding-right: max(10px, env(safe-area-inset-right)); padding-top: env(safe-area-inset-top, 0px); }
-  .topbar .icon-btn, #xp-account { min-width: 40px; min-height: 44px; }
+  .topbar .icon-btn, #xp-account > summary { min-width: 40px; min-height: 44px; }
   .top-right .conn { padding-inline: 3px; }
   .search-box input, .lb-toolbar .inp { font-size: 16px; }
   .lb-toolbar { gap: 8px; }

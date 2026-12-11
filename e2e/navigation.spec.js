@@ -54,7 +54,8 @@ test('the sidebar moves between overview, library, playlists and settings', asyn
   await page.locator('#nav [data-act="nav"][data-view="overview"]').click();
   await expect(page.locator('#view')).toHaveAttribute('data-view', 'overview');
 
-  await page.locator('#nav [data-act="settings-open"]').click();
+  await page.locator('#xp-account > summary').click();
+  await page.locator('#xp-account [data-act="settings-open"]').click();
   await expect(page.locator('#settings-page')).toBeVisible();
   await expect(page.locator('#settings-page h1')).toHaveText('设置');
 });
