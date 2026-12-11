@@ -31,6 +31,8 @@ I18n.register("topology", {
   sheetClose: ["收起详情", "收起詳情", "Close details"],
   devNone: ["无输出设备", "無輸出裝置", "No outputs"],
   devLoading: ["输出设备读取中…", "輸出裝置讀取中…", "Reading outputs…"],
+  devsShow: ["展开输出", "展開輸出", "Show outputs"],
+  devsHide: ["收起输出", "收起輸出", "Hide outputs"],
   devCast: ["设为输出", "設為輸出", "Use as output"],
   actCast: ["推流", "推流", "Cast"],
   actCastHint: ["在该终端的输出上打开播放器。", "在該終端的輸出上開啟播放器。", "Open the player on this terminal's output."],
@@ -56,9 +58,13 @@ I18n.register("topology", {
 });
 const tpT = (key, params) => I18n.t("topology." + key, params);
 
-const TP_IDLE_KEY = "zephyr-topology-idle-links", TP_MODE_KEY = "zephyr-topology-mode", TP_SLOW_MS = 15000;
+const TP_IDLE_KEY = "zephyr-topology-idle-links", TP_MODE_KEY = "zephyr-topology-mode", TP_DEV_KEY = "zephyr-topology-server-outputs", TP_SLOW_MS = 15000;
 function tpIdlePref() {
   try { return localStorage.getItem(TP_IDLE_KEY) === "1"; } catch (e) { return false; }
+}
+// The host's own outputs fold away by default; a user who opened them once keeps them open.
+function tpServerOpenPref() {
+  try { return localStorage.getItem(TP_DEV_KEY) === "1"; } catch (e) { return false; }
 }
 // The page keeps one header across both modes, so the choice the user last made wins over the
 // width heuristic; the media query is only the first-run default.
@@ -75,7 +81,7 @@ function tpMotionOK() {
 // own clock, so a 4 s repaint cycle does not turn into a 4 s discovery poll.
 const TOPO = {
   mode: tpStoredMode() || "map", selected: "", device: "", offline: false, playLoaded: new Set(),
-  open: new Set(),
+  open: new Set(), serverOpen: tpServerOpenPref(),
   links: {}, idle: tpIdlePref(), controllers: null, controller: "", controllerAt: 0, controllerBlocked: false,
   discoveryAt: 0, fail: ""
 };
@@ -184,16 +190,17 @@ function tpServerMarkup() {
   const n = tpServerNode(), devs = S.nodeDevs[n.node_id] || [];
   const live = PB.deviceKey && playbackNodeID(PB.deviceKey) === n.node_id;
   // The host opens the same detail pane as a terminal, so its card carries the node
-  // identifier and the selection state; only agent-only chrome stays off it.
+  // identifier and the selection state; only agent-only chrome stays off it. Its outputs are
+  // the same row list a terminal card uses, folded by default — only while the sound actually
+  // runs through the host do they stay open, because a live output must stay stoppable.
+  const open = live || TOPO.serverOpen;
   return `<div class="tp-server" data-server="yes" data-state="${tpNodeState(n)}" data-selected="${TOPO.selected === n.node_id ? "yes" : "no"}"${live ? ' data-live="yes"' : ""}>
     <button type="button" class="tp-node-title" data-act="tp-select" data-id="${esc(n.node_id)}" aria-pressed="${TOPO.selected === n.node_id}">${icon("server", 16)}<span>${esc(n.alias || tpT("layerServer"))}</span>${statusBadge(n.status)}</button>
-    <span class="sub">${esc(tpT("outputsCount", { count: I18n.number(devs.length) }))}</span>
-    ${devs.length ? devs.map(d => tpServerChip(n, d)).join("") : `<span class="sub">${esc(tpT("devNone"))}</span>`}
+    <span class="sub">${esc(tpT("outputsCount", { count: I18n.number(devs.length) }))}</span>${devs.length && !live ? `
+    <button type="button" class="btn ghost xs" data-act="tp-server-devs" aria-expanded="${TOPO.serverOpen}">${esc(tpT(open ? "devsHide" : "devsShow"))}</button>` : ""}${devs.length && open ? `
+    <div class="tp-node-devs"><span class="lbl">${esc(tpT("layerOutputs"))}</span>${tpDeviceRows(n, devs)}</div>` : ""}${devs.length ? "" : `
+    <span class="sub">${esc(tpT("devNone"))}</span>`}
   </div>`;
-}
-function tpServerChip(n, d) {
-  const key = tpDeviceKey(n.node_id, d), state = tpDeviceState(n, d, key);
-  return `<span class="tp-dev tp-chip" data-device-key="${esc(key)}" data-state="${state}"><span class="tp-dev-name">${esc(tcDeviceName(d))}</span>${tpDeviceActions(n, d, key, n.playing && (state === "live" || key === PB.deviceKey))}</span>`;
 }
 function tpDeviceActions(n, d, key, stoppable) {
   const pick = tpPlayable(n, d) ? `<button type="button" class="btn ${key === PB.deviceKey ? "primary" : "ghost"} xs" data-act="pb-device-pick" data-device-key="${esc(key)}" aria-pressed="${key === PB.deviceKey}">${esc(tpT("devCast"))}</button>` : "";
@@ -533,6 +540,12 @@ Object.assign(ACT, {
     return refreshDeviceInventory();
   },
   "tp-idle": () => tpSetIdle(!TOPO.idle),
+  "tp-server-devs": () => {
+    TOPO.serverOpen = !TOPO.serverOpen;
+    try { localStorage.setItem(TP_DEV_KEY, TOPO.serverOpen ? "1" : "0"); } catch (e) { /* private mode keeps it for the session */ }
+    const root = tpRoot();
+    if (root) tpSetMarkup(root.querySelector(".tp-map"), tpMapMarkup());
+  },
   "tp-offline": () => {
     TOPO.offline = !TOPO.offline;
     const el = $("#view .tp-root .tp-offline");
