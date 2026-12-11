@@ -1760,20 +1760,59 @@ test("a baidu popup that does expose the code still sends it to the token endpoi
   assert.equal(h.run("SETTINGS_BAUDU.access_token"), "at2");
 });
 
-test("a missing baidu callback names the listener instead of a vague failure", async () => {
-  for (const [locale, expected] of [["zh-CN", /未收到百度网盘的授权回调/], ["en", /No authorization callback reached the server/]]) {
+test("a missing baidu callback outlives the server wait and names the listener", async () => {
+  for (const [locale, expected] of [
+    ["zh-CN", /未收到百度网盘的授权回调/],
+    ["zh-TW", /未收到百度網盤的授權回呼/],
+    ["en", /No authorization callback reached the server/]
+  ]) {
     const h = harness();
     h.elements.set("#baidu-err", { innerHTML: "" });
+    // A virtual clock instead of the inert harness timers, so the exchange is timed the way the
+    // browser times it: the poller ticks every 500 ms, `req` arms one abort timer per request,
+    // and the server answers only after baiduAuthTimeout (2 min) of holding the request.
     h.run(`I18n.setPreference(${JSON.stringify(locale)});SETTINGS.session={authenticated:true};toast=()=>{};window.open=()=>null;
-      setInterval=()=>1;clearInterval=()=>{};setTimeout=(fn,ms)=>{ if (ms === 120000) fn(); return 1; }`);
-    h.fetchHandler = route => route === "/api/v1/mounts/baidu/auth"
-      ? response({ auth_url: "https://open.baidu.com/connect?", redirect_uri: "http://192.168.0.6:18931/callback" })
-      : errorResponse(504, "oauth_callback_timeout");
-    await h.run("settingsBaiduAuth()");
+      CLOCK={now:0,seq:0,timers:[]};
+      setTimeout=(fn,ms)=>{CLOCK.timers.push({id:++CLOCK.seq,at:CLOCK.now+(ms||0),fn});return CLOCK.seq;};
+      clearTimeout=id=>{const i=CLOCK.timers.findIndex(t=>t.id===id);if(i>=0)CLOCK.timers.splice(i,1);};
+      setInterval=(fn,ms)=>{CLOCK.timers.push({id:++CLOCK.seq,at:CLOCK.now+(ms||0),fn,every:ms});return CLOCK.seq;};
+      clearInterval=id=>{const i=CLOCK.timers.findIndex(t=>t.id===id);if(i>=0)CLOCK.timers.splice(i,1);};`);
+    const clock = h.run("CLOCK");
+    // Timers are armed as the awaited chain advances, so every step flushes the microtask
+    // queue before looking for the next deadline.
+    async function advanceTo(target) {
+      for (let guard = 0; guard < 2000; guard++) {
+        await new Promise(r => setImmediate(r));
+        const due = clock.timers.filter(t => t.at <= target).sort((a, b) => a.at - b.at)[0];
+        if (!due) { clock.now = target; return; }
+        clock.timers.splice(clock.timers.indexOf(due), 1);
+        clock.now = due.at;
+        if (due.every) clock.timers.push({ id: due.id, at: due.at + due.every, fn: due.fn, every: due.every });
+        due.fn();
+      }
+      throw new Error("the timer queue never drains: " + locale);
+    }
+    let pending = null;
+    h.fetchHandler = (route, opts) => {
+      if (route === "/api/v1/mounts/baidu/auth") return response({ auth_url: "https://open.baidu.com/connect?", redirect_uri: "http://192.168.0.6:18931/callback" });
+      assert.equal(route, "/api/v1/mounts/baidu/token", locale);
+      return new Promise((resolve, reject) => {
+        pending = { resolve, aborted: () => opts.signal.aborted };
+        opts.signal.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" })));
+      });
+    };
+    const flow = h.run("settingsBaiduAuth()");
+    await advanceTo(600);
+    assert.ok(pending, locale + ": a blocked popup still puts the token request in flight");
+    // The server gives up two minutes after the exchange started.
+    await advanceTo(600 + 120000);
+    assert.equal(pending.aborted(), false, locale + ": the console is still holding the request when the server gives up");
+    pending.resolve(errorResponse(504, "oauth_callback_timeout"));
+    await flow;
     const note = h.elements.get("#baidu-err").innerHTML;
     assert.match(note, expected, locale);
     assert.ok(note.includes("192.168.0.6:18931"), locale + " names the address from the redirect_uri");
-    assert.doesNotMatch(note, /授权未完成/, locale);
+    assert.doesNotMatch(note, /授权未完成|請求逾時|Request timed out|requestTimeout/, locale + " does not fall back to a generic timeout");
     assert.equal(h.run("SETTINGS_BAUDU.access_token"), "", locale + " keeps the account unauthorized");
     assert.equal(h.run("SETTINGS.busy.has('baidu:auth')"), false, locale);
   }

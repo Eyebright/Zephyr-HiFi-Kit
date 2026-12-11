@@ -1338,9 +1338,13 @@ async function settingsBaiduAuth() {
   });
   // Exchange the code for tokens whatever the popup yielded, and even when no popup opened:
   // the request handler uses the code its own listener captured whenever the body sends none.
+  // The exchange outruns the console's default 30 s read only because the server holds the
+  // request for baiduAuthTimeout (2 min) while it waits for that redirect, so this one call
+  // carries a budget past it; otherwise the generic 请求超时 fires first and the listener
+  // address named below never reaches the operator.
   SETTINGS.busy.add("baidu:auth"); setModalFoot(settingsBaiduFoot());
   let tokenResult = null;
-  try { tokenResult = await api("POST", "/mounts/baidu/token", { code: code || "", redirect_uri: authResult.redirect_uri || "" }); } catch (e) { failure = e; }
+  try { tokenResult = await api("POST", "/mounts/baidu/token", { code: code || "", redirect_uri: authResult.redirect_uri || "" }, { timeout: 130000 }); } catch (e) { failure = e; }
   SETTINGS.busy.delete("baidu:auth");
   if (!live()) return;
   if (failure) {
