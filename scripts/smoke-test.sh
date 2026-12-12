@@ -288,7 +288,12 @@ ACTIVE=$(jsonint "$BODY" active)
 [ "$ACTIVE" -ge 1 ] && ok "alerts scan found conditions" || bad "alerts scan found conditions" "$ACTIVE"
 req GET /alerts ""; check "alerts list 200" "$CODE" "200"
 printf '%s' "$BODY" | grep -q "reboot_required" && ok "reboot_required alert present" || bad "reboot_required alert present" "missing"
+# The ack target has to be an open alert. The unfiltered list is newest-first and a
+# background scan can leave a condition that this same pass auto-resolved on top, and
+# acking a resolved alert is a 409, so pick the id from the open-only listing instead.
+req GET "/alerts?status=open" ""; check "open alerts 200" "$CODE" "200"
 AID=$(jsonstr "$BODY" id)
+[ -n "$AID" ] && ok "open alert id present" || bad "open alert id present" "empty"
 req POST /alerts/ack-all ""; check "alerts ack-all 200" "$CODE" "200"
 req POST "/alerts/$AID/ack" ""; check "alert ack 200" "$CODE" "200"
 check "alert acked" "$(jsonstr "$BODY" status)" "ack"
