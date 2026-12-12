@@ -435,9 +435,17 @@ jobs:
           deb [arch=${host_arch}] http://archive.ubuntu.com/ubuntu noble-updates main universe
           deb [arch=${host_arch}] http://security.ubuntu.com/ubuntu noble-security main universe
           EOF
+          # The armhf source set must mirror the host one suite for suite. libgcc-s1
+          # is Multi-Arch: same, so every armhf package that pulls it needs the armhf
+          # candidate at exactly the version the amd64 side resolves to. The host list
+          # carries noble-security, where the current gcc-14 and glibc fixes live, so
+          # without the ports security suite the armhf candidate stops at the older
+          # -updates build and apt answers "libc6:armhf : Depends: libgcc-s1:armhf but
+          # it is not going to be installed".
           sudo tee "$apt_root/armhf.list" >/dev/null <<'EOF'
           deb [arch=armhf] http://ports.ubuntu.com/ubuntu-ports noble main universe
           deb [arch=armhf] http://ports.ubuntu.com/ubuntu-ports noble-updates main universe
+          deb [arch=armhf] http://ports.ubuntu.com/ubuntu-ports noble-security main universe
           EOF
           apt_common=(
             -o Dir::Etc::sourceparts=-
