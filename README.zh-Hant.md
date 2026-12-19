@@ -1,6 +1,6 @@
 # Zephyr HiFi Kit · 和風 HiFi 音樂播放套件
 
-**版本 0.97 · 發布標籤 `v0.97`**
+**版本 0.98 · 發布標籤 `v0.98`**
 
 [語言選擇](README.md) · [简体中文](README.cn.md) · [English](README.en.md) · [安裝與部署](INSTALL.md) · [版本更新紀錄](CHANGELOG.md)
 
@@ -8,18 +8,21 @@ Zephyr HiFi Kit 把音樂檔案、曲庫與本機或網路播放設備接在一�
 
 伺服器端支援 Linux amd64/arm64 與 Windows amd64；Linux 播放終端使用 ALSA 音訊版，Android 終端使用 AAudio。**Linux 與 Windows 伺服器端都能直接走系統預設輸出播放，也能推送到遠端終端；Windows 側不是會自動登記的系統服務。**
 
-## 0.97 更新重點
+## 0.98 更新重點
 
+0.98 是 0.97 控制台之後的導覽收尾：前兩條是本版新增，其餘條目為 0.97 引入、本版本全盤保留的內容。
+
+- 「播放裝置」恢復為側欄可展開分組：入口展開後是 拓撲 / 裝置清單 / 軟體套件與來源 三個子項，分別把播放裝置頁切到拓撲圖、清單與軟體套件視圖；分組預設展開、展開狀態記在工作階段內，行動裝置的抽屜渲染同一份清單。
+- 設定改為頂欄一鍵直達：頂欄的「管理員」下拉撤除，原位換成「設定」按鈕，點擊即開啟設定頁——管理員未解鎖時仍走設定頁內的解鎖卡片；原下拉裡的稱呼編輯與鎖定管理員入口在設定頁內照舊可達。圖示、title 與 aria-label 隨三語 `core.settings` 詞條調整。
 - 隨機佇列落到實處：佇列表那個隱藏的 `shuffle_order` 凍結排列取消了。開啟隨機時，把「目前曲目錨定首位、其餘 Fisher-Yates」的結果直接寫進 `playback_queue.track_ids` 並清空順序欄，畫面上看到的順序就是實際播放順序。上一首／下一首與片尾環繞因此改成 `pos±1` 遞進；舊庫裡仍存著凍結排列的列，在第一次讀取時惰性收攏；隨機狀態下的手動編輯保留使用者排的新順序；關閉隨機則把隨機順序原樣留作線性順序。控制台移除「隨機時禁止拖動」的限制，切換模式後依介面回應重繪佇列，並給出「已按隨機順序鎖定佇列，可拖動調整」的提示（三語詞條已補）。
 - 備份與維護從十張卡收成七張：「音樂分類整理」「專輯重新分組」「標籤編碼修復」合成一張「曲庫資訊修復」（補齊缺少的標籤／修復亂碼標籤），兩張危險卡合成一張「資料清理」（全部曲目索引／操作日誌）。專輯重新分組不再有獨立入口——重新讀取全部檔案、補齊缺少的標籤與修復亂碼標籤都會重算所觸及曲目的分組，`/settings/maintenance/album-regroup` 端點仍為升級回填保留。曲庫語境的「中繼資料」在介面與錯誤文案裡一律改稱「標籤」；軟體包與 APT 的 metadata 是另一回事，仍寫作「中繼資料」。
 - 危險動作先給數字：清空全部曲目索引的確認框帶上目前曲數；清理孤兒封面先讀新增的 `GET /settings/maintenance/orphan-covers-preview` 取得記錄筆數與佔用位元組，再進確認框；索引清空與封面清理都要過空檔檢查（播放中回 409 `maintenance_playback_active`）。另有十五組文案精簡與 88 條未引用詞條清理。
 - `POST /settings/maintenance/text-repair` 補上確認權杖（不相容變更）：請求內容必須帶 `{"confirm":"REPAIR"}`，缺少或數值錯誤回 400 `text_repair_confirmation_required`。仍快取舊版控制台的瀏覽器按「修復亂碼標籤」會直接吃到這個 400 並讀到對應提示，直到 service worker 取到本版。
 - 百度網盤授權不再卡在上彈窗：控制台是 `https://zephyr.local`、回調頁是 `http://zephyr.local:18931/callback`，跨來源讀不到 `popup.location.href`，回調頁又自行關閉，舊邏輯拿到空 code 就提示「授權未完成」並退出，取碼介面從未被呼叫。現在輪詢結束後一律呼叫取碼介面、`code` 允許空字串，上彈窗被攔截也走伺服器端擷取的路徑；只有取碼失敗才回報錯誤，`oauth_callback_timeout` 另有專屬提示，指明這台裝置必須能開啟哪個位址。這一處取碼單獨放寬到 130 秒——伺服器端等回調要握住整整兩分鐘才回 504，控制台預設的 30 秒會先掐斷，讓專屬提示變成通用的逾時訊息。
-- 左側導覽改版：「播放裝置」釘在側欄底部成為單一入口（拓撲圖、裝置清單、軟體套件與來源在這頁內部切換），「設定」從側欄移進頂欄的帳號選單，帳號按鈕改成彈出層；行動裝置的抽屜渲染同一份清單。
 - 拓撲頁的伺服器端本機音訊收成摺疊清單：主機卡的輸出改用與終端同款的逐列清單，預設摺起，展開與否記在本機儲存因而重新載入後仍在原位；聲音確實從主機播出時強制展開且不給摺疊按鈕，正在播放的輸出不會被收進看不見的地方。
-- 前端快取：`sw.js` 的 `CACHE_VERSION` 升到 v59。
-- 統一發布：伺服器端、Linux Agent、Android 核心與 APK、建置腳本、CI、容器映像、MCP 插件與官網下載入口一律為 0.97。
-- 升級建議：從 0.96 換二進位即可，資料庫結構、曲庫索引與播放授權檔都不需要遷移；佇列的 `shuffle_order` 欄由程式自行清空，不需手工處理。轉碼播放與 DTS 環繞碟依賴 ffmpeg，U 碟自動掛載所需的 udev 鏈已在 0.96 落盤（見 [INSTALL.md](INSTALL.md)）。詳見 [CHANGELOG.md](CHANGELOG.md) 的「建議與升級注意事項」。
+- 前端快取：`sw.js` 的 `CACHE_VERSION` 升到 v60。
+- 統一發布：伺服器端、Linux Agent、Android 核心與 APK、建置腳本、CI、容器映像、MCP 插件與官網下載入口一律為 0.98。
+- 升級建議：從 0.97 起本批只換內嵌控制台與版本字串，資料庫結構、曲庫索引、播放佇列與授權檔都不涉及遷移；0.97 相對 0.96 也只是換二進位，佇列的 `shuffle_order` 欄由程式自行清空，轉碼播放與 DTS 環繞碟依賴 ffmpeg，U 碟自動掛載所需的 udev 鏈已在 0.96 落盤（見 [INSTALL.md](INSTALL.md)）。詳見 [CHANGELOG.md](CHANGELOG.md) 的「建議與升級注意事項」。
 
 ## 目前能力與界線
 
@@ -37,7 +40,7 @@ Zephyr HiFi Kit 把音樂檔案、曲庫與本機或網路播放設備接在一�
 | 智慧代理接入 | `hifihub-player` MCP 插件沿用伺服器端管理 API，提供曲庫檢索、佇列與播放控制、每設備等化；本機自動取得管理工作階段，遠端部署要自備工作階段 Cookie；不會繞過席位授權與播放門控 |
 | 維護 | 音樂資料匯出/還原、封面容量/缺失/孤兒統計與清理；曲庫匯出只含封面中繼資料，封面檔必須跟著整個資料目錄一起備份。這不是包含密碼、節點身分與原始音訊的整機備份 |
 
-以上描述的是原始碼層級的能力，不是各平台的驗收結論。0.97 依 CI 驗證流水線執行（含 Windows 實機任務與音訊建置測試），本機正式環境也持續在跑；仍不宣稱所有格式、每一台 DAC、所有 NAS 或同步多房間組態都已驗證。
+以上描述的是原始碼層級的能力，不是各平台的驗收結論。0.98 依 CI 驗證流水線執行（含 Windows 實機任務與音訊建置測試），本機正式環境也持續在跑；仍不宣稱所有格式、每一台 DAC、所有 NAS 或同步多房間組態都已驗證。
 
 ### 音訊建置怎麼選
 
@@ -50,26 +53,26 @@ Zephyr HiFi Kit 把音樂檔案、曲庫與本機或網路播放設備接在一�
 - **Android**：AAudio 會先要求獨佔模式，必要時退回共用模式；實際結果依設備與系統音訊路徑而異。
 - `ffmpeg` 為安裝期依賴：Linux 安裝腳本偵測到缺失時會自動安裝（容器鏡像已內建），Windows 啟動腳本偵測到缺失時給出 `winget install Gyan.FFmpeg` 命令，ZIP 仍不捆綁外部工具；自備的二進位可用 `HIFIHUB_FFMPEG` 指定。`ffprobe` 與 GPG 仍為按功能自行選擇的安裝項目，各功能的用途與目前解碼限制見 [INSTALL.md](INSTALL.md)；裝了這些工具不代表所有播放格式就自動可用。
 
-## 取得 0.97
+## 取得 0.98
 
-到[專案 Releases](https://github.com/Eyebright/Zephyr-HiFi-Kit/releases)選 `v0.97`，下載後核對發布用的 SHA-256 校驗碼。下表只說明檔名與用途，不代表資產已上傳完成。
+到[專案 Releases](https://github.com/Eyebright/Zephyr-HiFi-Kit/releases)選 `v0.98`，下載後核對發布用的 SHA-256 校驗碼。下表只說明檔名與用途，不代表資產已上傳完成。
 
 | 用途 | 發布資產 |
 |---|---|
-| 多架構 Linux 管理版伺服器端 | `Zephyr-HiFi-Kit-server-0.97.tar.gz` |
-| Linux 音訊版伺服器端 | `Zephyr-HiFi-Kit-server-0.97-audio-amd64.tar.gz` / `Zephyr-HiFi-Kit-server-0.97-audio-arm64.tar.gz` |
-| Windows amd64 伺服器端 | `Zephyr-HiFi-Kit-server-0.97-windows-amd64.zip` |
-| Windows amd64 伺服器端安裝程式（可選，按目前使用者安裝） | `Zephyr-HiFi-Kit-server-0.97-windows-amd64-setup.exe` |
-| Linux 管理版終端 deb | `Zephyr-HiFi-Kit-terminal-0.97-linux-amd64.deb` / `Zephyr-HiFi-Kit-terminal-0.97-linux-arm64.deb` / `Zephyr-HiFi-Kit-terminal-0.97-linux-armhf.deb` |
-| Linux 管理版終端合集 | `Zephyr-HiFi-Kit-terminal-0.97-linux.tar.gz` |
-| Linux 音訊終端包 | `Zephyr-HiFi-Kit-terminal-0.97-audio-amd64.tar.gz` / `Zephyr-HiFi-Kit-terminal-0.97-audio-arm64.tar.gz` / `Zephyr-HiFi-Kit-terminal-0.97-audio-armhf.tar.gz` |
-| Android 終端 | `Zephyr-HiFi-Kit-terminal-0.97.apk` |
-| 智慧代理插件（MCP） | `Zephyr-HiFi-Kit-mcp-plugin-0.97-windows-amd64.zip` / `-linux-amd64.zip` / `-linux-arm64.zip` |
-| 容器映像 | `ghcr.io/eyebright/zephyr-hifi-kit-server:0.97` |
+| 多架構 Linux 管理版伺服器端 | `Zephyr-HiFi-Kit-server-0.98.tar.gz` |
+| Linux 音訊版伺服器端 | `Zephyr-HiFi-Kit-server-0.98-audio-amd64.tar.gz` / `Zephyr-HiFi-Kit-server-0.98-audio-arm64.tar.gz` |
+| Windows amd64 伺服器端 | `Zephyr-HiFi-Kit-server-0.98-windows-amd64.zip` |
+| Windows amd64 伺服器端安裝程式（可選，按目前使用者安裝） | `Zephyr-HiFi-Kit-server-0.98-windows-amd64-setup.exe` |
+| Linux 管理版終端 deb | `Zephyr-HiFi-Kit-terminal-0.98-linux-amd64.deb` / `Zephyr-HiFi-Kit-terminal-0.98-linux-arm64.deb` / `Zephyr-HiFi-Kit-terminal-0.98-linux-armhf.deb` |
+| Linux 管理版終端合集 | `Zephyr-HiFi-Kit-terminal-0.98-linux.tar.gz` |
+| Linux 音訊終端包 | `Zephyr-HiFi-Kit-terminal-0.98-audio-amd64.tar.gz` / `Zephyr-HiFi-Kit-terminal-0.98-audio-arm64.tar.gz` / `Zephyr-HiFi-Kit-terminal-0.98-audio-armhf.tar.gz` |
+| Android 終端 | `Zephyr-HiFi-Kit-terminal-0.98.apk` |
+| 智慧代理插件（MCP） | `Zephyr-HiFi-Kit-mcp-plugin-0.98-windows-amd64.zip` / `-linux-amd64.zip` / `-linux-arm64.zip` |
+| 容器映像 | `ghcr.io/eyebright/zephyr-hifi-kit-server:0.98` |
 
-對外產品名稱統一為 Zephyr HiFi Kit，**內部的 `hifihub` 服務名、路徑、環境變數與 API 維持相容**。終端 deb 的 `Package:` 欄位仍是 `hifihub-agent`；`/dl/` 下管理包使用 `hifihub-agent_0.97_<arch>.deb`，音訊包使用 `hifihub-agent_0.97_<arch>_audio.deb`。不要只為了配合新名字去改現有設定。
+對外產品名稱統一為 Zephyr HiFi Kit，**內部的 `hifihub` 服務名、路徑、環境變數與 API 維持相容**。終端 deb 的 `Package:` 欄位仍是 `hifihub-agent`；`/dl/` 下管理包使用 `hifihub-agent_0.98_<arch>.deb`，音訊包使用 `hifihub-agent_0.98_<arch>_audio.deb`。不要只為了配合新名字去改現有設定。
 
-智慧代理插件與伺服器端同版本發布：解壓縮 `Zephyr-HiFi-Kit-mcp-plugin-0.97-<平台>.zip`，把裡面的 `hifihub-player` 目錄放進智慧代理的插件目錄即可；包內的 `.mcp.json` 已依平台指向對應的 `bin/hifihub-mcp`。預設連線 `http://127.0.0.1:8080` 並自動取得管理工作階段；遠端部署要自行設定 `HIFIHUB_BASE_URL` 與 `HIFIHUB_SESSION_COOKIE`。詳見[插件說明](plugins/hifihub-player/README.md)。
+智慧代理插件與伺服器端同版本發布：解壓縮 `Zephyr-HiFi-Kit-mcp-plugin-0.98-<平台>.zip`，把裡面的 `hifihub-player` 目錄放進智慧代理的插件目錄即可；包內的 `.mcp.json` 已依平台指向對應的 `bin/hifihub-mcp`。預設連線 `http://127.0.0.1:8080` 並自動取得管理工作階段；遠端部署要自行設定 `HIFIHUB_BASE_URL` 與 `HIFIHUB_SESSION_COOKIE`。詳見[插件說明](plugins/hifihub-player/README.md)。
 
 ## 快速開始
 
@@ -78,8 +81,8 @@ Zephyr HiFi Kit 把音樂檔案、曲庫與本機或網路播放設備接在一�
 解開 ZIP，在 PowerShell 中進入解壓後的同名目錄：
 
 ```powershell
-Expand-Archive -LiteralPath .\Zephyr-HiFi-Kit-server-0.97-windows-amd64.zip -DestinationPath .
-Set-Location .\Zephyr-HiFi-Kit-server-0.97-windows-amd64
+Expand-Archive -LiteralPath .\Zephyr-HiFi-Kit-server-0.98-windows-amd64.zip -DestinationPath .
+Set-Location .\Zephyr-HiFi-Kit-server-0.98-windows-amd64
 .\start.ps1
 ```
 
@@ -87,7 +90,7 @@ Set-Location .\Zephyr-HiFi-Kit-server-0.97-windows-amd64
 
 如果 PowerShell 的執行原則限制腳本，不要全域關閉執行原則；[安裝指南](INSTALL.md)給了手動設定環境變數後直接執行 EXE 的等價做法。要開放區網存取，必須明確設定 `HIFIHUB_LISTEN`、防火牆只放行給可信區網對端，並留意 TLS/反代限制。TCP 8080 是 HTTP/API/下載，TCP 7800 是 ZAT。改綁定位址不會同時開啟遠端管理員登入；在開放任何監聽之前，請先讀下面的驗證與反向代理說明。
 
-同一版另有一個 `Zephyr-HiFi-Kit-server-0.97-windows-amd64-setup.exe`：它裝的就是上面那個 ZIP 的目錄內容，按目前使用者放到 `%LOCALAPPDATA%\Zephyr-HiFi-Kit\server`，提供開始功能表入口與選用的登入自啟；不註冊 Windows 服務、不開放防火牆規則、也不動執行原則，解除安裝時只刪程式目錄、保留資料目錄。詳見 [INSTALL.md](INSTALL.md) 2.10。
+同一版另有一個 `Zephyr-HiFi-Kit-server-0.98-windows-amd64-setup.exe`：它裝的就是上面那個 ZIP 的目錄內容，按目前使用者放到 `%LOCALAPPDATA%\Zephyr-HiFi-Kit\server`，提供開始功能表入口與選用的登入自啟；不註冊 Windows 服務、不開放防火牆規則、也不動執行原則，解除安裝時只刪程式目錄、保留資料目錄。詳見 [INSTALL.md](INSTALL.md) 2.10。
 
 Windows 發行組合裡的 `dist/` 是管理版終端分發包。要真的用 Linux 終端播放，請依 [INSTALL.md](INSTALL.md) 換成同版本、相符架構的音訊分發包（安裝腳本、音訊 deb 與 `SHA256SUMS` 要一起更新），並先完成這一步再開啟自動收斂；否則管理包可能把有音訊能力的終端蓋掉。Windows 的升級是手動流程：停止播放與伺服器程序 → 完整備份資料目錄與設定 → 替換程式與分發包 → 用同一個資料路徑重新啟動。本包不承諾原地自我更新。本機來源路徑指的是伺服器端那台電腦，不是瀏覽器所在的電腦；Windows 讀取 SMB 共用時用的是伺服器端帳號的網路工作階段與共用權限。
 
@@ -98,8 +101,8 @@ Windows 發行組合裡的 `dist/` 是管理版終端分發包。要真的用 Li
 ```sh
 sudo apt-get update
 sudo apt-get install -y gnupg
-tar -xzf Zephyr-HiFi-Kit-server-0.97.tar.gz
-cd Zephyr-HiFi-Kit-server-0.97/server
+tar -xzf Zephyr-HiFi-Kit-server-0.98.tar.gz
+cd Zephyr-HiFi-Kit-server-0.98/server
 sudo ./install.sh
 curl -fsS http://127.0.0.1:8080/api/v1/health
 ```
@@ -124,7 +127,7 @@ curl -fsS http://127.0.0.1:8080/api/v1/health
 
 ## 升級與安全
 
-- **從 0.4.3 升到 0.97 必須手動安裝一次**：舊的自動更新器把先前的資產名稱硬碼在裡面，新版本沒法修正舊程序裡的資產選擇。
+- **從 0.4.3 升到 0.98 必須手動安裝一次**：舊的自動更新器把先前的資產名稱硬碼在裡面，新版本沒法修正舊程序裡的資產選擇。
 - Windows 用「停止程序 → 完整備份資料與設定 → 替換程式與分發包 → 保留原資料目錄啟動」的手動方式，不承諾自我更新。容器則換映像、保留資料磁碟區。
 - Linux 的自我更新與終端版本收斂會受啟用狀態、發布資產、驗證結果、執行權限與播放門控影響，不保證每種安裝環境都能無需人工介入完成升級。
 - 正式環境請維持 `HIFIHUB_SIGNATURE_MODE=enforce`；需要簽名驗證時安裝 GPG 並匯入可信公鑰。簽發私鑰留在離線或受控的簽名主機；發布套件裡不應有私鑰、密碼或私人曲庫。使用者自行上傳的本機套件不必自帶簽名：缺少 detached 簽名時，伺服器端會用本機金鑰代簽，入庫前再驗一次；可用 `HIFIHUB_SIGNING_KEY` 固定簽發金鑰。
@@ -137,7 +140,7 @@ curl -fsS http://127.0.0.1:8080/api/v1/health
 使用符合 `go.mod` 需求的 Go 工具鏈（目前宣告 `go 1.27.4`）。在倉庫根目錄執行：
 
 ```sh
-VERSION=0.97 sh scripts/build-release.sh
+VERSION=0.98 sh scripts/build-release.sh
 go test ./...
 go -C agent test ./...
 node --test internal/web/*.test.cjs

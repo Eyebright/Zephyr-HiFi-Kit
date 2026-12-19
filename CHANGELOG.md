@@ -9,7 +9,27 @@ Newest first; version numbers match Git tags and GitHub Releases.
 - 三段号标签（`v0.87.1`、`v0.87.2` …）= 安卓热修：只重建并发布 `Zephyr-HiFi-Kit-terminal-<版本>.apk`，服务端与终端沿用上一完整版；打标签前须把该版本同时写入 `agent/internal/androidcore/core.go` 与 `android/app/build.gradle.kts`，CI 会校验；发布后把 `docs/index.html`、`docs/zh.html` 的 APK 下载行改到新补丁号。安卓条目以 `## 0.87.1 — 安卓 …` 形式追加在本文件顶部。
 - 智能体播放插件（`plugins/hifihub-player`）随完整发布分发：`Zephyr-HiFi-Kit-mcp-plugin-<版本>-{windows-amd64,linux-amd64,linux-arm64}.zip`，插件自身保持独立 0.1.x 版本。
 
-## 0.97 — 随机队列物化与设置页维护整合（开发中，未发布）
+## 0.98 — 2026-12-19
+
+**中文**
+
+- **播放设备回到侧栏，恢复可展开分组**：0.97 收成单入口的「播放设备」重新展开为「拓扑 / 设备列表 / 软件包与源」三个子项。展开态记在 `XP.devicesOpen`，默认展开、按会话保留不持久化，与 `libraryOpen`/`playlistsOpen` 同一做法；`openDevicesTab` 驱动拓扑页的 `tpSetMode` 与软件包的 `setView`，路由镜像当前子项因而软件包视图下父项同样点亮；`xp-devices-toggle` / `xp-devices-tab` 两个动作恢复，移动端抽屉渲染同一份分组。设置仍不在侧栏单列——它已不属于导航。
+- **右上角直达设置**：`#xp-account` 账号弹层撤除，原位换成 `#xp-settings` 按钮（`data-act="settings-open"`、`data-section="profile"`），点击即打开设置页；管理员未解锁时照旧走设置页内的解锁卡片。原下拉承载的称呼编辑（设置页称呼卡）与锁定管理员（会话页脚）在设置页内全部可达，`experiencePaintAccount()` 及其调用点随之删除。
+- **词条**：`i18n.js` 的 core 目录新增三语 `settings`；`i18n-app.js` 恢复 `navDevicesTopology` / `navDevicesList` / `navDevicesPackages`，移除界面上已无引用的 `adminPreferences`；引导提示改为「可随时从设置页继续使用引导。」（三语同步）。
+- **前端缓存**：`sw.js` 的 `CACHE_VERSION` 升到 v60。
+- **测试连锁**：`experience.test.cjs` 恢复侧栏分组三条用例（导航顺序、子项路由且软件包视图父项点亮、折叠后从别处进入自动展开），顶栏断言从账号下拉改为 `#xp-settings` 按钮与 `XP.profile` 称呼状态，语言联动断言读 `#xp-settings-label`；e2e 侧 `openSettings` 收成一次单击，`openDeviceTable` / `openRemoteAuth` 与 `navigation` / `i18n` 规格改用子项选择器。前端 714 项中 711 通过，3 项失败为 site-landing 既有的 CRLF 基线；`go test ./...` 全绿。
+- **统一发布**：服务端、Linux Agent、安卓核心与 APK、构建脚本、CI、容器镜像、MCP 插件及官网下载入口统一为 0.98。
+
+**English**
+
+- **Playback devices return to the sidebar as an expandable group**: the single entry 0.97 had collapsed it into is again 拓扑 / 设备列表 / 软件包与源 — topology, device list, packages & sources. The open state lives in `XP.devicesOpen`, defaulting to open and remembered per session without persistence, exactly like `libraryOpen`/`playlistsOpen`; `openDevicesTab` drives `tpSetMode` on the devices page and `setView` for the package page, the route mirrors the active sub-tab so the parent stays lit on packages, and the `xp-devices-toggle` / `xp-devices-tab` actions are restored. The mobile drawer renders the same group. Settings deliberately stays out of the sidebar — it is no longer navigation.
+- **Settings is one click from the topbar**: the `#xp-account` popover is gone and a `#xp-settings` button (`data-act="settings-open"`, `data-section="profile"`) takes its place, opening the settings page directly; an administrator who has not unlocked still meets the unlock card inside that page. Both functions the dropdown carried — the display-name field on the profile card and the lock-administrator action in the session footer — remain reachable inside settings, and `experiencePaintAccount()` with its call sites is deleted.
+- **Catalogues**: the core section of `i18n.js` gains the three-language `settings` key, `i18n-app.js` restores `navDevicesTopology`/`navDevicesList`/`navDevicesPackages` and drops the now unreferenced `adminPreferences`, and the onboarding hint reads 可随时从设置页继续使用引导。 in all three languages.
+- **Front-end cache**: `CACHE_VERSION` in `sw.js` moves to v60.
+- **Tests follow**: `experience.test.cjs` regains the three group cases (nav order, sub-tab routing with the parent lit on packages, expanding when navigation arrives from elsewhere), the topbar assertions move from the account dropdown to the `#xp-settings` button and `XP.profile` name state, and the language-delegation case reads `#xp-settings-label`; in e2e, `openSettings` becomes a single click while `openDeviceTable`/`openRemoteAuth` and the navigation/i18n specs use the sub-entry selectors. 711 of 714 front-end tests pass — the three failures are the known site-landing CRLF baseline — and `go test ./...` is green.
+- **Unified release**: the server, Linux agent, Android core and APK, build scripts, CI default, container tags, MCP plugin and website download links all move to 0.98.
+
+## 0.97 — 2026-12-12
 
 **中文**
 
