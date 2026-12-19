@@ -52,6 +52,9 @@ I18n.register("topology", {
   ctrlNever: ["尚未使用", "尚未使用", "Not used yet"],
   actRevokeGrant: ["撤销授权", "撤銷授權", "Revoke"],
   grantRevoked: ["已撤销该控制器的播放授权。", "已撤銷該控制器的播放授權。", "That controller's playback grant was revoked."],
+  netLayer: ["网络播放设备", "網路播放裝置", "Network playback devices"],
+  netHint: ["只显示在线的网络输出；离线的会自动离开拓扑。启用、配对与移除在设备列表里进行。", "只顯示在線的網路輸出；離線的會自動離開拓撲。啟用、配對與移除在裝置列表裡進行。", "Only online network outputs appear; offline ones leave the topology on their own. Enabling, pairing and removal live in the device list."],
+  netDisabled: ["未启用", "未啟用", "Not enabled"],
   idleBtn: ["空闲链路", "空閒鏈路", "Idle links"],
   idleHint: ["开启后为就绪但未播放的输出画一条静态细线。", "開啟後為就緒但未播放的輸出畫一條靜態細線。", "Draw a static hairline to outputs that are ready but idle."],
   aggregateFail: ["拓扑聚合读取失败：{message}", "拓撲聚合讀取失敗：{message}", "The topology read failed: {message}"]
@@ -77,12 +80,13 @@ function tpNarrow() {
 function tpMotionOK() {
   try { return !window.matchMedia("(prefers-reduced-motion: reduce)").matches; } catch (e) { return true; }
 }
-// mode: what the user picked. controllers/discoveryAt/controllerAt are the slow layer's
-// own clock, so a 4 s repaint cycle does not turn into a 4 s discovery poll.
+// mode: what the user picked. The controller, network and discovery layers each keep their own
+// slow clock, so a 4 s repaint cycle does not turn into a 4 s discovery poll.
 const TOPO = {
   mode: tpStoredMode() || "map", selected: "", device: "", offline: false, playLoaded: new Set(),
   open: new Set(), serverOpen: tpServerOpenPref(),
   links: {}, idle: tpIdlePref(), controllers: null, controller: "", controllerAt: 0, controllerBlocked: false,
+  network: null, networkAt: 0, networkBlocked: false,
   discoveryAt: 0, fail: ""
 };
 
@@ -120,6 +124,11 @@ function tpDeviceState(n, d, key) {
 }
 function tpTerminals() {
   return filteredNodes().filter(n => !n.local);
+}
+// The map reads the same merged discovery list the device-list card manages, and shows only the
+// registered rows that are online right now — an offline speaker leaves without a manual refresh.
+function tpNetDevices() {
+  return Array.isArray(TOPO.network) ? TOPO.network.filter(r => r && r.online === true && r.device_key) : [];
 }
 function tpServerNode() {
   return S.nodes.find(n => n.local) || { node_id: "local", alias: "", local: true, status: "online" };
@@ -181,13 +190,19 @@ function tpMapMarkup() {
     parts.push(`<div class="tp-layer">${esc(tpT("layerTerminals"))} · ${esc(I18n.number(online.length))}</div>`);
     parts.push(online.length ? `<div class="tp-nodes">${online.map(tpNodeMarkup).join("")}</div>` : `<p class="tp-hint">${esc(tpT("noOnline"))}</p>`);
   }
+  const net = tpNetMarkup();
+  if (net) parts.push(net);
   if (TC.admin && TC.discovery.items.length) parts.push(tpPendingMarkup(TC.discovery.items));
   parts.push(tpControllerMarkup());
   if (TOPO.fail) parts.push(`<p class="tp-fail" role="status">${esc(tpT("aggregateFail", { message: TOPO.fail }))}</p>`);
   return parts.join("");
 }
 function tpServerMarkup() {
-  const n = tpServerNode(), devs = S.nodeDevs[n.node_id] || [];
+  const n = tpServerNode();
+  // AirPlay speakers are host device rows, and the network layer shows the same endpoints; a
+  // device that layer renders leaves the host's own output list so it appears exactly once.
+  const shown = new Set(tpNetDevices().map(r => r.device_key));
+  const devs = (S.nodeDevs[n.node_id] || []).filter(d => !shown.has(tpDeviceKey(n.node_id, d)));
   const live = PB.deviceKey && playbackNodeID(PB.deviceKey) === n.node_id;
   // The host opens the same detail pane as a terminal, so its card carries the node
   // identifier and the selection state; only agent-only chrome stays off it. Its outputs are
@@ -265,6 +280,24 @@ function tpControllerMarkup() {
       <span class="sub">${tpAgoCell(used, tpT("ctrlNever"))}</span>
     </article>`;
   }).join("")}</div>`;
+}
+function tpNetMarkup() {
+  const rows = tpNetDevices();
+  if (!rows.length) return "";
+  return `<div class="tp-layer">${esc(tpT("netLayer"))} · ${esc(I18n.number(rows.length))}</div>
+    <p class="tp-hint">${esc(tpT("netHint"))}</p><div class="tp-cards">${rows.map(tpNetCard).join("")}</div>`;
+}
+// A network output card keeps the two playback controls an output row already offers — use as
+// output, and stop while it is the current one. Registration and pairing stay in the list card,
+// so the switch that decides what may play keeps a single home.
+function tpNetCard(r) {
+  const key = String(r.device_key), current = key === PB.deviceKey;
+  const acts = `${current ? `<button type="button" class="btn ghost xs" data-act="play-stop" data-id="${esc(key)}" title="${esc(tpT("actStop"))}">${icon("stop", 12)}</button>` : ""}${r.enabled ? `<button type="button" class="btn ${current ? "primary" : "ghost"} xs" data-act="pb-device-pick" data-device-key="${esc(key)}" aria-pressed="${current}">${esc(tpT("devCast"))}</button>` : ""}`;
+  return `<article class="tp-card" data-tp-kind="netdev" data-net-kind="${esc(String(r.kind || ""))}" data-device-key="${esc(key)}" data-enabled="${r.enabled ? "yes" : "no"}">
+    <span class="tp-net-head"><span class="tp-dot tp-dot-online" aria-hidden="true"></span><strong>${esc(r.name || key)}</strong>${tcNetworkKindBadge(r.kind)}${r.enabled ? "" : badge(tpT("netDisabled"), "warn")}</span>
+    <span class="sub mono">${esc(r.address || tcT("notReported"))}</span>${acts ? `
+    <span class="tp-card-acts">${acts}</span>` : ""}
+  </article>`;
 }
 function tpOfflineMarkup() {
   const offline = tpTerminals().filter(n => n.status !== "online");
@@ -475,6 +508,23 @@ async function tpLoadControllers(force) {
   }
   if (tpActive()) paintTopology();
 }
+// The merged discovery list is the network layer's one read; presence writes already raise the
+// device-events revision, so a speaker going quiet reaches the map through the forced path.
+async function tpLoadNetwork(force) {
+  if (!TC.admin) { TOPO.network = null; TOPO.networkBlocked = false; return; }
+  const now = Date.now();
+  if (!force && (TOPO.networkBlocked || now - TOPO.networkAt < TP_SLOW_MS)) return;
+  TOPO.networkAt = now;
+  try {
+    const value = await api("GET", "/devices/network");
+    TOPO.network = Array.isArray(value?.devices) ? value.devices : [];
+    TOPO.networkBlocked = false;
+  } catch (e) {
+    TOPO.network = null;
+    TOPO.networkBlocked = e?.status === 403;
+  }
+  if (tpActive()) paintTopology();
+}
 async function tpTickDiscovery(force) {
   if (!TC.admin) return;
   const now = Date.now();
@@ -484,7 +534,7 @@ async function tpTickDiscovery(force) {
 }
 async function refreshTopology(force = false) {
   await refreshTerminalCenter(true);
-  await Promise.allSettled([tpTickDiscovery(force), tpLoadControllers(force)]);
+  await Promise.allSettled([tpTickDiscovery(force), tpLoadControllers(force), tpLoadNetwork(force)]);
   if (tpActive()) paintTopology();
 }
 // Writes from either half of the devices page come through here: map mode re-reads the aggregate,
@@ -535,7 +585,7 @@ document.addEventListener("click", e => {
 Object.assign(ACT, {
   "tp-mode": ds => tpSetMode(ds.mode),
   "tp-refresh": () => {
-    TOPO.playLoaded.clear(); TOPO.discoveryAt = 0; TOPO.controllerAt = 0;
+    TOPO.playLoaded.clear(); TOPO.discoveryAt = 0; TOPO.controllerAt = 0; TOPO.networkAt = 0;
     invalidateDeviceInventory();
     return refreshDeviceInventory();
   },

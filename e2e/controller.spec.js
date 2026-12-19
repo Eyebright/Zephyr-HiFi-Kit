@@ -280,6 +280,13 @@ for (const viewport of VIEWPORTS) {
         await expect(cards.locator('.tp-node-title')).toContainText(NODE_ALIAS);
         await expect(cards).toContainText('已授权');
         await expect(cards).not.toContainText('未授权');
+        // Online DLNA/AirPlay outputs render as their own card kind; the fixture environment
+        // guarantees none, so this pins the selector contract for the machines that do have them.
+        const netdevs = page.locator('#view .tp-root [data-tp-kind="netdev"]');
+        for (let i = 0; i < await netdevs.count(); i++) {
+          await expect(netdevs.nth(i)).toHaveAttribute('data-net-kind', /^(dlna|airplay)$/);
+          await expect(netdevs.nth(i)).toHaveAttribute('data-device-key', /.+::.+/);
+        }
         const devRow = device => cards.locator(`.tp-dev[data-device-key="${device.device_key}"]`);
         const output = device => devRow(device).locator('[data-act="pb-device-pick"]');
         // A phone folds the outputs under the card, so open it the way a user would.
