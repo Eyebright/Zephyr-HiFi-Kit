@@ -38,7 +38,8 @@ test("invalid base configuration fails closed", () => {
 test("all cover rendering and direct downloads use the configured base", () => {
   const app = fs.readFileSync(path.join(assets, "app.js"), "utf8");
   assert.doesNotMatch(app, /(?:src|srcset)="\/api\//);
-  assert.match(app, /fetch\(API_BASE \+ "\/keys\/trust-root.asc"\)/);
+  // The only direct fetch left in app.js is the generic api() wrapper; it must keep the base.
+  assert.match(app, /fetch\(API_BASE \+ path/);
   assert.match(fs.readFileSync(path.join(assets, "settings.js"), "utf8"), /fetch\(API_BASE \+ "\/settings\/backup"/);
   const h = harness("https://music.example");
   assert.match(h.run('coverArt("a", "b", "thumb", 22, "abc")'), /src="https:\/\/music.example\/api\/v1\/covers\/abc\//);

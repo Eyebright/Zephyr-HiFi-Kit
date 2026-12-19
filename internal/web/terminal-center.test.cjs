@@ -1180,7 +1180,7 @@ test("opening a device player closes terminal detail and passes the explicit dev
   root.innerHTML = "terminal detail"; root.firstElementChild = {};
   h.run(`PB.devices=[{node_id:'explicit',device_key:'explicit::hw:3,0',hw:'hw:3,0',name:'Living DAC',enabled:true,present:true,online:true}];
     setView=__view; S.search='keep filter'; S.sel.add('selected'); drawerCtx={kind:'node',id:'explicit'}; drawerOnClose=()=>__toast('drawer-closed');
-    ACT['tc-device-player']({id:'explicit',deviceKey:'explicit::hw:3,0'})`);
+    tcOpenTerminalPlayer('explicit','explicit::hw:3,0')`);
   assert.equal(h.run("S.view"), "devices");
   assert.equal(h.run("S.search"), "keep filter"); assert.equal(h.run("S.sel.has('selected')"), true);
   assert.equal(h.run("drawerCtx"), null); assert.equal(root.innerHTML, "");

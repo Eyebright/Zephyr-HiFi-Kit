@@ -113,10 +113,14 @@ test("finite precache covers index assets and controller additions, never server
   const h = workerHarness();
   const indexPaths = [...source("index.html").matchAll(/(?:src|href)="(\/[^"?#]+\.(?:js|css|png|svg|ico|webmanifest))"/g)]
     .map(match => match[1]);
-  for (const asset of indexPaths.filter(url => url !== "/server-config.js")) assert.ok(h.paths.includes(asset), asset);
+  for (const asset of indexPaths) assert.ok(h.paths.includes(asset), asset);
   for (const asset of ["/controller.js", "/controller.css", "/pwa.js", "/manifest.webmanifest"]) assert.ok(h.paths.includes(asset), asset);
   assert.equal(new Set(h.paths).size, h.paths.length);
+  // F2: ZEPHYR_CONFIG is inlined into the shell, so there is no external
+  // /server-config.js left to precache — an offline cold start cannot miss it.
+  assert.equal(indexPaths.includes("/server-config.js"), false);
   assert.equal(h.paths.includes("/server-config.js"), false);
+  assert.match(source("index.html"), /<script>"use strict";[\s\S]*?globalThis\.ZEPHYR_CONFIG = \{ serverBase: "" \};<\/script>/);
   assert.equal(h.paths.includes("/sw.js"), false);
   assert.equal(h.paths.some(url => /api|media|cover|stream|token|\?/.test(url)), false);
 });

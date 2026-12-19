@@ -48,6 +48,8 @@
 .tc-resources > div { display: flex; flex-direction: column; gap: 4px; }
 .tc-resources span { font-size: 12px; color: var(--muted); }
 .tc-resources strong { font-size: 16px; font-weight: 550; }
+.tc-res-cap { font-size: 12px; color: var(--muted); margin: 8px 0 4px; }
+.tc-res-cap:first-of-type { margin-top: 0; }
 .tc-advanced-details { border-top: 1px solid var(--soft); padding-top: 8px; }
 .tc-advanced-details .acts { flex-wrap: wrap; }
 .tc-ring { border-bottom: 1px solid var(--soft); padding: 14px 0; }

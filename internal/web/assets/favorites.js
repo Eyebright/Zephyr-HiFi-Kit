@@ -174,7 +174,7 @@ function paintFavoriteLibrary() {
   root.innerHTML = `<div class="fav-heading">${favoriteTabs(FV.kind, "favorite-library-kind")}<label class="fav-query">${esc(fvT("favSearch"))}<input class="inp" type="search" id="fav-search" data-voice value="${esc(lbFrame().query.q)}" placeholder="${esc(fvT("favSearchPlaceholder"))}"></label><button class="btn sm" data-act="favorite-search">${esc(fvT("search"))}</button><span class="hint">${esc(fvT("favCount", { count: I18n.number(p.total) }))}</span></div>` +
     (p.items.length ? `<div class="fav-list">${p.items.map((item, index) => favoriteRow(item, index, "library")).join("")}</div>` : empty("heart", fvT(lbFrame().query.q ? "favNoMatches" : "favEmpty"), "", true));
   const pages = Math.max(1, Math.ceil(p.total / p.page_size));
-  $("#lb-pages").innerHTML = `<div class="lb-pagination"><span>${esc(fvT("pageItems", { page: I18n.number(p.page), pages: I18n.number(pages), count: I18n.number(p.total) }))}</span><button class="btn sm" data-act="lb-page" data-page="${p.page - 1}" ${p.page <= 1 ? "disabled" : ""}>${esc(fvT("previousPage"))}</button><button class="btn sm" data-act="lb-page" data-page="${p.page + 1}" ${p.page >= pages ? "disabled" : ""}>${esc(fvT("nextPage"))}</button><label>${esc(fvT("perPage"))} <select class="inp" data-change="lb-size" aria-label="${esc(fvT("pageSize"))}">${lbOptions([24, 48, 96].map(n => [n, I18n.number(n)]), p.page_size)}</select></label></div>`;
+  $("#lb-pages").innerHTML = `<div class="lb-pagination"><span>${esc(fvT("pageItems", { page: I18n.number(p.page), pages: I18n.number(pages), count: I18n.number(p.total) }))}</span><button class="btn sm" data-act="lb-page" data-page="${p.page - 1}" ${p.page <= 1 ? "disabled" : ""}>${esc(fvT("previousPage"))}</button><button class="btn sm" data-act="lb-page" data-page="${p.page + 1}" ${p.page >= pages ? "disabled" : ""}>${esc(fvT("nextPage"))}</button></div>`;
 }
 function favoriteRecord(ds) {
   if (ds.scope === "library" && (S.view !== "library" || S.libTab !== "favorites" || LB.busy)) return null;
@@ -198,11 +198,6 @@ async function playFavorite(item) {
 }
 Object.assign(ACT, {
   "favorite-current": ds => ds.id ? changeFavorite({ kind: "track", track_id: ds.id }, ds.saved !== "true") : undefined,
-  "favorite-current-album": ds => {
-    if (!ds.id) return;
-    const menu = $("#pb-favorite-menu"); if (menu) menu.open = false;
-    return changeFavorite({ kind: "album", artist: ds.artist || "", album: ds.album || "" }, ds.saved !== "true");
-  },
   "favorite-album": ds => changeFavorite({ kind: "album", artist: ds.artist || "", album: ds.album || "" }, true),
   "album-fav": ds => toggleAlbumFavorite(ds.artist || "", ds.album || "", ds.saved !== "true"),
   "favorite-remove": ds => { const item = favoriteRecord(ds); if (item) return changeFavorite(favoriteIdentity(item), false); },

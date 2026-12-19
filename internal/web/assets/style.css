@@ -492,11 +492,6 @@ select.inp option { background: var(--card); color: var(--text); }
 .ply-queue .q-row.cur { box-shadow: inset 3px 0 0 var(--amber); }
 .ply-queue .q-row.cur .q-title { font-size: 15px; }
 .mb8 { margin-bottom: 8px; }
-.album-card {
-  border: 1px solid var(--soft); border-radius: var(--r-md); background: var(--surface);
-  padding: 10px; cursor: pointer; transition: border-color .15s, transform .15s;
-}
-.album-card:hover { border-color: rgba(var(--amber-rgb),.5); transform: translateY(-2px); }
 .al-cover {
   position: relative; aspect-ratio: 1; border-radius: var(--r-sm); margin-bottom: 8px;
   display: flex; align-items: center; justify-content: center; color: var(--violet);
@@ -508,7 +503,6 @@ select.inp option { background: var(--card); color: var(--text); }
   background: rgba(var(--bg-rgb),.72); border-radius: 6px; padding: 1px 6px;
 }
 .al-name { font-size: 13px; font-weight: 600; }
-.al-artist { font-size: 11px; color: var(--muted); }
 .al-meta { font-size: 11px; color: var(--faint); margin-top: 2px; min-width: 0; }
 .ov-album > .al-meta { flex: none; }
 /* Compact system status strip (overview bottom) */
@@ -682,9 +676,7 @@ img.cover.lb-art, img.cover.big {
 .ov-album-open { display: block; border: 0; background: transparent; text-align: left; color: var(--text); width: 100%; padding: 0; font: inherit; cursor: pointer; flex: none; }
 .ov-album-open .al-cover { width: 100%; color: var(--gold); background: linear-gradient(135deg, rgba(var(--amber-rgb),.13), rgba(var(--sand-rgb),.05) 65%, rgba(var(--stone-rgb),.14)); transition: border-color .15s; }
 .ov-album-open:hover .al-cover { border-color: var(--amber); }
-.ov-album-open .al-name, .ov-album-open .al-artist { display: block; }
-.ov-album-open .al-name { font-size: 13px; }
-.ov-album-open .al-artist { margin-top: 3px; }
+.ov-album-open .al-name { display: block; font-size: 13px; }
 .ov-album-open:disabled { cursor: default; }
 .ov-album-foot { display: flex; align-items: center; justify-content: space-between; gap: 4px; padding-top: 7px; margin-top: auto; width: 100%; flex: none; }
 .ov-album-foot .hint { font-size: 10px; color: var(--muted); flex: 1 1 auto; min-width: 0; }

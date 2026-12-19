@@ -1184,7 +1184,7 @@ test("clearing a queue empties it and stops the current playing or paused track"
 test("terminal detail opens the selected console in place; closing it keeps the dock and its poll alive", async t => {
   const h = harness(t); await h.live(); h.run("setView('nodes'); openDrawer('Terminal', '', '', '', {ctx:{kind:'node',id:'b'}})");
   const bar = h.el("player-bar"), timer = h.run("polls.get('playback')");
-  await h.run("ACT['tc-device-player']({id:'b',deviceKey:'b::hw:1'})");
+  await h.run("tcOpenTerminalPlayer('b','b::hw:1')");
   assert.equal(h.run("S.view"), "devices"); assert.equal(h.run("drawerCtx"), null); assert.equal(h.el("drawer-root").firstElementChild, null);
   assert.equal(h.run("PB.deviceKey"), deviceKey("b")); assert.equal(h.run("PLY.deviceKey"), deviceKey("b")); assert.ok(h.el("ply-body"));
   assert.equal(h.run("PB.deviceKey"), deviceKey("b")); assert.equal(h.run("polls.has('player:poll')"), false);

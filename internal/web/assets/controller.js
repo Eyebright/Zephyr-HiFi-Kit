@@ -41,8 +41,7 @@ Object.assign(ACT, {
     if (ds.target === "cast") return controllerCast();
     if (ds.target === "library") return openLibraryTab("albums");
     setView(ds.target === "devices" ? "devices" : "overview");
-  },
-  "controller-cast": () => controllerCast()
+  }
 });
 // The phone nav labels are the only controller-owned chrome left in the shell; the device
 // page itself belongs to the topology view.

@@ -129,7 +129,7 @@ test("removing a missing favorite uses its stored identity without resolving the
 });
 
 test("album action uses effective album identity and never creates track favorites", async () => {
-  const h = harness(); await h.run("ACT['favorite-current-album']({id:'a',artist:'合辑艺术家',album:'合辑',saved:'false'})");
+  const h = harness(); await h.run("ACT['favorite-album']({artist:'合辑艺术家',album:'合辑'})");
   const body = h.calls.find(c => c.method === "PUT").body;
   assert.equal(body.kind, "album"); assert.equal(body.artist, "合辑艺术家"); assert.equal(body.album, "合辑");
   assert.equal(body.track_id, undefined);

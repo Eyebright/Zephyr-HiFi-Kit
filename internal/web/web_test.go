@@ -31,13 +31,18 @@ func TestServesIndex(t *testing.T) {
 		t.Fatalf("index shell missing expected markers")
 	}
 	previous := -1
-	for _, script := range []string{"i18n.js", "i18n-app.js", "i18n-settings.js", "i18n-features.js", "i18n-errors.js", "server-config.js", "app.js", "library-browser.js", "settings.js", "experience.js", "favorites.js", "terminal-center.js", "topology.js", "terminal-install.js", "play-access.js", "controller.js", "pwa.js"} {
+	for _, script := range []string{"i18n.js", "i18n-app.js", "i18n-settings.js", "i18n-features.js", "i18n-errors.js", "app.js", "library-browser.js", "settings.js", "experience.js", "favorites.js", "terminal-center.js", "topology.js", "terminal-install.js", "play-access.js", "controller.js", "pwa.js"} {
 		marker := `<script src="/` + script + `"></script>`
 		at := strings.Index(body, marker)
 		if at <= previous || strings.Count(body, marker) != 1 {
 			t.Fatalf("script %s missing, duplicated, or out of dependency order", script)
 		}
 		previous = at
+	}
+	// F2: the endpoint config is inlined into the shell; the offline precache can
+	// no longer miss an external /server-config.js request on cold start.
+	if strings.Contains(body, `src="/server-config.js"`) || strings.Count(body, `globalThis.ZEPHYR_CONFIG = { serverBase: "" };`) != 1 {
+		t.Fatal("index must inline ZEPHYR_CONFIG instead of loading /server-config.js")
 	}
 	if !strings.Contains(body, `<link rel="stylesheet" href="/terminal-center.css">`) || strings.Contains(body, "服务下发") {
 		t.Fatal("index must load terminal-center styles without the retired delivery description")
@@ -192,7 +197,6 @@ func TestControllerAssets(t *testing.T) {
 		{"/sw.js", "javascript"},
 		{"/pwa.js", "javascript"},
 		{"/controller.js", "javascript"},
-		{"/server-config.js", "javascript"},
 		{"/controller.css", "text/css"},
 	} {
 		rec := get(t, h, asset.path)
