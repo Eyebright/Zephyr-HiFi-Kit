@@ -5,8 +5,7 @@ I18n.register("controller", {
   home: ["主页", "主頁", "Home"],
   library: ["曲库", "曲庫", "Library"],
   devices: ["播放设备", "播放裝置", "Devices"],
-  cast: ["投送", "投送", "Cast"],
-  castHint: ["选择曲目旁的投送按钮，再选择播放设备。", "選擇曲目旁的投送按鈕，再選擇播放裝置。", "Use the cast button beside a track, then choose a playback device."],
+  playlists: ["播放列表", "播放清單", "Playlists"],
   deviceHint: ["选择输出设备后，从曲库投送音乐；这里只控制播放，不修改终端配置。", "選擇輸出裝置後，從曲庫投送音樂；這裡只控制播放，不修改終端設定。", "Choose an output, then cast from the library. This view controls playback, not terminal configuration."],
   current: ["当前设备", "目前裝置", "Selected"],
   select: ["选择", "選擇", "Select"],
@@ -26,23 +25,21 @@ function controllerNav() {
   const root = $("#controller-nav");
   if (!root) return;
   root.setAttribute("aria-label", controllerT("navigation"));
-  const items = [["home", "overview", "home"], ["library", "library", "music"], ["devices", "devices", "speaker"], ["cast", "cast", "send"]];
+  const items = [["home", "overview", "home"], ["library", "library", "music"], ["devices", "devices", "speaker"], ["playlists", "playlists", "layers"]];
+  const on = target => target === "playlists" ? S.view === "library" && S.libTab === "playlists"
+    : target === "library" ? S.view === "library" && S.libTab !== "playlists"
+    : S.view === target;
   const focused = root.contains(document.activeElement) ? document.activeElement.dataset.target : "";
-  root.innerHTML = items.map(([label, target, glyph]) => `<button type="button" data-act="controller-nav" data-target="${target}"${S.view === target ? ' aria-current="page"' : ""}>${icon(glyph, 19)}<span>${esc(controllerT(label))}</span></button>`).join("");
+  root.innerHTML = items.map(([label, target, glyph]) => `<button type="button" data-act="controller-nav" data-target="${target}"${on(target) ? ' aria-current="page"' : ""}>${icon(glyph, 19)}<span>${esc(controllerT(label))}</span></button>`).join("");
   if (focused) root.querySelector(`[data-target="${focused}"]`)?.focus();
-}
-function controllerCast() {
-  openLibraryTab("tracks");
-  toast(controllerT("castHint"), "info");
 }
 Object.assign(ACT, {
   "controller-nav": ds => {
     toggleExperienceNav(false);
-    if (ds.target === "cast") return controllerCast();
     if (ds.target === "library") return openLibraryTab("albums");
+    if (ds.target === "playlists") return openLibraryTab("playlists");
     setView(ds.target === "devices" ? "devices" : "overview");
-  },
-  "controller-cast": () => controllerCast()
+  }
 });
 // The phone nav labels are the only controller-owned chrome left in the shell; the device
 // page itself belongs to the topology view.

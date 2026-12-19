@@ -43,3 +43,24 @@ test("all cover rendering and direct downloads use the configured base", () => {
   const h = harness("https://music.example");
   assert.match(h.run('coverArt("a", "b", "thumb", 22, "abc")'), /src="https:\/\/music.example\/api\/v1\/covers\/abc\//);
 });
+test("phone bottom nav leads to playlists and mirrors only the active library tab", () => {
+  const h = harness();
+  const root = { setAttribute() {}, contains: () => false, querySelector: () => null, innerHTML: "" };
+  h.elements.set("#controller-nav", root);
+  const targets = () => [...root.innerHTML.matchAll(/data-target="([^"]+)"/g)].map(m => m[1]);
+  const current = () => [...root.innerHTML.matchAll(/data-target="([^"]+)"[^>]*aria-current="page"/g)].map(m => m[1]);
+  h.run('S.view = "overview"; S.libTab = "albums"; controllerNav();');
+  assert.deepEqual(targets(), ["overview", "library", "devices", "playlists"]);
+  assert.deepEqual(current(), ["overview"]);
+  h.run('S.view = "library"; S.libTab = "albums"; controllerNav();');
+  assert.deepEqual(current(), ["library"]);
+  h.run('S.libTab = "playlists"; controllerNav();');
+  assert.deepEqual(current(), ["playlists"]);
+  assert.match(root.innerHTML, /data-target="playlists"[^>]*>.*播放列表/s);
+  assert.ok(!/data-target="cast"/.test(root.innerHTML), "the cast tab must be gone from the bottom nav");
+  h.run('globalThis.opened = []; globalThis.toggleExperienceNav = () => {}; globalThis.openLibraryTab = t => { opened.push(t); return Promise.resolve(); };');
+  h.run('ACT["controller-nav"]({ target: "playlists" });');
+  h.run('ACT["controller-nav"]({ target: "library" });');
+  assert.deepEqual(JSON.parse(h.run("JSON.stringify(opened)")), ["playlists", "albums"]);
+  assert.equal(h.run('typeof ACT["controller-cast"]'), "undefined");
+});
