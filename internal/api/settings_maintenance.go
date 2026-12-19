@@ -244,52 +244,6 @@ func (a *API) settingsMetadataOrganizationApply(w http.ResponseWriter, r *http.R
 	})(w, r)
 }
 
-// settingsAlbumRegroupPreview counts the album cards a regroup would merge;
-// read-only and never touches the audio files.
-func (a *API) settingsAlbumRegroupPreview(w http.ResponseWriter, r *http.Request) {
-	a.requireSettingsAdmin(func(w http.ResponseWriter, r *http.Request) {
-		if a.lib == nil {
-			writeErrorCode(w, http.StatusServiceUnavailable, "library_unavailable", "曲库不可用")
-			return
-		}
-		preview, err := a.lib.PreviewAlbumRegroup()
-		if err != nil {
-			writeErrorCode(w, http.StatusInternalServerError, "album_regroup_preview_failed", "读取专辑分组预览失败")
-			return
-		}
-		writeJSON(w, http.StatusOK, preview)
-	})(w, r)
-}
-
-// settingsAlbumRegroupApply writes the derived album-group columns for rows a
-// scan has not grouped yet, so an upgraded library merges without a re-scan.
-// Since 0.97 the settings console has no button for it: a full re-scan, the tag
-// repair and the missing-tag organize all regroup the rows they touch, so the
-// entry point was folded into the "重新读取全部文件" copy. The endpoint stays for
-// an upgrade backfill where reading every file is the expensive part; do not
-// treat an absent UI control as an unused route.
-func (a *API) settingsAlbumRegroupApply(w http.ResponseWriter, r *http.Request) {
-	a.requireSettingsAdmin(func(w http.ResponseWriter, r *http.Request) {
-		if a.lib == nil {
-			writeErrorCode(w, http.StatusServiceUnavailable, "library_unavailable", "曲库不可用")
-			return
-		}
-		var req struct {
-			Confirm string `json:"confirm"`
-		}
-		if err := decodeSettingsJSON(http.MaxBytesReader(w, r.Body, 4096), &req); err != nil || req.Confirm != "REGROUP" {
-			writeErrorCode(w, http.StatusBadRequest, "album_regroup_confirmation_required", "需要 REGROUP 确认才能重新分组专辑")
-			return
-		}
-		result, err := a.lib.RegroupAlbums(r.Context())
-		if err != nil {
-			writeErrorCode(w, http.StatusInternalServerError, "album_regroup_failed", "重新分组专辑失败，请刷新状态核实")
-			return
-		}
-		writeJSON(w, http.StatusOK, result)
-	})(w, r)
-}
-
 // settingsTextRepairApply rewrites damaged tags from stored paths.
 // It now demands the same confirmation contract as the other maintenance writes: a REPAIR
 // token and an idle library. This is intentionally a breaking change for a cached console —
