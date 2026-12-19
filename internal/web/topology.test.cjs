@@ -11,7 +11,7 @@ const css = fs.readFileSync(path.join(assets, "topology.css"), "utf8");
 const script = fs.readFileSync(path.join(assets, "topology.js"), "utf8");
 // Only the reads the workspace already performs, plus the approved aggregate; the topology must
 // not widen the surface.
-const KNOWN = /^GET (\/nodes|\/nodes\/[^/]+|\/nodes\/[^/]+\/(apps|commands|devices|local\/api\/status|play)|\/topology|\/jobs|\/rollouts|\/license|\/settings\/session|\/update\/fleet|\/discovery\/agents|\/play\/grants|\/health)(\?\S*)?$/;
+const KNOWN = /^GET (\/nodes|\/nodes\/[^/]+|\/nodes\/[^/]+\/(apps|commands|devices|local\/api\/status|play)|\/topology|\/jobs|\/rollouts|\/license|\/settings\/session|\/update\/fleet|\/discovery\/agents|\/play\/grants|\/devices\/network|\/health)(\?\S*)?$/;
 // The map reuses the workspace's own writes: the discovery handles and granting revocation.
 const WRITES = /^(POST \/discovery\/agents\/[^/]+\/(claim|ignore)|DELETE \/play\/grants\/[^/]+)$/;
 
@@ -42,7 +42,7 @@ function harness(opts = {}) {
   parts.svg = parts.stage.querySelector(".tp-links");
   parts.server = parts.stage.querySelector(".tp-server");
   parts.server.rect = { left: 0, top: 0, width: 600, height: 52 };
-  const h = { elements, parts, root, calls: [], timers: [], nodes: [], jobs: [], rollouts: [], commands: {}, apps: {}, devices: {}, statuses: {}, agents: [], authenticated: false, actions: [], listeners: {}, reduceMotion: false, selects: [], players: [], grants: [], grantsStatus: 0, topologyStatus: 0, links: {}, writes: [], storage: {} };
+  const h = { elements, parts, root, calls: [], timers: [], nodes: [], jobs: [], rollouts: [], commands: {}, apps: {}, devices: {}, statuses: {}, agents: [], authenticated: false, actions: [], listeners: {}, reduceMotion: false, selects: [], players: [], grants: [], grantsStatus: 0, topologyStatus: 0, links: {}, net: [], writes: [], storage: {} };
   const on = (type, fn) => { (h.listeners[type] = h.listeners[type] || []).push(fn); };
   const context = {
     console, URL, URLSearchParams, AbortController, setTimeout: fn => { h.timers.push(fn); return 1; }, clearTimeout() {}, setInterval: () => 1, clearInterval() {},
@@ -70,6 +70,7 @@ function harness(opts = {}) {
         return { available: true, grants: h.grants.map(g => Object.assign({}, g)), pending: [], ttl_days: 30 };
       }
       if (route === "/discovery/agents") return h.agents;
+      if (route === "/devices/network") return { dlna: true, airplay: true, devices: h.net.map(r => Object.assign({}, r)), candidates: [], stream_addr: "" };
       if (route === "/jobs") return h.jobs;
       if (route === "/rollouts") return h.rollouts;
       if (route === "/license") return { effective_seats: 3, builtin_seats: 3 };
@@ -112,7 +113,7 @@ function harness(opts = {}) {
   h.context = context;
   h.routes = () => h.calls.map(c => c.method + " " + c.route);
   h.fix = () => {
-    h.grants = []; h.links = {}; h.grantsStatus = 0; h.topologyStatus = 0;
+    h.grants = []; h.links = {}; h.grantsStatus = 0; h.topologyStatus = 0; h.net = [];
     const dev = (node, hw, over) => Object.assign({ node_id: node, hw, name: node + "-" + hw, enabled: true, present: true, online: true }, over);
     h.nodes = [
       { node_id: "local", alias: "", local: true, status: "online", authorized: true, arch: "x86_64" },
@@ -328,25 +329,29 @@ test("an aggregate the session cannot read falls back to the per-node path", asy
   assert.match(h.run("tpMapMarkup()"), /class="tp-fail"/, "a real failure is named, never silent");
 });
 
-test("discovery and grants ride the repaint cycle on a fifteen second clock", async () => {
+test("discovery, grants and network outputs ride the repaint cycle on a fifteen second clock", async () => {
   const h = harness();
   h.authenticated = true;
   h.fix();
   h.agents = [{ id: "found-1", ip: "10.0.0.55" }];
   h.grants = [{ id: "g1", label: "手机", ip: "10.0.0.31", created_at: 1 }];
+  const count = route => h.routes().filter(r => r === route).length;
   await h.run("refreshTopology()");
-  assert.equal(h.routes().filter(r => r === "GET /discovery/agents").length, 1, "both slow layers load on the first round");
-  assert.equal(h.routes().filter(r => r === "GET /play/grants").length, 1);
+  assert.equal(count("GET /discovery/agents"), 1, "every slow layer loads on the first round");
+  assert.equal(count("GET /play/grants"), 1);
+  assert.equal(count("GET /devices/network"), 1);
   await h.run("refreshTopology()");
-  assert.equal(h.routes().filter(r => r === "GET /discovery/agents").length, 1, "a four second repaint is not a four second discovery poll");
-  assert.equal(h.routes().filter(r => r === "GET /play/grants").length, 1);
+  assert.equal(count("GET /discovery/agents"), 1, "a four second repaint is not a four second discovery poll");
+  assert.equal(count("GET /play/grants"), 1);
+  assert.equal(count("GET /devices/network"), 1);
   await h.run("ACT['tp-refresh']()");
-  assert.equal(h.routes().filter(r => r === "GET /discovery/agents").length, 2, "an explicit refresh forces both clocks");
-  assert.equal(h.routes().filter(r => r === "GET /play/grants").length, 2);
+  assert.equal(count("GET /discovery/agents"), 2, "an explicit refresh forces every clock");
+  assert.equal(count("GET /play/grants"), 2);
+  assert.equal(count("GET /devices/network"), 2);
   h.calls.length = 0;
   h.authenticated = false;
-  await h.run("TOPO.discoveryAt = 0; TOPO.controllerAt = 0; refreshTopology()");
-  assert.deepEqual(h.routes().filter(r => r === "GET /discovery/agents" || r === "GET /play/grants"), [], "read-only sessions request neither slow layer");
+  await h.run("TOPO.discoveryAt = 0; TOPO.controllerAt = 0; TOPO.networkAt = 0; refreshTopology()");
+  assert.deepEqual(h.routes().filter(r => r === "GET /discovery/agents" || r === "GET /play/grants" || r === "GET /devices/network"), [], "read-only sessions request no slow layer");
 });
 
 test("authorized controllers are cards with a detail and a revoke, never a link", async () => {
@@ -370,6 +375,40 @@ test("authorized controllers are cards with a detail and a revoke, never a link"
   assert.deepEqual(h.routes(), ["GET /settings/session", "DELETE /play/grants/g1", "GET /play/grants"], "revoking refreshes the grant layer only");
   assert.match(JSON.stringify(h.actions), /已撤销该控制器的播放授权/);
   assert.doesNotMatch(h.run("tpMapMarkup()"), /tp-cards/, "the revoked controller leaves the map");
+});
+
+test("online network outputs join the map exactly once and leave when they go offline", async () => {
+  const h = harness();
+  h.authenticated = true;
+  h.fix();
+  // The speaker is a host device row today; the network layer must take over its single showing.
+  h.devices.local.push({ node_id: "local", hw: "airplay:aa:bb:cc", name: "客厅音箱", enabled: true, present: true, online: true });
+  const row = over => Object.assign({ registered: true, enabled: true, online: true }, over);
+  h.net = [
+    row({ kind: "dlna", node_id: "dlna-1", hw: "render", id: "uuid:1", name: "书房渲染器", address: "10.0.0.77", device_key: "dlna-1::render" }),
+    row({ kind: "airplay", node_id: "local", hw: "airplay:aa:bb:cc", id: "ap1", name: "客厅音箱", address: "10.0.0.88", device_key: "local::airplay:aa:bb:cc", enabled: false }),
+    row({ kind: "dlna", node_id: "dlna-2", hw: "render", id: "uuid:2", name: "离线渲染器", address: "10.0.0.99", device_key: "dlna-2::render", online: false })
+  ];
+  await h.run("refreshTopology()");
+  const html = h.run("tpMapMarkup()");
+  assert.match(html, /网络播放设备 · 2/, "the layer counts the online rows only");
+  assert.match(html, /data-tp-kind="netdev" data-net-kind="dlna" data-device-key="dlna-1::render" data-enabled="yes"/);
+  assert.match(html, /data-device-key="local::airplay:aa:bb:cc" data-enabled="no"/);
+  assert.match(html, /未启用/, "a registered-but-disabled output says so instead of offering itself");
+  assert.doesNotMatch(html, /离线渲染器/, "a renderer that stopped answering never reaches the map");
+  const picks = [...html.matchAll(/data-act="pb-device-pick" data-device-key="([^"]+)"/g)].map(m => m[1]);
+  assert.ok(picks.includes("dlna-1::render"), "the enabled online renderer offers itself as an output");
+  assert.deepEqual(picks.filter(k => k.startsWith("local::airplay")), [], "a registered-but-disabled output does not");
+  await h.run("TOPO.serverOpen = true");
+  const server = h.run("tpServerMarkup()");
+  assert.doesNotMatch(server, /airplay:aa:bb:cc/, "the speaker shown by the network layer is not repeated under the host");
+  assert.match(server, /1 个输出/, "the host's own output count keeps the local card and drops the speaker");
+  h.net[0].online = false;
+  await h.run("tpLoadNetwork(true)");
+  assert.doesNotMatch(h.run("tpMapMarkup()"), /书房渲染器/, "the forced read the device-events channel triggers removes the card");
+  h.calls.length = 0;
+  await h.run("refreshTopology()");
+  assert.deepEqual(h.routes().filter(r => r === "GET /devices/network"), [], "the throttled clock does not re-read between events");
 });
 
 test("a refused grants layer is dropped whole, including its selection", async () => {

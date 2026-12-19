@@ -59,6 +59,10 @@
 .tp-pending, .tp-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(222px, 1fr)); gap: 10px; }
 .tp-card { position: relative; z-index: 1; display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border: 1px dashed rgba(var(--amber-rgb),.5); border-radius: var(--r-md); background: rgba(var(--amber-rgb),.05); font-size: 12px; color: var(--muted); }
 .tp-card[data-tp-kind="controller"] { border-style: solid; border-color: var(--line); background: var(--card); }
+.tp-card[data-tp-kind="netdev"] { border-style: solid; border-color: rgba(var(--green-rgb),.32); background: var(--card); }
+.tp-card[data-tp-kind="netdev"][data-enabled="no"] { border-color: var(--line); }
+.tp-net-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.tp-net-head strong { font-size: 13px; font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
 .tp-card strong { font-size: 13px; font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
 .tp-card .sub { font-size: 11px; }
 .tp-card[data-busy="yes"] { opacity: .6; }
