@@ -400,7 +400,7 @@ const SETTINGS_I18N_ENTRIES = {
   "继续配置": ["繼續設定", "Continue setup"],
   "开始配置": ["開始設定", "Start setup"],
   "跳过，我自己配置": ["略過，我自己設定", "Skip, I’ll set it up myself"],
-  "可随时从设置 → 管理员与偏好继续使用引导。": ["可隨時從設定 → 管理員與偏好繼續使用引導。", "Resume the guide anytime from Settings → Administrator & preferences."],
+  "可随时从设置页继续使用引导。": ["可隨時從設定頁繼續使用引導。", "Resume the guide anytime from the Settings page."],
   "如沐和风，音乐随您而行！": ["如沐和風，音樂隨您而行！", "A breath of fresh air. Your music, wherever you are!"],
   "配置引导已走完，随时可以在设置中继续调整。": ["設定引導已完成，隨時可在設定中繼續調整。", "You’ve reached the end of the setup guide. You can make further changes in Settings anytime."],
   "开始聆听": ["開始聆聽", "Start listening"],

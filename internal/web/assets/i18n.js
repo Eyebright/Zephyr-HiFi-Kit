@@ -105,6 +105,7 @@ const I18n = (() => {
     connected: ["已连接", "已連線", "Connected"],
     profile: ["管理员与偏好", "管理員與偏好設定", "Administrator & preferences"],
     administrator: ["管理员", "管理員", "Administrator"],
+    settings: ["设置", "設置", "Settings"],
     alerts: ["消息中心", "訊息中心", "Messages"],
     operationLog: ["操作日志", "操作記錄", "Activity"],
     requestFailed: ["请求失败", "請求失敗", "Request failed"],

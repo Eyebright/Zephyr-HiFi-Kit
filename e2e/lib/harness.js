@@ -25,8 +25,7 @@ async function openConsole(page) {
 }
 
 async function openSettings(page, section = 'profile') {
-  await page.locator('#xp-account > summary').click();
-  await page.locator('#xp-account [data-act="settings-open"]').click();
+  await page.locator('#xp-settings').click();
   await expect(page.locator('#settings-page')).toBeVisible();
   if (section !== 'profile') {
     await page.locator(`[data-act="settings-anchor"][data-anchor="${section}"]`).click();
@@ -43,7 +42,7 @@ function nodeRow(page, alias) {
 // The seeded terminal has no agent heartbeat, so it is offline: the working list only surfaces
 // it once the 离线 chip is chosen, which is the route the product intends for offline machines.
 async function openDeviceTable(page) {
-  await page.locator('#nav [data-act="xp-devices-open"]').click();
+  await page.locator('#nav [data-act="xp-devices-tab"][data-tab="map"]').click();
   await expect(page.locator('#view')).toHaveAttribute('data-view', 'devices');
   await page.locator('[data-act="tp-mode"][data-mode="list"]').click();
   await expect(page.locator('#terminal-center')).toBeVisible();
@@ -54,7 +53,7 @@ async function openDeviceTable(page) {
 // Approving and revoking pairing happens on the playback-device page now: the remote controller
 // list sits under the node list, so a spec that manages grants opens that page in list mode.
 async function openRemoteAuth(page) {
-  await page.locator('#nav [data-act="xp-devices-open"]').click();
+  await page.locator('#nav [data-act="xp-devices-tab"][data-tab="map"]').click();
   await expect(page.locator('#view')).toHaveAttribute('data-view', 'devices');
   await page.locator('[data-act="tp-mode"][data-mode="list"]').click();
   const card = page.locator('#remote-auth-host #remote-auth-card');

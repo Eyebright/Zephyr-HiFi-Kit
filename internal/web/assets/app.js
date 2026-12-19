@@ -5828,8 +5828,6 @@ function appLanguageChanged() {
   attr("#sidebar", "aria-label", "mainNavigation"); attr("#nav", "aria-label", "mainNavigation");
   attr("#nav-backdrop", "aria-label", "closeNavigation"); attr("#mobile-nav-close", "aria-label", "closeNavigation");
   attr("#mobile-nav-toggle", "aria-label", "openNavigation");
-  attr("#xp-account-btn", "aria-label", "adminPreferences");
-  text("#xp-account-settings", "m069");
   attr(".topbar .bell", "title", "m746"); attr(".topbar .bell", "aria-label", "m746");
   attr("#player-bar", "aria-label", "m154");
   for (const [selector, key] of [["#pb-prev", "m158"], ["#pb-next", "m160"]]) {

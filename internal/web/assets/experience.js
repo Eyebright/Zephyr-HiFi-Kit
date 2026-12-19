@@ -3,7 +3,7 @@
 const XP = {
   profile: null, active: false, stage: "welcome", dismissed: false, loading: false, error: "", busy: null,
   epoch: 0, profileSeq: 0, bootstrapSeq: 0, summarySeq: 0, summary: null,
-  authenticated: false, settingsOpen: false, libraryOpen: true, playlistsOpen: true, mobileOpen: false,
+  authenticated: false, settingsOpen: false, libraryOpen: true, playlistsOpen: true, devicesOpen: true, mobileOpen: false,
   route: "", navEpoch: 0, initialized: false, media: null,
   languageSeq: 0, languageEditSeq: 0, languageBusy: false, languageLoading: false,
   languageLoaded: false, languageDraft: null, languageDirty: false, languageNotice: "", languageNoticeKind: "info",
@@ -28,8 +28,25 @@ const NAV_LIB_TABS = [
   ["composers", "navCatComposers", "edit"],
   ["folders", "navCatFolders", "folder"]
 ];
+// 播放设备 is a group again: the topology map, the working list and the package inventory are
+// three places an operator goes to, pinned in the bottom slot where 设置 used to sit.
+const NAV_DEVICE_TABS = [
+  ["map", "navDevicesTopology", "layers"],
+  ["list", "navDevicesList", "listView"],
+  ["packages", "navDevicesPackages", "box"]
+];
+function devicesSubTab() {
+  if (S.view === "packages") return "packages";
+  if (S.view !== "devices") return "";
+  return typeof TOPO !== "undefined" && TOPO.mode === "list" ? "list" : "map";
+}
+function openDevicesTab(tab) {
+  if (tab === "packages") { setView("packages"); return; }
+  if (typeof tpSetMode === "function") tpSetMode(tab === "list" ? "list" : "map");
+  if (S.view === "devices") renderSidebarNav(); else setView("devices");
+}
 function renderSidebarNav(languageOnly = false) {
-  const route = S.view + (S.view === "settings" ? ":" + SETTINGS.section : S.view === "library" ? ":" + (S.libTab || "albums") : "");
+  const route = S.view + (S.view === "settings" ? ":" + SETTINGS.section : S.view === "library" ? ":" + (S.libTab || "albums") : S.view === "devices" ? ":" + devicesSubTab() : "");
   const changed = !languageOnly && route !== XP.route;
   if (changed) {
     XP.route = route; XP.navEpoch++;
@@ -47,11 +64,11 @@ function renderSidebarNav(languageOnly = false) {
   const playlistChildren = (S.playlists || []).map(p => settingsHTML`<button type="button" class="xp-settings-link${detailId === p.id ? " active" : ""}" data-act="xp-open-playlist" data-id="${esc(p.id)}" title="${esc(p.name)}"${detailId === p.id ? ' aria-current="page"' : ""}>${icon("music", 15)}<span class="truncate">${esc(p.name)}</span><span class="xp-pl-count">${esc(I18n.number(p.count || 0))}</span></button>`).join("");
   const playlists = settingsHTML`<div class="xp-settings-group"><button type="button" class="nav-item xp-settings-toggle${auxTab && libTab === "playlists" ? " active" : ""}" data-act="xp-playlists-toggle" aria-expanded="${XP.playlistsOpen}" aria-controls="sidebar-playlists">${icon("layers", 17)}<span>${esc(appT("navPlaylists"))}</span>${icon("chevR", 14, "xp-chevron")}</button><div id="sidebar-playlists" class="xp-settings-children xp-playlist-children"${XP.playlistsOpen ? "" : " hidden"}>${playlistChildren || settingsHTML`<div class="xp-settings-empty">${esc(appT("navNoPlaylists"))}</div>`}<button type="button" class="xp-settings-link" data-act="xp-new-playlist">${icon("plus", 15)}<span>${esc(appT("navNewPlaylist"))}</span></button></div></div>`;
   const library = settingsHTML`<div class="xp-settings-group"><button type="button" class="nav-item xp-settings-toggle${libCategory ? " active" : ""}" data-act="xp-library-toggle" aria-expanded="${XP.libraryOpen}" aria-controls="sidebar-library">${icon("library", 17)}<span>${esc(appT("m066"))}</span>${icon("chevR", 14, "xp-chevron")}</button><div id="sidebar-library" class="xp-settings-children"${XP.libraryOpen ? "" : " hidden"}>${NAV_LIB_TABS.map(([tab, key, ic]) => settingsHTML`<button type="button" class="xp-settings-link${libCategory && libTab === tab ? " active" : ""}" data-act="xp-lib-tab" data-tab="${esc(tab)}"${libCategory && libTab === tab ? ' aria-current="page"' : ""}>${icon(ic, 15)}<span>${esc(appT(key))}</span></button>`).join("")}</div></div>`;
-  // Settings moved to the account menu in the topbar; the pinned bottom slot now carries
-  // 播放设备 as a single entry — the map, the list and the package page are chosen on that
-  // page itself, and the mobile drawer renders this same list.
+  // Settings lives in the topbar as a direct entry; the pinned bottom slot carries the
+  // 播放设备 group, and the mobile drawer renders this same list.
+  const devTab = devicesSubTab();
   const devicesActive = S.view === "devices" || S.view === "packages";
-  const devices = typeof controllerT === "function" ? settingsHTML`<div class="nav-bottom"><button type="button" class="nav-item${devicesActive ? " active" : ""}" data-act="xp-devices-open"${devicesActive ? ' aria-current="page"' : ""}>${icon("speaker", 17)}<span>${esc(controllerT("devices"))}</span></button></div>` : "";
+  const devices = typeof controllerT === "function" ? settingsHTML`<div class="nav-bottom"><div class="xp-settings-group"><button type="button" class="nav-item xp-settings-toggle${devicesActive ? " active" : ""}" data-act="xp-devices-toggle" aria-expanded="${XP.devicesOpen}" aria-controls="sidebar-devices">${icon("speaker", 17)}<span>${esc(controllerT("devices"))}</span>${icon("chevR", 14, "xp-chevron")}</button><div id="sidebar-devices" class="xp-settings-children"${XP.devicesOpen ? "" : " hidden"}>${NAV_DEVICE_TABS.map(([tab, key, ic]) => settingsHTML`<button type="button" class="xp-settings-link${devTab === tab ? " active" : ""}" data-act="xp-devices-tab" data-tab="${tab}"${devTab === tab ? ' aria-current="page"' : ""}>${icon(ic, 15)}<span>${esc(appT(key))}</span></button>`).join("")}</div></div></div>` : "";
   nav.innerHTML = [item(NAV[0]), library, aux("favorites", appT("navFavorites"), "heart"), playlists, devices].join("");
   if (typeof controllerNav === "function") controllerNav();
   const audit = $("#top-audit");
@@ -118,16 +135,9 @@ function experienceValidateProfile(value) {
   if ((value.onboarding_complete && value.onboarding_step !== 3) || (value.onboarding_step > 1 && !value.display_name.trim() && !(value.legacy && value.onboarding_complete))) throw new Error("管理员资料与引导进度不一致，请重新检查，不能跳过姓名设置。");
   return { display_name: value.display_name, onboarding_step: value.onboarding_step, onboarding_complete: value.onboarding_complete, legacy: value.legacy };
 }
-function experiencePaintAccount() {
-  const name = XP.profile?.display_name.trim() || "", label = $("#xp-account-label"), trigger = $("#xp-account-btn") || $("#xp-account");
-  if (label) label.textContent = name || settingsT("管理员");
-  trigger?.setAttribute("aria-label", name ? settingsT("{name} · 管理员与偏好", { name }) : settingsT("管理员与偏好"));
-  trigger?.setAttribute("title", name || settingsT("管理员与偏好"));
-}
 function experienceSetProfile(profile) {
   const changed = JSON.stringify(XP.profile) !== JSON.stringify(profile);
   XP.profile = profile;
-  experiencePaintAccount();
   if (changed) document.dispatchEvent(new CustomEvent("profile-updated", { detail: { ...profile } }));
 }
 async function refreshExperienceProfile(current = () => true) {
@@ -339,7 +349,7 @@ function experiencePaintOnboarding() {
   if (!XP.active) { root.hidden = true; root.innerHTML = ""; return; }
   if (XP.stage === "welcome") {
     const continuing = SETTINGS.session?.configured || XP.profile.onboarding_step > 1;
-    root.innerHTML = settingsHTML`<section class="xp-onboarding xp-intro card settings-page" aria-labelledby="onboarding-title"><span class="settings-eyebrow">Zephyr HiFi Kit</span><h2 tabindex="-1" id="onboarding-title">欢迎使用 Zephyr HiFi Kit</h2><p class="xp-intro-lead">只需简单3步完成配置就可开始体验</p>${experienceBrowserLanguage("onboarding-language-preference")}${experienceProgress(0)}${continuing ? settingsHTML`<p>${esc(settingsT("已保存到第 {step} 步，继续配置不会清除已有设置。", { step: settingsNumber(XP.profile.onboarding_step) }))}</p>` : ""}<div class="xp-intro-actions">${experienceButton("xp-resume", continuing ? "继续配置" : "开始配置", { primary: true })}${experienceButton("xp-skip", "跳过，我自己配置")}</div><p class="settings-small">可随时从设置 → 管理员与偏好继续使用引导。</p><div id="onboarding-error" role="status" aria-live="polite">${experienceErrorContent()}</div></section>`;
+    root.innerHTML = settingsHTML`<section class="xp-onboarding xp-intro card settings-page" aria-labelledby="onboarding-title"><span class="settings-eyebrow">Zephyr HiFi Kit</span><h2 tabindex="-1" id="onboarding-title">欢迎使用 Zephyr HiFi Kit</h2><p class="xp-intro-lead">只需简单3步完成配置就可开始体验</p>${experienceBrowserLanguage("onboarding-language-preference")}${experienceProgress(0)}${continuing ? settingsHTML`<p>${esc(settingsT("已保存到第 {step} 步，继续配置不会清除已有设置。", { step: settingsNumber(XP.profile.onboarding_step) }))}</p>` : ""}<div class="xp-intro-actions">${experienceButton("xp-resume", continuing ? "继续配置" : "开始配置", { primary: true })}${experienceButton("xp-skip", "跳过，我自己配置")}</div><p class="settings-small">可随时从设置页继续使用引导。</p><div id="onboarding-error" role="status" aria-live="polite">${experienceErrorContent()}</div></section>`;
     experienceApplyAccess(); return;
   }
   const step = experienceStep();
@@ -548,7 +558,6 @@ function experienceLanguageChanged() {
     }
     if ($("#onboarding-root")) experiencePaintOnboarding();
   });
-  experiencePaintAccount();
   if ($("#sidebar")) $("#sidebar").setAttribute("aria-label", settingsT("主导航"));
   if ($("#nav")) renderSidebarNav(true);
 }
@@ -576,11 +585,12 @@ Object.assign(ACT, {
   "xp-open-playlist": ds => { toggleExperienceNav(false); if (typeof openPlaylistPage === "function") return openPlaylistPage(ds.id); },
   "xp-new-playlist": () => { toggleExperienceNav(false); if (typeof openPlNew === "function") openPlNew([]); },
   "xp-lib-tab": ds => { toggleExperienceNav(false); if (typeof openLibraryTab === "function") return openLibraryTab(ds.tab || "albums"); },
-  "xp-devices-open": () => {
-    toggleExperienceNav(false);
-    if (S.view === "devices") return refreshCurrent();
-    setView("devices");
+  "xp-devices-toggle": () => {
+    XP.devicesOpen = !XP.devicesOpen;
+    if (XP.devicesOpen && S.view !== "devices" && S.view !== "packages") return openDevicesTab("map");
+    renderSidebarNav();
   },
+  "xp-devices-tab": ds => { toggleExperienceNav(false); return openDevicesTab(ds.tab || "map"); },
   "xp-nav-toggle": () => toggleExperienceNav(),
   "xp-nav-close": () => toggleExperienceNav(false),
   "xp-retry": () => bootstrapExperience(),

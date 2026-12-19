@@ -16,8 +16,8 @@ test('saving the server default language repaints the console and can be undone'
 
   const overview = page.locator('#nav [data-act="nav"][data-view="overview"] span');
   const heading = page.locator('#settings-page h1');
-  const devicesEntry = page.locator('#nav [data-act="xp-devices-open"] span');
-  const settingsEntry = page.locator('#xp-account-settings');
+  const devicesEntry = page.locator('#nav [data-act="xp-devices-toggle"] span');
+  const settingsEntry = page.locator('#xp-settings-label');
   const language = page.locator('#server-default-language');
 
   await expect(page.locator('html')).toHaveAttribute('lang', 'zh-CN');

@@ -745,14 +745,14 @@ img.cover.lb-art, img.cover.big {
 /* Shared popover shell: playback device, volume, play mode and sleep
    timer all use this base plus one variant class. */
 .pop { position: relative; flex: none; }
-.pop > summary, .pb-eq-btn { list-style: none; display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 9px; border-radius: 10px; border: 1px solid var(--line); background: var(--soft); color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; transition: color .15s, border-color .15s, background .15s; }
+.pop > summary, .pb-eq-btn, .xp-settings-btn { list-style: none; display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 9px; border-radius: 10px; border: 1px solid var(--line); background: var(--soft); color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; transition: color .15s, border-color .15s, background .15s; }
 .ov-filters-below { justify-content: space-between; flex-wrap: wrap; margin-bottom: 14px; }
 .kpi-link { cursor: pointer; font: inherit; text-align: left; width: 100%; transition: border-color .15s, transform .15s; }
 .kpi-link:hover { border-color: var(--gold); transform: translateY(-1px); }
 .kpi-link:hover .k-lbl { color: var(--gold); }
 .ov-lib-stats { margin-top: 16px; }
 .pop > summary::-webkit-details-marker { display: none; }
-.pop > summary:hover, .pb-eq-btn:hover { color: var(--text); border-color: var(--line-strong, rgba(var(--white-rgb),.18)); }
+.pop > summary:hover, .pb-eq-btn:hover, .xp-settings-btn:hover { color: var(--text); border-color: var(--line-strong, rgba(var(--white-rgb),.18)); }
 .pb-eq-btn[aria-expanded="true"] { border-color: rgba(var(--gold-rgb),.35); }
 .pb-eq-btn.on { color: var(--gold); border-color: rgba(var(--gold-rgb),.5); background: rgba(var(--gold-rgb),.08); }
 .pb-eq-btn[disabled] { opacity: .45; }
