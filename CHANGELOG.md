@@ -9,6 +9,20 @@ Newest first; version numbers match Git tags and GitHub Releases.
 - 三段号标签（`v0.87.1`、`v0.87.2` …）= 安卓热修：只重建并发布 `Zephyr-HiFi-Kit-terminal-<版本>.apk`，服务端与终端沿用上一完整版；打标签前须把该版本同时写入 `agent/internal/androidcore/core.go` 与 `android/app/build.gradle.kts`，CI 会校验；发布后把 `docs/index.html`、`docs/zh.html` 的 APK 下载行改到新补丁号。安卓条目以 `## 0.87.1 — 安卓 …` 形式追加在本文件顶部。
 - 智能体播放插件（`plugins/hifihub-player`）随完整发布分发：`Zephyr-HiFi-Kit-mcp-plugin-<版本>-{windows-amd64,linux-amd64,linux-arm64}.zip`，插件自身保持独立 0.1.x 版本。
 
+## 0.98 — 本地音乐文件夹可就地修正绝对目录（开发中，未发布）
+
+**中文**
+
+- **本地目录源允许就地改路径**：设置→音乐文件夹里，普通本地目录源（非 U 盘卷）的编辑表单不再把「服务端绝对目录」锁成只读，可直接改成正确位置（例如把指向失效挂载点的源修正到 NAS 的本机挂载目录）。后端 `UpdateMount` 为此开了一条窄口子：仅 `kind=local` 且非 `volume_uuid` 的行允许换 `target`，新路径照旧过绝对路径、目录存在性与 `allowedRoots` 白名单校验；保存成功后行内 `target` 与（原本非空时的）`root_path` 一并改写，挂载状态重置为未挂载，等下一次挂载/扫描按新位置核对。曲目身份是「源 ID + 相对路径」，指向同一批文件时索引原样保留，无需删源重加；U 盘卷行的路径仍由挂载守护进程决定，改路径照旧拒绝，其余类型也仍提示「添加新音乐源」。SMB 的 host/share、WebDAV 的地址与远端目录依旧不可就地更换。
+- **前端与词条**：`settings.js` 编辑表单的本地源分支移除对 `#settings-edit-path` 的只读封锁、聚焦改到路径框，说明文字换成「可就地修正绝对目录；换到新位置后请重新挂载并扫描，指向同一批文件时曲目记录保留。」；`i18n-settings.js` 删除失效键「服务端绝对目录（位置不可修改）」、补入该句三语；`sw.js` `CACHE_VERSION` v59 → v60。
+- **测试**：`sources_test.go` 原有「物理位置不可改」断言翻转为就地修正断言（校验新 `target` 经符号链接解析、状态回到未挂载），新增 `TestLocalSourcePathRepairKeepsIndexAndGuards` 覆盖移走再移回曲目身份不变、`root_path` 镜像、U 盘卷行拒绝改路径但允许改名、不存在的路径与越界路径拒绝、全程不触碰 SMB 也不删文件；`settings.test.cjs` 新增一条用例断言路径框不再只读、PATCH 体带修正后的绝对路径、相对路径在发出请求前即被拦下。
+
+**English**
+
+- **Local folder sources can now fix their absolute path in place**: in Settings → music folders, the edit form of a plain local source (not a USB volume) leaves *absolute server folder path* editable, so a source left pointing at a stale mountpoint can be corrected to the right directory (for example the local mount of a NAS share) without deleting and re-adding it. `UpdateMount` opens a narrow door for exactly this: only `kind=local` rows without a `volume_uuid` may change `target`, and the new path still passes the absolute-path, directory-existence and `allowedRoots` checks. On save, `target` (and `root_path`, when the row had one) is rewritten and the mount verdict resets to unmounted for the next mount/scan to validate. Since a track's identity is source ID plus relative path, the existing index survives when the corrected path leads to the same files. USB volume rows stay owned by the mount daemon and are still refused, and SMB host/share, WebDAV address and remote folder remain add-a-new-source territory.
+- **Front end and vocabulary**: the local branch of the editor drops the read-only sweep on `#settings-edit-path`, focuses the path field instead, and the hint now explains in-place repair; `i18n-settings.js` removes the dead key and adds the new sentence in three languages; `sw.js` `CACHE_VERSION` goes v59 → v60.
+- **Tests**: the old “physical location is immutable” assertion in `sources_test.go` flips to assert the accepted repair (resolved target, status back to unmounted), and a new test covers move-away-and-back identity preservation, the `root_path` mirror, volume-backed rows rejecting path changes while still renaming, rejection of nonexistent paths, and that no SMB call or file deletion ever happens. A new `settings.test.cjs` case asserts the field is no longer read-only, the PATCH carries the corrected absolute path, and a relative path is caught before any request.
+
 ## 0.97 — 随机队列物化与设置页维护整合（开发中，未发布）
 
 **中文**

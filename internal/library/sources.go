@@ -205,8 +205,15 @@ func (s *Service) configuredMount(id string, req AddMountRequest) (Mount, error)
 }
 
 // UpdateMount replaces editable configuration. Empty passwords retain the old
-// credential. Kind and physical location are immutable: use a new source for a
-// different location, rather than silently reassigning existing track identities.
+// credential. Kind is immutable, and so is the physical location for every
+// source except a plain local folder: use a new source to move anything else,
+// rather than silently reassigning existing track identities.
+// A plain local folder may have its absolute directory corrected in place
+// because a track's identity is the mount ID plus its path relative to that
+// directory — pointing the source back at the right root (for example a
+// mountpoint that moved) keeps the index, and the next scan reconciles it.
+// USB-volume rows are local too, but their path is decided by the mount
+// daemon, so they stay immutable.
 // For local sources Share is an optional display name; an omitted Path is kept.
 // The scan fields are the exception to the empty-value backfill: they are
 // pointers, and omitting one leaves that source's schedule untouched. Editing
@@ -256,7 +263,14 @@ func (s *Service) UpdateMount(id string, req AddMountRequest) (Mount, error) {
 	if err != nil {
 		return Mount{}, err
 	}
-	if !sameSource(old, m) {
+	// The one location change UpdateMount accepts: repairing the absolute
+	// directory of a plain local source. configuredMount has already resolved
+	// and permission-checked the new path, so this branch only decides whether
+	// the row may follow it. Volume-backed rows are excluded: their target is
+	// owned by the USB mount daemon and re-pointing one by hand would desync
+	// it from the UUID the watcher matches on.
+	localMove := old.Kind == "local" && m.Kind == "local" && old.VolumeUUID == "" && !sameSource(old, m)
+	if !sameSource(old, m) && !localMove {
 		return Mount{}, fmt.Errorf("修改源类型或实际位置请添加新音乐源")
 	}
 	if m.Kind == "smb" && old.Status == StatusMounted &&
@@ -269,11 +283,32 @@ func (s *Service) UpdateMount(id string, req AddMountRequest) (Mount, error) {
 	if m.Kind == kindBaidu && keepCredential {
 		m.Password, m.CredCipher = old.Password, old.CredCipher
 	}
-	_, err = s.db.Exec(`UPDATE mounts SET host=?,share=?,username=?,password=?,domain=?,version=?,text_encoding=?,writable=?,auto_scan=?,scan_interval_min=?,base_url=?,remote_path=?,tls_mode=?,cert_pin=?,cred_cipher=? WHERE id=?`,
-		m.Host, m.Share, m.Username, m.Password, m.Domain, m.Version, m.TextEncoding, boolInt(m.Writable),
-		m.AutoScan, m.ScanIntervalMin, m.BaseURL, m.RemotePath, m.TLSMode, m.CertPin, m.CredCipher, id)
+	// The editable columns are one UPDATE. target and root_path join the set
+	// list only for a local path repair, so every other edit keeps writing the
+	// same columns it always has; root_path is mirrored only when the row
+	// carried one, matching the migration rule that an empty root_path means
+	// "the library layer fills it at use".
+	set := `host=?,share=?,username=?,password=?,domain=?,version=?,text_encoding=?,writable=?,auto_scan=?,scan_interval_min=?,base_url=?,remote_path=?,tls_mode=?,cert_pin=?,cred_cipher=?`
+	args := []any{m.Host, m.Share, m.Username, m.Password, m.Domain, m.Version, m.TextEncoding, boolInt(m.Writable),
+		m.AutoScan, m.ScanIntervalMin, m.BaseURL, m.RemotePath, m.TLSMode, m.CertPin, m.CredCipher}
+	if localMove {
+		set += `,target=?`
+		args = append(args, m.Target)
+		if old.RootPath != "" {
+			set += `,root_path=?`
+			args = append(args, m.Target)
+		}
+	}
+	args = append(args, id)
+	_, err = s.db.Exec(`UPDATE mounts SET `+set+` WHERE id=?`, args...)
 	if err != nil {
 		return Mount{}, err
+	}
+	if localMove {
+		// The old location's mounted/unmounted verdict says nothing about the
+		// new one; start from unmounted so Mount re-validates and the next scan
+		// or scheduled pass picks the source up against the repaired path.
+		s.setStatus(id, StatusUnmounted, "", 0)
 	}
 	// The scheduler reads the mount rows itself, so a saved change only needs the
 	// loop woken to be timed against the new interval — plus an abort when the

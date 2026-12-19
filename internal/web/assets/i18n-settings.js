@@ -241,7 +241,7 @@ const SETTINGS_I18N_ENTRIES = {
   "同一网盘目录已经添加过，已复用现有音乐源与索引。": ["相同網盤目錄已新增過，已重用現有音樂來源與索引。", "This drive folder was already added, so the existing source and index were reused."],
   "WebDAV 音乐源已添加，请先挂载再更新扫描。": ["WebDAV 音樂來源已新增，請先掛載再更新掃描。", "WebDAV music source added. Mount it, then run Update scan."],
   "关闭": ["關閉", "Close"],
-  "服务端绝对目录（位置不可修改）": ["伺服器絕對目錄（位置無法修改）", "Absolute server folder path (location cannot be changed)"],
+  "可就地修正绝对目录；换到新位置后请重新挂载并扫描，指向同一批文件时曲目记录保留。": ["可就地修正絕對目錄；換到新位置後請重新掛載並掃描，指向同一批檔案時曲目記錄保留。", "The absolute folder path can be corrected here. Remount and rescan after moving it elsewhere; pointing at the same files keeps the existing track records."],
   "音乐源名称": ["音樂來源名稱", "Music source name"],
   "主机": ["主機", "Host"],
   "共享名": ["共用名稱", "Share name"],
