@@ -35,6 +35,19 @@ const (
 	KindVolumePending     = "volume_pending"
 	KindDiskSpace         = "disk_space"
 	KindFleetUpdateFailed = "fleet_update_failed"
+	// Terminal health rules (T21①): a node the offline sweep has given up on,
+	// and the whole-machine temperature/CPU thresholds from its last heartbeat.
+	KindNodeOffline = "node_offline"
+	KindNodeTemp    = "node_temp"
+	KindNodeCPU     = "node_cpu"
+)
+
+// Default terminal-health thresholds. 80°C is where a passively cooled terminal
+// starts throttling, and a machine pinned at 90% CPU cannot keep a ZAT stream
+// fed; both are deliberately conservative defaults, not tuned per hardware.
+const (
+	NodeTempThresholdC  = 80.0
+	NodeCPUThresholdPct = 90.0
 )
 
 // AckSilenceSeconds is the quiet window that an acknowledgement opens for its
@@ -170,6 +183,11 @@ func (s *Service) Scan() (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	health, err := s.scanNodeHealth(nodes, now)
+	if err != nil {
+		return count, err
+	}
+	count += health
 	for _, n := range nodes {
 		st, err := s.cmds.OSUpdates(n.NodeID)
 		if err == nil && st.RebootRequired {
@@ -416,6 +434,59 @@ func (s *Service) Scan() (int, error) {
 					return count, err
 				}
 			}
+		}
+	}
+	return count, nil
+}
+
+// scanNodeHealth applies the terminal-health rules over one fleet listing. The
+// offline verdict is exactly SweepOffline's: a node the sweep already marked, or
+// one whose heartbeat is older than its own offline_after window while still
+// shown online (the sweep runs right before Scan in the server loop, so the two
+// agree; the direct check keeps the rule honest even if the sweep is skipped).
+// The host row is excluded for the same reason the sweep excludes it, and DLNA
+// renderers are excluded because their liveness comes from discovery — a
+// switched-off speaker is a normal state, not an incident. Every raise goes
+// through upsertOpen, so an acknowledged kind+node stays quiet for
+// AckSilenceSeconds; a cleared condition auto-resolves its open alert.
+func (s *Service) scanNodeHealth(nodes []domain.Node, now int64) (int, error) {
+	count := 0
+	raise := func(kind, nodeID, severity, msg string) error {
+		raised, err := s.upsertOpen(kind, nodeID, severity, msg, now)
+		if raised {
+			count++
+		}
+		return err
+	}
+	for _, n := range nodes {
+		if domain.IsLocalNode(n) || domain.IsDLNANode(n) {
+			continue
+		}
+		offline := n.Status == domain.NodeOffline ||
+			(n.Status == domain.NodeOnline && n.LastSeen < now-int64(n.OfflineAfter))
+		if offline {
+			msg := fmt.Sprintf("终端 %s 已离线，超过 %d 秒无心跳", n.Alias, n.OfflineAfter)
+			if err := raise(KindNodeOffline, n.NodeID, domain.SeverityWarning, msg); err != nil {
+				return count, err
+			}
+		} else if err := s.resolveByKind(KindNodeOffline, n.NodeID); err != nil {
+			return count, err
+		}
+		if n.TempC >= NodeTempThresholdC {
+			msg := fmt.Sprintf("终端 %s 温度 %.0f°C，达到告警阈值 %.0f°C", n.Alias, n.TempC, NodeTempThresholdC)
+			if err := raise(KindNodeTemp, n.NodeID, domain.SeverityCritical, msg); err != nil {
+				return count, err
+			}
+		} else if err := s.resolveByKind(KindNodeTemp, n.NodeID); err != nil {
+			return count, err
+		}
+		if n.CPU >= NodeCPUThresholdPct {
+			msg := fmt.Sprintf("终端 %s 整机 CPU %.0f%%，达到告警阈值 %.0f%%", n.Alias, n.CPU, NodeCPUThresholdPct)
+			if err := raise(KindNodeCPU, n.NodeID, domain.SeverityWarning, msg); err != nil {
+				return count, err
+			}
+		} else if err := s.resolveByKind(KindNodeCPU, n.NodeID); err != nil {
+			return count, err
 		}
 	}
 	return count, nil

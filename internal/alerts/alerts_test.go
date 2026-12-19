@@ -220,3 +220,158 @@ func TestVolumeSizeText(t *testing.T) {
 		t.Errorf("512MiB = %q", got)
 	}
 }
+
+// healthNode builds one fleet row for scanNodeHealth; kind defaults to an agent
+// terminal because the local host and DLNA renderers must never raise these.
+func healthNode(id string) domain.Node {
+	return domain.Node{NodeID: id, Alias: id, Kind: domain.NodeKindAgent,
+		Status: domain.NodeOnline, LastSeen: time.Now().Unix(), OfflineAfter: 90}
+}
+
+func listKinds(t *testing.T, s *Service, status string) map[string]int {
+	t.Helper()
+	list, err := s.List(status)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]int{}
+	for _, a := range list {
+		out[a.Kind]++
+	}
+	return out
+}
+
+func TestNodeOfflineAlert(t *testing.T) {
+	now := time.Now().Unix()
+	s := openStore(t, filepath.Join(t.TempDir(), "alerts.db"))
+	n := healthNode("n-1")
+	n.Status = domain.NodeOffline
+
+	if count, err := s.scanNodeHealth([]domain.Node{n}, now); err != nil || count != 1 {
+		t.Fatalf("offline raise count=%d err=%v", count, err)
+	}
+	if got := listKinds(t, s, domain.AlertOpen); got[KindNodeOffline] != 1 || len(got) != 1 {
+		t.Fatalf("open alerts = %v, want one %s", got, KindNodeOffline)
+	}
+	// A still-offline node refreshes the same row instead of opening another.
+	if count, err := s.scanNodeHealth([]domain.Node{n}, now+60); err != nil || count != 1 {
+		t.Fatalf("repeat count=%d err=%v", count, err)
+	}
+	if got := listKinds(t, s, domain.AlertOpen); got[KindNodeOffline] != 1 {
+		t.Fatalf("open alerts after repeat = %v", got)
+	}
+	// Acknowledging silences the kind+node for the whole window.
+	open, err := s.List(domain.AlertOpen)
+	if err != nil || len(open) != 1 {
+		t.Fatalf("list open: %v %v", open, err)
+	}
+	ackThenSetAckAt(t, s, open[0].ID, now+60)
+	if count, err := s.scanNodeHealth([]domain.Node{n}, now+120); err != nil || count != 0 {
+		t.Fatalf("silenced offline count=%d err=%v", count, err)
+	}
+	if got := listKinds(t, s, domain.AlertOpen); len(got) != 0 {
+		t.Fatalf("open alerts inside the silence window = %v", got)
+	}
+	// Resolving ends the silence window early. Back online, nothing raises; a
+	// heartbeat that merely aged past offline_after raises again through the
+	// sweep's own predicate while the row is still shown online.
+	if _, err := s.Resolve(open[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	n.Status = domain.NodeOnline
+	n.LastSeen = now + 120
+	if count, err := s.scanNodeHealth([]domain.Node{n}, now+180); err != nil || count != 0 {
+		t.Fatalf("online count=%d err=%v", count, err)
+	}
+	n.LastSeen = now + 180 - int64(n.OfflineAfter) - 1
+	if count, err := s.scanNodeHealth([]domain.Node{n}, now+180); err != nil || count != 1 {
+		t.Fatalf("stale-heartbeat count=%d err=%v, want the sweep predicate to raise", count, err)
+	}
+}
+
+func TestNodeTempAlert(t *testing.T) {
+	now := time.Now().Unix()
+	s := openStore(t, filepath.Join(t.TempDir(), "alerts.db"))
+	n := healthNode("n-1")
+	n.TempC = NodeTempThresholdC // exactly at the threshold counts as over
+
+	if count, err := s.scanNodeHealth([]domain.Node{n}, now); err != nil || count != 1 {
+		t.Fatalf("temp raise count=%d err=%v", count, err)
+	}
+	if got := listKinds(t, s, domain.AlertOpen); got[KindNodeTemp] != 1 || len(got) != 1 {
+		t.Fatalf("open alerts = %v, want one %s", got, KindNodeTemp)
+	}
+	// Acknowledgement hysteresis: still hot, but quiet inside the window.
+	open, _ := s.List(domain.AlertOpen)
+	ackThenSetAckAt(t, s, open[0].ID, now)
+	if count, err := s.scanNodeHealth([]domain.Node{n}, now+60); err != nil || count != 0 {
+		t.Fatalf("silenced temp count=%d err=%v", count, err)
+	}
+	if got := listKinds(t, s, domain.AlertOpen); len(got) != 0 {
+		t.Fatalf("open alerts inside the silence window = %v", got)
+	}
+	// Cooling below the threshold auto-resolves the acknowledged row's kind.
+	n.TempC = NodeTempThresholdC - 1
+	n.LastSeen = now + 120
+	if _, err := s.scanNodeHealth([]domain.Node{n}, now+120); err != nil {
+		t.Fatal(err)
+	}
+	if got := listKinds(t, s, domain.AlertAck); got[KindNodeTemp] != 1 {
+		t.Fatalf("acked alerts = %v, want the entry kept", got)
+	}
+}
+
+func TestNodeCPUAlert(t *testing.T) {
+	now := time.Now().Unix()
+	s := openStore(t, filepath.Join(t.TempDir(), "alerts.db"))
+	n := healthNode("n-1")
+	n.CPU = NodeCPUThresholdPct
+
+	if count, err := s.scanNodeHealth([]domain.Node{n}, now); err != nil || count != 1 {
+		t.Fatalf("cpu raise count=%d err=%v", count, err)
+	}
+	if got := listKinds(t, s, domain.AlertOpen); got[KindNodeCPU] != 1 || len(got) != 1 {
+		t.Fatalf("open alerts = %v, want one %s", got, KindNodeCPU)
+	}
+	open, _ := s.List(domain.AlertOpen)
+	ackThenSetAckAt(t, s, open[0].ID, now)
+	if count, err := s.scanNodeHealth([]domain.Node{n}, now+60); err != nil || count != 0 {
+		t.Fatalf("silenced cpu count=%d err=%v", count, err)
+	}
+	// Resolving ends the silence window; recovery leaves nothing open, and a new
+	// spike afterwards is a fresh event.
+	if _, err := s.Resolve(open[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	n.CPU = 10
+	// Heartbeats keep arriving: without this the node would cross OfflineAfter
+	// and node_offline would join the count, masking the CPU semantics.
+	n.LastSeen = now + 120
+	if _, err := s.scanNodeHealth([]domain.Node{n}, now+120); err != nil {
+		t.Fatal(err)
+	}
+	if got := listKinds(t, s, domain.AlertResolved); got[KindNodeCPU] != 1 {
+		t.Fatalf("resolved alerts = %v, want the recovered entry", got)
+	}
+	n.CPU = 95
+	if count, err := s.scanNodeHealth([]domain.Node{n}, now+180); err != nil || count != 1 {
+		t.Fatalf("re-spike count=%d err=%v", count, err)
+	}
+}
+
+// The host row and DLNA renderers never raise node health alerts: the host has
+// no agent heartbeat to miss, and a switched-off renderer is a normal state.
+func TestNodeHealthSkipsHostAndDLNA(t *testing.T) {
+	now := time.Now().Unix()
+	s := openStore(t, filepath.Join(t.TempDir(), "alerts.db"))
+	host := healthNode("local")
+	host.Kind, host.Status = domain.NodeKindLocal, domain.NodeOffline
+	dlna := healthNode("n-dlna")
+	dlna.Kind, dlna.Status, dlna.TempC, dlna.CPU = domain.NodeKindDLNA, domain.NodeOffline, 99, 99
+	if count, err := s.scanNodeHealth([]domain.Node{host, dlna}, now); err != nil || count != 0 {
+		t.Fatalf("count=%d err=%v, want silence for host and dlna rows", count, err)
+	}
+	if got := listKinds(t, s, domain.AlertOpen); len(got) != 0 {
+		t.Fatalf("open alerts = %v, want none", got)
+	}
+}

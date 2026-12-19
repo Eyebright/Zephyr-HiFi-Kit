@@ -1590,7 +1590,6 @@ test("album groups use the server group artist and keep localized various artist
   assert.equal(h.run("ovLibAlbumCount(S.tracks)"), 4);
   assert.equal(h.run("albumKey(albumGroups().find(g => g.album === 'HIFI试音极品1·完美女声精选'))"), JSON.stringify(["Various Artists", "HIFI试音极品1·完美女声精选"]));
   assert.equal(h.run("artistLabel('Various Artists')"), "群星");
-  assert.match(h.run("albumCard(albumGroups().find(g => g.album === 'HIFI试音极品1·完美女声精选'), 0, false)"), /al-artist[^>]*>群星<\/div>/);
   assert.match(h.run("ovAlbumCard(albumGroups().find(g => g.album === 'HIFI试音极品1·完美女声精选'))"), /data-name="Various Artists"[^>]*>群星<\/button>/);
   h.run("I18n.setPreference('en')");
   assert.equal(h.run("artistLabel('Various Artists')"), "Various Artists");

@@ -181,8 +181,6 @@ func (a *API) routes() {
 	a.adminScope("GET /api/v1/settings/maintenance/orphan-covers-preview", a.settingsOrphanCoverPreview)
 	a.adminScope("GET /api/v1/settings/maintenance/metadata-preview", a.settingsMetadataOrganizationPreview)
 	a.adminScope("POST /api/v1/settings/maintenance/metadata-organize", a.withLibraryMaintenance(a.settingsMetadataOrganizationApply))
-	a.adminScope("GET /api/v1/settings/maintenance/album-regroup-preview", a.settingsAlbumRegroupPreview)
-	a.adminScope("POST /api/v1/settings/maintenance/album-regroup", a.withLibraryMaintenance(a.settingsAlbumRegroupApply))
 	a.registerSettingsCoverRoutes()
 	a.registerSettingsLyricsRoutes()
 	a.adminScope("POST /api/v1/settings/backup", a.exportSettingsBackup)

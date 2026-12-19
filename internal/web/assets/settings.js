@@ -1325,6 +1325,9 @@ async function settingsBaiduAuth() {
   // optimisation and never a precondition for finishing the authorization.
   const popup = window.open(authResult.auth_url, "baidu_auth", "width=600,height=700,scrollbars=yes");
   const code = await new Promise((resolve) => {
+    // F9 exemption: this probe deliberately has no document.hidden guard. While the user
+    // works inside the OAuth popup the console tab is always hidden, so gating on
+    // visibility would stop the authorization-code detection exactly when it must run.
     const check = setInterval(() => {
       if (!popup || popup.closed) { clearInterval(check); resolve(""); return; }
       try {

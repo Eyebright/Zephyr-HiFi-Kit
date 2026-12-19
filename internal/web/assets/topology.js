@@ -87,7 +87,7 @@ const TOPO = {
   open: new Set(), serverOpen: tpServerOpenPref(),
   links: {}, idle: tpIdlePref(), controllers: null, controller: "", controllerAt: 0, controllerBlocked: false,
   network: null, networkAt: 0, networkBlocked: false,
-  discoveryAt: 0, fail: ""
+  discoveryAt: 0, fail: "", busy: null
 };
 
 function tpActive() {
@@ -532,10 +532,18 @@ async function tpTickDiscovery(force) {
   TOPO.discoveryAt = now;
   await refreshTerminalDiscovery($("#terminal-center"), TC.epoch);
 }
+// F9: the view poll, the device-events inventory pass and an explicit tp-refresh can all
+// reach the map at once. Concurrent callers share one in-flight promise (the TC.busy merge),
+// so overlapping rounds cannot race their writes into TOPO and S.
 async function refreshTopology(force = false) {
-  await refreshTerminalCenter(true);
-  await Promise.allSettled([tpTickDiscovery(force), tpLoadControllers(force), tpLoadNetwork(force)]);
-  if (tpActive()) paintTopology();
+  if (TOPO.busy) return TOPO.busy;
+  const work = (async () => {
+    await refreshTerminalCenter(true);
+    await Promise.allSettled([tpTickDiscovery(force), tpLoadControllers(force), tpLoadNetwork(force)]);
+    if (tpActive()) paintTopology();
+  })();
+  TOPO.busy = work;
+  try { return await work; } finally { if (TOPO.busy === work) TOPO.busy = null; }
 }
 // Writes from either half of the devices page come through here: map mode re-reads the aggregate,
 // list mode keeps the workspace's per-node refresh.
@@ -587,7 +595,12 @@ Object.assign(ACT, {
   "tp-refresh": () => {
     TOPO.playLoaded.clear(); TOPO.discoveryAt = 0; TOPO.controllerAt = 0; TOPO.networkAt = 0;
     invalidateDeviceInventory();
-    return refreshDeviceInventory();
+    if (!tpActive()) return refreshDeviceInventory();
+    // F9: the map rides the busy merge in refreshTopology instead of firing a bare
+    // inventory round on top of the debounce it just scheduled; disarming the pending
+    // flag leaves the player bar to pick up the bumped revision on its own clock.
+    DEVICE_EVENTS.pending = false;
+    return refreshTopology(true);
   },
   "tp-idle": () => tpSetIdle(!TOPO.idle),
   "tp-server-devs": () => {

@@ -163,10 +163,6 @@ function catBadge(c) {
   const m = { renderer: appT("m041"), dependency: appT("m042"), tool: appT("m043"), source: appT("m044"), core: appT("m045"), audio: appT("m046"), streamer: appT("m047") };
   return badge(m[c] || c || appT("m048"), "violet");
 }
-function lcBadge(lc) {
-  const m = { available: [appT("m049"), "ok"], deprecated: [appT("m050"), "warn"], revoked: [appT("m051"), "err"] };
-  const x = m[lc] || [lc || appT("m049"), "muted"]; return badge(x[0], x[1]);
-}
 function resultBadge(r) {
   const s = String(r || "").toLowerCase();
   if (["ok", "success", "allowed", "done", "pass"].includes(s)) return badge(appT("m052"), "ok");
@@ -533,6 +529,19 @@ function setView(v) {
 // Alerts and terminal OS update state are management reads: a play session asking for
 // them would only write a denial into the operation log on every poll.
 function canManage() { return typeof settingsAdmin !== "function" || settingsAdmin(); }
+// F9: globalTick, refreshOverview and refetchAlerts all fetch /alerts concurrently.
+// Each fetch claims the next sequence number when it starts; a response only lands
+// in S.alerts while it is still the newest claim, so a slow stale poll can never
+// overwrite a newer ack/resolve refetch (or vice versa).
+let alertsSeq = 0;
+function adoptAlerts(al, seq) {
+  if (seq !== alertsSeq) return false;
+  S.alerts = Array.isArray(al) ? al : [];
+  paintBell();
+  if (drawerCtx && drawerCtx.kind === "alerts") paintAlerts();
+  if (S.view === "overview") paintOverviewKpis();
+  return true;
+}
 async function globalTick() {
   try {
     const h = await api("GET", "/health");
@@ -540,13 +549,10 @@ async function globalTick() {
     const bv = $("#brand-ver"); if (bv) bv.textContent = h && h.version ? ("v" + h.version) : "v—";
     paintConn();
   } catch (e) { /* connection state handled in api */ }
-  if (!canManage()) { S.alerts = []; paintBell(); return; }
+  if (!canManage()) { alertsSeq++; S.alerts = []; paintBell(); return; }
+  const seq = ++alertsSeq;
   try {
-    const al = await api("GET", "/alerts");
-    S.alerts = Array.isArray(al) ? al : [];
-    paintBell();
-    if (drawerCtx && drawerCtx.kind === "alerts") paintAlerts();
-    if (S.view === "overview") paintOverviewKpis();
+    adoptAlerts(await api("GET", "/alerts"), seq);
   } catch (e) { /* non-fatal */ }
 }
 function paintBell() {
@@ -593,6 +599,9 @@ async function refreshOverview() {
   if (S.view !== "overview" || OV.busy) return;
   OV.busy = true;
   const epoch = OV.epoch;
+  // F9: the alerts fetch joins the shared sequence so a globalTick response that
+  // lands later cannot overwrite this newer overview snapshot (or vice versa).
+  const alertSeq = canManage() ? ++alertsSeq : 0;
   try {
     // Home must not drag the whole catalog on screen: new-albums and stats are
     // precomputed server-side, /tracks loads only when a view needs it.
@@ -619,7 +628,7 @@ async function refreshOverview() {
     }
     S.metrics = metrics;
     if (Array.isArray(jobs)) S.jobs = jobs;
-    if (Array.isArray(alerts)) S.alerts = alerts;
+    if (Array.isArray(alerts) && alertSeq === alertsSeq) S.alerts = alerts;
     OV.loaded = true;
     paintBell(); paintOverview();
     if (typeof refreshFavoritePreview === "function") refreshFavoritePreview();
@@ -1202,7 +1211,8 @@ function paintPlayerBar() {
     if (converted) mqaBadge.innerHTML = codecMark("pcm", "DSD→PCM");
     else if (dop) mqaBadge.innerHTML = codecMark("dsd", "DSD");
     else if (mqa) mqaBadge.innerHTML = codecMark("mqa", "MQA");
-    mqaBadge.title = converted ? appT("dsdConverted") : dop ? (p.bit_perfect ? appT("dopBitPerfect") : appT("dopBadge")) : (p.bit_perfect ? appT("mqaBitPerfect") : appT("mqaBadge"));
+    const convTip = converted ? [appT("dsdConverted"), ratePairTip(p)].filter(Boolean).join(" · ") : "";
+    mqaBadge.title = convTip || (dop ? (p.bit_perfect ? appT("dopBitPerfect") : appT("dopBadge")) : (p.bit_perfect ? appT("mqaBitPerfect") : appT("mqaBadge")));
   }
   const rate = p.rate || (t && t.rate) || 0;
   const total = active ? Math.max(0, p.duration_ms || (t && t.duration_ms) || 0) : 0;
@@ -1333,7 +1343,6 @@ function albumGroups() {
   ALBUM_GROUPS_CACHE.set(S.tracks, out);
   return out;
 }
-function filteredAlbums() { return albumGroups().filter(g => hit(g.artist, g.album)); }
 function albumKey(g) { return JSON.stringify([g.artist || "", g.album || ""]); }
 function albumByKey(key) { return albumGroups().find(g => albumKey(g) === key); }
 function genreNames(raw) {
@@ -1351,14 +1360,6 @@ function albumGroupMeta(g) {
 }
 function albumGroupArtist(g) {
   return g.artist || trackGroupArtist(g.tracks[0]) || "";
-}
-function albumCard(g, i, sm) {
-  return `<div class="album-card ${sm ? "sm" : ""}" data-act="album-open" data-ak="${esc(albumKey(g))}" role="button" tabindex="0">
-    <div class="al-cover">${albumCoverHash(g) ? `<img class="al-img" src="${esc(coverURL(albumCoverHash(g), 384))}" alt="" loading="lazy">` : icon("disc", sm ? 22 : 30)}<span class="al-cnt mono">${appH("m151", { count: appN(g.tracks.length) })}</span></div>
-    <div class="al-name truncate">${esc(g.album || appT("m128"))}</div>
-    <div class="al-artist truncate">${esc(artistLabel(g.artist) || appT("m117"))}</div>
-    ${sm ? "" : `<div class="al-meta mono">${fmtDur(g.ms)}</div>`}
-  </div>`;
 }
 
 /* ================= NODES ================= */
@@ -2935,13 +2936,6 @@ async function aptSrcDel(id) {
   } catch (e) { toast(e.message, "err"); }
 }
 const jobNodes = j => (Array.isArray(j.node_ids) && j.node_ids.length) ? j.node_ids : (j.node_id ? [j.node_id] : []);
-function jobProgress(j) {
-  if (jobState(j) === "done") return 100;
-  const ph = j.phases || [];
-  if (!ph.length) return 0;
-  const done = ph.filter(p => p.state === "ok" || p.state === "skipped").length;
-  return clamp(Math.round(done / ph.length * 100), 0, 100);
-}
 function currentPhase(j) {
   const ph = j.phases || [];
   return ph.find(p => p.state === "running") || ph.slice().reverse().find(p => p.state !== "pending") || ph[0] || { name: jobState(j), state: "" };
@@ -3396,27 +3390,6 @@ async function keyTrust(id) {
     await refreshKeys();
   } catch (e) { toast(e.message, "err"); }
 }
-async function keyExport() {
-  try {
-    const r = await fetch(API_BASE + "/keys/trust-root.asc");
-    if (!r.ok) {
-      const text = await r.text();
-      let data = null; try { data = JSON.parse(text); } catch (e) { /* non-JSON response */ }
-      const err = new Error(I18n.message(data, appT("exportFailed", { status: r.status })));
-      err.status = r.status; err.data = data; err.code = data && (data.code || data.error?.code);
-      err.rawMessage = data?.error?.message || data?.error || data?.message || text;
-      throw err;
-    }
-    const text = await r.text();
-    if (!text.trim()) { toast(appT("m736"), "warn"); return; }
-    const url = URL.createObjectURL(new Blob([text], { type: "application/pgp-keys" }));
-    const a = document.createElement("a");
-    a.href = url; a.download = "trust-root.asc";
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 4000);
-    toast(appT("m737"), "ok");
-  } catch (e) { toast(e.message, "err"); }
-}
 
 /* ================= AUDIT ================= */
 function shellAudit() {
@@ -3666,11 +3639,9 @@ function alertsHtml() {
   return h;
 }
 async function refetchAlerts() {
+  const seq = ++alertsSeq;
   try {
-    const al = await api("GET", "/alerts");
-    S.alerts = Array.isArray(al) ? al : [];
-    paintBell(); paintAlerts();
-    if (S.view === "overview") paintOverviewKpis();
+    adoptAlerts(await api("GET", "/alerts"), seq);
   } catch (e) { /* 连接状态由 api 层处理 */ }
 }
 async function alertAct(id, act) {
@@ -3704,11 +3675,6 @@ function codecBadge(c) {
   if (k === "dts" || k === "dca") return badge("DTS", "blue", I18n.t("features.dtsDisc"));
   const kind = !k || k === "unknown" ? "muted" : lossless.some(x => k.includes(x)) ? "ok" : "warn";
   return badge(c || appT("m005"), kind);
-}
-function mountBadge(st) {
-  if (st === "mounted") return badge(appT("m757"), "ok");
-  if (st === "error") return badge(appT("m758"), "err");
-  return badge(appT("m759"), "muted");
 }
 function shellLibrary() { return shellLibraryBrowser(); }
 async function refreshLibrary() { await refreshLibraryBrowser(); }
@@ -4770,9 +4736,24 @@ function plyTag(label, value, attrs = "") {
 function plyDrill(act, name) {
   return `data-act="${act}" data-name="${esc(name)}" title="${appH("plyFieldJump", { name })}"`;
 }
+function fmtKHz(rate) {
+  return rate ? (Number.isInteger(rate / 1000) ? appN(rate / 1000) : appFixed(rate / 1000, 1)) + " kHz" : "—";
+}
 function plyAudioSpec(rate, bits, channels) {
-  const kHz = rate ? (Number.isInteger(rate / 1000) ? appN(rate / 1000) : appFixed(rate / 1000, 1)) + " kHz" : "—";
-  return [kHz, bits ? appN(bits) + " bit" : "—", channels ? appN(channels) + " ch" : "—"].join(" / ");
+  return [fmtKHz(rate), bits ? appN(bits) + " bit" : "—", channels ? appN(channels) + " ch" : "—"].join(" / ");
+}
+// V2/T1: the terminal reports its real output clock as output_rate and the server
+// only captures it once confirmed (>0), so the source → output pair is the visible
+// bit-perfect / resample evidence. Android renders through AAudio, where the value
+// is the mixer's rate rather than a DAC clock — label it accordingly.
+function ratePairTip(p) {
+  const src = Number(p.source_rate) || 0, out = Number(p.output_rate) || 0;
+  return src && out ? appT("ratePair", { value: fmtKHz(src), value2: fmtKHz(out) }) : "";
+}
+function outputRateTip(p, nodeArch) {
+  const base = nodeArch === "android" ? appT("mixerOutputRate") : appT("outputRate");
+  const pair = ratePairTip(p);
+  return pair ? base + " · " + pair : base;
 }
 function paintPlayerLive() {
   const deviceKey = PLY.deviceKey; if (!deviceKey || !$("#ply-body")) return;
@@ -4823,7 +4804,10 @@ function paintPlayerLive() {
   set("#ply-badges", (connected ? badge(appT("m817"), "ok") : badge(appT("m877"), "muted")) +
     (p.mqa ? " " + codecMark("mqa", "MQA") + (p.bit_perfect ? " " + badge(appT("mqaBitPerfect"), "ok") : " " + badge(appT("mqaNotBitPerfect"), "warn")) : "") +
     (p.dop ? " " + codecMark("dsd", "DSD") + (p.bit_perfect ? " " + badge(appT("dopBitPerfect"), "ok") : " " + badge(appT("mqaNotBitPerfect"), "warn")) : "") +
-    (p.converted ? " " + codecMark("pcm", "DSD→PCM") : "") +
+    (p.converted ? " " + codecMark("pcm", "DSD→PCM", [appT("dsdConverted"), ratePairTip(p)].filter(Boolean).join(" · ")) : "") +
+    // V2/T1: the terminal's confirmed output clock; warn when it differs from the
+    // source rate because that pair is the resample the user should be able to see.
+    (active && p.output_rate ? " " + badge(fmtKHz(p.output_rate), p.source_rate && Number(p.output_rate) !== Number(p.source_rate) ? "warn" : "ok", outputRateTip(p, (S.nodes.find(n => n.node_id === PLY.nodeId) || {}).arch)) : "") +
     // A DTS disc is decoded by the server into stereo PCM: not bit-perfect, not DSD, and
     // the reason the file's own "WAV" label does not describe what the DAC is receiving.
     (hasTrack && String(t.codec || (libraryTrack && libraryTrack.codec) || "").toLowerCase() === "dts" ? " " + codecMark("dts", "DTS→PCM", I18n.t("features.dtsDisc")) : "") +
@@ -5621,7 +5605,6 @@ Object.assign(ACT, {
   "key-import": () => openKeyImport(),
   "key-import-submit": () => keyImportSubmit(),
   "key-trust": ds => keyTrust(ds.id),
-  "key-export": () => keyExport(),
   "audit-export": ds => auditExport(ds.fmt),
   "audit-filter": ds => {
     if (drawerCtx && drawerCtx.kind === "audit") {
@@ -5639,7 +5622,6 @@ Object.assign(ACT, {
   "alert-filter": ds => { S.alertFilter = ds.f; paintAlerts(); },
   "alert-ack": ds => alertAct(ds.id, "ack"),
   "alert-resolve": ds => alertAct(ds.id, "resolve"),
-  "lib-add": () => openMountAdd(),
   "lib-add-submit": () => submitMountAdd(),
   "lib-refresh": () => libRefresh(),
   "lib-mount": ds => libMountAct(ds.id, "mount"),
@@ -5648,8 +5630,6 @@ Object.assign(ACT, {
   "lib-scan-full": ds => libMountAct(ds.id, "scan-full"),
   "lib-archive": ds => libArchive(ds.id),
   "lib-delete": ds => libDelete(ds.id),
-  "lib-tab": ds => libraryBrowserTab(ds.f),
-  "lib-goto-nodes": () => { closeModal(); setView("nodes"); },
   "ov-goto": ds => { S.libTab = ds.tab || "albums"; setView("library"); },
   "ov-sys-toggle": () => { S.sysOpen = !S.sysOpen; paintSysStrip(); },
   "ov-days": ds => ovSetDays(Number(ds.days)),
@@ -5657,7 +5637,6 @@ Object.assign(ACT, {
   "ov-library-retry": () => refreshOverview(),
   "ov-more": ds => { if (ds.kind === "recent") { OV.recentMore = !OV.recentMore; } else { OV.addedMore = !OV.addedMore; } paintOvRecent(); },
   "ov-recent-tab": ds => { OV.recentTab = ds.tab === "added" ? "added" : "recent"; OV.recentMore = false; OV.addedMore = false; paintOvRecent(); },
-  "ov-track-play": ds => openTrackPlay(ds.id),
   "album-open": ds => openAlbumPageFromKey(ds.ak),
   "album-page-back": () => { const from = ALB.origin; albumPageReset(); if (from) return detailRestore(from); if (S.view === "library") { if (typeof renderSidebarNav === "function") renderSidebarNav(); return refreshLibraryBrowser(); } setView("library"); },
   "album-page-retry": () => refreshLibraryBrowser(),
@@ -5696,7 +5675,6 @@ Object.assign(ACT, {
   "album-track-play": ds => { const t = ALB.tracks.find(x => x.id === ds.id); if (t && t.decodable) openPushPicker({ trackIDs: [t.id], track: { id: t.id, title: t.title, artist: t.artist, album: t.album, codec: t.codec, mqa: t.mqa, duration_ms: t.duration_ms }, label: ALB.album }); },
   "artist-albums": ds => { if (typeof openArtistAlbums === "function") openArtistAlbums(ds.name || ""); },
   "album-push": ds => albumPush(ds.ak),
-  "album-pl": ds => { const g = albumByKey(ds.ak); if (g) openPlPicker(g.tracks.map(t => t.id)); },
   "album-track-pl": ds => openPlPicker([ds.id]),
   "pl-new": () => openPlNew([]),
   "pl-new-submit": () => plNewSubmit(),
@@ -5732,7 +5710,6 @@ Object.assign(ACT, {
   "queue-clear": ds => queueClear(ds.id),
   "track-enqueue-go": () => trackEnqueueGo(),
   "track-next-go": () => trackEnqueueGo(true),
-  "player-open": ds => openPlayer(ds.id),
   "play-pause": ds => playPause(ds.id),
   "ply-artist-open": ds => openLibraryArtist(ds.name || ""),
   "ply-album-open": ds => openLibraryAlbum(ds.artist || "", ds.album || ""),
@@ -5767,6 +5744,7 @@ Object.assign(ACT, {
 const CHG = {
   "pb-seek": el => playerBarRangeChange(el, false),
   "pb-volume": el => playerBarRangeChange(el, true),
+  "node-sel": (el, ds) => { if (el.checked) S.sel.add(ds.id); else S.sel.delete(ds.id); paintBulkBar(); paintNodeTable(); },
   "node-sel-all": el => { const list = listNodes().filter(n => !n.local); list.forEach(n => { if (el.checked) S.sel.add(n.node_id); else S.sel.delete(n.node_id); }); paintNodes(); },
   "os-pkg": (el, ds) => { if (el.checked) OSC.sel.add(ds.name); else OSC.sel.delete(ds.name); repaintOs(); },
   "os-pkg-all": el => { const pkgs = (OSC.state && OSC.state.packages) || []; pkgs.forEach(p => { if (el.checked) OSC.sel.add(p.name); else OSC.sel.delete(p.name); }); repaintOs(); },

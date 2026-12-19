@@ -33,6 +33,11 @@ const (
 // simply does not speak TLS, which "auto" is allowed to work around.
 var errPinMismatch = errors.New("pinned key mismatch")
 
+// errPinnedNoFallback marks the refused downgrade of a terminal that holds a pin:
+// the pin is proof the source once spoke TLS, so a failed handshake is an outage or
+// an attack (a blocked TLS port forces the old plaintext path), never an old server.
+var errPinnedNoFallback = errors.New("pinned source refused tls, plaintext downgrade blocked")
+
 // WithTLS sets the transport policy ("off", "auto", "require"), the SPKI pin the
 // source's certificate must match, and a callback that records the peer's pin after
 // the first unpinned handshake so trust-on-first-use survives a restart.
@@ -157,6 +162,13 @@ func (c *Client) dialAt(ctx context.Context, ep dialEndpoint) (net.Conn, bool, e
 		}
 		if errors.Is(err, errPinMismatch) {
 			return nil, false, err
+		}
+		// A held pin proves this source once completed a TLS handshake, so a probe
+		// timeout or handshake failure is a downgrade to refuse, not to work around:
+		// an attacker who blocks the TLS port must not inherit a plaintext session.
+		// Only the unpinned first contact (TOFU) may fall back.
+		if ep.pin != "" {
+			return nil, false, fmt.Errorf("%w: %s: %v", errPinnedNoFallback, ep.addr, err)
 		}
 		log.Printf("zat client: source %s did not take a TLS handshake, continuing in plaintext: %v", ep.addr, err)
 		plain, perr := dialPlain(ctx, ep.addr)

@@ -89,14 +89,14 @@ test("formatters follow locale without changing source timestamps or values", ()
 });
 
 test("only marked UI elements are translated, not arbitrary user content", () => {
-  const h = harness({ saved: "en" }), user = { textContent: "管理员" };
-  const title = { textContent: "管理员", getAttribute: () => "core.administrator" };
+  const h = harness({ saved: "en" }), user = { textContent: "设置" };
+  const title = { textContent: "设置", getAttribute: () => "core.settings" };
   const placeholder = { getAttribute: () => "core.search", setAttribute(name, value) { this[name] = value; } };
   h.context.document.querySelectorAll = selector => selector === "[data-i18n]" ? [title] : selector === "[data-i18n-placeholder]" ? [placeholder] : [];
   h.run("I18n.apply()");
-  assert.equal(title.textContent, "Administrator");
+  assert.equal(title.textContent, "Settings");
   assert.equal(placeholder.placeholder, "Global search");
-  assert.equal(user.textContent, "管理员");
+  assert.equal(user.textContent, "设置");
 });
 
 test("message codes select translations while unknown diagnostics stay intact", () => {

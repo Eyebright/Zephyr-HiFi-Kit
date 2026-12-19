@@ -92,7 +92,11 @@
 <script src="/i18n-settings.js"></script>
 <script src="/i18n-features.js"></script>
 <script src="/i18n-errors.js"></script>
-<script src="/server-config.js"></script>
+<script>"use strict";
+// F2: the endpoint config is inlined so the offline shell never depends on a
+// precached /server-config.js. Empty keeps same-origin cookies and authorization;
+// an external shell still needs server-side CORS/auth support.
+globalThis.ZEPHYR_CONFIG = { serverBase: "" };</script>
 <script src="/app.js"></script>
 <script src="/library-browser.js"></script>
 <script src="/settings.js"></script>

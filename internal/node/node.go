@@ -67,6 +67,8 @@ func sameNodeState(a, b domain.Node) bool {
 	a.CPU, b.CPU = 0, 0
 	a.MemMB, b.MemMB = 0, 0
 	a.TempC, b.TempC = 0, 0
+	a.AgentCPU, b.AgentCPU = 0, 0
+	a.AgentMemMB, b.AgentMemMB = 0, 0
 	a.Secret, b.Secret = "", ""
 	return reflect.DeepEqual(a, b)
 }
@@ -230,16 +232,19 @@ type RegisterRequest struct {
 
 // Heartbeat is the periodic liveness/state report (doc 4.2).
 type Heartbeat struct {
-	AgentVersion string  `json:"agent_version"`
-	BuildFlavor  string  `json:"build_flavor"`
-	BomID        string  `json:"bom_id"`
-	BomVersion   int     `json:"bom_version"`
-	Playing      bool    `json:"playing"`
-	ActiveProto  string  `json:"active_proto"`
-	DacHolderPID int     `json:"dac_holder_pid"`
-	CPU          float64 `json:"cpu"`
-	MemMB        float64 `json:"mem_mb"`
-	TempC        float64 `json:"temp_c"`
+	AgentVersion     string  `json:"agent_version"`
+	BuildFlavor      string  `json:"build_flavor"`
+	BomID            string  `json:"bom_id"`
+	BomVersion       int     `json:"bom_version"`
+	Playing          bool    `json:"playing"`
+	ActiveProto      string  `json:"active_proto"`
+	DacHolderPID     int     `json:"dac_holder_pid"`
+	DacHolderProcess string  `json:"dac_holder_process"`
+	CPU              float64 `json:"cpu"`
+	MemMB            float64 `json:"mem_mb"`
+	TempC            float64 `json:"temp_c"`
+	AgentCPU         float64 `json:"agent_cpu"`
+	AgentMemMB       float64 `json:"agent_mem_mb"`
 }
 
 // HeartbeatResult is returned to the agent so it can apply server-side policy.
@@ -536,11 +541,13 @@ func (s *Service) Heartbeat(nodeID string, hb Heartbeat, peerIP string) (Heartbe
 		_, err := tx.Exec(`UPDATE nodes SET status=?,last_seen=?,agent_version=?,
 		build_flavor=CASE WHEN ? <> '' THEN ? ELSE build_flavor END,
 		ip=CASE WHEN ? <> '' THEN ? WHEN COALESCE(ip,'')='' THEN ? ELSE ip END,
-		bom_id=?,bom_version=?,playing=?,active_proto=?,dac_holder_pid=?,cpu=?,mem_mb=?,temp_c=? WHERE node_id=?`,
+		bom_id=?,bom_version=?,playing=?,active_proto=?,dac_holder_pid=?,dac_holder_process=?,
+		cpu=?,mem_mb=?,temp_c=?,agent_cpu=?,agent_mem_mb=? WHERE node_id=?`,
 			domain.NodeOnline, time.Now().Unix(), hb.AgentVersion, hb.BuildFlavor, hb.BuildFlavor,
 			stored, stored, fallback,
 			hb.BomID, hb.BomVersion,
-			boolInt(hb.Playing), hb.ActiveProto, hb.DacHolderPID, hb.CPU, hb.MemMB, hb.TempC, nodeID)
+			boolInt(hb.Playing), hb.ActiveProto, hb.DacHolderPID, hb.DacHolderProcess,
+			hb.CPU, hb.MemMB, hb.TempC, hb.AgentCPU, hb.AgentMemMB, nodeID)
 		return false, err
 	})
 	if err != nil {
@@ -639,7 +646,8 @@ const nodeCols = `node_id,COALESCE(alias,''),COALESCE(node_group,''),COALESCE(ta
 	COALESCE(note,''),COALESCE(ip,''),authorized,COALESCE(authorized_at,0),play_protect,
 	auto_os_update,COALESCE(os_window,'23:00–07:00'),COALESCE(offline_after,90),
 	COALESCE(dac_arbitration,''),COALESCE(dac_device,''),COALESCE(secret,''),
-	COALESCE(cpu,0),COALESCE(mem_mb,0),COALESCE(temp_c,0),COALESCE(zat_tls_mode,''),COALESCE(kind,'agent')`
+	COALESCE(cpu,0),COALESCE(mem_mb,0),COALESCE(temp_c,0),COALESCE(zat_tls_mode,''),COALESCE(kind,'agent'),
+	COALESCE(agent_cpu,0),COALESCE(agent_mem_mb,0),COALESCE(dac_holder_process,'')`
 
 func scanNode(row interface{ Scan(...any) error }) (domain.Node, error) {
 	var n domain.Node
@@ -650,7 +658,8 @@ func scanNode(row interface{ Scan(...any) error }) (domain.Node, error) {
 		&n.ActiveProto, &n.DacHolderPID, &n.CertFingerprint, &n.RegisteredAt,
 		&n.Note, &n.IP, &authorized, &n.AuthorizedAt, &playProtect, &autoOS,
 		&n.OSWindow, &n.OfflineAfter, &n.DacArbitration, &n.DacDevice, &n.Secret,
-		&n.CPU, &n.MemMB, &n.TempC, &n.ZATTLSMode, &n.Kind)
+		&n.CPU, &n.MemMB, &n.TempC, &n.ZATTLSMode, &n.Kind,
+		&n.AgentCPU, &n.AgentMemMB, &n.DacHolderProcess)
 	if err != nil {
 		return n, err
 	}

@@ -272,6 +272,80 @@ func TestAutoFallsBackWhenSourceHasNoTLS(t *testing.T) {
 	}
 }
 
+// TestPinnedAutoRefusesPlaintextFallback is the V6/T14 close: a terminal holding a
+// pin has proof the source once spoke TLS, so a blocked TLS port (probe timeout or
+// refused handshake) must cost the connection instead of downgrading to plaintext.
+func TestPinnedAutoRefusesPlaintextFallback(t *testing.T) {
+	cases := []struct {
+		name string
+		// silent hosts accept TCP and never answer the ClientHello (probe
+		// timeout); a cert-less source refuses the handshake outright.
+		silent bool
+	}{
+		{"refusing source", false},
+		{"silent source", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var addr string
+			if tc.silent {
+				ln, err := net.Listen("tcp", "127.0.0.1:0")
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer ln.Close()
+				done := make(chan struct{})
+				defer close(done)
+				go func() {
+					for {
+						conn, err := ln.Accept()
+						if err != nil {
+							return
+						}
+						go func() { <-done; _ = conn.Close() }()
+					}
+				}()
+				addr = ln.Addr().String()
+			} else {
+				src := newTestSource(t, nil)
+				addr = src.addr()
+			}
+			// The pin never matches anything here: the point is that the fallback
+			// is refused before pin validation is even reached.
+			c := tlsClient(t, addr, zat.TLSAuto, "sha256/aaa", nil)
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			conn, _, err := c.dial(ctx)
+			if err == nil {
+				conn.Close()
+				t.Fatal("pinned auto dial succeeded against a source without tls")
+			}
+			if !errors.Is(err, errPinnedNoFallback) {
+				t.Fatalf("dial error = %v, want the refused-downgrade reason", err)
+			}
+		})
+	}
+}
+
+// TestPinnedAutoRefusesPlaintextFallbackViaRun pins the same rule at the reconnect
+// loop level: no plaintext ZAT magic may ever reach the source while a pin is held.
+func TestPinnedAutoRefusesPlaintextFallbackViaRun(t *testing.T) {
+	src := newTestSource(t, nil)
+	c := tlsClient(t, src.addr(), zat.TLSAuto, "sha256/aaa", nil)
+	done := runClient(c)
+	select {
+	case err := <-done:
+		if err == nil || !errors.Is(err, errPinnedNoFallback) {
+			t.Fatalf("connect error = %v, want the refused-downgrade reason", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("pinned auto never gave up on the plaintext source")
+	}
+	if src.sawMagic() {
+		t.Fatal("pinned terminal downgraded to plaintext")
+	}
+}
+
 func TestRequireRefusesAPlaintextSource(t *testing.T) {
 	src := newTestSource(t, nil)
 	c := tlsClient(t, src.addr(), zat.TLSRequire, "", nil)
