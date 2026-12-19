@@ -194,12 +194,23 @@ func TestSinkFeedsThePlayerWithGainApplied(t *testing.T) {
 			t.Fatalf("volume 50 must halve every sample, got %d", sample)
 		}
 	}
-	pos, err := s.Position()
-	if err != nil {
-		t.Fatal(err)
+	// 位置从 0 起步是设计如此：handedNow 取「交给播放器的量」与「按时钟推算的量」里较小的
+	// 那个，首拍出料刚把时钟落下的那一瞬，两者都可能还是 0——8kHz 下这个窗口只有 125µs，
+	// 跑测机器快起来完全撞得上。所以要断的不是「此刻一定大于 0」，而是时钟确实开始走、
+	// 并且始终不超过交给播放器的总量：真卡住不涨，这里等满窗口后照样红。
+	var pos uint64
+	var perr error
+	if !waitFor(t, 3*time.Second, "the sink clock to start advancing", func() bool {
+		pos, perr = s.Position()
+		return perr != nil || pos > 0
+	}) {
+		t.Fatalf("position stayed at %d while the player was already consuming", pos)
 	}
-	if pos == 0 || pos > frames {
-		t.Fatalf("position %d outside the %d frames handed over", pos, frames)
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	if pos > uint64(frames) {
+		t.Fatalf("position %d beyond the %d frames handed over", pos, frames)
 	}
 
 	if err := s.Pause(); err != nil {
