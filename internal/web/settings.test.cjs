@@ -609,6 +609,79 @@ test("saving a source schedule PATCHes both scan columns over the whole record",
   assert.deepEqual(bodies[1].body.scan_interval_min, 45);
 });
 
+// A plain local source is the one kind whose physical location may be corrected
+// in place: the editor leaves settings-edit-path writable, the hint explains the
+// repair flow, and saving PATCHes the edited absolute path back to the server.
+test("the local editor fixes the absolute path in place", async () => {
+  const h = harness(); h.open("folders");
+  h.run(`SETTINGS.session={authenticated:true};SETTINGS.mounts=[
+    {id:'loc',kind:'local',target:'/mnt/old/music',share:'music',status:'error',text_encoding:'auto'}
+  ];settingsPaintSources();toast=()=>{};refreshSettings=async()=>{}`);
+  const path = { value: "/mnt/old/music", innerHTML: "", focus() {} };
+  for (const [id, el] of [["settings-edit-path", path], ["settings-edit-label", { value: "music" }], ["settings-edit-encoding", { value: "auto" }], ["settings-edit-error", { innerHTML: "" }]]) {
+    h.elements.set("#" + id, el);
+  }
+  h.elements.get("#settings-folder-editor").scrollIntoView = () => {};
+  h.run("settingsEditMount('loc')");
+  assert.match(h.elements.get("#settings-folder-editor").innerHTML, /可就地修正绝对目录/, "the hint offers in-place repair, not a new source");
+  assert.equal(path.readOnly, undefined, "the path field is no longer swept to read-only");
+  const bodies = [];
+  h.fetchHandler = (route, opts) => {
+    bodies.push({ route, method: opts.method, body: JSON.parse(opts.body) });
+    return response({ id: 'loc', kind: 'local', target: '/mnt/zephyr/music', share: 'music', status: 'unmounted' });
+  };
+  path.value = "/mnt/zephyr/music";
+  await h.run("settingsSaveMount('loc')");
+  assert.equal(bodies.length, 1);
+  assert.equal(bodies[0].method + " " + bodies[0].route, "PATCH /api/v1/mounts/loc");
+  assert.deepEqual(bodies[0].body, { kind: "local", path: "/mnt/zephyr/music", share: "music", text_encoding: "auto" });
+  // A browser-local relative path is refused client-side before any request.
+  path.value = "music/2020";
+  await h.run("settingsSaveMount('loc')");
+  assert.equal(bodies.length, 1, "no PATCH for an invalid path");
+  assert.match(h.elements.get("#settings-edit-error").innerHTML, /请输入服务端绝对目录/);
+});
+
+// An SMB row riding on a system-managed mount (external=true) shows the mount
+// point as its editable location: the hint drops the credential advice, the
+// path travels in the PATCH, and an invalid path is refused client-side.
+test("the editor fixes a system-mounted SMB source at its mount point", async () => {
+  const h = harness(); h.open("folders");
+  h.run(`SETTINGS.session={authenticated:true};SETTINGS.mounts=[
+    {id:'nas',kind:'smb',host:'192.168.0.138',share:'music',target:'/mnt/zephyr/music',status:'mounted',external:true,version:'3.0',username:'admin',text_encoding:'auto'}
+  ];settingsPaintSources();toast=()=>{};refreshSettings=async()=>{}`);
+  const path = { value: "/mnt/zephyr/music", focus() {} };
+  for (const [id, el] of [["settings-edit-path", path], ["settings-edit-host", { value: "192.168.0.138" }], ["settings-edit-share", { value: "music" }],
+    ["settings-edit-username", { value: "admin" }], ["settings-edit-password", { value: "" }], ["settings-edit-domain", { value: "" }],
+    ["settings-edit-version", { value: "3.0" }], ["settings-edit-writable", { checked: false }], ["settings-edit-encoding", { value: "auto" }],
+    ["settings-edit-error", { innerHTML: "" }]]) {
+    h.elements.set("#" + id, el);
+  }
+  h.elements.get("#settings-folder-editor").scrollIntoView = () => {};
+  h.run("settingsEditMount('nas')");
+  const editor = h.elements.get("#settings-folder-editor").innerHTML;
+  assert.match(editor, /settings-edit-path/, "the mount point field is present");
+  assert.match(editor, /本机挂载点/, "the field is labelled as the system mount");
+  assert.match(editor, /该源沿用系统挂载点/, "the hint explains the fstab ownership");
+  assert.equal(path.readOnly, undefined);
+  assert.equal(h.elements.get("#settings-edit-host").readOnly, true, "the share identity stays read-only");
+  const bodies = [];
+  h.fetchHandler = (route, opts) => {
+    bodies.push({ route, method: opts.method, body: JSON.parse(opts.body) });
+    return response({ id: 'nas', kind: 'smb', host: '192.168.0.138', share: 'music', target: '/mnt/zephyr-music', status: 'mounted', external: true });
+  };
+  path.value = "/mnt/zephyr-music";
+  await h.run("settingsSaveMount('nas')");
+  assert.equal(bodies.length, 1);
+  assert.equal(bodies[0].method + " " + bodies[0].route, "PATCH /api/v1/mounts/nas");
+  assert.deepEqual(bodies[0].body, { kind: "smb", host: "192.168.0.138", share: "music", username: "admin", password: "", domain: "", version: "3.0", text_encoding: "auto", writable: false, path: "/mnt/zephyr-music" });
+  // A relative path never reaches the server for this kind either.
+  path.value = "zephyr-music";
+  await h.run("settingsSaveMount('nas')");
+  assert.equal(bodies.length, 1, "no PATCH for an invalid mount point");
+  assert.match(h.elements.get("#settings-edit-error").innerHTML, /请输入服务端绝对目录/);
+});
+
 test("an unusable interval is refused in the row before any request", async () => {
   for (const raw of ["0", "-5", "43201", "12.5", "abc", ""]) {
     const h = harness(); h.open("folders");

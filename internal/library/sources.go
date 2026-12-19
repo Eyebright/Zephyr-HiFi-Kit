@@ -7,8 +7,8 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"runtime"
 	"strings"
+	"time"
 
 	"hifihub/server/internal/media"
 	"hifihub/server/internal/mount"
@@ -188,9 +188,23 @@ func (s *Service) configuredMount(id string, req AddMountRequest) (Mount, error)
 		m = bm
 	case "smb":
 		m.Host = strings.ToLower(strings.TrimSpace(m.Host))
-		m.Target = path.Join(s.mountRoot, id)
-		if runtime.GOOS == "windows" {
-			m.Target = "//" + m.Host + "/" + m.Share
+		if p := strings.TrimSpace(req.Path); p != "" {
+			// An explicitly named mount point means the share is mounted by the
+			// system (fstab/automount) and the source only adopts it. Validated
+			// against the live mount table; see sources_smb.go.
+			if onWindows {
+				return Mount{}, fmt.Errorf("Windows 上的 SMB 源直接访问 UNC 共享，不支持填写挂载点")
+			}
+			resolved, err := resolveSystemShare(p, m.Host, m.Share)
+			if err != nil {
+				return Mount{}, err
+			}
+			m.Target = resolved
+		} else {
+			m.Target = path.Join(s.mountRoot, id)
+			if onWindows {
+				m.Target = "//" + m.Host + "/" + m.Share
+			}
 		}
 		if m.Version == "" {
 			m.Version = mount.DefaultVersion
@@ -205,8 +219,21 @@ func (s *Service) configuredMount(id string, req AddMountRequest) (Mount, error)
 }
 
 // UpdateMount replaces editable configuration. Empty passwords retain the old
-// credential. Kind and physical location are immutable: use a new source for a
-// different location, rather than silently reassigning existing track identities.
+// credential. The physical location is immutable for every source except a
+// plain local folder: use a new source to move anything else, rather than
+// silently reassigning existing track identities.
+// A plain local folder may have its absolute directory corrected in place
+// because a track's identity is the mount ID plus its path relative to that
+// directory — pointing the source back at the right root (for example a
+// mountpoint that moved) keeps the index, and the next scan reconciles it.
+// USB-volume rows are local too, but their path is decided by the mount
+// daemon, so they stay immutable. The one kind change UpdateMount accepts goes
+// the same way: a local folder whose directory is a live kernel CIFS mount of
+// the submitted host+share converts to an SMB source in place — same row, same
+// relative paths, no re-ingest; converting to a system-managed mount point is
+// validated against the mount table in sources_smb.go. A system-mounted SMB
+// row may likewise have its mount point corrected in place when the submitted
+// path is again the live kernel mount of that host+share.
 // For local sources Share is an optional display name; an omitted Path is kept.
 // The scan fields are the exception to the empty-value backfill: they are
 // pointers, and omitting one leaves that source's schedule untouched. Editing
@@ -239,6 +266,12 @@ func (s *Service) UpdateMount(id string, req AddMountRequest) (Mount, error) {
 	if req.Kind == kindBaidu && req.Host == "" {
 		req.Host, req.RemotePath = old.Host, old.RemotePath
 	}
+	if req.Kind == "smb" && req.Path == "" && old.Kind == "local" && !onWindows {
+		// A local-to-SMB conversion keeps the row's own directory as the mount
+		// point: backfilling it here lets configuredMount validate the existing
+		// target against the live mount table for the claimed host+share.
+		req.Path = old.Target
+	}
 	if req.TextEncoding == "" {
 		req.TextEncoding = old.TextEncoding
 	}
@@ -256,10 +289,29 @@ func (s *Service) UpdateMount(id string, req AddMountRequest) (Mount, error) {
 	if err != nil {
 		return Mount{}, err
 	}
-	if !sameSource(old, m) {
+	// The one location change UpdateMount accepts: repairing the absolute
+	// directory of a plain local source. configuredMount has already resolved
+	// and permission-checked the new path, so this branch only decides whether
+	// the row may follow it. Volume-backed rows are excluded: their target is
+	// owned by the USB mount daemon and re-pointing one by hand would desync
+	// it from the UUID the watcher matches on.
+	localMove := old.Kind == "local" && m.Kind == "local" && old.VolumeUUID == "" && !sameSource(old, m)
+	// The one kind change it accepts: the local row's own directory is (and
+	// stays) a system CIFS mount of the submitted host+share, so relabeling it
+	// as an SMB source describes the same storage without touching the index.
+	smbConvert := old.Kind == "local" && old.VolumeUUID == "" && m.Kind == "smb" && s.usesSystemMount(m)
+	// A system-mounted SMB row can also have its mount point corrected in
+	// place: configuredMount resolved the submitted path through
+	// resolveSystemShare, so it is the live kernel mount of the same
+	// host+share and the index keeps describing the very same files.
+	smbMove := old.Kind == "smb" && m.Kind == "smb" && s.usesSystemMount(old) && s.usesSystemMount(m) &&
+		filepath.Clean(old.Target) != filepath.Clean(m.Target)
+	if !sameSource(old, m) && !localMove && !smbConvert && !smbMove {
 		return Mount{}, fmt.Errorf("修改源类型或实际位置请添加新音乐源")
 	}
-	if m.Kind == "smb" && old.Status == StatusMounted &&
+	// Credentials only matter for a mount this service creates; a system mount
+	// is managed by fstab, so editing an external row never needs an unmount.
+	if m.Kind == "smb" && !smbConvert && !s.usesSystemMount(old) && old.Status == StatusMounted &&
 		(m.Username != old.Username || m.Password != old.Password || m.Domain != old.Domain || m.Version != old.Version || m.Writable != old.Writable) {
 		return Mount{}, fmt.Errorf("请先卸载再修改 SMB 凭据或选项")
 	}
@@ -269,11 +321,41 @@ func (s *Service) UpdateMount(id string, req AddMountRequest) (Mount, error) {
 	if m.Kind == kindBaidu && keepCredential {
 		m.Password, m.CredCipher = old.Password, old.CredCipher
 	}
-	_, err = s.db.Exec(`UPDATE mounts SET host=?,share=?,username=?,password=?,domain=?,version=?,text_encoding=?,writable=?,auto_scan=?,scan_interval_min=?,base_url=?,remote_path=?,tls_mode=?,cert_pin=?,cred_cipher=? WHERE id=?`,
-		m.Host, m.Share, m.Username, m.Password, m.Domain, m.Version, m.TextEncoding, boolInt(m.Writable),
-		m.AutoScan, m.ScanIntervalMin, m.BaseURL, m.RemotePath, m.TLSMode, m.CertPin, m.CredCipher, id)
+	// The editable columns are one UPDATE. target, root_path and kind join the
+	// set list only for the two sanctioned in-place moves, so every other edit
+	// keeps writing the same columns it always has; root_path is mirrored only
+	// when the row carried one, matching the migration rule that an empty
+	// root_path means "the library layer fills it at use".
+	set := `host=?,share=?,username=?,password=?,domain=?,version=?,text_encoding=?,writable=?,auto_scan=?,scan_interval_min=?,base_url=?,remote_path=?,tls_mode=?,cert_pin=?,cred_cipher=?`
+	args := []any{m.Host, m.Share, m.Username, m.Password, m.Domain, m.Version, m.TextEncoding, boolInt(m.Writable),
+		m.AutoScan, m.ScanIntervalMin, m.BaseURL, m.RemotePath, m.TLSMode, m.CertPin, m.CredCipher}
+	if localMove || smbConvert || smbMove {
+		set += `,target=?`
+		args = append(args, m.Target)
+		if old.RootPath != "" {
+			set += `,root_path=?`
+			args = append(args, m.Target)
+		}
+	}
+	if smbConvert {
+		set += `,kind=?`
+		args = append(args, m.Kind)
+	}
+	args = append(args, id)
+	_, err = s.db.Exec(`UPDATE mounts SET `+set+` WHERE id=?`, args...)
 	if err != nil {
 		return Mount{}, err
+	}
+	if localMove {
+		// The old location's mounted/unmounted verdict says nothing about the
+		// new one; start from unmounted so Mount re-validates and the next scan
+		// or scheduled pass picks the source up against the repaired path.
+		s.setStatus(id, StatusUnmounted, "", 0)
+	}
+	if smbConvert || smbMove {
+		// resolveSystemShare already proved the kernel mount backs this
+		// host+share at this directory, so the row carries on mounted.
+		s.setStatus(id, StatusMounted, "", time.Now().Unix())
 	}
 	// The scheduler reads the mount rows itself, so a saved change only needs the
 	// loop woken to be timed against the new interval — plus an abort when the

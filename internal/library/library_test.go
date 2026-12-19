@@ -962,8 +962,14 @@ func TestFailedScanDoesNotWriteNewCovers(t *testing.T) {
 
 func TestArchiveUnmountFailurePreservesCatalog(t *testing.T) {
 	run := &fakeRunner{}
-	s, st := newService(t, run, t.TempDir())
-	target := t.TempDir()
+	mountRoot := t.TempDir()
+	s, st := newService(t, run, mountRoot)
+	// insertMounted's fixed id mnt-test under the managed mount root keeps this
+	// an app-owned CIFS mount; a system-adopted one would not be unmounted.
+	target := filepath.Join(mountRoot, "mnt-test")
+	if err := os.MkdirAll(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	m := insertMounted(t, s, target)
 	p := filepath.Join(target, "song.wav")
 	buildWAV(t, p)
