@@ -107,6 +107,35 @@ func TestSinkWalksCandidatesWhenThePlayerDiesOnOpen(t *testing.T) {
 	}
 }
 
+// TestSinkStillFailsWhenThePlayerOutlivesThePipe 覆盖让路的另一头：播放器把标准输入关掉
+// 却赖着不退，收割协程永远等不到，写端的原因也就永远没人来交。此时只能由写端在有界的
+// 等待之后自己定论，否则会话一直显示在播、解码泵一直堵在缓冲上限。
+func TestSinkStillFailsWhenThePlayerOutlivesThePipe(t *testing.T) {
+	useFakePlayer(t, `exec 0<&- || true; sleep 30`)
+	pw, pa := pwPlayBin, paplayBin
+	pwPlayBin, paplayBin = filepath.Join(t.TempDir(), "no-pw-play"), filepath.Join(t.TempDir(), "no-paplay")
+	t.Cleanup(func() { pwPlayBin, paplayBin = pw, pa })
+	s, err := newSink("", 44100, 2, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	began := time.Now()
+	var werr error
+	if !waitFor(t, 8*time.Second, "a stalled player still ends the session", func() bool {
+		werr = s.Write(make([]byte, 4096))
+		return werr != nil
+	}) {
+		t.Fatalf("the write side never decided: session error %v after %s", werr, time.Since(began))
+	}
+	if !strings.Contains(werr.Error(), "写入本机音频失败") {
+		t.Fatalf("a player that never reports anything must fall back to the write failure, got %v", werr)
+	}
+	if spent := time.Since(began); spent > 6*time.Second {
+		t.Fatalf("waiting for the reaper is bounded, but the session took %s to fail", spent)
+	}
+}
+
 func attempts(t *testing.T, path string) int {
 	t.Helper()
 	b, err := os.ReadFile(path)
