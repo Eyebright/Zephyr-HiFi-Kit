@@ -512,6 +512,15 @@ func (s *pipeSink) Write(pcm []byte) error {
 		}
 		s.consumeRemoteLocked()
 		s.drainLocked()
+		// 出料这一步可能直接把会话判死（候选走完、写入定论）。判死时 killLocked 会等播放器
+		// 真退出，收料的人就没了，之后再没人唤醒条件变量：不在这里回头看一眼，缓冲超上限的
+		// 解码泵就会在下面的 Wait 里睡到天荒地老，明明已经有了原因却永远不返回。
+		if s.closed || s.err != nil {
+			if s.err != nil {
+				return s.err
+			}
+			return ErrStopped
+		}
 		if len(s.buf)+len(pcm) > bufferCeil {
 			s.cond.Wait()
 		}

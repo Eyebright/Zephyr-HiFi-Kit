@@ -110,6 +110,8 @@ func TestSinkWalksCandidatesWhenThePlayerDiesOnOpen(t *testing.T) {
 // TestSinkStillFailsWhenThePlayerOutlivesThePipe 覆盖让路的另一头：播放器把标准输入关掉
 // 却赖着不退，收割协程永远等不到，写端的原因也就永远没人来交。此时只能由写端在有界的
 // 等待之后自己定论，否则会话一直显示在播、解码泵一直堵在缓冲上限。
+// 本用例首跑就抓到一处真挂死：判决在 Write 自己的出料步里落下，之后没人再唤醒条件变量，
+// 解码泵带着已有原因在 Wait 里睡到超时——所以断言的不只是「会失败」，还有「失败要传出来」。
 func TestSinkStillFailsWhenThePlayerOutlivesThePipe(t *testing.T) {
 	useFakePlayer(t, `exec 0<&- || true; sleep 30`)
 	pw, pa := pwPlayBin, paplayBin
