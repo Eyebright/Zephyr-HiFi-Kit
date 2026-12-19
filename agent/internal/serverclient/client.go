@@ -208,14 +208,21 @@ type CommandResult struct {
 
 // Heartbeat is the periodic liveness report.
 type Heartbeat struct {
-	AgentVersion string  `json:"agent_version"`
-	BuildFlavor  string  `json:"build_flavor,omitempty"`
-	Playing      bool    `json:"playing"`
-	ActiveProto  string  `json:"active_proto"`
-	DacHolderPID int     `json:"dac_holder_pid"`
-	CPU          float64 `json:"cpu"`
-	MemMB        float64 `json:"mem_mb"`
-	TempC        float64 `json:"temp_c"`
+	AgentVersion string `json:"agent_version"`
+	BuildFlavor  string `json:"build_flavor,omitempty"`
+	Playing      bool   `json:"playing"`
+	ActiveProto  string `json:"active_proto"`
+	DacHolderPID int    `json:"dac_holder_pid"`
+	// DacHolderProcess is the name of the process holding the DAC, so the
+	// console can answer "who occupies the DAC" without a remote command.
+	DacHolderProcess string  `json:"dac_holder_process"`
+	CPU              float64 `json:"cpu"`
+	MemMB            float64 `json:"mem_mb"`
+	TempC            float64 `json:"temp_c"`
+	// AgentCPU/AgentMemMB are the agent process's own share (from /proc/self),
+	// which whole-machine numbers on a thin terminal do not reveal.
+	AgentCPU   float64 `json:"agent_cpu"`
+	AgentMemMB float64 `json:"agent_mem_mb"`
 }
 
 // InstalledApp is one reported inventory entry.

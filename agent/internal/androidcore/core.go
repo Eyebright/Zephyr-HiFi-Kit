@@ -264,6 +264,7 @@ func (c *Core) Heartbeat(ctx context.Context) error {
 	p, err := c.client.Heartbeat(ctx, s.NodeID, serverclient.Heartbeat{
 		AgentVersion: Version, Playing: playing, ActiveProto: active,
 		CPU: m.CPUPercent, MemMB: m.MemUsedMB, TempC: m.TempC,
+		AgentCPU: m.ProcCPUPercent, AgentMemMB: m.ProcMemMB,
 	})
 	if err != nil {
 		return err

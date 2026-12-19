@@ -642,10 +642,11 @@ func (c *Core) Heartbeat(ctx context.Context) error {
 	m := c.sys.Sample()
 	holders := c.DAC()
 	playing := len(holders) > 0
-	active, pid := "", 0
+	active, pid, holderProcess := "", 0, ""
 	if playing {
 		active = c.protoForProcess(holders[0].Process)
 		pid = holders[0].PID
+		holderProcess = holders[0].Process
 	}
 	// The agent's own ZAT sink counts as playback and owns the active protocol.
 	if c.zat.Playing() {
@@ -654,7 +655,9 @@ func (c *Core) Heartbeat(ctx context.Context) error {
 	}
 	p, err := c.client.Heartbeat(ctx, s.NodeID, serverclient.Heartbeat{
 		AgentVersion: c.cfg.AgentVersion, BuildFlavor: c.cfg.BuildFlavor, Playing: playing, ActiveProto: active,
-		DacHolderPID: pid, CPU: m.CPUPercent, MemMB: m.MemUsedMB, TempC: m.TempC,
+		DacHolderPID: pid, DacHolderProcess: holderProcess,
+		CPU: m.CPUPercent, MemMB: m.MemUsedMB, TempC: m.TempC,
+		AgentCPU: m.ProcCPUPercent, AgentMemMB: m.ProcMemMB,
 	})
 	if err != nil {
 		return err

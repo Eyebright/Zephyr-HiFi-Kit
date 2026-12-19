@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Metrics is a point-in-time performance snapshot of the terminal.
@@ -32,7 +33,17 @@ type Metrics struct {
 	DistroCodename string     `json:"distro_codename,omitempty"`
 	Hostname       string     `json:"hostname"`
 	Arch           string     `json:"arch"`
+	// Process-level usage of the agent itself, read from /proc/self (Linux and
+	// Android both provide it). Whole-machine numbers on a thin terminal say
+	// nothing about what the agent costs, so the heartbeat reports both. Zero
+	// on platforms without /proc/self.
+	ProcCPUPercent float64 `json:"proc_cpu_percent"`
+	ProcMemMB      float64 `json:"proc_mem_mb"`
 }
+
+// userHZ is the tick rate /proc/self/stat reports in on every Linux and Android
+// kernel the agent ships for (CONFIG_HZ is exposed as USER_HZ=100 to userspace).
+const userHZ = 100
 
 // Collector reads metrics from a filesystem root. prev holds the last CPU
 // counters so percent usage is computed as a delta between samples.
@@ -42,6 +53,10 @@ type Collector struct {
 	prevIdle uint64
 	prevTot  uint64
 	hasPrev  bool
+	// Process CPU is a delta of /proc/self ticks over wall time between samples.
+	prevProcTicks uint64
+	prevProcTime  time.Time
+	hasPrevProc   bool
 }
 
 // New creates a Collector rooted at "/" measuring disk usage of diskPath.
@@ -89,6 +104,7 @@ func (c *Collector) Sample() Metrics {
 	m.Load = parseLoadAvg(c.read("proc/loadavg"))
 	m.UptimeSec, _ = parseUptime(c.read("proc/uptime"))
 	m.TempC = c.temperature()
+	c.sampleProcess(&m)
 
 	m.DiskTotalGB, m.DiskUsedGB, m.DiskPercent = diskUsage(c.diskPath)
 
@@ -107,6 +123,27 @@ func (c *Collector) Sample() Metrics {
 
 func (c *Collector) DistroInfo() OSRelease {
 	return parseOSReleaseDetails(c.read("etc/os-release"))
+}
+
+// sampleProcess fills the agent's own CPU and RSS from /proc/self, mirroring the
+// server's metrics.ProcessStats. CPU is the tick delta over the wall time since
+// the previous sample, so the first sample of a process reports zero rather than
+// a lifetime average. On platforms without /proc/self the reads come back empty
+// and the fields stay zero.
+func (c *Collector) sampleProcess(m *Metrics) {
+	now := time.Now()
+	if ticks, ok := parseProcSelfStat(c.read("proc/self/stat")); ok {
+		if c.hasPrevProc && ticks >= c.prevProcTicks {
+			elapsed := now.Sub(c.prevProcTime).Seconds()
+			if elapsed > 0 {
+				m.ProcCPUPercent = float64(ticks-c.prevProcTicks) / userHZ / elapsed * 100
+			}
+		}
+		c.prevProcTicks, c.prevProcTime, c.hasPrevProc = ticks, now, true
+	}
+	if rssPages, ok := parseProcSelfStatm(c.read("proc/self/statm")); ok {
+		m.ProcMemMB = float64(rssPages*int64(os.Getpagesize())) / (1024 * 1024)
+	}
 }
 
 func (c *Collector) temperature() float64 {
@@ -230,6 +267,41 @@ func parseLoadAvg(content string) [3]float64 {
 		out[i], _ = strconv.ParseFloat(f[i], 64)
 	}
 	return out
+}
+
+// parseProcSelfStat extracts utime+stime (clock ticks) from one /proc/<pid>/stat
+// line. The comm field may contain spaces and parentheses, so field parsing
+// starts after the last ')'.
+func parseProcSelfStat(content string) (ticks uint64, ok bool) {
+	idx := strings.LastIndex(content, ")")
+	if idx < 0 || idx+2 >= len(content) {
+		return 0, false
+	}
+	fields := strings.Fields(content[idx+2:])
+	// fields[0]=state(3); utime=field 14 -> index 11; stime=field 15 -> index 12.
+	if len(fields) <= 12 {
+		return 0, false
+	}
+	utime, err1 := strconv.ParseUint(fields[11], 10, 64)
+	stime, err2 := strconv.ParseUint(fields[12], 10, 64)
+	if err1 != nil || err2 != nil {
+		return 0, false
+	}
+	return utime + stime, true
+}
+
+// parseProcSelfStatm extracts the resident set size (field 2, in pages) from
+// one /proc/<pid>/statm line.
+func parseProcSelfStatm(content string) (rssPages int64, ok bool) {
+	f := strings.Fields(content)
+	if len(f) < 2 {
+		return 0, false
+	}
+	n, err := strconv.ParseInt(f[1], 10, 64)
+	if err != nil || n < 0 {
+		return 0, false
+	}
+	return n, true
 }
 
 func parseUptime(content string) (float64, bool) {
