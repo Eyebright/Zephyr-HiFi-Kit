@@ -234,11 +234,51 @@ func (c *Client) setSnap(fn func(*Snapshot)) {
 	c.mu.Unlock()
 }
 
+// reconnectBackoff paces the reconnect loop. The first aggressiveWindow of an
+// outage retries on short fixed steps (1s,1s,2s,2s,3s,3s… capped at
+// aggressiveCap) so a momentary network blip reconnects within seconds; once the
+// outage outlives the window the historical doubling resumes (1,2,4,8,16s cap) so
+// a source that is really down is not hammered forever. A session that lived past
+// the window is a healthy link, so its drop starts a fresh outage.
+type reconnectBackoff struct {
+	start   time.Time
+	steps   int
+	doubled time.Duration
+}
+
+const (
+	reconnectAggressiveWindow = 30 * time.Second
+	reconnectAggressiveCap    = 5 * time.Second
+	reconnectDoublingCap      = 15 * time.Second
+)
+
+func newReconnectBackoff(now time.Time) *reconnectBackoff {
+	return &reconnectBackoff{start: now, doubled: time.Second}
+}
+
+// next returns the delay before the following reconnect attempt and advances the
+// schedule. now is a parameter so the sequence is unit-testable without sleeping.
+func (b *reconnectBackoff) next(now time.Time) time.Duration {
+	if now.Sub(b.start) < reconnectAggressiveWindow {
+		b.steps++
+		d := time.Duration((b.steps+1)/2) * time.Second
+		if d > reconnectAggressiveCap {
+			d = reconnectAggressiveCap
+		}
+		return d
+	}
+	d := b.doubled
+	if b.doubled < reconnectDoublingCap {
+		b.doubled *= 2
+	}
+	return d
+}
+
 // Run is the reconnect loop: it waits for credentials, dials, authenticates and
 // serves one connection until it drops, then backs off and retries. It returns
 // when ctx is cancelled.
 func (c *Client) Run(ctx context.Context) {
-	backoff := time.Second
+	bo := newReconnectBackoff(time.Now())
 	for {
 		if ctx.Err() != nil {
 			return
@@ -250,23 +290,31 @@ func (c *Client) Run(ctx context.Context) {
 			}
 			continue
 		}
+		attemptStart := time.Now()
 		err := c.connectAndServe(ctx, nodeID, secret)
 		if ctx.Err() != nil {
 			return
 		}
+		// An outage keeps one schedule: fast attempts that never establish must not
+		// each restart the window. Only a session that lived past the aggressive
+		// window counts as a fresh outage when it drops.
+		if time.Since(attemptStart) >= reconnectAggressiveWindow {
+			bo = newReconnectBackoff(time.Now())
+		}
+		detail := ""
 		if err != nil {
 			log.Printf("zat client: %v", err)
+			// Keep the reason on the snapshot so the local console can show why
+			// the terminal is not connected (e.g. a refused plaintext downgrade).
+			detail = err.Error()
 		}
 		c.setSnap(func(s *Snapshot) {
 			s.Connected = false
 			s.State = string(zat.StateIdle)
-			s.Detail = ""
+			s.Detail = detail
 		})
-		if !waitCtx(ctx, backoff) {
+		if !waitCtx(ctx, bo.next(time.Now())) {
 			return
-		}
-		if backoff < 15*time.Second {
-			backoff *= 2
 		}
 	}
 }
