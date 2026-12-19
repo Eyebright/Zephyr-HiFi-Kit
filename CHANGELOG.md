@@ -19,6 +19,7 @@ Newest first; version numbers match Git tags and GitHub Releases.
 - **前端缓存**：`sw.js` 的 `CACHE_VERSION` 升到 v60。
 - **测试连锁**：`experience.test.cjs` 恢复侧栏分组三条用例（导航顺序、子项路由且软件包视图父项点亮、折叠后从别处进入自动展开），顶栏断言从账号下拉改为 `#xp-settings` 按钮与 `XP.profile` 称呼状态，语言联动断言读 `#xp-settings-label`；e2e 侧 `openSettings` 收成一次单击，`openDeviceTable` / `openRemoteAuth` 与 `navigation` / `i18n` 规格改用子项选择器。前端 714 项中 711 通过，3 项失败为 site-landing 既有的 CRLF 基线；`go test ./...` 全绿。
 - **统一发布**：服务端、Linux Agent、安卓核心与 APK、构建脚本、CI、容器镜像、MCP 插件及官网下载入口统一为 0.98。
+- **收口状态**：已构建发布产物（`Zephyr-HiFi-Kit-server-0.98.tar.gz`、Windows zip、三架构终端 deb 与合集，服务端 amd64 二进制 sha256 前缀 `4a007247`）并部署到 zephyr.local：上一版二进制备份于 `/var/backups/hifihub-server.prev-e4997a9-20261219-232924`，重启后 `/api/v1/health` 回 `version: 0.98`，线上 `sw.js` 为 `CACHE_VERSION` v60，`experience.js`/`index.html`/`app.js` 三处下发 ETag 与构建树内文件的 sha256 前 16 位逐一相符。真机浏览器复核：侧栏「播放设备」分组默认展开（设备拓扑 / 设备列表 / 软件包与源），点「设备列表」切到列表视图且子项点亮；右上角「设置」一键打开设置页（概况卡在页内），`#xp-account` 弹层已不存在。未推送、未打标签、未建 GitHub Release，等用户确认。
 
 **English**
 
@@ -28,6 +29,7 @@ Newest first; version numbers match Git tags and GitHub Releases.
 - **Front-end cache**: `CACHE_VERSION` in `sw.js` moves to v60.
 - **Tests follow**: `experience.test.cjs` regains the three group cases (nav order, sub-tab routing with the parent lit on packages, expanding when navigation arrives from elsewhere), the topbar assertions move from the account dropdown to the `#xp-settings` button and `XP.profile` name state, and the language-delegation case reads `#xp-settings-label`; in e2e, `openSettings` becomes a single click while `openDeviceTable`/`openRemoteAuth` and the navigation/i18n specs use the sub-entry selectors. 711 of 714 front-end tests pass — the three failures are the known site-landing CRLF baseline — and `go test ./...` is green.
 - **Unified release**: the server, Linux agent, Android core and APK, build scripts, CI default, container tags, MCP plugin and website download links all move to 0.98.
+- **Closing state**: the release artefacts were built (`Zephyr-HiFi-Kit-server-0.98.tar.gz`, the Windows zip, the three terminal debs and the collection; the amd64 server binary carries sha256 prefix `4a007247`) and deployed to zephyr.local — previous binary backed up as `/var/backups/hifihub-server.prev-e4997a9-20261219-232924`, `/api/v1/health` reporting `version: 0.98` after the restart, the live `sw.js` at `CACHE_VERSION` v60, and the ETags served for `experience.js`, `index.html` and `app.js` matching the first 16 hex digits of those files in the tree that was compiled. A real browser re-check confirmed the sidebar group open by default over 设备拓扑 / 设备列表 / 软件包与源 (clicking the device-list entry switched the page to list mode and lit the sub-entry) and that the topbar 设置 button opens the settings page directly with the profile card inside, while `#xp-account` is gone. Nothing was pushed, tagged or published as a GitHub Release — that stays with the user.
 
 ## 0.97 — 2026-12-12
 
