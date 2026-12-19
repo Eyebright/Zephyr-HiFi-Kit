@@ -82,6 +82,12 @@ func (s *Store) additiveMigrate() error {
 		{"nodes", "cpu", "REAL NOT NULL DEFAULT 0"},
 		{"nodes", "mem_mb", "REAL NOT NULL DEFAULT 0"},
 		{"nodes", "temp_c", "REAL NOT NULL DEFAULT 0"},
+		// nodes: the agent process's own CPU/RSS share (agent_cpu, agent_mem_mb)
+		// and the name of the process holding the DAC (dac_holder_process), all
+		// refreshed by every heartbeat alongside the whole-machine numbers.
+		{"nodes", "agent_cpu", "REAL NOT NULL DEFAULT 0"},
+		{"nodes", "agent_mem_mb", "REAL NOT NULL DEFAULT 0"},
+		{"nodes", "dac_holder_process", "TEXT NOT NULL DEFAULT ''"},
 		// nodes: 'agent' is a terminal that registered over its own connection;
 		// 'local' is the server's own machine, written by the server at startup.
 		// The distinction replaces the scattered nodeID == "local" comparisons: the

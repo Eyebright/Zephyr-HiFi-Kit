@@ -185,6 +185,13 @@ type Node struct {
 	CPU   float64 `json:"cpu"`
 	MemMB float64 `json:"mem_mb"`
 	TempC float64 `json:"temp_c"`
+	// The agent process's own share of the machine (from /proc/self), which the
+	// whole-system numbers above do not reveal on a thin terminal.
+	AgentCPU   float64 `json:"agent_cpu"`
+	AgentMemMB float64 `json:"agent_mem_mb"`
+	// DacHolderProcess names the process behind DacHolderPID, so the console can
+	// answer "who occupies the DAC" without dispatching a remote command.
+	DacHolderProcess string `json:"dac_holder_process"`
 
 	// Secret authenticates the server->agent console proxy. It is never
 	// serialized into node JSON; only the register response carries it once.
