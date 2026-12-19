@@ -9,6 +9,38 @@ Newest first; version numbers match Git tags and GitHub Releases.
 - 三段号标签（`v0.87.1`、`v0.87.2` …）= 安卓热修：只重建并发布 `Zephyr-HiFi-Kit-terminal-<版本>.apk`，服务端与终端沿用上一完整版；打标签前须把该版本同时写入 `agent/internal/androidcore/core.go` 与 `android/app/build.gradle.kts`，CI 会校验；发布后把 `docs/index.html`、`docs/zh.html` 的 APK 下载行改到新补丁号。安卓条目以 `## 0.87.1 — 安卓 …` 形式追加在本文件顶部。
 - 智能体播放插件（`plugins/hifihub-player`）随完整发布分发：`Zephyr-HiFi-Kit-mcp-plugin-<版本>-{windows-amd64,linux-amd64,linux-arm64}.zip`，插件自身保持独立 0.1.x 版本。
 
+## 0.99 — 2026-12-20
+
+**中文**
+
+- **拓扑视图新增「网络播放设备」层**：设备拓扑页在 服务器→终端→终端挂载输出 链路之外，把在线的网络播放设备（DLNA renderer、AirPlay 扬声器等）作为独立一层展示，逐台给出启用状态与失败原因，网络输出不再只藏在设备列表里。
+- **手机底部导航：投屏快捷换成播放列表**：控制器模式的底部导航撤掉投屏快捷入口，原位换成播放列表直达。
+- **终端健康白盒化**：agent 心跳增报进程级 CPU/内存（读 `/proc/self`）与占用 DAC 的进程名；控制台终端卡把「整机 / agent 自身」两组占用分开显示，并直接列出占用 DAC 的进程名；告警规则新增终端离线（`node_offline`）、温度 ≥80 °C（`node_temp`）、CPU ≥90 %（`node_cpu`）三条，复用 ack 后 24 小时静默迟滞防止告警噪音。
+- **红外遥控音量键落地**：`KEY_VOLUMEUP`/`KEY_VOLUMEDOWN`/`KEY_MUTE` 映射为音量步进（±5 %）与静音切换，以 ZAT snapshot 音量为单一真值，与控制台滑杆保持同步。
+- **断线重连激进退避**：断线后前 30 秒改用 1s,1s,2s,2s…（封顶 5s）的快速重试序列，短闪断秒级恢复；超出窗口回到原倍增序列，重试上限不变。
+- **安全收口：pinned 终端拒绝明文回落**：已持有 SPKI pin 的终端在 TLS 探测超时或握手失败时不再回落明文——这是此前唯一的安全降级路径；拒绝原因写入快照 Detail 供控制台展示。
+- **播放器显示真实输出率**：展示协商出的 `output_rate`，源率与输出率不一致时给出警示徽章与解释提示。
+- **PWA 离线冷启动修复**：`ZEPHYR_CONFIG` 内联进 `index.html` 并删除 `server-config.js`——离线预缓存清单此前唯独漏掉该文件，断网冷启动会直接抛错。
+- **前端护栏与清理**：新增 ACT/CHG 静态一致性测试（`data-act` 生产者×注册表双向比对，动态键走显式白名单）；按确证清单删除死词条键、孤儿动作与零调用函数；删除无调用方的 album-regroup 维护 API 两条路由。
+- **并发补强**：alerts 数据双写路径共享序号，旧响应不再落地；拓扑刷新做 busy 合并；AirPlay 配对轮询在标签页隐藏时跳过。OAuth 弹窗探测 interval 有意不加 hidden 守卫——切到弹窗时控制台必然处于 hidden。
+- **前端缓存**：`sw.js` 的 `CACHE_VERSION` 递增到 v64（0.98 为 v61，导航线 v62、拓扑线 v63、本批 v64）。
+- **统一发布**：服务端、Linux Agent、安卓核心与 APK、构建脚本、CI 默认值、容器标签、MCP 插件及官网下载入口统一为 0.99。
+
+**English**
+
+- **The topology view gains a network playback device layer**: beyond the server → terminal → terminal-attached-outputs chain, the devices topology page now lists online network playback devices (DLNA renderers, AirPlay speakers and the like) as their own layer, each with its enabled state and failure reason, so network outputs no longer live only in the device list.
+- **Phone bottom navigation: the cast shortcut becomes playlists**: the controller's bottom bar drops the cast shortcut and puts a direct playlists entry in its place.
+- **Terminal health goes white-box**: the agent heartbeat now reports process-level CPU and memory (read from `/proc/self`) and the name of the process holding the DAC; console terminal cards split whole-machine from agent-own usage and name the DAC-holding process directly; alerting gains node_offline, node_temp (≥80 °C) and node_cpu (≥90 %) rules that reuse the 24-hour post-acknowledgement silence hysteresis to keep noise down.
+- **IR remote volume keys**: KEY_VOLUMEUP/VOLUMEDOWN/MUTE map to ±5 % volume steps and mute toggle, with the ZAT snapshot volume as the single source of truth, staying in sync with the console slider.
+- **Aggressive reconnect backoff**: for the first 30 seconds after a drop, reconnects retry on a 1s,1s,2s,2s… schedule capped at 5s so brief flickers recover within seconds; past the window the original doubling sequence resumes with the same ceiling.
+- **Security close-out: pinned terminals refuse the plaintext fallback**: a terminal that already holds an SPKI pin no longer falls back to plaintext when a TLS probe times out or the handshake fails — previously the only security downgrade path; the refusal reason is written into the snapshot Detail for the console to show.
+- **Players show the real negotiated output rate**: the negotiated `output_rate` is displayed, with a warning badge and an explanatory hint when the source rate differs from the output rate.
+- **PWA offline cold start fixed**: `ZEPHYR_CONFIG` is inlined into `index.html` and `server-config.js` is deleted — the offline precache manifest was missing exactly that file, so a cold start without network threw.
+- **Front-end guardrails and cleanup**: a new ACT/CHG static consistency test compares `data-act` producers against the registry in both directions with dynamic keys behind an explicit allowlist; dead catalogue keys, orphan actions and zero-call functions are deleted per the confirmed list; the two callerless album-regroup maintenance API routes are removed.
+- **Concurrency hardening**: the alerts dual-write paths share a sequence number so stale responses can no longer land, topology refreshes coalesce while busy, and AirPlay pairing polling skips hidden tabs. The OAuth popup probe interval deliberately gets no hidden guard — switching to the popup necessarily hides the console.
+- **Front-end cache**: `CACHE_VERSION` in `sw.js` steps to v64 (v61 in 0.98; v62 on the navigation line, v63 on the topology line, v64 for this batch).
+- **Unified release**: the server, Linux agent, Android core and APK, build scripts, CI defaults, container tags, MCP plugin and website download links all move to 0.99.
+
 ## 0.98 — 2026-12-20
 
 **中文**
