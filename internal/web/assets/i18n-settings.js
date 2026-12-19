@@ -242,6 +242,8 @@ const SETTINGS_I18N_ENTRIES = {
   "WebDAV 音乐源已添加，请先挂载再更新扫描。": ["WebDAV 音樂來源已新增，請先掛載再更新掃描。", "WebDAV music source added. Mount it, then run Update scan."],
   "关闭": ["關閉", "Close"],
   "可就地修正绝对目录；换到新位置后请重新挂载并扫描，指向同一批文件时曲目记录保留。": ["可就地修正絕對目錄；換到新位置後請重新掛載並掃描，指向同一批檔案時曲目記錄保留。", "The absolute folder path can be corrected here. Remount and rescan after moving it elsewhere; pointing at the same files keeps the existing track records."],
+  "本机挂载点（系统挂载）": ["本機掛載點（系統掛載）", "Local mount point (system mount)"],
+  "该源沿用系统挂载点：挂载与卸载由 fstab/systemd 管理，这里仅可修正挂载目录；更换共享请添加新源。": ["該來源沿用系統掛載點：掛載與卸載由 fstab/systemd 管理，這裡僅能修正掛載目錄；更換共享請新增來源。", "This source rides on a system-managed mount: fstab/systemd mounts and releases it; only the mount folder can be corrected here. To change the share, add a new source."],
   "音乐源名称": ["音樂來源名稱", "Music source name"],
   "主机": ["主機", "Host"],
   "共享名": ["共用名稱", "Share name"],

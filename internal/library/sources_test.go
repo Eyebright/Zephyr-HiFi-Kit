@@ -302,8 +302,15 @@ func TestArchiveSourceAndReAddPreserveIndex(t *testing.T) {
 	for _, kind := range []string{"local", "smb"} {
 		t.Run(kind, func(t *testing.T) {
 			run := &fakeRunner{}
-			s, st := newService(t, run, t.TempDir())
-			root := t.TempDir()
+			mountRoot := t.TempDir()
+			s, st := newService(t, run, mountRoot)
+			// insertMounted uses the fixed id mnt-test; keeping its target inside
+			// the managed mount root marks it as an app-owned CIFS mount, not an
+			// adopted system one (see sources_smb.go).
+			root := filepath.Join(mountRoot, "mnt-test")
+			if err := os.MkdirAll(root, 0o755); err != nil {
+				t.Fatal(err)
+			}
 			file := filepath.Join(root, "song.wav")
 			buildWAV(t, file)
 			var m Mount

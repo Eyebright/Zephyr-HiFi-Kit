@@ -824,12 +824,12 @@ function settingsEditMount(id, languageOnly = false) {
       ? field("url", "网盘地址（不可修改）", mount.base_url) + field("remote", "远端目录（不可修改）", mount.remote_path) + field("label", "音乐源名称", mount.share) + field("username", "用户名（空为匿名）", mount.username) + field("password", "密码（留空保留）", "", "password") + tlsField + field("pin", "证书指纹（留空保留）", "")
       : baidu
         ? field("host", "百度账号（不可修改）", mount.host) + field("remote", "远端目录（不可修改）", mount.remote_path) + field("label", "音乐源名称", mount.share)
-        : field("host", "主机", mount.host) + field("share", "共享名", mount.share) + field("username", "用户名（空为 guest）", mount.username) + field("password", "密码（留空保留）", "", "password") + field("domain", "域", mount.domain) + settingsHTML`<label class="field" for="settings-edit-version"><span>SMB 版本</span><select class="inp" id="settings-edit-version">${["3.0", "3.1.1", "2.1", "2.0", "1.0"].map(v => settingsHTML`<option${v === (mount.version || "3.0") ? " selected" : ""}>${v}</option>`).join("")}</select></label>`;
+        : (mount.external ? field("path", "本机挂载点（系统挂载）", mount.target) : "") + field("host", "主机", mount.host) + field("share", "共享名", mount.share) + field("username", "用户名（空为 guest）", mount.username) + field("password", "密码（留空保留）", "", "password") + field("domain", "域", mount.domain) + settingsHTML`<label class="field" for="settings-edit-version"><span>SMB 版本</span><select class="inp" id="settings-edit-version">${["3.0", "3.1.1", "2.1", "2.0", "1.0"].map(v => settingsHTML`<option${v === (mount.version || "3.0") ? " selected" : ""}>${v}</option>`).join("")}</select></label>`;
   el.classList.remove("hidden");
-  el.innerHTML = settingsHTML`<div class="settings-card-head"><h3>${esc(settingsT("编辑{source}", { source: settingsT(local ? "本地目录" : dav ? " WebDAV 网盘" : baidu ? " 百度网盘" : " NAS 共享") }))}</h3>${settingsButton("settings-mount-edit-cancel", "关闭")}</div><p>${local ? esc(settingsT("可就地修正绝对目录；换到新位置后请重新挂载并扫描，指向同一批文件时曲目记录保留。")) : dav ? esc(settingsT("更换地址或目录请添加新源并重扫；修改 WebDAV 凭据前请先卸载。密码留空保留。")) : baidu ? esc(settingsT("更换目录请添加新源并重扫；百度网盘授权过期时请先重新授权。")) : "更换位置请添加新源并重扫；修改 NAS 凭据前请先卸载。密码留空保留。"}</p><form data-settings-form="settings-mount-save" data-id="${esc(id)}"><fieldset data-settings-admin data-settings-task="edit:${esc(id)}"><div class="settings-form-grid">${identity}${encodingField}</div>${local || dav || baidu ? "" : settingsHTML`<label class="settings-checkbox"><input id="settings-edit-writable" type="checkbox" ${mount.writable ? "checked" : ""}>允许写入共享（曲库仅读取；默认只读）</label>`}<div id="settings-edit-error" role="status"></div>${settingsButton("settings-mount-save", "保存音乐源", { id, admin: true, task: "edit:" + id, className: "primary", icon: "check" })}</fieldset></form>`;
+  el.innerHTML = settingsHTML`<div class="settings-card-head"><h3>${esc(settingsT("编辑{source}", { source: settingsT(local ? "本地目录" : dav ? " WebDAV 网盘" : baidu ? " 百度网盘" : " NAS 共享") }))}</h3>${settingsButton("settings-mount-edit-cancel", "关闭")}</div><p>${local ? esc(settingsT("可就地修正绝对目录；换到新位置后请重新挂载并扫描，指向同一批文件时曲目记录保留。")) : dav ? esc(settingsT("更换地址或目录请添加新源并重扫；修改 WebDAV 凭据前请先卸载。密码留空保留。")) : baidu ? esc(settingsT("更换目录请添加新源并重扫；百度网盘授权过期时请先重新授权。")) : mount.external ? esc(settingsT("该源沿用系统挂载点：挂载与卸载由 fstab/systemd 管理，这里仅可修正挂载目录；更换共享请添加新源。")) : "更换位置请添加新源并重扫；修改 NAS 凭据前请先卸载。密码留空保留。"}</p><form data-settings-form="settings-mount-save" data-id="${esc(id)}"><fieldset data-settings-admin data-settings-task="edit:${esc(id)}"><div class="settings-form-grid">${identity}${encodingField}</div>${local || dav || baidu ? "" : settingsHTML`<label class="settings-checkbox"><input id="settings-edit-writable" type="checkbox" ${mount.writable ? "checked" : ""}>允许写入共享（曲库仅读取；默认只读）</label>`}<div id="settings-edit-error" role="status"></div>${settingsButton("settings-mount-save", "保存音乐源", { id, admin: true, task: "edit:" + id, className: "primary", icon: "check" })}</fieldset></form>`;
   for (const id of ["settings-edit-host", "settings-edit-share", "settings-edit-url", "settings-edit-remote"]) { const input = $("#" + id); if (input) input.readOnly = true; }
   settingsApplyAccess();
-  if (!languageOnly) { el.scrollIntoView({ behavior: "smooth", block: "nearest" }); $(local ? "#settings-edit-path" : "#settings-edit-username")?.focus(); }
+  if (!languageOnly) { el.scrollIntoView({ behavior: "smooth", block: "nearest" }); $(local || mount.external ? "#settings-edit-path" : "#settings-edit-username")?.focus(); }
 }
 async function settingsSaveMount(id) {
   const mount = SETTINGS.mounts.find(m => m.id === id), task = "edit:" + id;
@@ -844,9 +844,13 @@ async function settingsSaveMount(id) {
         ? { kind: "baidu", host: read("host").trim(), remote_path: read("remote").trim(), share: read("label").trim(), password: "", text_encoding: encoding }
         : { kind: "smb", host: read("host").trim(), share: read("share").trim(), username: read("username").trim(), password: read("password"), domain: read("domain").trim(), version: read("version"), text_encoding: encoding, writable: !!$("#settings-edit-writable")?.checked };
   const password = $("#settings-edit-password"); if (password) password.value = "";
-  if ((local && !settingsAbsolutePath(body.path)) || (dav && (!settingsDavValidUrl(body.base_url) || !settingsDavNormPath(body.remote_path)))) {
-    if (!local) body.password = "";
-    settingsError("settings-edit-error", dav ? "请填写以 http(s):// 开头的网盘地址与远端目录。" : local ? "请输入服务端绝对目录。" : "请填写主机及单段共享名，不能包含斜杠或空格。"); return;
+  // A system-mounted SMB row edits its local mount point like a local folder;
+  // every other SMB row keeps the mount target managed by the backend.
+  const extSMB = kind === "smb" && mount.external;
+  if (extSMB) body.path = read("path").trim();
+  if (((local || extSMB) && !settingsAbsolutePath(body.path)) || (dav && (!settingsDavValidUrl(body.base_url) || !settingsDavNormPath(body.remote_path)))) {
+    if (!local && !extSMB) body.password = "";
+    settingsError("settings-edit-error", dav ? "请填写以 http(s):// 开头的网盘地址与远端目录。" : (local || extSMB) ? "请输入服务端绝对目录。" : "请填写主机及单段共享名，不能包含斜杠或空格。"); return;
   }
   if (!local && !dav && !baidu && (!body.host || !body.share || /[/\\\s]/.test(body.host + body.share))) {
     body.password = "";

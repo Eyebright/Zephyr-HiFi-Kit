@@ -83,6 +83,10 @@ type Source struct {
 	LastSeenAt    int64      `json:"last_seen_at"`
 	Label         string     `json:"label"`
 	Removable     bool       `json:"removable,omitempty"`
+	// External marks an SMB row that lives on a system-managed (fstab/automount)
+	// kernel mount the service neither creates nor releases; computed on every
+	// read in GetMount/ListMounts, never stored.
+	External     bool       `json:"external,omitempty"`
 	ScanResult    ScanResult `json:"scan_result"`
 	Reused        bool       `json:"reused,omitempty"`
 }
@@ -560,7 +564,7 @@ func (s *Service) remoteDir(id string) string {
 // source is an HTTP endpoint; neither has anything for mount.cifs to unmount, and
 // asking for one would be an error the user cannot fix.
 func (s *Service) mountable(m Mount) bool {
-	return m.Kind != "local" && m.Kind != kindWebDAV && m.Kind != kindBaidu
+	return m.Kind != "local" && m.Kind != kindWebDAV && m.Kind != kindBaidu && !s.usesSystemMount(m)
 }
 
 // spec builds the mount.Spec for a stored mount row.
@@ -669,6 +673,7 @@ func (s *Service) GetMount(id string) (Mount, error) {
 	if errors.Is(err, sql.ErrNoRows) {
 		return m, catalog.ErrNotFound
 	}
+	m.External = s.usesSystemMount(m)
 	return m, err
 }
 
@@ -685,6 +690,7 @@ func (s *Service) ListMounts() ([]Mount, error) {
 		if err != nil {
 			return nil, err
 		}
+		m.External = s.usesSystemMount(m)
 		out = append(out, m)
 	}
 	return out, rows.Err()
@@ -825,6 +831,20 @@ func (s *Service) Mount(ctx context.Context, id string) (Mount, error) {
 	}
 	// Best-effort: mount.cifs needs this dir and surfaces the real error if absent.
 	// UNC targets are remote shares; creating them locally would be wrong.
+	if s.usesSystemMount(m) {
+		// The share is mounted by the system (an fstab entry or a systemd automount
+		// unit). The service neither creates nor releases that mount; it proves the
+		// kernel mount table still backs this host+share at this directory and
+		// adopts it. mount.cifs would fail here anyway without root.
+		ok, err := externalMountMatches(m.Target, m.Host, m.Share)
+		if err != nil || !ok {
+			s.setStatus(id, StatusError,
+				fmt.Sprintf("%s 当前不是 %s 的系统挂载点，请恢复 fstab/automount 后重试", m.Target, normalizeUNC(m.Host, m.Share)), 0)
+			return s.GetMount(id)
+		}
+		s.setStatus(id, StatusMounted, "", time.Now().Unix())
+		return s.GetMount(id)
+	}
 	if !mount.IsUNC(m.Target) {
 		_ = os.MkdirAll(m.Target, 0o755)
 	}
@@ -850,9 +870,10 @@ func (s *Service) Unmount(ctx context.Context, id string) (Mount, error) {
 	if err != nil {
 		return m, err
 	}
-	if m.Kind == "local" || m.Kind == kindWebDAV || m.Kind == kindBaidu {
-		// Nothing kernel-side to release; a remote source only stops being scanned and
-		// played, which is a status change.
+	if m.Kind == "local" || m.Kind == kindWebDAV || m.Kind == kindBaidu || s.usesSystemMount(m) {
+		// Nothing kernel-side to release: a remote source only stops being scanned
+		// and played, and a system-managed mount belongs to fstab/systemd, not to
+		// this service. Unmounting one here would take the share away from the host.
 		s.setStatus(id, StatusUnmounted, "", 0)
 		return s.GetMount(id)
 	}
