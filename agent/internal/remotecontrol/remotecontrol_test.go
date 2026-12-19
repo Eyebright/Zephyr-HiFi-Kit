@@ -64,6 +64,9 @@ func TestActionMapping(t *testing.T) {
 		{0xc1, ActionPrev},
 		{0x58, ActionStop},
 		{0xa6, ActionStop},
+		{0x71, ActionMuteToggle},
+		{0x72, ActionVolumeDown},
+		{0x73, ActionVolumeUp},
 	}
 	for _, tc := range cases {
 		got, ok := actionForCode(tc.code)
@@ -72,6 +75,15 @@ func TestActionMapping(t *testing.T) {
 		}
 		if keyName(tc.code) == "" {
 			t.Fatalf("code %#x has no name", tc.code)
+		}
+	}
+	for code, want := range map[uint16]string{
+		KeyMute:       "KEY_MUTE",
+		KeyVolumeDown: "KEY_VOLUMEDOWN",
+		KeyVolumeUp:   "KEY_VOLUMEUP",
+	} {
+		if got := keyName(code); got != want {
+			t.Fatalf("keyName(%#x) = %q, want %q", code, got, want)
 		}
 	}
 	if _, ok := actionForCode(0x01); ok {
