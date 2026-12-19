@@ -107,6 +107,39 @@ func TestSinkWalksCandidatesWhenThePlayerDiesOnOpen(t *testing.T) {
 	}
 }
 
+// TestSinkStillFailsWhenThePlayerOutlivesThePipe 覆盖让路的另一头：播放器不起来却也不退出，
+// 收割协程永远等不到，写端的原因也就永远没人来交。此时只能由写端在有界的等待之后自己定论，
+// 否则会话一直显示在播、解码泵一直堵在缓冲上限。
+// 本用例首跑抓到一处真挂死：判决在 Write 自己的出料步里落下，之后没人再唤醒条件变量，解码泵
+// 带着已有原因睡到超时——断言的不只是「会失败」，还有「失败要传出来」。脚本用 exec 起睡进程：
+// 一旦 shell 为 sleep 另起子进程，孙子进程会攥着标准错误的写端，cmd.Wait 收不回来，
+// killLocked 只能等它自己退出，看到的就不再是本用例要测的那条有界等待。
+func TestSinkStillFailsWhenThePlayerOutlivesThePipe(t *testing.T) {
+	useFakePlayer(t, `exec sleep 30`)
+	pw, pa := pwPlayBin, paplayBin
+	pwPlayBin, paplayBin = filepath.Join(t.TempDir(), "no-pw-play"), filepath.Join(t.TempDir(), "no-paplay")
+	t.Cleanup(func() { pwPlayBin, paplayBin = pw, pa })
+	s, err := newSink("", 44100, 2, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	began := time.Now()
+	var werr error
+	if !waitFor(t, 8*time.Second, "a stalled player still ends the session", func() bool {
+		werr = s.Write(make([]byte, 4096))
+		return werr != nil
+	}) {
+		t.Fatalf("the write side never decided: session error %v after %s", werr, time.Since(began))
+	}
+	if !strings.Contains(werr.Error(), "写入本机音频失败") {
+		t.Fatalf("a player that never reports anything must fall back to the write failure, got %v", werr)
+	}
+	if spent := time.Since(began); spent > 6*time.Second {
+		t.Fatalf("waiting for the reaper is bounded, but the session took %s to fail", spent)
+	}
+}
+
 func attempts(t *testing.T, path string) int {
 	t.Helper()
 	b, err := os.ReadFile(path)

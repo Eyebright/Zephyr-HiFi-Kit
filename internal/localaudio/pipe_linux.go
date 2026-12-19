@@ -36,6 +36,10 @@ const (
 	maxLocalRate = 192000
 	// 单次写入的超时：播放器卡死时不能把暂停/停止一起拖住。
 	writeTimeout = 500 * time.Millisecond
+	// 写端撞到断管后，留给收割协程交出播放器自己那句原因的时间上限。正常情况下是
+	// 微秒级——两边几乎同时抢锁；这个上限只在播放器还活着、却已经读不到数据的
+	// 罕见现场兜底，宁可多等一小会儿也不能让会话永远定不下来。
+	writeFailGrace = 250 * time.Millisecond
 )
 
 type playerSpec struct {
@@ -376,7 +380,7 @@ func (s *pipeSink) drainLocked() {
 		return
 	}
 	if werr != nil {
-		s.failOrRetryLocked(fmt.Errorf("写入本机音频失败：%w", werr))
+		s.failAfterWriteLocked(fmt.Errorf("写入本机音频失败：%w", werr), gen)
 		return
 	}
 	s.buf = append(s.buf[:0], s.buf[n:]...)
@@ -405,7 +409,7 @@ func (s *pipeSink) failOrRetryLocked(err error) {
 	if s.err != nil || s.closed || s.paused {
 		return
 	}
-	if time.Since(s.started) >= settleWait || s.openFails >= len(s.cands)-1 {
+	if s.lastRungLocked() {
 		s.failLocked(err)
 		return
 	}
@@ -413,6 +417,44 @@ func (s *pipeSink) failOrRetryLocked(err error) {
 	s.gen++ // 这一档作废，它自己的收割协程不能再计入一次死亡
 	s.killLocked()
 	s.cond.Broadcast()
+}
+
+// lastRungLocked 判断此刻是不是候选阶梯的最后一档：是的话死亡就只能定论，不能再往下换。
+// 调用方持锁。
+func (s *pipeSink) lastRungLocked() bool {
+	return time.Since(s.started) >= settleWait || s.openFails >= len(s.cands)-1
+}
+
+// failAfterWriteLocked 处理出料写入失败。调用方持锁，gen 是这次写入所属的那一代播放器。
+//
+// 播放器自己退出时会同时留下两个现场：cmd.Wait 回来收割，交出的是播放器打印的原因；
+// 下一拍往它的 stdin 写数据拿到断管，交出的只是「什么时候发现的」。谁先抢到锁不该决定
+// 会话最终显示哪句，所以定论之前先让一步：收割协程还在路上就等它一个有界的窗口。
+// 等不到（播放器活着却已经读不到数据）才退回写入失败本身——那已经是唯一的事实。
+// 没走到最后一档时不等待，直接交给阶梯换下一档，行为和原来一致。
+func (s *pipeSink) failAfterWriteLocked(err error, gen uint64) {
+	if s.err != nil || s.closed || s.paused || gen != s.gen {
+		return
+	}
+	if !s.lastRungLocked() {
+		s.failOrRetryLocked(err)
+		return
+	}
+	if reaped := s.reaped; reaped != nil {
+		timer := time.NewTimer(writeFailGrace)
+		s.mu.Unlock()
+		select {
+		case <-reaped:
+		case <-timer.C:
+		}
+		timer.Stop()
+		s.mu.Lock()
+	}
+	// 等的这段时间里播放器可能已经换了一代，或收割协程已经定了论。
+	if s.err != nil || s.closed || s.paused || gen != s.gen {
+		return
+	}
+	s.failLocked(err)
 }
 
 // killLocked 停掉当前播放器并等它确实退出。进程一死，管道和设备缓冲里没播出去的数据
@@ -470,6 +512,15 @@ func (s *pipeSink) Write(pcm []byte) error {
 		}
 		s.consumeRemoteLocked()
 		s.drainLocked()
+		// 出料这一步可能直接把会话判死（候选走完、写入定论）。判死时 killLocked 会等播放器
+		// 真退出，收料的人就没了，之后再没人唤醒条件变量：不在这里回头看一眼，缓冲超上限的
+		// 解码泵就会在下面的 Wait 里睡到天荒地老，明明已经有了原因却永远不返回。
+		if s.closed || s.err != nil {
+			if s.err != nil {
+				return s.err
+			}
+			return ErrStopped
+		}
 		if len(s.buf)+len(pcm) > bufferCeil {
 			s.cond.Wait()
 		}
