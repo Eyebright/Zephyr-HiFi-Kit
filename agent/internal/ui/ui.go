@@ -25,6 +25,9 @@ type Server struct {
 	backend      Backend
 	mux          *http.ServeMux
 	remoteStatus func() remotecontrol.Status
+	// readonlyAuth mirrors HIFIHUB_AGENT_LOCAL_READONLY_AUTH: when true, the open
+	// GET read routes require the node secret from non-loopback callers.
+	readonlyAuth bool
 }
 
 // New builds the local UI server over a Backend.
@@ -41,6 +44,10 @@ func (s *Server) Handler() http.Handler { return s.mux }
 // SetRemoteStatus exposes remote-key diagnostics in the read-only status API.
 func (s *Server) SetRemoteStatus(fn func() remotecontrol.Status) { s.remoteStatus = fn }
 
+// SetReadonlyAuth arms the T19 read gate for the open GET routes. Off (the
+// default) keeps every read route as open as it has always been.
+func (s *Server) SetReadonlyAuth(on bool) { s.readonlyAuth = on }
+
 func (s *Server) routes() {
 	sub, err := fs.Sub(assets, "assets")
 	if err != nil {
@@ -49,14 +56,14 @@ func (s *Server) routes() {
 	files := http.FileServer(http.FS(sub))
 	s.mux.Handle("GET /", files)
 
-	// GET routes stay open (read-only).
-	s.mux.HandleFunc("GET /local/api/status", s.status)
+	// GET routes stay open (read-only), subject to the opt-in read gate below.
+	s.readRoute("GET /local/api/status", s.status)
 	s.mux.HandleFunc("POST /local/api/compatibility/refresh", s.compatibility)
-	s.mux.HandleFunc("GET /local/api/identity", s.identity)
+	s.readRoute("GET /local/api/identity", s.identity)
 	s.mux.HandleFunc("POST /local/api/server-endpoint", s.serverEndpoint)
-	s.mux.HandleFunc("GET /local/api/services", s.services)
-	s.mux.HandleFunc("GET /local/api/metrics", s.metrics)
-	s.mux.HandleFunc("GET /local/api/catalog", s.catalog)
+	s.readRoute("GET /local/api/services", s.services)
+	s.readRoute("GET /local/api/metrics", s.metrics)
+	s.readRoute("GET /local/api/catalog", s.catalog)
 	// Loopback-only secret bootstrap for the standalone local console.
 	s.mux.HandleFunc("GET /local/api/secret", s.secret)
 
@@ -71,11 +78,12 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /local/api/os/upgrade", s.osUpgrade)
 	s.mux.HandleFunc("POST /local/api/netdiag", s.netdiag)
 
-	// ZAT playback: read is open; controls are gated by ALLOW_LOCAL + secret but
-	// NOT play-protection (you must be able to stop/pause while playing).
-	s.mux.HandleFunc("GET /local/api/playback", s.playback)
-	s.mux.HandleFunc("GET /local/api/playback/queue", s.playbackQueue)
-	s.mux.HandleFunc("GET /local/api/playback/history", s.playbackHistory)
+	// ZAT playback: read is open (read gate applies); controls are gated by
+	// ALLOW_LOCAL + secret but NOT play-protection (you must be able to
+	// stop/pause while playing).
+	s.readRoute("GET /local/api/playback", s.playback)
+	s.readRoute("GET /local/api/playback/queue", s.playbackQueue)
+	s.readRoute("GET /local/api/playback/history", s.playbackHistory)
 	s.mux.HandleFunc("POST /local/api/playback/pause", s.playbackPause)
 	s.mux.HandleFunc("POST /local/api/playback/play", s.playbackPlay)
 	s.mux.HandleFunc("POST /local/api/playback/stop", s.playbackStop)
@@ -85,7 +93,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /local/api/playback/next", s.playbackNext)
 	s.mux.HandleFunc("POST /local/api/playback/prev", s.playbackPrev)
 	s.mux.HandleFunc("POST /local/api/playback/jump", s.playbackJump)
-	s.mux.HandleFunc("GET /local/api/playback/sleep", s.sleepState)
+	s.readRoute("GET /local/api/playback/sleep", s.sleepState)
 	s.mux.HandleFunc("POST /local/api/playback/sleep", s.sleepSet)
 	s.mux.HandleFunc("DELETE /local/api/playback/sleep", s.sleepCancel)
 }
@@ -107,8 +115,9 @@ func ctx(r *http.Request) context.Context {
 // gate enforces the local mutation gates. It returns true when the action may
 // proceed; otherwise it writes a 403 with a Chinese message and returns false.
 // Order: ALLOW_LOCAL config gate, then X-Node-Secret, then play-protection.
-// GET routes are never gated; power is additionally gated by ALLOW_POWER in the
-// backend. An empty stored secret (pre-registration) skips the secret check.
+// GET routes never hit this gate; their opt-in read gate is readGate. Power is
+// additionally gated by ALLOW_POWER in the backend. An empty stored secret
+// (pre-registration) skips the secret check.
 func (s *Server) gate(w http.ResponseWriter, r *http.Request) bool {
 	if !s.gateBase(w, r) {
 		return false
@@ -133,8 +142,44 @@ func (s *Server) gateBase(w http.ResponseWriter, r *http.Request) bool {
 		writeErr(w, http.StatusForbidden, "本地控制已禁用（ALLOW_LOCAL=false），请通过服务端控制台操作。")
 		return false
 	}
-	if g.Secret != "" && r.Header.Get("X-Node-Secret") != g.Secret && r.Header.Get("X-Local-UI") != "1" {
+	if !hasNodeSecret(g, r) && r.Header.Get("X-Local-UI") != "1" {
 		writeErr(w, http.StatusForbidden, "缺少或错误的节点密钥（X-Node-Secret），无法执行本地操作。")
+		return false
+	}
+	return true
+}
+
+// hasNodeSecret reports whether the request proves knowledge of the stored node
+// secret — the one check shared by mutation gating (gateBase) and the opt-in
+// read gate. An empty stored secret (pre-registration) skips the check.
+func hasNodeSecret(g GateState, r *http.Request) bool {
+	return g.Secret == "" || r.Header.Get("X-Node-Secret") == g.Secret
+}
+
+// readRoute registers a console GET behind the opt-in read gate (T19). With
+// HIFIHUB_AGENT_LOCAL_READONLY_AUTH off the gate is a no-op, so the default
+// behaviour stays byte-identical to the always-open console.
+func (s *Server) readRoute(pattern string, h http.HandlerFunc) {
+	s.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+		if !s.readGate(w, r) {
+			return
+		}
+		h(w, r)
+	})
+}
+
+// readGate guards the read routes when readonly auth is on: non-loopback
+// callers must present the node secret exactly like mutations do, while
+// loopback stays exempt so a Pi with a screen keeps browsing passwordlessly.
+// X-Local-UI does NOT substitute here: any LAN browser loading the console
+// page can set it, so it would defeat the flag. The server proxy path is
+// unaffected because it injects X-Node-Secret into every forwarded request.
+func (s *Server) readGate(w http.ResponseWriter, r *http.Request) bool {
+	if !s.readonlyAuth || isLoopback(r.RemoteAddr) {
+		return true
+	}
+	if !hasNodeSecret(s.backend.GateState(), r) {
+		writeErr(w, http.StatusForbidden, "只读访问需要节点密钥（X-Node-Secret），请通过服务端控制台操作。")
 		return false
 	}
 	return true

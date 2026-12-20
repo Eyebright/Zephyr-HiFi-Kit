@@ -806,3 +806,113 @@ func TestServerEndpointCarriesTransportFields(t *testing.T) {
 		t.Fatalf("transport not applied: tls=%q spki=%q", f.lastZATTLS, f.lastZATSPKI)
 	}
 }
+
+// doFrom issues a GET with an explicit RemoteAddr, optional node secret and an
+// optional extra header — the inputs the T19 read gate keys on.
+func doFrom(t *testing.T, h http.Handler, addr, secret, path string, header ...string) (int, string) {
+	t.Helper()
+	r := httptest.NewRequest("GET", path, nil)
+	r.RemoteAddr = addr
+	if secret != "" {
+		r.Header.Set("X-Node-Secret", secret)
+	}
+	if len(header) == 2 {
+		r.Header.Set(header[0], header[1])
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	return w.Code, w.Body.String()
+}
+
+// readonlyPaths lists every open GET the flag tightens. /local/api/secret and
+// the static asset tree stay outside the read gate (loopback-only and public).
+func readonlyPaths() []string {
+	return []string{
+		"/local/api/status",
+		"/local/api/services",
+		"/local/api/metrics",
+		"/local/api/catalog",
+		"/local/api/playback",
+		"/local/api/playback/queue",
+		"/local/api/playback/history",
+		"/local/api/playback/sleep",
+		"/local/api/identity?nonce=abc",
+	}
+}
+
+// TestReadGateDefaultOff pins the switch-off contract: a non-loopback GET with
+// no secret still gets 200 on every read route, byte-identical to pre-T19.
+func TestReadGateDefaultOff(t *testing.T) {
+	f := newFake()
+	f.gate.Secret = "s3cret"
+	h := New(f).Handler()
+	for _, p := range readonlyPaths() {
+		if code, body := do(t, h, "GET", p, ""); code != 200 {
+			t.Fatalf("flag off %s: %d %s", p, code, body)
+		}
+	}
+}
+
+func TestReadGateOnRequiresSecret(t *testing.T) {
+	f := newFake()
+	f.gate.Secret = "s3cret"
+	s := New(f)
+	s.SetReadonlyAuth(true)
+	h := s.Handler()
+	for _, p := range readonlyPaths() {
+		// Non-loopback without the secret: same 403 + X-Node-Secret error shape
+		// the mutation gate uses.
+		if code, body := doFrom(t, h, "192.0.2.1:54321", "", p); code != 403 || !strings.Contains(body, "X-Node-Secret") {
+			t.Fatalf("no secret %s: %d %s", p, code, body)
+		}
+		// Wrong secret is rejected too.
+		if code, _ := doFrom(t, h, "192.0.2.1:54321", "wrong", p); code != 403 {
+			t.Fatalf("wrong secret %s: %d", p, code)
+		}
+		// The node secret the server proxy injects unlocks the read.
+		if code, body := doFrom(t, h, "192.0.2.1:54321", "s3cret", p); code != 200 {
+			t.Fatalf("with secret %s: %d %s", p, code, body)
+		}
+		// X-Local-UI must not substitute for the secret on reads: any LAN
+		// browser loading the console page can set it.
+		if code, _ := doFrom(t, h, "192.0.2.1:54321", "", p, "X-Local-UI", "1"); code != 403 {
+			t.Fatalf("X-Local-UI bypass on %s: %d", p, code)
+		}
+		// Loopback stays exempt either way (Pi-with-a-screen browsing).
+		for _, addr := range []string{"127.0.0.1:54321", "[::1]:54321"} {
+			if code, body := doFrom(t, h, addr, "", p); code != 200 {
+				t.Fatalf("loopback %s via %s: %d %s", p, addr, code, body)
+			}
+		}
+	}
+	// Static assets and the already loopback-gated secret route are unchanged.
+	if code, _ := doFrom(t, h, "192.0.2.1:54321", "", "/"); code != 200 {
+		t.Fatalf("index must stay open: %d", code)
+	}
+	if code, _ := doFrom(t, h, "192.0.2.1:54321", "s3cret", "/local/api/secret"); code != 403 {
+		t.Fatalf("secret route must stay loopback-only: %d", code)
+	}
+	// Mutations keep their own gate (no regression into read semantics): the
+	// read-gate loopback exemption must not leak into gateBase.
+	mr := httptest.NewRequest("POST", "/local/api/playback/play", nil)
+	mr.RemoteAddr = "127.0.0.1:54321"
+	mw := httptest.NewRecorder()
+	h.ServeHTTP(mw, mr)
+	if mw.Code != 403 {
+		t.Fatalf("loopback mutation must still require the secret: %d", mw.Code)
+	}
+}
+
+// TestReadGateSkippedPreRegistration mirrors gateBase's empty-secret skip: an
+// unregistered terminal has no secret to check, so reads stay reachable.
+func TestReadGateSkippedPreRegistration(t *testing.T) {
+	f := newFake()
+	s := New(f)
+	s.SetReadonlyAuth(true)
+	h := s.Handler()
+	for _, p := range readonlyPaths() {
+		if code, body := doFrom(t, h, "192.0.2.1:54321", "", p); code != 200 {
+			t.Fatalf("pre-registration %s: %d %s", p, code, body)
+		}
+	}
+}
