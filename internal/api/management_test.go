@@ -260,6 +260,10 @@ func TestCommandRoundtrip(t *testing.T) {
 	if res := mustJSON(t, b)["results"].([]any); len(res) != 0 {
 		t.Fatalf("netdiag default: %s", b)
 	}
+	// V9/T22: agent-logs is an accepted command type on the same channel.
+	if s, b := doJSON(t, "POST", base+"/nodes/"+nid+"/commands", map[string]any{"type": "agent-logs"}); s != 201 {
+		t.Fatalf("agent-logs create: %d %s", s, b)
+	}
 }
 
 func TestRolloutCreateAdvance(t *testing.T) {

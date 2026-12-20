@@ -981,7 +981,7 @@ function nodeDrawerBody(n, apps) {
   }
   if (TC.detailTab === "maintenance") {
     return html + `<div class="d-sec"><span class="lbl">${esc(tcT("tcDevicesProtection"))}</span><div class="kv">${kvRow(tcT("tcDACHolder"), n.dac_holder_pid ? esc([n.dac_holder_process, `PID ${Number(n.dac_holder_pid)}`].filter(Boolean).join(" · ")) : esc(tcT("tcNoHolder")))}${kvRow(tcT("tcProtection"), n.play_protect ? badge(tcT("tcEnabled"), "ok") : badge(tcT("tcDisabled"), "warn"))}</div><p class="hint">${esc(tcT("tcDevsManagedNote"))}</p><button class="btn ghost sm" data-act="node-config" data-id="${esc(id)}">${esc(tcT("tcEditConfig"))}</button></div>
-      <div class="d-sec"><span class="lbl">${esc(tcT("tcSystemMaintenance"))}</span><div class="kv">${kvRow(tcT("tcAutoOSUpdate"), esc(tcT(n.auto_os_update ? "tcOn" : "tcOff")))}${kvRow(tcT("tcOSWindow"), esc(n.os_window || tcT("tcNotSet")))}${kvRow(tcT("tcAgentVersion"), esc(n.agent_version || tcT("unknown")))}${kvRow(tcT("tcTargetVersion"), esc(tcTargetVersion() || tcT("unknown")))}${kvRow(tcT("tcBuildFlavor"), esc(tcFlavorLabel(n)))}</div><p class="hint">${esc(tcT("tcUpdatesNote"))}</p><div class="acts">${tcUpgradeButton(n, "sm")}<button class="btn ghost sm" data-act="node-os" data-id="${esc(id)}">${esc(tcT("tcOSPackages"))}</button><button class="btn ghost sm" data-act="node-net" data-id="${esc(id)}">${esc(tcT("tcNetwork"))}</button>${tcPowerButtons(n)}</div></div>
+      <div class="d-sec"><span class="lbl">${esc(tcT("tcSystemMaintenance"))}</span><div class="kv">${kvRow(tcT("tcAutoOSUpdate"), esc(tcT(n.auto_os_update ? "tcOn" : "tcOff")))}${kvRow(tcT("tcOSWindow"), esc(n.os_window || tcT("tcNotSet")))}${kvRow(tcT("tcAgentVersion"), esc(n.agent_version || tcT("unknown")))}${kvRow(tcT("tcTargetVersion"), esc(tcTargetVersion() || tcT("unknown")))}${kvRow(tcT("tcBuildFlavor"), esc(tcFlavorLabel(n)))}</div><p class="hint">${esc(tcT("tcUpdatesNote"))}</p><div class="acts">${tcUpgradeButton(n, "sm")}<button class="btn ghost sm" data-act="node-os" data-id="${esc(id)}">${esc(tcT("tcOSPackages"))}</button><button class="btn ghost sm" data-act="node-net" data-id="${esc(id)}">${esc(tcT("tcNetwork"))}</button><button class="btn ghost sm" data-act="node-logs" data-id="${esc(id)}">${esc(tcT("tcAgentLogs"))}</button>${tcPowerButtons(n)}</div></div>
       <details class="tc-advanced-details"><summary>${esc(tcT("tcAdvancedActions"))}</summary><p class="hint">${esc(tcT("tcNativeNote"))}</p><div class="acts"><button class="btn ghost sm" data-act="node-console" data-id="${esc(id)}">${esc(tcT("tcNativeConsole"))}</button><button class="btn ghost sm" data-act="${n.authorized ? "node-revoke" : "node-auth"}" data-id="${esc(id)}">${esc(tcT(n.authorized ? "tcRevoke" : "tcAuthorize"))}</button></div></details>`;
   }
   const fleet = tcFleetNode(n), target = tcTargetVersion(), outdated = tcOutdated(n);
@@ -1125,6 +1125,74 @@ async function tcOpenTerminalPlayer(id, preferredKey = "") {
   closeDrawer();
   await openPlayer(preferredKey);
 }
+// V9/T22: the agent-logs drawer tails the terminal systemd journal through the
+// existing command channel. It follows the OS drawer pattern: POST a command,
+// poll the node command list, and render the returned log into the drawer body.
+// Old agents reject the unknown command type; that refusal is surfaced as a
+// friendly unsupported note instead of the raw error text.
+const LOGC = { id: "", busy: false, cmdId: "", tries: 0, err: "", result: "", log: "", unsupported: false };
+async function openLogsDrawer(id) {
+  LOGC.id = id; LOGC.busy = false; LOGC.cmdId = ""; LOGC.tries = 0; LOGC.err = ""; LOGC.result = ""; LOGC.log = ""; LOGC.unsupported = false;
+  openDrawer(tcT("tcAgentLogsTitle"), esc(id), logsBody(), "", { ctx: { kind: "logs", id }, back: { act: "node-open", id }, onClose: () => stopPoll("tc:logs") });
+  await runAgentLogs();
+}
+function logsGuard() { return drawerCtx && drawerCtx.kind === "logs" && drawerCtx.id === LOGC.id; }
+function repaintLogs() { if (!logsGuard()) return; setDrawerBody(logsBody()); setDrawerFoot(logsFoot()); }
+function logsBody() {
+  let h = `<p class="hint">${esc(tcT("tcLogsIntro"))}</p>`;
+  if (LOGC.err) h += `<div class="banner err">${icon("alert", 15)}<span>${esc(LOGC.err)}</span></div>`;
+  if (LOGC.busy) h += `<div class="waiting"><span class="w-pulse"></span><div><div class="w-txt">${esc(tcT("tcLogsRunning"))}</div></div><span class="spin">${icon("refresh", 16)}</span></div>`;
+  if (!LOGC.busy && LOGC.result) {
+    if (LOGC.unsupported) h += `<div class="banner warn">${icon("alert", 15)}<span>${esc(tcT("tcLogsUnsupported"))}</span></div>`;
+    else {
+      h += `<div class="banner ${LOGC.result === "ok" ? "ok" : "err"}">${icon(LOGC.result === "ok" ? "check" : "alert", 15)}<span>${esc(tcT(LOGC.result === "ok" ? "tcLogsOk" : "tcLogsErr"))}</span></div>`;
+      if (LOGC.log) h += `<div class="log-box mb12">${esc(LOGC.log)}</div><p class="hint">${esc(tcT("tcLogsRedacted"))}</p>`;
+      else if (LOGC.result === "ok") h += empty("activity", tcT("tcLogsEmpty"), "", true);
+    }
+  }
+  return h;
+}
+function logsFoot() {
+  return `<button class="btn ghost" data-act="node-open" data-id="${esc(LOGC.id)}">${esc(tcT("details"))}</button><div class="spacer"></div>` +
+    `<button class="btn primary" data-act="tc-logs-refresh" ${LOGC.busy ? "disabled" : ""}>${icon("refresh", 15)} ${esc(tcT("tcLogsFetch"))}</button>`;
+}
+async function runAgentLogs() {
+  if (LOGC.busy) return;
+  LOGC.busy = true; LOGC.result = ""; LOGC.log = ""; LOGC.err = ""; LOGC.unsupported = false; LOGC.tries = 0; LOGC.cmdId = "";
+  repaintLogs();
+  try {
+    const c = await api("POST", `/nodes/${enc(LOGC.id)}/commands`, { type: "agent-logs", params: {} });
+    LOGC.cmdId = (c && c.id) || "";
+    poll("tc:logs", logsPollCmd, 1500);
+  } catch (e) {
+    LOGC.busy = false; LOGC.err = e.message; repaintLogs(); toast(LOGC.err, "err");
+  }
+}
+async function logsPollCmd() {
+  if (!logsGuard() || !LOGC.busy) { stopPoll("tc:logs"); return; }
+  LOGC.tries++;
+  try {
+    const cs = await api("GET", `/nodes/${enc(LOGC.id)}/commands`);
+    const list = Array.isArray(cs) ? cs : [];
+    const c = list.find(x => x.id === LOGC.cmdId) ||
+      list.filter(x => x.type === "agent-logs").sort((a, b) => ts(b.created_at) - ts(a.created_at))[0];
+    const st = cmdStatus(c);
+    if (st === "ok" || st === "err") {
+      stopPoll("tc:logs");
+      LOGC.busy = false; LOGC.result = st;
+      LOGC.log = (c && c.log) || "";
+      // An agent that predates agent-logs answers with a bare refusal log; show
+      // the unsupported note and drop the raw text.
+      LOGC.unsupported = st === "err" && /unknown command type/i.test(LOGC.log);
+      if (LOGC.unsupported) LOGC.log = "";
+      repaintLogs();
+      toast(tcT(LOGC.unsupported ? "tcLogsUnsupported" : st === "ok" ? "tcLogsOk" : "tcLogsErr"), LOGC.unsupported ? "warn" : st === "ok" ? "ok" : "err");
+    } else if (LOGC.tries > 80) {
+      stopPoll("tc:logs"); LOGC.busy = false;
+      LOGC.err = tcT("tcLogsTimeout"); repaintLogs();
+    }
+  } catch (e) { /* transient poll errors keep the loop alive */ }
+}
 Object.assign(ACT, {
   "tc-dev-expand": ds => { const id = ds.id; if (TC.expanded.has(id)) TC.expanded.delete(id); else TC.expanded.add(id); paintNodeTable(); },
   "tc-goto": () => { TC.tab = "nodes"; setView("devices"); },
@@ -1155,6 +1223,8 @@ Object.assign(ACT, {
   "tc-install": ds => openTerminalInstall((ds.id ? [ds.id] : Array.from(S.sel)).filter(id => id !== "local" && S.nodes.some(n => n.node_id === id && !n.local))),
   "node-upgrade": ds => upgradeTerminalNodes([ds.id]),
   "node-reboot": ds => nodePower(ds.id, "reboot"),
+  "node-logs": ds => openLogsDrawer(ds.id),
+  "tc-logs-refresh": () => runAgentLogs(),
   "node-shutdown": ds => nodePower(ds.id, "shutdown"),
   "node-suspend": ds => nodePower(ds.id, "suspend"),
   "node-upgrade-selected": () => upgradeTerminalNodes(Array.from(S.sel)),
@@ -1194,7 +1264,7 @@ CHG["tc-dev-dsd"] = async (el, ds) => {
   toast(tcT("tcDsdMode") + ": " + tcT(el.value === "dop" ? "tcDsdDop" : "tcDsdPcm"), "ok");
 };
 CHG["tc-task-filter"] = (el, ds) => { const key = { node: "taskNode", type: "taskType", state: "taskState" }[ds.key]; if (key) { TC[key] = el.value; TC.page = 1; paintTerminalTasks(); } };
-for (const action of ["wz-open", "wz-next", "wz-reissue", "wz-auth", "node-console", "node-auth", "node-revoke", "node-delete", "bulk-auth", "bulk-revoke", "bulk-delete", "cfg-save", "cfg-delete", "cfg-auth", "cfg-revoke", "os-check", "os-upgrade", "net-run", "job-advance", "job-rb-complete", "upd-converge", "upd-retry"]) {
+for (const action of ["wz-open", "wz-next", "wz-reissue", "wz-auth", "node-console", "node-auth", "node-revoke", "node-delete", "bulk-auth", "bulk-revoke", "bulk-delete", "cfg-save", "cfg-delete", "cfg-auth", "cfg-revoke", "os-check", "os-upgrade", "net-run", "node-logs", "tc-logs-refresh", "job-advance", "job-rb-complete", "upd-converge", "upd-retry"]) {
   const run = ACT[action];
   ACT[action] = async (...args) => {
     if (tcActive()) {

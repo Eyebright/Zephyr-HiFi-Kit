@@ -392,6 +392,8 @@ const (
 	CommandAgentUpgrade = "agent-upgrade"
 	CommandAptSource    = "apt-source"
 	CommandAptInstall   = "apt-install"
+	// V9/T22: tail the terminal's own agent journal for remote diagnosis.
+	CommandAgentLogs = "agent-logs"
 )
 
 // Command is a queued server->agent instruction and its eventual result.

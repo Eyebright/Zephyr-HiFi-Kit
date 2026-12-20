@@ -1543,3 +1543,50 @@ test("the device table badges a network output by transport", () => {
   assert.match(html, /data-change="tc-dev-act" data-id="a" data-hw="upnp" checked/);
   assert.doesNotMatch(html, /data-change="tc-dev-act" data-id="a" data-hw="airplay" checked/, "the badge follows the enabled column, not the transport");
 });
+
+/* ---------- V9/T22: agent-logs remote log fetching ---------- */
+
+test("the maintenance drawer offers agent-logs and both acts stay registered", () => {
+  const h = harness();
+  h.run("TC.detailTab='maintenance'");
+  const html = h.run("nodeDrawerBody({node_id:'a',status:'online'}, [])");
+  assert.match(html, /data-act="node-logs" data-id="a"/);
+  assert.match(html, />取日志<\/button>/);
+  assert.equal(h.run("typeof ACT['node-logs']"), "function");
+  assert.equal(h.run("typeof ACT['tc-logs-refresh']"), "function");
+});
+
+test("the logs drawer posts agent-logs and renders the journal tail with the redaction note", async () => {
+  const h = harness(); h.authenticated = true;
+  h.override = (method, route, body) => {
+    if (method === "POST" && route === "/nodes/a/commands") {
+      assert.equal(body.type, "agent-logs");
+      return { id: "cmd-9" };
+    }
+  };
+  await h.run("ACT['node-logs']({id:'a'})");
+  assert.equal(h.run("LOGC.busy"), true);
+  assert.equal(h.run("LOGC.cmdId"), "cmd-9");
+  assert.match(h.drawer.body, /正在获取终端日志/);
+  h.commands.a = [{ id: "cmd-9", node_id: "a", type: "agent-logs", status: "done", result_status: "ok", created_at: 10, log: "$ journalctl -u hifihub-agent -n 500 --no-pager\ntoken=*** accepted" }];
+  await h.run("logsPollCmd()");
+  assert.equal(h.run("LOGC.busy"), false);
+  assert.match(h.drawer.body, /日志已获取/);
+  assert.match(h.drawer.body, /token=\*\*\* accepted/);
+  assert.match(h.drawer.body, /密钥与令牌片段已打码/);
+  assert.match(h.drawer.foot, /data-act="tc-logs-refresh"/);
+  assert.deepEqual(h.actions.at(-1), ["日志已获取", "ok"]);
+});
+
+test("an agent that predates agent-logs gets the unsupported note instead of the raw refusal", async () => {
+  const h = harness(); h.authenticated = true;
+  h.override = (method, route) => {
+    if (method === "POST" && route === "/nodes/a/commands") return { id: "cmd-8" };
+  };
+  await h.run("ACT['node-logs']({id:'a'})");
+  h.commands.a = [{ id: "cmd-8", node_id: "a", type: "agent-logs", status: "done", result_status: "err", created_at: 10, log: 'unknown command type "agent-logs"' }];
+  await h.run("logsPollCmd()");
+  assert.equal(h.run("LOGC.unsupported"), true);
+  assert.match(h.drawer.body, /不支持远程取日志/);
+  assert.doesNotMatch(h.drawer.body, /unknown command type/);
+});
