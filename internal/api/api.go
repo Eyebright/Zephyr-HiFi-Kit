@@ -453,11 +453,17 @@ func (a *API) routes() {
 	a.public("POST /api/v1/nodes/{id}/queue/prev", a.queuePrev)
 	a.public("POST /api/v1/nodes/{id}/queue/jump", a.queueJump)
 	a.playScope("POST /api/v1/nodes/{id}/queue/mode", a.setQueueMode)
+	a.playScope("POST /api/v1/nodes/{id}/queue/remove", a.removeQueueItem)
+	a.playScope("POST /api/v1/nodes/{id}/queue/move", a.moveQueueItem)
 	a.adminScope("POST /api/v1/nodes/{id}/server-endpoint", a.pushServerEndpoint)
 
 	// Playlists + play history (music-centric console).
 	a.playScope("GET /api/v1/history", a.listHistory)
 	a.playScope("POST /api/v1/history/hide", a.hideHistory)
+	// P1-3 tail: the recent-listening shortlist rides the same play tier as the
+	// hide verb — both are a listener tidying their own history surface, while
+	// the whole-table clear stays admin-only.
+	a.playScope("POST /api/v1/history/pin", a.setHistoryPin)
 	a.adminScope("DELETE /api/v1/history", a.clearHistory)
 	a.playScope("GET /api/v1/listening", a.listListening)
 	a.playScope("GET /api/v1/favorites", a.listFavorites)

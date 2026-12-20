@@ -842,10 +842,12 @@ img.cover.lb-art, img.cover.big {
 }
 .ov-recent-tabs {display:flex;gap:8px;margin:0 0 10px}
 /* Single-track history drill inside the recent-listening card: rows carry the
-   play name, its album line, the time and the hide action in one grid. */
+   play name (plus its shortlist badge), its album line, the time and the
+   pin/hide actions in one grid. */
 .ov-hist-list { display: flex; flex-direction: column; gap: 6px; }
-.ov-hist-row { display: grid; grid-template-columns: minmax(0,1.2fr) minmax(0,1fr) auto auto; align-items: center; gap: 10px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 10px; font-size: 12.5px; }
+.ov-hist-row { display: grid; grid-template-columns: minmax(0,1.2fr) minmax(0,1fr) auto auto auto; align-items: center; gap: 10px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 10px; font-size: 12.5px; }
 .ov-hist-name { color: var(--text); }
+.ov-hist-flag { margin-left: 6px; padding: 1px 6px; border-radius: 6px; border: 1px solid rgba(var(--gold-rgb),.45); background: rgba(var(--gold-rgb),.1); color: var(--gold); font-size: 10px; font-style: normal; }
 .ov-hist-meta { color: var(--muted); font-size: 11.5px; }
 .ov-hist-ago { white-space: nowrap; font-size: 11px; }
 .ov-hist-foot { margin-top: 10px; display: flex; justify-content: center; }

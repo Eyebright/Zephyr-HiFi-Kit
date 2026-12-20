@@ -173,12 +173,33 @@ function harness(t) {
         }
         if (pathname.endsWith("/stop")) assert.fail("stop must use POST");
       }
-      const write = pathname.match(/^\/nodes\/([^/]+)\/(play|stop|pause|resume|seek|volume|sleep|queue|queue\/(prev|next|mode|jump|enqueue|batch))$/);
+      const write = pathname.match(/^\/nodes\/([^/]+)\/(play|stop|pause|resume|seek|volume|sleep|queue|queue\/(prev|next|mode|jump|enqueue|batch|remove|move))$/);
       if (write && ["POST", "PUT", "DELETE"].includes(method)) {
-        const action = write[2], key = new URLSearchParams(query).get("device_key");
+        const action = write[2], key = new URLSearchParams(query).get("device_key") || body?.device_key;
         if (["pause", "resume", "stop", "queue/prev", "queue/next", "queue/jump"].includes(action) || (action === "sleep" && method === "DELETE")) assert.ok(key, action + " must carry device_key");
         else assert.ok(body?.device_key, action + " must carry device_key");
         if (action === "queue/jump") assert.equal(body?.device_key, undefined, "queue jump reads its target from the query");
+        if (action === "queue/remove" || action === "queue/move") {
+          // Emulate the server-side single-item verbs so optimistic panels see
+          // the same stored state the real endpoint would answer with.
+          const q = h.queues[key] || { tracks: [], position: 0 };
+          const tracks = (q.tracks || []).slice();
+          const current = tracks[q.position || 0];
+          if (action === "queue/remove") {
+            tracks.splice(body.index, 1);
+            let position = q.position || 0;
+            if (body.index < position) position--;
+            position = tracks.length ? Math.max(0, Math.min(position, tracks.length - 1)) : 0;
+            h.queues[key] = { ...q, tracks, position };
+            return { queue: h.queues[key], session_id: "" };
+          }
+          const [moved] = tracks.splice(body.from, 1);
+          tracks.splice(Math.max(0, Math.min(body.to, tracks.length)), 0, moved);
+          let position = current !== undefined ? tracks.indexOf(current) : -1;
+          if (position < 0) position = q.position || 0;
+          h.queues[key] = { ...q, tracks, position };
+          return { queue: h.queues[key] };
+        }
         return {};
       }
       if (method === "POST" && /^\/playlists\/[^/]+\/push$/.test(pathname)) return {};
@@ -277,6 +298,13 @@ function dragMarked(h, idx) {
   return h.run(`$('#ply-qlist').querySelectorAll('.q-row').filter(function (el) { return el.dataset.idx === "${idx}"; })[0].classList.contains("q-drag")`);
 }
 function queueIds(h, key = "a::hw:1") { return h.json(`(S.nodeQueue['${key}'].tracks || []).map(function (t) { return t.track_id; })`); }
+// Every way the console may rewrite the stored queue: the whole-table PUT for a
+// multi-row permutation, and the single-item verbs for one row's move/remove.
+function queueWriteCall(c) {
+  const path = c.route.split("?")[0];
+  return (c.method === "PUT" && path === "/nodes/a/queue") ||
+    (c.method === "POST" && /\/nodes\/a\/queue\/(move|remove)$/.test(path));
+}
 
 test("language changes preserve live playback controls, pending work and selected metadata", async t => {
   const h = harness(t); await h.live();
@@ -1576,17 +1604,15 @@ test("dragging a console queue row rewrites the queue and travels with the playi
   await dragRow(h, 2, { mid: () => { seen.push(dragPaint(h), dragMarked(h, 0)); } });
   assert.deepEqual(seen, ["1,2,0", true], "the rows permute while the pointer travels and the dragged row is marked");
   assert.deepEqual(queueIds(h), ["song-b", "song-c", "song-a"]);
-  const write = h.calls.filter(c => c.method === "PUT").at(-1);
-  assert.equal(write.route, "/nodes/a/queue");
-  assert.deepEqual(write.body.track_ids, ["song-b", "song-c", "song-a"]);
-  assert.equal(write.body.position, 1, "the playing index follows its track");
-  assert.equal(write.body.device_key, key);
+  const write = h.calls.filter(c => c.route === "/nodes/a/queue/move").at(-1);
+  assert.ok(write, "a single-row drag commits through the queue move verb");
+  assert.deepEqual(write.body, { from: 0, to: 2, device_key: key }, "the dragged row names its own move");
   assert.equal(h.run("QD.on"), false);
   h.calls.length = 0;
   await h.run(`onQueuePointerDown({ pointerId: 11, pointerType: "mouse", button: 0, clientY: 300, target: $('#ply-qlist').querySelectorAll('.q-row')[0].querySelector('[data-act="queue-remove"]'), preventDefault(){ throw new Error('row buttons keep their own click'); } })`);
   await h.run(`onQueuePointerMove({ pointerId: 11, pointerType: "mouse", clientY: 400, preventDefault: function () {} }); onQueuePointerUp({ pointerId: 11, pointerType: "mouse" })`);
   assert.equal(h.run("QD.armed"), false, "a press on a row button must not start a drag");
-  assert.equal(h.calls.filter(c => c.method === "PUT").length, 0);
+  assert.equal(h.calls.filter(queueWriteCall).length, 0);
   h.calls.length = 0;
   h.run(`(function () {
     var row = $('#ply-qlist').querySelectorAll('.q-row')[0];
@@ -1596,7 +1622,7 @@ test("dragging a console queue row rewrites the queue and travels with the playi
     onQueuePointerCancel({ pointerId: 13, pointerType: "mouse" });
   })()`);
   assert.deepEqual(dragPaint(h), "0,1,2", "a lost pointer paints the stored order again");
-  assert.equal(h.calls.filter(c => c.method === "PUT").length, 0, "a cancelled pointer never writes");
+  assert.equal(h.calls.filter(queueWriteCall).length, 0, "a cancelled pointer never writes");
 });
 
 test("the queue poll cannot flash an older order over a drag", async t => {
@@ -1605,14 +1631,12 @@ test("the queue poll cannot flash an older order over a drag", async t => {
   const tracks = ids => ids.map(id => ({ track_id: id }));
   h.queues[key] = { tracks: tracks(["song-a", "song-b", "song-c"]), position: 0 };
   await h.tick();
-  await dragRow(h, 2, { mid: () => { h.queues[key] = { tracks: tracks(["song-c", "song-a", "song-b"]), position: 0 }; return h.tick(); } });
-  assert.deepEqual(queueIds(h), ["song-b", "song-c", "song-a"], "the in-flight poll must be ignored");
-  h.queues[key] = { tracks: tracks(["song-a", "song-b", "song-c"]), position: 0 };
+  const flashed = [];
+  await dragRow(h, 2, { mid: () => { h.queues[key] = { tracks: tracks(["song-c", "song-a", "song-b"]), position: 0 }; return h.tick().then(() => flashed.push(queueIds(h))); } });
+  assert.deepEqual(flashed, [["song-a", "song-b", "song-c"]], "the in-flight poll must not overwrite the held queue");
+  assert.deepEqual(queueIds(h), ["song-a", "song-b", "song-c"], "the stored queue answers the write and settles the panel");
   await h.tick();
-  assert.deepEqual(queueIds(h), ["song-b", "song-c", "song-a"], "the window after the drop keeps the order just written");
-  h.now += 3000;
-  await h.tick();
-  assert.deepEqual(queueIds(h), ["song-a", "song-b", "song-c"], "polling resumes once the write is settled");
+  assert.deepEqual(queueIds(h), ["song-a", "song-b", "song-c"], "polling stays in charge once the write is settled");
 });
 
 test("a touch row needs the long press and shuffle refuses the drag", async t => {
@@ -1623,14 +1647,14 @@ test("a touch row needs the long press and shuffle refuses the drag", async t =>
   await h.tick();
   await dragRow(h, 1, { type: "touch", hold: false, pointer: 5 });
   assert.deepEqual(queueIds(h), ["song-a", "song-b"], "a scrolling finger must not reorder");
-  assert.equal(h.calls.filter(c => c.method === "PUT").length, 0);
+  assert.equal(h.calls.filter(queueWriteCall).length, 0);
   await dragRow(h, 1, { type: "touch", pointer: 6 });
   assert.deepEqual(queueIds(h), ["song-b", "song-a"], "the long press starts the same drag");
   h.queues[key] = { tracks: tracks(["song-a", "song-b"]), position: 0, mode: "shuffle" };
   await h.tick(3000);
   h.calls.length = 0; h.actions.length = 0;
   await dragRow(h, 1, { type: "mouse", pointer: 7 });
-  assert.equal(h.calls.filter(c => c.method === "PUT").length, 0, "shuffle owns the order, so no drag write happens");
+  assert.equal(h.calls.filter(queueWriteCall).length, 0, "shuffle owns the order, so no drag write happens");
   assert.deepEqual(queueIds(h), ["song-a", "song-b"], "the shuffled list refuses the reorder");
   assert.equal(h.run("QD.armed"), false, "the refusal never arms the drag machine");
   const warn = h.actions.filter(a => a[1] === "warn");
@@ -1713,7 +1737,7 @@ test("a press that never travels keeps the row a double click depends on", async
   })()`);
   await flush();
   assert.equal(h.run("QD.armed"), false);
-  assert.equal(h.calls.filter(c => c.method === "PUT").length, 0, "a press that never moved never reorders");
+  assert.equal(h.calls.filter(queueWriteCall).length, 0, "a press that never moved never reorders");
   await h.tick();
   assert.equal(host.htmlWrites, writes, "a landing poll leaves the queue rows alone");
   assert.equal(rows()[1], row, "the row keeps the identity the double click needs");
@@ -1767,7 +1791,7 @@ test("a poll landing mid-drag cannot rebuild the rows the pointer is holding", a
     seen.push([host.htmlWrites === writes, rows()[1] === lifted, dragPaint(h)]);
   } });
   assert.deepEqual(seen, [[true, true, "1,0,2"]], "the rows survive the tick untouched");
-  assert.deepEqual(queueIds(h), ["song-b", "song-a", "song-c"]);
+  assert.deepEqual(queueIds(h), ["song-a", "song-c", "song-b"], "the settled panel answers with the stored order the move returned");
 });
 
 test("a refused queue write rebounds the rows onto the stored order", async t => {
@@ -1777,7 +1801,7 @@ test("a refused queue write rebounds the rows onto the stored order", async t =>
   await h.tick();
   const host = h.el("ply-qlist"), rows = () => host.querySelectorAll(".q-row");
   const lifted = rows()[0];
-  h.override = method => { if (method === "PUT") throw new Error("queue locked"); };
+  h.override = (_, route) => { if (route === "/nodes/a/queue/move") throw new Error("queue locked"); };
   await dragRow(h, 2, { idx: 0, pointer: 47 });
   h.override = null;
   assert.deepEqual(queueIds(h), ["song-a", "song-b", "song-c"], "the optimistic order is rolled back");
@@ -2013,8 +2037,8 @@ test("full console add reorder remove clear and playlist append keep the device 
   assert.ok(writes.every(c => c.body.device_key === "a::hw:1" || new URLSearchParams(c.route.split("?")[1] || "").get("device_key") === "a::hw:1"));
   assert.ok(writes.some(c => c.route === "/nodes/a/queue/batch" && c.body.track_ids[0] === "song-c" && c.body.next === false));
   assert.ok(writes.some(c => c.route === "/nodes/a/queue/batch" && c.body.track_ids[0] === "song-a" && c.body.next === false));
-  assert.ok(writes.some(c => c.route === "/nodes/a/queue" && c.body.track_ids.join(",") === "song-b,song-a"));
-  assert.ok(writes.some(c => c.route === "/nodes/a/queue" && c.body.track_ids.join(",") === "song-a"));
+  assert.ok(writes.some(c => c.route === "/nodes/a/queue/move" && c.body.from === 0 && c.body.to === 1), "the reorder rides the single-item move verb");
+  assert.ok(writes.some(c => c.route === "/nodes/a/queue/remove" && c.body.index === 1), "the row delete rides the single-item remove verb");
   assert.ok(writes.some(c => c.route === "/nodes/a/queue" && c.body.track_ids.length === 0));
   assert.ok(writes.some(c => c.route === deviceRoute("a", "stop")));
 });

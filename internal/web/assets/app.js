@@ -973,7 +973,10 @@ if (typeof window !== "undefined" && window.addEventListener) {
 // HIST is the single-track history drill inside the recent-listening card: the
 // album grid is the surface view, this is the second level backed by the
 // offset-paged GET /history. Hide is deliberately one row at a time so the
-// listener tidies the list without ever touching the taste aggregations.
+// listener tidies the list without ever touching the taste aggregations. Pin
+// marks the row's track in the recent_pins shortlist; the server answers
+// pinned-first, so the rendered order already carries the shortlist to the top
+// and the front end never re-sorts locally.
 const HIST = { open: false, rows: [], offset: 0, done: false, busy: false, error: "" };
 const HIST_PAGE = 20;
 async function histLoad(reset) {
@@ -1005,9 +1008,10 @@ function ovHistoryList() {
   const rows = HIST.rows.map(r => {
     const name = r.title || appT("m128");
     const meta = [artistLabel(r.artist) || appT("m117"), r.album || ""].filter(Boolean).join(" · ");
-    return `<div class="ov-hist-row"><span class="ov-hist-name truncate">${esc(name)}</span>` +
+    return `<div class="ov-hist-row"><span class="ov-hist-name truncate">${esc(name)}${r.pinned ? `<i class="ov-hist-flag">${appH("ovHistPinned")}</i>` : ""}</span>` +
       `<span class="ov-hist-meta truncate" title="${appH("m130", { value: r.album || appT("m128") })}">${esc(meta)}</span>` +
       `<span class="hint ov-hist-ago" title="${esc(fmtTime(r.started_at))}">${ago(r.started_at)}</span>` +
+      `<button class="btn xs ghost" data-act="ov-hist-pin" data-track="${esc(r.track_id || "")}" aria-pressed="${r.pinned ? "true" : "false"}">${appH(r.pinned ? "ovHistUnpin" : "ovHistPin")}</button>` +
       `<button class="btn xs ghost" data-act="ov-hist-hide" data-id="${esc(r.id)}">${appH("ovHistHide")}</button></div>`;
   }).join("");
   const foot = HIST.busy ? `<span class="hint">${appT("m149")}</span>`
@@ -1020,6 +1024,23 @@ async function histHide(id) {
     await api("POST", "/history/hide", { ids: [id] });
     HIST.rows = HIST.rows.filter(r => r.id !== id);
     toast(appT("ovHistHidden"), "ok");
+    paintOvRecent();
+  } catch (e) {
+    toast(e.message, "err");
+  }
+}
+// histPin toggles the track behind a drill row on the recent_pins shortlist.
+// The flag flips on every row of that track at once (the pin is track-scoped,
+// not row-scoped), but the list order is left exactly as the server returned
+// it — the pinned-first re-sort arrives with the next GET /history.
+async function histPin(trackID) {
+  if (!trackID || HIST.busy) return;
+  const row = HIST.rows.find(r => r.track_id === trackID);
+  const on = !(row && row.pinned);
+  try {
+    await api("POST", "/history/pin", { track_id: trackID, on });
+    HIST.rows.forEach(r => { if (r.track_id === trackID) r.pinned = on; });
+    toast(appT(on ? "ovHistPinnedToast" : "ovHistUnpinnedToast"), "ok");
     paintOvRecent();
   } catch (e) {
     toast(e.message, "err");
@@ -2107,12 +2128,13 @@ async function queueRemove(deviceKey, idx) {
   const target = requirePlaybackDevice(deviceKey); if (!target) return;
   const ids = (q.tracks || []).map(t => t.track_id);
   if (idx < 0 || idx >= ids.length) return;
-  ids.splice(idx, 1);
-  let pos = q.position || 0;
-  if (idx < pos) pos--;
-  if (pos >= ids.length) pos = ids.length - 1;
-  if (pos < 0) pos = 0;
-  try { S.nodeQueue[deviceKey] = await api("PUT", `/nodes/${enc(target.id)}/queue`, { track_ids: ids, position: pos, device_key: deviceKey }); toast(appT("m266"), "ok"); }
+  // Single-row verb: the server re-clamps the cursor, folds shuffle rows and
+  // steps the current track itself, so the panel no longer rewrites the table.
+  try {
+    const r = await api("POST", `/nodes/${enc(target.id)}/queue/remove`, { index: idx, device_key: deviceKey });
+    if (r && r.queue) S.nodeQueue[deviceKey] = r.queue;
+    toast(appT("m266"), "ok");
+  }
   catch (e) { toast(e.message, "err"); }
   if (deviceKey === PB.deviceKey) paintPlayerBar();
   if (deviceKey === PLY.deviceKey) paintPlayerLive();
@@ -3801,6 +3823,8 @@ const AUD_OPS = [
   [/\/queue\/(next|prev)$/, "queue", "auditOpQueueSkip"],
   [/\/queue\/jump$/, "queue", "auditOpQueueJump"],
   [/\/queue\/(enqueue|batch)$/, "queue", "auditOpQueueAdd"],
+  [/\/queue\/remove$/, "queue", "auditOpQueueRemove"],
+  [/\/queue\/move$/, "queue", "auditOpQueueMove"],
   [/\/queue\/mode$/, "queue", "auditOpQueueSet"],
   [/\/queue$/, "queue", "auditOpQueueSet"],
   [/\/play$/, "play", "auditOpPlay"],
@@ -5699,6 +5723,24 @@ function onQueuePointerCancel() {
   queueDragRelease();
   if (wasOn && !queueFlipRestore(host)) paintPlayerLive();
 }
+// A drag that displaced exactly one row (everything else stayed put) is a
+// single-item move: the server can fold it under the queue lock and keep the
+// cursor anchored, which the whole-table rewrite cannot promise for shuffle
+// rows. Multi-row permutations remain a reorder of the visible list.
+function queueSingleMove(order) {
+  let a = -1, b = -1;
+  for (let i = 0; i < order.length; i++) if (order[i] !== i) { if (a < 0) a = i; b = i; }
+  if (a < 0) return null;
+  if (order[a] === a + 1 && order[b] === a) {
+    for (let i = a; i < b; i++) if (order[i] !== i + 1) return null;
+    return { from: a, to: b };
+  }
+  if (order[a] === b) {
+    for (let i = a + 1; i <= b; i++) if (order[i] !== i - 1) return null;
+    return { from: b, to: a };
+  }
+  return null;
+}
 async function queueDragCommit(order) {
   const deviceKey = PLY.deviceKey, q = S.nodeQueue[deviceKey];
   const tracks = (q && q.tracks) || [];
@@ -5713,10 +5755,15 @@ async function queueDragCommit(order) {
   queueIndexes($("#ply-qlist"), PLY.qRange.from || 0);
   queueRemember(deviceKey);
   paintPlayerLive();
+  const mv = queueSingleMove(order);
   try {
-    const r = await api("PUT", `/nodes/${enc(target.id)}/queue`, { track_ids: order.map(i => tracks[i].track_id), position, device_key: deviceKey });
+    const body = mv ? { ...mv, device_key: deviceKey }
+      : { track_ids: order.map(i => tracks[i].track_id), position, device_key: deviceKey };
+    const r = mv ? await api("POST", `/nodes/${enc(target.id)}/queue/move`, body)
+      : await api("PUT", `/nodes/${enc(target.id)}/queue`, body);
+    const next = mv && r ? r.queue : r;
     // The write answers with the stored queue, so polling may take over again.
-    if (r && Array.isArray(r.tracks)) { S.nodeQueue[deviceKey] = r; QD.until = 0; }
+    if (next && Array.isArray(next.tracks)) { S.nodeQueue[deviceKey] = next; QD.until = 0; }
   } catch (e) {
     toast(e.message, "err");
     S.nodeQueue[deviceKey] = q;
@@ -6118,6 +6165,7 @@ Object.assign(ACT, {
   "ov-hist-back": () => { HIST.open = false; paintOvRecent(); },
   "ov-hist-more": () => histLoad(false),
   "ov-hist-retry": () => histLoad(true),
+  "ov-hist-pin": ds => histPin(ds.track),
   "ov-hist-hide": ds => histHide(ds.id),
   "album-open": ds => openAlbumPageFromKey(ds.ak),
   "album-page-back": () => { const from = ALB.origin; albumPageReset(); if (from) return detailRestore(from); if (S.view === "library") { if (typeof renderSidebarNav === "function") renderSidebarNav(); return refreshLibraryBrowser(); } setView("library"); },
