@@ -9,6 +9,18 @@ Newest first; version numbers match Git tags and GitHub Releases.
 - 三段号标签（`v0.87.1`、`v0.87.2` …）= 安卓热修：只重建并发布 `Zephyr-HiFi-Kit-terminal-<版本>.apk`，服务端与终端沿用上一完整版；打标签前须把该版本同时写入 `agent/internal/androidcore/core.go` 与 `android/app/build.gradle.kts`，CI 会校验；发布后把 `docs/index.html`、`docs/zh.html` 的 APK 下载行改到新补丁号。安卓条目以 `## 0.87.1 — 安卓 …` 形式追加在本文件顶部。
 - 智能体播放插件（`plugins/hifihub-player`）随完整发布分发：`Zephyr-HiFi-Kit-mcp-plugin-<版本>-{windows-amd64,linux-amd64,linux-arm64}.zip`，插件自身保持独立 0.1.x 版本。
 
+## 未发布 — 2026-12-20
+
+**中文**
+
+- **「怎么连接」卡移到「关于我们」顶部**：设置页的连接信息卡从「管理员与偏好」移出，改为「关于我们」分区的第一张卡，并同步调整分区 shell、`SETTINGS_SECTION_LOADERS` 加载器注册与语言切换时的节点保留/重画逻辑（切换语言后 `#connect-card` 与 `#upd-body` 仍在「关于我们」内按缓存状态重绘）；首次引导完成页对 `settingsConnectShell()` 的复用保持不变。`cmd/zephyr-remote`（含 Windows 启动器三语文案）与 Linux 安装脚本中的旧路径提示同步改为「设置 → 关于我们 → 怎么连接」。
+- **前端缓存**：`sw.js` 的 `CACHE_VERSION` 从 v74 升到 v75。
+
+**English**
+
+- **The connect card moves to the top of About**: the settings connect-info card leaves Administrator & preferences and becomes the first card of the About section; the section shell, `SETTINGS_SECTION_LOADERS` registration and the language-switch retention/repaint logic move with it (after a language repaint, `#connect-card` and `#upd-body` both stay in About and repaint from cached state), while the onboarding completion card keeps reusing `settingsConnectShell()` unchanged. Old path hints in `cmd/zephyr-remote` (including the Windows launcher's three-language copy) and the Linux install script now read Settings → About → How to connect.
+- **Front-end cache**: `CACHE_VERSION` in `sw.js` steps from v74 to v75.
+
 ## 1.01 — 2026-12-20
 
 **中文**

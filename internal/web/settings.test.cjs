@@ -335,19 +335,23 @@ test("authorization is last and removed account/protocol sections fall back safe
   assert.match(h.html, /关于我们/);
   assert.match(h.html, /id="upd-body"/);
   assert.doesNotMatch(h.html, /settings-about-version/);
+  const aboutShell = h.run("settingsSectionShell('about')");
+  assert.match(aboutShell, /^<section class="card" id="connect-card"/, "the connect card leads the about section");
+  assert.ok(aboutShell.indexOf('id="connect-card"') < aboutShell.indexOf("Zephyr HiFi Kit"), "the connect card renders above the product card");
   h.open("playback");
   assert.equal(h.run("SETTINGS.section"), "profile", "the retired playback section falls back to profile");
   h.open("authorization");
   assert.doesNotMatch(h.html, /play-auth-host|remote-auth-card/, "遥控设备列表 moved to the device list, so settings keeps no second entry");
-  assert.doesNotMatch(h.run("settingsSectionShell('authorization')"), /id="connect-card"/, "the connect card moved out of the last section");
+  assert.doesNotMatch(h.run("settingsSectionShell('authorization')"), /id="connect-card"/, "the connect card sits only in the about section");
   h.open("profile");
-  assert.match(h.run("settingsSectionShell('profile')"), /^<section class="card" id="connect-card"/, "the connect card leads the first section");
+  assert.doesNotMatch(h.run("settingsSectionShell('profile')"), /id="connect-card"/, "the connect card left the profile section");
+  assert.ok(h.html.indexOf('id="connect-card"') > h.html.indexOf('id="settings-content-profile"'), "the connect card renders after the profile block");
   assert.ok(h.html.indexOf('id="connect-card"') < h.html.indexOf('id="settings-content-authorization"'), "the connect card renders before the authorization block");
   assert.equal(h.calls.length, 0);
 });
 
 test("the connect-info card reads the console TLS facts and offers one-click copy", async () => {
-  const h = harness(); h.open("profile");
+  const h = harness(); h.open("about");
   assert.match(h.html, /解锁管理员后查看服务端接入地址/, "a locked visit keeps the card but not the addresses");
   assert.equal(h.calls.length, 0, "the locked card reads nothing");
   h.run("SETTINGS.session={configured:true,authenticated:true,secure_context:true}; window.toasts=[]; toast=m=>{window.toasts.push(m)}; copyText=async t=>{window.copied=t;return true}");
@@ -365,12 +369,13 @@ test("the connect-info card reads the console TLS facts and offers one-click cop
   await h.run(`ACT["connect-copy"]({kind:"https://hifi.local:8443"})`);
   assert.equal(h.run("window.copied"), "https://hifi.local:8443");
   assert.equal(JSON.stringify(h.run("window.toasts")), JSON.stringify(["已复制接入地址。"]));
-  assert.equal(h.run("SETTINGS_SECTION_LOADERS.profile.length"), 2, "the profile block reads the admin profile and connect addresses");
+  assert.equal(h.run("SETTINGS_SECTION_LOADERS.profile.length"), 1, "profile keeps only its admin profile reader");
+  assert.equal(h.run("SETTINGS_SECTION_LOADERS.about.length"), 2, "the about block reads connect addresses and update status");
   assert.equal(h.run("SETTINGS_SECTION_LOADERS.authorization.length"), 1, "authorization keeps only its key reader");
 });
 
 test("a failing connect-address read stays inside the card", async () => {
-  const h = harness(); h.open("profile");
+  const h = harness(); h.open("about");
   h.run("SETTINGS.session={configured:true,authenticated:true,secure_context:true};toast=()=>{}");
   h.fetchHandler = () => { throw new Error("network down"); };
   await h.run("settingsRefreshConnect()");
@@ -388,7 +393,7 @@ const connectTLS = route => {
 const connectAdmin = h => h.run("SETTINGS.session={configured:true,authenticated:true,secure_context:true};toast=()=>{}");
 
 test("the connect-info card prints its leading address as a scan code", async () => {
-  const h = harness({ qr: true }); h.open("profile");
+  const h = harness({ qr: true }); h.open("about");
   connectAdmin(h);
   h.fetchHandler = connectTLS;
   await h.run("settingsRefreshConnect()");
@@ -405,7 +410,7 @@ test("the connect-info card prints its leading address as a scan code", async ()
 });
 
 test("the connect card drops the plate when it cannot encode the address", async () => {
-  const bare = harness(); bare.open("profile");
+  const bare = harness(); bare.open("about");
   connectAdmin(bare);
   bare.fetchHandler = connectTLS;
   await bare.run("settingsRefreshConnect()");
@@ -413,7 +418,7 @@ test("the connect card drops the plate when it cannot encode the address", async
   assert.match(body, /https:\/\/hifi\.local:8443/, "the addresses stay listed without the encoder");
   assert.doesNotMatch(body, /connect-qr|qr-frame/);
 
-  const h = harness({ qr: true }); h.open("profile");
+  const h = harness({ qr: true }); h.open("about");
   connectAdmin(h);
   // The address in use leads the list, so an oversized one has to come from there.
   h.run('location.hostname = "living-room-music-server-0123456789.lab.example.com";');
@@ -429,7 +434,7 @@ test("the connect plate says what it does in every console language", async () =
   assert.match(css, /\.connect-qr \{[^}]*width: fit-content/, "the plate shrinks to the code, not to the row");
   assert.match(css, /\.connect-qr \.qr-svg \{[^}]*width: min\(/, "and stays inside a phone screen");
   for (const locale of ["zh-CN", "zh-TW", "en"]) {
-    const h = harness({ qr: true }); h.open("profile");
+    const h = harness({ qr: true }); h.open("about");
     connectAdmin(h);
     h.run(`I18n.setPreference(${JSON.stringify(locale)})`);
     h.fetchHandler = connectTLS;

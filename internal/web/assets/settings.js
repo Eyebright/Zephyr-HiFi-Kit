@@ -219,13 +219,13 @@ function settingsSyncSpy() {
 }
 function settingsSectionShell(id = SETTINGS.section) {
   switch (id) {
-    // 怎么连接卡放在第一个分区顶部：它决定手机、平板如何连到这台服务端，是日常最常
-    // 用到的信息；下面紧跟管理员资料、称呼与语言设置。
-    case "profile": return settingsConnectShell() + (typeof experienceProfileShell === "function" ? experienceProfileShell() : settingsNote("管理员资料界面尚未加载，请刷新页面。", "warn"));
-    // 授权信息只保留签发与验签材料；手机与平板接入卡已移到首个分区顶部。
+    case "profile": return typeof experienceProfileShell === "function" ? experienceProfileShell() : settingsNote("管理员资料界面尚未加载，请刷新页面。", "warn");
+    // 授权信息只保留签发与验签材料；手机与平板接入卡已移到「关于我们」顶部。
     case "authorization": return settingsNote("公钥仅用于验签；签发私钥不生成、上传或导出。") + shellKeys();
     case "maintenance": return settingsMaintenanceShell();
-    case "about": return settingsAboutShell();
+    // 怎么连接卡放在「关于我们」顶部：它决定手机、平板如何连到这台服务端，
+    // 是日常最常查到的信息；下面紧跟产品、组件来源、插件与免责声明。
+    case "about": return settingsConnectShell() + settingsAboutShell();
     default: return settingsFoldersShell();
   }
 }
@@ -485,8 +485,7 @@ async function settingsRefreshConnect(current) {
 }
 const SETTINGS_SECTION_LOADERS = {
   profile: [
-    current => typeof refreshExperienceProfile === "function" ? refreshExperienceProfile(current) : null,
-    current => settingsAdmin() ? settingsRefreshConnect(current) : null
+    current => typeof refreshExperienceProfile === "function" ? refreshExperienceProfile(current) : null
   ],
   folders: [
     current => settingsRefreshFolders(current),
@@ -496,14 +495,17 @@ const SETTINGS_SECTION_LOADERS = {
     () => settingsAdmin() ? refreshKeys() : settingsPaintKeysLocked()
   ],
   maintenance: [current => settingsRefreshMaintenance(current)],
-  about: [current => {
-    if (!$("#settings-content-about")) return null;
-    // The four-second status tick only matters while the card that shows it exists, so it
-    // starts with the block instead of with the page. A pass that was already superseded
-    // must not restart a stopped poll, so it is registered only while this one is live.
-    if (!current || current()) poll("view:server-update", () => { if (settingsHere()) return refreshUpdateLive(); }, 4000);
-    return refreshUpdate();
-  }]
+  about: [
+    current => settingsAdmin() ? settingsRefreshConnect(current) : null,
+    current => {
+      if (!$("#settings-content-about")) return null;
+      // The four-second status tick only matters while the card that shows it exists, so it
+      // starts with the block instead of with the page. A pass that was already superseded
+      // must not restart a stopped poll, so it is registered only while this one is live.
+      if (!current || current()) poll("view:server-update", () => { if (settingsHere()) return refreshUpdateLive(); }, 4000);
+      return refreshUpdate();
+    }
+  ]
 };
 // A lazy load has no refresh sequence to belong to: it carries its own epoch so a rebuild of
 // the page discards a response that lands after the shell was replaced.
@@ -2168,8 +2170,6 @@ function settingsLanguageChanged() {
     if (!old || !fresh) continue;
     if (id === "profile") {
       old.replaceChildren(...fresh.childNodes);
-      // 重绘只换文案：接入地址卡与资料卡都用缓存状态重画，不重新发请求。
-      if ($("#connect-card")) settingsPaintConnect();
       if (typeof experienceApplyAccess === "function") experienceApplyAccess();
     } else if (id === "authorization") {
       // 保留许可证与验签公钥卡片节点，等待中的响应仍能画到当前页面上。
@@ -2194,6 +2194,8 @@ function settingsLanguageChanged() {
         $("#upd-body")?.replaceWith(update);
         update.setAttribute("aria-label", settingsT("服务端自升级"));
       }
+      // 重绘只换文案：接入地址卡用缓存状态重画，不重新发请求。
+      if ($("#connect-card")) settingsPaintConnect();
       paintUpdateServer();
     } else {
       old.replaceChildren(...fresh.childNodes);

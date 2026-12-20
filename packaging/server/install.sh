@@ -290,7 +290,7 @@ if [ "$https_on" = true ]; then
   if [ -n "$host_name" ]; then
     log "  https://${host_name}:${https_port}"
   fi
-  log "  完整地址列表、复制按钮与配对二维码：控制台 设置 → 管理员与偏好 → 「怎么连接」卡。"
+  log "  完整地址列表、复制按钮与配对二维码：控制台 设置 → 关于我们 → 「怎么连接」卡。"
 fi
 
 log "下一步：导入签名公钥 -> 上传已签名制品 -> 签发终端注册令牌（见 INSTALL.md）。"

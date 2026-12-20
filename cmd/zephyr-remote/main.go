@@ -513,7 +513,7 @@ func cmdDiscover(ctx context.Context, o runOpts) error {
 	}
 	if len(found) == 0 {
 		fmt.Println("未发现 Zephyr 服务器。可直接指定: zephyr-remote -server <ip>")
-		fmt.Println("不确定地址时：在服务端管理控制台打开 设置 → 管理员与偏好 → 「怎么连接」卡，上面列出了手机与平板可访问的全部地址和配对二维码。")
+		fmt.Println("不确定地址时：在服务端管理控制台打开 设置 → 关于我们 → 「怎么连接」卡，上面列出了手机与平板可访问的全部地址和配对二维码。")
 		return nil
 	}
 	// The progress notes in discover go to stderr, so -json stays parseable.
