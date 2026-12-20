@@ -147,6 +147,23 @@ func TestSettingsMaintenanceBackupRestoreAndCleanup(t *testing.T) {
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"tracks":1`) {
 		t.Fatalf("status: %d %s", w.Code, w.Body.String())
 	}
+	var status struct {
+		CoverFill *struct {
+			Pass *struct {
+				Running bool `json:"running"`
+				Total   int  `json:"total"`
+			} `json:"pass"`
+		} `json:"cover_fill"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &status); err != nil {
+		t.Fatalf("status decode: %v", err)
+	}
+	if status.CoverFill == nil || status.CoverFill.Pass == nil {
+		t.Fatalf("maintenance status has no cover fill pass: %s", w.Body.String())
+	}
+	if status.CoverFill.Pass.Running || status.CoverFill.Pass.Total != 0 {
+		t.Fatalf("idle cover fill pass = %+v, want a quiet zero pass", status.CoverFill.Pass)
+	}
 	w = call(a.exportSettingsBackup, "POST", `{}`)
 	if w.Code != 200 || !strings.Contains(w.Header().Get("Content-Disposition"), "attachment;") || w.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("backup: %d %s", w.Code, w.Body.String())

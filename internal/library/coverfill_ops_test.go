@@ -100,6 +100,13 @@ func TestCoverCountsDescribeWhatARollbackWillTouch(t *testing.T) {
 	if !counts.Online || counts.Deezer || counts.MinScore != coverDefaultMinScore || counts.Batch != 50 {
 		t.Fatalf("the switches the page shows must be the worker's: %+v", counts)
 	}
+	pass := counts.Pass
+	if pass.Running || pass.Total != 2 || pass.Processed != 2 || pass.Resolved != 1 || pass.Manual != 1 || pass.Pending != 0 {
+		t.Fatalf("pass = %+v, want the finished two-job pass", pass)
+	}
+	if pass.StartedAt <= 0 || pass.FinishedAt < pass.StartedAt {
+		t.Fatalf("pass timestamps = %d..%d, want a finished pass", pass.StartedAt, pass.FinishedAt)
+	}
 }
 
 func TestCoverRollbackReturnsOnlyTheBorrowedPictures(t *testing.T) {

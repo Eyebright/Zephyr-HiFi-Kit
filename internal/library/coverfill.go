@@ -463,16 +463,53 @@ type coverStats struct {
 	Processed, Resolved, Local, Manual, Pending, Disabled int
 }
 
+// CoverFillPass is the live counter of the single running (or last finished) cover fill pass.
+// It lives in memory only: a restart drops it along with the pass.
+type CoverFillPass struct {
+	Running    bool  `json:"running"`
+	Total      int   `json:"total"`
+	Processed  int   `json:"processed"`
+	Resolved   int   `json:"resolved"`
+	Local      int   `json:"local"`
+	Manual     int   `json:"manual"`
+	Pending    int   `json:"pending"`
+	Disabled   int   `json:"disabled"`
+	StartedAt  int64 `json:"started_at"`
+	FinishedAt int64 `json:"finished_at"`
+}
+
+func (s *Service) storeCoverPass(p CoverFillPass) {
+	s.coverPassMu.Lock()
+	s.coverPass = p
+	s.coverPassMu.Unlock()
+}
+
+func (s *Service) coverPassProgress() CoverFillPass {
+	s.coverPassMu.Lock()
+	defer s.coverPassMu.Unlock()
+	return s.coverPass
+}
+
 func (s *Service) runCoverPass(ctx context.Context) coverStats {
 	var stats coverStats
+	progress := CoverFillPass{Running: true, StartedAt: time.Now().Unix()}
+	s.storeCoverPass(progress)
+	finish := func() {
+		progress.Running = false
+		progress.FinishedAt = time.Now().Unix()
+		s.storeCoverPass(progress)
+	}
 	o := s.coverOptions().normalized()
 	due, err := s.dueCoverJobs(ctx, o.Batch)
 	if err != nil {
 		if ctx.Err() == nil {
 			slog.Warn("封面补全读取队列失败", "err", err)
 		}
+		finish()
 		return stats
 	}
+	progress.Total = len(due)
+	s.storeCoverPass(progress)
 	roots := s.mountRoots(ctx)
 	deadline := time.Now().Add(coverPassWallClock)
 	for _, job := range due {
@@ -504,12 +541,20 @@ func (s *Service) runCoverPass(ctx context.Context) coverStats {
 		case coverStateDisabled:
 			stats.Disabled++
 		}
+		progress.Processed = stats.Processed
+		progress.Resolved = stats.Resolved
+		progress.Local = stats.Local
+		progress.Manual = stats.Manual
+		progress.Pending = stats.Pending
+		progress.Disabled = stats.Disabled
+		s.storeCoverPass(progress)
 	}
 	// The fill replaces pictures and abandons ones it fetched but did not file; the orphan
 	// sweep is what keeps the second category off the disk. Same routine a scan ends with.
 	if stats.Processed > 0 {
 		s.pruneCovers()
 	}
+	finish()
 	return stats
 }
 
@@ -1294,6 +1339,9 @@ type CoverFillCounts struct {
 	// OnlineCovers counts the albums currently showing a picture that came from an open
 	// database. It is the number the rollback is about to touch.
 	OnlineCovers int64 `json:"online_covers"`
+	// Pass reports the live (or last finished) cover fill pass so the console can draw
+	// progress and decide whether to keep polling.
+	Pass CoverFillPass `json:"pass"`
 }
 
 // onlineCoverSources are the pictures somebody else uploaded. A sidecar or an embedded frame is
@@ -1323,7 +1371,7 @@ const onlineCoverAlbumSQL = `
 func (s *Service) CoverFillCounts(ctx context.Context) (CoverFillCounts, error) {
 	o := s.coverOptions()
 	out := CoverFillCounts{Online: o.Online, AutoFill: o.AutoFill, Deezer: o.Deezer,
-		MinScore: o.MinScore, Batch: o.Batch}
+		MinScore: o.MinScore, Batch: o.Batch, Pass: s.coverPassProgress()}
 	err := s.db.QueryRowContext(ctx, `
 		SELECT
 			(SELECT COUNT(*) FROM (SELECT 1 FROM tracks t WHERE t.album<>'' AND t.path<>''

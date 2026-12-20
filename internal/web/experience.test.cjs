@@ -1524,7 +1524,7 @@ function languageTree(selector, children = []) {
 }
 
 test("settings translation retains embedded async roots and repaints cached authorization, maintenance and about", async t => {
-  for (const section of ["authorization", "maintenance", "about"]) await t.test(section, async () => {
+  for (const section of ["profile", "authorization", "maintenance", "about"]) await t.test(section, async () => {
     const h = harness();
     h.run(`S.view='settings'; SETTINGS.section=${JSON.stringify(section)}; SETTINGS.epoch=11; SETTINGS.refreshSeq=4;
       SETTINGS.session={authenticated:true}; SETTINGS.busy.add('maintenance');
@@ -1532,9 +1532,10 @@ test("settings translation retains embedded async roots and repaints cached auth
       S.upd.server={state:'idle',current:'1.2.3',latest:'1.2.4'};
       SETTINGS.maintenance={counts:{tracks:17,mounts:2,playlists:3,history:4,covers:5,audit:6}};`);
     const fixture = () => {
-      const content = section === "authorization" ? [languageTree("note"), languageTree("grid", [languageTree("#lic-card"), languageTree("#gpg-card")]), languageTree("banner")]
-        : section === "maintenance" ? [languageTree("#settings-maintenance-counts")]
-          : [languageTree("product", [languageTree("update", [languageTree("#upd-body", [languageTree("#upd-server")])])])];
+      const content = section === "profile" ? [languageTree("#connect-card", [languageTree("#connect-body")]), languageTree("#settings-profile-content")]
+        : section === "authorization" ? [languageTree("note"), languageTree("grid", [languageTree("#lic-card"), languageTree("#gpg-card")]), languageTree("banner")]
+          : section === "maintenance" ? [languageTree("#settings-maintenance-counts")]
+            : [languageTree("product", [languageTree("update", [languageTree("#upd-body", [languageTree("#upd-server")])])])];
       return languageTree("#settings-page", [languageTree(".page-head"), languageTree("#settings-admin"), languageTree(".settings-anchors"), languageTree(".settings-section-heading"), languageTree("#settings-content-" + section, content)]);
     };
     const page = fixture(), query = h.document.querySelector, queryAll = h.document.querySelectorAll;
@@ -1557,9 +1558,13 @@ test("settings translation retains embedded async roots and repaints cached auth
       assert.equal(page.querySelector("#settings-admin"), admin);
       assert.equal(admin["aria-label"], h.run("settingsT('管理员解锁')"));
       for (const [index, id] of retainedIDs.entries()) assert.equal(page.querySelector(id), retained[index], id + " must survive a language repaint");
-      const painted = section === "maintenance" ? page.querySelector("#settings-maintenance-counts").innerHTML : section === "about" ? page.querySelector("#upd-server").innerHTML : retained[0].innerHTML;
-      const label = section === "maintenance" ? h.run("settingsT('音乐源')") : section === "about" ? "1.2.3" : h.run(section === "authorization" ? "appT('m430')" : "appT('m375')");
+      const painted = section === "profile" ? page.querySelector("#connect-body").innerHTML : section === "maintenance" ? page.querySelector("#settings-maintenance-counts").innerHTML : section === "about" ? page.querySelector("#upd-server").innerHTML : retained[0].innerHTML;
+      const label = section === "profile" ? h.run("settingsT('重新读取接入地址')") : section === "maintenance" ? h.run("settingsT('音乐源')") : section === "about" ? "1.2.3" : h.run(section === "authorization" ? "appT('m430')" : "appT('m375')");
       assert.ok(painted.includes(label), "cached content must be painted, not just the headings");
+      if (section === "profile") {
+        assert.ok(page.querySelector("#connect-card"), "the connect card stays in the first section after a language repaint");
+        assert.ok(page.querySelector("#settings-profile-content"), "the administrator profile card is rebuilt too");
+      }
       if (section === "maintenance") { assert.match(painted, />2</); assert.match(painted, />17</); }
       if (section === "about") assert.match(page.querySelector("#upd-server").innerHTML, /1\.2\.3/);
       assert.equal(h.run("JSON.stringify([S,SETTINGS.epoch,SETTINGS.refreshSeq,SETTINGS.session,Array.from(SETTINGS.busy),SETTINGS.maintenance])"), snapshot);
