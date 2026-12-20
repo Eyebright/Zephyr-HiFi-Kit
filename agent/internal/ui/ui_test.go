@@ -52,6 +52,9 @@ type fakeBackend struct {
 	deviceSet      string
 	queue          serverclient.QueueState
 	queueErr       error
+	history        []serverclient.HistoryEntry
+	historyErr     error
+	historyLimit   int
 	nextCalls      int
 	prevCalls      int
 	jumpCalls      []int
@@ -172,6 +175,10 @@ func (f *fakeBackend) PlaybackDevice(dev string) error {
 }
 func (f *fakeBackend) PlaybackQueue(context.Context) (serverclient.QueueState, error) {
 	return f.queue, f.queueErr
+}
+func (f *fakeBackend) PlaybackHistory(_ context.Context, limit int) ([]serverclient.HistoryEntry, error) {
+	f.historyLimit = limit
+	return f.history, f.historyErr
 }
 func (f *fakeBackend) PlaybackNext(context.Context) error { f.nextCalls++; return f.queueErr }
 func (f *fakeBackend) PlaybackPrev(context.Context) error { f.prevCalls++; return f.queueErr }
@@ -516,6 +523,36 @@ func TestPlaybackQueueRoutes(t *testing.T) {
 	}
 	if code, body := do(t, h, "POST", "/local/api/playback/next", ""); code != 400 || !strings.Contains(body, "server offline") {
 		t.Fatalf("next error: %d %s", code, body)
+	}
+}
+
+func TestPlaybackHistoryRoutes(t *testing.T) {
+	f := newFake()
+	f.history = []serverclient.HistoryEntry{{TrackID: "t1", Title: "月光", Artist: "Beethoven"}}
+	f.gate.AllowLocal = false
+	h := New(f).Handler()
+	// The read stays open like the queue read, even with mutations disabled.
+	if code, body := do(t, h, "GET", "/local/api/playback/history", ""); code != 200 || !strings.Contains(body, "月光") {
+		t.Fatalf("history get: %d %s", code, body)
+	}
+	if f.historyLimit != 5 {
+		t.Fatalf("default history limit = %d, want 5", f.historyLimit)
+	}
+	if code, _ := do(t, h, "GET", "/local/api/playback/history?limit=3", ""); code != 200 || f.historyLimit != 3 {
+		t.Fatalf("limit=3: code %d limit %d", code, f.historyLimit)
+	}
+	if code, _ := do(t, h, "GET", "/local/api/playback/history?limit=999", ""); code != 200 || f.historyLimit != 10 {
+		t.Fatalf("limit clamp: code %d limit %d", code, f.historyLimit)
+	}
+	// An empty history serializes as [], never null, so the panel can trust it.
+	f.history = nil
+	if code, body := do(t, h, "GET", "/local/api/playback/history", ""); code != 200 || !strings.Contains(body, "[]") {
+		t.Fatalf("empty history: %d %s", code, body)
+	}
+	// A server failure surfaces as 502 instead of a silent empty list.
+	f.historyErr = errors.New("server unreachable")
+	if code, body := do(t, h, "GET", "/local/api/playback/history", ""); code != 502 || !strings.Contains(body, "server unreachable") {
+		t.Fatalf("history error: %d %s", code, body)
 	}
 }
 

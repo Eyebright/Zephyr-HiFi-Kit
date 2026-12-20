@@ -8,6 +8,10 @@ let lastIdentity = null;
 let gateBlockMsg = "";
 let lastPlayback = null;
 let lastQueue = null;
+let lastHistory = null;
+let historyError = "";
+let historyLoading = false;
+let npHistorySig = "";
 let npDevices = [];
 let npSeeking = false;
 let npVoluming = false;
@@ -32,6 +36,9 @@ const UI_STRINGS = {
     sleepHint: "本地设置即覆盖服务端定时；服务端不可达时，本地睡眠仍然生效。",
     jump: "播放", jumpTitle: "从该曲目开始播放", jumped: "已跳转到所选曲目",
     sleepArmed: "睡眠定时已设置（{mins} 分钟）", sleepCancelled: "睡眠定时已取消",
+    historyLabel: "最近播放", historyHint: "最近 5 条播放记录",
+    historyEmpty: "暂无播放历史。", historyFailed: "获取播放历史失败：{error}",
+    historyJustNow: "刚刚", historyMinAgo: "{mins} 分钟前", historyHourAgo: "{hours} 小时前", historyDayAgo: "{days} 天前",
   },
   "zh-TW": {
     sleepLabel: "定時睡眠", sleepSet: "設定", sleepCancel: "取消",
@@ -40,6 +47,9 @@ const UI_STRINGS = {
     sleepHint: "本機設定即覆蓋伺服器定時；伺服器不可達時，本機睡眠仍然生效。",
     jump: "播放", jumpTitle: "從該曲目開始播放", jumped: "已跳轉至所選曲目",
     sleepArmed: "睡眠定時已設定（{mins} 分鐘）", sleepCancelled: "睡眠定時已取消",
+    historyLabel: "最近播放", historyHint: "最近 5 條播放記錄",
+    historyEmpty: "暫無播放歷史。", historyFailed: "取得播放歷史失敗：{error}",
+    historyJustNow: "剛剛", historyMinAgo: "{mins} 分鐘前", historyHourAgo: "{hours} 小時前", historyDayAgo: "{days} 天前",
   },
   en: {
     sleepLabel: "Sleep timer", sleepSet: "Set", sleepCancel: "Cancel",
@@ -48,6 +58,9 @@ const UI_STRINGS = {
     sleepHint: "A local timer overrides the server's; the local sleep still fires when the server is unreachable.",
     jump: "Play", jumpTitle: "Start the queue from this track", jumped: "Jumped to the selected track",
     sleepArmed: "Sleep timer armed ({mins} min)", sleepCancelled: "Sleep timer cancelled",
+    historyLabel: "Recently played", historyHint: "Latest 5 finished tracks",
+    historyEmpty: "No play history yet.", historyFailed: "Failed to load play history: {error}",
+    historyJustNow: "just now", historyMinAgo: "{mins} min ago", historyHourAgo: "{hours} h ago", historyDayAgo: "{days} d ago",
   },
 };
 const UI_LANG = (() => {
@@ -836,6 +849,75 @@ async function loadQueue() {
   renderQueue();
 }
 
+// P2-4: the recent-play history lives server-side like the queue. The local
+// /playback/history route proxies it through the agent's server client; a
+// failed fetch renders an explicit failure line instead of an empty list.
+function relPlayTime(unixSec) {
+  const delta = Math.max(0, Math.floor(Date.now() / 1000) - (Number(unixSec) || 0));
+  if (delta < 60) return t("historyJustNow");
+  if (delta < 3600) return t("historyMinAgo", { mins: Math.floor(delta / 60) });
+  if (delta < 86400) return t("historyHourAgo", { hours: Math.floor(delta / 3600) });
+  return t("historyDayAgo", { days: Math.floor(delta / 86400) });
+}
+
+function renderHistory() {
+  const label = $("np-history-title");
+  if (label) label.textContent = t("historyLabel");
+  const hint = $("np-history-hint");
+  if (hint) hint.textContent = t("historyHint");
+  const list = $("np-history-list");
+  if (!list) return;
+  if (historyError) {
+    list.innerHTML = '<div class="empty-state">' + esc(t("historyFailed", { error: historyError })) + "</div>";
+    npHistorySig = "";
+    return;
+  }
+  const items = Array.isArray(lastHistory) ? lastHistory.slice(0, 5) : [];
+  const signature = JSON.stringify([
+    Math.floor(Date.now() / 60000),
+    items.map((h) => [h.id, h.title, h.artist, h.started_at]),
+  ]);
+  if (signature === npHistorySig) return;
+  npHistorySig = signature;
+  list.replaceChildren();
+  if (!items.length) {
+    list.innerHTML = '<div class="empty-state">' + esc(t("historyEmpty")) + "</div>";
+    return;
+  }
+  items.forEach((h) => {
+    const row = document.createElement("div");
+    row.className = "np-queue-item np-history-item";
+    row.setAttribute("role", "listitem");
+    const info = document.createElement("div");
+    info.style.minWidth = "0";
+    const title = document.createElement("div");
+    title.className = "np-queue-title";
+    title.textContent = h.title || h.track_id || "";
+    const artist = document.createElement("div");
+    artist.className = "np-queue-artist";
+    artist.textContent = h.artist || "";
+    info.append(title, artist);
+    row.appendChild(info);
+    const when = document.createElement("span");
+    when.className = "np-queue-duration np-history-time";
+    when.textContent = relPlayTime(h.started_at);
+    row.appendChild(when);
+    list.appendChild(row);
+  });
+}
+
+async function loadHistory() {
+  if (historyLoading) return;
+  historyLoading = true;
+  try {
+    lastHistory = await api("local/api/playback/history?limit=5");
+    historyError = "";
+  } catch (e) {
+    historyError = e && e.message ? e.message : String(e);
+  } finally { historyLoading = false; }
+  renderHistory();
+}
+
 function renderSleep(s) {
   lastSleep = s || {};
   const blocked = playbackBlocked();
@@ -978,9 +1060,12 @@ loadSecret();
 loadStatus();
 loadPlayback();
 loadQueue();
+renderHistory();
+loadHistory();
 renderSleep({});
 loadSleep();
 setInterval(loadStatus, 3000);
 setInterval(loadPlayback, 1000);
 setInterval(loadQueue, 3000);
+setInterval(loadHistory, 15000);
 setInterval(loadSleep, 5000);

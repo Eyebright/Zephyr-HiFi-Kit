@@ -143,6 +143,8 @@ h4 { margin: 0 0 10px; color: var(--muted); font-size: 12px; font-weight: 600; }
 .np-queue-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .np-queue-artist { color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .np-queue-duration { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+/* P2-4: the recent-history rows reuse the queue item look, capped shorter. */
+.np-history-list { max-height: 178px; }
 .np-hint { margin-top: 12px; }
 
 .components .section-head { align-items: flex-start; }
