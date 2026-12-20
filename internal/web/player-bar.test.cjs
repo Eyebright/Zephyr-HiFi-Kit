@@ -160,6 +160,7 @@ function harness(t) {
         if (pathname === "/nodes") return h.nodes;
         if (pathname === "/playback/devices") return h.devices;
         if (pathname === "/tracks" || pathname === "/playlists") return [];
+        if (pathname === "/library/browse") return { category: "tracks", page: 1, page_size: 200, total: 0, items: [] };
         if (pathname.startsWith("/tracks/")) return { id: decodeURIComponent(pathname.slice(8)), cover_hash: "cover-" + pathname.slice(8) };
         if (/^\/playlists\/[^/]+$/.test(pathname)) return { id: decodeURIComponent(pathname.slice(11)), name: "Playlist", items: [] };
         if (pathname === "/listening") return { listen_ms: 3000, track_count: 1, album_count: 1, artist_count: 1, unmeasured_plays: 0, genres: [], artists: [], recent_albums: [] };
@@ -1262,12 +1263,50 @@ test("reopening the same target while loading cannot paint the detached earlier 
 
 test("late optional console library data cannot repaint a newer same-target modal", async t => {
   const h = harness(t); await h.live(); const pending = deferred(); let reads = 0;
-  h.override = (_, route) => route === "/tracks" && ++reads === 1 ? pending.promise : undefined;
+  h.override = (_, route) => route === "/playlists" && ++reads === 1 ? pending.promise : undefined;
   const first = h.run("openPlayer('a::hw:1')"); await flush(); const oldRoot = h.el("ply-body");
   const second = h.run("openPlayer('a::hw:1')"); await second; const currentRoot = h.el("ply-body"), writes = currentRoot.htmlWrites;
   pending.resolve([]); await first;
   assert.equal(h.el("ply-body"), currentRoot); assert.equal(currentRoot.htmlWrites, writes); assert.equal(oldRoot.isConnected, false);
   assert.equal(h.run("PLY.deviceKey"), deviceKey("a"));
+});
+
+test("opening the player pulls no track inventory and no browse window until the add panel opens", async t => {
+  const h = harness(t); await h.live();
+  await h.run("openPlayer('a::hw:1')");
+  assert.equal(h.countPath("/tracks"), 0); assert.equal(h.countPath("/library/browse"), 0);
+  await h.tick(); await h.tick();
+  assert.equal(h.countPath("/tracks"), 0); assert.equal(h.countPath("/library/browse"), 0);
+  h.run("plyAddToggle()"); await flush();
+  assert.equal(h.countPath("/library/browse"), 1); assert.equal(h.countPath("/tracks"), 0);
+  const route = h.calls.filter(c => c.route.startsWith("/library/browse")).at(-1).route;
+  assert.match(route, /category=tracks/); assert.match(route, /page=1/); assert.match(route, /page_size=200/);
+});
+
+test("the add window pages on demand and the search box queries the browse endpoint debounced", async t => {
+  const h = harness(t); await h.live();
+  const page = n => ({ category: "tracks", page: n, page_size: 200, total: 450,
+    items: Array.from({ length: 200 }, (_, i) => ({ kind: "track", track: { id: "t" + ((n - 1) * 200 + i), title: "Song " + ((n - 1) * 200 + i), artist: "A", album: "B", codec: "FLAC", duration_ms: 1000, decodable: true } })) });
+  h.override = (method, route) => route.startsWith("/library/browse") ? page(new URLSearchParams(route.split("?")[1]).get("page")) : undefined;
+  await h.run("openPlayer('a::hw:1')");
+  h.run("plyAddToggle()"); await flush();
+  assert.equal(h.run("PLY.addWin.items.length"), 200);
+  assert.equal(h.run("PLY.addWin.total"), 450);
+  assert.match(h.el("ply-add-list").innerHTML, /data-act="ply-add-more"/);
+  assert.match(h.el("ply-add-cnt").textContent, /还有 250 首可加载/);
+  await h.run(`ACT["ply-add-more"]()`);
+  assert.equal(h.run("PLY.addWin.items.length"), 400);
+  const moreRoute = h.calls.filter(c => c.route.startsWith("/library/browse")).at(-1).route;
+  assert.match(moreRoute, /page=2/);
+  // The search box debounces into a fresh paged query instead of filtering locally.
+  h.run("S.tracks=[{id:'t0',title:'Song 0',decodable:true}]");
+  h.run(`onInput({target: Object.assign($('#ply-add-search'), { id: "ply-add-search", value: "jazz" })})`);
+  assert.equal(h.run("PLY.addWin.q"), "jazz");
+  assert.equal(h.run("PLY.addTimer") > 0, true);
+  h.now += 400; const timer = h.run("PLY.addTimer"); h.timeouts.get(timer).fn(); h.timeouts.delete(timer);
+  await flush();
+  const searchRoute = h.calls.filter(c => c.route.startsWith("/library/browse")).at(-1).route;
+  assert.match(searchRoute, /q=jazz/); assert.match(searchRoute, /page=1/);
 });
 
 test("console terminal switch synchronizes the global dock without navigating or adding a timer", async t => {

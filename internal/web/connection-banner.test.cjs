@@ -137,12 +137,13 @@ function harness() {
     __request: async (method, route) => {
       h.calls.push({ method, route });
       const pathname = route.split("?")[0];
-      if (h.down || (h.failAdds && (pathname === "/tracks" || pathname === "/playlists"))) throw new Error("network unreachable");
+      if (h.down || (h.failAdds && (pathname === "/tracks" || pathname === "/library/browse" || pathname === "/playlists"))) throw new Error("network unreachable");
       if (h.httpError) { const err = new Error("bad gateway"); err.status = 502; throw err; }
       if (method === "GET") {
         if (pathname === "/health") return { version: "0.99", signature_mode: "off", play_gate: false };
         if (pathname === "/alerts") return [];
         if (pathname === "/tracks") return h.tracks;
+        if (pathname === "/library/browse") return { category: "tracks", page: 1, page_size: 200, total: h.tracks.length, items: h.tracks.map(t => ({ kind: "track", track: t })) };
         if (pathname === "/playlists") return h.playlists;
       }
       return {};
@@ -253,8 +254,12 @@ test("the add panel shows a retry card when the library read fails", async () =>
   const h = harness();
   h.failAdds = true;
   await h.run("openPlayer('a::hw:1')");
-  assert.equal(h.run("[S.tracksError, S.playlistsError]").join(","), "true,true");
+  // Opening the player no longer pulls the track window; only the playlists
+  // tab loads eagerly and the browse window loads on panel open.
+  assert.equal(h.run("[S.tracksError, S.playlistsError]").join(","), "false,true");
+  assert.equal(h.calls.filter(c => c.route.split("?")[0] === "/library/browse").length, 0);
   h.run("plyAddToggle()");
+  await flush(); await flush();
   assert.match(h.el("ply-add-list").innerHTML, /曲目加载失败，请重试/);
   assert.match(h.el("ply-add-list").innerHTML, /data-act="ply-add-retry" data-tab="tracks"/);
   h.run(`plyAddTab("playlists")`);
@@ -267,7 +272,7 @@ test("the add panel shows a retry card when the library read fails", async () =>
   assert.equal(h.run("S.playlistsError"), false);
   assert.match(h.el("ply-add-playlists").innerHTML, /List One/);
   await h.run(`ACT["ply-add-retry"]({ tab: "tracks" })`);
-  assert.equal(h.run("S.tracksError"), false);
+  assert.equal(h.run("PLY.addWin.error"), false);
   assert.match(h.el("ply-add-list").innerHTML, /Song One/);
   assert.ok(!/ply-add-retry/.test(h.el("ply-add-list").innerHTML));
 });
@@ -277,6 +282,7 @@ test("an empty library keeps the plain empty state without a retry card", async 
   await h.run("openPlayer('a::hw:1')");
   assert.equal(h.run("[S.tracksError, S.playlistsError]").join(","), "false,false");
   h.run("plyAddToggle()");
+  await flush(); await flush();
   assert.match(h.el("ply-add-list").innerHTML, /没有匹配的可解码曲目/);
   assert.ok(!/ply-add-retry/.test(h.el("ply-add-list").innerHTML));
   h.run(`plyAddTab("playlists")`);

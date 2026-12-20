@@ -839,6 +839,8 @@ I18n.register("app", {
   "plyAddPlaylistsTab": ["播放列表","播放清單","Playlists"],
   "plyNoPlaylists": ["暂无播放列表","目前沒有播放清單","No playlists yet"],
   "plyAddTracksLoadFailed": ["曲目加载失败，请重试","曲目載入失敗，請重試","Failed to load tracks. Please retry"],
+  "plyAddMore": ["加载更多","載入更多","Load more"],
+  "plyAddMoreHint": [" · 还有 {count} 首可加载"," · 還有 {count} 首可載入"," · {count} more tracks to load"],
   "plyAddPlaylistsLoadFailed": ["播放列表加载失败，请重试","播放清單載入失敗，請重試","Failed to load playlists. Please retry"],
   "plyFieldJump": ["在音乐库中浏览 {name}","在音樂庫中瀏覽 {name}","Browse {name} in the library"],
   "plyShuffleLocked": ["已按随机顺序锁定队列，可拖动调整","已按隨機順序鎖定佇列，可拖動調整","Queue locked into its shuffled order — drag to adjust"],

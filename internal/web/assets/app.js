@@ -1054,6 +1054,9 @@ const PB = {
 const DEVICE_EVENTS = { source: null, last: "", timer: 0, busy: false, pending: false };
 function invalidateDeviceInventory() {
   PB.inventoryRevision++; PB.nodesAt = 0;
+  // Track windows are library snapshots: mounts, scans and node churn all
+  // surface here, so the paged rows and metadata index reset with them.
+  invalidateTrackWindows();
   DEVICE_EVENTS.pending = true;
   if (DEVICE_EVENTS.timer || DEVICE_EVENTS.busy) return;
   DEVICE_EVENTS.timer = setTimeout(() => { DEVICE_EVENTS.timer = 0; refreshDeviceInventory(); }, 120);
@@ -1303,7 +1306,7 @@ function refreshPlayerBar() {
       const trackID = p && p.track_id || "";
       if (trackID !== PB.trackID) {
         PB.trackID = trackID; PB.track = null;
-        const cached = S.tracks.find(t => t.id === trackID);
+        const cached = trackIndex().get(trackID);
         const track = cached || (trackID && !p.cover_hash ? await api("GET", `/tracks/${enc(trackID)}`).catch(() => null) : null);
         if (seq !== PB.seq || key !== PB.deviceKey) return;
         PB.track = track;
@@ -1323,7 +1326,7 @@ function paintPlayerBar() {
   const key = PB.deviceKey, device = availablePlaybackDevice(key), p = S.play[key] || {};
   root.dataset.needDevice = device ? "0" : "1";
   const connected = playerBarConnected(), active = connected && (p.playing || p.state === "paused");
-  const t = active && p.track_id ? S.tracks.find(t => t.id === p.track_id) || (PB.trackID === p.track_id ? PB.track : null) : null;
+  const t = active && p.track_id ? trackIndex().get(p.track_id) || (PB.trackID === p.track_id ? PB.track : null) : null;
   if (typeof paintPlayerFavorite === "function") paintPlayerFavorite(active ? p.track_id || "" : "");
   const title = active ? p.title || (t && t.title) || appT("m171") : appT("m155");
   const artist = active ? p.artist || (t && t.artist) || appT("m117") : "";
@@ -1465,6 +1468,20 @@ function sysDetail() {
 
 /* ---- album aggregation (shared by overview & library) ---- */
 const ALBUM_GROUPS_CACHE = new WeakMap();
+// The current-track metadata lookups (player bar, live panel) run on every
+// one-second playback tick, so they hit a Map index of the loaded library
+// rows instead of scanning the array linearly. The WeakMap is keyed by the
+// S.tracks identity, exactly like ALBUM_GROUPS_CACHE: replacing the array
+// drops both caches at once.
+const TRACK_INDEX_CACHE = new WeakMap();
+function trackIndex() {
+  const cached = TRACK_INDEX_CACHE.get(S.tracks);
+  if (cached) return cached;
+  const map = new Map();
+  for (const t of S.tracks) if (t && t.id) map.set(t.id, t);
+  TRACK_INDEX_CACHE.set(S.tracks, map);
+  return map;
+}
 const NEW_ALBUM_LIMIT = 45;
 // The listening summary hands back 50 albums, so both expanded rows share that ceiling.
 const RECENT_ALBUM_LIMIT = 45;
@@ -4619,9 +4636,16 @@ async function queueAfter(deviceKey) {
 }
 
 /* ================= PLAYER CONSOLE ================= */
-const PLY = { deviceKey: "", nodeId: "", dragging: false, volDrag: false, addOpen: false, addTab: "tracks", addBusy: false, addSel: new Set(), addSearch: "", handoffOpen: false, handoffBusy: false, eqOpen: false, eq: null, eqSaveTimer: 0, eqBusy: false, qRange: { from: 0, to: 0 }, qRowH: 0, qCur: "", qData: null, qRaf: 0, qHtml: "" };
+// The 单曲 tab no longer pulls the whole /tracks dump: it walks a paged
+// browse window (ADD_PAGE_SIZE rows per page) that only fills when the panel
+// is opened, plus a debounced server-side search. The window state lives on
+// PLY.addWin so a re-open or a library change can invalidate it wholesale.
+const ADD_PAGE_SIZE = 200;
+function newAddWindow() { return { items: [], total: 0, loaded: false, busy: false, error: false, q: "", seq: 0 }; }
+const PLY = { deviceKey: "", nodeId: "", dragging: false, volDrag: false, addOpen: false, addTab: "tracks", addBusy: false, addSel: new Set(), addWin: newAddWindow(), addTimer: 0, handoffOpen: false, handoffBusy: false, eqOpen: false, eq: null, eqSaveTimer: 0, eqBusy: false, qRange: { from: 0, to: 0 }, qRowH: 0, qCur: "", qData: null, qRaf: 0, qHtml: "" };
 async function openPlayer(deviceKey) {
-  PLY.dragging = false; PLY.volDrag = false; PLY.addOpen = false; PLY.addTab = "tracks"; PLY.addBusy = false; PLY.addSel = new Set(); PLY.addSearch = ""; PLY.handoffOpen = false; PLY.handoffBusy = false;
+  PLY.dragging = false; PLY.volDrag = false; PLY.addOpen = false; PLY.addTab = "tracks"; PLY.addBusy = false; PLY.addSel = new Set(); PLY.handoffOpen = false; PLY.handoffBusy = false;
+  clearTimeout(PLY.addTimer); PLY.addWin = newAddWindow();
   PLY.qRange = { from: 0, to: 0 }; PLY.qRowH = 0; PLY.qCur = ""; PLY.qData = null;
   openModal(`${icon("sliders", 18)} ${appH("m864")}`, `<div id="ply-body" class="ply-body">${empty("refresh", appT("m865"), "", true)}</div>`, "", {
     fullscreen: true,
@@ -4630,7 +4654,6 @@ async function openPlayer(deviceKey) {
   PLY.deviceKey = deviceKey; PLY.nodeId = playbackNodeID(deviceKey); PLY.eq = null;
   const root = $("#ply-body");
   await selectPlayerBar(deviceKey);
-  if (!S.tracks.length) await loadAddTracks();
   if (!S.playlists.length) await loadAddPlaylists();
   if ($("#ply-body") !== root || PLY.deviceKey !== deviceKey) return;
   root.innerHTML = playerShell();
@@ -4923,7 +4946,7 @@ function paintPlayerLive() {
   const pos = q.position || 0;
   const queueTrack = (p.track_id && tracks.find(x => x && x.track_id === p.track_id)) || tracks[pos] || null;
   const qt = queueTrack && typeof queueTrack === "object" ? queueTrack : {};
-  const libraryTrack = p.track_id ? S.tracks.find(x => x.id === p.track_id) || (PB.trackID === p.track_id ? PB.track : null) : null;
+  const libraryTrack = p.track_id ? trackIndex().get(p.track_id) || (PB.trackID === p.track_id ? PB.track : null) : null;
   const t = { ...(libraryTrack || {}), ...qt };
   const connected = deviceKey === PB.deviceKey && playerBarConnected();
   const playing = connected && !!p.playing, paused = connected && p.state === "paused", active = playing || paused;
@@ -5568,7 +5591,14 @@ function plyAddToggle() {
   PLY.addOpen = !PLY.addOpen;
   const box = $("#ply-add"); if (box) box.classList.toggle("hidden", !PLY.addOpen);
   paintPlayerAddToggle();
-  if (PLY.addOpen) { paintPlayerAddPanel(); const s = $("#ply-add-search"); if (s && PLY.addTab === "tracks") s.focus(); }
+  if (PLY.addOpen) {
+    // The first paged window is pulled when the panel actually opens, never
+    // when the player modal does: opening the player no longer touches the
+    // library at all.
+    const win = PLY.addWin;
+    if (PLY.addTab === "tracks" && !win.loaded && !win.busy && !win.error) plyAddLoad();
+    paintPlayerAddPanel(); const s = $("#ply-add-search"); if (s && PLY.addTab === "tracks") s.focus();
+  }
 }
 function plyAddTab(tab) {
   if (tab !== "tracks" && tab !== "playlists") return;
@@ -5587,43 +5617,90 @@ function paintPlayerAddPanel() {
   }
   if (playlists) paintPlayerAddPlaylists(); else paintPlayerAddList();
 }
-function plyAddFiltered() {
-  const q = PLY.addSearch.trim().toLowerCase();
-  return S.tracks.filter(t => t.decodable && (!q || [t.title, t.artist, t.album].some(x => String(x || "").toLowerCase().includes(q))));
+// Paged library window for the 单曲 tab: reuses /library/browse?category=tracks
+// (page_size caps at 200, the same ceiling the old client-side slice applied).
+// The search box forwards its query to the server with a 300ms debounce, so a
+// 29 MB full-library dump never crosses the wire just to fill a checklist.
+async function plyAddLoad(more = false) {
+  const win = PLY.addWin;
+  const q = win.q, seq = ++win.seq;
+  if (!more) { win.items = []; win.total = 0; win.loaded = false; }
+  win.busy = true; win.error = false;
+  paintPlayerAddList();
+  const page = more ? Math.floor(win.items.length / ADD_PAGE_SIZE) + 1 : 1;
+  try {
+    const r = await api("GET", "/library/browse?" + new URLSearchParams({
+      category: "tracks", page: String(page), page_size: String(ADD_PAGE_SIZE),
+      field: "all", sort: "name", direction: "asc", q
+    }));
+    if (seq !== win.seq) return;
+    const items = ((r && r.items) || []).map(i => i && i.track).filter(t => t && t.id && t.decodable);
+    if (more) {
+      const seen = new Set(win.items.map(t => t.id));
+      win.items = win.items.concat(items.filter(t => !seen.has(t.id)));
+    } else {
+      const seen = new Set();
+      win.items = items.filter(t => !seen.has(t.id) && seen.add(t.id));
+    }
+    win.total = Number(r && r.total) || win.items.length;
+    win.loaded = true;
+  } catch (e) {
+    if (seq !== win.seq) return;
+    win.error = true;
+  } finally {
+    if (seq === win.seq) { win.busy = false; paintPlayerAddList(); }
+  }
 }
 function plyAddCnt() {
+  const win = PLY.addWin;
   const cnt = $("#ply-add-cnt");
-  if (cnt) cnt.textContent = appT("m883", { count: appN(PLY.addSel.size), count2: plyAddFiltered().length > 200 ? appT("m882") : "" });
+  const left = Math.max(0, (Number(win.total) || 0) - win.items.length);
+  if (cnt) cnt.textContent = appT("m883", { count: appN(PLY.addSel.size), count2: win.error || left <= 0 ? "" : appT("plyAddMoreHint", { count: appN(left) }) });
   const go = $("#ply-add-go");
   if (go) {
     go.disabled = PLY.addBusy || !PLY.addSel.size;
     go.innerHTML = `${icon(PLY.addBusy ? "refresh" : "plus", 14)} ${appH(PLY.addBusy ? "m829" : "m811")}`;
   }
 }
-async function loadAddTracks() {
-  try { const tr = await api("GET", "/tracks"); S.tracks = Array.isArray(tr) ? tr : []; S.tracksError = false; }
-  catch (e) { S.tracksError = true; }
-}
 async function loadAddPlaylists() {
   try { const pl = await api("GET", "/playlists"); S.playlists = Array.isArray(pl) ? pl : []; S.playlistsError = false; }
   catch (e) { S.playlistsError = true; }
 }
+// Library changes (device inventory invalidation, mount add/remove, scan
+// completion surfacing through the devices stream) drop every track window:
+// the paged rows and the metadata index are snapshots, not sources of truth.
+function invalidateTrackWindows() {
+  clearTimeout(PLY.addTimer);
+  const win = PLY.addWin;
+  win.seq++;
+  win.items = []; win.total = 0; win.loaded = false; win.busy = false; win.error = false;
+  S.tracks = []; S.tracksError = false;
+  if (PLY.addOpen && PLY.addTab === "tracks" && $("#ply-add-list")) plyAddLoad();
+}
 function paintPlayerAddList() {
   const el = $("#ply-add-list"); if (!el) return;
-  if (S.tracksError && !S.tracks.length) {
+  const win = PLY.addWin;
+  if (win.error && !win.items.length) {
     el.innerHTML = empty("alert", appT("plyAddTracksLoadFailed"), `<button class="btn primary sm" data-act="ply-add-retry" data-tab="tracks">${icon("refresh", 14)} ${appH("m072")}</button>`, true);
     plyAddCnt();
     return;
   }
-  const list = plyAddFiltered().slice(0, 200);
-  el.innerHTML = list.length ? list.map(t => `
+  if (!win.items.length && win.busy) {
+    el.innerHTML = empty("refresh", I18n.t("features.loading"), "", true);
+    plyAddCnt();
+    return;
+  }
+  const rows = win.items.map(t => `
     <label class="ply-add-row ${PLY.addSel.has(t.id) ? "sel" : ""}">
       <input type="checkbox" data-change="ply-add-sel" data-id="${esc(t.id)}" ${PLY.addSel.has(t.id) ? "checked" : ""}>
       <span class="q-info">
         <span class="q-title truncate">${esc(t.title || t.id)}</span>
         <span class="q-sub txt-faint">${esc([t.artist, t.album].filter(Boolean).join(" · ") || "—")} · ${esc(t.codec || "?")}${t.duration_ms ? " · " + fmtDur(t.duration_ms) : ""}</span>
       </span>
-    </label>`).join("") : empty("search", appT("m884"), "", true);
+    </label>`).join("");
+  const more = win.total > win.items.length
+    ? `<div class="acts mt4"><button type="button" class="btn xs ghost" data-act="ply-add-more" ${win.busy ? "disabled" : ""}>${icon("plus", 12)} ${appH("plyAddMore")}</button></div>` : "";
+  el.innerHTML = rows || more ? rows + more : empty("search", appT("m884"), "", true);
   plyAddCnt();
 }
 function paintPlayerAddPlaylists() {
@@ -5896,8 +5973,9 @@ Object.assign(ACT, {
   "ply-add-toggle": () => plyAddToggle(),
   "ply-add-retry": async ds => {
     if (ds.tab === "playlists") { await loadAddPlaylists(); paintPlayerAddPlaylists(); }
-    else { await loadAddTracks(); paintPlayerAddList(); }
+    else { await plyAddLoad(); }
   },
+  "ply-add-more": () => plyAddLoad(true),
   "ply-add-tab": ds => plyAddTab(ds.tab),
   "ply-add-playlist": ds => plyAddPlaylist(ds.id),
   "ply-add-go": () => plyAddGo(),
@@ -6120,7 +6198,15 @@ function onInput(e) {
   }
   if (t.id === "ply-seek") { PLY.dragging = true; const el = $("#ply-el"); if (el) el.textContent = fmtDur(Number(t.value)); return; }
   if (t.id === "ply-volume") { PLY.volDrag = true; const v = $("#ply-volume-value"); if (v) v.textContent = appN(Number(t.value)); return; }
-  if (t.id === "ply-add-search") { PLY.addSearch = t.value; paintPlayerAddList(); return; }
+  if (t.id === "ply-add-search") {
+    // Debounced server-side search over the browse window, mirroring the
+    // library browser; typing never filters a client-side full dump anymore.
+    PLY.addWin.q = t.value;
+    clearTimeout(PLY.addTimer);
+    PLY.addTimer = setTimeout(() => plyAddLoad(), 300);
+    paintPlayerAddList();
+    return;
+  }
   if (t.classList && t.classList.contains("tc-dev-input")) { if (typeof TC !== "undefined" && TC.devEdit) TC.devEdit.value = t.value; return; }
 }
 function onKey(e) {
