@@ -701,5 +701,15 @@ const SETTINGS_I18N_ENTRIES = {
   "尚未授权": ["尚未授權", "Not authorized yet"],
   "正在授权…": ["正在授權…", "Authorizing…"],
   "请在列表里选择一个文件夹。": ["請在清單中選擇一個資料夾。", "Pick a folder from the list."],
+  "怎么连接": ["怎麼連線", "How to connect"],
+  "解锁管理员后查看服务端接入地址。": ["解鎖管理員後檢視伺服器接入位址。", "Unlock administrator access to view the server addresses."],
+  "正在读取接入地址…": ["正在讀取接入位址…", "Reading server addresses…"],
+  "尚未读取到服务端 HTTPS 地址。": ["尚未讀取到伺服器 HTTPS 位址。", "No HTTPS server address has been read yet."],
+  "无法读取服务端接入地址。": ["無法讀取伺服器接入位址。", "Cannot read the server addresses."],
+  "重新读取接入地址": ["重新讀取接入位址", "Reload server addresses"],
+  "复制": ["複製", "Copy"],
+  "已复制接入地址。": ["已複製接入位址。", "Server address copied."],
+  "复制失败，请手动选中地址。": ["複製失敗，請手動選取位址。", "Copy failed. Select the address manually."],
+  "手机在同一局域网内时优先直接访问 .local 地址，无需记录 IP。": ["手機在同一區域網路內時，請優先直接存取 .local 位址，無需記錄 IP。", "On the same LAN, point your phone at the .local address first — no IP to remember."],
 };
 I18n.register("settings", Object.fromEntries(Object.entries(SETTINGS_I18N_ENTRIES).map(([source, translations]) => [source, [source, ...translations]])));

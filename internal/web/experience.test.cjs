@@ -487,6 +487,17 @@ test("finish completes at step 3 without waiting for a readable summary", async 
   assert.equal(h.run("S.view"), "overview");
 });
 
+test("the completion card hands the operator the connect-info block", async () => {
+  const h = harness(profile(3)); h.admin();
+  await h.run("bootstrapExperience()"); await h.run("ACT['xp-resume']()");
+  assert.equal(h.run("ACT['xp-review']()"), true);
+  const html = onboarding(h).innerHTML;
+  assert.match(html, /怎么连接/);
+  assert.match(html, /http:\/\/localhost/, "the address the operator is on is listed before any read");
+  assert.match(html, /data-act="connect-refresh"/);
+  assert.equal(h.calls.some(c => c.route === "/api/v1/settings/tls"), false, "rendering the card must not fetch");
+});
+
 test("logout invalidates in-flight progress without falsely completing or navigating", async () => {
   const h = harness(profile(3)); h.admin(); await h.run("bootstrapExperience()"); await h.run("ACT['xp-resume']()");
   const pending = deferred(); h.override = (method, route) => method === "PATCH" && route === "/settings/onboarding" ? pending.promise : undefined;

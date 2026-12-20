@@ -52,6 +52,10 @@ const SETTINGS = {
   maintenance: null, metadataPreview: null, metadataSeq: 0, observer: null, pendingJump: "",
   loaded: new Set(), nodesRead: null
 };
+// The connect-info card paints from one /settings/tls read: https_addr carries the
+// console port and sans carries every name and IP the certificate already answers
+// for, so no server-side route is needed to list the reachable addresses.
+const CONNECT = { tls: null, busy: false, error: "" };
 // 授权信息排在最后：许可证与公钥是装机时才看的内容，日常运维到「关于我们」为止。
 const SETTINGS_SECTIONS = settingsTranslatedList([
   ["profile", "管理员与偏好", "user"],
@@ -201,9 +205,10 @@ function settingsSectionShell(id = SETTINGS.section) {
     // The EQ editor is not here: the curve belongs to the output that is making sound, and the
     // playback console sits next to it.
     case "profile": return typeof experienceProfileShell === "function" ? experienceProfileShell() : settingsNote("管理员资料界面尚未加载，请刷新页面。", "warn");
-    // The phone and tablet access card moved out of this block and into the device list as the
+    // The connect-info card leads this block: it is the one thing every operator needs
+    // the moment another device has to reach this server. The phone and tablet access card moved out of this block and into the device list as the
     // remote controller list; what stays here is the signing material it has always owned.
-    case "authorization": return settingsNote("公钥仅用于验签；签发私钥不生成、上传或导出。") + shellKeys();
+    case "authorization": return settingsConnectShell() + settingsNote("公钥仅用于验签；签发私钥不生成、上传或导出。") + shellKeys();
     case "maintenance": return settingsMaintenanceShell();
     case "about": return settingsAboutShell();
     default: return settingsFoldersShell();
@@ -377,6 +382,86 @@ function settingsPaintKeysLocked() {
   const gpg = $("#gpg-card");
   if (gpg) gpg.innerHTML = settingsHTML`<h3>${icon("key", 17)} 验签公钥</h3>${note}`;
 }
+/* 怎么连接卡：把证书 SAN 与 HTTPS 监听口拼成浏览器可直接抄走的地址。多网卡时按
+   可达性排序（当前主机名 → .local 名 → 私有网段 IP），卡片只展示最靠前的两条
+   局域网地址；未读取时先给出当前访问地址，避免引导完成页出现空白卡。 */
+function connectPort(t) {
+  const addr = String((t && t.https_addr) || "");
+  const i = addr.lastIndexOf(":");
+  return i > 0 ? addr.slice(i + 1) : "";
+}
+function connectURL(host, port) {
+  const wrapped = host.includes(":") ? "[" + host + "]" : host;
+  return port && port !== "443" ? "https://" + wrapped + ":" + port : "https://" + wrapped;
+}
+function connectTargets() {
+  const t = CONNECT.tls;
+  const here = location.hostname || "";
+  const isIP = v => /^\d+(\.\d+){3}$/.test(v) || v.includes(":");
+  if (!t) {
+    // 没有读取结果时至少给出当前正在使用的访问地址，引导完成页不会拿到空卡。
+    const origin = location.origin || ((location.protocol || "") + "//" + (location.host || ""));
+    return { localName: "", urls: origin && origin !== "null" ? [origin] : [] };
+  }
+  const port = connectPort(t);
+  const sans = Array.isArray(t.sans) ? t.sans : [];
+  const names = sans.filter(v => !isIP(v));
+  const localName = names.find(v => v.endsWith(".local")) || "";
+  const private4 = v => /^10\./.test(v) || /^192\.168\./.test(v) || /^172\.(1[6-9]|2[0-9]|3[01])\./.test(v);
+  const ips = sans.filter(isIP)
+    // link-local 只在没有别的地址时才是兜底，排在最后。
+    .sort((a, b) => (private4(b) ? 1 : 0) - (private4(a) ? 1 : 0) || /^169\.254\./.test(a) - /^169\.254\./.test(b) || a.localeCompare(b, undefined, { numeric: true }));
+  const urls = [];
+  const push = u => { if (u && !urls.includes(u)) urls.push(u); };
+  // 当前正在使用的访问地址天然可达，排在第一；其余局域网地址最多再取两条。
+  if (here) push(connectURL(here, port));
+  if (localName) push(connectURL(localName, port));
+  ips.slice(0, 2).forEach(v => push(connectURL(v, port)));
+  return { localName, urls: urls.slice(0, 3) };
+}
+function settingsConnectBody() {
+  if (!settingsAdmin()) return settingsNote("解锁管理员后查看服务端接入地址。", "info");
+  const { localName, urls } = connectTargets();
+  const parts = [];
+  if (urls.length) {
+    parts.push(settingsHTML`<div class="connect-list">${urls.map(u => settingsHTML`<div class="connect-row"><span class="mono txt-faint">${esc(u)}</span>${settingsButton("connect-copy", "复制", { kind: u, icon: "copy" })}</div>`).join("")}</div>`);
+  } else {
+    parts.push(settingsNote(CONNECT.busy ? "正在读取接入地址…" : "尚未读取到服务端 HTTPS 地址。", "info"));
+  }
+  // 读取失败时保留上面已有的行，只在卡内追加一句可重试的错误。
+  if (CONNECT.error && !CONNECT.busy) parts.push(settingsNote(CONNECT.error, "err"));
+  if (localName) parts.push(settingsNote("手机在同一局域网内时优先直接访问 .local 地址，无需记录 IP。", "info"));
+  parts.push(settingsButton("connect-refresh", CONNECT.busy ? "正在读取…" : "重新读取接入地址", { icon: "refresh", blocked: CONNECT.busy }));
+  return parts.join("");
+}
+function settingsConnectShell() {
+  return settingsHTML`<section class="card" id="connect-card" aria-labelledby="connect-card-title"><h3 id="connect-card-title">${icon("globe", 17)} ${settingsT("怎么连接")}</h3><div id="connect-body">${settingsConnectBody()}</div></section>`;
+}
+function settingsPaintConnect() {
+  const el = $("#connect-body");
+  if (el) el.innerHTML = settingsConnectBody();
+  settingsApplyAccess();
+}
+// Reads once per request and repaints the card body; failures stay contained here so a
+// locked or half-loaded console never turns this read into a page-level error banner.
+async function settingsRefreshConnect(current) {
+  if (CONNECT.busy) return;
+  CONNECT.busy = true;
+  settingsPaintConnect();
+  try {
+    const t = await api("GET", "/settings/tls");
+    if (current && !current()) return;
+    CONNECT.tls = t || null;
+    CONNECT.error = "";
+  } catch (e) {
+    if (current && !current()) return;
+    // 会话过期交给统一的会话复查处理，这里只留一句可重试的提示。
+    CONNECT.error = e && e.status === 401 ? "" : String((e && e.message) || "无法读取服务端接入地址。");
+  } finally {
+    CONNECT.busy = false;
+    settingsPaintConnect();
+  }
+}
 const SETTINGS_SECTION_LOADERS = {
   profile: [
     current => typeof refreshExperienceProfile === "function" ? refreshExperienceProfile(current) : null
@@ -385,7 +470,10 @@ const SETTINGS_SECTION_LOADERS = {
     current => settingsRefreshFolders(current),
     () => settingsRefreshAllowedRoots()
   ],
-  authorization: [() => settingsAdmin() ? refreshKeys() : settingsPaintKeysLocked()],
+  authorization: [
+    () => settingsAdmin() ? refreshKeys() : settingsPaintKeysLocked(),
+    current => settingsAdmin() ? settingsRefreshConnect(current) : null
+  ],
   maintenance: [current => settingsRefreshMaintenance(current)],
   about: [current => {
     if (!$("#settings-content-about")) return null;
@@ -2012,6 +2100,12 @@ Object.assign(ACT, {
   "metadata-apply": () => settingsMetadataApply(),
   "text-repair-preview": () => settingsTextRepairPreview(),
   "text-repair-apply": () => settingsTextRepairApply(),
+  "connect-copy": async ds => {
+    const text = ds.kind || "";
+    if (!text) return;
+    settingsToast(await copyText(text) ? "已复制接入地址。" : "复制失败，请手动选中地址。", "ok");
+  },
+  "connect-refresh": () => settingsRefreshConnect(),
 });
 Object.assign(CHG, {
   "settings-restore-file": el => settingsRestoreFileChanged(el),

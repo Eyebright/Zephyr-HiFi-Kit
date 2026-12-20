@@ -397,10 +397,47 @@ func (l *launcher) startScan(rescan bool) {
 		}
 		note := "点一台服务器进入界面"
 		if len(merged) == 0 {
-			note = "没有发现服务器，可在下方手动输入地址"
+			note = discoveryNote()
 		}
 		l.setRows(merged, note)
 	}()
+}
+
+var procGetUserDefaultLocaleName = kernel32.NewProc("GetUserDefaultLocaleName")
+
+// launcherLocale maps the user-profile locale to one of the three console
+// languages. An unreadable locale stays zh-CN, which is what the launcher is
+// authored in.
+func launcherLocale() string {
+	buf := make([]uint16, 85) // LOCALE_NAME_MAX_LENGTH
+	r, _, _ := procGetUserDefaultLocaleName.Call(uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+	if r == 0 {
+		return "zh-CN"
+	}
+	name := strings.ToLower(syscall.UTF16ToString(buf))
+	switch {
+	case strings.HasPrefix(name, "zh-tw"), strings.HasPrefix(name, "zh-hk"), strings.HasPrefix(name, "zh-mo"):
+		return "zh-TW"
+	case strings.HasPrefix(name, "zh"):
+		return "zh-CN"
+	default:
+		return "en"
+	}
+}
+
+// discoveryNote is the empty-scan line. The rest of the launcher stays authored
+// in Simplified Chinese; this is the one sentence read before any server exists
+// to negotiate a language with, so it also carries zh-TW and en guidance toward
+// the connect-info card (Wave 1 P2-7).
+func discoveryNote() string {
+	switch launcherLocale() {
+	case "zh-TW":
+		return "沒有發現伺服器，可在下方手動輸入位址。也可以在電腦瀏覽器打開管理控制台：設定 → 授權資訊 → 「怎麼連線」卡列出了所有可訪問位址與配對 QR Code。"
+	case "en":
+		return "No Zephyr server found. Type an address below, or open the console in a browser on this machine: Settings, Licensing, the How to connect card lists every reachable address with a pairing QR code."
+	default:
+		return "没有发现服务器，可在下方手动输入地址。也可以在电脑浏览器打开管理控制台：设置 → 授权信息 → 「怎么连接」卡列出了全部可访问地址与配对二维码。"
+	}
 }
 
 // sameHost compares two spellings of one target. A remembered row may carry the

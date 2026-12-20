@@ -320,6 +320,38 @@ test("authorization is last and removed account/protocol sections fall back safe
   assert.equal(h.calls.length, 0);
 });
 
+test("the connect-info card reads the console TLS facts and offers one-click copy", async () => {
+  const h = harness(); h.open("authorization");
+  assert.match(h.html, /解锁管理员后查看服务端接入地址/, "a locked visit keeps the card but not the addresses");
+  assert.equal(h.calls.length, 0, "the locked card reads nothing");
+  h.run("SETTINGS.session={configured:true,authenticated:true,secure_context:true}; window.toasts=[]; toast=m=>{window.toasts.push(m)}; copyText=async t=>{window.copied=t;return true}");
+  h.fetchHandler = route => {
+    if (route === "/api/v1/settings/tls") return response({ enabled: true, https_addr: "0.0.0.0:8443", sans: ["hifi", "hifi.local", "10.0.0.5", "192.168.1.20", "169.254.9.9"] });
+    throw new Error("Unexpected mock request: " + route);
+  };
+  await h.run("settingsRefreshConnect()");
+  const body = h.elements.get("#connect-body").innerHTML;
+  // 手机推荐入口排最前，私有网段 IP 取两条，link-local 不展示。
+  assert.ok(body.indexOf("https://hifi.local:8443") < body.indexOf("https://10.0.0.5:8443"), body);
+  assert.match(body, /https:\/\/192\.168\.1\.20:8443/);
+  assert.doesNotMatch(body, /169\.254/);
+  assert.match(body, /data-act="connect-copy"/);
+  await h.run(`ACT["connect-copy"]({kind:"https://hifi.local:8443"})`);
+  assert.equal(h.run("window.copied"), "https://hifi.local:8443");
+  assert.equal(JSON.stringify(h.run("window.toasts")), JSON.stringify(["已复制接入地址。"]));
+  assert.equal(h.run("SETTINGS_SECTION_LOADERS.authorization.length"), 2, "the block reads keys and connect addresses together");
+});
+
+test("a failing connect-address read stays inside the card", async () => {
+  const h = harness(); h.open("authorization");
+  h.run("SETTINGS.session={configured:true,authenticated:true,secure_context:true};toast=()=>{}");
+  h.fetchHandler = () => { throw new Error("network down"); };
+  await h.run("settingsRefreshConnect()");
+  assert.match(h.elements.get("#connect-body").innerHTML, /无法连接服务器/, "the failure is painted inside the card");
+  assert.equal(h.run("CONNECT.busy"), false);
+  assert.equal(h.run("CONNECT.error") !== "", true, "the card remembers why it is empty");
+});
+
 test("about includes product, existing links, copyleft license terms and qualified third-party sources", () => {
   const h = harness(); h.open("about");
   assert.match(h.html, /Zephyr HiFi Kit/);
