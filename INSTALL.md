@@ -64,6 +64,13 @@ Zephyr-HiFi-Kit-server-0.99/
 
 ## 2. Windows 服务端
 
+Windows 房间接入本产品只有两条受支持路径，本文即按这两条口径撰写：
+
+1. **安装整套服务端**：Windows amd64 的 `hifihub-server`（ZIP 或 2.10 的安装程序），由这台机器承担曲库、控制台与播放管理；直接出声走服务端本机播放（见 2.6）——输出后端是 WinMM waveOut 共享模式、S16 采样容器，24-bit 输出、独占模式与 WASAPI 不在当前范围，需要转换的曲目按 `converted` 口径在播放器呈现。
+2. **安装 zephyr-remote 遥控器**：随包 `remote/` 里的桌面遥控客户端（见 2.1），把 Windows 机器当作房间里的控制端，操作局域网内已接入终端的播放、队列与音量；遥控器本身不承担出声。
+
+终端 Agent（`hifihub-agent`）**不提供 Windows 版**：终端只发布 Linux（systemd + deb 打包，见第 6 节）与 Android（APK）两种形态，不要把 Windows 机器当作终端接入播放链路。下面各节展开路径 ① 的部署细节；走路径 ② 时服务端与终端已在别处就位，只需启动遥控器。
+
 ### 2.1 解压和启动
 
 适用于 Windows amd64。无需安装 Linux、systemd 或 ALSA；这是前台服务端进程，启动脚本不负责注册 Windows Service。服务端可通过 WinMM 使用系统默认音频输出直接播放，也可继续向远程终端推流。先确认 HTTP 8080、ZAT TCP 7800 未被其他程序占用。本节按解压即用写；想把它装成有开始菜单入口、可选登录自启、并能正常卸载的程序，见 2.10。
@@ -529,6 +536,8 @@ sudo systemctl stop 'music-usb-mount@*' 2>/dev/null || true
 格式探测与实际解码分离。WAV、FLAC 等可被识别和编目，并不代表所有构建都能播放它们；MP3/AAC/DSD 等也不能仅因显示在曲库中就宣称可解码。
 
 ## 6. Linux / Android 终端
+
+终端 Agent 只有 Linux（amd64/arm64/armhf，systemd + deb）与 Android（APK）两种发布形态，没有 Windows 版；Windows 机器的接入方式见第 2 节的两条受支持路径。
 
 ### 6.1 注册与在线安装
 
