@@ -1041,6 +1041,32 @@ test("the console surfaces endpoint underruns and the buffer water level", async
   assert.equal(h.el("ply-buffer").innerHTML, "", "a disconnected endpoint shows no water level");
 });
 
+test("the water level meter reads the end-to-end projection and only writes when it moves", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  const key = deviceKey("a");
+  h.plays[key] = h.play({ buffer_ms: 1200, buffered_ms: 400, queue_ms: 120, hw_ms: 200 });
+  await h.tick();
+  const meter = h.el("ply-buffer");
+  assert.match(meter.innerHTML, /端到端剩余/, "the projection replaces the terminal-only label");
+  assert.match(meter.innerHTML, /400 ms/, "the end-to-end figure is what is counted, not buffer_ms");
+  assert.match(meter.innerHTML, /m-fill green" style="width:67%"/, "600 ms is the full scale, not 2 s");
+  assert.match(meter.innerHTML, /其中队列 120 ms · 设备 200 ms/);
+  // A starved feed warns before it ever reaches the bottom of the bar.
+  h.plays[key] = h.play({ buffer_ms: 1200, buffered_ms: 150, queue_ms: 100, hw_ms: 50 });
+  await h.tick();
+  assert.match(meter.innerHTML, /m-fill red" style="width:25%"/);
+  // The one-second poll must not remount an unchanged meter.
+  const writes = meter.htmlWrites;
+  await h.tick(); await h.tick();
+  assert.equal(meter.htmlWrites, writes, "an identical water level must not rewrite the block");
+  // A server without the projection keeps the old meter.
+  h.plays[key] = h.play({ buffer_ms: 1200 });
+  await h.tick();
+  assert.match(meter.innerHTML, /终端缓冲/);
+  assert.match(meter.innerHTML, /m-fill green" style="width:60%"/);
+  assert.doesNotMatch(meter.innerHTML, /其中队列/);
+});
+
 test("the console's now-playing fields jump into the library browse filters", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
   const key = deviceKey("a");

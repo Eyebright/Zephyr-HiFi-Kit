@@ -5122,15 +5122,25 @@ function underrunTip(nodeArch) {
   const base = appT("plyUnderrunTip");
   return nodeArch === "android" ? base + " · " + appT("plyUnderrunAndroidNote") : base;
 }
-// The endpoint buffer meter reads the fill level the terminal reports in its
-// STATUS frames; full scale is two seconds of accepted PCM. Below 15% the feed
-// is running on empty and underruns usually follow.
+// The endpoint buffer meter reads the end-to-end water level the server synthesizes in its
+// status projection (buffered_ms: everything that still has to become sound — the terminal's
+// queue, its hardware stage, and what left this process since the last report). The pacing
+// loop caps that figure, so the projection's full scale is the pacing ceiling; a feed under
+// 200 ms is already running empty and must read as a warning rather than a third of a bar.
+// Older servers report only the terminal's own buffer_ms, which keeps its two-second scale.
 const PLY_BUFFER_FULL_MS = 2000;
+const PLY_WATER_FULL_MS = 600;
+const PLY_WATER_WARN_MS = 200;
 function bufferMeterHtml(p, active) {
   if (!active || !p) return "";
-  const ms = Number(p.buffer_ms) || 0;
-  const pct = clamp(ms / PLY_BUFFER_FULL_MS * 100, 0, 100);
-  return meter(appT("plyBufferMeter"), pct, appN(ms) + " ms", pct >= 50 ? "green" : pct >= 15 ? "" : "red");
+  const measured = p.buffered_ms != null;
+  const ms = Number(measured ? p.buffered_ms : p.buffer_ms) || 0;
+  const pct = Math.round(clamp(ms / (measured ? PLY_WATER_FULL_MS : PLY_BUFFER_FULL_MS) * 100, 0, 100));
+  const queue = Number(p.queue_ms) || 0, hw = Number(p.hw_ms) || 0;
+  const tip = measured && (queue || hw) ? appT("plyWaterStages", { queue: appN(queue), hw: appN(hw) }) : "";
+  const color = ms < PLY_WATER_WARN_MS || pct < 15 ? "red" : pct >= 50 ? "green" : "";
+  return meter(appT(measured ? "plyWaterLevel" : "plyBufferMeter"), pct, appN(ms) + " ms", color) +
+    (tip ? `<div class="sub">${esc(tip)}</div>` : "");
 }
 function paintPlayerLive() {
   const deviceKey = PLY.deviceKey; if (!deviceKey || !$("#ply-body")) return;
