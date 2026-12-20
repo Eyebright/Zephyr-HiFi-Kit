@@ -214,3 +214,80 @@ func TestProbeSucceedsWhenEveryCommandFails(t *testing.T) {
 		t.Fatalf("fingerprint missing: %+v", info)
 	}
 }
+
+func TestInstallFallsBackToReachableServerCandidate(t *testing.T) {
+	const bad = "https://zephyr.local:443"
+	const good = "http://192.168.0.42:80"
+	var (
+		mu       sync.Mutex
+		commands []string
+	)
+	host, port := startFakeSSHServer(t, func(cmd string) (string, int) {
+		mu.Lock()
+		commands = append(commands, cmd)
+		mu.Unlock()
+		switch {
+		case strings.Contains(cmd, "id -u"):
+			return "0\n", 0
+		case strings.Contains(cmd, "curl") && strings.Contains(cmd, bad):
+			return "curl: (6) Could not resolve host: zephyr.local\n", 6
+		case strings.Contains(cmd, "curl"):
+			return "", 0
+		case strings.Contains(cmd, "bash /tmp/zephyr-agent-install.sh"):
+			return "installed\n", 0
+		case strings.Contains(cmd, "command -v hifihub-agent"):
+			return "/usr/bin/hifihub-agent\n", 0
+		default:
+			return "", 0
+		}
+	})
+	target := Target{Host: host, Port: port, User: "root", Password: "secret"}
+	info, err := Probe(t.Context(), target)
+	if err != nil || info.Fingerprint == "" {
+		t.Fatalf("prepare fingerprint: info=%+v err=%v", info, err)
+	}
+	mu.Lock()
+	commands = nil
+	mu.Unlock()
+
+	if err := Install(t.Context(), target, info.Fingerprint, []string{bad, good}, "reg-token", nil); err != nil {
+		t.Fatalf("install should fall back to the IP candidate: %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(commands) < 4 {
+		t.Fatalf("too few install commands: %q", commands)
+	}
+	var downloads []string
+	for _, cmd := range commands {
+		if strings.Contains(cmd, "/dl/agent-install.sh") {
+			downloads = append(downloads, cmd)
+		}
+	}
+	if len(downloads) != 2 {
+		t.Fatalf("expected two download attempts, got %q", downloads)
+	}
+	if !strings.Contains(downloads[0], bad+"/dl/agent-install.sh") {
+		t.Fatalf("first candidate was not attempted: %q", downloads[0])
+	}
+	if !strings.Contains(downloads[1], good+"/dl/agent-install.sh") {
+		t.Fatalf("second candidate was not attempted after DNS failure: %q", downloads[1])
+	}
+	var runCmd string
+	for _, cmd := range commands {
+		if strings.HasPrefix(cmd, "bash ") {
+			runCmd = cmd
+			break
+		}
+	}
+	if !strings.Contains(runCmd, "bash '/tmp/zephyr-agent-install.sh' --server '"+good+"'") {
+		t.Fatalf("install script did not use selected candidate: %q", runCmd)
+	}
+}
+
+func TestInstallRejectsEmptyCandidates(t *testing.T) {
+	err := Install(t.Context(), Target{}, "SHA256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", nil, "reg-token", nil)
+	if err == nil || !strings.Contains(err.Error(), "终端可访问") {
+		t.Fatalf("expected missing candidate error, got %v", err)
+	}
+}

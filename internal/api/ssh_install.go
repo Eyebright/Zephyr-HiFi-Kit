@@ -167,7 +167,8 @@ func isLoopbackHost(name string) bool {
 
 // isReplaceableServerURL reports the payloads that must be re-derived: an absent
 // address and the loopback console origin, which the terminal resolves to its own
-// console listening on the same port. Anything else the operator typed is kept.
+// console listening on the same port. A hostname is kept as a fallback because the
+// terminal may lack mDNS even when the browser has it.
 func isReplaceableServerURL(raw string) bool {
 	if raw == "" {
 		return true
@@ -177,6 +178,92 @@ func isReplaceableServerURL(raw string) bool {
 		return false
 	}
 	return isLoopbackHost(u.Hostname())
+}
+
+func hostIsIPLiteral(name string) bool {
+	return net.ParseIP(name) != nil
+}
+
+func defaultPortForScheme(scheme string) string {
+	if scheme == "https" {
+		return "443"
+	}
+	return "80"
+}
+
+func authorityPort(authority, scheme string) string {
+	if _, port, err := net.SplitHostPort(authority); err == nil && port != "" && port != "0" {
+		return port
+	}
+	return defaultPortForScheme(scheme)
+}
+
+func addrPort(addr string) string {
+	_, port, err := net.SplitHostPort(addr)
+	if err != nil || port == "" || port == "0" {
+		return ""
+	}
+	return port
+}
+
+func portFromURL(u *url.URL) string {
+	if u == nil {
+		return ""
+	}
+	if p := u.Port(); p != "" && p != "0" {
+		return p
+	}
+	return defaultPortForScheme(u.Scheme)
+}
+
+func canonicalServerURL(raw string) (string, error) {
+	clean, err := validateServerURL(raw)
+	if err != nil {
+		return "", err
+	}
+	u, err := url.Parse(clean)
+	if err != nil {
+		return "", invalidInput("server_url_invalid", "服务端地址不合法", map[string]any{"field": "server_url"})
+	}
+	return u.Scheme + "://" + net.JoinHostPort(u.Hostname(), portFromURL(u)), nil
+}
+
+func containsString(in []string, want string) bool {
+	for _, s := range in {
+		if s == want {
+			return true
+		}
+	}
+	return false
+}
+
+// localServerURLsFor lists the non-loopback interface addresses at a known port,
+// preferring the address family that can reach the terminal when it is an IP.
+func (a *API) localServerURLsFor(r *http.Request, scheme, port, targetHost string) []string {
+	if port == "" || port == "0" {
+		return nil
+	}
+	out := []string{}
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return out
+	}
+	target := net.ParseIP(targetHost)
+	firstIPv4 := target == nil || target.To4() != nil
+	for _, wantIPv4 := range []bool{firstIPv4, !firstIPv4} {
+		for _, addr := range addrs {
+			ipNet, ok := addr.(*net.IPNet)
+			if !ok {
+				continue
+			}
+			ip := ipNet.IP
+			if ip.IsLoopback() || ip.IsUnspecified() || !ip.IsGlobalUnicast() || (ip.To4() != nil) != wantIPv4 {
+				continue
+			}
+			out = append(out, scheme+"://"+net.JoinHostPort(ip.String(), port))
+		}
+	}
+	return out
 }
 
 // listenPort is the port terminals dial. The console may have been reached
@@ -237,41 +324,188 @@ func (a *API) localServerURLs(r *http.Request) []string {
 	return out
 }
 
-// terminalServerURL resolves the address a terminal at targetHost can reach.
-// Handing it the loopback console origin would make the terminal download its
-// agent package from its own local console, which listens on 8080 as well.
-func (a *API) terminalServerURL(r *http.Request, targetHost, targetPort string) string {
+// installServerURLCandidatesWithRoute builds a terminal-facing candidate list.
+// IP literals and interface addresses are deliberately placed before mDNS or
+// browser-only hostnames; the original request host remains a fallback.
+func limitServerURLs(urls []string, requested string) []string {
+	const maxCandidates = 4
+	if len(urls) <= maxCandidates {
+		return urls
+	}
+	out := append([]string(nil), urls[:maxCandidates]...)
+	if requested != "" && !containsString(out, requested) && containsString(urls, requested) {
+		return append(out, requested)
+	}
+	return out
+}
+
+func (a *API) installServerURLCandidatesWithRoute(r *http.Request, requested, targetHost string, targetPort int, route func(string, string) string) ([]string, error) {
+	cleanRequested := strings.TrimSpace(requested)
+	if cleanRequested != "" {
+		if !isReplaceableServerURL(cleanRequested) {
+			var err error
+			cleanRequested, err = canonicalServerURL(cleanRequested)
+			if err != nil {
+				return nil, err
+			}
+		} else if strings.TrimRight(cleanRequested, "/") != "" {
+			var err error
+			cleanRequested, err = canonicalServerURL(cleanRequested)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+
 	scheme := requestScheme(r)
+	out := []string{}
+	add := func(raw string) {
+		if raw == "" {
+			return
+		}
+		normalized, err := canonicalServerURL(raw)
+		if err != nil || containsString(out, normalized) {
+			return
+		}
+		out = append(out, normalized)
+	}
+
+	requestedHost := ""
+	if cleanRequested != "" {
+		if u, err := url.Parse(cleanRequested); err == nil {
+			requestedHost = u.Hostname()
+		}
+	}
+	if cleanRequested != "" && hostIsIPLiteral(requestedHost) && !isLoopbackHost(requestedHost) {
+		add(cleanRequested)
+	}
+
+	if authority, ok := settingsAuthority(r.Host, scheme); ok {
+		host, _, _ := net.SplitHostPort(authority)
+		if !isLoopbackHost(host) && hostIsIPLiteral(host) {
+			add(scheme + "://" + authority)
+		}
+	}
+
+	if targetHost != "" && isLoopbackHost(targetHost) {
+		add(scheme + "://" + net.JoinHostPort("127.0.0.1", a.listenPort()))
+	}
+
+	if route == nil {
+		route = routeIPTo
+	}
+	if routeIP := route(targetHost, strconv.Itoa(targetPort)); routeIP != "" && !isLoopbackHost(routeIP) {
+		if p := a.listenPort(); p != "" && p != "0" {
+			add("http://" + net.JoinHostPort(routeIP, p))
+		}
+		if authority, ok := settingsAuthority(r.Host, scheme); ok {
+			add(scheme + "://" + net.JoinHostPort(routeIP, authorityPort(authority, scheme)))
+		}
+		if cleanRequested != "" {
+			u, _ := url.Parse(cleanRequested)
+			add(u.Scheme + "://" + net.JoinHostPort(routeIP, portFromURL(u)))
+		}
+		if a.cfg.HTTPSEnabled {
+			if p := addrPort(a.cfg.HTTPSAddr); p != "" {
+				add("https://" + net.JoinHostPort(routeIP, p))
+			}
+		}
+	}
+
+	if p := a.listenPort(); p != "" && p != "0" {
+		for _, u := range a.localServerURLsFor(r, "http", p, targetHost) {
+			add(u)
+		}
+	}
+	if authority, ok := settingsAuthority(r.Host, scheme); ok {
+		for _, u := range a.localServerURLsFor(r, scheme, authorityPort(authority, scheme), targetHost) {
+			add(u)
+		}
+	}
+	if cleanRequested != "" {
+		u, _ := url.Parse(cleanRequested)
+		for _, l := range a.localServerURLsFor(r, u.Scheme, portFromURL(u), targetHost) {
+			add(l)
+		}
+	}
+	if a.cfg.HTTPSEnabled {
+		if p := addrPort(a.cfg.HTTPSAddr); p != "" {
+			for _, l := range a.localServerURLsFor(r, "https", p, targetHost) {
+				add(l)
+			}
+		}
+	}
+
 	if authority, ok := settingsAuthority(r.Host, scheme); ok {
 		host, _, _ := net.SplitHostPort(authority)
 		if !isLoopbackHost(host) {
-			return scheme + "://" + authority
+			add(scheme + "://" + authority)
 		}
 	}
-	if isLoopbackHost(targetHost) {
-		return scheme + "://" + net.JoinHostPort("127.0.0.1", a.listenPort())
+	if cleanRequested != "" && (!isLoopbackHost(requestedHost) || (targetHost != "" && isLoopbackHost(targetHost))) {
+		add(cleanRequested)
 	}
-	if ip := routeIPTo(targetHost, targetPort); ip != "" {
-		return scheme + "://" + net.JoinHostPort(ip, a.listenPort())
-	}
-	if urls := a.localServerURLs(r); len(urls) > 0 {
-		return urls[0]
-	}
-	return ""
+	return limitServerURLs(out, cleanRequested), nil
 }
 
-// resolveInstallServerURL keeps an explicit non-loopback address the operator
-// typed and replaces a missing or loopback one with a reachable candidate.
-func (a *API) resolveInstallServerURL(r *http.Request, requested, targetHost string, targetPort int) (string, error) {
-	candidate := strings.TrimRight(requested, "/")
-	if !isReplaceableServerURL(candidate) {
-		return validateServerURL(candidate)
+func (a *API) installServerURLCandidates(r *http.Request, requested, targetHost string, targetPort int) ([]string, error) {
+	return a.installServerURLCandidatesWithRoute(r, requested, targetHost, targetPort, routeIPTo)
+}
+
+func (a *API) installServerURLList(r *http.Request) []string {
+	urls, err := a.installServerURLCandidates(r, "", "", 0)
+	if err != nil || len(urls) == 0 {
+		return a.localServerURLs(r)
 	}
-	derived := a.terminalServerURL(r, targetHost, strconv.Itoa(targetPort))
-	if derived == "" {
+	return urls
+}
+
+// terminalServerURL resolves the address a terminal at targetHost can reach.
+// Handing it only the console origin would make a terminal without mDNS download
+// from a host name it cannot resolve, or from its own loopback console.
+func (a *API) terminalServerURL(r *http.Request, targetHost, targetPort string) string {
+	port, _ := strconv.Atoi(targetPort)
+	urls, _ := a.installServerURLCandidates(r, "", targetHost, port)
+	if len(urls) == 0 {
+		return ""
+	}
+	return urls[0]
+}
+
+// resolveInstallServerURL keeps an explicit non-loopback IP and otherwise returns
+// the highest-priority candidate. Hostnames are no longer automatically first.
+func (a *API) resolveInstallServerURL(r *http.Request, requested, targetHost string, targetPort int) (string, error) {
+	urls, err := a.installServerURLCandidates(r, requested, targetHost, targetPort)
+	if err != nil {
+		return "", err
+	}
+	if len(urls) == 0 {
 		return "", invalidInput("server_url_unreachable", "无法确定终端可访问的服务端地址，请填写服务端的局域网地址", map[string]any{"field": "server_url"})
 	}
-	return validateServerURL(derived)
+	return urls[0], nil
+}
+
+func (a *API) resolveInstallServerURLCandidates(r *http.Request, requested, targetHost string, targetPort int) ([]string, error) {
+	return a.resolveInstallServerURLCandidatesWithRoute(r, requested, targetHost, targetPort, routeIPTo)
+}
+
+func (a *API) resolveInstallServerURLCandidatesWithRoute(r *http.Request, requested, targetHost string, targetPort int, route func(string, string) string) ([]string, error) {
+	urls, err := a.installServerURLCandidatesWithRoute(r, requested, targetHost, targetPort, route)
+	if err != nil {
+		return nil, err
+	}
+	if len(urls) == 0 {
+		return nil, invalidInput("server_url_unreachable", "无法确定终端可访问的服务端地址，请填写服务端的局域网地址", map[string]any{"field": "server_url"})
+	}
+	return urls, nil
+}
+
+func (a *API) resolveInstallServerURLWithRoute(r *http.Request, requested, targetHost string, targetPort int, route func(string, string) string) (string, error) {
+	urls, err := a.resolveInstallServerURLCandidatesWithRoute(r, requested, targetHost, targetPort, route)
+	if err != nil {
+		return "", err
+	}
+	return urls[0], nil
 }
 
 // sshProbe validates reachability and returns the host key fingerprint plus
@@ -338,7 +572,7 @@ func (a *API) sshInstall(w http.ResponseWriter, r *http.Request) {
 		writeErrorCode(w, http.StatusBadRequest, "ssh_token_invalid", "注册令牌不合法", map[string]any{"field": "token"})
 		return
 	}
-	serverURL, err := a.resolveInstallServerURL(r, body.ServerURL, body.Host, body.Port)
+	serverURLs, err := a.resolveInstallServerURLCandidates(r, body.ServerURL, body.Host, body.Port)
 	if err != nil {
 		fail(w, err)
 		return
@@ -362,7 +596,7 @@ func (a *API) sshInstall(w http.ResponseWriter, r *http.Request) {
 		defer func() { <-a.sshSem }()
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Minute)
 		defer cancel()
-		err := remote.Install(ctx, t, body.Fingerprint, serverURL, body.Token, job.advance)
+		err := remote.Install(ctx, t, body.Fingerprint, serverURLs, body.Token, job.advance)
 		job.finish(err)
 	}()
 	writeJSON(w, http.StatusAccepted, map[string]any{"job_id": id})

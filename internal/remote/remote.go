@@ -148,9 +148,15 @@ func Probe(ctx context.Context, t Target) (Info, error) {
 }
 
 // Install pins the host key confirmed by the user, downloads the install
-// script from serverURL and runs it with the one-time registration token.
+// script from the first terminal-reachable serverURL and runs it with the
+// one-time registration token. Candidates are tried in order so an mDNS-only
+// console origin can fall back to a LAN IP literal without discarding it.
 // progress receives coarse stage names (connect, download, install, verify).
-func Install(ctx context.Context, t Target, fingerprint, serverURL, token string, progress func(stage, detail string)) error {
+func Install(ctx context.Context, t Target, fingerprint string, serverURLs []string, token string, progress func(stage, detail string)) error {
+	urls := uniqueStrings(serverURLs)
+	if len(urls) == 0 {
+		return errors.New("未提供终端可访问的服务端地址")
+	}
 	verify := func(_ string, _ net.Addr, k ssh.PublicKey) error {
 		if ssh.FingerprintSHA256(k) != fingerprint {
 			return fmt.Errorf("主机指纹不匹配：期望 %s，实际 %s", fingerprint, ssh.FingerprintSHA256(k))
@@ -205,13 +211,24 @@ func Install(ctx context.Context, t Target, fingerprint, serverURL, token string
 		sudoStdin = []byte(pw + "\n")
 	}
 
-	scriptURL := strings.TrimRight(serverURL, "/") + "/dl/agent-install.sh"
-	step("download", "正在下载安装脚本")
-	if out, err := run(ctx, cl, "curl -fsSL --max-time 120 "+quote(scriptURL)+" -o /tmp/zephyr-agent-install.sh", nil, 140*time.Second); err != nil {
-		return fmt.Errorf("下载安装脚本失败：%w%s", err, tail(out, token))
+	chosen := ""
+	const scriptPath = "/tmp/zephyr-agent-install.sh"
+	var attempts []string
+	for _, serverURL := range urls {
+		scriptURL := strings.TrimRight(serverURL, "/") + "/dl/agent-install.sh"
+		step("download", "正在下载安装脚本")
+		out, err := run(ctx, cl, "curl -fsSL --max-time 45 "+quote(scriptURL)+" -o "+quote(scriptPath), nil, 55*time.Second)
+		if err == nil {
+			chosen = serverURL
+			break
+		}
+		attempts = append(attempts, candidateError(serverURL, err, out, token))
+	}
+	if chosen == "" {
+		return fmt.Errorf("下载安装脚本失败：%s", strings.Join(attempts, "；"))
 	}
 
-	runCmd := "bash /tmp/zephyr-agent-install.sh --server " + quote(serverURL) + " --token " + quote(token)
+	runCmd := "bash " + quote(scriptPath) + " --server " + quote(chosen) + " --token " + quote(token)
 	if mode != "root" {
 		runCmd = sudoPrefix + " " + runCmd
 	}
@@ -318,6 +335,27 @@ func (w *syncBuffer) String() string {
 // quote wraps s in single quotes for POSIX shells.
 func quote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+func uniqueStrings(in []string) []string {
+	out := make([]string, 0, len(in))
+	seen := make(map[string]struct{}, len(in))
+	for _, s := range in {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			continue
+		}
+		if _, ok := seen[s]; ok {
+			continue
+		}
+		seen[s] = struct{}{}
+		out = append(out, s)
+	}
+	return out
+}
+
+func candidateError(serverURL string, err error, out, token string) string {
+	return fmt.Sprintf("%s：%s%s", redact(serverURL, token), redact(err.Error(), token), tail(out, token))
 }
 
 func tail(out, token string) string {

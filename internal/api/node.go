@@ -42,15 +42,20 @@ func (a *API) issueToken(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"token": token, "expires_at": exp,
-		// The console is often opened on 127.0.0.1, which a terminal cannot use,
-		// so the install command is built from addresses that answer off-host.
-		"server_url": a.preferredServerURL(r), "server_urls": a.localServerURLs(r),
+		// The console is often opened on loopback or an mDNS name, neither of which
+		// a terminal can assume it can reach, so the install command is built from
+		// the same candidate list as the SSH installer.
+		"server_url": a.preferredServerURL(r), "server_urls": a.installServerURLList(r),
 	})
 }
 
 // preferredServerURL is the best guess for a terminal-facing server address when
-// no terminal host is known yet.
+// no terminal host is known yet. An IP authority supplied by the browser wins;
+// an mDNS browser origin yields to the server's own interface addresses.
 func (a *API) preferredServerURL(r *http.Request) string {
+	if urls, err := a.installServerURLCandidates(r, "", "", 0); err == nil && len(urls) > 0 {
+		return urls[0]
+	}
 	scheme := requestScheme(r)
 	if authority, ok := settingsAuthority(r.Host, scheme); ok {
 		host, _, _ := net.SplitHostPort(authority)
@@ -64,12 +69,20 @@ func (a *API) preferredServerURL(r *http.Request) string {
 	return ""
 }
 
-// installInfo serves the address the add-terminal wizard pre-fills. Step 1 runs
-// before any token exists, and the console origin is usually loopback, so the
-// terminal-facing address has to come from the server.
+// installInfo serves the addresses the add-terminal wizard pre-fills. Step 1 runs
+// before any token exists, and the console origin is usually loopback or mDNS-only,
+// so the terminal-facing candidates have to come from the server.
 func (a *API) installInfo(w http.ResponseWriter, r *http.Request) {
+	urls, _ := a.installServerURLCandidates(r, "", "", 0)
+	if len(urls) == 0 {
+		urls = a.localServerURLs(r)
+	}
+	serverURL := ""
+	if len(urls) > 0 {
+		serverURL = urls[0]
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"server_url": a.preferredServerURL(r), "server_urls": a.localServerURLs(r),
+		"server_url": serverURL, "server_urls": urls,
 	})
 }
 
