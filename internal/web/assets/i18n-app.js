@@ -996,7 +996,6 @@ I18n.register("app", {
   "brandSubtitle": ["和风HiFi音乐播放套件","和風HiFi音樂播放套件","Zephyr HiFi music playback kit"],
   "globalSearchPlaceholder": ["搜索当前视图…（按 / 聚焦）","搜尋目前檢視…（按 / 聚焦）","Search this view… (press / to focus)"],
   "globalSearch": ["全局搜索","全域搜尋","Global search"],
-  "connectionStatus": ["服务器连接状态","伺服器連線狀態","Server connection status"],
   "mainNavigation": ["主导航","主導覽","Main navigation"],
   "closeNavigation": ["关闭导航","關閉導覽","Close navigation"],
   "openNavigation": ["打开主导航","開啟主導覽","Open main navigation"],

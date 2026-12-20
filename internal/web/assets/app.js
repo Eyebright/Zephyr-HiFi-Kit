@@ -17,6 +17,10 @@ const appT = (key, params) => I18n.t("app." + key, params && Object.fromEntries(
 const appH = (key, params) => esc(appT(key, params));
 const appN = (value, options) => I18n.number(value, options);
 const appFixed = (value, digits) => appN(value, { minimumFractionDigits: digits, maximumFractionDigits: digits });
+// F4: single features-namespace wrapper. terminal-center.js (tcT), library-browser.js (lbT)
+// and favorites.js (fvT) each re-implemented this exact lambda; they now share this one,
+// which app.js defines because index.html loads app.js before every feature file.
+const featT = (key, params) => I18n.t("features." + key, params);
 const VARIOUS_ARTISTS = "Various Artists";
 function trackGroupArtist(track) { return (track && (track.album_group_artist || track.album_artist || track.artist)) || ""; }
 function artistLabel(name) { return name === VARIOUS_ARTISTS ? appT("variousArtists") : name || ""; }
@@ -4446,6 +4450,17 @@ function trackRow(t, index, o) {
   const extra = opts.extra ? `<span class="q-extra txt-faint truncate" title="${esc(opts.extra)}">${esc(opts.extra)}</span>` : "";
   return `<div class="q-row${on ? " selected" : ""}${t.decodable ? "" : " is-missing"}"${act}>${check}<span class="q-idx mono">${esc(String(seq))}</span><span class="q-info"><span class="q-title truncate">${esc(t.title || opts.unknownTitle || "—")}${badges ? " " + badges : ""}</span><span class="q-sub txt-faint">${esc(sub)}</span></span>${extra}<span class="q-acts">${opts.actions || ""}</span></div>`;
 }
+// F4: the playlist detail page and the player queue paint a byte-identical title span,
+// so that piece lives here once. The sub span differs on purpose: the queue appends a
+// shuffle hint (extra), the playlist page appends nothing. The 添加曲目 candidate rows
+// are NOT queue rows — a checkbox picker that keys off t.id and shows the codec instead
+// of the flag badges — so they keep their own markup below.
+function queueTrackTitle(t) {
+  return `<span class="q-title truncate">${esc(t.title || t.track_id)}${t.mqa ? " " + badge("MQA", "gold") : ""}${t.codec === "dsd" ? " " + badge("DSD", "gold") : ""}${t.cue_end ? " " + badge("CUE", "gold") : ""}${t.missing ? " " + badge(appT("m348"), "warn") : ""}</span>`;
+}
+function queueTrackSub(t, extra) {
+  return `<span class="q-sub txt-faint">${esc([t.artist, t.album].filter(Boolean).join(" · ") || "—")}${t.duration_ms ? " · " + fmtDur(t.duration_ms) : ""}${extra || ""}</span>`;
+}
 // One button carries both directions of the page selection. It only offers to clear once every
 // playable track on the page is ticked, so a partial selection keeps the way to finish it instead
 // of throwing the ticks away. The count is the decodable one: rows without a file have no checkbox
@@ -4660,8 +4675,8 @@ function playlistPageItems(el) {
     <div class="q-row">
       <span class="q-idx mono">${i + 1}</span>
       <span class="q-info">
-        <span class="q-title truncate">${esc(t.title || t.track_id)}${t.mqa ? " " + badge("MQA", "gold") : ""}${t.codec === "dsd" ? " " + badge("DSD", "gold") : ""}${t.cue_end ? " " + badge("CUE", "gold") : ""}${t.missing ? " " + badge(appT("m348"), "warn") : ""}</span>
-        <span class="q-sub txt-faint">${esc([t.artist, t.album].filter(Boolean).join(" · ") || "—")}${t.duration_ms ? " · " + fmtDur(t.duration_ms) : ""}</span>
+        ${queueTrackTitle(t)}
+        ${queueTrackSub(t)}
       </span>
       <span class="q-acts">
         <button class="btn xs ghost" data-act="pl-item-send" data-i="${i}" title="${appH("m763")}" ${t.missing ? "disabled" : ""}>${icon("send", 12)}</button>
@@ -5315,8 +5330,8 @@ function playerQueueList(deviceKey, q, connected = false, from = 0, to = ((q && 
     <div class="q-row ${cur ? "cur" : ""}${i === QD.idx && QD.on ? " q-drag" : ""}" data-idx="${i}" data-connected="${connected ? "1" : "0"}"${shuffled ? ' data-shuffled="1"' : ""}>
       <span class="q-idx mono">${cur ? icon("speaker", 12) : v + 1}</span>
       <span class="q-info">
-        <span class="q-title truncate">${esc(t.title || t.track_id)}${t.mqa ? " " + badge("MQA", "gold") : ""}${t.codec === "dsd" ? " " + badge("DSD", "gold") : ""}${t.cue_end ? " " + badge("CUE", "gold") : ""}${t.missing ? " " + badge(appT("m348"), "warn") : ""}</span>
-        <span class="q-sub txt-faint">${esc([t.artist, t.album].filter(Boolean).join(" · ") || "—")}${t.duration_ms ? " · " + fmtDur(t.duration_ms) : ""}${shuffled ? " · " + esc(appT("plyQueueShuffled")) : ""}</span>
+        ${queueTrackTitle(t)}
+        ${queueTrackSub(t, shuffled ? " · " + esc(appT("plyQueueShuffled")) : "")}
       </span>
       <span class="q-acts">
         ${!cur ? `<button class="btn xs ghost" data-act="queue-jump" data-id="${esc(deviceKey)}" data-idx="${i}" ${connected ? "" : "disabled"} title="${appH("m880")}">${icon("play", 12)}</button>` : ""}
@@ -6225,7 +6240,8 @@ function appLanguageChanged() {
   text(".brand-sub", "brandSubtitle");
   attr("#pb-term", "title", "m164"); attr("#pb-term", "aria-label", "m164");  attr("#global-search", "placeholder", "globalSearchPlaceholder");
   attr("#global-search", "aria-label", "globalSearch");
-  attr("#conn", "title", "connectionStatus");
+  // F4: #conn's title is owned solely by core.connection in index.html — I18n.apply()
+  // re-runs on every locale change, so no app.* mirror key is needed here.
   attr("#sidebar", "aria-label", "mainNavigation"); attr("#nav", "aria-label", "mainNavigation");
   attr("#nav-backdrop", "aria-label", "closeNavigation"); attr("#mobile-nav-close", "aria-label", "closeNavigation");
   attr("#mobile-nav-toggle", "aria-label", "openNavigation");

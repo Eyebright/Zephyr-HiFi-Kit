@@ -1,6 +1,8 @@
 "use strict";
 
-const tcT = (key, params) => I18n.t("features." + key, params);
+// F4: single implementation lives in app.js (featT). tcT stays as a binding so the
+// many terminal-center/topology call sites and the `typeof` guards keep working.
+const tcT = featT;
 const TC = {
   tab: "nodes", epoch: 0, busy: null, admin: false, loading: true,
   errors: [], commands: [], nodeErrors: {}, taskNode: "", taskType: "all", taskState: "all", page: 1,
@@ -34,15 +36,16 @@ function tcClearDiscovery() {
   paintTerminalDiscovery(); paintTerminalNetwork();
 }
 function tcTime(value) {
+  // Intentionally distinct from app.js fmtTime: fmtTime is the audit-style fixed
+  // y-m-d h:m:s stamp (with seconds), tcTime is the human "medium" locale format
+  // without seconds. Both read ts(), so keep both.
   const time = ts(value);
   return time ? I18n.date(new Date(time * 1000), { dateStyle: "medium", timeStyle: "medium" }) : "—";
 }
-function tcAgo(value) {
-  const time = ts(value); if (!time) return "—";
-  const seconds = Math.max(0, Math.floor(Date.now() / 1000) - time);
-  const [size, unit] = seconds < 60 ? [1, "second"] : seconds < 3600 ? [60, "minute"] : seconds < 86400 ? [3600, "hour"] : [86400, "day"];
-  return I18n.relative(-Math.floor(seconds / size), unit);
-}
+// F4: one relative-time implementation — app.js ago() (loaded first in index.html and
+// in every feature-file test harness). tcAgo stays as an alias so the terminal-center
+// and topology call sites read by their historical name.
+function tcAgo(value) { return ago(value); }
 function tcRolloutLabel(state) {
   const key = { done: "done", failed: "failed", running: "active", pending: "tcAwaitingAdvance" }[state];
   return key ? tcT(key) : state || tcT("tcStateUnknown");

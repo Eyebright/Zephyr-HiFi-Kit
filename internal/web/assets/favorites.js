@@ -1,6 +1,7 @@
 "use strict";
 
-const fvT = (key, params) => I18n.t("features." + key, params);
+// F4: shared features wrapper from app.js (featT); fvT kept as a binding for its calls.
+const fvT = featT;
 ICONS.heart = '<path d="M20.8 4.6a5.5 5.5 0 00-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 00-7.8 7.8L12 21l8.8-8.6a5.5 5.5 0 000-7.8z"/>';
 const FV = {
   kind: "track", previewKind: "track", preview: null, previewError: "", previewSeq: 0,

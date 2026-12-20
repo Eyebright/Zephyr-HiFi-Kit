@@ -159,6 +159,8 @@ test("all catalogs have three nonempty translations and identical interpolation 
     const source = fs.readFileSync(path.join(assets, file), "utf8");
     for (const match of source.matchAll(/I18n\.t\(\s*["']([^"']+)["']\s*[,)]/g)) assert.ok(all.has(match[1]) || match[1].startsWith("core."), file + " missing " + match[1]);
     for (const match of source.matchAll(/app[TH]\(\s*["']([^"']+)["']\s*[,)]/g)) assert.ok(all.has("app." + match[1]), file + " missing app." + match[1]);
-    for (const match of source.matchAll(/(?:lb|fv|tc|ti)T\(\s*["']([^"']+)["']\s*[,)]/g)) assert.ok(all.has("features." + match[1]), file + " missing features." + match[1]);
+    // F4: lbT/fvT/tcT are now aliases of app.js's featT — scan the shared name too so any
+    // direct features call in app.js keeps being validated against i18n-features.js.
+    for (const match of source.matchAll(/(?:lb|fv|tc|ti|feat)T\(\s*["']([^"']+)["']\s*[,)]/g)) assert.ok(all.has("features." + match[1]), file + " missing features." + match[1]);
   }
 });
