@@ -177,6 +177,10 @@ type Server struct {
 	dlnaArtPort int
 	// clockSync manages UDP-based clock synchronization with agents.
 	clockSync *clockSync
+	// resumeMu guards resumeMarks, the T12 auto-resume breakpoints recorded when a
+	// terminal drops mid-playback, keyed by playback device key (see resume.go).
+	resumeMu    sync.Mutex
+	resumeMarks map[string]*resumeMark
 	// airplaySvc is the DNS-SD browse loop and airplaySidecar the binary its sessions run. Both are
 	// nil when AirPlay is switched off or this platform cannot drive a speaker — which is every
 	// platform but Linux, because the sidecar is published for Linux only.
@@ -495,6 +499,11 @@ type playState struct {
 	seekWake         chan struct{} // closed on seek; wakes awaitPlaybackEnd
 	pumpCancel       context.CancelFunc
 	lastLocalObserve time.Time
+	// resumeFallback arms the T12 restart-from-zero path in the stream pump: this
+	// play was auto-resumed at a breakpoint, and if the first pump cannot deliver
+	// it (a transcoded chain cannot seek back), the stream reopens the decoder at
+	// the track start instead of tearing the session down.
+	resumeFallback bool
 
 	// Remote (WebDAV) playback. A track with no file is decoded from a loopback stream
 	// URL that internal/remotestream turns into range requests against the share. The URL
@@ -785,6 +794,9 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 	_ = s.nodes.SetPlaying(hello.NodeID, false, "", 0)
 	s.mu.Unlock()
 	if old != nil && old.conn != nil {
+		// The replaced socket's play dies with it; record the breakpoint first so a
+		// reconnect that raced the old readLoop's teardown still resumes.
+		s.markResume(old)
 		_ = old.conn.Close()
 	}
 	// Register with clock sync if the agent reported a UDP port. The address is
@@ -836,6 +848,7 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 		return
 	}
 	slog.Info("zat endpoint connected", "node", hello.NodeID, "remote", conn.RemoteAddr(), "transport", TLSLabel(wire))
+	s.maybeResume(e)
 	e.readLoop(ctx)
 }
 
@@ -850,6 +863,16 @@ func secretHash(secret string) string {
 }
 
 func (s *Server) unregister(e *endpoint) {
+	// Capture the auto-resume breakpoint before the play is cancelled, and only for
+	// the endpoint that is still live on the map: a replaced connection was already
+	// marked by handleConn, and marking again here would leave an orphan breakpoint
+	// that a later reconnect could resurrect.
+	s.mu.Lock()
+	current := s.conns[e.nodeID] == e
+	s.mu.Unlock()
+	if current {
+		s.markResume(e)
+	}
 	e.mu.Lock()
 	if e.play != nil {
 		e.play.cancel()
@@ -955,6 +978,12 @@ func (s *Server) StartPlayDevice(ctx context.Context, nodeID, trackID, deviceKey
 	return s.startPlayDevice(ctx, nodeID, trackID, deviceKey, 0, false)
 }
 
+// startPlayResume is StartPlayDevice pinned to a breakpoint, armed with the
+// stream pump's restart-from-zero fallback (see resume.go).
+func (s *Server) startPlayResume(ctx context.Context, nodeID, trackID, deviceKey string, startMS uint64) (string, error) {
+	return s.startPlayDeviceFull(ctx, nodeID, trackID, deviceKey, startMS, false, true)
+}
+
 // playCall lets duplicate play requests for the same terminal and track share a
 // single execution and its result.
 type playCall struct {
@@ -969,8 +998,12 @@ type playCall struct {
 // idle, an auto-advance that has not noticed the tap yet), and each request used
 // to negotiate its own decoder and send its own SETUP.
 func (s *Server) startPlayDevice(ctx context.Context, nodeID, trackID, deviceKey string, startMS uint64, paused bool) (string, error) {
+	return s.startPlayDeviceFull(ctx, nodeID, trackID, deviceKey, startMS, paused, false)
+}
+
+func (s *Server) startPlayDeviceFull(ctx context.Context, nodeID, trackID, deviceKey string, startMS uint64, paused bool, resumeFallback bool) (string, error) {
 	if startMS != 0 || paused {
-		return s.startPlayDeviceOnce(ctx, nodeID, trackID, deviceKey, startMS, paused)
+		return s.startPlayDeviceOnce(ctx, nodeID, trackID, deviceKey, startMS, paused, resumeFallback)
 	}
 	key := nodeID + "\x00" + deviceKey + "\x00" + trackID
 	s.flightMu.Lock()
@@ -997,11 +1030,11 @@ func (s *Server) startPlayDevice(ctx context.Context, nodeID, trackID, deviceKey
 		s.flightMu.Unlock()
 		close(call.done)
 	}()
-	call.sessionID, call.err = s.startPlayDeviceOnce(ctx, nodeID, trackID, deviceKey, startMS, paused)
+	call.sessionID, call.err = s.startPlayDeviceOnce(ctx, nodeID, trackID, deviceKey, startMS, paused, resumeFallback)
 	return call.sessionID, call.err
 }
 
-func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, deviceKey string, startMS uint64, paused bool) (sessionID string, err error) {
+func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, deviceKey string, startMS uint64, paused bool, resumeFallback bool) (sessionID string, err error) {
 	// T8 start-of-play instrumentation: t0 is the moment the server takes the
 	// request. The timeline is only committed once every milestone is seen, so
 	// aborted or superseded plays never enter the histograms.
@@ -1134,7 +1167,8 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 	playCtx, cancel := context.WithCancel(context.Background())
 	ps := &playState{ctx: playCtx, cancel: cancel, done: make(chan struct{}), sessionID: sessionID, trackID: trackID,
 		deviceKey: target.DeviceKey, lockDevice: deviceKey != "", paused: paused, resumeCh: make(chan struct{}), seekWake: make(chan struct{}),
-		streamURL: remoteURL, remoteStream: remoteSource, releaseStream: revoke, latency: tl}
+		streamURL: remoteURL, remoteStream: remoteSource, releaseStream: revoke, latency: tl,
+		resumeFallback: resumeFallback && startMS > 0}
 	if dop {
 		total := dec.TotalSamples()
 		dur := 0
@@ -1434,10 +1468,12 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 // target sample with a fresh SETUP, without touching history or auto-advance.
 func (s *Server) stream(e *endpoint, ps *playState, dec decode.Decoder, track library.Track, startSample uint64) {
 	reason := "eof"
+	pumpRounds := 0
 	s.attachDSP(ps, ps.channels)
 	for {
 		pumpCtx, pumpCancel := context.WithCancel(ps.ctx)
 		ps.setPump(pumpCancel)
+		var sentThisPump bool
 		sink := func(f zat.Frame) error {
 			for {
 				if err := ps.waitWhilePaused(pumpCtx); err != nil {
@@ -1462,6 +1498,7 @@ func (s *Server) stream(e *endpoint, ps *playState, dec decode.Decoder, track li
 			if err := e.writeFrame(f); err != nil {
 				return err
 			}
+			sentThisPump = true
 			e.noteAudioSent(len(f.Payload))
 			if e.local != nil {
 				s.observeLocalPlayback(e, ps)
@@ -1469,6 +1506,7 @@ func (s *Server) stream(e *endpoint, ps *playState, dec decode.Decoder, track li
 			return nil
 		}
 		_, err := decode.StreamFramesFrom(sink, dec, track.ID, 0, startSample)
+		pumpRounds++
 		pumpCancel()
 		dec.Close()
 		if ps.ctx.Err() != nil {
@@ -1497,6 +1535,25 @@ func (s *Server) stream(e *endpoint, ps *playState, dec decode.Decoder, track li
 			continue
 		}
 		if err != nil {
+			// T12: an auto-resumed play that cannot reach its breakpoint on the very
+			// first pump — a transcoded (ffmpeg) chain rejects a target it cannot seek
+			// back to — restarts from the track start instead of tearing the session
+			// down: history, queue cursor and auto-advance stay tied to this playState.
+			if pumpRounds == 1 && startSample > 0 && !sentThisPump && ps.allowResumeFallback() {
+				nd, oerr := s.openTrackDecoder(track, ps)
+				if oerr != nil {
+					slog.Warn("zat resume fallback reopen", "node", e.nodeID, "err", oerr)
+				} else if serr := s.reSetup(e, ps, track, 0); serr != nil {
+					_ = nd.Close()
+					slog.Warn("zat resume fallback setup", "node", e.nodeID, "err", serr)
+				} else {
+					slog.Info("zat resume seek failed, restarting from track start", "node", e.nodeID,
+						"track", track.ID, "breakpoint_samples", startSample, "err", err)
+					dec, startSample = nd, 0
+					s.attachDSP(ps, ps.channels)
+					continue
+				}
+			}
 			reason = "error"
 			slog.Warn("zat stream", "node", e.nodeID, "err", err)
 			break

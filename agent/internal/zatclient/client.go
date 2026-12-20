@@ -91,6 +91,10 @@ type Client struct {
 	snap       Snapshot
 	prefDevice string
 	cur        *session
+	// held is the session whose source connection dropped mid-playback. Its PCM
+	// queue and output device stay parked (see session.enterHold) until the next
+	// authenticated connection releases it or disconnectHoldWindow expires.
+	held *session
 }
 
 // New builds a sink client. addr is the server ZAT TCP address (host:port).
@@ -268,6 +272,12 @@ const (
 	dialStuckThreshold = 5
 )
 
+// disconnectHoldWindow bounds how long a dropped session keeps its PCM queue and
+// output device parked awaiting the reconnect that resumes (or replaces) it. It
+// matches the aggressive reconnect window: past it the outage is not a blip and
+// the DAC is handed back. A var so tests can shrink the wait.
+var disconnectHoldWindow = 30 * time.Second
+
 func newReconnectBackoff(now time.Time) *reconnectBackoff {
 	return &reconnectBackoff{start: now, doubled: time.Second}
 }
@@ -408,6 +418,34 @@ func secretHash(secret string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// adoptHeld parks s as the session waiting for a reconnect, retiring any older
+// hold first: one output device cannot be shared, so a stale hold must release
+// ALSA before a newer one (or the next connection) takes over. The hold expires
+// on its own if no reconnect lands inside disconnectHoldWindow.
+func (c *Client) adoptHeld(s *session) {
+	c.releaseHeld(nil)
+	c.mu.Lock()
+	c.held = s
+	c.mu.Unlock()
+	time.AfterFunc(disconnectHoldWindow, func() { c.releaseHeld(s) })
+}
+
+// releaseHeld retires the parked session: with a specific session it only fires
+// while that one is still held (a late expiry timer must not close a newer
+// hold); with nil it clears whatever is parked, which is what a fresh
+// authenticated connection does before the source re-commands the terminal.
+func (c *Client) releaseHeld(s *session) {
+	c.mu.Lock()
+	if c.held == nil || (s != nil && c.held != s) {
+		c.mu.Unlock()
+		return
+	}
+	held := c.held
+	c.held = nil
+	c.mu.Unlock()
+	held.close()
+}
+
 // connectAndServe dials, authenticates and runs one connection to completion.
 func (c *Client) connectAndServe(ctx context.Context, nodeID, secret string) error {
 	// Start clock sync UDP listener before dialing so we can include the port in Hello.
@@ -436,6 +474,7 @@ func (c *Client) connectAndServe(ctx context.Context, nodeID, secret string) err
 	c.mu.Lock()
 	c.curCancel = &cancelRef
 	c.mu.Unlock()
+	var sessionErr error
 	defer func() {
 		cancel()
 		c.mu.Lock()
@@ -446,6 +485,13 @@ func (c *Client) connectAndServe(ctx context.Context, nodeID, secret string) err
 			c.cur = nil
 		}
 		c.mu.Unlock()
+		if sessionErr != nil && !errors.Is(sessionErr, context.Canceled) && s.enterHold() {
+			// A network outage while rendering: park the PCM queue and the output
+			// device and wait for the reconnect that brings the source's next
+			// instruction, instead of dropping the current track on the floor.
+			c.adoptHeld(s)
+			return
+		}
 		s.close()
 	}()
 
@@ -483,8 +529,12 @@ func (c *Client) connectAndServe(ctx context.Context, nodeID, secret string) err
 		sn.Detail = ""
 	})
 
+	// The link is back: the source will re-command this terminal (a resume SETUP or
+	// a fresh play), so the parked outage session must hand the device over first.
+	c.releaseHeld(nil)
 	s.start()
-	return s.readLoop(sctx, ack.PrebufferMS)
+	sessionErr = s.readLoop(sctx, ack.PrebufferMS)
+	return sessionErr
 }
 
 // --- local playback controls (act on the current session) ---
