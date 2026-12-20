@@ -632,6 +632,25 @@ CREATE TABLE IF NOT EXISTS nodes (
   registered_at    INTEGER NOT NULL
 );
 
+-- node_metrics_history is a bounded ring of per-node runtime samples. The heartbeat
+-- writes one row every metricsSampleInterval (5 min) from the whole-machine numbers
+-- already stored on the nodes row, so the console can draw a 7-day trend without a
+-- separate collector. Pruned two ways on every insert: rows older than the 7-day
+-- horizon, and, as a hard ceiling against any heartbeat storm, the oldest rows past
+-- metricsHistoryCap per node. (node_id, ts) is the key so a sample is unique per
+-- instant and the newest-N trim can walk the clustered index.
+CREATE TABLE IF NOT EXISTS node_metrics_history (
+  node_id      TEXT NOT NULL,
+  ts           INTEGER NOT NULL,
+  cpu          REAL NOT NULL DEFAULT 0,
+  mem_mb       REAL NOT NULL DEFAULT 0,
+  temp_c       REAL NOT NULL DEFAULT 0,
+  agent_cpu    REAL NOT NULL DEFAULT 0,
+  agent_mem_mb REAL NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_node_metrics_key ON node_metrics_history(node_id, ts);
+CREATE INDEX IF NOT EXISTS idx_node_metrics_ts ON node_metrics_history(ts);
+
 CREATE TABLE IF NOT EXISTS installed_apps (
   node_id     TEXT NOT NULL,
   app_id      TEXT NOT NULL,

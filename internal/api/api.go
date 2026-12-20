@@ -303,6 +303,9 @@ func (a *API) routes() {
 	// full node rows; a play session keeps using the endpoints its own tier exposes.
 	a.adminScope("GET /api/v1/topology", a.topology)
 	a.adminScope("GET /api/v1/nodes/{id}", a.getNode)
+	// Path has a trailing /history segment: a literal 4th segment ("metrics") would
+	// collide with the wildcarded GET /api/v1/nodes/token/{token}, since neither wins.
+	a.adminScope("GET /api/v1/nodes/{id}/metrics/history", a.nodeMetricsHistory)
 	a.adminScope("PATCH /api/v1/nodes/{id}", a.patchNode)
 	a.adminScope("DELETE /api/v1/nodes/{id}", a.deleteNode)
 	a.adminScope("POST /api/v1/nodes/{id}/authorize", a.authorizeNode)
