@@ -169,7 +169,10 @@ func (p *aaudioPlayer) openStreamNegotiated(rate, channels int) (*C.AAudioStream
 		}
 	}
 	if p.scoped {
-		return nil, fmt.Errorf("player: AAudio cannot open output %q: %d", p.device, int(lastRC))
+		// A named output that cannot be opened (a mid-play reopen after the DAC
+		// left) is the same gone-device signal; SETUP-time failures take this
+		// path too but are answered through SETUP_ACK, not a device_gone report.
+		return nil, fmt.Errorf("%w: AAudio cannot open output %q: %d", ErrDeviceGone, p.device, int(lastRC))
 	}
 	return nil, fmt.Errorf("player: AAudioStreamBuilder_openStream: %d", int(lastRC))
 }
@@ -280,9 +283,13 @@ func (p *aaudioPlayer) Write(pcm []byte) error {
 			// The output device was invalidated (a USB DAC re-enumerates when its
 			// clock changes). AAudio's documented recovery is to close and reopen
 			// the stream; retry a few times before giving up so a transient
-			// disconnect does not abort playback.
+			// disconnect does not abort playback. Once the retries run out the
+			// device is gone for good: report it wrapped in ErrDeviceGone so the
+			// ZAT client files a device_gone ERROR and the source demotes the
+			// session to the node's fallback output (T13).
 			if reopens >= 3 {
-				return fmt.Errorf("player: AAudioStream_write: %d (device disconnected)", int(n))
+				return fmt.Errorf("%w: AAudioStream_write: %d, stream gone after 3 reopens (device disconnected)",
+					ErrDeviceGone, int(n))
 			}
 			reopens++
 			if err := p.reopen(); err != nil {
@@ -291,12 +298,16 @@ func (p *aaudioPlayer) Write(pcm []byte) error {
 			newRate := p.ActualSampleRate()
 			newFormat := C.AAudioStream_getFormat(p.stream)
 			// The converted buffer belongs to the old stream clock; replaying it
-			// at a new rate would shift pitch and tempo.
+			// at a new rate would shift pitch and tempo. A parameter change here
+			// also means Android re-routed the output (the DAC left and the
+			// stream landed on another device): the requested device is gone,
+			// same report, let the source decide the fallback.
 			if newRate != outputRate || newFormat != outputFormat {
 				slog.Warn("aaudio stream parameters changed after reconnect",
 					"old_rate", outputRate, "new_rate", newRate,
 					"old_format", int(outputFormat), "new_format", int(newFormat))
-				return fmt.Errorf("player: AAudio stream changed from %d Hz/format %d to %d Hz/format %d after reconnect", outputRate, int(outputFormat), newRate, int(newFormat))
+				return fmt.Errorf("%w: AAudio stream changed from %d Hz/format %d to %d Hz/format %d after reconnect",
+					ErrDeviceGone, outputRate, int(outputFormat), newRate, int(newFormat))
 			}
 			continue
 		}

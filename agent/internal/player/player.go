@@ -4,7 +4,19 @@
 // vertical slice: ZAT frames -> PCM -> Player. See PROTOCOL.md.
 package player
 
-import "hifihub/zat"
+import (
+	"errors"
+
+	"hifihub/zat"
+)
+
+// ErrDeviceGone wraps backend errors that mean the output device itself is
+// gone (unplugged, re-enumerated away, or re-routed by the OS), as opposed to
+// a recoverable starvation on a live device. The ZAT client turns it into a
+// device_gone ERROR report so the source can demote the session to a fallback
+// output (T13). Backends that signal removal through plain syscalls (ALSA
+// ENODEV/EBADF) do not need to wrap; the caller recognizes those directly.
+var ErrDeviceGone = errors.New("player: output device gone")
 
 // Player renders interleaved little-endian PCM to an audio device.
 type Player interface {

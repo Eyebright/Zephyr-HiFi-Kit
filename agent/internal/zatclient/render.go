@@ -204,6 +204,27 @@ func usbDeviceGone(err error) bool {
 	return errors.Is(err, syscall.ENODEV) || errors.Is(err, syscall.EBADF)
 }
 
+// deviceGoneReason classifies a render error as an output-device removal and
+// names it with the machine-readable token the source demotes on (T13):
+// raw-USB DAC loss, an ALSA write against a card that vanished, or a backend
+// (AAudio) that reports its stream as gone. Any other error — a recoverable
+// starvation on a live device — reports no reason.
+func deviceGoneReason(p player.Player, err error) string {
+	if err == nil {
+		return ""
+	}
+	if _, usb := p.(*usbplayer.Player); usb && usbDeviceGone(err) {
+		return zat.DeviceGoneUSB
+	}
+	if usbDeviceGone(err) {
+		return zat.DeviceGoneAlsa
+	}
+	if errors.Is(err, player.ErrDeviceGone) {
+		return zat.DeviceGoneAAudio
+	}
+	return ""
+}
+
 func (s *session) bufferMSLocked() int {
 	queueMS, hwMS := s.bufferSplitLocked()
 	return queueMS + hwMS
@@ -517,10 +538,18 @@ func (s *session) renderLoop() {
 			s.refreshActualRate(p)
 			s.addQueued(-int64(len(chunk.pcm)))
 			if err != nil {
-				if _, usb := p.(*usbplayer.Player); usb && usbDeviceGone(err) {
+				if reason := deviceGoneReason(p, err); reason != "" {
+					// T13 unified removal report: release the dead handle, park the
+					// session in STOPPED, and file a NON-fatal device_gone ERROR whose
+					// detail leads with the machine-readable reason. The connection
+					// stays open on purpose: the source demotes this session to the
+					// node's fallback output over it (a fatal report would drop the
+					// endpoint and leave the track dead). The parked reuse handle
+					// named the same vanished device, so it goes too.
 					_ = p.Close()
 					s.retirePlayer(p)
 					p = nil
+					held = nil
 					s.mu.Lock()
 					device, sid := s.device, s.sessionID
 					s.state = zat.StateStopped
@@ -529,9 +558,12 @@ func (s *session) renderLoop() {
 					s.actualRate = 0
 					s.bitPerfect = false
 					s.queuedBytes = 0
-					s.detail = "USB DAC disconnected"
+					s.detail = zat.DeviceGoneDetail(reason, err.Error())
 					s.mu.Unlock()
-					_ = s.write(zat.TypeError, zat.Error{SessionID: sid, Code: zat.ErrInternal, Detail: err.Error(), Fatal: true})
+					_ = s.write(zat.TypeError, zat.Error{
+						SessionID: sid, Code: zat.ErrDeviceGone,
+						Detail: zat.DeviceGoneDetail(reason, err.Error()), Fatal: false,
+					})
 					s.c.clearPreferredDevice(device)
 					s.publish()
 					continue
