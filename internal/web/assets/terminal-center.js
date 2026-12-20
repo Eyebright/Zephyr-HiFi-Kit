@@ -167,18 +167,50 @@ function tcActive() {
 function tcHere(root, epoch) {
   return $("#terminal-center") === root && TC.epoch === epoch && S.view === "devices";
 }
+// The diff fence paintNodeTable uses for the inventory: a JSON signature of everything a
+// block renders decides whether the drawer may be rewritten at all, so heartbeat ticks
+// and task polls can no longer tear down rows (and the caret) that never changed.
+function tcFingerprint(el, key, value) {
+  const signature = JSON.stringify(value);
+  if (el.dataset[key] === signature) return false;
+  el.dataset[key] = signature;
+  return true;
+}
+// Same fence plus the caret: the block is only replaced when the data moved, and the
+// focused control is found again by its data identity and re-focused after the write.
+function tcRepaint(el, key, value, paint) {
+  const active = document.activeElement;
+  const mark = active && active.dataset && typeof el.contains === "function" && el.contains(active)
+    ? { change: active.dataset.change || "", act: active.dataset.act || "", id: active.dataset.id || "", hw: active.dataset.hw || "", dir: active.dataset.dir || "", kind: active.dataset.kind || "" }
+    : null;
+  if (!tcFingerprint(el, key, value)) return false;
+  paint();
+  if (!mark || typeof el.querySelectorAll !== "function") return true;
+  const next = Array.prototype.slice.call(el.querySelectorAll("button, input, select")).find(x => {
+    const d = x.dataset || {};
+    return d.id === mark.id && d.hw === mark.hw && d.dir === mark.dir && d.kind === mark.kind && (mark.change ? d.change === mark.change : d.act === mark.act);
+  });
+  if (next && typeof next.focus === "function") { try { next.focus({ preventScroll: true }); } catch (e) { /* focus unsupported on the fake DOM */ } }
+  return true;
+}
 function paintTerminalDiscovery() {
   const el = $("#tc-discovery"); if (!el) return;
-  if (!TC.admin || TC.tab !== "nodes") { el.innerHTML = ""; return; }
+  if (!TC.admin || TC.tab !== "nodes") { if (tcFingerprint(el, "discovery", "")) el.innerHTML = ""; return; }
   const d = TC.discovery;
   const status = d.error
     ? `<div class="banner warn"><span>${esc(tcT("tcDiscoveryLoadFailed", { message: d.error }))}</span><button class="btn ghost xs" data-act="tc-discovery-refresh" ${d.loading ? "disabled" : ""}>${esc(tcT("retry"))}</button></div>`
     : d.loading ? `<p class="hint">${esc(tcT("tcDiscoveryLoading"))}</p>` : "";
+  // Discovery rows carry no telemetry, so only the lease clocks are noise: a poll that
+  // re-answers the same agents must not touch the DOM at all.
+  const signature = [tcT("tcDiscoveryFound"), d.error, d.loading,
+    d.items.map(a => [a.id, a.ip, a.port, a.protocol, a.arch, a.version, a.fingerprint]), [...d.pending], [...d.errors]];
+  tcRepaint(el, "discovery", signature, () => {
   if (!d.items.length) { el.innerHTML = status; return; }
   el.innerHTML = `<section class="card tc-discovery"><h3>${esc(tcT("tcDiscoveryFound", { count: I18n.number(d.items.length) }))}</h3>${status}${d.items.map(a => {
     const fingerprint = String(a.fingerprint || ""), locked = d.pending.has(a.id);
     return `<div class="tc-discovery-row"><div class="tc-discovery-info"><span class="mono">${esc(a.ip || tcT("notReported"))}</span><span title="${esc(fingerprint)}">${esc(tcT("tcDiscoveryFingerprint"))}: <span class="mono">${esc(fingerprint.slice(0, 12) || tcT("notReported"))}</span></span><span>${esc(tcT("tcDiscoveryArch"))}: ${esc(a.arch || tcT("notReported"))}</span><span>${esc(tcT("tcVersion"))}: ${esc(a.version || tcT("notReported"))}</span>${d.errors.has(a.id) ? `<span class="tc-discovery-error" role="status">${esc(tcT("tcDiscoveryActionFailed", { message: d.errors.get(a.id) }))}</span>` : ""}</div><div class="acts"><button class="btn primary sm" data-act="tc-discovery-claim" data-id="${esc(a.id)}" ${locked ? "disabled" : ""}>${esc(tcT("tcDiscoveryAdd"))}</button><button class="btn ghost sm" data-act="tc-discovery-ignore" data-id="${esc(a.id)}" title="${esc(tcT("tcDiscoveryIgnoreHint"))}" ${locked ? "disabled" : ""}>${esc(tcT("tcDiscoveryIgnore"))}</button></div></div>`;
   }).join("")}</section>`;
+  });
 }
 async function refreshTerminalDiscovery(root = $("#terminal-center"), epoch = TC.epoch) {
   if (!root || !tcHere(root, epoch) || !TC.admin) return;
@@ -291,8 +323,8 @@ function paintTerminalNetwork() {
   // admin-only like the rest of the device area. Map mode owns its own surfaces, and a server
   // without either discovery loop shows no card rather than an empty section about a feature
   // nobody deployed.
-  if (!TC.admin || TC.tab !== "nodes" || !tcNetworkRuns(TC.network)) { el.innerHTML = ""; return; }
-  if (typeof tpActive === "function" && tpActive()) { el.innerHTML = ""; return; }
+  if (!TC.admin || TC.tab !== "nodes" || !tcNetworkRuns(TC.network)) { if (tcFingerprint(el, "network", "")) el.innerHTML = ""; return; }
+  if (typeof tpActive === "function" && tpActive()) { if (tcFingerprint(el, "network", "")) el.innerHTML = ""; return; }
   const d = TC.network;
   const status = d.error
     ? `<div class="banner warn"><span>${esc(tcT("tcNetworkLoadFailed", { message: d.error }))}</span><button class="btn ghost xs" data-act="tc-network-refresh" ${d.loading ? "disabled" : ""}>${esc(tcT("retry"))}</button></div>`
@@ -321,7 +353,7 @@ function paintTerminalNetwork() {
   const blocked = d.airplay && d.airplayReason && tcAirPlayReasons[d.airplayReason]
     ? `<p class="hint">${esc(tcT(tcAirPlayReasons[d.airplayReason]))}${d.airplayDetail ? ` <span class="tc-airplay-detail mono">${esc(d.airplayDetail)}</span>` : ""}</p>`
     : "";
-  if (!body && !status && !busy && !blocked) { el.innerHTML = ""; return; }
+  if (!body && !status && !busy && !blocked) { if (tcFingerprint(el, "network", "")) { el.innerHTML = ""; el.dataset.switches = ""; } return; }
   const title = d.candidates.length
     ? tcT("tcNetworkFound", { count: I18n.number(d.candidates.length) })
     : tcT("tcNetworkTitle");
@@ -329,7 +361,43 @@ function paintTerminalNetwork() {
   // on thirty seconds ago wants the answer now rather than at the next scheduled pass.
   const search = (d.dlna || d.airplay) ? `<button class="btn ghost sm" data-act="tc-network-search" ${busy ? "disabled" : ""}>${icon("refresh", 14)} ${esc(d.searching ? tcT("tcNetworkSearching") : tcT("tcNetworkSearch"))}</button>` : "";
   const stream = d.stream ? `<p class="hint">${esc(tcT("tcNetworkStream", { address: d.stream }))}</p>` : "";
-  el.innerHTML = `<section class="card tc-discovery tc-network"><div class="tc-network-head"><h3>${esc(title)}</h3>${search}</div>${status}${busy && !body ? `<p class="hint">${esc(tcT("tcNetworkLoading"))}</p>` : ""}${blocked}${body}${stream}</section>`;
+  // The activation switch is the one control here an operator moves and a poll answers
+  // seconds later. A repaint may restyle the card, but a checkbox the operator already
+  // flipped keeps its live value until the server answer actually moves the stored row.
+  const switches = tcSwitchSnapshot(el);
+  const rendered = el.dataset.switches || "";
+  const signature = [tcT("tcNetworkTitle"), tcT("tcNetworkFound"), d.error, d.loading, d.searching,
+    d.devices, d.candidates, d.stream, d.dlna, d.airplay, d.airplayReason, d.airplayDetail, [...d.pending], [...d.errors]];
+  tcRepaint(el, "network", signature, () => {
+    el.innerHTML = `<section class="card tc-discovery tc-network"><div class="tc-network-head"><h3>${esc(title)}</h3>${search}</div>${status}${busy && !body ? `<p class="hint">${esc(tcT("tcNetworkLoading"))}</p>` : ""}${blocked}${body}${stream}</section>`;
+    el.dataset.switches = JSON.stringify(tcSwitchSnapshot(el));
+  });
+  if (tcKeepTouchedSwitches(el, switches, rendered)) el.dataset.switches = JSON.stringify(tcSwitchSnapshot(el));
+}
+function tcSwitchSnapshot(el) {
+  const out = {};
+  const inputs = typeof el.querySelectorAll === "function" ? el.querySelectorAll('[data-change="tc-dev-act"]') : [];
+  for (const input of Array.prototype.slice.call(inputs)) out[(input.dataset.id || "") + "\\u0000" + (input.dataset.hw || "")] = !!input.checked;
+  return out;
+}
+// True when a hand-flipped switch was restored, so the caller can record the live
+// values as the new painted baseline.
+function tcKeepTouchedSwitches(el, before, rendered) {
+  let prev;
+  try { prev = rendered ? JSON.parse(rendered) : {}; } catch (e) { return false; }
+  if (!prev || typeof prev !== "object") return false;
+  let restored = false;
+  const inputs = typeof el.querySelectorAll === "function" ? el.querySelectorAll('[data-change="tc-dev-act"]') : [];
+  for (const input of Array.prototype.slice.call(inputs)) {
+    const key = (input.dataset.id || "") + "\\u0000" + (input.dataset.hw || "");
+    // The operator moved away from the last painted value and this frame still paints the
+    // old one, so the write has not landed yet: keep the hand's choice, not the stale row.
+    if (key in before && key in prev && before[key] !== prev[key] && !!input.checked === prev[key]) {
+      input.checked = before[key];
+      restored = true;
+    }
+  }
+  return restored;
 }
 function applyTerminalNetwork(d, value) {
   d.dlna = value?.dlna === true;
@@ -902,10 +970,19 @@ function paintTerminalFilters(force = false) {
 }
 function paintTerminalTasks() {
   const el = $("#tc-task-list"), pages = $("#tc-task-pages"); if (!el || !pages) return;
+  const list = TC.loading ? null : filteredTerminalTasks();
+  const count = list ? Math.max(1, Math.ceil(list.length / 25)) : 0;
+  if (list) TC.page = Math.min(TC.page, count);
+  const shown = list ? list.slice((TC.page - 1) * 25, TC.page * 25) : [];
+  // The same fence as the inventory: the four-second task poll may only replace the
+  // table when a record actually moved, otherwise the caret drops on every tick.
+  const signature = [tcT("tcTask"), tcT("tcLoadingTasks"), tcT("tcNoTasks"), TC.loading, TC.errors.length, TC.page, count,
+    shown.map(t => [t.id, t.kind, t.state, t.label, t.title, t.detail, t.time, t.nodes])];
+  tcRepaint(el, "tasks", signature, () => {
   if (TC.loading) { el.innerHTML = empty("refresh", tcT("tcLoadingTasks"), "", true); pages.innerHTML = ""; return; }
-  const list = filteredTerminalTasks(), count = Math.max(1, Math.ceil(list.length / 25)); TC.page = Math.min(TC.page, count);
-  el.innerHTML = list.length ? `<div class="tbl-wrap"><table class="tbl tc-task-table"><thead><tr><th>${esc(tcT("tcTask"))}</th><th>${esc(tcT("node"))}</th><th>${esc(tcT("status"))}</th><th>${esc(tcT("createdAt"))}</th><th>${esc(tcT("tcRecord"))}</th></tr></thead><tbody>${list.slice((TC.page - 1) * 25, TC.page * 25).map(t => `<tr><td><div>${esc(t.title)}</div><div class="sub tc-task-detail">${esc(t.detail)}</div></td><td>${esc(t.nodes.map(tcNodeName).join(" / ") || tcT("unassigned"))}</td><td>${badge(t.label, t.group === "failed" ? "err" : t.group === "done" ? "ok" : "info")}<div class="sub mono">${esc(t.state || "unknown")}</div></td><td class="nowrap">${esc(tcTime(t.time))}</td><td><button class="btn ghost xs" data-act="tc-task-open" data-kind="${t.kind}" data-id="${esc(t.id)}">${esc(tcT("tcDetailsLogs"))}</button></td></tr>`).join("")}</tbody></table></div>` : empty("activity", tcT(TC.errors.length ? "tcNoTasksPartial" : "tcNoTasks"), "", true);
+  el.innerHTML = list.length ? `<div class="tbl-wrap"><table class="tbl tc-task-table"><thead><tr><th>${esc(tcT("tcTask"))}</th><th>${esc(tcT("node"))}</th><th>${esc(tcT("status"))}</th><th>${esc(tcT("createdAt"))}</th><th>${esc(tcT("tcRecord"))}</th></tr></thead><tbody>${shown.map(t => `<tr><td><div>${esc(t.title)}</div><div class="sub tc-task-detail">${esc(t.detail)}</div></td><td>${esc(t.nodes.map(tcNodeName).join(" / ") || tcT("unassigned"))}</td><td>${badge(t.label, t.group === "failed" ? "err" : t.group === "done" ? "ok" : "info")}<div class="sub mono">${esc(t.state || "unknown")}</div></td><td class="nowrap">${esc(tcTime(t.time))}</td><td><button class="btn ghost xs" data-act="tc-task-open" data-kind="${t.kind}" data-id="${esc(t.id)}">${esc(tcT("tcDetailsLogs"))}</button></td></tr>`).join("")}</tbody></table></div>` : empty("activity", tcT(TC.errors.length ? "tcNoTasksPartial" : "tcNoTasks"), "", true);
   pages.innerHTML = `<span class="hint">${esc(tcT("tcTaskPages", { count: I18n.number(list.length), page: I18n.number(TC.page), pages: I18n.number(count) }))}</span><span class="spacer"></span><button class="btn ghost sm" data-act="tc-page" data-dir="-1" ${TC.page <= 1 ? "disabled" : ""}>${esc(tcT("previousPage"))}</button><button class="btn ghost sm" data-act="tc-page" data-dir="1" ${TC.page >= count ? "disabled" : ""}>${esc(tcT("nextPage"))}</button>`;
+  });
 }
 function terminalTaskBody(t) {
   let html = `<div class="kv">${kvRow(tcT("tcTaskID"), esc(t.id))}${kvRow(tcT("node"), esc(t.nodes.map(tcNodeName).join(" / ") || tcT("unassigned")))}${kvRow(tcT("status"), esc(`${t.label} · ${t.state || "unknown"}`))}${kvRow(tcT("createdAt"), esc(tcTime(t.time)))}</div>`;

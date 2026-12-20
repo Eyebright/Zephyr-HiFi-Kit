@@ -110,6 +110,93 @@ test("heartbeat timestamps and telemetry do not replace the device table", async
   assert.equal(h.run("playbackDeviceKey({node_id:'a',hw:'hw:0,0'})"), "a::hw:0,0");
 });
 
+// A card stand-in whose switches read the live DOM: every query re-parses the painted HTML,
+// and an assignment by the "operator" shadows it until the next paint replaces the rows.
+function switchCard() {
+  const el = { dataset: {}, contains: () => false, classList: { toggle() {}, add() {}, remove() {} }, setAttribute() {}, textContent: "", writes: 0, _html: "", user: new Map() };
+  el.querySelectorAll = selector => selector === '[data-change="tc-dev-act"]' ? tcParsedSwitches(el) : [];
+  el.querySelector = selector => el.querySelectorAll(selector)[0] || null;
+  Object.defineProperty(el, "innerHTML", {
+    get: () => el._html,
+    set: value => { el._html = String(value); el.writes++; el.user.clear(); }
+  });
+  return el;
+}
+function tcParsedSwitches(el) {
+  return (el._html.match(/<input[^>]*data-change="tc-dev-act"[^>]*>/g) || []).map(tag => {
+    const id = (tag.match(/data-id="([^"]*)"/) || [])[1] || "", hw = (tag.match(/data-hw="([^"]*)"/) || [])[1] || "";
+    const key = id + " " + hw;
+    return { dataset: { id, hw }, get checked() { return el.user.has(key) ? el.user.get(key) : / checked/.test(tag); }, set checked(v) { el.user.set(key, !!v); } };
+  });
+}
+
+test("heartbeat ticks re-paint neither the discovery nor the network card", async () => {
+  const h = harness(); h.authenticated = true; h.nodes = [h.node("a", "online")];
+  h.agents = [discoveryAgent()];
+  h.network = { dlna: true, airplay: false, stream_addr: "http://192.168.1.5", devices: [
+    { id: "spk-1", kind: "airplay", node_id: "a", hw: "airplay:1", name: "书房音箱", address: "192.168.1.9", online: true, enabled: false, registered: true }
+  ], candidates: [] };
+  await h.run("refreshTerminalCenter()");
+  const discovery = h.elements.get("#tc-discovery"), network = h.elements.get("#tc-network");
+  const counted = new Map();
+  for (const el of [discovery, network]) {
+    let html = el.innerHTML, writes = 0;
+    Object.defineProperty(el, "innerHTML", { get: () => html, set: value => { html = value; writes++; } });
+    counted.set(el, () => writes);
+  }
+  h.nodes[0].last_seen = 99999; h.nodes[0].cpu = 66; h.nodes[0].mem_mb = 900; h.nodes[0].temp_c = 55;
+  await h.run("refreshTerminalCenter()");
+  assert.equal(counted.get(discovery)(), 0, "the discovery card survives the heartbeat refresh");
+  assert.equal(counted.get(network)(), 0, "the network card survives the heartbeat refresh");
+  h.network.devices[0].name = "客厅音箱";
+  await h.run("refreshTerminalCenter()");
+  assert.ok(counted.get(network)() > 0, "a renamed speaker does repaint the network card");
+});
+
+test("a hand-flipped network switch survives an unrelated repaint and yields to its own answer", async () => {
+  const h = harness(); h.authenticated = true; h.nodes = [h.node("a", "online")];
+  h.network = { dlna: true, airplay: false, devices: [
+    { id: "spk-1", kind: "airplay", node_id: "a", hw: "airplay:1", name: "书房音箱", address: "192.168.1.9", online: true, enabled: false, registered: true }
+  ], candidates: [] };
+  const card = switchCard();
+  h.elements.set("#tc-network", card);
+  await h.run("refreshTerminalCenter()");
+  const painted = card.writes;
+  assert.ok(painted > 0, "the admin read paints the card once");
+  const spk = card.querySelectorAll('[data-change="tc-dev-act"]')[0];
+  assert.equal(spk.checked, false, "the painted row starts switched off");
+  spk.checked = true; // the operator clicks; the activate write is still in flight
+  await h.run("refreshTerminalCenter()");
+  assert.equal(card.writes, painted, "an unchanged read must not replace the card at all");
+  assert.equal(card.querySelectorAll('[data-change="tc-dev-act"]')[0].checked, true, "the poll that changed nothing keeps the hand on the switch");
+  h.network.devices[0].name = "客厅音箱";
+  await h.run("refreshTerminalCenter()");
+  assert.ok(card.writes > painted, "a real change repaints the card");
+  assert.match(card.innerHTML, /客厅音箱/);
+  assert.equal(card.querySelectorAll('[data-change="tc-dev-act"]')[0].checked, true, "the repaint keeps the unconfirmed switch value");
+  h.network.devices[0].enabled = true; // the write landed
+  await h.run("refreshTerminalCenter()");
+  assert.equal(card.querySelectorAll('[data-change="tc-dev-act"]')[0].checked, true);
+  h.network.devices[0].enabled = false; h.network.devices[0].name = "书房音箱";
+  await h.run("refreshTerminalCenter()");
+  assert.equal(card.querySelectorAll('[data-change="tc-dev-act"]')[0].checked, false, "a server-side flip paints the truth once no hand opposes it");
+});
+
+test("the task table keeps its rows across a poll that changed nothing", async () => {
+  const h = harness(); h.nodes = [h.node("a", "online")];
+  h.jobs = [{ id: "job-1", kind: "deploy", status: "running", created_at: 100, node_ids: ["a"] }];
+  h.run("TC.tab='tasks'; S.nodes=[{node_id:'a',alias:'终端 a',status:'online'}]; TC.loading=false");
+  await h.run("refreshTerminalTaskRecords()");
+  const list = h.elements.get("#tc-task-list");
+  let html = list.innerHTML, writes = 0;
+  Object.defineProperty(list, "innerHTML", { get: () => html, set: value => { html = value; writes++; } });
+  await h.run("refreshTerminalTaskRecords()");
+  assert.equal(writes, 0, "an identical task poll leaves the table (and the caret) alone");
+  h.jobs[0].status = "done";
+  await h.run("refreshTerminalTaskRecords()");
+  assert.equal(writes, 1, "a finished job repaints the row");
+});
+
 test("task polling never reloads the device inventory", async () => {
   const h = harness(); h.nodes = [h.node("a", "online")];
   await h.run("refreshTerminalCenter()");
