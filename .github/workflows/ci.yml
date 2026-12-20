@@ -56,6 +56,16 @@ jobs:
       - name: Frontend regression tests
         run: node --test internal/web/*.test.cjs agent/internal/ui/*.test.cjs
 
+      # i18n dead-key audit (report-only this round): the script and the
+      # --strict gate knob live in scripts/i18n-deadkeys.cjs. Nothing here
+      # can delete dictionary entries; a non-zero exit only ever comes from
+      # the unit tests below.
+      - name: i18n dead-key audit tests
+        run: node --test scripts/i18n-deadkeys.test.cjs
+
+      - name: i18n dead-key report (non-blocking)
+        run: node scripts/i18n-deadkeys.cjs
+
       - name: Server unit tests
         run: go test ./...
 

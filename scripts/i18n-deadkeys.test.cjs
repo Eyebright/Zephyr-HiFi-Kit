@@ -57,9 +57,9 @@ test("bare Chinese equal to an entry value outside a translator call is reported
     ].join("\n") + "\n",
   });
   const res = audit.analyze(root);
-  const bypassed = res.bypass.map(b => b.key);
-  assert.ok(bypassed.includes("gamma"), "raw Chinese copy in a template is flagged");
-  assert.ok(!bypassed.includes("delta"), "text reached through appH() is not flagged");
+  const bypassed = res.bypass.flatMap(b => b.keys);
+  assert.ok(bypassed.includes("app.gamma"), "raw Chinese copy in a template is flagged");
+  assert.ok(!bypassed.includes("app.delta"), "text reached through appH() is not flagged");
   const app = res.namespaces.find(n => n.ns === "app");
   assert.deepEqual(app.dead, [], "the bypassed copy still counts as usage evidence");
   fs.rmSync(root, { recursive: true, force: true });

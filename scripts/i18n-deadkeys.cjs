@@ -393,15 +393,22 @@ function scanHtmlTextNodes(text) {
   return segs;
 }
 
-function collectBypass(dicts, kept, root) {
+function collectBypass(dicts, texts, root) {
   const zhIndex = [];
   for (const { spec, entries } of dicts) {
     for (const e of entries) {
       if (e.zh && e.zh.length >= 4 && CJK.test(e.zh)) zhIndex.push([e.zh, spec.ns, e.key]);
     }
   }
-  const found = [];
-  for (const [file, masked] of kept) {
+  zhIndex.sort((a, b) => b[0].length - a[0].length);
+  const findings = new Map(); // file:line -> finding
+  const add = (file, pos, hit, text) => {
+    const key = file + ":" + lineOf(texts.get(file), pos);
+    const prev = findings.get(key);
+    if (prev) { if (prev.keys.length < 8) prev.keys.push(hit); return; }
+    findings.set(key, { file, pos, line: lineOf(texts.get(file), pos), keys: [hit], text: text.slice(0, 40), site: path.relative(root, file).split(path.sep).join("/") });
+  };
+  for (const [file, masked] of texts) {
     if (!isBypassFile(root, file)) continue;
     const ext = path.extname(file);
     const segs = ext === ".html" || ext === ".htm" ? scanHtmlTextNodes(masked) : scanJsLiterals(masked);
@@ -412,15 +419,15 @@ function collectBypass(dicts, kept, root) {
       if (openCall && TRANSPARENT_WRAPPER.test(openCall[1])) continue; // passed through a translator
       if (ext === ".html" && before.includes("data-i18n")) continue;
       if (before.includes("settingsHTML")) continue; // auto-translated template surface
+      const trimmed = seg.s.trim();
       for (const [zh, ns, key] of zhIndex) {
-        if (seg.s.includes(zh)) found.push({ ns, key, file, pos: seg.start, text: zh });
+        // Whole-literal equality is always a hit; substring hits only count for
+        // copy long enough not to collide with generic phrases inside longer text.
+        if (trimmed === zh || (zh.length >= 8 && seg.s.includes(zh))) add(file, seg.start, ns + "." + key, trimmed);
       }
     }
   }
-  const seen = new Set();
-  return found
-    .filter(f => { const k = f.ns + "\u0000" + f.key; if (seen.has(k)) return false; seen.add(k); return true; })
-    .map(f => ({ ...f, line: lineOf(kept.get(f.file), f.pos), site: path.relative(root, f.file).split(path.sep).join("/") }));
+  return [...findings.values()];
 }
 
 // ---------------------------------------------------------------------------
@@ -463,7 +470,7 @@ function renderReport(res) {
   let shown = 0;
   for (const b of res.bypass) {
     if (shown++ >= 80) { L.push("  … and " + (res.bypass.length - shown + 1) + " more"); break; }
-    L.push("  " + b.site + ":" + b.line + "  [" + b.ns + "." + clip(b.key, 24) + "]  " + clip(b.text, 40));
+    L.push("  " + b.site + ":" + b.line + "  " + b.keys.slice(0, 3).map(k => clip(k, 30)).join(", ") + (b.keys.length > 3 ? " +" + (b.keys.length - 3) : "") + "  «" + clip(b.text, 36) + "»");
   }
   L.push("");
   L.push("dead total: " + res.deadTotal + (res.deadTotal ? " — review manually; nothing is auto-deleted." : ""));
