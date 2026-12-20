@@ -16,7 +16,10 @@ function section(start, end) {
   return source.slice(from, to);
 }
 
+const i18n = section("const CONSOLE_LANG", "function formatTime");
+
 const functions = [
+  i18n,
   section("function currentQueueTrack", "function renderArtwork"),
   section("async function api", "function toast"),
   section("async function loadState", "async function loadQueue"),
@@ -183,7 +186,7 @@ test("missing source rate uses queue metadata instead of output rate", () => {
 test("audio formatting separates source and output specifications", () => {
   const context = {};
   vm.createContext(context);
-  vm.runInContext(section("function formatAudioRate", "function renderArtwork"), context);
+  vm.runInContext(i18n + "\n" + section("function formatAudioRate", "function renderArtwork"), context);
   assert.equal(context.dsdRateLabel(2822400), "DSD64");
   assert.equal(context.dsdRateLabel(5644800), "DSD128");
   assert.equal(context.formatSourceSpec({ codec: "FLAC", rate: 96000, bits: 24, bit_rate: 2304000 }),
@@ -194,7 +197,7 @@ test("audio formatting separates source and output specifications", () => {
     "实际输出  ·  768.0 kHz  ·  2 ch  ·  DoP");
 });
 
-function renderPlaybackHarness(playback) {
+function renderPlaybackHarness(playback, locale) {
   const nodes = new Map();
   const badges = [];
   const context = {
@@ -210,9 +213,11 @@ function renderPlaybackHarness(playback) {
     playbackLabel(state) { return state; }, formatTime() { return ""; }, renderArtwork() {},
     addBadge(_node, label) { badges.push(label); }
   };
+  if (locale) context.__zephyrUiLocale = locale;
   vm.createContext(context);
   vm.runInContext(
-    section("function currentQueueTrack", "function renderArtwork") + "\n" +
+    i18n + "\n" +
+      section("function currentQueueTrack", "function renderArtwork") + "\n" +
       section("function renderPlayback", "function makeQueueThumb"),
     context
   );
@@ -327,7 +332,7 @@ test("android history renders rows, empty state and failure state without swallo
   assert.match(empty.nodes.get("history-state").textContent, /暂无播放历史/);
 });
 
-function queueHarness(queue) {
+function queueHarness(queue, locale) {
   const nodes = new Map();
   const footer = { textContent: "" };
   const makeNode = () => ({
@@ -351,9 +356,11 @@ function queueHarness(queue) {
     coverURL: () => "",
     formatTime: (ms) => String(ms),
   };
+  if (locale) context.__zephyrUiLocale = locale;
   vm.createContext(context);
   vm.runInContext(
-    section("function queueModeLabel", "async function api") + "\n" +
+    i18n + "\n" +
+      section("function queueModeLabel", "async function api") + "\n" +
       section("function makeQueueThumb", "async function loadState"),
     context
   );
@@ -386,4 +393,195 @@ test("android queue rows carry a shuffle marker in shuffle mode", () => {
   assert.doesNotMatch(sequential.className, /shuffled/);
   assert.equal(sequential.children[2].children[1].textContent, "Artist · Album");
   assert.match(h.footer.textContent, /顺序播放/);
+});
+
+// --- D: trilingual Android terminal console ---
+
+const htmlSource = fs.readFileSync(
+  path.join(__dirname, "..", "androidcore", "assets", "index.html"), "utf8");
+
+function i18nSandbox(navigator, preset) {
+  const context = { navigator };
+  if (preset !== undefined) context.__zephyrUiLocale = preset;
+  vm.createContext(context);
+  vm.runInContext(i18n, context);
+  return context;
+}
+
+function detectLang(navigator, preset) {
+  const context = { navigator };
+  if (preset !== undefined) context.__zephyrUiLocale = preset;
+  vm.createContext(context);
+  vm.runInContext(section("const CONSOLE_LANG", "const STRINGS"), context);
+  return vm.runInContext("CONSOLE_LANG", context);
+}
+
+test("android console language detection matches the main and Linux consoles", () => {
+  assert.equal(detectLang({ languages: ["en-GB", "zh-CN"] }), "en");
+  assert.equal(detectLang({ languages: ["fr-FR", "en-US"] }), "en");
+  assert.equal(detectLang({ languages: ["zh-Hant-TW"] }), "zh-TW");
+  assert.equal(detectLang({ languages: ["zh-HK"] }), "zh-TW");
+  assert.equal(detectLang({ languages: ["zh-MO"] }), "zh-TW");
+  assert.equal(detectLang({ languages: ["zh-TW"] }), "zh-TW");
+  assert.equal(detectLang({ languages: ["zh-CN"] }), "zh-CN");
+  assert.equal(detectLang({ languages: ["zh"] }), "zh-CN");
+  assert.equal(detectLang({ languages: ["fr-FR", "de-DE"] }), "zh-CN");
+  assert.equal(detectLang({ language: "en-US" }), "en");
+  assert.equal(detectLang({ languages: [], language: "zh-Hant" }), "zh-TW");
+  assert.equal(detectLang({ languages: ["zh-CN"] }, "en"), "en");
+  assert.equal(detectLang({ languages: ["en-US"] }, "zh-TW"), "zh-TW");
+  assert.equal(detectLang({ languages: ["en-US"] }, "fr-FR"), "en");
+});
+
+test("android inline bootstrap sets the document language before scripts run", () => {
+  const script = htmlSource.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(script, "inline bootstrap missing");
+  const cases = [
+    { languages: ["en-GB"], expected: "en" },
+    { languages: ["zh-Hant-TW"], expected: "zh-TW" },
+    { languages: ["zh-HK", "en"], expected: "zh-TW" },
+    { languages: ["fr-FR", "zh-TW"], expected: "zh-TW" },
+    { languages: ["fr-FR", "de-DE"], expected: "zh-CN" },
+    { languages: [], language: "zh-CN", expected: "zh-CN" },
+  ];
+  for (const item of cases) {
+    const context = {
+      navigator: { languages: item.languages, language: item.language },
+      document: { documentElement: {} },
+      window: {},
+    };
+    vm.createContext(context);
+    vm.runInContext(script[1], context);
+    assert.equal(context.window.__zephyrUiLocale, item.expected);
+    assert.equal(context.document.documentElement.lang, item.expected);
+  }
+});
+
+test("android applyI18n translates text and attributes and sets lang", () => {
+  const textNode = {
+    textContent: "",
+    getAttribute: (name) => (name === "data-i18n" ? "historyLabel" : null),
+  };
+  const titleNode = {
+    attrs: {},
+    setAttribute(name, value) { this.attrs[name] = value; },
+    getAttribute: (name) => (name === "data-i18n-title" ? "historyHint" : null),
+  };
+  const document = {
+    documentElement: {},
+    title: "",
+    querySelectorAll(selector) {
+      if (selector === "[data-i18n]") return [textNode];
+      if (selector === "[data-i18n-title]") return [titleNode];
+      return [];
+    },
+  };
+  const context = { document, __zephyrUiLocale: "en" };
+  vm.createContext(context);
+  vm.runInContext(i18n, context);
+  context.applyI18n();
+  const expectedTitle = vm.runInContext("STRINGS.en.pageTitle", context);
+  const expectedHistory = vm.runInContext("STRINGS.en.historyLabel", context);
+  const expectedHint = vm.runInContext("STRINGS.en.historyHint", context);
+  assert.equal(document.documentElement.lang, "en");
+  assert.equal(document.title, expectedTitle);
+  assert.equal(textNode.textContent, expectedHistory);
+  assert.equal(titleNode.attrs.title, expectedHint);
+});
+
+test("android console dictionary keeps zh-TW traditional and en ASCII", () => {
+  const context = i18nSandbox({ languages: ["zh-CN"] });
+  const tables = JSON.parse(vm.runInContext("JSON.stringify(STRINGS)", context));
+  const base = Object.keys(tables["zh-CN"]);
+  assert.deepEqual(Object.keys(tables["zh-TW"]), base);
+  assert.deepEqual(Object.keys(tables.en), base);
+  const cjk = /[\u3400-\u9fff]/;
+  const simp = /[与这为个们来时还说对开会后从现进动发书长门问间关样点电见语读显内败响频询库线补试纯储独占输实际传验钥纹记闭还话阶异册离艺术设遗]/;
+  let twDiff = 0;
+  let enDiff = 0;
+  for (const key of base) {
+    assert.equal(typeof tables.en[key], "string", key);
+    assert.doesNotMatch(tables.en[key], cjk, "English has CJK for " + key);
+    const hit = tables["zh-TW"][key].match(simp);
+    assert.equal(hit, null, "zh-TW uses simplified glyphs for " + key + ": " + (hit || []).join(""));
+    if (tables["zh-TW"][key] !== tables["zh-CN"][key]) twDiff++;
+    if (tables.en[key] !== tables["zh-CN"][key]) enDiff++;
+  }
+  assert.ok(twDiff > 40, "zh-TW should be substantially localized");
+  assert.ok(enDiff > 100, "en should be localized");
+});
+
+test("android index static copy is fully wired to the dictionary", () => {
+  const context = i18nSandbox({ languages: ["zh-CN"] });
+  const tables = JSON.parse(vm.runInContext("JSON.stringify(STRINGS)", context));
+  for (const match of htmlSource.matchAll(/data-i18n(?:-[a-z-]+)?="([^"]+)"/g)) {
+    const key = match[1];
+    assert.ok(key in tables["zh-CN"], "missing zh-CN key " + key);
+    assert.ok(key in tables["zh-TW"], "missing zh-TW key " + key);
+    assert.ok(key in tables.en, "missing en key " + key);
+  }
+  const cjk = /[\u3400-\u9fff]/;
+  for (const tag of htmlSource.matchAll(/<([a-zA-Z][\w-]*)([^>]*)>/g)) {
+    const attrs = tag[2];
+    for (const attr of attrs.matchAll(/\b(title|placeholder|aria-label|alt)="([^"]*)"/g)) {
+      if (!cjk.test(attr[2])) continue;
+      assert.ok(attrs.includes(`data-i18n-${attr[1]}=`),
+        `untranslated ${attr[1]} on <${tag[1]}>: ${attr[2]}`);
+    }
+  }
+  const withoutScripts = htmlSource.replace(/<script[\s\S]*?<\/script>/g, "");
+  for (const node of withoutScripts.matchAll(/<([a-zA-Z][\w-]*)([^>]*)>([^<]+)/g)) {
+    if (!cjk.test(node[3])) continue;
+    assert.ok(node[2].includes('data-i18n='), `untranslated text in <${node[1]}>: ${node[3].trim()}`);
+  }
+});
+
+test("android console source has no hardcoded Chinese outside the dictionary", () => {
+  const start = source.indexOf("const STRINGS");
+  const end = source.indexOf("function t(");
+  assert.ok(start > 0 && end > start);
+  const cjk = /[\u3400-\u9fff]/;
+  assert.doesNotMatch(source.slice(0, start), cjk);
+  assert.doesNotMatch(source.slice(end), cjk);
+});
+
+test("android console renders playback, queue and controls in all three locales", () => {
+  const context = i18nSandbox({ languages: ["zh-CN"] });
+  const labels = {
+    "zh-CN": { output: "实际输出", shuffle: "随机播放", seq: "顺序播放", play: "播放" },
+    "zh-TW": { output: "實際輸出", shuffle: "隨機播放", seq: "順序播放", play: "播放" },
+    en: { output: "Output", shuffle: "Shuffle", seq: "Sequential", play: "Play" },
+  };
+  for (const language of ["zh-CN", "zh-TW", "en"]) {
+    const l = labels[language];
+    const sandbox = i18nSandbox({ languages: ["zh-CN"] }, language);
+    vm.runInContext(section("function formatAudioRate", "function renderArtwork"), sandbox);
+    assert.equal(sandbox.formatOutputSpec({ rate: 768000, channels: 2, dop: true }),
+      `${l.output}  ·  768.0 kHz  ·  2 ch  ·  DoP`);
+
+    const playback = renderPlaybackHarness({
+      connected: true, state: "playing", track_id: "t", title: "Song",
+      codec: "flac", source_rate: 96000, source_bits: 24, bit_rate: 2304000,
+      rate: 768000, channels: 2, dop: false, bit_perfect: true
+    }, language);
+    assert.match(playback.nodes.get("format").textContent, new RegExp(l.output));
+
+    const queue = queueHarness({
+      mode: "shuffle", position: 0,
+      tracks: [{ track_id: "a", title: "A", artist: "Artist", album: "Album", duration_ms: 1000 }]
+    }, language);
+    queue.context.renderQueue();
+    assert.match(queue.nodes.get("queue-list").children[0].children[2].children[1].textContent,
+      new RegExp(l.shuffle));
+    assert.match(queue.footer.textContent, new RegExp(l.shuffle));
+
+    queue.context.model.queue = { mode: "sequence", position: 0, tracks: [{ track_id: "a", title: "A" }] };
+    queue.context.model.queueSignature = "";
+    queue.context.renderQueue();
+    assert.match(queue.footer.textContent, new RegExp(l.seq));
+  }
+  vm.runInContext(section("function playbackLabel", "async function api"), context);
+  assert.equal(vm.runInContext('playbackLabel("paused")', context), "已暂停");
+  assert.equal(vm.runInContext('queueModeLabel("loop_one")', context),
+    vm.runInContext("STRINGS['zh-CN'].modeLoopOne", context));
 });
