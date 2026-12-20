@@ -1103,6 +1103,8 @@ I18n.register("app", {
   "auditOpQueueSkip": ["切歌", "切歌", "Skipped track"],
   "auditOpQueueJump": ["跳转曲目", "跳轉曲目", "Jumped in queue"],
   "auditOpQueueAdd": ["加入队列", "加入佇列", "Queued tracks"],
+  "auditOpQueueRemove": ["移出队列", "移出佇列", "Removed from queue"],
+  "auditOpQueueMove": ["队列内移动", "佇列內移動", "Moved in queue"],
   "auditOpQueueSet": ["修改播放队列", "修改播放佇列", "Changed queue"],
   "auditOpPlay": ["开始播放", "開始播放", "Started playback"],
   "auditOpPlayControl": ["暂停 / 继续 / 停止 / 定位", "暫停 / 繼續 / 停止 / 定位", "Pause, resume, stop or seek"],
