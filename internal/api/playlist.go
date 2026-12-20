@@ -238,12 +238,8 @@ func (a *API) pushPlaylist(w http.ResponseWriter, r *http.Request) {
 		}
 		ids = append(ids, it.TrackID)
 	}
-	sessionID, err := a.zat.StartPlayDevice(r.Context(), body.NodeID, ids[0], body.DeviceKey)
+	sessionID, err := a.zat.PushQueueDevice(r.Context(), body.NodeID, ids, body.DeviceKey)
 	if err != nil {
-		zatControlFail(w, err)
-		return
-	}
-	if err := a.zat.SetQueueDevice(body.NodeID, body.DeviceKey, ids, 0); err != nil {
 		zatControlFail(w, err)
 		return
 	}

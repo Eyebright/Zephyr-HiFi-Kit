@@ -13,6 +13,7 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -65,6 +66,32 @@ func sudoMode(root, hasSudo, passwordless bool) (string, error) {
 	}
 }
 
+// probeCommand is one informational field Probe collects after the host key
+// and connectivity are established.
+type probeCommand struct {
+	field string
+	cmd   string
+}
+
+// probeCommands returns the informational commands used by Probe. They favour
+// POSIX shell builtins and guarded fallbacks over external utilities because
+// minimal audio images (for example Arch without inetutils' hostname) omit
+// tools a full desktop install takes for granted. Every command ends in a
+// builtin that succeeds, so a missing optional utility never produces a
+// non-zero exit status on its own.
+func probeCommands() []probeCommand {
+	return []probeCommand{
+		// Prefer the kernel's hostname file through the read builtin; fall back
+		// to uname -n only when /proc is unavailable.
+		{"hostname", `h=; { read -r h < /proc/sys/kernel/hostname; } 2>/dev/null || h=; [ -n "$h" ] || h=$(uname -n 2>/dev/null || true); printf '%s' "$h"`},
+		{"arch", `uname -m 2>/dev/null || true`},
+		// os-release may live in /etc or /usr/lib; sourcing is optional and the
+		// final printf keeps the command successful even when neither exists.
+		{"os_release", `if [ -r /etc/os-release ]; then . /etc/os-release 2>/dev/null || true; elif [ -r /usr/lib/os-release ]; then . /usr/lib/os-release 2>/dev/null || true; fi; printf '%s' "${PRETTY_NAME:-${NAME:-}}"`},
+		{"sudo", `u=$(id -u 2>/dev/null || true); if [ "$u" = 0 ]; then printf '%s' root; elif command -v sudo >/dev/null 2>&1; then if sudo -n true 2>/dev/null; then printf '%s' passwordless; else printf '%s' password; fi; else printf '%s' none; fi`},
+	}
+}
+
 // Probe connects once, captures the host key for user confirmation and
 // gathers the facts needed to choose an agent package.
 func Probe(ctx context.Context, t Target) (Info, error) {
@@ -85,20 +112,31 @@ func Probe(ctx context.Context, t Target) (Info, error) {
 		HostKey:     base64.StdEncoding.EncodeToString(key.Marshal()),
 		User:        t.User,
 	}
-	for _, c := range []struct {
-		cmd string
-		dst *string
-	}{
-		{"hostname", &info.Hostname},
-		{"uname -m", &info.Arch},
-		{`. /etc/os-release 2>/dev/null && printf '%s' "$PRETTY_NAME"`, &info.OSRelease},
-		{`if [ "$(id -u)" = 0 ]; then echo root; elif command -v sudo >/dev/null 2>&1; then if sudo -n true 2>/dev/null; then echo passwordless; else echo password; fi; else echo none; fi`, &info.Sudo},
-	} {
+	for _, c := range probeCommands() {
 		out, err := run(ctx, cl, c.cmd, nil, 15*time.Second)
 		if err != nil {
-			return Info{}, fmt.Errorf("远程命令失败（%s）：%w", c.cmd, err)
+			// A missing utility or a remote login shell that cannot parse the
+			// snippet says nothing about reachability: the SSH session itself
+			// worked. Keep probing so one absent tool (historically hostname on
+			// minimal Arch) cannot fail the whole wizard. Transport failures
+			// (timeout, dropped session) still abort.
+			var exitErr *ssh.ExitError
+			if errors.As(err, &exitErr) {
+				continue
+			}
+			return Info{}, fmt.Errorf("远程命令失败（%s）：%w", c.field, err)
 		}
-		*c.dst = strings.TrimSpace(out)
+		v := strings.TrimSpace(out)
+		switch c.field {
+		case "hostname":
+			info.Hostname = v
+		case "arch":
+			info.Arch = v
+		case "os_release":
+			info.OSRelease = v
+		case "sudo":
+			info.Sudo = v
+		}
 	}
 	if out, err := run(ctx, cl, "command -v curl >/dev/null && echo yes || echo no", nil, 15*time.Second); err == nil {
 		info.HasCurl = strings.TrimSpace(out) == "yes"
@@ -235,7 +273,7 @@ func run(ctx context.Context, cl *ssh.Client, cmd string, stdin []byte, timeout 
 		return "", err
 	}
 	defer sess.Close()
-	var buf bytes.Buffer
+	var buf syncBuffer
 	sess.Stdout = &buf
 	sess.Stderr = &buf
 	if len(stdin) > 0 {
@@ -256,6 +294,25 @@ func run(ctx context.Context, cl *ssh.Client, cmd string, stdin []byte, timeout 
 		<-done
 		return buf.String(), fmt.Errorf("远程命令超时（%s）", timeout)
 	}
+}
+
+// syncBuffer lets stdout and stderr copy goroutines share one writer safely,
+// mirroring ssh.Session.CombinedOutput.
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (w *syncBuffer) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.b.Write(p)
+}
+
+func (w *syncBuffer) String() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.b.String()
 }
 
 // quote wraps s in single quotes for POSIX shells.

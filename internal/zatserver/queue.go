@@ -439,6 +439,10 @@ func (s *Server) enqueueDevice(ctx context.Context, target playbackTarget, track
 		s.qmu.Unlock()
 		return QueueState{}, "", err
 	}
+	if row, err = s.materialiseShuffle(target.DeviceKey, row); err != nil {
+		s.qmu.Unlock()
+		return QueueState{}, "", err
+	}
 	ids, pos := row.IDs, row.Position
 	ids = append(ids, trackID)
 	if autoPlay {
@@ -495,6 +499,10 @@ func (s *Server) enqueueManyDevice(ctx context.Context, target playbackTarget, t
 		s.qmu.Unlock()
 		return QueueState{}, "", err
 	}
+	if row, err = s.materialiseShuffle(target.DeviceKey, row); err != nil {
+		s.qmu.Unlock()
+		return QueueState{}, "", err
+	}
 	ids, pos := row.IDs, row.Position
 	if len(ids)+len(trackIDs) > 10000 {
 		s.qmu.Unlock()
@@ -546,17 +554,80 @@ func (s *Server) ReplaceQueueDevice(ctx context.Context, nodeID string, ids []st
 }
 
 func (s *Server) replaceQueueDevice(ctx context.Context, target playbackTarget, ids []string, pos int) (string, error) {
-	autoPlay := s.startsIdle(target.NodeID, target.DeviceKey)
-	if err := s.setQueueDevice(target, ids, pos); err != nil {
-		return "", err
+	for _, id := range ids {
+		if _, err := s.lib.GetTrack(id); err != nil {
+			return "", fmt.Errorf("曲目不存在：%s", id)
+		}
 	}
-	if !autoPlay || len(ids) == 0 {
-		return "", nil
-	}
-	if pos < 0 || pos >= len(ids) {
+	if pos < 0 {
 		pos = 0
 	}
-	return s.StartPlayDevice(ctx, target.NodeID, ids[pos], target.DeviceKey)
+	if pos >= len(ids) {
+		pos = len(ids) - 1
+	}
+	if pos < 0 {
+		pos = 0
+	}
+	autoPlay := s.startsIdle(target.NodeID, target.DeviceKey)
+	s.qmu.Lock()
+	row, err := s.loadQueue(target.DeviceKey)
+	if err != nil {
+		s.qmu.Unlock()
+		return "", err
+	}
+	order, at := ids, pos
+	if row.Mode == QueueModeShuffle && len(ids) > 1 {
+		// Playing a new album or list while shuffling randomises it at once,
+		// keeping the requested starting track first so it still plays next.
+		order, at = shuffleAnchored(ids, ids[pos]), 0
+	}
+	if err := s.saveQueueFull(target.DeviceKey, order, at, row.Mode, nil); err != nil {
+		s.qmu.Unlock()
+		return "", err
+	}
+	s.qmu.Unlock()
+	if !autoPlay || len(order) == 0 {
+		return "", nil
+	}
+	return s.StartPlayDevice(ctx, target.NodeID, order[at], target.DeviceKey)
+}
+
+// PushQueueDevice replaces the queue and starts its first entry. In shuffle
+// mode the new order is shuffled immediately with the first entry anchored at
+// the front, so playlists behave like any other replaced queue.
+func (s *Server) PushQueueDevice(ctx context.Context, nodeID string, ids []string, deviceKey string) (string, error) {
+	target, err := s.resolveTarget(nodeID, deviceKey)
+	if err != nil {
+		return "", err
+	}
+	return s.pushQueueDevice(ctx, target, ids)
+}
+
+func (s *Server) pushQueueDevice(ctx context.Context, target playbackTarget, ids []string) (string, error) {
+	if len(ids) == 0 {
+		return "", ErrQueueEmpty
+	}
+	for _, id := range ids {
+		if _, err := s.lib.GetTrack(id); err != nil {
+			return "", fmt.Errorf("曲目不存在：%s", id)
+		}
+	}
+	s.qmu.Lock()
+	row, err := s.loadQueue(target.DeviceKey)
+	if err != nil {
+		s.qmu.Unlock()
+		return "", err
+	}
+	order := ids
+	if row.Mode == QueueModeShuffle {
+		order = shuffleAnchored(ids, ids[0])
+	}
+	if err := s.saveQueueFull(target.DeviceKey, order, 0, row.Mode, nil); err != nil {
+		s.qmu.Unlock()
+		return "", err
+	}
+	s.qmu.Unlock()
+	return s.StartPlayDevice(ctx, target.NodeID, order[0], target.DeviceKey)
 }
 
 // QueueJump plays the entry at index and persists the new position.
@@ -576,6 +647,10 @@ func (s *Server) queueJumpDevice(ctx context.Context, target playbackTarget, ind
 	s.qmu.Lock()
 	row, err := s.loadQueue(target.DeviceKey)
 	if err != nil {
+		s.qmu.Unlock()
+		return "", err
+	}
+	if row, err = s.materialiseShuffle(target.DeviceKey, row); err != nil {
 		s.qmu.Unlock()
 		return "", err
 	}

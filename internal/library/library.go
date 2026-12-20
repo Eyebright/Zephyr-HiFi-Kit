@@ -608,9 +608,19 @@ func (s *Service) AddMount(req AddMountRequest) (Mount, error) {
 			if req.ScanIntervalMin == nil {
 				m.ScanIntervalMin = old.ScanIntervalMin
 			}
+			password, cipher := m.Password, m.CredCipher
+			if req.Password != "" && (m.Kind == kindBaidu || m.Kind == kindWebDAV) {
+				// configuredMount sealed the credential against the freshly generated
+				// id, but the row that keeps it is old.ID and the ciphertext is bound
+				// to the mount id via AAD. Reseal so the archived row stays readable.
+				password, cipher, err = s.sealCredential(old.ID, req.Password)
+				if err != nil {
+					return Mount{}, err
+				}
+			}
 			_, err = s.db.Exec(`UPDATE mounts SET status=?,detail='',username=?,password=?,domain=?,version=?,text_encoding=?,writable=?,auto_scan=?,scan_interval_min=?,base_url=?,remote_path=?,tls_mode=?,cert_pin=?,cred_cipher=? WHERE id=?`,
-				StatusUnmounted, m.Username, m.Password, m.Domain, m.Version, m.TextEncoding, boolInt(m.Writable), m.AutoScan, m.ScanIntervalMin,
-				m.BaseURL, m.RemotePath, m.TLSMode, m.CertPin, m.CredCipher, old.ID)
+				StatusUnmounted, m.Username, password, m.Domain, m.Version, m.TextEncoding, boolInt(m.Writable), m.AutoScan, m.ScanIntervalMin,
+				m.BaseURL, m.RemotePath, m.TLSMode, m.CertPin, cipher, old.ID)
 			if err != nil {
 				return Mount{}, err
 			}
@@ -619,6 +629,23 @@ func (s *Service) AddMount(req AddMountRequest) (Mount, error) {
 				return Mount{}, err
 			}
 			s.SeedSourceCount(old.ID)
+		} else if req.Password != "" && (old.Kind == kindBaidu || old.Kind == kindWebDAV) {
+			// Re-adding the same cloud folder with fresh credentials (typically a
+			// reauthorised Baidu token or a rotated WebDAV password) must replace the
+			// stored secret bound to this row's id and let the next Mount re-probe.
+			password, cipher, serr := s.sealCredential(old.ID, req.Password)
+			if serr != nil {
+				return Mount{}, serr
+			}
+			_, err = s.db.Exec(`UPDATE mounts SET password=?,cred_cipher=?,status=?,detail='' WHERE id=?`,
+				password, cipher, StatusUnmounted, old.ID)
+			if err != nil {
+				return Mount{}, err
+			}
+			old, err = s.GetMount(old.ID)
+			if err != nil {
+				return Mount{}, err
+			}
 		}
 		old.Reused = true
 		return old, nil
