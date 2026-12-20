@@ -26,6 +26,7 @@ type resumeTerm struct {
 	addr      string
 	nodeID    string
 	secret    string
+	caps      zat.Caps // HELLO capability override; zero value keeps the test default
 	events    chan ctrlEvent
 	statusPTS atomic.Uint64
 
@@ -43,13 +44,37 @@ func newResumeTerm(t *testing.T, h *harness, nodeID, secret string) *resumeTerm 
 	}
 }
 
+// helloCaps lets the T13 demotion tests advertise ALSA outputs while the T12
+// tests keep the original minimal capability set untouched.
+func (rt *resumeTerm) helloCaps() zat.Caps {
+	if rt.caps.MaxChannels == 0 && len(rt.caps.ALSADevices) == 0 {
+		return zat.Caps{MaxChannels: 2}
+	}
+	return rt.caps
+}
+
+// sendError delivers an ERROR frame from the terminal, mirroring the agent's
+// T13 device-gone report (non-fatal, machine-readable detail).
+func (rt *resumeTerm) sendError(code, detail string, fatal bool) {
+	rt.mu.Lock()
+	conn := rt.conn
+	rt.mu.Unlock()
+	if conn == nil {
+		rt.t.Fatal("sendError on an unconnected terminal")
+	}
+	f, _ := zat.ControlFrame(zat.TypeError, 9, zat.Error{Code: code, Detail: detail, Fatal: fatal})
+	if err := zat.WriteFrame(conn, f); err != nil {
+		rt.t.Fatalf("send error frame: %v", err)
+	}
+}
+
 func (rt *resumeTerm) connect() {
 	conn, err := net.Dial("tcp", rt.addr)
 	if err != nil {
 		rt.t.Fatalf("resume terminal dial: %v", err)
 	}
 	_ = conn.SetDeadline(time.Now().Add(60 * time.Second))
-	hello := zat.Hello{NodeID: rt.nodeID, SecretSHA256: hash(rt.secret), AgentVersion: "test", Caps: zat.Caps{MaxChannels: 2}}
+	hello := zat.Hello{NodeID: rt.nodeID, SecretSHA256: hash(rt.secret), AgentVersion: "test", Caps: rt.helloCaps()}
 	f, _ := zat.ControlFrame(zat.TypeHello, 1, hello)
 	if err := zat.WriteFrame(conn, f); err != nil {
 		rt.t.Fatalf("resume terminal hello: %v", err)
@@ -129,10 +154,16 @@ func (rt *resumeTerm) connect() {
 				}
 				rt.events <- ctrlEvent{typ: zat.TypeAudio, audioPTS: ap.PTS, audioLen: len(ap.PCM)}
 			case zat.TypeStop:
-				rt.events <- ctrlEvent{typ: zat.TypeStop}
+				var st zat.Stop
+				_ = json.Unmarshal(fr.Payload, &st)
+				rt.events <- ctrlEvent{typ: zat.TypeStop, stop: st}
 			case zat.TypePause:
 				rt.events <- ctrlEvent{typ: zat.TypePause}
-			case zat.TypeVolume, zat.TypeTrackMeta:
+			case zat.TypeVolume:
+				var v zat.Volume
+				_ = json.Unmarshal(fr.Payload, &v)
+				rt.events <- ctrlEvent{typ: zat.TypeVolume, volume: v}
+			case zat.TypeTrackMeta:
 				// observed, not asserted
 			}
 		}

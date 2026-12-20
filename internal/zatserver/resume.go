@@ -103,6 +103,15 @@ func (s *Server) takeResume(nodeID string) []*resumeMark {
 	return out
 }
 
+// clearResumeMark drops one breakpoint. The T13 device-gone demotion uses it so
+// a later reconnect cannot resurrect a play whose output device no longer
+// exists: the stream was already re-aimed at the fallback, not interrupted.
+func (s *Server) clearResumeMark(deviceKey string) {
+	s.resumeMu.Lock()
+	delete(s.resumeMarks, deviceKey)
+	s.resumeMu.Unlock()
+}
+
 // maybeResume runs on a reconnecting terminal right after the HELLO handshake.
 // Each breakpoint for the node must be young enough and still match the queue
 // cursor; anything else is dropped with a log line so an operator can tell why

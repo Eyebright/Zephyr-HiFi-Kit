@@ -104,6 +104,10 @@ type PlayStatus struct {
 	Volume     int    `json:"volume"`
 	ALSADevice string `json:"alsa_device"`
 	PrefDevice string `json:"pref_device"`
+	// Notice is the console-visible line from the last device event: a T13
+	// output removal and its demotion outcome (or its failure). Empty when the
+	// node has reported no such event.
+	Notice string `json:"notice,omitempty"`
 	// SleepStopAt is the unix deadline of the selected device's timer, 0 when off.
 	SleepStopAt int64            `json:"sleep_stop_at"`
 	Devices     []string         `json:"devices"`
@@ -181,6 +185,10 @@ type Server struct {
 	// terminal drops mid-playback, keyed by playback device key (see resume.go).
 	resumeMu    sync.Mutex
 	resumeMarks map[string]*resumeMark
+	// demoteMu guards demoting, the T13 device-gone outputs with a fallback
+	// re-aim already running (one demotion per output at a time).
+	demoteMu sync.Mutex
+	demoting map[string]bool
 	// airplaySvc is the DNS-SD browse loop and airplaySidecar the binary its sessions run. Both are
 	// nil when AirPlay is switched off or this platform cannot drive a speaker — which is every
 	// platform but Linux, because the sidecar is published for Linux only.
@@ -443,6 +451,10 @@ type endpoint struct {
 	caps       zat.Caps
 	alsaDevice string
 	prefDevice string
+	// notice is the console-visible one-liner from the last device event (a T13
+	// removal report and its demotion outcome). Advisory only; playback never
+	// blocks on it.
+	notice string
 	// localDetail explains, for the server's own output, why the enumerated
 	// device list is empty or partial. Empty when enumeration is healthy.
 	localDetail string
@@ -922,6 +934,11 @@ func (e *endpoint) readLoop(ctx context.Context) {
 			var ze zat.Error
 			_ = json.Unmarshal(f.Payload, &ze)
 			slog.Warn("zat endpoint error", "node", e.nodeID, "code", ze.Code, "detail", ze.Detail)
+			if ze.Code == zat.ErrDeviceGone && !ze.Fatal {
+				// T13: the terminal's output device vanished. Demote the session to
+				// the node's fallback output over this same connection.
+				e.handleDeviceGone(ze)
+			}
 			if ze.Fatal {
 				return
 			}
@@ -2204,6 +2221,7 @@ func (s *Server) StatusDevice(nodeID, deviceKey string) (PlayStatus, error) {
 	st.Channels = e.meta.Channels
 	st.ALSADevice = e.alsaDevice
 	st.PrefDevice = e.prefDevice
+	st.Notice = e.notice
 	st.Volume = e.volume
 	st.MQA = e.mqa
 	st.BitPerfect = e.bitPerfect
