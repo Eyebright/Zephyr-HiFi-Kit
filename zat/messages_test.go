@@ -236,3 +236,52 @@ func TestStatusBufferStagesJSON(t *testing.T) {
 		t.Fatalf("legacy total not carried: %d", legacyGot.BufferTotalMS())
 	}
 }
+
+// TestDeviceGoneErrorJSONContract pins the T13 device-removal report: it rides
+// the existing ERROR wire shape (no new fields) with code "device_gone",
+// fatal=false so the source keeps the connection to demote the session, and a
+// machine-readable reason as the leading token of the detail.
+func TestDeviceGoneErrorJSONContract(t *testing.T) {
+	f, err := ControlFrame(TypeError, 7, Error{
+		SessionID: "s-1", Code: ErrDeviceGone,
+		Detail: DeviceGoneDetail(DeviceGoneUSB, "no such device"), Fatal: false,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(f.Payload, &m); err != nil {
+		t.Fatal(err)
+	}
+	if len(m) != 4 {
+		t.Fatalf("device_gone error must use only the existing fields: %s", f.Payload)
+	}
+	if m["code"] != ErrDeviceGone || m["fatal"] != false || m["session_id"] != "s-1" {
+		t.Fatalf("error wire shape changed: %s", f.Payload)
+	}
+	if m["detail"] != "usb_dac_gone: no such device" {
+		t.Fatalf("detail reason token not leading: %s", m["detail"])
+	}
+	var got Error
+	if err := UnmarshalPayload(f.Payload, &got); err != nil {
+		t.Fatal(err)
+	}
+	if DeviceGoneReason(got.Detail) != DeviceGoneUSB {
+		t.Fatalf("reason token not recoverable: %q", got.Detail)
+	}
+
+	// A bare reason is recoverable too; unknown or missing prefixes read as no
+	// reason so callers fall back to the raw text.
+	if DeviceGoneReason(DeviceGoneDetail(DeviceGoneAlsa, "")) != DeviceGoneAlsa {
+		t.Fatal("bare reason token not recognized")
+	}
+	if r := DeviceGoneReason("ALSA -19: no such device"); r != "" {
+		t.Fatalf("non-reason prefix parsed as reason: %q", r)
+	}
+	if r := DeviceGoneReason("USB DAC disconnected"); r != "" {
+		t.Fatalf("prose detail parsed as reason: %q", r)
+	}
+	if !bytes.Contains(f.Payload, []byte(`"underrun"`)) && bytes.Contains(f.Payload, []byte(`"new_field"`)) {
+		t.Fatal("unexpected field in device_gone payload")
+	}
+}

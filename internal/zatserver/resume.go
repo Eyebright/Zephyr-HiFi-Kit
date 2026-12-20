@@ -103,6 +103,15 @@ func (s *Server) takeResume(nodeID string) []*resumeMark {
 	return out
 }
 
+// clearResumeMark drops one breakpoint. The T13 device-gone demotion uses it so
+// a later reconnect cannot resurrect a play whose output device no longer
+// exists: the stream was already re-aimed at the fallback, not interrupted.
+func (s *Server) clearResumeMark(deviceKey string) {
+	s.resumeMu.Lock()
+	delete(s.resumeMarks, deviceKey)
+	s.resumeMu.Unlock()
+}
+
 // maybeResume runs on a reconnecting terminal right after the HELLO handshake.
 // Each breakpoint for the node must be young enough and still match the queue
 // cursor; anything else is dropped with a log line so an operator can tell why
@@ -117,12 +126,33 @@ func (s *Server) maybeResume(e *endpoint) {
 		if !s.queueStillAt(m) {
 			slog.Info("zat resume skipped: queue moved during outage", "node", m.nodeID,
 				"device_key", m.deviceKey, "track", m.trackID)
+			s.stopAbandonedResume(e, m)
 			continue
 		}
 		if s.endpoint(e.nodeID) != e {
 			continue // a newer connection superseded this one before we got here
 		}
 		go s.resumePlay(e, m)
+	}
+}
+
+// stopAbandonedResume files a STOP when a breakpoint is abandoned on an
+// endpoint that is already back online. The terminal parked its output for the
+// resume (the T12 disconnect hold parks the PCM queue and the device for its
+// whole window); the notice releases it on the spot instead of letting the
+// stale hold idle on the DAC until the window expires. A live play on the
+// endpoint means the user already re-commanded this terminal — a late STOP for
+// the old breakpoint must not kill the new stream, so it is skipped.
+func (s *Server) stopAbandonedResume(e *endpoint, m *resumeMark) {
+	e.mu.Lock()
+	live := e.play != nil
+	e.mu.Unlock()
+	if live {
+		return
+	}
+	if err := e.control(zat.TypeStop, zat.Stop{}); err != nil {
+		slog.Info("zat resume abandon stop failed", "node", m.nodeID,
+			"device_key", m.deviceKey, "err", err)
 	}
 }
 

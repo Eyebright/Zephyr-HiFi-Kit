@@ -480,6 +480,7 @@ IDLE ──HELLO──> AUTHENTICATED ──SETUP──> READY ──PLAY──>
 | `session_timeout` | 是 | 保活超时 |
 | `mount_failed` | 是 | SMB/CIFS 挂载失败（服务端，会话前） |
 | `power_unsupported` | 否 | HOST_ACTION 的动词未在本端 `caps.power` 中声明 |
+| `device_gone` | 否 | 终端渲染时输出设备消失（ALSA 写失败 / waveOut 设备失效 / AAudio 断开）。`detail` 以机器可读原因前缀承载：`alsa_device_gone` / `usb_dac_gone` / `aaudio_disconnected` / `waveout_device_gone`，格式 `reason: 人读消息`；未知前缀按无原因处理。sink 发完此帧即停流但保持连接，等待源端降级到回退输出 |
 | `internal` | 是 | 未分类错误 |
 
 ---

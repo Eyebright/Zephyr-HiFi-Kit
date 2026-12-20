@@ -40,7 +40,32 @@ const (
 	timeSamples       = 2
 	waveBufferCount   = 3
 	waveReapInterval  = 5 * time.Millisecond
+	// MMSYSERR codes that mean the device behind a live handle stopped being a
+	// device: NOTENABLED (driver unloaded under the handle) and NODRIVER (the
+	// index is gone or the endpoint was disabled mid-stream).
+	mmsysNotEnabled = 2
+	mmsysNoDriver   = 6
 )
+
+// waveOutWatchInterval bounds how long a removal can go unnoticed between the
+// polling probes. 2s matches the server's local hotplug ticker; a lighter
+// cadence would win nothing because the demotion itself starts a new stream.
+// A var so tests shrink it.
+var waveOutWatchInterval = 2 * time.Second
+
+// waveOutDeviceAlive probes the live device table for one resolved index: the
+// count still covers it and its capability read succeeds.
+func waveOutDeviceAlive(index uintptr) bool {
+	if index == waveMapper {
+		return true // machine routing has no index to vanish; a write error surfaces it
+	}
+	if int(index) >= waveOutCount() {
+		return false
+	}
+	var buf [waveCapsSize]byte
+	code, _, _ := waveOutGetDevCaps.Call(index, uintptr(unsafe.Pointer(&buf[0])), waveCapsSize)
+	return code == 0
+}
 
 type waveformatex struct {
 	formatTag      uint16
@@ -95,6 +120,16 @@ type waveOutSink struct {
 	// only means something once the stream has started feeding.
 	primed    bool
 	underruns uint64
+	// T13 device-gone watch: the resolved waveOut index plus a poll of the live
+	// device table. winmm delivers no device-change notification to a shared
+	// CALLBACK_EVENT sink (DBT_*/MSDEV_* reach only window callbacks), so the
+	// poll is the sanctioned fallback: it marks the sink gone ahead of the next
+	// write, and writes failing with NODRIVER/NOTENABLED mark it gone too.
+	devIndex uintptr
+	devLabel string
+	gone     bool
+	goneCh   chan struct{}
+	watch    *goneWatcher
 }
 
 func available() bool { return true }
@@ -133,13 +168,50 @@ func newSink(device string, rate, channels, volume int) (Sink, error) {
 	s := &waveOutSink{
 		handle: handle, event: event, align: align, rate: rate, volume: volume,
 		slots: make(chan struct{}, waveBufferCount), reaperDone: make(chan struct{}),
-		closedCh: make(chan struct{}),
+		closedCh: make(chan struct{}), goneCh: make(chan struct{}),
+		devIndex: index, devLabel: label,
 	}
 	for i := 0; i < waveBufferCount; i++ {
 		s.slots <- struct{}{}
 	}
+	if index != waveMapper {
+		s.watch = startGoneWatcher(waveOutWatchInterval,
+			func() bool { return waveOutDeviceAlive(index) }, s.markGone)
+	}
 	go s.reap()
 	return s, nil
+}
+
+// markGone records that the output vanished and wakes every writer parked on
+// the buffer slots, so the demotion sees the report on the next frame instead
+// of one that blocks forever behind a dead device.
+func (s *waveOutSink) markGone() {
+	s.mu.Lock()
+	s.markGoneLocked()
+	s.mu.Unlock()
+}
+
+func (s *waveOutSink) markGoneLocked() {
+	if !s.gone {
+		s.gone = true
+		close(s.goneCh)
+	}
+}
+
+// waveOutGoneCode maps the winmm failures that mean the output device itself
+// is gone, as opposed to a transient buffer problem on a live device.
+func waveOutGoneCode(code uintptr) bool {
+	return code == mmsysNotEnabled || code == mmsysNoDriver
+}
+
+func (s *waveOutSink) deviceGoneError() error {
+	s.mu.Lock()
+	label := s.devLabel
+	s.mu.Unlock()
+	if label == "" {
+		label = "默认输出"
+	}
+	return fmt.Errorf("本地音频输出「%s」已被移除（设备拔出或系统重新枚举）：%w", label, ErrDeviceGone)
 }
 
 func (s *waveOutSink) Write(pcm []byte) error {
@@ -154,6 +226,10 @@ func (s *waveOutSink) Write(pcm []byte) error {
 		s.mu.Unlock()
 		return ErrStopped
 	}
+	if s.gone {
+		s.mu.Unlock()
+		return s.deviceGoneError()
+	}
 	generation := s.generation
 	volume := s.volume
 	s.mu.Unlock()
@@ -162,6 +238,8 @@ func (s *waveOutSink) Write(pcm []byte) error {
 	case <-s.slots:
 	case <-s.closedCh:
 		return ErrStopped
+	case <-s.goneCh:
+		return s.deviceGoneError()
 	}
 
 	if volume != 100 {
@@ -181,6 +259,11 @@ func (s *waveOutSink) Write(pcm []byte) error {
 	header.bufferLength = uint32(len(pcm))
 
 	s.mu.Lock()
+	if s.gone && !s.closed && generation == s.generation {
+		s.mu.Unlock()
+		s.slots <- struct{}{}
+		return s.deviceGoneError()
+	}
 	if s.closed || generation != s.generation {
 		s.mu.Unlock()
 		s.slots <- struct{}{}
@@ -192,16 +275,30 @@ func (s *waveOutSink) Write(pcm []byte) error {
 	s.primed = true
 	code, _, _ := waveOutPrepareHeader.Call(s.handle, uintptr(unsafe.Pointer(header)), uintptr(unsafe.Sizeof(*header)))
 	if code != 0 {
+		gone := waveOutGoneCode(code)
+		if gone {
+			s.markGoneLocked()
+		}
 		s.mu.Unlock()
 		s.slots <- struct{}{}
+		if gone {
+			return s.deviceGoneError()
+		}
 		return fmt.Errorf("准备本地音频缓冲区失败（winmm %d）", code)
 	}
 	code, _, _ = waveOutWrite.Call(s.handle, uintptr(unsafe.Pointer(header)), uintptr(unsafe.Sizeof(*header)))
 	runtime.KeepAlive(pcm)
 	if code != 0 {
+		gone := waveOutGoneCode(code)
+		if gone {
+			s.markGoneLocked()
+		}
 		_, _, _ = waveOutUnprepareHeader.Call(s.handle, uintptr(unsafe.Pointer(header)), uintptr(unsafe.Sizeof(*header)))
 		s.mu.Unlock()
 		s.slots <- struct{}{}
+		if gone {
+			return s.deviceGoneError()
+		}
 		return fmt.Errorf("写入本地音频失败（winmm %d）", code)
 	}
 	s.queued = append(s.queued, buffer)
@@ -361,6 +458,7 @@ func (s *waveOutSink) Underruns() uint64 {
 var _ BufferSink = (*waveOutSink)(nil)
 
 func (s *waveOutSink) Close() error {
+	s.watch.stop()
 	s.mu.Lock()
 	if s.closed {
 		done := s.reaperDone

@@ -9,6 +9,12 @@ import (
 
 var ErrStopped = errors.New("本地音频输出已停止")
 
+// ErrDeviceGone marks a sink error caused by the output device itself vanishing
+// (unplugged, re-enumerated away). The zatserver stream pump turns it into the
+// same T13 device-gone demotion a terminal's ERROR frame triggers, so the
+// server's own machine degrades identically to Linux terminals and Android.
+var ErrDeviceGone = errors.New("localaudio: output device gone")
+
 // ErrUnknownDevice rejects a stored preference that the machine no longer has.
 // It is a state, not a crash: the operator picks another output.
 var ErrUnknownDevice = errors.New("服务端本机没有该音频输出设备，请在终端中心重新选择")
