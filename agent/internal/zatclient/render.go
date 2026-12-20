@@ -736,6 +736,11 @@ func (s *session) readLoop(ctx context.Context, prebufferMS int) error {
 			var st zat.Stop
 			_ = json.Unmarshal(fr.Payload, &st)
 			s.stopPlayback(st.Advance)
+			// T13: the source stopped this terminal for good (an abandoned
+			// resume files exactly this frame). A session parked by an earlier
+			// outage waits on the same output device — release it now instead
+			// of holding the DAC idle until disconnectHoldWindow expires.
+			s.c.releaseHeld(nil)
 		case zat.TypeVolume:
 			var v zat.Volume
 			_ = json.Unmarshal(fr.Payload, &v)

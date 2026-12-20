@@ -231,6 +231,35 @@ func lenMarks(s *Server) int {
 	return len(s.resumeMarks)
 }
 
+// assertNoCommands fails if any SETUP/PLAY/STOP reaches the terminal inside the
+// window. It is the strict sibling of assertQuiet for paths that must stay
+// completely silent — assertQuiet tolerates the release STOP the T13 abandon
+// path files, this one does not.
+func assertNoCommands(t *testing.T, ch chan ctrlEvent, within time.Duration) {
+	t.Helper()
+	deadline := time.After(within)
+	for {
+		select {
+		case ev := <-ch:
+			if ev.typ == zat.TypeSetup || ev.typ == zat.TypePlay || ev.typ == zat.TypeStop {
+				t.Fatalf("server filed %s unasked: %+v", ev.typ, ev)
+			}
+		case <-deadline:
+			return
+		}
+	}
+}
+
+// firstIndexOf returns the index of the first event of typ, or -1.
+func firstIndexOf(evs []ctrlEvent, typ zat.Type) int {
+	for i, ev := range evs {
+		if ev.typ == typ {
+			return i
+		}
+	}
+	return -1
+}
+
 // awaitMarks waits for the breakpoint bookkeeping to reach the wanted size;
 // recording runs in the old endpoint's teardown goroutine, so it is not
 // synchronous with the socket close.
@@ -305,14 +334,27 @@ func TestResumeAfterBriefOutage(t *testing.T) {
 	rt2 := newResumeTerm(t, h, nodeID, secret)
 	rt2.statusPTS.Store(22050)
 	rt2.connect()
-	ev, ok := awaitEvent(t, rt2.events, 5*time.Second, func(ev ctrlEvent) bool {
-		return ev.typ == zat.TypePlay && ev.play.StartPTS == 22050
+	evs := awaitEventsUntil(t, rt2.events, 5*time.Second, func(evs []ctrlEvent) bool {
+		for _, ev := range evs {
+			if ev.typ == zat.TypePlay && ev.play.StartPTS == 22050 {
+				return true
+			}
+		}
+		return false
 	})
-	if !ok {
-		t.Fatal("reconnect did not resume at the breakpoint")
+	if evs[0].typ == zat.TypeStop {
+		t.Fatal("the resume path filed a STOP before re-arming the stream")
 	}
-	if ev.play.SessionID == "" {
-		t.Fatal("resume play carries no session")
+	if idx := firstIndexOf(evs, zat.TypeStop); idx >= 0 {
+		t.Fatalf("a resumed play was preceded/accompanied by a STOP frame at index %d", idx)
+	}
+	for _, ev := range evs {
+		if ev.typ == zat.TypePlay && ev.play.StartPTS == 22050 {
+			if ev.play.SessionID == "" {
+				t.Fatal("resume play carries no session")
+			}
+			break
+		}
 	}
 	if _, ok := awaitEvent(t, rt2.events, 5*time.Second, func(ev ctrlEvent) bool {
 		return ev.typ == zat.TypeAudio && ev.audioPTS >= 22050
@@ -353,7 +395,10 @@ func TestResumeSkippedAfterLongOutage(t *testing.T) {
 
 	rt2 := newResumeTerm(t, h, nodeID, secret)
 	rt2.connect()
-	assertQuiet(t, rt2.events, 700*time.Millisecond)
+	// The >window discard must stay silent: the terminal's own hold timer has
+	// already released the device, and a belated STOP could collide with a
+	// play the user started in the meantime.
+	assertNoCommands(t, rt2.events, 700*time.Millisecond)
 	if n := lenMarks(h.srv); n != 0 {
 		t.Fatalf("the stale breakpoint was not dropped: %d", n)
 	}
@@ -396,7 +441,14 @@ func TestResumeSkippedWhenQueueMoved(t *testing.T) {
 			}
 			rt2 := newResumeTerm(t, h, nodeID, secret)
 			rt2.connect()
-			assertQuiet(t, rt2.events, 700*time.Millisecond)
+			// The queue moved, so the breakpoint is abandoned — but the terminal is
+			// back online and parked its output for a resume that will not come:
+			// the abandonment must file a STOP to release the hold now instead of
+			// letting it idle out its 30s window on the DAC.
+			if _, ok := awaitEvent(t, rt2.events, 3*time.Second, func(ev ctrlEvent) bool { return ev.typ == zat.TypeStop }); !ok {
+				t.Fatal("the abandoned resume never filed a STOP for the parked session")
+			}
+			assertQuiet(t, rt2.events, 500*time.Millisecond)
 			if n := lenMarks(h.srv); n != 0 {
 				t.Fatalf("the rejected breakpoint was not dropped: %d", n)
 			}

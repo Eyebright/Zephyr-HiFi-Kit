@@ -2,6 +2,7 @@ package zatclient
 
 import (
 	"context"
+	"net"
 	"sync"
 	"testing"
 	"time"
@@ -172,6 +173,64 @@ func TestDisconnectHoldExpiresWithoutReconnect(t *testing.T) {
 	c.mu.Unlock()
 	if held != nil {
 		t.Fatal("released session stayed parked on the client")
+	}
+}
+
+// TestStopReleasesHeldSessionWithoutWaitingForTheWindow pins the T13 STOP
+// refinement: a source that abandons the resume (or just stops the terminal)
+// files an ordinary STOP, and the parked outage session must hand the device
+// back on that frame — not at disconnectHoldWindow expiry. The second
+// connection is driven straight through readLoop (no HELLO_ACK path), which is
+// what isolates the STOP hook from the reconnect release.
+func TestStopReleasesHeldSessionWithoutWaitingForTheWindow(t *testing.T) {
+	f := newFakeSource(t)
+	defer f.close()
+	g := newGatedPlayer()
+	c := New(f.addr(), "test/0.1", func() (string, string) { return "n-1", "secret-1" },
+		func() []zat.ALSADevice { return []zat.ALSADevice{{HW: "default"}} })
+	c.WithPlayerFactory(func() player.Player { return g })
+	// Keep the expiry timer out of the picture: the window is a real 30s here,
+	// so only the STOP frame can release the hold within the test deadline.
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- c.connectAndServe(ctx, "n-1", "secret-1") }()
+	driveToPlaying(t, f, g, 8)
+	cutLive(f)
+	waitConnDone(t, done)
+	close(g.gate)
+	opens, _, _, closes := g.counts()
+	if opens != 1 || closes != 0 {
+		t.Fatalf("parked hold state before the stop: opens=%d closes=%d", opens, closes)
+	}
+
+	conn, err := net.Dial("tcp", f.addr())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	f.accept()
+	s2 := newSession(c, conn, "n-1")
+	s2.start()
+	go s2.readLoop(ctx, 0)
+	f.send(zat.TypeStop, zat.Stop{SessionID: "s-live"})
+
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		c.mu.Lock()
+		held := c.held
+		c.mu.Unlock()
+		if held == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the STOP did not release the parked session early")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if _, _, _, closes := g.counts(); closes != 1 {
+		t.Fatalf("released hold closed the device %d times, want 1", closes)
 	}
 }
 
