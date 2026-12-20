@@ -526,16 +526,12 @@
     </header>
     <div class="inst">
       <div class="inst-card rv">
-        <div class="ic-h"><span class="ic-n">A</span><h3>Server · Linux multi-arch management build</h3><span class="pill">systemd</span></div>
+        <div class="ic-h"><span class="ic-n">A</span><h3>Server · Linux amd64 / arm64</h3><span class="pill">systemd</span></div>
         <div class="code" data-copy>
           <button class="copy" type="button" aria-label="Copy the server install command">Copy</button>
-<pre><code>sudo apt-get update &amp;&amp; sudo apt-get install -y gnupg
-tar -xzf Zephyr-HiFi-Kit-server-1.01.tar.gz
-cd Zephyr-HiFi-Kit-server-1.01/server
-sudo ./install.sh
-curl -s http://127.0.0.1:8080/api/v1/health</code></pre>
+<pre><code>curl -fsSL https://zephyr.hk/install.sh | sudo bash</code></pre>
         </div>
-        <p class="ic-p">The installer lays down the binary, the systemd unit, configuration, the public-key trust root, and the <code>/dl</code> distribution directory. Complete first-time admin setup by opening <code>http://localhost:8080/</code> on the server itself, or by reaching the server's localhost through an SSH tunnel. For an encrypted path, serve direct HTTPS with real TLS; with the shipped defaults a browser on the same private network can also administer over plain HTTP, while terminating TLS at a reverse proxy still does not satisfy the admin-operation gate.</p>
+        <p class="ic-p">The zephyr.hk one-liner resolves the latest Release (pin one with <code>--version 1.01</code>), picks the package for the architecture, verifies it against the release <code>SHA256SUMS</code> and runs the bundled <code>server/install.sh</code>; that installer lays down the binary, the systemd unit, configuration, the public-key trust root, and the <code>/dl</code> distribution directory. Linux amd64 / arm64 only, with root and systemd required; the management edition is the default, add <code>--audio</code> for the audio edition (<code>curl -fsSL https://zephyr.hk/install.sh | sudo bash -s -- --audio</code>), and <code>--dry-run</code> prints the resolved result without changing the system. Offline or manual verification: download a bundle below, unpack it and run <code>sudo ./install.sh</code> inside <code>server/</code>. Complete first-time admin setup by opening <code>http://localhost:8080/</code> on the server itself, or by reaching the server's localhost through an SSH tunnel. For an encrypted path, serve direct HTTPS with real TLS; with the shipped defaults a browser on the same private network can also administer over plain HTTP, while terminating TLS at a reverse proxy still does not satisfy the admin-operation gate.</p>
       </div>
       <div class="inst-card rv">
         <div class="ic-h"><span class="ic-n">B</span><h3>Terminals · one command each</h3><span class="pill cyan">Arch auto-detect</span></div>
@@ -546,25 +542,23 @@ curl -s http://127.0.0.1:8080/api/v1/health</code></pre>
   sudo bash -s -- --server http://&lt;server-IP&gt;:8080 \
                   --token &lt;one-time-token&gt;</code></pre>
         </div>
-        <p class="ic-p">After the Audio Devices → Add terminal wizard issues a token, it prints the same command. On an offline network you can install the bundled deb directly with <code>dpkg -i</code>. A terminal that registers appears in the console immediately.</p>
+        <p class="ic-p">The shape above is the same command the Audio Devices → Add terminal wizard prints after issuing a token; replace <code>&lt;server-IP&gt;</code> and <code>&lt;one-time-token&gt;</code> with the actual server address and token it shows. On an offline network you can install the bundled deb directly with <code>dpkg -i</code>. A terminal that registers appears in the console immediately.</p>
       </div>
     </div>
     <div class="inst-card rv" id="windows-server">
       <div class="ic-h"><span class="ic-n">C</span><h3>Server · Windows amd64</h3><span class="pill cyan">PowerShell</span></div>
       <div class="code" data-copy>
-        <button class="copy" type="button" aria-label="Copy the Windows server start command">Copy</button>
-<pre><code>Expand-Archive -Path .\Zephyr-HiFi-Kit-server-1.01-windows-amd64.zip -DestinationPath .
-Set-Location .\Zephyr-HiFi-Kit-server-1.01-windows-amd64
-.\start.ps1</code></pre>
+        <button class="copy" type="button" aria-label="Copy the Windows server install command">Copy</button>
+<pre><code>powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://zephyr.hk/install.ps1 | iex"</code></pre>
       </div>
       <ul class="ticks">
-        <li>Download <code>Zephyr-HiFi-Kit-server-1.01-windows-amd64.zip</code>: unzipped, it leaves a root folder of the same name holding the EXE, <code>start.ps1</code> and <code>dist/</code> — do not descend into <code>server/</code>.</li>
-        <li>Run the three commands above from that folder. By default <code>start.ps1</code> listens only on HTTP <code>127.0.0.1:8080</code>, with ZAT on <code>0.0.0.0:7800</code>.</li>
+        <li>One-line install: run the command above. The script resolves the latest Release (pin a version with <code>$env:ZEPHYR_VERSION='1.01'</code>), downloads the existing <code>Zephyr-HiFi-Kit-server-1.01-windows-amd64-setup.exe</code>, verifies it against the release <code>SHA256SUMS</code>, installs silently and then starts the server in the foreground (<code>Ctrl+C</code> stops it). Windows amd64 only; Arm64 Windows 11 runs the x64 build through system emulation, and 32-bit Windows is unsupported. There is no Windows audio-edition server build, so <code>--audio</code> is Linux-only.</li>
+        <li>That <code>setup.exe</code> is the installer listed below: per user into <code>%LOCALAPPDATA%\Zephyr-HiFi-Kit\server</code>, Start Menu entries and a default-checked start-at-sign-in task, no Windows Service, no firewall or execution-policy change, and an uninstall that removes program files while keeping the data directory. Because <code>irm | iex</code> cannot pass arguments, a saved copy accepts <code>-Version 1.01</code>, <code>-DryRun</code> and <code>-NoStart</code>.</li>
+        <li>Offline or manual: download and unzip <code>Zephyr-HiFi-Kit-server-1.01-windows-amd64.zip</code> — the root folder keeps the same name with the EXE, <code>start.ps1</code> and <code>dist/</code> inside, not <code>server/</code> — then run <code>.\start.ps1</code> there. By default <code>start.ps1</code> listens only on HTTP <code>127.0.0.1:8080</code>, with ZAT on <code>0.0.0.0:7800</code>.</li>
         <li>First run: open <code>http://localhost:8080/</code> on that machine to create the admin account and sign in — admin setup is accepted from its own localhost only.</li>
         <li>For LAN access set <code>$env:HIFIHUB_LISTEN='0.0.0.0:8080'</code> before starting and open only the ports trusted terminals need in the firewall. The admin tiers match the Linux card (direct HTTPS, or plain HTTP from a private address while <code>HIFIHUB_ADMIN_ALLOW_HTTP=true</code>); widening the listener or forging proxy headers never bypasses authentication, and an SSH tunnel is the usual way to administer remotely.</li>
         <li>Local playback lists the outputs the machine actually has — active Windows endpoints, Linux <code>hw:C,D</code> plus PipeWire/Pulse sinks — and uses the system default when nothing is picked, without consuming a terminal seat: queues, pause/resume, seeking, stop, software volume and EQ, in S16LE up to two channels, with ffmpeg converting other PCM/DSD. MQA/DoP bit-perfect passthrough is not supported.</li>
         <li>Remote playback depends on the server and terminal build chosen, and native DSD transport is not implemented yet — the full decode matrix is in <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/README.en.md">README.en.md</a> and <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md">INSTALL.md</a>.</li>
-        <li>Prefer not to unzip by hand? The same release carries <code>Zephyr-HiFi-Kit-server-1.01-windows-amd64-setup.exe</code>, which installs exactly the directory above: per user, with Start Menu entries and an optional start-at-sign-in task, no service registration and no firewall or execution-policy change, and an uninstall that keeps the data directory. See <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md">INSTALL.md</a> 2.10.</li>
       </ul>
       <div class="dl-stack">
       <a class="dl-item" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.01/Zephyr-HiFi-Kit-server-1.01-windows-amd64.zip">
@@ -603,7 +597,7 @@ Set-Location .\Zephyr-HiFi-Kit-server-1.01-windows-amd64
             </span>
           </div>
         </div>
-        <div class="dl-note">Management builds unpack to <code>Zephyr-HiFi-Kit-server-1.01/</code>; enter <code>server/</code> to run the installer. The Linux audio build decodes with libFLAC and ships audio debs in <code>server/dist/</code>; only audio terminals provide ALSA playback. The NAS container image (QNAP / Synology / TrueNAS / Unraid) is <code>ghcr.io/eyebright/zephyr-hifi-kit-server:1.01</code>; see INSTALL.md for deployment steps. Images and downloads are subject to the automated verification result.</div>
+        <div class="dl-note">Management builds unpack to <code>Zephyr-HiFi-Kit-server-1.01/</code>; for a manual install enter <code>server/</code> and run the installer. The zephyr.hk one-liner installs the management build by default; add <code>--audio</code> for the audio build. The Linux audio build decodes with libFLAC and ships audio debs in <code>server/dist/</code>; only audio terminals provide ALSA playback. The NAS container (QNAP / Synology / TrueNAS / Unraid) can run the docker run command below or <code>packaging/docker/compose.yml</code>.</div>
       </div>
       <div class="dl-card rv">
         <div class="dl-h">
@@ -640,6 +634,19 @@ Set-Location .\Zephyr-HiFi-Kit-server-1.01-windows-amd64
         </div>
         <div class="dl-note">The Linux debs linked above are all management builds and contain no ALSA playback. For real playback, choose the amd64 / arm64 / armhf audio terminal tar.gz and install the deb inside. One-command join fetches the terminal package for the detected architecture from the server's <code>/dl/</code>, so playback capability depends on whether the server distributes the management or the audio build. Get the install command and one-time token from the signed-in console; offline installs can use <code>dpkg -i</code>. For Android, install the APK and enter the server address and one-time token to join.</div>
       </div>
+    </div>
+    <div class="inst-card rv" id="container">
+      <div class="ic-h"><span class="ic-n">D</span><h3>Container · NAS / Docker</h3><span class="pill">ghcr.io</span></div>
+      <div class="code" data-copy>
+        <button class="copy" type="button" aria-label="Copy the container run command">Copy</button>
+<pre><code>docker run -d --name zephyr-hifi-kit \
+  --restart unless-stopped \
+  -p 8080:8080 -p 7800:7800 \
+  -v /srv/zephyr/data:/data \
+  -v /srv/music:/mnt/zephyr:ro \
+  ghcr.io/eyebright/zephyr-hifi-kit-server:1.01</code></pre>
+      </div>
+      <p class="ic-p">The image ships libFLAC, ffmpeg and <code>cliairplay</code>; all state lives in the <code>/data</code> volume (the distribution set goes in <code>/data/dist</code>). Mount NAS shares on the host first and bind them read-only into the container. Expose HTTP 8080 and ZAT 7800 only to trusted networks; upgrade by replacing the image and keeping <code>/data</code>. The repository's <code>packaging/docker/compose.yml</code> offers the same setup for compose users. See <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md">INSTALL.md</a> section 8.</p>
     </div>
     <div class="dl-docs">
       <a class="dl-item rv" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/tag/v1.01" target="_blank" rel="noopener">

@@ -10,6 +10,8 @@
 
 下载入口：[项目 Releases](https://github.com/Eyebright/Zephyr-HiFi-Kit/releases)。选择 `v1.01`，核对文件名、架构及发布校验和；以下为 1.01 交付命名，不代表资产已上传。
 
+服务端也可直接用官网一句话脚本安装：Linux 运行 `curl -fsSL https://zephyr.hk/install.sh | sudo bash`（见 4.1），Windows 运行 `powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://zephyr.hk/install.ps1 | iex"`（见 2.1）。两个脚本由本仓库 `docs/install.sh`、`docs/install.ps1` 托管在 `zephyr.hk`：自动定位 GitHub 最新 Release（或用 `--version` / `ZEPHYR_VERSION` 指定版本），按 OS/架构选择上表资产，下载后用同一 Release 的 `SHA256SUMS` 校验，再调用包内现有的安装入口。手动下载与离线路径仍受支持，见下文。
+
 | 场景 | 文件名 / 镜像 |
 |---|---|
 | Linux amd64 + arm64 服务端管理包 | `Zephyr-HiFi-Kit-server-1.01.tar.gz` |
@@ -69,14 +71,26 @@ Zephyr-HiFi-Kit-server-1.01/
 
 Windows 房间接入本产品只有两条受支持路径，本文即按这两条口径撰写：
 
-1. **安装整套服务端**：Windows amd64 的 `hifihub-server`（ZIP 或 2.10 的安装程序），由这台机器承担曲库、控制台与播放管理；直接出声走服务端本机播放（见 2.6）——输出后端是 WinMM waveOut 共享模式、S16 采样容器，24-bit 输出、独占模式与 WASAPI 不在当前范围，需要转换的曲目按 `converted` 口径在播放器呈现。
+1. **安装整套服务端**：Windows amd64 的 `hifihub-server`（2.1 的官网一句话安装、ZIP 或 2.10 的安装程序），由这台机器承担曲库、控制台与播放管理；直接出声走服务端本机播放（见 2.6）——输出后端是 WinMM waveOut 共享模式、S16 采样容器，24-bit 输出、独占模式与 WASAPI 不在当前范围，需要转换的曲目按 `converted` 口径在播放器呈现。
 2. **安装 zephyr-remote 遥控器**：随包 `remote/` 里的桌面遥控客户端（见 2.1），把 Windows 机器当作房间里的控制端，操作局域网内已接入终端的播放、队列与音量；遥控器本身不承担出声。
 
 终端 Agent（`hifihub-agent`）**不提供 Windows 版**：终端只发布 Linux（systemd；Debian/Ubuntu 用 deb，非 Debian 系用静态 tar.gz，见第 6 节）与 Android（APK）两种形态，不要把 Windows 机器当作终端接入播放链路。下面各节展开路径 ① 的部署细节；走路径 ② 时服务端与终端已在别处就位，只需启动遥控器。
 
-### 2.1 解压和启动
+### 2.1 安装和启动
 
-适用于 Windows amd64。无需安装 Linux、systemd 或 ALSA；这是前台服务端进程，启动脚本不负责注册 Windows Service。服务端可通过 WinMM 使用系统默认音频输出直接播放，也可继续向远程终端推流。先确认 HTTP 8080、ZAT TCP 7800 未被其他程序占用。本节按解压即用写；想把它装成有开始菜单入口、可选登录自启、并能正常卸载的程序，见 2.10。
+适用于 Windows amd64。无需安装 Linux、systemd 或 ALSA；这是前台服务端进程，启动脚本不负责注册 Windows Service。服务端可通过 WinMM 使用系统默认音频输出直接播放，也可继续向远程终端推流。先确认 HTTP 8080、ZAT TCP 7800 未被其他程序占用。
+
+#### 官网一句话安装
+
+在 PowerShell 中执行（自动定位最新 Release、下载 `setup.exe` 并用发布 `SHA256SUMS` 校验后静默安装）：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://zephyr.hk/install.ps1 | iex"
+```
+
+脚本（`https://zephyr.hk/install.ps1`，仓库源文件 `docs/install.ps1`）只使用现有发布资产 `Zephyr-HiFi-Kit-server-<版本>-windows-amd64-setup.exe`，行为与 2.10 的安装程序一致：按当前用户装到 `%LOCALAPPDATA%\Zephyr-HiFi-Kit\server`，创建开始菜单入口并默认勾选登录自启，不注册 Windows 服务、不改防火墙与执行策略；装完后调用同目录 `start.ps1` 在前台启动服务端（`Ctrl+C` 停止，控制台地址 `http://localhost:8080/`）。仅支持 Windows amd64；ARM64 Windows 11 走系统自带的 x64 模拟，32 位 Windows 不支持。`irm | iex` 无法直接传参，指定版本用 `$env:ZEPHYR_VERSION='1.01'`；把脚本保存为文件后还可用 `-Version 1.01`、`-DryRun`（只打印版本、资产和地址）、`-NoStart`（只装不启动）。发布集没有 Windows 音频版服务端，`--audio` 仅由 Linux 脚本提供。
+
+#### 手动解压 ZIP（离线和备选路径）
 
 解压目录根应直接包含 `Zephyr-HiFi-Kit-server.exe`、`start.ps1`、`dist/`、`remote/` 和随包 README，而不是再套一层 `server/`：
 
@@ -262,7 +276,7 @@ Linux 服务端同样在侧栏「播放设备」页列出「服务端本机音�
 
 ### 2.10 安装程序（可选）
 
-ZIP 仍是基准产物。`Zephyr-HiFi-Kit-server-1.01-windows-amd64-setup.exe` 只是把同一份 bundle 放到固定位置，再给这台机器一个开机自启入口和一条真正的卸载路径：它由 `scripts/build-windows-installer.sh`（Inno Setup 6）在流水线的 Windows 作业里从已经逐文件校验过的目录编译，不是另一条构建线，里面没有第二个服务端可执行文件，也没有 ZIP 之外的内容。
+ZIP 仍是基准产物。`Zephyr-HiFi-Kit-server-1.01-windows-amd64-setup.exe` 只是把同一份 bundle 放到固定位置，再给这台机器一个开机自启入口和一条真正的卸载路径：它由 `scripts/build-windows-installer.sh`（Inno Setup 6）在流水线的 Windows 作业里从已经逐文件校验过的目录编译，不是另一条构建线，里面没有第二个服务端可执行文件，也没有 ZIP 之外的内容。2.1 的官网一句话安装下载并用发布 `SHA256SUMS` 校验的正是这个 `setup.exe`，随后以静默参数（`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /TASKS=autostart /DIR=...`）调用它，行为与手动运行安装程序一致。
 
 | 事项 | 安装程序的做法 |
 |---|---|
@@ -414,6 +428,18 @@ sudo -u hifihub-server hifihub-server admin pair ls
 
 默认配置监听 `0.0.0.0:8080`，先用防火墙限制入口，或在首次安装前编辑包内 `server.env` 为 `HIFIHUB_LISTEN=127.0.0.1:8080`。已存在的 `/etc/hifihub/server.env` 会保留，须编辑实际配置而非只改模板。
 
+#### 官网一句话安装
+
+在服务端机器上执行（自动定位最新 Release、按架构选择安装包、用发布 `SHA256SUMS` 校验后解压并执行包内 `server/install.sh`）：
+
+```sh
+curl -fsSL https://zephyr.hk/install.sh | sudo bash
+```
+
+脚本（`https://zephyr.hk/install.sh`，仓库源文件 `docs/install.sh`）仅支持 Linux amd64/arm64，需要 root、systemd，以及 curl 或 wget、tar、sha256sum；非 systemd 系统或其它架构会明确报错退出。默认安装管理版（`Zephyr-HiFi-Kit-server-<版本>.tar.gz`），音频版追加 `--audio`（`curl -fsSL https://zephyr.hk/install.sh | sudo bash -s -- --audio`，对应匹配架构的 `-audio-amd64.tar.gz` / `-audio-arm64.tar.gz`）。指定版本用 `--version 1.01`（或 `v1.01`），不指定时取 GitHub 最新 Release；`--dry-run` 只打印解析出的版本、资产与下载地址，不下载、不改系统。脚本核对发布 `SHA256SUMS` 中对应资产，缺条目、格式异常或哈希不匹配即中止，随后解压并调用包内 `server/install.sh`。离线或需要自行核对时用下面的手动步骤。
+
+#### 手动安装（离线备选）
+
 ```sh
 sudo apt-get update
 sudo apt-get install -y gnupg
@@ -464,7 +490,7 @@ curl -fsS http://127.0.0.1:8080/api/v1/health
 curl -fsSI http://127.0.0.1:8080/dl/agent-install.sh
 ```
 
-需要原生 FLAC 解码时，使用 `Zephyr-HiFi-Kit-server-1.01-audio-amd64.tar.gz` 或 `Zephyr-HiFi-Kit-server-1.01-audio-arm64.tar.gz`，按包内同样的 `server/install.sh` 安装，并提供该构建链接的 libFLAC 运行库（例如发行版提供的 `libflac12`；以实际 ABI 为准）。管理版与音频版沿用相同内部配置和服务名。
+需要原生 FLAC 解码时，使用 `Zephyr-HiFi-Kit-server-1.01-audio-amd64.tar.gz` 或 `Zephyr-HiFi-Kit-server-1.01-audio-arm64.tar.gz`（或官网一句话安装加 `--audio`），按包内同样的 `server/install.sh` 安装，并提供该构建链接的 libFLAC 运行库（例如发行版提供的 `libflac12`；以实际 ABI 为准）。管理版与音频版沿用相同内部配置和服务名。
 
 ### 4.3 USB 音乐源权限配置
 
@@ -695,6 +721,17 @@ Android 输出使用 AAudio，优先独占、不可用时回退共享；设备�
 
 ```sh
 docker pull ghcr.io/eyebright/zephyr-hifi-kit-server:1.01
+```
+
+最小 `docker run` 示例（`/srv/zephyr/data` 与 `/srv/music` 换成本机实际目录；宿主先挂载 NAS）：
+
+```sh
+docker run -d --name zephyr-hifi-kit \
+  --restart unless-stopped \
+  -p 8080:8080 -p 7800:7800 \
+  -v /srv/zephyr/data:/data \
+  -v /srv/music:/mnt/zephyr:ro \
+  ghcr.io/eyebright/zephyr-hifi-kit-server:1.01
 ```
 
 可参考仓库 `packaging/docker/compose.yml`，核对镜像标签为 `1.01`。关键部署要点：

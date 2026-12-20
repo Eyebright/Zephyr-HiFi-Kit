@@ -12,7 +12,7 @@ Servers target Linux amd64/arm64 and Windows amd64. Linux audio terminals use AL
 
 1.01 is the settings-polish and shuffle-UX batch after 1.0: the first four bullets are the new work, and the bullets after them describe what 1.0, 0.99, 0.98, 0.97 and 0.96 introduced and this release carries in full.
 
-- Settings polish: music-source row actions fold behind a more menu; online cover fill gains a per-pass progress bar with processed / total / resolved / pending counts and polls while a fill is running; maintenance, backup and restore, data cleanup and lyric cleanup each get their own busy state and in-progress label; the connect card moves into administrator and preferences, leaving the authorization section to key management; three-language copy and settings tests follow.
+- Settings polish: music-source row actions fold behind a more menu; online cover fill gains a per-pass progress bar with processed / total / resolved / pending counts and polls while a fill is running; maintenance, backup and restore, data cleanup and lyric cleanup each get their own busy state and in-progress label; the connect card moves into About, leaving the authorization section to key management; three-language copy and settings tests follow.
 - Draggable shuffled queues and reshuffle: a shuffled queue can be drag-reordered, with single-item moves and whole-table edits staying in shuffle mode and playing the new order; the player console gains a reshuffle button (`POST /nodes/{id}/queue/mode` with `reshuffle:true`) that anchors the current track first, re-runs Fisher-Yates and sets `position=0`, while plain mode requests stay idempotent; the Android console marks shuffled rows and the Linux terminal local console shows the playback mode and wraps prev/next at queue edges in shuffle/loop-all.
 - Front-end cache: `CACHE_VERSION` in `sw.js` reaches v74 — both branches had moved it from v73 to v74, and the merged tree keeps v74.
 - Unified release: server, Linux agent, Android core and APK, build scripts, CI, container images, MCP plugin and website downloads all use 1.01.
@@ -105,7 +105,15 @@ The agent plugin ships with the matching server release: unpack `Zephyr-HiFi-Kit
 
 ### Windows server
 
-Extract the ZIP and enter its same-named directory in PowerShell:
+Run the one-line install in PowerShell (resolves the latest Release, downloads `setup.exe`, verifies it against the release `SHA256SUMS` and installs silently):
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://zephyr.hk/install.ps1 | iex"
+```
+
+The script uses the existing per-user `Zephyr-HiFi-Kit-server-1.01-windows-amd64-setup.exe`, installing to `%LOCALAPPDATA%\Zephyr-HiFi-Kit\server` with Start Menu entries and a start-at-sign-in task — no Windows Service, no firewall or execution-policy changes — then starts the server in the foreground (`Ctrl+C` stops it). Windows amd64 only (Arm64 Windows 11 runs the x64 build via emulation; 32-bit Windows is unsupported). Because `irm | iex` cannot pass arguments, pin a version with `$env:ZEPHYR_VERSION='1.01'`; a saved copy also accepts `-Version 1.01`, `-DryRun` and `-NoStart`. See [INSTALL.md](INSTALL.md) section 2.1.
+
+For offline or restricted environments, install manually: extract the ZIP and enter its same-named directory in PowerShell:
 
 ```powershell
 Expand-Archive -LiteralPath .\Zephyr-HiFi-Kit-server-1.01-windows-amd64.zip -DestinationPath .
@@ -148,6 +156,16 @@ Windows upgrades are manual: stop playback and the server process, back up the c
 
 Install on a trusted network. The Linux template defaults to `0.0.0.0:8080`, so restrict access before startup.
 
+Run the one-line install on the server (resolves the latest Release, picks the package for the architecture, verifies it against the release `SHA256SUMS` and runs the bundled `server/install.sh`):
+
+```sh
+curl -fsSL https://zephyr.hk/install.sh | sudo bash
+```
+
+Linux amd64/arm64 only, with root and systemd required. The management edition is the default; append `--audio` for the audio edition (`curl -fsSL https://zephyr.hk/install.sh | sudo bash -s -- --audio`), pin a version with `--version 1.01`, and print the resolved URLs without installing using `--dry-run`.
+
+For offline or restricted environments, install manually:
+
 ```sh
 sudo apt-get update
 sudo apt-get install -y gnupg
@@ -157,7 +175,7 @@ sudo ./install.sh
 curl -fsS http://127.0.0.1:8080/api/v1/health
 ```
 
-For native FLAC decoding, use the audio server bundle for the host architecture and install its matching libFLAC runtime. Configuration remains in `/etc/hifihub/server.env`; state remains in `/var/lib/hifihub-server`. A headless server can be administered through an SSH local port forward and a localhost browser URL; see [INSTALL.md](INSTALL.md).
+For native FLAC decoding, use the audio server bundle for the host architecture (or add `--audio` to the one-line command above) and install its matching libFLAC runtime. Configuration remains in `/etc/hifihub/server.env`; state remains in `/var/lib/hifihub-server`. A headless server can be administered through an SSH local port forward and a localhost browser URL; see [INSTALL.md](INSTALL.md).
 
 ### Welcome and three-step setup
 

@@ -525,16 +525,12 @@
     </header>
     <div class="inst">
       <div class="inst-card rv">
-        <div class="ic-h"><span class="ic-n">A</span><h3>伺服器端 · Linux 多架構管理版</h3><span class="pill">systemd</span></div>
+        <div class="ic-h"><span class="ic-n">A</span><h3>伺服器端 · Linux amd64 / arm64</h3><span class="pill">systemd</span></div>
         <div class="code" data-copy>
           <button class="copy" type="button" aria-label="複製伺服器端安裝命令">複製</button>
-<pre><code>sudo apt-get update &amp;&amp; sudo apt-get install -y gnupg
-tar -xzf Zephyr-HiFi-Kit-server-1.01.tar.gz
-cd Zephyr-HiFi-Kit-server-1.01/server
-sudo ./install.sh
-curl -s http://127.0.0.1:8080/api/v1/health</code></pre>
+<pre><code>curl -fsSL https://zephyr.hk/install.sh | sudo bash</code></pre>
         </div>
-        <p class="ic-p">安裝器落地二進制、systemd 單元、配置、公鑰信任根與 <code>/dl</code> 分發目錄。建議在伺服器端本機開啟 <code>http://localhost:8080/</code>，或經 SSH 隧道訪問伺服器端 localhost，完成首次管理員初始化。需要加密入口時按實際 TLS 配置提供直連 HTTPS；預設值下同處私網的瀏覽器也能用明文 HTTP 完成管理操作，但僅在反向代理終止 TLS 仍不滿足管理操作門禁。</p>
+        <p class="ic-p">官網一句話腳本自動定位最新 Release（可用 <code>--version 1.01</code> 指定版本）、按架構選包，並以該 Release 的 <code>SHA256SUMS</code> 校驗後執行包內 <code>server/install.sh</code>；安裝器落地二進制、systemd 單元、配置、公鑰信任根與 <code>/dl</code> 分發目錄。僅支援 Linux amd64 / arm64，需 root 與 systemd；預設安裝管理版，音訊版追加 <code>--audio</code>（<code>curl -fsSL https://zephyr.hk/install.sh | sudo bash -s -- --audio</code>），<code>--dry-run</code> 只印出解析結果、不修改系統。離線或需手動核對時，下載下方安裝包解壓後進入 <code>server/</code> 執行 <code>sudo ./install.sh</code>。建議在伺服器端本機開啟 <code>http://localhost:8080/</code>，或經 SSH 隧道訪問伺服器端 localhost，完成首次管理員初始化。需要加密入口時按實際 TLS 配置提供直連 HTTPS；預設值下同處私網的瀏覽器也能用明文 HTTP 完成管理操作，但僅在反向代理終止 TLS 仍不滿足管理操作門禁。</p>
       </div>
       <div class="inst-card rv">
         <div class="ic-h"><span class="ic-n">B</span><h3>終端 · 每臺一條命令</h3><span class="pill cyan">架構自動識別</span></div>
@@ -545,25 +541,23 @@ curl -s http://127.0.0.1:8080/api/v1/health</code></pre>
   sudo bash -s -- --server http://&lt;伺服器端IP&gt;:8080 \
                   --token &lt;一次性令牌&gt;</code></pre>
         </div>
-        <p class="ic-p">控制台「音訊設備 → 添加終端」嚮導簽發令牌後會給出同款命令。離線環境可直接 <code>dpkg -i</code> 包內 deb。註冊成功後終端立即出現在控制台。</p>
+        <p class="ic-p">上方形態即控制台「音訊設備 → 添加終端」嚮導簽發令牌後給出的同款命令；<code>&lt;伺服器端IP&gt;</code> 與 <code>&lt;一次性令牌&gt;</code> 須換成嚮導顯示的實際伺服器端位址與令牌。離線環境可直接 <code>dpkg -i</code> 包內 deb。註冊成功後終端立即出現在控制台。</p>
       </div>
     </div>
     <div class="inst-card rv" id="windows-server">
       <div class="ic-h"><span class="ic-n">C</span><h3>伺服器端 · Windows amd64</h3><span class="pill cyan">PowerShell</span></div>
       <div class="code" data-copy>
-        <button class="copy" type="button" aria-label="複製 Windows 伺服器端啟動命令">複製</button>
-<pre><code>Expand-Archive -Path .\Zephyr-HiFi-Kit-server-1.01-windows-amd64.zip -DestinationPath .
-Set-Location .\Zephyr-HiFi-Kit-server-1.01-windows-amd64
-.\start.ps1</code></pre>
+        <button class="copy" type="button" aria-label="複製 Windows 伺服器端安裝命令">複製</button>
+<pre><code>powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://zephyr.hk/install.ps1 | iex"</code></pre>
       </div>
       <ul class="ticks">
-        <li>下載 <code>Zephyr-HiFi-Kit-server-1.01-windows-amd64.zip</code>：解壓後的根目錄同名，EXE、<code>start.ps1</code>、<code>dist/</code> 均在根目錄，不進入 <code>server/</code>。</li>
-        <li>在該目錄執行上方三條命令啟動。<code>start.ps1</code> 預設僅監聽 HTTP <code>127.0.0.1:8080</code>，ZAT 監聽 <code>0.0.0.0:7800</code>。</li>
+        <li>一句話安裝：執行上方命令，腳本自動定位最新 Release（版本可用 <code>$env:ZEPHYR_VERSION='1.01'</code> 指定），下載現有 <code>Zephyr-HiFi-Kit-server-1.01-windows-amd64-setup.exe</code>、以發布 <code>SHA256SUMS</code> 校驗後靜默安裝，再於前景啟動（<code>Ctrl+C</code> 停止）。僅支援 Windows amd64；ARM64 Windows 11 走系統 x64 模擬，32 位 Windows 不支援。發佈集沒有 Windows 音訊版，<code>--audio</code> 僅 Linux 提供。</li>
+        <li>該 <code>setup.exe</code> 即下方安裝程式：按目前使用者裝到 <code>%LOCALAPPDATA%\Zephyr-HiFi-Kit\server</code>，提供開始功能表入口與預設勾選的登入自啟，不註冊 Windows 服務、不改防火牆與執行原則，解除安裝只刪程式目錄並保留資料目錄。<code>irm | iex</code> 無法直接傳參，保存腳本後可用 <code>-Version 1.01</code>、<code>-DryRun</code>、<code>-NoStart</code>。</li>
+        <li>離線或手動：下載 <code>Zephyr-HiFi-Kit-server-1.01-windows-amd64.zip</code> 解壓，根目錄同名，EXE、<code>start.ps1</code>、<code>dist/</code> 均在根目錄，不進入 <code>server/</code>；在該目錄執行 <code>.\start.ps1</code>。<code>start.ps1</code> 預設僅監聽 HTTP <code>127.0.0.1:8080</code>，ZAT 監聽 <code>0.0.0.0:7800</code>。</li>
         <li>首次使用先在本機開 <code>http://localhost:8080/</code> 設定管理員並登入；管理員初始化只認本機 localhost。</li>
         <li>要區域網路接入：啟動前設定 <code>$env:HIFIHUB_LISTEN='0.0.0.0:8080'</code>，並按需配置防火牆，僅向可信終端開放所需連接埠。管理分層門禁與 Linux 版相同（直連 HTTPS，或預設 <code>HIFIHUB_ADMIN_ALLOW_HTTP=true</code> 時接受私網明文 HTTP，共用網路建議 HTTPS）；擴大監聽範圍或僞造代理頭都不能規避認證，遠程管理建議走 SSH 隧道。</li>
         <li>本機播放依真實枚舉列出本機目前的輸出（Windows 活動端點、Linux <code>hw:C,D</code> 與 PipeWire/Pulse sink），未選擇時走系統預設輸出，不占終端席位，支援佇列、暫停/恢復、定位、停止、軟體音量與 EQ；直接支援 S16LE 與最多雙聲道，其他 PCM/DSD 由 ffmpeg 轉換，不支援 MQA/DoP 位元完美直通。</li>
         <li>遠程播放依所選伺服器端／終端構建而定，原生 DSD 傳輸尚未實現；完整解碼與位元完美矩陣見 <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/README.zh-Hant.md">README.zh-Hant.md</a> 與 <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md">INSTALL.md</a>。</li>
-        <li>不想手工解壓：同版另有一個 <code>Zephyr-HiFi-Kit-server-1.01-windows-amd64-setup.exe</code>，裝的就是這個 ZIP 的目錄內容，按目前使用者安裝，提供開始功能表入口與選用的登入自啟，不註冊服務、不改防火牆與執行原則，解除安裝只刪程式目錄並保留資料目錄。詳見 <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md">INSTALL.md</a> 2.10。</li>
       </ul>
       <div class="dl-stack">
       <a class="dl-item" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.01/Zephyr-HiFi-Kit-server-1.01-windows-amd64.zip">
@@ -602,7 +596,7 @@ Set-Location .\Zephyr-HiFi-Kit-server-1.01-windows-amd64
             </span>
           </div>
         </div>
-        <div class="dl-note">管理版解壓根目錄為 <code>Zephyr-HiFi-Kit-server-1.01/</code>，進入 <code>server/</code> 執行安裝。Linux 音訊版採用 libFLAC 解碼，<code>server/dist/</code> 內為音訊 deb；音訊終端才提供 ALSA 播放。NAS（威聯通 / 群暉 / TrueNAS / Unraid）容器鏡像為 <code>ghcr.io/eyebright/zephyr-hifi-kit-server:1.01</code>，部署步驟見 INSTALL.md；鏡像與下載包以自動驗證結果為準。</div>
+        <div class="dl-note">管理版解壓根目錄為 <code>Zephyr-HiFi-Kit-server-1.01/</code>，手動安裝時進入 <code>server/</code> 執行安裝；官網一句話命令預設安裝管理版，加 <code>--audio</code> 選音訊版。Linux 音訊版採用 libFLAC 解碼，<code>server/dist/</code> 內為音訊 deb；音訊終端才提供 ALSA 播放。NAS（威聯通 / 群暉 / TrueNAS / Unraid）容器可用下方 docker run 或 <code>packaging/docker/compose.yml</code> 部署。</div>
       </div>
       <div class="dl-card rv">
         <div class="dl-h">
@@ -639,6 +633,19 @@ Set-Location .\Zephyr-HiFi-Kit-server-1.01-windows-amd64
         </div>
         <div class="dl-note">上方直接下載的 Linux deb 均為管理版，不含 ALSA 播放。真實播放請選擇 amd64 / arm64 / armhf 音訊終端 tar.gz，解壓後安裝包內 deb。一鍵入網按架構獲取伺服器端 <code>/dl/</code> 中的終端包，播放能力取決於伺服器端分發的是管理版還是音訊版。請從已登入控制台獲取安裝命令與一次性令牌；離線安裝可用 <code>dpkg -i</code>。安卓安裝 APK 後填伺服器端地址與一次性令牌即入網。</div>
       </div>
+    </div>
+    <div class="inst-card rv" id="container">
+      <div class="ic-h"><span class="ic-n">D</span><h3>容器 · NAS / Docker</h3><span class="pill">ghcr.io</span></div>
+      <div class="code" data-copy>
+        <button class="copy" type="button" aria-label="複製容器執行命令">複製</button>
+<pre><code>docker run -d --name zephyr-hifi-kit \
+  --restart unless-stopped \
+  -p 8080:8080 -p 7800:7800 \
+  -v /srv/zephyr/data:/data \
+  -v /srv/music:/mnt/zephyr:ro \
+  ghcr.io/eyebright/zephyr-hifi-kit-server:1.01</code></pre>
+      </div>
+      <p class="ic-p">鏡像自帶 libFLAC、ffmpeg 與 <code>cliairplay</code>，狀態全部落在 <code>/data</code> 卷（分發集放 <code>/data/dist</code>）；宿主端先掛載 NAS，再以唯讀 bind 提供給容器。HTTP 8080 與 ZAT 7800 只對可信網段開放，容器以更換鏡像並保留 <code>/data</code> 升級，也可參考倉庫 <code>packaging/docker/compose.yml</code> 使用 compose。詳見 <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md">INSTALL.md</a> 第 8 節。</p>
     </div>
     <div class="dl-docs">
       <a class="dl-item rv" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/tag/v1.01" target="_blank" rel="noopener">

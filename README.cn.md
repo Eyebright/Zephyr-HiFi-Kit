@@ -12,7 +12,7 @@ Zephyr HiFi Kit 把音乐文件、曲库和本地或网络播放设备连接起�
 
 1.01 是 1.0 之后的设置页打磨与随机队列交互批次：前四条是本版新增，其余条目为 1.0/0.99/0.98/0.97/0.96 引入、本版本全盘保留的内容。
 
-- 设置页继续打磨：音乐源行操作收进「更多…」菜单，封面在线补全增加本轮进度条与「已处理 / 总数 / 已解决 / 待重试」摘要并在补全进行中轮询刷新；维护、备份与恢复、数据清理与歌词清理拆分为各自独立的忙碌态并显示对应处理中文案；连接信息卡并入「管理员与偏好」，授权信息分区只保留密钥管理；三语词条与设置页测试同步更新。
+- 设置页继续打磨：音乐源行操作收进「更多…」菜单，封面在线补全增加本轮进度条与「已处理 / 总数 / 已解决 / 待重试」摘要并在补全进行中轮询刷新；维护、备份与恢复、数据清理与歌词清理拆分为各自独立的忙碌态并显示对应处理中文案；连接信息卡并入「关于我们」，授权信息分区只保留密钥管理；三语词条与设置页测试同步更新。
 - 随机队列拖动与重新随机：随机播放中的队列允许直接拖动调整顺序，单条移动与整表改写都保持 shuffle 模式并按新顺序播放；播放控制台新增「重新随机」按钮，调用 `POST /nodes/{id}/queue/mode` 带 `reshuffle:true`，当前曲锚定首位后重新 Fisher-Yates 并置 `position=0`，普通模式请求仍保持幂等；安卓控制台队列行标注「随机播放中」，Linux 终端本地控制台显示播放模式并在随机/列表循环下允许上一首/下一首边界环绕。
 - 前端缓存：`sw.js` 的 `CACHE_VERSION` 升到 v74——两条分支都把缓存从 v73 升到 v74，合流后统一为 v74。
 - 统一发布：服务端、Linux Agent、安卓核心与 APK、构建脚本、CI、容器镜像、MCP 插件及官网下载入口统一为 1.01。
@@ -104,7 +104,15 @@ Zephyr HiFi Kit 把音乐文件、曲库和本地或网络播放设备连接起�
 
 ### Windows 服务端
 
-解压 ZIP，在 PowerShell 中进入解压后的同名目录：
+在 PowerShell 中执行一句话安装（自动定位最新 Release、下载 `setup.exe` 并按发布 `SHA256SUMS` 校验后静默安装）：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://zephyr.hk/install.ps1 | iex"
+```
+
+脚本使用现有 `Zephyr-HiFi-Kit-server-1.01-windows-amd64-setup.exe`，按当前用户安装到 `%LOCALAPPDATA%\Zephyr-HiFi-Kit\server`，创建开始菜单入口与登录自启，不注册 Windows 服务、不改防火墙与执行策略；装完后在前台启动服务端，`Ctrl+C` 停止。仅支持 Windows amd64（ARM64 Windows 11 走 x64 模拟，不支持 32 位）；`irm | iex` 无法直接传参，指定版本用 `$env:ZEPHYR_VERSION='1.01'`，保存脚本后也可用 `-Version 1.01`、`-DryRun`、`-NoStart`。详见 [INSTALL.md](INSTALL.md) 2.1。
+
+离线或受限环境可手动安装：解压 ZIP，在 PowerShell 中进入解压后的同名目录：
 
 ```powershell
 Expand-Archive -LiteralPath .\Zephyr-HiFi-Kit-server-1.01-windows-amd64.zip -DestinationPath .
@@ -122,6 +130,16 @@ Set-Location .\Zephyr-HiFi-Kit-server-1.01-windows-amd64
 
 在可信网络环境安装；默认 Linux 模板监听 `0.0.0.0:8080`，应先限制网络入口。
 
+在服务端机器上执行一句话安装（自动定位最新 Release、按架构选择安装包、用发布 `SHA256SUMS` 校验后执行包内 `server/install.sh`）：
+
+```sh
+curl -fsSL https://zephyr.hk/install.sh | sudo bash
+```
+
+仅支持 Linux amd64/arm64，需要 root 与 systemd；默认安装管理版，音频版追加 `--audio`（`curl -fsSL https://zephyr.hk/install.sh | sudo bash -s -- --audio`），指定版本用 `--version 1.01`，只看解析结果用 `--dry-run`。
+
+离线或受限环境可手动安装：
+
 ```sh
 sudo apt-get update
 sudo apt-get install -y gnupg
@@ -131,7 +149,7 @@ sudo ./install.sh
 curl -fsS http://127.0.0.1:8080/api/v1/health
 ```
 
-需要服务端原生 FLAC 解码时改用匹配架构的音频包，并安装匹配的 libFLAC 运行库。无桌面的 Linux 机器可使用 SSH 本地端口转发，在浏览器通过 localhost 完成首次设置；详见安装指南。
+需要服务端原生 FLAC 解码时改用匹配架构的音频包（或上面一句话命令加 `--audio`），并安装匹配的 libFLAC 运行库。无桌面的 Linux 机器可使用 SSH 本地端口转发，在浏览器通过 localhost 完成首次设置；详见安装指南。
 
 ### 欢迎页与三步引导
 

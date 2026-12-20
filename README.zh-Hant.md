@@ -12,7 +12,7 @@ Zephyr HiFi Kit 把音樂檔案、曲庫與本機或網路播放設備接在一�
 
 1.01 是 1.0 之後的設定頁打磨與隨機佇列互動批次：前四條是本版新增，其餘條目為 1.0/0.99/0.98/0.97/0.96 引入、本版本全盤保留的內容。
 
-- 設定頁繼續打磨：音樂來源列操作收進「更多…」選單，封面線上補全增加本輪進度條與「已處理 / 總數 / 已解決 / 待重試」摘要並在補全進行中輪詢刷新；維護、備份與還原、資料清理與歌詞清理拆分為各自獨立的忙碌狀態並顯示對應處理文案；連線資訊卡併入「管理員與偏好」，授權資訊分區只保留金鑰管理；三語詞條與設定頁測試同步更新。
+- 設定頁繼續打磨：音樂來源列操作收進「更多…」選單，封面線上補全增加本輪進度條與「已處理 / 總數 / 已解決 / 待重試」摘要並在補全進行中輪詢刷新；維護、備份與還原、資料清理與歌詞清理拆分為各自獨立的忙碌狀態並顯示對應處理文案；連線資訊卡併入「關於我們」，授權資訊分區只保留金鑰管理；三語詞條與設定頁測試同步更新。
 - 隨機佇列拖動與重新隨機：隨機播放中的佇列允許直接拖動調整順序，單條移動與整表改寫都保持 shuffle 模式並依新順序播放；播放主控台新增「重新隨機」按鈕，呼叫 `POST /nodes/{id}/queue/mode` 帶 `reshuffle:true`，目前曲目錨定首位後重新 Fisher-Yates 並設 `position=0`，一般模式請求仍保持冪等；Android 主控台佇列列標註「隨機播放中」，Linux 終端本機主控台顯示播放模式並在隨機／列表循環下允許上一首／下一首邊界環繞。
 - 前端快取：`sw.js` 的 `CACHE_VERSION` 升到 v74——兩條分支都把快取從 v73 升到 v74，合流後統一為 v74。
 - 統一發布：伺服器端、Linux Agent、Android 核心與 APK、建置腳本、CI、容器映像、MCP 插件與官網下載入口一律為 1.01。
@@ -105,7 +105,15 @@ Zephyr HiFi Kit 把音樂檔案、曲庫與本機或網路播放設備接在一�
 
 ### Windows 伺服器端
 
-解開 ZIP，在 PowerShell 中進入解壓後的同名目錄：
+在 PowerShell 中執行一句話安裝（自動定位最新 Release、下載 `setup.exe` 並依發布 `SHA256SUMS` 校驗後靜默安裝）：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://zephyr.hk/install.ps1 | iex"
+```
+
+腳本使用現有的 `Zephyr-HiFi-Kit-server-1.01-windows-amd64-setup.exe`，按目前使用者安裝到 `%LOCALAPPDATA%\Zephyr-HiFi-Kit\server`，建立開始功能表入口與登入自啟，不註冊 Windows 服務、不改防火牆與執行原則；裝完後在前景啟動伺服器端，`Ctrl+C` 停止。僅支援 Windows amd64（ARM64 Windows 11 走 x64 模擬，不支援 32 位）；`irm | iex` 無法直接傳參，指定版本用 `$env:ZEPHYR_VERSION='1.01'`，保存腳本後也可用 `-Version 1.01`、`-DryRun`、`-NoStart`。詳見 [INSTALL.md](INSTALL.md) 2.1。
+
+離線或受限環境可手動安裝：解開 ZIP，在 PowerShell 中進入解壓後的同名目錄：
 
 ```powershell
 Expand-Archive -LiteralPath .\Zephyr-HiFi-Kit-server-1.01-windows-amd64.zip -DestinationPath .
@@ -125,6 +133,16 @@ Windows 發行組合裡的 `dist/` 是管理版終端分發包。要真的用 Li
 
 請在可信網路環境安裝。Linux 範本預設監聽 `0.0.0.0:8080`，啟動前先限制網路入口。
 
+在伺服器端機器上執行一句話安裝（自動定位最新 Release、依架構挑選安裝包、以發布 `SHA256SUMS` 校驗後執行包內 `server/install.sh`）：
+
+```sh
+curl -fsSL https://zephyr.hk/install.sh | sudo bash
+```
+
+僅支援 Linux amd64/arm64，需要 root 與 systemd；預設安裝管理版，音訊版追加 `--audio`（`curl -fsSL https://zephyr.hk/install.sh | sudo bash -s -- --audio`），指定版本用 `--version 1.01`，只看解析結果用 `--dry-run`。
+
+離線或受限環境可手動安裝：
+
 ```sh
 sudo apt-get update
 sudo apt-get install -y gnupg
@@ -134,7 +152,7 @@ sudo ./install.sh
 curl -fsS http://127.0.0.1:8080/api/v1/health
 ```
 
-需要伺服器端原生 FLAC 解碼時，改用相符架構的音訊版包，並安裝對應的 libFLAC 執行期函式庫。設定留在 `/etc/hifihub/server.env`，狀態留在 `/var/lib/hifihub-server`。沒有桌面的 Linux 機器可以用 SSH 本機埠轉發，在瀏覽器以 localhost 完成首次設定；詳見安裝指南。
+需要伺服器端原生 FLAC 解碼時，改用相符架構的音訊版包（或上面一句話命令加 `--audio`），並安裝對應的 libFLAC 執行期函式庫。設定留在 `/etc/hifihub/server.env`，狀態留在 `/var/lib/hifihub-server`。沒有桌面的 Linux 機器可以用 SSH 本機埠轉發，在瀏覽器以 localhost 完成首次設定；詳見安裝指南。
 
 ### 歡迎頁與三步驟引導
 
