@@ -1720,20 +1720,18 @@ function settingsPaintCoverFill() {
   if (cf.auto_fill) status.push(settingsT("扫描后自动补全"));
   if (cf.deezer) status.push(settingsT("Deezer 兜底已开启"));
   if (!status.length) status.push(settingsT("在线补图已关闭"));
-  const tiles = [
-    ["albums_missing", "待补专辑"],
-    ["queued", "已入队"],
-    ["running", "正在处理"],
-    ["pending", "等待中"],
-    ["manual", "手动标记"],
-    ["resolved", "已解决"],
-    ["disabled", "已禁用"],
-    ["reviewed", "已审阅"],
-    ["online_covers", "在线封面"]
-  ];
-  const grid = tiles.map(([key, label]) => settingsHTML`<div class="settings-count"><span>${esc(settingsT(label))}</span><strong>${typeof cf[key] === "number" && Number.isFinite(cf[key]) && cf[key] >= 0 ? esc(settingsNumber(cf[key])) : "—"}</strong></div>`).join("");
-  el.innerHTML = settingsHTML`<h4>${settingsT("在线补全")}</h4><p class="settings-small">${esc(status.join(" · "))}</p>
+  // S3: five steady-state tiles stay on the surface; the four low-traffic bookkeeping
+  // counters fold into a 详情 row, and the min_score/batch parameters the fill worker
+  // already reports make 立即补全 predictable (threshold + per-round batch).
+  const showTile = key => settingsHTML`<div class="settings-count"><span>${esc(settingsT(TILE_LABELS[key]))}</span><strong>${Number.isFinite(cf[key]) && cf[key] >= 0 ? esc(settingsNumber(cf[key])) : "—"}</strong></div>`;
+  const TILE_LABELS = { albums_missing: "待补专辑", queued: "已入队", running: "正在处理", pending: "等待中", online_covers: "在线封面", manual: "手动标记", resolved: "已解决", disabled: "已禁用", reviewed: "已审阅" };
+  const params = [];
+  if (Number.isFinite(cf.min_score)) params.push(settingsT("自动匹配阈值 {score} 分 · 每轮至多 {batch} 张", { score: settingsNumber(cf.min_score), batch: Number.isFinite(cf.batch) ? settingsNumber(cf.batch) : settingsNumber(0) }));
+  const grid = ["albums_missing", "queued", "running", "pending", "online_covers"].map(showTile).join("");
+  const detailGrid = ["manual", "resolved", "disabled", "reviewed"].map(showTile).join("");
+  el.innerHTML = settingsHTML`<h4>${settingsT("在线补全")}</h4><p class="settings-small">${esc([...status, ...params].join(" · "))}</p>
     <div class="settings-count-grid">${grid}</div>
+    <details class="settings-advanced settings-cover-fill-details"><summary>${esc(settingsT("详情"))}</summary><div class="settings-count-grid">${detailGrid}</div></details>
     <div class="settings-maintenance-row"><div><strong>${settingsT("立即补全封面")}</strong><p>${settingsT("把缺封面的专辑加入后台补图队列，按节奏联网查找；不覆盖已有封面。")}</p></div><span class="acts">${settingsButton("settings-cover-fill-run", SETTINGS.busy.has(SETTINGS_COVER_FILL_TASK) ? "正在入队…" : "立即补全封面", { admin: true, task: SETTINGS_COVER_FILL_TASK, icon: "refresh" })}</span></div>
     <div class="settings-maintenance-row"><div><strong>${settingsT("回滚在线封面")}</strong><p>${settingsT("只删在线补来的封面，保留专辑自带与已审阅的。")}</p></div><span class="acts">${settingsButton("settings-cover-fill-reset", "回滚在线封面…", { admin: true, task: SETTINGS_COVER_FILL_TASK, className: "danger sm" })}</span></div>`;
 }

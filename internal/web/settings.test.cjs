@@ -1673,6 +1673,36 @@ test("the cover fill card re-queues missing albums and rolls back online covers"
   assert.equal(h.run("SETTINGS.busy.has('cover-fill')"), false, "the busy flag is released after the reset");
 });
 
+// S3 rebalance: five steady tiles on the surface, the four bookkeeping counters folded
+// into a 详情 row, and the worker's min_score/batch reported so 立即补全 is predictable.
+test("the cover fill card folds bookkeeping counters and shows the fill parameters", async () => {
+  const h = harness(); h.open("maintenance");
+  h.run("SETTINGS.session={authenticated:true};toast=()=>{}");
+  h.fetchHandler = route => {
+    if (route === "/api/v1/settings/maintenance") return response({ counts: maintenanceCounts, cover_fill: coverFillStatus });
+    throw new Error("unexpected request " + route);
+  };
+  await h.run("settingsRefreshMaintenance(() => true)");
+  const panel = h.elements.get("#settings-cover-fill-body").innerHTML;
+  const [surface, folded] = panel.split('<details class="settings-advanced settings-cover-fill-details">');
+  assert.ok(folded.includes("</details>"), "the bookkeeping tiles sit behind a details row");
+  assert.match(folded, /^<summary>详情<\/summary>/);
+  for (const label of ["待补专辑", "已入队", "正在处理", "等待中", "在线封面"]) assert.match(surface, new RegExp("<span>" + label + "</span>"), label + " stays on the surface");
+  for (const label of ["手动标记", "已解决", "已禁用", "已审阅"]) {
+    assert.doesNotMatch(surface, new RegExp("<span>" + label + "</span>"), label + " is folded away");
+    assert.match(folded, new RegExp("<span>" + label + "</span>"), label + " stays readable inside");
+  }
+  assert.equal((surface.match(/class="settings-count"/g) || []).length, 5, "the surface keeps at most five tiles");
+  assert.match(panel, /自动匹配阈值 70 分 · 每轮至多 10 张/, "the reported threshold and batch ride the status line");
+  // The English console translates the folded row and the parameter line, too.
+  h.run("I18n.setPreference('en')");
+  await h.run("settingsRefreshMaintenance(() => true)");
+  const english = h.elements.get("#settings-cover-fill-body").innerHTML;
+  assert.match(english, /<summary>Details<\/summary>/);
+  assert.match(english, /Automatic matching requires a score of 70; up to 10 albums per round/);
+  assert.doesNotMatch(english.replace(/\s+/g, " "), /[㐀-鿿]/, "no leftover simplified Chinese in the rebalanced card");
+});
+
 // The cover fill card is authored in simplified Chinese and translated by literal, so an English
 // console that still shows a sentence from the source means a missing dictionary entry.
 test("the cover fill card speaks every console language", async () => {

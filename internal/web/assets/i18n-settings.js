@@ -625,6 +625,8 @@ const SETTINGS_I18N_ENTRIES = {
   "已禁用": ["已禁用", "Disabled"],
   "已审阅": ["已審閱", "Reviewed"],
   "在线封面": ["線上封面", "Online covers"],
+  "详情": ["詳情", "Details"],
+  "自动匹配阈值 {score} 分 · 每轮至多 {batch} 张": ["自動匹配閾值 {score} 分 · 每輪至多 {batch} 張", "Automatic matching requires a score of {score}; up to {batch} albums per round"],
   "立即补全封面": ["立即補全封面", "Fill covers now"],
   "正在入队…": ["正在入隊…", "Enqueuing…"],
   "回滚在线封面": ["復原線上封面", "Roll back online covers"],
