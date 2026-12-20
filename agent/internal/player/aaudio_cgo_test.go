@@ -33,11 +33,18 @@ func TestAAudioLoopback(t *testing.T) {
 			}
 			bpf := format.BytesPerSample() * 2
 			pcm := make([]byte, 4800*bpf) // 100 ms of silence
+			// Shared mode folds the system mixer gaps into getXRunCount, so the
+			// absolute number is device-dependent; what must hold everywhere is
+			// that the accumulated counter never walks backwards across a write.
+			before := p.Underruns()
 			if err := p.Write(pcm); err != nil {
 				t.Fatalf("write: %v", err)
 			}
 			if err := p.Drain(); err != nil {
 				t.Fatalf("drain: %v", err)
+			}
+			if after := p.Underruns(); after < before {
+				t.Fatalf("xrun counter went backwards across a write: %d -> %d", before, after)
 			}
 		})
 	}

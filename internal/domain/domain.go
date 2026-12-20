@@ -392,6 +392,8 @@ const (
 	CommandAgentUpgrade = "agent-upgrade"
 	CommandAptSource    = "apt-source"
 	CommandAptInstall   = "apt-install"
+	// V9/T22: tail the terminal's own agent journal for remote diagnosis.
+	CommandAgentLogs = "agent-logs"
 )
 
 // Command is a queued server->agent instruction and its eventual result.
@@ -477,6 +479,14 @@ type NodeUpdateState struct {
 	LastAttempt int64  `json:"last_attempt,omitempty"`
 	CommandID   string `json:"command_id,omitempty"`
 	Detail      string `json:"detail,omitempty"`
+	// Stage is the machine-readable agent-upgrade step the last command reached (or
+	// failed in): download|verify|dpkg|restart. Empty until a result is reported.
+	Stage string `json:"stage,omitempty"`
+	// AvailableVersion is set for Android terminals that auto-converge never drives:
+	// the newest APK the operator has published, when it is ahead of the version the
+	// terminal last reported. The in-app prompt is the user's to confirm, so this node
+	// reaches "await_confirm" rather than being pushed.
+	AvailableVersion string `json:"available_version,omitempty"`
 }
 
 // OSPackage is one upgradable OS package reported by the agent.

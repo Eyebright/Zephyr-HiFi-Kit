@@ -40,7 +40,7 @@ func (s *Service) Create(nodeID, typ string, params domain.CommandParams) (domai
 	var c domain.Command
 	switch typ {
 	case domain.CommandOSCheck, domain.CommandOSUpgrade, domain.CommandNetdiag, domain.CommandAgentUpgrade,
-		domain.CommandAptSource, domain.CommandAptInstall:
+		domain.CommandAptSource, domain.CommandAptInstall, domain.CommandAgentLogs:
 	default:
 		return c, fmt.Errorf("无效的命令类型：%s", typ)
 	}

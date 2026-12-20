@@ -160,6 +160,7 @@ function harness(t) {
         if (pathname === "/nodes") return h.nodes;
         if (pathname === "/playback/devices") return h.devices;
         if (pathname === "/tracks" || pathname === "/playlists") return [];
+        if (pathname === "/library/browse") return { category: "tracks", page: 1, page_size: 200, total: 0, items: [] };
         if (pathname.startsWith("/tracks/")) return { id: decodeURIComponent(pathname.slice(8)), cover_hash: "cover-" + pathname.slice(8) };
         if (/^\/playlists\/[^/]+$/.test(pathname)) return { id: decodeURIComponent(pathname.slice(11)), name: "Playlist", items: [] };
         if (pathname === "/listening") return { listen_ms: 3000, track_count: 1, album_count: 1, artist_count: 1, unmeasured_plays: 0, genres: [], artists: [], recent_albums: [] };
@@ -172,12 +173,33 @@ function harness(t) {
         }
         if (pathname.endsWith("/stop")) assert.fail("stop must use POST");
       }
-      const write = pathname.match(/^\/nodes\/([^/]+)\/(play|stop|pause|resume|seek|volume|sleep|queue|queue\/(prev|next|mode|jump|enqueue|batch))$/);
+      const write = pathname.match(/^\/nodes\/([^/]+)\/(play|stop|pause|resume|seek|volume|sleep|queue|queue\/(prev|next|mode|jump|enqueue|batch|remove|move))$/);
       if (write && ["POST", "PUT", "DELETE"].includes(method)) {
-        const action = write[2], key = new URLSearchParams(query).get("device_key");
+        const action = write[2], key = new URLSearchParams(query).get("device_key") || body?.device_key;
         if (["pause", "resume", "stop", "queue/prev", "queue/next", "queue/jump"].includes(action) || (action === "sleep" && method === "DELETE")) assert.ok(key, action + " must carry device_key");
         else assert.ok(body?.device_key, action + " must carry device_key");
         if (action === "queue/jump") assert.equal(body?.device_key, undefined, "queue jump reads its target from the query");
+        if (action === "queue/remove" || action === "queue/move") {
+          // Emulate the server-side single-item verbs so optimistic panels see
+          // the same stored state the real endpoint would answer with.
+          const q = h.queues[key] || { tracks: [], position: 0 };
+          const tracks = (q.tracks || []).slice();
+          const current = tracks[q.position || 0];
+          if (action === "queue/remove") {
+            tracks.splice(body.index, 1);
+            let position = q.position || 0;
+            if (body.index < position) position--;
+            position = tracks.length ? Math.max(0, Math.min(position, tracks.length - 1)) : 0;
+            h.queues[key] = { ...q, tracks, position };
+            return { queue: h.queues[key], session_id: "" };
+          }
+          const [moved] = tracks.splice(body.from, 1);
+          tracks.splice(Math.max(0, Math.min(body.to, tracks.length)), 0, moved);
+          let position = current !== undefined ? tracks.indexOf(current) : -1;
+          if (position < 0) position = q.position || 0;
+          h.queues[key] = { ...q, tracks, position };
+          return { queue: h.queues[key] };
+        }
         return {};
       }
       if (method === "POST" && /^\/playlists\/[^/]+\/push$/.test(pathname)) return {};
@@ -276,6 +298,13 @@ function dragMarked(h, idx) {
   return h.run(`$('#ply-qlist').querySelectorAll('.q-row').filter(function (el) { return el.dataset.idx === "${idx}"; })[0].classList.contains("q-drag")`);
 }
 function queueIds(h, key = "a::hw:1") { return h.json(`(S.nodeQueue['${key}'].tracks || []).map(function (t) { return t.track_id; })`); }
+// Every way the console may rewrite the stored queue: the whole-table PUT for a
+// multi-row permutation, and the single-item verbs for one row's move/remove.
+function queueWriteCall(c) {
+  const path = c.route.split("?")[0];
+  return (c.method === "PUT" && path === "/nodes/a/queue") ||
+    (c.method === "POST" && /\/nodes\/a\/queue\/(move|remove)$/.test(path));
+}
 
 test("language changes preserve live playback controls, pending work and selected metadata", async t => {
   const h = harness(t); await h.live();
@@ -404,6 +433,24 @@ test("same-target refresh shares one promise and one-second playback ticks never
   assert.equal(h.count("/nodes"), 0); assert.equal(h.count("/playback/devices"), 0);
   assert.equal(h.count(deviceRoute("a", "play")), 61); assert.equal(h.count(deviceRoute("a", "queue")), 61);
   assert.ok(h.calls.every(c => [deviceRoute("a", "play"), deviceRoute("a", "queue")].includes(c.route)));
+});
+
+// F3: /nodes is served by the console-wide readNodes() single-flight reader. Two refreshes that
+// overlap must join one in-flight GET, and once it settles the slot is cleared so a later read
+// issues a fresh request rather than reusing a stale fleet list.
+test("two concurrent fleet reads share one /nodes GET and a settled read refetches", async t => {
+  const h = harness(t); await h.live(); h.calls.length = 0;
+  const pending = deferred();
+  h.override = (method, route) => route === "/nodes" ? pending.promise : undefined;
+  const first = h.run("readNodes()"), second = h.run("readNodes()");
+  assert.equal(first, second, "the second reader joins the in-flight /nodes GET");
+  assert.equal(h.count("/nodes"), 1, "only one request leaves the reader");
+  pending.resolve([{ node_id: "a" }]);
+  assert.deepEqual(JSON.parse(JSON.stringify(await first)), [{ node_id: "a" }]);
+  h.override = null;
+  // Settled: a new read must hit the network again instead of replaying the resolved promise.
+  await h.run("readNodes()");
+  assert.equal(h.count("/nodes"), 2, "a settled slot is dropped and the next read refetches");
 });
 
 test("device events use one stream and ignore duplicate revisions, empty IDs and reconnects without redraw", async t => {
@@ -988,6 +1035,66 @@ test("the console renders the queue metadata carried by the live status", async 
   assert.match(h.el("ply-tags").innerHTML, /Composer/);
 });
 
+test("the console surfaces endpoint underruns and the buffer water level", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  const key = deviceKey("a");
+  // A healthy stream: no badge, and the reported fill reads green on the meter.
+  h.plays[key] = h.play({ buffer_ms: 1200 });
+  await h.tick();
+  assert.equal(h.el("ply-badges").innerHTML.includes(h.run(`esc(appT("plyUnderruns", { n: 1 }))`)), false,
+    "zero underruns must not raise a badge");
+  assert.match(h.el("ply-buffer").innerHTML, /class="meter"/, "an active session shows the endpoint buffer meter");
+  assert.match(h.el("ply-buffer").innerHTML, /m-fill green" style="width:60%"/);
+  // Starvation: the warn badge carries the count and the tip; a near-empty buffer reads red.
+  h.plays[key] = h.play({ buffer_ms: 100, underruns: 3 });
+  await h.tick();
+  const badgeText = h.run(`esc(appT("plyUnderruns", { n: 3 }))`);
+  assert.equal(h.el("ply-badges").innerHTML.includes(badgeText), true, "the underrun count renders as a badge");
+  assert.equal(h.el("ply-badges").innerHTML.includes(h.run(`esc(appT("plyUnderrunTip"))`)), true,
+    "the badge explains what the count means");
+  assert.equal(h.el("ply-badges").innerHTML.includes(h.run(`esc(appT("plyUnderrunAndroidNote"))`)), false,
+    "the shared-mode caveat belongs to Android terminals only");
+  assert.match(h.el("ply-buffer").innerHTML, /m-fill red" style="width:5%"/);
+  // An Android terminal gets the mixer caveat in the same tooltip.
+  h.run("S.nodes=[{node_id:'a',arch:'android'}]");
+  await h.tick();
+  assert.equal(h.el("ply-badges").innerHTML.includes(h.run(`esc(appT("plyUnderrunAndroidNote"))`)), true,
+    "Android counts include the system mixer, and the copy must say so");
+  // Stopped or disconnected: no feed is in flight, so the meter clears.
+  h.plays[key] = h.play({ playing: false, state: "stopped", buffer_ms: 1200 });
+  await h.tick();
+  assert.equal(h.el("ply-buffer").innerHTML, "", "an idle session shows no water level");
+  h.plays[key] = h.play({ connected: false, buffer_ms: 1200 });
+  await h.tick();
+  assert.equal(h.el("ply-buffer").innerHTML, "", "a disconnected endpoint shows no water level");
+});
+
+test("the water level meter reads the end-to-end projection and only writes when it moves", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  const key = deviceKey("a");
+  h.plays[key] = h.play({ buffer_ms: 1200, buffered_ms: 400, queue_ms: 120, hw_ms: 200 });
+  await h.tick();
+  const meter = h.el("ply-buffer");
+  assert.match(meter.innerHTML, /端到端剩余/, "the projection replaces the terminal-only label");
+  assert.match(meter.innerHTML, /400 ms/, "the end-to-end figure is what is counted, not buffer_ms");
+  assert.match(meter.innerHTML, /m-fill green" style="width:67%"/, "600 ms is the full scale, not 2 s");
+  assert.match(meter.innerHTML, /其中队列 120 ms · 设备 200 ms/);
+  // A starved feed warns before it ever reaches the bottom of the bar.
+  h.plays[key] = h.play({ buffer_ms: 1200, buffered_ms: 150, queue_ms: 100, hw_ms: 50 });
+  await h.tick();
+  assert.match(meter.innerHTML, /m-fill red" style="width:25%"/);
+  // The one-second poll must not remount an unchanged meter.
+  const writes = meter.htmlWrites;
+  await h.tick(); await h.tick();
+  assert.equal(meter.htmlWrites, writes, "an identical water level must not rewrite the block");
+  // A server without the projection keeps the old meter.
+  h.plays[key] = h.play({ buffer_ms: 1200 });
+  await h.tick();
+  assert.match(meter.innerHTML, /终端缓冲/);
+  assert.match(meter.innerHTML, /m-fill green" style="width:60%"/);
+  assert.doesNotMatch(meter.innerHTML, /其中队列/);
+});
+
 test("the console's now-playing fields jump into the library browse filters", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
   const key = deviceKey("a");
@@ -1228,12 +1335,50 @@ test("reopening the same target while loading cannot paint the detached earlier 
 
 test("late optional console library data cannot repaint a newer same-target modal", async t => {
   const h = harness(t); await h.live(); const pending = deferred(); let reads = 0;
-  h.override = (_, route) => route === "/tracks" && ++reads === 1 ? pending.promise : undefined;
+  h.override = (_, route) => route === "/playlists" && ++reads === 1 ? pending.promise : undefined;
   const first = h.run("openPlayer('a::hw:1')"); await flush(); const oldRoot = h.el("ply-body");
   const second = h.run("openPlayer('a::hw:1')"); await second; const currentRoot = h.el("ply-body"), writes = currentRoot.htmlWrites;
   pending.resolve([]); await first;
   assert.equal(h.el("ply-body"), currentRoot); assert.equal(currentRoot.htmlWrites, writes); assert.equal(oldRoot.isConnected, false);
   assert.equal(h.run("PLY.deviceKey"), deviceKey("a"));
+});
+
+test("opening the player pulls no track inventory and no browse window until the add panel opens", async t => {
+  const h = harness(t); await h.live();
+  await h.run("openPlayer('a::hw:1')");
+  assert.equal(h.countPath("/tracks"), 0); assert.equal(h.countPath("/library/browse"), 0);
+  await h.tick(); await h.tick();
+  assert.equal(h.countPath("/tracks"), 0); assert.equal(h.countPath("/library/browse"), 0);
+  h.run("plyAddToggle()"); await flush();
+  assert.equal(h.countPath("/library/browse"), 1); assert.equal(h.countPath("/tracks"), 0);
+  const route = h.calls.filter(c => c.route.startsWith("/library/browse")).at(-1).route;
+  assert.match(route, /category=tracks/); assert.match(route, /page=1/); assert.match(route, /page_size=200/);
+});
+
+test("the add window pages on demand and the search box queries the browse endpoint debounced", async t => {
+  const h = harness(t); await h.live();
+  const page = n => ({ category: "tracks", page: n, page_size: 200, total: 450,
+    items: Array.from({ length: 200 }, (_, i) => ({ kind: "track", track: { id: "t" + ((n - 1) * 200 + i), title: "Song " + ((n - 1) * 200 + i), artist: "A", album: "B", codec: "FLAC", duration_ms: 1000, decodable: true } })) });
+  h.override = (method, route) => route.startsWith("/library/browse") ? page(new URLSearchParams(route.split("?")[1]).get("page")) : undefined;
+  await h.run("openPlayer('a::hw:1')");
+  h.run("plyAddToggle()"); await flush();
+  assert.equal(h.run("PLY.addWin.items.length"), 200);
+  assert.equal(h.run("PLY.addWin.total"), 450);
+  assert.match(h.el("ply-add-list").innerHTML, /data-act="ply-add-more"/);
+  assert.match(h.el("ply-add-cnt").textContent, /还有 250 首可加载/);
+  await h.run(`ACT["ply-add-more"]()`);
+  assert.equal(h.run("PLY.addWin.items.length"), 400);
+  const moreRoute = h.calls.filter(c => c.route.startsWith("/library/browse")).at(-1).route;
+  assert.match(moreRoute, /page=2/);
+  // The search box debounces into a fresh paged query instead of filtering locally.
+  h.run("S.tracks=[{id:'t0',title:'Song 0',decodable:true}]");
+  h.run(`onInput({target: Object.assign($('#ply-add-search'), { id: "ply-add-search", value: "jazz" })})`);
+  assert.equal(h.run("PLY.addWin.q"), "jazz");
+  assert.equal(h.run("PLY.addTimer") > 0, true);
+  h.now += 400; const timer = h.run("PLY.addTimer"); h.timeouts.get(timer).fn(); h.timeouts.delete(timer);
+  await flush();
+  const searchRoute = h.calls.filter(c => c.route.startsWith("/library/browse")).at(-1).route;
+  assert.match(searchRoute, /q=jazz/); assert.match(searchRoute, /page=1/);
 });
 
 test("console terminal switch synchronizes the global dock without navigating or adding a timer", async t => {
@@ -1459,17 +1604,15 @@ test("dragging a console queue row rewrites the queue and travels with the playi
   await dragRow(h, 2, { mid: () => { seen.push(dragPaint(h), dragMarked(h, 0)); } });
   assert.deepEqual(seen, ["1,2,0", true], "the rows permute while the pointer travels and the dragged row is marked");
   assert.deepEqual(queueIds(h), ["song-b", "song-c", "song-a"]);
-  const write = h.calls.filter(c => c.method === "PUT").at(-1);
-  assert.equal(write.route, "/nodes/a/queue");
-  assert.deepEqual(write.body.track_ids, ["song-b", "song-c", "song-a"]);
-  assert.equal(write.body.position, 1, "the playing index follows its track");
-  assert.equal(write.body.device_key, key);
+  const write = h.calls.filter(c => c.route === "/nodes/a/queue/move").at(-1);
+  assert.ok(write, "a single-row drag commits through the queue move verb");
+  assert.deepEqual(write.body, { from: 0, to: 2, device_key: key }, "the dragged row names its own move");
   assert.equal(h.run("QD.on"), false);
   h.calls.length = 0;
   await h.run(`onQueuePointerDown({ pointerId: 11, pointerType: "mouse", button: 0, clientY: 300, target: $('#ply-qlist').querySelectorAll('.q-row')[0].querySelector('[data-act="queue-remove"]'), preventDefault(){ throw new Error('row buttons keep their own click'); } })`);
   await h.run(`onQueuePointerMove({ pointerId: 11, pointerType: "mouse", clientY: 400, preventDefault: function () {} }); onQueuePointerUp({ pointerId: 11, pointerType: "mouse" })`);
   assert.equal(h.run("QD.armed"), false, "a press on a row button must not start a drag");
-  assert.equal(h.calls.filter(c => c.method === "PUT").length, 0);
+  assert.equal(h.calls.filter(queueWriteCall).length, 0);
   h.calls.length = 0;
   h.run(`(function () {
     var row = $('#ply-qlist').querySelectorAll('.q-row')[0];
@@ -1479,7 +1622,7 @@ test("dragging a console queue row rewrites the queue and travels with the playi
     onQueuePointerCancel({ pointerId: 13, pointerType: "mouse" });
   })()`);
   assert.deepEqual(dragPaint(h), "0,1,2", "a lost pointer paints the stored order again");
-  assert.equal(h.calls.filter(c => c.method === "PUT").length, 0, "a cancelled pointer never writes");
+  assert.equal(h.calls.filter(queueWriteCall).length, 0, "a cancelled pointer never writes");
 });
 
 test("the queue poll cannot flash an older order over a drag", async t => {
@@ -1488,17 +1631,15 @@ test("the queue poll cannot flash an older order over a drag", async t => {
   const tracks = ids => ids.map(id => ({ track_id: id }));
   h.queues[key] = { tracks: tracks(["song-a", "song-b", "song-c"]), position: 0 };
   await h.tick();
-  await dragRow(h, 2, { mid: () => { h.queues[key] = { tracks: tracks(["song-c", "song-a", "song-b"]), position: 0 }; return h.tick(); } });
-  assert.deepEqual(queueIds(h), ["song-b", "song-c", "song-a"], "the in-flight poll must be ignored");
-  h.queues[key] = { tracks: tracks(["song-a", "song-b", "song-c"]), position: 0 };
+  const flashed = [];
+  await dragRow(h, 2, { mid: () => { h.queues[key] = { tracks: tracks(["song-c", "song-a", "song-b"]), position: 0 }; return h.tick().then(() => flashed.push(queueIds(h))); } });
+  assert.deepEqual(flashed, [["song-a", "song-b", "song-c"]], "the in-flight poll must not overwrite the held queue");
+  assert.deepEqual(queueIds(h), ["song-a", "song-b", "song-c"], "the stored queue answers the write and settles the panel");
   await h.tick();
-  assert.deepEqual(queueIds(h), ["song-b", "song-c", "song-a"], "the window after the drop keeps the order just written");
-  h.now += 3000;
-  await h.tick();
-  assert.deepEqual(queueIds(h), ["song-a", "song-b", "song-c"], "polling resumes once the write is settled");
+  assert.deepEqual(queueIds(h), ["song-a", "song-b", "song-c"], "polling stays in charge once the write is settled");
 });
 
-test("a touch row needs the long press and shuffle still allows the drag", async t => {
+test("a touch row needs the long press and shuffle refuses the drag", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
   const key = deviceKey("a");
   const tracks = ids => ids.map(id => ({ track_id: id }));
@@ -1506,17 +1647,81 @@ test("a touch row needs the long press and shuffle still allows the drag", async
   await h.tick();
   await dragRow(h, 1, { type: "touch", hold: false, pointer: 5 });
   assert.deepEqual(queueIds(h), ["song-a", "song-b"], "a scrolling finger must not reorder");
-  assert.equal(h.calls.filter(c => c.method === "PUT").length, 0);
+  assert.equal(h.calls.filter(queueWriteCall).length, 0);
   await dragRow(h, 1, { type: "touch", pointer: 6 });
   assert.deepEqual(queueIds(h), ["song-b", "song-a"], "the long press starts the same drag");
   h.queues[key] = { tracks: tracks(["song-a", "song-b"]), position: 0, mode: "shuffle" };
   await h.tick(3000);
   h.calls.length = 0; h.actions.length = 0;
   await dragRow(h, 1, { type: "mouse", pointer: 7 });
-  assert.equal(h.calls.filter(c => c.method === "PUT").length, 1, "shuffle drags and commits the new order");
-  assert.deepEqual(queueIds(h), ["song-b", "song-a"], "the shuffled list accepts the reorder");
-  assert.equal(h.run("QD.armed"), false);
-  assert.ok(!h.actions.some(a => a[1] === "warn"), "shuffle no longer refuses the drag");
+  assert.equal(h.calls.filter(queueWriteCall).length, 0, "shuffle owns the order, so no drag write happens");
+  assert.deepEqual(queueIds(h), ["song-a", "song-b"], "the shuffled list refuses the reorder");
+  assert.equal(h.run("QD.armed"), false, "the refusal never arms the drag machine");
+  const warn = h.actions.filter(a => a[1] === "warn");
+  assert.equal(warn.length, 1, "shuffle answers the press with exactly one refusal toast");
+  assert.equal(warn[0][0], h.run("appT('plyShuffleReject')"));
+  assert.equal(warn[0][2].undoText, h.run("appT('plySwitchSequential')"));
+  // The refusal is one tap from a solution: its action flips the queue sequential.
+  await warn[0][2].undo();
+  const modeCall = h.calls.find(c => c.route === "/nodes/a/queue/mode");
+  assert.ok(modeCall, "the toast action posts the sequential switch");
+  assert.deepEqual(modeCall.body, { mode: "sequence", device_key: key });
+  assert.equal(h.run("S.nodeQueue['a::hw:1'].mode"), "sequence", "the refusal leaves the queue one tap from draggable");
+});
+
+test("every queue row carries a grip and shuffled rows mark it in the DOM", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  const key = deviceKey("a");
+  const tracks = ids => ids.map(id => ({ track_id: id }));
+  h.queues[key] = { tracks: tracks(["song-a", "song-b"]), position: 0 };
+  await h.tick();
+  const rows = h.el("ply-qlist").querySelectorAll(".q-row");
+  assert.equal(rows.length, 2);
+  for (const row of rows) {
+    assert.ok(row.querySelector(".q-grip"), "each row paints the persistent drag handle");
+    assert.equal(row.dataset.shuffled, undefined, "sequential rows carry no shuffled marker");
+  }
+  assert.ok(!h.el("ply-qlist").innerHTML.includes(h.run("appT('plyQueueShuffled')")), "no shuffled suffix while sequential");
+  h.queues[key] = { tracks: tracks(["song-a", "song-b"]), position: 0, mode: "shuffle" };
+  await h.tick(3000);
+  const shuffledRow = h.el("ply-qlist").querySelectorAll(".q-row")[1];
+  assert.equal(shuffledRow.dataset.shuffled, "1", "the shuffled flag rides every row for the drag gate");
+  assert.match(h.el("ply-qlist").innerHTML, new RegExp(h.run("appT('plyQueueShuffled')").replace(/[.*+?^${}()|[\]\\]/g, "\\\\$&")), "the sub line names the shuffle so the handle reads as locked");
+  assert.ok(shuffledRow.querySelector(".q-grip"), "the locked row still shows its handle, waiting for the refusal");
+});
+
+test("the touch arm answers with haptics and the lift, and survives a missing vibrate", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  const key = deviceKey("a");
+  h.queues[key] = { tracks: [{ track_id: "song-a" }, { track_id: "song-b" }], position: 0 };
+  await h.tick();
+  // The harness ships no navigator.vibrate, so every touch arm above already
+  // proved the missing-API path; here the present one must buzz once and float
+  // the row under the finger before any travel.
+  h.run("navigator.vibrate = function (ms) { globalThis.__vibes = (globalThis.__vibes || 0) + 1; globalThis.__vibeMs = ms; }");
+  h.run(`(function () {
+    var target = $('#ply-qlist').querySelectorAll('.q-row')[1];
+    onQueuePointerDown({ pointerId: 71, pointerType: "touch", button: 0, clientY: 300, target: target, preventDefault: function () {} });
+    QD.pitch = 50;
+    queueDragHold();
+  })()`);
+  assert.equal(h.run("globalThis.__vibes"), 1, "the long press commits with a single haptic tick");
+  assert.equal(h.run("globalThis.__vibeMs"), 12);
+  assert.equal(h.run("QD.on"), true, "the long press arms the drag itself");
+  const ghost = h.el("ply-qlist").querySelectorAll(".q-row").filter(r => r.dataset.idx === "1")[0];
+  assert.equal(ghost.classList.contains("q-drag"), true, "the committed row is the lifted ghost");
+  assert.match(ghost.style.transform || "", /translateY\(-12px\)/, "the row floats under the finger without any travel");
+  // A vibrate that throws (blocked autoplay-style contexts) must not kill the drag.
+  h.run("onQueuePointerUp({ pointerId: 71, pointerType: \"touch\" })"); await flush();
+  h.run("navigator.vibrate = function () { throw new Error('vibrate refused'); }");
+  h.run(`(function () {
+    var target = $('#ply-qlist').querySelectorAll('.q-row')[0];
+    onQueuePointerDown({ pointerId: 73, pointerType: "touch", button: 0, clientY: 300, target: target, preventDefault: function () {} });
+    QD.pitch = 50;
+    queueDragHold();
+  })()`);
+  assert.equal(h.run("QD.on"), true, "a throwing vibrate never cancels the arm");
+  h.run("onQueuePointerUp({ pointerId: 73, pointerType: \"touch\" })");
 });
 
 test("a press that never travels keeps the row a double click depends on", async t => {
@@ -1532,7 +1737,7 @@ test("a press that never travels keeps the row a double click depends on", async
   })()`);
   await flush();
   assert.equal(h.run("QD.armed"), false);
-  assert.equal(h.calls.filter(c => c.method === "PUT").length, 0, "a press that never moved never reorders");
+  assert.equal(h.calls.filter(queueWriteCall).length, 0, "a press that never moved never reorders");
   await h.tick();
   assert.equal(host.htmlWrites, writes, "a landing poll leaves the queue rows alone");
   assert.equal(rows()[1], row, "the row keeps the identity the double click needs");
@@ -1586,7 +1791,7 @@ test("a poll landing mid-drag cannot rebuild the rows the pointer is holding", a
     seen.push([host.htmlWrites === writes, rows()[1] === lifted, dragPaint(h)]);
   } });
   assert.deepEqual(seen, [[true, true, "1,0,2"]], "the rows survive the tick untouched");
-  assert.deepEqual(queueIds(h), ["song-b", "song-a", "song-c"]);
+  assert.deepEqual(queueIds(h), ["song-a", "song-c", "song-b"], "the settled panel answers with the stored order the move returned");
 });
 
 test("a refused queue write rebounds the rows onto the stored order", async t => {
@@ -1596,7 +1801,7 @@ test("a refused queue write rebounds the rows onto the stored order", async t =>
   await h.tick();
   const host = h.el("ply-qlist"), rows = () => host.querySelectorAll(".q-row");
   const lifted = rows()[0];
-  h.override = method => { if (method === "PUT") throw new Error("queue locked"); };
+  h.override = (_, route) => { if (route === "/nodes/a/queue/move") throw new Error("queue locked"); };
   await dragRow(h, 2, { idx: 0, pointer: 47 });
   h.override = null;
   assert.deepEqual(queueIds(h), ["song-a", "song-b", "song-c"], "the optimistic order is rolled back");
@@ -1832,8 +2037,8 @@ test("full console add reorder remove clear and playlist append keep the device 
   assert.ok(writes.every(c => c.body.device_key === "a::hw:1" || new URLSearchParams(c.route.split("?")[1] || "").get("device_key") === "a::hw:1"));
   assert.ok(writes.some(c => c.route === "/nodes/a/queue/batch" && c.body.track_ids[0] === "song-c" && c.body.next === false));
   assert.ok(writes.some(c => c.route === "/nodes/a/queue/batch" && c.body.track_ids[0] === "song-a" && c.body.next === false));
-  assert.ok(writes.some(c => c.route === "/nodes/a/queue" && c.body.track_ids.join(",") === "song-b,song-a"));
-  assert.ok(writes.some(c => c.route === "/nodes/a/queue" && c.body.track_ids.join(",") === "song-a"));
+  assert.ok(writes.some(c => c.route === "/nodes/a/queue/move" && c.body.from === 0 && c.body.to === 1), "the reorder rides the single-item move verb");
+  assert.ok(writes.some(c => c.route === "/nodes/a/queue/remove" && c.body.index === 1), "the row delete rides the single-item remove verb");
   assert.ok(writes.some(c => c.route === "/nodes/a/queue" && c.body.track_ids.length === 0));
   assert.ok(writes.some(c => c.route === deviceRoute("a", "stop")));
 });

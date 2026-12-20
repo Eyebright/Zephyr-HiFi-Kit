@@ -67,11 +67,25 @@ func TestListeningSummary(t *testing.T) {
 		t.Fatalf("genre ranks=%+v", summary.Genres)
 	}
 	wantAlbums := []HeardAlbum{
-		{Artist: "Artist", Album: "Album", LastPlayedAt: now.Add(-time.Minute).Unix(), CoverHash: "snapshot-cover", TrackCount: 2},
-		{Artist: "Other", Album: "Lost", LastPlayedAt: now.Add(-2 * time.Hour).Unix(), TrackCount: 1},
+		{Artist: "Artist", Album: "Album", LastPlayedAt: now.Add(-time.Minute).Unix(), CoverHash: "snapshot-cover", TrackCount: 2, Plays: 3},
+		{Artist: "Other", Album: "Lost", LastPlayedAt: now.Add(-2 * time.Hour).Unix(), TrackCount: 1, Plays: 1},
 	}
 	if !reflect.DeepEqual(summary.RecentAlbums, wantAlbums) {
 		t.Fatalf("historical albums=%+v, want %+v", summary.RecentAlbums, wantAlbums)
+	}
+	// 常听 ranks by play count, so the album replayed three times leads.
+	if len(summary.TopAlbums) != 2 || summary.TopAlbums[0].Album != "Album" || summary.TopAlbums[0].Plays != 3 ||
+		summary.TopAlbums[1].Album != "Lost" || summary.TopAlbums[1].Plays != 1 {
+		t.Fatalf("top albums=%+v", summary.TopAlbums)
+	}
+	// Tidying the lists must not move the numbers: hide every Album play and the
+	// rankings stay identical — the console copy sells hiding/clearing as cosmetic.
+	if _, err := st.DB.Exec(`UPDATE play_history SET hidden=1 WHERE album='Album'`); err != nil {
+		t.Fatal(err)
+	}
+	afterHide, err := s.listeningAt(1, "", now)
+	if err != nil || !reflect.DeepEqual(afterHide.RecentAlbums, wantAlbums) || !reflect.DeepEqual(afterHide.TopAlbums, summary.TopAlbums) {
+		t.Fatalf("hidden rows changed the aggregation: %+v / %+v err=%v", afterHide.RecentAlbums, afterHide.TopAlbums, err)
 	}
 	if len(summary.RecentTracks) != 3 {
 		t.Fatalf("recent tracks=%+v", summary.RecentTracks)
@@ -166,7 +180,7 @@ func TestListeningUnboundedHistoryAndEmpty(t *testing.T) {
 	if err != nil || all.TrackCount != 1005 || all.UnmeasuredPlays != 1005 || all.ListenMS != 0 || len(all.Artists) != 0 {
 		t.Fatalf("legacy duration or truncation: %+v err=%v", all, err)
 	}
-	if !reflect.DeepEqual(all.RecentAlbums, []HeardAlbum{{LastPlayedAt: now.Unix(), TrackCount: 1005}}) {
+	if !reflect.DeepEqual(all.RecentAlbums, []HeardAlbum{{LastPlayedAt: now.Unix(), TrackCount: 1005, Plays: 1005}}) {
 		t.Fatalf("unknown historical metadata must stay empty: %+v", all.RecentAlbums)
 	}
 }

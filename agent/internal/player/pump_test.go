@@ -32,9 +32,10 @@ func (f *fakePlayer) Write(pcm []byte) error {
 	f.writes++
 	return nil
 }
-func (f *fakePlayer) Drain() error { f.drained = true; return nil }
-func (f *fakePlayer) Drop() error  { f.dropped = true; return nil }
-func (f *fakePlayer) Close() error { f.closed = true; return nil }
+func (f *fakePlayer) Drain() error      { f.drained = true; return nil }
+func (f *fakePlayer) Drop() error       { f.dropped = true; return nil }
+func (f *fakePlayer) Close() error      { f.closed = true; return nil }
+func (f *fakePlayer) Underruns() uint64 { return 0 }
 
 func rampPCM(frames, channels, bps int) []byte {
 	pcm := make([]byte, frames*channels*bps)

@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"unsafe"
 
 	"hifihub/zat"
@@ -25,12 +26,21 @@ import (
 type alsaPlayer struct {
 	handle     *C.snd_pcm_t
 	frameBytes int
+	rate       int
+	// delayMS is the device-side backlog in milliseconds, sampled on the render
+	// goroutine after each write. The status loop reads the last sample instead of
+	// the handle itself: snd_pcm_delay on a handle another goroutine is closing is
+	// a use-after-free, and one sample per write is fresh enough for a 500 ms report.
+	delayMS atomic.Int64
 	// pack24to32 is set when the hw device only accepts 32-bit slots; the 24
 	// payload bits are shifted into the high bytes with zero padding.
 	pack24to32 bool
 	pack16to32 bool
 	bitPerfect bool
 	detail     string
+	// underruns counts EPIPE recoveries; the status loop reads it from another
+	// goroutine while Write keeps rendering, hence atomic.
+	underruns atomic.Uint64
 }
 
 func newPlatform() Player { return &alsaPlayer{} }
@@ -64,6 +74,7 @@ func (p *alsaPlayer) OpenBitPerfect(format zat.Format, rate, channels int, devic
 		p.Close()
 	}
 	p.pack24to32, p.pack16to32, p.bitPerfect, p.detail = false, false, false, ""
+	p.underruns.Store(0)
 	p.frameBytes = format.BytesPerSample() * channels
 	if err := p.openDevice(sf, rate, channels, device); err == nil {
 		p.bitPerfect = true
@@ -92,6 +103,32 @@ func (p *alsaPlayer) OpenBitPerfect(format zat.Format, rate, channels int, devic
 // BitPerfect reports whether the current open is a strict, non-converting path.
 func (p *alsaPlayer) BitPerfect() (bool, string) { return p.bitPerfect, p.detail }
 
+func (p *alsaPlayer) Underruns() uint64 { return p.underruns.Load() }
+
+// DelayMS reports the last sampled device backlog: frames snd_pcm_writei has
+// accepted but the DAC has not played. See DelayPlayer.
+func (p *alsaPlayer) DelayMS() int { return int(p.delayMS.Load()) }
+
+// sampleDelay records the kernel-side backlog after a write. A non-running
+// stream (XRUN, or below the start threshold) still counts what was accepted,
+// which is exactly the latency the source is pacing against; a failed query or a
+// nonsensical rate keeps the previous sample rather than reporting zero.
+func (p *alsaPlayer) sampleDelay() {
+	if p.handle == nil || p.rate <= 0 {
+		p.delayMS.Store(0)
+		return
+	}
+	var frames C.snd_pcm_uframes_t
+	if rc := C.snd_pcm_delay(p.handle, &frames); rc < 0 {
+		return
+	}
+	ms := int64(frames) * 1000 / int64(p.rate)
+	if ms < 0 || ms > 1<<30 {
+		return
+	}
+	p.delayMS.Store(ms)
+}
+
 func alsaErr(rc C.int) string { return C.GoString(C.snd_strerror(rc)) }
 
 func (p *alsaPlayer) Open(format zat.Format, rate, channels int, device string) error {
@@ -113,6 +150,7 @@ func (p *alsaPlayer) Open(format zat.Format, rate, channels int, device string) 
 		p.Close()
 	}
 	p.pack24to32, p.pack16to32, p.bitPerfect, p.detail = false, false, false, ""
+	p.underruns.Store(0)
 	p.frameBytes = format.BytesPerSample() * channels
 	if err := p.openDevice(sf, rate, channels, device); err != nil {
 		if fallback, ok := plugDevice(device); ok {
@@ -166,6 +204,8 @@ func (p *alsaPlayer) openDevice(sf C.snd_pcm_format_t, rate, channels int, devic
 		return fmt.Errorf("player: sw_params(%s): %s", device, alsaErr(rc))
 	}
 	p.handle = h
+	p.rate = rate
+	p.delayMS.Store(0)
 	return nil
 }
 
@@ -188,6 +228,7 @@ func (p *alsaPlayer) Write(pcm []byte) error {
 			unsafe.Pointer(&pcm[offset*p.frameBytes]),
 			C.snd_pcm_uframes_t(frames-offset))
 		if n == -C.EPIPE { // underrun: recover and retry
+			p.underruns.Add(1)
 			if rc := C.snd_pcm_prepare(p.handle); rc < 0 {
 				return fmt.Errorf("player: prepare after underrun: %s", alsaErr(rc))
 			}
@@ -198,6 +239,7 @@ func (p *alsaPlayer) Write(pcm []byte) error {
 		}
 		offset += int(n)
 	}
+	p.sampleDelay()
 	return nil
 }
 
@@ -208,6 +250,7 @@ func (p *alsaPlayer) Drain() error {
 	if rc := C.snd_pcm_drain(p.handle); rc < 0 {
 		return fmt.Errorf("player: snd_pcm_drain: %s", alsaErr(rc))
 	}
+	p.delayMS.Store(0)
 	return nil
 }
 
@@ -218,6 +261,7 @@ func (p *alsaPlayer) Drop() error {
 	if rc := C.snd_pcm_drop(p.handle); rc < 0 {
 		return fmt.Errorf("player: snd_pcm_drop: %s", alsaErr(rc))
 	}
+	p.delayMS.Store(0)
 	return nil
 }
 
@@ -227,5 +271,6 @@ func (p *alsaPlayer) Close() error {
 	}
 	C.snd_pcm_close(p.handle)
 	p.handle = nil
+	p.delayMS.Store(0)
 	return nil
 }

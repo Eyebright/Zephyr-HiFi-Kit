@@ -45,6 +45,8 @@ func (c *Collector) Snapshot(signatureMode string, playGate bool) map[string]any
 		"db_bytes":       c.dbBytes(),
 		"signature_mode": signatureMode,
 		"play_gate":      playGate,
+		// Per-terminal start-of-play stage histograms (T8 instrumentation).
+		"play_latency": PlayLatencySnapshot(),
 	}
 }
 

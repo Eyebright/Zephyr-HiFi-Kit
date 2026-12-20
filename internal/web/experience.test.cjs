@@ -282,6 +282,8 @@ test("the lock entry rides in the profile card once the administrator is unlocke
   assert.match(unlocked, /data-act="settings-logout"/);
   assert.match(unlocked, /会话已认证/);
   assert.match(unlocked, /HIFIHUB_LAN_ADMIN=0/, "the auto-unlock explanation follows the button");
+  // S5: that explanation now rides a details fold behind a one-line summary.
+  assert.match(unlocked, /<details class="settings-advanced settings-session-note">/, "the long note is collapsible");
   assert.match(h.run("shellSettings()"), /<section id="settings-admin"/, "the admin card stays in the skeleton so a lock can bring it back");
 });
 
@@ -485,6 +487,17 @@ test("finish completes at step 3 without waiting for a readable summary", async 
   assert.equal(await h.run("ACT['xp-finish']()"), true);
   assert.equal(h.profile.onboarding_step, 3); assert.equal(h.profile.onboarding_complete, true);
   assert.equal(h.run("S.view"), "overview");
+});
+
+test("the completion card hands the operator the connect-info block", async () => {
+  const h = harness(profile(3)); h.admin();
+  await h.run("bootstrapExperience()"); await h.run("ACT['xp-resume']()");
+  assert.equal(h.run("ACT['xp-review']()"), true);
+  const html = onboarding(h).innerHTML;
+  assert.match(html, /怎么连接/);
+  assert.match(html, /http:\/\/localhost/, "the address the operator is on is listed before any read");
+  assert.match(html, /data-act="connect-refresh"/);
+  assert.equal(h.calls.some(c => c.route === "/api/v1/settings/tls"), false, "rendering the card must not fetch");
 });
 
 test("logout invalidates in-flight progress without falsely completing or navigating", async () => {
@@ -1646,6 +1659,27 @@ test("SSH wizard installs from the address the terminal can reach, never the loo
   assert.equal(h.run("WZ.step"), 2);
 });
 
+test("a finished install names the authorization gate before the terminal joins convergence", async () => {
+  const h = wizardHarness();
+  h.run(`WZ.method='ssh'; WZ.nodeId=''; WZ.job={state:'done',steps:[{name:'connect',state:'done'},{name:'download',state:'done'},{name:'install',state:'done'},{name:'verify',state:'done'}],awaiting_authorization:true}`);
+  const gated = h.run("sshProgressHtml()");
+  assert.match(gated, /banner warn/);
+  assert.match(gated, /终端已装好，待授权后才参与收敛/);
+  // The node id is not known until the token is redeemed, so the entry falls back to
+  // the terminal list that offers the very same authorize act.
+  assert.match(gated, /data-act="nav" data-view="nodes"/);
+  assert.doesNotMatch(gated, /data-act="wz-auth"/);
+  h.run("WZ.nodeId='n-7'");
+  assert.match(h.run("sshProgressHtml()"), /data-act="wz-auth" data-id="n-7"/);
+  // An authorized (or still running) job gets no extra warning at all.
+  h.run("WZ.job={state:'done',steps:[],awaiting_authorization:false}");
+  assert.doesNotMatch(h.run("sshProgressHtml()"), /待授权后才参与收敛/);
+  h.run("WZ.job={state:'running',steps:[{name:'install',state:'running'}]}");
+  assert.doesNotMatch(h.run("sshProgressHtml()"), /banner warn/);
+  h.run("WZ.job={state:'done',steps:[],awaiting_authorization:true}; I18n.setPreference('en')");
+  assert.match(h.run("sshProgressHtml()"), /installed; it joins convergence only once authorized/);
+});
+
 test("a hand-edited server address survives re-probing and wins over the derived suggestion", async () => {
   const h = wizardHarness();
   h.sshForm();
@@ -1676,4 +1710,22 @@ test("manual install command and Android instructions use the reachable server a
   assert.equal(h.post("/nodes/token").body.arch, "arm64");
   h.run("WZ.arch='android'");
   assert.doesNotMatch(h.run("installCmd()"), /http:\/\/localhost/, "Android pairing text must not advertise the console origin either");
+});
+
+test("overlapping session refreshes join one read through the shared reader", async () => {
+  const h = harness(profile(3)); h.admin(); await h.run("bootstrapExperience()");
+  h.calls.length = 0;
+  await h.run("Promise.all([settingsRefreshSession(), settingsRefreshSession()])");
+  assert.equal(h.calls.filter(c => c.route === "/settings/session").length, 1, "the second refresh joins the in-flight read");
+  await h.run("settingsRefreshSession()");
+  assert.equal(h.calls.filter(c => c.route === "/settings/session").length, 2, "after it settles the next refresh re-reads the server");
+});
+
+test("logout leaves the settings copy, the experience copy and the shared reader on one answer", async () => {
+  const h = harness(profile(3)); h.admin(); await h.run("bootstrapExperience()");
+  assert.equal(h.run("XP.authenticated"), true);
+  await h.run("settingsLogout()");
+  assert.equal(h.run("settingsAdmin()"), false);
+  assert.equal(h.run("XP.authenticated"), false, "the experience copy flips with the settings copy");
+  assert.equal((await h.run("readSession()")).authenticated, false, "and the shared reader reports the same state");
 });

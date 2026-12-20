@@ -11,8 +11,10 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"strconv"
 
 	"hifihub/agent/internal/remotecontrol"
+	"hifihub/agent/internal/serverclient"
 )
 
 //go:embed assets/*
@@ -23,6 +25,9 @@ type Server struct {
 	backend      Backend
 	mux          *http.ServeMux
 	remoteStatus func() remotecontrol.Status
+	// readonlyAuth mirrors HIFIHUB_AGENT_LOCAL_READONLY_AUTH: when true, the open
+	// GET read routes require the node secret from non-loopback callers.
+	readonlyAuth bool
 }
 
 // New builds the local UI server over a Backend.
@@ -39,6 +44,10 @@ func (s *Server) Handler() http.Handler { return s.mux }
 // SetRemoteStatus exposes remote-key diagnostics in the read-only status API.
 func (s *Server) SetRemoteStatus(fn func() remotecontrol.Status) { s.remoteStatus = fn }
 
+// SetReadonlyAuth arms the T19 read gate for the open GET routes. Off (the
+// default) keeps every read route as open as it has always been.
+func (s *Server) SetReadonlyAuth(on bool) { s.readonlyAuth = on }
+
 func (s *Server) routes() {
 	sub, err := fs.Sub(assets, "assets")
 	if err != nil {
@@ -47,14 +56,14 @@ func (s *Server) routes() {
 	files := http.FileServer(http.FS(sub))
 	s.mux.Handle("GET /", files)
 
-	// GET routes stay open (read-only).
-	s.mux.HandleFunc("GET /local/api/status", s.status)
+	// GET routes stay open (read-only), subject to the opt-in read gate below.
+	s.readRoute("GET /local/api/status", s.status)
 	s.mux.HandleFunc("POST /local/api/compatibility/refresh", s.compatibility)
-	s.mux.HandleFunc("GET /local/api/identity", s.identity)
+	s.readRoute("GET /local/api/identity", s.identity)
 	s.mux.HandleFunc("POST /local/api/server-endpoint", s.serverEndpoint)
-	s.mux.HandleFunc("GET /local/api/services", s.services)
-	s.mux.HandleFunc("GET /local/api/metrics", s.metrics)
-	s.mux.HandleFunc("GET /local/api/catalog", s.catalog)
+	s.readRoute("GET /local/api/services", s.services)
+	s.readRoute("GET /local/api/metrics", s.metrics)
+	s.readRoute("GET /local/api/catalog", s.catalog)
 	// Loopback-only secret bootstrap for the standalone local console.
 	s.mux.HandleFunc("GET /local/api/secret", s.secret)
 
@@ -69,10 +78,12 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /local/api/os/upgrade", s.osUpgrade)
 	s.mux.HandleFunc("POST /local/api/netdiag", s.netdiag)
 
-	// ZAT playback: read is open; controls are gated by ALLOW_LOCAL + secret but
-	// NOT play-protection (you must be able to stop/pause while playing).
-	s.mux.HandleFunc("GET /local/api/playback", s.playback)
-	s.mux.HandleFunc("GET /local/api/playback/queue", s.playbackQueue)
+	// ZAT playback: read is open (read gate applies); controls are gated by
+	// ALLOW_LOCAL + secret but NOT play-protection (you must be able to
+	// stop/pause while playing).
+	s.readRoute("GET /local/api/playback", s.playback)
+	s.readRoute("GET /local/api/playback/queue", s.playbackQueue)
+	s.readRoute("GET /local/api/playback/history", s.playbackHistory)
 	s.mux.HandleFunc("POST /local/api/playback/pause", s.playbackPause)
 	s.mux.HandleFunc("POST /local/api/playback/play", s.playbackPlay)
 	s.mux.HandleFunc("POST /local/api/playback/stop", s.playbackStop)
@@ -81,6 +92,10 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /local/api/playback/device", s.playbackDevice)
 	s.mux.HandleFunc("POST /local/api/playback/next", s.playbackNext)
 	s.mux.HandleFunc("POST /local/api/playback/prev", s.playbackPrev)
+	s.mux.HandleFunc("POST /local/api/playback/jump", s.playbackJump)
+	s.readRoute("GET /local/api/playback/sleep", s.sleepState)
+	s.mux.HandleFunc("POST /local/api/playback/sleep", s.sleepSet)
+	s.mux.HandleFunc("DELETE /local/api/playback/sleep", s.sleepCancel)
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
@@ -100,8 +115,9 @@ func ctx(r *http.Request) context.Context {
 // gate enforces the local mutation gates. It returns true when the action may
 // proceed; otherwise it writes a 403 with a Chinese message and returns false.
 // Order: ALLOW_LOCAL config gate, then X-Node-Secret, then play-protection.
-// GET routes are never gated; power is additionally gated by ALLOW_POWER in the
-// backend. An empty stored secret (pre-registration) skips the secret check.
+// GET routes never hit this gate; their opt-in read gate is readGate. Power is
+// additionally gated by ALLOW_POWER in the backend. An empty stored secret
+// (pre-registration) skips the secret check.
 func (s *Server) gate(w http.ResponseWriter, r *http.Request) bool {
 	if !s.gateBase(w, r) {
 		return false
@@ -126,8 +142,44 @@ func (s *Server) gateBase(w http.ResponseWriter, r *http.Request) bool {
 		writeErr(w, http.StatusForbidden, "本地控制已禁用（ALLOW_LOCAL=false），请通过服务端控制台操作。")
 		return false
 	}
-	if g.Secret != "" && r.Header.Get("X-Node-Secret") != g.Secret && r.Header.Get("X-Local-UI") != "1" {
+	if !hasNodeSecret(g, r) && r.Header.Get("X-Local-UI") != "1" {
 		writeErr(w, http.StatusForbidden, "缺少或错误的节点密钥（X-Node-Secret），无法执行本地操作。")
+		return false
+	}
+	return true
+}
+
+// hasNodeSecret reports whether the request proves knowledge of the stored node
+// secret — the one check shared by mutation gating (gateBase) and the opt-in
+// read gate. An empty stored secret (pre-registration) skips the check.
+func hasNodeSecret(g GateState, r *http.Request) bool {
+	return g.Secret == "" || r.Header.Get("X-Node-Secret") == g.Secret
+}
+
+// readRoute registers a console GET behind the opt-in read gate (T19). With
+// HIFIHUB_AGENT_LOCAL_READONLY_AUTH off the gate is a no-op, so the default
+// behaviour stays byte-identical to the always-open console.
+func (s *Server) readRoute(pattern string, h http.HandlerFunc) {
+	s.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+		if !s.readGate(w, r) {
+			return
+		}
+		h(w, r)
+	})
+}
+
+// readGate guards the read routes when readonly auth is on: non-loopback
+// callers must present the node secret exactly like mutations do, while
+// loopback stays exempt so a Pi with a screen keeps browsing passwordlessly.
+// X-Local-UI does NOT substitute here: any LAN browser loading the console
+// page can set it, so it would defeat the flag. The server proxy path is
+// unaffected because it injects X-Node-Secret into every forwarded request.
+func (s *Server) readGate(w http.ResponseWriter, r *http.Request) bool {
+	if !s.readonlyAuth || isLoopback(r.RemoteAddr) {
+		return true
+	}
+	if !hasNodeSecret(s.backend.GateState(), r) {
+		writeErr(w, http.StatusForbidden, "只读访问需要节点密钥（X-Node-Secret），请通过服务端控制台操作。")
 		return false
 	}
 	return true
@@ -362,6 +414,31 @@ func (s *Server) playbackQueue(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, q)
 }
 
+// playbackHistory proxies the server-side play history for the now-playing
+// panel (P2-4). The fetch happens through the agent's server client, so no new
+// auth surface appears: a server outage surfaces as a 502 the panel renders as
+// its failure state instead of silently showing an empty list.
+func (s *Server) playbackHistory(w http.ResponseWriter, r *http.Request) {
+	limit := 5
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			limit = n
+		}
+	}
+	if limit > 10 {
+		limit = 10
+	}
+	hs, err := s.backend.PlaybackHistory(ctx(r), limit)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	if hs == nil {
+		hs = []serverclient.HistoryEntry{}
+	}
+	writeJSON(w, http.StatusOK, hs)
+}
+
 func (s *Server) playbackNext(w http.ResponseWriter, r *http.Request) {
 	if !s.gateBase(w, r) {
 		return
@@ -378,6 +455,76 @@ func (s *Server) playbackPrev(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.backend.PlaybackPrev(ctx(r)); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// playbackJump starts the queue entry at index (T15: parity with the Android
+// console's jump).
+func (s *Server) playbackJump(w http.ResponseWriter, r *http.Request) {
+	if !s.gateBase(w, r) {
+		return
+	}
+	var b struct {
+		Index int `json:"index"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&b); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad JSON")
+		return
+	}
+	if b.Index < 0 {
+		writeErr(w, http.StatusBadRequest, "队列位置无效")
+		return
+	}
+	if err := s.backend.PlaybackJump(ctx(r), b.Index); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "index": b.Index})
+}
+
+// sleepState reads the effective deadline; it is a GET and stays open.
+func (s *Server) sleepState(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.backend.SleepState(ctx(r)))
+}
+
+// sleepSet arms the local timer. minutes=0 cancels, so the UI has one verb.
+// The local deadline overrides the server: arming here clears the server-side
+// timer best-effort, and the local timer fires even when the server is offline.
+func (s *Server) sleepSet(w http.ResponseWriter, r *http.Request) {
+	if !s.gateBase(w, r) {
+		return
+	}
+	var b struct {
+		Minutes int `json:"minutes"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&b); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad JSON")
+		return
+	}
+	if b.Minutes <= 0 {
+		if err := s.backend.CancelSleep(ctx(r)); err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "cancelled": true})
+		return
+	}
+	stopAt, err := s.backend.SetSleepTimer(ctx(r), b.Minutes)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "stop_at": stopAt, "source": "local"})
+}
+
+func (s *Server) sleepCancel(w http.ResponseWriter, r *http.Request) {
+	if !s.gateBase(w, r) {
+		return
+	}
+	if err := s.backend.CancelSleep(ctx(r)); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}

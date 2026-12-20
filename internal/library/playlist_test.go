@@ -100,15 +100,49 @@ func TestHistoryResolvedAndFiltered(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	hs, err := s.ListHistory("", 10)
+	hs, err := s.ListHistory("", 10, 0)
 	if err != nil || len(hs) != 3 || hs[0].ID != "h3" {
 		t.Fatalf("history order wrong: %+v %v", hs, err)
 	}
 	if hs[1].Missing != true || hs[0].Title != "One" {
 		t.Fatalf("metadata resolution wrong: %+v", hs)
 	}
-	hs, err = s.ListHistory("n1", 1)
+	hs, err = s.ListHistory("n1", 1, 0)
 	if err != nil || len(hs) != 1 || hs[0].NodeID != "n1" {
 		t.Fatalf("node filter/limit wrong: %+v %v", hs, err)
+	}
+	// Offset paging walks the list without repeats or gaps: page 2 of size 1 is
+	// the second-newest row.
+	hs, err = s.ListHistory("", 1, 1)
+	if err != nil || len(hs) != 1 || hs[0].ID != "h2" {
+		t.Fatalf("offset paging wrong: %+v %v", hs, err)
+	}
+	// Hiding removes rows from the display list only. The aggregate behind the
+	// taste numbers (COUNT over play_history) must keep seeing them.
+	if n, err := s.HideHistory([]string{"h2", "h2", "nope"}); err != nil || n != 1 {
+		t.Fatalf("HideHistory = %d, %v (want 1 newly hidden, repeats/unknown ignored)", n, err)
+	}
+	hs, err = s.ListHistory("", 10, 0)
+	if err != nil || len(hs) != 2 || hs[0].ID != "h3" || hs[1].ID != "h1" {
+		t.Fatalf("hidden row still listed: %+v %v", hs, err)
+	}
+	var plays int
+	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM play_history WHERE track_id='t1'`).Scan(&plays); err != nil || plays != 2 {
+		t.Fatalf("hidden row left the taste aggregation: %d %v", plays, err)
+	}
+	// Clear is a soft hide of everything: repeat calls affect no further rows and
+	// the rows themselves survive.
+	if n, err := s.ClearHistory(); err != nil || n != 2 {
+		t.Fatalf("ClearHistory = %d, %v (want 2)", n, err)
+	}
+	if n, err := s.ClearHistory(); err != nil || n != 0 {
+		t.Fatalf("ClearHistory repeat = %d, %v (want 0, idempotent)", n, err)
+	}
+	if hs, err := s.ListHistory("", 10, 0); err != nil || len(hs) != 0 {
+		t.Fatalf("history still listed after clear: %+v %v", hs, err)
+	}
+	var total int
+	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM play_history`).Scan(&total); err != nil || total != 3 {
+		t.Fatalf("clear deleted rows instead of hiding them: %d %v", total, err)
 	}
 }

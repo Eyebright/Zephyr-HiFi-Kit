@@ -50,8 +50,12 @@ const SETTINGS = {
   epoch: 0, refreshSeq: 0, sessionSeq: 0, authSeq: 0, busy: new Set(), mounts: [], counts: new Map(),
   discoveries: null, ignoredOpen: false,
   maintenance: null, metadataPreview: null, metadataSeq: 0, observer: null, pendingJump: "",
-  loaded: new Set(), nodesRead: null
+  loaded: new Set()
 };
+// The connect-info card paints from one /settings/tls read: https_addr carries the
+// console port and sans carries every name and IP the certificate already answers
+// for, so no server-side route is needed to list the reachable addresses.
+const CONNECT = { tls: null, busy: false, error: "" };
 // 授权信息排在最后：许可证与公钥是装机时才看的内容，日常运维到「关于我们」为止。
 const SETTINGS_SECTIONS = settingsTranslatedList([
   ["profile", "管理员与偏好", "user"],
@@ -201,9 +205,10 @@ function settingsSectionShell(id = SETTINGS.section) {
     // The EQ editor is not here: the curve belongs to the output that is making sound, and the
     // playback console sits next to it.
     case "profile": return typeof experienceProfileShell === "function" ? experienceProfileShell() : settingsNote("管理员资料界面尚未加载，请刷新页面。", "warn");
-    // The phone and tablet access card moved out of this block and into the device list as the
+    // The connect-info card leads this block: it is the one thing every operator needs
+    // the moment another device has to reach this server. The phone and tablet access card moved out of this block and into the device list as the
     // remote controller list; what stays here is the signing material it has always owned.
-    case "authorization": return settingsNote("公钥仅用于验签；签发私钥不生成、上传或导出。") + shellKeys();
+    case "authorization": return settingsConnectShell() + settingsNote("公钥仅用于验签；签发私钥不生成、上传或导出。") + shellKeys();
     case "maintenance": return settingsMaintenanceShell();
     case "about": return settingsAboutShell();
     default: return settingsFoldersShell();
@@ -246,7 +251,9 @@ function settingsPaintSession() {
 // 未解锁时这里什么都不渲染，解锁表单仍在上方的管理员卡里。
 function settingsSessionFooterInner() {
   if (!settingsAdmin()) return "";
-  return settingsHTML`<div class="settings-card-head"><h4>${icon("unlock", 16)} 管理员已解锁</h4>${settingsBadge("会话已认证", "ok")}</div><p>离开共享电脑前请锁定。</p>${settingsNote("从服务端本机或同一内网打开控制台会自动解锁管理员，不会要求输入密码；内网以外的访问仍需管理员密码。来源按实际连接地址判断，只有本机或内网代理转发的请求才采信 X-Forwarded-For；设 HIFIHUB_LAN_ADMIN=0 可让所有设备都要密码。", "info")}${settingsButton("settings-logout", SETTINGS.authBusy ? "正在锁定…" : "锁定管理员", { blocked: SETTINGS.authBusy, icon: "lock" })}`;
+  // S5: the card shows one conclusion line; the full mechanics (connection-address
+  // judgement, X-Forwarded-For, HIFIHUB_LAN_ADMIN=0) stay verbatim inside the fold.
+  return settingsHTML`<div class="settings-card-head"><h4>${icon("unlock", 16)} 管理员已解锁</h4>${settingsBadge("会话已认证", "ok")}</div><p>离开共享电脑前请锁定。</p><details class="settings-advanced settings-session-note"><summary>${esc(settingsT("本机与同一内网自动解锁管理员；外网仍需密码。"))}</summary>${settingsNote("从服务端本机或同一内网打开控制台会自动解锁管理员，不会要求输入密码；内网以外的访问仍需管理员密码。来源按实际连接地址判断，只有本机或内网代理转发的请求才采信 X-Forwarded-For；设 HIFIHUB_LAN_ADMIN=0 可让所有设备都要密码。", "info")}</details>${settingsButton("settings-logout", SETTINGS.authBusy ? "正在锁定…" : "锁定管理员", { blocked: SETTINGS.authBusy, icon: "lock" })}`;
 }
 function settingsSessionFooter() { return settingsHTML`<div id="settings-session-footer" class="settings-session-foot">${settingsSessionFooterInner()}</div>`; }
 function settingsPaintSessionFooter() {
@@ -259,7 +266,7 @@ async function settingsRefreshSession(duringAuth = false) {
   const seq = ++SETTINGS.sessionSeq;
   const wasAuthenticated = settingsAdmin();
   try {
-    const session = await api("GET", "/settings/session");
+    const session = await readSession();
     if (seq !== SETTINGS.sessionSeq) return;
     if (!session || !["configured", "authenticated", "can_setup", "secure_context"].every(k => typeof session[k] === "boolean")) throw new Error("管理员会话响应不完整");
     SETTINGS.session = session; SETTINGS.sessionError = "";
@@ -294,6 +301,9 @@ async function settingsAuthenticate(options = {}) {
   const seq = ++SETTINGS.authSeq, epoch = SETTINGS.epoch, view = S.view;
   if (typeof experienceAuthenticationStarted === "function") experienceAuthenticationStarted();
   SETTINGS.sessionSeq++; // Invalidate any pre-login session read.
+  // Drop the shared reads too, so an in-flight pre-login answer cannot be handed to a caller
+  // that starts after the login settled. The license is admin-scoped, so it goes as well.
+  invalidateSessionRead(); invalidateLicenseRead();
   settingsInvalidateMetadata();
   SETTINGS.authBusy = true; settingsPaintSession();
   if (typeof experienceApplyAccess === "function") experienceApplyAccess();
@@ -325,6 +335,9 @@ async function settingsAuthenticate(options = {}) {
 async function settingsLogout() {
   if (SETTINGS.authBusy) return;
   SETTINGS.authSeq++; SETTINGS.sessionSeq++;
+  // The lock starts now, before the logout POST: a session read issued while the page still
+  // believed the operator was an admin must not answer a refresh issued after this point.
+  invalidateSessionRead(); invalidateLicenseRead();
   settingsInvalidateMetadata();
   SETTINGS.authBusy = true;
   SETTINGS.session = SETTINGS.session ? { ...SETTINGS.session, authenticated: false } : null;
@@ -338,6 +351,7 @@ async function settingsLogout() {
     else throw new Error("会话未退出");
   } catch (e) {
     SETTINGS.sessionSeq++; SETTINGS.session = null;
+    invalidateSessionRead(); invalidateLicenseRead();
     SETTINGS.sessionError = "锁定失败，无法确认服务端会话已退出，请重新检查并重试锁定。";
     settingsToast(SETTINGS.sessionError, "err");
   } finally {
@@ -349,6 +363,9 @@ async function settingsFailure(e, target, fallback) {
   if (e.status === 401) {
     SETTINGS.session = null;
     settingsInvalidateMetadata();
+    // A read issued before the 401 may still claim the session is valid; it cannot answer the
+    // refresh that follows.
+    invalidateSessionRead(); invalidateLicenseRead();
     await settingsRefreshSession();
   }
   const message = e.status === 401 ? "管理员会话已失效，请重新解锁后重试。" : e.message || fallback || "操作失败，请重试。";
@@ -367,6 +384,90 @@ function settingsPaintKeysLocked() {
   const gpg = $("#gpg-card");
   if (gpg) gpg.innerHTML = settingsHTML`<h3>${icon("key", 17)} 验签公钥</h3>${note}`;
 }
+/* 怎么连接卡：把证书 SAN 与 HTTPS 监听口拼成浏览器可直接抄走的地址。多网卡时按
+   可达性排序（当前主机名 → .local 名 → 私有网段 IP），卡片只展示最靠前的两条
+   局域网地址；未读取时先给出当前访问地址，避免引导完成页出现空白卡。 */
+function connectPort(t) {
+  const addr = String((t && t.https_addr) || "");
+  const i = addr.lastIndexOf(":");
+  return i > 0 ? addr.slice(i + 1) : "";
+}
+function connectURL(host, port) {
+  const wrapped = host.includes(":") ? "[" + host + "]" : host;
+  return port && port !== "443" ? "https://" + wrapped + ":" + port : "https://" + wrapped;
+}
+function connectTargets() {
+  const t = CONNECT.tls;
+  const here = location.hostname || "";
+  const isIP = v => /^\d+(\.\d+){3}$/.test(v) || v.includes(":");
+  if (!t) {
+    // 没有读取结果时至少给出当前正在使用的访问地址，引导完成页不会拿到空卡。
+    const origin = location.origin || ((location.protocol || "") + "//" + (location.host || ""));
+    return { localName: "", urls: origin && origin !== "null" ? [origin] : [] };
+  }
+  const port = connectPort(t);
+  const sans = Array.isArray(t.sans) ? t.sans : [];
+  const names = sans.filter(v => !isIP(v));
+  const localName = names.find(v => v.endsWith(".local")) || "";
+  const private4 = v => /^10\./.test(v) || /^192\.168\./.test(v) || /^172\.(1[6-9]|2[0-9]|3[01])\./.test(v);
+  const ips = sans.filter(isIP)
+    // link-local 只在没有别的地址时才是兜底，排在最后。
+    .sort((a, b) => (private4(b) ? 1 : 0) - (private4(a) ? 1 : 0) || /^169\.254\./.test(a) - /^169\.254\./.test(b) || a.localeCompare(b, undefined, { numeric: true }));
+  const urls = [];
+  const push = u => { if (u && !urls.includes(u)) urls.push(u); };
+  // 当前正在使用的访问地址天然可达，排在第一；其余局域网地址最多再取两条。
+  if (here) push(connectURL(here, port));
+  if (localName) push(connectURL(localName, port));
+  ips.slice(0, 2).forEach(v => push(connectURL(v, port)));
+  return { localName, urls: urls.slice(0, 3) };
+}
+function settingsConnectBody() {
+  if (!settingsAdmin()) return settingsNote("解锁管理员后查看服务端接入地址。", "info");
+  const { localName, urls } = connectTargets();
+  const parts = [];
+  if (urls.length) {
+    parts.push(settingsHTML`<div class="connect-list">${urls.map(u => settingsHTML`<div class="connect-row"><span class="mono txt-faint">${esc(u)}</span>${settingsButton("connect-copy", "复制", { kind: u, icon: "copy" })}</div>`).join("")}</div>`);
+    // 第一条地址同时给一张二维码：手机不必抄主机名和端口，扫一下就落在同一台服务端上。
+    // 编码器对超出容量的地址返回空串，那时整块二维码不出现，地址行照常。
+    const qr = typeof qrSVG === "function" ? qrSVG(urls[0], { margin: 2 }) : "";
+    if (qr) parts.push(settingsHTML`<div class="connect-qr qr-frame" role="img" aria-label="${esc(settingsT("用手机浏览器扫码打开控制台。"))}">${qr}</div>`);
+  } else {
+    parts.push(settingsNote(CONNECT.busy ? "正在读取接入地址…" : "尚未读取到服务端 HTTPS 地址。", "info"));
+  }
+  // 读取失败时保留上面已有的行，只在卡内追加一句可重试的错误。
+  if (CONNECT.error && !CONNECT.busy) parts.push(settingsNote(CONNECT.error, "err"));
+  if (localName) parts.push(settingsNote("手机在同一局域网内时优先直接访问 .local 地址，无需记录 IP。", "info"));
+  parts.push(settingsButton("connect-refresh", CONNECT.busy ? "正在读取…" : "重新读取接入地址", { icon: "refresh", blocked: CONNECT.busy }));
+  return parts.join("");
+}
+function settingsConnectShell() {
+  return settingsHTML`<section class="card" id="connect-card" aria-labelledby="connect-card-title"><h3 id="connect-card-title">${icon("globe", 17)} ${settingsT("怎么连接")}</h3><div id="connect-body">${settingsConnectBody()}</div></section>`;
+}
+function settingsPaintConnect() {
+  const el = $("#connect-body");
+  if (el) el.innerHTML = settingsConnectBody();
+  settingsApplyAccess();
+}
+// Reads once per request and repaints the card body; failures stay contained here so a
+// locked or half-loaded console never turns this read into a page-level error banner.
+async function settingsRefreshConnect(current) {
+  if (CONNECT.busy) return;
+  CONNECT.busy = true;
+  settingsPaintConnect();
+  try {
+    const t = await api("GET", "/settings/tls");
+    if (current && !current()) return;
+    CONNECT.tls = t || null;
+    CONNECT.error = "";
+  } catch (e) {
+    if (current && !current()) return;
+    // 会话过期交给统一的会话复查处理，这里只留一句可重试的提示。
+    CONNECT.error = e && e.status === 401 ? "" : String((e && e.message) || "无法读取服务端接入地址。");
+  } finally {
+    CONNECT.busy = false;
+    settingsPaintConnect();
+  }
+}
 const SETTINGS_SECTION_LOADERS = {
   profile: [
     current => typeof refreshExperienceProfile === "function" ? refreshExperienceProfile(current) : null
@@ -375,7 +476,10 @@ const SETTINGS_SECTION_LOADERS = {
     current => settingsRefreshFolders(current),
     () => settingsRefreshAllowedRoots()
   ],
-  authorization: [() => settingsAdmin() ? refreshKeys() : settingsPaintKeysLocked()],
+  authorization: [
+    () => settingsAdmin() ? refreshKeys() : settingsPaintKeysLocked(),
+    current => settingsAdmin() ? settingsRefreshConnect(current) : null
+  ],
   maintenance: [current => settingsRefreshMaintenance(current)],
   about: [current => {
     if (!$("#settings-content-about")) return null;
@@ -661,11 +765,16 @@ function settingsPaintSources() {
       ${archived ? settingsHTML`<p class="settings-small">${esc(settingsT(dav ? "重新添加同一地址即可复用索引；WebDAV 凭据已移除，需要认证时请先编辑源。" : baidu ? "重新添加同一目录即可复用索引；百度网盘授权已移除，需要时请先重新授权。" : "重新添加同一地址或连接即可复用索引；NAS 凭据已移除，需要认证时请先编辑源。"))}</p>` : ""}
       ${m.detail ? settingsHTML`<p class="settings-source-detail">${esc(m.detail)}</p>` : ""}
       ${settingsAdmin() ? settingsMountScanRow(m) : ""}
+      // S1: the row keeps only 更新扫描 / 编辑源 / 更多… visible; everything else
+      // lives in a <details> menu (two clicks to reach any action). The two
+      // destructive actions keep their danger styling and their own confirm dialogs
+      // (ACT lib-archive / lib-delete) so the index-retaining vs permanent-delete
+      // distinction stays loud inside the menu.
       <div class="settings-source-actions">${settingsButton("settings-mount-action", scanning ? "扫描中…" : "更新扫描", { ...options, icon: "refresh", legacy: "lib-scan", blocked: scanning || !mounted })}
-        ${settingsButton("settings-mount-action", "重新读取全部文件…", { ...options, legacy: "lib-scan-full", blocked: scanning || !mounted })}
+        ${settingsButton("settings-mount-edit", "编辑源", { ...options, icon: "edit" })}
+        <details class="settings-source-more"><summary>${esc(settingsT("更多…"))}</summary><div class="settings-source-more-list">${settingsButton("settings-mount-action", "重新读取全部文件…", { ...options, legacy: "lib-scan-full", blocked: scanning || !mounted })}
         ${settingsButton("settings-mount-action", archived ? "重新连接" : mounted ? local ? "停用目录" : "卸载共享" : local ? "启用目录" : "挂载共享", { ...options, legacy: mounted ? "lib-unmount" : "lib-mount" })}
-        ${settingsButton("settings-mount-test", "连接检测", { ...options, blocked: scanning || (!local && !mounted) })}${settingsButton("settings-mount-edit", "编辑源", { ...options, icon: "edit" })}
-        <span class="settings-source-danger">${archived ? "" : settingsButton("settings-mount-action", "移除并保留索引…", { ...options, legacy: "lib-archive" })}${settingsButton("settings-mount-action", "删除该源及其索引…", { ...options, legacy: "lib-delete", className: "danger sm" })}</span></div><div id="scan-prog-${esc(m.id)}" class="settings-scan-prog" role="status"></div><div class="settings-test-result" data-settings-test-result="${esc(m.id)}" role="status"></div></article>`;
+        ${settingsButton("settings-mount-test", "连接检测", { ...options, blocked: scanning || (!local && !mounted) })}${archived ? "" : settingsHTML`<span class="settings-source-danger">${settingsButton("settings-mount-action", "移除并保留索引…", { ...options, legacy: "lib-archive", className: "danger sm" })}${settingsButton("settings-mount-action", "删除该源及其索引…", { ...options, legacy: "lib-delete", className: "danger sm" })}</span>`}</div></details></div><div id="scan-prog-${esc(m.id)}" class="settings-scan-prog" role="status"></div><div class="settings-test-result" data-settings-test-result="${esc(m.id)}" role="status"></div></article>`;
   }).join("")}</div>`;
   if (SETTINGS.scanWatch && SETTINGS.scanProgress) settingsPaintScanProg(SETTINGS.scanWatch, SETTINGS.scanProgress);
   settingsApplyAccess();
@@ -1465,13 +1574,13 @@ function settingsAboutShell() {
       <div class="settings-about-update" id="upd-body" data-update-scope="server" role="region" aria-label="${esc(settingsT("服务端自升级"))}"><div id="upd-server"></div></div></section>
     <section class="card" aria-labelledby="settings-component-title"><h3 id="settings-component-title">${icon("speaker", 17)} 组件来源与获取渠道</h3><dl class="settings-component-list">${components.map(([name, source]) => settingsHTML`<div><dt>${esc(settingsT(name))}</dt><dd>${esc(settingsT(source))}</dd></div>`).join("")}</dl></section>
     <section class="card" aria-labelledby="settings-plugin-title"><h3 id="settings-plugin-title">${icon("box", 17)} 智能体插件（MCP）</h3><p>${esc(settingsT("hifihub-player 把本服务端封装为 MCP 服务，供外部智能体检索曲库并控制播放，共 21 个工具：终端与播放设备、队列与播放模式、音量、跳转、每设备均衡与曲库检索。"))}</p><p>${esc(settingsT("插件版本独立于服务端版本号；安装包与服务端同版本发布。"))}</p><dl class="settings-component-list">${[["Windows amd64", "Zephyr-HiFi-Kit-mcp-plugin-<server-version>-windows-amd64.zip"], ["Linux amd64", "Zephyr-HiFi-Kit-mcp-plugin-<server-version>-linux-amd64.zip"], ["Linux arm64", "Zephyr-HiFi-Kit-mcp-plugin-<server-version>-linux-arm64.zip"]].map(([platform, asset]) => settingsHTML`<div><dt>${esc(platform)}</dt><dd class="mono">${esc(asset)}</dd></div>`).join("")}</dl><p>${esc(settingsT("解压后把 hifihub-player 目录放入智能体的插件目录即可；包内 .mcp.json 已按平台指向对应可执行文件，并附 SHA256SUMS 供自校验。"))}</p><p>${esc(settingsT("默认连接本机 http://127.0.0.1:8080 并自动取得管理会话；远程部署需自行设置 HIFIHUB_BASE_URL 与 HIFIHUB_SESSION_COOKIE。"))}</p><p class="settings-small">${esc(settingsT("若当前版本的下载页尚无该资产，可用 sh scripts/build-plugin.sh 从源码构建。"))}</p><p><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/latest" target="_blank" rel="noopener noreferrer">${esc(settingsT("下载与校验和"))}</a> · <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/tree/main/plugins/hifihub-player" target="_blank" rel="noopener noreferrer">${esc(settingsT("插件说明与源码"))}</a></p></section>
-    <section class="card settings-disclaimer" aria-labelledby="settings-disclaimer-title"><h3 id="settings-disclaimer-title">${icon("info", 17)} 免责声明</h3><ul class="settings-disclaimer-list">
+    <section class="card settings-disclaimer" aria-labelledby="settings-disclaimer-title"><h3 id="settings-disclaimer-title">${icon("info", 17)} 免责声明</h3><details class="settings-advanced settings-disclaimer-fold"><summary>${esc(settingsT("许可、关联、支持边界、担保与合法使用共 5 条声明"))}</summary><ul class="settings-disclaimer-list">
       <li><strong>许可与归属：</strong>本项目采用 <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">GNU AGPL-3.0 许可</a>，允许商业使用，通过网络提供服务时须同时提供对应源码，复制或分发时须保留版权声明及许可声明。第三方组件遵循各自许可，项目、产品名、协议名及商标归各自权利人所有。</li>
       <li><strong>非官方关联：</strong>名称引用仅用于说明来源与兼容性，不表示获得 Apple、腾讯、Signalyst 或其他权利人的官方授权、认证、背书或合作。</li>
       <li><strong>支持边界：</strong>列出来源不表示任何服务已安装或正在运行，也不保证所有协议能力可用；实际支持取决于组件版本、构建、设备与配置。</li>
       <li><strong>无担保与责任限制：</strong>在适用法律允许的范围内，软件按“原样”提供，不作任何明示或默示保证；作者及版权持有人不承担因使用软件产生的索赔、损害或其他责任。</li>
       <li><strong>合法使用：</strong>公开可获取不等于开源或可自由再分发；请遵守组件许可及适用法律，仅使用合法授权的音源与服务，并自行妥善备份数据。</li>
-    </ul><p class="settings-small">Copyright (c) 2026 Zephyr HiFi Kit contributors</p></section>`;
+    </ul></details><p class="settings-small">Copyright (c) 2026 Zephyr HiFi Kit contributors</p></section>`;
 }
 // The about card greets the administrator by the name they chose on the profile
 // step; the server version is reported by the self-update block in the same card.
@@ -1487,8 +1596,9 @@ function settingsMaintenanceShell() {
     <section class="card"><h3>${icon("edit", 17)} ${settingsT("曲库信息修复")}</h3><p>两种修复都只改写曲库记录，不动原音频；先预览，确认后才写曲库。</p><div class="settings-maintenance-row"><div><strong>${settingsT("补齐缺失标签")}</strong><p>${settingsT("读取每个候选文件的标签，按标签与目录规则填空，并重新合并这些曲目的专辑卡片。")}</p></div><span class="acts">${settingsButton("metadata-preview", "只读预览", { admin: true, task: "maintenance", icon: "eye" })}${settingsHTML`<button id="metadata-apply" type="button" class="btn danger sm" data-act="metadata-apply" data-settings-admin data-settings-task="maintenance" disabled>${settingsT("按预览补齐…")}</button>`}</span></div><div id="metadata-organization-note" class="settings-small" role="status" aria-live="polite"></div><div class="settings-maintenance-row"><div><strong>${settingsT("修复乱码标签")}</strong><p>${settingsT("只依据文件名和上级目录改写损坏字段；不读音频、不改曲目 ID。")}</p></div><span class="acts">${settingsButton("text-repair-preview", "预览乱码修复", { icon: "eye" })}${settingsButton("text-repair-apply", "修复乱码标签…", { admin: true, task: "maintenance", className: "danger sm" })}</span></div><div id="text-repair-note" class="settings-small" role="status"></div></section>
     <div id="settings-maintenance-error" role="status" aria-live="polite"></div>
     <section class="card"><h3>${icon("download", 17)} 音乐数据备份</h3><p>含：音乐源配置（不含凭据）、曲库、封面记录、播放列表与播放历史。</p><p class="settings-small">不含：凭据、终端身份、许可证、私钥、原音频与封面图片文件；整机迁移请同时备份 artwork 目录。</p>${settingsButton("settings-backup", "下载音乐 JSON 备份", { admin: true, task: "maintenance", icon: "download", className: "primary" })}</section>
-    <section class="card settings-danger-zone"><h3>${icon("upload", 17)} 从备份恢复</h3><p>会用备份覆盖当前曲库。先下载现有备份，并停止播放、卸载全部 SMB 共享。恢复后需重新填写目录凭据并重新扫描；封面图片与原音频不在备份内。</p><fieldset data-settings-admin data-settings-task="maintenance" ${settingsAdmin() ? "" : "disabled"}><label class="field" for="settings-restore-file"><span>选择音乐 JSON 备份（最大 64 MiB）</span><input id="settings-restore-file" class="inp" type="file" accept=".json,application/json" data-change="settings-restore-file"></label><p id="settings-restore-file-note" class="settings-small" role="status">只在你选择文件并点击恢复后读取内容。</p>${settingsButton("settings-restore", "恢复并覆盖音乐数据…", { admin: true, task: "maintenance", className: "danger" })}</fieldset></section>
-    <section class="card settings-danger-zone"><h3>${icon("audit", 17)} 数据清理</h3><p>只删服务端保存的记录与缓存，不改原音频；播放中拒绝执行。</p><div class="settings-maintenance-row"><div><strong>${settingsT("全部曲目索引")}</strong><p>${settingsT("删除所有音乐源的曲目索引；清空后每个源都要重新扫描才能恢复浏览与播放，播放历史与播放列表保留。")}</p></div>${settingsButton("settings-cleanup", "清空全部曲目索引…", { admin: true, task: "maintenance", kind: "catalog", className: "danger sm" })}</div><div class="settings-maintenance-row"><div><strong>${settingsT("操作日志")}</strong><p>${settingsT("只删数据库里的操作日志，不含进程日志文件。")}</p></div><fieldset data-settings-admin data-settings-task="maintenance" ${settingsAdmin() ? "" : "disabled"}><label class="field settings-date-field" for="settings-audit-before"><span>保留此日期及之后的操作日志</span><input id="settings-audit-before" class="inp" type="date" required></label>${settingsButton("settings-cleanup", "按日期清理操作日志…", { admin: true, task: "maintenance", kind: "audit", className: "danger sm" })}</fieldset></div></section>`;
+    <section class="card settings-danger-zone"><h3>${icon("upload", 17)} 从备份恢复</h3><details class="settings-advanced settings-restore-note"><summary>${esc(settingsT("会用备份覆盖当前曲库；恢复前请先读注意事项。"))}</summary><p>会用备份覆盖当前曲库。先下载现有备份，并停止播放、卸载全部 SMB 共享。恢复后需重新填写目录凭据并重新扫描；封面图片与原音频不在备份内。</p></details><fieldset data-settings-admin data-settings-task="maintenance" ${settingsAdmin() ? "" : "disabled"}><label class="field" for="settings-restore-file"><span>选择音乐 JSON 备份（最大 64 MiB）</span><input id="settings-restore-file" class="inp" type="file" accept=".json,application/json" data-change="settings-restore-file"></label><p id="settings-restore-file-note" class="settings-small" role="status">只在你选择文件并点击恢复后读取内容。</p>${settingsButton("settings-restore", "恢复并覆盖音乐数据…", { admin: true, task: "maintenance", className: "danger" })}</fieldset></section>
+    <section class="card settings-danger-zone"><h3>${icon("audit", 17)} 数据清理</h3><p>只删服务端保存的记录与缓存，不改原音频；播放中拒绝执行。</p><div class="settings-maintenance-row"><div><strong>${settingsT("全部曲目索引")}</strong><p>${settingsT("删除所有音乐源的曲目索引；清空后每个源都要重新扫描才能恢复浏览与播放，播放历史与播放列表保留。")}</p></div>${settingsButton("settings-cleanup", "清空全部曲目索引…", { admin: true, task: "maintenance", kind: "catalog", className: "danger sm" })}</div><div class="settings-maintenance-row"><div><strong>${settingsT("操作日志")}</strong><p>${settingsT("只删数据库里的操作日志，不含进程日志文件。")}</p></div><fieldset data-settings-admin data-settings-task="maintenance" ${settingsAdmin() ? "" : "disabled"}><label class="field settings-date-field" for="settings-audit-before"><span>保留此日期及之后的操作日志</span><input id="settings-audit-before" class="inp" type="date" required></label>${settingsButton("settings-cleanup", "按日期清理操作日志…", { admin: true, task: "maintenance", kind: "audit", className: "danger sm" })}</fieldset></div></section>
+    <section class="card settings-danger-zone"><h3>${icon("clock", 17)} 播放记录清理</h3><p>${settingsT("清空只是把全部播放记录从展示中隐藏：口味统计、听歌时长与播放列表都不受影响，之后还能照常记录新的播放。")}</p><p>${settingsT("想逐条管理，请到首页「最近听过 → 单曲历史」里隐藏单条记录。")}</p>${settingsButton("settings-history-clear", "清空播放记录展示…", { admin: true, task: "maintenance", className: "danger" })}</section>`;
 }
 async function settingsRefreshMaintenance(current) {
   if (!settingsAdmin()) {
@@ -1612,20 +1722,18 @@ function settingsPaintCoverFill() {
   if (cf.auto_fill) status.push(settingsT("扫描后自动补全"));
   if (cf.deezer) status.push(settingsT("Deezer 兜底已开启"));
   if (!status.length) status.push(settingsT("在线补图已关闭"));
-  const tiles = [
-    ["albums_missing", "待补专辑"],
-    ["queued", "已入队"],
-    ["running", "正在处理"],
-    ["pending", "等待中"],
-    ["manual", "手动标记"],
-    ["resolved", "已解决"],
-    ["disabled", "已禁用"],
-    ["reviewed", "已审阅"],
-    ["online_covers", "在线封面"]
-  ];
-  const grid = tiles.map(([key, label]) => settingsHTML`<div class="settings-count"><span>${esc(settingsT(label))}</span><strong>${typeof cf[key] === "number" && Number.isFinite(cf[key]) && cf[key] >= 0 ? esc(settingsNumber(cf[key])) : "—"}</strong></div>`).join("");
-  el.innerHTML = settingsHTML`<h4>${settingsT("在线补全")}</h4><p class="settings-small">${esc(status.join(" · "))}</p>
+  // S3: five steady-state tiles stay on the surface; the four low-traffic bookkeeping
+  // counters fold into a 详情 row, and the min_score/batch parameters the fill worker
+  // already reports make 立即补全 predictable (threshold + per-round batch).
+  const showTile = key => settingsHTML`<div class="settings-count"><span>${esc(settingsT(TILE_LABELS[key]))}</span><strong>${Number.isFinite(cf[key]) && cf[key] >= 0 ? esc(settingsNumber(cf[key])) : "—"}</strong></div>`;
+  const TILE_LABELS = { albums_missing: "待补专辑", queued: "已入队", running: "正在处理", pending: "等待中", online_covers: "在线封面", manual: "手动标记", resolved: "已解决", disabled: "已禁用", reviewed: "已审阅" };
+  const params = [];
+  if (Number.isFinite(cf.min_score)) params.push(settingsT("自动匹配阈值 {score} 分 · 每轮至多 {batch} 张", { score: settingsNumber(cf.min_score), batch: Number.isFinite(cf.batch) ? settingsNumber(cf.batch) : settingsNumber(0) }));
+  const grid = ["albums_missing", "queued", "running", "pending", "online_covers"].map(showTile).join("");
+  const detailGrid = ["manual", "resolved", "disabled", "reviewed"].map(showTile).join("");
+  el.innerHTML = settingsHTML`<h4>${settingsT("在线补全")}</h4><p class="settings-small">${esc([...status, ...params].join(" · "))}</p>
     <div class="settings-count-grid">${grid}</div>
+    <details class="settings-advanced settings-cover-fill-details"><summary>${esc(settingsT("详情"))}</summary><div class="settings-count-grid">${detailGrid}</div></details>
     <div class="settings-maintenance-row"><div><strong>${settingsT("立即补全封面")}</strong><p>${settingsT("把缺封面的专辑加入后台补图队列，按节奏联网查找；不覆盖已有封面。")}</p></div><span class="acts">${settingsButton("settings-cover-fill-run", SETTINGS.busy.has(SETTINGS_COVER_FILL_TASK) ? "正在入队…" : "立即补全封面", { admin: true, task: SETTINGS_COVER_FILL_TASK, icon: "refresh" })}</span></div>
     <div class="settings-maintenance-row"><div><strong>${settingsT("回滚在线封面")}</strong><p>${settingsT("只删在线补来的封面，保留专辑自带与已审阅的。")}</p></div><span class="acts">${settingsButton("settings-cover-fill-reset", "回滚在线封面…", { admin: true, task: SETTINGS_COVER_FILL_TASK, className: "danger sm" })}</span></div>`;
 }
@@ -1674,24 +1782,10 @@ async function settingsCoverFillReset() {
     SETTINGS.busy.delete(SETTINGS_COVER_FILL_TASK); settingsApplyAccess(); settingsPaintCoverFill();
   }
 }
-// The authorization card counts the seats on the terminals, so a session read needs the
-// node list too. refreshKeys runs on more than one trigger — the loader, a language repaint, a
-// session flip — and one in-flight read keeps those from doubling up on the same request. The
-// promise is dropped as soon as it settles, so the next refresh sees the new terminals, and a
-// locked page asks for it lazily and issues nothing at all.
-function settingsNodesShared() {
-  if (SETTINGS.nodesRead) return SETTINGS.nodesRead;
-  const read = api("GET", "/nodes").then(nodes => {
-    const list = Array.isArray(nodes) ? nodes : [];
-    S.nodes = list;
-    return list;
-  });
-  SETTINGS.nodesRead = read;
-  read.catch(() => {}).then(() => { if (SETTINGS.nodesRead === read) SETTINGS.nodesRead = null; });
-  return read;
-}
+// F3: the seats summary and the idle guard both ride the console-wide readNodes() reader in
+// app.js, so a repaint, a session flip and the pre-action check share one in-flight /nodes GET.
 async function settingsEnsureIdle() {
-  const nodes = await api("GET", "/nodes");
+  const nodes = await readNodes();
   if (!Array.isArray(nodes)) throw new Error("无法检查终端播放状态，请稍后重试。");
   if (nodes.some(n => n.playing)) throw new Error("有终端正在播放，已取消操作。请停止播放后重试；服务端会再次校验。");
 }
@@ -1908,6 +2002,24 @@ async function settingsCleanup(kind) {
   finally { SETTINGS.busy.delete("maintenance"); settingsApplyAccess(); }
 }
 
+// The play-history clear is the one maintenance verb that never deletes: it
+// hides every row so the taste statistics and listen durations survive, which is
+// exactly the promise printed on the card. Admin-gated and re-checked after the
+// confirmation, like every other write in this section.
+async function settingsHistoryClear() {
+  if (SETTINGS.busy.has("maintenance") || !settingsRequireAdmin()) return;
+  const epoch = SETTINGS.epoch;
+  SETTINGS.busy.add("maintenance"); settingsApplyAccess(); settingsError("settings-maintenance-error", "");
+  try {
+    if (!await confirmDlg({ title: settingsT("清空播放记录？"), message: settingsT("将把全部播放记录从首页与各列表的展示中隐藏；口味统计与听歌时长照常累计，新的播放还会继续记录。"), okText: settingsT("确认清空"), danger: true })) return;
+    if (!settingsHere("maintenance") || epoch !== SETTINGS.epoch || !settingsRequireAdmin()) return;
+    const r = await api("DELETE", "/history");
+    if (!r || r.ok !== true || typeof r.hidden !== "number") throw new Error(settingsT("服务端未返回清空结果，请刷新后核实。"));
+    settingsToast(settingsT("已隐藏 {count} 条播放记录", { count: settingsNumber(r.hidden) }), "ok");
+  } catch (e) { await settingsFailure(e, "settings-maintenance-error"); }
+  finally { SETTINGS.busy.delete("maintenance"); settingsApplyAccess(); }
+}
+
 // Preserve embedded controls and use cached state without replaying requests.
 function settingsLanguageChanged() {
   if (!settingsHere()) return;
@@ -1995,6 +2107,7 @@ Object.assign(ACT, {
   "settings-backup": () => settingsBackup(),
   "settings-restore": () => settingsRestore(),
   "settings-cleanup": ds => settingsCleanup(ds.kind),
+  "settings-history-clear": () => settingsHistoryClear(),
   "settings-cover-fill-run": () => settingsCoverFillRun(),
   "settings-cover-fill-reset": () => settingsCoverFillReset(),
   "settings-lyrics-clear": ds => settingsLyricsClear(ds.kind),
@@ -2002,6 +2115,12 @@ Object.assign(ACT, {
   "metadata-apply": () => settingsMetadataApply(),
   "text-repair-preview": () => settingsTextRepairPreview(),
   "text-repair-apply": () => settingsTextRepairApply(),
+  "connect-copy": async ds => {
+    const text = ds.kind || "";
+    if (!text) return;
+    settingsToast(await copyText(text) ? "已复制接入地址。" : "复制失败，请手动选中地址。", "ok");
+  },
+  "connect-refresh": () => settingsRefreshConnect(),
 });
 Object.assign(CHG, {
   "settings-restore-file": el => settingsRestoreFileChanged(el),

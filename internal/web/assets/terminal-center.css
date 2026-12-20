@@ -51,6 +51,17 @@
 .tc-res-cap { font-size: 12px; color: var(--muted); margin: 8px 0 4px; }
 .tc-res-cap:first-of-type { margin-top: 0; }
 .tc-advanced-details { border-top: 1px solid var(--soft); padding-top: 8px; }
+/* The 7-day trend: three sparklines drawn as inline <polyline>, no chart library. The
+   stroke colour is the only thing that differs per metric, so the geometry stays shared. */
+.tc-history { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.tc-hist { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.tc-hist-lbl { font-size: 12px; color: var(--muted); }
+.tc-hist-val { font-size: 14px; font-weight: 550; }
+.tc-spark { width: 100%; height: 30px; overflow: visible; }
+.tc-spark polyline { fill: none; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.tc-spark-temp polyline { stroke: var(--amber); }
+.tc-spark-cpu polyline { stroke: var(--cyan); }
+.tc-spark-mem polyline { stroke: var(--violet); }
 .tc-advanced-details .acts { flex-wrap: wrap; }
 .tc-ring { border-bottom: 1px solid var(--soft); padding: 14px 0; }
 .tc-ring p { margin: 6px 0; }

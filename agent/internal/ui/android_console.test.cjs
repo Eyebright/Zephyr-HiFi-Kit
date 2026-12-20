@@ -240,3 +240,89 @@ test("playback marks agent-side resampling as SRC", () => {
   });
   assert.ok(badges.includes("SRC"));
 });
+
+// --- P2-4: the now-playing panel's recent-history strip ---
+
+function fakeNode() {
+  return {
+    children: [], textContent: "", hidden: false, className: "",
+    classList: { toggle() {}, add() {}, remove() {} },
+    appendChild(node) { this.children.push(node); return node; },
+    append(...nodes) { nodes.forEach((node) => this.appendChild(node)); },
+    replaceChildren() { this.children = []; },
+    querySelectorAll() { return this.children.flatMap((node) => [node, ...node.querySelectorAll()]); },
+  };
+}
+
+function historyHarness(fetch) {
+  const nodes = new Map();
+  const context = {
+    model: { history: null, historyError: "", historyBusy: false, historySignature: "" },
+    fetch,
+    AbortController,
+    JSON, Math, Date,
+    setTimeout: () => 1,
+    clearTimeout() {},
+    document: { hidden: true, createElement: () => fakeNode() },
+    $(id) {
+      if (!nodes.has(id)) nodes.set(id, fakeNode());
+      return nodes.get(id);
+    },
+  };
+  vm.createContext(context);
+  vm.runInContext(
+    section("const CONSOLE_LANG", "function formatTime") + "\n" +
+      section("function historyTimeLabel", '$("play-pause").addEventListener') + "\n" +
+      section("async function api", "function toast"),
+    context
+  );
+  return { context, nodes };
+}
+
+test("android history vocabulary covers zh-CN, zh-TW and en identically", () => {
+  const zh = historyHarness(async () => ({ ok: true, json: async () => [] }));
+  const keys = (lang) => vm.runInContext(
+    `JSON.stringify(Object.keys(STRINGS[${JSON.stringify(lang)}]))`, zh.context);
+  assert.equal(keys("zh-TW"), keys("zh-CN"));
+  assert.equal(keys("en"), keys("zh-CN"));
+  const marks = (lang) => vm.runInContext(
+    `JSON.stringify(Object.values(STRINGS[${JSON.stringify(lang)}]).map((s) => String(s).match(/\\{[a-zA-Z]+\\}/g) || []))`,
+    zh.context);
+  assert.equal(marks("zh-TW"), marks("zh-CN"));
+  assert.equal(marks("en"), marks("zh-CN"));
+  const wanted = ["historyLabel", "historyHint", "historyEmpty", "historyFailed", "historyJustNow", "historyMinAgo", "historyHourAgo", "historyDayAgo"];
+  for (const key of wanted) assert.ok(keys("zh-CN").includes(key), key + " missing");
+});
+
+test("android history renders rows, empty state and failure state without swallowing", async () => {
+  const now = Math.floor(Date.now() / 1000);
+  const h = historyHarness(async (url) => {
+    assert.equal(url, "/api/history");
+    return { ok: true, json: async () => [
+      { id: 3, track_id: "t3", title: "月光", artist: "Beethoven", started_at: now - 30 },
+      { id: 2, track_id: "t2", title: "G弦", artist: "Bach", started_at: now - 7200 },
+    ] };
+  });
+  await h.context.loadHistory();
+  assert.equal(h.context.model.historyError, "");
+  assert.equal(h.context.model.historyBusy, false);
+  assert.equal(h.nodes.get("history-title").textContent, "最近播放");
+  assert.equal(h.nodes.get("history-list").children.length, 2);
+  assert.equal(h.nodes.get("history-list").children[0].querySelectorAll()[1].textContent, "刚刚");
+  assert.equal(h.nodes.get("history-list").children[1].querySelectorAll()[1].textContent, "2 小时前");
+  assert.equal(h.nodes.get("history-state").hidden, true);
+  assert.equal(h.context.historyTimeLabel(now - 30), "刚刚");
+  assert.equal(h.context.historyTimeLabel(now - 86400 * 3), "3 天前");
+
+  // A failed read is its own visible line, never a disguised empty list.
+  const failed = historyHarness(async () => { throw new Error("服务端不可达"); });
+  await failed.context.loadHistory();
+  assert.equal(failed.context.model.historyError, "服务端不可达");
+  assert.match(failed.nodes.get("history-state").textContent, /获取播放历史失败：服务端不可达/);
+  assert.equal(failed.nodes.get("history-state").hidden, false);
+
+  // A successful empty read says "no history", not "failed".
+  const empty = historyHarness(async () => ({ ok: true, json: async () => [] }));
+  await empty.context.loadHistory();
+  assert.match(empty.nodes.get("history-state").textContent, /暂无播放历史/);
+});

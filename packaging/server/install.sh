@@ -260,4 +260,37 @@ log "播放到 UPnP/DLNA 音箱时另开音频拉流端口 :7900（HIFIHUB_DLNA_
 log "健康检查：curl -s http://127.0.0.1:8080/api/v1/health"
 log "有浏览器的主机：本机打开 http://localhost:8080/ 完成管理员初始化。"
 log "无浏览器的主机：hifihub-server admin init 走本机控制套接字，admin cert show 打印需要核对的证书指纹。"
+
+# --- 接入信息打印 ---
+# 与控制台 consoleEndpoints 同源：解析 server.env 的 HTTPS 开关与端口，再列出
+# 本机可到达的局域网 IPv4（最多两条），供手机浏览器直接输入。
+env_get() { sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//p" "$CONF_DIR/server.env" 2>/dev/null | tail -n 1 | tr -d '\r' || true; }
+https_on=true
+case "$(env_get HIFIHUB_HTTPS | tr 'A-Z' 'a-z')" in
+  false|0|no|off) https_on=false ;;
+esac
+if [ "$https_on" = true ]; then
+  https_port=8443
+  https_addr="$(env_get HIFIHUB_HTTPS_ADDR)"
+  [ -n "$https_addr" ] || https_addr="$(env_get HIFIHUB_LISTEN)"
+  case "$https_addr" in
+    *:*) https_port="${https_addr##*:}" ;;
+  esac
+  [ -n "$https_port" ] || https_port=8443
+  log "接入信息（管理控制台，手机浏览器直接输入即可）："
+  lan_ips="$(ip -4 -o addr show scope global 2>/dev/null | awk '{split($4,a,"/"); print a[1]}' || true)"
+  [ -n "$lan_ips" ] || lan_ips="$(hostname -I 2>/dev/null || true)"
+  shown=0
+  for lan_ip in $lan_ips; do
+    if [ "$shown" -ge 2 ]; then break; fi
+    log "  https://${lan_ip}:${https_port}"
+    shown=$((shown+1))
+  done
+  host_name="$(hostname 2>/dev/null || true)"
+  if [ -n "$host_name" ]; then
+    log "  https://${host_name}:${https_port}"
+  fi
+  log "  完整地址列表、复制按钮与配对二维码：控制台 设置 → 授权信息 → 「怎么连接」卡。"
+fi
+
 log "下一步：导入签名公钥 -> 上传已签名制品 -> 签发终端注册令牌（见 INSTALL.md）。"

@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"strconv"
 
 	"hifihub/server/internal/metrics"
 )
@@ -14,6 +15,28 @@ func (a *API) serverMetrics(w http.ResponseWriter, _ *http.Request) {
 	snap := a.met.Snapshot(a.cfg.SignatureMode, a.cfg.PlayGateEnabled)
 	snap["disks"] = metrics.Disks(a.diskTargets())
 	writeJSON(w, http.StatusOK, snap)
+}
+
+// nodeMetricsHistory serves a terminal's 7-day sampled temperature/memory/CPU series so
+// the console can plot a trend instead of only the current heartbeat frame. It is
+// read-only and sits under the same admin scope as the alerts and node views.
+func (a *API) nodeMetricsHistory(w http.ResponseWriter, r *http.Request) {
+	if a.nodes == nil {
+		writeErrorCode(w, http.StatusServiceUnavailable, "metrics_unavailable", "metrics unavailable")
+		return
+	}
+	limit := 0
+	if v := r.URL.Query().Get("limit"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			limit = n
+		}
+	}
+	samples, err := a.nodes.MetricsHistory(r.PathValue("id"), limit)
+	if err != nil {
+		writeServiceError(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, samples)
 }
 
 // diskTargets lists the filesystems the server fills: its own data directory first,

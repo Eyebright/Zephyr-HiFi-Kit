@@ -1,10 +1,13 @@
 "use strict";
 
-const tcT = (key, params) => I18n.t("features." + key, params);
+// F4: single implementation lives in app.js (featT). tcT stays as a binding so the
+// many terminal-center/topology call sites and the `typeof` guards keep working.
+const tcT = featT;
 const TC = {
   tab: "nodes", epoch: 0, busy: null, admin: false, loading: true,
   errors: [], commands: [], nodeErrors: {}, taskNode: "", taskType: "all", taskState: "all", page: 1,
   detail: null, detailTab: "overview", fleetError: "", devEdit: null, expanded: new Set(),
+  history: { id: "", loading: false, error: "", samples: null },
   aggregated: false, discovery: tcDiscoveryState(), network: tcNetworkState()
 };
 function tcDiscoveryState() {
@@ -23,8 +26,7 @@ const tcNetworkRuns = (d) => !!(d.dlna || d.airplay);
 // lives here instead of each module keeping its own copy of the same flag.
 async function tcRefreshAdmin() {
   try {
-    const session = await api("GET", "/settings/session");
-    TC.admin = session?.authenticated === true;
+    TC.admin = (await readSession())?.authenticated === true;
   } catch (e) {
     TC.admin = false;
   }
@@ -35,26 +37,27 @@ function tcClearDiscovery() {
   paintTerminalDiscovery(); paintTerminalNetwork();
 }
 function tcTime(value) {
+  // Intentionally distinct from app.js fmtTime: fmtTime is the audit-style fixed
+  // y-m-d h:m:s stamp (with seconds), tcTime is the human "medium" locale format
+  // without seconds. Both read ts(), so keep both.
   const time = ts(value);
   return time ? I18n.date(new Date(time * 1000), { dateStyle: "medium", timeStyle: "medium" }) : "—";
 }
-function tcAgo(value) {
-  const time = ts(value); if (!time) return "—";
-  const seconds = Math.max(0, Math.floor(Date.now() / 1000) - time);
-  const [size, unit] = seconds < 60 ? [1, "second"] : seconds < 3600 ? [60, "minute"] : seconds < 86400 ? [3600, "hour"] : [86400, "day"];
-  return I18n.relative(-Math.floor(seconds / size), unit);
-}
+// F4: one relative-time implementation — app.js ago() (loaded first in index.html and
+// in every feature-file test harness). tcAgo stays as an alias so the terminal-center
+// and topology call sites read by their historical name.
+function tcAgo(value) { return ago(value); }
 function tcRolloutLabel(state) {
   const key = { done: "done", failed: "failed", running: "active", pending: "tcAwaitingAdvance" }[state];
   return key ? tcT(key) : state || tcT("tcStateUnknown");
 }
 function cleanupTerminalCenter() { TC.epoch++; TC.busy = null; TC.loading = true; tcClearDiscovery(); stopPoll("tc:upgrades"); }
-if (typeof experienceSessionChanged === "function") {
-  const sessionChanged = experienceSessionChanged;
-  experienceSessionChanged = (...args) => {
-    if (!settingsAdmin()) { tcClearDiscovery(); paintTerminalCenter(); }
-    return sessionChanged(...args);
-  };
+// V12: experienceSessionChanged() calls this hook directly instead of this script reassigning
+// the global at load time. The behavior is what the load-time wrapper did: every broadcast that
+// finds no admin session behind it drops the terminal-center copy and repaints, and the call is
+// ordered the same way (clear first, then the original body).
+function terminalCenterSessionChanged() {
+  if (!settingsAdmin()) { tcClearDiscovery(); paintTerminalCenter(); }
 }
 function shellNodes() {
   return `<section id="terminal-center">
@@ -96,7 +99,7 @@ async function refreshPackages() {
   const gone = () => TC.epoch !== epoch || S.view !== "packages";
   const wasAdmin = TC.admin;
   try {
-    const session = await api("GET", "/settings/session");
+    const session = await readSession();
     if (gone()) return;
     TC.admin = session?.authenticated === true;
   } catch (e) {
@@ -156,7 +159,9 @@ function tcWorkspace() {
   // Network speakers are playback targets, so they sit directly under the device list; the
   // remote controller list belongs at the end of the workspace. Each host mounts here and the
   // play-access module paints its card into it.
-  return `<section class="card"><div class="sec-head tc-node-head"><div class="chips" id="nd-chips"></div><div class="spacer"></div><span id="tc-seats" class="hint"></span>${TC.admin && upgradable ? `<button class="btn ghost sm" data-act="node-upgrade-all">${icon("refresh", 14)} ${esc(tcT("tcUpgradeAll"))} (${esc(I18n.number(upgradable))})</button>` : ""}<button class="btn primary sm" data-act="wz-open">${icon("plus", 14)} ${esc(tcT("tcAdd"))}</button></div><div id="nd-bulk"></div><div id="nd-table"></div></section>
+  // V11: the seat line is a read-only summary here; activation, receipts and key management all
+  // live on the settings authorization section, which this button jumps to.
+  return `<section class="card"><div class="sec-head tc-node-head"><div class="chips" id="nd-chips"></div><div class="spacer"></div><span id="tc-seats" class="hint"></span><button class="btn ghost xs" data-act="tc-license-settings">${esc(tcT("tcLicenseSettings"))}</button>${TC.admin && upgradable ? `<button class="btn ghost sm" data-act="node-upgrade-all">${icon("refresh", 14)} ${esc(tcT("tcUpgradeAll"))} (${esc(I18n.number(upgradable))})</button>` : ""}<button class="btn primary sm" data-act="wz-open">${icon("plus", 14)} ${esc(tcT("tcAdd"))}</button></div><div id="nd-bulk"></div><div id="nd-table"></div></section>
     <div id="tc-network" aria-live="polite"></div>
     <div id="remote-auth-host">${typeof playAuthShell === "function" ? playAuthShell() : `<section class="card"><p class="hint">${esc(tcT("tcAuthHostMissing"))}</p></section>`}</div>`;
 }
@@ -166,18 +171,50 @@ function tcActive() {
 function tcHere(root, epoch) {
   return $("#terminal-center") === root && TC.epoch === epoch && S.view === "devices";
 }
+// The diff fence paintNodeTable uses for the inventory: a JSON signature of everything a
+// block renders decides whether the drawer may be rewritten at all, so heartbeat ticks
+// and task polls can no longer tear down rows (and the caret) that never changed.
+function tcFingerprint(el, key, value) {
+  const signature = JSON.stringify(value);
+  if (el.dataset[key] === signature) return false;
+  el.dataset[key] = signature;
+  return true;
+}
+// Same fence plus the caret: the block is only replaced when the data moved, and the
+// focused control is found again by its data identity and re-focused after the write.
+function tcRepaint(el, key, value, paint) {
+  const active = document.activeElement;
+  const mark = active && active.dataset && typeof el.contains === "function" && el.contains(active)
+    ? { change: active.dataset.change || "", act: active.dataset.act || "", id: active.dataset.id || "", hw: active.dataset.hw || "", dir: active.dataset.dir || "", kind: active.dataset.kind || "" }
+    : null;
+  if (!tcFingerprint(el, key, value)) return false;
+  paint();
+  if (!mark || typeof el.querySelectorAll !== "function") return true;
+  const next = Array.prototype.slice.call(el.querySelectorAll("button, input, select")).find(x => {
+    const d = x.dataset || {};
+    return d.id === mark.id && d.hw === mark.hw && d.dir === mark.dir && d.kind === mark.kind && (mark.change ? d.change === mark.change : d.act === mark.act);
+  });
+  if (next && typeof next.focus === "function") { try { next.focus({ preventScroll: true }); } catch (e) { /* focus unsupported on the fake DOM */ } }
+  return true;
+}
 function paintTerminalDiscovery() {
   const el = $("#tc-discovery"); if (!el) return;
-  if (!TC.admin || TC.tab !== "nodes") { el.innerHTML = ""; return; }
+  if (!TC.admin || TC.tab !== "nodes") { if (tcFingerprint(el, "discovery", "")) el.innerHTML = ""; return; }
   const d = TC.discovery;
   const status = d.error
     ? `<div class="banner warn"><span>${esc(tcT("tcDiscoveryLoadFailed", { message: d.error }))}</span><button class="btn ghost xs" data-act="tc-discovery-refresh" ${d.loading ? "disabled" : ""}>${esc(tcT("retry"))}</button></div>`
     : d.loading ? `<p class="hint">${esc(tcT("tcDiscoveryLoading"))}</p>` : "";
+  // Discovery rows carry no telemetry, so only the lease clocks are noise: a poll that
+  // re-answers the same agents must not touch the DOM at all.
+  const signature = [tcT("tcDiscoveryFound"), d.error, d.loading,
+    d.items.map(a => [a.id, a.ip, a.port, a.protocol, a.arch, a.version, a.fingerprint]), [...d.pending], [...d.errors]];
+  tcRepaint(el, "discovery", signature, () => {
   if (!d.items.length) { el.innerHTML = status; return; }
   el.innerHTML = `<section class="card tc-discovery"><h3>${esc(tcT("tcDiscoveryFound", { count: I18n.number(d.items.length) }))}</h3>${status}${d.items.map(a => {
     const fingerprint = String(a.fingerprint || ""), locked = d.pending.has(a.id);
     return `<div class="tc-discovery-row"><div class="tc-discovery-info"><span class="mono">${esc(a.ip || tcT("notReported"))}</span><span title="${esc(fingerprint)}">${esc(tcT("tcDiscoveryFingerprint"))}: <span class="mono">${esc(fingerprint.slice(0, 12) || tcT("notReported"))}</span></span><span>${esc(tcT("tcDiscoveryArch"))}: ${esc(a.arch || tcT("notReported"))}</span><span>${esc(tcT("tcVersion"))}: ${esc(a.version || tcT("notReported"))}</span>${d.errors.has(a.id) ? `<span class="tc-discovery-error" role="status">${esc(tcT("tcDiscoveryActionFailed", { message: d.errors.get(a.id) }))}</span>` : ""}</div><div class="acts"><button class="btn primary sm" data-act="tc-discovery-claim" data-id="${esc(a.id)}" ${locked ? "disabled" : ""}>${esc(tcT("tcDiscoveryAdd"))}</button><button class="btn ghost sm" data-act="tc-discovery-ignore" data-id="${esc(a.id)}" title="${esc(tcT("tcDiscoveryIgnoreHint"))}" ${locked ? "disabled" : ""}>${esc(tcT("tcDiscoveryIgnore"))}</button></div></div>`;
   }).join("")}</section>`;
+  });
 }
 async function refreshTerminalDiscovery(root = $("#terminal-center"), epoch = TC.epoch) {
   if (!root || !tcHere(root, epoch) || !TC.admin) return;
@@ -290,8 +327,8 @@ function paintTerminalNetwork() {
   // admin-only like the rest of the device area. Map mode owns its own surfaces, and a server
   // without either discovery loop shows no card rather than an empty section about a feature
   // nobody deployed.
-  if (!TC.admin || TC.tab !== "nodes" || !tcNetworkRuns(TC.network)) { el.innerHTML = ""; return; }
-  if (typeof tpActive === "function" && tpActive()) { el.innerHTML = ""; return; }
+  if (!TC.admin || TC.tab !== "nodes" || !tcNetworkRuns(TC.network)) { if (tcFingerprint(el, "network", "")) el.innerHTML = ""; return; }
+  if (typeof tpActive === "function" && tpActive()) { if (tcFingerprint(el, "network", "")) el.innerHTML = ""; return; }
   const d = TC.network;
   const status = d.error
     ? `<div class="banner warn"><span>${esc(tcT("tcNetworkLoadFailed", { message: d.error }))}</span><button class="btn ghost xs" data-act="tc-network-refresh" ${d.loading ? "disabled" : ""}>${esc(tcT("retry"))}</button></div>`
@@ -320,7 +357,7 @@ function paintTerminalNetwork() {
   const blocked = d.airplay && d.airplayReason && tcAirPlayReasons[d.airplayReason]
     ? `<p class="hint">${esc(tcT(tcAirPlayReasons[d.airplayReason]))}${d.airplayDetail ? ` <span class="tc-airplay-detail mono">${esc(d.airplayDetail)}</span>` : ""}</p>`
     : "";
-  if (!body && !status && !busy && !blocked) { el.innerHTML = ""; return; }
+  if (!body && !status && !busy && !blocked) { if (tcFingerprint(el, "network", "")) { el.innerHTML = ""; el.dataset.switches = ""; } return; }
   const title = d.candidates.length
     ? tcT("tcNetworkFound", { count: I18n.number(d.candidates.length) })
     : tcT("tcNetworkTitle");
@@ -328,7 +365,43 @@ function paintTerminalNetwork() {
   // on thirty seconds ago wants the answer now rather than at the next scheduled pass.
   const search = (d.dlna || d.airplay) ? `<button class="btn ghost sm" data-act="tc-network-search" ${busy ? "disabled" : ""}>${icon("refresh", 14)} ${esc(d.searching ? tcT("tcNetworkSearching") : tcT("tcNetworkSearch"))}</button>` : "";
   const stream = d.stream ? `<p class="hint">${esc(tcT("tcNetworkStream", { address: d.stream }))}</p>` : "";
-  el.innerHTML = `<section class="card tc-discovery tc-network"><div class="tc-network-head"><h3>${esc(title)}</h3>${search}</div>${status}${busy && !body ? `<p class="hint">${esc(tcT("tcNetworkLoading"))}</p>` : ""}${blocked}${body}${stream}</section>`;
+  // The activation switch is the one control here an operator moves and a poll answers
+  // seconds later. A repaint may restyle the card, but a checkbox the operator already
+  // flipped keeps its live value until the server answer actually moves the stored row.
+  const switches = tcSwitchSnapshot(el);
+  const rendered = el.dataset.switches || "";
+  const signature = [tcT("tcNetworkTitle"), tcT("tcNetworkFound"), d.error, d.loading, d.searching,
+    d.devices, d.candidates, d.stream, d.dlna, d.airplay, d.airplayReason, d.airplayDetail, [...d.pending], [...d.errors]];
+  tcRepaint(el, "network", signature, () => {
+    el.innerHTML = `<section class="card tc-discovery tc-network"><div class="tc-network-head"><h3>${esc(title)}</h3>${search}</div>${status}${busy && !body ? `<p class="hint">${esc(tcT("tcNetworkLoading"))}</p>` : ""}${blocked}${body}${stream}</section>`;
+    el.dataset.switches = JSON.stringify(tcSwitchSnapshot(el));
+  });
+  if (tcKeepTouchedSwitches(el, switches, rendered)) el.dataset.switches = JSON.stringify(tcSwitchSnapshot(el));
+}
+function tcSwitchSnapshot(el) {
+  const out = {};
+  const inputs = typeof el.querySelectorAll === "function" ? el.querySelectorAll('[data-change="tc-dev-act"]') : [];
+  for (const input of Array.prototype.slice.call(inputs)) out[(input.dataset.id || "") + "\\u0000" + (input.dataset.hw || "")] = !!input.checked;
+  return out;
+}
+// True when a hand-flipped switch was restored, so the caller can record the live
+// values as the new painted baseline.
+function tcKeepTouchedSwitches(el, before, rendered) {
+  let prev;
+  try { prev = rendered ? JSON.parse(rendered) : {}; } catch (e) { return false; }
+  if (!prev || typeof prev !== "object") return false;
+  let restored = false;
+  const inputs = typeof el.querySelectorAll === "function" ? el.querySelectorAll('[data-change="tc-dev-act"]') : [];
+  for (const input of Array.prototype.slice.call(inputs)) {
+    const key = (input.dataset.id || "") + "\\u0000" + (input.dataset.hw || "");
+    // The operator moved away from the last painted value and this frame still paints the
+    // old one, so the write has not landed yet: keep the hand's choice, not the stale row.
+    if (key in before && key in prev && before[key] !== prev[key] && !!input.checked === prev[key]) {
+      input.checked = before[key];
+      restored = true;
+    }
+  }
+  return restored;
 }
 function applyTerminalNetwork(d, value) {
   d.dlna = value?.dlna === true;
@@ -577,7 +650,7 @@ async function refreshTerminalCenter(aggregate) {
     const access = TC.discovery;
     let discoveryWork, networkWork;
     TC.aggregated = false;
-    const session = api("GET", "/settings/session").then(value => {
+    const session = readSession().then(value => {
       if (tcHere(root, epoch) && TC.discovery === access) {
         TC.admin = value?.authenticated === true;
         // The map reads discovery on its own slow clock instead of once per repaint.
@@ -593,8 +666,8 @@ async function refreshTerminalCenter(aggregate) {
       if (tcHere(root, epoch) && TC.discovery === access) tcClearDiscovery();
       throw error;
     });
-    const nodesRead = aggregate && typeof tpNodesRead === "function" ? tpNodesRead(root, epoch) : api("GET", "/nodes");
-    const responses = await Promise.allSettled([nodesRead, api("GET", "/jobs"), api("GET", "/rollouts"), api("GET", "/license"), session, api("GET", "/update/fleet")]);
+    const nodesRead = aggregate && typeof tpNodesRead === "function" ? tpNodesRead(root, epoch) : readNodes();
+    const responses = await Promise.allSettled([nodesRead, api("GET", "/jobs"), api("GET", "/rollouts"), readLicense(), session, api("GET", "/update/fleet")]);
     if (!tcHere(root, epoch)) return;
     TC.errors = [];
     if (responses[4].status === "rejected") TC.errors.push({ key: "tcSessionUnavailable" });
@@ -732,7 +805,17 @@ function paintNodeChips() {
   const counts = { all: S.nodes.filter(n => n.status !== "offline").length, online: S.nodes.filter(n => n.status === "online").length, offline: S.nodes.filter(n => n.status === "offline").length, playing: S.nodes.filter(n => n.status === "online" && n.playing).length };
   el.innerHTML = ["all", "online", "offline", "playing"].map(f => `<button class="chip ${S.nodeFilter === f ? "active" : ""}" data-act="nd-filter" data-f="${f}" aria-pressed="${S.nodeFilter === f}">${esc(tcT(f))}<span class="cnt">${esc(I18n.number(counts[f]))}</span></button>`).join("");
   const seats = $("#tc-seats");
-  if (seats) seats.textContent = S.license ? tcT("tcSeats", { count: I18n.number(S.nodes.filter(n => n.authorized && !n.local).length), seats: I18n.number(S.license.effective_seats ?? S.license.seats ?? S.license.builtin_seats ?? 3) }) : tcT("tcLicenseUnread");
+  if (seats) {
+    // V11: one read-only line — seats in use, plus the expiry when the license carries one.
+    // Non-admins cannot read /license at all, so their line stays the same unread notice as before.
+    const license = S.license;
+    if (!license) seats.textContent = tcT("tcLicenseUnread");
+    else {
+      const expiresAt = Number(license.expires_at) || 0;
+      seats.textContent = tcT("tcSeats", { count: I18n.number(S.nodes.filter(n => n.authorized && !n.local).length), seats: I18n.number(license.effective_seats ?? license.seats ?? license.builtin_seats ?? 3) })
+        + (license.status === "activated" && expiresAt ? tcT("tcSeatsExpires", { date: tcTime(expiresAt) }) : "");
+    }
+  }
 }
 function paintBulkBar() {
   const el = $("#nd-bulk"); if (!el) return;
@@ -759,7 +842,7 @@ function tcNodeIndicator(n) {
   const fleet = S.upd.fleet?.nodes?.find(x => x.node_id === n.node_id);
   const latest = terminalTaskRecords().filter(t => t.nodes.includes(n.node_id) && t.kind !== "rollout")[0];
   if (latest?.group === "failed") return badge(tcT("tcLatestFailed"), "err");
-  if (fleet && !["converged", "unsupported"].includes(fleet.state)) return fleetStateBadge(fleet.state);
+  if (fleet && !["converged", "unsupported"].includes(fleet.state)) return fleetStateBadge(fleet.state) + fleetStageBadge(fleet.stage);
   if (latest && ["pending", "active", "waiting", "attention"].includes(latest.group)) return badge(latest.label, "info");
   return `<span class="sub">${esc(tcT(TC.errors.length ? "tcTasksNotSynced" : TC.fleetError ? "tcAgentNotLoaded" : "tcNoPending"))}</span>`;
 }
@@ -891,10 +974,19 @@ function paintTerminalFilters(force = false) {
 }
 function paintTerminalTasks() {
   const el = $("#tc-task-list"), pages = $("#tc-task-pages"); if (!el || !pages) return;
+  const list = TC.loading ? null : filteredTerminalTasks();
+  const count = list ? Math.max(1, Math.ceil(list.length / 25)) : 0;
+  if (list) TC.page = Math.min(TC.page, count);
+  const shown = list ? list.slice((TC.page - 1) * 25, TC.page * 25) : [];
+  // The same fence as the inventory: the four-second task poll may only replace the
+  // table when a record actually moved, otherwise the caret drops on every tick.
+  const signature = [tcT("tcTask"), tcT("tcLoadingTasks"), tcT("tcNoTasks"), TC.loading, TC.errors.length, TC.page, count,
+    shown.map(t => [t.id, t.kind, t.state, t.label, t.title, t.detail, t.time, t.nodes])];
+  tcRepaint(el, "tasks", signature, () => {
   if (TC.loading) { el.innerHTML = empty("refresh", tcT("tcLoadingTasks"), "", true); pages.innerHTML = ""; return; }
-  const list = filteredTerminalTasks(), count = Math.max(1, Math.ceil(list.length / 25)); TC.page = Math.min(TC.page, count);
-  el.innerHTML = list.length ? `<div class="tbl-wrap"><table class="tbl tc-task-table"><thead><tr><th>${esc(tcT("tcTask"))}</th><th>${esc(tcT("node"))}</th><th>${esc(tcT("status"))}</th><th>${esc(tcT("createdAt"))}</th><th>${esc(tcT("tcRecord"))}</th></tr></thead><tbody>${list.slice((TC.page - 1) * 25, TC.page * 25).map(t => `<tr><td><div>${esc(t.title)}</div><div class="sub tc-task-detail">${esc(t.detail)}</div></td><td>${esc(t.nodes.map(tcNodeName).join(" / ") || tcT("unassigned"))}</td><td>${badge(t.label, t.group === "failed" ? "err" : t.group === "done" ? "ok" : "info")}<div class="sub mono">${esc(t.state || "unknown")}</div></td><td class="nowrap">${esc(tcTime(t.time))}</td><td><button class="btn ghost xs" data-act="tc-task-open" data-kind="${t.kind}" data-id="${esc(t.id)}">${esc(tcT("tcDetailsLogs"))}</button></td></tr>`).join("")}</tbody></table></div>` : empty("activity", tcT(TC.errors.length ? "tcNoTasksPartial" : "tcNoTasks"), "", true);
+  el.innerHTML = list.length ? `<div class="tbl-wrap"><table class="tbl tc-task-table"><thead><tr><th>${esc(tcT("tcTask"))}</th><th>${esc(tcT("node"))}</th><th>${esc(tcT("status"))}</th><th>${esc(tcT("createdAt"))}</th><th>${esc(tcT("tcRecord"))}</th></tr></thead><tbody>${shown.map(t => `<tr><td><div>${esc(t.title)}</div><div class="sub tc-task-detail">${esc(t.detail)}</div></td><td>${esc(t.nodes.map(tcNodeName).join(" / ") || tcT("unassigned"))}</td><td>${badge(t.label, t.group === "failed" ? "err" : t.group === "done" ? "ok" : "info")}<div class="sub mono">${esc(t.state || "unknown")}</div></td><td class="nowrap">${esc(tcTime(t.time))}</td><td><button class="btn ghost xs" data-act="tc-task-open" data-kind="${t.kind}" data-id="${esc(t.id)}">${esc(tcT("tcDetailsLogs"))}</button></td></tr>`).join("")}</tbody></table></div>` : empty("activity", tcT(TC.errors.length ? "tcNoTasksPartial" : "tcNoTasks"), "", true);
   pages.innerHTML = `<span class="hint">${esc(tcT("tcTaskPages", { count: I18n.number(list.length), page: I18n.number(TC.page), pages: I18n.number(count) }))}</span><span class="spacer"></span><button class="btn ghost sm" data-act="tc-page" data-dir="-1" ${TC.page <= 1 ? "disabled" : ""}>${esc(tcT("previousPage"))}</button><button class="btn ghost sm" data-act="tc-page" data-dir="1" ${TC.page >= count ? "disabled" : ""}>${esc(tcT("nextPage"))}</button>`;
+  });
 }
 function terminalTaskBody(t) {
   let html = `<div class="kv">${kvRow(tcT("tcTaskID"), esc(t.id))}${kvRow(tcT("node"), esc(t.nodes.map(tcNodeName).join(" / ") || tcT("unassigned")))}${kvRow(tcT("status"), esc(`${t.label} · ${t.state || "unknown"}`))}${kvRow(tcT("createdAt"), esc(tcTime(t.time)))}</div>`;
@@ -924,8 +1016,8 @@ function openTerminalTask(kind, id) {
 }
 
 async function openNodeDrawer(id) {
-  TC.detailTab = "overview"; TC.detail = null;
-  openDrawer(esc(tcNodeName(id)), esc(id), empty("refresh", tcT("tcLoadingNodes"), "", true), "", { ctx: { kind: "node", id }, onClose: () => { stopPoll("node:poll"); TC.detail = null; } });
+  TC.detailTab = "overview"; TC.detail = null; TC.history = { id: "", loading: false, error: "", samples: null };
+  openDrawer(esc(tcNodeName(id)), esc(id), empty("refresh", tcT("tcLoadingNodes"), "", true), "", { ctx: { kind: "node", id }, onClose: () => { stopPoll("node:poll"); TC.detail = null; TC.history = { id: "", loading: false, error: "", samples: null }; } });
   const context = drawerCtx;
   let busy = false;
   const refresh = async () => {
@@ -963,6 +1055,9 @@ async function openNodeDrawer(id) {
     } finally { busy = false; }
   };
   await refresh();
+  // One trend read per drawer, never from the 4s poll: the ring only moves every 5
+  // minutes server-side, and the endpoint is admin-gated so a guest gets nothing to ask.
+  if (drawerCtx === context && TC.admin && TC.detail && !TC.detail.local) tcLoadHistory(id);
   if (drawerCtx === context) poll("node:poll", refresh, 4000);
 }
 function nodeDrawerBody(n, apps) {
@@ -981,13 +1076,65 @@ function nodeDrawerBody(n, apps) {
   }
   if (TC.detailTab === "maintenance") {
     return html + `<div class="d-sec"><span class="lbl">${esc(tcT("tcDevicesProtection"))}</span><div class="kv">${kvRow(tcT("tcDACHolder"), n.dac_holder_pid ? esc([n.dac_holder_process, `PID ${Number(n.dac_holder_pid)}`].filter(Boolean).join(" · ")) : esc(tcT("tcNoHolder")))}${kvRow(tcT("tcProtection"), n.play_protect ? badge(tcT("tcEnabled"), "ok") : badge(tcT("tcDisabled"), "warn"))}</div><p class="hint">${esc(tcT("tcDevsManagedNote"))}</p><button class="btn ghost sm" data-act="node-config" data-id="${esc(id)}">${esc(tcT("tcEditConfig"))}</button></div>
-      <div class="d-sec"><span class="lbl">${esc(tcT("tcSystemMaintenance"))}</span><div class="kv">${kvRow(tcT("tcAutoOSUpdate"), esc(tcT(n.auto_os_update ? "tcOn" : "tcOff")))}${kvRow(tcT("tcOSWindow"), esc(n.os_window || tcT("tcNotSet")))}${kvRow(tcT("tcAgentVersion"), esc(n.agent_version || tcT("unknown")))}${kvRow(tcT("tcTargetVersion"), esc(tcTargetVersion() || tcT("unknown")))}${kvRow(tcT("tcBuildFlavor"), esc(tcFlavorLabel(n)))}</div><p class="hint">${esc(tcT("tcUpdatesNote"))}</p><div class="acts">${tcUpgradeButton(n, "sm")}<button class="btn ghost sm" data-act="node-os" data-id="${esc(id)}">${esc(tcT("tcOSPackages"))}</button><button class="btn ghost sm" data-act="node-net" data-id="${esc(id)}">${esc(tcT("tcNetwork"))}</button>${tcPowerButtons(n)}</div></div>
+      <div class="d-sec"><span class="lbl">${esc(tcT("tcSystemMaintenance"))}</span><div class="kv">${kvRow(tcT("tcAutoOSUpdate"), esc(tcT(n.auto_os_update ? "tcOn" : "tcOff")))}${kvRow(tcT("tcOSWindow"), esc(n.os_window || tcT("tcNotSet")))}${kvRow(tcT("tcAgentVersion"), esc(n.agent_version || tcT("unknown")))}${kvRow(tcT("tcTargetVersion"), esc(tcTargetVersion() || tcT("unknown")))}${kvRow(tcT("tcBuildFlavor"), esc(tcFlavorLabel(n)))}</div><p class="hint">${esc(tcT("tcUpdatesNote"))}</p><div class="acts">${tcUpgradeButton(n, "sm")}<button class="btn ghost sm" data-act="node-os" data-id="${esc(id)}">${esc(tcT("tcOSPackages"))}</button><button class="btn ghost sm" data-act="node-net" data-id="${esc(id)}">${esc(tcT("tcNetwork"))}</button><button class="btn ghost sm" data-act="node-logs" data-id="${esc(id)}">${esc(tcT("tcAgentLogs"))}</button>${tcPowerButtons(n)}</div></div>
       <details class="tc-advanced-details"><summary>${esc(tcT("tcAdvancedActions"))}</summary><p class="hint">${esc(tcT("tcNativeNote"))}</p><div class="acts"><button class="btn ghost sm" data-act="node-console" data-id="${esc(id)}">${esc(tcT("tcNativeConsole"))}</button><button class="btn ghost sm" data-act="${n.authorized ? "node-revoke" : "node-auth"}" data-id="${esc(id)}">${esc(tcT(n.authorized ? "tcRevoke" : "tcAuthorize"))}</button></div></details>`;
   }
   const fleet = tcFleetNode(n), target = tcTargetVersion(), outdated = tcOutdated(n);
-  return html + `<div class="d-sec"><span class="lbl">${esc(tcT("tcAgentVersion"))}</span><div class="kv">${kvRow(tcT("tcAgentVersion"), esc(n.agent_version || tcT("unknown")))}${kvRow(tcT("tcTargetVersion"), esc(target || tcT("unknown")))}${kvRow(tcT("tcBuildFlavor"), esc(tcFlavorLabel(n)))}${kvRow(tcT("status"), fleet ? fleetStateBadge(fleet.state) : badge(tcT(outdated ? "tcUpgrade" : "tcUpToDate"), outdated ? "info" : "ok"))}</div>${outdated ? `<div class="acts mt8">${tcUpgradeButton(n)}</div>` : ""}<p class="hint">${esc(tcT("tcUpgradeAgentNote"))}</p></div><div class="kv">${kvRow(tcT("tcConnection"), statusBadge(n.status))}${kvRow(tcT("tcTransport"), tcTransportBadge(n) || `<span class="hint">${esc(tcT("tcTransportUnknown"))}</span>`)}${kvRow(tcT("tcAuthorization"), authBadge(n))}${kvRow("IP", esc(n.ip || tcT("notReported")))}${kvRow(tcT("tcSystemArch"), esc([n.distro, n.arch].filter(Boolean).join(" · ") || tcT("notReported")))}${kvRow(tcT("tcLastHeartbeat"), esc(tcTime(n.last_seen)))}${kvRow(tcT("tcDesiredTemplate"), n.bom_id ? esc(`${n.bom_id}@${n.bom_version}`) : esc(tcT("tcUnbound")))}${kvRow(tcT("tcGroup"), esc(n.group || tcT("tcUngrouped")))}${n.note ? kvRow(tcT("tcNote"), esc(n.note)) : ""}</div>
+  return html + `<div class="d-sec"><span class="lbl">${esc(tcT("tcAgentVersion"))}</span><div class="kv">${kvRow(tcT("tcAgentVersion"), esc(n.agent_version || tcT("unknown")))}${kvRow(tcT("tcTargetVersion"), esc(target || tcT("unknown")))}${kvRow(tcT("tcBuildFlavor"), esc(tcFlavorLabel(n)))}${kvRow(tcT("status"), fleet ? fleetStateBadge(fleet.state) + fleetStageBadge(fleet.stage) + fleetAwaitLine(fleet) : badge(tcT(outdated ? "tcUpgrade" : "tcUpToDate"), outdated ? "info" : "ok"))}</div>${outdated ? `<div class="acts mt8">${tcUpgradeButton(n)}</div>` : ""}<p class="hint">${esc(tcT("tcUpgradeAgentNote"))}</p></div><div class="kv">${kvRow(tcT("tcConnection"), statusBadge(n.status))}${kvRow(tcT("tcTransport"), tcTransportBadge(n) || `<span class="hint">${esc(tcT("tcTransportUnknown"))}</span>`)}${kvRow(tcT("tcAuthorization"), authBadge(n))}${kvRow("IP", esc(n.ip || tcT("notReported")))}${kvRow(tcT("tcSystemArch"), esc([n.distro, n.arch].filter(Boolean).join(" · ") || tcT("notReported")))}${kvRow(tcT("tcLastHeartbeat"), esc(tcTime(n.last_seen)))}${kvRow(tcT("tcDesiredTemplate"), n.bom_id ? esc(`${n.bom_id}@${n.bom_version}`) : esc(tcT("tcUnbound")))}${kvRow(tcT("tcGroup"), esc(n.group || tcT("tcUngrouped")))}${n.note ? kvRow(tcT("tcNote"), esc(n.note)) : ""}</div>
     <div class="d-sec"><span class="lbl">${esc(tcT("tcPlayback"))}</span><div id="tc-play-summary">${terminalPlaybackSection(n)}</div></div>
-    <div class="d-sec"><span class="lbl">${esc(tcT("tcResources"))}</span>${tcResourceGrids(n)}</div>`;
+    <div class="d-sec"><span class="lbl">${esc(tcT("tcResources"))}</span>${tcResourceGrids(n)}</div>
+    <div class="d-sec"><span class="lbl">${esc(tcT("tcTrend"))}</span>${tcHistorySection(n)}</div>`;
+}
+/* T21: the 7-day trend. The server samples the heartbeat numbers into a bounded ring, so
+   the drawer reads it once per open — never from a table refresh, and never for a visitor
+   who cannot call an admin-only endpoint. The curve is inline SVG (the console ships no
+   chart library): one <polyline> per metric, coordinates mapped in plain JS. */
+const TC_HISTORY_LIMIT = 2016;
+const TC_HISTORY_SERIES = [
+  { key: "temp_c", cls: "tc-spark-temp", label: () => tcT("tcTemperature"), digits: 1, suffix: " °C" },
+  { key: "cpu", cls: "tc-spark-cpu", label: () => "CPU", digits: 1, suffix: " %" },
+  { key: "mem_mb", cls: "tc-spark-mem", label: () => tcT("tcMemory"), digits: 0, suffix: " MB" }
+];
+// viewBox is 100×28 so the geometry stays locale-free; 2 units of headroom keep the
+// stroke inside the box at both ends. A single sample has no shape to draw.
+function tcSparkPoints(values) {
+  if (values.length < 2) return "";
+  const min = Math.min(...values), max = Math.max(...values), span = (max - min) || 1;
+  return values.map((v, i) =>
+    ((i / (values.length - 1)) * 100).toFixed(1) + "," + (26 - ((v - min) / span) * 24).toFixed(1)).join(" ");
+}
+function tcHistorySection(n) {
+  if (n.local) return "";
+  if (!TC.admin) return `<p class="hint">${esc(tcT("tcTrendLogin"))}</p>`;
+  const h = TC.history;
+  if (h.id !== n.node_id || h.loading) return `<p class="hint">${esc(tcT("tcTrendLoading"))}</p>`;
+  if (h.error) return `<div class="banner err">${icon("alert", 15)}<div class="u-flex1x"><span>${esc(tcT("tcTrendFailed", { message: h.error }))}</span></div><button class="btn ghost sm" data-act="tc-history-retry" data-id="${esc(n.node_id)}">${esc(tcT("retry"))}</button></div>`;
+  const samples = Array.isArray(h.samples) ? h.samples : [];
+  if (!samples.length) return empty("gauge", tcT("tcTrendEmpty"), "", true);
+  const last = samples[samples.length - 1];
+  const rows = TC_HISTORY_SERIES.map(s => {
+    const values = samples.map(x => Number(x[s.key]) || 0);
+    const points = tcSparkPoints(values);
+    const value = I18n.number(Number(last[s.key]) || 0, { minimumFractionDigits: s.digits, maximumFractionDigits: s.digits }) + s.suffix;
+    return `<div class="tc-hist"><span class="tc-hist-lbl">${esc(s.label())}</span><strong class="tc-hist-val">${esc(value)}</strong>${points ? `<svg class="tc-spark ${s.cls}" viewBox="0 0 100 28" preserveAspectRatio="none" aria-hidden="true"><polyline points="${points}"/></svg>` : ""}</div>`;
+  }).join("");
+  return `<div class="tc-history">${rows}</div><p class="hint">${esc(tcT("tcTrendNote", {
+    count: I18n.number(samples.length), from: tcTime(samples[0].ts), to: tcTime(last.ts)
+  }))}</p>`;
+}
+async function tcLoadHistory(id) {
+  const context = drawerCtx;
+  const paint = () => { if (drawerCtx === context && TC.detail && TC.detail.node_id === id) setDrawerBody(nodeDrawerBody(TC.detail, S.nodeApps[id])); };
+  TC.history = { id, loading: true, error: "", samples: null };
+  try {
+    const samples = await api("GET", `/nodes/${enc(id)}/metrics/history?limit=${TC_HISTORY_LIMIT}`);
+    if (drawerCtx !== context) return;
+    TC.history = { id, loading: false, error: "", samples: Array.isArray(samples) ? samples : [] };
+  } catch (e) {
+    if (drawerCtx !== context) return;
+    TC.history = { id, loading: false, error: e.message || String(e), samples: null };
+  }
+  paint();
 }
 // V3/T20: heartbeats now carry the agent process's own share (agent_cpu/agent_mem_mb)
 // next to the whole-system numbers. Older agents never report them and the server
@@ -1103,7 +1250,7 @@ async function terminalRequireAdmin() {
   const root = $("#terminal-center"), epoch = TC.epoch, access = TC.discovery;
   const current = () => TC.epoch === epoch && TC.discovery === access && (!root || tcHere(root, epoch));
   try {
-    const session = await api("GET", "/settings/session");
+    const session = await readSession();
     if (!current()) return false;
     TC.admin = session?.authenticated === true;
   } catch (e) {
@@ -1125,10 +1272,80 @@ async function tcOpenTerminalPlayer(id, preferredKey = "") {
   closeDrawer();
   await openPlayer(preferredKey);
 }
+// V9/T22: the agent-logs drawer tails the terminal systemd journal through the
+// existing command channel. It follows the OS drawer pattern: POST a command,
+// poll the node command list, and render the returned log into the drawer body.
+// Old agents reject the unknown command type; that refusal is surfaced as a
+// friendly unsupported note instead of the raw error text.
+const LOGC = { id: "", busy: false, cmdId: "", tries: 0, err: "", result: "", log: "", unsupported: false };
+async function openLogsDrawer(id) {
+  LOGC.id = id; LOGC.busy = false; LOGC.cmdId = ""; LOGC.tries = 0; LOGC.err = ""; LOGC.result = ""; LOGC.log = ""; LOGC.unsupported = false;
+  openDrawer(tcT("tcAgentLogsTitle"), esc(id), logsBody(), "", { ctx: { kind: "logs", id }, back: { act: "node-open", id }, onClose: () => stopPoll("tc:logs") });
+  await runAgentLogs();
+}
+function logsGuard() { return drawerCtx && drawerCtx.kind === "logs" && drawerCtx.id === LOGC.id; }
+function repaintLogs() { if (!logsGuard()) return; setDrawerBody(logsBody()); setDrawerFoot(logsFoot()); }
+function logsBody() {
+  let h = `<p class="hint">${esc(tcT("tcLogsIntro"))}</p>`;
+  if (LOGC.err) h += `<div class="banner err">${icon("alert", 15)}<span>${esc(LOGC.err)}</span></div>`;
+  if (LOGC.busy) h += `<div class="waiting"><span class="w-pulse"></span><div><div class="w-txt">${esc(tcT("tcLogsRunning"))}</div></div><span class="spin">${icon("refresh", 16)}</span></div>`;
+  if (!LOGC.busy && LOGC.result) {
+    if (LOGC.unsupported) h += `<div class="banner warn">${icon("alert", 15)}<span>${esc(tcT("tcLogsUnsupported"))}</span></div>`;
+    else {
+      h += `<div class="banner ${LOGC.result === "ok" ? "ok" : "err"}">${icon(LOGC.result === "ok" ? "check" : "alert", 15)}<span>${esc(tcT(LOGC.result === "ok" ? "tcLogsOk" : "tcLogsErr"))}</span></div>`;
+      if (LOGC.log) h += `<div class="log-box mb12">${esc(LOGC.log)}</div><p class="hint">${esc(tcT("tcLogsRedacted"))}</p>`;
+      else if (LOGC.result === "ok") h += empty("activity", tcT("tcLogsEmpty"), "", true);
+    }
+  }
+  return h;
+}
+function logsFoot() {
+  return `<button class="btn ghost" data-act="node-open" data-id="${esc(LOGC.id)}">${esc(tcT("details"))}</button><div class="spacer"></div>` +
+    `<button class="btn primary" data-act="tc-logs-refresh" ${LOGC.busy ? "disabled" : ""}>${icon("refresh", 15)} ${esc(tcT("tcLogsFetch"))}</button>`;
+}
+async function runAgentLogs() {
+  if (LOGC.busy) return;
+  LOGC.busy = true; LOGC.result = ""; LOGC.log = ""; LOGC.err = ""; LOGC.unsupported = false; LOGC.tries = 0; LOGC.cmdId = "";
+  repaintLogs();
+  try {
+    const c = await api("POST", `/nodes/${enc(LOGC.id)}/commands`, { type: "agent-logs", params: {} });
+    LOGC.cmdId = (c && c.id) || "";
+    poll("tc:logs", logsPollCmd, 1500);
+  } catch (e) {
+    LOGC.busy = false; LOGC.err = e.message; repaintLogs(); toast(LOGC.err, "err");
+  }
+}
+async function logsPollCmd() {
+  if (!logsGuard() || !LOGC.busy) { stopPoll("tc:logs"); return; }
+  LOGC.tries++;
+  try {
+    const cs = await api("GET", `/nodes/${enc(LOGC.id)}/commands`);
+    const list = Array.isArray(cs) ? cs : [];
+    const c = list.find(x => x.id === LOGC.cmdId) ||
+      list.filter(x => x.type === "agent-logs").sort((a, b) => ts(b.created_at) - ts(a.created_at))[0];
+    const st = cmdStatus(c);
+    if (st === "ok" || st === "err") {
+      stopPoll("tc:logs");
+      LOGC.busy = false; LOGC.result = st;
+      LOGC.log = (c && c.log) || "";
+      // An agent that predates agent-logs answers with a bare refusal log; show
+      // the unsupported note and drop the raw text.
+      LOGC.unsupported = st === "err" && /unknown command type/i.test(LOGC.log);
+      if (LOGC.unsupported) LOGC.log = "";
+      repaintLogs();
+      toast(tcT(LOGC.unsupported ? "tcLogsUnsupported" : st === "ok" ? "tcLogsOk" : "tcLogsErr"), LOGC.unsupported ? "warn" : st === "ok" ? "ok" : "err");
+    } else if (LOGC.tries > 80) {
+      stopPoll("tc:logs"); LOGC.busy = false;
+      LOGC.err = tcT("tcLogsTimeout"); repaintLogs();
+    }
+  } catch (e) { /* transient poll errors keep the loop alive */ }
+}
 Object.assign(ACT, {
   "tc-dev-expand": ds => { const id = ds.id; if (TC.expanded.has(id)) TC.expanded.delete(id); else TC.expanded.add(id); paintNodeTable(); },
+  "tc-history-retry": ds => tcLoadHistory(ds.id),
   "tc-goto": () => { TC.tab = "nodes"; setView("devices"); },
   "tc-login": () => openSettings("authorization"),
+  "tc-license-settings": () => openSettings("authorization"),
   "tc-discovery-refresh": () => refreshTerminalCenter(),
   "tc-discovery-claim": ds => tcDiscoveryAction(ds.id, "claim"),
   "tc-discovery-ignore": ds => tcDiscoveryAction(ds.id, "ignore"),
@@ -1155,6 +1372,8 @@ Object.assign(ACT, {
   "tc-install": ds => openTerminalInstall((ds.id ? [ds.id] : Array.from(S.sel)).filter(id => id !== "local" && S.nodes.some(n => n.node_id === id && !n.local))),
   "node-upgrade": ds => upgradeTerminalNodes([ds.id]),
   "node-reboot": ds => nodePower(ds.id, "reboot"),
+  "node-logs": ds => openLogsDrawer(ds.id),
+  "tc-logs-refresh": () => runAgentLogs(),
   "node-shutdown": ds => nodePower(ds.id, "shutdown"),
   "node-suspend": ds => nodePower(ds.id, "suspend"),
   "node-upgrade-selected": () => upgradeTerminalNodes(Array.from(S.sel)),
@@ -1194,7 +1413,7 @@ CHG["tc-dev-dsd"] = async (el, ds) => {
   toast(tcT("tcDsdMode") + ": " + tcT(el.value === "dop" ? "tcDsdDop" : "tcDsdPcm"), "ok");
 };
 CHG["tc-task-filter"] = (el, ds) => { const key = { node: "taskNode", type: "taskType", state: "taskState" }[ds.key]; if (key) { TC[key] = el.value; TC.page = 1; paintTerminalTasks(); } };
-for (const action of ["wz-open", "wz-next", "wz-reissue", "wz-auth", "node-console", "node-auth", "node-revoke", "node-delete", "bulk-auth", "bulk-revoke", "bulk-delete", "cfg-save", "cfg-delete", "cfg-auth", "cfg-revoke", "os-check", "os-upgrade", "net-run", "job-advance", "job-rb-complete", "upd-converge", "upd-retry"]) {
+for (const action of ["wz-open", "wz-next", "wz-reissue", "wz-auth", "node-console", "node-auth", "node-revoke", "node-delete", "bulk-auth", "bulk-revoke", "bulk-delete", "cfg-save", "cfg-delete", "cfg-auth", "cfg-revoke", "os-check", "os-upgrade", "net-run", "node-logs", "tc-logs-refresh", "job-advance", "job-rb-complete", "upd-converge", "upd-retry"]) {
   const run = ACT[action];
   ACT[action] = async (...args) => {
     if (tcActive()) {

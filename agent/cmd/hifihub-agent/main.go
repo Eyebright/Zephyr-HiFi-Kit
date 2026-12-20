@@ -44,6 +44,7 @@ func main() {
 	}
 
 	console := ui.New(c)
+	console.SetReadonlyAuth(cfg.LocalReadonlyAuth)
 	srv := &http.Server{Addr: cfg.ListenAddr, Handler: console.Handler()}
 	remote := remotecontrol.New(remotecontrol.Config{
 		Enabled: cfg.RemoteControl,
@@ -92,7 +93,12 @@ func main() {
 	// local subnet) and switch to the address whose reply is signed with this
 	// terminal's node secret.
 	if cfg.Discovery {
-		port := 8080
+		// The configured server URL's own port is the consistency anchor; this
+		// value only replaces the historical 8080 guess when the URL has no port.
+		port := cfg.DiscoveryPort
+		if port <= 0 {
+			port = 8080
+		}
 		if u, err := url.Parse(cfg.ServerURL); err == nil {
 			if p, err := strconv.Atoi(u.Port()); err == nil && p > 0 {
 				port = p

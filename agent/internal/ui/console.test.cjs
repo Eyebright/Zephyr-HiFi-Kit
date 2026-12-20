@@ -28,8 +28,14 @@ function makeDOM() {
       this.hidden = false;
       this.disabled = false;
       this.style = {};
-      this.className = "";
       const classes = new Set();
+      Object.defineProperty(this, "className", {
+        get: () => [...classes].join(" "),
+        set: (value) => {
+          classes.clear();
+          String(value).split(/\s+/).filter(Boolean).forEach((name) => classes.add(name));
+        },
+      });
       this.classList = {
         add: (...names) => names.forEach((name) => classes.add(name)),
         remove: (...names) => names.forEach((name) => classes.delete(name)),
@@ -114,11 +120,11 @@ function makeDOM() {
   return document;
 }
 
-function harness() {
+function harness(lang) {
   const document = makeDOM();
   const context = {
     console, URL, document,
-    navigator: {},
+    navigator: lang ? { language: lang } : {},
     location: { origin: "http://terminal.local" },
     confirm: () => true,
     fetch: () => new Promise(() => {}),
@@ -180,7 +186,7 @@ test("renders compatibility results and escapes details", () => {
   assert.ok(h.el("compat-checks").innerHTML.includes("&lt;script&gt;"));
 });
 
-test("renders the real queue without click-to-jump controls", () => {
+test("renders the real queue with per-row jump controls (T15)", () => {
   const h = harness();
   seed(h);
   h.run("renderQueue()");
@@ -189,8 +195,112 @@ test("renders the real queue without click-to-jump controls", () => {
   assert.match(h.el("np-queue-list").children[0].className, /current/);
   assert.equal(h.el("np-prev").disabled, true);
   assert.equal(h.el("np-next").disabled, false);
-  assert.equal(h.el("np-queue-list").querySelectorAll("button").length, 0);
+  const jumps = h.el("np-queue-list").querySelectorAll(".np-queue-jump");
+  assert.equal(jumps.length, 2);
+  assert.equal(jumps[0].disabled, false);
+  assert.equal(jumps[0].textContent, "播放");
+  assert.equal(jumps[0].title, "从该曲目开始播放");
   assert.ok(!h.el("np-queue-list").children[1].innerHTML.includes("<img src=x"));
+});
+
+test("jump posts the row index to the local API", async () => {
+  const h = harness();
+  seed(h);
+  h.run("renderQueue()");
+  const calls = h.run(`
+    __calls = [];
+    fetch = (p, opt) => { __calls.push(p + ":" + ((opt && opt.method) || "GET"));
+      return Promise.resolve({ ok: true, json: async () => ({ ok: true, playing: false, connected: true, state: "playing" }) }); };
+    npPost("jump", { index: 1 }, "已跳转");
+  `);
+  await calls;
+  assert.ok(h.run(`__calls.some((c) => c === "local/api/playback/jump:POST")`), h.run("__calls.join(',')"));
+  // While the action is busy the rows re-render with jump disabled.
+  h.run("npActionBusy = true; renderQueue()");
+  assert.equal(h.el("np-queue-list").querySelectorAll(".np-queue-jump")[0].disabled, true);
+});
+
+test("sleep timer UI overrides the server wording and counts down (T15)", () => {
+  const h = harness();
+  seed(h);
+  h.run("renderQueue()");
+  assert.match(h.el("np-sleep-hint").textContent, /本地设置即覆盖服务端/);
+  h.run("renderSleep({stop_at: 0})");
+  assert.equal(h.el("np-sleep-cancel").hidden, true);
+  assert.equal(h.el("np-sleep-state").textContent, "未设置睡眠定时");
+  const soon = Math.floor(Date.now() / 1000) + 600;
+  h.run(`renderSleep({stop_at: ${soon}, source: "local"})`);
+  assert.equal(h.el("np-sleep-cancel").hidden, false);
+  assert.match(h.el("np-sleep-state").textContent, /剩 \d+ 分钟/);
+  assert.match(h.el("np-sleep-state").textContent, /本地/);
+  h.run(`renderSleep({stop_at: ${soon}, server_stop_at: ${soon}, source: "server"})`);
+  assert.match(h.el("np-sleep-state").textContent, /服务端/);
+});
+
+test("sleep and jump vocabulary covers zh-CN, zh-TW and en", () => {
+  const zh = harness();
+  const keys = zh.run(`Object.keys(UI_STRINGS["zh-CN"]).sort().join(",")`);
+  assert.ok(keys.includes("sleepHint"));
+  assert.ok(keys.includes("jump"));
+  assert.equal(zh.run(`Object.keys(UI_STRINGS["zh-TW"]).sort().join(",")`), keys);
+  assert.equal(zh.run(`Object.keys(UI_STRINGS.en).sort().join(",")`), keys);
+  const tw = harness("zh-TW");
+  assert.equal(tw.run(`t("sleepSet")`), "設定");
+  assert.match(tw.run(`t("sleepHint")`), /本機設定即覆蓋伺服器/);
+  const en = harness("en");
+  assert.equal(en.run(`t("sleepSet")`), "Set");
+  assert.match(en.run(`t("sleepHint")`), /overrides the server/i);
+  // Unknown navigator languages fall back to zh-CN like the rest of the console.
+  const fallback = harness("fr-FR");
+  assert.equal(fallback.run(`UI_LANG`), "zh-CN");
+});
+
+test("history panel renders recent plays with relative time and explicit states (P2-4)", () => {
+  const h = harness();
+  seed(h);
+  const now = Math.floor(Date.now() / 1000);
+  h.run(`lastHistory = [
+    { id: 3, track_id: "t3", title: "月光", artist: "Beethoven", started_at: ${now - 30} },
+    { id: 2, track_id: "t2", title: "<img src=x onerror=alert(1)>", artist: "Bach", started_at: ${now - 3600} },
+  ]; historyError = ""; renderHistory();`);
+  assert.equal(h.el("np-history-title").textContent, "最近播放");
+  assert.equal(h.el("np-history-hint").textContent, "最近 5 条播放记录");
+  const rows = h.el("np-history-list").children;
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].querySelector(".np-queue-title").textContent, "月光");
+  assert.equal(rows[0].querySelector(".np-history-time").textContent, "刚刚");
+  assert.equal(rows[1].querySelector(".np-history-time").textContent, "1 小时前");
+  // Dynamic text is rendered through textContent paths, never raw HTML.
+  assert.ok(!h.el("np-history-list").innerHTML.includes("<img src=x"));
+  assert.ok(!rows[1].innerHTML.includes("<img src=x"));
+  // Only the newest five entries ever reach the panel.
+  h.run(`lastHistory = Array.from({ length: 8 }, (_, i) => ({ id: i, title: "t" + i, started_at: ${now} })); renderHistory();`);
+  assert.equal(h.el("np-history-list").children.length, 5);
+  // Empty state says so explicitly.
+  h.run('lastHistory = []; renderHistory();');
+  assert.match(h.el("np-history-list").innerHTML, /暂无播放历史/);
+  // A failed read is its own state, not a disguised empty list.
+  h.run('historyError = "server unreachable"; renderHistory();');
+  assert.match(h.el("np-history-list").innerHTML, /获取播放历史失败/);
+  assert.match(h.el("np-history-list").innerHTML, /server unreachable/);
+});
+
+test("history vocabulary is complete and placeholder-consistent across languages", () => {
+  const zh = harness();
+  const keys = zh.run(`Object.keys(UI_STRINGS["zh-CN"]).sort().join(",")`);
+  for (const key of ["historyLabel", "historyHint", "historyEmpty", "historyFailed", "historyJustNow", "historyMinAgo", "historyHourAgo", "historyDayAgo"]) {
+    assert.ok(keys.includes(key), key + " missing from zh-CN");
+  }
+  const placeholders = (lang) => zh.run(`JSON.stringify(Object.fromEntries(Object.entries(UI_STRINGS[${JSON.stringify(lang)}]).map(([k, v]) => [k, String(v).match(/\\{[a-zA-Z]+\\}/g) || []])))`);
+  assert.equal(placeholders("zh-TW"), placeholders("zh-CN"));
+  assert.equal(placeholders("en"), placeholders("zh-CN"));
+  const tw = harness("zh-TW");
+  assert.match(tw.run(`t("historyFailed", { error: "boom" })`), /取得播放歷史失敗/);
+  assert.match(tw.run(`t("historyFailed", { error: "boom" })`), /boom/);
+  assert.match(tw.run(`t("historyMinAgo", { mins: 5 })`), /^5 分鐘前$/);
+  const en = harness("en");
+  assert.equal(en.run(`t("historyLabel")`), "Recently played");
+  assert.match(en.run(`t("historyFailed", { error: "boom" })`), /Failed to load play history: boom/);
 });
 
 test("matches artwork to the current track and handles load failure", () => {

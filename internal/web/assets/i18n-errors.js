@@ -188,6 +188,8 @@ I18n.register("errors", {
   node_console_connect_failed: ["无法连接终端控制台服务。", "無法連線至終端控制台服務。", "Unable to connect to the endpoint console service."],
   track_id_required: ["track_id 不能为空。", "track_id 不可為空。", "track_id is required."],
   node_id_required: ["node_id 不能为空。", "node_id 不可為空。", "node_id is required."],
+  ids_required: ["ids 不能为空。", "ids 不可為空。", "ids is required."],
+  too_many_ids: ["单次最多隐藏 200 条。", "單次最多隱藏 200 條。", "You can hide at most 200 rows at a time."],
   bom_id_required: ["bom_id 不能为空。", "bom_id 不可為空。", "bom_id is required."],
   command_not_found: ["命令不存在。", "命令不存在。", "The command was not found."],
   bom_not_found: ["BOM 不存在：{id}", "BOM 不存在：{id}", "BOM not found: {id}"],

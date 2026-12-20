@@ -96,6 +96,9 @@ func (s *Store) additiveMigrate() error {
 		{"nodes", "kind", "TEXT NOT NULL DEFAULT 'agent'"},
 		// nodes: the ZAT transport a terminal last reached the source with (3b).
 		{"nodes", "zat_tls_mode", "TEXT NOT NULL DEFAULT ''"},
+		// update_nodes: the machine-readable agent-upgrade stage the last command
+		// reached (download|verify|dpkg|restart), surfaced on fleet rows (T23①).
+		{"update_nodes", "stage", "TEXT NOT NULL DEFAULT ''"},
 		// alerts: lifecycle status + ack/resolve timestamps (FR-7.1).
 		{"alerts", "kind", "TEXT NOT NULL DEFAULT ''"},
 		{"alerts", "status", "TEXT NOT NULL DEFAULT 'open'"},
@@ -164,6 +167,9 @@ func (s *Store) additiveMigrate() error {
 		{"apps", "notes", "TEXT NOT NULL DEFAULT ''"},
 		{"sessions", "device_key", "TEXT NOT NULL DEFAULT ''"},
 		{"play_history", "device_key", "TEXT NOT NULL DEFAULT ''"},
+		// hidden keeps taste stats alive while the listener tidies the lists:
+		// hidden rows stay in every aggregation and only drop out of display.
+		{"play_history", "hidden", "INTEGER NOT NULL DEFAULT 0"},
 		{"node_devices", "reported_name", "TEXT NOT NULL DEFAULT ''"},
 		{"node_devices", "volume", "INTEGER NOT NULL DEFAULT 100"},
 		{"node_devices", "dsd_mode", "TEXT NOT NULL DEFAULT 'pcm'"},
@@ -629,6 +635,25 @@ CREATE TABLE IF NOT EXISTS nodes (
   registered_at    INTEGER NOT NULL
 );
 
+-- node_metrics_history is a bounded ring of per-node runtime samples. The heartbeat
+-- writes one row every metricsSampleInterval (5 min) from the whole-machine numbers
+-- already stored on the nodes row, so the console can draw a 7-day trend without a
+-- separate collector. Pruned two ways on every insert: rows older than the 7-day
+-- horizon, and, as a hard ceiling against any heartbeat storm, the oldest rows past
+-- metricsHistoryCap per node. (node_id, ts) is the key so a sample is unique per
+-- instant and the newest-N trim can walk the clustered index.
+CREATE TABLE IF NOT EXISTS node_metrics_history (
+  node_id      TEXT NOT NULL,
+  ts           INTEGER NOT NULL,
+  cpu          REAL NOT NULL DEFAULT 0,
+  mem_mb       REAL NOT NULL DEFAULT 0,
+  temp_c       REAL NOT NULL DEFAULT 0,
+  agent_cpu    REAL NOT NULL DEFAULT 0,
+  agent_mem_mb REAL NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_node_metrics_key ON node_metrics_history(node_id, ts);
+CREATE INDEX IF NOT EXISTS idx_node_metrics_ts ON node_metrics_history(ts);
+
 CREATE TABLE IF NOT EXISTS installed_apps (
   node_id     TEXT NOT NULL,
   app_id      TEXT NOT NULL,
@@ -797,7 +822,8 @@ CREATE TABLE IF NOT EXISTS update_nodes (
   attempts     INTEGER NOT NULL DEFAULT 0,
   last_attempt INTEGER NOT NULL DEFAULT 0,
   command_id   TEXT NOT NULL DEFAULT '',
-  detail       TEXT NOT NULL DEFAULT ''
+  detail       TEXT NOT NULL DEFAULT '',
+  stage        TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS mounts (
@@ -1104,6 +1130,18 @@ CREATE TABLE IF NOT EXISTS play_history (
   started_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_history_at ON play_history(started_at);
+
+-- recent_pins is the shortlist tail of the history drill (P1-3): kind-keyed so
+-- track pins land today (kind='track', key=track id) and album/artist pins can
+-- join later without a new table. Pinned rows survive the soft history clear
+-- (play_history keeps its rows anyway) and are re-frozen into the list order
+-- every time GET /history runs.
+CREATE TABLE IF NOT EXISTS recent_pins (
+  kind      TEXT NOT NULL,
+  key       TEXT NOT NULL,
+  pinned_at INTEGER NOT NULL,
+  PRIMARY KEY (kind, key)
+);
 
 CREATE TABLE IF NOT EXISTS listen_daily (
   history_id     TEXT NOT NULL REFERENCES play_history(id) ON DELETE CASCADE,

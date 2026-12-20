@@ -73,6 +73,7 @@
         </button>
       </div>
     </header>
+    <div id="conn-banner" role="status" hidden></div>
     <div id="controller-offline" role="status" hidden></div>
     <div id="onboarding-root" hidden></div>
     <main id="view" class="view" aria-live="polite"></main>
@@ -97,6 +98,7 @@
 // precached /server-config.js. Empty keeps same-origin cookies and authorization;
 // an external shell still needs server-side CORS/auth support.
 globalThis.ZEPHYR_CONFIG = { serverBase: "" };</script>
+<script src="/qrcode.js"></script>
 <script src="/app.js"></script>
 <script src="/library-browser.js"></script>
 <script src="/settings.js"></script>

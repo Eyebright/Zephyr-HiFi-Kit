@@ -46,6 +46,44 @@ func TestSetupJSONContract(t *testing.T) {
 	}
 }
 
+func TestStopAdvanceJSONContract(t *testing.T) {
+	// The advance hint is optional: a plain stop must not put the field on the
+	// wire, so sinks and relays predating gapless reuse see the old payload.
+	b, err := MarshalPayload(Stop{SessionID: "s-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(b, []byte(`"advance"`)) {
+		t.Fatalf("plain stop must omit advance: %s", b)
+	}
+	b, err = MarshalPayload(Stop{SessionID: "s-1", Advance: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	if m["advance"] != true {
+		t.Fatalf("advance hint missing: %s", b)
+	}
+	var got Stop
+	if err := UnmarshalPayload(b, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.SessionID != "s-1" || !got.Advance {
+		t.Fatalf("stop roundtrip mismatch: %+v", got)
+	}
+	// An old source's payload without the field decodes as a plain stop.
+	var legacy Stop
+	if err := json.Unmarshal([]byte(`{"session_id":"s-2"}`), &legacy); err != nil {
+		t.Fatal(err)
+	}
+	if legacy.Advance {
+		t.Fatal("missing advance must decode false for old payloads")
+	}
+}
+
 func TestTrackMetaJSONContract(t *testing.T) {
 	meta := TrackMeta{TrackID: "t-1", Codec: "flac", Rate: 96000, Channels: 2, SourceRate: 192000, SourceBits: 24, BitRate: 6144000}
 	b, err := MarshalPayload(meta)
@@ -152,5 +190,98 @@ func TestHostActionJSONContract(t *testing.T) {
 	list, ok := m["power"].([]any)
 	if !ok || len(list) != 2 || list[0] != PowerReboot {
 		t.Fatalf("power wire shape changed: %s", on)
+	}
+}
+
+// TestStatusBufferStagesJSON pins the split water-level fields: the wire names
+// the source reads to synthesize one end-to-end number, and their absence.
+func TestStatusBufferStagesJSON(t *testing.T) {
+	st := Status{SessionID: "s-1", State: "playing", BufferMS: 420, QueueMS: 300, HwMS: 120}
+	f, err := ControlFrame(TypeStatus, 3, st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wire map[string]any
+	if err := json.Unmarshal(f.Payload, &wire); err != nil {
+		t.Fatal(err)
+	}
+	if wire["queue_ms"] != float64(300) || wire["hw_ms"] != float64(120) {
+		t.Fatalf("stage fields missing: %s", f.Payload)
+	}
+	if wire["buffer_ms"] != float64(420) {
+		t.Fatalf("legacy total must stay on the wire: %s", f.Payload)
+	}
+	var got Status
+	if err := UnmarshalPayload(f.Payload, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.BufferTotalMS() != 420 {
+		t.Fatalf("stage sum disagrees with the total: %d", got.BufferTotalMS())
+	}
+
+	// A sink that only measures one stage keeps publishing buffer_ms alone.
+	legacy := Status{SessionID: "s-1", State: "playing", BufferMS: 240}
+	f, err = ControlFrame(TypeStatus, 4, legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(f.Payload, []byte(`"queue_ms"`)) || bytes.Contains(f.Payload, []byte(`"hw_ms"`)) {
+		t.Fatalf("unmeasured stages must be omitted: %s", f.Payload)
+	}
+	var legacyGot Status
+	if err := UnmarshalPayload(f.Payload, &legacyGot); err != nil {
+		t.Fatal(err)
+	}
+	if legacyGot.BufferTotalMS() != 240 {
+		t.Fatalf("legacy total not carried: %d", legacyGot.BufferTotalMS())
+	}
+}
+
+// TestDeviceGoneErrorJSONContract pins the T13 device-removal report: it rides
+// the existing ERROR wire shape (no new fields) with code "device_gone",
+// fatal=false so the source keeps the connection to demote the session, and a
+// machine-readable reason as the leading token of the detail.
+func TestDeviceGoneErrorJSONContract(t *testing.T) {
+	f, err := ControlFrame(TypeError, 7, Error{
+		SessionID: "s-1", Code: ErrDeviceGone,
+		Detail: DeviceGoneDetail(DeviceGoneUSB, "no such device"), Fatal: false,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(f.Payload, &m); err != nil {
+		t.Fatal(err)
+	}
+	if len(m) != 4 {
+		t.Fatalf("device_gone error must use only the existing fields: %s", f.Payload)
+	}
+	if m["code"] != ErrDeviceGone || m["fatal"] != false || m["session_id"] != "s-1" {
+		t.Fatalf("error wire shape changed: %s", f.Payload)
+	}
+	if m["detail"] != "usb_dac_gone: no such device" {
+		t.Fatalf("detail reason token not leading: %s", m["detail"])
+	}
+	var got Error
+	if err := UnmarshalPayload(f.Payload, &got); err != nil {
+		t.Fatal(err)
+	}
+	if DeviceGoneReason(got.Detail) != DeviceGoneUSB {
+		t.Fatalf("reason token not recoverable: %q", got.Detail)
+	}
+
+	// A bare reason is recoverable too; unknown or missing prefixes read as no
+	// reason so callers fall back to the raw text.
+	if DeviceGoneReason(DeviceGoneDetail(DeviceGoneAlsa, "")) != DeviceGoneAlsa {
+		t.Fatal("bare reason token not recognized")
+	}
+	if r := DeviceGoneReason("ALSA -19: no such device"); r != "" {
+		t.Fatalf("non-reason prefix parsed as reason: %q", r)
+	}
+	if r := DeviceGoneReason("USB DAC disconnected"); r != "" {
+		t.Fatalf("prose detail parsed as reason: %q", r)
+	}
+	if !bytes.Contains(f.Payload, []byte(`"underrun"`)) && bytes.Contains(f.Payload, []byte(`"new_field"`)) {
+		t.Fatal("unexpected field in device_gone payload")
 	}
 }

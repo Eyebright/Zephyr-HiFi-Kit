@@ -20,6 +20,38 @@ func TestRemoteControlConfig(t *testing.T) {
 	}
 }
 
+// TestLocalReadonlyAuth pins the T19 switch: off by default (the console keeps
+// its byte-identical open-read behaviour), on via env or config-file key.
+func TestLocalReadonlyAuth(t *testing.T) {
+	if c := Default(); c.LocalReadonlyAuth {
+		t.Fatal("LocalReadonlyAuth must default to false")
+	}
+	t.Setenv("HIFIHUB_AGENT_DATA_DIR", t.TempDir())
+	if c := Load(); c.LocalReadonlyAuth {
+		t.Fatal("Load default must stay false")
+	}
+	t.Setenv("HIFIHUB_AGENT_LOCAL_READONLY_AUTH", "true")
+	if c := Load(); !c.LocalReadonlyAuth {
+		t.Fatal("env true must enable readonly auth")
+	}
+	t.Setenv("HIFIHUB_AGENT_LOCAL_READONLY_AUTH", "false")
+	if c := Load(); c.LocalReadonlyAuth {
+		t.Fatal("env false must keep it disabled")
+	}
+	// The shipped agent.env style accepts both bare and prefixed keys. Clear the
+	// env override first: Load applies env after the file, so it would mask it.
+	os.Unsetenv("HIFIHUB_AGENT_LOCAL_READONLY_AUTH")
+	dir := t.TempDir()
+	envFile := filepath.Join(dir, "agent.env")
+	if err := os.WriteFile(envFile, []byte("LOCAL_READONLY_AUTH=1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HIFIHUB_AGENT_CONFIG", envFile)
+	if c := Load(); !c.LocalReadonlyAuth {
+		t.Fatal("config-file key must enable readonly auth")
+	}
+}
+
 func TestDiscoveredURLOverridesDefault(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "server-url.json"),
@@ -99,5 +131,24 @@ func TestPersistedExplicitOffSurvivesDefaultChange(t *testing.T) {
 	t.Setenv("HIFIHUB_AGENT_DATA_DIR", t.TempDir())
 	if c := Load(); c.ZATTLS != "auto" {
 		t.Fatalf("fresh terminal policy = %q, want auto", c.ZATTLS)
+	}
+}
+
+// TestDiscoveryPortOverride asserts the sweep/browse fallback port is env-overridable
+// while an unset or invalid value keeps the conservative 8080 default.
+func TestDiscoveryPortOverride(t *testing.T) {
+	t.Setenv("HIFIHUB_AGENT_DATA_DIR", t.TempDir())
+	if c := Load(); c.DiscoveryPort != 8080 {
+		t.Fatalf("default discovery port = %d, want 8080", c.DiscoveryPort)
+	}
+	t.Setenv("HIFIHUB_AGENT_DISCOVERY_PORT", "9600")
+	if c := Load(); c.DiscoveryPort != 9600 {
+		t.Fatalf("env port = %d, want 9600", c.DiscoveryPort)
+	}
+	for _, bad := range []string{"", "0", "-1", "70000", "abc"} {
+		t.Setenv("HIFIHUB_AGENT_DISCOVERY_PORT", bad)
+		if c := Load(); c.DiscoveryPort != 8080 {
+			t.Fatalf("invalid port %q changed default to %d", bad, c.DiscoveryPort)
+		}
 	}
 }

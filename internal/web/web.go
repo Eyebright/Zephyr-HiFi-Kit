@@ -4,13 +4,16 @@ package web
 
 import (
 	"bytes"
+	"compress/gzip"
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
 	"io/fs"
+	"mime"
 	"net/http"
 	"path"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -20,6 +23,70 @@ var assets embed.FS
 type assetFile struct {
 	data []byte
 	etag string
+}
+
+// assetGzip caches the compressed bytes of the text-like embedded assets.
+// The assets are compiled into the binary and immutable, so one entry per
+// path lives for the process; only the whitelisted text extensions are
+// cached (~1.4 MB of source, a few hundred KB encoded), keeping the memory
+// ceiling tied to the release size instead of the request volume.
+var (
+	assetGzipMu   sync.Mutex
+	assetGzipSeen = map[string][]byte{}
+)
+
+// gzipAsset returns the cached gzip encoding of the asset, compressing it
+// once under the mutex. Concurrent cold misses serialise here, which is the
+// cheap end compared to per-request deflate on a megabyte of JavaScript.
+func gzipAsset(name string, raw []byte) []byte {
+	assetGzipMu.Lock()
+	defer assetGzipMu.Unlock()
+	if b, ok := assetGzipSeen[name]; ok {
+		return b
+	}
+	var buf bytes.Buffer
+	gw, _ := gzip.NewWriterLevel(&buf, gzip.BestSpeed)
+	_, _ = gw.Write(raw)
+	_ = gw.Close()
+	assetGzipSeen[name] = buf.Bytes()
+	return buf.Bytes()
+}
+
+// gzipCacheable lists the asset extensions worth precompressing: the console
+// sources. Images and the icon stay raw.
+func gzipCacheable(name string) bool {
+	switch strings.ToLower(path.Ext(name)) {
+	case ".js", ".mjs", ".css", ".html", ".htm", ".svg", ".json", ".webmanifest", ".txt":
+		return true
+	}
+	return false
+}
+
+// assetContentType mirrors what http.ServeContent would derive for the raw
+// body (explicit overrides first, then the extension map, then sniffing,
+// charset appended for text), so the precompressed path advertises exactly
+// the same Content-Type.
+func assetContentType(name string, raw []byte) string {
+	var ctype string
+	switch {
+	case name == "manifest.webmanifest":
+		ctype = "application/manifest+json"
+	case path.Ext(name) == ".svg":
+		ctype = "image/svg+xml"
+	default:
+		ctype = mime.TypeByExtension(strings.ToLower(path.Ext(name)))
+		if ctype == "" {
+			sniff := raw
+			if len(sniff) > sniffLen {
+				sniff = sniff[:sniffLen]
+			}
+			ctype = http.DetectContentType(sniff)
+		}
+	}
+	if strings.HasPrefix(ctype, "text/") && !strings.Contains(ctype, "charset") {
+		ctype += "; charset=utf-8"
+	}
+	return ctype
 }
 
 // Handler returns an http.Handler serving the embedded single-page console.
@@ -85,10 +152,26 @@ func Handler() http.Handler {
 			return
 		}
 		w.Header().Set("ETag", file.etag)
-		if name == "manifest.webmanifest" {
-			w.Header().Set("Content-Type", "application/manifest+json")
-		} else if path.Ext(name) == ".svg" {
-			w.Header().Set("Content-Type", "image/svg+xml")
+		w.Header().Set("Content-Type", assetContentType(name, file.data))
+		// Text-like assets go out precompressed for gzip clients: the ETag
+		// stays the raw blob's sha256 short hash (the deployment contract),
+		// no Content-Length is advertised (matching what the Gzip layer
+		// emits), and Range reads keep falling through to ServeContent so
+		// the byte-exact 206 semantics survive.
+		if gzipCacheable(name) &&
+			r.Header.Get("Range") == "" &&
+			strings.Contains(strings.ToLower(r.Header.Get("Accept-Encoding")), "gzip") {
+			w.Header().Set("Content-Encoding", "gzip")
+			// The Gzip wrapper may have already added Vary: never duplicate it.
+			if v := w.Header().Get("Vary"); !strings.Contains(v, "Accept-Encoding") {
+				if v != "" {
+					w.Header().Add("Vary", "Accept-Encoding")
+				} else {
+					w.Header().Set("Vary", "Accept-Encoding")
+				}
+			}
+			_, _ = w.Write(gzipAsset(name, file.data))
+			return
 		}
 		http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(file.data))
 	})

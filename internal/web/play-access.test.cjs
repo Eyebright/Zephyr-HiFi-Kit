@@ -19,9 +19,9 @@ const localHost = { configured: true, authenticated: true, can_setup: false, sec
 const legacy = { configured: true, authenticated: false, can_setup: false, secure_context: true };
 const toggled = (h, name) => h.gated.filter(entry => entry[0] === name).at(-1);
 
-function harness() {
+function harness({ qr = false, search = "" } = {}) {
   const elements = new Map();
-  const h = { elements, calls: [], gated: [], focuses: [], storageWrites: [], logs: 0 };
+  const h = { elements, calls: [], gated: [], focuses: [], storageWrites: [], logs: 0, scrubbed: [] };
   const element = () => ({
     textContent: "", innerHTML: "", dataset: {}, style: {}, value: "", inert: false, disabled: false, isConnected: true,
     contains(node) { for (; node; node = node.parentElement) if (node === this) return true; return false; },
@@ -42,6 +42,12 @@ function harness() {
     if (!elements.has(selector)) elements.set(selector, element());
     return elements.get(selector);
   };
+  // A browser address the deep-link reader can parse, scrub and re-read.
+  const location = {
+    protocol: "http:", host: "localhost", search,
+    get href() { return this.protocol + "//" + this.host + (this.search || ""); }
+  };
+  h.location = location;
   const context = {
     console: Object.fromEntries(["log", "info", "warn", "error", "debug"].map(name => [name, () => { h.logs++; }])),
     localStorage: { getItem: () => null, setItem: key => h.storageWrites.push(key), removeItem() {} },
@@ -52,7 +58,8 @@ function harness() {
       hidden: false, addEventListener() {}, querySelector: s => elements.get(s) || null, querySelectorAll: () => [],
       body: { classList: { toggle: (name, on) => h.gated.push([name, on]) } }
     },
-    navigator: {}, location: { protocol: "http:", host: "localhost" },
+    navigator: {}, location,
+    history: { replaceState(state, title, url) { h.scrubbed.push(url); location.search = new URL(url, location.href).search; } },
     fetch: async (route, opts = {}) => {
       h.calls.push({ method: opts.method || "GET", route });
       if (h.fetchHandler) return h.fetchHandler(route, opts);
@@ -61,7 +68,11 @@ function harness() {
   };
   context.window = context;
   vm.createContext(context);
-  for (const file of ["i18n.js", "i18n-app.js", "i18n-settings.js", "i18n-errors.js", "app.js", "settings.js", "play-access.js"]) {
+  // index.html loads the encoder ahead of every consumer. The default harness leaves it
+  // out, so the gate is also proven to work without one.
+  const files = ["i18n.js", "i18n-app.js", "i18n-settings.js", "i18n-errors.js", "app.js", "settings.js", "play-access.js"];
+  if (qr) files.splice(files.indexOf("app.js"), 0, "qrcode.js");
+  for (const file of files) {
     vm.runInContext(fs.readFileSync(path.join(assets, file), "utf8"), context, { filename: file });
   }
   h.run = code => vm.runInContext(code, context);
@@ -525,6 +536,8 @@ test("the settings page states that the local network unlocks without a password
   h.run("settingsPaintSession()");
   assert.match(h.html("#settings-session-footer"), /从服务端本机或同一内网打开控制台会自动解锁管理员/);
   assert.match(h.html("#settings-session-footer"), /HIFIHUB_LAN_ADMIN=0/, "the note names the switch that puts the password back");
+  // S5: the full mechanics stay verbatim, folded behind a one-line conclusion.
+  assert.match(h.html("#settings-session-footer"), /<details class="settings-advanced settings-session-note"><summary>本机与同一内网自动解锁管理员；外网仍需密码。<\/summary>/);
   assert.match(h.html("#settings-session-footer"), /data-act="settings-logout"/, "the lock entry rides with the session note");
   assert.equal(h.el("#settings-admin").hidden, true, "an unlocked session keeps the admin card hidden rather than removing it");
   assert.equal(h.html("#settings-admin"), "");
@@ -658,4 +671,126 @@ test("the audio transport rows stay read-only", () => {
   assert.doesNotMatch(transport, /play-access-set/, "no switch belongs to the audio path");
   assert.match(transport, /settings-badge|class="badge/, "the transport rows keep their badges");
   assert.match(card.slice(card.indexOf("服务端访问方式"), card.indexOf("音频传输加密")), /跳转 HTTPS/, "the redirect row shows its live state");
+});
+
+/* ---------- Wave 1 P0-2: the pairing QR and the deep link it carries ---------- */
+const pendingPair = (route, opts = {}) => {
+  const method = opts.method || "GET";
+  if (route === "/api/v1/play/pair" && method === "POST") return response({ code: "123456", expires_at: now() + 600 });
+  if (route === "/api/v1/play/pair") return response({ state: "pending", expires_at: now() + 600 });
+  if (route === "/api/v1/settings/session") return response(visitor);
+  throw new Error("Unexpected mock request: " + route);
+};
+
+test("the gate draws a scannable code beside the digits", () => {
+  const h = harness({ qr: true });
+  h.session(visitor);
+  h.run("PAIR.code='123456';PAIR.mode='pending';PAIR.expiresAt=Math.floor(Date.now()/1000)+600;pairPaint()");
+  const gate = h.html("#pair-gate-root");
+  assert.match(gate, /class="pair-code mono"[^>]*dir="ltr">123456</, "the digits stay typeable");
+  const frame = /<div class="pair-qr qr-frame" role="img" aria-label="([^"]*)">([\s\S]*?)<\/div>/.exec(gate);
+  assert.ok(frame, "the code rides a labelled frame");
+  assert.ok(frame[1].length > 4, "the frame says what it is for");
+  assert.match(frame[2], /^<svg class="qr-svg" viewBox="(-2 -2 (\d+) \2)" shape-rendering="crispEdges"/);
+  // http://localhost/?pair=123456 is 29 bytes: version 3 plus two quiet modules per side.
+  assert.equal(/viewBox="-2 -2 (\d+)/.exec(frame[2])[1], "33");
+  assert.equal(frame[2].includes("currentColor"), true, "the plate flips the code to dark-on-light");
+  h.run("pairPaint()");
+  assert.equal(h.html("#pair-gate-root"), gate, "an unchanged paint keeps the same code");
+});
+
+test("the gate still pairs without an encoder or with an address too long to encode", () => {
+  const bare = harness();
+  bare.session(visitor);
+  bare.run("PAIR.code='123456';PAIR.mode='pending';pairPaint()");
+  assert.match(bare.html("#pair-gate-root"), /class="pair-code mono"/, "the digits stay without the encoder");
+  assert.doesNotMatch(bare.html("#pair-gate-root"), /pair-qr/, "no frame is painted when qrSVG is missing");
+
+  const h = harness({ qr: true });
+  h.session(visitor);
+  h.run('location.host = "living-room-music-server-0123456789.lab.example.com";');
+  h.run("PAIR.code='123456';PAIR.mode='pending';pairPaint()");
+  assert.equal(h.run('qrSVG(pairDeepHref("123456"))'), "", "the deep link is past version 4 capacity");
+  assert.doesNotMatch(h.html("#pair-gate-root"), /pair-qr/, "an unscannable code is hidden, not left as an empty plate");
+  assert.match(h.html("#pair-gate-root"), /data-act="pair-cancel"/, "the gate keeps working");
+});
+
+test("a console opened from a pairing QR files the request once and scrubs the code", async () => {
+  const h = harness({ qr: true, search: "?pair=123456" });
+  h.session(visitor);
+  h.fetchHandler = pendingPair;
+  await h.run("pairEvaluate()");
+  await new Promise(setImmediate);
+  assert.deepEqual(h.calls.filter(c => c.method === "POST"), [{ method: "POST", route: "/api/v1/play/pair" }],
+    "the scan replaces the first click");
+  assert.deepEqual(h.scrubbed, ["/"], "the address bar loses the code straight away");
+  assert.equal(h.location.search, "", "and stays clean for a back navigation or a shared screenshot");
+  assert.match(h.html("#pair-gate-root"), /class="pair-qr qr-frame"/, "the scanned device gets its own code to show");
+  await h.run("pairEvaluate()");
+  await new Promise(setImmediate);
+  assert.equal(h.calls.filter(c => c.method === "POST").length, 1, "the same load never spends the code twice");
+  assert.equal(h.scrubbed.length, 1, "and never scrubs the address twice");
+  assert.equal(h.storageWrites.length, 0, "the scanned code stays in memory");
+  assert.equal(h.logs, 0, "nothing about the code is logged");
+});
+
+for (const search of ["", "?pair=12ab56", "?pair=1234567", "?pair=", "?deep=123456"]) {
+  test(`a pair parameter that is not six digits (${search || "absent"}) is left alone`, async () => {
+    const h = harness({ qr: true, search });
+    h.session(visitor);
+    h.fetchHandler = (route, opts = {}) => {
+      const method = opts.method || "GET";
+      if (route === "/api/v1/play/pair" && method === "POST") throw new Error("a bad code may not request a pairing");
+      if (route === "/api/v1/play/pair") return response({ state: "none" });
+      if (route === "/api/v1/settings/session") return response(visitor);
+      throw new Error("Unexpected mock request: " + route);
+    };
+    await h.run("pairEvaluate()");
+    await new Promise(setImmediate);
+    assert.deepEqual(h.scrubbed, [], search + " must not rewrite the address");
+    assert.equal(h.run("PAIR.deepDone"), true, "each load still spends exactly one read");
+    assert.equal(h.calls.filter(c => c.method === "POST").length, 0);
+  });
+}
+
+test("an administrator scanning the code gets the approval box pre-filled", async () => {
+  const h = harness({ qr: true, search: "?pair=654321" });
+  h.session(localHost);
+  h.run('S.view="devices"');
+  h.el("#remote-auth-host");
+  h.fetchHandler = route => route === "/api/v1/play/grants"
+    ? response({ available: true, ttl_days: 180, grants: [], pending: [{ id: "p1", ip: "192.168.0.44", expires_at: now() + 540 }] })
+    : response({});
+  await h.run("pairEvaluate()");
+  assert.equal(h.run("PAIR.codeDraft"), "654321", "the code lands in the draft the form renders from");
+  assert.equal(h.run("PAIR.addOpen"), true, "and the add panel opens itself");
+  assert.match(h.html("#remote-auth-host"), /id="play-pair-code"[\s\S]*?value="654321"/);
+  assert.deepEqual(h.scrubbed, ["/"], "the administrator address bar is scrubbed too");
+  assert.equal(h.calls.filter(c => c.route === "/api/v1/play/pair").length, 0, "an admin does not pair with itself");
+  assert.equal(h.storageWrites.length, 0);
+  // Approving from there is the ordinary path, with the scanned code as the input value.
+  h.el("#play-pair-code").value = "654321";
+  h.el("#play-pair-code").closest = () => null;
+  await h.run("playApproveCode()");
+  assert.deepEqual(h.calls.filter(c => c.route.endsWith("/grants/approve")), [{ method: "POST", route: "/api/v1/play/grants/approve" }]);
+});
+
+test("the QR frame is styled as a light plate in every locale", () => {
+  const css = fs.readFileSync(path.join(assets, "style.css"), "utf8");
+  assert.match(css, /\.qr-frame \{[^}]*background: var\(--text\)[^}]*\}/, "the plate is light for the camera");
+  assert.match(css, /\.qr-frame \{[^}]*color: var\(--bg\)/, "and the modules it inherits are dark");
+  assert.match(css, /\.qr-frame \.qr-svg \{[^}]*height: auto/, "the code keeps its square aspect");
+  const gate = fs.readFileSync(path.join(assets, "play-access.css"), "utf8");
+  assert.match(gate, /\.pair-qr \{[^}]*align-self: center/, "the gate centres the plate");
+  assert.match(gate, /\.pair-qr \.qr-svg \{[^}]*width: min\(/, "and caps it on a phone");
+  for (const locale of ["zh-CN", "zh-TW", "en"]) {
+    const h = harness({ qr: true });
+    h.run(`I18n.setPreference(${JSON.stringify(locale)})`);
+    h.session(visitor);
+    h.run("PAIR.code='123456';PAIR.mode='pending';pairPaint()");
+    const label = /class="pair-qr qr-frame" role="img" aria-label="([^"]*)"/.exec(h.html("#pair-gate-root"));
+    assert.ok(label, locale);
+    if (locale === "en") assert.match(label[1], /scan/i, locale + " labels the frame in English");
+    if (locale === "zh-TW") assert.match(label[1], /掃/, locale);
+  }
 });

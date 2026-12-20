@@ -35,7 +35,12 @@ type Config struct {
 	CommandPoll   time.Duration // server command poll interval
 	AllowPower    bool          // expose shutdown/reboot in the local UI
 	AllowLocal    bool          // allow local install/uninstall from the UI
+	// LocalReadonlyAuth (HIFIHUB_AGENT_LOCAL_READONLY_AUTH, default false) additionally
+	// requires the node secret on the local console's open read GETs for non-loopback
+	// callers; loopback reads stay passwordless for on-device screen browsing.
+	LocalReadonlyAuth bool
 	Discovery     bool          // auto-discover the server when it becomes unreachable
+	DiscoveryPort int           // port the mDNS/sweep fallback probes when the server URL carries none (HIFIHUB_AGENT_DISCOVERY_PORT)
 	MDNS          bool          // prefer an mDNS browse over the /24 sweep (HIFIHUB_AGENT_MDNS)
 	RemoteControl bool          // map Linux input-device media keys to playback controls
 	RemoteDevice  string        // optional /dev/input/event* override
@@ -64,6 +69,7 @@ func Default() Config {
 		AllowPower:    true,
 		AllowLocal:    true,
 		Discovery:     true,
+		DiscoveryPort: 8080,
 		MDNS:          true,
 		RemoteControl: true,
 		AgentVersion:  BuildVersion,
@@ -197,8 +203,18 @@ func apply(c *Config, key, val string) {
 		c.AllowPower = parseBool(val)
 	case "ALLOW_LOCAL":
 		c.AllowLocal = parseBool(val)
+	case "LOCAL_READONLY_AUTH":
+		// T19: opt-in read auth for the local console; off keeps every GET open.
+		c.LocalReadonlyAuth = parseBool(val)
 	case "SERVER_DISCOVERY":
 		c.Discovery = parseBool(val)
+	case "DISCOVERY_PORT":
+		// Overrides the 8080 the sweep/browse fallback assumes when the configured
+		// server URL carries no port. The URL's own port still wins, so this only
+		// retunes the conservative default, never the server-consistency logic.
+		if n, err := strconv.Atoi(strings.TrimSpace(val)); err == nil && n > 0 && n <= 65535 {
+			c.DiscoveryPort = n
+		}
 	case "MDNS":
 		// HIFIHUB_AGENT_MDNS=false skips the browse and goes straight to the /24
 		// sweep, for hosts where UDP/5353 is unavailable or unwanted.

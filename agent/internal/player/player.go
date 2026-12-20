@@ -4,7 +4,19 @@
 // vertical slice: ZAT frames -> PCM -> Player. See PROTOCOL.md.
 package player
 
-import "hifihub/zat"
+import (
+	"errors"
+
+	"hifihub/zat"
+)
+
+// ErrDeviceGone wraps backend errors that mean the output device itself is
+// gone (unplugged, re-enumerated away, or re-routed by the OS), as opposed to
+// a recoverable starvation on a live device. The ZAT client turns it into a
+// device_gone ERROR report so the source can demote the session to a fallback
+// output (T13). Backends that signal removal through plain syscalls (ALSA
+// ENODEV/EBADF) do not need to wrap; the caller recognizes those directly.
+var ErrDeviceGone = errors.New("player: output device gone")
 
 // Player renders interleaved little-endian PCM to an audio device.
 type Player interface {
@@ -19,6 +31,9 @@ type Player interface {
 	Drop() error
 	// Close releases the device.
 	Close() error
+	// Underruns counts output starvation events since the last Open. Backends
+	// without a hardware starvation signal report 0 rather than guessing.
+	Underruns() uint64
 }
 
 // PauseReleasePlayer marks backends that must release the device while paused
@@ -26,6 +41,16 @@ type Player interface {
 type PauseReleasePlayer interface {
 	Player
 	SupportsPauseRelease()
+}
+
+// DelayPlayer reports how much of what Write already accepted has not left the
+// device yet, in milliseconds. It is the hardware half of the terminal's water
+// level: the caller's own queue says how much is waiting to be written, this
+// says how much is still queued inside the kernel/DAC after that. Backends
+// without a starvation-free delay signal leave the interface out entirely
+// rather than guessing, so the caller reports an unmeasured zero.
+type DelayPlayer interface {
+	DelayMS() int
 }
 
 // BitPerfectPlayer opens a strict hardware path for MQA passthrough. The

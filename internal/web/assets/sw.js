@@ -2,14 +2,14 @@
 
 // Increment for every bundled shell release to keep each snapshot immutable.
 const CACHE_PREFIX = "zephyr-controller-shell-";
-const CACHE_VERSION = "v64";
+const CACHE_VERSION = "v72";
 const CACHE_NAME = CACHE_PREFIX + CACHE_VERSION;
 const SHELL = "/index.html";
 const STATIC_PATHS = Object.freeze([
   SHELL,
   "/style.css", "/library-browser.css", "/settings.css", "/experience.css",
   "/favorites.css", "/terminal-center.css", "/topology.css", "/play-access.css", "/controller.css",
-  "/i18n.js", "/i18n-app.js", "/i18n-settings.js", "/i18n-features.js", "/i18n-errors.js",
+  "/i18n.js", "/i18n-app.js", "/i18n-settings.js", "/i18n-features.js", "/i18n-errors.js", "/qrcode.js",
   "/app.js", "/library-browser.js", "/settings.js", "/experience.js", "/favorites.js",
   "/voice-search.js", "/terminal-center.js", "/topology.js", "/terminal-install.js", "/play-access.js",
   "/controller.js", "/pwa.js", "/manifest.webmanifest",
@@ -119,14 +119,12 @@ async function cachedAsset(path) {
 }
 
 async function networkFirst(path, event) {
-  if (path === SHELL) offlinePages.delete(event.resultingClientId);
-  if (path !== SHELL && offlinePages.has(event.clientId)) return cachedAsset(path);
+  offlinePages.delete(event.resultingClientId);
   try {
-    // Runtime responses never overwrite the snapshot; the HTTP cache answers
-    // within each asset's freshness window and revalidates cheaply via 304.
+    // The shell is the release pointer: the network must answer first, and
+    // only a failure pins this client onto the snapshot.
     return await fetch(anonymousRequest(path, "default"));
   } catch {
-    if (path !== SHELL) return Response.error();
     const response = await cachedAsset(SHELL);
     if (response.status === 200 && event.resultingClientId) {
       offlinePages.add(event.resultingClientId);
@@ -137,9 +135,40 @@ async function networkFirst(path, event) {
   }
 }
 
+// Static assets are stale-while-revalidate: the snapshot answers the current
+// load instantly and the network quietly refreshes the cache for the next
+// one. Runtime reads defer to the HTTP cache (max-age + ETag), so the refresh
+// is a cheap 304 inside each asset's freshness window.
+async function revalidate(path) {
+  try {
+    const response = await fetch(anonymousRequest(path, "default"));
+    if (!validResponse(path, response)) return;
+    const cache = await caches.open(CACHE_NAME);
+    await cache.put(staticURL(path), response);
+  } catch {
+    // An offline refresh leaves the snapshot intact; the next load retries.
+  }
+}
+
+async function staleWhileRevalidate(path, event) {
+  // A pinned offline client never starts refreshes: a mid-session reconnect
+  // must not swap scripts underneath the page it is running.
+  if (offlinePages.has(event.clientId)) return cachedAsset(path);
+  // Read the snapshot before the refresh starts so a fast network response
+  // can never race its cache write into this page's own load.
+  const cached = await cachedAsset(path);
+  const refresh = revalidate(path);
+  event.waitUntil(refresh);
+  if (cached.status === 200) return cached;
+  // No usable snapshot (evicted entry): wait out the single in-flight refresh.
+  await refresh;
+  return await cachedAsset(path);
+}
+
 self.addEventListener("fetch", event => {
   const path = shellPath(event.request);
-  if (path) event.respondWith(networkFirst(path, event));
+  if (!path) return;
+  event.respondWith(path === SHELL ? networkFirst(path, event) : staleWhileRevalidate(path, event));
 });
 
 self.addEventListener("message", event => {

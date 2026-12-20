@@ -52,8 +52,16 @@ type fakeBackend struct {
 	deviceSet      string
 	queue          serverclient.QueueState
 	queueErr       error
+	history        []serverclient.HistoryEntry
+	historyErr     error
+	historyLimit   int
 	nextCalls      int
 	prevCalls      int
+	jumpCalls      []int
+	sleepMinutes   []int
+	sleepCancelled int
+	sleepState     SleepState
+	sleepErr       error
 }
 
 func newFake() *fakeBackend {
@@ -168,8 +176,28 @@ func (f *fakeBackend) PlaybackDevice(dev string) error {
 func (f *fakeBackend) PlaybackQueue(context.Context) (serverclient.QueueState, error) {
 	return f.queue, f.queueErr
 }
+func (f *fakeBackend) PlaybackHistory(_ context.Context, limit int) ([]serverclient.HistoryEntry, error) {
+	f.historyLimit = limit
+	return f.history, f.historyErr
+}
 func (f *fakeBackend) PlaybackNext(context.Context) error { f.nextCalls++; return f.queueErr }
 func (f *fakeBackend) PlaybackPrev(context.Context) error { f.prevCalls++; return f.queueErr }
+func (f *fakeBackend) PlaybackJump(_ context.Context, index int) error {
+	f.jumpCalls = append(f.jumpCalls, index)
+	return f.queueErr
+}
+func (f *fakeBackend) SleepState(context.Context) SleepState { return f.sleepState }
+func (f *fakeBackend) SetSleepTimer(_ context.Context, minutes int) (int64, error) {
+	f.sleepMinutes = append(f.sleepMinutes, minutes)
+	if f.sleepErr != nil {
+		return 0, f.sleepErr
+	}
+	return 1700000000 + int64(minutes)*60, nil
+}
+func (f *fakeBackend) CancelSleep(context.Context) error {
+	f.sleepCancelled++
+	return f.sleepErr
+}
 
 func do(t *testing.T, h http.Handler, method, path, body string) (int, string) {
 	t.Helper()
@@ -498,6 +526,36 @@ func TestPlaybackQueueRoutes(t *testing.T) {
 	}
 }
 
+func TestPlaybackHistoryRoutes(t *testing.T) {
+	f := newFake()
+	f.history = []serverclient.HistoryEntry{{TrackID: "t1", Title: "月光", Artist: "Beethoven"}}
+	f.gate.AllowLocal = false
+	h := New(f).Handler()
+	// The read stays open like the queue read, even with mutations disabled.
+	if code, body := do(t, h, "GET", "/local/api/playback/history", ""); code != 200 || !strings.Contains(body, "月光") {
+		t.Fatalf("history get: %d %s", code, body)
+	}
+	if f.historyLimit != 5 {
+		t.Fatalf("default history limit = %d, want 5", f.historyLimit)
+	}
+	if code, _ := do(t, h, "GET", "/local/api/playback/history?limit=3", ""); code != 200 || f.historyLimit != 3 {
+		t.Fatalf("limit=3: code %d limit %d", code, f.historyLimit)
+	}
+	if code, _ := do(t, h, "GET", "/local/api/playback/history?limit=999", ""); code != 200 || f.historyLimit != 10 {
+		t.Fatalf("limit clamp: code %d limit %d", code, f.historyLimit)
+	}
+	// An empty history serializes as [], never null, so the panel can trust it.
+	f.history = nil
+	if code, body := do(t, h, "GET", "/local/api/playback/history", ""); code != 200 || !strings.Contains(body, "[]") {
+		t.Fatalf("empty history: %d %s", code, body)
+	}
+	// A server failure surfaces as 502 instead of a silent empty list.
+	f.historyErr = errors.New("server unreachable")
+	if code, body := do(t, h, "GET", "/local/api/playback/history", ""); code != 502 || !strings.Contains(body, "server unreachable") {
+		t.Fatalf("history error: %d %s", code, body)
+	}
+}
+
 func TestPlaybackControlsBypassPlayProtect(t *testing.T) {
 	f := newFake()
 	f.gate.Playing = true
@@ -587,6 +645,70 @@ func TestPlaybackErrorPropagates(t *testing.T) {
 	code, body = do(t, h, "POST", "/local/api/playback/play", "")
 	if code != 400 || !strings.Contains(body, "ZAT") {
 		t.Fatalf("expected 400 play error, got %d %s", code, body)
+	}
+}
+
+// T15: queue jump is a playback control — gated by ALLOW_LOCAL/secret, allowed
+// during play-protection, negative indexes rejected before the backend sees them.
+func TestPlaybackJumpRoute(t *testing.T) {
+	f := newFake()
+	f.gate.Playing = true
+	f.gate.PlayProtect = true
+	h := New(f).Handler()
+	if code, body := do(t, h, "POST", "/local/api/playback/jump", `{"index":2}`); code != 200 || len(f.jumpCalls) != 1 || f.jumpCalls[0] != 2 {
+		t.Fatalf("jump during playback: %d %s %+v", code, body, f.jumpCalls)
+	}
+	if code, body := do(t, h, "POST", "/local/api/playback/jump", `{"index":-1}`); code != 400 || len(f.jumpCalls) != 1 {
+		t.Fatalf("negative jump: %d %s", code, body)
+	}
+	if code, _ := do(t, h, "POST", "/local/api/playback/jump", `not json`); code != 400 {
+		t.Fatal("bad JSON jump must be 400")
+	}
+	f.gate.AllowLocal = false
+	if code, _ := do(t, h, "POST", "/local/api/playback/jump", `{"index":0}`); code != 403 {
+		t.Fatal("jump must honor ALLOW_LOCAL")
+	}
+	f.gate.AllowLocal = true
+	f.queueErr = errors.New("server offline")
+	if code, body := do(t, h, "POST", "/local/api/playback/jump", `{"index":1}`); code != 400 || !strings.Contains(body, "server offline") {
+		t.Fatalf("jump error passthrough: %d %s", code, body)
+	}
+}
+
+// T15: the local sleep timer reads through the open GET, arms via POST
+// (including the minutes=0 cancel verb) and cancels via DELETE.
+func TestPlaybackSleepRoutes(t *testing.T) {
+	f := newFake()
+	f.sleepState = SleepState{LocalStopAt: 1700003600, StopAt: 1700003600, Source: "local"}
+	h := New(f).Handler()
+	if code, body := do(t, h, "GET", "/local/api/playback/sleep", ""); code != 200 ||
+		!strings.Contains(body, `"local_stop_at":1700003600`) || !strings.Contains(body, `"source":"local"`) {
+		t.Fatalf("sleep get: %d %s", code, body)
+	}
+	// GET stays open even when local mutation is disabled.
+	f.gate.AllowLocal = false
+	if code, _ := do(t, h, "GET", "/local/api/playback/sleep", ""); code != 200 {
+		t.Fatal("sleep GET must stay open when ALLOW_LOCAL=false")
+	}
+	f.gate.AllowLocal = true
+	if code, body := do(t, h, "POST", "/local/api/playback/sleep", `{"minutes":30}`); code != 200 ||
+		!strings.Contains(body, `"source":"local"`) || len(f.sleepMinutes) != 1 || f.sleepMinutes[0] != 30 {
+		t.Fatalf("sleep set: %d %s %+v", code, body, f.sleepMinutes)
+	}
+	if code, _ := do(t, h, "POST", "/local/api/playback/sleep", `{"minutes":0}`); code != 200 || f.sleepCancelled != 1 {
+		t.Fatal("minutes=0 must cancel")
+	}
+	if code, _ := do(t, h, "DELETE", "/local/api/playback/sleep", ""); code != 200 || f.sleepCancelled != 2 {
+		t.Fatal("DELETE must cancel")
+	}
+	f.gate.AllowLocal = false
+	if code, _ := do(t, h, "POST", "/local/api/playback/sleep", `{"minutes":15}`); code != 403 {
+		t.Fatal("sleep set must honor ALLOW_LOCAL")
+	}
+	f.sleepErr = errors.New("保存定时失败")
+	f.gate.AllowLocal = true
+	if code, body := do(t, h, "POST", "/local/api/playback/sleep", `{"minutes":15}`); code != 400 || !strings.Contains(body, "保存定时失败") {
+		t.Fatalf("sleep set error: %d %s", code, body)
 	}
 }
 
@@ -682,5 +804,115 @@ func TestServerEndpointCarriesTransportFields(t *testing.T) {
 	}
 	if f.lastZATTLS != "require" || f.lastZATSPKI != "sha256/AAAA" {
 		t.Fatalf("transport not applied: tls=%q spki=%q", f.lastZATTLS, f.lastZATSPKI)
+	}
+}
+
+// doFrom issues a GET with an explicit RemoteAddr, optional node secret and an
+// optional extra header — the inputs the T19 read gate keys on.
+func doFrom(t *testing.T, h http.Handler, addr, secret, path string, header ...string) (int, string) {
+	t.Helper()
+	r := httptest.NewRequest("GET", path, nil)
+	r.RemoteAddr = addr
+	if secret != "" {
+		r.Header.Set("X-Node-Secret", secret)
+	}
+	if len(header) == 2 {
+		r.Header.Set(header[0], header[1])
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	return w.Code, w.Body.String()
+}
+
+// readonlyPaths lists every open GET the flag tightens. /local/api/secret and
+// the static asset tree stay outside the read gate (loopback-only and public).
+func readonlyPaths() []string {
+	return []string{
+		"/local/api/status",
+		"/local/api/services",
+		"/local/api/metrics",
+		"/local/api/catalog",
+		"/local/api/playback",
+		"/local/api/playback/queue",
+		"/local/api/playback/history",
+		"/local/api/playback/sleep",
+		"/local/api/identity?nonce=abc",
+	}
+}
+
+// TestReadGateDefaultOff pins the switch-off contract: a non-loopback GET with
+// no secret still gets 200 on every read route, byte-identical to pre-T19.
+func TestReadGateDefaultOff(t *testing.T) {
+	f := newFake()
+	f.gate.Secret = "s3cret"
+	h := New(f).Handler()
+	for _, p := range readonlyPaths() {
+		if code, body := do(t, h, "GET", p, ""); code != 200 {
+			t.Fatalf("flag off %s: %d %s", p, code, body)
+		}
+	}
+}
+
+func TestReadGateOnRequiresSecret(t *testing.T) {
+	f := newFake()
+	f.gate.Secret = "s3cret"
+	s := New(f)
+	s.SetReadonlyAuth(true)
+	h := s.Handler()
+	for _, p := range readonlyPaths() {
+		// Non-loopback without the secret: same 403 + X-Node-Secret error shape
+		// the mutation gate uses.
+		if code, body := doFrom(t, h, "192.0.2.1:54321", "", p); code != 403 || !strings.Contains(body, "X-Node-Secret") {
+			t.Fatalf("no secret %s: %d %s", p, code, body)
+		}
+		// Wrong secret is rejected too.
+		if code, _ := doFrom(t, h, "192.0.2.1:54321", "wrong", p); code != 403 {
+			t.Fatalf("wrong secret %s: %d", p, code)
+		}
+		// The node secret the server proxy injects unlocks the read.
+		if code, body := doFrom(t, h, "192.0.2.1:54321", "s3cret", p); code != 200 {
+			t.Fatalf("with secret %s: %d %s", p, code, body)
+		}
+		// X-Local-UI must not substitute for the secret on reads: any LAN
+		// browser loading the console page can set it.
+		if code, _ := doFrom(t, h, "192.0.2.1:54321", "", p, "X-Local-UI", "1"); code != 403 {
+			t.Fatalf("X-Local-UI bypass on %s: %d", p, code)
+		}
+		// Loopback stays exempt either way (Pi-with-a-screen browsing).
+		for _, addr := range []string{"127.0.0.1:54321", "[::1]:54321"} {
+			if code, body := doFrom(t, h, addr, "", p); code != 200 {
+				t.Fatalf("loopback %s via %s: %d %s", p, addr, code, body)
+			}
+		}
+	}
+	// Static assets and the already loopback-gated secret route are unchanged.
+	if code, _ := doFrom(t, h, "192.0.2.1:54321", "", "/"); code != 200 {
+		t.Fatalf("index must stay open: %d", code)
+	}
+	if code, _ := doFrom(t, h, "192.0.2.1:54321", "s3cret", "/local/api/secret"); code != 403 {
+		t.Fatalf("secret route must stay loopback-only: %d", code)
+	}
+	// Mutations keep their own gate (no regression into read semantics): the
+	// read-gate loopback exemption must not leak into gateBase.
+	mr := httptest.NewRequest("POST", "/local/api/playback/play", nil)
+	mr.RemoteAddr = "127.0.0.1:54321"
+	mw := httptest.NewRecorder()
+	h.ServeHTTP(mw, mr)
+	if mw.Code != 403 {
+		t.Fatalf("loopback mutation must still require the secret: %d", mw.Code)
+	}
+}
+
+// TestReadGateSkippedPreRegistration mirrors gateBase's empty-secret skip: an
+// unregistered terminal has no secret to check, so reads stay reachable.
+func TestReadGateSkippedPreRegistration(t *testing.T) {
+	f := newFake()
+	s := New(f)
+	s.SetReadonlyAuth(true)
+	h := s.Handler()
+	for _, p := range readonlyPaths() {
+		if code, body := doFrom(t, h, "192.0.2.1:54321", "", p); code != 200 {
+			t.Fatalf("pre-registration %s: %d %s", p, code, body)
+		}
 	}
 }

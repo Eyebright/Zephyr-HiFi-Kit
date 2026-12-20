@@ -21,6 +21,10 @@
   border-radius: 50%; color: var(--amber); border: 1px solid rgba(var(--amber-rgb), .38); background: rgba(var(--amber-rgb), .1);
 }
 .pair-code { font-size: clamp(1.5rem, 8vw, 2rem); font-weight: 700; letter-spacing: .1em; white-space: nowrap; color: var(--gold); user-select: all; }
+/* The gate owns its own plate size: .qr-frame in style.css carries the light
+   background, here the code grows to fill the card without spilling off a phone. */
+.pair-qr { align-self: center; }
+.pair-qr .qr-svg { width: min(11.5rem, 56vw); }
 .pair-count { color: var(--faint); font-size: .8125rem; }
 .pair-actions { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; margin-top: 2px; }
 .pair-actions .btn { min-height: 44px; max-width: 100%; font-size: .875rem; white-space: normal; overflow-wrap: anywhere; }

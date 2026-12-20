@@ -12,7 +12,7 @@ const errorResponse = (status, code) => ({ ok: false, status, json: async () => 
 const updateStatus = (server = {}) => response({ server: { state: "idle", current: "0.85", latest: "0.85", available: false, auto_apply: false, feed_url: "", ...server } });
 
 // Isolated DOM and fetch doubles: never starts a browser or contacts a server.
-function harness() {
+function harness({ qr = false } = {}) {
   const elements = new Map();
   // A stub element carries a working classList because the settings cards hide and reveal
   // themselves through it (the discovered-USB card folds away when nothing is pending), and
@@ -63,7 +63,11 @@ function harness() {
   };
   context.window = context;
   vm.createContext(context);
-  for (const file of ["i18n.js", "i18n-app.js", "i18n-settings.js", "i18n-errors.js", "app.js", "settings.js"]) vm.runInContext(fs.readFileSync(path.join(assets, file), "utf8"), context, { filename: file });
+  // The connect card only paints a code when the encoder is there, exactly as index.html
+  // orders them; the default harness keeps it out so the guard stays covered.
+  const files = ["i18n.js", "i18n-app.js", "i18n-settings.js", "i18n-errors.js", "app.js", "settings.js"];
+  if (qr) files.splice(files.indexOf("app.js"), 0, "qrcode.js");
+  for (const file of files) vm.runInContext(fs.readFileSync(path.join(assets, file), "utf8"), context, { filename: file });
   vm.runInContext("setView=__view", context);
   h.run = code => vm.runInContext(code, context);
   h.open = section => h.run(`openSettings(${JSON.stringify(section)})`);
@@ -250,13 +254,31 @@ test("the maintenance shell offers one repair card with two fill/repair actions"
   assert.match(shell, /补齐缺失标签/);
   assert.match(shell, /修复乱码标签/);
   assert.equal((shell.match(/先预览，确认后才写曲库/g) || []).length, 1, "the preview-then-write note is stated once");
-  assert.equal(shell.split('<section class="card').length - 1, 7, "seven cards remain in the maintenance section");
+  assert.equal(shell.split('<section class="card').length - 1, 8, "eight cards remain in the maintenance section");
   let at = -1;
-  for (const title of ["音乐数据概况", "封面管理", "歌词管理", "曲库信息修复", "音乐数据备份", "从备份恢复", "数据清理"]) {
+  for (const title of ["音乐数据概况", "封面管理", "歌词管理", "曲库信息修复", "音乐数据备份", "从备份恢复", "数据清理", "播放记录清理"]) {
     const found = shell.indexOf(title);
     assert.ok(found > at, title + " opens after the previous card");
     at = found;
   }
+  assert.match(shell, /口味统计[^<]*不受影响/, "the clear card repeats the cosmetic-only promise");
+  // S5: the restore preamble folds behind one conclusion line, full text intact inside.
+  assert.match(shell, /<details class="settings-advanced settings-restore-note"><summary>会用备份覆盖当前曲库；恢复前请先读注意事项。<\/summary><p>会用备份覆盖当前曲库。先下载现有备份/);
+});
+
+test("clearing play history confirms first and only ever hides rows", async () => {
+  const h = harness(); h.open("maintenance");
+  h.run("SETTINGS.session={authenticated:true};toast=()=>{};refreshSettings=async()=>{};var confirmed=false;confirmDlg=async()=>confirmed");
+  await h.run("ACT['settings-history-clear']()");
+  assert.deepEqual(h.calls, [], "a declined dialog writes nothing");
+  h.run("confirmed=true");
+  h.fetchHandler = (route, opts) => {
+    if (route === "/api/v1/history" && opts?.method === "DELETE") return response({ ok: true, hidden: 12 });
+    return response([]);
+  };
+  await h.run("ACT['settings-history-clear']()");
+  assert.deepEqual(h.calls.filter(c => c.route === "/api/v1/history"), [{ method: "DELETE", route: "/api/v1/history" }], "the clear rides the admin DELETE, not a row delete");
+  assert.equal(h.run("SETTINGS.busy.has('maintenance')"), false);
 });
 
 test("damaged-tag repair confirms before it writes and posts the REPAIR token", async () => {
@@ -318,6 +340,100 @@ test("authorization is last and removed account/protocol sections fall back safe
   h.open("authorization");
   assert.doesNotMatch(h.html, /play-auth-host|remote-auth-card/, "遥控设备列表 moved to the device list, so settings keeps no second entry");
   assert.equal(h.calls.length, 0);
+});
+
+test("the connect-info card reads the console TLS facts and offers one-click copy", async () => {
+  const h = harness(); h.open("authorization");
+  assert.match(h.html, /解锁管理员后查看服务端接入地址/, "a locked visit keeps the card but not the addresses");
+  assert.equal(h.calls.length, 0, "the locked card reads nothing");
+  h.run("SETTINGS.session={configured:true,authenticated:true,secure_context:true}; window.toasts=[]; toast=m=>{window.toasts.push(m)}; copyText=async t=>{window.copied=t;return true}");
+  h.fetchHandler = route => {
+    if (route === "/api/v1/settings/tls") return response({ enabled: true, https_addr: "0.0.0.0:8443", sans: ["hifi", "hifi.local", "10.0.0.5", "192.168.1.20", "169.254.9.9"] });
+    throw new Error("Unexpected mock request: " + route);
+  };
+  await h.run("settingsRefreshConnect()");
+  const body = h.elements.get("#connect-body").innerHTML;
+  // 手机推荐入口排最前，私有网段 IP 取两条，link-local 不展示。
+  assert.ok(body.indexOf("https://hifi.local:8443") < body.indexOf("https://10.0.0.5:8443"), body);
+  assert.match(body, /https:\/\/192\.168\.1\.20:8443/);
+  assert.doesNotMatch(body, /169\.254/);
+  assert.match(body, /data-act="connect-copy"/);
+  await h.run(`ACT["connect-copy"]({kind:"https://hifi.local:8443"})`);
+  assert.equal(h.run("window.copied"), "https://hifi.local:8443");
+  assert.equal(JSON.stringify(h.run("window.toasts")), JSON.stringify(["已复制接入地址。"]));
+  assert.equal(h.run("SETTINGS_SECTION_LOADERS.authorization.length"), 2, "the block reads keys and connect addresses together");
+});
+
+test("a failing connect-address read stays inside the card", async () => {
+  const h = harness(); h.open("authorization");
+  h.run("SETTINGS.session={configured:true,authenticated:true,secure_context:true};toast=()=>{}");
+  h.fetchHandler = () => { throw new Error("network down"); };
+  await h.run("settingsRefreshConnect()");
+  assert.match(h.elements.get("#connect-body").innerHTML, /无法连接服务器/, "the failure is painted inside the card");
+  assert.equal(h.run("CONNECT.busy"), false);
+  assert.equal(h.run("CONNECT.error") !== "", true, "the card remembers why it is empty");
+});
+
+// The gate code is only useful if a phone can reach the same console, so the leading
+// address is printed as a QR right under the rows (Wave 1 P0-2, landed on P0-1 card).
+const connectTLS = route => {
+  if (route === "/api/v1/settings/tls") return response({ enabled: true, https_addr: "0.0.0.0:8443", sans: ["hifi", "hifi.local", "10.0.0.5", "192.168.1.20", "169.254.9.9"] });
+  throw new Error("Unexpected mock request: " + route);
+};
+const connectAdmin = h => h.run("SETTINGS.session={configured:true,authenticated:true,secure_context:true};toast=()=>{}");
+
+test("the connect-info card prints its leading address as a scan code", async () => {
+  const h = harness({ qr: true }); h.open("authorization");
+  connectAdmin(h);
+  h.fetchHandler = connectTLS;
+  await h.run("settingsRefreshConnect()");
+  const body = h.elements.get("#connect-body").innerHTML;
+  const frame = /<div class="connect-qr qr-frame" role="img" aria-label="([^"]*)">([\s\S]*?)<\/div>/.exec(body);
+  assert.ok(frame, "the card carries a scannable copy of the address");
+  assert.ok(frame[1].length > 4, "and says what scanning it does");
+  assert.match(frame[2], /^<svg class="qr-svg" viewBox="-2 -2 (\d+) \1" shape-rendering="crispEdges"/);
+  // https://hifi.local:8443 is 23 bytes: version 2 plus two quiet modules on each side.
+  assert.equal(/viewBox="-2 -2 (\d+)/.exec(frame[2])[1], "29");
+  assert.ok(body.indexOf("connect-list") < body.indexOf("connect-qr"), "the plate sits under the address rows");
+  assert.equal((body.match(/class="connect-qr qr-frame"/g) || []).length, 1, "one code, for the first address");
+  assert.equal(h.run('qrSVG("https://hifi.local:8443")').length, frame[2].length, "the plate holds the leading address itself");
+});
+
+test("the connect card drops the plate when it cannot encode the address", async () => {
+  const bare = harness(); bare.open("authorization");
+  connectAdmin(bare);
+  bare.fetchHandler = connectTLS;
+  await bare.run("settingsRefreshConnect()");
+  const body = bare.elements.get("#connect-body").innerHTML;
+  assert.match(body, /https:\/\/hifi\.local:8443/, "the addresses stay listed without the encoder");
+  assert.doesNotMatch(body, /connect-qr|qr-frame/);
+
+  const h = harness({ qr: true }); h.open("authorization");
+  connectAdmin(h);
+  // The address in use leads the list, so an oversized one has to come from there.
+  h.run('location.hostname = "living-room-music-server-0123456789.lab.example.com";');
+  h.fetchHandler = connectTLS;
+  await h.run("settingsRefreshConnect()");
+  const long = h.elements.get("#connect-body").innerHTML;
+  assert.match(long, /living-room-music-server-0123456789/, "the row is still copyable");
+  assert.doesNotMatch(long, /connect-qr/, "an oversized address leaves no empty plate behind");
+});
+
+test("the connect plate says what it does in every console language", async () => {
+  const css = fs.readFileSync(path.join(assets, "settings.css"), "utf8");
+  assert.match(css, /\.connect-qr \{[^}]*width: fit-content/, "the plate shrinks to the code, not to the row");
+  assert.match(css, /\.connect-qr \.qr-svg \{[^}]*width: min\(/, "and stays inside a phone screen");
+  for (const locale of ["zh-CN", "zh-TW", "en"]) {
+    const h = harness({ qr: true }); h.open("authorization");
+    connectAdmin(h);
+    h.run(`I18n.setPreference(${JSON.stringify(locale)})`);
+    h.fetchHandler = connectTLS;
+    await h.run("settingsRefreshConnect()");
+    const label = /class="connect-qr qr-frame" role="img" aria-label="([^"]*)"/.exec(h.elements.get("#connect-body").innerHTML);
+    assert.ok(label, locale + " keeps the plate labelled");
+    if (locale === "en") assert.match(label[1], /scan/i, locale + " labels the frame in English");
+    if (locale === "zh-TW") assert.match(label[1], /掃/, locale);
+  }
 });
 
 test("about includes product, existing links, copyleft license terms and qualified third-party sources", () => {
@@ -392,6 +508,8 @@ test("about groups all twelve component sources in one list and makes the discla
   const disclaimer = html.match(/<section class="card settings-disclaimer"[^>]+>[\s\S]*?<\/section>/)?.[0];
   assert.ok(disclaimer);
   assert.match(disclaimer, /<h3 id="settings-disclaimer-title">[^]*?免责声明<\/h3>/);
+  // S5: the five statements fold behind a one-line summary; nothing is deleted.
+  assert.match(disclaimer, /<details class="settings-advanced settings-disclaimer-fold"><summary>许可、关联、支持边界、担保与合法使用共 5 条声明<\/summary><ul class="settings-disclaimer-list">/);
   for (const heading of ["许可与归属", "非官方关联", "支持边界", "无担保与责任限制", "合法使用"]) {
     assert.ok(disclaimer.includes(`<strong>${heading}：</strong>`));
   }
@@ -486,6 +604,45 @@ test("server update version is inserted as text, not HTML", async () => {
   assert.doesNotMatch(html, /<img src=x/);
 });
 
+test("the fleet table tags each in-flight row with its upgrade stage", () => {
+  const h = harness(); h.open("about");
+  h.elements.set("#upd-fleet", { innerHTML: "" });
+  h.run(`S.search=''; S.nodes=[{node_id:'n1',alias:'客厅'},{node_id:'n2',alias:'书房'},{node_id:'n3',alias:'卧室'}];
+    S.upd.fleet={target:'0.99',ring:1,ring_size:3,policy:{max_attempts:3},counts:{},nodes:[
+      {node_id:'n1',current:'0.98',target:'0.99',state:'upgrading',stage:'download',attempts:1},
+      {node_id:'n2',current:'0.98',target:'0.99',state:'upgrading',stage:'suspended_stage',attempts:1},
+      {node_id:'n3',current:'0.99',target:'0.99',state:'converged',attempts:0}]};
+    paintUpdateFleet()`);
+  const html = h.elements.get("#upd-fleet").innerHTML;
+  for (const [stage, label] of [["download", "下载中"], ["verify", "校验中"], ["dpkg", "安装中"], ["restart", "重启中"]]) {
+    assert.equal(h.run(`fleetStageBadge(${JSON.stringify(stage)})`), `<span class="badge ${stage === "restart" ? "warn" : "info"}">${label}</span>`);
+  }
+  // An unrecognized stage is never leaked as a raw machine token; a converged row has none.
+  assert.equal(h.run("fleetStageBadge('suspended_stage')"), "");
+  assert.equal(h.run("fleetStageBadge('')"), "");
+  assert.match(html, /badge info">下载中/);
+  assert.equal((html.match(/badge (?:info|warn)">?(?:下载中|校验中|安装中|重启中)/g) || []).length, 1);
+  h.run("I18n.setPreference('en'); paintUpdateFleet()");
+  assert.match(h.elements.get("#upd-fleet").innerHTML, /badge info">Downloading/);
+});
+
+test("an android row points at the published version awaiting user confirmation", () => {
+  const h = harness(); h.open("about");
+  h.elements.set("#upd-fleet", { innerHTML: "" });
+  h.run(`S.search=''; S.nodes=[{node_id:'a1',alias:'手机'}];
+    S.upd.fleet={target:'0.99',counts:{},policy:{},nodes:[{node_id:'a1',current:'0.97',target:'0.99',state:'await_confirm',available_version:'0.99',attempts:0}]};
+    paintUpdateFleet()`);
+  const html = h.elements.get("#upd-fleet").innerHTML;
+  assert.match(html, /badge gold">待用户确认/);
+  assert.match(html, /已发布 0\.99，等待用户在终端确认/);
+  assert.doesNotMatch(html, /await_confirm/);
+  // Without a published package there is nothing to confirm, so no version line is invented.
+  assert.equal(h.run(`fleetAwaitLine({state:'await_confirm',available_version:''})`), "");
+  assert.equal(h.run(`fleetAwaitLine({state:'upgrading',available_version:'0.99'})`), "");
+  h.run("I18n.setPreference('en'); paintUpdateFleet()");
+  assert.match(h.elements.get("#upd-fleet").innerHTML, /Published 0\.99; waiting for the user/);
+});
+
 test("late update status cannot update a departed or newly rendered about page", async () => {
   for (const returnToAbout of [false, true]) {
     const h = harness(); h.open("about");
@@ -527,6 +684,31 @@ test("music sources show retained indexes and scan statistics with gated actions
   const enabled = h.elements.get("#settings-sources").innerHTML;
   assert.doesNotMatch(enabled.match(/<button[^>]*data-id="active"[^>]*data-legacy="lib-scan"[^>]*>/)[0], / disabled/);
   assert.match(enabled.match(/<button[^>]*data-id="saved"[^>]*data-legacy="lib-scan"[^>]*>/)[0], / disabled/);
+});
+
+// S1: the action row shows 更新扫描 / 编辑源 / 更多… and nothing else; every folded
+// action stays in the DOM (two clicks away) and both destructive ones keep the
+// danger styling plus their own confirm dialogs (covered by the ACT tests below).
+test("music source actions fold behind a more menu without losing the danger cluster", () => {
+  const h = harness(); h.open("folders");
+  h.run("SETTINGS.session={authenticated:true};SETTINGS.mounts=[{id:'a',kind:'local',target:'D:/Music',share:'Music',status:'mounted'}];settingsPaintSources()");
+  const html = h.elements.get("#settings-sources").innerHTML;
+  const region = html.split('class="settings-source-actions">')[1].split('id="scan-prog-')[0];
+  const [inline, folded] = region.split('<details class="settings-source-more">');
+  assert.ok(folded.includes("</details>"), "folded menu must stay closed by default");
+  assert.ok((inline.match(/<button/g) || []).length <= 2, "常态可见按钮（含更多开关）≤3");
+  assert.match(inline, /更新扫描/);
+  assert.match(inline, /data-legacy="lib-scan"/);
+  assert.match(inline, /settings-mount-edit/);
+  assert.match(folded, /^<summary>更多…<\/summary>/);
+  for (const label of ["重新读取全部文件", "停用目录", "连接检测", "移除并保留索引", "删除该源及其索引"]) {
+    assert.match(folded, new RegExp(label));
+    assert.doesNotMatch(inline, new RegExp(label));
+  }
+  assert.match(folded, /data-legacy="lib-scan-full"/);
+  assert.match(folded, /data-legacy="lib-unmount"/);
+  assert.equal((folded.match(/class="btn danger sm"/g) || []).length, 2);
+  assert.match(folded, /<span class="settings-source-danger">/);
 });
 
 // The row is a two-state switch with a required interval, rendered only once the
@@ -1532,6 +1714,36 @@ test("the cover fill card re-queues missing albums and rolls back online covers"
   assert.deepEqual(posts, ["fill", "reset"], "a confirmed reset posts once");
   assert.equal(h.run("SETTINGS.maintenance.cover_fill.online_covers"), 0, "the online cover count drops after rollback");
   assert.equal(h.run("SETTINGS.busy.has('cover-fill')"), false, "the busy flag is released after the reset");
+});
+
+// S3 rebalance: five steady tiles on the surface, the four bookkeeping counters folded
+// into a 详情 row, and the worker's min_score/batch reported so 立即补全 is predictable.
+test("the cover fill card folds bookkeeping counters and shows the fill parameters", async () => {
+  const h = harness(); h.open("maintenance");
+  h.run("SETTINGS.session={authenticated:true};toast=()=>{}");
+  h.fetchHandler = route => {
+    if (route === "/api/v1/settings/maintenance") return response({ counts: maintenanceCounts, cover_fill: coverFillStatus });
+    throw new Error("unexpected request " + route);
+  };
+  await h.run("settingsRefreshMaintenance(() => true)");
+  const panel = h.elements.get("#settings-cover-fill-body").innerHTML;
+  const [surface, folded] = panel.split('<details class="settings-advanced settings-cover-fill-details">');
+  assert.ok(folded.includes("</details>"), "the bookkeeping tiles sit behind a details row");
+  assert.match(folded, /^<summary>详情<\/summary>/);
+  for (const label of ["待补专辑", "已入队", "正在处理", "等待中", "在线封面"]) assert.match(surface, new RegExp("<span>" + label + "</span>"), label + " stays on the surface");
+  for (const label of ["手动标记", "已解决", "已禁用", "已审阅"]) {
+    assert.doesNotMatch(surface, new RegExp("<span>" + label + "</span>"), label + " is folded away");
+    assert.match(folded, new RegExp("<span>" + label + "</span>"), label + " stays readable inside");
+  }
+  assert.equal((surface.match(/class="settings-count"/g) || []).length, 5, "the surface keeps at most five tiles");
+  assert.match(panel, /自动匹配阈值 70 分 · 每轮至多 10 张/, "the reported threshold and batch ride the status line");
+  // The English console translates the folded row and the parameter line, too.
+  h.run("I18n.setPreference('en')");
+  await h.run("settingsRefreshMaintenance(() => true)");
+  const english = h.elements.get("#settings-cover-fill-body").innerHTML;
+  assert.match(english, /<summary>Details<\/summary>/);
+  assert.match(english, /Automatic matching requires a score of 70; up to 10 albums per round/);
+  assert.doesNotMatch(english.replace(/\s+/g, " "), /[㐀-鿿]/, "no leftover simplified Chinese in the rebalanced card");
 });
 
 // The cover fill card is authored in simplified Chinese and translated by literal, so an English

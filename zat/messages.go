@@ -1,6 +1,9 @@
 package zat
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"strings"
+)
 
 // ALSADevice is a named ALSA playback device. Older sinks only report the HW
 // string in Caps.ALSADevices; ALSADeviceInfo carries the friendly card name
@@ -115,6 +118,14 @@ type Seek struct {
 // already rendered the full track, in which case it drains the final buffer.
 type Stop struct {
 	SessionID string `json:"session_id"`
+	// Advance marks a stop that the source expects to follow with a fresh SETUP
+	// for the next queued track (queue auto-advance at EOF). A sink that supports
+	// gapless track changes may then keep the output device open pending the next
+	// SETUP, reusing the handle when the negotiated format is unchanged. It is a
+	// hint only: sinks that ignore it behave exactly as before, and a sink that
+	// holds must still release the device when the follow-up SETUP never arrives
+	// or changes format.
+	Advance bool `json:"advance,omitempty"`
 }
 
 // Volume sets soft volume 0..100.
@@ -148,11 +159,19 @@ type HostAction struct {
 
 // Status is the periodic sink→source report.
 type Status struct {
-	SessionID    string `json:"session_id"`
-	State        string `json:"state"`
-	PTS          uint64 `json:"pts"`
-	BufferMS     int    `json:"buffer_ms"`
-	Underruns    int    `json:"underruns"`
+	SessionID string `json:"session_id"`
+	State     string `json:"state"`
+	PTS       uint64 `json:"pts"`
+	BufferMS  int    `json:"buffer_ms"`
+	Underruns int    `json:"underruns"`
+	// QueueMS and HwMS split BufferMS into the two stages a sink fills before
+	// sound comes out: QueueMS is PCM still sitting in the sink's own software
+	// queue (received, not yet handed to the device), HwMS is what the device
+	// accepted but has not rendered. BufferMS stays the total, so a source that
+	// predates the split still sees one number; a sink that cannot measure the
+	// device side leaves HwMS 0 and reports the queue alone.
+	QueueMS      int    `json:"queue_ms,omitempty"`
+	HwMS         int    `json:"hw_ms,omitempty"`
 	ALSADevice   string `json:"alsa_device"`
 	PrefDevice   string `json:"pref_device,omitempty"`
 	OutputRate   int    `json:"output_rate,omitempty"`
@@ -186,6 +205,16 @@ func (s Status) MarshalJSON() ([]byte, error) {
 		ALSADevices    *[]string     `json:"alsa_devices,omitempty"`
 		ALSADeviceInfo *[]ALSADevice `json:"alsa_device_info,omitempty"`
 	}{alias(s), devices, info})
+}
+
+// BufferTotalMS reconciles a report into the milliseconds of audio the sink
+// still holds. A sink that publishes the stage split wins over the legacy total,
+// which a pre-split build fills with whatever single number it measures.
+func (s Status) BufferTotalMS() int {
+	if s.QueueMS > 0 || s.HwMS > 0 {
+		return s.QueueMS + s.HwMS
+	}
+	return s.BufferMS
 }
 
 // TrackMeta carries now-playing metadata source→sink.
@@ -253,8 +282,53 @@ const (
 	ErrMountFailed       = "mount_failed"
 	ErrTLSRequired       = "tls_required"
 	ErrPowerUnsupported  = "power_unsupported"
+	ErrDeviceGone        = "device_gone"
 	ErrInternal          = "internal"
 )
+
+// Device-gone reasons (T13). A terminal that loses its output device while
+// rendering reports ERROR{code:"device_gone", fatal:false} and parks the
+// session, so the source can demote the stream to a fallback output over the
+// same connection. The machine-readable reason travels as the leading token of
+// the detail field ("reason: human message"), which keeps the wire shape
+// unchanged for every peer. The vocabulary is open: an unknown token is simply
+// not a known reason, never a parse failure.
+const (
+	// DeviceGoneAlsa: an ALSA write failed with a removal errno (ENODEV/EBADF).
+	DeviceGoneAlsa = "alsa_device_gone"
+	// DeviceGoneUSB: the raw-USB DAC backing an android endpoint disappeared.
+	DeviceGoneUSB = "usb_dac_gone"
+	// DeviceGoneAAudio: the AAudio output disconnected (or re-routed after the
+	// DAC left), and reopening the stream no longer restores it.
+	DeviceGoneAAudio = "aaudio_disconnected"
+	// DeviceGoneWaveOut: the Windows waveOut device vanished (detected by the
+	// device poll or a failing write against a removed index).
+	DeviceGoneWaveOut = "waveout_device_gone"
+)
+
+// DeviceGoneDetail formats the detail carried by a device_gone ERROR frame:
+// the machine-readable reason token, then the human message.
+func DeviceGoneDetail(reason, message string) string {
+	if message == "" {
+		return reason
+	}
+	return reason + ": " + message
+}
+
+// DeviceGoneReason extracts the reason token from a device_gone detail. It
+// returns "" when the detail carries no known token, so callers can fall back
+// to the raw text.
+func DeviceGoneReason(detail string) string {
+	token, _, ok := strings.Cut(detail, ": ")
+	if !ok {
+		token = detail
+	}
+	switch token {
+	case DeviceGoneAlsa, DeviceGoneUSB, DeviceGoneAAudio, DeviceGoneWaveOut:
+		return token
+	}
+	return ""
+}
 
 // MarshalPayload encodes a control message to JSON.
 func MarshalPayload(v any) ([]byte, error) { return json.Marshal(v) }

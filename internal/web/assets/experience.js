@@ -182,6 +182,10 @@ async function bootstrapExperience() {
   }
 }
 function experienceSessionChanged(invalidate = false) {
+  // V12: the terminal center used to wrap this function at load time to keep its admin copy in
+  // step with the session. The explicit hook keeps that behavior without depending on the order
+  // the scripts were loaded in, and it runs first, exactly as the wrapper did.
+  if (typeof terminalCenterSessionChanged === "function") terminalCenterSessionChanged(invalidate);
   const authenticated = settingsAdmin();
   const changed = authenticated !== XP.authenticated;
   if (invalidate || (XP.authenticated && !authenticated)) {
@@ -306,6 +310,7 @@ async function experienceSaveLanguage() {
     settingsToast(XP.languageNotice, "err");
     if (error.status === 401) {
       SETTINGS.session = SETTINGS.session ? { ...SETTINGS.session, authenticated: false } : null;
+      invalidateSessionRead(); invalidateLicenseRead();
       experienceSessionChanged(true); settingsPaintSession();
     }
     return false;
@@ -354,7 +359,7 @@ function experiencePaintOnboarding() {
   }
   const step = experienceStep();
   if (XP.stage === "complete" && step === 3) {
-    root.innerHTML = settingsHTML`<section class="xp-onboarding xp-intro card settings-page" aria-labelledby="onboarding-title"><span class="settings-eyebrow">Zephyr HiFi Kit</span><h2 tabindex="-1" id="onboarding-title">如沐和风，音乐随您而行！</h2><p class="xp-intro-lead">配置引导已走完，随时可以在设置中继续调整。</p>${experienceProgress(3, true)}<div id="onboarding-summary">${experienceSummaryContent()}</div><div id="onboarding-error" role="status" aria-live="polite">${experienceErrorContent()}</div><div class="xp-intro-actions">${experienceButton("xp-finish", "开始聆听", { primary: true, admin: true })}${experienceButton("xp-resume", "返回配置", { admin: true })}${experienceButton("xp-skip", "跳过，我自己配置")}</div><p class="settings-small">点击开始聆听后结束引导并进入主页，不会自动播放音乐。</p></section>`;
+    root.innerHTML = settingsHTML`<section class="xp-onboarding xp-intro card settings-page" aria-labelledby="onboarding-title"><span class="settings-eyebrow">Zephyr HiFi Kit</span><h2 tabindex="-1" id="onboarding-title">如沐和风，音乐随您而行！</h2><p class="xp-intro-lead">配置引导已走完，随时可以在设置中继续调整。</p>${experienceProgress(3, true)}<div id="onboarding-summary">${experienceSummaryContent()}</div>${typeof settingsConnectShell === "function" ? settingsConnectShell() : ""}<div id="onboarding-error" role="status" aria-live="polite">${experienceErrorContent()}</div><div class="xp-intro-actions">${experienceButton("xp-finish", "开始聆听", { primary: true, admin: true })}${experienceButton("xp-resume", "返回配置", { admin: true })}${experienceButton("xp-skip", "跳过，我自己配置")}</div><p class="settings-small">点击开始聆听后结束引导并进入主页，不会自动播放音乐。</p></section>`;
     experienceApplyAccess(); return;
   }
   const inPlace = step === 2 ? S.view === "settings" && SETTINGS.section === "folders" : step === 3 ? S.view === "devices" : true;
@@ -425,6 +430,7 @@ function experienceFailure(error, target = "onboarding-error") {
   settingsToast(message, "err");
   if (error.status === 401) {
     SETTINGS.session = SETTINGS.session ? { ...SETTINGS.session, authenticated: false } : null;
+    invalidateSessionRead(); invalidateLicenseRead();
     experienceSessionChanged(true); settingsPaintSession(); settingsApplyAccess();
   }
 }
@@ -493,7 +499,7 @@ async function experienceRefreshSummary() {
   XP.summary = null; experienceApplyAccess();
   const el = $("#onboarding-summary"); if (el) el.innerHTML = settingsNote("正在读取真实配置摘要…");
   try {
-    const [mounts, nodes, license] = await Promise.all([api("GET", "/mounts"), api("GET", "/nodes"), api("GET", "/license")]);
+    const [mounts, nodes, license] = await Promise.all([api("GET", "/mounts"), readNodes(), readLicense()]);
     if (seq !== XP.summarySeq || epoch !== XP.epoch || experienceStep() !== 3) return;
     if (!Array.isArray(mounts) || !Array.isArray(nodes) || !license || typeof license !== "object" || Array.isArray(license)) throw new Error("配置摘要响应不完整，请重试。");
     XP.summary = { mounts, nodes, license }; XP.error = "";

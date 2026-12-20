@@ -1,6 +1,8 @@
 "use strict";
 
-const lbT = (key, params) => I18n.t("features." + key, params);
+// F4: the identical features wrapper now lives once in app.js (featT); lbT is a binding
+// so its call sites and app.js's `typeof lbT === "function"` guards keep working.
+const lbT = featT;
 const LIB_CATEGORIES = [["artists", "artists"], ["albums", "albums"], ["tracks", "tracks"], ["genres", "genres"], ["years", "years"], ["composers", "composers"], ["folders", "libFolders"]].map(([id, key]) => Object.defineProperty([id], 1, { get: () => lbT(key), enumerable: true }));
 const LB = { states: {}, page: null, error: null, busy: false, request: 0, searchTimer: null, sel: new Set(),
   artist: null, artistMode: "", artistAt: 0, artistPage: 1, artistLoading: false, artistError: null,

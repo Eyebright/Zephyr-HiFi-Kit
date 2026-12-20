@@ -17,6 +17,10 @@ const appT = (key, params) => I18n.t("app." + key, params && Object.fromEntries(
 const appH = (key, params) => esc(appT(key, params));
 const appN = (value, options) => I18n.number(value, options);
 const appFixed = (value, digits) => appN(value, { minimumFractionDigits: digits, maximumFractionDigits: digits });
+// F4: single features-namespace wrapper. terminal-center.js (tcT), library-browser.js (lbT)
+// and favorites.js (fvT) each re-implemented this exact lambda; they now share this one,
+// which app.js defines because index.html loads app.js before every feature file.
+const featT = (key, params) => I18n.t("features." + key, params);
 const VARIOUS_ARTISTS = "Various Artists";
 function trackGroupArtist(track) { return (track && (track.album_group_artist || track.album_artist || track.artist)) || ""; }
 function artistLabel(name) { return name === VARIOUS_ARTISTS ? appT("variousArtists") : name || ""; }
@@ -107,6 +111,7 @@ const ICONS = {
   speaker: '<rect x="6" y="3" width="12" height="18" rx="2"/><circle cx="12" cy="14" r="3.5"/><path d="M12 7h.01"/>',
   edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4L16.5 3.5z"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  grip: '<circle cx="9" cy="6" r="1.1"/><circle cx="9" cy="12" r="1.1"/><circle cx="9" cy="18" r="1.1"/><circle cx="15" cy="6" r="1.1"/><circle cx="15" cy="12" r="1.1"/><circle cx="15" cy="18" r="1.1"/>',
   database: '<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>',
   eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/>',
   stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
@@ -212,6 +217,39 @@ function paintConn() {
   el.title = detail; el.setAttribute("aria-label", detail);
 }
 function setConn(ok) { appConnOK = !!ok; paintConn(); }
+// poll 与 SSE 共用这一条连接通道：连续 CONN_DOWN_AFTER 次 tick 失败才拉横幅，
+// 单次瞬时抖动只累计、不出横幅；任何一次成功（含 SSE open）立即清零。
+const CONN = { fails: 0, down: false, restored: false, timer: 0 };
+const CONN_DOWN_AFTER = 2;
+function paintConnBanner() {
+  const el = $("#conn-banner"); if (!el) return;
+  if (document.body && document.body.classList) document.body.classList.toggle("conn-down", CONN.down);
+  el.classList.toggle("down", CONN.down);
+  el.classList.toggle("ok", CONN.restored && !CONN.down);
+  el.hidden = !CONN.down && !CONN.restored;
+  el.textContent = CONN.down ? appT("connLost") : CONN.restored ? appT("connRestored") : "";
+}
+function setConnDown(down) {
+  if (CONN.down === down) return;
+  CONN.down = down;
+  clearTimeout(CONN.timer);
+  if (!down) {
+    CONN.restored = true;
+    paintConnBanner();
+    CONN.timer = setTimeout(() => { CONN.restored = false; paintConnBanner(); }, 2000);
+    return;
+  }
+  CONN.restored = false;
+  paintConnBanner();
+}
+function connFail() {
+  CONN.fails++;
+  if (!CONN.down && CONN.fails >= CONN_DOWN_AFTER) { setConn(false); setConnDown(true); }
+}
+function connOK() {
+  CONN.fails = 0;
+  if (CONN.down) { setConn(true); setConnDown(false); }
+}
 async function req(method, path, opt) {
   const o = opt || {};
   const timeout = o.timeout === undefined ? 30000 : o.timeout;
@@ -249,6 +287,33 @@ async function req(method, path, opt) {
 }
 const api = (method, path, body, opt) => req(method, path, Object.assign(method === "GET" || method === "HEAD" ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body === undefined ? {} : body) }, opt || {}));
 const apiForm = (path, fd, opt) => req("POST", path, Object.assign({ body: fd }, opt || {}));
+// V12 (F3): the admin session, the license answer and the terminal fleet (/nodes) back several
+// console surfaces each, and those surfaces used to fetch them independently. All three reads
+// now run through these shared single-flight readers: overlapping callers join one in-flight
+// GET, and the slot is dropped the moment the request settles, so the next read always sees the
+// server's newest answer. Rejections pass through unchanged so every call site keeps its own
+// conservative fallback; an authentication flip or a license activation calls the invalidate
+// helper first, which discards an in-flight pre-flip read instead of handing it to a post-flip
+// caller. Views keep only their derived caches (S.nodes, PB.nodes, CFG.nodes) written from here.
+const SHARED_READS = { session: null, license: null, nodes: null };
+function sharedRead(kind, path) {
+  if (SHARED_READS[kind]) return SHARED_READS[kind];
+  const read = api("GET", path).then(value => {
+    if (SHARED_READS[kind] === read) SHARED_READS[kind] = null;
+    return value;
+  }, error => {
+    if (SHARED_READS[kind] === read) SHARED_READS[kind] = null;
+    throw error;
+  });
+  SHARED_READS[kind] = read;
+  return read;
+}
+const readSession = () => sharedRead("session", "/settings/session");
+const readLicense = () => sharedRead("license", "/license");
+const readNodes = () => sharedRead("nodes", "/nodes");
+const invalidateSessionRead = () => { SHARED_READS.session = null; };
+const invalidateLicenseRead = () => { SHARED_READS.license = null; };
+const invalidateNodesRead = () => { SHARED_READS.nodes = null; };
 async function rootJson(path) {
   const r = await fetch(serverURL(path));
   if (!r.ok) {
@@ -261,7 +326,27 @@ async function rootJson(path) {
   }
   return r.json();
 }
-function download(path) { window.location.href = API_BASE + path; }
+// Exports go through fetch so a server-side refusal surfaces as a toast instead of a
+// silent navigation; the object URL is revoked once the browser has taken the blob.
+async function download(path, name) {
+  let url = "";
+  try {
+    const r = await fetch(API_BASE + path, { method: "GET" });
+    if (!r.ok) throw new Error(String(r.status));
+    const blob = await r.blob();
+    url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = name || path.split("?")[0].split("/").filter(Boolean).pop() || "download";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  } catch (e) {
+    toast(appT("downloadFailed"), "err");
+  } finally {
+    if (url && typeof URL.revokeObjectURL === "function") URL.revokeObjectURL(url);
+  }
+}
 async function copyText(text) {
   try { await navigator.clipboard.writeText(text); return true; }
   catch (e) {
@@ -303,6 +388,61 @@ function removeToast(tid, instant) {
   el.classList.add("out"); setTimeout(() => el.remove(), 220);
 }
 
+/* ---------- UI layers and the browser back stack ----------
+   Every drawer, modal (the player console included) and confirm layer mirrors
+   itself into a history entry, so the browser back key closes exactly one
+   layer. The entry carries its stack depth; the popstate handler reconciles
+   the open layers against that depth, which makes a gesture close and the
+   resulting popstate converge without a second counter. Programmatic closes
+   drop their entry with history.go(-1) up front, so a later back never
+   double-closes; a pending traversal swallowed by a quick re-open simply
+   never fires, and the pushed entry already carries the fresh depth. */
+const uiLayers = [];
+function uiHistoryOn() {
+  return typeof history !== "undefined" && typeof history.pushState === "function" &&
+    typeof history.go === "function" && typeof window !== "undefined" &&
+    typeof window.addEventListener === "function";
+}
+function uiPushLayer(kind) {
+  uiLayers.push({ kind: kind });
+  if (uiHistoryOn()) {
+    try { history.pushState({ ui: { kind: kind, depth: uiLayers.length } }, ""); } catch (e) { /* sandboxed history: layers keep their close buttons */ }
+  }
+}
+function uiReplaceLayer(kind) {
+  if (!uiLayers.length) return uiPushLayer(kind);
+  uiLayers[uiLayers.length - 1] = { kind: kind };
+  if (uiHistoryOn()) {
+    try { history.replaceState({ ui: { kind: kind, depth: uiLayers.length } }, ""); } catch (e) { /* same degradation as push */ }
+  }
+}
+function uiDropLayer(kinds) {
+  for (let i = uiLayers.length - 1; i >= 0; i--) {
+    if (kinds.indexOf(uiLayers[i].kind) >= 0) {
+      uiLayers.splice(i, 1);
+      if (uiHistoryOn()) { try { history.go(-1); } catch (e) { /* stale entry: the popstate walker repairs it */ } }
+      return true;
+    }
+  }
+  return false;
+}
+function uiCloseLayerDom(kind) {
+  if (kind === "modal" || kind === "player") closeModalDom();
+  else if (kind === "drawer") closeDrawerDom();
+  else if (kind === "confirm") closeConfirmDom(false);
+}
+if (uiHistoryOn()) window.addEventListener("popstate", ev => {
+  const st = ev && ev.state && ev.state.ui;
+  const depth = st && typeof st.depth === "number" ? st.depth : 0;
+  if (depth > uiLayers.length) {
+    // A forward walk into stale entries (a programmatic close already dropped
+    // the layer): keep stepping back until the position matches the screen.
+    if (uiHistoryOn()) { try { history.go(-(depth - uiLayers.length)); } catch (e) { /* best effort */ } }
+    return;
+  }
+  while (uiLayers.length > depth) uiCloseLayerDom(uiLayers.pop().kind);
+});
+
 /* ---------- confirm dialog ---------- */
 let confirmResolve = null;
 function confirmDlg({ title = appT("m061"), message = "", okText = appT("m062"), danger = true } = {}) {
@@ -320,19 +460,28 @@ function confirmDlg({ title = appT("m061"), message = "", okText = appT("m062"),
           </div>
         </div>
       </div>`;
+    uiPushLayer("confirm");
   });
 }
-function closeConfirm(v) {
+function closeConfirmDom(v) {
   if (!confirmResolve) return;
   const r = confirmResolve; confirmResolve = null;
   $("#confirm-root").innerHTML = ""; r(v);
+}
+function closeConfirm(v) {
+  if (!confirmResolve) return;
+  uiDropLayer(["confirm"]);
+  closeConfirmDom(v);
 }
 
 /* ---------- modal ---------- */
 let modalOnClose = null;
 let modalSeq = 0;
 function openModal(title, body, foot = "", opts = {}) {
-  closeModal();
+  const kind = opts.fullscreen ? "player" : "modal";
+  const top = uiLayers.length ? uiLayers[uiLayers.length - 1].kind : "";
+  const replace = top === "modal" || top === "player";
+  closeModalDom();
   modalSeq++;
   modalOnClose = opts.onClose || null;
   $("#modal-root").innerHTML = `
@@ -346,6 +495,7 @@ function openModal(title, body, foot = "", opts = {}) {
         ${foot ? `<div class="modal-foot">${foot}</div>` : ""}
       </div>
     </div>`;
+  if (replace) uiReplaceLayer(kind); else uiPushLayer(kind);
 }
 function setModalBody(html) { const b = $(".modal-body"); if (!b) return; const st = b.scrollTop; b.innerHTML = html; b.scrollTop = st; }
 function setModalFoot(html) {
@@ -353,19 +503,28 @@ function setModalFoot(html) {
   if (!f && html) { const m = $(".modal"); if (m) m.insertAdjacentHTML("beforeend", `<div class="modal-foot"></div>`); f = $(".modal-foot"); }
   if (f) f.innerHTML = html;
 }
-function closeModal() {
-  modalSeq++;
+function closeModalDom() {
   const root = $("#modal-root");
   if (!root || !root.firstElementChild) { modalOnClose = null; return; }
   const cb = modalOnClose; modalOnClose = null;
   root.innerHTML = "";
   if (cb) { try { cb(); } catch (e) { /* cleanup best-effort */ } }
 }
+function closeModal() {
+  // Bump the sequence before anything else: in-flight modal work (the upload
+  // review, wizard fetches) compares against it and must drop even when the
+  // root is already empty in this DOM model.
+  modalSeq++;
+  uiDropLayer(["modal", "player"]);
+  closeModalDom();
+}
 
 /* ---------- drawer ---------- */
 let drawerOnClose = null, drawerCtx = null;
 function openDrawer(title, sub, body, foot = "", opts = {}) {
-  closeDrawer();
+  const top = uiLayers.length ? uiLayers[uiLayers.length - 1].kind : "";
+  const replace = top === "drawer";
+  closeDrawerDom();
   drawerOnClose = opts.onClose || null;
   drawerCtx = opts.ctx || null;
   if (typeof renderSidebarNav === "function") renderSidebarNav(true);
@@ -384,6 +543,7 @@ function openDrawer(title, sub, body, foot = "", opts = {}) {
       <div class="drawer-body">${body}</div>
       ${foot ? `<div class="drawer-foot">${foot}</div>` : ""}
     </div>`;
+  if (replace) uiReplaceLayer("drawer"); else uiPushLayer("drawer");
 }
 function setDrawerBody(html) { const b = $(".drawer-body"); if (!b) return; const st = b.scrollTop; b.innerHTML = html; b.scrollTop = st; }
 function setDrawerFoot(html) {
@@ -395,7 +555,7 @@ function setDrawerTitle(title, sub) {
   const t = $(".d-title"); if (t) t.innerHTML = title;
   const s = $(".d-sub"); if (s && sub !== undefined) s.innerHTML = sub;
 }
-function closeDrawer() {
+function closeDrawerDom() {
   const root = $("#drawer-root");
   ["node:poll", "os:cmd", "net:cmd", "job:poll"].forEach(stopPoll);
   if (!root || !root.firstElementChild) { drawerOnClose = null; drawerCtx = null; return; }
@@ -403,6 +563,10 @@ function closeDrawer() {
   root.innerHTML = "";
   if (typeof renderSidebarNav === "function") renderSidebarNav(true);
   if (cb) { try { cb(); } catch (e) { /* cleanup best-effort */ } }
+}
+function closeDrawer() {
+  uiDropLayer(["drawer"]);
+  closeDrawerDom();
 }
 
 /* ---------- poll manager (no leaked intervals) ---------- */
@@ -429,7 +593,7 @@ const S = {
   nodeApps: {}, nodeOs: {}, nodePlay: {}, nodeQueue: {}, nodeSvc: {}, nodeDevs: {}, nodePower: {},
   nodeFilter: "all", nodeSort: { key: "alias", dir: 1 }, sel: new Set(),
   alertFilter: "open", auditFilter: "all",
-  mounts: [], tracks: [], libMount: "", play: {},
+  mounts: [], tracks: [], tracksError: false, playlistsError: false, libMount: "", play: {},
   aptApps: [], aptSources: [],
   libTab: "albums", playlists: [], sysOpen: false,
   upd: { server: null, policy: null, fleet: null, disabled: false, busy: false }
@@ -547,8 +711,12 @@ async function globalTick() {
     const h = await api("GET", "/health");
     S.health = h;
     const bv = $("#brand-ver"); if (bv) bv.textContent = h && h.version ? ("v" + h.version) : "v—";
+    connOK();
     paintConn();
-  } catch (e) { /* connection state handled in api */ }
+  } catch (e) {
+    // HTTP 错误说明服务端还在应答，只有网络层失败才计入断线通道。
+    if (e && e.status) connOK(); else connFail();
+  }
   if (!canManage()) { alertsSeq++; S.alerts = []; paintBell(); return; }
   const seq = ++alertsSeq;
   try {
@@ -569,11 +737,15 @@ const OV = {
   // The overview reads the lightweight new-albums/stats endpoints instead of
   // the whole /tracks dump; the library only loads when a view needs it.
   newAlbums: [], newAlbumsUnknown: 0,
-  recentMore: false, addedMore: false, recentTab: "tracks"
+  recentMore: false, addedMore: false, recentTab: "tracks",
+  // The resume entry is a one-shot read of the server queue, so it needs its own
+  // busy flag: a double click must not open two player consoles.
+  resumeBusy: false
 };
 function cleanupOverview() {
   OV.epoch++; OV.statsSeq++;
-  OV.busy = OV.statsBusy = false;
+  OV.busy = OV.statsBusy = OV.resumeBusy = false;
+  Object.assign(HIST, { open: false, rows: [], offset: 0, done: false, busy: false, error: "" });
   OV.data = null; OV.error = ""; OV.loaded = false;
   OV.nodesError = OV.newAlbumsError = OV.playlistsError = false;
   OV.newAlbums = []; OV.newAlbumsUnknown = 0;
@@ -606,7 +778,7 @@ async function refreshOverview() {
     // Home must not drag the whole catalog on screen: new-albums and stats are
     // precomputed server-side, /tracks loads only when a view needs it.
     const [nodes, newAlbums, stats, playlists, metrics, jobs, alerts] = await Promise.all([
-      api("GET", "/nodes").catch(() => null), api("GET", "/library/new-albums").catch(() => null),
+      readNodes().catch(() => null), api("GET", "/library/new-albums").catch(() => null),
       api("GET", "/library/stats").catch(() => null),
       api("GET", "/playlists").catch(() => null), rootJson("/metrics/server").catch(() => null),
       api("GET", "/jobs").catch(() => null), canManage() ? api("GET", "/alerts").catch(() => null) : Promise.resolve(null)
@@ -798,9 +970,85 @@ if (typeof window !== "undefined" && window.addEventListener) {
     gridResizeTimer = setTimeout(gridResized, 200);
   });
 }
-function ovAlbumHead(title, kind, more, count) {
+// HIST is the single-track history drill inside the recent-listening card: the
+// album grid is the surface view, this is the second level backed by the
+// offset-paged GET /history. Hide is deliberately one row at a time so the
+// listener tidies the list without ever touching the taste aggregations. Pin
+// marks the row's track in the recent_pins shortlist; the server answers
+// pinned-first, so the rendered order already carries the shortlist to the top
+// and the front end never re-sorts locally.
+const HIST = { open: false, rows: [], offset: 0, done: false, busy: false, error: "" };
+const HIST_PAGE = 20;
+async function histLoad(reset) {
+  if (HIST.busy) return;
+  if (reset) { HIST.rows = []; HIST.offset = 0; HIST.done = false; HIST.error = ""; }
+  HIST.busy = true;
+  const epoch = OV.epoch;
+  paintOvRecent();
+  try {
+    const rows = await api("GET", `/history?limit=${HIST_PAGE}&offset=${HIST.offset}`);
+    if (epoch !== OV.epoch || !HIST.open) return;
+    if (!Array.isArray(rows)) throw new Error(appT("m084"));
+    HIST.rows = HIST.rows.concat(rows);
+    HIST.done = rows.length < HIST_PAGE;
+    HIST.offset += rows.length;
+  } catch (e) {
+    if (epoch !== OV.epoch) return;
+    if (reset) HIST.error = e.message || appT("m085");
+  } finally {
+    if (epoch === OV.epoch) { HIST.busy = false; paintOvRecent(); }
+  }
+}
+function ovHistoryList() {
+  const head = secHead(icon("clock", 17) + " " + appH("ovHistoryTitle"),
+    `<button class="btn xs ghost" data-act="ov-hist-back">${icon("chevL", 12)} ${appH("ovHistBack")}</button>`);
+  const note = `<p class="ov-note">${appH("ovHistNote")}</p>`;
+  if (HIST.error) return head + empty("alert", HIST.error, `<button class="btn xs ghost" data-act="ov-hist-retry">${icon("refresh", 12)} ${appH("m072")}</button>`, true);
+  if (!HIST.rows.length) return head + note + (HIST.busy ? empty("refresh", appT("m149"), "", true) : empty("clock", appT("ovHistEmpty"), "", true));
+  const rows = HIST.rows.map(r => {
+    const name = r.title || appT("m128");
+    const meta = [artistLabel(r.artist) || appT("m117"), r.album || ""].filter(Boolean).join(" · ");
+    return `<div class="ov-hist-row"><span class="ov-hist-name truncate">${esc(name)}${r.pinned ? `<i class="ov-hist-flag">${appH("ovHistPinned")}</i>` : ""}</span>` +
+      `<span class="ov-hist-meta truncate" title="${appH("m130", { value: r.album || appT("m128") })}">${esc(meta)}</span>` +
+      `<span class="hint ov-hist-ago" title="${esc(fmtTime(r.started_at))}">${ago(r.started_at)}</span>` +
+      `<button class="btn xs ghost" data-act="ov-hist-pin" data-track="${esc(r.track_id || "")}" aria-pressed="${r.pinned ? "true" : "false"}">${appH(r.pinned ? "ovHistUnpin" : "ovHistPin")}</button>` +
+      `<button class="btn xs ghost" data-act="ov-hist-hide" data-id="${esc(r.id)}">${appH("ovHistHide")}</button></div>`;
+  }).join("");
+  const foot = HIST.busy ? `<span class="hint">${appT("m149")}</span>`
+    : HIST.done ? "" : `<button class="btn xs ghost" data-act="ov-hist-more">${appH("ovHistMore")}</button>`;
+  return head + note + `<div class="ov-hist-list">${rows}</div><div class="ov-hist-foot">${foot}</div>`;
+}
+async function histHide(id) {
+  if (!id || HIST.busy) return;
+  try {
+    await api("POST", "/history/hide", { ids: [id] });
+    HIST.rows = HIST.rows.filter(r => r.id !== id);
+    toast(appT("ovHistHidden"), "ok");
+    paintOvRecent();
+  } catch (e) {
+    toast(e.message, "err");
+  }
+}
+// histPin toggles the track behind a drill row on the recent_pins shortlist.
+// The flag flips on every row of that track at once (the pin is track-scoped,
+// not row-scoped), but the list order is left exactly as the server returned
+// it — the pinned-first re-sort arrives with the next GET /history.
+async function histPin(trackID) {
+  if (!trackID || HIST.busy) return;
+  const row = HIST.rows.find(r => r.track_id === trackID);
+  const on = !(row && row.pinned);
+  try {
+    await api("POST", "/history/pin", { track_id: trackID, on });
+    HIST.rows.forEach(r => { if (r.track_id === trackID) r.pinned = on; });
+    toast(appT(on ? "ovHistPinnedToast" : "ovHistUnpinnedToast"), "ok");
+    paintOvRecent();
+  } catch (e) {
+    toast(e.message, "err");
+  }
+}
+function ovAlbumHead(title, kind, more, count, extra = "") {
   return secHead(icon(kind === "recent" ? "clock" : "disc", 17) + " " + esc(title),
-    `${count > OVERVIEW_ALBUM_PREVIEW ? `<button class="btn xs ghost" data-act="ov-more" data-kind="${kind}" aria-expanded="${more}">${more ? appH("m121") : appH("m122")}</button>` : ""}`);
+    `${extra}${count > OVERVIEW_ALBUM_PREVIEW ? `<button class="btn xs ghost" data-act="ov-more" data-kind="${kind}" aria-expanded="${more}">${more ? appH("m121") : appH("m122")}</button>` : ""}`);
 }
 function ovAlbumCard(g, info = {}) {
   const historical = info.history === true, missing = !g;
@@ -829,7 +1077,7 @@ function ovAlbumCard(g, info = {}) {
     </button>
     <div class="ov-album-artist-line">${artistLine}${heart}</div>
     ${metaText ? `<div class="al-meta mono truncate">${esc(metaText)}</div>` : ""}
-    <div class="ov-album-foot"><span class="hint truncate" title="${esc(info.time ? fmtTime(info.time) : "")}">${info.time ? ago(info.time) : ""}</span><button class="btn xs ghost" data-act="album-push" data-ak="${key}" ${playable ? "" : "disabled"} title="${playable ? appH("m129") : esc(unavailable)}" aria-label="${appH("m131", { value: album || appT("m128") })}">${icon("send", 12)}</button></div>
+    <div class="ov-album-foot"><span class="hint truncate" title="${esc(info.time ? fmtTime(info.time) : "")}">${info.plays ? esc(appT("ovFreqPlays", { count: info.plays })) : info.time ? ago(info.time) : ""}</span><button class="btn xs ghost" data-act="album-push" data-ak="${key}" ${playable ? "" : "disabled"} title="${playable ? appH("m129") : esc(unavailable)}" aria-label="${appH("m131", { value: album || appT("m128") })}">${icon("send", 12)}</button></div>
   </article>`;
 }
 // ovAddedAlbumsFromServer adapts the /library/new-albums rows to the group
@@ -847,11 +1095,63 @@ function ovAddedAlbumsFromServer() {
     return { g: { artist: a.artist || "", album: a.album || "", tracks }, added: ts(a.added_at) || 0 };
   });
 }
+// ovResumeButton heads the recent-listening card. It lives on the card rather
+// than on a single album because what it resumes is the terminal's queue, which
+// belongs to the output, not to one record.
+function ovResumeButton() {
+  return `<button class="btn xs ghost" data-act="ov-resume" ${OV.resumeBusy ? "disabled" : ""} title="${appH("ovResumeHint")}">${icon("play", 12)} ${appH("ovResume")}</button>`;
+}
+function ovHistoryButton() {
+  return `<button class="btn xs ghost" data-act="ov-history-open" title="${appH("ovHistoryTitle")}">${icon("chevR", 12)} ${appH("ovHistoryOpen")}</button>`;
+}
+// resumeDeviceKey names the output the last play used. play_history already
+// carries device_key, so a multi-terminal home resumes on the box the listener
+// walked away from; PB.deviceKey only fills in for rows written before outputs
+// were recorded.
+function resumeDeviceKey(entry) {
+  for (const key of [entry && entry.device_key, PB.deviceKey]) {
+    if (key && availablePlaybackDevice(String(key))) return String(key);
+  }
+  const live = (Array.isArray(PB.devices) ? PB.devices : []).find(d => availablePlaybackDevice(playbackDeviceKey(d)));
+  return live ? playbackDeviceKey(live) : "";
+}
+// ovResumePlay hands the listener back to where they stopped: a non-empty server
+// queue opens the player console on its current row, an empty one falls back to
+// pushing the album of the most recent play. Both branches reuse the existing
+// entry points, so the activation / offline gate stays a single copy path.
+async function ovResumePlay() {
+  if (OV.resumeBusy) return;
+  OV.resumeBusy = true;
+  paintOvRecent();
+  try {
+    if (!PB.loaded) await refreshPlayerBar();
+    const rows = await api("GET", "/history?limit=1").catch(() => null);
+    const entry = Array.isArray(rows) && rows.length ? rows[0] : null;
+    const target = requirePlaybackDevice(resumeDeviceKey(entry));
+    if (!target) { guidePlaybackDevice("play"); return; }
+    const key = target.key;
+    const q = await api("GET", `/nodes/${enc(target.id)}/queue?device_key=${enc(key)}`).catch(() => null);
+    if (q && Array.isArray(q.tracks) && q.tracks.length) {
+      // The server owns the queue: handing the snapshot to the player is the whole
+      // job, because paintPlayerLive centres the virtual list on q.position.
+      S.nodeQueue[key] = q;
+      await openPlayer(key);
+      return;
+    }
+    if (!entry || (!entry.album && !entry.artist)) { toast(appT("ovResumeNothing"), "warn"); return; }
+    await albumPush(JSON.stringify([entry.artist || "", entry.album || ""]));
+  } catch (e) {
+    toast(e.message, "err");
+  } finally {
+    OV.resumeBusy = false;
+    if (S.view === "overview") paintOvRecent();
+  }
+}
 // paintOvRecent renders one merged card with two views: recently listened
 // (tracks and albums interleaved by last play) and newly added albums.
 function paintOvRecent() {
   const el = $("#ov-recent"); if (!el) return;
-  const tab = OV.recentTab === "added" ? "added" : "recent";
+  const tab = OV.recentTab === "added" ? "added" : OV.recentTab === "top" ? "top" : "recent";
   if (typeof ensureAlbumFavorites === "function") ensureAlbumFavorites();
   const groups = new Map(albumGroups().map(g => [albumKey(g), g]));
   const albums = OV.data && Array.isArray(OV.data.recent_albums) ? OV.data.recent_albums.filter(g => hit(g.artist, g.album)) : [];
@@ -859,7 +1159,9 @@ function paintOvRecent() {
   const addedAll = ovAddedAlbumsFromServer();
   const addedUnknown = OV.newAlbumsUnknown;
   const addedList = addedAll.filter(a => a.added && hit(a.g.artist, a.g.album));
-  const chips = `<div class="ov-recent-tabs" role="tablist">${[["recent", appT("recentListened"), items.length], ["added", appT("m137"), addedList.length]].map(([id, label, count]) => `<button class="chip ${tab === id ? "active" : ""}" role="tab" aria-selected="${tab === id}" data-act="ov-recent-tab" data-tab="${id}">${esc(label)}<span class="cnt">${esc(I18n.number(count))}</span></button>`).join("")}</div>`;
+  const tops = OV.data && Array.isArray(OV.data.top_albums) ? OV.data.top_albums.filter(g => hit(g.artist, g.album)) : [];
+  const chips = `<div class="ov-recent-tabs" role="tablist">${[["recent", appT("chipNow"), items.length], ["top", appT("chipFrequent"), tops.length], ["added", appT("m137"), addedList.length]].map(([id, label, count]) => `<button class="chip ${tab === id ? "active" : ""}" role="tab" aria-selected="${tab === id}" data-act="ov-recent-tab" data-tab="${id}">${esc(label)}<span class="cnt">${esc(I18n.number(count))}</span></button>`).join("")}</div>`;
+  if (HIST.open) { el.innerHTML = ovHistoryList(); return; }
   if (tab === "added") {
     const head = ovAlbumHead(appT("m137"), "added", OV.addedMore, addedList.length);
     if (!OV.loaded || OV.newAlbumsError) { el.innerHTML = head + chips + empty(OV.newAlbumsError ? "alert" : "disc", OV.newAlbumsError ? appT("m138") : appT("m139"), OV.newAlbumsError ? ovRetry("ov-library-retry") : "", true); return; }
@@ -868,7 +1170,14 @@ function paintOvRecent() {
     ovAlbumGrid(el, head, chips, note, addedList, a => ovAlbumCard(a.g, { time: a.added }), OV.addedMore, NEW_ALBUM_LIMIT);
     return;
   }
-  const head = ovAlbumHead(appT("recentListened"), "recent", OV.recentMore, items.length);
+  if (tab === "top") {
+    const head = ovAlbumHead(appT("chipFrequent"), "recent", OV.recentMore, tops.length, ovResumeButton() + ovHistoryButton());
+    if (!OV.data) { el.innerHTML = head + chips + ovStatEmpty(); return; }
+    if (!tops.length) { el.innerHTML = head + chips + empty("disc", S.search ? appT("m135") : appT("m136"), "", true); return; }
+    ovAlbumGrid(el, head, chips, "", tops, a => ovAlbumCard(groups.get(albumKey(a)), Object.assign({}, a, { history: true, time: a.last_played_at, plays: a.plays })), OV.recentMore, RECENT_ALBUM_LIMIT);
+    return;
+  }
+  const head = ovAlbumHead(appT("recentListened"), "recent", OV.recentMore, items.length, ovResumeButton() + ovHistoryButton());
   if (!OV.data) { el.innerHTML = head + chips + ovStatEmpty(); return; }
   const note = OV.newAlbumsError ? `<p class="ov-note">${appH("m133")} ${ovRetry("ov-library-retry")}</p>` : "";
   if (!items.length) { el.innerHTML = head + chips + note + empty("disc", S.search ? appT("m135") : appT("m136"), "", true); return; }
@@ -913,6 +1222,9 @@ const PB = {
 const DEVICE_EVENTS = { source: null, last: "", timer: 0, busy: false, pending: false };
 function invalidateDeviceInventory() {
   PB.inventoryRevision++; PB.nodesAt = 0;
+  // Track windows are library snapshots: mounts, scans and node churn all
+  // surface here, so the paged rows and metadata index reset with them.
+  invalidateTrackWindows();
   DEVICE_EVENTS.pending = true;
   if (DEVICE_EVENTS.timer || DEVICE_EVENTS.busy) return;
   DEVICE_EVENTS.timer = setTimeout(() => { DEVICE_EVENTS.timer = 0; refreshDeviceInventory(); }, 120);
@@ -938,6 +1250,8 @@ function startDeviceEvents(restart = false) {
   if (DEVICE_EVENTS.source) return;
   const source = new EventSource("/api/v1/devices/events");
   DEVICE_EVENTS.source = source;
+  source.addEventListener("open", () => { if (DEVICE_EVENTS.source === source) connOK(); });
+  source.addEventListener("error", () => { if (DEVICE_EVENTS.source === source) connFail(); });
   source.addEventListener("devices", event => {
     if (DEVICE_EVENTS.source !== source || !event.lastEventId || event.lastEventId === DEVICE_EVENTS.last) return;
     DEVICE_EVENTS.last = event.lastEventId;
@@ -1120,9 +1434,14 @@ function refreshPlayerBar() {
   const work = (async () => {
     if (!PB.loaded || !PB.nodesAt) {
       const revision = PB.inventoryRevision;
+      // The bar's inventory read belongs to one device-event generation, and a newer refresh may
+      // start while an older read is still on the wire. It therefore opens a fresh read instead of
+      // joining an older generation's — but the read it opens is the shared slot, so the rest of
+      // the console coalesces onto it.
+      invalidateNodesRead();
       const [devices, nodes] = await Promise.all([
         api("GET", "/playback/devices").catch(() => null),
-        api("GET", "/nodes").catch(() => null)
+        readNodes().catch(() => null)
       ]);
       if (seq !== PB.seq) return;
       PB.loaded = true; PB.devicesError = !Array.isArray(devices); PB.nodesError = !Array.isArray(nodes); PB.nodesAt = revision === PB.inventoryRevision ? Date.now() || 1 : 0;
@@ -1160,7 +1479,7 @@ function refreshPlayerBar() {
       const trackID = p && p.track_id || "";
       if (trackID !== PB.trackID) {
         PB.trackID = trackID; PB.track = null;
-        const cached = S.tracks.find(t => t.id === trackID);
+        const cached = trackIndex().get(trackID);
         const track = cached || (trackID && !p.cover_hash ? await api("GET", `/tracks/${enc(trackID)}`).catch(() => null) : null);
         if (seq !== PB.seq || key !== PB.deviceKey) return;
         PB.track = track;
@@ -1180,7 +1499,7 @@ function paintPlayerBar() {
   const key = PB.deviceKey, device = availablePlaybackDevice(key), p = S.play[key] || {};
   root.dataset.needDevice = device ? "0" : "1";
   const connected = playerBarConnected(), active = connected && (p.playing || p.state === "paused");
-  const t = active && p.track_id ? S.tracks.find(t => t.id === p.track_id) || (PB.trackID === p.track_id ? PB.track : null) : null;
+  const t = active && p.track_id ? trackIndex().get(p.track_id) || (PB.trackID === p.track_id ? PB.track : null) : null;
   if (typeof paintPlayerFavorite === "function") paintPlayerFavorite(active ? p.track_id || "" : "");
   const title = active ? p.title || (t && t.title) || appT("m171") : appT("m155");
   const artist = active ? p.artist || (t && t.artist) || appT("m117") : "";
@@ -1322,6 +1641,20 @@ function sysDetail() {
 
 /* ---- album aggregation (shared by overview & library) ---- */
 const ALBUM_GROUPS_CACHE = new WeakMap();
+// The current-track metadata lookups (player bar, live panel) run on every
+// one-second playback tick, so they hit a Map index of the loaded library
+// rows instead of scanning the array linearly. The WeakMap is keyed by the
+// S.tracks identity, exactly like ALBUM_GROUPS_CACHE: replacing the array
+// drops both caches at once.
+const TRACK_INDEX_CACHE = new WeakMap();
+function trackIndex() {
+  const cached = TRACK_INDEX_CACHE.get(S.tracks);
+  if (cached) return cached;
+  const map = new Map();
+  for (const t of S.tracks) if (t && t.id) map.set(t.id, t);
+  TRACK_INDEX_CACHE.set(S.tracks, map);
+  return map;
+}
 const NEW_ALBUM_LIMIT = 45;
 // The listening summary hands back 50 albums, so both expanded rows share that ceiling.
 const RECENT_ALBUM_LIMIT = 45;
@@ -1386,6 +1719,9 @@ async function deleteNodes(ids) {
   }
   if (failed.length) toast(appT("m206") + failed.join("；"), "err");
   if (deleted.length) {
+    // F3: a deletion changes the fleet, so drop any in-flight /nodes read — the follow-up
+    // refresh must not join a pre-delete GET that is still on the wire.
+    invalidateNodesRead();
     toast(appT("m207", { count: appN(deleted.length) }), "ok", {
       undo: async () => {
         let ok = 0; for (const node of deleted) { try { await api("POST", "/nodes/restore", { node }); ok++; } catch (e) { /* best-effort */ } }
@@ -1542,6 +1878,14 @@ function wzStep2() {
     <div class="waiting"><span class="w-pulse"></span><div class="u-flex1x"><div class="w-txt">${appH("m239")}</div><div class="w-sub">${appH("m240")}</div></div><span class="spin"></span></div>`;
 }
 const SSH_STAGE_LABEL = { connect: "m920", download: "m921", install: "m922", verify: "m923" };
+// The install job finishes before the registration token is redeemed, so the node id may
+// still be unknown here. Either way the entry is the flow the wizard already has: the
+// authorize action for a known terminal, otherwise the terminal list that offers it.
+function wzAuthEntry() {
+  return WZ.nodeId
+    ? `<button class="btn sm" data-act="wz-auth" data-id="${esc(WZ.nodeId)}">${appH("m242")}</button>`
+    : `<button class="btn sm" data-act="nav" data-view="nodes">${appH("m1030")}</button>`;
+}
 function sshProgressHtml() {
   const names = ["connect", "download", "install", "verify"];
   const job = WZ.job;
@@ -1551,7 +1895,13 @@ function sshProgressHtml() {
     const color = s.state === "done" ? "var(--green)" : s.state === "failed" ? "var(--red)" : s.state === "running" ? "var(--gold)" : "var(--muted)";
     return `<div class="ssh-step" style="color:${color}"><span class="ssh-step-mark">${mark}</span><span class="ssh-step-label">${esc(appT(SSH_STAGE_LABEL[s.name] || s.name))}</span>${s.detail ? `<span class="mono ssh-step-detail">${esc(s.detail)}</span>` : ""}</div>`;
   }).join("") + `</div>`;
-  if (job && job.state === "done") h += `<div class="banner ok">${icon("check", 15)}<span>${appH("m927")}</span></div>`;
+  if (job && job.state === "done") {
+    h += `<div class="banner ok">${icon("check", 15)}<span>${appH("m927")}</span></div>`;
+    // A finished install only proves the agent is on the machine. Until the operator
+    // approves it, the terminal holds no seat, so it is excluded from update convergence
+    // and from playback — say so here rather than let the fleet table look stuck.
+    if (job.awaiting_authorization) h += `<div class="banner warn">${icon("shield", 15)}<div class="u-flex1x"><span>${appH("m1029")}</span>${wzAuthEntry()}</div></div>`;
+  }
   if (job && job.state === "failed") {
     h += `<div class="banner warn">${icon("alert", 15)}<div class="u-flex1x"><b>${appH("m924")}</b><div class="mono ssh-step-error">${esc(job.error || "")}</div></div></div>
       <button class="btn sm block mt8" data-act="wz-ssh-retry">${icon("refresh", 14)} ${appH("m925")}</button>`;
@@ -1778,12 +2128,13 @@ async function queueRemove(deviceKey, idx) {
   const target = requirePlaybackDevice(deviceKey); if (!target) return;
   const ids = (q.tracks || []).map(t => t.track_id);
   if (idx < 0 || idx >= ids.length) return;
-  ids.splice(idx, 1);
-  let pos = q.position || 0;
-  if (idx < pos) pos--;
-  if (pos >= ids.length) pos = ids.length - 1;
-  if (pos < 0) pos = 0;
-  try { S.nodeQueue[deviceKey] = await api("PUT", `/nodes/${enc(target.id)}/queue`, { track_ids: ids, position: pos, device_key: deviceKey }); toast(appT("m266"), "ok"); }
+  // Single-row verb: the server re-clamps the cursor, folds shuffle rows and
+  // steps the current track itself, so the panel no longer rewrites the table.
+  try {
+    const r = await api("POST", `/nodes/${enc(target.id)}/queue/remove`, { index: idx, device_key: deviceKey });
+    if (r && r.queue) S.nodeQueue[deviceKey] = r.queue;
+    toast(appT("m266"), "ok");
+  }
   catch (e) { toast(e.message, "err"); }
   if (deviceKey === PB.deviceKey) paintPlayerBar();
   if (deviceKey === PLY.deviceKey) paintPlayerLive();
@@ -1975,9 +2326,9 @@ async function openConfig(id) {
   CFG.node = n; CFG.offline = clamp(Number(n.offline_after) || 45, 15, 86400);
   const [boms, lic, apps, nodes] = await Promise.all([
     api("GET", "/boms?status=published").catch(() => []),
-    api("GET", "/license").catch(() => null),
+    readLicense().catch(() => null),
     api("GET", `/nodes/${enc(id)}/apps`).catch(() => []),
-    api("GET", "/nodes").catch(() => [])
+    readNodes().catch(() => [])
   ]);
   CFG.boms = Array.isArray(boms) ? boms : [];
   CFG.license = lic;
@@ -2687,7 +3038,7 @@ async function submitBomImport() {
     closeModal(); await refreshCatalog();
   } catch (e) { fail(e.message); toast(e.message, "err"); }
 }
-function bomExport(ds) { download(`/boms/${enc(ds.id)}/versions/${enc(ds.ver)}/export`); toast(appT("m494"), "info"); }
+async function bomExport(ds) { await download(`/boms/${enc(ds.id)}/versions/${enc(ds.ver)}/export`, `${ds.id}@${ds.ver}.json`); }
 async function bomRollback(ds) {
   const ok = await confirmDlg({ title: appT("m495"), message: appT("m496", { id: ds.id, version: ds.ver }), okText: appT("m497"), danger: false });
   if (!ok) return;
@@ -3028,7 +3379,16 @@ const UPD_STATE_ZH = {
 };
 const FLEET_STATE_ZH = {
   get converged() { return [appT("m616"), "ok"]; }, get pending() { return [appT("m617"), "info"]; }, get upgrading() { return [appT("m613"), "info"]; },
-  get waiting_idle() { return [appT("m014"), "warn"]; }, get suspended() { return [appT("m026"), "err"]; }, get unsupported() { return [appT("m618"), "muted"]; }, get offline() { return [appT("m004"), "muted"]; }
+  get waiting_idle() { return [appT("m014"), "warn"]; }, get suspended() { return [appT("m026"), "err"]; }, get unsupported() { return [appT("m618"), "muted"]; }, get offline() { return [appT("m004"), "muted"]; },
+  // Android terminals are never pushed: the operator publishes an APK and the user
+  // confirms it in-app, so convergence reports an await rather than an upgrade step.
+  get await_confirm() { return [appT("m1027"), "gold"]; }
+};
+// The four agent-upgrade steps carried on NodeUpdateState.stage. Only shown while a
+// command is in flight, so a converged row stays a single badge.
+const FLEET_STAGE_ZH = {
+  get download() { return [appT("m1023"), "info"]; }, get verify() { return [appT("m1024"), "info"]; },
+  get dpkg() { return [appT("m1025"), "info"]; }, get restart() { return [appT("m1026"), "warn"]; }
 };
 function updStateBadge(st) {
   const s = st && st.state;
@@ -3037,6 +3397,13 @@ function updStateBadge(st) {
   return badge(x[0], x[1]);
 }
 function fleetStateBadge(s) { const x = FLEET_STATE_ZH[s] || [s || appT("m617"), "muted"]; return badge(x[0], x[1]); }
+function fleetStageBadge(s) { const x = FLEET_STAGE_ZH[s]; return x ? badge(x[0], x[1]) : ""; }
+// The Android row has no push to show progress on, so it names the published package the
+// user still has to confirm on the device instead of the server-side detail string.
+function fleetAwaitLine(r) {
+  return r.state === "await_confirm" && r.available_version
+    ? `<div class="sub">${esc(appT("m1028", { version: r.available_version }))}</div>` : "";
+}
 async function refreshUpdate() {
   const root = $("#upd-body"), scope = root && root.dataset.updateScope;
   if (!root || !["server", "fleet"].includes(scope) || S.upd.busy) return;
@@ -3166,7 +3533,7 @@ function paintUpdateFleet() {
       return `<tr>
         <td><button class="btn ghost xs" data-act="node-open" data-id="${esc(r.node_id)}">${esc(alias)}</button><div class="sub mono">${esc(shortId(r.node_id))}${n && n.arch ? " · " + esc(n.arch) : ""}</div></td>
         <td class="mono nowrap">${same ? `<span class="txt-ok">${esc(r.current)}</span>` : `${esc(r.current || "—")} <span class="vf-mini">→</span> <span class="txt-gold">${esc(r.target || "—")}</span>`}</td>
-        <td>${fleetStateBadge(r.state)}</td>
+        <td>${fleetStateBadge(r.state)}${fleetStageBadge(r.stage)}${fleetAwaitLine(r)}</td>
         <td class="mono">${esc(typeof (r.attempts || 0) === "number" ? appN(r.attempts || 0) : (r.attempts || 0))}${r.state === "suspended" ? " / " + ((rep.policy && rep.policy.max_attempts) || 3) : ""}</td>
         <td class="sub nowrap">${r.last_attempt ? ago(r.last_attempt) : "—"}</td>
         <td class="sub upd-detail" title="${esc(r.detail || "")}">${esc(r.detail || "—")}</td>
@@ -3258,13 +3625,12 @@ function shellKeys() {
     <div class="banner info mt16">${icon("server", 16)}<span>${appH("m682")}</span><button class="btn ghost sm" data-act="tc-goto">${appH("m683")}</button></div>`;
 }
 async function refreshKeys() {
-  // The seat summary rides the settings page's single-flight terminal read so a repaint and the
+  // The seat summary rides the console-wide single-flight /nodes reader so a repaint and the
   // loader cannot send the same request twice.
-  const nodesRead = typeof settingsNodesShared === "function" ? settingsNodesShared() : api("GET", "/nodes");
   const [lic, keys, nodes] = await Promise.all([
-    api("GET", "/license").catch(() => null),
+    readLicense().catch(() => null),
     api("GET", "/keys").catch(() => []),
-    nodesRead.catch(() => [])
+    readNodes().catch(() => [])
   ]);
   S.license = lic; S.keys = Array.isArray(keys) ? keys : []; S.nodes = Array.isArray(nodes) ? nodes : [];
   paintLicense(); paintKeys();
@@ -3358,6 +3724,8 @@ async function licSubmit() {
     await api("POST", "/license/activate", { payload_b64: b64utf8(payloadText), sig_b64: b64utf8(sigText) });
     toast(appT("m725"), "ok");
     closeModal();
+    // The activation changed the license, so the shared read must not serve the pre-activation body.
+    invalidateLicenseRead();
     if (S.view === "keys") await refreshKeys(); else await refreshCurrent();
     globalTick();
   } catch (e) { fail(e.message); toast(e.message, "err"); }
@@ -3455,6 +3823,8 @@ const AUD_OPS = [
   [/\/queue\/(next|prev)$/, "queue", "auditOpQueueSkip"],
   [/\/queue\/jump$/, "queue", "auditOpQueueJump"],
   [/\/queue\/(enqueue|batch)$/, "queue", "auditOpQueueAdd"],
+  [/\/queue\/remove$/, "queue", "auditOpQueueRemove"],
+  [/\/queue\/move$/, "queue", "auditOpQueueMove"],
   [/\/queue\/mode$/, "queue", "auditOpQueueSet"],
   [/\/queue$/, "queue", "auditOpQueueSet"],
   [/\/play$/, "play", "auditOpPlay"],
@@ -3594,9 +3964,8 @@ function auditMore() {
   if (AUD.done || AUD.loading) return;
   auditLoad(true);
 }
-function auditExport(fmt) {
-  download(`/audit/export?format=${fmt === "json" ? "json" : "csv"}`);
-  toast(appT("m745", { value: fmt.toUpperCase() }), "info");
+async function auditExport(fmt) {
+  await download(`/audit/export?format=${fmt === "json" ? "json" : "csv"}`, "audit." + (fmt === "json" ? "json" : "csv"));
 }
 
 /* ================= ALERTS ================= */
@@ -3834,7 +4203,7 @@ async function openPlPush(id) {
 async function refreshPushDevices(selection = TP.cur) {
   const [devices, nodes] = await Promise.all([
     api("GET", "/playback/devices").catch(() => null),
-    api("GET", "/nodes").catch(() => null)
+    readNodes().catch(() => null)
   ]);
   if (!$(".modal") || TP.cur !== selection) return false;
   TP.loaded = true; TP.error = !Array.isArray(devices);
@@ -4144,6 +4513,17 @@ function trackRow(t, index, o) {
   const extra = opts.extra ? `<span class="q-extra txt-faint truncate" title="${esc(opts.extra)}">${esc(opts.extra)}</span>` : "";
   return `<div class="q-row${on ? " selected" : ""}${t.decodable ? "" : " is-missing"}"${act}>${check}<span class="q-idx mono">${esc(String(seq))}</span><span class="q-info"><span class="q-title truncate">${esc(t.title || opts.unknownTitle || "—")}${badges ? " " + badges : ""}</span><span class="q-sub txt-faint">${esc(sub)}</span></span>${extra}<span class="q-acts">${opts.actions || ""}</span></div>`;
 }
+// F4: the playlist detail page and the player queue paint a byte-identical title span,
+// so that piece lives here once. The sub span differs on purpose: the queue appends a
+// shuffle hint (extra), the playlist page appends nothing. The 添加曲目 candidate rows
+// are NOT queue rows — a checkbox picker that keys off t.id and shows the codec instead
+// of the flag badges — so they keep their own markup below.
+function queueTrackTitle(t) {
+  return `<span class="q-title truncate">${esc(t.title || t.track_id)}${t.mqa ? " " + badge("MQA", "gold") : ""}${t.codec === "dsd" ? " " + badge("DSD", "gold") : ""}${t.cue_end ? " " + badge("CUE", "gold") : ""}${t.missing ? " " + badge(appT("m348"), "warn") : ""}</span>`;
+}
+function queueTrackSub(t, extra) {
+  return `<span class="q-sub txt-faint">${esc([t.artist, t.album].filter(Boolean).join(" · ") || "—")}${t.duration_ms ? " · " + fmtDur(t.duration_ms) : ""}${extra || ""}</span>`;
+}
 // One button carries both directions of the page selection. It only offers to clear once every
 // playable track on the page is ticked, so a partial selection keeps the way to finish it instead
 // of throwing the ticks away. The count is the decodable one: rows without a file have no checkbox
@@ -4358,8 +4738,8 @@ function playlistPageItems(el) {
     <div class="q-row">
       <span class="q-idx mono">${i + 1}</span>
       <span class="q-info">
-        <span class="q-title truncate">${esc(t.title || t.track_id)}${t.mqa ? " " + badge("MQA", "gold") : ""}${t.codec === "dsd" ? " " + badge("DSD", "gold") : ""}${t.cue_end ? " " + badge("CUE", "gold") : ""}${t.missing ? " " + badge(appT("m348"), "warn") : ""}</span>
-        <span class="q-sub txt-faint">${esc([t.artist, t.album].filter(Boolean).join(" · ") || "—")}${t.duration_ms ? " · " + fmtDur(t.duration_ms) : ""}</span>
+        ${queueTrackTitle(t)}
+        ${queueTrackSub(t)}
       </span>
       <span class="q-acts">
         <button class="btn xs ghost" data-act="pl-item-send" data-i="${i}" title="${appH("m763")}" ${t.missing ? "disabled" : ""}>${icon("send", 12)}</button>
@@ -4474,9 +4854,16 @@ async function queueAfter(deviceKey) {
 }
 
 /* ================= PLAYER CONSOLE ================= */
-const PLY = { deviceKey: "", nodeId: "", dragging: false, volDrag: false, addOpen: false, addTab: "tracks", addBusy: false, addSel: new Set(), addSearch: "", handoffOpen: false, handoffBusy: false, eqOpen: false, eq: null, eqSaveTimer: 0, eqBusy: false, qRange: { from: 0, to: 0 }, qRowH: 0, qCur: "", qData: null, qRaf: 0, qHtml: "" };
+// The 单曲 tab no longer pulls the whole /tracks dump: it walks a paged
+// browse window (ADD_PAGE_SIZE rows per page) that only fills when the panel
+// is opened, plus a debounced server-side search. The window state lives on
+// PLY.addWin so a re-open or a library change can invalidate it wholesale.
+const ADD_PAGE_SIZE = 200;
+function newAddWindow() { return { items: [], total: 0, loaded: false, busy: false, error: false, q: "", seq: 0 }; }
+const PLY = { deviceKey: "", nodeId: "", dragging: false, volDrag: false, addOpen: false, addTab: "tracks", addBusy: false, addSel: new Set(), addWin: newAddWindow(), addTimer: 0, handoffOpen: false, handoffBusy: false, eqOpen: false, eq: null, eqSaveTimer: 0, eqBusy: false, qRange: { from: 0, to: 0 }, qRowH: 0, qCur: "", qData: null, qRaf: 0, qHtml: "" };
 async function openPlayer(deviceKey) {
-  PLY.dragging = false; PLY.volDrag = false; PLY.addOpen = false; PLY.addTab = "tracks"; PLY.addBusy = false; PLY.addSel = new Set(); PLY.addSearch = ""; PLY.handoffOpen = false; PLY.handoffBusy = false;
+  PLY.dragging = false; PLY.volDrag = false; PLY.addOpen = false; PLY.addTab = "tracks"; PLY.addBusy = false; PLY.addSel = new Set(); PLY.handoffOpen = false; PLY.handoffBusy = false;
+  clearTimeout(PLY.addTimer); PLY.addWin = newAddWindow();
   PLY.qRange = { from: 0, to: 0 }; PLY.qRowH = 0; PLY.qCur = ""; PLY.qData = null;
   openModal(`${icon("sliders", 18)} ${appH("m864")}`, `<div id="ply-body" class="ply-body">${empty("refresh", appT("m865"), "", true)}</div>`, "", {
     fullscreen: true,
@@ -4485,8 +4872,7 @@ async function openPlayer(deviceKey) {
   PLY.deviceKey = deviceKey; PLY.nodeId = playbackNodeID(deviceKey); PLY.eq = null;
   const root = $("#ply-body");
   await selectPlayerBar(deviceKey);
-  if (!S.tracks.length) { const tr = await api("GET", "/tracks").catch(() => []); S.tracks = Array.isArray(tr) ? tr : []; }
-  if (!S.playlists.length) { const pl = await api("GET", "/playlists").catch(() => []); S.playlists = Array.isArray(pl) ? pl : []; }
+  if (!S.playlists.length) await loadAddPlaylists();
   if ($("#ply-body") !== root || PLY.deviceKey !== deviceKey) return;
   root.innerHTML = playerShell();
   PLY.qHtml = "";
@@ -4523,6 +4909,7 @@ function playerShell() {
         <div class="ply-album" id="ply-album"></div>
         <div class="ply-tags" id="ply-tags"></div>
         <div class="ply-badges" id="ply-badges" role="status"></div>
+        <div id="ply-buffer"></div>
       </div>
     </section>
     <section class="ply-queue-col" aria-label="${appH("m869")}">
@@ -4755,6 +5142,30 @@ function outputRateTip(p, nodeArch) {
   const pair = ratePairTip(p);
   return pair ? base + " · " + pair : base;
 }
+function underrunTip(nodeArch) {
+  const base = appT("plyUnderrunTip");
+  return nodeArch === "android" ? base + " · " + appT("plyUnderrunAndroidNote") : base;
+}
+// The endpoint buffer meter reads the end-to-end water level the server synthesizes in its
+// status projection (buffered_ms: everything that still has to become sound — the terminal's
+// queue, its hardware stage, and what left this process since the last report). The pacing
+// loop caps that figure, so the projection's full scale is the pacing ceiling; a feed under
+// 200 ms is already running empty and must read as a warning rather than a third of a bar.
+// Older servers report only the terminal's own buffer_ms, which keeps its two-second scale.
+const PLY_BUFFER_FULL_MS = 2000;
+const PLY_WATER_FULL_MS = 600;
+const PLY_WATER_WARN_MS = 200;
+function bufferMeterHtml(p, active) {
+  if (!active || !p) return "";
+  const measured = p.buffered_ms != null;
+  const ms = Number(measured ? p.buffered_ms : p.buffer_ms) || 0;
+  const pct = Math.round(clamp(ms / (measured ? PLY_WATER_FULL_MS : PLY_BUFFER_FULL_MS) * 100, 0, 100));
+  const queue = Number(p.queue_ms) || 0, hw = Number(p.hw_ms) || 0;
+  const tip = measured && (queue || hw) ? appT("plyWaterStages", { queue: appN(queue), hw: appN(hw) }) : "";
+  const color = ms < PLY_WATER_WARN_MS || pct < 15 ? "red" : pct >= 50 ? "green" : "";
+  return meter(appT(measured ? "plyWaterLevel" : "plyBufferMeter"), pct, appN(ms) + " ms", color) +
+    (tip ? `<div class="sub">${esc(tip)}</div>` : "");
+}
 function paintPlayerLive() {
   const deviceKey = PLY.deviceKey; if (!deviceKey || !$("#ply-body")) return;
   const p = S.play[deviceKey] || {};
@@ -4763,7 +5174,7 @@ function paintPlayerLive() {
   const pos = q.position || 0;
   const queueTrack = (p.track_id && tracks.find(x => x && x.track_id === p.track_id)) || tracks[pos] || null;
   const qt = queueTrack && typeof queueTrack === "object" ? queueTrack : {};
-  const libraryTrack = p.track_id ? S.tracks.find(x => x.id === p.track_id) || (PB.trackID === p.track_id ? PB.track : null) : null;
+  const libraryTrack = p.track_id ? trackIndex().get(p.track_id) || (PB.trackID === p.track_id ? PB.track : null) : null;
   const t = { ...(libraryTrack || {}), ...qt };
   const connected = deviceKey === PB.deviceKey && playerBarConnected();
   const playing = connected && !!p.playing, paused = connected && p.state === "paused", active = playing || paused;
@@ -4812,7 +5223,8 @@ function paintPlayerLive() {
     // the reason the file's own "WAV" label does not describe what the DAC is receiving.
     (hasTrack && String(t.codec || (libraryTrack && libraryTrack.codec) || "").toLowerCase() === "dts" ? " " + codecMark("dts", "DTS→PCM", I18n.t("features.dtsDisc")) : "") +
     (playing ? " " + badge(appT("m819"), "ok") : paused ? " " + badge(appT("m181"), "warn") : "") +
-    (p.underruns ? " " + badge("underrun ×" + p.underruns, "warn") : ""));
+    (p.underruns ? " " + badge(appT("plyUnderruns", { n: Number(p.underruns) }), "warn", underrunTip((S.nodes.find(n => n.node_id === PLY.nodeId) || {}).arch)) : ""));
+  set("#ply-buffer", bufferMeterHtml(p, active));
   const sleepAt = Number(p.sleep_stop_at) || 0;
   paintSleepPopover("ply", connected ? deviceKey : "", sleepAt);
   const seek = $("#ply-seek");
@@ -4984,17 +5396,21 @@ function playerQueueList(deviceKey, q, connected = false, from = 0, to = ((q && 
   // A drag permutes the visible rows while the server keeps its own order, so
   // the row actions stay bound to the original index and only the painting moves.
   const src = q.dragOrder || null;
+  // The shuffled flag rides every row: the drag gate below needs it per pointer
+  // down anyway, and the badge tells the listener why the handle refuses them.
+  const shuffled = (q.mode || "sequence") === "shuffle";
   return `<div class="q-list">` + tracks.slice(from, to).map((t, k) => { const v = from + k, i = src ? src[v] : v, cur = v === pos; return `
-    <div class="q-row ${cur ? "cur" : ""}${i === QD.idx && QD.on ? " q-drag" : ""}" data-idx="${i}" data-connected="${connected ? "1" : "0"}">
+    <div class="q-row ${cur ? "cur" : ""}${i === QD.idx && QD.on ? " q-drag" : ""}" data-idx="${i}" data-connected="${connected ? "1" : "0"}"${shuffled ? ' data-shuffled="1"' : ""}>
       <span class="q-idx mono">${cur ? icon("speaker", 12) : v + 1}</span>
       <span class="q-info">
-        <span class="q-title truncate">${esc(t.title || t.track_id)}${t.mqa ? " " + badge("MQA", "gold") : ""}${t.codec === "dsd" ? " " + badge("DSD", "gold") : ""}${t.cue_end ? " " + badge("CUE", "gold") : ""}${t.missing ? " " + badge(appT("m348"), "warn") : ""}</span>
-        <span class="q-sub txt-faint">${esc([t.artist, t.album].filter(Boolean).join(" · ") || "—")}${t.duration_ms ? " · " + fmtDur(t.duration_ms) : ""}</span>
+        ${queueTrackTitle(t)}
+        ${queueTrackSub(t, shuffled ? " · " + esc(appT("plyQueueShuffled")) : "")}
       </span>
       <span class="q-acts">
         ${!cur ? `<button class="btn xs ghost" data-act="queue-jump" data-id="${esc(deviceKey)}" data-idx="${i}" ${connected ? "" : "disabled"} title="${appH("m880")}">${icon("play", 12)}</button>` : ""}
         <button class="btn xs ghost" data-act="queue-remove" data-id="${esc(deviceKey)}" data-idx="${i}" ${connected ? "" : "disabled"} title="${appH("m881")}">${icon("x", 12)}</button>
       </span>
+      <span class="q-grip" aria-hidden="true" title="${appH("queueDragHint")}">${icon("grip", 14)}</span>
     </div>`; }).join("") + `</div>`;
 }
 const Q_BUFFER = 60, Q_ROW_FALLBACK = 57, Q_ROW_GAP = 4;
@@ -5211,6 +5627,12 @@ function queueDragStart() {
   const host = QD.host;
   if (!host) return;
   queueGhost(host);
+  // The long press is the commitment point on touch: haptic feedback plus the
+  // row already floating under the finger, before any travel is required.
+  if (QD.touch) {
+    if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") { try { navigator.vibrate(12); } catch (e) { /* unsupported */ } }
+    queueLift(host, QD.y);
+  }
   // Touch gestures that were already scrolling must not steal the pointer once
   // the long press wins.
   if (host.style && typeof host.style.setProperty === "function") host.style.setProperty("touch-action", "none");
@@ -5236,6 +5658,13 @@ function onQueuePointerDown(e) {
   const q = S.nodeQueue[PLY.deviceKey] || {};
   const tracks = q.tracks || [];
   if (!Number.isInteger(hit.idx) || hit.idx < 0 || hit.idx >= tracks.length || tracks.length < 2) return;
+  // Shuffling owns the order, so a drag refusal must still be one tap from a
+  // solution: the toast's action switches the queue back to sequential, reusing
+  // the undo affordance already wired through .t-undo.
+  if ((q.mode || "sequence") === "shuffle") {
+    toast(appT("plyShuffleReject"), "warn", { undo: () => ACT["pb-mode-set"]({ mode: "sequence" }), undoText: appT("plySwitchSequential") });
+    return;
+  }
   queueDragRelease();
   QD.armed = true; QD.idx = hit.idx; QD.at = hit.idx; QD.count = tracks.length;
   QD.y = Number(e.clientY) || 0; QD.anchor = QD.y; QD.pointer = e.pointerId;
@@ -5294,6 +5723,24 @@ function onQueuePointerCancel() {
   queueDragRelease();
   if (wasOn && !queueFlipRestore(host)) paintPlayerLive();
 }
+// A drag that displaced exactly one row (everything else stayed put) is a
+// single-item move: the server can fold it under the queue lock and keep the
+// cursor anchored, which the whole-table rewrite cannot promise for shuffle
+// rows. Multi-row permutations remain a reorder of the visible list.
+function queueSingleMove(order) {
+  let a = -1, b = -1;
+  for (let i = 0; i < order.length; i++) if (order[i] !== i) { if (a < 0) a = i; b = i; }
+  if (a < 0) return null;
+  if (order[a] === a + 1 && order[b] === a) {
+    for (let i = a; i < b; i++) if (order[i] !== i + 1) return null;
+    return { from: a, to: b };
+  }
+  if (order[a] === b) {
+    for (let i = a + 1; i <= b; i++) if (order[i] !== i - 1) return null;
+    return { from: b, to: a };
+  }
+  return null;
+}
 async function queueDragCommit(order) {
   const deviceKey = PLY.deviceKey, q = S.nodeQueue[deviceKey];
   const tracks = (q && q.tracks) || [];
@@ -5308,10 +5755,15 @@ async function queueDragCommit(order) {
   queueIndexes($("#ply-qlist"), PLY.qRange.from || 0);
   queueRemember(deviceKey);
   paintPlayerLive();
+  const mv = queueSingleMove(order);
   try {
-    const r = await api("PUT", `/nodes/${enc(target.id)}/queue`, { track_ids: order.map(i => tracks[i].track_id), position, device_key: deviceKey });
+    const body = mv ? { ...mv, device_key: deviceKey }
+      : { track_ids: order.map(i => tracks[i].track_id), position, device_key: deviceKey };
+    const r = mv ? await api("POST", `/nodes/${enc(target.id)}/queue/move`, body)
+      : await api("PUT", `/nodes/${enc(target.id)}/queue`, body);
+    const next = mv && r ? r.queue : r;
     // The write answers with the stored queue, so polling may take over again.
-    if (r && Array.isArray(r.tracks)) { S.nodeQueue[deviceKey] = r; QD.until = 0; }
+    if (next && Array.isArray(next.tracks)) { S.nodeQueue[deviceKey] = next; QD.until = 0; }
   } catch (e) {
     toast(e.message, "err");
     S.nodeQueue[deviceKey] = q;
@@ -5407,7 +5859,14 @@ function plyAddToggle() {
   PLY.addOpen = !PLY.addOpen;
   const box = $("#ply-add"); if (box) box.classList.toggle("hidden", !PLY.addOpen);
   paintPlayerAddToggle();
-  if (PLY.addOpen) { paintPlayerAddPanel(); const s = $("#ply-add-search"); if (s && PLY.addTab === "tracks") s.focus(); }
+  if (PLY.addOpen) {
+    // The first paged window is pulled when the panel actually opens, never
+    // when the player modal does: opening the player no longer touches the
+    // library at all.
+    const win = PLY.addWin;
+    if (PLY.addTab === "tracks" && !win.loaded && !win.busy && !win.error) plyAddLoad();
+    paintPlayerAddPanel(); const s = $("#ply-add-search"); if (s && PLY.addTab === "tracks") s.focus();
+  }
 }
 function plyAddTab(tab) {
   if (tab !== "tracks" && tab !== "playlists") return;
@@ -5426,34 +5885,98 @@ function paintPlayerAddPanel() {
   }
   if (playlists) paintPlayerAddPlaylists(); else paintPlayerAddList();
 }
-function plyAddFiltered() {
-  const q = PLY.addSearch.trim().toLowerCase();
-  return S.tracks.filter(t => t.decodable && (!q || [t.title, t.artist, t.album].some(x => String(x || "").toLowerCase().includes(q))));
+// Paged library window for the 单曲 tab: reuses /library/browse?category=tracks
+// (page_size caps at 200, the same ceiling the old client-side slice applied).
+// The search box forwards its query to the server with a 300ms debounce, so a
+// 29 MB full-library dump never crosses the wire just to fill a checklist.
+async function plyAddLoad(more = false) {
+  const win = PLY.addWin;
+  const q = win.q, seq = ++win.seq;
+  if (!more) { win.items = []; win.total = 0; win.loaded = false; }
+  win.busy = true; win.error = false;
+  paintPlayerAddList();
+  const page = more ? Math.floor(win.items.length / ADD_PAGE_SIZE) + 1 : 1;
+  try {
+    const r = await api("GET", "/library/browse?" + new URLSearchParams({
+      category: "tracks", page: String(page), page_size: String(ADD_PAGE_SIZE),
+      field: "all", sort: "name", direction: "asc", q
+    }));
+    if (seq !== win.seq) return;
+    const items = ((r && r.items) || []).map(i => i && i.track).filter(t => t && t.id && t.decodable);
+    if (more) {
+      const seen = new Set(win.items.map(t => t.id));
+      win.items = win.items.concat(items.filter(t => !seen.has(t.id)));
+    } else {
+      const seen = new Set();
+      win.items = items.filter(t => !seen.has(t.id) && seen.add(t.id));
+    }
+    win.total = Number(r && r.total) || win.items.length;
+    win.loaded = true;
+  } catch (e) {
+    if (seq !== win.seq) return;
+    win.error = true;
+  } finally {
+    if (seq === win.seq) { win.busy = false; paintPlayerAddList(); }
+  }
 }
 function plyAddCnt() {
+  const win = PLY.addWin;
   const cnt = $("#ply-add-cnt");
-  if (cnt) cnt.textContent = appT("m883", { count: appN(PLY.addSel.size), count2: plyAddFiltered().length > 200 ? appT("m882") : "" });
+  const left = Math.max(0, (Number(win.total) || 0) - win.items.length);
+  if (cnt) cnt.textContent = appT("m883", { count: appN(PLY.addSel.size), count2: win.error || left <= 0 ? "" : appT("plyAddMoreHint", { count: appN(left) }) });
   const go = $("#ply-add-go");
   if (go) {
     go.disabled = PLY.addBusy || !PLY.addSel.size;
     go.innerHTML = `${icon(PLY.addBusy ? "refresh" : "plus", 14)} ${appH(PLY.addBusy ? "m829" : "m811")}`;
   }
 }
+async function loadAddPlaylists() {
+  try { const pl = await api("GET", "/playlists"); S.playlists = Array.isArray(pl) ? pl : []; S.playlistsError = false; }
+  catch (e) { S.playlistsError = true; }
+}
+// Library changes (device inventory invalidation, mount add/remove, scan
+// completion surfacing through the devices stream) drop every track window:
+// the paged rows and the metadata index are snapshots, not sources of truth.
+function invalidateTrackWindows() {
+  clearTimeout(PLY.addTimer);
+  const win = PLY.addWin;
+  win.seq++;
+  win.items = []; win.total = 0; win.loaded = false; win.busy = false; win.error = false;
+  S.tracks = []; S.tracksError = false;
+  if (PLY.addOpen && PLY.addTab === "tracks" && $("#ply-add-list")) plyAddLoad();
+}
 function paintPlayerAddList() {
   const el = $("#ply-add-list"); if (!el) return;
-  const list = plyAddFiltered().slice(0, 200);
-  el.innerHTML = list.length ? list.map(t => `
+  const win = PLY.addWin;
+  if (win.error && !win.items.length) {
+    el.innerHTML = empty("alert", appT("plyAddTracksLoadFailed"), `<button class="btn primary sm" data-act="ply-add-retry" data-tab="tracks">${icon("refresh", 14)} ${appH("m072")}</button>`, true);
+    plyAddCnt();
+    return;
+  }
+  if (!win.items.length && win.busy) {
+    el.innerHTML = empty("refresh", I18n.t("features.loading"), "", true);
+    plyAddCnt();
+    return;
+  }
+  const rows = win.items.map(t => `
     <label class="ply-add-row ${PLY.addSel.has(t.id) ? "sel" : ""}">
       <input type="checkbox" data-change="ply-add-sel" data-id="${esc(t.id)}" ${PLY.addSel.has(t.id) ? "checked" : ""}>
       <span class="q-info">
         <span class="q-title truncate">${esc(t.title || t.id)}</span>
         <span class="q-sub txt-faint">${esc([t.artist, t.album].filter(Boolean).join(" · ") || "—")} · ${esc(t.codec || "?")}${t.duration_ms ? " · " + fmtDur(t.duration_ms) : ""}</span>
       </span>
-    </label>`).join("") : empty("search", appT("m884"), "", true);
+    </label>`).join("");
+  const more = win.total > win.items.length
+    ? `<div class="acts mt4"><button type="button" class="btn xs ghost" data-act="ply-add-more" ${win.busy ? "disabled" : ""}>${icon("plus", 12)} ${appH("plyAddMore")}</button></div>` : "";
+  el.innerHTML = rows || more ? rows + more : empty("search", appT("m884"), "", true);
   plyAddCnt();
 }
 function paintPlayerAddPlaylists() {
   const el = $("#ply-add-playlists"); if (!el) return;
+  if (S.playlistsError && !S.playlists.length) {
+    el.innerHTML = empty("alert", appT("plyAddPlaylistsLoadFailed"), `<button class="btn primary sm" data-act="ply-add-retry" data-tab="playlists">${icon("refresh", 14)} ${appH("m072")}</button>`, true);
+    return;
+  }
   el.innerHTML = S.playlists.length ? `<div class="ply-add-list">` + S.playlists.map(pl => `
     <div class="ply-add-row">
       <span class="q-info">
@@ -5601,7 +6124,7 @@ Object.assign(ACT, {
   "upd-retry": ds => updRetry(ds.id),
   "lic-open": () => openLicenseActivate(),
   "lic-submit": () => licSubmit(),
-  "lic-receipt": () => { download("/license/receipt"); toast(appT("m895"), "info"); },
+  "lic-receipt": () => download("/license/receipt", "license-receipt.txt"),
   "key-import": () => openKeyImport(),
   "key-import-submit": () => keyImportSubmit(),
   "key-trust": ds => keyTrust(ds.id),
@@ -5636,7 +6159,14 @@ Object.assign(ACT, {
   "ov-retry": () => refreshListening(true),
   "ov-library-retry": () => refreshOverview(),
   "ov-more": ds => { if (ds.kind === "recent") { OV.recentMore = !OV.recentMore; } else { OV.addedMore = !OV.addedMore; } paintOvRecent(); },
-  "ov-recent-tab": ds => { OV.recentTab = ds.tab === "added" ? "added" : "recent"; OV.recentMore = false; OV.addedMore = false; paintOvRecent(); },
+  "ov-recent-tab": ds => { OV.recentTab = ds.tab === "added" ? "added" : ds.tab === "top" ? "top" : "recent"; OV.recentMore = false; OV.addedMore = false; paintOvRecent(); },
+  "ov-resume": () => ovResumePlay(),
+  "ov-history-open": () => { HIST.open = true; histLoad(true); },
+  "ov-hist-back": () => { HIST.open = false; paintOvRecent(); },
+  "ov-hist-more": () => histLoad(false),
+  "ov-hist-retry": () => histLoad(true),
+  "ov-hist-pin": ds => histPin(ds.track),
+  "ov-hist-hide": ds => histHide(ds.id),
   "album-open": ds => openAlbumPageFromKey(ds.ak),
   "album-page-back": () => { const from = ALB.origin; albumPageReset(); if (from) return detailRestore(from); if (S.view === "library") { if (typeof renderSidebarNav === "function") renderSidebarNav(); return refreshLibraryBrowser(); } setView("library"); },
   "album-page-retry": () => refreshLibraryBrowser(),
@@ -5716,6 +6246,11 @@ Object.assign(ACT, {
   "ply-genre-open": ds => openLibraryGenre(ds.name || ""),
   "ply-year-open": ds => openLibraryYear(ds.name || ""),
   "ply-add-toggle": () => plyAddToggle(),
+  "ply-add-retry": async ds => {
+    if (ds.tab === "playlists") { await loadAddPlaylists(); paintPlayerAddPlaylists(); }
+    else { await plyAddLoad(); }
+  },
+  "ply-add-more": () => plyAddLoad(true),
   "ply-add-tab": ds => plyAddTab(ds.tab),
   "ply-add-playlist": ds => plyAddPlaylist(ds.id),
   "ply-add-go": () => plyAddGo(),
@@ -5802,7 +6337,8 @@ function appLanguageChanged() {
   text(".brand-sub", "brandSubtitle");
   attr("#pb-term", "title", "m164"); attr("#pb-term", "aria-label", "m164");  attr("#global-search", "placeholder", "globalSearchPlaceholder");
   attr("#global-search", "aria-label", "globalSearch");
-  attr("#conn", "title", "connectionStatus");
+  // F4: #conn's title is owned solely by core.connection in index.html — I18n.apply()
+  // re-runs on every locale change, so no app.* mirror key is needed here.
   attr("#sidebar", "aria-label", "mainNavigation"); attr("#nav", "aria-label", "mainNavigation");
   attr("#nav-backdrop", "aria-label", "closeNavigation"); attr("#mobile-nav-close", "aria-label", "closeNavigation");
   attr("#mobile-nav-toggle", "aria-label", "openNavigation");
@@ -5813,7 +6349,7 @@ function appLanguageChanged() {
   }
   attr("#pb-seek", "aria-label", "m162"); attr("#pb-volume", "aria-label", "m163");
   attr("#pb-vol-btn", "title", "m163"); attr("#pb-vol-btn", "aria-label", "m163");
-  setConn(appConnOK); paintBell(); paintPlayerBar();
+  setConn(appConnOK); paintConnBanner(); paintBell(); paintPlayerBar();
   if (PLY.deviceKey && $("#ply-body")) {
     paintPlayerLive();
     text("#ply-add-tab-tracks", "plyAddTracksTab"); text("#ply-add-tab-playlists", "plyAddPlaylistsTab");
@@ -5938,7 +6474,15 @@ function onInput(e) {
   }
   if (t.id === "ply-seek") { PLY.dragging = true; const el = $("#ply-el"); if (el) el.textContent = fmtDur(Number(t.value)); return; }
   if (t.id === "ply-volume") { PLY.volDrag = true; const v = $("#ply-volume-value"); if (v) v.textContent = appN(Number(t.value)); return; }
-  if (t.id === "ply-add-search") { PLY.addSearch = t.value; paintPlayerAddList(); return; }
+  if (t.id === "ply-add-search") {
+    // Debounced server-side search over the browse window, mirroring the
+    // library browser; typing never filters a client-side full dump anymore.
+    PLY.addWin.q = t.value;
+    clearTimeout(PLY.addTimer);
+    PLY.addTimer = setTimeout(() => plyAddLoad(), 300);
+    paintPlayerAddList();
+    return;
+  }
   if (t.classList && t.classList.contains("tc-dev-input")) { if (typeof TC !== "undefined" && TC.devEdit) TC.devEdit.value = t.value; return; }
 }
 function onKey(e) {

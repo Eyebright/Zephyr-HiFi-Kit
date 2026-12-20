@@ -287,6 +287,11 @@ func (p *Player) OpenedParams() zat.OpenedParams {
 
 func (p *Player) BitPerfect() (bool, string) { return p.perfect, p.detail }
 
+// Underruns reports nothing: the usbfs pump zero-fills a starved URB instead of
+// failing, and its tail is indistinguishable from the end of a track, so any
+// counter here would false-positive on every clean EOF.
+func (p *Player) Underruns() uint64 { return 0 }
+
 func (p *Player) Health() error {
 	p.mu.RLock()
 	defer p.mu.RUnlock()

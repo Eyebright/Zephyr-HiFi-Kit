@@ -21,24 +21,37 @@ import (
 // --- fake player ---
 
 type testPlayer struct {
-	mu       sync.Mutex
-	format   zat.Format
-	rate     int
-	channels int
-	device   string
-	pcm      []byte
-	writes   int
-	drained  bool
-	dropped  bool
-	closed   bool
-	drains   int
-	drops    int
-	closes   int
-	opens    int
-	openErr  error
-	writeErr error
-	bitPerf  bool
-	actual   int
+	mu        sync.Mutex
+	format    zat.Format
+	rate      int
+	channels  int
+	device    string
+	pcm       []byte
+	writes    int
+	drained   bool
+	dropped   bool
+	closed    bool
+	drains    int
+	drops     int
+	closes    int
+	opens     int
+	openErr   error
+	writeErr  error
+	bitPerf   bool
+	actual    int
+	underruns uint64
+}
+
+func (p *testPlayer) setUnderruns(n uint64) {
+	p.mu.Lock()
+	p.underruns = n
+	p.mu.Unlock()
+}
+
+func (p *testPlayer) Underruns() uint64 {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.underruns
 }
 
 func (p *testPlayer) Open(f zat.Format, rate, ch int, dev string) error {
@@ -857,7 +870,9 @@ func TestPauseDiscardsAudioThenResume(t *testing.T) {
 	done := runClient(c)
 	src.accept()
 	src.read()
-	src.send(zat.TypeHelloAck, zat.HelloAck{PrebufferMS: 200})
+	// Prebuffer off: the chunks this test feeds are far below any target, and the
+	// pause path — not the first-write gate — is what is under test.
+	src.send(zat.TypeHelloAck, zat.HelloAck{PrebufferMS: 0})
 	src.send(zat.TypeSetup, zat.Setup{SessionID: "s-1", TrackID: "trk-1", Format: zat.S16LE, Rate: 44100, Channels: 2, ALSADevice: "default"})
 	src.read()
 	src.send(zat.TypePlay, zat.Play{SessionID: "s-1"})
@@ -951,7 +966,7 @@ func TestPauseReleasesALSAAndResumeReopens(t *testing.T) {
 	done := runClient(c)
 	src.accept()
 	src.read()
-	src.send(zat.TypeHelloAck, zat.HelloAck{PrebufferMS: 200})
+	src.send(zat.TypeHelloAck, zat.HelloAck{PrebufferMS: 0})
 	src.send(zat.TypeSetup, zat.Setup{SessionID: "s-1", TrackID: "trk-1", Format: zat.S16LE, Rate: 44100, Channels: 2, ALSADevice: "hw:0,0"})
 	src.read()
 	src.send(zat.TypePlay, zat.Play{SessionID: "s-1"})
@@ -1011,6 +1026,83 @@ func TestPauseReleasesALSAAndResumeReopens(t *testing.T) {
 	case <-done:
 	case <-time.After(3 * time.Second):
 		t.Fatal("client hung")
+	}
+}
+
+// TestStatusCarriesUnderrunsAcrossPlayerRelease pins the underrun telemetry
+// wiring: STATUS must carry the live player count, and a released player must
+// fold its count into the session at close so history survives the reopen on
+// resume.
+func TestStatusCarriesUnderrunsAcrossPlayerRelease(t *testing.T) {
+	factory := &releasePlayerFactory{}
+	src := newFakeSource(t)
+	defer src.close()
+	c := New(src.addr(), "test/0.1", func() (string, string) { return "n-1", "secret-1" }, nil)
+	c.WithPlayerFactory(factory.newPlayer)
+	done := runClient(c)
+	src.accept()
+	src.read()
+	src.send(zat.TypeHelloAck, zat.HelloAck{PrebufferMS: 50})
+	src.send(zat.TypeSetup, zat.Setup{SessionID: "s-1", TrackID: "trk-1", Format: zat.S16LE, Rate: 44100, Channels: 2, ALSADevice: "hw:0,0"})
+	src.read()
+	src.send(zat.TypePlay, zat.Play{SessionID: "s-1"})
+	waitPlaying(t, c, true)
+
+	factory.snapshot()[0].setUnderruns(2)
+	waitStatusUnderruns(t, src, 2)
+
+	src.send(zat.TypePause, zat.Pause{SessionID: "s-1"})
+	waitPlaying(t, c, false)
+	if _, _, _, closes := factory.snapshot()[0].counts(); closes == 0 {
+		t.Fatal("pause did not release the player, so its count never folded in")
+	}
+	// The released count keeps reporting while no live player exists.
+	waitStatusUnderruns(t, src, 2)
+
+	src.send(zat.TypePlay, zat.Play{SessionID: "s-1"})
+	waitPlaying(t, c, true)
+	deadline := time.Now().Add(2 * time.Second)
+	for len(factory.snapshot()) < 2 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	players := factory.snapshot()
+	if len(players) != 2 {
+		t.Fatalf("resume did not reopen a player: %d players", len(players))
+	}
+	players[1].setUnderruns(1)
+	waitStatusUnderruns(t, src, 3)
+
+	src.send(zat.TypeStop, zat.Stop{SessionID: "s-1"})
+	src.close()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("client hung")
+	}
+}
+
+func waitStatusUnderruns(t *testing.T, src *fakeSource, want int) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		_ = src.conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+		fr, err := zat.ReadFrame(src.conn)
+		if err != nil {
+			t.Fatalf("status read while waiting for %d underruns: %v", want, err)
+		}
+		if fr.Type != zat.TypeStatus {
+			continue
+		}
+		var st zat.Status
+		if err := json.Unmarshal(fr.Payload, &st); err != nil {
+			t.Fatal(err)
+		}
+		if st.SessionID == "s-1" && st.Underruns == want {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("STATUS never reported %d underruns, last %+v", want, st)
+		}
 	}
 }
 
@@ -1111,7 +1203,7 @@ func TestPauseHoldsQueuedAudioThenResume(t *testing.T) {
 	done := runClient(c)
 	src.accept()
 	src.read()
-	src.send(zat.TypeHelloAck, zat.HelloAck{PrebufferMS: 200})
+	src.send(zat.TypeHelloAck, zat.HelloAck{PrebufferMS: 0})
 	src.send(zat.TypeSetup, zat.Setup{SessionID: "s-1", TrackID: "trk-1", Format: zat.S16LE, Rate: 44100, Channels: 2, ALSADevice: "null"})
 	src.read()
 	src.send(zat.TypePlay, zat.Play{SessionID: "s-1"})
@@ -1167,7 +1259,7 @@ func TestSeekSkipsForward(t *testing.T) {
 	done := runClient(c)
 	src.accept()
 	src.read()
-	src.send(zat.TypeHelloAck, zat.HelloAck{PrebufferMS: 200})
+	src.send(zat.TypeHelloAck, zat.HelloAck{PrebufferMS: 0})
 	src.send(zat.TypeSetup, zat.Setup{SessionID: "s-1", TrackID: "trk-1", Format: zat.S16LE, Rate: 44100, Channels: 2, ALSADevice: "default", TotalSamples: 2000})
 	src.read()
 	src.send(zat.TypePlay, zat.Play{SessionID: "s-1"})
@@ -1207,7 +1299,7 @@ func TestVolumeAppliedToRender(t *testing.T) {
 	done := runClient(c)
 	src.accept()
 	src.read()
-	src.send(zat.TypeHelloAck, zat.HelloAck{PrebufferMS: 200})
+	src.send(zat.TypeHelloAck, zat.HelloAck{PrebufferMS: 0})
 	src.send(zat.TypeSetup, zat.Setup{SessionID: "s-1", TrackID: "trk-1", Format: zat.S16LE, Rate: 44100, Channels: 2, ALSADevice: "default"})
 	src.read()
 	src.send(zat.TypePlay, zat.Play{SessionID: "s-1"})

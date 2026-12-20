@@ -162,6 +162,66 @@ func TestLocalOutputLifecycle(t *testing.T) {
 	}
 }
 
+type bufferedLocalSink struct {
+	fakeLocalSink
+	fillMS  int
+	starveN uint64
+}
+
+func (s *bufferedLocalSink) BufferMS() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.fillMS
+}
+
+func (s *bufferedLocalSink) Underruns() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.starveN
+}
+
+// TestLocalEndpointProjectsBufferStats pins the local leg of the underrun
+// telemetry: the in-process endpoint never sees STATUS frames, so its fill
+// level and starvation count must come from the sink itself and land in the
+// same endpoint fields the web console reads. Sinks without the watcher and
+// the idle gap both stay at zero.
+func TestLocalEndpointProjectsBufferStats(t *testing.T) {
+	h := setupLocal(t)
+	local := h.srv.endpoint(node.LocalNodeID)
+	sink := &bufferedLocalSink{fakeLocalSink: fakeLocalSink{align: 4}, fillMS: 350, starveN: 2}
+	local.local.factory = func(localaudio.Open) (localaudio.Sink, error) { return sink, nil }
+	if err := local.local.setup(zat.Setup{SessionID: "stats-1", Format: zat.S16LE, Rate: 44100, Channels: 2, ALSADevice: node.LocalDeviceHW}); err != nil {
+		t.Fatal(err)
+	}
+	local.refreshLocalPosition()
+	if ms, n := endpointBufferStats(local); ms != 350 || n != 2 {
+		t.Fatalf("watched sink projects %d ms / %d underruns, want 350 / 2", ms, n)
+	}
+
+	local.local.stop()
+	plain := &fakeLocalSink{align: 4}
+	local.local.factory = func(localaudio.Open) (localaudio.Sink, error) { return plain, nil }
+	if err := local.local.setup(zat.Setup{SessionID: "stats-2", Format: zat.S16LE, Rate: 44100, Channels: 2, ALSADevice: node.LocalDeviceHW}); err != nil {
+		t.Fatal(err)
+	}
+	local.refreshLocalPosition()
+	if ms, n := endpointBufferStats(local); ms != 0 || n != 0 {
+		t.Fatalf("a sink without the watcher projects %d ms / %d underruns, want zeros", ms, n)
+	}
+
+	local.local.stop()
+	local.refreshLocalPosition()
+	if ms, n := endpointBufferStats(local); ms != 0 || n != 0 {
+		t.Fatalf("idle local output projects %d ms / %d underruns, want zeros", ms, n)
+	}
+}
+
+func endpointBufferStats(e *endpoint) (int, int) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.bufferMS, e.underruns
+}
+
 type blockingLocalSink struct {
 	started chan struct{}
 	release chan struct{}

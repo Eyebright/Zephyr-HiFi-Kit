@@ -458,6 +458,20 @@ func (l *localOutput) position() (uint64, error) {
 	return base + pos, nil
 }
 
+// bufferStats projects the sink's own fill level and starvation count into the
+// same endpoint fields a remote terminal fills through its STATUS frames. A
+// sink that does not watch its feed reports zeros, as before.
+func (l *localOutput) bufferStats() (int, int) {
+	l.mu.Lock()
+	sink := l.sink
+	l.mu.Unlock()
+	bs, ok := sink.(localaudio.BufferSink)
+	if !ok {
+		return 0, 0
+	}
+	return bs.BufferMS(), int(bs.Underruns())
+}
+
 func (l *localOutput) stop() {
 	l.opMu.Lock()
 	defer l.opMu.Unlock()
@@ -489,11 +503,26 @@ func (e *endpoint) refreshLocalPosition() (uint64, zat.State, bool) {
 	}
 	e.srv.syncLocalDevices(e)
 	pts, err := e.local.position()
+	bufferMS, underruns := e.local.bufferStats()
 	e.mu.Lock()
 	if err == nil && e.play != nil {
 		e.pts = pts
 	}
+	var ps *playState
+	if bufferMS > 0 {
+		ps = e.play
+	}
+	// A local sink has no transport queue of its own: everything it reports is
+	// already accepted by the device, so it lands in the hardware stage and the
+	// synthesized total matches what the terminal would have reported.
+	e.bufferMS, e.underruns = bufferMS, underruns
+	e.queueMS, e.hwMS = 0, bufferMS
 	state := e.state
 	e.mu.Unlock()
+	// T8: the local sink's fill level stands in for the terminal's first
+	// BufferMS>0 STATUS, same as the remote path in acceptStatus.
+	if ps != nil {
+		ps.markFirstBuffered()
+	}
 	return pts, state, err == nil
 }

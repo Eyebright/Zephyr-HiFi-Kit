@@ -243,7 +243,15 @@ type advertised struct {
 }
 
 func newAdvertised(p Params, label string, addrs []net.IP) *advertised {
-	host := SanitizeInstance(p.HostLabel)
+	// The host label is checked before it reaches SanitizeInstance because that
+	// function turns an empty id into FallbackInstance, and the fallback this needs
+	// is the machine name, not a service name. <host>.local is where every A record
+	// is published and what a browser dials once the console certificate lists it,
+	// so an unnamed advertisement would resolve to nothing.
+	host := hostName()
+	if strings.TrimSpace(p.HostLabel) != "" {
+		host = SanitizeInstance(p.HostLabel)
+	}
 	if host == "" {
 		host = FallbackInstance + "-host"
 	}

@@ -11,14 +11,14 @@ function harness() {
   const elements = new Map();
   const element = () => ({ innerHTML: "", textContent: "", dataset: {}, contains: () => false, classList: { toggle() {}, add() {}, remove() {} }, setAttribute() {}, querySelectorAll: () => [] });
   for (const id of ["terminal-center", "tc-access", "tc-errors", "tc-discovery", "tc-network", "tc-workspace", "nd-chips", "nd-bulk", "nd-table", "tc-seats", "tc-task-filters", "tc-task-list", "tc-task-pages", "drawer-root", "modal-root"]) elements.set("#" + id, element());
-  const h = { elements, calls: [], nodes: [], jobs: [], rollouts: [], commands: {}, apps: {}, devices: {}, statuses: {}, power: {}, agents: [], network: { dlna: true, airplay: false, devices: [], candidates: [] }, authenticated: false, actions: [], playerRefreshes: 0, sessionEvents: [], listeners: {} };
+  const h = { elements, calls: [], nodes: [], jobs: [], rollouts: [], commands: {}, apps: {}, devices: {}, statuses: {}, power: {}, agents: [], history: {}, historyReads: [], network: { dlna: true, airplay: false, devices: [], candidates: [] }, authenticated: false, actions: [], playerRefreshes: 0, sessionEvents: [], listeners: {} };
   const on = (type, fn) => { (h.listeners[type] = h.listeners[type] || []).push(fn); };
   const context = {
     console, URL, URLSearchParams, AbortController, setTimeout: () => 1, clearTimeout() {}, setInterval: () => 1, clearInterval() {},
     document: { hidden: false, activeElement: null, addEventListener: on, getElementById: () => null, querySelector: s => elements.get(s) || null, querySelectorAll: () => [] },
     navigator: {}, location: { protocol: "http:", host: "localhost" },
     settingsAdmin: () => h.authenticated,
-    experienceSessionChanged: (...args) => h.sessionEvents.push(args),
+    experienceSessionChanged: (...args) => { if (typeof context.terminalCenterSessionChanged === "function") context.terminalCenterSessionChanged(); return h.sessionEvents.push(args); },
     __api: async (method, route, body) => {
       h.calls.push({ method, route, body });
       if (h.override) { const value = await h.override(method, route, body); if (value !== undefined) return value; }
@@ -45,6 +45,7 @@ function harness() {
         if (match[2] === "devices") return { devices: h.devices[id] || [] };
         if (match[2] === "local/api/status") return h.statuses[id];
         if (match[2] === "power") return { actions: h.power[id] || [] };
+        if (match[2] === "metrics/history") { h.historyReads.push({ id, query }); return h.history[id] || []; }
         if (match[2] === "play") return { connected: false, device_key: new URLSearchParams(query).get("device_key") };
       }
       throw new Error("Unexpected route: " + route);
@@ -108,6 +109,93 @@ test("heartbeat timestamps and telemetry do not replace the device table", async
   assert.match(html, /书房 DAC/);
   assert.doesNotMatch(html, /HDA Intel PCH · ALC3253 Analog/);
   assert.equal(h.run("playbackDeviceKey({node_id:'a',hw:'hw:0,0'})"), "a::hw:0,0");
+});
+
+// A card stand-in whose switches read the live DOM: every query re-parses the painted HTML,
+// and an assignment by the "operator" shadows it until the next paint replaces the rows.
+function switchCard() {
+  const el = { dataset: {}, contains: () => false, classList: { toggle() {}, add() {}, remove() {} }, setAttribute() {}, textContent: "", writes: 0, _html: "", user: new Map() };
+  el.querySelectorAll = selector => selector === '[data-change="tc-dev-act"]' ? tcParsedSwitches(el) : [];
+  el.querySelector = selector => el.querySelectorAll(selector)[0] || null;
+  Object.defineProperty(el, "innerHTML", {
+    get: () => el._html,
+    set: value => { el._html = String(value); el.writes++; el.user.clear(); }
+  });
+  return el;
+}
+function tcParsedSwitches(el) {
+  return (el._html.match(/<input[^>]*data-change="tc-dev-act"[^>]*>/g) || []).map(tag => {
+    const id = (tag.match(/data-id="([^"]*)"/) || [])[1] || "", hw = (tag.match(/data-hw="([^"]*)"/) || [])[1] || "";
+    const key = id + " " + hw;
+    return { dataset: { id, hw }, get checked() { return el.user.has(key) ? el.user.get(key) : / checked/.test(tag); }, set checked(v) { el.user.set(key, !!v); } };
+  });
+}
+
+test("heartbeat ticks re-paint neither the discovery nor the network card", async () => {
+  const h = harness(); h.authenticated = true; h.nodes = [h.node("a", "online")];
+  h.agents = [discoveryAgent()];
+  h.network = { dlna: true, airplay: false, stream_addr: "http://192.168.1.5", devices: [
+    { id: "spk-1", kind: "airplay", node_id: "a", hw: "airplay:1", name: "书房音箱", address: "192.168.1.9", online: true, enabled: false, registered: true }
+  ], candidates: [] };
+  await h.run("refreshTerminalCenter()");
+  const discovery = h.elements.get("#tc-discovery"), network = h.elements.get("#tc-network");
+  const counted = new Map();
+  for (const el of [discovery, network]) {
+    let html = el.innerHTML, writes = 0;
+    Object.defineProperty(el, "innerHTML", { get: () => html, set: value => { html = value; writes++; } });
+    counted.set(el, () => writes);
+  }
+  h.nodes[0].last_seen = 99999; h.nodes[0].cpu = 66; h.nodes[0].mem_mb = 900; h.nodes[0].temp_c = 55;
+  await h.run("refreshTerminalCenter()");
+  assert.equal(counted.get(discovery)(), 0, "the discovery card survives the heartbeat refresh");
+  assert.equal(counted.get(network)(), 0, "the network card survives the heartbeat refresh");
+  h.network.devices[0].name = "客厅音箱";
+  await h.run("refreshTerminalCenter()");
+  assert.ok(counted.get(network)() > 0, "a renamed speaker does repaint the network card");
+});
+
+test("a hand-flipped network switch survives an unrelated repaint and yields to its own answer", async () => {
+  const h = harness(); h.authenticated = true; h.nodes = [h.node("a", "online")];
+  h.network = { dlna: true, airplay: false, devices: [
+    { id: "spk-1", kind: "airplay", node_id: "a", hw: "airplay:1", name: "书房音箱", address: "192.168.1.9", online: true, enabled: false, registered: true }
+  ], candidates: [] };
+  const card = switchCard();
+  h.elements.set("#tc-network", card);
+  await h.run("refreshTerminalCenter()");
+  const painted = card.writes;
+  assert.ok(painted > 0, "the admin read paints the card once");
+  const spk = card.querySelectorAll('[data-change="tc-dev-act"]')[0];
+  assert.equal(spk.checked, false, "the painted row starts switched off");
+  spk.checked = true; // the operator clicks; the activate write is still in flight
+  await h.run("refreshTerminalCenter()");
+  assert.equal(card.writes, painted, "an unchanged read must not replace the card at all");
+  assert.equal(card.querySelectorAll('[data-change="tc-dev-act"]')[0].checked, true, "the poll that changed nothing keeps the hand on the switch");
+  h.network.devices[0].name = "客厅音箱";
+  await h.run("refreshTerminalCenter()");
+  assert.ok(card.writes > painted, "a real change repaints the card");
+  assert.match(card.innerHTML, /客厅音箱/);
+  assert.equal(card.querySelectorAll('[data-change="tc-dev-act"]')[0].checked, true, "the repaint keeps the unconfirmed switch value");
+  h.network.devices[0].enabled = true; // the write landed
+  await h.run("refreshTerminalCenter()");
+  assert.equal(card.querySelectorAll('[data-change="tc-dev-act"]')[0].checked, true);
+  h.network.devices[0].enabled = false; h.network.devices[0].name = "书房音箱";
+  await h.run("refreshTerminalCenter()");
+  assert.equal(card.querySelectorAll('[data-change="tc-dev-act"]')[0].checked, false, "a server-side flip paints the truth once no hand opposes it");
+});
+
+test("the task table keeps its rows across a poll that changed nothing", async () => {
+  const h = harness(); h.nodes = [h.node("a", "online")];
+  h.jobs = [{ id: "job-1", kind: "deploy", status: "running", created_at: 100, node_ids: ["a"] }];
+  h.run("TC.tab='tasks'; S.nodes=[{node_id:'a',alias:'终端 a',status:'online'}]; TC.loading=false");
+  await h.run("refreshTerminalTaskRecords()");
+  const list = h.elements.get("#tc-task-list");
+  let html = list.innerHTML, writes = 0;
+  Object.defineProperty(list, "innerHTML", { get: () => html, set: value => { html = value; writes++; } });
+  await h.run("refreshTerminalTaskRecords()");
+  assert.equal(writes, 0, "an identical task poll leaves the table (and the caret) alone");
+  h.jobs[0].status = "done";
+  await h.run("refreshTerminalTaskRecords()");
+  assert.equal(writes, 1, "a finished job repaints the row");
 });
 
 test("task polling never reloads the device inventory", async () => {
@@ -1175,6 +1263,56 @@ test("late terminal detail response does not reopen or overwrite another drawer"
   assert.equal(h.drawer, before);
 });
 
+test("the 7-day trend is read once per drawer, only for an administrator", async () => {
+  const h = harness(); h.nodes = [h.node("a", "online")];
+  h.history.a = [
+    { ts: 100, cpu: 50, mem_mb: 800, temp_c: 60 },
+    { ts: 200, cpu: 25, mem_mb: 400, temp_c: 40 }
+  ];
+  await h.run("openNodeDrawer('a')");
+  assert.equal(h.historyReads.length, 0, "a read-only visitor never calls the admin-only endpoint");
+  assert.match(h.drawer.body, new RegExp(h.run("tcT('tcTrendLogin')").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  h.run("TC.admin=true"); h.calls.length = 0; h.historyReads.length = 0;
+  await h.run("openNodeDrawer('a')");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(h.historyReads, [{ id: "a", query: "limit=2016" }], "opening the drawer reads the ring exactly once");
+  // The drawer body is repainted from the answer.
+  assert.match(h.drawer.body, /tc-spark/);
+  const html = h.run("tcHistorySection({node_id:'a'})");
+  // Coordinates are pure JS: the first sample sits at x=0 and the max at the top of the band.
+  assert.equal((html.match(/<polyline points="0\.0,2\.0 100\.0,26\.0"\/>/g) || []).length, 3, "all three metrics normalize to the same band");
+  assert.equal((html.match(/<svg class="tc-spark tc-spark-(?:temp|cpu|mem)"/g) || []).length, 3);
+  // The headline number is the newest sample, the sparkline carries the 7-day shape.
+  assert.match(html, /40\.0 °C/); assert.match(html, /25\.0 %/); assert.match(html, /400 MB/);
+  assert.match(html, /2 个采样点/);
+  assert.equal(h.run("tcHistorySection({node_id:'local',local:true})"), "");
+  // Repainting the drawer (the 4s poll does this) must not re-read the ring.
+  h.run("nodeDrawerBody(TC.detail, [])");
+  assert.equal(h.historyReads.length, 1, "the trend is read per open, not per repaint");
+});
+
+test("the trend block distinguishes an empty ring from a failed read", async () => {
+  const h = harness(); h.nodes = [h.node("a", "online")]; h.authenticated = true; h.run("TC.admin=true");
+  await h.run("openNodeDrawer('a')");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(h.run("tcHistorySection({node_id:'a'})"), /class="empty sm"/);
+  assert.ok(h.run("tcHistorySection({node_id:'a'})").includes(h.run("tcT('tcTrendEmpty')")));
+  assert.doesNotMatch(h.run("tcHistorySection({node_id:'a'})"), /polyline/);
+  // F11: a failed read says so and offers the retry, it never collapses into the empty state.
+  h.run("TC.history={id:'a',loading:false,error:'boom 500',samples:null}");
+  const failed = h.run("tcHistorySection({node_id:'a'})");
+  assert.match(failed, /banner err/);
+  assert.ok(failed.includes(h.run("tcT('tcTrendFailed', { message: 'boom 500' })")));
+  assert.match(failed, /data-act="tc-history-retry" data-id="a"/);
+  // While the read is in flight the block is a loading line, not a stale or empty chart.
+  h.run("TC.history={id:'a',loading:true,error:'',samples:null}");
+  assert.match(h.run("tcHistorySection({node_id:'a'})"), new RegExp(h.run("tcT('tcTrendLoading')").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  assert.doesNotMatch(h.run("tcHistorySection({node_id:'a'})"), /polyline/);
+  // A different terminal's samples must never leak into this drawer.
+  h.run("TC.history={id:'b',loading:false,error:'',samples:[{ts:1,cpu:1,mem_mb:1,temp_c:1}]}");
+  assert.match(h.run("tcHistorySection({node_id:'a'})"), /正在读取历史采样/);
+});
+
 test("opening a device player closes terminal detail and passes the explicit device key", () => {
   const h = harness(), root = h.elements.get("#drawer-root");
   root.innerHTML = "terminal detail"; root.firstElementChild = {};
@@ -1542,4 +1680,131 @@ test("the device table badges a network output by transport", () => {
   assert.doesNotMatch(html, /class="badge info">ALSA</, "a sound card is the default and needs no badge");
   assert.match(html, /data-change="tc-dev-act" data-id="a" data-hw="upnp" checked/);
   assert.doesNotMatch(html, /data-change="tc-dev-act" data-id="a" data-hw="airplay" checked/, "the badge follows the enabled column, not the transport");
+});
+
+/* ---------- V9/T22: agent-logs remote log fetching ---------- */
+
+test("the maintenance drawer offers agent-logs and both acts stay registered", () => {
+  const h = harness();
+  h.run("TC.detailTab='maintenance'");
+  const html = h.run("nodeDrawerBody({node_id:'a',status:'online'}, [])");
+  assert.match(html, /data-act="node-logs" data-id="a"/);
+  assert.match(html, />取日志<\/button>/);
+  assert.equal(h.run("typeof ACT['node-logs']"), "function");
+  assert.equal(h.run("typeof ACT['tc-logs-refresh']"), "function");
+});
+
+test("the logs drawer posts agent-logs and renders the journal tail with the redaction note", async () => {
+  const h = harness(); h.authenticated = true;
+  h.override = (method, route, body) => {
+    if (method === "POST" && route === "/nodes/a/commands") {
+      assert.equal(body.type, "agent-logs");
+      return { id: "cmd-9" };
+    }
+  };
+  await h.run("ACT['node-logs']({id:'a'})");
+  assert.equal(h.run("LOGC.busy"), true);
+  assert.equal(h.run("LOGC.cmdId"), "cmd-9");
+  assert.match(h.drawer.body, /正在获取终端日志/);
+  h.commands.a = [{ id: "cmd-9", node_id: "a", type: "agent-logs", status: "done", result_status: "ok", created_at: 10, log: "$ journalctl -u hifihub-agent -n 500 --no-pager\ntoken=*** accepted" }];
+  await h.run("logsPollCmd()");
+  assert.equal(h.run("LOGC.busy"), false);
+  assert.match(h.drawer.body, /日志已获取/);
+  assert.match(h.drawer.body, /token=\*\*\* accepted/);
+  assert.match(h.drawer.body, /密钥与令牌片段已打码/);
+  assert.match(h.drawer.foot, /data-act="tc-logs-refresh"/);
+  assert.deepEqual(h.actions.at(-1), ["日志已获取", "ok"]);
+});
+
+test("an agent that predates agent-logs gets the unsupported note instead of the raw refusal", async () => {
+  const h = harness(); h.authenticated = true;
+  h.override = (method, route) => {
+    if (method === "POST" && route === "/nodes/a/commands") return { id: "cmd-8" };
+  };
+  await h.run("ACT['node-logs']({id:'a'})");
+  h.commands.a = [{ id: "cmd-8", node_id: "a", type: "agent-logs", status: "done", result_status: "err", created_at: 10, log: 'unknown command type "agent-logs"' }];
+  await h.run("logsPollCmd()");
+  assert.equal(h.run("LOGC.unsupported"), true);
+  assert.match(h.drawer.body, /不支持远程取日志/);
+  assert.doesNotMatch(h.drawer.body, /unknown command type/);
+});
+
+test("readSession answers overlapping callers from one request and re-reads after it settles", async () => {
+  const h = harness(), gate = deferred();
+  h.override = (_, route) => route === "/settings/session" ? gate.promise : undefined;
+  const pair = h.run("Promise.all([readSession(), tcRefreshAdmin().then(() => TC.admin)])");
+  assert.equal(h.calls.filter(c => c.route === "/settings/session").length, 1, "the second caller joins the in-flight read");
+  gate.resolve({ authenticated: true });
+  assert.equal(JSON.stringify(await pair), '[{"authenticated":true},true]');
+  h.override = null; h.authenticated = false;
+  assert.equal(await h.run("tcRefreshAdmin()"), false, "the settled read is dropped, so the next refresh asks the server again");
+  assert.equal(h.calls.filter(c => c.route === "/settings/session").length, 2);
+});
+
+test("invalidateSessionRead keeps an in-flight pre-flip answer out of the next refresh", async () => {
+  const h = harness(), gate = deferred();
+  h.override = (_, route) => route === "/settings/session" ? gate.promise : undefined;
+  const stale = h.run("readSession()");
+  h.run("invalidateSessionRead()");
+  gate.resolve({ authenticated: true });
+  assert.deepEqual(await stale, { authenticated: true }, "the original caller still gets its own answer");
+  h.override = null; h.authenticated = false;
+  assert.deepEqual(await h.run("readSession()"), { authenticated: false }, "and the next reader refetches instead of reusing the dropped one");
+});
+
+test("a logout broadcast flips the terminal-center copy and the shared reader agrees", async () => {
+  const h = harness(); h.authenticated = true; h.nodes = [h.node("a", "online")];
+  await h.run("refreshTerminalCenter()");
+  assert.equal(h.run("TC.admin"), true);
+  h.authenticated = false; h.sessionEvents.length = 0;
+  h.run("experienceSessionChanged(true)");
+  assert.deepEqual(h.sessionEvents, [[true]], "the broadcast still reaches its original body");
+  assert.equal(h.run("TC.admin"), false, "the terminal-center copy follows the session without waiting for a read");
+  assert.equal(await h.run("tcRefreshAdmin()"), false);
+  assert.equal(h.calls.filter(c => c.route === "/settings/session").length, 2, "the re-read goes through the shared session reader");
+});
+
+test("readLicense answers overlapping consumers from one request and refetches after a flip", async () => {
+  const h = harness(), gate = deferred();
+  h.override = (_, route) => route === "/license" ? gate.promise : undefined;
+  const pair = h.run("Promise.all([readLicense(), readLicense()])");
+  assert.equal(h.calls.filter(c => c.route === "/license").length, 1);
+  gate.resolve({ status: "activated" });
+  assert.equal(JSON.stringify(await pair), '[{"status":"activated"},{"status":"activated"}]');
+  const gate2 = deferred();
+  h.override = (_, route) => route === "/license" ? gate2.promise : undefined;
+  const inflight = h.run("readLicense()");
+  h.run("invalidateLicenseRead()"); // what a license activation does before it re-reads
+  gate2.resolve({ status: "expired" });
+  await inflight;
+  h.override = null;
+  await h.run("readLicense()");
+  assert.equal(h.calls.filter(c => c.route === "/license").length, 3, "the invalidated in-flight read is never handed on");
+});
+
+test("the seat line is a read-only summary with a jump to settings and no license actions", async () => {
+  const h = harness(); h.authenticated = true; h.nodes = [h.node("a", "online")];
+  h.override = (_, route) => route === "/license" ? { status: "activated", effective_seats: 5, builtin_seats: 3, expires_at: 1893456000 } : undefined;
+  await h.run("refreshTerminalCenter()");
+  const seats = h.elements.get("#tc-seats").textContent;
+  assert.match(seats, /授权 1 \/ 5 台/, "the summary keeps counting authorized remote terminals");
+  assert.match(seats, /到期/, "and shows the expiry the license carries");
+  assert.doesNotMatch(seats, /ZEP|studio@/, "no license key or account leaks into the workspace");
+  const shell = h.run("tcWorkspace()");
+  assert.match(shell, /data-act="tc-license-settings"/, "management lives behind one jump");
+  for (const act of ["lic-open", "lic-receipt", "lic-submit", "key-import"]) {
+    assert.doesNotMatch(shell, new RegExp(`data-act="${act}"`), act + " stays on the settings authorization section");
+  }
+  const jumps = [];
+  h.context.openSettings = section => { jumps.push(section); };
+  await h.run("ACT['tc-license-settings']()");
+  assert.deepEqual(jumps, ["authorization"], "the jump lands on the license card");
+});
+
+test("a guest keeps seeing only the unread license notice beside the settings jump", async () => {
+  const h = harness(); h.nodes = [h.node("a", "online")];
+  h.override = (_, route) => { if (route === "/license") throw new Error("403"); };
+  await h.run("refreshTerminalCenter()");
+  assert.equal(h.elements.get("#tc-seats").textContent, "授权状态未读取", "the guest line is what it was before the convergence");
+  assert.match(h.run("tcWorkspace()"), /data-act="tc-license-settings"/, "the jump is navigation, not a management action");
 });

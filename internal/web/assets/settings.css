@@ -74,8 +74,20 @@
 .settings-source-scan .f-hint { flex-basis: 100%; }
 .settings-source-scan .btn { min-height: 38px; }
 .settings-source-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+/* S1: the folded actions live in a details menu under 更多…; the destructive cluster
+   keeps a separated look inside the menu so 移除/删除 never read as ordinary rows. */
+.settings-source-more summary {
+  display: inline-flex; align-items: center; gap: 6px; cursor: pointer;
+  min-height: 30px; padding: 4px 12px; border: 1px solid var(--line); border-radius: var(--r-sm);
+  color: var(--muted); font-size: 12px; font-weight: 600; background: none; list-style: none;
+}
+.settings-source-more summary::-webkit-details-marker { display: none; }
+.settings-source-more summary::after { content: "▾"; color: var(--faint); font-size: 10px; }
+.settings-source-more[open] > summary { color: var(--gold); border-color: var(--gold); }
+.settings-source-more-list { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; flex-basis: 100%; padding-top: 2px; }
 /* Dropping an index is the only irreversible thing in the row, so it keeps its own separated cluster. */
 .settings-source-actions .settings-source-danger { margin-left: auto; padding-left: 12px; border-left: 1px solid var(--soft); }
+.settings-source-more-list .settings-source-danger { margin-left: 0; padding: 8px 0 0; border-left: 0; border-top: 1px solid var(--soft); flex-basis: 100%; display: flex; gap: 8px; flex-wrap: wrap; }
 .settings-test-result:not(:empty) { margin-top: 12px; }
 .settings-test-result .settings-note { margin-bottom: 0; }
 /* The allowed-roots list is a simple vertical stack of monospace paths; each one is
@@ -111,7 +123,11 @@
 .settings-disclaimer-list { margin: 14px 0; padding-left: 20px; color: var(--muted); font-size: 13px; line-height: 1.8; }
 .settings-disclaimer-list li + li { margin-top: 8px; }
 .settings-disclaimer-list strong { color: var(--text); }
+/* S5: long preamble folds — the details variants keep the body rhythm tight on open. */
+.settings-disclaimer-fold .settings-disclaimer-list, .settings-restore-note p { margin-top: 2px; }
 .settings-count-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin-top: 16px; }
+/* S3: the folded cover-fill bookkeeping row reuses the tile grid at a tighter rhythm. */
+.settings-cover-fill-details .settings-count-grid { margin-top: 4px; }
 .settings-count-grid > .settings-note { grid-column: 1 / -1; margin: 0; }
 .settings-count { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border: 1px solid var(--soft); border-radius: var(--r-sm); background: var(--surface); }
 .settings-count > span { color: var(--muted); font-size: 11px; }
@@ -156,6 +172,13 @@
   .settings-source-scan .btn { align-self: flex-start; }
   .settings-count-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+/* ≤980px 触控断点三件套（对齐 controller.css 的 pop 菜单）：更多菜单的开关与
+   菜单项命中区 44px、字号上调。放在 760 段之后，保证最窄屏也不回落到 36px。 */
+@media (max-width: 980px) {
+  .settings-source-more summary { min-height: 44px; font-size: 13px; }
+  .settings-source-more-list .btn { min-height: 44px; }
+  .settings-source-more summary::after { font-size: 12px; }
+}
 @media (prefers-reduced-motion: reduce) {
   .settings-page *, .settings-page *::before, .settings-page *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
@@ -183,3 +206,12 @@
 .settings-scan-prog .scan-bar > span { display: block; height: 100%; background: linear-gradient(90deg, var(--amber), var(--gold)); transition: width .4s; }
 .settings-scan-prog .scan-bar.indet > span { width: 35% !important; animation: scan-indet 1.1s ease-in-out infinite alternate; }
 @keyframes scan-indet { from { margin-left: 0; } to { margin-left: 65%; } }
+
+/* 接入信息卡：一行一个可达地址，右侧跟随复制按钮。 */
+.connect-list { display: flex; flex-direction: column; gap: 8px; margin: 10px 0; }
+.connect-list .connect-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r, 10px); background: var(--soft); }
+.connect-list .connect-row .mono { word-break: break-all; }
+/* 首条地址的二维码：浅色底板与内边距由 style.css 的 .qr-frame 统一给出，
+   这里只让底板按码宽收缩，不把整行卡片撑成一条白带。 */
+.connect-qr { width: fit-content; margin: 2px 0 4px; }
+.connect-qr .qr-svg { width: min(9.75rem, 58vw); }

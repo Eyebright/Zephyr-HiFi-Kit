@@ -169,6 +169,76 @@ test("overview rows show everything when the library is short", () => {
   assert.doesNotMatch(h.html("ov-recent"), /undefined|NaN/);
 });
 
+test("the recent card offers a frequent view and a paged single-track history drill", async () => {
+  const h = harness();
+  h.seedOverview(); h.columns = 6;
+  h.run("OV.data.top_albums = Array.from({ length: 50 }, (_, i) => ({ artist: '艺人', album: '专辑 ' + i, last_played_at: 900 - i, cover_hash: 'c' + i, track_count: 1, plays: 50 - i }))");
+  h.run("OV.recentTab = 'top'; paintOvRecent()");
+  const topHtml = h.html("ov-recent");
+  assert.match(topHtml, /aria-selected="true" data-act="ov-recent-tab" data-tab="top"/, "the 常听 chip selects");
+  assert.match(topHtml, /50 次播放/, "frequent cards show play counts instead of recency");
+  assert.match(topHtml, /data-act="ov-resume"/);
+  assert.match(topHtml, /data-act="ov-history-open"/);
+  h.override = (method, route) => {
+    if (method !== "GET" || !route.startsWith("/history?")) return undefined;
+    const offset = Number(new URLSearchParams(route.split("?")[1]).get("offset"));
+    if (offset === 0) return Array.from({ length: 20 }, (_, i) => ({ id: "h" + i, title: "曲目 " + i, artist: "艺人", album: "专辑", started_at: 500 - i }));
+    if (offset === 20) return [{ id: "h20", title: "曲目 20", artist: "艺人", album: "专辑", started_at: 480 }];
+    return [];
+  };
+  await h.run("ACT['ov-history-open']()");
+  await flush();
+  const historyRoutes = () => h.calls.filter(c => c.route.startsWith("/history?")).map(c => c.route);
+  assert.deepEqual(historyRoutes(), ["/history?limit=20&offset=0"]);
+  assert.match(h.html("ov-recent"), /data-act="ov-hist-more"/, "a full page offers the next window");
+  assert.match(h.html("ov-recent"), /不影响口味统计/, "the drill states hiding is cosmetic");
+  await h.run("ACT['ov-hist-more']()");
+  await flush();
+  assert.deepEqual(historyRoutes(), ["/history?limit=20&offset=0", "/history?limit=20&offset=20"]);
+  assert.doesNotMatch(h.html("ov-recent"), /data-act="ov-hist-more"/, "a short page ends the list");
+  await h.run("ACT['ov-hist-hide']({ id: 'h3' })");
+  await flush();
+  assert.ok(h.calls.some(c => c.method === "POST" && c.route === "/history/hide" && c.body && c.body.ids[0] === "h3"));
+  assert.doesNotMatch(h.html("ov-recent"), /data-id="h3"/, "a hidden row leaves the list at once");
+  h.run("ACT['ov-hist-back']()");
+  assert.match(h.html("ov-recent"), /ov-album-row/, "back returns to the album grid");
+});
+
+test("the history drill toggles the shortlist and never re-sorts locally", async () => {
+  const h = harness();
+  h.seedOverview(); h.columns = 6;
+  h.override = (method, route) => {
+    if (method !== "GET" || !route.startsWith("/history?")) return undefined;
+    // The server answers pinned-first; the rows below already lead with the
+    // pinned one, which is exactly the sequence the drill must render.
+    return [
+      { id: "hp1", track_id: "pk", title: "置顶曲", artist: "艺人", album: "专辑", started_at: 500, pinned: true },
+      { id: "hp2", track_id: "pu", title: "普通曲", artist: "艺人", album: "专辑", started_at: 490 }
+    ];
+  };
+  await h.run("ACT['ov-history-open']()");
+  await flush();
+  const html = () => h.html("ov-recent");
+  assert.match(html(), /data-act="ov-hist-pin" data-track="pk"/, "every row carries a pin toggle");
+  assert.equal((html().match(/ov-hist-flag/g) || []).length, 1, "only the server-flagged row wears the badge");
+  assert.match(html(), /data-act="ov-hist-pin" data-track="pk" aria-pressed="true"/);
+  assert.ok(html().indexOf('data-id="hp1"') < html().indexOf('data-id="hp2"'), "the server order renders untouched");
+  await h.run("ACT['ov-hist-pin']({ track: 'pu' })");
+  await flush();
+  assert.ok(h.calls.some(c => c.method === "POST" && c.route === "/history/pin" &&
+    c.body && c.body.track_id === "pu" && c.body.on === true), "a plain row pins on");
+  assert.equal((html().match(/ov-hist-flag/g) || []).length, 2, "the flag paints at once…");
+  assert.ok(html().indexOf('data-id="hp1"') < html().indexOf('data-id="hp2"'), "…but the rows stay put, the reorder rides the next GET");
+  await h.run("ACT['ov-hist-pin']({ track: 'pk' })");
+  await flush();
+  assert.ok(h.calls.some(c => c.method === "POST" && c.route === "/history/pin" &&
+    c.body && c.body.track_id === "pk" && c.body.on === false), "the pinned row unpins off");
+  assert.equal((html().match(/ov-hist-flag/g) || []).length, 1, "only the freshly unpinned badge leaves");
+  const pins = h.calls.filter(c => c.route === "/history/pin");
+  assert.deepEqual(pins.map(c => c.body.track_id), ["pu", "pk"]);
+  assert.doesNotMatch(html(), /undefined|NaN/);
+});
+
 test("a resize re-aligns the mounted overview row", () => {
   const h = harness();
   h.seedOverview(); h.columns = 6;

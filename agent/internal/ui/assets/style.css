@@ -121,11 +121,19 @@ h4 { margin: 0 0 10px; color: var(--muted); font-size: 12px; font-weight: 600; }
   background: var(--panel2); color: var(--text); font-size: 13px; max-width: 300px;
 }
 .np-device select:disabled { opacity: .45; cursor: not-allowed; }
+.np-sleep { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.np-sleep label { color: var(--muted); font-size: 13px; flex: none; }
+.np-sleep select { max-width: 84px; }
+.np-sleep .btn { padding: 5px 12px; font-size: 13px; }
+.np-sleep .hint { font-size: 12px; }
+.np-sleep-hint { margin-top: 2px; }
+.np-queue-jump { padding: 3px 10px; font-size: 12px; flex: none; }
+.np-queue-jump:disabled { opacity: .45; cursor: not-allowed; }
 .np-queue-section { margin-top: 18px; padding-top: 15px; border-top: 1px solid var(--line); }
 .np-queue-section .sub-head { margin-bottom: 10px; }
 .np-queue-list { display: flex; flex-direction: column; gap: 5px; max-height: 230px; overflow: auto; }
 .np-queue-item {
-  display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; align-items: center; gap: 10px;
+  display: grid; grid-template-columns: 36px minmax(0, 1fr) auto auto; align-items: center; gap: 10px;
   padding: 7px 10px; background: var(--panel2); border: 1px solid transparent; border-radius: 8px; font-size: 13px;
 }
 .np-queue-item.current { border-color: rgba(76,194,255,.45); background: rgba(76,194,255,.08); }
@@ -135,6 +143,8 @@ h4 { margin: 0 0 10px; color: var(--muted); font-size: 12px; font-weight: 600; }
 .np-queue-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .np-queue-artist { color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .np-queue-duration { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+/* P2-4: the recent-history rows reuse the queue item look, capped shorter. */
+.np-history-list { max-height: 178px; }
 .np-hint { margin-top: 12px; }
 
 .components .section-head { align-items: flex-start; }
@@ -277,7 +287,7 @@ input[type="range"]::-moz-range-track { height: 6px; border-radius: 4px; backgro
 @media (max-width: 480px) {
   .eyebrow { display: none; }
   .np-controls { flex-wrap: wrap; }
-  .np-queue-item { grid-template-columns: 32px minmax(0, 1fr); }
+  .np-queue-item { grid-template-columns: 32px minmax(0, 1fr) auto; }
   .np-queue-duration { display: none; }
   .np-queue-cover { width: 32px; height: 32px; }
   .sys-kv { grid-template-columns: 1fr; }

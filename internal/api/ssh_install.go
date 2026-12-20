@@ -27,11 +27,17 @@ var (
 // It never stores credentials or the registration token.
 type sshInstallJob struct {
 	mu      sync.Mutex
-	State   string        `json:"state"` // running | done | failed
-	Steps   []sshJobStep  `json:"steps"`
-	Error   string        `json:"error,omitempty"`
-	Created time.Time     `json:"-"`
-	cur     int           `json:"-"`
+	State   string       `json:"state"` // running | done | failed
+	Steps   []sshJobStep `json:"steps"`
+	Error   string       `json:"error,omitempty"`
+	Created time.Time    `json:"-"`
+	cur     int          `json:"-"`
+	// A successful install leaves the freshly provisioned agent un-authorized: it
+	// registers over its own connection but the operator must approve it before it
+	// joins update convergence. The completion response carries this as a
+	// machine-readable flag so the console can prompt for authorization instead of
+	// assuming the terminal is ready.
+	awaitAuth bool
 }
 
 type sshJobStep struct {
@@ -84,6 +90,10 @@ func (j *sshInstallJob) finish(err error) {
 		return
 	}
 	j.State = "done"
+	// Install succeeded; the agent still has to be authorized by the operator
+	// before it participates in anything (convergence, play). Flag it so the
+	// wizard's final screen can point at the authorize action.
+	j.awaitAuth = true
 }
 
 func (j *sshInstallJob) snapshot() map[string]any {
@@ -91,7 +101,12 @@ func (j *sshInstallJob) snapshot() map[string]any {
 	defer j.mu.Unlock()
 	steps := make([]sshJobStep, len(j.Steps))
 	copy(steps, j.Steps)
-	return map[string]any{"state": j.State, "steps": steps, "error": j.Error}
+	return map[string]any{
+		"state":                  j.State,
+		"steps":                  steps,
+		"error":                  j.Error,
+		"awaiting_authorization": j.State == "done" && j.awaitAuth,
+	}
 }
 
 func sshTarget(host, user, password, key, passphrase string, port int) (remote.Target, error) {
