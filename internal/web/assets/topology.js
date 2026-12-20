@@ -3,7 +3,6 @@
 I18n.register("topology", {
   title: ["设备拓扑", "裝置拓撲", "Device topology"],
   listTitle: ["播放设备", "播放裝置", "Playback devices"],
-  intro: ["服务端、终端与其输出设备的连接关系。", "伺服器、終端與其輸出裝置的連線關係。", "How the server, its terminals and their outputs connect."],
   mapBtn: ["拓扑", "拓撲", "Map"],
   listBtn: ["列表", "列表", "List"],
   refresh: ["刷新", "重新整理", "Refresh"],
