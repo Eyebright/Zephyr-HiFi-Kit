@@ -44,6 +44,7 @@ func main() {
 	}
 
 	console := ui.New(c)
+	console.SetReadonlyAuth(cfg.LocalReadonlyAuth)
 	srv := &http.Server{Addr: cfg.ListenAddr, Handler: console.Handler()}
 	remote := remotecontrol.New(remotecontrol.Config{
 		Enabled: cfg.RemoteControl,
