@@ -190,7 +190,7 @@ test("renders the real queue with per-row jump controls (T15)", () => {
   const h = harness();
   seed(h);
   h.run("renderQueue()");
-  assert.equal(h.el("np-queue").textContent, "第 1 / 2 首");
+  assert.equal(h.el("np-queue").textContent, "第 1 / 2 首 · 顺序播放");
   assert.equal(h.el("np-queue-list").children.length, 2);
   assert.match(h.el("np-queue-list").children[0].className, /current/);
   assert.equal(h.el("np-prev").disabled, true);
@@ -201,6 +201,22 @@ test("renders the real queue with per-row jump controls (T15)", () => {
   assert.equal(jumps[0].textContent, "播放");
   assert.equal(jumps[0].title, "从该曲目开始播放");
   assert.ok(!h.el("np-queue-list").children[1].innerHTML.includes("<img src=x"));
+});
+
+test("the console names the playback mode and wraps prev/next in shuffle", () => {
+  const h = harness();
+  seed(h);
+  h.run(`lastQueue = Object.assign({}, lastQueue, { mode: "shuffle" });`);
+  h.run("renderQueue()");
+  assert.equal(h.el("np-queue").textContent, "第 1 / 2 首 · 随机播放");
+  assert.equal(h.el("np-prev").disabled, false, "shuffle prev wraps from the first entry");
+  assert.equal(h.el("np-next").disabled, false);
+  assert.equal(h.el("np-prev").title, "<img src=x onerror=alert(1)>");
+  h.run("lastQueue = Object.assign({}, lastQueue, { position: 1 }); renderQueue()");
+  assert.equal(h.el("np-next").disabled, false, "shuffle next wraps from the last entry");
+  assert.equal(h.el("np-next").title, "Track A");
+  h.run("lastQueue = Object.assign({}, lastQueue, { mode: 'sequence' }); renderQueue()");
+  assert.equal(h.el("np-next").disabled, true, "sequential still stops at the last entry");
 });
 
 test("jump posts the row index to the local API", async () => {

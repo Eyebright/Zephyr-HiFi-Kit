@@ -533,6 +533,7 @@ function renderQueue() {
   const q = model.queue;
   const tracks = q && Array.isArray(q.tracks) ? q.tracks : [];
   const pos = q ? Math.max(0, Number(q.position) || 0) : 0;
+  const shuffled = !!q && q.mode === "shuffle";
   const signature = JSON.stringify([q && q.updated_at, pos, q && q.mode, tracks.map(t => [t.track_id, t.title, t.cover_hash, t.missing])]);
   const list = $("queue-list");
   if (signature !== model.queueSignature) {
@@ -541,7 +542,7 @@ function renderQueue() {
     tracks.forEach((track, index) => {
       const row = document.createElement("button");
       row.type = "button";
-      row.className = `queue-row${index === pos ? " current" : ""}`;
+      row.className = `queue-row${index === pos ? " current" : ""}${shuffled ? " shuffled" : ""}`;
       row.disabled = !!track.missing || !model.playback.connected || model.controlBusy;
       row.setAttribute("aria-label", `播放第 ${index + 1} 首：${track.title || track.track_id}`);
       row.appendChild(makeQueueThumb(track));
@@ -556,7 +557,9 @@ function renderQueue() {
       title.textContent = track.title || track.track_id;
       const sub = document.createElement("span");
       sub.className = "queue-sub";
-      sub.textContent = [track.artist, track.album].filter(Boolean).join(" · ") || (track.missing ? "曲目已丢失" : "—");
+      const subParts = [track.artist, track.album].filter(Boolean);
+      if (shuffled) subParts.push("随机播放中");
+      sub.textContent = subParts.join(" · ") || (track.missing ? "曲目已丢失" : "—");
       info.append(title, sub);
       row.appendChild(info);
       const duration = document.createElement("span");

@@ -947,6 +947,64 @@ func TestShuffleEnqueueKeepsOrderAndAppendsToTail(t *testing.T) {
 	}
 }
 
+func TestReshuffleQueueAnchorsCurrentAndRerolls(t *testing.T) {
+	old := shuffleShuffle
+	calls := 0
+	shuffleShuffle = func(n int, swap func(i, j int)) {
+		calls++
+		if calls == 1 {
+			for i, j := 0, n-1; i < j; i, j = i+1, j-1 { // first roll: reverse
+				swap(i, j)
+			}
+		}
+		// second roll leaves the remaining order untouched so the two
+		// permutations are guaranteed to differ
+	}
+	t.Cleanup(func() { shuffleShuffle = old })
+	h := setup(t)
+	nodeID, _ := h.register(t, "reshuffle", true)
+	devKey := makeDeviceKey(nodeID, "default")
+	ids := h.addTracks(t, "a", "b", "c", "d")
+	list := []string{ids["a"], ids["b"], ids["c"], ids["d"]}
+	if err := h.srv.SetQueue(nodeID, list, 0); err != nil {
+		t.Fatal(err)
+	}
+	q, err := h.srv.SetQueueMode(nodeID, QueueModeShuffle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := []string{ids["a"], ids["d"], ids["c"], ids["b"]}
+	if !equalStrings(queueIDs(q), first) || q.Position != 0 {
+		t.Fatalf("initial shuffle = %v pos=%d", queueIDs(q), q.Position)
+	}
+	// Move the cursor without changing the materialised order so the reshuffle
+	// has to anchor a non-first entry and reset the cursor to the front.
+	if err := h.srv.SetQueue(nodeID, first, 2); err != nil {
+		t.Fatal(err)
+	}
+	current := first[2] // c
+	q, err = h.srv.ReshuffleQueue(nodeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{ids["c"], ids["a"], ids["d"], ids["b"]}
+	if q.Mode != QueueModeShuffle || q.Position != 0 || !equalStrings(queueIDs(q), want) || len(q.ShuffleOrder) != 0 {
+		t.Fatalf("reshuffle = %v pos=%d mode=%s order=%v, want %v", queueIDs(q), q.Position, q.Mode, q.ShuffleOrder, want)
+	}
+	if queueIDs(q)[0] != current {
+		t.Fatalf("reshuffle lost the current anchor: %v current=%s", queueIDs(q), current)
+	}
+	mode, order, pos := storedQueueMeta(t, h, devKey)
+	if mode != QueueModeShuffle || len(order) != 0 || pos != 0 || !equalStrings(storedQueueIDs(t, h, devKey), want) {
+		t.Fatalf("stored reshuffle mode=%q order=%v pos=%d ids=%v", mode, order, pos, storedQueueIDs(t, h, devKey))
+	}
+	// Plain shuffle remains idempotent after a reshuffle.
+	again, err := h.srv.SetQueueMode(nodeID, QueueModeShuffle)
+	if err != nil || !equalStrings(queueIDs(again), want) || again.Position != 0 {
+		t.Fatalf("plain shuffle after reshuffle re-rolled: %+v %v", again, err)
+	}
+}
+
 func TestLegacyShuffleOrderMaterialisesBeforeEdits(t *testing.T) {
 	h := setup(t)
 	nodeID, _ := h.register(t, "legacy-edits", true)

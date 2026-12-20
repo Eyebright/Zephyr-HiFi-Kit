@@ -30,6 +30,7 @@ let lastSleep = null;
 // jump), matching the server console language set zh-CN / zh-TW / en.
 const UI_STRINGS = {
   "zh-CN": {
+    modeSequence: "顺序播放", modeLoopAll: "列表循环", modeLoopOne: "单曲循环", modeShuffle: "随机播放",
     sleepLabel: "定时睡眠", sleepSet: "设置", sleepCancel: "取消",
     sleepOff: "未设置睡眠定时", sleepAt: "{time} 后停止播放", sleepLeft: "剩 {mins} 分钟",
     sleepLocal: "本地", sleepServer: "服务端",
@@ -41,6 +42,7 @@ const UI_STRINGS = {
     historyJustNow: "刚刚", historyMinAgo: "{mins} 分钟前", historyHourAgo: "{hours} 小时前", historyDayAgo: "{days} 天前",
   },
   "zh-TW": {
+    modeSequence: "順序播放", modeLoopAll: "清單循環", modeLoopOne: "單曲循環", modeShuffle: "隨機播放",
     sleepLabel: "定時睡眠", sleepSet: "設定", sleepCancel: "取消",
     sleepOff: "未設定睡眠定時", sleepAt: "{time} 後停止播放", sleepLeft: "剩 {mins} 分鐘",
     sleepLocal: "本機", sleepServer: "伺服器",
@@ -52,6 +54,7 @@ const UI_STRINGS = {
     historyJustNow: "剛剛", historyMinAgo: "{mins} 分鐘前", historyHourAgo: "{hours} 小時前", historyDayAgo: "{days} 天前",
   },
   en: {
+    modeSequence: "Sequential", modeLoopAll: "Repeat all", modeLoopOne: "Repeat one", modeShuffle: "Shuffle",
     sleepLabel: "Sleep timer", sleepSet: "Set", sleepCancel: "Cancel",
     sleepOff: "No sleep timer", sleepAt: "stops at {time}", sleepLeft: "{mins} min left",
     sleepLocal: "local", sleepServer: "server",
@@ -74,6 +77,11 @@ function t(key, vars) {
   if (s == null) return key;
   Object.keys(vars || {}).forEach((k) => { s = s.replace("{" + k + "}", vars[k]); });
   return s;
+}
+
+function queueModeLabel(mode) {
+  const keys = { sequence: "modeSequence", loop_all: "modeLoopAll", loop_one: "modeLoopOne", shuffle: "modeShuffle" };
+  return t(keys[mode] || "modeSequence");
 }
 
 function esc(s) {
@@ -782,13 +790,15 @@ function renderQueue() {
   const pos = Math.max(0, Math.min(Number(q && q.position) || 0, Math.max(0, tracks.length - 1)));
   const blocked = playbackBlocked();
   const conn = !!(lastPlayback && lastPlayback.connected);
-  $("np-queue").textContent = tracks.length ? `第 ${pos + 1} / ${tracks.length} 首` : "";
+  const mode = (q && q.mode) || "sequence";
+  const wraps = mode === "loop_all" || mode === "shuffle";
+  $("np-queue").textContent = tracks.length ? `第 ${pos + 1} / ${tracks.length} 首 · ${queueModeLabel(mode)}` : queueModeLabel(mode);
   renderSleep(lastSleep);
   const prev = $("np-prev"), next = $("np-next");
-  prev.disabled = blocked || npActionBusy || !conn || tracks.length === 0 || pos <= 0;
-  next.disabled = blocked || npActionBusy || !conn || tracks.length === 0 || pos >= tracks.length - 1;
-  prev.title = tracks.length && pos > 0 ? tracks[pos - 1].title || "" : "上一首";
-  next.title = tracks.length && pos < tracks.length - 1 ? tracks[pos + 1].title || "" : "下一首";
+  prev.disabled = blocked || npActionBusy || !conn || tracks.length === 0 || (!wraps && pos <= 0);
+  next.disabled = blocked || npActionBusy || !conn || tracks.length === 0 || (!wraps && pos >= tracks.length - 1);
+  prev.title = tracks.length && (pos > 0 || wraps) ? tracks[(pos - 1 + tracks.length) % tracks.length].title || "" : "上一首";
+  next.title = tracks.length && (pos < tracks.length - 1 || wraps) ? tracks[(pos + 1) % tracks.length].title || "" : "下一首";
 
   const signature = JSON.stringify([
     q && q.updated_at, pos, q && q.mode, lastIdentity && lastIdentity.server_url,

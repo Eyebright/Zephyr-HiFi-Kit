@@ -4860,9 +4860,9 @@ async function queueAfter(deviceKey) {
 // PLY.addWin so a re-open or a library change can invalidate it wholesale.
 const ADD_PAGE_SIZE = 200;
 function newAddWindow() { return { items: [], total: 0, loaded: false, busy: false, error: false, q: "", seq: 0 }; }
-const PLY = { deviceKey: "", nodeId: "", dragging: false, volDrag: false, addOpen: false, addTab: "tracks", addBusy: false, addSel: new Set(), addWin: newAddWindow(), addTimer: 0, handoffOpen: false, handoffBusy: false, eqOpen: false, eq: null, eqSaveTimer: 0, eqBusy: false, qRange: { from: 0, to: 0 }, qRowH: 0, qCur: "", qData: null, qRaf: 0, qHtml: "" };
+const PLY = { deviceKey: "", nodeId: "", dragging: false, volDrag: false, addOpen: false, addTab: "tracks", addBusy: false, addSel: new Set(), addWin: newAddWindow(), addTimer: 0, handoffOpen: false, handoffBusy: false, reshuffleBusy: false, eqOpen: false, eq: null, eqSaveTimer: 0, eqBusy: false, qRange: { from: 0, to: 0 }, qRowH: 0, qCur: "", qData: null, qRaf: 0, qHtml: "" };
 async function openPlayer(deviceKey) {
-  PLY.dragging = false; PLY.volDrag = false; PLY.addOpen = false; PLY.addTab = "tracks"; PLY.addBusy = false; PLY.addSel = new Set(); PLY.handoffOpen = false; PLY.handoffBusy = false;
+  PLY.dragging = false; PLY.volDrag = false; PLY.addOpen = false; PLY.addTab = "tracks"; PLY.addBusy = false; PLY.addSel = new Set(); PLY.handoffOpen = false; PLY.handoffBusy = false; PLY.reshuffleBusy = false;
   clearTimeout(PLY.addTimer); PLY.addWin = newAddWindow();
   PLY.qRange = { from: 0, to: 0 }; PLY.qRowH = 0; PLY.qCur = ""; PLY.qData = null;
   openModal(`${icon("sliders", 18)} ${appH("m864")}`, `<div id="ply-body" class="ply-body">${empty("refresh", appT("m865"), "", true)}</div>`, "", {
@@ -4918,6 +4918,7 @@ function playerShell() {
       <div class="spacer"></div>
       <button class="btn xs ghost ${PLY.addOpen ? "active" : ""}" id="ply-add-toggle" data-act="ply-add-toggle" aria-controls="ply-add" aria-expanded="${PLY.addOpen}">${icon(PLY.addOpen ? "minus" : "plus", 12)} ${appH("m870")}</button>
       <button class="btn xs ghost" id="ply-handoff-toggle" data-act="ply-handoff-toggle" aria-controls="ply-handoff" aria-expanded="false">${icon("send", 12)} ${appH("plyHandoff")}</button>
+      <button class="btn xs ghost" id="ply-reshuffle" data-act="ply-reshuffle" hidden>${icon("refresh", 12)} ${appH("plyReshuffle")}</button>
       <button class="btn xs ghost" id="ply-save" data-act="ply-save">${icon("layers", 12)} ${appH("m871")}</button>
       <button class="btn xs ghost" data-act="queue-clear" data-id="${esc(deviceKey)}">${icon("trash", 12)} ${appH("m872")}</button>
     </div>
@@ -5254,11 +5255,17 @@ function paintPlayerLive() {
     pp.setAttribute("aria-label", label);
   }
   const prev = $("#ply-prev"), next = $("#ply-next"), stop = $("#ply-stop");
-  if (prev) prev.disabled = !connected || !tracks.length;
-  if (next) next.disabled = !connected || !tracks.length || pos >= tracks.length - 1;
-  if (stop) stop.disabled = !hasTrack && !p.session_id;
   const mode = q.mode || "sequence";
+  const wraps = mode === "loop_all" || mode === "shuffle";
+  if (prev) prev.disabled = !connected || !tracks.length || (!wraps && pos <= 0);
+  if (next) next.disabled = !connected || !tracks.length || (!wraps && pos >= tracks.length - 1);
+  if (stop) stop.disabled = !hasTrack && !p.session_id;
   paintModePopover("ply", mode, connected);
+  const reshuffle = $("#ply-reshuffle");
+  if (reshuffle) {
+    reshuffle.hidden = mode !== "shuffle";
+    reshuffle.disabled = !connected || !tracks.length || PLY.reshuffleBusy;
+  }
   paintDeviceMenu("ply", deviceKey, !PB.loaded || PB.devicesError || !PB.devices.length);
   for (const selector of ["#ply-add-toggle", "#ply-save"]) { const el = $(selector); if (el) el.disabled = !connected; }
   paintPlayerAddToggle();
@@ -5396,11 +5403,11 @@ function playerQueueList(deviceKey, q, connected = false, from = 0, to = ((q && 
   // A drag permutes the visible rows while the server keeps its own order, so
   // the row actions stay bound to the original index and only the painting moves.
   const src = q.dragOrder || null;
-  // The shuffled flag rides every row: the drag gate below needs it per pointer
-  // down anyway, and the badge tells the listener why the handle refuses them.
+  // The shuffle badge tells the listener the visible order is a shuffled
+  // playback order they can still drag to adjust.
   const shuffled = (q.mode || "sequence") === "shuffle";
   return `<div class="q-list">` + tracks.slice(from, to).map((t, k) => { const v = from + k, i = src ? src[v] : v, cur = v === pos; return `
-    <div class="q-row ${cur ? "cur" : ""}${i === QD.idx && QD.on ? " q-drag" : ""}" data-idx="${i}" data-connected="${connected ? "1" : "0"}"${shuffled ? ' data-shuffled="1"' : ""}>
+    <div class="q-row ${cur ? "cur" : ""}${i === QD.idx && QD.on ? " q-drag" : ""}" data-idx="${i}" data-connected="${connected ? "1" : "0"}">
       <span class="q-idx mono">${cur ? icon("speaker", 12) : v + 1}</span>
       <span class="q-info">
         ${queueTrackTitle(t)}
@@ -5658,13 +5665,6 @@ function onQueuePointerDown(e) {
   const q = S.nodeQueue[PLY.deviceKey] || {};
   const tracks = q.tracks || [];
   if (!Number.isInteger(hit.idx) || hit.idx < 0 || hit.idx >= tracks.length || tracks.length < 2) return;
-  // Shuffling owns the order, so a drag refusal must still be one tap from a
-  // solution: the toast's action switches the queue back to sequential, reusing
-  // the undo affordance already wired through .t-undo.
-  if ((q.mode || "sequence") === "shuffle") {
-    toast(appT("plyShuffleReject"), "warn", { undo: () => ACT["pb-mode-set"]({ mode: "sequence" }), undoText: appT("plySwitchSequential") });
-    return;
-  }
   queueDragRelease();
   QD.armed = true; QD.idx = hit.idx; QD.at = hit.idx; QD.count = tracks.length;
   QD.y = Number(e.clientY) || 0; QD.anchor = QD.y; QD.pointer = e.pointerId;
@@ -6272,7 +6272,24 @@ Object.assign(ACT, {
       if (inConsole && PLY.deviceKey === deviceKey) paintPlayerLive();
     } catch (e) { toast(e.message, "err"); paintPlayerBar(); }
   },
-  "ply-save": () => plySaveQueue()
+  "ply-save": () => plySaveQueue(),
+  "ply-reshuffle": async () => {
+    const deviceKey = PLY.deviceKey || PB.deviceKey;
+    const target = requirePlaybackDevice(deviceKey); if (!target || PLY.reshuffleBusy) return;
+    PLY.reshuffleBusy = true;
+    paintPlayerLive();
+    try {
+      const r = await api("POST", `/nodes/${enc(target.id)}/queue/mode`, { mode: "shuffle", reshuffle: true, device_key: deviceKey });
+      if (r && Array.isArray(r.tracks)) S.nodeQueue[deviceKey] = r;
+      toast(appT("plyReshuffled"), "ok");
+      closeSleepPopovers();
+      await refreshPlayerBar();
+    } catch (e) { toast(e.message, "err"); }
+    finally {
+      PLY.reshuffleBusy = false;
+      if (PLY.deviceKey === deviceKey && $("#ply-body")) paintPlayerLive();
+    }
+  }
 });
 
 /* ================= CHANGE MAP ================= */

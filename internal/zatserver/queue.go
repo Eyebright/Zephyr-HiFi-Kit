@@ -404,6 +404,44 @@ func (s *Server) setQueueModeDevice(target playbackTarget, mode string) (QueueSt
 	return s.queueLocked(target)
 }
 
+// ReshuffleQueue rebuilds the materialised shuffle order, keeping the current
+// track anchored first while the remaining entries are Fisher-Yates shuffled
+// again. Plain SetQueueMode(shuffle) stays idempotent; this is the explicit
+// "re-roll" verb behind the console's reshuffle action.
+func (s *Server) ReshuffleQueue(nodeID string) (QueueState, error) {
+	return s.reshuffleDevice(s.activeTarget(nodeID))
+}
+
+func (s *Server) ReshuffleQueueDevice(nodeID, deviceKey string) (QueueState, error) {
+	target, err := s.resolveTarget(nodeID, deviceKey)
+	if err != nil {
+		return QueueState{}, err
+	}
+	return s.reshuffleDevice(target)
+}
+
+func (s *Server) reshuffleDevice(target playbackTarget) (QueueState, error) {
+	s.qmu.Lock()
+	defer s.qmu.Unlock()
+	row, err := s.loadQueue(target.DeviceKey)
+	if err != nil {
+		return QueueState{}, err
+	}
+	if row, err = s.materialiseShuffle(target.DeviceKey, row); err != nil {
+		return QueueState{}, err
+	}
+	ids, pos := row.IDs, row.Position
+	cur := ""
+	if pos >= 0 && pos < len(ids) {
+		cur = ids[pos]
+	}
+	ids, pos = shuffleAnchored(ids, cur), 0
+	if err := s.saveQueueFull(target.DeviceKey, ids, pos, QueueModeShuffle, nil); err != nil {
+		return QueueState{}, err
+	}
+	return s.queueLocked(target)
+}
+
 // startsIdle reports whether queue edits on this device should start playback:
 // the terminal is connected and this device is neither playing nor paused.
 func (s *Server) startsIdle(nodeID, deviceKey string) bool {
