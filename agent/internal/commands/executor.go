@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -36,6 +37,8 @@ type Executor struct {
 	playing     func() bool
 	playProtect func() bool
 	rebootPath  string
+	// hostOS gates the Linux-only agent-logs command; tests override it.
+	hostOS string
 
 	// agent-upgrade inputs. download fetches a distribution path from this
 	// agent's own server; arch/currentVersion enable the idempotency check that
@@ -62,6 +65,7 @@ func New(run systemctrl.Runner, serverURL string, playing, playProtect func() bo
 		playing:     playing,
 		playProtect: playProtect,
 		rebootPath:  "/var/run/reboot-required",
+		hostOS:      runtime.GOOS,
 	}
 }
 
@@ -119,6 +123,8 @@ func (e *Executor) Execute(ctx context.Context, cmd serverclient.Command) (resul
 		return e.aptSource(ctx, cmd.Params.Sources)
 	case "apt-install":
 		return e.aptInstall(ctx, cmd.Params.Packages)
+	case "agent-logs":
+		return e.agentLogs(ctx)
 	default:
 		return serverclient.CommandResult{Status: "err", Log: fmt.Sprintf("unknown command type %q", cmd.Type)}
 	}
