@@ -97,6 +97,16 @@ type PlaybackState struct {
 	Device     string `json:"device,omitempty"`
 }
 
+// SleepState is the effective sleep deadline for the playing device. A locally
+// armed deadline overrides the server-side timer (T15); the source tells the
+// console which side owns the visible deadline.
+type SleepState struct {
+	LocalStopAt  int64  `json:"local_stop_at"`
+	ServerStopAt int64  `json:"server_stop_at"`
+	StopAt       int64  `json:"stop_at"`
+	Source       string `json:"source,omitempty"` // local | server | "" when off
+}
+
 // Backend is everything the local UI needs from the agent core.
 type Backend interface {
 	Identity(ctx context.Context) Identity
@@ -141,4 +151,12 @@ type Backend interface {
 	PlaybackQueue(ctx context.Context) (serverclient.QueueState, error)
 	PlaybackNext(ctx context.Context) error
 	PlaybackPrev(ctx context.Context) error
+	// PlaybackJump starts the queue entry at index on the playing output.
+	PlaybackJump(ctx context.Context, index int) error
+	// The local sleep timer overrides the server-side one: arming locally clears
+	// the server deadline best-effort and fires even while the server is
+	// unreachable; CancelSleep clears both sides (T15).
+	SleepState(ctx context.Context) SleepState
+	SetSleepTimer(ctx context.Context, minutes int) (int64, error)
+	CancelSleep(ctx context.Context) error
 }

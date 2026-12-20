@@ -59,6 +59,13 @@ type Core struct {
 	compatAt     time.Time
 	compatKey    string
 	compatCached sysinfo.CompatibilityReport
+
+	// Local sleep timers (T15): device_key -> deadline, keyed like the server's
+	// playback_sleep_timer rows so one output never stacks two deadlines.
+	sleepMu      sync.Mutex
+	sleepStop    map[string]int64
+	sleepTimers  map[string]*time.Timer
+	sleepStopFn  func() error
 }
 
 // New builds the agent core from configuration.
@@ -85,7 +92,11 @@ func newCore(cfg config.Config, machineID string) (*Core, error) {
 	c := &Core{
 		cfg: cfg, st: st, sys: sysinfo.New(cfg.DataDir), ctl: ctl, run: run,
 		ex: ex, client: client, arch: arch, machineID: machineID,
+		sleepStop: make(map[string]int64, 2), sleepTimers: make(map[string]*time.Timer, 2),
 	}
+	// The sleep deadline stops playback through the same ZAT teardown the stop
+	// button uses; tests swap it for a recorder.
+	c.sleepStopFn = c.PlaybackStop
 	// Command executor uses a longer runner timeout for upgrades; os-check
 	// wraps its own 120s context. Playback gates read live DAC + cached policy.
 	cmdRun := systemctrl.ExecRunner{Timeout: 900 * time.Second}
@@ -861,6 +872,19 @@ func (c *Core) PlaybackPrev(ctx context.Context) error {
 		return fmt.Errorf("终端未注册，无服务端播放列表")
 	}
 	return c.client.QueuePrevDevice(ctx, s.NodeID, c.playbackDeviceKey(ctx))
+}
+
+// PlaybackJump starts the selected queue entry, the same verb the Android
+// console already offers (T15: the Linux local console gets it too).
+func (c *Core) PlaybackJump(ctx context.Context, index int) error {
+	s := c.st.Snapshot()
+	if !s.Registered {
+		return fmt.Errorf("终端未注册，无服务端播放列表")
+	}
+	if index < 0 {
+		return fmt.Errorf("队列位置无效")
+	}
+	return c.client.QueueJumpDevice(ctx, s.NodeID, c.playbackDeviceKey(ctx), index)
 }
 
 func (c *Core) playbackDeviceKey(ctx context.Context) string {

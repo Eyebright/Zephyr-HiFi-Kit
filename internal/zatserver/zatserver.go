@@ -32,6 +32,7 @@ import (
 	"hifihub/server/internal/dsp"
 	"hifihub/server/internal/library"
 	"hifihub/server/internal/localaudio"
+	"hifihub/server/internal/metrics"
 	"hifihub/server/internal/mqa"
 	"hifihub/server/internal/node"
 	"hifihub/server/internal/store"
@@ -460,6 +461,10 @@ type playState struct {
 	bitstream  decode.PCMFormat
 	bitPerfect bool
 	dsp        *dsp.Engine
+	// latency carries the T8 start-of-play milestones (decoder ready, first
+	// SETUP_ACK, first STATUS with BufferMS>0). The play path fills it in; the
+	// first buffered sample commits the stage timings to the /metrics histograms.
+	latency *metrics.PlayTimeline
 	// dlna is set for a renderer session: the pull stream the device was given and the
 	// position bookkeeping behind it. A renderer takes no frames, so nothing here is consulted
 	// by the pump — it is consulted by the poll that asks the device where it has got to.
@@ -902,6 +907,10 @@ func (s *Server) startPlayDevice(ctx context.Context, nodeID, trackID, deviceKey
 }
 
 func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, deviceKey string, startMS uint64, paused bool) (sessionID string, err error) {
+	// T8 start-of-play instrumentation: t0 is the moment the server takes the
+	// request. The timeline is only committed once every milestone is seen, so
+	// aborted or superseded plays never enter the histograms.
+	tl := metrics.BeginPlayTrack(nodeID)
 	s.libraryGate.RLock()
 	defer s.libraryGate.RUnlock()
 	e, target, err := s.resolveConnectedTarget(nodeID, deviceKey)
@@ -977,6 +986,7 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 	slog.Info("zat play decoder open", "node", nodeID, "track", trackID, "codec", track.Codec,
 		"format", dec.Format().Format, "rate", dec.Format().Rate, "channels", dec.Format().Channels,
 		"cue_start", track.CueStart, "cue_end", track.CueEnd)
+	tl.Mark(metrics.PlayStagePrepare)
 	dop, dsdRate := false, 0
 	if info, ok := dec.(interface {
 		DoP() bool
@@ -1029,7 +1039,7 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 	playCtx, cancel := context.WithCancel(context.Background())
 	ps := &playState{ctx: playCtx, cancel: cancel, done: make(chan struct{}), sessionID: sessionID, trackID: trackID,
 		deviceKey: target.DeviceKey, lockDevice: deviceKey != "", paused: paused, resumeCh: make(chan struct{}), seekWake: make(chan struct{}),
-		streamURL: remoteURL, remoteStream: remoteSource, releaseStream: revoke}
+		streamURL: remoteURL, remoteStream: remoteSource, releaseStream: revoke, latency: tl}
 	if dop {
 		total := dec.TotalSamples()
 		dur := 0
@@ -1506,6 +1516,9 @@ func (s *Server) awaitSetup(e *endpoint, ps *playState, setup zat.Setup, ctx con
 	}
 	select {
 	case ack := <-ackCh:
+		// T8: the first SETUP_ACK on the wire is the milestone; retries and
+		// fallback-ladder acks never overwrite it (Mark is first-write-wins).
+		ps.latency.Mark(metrics.PlayStageSetup)
 		if ack.OK {
 			e.mu.Lock()
 			if e.play == ps {

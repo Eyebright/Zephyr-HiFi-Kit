@@ -508,8 +508,17 @@ func (e *endpoint) refreshLocalPosition() (uint64, zat.State, bool) {
 	if err == nil && e.play != nil {
 		e.pts = pts
 	}
+	var ps *playState
+	if bufferMS > 0 {
+		ps = e.play
+	}
 	e.bufferMS, e.underruns = bufferMS, underruns
 	state := e.state
 	e.mu.Unlock()
+	// T8: the local sink's fill level stands in for the terminal's first
+	// BufferMS>0 STATUS, same as the remote path in acceptStatus.
+	if ps != nil {
+		ps.markFirstBuffered()
+	}
 	return pts, state, err == nil
 }

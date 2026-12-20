@@ -30,6 +30,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"hifihub/server/internal/dsp"
 )
 
 // version is stamped with -X main.version by the build, matching cmd/hifihub-mcp.
@@ -185,6 +187,10 @@ func usage() {
   mode <sequence|loop_all|loop_one|shuffle>  切换队列播放模式
   play <track_id>   直接点播某条曲目
   add <track_id>    把曲目排到队列末尾
+  playlist [ls]     列出服务端播放列表
+  playlist show <序号|名称|id>   查看列表内曲目
+  playlist play <序号|名称|id>   把列表推送到当前终端并播放
+  dsp               查看当前输出设备的 EQ/DSP 状态 (只读, 修改请在控制台)
   search <关键词>    在曲库里搜曲目, 给出可直接粘贴的 track_id
   seek <位置>        跳到指定位置, 支持 90 / 1:23 / 90000ms
   sleep [分钟]       定时停止播放, 省略分钟则取消
@@ -481,6 +487,10 @@ func cmdOnce(ctx context.Context, c *client, o runOpts) error {
 			return printStatus(ctx, c, st, o.json)
 		}
 		return printQueue(q, o.json)
+	case "playlist":
+		return cmdPlaylist(ctx, c, o)
+	case "dsp":
+		return cmdDSP(ctx, c, o)
 	case "nodes":
 		return cmdNodes(ctx, c, o.json)
 	case "devices":
@@ -629,6 +639,208 @@ func cmdPair(ctx context.Context, c *client) error {
 	fmt.Println()
 	_ = c.cancelPair(ctx)
 	return errors.New("等待配对超时")
+}
+
+// --- playlists (T18) ---
+
+// matchPlaylist resolves what a human got out of `playlist ls`: the row index,
+// the exact id, the exact name, an id prefix, or a name that matches exactly
+// once. An ambiguous substring deliberately fails instead of guessing.
+func matchPlaylist(rows []playlistRow, arg string) (string, bool) {
+	arg = strings.TrimSpace(arg)
+	if arg == "" {
+		return "", false
+	}
+	if n, err := strconv.Atoi(arg); err == nil && n >= 0 && n < len(rows) {
+		return rows[n].ID, true
+	}
+	// A numeric argument that is not a row index is a mistake, not a name:
+	// falling through would let a typo silently control another list.
+	if _, err := strconv.Atoi(arg); err == nil {
+		return "", false
+	}
+	for _, p := range rows {
+		if p.ID == arg {
+			return p.ID, true
+		}
+	}
+	for _, p := range rows {
+		if strings.EqualFold(p.Name, arg) {
+			return p.ID, true
+		}
+	}
+	// Prefix/substring guesses only count when exactly one row matches: two
+	// "pl-" ids or two names sharing the fragment must ask, not guess.
+	id, hits := "", 0
+	for _, p := range rows {
+		if strings.HasPrefix(p.ID, arg) {
+			id, hits = p.ID, hits+1
+		}
+	}
+	if hits == 1 {
+		return id, true
+	}
+	lower := strings.ToLower(arg)
+	id, hits = "", 0
+	for _, p := range rows {
+		if strings.Contains(strings.ToLower(p.Name), lower) {
+			id, hits = p.ID, hits+1
+		}
+	}
+	if hits == 1 {
+		return id, true
+	}
+	return "", false
+}
+
+func cmdPlaylist(ctx context.Context, c *client, o runOpts) error {
+	sub := strings.ToLower(argText(o.args, 0))
+	switch sub {
+	case "", "ls", "list":
+		rows, err := c.listPlaylists(ctx)
+		if err != nil {
+			return err
+		}
+		if o.json {
+			return dumpJSON(rows)
+		}
+		if len(rows) == 0 {
+			fmt.Println("还没有播放列表 (在服务端控制台创建)。")
+			return nil
+		}
+		for i, p := range rows {
+			fmt.Printf("  %2d  %-28s %3d 首", i, fallback(p.Name, p.ID), p.Count)
+			if p.UpdatedAt > 0 {
+				fmt.Printf("  %s", time.Unix(p.UpdatedAt, 0).Format("2006-01-02 15:04"))
+			}
+			fmt.Println()
+		}
+		fmt.Println("用 playlist show <序号|名称> 查看曲目, playlist play <序号|名称> 推送播放")
+		return nil
+	case "show", "play":
+		arg := strings.TrimSpace(strings.Join(o.args[1:], " "))
+		if arg == "" {
+			return fmt.Errorf("playlist %s 需要列表 (序号、名称或 id), 先看 playlist ls", sub)
+		}
+		rows, err := c.listPlaylists(ctx)
+		if err != nil {
+			return err
+		}
+		id, ok := matchPlaylist(rows, arg)
+		if !ok {
+			return fmt.Errorf("没有匹配 %q 的播放列表, 用 playlist ls 查看", arg)
+		}
+		d, err := c.getPlaylist(ctx, id)
+		if err != nil {
+			return err
+		}
+		if sub == "show" {
+			if o.json {
+				return dumpJSON(d)
+			}
+			printPlaylist(d)
+			return nil
+		}
+		st, err := c.statusTarget(ctx, o.node, o.device)
+		if err != nil {
+			return err
+		}
+		if err := c.pushPlaylist(ctx, id, st); err != nil {
+			return err
+		}
+		fmt.Printf("已推送播放列表 %s (%d 首)\n", fallback(d.Name, d.ID), len(d.Items))
+		return printStatus(ctx, c, st, o.json)
+	}
+	return errors.New("playlist 需要子命令 ls | show <列表> | play <列表>")
+}
+
+func printPlaylist(d playlistDetail) {
+	fmt.Printf("%s — %d 首\n", fallback(d.Name, d.ID), len(d.Items))
+	for i, t := range d.Items {
+		fmt.Printf("  %2d  %s", i, fallback(t.Title, "(未知曲目) "+t.TrackID))
+		if sub := strings.Join(compactList(t.Artist, t.Album), " / "); sub != "" {
+			fmt.Printf("  (%s)", sub)
+		}
+		if t.DurationMS > 0 {
+			fmt.Printf("  %s", fmtMS(t.DurationMS))
+		}
+		if t.Missing {
+			fmt.Print("  [已丢失]")
+		} else if !t.Decodable {
+			fmt.Print("  [不可解码]")
+		}
+		fmt.Println()
+	}
+	if len(d.Items) > 0 {
+		fmt.Printf("用 playlist play %s 推送到当前终端\n", fallback(d.Name, d.ID))
+	}
+}
+
+// --- dsp read view (T18) ---
+
+// cmdDSP renders the active EQ curve read-only. Writes stay adminScope on the
+// server, so this verb never posts: it exists to answer "is DSP actually on?".
+func cmdDSP(ctx context.Context, c *client, o runOpts) error {
+	st, err := c.statusTarget(ctx, o.node, o.device)
+	if err != nil {
+		return err
+	}
+	if st.deviceHW == "" {
+		return errors.New("dsp 需要设备的 hw 名: 用 -device hw:x,y 指定 (devices 可列出)")
+	}
+	d, err := c.deviceDSP(ctx, st)
+	if err != nil {
+		return err
+	}
+	if o.json {
+		return dumpJSON(d)
+	}
+	preset := ""
+	if vs, err := c.dspPresets(ctx); err == nil {
+		for _, v := range vs {
+			if v.ID == d.Preset {
+				preset = fallback(v.NameZH, v.NameEN)
+			}
+		}
+	}
+	state := "关闭"
+	if d.Enabled {
+		state = "启用"
+	}
+	fmt.Printf("终端 %s · 设备 %s — EQ %s\n", st.nodeID, st.deviceHW, state)
+	if d.Bypass {
+		fmt.Println("  当前会话旁通 (bit-perfect 或未进入解码链)")
+	}
+	mode := fallback(d.Mode, "graphic")
+	fmt.Printf("  模式: %s  前级: %+.1f dB", mode, d.Preamp)
+	if d.Preset != "" {
+		if preset != "" && preset != d.Preset {
+			fmt.Printf("  预设: %s (%s)", preset, d.Preset)
+		} else {
+			fmt.Printf("  预设: %s", d.Preset)
+		}
+	}
+	fmt.Println()
+	if mode == "peq" || len(d.Bands) == 0 {
+		if len(d.PEQ) == 0 {
+			fmt.Println("  无 PEQ 滤波器")
+			return nil
+		}
+		fmt.Printf("  PEQ %d 段:\n", len(d.PEQ))
+		for i, b := range d.PEQ {
+			fmt.Printf("    %2d  %-10s %8.1f Hz  %+5.1f dB  Q %.2f\n", i, fallback(b.Type, "peaking"), b.Freq, b.Gain, b.Q)
+		}
+		return nil
+	}
+	n := min(len(d.Bands), len(dsp.BandCenters))
+	for i := 0; i < n; i += 4 {
+		fmt.Printf("    ")
+		for j := i; j < min(i+4, n); j++ {
+			fmt.Printf("%6.0fHz %+5.1fdB  ", dsp.BandCenters[j], d.Bands[j])
+		}
+		fmt.Println()
+	}
+	return nil
 }
 
 // --- helpers ---

@@ -125,6 +125,9 @@ type PlayStatus struct {
 	PrefDevice       string       `json:"pref_device"`
 	PlayDevices      []PlayDevice `json:"play_devices"`
 	ConfiguredDevice string       `json:"configured_device"`
+	// SleepStopAt is the unix deadline of the server-side sleep timer for the
+	// active device, 0 when no timer is set.
+	SleepStopAt int64 `json:"sleep_stop_at"`
 }
 
 // QueueTrack is one server-side playlist entry with resolved library metadata.
@@ -517,6 +520,13 @@ func (c *Client) QueuePrevDevice(ctx context.Context, nodeID, deviceKey string) 
 func (c *Client) QueueJumpDevice(ctx context.Context, nodeID, deviceKey string, index int) error {
 	path := withDeviceKey("/nodes/"+nodeID+"/queue/jump", deviceKey)
 	return c.do(ctx, "POST", path, map[string]int{"index": index}, nil)
+}
+
+// CancelSleepDevice clears the server-side sleep timer for one output. A local
+// terminal timer overrides the server's, so arming one cancels the other; when
+// the server is unreachable this simply fails and the local timer stays armed.
+func (c *Client) CancelSleepDevice(ctx context.Context, nodeID, deviceKey string) error {
+	return c.do(ctx, "DELETE", withDeviceKey("/nodes/"+nodeID+"/sleep", deviceKey), nil, nil)
 }
 
 func withDeviceKey(path, deviceKey string) string {

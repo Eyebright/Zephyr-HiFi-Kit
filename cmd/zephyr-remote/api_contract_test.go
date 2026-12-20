@@ -22,6 +22,8 @@ type stubState struct {
 	pairCancels  int
 	pairPolls    int
 	pairCodeBody map[string]any
+	pushPath     string
+	pushBody     map[string]any
 }
 
 // newStubServer enforces the three header rules from internal/api/play_access.go
@@ -130,6 +132,55 @@ func newStubServer(t *testing.T) (*httptest.Server, *stubState) {
 		st.pairCancels++
 		st.mu.Unlock()
 		writeStubJSON(w, http.StatusOK, map[string]any{"ok": true})
+	})
+
+	// Playlists (T18): the play tier's CRUD minus the edits the remote must not do.
+	mux.HandleFunc("GET /api/v1/playlists", func(w http.ResponseWriter, _ *http.Request) {
+		writeStubJSON(w, http.StatusOK, []any{
+			map[string]any{"id": "pl-jazz", "name": "深夜爵士", "count": 2, "created_at": 1, "updated_at": 1766000000},
+			map[string]any{"id": "pl-commute", "name": "通勤", "count": 1, "created_at": 1, "updated_at": 1766000100},
+		})
+	})
+	mux.HandleFunc("GET /api/v1/playlists/{id}", func(w http.ResponseWriter, r *http.Request) {
+		if r.PathValue("id") == "pl-jazz" {
+			writeStubJSON(w, http.StatusOK, map[string]any{"id": "pl-jazz", "name": "深夜爵士", "count": 2, "items": []any{
+				map[string]any{"track_id": "t-1", "title": "夜航", "artist": "陈", "album": "蓝", "duration_ms": 210000, "codec": "flac", "decodable": true},
+				map[string]any{"track_id": "t-2", "title": "旧录", "missing": true},
+			}})
+			return
+		}
+		writeStubJSON(w, http.StatusOK, map[string]any{"id": r.PathValue("id"), "name": "通勤", "count": 1, "items": []any{
+			map[string]any{"track_id": "t-3", "title": "晨光", "decodable": true},
+		}})
+	})
+	mux.HandleFunc("POST /api/v1/playlists/{id}/push", func(w http.ResponseWriter, r *http.Request) {
+		if !gate(w, r) {
+			return
+		}
+		st.mu.Lock()
+		st.pushPath = r.URL.Path
+		st.pushBody = readBody(r)
+		st.mu.Unlock()
+		writeStubJSON(w, http.StatusOK, map[string]any{"ok": true})
+	})
+
+	// DSP read side (T18): GET only. The stub registers no PUT, so a client
+	// that tried to write the curve would fail the contract on the spot.
+	mux.HandleFunc("GET /api/v1/nodes/{id}/devices/{hw}/dsp", func(w http.ResponseWriter, r *http.Request) {
+		if r.PathValue("hw") == "hw:9,9" {
+			writeStubErr(w, http.StatusNotFound, "device_not_activated", "该设备未激活")
+			return
+		}
+		writeStubJSON(w, http.StatusOK, map[string]any{
+			"enabled": true, "preset": "bass", "preamp": -3, "mode": "graphic", "bypass": false,
+			"bands": []any{6, 6, 5, 4, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
+		})
+	})
+	mux.HandleFunc("GET /api/v1/dsp/presets", func(w http.ResponseWriter, _ *http.Request) {
+		writeStubJSON(w, http.StatusOK, []any{
+			map[string]any{"id": "flat", "name_zh": "平直", "name_en": "Flat", "preamp": 0},
+			map[string]any{"id": "bass", "name_zh": "低音增强", "name_en": "Bass boost", "preamp": -3},
+		})
 	})
 
 	srv := httptest.NewServer(mux)
