@@ -1131,6 +1131,18 @@ CREATE TABLE IF NOT EXISTS play_history (
 );
 CREATE INDEX IF NOT EXISTS idx_history_at ON play_history(started_at);
 
+-- recent_pins is the shortlist tail of the history drill (P1-3): kind-keyed so
+-- track pins land today (kind='track', key=track id) and album/artist pins can
+-- join later without a new table. Pinned rows survive the soft history clear
+-- (play_history keeps its rows anyway) and are re-frozen into the list order
+-- every time GET /history runs.
+CREATE TABLE IF NOT EXISTS recent_pins (
+  kind      TEXT NOT NULL,
+  key       TEXT NOT NULL,
+  pinned_at INTEGER NOT NULL,
+  PRIMARY KEY (kind, key)
+);
+
 CREATE TABLE IF NOT EXISTS listen_daily (
   history_id     TEXT NOT NULL REFERENCES play_history(id) ON DELETE CASCADE,
   day            INTEGER NOT NULL,
