@@ -458,6 +458,20 @@ func (l *localOutput) position() (uint64, error) {
 	return base + pos, nil
 }
 
+// bufferStats projects the sink's own fill level and starvation count into the
+// same endpoint fields a remote terminal fills through its STATUS frames. A
+// sink that does not watch its feed reports zeros, as before.
+func (l *localOutput) bufferStats() (int, int) {
+	l.mu.Lock()
+	sink := l.sink
+	l.mu.Unlock()
+	bs, ok := sink.(localaudio.BufferSink)
+	if !ok {
+		return 0, 0
+	}
+	return bs.BufferMS(), int(bs.Underruns())
+}
+
 func (l *localOutput) stop() {
 	l.opMu.Lock()
 	defer l.opMu.Unlock()
@@ -489,10 +503,12 @@ func (e *endpoint) refreshLocalPosition() (uint64, zat.State, bool) {
 	}
 	e.srv.syncLocalDevices(e)
 	pts, err := e.local.position()
+	bufferMS, underruns := e.local.bufferStats()
 	e.mu.Lock()
 	if err == nil && e.play != nil {
 		e.pts = pts
 	}
+	e.bufferMS, e.underruns = bufferMS, underruns
 	state := e.state
 	e.mu.Unlock()
 	return pts, state, err == nil

@@ -77,17 +77,24 @@ type waveOutSink struct {
 	handle uintptr
 	event  uintptr
 	align  uint16
+	rate   int
 
-	mu         sync.Mutex
-	slots      chan struct{}
-	queued     []*queuedWaveBuffer
-	closedCh   chan struct{}
-	reaperDone chan struct{}
-	resetDone  chan struct{}
-	generation uint64
-	closed     bool
-	paused     bool
-	volume     int
+	mu          sync.Mutex
+	slots       chan struct{}
+	queued      []*queuedWaveBuffer
+	queuedBytes int
+	closedCh    chan struct{}
+	reaperDone  chan struct{}
+	resetDone   chan struct{}
+	generation  uint64
+	closed      bool
+	paused      bool
+	volume      int
+	// primed marks that at least one buffer has been written since open/reset;
+	// an underrun is a Write that finds every buffer already consumed, which
+	// only means something once the stream has started feeding.
+	primed    bool
+	underruns uint64
 }
 
 func available() bool { return true }
@@ -124,7 +131,7 @@ func newSink(device string, rate, channels, volume int) (Sink, error) {
 		return nil, fmt.Errorf("打开音频输出「%s」失败（winmm %d）", label, code)
 	}
 	s := &waveOutSink{
-		handle: handle, event: event, align: align, volume: volume,
+		handle: handle, event: event, align: align, rate: rate, volume: volume,
 		slots: make(chan struct{}, waveBufferCount), reaperDone: make(chan struct{}),
 		closedCh: make(chan struct{}),
 	}
@@ -179,6 +186,10 @@ func (s *waveOutSink) Write(pcm []byte) error {
 		s.slots <- struct{}{}
 		return ErrStopped
 	}
+	if s.starvedLocked() {
+		s.underruns++
+	}
+	s.primed = true
 	code, _, _ := waveOutPrepareHeader.Call(s.handle, uintptr(unsafe.Pointer(header)), uintptr(unsafe.Sizeof(*header)))
 	if code != 0 {
 		s.mu.Unlock()
@@ -194,6 +205,7 @@ func (s *waveOutSink) Write(pcm []byte) error {
 		return fmt.Errorf("写入本地音频失败（winmm %d）", code)
 	}
 	s.queued = append(s.queued, buffer)
+	s.queuedBytes += len(pcm)
 	s.mu.Unlock()
 	_, _, _ = setEvent.Call(s.event)
 	return nil
@@ -209,9 +221,13 @@ func (s *waveOutSink) reap() {
 		for _, buffer := range s.queued {
 			if buffer.header.flags&waveHeaderDone != 0 {
 				done = append(done, buffer)
+				s.queuedBytes -= len(buffer.pcm)
 			} else {
 				keep = append(keep, buffer)
 			}
+		}
+		if s.queuedBytes < 0 {
+			s.queuedBytes = 0
 		}
 		s.queued = keep
 		resetDone := s.resetDone
@@ -268,6 +284,8 @@ func (s *waveOutSink) Resume() error {
 		return fmt.Errorf("继续本地音频失败（winmm %d）", code)
 	}
 	s.paused = false
+	// A resume with an empty queue must not read as a starvation gap.
+	s.primed = len(s.queued) > 0
 	return nil
 }
 
@@ -306,12 +324,41 @@ func (s *waveOutSink) Reset() {
 	s.generation++
 	_, _, _ = waveOutReset.Call(s.handle)
 	s.paused = false
+	s.primed = false
 	done := make(chan struct{})
 	s.resetDone = done
 	s.mu.Unlock()
 	_, _, _ = setEvent.Call(s.event)
 	<-done
 }
+
+// starvedLocked reports that every wave buffer was consumed and nothing is
+// queued, meaning the device ran dry before the arriving chunk landed. The
+// stream tail at end of track never reads as starvation because no further
+// write arrives to observe it.
+func (s *waveOutSink) starvedLocked() bool {
+	return s.primed && !s.paused && len(s.queued) == 0 && len(s.slots) == waveBufferCount-1
+}
+
+// BufferMS is the queued-but-not-yet-played PCM in wall-clock ms.
+func (s *waveOutSink) BufferMS() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.rate <= 0 {
+		return 0
+	}
+	return s.queuedBytes * 1000 / (s.rate * int(s.align))
+}
+
+// Underruns counts writes that found every wave buffer already consumed. The
+// stream tail at end of track never counts because no further write arrives.
+func (s *waveOutSink) Underruns() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.underruns
+}
+
+var _ BufferSink = (*waveOutSink)(nil)
 
 func (s *waveOutSink) Close() error {
 	s.mu.Lock()

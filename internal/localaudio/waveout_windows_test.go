@@ -112,3 +112,65 @@ func waitPosition(t *testing.T, sink Sink, want uint64) {
 		time.Sleep(5 * time.Millisecond)
 	}
 }
+
+// TestWaveOutStarvationDetection covers the underrun heuristic without audio
+// hardware: the state fields alone decide, so they are set by hand exactly as
+// Write and reap leave them.
+func TestWaveOutStarvationDetection(t *testing.T) {
+	newTestSink := func() *waveOutSink {
+		s := &waveOutSink{align: 4, rate: 48000, slots: make(chan struct{}, waveBufferCount)}
+		// Write takes one slot before the check, leaving count-1 free.
+		for i := 0; i < waveBufferCount-1; i++ {
+			s.slots <- struct{}{}
+		}
+		return s
+	}
+	cases := []struct {
+		name    string
+		setup   func(s *waveOutSink)
+		starved bool
+	}{
+		{"fresh stream has not fed yet", func(s *waveOutSink) {}, false},
+		{"every buffer consumed after feed", func(s *waveOutSink) { s.primed = true }, true},
+		{"work still queued", func(s *waveOutSink) {
+			s.primed = true
+			s.queued = []*queuedWaveBuffer{{pcm: make([]byte, 8)}}
+			s.queuedBytes = 8
+		}, false},
+		{"a buffer is still in flight", func(s *waveOutSink) {
+			s.primed = true
+			s.slots <- struct{}{}
+		}, false},
+		{"paused drain is not starvation", func(s *waveOutSink) { s.primed = true; s.paused = true }, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newTestSink()
+			tc.setup(s)
+			if got := s.starvedLocked(); got != tc.starved {
+				t.Fatalf("starvedLocked() = %v, want %v", got, tc.starved)
+			}
+		})
+	}
+}
+
+func TestWaveOutBufferMS(t *testing.T) {
+	s := &waveOutSink{align: 4, rate: 48000, slots: make(chan struct{}, waveBufferCount)}
+	if got := s.BufferMS(); got != 0 {
+		t.Fatalf("empty buffer = %d ms", got)
+	}
+	// One second of 48 kHz stereo S16LE.
+	s.queuedBytes = 48000 * 4
+	if got := s.BufferMS(); got != 1000 {
+		t.Fatalf("one second of PCM = %d ms", got)
+	}
+	s.closed = true
+	if got := s.BufferMS(); got != 0 {
+		t.Fatalf("closed sink still reports %d ms", got)
+	}
+	s.closed = false
+	s.underruns = 3
+	if got := s.Underruns(); got != 3 {
+		t.Fatalf("Underruns() = %d, want 3", got)
+	}
+}

@@ -199,6 +199,11 @@ type pipeSink struct {
 	closed  bool
 	err     error
 	done    chan struct{}
+
+	// 断粮观测：starved 表示设备已把缓冲吃空；下一次 Write 到达时才补记一次
+	// underrun——真正断流后源不会再写（曲目收尾），收尾因此不会被误报。
+	starved   bool
+	underruns uint64
 }
 
 func newSink(device string, rate, channels, volume int) (Sink, error) {
@@ -340,6 +345,10 @@ func (s *pipeSink) drainLocked() {
 		return
 	}
 	if len(s.buf) == 0 {
+		// 已经出过料却断粮：记下这一现场，等源恢复供数时计入一次欠载。
+		if s.handed > 0 {
+			s.starved = true
+		}
 		// 断料期间不记账：源卡住时若让时钟继续跑，数据回来那一刻就要把欠下的几秒
 		// 一次性灌进管道，写不进去便撞上 writeTimeout，整条会话以「写入本机音频失败」
 		// 收场。重起时钟，最多缺一个 tick。
@@ -533,6 +542,10 @@ func (s *pipeSink) Write(pcm []byte) error {
 		}
 		pcm = scaled
 	}
+	if s.starved {
+		s.starved = false
+		s.underruns++
+	}
 	s.buf = append(s.buf, pcm...)
 	return nil
 }
@@ -613,6 +626,25 @@ func (s *pipeSink) handedNow() int64 {
 	return pos
 }
 
+// BufferMS is the accepted-but-not-yet-handed-over PCM in wall-clock ms.
+func (s *pipeSink) BufferMS() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.rate <= 0 {
+		return 0
+	}
+	return len(s.buf) / s.align * 1000 / s.rate
+}
+
+// Underruns counts the starve-then-refill gaps observed since open. A gap only
+// counts once data arrives again, so the silent tail at the end of a track is
+// never misreported as an underrun.
+func (s *pipeSink) Underruns() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.underruns
+}
+
 func (s *pipeSink) Reset() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -626,6 +658,7 @@ func (s *pipeSink) Reset() {
 	s.clock = time.Time{}
 	s.paused = false
 	s.err = nil
+	s.starved = false
 	if s.remote == nil || !s.remote.queueAll(s.remote.spec.FlushCmd) {
 		s.killLocked()
 	}
@@ -688,3 +721,5 @@ func (t *tailBuffer) detail() string {
 	}
 	return "（" + msg + "）"
 }
+
+var _ BufferSink = (*pipeSink)(nil)
