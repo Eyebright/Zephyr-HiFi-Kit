@@ -91,6 +91,14 @@ type PlayStatus struct {
 	State      string `json:"state"`
 	PTS        uint64 `json:"pts"`
 	BufferMS   int    `json:"buffer_ms"`
+	// QueueMS and HwMS are the terminal's own stages: PCM received and not yet
+	// handed to the device, and PCM the device holds before it becomes sound.
+	// BufferedMS is the server's end-to-end water level — those stages plus what
+	// left this process since the last report — and is the single number the
+	// pacing loop gates on, so a console that wants one figure uses this one.
+	QueueMS    int    `json:"queue_ms,omitempty"`
+	HwMS       int    `json:"hw_ms,omitempty"`
+	BufferedMS int    `json:"buffered_ms"`
 	Underruns  int    `json:"underruns"`
 	Playing    bool   `json:"playing"`
 	Volume     int    `json:"volume"`
@@ -172,12 +180,12 @@ type Server struct {
 	// airplaySvc is the DNS-SD browse loop and airplaySidecar the binary its sessions run. Both are
 	// nil when AirPlay is switched off or this platform cannot drive a speaker — which is every
 	// platform but Linux, because the sidecar is published for Linux only.
-	airplayMu      sync.Mutex
-	airplaySvc     *airplay.Service
-	airplaySidecar *airplay.Sidecar
-	airplayPairer  *airplay.Pairer
+	airplayMu       sync.Mutex
+	airplaySvc      *airplay.Service
+	airplaySidecar  *airplay.Sidecar
+	airplayPairer   *airplay.Pairer
 	airplayIdentity airplay.Identity
-	airplayDebug   int
+	airplayDebug    int
 	// airplaySpecs records what each published output was built from, so a browse pass that saw the
 	// same speaker the same way does not replace a spec — and a live session's scratch directory —
 	// behind the operator's back.
@@ -410,14 +418,23 @@ type endpoint struct {
 	state     zat.State
 	pts       uint64
 	bufferMS  int
+	// queueMS and hwMS are the two stages the terminal split bufferMS into, kept
+	// separately so the console can tell a network backlog from a DAC that is
+	// simply slow to drain. A terminal predating the split leaves them zero and
+	// bufferMS carries everything it measures.
+	queueMS int
+	hwMS    int
+	// clockPPM is the terminal's measured clock drift, fed back into pacing.
+	clockPPM int
 	// Pacing state: keeps in-flight audio near paceMaxMS so control frames
 	// (PAUSE/SEEK/STOP) never queue behind seconds of buffered PCM.
-	bytesPerMS int
-	lastStatus time.Time
-	sentSince  int64
-	trackID    string
-	title      string
-	meta       zat.TrackMeta
+	bytesPerMS  int
+	paceBlocked bool
+	lastStatus  time.Time
+	sentSince   int64
+	trackID     string
+	title       string
+	meta        zat.TrackMeta
 	// caps is set at HELLO; STATUS may refresh capabilities and device names.
 	caps       zat.Caps
 	alsaDevice string
@@ -566,11 +583,69 @@ func (ps *playState) seekPending() bool {
 // tolerating LAN jitter.
 const paceMaxMS = 600
 
+// defaultPrebufferMS is how much audio the terminal accumulates before it hands
+// the device its first sample of a stream. It is advertised in HELLO_ACK and
+// re-tuned per SETUP, so a caller that wants a different start delay changes it
+// here rather than at each call site. The cost is one-time start latency, the
+// gain is a stream that survives the jitter of the first chunks.
+const defaultPrebufferMS = 200
+
+// The pacing loop closes on the terminal's own clock report (T6-4). A DAC whose
+// clock runs slow drains less audio than the server's wall clock advances, so an
+// uncorrected estimate under-counts what is in flight and the pump keeps pushing
+// until the queue is over the ceiling. The correction is deliberately conservative
+// — a deadband, a gain below one and a hard cap — because an over-eager trim turns
+// a smooth pump into a stop/go/stop oscillation, which is audible as stutter.
+const (
+	paceDriftCorrect = true
+	// paceDriftDeadbandPPM treats a clock this close to the server's as exact.
+	paceDriftDeadbandPPM = 10
+	// paceDriftGain scales the applied correction; 1 would trust the estimate fully.
+	paceDriftGain = 0.5
+	// paceDriftCapPPM bounds a single noisy measurement.
+	paceDriftCapPPM = 300
+	// paceResumeMarginMS is the hysteresis band under paceMaxMS: a pump blocked at
+	// the ceiling waits for the buffer to fall this far below it before resuming, so
+	// one chunk landing on the boundary does not start a stop/go cycle.
+	paceResumeMarginMS = 60
+)
+
+// paceDriftPPM clamps the terminal's reported clock drift into the band the
+// pacing loop is allowed to act on. Positive means the terminal clock is slow.
+func paceDriftPPM(ppm int) int {
+	if !paceDriftCorrect || ppm < paceDriftDeadbandPPM && ppm > -paceDriftDeadbandPPM {
+		return 0
+	}
+	if ppm > paceDriftCapPPM {
+		ppm = paceDriftCapPPM
+	} else if ppm < -paceDriftCapPPM {
+		ppm = -paceDriftCapPPM
+	}
+	return int(float64(ppm) * paceDriftGain)
+}
+
+// paceElapsedMS converts milliseconds of server wall time since the last STATUS
+// into the audio milliseconds the terminal is expected to have rendered.
+func paceElapsedMS(wallMS int64, ppm int) int64 {
+	if wallMS <= 0 {
+		return 0
+	}
+	drift := paceDriftPPM(ppm)
+	if drift == 0 {
+		return wallMS
+	}
+	// A slow terminal clock (positive ppm) renders fewer samples per second here,
+	// so the buffer drains slower than this wall interval implies.
+	return wallMS * (1_000_000 - int64(drift)) / 1_000_000
+}
+
 func (e *endpoint) resetPacing(bytesPerMS int) {
 	e.mu.Lock()
 	e.bytesPerMS = bytesPerMS
 	e.bufferMS = 0
+	e.queueMS, e.hwMS = 0, 0
 	e.sentSince = 0
+	e.paceBlocked = false
 	e.lastStatus = time.Now()
 	e.mu.Unlock()
 }
@@ -580,14 +655,34 @@ func (e *endpoint) resetPacing(bytesPerMS int) {
 func (e *endpoint) bufferedEstimateMS() int {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	return e.bufferedEstimateLocked()
+}
+
+func (e *endpoint) bufferedEstimateLocked() int {
 	if e.bytesPerMS <= 0 {
 		return 0
 	}
-	est := int64(e.bufferMS) + e.sentSince/int64(e.bytesPerMS) - time.Since(e.lastStatus).Milliseconds()
+	consumed := paceElapsedMS(time.Since(e.lastStatus).Milliseconds(), e.clockPPM)
+	est := int64(e.bufferMS) + e.sentSince/int64(e.bytesPerMS) - consumed
 	if est < 0 {
 		est = 0
 	}
 	return int(est)
+}
+
+// paceAllows reports whether the pump may put another frame on the wire, applying
+// the ceiling with hysteresis so the loop does not flap around paceMaxMS.
+func (e *endpoint) paceAllows() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.bufferedEstimateLocked() > paceMaxMS {
+		e.paceBlocked = true
+		return false
+	}
+	if e.paceBlocked && e.bufferedEstimateLocked() <= paceMaxMS-paceResumeMarginMS {
+		e.paceBlocked = false
+	}
+	return !e.paceBlocked
 }
 
 func (e *endpoint) noteAudioSent(n int) {
@@ -735,7 +830,7 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 			Rates:       serverPCMRates,
 			MaxChannels: 2,
 		},
-		PrebufferMS: 200,
+		PrebufferMS: defaultPrebufferMS,
 	}
 	if err := e.control(zat.TypeHelloAck, ack); err != nil {
 		return
@@ -1132,7 +1227,7 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 	e.resetPacing(bytesPerMS)
 	setup := zat.Setup{
 		SessionID: sessionID, TrackID: trackID, Format: format.Format, Rate: format.Rate,
-		Channels: format.Channels, PrebufferMS: 200, ALSADevice: device, LockDevice: ps.lockDevice,
+		Channels: format.Channels, PrebufferMS: defaultPrebufferMS, ALSADevice: device, LockDevice: ps.lockDevice,
 		TotalSamples: dec.TotalSamples(), MQA: track.MQA, DoP: dop, DSDRate: dsdRate,
 	}
 	// abort tears down a play that never reached the stream goroutine; it must
@@ -1223,7 +1318,7 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 			e.resetPacing(bytesPerMS)
 			setup = zat.Setup{
 				SessionID: sessionID, TrackID: trackID, Format: format.Format, Rate: format.Rate,
-				Channels: format.Channels, PrebufferMS: 200, ALSADevice: device, LockDevice: ps.lockDevice,
+				Channels: format.Channels, PrebufferMS: defaultPrebufferMS, ALSADevice: device, LockDevice: ps.lockDevice,
 				TotalSamples: dec.TotalSamples(), MQA: false, DoP: false, DSDRate: dsdRate,
 			}
 			ack, ackErr = s.awaitSetup(e, ps, setup, ctx)
@@ -1354,7 +1449,7 @@ func (s *Server) stream(e *endpoint, ps *playState, dec decode.Decoder, track li
 				if ps.seekPending() {
 					return errSeekInterrupt
 				}
-				if e.bufferedEstimateMS() <= paceMaxMS {
+				if e.paceAllows() {
 					break
 				}
 				select {
@@ -1671,7 +1766,7 @@ func (s *Server) reSetup(e *endpoint, ps *playState, track library.Track, target
 	e.resetPacing(bytesPerMS)
 	setup := zat.Setup{
 		SessionID: ps.sessionID, TrackID: track.ID, Format: ps.format, Rate: ps.rate,
-		Channels: ps.channels, PrebufferMS: 200, ALSADevice: ps.device, LockDevice: ps.lockDevice,
+		Channels: ps.channels, PrebufferMS: defaultPrebufferMS, ALSADevice: ps.device, LockDevice: ps.lockDevice,
 		TotalSamples: ps.totalSamples, MQA: ps.mqa, DoP: ps.dop, DSDRate: ps.dsdRate,
 	}
 	if err := e.control(zat.TypeSetup, setup); err != nil {
@@ -2032,6 +2127,7 @@ func (s *Server) StatusDevice(nodeID, deviceKey string) (PlayStatus, error) {
 	st.State = string(e.state)
 	st.PTS = e.pts
 	st.BufferMS = e.bufferMS
+	st.QueueMS, st.HwMS = e.queueMS, e.hwMS
 	st.Underruns = e.underruns
 	st.TrackID = e.trackID
 	st.Title = e.title
@@ -2069,6 +2165,9 @@ func (s *Server) StatusDevice(nodeID, deviceKey string) (PlayStatus, error) {
 		st.DeviceInfo = e.caps.ALSADeviceInfo
 	}
 	e.mu.Unlock()
+	// One synthesized figure for everything that still has to become sound,
+	// including the frames this process pushed since the terminal last reported.
+	st.BufferedMS = e.bufferedEstimateMS()
 	if deviceKey != "" {
 		e.mu.Lock()
 		matches := e.play != nil && e.play.deviceKey == deviceKey
@@ -2077,6 +2176,7 @@ func (s *Server) StatusDevice(nodeID, deviceKey string) (PlayStatus, error) {
 			st.SessionID, st.TrackID, st.Title, st.Artist, st.Album = "", "", "", "", ""
 			st.DurationMS, st.Codec, st.Rate, st.OutputRate, st.SourceRate, st.SourceBits, st.BitRate, st.Channels = 0, "", 0, 0, 0, 0, 0, 0
 			st.State, st.PTS, st.BufferMS, st.Underruns = string(zat.StateIdle), 0, 0, 0
+			st.QueueMS, st.HwMS, st.BufferedMS = 0, 0, 0
 			st.Playing, st.MQA, st.BitPerfect, st.DoP, st.DSDRate, st.Converted = false, false, false, false, 0, false
 			st.ALSADevice, st.PrefDevice = deviceKey[len(nodeID)+2:], deviceKey[len(nodeID)+2:]
 			st.Volume = s.deviceVolume(nodeID, st.ALSADevice)

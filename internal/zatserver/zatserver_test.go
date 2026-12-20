@@ -285,6 +285,10 @@ func writeWAV(t *testing.T, path string, rate, channels, bits int, pcm []byte) {
 	}
 }
 
+// endpointStatus lets one test shape the STATUS frames the fake terminal reports,
+// so a live projection can be asserted without duplicating this harness.
+var endpointStatus func(sessionID string, pts uint64) zat.Status
+
 type epResult struct {
 	pcm   []byte
 	pts   []uint64
@@ -355,6 +359,9 @@ func runEndpoint(t *testing.T, addr, nodeID, secret string, ready chan<- struct{
 			// detect completion when PTS reaches total_samples.
 			st := zat.Status{SessionID: res.setup.SessionID, State: "playing",
 				PTS: ap.PTS + uint64(len(ap.PCM)/4), BufferMS: 100}
+			if endpointStatus != nil {
+				st = endpointStatus(res.setup.SessionID, st.PTS)
+			}
 			stf, _ := zat.ControlFrame(zat.TypeStatus, 3, st)
 			_ = zat.WriteFrame(conn, stf)
 		case zat.TypeStop:

@@ -31,6 +31,16 @@ type PauseReleasePlayer interface {
 	SupportsPauseRelease()
 }
 
+// DelayPlayer reports how much of what Write already accepted has not left the
+// device yet, in milliseconds. It is the hardware half of the terminal's water
+// level: the caller's own queue says how much is waiting to be written, this
+// says how much is still queued inside the kernel/DAC after that. Backends
+// without a starvation-free delay signal leave the interface out entirely
+// rather than guessing, so the caller reports an unmeasured zero.
+type DelayPlayer interface {
+	DelayMS() int
+}
+
 // BitPerfectPlayer opens a strict hardware path for MQA passthrough. The
 // implementation must reject converting plugins, resampling and gain.
 type BitPerfectPlayer interface {
