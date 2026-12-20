@@ -536,6 +536,8 @@ test("the settings page states that the local network unlocks without a password
   h.run("settingsPaintSession()");
   assert.match(h.html("#settings-session-footer"), /从服务端本机或同一内网打开控制台会自动解锁管理员/);
   assert.match(h.html("#settings-session-footer"), /HIFIHUB_LAN_ADMIN=0/, "the note names the switch that puts the password back");
+  // S5: the full mechanics stay verbatim, folded behind a one-line conclusion.
+  assert.match(h.html("#settings-session-footer"), /<details class="settings-advanced settings-session-note"><summary>本机与同一内网自动解锁管理员；外网仍需密码。<\/summary>/);
   assert.match(h.html("#settings-session-footer"), /data-act="settings-logout"/, "the lock entry rides with the session note");
   assert.equal(h.el("#settings-admin").hidden, true, "an unlocked session keeps the admin card hidden rather than removing it");
   assert.equal(h.html("#settings-admin"), "");

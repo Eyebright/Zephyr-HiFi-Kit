@@ -262,6 +262,8 @@ test("the maintenance shell offers one repair card with two fill/repair actions"
     at = found;
   }
   assert.match(shell, /口味统计[^<]*不受影响/, "the clear card repeats the cosmetic-only promise");
+  // S5: the restore preamble folds behind one conclusion line, full text intact inside.
+  assert.match(shell, /<details class="settings-advanced settings-restore-note"><summary>会用备份覆盖当前曲库；恢复前请先读注意事项。<\/summary><p>会用备份覆盖当前曲库。先下载现有备份/);
 });
 
 test("clearing play history confirms first and only ever hides rows", async () => {
@@ -506,6 +508,8 @@ test("about groups all twelve component sources in one list and makes the discla
   const disclaimer = html.match(/<section class="card settings-disclaimer"[^>]+>[\s\S]*?<\/section>/)?.[0];
   assert.ok(disclaimer);
   assert.match(disclaimer, /<h3 id="settings-disclaimer-title">[^]*?免责声明<\/h3>/);
+  // S5: the five statements fold behind a one-line summary; nothing is deleted.
+  assert.match(disclaimer, /<details class="settings-advanced settings-disclaimer-fold"><summary>许可、关联、支持边界、担保与合法使用共 5 条声明<\/summary><ul class="settings-disclaimer-list">/);
   for (const heading of ["许可与归属", "非官方关联", "支持边界", "无担保与责任限制", "合法使用"]) {
     assert.ok(disclaimer.includes(`<strong>${heading}：</strong>`));
   }

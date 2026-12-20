@@ -282,6 +282,8 @@ test("the lock entry rides in the profile card once the administrator is unlocke
   assert.match(unlocked, /data-act="settings-logout"/);
   assert.match(unlocked, /会话已认证/);
   assert.match(unlocked, /HIFIHUB_LAN_ADMIN=0/, "the auto-unlock explanation follows the button");
+  // S5: that explanation now rides a details fold behind a one-line summary.
+  assert.match(unlocked, /<details class="settings-advanced settings-session-note">/, "the long note is collapsible");
   assert.match(h.run("shellSettings()"), /<section id="settings-admin"/, "the admin card stays in the skeleton so a lock can bring it back");
 });
 
