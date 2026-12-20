@@ -1,9 +1,10 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="zh-Hant">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>404 · Zephyr HiFi Kit · 和风HiFi音乐播放套件</title>
+<meta name="robots" content="noindex">
+<title>404 · Zephyr HiFi Kit · 和風HiFi音樂播放套件</title>
 <meta name="theme-color" content="#07090d">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/favicon.ico" sizes="any">
@@ -13,15 +14,38 @@
 <link rel="alternate" hreflang="zh-CN" href="https://zephyr.hk/zh.html">
 <link rel="alternate" hreflang="en" href="https://zephyr.hk/en.html">
 <link rel="alternate" hreflang="x-default" href="https://zephyr.hk/">
+<script>
+(function(){
+  var list=(navigator.languages&&navigator.languages.length)?navigator.languages:[navigator.language||""];
+  var pick="zh-Hant";
+  for(var i=0;i<list.length;i++){
+    var tag=String(list[i]||"").toLowerCase();
+    if(!tag) continue;
+    if(tag==="zh"||tag.indexOf("zh-")===0||tag.indexOf("zh_")===0){
+      pick=/hant|-tw|-hk|-mo/.test(tag)?"zh-Hant":"zh-CN"; break;
+    }
+    if(tag==="en"||tag.indexOf("en-")===0||tag.indexOf("en_")===0){ pick="en"; break; }
+  }
+  document.documentElement.setAttribute("data-nf-lang",pick);
+  document.documentElement.setAttribute("lang",pick);
+  window.__zfLang=pick;
+})();
+</script>
 <style>
-.nf{min-height:100svh;display:grid;place-items:center;padding:24px;position:relative;z-index:2}
+html[data-nf-lang] .nf-in{display:none}
+html[data-nf-lang="zh-Hant"] .nf-in[lang="zh-Hant"],
+html[data-nf-lang="zh-CN"] .nf-in[lang="zh-CN"],
+html[data-nf-lang="en"] .nf-in[lang="en"]{display:block}
+.nf{min-height:100vh;min-height:100svh;display:grid;place-items:center;padding:24px;position:relative;z-index:2}
 .nf-in{max-width:620px;text-align:center}
+.nf-in+.nf-in{margin-top:44px;padding-top:38px;border-top:1px solid var(--line)}
 .nf-code{font:700 clamp(84px,18vw,168px)/.9 var(--disp);letter-spacing:-.04em;
   background:linear-gradient(120deg,var(--gold),var(--amber) 42%,var(--cyan));
   -webkit-background-clip:text;background-clip:text;color:transparent}
 .nf h1{font:600 clamp(20px,3.4vw,28px)/1.3 var(--disp);margin:14px 0 10px}
 .nf p{color:var(--muted);line-height:1.75;margin:0 0 26px}
 .nf-act{display:flex;gap:12px;justify-content:center;flex-wrap:wrap}
+.nf-note{margin-top:18px;font-size:12px;color:var(--faint)}
 .nf-eq{display:flex;gap:5px;align-items:flex-end;justify-content:center;height:44px;margin:0 0 22px}
 .nf-eq i{width:5px;border-radius:3px;background:linear-gradient(180deg,var(--gold),var(--amber));
   animation:nfb 1.5s ease-in-out infinite;opacity:.9}
@@ -37,7 +61,41 @@
   <div class="grain"></div>
 </div>
 <main class="nf">
-  <div class="nf-in">
+  <section class="nf-in" lang="zh-Hant" data-nf-block="zh-Hant">
+    <div class="nf-eq" aria-hidden="true">
+      <i style="animation-delay:0s"></i><i style="animation-delay:.12s"></i><i style="animation-delay:.24s"></i>
+      <i style="animation-delay:.36s"></i><i style="animation-delay:.48s"></i><i style="animation-delay:.6s"></i>
+      <i style="animation-delay:.72s"></i>
+    </div>
+    <div class="nf-code">404</div>
+    <h1>這個連結上沒有可交付的產物</h1>
+    <p>你請求的路徑不在簽名倉庫的清單中。回到首頁，或直接到 GitHub Releases 取得最新安裝包。</p>
+    <div class="nf-act">
+      <a class="btn gold" href="/">返回首頁</a>
+      <a class="btn ghost" href="/zh.html" hreflang="zh-CN" lang="zh-CN">简体中文</a>
+      <a class="btn ghost" href="/en.html" hreflang="en" lang="en">English</a>
+      <a class="btn ghost" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases" target="_blank" rel="noopener">查看 Releases</a>
+    </div>
+    <p class="nf-note">即將自動返回首頁…</p>
+  </section>
+  <section class="nf-in" lang="zh-CN" data-nf-block="zh-CN">
+    <div class="nf-eq" aria-hidden="true">
+      <i style="animation-delay:0s"></i><i style="animation-delay:.12s"></i><i style="animation-delay:.24s"></i>
+      <i style="animation-delay:.36s"></i><i style="animation-delay:.48s"></i><i style="animation-delay:.6s"></i>
+      <i style="animation-delay:.72s"></i>
+    </div>
+    <div class="nf-code">404</div>
+    <h1>这个链接上没有可交付的产物</h1>
+    <p>你请求的路径不在签名仓库的清单中。回到首页，或直接到 GitHub Releases 获取最新安装包。</p>
+    <div class="nf-act">
+      <a class="btn gold" href="/zh.html">返回首页</a>
+      <a class="btn ghost" href="/" hreflang="zh-Hant" lang="zh-Hant">繁體中文</a>
+      <a class="btn ghost" href="/en.html" hreflang="en" lang="en">English</a>
+      <a class="btn ghost" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases" target="_blank" rel="noopener">查看 Releases</a>
+    </div>
+    <p class="nf-note">即将自动返回首页…</p>
+  </section>
+  <section class="nf-in" lang="en" data-nf-block="en">
     <div class="nf-eq" aria-hidden="true">
       <i style="animation-delay:0s"></i><i style="animation-delay:.12s"></i><i style="animation-delay:.24s"></i>
       <i style="animation-delay:.36s"></i><i style="animation-delay:.48s"></i><i style="animation-delay:.6s"></i>
@@ -47,12 +105,27 @@
     <h1>No artifact on this link</h1>
     <p>The path you requested is not in the signed repository's manifest. Head back to the home page, or fetch the latest packages straight from GitHub Releases.</p>
     <div class="nf-act">
-      <a class="btn gold" href="/">Back to home · 繁體中文</a>
+      <a class="btn gold" href="/en.html">Back to home</a>
+      <a class="btn ghost" href="/" hreflang="zh-Hant" lang="zh-Hant">繁體中文</a>
       <a class="btn ghost" href="/zh.html" hreflang="zh-CN" lang="zh-CN">简体中文</a>
-      <a class="btn ghost" href="/en.html" hreflang="en" lang="en">English</a>
       <a class="btn ghost" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases" target="_blank" rel="noopener">View Releases</a>
     </div>
-  </div>
+    <p class="nf-note">Taking you back to the home page…</p>
+  </section>
 </main>
+<script>
+(function(){
+  var pages={
+    "zh-Hant":{title:"404 · 找不到頁面 · Zephyr HiFi Kit · 和風HiFi音樂播放套件",home:"/"},
+    "zh-CN":{title:"404 · 页面不存在 · Zephyr HiFi Kit · 和风HiFi音乐播放套件",home:"/zh.html"},
+    "en":{title:"404 · Page not found · Zephyr HiFi Kit",home:"/en.html"}
+  };
+  var page=pages[window.__zfLang||"zh-Hant"]||pages["zh-Hant"];
+  document.title=page.title;
+  if(document.contentType==="text/html"){
+    setTimeout(function(){ if(!document.hidden) location.replace(page.home); },2200);
+  }
+})();
+</script>
 </body>
 </html>
