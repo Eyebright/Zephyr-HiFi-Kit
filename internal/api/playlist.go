@@ -15,12 +15,60 @@ func (a *API) listHistory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	hs, err := a.lib.ListHistory(r.URL.Query().Get("node_id"), limit)
+	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
+	hs, err := a.lib.ListHistory(r.URL.Query().Get("node_id"), limit, offset)
 	if err != nil {
 		fail(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, hs)
+}
+
+// hideHistory drops the listed playback starts from every history view without
+// touching the taste aggregations, which is the promise printed next to the
+// button in the console. Unknown or already-hidden ids are silently skipped.
+func (a *API) hideHistory(w http.ResponseWriter, r *http.Request) {
+	if a.lib == nil {
+		writeErrorCode(w, http.StatusServiceUnavailable, "library_unavailable", "媒体库未启用")
+		return
+	}
+	var body struct {
+		IDs []string `json:"ids"`
+	}
+	if err := decode(r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad_json", err.Error(), "")
+		return
+	}
+	if len(body.IDs) == 0 {
+		writeErrorCode(w, http.StatusBadRequest, "ids_required", "ids 不能为空")
+		return
+	}
+	if len(body.IDs) > 200 {
+		writeErrorCode(w, http.StatusBadRequest, "too_many_ids", "单次最多隐藏 200 条")
+		return
+	}
+	n, err := a.lib.HideHistory(body.IDs)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "hidden": n})
+}
+
+// clearHistory hides the whole play history (settings maintenance). It is a
+// soft clear: play_history rows stay so listen_daily and the taste statistics
+// survive a mis-click, and repeating the call is a no-op returning hidden=0.
+func (a *API) clearHistory(w http.ResponseWriter, r *http.Request) {
+	if a.lib == nil {
+		writeErrorCode(w, http.StatusServiceUnavailable, "library_unavailable", "媒体库未启用")
+		return
+	}
+	n, err := a.lib.ClearHistory()
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "hidden": n})
 }
 
 // --- playlists ---

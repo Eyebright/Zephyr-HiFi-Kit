@@ -169,6 +169,41 @@ test("overview rows show everything when the library is short", () => {
   assert.doesNotMatch(h.html("ov-recent"), /undefined|NaN/);
 });
 
+test("the recent card offers a frequent view and a paged single-track history drill", async () => {
+  const h = harness();
+  h.seedOverview(); h.columns = 6;
+  h.run("OV.data.top_albums = Array.from({ length: 50 }, (_, i) => ({ artist: '艺人', album: '专辑 ' + i, last_played_at: 900 - i, cover_hash: 'c' + i, track_count: 1, plays: 50 - i }))");
+  h.run("OV.recentTab = 'top'; paintOvRecent()");
+  const topHtml = h.html("ov-recent");
+  assert.match(topHtml, /aria-selected="true" data-act="ov-recent-tab" data-tab="top"/, "the 常听 chip selects");
+  assert.match(topHtml, /50 次播放/, "frequent cards show play counts instead of recency");
+  assert.match(topHtml, /data-act="ov-resume"/);
+  assert.match(topHtml, /data-act="ov-history-open"/);
+  h.override = (method, route) => {
+    if (method !== "GET" || !route.startsWith("/history?")) return undefined;
+    const offset = Number(new URLSearchParams(route.split("?")[1]).get("offset"));
+    if (offset === 0) return Array.from({ length: 20 }, (_, i) => ({ id: "h" + i, title: "曲目 " + i, artist: "艺人", album: "专辑", started_at: 500 - i }));
+    if (offset === 20) return [{ id: "h20", title: "曲目 20", artist: "艺人", album: "专辑", started_at: 480 }];
+    return [];
+  };
+  await h.run("ACT['ov-history-open']()");
+  await flush();
+  const historyRoutes = () => h.calls.filter(c => c.route.startsWith("/history?")).map(c => c.route);
+  assert.deepEqual(historyRoutes(), ["/history?limit=20&offset=0"]);
+  assert.match(h.html("ov-recent"), /data-act="ov-hist-more"/, "a full page offers the next window");
+  assert.match(h.html("ov-recent"), /不影响口味统计/, "the drill states hiding is cosmetic");
+  await h.run("ACT['ov-hist-more']()");
+  await flush();
+  assert.deepEqual(historyRoutes(), ["/history?limit=20&offset=0", "/history?limit=20&offset=20"]);
+  assert.doesNotMatch(h.html("ov-recent"), /data-act="ov-hist-more"/, "a short page ends the list");
+  await h.run("ACT['ov-hist-hide']({ id: 'h3' })");
+  await flush();
+  assert.ok(h.calls.some(c => c.method === "POST" && c.route === "/history/hide" && c.body && c.body.ids[0] === "h3"));
+  assert.doesNotMatch(h.html("ov-recent"), /data-id="h3"/, "a hidden row leaves the list at once");
+  h.run("ACT['ov-hist-back']()");
+  assert.match(h.html("ov-recent"), /ov-album-row/, "back returns to the album grid");
+});
+
 test("a resize re-aligns the mounted overview row", () => {
   const h = harness();
   h.seedOverview(); h.columns = 6;

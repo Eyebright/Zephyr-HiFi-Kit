@@ -454,6 +454,8 @@ func (a *API) routes() {
 
 	// Playlists + play history (music-centric console).
 	a.playScope("GET /api/v1/history", a.listHistory)
+	a.playScope("POST /api/v1/history/hide", a.hideHistory)
+	a.adminScope("DELETE /api/v1/history", a.clearHistory)
 	a.playScope("GET /api/v1/listening", a.listListening)
 	a.playScope("GET /api/v1/favorites", a.listFavorites)
 	a.playScope("GET /api/v1/favorites/albums", a.listFavoriteAlbums)

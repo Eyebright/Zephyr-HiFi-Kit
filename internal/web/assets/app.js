@@ -718,6 +718,7 @@ const OV = {
 function cleanupOverview() {
   OV.epoch++; OV.statsSeq++;
   OV.busy = OV.statsBusy = OV.resumeBusy = false;
+  Object.assign(HIST, { open: false, rows: [], offset: 0, done: false, busy: false, error: "" });
   OV.data = null; OV.error = ""; OV.loaded = false;
   OV.nodesError = OV.newAlbumsError = OV.playlistsError = false;
   OV.newAlbums = []; OV.newAlbumsUnknown = 0;
@@ -942,6 +943,61 @@ if (typeof window !== "undefined" && window.addEventListener) {
     gridResizeTimer = setTimeout(gridResized, 200);
   });
 }
+// HIST is the single-track history drill inside the recent-listening card: the
+// album grid is the surface view, this is the second level backed by the
+// offset-paged GET /history. Hide is deliberately one row at a time so the
+// listener tidies the list without ever touching the taste aggregations.
+const HIST = { open: false, rows: [], offset: 0, done: false, busy: false, error: "" };
+const HIST_PAGE = 20;
+async function histLoad(reset) {
+  if (HIST.busy) return;
+  if (reset) { HIST.rows = []; HIST.offset = 0; HIST.done = false; HIST.error = ""; }
+  HIST.busy = true;
+  const epoch = OV.epoch;
+  paintOvRecent();
+  try {
+    const rows = await api("GET", `/history?limit=${HIST_PAGE}&offset=${HIST.offset}`);
+    if (epoch !== OV.epoch || !HIST.open) return;
+    if (!Array.isArray(rows)) throw new Error(appT("m084"));
+    HIST.rows = HIST.rows.concat(rows);
+    HIST.done = rows.length < HIST_PAGE;
+    HIST.offset += rows.length;
+  } catch (e) {
+    if (epoch !== OV.epoch) return;
+    if (reset) HIST.error = e.message || appT("m085");
+  } finally {
+    if (epoch === OV.epoch) { HIST.busy = false; paintOvRecent(); }
+  }
+}
+function ovHistoryList() {
+  const head = secHead(icon("clock", 17) + " " + appH("ovHistoryTitle"),
+    `<button class="btn xs ghost" data-act="ov-hist-back">${icon("chevL", 12)} ${appH("ovHistBack")}</button>`);
+  const note = `<p class="ov-note">${appH("ovHistNote")}</p>`;
+  if (HIST.error) return head + empty("alert", HIST.error, `<button class="btn xs ghost" data-act="ov-hist-retry">${icon("refresh", 12)} ${appH("m072")}</button>`, true);
+  if (!HIST.rows.length) return head + note + (HIST.busy ? empty("refresh", appT("m149"), "", true) : empty("clock", appT("ovHistEmpty"), "", true));
+  const rows = HIST.rows.map(r => {
+    const name = r.title || appT("m128");
+    const meta = [artistLabel(r.artist) || appT("m117"), r.album || ""].filter(Boolean).join(" · ");
+    return `<div class="ov-hist-row"><span class="ov-hist-name truncate">${esc(name)}</span>` +
+      `<span class="ov-hist-meta truncate" title="${appH("m130", { value: r.album || appT("m128") })}">${esc(meta)}</span>` +
+      `<span class="hint ov-hist-ago" title="${esc(fmtTime(r.started_at))}">${ago(r.started_at)}</span>` +
+      `<button class="btn xs ghost" data-act="ov-hist-hide" data-id="${esc(r.id)}">${appH("ovHistHide")}</button></div>`;
+  }).join("");
+  const foot = HIST.busy ? `<span class="hint">${appT("m149")}</span>`
+    : HIST.done ? "" : `<button class="btn xs ghost" data-act="ov-hist-more">${appH("ovHistMore")}</button>`;
+  return head + note + `<div class="ov-hist-list">${rows}</div><div class="ov-hist-foot">${foot}</div>`;
+}
+async function histHide(id) {
+  if (!id || HIST.busy) return;
+  try {
+    await api("POST", "/history/hide", { ids: [id] });
+    HIST.rows = HIST.rows.filter(r => r.id !== id);
+    toast(appT("ovHistHidden"), "ok");
+    paintOvRecent();
+  } catch (e) {
+    toast(e.message, "err");
+  }
+}
 function ovAlbumHead(title, kind, more, count, extra = "") {
   return secHead(icon(kind === "recent" ? "clock" : "disc", 17) + " " + esc(title),
     `${extra}${count > OVERVIEW_ALBUM_PREVIEW ? `<button class="btn xs ghost" data-act="ov-more" data-kind="${kind}" aria-expanded="${more}">${more ? appH("m121") : appH("m122")}</button>` : ""}`);
@@ -973,7 +1029,7 @@ function ovAlbumCard(g, info = {}) {
     </button>
     <div class="ov-album-artist-line">${artistLine}${heart}</div>
     ${metaText ? `<div class="al-meta mono truncate">${esc(metaText)}</div>` : ""}
-    <div class="ov-album-foot"><span class="hint truncate" title="${esc(info.time ? fmtTime(info.time) : "")}">${info.time ? ago(info.time) : ""}</span><button class="btn xs ghost" data-act="album-push" data-ak="${key}" ${playable ? "" : "disabled"} title="${playable ? appH("m129") : esc(unavailable)}" aria-label="${appH("m131", { value: album || appT("m128") })}">${icon("send", 12)}</button></div>
+    <div class="ov-album-foot"><span class="hint truncate" title="${esc(info.time ? fmtTime(info.time) : "")}">${info.plays ? esc(appT("ovFreqPlays", { count: info.plays })) : info.time ? ago(info.time) : ""}</span><button class="btn xs ghost" data-act="album-push" data-ak="${key}" ${playable ? "" : "disabled"} title="${playable ? appH("m129") : esc(unavailable)}" aria-label="${appH("m131", { value: album || appT("m128") })}">${icon("send", 12)}</button></div>
   </article>`;
 }
 // ovAddedAlbumsFromServer adapts the /library/new-albums rows to the group
@@ -996,6 +1052,9 @@ function ovAddedAlbumsFromServer() {
 // belongs to the output, not to one record.
 function ovResumeButton() {
   return `<button class="btn xs ghost" data-act="ov-resume" ${OV.resumeBusy ? "disabled" : ""} title="${appH("ovResumeHint")}">${icon("play", 12)} ${appH("ovResume")}</button>`;
+}
+function ovHistoryButton() {
+  return `<button class="btn xs ghost" data-act="ov-history-open" title="${appH("ovHistoryTitle")}">${icon("chevR", 12)} ${appH("ovHistoryOpen")}</button>`;
 }
 // resumeDeviceKey names the output the last play used. play_history already
 // carries device_key, so a multi-terminal home resumes on the box the listener
@@ -1044,7 +1103,7 @@ async function ovResumePlay() {
 // (tracks and albums interleaved by last play) and newly added albums.
 function paintOvRecent() {
   const el = $("#ov-recent"); if (!el) return;
-  const tab = OV.recentTab === "added" ? "added" : "recent";
+  const tab = OV.recentTab === "added" ? "added" : OV.recentTab === "top" ? "top" : "recent";
   if (typeof ensureAlbumFavorites === "function") ensureAlbumFavorites();
   const groups = new Map(albumGroups().map(g => [albumKey(g), g]));
   const albums = OV.data && Array.isArray(OV.data.recent_albums) ? OV.data.recent_albums.filter(g => hit(g.artist, g.album)) : [];
@@ -1052,7 +1111,9 @@ function paintOvRecent() {
   const addedAll = ovAddedAlbumsFromServer();
   const addedUnknown = OV.newAlbumsUnknown;
   const addedList = addedAll.filter(a => a.added && hit(a.g.artist, a.g.album));
-  const chips = `<div class="ov-recent-tabs" role="tablist">${[["recent", appT("recentListened"), items.length], ["added", appT("m137"), addedList.length]].map(([id, label, count]) => `<button class="chip ${tab === id ? "active" : ""}" role="tab" aria-selected="${tab === id}" data-act="ov-recent-tab" data-tab="${id}">${esc(label)}<span class="cnt">${esc(I18n.number(count))}</span></button>`).join("")}</div>`;
+  const tops = OV.data && Array.isArray(OV.data.top_albums) ? OV.data.top_albums.filter(g => hit(g.artist, g.album)) : [];
+  const chips = `<div class="ov-recent-tabs" role="tablist">${[["recent", appT("chipNow"), items.length], ["top", appT("chipFrequent"), tops.length], ["added", appT("m137"), addedList.length]].map(([id, label, count]) => `<button class="chip ${tab === id ? "active" : ""}" role="tab" aria-selected="${tab === id}" data-act="ov-recent-tab" data-tab="${id}">${esc(label)}<span class="cnt">${esc(I18n.number(count))}</span></button>`).join("")}</div>`;
+  if (HIST.open) { el.innerHTML = ovHistoryList(); return; }
   if (tab === "added") {
     const head = ovAlbumHead(appT("m137"), "added", OV.addedMore, addedList.length);
     if (!OV.loaded || OV.newAlbumsError) { el.innerHTML = head + chips + empty(OV.newAlbumsError ? "alert" : "disc", OV.newAlbumsError ? appT("m138") : appT("m139"), OV.newAlbumsError ? ovRetry("ov-library-retry") : "", true); return; }
@@ -1061,7 +1122,14 @@ function paintOvRecent() {
     ovAlbumGrid(el, head, chips, note, addedList, a => ovAlbumCard(a.g, { time: a.added }), OV.addedMore, NEW_ALBUM_LIMIT);
     return;
   }
-  const head = ovAlbumHead(appT("recentListened"), "recent", OV.recentMore, items.length, ovResumeButton());
+  if (tab === "top") {
+    const head = ovAlbumHead(appT("chipFrequent"), "recent", OV.recentMore, tops.length, ovResumeButton() + ovHistoryButton());
+    if (!OV.data) { el.innerHTML = head + chips + ovStatEmpty(); return; }
+    if (!tops.length) { el.innerHTML = head + chips + empty("disc", S.search ? appT("m135") : appT("m136"), "", true); return; }
+    ovAlbumGrid(el, head, chips, "", tops, a => ovAlbumCard(groups.get(albumKey(a)), Object.assign({}, a, { history: true, time: a.last_played_at, plays: a.plays })), OV.recentMore, RECENT_ALBUM_LIMIT);
+    return;
+  }
+  const head = ovAlbumHead(appT("recentListened"), "recent", OV.recentMore, items.length, ovResumeButton() + ovHistoryButton());
   if (!OV.data) { el.innerHTML = head + chips + ovStatEmpty(); return; }
   const note = OV.newAlbumsError ? `<p class="ov-note">${appH("m133")} ${ovRetry("ov-library-retry")}</p>` : "";
   if (!items.length) { el.innerHTML = head + chips + note + empty("disc", S.search ? appT("m135") : appT("m136"), "", true); return; }
@@ -5943,8 +6011,13 @@ Object.assign(ACT, {
   "ov-retry": () => refreshListening(true),
   "ov-library-retry": () => refreshOverview(),
   "ov-more": ds => { if (ds.kind === "recent") { OV.recentMore = !OV.recentMore; } else { OV.addedMore = !OV.addedMore; } paintOvRecent(); },
-  "ov-recent-tab": ds => { OV.recentTab = ds.tab === "added" ? "added" : "recent"; OV.recentMore = false; OV.addedMore = false; paintOvRecent(); },
+  "ov-recent-tab": ds => { OV.recentTab = ds.tab === "added" ? "added" : ds.tab === "top" ? "top" : "recent"; OV.recentMore = false; OV.addedMore = false; paintOvRecent(); },
   "ov-resume": () => ovResumePlay(),
+  "ov-history-open": () => { HIST.open = true; histLoad(true); },
+  "ov-hist-back": () => { HIST.open = false; paintOvRecent(); },
+  "ov-hist-more": () => histLoad(false),
+  "ov-hist-retry": () => histLoad(true),
+  "ov-hist-hide": ds => histHide(ds.id),
   "album-open": ds => openAlbumPageFromKey(ds.ak),
   "album-page-back": () => { const from = ALB.origin; albumPageReset(); if (from) return detailRestore(from); if (S.view === "library") { if (typeof renderSidebarNav === "function") renderSidebarNav(); return refreshLibraryBrowser(); } setView("library"); },
   "album-page-retry": () => refreshLibraryBrowser(),

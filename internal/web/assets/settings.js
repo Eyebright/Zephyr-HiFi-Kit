@@ -1590,7 +1590,8 @@ function settingsMaintenanceShell() {
     <div id="settings-maintenance-error" role="status" aria-live="polite"></div>
     <section class="card"><h3>${icon("download", 17)} 音乐数据备份</h3><p>含：音乐源配置（不含凭据）、曲库、封面记录、播放列表与播放历史。</p><p class="settings-small">不含：凭据、终端身份、许可证、私钥、原音频与封面图片文件；整机迁移请同时备份 artwork 目录。</p>${settingsButton("settings-backup", "下载音乐 JSON 备份", { admin: true, task: "maintenance", icon: "download", className: "primary" })}</section>
     <section class="card settings-danger-zone"><h3>${icon("upload", 17)} 从备份恢复</h3><p>会用备份覆盖当前曲库。先下载现有备份，并停止播放、卸载全部 SMB 共享。恢复后需重新填写目录凭据并重新扫描；封面图片与原音频不在备份内。</p><fieldset data-settings-admin data-settings-task="maintenance" ${settingsAdmin() ? "" : "disabled"}><label class="field" for="settings-restore-file"><span>选择音乐 JSON 备份（最大 64 MiB）</span><input id="settings-restore-file" class="inp" type="file" accept=".json,application/json" data-change="settings-restore-file"></label><p id="settings-restore-file-note" class="settings-small" role="status">只在你选择文件并点击恢复后读取内容。</p>${settingsButton("settings-restore", "恢复并覆盖音乐数据…", { admin: true, task: "maintenance", className: "danger" })}</fieldset></section>
-    <section class="card settings-danger-zone"><h3>${icon("audit", 17)} 数据清理</h3><p>只删服务端保存的记录与缓存，不改原音频；播放中拒绝执行。</p><div class="settings-maintenance-row"><div><strong>${settingsT("全部曲目索引")}</strong><p>${settingsT("删除所有音乐源的曲目索引；清空后每个源都要重新扫描才能恢复浏览与播放，播放历史与播放列表保留。")}</p></div>${settingsButton("settings-cleanup", "清空全部曲目索引…", { admin: true, task: "maintenance", kind: "catalog", className: "danger sm" })}</div><div class="settings-maintenance-row"><div><strong>${settingsT("操作日志")}</strong><p>${settingsT("只删数据库里的操作日志，不含进程日志文件。")}</p></div><fieldset data-settings-admin data-settings-task="maintenance" ${settingsAdmin() ? "" : "disabled"}><label class="field settings-date-field" for="settings-audit-before"><span>保留此日期及之后的操作日志</span><input id="settings-audit-before" class="inp" type="date" required></label>${settingsButton("settings-cleanup", "按日期清理操作日志…", { admin: true, task: "maintenance", kind: "audit", className: "danger sm" })}</fieldset></div></section>`;
+    <section class="card settings-danger-zone"><h3>${icon("audit", 17)} 数据清理</h3><p>只删服务端保存的记录与缓存，不改原音频；播放中拒绝执行。</p><div class="settings-maintenance-row"><div><strong>${settingsT("全部曲目索引")}</strong><p>${settingsT("删除所有音乐源的曲目索引；清空后每个源都要重新扫描才能恢复浏览与播放，播放历史与播放列表保留。")}</p></div>${settingsButton("settings-cleanup", "清空全部曲目索引…", { admin: true, task: "maintenance", kind: "catalog", className: "danger sm" })}</div><div class="settings-maintenance-row"><div><strong>${settingsT("操作日志")}</strong><p>${settingsT("只删数据库里的操作日志，不含进程日志文件。")}</p></div><fieldset data-settings-admin data-settings-task="maintenance" ${settingsAdmin() ? "" : "disabled"}><label class="field settings-date-field" for="settings-audit-before"><span>保留此日期及之后的操作日志</span><input id="settings-audit-before" class="inp" type="date" required></label>${settingsButton("settings-cleanup", "按日期清理操作日志…", { admin: true, task: "maintenance", kind: "audit", className: "danger sm" })}</fieldset></div></section>
+    <section class="card settings-danger-zone"><h3>${icon("clock", 17)} 播放记录清理</h3><p>${settingsT("清空只是把全部播放记录从展示中隐藏：口味统计、听歌时长与播放列表都不受影响，之后还能照常记录新的播放。")}</p><p>${settingsT("想逐条管理，请到首页「最近听过 → 单曲历史」里隐藏单条记录。")}</p>${settingsButton("settings-history-clear", "清空播放记录展示…", { admin: true, task: "maintenance", className: "danger" })}</section>`;
 }
 async function settingsRefreshMaintenance(current) {
   if (!settingsAdmin()) {
@@ -2010,6 +2011,24 @@ async function settingsCleanup(kind) {
   finally { SETTINGS.busy.delete("maintenance"); settingsApplyAccess(); }
 }
 
+// The play-history clear is the one maintenance verb that never deletes: it
+// hides every row so the taste statistics and listen durations survive, which is
+// exactly the promise printed on the card. Admin-gated and re-checked after the
+// confirmation, like every other write in this section.
+async function settingsHistoryClear() {
+  if (SETTINGS.busy.has("maintenance") || !settingsRequireAdmin()) return;
+  const epoch = SETTINGS.epoch;
+  SETTINGS.busy.add("maintenance"); settingsApplyAccess(); settingsError("settings-maintenance-error", "");
+  try {
+    if (!await confirmDlg({ title: settingsT("清空播放记录？"), message: settingsT("将把全部播放记录从首页与各列表的展示中隐藏；口味统计与听歌时长照常累计，新的播放还会继续记录。"), okText: settingsT("确认清空"), danger: true })) return;
+    if (!settingsHere("maintenance") || epoch !== SETTINGS.epoch || !settingsRequireAdmin()) return;
+    const r = await api("DELETE", "/history");
+    if (!r || r.ok !== true || typeof r.hidden !== "number") throw new Error(settingsT("服务端未返回清空结果，请刷新后核实。"));
+    settingsToast(settingsT("已隐藏 {count} 条播放记录", { count: settingsNumber(r.hidden) }), "ok");
+  } catch (e) { await settingsFailure(e, "settings-maintenance-error"); }
+  finally { SETTINGS.busy.delete("maintenance"); settingsApplyAccess(); }
+}
+
 // Preserve embedded controls and use cached state without replaying requests.
 function settingsLanguageChanged() {
   if (!settingsHere()) return;
@@ -2097,6 +2116,7 @@ Object.assign(ACT, {
   "settings-backup": () => settingsBackup(),
   "settings-restore": () => settingsRestore(),
   "settings-cleanup": ds => settingsCleanup(ds.kind),
+  "settings-history-clear": () => settingsHistoryClear(),
   "settings-cover-fill-run": () => settingsCoverFillRun(),
   "settings-cover-fill-reset": () => settingsCoverFillReset(),
   "settings-lyrics-clear": ds => settingsLyricsClear(ds.kind),

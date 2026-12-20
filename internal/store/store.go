@@ -164,6 +164,9 @@ func (s *Store) additiveMigrate() error {
 		{"apps", "notes", "TEXT NOT NULL DEFAULT ''"},
 		{"sessions", "device_key", "TEXT NOT NULL DEFAULT ''"},
 		{"play_history", "device_key", "TEXT NOT NULL DEFAULT ''"},
+		// hidden keeps taste stats alive while the listener tidies the lists:
+		// hidden rows stay in every aggregation and only drop out of display.
+		{"play_history", "hidden", "INTEGER NOT NULL DEFAULT 0"},
 		{"node_devices", "reported_name", "TEXT NOT NULL DEFAULT ''"},
 		{"node_devices", "volume", "INTEGER NOT NULL DEFAULT 100"},
 		{"node_devices", "dsd_mode", "TEXT NOT NULL DEFAULT 'pcm'"},

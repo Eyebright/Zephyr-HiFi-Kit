@@ -254,13 +254,29 @@ test("the maintenance shell offers one repair card with two fill/repair actions"
   assert.match(shell, /补齐缺失标签/);
   assert.match(shell, /修复乱码标签/);
   assert.equal((shell.match(/先预览，确认后才写曲库/g) || []).length, 1, "the preview-then-write note is stated once");
-  assert.equal(shell.split('<section class="card').length - 1, 7, "seven cards remain in the maintenance section");
+  assert.equal(shell.split('<section class="card').length - 1, 8, "eight cards remain in the maintenance section");
   let at = -1;
-  for (const title of ["音乐数据概况", "封面管理", "歌词管理", "曲库信息修复", "音乐数据备份", "从备份恢复", "数据清理"]) {
+  for (const title of ["音乐数据概况", "封面管理", "歌词管理", "曲库信息修复", "音乐数据备份", "从备份恢复", "数据清理", "播放记录清理"]) {
     const found = shell.indexOf(title);
     assert.ok(found > at, title + " opens after the previous card");
     at = found;
   }
+  assert.match(shell, /口味统计[^<]*不受影响/, "the clear card repeats the cosmetic-only promise");
+});
+
+test("clearing play history confirms first and only ever hides rows", async () => {
+  const h = harness(); h.open("maintenance");
+  h.run("SETTINGS.session={authenticated:true};toast=()=>{};refreshSettings=async()=>{};var confirmed=false;confirmDlg=async()=>confirmed");
+  await h.run("ACT['settings-history-clear']()");
+  assert.deepEqual(h.calls, [], "a declined dialog writes nothing");
+  h.run("confirmed=true");
+  h.fetchHandler = (route, opts) => {
+    if (route === "/api/v1/history" && opts?.method === "DELETE") return response({ ok: true, hidden: 12 });
+    return response([]);
+  };
+  await h.run("ACT['settings-history-clear']()");
+  assert.deepEqual(h.calls.filter(c => c.route === "/api/v1/history"), [{ method: "DELETE", route: "/api/v1/history" }], "the clear rides the admin DELETE, not a row delete");
+  assert.equal(h.run("SETTINGS.busy.has('maintenance')"), false);
 });
 
 test("damaged-tag repair confirms before it writes and posts the REPAIR token", async () => {
