@@ -7,8 +7,19 @@ import (
 	"sync"
 	"time"
 
+	"hifihub/server/internal/metrics"
 	"hifihub/zat"
 )
+
+// markFirstBuffered observes the terminal's first STATUS with BufferMS>0 for
+// this session and commits the play's start-of-play stage timings (T8).
+func (ps *playState) markFirstBuffered() {
+	if ps == nil || ps.latency == nil {
+		return
+	}
+	ps.latency.Mark(metrics.PlayStageBuffer)
+	ps.latency.Commit()
+}
 
 func (e *endpoint) acceptStatus(st zat.Status, now time.Time) {
 	e.mu.Lock()
@@ -41,6 +52,12 @@ func (e *endpoint) acceptStatus(st zat.Status, now time.Time) {
 			e.outputRate = st.OutputRate
 		}
 		e.state = zat.State(st.State)
+	}
+	// T8: the first STATUS that reports a non-empty terminal buffer closes the
+	// start-of-play timeline. Mark is first-write-wins and Commit idempotent, so
+	// later reports are free no-ops once the sample exists.
+	if valid && st.BufferMS > 0 {
+		ps.markFirstBuffered()
 	}
 	e.mu.Unlock()
 	if devicesChanged {
