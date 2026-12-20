@@ -26,9 +26,12 @@ class PlaybackMediaSession(
     // T17: the foreground service notification mirrors this session. The 1s
     // poll below is the single source of truth; ZatService reads these fields
     // when it rebuilds the notification.
-    @Volatile var mediaTitle: String = "" private set
-    @Volatile var mediaArtist: String = "" private set
-    @Volatile var isPlaying: Boolean = false private set
+    @Volatile var mediaTitle: String = ""
+        private set
+    @Volatile var mediaArtist: String = ""
+        private set
+    @Volatile var isPlaying: Boolean = false
+        private set
 
     val token: MediaSession.Token get() = session.sessionToken
 

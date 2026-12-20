@@ -30,14 +30,15 @@ test('PWA installs a static shell, excludes private data and recovers after offl
   await context.setOffline(true);
   await page.reload({ waitUntil: 'domcontentloaded' });
   await expect(page.locator('#controller-nav')).toBeVisible();
-  await expect(page.locator('#controller-offline')).toBeVisible();
-  await expect(page.locator('#controller-offline')).toContainText(/离线|连接|Offline|offline/);
+  // c548013 makes the debounced #conn-banner the live disconnect notice.
+  await expect(page.locator('#conn-banner')).toBeVisible();
+  await expect(page.locator('#conn-banner')).toContainText(/离线|连接|Offline|offline/);
   await expect(page.locator('#pb-pause')).toBeDisabled();
   await expect(page.locator('#pb-seek')).toBeDisabled();
   await page.screenshot({ path: testInfo.outputPath('offline-shell.png'), animations: 'disabled' });
   await context.setOffline(false);
   await page.reload();
-  await expect(page.locator('#controller-offline')).toBeHidden();
+  await expect(page.locator('#conn-banner')).toBeHidden();
   await page.locator('#controller-nav [data-target="library"]').click();
   await expect(page.locator('#lb-body')).toContainText('Aurora');
 });

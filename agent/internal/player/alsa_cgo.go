@@ -118,7 +118,7 @@ func (p *alsaPlayer) sampleDelay() {
 		p.delayMS.Store(0)
 		return
 	}
-	var frames C.snd_pcm_uframes_t
+	var frames C.snd_pcm_sframes_t
 	if rc := C.snd_pcm_delay(p.handle, &frames); rc < 0 {
 		return
 	}
