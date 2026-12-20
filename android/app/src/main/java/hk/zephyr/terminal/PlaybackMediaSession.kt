@@ -23,6 +23,36 @@ class PlaybackMediaSession(
     private var connected = false
     private var stateName = ""
 
+    // T17: the foreground service notification mirrors this session. The 1s
+    // poll below is the single source of truth; ZatService reads these fields
+    // when it rebuilds the notification.
+    @Volatile var mediaTitle: String = "" private set
+    @Volatile var mediaArtist: String = "" private set
+    @Volatile var isPlaying: Boolean = false private set
+
+    val token: MediaSession.Token get() = session.sessionToken
+
+    companion object {
+        /** The session the notification bar should drive, if the console is alive. */
+        @Volatile var active: PlaybackMediaSession? = null
+    }
+
+    init {
+        active = this
+    }
+
+    /** Notification-bar button press: replay it as a media key through the
+     *  existing dispatch so buttons and headsets behave identically. */
+    fun notificationAction(action: String?) {
+        val code = when (action) {
+            ZatService.ACTION_PREV -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
+            ZatService.ACTION_NEXT -> KeyEvent.KEYCODE_MEDIA_NEXT
+            ZatService.ACTION_PLAY_PAUSE -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+            else -> return
+        }
+        handleKeyEvent(KeyEvent(0L, 0L, code, KeyEvent.ACTION_DOWN, 0))
+    }
+
     private val poll = object : Runnable {
         override fun run() {
             if (!started) return
@@ -66,10 +96,15 @@ class PlaybackMediaSession(
         session.isActive = false
         session.setPlaybackState(PlaybackState.Builder().setState(PlaybackState.STATE_NONE, 0, 0f).build())
         session.setMetadata(null)
+        mediaTitle = ""
+        mediaArtist = ""
+        isPlaying = false
+        ZatService.instance?.notifyChanged()
     }
 
     fun release() {
         stop()
+        if (active === this) active = null
         executor.shutdownNow()
         session.release()
     }
@@ -208,8 +243,15 @@ class PlaybackMediaSession(
                 .putLong(MediaMetadata.METADATA_KEY_DURATION, playback.optLong("duration_ms"))
                 .build()
             session.setMetadata(metadata)
+            mediaTitle = title
+            mediaArtist = playback.optString("artist")
         } else {
             session.setMetadata(null)
+            mediaTitle = ""
+            mediaArtist = ""
         }
+        isPlaying = state == PlaybackState.STATE_PLAYING
+        // The 1s poll doubles as the notification refresh tick (T17).
+        ZatService.instance?.notifyChanged()
     }
 }

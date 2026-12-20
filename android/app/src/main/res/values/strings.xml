@@ -38,6 +38,10 @@
     <string name="update_install_failed">无法打开系统安装器</string>
     <string name="channel_name">ZAT 播放</string>
     <string name="notif_text">Zephyr HiFi Kit 终端运行中 · ZAT 音频</string>
+    <string name="notif_prev">上一首</string>
+    <string name="notif_play">播放</string>
+    <string name="notif_pause">暂停</string>
+    <string name="notif_next">下一首</string>
     <string name="discovering">正在扫描局域网内的服务端…</string>
     <string name="err_discover">未发现服务端，请确认与服务端在同一局域网，或手动填写服务端地址</string>
     <string name="err_code">请输入 6–8 位数字匹配码</string>
