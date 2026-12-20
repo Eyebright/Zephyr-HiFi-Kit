@@ -282,15 +282,15 @@ async function req(method, path, opt) {
 }
 const api = (method, path, body, opt) => req(method, path, Object.assign(method === "GET" || method === "HEAD" ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body === undefined ? {} : body) }, opt || {}));
 const apiForm = (path, fd, opt) => req("POST", path, Object.assign({ body: fd }, opt || {}));
-// V12 (F3): the admin session answer tells every console surface who is looking, and three copies
-// (the settings card, the experience gate and the terminal center) used to fetch it on their own.
-// The read now runs through one shared single-flight reader, the shape settingsNodesShared() uses
-// for /nodes: overlapping callers join one in-flight GET, and the slot is dropped the moment the
-// request settles, so the next read always sees the server's newest answer. Rejections pass
-// through unchanged so every call site keeps its own conservative fallback; an authentication flip
-// calls the invalidate helper first, which discards an in-flight pre-flip read instead of handing
-// it to a post-flip caller.
-const SHARED_READS = { session: null };
+// V12 (F3): the admin session and the license answer the same question — who is looking — and
+// several console surfaces used to fetch each of them on their own. Both reads now run through
+// these shared single-flight readers, the same shape settingsNodesShared() uses for /nodes:
+// overlapping callers join one in-flight GET, and the slot is dropped the moment the request
+// settles, so the next read always sees the server's newest answer. Rejections pass through
+// unchanged so every call site keeps its own conservative fallback; an authentication flip or a
+// license activation calls the invalidate helper first, which discards an in-flight pre-flip
+// read instead of handing it to a post-flip caller.
+const SHARED_READS = { session: null, license: null };
 function sharedRead(kind, path) {
   if (SHARED_READS[kind]) return SHARED_READS[kind];
   const read = api("GET", path).then(value => {
@@ -304,7 +304,9 @@ function sharedRead(kind, path) {
   return read;
 }
 const readSession = () => sharedRead("session", "/settings/session");
+const readLicense = () => sharedRead("license", "/license");
 const invalidateSessionRead = () => { SHARED_READS.session = null; };
+const invalidateLicenseRead = () => { SHARED_READS.license = null; };
 async function rootJson(path) {
   const r = await fetch(serverURL(path));
   if (!r.ok) {
@@ -2037,7 +2039,7 @@ async function openConfig(id) {
   CFG.node = n; CFG.offline = clamp(Number(n.offline_after) || 45, 15, 86400);
   const [boms, lic, apps, nodes] = await Promise.all([
     api("GET", "/boms?status=published").catch(() => []),
-    api("GET", "/license").catch(() => null),
+    readLicense().catch(() => null),
     api("GET", `/nodes/${enc(id)}/apps`).catch(() => []),
     api("GET", "/nodes").catch(() => [])
   ]);
@@ -3324,7 +3326,7 @@ async function refreshKeys() {
   // loader cannot send the same request twice.
   const nodesRead = typeof settingsNodesShared === "function" ? settingsNodesShared() : api("GET", "/nodes");
   const [lic, keys, nodes] = await Promise.all([
-    api("GET", "/license").catch(() => null),
+    readLicense().catch(() => null),
     api("GET", "/keys").catch(() => []),
     nodesRead.catch(() => [])
   ]);
@@ -3420,6 +3422,8 @@ async function licSubmit() {
     await api("POST", "/license/activate", { payload_b64: b64utf8(payloadText), sig_b64: b64utf8(sigText) });
     toast(appT("m725"), "ok");
     closeModal();
+    // The activation changed the license, so the shared read must not serve the pre-activation body.
+    invalidateLicenseRead();
     if (S.view === "keys") await refreshKeys(); else await refreshCurrent();
     globalTick();
   } catch (e) { fail(e.message); toast(e.message, "err"); }

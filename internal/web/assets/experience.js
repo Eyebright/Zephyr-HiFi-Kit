@@ -310,7 +310,7 @@ async function experienceSaveLanguage() {
     settingsToast(XP.languageNotice, "err");
     if (error.status === 401) {
       SETTINGS.session = SETTINGS.session ? { ...SETTINGS.session, authenticated: false } : null;
-      invalidateSessionRead();
+      invalidateSessionRead(); invalidateLicenseRead();
       experienceSessionChanged(true); settingsPaintSession();
     }
     return false;
@@ -430,7 +430,7 @@ function experienceFailure(error, target = "onboarding-error") {
   settingsToast(message, "err");
   if (error.status === 401) {
     SETTINGS.session = SETTINGS.session ? { ...SETTINGS.session, authenticated: false } : null;
-    invalidateSessionRead();
+    invalidateSessionRead(); invalidateLicenseRead();
     experienceSessionChanged(true); settingsPaintSession(); settingsApplyAccess();
   }
 }
@@ -499,7 +499,7 @@ async function experienceRefreshSummary() {
   XP.summary = null; experienceApplyAccess();
   const el = $("#onboarding-summary"); if (el) el.innerHTML = settingsNote("正在读取真实配置摘要…");
   try {
-    const [mounts, nodes, license] = await Promise.all([api("GET", "/mounts"), api("GET", "/nodes"), api("GET", "/license")]);
+    const [mounts, nodes, license] = await Promise.all([api("GET", "/mounts"), api("GET", "/nodes"), readLicense()]);
     if (seq !== XP.summarySeq || epoch !== XP.epoch || experienceStep() !== 3) return;
     if (!Array.isArray(mounts) || !Array.isArray(nodes) || !license || typeof license !== "object" || Array.isArray(license)) throw new Error("配置摘要响应不完整，请重试。");
     XP.summary = { mounts, nodes, license }; XP.error = "";

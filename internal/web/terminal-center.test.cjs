@@ -1625,3 +1625,48 @@ test("a logout broadcast flips the terminal-center copy and the shared reader ag
   assert.equal(await h.run("tcRefreshAdmin()"), false);
   assert.equal(h.calls.filter(c => c.route === "/settings/session").length, 2, "the re-read goes through the shared session reader");
 });
+
+test("readLicense answers overlapping consumers from one request and refetches after a flip", async () => {
+  const h = harness(), gate = deferred();
+  h.override = (_, route) => route === "/license" ? gate.promise : undefined;
+  const pair = h.run("Promise.all([readLicense(), readLicense()])");
+  assert.equal(h.calls.filter(c => c.route === "/license").length, 1);
+  gate.resolve({ status: "activated" });
+  assert.equal(JSON.stringify(await pair), '[{"status":"activated"},{"status":"activated"}]');
+  const gate2 = deferred();
+  h.override = (_, route) => route === "/license" ? gate2.promise : undefined;
+  const inflight = h.run("readLicense()");
+  h.run("invalidateLicenseRead()"); // what a license activation does before it re-reads
+  gate2.resolve({ status: "expired" });
+  await inflight;
+  h.override = null;
+  await h.run("readLicense()");
+  assert.equal(h.calls.filter(c => c.route === "/license").length, 3, "the invalidated in-flight read is never handed on");
+});
+
+test("the seat line is a read-only summary with a jump to settings and no license actions", async () => {
+  const h = harness(); h.authenticated = true; h.nodes = [h.node("a", "online")];
+  h.override = (_, route) => route === "/license" ? { status: "activated", effective_seats: 5, builtin_seats: 3, expires_at: 1893456000 } : undefined;
+  await h.run("refreshTerminalCenter()");
+  const seats = h.elements.get("#tc-seats").textContent;
+  assert.match(seats, /授权 1 \/ 5 台/, "the summary keeps counting authorized remote terminals");
+  assert.match(seats, /到期/, "and shows the expiry the license carries");
+  assert.doesNotMatch(seats, /ZEP|studio@/, "no license key or account leaks into the workspace");
+  const shell = h.run("tcWorkspace()");
+  assert.match(shell, /data-act="tc-license-settings"/, "management lives behind one jump");
+  for (const act of ["lic-open", "lic-receipt", "lic-submit", "key-import"]) {
+    assert.doesNotMatch(shell, new RegExp(`data-act="${act}"`), act + " stays on the settings authorization section");
+  }
+  const jumps = [];
+  h.context.openSettings = section => { jumps.push(section); };
+  await h.run("ACT['tc-license-settings']()");
+  assert.deepEqual(jumps, ["authorization"], "the jump lands on the license card");
+});
+
+test("a guest keeps seeing only the unread license notice beside the settings jump", async () => {
+  const h = harness(); h.nodes = [h.node("a", "online")];
+  h.override = (_, route) => { if (route === "/license") throw new Error("403"); };
+  await h.run("refreshTerminalCenter()");
+  assert.equal(h.elements.get("#tc-seats").textContent, "授权状态未读取", "the guest line is what it was before the convergence");
+  assert.match(h.run("tcWorkspace()"), /data-act="tc-license-settings"/, "the jump is navigation, not a management action");
+});

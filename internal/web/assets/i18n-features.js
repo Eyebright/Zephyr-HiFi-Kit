@@ -252,6 +252,8 @@ I18n.register("features", {
   tcReadOnly: ["只读浏览 · 安装与维护需要管理员登录", "唯讀瀏覽 · 安裝與維護需要管理員登入", "Read-only · Administrator sign-in required to install or maintain services"],
   tcLoginSettings: ["前往设置登录", "前往設定登入", "Sign in via Settings"],
   tcSeats: ["授权 {count} / {seats} 台", "已授權 {count} / {seats} 台", "Authorized terminals: {count} / {seats}"],
+  tcSeatsExpires: [" · 到期 {date}", " · 到期 {date}", " · expires {date}"],
+  tcLicenseSettings: ["前往设置管理", "前往設定管理", "Manage in Settings"],
   tcLicenseUnread: ["授权状态未读取", "尚未讀取授權狀態", "License status not loaded"],
   tcSelected: ["已选 {count} 台", "已選取 {count} 台", "Selected terminals: {count}"],
   tcSelectedHidden: ["已选 {count} 台（{hidden} 台不在当前筛选中）", "已選取 {count} 台（{hidden} 台不在目前篩選結果中）", "Selected terminals: {count} ({hidden} outside the current filter)"],

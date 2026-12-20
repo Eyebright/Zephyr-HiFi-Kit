@@ -155,7 +155,9 @@ function tcWorkspace() {
   // Network speakers are playback targets, so they sit directly under the device list; the
   // remote controller list belongs at the end of the workspace. Each host mounts here and the
   // play-access module paints its card into it.
-  return `<section class="card"><div class="sec-head tc-node-head"><div class="chips" id="nd-chips"></div><div class="spacer"></div><span id="tc-seats" class="hint"></span>${TC.admin && upgradable ? `<button class="btn ghost sm" data-act="node-upgrade-all">${icon("refresh", 14)} ${esc(tcT("tcUpgradeAll"))} (${esc(I18n.number(upgradable))})</button>` : ""}<button class="btn primary sm" data-act="wz-open">${icon("plus", 14)} ${esc(tcT("tcAdd"))}</button></div><div id="nd-bulk"></div><div id="nd-table"></div></section>
+  // V11: the seat line is a read-only summary here; activation, receipts and key management all
+  // live on the settings authorization section, which this button jumps to.
+  return `<section class="card"><div class="sec-head tc-node-head"><div class="chips" id="nd-chips"></div><div class="spacer"></div><span id="tc-seats" class="hint"></span><button class="btn ghost xs" data-act="tc-license-settings">${esc(tcT("tcLicenseSettings"))}</button>${TC.admin && upgradable ? `<button class="btn ghost sm" data-act="node-upgrade-all">${icon("refresh", 14)} ${esc(tcT("tcUpgradeAll"))} (${esc(I18n.number(upgradable))})</button>` : ""}<button class="btn primary sm" data-act="wz-open">${icon("plus", 14)} ${esc(tcT("tcAdd"))}</button></div><div id="nd-bulk"></div><div id="nd-table"></div></section>
     <div id="tc-network" aria-live="polite"></div>
     <div id="remote-auth-host">${typeof playAuthShell === "function" ? playAuthShell() : `<section class="card"><p class="hint">${esc(tcT("tcAuthHostMissing"))}</p></section>`}</div>`;
 }
@@ -593,7 +595,7 @@ async function refreshTerminalCenter(aggregate) {
       throw error;
     });
     const nodesRead = aggregate && typeof tpNodesRead === "function" ? tpNodesRead(root, epoch) : api("GET", "/nodes");
-    const responses = await Promise.allSettled([nodesRead, api("GET", "/jobs"), api("GET", "/rollouts"), api("GET", "/license"), session, api("GET", "/update/fleet")]);
+    const responses = await Promise.allSettled([nodesRead, api("GET", "/jobs"), api("GET", "/rollouts"), readLicense(), session, api("GET", "/update/fleet")]);
     if (!tcHere(root, epoch)) return;
     TC.errors = [];
     if (responses[4].status === "rejected") TC.errors.push({ key: "tcSessionUnavailable" });
@@ -731,7 +733,17 @@ function paintNodeChips() {
   const counts = { all: S.nodes.filter(n => n.status !== "offline").length, online: S.nodes.filter(n => n.status === "online").length, offline: S.nodes.filter(n => n.status === "offline").length, playing: S.nodes.filter(n => n.status === "online" && n.playing).length };
   el.innerHTML = ["all", "online", "offline", "playing"].map(f => `<button class="chip ${S.nodeFilter === f ? "active" : ""}" data-act="nd-filter" data-f="${f}" aria-pressed="${S.nodeFilter === f}">${esc(tcT(f))}<span class="cnt">${esc(I18n.number(counts[f]))}</span></button>`).join("");
   const seats = $("#tc-seats");
-  if (seats) seats.textContent = S.license ? tcT("tcSeats", { count: I18n.number(S.nodes.filter(n => n.authorized && !n.local).length), seats: I18n.number(S.license.effective_seats ?? S.license.seats ?? S.license.builtin_seats ?? 3) }) : tcT("tcLicenseUnread");
+  if (seats) {
+    // V11: one read-only line — seats in use, plus the expiry when the license carries one.
+    // Non-admins cannot read /license at all, so their line stays the same unread notice as before.
+    const license = S.license;
+    if (!license) seats.textContent = tcT("tcLicenseUnread");
+    else {
+      const expiresAt = Number(license.expires_at) || 0;
+      seats.textContent = tcT("tcSeats", { count: I18n.number(S.nodes.filter(n => n.authorized && !n.local).length), seats: I18n.number(license.effective_seats ?? license.seats ?? license.builtin_seats ?? 3) })
+        + (license.status === "activated" && expiresAt ? tcT("tcSeatsExpires", { date: tcTime(expiresAt) }) : "");
+    }
+  }
 }
 function paintBulkBar() {
   const el = $("#nd-bulk"); if (!el) return;
@@ -1196,6 +1208,7 @@ Object.assign(ACT, {
   "tc-dev-expand": ds => { const id = ds.id; if (TC.expanded.has(id)) TC.expanded.delete(id); else TC.expanded.add(id); paintNodeTable(); },
   "tc-goto": () => { TC.tab = "nodes"; setView("devices"); },
   "tc-login": () => openSettings("authorization"),
+  "tc-license-settings": () => openSettings("authorization"),
   "tc-discovery-refresh": () => refreshTerminalCenter(),
   "tc-discovery-claim": ds => tcDiscoveryAction(ds.id, "claim"),
   "tc-discovery-ignore": ds => tcDiscoveryAction(ds.id, "ignore"),
