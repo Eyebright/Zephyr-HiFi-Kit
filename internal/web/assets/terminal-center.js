@@ -7,6 +7,7 @@ const TC = {
   tab: "nodes", epoch: 0, busy: null, admin: false, loading: true,
   errors: [], commands: [], nodeErrors: {}, taskNode: "", taskType: "all", taskState: "all", page: 1,
   detail: null, detailTab: "overview", fleetError: "", devEdit: null, expanded: new Set(),
+  history: { id: "", loading: false, error: "", samples: null },
   aggregated: false, discovery: tcDiscoveryState(), network: tcNetworkState()
 };
 function tcDiscoveryState() {
@@ -1015,8 +1016,8 @@ function openTerminalTask(kind, id) {
 }
 
 async function openNodeDrawer(id) {
-  TC.detailTab = "overview"; TC.detail = null;
-  openDrawer(esc(tcNodeName(id)), esc(id), empty("refresh", tcT("tcLoadingNodes"), "", true), "", { ctx: { kind: "node", id }, onClose: () => { stopPoll("node:poll"); TC.detail = null; } });
+  TC.detailTab = "overview"; TC.detail = null; TC.history = { id: "", loading: false, error: "", samples: null };
+  openDrawer(esc(tcNodeName(id)), esc(id), empty("refresh", tcT("tcLoadingNodes"), "", true), "", { ctx: { kind: "node", id }, onClose: () => { stopPoll("node:poll"); TC.detail = null; TC.history = { id: "", loading: false, error: "", samples: null }; } });
   const context = drawerCtx;
   let busy = false;
   const refresh = async () => {
@@ -1054,6 +1055,9 @@ async function openNodeDrawer(id) {
     } finally { busy = false; }
   };
   await refresh();
+  // One trend read per drawer, never from the 4s poll: the ring only moves every 5
+  // minutes server-side, and the endpoint is admin-gated so a guest gets nothing to ask.
+  if (drawerCtx === context && TC.admin && TC.detail && !TC.detail.local) tcLoadHistory(id);
   if (drawerCtx === context) poll("node:poll", refresh, 4000);
 }
 function nodeDrawerBody(n, apps) {
@@ -1078,7 +1082,59 @@ function nodeDrawerBody(n, apps) {
   const fleet = tcFleetNode(n), target = tcTargetVersion(), outdated = tcOutdated(n);
   return html + `<div class="d-sec"><span class="lbl">${esc(tcT("tcAgentVersion"))}</span><div class="kv">${kvRow(tcT("tcAgentVersion"), esc(n.agent_version || tcT("unknown")))}${kvRow(tcT("tcTargetVersion"), esc(target || tcT("unknown")))}${kvRow(tcT("tcBuildFlavor"), esc(tcFlavorLabel(n)))}${kvRow(tcT("status"), fleet ? fleetStateBadge(fleet.state) + fleetStageBadge(fleet.stage) + fleetAwaitLine(fleet) : badge(tcT(outdated ? "tcUpgrade" : "tcUpToDate"), outdated ? "info" : "ok"))}</div>${outdated ? `<div class="acts mt8">${tcUpgradeButton(n)}</div>` : ""}<p class="hint">${esc(tcT("tcUpgradeAgentNote"))}</p></div><div class="kv">${kvRow(tcT("tcConnection"), statusBadge(n.status))}${kvRow(tcT("tcTransport"), tcTransportBadge(n) || `<span class="hint">${esc(tcT("tcTransportUnknown"))}</span>`)}${kvRow(tcT("tcAuthorization"), authBadge(n))}${kvRow("IP", esc(n.ip || tcT("notReported")))}${kvRow(tcT("tcSystemArch"), esc([n.distro, n.arch].filter(Boolean).join(" · ") || tcT("notReported")))}${kvRow(tcT("tcLastHeartbeat"), esc(tcTime(n.last_seen)))}${kvRow(tcT("tcDesiredTemplate"), n.bom_id ? esc(`${n.bom_id}@${n.bom_version}`) : esc(tcT("tcUnbound")))}${kvRow(tcT("tcGroup"), esc(n.group || tcT("tcUngrouped")))}${n.note ? kvRow(tcT("tcNote"), esc(n.note)) : ""}</div>
     <div class="d-sec"><span class="lbl">${esc(tcT("tcPlayback"))}</span><div id="tc-play-summary">${terminalPlaybackSection(n)}</div></div>
-    <div class="d-sec"><span class="lbl">${esc(tcT("tcResources"))}</span>${tcResourceGrids(n)}</div>`;
+    <div class="d-sec"><span class="lbl">${esc(tcT("tcResources"))}</span>${tcResourceGrids(n)}</div>
+    <div class="d-sec"><span class="lbl">${esc(tcT("tcTrend"))}</span>${tcHistorySection(n)}</div>`;
+}
+/* T21: the 7-day trend. The server samples the heartbeat numbers into a bounded ring, so
+   the drawer reads it once per open — never from a table refresh, and never for a visitor
+   who cannot call an admin-only endpoint. The curve is inline SVG (the console ships no
+   chart library): one <polyline> per metric, coordinates mapped in plain JS. */
+const TC_HISTORY_LIMIT = 2016;
+const TC_HISTORY_SERIES = [
+  { key: "temp_c", cls: "tc-spark-temp", label: () => tcT("tcTemperature"), digits: 1, suffix: " °C" },
+  { key: "cpu", cls: "tc-spark-cpu", label: () => "CPU", digits: 1, suffix: " %" },
+  { key: "mem_mb", cls: "tc-spark-mem", label: () => tcT("tcMemory"), digits: 0, suffix: " MB" }
+];
+// viewBox is 100×28 so the geometry stays locale-free; 2 units of headroom keep the
+// stroke inside the box at both ends. A single sample has no shape to draw.
+function tcSparkPoints(values) {
+  if (values.length < 2) return "";
+  const min = Math.min(...values), max = Math.max(...values), span = (max - min) || 1;
+  return values.map((v, i) =>
+    ((i / (values.length - 1)) * 100).toFixed(1) + "," + (26 - ((v - min) / span) * 24).toFixed(1)).join(" ");
+}
+function tcHistorySection(n) {
+  if (n.local) return "";
+  if (!TC.admin) return `<p class="hint">${esc(tcT("tcTrendLogin"))}</p>`;
+  const h = TC.history;
+  if (h.id !== n.node_id || h.loading) return `<p class="hint">${esc(tcT("tcTrendLoading"))}</p>`;
+  if (h.error) return `<div class="banner err">${icon("alert", 15)}<div class="u-flex1x"><span>${esc(tcT("tcTrendFailed", { message: h.error }))}</span></div><button class="btn ghost sm" data-act="tc-history-retry" data-id="${esc(n.node_id)}">${esc(tcT("retry"))}</button></div>`;
+  const samples = Array.isArray(h.samples) ? h.samples : [];
+  if (!samples.length) return empty("gauge", tcT("tcTrendEmpty"), "", true);
+  const last = samples[samples.length - 1];
+  const rows = TC_HISTORY_SERIES.map(s => {
+    const values = samples.map(x => Number(x[s.key]) || 0);
+    const points = tcSparkPoints(values);
+    const value = I18n.number(Number(last[s.key]) || 0, { minimumFractionDigits: s.digits, maximumFractionDigits: s.digits }) + s.suffix;
+    return `<div class="tc-hist"><span class="tc-hist-lbl">${esc(s.label())}</span><strong class="tc-hist-val">${esc(value)}</strong>${points ? `<svg class="tc-spark ${s.cls}" viewBox="0 0 100 28" preserveAspectRatio="none" aria-hidden="true"><polyline points="${points}"/></svg>` : ""}</div>`;
+  }).join("");
+  return `<div class="tc-history">${rows}</div><p class="hint">${esc(tcT("tcTrendNote", {
+    count: I18n.number(samples.length), from: tcTime(samples[0].ts), to: tcTime(last.ts)
+  }))}</p>`;
+}
+async function tcLoadHistory(id) {
+  const context = drawerCtx;
+  const paint = () => { if (drawerCtx === context && TC.detail && TC.detail.node_id === id) setDrawerBody(nodeDrawerBody(TC.detail, S.nodeApps[id])); };
+  TC.history = { id, loading: true, error: "", samples: null };
+  try {
+    const samples = await api("GET", `/nodes/${enc(id)}/metrics/history?limit=${TC_HISTORY_LIMIT}`);
+    if (drawerCtx !== context) return;
+    TC.history = { id, loading: false, error: "", samples: Array.isArray(samples) ? samples : [] };
+  } catch (e) {
+    if (drawerCtx !== context) return;
+    TC.history = { id, loading: false, error: e.message || String(e), samples: null };
+  }
+  paint();
 }
 // V3/T20: heartbeats now carry the agent process's own share (agent_cpu/agent_mem_mb)
 // next to the whole-system numbers. Older agents never report them and the server
@@ -1286,6 +1342,7 @@ async function logsPollCmd() {
 }
 Object.assign(ACT, {
   "tc-dev-expand": ds => { const id = ds.id; if (TC.expanded.has(id)) TC.expanded.delete(id); else TC.expanded.add(id); paintNodeTable(); },
+  "tc-history-retry": ds => tcLoadHistory(ds.id),
   "tc-goto": () => { TC.tab = "nodes"; setView("devices"); },
   "tc-login": () => openSettings("authorization"),
   "tc-license-settings": () => openSettings("authorization"),

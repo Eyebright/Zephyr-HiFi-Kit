@@ -11,7 +11,7 @@ function harness() {
   const elements = new Map();
   const element = () => ({ innerHTML: "", textContent: "", dataset: {}, contains: () => false, classList: { toggle() {}, add() {}, remove() {} }, setAttribute() {}, querySelectorAll: () => [] });
   for (const id of ["terminal-center", "tc-access", "tc-errors", "tc-discovery", "tc-network", "tc-workspace", "nd-chips", "nd-bulk", "nd-table", "tc-seats", "tc-task-filters", "tc-task-list", "tc-task-pages", "drawer-root", "modal-root"]) elements.set("#" + id, element());
-  const h = { elements, calls: [], nodes: [], jobs: [], rollouts: [], commands: {}, apps: {}, devices: {}, statuses: {}, power: {}, agents: [], network: { dlna: true, airplay: false, devices: [], candidates: [] }, authenticated: false, actions: [], playerRefreshes: 0, sessionEvents: [], listeners: {} };
+  const h = { elements, calls: [], nodes: [], jobs: [], rollouts: [], commands: {}, apps: {}, devices: {}, statuses: {}, power: {}, agents: [], history: {}, historyReads: [], network: { dlna: true, airplay: false, devices: [], candidates: [] }, authenticated: false, actions: [], playerRefreshes: 0, sessionEvents: [], listeners: {} };
   const on = (type, fn) => { (h.listeners[type] = h.listeners[type] || []).push(fn); };
   const context = {
     console, URL, URLSearchParams, AbortController, setTimeout: () => 1, clearTimeout() {}, setInterval: () => 1, clearInterval() {},
@@ -45,6 +45,7 @@ function harness() {
         if (match[2] === "devices") return { devices: h.devices[id] || [] };
         if (match[2] === "local/api/status") return h.statuses[id];
         if (match[2] === "power") return { actions: h.power[id] || [] };
+        if (match[2] === "metrics/history") { h.historyReads.push({ id, query }); return h.history[id] || []; }
         if (match[2] === "play") return { connected: false, device_key: new URLSearchParams(query).get("device_key") };
       }
       throw new Error("Unexpected route: " + route);
@@ -1260,6 +1261,56 @@ test("late terminal detail response does not reopen or overwrite another drawer"
   h.run("drawerCtx={kind:'different'}"); const before = h.drawer;
   pending.resolve(h.nodes[0]); await work;
   assert.equal(h.drawer, before);
+});
+
+test("the 7-day trend is read once per drawer, only for an administrator", async () => {
+  const h = harness(); h.nodes = [h.node("a", "online")];
+  h.history.a = [
+    { ts: 100, cpu: 50, mem_mb: 800, temp_c: 60 },
+    { ts: 200, cpu: 25, mem_mb: 400, temp_c: 40 }
+  ];
+  await h.run("openNodeDrawer('a')");
+  assert.equal(h.historyReads.length, 0, "a read-only visitor never calls the admin-only endpoint");
+  assert.match(h.drawer.body, new RegExp(h.run("tcT('tcTrendLogin')").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  h.run("TC.admin=true"); h.calls.length = 0; h.historyReads.length = 0;
+  await h.run("openNodeDrawer('a')");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(h.historyReads, [{ id: "a", query: "limit=2016" }], "opening the drawer reads the ring exactly once");
+  // The drawer body is repainted from the answer.
+  assert.match(h.drawer.body, /tc-spark/);
+  const html = h.run("tcHistorySection({node_id:'a'})");
+  // Coordinates are pure JS: the first sample sits at x=0 and the max at the top of the band.
+  assert.equal((html.match(/<polyline points="0\.0,2\.0 100\.0,26\.0"\/>/g) || []).length, 3, "all three metrics normalize to the same band");
+  assert.equal((html.match(/<svg class="tc-spark tc-spark-(?:temp|cpu|mem)"/g) || []).length, 3);
+  // The headline number is the newest sample, the sparkline carries the 7-day shape.
+  assert.match(html, /40\.0 °C/); assert.match(html, /25\.0 %/); assert.match(html, /400 MB/);
+  assert.match(html, /2 个采样点/);
+  assert.equal(h.run("tcHistorySection({node_id:'local',local:true})"), "");
+  // Repainting the drawer (the 4s poll does this) must not re-read the ring.
+  h.run("nodeDrawerBody(TC.detail, [])");
+  assert.equal(h.historyReads.length, 1, "the trend is read per open, not per repaint");
+});
+
+test("the trend block distinguishes an empty ring from a failed read", async () => {
+  const h = harness(); h.nodes = [h.node("a", "online")]; h.authenticated = true; h.run("TC.admin=true");
+  await h.run("openNodeDrawer('a')");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(h.run("tcHistorySection({node_id:'a'})"), /class="empty sm"/);
+  assert.ok(h.run("tcHistorySection({node_id:'a'})").includes(h.run("tcT('tcTrendEmpty')")));
+  assert.doesNotMatch(h.run("tcHistorySection({node_id:'a'})"), /polyline/);
+  // F11: a failed read says so and offers the retry, it never collapses into the empty state.
+  h.run("TC.history={id:'a',loading:false,error:'boom 500',samples:null}");
+  const failed = h.run("tcHistorySection({node_id:'a'})");
+  assert.match(failed, /banner err/);
+  assert.ok(failed.includes(h.run("tcT('tcTrendFailed', { message: 'boom 500' })")));
+  assert.match(failed, /data-act="tc-history-retry" data-id="a"/);
+  // While the read is in flight the block is a loading line, not a stale or empty chart.
+  h.run("TC.history={id:'a',loading:true,error:'',samples:null}");
+  assert.match(h.run("tcHistorySection({node_id:'a'})"), new RegExp(h.run("tcT('tcTrendLoading')").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  assert.doesNotMatch(h.run("tcHistorySection({node_id:'a'})"), /polyline/);
+  // A different terminal's samples must never leak into this drawer.
+  h.run("TC.history={id:'b',loading:false,error:'',samples:[{ts:1,cpu:1,mem_mb:1,temp_c:1}]}");
+  assert.match(h.run("tcHistorySection({node_id:'a'})"), /正在读取历史采样/);
 });
 
 test("opening a device player closes terminal detail and passes the explicit device key", () => {
