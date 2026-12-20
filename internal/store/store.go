@@ -96,6 +96,9 @@ func (s *Store) additiveMigrate() error {
 		{"nodes", "kind", "TEXT NOT NULL DEFAULT 'agent'"},
 		// nodes: the ZAT transport a terminal last reached the source with (3b).
 		{"nodes", "zat_tls_mode", "TEXT NOT NULL DEFAULT ''"},
+		// update_nodes: the machine-readable agent-upgrade stage the last command
+		// reached (download|verify|dpkg|restart), surfaced on fleet rows (T23①).
+		{"update_nodes", "stage", "TEXT NOT NULL DEFAULT ''"},
 		// alerts: lifecycle status + ack/resolve timestamps (FR-7.1).
 		{"alerts", "kind", "TEXT NOT NULL DEFAULT ''"},
 		{"alerts", "status", "TEXT NOT NULL DEFAULT 'open'"},
@@ -819,7 +822,8 @@ CREATE TABLE IF NOT EXISTS update_nodes (
   attempts     INTEGER NOT NULL DEFAULT 0,
   last_attempt INTEGER NOT NULL DEFAULT 0,
   command_id   TEXT NOT NULL DEFAULT '',
-  detail       TEXT NOT NULL DEFAULT ''
+  detail       TEXT NOT NULL DEFAULT '',
+  stage        TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS mounts (

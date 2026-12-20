@@ -276,3 +276,30 @@ func TestInstallInfoEndpoint(t *testing.T) {
 		t.Fatalf("install-info reachable without admin login: %d", code)
 	}
 }
+
+// TestSSHInstallJobAwaitingAuthorization pins the machine-readable hand-off field: a
+// finished install reports awaiting_authorization=true (the terminal registers but must
+// be approved before it joins convergence), while running/failed jobs never set it.
+func TestSSHInstallJobAwaitingAuthorization(t *testing.T) {
+	j := newSSHInstallJob()
+	if snap := j.snapshot(); snap["awaiting_authorization"] != false {
+		t.Fatalf("running job = %v", snap["awaiting_authorization"])
+	}
+	j.finish(errors.New("boom"))
+	if snap := j.snapshot(); snap["awaiting_authorization"] != false {
+		t.Fatalf("failed job = %v", snap["awaiting_authorization"])
+	}
+	j2 := newSSHInstallJob()
+	for _, s := range sshStages {
+		j2.advance(s, "")
+	}
+	j2.finish(nil)
+	snap := j2.snapshot()
+	if snap["state"] != "done" || snap["awaiting_authorization"] != true {
+		t.Fatalf("done job = %+v", snap)
+	}
+	raw, err := json.Marshal(snap)
+	if err != nil || !strings.Contains(string(raw), `"awaiting_authorization":true`) {
+		t.Fatalf("serialized snapshot = %s err=%v", raw, err)
+	}
+}
