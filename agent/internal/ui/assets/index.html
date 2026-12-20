@@ -84,6 +84,20 @@
           <label for="np-device">当前输出</label>
           <select id="np-device"><option value="default">默认 (default)</option></select>
         </div>
+        <div class="np-sleep">
+          <label for="np-sleep-min" id="np-sleep-label">定时睡眠</label>
+          <select id="np-sleep-min">
+            <option value="15">15</option>
+            <option value="30" selected>30</option>
+            <option value="45">45</option>
+            <option value="60">60</option>
+            <option value="90">90</option>
+          </select>
+          <button id="np-sleep-set" class="btn" type="button">设置</button>
+          <button id="np-sleep-cancel" class="btn warn" type="button" hidden>取消</button>
+          <span id="np-sleep-state" class="hint"></span>
+        </div>
+        <div class="hint np-sleep-hint" id="np-sleep-hint"></div>
       </div>
       <div class="np-queue-section">
         <div class="sub-head"><h3>播放队列</h3><span class="hint">队列保存在服务端</span></div>

@@ -19,6 +19,49 @@ let componentActionBusy = false;
 let statusLoading = false;
 let playbackLoading = false;
 let queueLoading = false;
+let sleepLoading = false;
+let lastSleep = null;
+
+// Console i18n for the features added in this batch (T15 sleep timer + queue
+// jump), matching the server console language set zh-CN / zh-TW / en.
+const UI_STRINGS = {
+  "zh-CN": {
+    sleepLabel: "定时睡眠", sleepSet: "设置", sleepCancel: "取消",
+    sleepOff: "未设置睡眠定时", sleepAt: "{time} 后停止播放", sleepLeft: "剩 {mins} 分钟",
+    sleepLocal: "本地", sleepServer: "服务端",
+    sleepHint: "本地设置即覆盖服务端定时；服务端不可达时，本地睡眠仍然生效。",
+    jump: "播放", jumpTitle: "从该曲目开始播放", jumped: "已跳转到所选曲目",
+    sleepArmed: "睡眠定时已设置（{mins} 分钟）", sleepCancelled: "睡眠定时已取消",
+  },
+  "zh-TW": {
+    sleepLabel: "定時睡眠", sleepSet: "設定", sleepCancel: "取消",
+    sleepOff: "未設定睡眠定時", sleepAt: "{time} 後停止播放", sleepLeft: "剩 {mins} 分鐘",
+    sleepLocal: "本機", sleepServer: "伺服器",
+    sleepHint: "本機設定即覆蓋伺服器定時；伺服器不可達時，本機睡眠仍然生效。",
+    jump: "播放", jumpTitle: "從該曲目開始播放", jumped: "已跳轉至所選曲目",
+    sleepArmed: "睡眠定時已設定（{mins} 分鐘）", sleepCancelled: "睡眠定時已取消",
+  },
+  en: {
+    sleepLabel: "Sleep timer", sleepSet: "Set", sleepCancel: "Cancel",
+    sleepOff: "No sleep timer", sleepAt: "stops at {time}", sleepLeft: "{mins} min left",
+    sleepLocal: "local", sleepServer: "server",
+    sleepHint: "A local timer overrides the server's; the local sleep still fires when the server is unreachable.",
+    jump: "Play", jumpTitle: "Start the queue from this track", jumped: "Jumped to the selected track",
+    sleepArmed: "Sleep timer armed ({mins} min)", sleepCancelled: "Sleep timer cancelled",
+  },
+};
+const UI_LANG = (() => {
+  const l = String((typeof navigator !== "undefined" && navigator.language) || "").toLowerCase();
+  if (l.startsWith("zh")) return /tw|hk|hant/.test(l) ? "zh-TW" : "zh-CN";
+  return l.startsWith("en") ? "en" : "zh-CN";
+})();
+function t(key, vars) {
+  const table = UI_STRINGS[UI_LANG] || UI_STRINGS["zh-CN"];
+  let s = table[key] != null ? table[key] : UI_STRINGS["zh-CN"][key];
+  if (s == null) return key;
+  Object.keys(vars || {}).forEach((k) => { s = s.replace("{" + k + "}", vars[k]); });
+  return s;
+}
 
 function esc(s) {
   return String(s == null ? "" : s).replace(/[&<>"']/g, (c) =>
@@ -727,6 +770,7 @@ function renderQueue() {
   const blocked = playbackBlocked();
   const conn = !!(lastPlayback && lastPlayback.connected);
   $("np-queue").textContent = tracks.length ? `第 ${pos + 1} / ${tracks.length} 首` : "";
+  renderSleep(lastSleep);
   const prev = $("np-prev"), next = $("np-next");
   prev.disabled = blocked || npActionBusy || !conn || tracks.length === 0 || pos <= 0;
   next.disabled = blocked || npActionBusy || !conn || tracks.length === 0 || pos >= tracks.length - 1;
@@ -735,6 +779,7 @@ function renderQueue() {
 
   const signature = JSON.stringify([
     q && q.updated_at, pos, q && q.mode, lastIdentity && lastIdentity.server_url,
+    !!(blocked || npActionBusy || !conn),
     tracks.map((t) => [t.track_id, t.title, t.artist, t.album, t.duration_ms, t.cover_hash, t.decodable, t.missing]),
   ]);
   if (signature === npQueueSig) return;
@@ -765,6 +810,18 @@ function renderQueue() {
     duration.className = "np-queue-duration";
     duration.textContent = index === pos ? "当前" : track.duration_ms ? fmtTime(track.duration_ms) : "–";
     row.appendChild(duration);
+    // T15: jump, the verb the Android console already had. Queue position stays
+    // server-owned; the button just asks the server to start this entry.
+    const jump = document.createElement("button");
+    jump.className = "btn np-queue-jump";
+    jump.type = "button";
+    jump.textContent = t("jump");
+    jump.title = t("jumpTitle");
+    jump.disabled = blocked || npActionBusy || !conn || (track.missing ? true : false);
+    jump.addEventListener("click", async () => {
+      if (await npPost("jump", { index }, t("jumped"))) loadQueue();
+    });
+    row.appendChild(jump);
     list.appendChild(row);
   });
   renderArtwork();
@@ -777,6 +834,58 @@ async function loadQueue() {
   catch (e) { /* Keep the last good queue during transient failures. */ }
   finally { queueLoading = false; }
   renderQueue();
+}
+
+function renderSleep(s) {
+  lastSleep = s || {};
+  const blocked = playbackBlocked();
+  const label = $("np-sleep-label");
+  if (label) label.textContent = t("sleepLabel");
+  const set = $("np-sleep-set");
+  const cancel = $("np-sleep-cancel");
+  const sel = $("np-sleep-min");
+  if (set) set.textContent = t("sleepSet");
+  if (cancel) cancel.textContent = t("sleepCancel");
+  if (sel) sel.disabled = blocked;
+  if (set) set.disabled = blocked;
+  const stopAt = Number(lastSleep.stop_at) || 0;
+  if (cancel) cancel.hidden = !stopAt;
+  if (cancel) cancel.disabled = blocked;
+  const el = $("np-sleep-state");
+  if (el) {
+    if (stopAt) {
+      const mins = Math.max(1, Math.ceil((stopAt * 1000 - Date.now()) / 60000));
+      const when = new Date(stopAt * 1000).toTimeString().slice(0, 5);
+      const src = lastSleep.source === "local" ? t("sleepLocal") : t("sleepServer");
+      el.textContent = `${t("sleepLeft", { mins })} · ${t("sleepAt", { time: when })} (${src})`;
+      el.classList.toggle("warn-text", lastSleep.source === "local");
+    } else {
+      el.textContent = t("sleepOff");
+      el.classList.remove("warn-text");
+    }
+  }
+  const hint = $("np-sleep-hint");
+  if (hint) hint.textContent = t("sleepHint");
+}
+
+async function loadSleep() {
+  if (sleepLoading) return;
+  sleepLoading = true;
+  try { renderSleep(await api("local/api/playback/sleep")); }
+  catch (e) { renderSleep(lastSleep); }
+  finally { sleepLoading = false; }
+}
+
+async function sleepPost(body, okMsg) {
+  try {
+    await api("local/api/playback/sleep", "POST", body);
+    gateBlockMsg = "";
+    if (okMsg) toast(okMsg, "ok");
+  } catch (e) {
+    if (e.status === 403) { gateBlockMsg = e.message; renderBanner(); }
+    toast(e.message, "err");
+  }
+  loadSleep();
 }
 
 async function loadPlayback() {
@@ -815,6 +924,21 @@ $("np-pause").addEventListener("click", async () => {
 $("np-stop").addEventListener("click", () => npPost("stop", undefined, "已停止"));
 $("np-prev").addEventListener("click", async () => { await npPost("prev", undefined, "已切换上一首"); loadQueue(); });
 $("np-next").addEventListener("click", async () => { await npPost("next", undefined, "已切换下一首"); loadQueue(); });
+$("np-sleep-set").addEventListener("click", () => {
+  const mins = parseInt($("np-sleep-min").value, 10) || 30;
+  sleepPost({ minutes: mins }, t("sleepArmed", { mins }));
+});
+$("np-sleep-cancel").addEventListener("click", async () => {
+  try {
+    await api("local/api/playback/sleep", "DELETE");
+    gateBlockMsg = "";
+    toast(t("sleepCancelled"), "ok");
+  } catch (e) {
+    if (e.status === 403) { gateBlockMsg = e.message; renderBanner(); }
+    toast(e.message, "err");
+  }
+  loadSleep();
+});
 
 const npSeek = $("np-seek");
 npSeek.addEventListener("input", () => {
@@ -854,6 +978,9 @@ loadSecret();
 loadStatus();
 loadPlayback();
 loadQueue();
+renderSleep({});
+loadSleep();
 setInterval(loadStatus, 3000);
 setInterval(loadPlayback, 1000);
 setInterval(loadQueue, 3000);
+setInterval(loadSleep, 5000);

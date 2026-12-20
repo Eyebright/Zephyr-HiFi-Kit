@@ -81,6 +81,10 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /local/api/playback/device", s.playbackDevice)
 	s.mux.HandleFunc("POST /local/api/playback/next", s.playbackNext)
 	s.mux.HandleFunc("POST /local/api/playback/prev", s.playbackPrev)
+	s.mux.HandleFunc("POST /local/api/playback/jump", s.playbackJump)
+	s.mux.HandleFunc("GET /local/api/playback/sleep", s.sleepState)
+	s.mux.HandleFunc("POST /local/api/playback/sleep", s.sleepSet)
+	s.mux.HandleFunc("DELETE /local/api/playback/sleep", s.sleepCancel)
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
@@ -378,6 +382,76 @@ func (s *Server) playbackPrev(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.backend.PlaybackPrev(ctx(r)); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// playbackJump starts the queue entry at index (T15: parity with the Android
+// console's jump).
+func (s *Server) playbackJump(w http.ResponseWriter, r *http.Request) {
+	if !s.gateBase(w, r) {
+		return
+	}
+	var b struct {
+		Index int `json:"index"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&b); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad JSON")
+		return
+	}
+	if b.Index < 0 {
+		writeErr(w, http.StatusBadRequest, "队列位置无效")
+		return
+	}
+	if err := s.backend.PlaybackJump(ctx(r), b.Index); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "index": b.Index})
+}
+
+// sleepState reads the effective deadline; it is a GET and stays open.
+func (s *Server) sleepState(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.backend.SleepState(ctx(r)))
+}
+
+// sleepSet arms the local timer. minutes=0 cancels, so the UI has one verb.
+// The local deadline overrides the server: arming here clears the server-side
+// timer best-effort, and the local timer fires even when the server is offline.
+func (s *Server) sleepSet(w http.ResponseWriter, r *http.Request) {
+	if !s.gateBase(w, r) {
+		return
+	}
+	var b struct {
+		Minutes int `json:"minutes"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&b); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad JSON")
+		return
+	}
+	if b.Minutes <= 0 {
+		if err := s.backend.CancelSleep(ctx(r)); err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "cancelled": true})
+		return
+	}
+	stopAt, err := s.backend.SetSleepTimer(ctx(r), b.Minutes)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "stop_at": stopAt, "source": "local"})
+}
+
+func (s *Server) sleepCancel(w http.ResponseWriter, r *http.Request) {
+	if !s.gateBase(w, r) {
+		return
+	}
+	if err := s.backend.CancelSleep(ctx(r)); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}

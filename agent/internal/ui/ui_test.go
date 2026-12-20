@@ -54,6 +54,11 @@ type fakeBackend struct {
 	queueErr       error
 	nextCalls      int
 	prevCalls      int
+	jumpCalls      []int
+	sleepMinutes   []int
+	sleepCancelled int
+	sleepState     SleepState
+	sleepErr       error
 }
 
 func newFake() *fakeBackend {
@@ -170,6 +175,22 @@ func (f *fakeBackend) PlaybackQueue(context.Context) (serverclient.QueueState, e
 }
 func (f *fakeBackend) PlaybackNext(context.Context) error { f.nextCalls++; return f.queueErr }
 func (f *fakeBackend) PlaybackPrev(context.Context) error { f.prevCalls++; return f.queueErr }
+func (f *fakeBackend) PlaybackJump(_ context.Context, index int) error {
+	f.jumpCalls = append(f.jumpCalls, index)
+	return f.queueErr
+}
+func (f *fakeBackend) SleepState(context.Context) SleepState { return f.sleepState }
+func (f *fakeBackend) SetSleepTimer(_ context.Context, minutes int) (int64, error) {
+	f.sleepMinutes = append(f.sleepMinutes, minutes)
+	if f.sleepErr != nil {
+		return 0, f.sleepErr
+	}
+	return 1700000000 + int64(minutes)*60, nil
+}
+func (f *fakeBackend) CancelSleep(context.Context) error {
+	f.sleepCancelled++
+	return f.sleepErr
+}
 
 func do(t *testing.T, h http.Handler, method, path, body string) (int, string) {
 	t.Helper()
@@ -587,6 +608,70 @@ func TestPlaybackErrorPropagates(t *testing.T) {
 	code, body = do(t, h, "POST", "/local/api/playback/play", "")
 	if code != 400 || !strings.Contains(body, "ZAT") {
 		t.Fatalf("expected 400 play error, got %d %s", code, body)
+	}
+}
+
+// T15: queue jump is a playback control — gated by ALLOW_LOCAL/secret, allowed
+// during play-protection, negative indexes rejected before the backend sees them.
+func TestPlaybackJumpRoute(t *testing.T) {
+	f := newFake()
+	f.gate.Playing = true
+	f.gate.PlayProtect = true
+	h := New(f).Handler()
+	if code, body := do(t, h, "POST", "/local/api/playback/jump", `{"index":2}`); code != 200 || len(f.jumpCalls) != 1 || f.jumpCalls[0] != 2 {
+		t.Fatalf("jump during playback: %d %s %+v", code, body, f.jumpCalls)
+	}
+	if code, body := do(t, h, "POST", "/local/api/playback/jump", `{"index":-1}`); code != 400 || len(f.jumpCalls) != 1 {
+		t.Fatalf("negative jump: %d %s", code, body)
+	}
+	if code, _ := do(t, h, "POST", "/local/api/playback/jump", `not json`); code != 400 {
+		t.Fatal("bad JSON jump must be 400")
+	}
+	f.gate.AllowLocal = false
+	if code, _ := do(t, h, "POST", "/local/api/playback/jump", `{"index":0}`); code != 403 {
+		t.Fatal("jump must honor ALLOW_LOCAL")
+	}
+	f.gate.AllowLocal = true
+	f.queueErr = errors.New("server offline")
+	if code, body := do(t, h, "POST", "/local/api/playback/jump", `{"index":1}`); code != 400 || !strings.Contains(body, "server offline") {
+		t.Fatalf("jump error passthrough: %d %s", code, body)
+	}
+}
+
+// T15: the local sleep timer reads through the open GET, arms via POST
+// (including the minutes=0 cancel verb) and cancels via DELETE.
+func TestPlaybackSleepRoutes(t *testing.T) {
+	f := newFake()
+	f.sleepState = SleepState{LocalStopAt: 1700003600, StopAt: 1700003600, Source: "local"}
+	h := New(f).Handler()
+	if code, body := do(t, h, "GET", "/local/api/playback/sleep", ""); code != 200 ||
+		!strings.Contains(body, `"local_stop_at":1700003600`) || !strings.Contains(body, `"source":"local"`) {
+		t.Fatalf("sleep get: %d %s", code, body)
+	}
+	// GET stays open even when local mutation is disabled.
+	f.gate.AllowLocal = false
+	if code, _ := do(t, h, "GET", "/local/api/playback/sleep", ""); code != 200 {
+		t.Fatal("sleep GET must stay open when ALLOW_LOCAL=false")
+	}
+	f.gate.AllowLocal = true
+	if code, body := do(t, h, "POST", "/local/api/playback/sleep", `{"minutes":30}`); code != 200 ||
+		!strings.Contains(body, `"source":"local"`) || len(f.sleepMinutes) != 1 || f.sleepMinutes[0] != 30 {
+		t.Fatalf("sleep set: %d %s %+v", code, body, f.sleepMinutes)
+	}
+	if code, _ := do(t, h, "POST", "/local/api/playback/sleep", `{"minutes":0}`); code != 200 || f.sleepCancelled != 1 {
+		t.Fatal("minutes=0 must cancel")
+	}
+	if code, _ := do(t, h, "DELETE", "/local/api/playback/sleep", ""); code != 200 || f.sleepCancelled != 2 {
+		t.Fatal("DELETE must cancel")
+	}
+	f.gate.AllowLocal = false
+	if code, _ := do(t, h, "POST", "/local/api/playback/sleep", `{"minutes":15}`); code != 403 {
+		t.Fatal("sleep set must honor ALLOW_LOCAL")
+	}
+	f.sleepErr = errors.New("保存定时失败")
+	f.gate.AllowLocal = true
+	if code, body := do(t, h, "POST", "/local/api/playback/sleep", `{"minutes":15}`); code != 400 || !strings.Contains(body, "保存定时失败") {
+		t.Fatalf("sleep set error: %d %s", code, body)
 	}
 }
 
