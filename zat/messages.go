@@ -1,6 +1,9 @@
 package zat
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"strings"
+)
 
 // ALSADevice is a named ALSA playback device. Older sinks only report the HW
 // string in Caps.ALSADevices; ALSADeviceInfo carries the friendly card name
@@ -279,8 +282,53 @@ const (
 	ErrMountFailed       = "mount_failed"
 	ErrTLSRequired       = "tls_required"
 	ErrPowerUnsupported  = "power_unsupported"
+	ErrDeviceGone        = "device_gone"
 	ErrInternal          = "internal"
 )
+
+// Device-gone reasons (T13). A terminal that loses its output device while
+// rendering reports ERROR{code:"device_gone", fatal:false} and parks the
+// session, so the source can demote the stream to a fallback output over the
+// same connection. The machine-readable reason travels as the leading token of
+// the detail field ("reason: human message"), which keeps the wire shape
+// unchanged for every peer. The vocabulary is open: an unknown token is simply
+// not a known reason, never a parse failure.
+const (
+	// DeviceGoneAlsa: an ALSA write failed with a removal errno (ENODEV/EBADF).
+	DeviceGoneAlsa = "alsa_device_gone"
+	// DeviceGoneUSB: the raw-USB DAC backing an android endpoint disappeared.
+	DeviceGoneUSB = "usb_dac_gone"
+	// DeviceGoneAAudio: the AAudio output disconnected (or re-routed after the
+	// DAC left), and reopening the stream no longer restores it.
+	DeviceGoneAAudio = "aaudio_disconnected"
+	// DeviceGoneWaveOut: the Windows waveOut device vanished (detected by the
+	// device poll or a failing write against a removed index).
+	DeviceGoneWaveOut = "waveout_device_gone"
+)
+
+// DeviceGoneDetail formats the detail carried by a device_gone ERROR frame:
+// the machine-readable reason token, then the human message.
+func DeviceGoneDetail(reason, message string) string {
+	if message == "" {
+		return reason
+	}
+	return reason + ": " + message
+}
+
+// DeviceGoneReason extracts the reason token from a device_gone detail. It
+// returns "" when the detail carries no known token, so callers can fall back
+// to the raw text.
+func DeviceGoneReason(detail string) string {
+	token, _, ok := strings.Cut(detail, ": ")
+	if !ok {
+		token = detail
+	}
+	switch token {
+	case DeviceGoneAlsa, DeviceGoneUSB, DeviceGoneAAudio, DeviceGoneWaveOut:
+		return token
+	}
+	return ""
+}
 
 // MarshalPayload encodes a control message to JSON.
 func MarshalPayload(v any) ([]byte, error) { return json.Marshal(v) }
