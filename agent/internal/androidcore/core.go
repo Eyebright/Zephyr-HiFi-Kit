@@ -356,6 +356,16 @@ func (c *Core) PlaybackQueue(ctx context.Context) (serverclient.QueueState, erro
 	return c.client.Queue(ctx, s.NodeID)
 }
 
+// PlaybackHistory returns the node's recent finished plays from the server
+// history endpoint, through the same serverclient channel as the queue read.
+func (c *Core) PlaybackHistory(ctx context.Context, limit int) ([]serverclient.HistoryEntry, error) {
+	s := c.st.Snapshot()
+	if !s.Registered {
+		return nil, fmt.Errorf("终端未注册，无服务端播放历史")
+	}
+	return c.client.NodeHistory(ctx, s.NodeID, limit)
+}
+
 // PlaybackLyrics returns the lyrics for the current ZAT track. Results are
 // cached per track in-process so repeated console polls (and page reloads) do
 // not refetch; the server additionally caches extraction across sessions.

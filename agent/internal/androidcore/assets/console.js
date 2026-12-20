@@ -27,8 +27,45 @@ const model = {
   paneManual: false,
   paneAutoPending: true,
   sideRatio: 0.59,
-  toastTimer: 0
+  toastTimer: 0,
+  history: null,
+  historyError: "",
+  historyBusy: false,
+  historySignature: ""
 };
+
+// P2-4: vocabulary for the recent-history panel. The console chrome is zh-CN,
+// so only the strings this feature adds go through t(); the language set and
+// placeholder style mirror the Linux console's UI_STRINGS tables.
+const CONSOLE_LANG = (() => {
+  const l = String((typeof navigator !== "undefined" && navigator.language) || "").toLowerCase();
+  if (l.startsWith("zh")) return /tw|hk|hant/.test(l) ? "zh-TW" : "zh-CN";
+  return l.startsWith("en") ? "en" : "zh-CN";
+})();
+const STRINGS = {
+  "zh-CN": {
+    historyLabel: "最近播放", historyHint: "最近 5 条播放记录",
+    historyEmpty: "暂无播放历史。", historyFailed: "获取播放历史失败：{error}",
+    historyJustNow: "刚刚", historyMinAgo: "{mins} 分钟前", historyHourAgo: "{hours} 小时前", historyDayAgo: "{days} 天前",
+  },
+  "zh-TW": {
+    historyLabel: "最近播放", historyHint: "最近 5 條播放記錄",
+    historyEmpty: "暫無播放歷史。", historyFailed: "取得播放歷史失敗：{error}",
+    historyJustNow: "剛剛", historyMinAgo: "{mins} 分鐘前", historyHourAgo: "{hours} 小時前", historyDayAgo: "{days} 天前",
+  },
+  en: {
+    historyLabel: "Recently played", historyHint: "Latest 5 finished tracks",
+    historyEmpty: "No play history yet.", historyFailed: "Failed to load play history: {error}",
+    historyJustNow: "just now", historyMinAgo: "{mins} min ago", historyHourAgo: "{hours} h ago", historyDayAgo: "{days} d ago",
+  },
+};
+function t(key, vars) {
+  const table = STRINGS[CONSOLE_LANG] || STRINGS["zh-CN"];
+  let s = table[key] != null ? table[key] : STRINGS["zh-CN"][key];
+  if (s == null) return key;
+  Object.keys(vars || {}).forEach((k) => { s = s.replace("{" + k + "}", vars[k]); });
+  return s;
+}
 
 function formatTime(ms) {
   const total = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
@@ -616,6 +653,76 @@ async function jumpTo(index) {
   await control("/api/jump", `开始播放第 ${index + 1} 首`, { index });
 }
 
+function historyTimeLabel(unixSec) {
+  const delta = Math.max(0, Math.floor(Date.now() / 1000) - (Number(unixSec) || 0));
+  if (delta < 60) return t("historyJustNow");
+  if (delta < 3600) return t("historyMinAgo", { mins: Math.floor(delta / 60) });
+  if (delta < 86400) return t("historyHourAgo", { hours: Math.floor(delta / 3600) });
+  return t("historyDayAgo", { days: Math.floor(delta / 86400) });
+}
+
+// renderHistory fills the now-playing panel's recent-5 list. Empty and failed
+// reads both get their own visible line; a failure is never shown as "no
+// history".
+function renderHistory() {
+  const list = $("history-list");
+  const stateEl = $("history-state");
+  const title = $("history-title");
+  const hint = $("history-hint");
+  if (title) title.textContent = t("historyLabel");
+  if (hint) hint.textContent = t("historyHint");
+  if (!list || !stateEl) return;
+  if (model.historyError) {
+    list.replaceChildren();
+    stateEl.hidden = false;
+    stateEl.textContent = t("historyFailed", { error: model.historyError });
+    model.historySignature = "";
+    return;
+  }
+  const items = Array.isArray(model.history) ? model.history.slice(0, 5) : [];
+  if (!items.length) {
+    list.replaceChildren();
+    stateEl.hidden = false;
+    stateEl.textContent = t("historyEmpty");
+    model.historySignature = "";
+    return;
+  }
+  stateEl.hidden = true;
+  const signature = JSON.stringify([
+    Math.floor(Date.now() / 60000),
+    items.map((h) => [h.id, h.title, h.artist, h.started_at]),
+  ]);
+  if (signature === model.historySignature) return;
+  model.historySignature = signature;
+  list.replaceChildren();
+  items.forEach((h) => {
+    const row = document.createElement("div");
+    row.className = "history-row";
+    const name = document.createElement("span");
+    name.className = "history-name";
+    name.textContent = [h.title || h.track_id, h.artist].filter(Boolean).join(" — ");
+    const when = document.createElement("span");
+    when.className = "history-when";
+    when.textContent = historyTimeLabel(h.started_at);
+    row.append(name, when);
+    list.appendChild(row);
+  });
+}
+
+async function loadHistory() {
+  if (model.historyBusy) return;
+  model.historyBusy = true;
+  try {
+    model.history = await api("/api/history");
+    model.historyError = "";
+  } catch (error) {
+    model.historyError = error.message || "服务端暂时不可用";
+  } finally {
+    model.historyBusy = false;
+    renderHistory();
+  }
+}
+
 $("play-pause").addEventListener("click", () => {
   const playing = model.playback.state === "playing";
   control("/api/pause", playing ? "已暂停" : "继续播放");
@@ -731,9 +838,12 @@ applySideRatio(model.sideRatio);
 renderPlayback();
 renderQueue();
 renderLyrics();
+renderHistory();
 Promise.all([loadState(), loadQueue()]);
+loadHistory();
 setInterval(loadState, 1000);
 setInterval(loadQueue, 3000);
+setInterval(loadHistory, 15000);
 document.addEventListener("visibilitychange", () => {
   loadState();
   loadQueue();

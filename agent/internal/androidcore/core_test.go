@@ -241,6 +241,65 @@ func TestConsoleQueueRoutes(t *testing.T) {
 	}
 }
 
+// TestConsoleHistoryRoute covers P2-4: /api/history rides the serverclient
+// channel with the node id, and both the unregistered terminal and a server
+// failure surface as 502 so the console can show its failure line instead of a
+// silent empty list.
+func TestConsoleHistoryRoute(t *testing.T) {
+	var calls []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls = append(calls, r.Method+" "+r.URL.RequestURI())
+		if r.URL.Path != "/api/v1/history" || r.URL.Query().Get("node_id") != "n-123" || r.URL.Query().Get("limit") != "5" {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode([]serverclient.HistoryEntry{
+			{ID: 7, TrackID: "t-1", Title: "Clair de Lune", Artist: "Fauré", StartedAt: 1700000000},
+		})
+	}))
+	defer srv.Close()
+
+	c := newTestCore(t)
+	c.cfg.ServerURL = srv.URL
+	c.client = serverclient.New(srv.URL, nil)
+	h := Handler(c)
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/api/history", nil))
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("unregistered GET /api/history = %d: %s", rec.Code, rec.Body.String())
+	}
+	if len(calls) != 0 {
+		t.Fatalf("unregistered read hit the server: %v", calls)
+	}
+
+	if err := c.st.SetNode("n-123", "test", "android"); err != nil {
+		t.Fatal(err)
+	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/api/history", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/history = %d: %s", rec.Code, rec.Body.String())
+	}
+	var hs []serverclient.HistoryEntry
+	if err := json.Unmarshal(rec.Body.Bytes(), &hs); err != nil {
+		t.Fatal(err)
+	}
+	if len(hs) != 1 || hs[0].Title != "Clair de Lune" || hs[0].StartedAt != 1700000000 {
+		t.Fatalf("history = %+v", hs)
+	}
+	if strings.Join(calls, "\n") != "GET /api/v1/history?limit=5&node_id=n-123" {
+		t.Fatalf("requests = %v", calls)
+	}
+
+	c.client = serverclient.New(srv.URL+"/gone", nil)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/api/history", nil))
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("server error GET /api/history = %d", rec.Code)
+	}
+}
+
 func TestConsoleLyrics(t *testing.T) {
 	c := newTestCore(t)
 	rec := httptest.NewRecorder()
@@ -296,6 +355,7 @@ func TestConsoleRejectsInvalidInput(t *testing.T) {
 	}{
 		{"POST", "/api/state", http.StatusMethodNotAllowed},
 		{"POST", "/api/queue", http.StatusMethodNotAllowed},
+		{"POST", "/api/history", http.StatusMethodNotAllowed},
 		{"GET", "/api/pause", http.StatusMethodNotAllowed},
 		{"GET", "/api/stop", http.StatusMethodNotAllowed},
 		{"GET", "/api/seek", http.StatusMethodNotAllowed},

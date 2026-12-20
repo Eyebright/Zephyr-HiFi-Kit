@@ -9,6 +9,8 @@ import (
 	"net"
 	"net/http"
 	"time"
+
+	"hifihub/agent/internal/serverclient"
 )
 
 //go:embed assets/*
@@ -76,6 +78,25 @@ func Handler(c *Core) http.Handler {
 			return
 		}
 		writeJSON(w, l)
+	})
+	// P2-4: the now-playing panel's recent history. The fetch rides the agent's
+	// server client (node credentials), so a server problem surfaces here as a
+	// 502 the console renders as its failure state instead of an empty list.
+	mux.HandleFunc("/api/history", func(w http.ResponseWriter, r *http.Request) {
+		if !requireMethod(w, r, http.MethodGet) {
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+		defer cancel()
+		hs, err := c.PlaybackHistory(ctx, 5)
+		if err != nil {
+			writeError(w, http.StatusBadGateway, err)
+			return
+		}
+		if hs == nil {
+			hs = []serverclient.HistoryEntry{}
+		}
+		writeJSON(w, hs)
 	})
 	mux.HandleFunc("/api/pause", func(w http.ResponseWriter, r *http.Request) {
 		if !requireMethod(w, r, http.MethodPost) {
