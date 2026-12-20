@@ -591,7 +591,7 @@ sudo bash ./agent-install.sh \
 
 amd64 改用 `hifihub-agent_0.99_amd64.deb`，armhf 改用 `hifihub-agent_0.99_armhf.deb`。真实播放需要音频版的 ALSA 后端及其运行库（deb 声明依赖），管理版没有该后端。选择 DAC 后先用短曲验证格式、采样率、音量与实际出声，不能把“在线”当成“播放通过”。
 
-手动安装后需在 `/etc/hifihub/agent.env` 配置服务端 URL、一次性令牌和可选别名，再重启服务。该文件含注册信息，应限制为 root 可读。终端本地控制台以及 root 动作应仅限可信网络，按需要收紧 `HIFIHUB_AGENT_ALLOW_LOCAL`、`HIFIHUB_AGENT_ALLOW_POWER`；优先通过服务端受管理员保护的终端管理入口操作。
+手动安装后需在 `/etc/hifihub/agent.env` 配置服务端 URL、一次性令牌和可选别名，再重启服务。该文件含注册信息，应限制为 root 可读。终端本地控制台以及 root 动作应仅限可信网络，按需要收紧 `HIFIHUB_AGENT_ALLOW_LOCAL`、`HIFIHUB_AGENT_ALLOW_POWER`；如还需限制局域网只读浏览播放内容/设备清单/指标，设 `HIFIHUB_AGENT_LOCAL_READONLY_AUTH=true`（默认 false）——此后非回环来源读取本地控制台开放 GET 需携带节点密钥（`X-Node-Secret`），本机回环与服务端反代（自动注入密钥）不受影响；优先通过服务端受管理员保护的终端管理入口操作。
 
 ### 6.3 Agent 版本检测与直接升级
 
