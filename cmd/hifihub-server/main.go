@@ -673,6 +673,7 @@ func advertiseZAT(ctx context.Context, cfg config.Config, zatAddr string, logger
 	}
 	adv, err := mdns.Start(ctx, mdns.Params{
 		Instance:     cfg.DiscoveryID,
+		HostLabel:    cfg.MDNSHostname,
 		ZATPort:      zatPort,
 		HTTPPort:     listenPort(cfg.ListenAddr),
 		ProtoVersion: zatserver.ProtoVersion(),
