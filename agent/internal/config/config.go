@@ -35,6 +35,10 @@ type Config struct {
 	CommandPoll   time.Duration // server command poll interval
 	AllowPower    bool          // expose shutdown/reboot in the local UI
 	AllowLocal    bool          // allow local install/uninstall from the UI
+	// LocalReadonlyAuth (HIFIHUB_AGENT_LOCAL_READONLY_AUTH, default false) additionally
+	// requires the node secret on the local console's open read GETs for non-loopback
+	// callers; loopback reads stay passwordless for on-device screen browsing.
+	LocalReadonlyAuth bool
 	Discovery     bool          // auto-discover the server when it becomes unreachable
 	DiscoveryPort int           // port the mDNS/sweep fallback probes when the server URL carries none (HIFIHUB_AGENT_DISCOVERY_PORT)
 	MDNS          bool          // prefer an mDNS browse over the /24 sweep (HIFIHUB_AGENT_MDNS)
@@ -199,6 +203,9 @@ func apply(c *Config, key, val string) {
 		c.AllowPower = parseBool(val)
 	case "ALLOW_LOCAL":
 		c.AllowLocal = parseBool(val)
+	case "LOCAL_READONLY_AUTH":
+		// T19: opt-in read auth for the local console; off keeps every GET open.
+		c.LocalReadonlyAuth = parseBool(val)
 	case "SERVER_DISCOVERY":
 		c.Discovery = parseBool(val)
 	case "DISCOVERY_PORT":
