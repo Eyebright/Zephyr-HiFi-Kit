@@ -973,7 +973,10 @@ if (typeof window !== "undefined" && window.addEventListener) {
 // HIST is the single-track history drill inside the recent-listening card: the
 // album grid is the surface view, this is the second level backed by the
 // offset-paged GET /history. Hide is deliberately one row at a time so the
-// listener tidies the list without ever touching the taste aggregations.
+// listener tidies the list without ever touching the taste aggregations. Pin
+// marks the row's track in the recent_pins shortlist; the server answers
+// pinned-first, so the rendered order already carries the shortlist to the top
+// and the front end never re-sorts locally.
 const HIST = { open: false, rows: [], offset: 0, done: false, busy: false, error: "" };
 const HIST_PAGE = 20;
 async function histLoad(reset) {
@@ -1005,9 +1008,10 @@ function ovHistoryList() {
   const rows = HIST.rows.map(r => {
     const name = r.title || appT("m128");
     const meta = [artistLabel(r.artist) || appT("m117"), r.album || ""].filter(Boolean).join(" · ");
-    return `<div class="ov-hist-row"><span class="ov-hist-name truncate">${esc(name)}</span>` +
+    return `<div class="ov-hist-row"><span class="ov-hist-name truncate">${esc(name)}${r.pinned ? `<i class="ov-hist-flag">${appH("ovHistPinned")}</i>` : ""}</span>` +
       `<span class="ov-hist-meta truncate" title="${appH("m130", { value: r.album || appT("m128") })}">${esc(meta)}</span>` +
       `<span class="hint ov-hist-ago" title="${esc(fmtTime(r.started_at))}">${ago(r.started_at)}</span>` +
+      `<button class="btn xs ghost" data-act="ov-hist-pin" data-track="${esc(r.track_id || "")}" aria-pressed="${r.pinned ? "true" : "false"}">${appH(r.pinned ? "ovHistUnpin" : "ovHistPin")}</button>` +
       `<button class="btn xs ghost" data-act="ov-hist-hide" data-id="${esc(r.id)}">${appH("ovHistHide")}</button></div>`;
   }).join("");
   const foot = HIST.busy ? `<span class="hint">${appT("m149")}</span>`
@@ -1020,6 +1024,23 @@ async function histHide(id) {
     await api("POST", "/history/hide", { ids: [id] });
     HIST.rows = HIST.rows.filter(r => r.id !== id);
     toast(appT("ovHistHidden"), "ok");
+    paintOvRecent();
+  } catch (e) {
+    toast(e.message, "err");
+  }
+}
+// histPin toggles the track behind a drill row on the recent_pins shortlist.
+// The flag flips on every row of that track at once (the pin is track-scoped,
+// not row-scoped), but the list order is left exactly as the server returned
+// it — the pinned-first re-sort arrives with the next GET /history.
+async function histPin(trackID) {
+  if (!trackID || HIST.busy) return;
+  const row = HIST.rows.find(r => r.track_id === trackID);
+  const on = !(row && row.pinned);
+  try {
+    await api("POST", "/history/pin", { track_id: trackID, on });
+    HIST.rows.forEach(r => { if (r.track_id === trackID) r.pinned = on; });
+    toast(appT(on ? "ovHistPinnedToast" : "ovHistUnpinnedToast"), "ok");
     paintOvRecent();
   } catch (e) {
     toast(e.message, "err");
@@ -6144,6 +6165,7 @@ Object.assign(ACT, {
   "ov-hist-back": () => { HIST.open = false; paintOvRecent(); },
   "ov-hist-more": () => histLoad(false),
   "ov-hist-retry": () => histLoad(true),
+  "ov-hist-pin": ds => histPin(ds.track),
   "ov-hist-hide": ds => histHide(ds.id),
   "album-open": ds => openAlbumPageFromKey(ds.ak),
   "album-page-back": () => { const from = ALB.origin; albumPageReset(); if (from) return detailRestore(from); if (S.view === "library") { if (typeof renderSidebarNav === "function") renderSidebarNav(); return refreshLibraryBrowser(); } setView("library"); },

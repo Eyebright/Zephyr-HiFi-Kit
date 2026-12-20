@@ -204,6 +204,41 @@ test("the recent card offers a frequent view and a paged single-track history dr
   assert.match(h.html("ov-recent"), /ov-album-row/, "back returns to the album grid");
 });
 
+test("the history drill toggles the shortlist and never re-sorts locally", async () => {
+  const h = harness();
+  h.seedOverview(); h.columns = 6;
+  h.override = (method, route) => {
+    if (method !== "GET" || !route.startsWith("/history?")) return undefined;
+    // The server answers pinned-first; the rows below already lead with the
+    // pinned one, which is exactly the sequence the drill must render.
+    return [
+      { id: "hp1", track_id: "pk", title: "置顶曲", artist: "艺人", album: "专辑", started_at: 500, pinned: true },
+      { id: "hp2", track_id: "pu", title: "普通曲", artist: "艺人", album: "专辑", started_at: 490 }
+    ];
+  };
+  await h.run("ACT['ov-history-open']()");
+  await flush();
+  const html = () => h.html("ov-recent");
+  assert.match(html(), /data-act="ov-hist-pin" data-track="pk"/, "every row carries a pin toggle");
+  assert.equal((html().match(/ov-hist-flag/g) || []).length, 1, "only the server-flagged row wears the badge");
+  assert.match(html(), /data-act="ov-hist-pin" data-track="pk" aria-pressed="true"/);
+  assert.ok(html().indexOf('data-id="hp1"') < html().indexOf('data-id="hp2"'), "the server order renders untouched");
+  await h.run("ACT['ov-hist-pin']({ track: 'pu' })");
+  await flush();
+  assert.ok(h.calls.some(c => c.method === "POST" && c.route === "/history/pin" &&
+    c.body && c.body.track_id === "pu" && c.body.on === true), "a plain row pins on");
+  assert.equal((html().match(/ov-hist-flag/g) || []).length, 2, "the flag paints at once…");
+  assert.ok(html().indexOf('data-id="hp1"') < html().indexOf('data-id="hp2"'), "…but the rows stay put, the reorder rides the next GET");
+  await h.run("ACT['ov-hist-pin']({ track: 'pk' })");
+  await flush();
+  assert.ok(h.calls.some(c => c.method === "POST" && c.route === "/history/pin" &&
+    c.body && c.body.track_id === "pk" && c.body.on === false), "the pinned row unpins off");
+  assert.equal((html().match(/ov-hist-flag/g) || []).length, 1, "only the freshly unpinned badge leaves");
+  const pins = h.calls.filter(c => c.route === "/history/pin");
+  assert.deepEqual(pins.map(c => c.body.track_id), ["pu", "pk"]);
+  assert.doesNotMatch(html(), /undefined|NaN/);
+});
+
 test("a resize re-aligns the mounted overview row", () => {
   const h = harness();
   h.seedOverview(); h.columns = 6;
