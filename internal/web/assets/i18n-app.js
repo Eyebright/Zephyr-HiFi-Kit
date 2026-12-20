@@ -973,6 +973,8 @@ I18n.register("app", {
   "m1026": ["重启中","重啟中","Restarting"],
   "m1027": ["待用户确认","待使用者確認","Awaiting user confirmation"],
   "m1028": ["已发布 {version}，等待用户在终端确认","已發布 {version}，等待使用者在終端確認","Published {version}; waiting for the user to confirm it on the terminal"],
+  "m1029": ["终端已装好，待授权后才参与收敛","終端已裝好，待授權後才參與收斂","The terminal is installed; it joins convergence only once authorized"],
+  "m1030": ["去终端列表授权","去終端清單授權","Authorize it in the terminal list"],
   "m943": ["15 分钟","15 分鐘","15 minutes"],
   "m944": ["30 分钟","30 分鐘","30 minutes"],
   "m945": ["1 小时","1 小時","1 hour"],

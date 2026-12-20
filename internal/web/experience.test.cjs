@@ -1659,6 +1659,27 @@ test("SSH wizard installs from the address the terminal can reach, never the loo
   assert.equal(h.run("WZ.step"), 2);
 });
 
+test("a finished install names the authorization gate before the terminal joins convergence", async () => {
+  const h = wizardHarness();
+  h.run(`WZ.method='ssh'; WZ.nodeId=''; WZ.job={state:'done',steps:[{name:'connect',state:'done'},{name:'download',state:'done'},{name:'install',state:'done'},{name:'verify',state:'done'}],awaiting_authorization:true}`);
+  const gated = h.run("sshProgressHtml()");
+  assert.match(gated, /banner warn/);
+  assert.match(gated, /终端已装好，待授权后才参与收敛/);
+  // The node id is not known until the token is redeemed, so the entry falls back to
+  // the terminal list that offers the very same authorize act.
+  assert.match(gated, /data-act="nav" data-view="nodes"/);
+  assert.doesNotMatch(gated, /data-act="wz-auth"/);
+  h.run("WZ.nodeId='n-7'");
+  assert.match(h.run("sshProgressHtml()"), /data-act="wz-auth" data-id="n-7"/);
+  // An authorized (or still running) job gets no extra warning at all.
+  h.run("WZ.job={state:'done',steps:[],awaiting_authorization:false}");
+  assert.doesNotMatch(h.run("sshProgressHtml()"), /待授权后才参与收敛/);
+  h.run("WZ.job={state:'running',steps:[{name:'install',state:'running'}]}");
+  assert.doesNotMatch(h.run("sshProgressHtml()"), /banner warn/);
+  h.run("WZ.job={state:'done',steps:[],awaiting_authorization:true}; I18n.setPreference('en')");
+  assert.match(h.run("sshProgressHtml()"), /installed; it joins convergence only once authorized/);
+});
+
 test("a hand-edited server address survives re-probing and wins over the derived suggestion", async () => {
   const h = wizardHarness();
   h.sshForm();

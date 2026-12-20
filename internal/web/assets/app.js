@@ -1857,6 +1857,14 @@ function wzStep2() {
     <div class="waiting"><span class="w-pulse"></span><div class="u-flex1x"><div class="w-txt">${appH("m239")}</div><div class="w-sub">${appH("m240")}</div></div><span class="spin"></span></div>`;
 }
 const SSH_STAGE_LABEL = { connect: "m920", download: "m921", install: "m922", verify: "m923" };
+// The install job finishes before the registration token is redeemed, so the node id may
+// still be unknown here. Either way the entry is the flow the wizard already has: the
+// authorize action for a known terminal, otherwise the terminal list that offers it.
+function wzAuthEntry() {
+  return WZ.nodeId
+    ? `<button class="btn sm" data-act="wz-auth" data-id="${esc(WZ.nodeId)}">${appH("m242")}</button>`
+    : `<button class="btn sm" data-act="nav" data-view="nodes">${appH("m1030")}</button>`;
+}
 function sshProgressHtml() {
   const names = ["connect", "download", "install", "verify"];
   const job = WZ.job;
@@ -1866,7 +1874,13 @@ function sshProgressHtml() {
     const color = s.state === "done" ? "var(--green)" : s.state === "failed" ? "var(--red)" : s.state === "running" ? "var(--gold)" : "var(--muted)";
     return `<div class="ssh-step" style="color:${color}"><span class="ssh-step-mark">${mark}</span><span class="ssh-step-label">${esc(appT(SSH_STAGE_LABEL[s.name] || s.name))}</span>${s.detail ? `<span class="mono ssh-step-detail">${esc(s.detail)}</span>` : ""}</div>`;
   }).join("") + `</div>`;
-  if (job && job.state === "done") h += `<div class="banner ok">${icon("check", 15)}<span>${appH("m927")}</span></div>`;
+  if (job && job.state === "done") {
+    h += `<div class="banner ok">${icon("check", 15)}<span>${appH("m927")}</span></div>`;
+    // A finished install only proves the agent is on the machine. Until the operator
+    // approves it, the terminal holds no seat, so it is excluded from update convergence
+    // and from playback — say so here rather than let the fleet table look stuck.
+    if (job.awaiting_authorization) h += `<div class="banner warn">${icon("shield", 15)}<div class="u-flex1x"><span>${appH("m1029")}</span>${wzAuthEntry()}</div></div>`;
+  }
   if (job && job.state === "failed") {
     h += `<div class="banner warn">${icon("alert", 15)}<div class="u-flex1x"><b>${appH("m924")}</b><div class="mono ssh-step-error">${esc(job.error || "")}</div></div></div>
       <button class="btn sm block mt8" data-act="wz-ssh-retry">${icon("refresh", 14)} ${appH("m925")}</button>`;
