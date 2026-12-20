@@ -320,7 +320,27 @@ async function rootJson(path) {
   }
   return r.json();
 }
-function download(path) { window.location.href = API_BASE + path; }
+// Exports go through fetch so a server-side refusal surfaces as a toast instead of a
+// silent navigation; the object URL is revoked once the browser has taken the blob.
+async function download(path, name) {
+  let url = "";
+  try {
+    const r = await fetch(API_BASE + path, { method: "GET" });
+    if (!r.ok) throw new Error(String(r.status));
+    const blob = await r.blob();
+    url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = name || path.split("?")[0].split("/").filter(Boolean).pop() || "download";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  } catch (e) {
+    toast(appT("downloadFailed"), "err");
+  } finally {
+    if (url && typeof URL.revokeObjectURL === "function") URL.revokeObjectURL(url);
+  }
+}
 async function copyText(text) {
   try { await navigator.clipboard.writeText(text); return true; }
   catch (e) {
@@ -2968,7 +2988,7 @@ async function submitBomImport() {
     closeModal(); await refreshCatalog();
   } catch (e) { fail(e.message); toast(e.message, "err"); }
 }
-function bomExport(ds) { download(`/boms/${enc(ds.id)}/versions/${enc(ds.ver)}/export`); toast(appT("m494"), "info"); }
+async function bomExport(ds) { await download(`/boms/${enc(ds.id)}/versions/${enc(ds.ver)}/export`, `${ds.id}@${ds.ver}.json`); }
 async function bomRollback(ds) {
   const ok = await confirmDlg({ title: appT("m495"), message: appT("m496", { id: ds.id, version: ds.ver }), okText: appT("m497"), danger: false });
   if (!ok) return;
@@ -3877,9 +3897,8 @@ function auditMore() {
   if (AUD.done || AUD.loading) return;
   auditLoad(true);
 }
-function auditExport(fmt) {
-  download(`/audit/export?format=${fmt === "json" ? "json" : "csv"}`);
-  toast(appT("m745", { value: fmt.toUpperCase() }), "info");
+async function auditExport(fmt) {
+  await download(`/audit/export?format=${fmt === "json" ? "json" : "csv"}`, "audit." + (fmt === "json" ? "json" : "csv"));
 }
 
 /* ================= ALERTS ================= */
@@ -5994,7 +6013,7 @@ Object.assign(ACT, {
   "upd-retry": ds => updRetry(ds.id),
   "lic-open": () => openLicenseActivate(),
   "lic-submit": () => licSubmit(),
-  "lic-receipt": () => { download("/license/receipt"); toast(appT("m895"), "info"); },
+  "lic-receipt": () => download("/license/receipt", "license-receipt.txt"),
   "key-import": () => openKeyImport(),
   "key-import-submit": () => keyImportSubmit(),
   "key-trust": ds => keyTrust(ds.id),
