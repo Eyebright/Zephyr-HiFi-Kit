@@ -361,6 +361,61 @@ function removeToast(tid, instant) {
   el.classList.add("out"); setTimeout(() => el.remove(), 220);
 }
 
+/* ---------- UI layers and the browser back stack ----------
+   Every drawer, modal (the player console included) and confirm layer mirrors
+   itself into a history entry, so the browser back key closes exactly one
+   layer. The entry carries its stack depth; the popstate handler reconciles
+   the open layers against that depth, which makes a gesture close and the
+   resulting popstate converge without a second counter. Programmatic closes
+   drop their entry with history.go(-1) up front, so a later back never
+   double-closes; a pending traversal swallowed by a quick re-open simply
+   never fires, and the pushed entry already carries the fresh depth. */
+const uiLayers = [];
+function uiHistoryOn() {
+  return typeof history !== "undefined" && typeof history.pushState === "function" &&
+    typeof history.go === "function" && typeof window !== "undefined" &&
+    typeof window.addEventListener === "function";
+}
+function uiPushLayer(kind) {
+  uiLayers.push({ kind: kind });
+  if (uiHistoryOn()) {
+    try { history.pushState({ ui: { kind: kind, depth: uiLayers.length } }, ""); } catch (e) { /* sandboxed history: layers keep their close buttons */ }
+  }
+}
+function uiReplaceLayer(kind) {
+  if (!uiLayers.length) return uiPushLayer(kind);
+  uiLayers[uiLayers.length - 1] = { kind: kind };
+  if (uiHistoryOn()) {
+    try { history.replaceState({ ui: { kind: kind, depth: uiLayers.length } }, ""); } catch (e) { /* same degradation as push */ }
+  }
+}
+function uiDropLayer(kinds) {
+  for (let i = uiLayers.length - 1; i >= 0; i--) {
+    if (kinds.indexOf(uiLayers[i].kind) >= 0) {
+      uiLayers.splice(i, 1);
+      if (uiHistoryOn()) { try { history.go(-1); } catch (e) { /* stale entry: the popstate walker repairs it */ } }
+      return true;
+    }
+  }
+  return false;
+}
+function uiCloseLayerDom(kind) {
+  if (kind === "modal" || kind === "player") closeModalDom();
+  else if (kind === "drawer") closeDrawerDom();
+  else if (kind === "confirm") closeConfirmDom(false);
+}
+if (uiHistoryOn()) window.addEventListener("popstate", ev => {
+  const st = ev && ev.state && ev.state.ui;
+  const depth = st && typeof st.depth === "number" ? st.depth : 0;
+  if (depth > uiLayers.length) {
+    // A forward walk into stale entries (a programmatic close already dropped
+    // the layer): keep stepping back until the position matches the screen.
+    if (uiHistoryOn()) { try { history.go(-(depth - uiLayers.length)); } catch (e) { /* best effort */ } }
+    return;
+  }
+  while (uiLayers.length > depth) uiCloseLayerDom(uiLayers.pop().kind);
+});
+
 /* ---------- confirm dialog ---------- */
 let confirmResolve = null;
 function confirmDlg({ title = appT("m061"), message = "", okText = appT("m062"), danger = true } = {}) {
@@ -378,19 +433,28 @@ function confirmDlg({ title = appT("m061"), message = "", okText = appT("m062"),
           </div>
         </div>
       </div>`;
+    uiPushLayer("confirm");
   });
 }
-function closeConfirm(v) {
+function closeConfirmDom(v) {
   if (!confirmResolve) return;
   const r = confirmResolve; confirmResolve = null;
   $("#confirm-root").innerHTML = ""; r(v);
+}
+function closeConfirm(v) {
+  if (!confirmResolve) return;
+  uiDropLayer(["confirm"]);
+  closeConfirmDom(v);
 }
 
 /* ---------- modal ---------- */
 let modalOnClose = null;
 let modalSeq = 0;
 function openModal(title, body, foot = "", opts = {}) {
-  closeModal();
+  const kind = opts.fullscreen ? "player" : "modal";
+  const top = uiLayers.length ? uiLayers[uiLayers.length - 1].kind : "";
+  const replace = top === "modal" || top === "player";
+  closeModalDom();
   modalSeq++;
   modalOnClose = opts.onClose || null;
   $("#modal-root").innerHTML = `
@@ -404,6 +468,7 @@ function openModal(title, body, foot = "", opts = {}) {
         ${foot ? `<div class="modal-foot">${foot}</div>` : ""}
       </div>
     </div>`;
+  if (replace) uiReplaceLayer(kind); else uiPushLayer(kind);
 }
 function setModalBody(html) { const b = $(".modal-body"); if (!b) return; const st = b.scrollTop; b.innerHTML = html; b.scrollTop = st; }
 function setModalFoot(html) {
@@ -411,19 +476,28 @@ function setModalFoot(html) {
   if (!f && html) { const m = $(".modal"); if (m) m.insertAdjacentHTML("beforeend", `<div class="modal-foot"></div>`); f = $(".modal-foot"); }
   if (f) f.innerHTML = html;
 }
-function closeModal() {
-  modalSeq++;
+function closeModalDom() {
   const root = $("#modal-root");
   if (!root || !root.firstElementChild) { modalOnClose = null; return; }
   const cb = modalOnClose; modalOnClose = null;
   root.innerHTML = "";
   if (cb) { try { cb(); } catch (e) { /* cleanup best-effort */ } }
 }
+function closeModal() {
+  // Bump the sequence before anything else: in-flight modal work (the upload
+  // review, wizard fetches) compares against it and must drop even when the
+  // root is already empty in this DOM model.
+  modalSeq++;
+  uiDropLayer(["modal", "player"]);
+  closeModalDom();
+}
 
 /* ---------- drawer ---------- */
 let drawerOnClose = null, drawerCtx = null;
 function openDrawer(title, sub, body, foot = "", opts = {}) {
-  closeDrawer();
+  const top = uiLayers.length ? uiLayers[uiLayers.length - 1].kind : "";
+  const replace = top === "drawer";
+  closeDrawerDom();
   drawerOnClose = opts.onClose || null;
   drawerCtx = opts.ctx || null;
   if (typeof renderSidebarNav === "function") renderSidebarNav(true);
@@ -442,6 +516,7 @@ function openDrawer(title, sub, body, foot = "", opts = {}) {
       <div class="drawer-body">${body}</div>
       ${foot ? `<div class="drawer-foot">${foot}</div>` : ""}
     </div>`;
+  if (replace) uiReplaceLayer("drawer"); else uiPushLayer("drawer");
 }
 function setDrawerBody(html) { const b = $(".drawer-body"); if (!b) return; const st = b.scrollTop; b.innerHTML = html; b.scrollTop = st; }
 function setDrawerFoot(html) {
@@ -453,7 +528,7 @@ function setDrawerTitle(title, sub) {
   const t = $(".d-title"); if (t) t.innerHTML = title;
   const s = $(".d-sub"); if (s && sub !== undefined) s.innerHTML = sub;
 }
-function closeDrawer() {
+function closeDrawerDom() {
   const root = $("#drawer-root");
   ["node:poll", "os:cmd", "net:cmd", "job:poll"].forEach(stopPoll);
   if (!root || !root.firstElementChild) { drawerOnClose = null; drawerCtx = null; return; }
@@ -461,6 +536,10 @@ function closeDrawer() {
   root.innerHTML = "";
   if (typeof renderSidebarNav === "function") renderSidebarNav(true);
   if (cb) { try { cb(); } catch (e) { /* cleanup best-effort */ } }
+}
+function closeDrawer() {
+  uiDropLayer(["drawer"]);
+  closeDrawerDom();
 }
 
 /* ---------- poll manager (no leaked intervals) ---------- */
