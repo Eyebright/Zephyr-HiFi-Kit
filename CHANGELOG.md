@@ -9,7 +9,7 @@ Newest first; version numbers match Git tags and GitHub Releases.
 - 三段号标签（`v0.87.1`、`v0.87.2` …）= 安卓热修：只重建并发布 `Zephyr-HiFi-Kit-terminal-<版本>.apk`，服务端与终端沿用上一完整版；打标签前须把该版本同时写入 `agent/internal/androidcore/core.go` 与 `android/app/build.gradle.kts`，CI 会校验；发布后把 `docs/index.html`、`docs/zh.html` 的 APK 下载行改到新补丁号。安卓条目以 `## 0.87.1 — 安卓 …` 形式追加在本文件顶部。
 - 智能体播放插件（`plugins/hifihub-player`）随完整发布分发：`Zephyr-HiFi-Kit-mcp-plugin-<版本>-{windows-amd64,linux-amd64,linux-arm64}.zip`，插件自身保持独立 0.1.x 版本。
 
-## 0.100 — 2026-12-20
+## 1.0 — 2026-12-20
 
 **中文**
 
@@ -25,7 +25,7 @@ Newest first; version numbers match Git tags and GitHub Releases.
 - **i18n 死键审计门禁（S6）**：新增零依赖脚本 `scripts/i18n-deadkeys.cjs`（锚点 + 括号配平 + `vm` 静态求值，685 文件语料），挂在 CI 前端套件之后作为报告门禁；死键基线归零，最后一个 `topology.intro` 已删除。
 - **线上问题修复**：SSH 探测修复——目标机缺 `hostname` 命令（exit 127）不再打断探测，改读 `/proc` 并以 `uname -n` 兜底，信息性探测失败被容忍，共享命令输出串行化；百度网盘源就地重新授权——音乐源行新增重新授权按钮，刷新 token 并重新挂载，目录、索引与扫描设置全部保持不变，旧 token 无 `expires_at` 也可信任、鉴权失败自动刷新并持久轮换结果，webdav/baidu 源的「连接测试」不再被卡住；随机模式下整专辑/歌单替换队列时按请求首曲锚定重洗，不再尾部顺接，入队/插入/跳转前先物化遗留的随机行。
 - **前端缓存**：`sw.js` 的 `CACHE_VERSION` 从 v64 升到 v73（i18n 审计批次 v72、线上修复批次 v73）。
-- **统一发布**：服务端、Linux Agent、安卓核心与 APK、构建脚本、CI 默认值、容器标签、MCP 插件及官网下载入口的版本指针统一升到 0.100（commit 4e34343）。
+- **统一发布**：服务端、Linux Agent、安卓核心与 APK、构建脚本、CI 默认值、容器标签、MCP 插件及官网下载入口的版本指针统一升到 1.0（commit 4e34343）。
 
 **English**
 
@@ -41,7 +41,7 @@ Newest first; version numbers match Git tags and GitHub Releases.
 - **i18n dead-key audit gate (S6)**: a new zero-dependency script `scripts/i18n-deadkeys.cjs` (anchor plus brace balancing plus `vm` static evaluation over a 685-file corpus) runs as a report gate after the front-end suite in CI; the dead-key baseline is now zero, with the last one (`topology.intro`) deleted.
 - **Online-issue fixes**: the SSH probe survives a target without `hostname` (exit 127) by reading `/proc` with a `uname -n` fallback, tolerating informational probe failures and serialising shared command output; Baidu Netdisk sources re-authorize in place — a re-authorize button on the source row refreshes the token and remounts while the folder, index and scan settings stay untouched, legacy tokens without `expires_at` are trusted, auth errors refresh and persist rotated tokens, and the connection test no longer blocks for webdav/baidu sources; and in shuffle mode an album/playlist replacing the whole queue re-shuffles anchored on the requested first track instead of tail-appending, with legacy shuffle rows materialised before enqueue/insert/jump edits.
 - **Front-end cache**: `CACHE_VERSION` in `sw.js` steps from v64 to v73 (v72 with the i18n audit batch, v73 with the online-issue fixes).
-- **Unified release**: the version pointers for the server, Linux agent, Android core and APK, build scripts, CI defaults, container tags, the MCP plugin and website download links all move to 0.100 (commit 4e34343).
+- **Unified release**: the version pointers for the server, Linux agent, Android core and APK, build scripts, CI defaults, container tags, the MCP plugin and website download links all move to 1.0 (commit 4e34343).
 
 ## 0.99 — 2026-12-20
 
