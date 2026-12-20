@@ -1,6 +1,6 @@
 # Zephyr HiFi Kit
 
-**和风HiFi音乐播放套件 · Version 1.01 · Release tag `v1.01`**
+**和风HiFi音乐播放套件 · Version 1.02 · Release tag `v1.02`**
 
 [Language selection](README.md) · [繁體中文](README.zh-Hant.md) · [简体中文](README.cn.md) · [Installation guide](INSTALL.md) · [Changelog](CHANGELOG.md)
 
@@ -8,7 +8,17 @@ Zephyr HiFi Kit connects music files, a searchable library and local or network 
 
 Servers target Linux amd64/arm64 and Windows amd64. Linux audio terminals use ALSA; Android terminals use AAudio. **Both the Linux and Windows server can play through the system default output directly and can also stream to remote terminals; the Windows side is not an automatically registered system service.**
 
-## What is new in 1.01
+## What is new in 1.02
+
+1.02 is the Safari compatibility, trilingual copy and terminal-console slimming batch:
+
+- Safari compatibility fixes: older Safari's `AudioContext.resume()` TypeError and page-reveal issues are fixed, along with trilingual 404, language-redirect and WebAudio behaviour.
+- Language audit regressions resolved across the trilingual consoles and terminal interfaces.
+- Terminal consoles slimmed: the Linux/Windows terminal local console becomes a read-only playback console with full trilingual UI; the Android terminal console is localized in zh-CN, zh-TW and en.
+- Front-end cache: `CACHE_VERSION` in `sw.js` reaches v76.
+- Unified release: server, Linux agent, Android core and APK, build scripts, CI, container images, MCP plugin and website downloads all use 1.02.
+
+## What is new in 1.01 (historical)
 
 1.01 is the settings-polish and shuffle-UX batch after 1.0: the first four bullets are the new work, and the bullets after them describe what 1.0, 0.99, 0.98, 0.97 and 0.96 introduced and this release carries in full.
 
@@ -37,7 +47,7 @@ Servers target Linux amd64/arm64 and Windows amd64. Linux audio terminals use AL
 - Security close-out: terminals holding an SPKI pin refuse the plaintext fallback on TLS probe timeout or handshake failure — previously the only downgrade path — and the reason lands in the snapshot Detail for the console.
 - Players show the negotiated output rate (`output_rate`) with a warning badge and explanation when the source rate differs; the PWA offline cold start is fixed by inlining `ZEPHYR_CONFIG` into `index.html` and deleting `server-config.js`, the one file the precache manifest missed.
 - Front-end guardrails and concurrency: a new ACT/CHG static consistency test matches `data-act` producers against the registry both ways with dynamic keys allowlisted, dead catalogue keys, orphan actions, zero-call functions and the callerless album-regroup maintenance routes are removed, alerts dual writes share a sequence number, topology refreshes coalesce while busy, and AirPlay pairing polling skips hidden tabs.
-- Front-end cache: `CACHE_VERSION` in `sw.js` moves to v64 (v61 in 0.98; v62 on the navigation line, v63 on the topology line, v64 for the 0.99 batch; 1.0 moves it on to v73; 1.01 moves it to v74).
+- Front-end cache: `CACHE_VERSION` in `sw.js` moves to v64 (v61 in 0.98; v62 on the navigation line, v63 on the topology line, v64 for the 0.99 batch; 1.0 moves it on to v73; 1.01 moves it to v74; 1.02 moves it to v76).
 - Playback devices come back to the sidebar as an expandable group: the 播放设备 entry opens onto 拓扑 / 设备列表 / 软件包与源 sub-entries that switch the devices page between its map, list and package views. The group defaults to open, keeps its state for the session, and the mobile drawer renders the same list.
 - Settings is one click from the topbar: the 管理员 dropdown is gone and a 设置 button takes its place, opening the settings page directly — where the unlock card still handles administrators who are not yet unlocked. Everything the dropdown held, the display-name field and the lock-administrator action, stays reachable inside the settings page; icon, title and aria-label follow `core.settings` across the three languages.
 - A plain local music folder can repair its absolute path in place: the server-side folder field in Settings is editable again for sources that are not USB volumes, `UpdateMount` admits `target` only for that case and still applies the absolute-path, existence and `allowedRoots` checks. Track identity is source ID plus relative path, so the index and play statistics survive untouched when the new path leads to the same files; volume-backed rows still refuse path edits.
@@ -67,7 +77,7 @@ Servers target Linux amd64/arm64 and Windows amd64. Linux audio terminals use AL
 | Agent access | The `hifihub-player` MCP plugin reuses the server admin API for library search, queue and playback control plus per-device equalisation; localhost obtains an admin session automatically while remote deployments supply their own cookie; it bypasses neither seat licensing nor play gates |
 | Maintenance | Music-data export/restore, artwork capacity/missing/orphan reporting and cleanup; exports contain cover metadata only, so artwork files must travel with a whole-data-directory backup. This is not a complete backup of credentials, node identities or original audio files |
 
-This describes source-code capabilities, not acceptance testing on every platform. Release 1.01 follows the CI verification pipeline (including a Windows host job and audio-build tests) and is continuously exercised on the local production server; there is still no claim that every format, DAC, NAS or synchronized multi-room configuration has been verified.
+This describes source-code capabilities, not acceptance testing on every platform. Release 1.02 follows the CI verification pipeline (including a Windows host job and audio-build tests) and is continuously exercised on the local production server; there is still no claim that every format, DAC, NAS or synchronized multi-room configuration has been verified.
 
 ### Choosing an audio build
 
@@ -80,26 +90,26 @@ This describes source-code capabilities, not acceptance testing on every platfor
 - **Android:** AAudio requests exclusive mode first and may fall back to shared mode. Results depend on the device and system audio path.
 - `ffmpeg` is an install-time dependency: the Linux installer installs it when missing (and the container image ships it), while the Windows start script detects its absence and prints a `winget install Gyan.FFmpeg` command — the ZIP still bundles no external tools. Set `HIFIHUB_FFMPEG` to point at a self-supplied binary. `ffprobe` and GPG remain optional per-feature installs; see [INSTALL.md](INSTALL.md) for their uses and current decoding limits — installing tools does not automatically enable every playback format.
 
-## Get 1.01
+## Get 1.02
 
-Choose `v1.01` in the [existing repository's Releases](https://github.com/Eyebright/Zephyr-HiFi-Kit/releases) and verify the published checksums. The naming table below does not assert that assets have already been uploaded.
+Choose `v1.02` in the [existing repository's Releases](https://github.com/Eyebright/Zephyr-HiFi-Kit/releases) and verify the published checksums. The naming table below does not assert that assets have already been uploaded.
 
 | Purpose | Release asset |
 |---|---|
-| Multi-architecture Linux management server | `Zephyr-HiFi-Kit-server-1.01.tar.gz` |
-| Linux audio server | `Zephyr-HiFi-Kit-server-1.01-audio-amd64.tar.gz` / `Zephyr-HiFi-Kit-server-1.01-audio-arm64.tar.gz` |
-| Windows amd64 server | `Zephyr-HiFi-Kit-server-1.01-windows-amd64.zip` |
-| Windows amd64 server installer (optional, per-user) | `Zephyr-HiFi-Kit-server-1.01-windows-amd64-setup.exe` |
-| Linux management terminal debs | `Zephyr-HiFi-Kit-terminal-1.01-linux-amd64.deb` / `Zephyr-HiFi-Kit-terminal-1.01-linux-arm64.deb` / `Zephyr-HiFi-Kit-terminal-1.01-linux-armhf.deb` |
-| Linux management terminal collection | `Zephyr-HiFi-Kit-terminal-1.01-linux.tar.gz` |
-| Linux audio terminal bundle | `Zephyr-HiFi-Kit-terminal-1.01-audio-amd64.tar.gz` / `Zephyr-HiFi-Kit-terminal-1.01-audio-arm64.tar.gz` / `Zephyr-HiFi-Kit-terminal-1.01-audio-armhf.tar.gz` |
-| Android terminal | `Zephyr-HiFi-Kit-terminal-1.01.apk` |
-| Agent plugin (MCP) | `Zephyr-HiFi-Kit-mcp-plugin-1.01-windows-amd64.zip` / `-linux-amd64.zip` / `-linux-arm64.zip` |
-| Container image | `ghcr.io/eyebright/zephyr-hifi-kit-server:1.01` |
+| Multi-architecture Linux management server | `Zephyr-HiFi-Kit-server-1.02.tar.gz` |
+| Linux audio server | `Zephyr-HiFi-Kit-server-1.02-audio-amd64.tar.gz` / `Zephyr-HiFi-Kit-server-1.02-audio-arm64.tar.gz` |
+| Windows amd64 server | `Zephyr-HiFi-Kit-server-1.02-windows-amd64.zip` |
+| Windows amd64 server installer (optional, per-user) | `Zephyr-HiFi-Kit-server-1.02-windows-amd64-setup.exe` |
+| Linux management terminal debs | `Zephyr-HiFi-Kit-terminal-1.02-linux-amd64.deb` / `Zephyr-HiFi-Kit-terminal-1.02-linux-arm64.deb` / `Zephyr-HiFi-Kit-terminal-1.02-linux-armhf.deb` |
+| Linux management terminal collection | `Zephyr-HiFi-Kit-terminal-1.02-linux.tar.gz` |
+| Linux audio terminal bundle | `Zephyr-HiFi-Kit-terminal-1.02-audio-amd64.tar.gz` / `Zephyr-HiFi-Kit-terminal-1.02-audio-arm64.tar.gz` / `Zephyr-HiFi-Kit-terminal-1.02-audio-armhf.tar.gz` |
+| Android terminal | `Zephyr-HiFi-Kit-terminal-1.02.apk` |
+| Agent plugin (MCP) | `Zephyr-HiFi-Kit-mcp-plugin-1.02-windows-amd64.zip` / `-linux-amd64.zip` / `-linux-arm64.zip` |
+| Container image | `ghcr.io/eyebright/zephyr-hifi-kit-server:1.02` |
 
-The public product name is Zephyr HiFi Kit. **Internal `hifihub` service names, paths, environment variables and APIs remain compatible.** Terminal debs still declare `Package: hifihub-agent`; `/dl/` uses `hifihub-agent_1.01_<arch>.deb` for management and `hifihub-agent_1.01_<arch>_audio.deb` for audio. Do not rename existing configuration just to match the new branding.
+The public product name is Zephyr HiFi Kit. **Internal `hifihub` service names, paths, environment variables and APIs remain compatible.** Terminal debs still declare `Package: hifihub-agent`; `/dl/` uses `hifihub-agent_1.02_<arch>.deb` for management and `hifihub-agent_1.02_<arch>_audio.deb` for audio. Do not rename existing configuration just to match the new branding.
 
-The agent plugin ships with the matching server release: unpack `Zephyr-HiFi-Kit-mcp-plugin-1.01-<platform>.zip` and place the `hifihub-player` folder inside it into your agent's plugin directory. The packaged `.mcp.json` already points at `bin/hifihub-mcp` for that platform. It connects to `http://127.0.0.1:8080` by default and picks up a local admin session; remote deployments must set `HIFIHUB_BASE_URL` and `HIFIHUB_SESSION_COOKIE`. See the [plugin guide](plugins/hifihub-player/README.md).
+The agent plugin ships with the matching server release: unpack `Zephyr-HiFi-Kit-mcp-plugin-1.02-<platform>.zip` and place the `hifihub-player` folder inside it into your agent's plugin directory. The packaged `.mcp.json` already points at `bin/hifihub-mcp` for that platform. It connects to `http://127.0.0.1:8080` by default and picks up a local admin session; remote deployments must set `HIFIHUB_BASE_URL` and `HIFIHUB_SESSION_COOKIE`. See the [plugin guide](plugins/hifihub-player/README.md).
 
 ## Quick start
 
@@ -111,13 +121,13 @@ Run the one-line install in PowerShell (resolves the latest Release, downloads `
 powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://zephyr.hk/install.ps1 | iex"
 ```
 
-The script uses the existing per-user `Zephyr-HiFi-Kit-server-1.01-windows-amd64-setup.exe`, installing to `%LOCALAPPDATA%\Zephyr-HiFi-Kit\server` with Start Menu entries and a start-at-sign-in task — no Windows Service, no firewall or execution-policy changes — then starts the server in the foreground (`Ctrl+C` stops it). Windows amd64 only (Arm64 Windows 11 runs the x64 build via emulation; 32-bit Windows is unsupported). Because `irm | iex` cannot pass arguments, pin a version with `$env:ZEPHYR_VERSION='1.01'`; a saved copy also accepts `-Version 1.01`, `-DryRun` and `-NoStart`. See [INSTALL.md](INSTALL.md) section 2.1.
+The script uses the existing per-user `Zephyr-HiFi-Kit-server-1.02-windows-amd64-setup.exe`, installing to `%LOCALAPPDATA%\Zephyr-HiFi-Kit\server` with Start Menu entries and a start-at-sign-in task — no Windows Service, no firewall or execution-policy changes — then starts the server in the foreground (`Ctrl+C` stops it). Windows amd64 only (Arm64 Windows 11 runs the x64 build via emulation; 32-bit Windows is unsupported). Because `irm | iex` cannot pass arguments, pin a version with `$env:ZEPHYR_VERSION='1.02'`; a saved copy also accepts `-Version 1.02`, `-DryRun` and `-NoStart`. See [INSTALL.md](INSTALL.md) section 2.1.
 
 For offline or restricted environments, install manually: extract the ZIP and enter its same-named directory in PowerShell:
 
 ```powershell
-Expand-Archive -LiteralPath .\Zephyr-HiFi-Kit-server-1.01-windows-amd64.zip -DestinationPath .
-Set-Location .\Zephyr-HiFi-Kit-server-1.01-windows-amd64
+Expand-Archive -LiteralPath .\Zephyr-HiFi-Kit-server-1.02-windows-amd64.zip -DestinationPath .
+Set-Location .\Zephyr-HiFi-Kit-server-1.02-windows-amd64
 .\start.ps1
 ```
 
@@ -146,9 +156,9 @@ $env:HIFIHUB_UPDATE_FLEET = 'false'
 
 For LAN access, explicitly set `HIFIHUB_LISTEN` to the desired LAN address and permit only trusted LAN peers through the firewall. TCP 8080 is HTTP/API/downloads; TCP 7800 is ZAT. Changing the bind address does not enable remote administrator login. Read the authentication and reverse-proxy limitations below before exposing a listener.
 
-The same release also carries `Zephyr-HiFi-Kit-server-1.01-windows-amd64-setup.exe`. It installs exactly the directory above, per user, under `%LOCALAPPDATA%\Zephyr-HiFi-Kit\server`, with Start Menu entries and an optional start-at-sign-in task; it registers no Windows Service, changes no firewall rule or execution policy, and its uninstaller removes program files while leaving the data directory alone. See [INSTALL.md](INSTALL.md) section 2.10.
+The same release also carries `Zephyr-HiFi-Kit-server-1.02-windows-amd64-setup.exe`. It installs exactly the directory above, per user, under `%LOCALAPPDATA%\Zephyr-HiFi-Kit\server`, with Start Menu entries and an optional start-at-sign-in task; it registers no Windows Service, changes no firewall rule or execution policy, and its uninstaller removes program files while leaving the data directory alone. See [INSTALL.md](INSTALL.md) section 2.10.
 
-The Windows distribution set contains management terminal packages. For actual Linux-terminal playback, replace `dist/` with the matching 1.01 audio distribution set: update the installer, audio deb and `SHA256SUMS` together. Do this before enabling fleet convergence; otherwise management packages can replace audio-capable terminals. Keep unrelated architecture files and checksums consistent.
+The Windows distribution set contains management terminal packages. For actual Linux-terminal playback, replace `dist/` with the matching 1.02 audio distribution set: update the installer, audio deb and `SHA256SUMS` together. Do this before enabling fleet convergence; otherwise management packages can replace audio-capable terminals. Keep unrelated architecture files and checksums consistent.
 
 Windows upgrades are manual: stop playback and the server process, back up the complete data directory and configuration, replace the program and distribution files, then restart using the same data path. The package does not promise in-place self-update. Local source paths refer to the server, not the browser's computer; Windows SMB access uses the server account's network session and share permissions.
 
@@ -162,15 +172,15 @@ Run the one-line install on the server (resolves the latest Release, picks the p
 curl -fsSL https://zephyr.hk/install.sh | sudo bash
 ```
 
-Linux amd64/arm64 only, with root and systemd required. The management edition is the default; append `--audio` for the audio edition (`curl -fsSL https://zephyr.hk/install.sh | sudo bash -s -- --audio`), pin a version with `--version 1.01`, and print the resolved URLs without installing using `--dry-run`.
+Linux amd64/arm64 only, with root and systemd required. The management edition is the default; append `--audio` for the audio edition (`curl -fsSL https://zephyr.hk/install.sh | sudo bash -s -- --audio`), pin a version with `--version 1.02`, and print the resolved URLs without installing using `--dry-run`.
 
 For offline or restricted environments, install manually:
 
 ```sh
 sudo apt-get update
 sudo apt-get install -y gnupg
-tar -xzf Zephyr-HiFi-Kit-server-1.01.tar.gz
-cd Zephyr-HiFi-Kit-server-1.01/server
+tar -xzf Zephyr-HiFi-Kit-server-1.02.tar.gz
+cd Zephyr-HiFi-Kit-server-1.02/server
 sudo ./install.sh
 curl -fsS http://127.0.0.1:8080/api/v1/health
 ```
@@ -195,7 +205,7 @@ Audio Devices shows each terminal's current version, the server target version a
 
 ## Upgrades and security
 
-- **Upgrade from 0.4.3 to 1.01 manually once.** The old updater hard-codes the former asset names; the new release cannot repair asset selection in the old running process.
+- **Upgrade from 0.4.3 to 1.02 manually once.** The old updater hard-codes the former asset names; the new release cannot repair asset selection in the old running process.
 - Windows uses manual process replacement with data preservation. Containers are upgraded by replacing the image while retaining the data volume.
 - Linux self-update and terminal convergence depend on enabled settings, suitable assets, verification, runtime permissions and playback gates; unattended upgrades are not guaranteed in every deployment.
 - Keep `HIFIHUB_SIGNATURE_MODE=enforce` in production. Install GPG and import trusted public keys when signature verification is needed. Keep signing private keys offline or on a controlled signing host; release packages must not contain private keys, passwords or private music libraries. Locally supplied packages need no signature of their own: when a detached signature is missing the server signs the artifact with its own key and verifies it before storing it, and `HIFIHUB_SIGNING_KEY` pins the signing key.
@@ -208,7 +218,7 @@ Audio Devices shows each terminal's current version, the server target version a
 Use a Go toolchain satisfying `go.mod` (currently `go 1.27.4`). From the repository root:
 
 ```sh
-VERSION=1.01 sh scripts/build-release.sh
+VERSION=1.02 sh scripts/build-release.sh
 go test ./...
 go -C agent test ./...
 node --test internal/web/*.test.cjs
