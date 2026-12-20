@@ -49,7 +49,7 @@ func TestEvaluateCompatibilityArchitecture(t *testing.T) {
 func TestEvaluateCompatibilityDistro(t *testing.T) {
 	in := supportedInput()
 	in.Distro = OSRelease{ID: "fedora", VersionID: "42"}
-	if got := EvaluateCompatibility(in).Status; got != CompatibilityFail {
+	if got := EvaluateCompatibility(in).Status; got != CompatibilityWarn {
 		t.Fatalf("unsupported distro status=%s", got)
 	}
 	in.Distro = OSRelease{ID: "ubuntu", VersionID: "26.04"}
@@ -67,8 +67,38 @@ func TestEvaluateCompatibilityDistro(t *testing.T) {
 		t.Fatalf("debian-derived distro status=%s", got)
 	}
 	in.Distro = OSRelease{ID: "fedora", VersionID: "42", IDLike: []string{"linux"}}
-	if got := checkStatus(t, EvaluateCompatibility(in), "os"); got != CompatibilityFail {
+	if got := checkStatus(t, EvaluateCompatibility(in), "os"); got != CompatibilityWarn {
 		t.Fatalf("non debian-derived distro status=%s", got)
+	}
+	in.Distro = OSRelease{VersionID: "12"}
+	if got := checkStatus(t, EvaluateCompatibility(in), "os"); got != CompatibilityFail {
+		t.Fatalf("missing distro id status=%s", got)
+	}
+}
+
+func TestEvaluateCompatibilityNonDebianArch(t *testing.T) {
+	in := CompatibilityInput{
+		Distro: OSRelease{ID: "arch", PrettyName: "Arch Linux"},
+		Arch:   "amd64", Flavor: "management", Systemd: true,
+		ALSALibrary: true, SoundAvailable: true, DeviceCount: 1,
+	}
+	report := EvaluateCompatibility(in)
+	if report.Status != CompatibilityWarn {
+		t.Fatalf("status=%s checks=%+v", report.Status, report.Checks)
+	}
+	if got := checkStatus(t, report, "os"); got != CompatibilityWarn {
+		t.Fatalf("arch os status=%s", got)
+	}
+	if got := checkStatus(t, report, "package_manager"); got != CompatibilityWarn {
+		t.Fatalf("arch package_manager status=%s", got)
+	}
+	if got := checkStatus(t, report, "systemd"); got != CompatibilityPass {
+		t.Fatalf("arch systemd status=%s", got)
+	}
+	for _, check := range report.Checks {
+		if check.Status == CompatibilityFail {
+			t.Fatalf("arch management must not fail: %+v", check)
+		}
 	}
 }
 

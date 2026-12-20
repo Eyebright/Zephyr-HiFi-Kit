@@ -10,7 +10,7 @@ import (
 
 // distNameRE whitelists the exact distributable file names; anything else
 // (including path traversal attempts) is a 404.
-var distNameRE = regexp.MustCompile(`^(hifihub-agent_[0-9.]+_(amd64|arm64|armhf)(_audio)?\.deb|agent-install\.sh|SHA256SUMS)$`)
+var distNameRE = regexp.MustCompile(`^(hifihub-agent_[0-9.]+_(amd64|arm64|armhf)(_audio)?\.(deb|tar\.gz)|agent-install\.sh|SHA256SUMS)$`)
 
 func (a *API) downloadDist(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
@@ -32,6 +32,8 @@ func (a *API) downloadDist(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case strings.HasSuffix(name, ".deb"):
 		w.Header().Set("Content-Type", "application/vnd.debian.binary-package")
+	case strings.HasSuffix(name, ".tar.gz"):
+		w.Header().Set("Content-Type", "application/gzip")
 	case strings.HasSuffix(name, ".sh"):
 		w.Header().Set("Content-Type", "text/x-shellscript; charset=utf-8")
 	default:

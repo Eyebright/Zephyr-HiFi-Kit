@@ -141,7 +141,7 @@ func Probe(ctx context.Context, t Target) (Info, error) {
 	if out, err := run(ctx, cl, "command -v curl >/dev/null && echo yes || echo no", nil, 15*time.Second); err == nil {
 		info.HasCurl = strings.TrimSpace(out) == "yes"
 	}
-	if out, err := run(ctx, cl, "command -v hifihub-agent >/dev/null && echo yes || echo no", nil, 15*time.Second); err == nil {
+	if out, err := run(ctx, cl, "(command -v hifihub-agent >/dev/null 2>&1 || [ -x /usr/local/bin/hifihub-agent ]) && echo yes || echo no", nil, 15*time.Second); err == nil {
 		info.HasAgent = strings.TrimSpace(out) == "yes"
 	}
 	return info, nil
@@ -239,7 +239,7 @@ func Install(ctx context.Context, t Target, fingerprint string, serverURLs []str
 	}
 
 	step("verify", "安装完成，等待终端上线")
-	ver, _ := run(ctx, cl, "command -v hifihub-agent", nil, 15*time.Second)
+	ver, _ := run(ctx, cl, "if command -v hifihub-agent >/dev/null 2>&1; then command -v hifihub-agent; elif [ -x /usr/local/bin/hifihub-agent ]; then printf '%s\\n' /usr/local/bin/hifihub-agent; fi", nil, 15*time.Second)
 	if strings.TrimSpace(ver) == "" {
 		return errors.New("安装脚本执行完毕，但未找到 hifihub-agent，请检查安装日志")
 	}

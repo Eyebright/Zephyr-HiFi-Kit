@@ -115,8 +115,9 @@ if [ "${AUDIO:-0}" = "1" ]; then
     -o "$OUT/server/udev/music-usb-mount-linux-$NATIVE" ./cmd/music-usb-mount
   sidecar_files "$OUT/server"
   cp -R "$RELEASE/Zephyr-HiFi-Kit-terminal-$VERSION-audio-$NATIVE/agent" "$OUT/agent"
-  cp "$OUT/agent/hifihub-agent_${VERSION}_${NATIVE}.deb" "$OUT/agent/agent-install.sh" \
-    "$OUT/agent/SHA256SUMS" "$OUT/server/dist/"
+  cp "$OUT/agent/hifihub-agent_${VERSION}_${NATIVE}.deb" \
+    "$OUT/agent/hifihub-agent_${VERSION}_linux_${NATIVE}_audio.tar.gz" \
+    "$OUT/agent/agent-install.sh" "$OUT/agent/SHA256SUMS" "$OUT/server/dist/"
   copy_docs "$OUT"
   checksums "$OUT"
   ( cd "$RELEASE" && tar -czf "$TARBALL" "$NAME" )
@@ -197,6 +198,15 @@ build_agent() {
   ( cd "$ROOT/agent" && go run ./cmd/debpack \
       -bin "$bin" -arch "$arch" -version "$VERSION" \
       -pkgdir packaging -out "$OUT/agent/hifihub-agent_${VERSION}_${arch}.deb" )
+  stage="$OUT/.agent-tar-$arch"
+  mkdir -p "$stage"
+  cp "$bin" "$stage/hifihub-agent"
+  cp "$ROOT/agent/packaging/hifihub-agent-nondeb.service" "$stage/hifihub-agent.service"
+  chmod 0755 "$stage/hifihub-agent"
+  chmod 0644 "$stage/hifihub-agent.service"
+  tar -czf "$OUT/agent/hifihub-agent_${VERSION}_linux_${arch}.tar.gz" \
+    -C "$stage" hifihub-agent hifihub-agent.service
+  rm -rf "$stage"
   rm "$bin"
   # External release name only: Package and /dl/ filenames stay compatible.
   cp "$OUT/agent/hifihub-agent_${VERSION}_${arch}.deb" "$RELEASE/$TERMINAL_NAME-$arch.deb"
@@ -207,8 +217,11 @@ build_agent armhf arm 7
 
 # debpack already bakes the installer version without replacing its sentinel.
 cp "$OUT/agent/install.sh" "$OUT/agent/agent-install.sh"
-cp "$OUT"/agent/hifihub-agent_"$VERSION"_*.deb "$OUT/agent/agent-install.sh" "$OUT/server/dist/"
-( cd "$OUT/server/dist" && sha256sum hifihub-agent_"$VERSION"_*.deb agent-install.sh > SHA256SUMS )
+cp "$OUT"/agent/hifihub-agent_"$VERSION"_*.deb \
+  "$OUT"/agent/hifihub-agent_"$VERSION"_linux_*.tar.gz \
+  "$OUT/agent/agent-install.sh" "$OUT/server/dist/"
+( cd "$OUT/server/dist" && sha256sum hifihub-agent_"$VERSION"_*.deb \
+    hifihub-agent_"$VERSION"_linux_*.tar.gz agent-install.sh > SHA256SUMS )
 cp "$OUT/server/dist/SHA256SUMS" "$OUT/agent/SHA256SUMS"
 cp -R "$OUT/agent" "$TERMINAL/agent"
 cp -R "$OUT/server/dist" "$WINDOWS/dist"

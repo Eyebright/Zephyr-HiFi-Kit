@@ -96,9 +96,14 @@ jobs:
       # the udev rule, the template unit and both helper binaries install.sh
       # expects. A release missing one of these silently degrades every server
       # install to "no USB prompt", so the bundle contents are asserted here.
-      - name: USB discovery chain ships in the Linux server bundle
+      - name: USB discovery chain and agent tarballs ship in the Linux server bundle
         if: needs.meta.outputs.android_only != 'true'
         run: |
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION="1.01"
+          fi
           tarball=$(ls release/Zephyr-HiFi-Kit-server-*.tar.gz | head -n1)
           tar -tzf "$tarball" > /tmp/usb-bundle-list.txt
           for f in 99-music-usb.rules 'music-usb-mount@.service' \
@@ -108,6 +113,10 @@ jobs:
           done
           grep -q "/server/tmpfiles-hifihub-usb.conf\$" /tmp/usb-bundle-list.txt \
             || { echo "bundle $tarball is missing tmpfiles-hifihub-usb.conf"; exit 1; }
+          for arch in amd64 arm64 armhf; do
+            grep -q "/server/dist/hifihub-agent_${VERSION}_linux_${arch}\.tar\.gz\$" /tmp/usb-bundle-list.txt \
+              || { echo "bundle $tarball is missing dist/hifihub-agent_${VERSION}_linux_${arch}.tar.gz"; exit 1; }
+          done
 
       - name: Package the MCP player plugin
         if: needs.meta.outputs.android_only != 'true'
@@ -263,7 +272,7 @@ jobs:
               } catch { throw "Local admin bootstrap failed: $($_.Exception.Message)" }
               $update = Invoke-RestMethod "$base/api/v1/update/status" -WebSession $admin -TimeoutSec 10
               if ($update.server.auto_apply -ne $false -or $update.policy.enabled -ne $false -or $update.server.checked_at) { throw 'Automatic updates must be off' }
-              foreach ($file in @('agent-install.sh', 'SHA256SUMS', "hifihub-agent_${version}_amd64.deb", "hifihub-agent_${version}_arm64.deb", "hifihub-agent_${version}_armhf.deb")) {
+              foreach ($file in @('agent-install.sh', 'SHA256SUMS', "hifihub-agent_${version}_amd64.deb", "hifihub-agent_${version}_arm64.deb", "hifihub-agent_${version}_armhf.deb", "hifihub-agent_${version}_linux_amd64.tar.gz", "hifihub-agent_${version}_linux_arm64.tar.gz", "hifihub-agent_${version}_linux_armhf.tar.gz")) {
                 $download = Join-Path $sandbox "$mode-$file"
                 Invoke-WebRequest "$base/dl/$file" -OutFile $download -TimeoutSec 30
                 if ((Get-FileHash -LiteralPath $download).Hash -ne (Get-FileHash -LiteralPath (Join-Path $dist $file)).Hash) { throw "dist download mismatch: $file" }
@@ -380,9 +389,14 @@ jobs:
           # build on a missing download or a hash that differs from packaging/cliairplay/SHA256SUMS.
           # This step asserts the result actually landed in the tarball: a bundle whose AirPlay
           # directory is empty would install a server that lists speakers it can never drive.
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION="1.01"
+          fi
           case "$(uname -m)" in
-            x86_64|amd64) want=cliairplay-linux-x86_64 ;;
-            aarch64|arm64) want=cliairplay-linux-aarch64 ;;
+            x86_64|amd64) want=cliairplay-linux-x86_64; goarch=amd64 ;;
+            aarch64|arm64) want=cliairplay-linux-aarch64; goarch=arm64 ;;
             *) echo "unexpected runner arch: $(uname -m)"; exit 1 ;;
           esac
           tarball=$(ls release/Zephyr-HiFi-Kit-server-*-audio-*.tar.gz | head -n1)
@@ -394,7 +408,15 @@ jobs:
             grep -q "/server/cliairplay/$f\$" /tmp/bundle-list.txt \
               || { echo "bundle $tarball is missing cliairplay/$f"; exit 1; }
           done
-          echo "airplay sidecar present in $(basename "$tarball"): $want"
+          for prefix in /server/dist /agent; do
+            grep -q "${prefix}/hifihub-agent_${VERSION}_linux_${goarch}_audio\.tar\.gz\$" /tmp/bundle-list.txt \
+              || { echo "bundle $tarball is missing ${prefix#/}/hifihub-agent_${VERSION}_linux_${goarch}_audio.tar.gz"; exit 1; }
+          done
+          terminal_audio=$(ls release/Zephyr-HiFi-Kit-terminal-*-audio-*.tar.gz | head -n1)
+          [ -n "$terminal_audio" ] || { echo "no terminal audio bundle built"; exit 1; }
+          tar -tzf "$terminal_audio" | grep -q "/agent/hifihub-agent_${VERSION}_linux_${goarch}_audio\.tar\.gz\$" \
+            || { echo "terminal bundle $terminal_audio is missing agent audio tar"; exit 1; }
+          echo "airplay sidecar and audio agent tar present in $(basename "$tarball"): $want"
 
       - name: Upload audio bundle artifact (non-tag builds)
         if: github.ref_type != 'tag'
@@ -496,7 +518,10 @@ jobs:
           VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '1.01' }}
         run: |
           TARGETS=armhf VERSION="${VERSION#v}" sh scripts/build-audio-cross.sh
-          test -s "release/Zephyr-HiFi-Kit-terminal-${VERSION#v}-audio-armhf.tar.gz"
+          bundle="release/Zephyr-HiFi-Kit-terminal-${VERSION#v}-audio-armhf.tar.gz"
+          test -s "$bundle"
+          tar -tzf "$bundle" | grep -q "/agent/hifihub-agent_${VERSION#v}_linux_armhf_audio\.tar\.gz\$" \
+            || { echo "bundle $bundle is missing agent/hifihub-agent_${VERSION#v}_linux_armhf_audio.tar.gz"; exit 1; }
 
       - name: Upload armhf audio bundle artifact (non-tag builds)
         if: github.ref_type != 'tag'

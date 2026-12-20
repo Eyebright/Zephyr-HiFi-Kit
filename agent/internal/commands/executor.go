@@ -282,6 +282,9 @@ func (e *Executor) agentUpgrade(ctx context.Context, p serverclient.CommandParam
 	if !strings.HasSuffix(name, ".deb") || strings.Contains(name, "..") {
 		return fail(fmt.Sprintf("非法的分发文件名 %q", name))
 	}
+	if _, err := e.lookup("dpkg"); err != nil {
+		return fail("此系统未安装 dpkg（非 Debian 系），暂不支持 Agent 的 deb 自升级。")
+	}
 	dir := e.dataDir
 	if dir == "" {
 		dir = "/var/lib/hifihub"
@@ -306,7 +309,7 @@ func (e *Executor) agentUpgrade(ctx context.Context, p serverclient.CommandParam
 	// Keep modified agent.env instead of prompting: unattended upgrades have no
 	// TTY, and a conffile prompt would abort the transaction.
 	curStage = StageDpkg
-	if _, lpErr := exec.LookPath("systemd-run"); lpErr == nil {
+	if _, lpErr := e.lookup("systemd-run"); lpErr == nil {
 		out, rerr := e.run.Run(uctx, "systemd-run", "--scope", "--quiet", "dpkg", "--force-confdef", "--force-confold", "-i", dest)
 		log.WriteString("$ systemd-run --scope --quiet dpkg --force-confdef --force-confold -i " + dest + "\n" + out)
 		if rerr != nil {

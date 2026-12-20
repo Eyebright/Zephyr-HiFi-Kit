@@ -66,6 +66,7 @@ func fakeDownload(content []byte, sum string, err error) DownloadFunc {
 func newUpgradeExec(t *testing.T, currentVer, arch string, dl DownloadFunc, run *fakeRunner, playing, protect bool) *Executor {
 	t.Helper()
 	e := New(run, "http://server", func() bool { return playing }, func() bool { return protect })
+	e.lookPath = func(string) (string, error) { return "/usr/bin/tool", nil }
 	e.SetUpgrade(arch, currentVer, t.TempDir(), dl)
 	return e
 }
@@ -195,6 +196,30 @@ func TestAgentUpgradeDpkgError(t *testing.T) {
 	res := e.Execute(context.Background(), serverclient.Command{Type: "agent-upgrade", Params: upParams()})
 	if res.Status != "err" || !strings.Contains(res.Log, "dpkg 安装失败") {
 		t.Fatalf("dpkg error not surfaced: %+v", res)
+	}
+}
+
+func TestAgentUpgradeRequiresDpkg(t *testing.T) {
+	run := &fakeRunner{}
+	called := false
+	dl := func(_ context.Context, _, _ string) (string, error) { called = true; return "", nil }
+	e := newUpgradeExec(t, "0.3.0", "amd64", dl, run, false, true)
+	e.lookPath = func(name string) (string, error) {
+		if name == "dpkg" {
+			return "", errors.New("not found")
+		}
+		return "/usr/bin/tool", nil
+	}
+	res := e.Execute(context.Background(), serverclient.Command{Type: "agent-upgrade", Params: upParams()})
+	if res.Status != "err" || !strings.Contains(res.Log, "dpkg") {
+		t.Fatalf("missing dpkg not surfaced: %+v", res)
+	}
+	data := res.Data.(UpgradeData)
+	if data.Stage != "" {
+		t.Fatalf("stage=%q want empty before transfer", data.Stage)
+	}
+	if called || len(run.calls) != 0 {
+		t.Fatal("missing dpkg must not download or run dpkg")
 	}
 }
 

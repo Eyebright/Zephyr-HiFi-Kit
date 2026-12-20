@@ -53,12 +53,15 @@ Zephyr-HiFi-Kit-server-1.01/
 │       ├── hifihub-agent_1.01_amd64.deb
 │       ├── hifihub-agent_1.01_arm64.deb
 │       ├── hifihub-agent_1.01_armhf.deb
+│       ├── hifihub-agent_1.01_linux_amd64.tar.gz
+│       ├── hifihub-agent_1.01_linux_arm64.tar.gz
+│       ├── hifihub-agent_1.01_linux_armhf.tar.gz
 │       └── SHA256SUMS
 ├── agent/
 └── SHA256SUMS
 ```
 
-`agent/` 是终端分发副本。`server/cliairplay/` 是 AirPlay 输出用的上游 sidecar：`VERSION` 与 `SHA256SUMS` 记的就是本次发布固定的上游版本与逐文件校验和（与仓库 `packaging/cliairplay/` 同一份），`LICENSE` 与 `THIRD_PARTY_NOTICES.md` 是上游的许可原文与组件清单，`install.sh` 会一并装到 `/usr/share/doc/cliairplay/`。Windows 包不含该目录，该平台的 AirPlay 开关不会出现。Linux 服务端音频包按架构提供，使用相应音频构建与分发集。独立音频终端包中包含 `agent-install.sh`、对应架构的 `hifihub-agent_1.01_<amd64|arm64|armhf>.deb`，以及配套 `SHA256SUMS`。
+`agent/` 是终端分发副本。`server/cliairplay/` 是 AirPlay 输出用的上游 sidecar：`VERSION` 与 `SHA256SUMS` 记的就是本次发布固定的上游版本与逐文件校验和（与仓库 `packaging/cliairplay/` 同一份），`LICENSE` 与 `THIRD_PARTY_NOTICES.md` 是上游的许可原文与组件清单，`install.sh` 会一并装到 `/usr/share/doc/cliairplay/`。Windows 包不含该目录，该平台的 AirPlay 开关不会出现。Linux 服务端音频包按架构提供，使用相应音频构建与分发集。独立音频终端包中包含 `agent-install.sh`、对应架构的 `hifihub-agent_1.01_<amd64|arm64|armhf>.deb`、`hifihub-agent_1.01_linux_<amd64|arm64|armhf>_audio.tar.gz`，以及配套 `SHA256SUMS`；服务端管理分发集同时提供三种架构的管理 tar.gz。
 
 **品牌名不是内部协议迁移。** Linux 安装后的二进制、systemd 服务、`/etc/hifihub`、环境变量 `HIFIHUB_*`、`/api/v1/` 和 `/dl/` 保持原名。对外终端 deb 更名，但内部 `Package: hifihub-agent`、安装服务 `hifihub-agent` 不变；不要把现有服务和目录手工改名。
 
@@ -69,7 +72,7 @@ Windows 房间接入本产品只有两条受支持路径，本文即按这两条
 1. **安装整套服务端**：Windows amd64 的 `hifihub-server`（ZIP 或 2.10 的安装程序），由这台机器承担曲库、控制台与播放管理；直接出声走服务端本机播放（见 2.6）——输出后端是 WinMM waveOut 共享模式、S16 采样容器，24-bit 输出、独占模式与 WASAPI 不在当前范围，需要转换的曲目按 `converted` 口径在播放器呈现。
 2. **安装 zephyr-remote 遥控器**：随包 `remote/` 里的桌面遥控客户端（见 2.1），把 Windows 机器当作房间里的控制端，操作局域网内已接入终端的播放、队列与音量；遥控器本身不承担出声。
 
-终端 Agent（`hifihub-agent`）**不提供 Windows 版**：终端只发布 Linux（systemd + deb 打包，见第 6 节）与 Android（APK）两种形态，不要把 Windows 机器当作终端接入播放链路。下面各节展开路径 ① 的部署细节；走路径 ② 时服务端与终端已在别处就位，只需启动遥控器。
+终端 Agent（`hifihub-agent`）**不提供 Windows 版**：终端只发布 Linux（systemd；Debian/Ubuntu 用 deb，非 Debian 系用静态 tar.gz，见第 6 节）与 Android（APK）两种形态，不要把 Windows 机器当作终端接入播放链路。下面各节展开路径 ① 的部署细节；走路径 ② 时服务端与终端已在别处就位，只需启动遥控器。
 
 ### 2.1 解压和启动
 
@@ -208,7 +211,7 @@ $env:HIFIHUB_LISTEN = '0.0.0.0:8080'
 Windows 的 `dist/` 默认放管理版 Linux 终端，**没有 ALSA 实际播放后端**。需要真实播放时：
 
 1. 下载同版本、目标架构的音频终端包。
-2. 校验后把其 `agent-install.sh`、`hifihub-agent_1.01_<arch>.deb`、`SHA256SUMS` 作为一个完整分发集放入 `HIFIHUB_DIST_DIR` 指向的目录；脚本应烘焙版本 `1.01`。
+2. 校验后把其 `agent-install.sh`、`hifihub-agent_1.01_<arch>.deb`、`hifihub-agent_1.01_linux_<arch>_audio.tar.gz`、`SHA256SUMS` 作为一个完整分发集放入 `HIFIHUB_DIST_DIR` 指向的目录；脚本应烘焙版本 `1.01`。
 3. 多架构分发时核对各架构均是预期音频/管理类型，合并目录后重新生成与实际内容匹配的校验清单；不要用单架构清单冒充完整合集。
 4. 在终端安装音频包并验证输出。仅打开 `HIFIHUB_UPDATE_FLEET` 不会把管理构建变成音频构建；错误分发集还可能覆盖已有音频终端。
 
@@ -564,7 +567,7 @@ sudo systemctl stop 'music-usb-mount@*' 2>/dev/null || true
 
 ## 6. Linux / Android 终端
 
-终端 Agent 只有 Linux（amd64/arm64/armhf，systemd + deb）与 Android（APK）两种发布形态，没有 Windows 版；Windows 机器的接入方式见第 2 节的两条受支持路径。
+终端 Agent 只有 Linux（amd64/arm64/armhf，systemd；Debian/Ubuntu 使用 deb，非 Debian 系使用静态 tar.gz）与 Android（APK）两种发布形态，没有 Windows 版；Windows 机器的接入方式见第 2 节的两条受支持路径。
 
 ### 6.1 注册与在线安装
 
@@ -586,22 +589,25 @@ Linux 终端首批支持矩阵如下。管理包与音频包必须使用本机�
 | Debian | 12 | amd64、arm64、armhf | amd64、arm64、armhf |
 | Raspberry Pi OS | Bookworm（12） | arm64、armhf | arm64、armhf |
 | 同源衍生版（Armbian 等 `ID_LIKE=debian`/`ubuntu`） | 警告后安装 | amd64、arm64、armhf | amd64、arm64、armhf |
+| 非 Debian 系 systemd 发行版（如 Arch Linux） | 兼容路径（静态 tar.gz） | amd64、arm64、armhf（tar.gz） | amd64、arm64、armhf（`_audio.tar.gz`） |
 
-安装脚本在写入系统和安装 deb 前检查发行版、版本、架构、dpkg/apt 与 systemd；音频包还会核对 ALSA 运行库、`/dev/snd` 和输出设备，`aplay` 只作为可选排障工具检查。非 Debian/Ubuntu 同源的发行版或不支持的包架构会终止；`ID_LIKE=debian`/`ubuntu` 的同源衍生版（如 Armbian）与已认识但未列入矩阵的版本会警告后继续。检测到 `/dev/snd` 时优先下载 `hifihub-agent_<版本>_<架构>_audio.deb`，服务端未提供音频包则回退管理包并警告。预检不会代替依赖安装，也不会自动升级系统或重启终端。
+安装脚本先检测 `dpkg`、`dpkg-deb`、`apt-get` 与 systemd：四者齐全时走原有 Debian/Ubuntu 路径，在写入系统和安装 deb 前检查发行版、版本、架构、dpkg/apt 与 systemd；音频包还会核对 ALSA 运行库、`/dev/snd` 和输出设备，`aplay` 只作为可选排障工具检查。非 Debian/Ubuntu 同源的发行版或不支持的包架构会终止；`ID_LIKE=debian`/`ubuntu` 的同源衍生版（如 Armbian）与已认识但未列入矩阵的版本会警告后继续。检测到 `/dev/snd` 时优先下载 `hifihub-agent_<版本>_<架构>_audio.deb`，服务端未提供音频包则回退管理包并警告。预检不会代替依赖安装，也不会自动升级系统或重启终端。
 
-安装后打开终端本地控制台，在「系统信息 → 兼容性检测」查看逐项 `通过 / 警告 / 不通过` 结果，并可重新检测；ALSA 输出设备与 DAC 占用也集中在该页。兼容性通过只表示环境检查通过，实际格式、采样率、位深和出声仍须用 DAC 验证。
+未检测到完整 dpkg/apt 时走非 Debian systemd 路径：架构按 `x86_64→amd64`、`aarch64→arm64`、`armv7l→armhf` 映射，要求 systemd 与 `tar`，使用 `curl`（缺失时回退 `wget`）；`--deb` 在该路径明确拒绝。脚本下载 `hifihub-agent_<版本>_linux_<架构>.tar.gz`，检测到 `/dev/snd` 时优先尝试 `hifihub-agent_<版本>_linux_<架构>_audio.tar.gz` 并在服务端未提供时回退管理 tar.gz；服务端提供 `SHA256SUMS` 时按其中对应条目校验，缺条目或未提供时警告，校验不匹配则终止。包内 `hifihub-agent` 安装到 `/usr/local/bin/hifihub-agent`（0755），写入 `/etc/systemd/system/hifihub-agent.service`（`ExecStart=/usr/local/bin/hifihub-agent`、`EnvironmentFile=-/etc/hifihub/agent.env`、`SupplementaryGroups=audio`），并沿用既有逻辑写入 `/etc/hifihub/agent.env`（0600，保留无关键），随后执行 `systemctl daemon-reload`、`enable --now` 与 `restart`。没有可用的 systemd 时脚本报错说明暂不支持其他服务管理器；安装末尾按实际二进制路径与服务名输出提示，缺少 `hostname` 时用 `uname -n`，缺少 `journalctl` 时给出替代日志提示。非 Debian 路径不安装系统包依赖，也不自动升级系统；目录应用安装与 Agent 的 deb 自升级不可用，心跳、注册、本地控制台、`systemctl`/`journalctl` 操作与音频播放仍可用（音频包需系统已有 `libasound.so.2`）。
+
+安装后打开终端本地控制台，在「系统信息 → 兼容性检测」查看逐项 `通过 / 警告 / 不通过` 结果，并可重新检测；ALSA 输出设备与 DAC 占用也集中在该页。非 Debian 终端会在发行版与包管理项显示警告，但不会据此阻断安装或运行。兼容性通过只表示环境检查通过，实际格式、采样率、位深和出声仍须用 DAC 验证。
 
 明文 HTTP 安装只适用于可信隔离 LAN；生产应使用已验证的安全传输或通过可信渠道离线传送并核对校验和。不要将不可信网络下载的脚本直接以 root 执行。
 
-安装脚本自动识别 amd64/arm64/armhf，下载 `/dl/hifihub-agent_1.01_<arch>.deb`，通过 dpkg/apt 安装依赖，写入 `/etc/hifihub/agent.env` 并启动 `hifihub-agent`。`--bind` 控制本地控制台绑定（默认 `0.0.0.0`、端口 8080）；`--deb` 可指定本地包。
+安装脚本自动识别 amd64/arm64/armhf：Debian/Ubuntu 路径下载 `/dl/hifihub-agent_1.01_<arch>.deb`（有声卡优先 `_audio.deb`），通过 dpkg/apt 安装依赖并启动服务，二进制位于 `/usr/bin/hifihub-agent`；非 Debian 路径下载 `/dl/hifihub-agent_1.01_linux_<arch>.tar.gz`（有声卡优先 `_audio.tar.gz`），安装到 `/usr/local/bin/hifihub-agent` 并注册同名 systemd 服务。两条路径都写入 `/etc/hifihub/agent.env` 并启动 `hifihub-agent`。`--bind` 控制本地控制台绑定（默认 `0.0.0.0`、端口 8080）；`--deb` 仅用于 Debian/Ubuntu 路径指定本地 deb。
 
 新终端默认未授权。在控制台授权后再进行播放/软件下发。内置 3 席不需要另行购买许可证，但不会替你逐台授权。
 
 ### 6.2 离线包与音频终端
 
-终端安装仍需 Debian/Ubuntu/Raspberry Pi OS 的 apt/dpkg + systemd；完全离线时必须预备依赖包。“离线 deb”不代表可以离线联系不到服务端仍完成注册。
+Debian/Ubuntu/Raspberry Pi OS 终端安装仍需 apt/dpkg + systemd，完全离线时必须预备依赖包；“离线 deb”不代表可以离线联系不到服务端仍完成注册。非 Debian systemd 终端使用静态 tar.gz（音频包仍需系统已有 `libasound.so.2`），不依赖 dpkg/apt；使用前需确保服务端分发目录含对应架构的 `hifihub-agent_1.01_linux_<arch>.tar.gz`（音频版为 `_audio.tar.gz`）与匹配的 `SHA256SUMS`，终端仍须能访问该服务端完成注册与心跳。
 
-独立管理 deb 的安装示例（直接 `dpkg -i` 会跳过脚本预检，建议先按 6.1 完成环境检查）：
+独立管理 deb 的安装示例（仅 Debian/Ubuntu；直接 `dpkg -i` 会跳过脚本预检，建议先按 6.1 完成环境检查）：
 
 ```sh
 sudo dpkg -i ./Zephyr-HiFi-Kit-terminal-1.01-linux-arm64.deb
@@ -611,12 +617,14 @@ sudo apt-get -f install
 服务与包查询仍用内部名：
 
 ```sh
+# Debian/Ubuntu
 dpkg -s hifihub-agent
+# 两条安装路径通用；非 Debian 二进制位于 /usr/local/bin/hifihub-agent
 systemctl status hifihub-agent
 journalctl -u hifihub-agent -f
 ```
 
-使用独立音频终端包时解压，进入包含以下文件的目录，核对校验后使用本地 deb：
+使用独立音频终端包时解压，进入包含以下文件的目录，核对校验；Debian/Ubuntu 使用本地 deb：
 
 ```sh
 sha256sum -c SHA256SUMS
@@ -625,7 +633,7 @@ sudo bash ./agent-install.sh \
   --deb ./hifihub-agent_1.01_arm64.deb
 ```
 
-amd64 改用 `hifihub-agent_1.01_amd64.deb`，armhf 改用 `hifihub-agent_1.01_armhf.deb`。真实播放需要音频版的 ALSA 后端及其运行库（deb 声明依赖），管理版没有该后端。选择 DAC 后先用短曲验证格式、采样率、音量与实际出声，不能把“在线”当成“播放通过”。
+amd64 改用 `hifihub-agent_1.01_amd64.deb`，armhf 改用 `hifihub-agent_1.01_armhf.deb`。真实播放需要音频版的 ALSA 后端及其运行库（deb 声明依赖），管理版没有该后端。非 Debian systemd 终端需先将同包内的 `hifihub-agent_1.01_linux_<arch>_audio.tar.gz` 放入服务端 `dist/`（或通过导入脚本导入），再运行安装脚本下载该 tar.gz；`--deb` 不适用于该路径。选择 DAC 后先用短曲验证格式、采样率、音量与实际出声，不能把“在线”当成“播放通过”。
 
 手动安装后需在 `/etc/hifihub/agent.env` 配置服务端 URL、一次性令牌和可选别名，再重启服务。该文件含注册信息，应限制为 root 可读。终端本地控制台以及 root 动作应仅限可信网络，按需要收紧 `HIFIHUB_AGENT_ALLOW_LOCAL`、`HIFIHUB_AGENT_ALLOW_POWER`；如还需限制局域网只读浏览播放内容/设备清单/指标，设 `HIFIHUB_AGENT_LOCAL_READONLY_AUTH=true`（默认 false）——此后非回环来源读取本地控制台开放 GET 需携带节点密钥（`X-Node-Secret`），本机回环与服务端反代（自动注入密钥）不受影响；优先通过服务端受管理员保护的终端管理入口操作。
 
@@ -633,13 +641,14 @@ amd64 改用 `hifihub-agent_1.01_amd64.deb`，armhf 改用 `hifihub-agent_1.01_a
 
 Agent 每次心跳都会上报版本、架构和构建类型（`audio` 或 `management`）。音频设备列表与详情会显示“当前版本 → 服务端目标版本”和构建类型；版本不一致时可直接点击“升级 Agent”或选择多台后批量升级。
 
-- 服务端按构建类型选择安装包：管理版为 `/dl/hifihub-agent_<版本>_<架构>.deb`，音频版为 `/dl/hifihub-agent_<版本>_<架构>_audio.deb`，不会把音频终端静默换成管理版。
-- 升级命令携带 SHA256，终端下载后校验再 dpkg 安装并重启；播放中的终端会等待空闲，播放保护不被绕过。
+- 服务端按构建类型选择 deb 安装包：管理版为 `/dl/hifihub-agent_<版本>_<架构>.deb`，音频版为 `/dl/hifihub-agent_<版本>_<架构>_audio.deb`，不会把音频终端静默换成管理版；同一服务端分发目录也提供非 Debian 终端使用的 `hifihub-agent_<版本>_linux_<架构>.tar.gz` 与 `_audio.tar.gz`。
+- 升级命令携带 SHA256，终端下载后校验再 dpkg 安装并重启（仅 Debian/Ubuntu）；播放中的终端会等待空闲，播放保护不被绕过。
 - 升级保留 `/etc/hifihub/agent.env` 与注册信息；失败会显示原因，可重试或继续用 `dpkg -i` 手动安装。
+- 非 Debian 终端没有 dpkg 时，Agent 的 deb 自升级会返回明确错误（“此系统未安装 dpkg（非 Debian 系），暂不支持 Agent 的 deb 自升级。”），不会下载或执行 dpkg；请用新版本官方安装流程手动更新并保留 `/etc/hifihub/agent.env` 与注册信息。
 - 自动收敛策略仍位于“音频设备 → 高级维护”，手动升级不依赖该策略。
-- 若终端已经是目标版本但当前构建类型为 `management`，直接升级会按“已收敛”跳过，且仍按旧类型选择安装包，不能完成“同版本管理包换音频包”。需先停止占用 DAC 的播放组件，在目标终端用同版本、对应架构的 `_audio.deb` 手动覆盖安装（`sudo dpkg -i --force-confold`，依赖缺失时再执行 `sudo apt-get -f install`）；保留 `/etc/hifihub/agent.env`，待服务重启且心跳上报 `audio` 后，再从服务端验证播放。不要仅修改显示状态或重复点击升级。
+- 若终端已经是目标版本但当前构建类型为 `management`，直接升级会按“已收敛”跳过，且仍按旧类型选择安装包，不能完成“同版本管理包换音频包”。需先停止占用 DAC 的播放组件，在目标终端用同版本、对应架构的 `_audio.deb` 手动覆盖安装（Debian/Ubuntu：`sudo dpkg -i --force-confold`，依赖缺失时再执行 `sudo apt-get -f install`；非 Debian：先导入同版本 `_audio.tar.gz` 再重跑官方安装脚本）；保留 `/etc/hifihub/agent.env`，待服务重启且心跳上报 `audio` 后，再从服务端验证播放。不要仅修改显示状态或重复点击升级。
 
-要让服务端同时支持音频终端，需要把音频终端包导入分发目录（管理版文件名保持不变，音频版追加 `_audio`）：
+要让服务端同时支持音频终端，需要把音频终端包导入分发目录（管理版文件名保持不变，音频版 deb 与 tar.gz 追加 `_audio`）：
 
 ```sh
 # Linux 服务端
@@ -653,7 +662,7 @@ scripts/import-audio-dist.sh /var/lib/hifihub-server/dist \
   -Bundle C:\path\to\Zephyr-HiFi-Kit-terminal-1.01-audio-arm64.tar.gz
 ```
 
-导入脚本会校验包内 SHA256SUMS 并重建分发目录的 SHA256SUMS。若终端提示“服务端分发缺少音频包”，先导入对应架构的音频终端包，再重试升级。不要为了省事把管理版 deb 推给需要 ALSA 播放的终端。
+导入脚本会校验包内 SHA256SUMS，复制音频 deb 与 `hifihub-agent_*_linux_*_audio.tar.gz`（若包内有），并重建分发目录的 SHA256SUMS。若终端提示“服务端分发缺少音频包”，先导入对应架构的音频终端包，再重试升级。不要为了省事把管理版 deb 推给需要 ALSA 播放的终端。
 
 ### 6.4 Android
 
@@ -738,11 +747,21 @@ docker pull ghcr.io/eyebright/zephyr-hifi-kit-server:1.01
 
 ### 9.4 卸载
 
-Linux 服务端使用 1.01 包内 `server/uninstall.sh`，保留配置和数据；它同时删除 `/etc/polkit-1/rules.d/90-hifihub-server-power.rules`，服务不在了就不留电源授权；终端包仍使用内部名：
+Linux 服务端使用 1.01 包内 `server/uninstall.sh`，保留配置和数据；它同时删除 `/etc/polkit-1/rules.d/90-hifihub-server-power.rules`，服务不在了就不留电源授权；终端包仍使用内部名。Debian/Ubuntu 终端：
 
 ```sh
 sudo apt-get remove hifihub-agent
 ```
+
+非 Debian systemd 终端：
+
+```sh
+sudo systemctl disable --now hifihub-agent.service
+sudo rm -f /usr/local/bin/hifihub-agent /etc/systemd/system/hifihub-agent.service
+sudo systemctl daemon-reload
+```
+
+上述卸载命令不删除 `/etc/hifihub/agent.env` 与 `/var/lib/hifihub`；确认不再需要注册信息后再按需清理。
 
 Windows 停止进程后可移除程序目录，数据目录按需要保留并先备份；用 2.10 的安装程序装的，从「安装或卸载程序」卸载即可——它只删程序目录，数据目录留着并告知位置。卸载程序不等于服务端注销终端；如不再使用该设备，应在控制台处理注销和席位释放。
 
@@ -755,7 +774,8 @@ Windows 停止进程后可移除程序目录，数据目录按需要保留并先
 | 管理操作 401/403 | 会话失效、未登录、访问不是安全上下文或同源；重启后重新登录 |
 | 登录 429 | 命中登录退避，等待后检查密码，不循环重试 |
 | 启动后像新实例 | 检查 `HIFIHUB_DATA_DIR`、`HIFIHUB_DB_PATH` 是否仍指向原目录，不要重新初始化覆盖旧数据 |
-| `/dl/agent-install.sh` 404 | `HIFIHUB_DIST_DIR` 路径或文件缺失，Windows 应指包内 dist 或明确配置的音频分发集 |
+| `/dl/agent-install.sh` 404 | `HIFIHUB_DIST_DIR` 路径或文件缺失，Windows 应指包内 dist 或明确配置的音频分发集；非 Debian 终端还需 `hifihub-agent_<版本>_linux_<架构>.tar.gz`（或 `_audio.tar.gz`） |
+| 非 Debian 安装失败 | 检查 systemd 是否可用、`/dl/` 是否含对应架构 tar.gz 与 `SHA256SUMS`；`--deb` 仅适用于 Debian/Ubuntu；无 systemd 暂不支持 |
 | FLAC 已入库但无法播放 | 区分格式识别和解码；核查所用构建是否有 Linux libFLAC 后端；外部 ffmpeg 不代表自动回退已实现 |
 | 终端在线但无声 | 管理终端没有 ALSA 后端；核对音频包、授权、ZAT 7800、DAC、格式与音量 |
 | Windows NAS 失败 | 同一登录账户的网络会话、共享权限、用户名/域、凭据冲突；不要批量清除所有共享 |
@@ -763,7 +783,7 @@ Windows 停止进程后可移除程序目录，数据目录按需要保留并先
 | 扫描失败 | 查看返回错误，先恢复连接/读权限；失败扫描保留旧索引，不要为“刷新”删除源 |
 | `artifact_rejected` / `license_rejected` | GPG 可执行程序、可信公钥、签名与文件对应关系；保持 enforce |
 | 终端未授权 / 席位不足 | 逐台授权；内置 3 席无需激活额外许可证，超过可用席位才需扩容或释放 |
-| 升级等待/失败 | 播放门控、在途任务、签名/校验、架构、运行权限、dist 类型；0.4.3 跨到 1.01 手动安装 |
+| 升级等待/失败 | 播放门控、在途任务、签名/校验、架构、运行权限、dist 类型；非 Debian 终端不支持 deb 自升级；0.4.3 跨到 1.01 手动安装 |
 
 建议在真实部署上分别记录：健康检查、管理员初始化与锁定/重登录、源复用、增量与完整扫描、归档/恢复、终端注册授权、WAV/FLAC 适用路径、实际出声及备份恢复。一次健康检查或单元测试不能代替这组端到端验证。
 

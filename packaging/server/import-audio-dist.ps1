@@ -29,14 +29,21 @@ try {
 
     $name = $deb.BaseName + '_audio.deb'
     Copy-Item -LiteralPath $deb.FullName -Destination (Join-Path $DistDir $name) -Force
+    $tar = Get-ChildItem -LiteralPath $agentDir -File |
+        Where-Object { $_.Name -like 'hifihub-agent_*_linux_*_audio.tar.gz' } |
+        Select-Object -First 1
+    if ($tar) {
+        Copy-Item -LiteralPath $tar.FullName -Destination (Join-Path $DistDir $tar.Name) -Force
+    }
 
     $lines = Get-ChildItem -LiteralPath $DistDir -File |
-        Where-Object { $_.Name -like 'hifihub-agent_*.deb' -or $_.Name -eq 'agent-install.sh' } |
+        Where-Object { $_.Name -like 'hifihub-agent_*.deb' -or $_.Name -like 'hifihub-agent_*.tar.gz' -or $_.Name -eq 'agent-install.sh' } |
         Sort-Object Name |
         ForEach-Object { "$((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)" }
     Set-Content -LiteralPath (Join-Path $DistDir 'SHA256SUMS') -Value $lines -Encoding ascii
 
     "Imported $name"
+    if ($tar) { "Imported $($tar.Name)" }
     'Dist SHA256SUMS refreshed'
 } finally {
     Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue
