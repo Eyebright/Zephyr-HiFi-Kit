@@ -149,6 +149,9 @@ type Backend interface {
 	// The playlist lives server-side: queue reads and prev/next proxy to the
 	// management server, which owns queue position and auto-advance.
 	PlaybackQueue(ctx context.Context) (serverclient.QueueState, error)
+	// PlaybackHistory reads the node's recent finished plays from the server's
+	// history endpoint (also server-side), newest first, capped at limit.
+	PlaybackHistory(ctx context.Context, limit int) ([]serverclient.HistoryEntry, error)
 	PlaybackNext(ctx context.Context) error
 	PlaybackPrev(ctx context.Context) error
 	// PlaybackJump starts the queue entry at index on the playing output.

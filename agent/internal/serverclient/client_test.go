@@ -161,6 +161,33 @@ func TestDeviceScopedPlaybackRequests(t *testing.T) {
 	}
 }
 
+// TestNodeHistoryRequest pins the P2-4 contract: the recent-play read rides the
+// same credentialed do() channel and hits GET /history with node_id + limit.
+func TestNodeHistoryRequest(t *testing.T) {
+	var got string
+	var gotSecret string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Method + " " + r.URL.RequestURI()
+		gotSecret = r.Header.Get("X-Node-Secret")
+		_, _ = w.Write([]byte(`[{"id":7,"track_id":"t-1","title":"月光","artist":"Beethoven","started_at":1700000000}]`))
+	}))
+	defer srv.Close()
+	c := New(srv.URL, func() string { return "node-secret" })
+	hs, err := c.NodeHistory(context.Background(), "n-123", 5)
+	if err != nil || len(hs) != 1 {
+		t.Fatalf("NodeHistory = %+v, %v", hs, err)
+	}
+	if hs[0].Title != "月光" || hs[0].StartedAt != 1700000000 {
+		t.Fatalf("entry = %+v", hs[0])
+	}
+	if got != "GET /api/v1/history?limit=5&node_id=n-123" {
+		t.Fatalf("request = %s", got)
+	}
+	if gotSecret != "node-secret" {
+		t.Fatalf("node secret header = %q", gotSecret)
+	}
+}
+
 func TestDownloadDist(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /dl/hifihub-agent_0.4.0_amd64.deb", func(w http.ResponseWriter, _ *http.Request) {

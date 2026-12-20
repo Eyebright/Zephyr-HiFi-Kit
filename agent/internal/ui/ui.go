@@ -11,8 +11,10 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"strconv"
 
 	"hifihub/agent/internal/remotecontrol"
+	"hifihub/agent/internal/serverclient"
 )
 
 //go:embed assets/*
@@ -73,6 +75,7 @@ func (s *Server) routes() {
 	// NOT play-protection (you must be able to stop/pause while playing).
 	s.mux.HandleFunc("GET /local/api/playback", s.playback)
 	s.mux.HandleFunc("GET /local/api/playback/queue", s.playbackQueue)
+	s.mux.HandleFunc("GET /local/api/playback/history", s.playbackHistory)
 	s.mux.HandleFunc("POST /local/api/playback/pause", s.playbackPause)
 	s.mux.HandleFunc("POST /local/api/playback/play", s.playbackPlay)
 	s.mux.HandleFunc("POST /local/api/playback/stop", s.playbackStop)
@@ -364,6 +367,31 @@ func (s *Server) playbackQueue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, q)
+}
+
+// playbackHistory proxies the server-side play history for the now-playing
+// panel (P2-4). The fetch happens through the agent's server client, so no new
+// auth surface appears: a server outage surfaces as a 502 the panel renders as
+// its failure state instead of silently showing an empty list.
+func (s *Server) playbackHistory(w http.ResponseWriter, r *http.Request) {
+	limit := 5
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			limit = n
+		}
+	}
+	if limit > 10 {
+		limit = 10
+	}
+	hs, err := s.backend.PlaybackHistory(ctx(r), limit)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	if hs == nil {
+		hs = []serverclient.HistoryEntry{}
+	}
+	writeJSON(w, http.StatusOK, hs)
 }
 
 func (s *Server) playbackNext(w http.ResponseWriter, r *http.Request) {

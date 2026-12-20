@@ -899,6 +899,16 @@ func (c *Core) PlaybackQueue(ctx context.Context) (serverclient.QueueState, erro
 	return c.client.Queue(ctx, s.NodeID)
 }
 
+// PlaybackHistory returns the node's recent finished plays from the server
+// history endpoint, the same serverclient channel the queue read uses (P2-4).
+func (c *Core) PlaybackHistory(ctx context.Context, limit int) ([]serverclient.HistoryEntry, error) {
+	s := c.st.Snapshot()
+	if !s.Registered {
+		return nil, fmt.Errorf("终端未注册，无服务端播放历史")
+	}
+	return c.client.NodeHistory(ctx, s.NodeID, limit)
+}
+
 // PlaybackNext plays the next queue entry via the server.
 func (c *Core) PlaybackNext(ctx context.Context) error {
 	s := c.st.Snapshot()

@@ -255,6 +255,54 @@ test("sleep and jump vocabulary covers zh-CN, zh-TW and en", () => {
   assert.equal(fallback.run(`UI_LANG`), "zh-CN");
 });
 
+test("history panel renders recent plays with relative time and explicit states (P2-4)", () => {
+  const h = harness();
+  seed(h);
+  const now = Math.floor(Date.now() / 1000);
+  h.run(`lastHistory = [
+    { id: 3, track_id: "t3", title: "月光", artist: "Beethoven", started_at: ${now - 30} },
+    { id: 2, track_id: "t2", title: "<img src=x onerror=alert(1)>", artist: "Bach", started_at: ${now - 3600} },
+  ]; historyError = ""; renderHistory();`);
+  assert.equal(h.el("np-history-title").textContent, "最近播放");
+  assert.equal(h.el("np-history-hint").textContent, "最近 5 条播放记录");
+  const rows = h.el("np-history-list").children;
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].querySelector(".np-queue-title").textContent, "月光");
+  assert.equal(rows[0].querySelector(".np-history-time").textContent, "刚刚");
+  assert.equal(rows[1].querySelector(".np-history-time").textContent, "1 小时前");
+  // Dynamic text is rendered through textContent paths, never raw HTML.
+  assert.ok(!h.el("np-history-list").innerHTML.includes("<img src=x"));
+  assert.ok(!rows[1].innerHTML.includes("<img src=x"));
+  // Only the newest five entries ever reach the panel.
+  h.run(`lastHistory = Array.from({ length: 8 }, (_, i) => ({ id: i, title: "t" + i, started_at: ${now} })); renderHistory();`);
+  assert.equal(h.el("np-history-list").children.length, 5);
+  // Empty state says so explicitly.
+  h.run('lastHistory = []; renderHistory();');
+  assert.match(h.el("np-history-list").innerHTML, /暂无播放历史/);
+  // A failed read is its own state, not a disguised empty list.
+  h.run('historyError = "server unreachable"; renderHistory();');
+  assert.match(h.el("np-history-list").innerHTML, /获取播放历史失败/);
+  assert.match(h.el("np-history-list").innerHTML, /server unreachable/);
+});
+
+test("history vocabulary is complete and placeholder-consistent across languages", () => {
+  const zh = harness();
+  const keys = zh.run(`Object.keys(UI_STRINGS["zh-CN"]).sort().join(",")`);
+  for (const key of ["historyLabel", "historyHint", "historyEmpty", "historyFailed", "historyJustNow", "historyMinAgo", "historyHourAgo", "historyDayAgo"]) {
+    assert.ok(keys.includes(key), key + " missing from zh-CN");
+  }
+  const placeholders = (lang) => zh.run(`JSON.stringify(Object.fromEntries(Object.entries(UI_STRINGS[${JSON.stringify(lang)}]).map(([k, v]) => [k, String(v).match(/\\{[a-zA-Z]+\\}/g) || []])))`);
+  assert.equal(placeholders("zh-TW"), placeholders("zh-CN"));
+  assert.equal(placeholders("en"), placeholders("zh-CN"));
+  const tw = harness("zh-TW");
+  assert.match(tw.run(`t("historyFailed", { error: "boom" })`), /取得播放歷史失敗/);
+  assert.match(tw.run(`t("historyFailed", { error: "boom" })`), /boom/);
+  assert.match(tw.run(`t("historyMinAgo", { mins: 5 })`), /^5 分鐘前$/);
+  const en = harness("en");
+  assert.equal(en.run(`t("historyLabel")`), "Recently played");
+  assert.match(en.run(`t("historyFailed", { error: "boom" })`), /Failed to load play history: boom/);
+});
+
 test("matches artwork to the current track and handles load failure", () => {
   const h = harness();
   seed(h);

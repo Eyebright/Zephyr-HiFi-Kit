@@ -152,6 +152,22 @@ type QueueState struct {
 	UpdatedAt int64        `json:"updated_at"`
 }
 
+// HistoryEntry is one finished server-side play event, newest first. It mirrors
+// the library.HistoryEntry contract served by GET /api/v1/history.
+type HistoryEntry struct {
+	ID         int64  `json:"id"`
+	TrackID    string `json:"track_id"`
+	Title      string `json:"title"`
+	Artist     string `json:"artist"`
+	Album      string `json:"album"`
+	DurationMS int    `json:"duration_ms"`
+	Codec      string `json:"codec"`
+	Decodable  bool   `json:"decodable"`
+	Missing    bool   `json:"missing"`
+	// StartedAt is the unix second the track started playing.
+	StartedAt int64 `json:"started_at"`
+}
+
 // LyricsLine is one server-cached lyric line.
 type LyricsLine struct {
 	TimeMS int64  `json:"time_ms"`
@@ -475,6 +491,16 @@ func (c *Client) TrackLyrics(ctx context.Context, trackID string) (Lyrics, error
 	var l Lyrics
 	err := c.do(ctx, "GET", "/tracks/"+trackID+"/lyrics", nil, &l)
 	return l, err
+}
+
+// NodeHistory returns the node's most recent finished play events, newest
+// first, from the server-side history (GET /history?node_id=). The panel shows
+// a handful of entries, so limit keeps the payload small server-side.
+func (c *Client) NodeHistory(ctx context.Context, nodeID string, limit int) ([]HistoryEntry, error) {
+	var hs []HistoryEntry
+	q := url.Values{"node_id": {nodeID}, "limit": {fmt.Sprintf("%d", limit)}}
+	err := c.do(ctx, "GET", "/history?"+q.Encode(), nil, &hs)
+	return hs, err
 }
 
 // QueueNext advances the server queue and starts the next track.
