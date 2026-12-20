@@ -9,6 +9,22 @@ Newest first; version numbers match Git tags and GitHub Releases.
 - 三段号标签（`v0.87.1`、`v0.87.2` …）= 安卓热修：只重建并发布 `Zephyr-HiFi-Kit-terminal-<版本>.apk`，服务端与终端沿用上一完整版；打标签前须把该版本同时写入 `agent/internal/androidcore/core.go` 与 `android/app/build.gradle.kts`，CI 会校验；发布后把 `docs/index.html`、`docs/zh.html` 的 APK 下载行改到新补丁号。安卓条目以 `## 0.87.1 — 安卓 …` 形式追加在本文件顶部。
 - 智能体播放插件（`plugins/hifihub-player`）随完整发布分发：`Zephyr-HiFi-Kit-mcp-plugin-<版本>-{windows-amd64,linux-amd64,linux-arm64}.zip`，插件自身保持独立 0.1.x 版本。
 
+## 1.01 — 2026-12-20
+
+**中文**
+
+- **合流发布**：`feat/settings-polish` 与 `feat/shuffle-ux` 合入 `main`；两条分支都把 `sw.js` 的 `CACHE_VERSION` 从 v73 升到 v74，合并后统一为 v74。服务端、Linux Agent、安卓核心与 APK、构建脚本、CI 默认值、容器标签与官网下载入口的版本指针统一升到 1.01。
+- **设置页继续打磨**：音乐源行操作收进「更多…」菜单，封面在线补全增加本轮进度条与「已处理 / 总数 / 已解决 / 待重试」摘要并在补全进行中轮询刷新；维护、备份与恢复、数据清理与歌词清理拆分为各自独立的忙碌态，按钮显示对应处理中文案；连接信息卡并入「管理员与偏好」，授权信息分区只保留密钥管理；同步三语词条与设置页测试。
+- **随机队列拖动与重新随机**：随机播放中的队列允许直接拖动调整顺序，单条移动与整表改写都保持 shuffle 模式并按新顺序播放；播放控制台新增「重新随机」按钮，调用 `POST /nodes/{id}/queue/mode` 带 `reshuffle:true`，当前曲锚定首位后重新 Fisher-Yates 并置 `position=0`，普通模式请求仍保持幂等；安卓控制台队列行标注「随机播放中」，Linux 终端本地控制台显示播放模式并在随机/列表循环下允许上一首/下一首边界环绕；补队列与媒体 API 测试。
+- **验证**：`CGO_ENABLED=0 go test ./...`（根模块与 agent）及前端 `node --test` 全绿（agent 的 `internal/enrollment` 目录权限用例需以非 root 用户运行；root 下仅该环境敏感用例失败，切换 nobody 后通过）。
+
+**English**
+
+- **Merged release**: `feat/settings-polish` and `feat/shuffle-ux` land on `main`; both branches had moved `CACHE_VERSION` in `sw.js` from v73 to v74, and the merged tree keeps v74. Version pointers for the server, Linux agent, Android core and APK, build scripts, CI defaults, container tags and website download links all move to 1.01.
+- **Settings polish**: music-source row actions fold behind a more menu; online cover fill gains a per-pass progress bar with processed / total / resolved / pending counts and polls while a fill is running; maintenance actions, backup and restore, cleanup and lyric-cache cleanup each get their own busy state and in-progress label; the connect card moves into administrator and preferences, leaving the authorization section to key management; three-language copy and settings tests follow.
+- **Draggable shuffled queues and reshuffle**: a shuffled queue can now be drag-reordered, with both single-item moves and whole-table edits staying in shuffle mode and playing the new order; the player console gains a reshuffle button that calls `POST /nodes/{id}/queue/mode` with `reshuffle:true`, anchoring the current track first, re-running Fisher-Yates and setting `position=0`, while plain mode requests stay idempotent; the Android console marks shuffled rows and the Linux terminal local console shows the playback mode and wraps prev/next at queue edges in shuffle/loop-all; queue and media API tests follow.
+- **Verification**: `CGO_ENABLED=0 go test ./...` (root module and agent) and the front-end `node --test` suite are green (the agent's `internal/enrollment` directory-permission case needs a non-root user; under root only that environment-sensitive case fails and it passes as nobody).
+
 ## 1.0 — 2026-12-20
 
 **中文**
