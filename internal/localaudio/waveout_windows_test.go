@@ -5,6 +5,7 @@ package localaudio
 import (
 	"errors"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -172,5 +173,74 @@ func TestWaveOutBufferMS(t *testing.T) {
 	s.underruns = 3
 	if got := s.Underruns(); got != 3 {
 		t.Fatalf("Underruns() = %d, want 3", got)
+	}
+}
+
+// TestWaveOutGoneStateMachine covers the T13 device-removal half of the sink
+// without audio hardware: the poll/watch probe and the winmm errno map both
+// funnel into markGone, and every write path from there reports a wrapped
+// ErrDeviceGone instead of blocking forever on a dead device.
+func TestWaveOutGoneStateMachine(t *testing.T) {
+	newGoneSink := func() *waveOutSink {
+		reaperDone := make(chan struct{})
+		close(reaperDone) // no reap goroutine runs on a hand-built sink
+		return &waveOutSink{
+			align: 4, rate: 48000, devLabel: "USB DAC",
+			slots: make(chan struct{}, waveBufferCount), closedCh: make(chan struct{}),
+			goneCh: make(chan struct{}), reaperDone: reaperDone,
+		}
+	}
+	// The winmm codes that mean "this index is no longer a device".
+	if !waveOutGoneCode(mmsysNotEnabled) || !waveOutGoneCode(mmsysNoDriver) {
+		t.Fatal("NOTENABLED/NODRIVER must read as a gone device")
+	}
+	if waveOutGoneCode(0) || waveOutGoneCode(5) {
+		t.Fatal("only the removal codes may read as gone")
+	}
+	// The machine mapper has no index to vanish; the write error surfaces it.
+	if !waveOutDeviceAlive(waveMapper) {
+		t.Fatal("the mapper route must always count as alive")
+	}
+
+	s := newGoneSink()
+	// markGone is idempotent: a second report (poll plus late write error)
+	// must not double-close the wake channel.
+	s.markGone()
+	s.markGone()
+	select {
+	case <-s.goneCh:
+	default:
+		t.Fatal("markGone did not wake the parked writers")
+	}
+	err := s.Write(make([]byte, 4800))
+	if !errors.Is(err, ErrDeviceGone) {
+		t.Fatalf("write after the removal = %v, want ErrDeviceGone", err)
+	}
+	if !strings.Contains(err.Error(), "USB DAC") {
+		t.Fatalf("the report must name the vanished output: %v", err)
+	}
+	// A writer parked for a free buffer slot wakes on the removal instead of
+	// blocking until Close.
+	s = newGoneSink()
+	done := make(chan error, 1)
+	go func() { done <- s.Write(make([]byte, 4800)) }()
+	time.Sleep(50 * time.Millisecond)
+	select {
+	case err := <-done:
+		t.Fatalf("write returned before the removal: %v", err)
+	default:
+	}
+	s.markGone()
+	select {
+	case err := <-done:
+		if !errors.Is(err, ErrDeviceGone) {
+			t.Fatalf("parked write after the removal = %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("markGone did not release the parked write")
+	}
+	// Close still works on a sink already marked gone (nil watcher included).
+	if err := s.Close(); err != nil {
+		t.Fatalf("close after the removal = %v", err)
 	}
 }
