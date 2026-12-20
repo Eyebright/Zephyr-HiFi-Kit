@@ -38,6 +38,12 @@ var errPinMismatch = errors.New("pinned key mismatch")
 // an attack (a blocked TLS port forces the old plaintext path), never an old server.
 var errPinnedNoFallback = errors.New("pinned source refused tls, plaintext downgrade blocked")
 
+// errDialFailed marks a connection-level failure to reach the source (no socket was
+// ever established). The reconnect loop uses it to tell "the address is not reachable"
+// apart from a session that connected and later dropped, so a hot endpoint switch that
+// lands on a dead address can fall back to a full restart after enough tries.
+var errDialFailed = errors.New("zat dial failed")
+
 // WithTLS sets the transport policy ("off", "auto", "require"), the SPKI pin the
 // source's certificate must match, and a callback that records the peer's pin after
 // the first unpinned handshake so trust-on-first-use survives a restart.
@@ -186,7 +192,10 @@ func dialPlain(ctx context.Context, addr string) (net.Conn, error) {
 	d := net.Dialer{Timeout: 10 * time.Second}
 	conn, err := d.DialContext(ctx, "tcp", addr)
 	if err != nil {
-		return nil, fmt.Errorf("dial %s: %w", addr, err)
+		if ctx.Err() != nil {
+			return nil, fmt.Errorf("dial %s: %w", addr, err)
+		}
+		return nil, fmt.Errorf("dial %s: %w: %v", addr, errDialFailed, err)
 	}
 	if tc, ok := conn.(*net.TCPConn); ok {
 		_ = tc.SetKeepAlive(true)

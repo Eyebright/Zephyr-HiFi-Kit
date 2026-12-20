@@ -62,10 +62,14 @@ type Core struct {
 
 	// Local sleep timers (T15): device_key -> deadline, keyed like the server's
 	// playback_sleep_timer rows so one output never stacks two deadlines.
-	sleepMu      sync.Mutex
-	sleepStop    map[string]int64
-	sleepTimers  map[string]*time.Timer
-	sleepStopFn  func() error
+	sleepMu     sync.Mutex
+	sleepStop   map[string]int64
+	sleepTimers map[string]*time.Timer
+	sleepStopFn func() error
+
+	// restartFn performs the fallback service restart after an unreachable moved
+	// address. nil uses systemctl; tests swap it to observe the fallback.
+	restartFn func() error
 }
 
 // New builds the agent core from configuration.
@@ -133,6 +137,9 @@ func newCore(cfg config.Config, machineID string) (*Core, error) {
 	// trust-on-first-use pin so the next boot verifies the same key instead of
 	// trusting whatever handshake arrives.
 	c.zat = c.zat.WithTLS(cfg.ZATTLS, cfg.ZATSPKI, c.pinSaver(cfg.ZATAddr))
+	// A moved address is adopted live; only when the sink cannot reach the new
+	// server after repeated dials does the agent fall back to a restart.
+	c.zat.SetStuckHandler(c.restartAgent)
 	return c, nil
 }
 
@@ -143,9 +150,16 @@ func (c *Core) State() *state.Store { return c.st }
 func (c *Core) Secret() string { return c.st.Snapshot().Secret }
 
 // SetServerEndpoint applies the address pushed by the management server, together
-// with the transport it advertises for that address. A moved address restarts the
-// agent so HTTP and ZAT reconnect; a transport-only change for the address already in
-// use is applied live, because restarting would cut off the audio being played.
+// with the transport it advertises for that address. A moved address is adopted
+// live: the HTTP client, command executor and ZAT sink are pointed at the new
+// endpoint and the current ZAT session is dropped so the sink redials, which keeps
+// the agent up instead of restarting it (a restart would cut the audio being played
+// for the transition and race the console's own poll). A transport-only change for
+// the address already in use was always live. If the new address turns out to be
+// unreachable — the sink fails to dial it repeatedly — the agent falls back to a full
+// restart so config on disk, the registration loop and any component without a live
+// path all pick the new address up cleanly. The endpoint is reported as changed so
+// the caller knows a switch was attempted.
 func (c *Core) SetServerEndpoint(serverURL, zatAddr, tlsMode, spki string) (bool, error) {
 	serverURL = strings.TrimRight(strings.TrimSpace(serverURL), "/")
 	u, err := url.Parse(serverURL)
@@ -177,15 +191,44 @@ func (c *Core) SetServerEndpoint(serverURL, zatAddr, tlsMode, spki string) (bool
 		c.zat.SetTLS(next.ZATTLS, next.ZATSPKI)
 	}
 	if changed {
-		log.Printf("server endpoint updated to %s; restarting", serverURL)
-		go func() {
-			time.Sleep(300 * time.Millisecond)
-			if err := exec.Command("systemctl", "restart", "hifihub-agent.service").Run(); err != nil {
-				log.Printf("restart after endpoint update: %v", err)
-			}
-		}()
+		log.Printf("server endpoint updated to %s; hot-switching", serverURL)
+		c.hotSwitchEndpoint(next)
 	}
 	return changed, nil
+}
+
+// hotSwitchEndpoint repoints every address-aware component at a moved server and drops
+// the live ZAT session so the sink redials. It is the non-enrollment counterpart of
+// adoptEnrollmentEndpoint: enrollment runs before any session exists, so it only needs
+// to set the endpoint; here a session is already on the wire and must be torn down for
+// the new address to take effect. The three setters (client, cmdExec, zat) are all
+// mutex-guarded, so switching under no lock is safe. If the new address proves
+// unreachable the sink's stuck handler restarts the agent as a last resort.
+func (c *Core) hotSwitchEndpoint(next serveraddr.State) {
+	c.zat.SetEndpoint(next.ZATAddr, next.ZATTLS, next.ZATSPKI, c.pinSaver(next.ZATAddr))
+	c.client.SetBaseURL(next.ServerURL)
+	c.cmdExec.SetServerURL(next.ServerURL)
+	c.zat.Reconnect()
+}
+
+// restartAgent stops and starts the agent service so a moved address every component
+// reads from disk is picked up wholesale. It is injected in tests so the hot-switch and
+// fallback paths can be told apart without touching systemd.
+func (c *Core) restartAgent() {
+	if c.restartFn != nil {
+		if err := c.restartFn(); err != nil {
+			log.Printf("restart after endpoint update: %v", err)
+		}
+		return
+	}
+	// The real path gives the console's HTTP response a moment to flush before the
+	// service is torn down, so the caller that pushed the address sees a 200.
+	go func() {
+		time.Sleep(300 * time.Millisecond)
+		if err := exec.Command("systemctl", "restart", "hifihub-agent.service").Run(); err != nil {
+			log.Printf("restart after endpoint update: %v", err)
+		}
+	}()
 }
 
 // ApplyTransport adopts a transport the server advertised for the endpoint already in
