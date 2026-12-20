@@ -326,3 +326,64 @@ test("android history renders rows, empty state and failure state without swallo
   await empty.context.loadHistory();
   assert.match(empty.nodes.get("history-state").textContent, /暂无播放历史/);
 });
+
+function queueHarness(queue) {
+  const nodes = new Map();
+  const footer = { textContent: "" };
+  const makeNode = () => ({
+    children: [], textContent: "", hidden: false, disabled: false, className: "",
+    appendChild(node) { this.children.push(node); return node; },
+    append(...list) { list.forEach((node) => this.appendChild(node)); },
+    replaceChildren() { this.children = []; },
+    setAttribute(name, value) { this[name] = value; },
+    addEventListener() {},
+    querySelectorAll() { return this.children.flatMap((node) => [node, ...node.querySelectorAll()]); },
+  });
+  const context = {
+    model: { identity: {}, playback: { connected: true }, controlBusy: false, queue, queueError: "", queueSignature: "", lastPosition: 0 },
+    document: {
+      hidden: true,
+      createElement: makeNode,
+      createElementNS: makeNode,
+      querySelector: () => footer,
+    },
+    $: (id) => nodes.get(id) || nodes.set(id, makeNode()).get(id),
+    coverURL: () => "",
+    formatTime: (ms) => String(ms),
+  };
+  vm.createContext(context);
+  vm.runInContext(
+    section("function queueModeLabel", "async function api") + "\n" +
+      section("function makeQueueThumb", "async function loadState"),
+    context
+  );
+  return { context, nodes, footer };
+}
+
+test("android queue rows carry a shuffle marker in shuffle mode", () => {
+  const h = queueHarness({
+    mode: "shuffle", position: 0,
+    tracks: [
+      { track_id: "a", title: "A", artist: "Artist", album: "Album", duration_ms: 1000 },
+      { track_id: "b", title: "B", artist: "Artist B", duration_ms: 2000 },
+    ],
+  });
+  h.context.renderQueue();
+  const rows = h.nodes.get("queue-list").children;
+  assert.equal(rows.length, 2);
+  assert.match(rows[0].className, /shuffled/);
+  assert.match(rows[1].className, /shuffled/);
+  assert.match(rows[0].children[2].children[1].textContent, /随机播放中/);
+  assert.match(h.footer.textContent, /随机播放/);
+
+  h.context.model.queue = {
+    mode: "sequence", position: 0,
+    tracks: [{ track_id: "a", title: "A", artist: "Artist", album: "Album", duration_ms: 1000 }],
+  };
+  h.context.model.queueSignature = "";
+  h.context.renderQueue();
+  const sequential = h.nodes.get("queue-list").children[0];
+  assert.doesNotMatch(sequential.className, /shuffled/);
+  assert.equal(sequential.children[2].children[1].textContent, "Artist · Album");
+  assert.match(h.footer.textContent, /顺序播放/);
+});

@@ -219,6 +219,56 @@ func TestQueueMoveItemAnchors(t *testing.T) {
 	}
 }
 
+func TestQueueMoveItemMaterialisedShuffleKeepsMode(t *testing.T) {
+	forceReverseShuffle(t)
+	h := setup(t)
+	nodeID, _ := h.register(t, "mv-shuffle-live", true)
+	devKey := makeDeviceKey(nodeID, "default")
+	ids := h.addTracks(t, "a", "b", "c")
+	list := []string{ids["a"], ids["b"], ids["c"]}
+	if err := h.srv.SetQueue(nodeID, list, 0); err != nil {
+		t.Fatal(err)
+	}
+	q, err := h.srv.SetQueueMode(nodeID, QueueModeShuffle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shuffled := []string{ids["a"], ids["c"], ids["b"]}
+	if !equalStrings(queueIDs(q), shuffled) {
+		t.Fatalf("materialised shuffle = %v", queueIDs(q))
+	}
+	// A drag on a materialised shuffle row is just the user naming the new
+	// playback order: the move persists, shuffle stays on and the cursor rides
+	// the dragged current track.
+	q, err = h.srv.MoveQueueItemDevice(nodeID, 0, 2, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	moved := []string{ids["c"], ids["b"], ids["a"]}
+	if q.Mode != QueueModeShuffle || q.Position != 2 || !equalStrings(queueIDs(q), moved) || len(q.ShuffleOrder) != 0 {
+		t.Fatalf("shuffle move = %v pos=%d mode=%s order=%v", queueIDs(q), q.Position, q.Mode, q.ShuffleOrder)
+	}
+	if mode, order, _ := storedQueueMeta(t, h, devKey); mode != QueueModeShuffle || len(order) != 0 {
+		t.Fatalf("stored after move: mode=%q order=%v", mode, order)
+	}
+	// The whole-table PUT path agrees with the single-item verb: same mode,
+	// same user order, stale shuffle order gone.
+	reordered := []string{ids["b"], ids["a"], ids["c"]}
+	if err := h.srv.SetQueue(nodeID, reordered, 1); err != nil {
+		t.Fatal(err)
+	}
+	q, err = h.srv.Queue(nodeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if q.Mode != QueueModeShuffle || q.Position != 1 || !equalStrings(queueIDs(q), reordered) || len(q.ShuffleOrder) != 0 {
+		t.Fatalf("shuffle set queue = %v pos=%d mode=%s order=%v", queueIDs(q), q.Position, q.Mode, q.ShuffleOrder)
+	}
+	if mode, order, _ := storedQueueMeta(t, h, devKey); mode != QueueModeShuffle || len(order) != 0 {
+		t.Fatalf("stored after whole-table edit: mode=%q order=%v", mode, order)
+	}
+}
+
 func TestQueueMoveItemLegacyShuffleRow(t *testing.T) {
 	h := setup(t)
 	nodeID, _ := h.register(t, "mv-shuffle", true)

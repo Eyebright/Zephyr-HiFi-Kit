@@ -1639,7 +1639,7 @@ test("the queue poll cannot flash an older order over a drag", async t => {
   assert.deepEqual(queueIds(h), ["song-a", "song-b", "song-c"], "polling stays in charge once the write is settled");
 });
 
-test("a touch row needs the long press and shuffle refuses the drag", async t => {
+test("a touch row needs the long press and shuffle rows drag too", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
   const key = deviceKey("a");
   const tracks = ids => ids.map(id => ({ track_id: id }));
@@ -1654,22 +1654,15 @@ test("a touch row needs the long press and shuffle refuses the drag", async t =>
   await h.tick(3000);
   h.calls.length = 0; h.actions.length = 0;
   await dragRow(h, 1, { type: "mouse", pointer: 7 });
-  assert.equal(h.calls.filter(queueWriteCall).length, 0, "shuffle owns the order, so no drag write happens");
-  assert.deepEqual(queueIds(h), ["song-a", "song-b"], "the shuffled list refuses the reorder");
-  assert.equal(h.run("QD.armed"), false, "the refusal never arms the drag machine");
-  const warn = h.actions.filter(a => a[1] === "warn");
-  assert.equal(warn.length, 1, "shuffle answers the press with exactly one refusal toast");
-  assert.equal(warn[0][0], h.run("appT('plyShuffleReject')"));
-  assert.equal(warn[0][2].undoText, h.run("appT('plySwitchSequential')"));
-  // The refusal is one tap from a solution: its action flips the queue sequential.
-  await warn[0][2].undo();
-  const modeCall = h.calls.find(c => c.route === "/nodes/a/queue/mode");
-  assert.ok(modeCall, "the toast action posts the sequential switch");
-  assert.deepEqual(modeCall.body, { mode: "sequence", device_key: key });
-  assert.equal(h.run("S.nodeQueue['a::hw:1'].mode"), "sequence", "the refusal leaves the queue one tap from draggable");
+  const write = h.calls.filter(queueWriteCall).at(-1);
+  assert.ok(write, "shuffle rows drag through the same single-item move verb");
+  assert.deepEqual(write.body, { from: 0, to: 1, device_key: key }, "the dragged row names its own move");
+  assert.deepEqual(queueIds(h), ["song-b", "song-a"], "shuffled rows accept the new order");
+  assert.equal(h.run("S.nodeQueue['a::hw:1'].mode"), "shuffle", "dragging keeps shuffle mode");
+  assert.equal(h.actions.filter(a => a[1] === "warn").length, 0, "the drag no longer raises a refusal toast");
 });
 
-test("every queue row carries a grip and shuffled rows mark it in the DOM", async t => {
+test("every queue row carries a grip and shuffled rows name the mode in the DOM", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
   const key = deviceKey("a");
   const tracks = ids => ids.map(id => ({ track_id: id }));
@@ -1679,15 +1672,52 @@ test("every queue row carries a grip and shuffled rows mark it in the DOM", asyn
   assert.equal(rows.length, 2);
   for (const row of rows) {
     assert.ok(row.querySelector(".q-grip"), "each row paints the persistent drag handle");
-    assert.equal(row.dataset.shuffled, undefined, "sequential rows carry no shuffled marker");
+    assert.equal(row.dataset.shuffled, undefined, "rows carry no shuffle lock marker");
   }
   assert.ok(!h.el("ply-qlist").innerHTML.includes(h.run("appT('plyQueueShuffled')")), "no shuffled suffix while sequential");
   h.queues[key] = { tracks: tracks(["song-a", "song-b"]), position: 0, mode: "shuffle" };
   await h.tick(3000);
   const shuffledRow = h.el("ply-qlist").querySelectorAll(".q-row")[1];
-  assert.equal(shuffledRow.dataset.shuffled, "1", "the shuffled flag rides every row for the drag gate");
-  assert.match(h.el("ply-qlist").innerHTML, new RegExp(h.run("appT('plyQueueShuffled')").replace(/[.*+?^${}()|[\]\\]/g, "\\\\$&")), "the sub line names the shuffle so the handle reads as locked");
-  assert.ok(shuffledRow.querySelector(".q-grip"), "the locked row still shows its handle, waiting for the refusal");
+  assert.equal(shuffledRow.dataset.shuffled, undefined, "shuffle rows no longer carry a lock marker");
+  assert.match(h.el("ply-qlist").innerHTML, new RegExp(h.run("appT('plyQueueShuffled')").replace(/[.*+?^${}()|[\]\\]/g, "\\\\$&")), "the sub line names the shuffle mode");
+  assert.ok(shuffledRow.querySelector(".q-grip"), "the shuffled row keeps its active drag handle");
+});
+
+test("the shuffle mode action explains that the order is draggable", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  h.override = (method, route, body) => method === "POST" && route === "/nodes/a/queue/mode" && body?.mode === "shuffle"
+    ? { tracks: [{ track_id: "song-a" }, { track_id: "song-b" }], position: 0, mode: "shuffle" }
+    : undefined;
+  await h.run("ACT['pb-mode-set']({mode:'shuffle'})");
+  assert.deepEqual(h.actions.at(-1), [h.run("appT('plyShuffleLocked')"), "ok"]);
+  assert.match(h.run("appT('plyShuffleLocked')"), /拖动/);
+});
+
+test("shuffle mode exposes the reshuffle action and posts reshuffle=true", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  const key = deviceKey("a");
+  const tracks = ids => ids.map(id => ({ track_id: id }));
+  h.queues[key] = { tracks: tracks(["song-a", "song-b"]), position: 0, mode: "shuffle" };
+  await h.tick(3000);
+  assert.equal(h.el("ply-reshuffle").hidden, false, "shuffle shows the reshuffle button");
+  assert.equal(h.el("ply-reshuffle").disabled, false);
+  h.queues[key] = { tracks: tracks(["song-a", "song-b"]), position: 0, mode: "sequence" };
+  await h.tick(3000);
+  assert.equal(h.el("ply-reshuffle").hidden, true, "sequential hides the reshuffle button");
+  h.queues[key] = { tracks: tracks(["song-a", "song-b"]), position: 0, mode: "shuffle" };
+  await h.tick(3000);
+  h.override = (method, route, body) => {
+    if (method !== "POST" || route !== "/nodes/a/queue/mode" || body?.reshuffle !== true) return undefined;
+    h.queues[key] = { tracks: tracks(["song-b", "song-a"]), position: 0, mode: "shuffle" };
+    return h.queues[key];
+  };
+  h.calls.length = 0; h.actions.length = 0;
+  await h.run("ACT['ply-reshuffle']()");
+  const call = h.calls.find(c => c.route === "/nodes/a/queue/mode");
+  assert.deepEqual(call.body, { mode: "shuffle", reshuffle: true, device_key: key });
+  assert.deepEqual(queueIds(h), ["song-b", "song-a"], "the response queue repaints the new order");
+  assert.equal(h.run("S.nodeQueue['a::hw:1'].mode"), "shuffle");
+  assert.deepEqual(h.actions.at(-1), [h.run("appT('plyReshuffled')"), "ok"]);
 });
 
 test("the touch arm answers with haptics and the lift, and survives a missing vibrate", async t => {

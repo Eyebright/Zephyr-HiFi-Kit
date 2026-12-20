@@ -455,6 +455,37 @@ func TestSetQueueModeAPI(t *testing.T) {
 		t.Fatalf("materialised shuffle order %v does not anchor the current track over %v", got, seed)
 	}
 
+	// Explicit reshuffle re-rolls the rest while anchoring the current track at
+	// the front and resetting the cursor; it is only valid with mode=shuffle.
+	if s, b = doJSON(t, "POST", url, map[string]any{"mode": "loop_all", "reshuffle": true}); s != http.StatusBadRequest {
+		t.Fatalf("reshuffle with non-shuffle mode: %d %s", s, b)
+	}
+	s, b = doJSON(t, "POST", url, map[string]any{"mode": "shuffle", "reshuffle": true})
+	if s != http.StatusOK {
+		t.Fatalf("reshuffle: %d %s", s, b)
+	}
+	m = mustJSON(t, b)
+	if m["mode"] != "shuffle" || m["position"].(float64) != 0 {
+		t.Fatalf("reshuffle did not keep shuffle at position 0: %s", b)
+	}
+	if _, ok := m["shuffle_order"]; ok {
+		t.Fatalf("reshuffle response still carries shuffle_order: %s", b)
+	}
+	again, _ := m["tracks"].([]any)
+	if len(again) != len(seed) {
+		t.Fatalf("reshuffle response tracks: %s", b)
+	}
+	got = got[:0]
+	seen = map[string]bool{}
+	for _, tr := range again {
+		id := tr.(map[string]any)["track_id"].(string)
+		got = append(got, id)
+		seen[id] = true
+	}
+	if len(seen) != len(seed) || got[0] != seed[0] {
+		t.Fatalf("reshuffle order %v does not anchor the current track over %v", got, seed)
+	}
+
 	s, b = doJSON(t, "POST", url, map[string]any{"mode": "loop_all"})
 	if s != http.StatusOK || mustJSON(t, b)["mode"] != "loop_all" {
 		t.Fatalf("set loop_all: %d %s", s, b)

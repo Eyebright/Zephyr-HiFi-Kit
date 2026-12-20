@@ -390,6 +390,7 @@ input[type="range"]:disabled { cursor: default; opacity: .38; }
 .queue-info { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .queue-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 650; }
 .queue-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 10px; }
+.queue-row.shuffled .queue-sub { color: rgba(242, 184, 75, .72); }
 .queue-duration { color: var(--faint); font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 10px; }
 .queue-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 210px; padding: 28px; color: var(--faint); text-align: center; }
 .queue-empty .icon { width: 36px; height: 36px; margin-bottom: 13px; }
