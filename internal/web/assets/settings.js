@@ -50,7 +50,7 @@ const SETTINGS = {
   epoch: 0, refreshSeq: 0, sessionSeq: 0, authSeq: 0, busy: new Set(), mounts: [], counts: new Map(),
   discoveries: null, ignoredOpen: false,
   maintenance: null, metadataPreview: null, metadataSeq: 0, observer: null, pendingJump: "",
-  loaded: new Set(), nodesRead: null
+  loaded: new Set()
 };
 // The connect-info card paints from one /settings/tls read: https_addr carries the
 // console port and sans carries every name and IP the certificate already answers
@@ -1782,24 +1782,10 @@ async function settingsCoverFillReset() {
     SETTINGS.busy.delete(SETTINGS_COVER_FILL_TASK); settingsApplyAccess(); settingsPaintCoverFill();
   }
 }
-// The authorization card counts the seats on the terminals, so a session read needs the
-// node list too. refreshKeys runs on more than one trigger — the loader, a language repaint, a
-// session flip — and one in-flight read keeps those from doubling up on the same request. The
-// promise is dropped as soon as it settles, so the next refresh sees the new terminals, and a
-// locked page asks for it lazily and issues nothing at all.
-function settingsNodesShared() {
-  if (SETTINGS.nodesRead) return SETTINGS.nodesRead;
-  const read = api("GET", "/nodes").then(nodes => {
-    const list = Array.isArray(nodes) ? nodes : [];
-    S.nodes = list;
-    return list;
-  });
-  SETTINGS.nodesRead = read;
-  read.catch(() => {}).then(() => { if (SETTINGS.nodesRead === read) SETTINGS.nodesRead = null; });
-  return read;
-}
+// F3: the seats summary and the idle guard both ride the console-wide readNodes() reader in
+// app.js, so a repaint, a session flip and the pre-action check share one in-flight /nodes GET.
 async function settingsEnsureIdle() {
-  const nodes = await api("GET", "/nodes");
+  const nodes = await readNodes();
   if (!Array.isArray(nodes)) throw new Error("无法检查终端播放状态，请稍后重试。");
   if (nodes.some(n => n.playing)) throw new Error("有终端正在播放，已取消操作。请停止播放后重试；服务端会再次校验。");
 }

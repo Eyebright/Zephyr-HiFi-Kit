@@ -407,6 +407,24 @@ test("same-target refresh shares one promise and one-second playback ticks never
   assert.ok(h.calls.every(c => [deviceRoute("a", "play"), deviceRoute("a", "queue")].includes(c.route)));
 });
 
+// F3: /nodes is served by the console-wide readNodes() single-flight reader. Two refreshes that
+// overlap must join one in-flight GET, and once it settles the slot is cleared so a later read
+// issues a fresh request rather than reusing a stale fleet list.
+test("two concurrent fleet reads share one /nodes GET and a settled read refetches", async t => {
+  const h = harness(t); await h.live(); h.calls.length = 0;
+  const pending = deferred();
+  h.override = (method, route) => route === "/nodes" ? pending.promise : undefined;
+  const first = h.run("readNodes()"), second = h.run("readNodes()");
+  assert.equal(first, second, "the second reader joins the in-flight /nodes GET");
+  assert.equal(h.count("/nodes"), 1, "only one request leaves the reader");
+  pending.resolve([{ node_id: "a" }]);
+  assert.deepEqual(JSON.parse(JSON.stringify(await first)), [{ node_id: "a" }]);
+  h.override = null;
+  // Settled: a new read must hit the network again instead of replaying the resolved promise.
+  await h.run("readNodes()");
+  assert.equal(h.count("/nodes"), 2, "a settled slot is dropped and the next read refetches");
+});
+
 test("device events use one stream and ignore duplicate revisions, empty IDs and reconnects without redraw", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
   assert.equal(h.sources.length, 1); assert.equal(h.sources[0].url, "/api/v1/devices/events");

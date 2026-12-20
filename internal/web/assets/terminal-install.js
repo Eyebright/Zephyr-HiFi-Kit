@@ -37,7 +37,9 @@
 
   async function read(path, array = false) {
     try {
-      const value = await api("GET", path);
+      // F3: the fleet list joins the console-wide readNodes() single-flight reader when the
+      // host page has loaded app.js; the wizard's standalone harness only provides api().
+      const value = await (path === "/nodes" && typeof readNodes === "function" ? readNodes() : api("GET", path));
       if (array && !Array.isArray(value)) throw new Error(tiT("tiNotArray"));
       return { value };
     } catch (e) { return { error: message(e) }; }

@@ -665,7 +665,7 @@ async function refreshTerminalCenter(aggregate) {
       if (tcHere(root, epoch) && TC.discovery === access) tcClearDiscovery();
       throw error;
     });
-    const nodesRead = aggregate && typeof tpNodesRead === "function" ? tpNodesRead(root, epoch) : api("GET", "/nodes");
+    const nodesRead = aggregate && typeof tpNodesRead === "function" ? tpNodesRead(root, epoch) : readNodes();
     const responses = await Promise.allSettled([nodesRead, api("GET", "/jobs"), api("GET", "/rollouts"), readLicense(), session, api("GET", "/update/fleet")]);
     if (!tcHere(root, epoch)) return;
     TC.errors = [];

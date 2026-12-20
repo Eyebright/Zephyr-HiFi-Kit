@@ -460,9 +460,9 @@ async function tpNodesRead(root, epoch) {
   let value;
   try { value = await api("GET", "/topology"); }
   catch (e) {
-    if (e && (e.status === 401 || e.status === 403)) { TOPO.fail = ""; return api("GET", "/nodes"); }
+    if (e && (e.status === 401 || e.status === 403)) { TOPO.fail = ""; return readNodes(); }
     TOPO.fail = (e && e.message) || String(e);
-    return api("GET", "/nodes");
+    return readNodes();
   }
   if (!tcHere(root, epoch)) return [];
   const rows = Array.isArray(value && value.nodes) ? value.nodes : [];

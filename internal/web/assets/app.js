@@ -287,15 +287,15 @@ async function req(method, path, opt) {
 }
 const api = (method, path, body, opt) => req(method, path, Object.assign(method === "GET" || method === "HEAD" ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body === undefined ? {} : body) }, opt || {}));
 const apiForm = (path, fd, opt) => req("POST", path, Object.assign({ body: fd }, opt || {}));
-// V12 (F3): the admin session and the license answer the same question — who is looking — and
-// several console surfaces used to fetch each of them on their own. Both reads now run through
-// these shared single-flight readers, the same shape settingsNodesShared() uses for /nodes:
-// overlapping callers join one in-flight GET, and the slot is dropped the moment the request
-// settles, so the next read always sees the server's newest answer. Rejections pass through
-// unchanged so every call site keeps its own conservative fallback; an authentication flip or a
-// license activation calls the invalidate helper first, which discards an in-flight pre-flip
-// read instead of handing it to a post-flip caller.
-const SHARED_READS = { session: null, license: null };
+// V12 (F3): the admin session, the license answer and the terminal fleet (/nodes) back several
+// console surfaces each, and those surfaces used to fetch them independently. All three reads
+// now run through these shared single-flight readers: overlapping callers join one in-flight
+// GET, and the slot is dropped the moment the request settles, so the next read always sees the
+// server's newest answer. Rejections pass through unchanged so every call site keeps its own
+// conservative fallback; an authentication flip or a license activation calls the invalidate
+// helper first, which discards an in-flight pre-flip read instead of handing it to a post-flip
+// caller. Views keep only their derived caches (S.nodes, PB.nodes, CFG.nodes) written from here.
+const SHARED_READS = { session: null, license: null, nodes: null };
 function sharedRead(kind, path) {
   if (SHARED_READS[kind]) return SHARED_READS[kind];
   const read = api("GET", path).then(value => {
@@ -310,8 +310,10 @@ function sharedRead(kind, path) {
 }
 const readSession = () => sharedRead("session", "/settings/session");
 const readLicense = () => sharedRead("license", "/license");
+const readNodes = () => sharedRead("nodes", "/nodes");
 const invalidateSessionRead = () => { SHARED_READS.session = null; };
 const invalidateLicenseRead = () => { SHARED_READS.license = null; };
+const invalidateNodesRead = () => { SHARED_READS.nodes = null; };
 async function rootJson(path) {
   const r = await fetch(serverURL(path));
   if (!r.ok) {
@@ -776,7 +778,7 @@ async function refreshOverview() {
     // Home must not drag the whole catalog on screen: new-albums and stats are
     // precomputed server-side, /tracks loads only when a view needs it.
     const [nodes, newAlbums, stats, playlists, metrics, jobs, alerts] = await Promise.all([
-      api("GET", "/nodes").catch(() => null), api("GET", "/library/new-albums").catch(() => null),
+      readNodes().catch(() => null), api("GET", "/library/new-albums").catch(() => null),
       api("GET", "/library/stats").catch(() => null),
       api("GET", "/playlists").catch(() => null), rootJson("/metrics/server").catch(() => null),
       api("GET", "/jobs").catch(() => null), canManage() ? api("GET", "/alerts").catch(() => null) : Promise.resolve(null)
@@ -1411,9 +1413,14 @@ function refreshPlayerBar() {
   const work = (async () => {
     if (!PB.loaded || !PB.nodesAt) {
       const revision = PB.inventoryRevision;
+      // The bar's inventory read belongs to one device-event generation, and a newer refresh may
+      // start while an older read is still on the wire. It therefore opens a fresh read instead of
+      // joining an older generation's — but the read it opens is the shared slot, so the rest of
+      // the console coalesces onto it.
+      invalidateNodesRead();
       const [devices, nodes] = await Promise.all([
         api("GET", "/playback/devices").catch(() => null),
-        api("GET", "/nodes").catch(() => null)
+        readNodes().catch(() => null)
       ]);
       if (seq !== PB.seq) return;
       PB.loaded = true; PB.devicesError = !Array.isArray(devices); PB.nodesError = !Array.isArray(nodes); PB.nodesAt = revision === PB.inventoryRevision ? Date.now() || 1 : 0;
@@ -1691,6 +1698,9 @@ async function deleteNodes(ids) {
   }
   if (failed.length) toast(appT("m206") + failed.join("；"), "err");
   if (deleted.length) {
+    // F3: a deletion changes the fleet, so drop any in-flight /nodes read — the follow-up
+    // refresh must not join a pre-delete GET that is still on the wire.
+    invalidateNodesRead();
     toast(appT("m207", { count: appN(deleted.length) }), "ok", {
       undo: async () => {
         let ok = 0; for (const node of deleted) { try { await api("POST", "/nodes/restore", { node }); ok++; } catch (e) { /* best-effort */ } }
@@ -2282,7 +2292,7 @@ async function openConfig(id) {
     api("GET", "/boms?status=published").catch(() => []),
     readLicense().catch(() => null),
     api("GET", `/nodes/${enc(id)}/apps`).catch(() => []),
-    api("GET", "/nodes").catch(() => [])
+    readNodes().catch(() => [])
   ]);
   CFG.boms = Array.isArray(boms) ? boms : [];
   CFG.license = lic;
@@ -3563,13 +3573,12 @@ function shellKeys() {
     <div class="banner info mt16">${icon("server", 16)}<span>${appH("m682")}</span><button class="btn ghost sm" data-act="tc-goto">${appH("m683")}</button></div>`;
 }
 async function refreshKeys() {
-  // The seat summary rides the settings page's single-flight terminal read so a repaint and the
+  // The seat summary rides the console-wide single-flight /nodes reader so a repaint and the
   // loader cannot send the same request twice.
-  const nodesRead = typeof settingsNodesShared === "function" ? settingsNodesShared() : api("GET", "/nodes");
   const [lic, keys, nodes] = await Promise.all([
     readLicense().catch(() => null),
     api("GET", "/keys").catch(() => []),
-    nodesRead.catch(() => [])
+    readNodes().catch(() => [])
   ]);
   S.license = lic; S.keys = Array.isArray(keys) ? keys : []; S.nodes = Array.isArray(nodes) ? nodes : [];
   paintLicense(); paintKeys();
@@ -4140,7 +4149,7 @@ async function openPlPush(id) {
 async function refreshPushDevices(selection = TP.cur) {
   const [devices, nodes] = await Promise.all([
     api("GET", "/playback/devices").catch(() => null),
-    api("GET", "/nodes").catch(() => null)
+    readNodes().catch(() => null)
   ]);
   if (!$(".modal") || TP.cur !== selection) return false;
   TP.loaded = true; TP.error = !Array.isArray(devices);
