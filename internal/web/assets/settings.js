@@ -763,11 +763,16 @@ function settingsPaintSources() {
       ${archived ? settingsHTML`<p class="settings-small">${esc(settingsT(dav ? "重新添加同一地址即可复用索引；WebDAV 凭据已移除，需要认证时请先编辑源。" : baidu ? "重新添加同一目录即可复用索引；百度网盘授权已移除，需要时请先重新授权。" : "重新添加同一地址或连接即可复用索引；NAS 凭据已移除，需要认证时请先编辑源。"))}</p>` : ""}
       ${m.detail ? settingsHTML`<p class="settings-source-detail">${esc(m.detail)}</p>` : ""}
       ${settingsAdmin() ? settingsMountScanRow(m) : ""}
+      // S1: the row keeps only 更新扫描 / 编辑源 / 更多… visible; everything else
+      // lives in a <details> menu (two clicks to reach any action). The two
+      // destructive actions keep their danger styling and their own confirm dialogs
+      // (ACT lib-archive / lib-delete) so the index-retaining vs permanent-delete
+      // distinction stays loud inside the menu.
       <div class="settings-source-actions">${settingsButton("settings-mount-action", scanning ? "扫描中…" : "更新扫描", { ...options, icon: "refresh", legacy: "lib-scan", blocked: scanning || !mounted })}
-        ${settingsButton("settings-mount-action", "重新读取全部文件…", { ...options, legacy: "lib-scan-full", blocked: scanning || !mounted })}
+        ${settingsButton("settings-mount-edit", "编辑源", { ...options, icon: "edit" })}
+        <details class="settings-source-more"><summary>${esc(settingsT("更多…"))}</summary><div class="settings-source-more-list">${settingsButton("settings-mount-action", "重新读取全部文件…", { ...options, legacy: "lib-scan-full", blocked: scanning || !mounted })}
         ${settingsButton("settings-mount-action", archived ? "重新连接" : mounted ? local ? "停用目录" : "卸载共享" : local ? "启用目录" : "挂载共享", { ...options, legacy: mounted ? "lib-unmount" : "lib-mount" })}
-        ${settingsButton("settings-mount-test", "连接检测", { ...options, blocked: scanning || (!local && !mounted) })}${settingsButton("settings-mount-edit", "编辑源", { ...options, icon: "edit" })}
-        <span class="settings-source-danger">${archived ? "" : settingsButton("settings-mount-action", "移除并保留索引…", { ...options, legacy: "lib-archive" })}${settingsButton("settings-mount-action", "删除该源及其索引…", { ...options, legacy: "lib-delete", className: "danger sm" })}</span></div><div id="scan-prog-${esc(m.id)}" class="settings-scan-prog" role="status"></div><div class="settings-test-result" data-settings-test-result="${esc(m.id)}" role="status"></div></article>`;
+        ${settingsButton("settings-mount-test", "连接检测", { ...options, blocked: scanning || (!local && !mounted) })}${archived ? "" : settingsHTML`<span class="settings-source-danger">${settingsButton("settings-mount-action", "移除并保留索引…", { ...options, legacy: "lib-archive", className: "danger sm" })}${settingsButton("settings-mount-action", "删除该源及其索引…", { ...options, legacy: "lib-delete", className: "danger sm" })}</span>`}</div></details></div><div id="scan-prog-${esc(m.id)}" class="settings-scan-prog" role="status"></div><div class="settings-test-result" data-settings-test-result="${esc(m.id)}" role="status"></div></article>`;
   }).join("")}</div>`;
   if (SETTINGS.scanWatch && SETTINGS.scanProgress) settingsPaintScanProg(SETTINGS.scanWatch, SETTINGS.scanProgress);
   settingsApplyAccess();

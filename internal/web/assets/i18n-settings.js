@@ -6,6 +6,7 @@ const SETTINGS_I18N_ENTRIES = {
   "管理员与偏好": ["管理員與偏好", "Administrator & preferences"],
   "授权信息": ["授權資訊", "Licensing"],
   "音乐文件夹": ["音樂資料夾", "Music folders"],
+  "更多…": ["更多…", "More…"],
   "备份与维护": ["備份與維護", "Backup & maintenance"],
   "关于我们": ["關於我們", "About"],
   "请先在设置页解锁管理员；只读浏览不受影响。": ["請先在設定頁解鎖管理員；唯讀瀏覽不受影響。", "Unlock administrator access in Settings first. Read-only browsing remains available."],

@@ -74,8 +74,20 @@
 .settings-source-scan .f-hint { flex-basis: 100%; }
 .settings-source-scan .btn { min-height: 38px; }
 .settings-source-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+/* S1: the folded actions live in a details menu under 更多…; the destructive cluster
+   keeps a separated look inside the menu so 移除/删除 never read as ordinary rows. */
+.settings-source-more summary {
+  display: inline-flex; align-items: center; gap: 6px; cursor: pointer;
+  min-height: 30px; padding: 4px 12px; border: 1px solid var(--line); border-radius: var(--r-sm);
+  color: var(--muted); font-size: 12px; font-weight: 600; background: none; list-style: none;
+}
+.settings-source-more summary::-webkit-details-marker { display: none; }
+.settings-source-more summary::after { content: "▾"; color: var(--faint); font-size: 10px; }
+.settings-source-more[open] > summary { color: var(--gold); border-color: var(--gold); }
+.settings-source-more-list { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; flex-basis: 100%; padding-top: 2px; }
 /* Dropping an index is the only irreversible thing in the row, so it keeps its own separated cluster. */
 .settings-source-actions .settings-source-danger { margin-left: auto; padding-left: 12px; border-left: 1px solid var(--soft); }
+.settings-source-more-list .settings-source-danger { margin-left: 0; padding: 8px 0 0; border-left: 0; border-top: 1px solid var(--soft); flex-basis: 100%; display: flex; gap: 8px; flex-wrap: wrap; }
 .settings-test-result:not(:empty) { margin-top: 12px; }
 .settings-test-result .settings-note { margin-bottom: 0; }
 /* The allowed-roots list is a simple vertical stack of monospace paths; each one is
@@ -155,6 +167,13 @@
   .settings-source-scan fieldset { align-items: stretch; flex-direction: column; }
   .settings-source-scan .btn { align-self: flex-start; }
   .settings-count-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+/* ≤980px 触控断点三件套（对齐 controller.css 的 pop 菜单）：更多菜单的开关与
+   菜单项命中区 44px、字号上调。放在 760 段之后，保证最窄屏也不回落到 36px。 */
+@media (max-width: 980px) {
+  .settings-source-more summary { min-height: 44px; font-size: 13px; }
+  .settings-source-more-list .btn { min-height: 44px; }
+  .settings-source-more summary::after { font-size: 12px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .settings-page *, .settings-page *::before, .settings-page *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }

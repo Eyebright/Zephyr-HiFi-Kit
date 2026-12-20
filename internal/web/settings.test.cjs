@@ -643,6 +643,31 @@ test("music sources show retained indexes and scan statistics with gated actions
   assert.match(enabled.match(/<button[^>]*data-id="saved"[^>]*data-legacy="lib-scan"[^>]*>/)[0], / disabled/);
 });
 
+// S1: the action row shows 更新扫描 / 编辑源 / 更多… and nothing else; every folded
+// action stays in the DOM (two clicks away) and both destructive ones keep the
+// danger styling plus their own confirm dialogs (covered by the ACT tests below).
+test("music source actions fold behind a more menu without losing the danger cluster", () => {
+  const h = harness(); h.open("folders");
+  h.run("SETTINGS.session={authenticated:true};SETTINGS.mounts=[{id:'a',kind:'local',target:'D:/Music',share:'Music',status:'mounted'}];settingsPaintSources()");
+  const html = h.elements.get("#settings-sources").innerHTML;
+  const region = html.split('class="settings-source-actions">')[1].split('id="scan-prog-')[0];
+  const [inline, folded] = region.split('<details class="settings-source-more">');
+  assert.ok(folded.includes("</details>"), "folded menu must stay closed by default");
+  assert.ok((inline.match(/<button/g) || []).length <= 2, "常态可见按钮（含更多开关）≤3");
+  assert.match(inline, /更新扫描/);
+  assert.match(inline, /data-legacy="lib-scan"/);
+  assert.match(inline, /settings-mount-edit/);
+  assert.match(folded, /^<summary>更多…<\/summary>/);
+  for (const label of ["重新读取全部文件", "停用目录", "连接检测", "移除并保留索引", "删除该源及其索引"]) {
+    assert.match(folded, new RegExp(label));
+    assert.doesNotMatch(inline, new RegExp(label));
+  }
+  assert.match(folded, /data-legacy="lib-scan-full"/);
+  assert.match(folded, /data-legacy="lib-unmount"/);
+  assert.equal((folded.match(/class="btn danger sm"/g) || []).length, 2);
+  assert.match(folded, /<span class="settings-source-danger">/);
+});
+
 // The row is a two-state switch with a required interval, rendered only once the
 // console is unlocked: a locked page must not even receive controls a stray click
 // could submit.
