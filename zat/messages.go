@@ -115,6 +115,14 @@ type Seek struct {
 // already rendered the full track, in which case it drains the final buffer.
 type Stop struct {
 	SessionID string `json:"session_id"`
+	// Advance marks a stop that the source expects to follow with a fresh SETUP
+	// for the next queued track (queue auto-advance at EOF). A sink that supports
+	// gapless track changes may then keep the output device open pending the next
+	// SETUP, reusing the handle when the negotiated format is unchanged. It is a
+	// hint only: sinks that ignore it behave exactly as before, and a sink that
+	// holds must still release the device when the follow-up SETUP never arrives
+	// or changes format.
+	Advance bool `json:"advance,omitempty"`
 }
 
 // Volume sets soft volume 0..100.

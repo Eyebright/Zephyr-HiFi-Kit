@@ -308,6 +308,7 @@ ZAT 帧本身不加密，加密发生在它下面一层：源端按 §5.1 的嗅
 // PLAY / PAUSE / STOP / SEEK / VOLUME
 { "session_id": "s-123", "start_pts": 0 }          // PLAY
 { "session_id": "s-123" }                          // PAUSE / STOP
+{ "session_id": "s-123", "advance": true }         // STOP（队列自动切曲，提示可保留设备句柄）
 { "session_id": "s-123", "pts": 4800000 }          // SEEK
 { "session_id": "s-123", "volume": 80 }            // VOLUME
 
@@ -425,9 +426,13 @@ IDLE ──HELLO──> AUTHENTICATED ──SETUP──> READY ──PLAY──>
 
 ## 10. Gapless 与曲目切换
 
-- 同一会话内切曲：服务端发新 `SETUP`（新 `track_id`，格式若不变可复用 ALSA 句柄），
-  终端在上一曲 PTS 到达 `total_samples` 时无缝接下一曲首帧（ALSA 不 close）。
-- 格式变化需重开 ALSA：发 `STOP`→`SETUP`→`PLAY`，允许短暂间隙（v0.1）。
+- 同一会话内切曲：服务端在 EOF 后发 `STOP{advance:true}`（提示队列将继续），终端 drain 尾缓冲后
+  **保留 ALSA 句柄不 close**；随后的 `SETUP`（新 `session_id`/`track_id`）若与上一会话协商出的
+  输出格式逐字段一致（format/rate/channels/MQA/DoP/DSD 模式与输出设备），走轻量复用路径——只重置
+  缓冲与位点，不重开设备；音量与 `TRACK_META` 仍按新会话生效。advance 只是提示：旧终端忽略它即回退
+  原关设备行为；终端在复用等待超时或格式不一致时也必须关闭句柄。
+- 格式变化需重开 ALSA：`STOP{advance:true}` 后新 `SETUP` 格式不一致（含跨 PCM/DoP/MQA 边界），
+  终端回退完整 close→reopen，允许短暂间隙。双槽预开（真 gapless 拼接）不在本节范围。
 - 播放列表/队列由服务端控制台管理，ZAT 只承载单曲流与切换信令。
 
 ---

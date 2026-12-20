@@ -46,6 +46,44 @@ func TestSetupJSONContract(t *testing.T) {
 	}
 }
 
+func TestStopAdvanceJSONContract(t *testing.T) {
+	// The advance hint is optional: a plain stop must not put the field on the
+	// wire, so sinks and relays predating gapless reuse see the old payload.
+	b, err := MarshalPayload(Stop{SessionID: "s-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(b, []byte(`"advance"`)) {
+		t.Fatalf("plain stop must omit advance: %s", b)
+	}
+	b, err = MarshalPayload(Stop{SessionID: "s-1", Advance: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	if m["advance"] != true {
+		t.Fatalf("advance hint missing: %s", b)
+	}
+	var got Stop
+	if err := UnmarshalPayload(b, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.SessionID != "s-1" || !got.Advance {
+		t.Fatalf("stop roundtrip mismatch: %+v", got)
+	}
+	// An old source's payload without the field decodes as a plain stop.
+	var legacy Stop
+	if err := json.Unmarshal([]byte(`{"session_id":"s-2"}`), &legacy); err != nil {
+		t.Fatal(err)
+	}
+	if legacy.Advance {
+		t.Fatal("missing advance must decode false for old payloads")
+	}
+}
+
 func TestTrackMetaJSONContract(t *testing.T) {
 	meta := TrackMeta{TrackID: "t-1", Codec: "flac", Rate: 96000, Channels: 2, SourceRate: 192000, SourceBits: 24, BitRate: 6144000}
 	b, err := MarshalPayload(meta)

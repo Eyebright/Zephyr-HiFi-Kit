@@ -27,6 +27,7 @@ type ctrlEvent struct {
 	meta     zat.TrackMeta
 	play     zat.Play
 	seek     zat.Seek
+	stop     zat.Stop
 	volume   zat.Volume
 	hostAct  string
 	audioPTS uint64
@@ -198,7 +199,9 @@ func runCtrlEndpointOpts(t *testing.T, addr, nodeID, secret string, opts ctrlOpt
 			}
 			events <- ctrlEvent{typ: zat.TypeAudio, audioPTS: ap.PTS, audioLen: len(ap.PCM)}
 		case zat.TypeStop:
-			events <- ctrlEvent{typ: zat.TypeStop}
+			var st zat.Stop
+			_ = json.Unmarshal(fr.Payload, &st)
+			events <- ctrlEvent{typ: zat.TypeStop, stop: st}
 			mu.Lock()
 			sid = ""
 			paused = false
