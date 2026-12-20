@@ -448,7 +448,10 @@ func TestResumeSeekFallbackRestartsAtTrackStart(t *testing.T) {
 		t.Fatal("the seek failure tore the session down")
 	}
 	rt.drop()
-	if err := h.srv.StopDevice(nodeID, ""); err != nil {
+	// The drop already unregistered the endpoint, which cancels the play ctx and
+	// ends the stream. StopDevice is only a belt-and-braces cleanup here, so the
+	// ErrNotConnected it returns once the async unregister settles is fine.
+	if err := h.srv.StopDevice(nodeID, ""); err != nil && !errors.Is(err, ErrNotConnected) {
 		t.Fatalf("stop after fallback: %v", err)
 	}
 }
