@@ -710,11 +710,14 @@ const OV = {
   // The overview reads the lightweight new-albums/stats endpoints instead of
   // the whole /tracks dump; the library only loads when a view needs it.
   newAlbums: [], newAlbumsUnknown: 0,
-  recentMore: false, addedMore: false, recentTab: "tracks"
+  recentMore: false, addedMore: false, recentTab: "tracks",
+  // The resume entry is a one-shot read of the server queue, so it needs its own
+  // busy flag: a double click must not open two player consoles.
+  resumeBusy: false
 };
 function cleanupOverview() {
   OV.epoch++; OV.statsSeq++;
-  OV.busy = OV.statsBusy = false;
+  OV.busy = OV.statsBusy = OV.resumeBusy = false;
   OV.data = null; OV.error = ""; OV.loaded = false;
   OV.nodesError = OV.newAlbumsError = OV.playlistsError = false;
   OV.newAlbums = []; OV.newAlbumsUnknown = 0;
@@ -939,9 +942,9 @@ if (typeof window !== "undefined" && window.addEventListener) {
     gridResizeTimer = setTimeout(gridResized, 200);
   });
 }
-function ovAlbumHead(title, kind, more, count) {
+function ovAlbumHead(title, kind, more, count, extra = "") {
   return secHead(icon(kind === "recent" ? "clock" : "disc", 17) + " " + esc(title),
-    `${count > OVERVIEW_ALBUM_PREVIEW ? `<button class="btn xs ghost" data-act="ov-more" data-kind="${kind}" aria-expanded="${more}">${more ? appH("m121") : appH("m122")}</button>` : ""}`);
+    `${extra}${count > OVERVIEW_ALBUM_PREVIEW ? `<button class="btn xs ghost" data-act="ov-more" data-kind="${kind}" aria-expanded="${more}">${more ? appH("m121") : appH("m122")}</button>` : ""}`);
 }
 function ovAlbumCard(g, info = {}) {
   const historical = info.history === true, missing = !g;
@@ -988,6 +991,55 @@ function ovAddedAlbumsFromServer() {
     return { g: { artist: a.artist || "", album: a.album || "", tracks }, added: ts(a.added_at) || 0 };
   });
 }
+// ovResumeButton heads the recent-listening card. It lives on the card rather
+// than on a single album because what it resumes is the terminal's queue, which
+// belongs to the output, not to one record.
+function ovResumeButton() {
+  return `<button class="btn xs ghost" data-act="ov-resume" ${OV.resumeBusy ? "disabled" : ""} title="${appH("ovResumeHint")}">${icon("play", 12)} ${appH("ovResume")}</button>`;
+}
+// resumeDeviceKey names the output the last play used. play_history already
+// carries device_key, so a multi-terminal home resumes on the box the listener
+// walked away from; PB.deviceKey only fills in for rows written before outputs
+// were recorded.
+function resumeDeviceKey(entry) {
+  for (const key of [entry && entry.device_key, PB.deviceKey]) {
+    if (key && availablePlaybackDevice(String(key))) return String(key);
+  }
+  const live = (Array.isArray(PB.devices) ? PB.devices : []).find(d => availablePlaybackDevice(playbackDeviceKey(d)));
+  return live ? playbackDeviceKey(live) : "";
+}
+// ovResumePlay hands the listener back to where they stopped: a non-empty server
+// queue opens the player console on its current row, an empty one falls back to
+// pushing the album of the most recent play. Both branches reuse the existing
+// entry points, so the activation / offline gate stays a single copy path.
+async function ovResumePlay() {
+  if (OV.resumeBusy) return;
+  OV.resumeBusy = true;
+  paintOvRecent();
+  try {
+    if (!PB.loaded) await refreshPlayerBar();
+    const rows = await api("GET", "/history?limit=1").catch(() => null);
+    const entry = Array.isArray(rows) && rows.length ? rows[0] : null;
+    const target = requirePlaybackDevice(resumeDeviceKey(entry));
+    if (!target) { guidePlaybackDevice("play"); return; }
+    const key = target.key;
+    const q = await api("GET", `/nodes/${enc(target.id)}/queue?device_key=${enc(key)}`).catch(() => null);
+    if (q && Array.isArray(q.tracks) && q.tracks.length) {
+      // The server owns the queue: handing the snapshot to the player is the whole
+      // job, because paintPlayerLive centres the virtual list on q.position.
+      S.nodeQueue[key] = q;
+      await openPlayer(key);
+      return;
+    }
+    if (!entry || (!entry.album && !entry.artist)) { toast(appT("ovResumeNothing"), "warn"); return; }
+    await albumPush(JSON.stringify([entry.artist || "", entry.album || ""]));
+  } catch (e) {
+    toast(e.message, "err");
+  } finally {
+    OV.resumeBusy = false;
+    if (S.view === "overview") paintOvRecent();
+  }
+}
 // paintOvRecent renders one merged card with two views: recently listened
 // (tracks and albums interleaved by last play) and newly added albums.
 function paintOvRecent() {
@@ -1009,7 +1061,7 @@ function paintOvRecent() {
     ovAlbumGrid(el, head, chips, note, addedList, a => ovAlbumCard(a.g, { time: a.added }), OV.addedMore, NEW_ALBUM_LIMIT);
     return;
   }
-  const head = ovAlbumHead(appT("recentListened"), "recent", OV.recentMore, items.length);
+  const head = ovAlbumHead(appT("recentListened"), "recent", OV.recentMore, items.length, ovResumeButton());
   if (!OV.data) { el.innerHTML = head + chips + ovStatEmpty(); return; }
   const note = OV.newAlbumsError ? `<p class="ov-note">${appH("m133")} ${ovRetry("ov-library-retry")}</p>` : "";
   if (!items.length) { el.innerHTML = head + chips + note + empty("disc", S.search ? appT("m135") : appT("m136"), "", true); return; }
@@ -5892,6 +5944,7 @@ Object.assign(ACT, {
   "ov-library-retry": () => refreshOverview(),
   "ov-more": ds => { if (ds.kind === "recent") { OV.recentMore = !OV.recentMore; } else { OV.addedMore = !OV.addedMore; } paintOvRecent(); },
   "ov-recent-tab": ds => { OV.recentTab = ds.tab === "added" ? "added" : "recent"; OV.recentMore = false; OV.addedMore = false; paintOvRecent(); },
+  "ov-resume": () => ovResumePlay(),
   "album-open": ds => openAlbumPageFromKey(ds.ak),
   "album-page-back": () => { const from = ALB.origin; albumPageReset(); if (from) return detailRestore(from); if (S.view === "library") { if (typeof renderSidebarNav === "function") renderSidebarNav(); return refreshLibraryBrowser(); } setView("library"); },
   "album-page-retry": () => refreshLibraryBrowser(),

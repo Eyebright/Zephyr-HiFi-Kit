@@ -42,10 +42,13 @@ type PlaylistDetail struct {
 	Items []PlaylistTrack `json:"items"`
 }
 
-// HistoryEntry is one recorded playback start (ZAT push only).
+// HistoryEntry is one recorded playback start (ZAT push only). DeviceKey is
+// what the home page's resume flow reads: the last-started entry names the
+// output the listener used, so "继续上次" never has to invent its own record.
 type HistoryEntry struct {
 	ID        string `json:"id"`
 	NodeID    string `json:"node_id"`
+	DeviceKey string `json:"device_key"`
 	StartedAt int64  `json:"started_at"`
 	PlaylistTrack
 }
@@ -227,42 +230,38 @@ func (s *Service) savePlaylistItems(id string, ids []string) error {
 	return err
 }
 
-// ListHistory returns recent playback starts, newest first, with resolved
-// track metadata. nodeID optionally filters to one terminal.
+// ListHistory returns recent playback starts, newest first. Live track metadata
+// wins, but play_history keeps its own tag snapshot, so a rescan that retires
+// track ids still reports the album the listener heard — which is what the home
+// page's resume entry pushes back. nodeID optionally filters to one terminal.
 func (s *Service) ListHistory(nodeID string, limit int) ([]HistoryEntry, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
-	q := `SELECT id,node_id,track_id,started_at FROM play_history`
+	q := `SELECT h.id,h.node_id,h.device_key,h.track_id,h.started_at,
+		COALESCE(t.title,h.title),COALESCE(t.artist,h.artist),COALESCE(t.album,h.album),
+		COALESCE(t.duration_ms,0),COALESCE(t.codec,''),COALESCE(t.decodable,0)=1,t.id IS NULL
+		FROM play_history h LEFT JOIN tracks t ON t.id=h.track_id`
 	args := []any{}
 	if nodeID != "" {
-		q += ` WHERE node_id=?`
+		q += ` WHERE h.node_id=?`
 		args = append(args, nodeID)
 	}
-	q += ` ORDER BY started_at DESC LIMIT ?`
+	q += ` ORDER BY h.started_at DESC LIMIT ?`
 	args = append(args, limit)
 	rows, err := s.db.Query(q, args...)
 	if err != nil {
 		return nil, err
 	}
+	defer rows.Close()
 	out := []HistoryEntry{}
 	for rows.Next() {
 		var h HistoryEntry
-		if err := rows.Scan(&h.ID, &h.NodeID, &h.PlaylistTrack.TrackID, &h.StartedAt); err != nil {
-			rows.Close()
+		if err := rows.Scan(&h.ID, &h.NodeID, &h.DeviceKey, &h.TrackID, &h.StartedAt,
+			&h.Title, &h.Artist, &h.Album, &h.DurationMS, &h.Codec, &h.Decodable, &h.Missing); err != nil {
 			return nil, err
 		}
 		out = append(out, h)
 	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return nil, err
-	}
-	rows.Close()
-	// Resolve after releasing the connection: the store allows only one open
-	// connection, so per-row queries inside the loop would deadlock.
-	for i := range out {
-		out[i].PlaylistTrack = s.resolveTrack(out[i].PlaylistTrack.TrackID)
-	}
-	return out, nil
+	return out, rows.Err()
 }
