@@ -75,6 +75,18 @@ type Client struct {
 
 	clockSync *agentClockSync
 
+	// curCancel tears down the session on the wire so the reconnect loop dials
+	// again immediately. Reconnect uses it to adopt a pushed server address without
+	// restarting the whole agent (which would cut audio and lose the fresh endpoint
+	// the client already holds). It is a pointer so connectAndServe's teardown can
+	// tell its own cancel from a newer session's (funcs are not comparable).
+	curCancel *context.CancelFunc
+	// onStuck is notified after dialStuckThreshold consecutive connection-level
+	// failures following a Reconnect: the new address is not reachable, so core falls
+	// back to a full restart. stuckFails counts the current run of failures.
+	onStuck    func()
+	stuckFails int
+
 	mu         sync.Mutex
 	snap       Snapshot
 	prefDevice string
@@ -250,6 +262,10 @@ const (
 	reconnectAggressiveWindow = 30 * time.Second
 	reconnectAggressiveCap    = 5 * time.Second
 	reconnectDoublingCap      = 15 * time.Second
+	// dialStuckThreshold bounds how many consecutive connection-level dials to a
+	// freshly pushed address may fail before the agent gives up on the live switch
+	// and restarts, so an unreachable new server is not hammered indefinitely.
+	dialStuckThreshold = 5
 )
 
 func newReconnectBackoff(now time.Time) *reconnectBackoff {
@@ -295,6 +311,13 @@ func (c *Client) Run(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
+		// A session that connected then dropped is a healthy link that died; only
+		// failures that never established a socket count toward the stuck threshold,
+		// so an unreachable new address can trigger the restart fallback while a
+		// flaky-but-reachable one keeps retrying.
+		if fire, hook := c.recordDialOutcome(err); fire && hook != nil {
+			hook()
+		}
 		// An outage keeps one schedule: fast attempts that never establish must not
 		// each restart the window. Only a session that lived past the aggressive
 		// window counts as a fresh outage when it drops.
@@ -317,6 +340,56 @@ func (c *Client) Run(ctx context.Context) {
 			return
 		}
 	}
+}
+
+// SetStuckHandler installs the callback the loop fires after dialStuckThreshold
+// consecutive connection-level dial failures. Core uses it to fall back to a full
+// restart when a pushed server address turns out to be unreachable. A nil handler
+// disables the fallback; it fires once per run of failures.
+func (c *Client) SetStuckHandler(fn func()) {
+	c.mu.Lock()
+	c.onStuck = fn
+	c.mu.Unlock()
+}
+
+// Reconnect adopts an endpoint already set via SetEndpoint by dropping the live
+// session so the reconnect loop dials the new address at once. Without a session on
+// the wire the loop is already about to dial, so the call is a no-op.
+func (c *Client) Reconnect() {
+	c.mu.Lock()
+	cancel := c.curCancel
+	c.stuckFails = 0
+	c.mu.Unlock()
+	if cancel == nil {
+		return
+	}
+	c.setSnap(func(s *Snapshot) {
+		s.Connected = false
+		s.State = string(zat.StateIdle)
+		s.Detail = ""
+	})
+	(*cancel)()
+}
+
+// recordDialOutcome folds one connectAndServe result into the stuck counter. Only
+// failures that never established a socket (errDialFailed) accumulate: a session that
+// connected then dropped, or an endpoint that changed mid-dial, means the address is
+// reachable, so the run resets. It reports whether the threshold was crossed and the
+// handler to fire, letting Run invoke it outside the lock.
+func (c *Client) recordDialOutcome(err error) (bool, func()) {
+	c.mu.Lock()
+	if errors.Is(err, errDialFailed) {
+		c.stuckFails++
+	} else {
+		c.stuckFails = 0
+	}
+	fire := c.stuckFails >= dialStuckThreshold
+	if fire {
+		c.stuckFails = 0
+	}
+	hook := c.onStuck
+	c.mu.Unlock()
+	return fire, hook
 }
 
 func waitCtx(ctx context.Context, d time.Duration) bool {
@@ -359,9 +432,16 @@ func (c *Client) connectAndServe(ctx context.Context, nodeID, secret string) err
 	c.cur = s
 	c.mu.Unlock()
 	sctx, cancel := context.WithCancel(ctx)
+	cancelRef := cancel
+	c.mu.Lock()
+	c.curCancel = &cancelRef
+	c.mu.Unlock()
 	defer func() {
 		cancel()
 		c.mu.Lock()
+		if c.curCancel == &cancelRef {
+			c.curCancel = nil
+		}
 		if c.cur == s {
 			c.cur = nil
 		}

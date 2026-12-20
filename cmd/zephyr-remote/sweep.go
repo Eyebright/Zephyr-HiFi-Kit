@@ -5,15 +5,42 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 )
 
-// sweepPorts are the only HTTP ports a remote guesses at. 80 is what a server
-// behind the default install uses, 8080 is the historical binding the agent's own
-// fallback sweep probes. Anything else has to come from mDNS or -server.
-var sweepPorts = []int{80, 8080}
+// sweepPorts are the HTTP ports a remote guesses at when it has neither an mDNS answer
+// nor an explicit -server. The default {80, 8080} covers the standard install (80) and
+// the historical binding the agent's own fallback sweep probes (8080).
+// ZEPHYR_REMOTE_SWEEP_PORTS overrides the table with a comma-separated list so a
+// deployment on non-standard ports still sweeps. Anything else has to come from
+// mDNS or -server.
+var sweepPorts = resolveSweepPorts(os.Getenv("ZEPHYR_REMOTE_SWEEP_PORTS"))
+
+// resolveSweepPorts parses a comma-separated port list, dropping blanks and invalid
+// entries; an empty or wholly-invalid value falls back to the conservative defaults.
+func resolveSweepPorts(raw string) []int {
+	var ports []int
+	seen := map[int]bool{}
+	for _, f := range strings.Split(raw, ",") {
+		f = strings.TrimSpace(f)
+		if f == "" {
+			continue
+		}
+		p, err := strconv.Atoi(f)
+		if err != nil || p <= 0 || p > 65535 || seen[p] {
+			continue
+		}
+		seen[p] = true
+		ports = append(ports, p)
+	}
+	if len(ports) == 0 {
+		return []int{80, 8080}
+	}
+	return ports
+}
 
 const (
 	sweepDialTimeout = 250 * time.Millisecond

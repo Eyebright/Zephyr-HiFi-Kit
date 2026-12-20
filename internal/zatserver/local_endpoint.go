@@ -512,7 +512,11 @@ func (e *endpoint) refreshLocalPosition() (uint64, zat.State, bool) {
 	if bufferMS > 0 {
 		ps = e.play
 	}
+	// A local sink has no transport queue of its own: everything it reports is
+	// already accepted by the device, so it lands in the hardware stage and the
+	// synthesized total matches what the terminal would have reported.
 	e.bufferMS, e.underruns = bufferMS, underruns
+	e.queueMS, e.hwMS = 0, bufferMS
 	state := e.state
 	e.mu.Unlock()
 	// T8: the local sink's fill level stands in for the terminal's first

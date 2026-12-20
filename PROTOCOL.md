@@ -313,8 +313,10 @@ ZAT 帧本身不加密，加密发生在它下面一层：源端按 §5.1 的嗅
 
 // STATUS (sink→source, 每 ~500ms；会话建立前也上报，session_id 为空)
 { "session_id": "s-123", "state": "playing", "pts": 4800000,
-  "buffer_ms": 240, "underruns": 0, "alsa_device": "hw:1,0",
+  "buffer_ms": 240, "queue_ms": 180, "hw_ms": 60, "underruns": 0, "alsa_device": "hw:1,0",
   "pref_device": "hw:1,0", "clock_ppm": 0, "dac_holder_pid": 4242 }
+// `queue_ms` 是已收到但未交给设备的 PCM，`hw_ms` 是设备已接收但未播出的部分，
+// `buffer_ms` 始终是两者之和（旧终端只报 `buffer_ms`，新源按 `queue_ms+hw_ms` 优先）。
 // 热插拔刷新（可选，仅声卡列表变化时携带；旧源忽略未知字段）：
 // { …, "alsa_devices": ["hw:0,0","hw:3,0"],
 //   "alsa_device_info": [{"hw":"hw:0,0","name":"b1"},{"hw":"hw:3,0","name":"AUDIO"}] }
@@ -390,10 +392,14 @@ IDLE ──HELLO──> AUTHENTICATED ──SETUP──> READY ──PLAY──>
 
 ## 8. 缓冲、时钟与播放
 
-- **预缓冲**：终端收到 `PLAY` 后先累积 `prebuffer_ms`（默认 250ms）PCM 再开 ALSA 写入，
-  降低 underrun。缓冲电平在 `STATUS.buffer_ms` 上报。
-- ** pacing**：服务端按曲目采样率 pacing 推送（不一次性灌满），维持终端缓冲在
-  `[prebuffer_ms, prebuffer_ms*3]` 区间；终端缓冲过高时服务端减速（v0.1 用简单水位）。
+- **预缓冲**：终端收到 `PLAY` 后先累积 `prebuffer_ms`（服务端默认 200ms，`SETUP` 可按流覆盖，
+  取不到时回落 `HELLO_ACK` 值）PCM 再开首次 ALSA 写入，降低 underrun；整段曲目短于该目标时
+  按剩余长度放行，软件队列已满时也直接放行，避免卡住控制帧。目标一旦达成即闭锁，队列短暂
+  回落不会二次起播。缓冲电平在 `STATUS.buffer_ms` 上报，并按 `queue_ms` / `hw_ms` 分段。
+- ** pacing**：服务端按曲目采样率 pacing 推送（不一次性灌满），把「终端已报水位 + 上次上报后
+  已发送 − 按终端时钟折算的已消费」合成一个端到端数字，超过 600ms 停发，回落到 540ms 以下才
+  恢复（滞回防振荡）。`STATUS.clock_ppm` 参与折算：终端时钟偏慢时消费估计相应收紧，修正量经
+  死区（10ppm）、增益（0.5）与上限（300ppm）三重约束，漂移小即不动作。
 - **时钟**：PTS 以样本计；终端 ALSA 消费时钟即播放时钟。`STATUS.pts` 为当前已写入
   ALSA 的样本位置。v0.1 单终端不做跨设备同步。
 - **underrun**：ALSA 返回 `-EPIPE` → `snd_pcm_prepare` 恢复，`underruns++`，
@@ -504,7 +510,7 @@ IDLE ──HELLO──> AUTHENTICATED ──SETUP──> READY ──PLAY──>
 | 节点传输观测 | `nodes.zat_tls_mode`（`tls`/`plain`/`unsupported`，空=未上报） | 由 `HELLO.caps.tls` + 该连接实际传输折算；控制台终端列表与安全设置据此显示，`GET /api/v1/settings/zat` 汇总分布 |
 | Android 传输透传 | `ZatStart` 配置的 `zat_tls`/`zat_spki`；`ZatTransport()` 读回 | JNI 符号表只增一个只读导出，APK 无 mDNS/签名通告时按 `auto` + TOFU 起步 |
 | ZAT 证书 | `HIFIHUB_TLS_CERT` + `HIFIHUB_TLS_KEY` | 与控制台同一份材料；任一路径缺失/不可用即回落 `<data>/tls` 自签叶子（`off` 时根本不加载证书） |
-| 预缓冲 | 250 ms | `SETUP.prebuffer_ms` |
+| 预缓冲 | 200 ms | `HELLO_ACK.prebuffer_ms` / `SETUP.prebuffer_ms` |
 | STATUS 周期 | 500 ms | 终端上报 |
 | 保活超时 | 15 s | 无 PING/PONG/STATUS |
 | 音频帧上限 | 64 KiB PCM | 单帧 |

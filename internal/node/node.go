@@ -537,18 +537,22 @@ func (s *Service) Heartbeat(nodeID string, hb Heartbeat, peerIP string) (Heartbe
 	}
 	// Older agents omit build_flavor; keep the last reported value instead of
 	// clearing it on every heartbeat.
+	now := time.Now().Unix()
 	n, err := s.updateNode(nodeID, false, func(tx *sql.Tx, _ domain.Node) (bool, error) {
 		_, err := tx.Exec(`UPDATE nodes SET status=?,last_seen=?,agent_version=?,
 		build_flavor=CASE WHEN ? <> '' THEN ? ELSE build_flavor END,
 		ip=CASE WHEN ? <> '' THEN ? WHEN COALESCE(ip,'')='' THEN ? ELSE ip END,
 		bom_id=?,bom_version=?,playing=?,active_proto=?,dac_holder_pid=?,dac_holder_process=?,
 		cpu=?,mem_mb=?,temp_c=?,agent_cpu=?,agent_mem_mb=? WHERE node_id=?`,
-			domain.NodeOnline, time.Now().Unix(), hb.AgentVersion, hb.BuildFlavor, hb.BuildFlavor,
+			domain.NodeOnline, now, hb.AgentVersion, hb.BuildFlavor, hb.BuildFlavor,
 			stored, stored, fallback,
 			hb.BomID, hb.BomVersion,
 			boolInt(hb.Playing), hb.ActiveProto, hb.DacHolderPID, hb.DacHolderProcess,
 			hb.CPU, hb.MemMB, hb.TempC, hb.AgentCPU, hb.AgentMemMB, nodeID)
-		return false, err
+		if err != nil {
+			return false, err
+		}
+		return false, s.sampleMetrics(tx, nodeID, hb, now)
 	})
 	if err != nil {
 		return res, err

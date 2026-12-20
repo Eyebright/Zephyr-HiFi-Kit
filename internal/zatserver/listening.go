@@ -47,7 +47,15 @@ func (e *endpoint) acceptStatus(st zat.Status, now time.Time) {
 		reportedInfo = slices.Clone(e.caps.ALSADeviceInfo)
 	}
 	if valid {
-		e.pts, e.bufferMS, e.lastStatus, e.sentSince = st.PTS, st.BufferMS, now, 0
+		e.pts = st.PTS
+		// The stage split wins when the terminal publishes it; an older sink only
+		// knows one number, and BufferTotalMS falls back to it.
+		e.queueMS, e.hwMS = max(st.QueueMS, 0), max(st.HwMS, 0)
+		e.bufferMS, e.lastStatus, e.sentSince = st.BufferTotalMS(), now, 0
+		e.clockPPM = st.ClockPPM
+		// A fresh report replaces the estimate the gate was flapping on, so the
+		// next frame decides on current data instead of a stale blocked verdict.
+		e.paceBlocked = false
 		if st.OutputRate > 0 {
 			e.outputRate = st.OutputRate
 		}
@@ -56,7 +64,7 @@ func (e *endpoint) acceptStatus(st zat.Status, now time.Time) {
 	// T8: the first STATUS that reports a non-empty terminal buffer closes the
 	// start-of-play timeline. Mark is first-write-wins and Commit idempotent, so
 	// later reports are free no-ops once the sample exists.
-	if valid && st.BufferMS > 0 {
+	if valid && e.bufferMS > 0 {
 		ps.markFirstBuffered()
 	}
 	e.mu.Unlock()

@@ -148,11 +148,19 @@ type HostAction struct {
 
 // Status is the periodic sink→source report.
 type Status struct {
-	SessionID    string `json:"session_id"`
-	State        string `json:"state"`
-	PTS          uint64 `json:"pts"`
-	BufferMS     int    `json:"buffer_ms"`
-	Underruns    int    `json:"underruns"`
+	SessionID string `json:"session_id"`
+	State     string `json:"state"`
+	PTS       uint64 `json:"pts"`
+	BufferMS  int    `json:"buffer_ms"`
+	Underruns int    `json:"underruns"`
+	// QueueMS and HwMS split BufferMS into the two stages a sink fills before
+	// sound comes out: QueueMS is PCM still sitting in the sink's own software
+	// queue (received, not yet handed to the device), HwMS is what the device
+	// accepted but has not rendered. BufferMS stays the total, so a source that
+	// predates the split still sees one number; a sink that cannot measure the
+	// device side leaves HwMS 0 and reports the queue alone.
+	QueueMS      int    `json:"queue_ms,omitempty"`
+	HwMS         int    `json:"hw_ms,omitempty"`
 	ALSADevice   string `json:"alsa_device"`
 	PrefDevice   string `json:"pref_device,omitempty"`
 	OutputRate   int    `json:"output_rate,omitempty"`
@@ -186,6 +194,16 @@ func (s Status) MarshalJSON() ([]byte, error) {
 		ALSADevices    *[]string     `json:"alsa_devices,omitempty"`
 		ALSADeviceInfo *[]ALSADevice `json:"alsa_device_info,omitempty"`
 	}{alias(s), devices, info})
+}
+
+// BufferTotalMS reconciles a report into the milliseconds of audio the sink
+// still holds. A sink that publishes the stage split wins over the legacy total,
+// which a pre-split build fills with whatever single number it measures.
+func (s Status) BufferTotalMS() int {
+	if s.QueueMS > 0 || s.HwMS > 0 {
+		return s.QueueMS + s.HwMS
+	}
+	return s.BufferMS
 }
 
 // TrackMeta carries now-playing metadata source→sink.

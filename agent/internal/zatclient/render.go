@@ -22,6 +22,9 @@ import (
 const (
 	pcmQueueChunks = 8 // bounded PCM queue: full queue backpressures the source
 	statusEvery    = 500 * time.Millisecond
+	// prebufferPollEvery is how often the render loop re-checks the first-write
+	// gate while it is waiting for the queue to reach PrebufferMS.
+	prebufferPollEvery = 20 * time.Millisecond
 	// Fallback re-enumeration when /proc/asound/cards is unavailable.
 	devRefreshEvery = 60 * time.Second
 )
@@ -87,8 +90,11 @@ type session struct {
 	bytesPerMS  int
 	frameBytes  int
 	prebufferMS int
-	bitPerfect  bool
-	actualRate  int // real output sample rate reported by the player (0 = use setup)
+	// prebufferLatched records that PLAY's prebuffer target was met once, so the
+	// render loop stops gating until the next SETUP or STOP.
+	prebufferLatched bool
+	bitPerfect       bool
+	actualRate       int // real output sample rate reported by the player (0 = use setup)
 
 	// Underrun accounting: livePlayer is the player the render loop currently
 	// owns (nil between open/close), underrunBase accumulates the counts of
@@ -160,10 +166,52 @@ func usbDeviceGone(err error) bool {
 }
 
 func (s *session) bufferMSLocked() int {
-	if s.bytesPerMS <= 0 {
-		return 0
+	queueMS, hwMS := s.bufferSplitLocked()
+	return queueMS + hwMS
+}
+
+// bufferSplitLocked reports the two stages audio sits in before it becomes
+// sound: PCM received but not yet handed to the device, and what the device has
+// accepted but not rendered. Backends without a delay signal report an empty
+// second stage, so the total degrades to what the terminal has always measured
+// rather than guessing at the hardware.
+func (s *session) bufferSplitLocked() (queueMS, hwMS int) {
+	if s.bytesPerMS > 0 {
+		queueMS = int(s.queuedBytes / int64(s.bytesPerMS))
 	}
-	return int(s.queuedBytes / int64(s.bytesPerMS))
+	if dp, ok := s.livePlayer.(player.DelayPlayer); ok {
+		hwMS = max(dp.DelayMS(), 0)
+	}
+	return queueMS, hwMS
+}
+
+// prebufferReadyLocked reports whether the render loop may hand the device its
+// first sample of this session. HELLO_ACK and SETUP both carry the target, so the
+// server can tune it per stream; the latch stays open once the queue has reached
+// it, so a momentary dip never stalls playback into a stutter. A full software
+// queue opens the gate regardless — the read loop is blocked there anyway, so
+// waiting would buy nothing and would keep control frames behind the backlog.
+func (s *session) prebufferReadyLocked() bool {
+	if s.prebufferLatched || s.prebufferMS <= 0 || s.bytesPerMS <= 0 {
+		return true
+	}
+	if len(s.pcmCh) == cap(s.pcmCh) {
+		return true
+	}
+	need := int64(s.prebufferMS) * int64(s.bytesPerMS)
+	// A track shorter than the prebuffer must still start: ask for what exists.
+	if rate := int64(s.setup.Rate); rate > 0 && s.setup.TotalSamples > 0 {
+		if remain := int64(s.setup.TotalSamples) - int64(s.pts); remain > 0 {
+			if remainMS := remain * 1000 / rate; remainMS < int64(s.prebufferMS) {
+				need = remainMS * int64(s.bytesPerMS)
+			}
+		}
+	}
+	if s.queuedBytes < need {
+		return false
+	}
+	s.prebufferLatched = true
+	return true
 }
 
 // adoptPlayer publishes the player the render loop just opened so statusLoop
@@ -234,13 +282,23 @@ func (s *session) publish() {
 func (s *session) renderLoop() {
 	defer close(s.renderDone)
 	var p player.Player
+	// Gating the first write must not put the loop to sleep: nothing else wakes it
+	// when the queue crosses the target, so a waiting gate polls on this ticker.
+	prebufferPoll := time.NewTicker(prebufferPollEvery)
+	defer prebufferPoll.Stop()
 	for {
 		s.mu.Lock()
 		paused := s.paused
+		ready := s.prebufferReadyLocked()
 		s.mu.Unlock()
 		var pcmCh chan audioChunk
+		var pollCh <-chan time.Time
 		if !paused {
-			pcmCh = s.pcmCh
+			if ready {
+				pcmCh = s.pcmCh
+			} else {
+				pollCh = prebufferPoll.C
+			}
 		}
 		select {
 		case <-s.stopRender:
@@ -250,6 +308,8 @@ func (s *session) renderLoop() {
 				s.retirePlayer(p)
 			}
 			return
+		case <-pollCh:
+			// Re-evaluate the prebuffer gate; no work to do here.
 		case cmd := <-s.ctrlCh:
 			switch cmd.kind {
 			case cmdSetup:
@@ -327,6 +387,7 @@ func (s *session) renderLoop() {
 				}
 				s.mu.Lock()
 				s.queuedBytes = 0
+				s.prebufferLatched = false
 				s.mu.Unlock()
 				cmd.ack <- openResult{}
 			}
@@ -606,6 +667,12 @@ func (s *session) handleSetup(ctx context.Context, fr zat.Frame) error {
 	s.actualRate = 0
 	s.detail = ""
 	s.state = zat.StateReady
+	// SETUP re-tunes the first-write target for this stream. A zero keeps the
+	// HELLO_ACK value, which is what a source that never tunes it sends.
+	if su.PrebufferMS > 0 {
+		s.prebufferMS = su.PrebufferMS
+	}
+	s.prebufferLatched = false
 	if su.MQA || su.DoP {
 		s.volume = 100
 	}
@@ -755,9 +822,11 @@ func (s *session) statusLoop(ctx context.Context) {
 			s.mu.Lock()
 			sid := s.sessionID
 			underruns := s.underrunsLocked()
+			queueMS, hwMS := s.bufferSplitLocked()
 			st := zat.Status{
 				SessionID: sid, State: string(s.state), PTS: s.pts,
-				BufferMS: s.bufferMSLocked(), ALSADevice: s.device, OutputRate: s.actualRate,
+				BufferMS: queueMS + hwMS, QueueMS: queueMS, HwMS: hwMS,
+				ALSADevice: s.device, OutputRate: s.actualRate,
 				PrefDevice:  s.c.PreferredDevice(),
 				ALSADevices: hws, ALSADeviceInfo: info, Caps: caps,
 				ClockOffsetNS: s.c.clockSync.Offset(),

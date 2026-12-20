@@ -101,3 +101,22 @@ func TestPersistedExplicitOffSurvivesDefaultChange(t *testing.T) {
 		t.Fatalf("fresh terminal policy = %q, want auto", c.ZATTLS)
 	}
 }
+
+// TestDiscoveryPortOverride asserts the sweep/browse fallback port is env-overridable
+// while an unset or invalid value keeps the conservative 8080 default.
+func TestDiscoveryPortOverride(t *testing.T) {
+	t.Setenv("HIFIHUB_AGENT_DATA_DIR", t.TempDir())
+	if c := Load(); c.DiscoveryPort != 8080 {
+		t.Fatalf("default discovery port = %d, want 8080", c.DiscoveryPort)
+	}
+	t.Setenv("HIFIHUB_AGENT_DISCOVERY_PORT", "9600")
+	if c := Load(); c.DiscoveryPort != 9600 {
+		t.Fatalf("env port = %d, want 9600", c.DiscoveryPort)
+	}
+	for _, bad := range []string{"", "0", "-1", "70000", "abc"} {
+		t.Setenv("HIFIHUB_AGENT_DISCOVERY_PORT", bad)
+		if c := Load(); c.DiscoveryPort != 8080 {
+			t.Fatalf("invalid port %q changed default to %d", bad, c.DiscoveryPort)
+		}
+	}
+}

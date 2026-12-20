@@ -154,3 +154,47 @@ func TestHostActionJSONContract(t *testing.T) {
 		t.Fatalf("power wire shape changed: %s", on)
 	}
 }
+
+// TestStatusBufferStagesJSON pins the split water-level fields: the wire names
+// the source reads to synthesize one end-to-end number, and their absence.
+func TestStatusBufferStagesJSON(t *testing.T) {
+	st := Status{SessionID: "s-1", State: "playing", BufferMS: 420, QueueMS: 300, HwMS: 120}
+	f, err := ControlFrame(TypeStatus, 3, st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wire map[string]any
+	if err := json.Unmarshal(f.Payload, &wire); err != nil {
+		t.Fatal(err)
+	}
+	if wire["queue_ms"] != float64(300) || wire["hw_ms"] != float64(120) {
+		t.Fatalf("stage fields missing: %s", f.Payload)
+	}
+	if wire["buffer_ms"] != float64(420) {
+		t.Fatalf("legacy total must stay on the wire: %s", f.Payload)
+	}
+	var got Status
+	if err := UnmarshalPayload(f.Payload, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.BufferTotalMS() != 420 {
+		t.Fatalf("stage sum disagrees with the total: %d", got.BufferTotalMS())
+	}
+
+	// A sink that only measures one stage keeps publishing buffer_ms alone.
+	legacy := Status{SessionID: "s-1", State: "playing", BufferMS: 240}
+	f, err = ControlFrame(TypeStatus, 4, legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(f.Payload, []byte(`"queue_ms"`)) || bytes.Contains(f.Payload, []byte(`"hw_ms"`)) {
+		t.Fatalf("unmeasured stages must be omitted: %s", f.Payload)
+	}
+	var legacyGot Status
+	if err := UnmarshalPayload(f.Payload, &legacyGot); err != nil {
+		t.Fatal(err)
+	}
+	if legacyGot.BufferTotalMS() != 240 {
+		t.Fatalf("legacy total not carried: %d", legacyGot.BufferTotalMS())
+	}
+}
