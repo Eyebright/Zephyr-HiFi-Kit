@@ -259,7 +259,7 @@ async function settingsRefreshSession(duringAuth = false) {
   const seq = ++SETTINGS.sessionSeq;
   const wasAuthenticated = settingsAdmin();
   try {
-    const session = await api("GET", "/settings/session");
+    const session = await readSession();
     if (seq !== SETTINGS.sessionSeq) return;
     if (!session || !["configured", "authenticated", "can_setup", "secure_context"].every(k => typeof session[k] === "boolean")) throw new Error("管理员会话响应不完整");
     SETTINGS.session = session; SETTINGS.sessionError = "";
@@ -294,6 +294,9 @@ async function settingsAuthenticate(options = {}) {
   const seq = ++SETTINGS.authSeq, epoch = SETTINGS.epoch, view = S.view;
   if (typeof experienceAuthenticationStarted === "function") experienceAuthenticationStarted();
   SETTINGS.sessionSeq++; // Invalidate any pre-login session read.
+  // Drop the shared read too, so an in-flight pre-login answer cannot be handed to a caller
+  // that starts after the login settled.
+  invalidateSessionRead();
   settingsInvalidateMetadata();
   SETTINGS.authBusy = true; settingsPaintSession();
   if (typeof experienceApplyAccess === "function") experienceApplyAccess();
@@ -325,6 +328,9 @@ async function settingsAuthenticate(options = {}) {
 async function settingsLogout() {
   if (SETTINGS.authBusy) return;
   SETTINGS.authSeq++; SETTINGS.sessionSeq++;
+  // The lock starts now, before the logout POST: a session read issued while the page still
+  // believed the operator was an admin must not answer a refresh issued after this point.
+  invalidateSessionRead();
   settingsInvalidateMetadata();
   SETTINGS.authBusy = true;
   SETTINGS.session = SETTINGS.session ? { ...SETTINGS.session, authenticated: false } : null;
@@ -338,6 +344,7 @@ async function settingsLogout() {
     else throw new Error("会话未退出");
   } catch (e) {
     SETTINGS.sessionSeq++; SETTINGS.session = null;
+    invalidateSessionRead();
     SETTINGS.sessionError = "锁定失败，无法确认服务端会话已退出，请重新检查并重试锁定。";
     settingsToast(SETTINGS.sessionError, "err");
   } finally {
@@ -349,6 +356,9 @@ async function settingsFailure(e, target, fallback) {
   if (e.status === 401) {
     SETTINGS.session = null;
     settingsInvalidateMetadata();
+    // A read issued before the 401 may still claim the session is valid; it cannot answer the
+    // refresh that follows.
+    invalidateSessionRead();
     await settingsRefreshSession();
   }
   const message = e.status === 401 ? "管理员会话已失效，请重新解锁后重试。" : e.message || fallback || "操作失败，请重试。";

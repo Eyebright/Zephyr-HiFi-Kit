@@ -18,7 +18,7 @@ function harness() {
     document: { hidden: false, activeElement: null, addEventListener: on, getElementById: () => null, querySelector: s => elements.get(s) || null, querySelectorAll: () => [] },
     navigator: {}, location: { protocol: "http:", host: "localhost" },
     settingsAdmin: () => h.authenticated,
-    experienceSessionChanged: (...args) => h.sessionEvents.push(args),
+    experienceSessionChanged: (...args) => { if (typeof context.terminalCenterSessionChanged === "function") context.terminalCenterSessionChanged(); return h.sessionEvents.push(args); },
     __api: async (method, route, body) => {
       h.calls.push({ method, route, body });
       if (h.override) { const value = await h.override(method, route, body); if (value !== undefined) return value; }
@@ -1589,4 +1589,39 @@ test("an agent that predates agent-logs gets the unsupported note instead of the
   assert.equal(h.run("LOGC.unsupported"), true);
   assert.match(h.drawer.body, /不支持远程取日志/);
   assert.doesNotMatch(h.drawer.body, /unknown command type/);
+});
+
+test("readSession answers overlapping callers from one request and re-reads after it settles", async () => {
+  const h = harness(), gate = deferred();
+  h.override = (_, route) => route === "/settings/session" ? gate.promise : undefined;
+  const pair = h.run("Promise.all([readSession(), tcRefreshAdmin().then(() => TC.admin)])");
+  assert.equal(h.calls.filter(c => c.route === "/settings/session").length, 1, "the second caller joins the in-flight read");
+  gate.resolve({ authenticated: true });
+  assert.equal(JSON.stringify(await pair), '[{"authenticated":true},true]');
+  h.override = null; h.authenticated = false;
+  assert.equal(await h.run("tcRefreshAdmin()"), false, "the settled read is dropped, so the next refresh asks the server again");
+  assert.equal(h.calls.filter(c => c.route === "/settings/session").length, 2);
+});
+
+test("invalidateSessionRead keeps an in-flight pre-flip answer out of the next refresh", async () => {
+  const h = harness(), gate = deferred();
+  h.override = (_, route) => route === "/settings/session" ? gate.promise : undefined;
+  const stale = h.run("readSession()");
+  h.run("invalidateSessionRead()");
+  gate.resolve({ authenticated: true });
+  assert.deepEqual(await stale, { authenticated: true }, "the original caller still gets its own answer");
+  h.override = null; h.authenticated = false;
+  assert.deepEqual(await h.run("readSession()"), { authenticated: false }, "and the next reader refetches instead of reusing the dropped one");
+});
+
+test("a logout broadcast flips the terminal-center copy and the shared reader agrees", async () => {
+  const h = harness(); h.authenticated = true; h.nodes = [h.node("a", "online")];
+  await h.run("refreshTerminalCenter()");
+  assert.equal(h.run("TC.admin"), true);
+  h.authenticated = false; h.sessionEvents.length = 0;
+  h.run("experienceSessionChanged(true)");
+  assert.deepEqual(h.sessionEvents, [[true]], "the broadcast still reaches its original body");
+  assert.equal(h.run("TC.admin"), false, "the terminal-center copy follows the session without waiting for a read");
+  assert.equal(await h.run("tcRefreshAdmin()"), false);
+  assert.equal(h.calls.filter(c => c.route === "/settings/session").length, 2, "the re-read goes through the shared session reader");
 });

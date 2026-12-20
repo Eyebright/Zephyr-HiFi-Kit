@@ -23,8 +23,7 @@ const tcNetworkRuns = (d) => !!(d.dlna || d.airplay);
 // lives here instead of each module keeping its own copy of the same flag.
 async function tcRefreshAdmin() {
   try {
-    const session = await api("GET", "/settings/session");
-    TC.admin = session?.authenticated === true;
+    TC.admin = (await readSession())?.authenticated === true;
   } catch (e) {
     TC.admin = false;
   }
@@ -49,12 +48,12 @@ function tcRolloutLabel(state) {
   return key ? tcT(key) : state || tcT("tcStateUnknown");
 }
 function cleanupTerminalCenter() { TC.epoch++; TC.busy = null; TC.loading = true; tcClearDiscovery(); stopPoll("tc:upgrades"); }
-if (typeof experienceSessionChanged === "function") {
-  const sessionChanged = experienceSessionChanged;
-  experienceSessionChanged = (...args) => {
-    if (!settingsAdmin()) { tcClearDiscovery(); paintTerminalCenter(); }
-    return sessionChanged(...args);
-  };
+// V12: experienceSessionChanged() calls this hook directly instead of this script reassigning
+// the global at load time. The behavior is what the load-time wrapper did: every broadcast that
+// finds no admin session behind it drops the terminal-center copy and repaints, and the call is
+// ordered the same way (clear first, then the original body).
+function terminalCenterSessionChanged() {
+  if (!settingsAdmin()) { tcClearDiscovery(); paintTerminalCenter(); }
 }
 function shellNodes() {
   return `<section id="terminal-center">
@@ -96,7 +95,7 @@ async function refreshPackages() {
   const gone = () => TC.epoch !== epoch || S.view !== "packages";
   const wasAdmin = TC.admin;
   try {
-    const session = await api("GET", "/settings/session");
+    const session = await readSession();
     if (gone()) return;
     TC.admin = session?.authenticated === true;
   } catch (e) {
@@ -577,7 +576,7 @@ async function refreshTerminalCenter(aggregate) {
     const access = TC.discovery;
     let discoveryWork, networkWork;
     TC.aggregated = false;
-    const session = api("GET", "/settings/session").then(value => {
+    const session = readSession().then(value => {
       if (tcHere(root, epoch) && TC.discovery === access) {
         TC.admin = value?.authenticated === true;
         // The map reads discovery on its own slow clock instead of once per repaint.
@@ -1103,7 +1102,7 @@ async function terminalRequireAdmin() {
   const root = $("#terminal-center"), epoch = TC.epoch, access = TC.discovery;
   const current = () => TC.epoch === epoch && TC.discovery === access && (!root || tcHere(root, epoch));
   try {
-    const session = await api("GET", "/settings/session");
+    const session = await readSession();
     if (!current()) return false;
     TC.admin = session?.authenticated === true;
   } catch (e) {

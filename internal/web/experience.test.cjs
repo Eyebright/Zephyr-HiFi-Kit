@@ -1677,3 +1677,21 @@ test("manual install command and Android instructions use the reachable server a
   h.run("WZ.arch='android'");
   assert.doesNotMatch(h.run("installCmd()"), /http:\/\/localhost/, "Android pairing text must not advertise the console origin either");
 });
+
+test("overlapping session refreshes join one read through the shared reader", async () => {
+  const h = harness(profile(3)); h.admin(); await h.run("bootstrapExperience()");
+  h.calls.length = 0;
+  await h.run("Promise.all([settingsRefreshSession(), settingsRefreshSession()])");
+  assert.equal(h.calls.filter(c => c.route === "/settings/session").length, 1, "the second refresh joins the in-flight read");
+  await h.run("settingsRefreshSession()");
+  assert.equal(h.calls.filter(c => c.route === "/settings/session").length, 2, "after it settles the next refresh re-reads the server");
+});
+
+test("logout leaves the settings copy, the experience copy and the shared reader on one answer", async () => {
+  const h = harness(profile(3)); h.admin(); await h.run("bootstrapExperience()");
+  assert.equal(h.run("XP.authenticated"), true);
+  await h.run("settingsLogout()");
+  assert.equal(h.run("settingsAdmin()"), false);
+  assert.equal(h.run("XP.authenticated"), false, "the experience copy flips with the settings copy");
+  assert.equal((await h.run("readSession()")).authenticated, false, "and the shared reader reports the same state");
+});

@@ -282,6 +282,29 @@ async function req(method, path, opt) {
 }
 const api = (method, path, body, opt) => req(method, path, Object.assign(method === "GET" || method === "HEAD" ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body === undefined ? {} : body) }, opt || {}));
 const apiForm = (path, fd, opt) => req("POST", path, Object.assign({ body: fd }, opt || {}));
+// V12 (F3): the admin session answer tells every console surface who is looking, and three copies
+// (the settings card, the experience gate and the terminal center) used to fetch it on their own.
+// The read now runs through one shared single-flight reader, the shape settingsNodesShared() uses
+// for /nodes: overlapping callers join one in-flight GET, and the slot is dropped the moment the
+// request settles, so the next read always sees the server's newest answer. Rejections pass
+// through unchanged so every call site keeps its own conservative fallback; an authentication flip
+// calls the invalidate helper first, which discards an in-flight pre-flip read instead of handing
+// it to a post-flip caller.
+const SHARED_READS = { session: null };
+function sharedRead(kind, path) {
+  if (SHARED_READS[kind]) return SHARED_READS[kind];
+  const read = api("GET", path).then(value => {
+    if (SHARED_READS[kind] === read) SHARED_READS[kind] = null;
+    return value;
+  }, error => {
+    if (SHARED_READS[kind] === read) SHARED_READS[kind] = null;
+    throw error;
+  });
+  SHARED_READS[kind] = read;
+  return read;
+}
+const readSession = () => sharedRead("session", "/settings/session");
+const invalidateSessionRead = () => { SHARED_READS.session = null; };
 async function rootJson(path) {
   const r = await fetch(serverURL(path));
   if (!r.ok) {

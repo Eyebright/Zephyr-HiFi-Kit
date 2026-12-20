@@ -182,6 +182,10 @@ async function bootstrapExperience() {
   }
 }
 function experienceSessionChanged(invalidate = false) {
+  // V12: the terminal center used to wrap this function at load time to keep its admin copy in
+  // step with the session. The explicit hook keeps that behavior without depending on the order
+  // the scripts were loaded in, and it runs first, exactly as the wrapper did.
+  if (typeof terminalCenterSessionChanged === "function") terminalCenterSessionChanged(invalidate);
   const authenticated = settingsAdmin();
   const changed = authenticated !== XP.authenticated;
   if (invalidate || (XP.authenticated && !authenticated)) {
@@ -306,6 +310,7 @@ async function experienceSaveLanguage() {
     settingsToast(XP.languageNotice, "err");
     if (error.status === 401) {
       SETTINGS.session = SETTINGS.session ? { ...SETTINGS.session, authenticated: false } : null;
+      invalidateSessionRead();
       experienceSessionChanged(true); settingsPaintSession();
     }
     return false;
@@ -425,6 +430,7 @@ function experienceFailure(error, target = "onboarding-error") {
   settingsToast(message, "err");
   if (error.status === 401) {
     SETTINGS.session = SETTINGS.session ? { ...SETTINGS.session, authenticated: false } : null;
+    invalidateSessionRead();
     experienceSessionChanged(true); settingsPaintSession(); settingsApplyAccess();
   }
 }
