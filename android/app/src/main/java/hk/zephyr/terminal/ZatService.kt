@@ -9,7 +9,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.media.session.MediaSession
-import android.os.Bundle
 import android.os.IBinder
 import android.os.PowerManager
 
@@ -101,7 +100,6 @@ class ZatService : Service() {
             getString(if (playing) R.string.notif_pause else R.string.notif_play),
             buttonIntent(ACTION_PLAY_PAUSE, 2),
         ).build()
-        val bundle = Bundle().apply { putParcelable(Notification.EXTRA_MEDIA_SESSION, token) }
         return Notification.Builder(this, CHANNEL_ID)
             .setContentTitle(if (session.mediaTitle.isNotEmpty()) session.mediaTitle else getString(R.string.app_name))
             .setContentText(
@@ -128,7 +126,7 @@ class ZatService : Service() {
             )
             .setStyle(
                 Notification.MediaStyle()
-                    .setMediaSession(bundle)
+                    .setMediaSession(token)
                     .setShowActionsInCompactView(0, 1, 2),
             )
             .build()
