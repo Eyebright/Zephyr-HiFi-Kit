@@ -1,6 +1,9 @@
 package web
 
 import (
+	"bytes"
+	"compress/gzip"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -8,6 +11,17 @@ import (
 	"strings"
 	"testing"
 )
+
+func getWith(t *testing.T, h http.Handler, path string, headers map[string]string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, path, nil)
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
 
 func get(t *testing.T, h http.Handler, path string) *httptest.ResponseRecorder {
 	t.Helper()
@@ -236,5 +250,72 @@ func TestConsoleSecurityHeaders(t *testing.T) {
 		if got := rec.Header().Get("Content-Security-Policy"); got != "frame-ancestors 'none'" {
 			t.Fatalf("%s csp: %q", path, got)
 		}
+	}
+}
+
+// TestGzipKeepsContentETag pins the deployment contract: the compression
+// layer may add Content-Encoding and Vary, but the ETag must stay the raw
+// blob's sha256 short hash (ops verifies releases by comparing it), a plain
+// client must get the identical bytes, and a revalidation with If-None-Match
+// must still answer 304 through the gzip wrapper.
+func TestGzipKeepsContentETag(t *testing.T) {
+	plain := Gzip(Handler())
+	rec := getWith(t, Handler(), "/app.js", nil)
+	wantTag := rec.Header().Get("ETag")
+	wantBody := rec.Body.Bytes()
+	if wantTag == "" {
+		t.Fatal("baseline ETag missing")
+	}
+	// Client that announces gzip: encoded body, same ETag, Vary present.
+	gz := getWith(t, plain, "/app.js", map[string]string{"Accept-Encoding": "gzip"})
+	if gz.Code != http.StatusOK {
+		t.Fatalf("gzip status = %d", gz.Code)
+	}
+	if got := gz.Header().Get("Content-Encoding"); got != "gzip" {
+		t.Fatalf("content-encoding = %q, want gzip", got)
+	}
+	if got := gz.Header().Get("ETag"); got != wantTag {
+		t.Fatalf("gzipped ETag = %q, want the raw blob hash %q", got, wantTag)
+	}
+	if got := gz.Header().Get("Vary"); !strings.Contains(got, "Accept-Encoding") {
+		t.Fatalf("vary = %q, must include Accept-Encoding", got)
+	}
+	if gz.Header().Get("Content-Length") != "" {
+		t.Fatal("gzipped response must not advertise the uncompressed Content-Length")
+	}
+	zr, err := gzip.NewReader(bytes.NewReader(gz.Body.Bytes()))
+	if err != nil {
+		t.Fatalf("body is not valid gzip: %v", err)
+	}
+	out, err := io.ReadAll(zr)
+	if err != nil {
+		t.Fatalf("gzip read: %v", err)
+	}
+	if !bytes.Equal(out, wantBody) {
+		t.Fatal("decompressed body differs from the raw asset")
+	}
+	// Client without gzip support: same ETag, plain bytes, still Vary.
+	id := getWith(t, plain, "/app.js", nil)
+	if id.Code != http.StatusOK || id.Header().Get("Content-Encoding") != "" {
+		t.Fatalf("plain client got status %d, encoding %q", id.Code, id.Header().Get("Content-Encoding"))
+	}
+	if id.Header().Get("ETag") != wantTag {
+		t.Fatalf("plain ETag = %q, want %q", id.Header().Get("ETag"), wantTag)
+	}
+	if !bytes.Equal(id.Body.Bytes(), wantBody) {
+		t.Fatal("plain client body differs from the raw asset")
+	}
+	// Conditional revalidation stays a 304 through the wrapper.
+	nm := getWith(t, plain, "/app.js", map[string]string{"Accept-Encoding": "gzip", "If-None-Match": wantTag})
+	if nm.Code != http.StatusNotModified {
+		t.Fatalf("revalidation status = %d, want 304", nm.Code)
+	}
+	// Range reads (covers) must never be compressed.
+	rng := getWith(t, plain, "/favicon.svg", map[string]string{"Accept-Encoding": "gzip", "Range": "bytes=0-8"})
+	if rng.Code != http.StatusPartialContent {
+		t.Fatalf("range status = %d, want 206", rng.Code)
+	}
+	if rng.Header().Get("Content-Encoding") != "" {
+		t.Fatal("range response must not be compressed")
 	}
 }

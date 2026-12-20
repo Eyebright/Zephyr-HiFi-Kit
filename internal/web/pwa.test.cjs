@@ -68,15 +68,17 @@ function workerHarness() {
     },
     async request(url, options = {}, clientId = "page") {
       let intercepted = false, response;
+      const pending = [];
       await self.dispatch("fetch", {
         clientId, resultingClientId: clientId,
         request: {
           url: new URL(url, origin).href, method: "GET", mode: "same-origin",
           destination: "script", credentials: "same-origin", headers: new Headers(), ...options
         },
+        waitUntil(promise) { pending.push(promise); },
         respondWith(promise) { intercepted = true; response = promise; }
       });
-      return { intercepted, response: await response };
+      return { intercepted, response: await response, settled: Promise.all(pending) };
     }
   };
 }
@@ -194,11 +196,11 @@ test("activation cleans only owned snapshots, and only after a complete installa
   assert.equal(await h.caches.has("another-app-shell-v1"), true);
 });
 
-test("network-first navigation and static assets revalidate without partially replacing the snapshot", async () => {
+test("shell stays network-first while assets serve the snapshot and refresh in the background", async () => {
   const h = workerHarness();
   await h.lifecycle("install");
   h.fetch = request => assetResponse(new URL(request.url).pathname, "fresh release");
-  for (const [url, options] of [["/", navigation], ["/index.html", navigation], ["/app.js", {}]]) {
+  for (const [url, options] of [["/", navigation], ["/index.html", navigation]]) {
     const result = await h.request(url, options);
     assert.equal(result.intercepted, true);
     assert.equal(await result.response.text(), "fresh release");
@@ -206,27 +208,40 @@ test("network-first navigation and static assets revalidate without partially re
     // install snapshot forces revalidation.
     assert.equal(h.fetched.at(-1).cache, "default");
   }
+  const asset = await h.request("/app.js", {});
+  assert.equal(await asset.response.text(), "cached:/app.js", "stale-while-revalidate answers from the snapshot");
+  assert.equal(h.fetched.at(-1).cache, "default");
+  await asset.settled;
   const cache = await h.caches.open(h.name);
-  assert.equal(await (await cache.match(origin + "/index.html")).text(), "cached:/index.html");
-  assert.equal(await (await cache.match(origin + "/app.js")).text(), "cached:/app.js");
+  assert.equal(await (await cache.match(origin + "/index.html")).text(), "cached:/index.html",
+    "an asset refresh never rewrites the shell pointer");
+  assert.equal(await (await cache.match(origin + "/app.js")).text(), "fresh release");
+  assert.equal(await (await h.request("/app.js", {})).response.text(), "fresh release", "the next load converges");
   h.fetch = () => { throw new Error("offline"); };
   assert.equal(await (await h.request("/", navigation)).response.text(), "cached:/index.html");
-  assert.equal(await (await h.request("/app.js")).response.text(), "cached:/app.js");
+  assert.equal(await (await h.request("/app.js", { headers: new Headers() })).response.text(), "fresh release");
 });
 
-test("an offline page stays on one snapshot; online or unknown clients never mix in old scripts", async () => {
+test("an offline page stays on one snapshot; ordinary pages ride the snapshot through an outage", async () => {
   const h = workerHarness();
   await h.lifecycle("install");
   await h.request("/", navigation, "online-page");
   h.fetch = () => { throw new Error("intermittent outage"); };
-  assert.equal((await h.request("/app.js", {}, "online-page")).response.type, "error");
-  assert.equal((await h.request("/app.js", {}, "unknown-page")).response.type, "error");
+  // Stale-while-revalidate: a snapshot asset answers even while the network
+  // flaps, so one failed file no longer breaks an online page's scripts.
+  assert.equal(await (await h.request("/app.js", {}, "online-page")).response.text(), "cached:/app.js");
+  assert.equal(await (await h.request("/app.js", {}, "unknown-page")).response.text(), "cached:/app.js");
   assert.equal(await (await h.request("/", navigation, "offline-page")).response.text(), "cached:/index.html");
   h.fetch = request => assetResponse(new URL(request.url).pathname, "new incompatible release");
   const requests = h.fetched.length;
   assert.equal(await (await h.request("/app.js", {}, "offline-page")).response.text(), "cached:/app.js");
   assert.equal(await (await h.request("/style.css", { destination: "style" }, "offline-page")).response.text(), "cached:/style.css");
   assert.equal(h.fetched.length, requests, "offline shell must not switch releases on reconnect");
+  // An ordinary page keeps working on the snapshot and converges after its
+  // background refresh lands.
+  const online = await h.request("/app.js", {}, "online-page");
+  assert.equal(await online.response.text(), "cached:/app.js");
+  await online.settled;
   assert.equal(await (await h.request("/app.js", {}, "online-page")).response.text(), "new incompatible release");
 });
 
