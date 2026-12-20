@@ -174,7 +174,7 @@ test("metadata organization apply requires a usable preview, confirmation and id
   await h.run("ACT['metadata-apply']()");
   assert.deepEqual(posted, [{ confirm: "ORGANIZE", preview_token: "preview-token", skip_unavailable: true }]);
   assert.equal(h.run("SETTINGS.metadataPreview"), null);
-  assert.equal(h.run("SETTINGS.busy.has('maintenance')"), false);
+  assert.equal(h.run("SETTINGS.busy.has('metadata-apply')"), false);
   assert.equal(h.elements.get("#metadata-organization-note").innerHTML, "", "the note clears with the preview");
 
   h.run("SETTINGS.metadataPreview={count:2,estimated_albums:1,unavailable:0,preview_token:'clean-token'}");
@@ -227,7 +227,7 @@ test("late metadata preview cannot restore data after logout, session loss or vi
     pending.resolve(response({ count: 2, estimated_albums: 1, unavailable: 0, preview_token: "stale-token" }));
     await old;
     assert.equal(h.run("SETTINGS.metadataPreview"), null, change);
-    assert.equal(h.run("SETTINGS.busy.has('maintenance')"), false, change);
+    assert.equal(h.run("SETTINGS.busy.has('metadata-preview')"), false, change);
   }
 });
 
@@ -278,7 +278,7 @@ test("clearing play history confirms first and only ever hides rows", async () =
   };
   await h.run("ACT['settings-history-clear']()");
   assert.deepEqual(h.calls.filter(c => c.route === "/api/v1/history"), [{ method: "DELETE", route: "/api/v1/history" }], "the clear rides the admin DELETE, not a row delete");
-  assert.equal(h.run("SETTINGS.busy.has('maintenance')"), false);
+  assert.equal(h.run("SETTINGS.busy.has('history-clear')"), false);
 });
 
 test("damaged-tag repair confirms before it writes and posts the REPAIR token", async () => {
@@ -298,7 +298,7 @@ test("damaged-tag repair confirms before it writes and posts the REPAIR token", 
   };
   await h.run("ACT['text-repair-apply']()");
   assert.deepEqual(posted, [{ confirm: "REPAIR" }]);
-  assert.equal(h.run("SETTINGS.busy.has('maintenance')"), false);
+  assert.equal(h.run("SETTINGS.busy.has('text-repair-apply')"), false);
 });
 
 test("damaged-tag repair does not write while an endpoint is playing", async () => {
@@ -339,11 +339,15 @@ test("authorization is last and removed account/protocol sections fall back safe
   assert.equal(h.run("SETTINGS.section"), "profile", "the retired playback section falls back to profile");
   h.open("authorization");
   assert.doesNotMatch(h.html, /play-auth-host|remote-auth-card/, "遥控设备列表 moved to the device list, so settings keeps no second entry");
+  assert.doesNotMatch(h.run("settingsSectionShell('authorization')"), /id="connect-card"/, "the connect card moved out of the last section");
+  h.open("profile");
+  assert.match(h.run("settingsSectionShell('profile')"), /^<section class="card" id="connect-card"/, "the connect card leads the first section");
+  assert.ok(h.html.indexOf('id="connect-card"') < h.html.indexOf('id="settings-content-authorization"'), "the connect card renders before the authorization block");
   assert.equal(h.calls.length, 0);
 });
 
 test("the connect-info card reads the console TLS facts and offers one-click copy", async () => {
-  const h = harness(); h.open("authorization");
+  const h = harness(); h.open("profile");
   assert.match(h.html, /解锁管理员后查看服务端接入地址/, "a locked visit keeps the card but not the addresses");
   assert.equal(h.calls.length, 0, "the locked card reads nothing");
   h.run("SETTINGS.session={configured:true,authenticated:true,secure_context:true}; window.toasts=[]; toast=m=>{window.toasts.push(m)}; copyText=async t=>{window.copied=t;return true}");
@@ -361,11 +365,12 @@ test("the connect-info card reads the console TLS facts and offers one-click cop
   await h.run(`ACT["connect-copy"]({kind:"https://hifi.local:8443"})`);
   assert.equal(h.run("window.copied"), "https://hifi.local:8443");
   assert.equal(JSON.stringify(h.run("window.toasts")), JSON.stringify(["已复制接入地址。"]));
-  assert.equal(h.run("SETTINGS_SECTION_LOADERS.authorization.length"), 2, "the block reads keys and connect addresses together");
+  assert.equal(h.run("SETTINGS_SECTION_LOADERS.profile.length"), 2, "the profile block reads the admin profile and connect addresses");
+  assert.equal(h.run("SETTINGS_SECTION_LOADERS.authorization.length"), 1, "authorization keeps only its key reader");
 });
 
 test("a failing connect-address read stays inside the card", async () => {
-  const h = harness(); h.open("authorization");
+  const h = harness(); h.open("profile");
   h.run("SETTINGS.session={configured:true,authenticated:true,secure_context:true};toast=()=>{}");
   h.fetchHandler = () => { throw new Error("network down"); };
   await h.run("settingsRefreshConnect()");
@@ -383,7 +388,7 @@ const connectTLS = route => {
 const connectAdmin = h => h.run("SETTINGS.session={configured:true,authenticated:true,secure_context:true};toast=()=>{}");
 
 test("the connect-info card prints its leading address as a scan code", async () => {
-  const h = harness({ qr: true }); h.open("authorization");
+  const h = harness({ qr: true }); h.open("profile");
   connectAdmin(h);
   h.fetchHandler = connectTLS;
   await h.run("settingsRefreshConnect()");
@@ -400,7 +405,7 @@ test("the connect-info card prints its leading address as a scan code", async ()
 });
 
 test("the connect card drops the plate when it cannot encode the address", async () => {
-  const bare = harness(); bare.open("authorization");
+  const bare = harness(); bare.open("profile");
   connectAdmin(bare);
   bare.fetchHandler = connectTLS;
   await bare.run("settingsRefreshConnect()");
@@ -408,7 +413,7 @@ test("the connect card drops the plate when it cannot encode the address", async
   assert.match(body, /https:\/\/hifi\.local:8443/, "the addresses stay listed without the encoder");
   assert.doesNotMatch(body, /connect-qr|qr-frame/);
 
-  const h = harness({ qr: true }); h.open("authorization");
+  const h = harness({ qr: true }); h.open("profile");
   connectAdmin(h);
   // The address in use leads the list, so an oversized one has to come from there.
   h.run('location.hostname = "living-room-music-server-0123456789.lab.example.com";');
@@ -424,7 +429,7 @@ test("the connect plate says what it does in every console language", async () =
   assert.match(css, /\.connect-qr \{[^}]*width: fit-content/, "the plate shrinks to the code, not to the row");
   assert.match(css, /\.connect-qr \.qr-svg \{[^}]*width: min\(/, "and stays inside a phone screen");
   for (const locale of ["zh-CN", "zh-TW", "en"]) {
-    const h = harness({ qr: true }); h.open("authorization");
+    const h = harness({ qr: true }); h.open("profile");
     connectAdmin(h);
     h.run(`I18n.setPreference(${JSON.stringify(locale)})`);
     h.fetchHandler = connectTLS;
@@ -709,6 +714,21 @@ test("music source actions fold behind a more menu without losing the danger clu
   assert.match(folded, /data-legacy="lib-unmount"/);
   assert.equal((folded.match(/class="btn danger sm"/g) || []).length, 2);
   assert.match(folded, /<span class="settings-source-danger">/);
+});
+
+// Regression: an English comment block inside the template used to leak into the DOM,
+// leaving an unmatched <details> that wrapped the action row.
+test("music source markup leaks neither template comments nor an unexpected details menu", () => {
+  const h = harness(); h.open("folders");
+  h.run("SETTINGS.session={authenticated:true};SETTINGS.mounts=[{id:'a',kind:'local',target:'D:/Music',share:'Music',status:'mounted'}];settingsPaintSources()");
+  const html = h.elements.get("#settings-sources").innerHTML;
+  assert.doesNotMatch(html, /\/\/\s*S1/);
+  const region = html.split('class="settings-source-actions">')[1].split('id="scan-prog-')[0];
+  const beforeMenu = region.split('<details class="settings-source-more">')[0];
+  assert.doesNotMatch(beforeMenu, /<details/);
+  assert.equal((beforeMenu.match(/<\/details>/g) || []).length, 0);
+  assert.equal((region.match(/<details/g) || []).length, 1, "only the intentional more menu opens");
+  assert.equal((region.match(/<\/details>/g) || []).length, 1);
 });
 
 // The row is a two-state switch with a required interval, rendered only once the
@@ -1691,7 +1711,7 @@ test("the cover fill card re-queues missing albums and rolls back online covers"
   };
   await h.run("settingsRefreshMaintenance(() => true)");
   const panel = () => h.elements.get("#settings-cover-fill-body").innerHTML;
-  assert.match(panel(), /在线补图已开启/, "the status line reads the online flag");
+  assert.match(panel(), /在线补全已开启/, "the status line reads the online flag");
   assert.match(panel(), /扫描后自动补全/, "the status line reads the auto-fill flag");
   assert.doesNotMatch(panel(), /Deezer 兜底已开启/, "a disabled fallback is not listed");
   assert.match(panel(), /42/, "the missing count is shown");
@@ -1703,7 +1723,7 @@ test("the cover fill card re-queues missing albums and rolls back online covers"
   await h.run("ACT['settings-cover-fill-run']()");
   assert.deepEqual(posts, ["fill"], "the fill button posts once");
   assert.equal(h.run("SETTINGS.maintenance.cover_fill.albums_missing"), 0, "the missing count drops to zero after enqueue");
-  assert.equal(h.run("SETTINGS.busy.has('cover-fill')"), false, "the busy flag is released after the fill");
+  assert.equal(h.run("SETTINGS.busy.has('cover-fill-run')"), false, "the busy flag is released after the fill");
 
   // The rollback previews, confirms, then posts; a cancelled confirm stops the write.
   h.run("confirmDlg=async()=>false");
@@ -1712,8 +1732,9 @@ test("the cover fill card re-queues missing albums and rolls back online covers"
   h.run("confirmDlg=async()=>true");
   await h.run("ACT['settings-cover-fill-reset']()");
   assert.deepEqual(posts, ["fill", "reset"], "a confirmed reset posts once");
-  assert.equal(h.run("SETTINGS.maintenance.cover_fill.online_covers"), 0, "the online cover count drops after rollback");
-  assert.equal(h.run("SETTINGS.busy.has('cover-fill')"), false, "the busy flag is released after the reset");
+  assert.equal(h.run("SETTINGS.maintenance.cover_fill.online_covers"), 0, "the online cover count refreshes from the server after rollback");
+  assert.equal(h.calls.filter(c => c.route === "/api/v1/settings/maintenance").length, 2, "the rollback re-reads the full maintenance status");
+  assert.equal(h.run("SETTINGS.busy.has('cover-fill-reset')"), false, "the busy flag is released after the reset");
 });
 
 // S3 rebalance: five steady tiles on the surface, the four bookkeeping counters folded
@@ -1730,7 +1751,7 @@ test("the cover fill card folds bookkeeping counters and shows the fill paramete
   const [surface, folded] = panel.split('<details class="settings-advanced settings-cover-fill-details">');
   assert.ok(folded.includes("</details>"), "the bookkeeping tiles sit behind a details row");
   assert.match(folded, /^<summary>详情<\/summary>/);
-  for (const label of ["待补专辑", "已入队", "正在处理", "等待中", "在线封面"]) assert.match(surface, new RegExp("<span>" + label + "</span>"), label + " stays on the surface");
+  for (const label of ["待补专辑", "已入队", "正在处理", "待重试", "在线封面"]) assert.match(surface, new RegExp("<span>" + label + "</span>"), label + " stays on the surface");
   for (const label of ["手动标记", "已解决", "已禁用", "已审阅"]) {
     assert.doesNotMatch(surface, new RegExp("<span>" + label + "</span>"), label + " is folded away");
     assert.match(folded, new RegExp("<span>" + label + "</span>"), label + " stays readable inside");
@@ -1773,6 +1794,69 @@ test("the cover fill card speaks every console language", async () => {
     }
     if (locale === "zh-TW") assert.match(panel, /封面補全|線上封面/);
   }
+});
+
+test("the cover fill card draws the running pass progress and polls only while active", async () => {
+  const h = harness(); h.open("maintenance");
+  h.run("SETTINGS.session={authenticated:true};toast=()=>{};__intervals=[];setInterval=(fn,ms)=>{__intervals.push(ms);return 42;};clearInterval=()=>{};");
+  const counts = { mounts: 1, history: 1, covers: 10, audit: 1, covers_bytes: 0, covers_orphan: 0, covers_missing: 10, lyrics: 0, lyrics_bytes: 0, lyrics_synced: 0 };
+  let coverFill = {
+    ...coverFillStatus, queued: 4, running: 1,
+    pass: { running: true, total: 8, processed: 3, resolved: 2, local: 1, manual: 0, pending: 1, disabled: 0, started_at: 1700000000, finished_at: 0 }
+  };
+  h.fetchHandler = route => {
+    if (route === "/api/v1/settings/maintenance") return response({ counts, cover_fill: coverFill });
+    throw new Error("unexpected progress request " + route);
+  };
+  await h.run("settingsRefreshMaintenance(() => true)");
+  let panel = h.elements.get("#settings-cover-fill-body").innerHTML;
+  assert.match(panel, /<div class="scan-bar" role="progressbar" aria-label="本轮封面补全进度" aria-valuemin="0" aria-valuemax="8" aria-valuenow="3"><span style="width:38%"><\/span><\/div>/, "the pass renders a labelled progress bar");
+  assert.match(panel, /本轮已处理 3 \/ 8 · 已解决 2 · 待重试 1/, "the pass counters are spelled out");
+  assert.equal(h.run("polls.has('view:cover-fill')"), true, "an active queue keeps the status polling");
+  assert.ok(h.run("__intervals").some(ms => ms >= 2000 && ms <= 3000), "polling runs every 2-3 seconds");
+
+  // The finished pass stays on screen, but an idle queue stops the poll.
+  coverFill = { ...coverFill, queued: 0, running: 0, pass: { ...coverFill.pass, running: false, finished_at: 1700000010 } };
+  await h.run("settingsRefreshMaintenance(() => true)");
+  assert.equal(h.run("polls.has('view:cover-fill')"), false, "an idle queue stops the poll");
+  assert.match(h.elements.get("#settings-cover-fill-body").innerHTML, /本轮已处理 3 \/ 8/, "the last pass stays readable");
+
+  // A running pass is enough to keep polling even when the queue counts are still zero.
+  coverFill = { ...coverFill, queued: 0, running: 0, pass: { ...coverFill.pass, running: true } };
+  await h.run("settingsRefreshMaintenance(() => true)");
+  assert.equal(h.run("polls.has('view:cover-fill')"), true, "pass.running counts as active");
+  h.run("SETTINGS.section='profile'; settingsSyncCoverFillPoll()");
+  assert.equal(h.run("polls.has('view:cover-fill')"), false, "leaving the maintenance block stops the poll");
+
+  // Before the server knows how many jobs are due, the bar reports indeterminate progress.
+  h.run("SETTINGS.section='maintenance'; SETTINGS.maintenance.cover_fill={...SETTINGS.maintenance.cover_fill, pass:{running:true,total:0,processed:0,resolved:0,local:0,manual:0,pending:0,disabled:0,started_at:1,finished_at:0}}; settingsPaintCoverFill()");
+  const indet = h.elements.get("#settings-cover-fill-body").innerHTML;
+  assert.match(indet, /class="scan-bar indet" role="progressbar" aria-label="本轮封面补全进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="正在处理"/, "an unknown total renders as indeterminate");
+
+  // An older server that does not report a pass renders no progress bar.
+  h.run("SETTINGS.maintenance.cover_fill={...SETTINGS.maintenance.cover_fill, pass: undefined}; settingsPaintCoverFill()");
+  assert.doesNotMatch(h.elements.get("#settings-cover-fill-body").innerHTML, /role="progressbar"/, "a missing pass keeps the card usable");
+});
+
+test("maintenance actions track separate busy tasks and swap their labels", () => {
+  const h = harness(); h.run("SETTINGS.session={authenticated:true}"); h.open("maintenance");
+  h.run("SETTINGS.busy.add('metadata-preview')");
+  let shell = h.run("settingsMaintenanceShell()");
+  assert.match(shell, /data-act="metadata-preview"[^>]*data-settings-task="metadata-preview"[^>]*disabled>/, "the running preview locks itself");
+  assert.match(shell, /data-act="metadata-preview"[\s\S]*?正在预览…/, "the running button shows its busy label");
+  assert.match(shell, /data-act="settings-backup"[^>]*data-settings-task="settings-backup"[^>]*>/, "an unrelated action stays enabled");
+  assert.doesNotMatch(shell, /data-act="settings-backup"[^>]*disabled/, "one task no longer greys every action");
+  assert.match(shell, /data-act="text-repair-apply"[^>]*data-settings-task="text-repair-apply"[^>]*>/, "each repair action has its own task");
+
+  h.run("SETTINGS.busy.add('settings-backup')");
+  shell = h.run("settingsMaintenanceShell()");
+  assert.match(shell, /data-act="settings-backup"[\s\S]*?正在备份…/, "the busy label replaces the idle one");
+  assert.match(shell, /data-act="settings-backup"[^>]*data-settings-task="settings-backup"/);
+  assert.match(h.run('settingsButton("x","立即补全封面",{task:"t",busyLabel:"正在入队…"})'), /data-idle="立即补全封面" data-busy="正在入队…"/, "busy labels travel on the button for later repaints");
+  h.run("I18n.setPreference('en')");
+  const en = h.run('settingsButton("x","立即补全封面",{task:"t",busyLabel:"正在入队…"})');
+  assert.doesNotMatch(en, /[\u3400-\u9fff]/, "both labels are translated so an English console stays clean");
+  assert.match(en, /data-idle="Fill covers now" data-busy="Enqueuing…"/, "the attributes carry the translated pair");
 });
 
 // The maintenance section used to mix three subjects into one grid. The overview now answers only
@@ -1826,7 +1910,7 @@ test("the cover card reports art usage and owns the orphan cleanup", async () =>
   assert.match(covers, /<span>孤立封面<\/span><strong>7<\/strong>/, "the orphan count stays with the cleaner");
   assert.match(covers, /<span>封面文件缺失<\/span><strong>21<\/strong>/, "missing files join the cover picture");
   assert.match(covers, /data-act="settings-cleanup" data-kind="orphan-covers"/, "the cleanup acts on orphan covers only");
-  assert.match(h.elements.get("#settings-cover-fill-body").innerHTML, /<h4>在线补全<\/h4>/, "the fill block sits under its own heading");
+  assert.match(h.elements.get("#settings-cover-fill-body").innerHTML, /<h4>封面在线补全<\/h4>/, "the fill block sits under its own heading");
 });
 
 test("the lyrics card splits cached sources and tolerates an older server", async () => {
@@ -1950,12 +2034,12 @@ test("the lyrics card previews a clear and writes only the confirmed scope", asy
   await h.run("ACT['settings-lyrics-clear']({ kind: 'online' })");
   assert.deepEqual(posts, [], "a cancelled confirm sends no write");
   assert.ok(h.calls.some(c => c.route.startsWith("/api/v1/settings/maintenance/lyrics-preview")), "but it did ask for the preview");
-  assert.equal(h.run("SETTINGS.busy.has('lyrics-clear')"), false, "the card is interactive again");
+  assert.equal(h.run("SETTINGS.busy.has('lyrics-clear-online')"), false, "the card is interactive again");
 
   h.run("confirmDlg=async()=>true");
   await h.run("ACT['settings-lyrics-clear']({ kind: 'online' })");
   assert.deepEqual(posts, ["online"], "a confirmed clear posts its own scope once");
-  assert.equal(h.run("SETTINGS.busy.has('lyrics-clear')"), false, "and releases the card afterwards");
+  assert.equal(h.run("SETTINGS.busy.has('lyrics-clear-online')"), false, "and releases the card afterwards");
   assert.ok(h.run("TOASTS").some(t => t.startsWith("已清理")), "the toast reports the deleted rows");
   assert.equal(h.calls.filter(c => c.route === "/api/v1/settings/maintenance").length, 2, "the card re-reads the stats it changed");
 
@@ -1988,7 +2072,7 @@ test("a failed lyrics clear reports itself inside the card", async () => {
   await h.run("settingsRefreshMaintenance(() => true)");
   await h.run("ACT['settings-lyrics-clear']({ kind: 'all' })");
   assert.match(h.elements.get("#settings-lyrics-error").innerHTML, /歌词缓存清理失败/, "the card carries its own failure line");
-  assert.equal(h.run("SETTINGS.busy.has('lyrics-clear')"), false, "the buttons come back for a retry");
+  assert.equal(h.run("SETTINGS.busy.has('lyrics-clear-all')"), false, "the buttons come back for a retry");
   assert.match(h.elements.get("#settings-lyrics-body").innerHTML, /清空全部歌词缓存…/, "and the label is no longer the in-progress one");
 });
 

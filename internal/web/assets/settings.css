@@ -200,11 +200,11 @@
 .settings-advanced[open] > summary { color: var(--gold); }
 .settings-advanced .f-hint { margin: 2px 0 8px; }
 
-/* Live scan progress inside a music-source row. */
-.settings-scan-prog:empty { display: none; }
-.settings-scan-prog .scan-bar { height: 6px; border-radius: 4px; background: var(--soft); border: 1px solid var(--line); overflow: hidden; margin: 8px 0 4px; }
-.settings-scan-prog .scan-bar > span { display: block; height: 100%; background: linear-gradient(90deg, var(--amber), var(--gold)); transition: width .4s; }
-.settings-scan-prog .scan-bar.indet > span { width: 35% !important; animation: scan-indet 1.1s ease-in-out infinite alternate; }
+/* Live scan and cover-fill progress bars. */
+.settings-scan-prog:empty, .settings-cover-fill-progress:empty { display: none; }
+.settings-scan-prog .scan-bar, .settings-cover-fill-progress .scan-bar { height: 6px; border-radius: 4px; background: var(--soft); border: 1px solid var(--line); overflow: hidden; margin: 8px 0 4px; }
+.settings-scan-prog .scan-bar > span, .settings-cover-fill-progress .scan-bar > span { display: block; height: 100%; background: linear-gradient(90deg, var(--amber), var(--gold)); transition: width .4s; }
+.settings-scan-prog .scan-bar.indet > span, .settings-cover-fill-progress .scan-bar.indet > span { width: 35% !important; animation: scan-indet 1.1s ease-in-out infinite alternate; }
 @keyframes scan-indet { from { margin-left: 0; } to { margin-left: 65%; } }
 
 /* 接入信息卡：一行一个可达地址，右侧跟随复制按钮。 */

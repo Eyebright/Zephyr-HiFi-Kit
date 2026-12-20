@@ -261,6 +261,9 @@ type Service struct {
 	coverMB   *coverart.MusicBrainz
 	coverCAA  *coverart.Archive
 	coverWake chan struct{}
+	// coverPass is the live (or last finished) cover fill pass, kept in memory only.
+	coverPassMu sync.Mutex
+	coverPass   CoverFillPass
 	// allowedRoots restricts which server-side directories may be added as
 	// local music sources. An empty list means any absolute path is accepted.
 	allowedRoots []string

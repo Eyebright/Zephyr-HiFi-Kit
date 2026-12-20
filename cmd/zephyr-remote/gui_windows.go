@@ -432,11 +432,11 @@ func launcherLocale() string {
 func discoveryNote() string {
 	switch launcherLocale() {
 	case "zh-TW":
-		return "沒有發現伺服器，可在下方手動輸入位址。也可以在電腦瀏覽器打開管理控制台：設定 → 授權資訊 → 「怎麼連線」卡列出了所有可訪問位址與配對 QR Code。"
+		return "沒有發現伺服器，可在下方手動輸入位址。也可以在電腦瀏覽器打開管理控制台：設定 → 管理員與偏好 → 「怎麼連線」卡列出了所有可訪問位址與配對 QR Code。"
 	case "en":
-		return "No Zephyr server found. Type an address below, or open the console in a browser on this machine: Settings, Licensing, the How to connect card lists every reachable address with a pairing QR code."
+		return "No Zephyr server found. Type an address below, or open the console in a browser on this machine: Settings, Administrator & preferences, the How to connect card lists every reachable address with a pairing QR code."
 	default:
-		return "没有发现服务器，可在下方手动输入地址。也可以在电脑浏览器打开管理控制台：设置 → 授权信息 → 「怎么连接」卡列出了全部可访问地址与配对二维码。"
+		return "没有发现服务器，可在下方手动输入地址。也可以在电脑浏览器打开管理控制台：设置 → 管理员与偏好 → 「怎么连接」卡列出了全部可访问地址与配对二维码。"
 	}
 }
 
