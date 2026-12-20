@@ -389,6 +389,12 @@ func (s *Service) TestMount(ctx context.Context, id string) (Mount, error) {
 		}
 		return m, ctx.Err()
 	}
+	if m.Kind == kindBaidu {
+		if err := s.probeBaidu(ctx, m); err != nil {
+			return m, err
+		}
+		return m, ctx.Err()
+	}
 	if m.Kind != "local" && m.Status != StatusMounted {
 		return m, ErrNotMounted
 	}

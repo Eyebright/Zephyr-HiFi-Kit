@@ -60,6 +60,21 @@ type oauthToken struct {
 	ExpiresAt    int64  `json:"expires_at"`
 }
 
+// fresh reports whether the access token can be used without a proactive
+// refresh. Older stored blobs have no expires_at (zero): their access token may
+// still be valid for weeks, so it is used first and refreshed only after the
+// API rejects it instead of forcing a refresh (and rotating the refresh token)
+// on every single call.
+func (t oauthToken) fresh(now time.Time) bool {
+	if t.AccessToken == "" {
+		return false
+	}
+	if t.ExpiresAt <= 0 {
+		return true
+	}
+	return t.ExpiresAt > now.Add(baiduTokenRefreshMargin).Unix()
+}
+
 // baiduClient implements RemoteClient for Baidu Pan.
 type baiduClient struct {
 	mu       sync.Mutex
@@ -174,9 +189,21 @@ func baiduTokenRequest(ctx context.Context, params url.Values) (oauthToken, erro
 func (o *baiduClient) ensureToken(ctx context.Context) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if o.token.ExpiresAt > time.Now().Add(baiduTokenRefreshMargin).Unix() {
+	if o.token.fresh(time.Now()) {
 		return nil
 	}
+	return o.refreshLocked(ctx)
+}
+
+// refreshToken forces a refresh regardless of the local expiry, used when the
+// API rejects an access token whose expiry was unknown.
+func (o *baiduClient) refreshToken(ctx context.Context) error {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.refreshLocked(ctx)
+}
+
+func (o *baiduClient) refreshLocked(ctx context.Context) error {
 	tok, err := baiduRefreshToken(ctx, o.token.RefreshToken)
 	if err != nil {
 		return err
@@ -188,6 +215,27 @@ func (o *baiduClient) ensureToken(ctx context.Context) error {
 	}
 	o.token = tok
 	return nil
+}
+
+// baiduAuthFailure reports whether err is an authentication rejection rather
+// than a transport or permission error, so callers can refresh and retry once.
+func baiduAuthFailure(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	for _, needle := range []string{"errno 31045", "returned 401", "invalid_token", "invalid_grant", "token expired"} {
+		if strings.Contains(msg, needle) {
+			return true
+		}
+	}
+	return false
+}
+
+func (o *baiduClient) accessToken() string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.token.AccessToken
 }
 
 // currentToken returns the access token, refreshing first if needed.
@@ -224,18 +272,32 @@ func (o *baiduClient) List(ctx context.Context, dir string) ([]RemoteEntry, erro
 	if err := o.ensureToken(ctx); err != nil {
 		return nil, err
 	}
+	entries, err := o.listPages(ctx, dir)
+	if err != nil && baiduAuthFailure(err) {
+		// The access token may have expired without a stored expiry (legacy
+		// credential blob): refresh once and retry before asking to reauthorise.
+		if rerr := o.refreshToken(ctx); rerr != nil {
+			return nil, rerr
+		}
+		return o.listPages(ctx, dir)
+	}
+	return entries, err
+}
+
+func (o *baiduClient) listPages(ctx context.Context, dir string) ([]RemoteEntry, error) {
 	absDir := baiduAbsPath(dir)
+	token := o.accessToken()
 	var all []RemoteEntry
 	start := 0
 	for page := 0; page < baiduMaxListPages; page++ {
 		params := url.Values{
-			"method":     {"list"},
-			"access_token": {o.token.AccessToken},
-			"dir":        {absDir},
-			"limit":      {fmt.Sprintf("%d", baiduListLimit)},
-			"start":      {fmt.Sprintf("%d", start)},
-			"order":      {"name"},
-			"order_type": {"asc"},
+			"method":       {"list"},
+			"access_token": {token},
+			"dir":          {absDir},
+			"limit":        {fmt.Sprintf("%d", baiduListLimit)},
+			"start":        {fmt.Sprintf("%d", start)},
+			"order":        {"name"},
+			"order_type":   {"asc"},
 		}
 		u := baiduAPIBase + "/xpan/file?" + params.Encode()
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
@@ -341,7 +403,7 @@ func (o *baiduClient) Open(ctx context.Context, p string) (RemoteObject, error) 
 	absPath := baiduAbsPath(p)
 	metaParams := url.Values{
 		"method":       {"metas"},
-		"access_token": {o.token.AccessToken},
+		"access_token": {o.accessToken()},
 		"fsids":        {fmt.Sprintf("[%q", absPath) + "]"},
 		"dlink":        {"1"},
 	}
@@ -388,7 +450,7 @@ func (o *baiduClient) Open(ctx context.Context, p string) (RemoteObject, error) 
 	if dlink == "" {
 		dlParams := url.Values{
 			"method":       {"download"},
-			"access_token": {o.token.AccessToken},
+			"access_token": {o.accessToken()},
 			"fsid":         {fmt.Sprintf("%d", info.FsID)},
 		}
 		u := baiduAPIBase + "/xpan/multimedia?" + dlParams.Encode()
@@ -594,6 +656,14 @@ func (s *Service) mountedBaidu(m Mount) (RemoteClient, error) {
 // operation that refreshed the token already succeeded, and the next call will simply
 // refresh again — a wasted round trip, not a broken play.
 func (s *Service) saveBaiduToken(mountID string, rc RemoteClient) {
+	s.sourceMu.Lock()
+	defer s.sourceMu.Unlock()
+	s.saveBaiduTokenLocked(mountID, rc)
+}
+
+// saveBaiduTokenLocked is saveBaiduToken for callers that already hold sourceMu
+// (Mount and TestMount run the probe under that lock).
+func (s *Service) saveBaiduTokenLocked(mountID string, rc RemoteClient) {
 	bc, ok := rc.(*baiduClient)
 	if !ok {
 		return
@@ -606,8 +676,6 @@ func (s *Service) saveBaiduToken(mountID string, rc RemoteClient) {
 	if err != nil {
 		return
 	}
-	s.sourceMu.Lock()
-	defer s.sourceMu.Unlock()
 	m, err := s.GetMount(mountID)
 	if err != nil || m.Kind != kindBaidu {
 		return
@@ -620,15 +688,20 @@ func (s *Service) saveBaiduToken(mountID string, rc RemoteClient) {
 }
 
 // probeBaidu verifies the stored token works by listing the root folder.
+// Listing "" is the root: Stat("") used to pass path.Dir("") == "." to the
+// API, which asks Baidu for "/." and is rejected with errno -7. The caller
+// holds sourceMu (see Mount and TestMount), so the refreshed token is written
+// back with the lock-free saver.
 func (s *Service) probeBaidu(ctx context.Context, m Mount) error {
 	client, err := s.mountedBaidu(m)
 	if err != nil {
 		return err
 	}
 	defer client.Close()
+	defer s.saveBaiduTokenLocked(m.ID, client)
 	probeCtx, cancel := context.WithTimeout(ctx, remoteProbeTimeout)
 	defer cancel()
-	if _, err := client.Stat(probeCtx, ""); err != nil {
+	if _, err := client.List(probeCtx, ""); err != nil {
 		return err
 	}
 	return nil
@@ -643,13 +716,18 @@ func baiduDetail(err error) string {
 		return err.Error()
 	}
 	msg := err.Error()
-	if strings.Contains(msg, "token") || strings.Contains(msg, "401") {
-		return "百度网盘授权已过期，请重新授权"
+	lower := strings.ToLower(msg)
+	for _, needle := range []string{"connection", "dial", "timeout", "deadline exceeded", "no such host", "network is unreachable", "eof"} {
+		if strings.Contains(lower, needle) {
+			return "无法连接百度网盘，请检查网络"
+		}
 	}
-	if strings.Contains(msg, "connection") || strings.Contains(msg, "dial") {
-		return "无法连接百度网盘，请检查网络"
+	for _, needle := range []string{"invalid_grant", "invalid_token", "token expired", "token error", "missing access_token", "missing refresh token", "returned 401", "errno 31045", "unauthorized"} {
+		if strings.Contains(lower, needle) {
+			return "百度网盘授权已过期，请重新授权"
+		}
 	}
-	if strings.Contains(msg, "errno") {
+	if strings.Contains(lower, "errno") {
 		return "百度网盘返回错误：" + msg
 	}
 	return msg
@@ -673,6 +751,16 @@ func BaiduExchangeCode(ctx context.Context, code, redirectURI string) (OAuthToke
 // BaiduNewClient creates a Baidu client from tokens.
 func BaiduNewClient(tok OAuthToken) (RemoteClient, error) {
 	return baiduNewClient(tok)
+}
+
+// BaiduClientToken returns the client's current token blob, including any
+// refresh performed during a browse so the caller can persist it.
+func BaiduClientToken(rc RemoteClient) (OAuthToken, bool) {
+	bc, ok := rc.(*baiduClient)
+	if !ok {
+		return OAuthToken{}, false
+	}
+	return bc.Token(), true
 }
 
 // BaiduDetail is the exported form of baiduDetail.

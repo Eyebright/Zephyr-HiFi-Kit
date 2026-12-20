@@ -1890,3 +1890,76 @@ test("a missing baidu callback outlives the server wait and names the listener",
     assert.equal(h.run("SETTINGS.busy.has('baidu:auth')"), false, locale);
   }
 });
+
+test("reauthorizing a baidu source updates its token and remounts without re-entering app details", async () => {
+  const h = harness();
+  h.elements.set("#baidu-err", { innerHTML: "" });
+  h.run(`SETTINGS.session={authenticated:true};
+    SETTINGS.mounts=[{id:"mnt-1",kind:"baidu",host:"acct",remote_path:"apps/Music",share:"MUSIC",text_encoding:"gbk",status:"error"}];
+    CLOSED=0; REFRESHED=0; OPENED=null; TOASTS=[];
+    toast=(m,k)=>TOASTS.push([m,k]);
+    openModal=(title,body,foot)=>{ modalSeq++; OPENED={title,body,foot}; };
+    setModalBody=()=>{}; setModalFoot=()=>{};
+    closeModal=()=>{CLOSED++}; refreshSettings=async()=>{REFRESHED++};
+    window.open=()=>null; setInterval=()=>1; clearInterval=()=>{}; setTimeout=(fn,ms)=>{ if(ms===120000) fn(); return 1; }`);
+  h.run(`settingsBaiduOpenReauth("mnt-1")`);
+  const opened = h.run("OPENED");
+  assert.match(opened.title, /重新授权百度网盘/);
+  assert.doesNotMatch(opened.body, /wz-steps/);
+  assert.match(opened.foot, /更新授权并重新挂载/);
+  assert.match(opened.foot, /data-act="settings-baidu-reauth-save"[^>]*data-settings-blocked="true"[^>]*disabled/);
+  assert.equal(h.run("SETTINGS_BAUDU.reauthId"), "mnt-1");
+  assert.equal(h.run("SETTINGS_BAUDU.selected"), "/apps/Music");
+  assert.equal(h.run("SETTINGS_BAUDU.name"), "MUSIC");
+  assert.equal(h.run("SETTINGS_BAUDU.encoding"), "gbk");
+
+  const requested = [];
+  h.fetchHandler = (route, opts = {}) => {
+    const method = opts.method || "GET";
+    requested.push({ method, route, body: opts.body ? JSON.parse(opts.body) : null });
+    if (route === "/api/v1/mounts/baidu/auth") return response({ auth_url: "https://open.baidu.com/connect?", redirect_uri: "http://zephyr.local:18931/callback" });
+    if (route === "/api/v1/mounts/baidu/token") return response({ ok: true, access_token: "new-at", refresh_token: "new-rt", expires_at: 1234567890, account: "acct2" });
+    if (method === "PATCH" && route === "/api/v1/mounts/mnt-1") return response({ id: "mnt-1" });
+    if (method === "POST" && route === "/api/v1/mounts/mnt-1/mount") return response({ id: "mnt-1", status: "mounted" });
+    throw new Error("unexpected request " + method + " " + route);
+  };
+  await h.run("settingsBaiduAuth()");
+  assert.deepEqual(requested.map(r => r.method + " " + r.route), [
+    "POST /api/v1/mounts/baidu/auth",
+    "POST /api/v1/mounts/baidu/token",
+    "PATCH /api/v1/mounts/mnt-1",
+    "POST /api/v1/mounts/mnt-1/mount"
+  ]);
+  const patch = requested[2].body;
+  assert.equal(patch.kind, "baidu");
+  assert.equal(patch.host, "acct");
+  assert.equal(patch.remote_path, "apps/Music");
+  assert.equal(patch.share, "MUSIC");
+  assert.equal(patch.text_encoding, "gbk");
+  assert.deepEqual(JSON.parse(patch.password), { access_token: "new-at", refresh_token: "new-rt", expires_at: 1234567890 });
+  assert.equal(h.run("SETTINGS_BAUDU.account"), "acct2");
+  assert.equal(h.run("CLOSED"), 1);
+  assert.equal(h.run("REFRESHED"), 1);
+  assert.equal(h.elements.get("#baidu-err").innerHTML, "");
+  assert.match(JSON.stringify(h.run("TOASTS")), /已重新挂载/);
+});
+
+test("a baidu browse response hands back a refreshed token and expiry", async () => {
+  const h = harness();
+  h.elements.set("#baidu-err", { innerHTML: "" });
+  h.run(`SETTINGS.session={authenticated:true};
+    setModalBody=()=>{}; setModalFoot=()=>{};
+    Object.assign(SETTINGS_BAUDU,{access_token:"old-at",refresh_token:"old-rt",expires_at:111,step:2});`);
+  let sent = null;
+  h.fetchHandler = (route, opts = {}) => {
+    assert.equal(route, "/api/v1/mounts/baidu/browse");
+    sent = JSON.parse(opts.body);
+    return response({ ok: true, access_token: "fresh-at", refresh_token: "fresh-rt", expires_at: 222333444, path: "/", parent: null, entries: [], truncated: false });
+  };
+  await h.run('settingsBaiduBrowse("")');
+  assert.deepEqual(sent, { access_token: "old-at", refresh_token: "old-rt", expires_at: 111, dir: "/" });
+  assert.equal(h.run("SETTINGS_BAUDU.access_token"), "fresh-at");
+  assert.equal(h.run("SETTINGS_BAUDU.refresh_token"), "fresh-rt");
+  assert.equal(h.run("SETTINGS_BAUDU.expires_at"), 222333444);
+  assert.equal(h.run("SETTINGS_BAUDU.step"), 2);
+});

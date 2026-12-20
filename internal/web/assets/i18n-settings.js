@@ -701,5 +701,17 @@ const SETTINGS_I18N_ENTRIES = {
   "尚未授权": ["尚未授權", "Not authorized yet"],
   "正在授权…": ["正在授權…", "Authorizing…"],
   "请在列表里选择一个文件夹。": ["請在清單中選擇一個資料夾。", "Pick a folder from the list."],
+  "重新授权": ["重新授權", "Re-authorize"],
+  "重新授权百度网盘": ["重新授權百度網盤", "Re-authorize Baidu Netdisk"],
+  "更新授权并重新挂载": ["更新授權並重新掛載", "Update authorization and remount"],
+  "正在更新…": ["正在更新…", "Updating…"],
+  "将为现有百度网盘音乐源更新授权令牌并重新挂载，原有目录、索引与扫描设置保持不变。": ["將為現有百度網盤音樂來源更新授權權杖並重新掛載，原有目錄、索引與掃描設定保持不變。", "Updates the authorization token and remounts the existing Baidu Netdisk source. Its folder, index and scan settings stay unchanged."],
+  "授权成功，正在更新音乐源授权…": ["授權成功，正在更新音樂來源授權…", "Authorization succeeded. Updating the music source…"],
+  "授权尚未完成，请先登录百度账号。": ["授權尚未完成，請先登入百度帳號。", "Authorization is not complete. Sign in to your Baidu account first."],
+  "更新授权未返回确认，请刷新后重试。": ["更新授權未傳回確認，請重新整理後重試。", "Updating authorization did not return a confirmation. Refresh and try again."],
+  "更新授权后未收到挂载结果，请刷新后重试。": ["更新授權後未收到掛載結果，請重新整理後重試。", "No mount result was returned after updating authorization. Refresh and try again."],
+  "百度网盘授权已更新，音乐源已重新挂载。": ["百度網盤授權已更新，音樂來源已重新掛載。", "Baidu Netdisk authorization updated and the music source remounted."],
+  "授权已保存，但重新挂载失败：{detail}": ["授權已儲存，但重新掛載失敗：{detail}", "Authorization saved, but remounting failed: {detail}"],
+  "请检查网络后重试。": ["請檢查網路後重試。", "Check the network and try again."],
 };
 I18n.register("settings", Object.fromEntries(Object.entries(SETTINGS_I18N_ENTRIES).map(([source, translations]) => [source, [source, ...translations]])));

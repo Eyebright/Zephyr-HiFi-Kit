@@ -664,7 +664,7 @@ function settingsPaintSources() {
       <div class="settings-source-actions">${settingsButton("settings-mount-action", scanning ? "扫描中…" : "更新扫描", { ...options, icon: "refresh", legacy: "lib-scan", blocked: scanning || !mounted })}
         ${settingsButton("settings-mount-action", "重新读取全部文件…", { ...options, legacy: "lib-scan-full", blocked: scanning || !mounted })}
         ${settingsButton("settings-mount-action", archived ? "重新连接" : mounted ? local ? "停用目录" : "卸载共享" : local ? "启用目录" : "挂载共享", { ...options, legacy: mounted ? "lib-unmount" : "lib-mount" })}
-        ${settingsButton("settings-mount-test", "连接检测", { ...options, blocked: scanning || (!local && !mounted) })}${settingsButton("settings-mount-edit", "编辑源", { ...options, icon: "edit" })}
+        ${baidu && !archived ? settingsButton("settings-mount-reauth", "重新授权", { ...options }) : ""}${settingsButton("settings-mount-test", "连接检测", { ...options, blocked: scanning || (!local && !dav && !baidu && !mounted) })}${settingsButton("settings-mount-edit", "编辑源", { ...options, icon: "edit" })}
         <span class="settings-source-danger">${archived ? "" : settingsButton("settings-mount-action", "移除并保留索引…", { ...options, legacy: "lib-archive" })}${settingsButton("settings-mount-action", "删除该源及其索引…", { ...options, legacy: "lib-delete", className: "danger sm" })}</span></div><div id="scan-prog-${esc(m.id)}" class="settings-scan-prog" role="status"></div><div class="settings-test-result" data-settings-test-result="${esc(m.id)}" role="status"></div></article>`;
   }).join("")}</div>`;
   if (SETTINGS.scanWatch && SETTINGS.scanProgress) settingsPaintScanProg(SETTINGS.scanWatch, SETTINGS.scanProgress);
@@ -1217,13 +1217,13 @@ async function settingsDavSave() {
 const BAIDU_STEPS = ["授权", "浏览目录", "保存为音乐源"];
 const BAIDU_ENCODINGS = [["auto", "自动（推荐）"], ["utf-8", "UTF-8"], ["gbk", "简体中文（GBK）"]];
 const SETTINGS_BAUDU = {
-  seq: 0, step: 1, account: "", access_token: "", refresh_token: "",
-  dir: "", parent: "", entries: [], truncated: false, selected: "", name: "", encoding: "auto"
+  seq: 0, step: 1, account: "", access_token: "", refresh_token: "", expires_at: 0,
+  dir: "", parent: "", entries: [], truncated: false, selected: "", name: "", encoding: "auto", reauthId: ""
 };
 function settingsBaiduReset() {
   Object.assign(SETTINGS_BAUDU, {
-    step: 1, account: "", access_token: "", refresh_token: "",
-    dir: "", parent: "", entries: [], truncated: false, selected: "", name: "", encoding: "auto"
+    step: 1, account: "", access_token: "", refresh_token: "", expires_at: 0,
+    dir: "", parent: "", entries: [], truncated: false, selected: "", name: "", encoding: "auto", reauthId: ""
   });
 }
 function settingsBaiduBody() {
@@ -1238,11 +1238,11 @@ function settingsBaiduSteps() {
 }
 function settingsBaiduAuthBody() {
   const state = SETTINGS_BAUDU;
-  const authorized = !!state.access_token;
-  return settingsHTML`<div id="baidu-err" role="status" aria-live="polite"></div>${settingsBaiduSteps()}
-    <div class="banner info">${icon("cloud", 15)}<span>${esc(settingsT("百度网盘通过 OAuth 授权访问，服务端不会存储你的百度登录密码。"))}</span></div>
+  const authorized = !!state.access_token, reauth = !!state.reauthId;
+  return settingsHTML`<div id="baidu-err" role="status" aria-live="polite"></div>${reauth ? "" : settingsBaiduSteps()}
+    <div class="banner info">${icon("cloud", 15)}<span>${esc(settingsT(reauth ? "将为现有百度网盘音乐源更新授权令牌并重新挂载，原有目录、索引与扫描设置保持不变。" : "百度网盘通过 OAuth 授权访问，服务端不会存储你的百度登录密码。"))}</span></div>
     <div class="field mt8"><label>${esc(settingsT("百度账号"))}</label><div class="mono">${authorized ? esc(state.account || "已授权") : esc(settingsT("尚未授权"))}</div></div>
-    ${authorized ? settingsHTML`<div class="banner info mt8">${icon("check", 15)}<span>${esc(settingsT("授权成功，请点击下一步浏览网盘目录。"))}</span></div>` : ""}`;
+    ${authorized ? settingsHTML`<div class="banner info mt8">${icon("check", 15)}<span>${esc(settingsT(reauth ? "授权成功，正在更新音乐源授权…" : "授权成功，请点击下一步浏览网盘目录。"))}</span></div>` : ""}`;
 }
 function settingsBaiduBrowseBody() {
   const state = SETTINGS_BAUDU;
@@ -1269,6 +1269,10 @@ function settingsBaiduReviewBody() {
 function settingsBaiduFoot() {
   const state = SETTINGS_BAUDU, cancel = settingsButton("settings-baidu-cancel", "取消", { className: "ghost" }), spacer = `<div class="spacer"></div>`;
   if (state.step === 1) {
+    if (state.reauthId) {
+      const busy = SETTINGS.busy.has("baidu:auth") || SETTINGS.busy.has("baidu:save");
+      return settingsHTML`${cancel}${spacer}${settingsButton("settings-baidu-auth", SETTINGS.busy.has("baidu:auth") ? "正在授权…" : "授权登录百度", { admin: true, task: "baidu:auth", className: state.access_token ? "" : "primary" })}${settingsButton("settings-baidu-reauth-save", SETTINGS.busy.has("baidu:save") ? "正在更新…" : "更新授权并重新挂载", { admin: true, task: "baidu:save", className: "primary", icon: "check", blocked: !state.access_token || busy })}`;
+    }
     return settingsHTML`${cancel}${spacer}${settingsButton("settings-baidu-auth", SETTINGS.busy.has("baidu:auth") ? "正在授权…" : "授权登录百度", { admin: true, task: "baidu:auth", className: "primary" })}${settingsButton("settings-baidu-next", "下一步 · 浏览目录", { admin: true, className: "primary", task: "baidu:next", blocked: !state.access_token })}`;
   }
   if (state.step === 2) {
@@ -1281,6 +1285,23 @@ function settingsBaiduOpen() {
   settingsBaiduReset();
   SETTINGS_BAUDU.seq += 1;
   openModal(settingsHTML`${icon("cloud", 18)} 添加百度网盘`, settingsBaiduBody(), settingsBaiduFoot(), {
+    narrow: true, onClose: () => { SETTINGS_BAUDU.seq += 1; }
+  });
+}
+function settingsBaiduOpenReauth(id) {
+  if (!settingsRequireAdmin()) return;
+  const mount = SETTINGS.mounts.find(m => m.id === id);
+  if (!mount || settingsMountKind(mount) !== "baidu") return;
+  settingsBaiduReset();
+  SETTINGS_BAUDU.seq += 1;
+  Object.assign(SETTINGS_BAUDU, {
+    reauthId: id,
+    account: mount.host || "",
+    selected: settingsDavNormPath(mount.remote_path || "/") || "/",
+    name: mount.share || "",
+    encoding: mount.text_encoding || "auto"
+  });
+  openModal(settingsHTML`${icon("cloud", 18)} ${esc(settingsT("重新授权百度网盘"))}`, settingsBaiduBody(), settingsBaiduFoot(), {
     narrow: true, onClose: () => { SETTINGS_BAUDU.seq += 1; }
   });
 }
@@ -1371,11 +1392,13 @@ async function settingsBaiduAuth() {
     setModalFoot(settingsBaiduFoot()); return;
   }
   Object.assign(SETTINGS_BAUDU, {
-    account: tokenResult.account || "百度网盘用户",
+    account: tokenResult.account || SETTINGS_BAUDU.account || "百度网盘用户",
     access_token: tokenResult.access_token,
-    refresh_token: tokenResult.refresh_token || ""
+    refresh_token: tokenResult.refresh_token || "",
+    expires_at: Number(tokenResult.expires_at) > 0 ? Number(tokenResult.expires_at) : 0
   });
   settingsBaiduPaint();
+  if (SETTINGS_BAUDU.reauthId) { await settingsBaiduReauthSave(); return; }
   settingsToast("百度网盘授权成功，请选择要索引的文件夹。", "ok");
 }
 async function settingsBaiduBrowse(dir) {
@@ -1389,11 +1412,19 @@ async function settingsBaiduBrowse(dir) {
     listing = await api("POST", "/mounts/baidu/browse", {
       access_token: SETTINGS_BAUDU.access_token,
       refresh_token: SETTINGS_BAUDU.refresh_token,
+      expires_at: Number(SETTINGS_BAUDU.expires_at) || 0,
       dir: path
     });
   } catch (e) { failure = e; }
   SETTINGS.busy.delete("baidu:browse");
   if (!live()) return;
+  if (listing && listing.access_token) {
+    Object.assign(SETTINGS_BAUDU, {
+      access_token: listing.access_token,
+      refresh_token: listing.refresh_token || SETTINGS_BAUDU.refresh_token,
+      expires_at: Number(listing.expires_at) > 0 ? Number(listing.expires_at) : 0
+    });
+  }
   settingsBaiduPaint();
   if (failure) { await settingsFailure(failure, "baidu-err"); return; }
   if (!listing || !Array.isArray(listing.entries)) { settingsError("baidu-err", "目录列表读取失败，请重试或换一个子目录。"); return; }
@@ -1426,7 +1457,9 @@ async function settingsBaiduSave() {
   const seq = SETTINGS_BAUDU.seq, modal = modalSeq;
   const live = () => seq === SETTINGS_BAUDU.seq && modal === modalSeq;
   // The credential is the OAuth token JSON, sealed by the server.
-  const tokenJSON = JSON.stringify({ access_token: SETTINGS_BAUDU.access_token, refresh_token: SETTINGS_BAUDU.refresh_token });
+  const token = { access_token: SETTINGS_BAUDU.access_token, refresh_token: SETTINGS_BAUDU.refresh_token };
+  if (Number(SETTINGS_BAUDU.expires_at) > 0) token.expires_at = Number(SETTINGS_BAUDU.expires_at);
+  const tokenJSON = JSON.stringify(token);
   const body = {
     kind: "baidu", host: SETTINGS_BAUDU.account, remote_path: chosen,
     password: tokenJSON, share: SETTINGS_BAUDU.name,
@@ -1442,6 +1475,50 @@ async function settingsBaiduSave() {
   settingsToast(created?.reused ? "同一百度网盘目录已经添加过，已复用现有音乐源与索引。" : "百度网盘音乐源已添加，请先挂载再更新扫描。", "ok");
   closeModal();
   await refreshSettings();
+}
+async function settingsBaiduReauthSave() {
+  const state = SETTINGS_BAUDU;
+  if (SETTINGS.busy.has("baidu:save") || !settingsRequireAdmin()) return;
+  const id = state.reauthId;
+  const mount = SETTINGS.mounts.find(m => m.id === id);
+  if (!mount || !state.access_token) {
+    settingsError("baidu-err", "授权尚未完成，请先登录百度账号。");
+    settingsBaiduPaint();
+    return;
+  }
+  const seq = state.seq, modal = modalSeq;
+  const live = () => seq === SETTINGS_BAUDU.seq && modal === modalSeq;
+  const token = { access_token: state.access_token, refresh_token: state.refresh_token };
+  if (Number(state.expires_at) > 0) token.expires_at = Number(state.expires_at);
+  const tokenJSON = JSON.stringify(token);
+  // The folder identity is fixed for an existing source; only the credential changes.
+  const body = {
+    kind: "baidu", host: mount.host, remote_path: mount.remote_path || "/",
+    share: mount.share || "", password: tokenJSON,
+    text_encoding: mount.text_encoding || "auto"
+  };
+  let updated = null, mounted = null, failure = null;
+  SETTINGS.busy.add("baidu:save"); settingsBaiduPaint();
+  try {
+    updated = await api("PATCH", `/mounts/${enc(id)}`, body);
+    if (!updated || updated.id !== id) throw new Error("更新授权未返回确认，请刷新后重试。");
+    mounted = await api("POST", `/mounts/${enc(id)}/mount`, {});
+  } catch (e) { failure = e; }
+  SETTINGS.busy.delete("baidu:save");
+  if (!live()) return;
+  if (failure) { await settingsFailure(failure, "baidu-err"); settingsBaiduPaint(); return; }
+  if (!mounted || mounted.id !== id) {
+    settingsError("baidu-err", "更新授权后未收到挂载结果，请刷新后重试。");
+    settingsBaiduPaint(); return;
+  }
+  if (mounted.status === "mounted") {
+    settingsToast("百度网盘授权已更新，音乐源已重新挂载。", "ok");
+    closeModal();
+    await refreshSettings();
+    return;
+  }
+  settingsError("baidu-err", settingsT("授权已保存，但重新挂载失败：{detail}", { detail: mounted.detail || settingsT("请检查网络后重试。") }));
+  settingsBaiduPaint();
 }
 
 function settingsAboutShell() {
@@ -1981,8 +2058,10 @@ Object.assign(ACT, {
   "settings-baidu-enter": ds => settingsBaiduBrowse(ds.path),
   "settings-baidu-pick": ds => settingsBaiduPick(ds.path),
   "settings-baidu-save": () => settingsBaiduSave(),
+  "settings-baidu-reauth-save": () => settingsBaiduReauthSave(),
   "settings-baidu-cancel": () => closeModal(),
   "settings-mount-action": ds => settingsMountAction(ds),
+  "settings-mount-reauth": ds => settingsBaiduOpenReauth(ds.id),
   "settings-volume-mount": ds => settingsVolumeAction(ds.id, "mount", "U 盘已挂载并添加为音乐源，正在扫描。"),
   "settings-volume-ignore": ds => settingsVolumeAction(ds.id, "ignore", "已忽略该 U 盘，再次插入不会提示。"),
   "settings-volume-unignore": ds => settingsVolumeAction(ds.id, "unignore", "已恢复该 U 盘的确认提示。"),

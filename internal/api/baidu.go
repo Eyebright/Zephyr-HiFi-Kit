@@ -74,6 +74,7 @@ type baiduTokenResponse struct {
 	Account      string `json:"account"`
 	AccessToken  string `json:"access_token"`
 	RefreshToken string `json:"refresh_token"`
+	ExpiresAt    int64  `json:"expires_at"`
 }
 
 func (a *API) baiduToken(w http.ResponseWriter, r *http.Request) {
@@ -139,6 +140,7 @@ func (a *API) baiduToken(w http.ResponseWriter, r *http.Request) {
 		Account:      account,
 		AccessToken:  tok.AccessToken,
 		RefreshToken: tok.RefreshToken,
+		ExpiresAt:    tok.ExpiresAt,
 	})
 }
 
@@ -147,7 +149,19 @@ func (a *API) baiduToken(w http.ResponseWriter, r *http.Request) {
 type baiduBrowseRequest struct {
 	AccessToken  string `json:"access_token"`
 	RefreshToken string `json:"refresh_token"`
+	ExpiresAt    int64  `json:"expires_at"`
 	Dir          string `json:"dir"`
+}
+
+// baiduBrowseResponse echoes the (possibly refreshed) token so the picker can
+// persist it when saving the source instead of letting the next call refresh
+// again and rotate the refresh token.
+type baiduBrowseResponse struct {
+	OK bool `json:"ok"`
+	library.RemoteListing
+	AccessToken  string `json:"access_token,omitempty"`
+	RefreshToken string `json:"refresh_token,omitempty"`
+	ExpiresAt    int64  `json:"expires_at,omitempty"`
 }
 
 func (a *API) baiduBrowse(w http.ResponseWriter, r *http.Request) {
@@ -165,6 +179,7 @@ func (a *API) baiduBrowse(w http.ResponseWriter, r *http.Request) {
 	tok := library.OAuthToken{
 		AccessToken:  req.AccessToken,
 		RefreshToken: req.RefreshToken,
+		ExpiresAt:    req.ExpiresAt,
 	}
 	client, err := library.BaiduNewClient(tok)
 	if err != nil {
@@ -177,7 +192,13 @@ func (a *API) baiduBrowse(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, "baidu_browse_failed", library.BaiduDetail(err), "")
 		return
 	}
-	writeJSON(w, http.StatusOK, remoteListingBody{OK: true, RemoteListing: listing})
+	resp := baiduBrowseResponse{OK: true, RemoteListing: listing}
+	if cur, ok := library.BaiduClientToken(client); ok {
+		resp.AccessToken = cur.AccessToken
+		resp.RefreshToken = cur.RefreshToken
+		resp.ExpiresAt = cur.ExpiresAt
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // randomState generates a CSRF token for the OAuth flow.
