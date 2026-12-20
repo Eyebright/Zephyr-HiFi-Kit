@@ -604,6 +604,45 @@ test("server update version is inserted as text, not HTML", async () => {
   assert.doesNotMatch(html, /<img src=x/);
 });
 
+test("the fleet table tags each in-flight row with its upgrade stage", () => {
+  const h = harness(); h.open("about");
+  h.elements.set("#upd-fleet", { innerHTML: "" });
+  h.run(`S.search=''; S.nodes=[{node_id:'n1',alias:'客厅'},{node_id:'n2',alias:'书房'},{node_id:'n3',alias:'卧室'}];
+    S.upd.fleet={target:'0.99',ring:1,ring_size:3,policy:{max_attempts:3},counts:{},nodes:[
+      {node_id:'n1',current:'0.98',target:'0.99',state:'upgrading',stage:'download',attempts:1},
+      {node_id:'n2',current:'0.98',target:'0.99',state:'upgrading',stage:'suspended_stage',attempts:1},
+      {node_id:'n3',current:'0.99',target:'0.99',state:'converged',attempts:0}]};
+    paintUpdateFleet()`);
+  const html = h.elements.get("#upd-fleet").innerHTML;
+  for (const [stage, label] of [["download", "下载中"], ["verify", "校验中"], ["dpkg", "安装中"], ["restart", "重启中"]]) {
+    assert.equal(h.run(`fleetStageBadge(${JSON.stringify(stage)})`), `<span class="badge ${stage === "restart" ? "warn" : "info"}">${label}</span>`);
+  }
+  // An unrecognized stage is never leaked as a raw machine token; a converged row has none.
+  assert.equal(h.run("fleetStageBadge('suspended_stage')"), "");
+  assert.equal(h.run("fleetStageBadge('')"), "");
+  assert.match(html, /badge info">下载中/);
+  assert.equal((html.match(/badge (?:info|warn)">?(?:下载中|校验中|安装中|重启中)/g) || []).length, 1);
+  h.run("I18n.setPreference('en'); paintUpdateFleet()");
+  assert.match(h.elements.get("#upd-fleet").innerHTML, /badge info">Downloading/);
+});
+
+test("an android row points at the published version awaiting user confirmation", () => {
+  const h = harness(); h.open("about");
+  h.elements.set("#upd-fleet", { innerHTML: "" });
+  h.run(`S.search=''; S.nodes=[{node_id:'a1',alias:'手机'}];
+    S.upd.fleet={target:'0.99',counts:{},policy:{},nodes:[{node_id:'a1',current:'0.97',target:'0.99',state:'await_confirm',available_version:'0.99',attempts:0}]};
+    paintUpdateFleet()`);
+  const html = h.elements.get("#upd-fleet").innerHTML;
+  assert.match(html, /badge gold">待用户确认/);
+  assert.match(html, /已发布 0\.99，等待用户在终端确认/);
+  assert.doesNotMatch(html, /await_confirm/);
+  // Without a published package there is nothing to confirm, so no version line is invented.
+  assert.equal(h.run(`fleetAwaitLine({state:'await_confirm',available_version:''})`), "");
+  assert.equal(h.run(`fleetAwaitLine({state:'upgrading',available_version:'0.99'})`), "");
+  h.run("I18n.setPreference('en'); paintUpdateFleet()");
+  assert.match(h.elements.get("#upd-fleet").innerHTML, /Published 0\.99; waiting for the user/);
+});
+
 test("late update status cannot update a departed or newly rendered about page", async () => {
   for (const returnToAbout of [false, true]) {
     const h = harness(); h.open("about");

@@ -3343,7 +3343,16 @@ const UPD_STATE_ZH = {
 };
 const FLEET_STATE_ZH = {
   get converged() { return [appT("m616"), "ok"]; }, get pending() { return [appT("m617"), "info"]; }, get upgrading() { return [appT("m613"), "info"]; },
-  get waiting_idle() { return [appT("m014"), "warn"]; }, get suspended() { return [appT("m026"), "err"]; }, get unsupported() { return [appT("m618"), "muted"]; }, get offline() { return [appT("m004"), "muted"]; }
+  get waiting_idle() { return [appT("m014"), "warn"]; }, get suspended() { return [appT("m026"), "err"]; }, get unsupported() { return [appT("m618"), "muted"]; }, get offline() { return [appT("m004"), "muted"]; },
+  // Android terminals are never pushed: the operator publishes an APK and the user
+  // confirms it in-app, so convergence reports an await rather than an upgrade step.
+  get await_confirm() { return [appT("m1027"), "gold"]; }
+};
+// The four agent-upgrade steps carried on NodeUpdateState.stage. Only shown while a
+// command is in flight, so a converged row stays a single badge.
+const FLEET_STAGE_ZH = {
+  get download() { return [appT("m1023"), "info"]; }, get verify() { return [appT("m1024"), "info"]; },
+  get dpkg() { return [appT("m1025"), "info"]; }, get restart() { return [appT("m1026"), "warn"]; }
 };
 function updStateBadge(st) {
   const s = st && st.state;
@@ -3352,6 +3361,13 @@ function updStateBadge(st) {
   return badge(x[0], x[1]);
 }
 function fleetStateBadge(s) { const x = FLEET_STATE_ZH[s] || [s || appT("m617"), "muted"]; return badge(x[0], x[1]); }
+function fleetStageBadge(s) { const x = FLEET_STAGE_ZH[s]; return x ? badge(x[0], x[1]) : ""; }
+// The Android row has no push to show progress on, so it names the published package the
+// user still has to confirm on the device instead of the server-side detail string.
+function fleetAwaitLine(r) {
+  return r.state === "await_confirm" && r.available_version
+    ? `<div class="sub">${esc(appT("m1028", { version: r.available_version }))}</div>` : "";
+}
 async function refreshUpdate() {
   const root = $("#upd-body"), scope = root && root.dataset.updateScope;
   if (!root || !["server", "fleet"].includes(scope) || S.upd.busy) return;
@@ -3481,7 +3497,7 @@ function paintUpdateFleet() {
       return `<tr>
         <td><button class="btn ghost xs" data-act="node-open" data-id="${esc(r.node_id)}">${esc(alias)}</button><div class="sub mono">${esc(shortId(r.node_id))}${n && n.arch ? " · " + esc(n.arch) : ""}</div></td>
         <td class="mono nowrap">${same ? `<span class="txt-ok">${esc(r.current)}</span>` : `${esc(r.current || "—")} <span class="vf-mini">→</span> <span class="txt-gold">${esc(r.target || "—")}</span>`}</td>
-        <td>${fleetStateBadge(r.state)}</td>
+        <td>${fleetStateBadge(r.state)}${fleetStageBadge(r.stage)}${fleetAwaitLine(r)}</td>
         <td class="mono">${esc(typeof (r.attempts || 0) === "number" ? appN(r.attempts || 0) : (r.attempts || 0))}${r.state === "suspended" ? " / " + ((rep.policy && rep.policy.max_attempts) || 3) : ""}</td>
         <td class="sub nowrap">${r.last_attempt ? ago(r.last_attempt) : "—"}</td>
         <td class="sub upd-detail" title="${esc(r.detail || "")}">${esc(r.detail || "—")}</td>
