@@ -468,6 +468,8 @@ const SETTINGS_I18N_ENTRIES = {
   "播放授权": ["播放授權", "Playback access"],
   "这台设备还没有播放授权": ["這臺裝置還沒有播放授權", "This device has no playback access yet"],
   "点击申请配对，然后在任意已登录管理员的控制台里输入下方配对码批准一次。批准后可长期控制播放，无需管理员密码。": ["點擊申請配對，然後在任意已登入管理員的控制台裡輸入下方配對碼批准一次。批准後可長期控制播放，無需管理員密碼。", "Choose Request pairing, then enter the code below once in any console where an administrator is signed in. After approval this device controls playback for months without an administrator password."],
+  "用手机浏览器扫码即可继续配对。": ["用手機瀏覽器掃碼即可繼續配對。", "Scan with a phone browser to continue pairing."],
+  "扫码带来的配对码已填入批准框。": ["掃碼帶來的配對碼已填入批准框。", "The pairing code from the scan is filled into the approval box."],
   "配对码": ["配對碼", "Pairing code"],
   "{min} 分 {sec} 秒后失效": ["{min} 分 {sec} 秒後失效", "Expires in {min} min {sec} s"],
   "配对码已失效，请重新申请。": ["配對碼已失效，請重新申請。", "The pairing code has expired. Request a new one."],
@@ -711,5 +713,6 @@ const SETTINGS_I18N_ENTRIES = {
   "已复制接入地址。": ["已複製接入位址。", "Server address copied."],
   "复制失败，请手动选中地址。": ["複製失敗，請手動選取位址。", "Copy failed. Select the address manually."],
   "手机在同一局域网内时优先直接访问 .local 地址，无需记录 IP。": ["手機在同一區域網路內時，請優先直接存取 .local 位址，無需記錄 IP。", "On the same LAN, point your phone at the .local address first — no IP to remember."],
+  "用手机浏览器扫码打开控制台。": ["用手機瀏覽器掃碼開啟控制台。", "Scan with a phone browser to open the console."],
 };
 I18n.register("settings", Object.fromEntries(Object.entries(SETTINGS_I18N_ENTRIES).map(([source, translations]) => [source, [source, ...translations]])));

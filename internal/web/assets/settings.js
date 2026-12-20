@@ -425,6 +425,10 @@ function settingsConnectBody() {
   const parts = [];
   if (urls.length) {
     parts.push(settingsHTML`<div class="connect-list">${urls.map(u => settingsHTML`<div class="connect-row"><span class="mono txt-faint">${esc(u)}</span>${settingsButton("connect-copy", "复制", { kind: u, icon: "copy" })}</div>`).join("")}</div>`);
+    // 第一条地址同时给一张二维码：手机不必抄主机名和端口，扫一下就落在同一台服务端上。
+    // 编码器对超出容量的地址返回空串，那时整块二维码不出现，地址行照常。
+    const qr = typeof qrSVG === "function" ? qrSVG(urls[0], { margin: 2 }) : "";
+    if (qr) parts.push(settingsHTML`<div class="connect-qr qr-frame" role="img" aria-label="${esc(settingsT("用手机浏览器扫码打开控制台。"))}">${qr}</div>`);
   } else {
     parts.push(settingsNote(CONNECT.busy ? "正在读取接入地址…" : "尚未读取到服务端 HTTPS 地址。", "info"));
   }

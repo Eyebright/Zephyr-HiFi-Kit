@@ -12,7 +12,7 @@ const errorResponse = (status, code) => ({ ok: false, status, json: async () => 
 const updateStatus = (server = {}) => response({ server: { state: "idle", current: "0.85", latest: "0.85", available: false, auto_apply: false, feed_url: "", ...server } });
 
 // Isolated DOM and fetch doubles: never starts a browser or contacts a server.
-function harness() {
+function harness({ qr = false } = {}) {
   const elements = new Map();
   // A stub element carries a working classList because the settings cards hide and reveal
   // themselves through it (the discovered-USB card folds away when nothing is pending), and
@@ -63,7 +63,11 @@ function harness() {
   };
   context.window = context;
   vm.createContext(context);
-  for (const file of ["i18n.js", "i18n-app.js", "i18n-settings.js", "i18n-errors.js", "app.js", "settings.js"]) vm.runInContext(fs.readFileSync(path.join(assets, file), "utf8"), context, { filename: file });
+  // The connect card only paints a code when the encoder is there, exactly as index.html
+  // orders them; the default harness keeps it out so the guard stays covered.
+  const files = ["i18n.js", "i18n-app.js", "i18n-settings.js", "i18n-errors.js", "app.js", "settings.js"];
+  if (qr) files.splice(files.indexOf("app.js"), 0, "qrcode.js");
+  for (const file of files) vm.runInContext(fs.readFileSync(path.join(assets, file), "utf8"), context, { filename: file });
   vm.runInContext("setView=__view", context);
   h.run = code => vm.runInContext(code, context);
   h.open = section => h.run(`openSettings(${JSON.stringify(section)})`);
@@ -350,6 +354,68 @@ test("a failing connect-address read stays inside the card", async () => {
   assert.match(h.elements.get("#connect-body").innerHTML, /无法连接服务器/, "the failure is painted inside the card");
   assert.equal(h.run("CONNECT.busy"), false);
   assert.equal(h.run("CONNECT.error") !== "", true, "the card remembers why it is empty");
+});
+
+// The gate code is only useful if a phone can reach the same console, so the leading
+// address is printed as a QR right under the rows (Wave 1 P0-2, landed on P0-1 card).
+const connectTLS = route => {
+  if (route === "/api/v1/settings/tls") return response({ enabled: true, https_addr: "0.0.0.0:8443", sans: ["hifi", "hifi.local", "10.0.0.5", "192.168.1.20", "169.254.9.9"] });
+  throw new Error("Unexpected mock request: " + route);
+};
+const connectAdmin = h => h.run("SETTINGS.session={configured:true,authenticated:true,secure_context:true};toast=()=>{}");
+
+test("the connect-info card prints its leading address as a scan code", async () => {
+  const h = harness({ qr: true }); h.open("authorization");
+  connectAdmin(h);
+  h.fetchHandler = connectTLS;
+  await h.run("settingsRefreshConnect()");
+  const body = h.elements.get("#connect-body").innerHTML;
+  const frame = /<div class="connect-qr qr-frame" role="img" aria-label="([^"]*)">([\s\S]*?)<\/div>/.exec(body);
+  assert.ok(frame, "the card carries a scannable copy of the address");
+  assert.ok(frame[1].length > 4, "and says what scanning it does");
+  assert.match(frame[2], /^<svg class="qr-svg" viewBox="-2 -2 (\d+) \1" shape-rendering="crispEdges"/);
+  // https://hifi.local:8443 is 23 bytes: version 2 plus two quiet modules on each side.
+  assert.equal(/viewBox="-2 -2 (\d+)/.exec(frame[2])[1], "29");
+  assert.ok(body.indexOf("connect-list") < body.indexOf("connect-qr"), "the plate sits under the address rows");
+  assert.equal((body.match(/class="connect-qr qr-frame"/g) || []).length, 1, "one code, for the first address");
+  assert.equal(h.run('qrSVG("https://hifi.local:8443")').length, frame[2].length, "the plate holds the leading address itself");
+});
+
+test("the connect card drops the plate when it cannot encode the address", async () => {
+  const bare = harness(); bare.open("authorization");
+  connectAdmin(bare);
+  bare.fetchHandler = connectTLS;
+  await bare.run("settingsRefreshConnect()");
+  const body = bare.elements.get("#connect-body").innerHTML;
+  assert.match(body, /https:\/\/hifi\.local:8443/, "the addresses stay listed without the encoder");
+  assert.doesNotMatch(body, /connect-qr|qr-frame/);
+
+  const h = harness({ qr: true }); h.open("authorization");
+  connectAdmin(h);
+  // The address in use leads the list, so an oversized one has to come from there.
+  h.run('location.hostname = "living-room-music-server-0123456789.lab.example.com";');
+  h.fetchHandler = connectTLS;
+  await h.run("settingsRefreshConnect()");
+  const long = h.elements.get("#connect-body").innerHTML;
+  assert.match(long, /living-room-music-server-0123456789/, "the row is still copyable");
+  assert.doesNotMatch(long, /connect-qr/, "an oversized address leaves no empty plate behind");
+});
+
+test("the connect plate says what it does in every console language", async () => {
+  const css = fs.readFileSync(path.join(assets, "settings.css"), "utf8");
+  assert.match(css, /\.connect-qr \{[^}]*width: fit-content/, "the plate shrinks to the code, not to the row");
+  assert.match(css, /\.connect-qr \.qr-svg \{[^}]*width: min\(/, "and stays inside a phone screen");
+  for (const locale of ["zh-CN", "zh-TW", "en"]) {
+    const h = harness({ qr: true }); h.open("authorization");
+    connectAdmin(h);
+    h.run(`I18n.setPreference(${JSON.stringify(locale)})`);
+    h.fetchHandler = connectTLS;
+    await h.run("settingsRefreshConnect()");
+    const label = /class="connect-qr qr-frame" role="img" aria-label="([^"]*)"/.exec(h.elements.get("#connect-body").innerHTML);
+    assert.ok(label, locale + " keeps the plate labelled");
+    if (locale === "en") assert.match(label[1], /scan/i, locale + " labels the frame in English");
+    if (locale === "zh-TW") assert.match(label[1], /掃/, locale);
+  }
 });
 
 test("about includes product, existing links, copyleft license terms and qualified third-party sources", () => {

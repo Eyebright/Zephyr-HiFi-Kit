@@ -188,3 +188,7 @@
 .connect-list { display: flex; flex-direction: column; gap: 8px; margin: 10px 0; }
 .connect-list .connect-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r, 10px); background: var(--soft); }
 .connect-list .connect-row .mono { word-break: break-all; }
+/* 首条地址的二维码：浅色底板与内边距由 style.css 的 .qr-frame 统一给出，
+   这里只让底板按码宽收缩，不把整行卡片撑成一条白带。 */
+.connect-qr { width: fit-content; margin: 2px 0 4px; }
+.connect-qr .qr-svg { width: min(9.75rem, 58vw); }

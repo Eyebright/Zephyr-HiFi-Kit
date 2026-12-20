@@ -9,7 +9,7 @@ const STATIC_PATHS = Object.freeze([
   SHELL,
   "/style.css", "/library-browser.css", "/settings.css", "/experience.css",
   "/favorites.css", "/terminal-center.css", "/topology.css", "/play-access.css", "/controller.css",
-  "/i18n.js", "/i18n-app.js", "/i18n-settings.js", "/i18n-features.js", "/i18n-errors.js",
+  "/i18n.js", "/i18n-app.js", "/i18n-settings.js", "/i18n-features.js", "/i18n-errors.js", "/qrcode.js",
   "/app.js", "/library-browser.js", "/settings.js", "/experience.js", "/favorites.js",
   "/voice-search.js", "/terminal-center.js", "/topology.js", "/terminal-install.js", "/play-access.js",
   "/controller.js", "/pwa.js", "/manifest.webmanifest",

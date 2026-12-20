@@ -920,3 +920,14 @@ img.cover.lb-art, img.cover.big {
   .page-head { gap: 10px; margin-bottom: 16px; }
   .page-head h1 { font-size: 20px; }
 }
+
+/* ---- pairing QR plate ---- */
+/* A phone camera reads dark-on-light far more reliably than the theme inverse, so
+   every code the console prints rides this plate: the encoder paints its modules
+   with currentColor and the two-module quiet zone lives in the viewBox. Consumers
+   (play-access.css, settings.css) only set the width of the svg inside. */
+.qr-frame {
+  display: grid; place-items: center; padding: 10px; color: var(--bg);
+  border: 1px solid var(--line); border-radius: var(--r-md); background: var(--text);
+}
+.qr-frame .qr-svg { display: block; height: auto; }

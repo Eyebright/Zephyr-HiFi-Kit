@@ -31,7 +31,9 @@ func TestServesIndex(t *testing.T) {
 		t.Fatalf("index shell missing expected markers")
 	}
 	previous := -1
-	for _, script := range []string{"i18n.js", "i18n-app.js", "i18n-settings.js", "i18n-features.js", "i18n-errors.js", "app.js", "library-browser.js", "settings.js", "experience.js", "favorites.js", "terminal-center.js", "topology.js", "terminal-install.js", "play-access.js", "controller.js", "pwa.js"} {
+	// qrcode.js is a dependency-free vendor helper: the pairing gate and the
+	// connect-info card call into it while painting, so it has to precede both.
+	for _, script := range []string{"i18n.js", "i18n-app.js", "i18n-settings.js", "i18n-features.js", "i18n-errors.js", "qrcode.js", "app.js", "library-browser.js", "settings.js", "experience.js", "favorites.js", "terminal-center.js", "topology.js", "terminal-install.js", "play-access.js", "controller.js", "pwa.js"} {
 		marker := `<script src="/` + script + `"></script>`
 		at := strings.Index(body, marker)
 		if at <= previous || strings.Count(body, marker) != 1 {
@@ -81,7 +83,7 @@ func TestIndexMountsPairingGate(t *testing.T) {
 
 func TestServesAssets(t *testing.T) {
 	h := Handler()
-	for _, p := range []string{"/i18n.js", "/i18n-app.js", "/i18n-settings.js", "/i18n-features.js", "/i18n-errors.js", "/style.css", "/app.js", "/library-browser.js", "/library-browser.css", "/settings.js", "/settings.css", "/experience.js", "/experience.css", "/favorites.js", "/favorites.css", "/terminal-center.js", "/terminal-center.css", "/topology.js", "/topology.css", "/terminal-install.js", "/play-access.js", "/play-access.css"} {
+	for _, p := range []string{"/i18n.js", "/i18n-app.js", "/i18n-settings.js", "/i18n-features.js", "/i18n-errors.js", "/style.css", "/app.js", "/library-browser.js", "/library-browser.css", "/settings.js", "/settings.css", "/experience.js", "/experience.css", "/favorites.js", "/favorites.css", "/terminal-center.js", "/terminal-center.css", "/topology.js", "/topology.css", "/terminal-install.js", "/play-access.js", "/play-access.css", "/qrcode.js"} {
 		rec := get(t, h, p)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("%s status = %d, want 200", p, rec.Code)
