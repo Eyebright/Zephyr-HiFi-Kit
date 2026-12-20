@@ -29,6 +29,12 @@ const (
 	devRefreshEvery = 60 * time.Second
 )
 
+// trackReuseWindow bounds how long an advance STOP parks the output handle
+// open awaiting the auto-advance SETUP that may reuse it. Past it the source
+// was not advancing the queue and the DAC is handed back. A var so tests can
+// shrink the wait (same pattern as disconnectHoldWindow).
+var trackReuseWindow = 5 * time.Second
+
 // cardsSignature is a seam for tests; production reads procfs.
 var cardsSignature = audio.CardsSignature
 
@@ -45,6 +51,8 @@ const (
 	cmdPlay
 	cmdPause
 	cmdStop
+	// cmdHoldExpire closes a parked advance-STOP handle whose reuse window expired.
+	cmdHoldExpire
 )
 
 type renderCmd struct {
@@ -52,7 +60,33 @@ type renderCmd struct {
 	setup  zat.Setup
 	device string
 	drain  bool
-	ack    chan openResult
+	// advance marks a STOP the source follows with the next queued track's
+	// SETUP (T10 gapless phase one): the drained handle stays open pending a
+	// same-format reuse instead of being closed.
+	advance bool
+	// gen tags a hold-expiry command so a stale timer cannot close a newer hold.
+	gen int
+	ack chan openResult
+}
+
+// heldHandle is the parked output handle after an advance STOP: the exact
+// output the live player was opened for, plus the open result the next
+// same-format SETUP should report back instead of re-opening the device.
+type heldHandle struct {
+	setup  zat.Setup
+	device string
+	res    openResult
+}
+
+// sameOutput reports whether a new SETUP negotiated the identical output the
+// held handle drives: same PCM format/rate/channels, same DSD/DoP/MQA path and
+// the same output device. Any difference (including crossing the PCM/DoP/MQA
+// boundary) forces the full close/reopen path.
+func (h *heldHandle) sameOutput(setup zat.Setup, device string) bool {
+	return h.setup.Format == setup.Format && h.setup.Rate == setup.Rate &&
+		h.setup.Channels == setup.Channels && h.setup.MQA == setup.MQA &&
+		h.setup.DoP == setup.DoP && h.setup.DSDRate == setup.DSDRate &&
+		h.device == device
 }
 
 type openResult struct {
@@ -282,25 +316,36 @@ func (s *session) publish() {
 }
 
 // renderLoop owns the player: it opens on SETUP or resume, writes PCM at the
-// sample clock, and drops/closes on pause or STOP. A dropped source connection
-// instead parks in the held state (enterHold): paused consumption, device open.
+// sample clock, and drops/closes on pause or STOP. An advance STOP instead
+// drains the handle and parks it (heldHandle) so the next same-format SETUP
+// reuses the open device without a close/reopen — the T10 gapless path. A
+// dropped source connection parks in the held state (enterHold): paused
+// consumption, device open, and that state machine is untouched by the reuse
+// path (a parked-for-reuse session is already STOPPED, so it never holds).
 // Paused chunks stay in the software queue; ALSA is closed so its DAC is no
 // longer occupied.
 func (s *session) renderLoop() {
 	defer close(s.renderDone)
 	var p player.Player
+	// cur* remember the output the live handle was opened for, so an advance
+	// STOP can park it and a following SETUP can decide reuse vs reopen.
+	var curSetup zat.Setup
+	var curDevice string
+	var curRes openResult
+	var held *heldHandle
+	holdGen := 0
 	// Gating the first write must not put the loop to sleep: nothing else wakes it
 	// when the queue crosses the target, so a waiting gate polls on this ticker.
 	prebufferPoll := time.NewTicker(prebufferPollEvery)
 	defer prebufferPoll.Stop()
 	for {
 		s.mu.Lock()
-		paused, held := s.paused, s.held
+		paused, heldOn := s.paused, s.held
 		ready := s.prebufferReadyLocked()
 		s.mu.Unlock()
 		var pcmCh chan audioChunk
 		var pollCh <-chan time.Time
-		if !paused && !held {
+		if !paused && !heldOn {
 			if ready {
 				pcmCh = s.pcmCh
 			} else {
@@ -320,6 +365,32 @@ func (s *session) renderLoop() {
 		case cmd := <-s.ctrlCh:
 			switch cmd.kind {
 			case cmdSetup:
+				// Gapless reuse: an advance STOP parked this exact output, so keep the
+				// handle open. The buffers were flushed by the stop (drain/drop), the
+				// software queue purge below clears stragglers, and handleSetup has
+				// already reset pts, the prebuffer latch and the queued-byte ledger —
+				// the "position reset" of the reuse path lives there, not here.
+				// Volume and track metadata are not part of the format signature:
+				// they keep flowing through VOLUME/TRACK_META and the fresh SETUP.
+				if held != nil && p != nil && held.sameOutput(cmd.setup, cmd.device) {
+					held = nil
+					for {
+						select {
+						case <-s.pcmCh:
+							continue
+						default:
+						}
+						break
+					}
+					cmd.ack <- curRes
+					s.mu.Lock()
+					s.device = curDevice
+					s.actualRate = curRes.opened.Rate
+					s.livePlayer = p
+					s.mu.Unlock()
+					continue
+				}
+				held = nil
 				if p != nil {
 					_ = p.Drop()
 					_ = p.Close()
@@ -341,6 +412,7 @@ func (s *session) renderLoop() {
 					continue
 				}
 				p = np
+				curSetup, curDevice, curRes = cmd.setup, outputDevice, res
 				s.mu.Lock()
 				s.device = outputDevice
 				s.actualRate = res.opened.Rate
@@ -361,6 +433,7 @@ func (s *session) renderLoop() {
 						_ = np.Close()
 					} else {
 						p = np
+						curSetup, curDevice, curRes = setup, outputDevice, res
 						s.mu.Lock()
 						s.device = outputDevice
 						s.actualRate = res.opened.Rate
@@ -388,15 +461,45 @@ func (s *session) renderLoop() {
 					} else {
 						_ = p.Drop()
 					}
-					_ = p.Close()
-					s.retirePlayer(p)
-					p = nil
+					if cmd.advance && cmd.drain {
+						// The tail is rendered and the source promises the next queued
+						// track's SETUP: park the handle instead of releasing the DAC.
+						held = &heldHandle{setup: curSetup, device: curDevice, res: curRes}
+						holdGen++
+						gen := holdGen
+						time.AfterFunc(trackReuseWindow, func() { s.expireReuseHold(gen) })
+					} else {
+						_ = p.Close()
+						s.retirePlayer(p)
+						p = nil
+						held = nil
+					}
 				}
 				s.mu.Lock()
 				s.queuedBytes = 0
 				s.prebufferLatched = false
 				s.mu.Unlock()
 				cmd.ack <- openResult{}
+			case cmdHoldExpire:
+				// A stale timer (a newer hold exists) or a handle that has already
+				// been reused or closed must not touch the live pipeline.
+				if cmd.gen != holdGen || held == nil || p == nil {
+					if cmd.ack != nil {
+						cmd.ack <- openResult{}
+					}
+					continue
+				}
+				held = nil
+				_ = p.Close()
+				s.retirePlayer(p)
+				p = nil
+				s.mu.Lock()
+				s.actualRate = 0
+				s.bitPerfect = false
+				s.mu.Unlock()
+				if cmd.ack != nil {
+					cmd.ack <- openResult{}
+				}
 			}
 		case chunk := <-pcmCh:
 			if p == nil {
@@ -598,7 +701,9 @@ func (s *session) readLoop(ctx context.Context, prebufferMS int) error {
 			_ = json.Unmarshal(fr.Payload, &sk)
 			s.seek(sk.PTS)
 		case zat.TypeStop:
-			s.stopPlayback()
+			var st zat.Stop
+			_ = json.Unmarshal(fr.Payload, &st)
+			s.stopPlayback(st.Advance)
 		case zat.TypeVolume:
 			var v zat.Volume
 			_ = json.Unmarshal(fr.Payload, &v)
@@ -631,7 +736,7 @@ func (s *session) readLoop(ctx context.Context, prebufferMS int) error {
 			_ = json.Unmarshal(fr.Payload, &p)
 			_ = s.write(zat.TypePong, zat.Pong{Nonce: p.Nonce})
 		case zat.TypeTeardown:
-			s.stopPlayback()
+			s.stopPlayback(false)
 			return nil
 		case zat.TypeError:
 			var ze zat.Error
@@ -761,7 +866,7 @@ func (s *session) hostAction(a zat.HostAction) {
 		})
 		return
 	}
-	s.stopPlayback()
+	s.stopPlayback(false)
 	if err := s.c.powerRun(a.Action); err != nil {
 		_ = s.write(zat.TypeError, zat.Error{SessionID: sid, Code: zat.ErrInternal, Fatal: false, Detail: err.Error()})
 	}
@@ -783,8 +888,10 @@ func (s *session) enterHold() bool {
 }
 
 // stopPlayback releases the player immediately, except at EOF where the final
-// hardware buffer is drained before close.
-func (s *session) stopPlayback() {
+// hardware buffer is drained before close. With advance the drained handle is
+// instead parked for the auto-advance SETUP that may reuse it (T10 gapless);
+// TEARDOWN, host actions and local stops never park.
+func (s *session) stopPlayback(advance bool) {
 	s.mu.Lock()
 	drain := s.setup.TotalSamples > 0 && s.pts >= s.setup.TotalSamples
 	s.state = zat.StateStopped
@@ -792,11 +899,22 @@ func (s *session) stopPlayback() {
 	s.mu.Unlock()
 	ackCh := make(chan openResult, 1)
 	select {
-	case s.ctrlCh <- renderCmd{kind: cmdStop, drain: drain, ack: ackCh}:
+	case s.ctrlCh <- renderCmd{kind: cmdStop, drain: drain, advance: advance, ack: ackCh}:
 		<-ackCh
 	case <-time.After(2 * time.Second):
 	}
 	s.publish()
+}
+
+// expireReuseHold closes a parked reuse handle whose follow-up SETUP never
+// arrived within trackReuseWindow, so a queue that stops at EOF hands the DAC
+// back. The render loop ignores the command when its generation no longer
+// matches the current hold (the handle was reused, replaced or closed).
+func (s *session) expireReuseHold(gen int) {
+	select {
+	case s.ctrlCh <- renderCmd{kind: cmdHoldExpire, gen: gen}:
+	case <-s.stopRender:
+	}
 }
 
 // deviceReport re-enumerates ALSA outputs when the sound card list changes
@@ -922,7 +1040,7 @@ func (s *session) localStop() {
 	sid := s.sessionID
 	s.mu.Unlock()
 	_ = s.write(zat.TypeTeardown, zat.Teardown{SessionID: sid, Reason: "user_stop"})
-	s.stopPlayback()
+	s.stopPlayback(false)
 }
 
 func (s *session) seek(pts uint64) {
