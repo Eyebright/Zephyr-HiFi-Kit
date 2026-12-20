@@ -113,6 +113,11 @@ type session struct {
 	stopRender chan struct{}
 	renderDone chan struct{}
 	closeOnce  sync.Once
+	// held marks the "waiting out a network outage" state entered when the source
+	// connection drops mid-playback: the render loop stops consuming PCM but keeps
+	// the output device open, so the current track's context (and what is already
+	// queued) survives until the reconnect decides the next instruction.
+	held bool
 }
 
 func newSession(c *Client, conn net.Conn, nodeID string) *session {
@@ -277,8 +282,10 @@ func (s *session) publish() {
 }
 
 // renderLoop owns the player: it opens on SETUP or resume, writes PCM at the
-// sample clock, and drops/closes on pause, STOP or disconnect. Paused chunks
-// stay in the software queue; ALSA is closed so its DAC is no longer occupied.
+// sample clock, and drops/closes on pause or STOP. A dropped source connection
+// instead parks in the held state (enterHold): paused consumption, device open.
+// Paused chunks stay in the software queue; ALSA is closed so its DAC is no
+// longer occupied.
 func (s *session) renderLoop() {
 	defer close(s.renderDone)
 	var p player.Player
@@ -288,12 +295,12 @@ func (s *session) renderLoop() {
 	defer prebufferPoll.Stop()
 	for {
 		s.mu.Lock()
-		paused := s.paused
+		paused, held := s.paused, s.held
 		ready := s.prebufferReadyLocked()
 		s.mu.Unlock()
 		var pcmCh chan audioChunk
 		var pollCh <-chan time.Time
-		if !paused {
+		if !paused && !held {
 			if ready {
 				pcmCh = s.pcmCh
 			} else {
@@ -758,6 +765,21 @@ func (s *session) hostAction(a zat.HostAction) {
 	if err := s.c.powerRun(a.Action); err != nil {
 		_ = s.write(zat.TypeError, zat.Error{SessionID: sid, Code: zat.ErrInternal, Fatal: false, Detail: err.Error()})
 	}
+}
+
+// enterHold parks a session whose source connection fell over mid-playback: the
+// render loop stops writing to the device (queued PCM stays in the software
+// buffer) and the current track context survives until the client's reconnect
+// either releases this session or the hold window expires. It reports false when
+// nothing was actively rendering, so the caller can close the session as usual.
+func (s *session) enterHold() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.state != zat.StatePlaying {
+		return false
+	}
+	s.held = true
+	return true
 }
 
 // stopPlayback releases the player immediately, except at EOF where the final
