@@ -90,6 +90,10 @@ h4 { margin: 0 0 10px; color: var(--muted); font-size: 12px; font-weight: 600; }
 .np-sub span:not(:empty) + span:not(:empty)::before { content: "·"; margin-right: 8px; opacity: .6; }
 .np-format { color: var(--accent); font-size: 12px; letter-spacing: .04em; min-height: 18px; font-variant-numeric: tabular-nums; }
 .np-progress { display: flex; align-items: center; gap: 10px; margin-top: 5px; }
+.np-progress-bar { flex: 1; }
+.np-readout { display: flex; align-items: center; gap: 10px; }
+.np-label { color: var(--muted); font-size: 13px; flex: none; }
+.np-value { font-size: 13px; font-variant-numeric: tabular-nums; }
 .np-time { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; flex: none; min-width: 42px; }
 .np-time:last-child { text-align: right; }
 .np-controls { display: flex; align-items: center; gap: 10px; margin-top: 8px; }

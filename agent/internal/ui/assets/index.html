@@ -3,7 +3,23 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Zephyr HiFi Kit · 和风HiFi音乐播放套件 · 终端</title>
+  <script>"use strict";
+(function () {
+  try {
+    var locales = ["zh-CN", "zh-TW", "en"], locale = "";
+    var languages = navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language];
+    for (var i = 0; i < languages.length; i++) {
+      var tag = String(languages[i] || "").toLowerCase();
+      if (/^en(?:-|$)/.test(tag)) { locale = "en"; break; }
+      if (/^zh(?:-|$)/.test(tag)) { locale = /(?:^|-)(?:hant|tw|hk|mo)(?:-|$)/.test(tag) ? "zh-TW" : "zh-CN"; break; }
+    }
+    if (!locale) locale = "zh-CN";
+    if (locales.indexOf(locale) < 0) locale = "zh-CN";
+    document.documentElement.lang = locale;
+    window.__zephyrUiLocale = locale;
+  } catch (e) {}
+})();</script>
+  <title data-i18n="pageTitle">Zephyr HiFi Kit · 和风HiFi音乐播放套件 · 终端</title>
   <link rel="stylesheet" href="style.css">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="icon" href="favicon.ico" sizes="any">
@@ -14,14 +30,14 @@
     <div class="brand">
       <span class="logo" aria-hidden="true"><svg width="30" height="30" viewBox="0 0 34 34"><defs><linearGradient id="brandg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f6a821"/><stop offset="1" stop-color="#ffd479"/></linearGradient></defs><rect x="1" y="1" width="32" height="32" rx="9" fill="url(#brandg)"/><path d="M10 12h14l-14 10h14" stroke="#080a0e" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
       <div>
-        <div class="eyebrow" style="font-size:11px;letter-spacing:.04em;opacity:.7;font-weight:600">Zephyr HiFi Kit · 和风HiFi音乐播放套件</div>
-        <h1 id="alias">终端</h1>
+        <div class="eyebrow" style="font-size:11px;letter-spacing:.04em;opacity:.7;font-weight:600" data-i18n="brandEyebrow">Zephyr HiFi Kit · 和风HiFi音乐播放套件</div>
+        <h1 id="alias" data-i18n="aliasDefault">终端</h1>
         <div class="sub"><span id="arch"></span> · <span id="agentver"></span></div>
       </div>
     </div>
     <div class="links">
-      <span id="serverlink" class="pill">服务端…</span>
-      <span id="syslink" class="pill">系统…</span>
+      <span id="serverlink" class="pill" data-i18n="serverUnknown">服务端…</span>
+      <span id="syslink" class="pill" data-i18n="systemUnknown">系统…</span>
     </div>
   </header>
 
@@ -30,43 +46,31 @@
 
     <section class="panel nowplaying" id="np-panel">
       <div class="panel-head">
-        <h2>正在播放</h2>
+        <h2 data-i18n="nowPlaying">正在播放</h2>
         <div class="np-badges">
           <span id="np-conn" class="pill">ZAT…</span>
-          <span id="np-state" class="np-state">空闲</span>
+          <span id="np-state" class="np-state" data-i18n="idle">空闲</span>
         </div>
       </div>
       <div class="np-body">
         <div class="np-art">
-          <img id="np-cover" alt="专辑封面" hidden>
+          <img id="np-cover" alt="专辑封面" data-i18n-alt="albumCover" hidden>
           <span class="np-disc" aria-hidden="true"></span>
         </div>
         <div class="np-info">
-          <div class="np-title" id="np-title">未连接</div>
+          <div class="np-title" id="np-title" data-i18n="notConnected">未连接</div>
           <div class="np-sub"><span id="np-artist"></span><span id="np-album"></span></div>
           <div class="np-format" id="np-format"></div>
           <div class="np-progress">
             <span class="np-time" id="np-pos">0:00</span>
-            <input type="range" id="np-seek" min="0" max="100" value="0" step="1" disabled aria-label="播放进度">
+            <div class="bar np-progress-bar" id="np-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" data-i18n-aria-label="progressAria" aria-label="播放进度"><i id="np-progress-fill"></i></div>
             <span class="np-time" id="np-dur">--:--</span>
           </div>
           <div class="np-controls">
-            <button id="np-prev" class="np-control" disabled aria-label="上一首" title="上一首">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5v14M18 6l-9 6 9 6z"/></svg>
-            </button>
-            <button id="np-pause" class="np-control primary" disabled aria-label="暂停" title="暂停">
-              <span id="np-pause-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14M16 5v14"/></svg></span>
-            </button>
-            <button id="np-next" class="np-control" disabled aria-label="下一首" title="下一首">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 5v14M6 6l9 6-9 6z"/></svg>
-            </button>
-            <button id="np-stop" class="np-control danger" disabled aria-label="停止" title="停止">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h10v10H7z"/></svg>
-            </button>
             <div class="np-telemetry">
               <span class="np-queue" id="np-queue"></span>
               <div class="np-buffer">
-                <span class="np-buffer-label">缓冲</span>
+                <span class="np-buffer-label" data-i18n="buffer">缓冲</span>
                 <div class="bar np-buffer-bar"><i id="np-buffer"></i></div>
                 <span class="np-buffer-ms" id="np-buffer-ms">0 ms</span>
               </div>
@@ -75,45 +79,22 @@
         </div>
       </div>
       <div class="np-foot">
-        <div class="np-volume">
-          <label for="np-volume">音量</label>
-          <input type="range" id="np-volume" min="0" max="100" value="100" step="1" aria-label="音量">
-          <span id="np-volume-val">100%</span>
+        <div class="np-readout">
+          <span class="np-label" data-i18n="volume">音量</span>
+          <span id="np-volume-val" class="np-value">100%</span>
         </div>
-        <div class="np-device">
-          <label for="np-device">当前输出</label>
-          <select id="np-device"><option value="default">默认 (default)</option></select>
+        <div class="np-readout">
+          <span class="np-label" data-i18n="currentOutput">当前输出</span>
+          <span id="np-output-val" class="np-value mono">–</span>
         </div>
-        <div class="np-sleep">
-          <label for="np-sleep-min" id="np-sleep-label">定时睡眠</label>
-          <select id="np-sleep-min">
-            <option value="15">15</option>
-            <option value="30" selected>30</option>
-            <option value="45">45</option>
-            <option value="60">60</option>
-            <option value="90">90</option>
-          </select>
-          <button id="np-sleep-set" class="btn" type="button">设置</button>
-          <button id="np-sleep-cancel" class="btn warn" type="button" hidden>取消</button>
-          <span id="np-sleep-state" class="hint"></span>
-        </div>
-        <div class="hint np-sleep-hint" id="np-sleep-hint"></div>
       </div>
-      <div class="np-queue-section">
-        <div class="sub-head"><h3>播放队列</h3><span class="hint">队列保存在服务端</span></div>
-        <div id="np-queue-list" class="np-queue-list" role="list"></div>
-      </div>
-      <div class="np-queue-section np-history-section">
-        <div class="sub-head"><h3 id="np-history-title">最近播放</h3><span class="hint" id="np-history-hint">最近 5 条播放记录</span></div>
-        <div id="np-history-list" class="np-queue-list np-history-list" role="list"></div>
-      </div>
-      <div class="hint np-hint">由服务端媒体库经 ZAT 协议推送 · 播放控制不受播放保护限制</div>
+      <div class="hint np-hint" data-i18n="readOnlyHint">由服务端媒体库经 ZAT 协议推送 · 播放状态只读展示</div>
     </section>
 
     <section class="panel components" id="components-panel">
       <div class="section-head">
-        <div><h2>组件管理</h2><div class="hint">安装、配置与监控终端音频组件</div></div>
-        <button id="btn-add-svc" class="btn primary" title="添加或配置组件">添加组件</button>
+        <div><h2 data-i18n="componentsTitle">组件管理</h2><div class="hint" data-i18n="componentsHint">安装、配置与监控终端音频组件</div></div>
+        <button id="btn-add-svc" class="btn primary" title="添加或配置组件" data-i18n-title="addComponentTitle" data-i18n="addComponent">添加组件</button>
       </div>
       <div id="component-summary" class="component-summary"></div>
       <div id="component-list" class="component-list" role="list"></div>
@@ -121,70 +102,70 @@
 
     <section class="panel sysinfo" id="sys-panel">
       <div class="panel-head">
-        <h2>系统信息</h2>
+        <h2 data-i18n="sysInfoTitle">系统信息</h2>
         <div class="power">
-          <button id="btn-reboot" class="btn warn">重启</button>
-          <button id="btn-shutdown" class="btn danger">关机</button>
+          <button id="btn-reboot" class="btn warn" data-i18n="reboot">重启</button>
+          <button id="btn-shutdown" class="btn danger" data-i18n="shutdown">关机</button>
         </div>
       </div>
       <div class="sys-kv">
-        <div class="sys-k"><span>IP 地址</span><b id="si-ip" class="mono">–</b></div>
-        <div class="sys-k"><span>节点 ID</span><b id="si-node" class="mono">–</b></div>
-        <div class="sys-k"><span>操作系统</span><b id="si-distro">–</b></div>
-        <div class="sys-k"><span>内核</span><b id="si-kernel" class="mono">–</b></div>
+        <div class="sys-k"><span data-i18n="ipAddress">IP 地址</span><b id="si-ip" class="mono">–</b></div>
+        <div class="sys-k"><span data-i18n="nodeID">节点 ID</span><b id="si-node" class="mono">–</b></div>
+        <div class="sys-k"><span data-i18n="osLabel">操作系统</span><b id="si-distro">–</b></div>
+        <div class="sys-k"><span data-i18n="kernel">内核</span><b id="si-kernel" class="mono">–</b></div>
       </div>
       <div class="gauges">
         <div class="gauge"><div class="glabel">CPU</div><div class="gval" id="m-cpu">–</div><div class="bar"><i id="bar-cpu"></i></div></div>
-        <div class="gauge"><div class="glabel">内存</div><div class="gval" id="m-mem">–</div><div class="bar"><i id="bar-mem"></i></div></div>
-        <div class="gauge"><div class="glabel">温度</div><div class="gval" id="m-temp">–</div><div class="bar"><i id="bar-temp"></i></div></div>
-        <div class="gauge"><div class="glabel">磁盘</div><div class="gval" id="m-disk">–</div><div class="bar"><i id="bar-disk"></i></div></div>
+        <div class="gauge"><div class="glabel" data-i18n="mem">内存</div><div class="gval" id="m-mem">–</div><div class="bar"><i id="bar-mem"></i></div></div>
+        <div class="gauge"><div class="glabel" data-i18n="temperature">温度</div><div class="gval" id="m-temp">–</div><div class="bar"><i id="bar-temp"></i></div></div>
+        <div class="gauge"><div class="glabel" data-i18n="disk">磁盘</div><div class="gval" id="m-disk">–</div><div class="bar"><i id="bar-disk"></i></div></div>
       </div>
       <div class="perf-extra">
-        <span>负载 <b id="m-load">–</b></span>
-        <span>运行 <b id="m-uptime">–</b></span>
+        <span><span data-i18n="load">负载</span> <b id="m-load">–</b></span>
+        <span><span data-i18n="uptime">运行</span> <b id="m-uptime">–</b></span>
       </div>
       <div class="sys-sub compatibility-panel">
         <div class="panel-head sub-head">
-          <div><h3>兼容性检测</h3><div id="compat-summary" class="hint">正在检测…</div></div>
-          <button id="btn-compat-refresh" class="btn">重新检测</button>
+          <div><h3 data-i18n="compatTitle">兼容性检测</h3><div id="compat-summary" class="hint" data-i18n="detecting">正在检测…</div></div>
+          <button id="btn-compat-refresh" class="btn" data-i18n="recheck">重新检测</button>
         </div>
-        <div id="compat-status" class="compat-status pill">检测中</div>
+        <div id="compat-status" class="compat-status pill" data-i18n="detectingShort">检测中</div>
         <div id="compat-checks" class="compat-checks"></div>
       </div>
       <div class="sys-sub audio-hardware">
         <div class="panel-head sub-head">
-          <div><h3>音频硬件</h3><div id="audio-current" class="hint">当前输出：–</div></div>
+          <div><h3 data-i18n="audioHardware">音频硬件</h3><div id="audio-current" class="hint" data-i18n="audioCurrentDash">当前输出：–</div></div>
         </div>
         <div class="audio-grid">
           <div>
-            <h4>ALSA 输出设备</h4>
+            <h4 data-i18n="alsaDevices">ALSA 输出设备</h4>
             <div id="dev-list" class="device-list"></div>
           </div>
           <div>
-            <h4>DAC 占用</h4>
+            <h4 data-i18n="dacUsage">DAC 占用</h4>
             <div id="dac-list" class="dac-list"></div>
           </div>
         </div>
       </div>
       <div class="sys-sub">
         <div class="panel-head sub-head">
-          <h3>系统更新</h3>
+          <h3 data-i18n="systemUpdate">系统更新</h3>
           <div class="os-actions">
-            <button id="btn-os-check" class="btn">检查更新</button>
-            <button id="btn-os-upgrade" class="btn primary">升级</button>
+            <button id="btn-os-check" class="btn" data-i18n="checkUpdate">检查更新</button>
+            <button id="btn-os-upgrade" class="btn primary" data-i18n="upgrade">升级</button>
           </div>
         </div>
-        <div id="os-summary" class="hint">尚未检查。点击「检查更新」获取可升级软件包。</div>
+        <div id="os-summary" class="hint" data-i18n="osNotChecked">尚未检查。点击「检查更新」获取可升级软件包。</div>
         <div id="os-packages" class="os-packages"></div>
         <pre id="os-log" class="log" hidden></pre>
       </div>
       <div class="sys-sub">
         <div class="panel-head sub-head">
-          <h3>网络诊断</h3>
-          <button id="btn-netdiag" class="btn">开始诊断</button>
+          <h3 data-i18n="networkDiag">网络诊断</h3>
+          <button id="btn-netdiag" class="btn" data-i18n="startDiag">开始诊断</button>
         </div>
         <div id="net-results" class="net-results">
-          <div class="hint">检测 DNS、TCP、mDNS、SSDP 与组播连通性。</div>
+          <div class="hint" data-i18n="netDiagHint">检测 DNS、TCP、mDNS、SSDP 与组播连通性。</div>
         </div>
       </div>
     </section>
@@ -192,11 +173,11 @@
 
   <div id="modal" class="modal" hidden>
     <div class="modal-box">
-      <h3 id="modal-title">配置</h3>
+      <h3 id="modal-title" data-i18n="configTitle">配置</h3>
       <div id="modal-body"></div>
       <div class="modal-actions">
-        <button id="modal-cancel" class="btn">取消</button>
-        <button id="modal-ok" class="btn primary">保存</button>
+        <button id="modal-cancel" class="btn" data-i18n="cancel">取消</button>
+        <button id="modal-ok" class="btn primary" data-i18n="save">保存</button>
       </div>
     </div>
   </div>

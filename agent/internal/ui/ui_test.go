@@ -47,21 +47,11 @@ type fakeBackend struct {
 	pauseCalls     int
 	playCalls      int
 	stopCalls      int
-	seekPTS        uint64
 	volumeSet      int
-	deviceSet      string
 	queue          serverclient.QueueState
 	queueErr       error
-	history        []serverclient.HistoryEntry
-	historyErr     error
-	historyLimit   int
 	nextCalls      int
 	prevCalls      int
-	jumpCalls      []int
-	sleepMinutes   []int
-	sleepCancelled int
-	sleepState     SleepState
-	sleepErr       error
 }
 
 func newFake() *fakeBackend {
@@ -161,43 +151,15 @@ func (f *fakeBackend) PlaybackPause() (bool, error) {
 	return f.playbackPaused, f.playbackErr
 }
 func (f *fakeBackend) PlaybackStop() error { f.stopCalls++; return f.playbackErr }
-func (f *fakeBackend) PlaybackSeek(pts uint64) error {
-	f.seekPTS = pts
-	return f.playbackErr
-}
 func (f *fakeBackend) PlaybackVolume(v int) error {
 	f.volumeSet = v
-	return f.playbackErr
-}
-func (f *fakeBackend) PlaybackDevice(dev string) error {
-	f.deviceSet = dev
 	return f.playbackErr
 }
 func (f *fakeBackend) PlaybackQueue(context.Context) (serverclient.QueueState, error) {
 	return f.queue, f.queueErr
 }
-func (f *fakeBackend) PlaybackHistory(_ context.Context, limit int) ([]serverclient.HistoryEntry, error) {
-	f.historyLimit = limit
-	return f.history, f.historyErr
-}
 func (f *fakeBackend) PlaybackNext(context.Context) error { f.nextCalls++; return f.queueErr }
 func (f *fakeBackend) PlaybackPrev(context.Context) error { f.prevCalls++; return f.queueErr }
-func (f *fakeBackend) PlaybackJump(_ context.Context, index int) error {
-	f.jumpCalls = append(f.jumpCalls, index)
-	return f.queueErr
-}
-func (f *fakeBackend) SleepState(context.Context) SleepState { return f.sleepState }
-func (f *fakeBackend) SetSleepTimer(_ context.Context, minutes int) (int64, error) {
-	f.sleepMinutes = append(f.sleepMinutes, minutes)
-	if f.sleepErr != nil {
-		return 0, f.sleepErr
-	}
-	return 1700000000 + int64(minutes)*60, nil
-}
-func (f *fakeBackend) CancelSleep(context.Context) error {
-	f.sleepCancelled++
-	return f.sleepErr
-}
 
 func do(t *testing.T, h http.Handler, method, path, body string) (int, string) {
 	t.Helper()
@@ -226,17 +188,25 @@ func TestServesIndex(t *testing.T) {
 		t.Fatal("style.css not served")
 	}
 	for _, id := range []string{
-		"np-cover", "np-pause-icon", "np-queue-list", "component-list", "component-summary",
-		"compat-status", "compat-checks", "btn-compat-refresh", "audio-current", "dev-list", "dac-list",
+		"np-cover", "np-progress", "np-progress-fill", "np-volume-val", "np-output-val", "np-queue",
+		"component-list", "component-summary", "compat-status", "compat-checks", "btn-compat-refresh",
+		"audio-current", "dev-list", "dac-list",
 	} {
 		if !strings.Contains(body, `id="`+id+`"`) {
 			t.Fatalf("index missing %s", id)
 		}
 	}
-	for _, old := range []string{`id="cards"`, `id="dac-panel"`, `id="dev-panel"`} {
+	for _, old := range []string{
+		`id="cards"`, `id="dac-panel"`, `id="dev-panel"`, `id="np-pause"`, `id="np-prev"`,
+		`id="np-next"`, `id="np-stop"`, `id="np-seek"`, `id="np-volume"`, `id="np-device"`,
+		`id="np-sleep"`, `id="np-history"`, `id="np-queue-list"`,
+	} {
 		if strings.Contains(body, old) {
 			t.Fatalf("index still contains obsolete element %s", old)
 		}
+	}
+	if !strings.Contains(body, "__zephyrUiLocale") {
+		t.Fatal("index missing inline locale bootstrap")
 	}
 }
 
@@ -526,33 +496,21 @@ func TestPlaybackQueueRoutes(t *testing.T) {
 	}
 }
 
-func TestPlaybackHistoryRoutes(t *testing.T) {
+func TestRemovedConsoleOnlyRoutesAreGone(t *testing.T) {
 	f := newFake()
-	f.history = []serverclient.HistoryEntry{{TrackID: "t1", Title: "月光", Artist: "Beethoven"}}
-	f.gate.AllowLocal = false
 	h := New(f).Handler()
-	// The read stays open like the queue read, even with mutations disabled.
-	if code, body := do(t, h, "GET", "/local/api/playback/history", ""); code != 200 || !strings.Contains(body, "月光") {
-		t.Fatalf("history get: %d %s", code, body)
-	}
-	if f.historyLimit != 5 {
-		t.Fatalf("default history limit = %d, want 5", f.historyLimit)
-	}
-	if code, _ := do(t, h, "GET", "/local/api/playback/history?limit=3", ""); code != 200 || f.historyLimit != 3 {
-		t.Fatalf("limit=3: code %d limit %d", code, f.historyLimit)
-	}
-	if code, _ := do(t, h, "GET", "/local/api/playback/history?limit=999", ""); code != 200 || f.historyLimit != 10 {
-		t.Fatalf("limit clamp: code %d limit %d", code, f.historyLimit)
-	}
-	// An empty history serializes as [], never null, so the panel can trust it.
-	f.history = nil
-	if code, body := do(t, h, "GET", "/local/api/playback/history", ""); code != 200 || !strings.Contains(body, "[]") {
-		t.Fatalf("empty history: %d %s", code, body)
-	}
-	// A server failure surfaces as 502 instead of a silent empty list.
-	f.historyErr = errors.New("server unreachable")
-	if code, body := do(t, h, "GET", "/local/api/playback/history", ""); code != 502 || !strings.Contains(body, "server unreachable") {
-		t.Fatalf("history error: %d %s", code, body)
+	for _, tc := range []struct{ method, path, body string }{
+		{"GET", "/local/api/playback/history", ""},
+		{"GET", "/local/api/playback/sleep", ""},
+		{"POST", "/local/api/playback/sleep", `{"minutes":30}`},
+		{"DELETE", "/local/api/playback/sleep", ""},
+		{"POST", "/local/api/playback/seek", `{"pts":12345}`},
+		{"POST", "/local/api/playback/device", `{"device":"hw:1,0"}`},
+		{"POST", "/local/api/playback/jump", `{"index":1}`},
+	} {
+		if code, body := do(t, h, tc.method, tc.path, tc.body); code == 200 {
+			t.Fatalf("%s %s must be removed, got 200 %s", tc.method, tc.path, body)
+		}
 	}
 }
 
@@ -575,12 +533,6 @@ func TestPlaybackControlsBypassPlayProtect(t *testing.T) {
 	}
 	if code, _ := do(t, h, "POST", "/local/api/playback/volume", `{"volume":50}`); code != 200 || f.volumeSet != 50 {
 		t.Fatalf("volume during playback: %d", code)
-	}
-	if code, _ := do(t, h, "POST", "/local/api/playback/seek", `{"pts":12345}`); code != 200 || f.seekPTS != 12345 {
-		t.Fatalf("seek during playback: %d", code)
-	}
-	if code, _ := do(t, h, "POST", "/local/api/playback/device", `{"device":"hw:1,0"}`); code != 200 || f.deviceSet != "hw:1,0" {
-		t.Fatalf("device during playback: %d", code)
 	}
 
 	// Non-playback mutations remain blocked by FR-3.10.
@@ -645,70 +597,6 @@ func TestPlaybackErrorPropagates(t *testing.T) {
 	code, body = do(t, h, "POST", "/local/api/playback/play", "")
 	if code != 400 || !strings.Contains(body, "ZAT") {
 		t.Fatalf("expected 400 play error, got %d %s", code, body)
-	}
-}
-
-// T15: queue jump is a playback control — gated by ALLOW_LOCAL/secret, allowed
-// during play-protection, negative indexes rejected before the backend sees them.
-func TestPlaybackJumpRoute(t *testing.T) {
-	f := newFake()
-	f.gate.Playing = true
-	f.gate.PlayProtect = true
-	h := New(f).Handler()
-	if code, body := do(t, h, "POST", "/local/api/playback/jump", `{"index":2}`); code != 200 || len(f.jumpCalls) != 1 || f.jumpCalls[0] != 2 {
-		t.Fatalf("jump during playback: %d %s %+v", code, body, f.jumpCalls)
-	}
-	if code, body := do(t, h, "POST", "/local/api/playback/jump", `{"index":-1}`); code != 400 || len(f.jumpCalls) != 1 {
-		t.Fatalf("negative jump: %d %s", code, body)
-	}
-	if code, _ := do(t, h, "POST", "/local/api/playback/jump", `not json`); code != 400 {
-		t.Fatal("bad JSON jump must be 400")
-	}
-	f.gate.AllowLocal = false
-	if code, _ := do(t, h, "POST", "/local/api/playback/jump", `{"index":0}`); code != 403 {
-		t.Fatal("jump must honor ALLOW_LOCAL")
-	}
-	f.gate.AllowLocal = true
-	f.queueErr = errors.New("server offline")
-	if code, body := do(t, h, "POST", "/local/api/playback/jump", `{"index":1}`); code != 400 || !strings.Contains(body, "server offline") {
-		t.Fatalf("jump error passthrough: %d %s", code, body)
-	}
-}
-
-// T15: the local sleep timer reads through the open GET, arms via POST
-// (including the minutes=0 cancel verb) and cancels via DELETE.
-func TestPlaybackSleepRoutes(t *testing.T) {
-	f := newFake()
-	f.sleepState = SleepState{LocalStopAt: 1700003600, StopAt: 1700003600, Source: "local"}
-	h := New(f).Handler()
-	if code, body := do(t, h, "GET", "/local/api/playback/sleep", ""); code != 200 ||
-		!strings.Contains(body, `"local_stop_at":1700003600`) || !strings.Contains(body, `"source":"local"`) {
-		t.Fatalf("sleep get: %d %s", code, body)
-	}
-	// GET stays open even when local mutation is disabled.
-	f.gate.AllowLocal = false
-	if code, _ := do(t, h, "GET", "/local/api/playback/sleep", ""); code != 200 {
-		t.Fatal("sleep GET must stay open when ALLOW_LOCAL=false")
-	}
-	f.gate.AllowLocal = true
-	if code, body := do(t, h, "POST", "/local/api/playback/sleep", `{"minutes":30}`); code != 200 ||
-		!strings.Contains(body, `"source":"local"`) || len(f.sleepMinutes) != 1 || f.sleepMinutes[0] != 30 {
-		t.Fatalf("sleep set: %d %s %+v", code, body, f.sleepMinutes)
-	}
-	if code, _ := do(t, h, "POST", "/local/api/playback/sleep", `{"minutes":0}`); code != 200 || f.sleepCancelled != 1 {
-		t.Fatal("minutes=0 must cancel")
-	}
-	if code, _ := do(t, h, "DELETE", "/local/api/playback/sleep", ""); code != 200 || f.sleepCancelled != 2 {
-		t.Fatal("DELETE must cancel")
-	}
-	f.gate.AllowLocal = false
-	if code, _ := do(t, h, "POST", "/local/api/playback/sleep", `{"minutes":15}`); code != 403 {
-		t.Fatal("sleep set must honor ALLOW_LOCAL")
-	}
-	f.sleepErr = errors.New("保存定时失败")
-	f.gate.AllowLocal = true
-	if code, body := do(t, h, "POST", "/local/api/playback/sleep", `{"minutes":15}`); code != 400 || !strings.Contains(body, "保存定时失败") {
-		t.Fatalf("sleep set error: %d %s", code, body)
 	}
 }
 
@@ -834,8 +722,6 @@ func readonlyPaths() []string {
 		"/local/api/catalog",
 		"/local/api/playback",
 		"/local/api/playback/queue",
-		"/local/api/playback/history",
-		"/local/api/playback/sleep",
 		"/local/api/identity?nonce=abc",
 	}
 }

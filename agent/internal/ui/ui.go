@@ -11,10 +11,8 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
-	"strconv"
 
 	"hifihub/agent/internal/remotecontrol"
-	"hifihub/agent/internal/serverclient"
 )
 
 //go:embed assets/*
@@ -83,19 +81,12 @@ func (s *Server) routes() {
 	// stop/pause while playing).
 	s.readRoute("GET /local/api/playback", s.playback)
 	s.readRoute("GET /local/api/playback/queue", s.playbackQueue)
-	s.readRoute("GET /local/api/playback/history", s.playbackHistory)
 	s.mux.HandleFunc("POST /local/api/playback/pause", s.playbackPause)
 	s.mux.HandleFunc("POST /local/api/playback/play", s.playbackPlay)
 	s.mux.HandleFunc("POST /local/api/playback/stop", s.playbackStop)
 	s.mux.HandleFunc("POST /local/api/playback/volume", s.playbackVolume)
-	s.mux.HandleFunc("POST /local/api/playback/seek", s.playbackSeek)
-	s.mux.HandleFunc("POST /local/api/playback/device", s.playbackDevice)
 	s.mux.HandleFunc("POST /local/api/playback/next", s.playbackNext)
 	s.mux.HandleFunc("POST /local/api/playback/prev", s.playbackPrev)
-	s.mux.HandleFunc("POST /local/api/playback/jump", s.playbackJump)
-	s.readRoute("GET /local/api/playback/sleep", s.sleepState)
-	s.mux.HandleFunc("POST /local/api/playback/sleep", s.sleepSet)
-	s.mux.HandleFunc("DELETE /local/api/playback/sleep", s.sleepCancel)
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
@@ -414,31 +405,6 @@ func (s *Server) playbackQueue(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, q)
 }
 
-// playbackHistory proxies the server-side play history for the now-playing
-// panel (P2-4). The fetch happens through the agent's server client, so no new
-// auth surface appears: a server outage surfaces as a 502 the panel renders as
-// its failure state instead of silently showing an empty list.
-func (s *Server) playbackHistory(w http.ResponseWriter, r *http.Request) {
-	limit := 5
-	if raw := r.URL.Query().Get("limit"); raw != "" {
-		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
-			limit = n
-		}
-	}
-	if limit > 10 {
-		limit = 10
-	}
-	hs, err := s.backend.PlaybackHistory(ctx(r), limit)
-	if err != nil {
-		writeErr(w, http.StatusBadGateway, err.Error())
-		return
-	}
-	if hs == nil {
-		hs = []serverclient.HistoryEntry{}
-	}
-	writeJSON(w, http.StatusOK, hs)
-}
-
 func (s *Server) playbackNext(w http.ResponseWriter, r *http.Request) {
 	if !s.gateBase(w, r) {
 		return
@@ -455,76 +421,6 @@ func (s *Server) playbackPrev(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.backend.PlaybackPrev(ctx(r)); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
-}
-
-// playbackJump starts the queue entry at index (T15: parity with the Android
-// console's jump).
-func (s *Server) playbackJump(w http.ResponseWriter, r *http.Request) {
-	if !s.gateBase(w, r) {
-		return
-	}
-	var b struct {
-		Index int `json:"index"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&b); err != nil {
-		writeErr(w, http.StatusBadRequest, "bad JSON")
-		return
-	}
-	if b.Index < 0 {
-		writeErr(w, http.StatusBadRequest, "队列位置无效")
-		return
-	}
-	if err := s.backend.PlaybackJump(ctx(r), b.Index); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "index": b.Index})
-}
-
-// sleepState reads the effective deadline; it is a GET and stays open.
-func (s *Server) sleepState(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, s.backend.SleepState(ctx(r)))
-}
-
-// sleepSet arms the local timer. minutes=0 cancels, so the UI has one verb.
-// The local deadline overrides the server: arming here clears the server-side
-// timer best-effort, and the local timer fires even when the server is offline.
-func (s *Server) sleepSet(w http.ResponseWriter, r *http.Request) {
-	if !s.gateBase(w, r) {
-		return
-	}
-	var b struct {
-		Minutes int `json:"minutes"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&b); err != nil {
-		writeErr(w, http.StatusBadRequest, "bad JSON")
-		return
-	}
-	if b.Minutes <= 0 {
-		if err := s.backend.CancelSleep(ctx(r)); err != nil {
-			writeErr(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "cancelled": true})
-		return
-	}
-	stopAt, err := s.backend.SetSleepTimer(ctx(r), b.Minutes)
-	if err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "stop_at": stopAt, "source": "local"})
-}
-
-func (s *Server) sleepCancel(w http.ResponseWriter, r *http.Request) {
-	if !s.gateBase(w, r) {
-		return
-	}
-	if err := s.backend.CancelSleep(ctx(r)); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -578,34 +474,4 @@ func (s *Server) playbackVolume(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "volume": b.Volume})
-}
-
-func (s *Server) playbackSeek(w http.ResponseWriter, r *http.Request) {
-	if !s.gateBase(w, r) {
-		return
-	}
-	var b struct {
-		PTS uint64 `json:"pts"`
-	}
-	_ = json.NewDecoder(r.Body).Decode(&b)
-	if err := s.backend.PlaybackSeek(b.PTS); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "pts": b.PTS})
-}
-
-func (s *Server) playbackDevice(w http.ResponseWriter, r *http.Request) {
-	if !s.gateBase(w, r) {
-		return
-	}
-	var b struct {
-		Device string `json:"device"`
-	}
-	_ = json.NewDecoder(r.Body).Decode(&b)
-	if err := s.backend.PlaybackDevice(b.Device); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "device": b.Device})
 }

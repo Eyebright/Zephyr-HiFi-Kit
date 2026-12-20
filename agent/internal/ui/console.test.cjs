@@ -9,6 +9,7 @@ const vm = require("node:vm");
 const assets = path.join(__dirname, "assets");
 const index = fs.readFileSync(path.join(assets, "index.html"), "utf8");
 const app = fs.readFileSync(path.join(assets, "app.js"), "utf8");
+const inlineBoot = (index.match(/<script>([\s\S]*?)<\/script>/) || [])[1];
 const decode = (text) => String(text)
   .replace(/&quot;/g, '"').replace(/&#39;/g, "'")
   .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
@@ -55,6 +56,7 @@ function makeDOM() {
       if (name.startsWith("data-")) this.dataset[name.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = String(value);
       else if (name === "class") { this.className = String(value); this.classList.add(...String(value).split(/\s+/).filter(Boolean)); }
       else if (name === "disabled") this.disabled = true;
+      else if (name === "hidden") this.hidden = true;
       else this[name] = String(value);
     }
     getAttribute(name) { return this.attributes[name] ?? null; }
@@ -113,6 +115,8 @@ function makeDOM() {
     querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
   }
   document = new Element("document");
+  document.documentElement = new Element("html");
+  document.title = "";
   document.activeElement = null;
   document.innerHTML = index;
   document.getElementById = (id) => document.querySelector("#" + id);
@@ -120,11 +124,12 @@ function makeDOM() {
   return document;
 }
 
-function harness(lang) {
+function harness(nav, preset) {
   const document = makeDOM();
+  if (typeof nav === "string") nav = { language: nav };
   const context = {
     console, URL, document,
-    navigator: lang ? { language: lang } : {},
+    navigator: nav || {},
     location: { origin: "http://terminal.local" },
     confirm: () => true,
     fetch: () => new Promise(() => {}),
@@ -133,6 +138,7 @@ function harness(lang) {
     setInterval: () => 1,
     clearInterval() {},
   };
+  if (preset) context.__zephyrUiLocale = preset;
   context.window = context;
   vm.createContext(context);
   vm.runInContext(app, context);
@@ -161,6 +167,14 @@ function seed(h) {
   h.run(`lastIdentity = ${JSON.stringify(baseIdentity)}; lastPlayback = ${JSON.stringify(basePlayback)}; lastQueue = ${JSON.stringify(baseQueue)};`);
 }
 
+function strings(h) {
+  return JSON.parse(h.run("JSON.stringify(UI_STRINGS)"));
+}
+
+const SIMPLIFIED_ONLY = new Set(Array.from(
+  "时这实为设备显现连线声输暂进选录载数电网络发动开关调节检测试报错误专辑缓冲统资讯体组装启删确认请务员内温盘负运级软诊结败无当应仓该额个机构带适于预过单随环顺异闲读视协终记忆间绪"
+));
+
 test("escapes dynamic console text", () => {
   const h = harness();
   assert.equal(h.run(`esc('<img src=x onerror="alert(1)">')`), "&lt;img src=x onerror=&quot;alert(1)&quot;&gt;");
@@ -171,6 +185,168 @@ test("only accepts HTTP(S) content-addressed cover URLs", () => {
   assert.equal(h.run(`coverURL('http://server.local:8080', '${"a".repeat(64)}', 640)`), `http://server.local:8080/api/v1/covers/${"a".repeat(64)}/640`);
   assert.equal(h.run(`coverURL('javascript:alert(1)', '${"a".repeat(64)}', 640)`), "");
   assert.equal(h.run(`coverURL('http://server.local', '../secret', 640)`), "");
+});
+
+test("console exposes trilingual copy and detects language like the main console", () => {
+  const all = strings(harness());
+  const codes = ["zh-CN", "zh-TW", "en"];
+  const keySets = codes.map((code) => Object.keys(all[code]).sort());
+  assert.deepEqual(keySets[1], keySets[0], "zh-TW keys match zh-CN");
+  assert.deepEqual(keySets[2], keySets[0], "en keys match zh-CN");
+  for (const code of codes) {
+    for (const [key, value] of Object.entries(all[code])) {
+      assert.equal(typeof value, "string", `${code}.${key} is a string`);
+      assert.ok(value.trim().length > 0, `${code}.${key} is not empty`);
+    }
+  }
+  const placeholders = (code) => Object.fromEntries(Object.entries(all[code]).map(([key, value]) =>
+    [key, [...String(value).matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort()]));
+  assert.deepEqual(placeholders("zh-TW"), placeholders("zh-CN"));
+  assert.deepEqual(placeholders("en"), placeholders("zh-CN"));
+
+  const twSimplified = [];
+  for (const [key, value] of Object.entries(all["zh-TW"])) {
+    for (const ch of String(value)) {
+      if (SIMPLIFIED_ONLY.has(ch)) twSimplified.push(`${key}:${ch}`);
+    }
+  }
+  assert.deepEqual(twSimplified, [], "zh-TW has no simplified-only characters");
+  assert.ok(!/[\u3400-\u9fff\uf900-\ufaff]/.test(Object.values(all.en).join("\n")), "en has no CJK characters");
+
+  assert.equal(harness().run("UI_LANG"), "zh-CN");
+  assert.equal(harness("fr-FR").run("UI_LANG"), "zh-CN");
+  assert.equal(harness("zh-CN").run("UI_LANG"), "zh-CN");
+  assert.equal(harness("zh-SG").run("UI_LANG"), "zh-CN");
+  assert.equal(harness("zh-TW").run("UI_LANG"), "zh-TW");
+  assert.equal(harness("zh-HK").run("UI_LANG"), "zh-TW");
+  assert.equal(harness("zh-Hant").run("UI_LANG"), "zh-TW");
+  assert.equal(harness("en").run("UI_LANG"), "en");
+  assert.equal(harness("en-GB").run("UI_LANG"), "en");
+  assert.equal(harness({ languages: ["fr-FR", "en-US", "zh-CN"] }).run("UI_LANG"), "en");
+  assert.equal(harness({ languages: ["zh-Hant-TW", "en-US"] }).run("UI_LANG"), "zh-TW");
+  assert.equal(harness({ language: "en-US", languages: ["zh-CN", "en-US"] }).run("UI_LANG"), "zh-CN");
+  assert.equal(harness("en", "zh-TW").run("UI_LANG"), "zh-TW", "inline bootstrap preset wins");
+  assert.equal(harness("en", "bogus").run("UI_LANG"), "en", "unknown preset falls back to navigator");
+
+  const tw = harness("zh-TW");
+  assert.equal(tw.run(`t("stRunning")`), "執行中");
+  assert.equal(tw.run(`t("queuePosition", { pos: 1, total: 2, mode: t("modeShuffle") })`), "第 1 / 2 首 · 隨機播放");
+  assert.match(tw.run(`t("confirmUpgrade", { scope: "全部可升級軟體套件" })`), /請勿斷電/);
+  const en = harness("en");
+  assert.equal(en.run(`t("nowPlaying")`), "Now playing");
+  assert.equal(en.run(`t("queuePosition", { pos: 1, total: 2, mode: t("modeShuffle") })`), "Track 1 / 2 · Shuffle");
+  assert.equal(en.run(`fmtUptime(90061)`), "1d 1h 1m");
+  assert.equal(tw.run(`fmtUptime(90061)`), "1天 1時 1分");
+});
+
+test("index inline bootstrap sets html lang and locale before app scripts load", () => {
+  assert.match(index, /<html lang="zh-CN">/);
+  assert.ok(inlineBoot, "index carries the inline locale bootstrap");
+  const boot = (nav) => {
+    const documentElement = {};
+    const window = {};
+    vm.runInNewContext(inlineBoot, { navigator: nav, document: { documentElement }, window });
+    return { lang: documentElement.lang, locale: window.__zephyrUiLocale };
+  };
+  assert.deepEqual(boot({ languages: ["zh-Hant-TW", "en-US"] }), { lang: "zh-TW", locale: "zh-TW" });
+  assert.deepEqual(boot({ languages: ["fr-FR", "en-US"] }), { lang: "en", locale: "en" });
+  assert.deepEqual(boot({ language: "en-GB" }), { lang: "en", locale: "en" });
+  assert.deepEqual(boot({ languages: ["zh-SG"] }), { lang: "zh-CN", locale: "zh-CN" });
+  assert.deepEqual(boot({ languages: ["zh-HK"] }), { lang: "zh-TW", locale: "zh-TW" });
+  assert.deepEqual(boot({}), { lang: "zh-CN", locale: "zh-CN" });
+});
+
+test("every static data-i18n marker resolves in all three languages", () => {
+  const markers = new Set();
+  for (const match of index.matchAll(/data-i18n(?:-(?:title|aria-label|alt|placeholder|aria-description))?="([^"]+)"/g)) {
+    markers.add(match[1]);
+  }
+  assert.ok(markers.size >= 40, "index carries the complete static dictionary surface");
+  for (const [nav, code] of [["zh-CN", "zh-CN"], ["zh-TW", "zh-TW"], ["en", "en"]]) {
+    const h = harness(nav);
+    const dict = strings(h)[code];
+    for (const key of markers) assert.ok(key in dict, `${code} dictionary has static key ${key}`);
+    for (const el of h.document.querySelectorAll("[data-i18n]")) {
+      const key = el.getAttribute("data-i18n");
+      assert.equal(el.textContent, dict[key], `${code} text for ${key}`);
+    }
+    for (const attr of ["title", "placeholder", "aria-label", "aria-description", "alt"]) {
+      for (const el of h.document.querySelectorAll("[data-i18n-" + attr + "]")) {
+        const key = el.getAttribute("data-i18n-" + attr);
+        assert.equal(el.getAttribute(attr), dict[key], `${code} ${attr} for ${key}`);
+      }
+    }
+    assert.equal(h.document.documentElement.lang, code);
+    assert.equal(h.document.title, dict.pageTitle);
+  }
+});
+
+test("playback section is read-only and old interactive controls are gone", () => {
+  const panelStart = index.indexOf('id="np-panel"');
+  const panelEnd = index.indexOf("</section>", panelStart);
+  assert.ok(panelStart > 0 && panelEnd > panelStart);
+  const panel = index.slice(panelStart, panelEnd);
+  assert.ok(!/<(button|input|select)\b/i.test(panel), "playback panel has no buttons, inputs or selects");
+  for (const id of ["np-prev", "np-pause", "np-next", "np-stop", "np-seek", "np-volume", "np-device",
+    "np-sleep", "np-sleep-hint", "np-sleep-state", "np-sleep-cancel", "np-history", "np-history-list", "np-queue-list"]) {
+    assert.ok(!index.includes(`id="${id}"`), `removed control #${id}`);
+  }
+  for (const endpoint of ["playback/jump", "playback/sleep", "playback/history", "playback/seek", "playback/device"]) {
+    assert.ok(!app.includes(endpoint), `removed endpoint ${endpoint}`);
+  }
+  const h = harness();
+  for (const fn of ["renderSleep", "renderHistory", "npPost"]) {
+    assert.equal(h.run(`typeof ${fn}`), "undefined", `${fn} removed`);
+  }
+  assert.ok(app.includes("local/api/playback"), "read-only playback still loads");
+  assert.ok(app.includes("local/api/playback/queue"), "read-only queue telemetry still loads");
+});
+
+test("renders read-only playback telemetry", () => {
+  const h = harness();
+  seed(h);
+  h.run("renderPlayback(lastPlayback)");
+  assert.equal(h.el("np-title").textContent, "Track A");
+  assert.equal(h.el("np-artist").textContent, "Artist");
+  assert.equal(h.el("np-album").textContent, "Album");
+  assert.equal(h.el("np-format").textContent, "FLAC · 48 kHz · 立体声");
+  assert.equal(h.el("np-conn").textContent, "ZAT 已连接");
+  assert.match(h.el("np-conn").className, /ok/);
+  assert.equal(h.el("np-state").textContent, "播放中");
+  assert.match(h.el("np-state").className, /on/);
+  assert.ok(h.el("np-panel").classList.contains("playing"));
+  assert.equal(h.el("np-pos").textContent, "0:10");
+  assert.equal(h.el("np-dur").textContent, "3:00");
+  assert.match(h.el("np-progress-fill").style.width, /^5\.55/);
+  assert.equal(h.el("np-progress").getAttribute("aria-valuenow"), "6");
+  assert.equal(h.el("np-buffer-ms").textContent, "250 ms");
+  assert.equal(h.el("np-volume-val").textContent, "70%");
+  assert.equal(h.el("np-output-val").textContent, "hw:1,0");
+  assert.equal(h.el("audio-current").textContent, "当前输出：hw:1,0");
+
+  h.run("renderPlayback(Object.assign({}, lastPlayback, { playing: false, state: 'paused' }))");
+  assert.equal(h.el("np-state").textContent, "已暂停");
+  assert.ok(!h.el("np-panel").classList.contains("playing"));
+  h.run("renderPlayback({ connected: false, state: 'idle' })");
+  assert.equal(h.el("np-conn").textContent, "ZAT 未连接");
+  assert.equal(h.el("np-state").textContent, "空闲");
+  assert.equal(h.el("np-title").textContent, "未连接");
+});
+
+test("renders queue position telemetry without interactive rows", () => {
+  const h = harness();
+  seed(h);
+  h.run("renderQueue()");
+  assert.equal(h.el("np-queue").textContent, "第 1 / 2 首 · 顺序播放");
+  assert.equal(h.el("np-queue-list"), null);
+  h.run(`lastQueue = Object.assign({}, lastQueue, { mode: "shuffle" }); renderQueue();`);
+  assert.equal(h.el("np-queue").textContent, "第 1 / 2 首 · 随机播放");
+  h.run(`lastQueue = Object.assign({}, lastQueue, { position: 1 }); renderQueue();`);
+  assert.equal(h.el("np-queue").textContent, "第 2 / 2 首 · 随机播放");
+  const en = harness("en");
+  seed(en);
+  en.run(`lastQueue = Object.assign({}, lastQueue, { mode: "loop_one", position: 1 }); renderQueue();`);
+  assert.equal(en.el("np-queue").textContent, "Track 2 / 2 · Repeat one");
 });
 
 test("renders compatibility results and escapes details", () => {
@@ -184,139 +360,27 @@ test("renders compatibility results and escapes details", () => {
   assert.equal(h.el("compat-checks").children.length, 2);
   assert.ok(!h.el("compat-checks").innerHTML.includes("<script>"));
   assert.ok(h.el("compat-checks").innerHTML.includes("&lt;script&gt;"));
-});
-
-test("renders the real queue with per-row jump controls (T15)", () => {
-  const h = harness();
-  seed(h);
-  h.run("renderQueue()");
-  assert.equal(h.el("np-queue").textContent, "第 1 / 2 首 · 顺序播放");
-  assert.equal(h.el("np-queue-list").children.length, 2);
-  assert.match(h.el("np-queue-list").children[0].className, /current/);
-  assert.equal(h.el("np-prev").disabled, true);
-  assert.equal(h.el("np-next").disabled, false);
-  const jumps = h.el("np-queue-list").querySelectorAll(".np-queue-jump");
-  assert.equal(jumps.length, 2);
-  assert.equal(jumps[0].disabled, false);
-  assert.equal(jumps[0].textContent, "播放");
-  assert.equal(jumps[0].title, "从该曲目开始播放");
-  assert.ok(!h.el("np-queue-list").children[1].innerHTML.includes("<img src=x"));
-});
-
-test("the console names the playback mode and wraps prev/next in shuffle", () => {
-  const h = harness();
-  seed(h);
-  h.run(`lastQueue = Object.assign({}, lastQueue, { mode: "shuffle" });`);
-  h.run("renderQueue()");
-  assert.equal(h.el("np-queue").textContent, "第 1 / 2 首 · 随机播放");
-  assert.equal(h.el("np-prev").disabled, false, "shuffle prev wraps from the first entry");
-  assert.equal(h.el("np-next").disabled, false);
-  assert.equal(h.el("np-prev").title, "<img src=x onerror=alert(1)>");
-  h.run("lastQueue = Object.assign({}, lastQueue, { position: 1 }); renderQueue()");
-  assert.equal(h.el("np-next").disabled, false, "shuffle next wraps from the last entry");
-  assert.equal(h.el("np-next").title, "Track A");
-  h.run("lastQueue = Object.assign({}, lastQueue, { mode: 'sequence' }); renderQueue()");
-  assert.equal(h.el("np-next").disabled, true, "sequential still stops at the last entry");
-});
-
-test("jump posts the row index to the local API", async () => {
-  const h = harness();
-  seed(h);
-  h.run("renderQueue()");
-  const calls = h.run(`
-    __calls = [];
-    fetch = (p, opt) => { __calls.push(p + ":" + ((opt && opt.method) || "GET"));
-      return Promise.resolve({ ok: true, json: async () => ({ ok: true, playing: false, connected: true, state: "playing" }) }); };
-    npPost("jump", { index: 1 }, "已跳转");
-  `);
-  await calls;
-  assert.ok(h.run(`__calls.some((c) => c === "local/api/playback/jump:POST")`), h.run("__calls.join(',')"));
-  // While the action is busy the rows re-render with jump disabled.
-  h.run("npActionBusy = true; renderQueue()");
-  assert.equal(h.el("np-queue-list").querySelectorAll(".np-queue-jump")[0].disabled, true);
-});
-
-test("sleep timer UI overrides the server wording and counts down (T15)", () => {
-  const h = harness();
-  seed(h);
-  h.run("renderQueue()");
-  assert.match(h.el("np-sleep-hint").textContent, /本地设置即覆盖服务端/);
-  h.run("renderSleep({stop_at: 0})");
-  assert.equal(h.el("np-sleep-cancel").hidden, true);
-  assert.equal(h.el("np-sleep-state").textContent, "未设置睡眠定时");
-  const soon = Math.floor(Date.now() / 1000) + 600;
-  h.run(`renderSleep({stop_at: ${soon}, source: "local"})`);
-  assert.equal(h.el("np-sleep-cancel").hidden, false);
-  assert.match(h.el("np-sleep-state").textContent, /剩 \d+ 分钟/);
-  assert.match(h.el("np-sleep-state").textContent, /本地/);
-  h.run(`renderSleep({stop_at: ${soon}, server_stop_at: ${soon}, source: "server"})`);
-  assert.match(h.el("np-sleep-state").textContent, /服务端/);
-});
-
-test("sleep and jump vocabulary covers zh-CN, zh-TW and en", () => {
-  const zh = harness();
-  const keys = zh.run(`Object.keys(UI_STRINGS["zh-CN"]).sort().join(",")`);
-  assert.ok(keys.includes("sleepHint"));
-  assert.ok(keys.includes("jump"));
-  assert.equal(zh.run(`Object.keys(UI_STRINGS["zh-TW"]).sort().join(",")`), keys);
-  assert.equal(zh.run(`Object.keys(UI_STRINGS.en).sort().join(",")`), keys);
-  const tw = harness("zh-TW");
-  assert.equal(tw.run(`t("sleepSet")`), "設定");
-  assert.match(tw.run(`t("sleepHint")`), /本機設定即覆蓋伺服器/);
   const en = harness("en");
-  assert.equal(en.run(`t("sleepSet")`), "Set");
-  assert.match(en.run(`t("sleepHint")`), /overrides the server/i);
-  // Unknown navigator languages fall back to zh-CN like the rest of the console.
-  const fallback = harness("fr-FR");
-  assert.equal(fallback.run(`UI_LANG`), "zh-CN");
+  en.run(`renderCompatibility({status:'fail',flavor:'audio',checks:[{id:'os',name:'OS',status:'fail'}]})`);
+  assert.equal(en.el("compat-status").textContent, "Fail");
+  assert.match(en.el("compat-summary").textContent, /Audio package/);
 });
 
-test("history panel renders recent plays with relative time and explicit states (P2-4)", () => {
-  const h = harness();
-  seed(h);
-  const now = Math.floor(Date.now() / 1000);
-  h.run(`lastHistory = [
-    { id: 3, track_id: "t3", title: "月光", artist: "Beethoven", started_at: ${now - 30} },
-    { id: 2, track_id: "t2", title: "<img src=x onerror=alert(1)>", artist: "Bach", started_at: ${now - 3600} },
-  ]; historyError = ""; renderHistory();`);
-  assert.equal(h.el("np-history-title").textContent, "最近播放");
-  assert.equal(h.el("np-history-hint").textContent, "最近 5 条播放记录");
-  const rows = h.el("np-history-list").children;
-  assert.equal(rows.length, 2);
-  assert.equal(rows[0].querySelector(".np-queue-title").textContent, "月光");
-  assert.equal(rows[0].querySelector(".np-history-time").textContent, "刚刚");
-  assert.equal(rows[1].querySelector(".np-history-time").textContent, "1 小时前");
-  // Dynamic text is rendered through textContent paths, never raw HTML.
-  assert.ok(!h.el("np-history-list").innerHTML.includes("<img src=x"));
-  assert.ok(!rows[1].innerHTML.includes("<img src=x"));
-  // Only the newest five entries ever reach the panel.
-  h.run(`lastHistory = Array.from({ length: 8 }, (_, i) => ({ id: i, title: "t" + i, started_at: ${now} })); renderHistory();`);
-  assert.equal(h.el("np-history-list").children.length, 5);
-  // Empty state says so explicitly.
-  h.run('lastHistory = []; renderHistory();');
-  assert.match(h.el("np-history-list").innerHTML, /暂无播放历史/);
-  // A failed read is its own state, not a disguised empty list.
-  h.run('historyError = "server unreachable"; renderHistory();');
-  assert.match(h.el("np-history-list").innerHTML, /获取播放历史失败/);
-  assert.match(h.el("np-history-list").innerHTML, /server unreachable/);
-});
-
-test("history vocabulary is complete and placeholder-consistent across languages", () => {
+test("backend gate errors and banners localize in all languages", () => {
   const zh = harness();
-  const keys = zh.run(`Object.keys(UI_STRINGS["zh-CN"]).sort().join(",")`);
-  for (const key of ["historyLabel", "historyHint", "historyEmpty", "historyFailed", "historyJustNow", "historyMinAgo", "historyHourAgo", "historyDayAgo"]) {
-    assert.ok(keys.includes(key), key + " missing from zh-CN");
-  }
-  const placeholders = (lang) => zh.run(`JSON.stringify(Object.fromEntries(Object.entries(UI_STRINGS[${JSON.stringify(lang)}]).map(([k, v]) => [k, String(v).match(/\\{[a-zA-Z]+\\}/g) || []])))`);
-  assert.equal(placeholders("zh-TW"), placeholders("zh-CN"));
-  assert.equal(placeholders("en"), placeholders("zh-CN"));
+  assert.equal(zh.run(`localizeError("未连接到服务端 ZAT")`), "未连接到服务端 ZAT");
+  assert.equal(zh.run(`localizeError("boom")`), "boom");
   const tw = harness("zh-TW");
-  assert.match(tw.run(`t("historyFailed", { error: "boom" })`), /取得播放歷史失敗/);
-  assert.match(tw.run(`t("historyFailed", { error: "boom" })`), /boom/);
-  assert.match(tw.run(`t("historyMinAgo", { mins: 5 })`), /^5 分鐘前$/);
+  assert.equal(tw.run(`localizeError("未连接到服务端 ZAT")`), "未連線到伺服器 ZAT");
+  assert.equal(tw.run(`localizeError("节点密钥仅对本机回环访问开放。")`), "節點金鑰僅對本機回環存取開放。");
   const en = harness("en");
-  assert.equal(en.run(`t("historyLabel")`), "Recently played");
-  assert.match(en.run(`t("historyFailed", { error: "boom" })`), /Failed to load play history: boom/);
+  assert.equal(en.run(`localizeError("FR-3.10：终端正在播放，请先停止播放再升级")`), "FR-3.10: the terminal is playing; stop playback before upgrading");
+  assert.equal(en.run(`localizeError("节点密钥仅对本机回环访问开放。")`), "The node secret is only available on loopback.");
+  en.run(`lastIdentity = Object.assign({}, ${JSON.stringify(baseIdentity)}, { allow_local: false }); renderBanner();`);
+  assert.equal(en.el("banner").hidden, false);
+  assert.match(en.el("banner").textContent, /Local control is disabled/);
+  en.run("lastIdentity.allow_local = true; renderBanner()");
+  assert.equal(en.el("banner").hidden, true);
 });
 
 test("matches artwork to the current track and handles load failure", () => {
@@ -336,37 +400,13 @@ test("matches artwork to the current track and handles load failure", () => {
   assert.equal(image.getAttribute("src"), null);
 });
 
-test("keeps SVG playback controls and playback available during play protection", () => {
-  const h = harness();
-  seed(h);
-  h.run("lastIdentity.playing = true; renderPlayback(lastPlayback)");
-  assert.equal(h.el("np-pause").disabled, false);
-  assert.equal(h.el("np-stop").disabled, false);
-  assert.equal(h.el("np-pause").getAttribute("aria-label"), "暂停");
-  assert.ok(h.el("np-pause-icon").querySelector("path"));
-  h.run("lastPlayback.state = 'paused'; lastPlayback.playing = false; renderPlayback(lastPlayback)");
-  assert.equal(h.el("np-pause").getAttribute("aria-label"), "继续");
-  h.run("lastIdentity.allow_local = false; renderPlayback(lastPlayback)");
-  assert.equal(h.el("np-pause").disabled, true);
-  assert.equal(h.el("np-device").disabled, true);
-});
-
-test("shows playback action busy state", () => {
-  const h = harness();
-  seed(h);
-  h.run("npActionBusy = true; renderPlayback(lastPlayback)");
-  for (const id of ["np-pause", "np-stop", "np-prev", "np-next", "np-seek", "np-volume", "np-device"]) {
-    assert.equal(h.el(id).disabled, true, id);
-  }
-});
-
 test("lists all components and limits system-owned services to safe toggles", () => {
   const h = harness();
   h.run(`lastIdentity = ${JSON.stringify(baseIdentity)}; renderServices([
     {app_id:'mpd',name:'MPD',category:'dependency',installed:true,source:'system',running:true,enabled:true,unit:'mpd.service'},
     {app_id:'airplay',name:'<img src=x>',description:'<script>x</script>',installed:true,source:'server',running:false,enabled:false,unit:'shairport-sync.service'}])`);
   assert.equal(h.el("component-list").children.length, 2);
-  assert.match(h.el("component-summary").textContent, /2 个组件/);
+  assert.match(h.el("component-summary").textContent, /2 个已安装 · 1 个运行中 · 2 个组件/);
   const systemActions = h.el("component-list").children[0].querySelectorAll("button[data-act]");
   assert.deepEqual(systemActions.map((button) => button.dataset.act), ["disable"]);
   assert.ok(!h.el("component-list").innerHTML.includes("<img src=x>"));
@@ -376,18 +416,43 @@ test("lists all components and limits system-owned services to safe toggles", ()
     renderIdentity(lastIdentity); renderServices(services)`);
   assert.equal(h.el("btn-add-svc").disabled, true);
   assert.equal(h.el("component-list").querySelector("button[data-act]").disabled, true);
+  assert.equal(h.el("component-list").querySelector("button[data-act]").title, "当前策略不允许组件操作");
+  const en = harness("en");
+  en.run(`lastIdentity = ${JSON.stringify(baseIdentity)}; renderServices([
+    {app_id:'mpd',name:'MPD',category:'dependency',installed:true,source:'system',running:true,enabled:true,unit:'mpd.service'}])`);
+  assert.match(en.el("component-summary").textContent, /1 installed · 1 running · 1 components/);
 });
 
-test("renders ALSA failures and allows local output selection", () => {
+test("renders ALSA failures and read-only device lists", () => {
   const h = harness();
   seed(h);
   h.run("renderDevices({available:false,devices:[],error:'permission denied'})");
-  assert.match(h.el("dev-list").innerHTML, /permission denied/);
-  assert.match(h.el("dev-list").className, /device-list/);
+  assert.match(h.el("dev-list").innerHTML, /ALSA 探测失败：permission denied/);
+  assert.equal(h.el("dev-list").classList.contains("device-list"), true);
   h.run("renderDevices({available:true,devices:[{card:1,device:0,name:'USB DAC',hw:'hw:1,0'},{card:2,device:0,name:'HDMI',hw:'hw:2,0'}],error:''})");
   assert.equal(h.el("dev-list").children.length, 2);
-  assert.equal(h.el("np-device").options.length, 3);
-  assert.equal(h.el("np-device").value, "hw:1,0");
+  assert.equal(h.el("np-device"), null);
+  assert.equal(h.el("dev-list").querySelectorAll("button").length, 0);
+  assert.match(h.el("dev-list").children[0].className, /current/);
   assert.match(h.el("audio-current").textContent, /USB DAC/);
-  assert.equal(h.el("dev-list").querySelectorAll("button[data-output]")[1].disabled, false);
+  h.run("renderPlayback(lastPlayback)");
+  assert.equal(h.el("np-output-val").textContent, "USB DAC · hw:1,0");
+  const tw = harness("zh-TW");
+  tw.run("renderDevices({available:false,devices:[],error:'EACCES'})");
+  assert.match(tw.el("dev-list").innerHTML, /ALSA 探測失敗：EACCES/);
+});
+
+test("renders localized OS update results and uptime", () => {
+  const h = harness();
+  h.run(`renderOSResult({status:'ok', data:{last_check:1700000000, reboot_required:true, packages:[
+    {name:'hifihub', current:'1.0', candidate:'1.01'}]}})`);
+  assert.match(h.el("os-summary").innerHTML, /<b>1<\/b> 个软件包.*需要重启/);
+  assert.equal(h.el("os-packages").children.length, 1);
+  h.run(`renderOSResult({status:'err', log:'boom\\ndetail'})`);
+  assert.equal(h.el("os-summary").textContent, "操作失败：boom");
+  h.run(`renderOSResult({status:'err', log:'FR-3.10：终端正在播放，请先停止播放再升级'})`);
+  assert.equal(h.el("os-summary").textContent, "操作失败：FR-3.10：终端正在播放，请先停止播放再升级");
+  const en = harness("en");
+  en.run(`renderOSResult({status:'err', log:'FR-3.10：终端正在播放，请先停止播放再升级'})`);
+  assert.match(en.el("os-summary").textContent, /stop playback before upgrading/);
 });

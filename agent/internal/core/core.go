@@ -60,13 +60,6 @@ type Core struct {
 	compatKey    string
 	compatCached sysinfo.CompatibilityReport
 
-	// Local sleep timers (T15): device_key -> deadline, keyed like the server's
-	// playback_sleep_timer rows so one output never stacks two deadlines.
-	sleepMu     sync.Mutex
-	sleepStop   map[string]int64
-	sleepTimers map[string]*time.Timer
-	sleepStopFn func() error
-
 	// restartFn performs the fallback service restart after an unreachable moved
 	// address. nil uses systemctl; tests swap it to observe the fallback.
 	restartFn func() error
@@ -96,11 +89,7 @@ func newCore(cfg config.Config, machineID string) (*Core, error) {
 	c := &Core{
 		cfg: cfg, st: st, sys: sysinfo.New(cfg.DataDir), ctl: ctl, run: run,
 		ex: ex, client: client, arch: arch, machineID: machineID,
-		sleepStop: make(map[string]int64, 2), sleepTimers: make(map[string]*time.Timer, 2),
 	}
-	// The sleep deadline stops playback through the same ZAT teardown the stop
-	// button uses; tests swap it for a recorder.
-	c.sleepStopFn = c.PlaybackStop
 	// Command executor uses a longer runner timeout for upgrades; os-check
 	// wraps its own 120s context. Playback gates read live DAC + cached policy.
 	cmdRun := systemctrl.ExecRunner{Timeout: 900 * time.Second}
@@ -881,14 +870,8 @@ func (c *Core) PlaybackPlay(ctx context.Context) error {
 // PlaybackStop drains ALSA and tears down the ZAT session.
 func (c *Core) PlaybackStop() error { return c.zat.Stop() }
 
-// PlaybackSeek skips forward to a sample position.
-func (c *Core) PlaybackSeek(pts uint64) error { return c.zat.Seek(pts) }
-
 // PlaybackVolume sets soft volume 0..100.
 func (c *Core) PlaybackVolume(v int) error { return c.zat.SetVolume(v) }
-
-// PlaybackDevice sets a local preferred ALSA device (overrides the server suggestion).
-func (c *Core) PlaybackDevice(dev string) error { c.zat.SetDevice(dev); return nil }
 
 // PlaybackQueue returns the server-side playlist (the queue lives on the server).
 func (c *Core) PlaybackQueue(ctx context.Context) (serverclient.QueueState, error) {
@@ -897,16 +880,6 @@ func (c *Core) PlaybackQueue(ctx context.Context) (serverclient.QueueState, erro
 		return serverclient.QueueState{}, fmt.Errorf("terminal is not registered; no server playlist")
 	}
 	return c.client.Queue(ctx, s.NodeID)
-}
-
-// PlaybackHistory returns the node's recent finished plays from the server
-// history endpoint, the same serverclient channel the queue read uses (P2-4).
-func (c *Core) PlaybackHistory(ctx context.Context, limit int) ([]serverclient.HistoryEntry, error) {
-	s := c.st.Snapshot()
-	if !s.Registered {
-		return nil, fmt.Errorf("terminal is not registered; no server playback history")
-	}
-	return c.client.NodeHistory(ctx, s.NodeID, limit)
 }
 
 // PlaybackNext plays the next queue entry via the server.
@@ -925,19 +898,6 @@ func (c *Core) PlaybackPrev(ctx context.Context) error {
 		return fmt.Errorf("terminal is not registered; no server playlist")
 	}
 	return c.client.QueuePrevDevice(ctx, s.NodeID, c.playbackDeviceKey(ctx))
-}
-
-// PlaybackJump starts the selected queue entry, the same verb the Android
-// console already offers (T15: the Linux local console gets it too).
-func (c *Core) PlaybackJump(ctx context.Context, index int) error {
-	s := c.st.Snapshot()
-	if !s.Registered {
-		return fmt.Errorf("terminal is not registered; no server playlist")
-	}
-	if index < 0 {
-		return fmt.Errorf("queue index is out of range")
-	}
-	return c.client.QueueJumpDevice(ctx, s.NodeID, c.playbackDeviceKey(ctx), index)
 }
 
 func (c *Core) playbackDeviceKey(ctx context.Context) string {
