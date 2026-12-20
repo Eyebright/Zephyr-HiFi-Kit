@@ -1486,6 +1486,11 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 func (s *Server) stream(e *endpoint, ps *playState, dec decode.Decoder, track library.Track, startSample uint64) {
 	reason := "eof"
 	pumpRounds := 0
+	// localGoneErr records a server-machine output that vanished mid-stream
+	// (localaudio.ErrDeviceGone through the sink write); the teardown below
+	// demotes through the same T13 fallback a terminal's device_gone ERROR
+	// would have triggered.
+	var localGoneErr error
 	s.attachDSP(ps, ps.channels)
 	for {
 		pumpCtx, pumpCancel := context.WithCancel(ps.ctx)
@@ -1572,6 +1577,9 @@ func (s *Server) stream(e *endpoint, ps *playState, dec decode.Decoder, track li
 				}
 			}
 			reason = "error"
+			if e.local != nil && errors.Is(err, localaudio.ErrDeviceGone) {
+				localGoneErr = err
+			}
 			slog.Warn("zat stream", "node", e.nodeID, "err", err)
 			break
 		}
@@ -1633,6 +1641,9 @@ func (s *Server) stream(e *endpoint, ps *playState, dec decode.Decoder, track li
 	close(ps.done)
 	if reason == "eof" {
 		go s.autoAdvance(ps.deviceKey, ps.trackID)
+	}
+	if localGoneErr != nil {
+		go s.demoteDeviceGone(e, zat.DeviceGoneDetail(localDeviceGoneToken(), localGoneErr.Error()), ps)
 	}
 }
 

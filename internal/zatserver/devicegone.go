@@ -23,10 +23,23 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"runtime"
 	"time"
 
+	"hifihub/server/internal/node"
 	"hifihub/zat"
 )
+
+// localDeviceGoneToken names the host machine's output backend for the detail.
+// The server's own machine renders through waveOut on Windows and through the
+// player pipe on Linux; only the waveOut sink carries a resolvable device
+// index, so Linux local reports keep the ALSA token.
+func localDeviceGoneToken() string {
+	if runtime.GOOS == "windows" {
+		return zat.DeviceGoneWaveOut
+	}
+	return zat.DeviceGoneAlsa
+}
 
 // deviceGoneSettle* bound the wait for the demoted stream to prove it is
 // rendering before the volume comes back. Vars so tests shrink the window.
@@ -130,6 +143,11 @@ func (s *Server) demoteDeviceGone(e *endpoint, reason string, ps *playState) {
 func (s *Server) awaitDemotedStream(e *endpoint, sessionID string) bool {
 	deadline := time.Now().Add(deviceGoneSettleTimeout)
 	for time.Now().Before(deadline) {
+		if e.local != nil {
+			// The host machine has no STATUS frames; this is what fills
+			// e.bufferMS for the settle check.
+			e.refreshLocalPosition()
+		}
 		e.mu.Lock()
 		live := e.play != nil && e.play.sessionID == sessionID
 		state, buffer := e.state, e.bufferMS
@@ -151,29 +169,53 @@ func (s *Server) awaitDemotedStream(e *endpoint, sessionID string) bool {
 	return false
 }
 
-// fallbackDevice names the output a demoted session moves to: the node's
-// configured default first, the machine default second, and "" when neither is
-// a usable different device. "default" always exists on a terminal (it is the
-// card the OS picks); on the server's own machine it counts when enumeration
-// still finds it.
+// fallbackDevice names the output a demoted session moves to, checked against
+// what is actually playable: the node's configured default first, the machine
+// "default" on a terminal second, then any other activated output the machine
+// still lists. "" means nowhere to demote and the console gets the notice.
+// The operator's activation gate is respected throughout — a demotion must not
+// smuggle audio through an output someone switched off on purpose.
 func (s *Server) fallbackDevice(nodeID, goneHW string) string {
-	candidate := "default"
-	if n, err := s.nodes.Get(nodeID); err == nil && n.DacDevice != "" && n.DacDevice != goneHW {
-		candidate = n.DacDevice
+	n, err := s.nodes.Get(nodeID)
+	if err != nil {
+		return ""
 	}
-	if candidate == goneHW {
-		candidate = "default"
+	// Devices() seeds the terminal's machine-default row, so this sees the
+	// same activation table the console shows.
+	rows, err := s.nodes.Devices(nodeID)
+	if err != nil {
+		return ""
 	}
-	if candidate == goneHW {
-		return "" // the vanished device is already the machine default: nowhere to demote
+	usable := func(hw string) bool {
+		if hw == "" || hw == goneHW {
+			return false
+		}
+		activated := false
+		for _, d := range rows {
+			if d.HW == hw {
+				activated = d.Enabled
+				break
+			}
+		}
+		if !activated {
+			return false
+		}
+		// "default" is OS routing and exists wherever a sink opens at all; an
+		// explicitly named card must still be in the live report.
+		return hw == node.LocalDeviceHW || s.deviceReported(nodeID, hw)
 	}
-	if candidate != "default" && !s.deviceReported(nodeID, candidate) {
-		candidate = "default"
-		if candidate == goneHW {
-			return ""
+	if usable(n.DacDevice) {
+		return n.DacDevice
+	}
+	if !n.Local && usable(node.LocalDeviceHW) {
+		return node.LocalDeviceHW
+	}
+	for _, d := range rows {
+		if d.Enabled && d.HW != goneHW && d.HW != node.LocalDeviceHW && s.deviceReported(nodeID, d.HW) {
+			return d.HW
 		}
 	}
-	return candidate
+	return ""
 }
 
 // deviceReported asks the live endpoint whether the terminal still lists this

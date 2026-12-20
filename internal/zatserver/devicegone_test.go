@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"hifihub/server/internal/localaudio"
 	"hifihub/server/internal/node"
 	"hifihub/zat"
 )
@@ -220,6 +221,158 @@ func TestDeviceGoneNoFallbackKeepsIdle(t *testing.T) {
 		t.Fatal("the refused demotion dropped the connection")
 	}
 	rt.drop()
+}
+
+// TestDeviceGoneSkipsUnactivatedFallback pins the activation gate: an output
+// that is merely present — the configured default switched off by the operator,
+// or a card the terminal reports that nobody ever enabled — must not receive
+// the demoted session. With nothing activated left, the node stops with the
+// console notice instead of smuggling audio through a deliberate "off".
+func TestDeviceGoneSkipsUnactivatedFallback(t *testing.T) {
+	h := setup(t)
+	nodeID, secret := h.register(t, "ep-gone-gate", true)
+	trackID, _ := h.addWAVTrack(t, 200000)
+	dac := "hw:2,0"
+	if _, err := h.nodes.Patch(nodeID, node.Patch{DacDevice: &dac}); err != nil {
+		t.Fatal(err)
+	}
+	rt := newResumeTerm(t, h, nodeID, secret)
+	// hw:2,0 is the deactivated node default; hw:4,0 is discovered (reported)
+	// but was never activated. Neither may take the demotion.
+	rt.caps = zat.Caps{MaxChannels: 2, ALSADevices: []string{"hw:1,0", "hw:2,0", "hw:4,0"}}
+	rt.connect()
+	if err := h.nodes.SetDeviceEnabled(nodeID, "hw:1,0", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.nodes.SetDeviceEnabled(nodeID, "hw:2,0", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.nodes.SetDeviceEnabled(nodeID, "hw:4,0", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.srv.StartPlayDevice(context.Background(), nodeID, trackID, makeDeviceKey(nodeID, "hw:1,0")); err != nil {
+		t.Fatalf("start on the doomed DAC: %v", err)
+	}
+	if _, ok := awaitEvent(t, rt.events, 5*time.Second, func(ev ctrlEvent) bool { return ev.typ == zat.TypeAudio }); !ok {
+		t.Fatal("no audio before the removal")
+	}
+	rt.sendError(zat.ErrDeviceGone, zat.DeviceGoneDetail(zat.DeviceGoneAlsa, "snd_pcm_writei: No such device"), false)
+
+	notice := awaitNotice(t, h, nodeID, "没有可用的默认设备")
+	if !strings.Contains(notice, zat.DeviceGoneAlsa) {
+		t.Fatalf("notice does not name the machine reason: %q", notice)
+	}
+	// Last-resort behaviour with nowhere to demote: STOP the held session, never
+	// a SETUP on a gated output, and the connection stays up.
+	if _, ok := awaitEvent(t, rt.events, 3*time.Second, func(ev ctrlEvent) bool { return ev.typ == zat.TypeStop }); !ok {
+		t.Fatal("the gated demotion did not release the vanished session with STOP")
+	}
+	assertQuiet(t, rt.events, 700*time.Millisecond)
+	if !h.srv.Connected(nodeID) {
+		t.Fatal("the refused demotion dropped the connection")
+	}
+	rt.drop()
+}
+
+// TestDeviceGoneDemotesToLastResortDevice: when the configured default IS the
+// vanished device and the machine "default" is not an activated row, any other
+// activated output the terminal still reports takes the session, in the
+// operator's own sort order.
+func TestDeviceGoneDemotesToLastResortDevice(t *testing.T) {
+	h := setup(t)
+	nodeID, secret := h.register(t, "ep-gone-last", true)
+	trackID, _ := h.addWAVTrack(t, 200000)
+	dac := "hw:1,0"
+	if _, err := h.nodes.Patch(nodeID, node.Patch{DacDevice: &dac}); err != nil {
+		t.Fatal(err) // the seeded row is the doomed card itself
+	}
+	rt := newResumeTerm(t, h, nodeID, secret)
+	rt.caps = zat.Caps{MaxChannels: 2, ALSADevices: []string{"hw:1,0", "hw:3,0"}}
+	rt.connect()
+	if err := h.nodes.SetDeviceEnabled(nodeID, "hw:1,0", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.nodes.SetDeviceEnabled(nodeID, "hw:3,0", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.srv.StartPlayDevice(context.Background(), nodeID, trackID, makeDeviceKey(nodeID, "hw:1,0")); err != nil {
+		t.Fatalf("start on the doomed DAC: %v", err)
+	}
+	if _, ok := awaitEvent(t, rt.events, 5*time.Second, func(ev ctrlEvent) bool { return ev.typ == zat.TypeAudio }); !ok {
+		t.Fatal("no audio before the removal")
+	}
+	rt.sendError(zat.ErrDeviceGone, zat.DeviceGoneDetail(zat.DeviceGoneUSB, "card 1 vanished"), false)
+
+	if _, ok := awaitEvent(t, rt.events, 10*time.Second, func(ev ctrlEvent) bool {
+		return ev.typ == zat.TypeSetup && ev.setup.ALSADevice == "hw:3,0"
+	}); !ok {
+		t.Fatal("the demotion never reached the last-resort activated output")
+	}
+	awaitNotice(t, h, nodeID, "hw:3,0")
+	rt.drop()
+}
+
+// TestDeviceGoneSettleRefreshesLocalPosition covers the host machine's leg of
+// the settle wait: a local endpoint never sees STATUS frames, so the demoted
+// stream only proves itself through refreshLocalPosition pulling the sink's
+// buffer fill. A watched sink that fills must settle true; a plain sink that
+// reports nothing must time out with the mute kept.
+func TestDeviceGoneSettleRefreshesLocalPosition(t *testing.T) {
+	h := setupLocal(t)
+	local := h.srv.endpoint(node.LocalNodeID)
+	if local == nil || local.local == nil {
+		t.Fatal("local endpoint unavailable")
+	}
+	sink := &bufferedLocalSink{fakeLocalSink: fakeLocalSink{align: 4}, fillMS: 120}
+	local.local.factory = func(localaudio.Open) (localaudio.Sink, error) { return sink, nil }
+	if err := local.local.setup(zat.Setup{SessionID: "settle-1", Format: zat.S16LE, Rate: 44100, Channels: 2, ALSADevice: node.LocalDeviceHW}); err != nil {
+		t.Fatal(err)
+	}
+	local.mu.Lock()
+	local.play = &playState{sessionID: "settle-1", device: node.LocalDeviceHW, rate: 44100}
+	local.state = zat.StatePlaying
+	local.bufferMS = 0 // the refresh is the only thing that can lift this
+	local.mu.Unlock()
+
+	original := deviceGoneSettleEvery
+	deviceGoneSettleEvery = 5 * time.Millisecond
+	t.Cleanup(func() { deviceGoneSettleEvery = original })
+
+	if !h.srv.awaitDemotedStream(local, "settle-1") {
+		t.Fatal("the settle loop never saw the local sink's buffer fill")
+	}
+	local.mu.Lock()
+	buffer := local.bufferMS
+	local.mu.Unlock()
+	if buffer != 120 {
+		t.Fatalf("settle left bufferMS = %d, want the refresh to carry 120", buffer)
+	}
+
+	// A sink that reports no fill keeps the mute: the wait expires false.
+	local.local.stop()
+	plain := &fakeLocalSink{align: 4}
+	local.local.factory = func(localaudio.Open) (localaudio.Sink, error) { return plain, nil }
+	if err := local.local.setup(zat.Setup{SessionID: "settle-2", Format: zat.S16LE, Rate: 44100, Channels: 2, ALSADevice: node.LocalDeviceHW}); err != nil {
+		t.Fatal(err)
+	}
+	local.mu.Lock()
+	local.play = &playState{sessionID: "settle-2", device: node.LocalDeviceHW, rate: 44100}
+	local.state = zat.StatePlaying
+	local.bufferMS = 0
+	local.mu.Unlock()
+	originalTimeout := deviceGoneSettleTimeout
+	deviceGoneSettleTimeout = 150 * time.Millisecond
+	t.Cleanup(func() { deviceGoneSettleTimeout = originalTimeout })
+	if h.srv.awaitDemotedStream(local, "settle-2") {
+		t.Fatal("an unwatched silent sink must not settle the demotion")
+	}
+	local.local.stop()
+	// The hand-planted playState has no cancel plumbing; drop it before the
+	// harness teardown walks the endpoint's live plays.
+	local.mu.Lock()
+	local.play = nil
+	local.state = zat.StateIdle
+	local.mu.Unlock()
 }
 
 // TestDeviceGoneDemoteGuardSkipsWhileActive pins the single-flight rule: a
