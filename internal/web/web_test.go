@@ -9,6 +9,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -318,4 +319,81 @@ func TestGzipKeepsContentETag(t *testing.T) {
 	if rng.Header().Get("Content-Encoding") != "" {
 		t.Fatal("range response must not be compressed")
 	}
+}
+
+// TestAssetGzipCacheKeepsETagContract pins the precompressed asset path: a
+// gzip client gets the cached encoding straight from Handler(), the ETag is
+// still the raw blob hash, gunzip reproduces the plain body byte-for-byte,
+// and repeated (even concurrent) hits never drift or double-encode.
+func TestAssetGzipCacheKeepsETagContract(t *testing.T) {
+	h := Handler()
+	plain := getWith(t, h, "/app.js", nil)
+	wantTag := plain.Header().Get("ETag")
+	wantBody := plain.Body.Bytes()
+	first := getWith(t, h, "/app.js", map[string]string{"Accept-Encoding": "gzip"})
+	if first.Header().Get("Content-Encoding") != "gzip" {
+		t.Fatal("gzip client not served the precompressed asset")
+	}
+	if got := first.Header().Get("ETag"); got != wantTag {
+		t.Fatalf("cached ETag = %q, want the raw blob hash %q", got, wantTag)
+	}
+	if got := first.Header().Get("Vary"); !strings.Contains(got, "Accept-Encoding") {
+		t.Fatalf("vary = %q", got)
+	}
+	if got := first.Header().Get("Content-Type"); got != plain.Header().Get("Content-Type") {
+		t.Fatalf("cached content-type = %q, want the raw path type %q", got, plain.Header().Get("Content-Type"))
+	}
+	if got := gunzipBytes(t, first.Body.Bytes()); !bytes.Equal(got, wantBody) {
+		t.Fatal("precompressed body differs from the raw asset")
+	}
+	second := getWith(t, h, "/app.js", map[string]string{"Accept-Encoding": "gzip"})
+	if !bytes.Equal(second.Body.Bytes(), first.Body.Bytes()) {
+		t.Fatal("cache hit must be byte-stable across requests")
+	}
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			rec := getWith(t, Gzip(h), "/app.js", map[string]string{"Accept-Encoding": "gzip"})
+			if rec.Header().Get("Content-Encoding") != "gzip" {
+				t.Error("concurrent gzip client lost the encoding")
+			}
+			if !bytes.Equal(gunzipBytes(t, rec.Body.Bytes()), wantBody) {
+				t.Error("concurrent body mismatch")
+			}
+		}()
+	}
+	wg.Wait()
+	// Range reads stay on the raw ServeContent path even for cached assets.
+	rng := getWith(t, h, "/app.js", map[string]string{"Accept-Encoding": "gzip", "Range": "bytes=0-9"})
+	if rng.Code != http.StatusPartialContent || rng.Header().Get("Content-Encoding") != "" {
+		t.Fatalf("range through cache: status %d encoding %q", rng.Code, rng.Header().Get("Content-Encoding"))
+	}
+	// Binary assets never enter the cache whitelist.
+	icon := getWith(t, h, "/pwa-icon-192.png", map[string]string{"Accept-Encoding": "gzip"})
+	if icon.Header().Get("Content-Encoding") != "" {
+		t.Fatal("binary asset must not be precompressed")
+	}
+	// The wrapper must not double-encode the precompressed body.
+	under := getWith(t, Gzip(h), "/app.js", map[string]string{"Accept-Encoding": "gzip"})
+	if !bytes.Equal(gunzipBytes(t, under.Body.Bytes()), wantBody) {
+		t.Fatal("Gzip over a precompressed asset corrupted the stream")
+	}
+	if n := strings.Count(under.Header().Get("Vary"), "Accept-Encoding"); n != 1 {
+		t.Fatalf("vary = %q, Accept-Encoding must appear once", under.Header().Get("Vary"))
+	}
+}
+
+func gunzipBytes(t *testing.T, raw []byte) []byte {
+	t.Helper()
+	zr, err := gzip.NewReader(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatalf("gzip reader: %v", err)
+	}
+	out, err := io.ReadAll(zr)
+	if err != nil {
+		t.Fatalf("gunzip: %v", err)
+	}
+	return out
 }
