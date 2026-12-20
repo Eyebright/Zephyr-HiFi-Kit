@@ -658,11 +658,11 @@ func (a *API) setQueueMode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !zatserver.ValidQueueMode(body.Mode) {
-		writeErrorCode(w, http.StatusBadRequest, "bad_request", "队列播放模式无效："+body.Mode)
+		writeErrorCode(w, http.StatusBadRequest, "queue_mode_invalid", "队列播放模式无效："+body.Mode, map[string]any{"mode": body.Mode})
 		return
 	}
 	if body.Reshuffle && body.Mode != zatserver.QueueModeShuffle {
-		writeErrorCode(w, http.StatusBadRequest, "bad_request", "仅随机播放模式支持重新随机")
+		writeErrorCode(w, http.StatusBadRequest, "reshuffle_not_supported", "仅随机播放模式支持重新随机")
 		return
 	}
 	var (

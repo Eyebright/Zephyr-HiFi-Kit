@@ -862,7 +862,7 @@ func (c *Core) PlaybackPlay(ctx context.Context) error {
 	}
 	st := c.st.Snapshot()
 	if !st.Registered {
-		return fmt.Errorf("终端未注册，无服务端播放列表")
+		return fmt.Errorf("terminal is not registered; no server playlist")
 	}
 	deviceKey := c.playbackDeviceKey(ctx)
 	q, err := c.client.QueueDevice(ctx, st.NodeID, deviceKey)
@@ -870,10 +870,10 @@ func (c *Core) PlaybackPlay(ctx context.Context) error {
 		return err
 	}
 	if len(q.Tracks) == 0 {
-		return fmt.Errorf("服务端播放列表为空")
+		return fmt.Errorf("server playlist is empty")
 	}
 	if q.Position < 0 || q.Position >= len(q.Tracks) {
-		return fmt.Errorf("服务端播放列表位置无效")
+		return fmt.Errorf("server playlist position is out of range")
 	}
 	return c.client.QueueJumpDevice(ctx, st.NodeID, deviceKey, q.Position)
 }
@@ -894,7 +894,7 @@ func (c *Core) PlaybackDevice(dev string) error { c.zat.SetDevice(dev); return n
 func (c *Core) PlaybackQueue(ctx context.Context) (serverclient.QueueState, error) {
 	s := c.st.Snapshot()
 	if !s.Registered {
-		return serverclient.QueueState{}, fmt.Errorf("终端未注册，无服务端播放列表")
+		return serverclient.QueueState{}, fmt.Errorf("terminal is not registered; no server playlist")
 	}
 	return c.client.Queue(ctx, s.NodeID)
 }
@@ -904,7 +904,7 @@ func (c *Core) PlaybackQueue(ctx context.Context) (serverclient.QueueState, erro
 func (c *Core) PlaybackHistory(ctx context.Context, limit int) ([]serverclient.HistoryEntry, error) {
 	s := c.st.Snapshot()
 	if !s.Registered {
-		return nil, fmt.Errorf("终端未注册，无服务端播放历史")
+		return nil, fmt.Errorf("terminal is not registered; no server playback history")
 	}
 	return c.client.NodeHistory(ctx, s.NodeID, limit)
 }
@@ -913,7 +913,7 @@ func (c *Core) PlaybackHistory(ctx context.Context, limit int) ([]serverclient.H
 func (c *Core) PlaybackNext(ctx context.Context) error {
 	s := c.st.Snapshot()
 	if !s.Registered {
-		return fmt.Errorf("终端未注册，无服务端播放列表")
+		return fmt.Errorf("terminal is not registered; no server playlist")
 	}
 	return c.client.QueueNextDevice(ctx, s.NodeID, c.playbackDeviceKey(ctx))
 }
@@ -922,7 +922,7 @@ func (c *Core) PlaybackNext(ctx context.Context) error {
 func (c *Core) PlaybackPrev(ctx context.Context) error {
 	s := c.st.Snapshot()
 	if !s.Registered {
-		return fmt.Errorf("终端未注册，无服务端播放列表")
+		return fmt.Errorf("terminal is not registered; no server playlist")
 	}
 	return c.client.QueuePrevDevice(ctx, s.NodeID, c.playbackDeviceKey(ctx))
 }
@@ -932,10 +932,10 @@ func (c *Core) PlaybackPrev(ctx context.Context) error {
 func (c *Core) PlaybackJump(ctx context.Context, index int) error {
 	s := c.st.Snapshot()
 	if !s.Registered {
-		return fmt.Errorf("终端未注册，无服务端播放列表")
+		return fmt.Errorf("terminal is not registered; no server playlist")
 	}
 	if index < 0 {
-		return fmt.Errorf("队列位置无效")
+		return fmt.Errorf("queue index is out of range")
 	}
 	return c.client.QueueJumpDevice(ctx, s.NodeID, c.playbackDeviceKey(ctx), index)
 }

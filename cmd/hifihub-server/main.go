@@ -285,7 +285,13 @@ func main() {
 	mux.Handle("/api/v1/", a.Handler())
 	mux.Handle("/dl/", a.Handler())
 	mux.Handle("/metrics/", a.Handler())
-	mux.Handle("/", web.Handler())
+	mux.Handle("/", web.Handler(func() string {
+		language, err := lib.GetSettingsLanguage()
+		if err != nil {
+			return "zh-CN"
+		}
+		return language
+	}))
 	// One compression layer in front of every console transport: SSE, range
 	// reads and /dl/ artifacts pass through, JSON and static text get gzipped.
 	root := web.Gzip(mux)

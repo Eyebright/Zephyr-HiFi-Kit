@@ -21,7 +21,7 @@ func (a *API) discoverNode(w http.ResponseWriter, r *http.Request) {
 	nodeID := r.URL.Query().Get("node_id")
 	nonce := r.URL.Query().Get("nonce")
 	if nodeID == "" || nonce == "" || len(nodeID) > 128 || len(nonce) > 128 {
-		writeErrorCode(w, http.StatusBadRequest, "bad_request", "node_id 与 nonce 不能为空")
+		writeErrorCode(w, http.StatusBadRequest, "discovery_probe_invalid", "node_id 与 nonce 不能为空")
 		return
 	}
 	n, err := a.nodes.Get(nodeID)

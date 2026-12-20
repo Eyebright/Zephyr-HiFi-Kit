@@ -351,7 +351,7 @@ func (c *Core) Volume(v int) error { return c.zat.SetVolume(v) }
 func (c *Core) PlaybackQueue(ctx context.Context) (serverclient.QueueState, error) {
 	s := c.st.Snapshot()
 	if !s.Registered {
-		return serverclient.QueueState{}, fmt.Errorf("终端未注册，无服务端播放列表")
+		return serverclient.QueueState{}, fmt.Errorf("terminal is not registered; no server playlist")
 	}
 	return c.client.Queue(ctx, s.NodeID)
 }
@@ -361,7 +361,7 @@ func (c *Core) PlaybackQueue(ctx context.Context) (serverclient.QueueState, erro
 func (c *Core) PlaybackHistory(ctx context.Context, limit int) ([]serverclient.HistoryEntry, error) {
 	s := c.st.Snapshot()
 	if !s.Registered {
-		return nil, fmt.Errorf("终端未注册，无服务端播放历史")
+		return nil, fmt.Errorf("terminal is not registered; no server playback history")
 	}
 	return c.client.NodeHistory(ctx, s.NodeID, limit)
 }
@@ -397,7 +397,7 @@ func (c *Core) PlaybackLyrics(ctx context.Context) (serverclient.Lyrics, error) 
 func (c *Core) PlaybackNext(ctx context.Context) error {
 	s := c.st.Snapshot()
 	if !s.Registered {
-		return fmt.Errorf("终端未注册，无服务端播放列表")
+		return fmt.Errorf("terminal is not registered; no server playlist")
 	}
 	return c.client.QueueNext(ctx, s.NodeID)
 }
@@ -406,7 +406,7 @@ func (c *Core) PlaybackNext(ctx context.Context) error {
 func (c *Core) PlaybackPrev(ctx context.Context) error {
 	s := c.st.Snapshot()
 	if !s.Registered {
-		return fmt.Errorf("终端未注册，无服务端播放列表")
+		return fmt.Errorf("terminal is not registered; no server playlist")
 	}
 	return c.client.QueuePrev(ctx, s.NodeID)
 }
@@ -415,7 +415,7 @@ func (c *Core) PlaybackPrev(ctx context.Context) error {
 func (c *Core) PlaybackJump(ctx context.Context, index int) error {
 	s := c.st.Snapshot()
 	if !s.Registered {
-		return fmt.Errorf("终端未注册，无服务端播放列表")
+		return fmt.Errorf("terminal is not registered; no server playlist")
 	}
 	return c.client.QueueJump(ctx, s.NodeID, index)
 }

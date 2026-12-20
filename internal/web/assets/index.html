@@ -2,6 +2,29 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
+<script>"use strict";
+(function () {
+  try {
+    var locales = ["zh-CN", "zh-TW", "en"], locale = "", preference = "", doc = document.documentElement.lang;
+    var storage = window.localStorage;
+    try { preference = storage.getItem("zephyr-ui-language") || ""; } catch (e) {}
+    var valid = function (value) { return locales.indexOf(value) >= 0 ? value : ""; };
+    var languages = navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language];
+    var browser = function () {
+      for (var i = 0; i < languages.length; i++) {
+        var tag = String(languages[i] || "").toLowerCase();
+        if (/^en(?:-|$)/.test(tag)) return "en";
+        if (/^zh(?:-|$)/.test(tag)) return /(?:^|-)(?:hant|tw|hk|mo)(?:-|$)/.test(tag) ? "zh-TW" : "zh-CN";
+      }
+      return "zh-CN";
+    };
+    if (valid(preference)) locale = preference;
+    else if (preference === "browser") locale = browser();
+    else locale = valid(doc) || browser();
+    if (locale) document.documentElement.lang = locale;
+    window.__zephyrInitialLocale = locale || "zh-CN";
+  } catch (e) {}
+})();</script>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#080a0e">
 <meta name="description" data-i18n-content="core.description" content="Zephyr HiFi Kit（和风HiFi音乐播放套件）运维控制台 — 主页、音乐库、终端中心、设置与操作日志">
@@ -78,7 +101,7 @@
     <div id="onboarding-root" hidden></div>
     <main id="view" class="view" aria-live="polite"></main>
     <div id="player-bar-root"></div>
-    <nav id="controller-nav" aria-label="手机播放导航"></nav>
+    <nav id="controller-nav" aria-label="手机播放导航" data-i18n-aria-label="core.mobilePlayNav"></nav>
   </div>
 </div>
 

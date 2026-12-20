@@ -17,7 +17,7 @@
   i18n?.register("pwa", messages);
   const t = key => {
     if (i18n) return i18n.t("pwa." + key);
-    const language = document.documentElement.lang || navigator.language || "en";
+    const language = document.documentElement.lang || "";
     const index = /^zh(?:-|$)/i.test(language) ? /(?:hant|tw|hk|mo)/i.test(language) ? 1 : 0 : 2;
     return messages[key][index];
   };

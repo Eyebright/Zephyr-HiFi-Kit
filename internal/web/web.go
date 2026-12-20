@@ -93,7 +93,7 @@ func assetContentType(name string, raw []byte) string {
 // Real asset files are served directly; unknown paths fall back to the SPA shell.
 // Each response carries an ETag so an upgrade revalidates cached JavaScript
 // instead of silently running the previous console.
-func Handler() http.Handler {
+func Handler(locale ...func() string) http.Handler {
 	sub, err := fs.Sub(assets, "assets")
 	if err != nil {
 		panic(err)
@@ -115,7 +115,14 @@ func Handler() http.Handler {
 		files[name] = assetFile{data: raw, etag: etag(raw)}
 		return nil
 	})
-	indexETag := etag(index)
+	// The shell carries the server default language before any script runs, so
+	// the first paint is already localized and the async settings refresh cannot
+	// flash a different language.
+	indexes := map[string]assetFile{"zh-CN": {data: index, etag: etag(index)}}
+	for _, loc := range []string{"zh-TW", "en"} {
+		rendered := bytes.Replace(index, []byte(`<html lang="zh-CN">`), []byte(`<html lang="`+loc+`">`), 1)
+		indexes[loc] = assetFile{data: rendered, etag: etag(rendered)}
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
@@ -131,16 +138,22 @@ func Handler() http.Handler {
 			ok = false
 		}
 		if !ok {
+			shell := indexes["zh-CN"]
+			if len(locale) > 0 && locale[0] != nil {
+				if selected, exists := indexes[locale[0]()]; exists {
+					shell = selected
+				}
+			}
 			// The SPA shell stays revalidate-always: it is the pointer to the
 			// current release, and the entry point the SW pins against.
 			w.Header().Set("Cache-Control", "no-cache")
-			if r.Header.Get("If-None-Match") == indexETag {
+			if r.Header.Get("If-None-Match") == shell.etag {
 				w.WriteHeader(http.StatusNotModified)
 				return
 			}
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			w.Header().Set("ETag", indexETag)
-			_, _ = w.Write(index)
+			w.Header().Set("ETag", shell.etag)
+			_, _ = w.Write(shell.data)
 			return
 		}
 		// Named-but-unhashed assets get short freshness instead of no-cache:

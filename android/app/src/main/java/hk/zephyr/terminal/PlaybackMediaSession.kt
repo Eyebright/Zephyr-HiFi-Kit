@@ -161,17 +161,17 @@ class PlaybackMediaSession(
 
     private fun togglePause() {
         if (!started) return
-        submit("播放/暂停失败") { ZatCore.pauseResult() }
+        submit(activity.getString(R.string.playback_pause_failed)) { ZatCore.pauseResult() }
     }
 
     private fun next() {
         if (!started) return
-        submit("下一首失败") { ZatCore.queueNext() }
+        submit(activity.getString(R.string.playback_next_failed)) { ZatCore.queueNext() }
     }
 
     private fun previous() {
         if (!started) return
-        submit("上一首失败") { ZatCore.queuePrev() }
+        submit(activity.getString(R.string.playback_prev_failed)) { ZatCore.queuePrev() }
     }
 
     private fun stopPlayback() {
@@ -191,7 +191,7 @@ class PlaybackMediaSession(
                 if (!error.isNullOrEmpty()) throw IllegalStateException(error)
             } catch (error: Throwable) {
                 main.post {
-                    if (started) onError("$message：${error.message ?: "未知错误"}")
+                    if (started) onError(activity.getString(R.string.playback_error_format, message, error.message ?: activity.getString(R.string.playback_unknown_error)))
                 }
             } finally {
                 val state = runCatching { ZatCore.state() }.getOrNull()

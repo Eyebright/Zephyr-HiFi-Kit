@@ -657,7 +657,7 @@ function settingsMountLabel(m) {
   const kind = settingsMountKind(m);
   if (kind === "local") return m.target;
   if (kind === "webdav") return settingsDavHost(m.base_url) + (settingsDavNormPath(m.remote_path) || "/");
-  if (kind === "baidu") return (m.host || "百度网盘") + ":" + (settingsDavNormPath(m.remote_path) || "/");
+  if (kind === "baidu") return (m.host || settingsT("百度网盘")) + ":" + (settingsDavNormPath(m.remote_path) || "/");
   return settingsHTML`${m.host}/${m.share}`;
 }
 // A WebDAV source carries an operator-chosen label in the same column SMB uses for the
@@ -1382,7 +1382,7 @@ function settingsBaiduBrowseBody() {
 function settingsBaiduReviewBody() {
   const state = SETTINGS_BAUDU;
   return settingsHTML`<div id="baidu-err" role="status" aria-live="polite"></div>${settingsBaiduSteps()}
-    <div class="field"><label for="baidu-name">${esc(settingsT("音乐源名称"))}</label><input id="baidu-name" class="inp" maxlength="60" value="${esc(state.name || settingsDavLeaf(state.selected) || "百度网盘")}"><div class="f-hint">${esc(settingsT("名称显示在音乐源列表里，之后还可以在编辑源时改。"))}</div></div>
+    <div class="field"><label for="baidu-name">${esc(settingsT("音乐源名称"))}</label><input id="baidu-name" class="inp" maxlength="60" value="${esc(state.name || settingsDavLeaf(state.selected) || settingsT("百度网盘"))}"><div class="f-hint">${esc(settingsT("名称显示在音乐源列表里，之后还可以在编辑源时改。"))}</div></div>
     <div class="field"><label for="baidu-encoding">${esc(settingsT("标签/文件名编码"))}</label><select id="baidu-encoding" class="inp">${BAIDU_ENCODINGS.map(([value, label]) => settingsHTML`<option value="${value}"${value === state.encoding ? " selected" : ""}>${esc(settingsT(label))}</option>`).join("")}</select></div>
     <div class="m-sec"><span class="lbl">${esc(settingsT("百度账号"))}</span><div class="mono">${esc(state.account || "—")}</div></div>
     <div class="m-sec"><span class="lbl">${esc(settingsT("远端目录"))}</span><div class="mono">${esc(state.selected || "/")}</div></div>
@@ -1406,7 +1406,7 @@ function settingsBaiduOpen() {
   if (!settingsRequireAdmin()) return;
   settingsBaiduReset();
   SETTINGS_BAUDU.seq += 1;
-  openModal(settingsHTML`${icon("cloud", 18)} 添加百度网盘`, settingsBaiduBody(), settingsBaiduFoot(), {
+  openModal(settingsHTML`${icon("cloud", 18)} ${esc(settingsT("添加百度网盘"))}`, settingsBaiduBody(), settingsBaiduFoot(), {
     narrow: true, onClose: () => { SETTINGS_BAUDU.seq += 1; }
   });
 }
@@ -1434,7 +1434,7 @@ function settingsBaiduStep(next) {
   // Collect review-step fields before leaving step 3.
   if (SETTINGS_BAUDU.step === 3) {
     Object.assign(SETTINGS_BAUDU, {
-      name: String($("#baidu-name")?.value || "").trim() || settingsDavLeaf(SETTINGS_BAUDU.selected) || "百度网盘",
+      name: String($("#baidu-name")?.value || "").trim() || settingsDavLeaf(SETTINGS_BAUDU.selected) || settingsT("百度网盘"),
       encoding: $("#baidu-encoding")?.value || "auto"
     });
   }
@@ -1514,7 +1514,7 @@ async function settingsBaiduAuth() {
     setModalFoot(settingsBaiduFoot()); return;
   }
   Object.assign(SETTINGS_BAUDU, {
-    account: tokenResult.account || SETTINGS_BAUDU.account || "百度网盘用户",
+    account: tokenResult.account || SETTINGS_BAUDU.account || settingsT("百度网盘用户"),
     access_token: tokenResult.access_token,
     refresh_token: tokenResult.refresh_token || "",
     expires_at: Number(tokenResult.expires_at) > 0 ? Number(tokenResult.expires_at) : 0
@@ -1563,7 +1563,7 @@ function settingsBaiduPick(path) {
   const chosen = settingsDavNormPath(path);
   if (!chosen) { settingsError("baidu-err", "请在列表里选择一个文件夹。"); return; }
   SETTINGS_BAUDU.selected = chosen;
-  SETTINGS_BAUDU.name = settingsDavLeaf(chosen) || "百度网盘";
+  SETTINGS_BAUDU.name = settingsDavLeaf(chosen) || settingsT("百度网盘");
   settingsError("baidu-err", "");
   settingsBaiduPaint();
 }
@@ -1571,7 +1571,7 @@ async function settingsBaiduSave() {
   if (SETTINGS.busy.has("baidu:save") || !settingsRequireAdmin()) return;
   // Collect review-step fields.
   Object.assign(SETTINGS_BAUDU, {
-    name: String($("#baidu-name")?.value || "").trim() || settingsDavLeaf(SETTINGS_BAUDU.selected) || "百度网盘",
+    name: String($("#baidu-name")?.value || "").trim() || settingsDavLeaf(SETTINGS_BAUDU.selected) || settingsT("百度网盘"),
     encoding: $("#baidu-encoding")?.value || "auto"
   });
   const chosen = SETTINGS_BAUDU.selected;

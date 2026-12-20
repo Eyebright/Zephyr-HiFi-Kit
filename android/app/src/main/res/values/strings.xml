@@ -189,4 +189,9 @@
     <string name="usb_log_async_pass">异步端点短时验证完成；反馈节奏尚未验证</string>
     <string name="usb_log_pass">短时独占传输验证完成</string>
     <string name="usb_log_stop_requested">已请求停止测试</string>
+    <string name="playback_pause_failed">播放/暂停失败</string>
+    <string name="playback_next_failed">下一首失败</string>
+    <string name="playback_prev_failed">上一首失败</string>
+    <string name="playback_error_format">%1$s：%2$s</string>
+    <string name="playback_unknown_error">未知错误</string>
 </resources>

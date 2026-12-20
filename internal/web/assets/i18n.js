@@ -5,11 +5,16 @@ const I18n = (() => {
   const preferences = ["server", "browser", ...locales];
   const catalog = new Map();
   const storageKey = "zephyr-ui-language";
+  const validLocale = value => (locales.includes(value) ? value : "");
   let preference = "server", defaultLocale = "zh-CN";
   try {
     const saved = globalThis.localStorage?.getItem(storageKey);
     if (preferences.includes(saved)) preference = saved;
+    const initial = validLocale(globalThis.__zephyrInitialLocale);
+    const documentLocale = validLocale(globalThis.document?.documentElement?.lang);
+    defaultLocale = initial || documentLocale || "zh-CN";
   } catch {}
+  if (globalThis.document?.documentElement) globalThis.document.documentElement.lang = currentLocale();
 
   function browserLocale() {
     const languages = globalThis.navigator?.languages || [globalThis.navigator?.language];
@@ -67,12 +72,21 @@ const I18n = (() => {
     defaultLocale = value;
     notify(previousLocale);
   }
+  const CJK = /[\u3400-\u9fff]/;
+  const SIMPLIFIED = /[时这为说会对发实现见动务单选择电话开关线网体数据记录设项应该从与进还过将无个么吗让给获输错视频专备间两图导内补环门问题长条头显标签认证语读写听声乐书车东马鱼龙华国爱广学觉义礼万亿币银钱价买卖费资产业术农铁钢红绿蓝复种历压边变处传断队难点热启码软构层删闭仅临优状态总览确检测试验锁凭载远连续]/;
+  const LETTER = /[A-Za-z\u00C0-\u024F]/;
+  function safeDiagnostic(text) {
+    const value = String(text ?? "");
+    if (currentLocale() === "zh-CN" || !CJK.test(value)) return value;
+    if (currentLocale() === "zh-TW") return SIMPLIFIED.test(value) ? "" : value;
+    return LETTER.test(value) ? value : "";
+  }
   function message(data, fallback = "") {
     const key = data?.message_code || (data?.code ? "errors." + data.code : "");
     const raw = typeof data?.error === "string" ? data.error : typeof data?.message === "string" ? data.message : fallback;
     const known = catalog.has(key), summary = known ? t(key, data.message_params || {}) : t("core.requestFailed");
     const generic = /(?:^errors\.(?:bad_request|internal_error|bad_gateway|service_unavailable|conflict|artifact_rejected|command_invalid|local_source_invalid|update_policy_invalid)$|_failed$)/.test(key);
-    const diagnostic = data?.detail || ((!known || generic) ? raw : "");
+    const diagnostic = safeDiagnostic(data?.detail || ((!known || generic) ? raw : ""));
     return diagnostic && diagnostic !== summary ? summary + "\n" + t("core.diagnostic", { detail: diagnostic }) : summary;
   }
   function detail(value, fallbackKey, params = {}) {
@@ -105,7 +119,8 @@ const I18n = (() => {
     alerts: ["消息中心", "訊息中心", "Messages"],
     operationLog: ["操作日志", "操作記錄", "Activity"],
     requestFailed: ["请求失败", "請求失敗", "Request failed"],
-    diagnostic: ["原始诊断：{detail}", "原始診斷：{detail}", "Original diagnostic: {detail}"]
+    diagnostic: ["原始诊断：{detail}", "原始診斷：{detail}", "Original diagnostic: {detail}"],
+    mobilePlayNav: ["手机播放导航", "手機播放導覽", "Mobile playback navigation"]
   });
   return {
     register, t, apply, setPreference, setDefault, message, detail, date,
@@ -119,6 +134,9 @@ const I18n = (() => {
 })();
 
 if (typeof document !== "undefined") {
+  // Scripts sit at the end of <body>, so the marked markup is already parsed;
+  // applying now avoids a first paint in the shell's static language.
+  try { if (document.readyState !== "loading" || document.querySelector("[data-i18n], [data-i18n-title], [data-i18n-placeholder], [data-i18n-aria-label], [data-i18n-aria-description], [data-i18n-content]")) I18n.apply(); } catch {}
   document.addEventListener("DOMContentLoaded", () => I18n.apply());
   document.addEventListener("language-changed", () => {
     if (typeof appLanguageChanged === "function") appLanguageChanged();

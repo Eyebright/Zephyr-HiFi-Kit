@@ -4968,7 +4968,15 @@ function playerShell() {
 }
 
 const EQ_FREQ = ["25", "40", "63", "100", "160", "250", "400", "630", "1k", "1.6k", "2.5k", "4k", "6.3k", "10k", "16k", "20k"];
-function eqPresetName(p) { return (I18n.locale === "en" ? p.name_en : p.name_zh) || p.name_zh || p.id; }
+const EQ_PRESET_KEYS = {
+  flat: "eqPresetFlat", bass: "eqPresetBass", vocal: "eqPresetVocal", classical: "eqPresetClassical",
+  rock: "eqPresetRock", pop: "eqPresetPop", jazz: "eqPresetJazz", country: "eqPresetCountry",
+  electronic: "eqPresetElectronic", loudness: "eqPresetLoudness", headphone: "eqPresetHeadphone"
+};
+function eqPresetName(p) {
+  if (p && !p.user && EQ_PRESET_KEYS[p.id]) return appT(EQ_PRESET_KEYS[p.id]);
+  return (I18n.locale === "en" ? p.name_en : p.name_zh) || p.name_zh || p.name_en || p.id;
+}
 // 曲线写入走 adminScope 接口：只有播放授权的会话也能打开这个面板，但每拖一格滑杆都会
 // 换来一个 401。所以按会话收成只读，写入入口（预设区）干脆不渲染。
 function eqCanManage() {

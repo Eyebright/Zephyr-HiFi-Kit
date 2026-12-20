@@ -311,5 +311,20 @@ I18n.register("errors", {
   airplay_pin_required: ["请输入音箱上显示的配对码。", "請輸入音箱上顯示的配對碼。", "Enter the pairing code shown on the speaker."],
   airplay_pair_send_failed: ["无法把配对码送达到音箱，请重新开始配对。", "無法把配對碼送達音箱，請重新開始配對。", "The pairing code could not be delivered. Start the pairing again."],
   airplay_password_invalid: ["AirPlay 密码不符合要求，请重新输入。", "AirPlay 密碼不符合要求，請重新輸入。", "That AirPlay password is not acceptable. Enter it again."],
-  airplay_speaker_unavailable: ["该 AirPlay 音箱当前无法使用，请重新搜索设备。", "該 AirPlay 音箱目前無法使用，請重新搜尋裝置。", "That AirPlay speaker cannot be used right now. Search for devices again."]
+  airplay_speaker_unavailable: ["该 AirPlay 音箱当前无法使用，请重新搜索设备。", "該 AirPlay 音箱目前無法使用，請重新搜尋裝置。", "That AirPlay speaker cannot be used right now. Search for devices again."],
+  agent_discovery_unavailable: ["终端发现未启用。", "終端發現未啟用。", "Endpoint discovery is not enabled."],
+  agent_discovery_port_unusable: ["服务端监听端口不可用于终端注册。", "伺服器監聽埠不可用於終端註冊。", "The server listen port cannot be used for endpoint registration."],
+  airplay_discovery_unavailable: ["AirPlay 设备发现未启用。", "AirPlay 裝置發現未啟用。", "AirPlay device discovery is not enabled."],
+  playback_device_management_unavailable: ["播放设备管理未启用。", "播放裝置管理未啟用。", "Playback device management is not enabled."],
+  airplay_output_unavailable: ["AirPlay 输出未启用。", "AirPlay 輸出未啟用。", "AirPlay output is not enabled."],
+  airplay_pair_not_running: ["没有正在进行的配对任务，请重新开始配对。", "沒有正在進行的配對工作，請重新開始配對。", "No pairing task is in progress. Start pairing again."],
+  device_id_required: ["缺少设备标识。", "缺少裝置識別碼。", "A device identifier is required."],
+  airplay_speaker_not_found: ["该音箱不在设备列表中，请重新搜索。", "該音箱不在裝置清單中，請重新搜尋。", "That speaker is not in the device list. Search again."],
+  dlna_discovery_unavailable: ["DLNA 设备发现未启用。", "DLNA 裝置發現未啟用。", "DLNA device discovery is not enabled."],
+  dlna_device_not_found: ["设备已不在发现列表中，请重新搜索。", "裝置已不在發現清單中，請重新搜尋。", "The device is no longer in the discovery list. Search again."],
+  dlna_device_not_playable: ["该设备未同时提供播放与音量控制服务，无法作为播放终端。", "該裝置未同時提供播放與音量控制服務，無法作為播放終端。", "This device does not provide both playback and volume control services, so it cannot be used as a playback endpoint."],
+  queue_mode_invalid: ["队列播放模式无效：{mode}", "佇列播放模式無效：{mode}", "Invalid queue playback mode: {mode}"],
+  reshuffle_not_supported: ["仅随机播放模式支持重新随机。", "僅隨機播放模式支援重新隨機。", "Reshuffling is only available in shuffle mode."],
+  discovery_probe_invalid: ["node_id 与 nonce 不能为空。", "node_id 與 nonce 不可為空。", "node_id and nonce are required."],
+  node_address_unavailable: ["终端尚未上报 IP 地址。", "終端尚未回報 IP 位址。", "The endpoint has not reported an IP address yet."]
 });

@@ -69,6 +69,32 @@ func TestServesIndex(t *testing.T) {
 	}
 }
 
+func TestIndexShellCarriesCurrentLanguage(t *testing.T) {
+	language := "zh-TW"
+	h := Handler(func() string { return language })
+	rec := get(t, h, "/")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), `<html lang="zh-TW">`) {
+		t.Fatal("index shell must render the configured language")
+	}
+	etagTW := rec.Header().Get("ETag")
+	language = "en"
+	rec = get(t, h, "/")
+	if !strings.Contains(rec.Body.String(), `<html lang="en">`) {
+		t.Fatal("index shell must follow language changes")
+	}
+	if rec.Header().Get("ETag") == etagTW {
+		t.Fatal("language shells must not share an ETag")
+	}
+	language = "zh-TW"
+	rec = getWith(t, h, "/", map[string]string{"If-None-Match": etagTW})
+	if rec.Code != http.StatusNotModified {
+		t.Fatalf("status = %d, want 304 for the matching language shell", rec.Code)
+	}
+}
+
 func TestIndexHasGlobalPlayerBarRoot(t *testing.T) {
 	body := get(t, Handler(), "/").Body.String()
 	for _, id := range []string{"view", "player-bar-root"} {
