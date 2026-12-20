@@ -92,8 +92,8 @@ func TestDLWhitelist(t *testing.T) {
 	dist := filepath.Join(dir, "dist")
 	os.WriteFile(filepath.Join(dist, "agent-install.sh"), []byte("#!/bin/sh\n"), 0o755)
 	os.WriteFile(filepath.Join(dist, "hifihub-agent_0.1.0_amd64.deb"), []byte("deb"), 0o644)
-	os.WriteFile(filepath.Join(dist, "hifihub-agent_0.1.0_amd64.tar.gz"), []byte("tar"), 0o644)
-	os.WriteFile(filepath.Join(dist, "hifihub-agent_0.1.0_arm64_audio.tar.gz"), []byte("tar"), 0o644)
+	os.WriteFile(filepath.Join(dist, "hifihub-agent_0.1.0_linux_amd64.tar.gz"), []byte("tar"), 0o644)
+	os.WriteFile(filepath.Join(dist, "hifihub-agent_0.1.0_linux_arm64_audio.tar.gz"), []byte("tar"), 0o644)
 	os.WriteFile(filepath.Join(dist, "SHA256SUMS"), []byte("x"), 0o644)
 	cases := []struct {
 		name string
@@ -101,18 +101,19 @@ func TestDLWhitelist(t *testing.T) {
 	}{
 		{"agent-install.sh", 200},
 		{"hifihub-agent_0.1.0_amd64.deb", 200},
-		{"hifihub-agent_0.1.0_amd64.tar.gz", 200},
-		{"hifihub-agent_0.1.0_arm64_audio.tar.gz", 200},
+		{"hifihub-agent_0.1.0_linux_amd64.tar.gz", 200},
+		{"hifihub-agent_0.1.0_linux_arm64_audio.tar.gz", 200},
 		{"SHA256SUMS", 200},
 		{"evil.txt", 404},
 		{"passwd", 404},
 		{"hifihub-agent_0.1.0_mips.deb", 404},
-		{"hifihub-agent_0.1.0_mips.tar.gz", 404},
-		{"hifihub-agent_0.1.0_amd64.tar", 404},
-		{"hifihub-agent_0.1.0_amd64_extra.tar.gz", 404},
-		{"hifihub-agent_0.1.0_amd64.tar.gz.bak", 404},
-		{"hifihub-agent_9.9.9_arm64.deb", 404}, // valid pattern, file absent
-		{"hifihub-agent_9.9.9_amd64_audio.tar.gz", 404}, // valid pattern, file absent
+		{"hifihub-agent_0.1.0_linux_mips.tar.gz", 404},
+		{"hifihub-agent_0.1.0_linux_amd64.tar", 404},
+		{"hifihub-agent_0.1.0_linux_amd64_extra.tar.gz", 404},
+		{"hifihub-agent_0.1.0_linux_amd64.tar.gz.bak", 404},
+		{"hifihub-agent_0.1.0_amd64.tar.gz", 404},             // missing linux segment
+		{"hifihub-agent_9.9.9_arm64.deb", 404},                // valid pattern, file absent
+		{"hifihub-agent_9.9.9_linux_amd64_audio.tar.gz", 404}, // valid pattern, file absent
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -130,7 +131,7 @@ func TestDLWhitelist(t *testing.T) {
 			}
 		})
 	}
-	if distNameRE.MatchString("../hifihub-agent_0.1.0_amd64.tar.gz") {
+	if distNameRE.MatchString("../hifihub-agent_0.1.0_linux_amd64.tar.gz") {
 		t.Fatal("path traversal must not match the whitelist")
 	}
 }
