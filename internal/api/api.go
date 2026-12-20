@@ -453,6 +453,8 @@ func (a *API) routes() {
 	a.public("POST /api/v1/nodes/{id}/queue/prev", a.queuePrev)
 	a.public("POST /api/v1/nodes/{id}/queue/jump", a.queueJump)
 	a.playScope("POST /api/v1/nodes/{id}/queue/mode", a.setQueueMode)
+	a.playScope("POST /api/v1/nodes/{id}/queue/remove", a.removeQueueItem)
+	a.playScope("POST /api/v1/nodes/{id}/queue/move", a.moveQueueItem)
 	a.adminScope("POST /api/v1/nodes/{id}/server-endpoint", a.pushServerEndpoint)
 
 	// Playlists + play history (music-centric console).
