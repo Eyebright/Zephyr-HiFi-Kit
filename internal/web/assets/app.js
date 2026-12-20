@@ -212,6 +212,39 @@ function paintConn() {
   el.title = detail; el.setAttribute("aria-label", detail);
 }
 function setConn(ok) { appConnOK = !!ok; paintConn(); }
+// poll 与 SSE 共用这一条连接通道：连续 CONN_DOWN_AFTER 次 tick 失败才拉横幅，
+// 单次瞬时抖动只累计、不出横幅；任何一次成功（含 SSE open）立即清零。
+const CONN = { fails: 0, down: false, restored: false, timer: 0 };
+const CONN_DOWN_AFTER = 2;
+function paintConnBanner() {
+  const el = $("#conn-banner"); if (!el) return;
+  if (document.body && document.body.classList) document.body.classList.toggle("conn-down", CONN.down);
+  el.classList.toggle("down", CONN.down);
+  el.classList.toggle("ok", CONN.restored && !CONN.down);
+  el.hidden = !CONN.down && !CONN.restored;
+  el.textContent = CONN.down ? appT("connLost") : CONN.restored ? appT("connRestored") : "";
+}
+function setConnDown(down) {
+  if (CONN.down === down) return;
+  CONN.down = down;
+  clearTimeout(CONN.timer);
+  if (!down) {
+    CONN.restored = true;
+    paintConnBanner();
+    CONN.timer = setTimeout(() => { CONN.restored = false; paintConnBanner(); }, 2000);
+    return;
+  }
+  CONN.restored = false;
+  paintConnBanner();
+}
+function connFail() {
+  CONN.fails++;
+  if (!CONN.down && CONN.fails >= CONN_DOWN_AFTER) { setConn(false); setConnDown(true); }
+}
+function connOK() {
+  CONN.fails = 0;
+  if (CONN.down) { setConn(true); setConnDown(false); }
+}
 async function req(method, path, opt) {
   const o = opt || {};
   const timeout = o.timeout === undefined ? 30000 : o.timeout;
@@ -429,7 +462,7 @@ const S = {
   nodeApps: {}, nodeOs: {}, nodePlay: {}, nodeQueue: {}, nodeSvc: {}, nodeDevs: {}, nodePower: {},
   nodeFilter: "all", nodeSort: { key: "alias", dir: 1 }, sel: new Set(),
   alertFilter: "open", auditFilter: "all",
-  mounts: [], tracks: [], libMount: "", play: {},
+  mounts: [], tracks: [], tracksError: false, playlistsError: false, libMount: "", play: {},
   aptApps: [], aptSources: [],
   libTab: "albums", playlists: [], sysOpen: false,
   upd: { server: null, policy: null, fleet: null, disabled: false, busy: false }
@@ -547,8 +580,12 @@ async function globalTick() {
     const h = await api("GET", "/health");
     S.health = h;
     const bv = $("#brand-ver"); if (bv) bv.textContent = h && h.version ? ("v" + h.version) : "v—";
+    connOK();
     paintConn();
-  } catch (e) { /* connection state handled in api */ }
+  } catch (e) {
+    // HTTP 错误说明服务端还在应答，只有网络层失败才计入断线通道。
+    if (e && e.status) connOK(); else connFail();
+  }
   if (!canManage()) { alertsSeq++; S.alerts = []; paintBell(); return; }
   const seq = ++alertsSeq;
   try {
@@ -938,6 +975,8 @@ function startDeviceEvents(restart = false) {
   if (DEVICE_EVENTS.source) return;
   const source = new EventSource("/api/v1/devices/events");
   DEVICE_EVENTS.source = source;
+  source.addEventListener("open", () => { if (DEVICE_EVENTS.source === source) connOK(); });
+  source.addEventListener("error", () => { if (DEVICE_EVENTS.source === source) connFail(); });
   source.addEventListener("devices", event => {
     if (DEVICE_EVENTS.source !== source || !event.lastEventId || event.lastEventId === DEVICE_EVENTS.last) return;
     DEVICE_EVENTS.last = event.lastEventId;
@@ -4485,8 +4524,8 @@ async function openPlayer(deviceKey) {
   PLY.deviceKey = deviceKey; PLY.nodeId = playbackNodeID(deviceKey); PLY.eq = null;
   const root = $("#ply-body");
   await selectPlayerBar(deviceKey);
-  if (!S.tracks.length) { const tr = await api("GET", "/tracks").catch(() => []); S.tracks = Array.isArray(tr) ? tr : []; }
-  if (!S.playlists.length) { const pl = await api("GET", "/playlists").catch(() => []); S.playlists = Array.isArray(pl) ? pl : []; }
+  if (!S.tracks.length) await loadAddTracks();
+  if (!S.playlists.length) await loadAddPlaylists();
   if ($("#ply-body") !== root || PLY.deviceKey !== deviceKey) return;
   root.innerHTML = playerShell();
   PLY.qHtml = "";
@@ -5455,8 +5494,21 @@ function plyAddCnt() {
     go.innerHTML = `${icon(PLY.addBusy ? "refresh" : "plus", 14)} ${appH(PLY.addBusy ? "m829" : "m811")}`;
   }
 }
+async function loadAddTracks() {
+  try { const tr = await api("GET", "/tracks"); S.tracks = Array.isArray(tr) ? tr : []; S.tracksError = false; }
+  catch (e) { S.tracksError = true; }
+}
+async function loadAddPlaylists() {
+  try { const pl = await api("GET", "/playlists"); S.playlists = Array.isArray(pl) ? pl : []; S.playlistsError = false; }
+  catch (e) { S.playlistsError = true; }
+}
 function paintPlayerAddList() {
   const el = $("#ply-add-list"); if (!el) return;
+  if (S.tracksError && !S.tracks.length) {
+    el.innerHTML = empty("alert", appT("plyAddTracksLoadFailed"), `<button class="btn primary sm" data-act="ply-add-retry" data-tab="tracks">${icon("refresh", 14)} ${appH("m072")}</button>`, true);
+    plyAddCnt();
+    return;
+  }
   const list = plyAddFiltered().slice(0, 200);
   el.innerHTML = list.length ? list.map(t => `
     <label class="ply-add-row ${PLY.addSel.has(t.id) ? "sel" : ""}">
@@ -5470,6 +5522,10 @@ function paintPlayerAddList() {
 }
 function paintPlayerAddPlaylists() {
   const el = $("#ply-add-playlists"); if (!el) return;
+  if (S.playlistsError && !S.playlists.length) {
+    el.innerHTML = empty("alert", appT("plyAddPlaylistsLoadFailed"), `<button class="btn primary sm" data-act="ply-add-retry" data-tab="playlists">${icon("refresh", 14)} ${appH("m072")}</button>`, true);
+    return;
+  }
   el.innerHTML = S.playlists.length ? `<div class="ply-add-list">` + S.playlists.map(pl => `
     <div class="ply-add-row">
       <span class="q-info">
@@ -5732,6 +5788,10 @@ Object.assign(ACT, {
   "ply-genre-open": ds => openLibraryGenre(ds.name || ""),
   "ply-year-open": ds => openLibraryYear(ds.name || ""),
   "ply-add-toggle": () => plyAddToggle(),
+  "ply-add-retry": async ds => {
+    if (ds.tab === "playlists") { await loadAddPlaylists(); paintPlayerAddPlaylists(); }
+    else { await loadAddTracks(); paintPlayerAddList(); }
+  },
   "ply-add-tab": ds => plyAddTab(ds.tab),
   "ply-add-playlist": ds => plyAddPlaylist(ds.id),
   "ply-add-go": () => plyAddGo(),
@@ -5829,7 +5889,7 @@ function appLanguageChanged() {
   }
   attr("#pb-seek", "aria-label", "m162"); attr("#pb-volume", "aria-label", "m163");
   attr("#pb-vol-btn", "title", "m163"); attr("#pb-vol-btn", "aria-label", "m163");
-  setConn(appConnOK); paintBell(); paintPlayerBar();
+  setConn(appConnOK); paintConnBanner(); paintBell(); paintPlayerBar();
   if (PLY.deviceKey && $("#ply-body")) {
     paintPlayerLive();
     text("#ply-add-tab-tracks", "plyAddTracksTab"); text("#ply-add-tab-playlists", "plyAddPlaylistsTab");

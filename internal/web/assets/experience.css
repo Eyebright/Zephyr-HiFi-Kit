@@ -80,6 +80,7 @@
   .search-box input { min-width: 0; width: 100%; }
   .xp-top-label { display: none; }
   #conn-text { display: none; }
+  body.conn-down #conn-text { display: inline; }
   #top-audit { display: none; }
   .xp-onboarding { padding: 16px; }
   .xp-onboarding-head, .xp-profile-prompt { align-items: flex-start; flex-direction: column; }

@@ -84,6 +84,10 @@ a:hover { color: var(--gold); }
 .conn { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--muted); }
 .conn.bad { color: var(--red); }
 .conn[data-security="warn"] .conn-security { color: var(--gold); }
+#conn-banner { position: sticky; top: 60px; z-index: 36; padding: 9px 16px; text-align: center; font-size: 13px; background: var(--surface); border-bottom: 1px solid var(--line); }
+#conn-banner[hidden] { display: none; }
+#conn-banner.down { color: var(--red); border-bottom-color: rgba(var(--red-rgb),.45); }
+#conn-banner.ok { color: var(--green); border-bottom-color: rgba(var(--green-rgb),.45); }
 .sdot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); flex: none; position: relative; }
 .sdot.ok { background: var(--green); }
 .sdot.err { background: var(--red); }

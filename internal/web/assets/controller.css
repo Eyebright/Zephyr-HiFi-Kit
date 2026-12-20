@@ -5,6 +5,8 @@
 #controller-install-root[hidden] { display: none; }
 #controller-offline { position: sticky; top: 60px; z-index: 36; padding: 10px 16px; color: var(--gold); background: var(--surface); border-bottom: 1px solid var(--amber); font-size: 13px; }
 #controller-offline[hidden] { display: none; }
+/* 断线期间由全局 #conn-banner 播报，离线壳通知让位，避免双横幅。 */
+body.conn-down #controller-offline { display: none; }
 @media (max-width: 640px) {
   :root { --controller-nav-height: calc(58px + env(safe-area-inset-bottom, 0px)); }
   #controller-nav { position: fixed; inset: auto 0 0; z-index: 36; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); min-height: var(--controller-nav-height); padding: 3px max(8px, env(safe-area-inset-right)) env(safe-area-inset-bottom, 0px) max(8px, env(safe-area-inset-left)); border-top: 1px solid var(--line); background: var(--surface); }
