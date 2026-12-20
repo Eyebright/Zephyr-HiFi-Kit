@@ -13,6 +13,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"hifihub/server/internal/dsp"
 )
 
 // apiError is the server's standard error envelope (internal/api/api.go). The
@@ -633,4 +635,77 @@ func (c *client) pollPair(ctx context.Context) (string, error) {
 		return "", err
 	}
 	return resp.State, nil
+}
+
+// --- playlists (T18) ---
+//
+// The playlist CRUD lives on the play tier (internal/api/api.go playScope), so
+// the remote rides the same grant as the console player. Only ls/show/play are
+// wired: creation and item editing stay in the console.
+
+type playlistRow struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Count     int    `json:"count"`
+	CreatedAt int64  `json:"created_at"`
+	UpdatedAt int64  `json:"updated_at"`
+}
+
+// playlistTrack mirrors library.PlaylistTrack, which in turn mirrors the
+// queue shape, so the remote can reuse queueTrack apart from the missing flag.
+type playlistTrack struct {
+	TrackID    string `json:"track_id"`
+	Title      string `json:"title"`
+	Artist     string `json:"artist"`
+	Album      string `json:"album"`
+	DurationMS int    `json:"duration_ms"`
+	Codec      string `json:"codec"`
+	Decodable  bool   `json:"decodable"`
+	Missing    bool   `json:"missing"`
+}
+
+type playlistDetail struct {
+	playlistRow
+	Items []playlistTrack `json:"items"`
+}
+
+func (c *client) listPlaylists(ctx context.Context) ([]playlistRow, error) {
+	var ps []playlistRow
+	err := c.do(ctx, http.MethodGet, "/api/v1/playlists", nil, nil, &ps)
+	return ps, err
+}
+
+func (c *client) getPlaylist(ctx context.Context, id string) (playlistDetail, error) {
+	var d playlistDetail
+	err := c.do(ctx, http.MethodGet, "/api/v1/playlists/"+url.PathEscape(id), nil, nil, &d)
+	return d, err
+}
+
+// pushPlaylist replaces the target queue with the playlist and starts it. The
+// server reads node_id/device_key from the JSON body, like play and seek.
+func (c *client) pushPlaylist(ctx context.Context, id string, st target) error {
+	return c.do(ctx, http.MethodPost, "/api/v1/playlists/"+url.PathEscape(id)+"/push", nil,
+		deviceBody(st.deviceKey, map[string]any{"node_id": st.nodeID}), nil)
+}
+
+// --- DSP read view (T18) ---
+//
+// GET only. The write endpoint is adminScope on purpose (server EQ stays an
+// operator action), so the remote reports what is active and never changes it.
+
+type dspStatus struct {
+	dsp.Config
+	Bypass bool `json:"bypass"`
+}
+
+func (c *client) deviceDSP(ctx context.Context, st target) (dspStatus, error) {
+	var d dspStatus
+	err := c.do(ctx, http.MethodGet, nodePath(st.nodeID, "/devices/"+url.PathEscape(st.deviceHW)+"/dsp"), nil, nil, &d)
+	return d, err
+}
+
+func (c *client) dspPresets(ctx context.Context) ([]dsp.PresetView, error) {
+	var vs []dsp.PresetView
+	err := c.do(ctx, http.MethodGet, "/api/v1/dsp/presets", nil, nil, &vs)
+	return vs, err
 }
