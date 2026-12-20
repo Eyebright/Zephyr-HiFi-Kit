@@ -988,6 +988,40 @@ test("the console renders the queue metadata carried by the live status", async 
   assert.match(h.el("ply-tags").innerHTML, /Composer/);
 });
 
+test("the console surfaces endpoint underruns and the buffer water level", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  const key = deviceKey("a");
+  // A healthy stream: no badge, and the reported fill reads green on the meter.
+  h.plays[key] = h.play({ buffer_ms: 1200 });
+  await h.tick();
+  assert.equal(h.el("ply-badges").innerHTML.includes(h.run(`esc(appT("plyUnderruns", { n: 1 }))`)), false,
+    "zero underruns must not raise a badge");
+  assert.match(h.el("ply-buffer").innerHTML, /class="meter"/, "an active session shows the endpoint buffer meter");
+  assert.match(h.el("ply-buffer").innerHTML, /m-fill green" style="width:60%"/);
+  // Starvation: the warn badge carries the count and the tip; a near-empty buffer reads red.
+  h.plays[key] = h.play({ buffer_ms: 100, underruns: 3 });
+  await h.tick();
+  const badgeText = h.run(`esc(appT("plyUnderruns", { n: 3 }))`);
+  assert.equal(h.el("ply-badges").innerHTML.includes(badgeText), true, "the underrun count renders as a badge");
+  assert.equal(h.el("ply-badges").innerHTML.includes(h.run(`esc(appT("plyUnderrunTip"))`)), true,
+    "the badge explains what the count means");
+  assert.equal(h.el("ply-badges").innerHTML.includes(h.run(`esc(appT("plyUnderrunAndroidNote"))`)), false,
+    "the shared-mode caveat belongs to Android terminals only");
+  assert.match(h.el("ply-buffer").innerHTML, /m-fill red" style="width:5%"/);
+  // An Android terminal gets the mixer caveat in the same tooltip.
+  h.run("S.nodes=[{node_id:'a',arch:'android'}]");
+  await h.tick();
+  assert.equal(h.el("ply-badges").innerHTML.includes(h.run(`esc(appT("plyUnderrunAndroidNote"))`)), true,
+    "Android counts include the system mixer, and the copy must say so");
+  // Stopped or disconnected: no feed is in flight, so the meter clears.
+  h.plays[key] = h.play({ playing: false, state: "stopped", buffer_ms: 1200 });
+  await h.tick();
+  assert.equal(h.el("ply-buffer").innerHTML, "", "an idle session shows no water level");
+  h.plays[key] = h.play({ connected: false, buffer_ms: 1200 });
+  await h.tick();
+  assert.equal(h.el("ply-buffer").innerHTML, "", "a disconnected endpoint shows no water level");
+});
+
 test("the console's now-playing fields jump into the library browse filters", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
   const key = deviceKey("a");

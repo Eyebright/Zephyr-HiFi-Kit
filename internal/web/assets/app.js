@@ -4523,6 +4523,7 @@ function playerShell() {
         <div class="ply-album" id="ply-album"></div>
         <div class="ply-tags" id="ply-tags"></div>
         <div class="ply-badges" id="ply-badges" role="status"></div>
+        <div id="ply-buffer"></div>
       </div>
     </section>
     <section class="ply-queue-col" aria-label="${appH("m869")}">
@@ -4755,6 +4756,20 @@ function outputRateTip(p, nodeArch) {
   const pair = ratePairTip(p);
   return pair ? base + " · " + pair : base;
 }
+function underrunTip(nodeArch) {
+  const base = appT("plyUnderrunTip");
+  return nodeArch === "android" ? base + " · " + appT("plyUnderrunAndroidNote") : base;
+}
+// The endpoint buffer meter reads the fill level the terminal reports in its
+// STATUS frames; full scale is two seconds of accepted PCM. Below 15% the feed
+// is running on empty and underruns usually follow.
+const PLY_BUFFER_FULL_MS = 2000;
+function bufferMeterHtml(p, active) {
+  if (!active || !p) return "";
+  const ms = Number(p.buffer_ms) || 0;
+  const pct = clamp(ms / PLY_BUFFER_FULL_MS * 100, 0, 100);
+  return meter(appT("plyBufferMeter"), pct, appN(ms) + " ms", pct >= 50 ? "green" : pct >= 15 ? "" : "red");
+}
 function paintPlayerLive() {
   const deviceKey = PLY.deviceKey; if (!deviceKey || !$("#ply-body")) return;
   const p = S.play[deviceKey] || {};
@@ -4812,7 +4827,8 @@ function paintPlayerLive() {
     // the reason the file's own "WAV" label does not describe what the DAC is receiving.
     (hasTrack && String(t.codec || (libraryTrack && libraryTrack.codec) || "").toLowerCase() === "dts" ? " " + codecMark("dts", "DTS→PCM", I18n.t("features.dtsDisc")) : "") +
     (playing ? " " + badge(appT("m819"), "ok") : paused ? " " + badge(appT("m181"), "warn") : "") +
-    (p.underruns ? " " + badge("underrun ×" + p.underruns, "warn") : ""));
+    (p.underruns ? " " + badge(appT("plyUnderruns", { n: Number(p.underruns) }), "warn", underrunTip((S.nodes.find(n => n.node_id === PLY.nodeId) || {}).arch)) : ""));
+  set("#ply-buffer", bufferMeterHtml(p, active));
   const sleepAt = Number(p.sleep_stop_at) || 0;
   paintSleepPopover("ply", connected ? deviceKey : "", sleepAt);
   const seek = $("#ply-seek");
