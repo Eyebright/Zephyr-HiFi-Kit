@@ -107,6 +107,7 @@ const ICONS = {
   speaker: '<rect x="6" y="3" width="12" height="18" rx="2"/><circle cx="12" cy="14" r="3.5"/><path d="M12 7h.01"/>',
   edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4L16.5 3.5z"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  grip: '<circle cx="9" cy="6" r="1.1"/><circle cx="9" cy="12" r="1.1"/><circle cx="9" cy="18" r="1.1"/><circle cx="15" cy="6" r="1.1"/><circle cx="15" cy="12" r="1.1"/><circle cx="15" cy="18" r="1.1"/>',
   database: '<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>',
   eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/>',
   stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
@@ -5288,17 +5289,21 @@ function playerQueueList(deviceKey, q, connected = false, from = 0, to = ((q && 
   // A drag permutes the visible rows while the server keeps its own order, so
   // the row actions stay bound to the original index and only the painting moves.
   const src = q.dragOrder || null;
+  // The shuffled flag rides every row: the drag gate below needs it per pointer
+  // down anyway, and the badge tells the listener why the handle refuses them.
+  const shuffled = (q.mode || "sequence") === "shuffle";
   return `<div class="q-list">` + tracks.slice(from, to).map((t, k) => { const v = from + k, i = src ? src[v] : v, cur = v === pos; return `
-    <div class="q-row ${cur ? "cur" : ""}${i === QD.idx && QD.on ? " q-drag" : ""}" data-idx="${i}" data-connected="${connected ? "1" : "0"}">
+    <div class="q-row ${cur ? "cur" : ""}${i === QD.idx && QD.on ? " q-drag" : ""}" data-idx="${i}" data-connected="${connected ? "1" : "0"}"${shuffled ? ' data-shuffled="1"' : ""}>
       <span class="q-idx mono">${cur ? icon("speaker", 12) : v + 1}</span>
       <span class="q-info">
         <span class="q-title truncate">${esc(t.title || t.track_id)}${t.mqa ? " " + badge("MQA", "gold") : ""}${t.codec === "dsd" ? " " + badge("DSD", "gold") : ""}${t.cue_end ? " " + badge("CUE", "gold") : ""}${t.missing ? " " + badge(appT("m348"), "warn") : ""}</span>
-        <span class="q-sub txt-faint">${esc([t.artist, t.album].filter(Boolean).join(" · ") || "—")}${t.duration_ms ? " · " + fmtDur(t.duration_ms) : ""}</span>
+        <span class="q-sub txt-faint">${esc([t.artist, t.album].filter(Boolean).join(" · ") || "—")}${t.duration_ms ? " · " + fmtDur(t.duration_ms) : ""}${shuffled ? " · " + esc(appT("plyQueueShuffled")) : ""}</span>
       </span>
       <span class="q-acts">
         ${!cur ? `<button class="btn xs ghost" data-act="queue-jump" data-id="${esc(deviceKey)}" data-idx="${i}" ${connected ? "" : "disabled"} title="${appH("m880")}">${icon("play", 12)}</button>` : ""}
         <button class="btn xs ghost" data-act="queue-remove" data-id="${esc(deviceKey)}" data-idx="${i}" ${connected ? "" : "disabled"} title="${appH("m881")}">${icon("x", 12)}</button>
       </span>
+      <span class="q-grip" aria-hidden="true" title="${appH("queueDragHint")}">${icon("grip", 14)}</span>
     </div>`; }).join("") + `</div>`;
 }
 const Q_BUFFER = 60, Q_ROW_FALLBACK = 57, Q_ROW_GAP = 4;
@@ -5515,6 +5520,12 @@ function queueDragStart() {
   const host = QD.host;
   if (!host) return;
   queueGhost(host);
+  // The long press is the commitment point on touch: haptic feedback plus the
+  // row already floating under the finger, before any travel is required.
+  if (QD.touch) {
+    if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") { try { navigator.vibrate(12); } catch (e) { /* unsupported */ } }
+    queueLift(host, QD.y);
+  }
   // Touch gestures that were already scrolling must not steal the pointer once
   // the long press wins.
   if (host.style && typeof host.style.setProperty === "function") host.style.setProperty("touch-action", "none");
@@ -5540,6 +5551,13 @@ function onQueuePointerDown(e) {
   const q = S.nodeQueue[PLY.deviceKey] || {};
   const tracks = q.tracks || [];
   if (!Number.isInteger(hit.idx) || hit.idx < 0 || hit.idx >= tracks.length || tracks.length < 2) return;
+  // Shuffling owns the order, so a drag refusal must still be one tap from a
+  // solution: the toast's action switches the queue back to sequential, reusing
+  // the undo affordance already wired through .t-undo.
+  if ((q.mode || "sequence") === "shuffle") {
+    toast(appT("plyShuffleReject"), "warn", { undo: () => ACT["pb-mode-set"]({ mode: "sequence" }), undoText: appT("plySwitchSequential") });
+    return;
+  }
   queueDragRelease();
   QD.armed = true; QD.idx = hit.idx; QD.at = hit.idx; QD.count = tracks.length;
   QD.y = Number(e.clientY) || 0; QD.anchor = QD.y; QD.pointer = e.pointerId;

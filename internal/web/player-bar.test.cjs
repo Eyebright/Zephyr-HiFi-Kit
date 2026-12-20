@@ -1571,7 +1571,7 @@ test("the queue poll cannot flash an older order over a drag", async t => {
   assert.deepEqual(queueIds(h), ["song-a", "song-b", "song-c"], "polling resumes once the write is settled");
 });
 
-test("a touch row needs the long press and shuffle still allows the drag", async t => {
+test("a touch row needs the long press and shuffle refuses the drag", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
   const key = deviceKey("a");
   const tracks = ids => ids.map(id => ({ track_id: id }));
@@ -1586,10 +1586,74 @@ test("a touch row needs the long press and shuffle still allows the drag", async
   await h.tick(3000);
   h.calls.length = 0; h.actions.length = 0;
   await dragRow(h, 1, { type: "mouse", pointer: 7 });
-  assert.equal(h.calls.filter(c => c.method === "PUT").length, 1, "shuffle drags and commits the new order");
-  assert.deepEqual(queueIds(h), ["song-b", "song-a"], "the shuffled list accepts the reorder");
-  assert.equal(h.run("QD.armed"), false);
-  assert.ok(!h.actions.some(a => a[1] === "warn"), "shuffle no longer refuses the drag");
+  assert.equal(h.calls.filter(c => c.method === "PUT").length, 0, "shuffle owns the order, so no drag write happens");
+  assert.deepEqual(queueIds(h), ["song-a", "song-b"], "the shuffled list refuses the reorder");
+  assert.equal(h.run("QD.armed"), false, "the refusal never arms the drag machine");
+  const warn = h.actions.filter(a => a[1] === "warn");
+  assert.equal(warn.length, 1, "shuffle answers the press with exactly one refusal toast");
+  assert.equal(warn[0][0], h.run("appT('plyShuffleReject')"));
+  assert.equal(warn[0][2].undoText, h.run("appT('plySwitchSequential')"));
+  // The refusal is one tap from a solution: its action flips the queue sequential.
+  await warn[0][2].undo();
+  const modeCall = h.calls.find(c => c.route === "/nodes/a/queue/mode");
+  assert.ok(modeCall, "the toast action posts the sequential switch");
+  assert.deepEqual(modeCall.body, { mode: "sequence", device_key: key });
+  assert.equal(h.run("S.nodeQueue['a::hw:1'].mode"), "sequence", "the refusal leaves the queue one tap from draggable");
+});
+
+test("every queue row carries a grip and shuffled rows mark it in the DOM", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  const key = deviceKey("a");
+  const tracks = ids => ids.map(id => ({ track_id: id }));
+  h.queues[key] = { tracks: tracks(["song-a", "song-b"]), position: 0 };
+  await h.tick();
+  const rows = h.el("ply-qlist").querySelectorAll(".q-row");
+  assert.equal(rows.length, 2);
+  for (const row of rows) {
+    assert.ok(row.querySelector(".q-grip"), "each row paints the persistent drag handle");
+    assert.equal(row.dataset.shuffled, undefined, "sequential rows carry no shuffled marker");
+  }
+  assert.ok(!h.el("ply-qlist").innerHTML.includes(h.run("appT('plyQueueShuffled')")), "no shuffled suffix while sequential");
+  h.queues[key] = { tracks: tracks(["song-a", "song-b"]), position: 0, mode: "shuffle" };
+  await h.tick(3000);
+  const shuffledRow = h.el("ply-qlist").querySelectorAll(".q-row")[1];
+  assert.equal(shuffledRow.dataset.shuffled, "1", "the shuffled flag rides every row for the drag gate");
+  assert.match(h.el("ply-qlist").innerHTML, new RegExp(h.run("appT('plyQueueShuffled')").replace(/[.*+?^${}()|[\]\\]/g, "\\\\$&")), "the sub line names the shuffle so the handle reads as locked");
+  assert.ok(shuffledRow.querySelector(".q-grip"), "the locked row still shows its handle, waiting for the refusal");
+});
+
+test("the touch arm answers with haptics and the lift, and survives a missing vibrate", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  const key = deviceKey("a");
+  h.queues[key] = { tracks: [{ track_id: "song-a" }, { track_id: "song-b" }], position: 0 };
+  await h.tick();
+  // The harness ships no navigator.vibrate, so every touch arm above already
+  // proved the missing-API path; here the present one must buzz once and float
+  // the row under the finger before any travel.
+  h.run("navigator.vibrate = function (ms) { globalThis.__vibes = (globalThis.__vibes || 0) + 1; globalThis.__vibeMs = ms; }");
+  h.run(`(function () {
+    var target = $('#ply-qlist').querySelectorAll('.q-row')[1];
+    onQueuePointerDown({ pointerId: 71, pointerType: "touch", button: 0, clientY: 300, target: target, preventDefault: function () {} });
+    QD.pitch = 50;
+    queueDragHold();
+  })()`);
+  assert.equal(h.run("globalThis.__vibes"), 1, "the long press commits with a single haptic tick");
+  assert.equal(h.run("globalThis.__vibeMs"), 12);
+  assert.equal(h.run("QD.on"), true, "the long press arms the drag itself");
+  const ghost = h.el("ply-qlist").querySelectorAll(".q-row").filter(r => r.dataset.idx === "1")[0];
+  assert.equal(ghost.classList.contains("q-drag"), true, "the committed row is the lifted ghost");
+  assert.match(ghost.style.transform || "", /translateY\(-12px\)/, "the row floats under the finger without any travel");
+  // A vibrate that throws (blocked autoplay-style contexts) must not kill the drag.
+  h.run("onQueuePointerUp({ pointerId: 71, pointerType: \"touch\" })"); await flush();
+  h.run("navigator.vibrate = function () { throw new Error('vibrate refused'); }");
+  h.run(`(function () {
+    var target = $('#ply-qlist').querySelectorAll('.q-row')[0];
+    onQueuePointerDown({ pointerId: 73, pointerType: "touch", button: 0, clientY: 300, target: target, preventDefault: function () {} });
+    QD.pitch = 50;
+    queueDragHold();
+  })()`);
+  assert.equal(h.run("QD.on"), true, "a throwing vibrate never cancels the arm");
+  h.run("onQueuePointerUp({ pointerId: 73, pointerType: \"touch\" })");
 });
 
 test("a press that never travels keeps the row a double click depends on", async t => {
