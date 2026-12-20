@@ -1589,7 +1589,11 @@ func (s *Server) stream(e *endpoint, ps *playState, dec decode.Decoder, track li
 	}
 	ps.listening.gate(false)
 	slog.Info("zat stream ended", "node", e.nodeID, "reason", reason)
-	_ = e.control(zat.TypeStop, zat.Stop{SessionID: ps.sessionID})
+	// A natural EOF is followed by autoAdvance below, so the STOP carries the
+	// advance hint: a gapless-capable terminal keeps the output handle open and
+	// reuses it if the next track negotiated the identical format (T10 phase one).
+	// Every other end (user stop, error) is a plain release.
+	_ = e.control(zat.TypeStop, zat.Stop{SessionID: ps.sessionID, Advance: reason == "eof"})
 	e.mu.Lock()
 	if e.play == ps {
 		e.state = zat.StateStopped
