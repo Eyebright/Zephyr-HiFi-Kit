@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"unsafe"
 
 	"hifihub/zat"
@@ -31,6 +32,9 @@ type alsaPlayer struct {
 	pack16to32 bool
 	bitPerfect bool
 	detail     string
+	// underruns counts EPIPE recoveries; the status loop reads it from another
+	// goroutine while Write keeps rendering, hence atomic.
+	underruns atomic.Uint64
 }
 
 func newPlatform() Player { return &alsaPlayer{} }
@@ -64,6 +68,7 @@ func (p *alsaPlayer) OpenBitPerfect(format zat.Format, rate, channels int, devic
 		p.Close()
 	}
 	p.pack24to32, p.pack16to32, p.bitPerfect, p.detail = false, false, false, ""
+	p.underruns.Store(0)
 	p.frameBytes = format.BytesPerSample() * channels
 	if err := p.openDevice(sf, rate, channels, device); err == nil {
 		p.bitPerfect = true
@@ -92,6 +97,8 @@ func (p *alsaPlayer) OpenBitPerfect(format zat.Format, rate, channels int, devic
 // BitPerfect reports whether the current open is a strict, non-converting path.
 func (p *alsaPlayer) BitPerfect() (bool, string) { return p.bitPerfect, p.detail }
 
+func (p *alsaPlayer) Underruns() uint64 { return p.underruns.Load() }
+
 func alsaErr(rc C.int) string { return C.GoString(C.snd_strerror(rc)) }
 
 func (p *alsaPlayer) Open(format zat.Format, rate, channels int, device string) error {
@@ -113,6 +120,7 @@ func (p *alsaPlayer) Open(format zat.Format, rate, channels int, device string) 
 		p.Close()
 	}
 	p.pack24to32, p.pack16to32, p.bitPerfect, p.detail = false, false, false, ""
+	p.underruns.Store(0)
 	p.frameBytes = format.BytesPerSample() * channels
 	if err := p.openDevice(sf, rate, channels, device); err != nil {
 		if fallback, ok := plugDevice(device); ok {
@@ -188,6 +196,7 @@ func (p *alsaPlayer) Write(pcm []byte) error {
 			unsafe.Pointer(&pcm[offset*p.frameBytes]),
 			C.snd_pcm_uframes_t(frames-offset))
 		if n == -C.EPIPE { // underrun: recover and retry
+			p.underruns.Add(1)
 			if rc := C.snd_pcm_prepare(p.handle); rc < 0 {
 				return fmt.Errorf("player: prepare after underrun: %s", alsaErr(rc))
 			}

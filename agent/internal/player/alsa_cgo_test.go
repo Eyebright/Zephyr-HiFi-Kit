@@ -26,6 +26,9 @@ func TestALSANullLoopback(t *testing.T) {
 			if err := p.Drain(); err != nil {
 				t.Fatalf("drain: %v", err)
 			}
+			if n := p.Underruns(); n != 0 {
+				t.Fatalf("a clean write to the null PCM reported %d underruns", n)
+			}
 		})
 	}
 }

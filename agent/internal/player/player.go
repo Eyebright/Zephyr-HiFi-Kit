@@ -19,6 +19,9 @@ type Player interface {
 	Drop() error
 	// Close releases the device.
 	Close() error
+	// Underruns counts output starvation events since the last Open. Backends
+	// without a hardware starvation signal report 0 rather than guessing.
+	Underruns() uint64
 }
 
 // PauseReleasePlayer marks backends that must release the device while paused

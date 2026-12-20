@@ -23,3 +23,4 @@ func (stubPlayer) Write([]byte) error                      { return errStub }
 func (stubPlayer) Drain() error                            { return errStub }
 func (stubPlayer) Drop() error                             { return errStub }
 func (stubPlayer) Close() error                            { return nil }
+func (stubPlayer) Underruns() uint64                       { return 0 }

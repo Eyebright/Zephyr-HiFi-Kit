@@ -85,6 +85,9 @@ func TestPlayerStreamsPCMAndDrains(t *testing.T) {
 	if err := p.Drain(); err != nil {
 		t.Fatal(err)
 	}
+	if n := p.Underruns(); n != 0 {
+		t.Fatalf("the usbfs pump zero-fills a starved URB instead of failing, so it must report 0 underruns, got %d", n)
+	}
 	tr.mu.Lock()
 	out := append([]byte(nil), tr.out...)
 	tr.mu.Unlock()

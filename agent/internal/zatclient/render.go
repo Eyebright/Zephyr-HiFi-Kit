@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"math"
 	"net"
 	"slices"
 	"strings"
@@ -89,6 +90,13 @@ type session struct {
 	bitPerfect  bool
 	actualRate  int // real output sample rate reported by the player (0 = use setup)
 
+	// Underrun accounting: livePlayer is the player the render loop currently
+	// owns (nil between open/close), underrunBase accumulates the counts of
+	// players already released, so a pause that closes the device does not
+	// lose its history. Both are guarded by mu; statusLoop reads them.
+	livePlayer   player.Player
+	underrunBase uint64
+
 	// Hotplug reporting state, owned by statusLoop.
 	cardsSig   string
 	capsSig    string
@@ -158,6 +166,37 @@ func (s *session) bufferMSLocked() int {
 	return int(s.queuedBytes / int64(s.bytesPerMS))
 }
 
+// adoptPlayer publishes the player the render loop just opened so statusLoop
+// can read its live underrun count.
+func (s *session) adoptPlayer(p player.Player) {
+	s.mu.Lock()
+	s.livePlayer = p
+	s.mu.Unlock()
+}
+
+// retirePlayer folds a released player's underrun count into the session total.
+func (s *session) retirePlayer(p player.Player) {
+	if p == nil {
+		return
+	}
+	count := p.Underruns()
+	s.mu.Lock()
+	if s.livePlayer == p {
+		s.livePlayer = nil
+	}
+	s.underrunBase += count
+	s.mu.Unlock()
+}
+
+// underrunsLocked totals the released players and the live one.
+func (s *session) underrunsLocked() uint64 {
+	total := s.underrunBase
+	if s.livePlayer != nil {
+		total += s.livePlayer.Underruns()
+	}
+	return total
+}
+
 func (s *session) snapshotLocked() Snapshot {
 	trackID := s.meta.TrackID
 	if trackID == "" {
@@ -208,6 +247,7 @@ func (s *session) renderLoop() {
 			if p != nil {
 				_ = p.Drop()
 				_ = p.Close()
+				s.retirePlayer(p)
 			}
 			return
 		case cmd := <-s.ctrlCh:
@@ -216,6 +256,7 @@ func (s *session) renderLoop() {
 				if p != nil {
 					_ = p.Drop()
 					_ = p.Close()
+					s.retirePlayer(p)
 					p = nil
 				}
 				for {
@@ -236,6 +277,7 @@ func (s *session) renderLoop() {
 				s.mu.Lock()
 				s.device = outputDevice
 				s.actualRate = res.opened.Rate
+				s.livePlayer = p
 				s.mu.Unlock()
 			case cmdPlay:
 				res := openResult{}
@@ -257,6 +299,7 @@ func (s *session) renderLoop() {
 						s.actualRate = res.opened.Rate
 						s.bitPerfect = res.bitPerfect
 						s.detail = res.detail
+						s.livePlayer = p
 						s.mu.Unlock()
 					}
 				}
@@ -266,6 +309,7 @@ func (s *session) renderLoop() {
 					if _, ok := p.(player.PauseReleasePlayer); ok {
 						_ = p.Drop()
 						_ = p.Close()
+						s.retirePlayer(p)
 						p = nil
 					}
 				}
@@ -278,6 +322,7 @@ func (s *session) renderLoop() {
 						_ = p.Drop()
 					}
 					_ = p.Close()
+					s.retirePlayer(p)
 					p = nil
 				}
 				s.mu.Lock()
@@ -303,6 +348,7 @@ func (s *session) renderLoop() {
 			if err != nil {
 				if _, usb := p.(*usbplayer.Player); usb && usbDeviceGone(err) {
 					_ = p.Close()
+					s.retirePlayer(p)
 					p = nil
 					s.mu.Lock()
 					device, sid := s.device, s.sessionID
@@ -708,6 +754,7 @@ func (s *session) statusLoop(ctx context.Context) {
 			caps := s.capabilityReport()
 			s.mu.Lock()
 			sid := s.sessionID
+			underruns := s.underrunsLocked()
 			st := zat.Status{
 				SessionID: sid, State: string(s.state), PTS: s.pts,
 				BufferMS: s.bufferMSLocked(), ALSADevice: s.device, OutputRate: s.actualRate,
@@ -715,6 +762,7 @@ func (s *session) statusLoop(ctx context.Context) {
 				ALSADevices: hws, ALSADeviceInfo: info, Caps: caps,
 				ClockOffsetNS: s.c.clockSync.Offset(),
 				ClockPPM:      s.c.clockSync.DriftPPM(),
+				Underruns:     int(min(underruns, uint64(math.MaxInt32))),
 			}
 			s.mu.Unlock()
 			// Report even before the first SETUP so the source can monitor the

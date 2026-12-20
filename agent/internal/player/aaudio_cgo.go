@@ -25,6 +25,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync/atomic"
 	"time"
 	"unsafe"
 
@@ -53,6 +54,13 @@ type aaudioPlayer struct {
 	device   string
 	deviceID int32
 	scoped   bool
+	// xruns totals AAudioStream_getXRunCount across reopens (the counter dies
+	// with each stream); xrunSeen is what the current stream already reported.
+	// Only the render goroutine touches the stream, so xrunSeen needs no lock
+	// while the status loop reads xruns atomically. In SHARED mode the count
+	// includes the system mixer's own underruns and can read high.
+	xruns    atomic.Uint64
+	xrunSeen int32
 }
 
 // openCombo records the builder parameters that actually opened on this
@@ -182,6 +190,8 @@ func (p *aaudioPlayer) Open(format zat.Format, rate, channels int, device string
 	// The source is then resampled to whatever rate the stream actually runs at.
 	p.sf = sf
 	p.opened = openCombo{}
+	p.xruns.Store(0)
+	p.xrunSeen = 0
 	p.device = device
 	p.deviceID, p.scoped = 0, false
 	if id, ok := androidDeviceID(device); ok {
@@ -204,6 +214,7 @@ func (p *aaudioPlayer) Open(format zat.Format, rate, channels int, device string
 // actual rate differs from the source rate.
 func (p *aaudioPlayer) configure(format zat.Format, rate, channels int) {
 	p.srcFormat, p.srcRate, p.channels = format, rate, channels
+	p.xrunSeen = 0
 	p.floatOut = C.AAudioStream_getFormat(p.stream) == C.AAUDIO_FORMAT_PCM_FLOAT
 	bps := format.BytesPerSample()
 	if p.floatOut {
@@ -297,13 +308,30 @@ func (p *aaudioPlayer) Write(pcm []byte) error {
 		}
 		offset += int(n)
 	}
+	p.sampleXRuns()
 	return nil
 }
+
+// sampleXRuns folds the current stream's xrun counter into the session total.
+// Only the render goroutine calls it (it reads p.stream); getXRunCount returns
+// a negative error code which is simply skipped.
+func (p *aaudioPlayer) sampleXRuns() {
+	if p.stream == nil {
+		return
+	}
+	if n := int32(C.AAudioStream_getXRunCount(p.stream)); n > p.xrunSeen {
+		p.xruns.Add(uint64(n - p.xrunSeen))
+		p.xrunSeen = n
+	}
+}
+
+func (p *aaudioPlayer) Underruns() uint64 { return p.xruns.Load() }
 
 // reopen closes and reopens the stream after a disconnect, giving the device a
 // moment to settle (USB re-enumeration) before reopening at its native clock.
 func (p *aaudioPlayer) reopen() error {
 	oldRS, oldFloatOut := p.rs, p.floatOut
+	p.sampleXRuns()
 	if p.stream != nil {
 		C.AAudioStream_requestStop(p.stream)
 		C.AAudioStream_close(p.stream)
@@ -333,6 +361,7 @@ func (p *aaudioPlayer) Drain() error {
 	if p.stream == nil {
 		return nil
 	}
+	p.sampleXRuns()
 	C.AAudioStream_requestStop(p.stream)
 	return nil
 }
@@ -341,6 +370,7 @@ func (p *aaudioPlayer) Drop() error {
 	if p.stream == nil {
 		return nil
 	}
+	p.sampleXRuns()
 	C.AAudioStream_requestStop(p.stream)
 	return nil
 }
@@ -349,6 +379,7 @@ func (p *aaudioPlayer) Close() error {
 	if p.stream == nil {
 		return nil
 	}
+	p.sampleXRuns()
 	C.AAudioStream_requestStop(p.stream)
 	C.AAudioStream_close(p.stream)
 	p.stream = nil
