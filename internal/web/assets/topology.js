@@ -371,7 +371,6 @@ function tpSetMode(mode) {
   // The sidebar mirrors the two modes as sub-entries, so a mode change is also a route change.
   if (typeof renderSidebarNav === "function") renderSidebarNav();
   if (TOPO.mode === "list") {
-    if (tpExpandList() && typeof paintNodeTable === "function") paintNodeTable();
     // The remote controller list only renders in the list, so entering it reads the grants
     // right away instead of waiting for the next poll tick.
     if (typeof refreshPlayAuth === "function") refreshPlayAuth(true);
@@ -548,19 +547,10 @@ async function refreshTopology(force = false) {
 // list mode keeps the workspace's per-node refresh.
 function refreshDevicesView(force = false) {
   if (tpActive()) return refreshTopology(force);
-  tpExpandList();
   // The remote controller card renders under this list, so its read belongs here; the map keeps
   // its own controller layer instead of paying for the card.
   const auth = typeof refreshPlayAuth === "function" ? refreshPlayAuth(force, true) : null;
   return Promise.all([auth, refreshTerminalCenter()]);
-}
-// The list view is the same devices the map draws, so entering it opens each terminal's outputs
-// once instead of leaving a second layer to unfold. A manual collapse still sticks.
-function tpExpandList() {
-  if (TC.listExpanded) return false;
-  TC.listExpanded = true;
-  (S.nodes || []).forEach(n => TC.expanded.add(n.node_id));
-  return true;
 }
 async function tpRevokeGrant(id) {
   if (!id || !await terminalRequireAdmin()) return;

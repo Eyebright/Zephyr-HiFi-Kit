@@ -1086,6 +1086,47 @@ test("the 全部 chip counts the terminals the working list actually shows", () 
   }
 });
 
+test("the local server node stays first regardless of rename or sort direction", () => {
+  const h = harness();
+  h.run(`TC.loading = false; S.nodes = [
+    {node_id:'local', alias:'zz 服务端本机音频', status:'online', local:true},
+    {node_id:'b', alias:'A 终端', status:'online'},
+    {node_id:'a', alias:'M 终端', status:'online'},
+    {node_id:'c', alias:'Z 终端', status:'online'}
+  ];`);
+  const order = () => h.run("listNodes().map(n => n.node_id).join(',')");
+  assert.equal(order(), "local,b,a,c");
+  h.run("ACT['nd-sort']({ key: 'alias' })");
+  assert.equal(order(), "local,c,a,b", "descending order moves only the remote terminals");
+  const html = h.elements.get("#nd-table").innerHTML;
+  assert.ok(html.indexOf('data-act="node-open" data-id="local"') < html.indexOf('data-act="node-open" data-id="c"'), "the table paints the local node first");
+  h.run("S.nodes.find(n => n.local).alias = 'a 服务端本机音频'");
+  assert.equal(order(), "local,c,a,b", "renaming the local node keeps it pinned on top");
+  h.run("ACT['nd-sort']({ key: 'alias' })");
+  assert.equal(order(), "local,b,a,c", "ascending order leaves the local node on top");
+  h.run("S.nodeSort = { key: 'node_id', dir: -1 }");
+  assert.equal(order(), "local,c,b,a", "every sort key and direction treats the local node as fixed");
+});
+
+test("the 全部 view keeps the local server node even when it reports offline", () => {
+  const h = harness();
+  h.run(`S.nodes = [
+    {node_id:'a', alias:'A', status:'online'},
+    {node_id:'local', alias:'服务端本机音频', status:'offline', local:true},
+    {node_id:'b', alias:'B', status:'offline'}
+  ]; S.nodeFilter = 'all';`);
+  assert.equal(h.run("listNodes().map(n => n.node_id).join(',')"), "local,a");
+  h.run("paintNodeChips()");
+  const chips = h.elements.get("#nd-chips").innerHTML;
+  for (const [filter, count] of [["all", 2], ["online", 1], ["offline", 2], ["playing", 0]]) {
+    assert.match(chips, new RegExp('data-f="' + filter + '"[^>]*>[^<]*<span class="cnt">' + count + "</span>"));
+  }
+  h.run("ACT['nd-filter']({ f: 'offline' })");
+  assert.equal(h.run("listNodes().map(n => n.node_id).join(',')"), "local,b", "an explicit offline filter still lists the local node");
+  h.run("ACT['nd-filter']({ f: 'online' })");
+  assert.equal(h.run("listNodes().map(n => n.node_id).join(',')"), "a", "an online filter still applies the status rule to the local node");
+});
+
 test("refresh prunes removed selections without selecting newly discovered terminals", async () => {
   const h = harness(); h.nodes = [h.node("a"), h.node("b")];
   h.run("S.sel.add('a'); S.sel.add('deleted')");

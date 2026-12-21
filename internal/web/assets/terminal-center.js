@@ -789,20 +789,22 @@ function filteredNodes() {
   let nodes = S.nodes.filter(n => S.nodeFilter === "all" || (S.nodeFilter === "playing" ? n.status === "online" && n.playing : n.status === S.nodeFilter));
   nodes = nodes.filter(n => hit(n.alias, n.node_id, n.group, n.ip, n.arch, n.distro, ...(S.nodeApps[n.node_id] || []).map(a => a.app_id)));
   const { key, dir } = S.nodeSort;
-  return nodes.sort((a, b) => String(a[key] ?? "").localeCompare(String(b[key] ?? ""), "zh", { numeric: true }) * dir);
+  const local = nodes.filter(n => n.local);
+  const rest = nodes.filter(n => !n.local).sort((a, b) => String(a[key] ?? "").localeCompare(String(b[key] ?? ""), "zh", { numeric: true }) * dir);
+  return [...local, ...rest];
 }
 // Offline terminals hold no output, so the working list stays with the machines that can actually
 // play; the 离线 chip remains the deliberate way to reach them for rename, upgrade or removal, and
 // the topology tray keeps listing them through filteredNodes.
 function listNodes() {
   const nodes = filteredNodes();
-  return S.nodeFilter === "all" ? nodes.filter(n => n.status !== "offline") : nodes;
+  return S.nodeFilter === "all" ? nodes.filter(n => n.local || n.status !== "offline") : nodes;
 }
 function paintNodes() { paintNodeChips(); paintBulkBar(); paintNodeTable(); }
 function paintNodeChips() {
   const el = $("#nd-chips"); if (!el) return;
   // The 全部 count is the size of the working list, so it leaves out the offline machines listNodes() hides.
-  const counts = { all: S.nodes.filter(n => n.status !== "offline").length, online: S.nodes.filter(n => n.status === "online").length, offline: S.nodes.filter(n => n.status === "offline").length, playing: S.nodes.filter(n => n.status === "online" && n.playing).length };
+  const counts = { all: S.nodes.filter(n => n.local || n.status !== "offline").length, online: S.nodes.filter(n => n.status === "online").length, offline: S.nodes.filter(n => n.status === "offline").length, playing: S.nodes.filter(n => n.status === "online" && n.playing).length };
   el.innerHTML = ["all", "online", "offline", "playing"].map(f => `<button class="chip ${S.nodeFilter === f ? "active" : ""}" data-act="nd-filter" data-f="${f}" aria-pressed="${S.nodeFilter === f}">${esc(tcT(f))}<span class="cnt">${esc(I18n.number(counts[f]))}</span></button>`).join("");
   const seats = $("#tc-seats");
   if (seats) {

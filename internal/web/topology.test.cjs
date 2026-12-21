@@ -543,16 +543,32 @@ test("toggling the view mode repaints the map and leaves the workspace mounted",
   assert.ok(h.elements.get("#terminal-center"), "the workspace element is never unmounted");
 });
 
-test("the list view opens each terminal's outputs once instead of adding another fold", async () => {
+test("the list view keeps playback devices folded until a row is opened by hand", async () => {
   const h = harness();
   await h.load();
   assert.deepEqual(Array.from(h.run("TC.expanded")), [], "the map never needs the row strips");
   h.run("ACT['tp-mode']({ mode: 'list' })");
-  assert.equal(h.run("JSON.stringify(Array.from(TC.expanded).sort())"), '["local","n1","n2","n3"]');
-  assert.match(h.run("nodeRow(S.nodes[1])"), /aria-expanded="true"/, "the outputs are already on screen");
+  assert.deepEqual(Array.from(h.run("TC.expanded")), [], "entering the list does not unfold every row");
+  const folded = h.run("S.nodes.map(n => nodeRow(n)).join('')");
+  assert.doesNotMatch(folded, /aria-expanded="true"/, "every playback device table starts folded");
+  assert.doesNotMatch(folded, /tc-dev-row/);
+  assert.match(folded, /data-act="tc-dev-expand" data-id="n1" aria-expanded="false"/);
+  await h.run("ACT['tc-dev-expand']({ id: 'n1' })");
+  assert.equal(h.run("TC.expanded.has('n1')"), true);
+  assert.equal(h.run("TC.expanded.size"), 1, "opening one row leaves the other rows folded");
+  const opened = h.run("nodeRow(S.nodes.find(n => n.node_id === 'n1'))");
+  assert.match(opened, /aria-expanded="true"/);
+  assert.match(opened, /tc-dev-row/);
+  await h.run("refreshDevicesView()");
+  assert.equal(h.run("TC.expanded.has('n1')"), true, "a poll leaves the manually opened row open");
+  assert.equal(h.run("TC.expanded.size"), 1, "a poll does not reopen rows the user left folded");
   await h.run("ACT['tc-dev-expand']({ id: 'n1' })");
   await h.run("refreshDevicesView()");
   assert.equal(h.run("TC.expanded.has('n1')"), false, "collapsing a row by hand is not undone by the next poll");
+  assert.deepEqual(Array.from(h.run("TC.expanded")), [], "no row is reopened by a poll");
+  h.run("ACT['tp-mode']({ mode: 'map' })");
+  h.run("ACT['tp-mode']({ mode: 'list' })");
+  assert.deepEqual(Array.from(h.run("TC.expanded")), [], "entering the list again stays folded");
 });
 
 test("a narrow screen gets the tree: terminals fold open and an output opens the bottom sheet", async () => {
