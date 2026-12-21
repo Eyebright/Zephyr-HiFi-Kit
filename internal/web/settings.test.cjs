@@ -1716,11 +1716,9 @@ test("the cover fill card re-queues missing albums and rolls back online covers"
   };
   await h.run("settingsRefreshMaintenance(() => true)");
   const panel = () => h.elements.get("#settings-cover-fill-body").innerHTML;
-  assert.match(panel(), /在线补全已开启/, "the status line reads the online flag");
-  assert.match(panel(), /扫描后自动补全/, "the status line reads the auto-fill flag");
-  assert.doesNotMatch(panel(), /Deezer 兜底已开启/, "a disabled fallback is not listed");
-  assert.match(panel(), /42/, "the missing count is shown");
-  assert.match(panel(), /20/, "the online cover count is shown");
+  assert.match(panel(), /补全进行中…/, "an active queue announces the live run");
+  assert.match(panel(), /已补全 20 \/ 共 62 张/, "the bar line reports cumulative progress");
+  assert.doesNotMatch(panel(), /在线补全已开启|扫描后自动补全|待补专辑|详情/, "the flag line and stat tiles are gone");
   assert.match(panel(), /立即补全封面/, "the fill button is present");
   assert.match(panel(), /回滚在线封面/, "the rollback button is present");
 
@@ -1742,9 +1740,9 @@ test("the cover fill card re-queues missing albums and rolls back online covers"
   assert.equal(h.run("SETTINGS.busy.has('cover-fill-reset')"), false, "the busy flag is released after the reset");
 });
 
-// S3 rebalance: five steady tiles on the surface, the four bookkeeping counters folded
-// into a 详情 row, and the worker's min_score/batch reported so 立即补全 is predictable.
-test("the cover fill card folds bookkeeping counters and shows the fill parameters", async () => {
+// The card is one cumulative bar: 已补全 over 需补总数 (still bare + already filled). The
+// bookkeeping tiles, the flag line and the per-round counters are gone from the surface.
+test("the cover fill card shows only the cumulative progress bar", async () => {
   const h = harness(); h.open("maintenance");
   h.run("SETTINGS.session={authenticated:true};toast=()=>{}");
   h.fetchHandler = route => {
@@ -1753,23 +1751,17 @@ test("the cover fill card folds bookkeeping counters and shows the fill paramete
   };
   await h.run("settingsRefreshMaintenance(() => true)");
   const panel = h.elements.get("#settings-cover-fill-body").innerHTML;
-  const [surface, folded] = panel.split('<details class="settings-advanced settings-cover-fill-details">');
-  assert.ok(folded.includes("</details>"), "the bookkeeping tiles sit behind a details row");
-  assert.match(folded, /^<summary>详情<\/summary>/);
-  for (const label of ["待补专辑", "已入队", "正在处理", "待重试", "在线封面"]) assert.match(surface, new RegExp("<span>" + label + "</span>"), label + " stays on the surface");
-  for (const label of ["手动标记", "已解决", "已禁用", "已审阅"]) {
-    assert.doesNotMatch(surface, new RegExp("<span>" + label + "</span>"), label + " is folded away");
-    assert.match(folded, new RegExp("<span>" + label + "</span>"), label + " stays readable inside");
-  }
-  assert.equal((surface.match(/class="settings-count"/g) || []).length, 5, "the surface keeps at most five tiles");
-  assert.match(panel, /自动匹配阈值 70 分 · 每轮至多 10 张/, "the reported threshold and batch ride the status line");
-  // The English console translates the folded row and the parameter line, too.
+  assert.match(panel, /<div class="scan-bar" role="progressbar" aria-label="封面补全进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="22"><span style="width:22%"><\/span><\/div>/, "the idle card draws one labelled bar at the cumulative share");
+  assert.match(panel, /已补全 6 \/ 共 27 张/, "the line reads filled over total");
+  assert.doesNotMatch(panel, /补全进行中…|补全完成|曲库没有缺封面/, "an idle partial fill carries no status word");
+  assert.doesNotMatch(panel, /class="settings-count"|<details/, "no stat tiles and no folded row remain");
+  // An English console translates the whole card.
   h.run("I18n.setPreference('en')");
   await h.run("settingsRefreshMaintenance(() => true)");
   const english = h.elements.get("#settings-cover-fill-body").innerHTML;
-  assert.match(english, /<summary>Details<\/summary>/);
-  assert.match(english, /Automatic matching requires a score of 70; up to 10 albums per round/);
-  assert.doesNotMatch(english.replace(/\s+/g, " "), /[㐀-鿿]/, "no leftover simplified Chinese in the rebalanced card");
+  assert.match(english, /Filled 6 of 27 albums/);
+  assert.match(english, /aria-label="Cover fill progress"/);
+  assert.doesNotMatch(english.replace(/\s+/g, " "), /[㐀-鿿]/, "no leftover simplified Chinese in the slimmed card");
 });
 
 // The cover fill card is authored in simplified Chinese and translated by literal, so an English
@@ -1793,15 +1785,14 @@ test("the cover fill card speaks every console language", async () => {
     assert.match(panel, /回滚在线封面|復原線上封面|Roll back online covers/, locale + " renders the rollback button");
     if (locale === "en") {
       assert.doesNotMatch(panel, /[\u3400-\u9fff]/, "English still shows authored Chinese: " + panel.replace(/\s+/g, " ").slice(0, 400));
-      assert.match(panel, /Online cover fill is on/, "the online flag is translated");
-      assert.match(panel, /Deezer fallback is on/, "the Deezer flag is translated");
-      assert.match(panel, /Albums to fill|Enqueued|Online covers/, "the count labels are translated");
+      assert.match(panel, /Filled 8 of 18 albums/, "the progress line is translated");
+      assert.match(panel, /aria-label="Cover fill progress"/, "the bar label is translated");
     }
-    if (locale === "zh-TW") assert.match(panel, /封面補全|線上封面/);
+    if (locale === "zh-TW") assert.match(panel, /封面線上補全|已補全 8 \/ 共 18 張/);
   }
 });
 
-test("the cover fill card draws the running pass progress and polls only while active", async () => {
+test("the cover fill card tracks the live pass and polls only while active", async () => {
   const h = harness(); h.open("maintenance");
   h.run("SETTINGS.session={authenticated:true};toast=()=>{};__intervals=[];setInterval=(fn,ms)=>{__intervals.push(ms);return 42;};clearInterval=()=>{};");
   const counts = { mounts: 1, history: 1, covers: 10, audit: 1, covers_bytes: 0, covers_orphan: 0, covers_missing: 10, lyrics: 0, lyrics_bytes: 0, lyrics_synced: 0 };
@@ -1815,32 +1806,43 @@ test("the cover fill card draws the running pass progress and polls only while a
   };
   await h.run("settingsRefreshMaintenance(() => true)");
   let panel = h.elements.get("#settings-cover-fill-body").innerHTML;
-  assert.match(panel, /<div class="scan-bar" role="progressbar" aria-label="本轮封面补全进度" aria-valuemin="0" aria-valuemax="8" aria-valuenow="3"><span style="width:38%"><\/span><\/div>/, "the pass renders a labelled progress bar");
-  assert.match(panel, /本轮已处理 3 \/ 8 · 已解决 2 · 待重试 1/, "the pass counters are spelled out");
+  assert.match(panel, /<div class="scan-bar" role="progressbar" aria-label="封面补全进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="22"><span style="width:22%"><\/span><\/div>/, "a live pass renders the cumulative bar");
+  assert.match(panel, /补全进行中… · 已补全 6 \/ 共 27 张/, "the line announces the run over the cumulative counts");
   assert.equal(h.run("polls.has('view:cover-fill')"), true, "an active queue keeps the status polling");
   assert.ok(h.run("__intervals").some(ms => ms >= 2000 && ms <= 3000), "polling runs every 2-3 seconds");
 
-  // The finished pass stays on screen, but an idle queue stops the poll.
+  // The finished pass stops the poll; a partial fill stays an ordinary idle reading.
   coverFill = { ...coverFill, queued: 0, running: 0, pass: { ...coverFill.pass, running: false, finished_at: 1700000010 } };
   await h.run("settingsRefreshMaintenance(() => true)");
   assert.equal(h.run("polls.has('view:cover-fill')"), false, "an idle queue stops the poll");
-  assert.match(h.elements.get("#settings-cover-fill-body").innerHTML, /本轮已处理 3 \/ 8/, "the last pass stays readable");
+  panel = h.elements.get("#settings-cover-fill-body").innerHTML;
+  assert.doesNotMatch(panel, /补全进行中…/, "the finished run drops the live label");
+  assert.match(panel, /已补全 6 \/ 共 27 张/, "the cumulative share stays on screen");
 
   // A running pass is enough to keep polling even when the queue counts are still zero.
-  coverFill = { ...coverFill, queued: 0, running: 0, pass: { ...coverFill.pass, running: true } };
+  coverFill = { ...coverFill, pass: { ...coverFill.pass, running: true } };
   await h.run("settingsRefreshMaintenance(() => true)");
   assert.equal(h.run("polls.has('view:cover-fill')"), true, "pass.running counts as active");
   h.run("SETTINGS.section='profile'; settingsSyncCoverFillPoll()");
   assert.equal(h.run("polls.has('view:cover-fill')"), false, "leaving the maintenance block stops the poll");
 
-  // Before the server knows how many jobs are due, the bar reports indeterminate progress.
-  h.run("SETTINGS.section='maintenance'; SETTINGS.maintenance.cover_fill={...SETTINGS.maintenance.cover_fill, pass:{running:true,total:0,processed:0,resolved:0,local:0,manual:0,pending:0,disabled:0,started_at:1,finished_at:0}}; settingsPaintCoverFill()");
+  // Nothing counted yet while a pass runs: the bar goes indeterminate and no zero-total line shows.
+  h.run("SETTINGS.section='maintenance'; SETTINGS.maintenance.cover_fill={online:true,auto_fill:false,deezer:false,albums_missing:0,queued:0,running:0,pending:0,manual:0,resolved:0,disabled:0,reviewed:0,online_covers:0,pass:{running:true,total:0,processed:0,resolved:0,local:0,manual:0,pending:0,disabled:0,started_at:1,finished_at:0}}; settingsPaintCoverFill()");
   const indet = h.elements.get("#settings-cover-fill-body").innerHTML;
-  assert.match(indet, /class="scan-bar indet" role="progressbar" aria-label="本轮封面补全进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="正在处理"/, "an unknown total renders as indeterminate");
+  assert.match(indet, /class="scan-bar indet" role="progressbar" aria-label="封面补全进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="补全进行中…"/, "an empty tally during a run renders as indeterminate");
+  assert.doesNotMatch(indet, /已补全 0 \/ 共 0/, "the zero total is not spelled out");
 
-  // An older server that does not report a pass renders no progress bar.
-  h.run("SETTINGS.maintenance.cover_fill={...SETTINGS.maintenance.cover_fill, pass: undefined}; settingsPaintCoverFill()");
-  assert.doesNotMatch(h.elements.get("#settings-cover-fill-body").innerHTML, /role="progressbar"/, "a missing pass keeps the card usable");
+  // An idle empty library reads as done: a full bar and the no-missing-cover message.
+  h.run("SETTINGS.maintenance.cover_fill={...SETTINGS.maintenance.cover_fill, pass:{running:false,total:0,processed:0,resolved:0,local:0,manual:0,pending:0,disabled:0,started_at:0,finished_at:0}}; settingsPaintCoverFill()");
+  const empty = h.elements.get("#settings-cover-fill-body").innerHTML;
+  assert.match(empty, /aria-valuenow="100"><span style="width:100%"/, "nothing missing means a full bar");
+  assert.match(empty, /曲库没有缺封面的专辑。/, "the idle empty library gets its own message");
+
+  // An older server without the pass field still gets the cumulative bar.
+  h.run("SETTINGS.maintenance.cover_fill={online:true,auto_fill:false,deezer:false,min_score:70,batch:10,albums_missing:21,queued:0,running:0,pending:0,manual:0,resolved:9,disabled:0,reviewed:3,online_covers:6}; settingsPaintCoverFill()");
+  const legacy = h.elements.get("#settings-cover-fill-body").innerHTML;
+  assert.match(legacy, /role="progressbar"/, "a missing pass keeps the card usable");
+  assert.match(legacy, /已补全 6 \/ 共 27 张/, "the cumulative bar reads the counters alone");
 });
 
 test("maintenance actions track separate busy tasks and swap their labels", () => {

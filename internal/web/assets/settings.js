@@ -1827,39 +1827,25 @@ function settingsPaintCoverFill() {
   if (!result || !settingsAdmin()) { el.innerHTML = settingsNote("解锁管理员后读取封面补全状态。"); return; }
   const cf = result.cover_fill;
   if (!cf) { el.innerHTML = settingsNote("服务端未返回封面补全统计，请刷新后重试。"); return; }
-  const status = [];
-  if (cf.online) status.push(settingsT("在线补全已开启"));
-  if (cf.auto_fill) status.push(settingsT("扫描后自动补全"));
-  if (cf.deezer) status.push(settingsT("Deezer 兜底已开启"));
-  if (!status.length) status.push(settingsT("在线补全已关闭"));
-  // S3: five steady-state tiles stay on the surface; the four low-traffic bookkeeping
-  // counters fold into a 详情 row, and the min_score/batch parameters the fill worker
-  // already reports make 立即补全 predictable (threshold + per-round batch).
-  const showTile = key => settingsHTML`<div class="settings-count"><span>${esc(settingsT(TILE_LABELS[key]))}</span><strong>${Number.isFinite(cf[key]) && cf[key] >= 0 ? esc(settingsNumber(cf[key])) : "—"}</strong></div>`;
-  const TILE_LABELS = { albums_missing: "待补专辑", queued: "已入队", running: "正在处理", pending: "待重试", online_covers: "在线封面", manual: "手动标记", resolved: "已解决", disabled: "已禁用", reviewed: "已审阅" };
-  const params = [];
-  if (Number.isFinite(cf.min_score)) params.push(settingsT("自动匹配阈值 {score} 分 · 每轮至多 {batch} 张", { score: settingsNumber(cf.min_score), batch: Number.isFinite(cf.batch) ? settingsNumber(cf.batch) : settingsNumber(0) }));
-  const pass = cf.pass && typeof cf.pass === "object" ? cf.pass : null;
-  const total = pass && Number.isFinite(Number(pass.total)) ? Math.max(0, Number(pass.total)) : 0;
-  const processed = pass && Number.isFinite(Number(pass.processed)) ? Math.max(0, Number(pass.processed)) : 0;
-  const resolved = pass && Number.isFinite(Number(pass.resolved)) ? Math.max(0, Number(pass.resolved)) : 0;
-  const pending = pass && Number.isFinite(Number(pass.pending)) ? Math.max(0, Number(pass.pending)) : 0;
-  const running = pass?.running === true;
-  const progress = pass && (running || total > 0) ? (() => {
-    const max = total > 0 ? total : 0;
-    const now = max > 0 ? Math.min(processed, max) : 0;
-    const pct = max > 0 ? Math.round(now / max * 100) : 0;
-    return settingsHTML`<div class="settings-cover-fill-progress">
-      <div class="scan-bar${max > 0 ? "" : " indet"}" role="progressbar" aria-label="${esc(settingsT("本轮封面补全进度"))}" aria-valuemin="0" aria-valuemax="${esc(String(max > 0 ? max : 100))}" aria-valuenow="${esc(String(now))}"${max > 0 ? "" : settingsHTML` aria-valuetext="${esc(settingsT("正在处理"))}"`}><span style="width:${pct}%"></span></div>
-      <p class="settings-small">${esc(settingsT("本轮已处理 {processed} / {total} · 已解决 {resolved} · 待重试 {pending}", { processed: settingsNumber(processed), total: settingsNumber(total), resolved: settingsNumber(resolved), pending: settingsNumber(pending) }))}</p>
-    </div>`;
-  })() : "";
-  const grid = ["albums_missing", "queued", "running", "pending", "online_covers"].map(showTile).join("");
-  const detailGrid = ["manual", "resolved", "disabled", "reviewed"].map(showTile).join("");
-  el.innerHTML = settingsHTML`<h4>${settingsT("封面在线补全")}</h4><p class="settings-small">${esc([...status, ...params].join(" · "))}</p>
-    ${progress}
-    <div class="settings-count-grid">${grid}</div>
-    <details class="settings-advanced settings-cover-fill-details"><summary>${esc(settingsT("详情"))}</summary><div class="settings-count-grid">${detailGrid}</div></details>
+  // One cumulative bar answers the only question the operator asks: how many albums needed art and
+  // how many the server has already borrowed. Total is what is still bare plus what is filled; the
+  // pass and queue states only decide whether the card announces a live run (the poll in
+  // settingsSyncCoverFillPoll keeps those numbers moving while anything is in flight).
+  const count = v => Number.isFinite(Number(v)) && Number(v) >= 0 ? Math.floor(Number(v)) : 0;
+  const missing = count(cf.albums_missing), done = count(cf.online_covers);
+  const total = missing + done;
+  const active = cf.pass?.running === true || count(cf.queued) > 0 || count(cf.running) > 0;
+  const pct = total > 0 ? Math.round(done / total * 100) : 100;
+  const line = [];
+  if (active) line.push(settingsT("补全进行中…"));
+  else if (total === 0) line.push(settingsT("曲库没有缺封面的专辑。"));
+  else if (missing === 0) line.push(settingsT("补全完成"));
+  if (total > 0) line.push(settingsT("已补全 {done} / 共 {total} 张", { done: settingsNumber(done), total: settingsNumber(total) }));
+  el.innerHTML = settingsHTML`<h4>${settingsT("封面在线补全")}</h4>
+    <div class="settings-cover-fill-progress">
+      <div class="scan-bar${active && total === 0 ? " indet" : ""}" role="progressbar" aria-label="${esc(settingsT("封面补全进度"))}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${active && total === 0 ? 0 : pct}"${active && total === 0 ? settingsHTML` aria-valuetext="${esc(settingsT("补全进行中…"))}"` : ""}><span style="width:${active && total === 0 ? 0 : pct}%"></span></div>
+      <p class="settings-small">${esc(line.join(" · "))}</p>
+    </div>
     <div class="settings-maintenance-row"><div><strong>${settingsT("立即补全封面")}</strong><p>${settingsT("把缺封面的专辑加入后台补全队列，按节奏联网查找；不覆盖已有封面。")}</p></div><span class="acts">${settingsButton("settings-cover-fill-run", "立即补全封面", { admin: true, task: SETTINGS_COVER_FILL_RUN_TASK, icon: "refresh", busyLabel: "正在入队…" })}</span></div>
     <div class="settings-maintenance-row"><div><strong>${settingsT("回滚在线封面")}</strong><p>${settingsT("只删在线补全的封面，保留专辑自带与已审阅的。")}</p></div><span class="acts">${settingsButton("settings-cover-fill-reset", "回滚在线封面…", { admin: true, task: SETTINGS_COVER_FILL_RESET_TASK, className: "danger sm", busyLabel: "正在回滚…" })}</span></div>`;
 }
