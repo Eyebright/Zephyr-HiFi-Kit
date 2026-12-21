@@ -4861,14 +4861,208 @@ async function queueAfter(deviceKey) {
 // PLY.addWin so a re-open or a library change can invalidate it wholesale.
 const ADD_PAGE_SIZE = 200;
 function newAddWindow() { return { items: [], total: 0, loaded: false, busy: false, error: false, q: "", seq: 0 }; }
-const PLY = { deviceKey: "", nodeId: "", dragging: false, volDrag: false, addOpen: false, addTab: "tracks", addBusy: false, addSel: new Set(), addWin: newAddWindow(), addTimer: 0, handoffOpen: false, handoffBusy: false, reshuffleBusy: false, eqOpen: false, eq: null, eqSaveTimer: 0, eqBusy: false, qRange: { from: 0, to: 0 }, qRowH: 0, qCur: "", qData: null, qRaf: 0, qHtml: "" };
+const PLY = { deviceKey: "", nodeId: "", dragging: false, volDrag: false, addOpen: false, addTab: "tracks", addBusy: false, addSel: new Set(), addWin: newAddWindow(), addTimer: 0, handoffOpen: false, handoffBusy: false, reshuffleBusy: false, eqOpen: false, eq: null, eqSaveTimer: 0, eqBusy: false, qRange: { from: 0, to: 0 }, qRowH: 0, qCur: "", qData: null, qRaf: 0, qHtml: "", fx: null };
+// Frequency-response backdrop for the player console, echoing the landing page's hero
+// curves. It paints behind the controls in the page palette, caps its frame rate and DPR,
+// pauses with the hidden tab, and leaves one static frame when reduced motion is preferred.
+const PLY_FX_FRAME_MS = 33;
+function plyFxRgba(color, alpha) {
+  const raw = String(color || "").trim();
+  const hex = raw.startsWith("#") ? raw.slice(1) : "";
+  if (/^[0-9a-f]{3}$/i.test(hex) || /^[0-9a-f]{6}$/i.test(hex)) {
+    const full = hex.length === 3 ? hex.replace(/./g, ch => ch + ch) : hex;
+    const n = parseInt(full, 16);
+    return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${alpha})`;
+  }
+  const rgb = raw.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+  if (rgb) return `rgba(${rgb[1]},${rgb[2]},${rgb[3]},${alpha})`;
+  return `rgba(246,168,33,${alpha})`;
+}
+function plyFxPalette(cv) {
+  const read = name => {
+    try {
+      const styles = typeof getComputedStyle === "function" ? getComputedStyle(cv) : null;
+      return styles ? String(styles.getPropertyValue(name) || "").trim() : "";
+    } catch (e) { return ""; }
+  };
+  return {
+    amber: read("--amber") || "#f6a821",
+    cyan: read("--cyan") || "#34d3eb",
+    magenta: read("--magenta") || "#ff5db1",
+    violet: read("--violet") || "#9b8cff",
+    faint: read("--faint") || "#5f6f85"
+  };
+}
+function plyFxBuild(fx) {
+  const cv = fx.canvas;
+  let rect;
+  try { rect = cv.getBoundingClientRect(); } catch (e) { rect = null; }
+  const w = Math.max(0, Number(rect && rect.width) || 0);
+  const h = Math.max(0, Number(rect && rect.height) || 0);
+  if (!w || !h) return false;
+  const dpr = Math.min(Math.max(1, Number(window.devicePixelRatio) || 1), 2);
+  const pw = Math.max(1, Math.round(w * dpr)), ph = Math.max(1, Math.round(h * dpr));
+  if (cv.width !== pw) cv.width = pw;
+  if (cv.height !== ph) cv.height = ph;
+  fx.w = w; fx.h = h; fx.dpr = dpr;
+  const ctx = fx.ctx, p = fx.palette;
+  const line = stops => {
+    const g = ctx.createLinearGradient(0, 0, w, 0);
+    for (const [at, color, alpha] of stops) g.addColorStop(at, plyFxRgba(color, alpha));
+    return g;
+  };
+  fx.strokes = [
+    line([[0, p.amber, 0], [0.3, p.amber, 0.7], [0.62, p.cyan, 0.6], [1, p.cyan, 0]]),
+    line([[0, p.cyan, 0], [0.28, p.cyan, 0.55], [0.66, p.magenta, 0.55], [1, p.magenta, 0]]),
+    line([[0, p.violet, 0], [0.34, p.violet, 0.45], [0.7, p.amber, 0.45], [1, p.amber, 0]])
+  ];
+  const fill = ctx.createLinearGradient(0, 0, 0, h);
+  fill.addColorStop(0, plyFxRgba(p.amber, 0.14));
+  fill.addColorStop(0.55, plyFxRgba(p.cyan, 0.05));
+  fill.addColorStop(1, plyFxRgba(p.amber, 0));
+  fx.fill = fill;
+  fx.grid = plyFxRgba(p.faint, 0.16);
+  return true;
+}
+function plyFxDraw(fx, t) {
+  const ctx = fx.ctx, w = fx.w, h = fx.h;
+  if (!ctx || !w || !h) return;
+  ctx.setTransform(fx.dpr, 0, 0, fx.dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = fx.grid;
+  for (let i = 1; i <= 3; i++) {
+    const y = Math.round(h * i / 4) + 0.5;
+    ctx.beginPath(); ctx.moveTo(w * 0.04, y); ctx.lineTo(w * 0.96, y); ctx.stroke();
+  }
+  const step = Math.max(5, w / 140);
+  const scale = Math.min(h * 0.2, 160);
+  const curve = (i, baseY, amp, speed, phase) => {
+    const pts = [];
+    for (let x = 0; x <= w; x += step) {
+      const f = x / w;
+      const wave =
+        Math.sin(f * 9.5 + t * speed + phase) * 0.36 +
+        Math.sin(f * 17.5 - t * speed * 1.35 + phase * 1.7) * 0.2 +
+        Math.sin(f * 4.2 + t * speed * 0.6 + phase * 0.6) * 0.44;
+      const band = Math.exp(-Math.pow((f - (0.24 + i * 0.17)) / 0.2, 2)) * (0.55 + 0.35 * Math.sin(t * speed * 1.4 + i * 1.3));
+      pts.push([x, clamp(baseY - amp * (wave + band * 0.7), h * 0.08, h * 0.92)]);
+    }
+    return pts;
+  };
+  const main = curve(0, h * 0.56, scale, 0.00055, 0.4);
+  ctx.beginPath();
+  ctx.moveTo(main[0][0], h);
+  for (const [x, y] of main) ctx.lineTo(x, y);
+  ctx.lineTo(w, h);
+  ctx.closePath();
+  ctx.fillStyle = fx.fill;
+  ctx.fill();
+  const curves = [
+    main,
+    curve(1, h * 0.5, scale * 0.85, 0.00045, 2.1),
+    curve(2, h * 0.62, scale * 0.7, 0.00065, 4)
+  ];
+  for (let i = 0; i < curves.length; i++) {
+    ctx.beginPath();
+    curves[i].forEach(([x, y], idx) => idx ? ctx.lineTo(x, y) : ctx.moveTo(x, y));
+    ctx.lineWidth = i === 0 ? 1.7 : 1.2;
+    ctx.strokeStyle = fx.strokes[i];
+    ctx.globalAlpha = i === 0 ? 0.72 : 0.5 - i * 0.05;
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+}
+function plyFxResize(fx) {
+  if (!plyFxBuild(fx)) return false;
+  plyFxDraw(fx, fx.last || 0);
+  return true;
+}
+function plyFxPause(fx) {
+  if (fx.raf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(fx.raf);
+  fx.raf = 0; fx.last = 0;
+  if (fx.w && fx.h) plyFxDraw(fx, 0);
+}
+function plyFxPlay(fx) {
+  if (fx.raf || !fx.motion || typeof requestAnimationFrame !== "function") return;
+  fx.last = 0;
+  fx.raf = requestAnimationFrame(fx.frame);
+}
+function plyFxStop() {
+  const fx = PLY.fx;
+  if (!fx) return;
+  PLY.fx = null;
+  if (fx.raf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(fx.raf);
+  if (fx.resizeObs && typeof fx.resizeObs.disconnect === "function") fx.resizeObs.disconnect();
+  if (fx.onResize && typeof window !== "undefined" && typeof window.removeEventListener === "function") window.removeEventListener("resize", fx.onResize);
+  if (fx.mq) {
+    try {
+      if (typeof fx.mq.removeEventListener === "function") fx.mq.removeEventListener("change", fx.onMotion);
+      else if (typeof fx.mq.removeListener === "function") fx.mq.removeListener(fx.onMotion);
+    } catch (e) {}
+  }
+}
+function plyFxStart(target) {
+  plyFxStop();
+  const cv = target || $("#ply-fx");
+  if (!cv || typeof cv.getContext !== "function") return null;
+  let ctx = null;
+  try { ctx = cv.getContext("2d"); } catch (e) { ctx = null; }
+  if (!ctx) return null;
+  const fx = {
+    canvas: cv, ctx, raf: 0, last: 0, w: 0, h: 0, dpr: 1,
+    palette: plyFxPalette(cv), strokes: [], fill: null, grid: "",
+    resizeObs: null, onResize: null, mq: null, onMotion: null, motion: true
+  };
+  fx.frame = ts => {
+    if (PLY.fx !== fx) return;
+    fx.raf = 0;
+    if (fx.canvas && fx.canvas.isConnected === false) { plyFxStop(); return; }
+    if (!fx.motion || typeof requestAnimationFrame !== "function") return;
+    fx.raf = requestAnimationFrame(fx.frame);
+    if (typeof document !== "undefined" && document.hidden) { fx.last = 0; return; }
+    if (!fx.w || !fx.h) { if (!plyFxBuild(fx)) return; }
+    if (!fx.last) fx.last = ts - PLY_FX_FRAME_MS;
+    if (ts - fx.last < PLY_FX_FRAME_MS) return;
+    fx.last = ts;
+    plyFxDraw(fx, ts);
+  };
+  const mq = typeof window !== "undefined" && typeof window.matchMedia === "function"
+    ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
+  fx.mq = mq;
+  fx.motion = !(mq && mq.matches);
+  fx.onMotion = () => {
+    fx.motion = !(mq && mq.matches);
+    if (fx.motion) plyFxPlay(fx); else plyFxPause(fx);
+  };
+  if (mq) {
+    try {
+      if (typeof mq.addEventListener === "function") mq.addEventListener("change", fx.onMotion);
+      else if (typeof mq.addListener === "function") mq.addListener(fx.onMotion);
+    } catch (e) {}
+  }
+  PLY.fx = fx;
+  plyFxResize(fx);
+  if (typeof ResizeObserver === "function") {
+    try {
+      fx.resizeObs = new ResizeObserver(() => { if (PLY.fx === fx) plyFxResize(fx); });
+      fx.resizeObs.observe(cv);
+    } catch (e) { fx.resizeObs = null; }
+  }
+  if (!fx.resizeObs && typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    fx.onResize = () => { if (PLY.fx === fx) plyFxResize(fx); };
+    window.addEventListener("resize", fx.onResize);
+  }
+  plyFxPlay(fx);
+  return fx;
+}
 async function openPlayer(deviceKey) {
   PLY.dragging = false; PLY.volDrag = false; PLY.addOpen = false; PLY.addTab = "tracks"; PLY.addBusy = false; PLY.addSel = new Set(); PLY.handoffOpen = false; PLY.handoffBusy = false; PLY.reshuffleBusy = false;
   clearTimeout(PLY.addTimer); PLY.addWin = newAddWindow();
   PLY.qRange = { from: 0, to: 0 }; PLY.qRowH = 0; PLY.qCur = ""; PLY.qData = null;
   openModal(`${icon("sliders", 18)} ${appH("m864")}`, `<div id="ply-body" class="ply-body">${empty("refresh", appT("m865"), "", true)}</div>`, "", {
     fullscreen: true,
-    onClose: () => { if (PLY.deviceKey === deviceKey) { PLY.deviceKey = ""; PLY.nodeId = ""; } }
+    onClose: () => { plyFxStop(); if (PLY.deviceKey === deviceKey) { PLY.deviceKey = ""; PLY.nodeId = ""; } }
   });
   PLY.deviceKey = deviceKey; PLY.nodeId = playbackNodeID(deviceKey); PLY.eq = null;
   const root = $("#ply-body");
@@ -4876,6 +5070,7 @@ async function openPlayer(deviceKey) {
   if (!S.playlists.length) await loadAddPlaylists();
   if ($("#ply-body") !== root || PLY.deviceKey !== deviceKey) return;
   root.innerHTML = playerShell();
+  plyFxStart();
   PLY.qHtml = "";
   const queueHost = $("#ply-qlist");
   if (queueHost && typeof queueHost.addEventListener === "function") {
@@ -4896,6 +5091,7 @@ async function openPlayer(deviceKey) {
 function playerShell() {
   const deviceKey = PLY.deviceKey, id = PLY.nodeId;
   return `<div class="ply">
+    <canvas id="ply-fx" class="ply-fx" aria-hidden="true"></canvas>
     <div class="ply-main">
     <section class="ply-now" aria-label="${appH("m864")}">
       <div id="ply-cover" class="ply-cover"></div>
@@ -5156,25 +5352,16 @@ function underrunTip(nodeArch) {
   const base = appT("plyUnderrunTip");
   return nodeArch === "android" ? base + " · " + appT("plyUnderrunAndroidNote") : base;
 }
-// The endpoint buffer meter reads the end-to-end water level the server synthesizes in its
-// status projection (buffered_ms: everything that still has to become sound — the terminal's
-// queue, its hardware stage, and what left this process since the last report). The pacing
-// loop caps that figure, so the projection's full scale is the pacing ceiling; a feed under
-// 200 ms is already running empty and must read as a warning rather than a third of a bar.
-// Older servers report only the terminal's own buffer_ms, which keeps its two-second scale.
+// The console shows only the terminal's own buffer_ms on a two-second scale. The server's
+// end-to-end projection (buffered_ms, queue_ms, hw_ms) stays in the status payload for
+// reporting and pacing, but is deliberately not surfaced in the interface.
 const PLY_BUFFER_FULL_MS = 2000;
-const PLY_WATER_FULL_MS = 600;
-const PLY_WATER_WARN_MS = 200;
 function bufferMeterHtml(p, active) {
   if (!active || !p) return "";
-  const measured = p.buffered_ms != null;
-  const ms = Number(measured ? p.buffered_ms : p.buffer_ms) || 0;
-  const pct = Math.round(clamp(ms / (measured ? PLY_WATER_FULL_MS : PLY_BUFFER_FULL_MS) * 100, 0, 100));
-  const queue = Number(p.queue_ms) || 0, hw = Number(p.hw_ms) || 0;
-  const tip = measured && (queue || hw) ? appT("plyWaterStages", { queue: appN(queue), hw: appN(hw) }) : "";
-  const color = ms < PLY_WATER_WARN_MS || pct < 15 ? "red" : pct >= 50 ? "green" : "";
-  return meter(appT(measured ? "plyWaterLevel" : "plyBufferMeter"), pct, appN(ms) + " ms", color) +
-    (tip ? `<div class="sub">${esc(tip)}</div>` : "");
+  const ms = Number(p.buffer_ms) || 0;
+  const pct = Math.round(clamp(ms / PLY_BUFFER_FULL_MS * 100, 0, 100));
+  const color = pct < 15 ? "red" : pct >= 50 ? "green" : "";
+  return meter(appT("plyBufferMeter"), pct, appN(ms) + " ms", color);
 }
 function paintPlayerLive() {
   const deviceKey = PLY.deviceKey; if (!deviceKey || !$("#ply-body")) return;

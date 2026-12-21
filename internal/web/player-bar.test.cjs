@@ -1069,30 +1069,113 @@ test("the console surfaces endpoint underruns and the buffer water level", async
   assert.equal(h.el("ply-buffer").innerHTML, "", "a disconnected endpoint shows no water level");
 });
 
-test("the water level meter reads the end-to-end projection and only writes when it moves", async t => {
+test("the buffer meter shows only the terminal buffer and ignores the end-to-end projection", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
   const key = deviceKey("a");
   h.plays[key] = h.play({ buffer_ms: 1200, buffered_ms: 400, queue_ms: 120, hw_ms: 200 });
   await h.tick();
   const meter = h.el("ply-buffer");
-  assert.match(meter.innerHTML, /端到端剩余/, "the projection replaces the terminal-only label");
-  assert.match(meter.innerHTML, /400 ms/, "the end-to-end figure is what is counted, not buffer_ms");
-  assert.match(meter.innerHTML, /m-fill green" style="width:67%"/, "600 ms is the full scale, not 2 s");
-  assert.match(meter.innerHTML, /其中队列 120 ms · 设备 200 ms/);
-  // A starved feed warns before it ever reaches the bottom of the bar.
+  assert.match(meter.innerHTML, /终端缓冲/, "the meter keeps the terminal-buffer label");
+  assert.doesNotMatch(meter.innerHTML, /端到端|其中队列/, "end-to-end projection copy is not surfaced");
+  assert.ok(meter.innerHTML.includes(h.run('appN(1200) + " ms"')), "buffer_ms is the displayed figure");
+  assert.match(meter.innerHTML, /m-fill green" style="width:60%"/, "the two-second scale stays tied to buffer_ms");
+  // Polls that only move projection fields must not rewrite the meter.
+  const writes = meter.htmlWrites;
   h.plays[key] = h.play({ buffer_ms: 1200, buffered_ms: 150, queue_ms: 100, hw_ms: 50 });
   await h.tick();
-  assert.match(meter.innerHTML, /m-fill red" style="width:25%"/);
-  // The one-second poll must not remount an unchanged meter.
-  const writes = meter.htmlWrites;
-  await h.tick(); await h.tick();
-  assert.equal(meter.htmlWrites, writes, "an identical water level must not rewrite the block");
-  // A server without the projection keeps the old meter.
-  h.plays[key] = h.play({ buffer_ms: 1200 });
+  assert.equal(meter.htmlWrites, writes, "projection-only changes leave the meter untouched");
+  assert.doesNotMatch(meter.innerHTML, /端到端|其中队列/);
+  // A starved terminal buffer still reads red near the bottom of the track.
+  h.plays[key] = h.play({ buffer_ms: 100 });
   await h.tick();
-  assert.match(meter.innerHTML, /终端缓冲/);
-  assert.match(meter.innerHTML, /m-fill green" style="width:60%"/);
-  assert.doesNotMatch(meter.innerHTML, /其中队列/);
+  assert.match(meter.innerHTML, /m-fill red" style="width:5%"/);
+  // An unchanged poll must not remount the meter.
+  const stable = meter.htmlWrites;
+  await h.tick(); await h.tick();
+  assert.equal(meter.htmlWrites, stable, "an identical buffer must not rewrite the block");
+});
+
+test("the console mounts a decorative frequency-response backdrop without localized copy", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  const cv = h.el("ply-fx");
+  assert.ok(cv, "the console shell carries the backdrop canvas");
+  assert.equal(cv.tagName, "CANVAS");
+  assert.equal(cv.getAttribute("aria-hidden"), "true");
+  assert.equal(cv.getAttribute("data-i18n"), null, "the backdrop carries no localized copy");
+  assert.equal(h.run("PLY.fx"), null, "a DOM without a 2d context skips the backdrop without error");
+});
+
+test("the console backdrop uses the page palette, throttles frames and respects reduced motion", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  h.run(`
+    window.__fx = { ops: [], rafs: [], cancels: 0, listeners: [], reduced: false };
+    window.devicePixelRatio = 1;
+    window.requestAnimationFrame = fn => { window.__fx.rafs.push(fn); return window.__fx.rafs.length; };
+    window.cancelAnimationFrame = () => { window.__fx.cancels++; };
+    window.matchMedia = query => ({
+      matches: window.__fx.reduced === true,
+      media: query,
+      addEventListener(name, fn) { window.__fx.listeners.push([name, fn]); },
+      removeEventListener(name, fn) { window.__fx.listeners = window.__fx.listeners.filter(l => l[1] !== fn); }
+    });
+    window.getComputedStyle = () => ({ getPropertyValue: name => ({
+      "--amber": "#ffaa00", "--cyan": "#00ccdd", "--magenta": "#ee44aa", "--violet": "#8877ee", "--faint": "#667788"
+    })[name] || "" });
+    window.ResizeObserver = class { constructor(fn) { this.fn = fn; } observe() {} disconnect() {} };
+    window.__fxCanvas = () => ({
+      width: 0, height: 0, isConnected: true,
+      getBoundingClientRect: () => ({ width: 640, height: 400 }),
+      getContext: () => new Proxy({}, {
+        get(target, key) {
+          if (key === "createLinearGradient") return () => ({ addColorStop: (at, color) => window.__fx.ops.push(["stop", at, color]) });
+          if (["setTransform", "clearRect", "beginPath", "moveTo", "lineTo", "stroke", "fill", "closePath"].includes(key)) {
+            return (...args) => window.__fx.ops.push([key, ...args]);
+          }
+          return target[key];
+        },
+        set(target, key) { window.__fx.ops.push(["set", key]); return true; }
+      })
+    });
+  `);
+  const state = h.json(`(function () {
+    window.__fx.cv = window.__fxCanvas();
+    var fx = plyFxStart(window.__fx.cv);
+    return {
+      active: PLY.fx === fx, motion: fx.motion, rafs: window.__fx.rafs.length,
+      ops: window.__fx.ops.length, width: window.__fx.cv.width, height: window.__fx.cv.height
+    };
+  })()`);
+  assert.equal(state.active, true);
+  assert.equal(state.motion, true);
+  assert.equal(state.width, 640); assert.equal(state.height, 400, "the backing store follows the DPR");
+  assert.equal(state.rafs, 1, "animation mode schedules one frame loop");
+  assert.ok(state.ops > 10, "the starting frame paints grid and curves");
+  const stops = h.json("window.__fx.ops.filter(o => o[0] === 'stop').map(o => o[2])");
+  assert.ok(stops.includes("rgba(255,170,0,0.7)"), "curve colors come from the page CSS tokens");
+  const before = h.run("window.__fx.ops.length");
+  h.run("window.__fx.rafs.shift()(1000)");
+  const after = h.run("window.__fx.ops.length");
+  assert.ok(after > before, "a due frame repaints the curves");
+  h.run("window.__fx.rafs.shift()(1010)");
+  assert.equal(h.run("window.__fx.ops.length"), after, "frames inside the 33 ms budget are skipped");
+  h.run("window.__fx.rafs.shift()(1050)");
+  assert.ok(h.run("window.__fx.ops.length") > after, "the next due frame repaints");
+  h.run("plyFxStop()");
+  assert.equal(h.run("PLY.fx"), null);
+  assert.equal(h.run("window.__fx.cancels"), 1, "stopping cancels the pending animation frame");
+  assert.equal(h.run("window.__fx.listeners.length"), 0, "stopping detaches the motion listener");
+  const still = h.json(`(function () {
+    window.__fx.reduced = true;
+    window.__fx.rafs.length = 0;
+    window.__fx.ops.length = 0;
+    var fx = plyFxStart(window.__fxCanvas());
+    var state = { motion: fx.motion, rafs: window.__fx.rafs.length, ops: window.__fx.ops.length };
+    plyFxStop();
+    return state;
+  })()`);
+  assert.equal(still.motion, false);
+  assert.equal(still.rafs, 0, "reduced motion never starts the animation loop");
+  assert.ok(still.ops > 10, "reduced motion still paints one static frame");
 });
 
 test("the console's now-playing fields jump into the library browse filters", async t => {

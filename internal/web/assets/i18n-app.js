@@ -1065,8 +1065,6 @@ I18n.register("app", {
   "plyUnderrunTip": ["终端输出断流计数；持续增长说明网络或解码跟不上实时速率","終端輸出斷流計數；持續增長說明網路或解碼跟不上即時速率","Endpoint output starvation count; a growing number means the network or decode cannot keep up with real time"],
   "plyUnderrunAndroidNote": ["Android 共享模式计数包含系统混音器欠载，会偏大","Android 共享模式計數包含系統混音器欠載，會偏大","On Android shared mode the count includes system mixer underruns and reads high"],
   "plyBufferMeter": ["终端缓冲","終端緩衝","Endpoint buffer"],
-  "plyWaterLevel": ["端到端剩余","端到端剩餘","End-to-end remaining"],
-  "plyWaterStages": ["其中队列 {queue} ms · 设备 {hw} ms","其中佇列 {queue} ms · 裝置 {hw} ms","Of that: {queue} ms queued · {hw} ms on the device"],
   "voiceInput": ["语音输入", "語音輸入", "Voice input"],
   "voiceListening": ["正在听写…", "正在聽寫…", "Listening…"],
   "voiceDenied": ["麦克风权限被拒绝", "麥克風權限被拒絕", "Microphone permission denied"],
