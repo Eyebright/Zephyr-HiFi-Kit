@@ -5534,6 +5534,7 @@ function paintPlayerLive() {
     // A DTS disc is decoded by the server into stereo PCM: not bit-perfect, not DSD, and
     // the reason the file's own "WAV" label does not describe what the DAC is receiving.
     (hasTrack && String(t.codec || (libraryTrack && libraryTrack.codec) || "").toLowerCase() === "dts" ? " " + codecMark("dts", "DTS→PCM", I18n.t("features.dtsDisc")) : "") +
+    (p.seeking && playing ? " " + badge(I18n.t("features.seekingMark"), "warn") : "") +
     (playing ? " " + badge(appT("m819"), "ok") : paused ? " " + badge(appT("m181"), "warn") : "") +
     (p.underruns ? " " + badge(appT("plyUnderruns", { n: Number(p.underruns) }), "warn", underrunTip((S.nodes.find(n => n.node_id === PLY.nodeId) || {}).arch)) : ""));
   set("#ply-buffer", bufferMeterHtml(p, active));

@@ -101,6 +101,10 @@ type PlayStatus struct {
 	BufferedMS int    `json:"buffered_ms"`
 	Underruns  int    `json:"underruns"`
 	Playing    bool   `json:"playing"`
+	// Seeking is the T4 transient: a seek was requested and no audio has been
+	// pushed past it yet. Reopening a transcoded (DTS/ffmpeg) chain takes
+	// seconds; the badge stops the stale position reading as normal playback.
+	Seeking bool `json:"seeking,omitempty"`
 	Volume     int    `json:"volume"`
 	ALSADevice string `json:"alsa_device"`
 	PrefDevice string `json:"pref_device"`
@@ -512,6 +516,9 @@ type playState struct {
 	paused           bool
 	resumeCh         chan struct{} // closed on resume; replaced on each pause
 	seeking          bool
+	// seekLive outlives takeSeek: the visible seeking state ends only when the
+	// first post-seek frame is written to the terminal (T4).
+	seekLive bool
 	seekTo           uint64
 	seekWake         chan struct{} // closed on seek; wakes awaitPlaybackEnd
 	pumpCancel       context.CancelFunc
@@ -577,6 +584,7 @@ func (ps *playState) isPaused() bool {
 func (ps *playState) requestSeek(target uint64) {
 	ps.mu.Lock()
 	ps.seeking = true
+	ps.seekLive = true
 	ps.seekTo = target
 	close(ps.seekWake)
 	ps.seekWake = make(chan struct{})
@@ -601,6 +609,22 @@ func (ps *playState) seekPending() bool {
 	ps.mu.Lock()
 	defer ps.mu.Unlock()
 	return ps.seeking
+}
+
+// seekLiveVisible reports whether a seek is still waiting for its first frame.
+func (ps *playState) seekLiveVisible() bool {
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	return ps.seekLive
+}
+
+// endSeekLive ends the visible seeking state. The pump calls it after every
+// accepted frame; a plain locked clear keeps it race-free without a second
+// flag read, and an uncontended mutex is noise next to the frame write.
+func (ps *playState) endSeekLive() {
+	ps.mu.Lock()
+	ps.seekLive = false
+	ps.mu.Unlock()
 }
 
 // paceMaxMS caps the estimated terminal-side audio buffer. The terminal reads
@@ -1528,6 +1552,7 @@ func (s *Server) stream(e *endpoint, ps *playState, dec decode.Decoder, track li
 				return err
 			}
 			sentThisPump = true
+			ps.endSeekLive()
 			e.noteAudioSent(len(f.Payload))
 			if e.local != nil {
 				s.observeLocalPlayback(e, ps)
@@ -2257,6 +2282,7 @@ func (s *Server) StatusDevice(nodeID, deviceKey string) (PlayStatus, error) {
 			st.DeviceKey = e.play.deviceKey
 		}
 		st.Playing = e.state == zat.StatePlaying
+		st.Seeking = e.play.seekLiveVisible()
 	}
 	if len(e.caps.ALSADevices) > 0 {
 		st.Devices = e.caps.ALSADevices
@@ -2278,6 +2304,7 @@ func (s *Server) StatusDevice(nodeID, deviceKey string) (PlayStatus, error) {
 			st.State, st.PTS, st.BufferMS, st.Underruns = string(zat.StateIdle), 0, 0, 0
 			st.QueueMS, st.HwMS, st.BufferedMS = 0, 0, 0
 			st.Playing, st.MQA, st.BitPerfect, st.DoP, st.DSDRate, st.Converted = false, false, false, false, 0, false
+			st.Seeking = false
 			st.OutputFallback = ""
 			st.ALSADevice, st.PrefDevice = deviceKey[len(nodeID)+2:], deviceKey[len(nodeID)+2:]
 			st.Volume = s.deviceVolume(nodeID, st.ALSADevice)

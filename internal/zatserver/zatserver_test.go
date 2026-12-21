@@ -741,3 +741,30 @@ func TestStatusRefreshesHotpluggedDevices(t *testing.T) {
 		t.Fatalf("plain STATUS cleared device list: %+v", st)
 	}
 }
+
+// TestSeekLiveState pins T4: the pump interrupt lives from requestSeek to
+// takeSeek, while the visible seeking state lives until the first frame written
+// past the seek — the gap is the seconds-long reopen of a transcoded chain.
+func TestSeekLiveState(t *testing.T) {
+	ps := &playState{seekWake: make(chan struct{})}
+	if ps.seekLiveVisible() {
+		t.Fatal("fresh play state must not report seeking")
+	}
+	ps.requestSeek(44100)
+	if !ps.seekPending() || !ps.seekLiveVisible() {
+		t.Fatal("requestSeek must arm the pump interrupt and the visible state")
+	}
+	if _, ok := ps.takeSeek(); !ok {
+		t.Fatal("takeSeek lost the target")
+	}
+	if ps.seekPending() {
+		t.Fatal("takeSeek must clear the pump interrupt")
+	}
+	if !ps.seekLiveVisible() {
+		t.Fatal("visible seeking must survive takeSeek until the first post-seek frame")
+	}
+	ps.endSeekLive()
+	if ps.seekLiveVisible() {
+		t.Fatal("the first post-seek frame must end the visible seeking state")
+	}
+}

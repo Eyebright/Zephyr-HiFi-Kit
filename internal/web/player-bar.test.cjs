@@ -1754,6 +1754,22 @@ test("plug fallback disclosure surfaces as a player bar badge with device toolti
   assert.equal(badge.hidden, true, "the disclosure must end with the session");
 });
 
+test("T4 seeking transient badges show while audio catches up and stay hidden when paused", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  const key = deviceKey("a");
+  h.plays[key] = h.play({ seeking: true });
+  await h.tick();
+  assert.match(h.el("ply-badges").innerHTML, /正在跳转/, "a live seek shows the transient badge");
+  h.plays[key] = h.play({ seeking: false });
+  await h.tick();
+  assert.equal(h.el("ply-badges").innerHTML.includes("正在跳转"), false,
+    "the badge ends with the first post-seek frame");
+  h.plays[key] = h.play({ seeking: true, playing: false, state: "paused" });
+  await h.tick();
+  assert.equal(h.el("ply-badges").innerHTML.includes("正在跳转"), false,
+    "a paused session shows the pause badge, not seeking");
+});
+
 test("two devices on one terminal isolate status queue volume mode and sleep", async t => {
   const h = harness(t); h.nodes = [h.node("a")];
   const first = "a::hw:1", second = "a::hw:2";

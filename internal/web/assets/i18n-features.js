@@ -87,6 +87,7 @@ I18n.register("features", {
   plyAudioSpec: ["音质", "音質", "Audio"],
   dtsDisc: ["DTS 环绕碟：文件头写的是 PCM，实际是环绕码流，播放时由服务器解码并降混为立体声。", "DTS 環繞光碟：檔案頭寫的是 PCM，實際是環繞碼流，播放時由伺服器解碼並降混為立體聲。", "A DTS surround disc: the file header claims PCM but the payload is a surround bitstream, so the server decodes it and downmixes to stereo."],
   outputFallbackMark: ["回落输出", "回落輸出", "Plug fallback"],
+  seekingMark: ["正在跳转…", "正在跳轉…", "Seeking…"],
   outputFallback: ["ALSA 直出（hw）打开失败，终端已回落到 {device} 继续出声：采样格式由 ALSA plug 层转换，不是硬件位完美直通。", "ALSA 直出（hw）開啟失敗，終端已回落到 {device} 繼續發聲：取樣格式由 ALSA plug 層轉換，不是硬體位完美直通。", "The strict ALSA (hw) output failed to open, so the terminal fell back to {device}: the ALSA plug layer converts the sample format, so this is not a bit-perfect hardware path."],
   libArtist: ["艺术家", "藝人", "Artist"],
   libPlays: ["播放次数", "播放次數", "Play count"],
