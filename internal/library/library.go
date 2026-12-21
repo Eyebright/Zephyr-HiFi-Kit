@@ -299,6 +299,11 @@ type ScanProgress struct {
 	Removed       int    `json:"removed"`
 	CoversFilled  int    `json:"covers_filled"`
 	Deferred      int    `json:"deferred"`
+	// FileError is the first concrete per-file read failure of the running (or last)
+	// scan, formatted "path: detail". A walk that defers thousands of files used to
+	// report only a count, which left the operator with no way to see why without
+	// shell access; one sample is enough to name the cause.
+	FileError     string `json:"file_error"`
 	StartedAt     int64  `json:"started_at"`
 	FinishedAt    int64  `json:"finished_at"`
 	Error         string `json:"error"`

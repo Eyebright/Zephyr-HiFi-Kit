@@ -26,6 +26,11 @@ import (
 // duration rather than a wrong one.
 const maxRemoteTagFetch = 64 << 20
 
+// remoteClientFor builds the client one cloud scan talks through. It exists as a
+// seam: tests hand in a fake client to drive the walk's failure paths without a
+// live share; production always constructs the mounted source's own client.
+var remoteClientFor = func(s *Service, m Mount) (RemoteClient, error) { return s.mountedCloudClient(m) }
+
 // scanRemoteChanges indexes one WebDAV folder.
 //
 // It shares nothing with the local/SMB walk except the commit rules, because the two
@@ -48,7 +53,7 @@ func (s *Service) scanRemoteChanges(ctx context.Context, m Mount, full bool) (Sc
 		return ScanResult{}, err
 	}
 	id := m.ID
-	client, err := s.mountedCloudClient(m)
+	client, err := remoteClientFor(s, m)
 	if err != nil {
 		return ScanResult{}, err
 	}
@@ -69,7 +74,7 @@ func (s *Service) scanRemoteChanges(ctx context.Context, m Mount, full bool) (Sc
 	s.progUpdateFor(id, func(p *ScanProgress) {
 		p.SourceID, p.Running, p.Phase = id, true, "walking"
 		p.TotalEstimate, p.StartedAt = len(previous), time.Now().Unix()
-		p.Walked, p.Added, p.Updated, p.Unchanged, p.Removed, p.CoversFilled, p.Deferred, p.Error = 0, 0, 0, 0, 0, 0, 0, ""
+		p.Walked, p.Added, p.Updated, p.Unchanged, p.Removed, p.CoversFilled, p.Deferred, p.Error, p.FileError = 0, 0, 0, 0, 0, 0, 0, "", ""
 	})
 	now := time.Now().Unix()
 	root := s.remoteDir(id)
@@ -98,10 +103,22 @@ func (s *Service) scanRemoteChanges(ctx context.Context, m Mount, full bool) (Sc
 		return tx.Commit()
 	}
 	// deferFile keeps the existing row: a folder that timed out this round is not a
-	// folder whose files were deleted.
-	deferFile := func(rel string) {
+	// folder whose files were deleted. The first failure of the walk is kept verbatim
+	// and published once — to the log and to the live progress — because thousands of
+	// silent defers otherwise read as a scan that is merely slow, while the answer to
+	// "why" sits in nobody's reach. Later failures only move the counter; the cause of
+	// one broken share is the same file after file.
+	var firstFileErr error
+	deferFile := func(rel string, cause error) {
 		delete(remaining, rel)
 		result.Deferred++
+		if firstFileErr == nil {
+			firstFileErr = cause
+			detail := rel + ": " + remoteDetail(cause)
+			slog.Warn("网盘扫描：音频文件读取失败（本轮首个）", "mount", id, "detail", detail)
+			s.progUpdateFor(id, func(p *ScanProgress) { p.Deferred++; p.FileError = detail })
+			return
+		}
 		s.progUpdateFor(id, func(p *ScanProgress) { p.Deferred++ })
 	}
 
@@ -138,7 +155,7 @@ func (s *Service) scanRemoteChanges(ctx context.Context, m Mount, full bool) (Sc
 		trackPath := filepath.Join(root, filepath.FromSlash(rel))
 		pr, tags, err := s.describeRemote(ctx, client, root, rel, e, m.TextEncoding)
 		if err != nil {
-			deferFile(rel)
+			deferFile(rel, err)
 			return nil
 		}
 		base := strings.TrimSuffix(e.Name, path.Ext(e.Name))
@@ -193,7 +210,11 @@ func (s *Service) scanRemoteChanges(ctx context.Context, m Mount, full bool) (Sc
 	// current token so the next scan (or play) does not have to refresh again.
 	s.saveBaiduToken(id, client)
 	if result.Deferred > 0 && result.Added == 0 && result.Updated == 0 && result.Unchanged == 0 {
-		return ScanResult{}, fmt.Errorf("网盘扫描失败：%d 个音频文件本轮都无法读取", result.Deferred)
+		msg := fmt.Sprintf("网盘扫描失败：%d 个音频文件本轮都无法读取", result.Deferred)
+		if firstFileErr != nil {
+			msg += fmt.Sprintf("；首个失败：%s", remoteDetail(firstFileErr))
+		}
+		return ScanResult{}, errors.New(msg)
 	}
 	if len(batch) > 0 {
 		if err := flush(batch); err != nil {
