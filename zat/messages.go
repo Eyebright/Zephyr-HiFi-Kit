@@ -330,6 +330,31 @@ func DeviceGoneReason(detail string) string {
 	return ""
 }
 
+// T3① setup-fallback disclosure. When a strict hw: PCM open fails and the
+// agent silently reopens the same card through ALSA's plug plugin, the device
+// converts behind the server's back. The setup ack carries that fact as a
+// machine-readable leading token in Detail ("alsa_plug_fallback: <device>:
+// <original error>"), same open-vocabulary style as the device_gone reasons.
+const SetupFallbackPrefix = "alsa_plug_fallback"
+
+// SetupFallbackDetail formats the disclosed detail: token, fallback device,
+// then the original open error.
+func SetupFallbackDetail(device, message string) string {
+	return SetupFallbackPrefix + ": " + device + ": " + message
+}
+
+// SetupFallbackDevice extracts the fallback device from a setup ack detail.
+// ALSA device names never contain the ": " separator, so the second segment is
+// exactly the device. "" means the detail carries no fallback disclosure.
+func SetupFallbackDevice(detail string) string {
+	token, rest, ok := strings.Cut(detail, ": ")
+	if !ok || token != SetupFallbackPrefix {
+		return ""
+	}
+	device, _, _ := strings.Cut(rest, ": ")
+	return device
+}
+
 // MarshalPayload encodes a control message to JSON.
 func MarshalPayload(v any) ([]byte, error) { return json.Marshal(v) }
 

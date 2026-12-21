@@ -47,6 +47,8 @@ type ctrlOpts struct {
 	statusPTS     *atomic.Uint64
 	persistent    bool
 	deviceUpdates <-chan []zat.ALSADevice
+	// setupAckDetail rides on an OK SetupAck, e.g. the T3① plug-fallback token.
+	setupAckDetail string
 }
 
 // runCtrlEndpoint authenticates and stays connected across sessions, auto-ACKing
@@ -150,6 +152,8 @@ func runCtrlEndpointOpts(t *testing.T, addr, nodeID, secret string, opts ctrlOpt
 			detail := ""
 			if !ok {
 				detail = "rate rejected by test endpoint"
+			} else if opts.setupAckDetail != "" {
+				detail = opts.setupAckDetail
 			}
 			openedRate := su.Rate
 			if opts.openedRate > 0 {
@@ -510,6 +514,54 @@ func TestVolumeAndNoSession(t *testing.T) {
 	ev = waitEvent(t, events, zat.TypeVolume, 3*time.Second)
 	if ev.volume.Volume != 100 {
 		t.Fatalf("volume not clamped: %+v", ev.volume)
+	}
+}
+
+// TestOutputFallbackDisclosure pins T3①: an OK SetupAck whose detail carries the
+// alsa_plug_fallback token surfaces the fallback device in status, and the
+// disclosure ends with the session.
+func TestOutputFallbackDisclosure(t *testing.T) {
+	h := setup(t)
+	nodeID, secret := h.register(t, "ep-fallback", true)
+	trackID, _ := h.addWAVTrack(t, 200000)
+	if _, err := h.st.DB.Exec(`UPDATE nodes SET dac_device='hw:0,0' WHERE node_id=?`, nodeID); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.nodes.SetDeviceEnabled(nodeID, "hw:0,0", true); err != nil {
+		t.Fatal(err)
+	}
+	ready := make(chan struct{}, 1)
+	events := make(chan ctrlEvent, 512)
+	go runCtrlEndpointOpts(t, h.srv.Addr(), nodeID, secret, ctrlOpts{
+		caps:           zat.Caps{MaxChannels: 2, ALSADevices: []string{"hw:0,0", "plug:hw:0,0"}, ALSADeviceInfo: []zat.ALSADevice{{HW: "hw:0,0", Name: "Test DAC"}}},
+		setupAckDetail: zat.SetupFallbackDetail("plug:hw:0,0", "snd_pcm_open(hw:0,0): Device or resource busy"),
+	}, ready, events)
+	<-ready
+	if _, err := h.srv.StartPlay(context.Background(), nodeID, trackID); err != nil {
+		t.Fatalf("StartPlay: %v", err)
+	}
+	waitEvent(t, events, zat.TypeSetup, 3*time.Second)
+	st, err := h.srv.Status(nodeID)
+	if err != nil || st.OutputFallback != "plug:hw:0,0" {
+		t.Fatalf("status output_fallback = %q err=%v", st.OutputFallback, err)
+	}
+	if err := h.srv.Stop(nodeID); err != nil {
+		t.Fatal(err)
+	}
+	waitEvent(t, events, zat.TypeStop, 5*time.Second)
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		st, err = h.srv.Status(nodeID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st.OutputFallback == "" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("output_fallback not cleared after stop")
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
 

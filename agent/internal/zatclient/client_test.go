@@ -39,6 +39,8 @@ type testPlayer struct {
 	writeErr   error
 	writeFails int
 	bitPerf    bool
+	perfDetail string
+	bufFrames  int
 	actual     int
 	underruns  uint64
 	// invalid models a backend left inactive by Drain (ALSA SETUP, AAudio
@@ -86,7 +88,16 @@ func (p *testPlayer) OpenBitPerfect(f zat.Format, rate, ch int, dev string) erro
 	return nil
 }
 
-func (p *testPlayer) BitPerfect() (bool, string) { return p.bitPerf, "test" }
+// T3① disclosure fields on the shared fake: perfDetail overrides the BitPerfect
+// detail text, bufFrames feeds the BufferFrames probe (0 keeps the 4096 fallback).
+func (p *testPlayer) BitPerfect() (bool, string) {
+	if p.perfDetail != "" {
+		return p.bitPerf, p.perfDetail
+	}
+	return p.bitPerf, "test"
+}
+
+func (p *testPlayer) BufferFrames() int { return p.bufFrames }
 
 func (p *testPlayer) OpenedParams() zat.OpenedParams {
 	p.mu.Lock()
@@ -454,13 +465,13 @@ func TestSnapshotSeparatesSourceAndOutputRates(t *testing.T) {
 
 func TestApplyVolume(t *testing.T) {
 	pcm := rampPCM(4, 2, 2)
-	if got := applyVolume(pcm, zat.S16LE, 100); !bytes.Equal(got, pcm) {
+	if got := applyVolume(pcm, zat.S16LE, 100, false); !bytes.Equal(got, pcm) {
 		t.Fatal("unity volume must return input unchanged")
 	}
-	if got := applyVolume(pcm, zat.S16LE, 0); !bytes.Equal(got, make([]byte, len(pcm))) {
+	if got := applyVolume(pcm, zat.S16LE, 0, true); !bytes.Equal(got, make([]byte, len(pcm))) {
 		t.Fatal("zero volume must be silence")
 	}
-	half := applyVolume(pcm, zat.S16LE, 50)
+	half := applyVolume(pcm, zat.S16LE, 50, false)
 	for i := 0; i+2 <= len(pcm); i += 2 {
 		src := int16(binary.LittleEndian.Uint16(pcm[i:]))
 		got := int16(binary.LittleEndian.Uint16(half[i:]))
@@ -468,12 +479,33 @@ func TestApplyVolume(t *testing.T) {
 			t.Fatalf("S16 sample %d: got %d want %d", i/2, got, int(src)/2)
 		}
 	}
-	// S24 and S32 scale without overflow.
+	// T3②: dithered 16-bit output stays within ±1 LSB of the exact scale and
+	// genuinely decorrelates the truncation over a long ramp.
+	long := rampPCM(2000, 2, 2)
+	exact := applyVolume(long, zat.S16LE, 50, false)
+	dithered := applyVolume(long, zat.S16LE, 50, true)
+	differs := false
+	for i := 0; i+2 <= len(long); i += 2 {
+		gap := int(int16(binary.LittleEndian.Uint16(dithered[i:]))) - int(int16(binary.LittleEndian.Uint16(exact[i:])))
+		if gap < -1 || gap > 1 {
+			t.Fatalf("dithered sample %d deviates by %d", i/2, gap)
+		}
+		if gap != 0 {
+			differs = true
+		}
+	}
+	if !differs {
+		t.Fatal("dither must decorrelate quantisation on long ramps")
+	}
+	// S24 and S32 scale without overflow; dither only concerns 16-bit output.
 	for _, f := range []zat.Format{zat.S24LE, zat.S32LE} {
 		p := rampPCM(4, 2, f.BytesPerSample())
-		out := applyVolume(p, f, 50)
+		out := applyVolume(p, f, 50, false)
 		if len(out) != len(p) {
 			t.Fatalf("%s length mismatch", f)
+		}
+		if alt := applyVolume(p, f, 50, true); !bytes.Equal(alt, out) {
+			t.Fatalf("%s must ignore the dither flag", f)
 		}
 	}
 }
@@ -736,6 +768,9 @@ func TestHandshakePlaybackRoundTrip(t *testing.T) {
 	if !ack.OK || ack.Opened.Rate != 44100 || ack.Opened.Format != zat.S16LE {
 		t.Fatalf("bad setup ack: %+v", ack)
 	}
+	if ack.BufferFrames != 4096 {
+		t.Fatalf("BufferFrames = %d, want the no-probe fallback 4096", ack.BufferFrames)
+	}
 
 	src.send(zat.TypePlay, zat.Play{SessionID: "s-1"})
 	src.send(zat.TypeTrackMeta, zat.TrackMeta{TrackID: "trk-1", Title: "One More Time", Artist: "Daft Punk", DurationMS: 5000, Codec: "wav", Rate: 44100, Channels: 2})
@@ -846,6 +881,42 @@ func TestSetupOpenFailure(t *testing.T) {
 	case <-done:
 	case <-time.After(3 * time.Second):
 		t.Fatal("client hung after setup failure")
+	}
+}
+
+func TestSetupAckCarriesFallbackDisclosure(t *testing.T) {
+	fp := &testPlayer{
+		perfDetail: zat.SetupFallbackDetail("plug:hw:0,0", "hw:0,0 busy"),
+		bufFrames:  2048,
+	}
+	src := newFakeSource(t)
+	defer src.close()
+	c := newTestClient(src.addr(), fp)
+	done := runClient(c)
+	src.accept()
+	src.read() // HELLO
+	src.send(zat.TypeHelloAck, zat.HelloAck{PrebufferMS: 0})
+	src.send(zat.TypeSetup, zat.Setup{SessionID: "s-1", TrackID: "trk-1", Format: zat.S16LE, Rate: 44100, Channels: 2, ALSADevice: "hw:0,0"})
+	ackF := src.read()
+	var ack zat.SetupAck
+	_ = json.Unmarshal(ackF.Payload, &ack)
+	if !ack.OK {
+		t.Fatalf("SETUP_ACK not ok: %+v", ack)
+	}
+	if zat.SetupFallbackDevice(ack.Detail) != "plug:hw:0,0" {
+		t.Fatalf("SETUP_ACK lost the fallback disclosure: %q", ack.Detail)
+	}
+	if ack.BitPerfect {
+		t.Fatal("plain-path disclosure must not flip bit-perfect")
+	}
+	if ack.BufferFrames != 2048 {
+		t.Fatalf("BufferFrames = %d, want the player-reported 2048", ack.BufferFrames)
+	}
+	src.send(zat.TypeTeardown, zat.Teardown{SessionID: "s-1", Reason: "done"})
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("client hung after disclosure")
 	}
 }
 
@@ -1346,7 +1417,7 @@ func TestVolumeAppliedToRender(t *testing.T) {
 	}
 	pcm := rampPCM(500, 2, 2)
 	src.sendAudio(0, pcm)
-	want := applyVolume(pcm, zat.S16LE, 50)
+	want := applyVolume(pcm, zat.S16LE, 50, false)
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		if got, _, _, _ := fp.snapshot(); len(got) >= len(want) {
@@ -1355,8 +1426,16 @@ func TestVolumeAppliedToRender(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	got, _, _, _ := fp.snapshot()
-	if !bytes.Equal(got, want) {
-		t.Fatal("rendered PCM not volume-scaled")
+	// The soft-volume render path dithers (session is not bit-perfect), so the
+	// scaled reference is only ±1 LSB exact per sample.
+	if len(got) < len(want) {
+		t.Fatalf("rendered %d bytes, want at least %d", len(got), len(want))
+	}
+	for i := 0; i+2 <= len(want); i += 2 {
+		gap := int(int16(binary.LittleEndian.Uint16(got[i:]))) - int(int16(binary.LittleEndian.Uint16(want[i:])))
+		if gap < -1 || gap > 1 {
+			t.Fatalf("rendered sample %d deviates by %d from volume-scaled reference", i/2, gap)
+		}
 	}
 	if c.Snapshot().Volume != 50 {
 		t.Fatalf("snapshot volume = %d", c.Snapshot().Volume)

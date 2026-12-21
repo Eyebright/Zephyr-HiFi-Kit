@@ -1524,14 +1524,16 @@ function paintPlayerBar() {
   paintModePopover("pb", mode, connected);
   paintBarEq(key);
   const mqa = !!(active && p.mqa), dop = !!(active && p.dop), converted = !!(active && p.converted), strict = mqa || dop;
+  const fallbackTip = active && p.output_fallback ? I18n.t("features.outputFallback", { device: p.output_fallback }) : "";
   const mqaBadge = $("#pb-mqa");
   if (mqaBadge) {
-    mqaBadge.hidden = !(strict || converted);
+    mqaBadge.hidden = !(strict || converted || fallbackTip);
     if (converted) mqaBadge.innerHTML = codecMark("pcm", "DSD→PCM");
     else if (dop) mqaBadge.innerHTML = codecMark("dsd", "DSD");
     else if (mqa) mqaBadge.innerHTML = codecMark("mqa", "MQA");
-    const convTip = converted ? [appT("dsdConverted"), ratePairTip(p)].filter(Boolean).join(" · ") : "";
-    mqaBadge.title = convTip || (dop ? (p.bit_perfect ? appT("dopBitPerfect") : appT("dopBadge")) : (p.bit_perfect ? appT("mqaBitPerfect") : appT("mqaBadge")));
+    else if (fallbackTip) mqaBadge.innerHTML = codecMark("pcm", I18n.t("features.outputFallbackMark"), fallbackTip);
+    const convTip = converted ? [appT("dsdConverted"), ratePairTip(p), fallbackTip].filter(Boolean).join(" · ") : "";
+    mqaBadge.title = convTip || fallbackTip || (dop ? (p.bit_perfect ? appT("dopBitPerfect") : appT("dopBadge")) : (p.bit_perfect ? appT("mqaBitPerfect") : appT("mqaBadge")));
   }
   const rate = p.rate || (t && t.rate) || 0;
   const total = active ? Math.max(0, p.duration_ms || (t && t.duration_ms) || 0) : 0;
@@ -5523,12 +5525,16 @@ function paintPlayerLive() {
     (p.mqa ? " " + codecMark("mqa", "MQA") + (p.bit_perfect ? " " + badge(appT("mqaBitPerfect"), "ok") : " " + badge(appT("mqaNotBitPerfect"), "warn")) : "") +
     (p.dop ? " " + codecMark("dsd", "DSD") + (p.bit_perfect ? " " + badge(appT("dopBitPerfect"), "ok") : " " + badge(appT("mqaNotBitPerfect"), "warn")) : "") +
     (p.converted ? " " + codecMark("pcm", "DSD→PCM", [appT("dsdConverted"), ratePairTip(p)].filter(Boolean).join(" · ")) : "") +
+    // T3①: the terminal reopened the same card through ALSA's plug layer after a
+    // strict hw direct-out failed — disclosed, not silently converted.
+    (p.output_fallback ? " " + codecMark("pcm", I18n.t("features.outputFallbackMark"), I18n.t("features.outputFallback", { device: p.output_fallback })) : "") +
     // V2/T1: the terminal's confirmed output clock; warn when it differs from the
     // source rate because that pair is the resample the user should be able to see.
     (active && p.output_rate ? " " + badge(fmtKHz(p.output_rate), p.source_rate && Number(p.output_rate) !== Number(p.source_rate) ? "warn" : "ok", outputRateTip(p, (S.nodes.find(n => n.node_id === PLY.nodeId) || {}).arch)) : "") +
     // A DTS disc is decoded by the server into stereo PCM: not bit-perfect, not DSD, and
     // the reason the file's own "WAV" label does not describe what the DAC is receiving.
     (hasTrack && String(t.codec || (libraryTrack && libraryTrack.codec) || "").toLowerCase() === "dts" ? " " + codecMark("dts", "DTS→PCM", I18n.t("features.dtsDisc")) : "") +
+    (p.seeking && playing ? " " + badge(I18n.t("features.seekingMark"), "warn") : "") +
     (playing ? " " + badge(appT("m819"), "ok") : paused ? " " + badge(appT("m181"), "warn") : "") +
     (p.underruns ? " " + badge(appT("plyUnderruns", { n: Number(p.underruns) }), "warn", underrunTip((S.nodes.find(n => n.node_id === PLY.nodeId) || {}).arch)) : ""));
   set("#ply-buffer", bufferMeterHtml(p, active));
