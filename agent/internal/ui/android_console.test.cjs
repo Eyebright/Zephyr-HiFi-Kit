@@ -246,6 +246,24 @@ test("playback marks agent-side resampling as SRC", () => {
   assert.ok(badges.includes("SRC"));
 });
 
+// P1-5③: the locked volume slider must say why it is locked.
+test("bit-perfect playback explains the locked volume slider", () => {
+  const zh = renderPlaybackHarness({
+    connected: true, state: "playing", track_id: "t", title: "MQA", mqa: true, volume: 100
+  });
+  assert.equal(zh.nodes.get("volume").disabled, true);
+  assert.match(zh.nodes.get("volume").title, /位完美播放（MQA\/DSD）/);
+  const en = renderPlaybackHarness({
+    connected: true, state: "playing", track_id: "t", dop: true, volume: 100
+  }, "en");
+  assert.match(en.nodes.get("volume").title, /Bit-perfect playback \(MQA\/DSD\)/);
+  const plain = renderPlaybackHarness({
+    connected: true, state: "playing", track_id: "t", volume: 60
+  });
+  assert.equal(plain.nodes.get("volume").disabled, false);
+  assert.equal(plain.nodes.get("volume").title, "");
+});
+
 // --- P2-4: the now-playing panel's recent-history strip ---
 
 function fakeNode() {

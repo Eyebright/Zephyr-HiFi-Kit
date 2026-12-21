@@ -94,6 +94,7 @@ const STRINGS = {
     prevTrackWithTitle: "上一首：{title}", nextTrackWithTitle: "下一首：{title}",
     replayCurrent: "重新播放当前曲目",
     usbExclusive: "USB 独占 · {device}", aaudioDevice: "AAudio · {device}",
+    volumeLocked: "位完美播放（MQA/DSD），音量锁定为 100%",
     lyricsReadFailedShort: "读取失败", lyricsReadFailedTitle: "无法读取歌词",
     lyricsReadFailedFooter: "歌词读取失败不影响音频播放", loading: "读取中",
     lyricsLoadingTitle: "正在读取歌词",
@@ -154,6 +155,7 @@ const STRINGS = {
     prevTrackWithTitle: "上一首：{title}", nextTrackWithTitle: "下一首：{title}",
     replayCurrent: "重新播放目前曲目",
     usbExclusive: "USB 獨佔 · {device}", aaudioDevice: "AAudio · {device}",
+    volumeLocked: "位元完美播放（MQA/DSD），音量鎖定為 100%",
     lyricsReadFailedShort: "讀取失敗", lyricsReadFailedTitle: "無法讀取歌詞",
     lyricsReadFailedFooter: "歌詞讀取失敗不影響音訊播放", loading: "讀取中",
     lyricsLoadingTitle: "正在讀取歌詞",
@@ -214,6 +216,7 @@ const STRINGS = {
     prevTrackWithTitle: "Previous: {title}", nextTrackWithTitle: "Next: {title}",
     replayCurrent: "Replay current track",
     usbExclusive: "USB exclusive · {device}", aaudioDevice: "AAudio · {device}",
+    volumeLocked: "Bit-perfect playback (MQA/DSD); volume is locked at 100%",
     lyricsReadFailedShort: "Read failed", lyricsReadFailedTitle: "Unable to load lyrics",
     lyricsReadFailedFooter: "Lyrics failures do not affect audio playback", loading: "Loading",
     lyricsLoadingTitle: "Loading lyrics",
@@ -678,7 +681,9 @@ function renderPlayback() {
   $("next").title = pos < tracks.length - 1 && tracks[pos + 1] ? t("nextTrackWithTitle", { title: tracks[pos + 1].title || tracks[pos + 1].track_id }) : t("nextTrack");
 
   const volume = $("volume");
-  volume.disabled = !connected || !!(p.mqa || p.dop);
+  const volumeLocked = !!(p.mqa || p.dop);
+  volume.disabled = !connected || volumeLocked;
+  volume.title = volumeLocked ? t("volumeLocked") : "";
   if (!model.volumeBusy) {
     volume.value = String(p.volume != null ? p.volume : 100);
     $("volume-value").textContent = `${p.volume != null ? p.volume : 100}%`;
