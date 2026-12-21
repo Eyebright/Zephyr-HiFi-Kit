@@ -124,7 +124,7 @@ function makeDOM() {
 }
 
 function harness(t) {
-  const h = { calls: [], unexpected: [], actions: [], nodes: [], devices: [], plays: {}, queues: {}, intervals: new Map(), timeouts: new Map(), sources: [], observers: [], now: 100000 };
+  const h = { calls: [], unexpected: [], actions: [], nodes: [], devices: [], plays: {}, queues: {}, spectra: {}, intervals: new Map(), timeouts: new Map(), sources: [], observers: [], now: 100000 };
   const document = makeDOM(); let timer = 0, deviceRevision = 0;
   const context = {
     console, URL, URLSearchParams, AbortController, document,
@@ -164,12 +164,21 @@ function harness(t) {
         if (pathname.startsWith("/tracks/")) return { id: decodeURIComponent(pathname.slice(8)), cover_hash: "cover-" + pathname.slice(8) };
         if (/^\/playlists\/[^/]+$/.test(pathname)) return { id: decodeURIComponent(pathname.slice(11)), name: "Playlist", items: [] };
         if (pathname === "/listening") return { listen_ms: 3000, track_count: 1, album_count: 1, artist_count: 1, unmeasured_plays: 0, genres: [], artists: [], recent_albums: [] };
-        const match = pathname.match(/^\/nodes\/([^/]+)\/(play|queue)$/);
+        const match = pathname.match(/^\/nodes\/([^/]+)\/(play|queue|spectrum)$/);
         if (match) {
           const id = decodeURIComponent(match[1]), key = new URLSearchParams(query).get("device_key");
-          return key
-            ? match[2] === "play" ? h.plays[key] || { connected: false } : h.queues[key] || { tracks: [], position: 0 }
-            : assert.fail("playback reads must carry device_key");
+          assert.ok(key, "playback reads must carry device_key");
+          if (match[2] === "play") return h.plays[key] || { connected: false };
+          if (match[2] === "queue") return h.queues[key] || { tracks: [], position: 0 };
+          if (h.spectra[key] !== undefined) return h.spectra[key];
+          const p = h.plays[key];
+          if (!p || !p.connected || !p.track_id) return { node_id: id, device_key: key, active: false, bands: [] };
+          return {
+            node_id: id, device_key: key, active: true,
+            session_id: p.session_id || "session-a", track_id: p.track_id,
+            playing: !!p.playing, paused: p.state === "paused", rate: p.rate || 48000, level: 0.6, seq: 1,
+            bands: Array.from({ length: 24 }, (_, i) => Number((0.2 + 0.55 * Math.exp(-Math.pow((i - 9) / 6, 2))).toFixed(3)))
+          };
         }
         if (pathname.endsWith("/stop")) assert.fail("stop must use POST");
       }
@@ -265,8 +274,39 @@ function harness(t) {
   return h;
 }
 
-function assertDisabled(h) {
-  for (const id of ["pb-prev", "pb-next", "pb-pause", "pb-seek", "pb-volume"]) assert.equal(h.el(id).disabled, true, id);
+function installFakeFx(h) {
+  h.run(`
+    window.__fx = { ops: [], rafs: [], cancels: 0, listeners: [], reduced: false };
+    window.devicePixelRatio = 1;
+    window.requestAnimationFrame = fn => { window.__fx.rafs.push(fn); return window.__fx.rafs.length; };
+    window.cancelAnimationFrame = () => { window.__fx.cancels++; };
+    window.matchMedia = query => ({
+      matches: window.__fx.reduced === true,
+      media: query,
+      addEventListener(name, fn) { window.__fx.listeners.push([name, fn]); },
+      removeEventListener(name, fn) { window.__fx.listeners = window.__fx.listeners.filter(l => l[1] !== fn); }
+    });
+    window.getComputedStyle = () => ({ getPropertyValue: name => ({
+      "--amber": "#ffaa00", "--cyan": "#00ccdd", "--magenta": "#ee44aa", "--violet": "#8877ee", "--faint": "#667788"
+    })[name] || "" });
+    window.ResizeObserver = class { constructor(fn) { this.fn = fn; } observe() {} disconnect() {} };
+    window.__fxCanvas = () => ({
+      width: 0, height: 0, isConnected: true,
+      getBoundingClientRect: () => ({ width: 640, height: 400 }),
+      getContext: () => new Proxy({}, {
+        get(target, key) {
+          if (key === "createLinearGradient") return () => ({ addColorStop: (at, color) => window.__fx.ops.push(["stop", at, color]) });
+          if (["setTransform", "clearRect", "beginPath", "moveTo", "lineTo", "stroke", "fill", "closePath"].includes(key)) {
+            return (...args) => window.__fx.ops.push([key, ...args]);
+          }
+          return target[key];
+        },
+        set(target, key) { window.__fx.ops.push(["set", key]); return true; }
+      })
+    });
+  `);
+}
+function assertDisabled(h) {  for (const id of ["pb-prev", "pb-next", "pb-pause", "pb-seek", "pb-volume"]) assert.equal(h.el(id).disabled, true, id);
   assert.equal(h.run("playerBarConnected()"), false);
 }
 function beginControl(h, kind, value) {
@@ -1095,7 +1135,7 @@ test("the buffer meter shows only the terminal buffer and ignores the end-to-end
   assert.equal(meter.htmlWrites, stable, "an identical buffer must not rewrite the block");
 });
 
-test("the console mounts a decorative frequency-response backdrop without localized copy", async t => {
+test("the console mounts a spectrum-driven frequency-response backdrop without localized copy", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
   const cv = h.el("ply-fx");
   assert.ok(cv, "the console shell carries the backdrop canvas");
@@ -1107,36 +1147,7 @@ test("the console mounts a decorative frequency-response backdrop without locali
 
 test("the console backdrop uses the page palette, throttles frames and respects reduced motion", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
-  h.run(`
-    window.__fx = { ops: [], rafs: [], cancels: 0, listeners: [], reduced: false };
-    window.devicePixelRatio = 1;
-    window.requestAnimationFrame = fn => { window.__fx.rafs.push(fn); return window.__fx.rafs.length; };
-    window.cancelAnimationFrame = () => { window.__fx.cancels++; };
-    window.matchMedia = query => ({
-      matches: window.__fx.reduced === true,
-      media: query,
-      addEventListener(name, fn) { window.__fx.listeners.push([name, fn]); },
-      removeEventListener(name, fn) { window.__fx.listeners = window.__fx.listeners.filter(l => l[1] !== fn); }
-    });
-    window.getComputedStyle = () => ({ getPropertyValue: name => ({
-      "--amber": "#ffaa00", "--cyan": "#00ccdd", "--magenta": "#ee44aa", "--violet": "#8877ee", "--faint": "#667788"
-    })[name] || "" });
-    window.ResizeObserver = class { constructor(fn) { this.fn = fn; } observe() {} disconnect() {} };
-    window.__fxCanvas = () => ({
-      width: 0, height: 0, isConnected: true,
-      getBoundingClientRect: () => ({ width: 640, height: 400 }),
-      getContext: () => new Proxy({}, {
-        get(target, key) {
-          if (key === "createLinearGradient") return () => ({ addColorStop: (at, color) => window.__fx.ops.push(["stop", at, color]) });
-          if (["setTransform", "clearRect", "beginPath", "moveTo", "lineTo", "stroke", "fill", "closePath"].includes(key)) {
-            return (...args) => window.__fx.ops.push([key, ...args]);
-          }
-          return target[key];
-        },
-        set(target, key) { window.__fx.ops.push(["set", key]); return true; }
-      })
-    });
-  `);
+  installFakeFx(h);
   const state = h.json(`(function () {
     window.__fx.cv = window.__fxCanvas();
     var fx = plyFxStart(window.__fx.cv);
@@ -1176,6 +1187,124 @@ test("the console backdrop uses the page palette, throttles frames and respects 
   assert.equal(still.motion, false);
   assert.equal(still.rafs, 0, "reduced motion never starts the animation loop");
   assert.ok(still.ops > 10, "reduced motion still paints one static frame");
+});
+
+test("the console backdrop follows the live track spectrum and degrades cleanly on pause, stop, close and track change", async t => {
+  const h = harness(t); await h.live();
+  installFakeFx(h);
+  h.run("var __realFxStart = plyFxStart; plyFxStart = function () { return __realFxStart(window.__fxCanvas()); };");
+  const key = deviceKey("a");
+  const shape = peak => Array.from({ length: 24 }, (_, i) => Number((0.08 + 0.84 * Math.exp(-Math.pow((i - peak) / 2.2, 2))).toFixed(3)));
+  const low = shape(3), high = shape(18);
+  const setPlay = patch => h.run(`S.play[${JSON.stringify(key)}] = ${JSON.stringify(h.play(patch))}`);
+  h.spectra[key] = { active: true, session_id: "session-a", track_id: "song-a", playing: true, paused: false, rate: 48000, level: 0.8, seq: 4, bands: low };
+  await h.run("openPlayer('a::hw:1')"); await flush();
+  const timer = h.run("polls.get('ply:fx')");
+  assert.ok(timer, "opening the console starts the spectrum poll");
+  assert.equal(h.intervals.get(timer).ms, 250, "the spectrum is polled at 4 Hz, not per frame");
+  assert.equal(h.count(deviceRoute("a", "spectrum")), 1, "the poll reads the active device spectrum");
+  h.run(`
+    window.__fxPeak = function () {
+      window.__fx.ops.length = 0;
+      plyFxDraw(PLY.fx, 0);
+      var cur = [], pts = [];
+      for (var i = 0; i < window.__fx.ops.length; i++) {
+        var o = window.__fx.ops[i];
+        if (o[0] === "moveTo") { cur = []; continue; }
+        if (o[0] === "closePath") { pts = cur; break; }
+        if (o[0] === "lineTo") cur.push([o[1], o[2]]);
+      }
+      pts.pop();
+      var best = 0;
+      for (var j = 0; j < pts.length; j++) if (pts[j][1] < pts[best][1]) best = j;
+      return { x: pts[best][0], y: pts[best][1], count: pts.length };
+    };
+  `);
+  let state = h.json(`(function () {
+    var fx = PLY.fx;
+    return { hasData: fx.hasData, identity: fx.identity, playing: fx.playing, paused: fx.paused,
+      level: fx.level, bandCount: fx.bandCount, target: fx.target, shown: fx.shown, peak: window.__fxPeak() };
+  })()`);
+  assert.equal(state.hasData, true);
+  assert.equal(state.identity, "session-a:song-a");
+  assert.deepEqual(state.target, low, "the band targets are the server's live spectrum");
+  assert.deepEqual(state.shown, low, "a new track snaps to its own shape");
+  assert.ok(state.peak.x < 120, "the low-frequency peak paints on the left");
+  const lowX = state.peak.x;
+
+  // A different track from the server re-shapes the curves immediately.
+  h.spectra[key] = { active: true, session_id: "session-b", track_id: "song-b", playing: true, paused: false, rate: 44100, level: 0.7, seq: 1, bands: high };
+  await h.run("refreshPlayerSpectrum()");
+  state = h.json(`({ identity: PLY.fx.identity, shown: PLY.fx.shown, peak: window.__fxPeak() })`);
+  assert.equal(state.identity, "session-b:song-b");
+  assert.deepEqual(state.shown, high);
+  assert.ok(state.peak.x > lowX + 150, "the higher-frequency track moves the peak to the right");
+  const highX = state.peak.x;
+
+  // Pausing keeps the last analyzed shape static and skips further requests.
+  const callsBefore = h.count(deviceRoute("a", "spectrum"));
+  setPlay({ playing: false, state: "paused" });
+  await h.run("refreshPlayerSpectrum()");
+  assert.equal(h.count(deviceRoute("a", "spectrum")), callsBefore, "a paused stream does not request a moving spectrum");
+  const paused = h.json(`(function () {
+    var fx = PLY.fx, a = window.__fxPeak(), b = window.__fxPeak();
+    return { identity: fx.identity, paused: fx.paused, playing: fx.playing, same: JSON.stringify(a) === JSON.stringify(b), x: a.x };
+  })()`);
+  assert.equal(paused.paused, true);
+  assert.equal(paused.playing, false);
+  assert.equal(paused.identity, "session-b:song-b");
+  assert.equal(paused.same, true, "a paused backdrop holds one static frame");
+  assert.ok(Math.abs(paused.x - highX) < 2, "pausing preserves the last track shape");
+
+  // Losing the stream (inactive response) returns to the neutral curve.
+  setPlay({});
+  h.spectra[key] = { active: false, bands: [] };
+  await h.run("refreshPlayerSpectrum()");
+  state = h.json(`({ hasData: PLY.fx.hasData, identity: PLY.fx.identity, neutral: plyFxNeutralBands(24), shown: PLY.fx.shown })`);
+  assert.equal(state.hasData, false);
+  assert.equal(state.identity, "");
+  assert.deepEqual(state.shown, state.neutral, "no spectrum data falls back to the neutral curve");
+
+  // Disconnecting the terminal clears live data without another request.
+  h.spectra[key] = { active: true, session_id: "session-a", track_id: "song-a", playing: true, paused: false, level: 0.8, seq: 2, bands: low };
+  await h.run("refreshPlayerSpectrum()");
+  assert.equal(h.run("PLY.fx.hasData"), true);
+  setPlay({ connected: false, playing: false });
+  const beforeDisconnect = h.count(deviceRoute("a", "spectrum"));
+  await h.run("refreshPlayerSpectrum()");
+  assert.equal(h.count(deviceRoute("a", "spectrum")), beforeDisconnect, "a disconnected terminal is not polled");
+  state = h.json(`({ hasData: PLY.fx.hasData, neutral: plyFxNeutralBands(24), shown: PLY.fx.shown })`);
+  assert.equal(state.hasData, false);
+  assert.deepEqual(state.shown, state.neutral, "a disconnected terminal clears to neutral");
+
+  const timers = h.intervals.size;
+  h.run("plyFxPollStart(); plyFxPollStart()"); await flush();
+  assert.equal(h.intervals.size, timers, "restarting the spectrum poll keeps one timer");
+  h.run("closeModal()");
+  assert.equal(h.run("polls.has('ply:fx')"), false, "closing the console stops the spectrum poll");
+});
+
+test("the console backdrop still binds the live spectrum to a single static frame under reduced motion", async t => {
+  const h = harness(t); await h.live();
+  installFakeFx(h);
+  h.run("window.__fx.reduced = true; var __realFxStart = plyFxStart; plyFxStart = function () { return __realFxStart(window.__fxCanvas()); };");
+  const key = deviceKey("a");
+  const low = Array.from({ length: 24 }, (_, i) => Number((0.1 + 0.7 * Math.exp(-Math.pow((i - 4) / 2, 2))).toFixed(3)));
+  const high = Array.from({ length: 24 }, (_, i) => Number((0.1 + 0.7 * Math.exp(-Math.pow((i - 16) / 2, 2))).toFixed(3)));
+  h.spectra[key] = { active: true, session_id: "session-a", track_id: "song-a", playing: true, paused: false, level: 0.7, seq: 2, bands: low };
+  await h.run("openPlayer('a::hw:1')"); await flush();
+  let state = h.json("({ motion: PLY.fx.motion, raf: window.__fx.rafs.length, shown: PLY.fx.shown, ops: window.__fx.ops.length })");
+  assert.equal(state.motion, false, "reduced motion disables the animation loop");
+  assert.equal(state.raf, 0, "reduced motion never starts an animation loop");
+  assert.deepEqual(state.shown, low, "the static frame uses the live track spectrum");
+  assert.ok(state.ops > 10, "a data update repaints one frame");
+  h.spectra[key] = { active: true, session_id: "session-a", track_id: "song-a", playing: true, paused: false, level: 0.7, seq: 3, bands: high };
+  await h.run("refreshPlayerSpectrum()");
+  state = h.json("({ shown: PLY.fx.shown, rafs: window.__fx.rafs.length })");
+  assert.deepEqual(state.shown, high, "the next poll updates the static frame without animation");
+  assert.equal(state.rafs, 0, "updates do not schedule extra animation frames");
+  h.run("closeModal()");
+  assert.equal(h.run("polls.has('ply:fx')"), false);
 });
 
 test("the console's now-playing fields jump into the library browse filters", async t => {

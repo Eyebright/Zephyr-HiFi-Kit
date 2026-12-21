@@ -4862,10 +4862,86 @@ async function queueAfter(deviceKey) {
 const ADD_PAGE_SIZE = 200;
 function newAddWindow() { return { items: [], total: 0, loaded: false, busy: false, error: false, q: "", seq: 0 }; }
 const PLY = { deviceKey: "", nodeId: "", dragging: false, volDrag: false, addOpen: false, addTab: "tracks", addBusy: false, addSel: new Set(), addWin: newAddWindow(), addTimer: 0, handoffOpen: false, handoffBusy: false, reshuffleBusy: false, eqOpen: false, eq: null, eqSaveTimer: 0, eqBusy: false, qRange: { from: 0, to: 0 }, qRowH: 0, qCur: "", qData: null, qRaf: 0, qHtml: "", fx: null };
-// Frequency-response backdrop for the player console, echoing the landing page's hero
-// curves. It paints behind the controls in the page palette, caps its frame rate and DPR,
-// pauses with the hidden tab, and leaves one static frame when reduced motion is preferred.
+// Frequency-response backdrop for the player console, driven by the live
+// spectrum of the track the server is streaming. It paints behind the controls
+// in the page palette, caps its frame rate and DPR, pauses with the hidden tab,
+// and leaves one static frame when reduced motion is preferred.
 const PLY_FX_FRAME_MS = 33;
+const PLY_FX_POLL_MS = 250;
+const PLY_FX_BANDS = 24;
+function plyFxNeutralBands(count) {
+  const n = Math.max(4, Math.floor(Number(count) || PLY_FX_BANDS));
+  const out = new Array(n);
+  for (let i = 0; i < n; i++) {
+    const f = n > 1 ? i / (n - 1) : 0;
+    out[i] = clamp(0.16 + Math.exp(-Math.pow((f - 0.42) / 0.34, 2)) * 0.16, 0, 1);
+  }
+  return out;
+}
+function plyFxParseBands(data) {
+  const raw = data && Array.isArray(data.bands) ? data.bands : null;
+  if (!raw || raw.length < 4) return null;
+  const out = new Array(raw.length);
+  for (let i = 0; i < raw.length; i++) {
+    const v = Number(raw[i]);
+    if (!Number.isFinite(v)) return null;
+    out[i] = clamp(v, 0, 1);
+  }
+  return out;
+}
+function plyFxBandAt(fx, f) {
+  const bands = fx.shown;
+  const n = bands ? bands.length : 0;
+  if (!n) return 0;
+  if (n === 1) return bands[0];
+  const p = clamp(Number(f) || 0, 0, 1) * (n - 1);
+  const i = Math.floor(p), t = p - i;
+  const a = bands[i], b = bands[Math.min(i + 1, n - 1)];
+  const u = (1 - Math.cos(t * Math.PI)) / 2;
+  return a + (b - a) * u;
+}
+function plyFxClearSpectrum(fx) {
+  if (!fx) return;
+  fx.identity = ""; fx.hasData = false; fx.playing = false; fx.paused = false;
+  fx.target = null; fx.level = 0; fx.seq = 0;
+  fx.shown = plyFxNeutralBands(fx.bandCount || PLY_FX_BANDS);
+  if (!fx.motion) plyFxDraw(fx, 0);
+}
+function plyFxApplySpectrum(fx, data) {
+  if (!fx) return;
+  const bands = plyFxParseBands(data);
+  const session = data && data.session_id ? String(data.session_id) : "";
+  const track = data && data.track_id ? String(data.track_id) : "";
+  const identity = session && track ? session + ":" + track : "";
+  if (!bands || !identity) { plyFxClearSpectrum(fx); return; }
+  const changed = fx.identity !== identity;
+  fx.identity = identity;
+  fx.hasData = true;
+  fx.playing = data.playing !== false && !data.paused;
+  fx.paused = !!data.paused;
+  fx.level = clamp(Number(data.level) || 0, 0, 1);
+  fx.seq = Number(data.seq) || 0;
+  fx.bandCount = bands.length;
+  fx.target = bands;
+  if (changed || !Array.isArray(fx.shown) || fx.shown.length !== bands.length) {
+    fx.shown = bands.slice();
+  }
+  if (!fx.motion) {
+    fx.shown = bands.slice();
+    plyFxDraw(fx, 0);
+  }
+}
+function plyFxMarkIdle(fx, paused) {
+  if (!fx) return;
+  fx.playing = false;
+  if (paused) {
+    fx.paused = true;
+    if (!fx.motion) plyFxDraw(fx, 0);
+    return;
+  }
+  if (fx.identity || fx.hasData) plyFxClearSpectrum(fx);
+  else fx.paused = false;
+}
 function plyFxRgba(color, alpha) {
   const raw = String(color || "").trim();
   const hex = raw.startsWith("#") ? raw.slice(1) : "";
@@ -4927,6 +5003,19 @@ function plyFxBuild(fx) {
 function plyFxDraw(fx, t) {
   const ctx = fx.ctx, w = fx.w, h = fx.h;
   if (!ctx || !w || !h) return;
+  const count = fx.bandCount || PLY_FX_BANDS;
+  if (!Array.isArray(fx.shown) || fx.shown.length !== count) fx.shown = plyFxNeutralBands(count);
+  const target = fx.hasData && Array.isArray(fx.target) && fx.target.length === fx.shown.length
+    ? fx.target : plyFxNeutralBands(fx.shown.length);
+  const now = Number(t) || 0;
+  const dt = now && fx.lastT ? clamp(now - fx.lastT, 1, 200) : 0;
+  if (dt > 0 && fx.motion && fx.playing) {
+    const k = 1 - Math.exp(-dt / 90);
+    for (let i = 0; i < fx.shown.length; i++) fx.shown[i] += (target[i] - fx.shown[i]) * k;
+  } else if (!fx.motion || !fx.playing) {
+    for (let i = 0; i < fx.shown.length; i++) fx.shown[i] = target[i];
+  }
+  fx.lastT = now;
   ctx.setTransform(fx.dpr, 0, 0, fx.dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
   ctx.lineWidth = 1;
@@ -4937,20 +5026,17 @@ function plyFxDraw(fx, t) {
   }
   const step = Math.max(5, w / 140);
   const scale = Math.min(h * 0.2, 160);
-  const curve = (i, baseY, amp, speed, phase) => {
+  const breathe = fx.playing ? 1 + 0.025 * Math.sin(now * 0.0012) * (0.35 + 0.65 * fx.level) : 1;
+  const curve = (baseY, amp, gain, shift) => {
     const pts = [];
     for (let x = 0; x <= w; x += step) {
       const f = x / w;
-      const wave =
-        Math.sin(f * 9.5 + t * speed + phase) * 0.36 +
-        Math.sin(f * 17.5 - t * speed * 1.35 + phase * 1.7) * 0.2 +
-        Math.sin(f * 4.2 + t * speed * 0.6 + phase * 0.6) * 0.44;
-      const band = Math.exp(-Math.pow((f - (0.24 + i * 0.17)) / 0.2, 2)) * (0.55 + 0.35 * Math.sin(t * speed * 1.4 + i * 1.3));
-      pts.push([x, clamp(baseY - amp * (wave + band * 0.7), h * 0.08, h * 0.92)]);
+      const v = plyFxBandAt(fx, clamp(f + shift, 0, 1));
+      pts.push([x, clamp(baseY - amp * v * gain * breathe, h * 0.08, h * 0.92)]);
     }
     return pts;
   };
-  const main = curve(0, h * 0.56, scale, 0.00055, 0.4);
+  const main = curve(h * 0.58, scale, 1, 0);
   ctx.beginPath();
   ctx.moveTo(main[0][0], h);
   for (const [x, y] of main) ctx.lineTo(x, y);
@@ -4960,8 +5046,8 @@ function plyFxDraw(fx, t) {
   ctx.fill();
   const curves = [
     main,
-    curve(1, h * 0.5, scale * 0.85, 0.00045, 2.1),
-    curve(2, h * 0.62, scale * 0.7, 0.00065, 4)
+    curve(h * 0.52, scale * 0.94, 0.86, -0.025),
+    curve(h * 0.64, scale * 0.82, 0.78, 0.03)
   ];
   for (let i = 0; i < curves.length; i++) {
     ctx.beginPath();
@@ -4989,6 +5075,7 @@ function plyFxPlay(fx) {
   fx.raf = requestAnimationFrame(fx.frame);
 }
 function plyFxStop() {
+  stopPoll("ply:fx");
   const fx = PLY.fx;
   if (!fx) return;
   PLY.fx = null;
@@ -5012,7 +5099,9 @@ function plyFxStart(target) {
   const fx = {
     canvas: cv, ctx, raf: 0, last: 0, w: 0, h: 0, dpr: 1,
     palette: plyFxPalette(cv), strokes: [], fill: null, grid: "",
-    resizeObs: null, onResize: null, mq: null, onMotion: null, motion: true
+    resizeObs: null, onResize: null, mq: null, onMotion: null, motion: true,
+    bandCount: PLY_FX_BANDS, identity: "", hasData: false, playing: false, paused: false,
+    level: 0, seq: 0, target: null, shown: plyFxNeutralBands(PLY_FX_BANDS), lastT: 0
   };
   fx.frame = ts => {
     if (PLY.fx !== fx) return;
@@ -5056,6 +5145,26 @@ function plyFxStart(target) {
   plyFxPlay(fx);
   return fx;
 }
+function plyFxPollStart() {
+  stopPoll("ply:fx");
+  if (!PLY.fx || !PLY.deviceKey) return;
+  poll("ply:fx", refreshPlayerSpectrum, PLY_FX_POLL_MS, true);
+}
+async function refreshPlayerSpectrum() {
+  const fx = PLY.fx, deviceKey = PLY.deviceKey;
+  if (!fx || !deviceKey || !$("#ply-body")) return;
+  const connected = deviceKey === PB.deviceKey && playerBarConnected();
+  const p = S.play[deviceKey] || {};
+  if (!connected || !p.playing) {
+    if (PLY.fx === fx && PLY.deviceKey === deviceKey) plyFxMarkIdle(fx, connected && p.state === "paused");
+    return;
+  }
+  const id = PLY.nodeId || playbackNodeID(deviceKey);
+  const res = await api("GET", `/nodes/${enc(id)}/spectrum?device_key=${enc(deviceKey)}`).catch(() => null);
+  if (PLY.fx !== fx || PLY.deviceKey !== deviceKey || !$("#ply-body")) return;
+  if (!res || res.active === false) { plyFxClearSpectrum(fx); return; }
+  plyFxApplySpectrum(fx, res);
+}
 async function openPlayer(deviceKey) {
   PLY.dragging = false; PLY.volDrag = false; PLY.addOpen = false; PLY.addTab = "tracks"; PLY.addBusy = false; PLY.addSel = new Set(); PLY.handoffOpen = false; PLY.handoffBusy = false; PLY.reshuffleBusy = false;
   clearTimeout(PLY.addTimer); PLY.addWin = newAddWindow();
@@ -5071,6 +5180,7 @@ async function openPlayer(deviceKey) {
   if ($("#ply-body") !== root || PLY.deviceKey !== deviceKey) return;
   root.innerHTML = playerShell();
   plyFxStart();
+  plyFxPollStart();
   PLY.qHtml = "";
   const queueHost = $("#ply-qlist");
   if (queueHost && typeof queueHost.addEventListener === "function") {

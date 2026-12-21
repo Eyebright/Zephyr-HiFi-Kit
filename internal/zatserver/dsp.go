@@ -119,7 +119,8 @@ func (s *Server) attachDSP(ps *playState, channels int) *dsp.Engine {
 	return eng
 }
 
-// processAudioFrame applies the stream EQ to an AUDIO frame's PCM in place.
+// processAudioFrame applies the stream EQ to an AUDIO frame's PCM in place and
+// feeds the analyzer the PCM that leaves the server.
 func processAudioFrame(ps *playState, f zat.Frame) {
 	if f.Header.Type != zat.TypeAudio || len(f.Payload) < 12 {
 		return
@@ -130,9 +131,13 @@ func processAudioFrame(ps *playState, f zat.Frame) {
 	}
 	ps.mu.Lock()
 	eng := ps.dsp
+	spec := ps.spectrum
 	ps.mu.Unlock()
 	if eng != nil {
 		eng.Process(f.Payload[off:])
+	}
+	if spec != nil {
+		spec.Feed(f.Payload[off:])
 	}
 }
 

@@ -494,6 +494,7 @@ type playState struct {
 	bitstream  decode.PCMFormat
 	bitPerfect bool
 	dsp        *dsp.Engine
+	spectrum   *spectrumAnalyzer
 	// latency carries the T8 start-of-play milestones (decoder ready, first
 	// SETUP_ACK, first STATUS with BufferMS>0). The play path fills it in; the
 	// first buffered sample commits the stage timings to the /metrics histograms.
@@ -1492,6 +1493,7 @@ func (s *Server) stream(e *endpoint, ps *playState, dec decode.Decoder, track li
 	// would have triggered.
 	var localGoneErr error
 	s.attachDSP(ps, ps.channels)
+	ps.attachSpectrumAnalyzer()
 	for {
 		pumpCtx, pumpCancel := context.WithCancel(ps.ctx)
 		ps.setPump(pumpCancel)
