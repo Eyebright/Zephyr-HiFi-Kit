@@ -9,6 +9,28 @@ Newest first; version numbers match Git tags and GitHub Releases.
 - 三段号标签（`v0.87.1`、`v0.87.2` …）= 安卓热修：只重建并发布 `Zephyr-HiFi-Kit-terminal-<版本>.apk`，服务端与终端沿用上一完整版；打标签前须把该版本同时写入 `agent/internal/androidcore/core.go` 与 `android/app/build.gradle.kts`，CI 会校验；发布后把 `docs/index.html`、`docs/zh.html` 的 APK 下载行改到新补丁号。安卓条目以 `## 0.87.1 — 安卓 …` 形式追加在本文件顶部。
 - 智能体播放插件（`plugins/hifihub-player`）随完整发布分发：`Zephyr-HiFi-Kit-mcp-plugin-<版本>-{windows-amd64,linux-amd64,linux-arm64}.zip`，插件自身保持独立 0.1.x 版本。
 
+## 1.04 — 2026-12-21
+
+**中文**
+
+- **转换透明化（`02ef973`、`5d72442`）**：ALSA 直出（hw）打开失败回落 plug 时不再静默转换——终端以机器可读的 `alsa_plug_fallback` 前缀在 SETUP 应答中披露回落设备与原因，服务端状态投影为 `output_fallback`，控制台播放条与播放详情显示「回落输出」徽标，三语说明点名实际设备并说明采样格式由 ALSA plug 层转换、非硬件位完美直通，停播或切换设备即清除；SETUP 应答同时上报终端真实缓冲帧数（无上报的旧终端回落 4096），控制台剩余缓冲显示终端自身数值；S16 软音量在位完美之外叠加 TPDF 抖动，消除小音量渐弱的量化失真与细节丢失。
+- **跳转中间态（`5954c12`）**：seek 打断转码链后、首帧写终端前，播放状态上报 `seeking`，控制台在播放中显示「正在跳转…」警示徽标，暂停态不显示，避免 DTS 等重开耗时数秒时进度看似不动。
+- **安卓终端音量锁定说明（`ca229ae`）**：位完美（MQA/DoP）播放时音量滑杆禁用并在三语提示中说明原因（音量锁定为 100%）。
+- **离开随机恢复原顺序（`a168d3d`）**：播放队列新增 `sequence_order` 持久列，从随机切回顺序播放时恢复 shuffle 前的原始曲目顺序而非沿用洗牌结果。
+- **控制台频谱背景（`354af49`、`c6c3be1`）**：终端频谱经服务端按对数分带投影后驱动播放控制台背景随当前曲目实时律动，前端缓存 `CACHE_VERSION` 升到 v79。
+- **文档**：`README.md`、`README.cn.md`、`README.en.md`、`README.zh-Hant.md` 与 `INSTALL.md` 同步 1.04 版本要点与指针；官网三语页面同步 1.04 描述与下载指针；转换透明化主题包（P2-7 于 1.01 落地）在本批文档性收口。
+- **统一发布**：服务端、Linux Agent、安卓核心与 APK、构建脚本、CI 默认值、容器镜像、MCP 插件、官网下载入口与安装脚本示例统一为 1.04；前端缓存 `CACHE_VERSION` 随本批升到 v82。
+
+**English**
+
+- **Conversion transparency (`02ef973`, `5d72442`)**: an ALSA hw-open failure that falls back to plug is no longer silent — the terminal discloses the fallback device and reason in the SETUP ack behind the machine-readable `alsa_plug_fallback` prefix, the server projects it as `output_fallback`, and the console's player bar and now-playing details show a "Plug fallback" badge whose trilingual tooltip names the actual device and explains that the sample format is converted by the ALSA plug layer rather than a bit-perfect hardware path; stopping or switching devices clears it. The SETUP ack now also carries the terminal's real buffer frames (older players fall back to 4096) so the remaining-buffer readout reflects the device, and S16 soft volume adds TPDF dithering whenever playback is not bit-perfect, removing quantisation crackle and detail loss in quiet fades.
+- **Seeking transient state (`5954c12`)**: after a seek interrupts the transcode chain and before the first frame reaches the terminal, playback status reports `seeking` and the console shows a "Seeking…" warning badge while playing (suppressed when paused), so slow restarts such as DTS no longer look frozen.
+- **Android volume-lock explanation (`ca229ae`)**: during bit-perfect (MQA/DoP) playback the Android console's volume slider is disabled with a trilingual tooltip stating why (volume locked at 100%).
+- **Sequence order restored when leaving shuffle (`a168d3d`)**: the playback queue persists a new `sequence_order` column, so switching from shuffle back to sequential restores the pre-shuffle track order instead of keeping the rolled arrangement.
+- **Live spectrum backdrop (`354af49`, `c6c3be1`)**: the terminal's spectrum is projected server-side into log-spaced bands and drives the playback console's backdrop from the playing track in real time; the shell cache moved to v79.
+- **Docs**: `README.md`, `README.cn.md`, `README.en.md`, `README.zh-Hant.md` and `INSTALL.md` carry the 1.04 highlights and pointers; the trilingual website pages sync their 1.04 descriptions and download pointers; the conversion-transparency wave (with P2-7 already landed in 1.01) closes here.
+- **Unified release**: version pointers for the server, Linux agent, Android core and APK, build scripts, CI defaults, container images, MCP plugin, website downloads and installer examples all move to 1.04; the front-end `CACHE_VERSION` climbs to v82.
+
 ## 1.03 — 2026-12-21
 
 **中文**
