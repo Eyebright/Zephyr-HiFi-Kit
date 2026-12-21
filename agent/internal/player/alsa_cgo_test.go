@@ -33,6 +33,31 @@ func TestALSANullLoopback(t *testing.T) {
 	}
 }
 
+func TestALSAReactivateAfterDrain(t *testing.T) {
+	p := New()
+	if err := p.Open(zat.S16LE, 44100, 2, "null"); err != nil {
+		t.Fatalf("open null: %v", err)
+	}
+	defer p.Close()
+	pcm := make([]byte, 882*2*2)
+	if err := p.Write(pcm); err != nil {
+		t.Fatalf("write before drain: %v", err)
+	}
+	if err := p.Drain(); err != nil {
+		t.Fatalf("drain: %v", err)
+	}
+	rp, ok := p.(ReactivatePlayer)
+	if !ok {
+		t.Fatalf("platform player %T does not implement Reactivate", p)
+	}
+	if err := rp.Reactivate(); err != nil {
+		t.Fatalf("reactivate after drain: %v", err)
+	}
+	if err := p.Write(pcm); err != nil {
+		t.Fatalf("write after reactivate: %v", err)
+	}
+}
+
 func TestALSAOpenBadDevice(t *testing.T) {
 	p := New()
 	if err := p.Open(zat.S16LE, 44100, 2, "zephyr-no-such-device"); err == nil {

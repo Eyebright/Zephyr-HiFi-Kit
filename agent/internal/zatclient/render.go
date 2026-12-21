@@ -391,25 +391,33 @@ func (s *session) renderLoop() {
 				// software queue purge below clears stragglers, and handleSetup has
 				// already reset pts, the prebuffer latch and the queued-byte ledger —
 				// the "position reset" of the reuse path lives there, not here.
+				// Drain left the backend inactive (ALSA SETUP, AAudio stopped, USB
+				// pump ended), so the handle must be reactivated before the next
+				// track's audio arrives; if it cannot be, fall back to a full reopen.
 				// Volume and track metadata are not part of the format signature:
 				// they keep flowing through VOLUME/TRACK_META and the fresh SETUP.
 				if held != nil && p != nil && held.sameOutput(cmd.setup, cmd.device) {
-					held = nil
-					for {
-						select {
-						case <-s.pcmCh:
+					if rp, ok := p.(player.ReactivatePlayer); ok {
+						if err := rp.Reactivate(); err == nil {
+							held = nil
+							for {
+								select {
+								case <-s.pcmCh:
+									continue
+								default:
+								}
+								break
+							}
+							cmd.ack <- curRes
+							curSetup, curDevice = cmd.setup, cmd.device
+							s.mu.Lock()
+							s.device = curDevice
+							s.actualRate = curRes.opened.Rate
+							s.livePlayer = p
+							s.mu.Unlock()
 							continue
-						default:
 						}
-						break
 					}
-					cmd.ack <- curRes
-					s.mu.Lock()
-					s.device = curDevice
-					s.actualRate = curRes.opened.Rate
-					s.livePlayer = p
-					s.mu.Unlock()
-					continue
 				}
 				held = nil
 				if p != nil {
@@ -535,43 +543,60 @@ func (s *session) renderLoop() {
 				pcm = applyVolume(chunk.pcm, format, vol)
 			}
 			err := p.Write(pcm)
-			s.refreshActualRate(p)
-			s.addQueued(-int64(len(chunk.pcm)))
 			if err != nil {
 				if reason := deviceGoneReason(p, err); reason != "" {
-					// T13 unified removal report: release the dead handle, park the
-					// session in STOPPED, and file a NON-fatal device_gone ERROR whose
-					// detail leads with the machine-readable reason. The connection
-					// stays open on purpose: the source demotes this session to the
-					// node's fallback output over it (a fatal report would drop the
-					// endpoint and leave the track dead). The parked reuse handle
-					// named the same vanished device, so it goes too.
+					s.reportDeviceGone(p, reason, err)
+					p, held = nil, nil
+					curRes = openResult{}
+					continue
+				}
+				// A write failure on a live handle (stale/stopped backend state,
+				// backend-specific error) is recovered by rebuilding the output once
+				// and retrying the same chunk instead of only reporting an underrun.
+				np, outputDevice, res, ok := s.replacePlayer(p, curSetup, curDevice)
+				if ok {
+					p, curDevice, curRes = np, outputDevice, res
+					err = p.Write(pcm)
+					if err == nil {
+						s.refreshActualRate(p)
+						s.addQueued(-int64(len(chunk.pcm)))
+						s.mu.Lock()
+						s.pts = chunk.pts + uint64(chunk.samples)
+						s.mu.Unlock()
+						s.publish()
+						continue
+					}
+					if reason := deviceGoneReason(p, err); reason != "" {
+						s.reportDeviceGone(p, reason, err)
+						p, held = nil, nil
+						curRes = openResult{}
+						continue
+					}
+				} else {
+					if res.err != nil {
+						err = res.err
+					}
+					p = nil
+				}
+				if p != nil {
 					_ = p.Close()
 					s.retirePlayer(p)
 					p = nil
-					held = nil
-					s.mu.Lock()
-					device, sid := s.device, s.sessionID
-					s.state = zat.StateStopped
-					s.paused = false
-					s.device = ""
-					s.actualRate = 0
-					s.bitPerfect = false
-					s.queuedBytes = 0
-					s.detail = zat.DeviceGoneDetail(reason, err.Error())
-					s.mu.Unlock()
-					_ = s.write(zat.TypeError, zat.Error{
-						SessionID: sid, Code: zat.ErrDeviceGone,
-						Detail: zat.DeviceGoneDetail(reason, err.Error()), Fatal: false,
-					})
-					s.c.clearPreferredDevice(device)
-					s.publish()
-					continue
 				}
+				held = nil
+				curRes = openResult{}
+				s.mu.Lock()
+				s.device = ""
+				s.actualRate = 0
+				s.bitPerfect = false
+				s.mu.Unlock()
+				s.addQueued(-int64(len(chunk.pcm)))
 				_ = s.write(zat.TypeError, zat.Error{SessionID: s.sessionID, Code: zat.ErrUnderrun, Detail: err.Error(), Fatal: false})
 				s.publish()
 				continue
 			}
+			s.refreshActualRate(p)
+			s.addQueued(-int64(len(chunk.pcm)))
 			s.mu.Lock()
 			s.pts = chunk.pts + uint64(chunk.samples)
 			s.mu.Unlock()
@@ -646,6 +671,58 @@ func (s *session) refreshActualRate(p player.Player) {
 	s.mu.Lock()
 	s.actualRate = rate
 	s.mu.Unlock()
+}
+
+// replacePlayer releases the failed output and opens a fresh handle for the
+// current setup, publishing it for status reporting. It is the write-failure
+// self-heal path; a failed open leaves the render loop without a live player so
+// the source can time out the session and recover on the next SETUP.
+func (s *session) replacePlayer(old player.Player, setup zat.Setup, device string) (player.Player, string, openResult, bool) {
+	if old != nil {
+		_ = old.Close()
+		s.retirePlayer(old)
+	}
+	np, outputDevice, res := s.openPlayer(setup, device)
+	if res.err != nil {
+		_ = np.Close()
+		return nil, outputDevice, res, false
+	}
+	s.mu.Lock()
+	s.device = outputDevice
+	s.actualRate = res.opened.Rate
+	s.bitPerfect = res.bitPerfect
+	if res.detail != "" {
+		s.detail = res.detail
+	}
+	s.livePlayer = np
+	s.mu.Unlock()
+	return np, outputDevice, res, true
+}
+
+// reportDeviceGone releases the dead handle, parks the session in STOPPED, and
+// files a NON-fatal device_gone ERROR whose detail leads with the
+// machine-readable reason. The connection stays open on purpose: the source
+// demotes this session to the node's fallback output over it (a fatal report
+// would drop the endpoint and leave the track dead).
+func (s *session) reportDeviceGone(p player.Player, reason string, err error) {
+	_ = p.Close()
+	s.retirePlayer(p)
+	detail := zat.DeviceGoneDetail(reason, err.Error())
+	s.mu.Lock()
+	device, sid := s.device, s.sessionID
+	s.state = zat.StateStopped
+	s.paused = false
+	s.device = ""
+	s.actualRate = 0
+	s.bitPerfect = false
+	s.queuedBytes = 0
+	s.detail = detail
+	s.mu.Unlock()
+	_ = s.write(zat.TypeError, zat.Error{
+		SessionID: sid, Code: zat.ErrDeviceGone, Detail: detail, Fatal: false,
+	})
+	s.c.clearPreferredDevice(device)
+	s.publish()
 }
 
 func (s *session) renderCommand(ctx context.Context, kind renderCmdKind) (openResult, error) {

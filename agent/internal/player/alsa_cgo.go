@@ -243,12 +243,25 @@ func (p *alsaPlayer) Write(pcm []byte) error {
 	return nil
 }
 
+// Drain flushes pending samples and leaves the PCM in SETUP, so a caller that
+// keeps the handle for the next track must Reactivate it before writing again.
 func (p *alsaPlayer) Drain() error {
 	if p.handle == nil {
 		return nil
 	}
 	if rc := C.snd_pcm_drain(p.handle); rc < 0 {
 		return fmt.Errorf("player: snd_pcm_drain: %s", alsaErr(rc))
+	}
+	p.delayMS.Store(0)
+	return nil
+}
+
+func (p *alsaPlayer) Reactivate() error {
+	if p.handle == nil {
+		return errors.New("player: device not open")
+	}
+	if rc := C.snd_pcm_prepare(p.handle); rc < 0 {
+		return fmt.Errorf("player: snd_pcm_prepare: %s", alsaErr(rc))
 	}
 	p.delayMS.Store(0)
 	return nil

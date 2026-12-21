@@ -377,6 +377,16 @@ func (p *aaudioPlayer) Drain() error {
 	return nil
 }
 
+func (p *aaudioPlayer) Reactivate() error {
+	if p.stream == nil {
+		return errors.New("player: device not open")
+	}
+	if rc := C.AAudioStream_requestStart(p.stream); rc != C.AAUDIO_OK {
+		return fmt.Errorf("player: AAudioStream_requestStart: %d", int(rc))
+	}
+	return nil
+}
+
 func (p *aaudioPlayer) Drop() error {
 	if p.stream == nil {
 		return nil

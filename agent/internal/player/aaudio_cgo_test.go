@@ -46,6 +46,16 @@ func TestAAudioLoopback(t *testing.T) {
 			if after := p.Underruns(); after < before {
 				t.Fatalf("xrun counter went backwards across a write: %d -> %d", before, after)
 			}
+			rp, ok := p.(ReactivatePlayer)
+			if !ok {
+				t.Fatalf("platform player %T does not implement Reactivate", p)
+			}
+			if err := rp.Reactivate(); err != nil {
+				t.Fatalf("reactivate after drain: %v", err)
+			}
+			if err := p.Write(pcm); err != nil {
+				t.Fatalf("write after reactivate: %v", err)
+			}
 		})
 	}
 }

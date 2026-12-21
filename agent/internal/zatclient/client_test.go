@@ -21,25 +21,31 @@ import (
 // --- fake player ---
 
 type testPlayer struct {
-	mu        sync.Mutex
-	format    zat.Format
-	rate      int
-	channels  int
-	device    string
-	pcm       []byte
-	writes    int
-	drained   bool
-	dropped   bool
-	closed    bool
-	drains    int
-	drops     int
-	closes    int
-	opens     int
-	openErr   error
-	writeErr  error
-	bitPerf   bool
-	actual    int
-	underruns uint64
+	mu         sync.Mutex
+	format     zat.Format
+	rate       int
+	channels   int
+	device     string
+	pcm        []byte
+	writes     int
+	drained    bool
+	dropped    bool
+	closed     bool
+	drains     int
+	drops      int
+	closes     int
+	opens      int
+	openErr    error
+	writeErr   error
+	writeFails int
+	bitPerf    bool
+	actual     int
+	underruns  uint64
+	// invalid models a backend left inactive by Drain (ALSA SETUP, AAudio
+	// stopped, USB pump ended): writes fail until Reactivate or Open succeeds.
+	invalid       bool
+	reactivateErr error
+	reactivations int
 }
 
 func (p *testPlayer) setUnderruns(n uint64) {
@@ -61,6 +67,8 @@ func (p *testPlayer) Open(f zat.Format, rate, ch int, dev string) error {
 		return p.openErr
 	}
 	p.format, p.rate, p.channels, p.device = f, rate, ch, dev
+	p.invalid = false
+	p.closed = false
 	p.opens++
 	return nil
 }
@@ -72,6 +80,8 @@ func (p *testPlayer) OpenBitPerfect(f zat.Format, rate, ch int, dev string) erro
 	}
 	p.format, p.rate, p.channels, p.device = f, rate, ch, dev
 	p.bitPerf = true
+	p.invalid = false
+	p.closed = false
 	p.opens++
 	return nil
 }
@@ -100,6 +110,16 @@ func (p *actualRateOnlyPlayer) ActualSampleRate() int { return p.actual }
 func (p *testPlayer) Write(pcm []byte) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.invalid {
+		return errors.New("player: snd_pcm_writei: File descriptor in bad state")
+	}
+	if p.writeFails > 0 {
+		p.writeFails--
+		if p.writeErr != nil {
+			return p.writeErr
+		}
+		return errors.New("test transient write failure")
+	}
 	if p.writeErr != nil {
 		return p.writeErr
 	}
@@ -110,8 +130,19 @@ func (p *testPlayer) Write(pcm []byte) error {
 func (p *testPlayer) Drain() error {
 	p.mu.Lock()
 	p.drained = true
+	p.invalid = true
 	p.drains++
 	p.mu.Unlock()
+	return nil
+}
+func (p *testPlayer) Reactivate() error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.reactivateErr != nil {
+		return p.reactivateErr
+	}
+	p.invalid = false
+	p.reactivations++
 	return nil
 }
 func (p *testPlayer) Drop() error {
@@ -137,6 +168,12 @@ func (p *testPlayer) counts() (opens, drains, drops, closes int) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.opens, p.drains, p.drops, p.closes
+}
+
+func (p *testPlayer) reactivationCount() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.reactivations
 }
 
 func rampPCM(frames, channels, bps int) []byte {

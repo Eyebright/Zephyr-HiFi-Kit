@@ -1,8 +1,10 @@
 package zatclient
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
@@ -153,6 +155,36 @@ func TestAdvanceStopSameFormatReusesHandle(t *testing.T) {
 	if opens != 1 || closes != 0 {
 		t.Fatalf("meta/volume disturbed the reused handle: opens=%d closes=%d", opens, closes)
 	}
+	if got := fp.reactivationCount(); got != 1 {
+		t.Fatalf("reuse did not reactivate the drained handle: reactivations=%d", got)
+	}
+
+	// The reused handle must actually render the next track: a drain leaves the
+	// backend inactive, so writing audio after reuse has to reach the device and
+	// advance PTS instead of failing with a stale-handle write error.
+	f.send(zat.TypePlay, zat.Play{SessionID: "s-2"})
+	next := rampPCM(882, 2, 2)
+	f.sendAudio(0, next)
+	deadline = time.Now().Add(3 * time.Second)
+	for {
+		snap = c.Snapshot()
+		_, writes, _, _ := fp.snapshot()
+		if snap.PTS >= 882 && writes >= 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("reused handle did not render the next track: snap=%+v writes=%d", snap, writes)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	got, _, _, _ := fp.snapshot()
+	if len(got) != 2*len(next) {
+		t.Fatalf("next track PCM missing from reused handle: got %d bytes want %d", len(got), 2*len(next))
+	}
+	opens, _, _, closes = fp.counts()
+	if opens != 1 || closes != 0 {
+		t.Fatalf("next track audio reopened the reused handle: opens=%d closes=%d", opens, closes)
+	}
 }
 
 // TestAdvanceStopFormatChangeReopens pins the fallback: any negotiated-output
@@ -199,6 +231,86 @@ func TestAdvanceStopFormatChangeReopens(t *testing.T) {
 				t.Fatalf("output change %q must close+reopen: opens=%d closes=%d", tc.name, opens, closes)
 			}
 		})
+	}
+}
+
+func TestAdvanceStopReuseFallsBackToReopenWhenReactivateFails(t *testing.T) {
+	f := newFakeSource(t)
+	defer f.close()
+	c, fp := newReuseFixture(t, f)
+	fp.reactivateErr = errors.New("reactivate failed")
+	playFirstTrack(t, f, c)
+	time.Sleep(150 * time.Millisecond)
+
+	f.send(zat.TypeSetup, reuseSetup("s-2", "trk-2"))
+	ack := waitSetupAck(t, f)
+	if !ack.OK {
+		t.Fatalf("fallback reopen was not acknowledged: %+v", ack)
+	}
+	opens, drains, drops, closes := fp.counts()
+	if opens != 2 || closes != 1 || drains != 1 || drops != 1 {
+		t.Fatalf("failed reactivate did not close+reopen: opens=%d drains=%d drops=%d closes=%d",
+			opens, drains, drops, closes)
+	}
+	f.send(zat.TypePlay, zat.Play{SessionID: "s-2"})
+	f.sendAudio(0, rampPCM(882, 2, 2))
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		snap := c.Snapshot()
+		_, writes, _, _ := fp.snapshot()
+		if snap.PTS >= 882 && writes >= 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("reopened fallback handle did not render: snap=%+v writes=%d", snap, writes)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// TestWriteFailureRebuildsAndRetriesChunk: a backend write error on a live
+// handle must rebuild the output and replay the same chunk, not just report a
+// non-fatal underrun and drop it.
+func TestWriteFailureRebuildsAndRetriesChunk(t *testing.T) {
+	src := newFakeSource(t)
+	defer src.close()
+	fp := &testPlayer{}
+	c := newTestClient(src.addr(), fp)
+	runClient(c)
+	src.accept()
+	src.read() // HELLO
+	src.send(zat.TypeHelloAck, zat.HelloAck{ServerVersion: "test/0.1", Caps: zat.Caps{MaxChannels: 2}})
+	src.send(zat.TypeSetup, zat.Setup{SessionID: "s-heal", TrackID: "trk-1",
+		Format: zat.S16LE, Rate: 44100, Channels: 2, ALSADevice: "default"})
+	for {
+		if fr := src.read(); fr.Type == zat.TypeSetupAck {
+			break
+		}
+	}
+	src.send(zat.TypePlay, zat.Play{SessionID: "s-heal"})
+	fp.mu.Lock()
+	fp.writeFails = 1
+	fp.mu.Unlock()
+	pcm := rampPCM(882, 2, 2)
+	src.sendAudio(0, pcm)
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		snap := c.Snapshot()
+		if snap.PTS >= 882 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("write failure was not recovered: snap=%+v", snap)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	got, writes, _, _ := fp.snapshot()
+	if writes != 1 || !bytes.Equal(got, pcm) {
+		t.Fatalf("retried chunk missing: writes=%d bytes=%d want %d", writes, len(got), len(pcm))
+	}
+	opens, _, _, closes := fp.counts()
+	if opens != 2 || closes != 1 {
+		t.Fatalf("write failure did not rebuild the output: opens=%d closes=%d", opens, closes)
 	}
 }
 

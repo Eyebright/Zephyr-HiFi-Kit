@@ -43,6 +43,14 @@ type PauseReleasePlayer interface {
 	SupportsPauseRelease()
 }
 
+// ReactivatePlayer marks backends whose Drain stops rendering while leaving the
+// device handle open (ALSA SETUP, AAudio stopped, USB pump finished). The
+// gapless reuse path calls Reactivate before writing the next track.
+type ReactivatePlayer interface {
+	Player
+	Reactivate() error
+}
+
 // DelayPlayer reports how much of what Write already accepted has not left the
 // device yet, in milliseconds. It is the hardware half of the terminal's water
 // level: the caller's own queue says how much is waiting to be written, this

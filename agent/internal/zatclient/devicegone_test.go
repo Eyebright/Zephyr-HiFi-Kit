@@ -218,8 +218,8 @@ func TestOrdinaryWriteErrorStaysUnderrun(t *testing.T) {
 		if ze.Code != zat.ErrUnderrun || ze.Fatal {
 			t.Fatalf("ordinary write error misreported: %+v", ze)
 		}
-		if _, _, _, closes := fp.counts(); closes != 0 {
-			t.Fatal("underrun closed the live handle")
+		if _, _, _, closes := fp.counts(); closes == 0 {
+			t.Fatal("persistent write failure did not try rebuilding/releasing the handle")
 		}
 		return
 	}
