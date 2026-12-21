@@ -328,7 +328,7 @@ func mustHandoffQueue(t *testing.T, srv *Server, deviceKey string) queueRow {
 
 func assertHandoffQueue(t *testing.T, want, got queueRow) {
 	t.Helper()
-	if !reflect.DeepEqual(got.IDs, want.IDs) || got.Position != want.Position || got.Mode != want.Mode || !reflect.DeepEqual(got.ShuffleOrder, want.ShuffleOrder) {
+	if !reflect.DeepEqual(got.IDs, want.IDs) || got.Position != want.Position || got.Mode != want.Mode || !reflect.DeepEqual(got.ShuffleOrder, want.ShuffleOrder) || !reflect.DeepEqual(got.SequenceOrder, want.SequenceOrder) {
 		t.Fatalf("queue mismatch: got %+v want %+v", got, want)
 	}
 }

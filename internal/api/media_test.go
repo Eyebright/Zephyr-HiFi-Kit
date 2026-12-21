@@ -486,6 +486,21 @@ func TestSetQueueModeAPI(t *testing.T) {
 		t.Fatalf("reshuffle order %v does not anchor the current track over %v", got, seed)
 	}
 
+	// Switching back to sequence returns the original linear order with the
+	// current track anchored at its original index.
+	if s, b = doJSON(t, "POST", url, map[string]any{"mode": "sequence"}); s != http.StatusOK {
+		t.Fatalf("set sequence: %d %s", s, b)
+	}
+	m = mustJSON(t, b)
+	tracks, _ = m["tracks"].([]any)
+	got = got[:0]
+	for _, tr := range tracks {
+		got = append(got, tr.(map[string]any)["track_id"].(string))
+	}
+	if m["mode"] != "sequence" || m["position"].(float64) != 0 || !reflect.DeepEqual(got, seed) {
+		t.Fatalf("sequence restore = %v pos=%v mode=%v, want %v at 0", got, m["position"], m["mode"], seed)
+	}
+
 	s, b = doJSON(t, "POST", url, map[string]any{"mode": "loop_all"})
 	if s != http.StatusOK || mustJSON(t, b)["mode"] != "loop_all" {
 		t.Fatalf("set loop_all: %d %s", s, b)

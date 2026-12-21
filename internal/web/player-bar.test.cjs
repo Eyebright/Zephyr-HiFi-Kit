@@ -1776,6 +1776,28 @@ test("the shuffle mode action explains that the order is draggable", async t => 
   assert.match(h.run("appT('plyShuffleLocked')"), /拖动/);
 });
 
+test("switching from shuffle back to sequential paints the restored order", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  const key = deviceKey("a");
+  const tracks = ids => ids.map(id => ({ track_id: id }));
+  h.queues[key] = { tracks: tracks(["song-a", "song-c", "song-b"]), position: 2, mode: "shuffle" };
+  await h.tick(3000);
+  assert.deepEqual(queueIds(h), ["song-a", "song-c", "song-b"], "the console starts on the shuffled order");
+  h.override = (method, route, body) => {
+    if (method !== "POST" || route !== "/nodes/a/queue/mode" || body?.mode !== "sequence") return undefined;
+    h.queues[key] = { tracks: tracks(["song-a", "song-b", "song-c"]), position: 1, mode: "sequence" };
+    return h.queues[key];
+  };
+  h.calls.length = 0; h.actions.length = 0;
+  await h.run("ACT['pb-mode-set']({mode:'sequence'})");
+  const call = h.calls.find(c => c.route === "/nodes/a/queue/mode");
+  assert.deepEqual(call.body, { mode: "sequence", device_key: key });
+  assert.deepEqual(queueIds(h), ["song-a", "song-b", "song-c"], "the restored server order repaints the queue");
+  assert.equal(h.run("S.nodeQueue['a::hw:1'].mode"), "sequence");
+  assert.equal(h.run("S.nodeQueue['a::hw:1'].position"), 1, "the cursor lands on the current track's original slot");
+  assert.deepEqual(h.actions.at(-1), [h.run("appT('queueModeChanged',{mode:appT('queueModeSequence')})"), "ok"]);
+});
+
 test("shuffle mode exposes the reshuffle action and posts reshuffle=true", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
   const key = deviceKey("a");

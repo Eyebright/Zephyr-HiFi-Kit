@@ -194,6 +194,9 @@ func (s *Store) additiveMigrate() error {
 		// node_queue: per-terminal playback mode + frozen shuffle order.
 		{"node_queue", "mode", "TEXT NOT NULL DEFAULT 'sequence'"},
 		{"node_queue", "shuffle_order", "TEXT NOT NULL DEFAULT '[]'"},
+		// playback_queue: linear order preserved while shuffle is active, so
+		// leaving shuffle can restore the original queue order.
+		{"playback_queue", "sequence_order", "TEXT NOT NULL DEFAULT '[]'"},
 		// track_lyrics: the online lyrics lookup leaves a receipt. provider_id is the
 		// entry the text came from, fetched_at is when the last request was answered or
 		// failed — the difference between "this song has no lyrics" and "we could not ask
@@ -1031,7 +1034,8 @@ CREATE TABLE IF NOT EXISTS playback_queue (
   position      INTEGER NOT NULL DEFAULT 0,
   updated_at    INTEGER NOT NULL DEFAULT 0,
   mode          TEXT NOT NULL DEFAULT 'sequence',
-  shuffle_order TEXT NOT NULL DEFAULT '[]'
+  shuffle_order TEXT NOT NULL DEFAULT '[]',
+  sequence_order TEXT NOT NULL DEFAULT '[]'
 );
 
 CREATE TABLE IF NOT EXISTS playback_sleep_timer (

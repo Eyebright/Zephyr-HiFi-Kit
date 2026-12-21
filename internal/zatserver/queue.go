@@ -89,21 +89,22 @@ type QueueState struct {
 
 // queueRow is the raw persisted queue: track order, cursor and mode metadata.
 type queueRow struct {
-	IDs          []string
-	Position     int
-	UpdatedAt    int64
-	Mode         string
-	ShuffleOrder []string
+	IDs           []string
+	Position      int
+	UpdatedAt     int64
+	Mode          string
+	ShuffleOrder  []string
+	SequenceOrder []string
 }
 
 func (s *Server) loadQueue(deviceKey string) (queueRow, error) {
-	var idsJSON, mode, orderJSON string
+	var idsJSON, mode, orderJSON, sequenceJSON string
 	var pos int
 	var updatedAt int64
-	err := s.db.QueryRow(`SELECT track_ids,position,updated_at,mode,shuffle_order FROM playback_queue WHERE device_key=?`, deviceKey).
-		Scan(&idsJSON, &pos, &updatedAt, &mode, &orderJSON)
+	err := s.db.QueryRow(`SELECT track_ids,position,updated_at,mode,shuffle_order,sequence_order FROM playback_queue WHERE device_key=?`, deviceKey).
+		Scan(&idsJSON, &pos, &updatedAt, &mode, &orderJSON, &sequenceJSON)
 	if errors.Is(err, sql.ErrNoRows) {
-		return queueRow{IDs: []string{}, Mode: QueueModeSequence, ShuffleOrder: []string{}}, nil
+		return queueRow{IDs: []string{}, Mode: QueueModeSequence, ShuffleOrder: []string{}, SequenceOrder: []string{}}, nil
 	}
 	if err != nil {
 		return queueRow{}, err
@@ -118,18 +119,27 @@ func (s *Server) loadQueue(deviceKey string) (queueRow, error) {
 			return queueRow{}, err
 		}
 	}
+	var sequence []string
+	if sequenceJSON != "" {
+		if err := json.Unmarshal([]byte(sequenceJSON), &sequence); err != nil {
+			return queueRow{}, err
+		}
+	}
 	if ids == nil {
 		ids = []string{}
 	}
 	if order == nil {
 		order = []string{}
 	}
+	if sequence == nil {
+		sequence = []string{}
+	}
 	// Rows written before the mode column existed (or by an older binary) keep
 	// the historical behaviour.
 	if !ValidQueueMode(mode) {
 		mode = QueueModeSequence
 	}
-	return queueRow{IDs: ids, Position: pos, UpdatedAt: updatedAt, Mode: mode, ShuffleOrder: order}, nil
+	return queueRow{IDs: ids, Position: pos, UpdatedAt: updatedAt, Mode: mode, ShuffleOrder: order, SequenceOrder: sequence}, nil
 }
 
 // saveQueue persists track order and cursor, preserving the device's playback
@@ -151,11 +161,17 @@ func (s *Server) saveQueue(deviceKey string, ids []string, pos int) error {
 		// silently outrank it.
 		order = []string{}
 	}
-	return s.saveQueueFull(deviceKey, ids, pos, cur.Mode, order)
+	sequence := cur.SequenceOrder
+	if cur.Mode != QueueModeShuffle {
+		sequence = []string{}
+	} else if !equalIDs(ids, cur.IDs) {
+		sequence = reconcileSequenceOrder(sequence, cur.IDs, ids)
+	}
+	return s.saveQueueFull(deviceKey, ids, pos, cur.Mode, order, sequence)
 }
 
 // saveQueueFull writes every queue field at once (used by edits and mode changes).
-func (s *Server) saveQueueFull(deviceKey string, ids []string, pos int, mode string, order []string) error {
+func (s *Server) saveQueueFull(deviceKey string, ids []string, pos int, mode string, order, sequence []string) error {
 	if ids == nil {
 		ids = []string{}
 	}
@@ -165,6 +181,12 @@ func (s *Server) saveQueueFull(deviceKey string, ids []string, pos int, mode str
 	if order == nil {
 		order = []string{}
 	}
+	if mode != QueueModeShuffle || !sequenceOrderValid(sequence, ids) {
+		sequence = []string{}
+	}
+	if sequence == nil {
+		sequence = []string{}
+	}
 	b, err := json.Marshal(ids)
 	if err != nil {
 		return err
@@ -173,11 +195,67 @@ func (s *Server) saveQueueFull(deviceKey string, ids []string, pos int, mode str
 	if err != nil {
 		return err
 	}
-	_, err = s.db.Exec(`INSERT INTO playback_queue(device_key,track_ids,position,updated_at,mode,shuffle_order) VALUES(?,?,?,?,?,?)
+	sb, err := json.Marshal(sequence)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(`INSERT INTO playback_queue(device_key,track_ids,position,updated_at,mode,shuffle_order,sequence_order) VALUES(?,?,?,?,?,?,?)
 		ON CONFLICT(device_key) DO UPDATE SET track_ids=excluded.track_ids,position=excluded.position,
-		updated_at=excluded.updated_at,mode=excluded.mode,shuffle_order=excluded.shuffle_order`,
-		deviceKey, string(b), pos, time.Now().Unix(), mode, string(ob))
+		updated_at=excluded.updated_at,mode=excluded.mode,shuffle_order=excluded.shuffle_order,sequence_order=excluded.sequence_order`,
+		deviceKey, string(b), pos, time.Now().Unix(), mode, string(ob), string(sb))
 	return err
+}
+
+// sequenceOrderValid reports whether order is a permutation of ids, including
+// the empty queue case.
+func sequenceOrderValid(order, ids []string) bool {
+	if len(ids) == 0 {
+		return len(order) == 0
+	}
+	return shuffleOrderValid(order, ids)
+}
+
+// reconcileSequenceOrder carries a saved linear order across an edit of the
+// shuffled queue: surviving entries keep their original relative positions and
+// newly added entries are appended in their new order.
+func reconcileSequenceOrder(order, oldIDs, newIDs []string) []string {
+	if len(newIDs) == 0 {
+		return []string{}
+	}
+	remaining := make(map[string]int, len(newIDs))
+	for _, id := range newIDs {
+		remaining[id]++
+	}
+	out := make([]string, 0, len(newIDs))
+	if sequenceOrderValid(order, oldIDs) {
+		for _, id := range order {
+			if remaining[id] > 0 {
+				out = append(out, id)
+				remaining[id]--
+			}
+		}
+	}
+	for _, id := range newIDs {
+		if remaining[id] > 0 {
+			out = append(out, id)
+			remaining[id]--
+		}
+	}
+	return out
+}
+
+func insertIDs(base, added []string, at int) []string {
+	if at < 0 {
+		at = 0
+	}
+	if at > len(base) {
+		at = len(base)
+	}
+	out := make([]string, 0, len(base)+len(added))
+	out = append(out, base[:at]...)
+	out = append(out, added...)
+	out = append(out, base[at:]...)
+	return out
 }
 
 // shuffleOrderValid reports whether order is a permutation of ids (same track
@@ -258,8 +336,10 @@ func equalIDs(a, b []string) bool {
 
 // materialiseShuffle folds a legacy frozen shuffle_order into the queue's own
 // track list so track_ids alone describe the playback order, then clears the
-// stored order. It is idempotent: rows that are already materialised (no stored
-// order) are returned untouched. Callers hold qmu.
+// stored order. The pre-shuffle track_ids are kept as sequence_order so leaving
+// shuffle still restores the original linear queue. It is idempotent: rows that
+// are already materialised (no stored order) are returned untouched. Callers
+// hold qmu.
 func (s *Server) materialiseShuffle(deviceKey string, row queueRow) (queueRow, error) {
 	if row.Mode != QueueModeShuffle || len(row.ShuffleOrder) == 0 {
 		return row, nil
@@ -268,6 +348,7 @@ func (s *Server) materialiseShuffle(deviceKey string, row queueRow) (queueRow, e
 	if row.Position >= 0 && row.Position < len(row.IDs) {
 		cur = row.IDs[row.Position]
 	}
+	sequence := append([]string(nil), row.IDs...)
 	ids := row.ShuffleOrder
 	if !shuffleOrderValid(ids, row.IDs) {
 		ids = shuffleAnchored(row.IDs, cur)
@@ -276,10 +357,10 @@ func (s *Server) materialiseShuffle(deviceKey string, row queueRow) (queueRow, e
 	if pos < 0 {
 		pos = 0
 	}
-	if err := s.saveQueueFull(deviceKey, ids, pos, row.Mode, nil); err != nil {
+	if err := s.saveQueueFull(deviceKey, ids, pos, row.Mode, nil, sequence); err != nil {
 		return row, err
 	}
-	return queueRow{IDs: ids, Position: pos, UpdatedAt: row.UpdatedAt, Mode: row.Mode, ShuffleOrder: []string{}}, nil
+	return queueRow{IDs: ids, Position: pos, UpdatedAt: row.UpdatedAt, Mode: row.Mode, ShuffleOrder: []string{}, SequenceOrder: sequence}, nil
 }
 
 func indexOf(list []string, v string) int {
@@ -372,10 +453,10 @@ func (s *Server) setQueueDevice(target playbackTarget, ids []string, pos int) er
 
 // SetQueueMode persists the device's playback mode and returns the new state.
 // Enabling shuffle materialises a fresh Fisher-Yates permutation into the queue
-// itself (the current track stays at the front), so the stored track_ids are
-// exactly what will play and the console can drag-reorder them. Leaving shuffle
-// keeps that order; a legacy row with a frozen shuffle_order is materialised on
-// the way out.
+// itself (the current track stays at the front), while the pre-shuffle order is
+// kept in sequence_order. Leaving shuffle restores that saved linear order with
+// the cursor placed on the current track; only rows that never stored one (such
+// as legacy materialised rows) keep their current order.
 func (s *Server) SetQueueMode(nodeID, mode string) (QueueState, error) {
 	return s.setQueueModeDevice(s.activeTarget(nodeID), mode)
 }
@@ -404,14 +485,28 @@ func (s *Server) setQueueModeDevice(target playbackTarget, mode string) (QueueSt
 		}
 	}
 	ids, pos := row.IDs, row.Position
-	if mode == QueueModeShuffle && row.Mode != QueueModeShuffle {
-		cur := ""
-		if pos >= 0 && pos < len(ids) {
-			cur = ids[pos]
-		}
-		ids, pos = shuffleAnchored(ids, cur), 0
+	sequence := row.SequenceOrder
+	cur := ""
+	if pos >= 0 && pos < len(ids) {
+		cur = ids[pos]
 	}
-	if err := s.saveQueueFull(target.DeviceKey, ids, pos, mode, nil); err != nil {
+	switch {
+	case mode == QueueModeShuffle && row.Mode != QueueModeShuffle:
+		sequence = append([]string(nil), ids...)
+		ids, pos = shuffleAnchored(ids, cur), 0
+	case mode != QueueModeShuffle && row.Mode == QueueModeShuffle:
+		if sequenceOrderValid(sequence, ids) {
+			ids = append([]string(nil), sequence...)
+			pos = indexOf(ids, cur)
+			if pos < 0 {
+				pos = 0
+			}
+		}
+		sequence = nil
+	case mode != QueueModeShuffle:
+		sequence = nil
+	}
+	if err := s.saveQueueFull(target.DeviceKey, ids, pos, mode, nil, sequence); err != nil {
 		return QueueState{}, err
 	}
 	return s.queueLocked(target)
@@ -449,7 +544,7 @@ func (s *Server) reshuffleDevice(target playbackTarget) (QueueState, error) {
 		cur = ids[pos]
 	}
 	ids, pos = shuffleAnchored(ids, cur), 0
-	if err := s.saveQueueFull(target.DeviceKey, ids, pos, QueueModeShuffle, nil); err != nil {
+	if err := s.saveQueueFull(target.DeviceKey, ids, pos, QueueModeShuffle, nil, row.SequenceOrder); err != nil {
 		return QueueState{}, err
 	}
 	return s.queueLocked(target)
@@ -565,10 +660,11 @@ func (s *Server) enqueueManyDevice(ctx context.Context, target playbackTarget, t
 		return QueueState{}, "", err
 	}
 	ids, pos := row.IDs, row.Position
-	anchor := ""
+	cur := ""
 	if pos >= 0 && pos < len(ids) {
-		anchor = ids[pos]
+		cur = ids[pos]
 	}
+	anchor := cur
 	if len(ids)+len(trackIDs) > 10000 {
 		s.qmu.Unlock()
 		return QueueState{}, "", fmt.Errorf("队列最多容纳 10000 首曲目")
@@ -590,11 +686,28 @@ func (s *Server) enqueueManyDevice(ctx context.Context, target playbackTarget, t
 		anchor = trackIDs[0]
 	}
 	// In shuffle mode adding entries re-rolls the materialised order, keeping
-	// the current (or newly started) track anchored first.
+	// the current (or newly started) track anchored first. The preserved linear
+	// order follows sequence-mode insertion semantics.
 	if row.Mode == QueueModeShuffle {
+		hasSequence := sequenceOrderValid(row.SequenceOrder, ids)
+		var sequence []string
+		if hasSequence {
+			atSeq := len(row.SequenceOrder)
+			if next && cur != "" {
+				if idx := indexOf(row.SequenceOrder, cur); idx >= 0 {
+					atSeq = idx + 1
+				}
+			}
+			sequence = insertIDs(row.SequenceOrder, trackIDs, atSeq)
+		} else {
+			sequence = append([]string(nil), merged...)
+		}
 		merged, pos = shuffleAfterAdd(merged, anchor)
-	}
-	if err = s.saveQueue(target.DeviceKey, merged, pos); err != nil {
+		if err = s.saveQueueFull(target.DeviceKey, merged, pos, row.Mode, nil, sequence); err != nil {
+			s.qmu.Unlock()
+			return QueueState{}, "", err
+		}
+	} else if err = s.saveQueue(target.DeviceKey, merged, pos); err != nil {
 		s.qmu.Unlock()
 		return QueueState{}, "", err
 	}
@@ -647,12 +760,16 @@ func (s *Server) replaceQueueDevice(ctx context.Context, target playbackTarget, 
 		return "", err
 	}
 	order, at := ids, pos
-	if row.Mode == QueueModeShuffle && len(ids) > 1 {
-		// Playing a new album or list while shuffling randomises it at once,
-		// keeping the requested starting track first so it still plays next.
-		order, at = shuffleAnchored(ids, ids[pos]), 0
+	sequence := []string(nil)
+	if row.Mode == QueueModeShuffle {
+		sequence = append([]string(nil), ids...)
+		if len(ids) > 1 {
+			// Playing a new album or list while shuffling randomises it at once,
+			// keeping the requested starting track first so it still plays next.
+			order, at = shuffleAnchored(ids, ids[pos]), 0
+		}
 	}
-	if err := s.saveQueueFull(target.DeviceKey, order, at, row.Mode, nil); err != nil {
+	if err := s.saveQueueFull(target.DeviceKey, order, at, row.Mode, nil, sequence); err != nil {
 		s.qmu.Unlock()
 		return "", err
 	}
@@ -690,10 +807,12 @@ func (s *Server) pushQueueDevice(ctx context.Context, target playbackTarget, ids
 		return "", err
 	}
 	order := ids
+	sequence := []string(nil)
 	if row.Mode == QueueModeShuffle {
+		sequence = append([]string(nil), ids...)
 		order = shuffleAnchored(ids, ids[0])
 	}
-	if err := s.saveQueueFull(target.DeviceKey, order, 0, row.Mode, nil); err != nil {
+	if err := s.saveQueueFull(target.DeviceKey, order, 0, row.Mode, nil, sequence); err != nil {
 		s.qmu.Unlock()
 		return "", err
 	}
@@ -881,6 +1000,7 @@ func (s *Server) autoAdvance(deviceKey, finishedTrackID string) {
 	}
 	next := pos
 	order := row.ShuffleOrder
+	sequence := row.SequenceOrder
 	switch row.Mode {
 	case QueueModeLoopOne:
 		// Replay the same entry; the queue position does not move.
@@ -894,6 +1014,7 @@ func (s *Server) autoAdvance(deviceKey, finishedTrackID string) {
 			return
 		}
 		ids, pos, order = row.IDs, row.Position, row.ShuffleOrder
+		sequence = row.SequenceOrder
 		next = (pos + 1) % len(ids)
 	default: // sequence: stop at the end
 		if pos+1 >= len(ids) {
@@ -903,7 +1024,7 @@ func (s *Server) autoAdvance(deviceKey, finishedTrackID string) {
 		next = pos + 1
 	}
 	if next != pos || row.Mode == QueueModeShuffle {
-		if err := s.saveQueueFull(deviceKey, ids, next, row.Mode, order); err != nil {
+		if err := s.saveQueueFull(deviceKey, ids, next, row.Mode, order, sequence); err != nil {
 			s.qmu.Unlock()
 			return
 		}
