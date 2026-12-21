@@ -156,6 +156,15 @@ func TestServiceErrorsUseIdentityAndPreserveDiagnostics(t *testing.T) {
 	if body["code"] != "license_required" || body["message_code"] != "errors.node_unauthorized" || body["message"] != err.Error() {
 		t.Fatalf("fail must preserve its legacy code: %s", w.Body.String())
 	}
+	// A mount lifecycle call that lost the TryLock race must surface as 409 with
+	// the dictionary code, not the 400 fail() otherwise assumes.
+	w = httptest.NewRecorder()
+	err = fmt.Errorf("删除音乐源: %w", library.ErrLibraryBusy)
+	fail(w, err)
+	body = errorBody(t, w, http.StatusConflict)
+	if body["code"] != "library_busy" || body["message_code"] != "errors.library_busy" || body["message"] != err.Error() {
+		t.Fatalf("fail must map the busy sentinel: %s", w.Body.String())
+	}
 }
 
 func TestAudioBackendUnavailableIsConflict(t *testing.T) {

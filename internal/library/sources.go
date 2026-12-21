@@ -239,10 +239,11 @@ func (s *Service) configuredMount(id string, req AddMountRequest) (Mount, error)
 // pointers, and omitting one leaves that source's schedule untouched. Editing
 // them never needs an unmount, unlike SMB credentials.
 func (s *Service) UpdateMount(id string, req AddMountRequest) (Mount, error) {
-	s.metadataMu.Lock()
-	defer s.metadataMu.Unlock()
-	s.sourceMu.Lock()
+	if err := s.lockLifecycle(); err != nil {
+		return Mount{}, err
+	}
 	defer s.sourceMu.Unlock()
+	defer s.metadataMu.Unlock()
 	old, err := s.GetMount(id)
 	if err != nil {
 		return Mount{}, err
@@ -377,7 +378,12 @@ func (s *Service) UpdateMount(id string, req AddMountRequest) (Mount, error) {
 // runs against the server directly and works unmounted. That is what lets the settings
 // page verify a saved source after the password on the cloud side changed.
 func (s *Service) TestMount(ctx context.Context, id string) (Mount, error) {
-	s.sourceMu.Lock()
+	// The probe runs over the network; queueing behind it (or a scan commit) with
+	// a blocking lock is what made mount management look frozen. Same fast-fail
+	// contract as the lifecycle operations.
+	if !s.sourceMu.TryLock() {
+		return Mount{}, ErrLibraryBusy
+	}
 	defer s.sourceMu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return Mount{}, err

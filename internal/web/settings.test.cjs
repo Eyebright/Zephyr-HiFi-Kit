@@ -1036,6 +1036,26 @@ test("source management actions reject locked, duplicate and unknown operations"
   assert.equal(h.run("SETTINGS.busy.size"), 0);
 });
 
+test("deleting a source during a scan marks the task busy and shows the busy sentence", async () => {
+  const h = harness(); h.open("folders");
+  const env = { code: "library_busy", message_code: "errors.library_busy", error: "library scan or source operation in progress" };
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  h.fetchHandler = (route, opts) => (opts.method === "DELETE"
+    ? gate.then(() => ({ ok: false, status: 409, json: async () => env, text: async () => JSON.stringify(env) }))
+    : response({}));
+  h.run(`SETTINGS.session={authenticated:true};window.__t=[];toast=m=>window.__t.push(m);
+    refreshCurrent=async()=>{};refreshSettings=async()=>{};confirmDlg=async()=>true`);
+  const pending = h.run("settingsMountAction({id:'a',legacy:'lib-delete'})");
+  await new Promise(r => process.nextTick(r));
+  // The row's delete button renders disabled while the request is in flight.
+  assert.equal(h.run("SETTINGS.busy.has('mount:a')"), true);
+  release();
+  await pending;
+  assert.equal(h.run("SETTINGS.busy.size"), 0);
+  assert.match(h.run("window.__t.join('|')"), /曲库正在扫描或更新来源/);
+});
+
 test("readding a local directory tells the user its index was reused", async () => {
   const h = harness(); h.open("folders");
   h.elements.get("#settings-local-path").value = "D:/Music";
