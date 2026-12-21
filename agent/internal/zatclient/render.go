@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -90,10 +91,11 @@ func (h *heldHandle) sameOutput(setup zat.Setup, device string) bool {
 }
 
 type openResult struct {
-	err        error
-	opened     zat.OpenedParams
-	bitPerfect bool
-	detail     string
+	err          error
+	opened       zat.OpenedParams
+	bitPerfect   bool
+	detail       string
+	bufferFrames int
 }
 
 // session holds one connection's playback state. The render goroutine owns the
@@ -536,11 +538,11 @@ func (s *session) renderLoop() {
 				continue
 			}
 			s.mu.Lock()
-			format, vol, isMQA, isDoP := s.setup.Format, s.volume, s.setup.MQA, s.setup.DoP
+			format, vol, isMQA, isDoP, bp := s.setup.Format, s.volume, s.setup.MQA, s.setup.DoP, s.bitPerfect
 			s.mu.Unlock()
 			pcm := chunk.pcm
 			if !isMQA && !isDoP {
-				pcm = applyVolume(chunk.pcm, format, vol)
+				pcm = applyVolume(chunk.pcm, format, vol, !bp)
 			}
 			err := p.Write(pcm)
 			if err != nil {
@@ -642,6 +644,9 @@ func (s *session) openPlayer(setup zat.Setup, device string) (player.Player, str
 	}
 	if res.err == nil {
 		res.opened = openedParams(np, setup)
+		if bf, ok := np.(interface{ BufferFrames() int }); ok {
+			res.bufferFrames = bf.BufferFrames()
+		}
 	}
 	return np, outputDevice, res
 }
@@ -918,8 +923,12 @@ func (s *session) handleSetup(ctx context.Context, fr zat.Frame) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+	bufFrames := res.bufferFrames
+	if bufFrames <= 0 {
+		bufFrames = 4096 // players without a real buffer report keep the historical claim
+	}
 	ack := zat.SetupAck{
-		SessionID: su.SessionID, OK: res.err == nil, BufferFrames: 4096, BitPerfect: res.bitPerfect,
+		SessionID: su.SessionID, OK: res.err == nil, BufferFrames: bufFrames, BitPerfect: res.bitPerfect,
 		Opened: res.opened,
 	}
 	if res.err != nil {
@@ -1182,7 +1191,10 @@ func (s *session) setVolume(v int) {
 
 // applyVolume scales interleaved little-endian PCM by volume/100 (soft volume,
 // PROTOCOL.md §8). Unity (100) returns the input unchanged; 0 returns silence.
-func applyVolume(pcm []byte, format zat.Format, volume int) []byte {
+// dither adds ±1 LSB TPDF noise on 16-bit output so the integer truncation
+// does not quantise quiet material into audible staircase distortion; the
+// caller leaves it off for bit-perfect paths, which must stay exact.
+func applyVolume(pcm []byte, format zat.Format, volume int, dither bool) []byte {
 	if volume >= 100 {
 		return pcm
 	}
@@ -1208,6 +1220,14 @@ func applyVolume(pcm []byte, format zat.Format, volume int) []byte {
 			v = int32(binary.LittleEndian.Uint32(pcm[i:]))
 		}
 		v = int32(int64(v) * int64(volume) / 100)
+		if dither && bps == 2 {
+			v += tpdfLSB()
+			if v > math.MaxInt16 {
+				v = math.MaxInt16
+			} else if v < math.MinInt16 {
+				v = math.MinInt16
+			}
+		}
 		switch bps {
 		case 2:
 			binary.LittleEndian.PutUint16(out[i:], uint16(int16(v)))
@@ -1219,3 +1239,17 @@ func applyVolume(pcm []byte, format zat.Format, volume int) []byte {
 	}
 	return out
 }
+
+// ditherState feeds splitmix64: cheap, decorrelated across concurrent
+// sessions through the shared atomic counter — good enough for ±1 LSB noise.
+var ditherState atomic.Uint64
+
+func ditherNext() uint64 {
+	z := ditherState.Add(0x9E3779B97F4A7C15)
+	z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9
+	z = (z ^ (z >> 27)) * 0x94D049BB133111EB
+	return z ^ (z >> 31)
+}
+
+// tpdfLSB is a triangular dither value in {-1, 0, +1}.
+func tpdfLSB() int32 { return int32(ditherNext()&1) + int32(ditherNext()&1) - 1 }

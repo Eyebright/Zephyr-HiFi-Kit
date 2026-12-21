@@ -454,13 +454,13 @@ func TestSnapshotSeparatesSourceAndOutputRates(t *testing.T) {
 
 func TestApplyVolume(t *testing.T) {
 	pcm := rampPCM(4, 2, 2)
-	if got := applyVolume(pcm, zat.S16LE, 100); !bytes.Equal(got, pcm) {
+	if got := applyVolume(pcm, zat.S16LE, 100, false); !bytes.Equal(got, pcm) {
 		t.Fatal("unity volume must return input unchanged")
 	}
-	if got := applyVolume(pcm, zat.S16LE, 0); !bytes.Equal(got, make([]byte, len(pcm))) {
+	if got := applyVolume(pcm, zat.S16LE, 0, true); !bytes.Equal(got, make([]byte, len(pcm))) {
 		t.Fatal("zero volume must be silence")
 	}
-	half := applyVolume(pcm, zat.S16LE, 50)
+	half := applyVolume(pcm, zat.S16LE, 50, false)
 	for i := 0; i+2 <= len(pcm); i += 2 {
 		src := int16(binary.LittleEndian.Uint16(pcm[i:]))
 		got := int16(binary.LittleEndian.Uint16(half[i:]))
@@ -468,12 +468,33 @@ func TestApplyVolume(t *testing.T) {
 			t.Fatalf("S16 sample %d: got %d want %d", i/2, got, int(src)/2)
 		}
 	}
-	// S24 and S32 scale without overflow.
+	// T3②: dithered 16-bit output stays within ±1 LSB of the exact scale and
+	// genuinely decorrelates the truncation over a long ramp.
+	long := rampPCM(2000, 2, 2)
+	exact := applyVolume(long, zat.S16LE, 50, false)
+	dithered := applyVolume(long, zat.S16LE, 50, true)
+	differs := false
+	for i := 0; i+2 <= len(long); i += 2 {
+		gap := int(int16(binary.LittleEndian.Uint16(dithered[i:]))) - int(int16(binary.LittleEndian.Uint16(exact[i:])))
+		if gap < -1 || gap > 1 {
+			t.Fatalf("dithered sample %d deviates by %d", i/2, gap)
+		}
+		if gap != 0 {
+			differs = true
+		}
+	}
+	if !differs {
+		t.Fatal("dither must decorrelate quantisation on long ramps")
+	}
+	// S24 and S32 scale without overflow; dither only concerns 16-bit output.
 	for _, f := range []zat.Format{zat.S24LE, zat.S32LE} {
 		p := rampPCM(4, 2, f.BytesPerSample())
-		out := applyVolume(p, f, 50)
+		out := applyVolume(p, f, 50, false)
 		if len(out) != len(p) {
 			t.Fatalf("%s length mismatch", f)
+		}
+		if alt := applyVolume(p, f, 50, true); !bytes.Equal(alt, out) {
+			t.Fatalf("%s must ignore the dither flag", f)
 		}
 	}
 }
@@ -1346,7 +1367,7 @@ func TestVolumeAppliedToRender(t *testing.T) {
 	}
 	pcm := rampPCM(500, 2, 2)
 	src.sendAudio(0, pcm)
-	want := applyVolume(pcm, zat.S16LE, 50)
+	want := applyVolume(pcm, zat.S16LE, 50, false)
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		if got, _, _, _ := fp.snapshot(); len(got) >= len(want) {
@@ -1355,8 +1376,16 @@ func TestVolumeAppliedToRender(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	got, _, _, _ := fp.snapshot()
-	if !bytes.Equal(got, want) {
-		t.Fatal("rendered PCM not volume-scaled")
+	// The soft-volume render path dithers (session is not bit-perfect), so the
+	// scaled reference is only ±1 LSB exact per sample.
+	if len(got) < len(want) {
+		t.Fatalf("rendered %d bytes, want at least %d", len(got), len(want))
+	}
+	for i := 0; i+2 <= len(want); i += 2 {
+		gap := int(int16(binary.LittleEndian.Uint16(got[i:]))) - int(int16(binary.LittleEndian.Uint16(want[i:])))
+		if gap < -1 || gap > 1 {
+			t.Fatalf("rendered sample %d deviates by %d from volume-scaled reference", i/2, gap)
+		}
 	}
 	if c.Snapshot().Volume != 50 {
 		t.Fatalf("snapshot volume = %d", c.Snapshot().Volume)

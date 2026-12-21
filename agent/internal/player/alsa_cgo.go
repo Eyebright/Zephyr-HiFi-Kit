@@ -38,6 +38,10 @@ type alsaPlayer struct {
 	pack16to32 bool
 	bitPerfect bool
 	detail     string
+	// bufFrames is the real ring-buffer size (frames) ALSA allocated at open,
+	// from snd_pcm_get_params. 0 means no device is open. Only the render
+	// goroutine writes it (during open), so a plain field matches rate.
+	bufFrames int
 	// underruns counts EPIPE recoveries; the status loop reads it from another
 	// goroutine while Write keeps rendering, hence atomic.
 	underruns atomic.Uint64
@@ -74,6 +78,7 @@ func (p *alsaPlayer) OpenBitPerfect(format zat.Format, rate, channels int, devic
 		p.Close()
 	}
 	p.pack24to32, p.pack16to32, p.bitPerfect, p.detail = false, false, false, ""
+	p.bufFrames = 0
 	p.underruns.Store(0)
 	p.frameBytes = format.BytesPerSample() * channels
 	if err := p.openDevice(sf, rate, channels, device); err == nil {
@@ -104,6 +109,11 @@ func (p *alsaPlayer) OpenBitPerfect(format zat.Format, rate, channels int, devic
 func (p *alsaPlayer) BitPerfect() (bool, string) { return p.bitPerfect, p.detail }
 
 func (p *alsaPlayer) Underruns() uint64 { return p.underruns.Load() }
+
+// BufferFrames reports the real ALSA ring buffer (in frames) for the current
+// open, so the setup ack can advertise the device's actual capacity instead of
+// a fixed guess. 0 means nothing is open.
+func (p *alsaPlayer) BufferFrames() int { return p.bufFrames }
 
 // DelayMS reports the last sampled device backlog: frames snd_pcm_writei has
 // accepted but the DAC has not played. See DelayPlayer.
@@ -150,6 +160,7 @@ func (p *alsaPlayer) Open(format zat.Format, rate, channels int, device string) 
 		p.Close()
 	}
 	p.pack24to32, p.pack16to32, p.bitPerfect, p.detail = false, false, false, ""
+	p.bufFrames = 0
 	p.underruns.Store(0)
 	p.frameBytes = format.BytesPerSample() * channels
 	if err := p.openDevice(sf, rate, channels, device); err != nil {
@@ -205,6 +216,7 @@ func (p *alsaPlayer) openDevice(sf C.snd_pcm_format_t, rate, channels int, devic
 	}
 	p.handle = h
 	p.rate = rate
+	p.bufFrames = int(bufSize)
 	p.delayMS.Store(0)
 	return nil
 }
