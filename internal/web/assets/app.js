@@ -1377,7 +1377,7 @@ function playerBarShell() {
     </div>
     <div class="pb-transport-block">
       <div class="player-bar-transport"><button class="btn ghost" id="pb-prev" data-act="queue-prev" aria-label="${appH("m158")}" title="${appH("m158")}" disabled>${icon("chevL", 17)}</button><button class="btn primary pc-play" id="pb-pause" data-act="play-pause" aria-label="${appH("m159")}" title="${appH("m159")}" disabled>${icon("play", 18)}</button><button class="btn ghost" id="pb-next" data-act="queue-next" aria-label="${appH("m160")}" title="${appH("m160")}" disabled>${icon("chevR", 17)}</button></div>
-      <div class="player-bar-seek"><span id="pb-elapsed" class="mono">0:00</span><input id="pb-seek" type="range" min="0" max="0" step="500" value="0" data-change="pb-seek" aria-label="${appH("m162")}" disabled><span id="pb-total" class="mono">0:00</span></div>
+      <div class="player-bar-seek"><span id="pb-elapsed" class="mono">00:00</span><input id="pb-seek" type="range" min="0" max="0" step="500" value="0" data-change="pb-seek" aria-label="${appH("m162")}" disabled><span id="pb-total" class="mono">00:00</span></div>
     </div>
     <div class="pb-aux">
       ${devicePopoverHtml()}
@@ -4033,7 +4033,8 @@ async function alertScan() {
 /* ================= MUSIC LIBRARY ================= */
 function fmtDur(ms) {
   const s = Math.max(0, Math.round((Number(ms) || 0) / 1000));
-  return appN(Math.floor(s / 60), { useGrouping: false }) + ":" + p2(s % 60);
+  const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, sec = s % 60;
+  return h ? p2(h) + ":" + p2(m) + ":" + p2(sec) : p2(Math.floor(s / 60)) + ":" + p2(sec);
 }
 function codecBadge(c) {
   const k = String(c || "").toLowerCase();
@@ -5254,9 +5255,9 @@ function playerShell() {
           <button class="btn danger" id="ply-stop" data-act="play-stop" data-id="${esc(deviceKey)}" title="${appH("m390")}">${icon("stop", 16)}</button>
         </div>
         <div class="ply-seek">
-          <span class="ply-time mono" id="ply-el">0:00</span>
+          <span class="ply-time mono" id="ply-el">00:00</span>
           <input type="range" id="ply-seek" min="0" max="0" step="500" value="0" data-change="ply-seek" disabled>
-          <span class="ply-time mono" id="ply-total">0:00</span>
+          <span class="ply-time mono" id="ply-total">00:00</span>
         </div>
         <div class="ply-controls">
           <div class="ply-src">${devicePopoverHtml("ply")}</div>
@@ -5736,10 +5737,8 @@ function setQueueHTML(host, html) {
   host.innerHTML = html;
 }
 function playerQueueDuration(tracks) {
-  const seconds = Math.floor(tracks.reduce((total, track) => total + (Number.isFinite(track?.duration_ms) ? Math.max(0, track.duration_ms) : 0), 0) / 1000);
-  const hours = Math.floor(seconds / 3600), minutes = Math.floor(seconds / 60) % 60;
-  return hours ? appT("queueDurationHours", { hours: appN(hours), minutes: appN(minutes) })
-    : appT("queueDurationMinutes", { minutes: appN(minutes), seconds: appN(seconds % 60) });
+  const ms = tracks.reduce((total, track) => total + (Number.isFinite(track?.duration_ms) ? Math.max(0, track.duration_ms) : 0), 0);
+  return fmtDur(ms);
 }
 function paintQueueViewport(host, deviceKey, state, connected, center, scrollOnly = false) {
   if (!host) return;

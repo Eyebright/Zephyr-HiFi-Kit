@@ -696,7 +696,7 @@ test("background playback reads selected playback and track metadata, never the 
   assert.match(h.el("pb-cover").innerHTML, /cover-song-a/);
   assert.equal(h.run("S.tracks.length"), 0);
   assert.equal(h.el("pb-title").textContent, "Live title"); assert.equal(h.el("pb-sub").textContent, "Live artist · Live album");
-  assert.equal(h.el("pb-total").textContent, "3:00"); assert.equal(h.el("pb-seek").value, "10000");
+  assert.equal(h.el("pb-total").textContent, "03:00"); assert.equal(h.el("pb-seek").value, "10000");
 });
 
 test("late discovery from an old target cannot replace nodes or the explicit new target", async t => {
@@ -901,7 +901,7 @@ test("focused or dragged ranges and focused terminal select are not overwritten 
   h.el("pb-seek").value = "31000"; h.run("onInput({target: $('#pb-seek')})");
   h.el("pb-volume").value = "31"; h.run("onInput({target: $('#pb-volume')})");
   await h.tick();
-  assert.equal(h.el("pb-seek").value, "31000"); assert.equal(h.el("pb-elapsed").textContent, "0:31");
+  assert.equal(h.el("pb-seek").value, "31000"); assert.equal(h.el("pb-elapsed").textContent, "00:31");
   assert.equal(h.el("pb-volume").value, "31"); assert.equal(h.el("pb-volume-value").textContent, "31");
   assert.deepEqual(h.json("PB.seekContext"), { deviceKey: "a::hw:1", nodeId: "a", track: "song-a", session: "session-a" });
 });
@@ -2076,13 +2076,16 @@ test("console queue heading shows total duration and updates on add remove and c
   const key = deviceKey("a");
   h.queues[key] = { tracks: [{ track_id: "song-a", duration_ms: 720000 }, { track_id: "song-b", duration_ms: 30000 }], position: 0 };
   await h.run("openPlayer('a::hw:1')");
-  assert.equal(h.el("ply-qcnt").textContent, "(12 分 30 秒)");
+  assert.equal(h.el("ply-qcnt").textContent, "(12:30)");
   h.queues[key].tracks.push({ track_id: "song-c", duration_ms: 10770000 });
   await h.tick();
-  assert.equal(h.el("ply-qcnt").textContent, "(3 小时 12 分)");
+  assert.equal(h.el("ply-qcnt").textContent, "(03:12:00)");
+  assert.match(h.el("ply-qlist").innerHTML, /12:00/);
+  assert.match(h.el("ply-qlist").innerHTML, /00:30/);
+  assert.match(h.el("ply-qlist").innerHTML, /02:59:30/);
   h.queues[key].tracks.reverse();
   await h.tick();
-  assert.equal(h.el("ply-qcnt").textContent, "(3 小时 12 分)");
+  assert.equal(h.el("ply-qcnt").textContent, "(03:12:00)");
   h.override = (method, route, body) => {
     if (method === "PUT" && route === "/nodes/a/queue") {
       h.queues[key] = { tracks: body.track_ids.map(id => h.queues[key].tracks.find(t => t.track_id === id)), position: body.position };
@@ -2090,23 +2093,25 @@ test("console queue heading shows total duration and updates on add remove and c
     }
   };
   await h.run("queueRemove('a::hw:1',0)");
-  assert.equal(h.el("ply-qcnt").textContent, "(12 分 30 秒)");
+  assert.equal(h.el("ply-qcnt").textContent, "(12:30)");
   await h.run("queueClear('a::hw:1')");
-  assert.equal(h.el("ply-qcnt").textContent, "(0 分 0 秒)");
+  assert.equal(h.el("ply-qcnt").textContent, "(00:00)");
 });
 
-test("queue duration counts duplicates, handles missing durations and localizes boundaries", async t => {
+test("queue duration counts duplicates, handles missing durations and formats boundaries", async t => {
   const h = harness(t);
   for (const [durations, expected] of [
-    [[], "0 分 0 秒"], [[59999], "0 分 59 秒"], [[60000], "1 分 0 秒"],
-    [[3599999], "59 分 59 秒"], [[3600000], "1 小时 0 分"],
-    [[500, 500], "0 分 1 秒"], [[60000, 60000], "2 分 0 秒"], [[null, -1000, "bad"], "0 分 0 秒"]
+    [[], "00:00"], [[59999], "01:00"], [[60000], "01:00"],
+    [[599000], "09:59"], [[3599999], "01:00:00"], [[3600000], "01:00:00"],
+    [[500, 500], "00:01"], [[60000, 60000], "02:00"], [[null, -1000, "bad"], "00:00"]
   ]) assert.equal(h.run(`playerQueueDuration(${JSON.stringify(durations)}.map(duration_ms=>({track_id:'same',duration_ms})))`), expected);
   h.run("I18n.setPreference('en')");
-  assert.equal(h.run("playerQueueDuration([{duration_ms:11520000}])"), "3 hr 12 min");
-  assert.equal(h.run("playerQueueDuration([{duration_ms:750000}])"), "12 min 30 sec");
+  assert.equal(h.run("playerQueueDuration([{duration_ms:11520000}])"), "03:12:00");
+  assert.equal(h.run("playerQueueDuration([{duration_ms:750000}])"), "12:30");
   h.run("I18n.setPreference('zh-TW')");
-  assert.equal(h.run("playerQueueDuration([{duration_ms:11520000}])"), "3 小時 12 分");
+  assert.equal(h.run("playerQueueDuration([{duration_ms:11520000}])"), "03:12:00");
+  assert.equal(h.run("fmtDur(61000)"), "01:01");
+  assert.equal(h.run("fmtDur(223200000)"), "62:00:00");
 });
 
 test("scrolling a long queued list keeps the total duration heading", async t => {
@@ -2114,13 +2119,13 @@ test("scrolling a long queued list keeps the total duration heading", async t =>
   h.queues[deviceKey("a")] = { tracks: Array.from({ length: 1000 }, (_, i) => ({ track_id: `song-${i}`, duration_ms: 60000 })), position: 0 };
   await h.run("openPlayer('a::hw:1')");
   const host = h.el("ply-qlist");
-  assert.equal(h.el("ply-qcnt").textContent, "(16 小时 40 分)");
+  assert.equal(h.el("ply-qcnt").textContent, "(16:40:00)");
   const writes = host.htmlWrites;
   h.run("PLY.qRowH = 40");
   host.clientHeight = 400; host.scrollTop = 20000;
   h.run("paintQueueViewport(document.getElementById('ply-qlist'),'a::hw:1',S.nodeQueue['a::hw:1'],true,false,true)");
   assert.equal(host.htmlWrites, writes, "a scrolled repaint must not rebuild the rows");
-  assert.equal(h.el("ply-qcnt").textContent, "(16 小时 40 分)", "a scrolled repaint must not rewrite the heading");
+  assert.equal(h.el("ply-qcnt").textContent, "(16:40:00)", "a scrolled repaint must not rewrite the heading");
 });
 
 test("add tracks toggle reflects panel expansion through repaints and language changes", async t => {
@@ -2182,7 +2187,7 @@ test("console handoff lists available targets, confirms replacement and follows 
   assert.equal(h.count("/playback/handoff"), 1);
   assert.equal(h.run("PB.deviceKey"), "b::hw:1"); assert.equal(h.run("PLY.deviceKey"), "b::hw:1");
   assert.equal(h.el("ply-pp").dataset.id, "b::hw:1"); assert.equal(h.el("ply-title").innerHTML, "Moved A");
-  assert.equal(h.el("ply-qcnt").textContent, "(0 min 0 sec)"); assert.equal(h.run("PLY.handoffOpen"), false);
+  assert.equal(h.el("ply-qcnt").textContent, "(00:00)"); assert.equal(h.run("PLY.handoffOpen"), false);
   assert.deepEqual(h.json("S.nodeQueue['b::hw:1'].tracks.map(function (tr) { return tr.track_id; })"), ["song-a", "song-b"]);
   assert.equal(h.queues["a::hw:1"].tracks.length, 2, "successful handoff must preserve the source queue");
   assert.equal(h.queues["a::hw:1"].mode, "shuffle");

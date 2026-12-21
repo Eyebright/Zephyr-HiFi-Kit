@@ -269,7 +269,7 @@ test("the library track list and the album page build rows from one component", 
   const libGone = h.run(`lbTrackRow({track: ${JSON.stringify(gone)}}, 3)`);
   assert.match(lib, /^<div class="q-row">/);
   assert.match(lib, /<span class="q-idx mono">3<\/span>/);
-  assert.match(lib, /<span class="q-sub txt-faint">flac · 88\.2 kHz · 1:01<\/span>/);
+  assert.match(lib, /<span class="q-sub txt-faint">flac · 88\.2 kHz · 01:01<\/span>/);
   assert.doesNotMatch(lib, /24 bit/);
   assert.equal((lib.match(/<button/g) || []).length, 2);
   assert.match(libGone, /^<div class="q-row is-missing">/);
@@ -282,7 +282,7 @@ test("the library track list and the album page build rows from one component", 
   assert.equal(rows.length, 2);
   assert.match(rows[0], /^<div class="q-row" data-act="album-track-play" data-id="t1">/);
   assert.match(rows[0], /<span class="q-idx mono">7<\/span>/);
-  assert.match(rows[0], /<span class="q-sub txt-faint">flac · 88\.2 kHz · 1:01<\/span>/);
+  assert.match(rows[0], /<span class="q-sub txt-faint">flac · 88\.2 kHz · 01:01<\/span>/);
   // 曲库行有两个操作（加入播放列表 + 推送播放），专辑行必须同源，不能再少一个入口。
   assert.equal((rows[0].match(/<button/g) || []).length, (lib.match(/<button/g) || []).length, "专辑行与曲库行的操作数一致");
   assert.match(rows[0], /data-act="album-track-pl"/, "专辑行要有加入播放列表");
