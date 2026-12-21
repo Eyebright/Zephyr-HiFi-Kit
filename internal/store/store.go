@@ -67,6 +67,7 @@ func (s *Store) additiveMigrate() error {
 	cols := []col{
 		// nodes: management + licensing + OS-update + console fields (FR-3/4/6).
 		{"nodes", "build_flavor", "TEXT NOT NULL DEFAULT ''"},
+		{"nodes", "upgrade_format", "TEXT NOT NULL DEFAULT ''"},
 		{"nodes", "note", "TEXT NOT NULL DEFAULT ''"},
 		{"nodes", "ip", "TEXT NOT NULL DEFAULT ''"},
 		{"nodes", "authorized", "INTEGER NOT NULL DEFAULT 0"},
@@ -97,7 +98,7 @@ func (s *Store) additiveMigrate() error {
 		// nodes: the ZAT transport a terminal last reached the source with (3b).
 		{"nodes", "zat_tls_mode", "TEXT NOT NULL DEFAULT ''"},
 		// update_nodes: the machine-readable agent-upgrade stage the last command
-		// reached (download|verify|dpkg|restart), surfaced on fleet rows (T23①).
+		// reached (download|verify|install|dpkg|restart), surfaced on fleet rows (T23①).
 		{"update_nodes", "stage", "TEXT NOT NULL DEFAULT ''"},
 		// alerts: lifecycle status + ack/resolve timestamps (FR-7.1).
 		{"alerts", "kind", "TEXT NOT NULL DEFAULT ''"},
@@ -628,6 +629,7 @@ CREATE TABLE IF NOT EXISTS nodes (
   bom_version      INTEGER,
   agent_version    TEXT,
   build_flavor     TEXT NOT NULL DEFAULT '',
+  upgrade_format   TEXT NOT NULL DEFAULT '',
   playing          INTEGER NOT NULL DEFAULT 0,
   active_proto     TEXT,
   dac_holder_pid   INTEGER,

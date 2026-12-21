@@ -701,6 +701,7 @@ func (c *Core) Heartbeat(ctx context.Context) error {
 		DacHolderPID: pid, DacHolderProcess: holderProcess,
 		CPU: m.CPUPercent, MemMB: m.MemUsedMB, TempC: m.TempC,
 		AgentCPU: m.ProcCPUPercent, AgentMemMB: m.ProcMemMB,
+		UpgradeFormat: c.cmdExec.UpgradeFormat(),
 	})
 	if err != nil {
 		return err

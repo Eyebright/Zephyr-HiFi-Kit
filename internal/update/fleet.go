@@ -29,6 +29,8 @@ var fleetArchs = map[string]bool{"amd64": true, "arm64": true, "armhf": true}
 const (
 	FlavorManagement = "management"
 	FlavorAudio      = "audio"
+	FormatDeb        = "deb"
+	FormatTarGz      = "tar.gz"
 )
 
 // debName keeps the historical management filename and adds an explicit audio
@@ -38,6 +40,25 @@ func debName(version, arch, flavor string) string {
 		return fmt.Sprintf("hifihub-agent_%s_%s_audio.deb", version, arch)
 	}
 	return fmt.Sprintf("hifihub-agent_%s_%s.deb", version, arch)
+}
+
+// tarGzName mirrors debName for non-Debian systemd terminals that install the
+// static tar.gz package under /usr/local/bin.
+func tarGzName(version, arch, flavor string) string {
+	if flavor == FlavorAudio {
+		return fmt.Sprintf("hifihub-agent_%s_linux_%s_audio.tar.gz", version, arch)
+	}
+	return fmt.Sprintf("hifihub-agent_%s_linux_%s.tar.gz", version, arch)
+}
+
+// agentPackageName picks the /dl/ filename for a node. Empty or deb means the
+// historical deb path; only an explicitly reported tar.gz capability selects the
+// non-Debian package, so legacy agents keep upgrading unchanged.
+func agentPackageName(version, arch, flavor, format string) string {
+	if format == FormatTarGz {
+		return tarGzName(version, arch, flavor)
+	}
+	return debName(version, arch, flavor)
 }
 
 // FleetStatus computes the convergence snapshot without issuing commands.
@@ -81,7 +102,7 @@ func (s *Service) fleetTick(ctx context.Context, dryRun, force bool) FleetReport
 		// changed state since the last pass does not carry a stale stage or version.
 		row.Stage = ""
 		row.AvailableVersion = ""
-		deb := debName(target, n.Arch, n.BuildFlavor)
+		pkg := agentPackageName(target, n.Arch, n.BuildFlavor, n.UpgradeFormat)
 		switch {
 		case n.Status != domain.NodeOnline:
 			row.State = "offline"
@@ -114,12 +135,12 @@ func (s *Service) fleetTick(ctx context.Context, dryRun, force bool) FleetReport
 		case !fleetArchs[n.Arch]:
 			row.State = "unsupported"
 			row.Detail = "架构 " + n.Arch + " 不在自动更新范围（安卓经 APK 升级）"
-		case sums[deb] == "":
+		case sums[pkg] == "":
 			row.State = "unsupported"
 			if n.BuildFlavor == FlavorAudio {
-				row.Detail = "服务端分发缺少音频包 " + deb + "，请导入对应版本的音频终端包"
+				row.Detail = "服务端分发缺少音频包 " + pkg + "，请导入对应版本的音频终端包"
 			} else {
-				row.Detail = "服务端 /dl/ 缺少 " + deb + "，请先自升级或补齐分发包"
+				row.Detail = "服务端 /dl/ 缺少 " + pkg + "，请先自升级或补齐分发包"
 			}
 		case n.Playing && n.PlayProtect:
 			row.State = "waiting_idle"
@@ -187,9 +208,9 @@ func (s *Service) fleetTick(ctx context.Context, dryRun, force bool) FleetReport
 		if err != nil {
 			continue
 		}
-		deb := debName(target, n.Arch, n.BuildFlavor)
+		pkg := agentPackageName(target, n.Arch, n.BuildFlavor, n.UpgradeFormat)
 		cmd, err := s.cmds.Create(n.NodeID, domain.CommandAgentUpgrade, domain.CommandParams{
-			Version: target, Arch: n.Arch, SHA256: sums[deb], URL: "/dl/" + deb,
+			Version: target, Arch: n.Arch, SHA256: sums[pkg], URL: "/dl/" + pkg,
 		})
 		if err != nil {
 			r.State = "pending"

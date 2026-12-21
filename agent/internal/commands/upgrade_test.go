@@ -16,10 +16,14 @@ import (
 type fakeRunner struct {
 	calls [][]string
 	err   error
+	fn    func(name string, args []string) error
 }
 
 func (f *fakeRunner) Run(_ context.Context, name string, args ...string) (string, error) {
 	f.calls = append(f.calls, append([]string{name}, args...))
+	if f.fn != nil {
+		return "fake-output", f.fn(name, args)
+	}
 	return "fake-output", f.err
 }
 

@@ -297,6 +297,33 @@ func TestOfflineTransportAndAuthorizationChanges(t *testing.T) {
 	}
 }
 
+func TestHeartbeatPersistsUpgradeFormat(t *testing.T) {
+	s := newSvc(t)
+	n, _ := registeredNode(t, s, "192.168.1.31")
+	if _, err := s.Heartbeat(n.NodeID, Heartbeat{AgentVersion: "1", UpgradeFormat: "tar.gz"}, n.IP); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Get(n.NodeID)
+	if err != nil || got.UpgradeFormat != "tar.gz" {
+		t.Fatalf("upgrade format after heartbeat = %q (%v)", got.UpgradeFormat, err)
+	}
+	// A legacy agent that omits upgrade_format must not clear what was reported.
+	if _, err := s.Heartbeat(n.NodeID, Heartbeat{AgentVersion: "1"}, n.IP); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = s.Get(n.NodeID)
+	if got.UpgradeFormat != "tar.gz" {
+		t.Fatalf("empty heartbeat cleared upgrade format: %q", got.UpgradeFormat)
+	}
+	if _, err := s.Heartbeat(n.NodeID, Heartbeat{AgentVersion: "2", UpgradeFormat: "deb"}, n.IP); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = s.Get(n.NodeID)
+	if got.UpgradeFormat != "deb" {
+		t.Fatalf("upgrade format change not applied: %q", got.UpgradeFormat)
+	}
+}
+
 func TestReachableAddress(t *testing.T) {
 	for _, usable := range []string{"192.168.1.31", "10.0.0.5", "203.0.113.9", "fd00::1", "fe80::1%eth0"} {
 		if !reachableAddress(usable) {

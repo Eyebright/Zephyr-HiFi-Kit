@@ -11,17 +11,17 @@ import (
 // ensureDistPackage fills a missing /dl/ terminal package by downloading the
 // matching release asset from the feed. Integrity chain: the feed-published
 // digest (when present), the release-level SHA256SUMS over the downloaded
-// asset, and — for audio bundles — the bundle's own SHA256SUMS over the
-// extracted agent tree. The deb is then registered in the distribution
-// SHA256SUMS so fleet convergence and the /dl/ handler see the same bytes.
-func (s *Service) ensureDistPackage(ctx context.Context, version, arch, flavor string) (string, error) {
+// asset, and — for terminal bundles — the bundle's own SHA256SUMS over the
+// extracted agent tree. The selected deb or tar.gz is then registered in the
+// distribution SHA256SUMS so fleet convergence and the /dl/ handler see the same bytes.
+func (s *Service) ensureDistPackage(ctx context.Context, version, arch, flavor, format string) (string, error) {
 	if s.opt.DistDir == "" {
 		return "", fmt.Errorf("未配置终端分发目录")
 	}
 	s.distMu.Lock()
 	defer s.distMu.Unlock()
-	deb := debName(version, arch, flavor)
-	if sum := readDistSums(s.opt.DistDir)[deb]; sum != "" {
+	pkg := agentPackageName(version, arch, flavor, format)
+	if sum := readDistSums(s.opt.DistDir)[pkg]; sum != "" {
 		return sum, nil
 	}
 	rel, err := s.feed.Latest(ctx)
@@ -32,8 +32,17 @@ func (s *Service) ensureDistPackage(ctx context.Context, version, arch, flavor s
 		return "", fmt.Errorf("更新源最新版本 %s 与目标版本 %s 不一致，请先升级服务端", rel.Version(), version)
 	}
 	assetName := fmt.Sprintf("Zephyr-HiFi-Kit-terminal-%s-linux-%s.deb", version, arch)
-	if flavor == FlavorAudio {
+	rootName := ""
+	switch {
+	case format == FormatTarGz && flavor == FlavorAudio:
 		assetName = fmt.Sprintf("Zephyr-HiFi-Kit-terminal-%s-audio-%s.tar.gz", version, arch)
+		rootName = strings.TrimSuffix(assetName, ".tar.gz")
+	case format == FormatTarGz:
+		assetName = fmt.Sprintf("Zephyr-HiFi-Kit-terminal-%s-linux.tar.gz", version)
+		rootName = strings.TrimSuffix(assetName, ".tar.gz")
+	case flavor == FlavorAudio:
+		assetName = fmt.Sprintf("Zephyr-HiFi-Kit-terminal-%s-audio-%s.tar.gz", version, arch)
+		rootName = strings.TrimSuffix(assetName, ".tar.gz")
 	}
 	asset, ok := rel.Asset(assetName)
 	if !ok {
@@ -63,32 +72,38 @@ func (s *Service) ensureDistPackage(ctx context.Context, version, arch, flavor s
 		return "", err
 	}
 	src := assetPath
-	if flavor == FlavorAudio {
-		extractDir := filepath.Join(stage, fmt.Sprintf("terminal-%s-audio-%s", version, arch))
+	if rootName != "" {
+		extractDir := filepath.Join(stage, fmt.Sprintf("terminal-%s-%s-%s", version, flavor, arch))
 		if err := os.RemoveAll(extractDir); err != nil {
 			return "", err
 		}
 		if err := extractTarGz(assetPath, extractDir); err != nil {
 			return "", err
 		}
-		root := filepath.Join(extractDir, fmt.Sprintf("Zephyr-HiFi-Kit-terminal-%s-audio-%s", version, arch))
-		agentDir := filepath.Join(root, "agent")
+		agentDir := filepath.Join(extractDir, rootName, "agent")
 		if err := verifySums(agentDir, filepath.Join(agentDir, "SHA256SUMS")); err != nil {
 			return "", err
 		}
-		src = filepath.Join(agentDir, fmt.Sprintf("hifihub-agent_%s_%s.deb", version, arch))
+		// Audio bundles carry the plain internal deb name; the _audio suffix is
+		// applied only to the /dl/ copy, matching import-audio-dist.sh. The audio
+		// tar.gz already uses its suffixed name inside the bundle.
+		srcName := pkg
+		if format != FormatTarGz && flavor == FlavorAudio {
+			srcName = debName(version, arch, FlavorManagement)
+		}
+		src = filepath.Join(agentDir, srcName)
 	}
-	debSum, err := fileSHA256(src)
+	pkgSum, err := fileSHA256(src)
 	if err != nil {
 		return "", err
 	}
-	if err := copyFile(src, filepath.Join(s.opt.DistDir, deb), 0o644); err != nil {
+	if err := copyFile(src, filepath.Join(s.opt.DistDir, pkg), 0o644); err != nil {
 		return "", err
 	}
-	if err := upsertDistSum(s.opt.DistDir, deb, debSum); err != nil {
+	if err := upsertDistSum(s.opt.DistDir, pkg, pkgSum); err != nil {
 		return "", err
 	}
-	return debSum, nil
+	return pkgSum, nil
 }
 
 // verifyReleaseSum checks one downloaded asset against the release-level

@@ -624,7 +624,7 @@ test("the fleet table tags each in-flight row with its upgrade stage", () => {
       {node_id:'n3',current:'0.99',target:'0.99',state:'converged',attempts:0}]};
     paintUpdateFleet()`);
   const html = h.elements.get("#upd-fleet").innerHTML;
-  for (const [stage, label] of [["download", "下载中"], ["verify", "校验中"], ["dpkg", "安装中"], ["restart", "重启中"]]) {
+  for (const [stage, label] of [["download", "下载中"], ["verify", "校验中"], ["dpkg", "安装中"], ["install", "安装中"], ["restart", "重启中"]]) {
     assert.equal(h.run(`fleetStageBadge(${JSON.stringify(stage)})`), `<span class="badge ${stage === "restart" ? "warn" : "info"}">${label}</span>`);
   }
   // An unrecognized stage is never leaked as a raw machine token; a converged row has none.

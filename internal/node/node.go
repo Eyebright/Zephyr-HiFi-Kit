@@ -234,6 +234,7 @@ type RegisterRequest struct {
 type Heartbeat struct {
 	AgentVersion     string  `json:"agent_version"`
 	BuildFlavor      string  `json:"build_flavor"`
+	UpgradeFormat    string  `json:"upgrade_format"`
 	BomID            string  `json:"bom_id"`
 	BomVersion       int     `json:"bom_version"`
 	Playing          bool    `json:"playing"`
@@ -435,10 +436,10 @@ func newSecret() (string, error) {
 
 const insertNodeSQL = `INSERT INTO nodes
 	(node_id,alias,node_group,tags,arch,distro,kernel,status,last_seen,bom_id,bom_version,
-	 agent_version,build_flavor,playing,active_proto,dac_holder_pid,cert_fingerprint,registered_at,
+	 agent_version,build_flavor,upgrade_format,playing,active_proto,dac_holder_pid,cert_fingerprint,registered_at,
 	 note,ip,authorized,authorized_at,play_protect,auto_os_update,os_window,offline_after,
 	 dac_arbitration,dac_device,secret,secret_hash,zat_tls_mode,kind)
-	VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'agent')`
+	VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'agent')`
 
 func (s *Service) insertNode(n domain.Node) error {
 	if err := insertNode(s.db, n); err != nil {
@@ -474,7 +475,7 @@ func insertNode(db sqlExecutor, n domain.Node) error {
 	}
 	_, err := db.Exec(insertNodeSQL,
 		n.NodeID, n.Alias, n.Group, store.ToJSON(n.Tags), n.Arch, n.Distro, n.Kernel,
-		n.Status, n.LastSeen, n.BomID, n.BomVersion, n.AgentVersion, n.BuildFlavor, boolInt(n.Playing),
+		n.Status, n.LastSeen, n.BomID, n.BomVersion, n.AgentVersion, n.BuildFlavor, n.UpgradeFormat, boolInt(n.Playing),
 		n.ActiveProto, n.DacHolderPID, n.CertFingerprint, n.RegisteredAt,
 		n.Note, n.IP, boolInt(n.Authorized), n.AuthorizedAt, boolInt(n.PlayProtect),
 		boolInt(n.AutoOSUpdate), n.OSWindow, n.OfflineAfter, n.DacArbitration, n.DacDevice, n.Secret, secretHash, n.ZATTLSMode)
@@ -535,16 +536,18 @@ func (s *Service) Heartbeat(nodeID string, hb Heartbeat, peerIP string) (Heartbe
 	if reachableAddress(peerIP) {
 		stored = peerIP
 	}
-	// Older agents omit build_flavor; keep the last reported value instead of
-	// clearing it on every heartbeat.
+	// Older agents omit build_flavor/upgrade_format; keep the last reported value
+	// instead of clearing it on every heartbeat.
 	now := time.Now().Unix()
 	n, err := s.updateNode(nodeID, false, func(tx *sql.Tx, _ domain.Node) (bool, error) {
 		_, err := tx.Exec(`UPDATE nodes SET status=?,last_seen=?,agent_version=?,
 		build_flavor=CASE WHEN ? <> '' THEN ? ELSE build_flavor END,
+		upgrade_format=CASE WHEN ? <> '' THEN ? ELSE upgrade_format END,
 		ip=CASE WHEN ? <> '' THEN ? WHEN COALESCE(ip,'')='' THEN ? ELSE ip END,
 		bom_id=?,bom_version=?,playing=?,active_proto=?,dac_holder_pid=?,dac_holder_process=?,
 		cpu=?,mem_mb=?,temp_c=?,agent_cpu=?,agent_mem_mb=? WHERE node_id=?`,
 			domain.NodeOnline, now, hb.AgentVersion, hb.BuildFlavor, hb.BuildFlavor,
+			hb.UpgradeFormat, hb.UpgradeFormat,
 			stored, stored, fallback,
 			hb.BomID, hb.BomVersion,
 			boolInt(hb.Playing), hb.ActiveProto, hb.DacHolderPID, hb.DacHolderProcess,
@@ -645,7 +648,8 @@ func installedApps(db interface {
 
 const nodeCols = `node_id,COALESCE(alias,''),COALESCE(node_group,''),COALESCE(tags,'[]'),
 	COALESCE(arch,''),COALESCE(distro,''),COALESCE(kernel,''),status,COALESCE(last_seen,0),
-	COALESCE(bom_id,''),COALESCE(bom_version,0),COALESCE(agent_version,''),COALESCE(build_flavor,''),playing,
+	COALESCE(bom_id,''),COALESCE(bom_version,0),COALESCE(agent_version,''),COALESCE(build_flavor,''),
+	COALESCE(upgrade_format,''),playing,
 	COALESCE(active_proto,''),COALESCE(dac_holder_pid,0),COALESCE(cert_fingerprint,''),registered_at,
 	COALESCE(note,''),COALESCE(ip,''),authorized,COALESCE(authorized_at,0),play_protect,
 	auto_os_update,COALESCE(os_window,'23:00–07:00'),COALESCE(offline_after,90),
@@ -658,7 +662,7 @@ func scanNode(row interface{ Scan(...any) error }) (domain.Node, error) {
 	var tags string
 	var playing, authorized, playProtect, autoOS int
 	err := row.Scan(&n.NodeID, &n.Alias, &n.Group, &tags, &n.Arch, &n.Distro, &n.Kernel,
-		&n.Status, &n.LastSeen, &n.BomID, &n.BomVersion, &n.AgentVersion, &n.BuildFlavor, &playing,
+		&n.Status, &n.LastSeen, &n.BomID, &n.BomVersion, &n.AgentVersion, &n.BuildFlavor, &n.UpgradeFormat, &playing,
 		&n.ActiveProto, &n.DacHolderPID, &n.CertFingerprint, &n.RegisteredAt,
 		&n.Note, &n.IP, &authorized, &n.AuthorizedAt, &playProtect, &autoOS,
 		&n.OSWindow, &n.OfflineAfter, &n.DacArbitration, &n.DacDevice, &n.Secret,

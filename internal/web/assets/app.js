@@ -3384,11 +3384,12 @@ const FLEET_STATE_ZH = {
   // confirms it in-app, so convergence reports an await rather than an upgrade step.
   get await_confirm() { return [appT("m1027"), "gold"]; }
 };
-// The four agent-upgrade steps carried on NodeUpdateState.stage. Only shown while a
+// The five agent-upgrade steps carried on NodeUpdateState.stage. Only shown while a
 // command is in flight, so a converged row stays a single badge.
 const FLEET_STAGE_ZH = {
   get download() { return [appT("m1023"), "info"]; }, get verify() { return [appT("m1024"), "info"]; },
-  get dpkg() { return [appT("m1025"), "info"]; }, get restart() { return [appT("m1026"), "warn"]; }
+  get dpkg() { return [appT("m1025"), "info"]; }, get install() { return [appT("m1025"), "info"]; },
+  get restart() { return [appT("m1026"), "warn"]; }
 };
 function updStateBadge(st) {
   const s = st && st.state;

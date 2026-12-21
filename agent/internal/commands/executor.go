@@ -47,6 +47,9 @@ type Executor struct {
 	currentVersion string
 	dataDir        string
 	download       func(ctx context.Context, urlPath, dest string) (string, error)
+	// Non-Debian tar.gz install targets (overridable in tests).
+	agentBinPath  string
+	agentUnitPath string
 
 	// apt-source / apt-install filesystem targets (overridable in tests).
 	aptKeyringDir string
@@ -224,8 +227,8 @@ func (e *Executor) osUpgrade(ctx context.Context, packages []string) serverclien
 }
 
 // UpgradeData is the agent-upgrade result payload. Stage names the pipeline step the
-// upgrade reached (or failed in) as a machine-readable token — download, verify, dpkg
-// or restart — so the server and console can classify a failure without scraping the
+// upgrade reached (or failed in) as a machine-readable token — download, verify, install,
+// dpkg or restart — so the server and console can classify a failure without scraping the
 // human log. It is empty for a command rejected before any transfer began.
 type UpgradeData struct {
 	Version   string `json:"version"`
@@ -239,14 +242,17 @@ type UpgradeData struct {
 const (
 	StageDownload = "download"
 	StageVerify   = "verify"
+	StageInstall  = "install"
 	StageDpkg     = "dpkg"
 	StageRestart  = "restart"
 )
 
-// agentUpgrade installs the exact signed-chain agent deb the server pinned,
-// verifies its sha256 before dpkg touches it, and lets the deb's postinst restart
-// the unit. It is idempotent by version so the post-restart re-poll of a still
-// pending command reports success instead of reinstalling in a loop.
+// agentUpgrade installs the exact agent package the server pinned, verifies its
+// sha256 before applying it, and restarts the agent service. Debian systems use
+// dpkg on the deb; other systemd systems unpack the static tar.gz into
+// /usr/local/bin and /etc/systemd/system. It is idempotent by version so the
+// post-restart re-poll of a still pending command reports success instead of
+// reinstalling in a loop.
 func (e *Executor) agentUpgrade(ctx context.Context, p serverclient.CommandParams) serverclient.CommandResult {
 	var log strings.Builder
 	// curStage tracks the furthest step entered, so every failure reports the stage
@@ -279,10 +285,15 @@ func (e *Executor) agentUpgrade(ctx context.Context, p serverclient.CommandParam
 		return fail("终端未配置下载通道，无法自升级")
 	}
 	name := filepath.Base(p.URL)
-	if !strings.HasSuffix(name, ".deb") || strings.Contains(name, "..") {
+	isTarGz := strings.HasSuffix(name, ".tar.gz")
+	if (!strings.HasSuffix(name, ".deb") && !isTarGz) || strings.Contains(name, "..") {
 		return fail(fmt.Sprintf("非法的分发文件名 %q", name))
 	}
-	if _, err := e.lookup("dpkg"); err != nil {
+	if isTarGz {
+		if _, err := e.lookup("systemctl"); err != nil {
+			return fail("此系统未安装 systemctl（非 systemd），暂不支持 Agent 的 tar.gz 自升级。")
+		}
+	} else if _, err := e.lookup("dpkg"); err != nil {
 		return fail("此系统未安装 dpkg（非 Debian 系），暂不支持 Agent 的 deb 自升级。")
 	}
 	dir := e.dataDir
@@ -304,6 +315,15 @@ func (e *Executor) agentUpgrade(ctx context.Context, p serverclient.CommandParam
 		return fail(fmt.Sprintf("SHA256 校验失败: got %s want %s", got, p.SHA256))
 	}
 	log.WriteString("sha256 校验通过: " + got + "\n")
+	if isTarGz {
+		if err := e.installTarGzAgent(uctx, dest, dir, &log, &curStage); err != nil {
+			return fail(err.Error())
+		}
+		log.WriteString("安装完成，已重启终端服务以加载新版本。\n")
+		return serverclient.CommandResult{Status: "ok", Log: log.String(),
+			Data: UpgradeData{Version: p.Version, Arch: p.Arch, SHA256: got,
+				Installed: true, Stage: curStage}}
+	}
 	// Detach dpkg into a transient scope: the deb postinst restarts this very
 	// unit, so a same-cgroup install would be killed mid-transaction.
 	// Keep modified agent.env instead of prompting: unattended upgrades have no

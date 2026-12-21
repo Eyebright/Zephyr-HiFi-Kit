@@ -139,21 +139,22 @@ const (
 
 // Node is a registered terminal (FR-4).
 type Node struct {
-	NodeID       string   `json:"node_id"`
-	Alias        string   `json:"alias"`
-	Group        string   `json:"group"`
-	Tags         []string `json:"tags"`
-	Arch         string   `json:"arch"` // amd64|arm64|armhf|armv7hf|android
-	Distro       string   `json:"distro"`
-	Kernel       string   `json:"kernel"`
-	Status       string   `json:"status"` // online|offline|unknown
-	LastSeen     int64    `json:"last_seen"`
-	BomID        string   `json:"bom_id"`
-	BomVersion   int      `json:"bom_version"`
-	AgentVersion string   `json:"agent_version"`
-	BuildFlavor  string   `json:"build_flavor,omitempty"`
-	Playing      bool     `json:"playing"`
-	ActiveProto  string   `json:"active_proto"`
+	NodeID        string   `json:"node_id"`
+	Alias         string   `json:"alias"`
+	Group         string   `json:"group"`
+	Tags          []string `json:"tags"`
+	Arch          string   `json:"arch"` // amd64|arm64|armhf|armv7hf|android
+	Distro        string   `json:"distro"`
+	Kernel        string   `json:"kernel"`
+	Status        string   `json:"status"` // online|offline|unknown
+	LastSeen      int64    `json:"last_seen"`
+	BomID         string   `json:"bom_id"`
+	BomVersion    int      `json:"bom_version"`
+	AgentVersion  string   `json:"agent_version"`
+	BuildFlavor   string   `json:"build_flavor,omitempty"`
+	UpgradeFormat string   `json:"upgrade_format,omitempty"` // deb|tar.gz; empty means legacy deb
+	Playing       bool     `json:"playing"`
+	ActiveProto   string   `json:"active_proto"`
 	// ZATTLSMode is the transport the terminal last reached the audio source with:
 	// "tls", "plain" (it can encrypt but this session did not) or "unsupported"
 	// (an agent that predates the transport). Empty means it never connected.
@@ -480,7 +481,7 @@ type NodeUpdateState struct {
 	CommandID   string `json:"command_id,omitempty"`
 	Detail      string `json:"detail,omitempty"`
 	// Stage is the machine-readable agent-upgrade step the last command reached (or
-	// failed in): download|verify|dpkg|restart. Empty until a result is reported.
+	// failed in): download|verify|install|dpkg|restart. Empty until a result is reported.
 	Stage string `json:"stage,omitempty"`
 	// AvailableVersion is set for Android terminals that auto-converge never drives:
 	// the newest APK the operator has published, when it is ahead of the version the

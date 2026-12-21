@@ -619,7 +619,7 @@ Linux 终端首批支持矩阵如下。管理包与音频包必须使用本机�
 
 安装脚本先检测 `dpkg`、`dpkg-deb`、`apt-get` 与 systemd：四者齐全时走原有 Debian/Ubuntu 路径，在写入系统和安装 deb 前检查发行版、版本、架构、dpkg/apt 与 systemd；音频包还会核对 ALSA 运行库、`/dev/snd` 和输出设备，`aplay` 只作为可选排障工具检查。非 Debian/Ubuntu 同源的发行版或不支持的包架构会终止；`ID_LIKE=debian`/`ubuntu` 的同源衍生版（如 Armbian）与已认识但未列入矩阵的版本会警告后继续。检测到 `/dev/snd` 时优先下载 `hifihub-agent_<版本>_<架构>_audio.deb`，服务端未提供音频包则回退管理包并警告。预检不会代替依赖安装，也不会自动升级系统或重启终端。
 
-未检测到完整 dpkg/apt 时走非 Debian systemd 路径：架构按 `x86_64→amd64`、`aarch64→arm64`、`armv7l→armhf` 映射，要求 systemd 与 `tar`，使用 `curl`（缺失时回退 `wget`）；`--deb` 在该路径明确拒绝。脚本下载 `hifihub-agent_<版本>_linux_<架构>.tar.gz`，检测到 `/dev/snd` 时优先尝试 `hifihub-agent_<版本>_linux_<架构>_audio.tar.gz` 并在服务端未提供时回退管理 tar.gz；服务端提供 `SHA256SUMS` 时按其中对应条目校验，缺条目或未提供时警告，校验不匹配则终止。包内 `hifihub-agent` 安装到 `/usr/local/bin/hifihub-agent`（0755），写入 `/etc/systemd/system/hifihub-agent.service`（`ExecStart=/usr/local/bin/hifihub-agent`、`EnvironmentFile=-/etc/hifihub/agent.env`、`SupplementaryGroups=audio`），并沿用既有逻辑写入 `/etc/hifihub/agent.env`（0600，保留无关键），随后执行 `systemctl daemon-reload`、`enable --now` 与 `restart`。没有可用的 systemd 时脚本报错说明暂不支持其他服务管理器；安装末尾按实际二进制路径与服务名输出提示，缺少 `hostname` 时用 `uname -n`，缺少 `journalctl` 时给出替代日志提示。非 Debian 路径不安装系统包依赖，也不自动升级系统；目录应用安装与 Agent 的 deb 自升级不可用，心跳、注册、本地控制台、`systemctl`/`journalctl` 操作与音频播放仍可用（音频包需系统已有 `libasound.so.2`）。
+未检测到完整 dpkg/apt 时走非 Debian systemd 路径：架构按 `x86_64→amd64`、`aarch64→arm64`、`armv7l→armhf` 映射，要求 systemd 与 `tar`，使用 `curl`（缺失时回退 `wget`）；`--deb` 在该路径明确拒绝。脚本下载 `hifihub-agent_<版本>_linux_<架构>.tar.gz`，检测到 `/dev/snd` 时优先尝试 `hifihub-agent_<版本>_linux_<架构>_audio.tar.gz` 并在服务端未提供时回退管理 tar.gz；服务端提供 `SHA256SUMS` 时按其中对应条目校验，缺条目或未提供时警告，校验不匹配则终止。包内 `hifihub-agent` 安装到 `/usr/local/bin/hifihub-agent`（0755），写入 `/etc/systemd/system/hifihub-agent.service`（`ExecStart=/usr/local/bin/hifihub-agent`、`EnvironmentFile=-/etc/hifihub/agent.env`、`SupplementaryGroups=audio`），并沿用既有逻辑写入 `/etc/hifihub/agent.env`（0600，保留无关键），随后执行 `systemctl daemon-reload`、`enable --now` 与 `restart`。没有可用的 systemd 时脚本报错说明暂不支持其他服务管理器；安装末尾按实际二进制路径与服务名输出提示，缺少 `hostname` 时用 `uname -n`，缺少 `journalctl` 时给出替代日志提示。非 Debian 路径不安装系统包依赖，也不自动升级系统；目录应用安装不可用，Agent 自升级改走 tar.gz（由 Agent 心跳上报 `upgrade_format=tar.gz`，服务端据此下发对应 tar.gz），心跳、注册、本地控制台、`systemctl`/`journalctl` 操作与音频播放仍可用（音频包需系统已有 `libasound.so.2`）。
 
 安装后打开终端本地控制台，在「系统信息 → 兼容性检测」查看逐项 `通过 / 警告 / 不通过` 结果，并可重新检测；ALSA 输出设备与 DAC 占用也集中在该页。非 Debian 终端会在发行版与包管理项显示警告，但不会据此阻断安装或运行。兼容性通过只表示环境检查通过，实际格式、采样率、位深和出声仍须用 DAC 验证。
 
@@ -665,12 +665,12 @@ amd64 改用 `hifihub-agent_1.02_amd64.deb`，armhf 改用 `hifihub-agent_1.02_a
 
 ### 6.3 Agent 版本检测与直接升级
 
-Agent 每次心跳都会上报版本、架构和构建类型（`audio` 或 `management`）。音频设备列表与详情会显示“当前版本 → 服务端目标版本”和构建类型；版本不一致时可直接点击“升级 Agent”或选择多台后批量升级。
+Agent 每次心跳都会上报版本、架构、构建类型（`audio` 或 `management`）与可用的自升级包格式（`upgrade_format`：有 dpkg 为 `deb`，仅有 systemd 为 `tar.gz`）。音频设备列表与详情会显示“当前版本 → 服务端目标版本”和构建类型；版本不一致时可直接点击“升级 Agent”或选择多台后批量升级。
 
-- 服务端按构建类型选择 deb 安装包：管理版为 `/dl/hifihub-agent_<版本>_<架构>.deb`，音频版为 `/dl/hifihub-agent_<版本>_<架构>_audio.deb`，不会把音频终端静默换成管理版；同一服务端分发目录也提供非 Debian 终端使用的 `hifihub-agent_<版本>_linux_<架构>.tar.gz` 与 `_audio.tar.gz`。
-- 升级命令携带 SHA256，终端下载后校验再 dpkg 安装并重启（仅 Debian/Ubuntu）；播放中的终端会等待空闲，播放保护不被绕过。
-- 升级保留 `/etc/hifihub/agent.env` 与注册信息；失败会显示原因，可重试或继续用 `dpkg -i` 手动安装。
-- 非 Debian 终端没有 dpkg 时，Agent 的 deb 自升级会返回明确错误（“此系统未安装 dpkg（非 Debian 系），暂不支持 Agent 的 deb 自升级。”），不会下载或执行 dpkg；请用新版本官方安装流程手动更新并保留 `/etc/hifihub/agent.env` 与注册信息。
+- 服务端按节点自升级格式与构建类型选择安装包：Debian/Ubuntu 管理版为 `/dl/hifihub-agent_<版本>_<架构>.deb`，音频版为 `/dl/hifihub-agent_<版本>_<架构>_audio.deb`；非 Debian systemd 终端管理版为 `/dl/hifihub-agent_<版本>_linux_<架构>.tar.gz`，音频版为 `/dl/hifihub-agent_<版本>_linux_<架构>_audio.tar.gz`。不会把音频终端静默换成管理版；未上报格式的旧 Agent 仍按 deb 处理。
+- 升级命令携带 SHA256，终端下载并校验后再安装：Debian/Ubuntu 通过 dpkg 安装并由 deb postinst 重启；非 Debian systemd 终端解压 tar.gz（拒绝绝对路径、`..`、符号链接等异常条目），将 `hifihub-agent` 原子替换到 `/usr/local/bin/hifihub-agent`（0755）并可选更新 `/etc/systemd/system/hifihub-agent.service`（0644），随后 `systemctl daemon-reload` 并通过 `systemd-run --scope`（缺失时退回直接 `systemctl`）重启服务。播放中的终端会等待空闲，播放保护不被绕过。
+- 升级保留 `/etc/hifihub/agent.env` 与注册信息；tar.gz 安装失败（含 daemon-reload、服务单元写入或重启失败）会尝试恢复原二进制与单元文件并在结果日志中说明，服务端可显示失败原因并重试；Debian 失败可继续用 `dpkg -i` 手动安装。若新版本二进制本身无法启动，旧进程可能已被 stop 而无法进程内回滚，需按日志用旧包手动恢复。
+- 非 Debian 终端缺少 `systemctl` 时，tar.gz 自升级会返回明确错误且不下载或执行任何替换；缺少 `dpkg` 的旧版 1.02 Arch Agent 不会上报 `upgrade_format` 也不支持 tar.gz，首次需用新版 `agent-install.sh` 手动更新（保留 `/etc/hifihub/agent.env` 与注册信息），之后即可由服务端自动下发 tar.gz 升级。
 - 自动收敛策略仍位于“音频设备 → 高级维护”，手动升级不依赖该策略。
 - 若终端已经是目标版本但当前构建类型为 `management`，直接升级会按“已收敛”跳过，且仍按旧类型选择安装包，不能完成“同版本管理包换音频包”。需先停止占用 DAC 的播放组件，在目标终端用同版本、对应架构的 `_audio.deb` 手动覆盖安装（Debian/Ubuntu：`sudo dpkg -i --force-confold`，依赖缺失时再执行 `sudo apt-get -f install`；非 Debian：先导入同版本 `_audio.tar.gz` 再重跑官方安装脚本）；保留 `/etc/hifihub/agent.env`，待服务重启且心跳上报 `audio` 后，再从服务端验证播放。不要仅修改显示状态或重复点击升级。
 
@@ -820,7 +820,7 @@ Windows 停止进程后可移除程序目录，数据目录按需要保留并先
 | 扫描失败 | 查看返回错误，先恢复连接/读权限；失败扫描保留旧索引，不要为“刷新”删除源 |
 | `artifact_rejected` / `license_rejected` | GPG 可执行程序、可信公钥、签名与文件对应关系；保持 enforce |
 | 终端未授权 / 席位不足 | 逐台授权；内置 3 席无需激活额外许可证，超过可用席位才需扩容或释放 |
-| 升级等待/失败 | 播放门控、在途任务、签名/校验、架构、运行权限、dist 类型；非 Debian 终端不支持 deb 自升级；0.4.3 跨到 1.02 手动安装 |
+| 升级等待/失败 | 播放门控、在途任务、签名/校验、架构、运行权限、dist 类型；非 Debian 终端自升级走 tar.gz（需 systemd，旧版 1.02 首次需手动升级）；0.4.3 跨到 1.02 手动安装 |
 
 建议在真实部署上分别记录：健康检查、管理员初始化与锁定/重登录、源复用、增量与完整扫描、归档/恢复、终端注册授权、WAV/FLAC 适用路径、实际出声及备份恢复。一次健康检查或单元测试不能代替这组端到端验证。
 

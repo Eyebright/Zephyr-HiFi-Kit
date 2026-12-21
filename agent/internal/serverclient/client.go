@@ -242,6 +242,9 @@ type Heartbeat struct {
 	// which whole-machine numbers on a thin terminal do not reveal.
 	AgentCPU   float64 `json:"agent_cpu"`
 	AgentMemMB float64 `json:"agent_mem_mb"`
+	// UpgradeFormat advertises the self-upgrade package format this host can
+	// apply: "deb" when dpkg is present, "tar.gz" on systemd-only distros.
+	UpgradeFormat string `json:"upgrade_format,omitempty"`
 }
 
 // InstalledApp is one reported inventory entry.
