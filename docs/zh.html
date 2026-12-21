@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <script>(function(){var d=document.documentElement;d.classList.add("js");window.addEventListener("error",function(){if(!window.__zephyrSiteBooted)d.classList.remove("js")});setTimeout(function(){if(!window.__zephyrSiteBooted)d.classList.remove("js")},3000);})();</script>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Zephyr HiFi Kit · 和风HiFi音乐播放套件 1.04 | 如沐和风，音乐随心而动</title>
-<meta name="description" content="Zephyr HiFi Kit（和风HiFi音乐播放套件）1.04：曲库、收藏与操作习惯只维护一份，音乐随心而动。1.04：退出随机播放恢复进入随机前的顺序队列（持久化 sequence_order），播放控制台频响背景改由正在播放曲目的实时频谱驱动，移除重新随机按钮与 reshuffle API 参数，队列与曲目时长统一为补零时钟格式（mm:ss，满 1 小时 hh:mm:ss），并合入转换透明化批次：ALSA plug 回落（格式/采样率转换）在服务端事件、ZAT 消息与控制台标记全链路披露，S16 软音量加入 TPDF 抖动，终端上报真实 ALSA 缓冲帧数，跳转重建链路时显示瞬时 seeking 状态，Android 控制台说明位完美播放期间的音量锁定；前端缓存升到 v82；版本与下载指针统一为 1.04。1.03：修复终端 Drain 后复用输出未重新激活导致的切歌无声（ALSA/AAudio/USB 复用先重新激活、写入失败自愈重建），修复播放延迟直方图 overflow 分桶越界 panic，非 Debian 终端支持 tar.gz 自升级，设备列表本机音频置顶并折叠播放设备，播放控制台新增频响背景，随机模式入队重新洗牌，前端缓存升到 v78；版本与下载指针统一为 1.03。1.02 修复旧版 Safari 兼容性（AudioContext.resume 返回 undefined 导致的 TypeError 与渐进显示内容被隐藏），补齐官网三语 404、语言跳转与 WebAudio，合并语言审计回归修复（Web 字典、Android strings、PlaybackMediaSession 与 Go 错误英文化），Linux 与 Android 终端控制台精简为只读播放并补齐三语，service worker 缓存升到 v76；版本与下载指针统一为 1.02。1.01：曲库、收藏与操作习惯只维护一份，音乐随心而动。1.01 合入设置页打磨（音乐源操作收进更多菜单、封面补全进度与轮询、各动作独立忙碌态）与随机队列交互（随机队列可直接拖动、播放控制台新增重新随机按钮），前端缓存统一升到 v74。0.97 把随机播放落到实处——开启随机即把当前曲目锚定首位、其余 Fisher-Yates 的排列直接写进队列的 track_ids，并废弃隐藏的 shuffle_order 冻结排列，上一首/下一首与片尾环绕改按位置步进，控制台取消随机态禁止拖动的限制；设置页的备份与维护从十张卡收成七张，曲库语境的元数据统一改称标签，清空全部曲目索引与清理孤立封面先给出数字再经空闲门禁，text-repair 需要值为 REPAIR 的 confirm 令牌（不兼容变更）；百度网盘授权改由服务端捕获回调，弹窗被拦截或跨源读不到 code 时也照常换取令牌。1.0 让播放接得更稳——终端断线不足 30 秒重连后从断点自动续播，断线期间队列有变动即放弃续播并补发 STOP 释放声卡，转码链不可回跳时整曲重放；STOP 携带 advance 提示，agent 在 5 秒窗口内复用输出 handle，缩小连续曲目之间的空档；输出设备在三平台上报消失，服务端按节点默认→终端默认→其它已激活输出→全不可用停播通知的降级链接管，Windows 以 2 秒轮询与 errno 双路径幂等检测插拔；播放历史新增钉选，recent_pins 落库服务端、历史列表 pin 优先，控制台历史行的钉选按钮点击不再重排 DOM；百度网盘音乐源行加「重新授权」一键刷新令牌并重新挂载，目录、索引与扫描设置全部不动，SSR 探测 exit 127 修复，随机模式整张专辑或歌单替换队列改按请求首曲锚定重洗；UE/UI 第二波次（波次一~四共 28 项）收拢库浏览、收藏、设置、体验、终端中心、拓扑与播放接入的文案与交互修正；i18n 死键审计门禁以零依赖脚本进 CI、前端死键基线归零，service worker 缓存从 v64 升到 v73。上一版的拓扑「网络播放设备」层与投屏快捷换成播放列表、心跳进程级 CPU/内存与 DAC 占用进程名上报及离线/温度/CPU 三条告警、红外音量键 ±5 % 映射、激进重连退避、SPKI pin 端拒绝明文回落、真实输出率显示与 PWA 离线冷启动修复都保留在本版本；0.98 的侧栏「播放设备」可展开二级菜单、右上角直达「设置」按钮、本地目录源路径就地修正与 SMB 源采纳系统 CIFS 挂载，拓扑卡的服务端本机音频输出折叠列表与换取百度令牌的 130 秒前端等待，首屏预计算读取与统一 gzip、DTS-in-WAV 环绕碟识别与 -ac 2 整数降混限幅、U 盘首次插入待确认与随包分发的 udev 挂载链、跨设备的 zephyr.local OAuth 回调都保留在本版本。终端发现沿用启动即发布的 mDNS，端口被占或无组播时回落网段扫描与签名探测，ZAT 推流仍走 TLS 与 SPKI 指纹 pin，尚未升级的终端在默认策略下仍可明文接入，播放控制台继续铺满视口并在宽屏队列显示真实源规格。局域网默认可达、公开/播放/管理员三层默认拒绝、签名 enforce 均保持不变。提供 Linux 多架构与 Windows amd64 服务端、服务端本机默认输出（Windows 与 Linux）、Linux 管理终端和音频终端、Android APK、内容寻址封面存储与签名 fleet 下发。发布与制品可用性以 v1.04 Release 的自动验证结果为准。">
+<title>Zephyr HiFi Kit · 和风HiFi音乐播放套件 1.05 | 如沐和风，音乐随心而动</title>
+<meta name="description" content="Zephyr HiFi Kit（和风HiFi音乐播放套件）1.05：曲库、收藏与操作习惯只维护一份，音乐随心而动。1.05：DLNA 渲染器离线判定改按 SSDP 存在周期，修复沿用终端心跳口径导致的周期性误判离线与随之而来的播放失败；网盘扫描把本轮首个音频文件读取失败的具体原因同时送进实时进度、扫描结果与服务端日志，日志每轮只记一条、后续失败只计数；读取失败率熔断在观察满 50 个样本且失败占比不低于 90% 时中止本轮，保留已入索引曲目且挂载保持可用，触发熔断的源定时扫描自动以 1 小时起指数退避、封顶 12 小时，一轮走通即清零，手动更新扫描不受影响；文件夹浏览新增持久快照与同参并发合并，冷请求不再每次全库扫描（约 2 秒），缓存失效由跨重启保留的曲库代号驱动，扫描、音乐源编辑与播放历史写入即整批作废；播放控制台精简信息行，移除终端缓冲上方的连接状态、输出码率与播放/暂停徽标并删除随之无引用的三语词条；前端缓存升到 v83；版本与下载指针统一为 1.05。1.04：退出随机播放恢复进入随机前的顺序队列（持久化 sequence_order），播放控制台频响背景改由正在播放曲目的实时频谱驱动，移除重新随机按钮与 reshuffle API 参数，队列与曲目时长统一为补零时钟格式（mm:ss，满 1 小时 hh:mm:ss），并合入转换透明化批次：ALSA plug 回落（格式/采样率转换）在服务端事件、ZAT 消息与控制台标记全链路披露，S16 软音量加入 TPDF 抖动，终端上报真实 ALSA 缓冲帧数，跳转重建链路时显示瞬时 seeking 状态，Android 控制台说明位完美播放期间的音量锁定；前端缓存升到 v82；版本与下载指针统一为 1.04。1.03：修复终端 Drain 后复用输出未重新激活导致的切歌无声（ALSA/AAudio/USB 复用先重新激活、写入失败自愈重建），修复播放延迟直方图 overflow 分桶越界 panic，非 Debian 终端支持 tar.gz 自升级，设备列表本机音频置顶并折叠播放设备，播放控制台新增频响背景，随机模式入队重新洗牌，前端缓存升到 v78；版本与下载指针统一为 1.03。1.02 修复旧版 Safari 兼容性（AudioContext.resume 返回 undefined 导致的 TypeError 与渐进显示内容被隐藏），补齐官网三语 404、语言跳转与 WebAudio，合并语言审计回归修复（Web 字典、Android strings、PlaybackMediaSession 与 Go 错误英文化），Linux 与 Android 终端控制台精简为只读播放并补齐三语，service worker 缓存升到 v76；版本与下载指针统一为 1.02。1.01：曲库、收藏与操作习惯只维护一份，音乐随心而动。1.01 合入设置页打磨（音乐源操作收进更多菜单、封面补全进度与轮询、各动作独立忙碌态）与随机队列交互（随机队列可直接拖动、播放控制台新增重新随机按钮），前端缓存统一升到 v74。0.97 把随机播放落到实处——开启随机即把当前曲目锚定首位、其余 Fisher-Yates 的排列直接写进队列的 track_ids，并废弃隐藏的 shuffle_order 冻结排列，上一首/下一首与片尾环绕改按位置步进，控制台取消随机态禁止拖动的限制；设置页的备份与维护从十张卡收成七张，曲库语境的元数据统一改称标签，清空全部曲目索引与清理孤立封面先给出数字再经空闲门禁，text-repair 需要值为 REPAIR 的 confirm 令牌（不兼容变更）；百度网盘授权改由服务端捕获回调，弹窗被拦截或跨源读不到 code 时也照常换取令牌。1.0 让播放接得更稳——终端断线不足 30 秒重连后从断点自动续播，断线期间队列有变动即放弃续播并补发 STOP 释放声卡，转码链不可回跳时整曲重放；STOP 携带 advance 提示，agent 在 5 秒窗口内复用输出 handle，缩小连续曲目之间的空档；输出设备在三平台上报消失，服务端按节点默认→终端默认→其它已激活输出→全不可用停播通知的降级链接管，Windows 以 2 秒轮询与 errno 双路径幂等检测插拔；播放历史新增钉选，recent_pins 落库服务端、历史列表 pin 优先，控制台历史行的钉选按钮点击不再重排 DOM；百度网盘音乐源行加「重新授权」一键刷新令牌并重新挂载，目录、索引与扫描设置全部不动，SSR 探测 exit 127 修复，随机模式整张专辑或歌单替换队列改按请求首曲锚定重洗；UE/UI 第二波次（波次一~四共 28 项）收拢库浏览、收藏、设置、体验、终端中心、拓扑与播放接入的文案与交互修正；i18n 死键审计门禁以零依赖脚本进 CI、前端死键基线归零，service worker 缓存从 v64 升到 v73。上一版的拓扑「网络播放设备」层与投屏快捷换成播放列表、心跳进程级 CPU/内存与 DAC 占用进程名上报及离线/温度/CPU 三条告警、红外音量键 ±5 % 映射、激进重连退避、SPKI pin 端拒绝明文回落、真实输出率显示与 PWA 离线冷启动修复都保留在本版本；0.98 的侧栏「播放设备」可展开二级菜单、右上角直达「设置」按钮、本地目录源路径就地修正与 SMB 源采纳系统 CIFS 挂载，拓扑卡的服务端本机音频输出折叠列表与换取百度令牌的 130 秒前端等待，首屏预计算读取与统一 gzip、DTS-in-WAV 环绕碟识别与 -ac 2 整数降混限幅、U 盘首次插入待确认与随包分发的 udev 挂载链、跨设备的 zephyr.local OAuth 回调都保留在本版本。终端发现沿用启动即发布的 mDNS，端口被占或无组播时回落网段扫描与签名探测，ZAT 推流仍走 TLS 与 SPKI 指纹 pin，尚未升级的终端在默认策略下仍可明文接入，播放控制台继续铺满视口并在宽屏队列显示真实源规格。局域网默认可达、公开/播放/管理员三层默认拒绝、签名 enforce 均保持不变。提供 Linux 多架构与 Windows amd64 服务端、服务端本机默认输出（Windows 与 Linux）、Linux 管理终端和音频终端、Android APK、内容寻址封面存储与签名 fleet 下发。发布与制品可用性以 v1.05 Release 的自动验证结果为准。">
 <meta name="keywords" content="Zephyr HiFi Kit,和风HiFi音乐播放套件,Hi-Fi 机群管理,Roon 多终端管理,HQPlayer NAA,听音室系统,音响展厅,多房间音频,一套曲库多处听音,音乐随心而动,树莓派 Hi-Fi 终端,Linux 音乐服务器,Windows 音乐服务器,灰度下发,播放门控,席位授权,ZAT 音频协议,SMB 媒体库,FLAC 解码,ALSA 比特完美">
 <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
 <meta name="theme-color" content="#07090d">
@@ -17,16 +17,16 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Zephyr HiFi Kit · 和风HiFi音乐播放套件">
 <meta property="og:locale" content="zh_CN">
-<meta property="og:title" content="Zephyr HiFi Kit · 和风HiFi音乐播放套件 1.04">
-<meta property="og:description" content="和风HiFi音乐播放套件：曲库、收藏与操作习惯只维护一份，音乐随心而动。1.04：退出随机播放恢复进入随机前的顺序队列（持久化 sequence_order），播放控制台频响背景改由正在播放曲目的实时频谱驱动，移除重新随机按钮与 reshuffle API 参数，队列与曲目时长统一为补零时钟格式（mm:ss，满 1 小时 hh:mm:ss），并合入转换透明化批次：ALSA plug 回落（格式/采样率转换）在服务端事件、ZAT 消息与控制台标记全链路披露，S16 软音量加入 TPDF 抖动，终端上报真实 ALSA 缓冲帧数，跳转重建链路时显示瞬时 seeking 状态，Android 控制台说明位完美播放期间的音量锁定；前端缓存升到 v82；版本与下载指针统一为 1.04。1.03：修复终端 Drain 后复用输出未重新激活导致的切歌无声（ALSA/AAudio/USB 复用先重新激活、写入失败自愈重建），修复播放延迟直方图 overflow 分桶越界 panic，非 Debian 终端支持 tar.gz 自升级，设备列表本机音频置顶并折叠播放设备，播放控制台新增频响背景，随机模式入队重新洗牌，前端缓存升到 v78；版本与下载指针统一为 1.03。1.02 修复旧版 Safari 兼容性（AudioContext.resume 返回 undefined 导致 TypeError 与渐进显示内容被隐藏），补齐官网三语 404、语言跳转与 WebAudio，合并语言审计回归修复（Web 字典、Android strings、PlaybackMediaSession 与 Go 错误英文化），Linux 与 Android 终端控制台精简为只读播放并补齐三语，service worker 缓存升到 v76；版本与下载指针统一为 1.02。1.01 合入设置页打磨（音乐源操作收进更多菜单、封面补全进度与轮询、各动作独立忙碌态）与随机队列交互（随机队列可直接拖动、播放控制台新增重新随机按钮），前端缓存统一升到 v74。0.97 让随机播放真正落到队列表上（开随机即写入 track_ids、隐藏顺序 shuffle_order 退役、随机态可拖动且按位置步进），把设置页的备份与维护从十张卡收成七张并统一标签口径、危险动作先给数字、text-repair 需要 confirm 令牌，百度网盘授权改由服务端捕获回调因而弹窗被拦也能完成；1.0 让终端断线不足 30 秒重连即从断点自动续播（断线期间队列变动即放弃并补发 STOP 释放声卡、转码链不可回跳则整曲重放），STOP 带 advance 提示让 agent 在 5 秒窗口复用输出 handle 缩小轨间空档，输出设备三平台上报消失后按节点默认→终端默认→其它已激活输出→停播通知降级，播放历史钉选落库且 pin 优先不重排 DOM，百度网盘一键重新授权重挂而目录索引不动，随机模式整专/歌单替换队列按首曲锚定重洗，UE/UI 第二波次 28 项修正与零依赖 i18n 死键审计门禁进 CI、前端缓存升到 v73；0.99 的拓扑「网络播放设备」层（在线 DLNA 渲染器与 AirPlay 音箱含启用状态与失败原因）、手机底部导航的播放列表、终端心跳增报进程级 CPU/内存与 DAC 占用进程名并新增离线/温度/CPU 三条告警、已持有 SPKI pin 的终端拒绝明文回落都保留在本版本；0.98 的侧栏「播放设备」二级菜单与直达「设置」入口保留。终端仍自己找到服务端（mDNS 自动发现，端口被占或无组播时回落网段扫描与签名探测），ZAT 推流支持 TLS 与 SPKI 指纹 pin，旧终端在默认策略下仍可明文接入，宽屏队列显示碟号、作曲家、年份、容器等真实源规格。局域网默认可达、公网仍要求 HTTPS 或服务端本机连接、公开/播放/管理员三层默认拒绝。Linux / Windows 服务端、服务端本机输出、Android APK、内容寻址封面与签名下发继续提供。发布以 v1.04 自动验证结果为准。">
+<meta property="og:title" content="Zephyr HiFi Kit · 和风HiFi音乐播放套件 1.05">
+<meta property="og:description" content="和风HiFi音乐播放套件：曲库、收藏与操作习惯只维护一份，音乐随心而动。1.05：DLNA 渲染器离线判定改按 SSDP 存在周期，修复沿用终端心跳口径导致的周期性误判离线与随之而来的播放失败；网盘扫描把本轮首个音频文件读取失败的具体原因同时送进实时进度、扫描结果与服务端日志，日志每轮只记一条、后续失败只计数；读取失败率熔断在观察满 50 个样本且失败占比不低于 90% 时中止本轮，保留已入索引曲目且挂载保持可用，触发熔断的源定时扫描自动以 1 小时起指数退避、封顶 12 小时，一轮走通即清零，手动更新扫描不受影响；文件夹浏览新增持久快照与同参并发合并，冷请求不再每次全库扫描（约 2 秒），缓存失效由跨重启保留的曲库代号驱动，扫描、音乐源编辑与播放历史写入即整批作废；播放控制台精简信息行，移除终端缓冲上方的连接状态、输出码率与播放/暂停徽标并删除随之无引用的三语词条；前端缓存升到 v83；版本与下载指针统一为 1.05。1.04：退出随机播放恢复进入随机前的顺序队列（持久化 sequence_order），播放控制台频响背景改由正在播放曲目的实时频谱驱动，移除重新随机按钮与 reshuffle API 参数，队列与曲目时长统一为补零时钟格式（mm:ss，满 1 小时 hh:mm:ss），并合入转换透明化批次：ALSA plug 回落（格式/采样率转换）在服务端事件、ZAT 消息与控制台标记全链路披露，S16 软音量加入 TPDF 抖动，终端上报真实 ALSA 缓冲帧数，跳转重建链路时显示瞬时 seeking 状态，Android 控制台说明位完美播放期间的音量锁定；前端缓存升到 v82；版本与下载指针统一为 1.04。1.03：修复终端 Drain 后复用输出未重新激活导致的切歌无声（ALSA/AAudio/USB 复用先重新激活、写入失败自愈重建），修复播放延迟直方图 overflow 分桶越界 panic，非 Debian 终端支持 tar.gz 自升级，设备列表本机音频置顶并折叠播放设备，播放控制台新增频响背景，随机模式入队重新洗牌，前端缓存升到 v78；版本与下载指针统一为 1.03。1.02 修复旧版 Safari 兼容性（AudioContext.resume 返回 undefined 导致 TypeError 与渐进显示内容被隐藏），补齐官网三语 404、语言跳转与 WebAudio，合并语言审计回归修复（Web 字典、Android strings、PlaybackMediaSession 与 Go 错误英文化），Linux 与 Android 终端控制台精简为只读播放并补齐三语，service worker 缓存升到 v76；版本与下载指针统一为 1.02。1.01 合入设置页打磨（音乐源操作收进更多菜单、封面补全进度与轮询、各动作独立忙碌态）与随机队列交互（随机队列可直接拖动、播放控制台新增重新随机按钮），前端缓存统一升到 v74。0.97 让随机播放真正落到队列表上（开随机即写入 track_ids、隐藏顺序 shuffle_order 退役、随机态可拖动且按位置步进），把设置页的备份与维护从十张卡收成七张并统一标签口径、危险动作先给数字、text-repair 需要 confirm 令牌，百度网盘授权改由服务端捕获回调因而弹窗被拦也能完成；1.0 让终端断线不足 30 秒重连即从断点自动续播（断线期间队列变动即放弃并补发 STOP 释放声卡、转码链不可回跳则整曲重放），STOP 带 advance 提示让 agent 在 5 秒窗口复用输出 handle 缩小轨间空档，输出设备三平台上报消失后按节点默认→终端默认→其它已激活输出→停播通知降级，播放历史钉选落库且 pin 优先不重排 DOM，百度网盘一键重新授权重挂而目录索引不动，随机模式整专/歌单替换队列按首曲锚定重洗，UE/UI 第二波次 28 项修正与零依赖 i18n 死键审计门禁进 CI、前端缓存升到 v73；0.99 的拓扑「网络播放设备」层（在线 DLNA 渲染器与 AirPlay 音箱含启用状态与失败原因）、手机底部导航的播放列表、终端心跳增报进程级 CPU/内存与 DAC 占用进程名并新增离线/温度/CPU 三条告警、已持有 SPKI pin 的终端拒绝明文回落都保留在本版本；0.98 的侧栏「播放设备」二级菜单与直达「设置」入口保留。终端仍自己找到服务端（mDNS 自动发现，端口被占或无组播时回落网段扫描与签名探测），ZAT 推流支持 TLS 与 SPKI 指纹 pin，旧终端在默认策略下仍可明文接入，宽屏队列显示碟号、作曲家、年份、容器等真实源规格。局域网默认可达、公网仍要求 HTTPS 或服务端本机连接、公开/播放/管理员三层默认拒绝。Linux / Windows 服务端、服务端本机输出、Android APK、内容寻址封面与签名下发继续提供。发布以 v1.05 自动验证结果为准。">
 <meta property="og:url" content="https://zephyr.hk/zh.html">
 <meta property="og:image" content="https://zephyr.hk/og.png">
 <meta property="og:image:width" content="1536">
 <meta property="og:image:height" content="1024">
 <meta property="og:image:alt" content="Zephyr HiFi Kit · 和风HiFi音乐播放套件 — Hi-Fi 机群唯一下发源">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Zephyr HiFi Kit · 和风HiFi音乐播放套件 1.04">
-<meta name="twitter:description" content="和风HiFi音乐播放套件：一套曲库，多处听音。1.04：退出随机播放恢复进入随机前的顺序队列（持久化 sequence_order），播放控制台频响背景改由正在播放曲目的实时频谱驱动，移除重新随机按钮与 reshuffle API 参数，队列与曲目时长统一为补零时钟格式（mm:ss，满 1 小时 hh:mm:ss），并合入转换透明化批次：ALSA plug 回落（格式/采样率转换）在服务端事件、ZAT 消息与控制台标记全链路披露，S16 软音量加入 TPDF 抖动，终端上报真实 ALSA 缓冲帧数，跳转重建链路时显示瞬时 seeking 状态，Android 控制台说明位完美播放期间的音量锁定；前端缓存升到 v82；版本与下载指针统一为 1.04。1.03：修复终端 Drain 后复用输出未重新激活导致的切歌无声（ALSA/AAudio/USB 复用先重新激活、写入失败自愈重建），修复播放延迟直方图 overflow 分桶越界 panic，非 Debian 终端支持 tar.gz 自升级，设备列表本机音频置顶并折叠播放设备，播放控制台新增频响背景，随机模式入队重新洗牌，前端缓存升到 v78；版本与下载指针统一为 1.03。1.02 修复旧版 Safari 兼容性（AudioContext.resume 返回 undefined 导致 TypeError 与渐进显示内容被隐藏），补齐官网三语 404、语言跳转与 WebAudio，合并语言审计回归修复（Web 字典、Android strings、PlaybackMediaSession 与 Go 错误英文化），Linux 与 Android 终端控制台精简为只读播放并补齐三语，service worker 缓存升到 v76；版本与下载指针统一为 1.02。1.01 合入设置页打磨与随机队列交互（可拖动的随机队列、重新随机按钮），前端缓存升到 v74。0.97 把随机播放写进队列本身（shuffle_order 冻结排列退役、随机态可以拖动并按位置步进），设置页维护卡从十张收成七张并把曲库元数据统一改称标签、危险动作先给出数字，text-repair 需要 confirm 令牌、百度网盘授权改由服务端捕获回调让弹窗被拦也能完成；1.0 让断线不足 30 秒重连的终端从断点自动续播（断线期间队列变动即放弃并补发 STOP 释放声卡），STOP 带 advance 提示在 5 秒窗口复用输出 handle 缩小轨间空档，输出设备消失三平台上报并按节点默认→终端默认→其它已激活输出→停播通知降级，播放历史钉选落库 pin 优先，百度网盘一键重新授权重挂，UE/UI 第二波次 28 项修正与 i18n 死键审计门禁进 CI、前端缓存升到 v73；0.99 的网络播放设备层、手机底部导航换上播放列表、终端心跳上报进程级 CPU/内存与 DAC 占用进程名并新增离线/温度/CPU 告警、已 pin 的终端拒绝明文回落都保留在本版本；0.98 的侧栏二级菜单与直达设置保留。终端仍自己找到服务端（mDNS 自动发现，无组播时回落网段扫描与签名探测），ZAT 推流走 TLS 与 SPKI 指纹 pin，未升级终端在默认 auto 策略下仍可明文接入。局域网依旧免配对可达，公网来源仍要求 HTTPS 或服务端本机。发布以 v1.04 自动验证结果为准。">
+<meta name="twitter:title" content="Zephyr HiFi Kit · 和风HiFi音乐播放套件 1.05">
+<meta name="twitter:description" content="和风HiFi音乐播放套件：一套曲库，多处听音。1.05：DLNA 渲染器离线判定改按 SSDP 存在周期，修复沿用终端心跳口径导致的周期性误判离线与随之而来的播放失败；网盘扫描把本轮首个音频文件读取失败的具体原因同时送进实时进度、扫描结果与服务端日志，日志每轮只记一条、后续失败只计数；读取失败率熔断在观察满 50 个样本且失败占比不低于 90% 时中止本轮，保留已入索引曲目且挂载保持可用，触发熔断的源定时扫描自动以 1 小时起指数退避、封顶 12 小时，一轮走通即清零，手动更新扫描不受影响；文件夹浏览新增持久快照与同参并发合并，冷请求不再每次全库扫描（约 2 秒），缓存失效由跨重启保留的曲库代号驱动，扫描、音乐源编辑与播放历史写入即整批作废；播放控制台精简信息行，移除终端缓冲上方的连接状态、输出码率与播放/暂停徽标并删除随之无引用的三语词条；前端缓存升到 v83；版本与下载指针统一为 1.05。1.04：退出随机播放恢复进入随机前的顺序队列（持久化 sequence_order），播放控制台频响背景改由正在播放曲目的实时频谱驱动，移除重新随机按钮与 reshuffle API 参数，队列与曲目时长统一为补零时钟格式（mm:ss，满 1 小时 hh:mm:ss），并合入转换透明化批次：ALSA plug 回落（格式/采样率转换）在服务端事件、ZAT 消息与控制台标记全链路披露，S16 软音量加入 TPDF 抖动，终端上报真实 ALSA 缓冲帧数，跳转重建链路时显示瞬时 seeking 状态，Android 控制台说明位完美播放期间的音量锁定；前端缓存升到 v82；版本与下载指针统一为 1.04。1.03：修复终端 Drain 后复用输出未重新激活导致的切歌无声（ALSA/AAudio/USB 复用先重新激活、写入失败自愈重建），修复播放延迟直方图 overflow 分桶越界 panic，非 Debian 终端支持 tar.gz 自升级，设备列表本机音频置顶并折叠播放设备，播放控制台新增频响背景，随机模式入队重新洗牌，前端缓存升到 v78；版本与下载指针统一为 1.03。1.02 修复旧版 Safari 兼容性（AudioContext.resume 返回 undefined 导致 TypeError 与渐进显示内容被隐藏），补齐官网三语 404、语言跳转与 WebAudio，合并语言审计回归修复（Web 字典、Android strings、PlaybackMediaSession 与 Go 错误英文化），Linux 与 Android 终端控制台精简为只读播放并补齐三语，service worker 缓存升到 v76；版本与下载指针统一为 1.02。1.01 合入设置页打磨与随机队列交互（可拖动的随机队列、重新随机按钮），前端缓存升到 v74。0.97 把随机播放写进队列本身（shuffle_order 冻结排列退役、随机态可以拖动并按位置步进），设置页维护卡从十张收成七张并把曲库元数据统一改称标签、危险动作先给出数字，text-repair 需要 confirm 令牌、百度网盘授权改由服务端捕获回调让弹窗被拦也能完成；1.0 让断线不足 30 秒重连的终端从断点自动续播（断线期间队列变动即放弃并补发 STOP 释放声卡），STOP 带 advance 提示在 5 秒窗口复用输出 handle 缩小轨间空档，输出设备消失三平台上报并按节点默认→终端默认→其它已激活输出→停播通知降级，播放历史钉选落库 pin 优先，百度网盘一键重新授权重挂，UE/UI 第二波次 28 项修正与 i18n 死键审计门禁进 CI、前端缓存升到 v73；0.99 的网络播放设备层、手机底部导航换上播放列表、终端心跳上报进程级 CPU/内存与 DAC 占用进程名并新增离线/温度/CPU 告警、已 pin 的终端拒绝明文回落都保留在本版本；0.98 的侧栏二级菜单与直达设置保留。终端仍自己找到服务端（mDNS 自动发现，无组播时回落网段扫描与签名探测），ZAT 推流走 TLS 与 SPKI 指纹 pin，未升级终端在默认 auto 策略下仍可明文接入。局域网依旧免配对可达，公网来源仍要求 HTTPS 或服务端本机。发布以 v1.05 自动验证结果为准。">
 <meta name="twitter:image" content="https://zephyr.hk/og.png">
 <meta name="twitter:image:alt" content="Zephyr HiFi Kit · 和风HiFi音乐播放套件 — Hi-Fi 机群唯一下发源">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
@@ -54,13 +54,13 @@
       "url": "https://zephyr.hk/",
       "image": "https://zephyr.hk/og.png",
       "screenshot": "https://zephyr.hk/og.png",
-      "description": "Zephyr HiFi Kit（和风HiFi音乐播放套件）1.04：曲库、收藏与操作习惯只维护一份，音乐随心而动。1.04：退出随机播放恢复进入随机前的顺序队列（持久化 sequence_order），播放控制台频响背景改由正在播放曲目的实时频谱驱动，移除重新随机按钮与 reshuffle API 参数，队列与曲目时长统一为补零时钟格式（mm:ss，满 1 小时 hh:mm:ss），并合入转换透明化批次：ALSA plug 回落（格式/采样率转换）在服务端事件、ZAT 消息与控制台标记全链路披露，S16 软音量加入 TPDF 抖动，终端上报真实 ALSA 缓冲帧数，跳转重建链路时显示瞬时 seeking 状态，Android 控制台说明位完美播放期间的音量锁定；前端缓存升到 v82；版本与下载指针统一为 1.04。1.03：修复终端 Drain 后复用输出未重新激活导致的切歌无声（ALSA/AAudio/USB 复用先重新激活、写入失败自愈重建），修复播放延迟直方图 overflow 分桶越界 panic，非 Debian 终端支持 tar.gz 自升级，设备列表本机音频置顶并折叠播放设备，播放控制台新增频响背景，随机模式入队重新洗牌，前端缓存升到 v78；版本与下载指针统一为 1.03。1.02 修复旧版 Safari 兼容性（AudioContext.resume 返回 undefined 导致的 TypeError 与渐进显示内容被隐藏），补齐官网三语 404、语言跳转与 WebAudio，合并语言审计回归修复（Web 字典、Android strings、PlaybackMediaSession 与 Go 错误英文化），Linux 与 Android 终端控制台精简为只读播放并补齐三语，service worker 缓存升到 v76；版本与下载指针统一为 1.02。1.01：曲库、收藏与操作习惯只维护一份，音乐随心而动。1.01 合入设置页打磨（音乐源操作收进更多菜单、封面补全进度与轮询、各动作独立忙碌态）与随机队列交互（随机队列可直接拖动、播放控制台新增重新随机按钮），前端缓存统一升到 v74。0.97 让随机播放落到队列表：开启随机把锚定当前曲目的 Fisher-Yates 排列写入 playback_queue.track_ids 并清空隐藏的 shuffle_order，步进改为按位置加减并在片尾环绕，遗留行在首次读取时惰性收拢，控制台取消随机态的拖动限制并按模式切换的响应重绘队列；设置页的备份与维护从十张卡收成七张，专辑重新分组的入口取消（重扫、补齐标签与修复乱码都会重算分组，端点为升级回填保留），曲库语境的元数据统一改称标签，清空全部曲目索引与孤立封面清理先读预览拿到曲数与字节再进确认框并受空闲门禁约束（播放中回 409 maintenance_playback_active），POST /settings/maintenance/text-repair 现在要求 confirm 为 REPAIR 否则回 400 text_repair_confirmation_required；百度网盘授权改为轮询结束后一律调用 /mounts/baidu/token 并允许 code 为空，弹窗被拦截时同样使用服务端监听捕获的 code，504 oauth_callback_timeout 另有指明监听地址的提示。1.0 把播放的断点、空档与拔线都接住——终端断线不足 30 秒重连后自动从断点续播（T12②），断线期间队列有任何变动即放弃续播并补发 STOP 释放声卡，转码链不可回跳时整曲重放；STOP 携带 advance 提示（T10①），agent 在 5 秒窗口内复用输出 handle，缩小连续曲目之间的空档；三平台统一上报输出设备消失（T13 device_gone），服务端按节点默认输出→终端默认输出→其它已激活输出→全不可用停播通知的降级链接管，Windows 以 2 秒轮询与 errno 双路径幂等检测插拔；播放历史新增钉选，recent_pins 持久化在服务端，历史列表 pin 项优先，控制台历史行的 pin 按钮点击不重排 DOM；百度网盘音乐源行新增「重新授权」，一键刷新令牌并重新挂载，目录、索引与扫描设置全部不动，SSR 探测的 exit 127 已修复；随机模式下整张专辑或歌单替换队列时改按请求首曲锚定重洗；UE/UI 第二波次（波次一~四共 28 项）收拢库浏览、收藏、设置、体验、终端中心、拓扑与播放接入的文案与交互修正，并含终端任务队列 T18、文档 T2/P2-5 与文案折叠 S1/S3/S5；i18n 死键审计门禁（S6）以零依赖 scripts/i18n-deadkeys.cjs 进 CI，前端死键基线归零；前端 service worker 缓存 CACHE_VERSION 从 v64 升到 v73。上一版拓扑视图的「网络播放设备」层（在线 DLNA 渲染器与 AirPlay 音箱连同启用状态与失败原因独立列出）、手机底部导航的投屏快捷换成播放列表、终端心跳进程级 CPU/内存（/proc/self）与占用 DAC 的进程名上报、控制台终端卡区分整机与 agent 自身两组占用、终端离线（node_offline）、温度 ≥80 °C（node_temp）与 CPU ≥90 %（node_cpu）三条告警规则及确认后 24 小时静默迟滞、红外遥控音量键的 ±5 % 步进与静音切换、断线重连前 30 秒 1s,1s,2s,2s…（封顶 5s）的激进退避、已持有 SPKI pin 的终端在 TLS 探测超时或握手失败时拒绝明文回落并把原因写入快照 Detail、播放器协商真实输出率与警示徽章、PWA 离线冷启动随 ZEPHYR_CONFIG 内联进 index.html 的修复都保留在本版本。0.98 把「播放设备」恢复为侧栏可展开的二级菜单（拓扑、设备列表、软件包与源），右上角账号菜单换成直达「设置」按钮，称呼与锁定管理员仍在设置页内完成，本地目录源可就地修正绝对路径，SMB 源采纳系统 CIFS 挂载并支持 local 行就地转标；拓扑卡的服务端本机输出折叠为可展开列表，前端为 /mounts/baidu/token 单独指定 130 秒超时与服务端两分钟的回调等待对齐，这些都保留在本版本。0.96 引入的首页预计算读取（new-albums 与 stats 两个只读端点、按请求 URI 与曲库代号寻址的弱 ETag 响应缓存、控制台统一 gzip）以及 DTS-in-WAV 识别、-ac 2 整数降混限幅、U 盘待确认发现与随包分发的 udev 挂载链继续生效。终端发现沿用启动即发布 _zephyr-audio._tcp.local，端口被占或主机无组播接口时回落网段扫描与签名的 /api/v1/discover 探测；ZAT 推流按首字节嗅探决定 TLS 或明文，终端 pin 服务端 SPKI 指纹，未升级终端在默认 auto 策略下仍可明文接入，叶证书与控制台共用同一张平台密钥。公网与非私网来源仍要求 HTTPS 或服务端本机连接，公开/播放/管理员三层保持默认拒绝。封面按内容哈希移出 SQLite，发布以 v1.04 自动验证结果为准。",
+      "description": "Zephyr HiFi Kit（和风HiFi音乐播放套件）1.05：曲库、收藏与操作习惯只维护一份，音乐随心而动。1.05：DLNA 渲染器离线判定改按 SSDP 存在周期，修复沿用终端心跳口径导致的周期性误判离线与随之而来的播放失败；网盘扫描把本轮首个音频文件读取失败的具体原因同时送进实时进度、扫描结果与服务端日志，日志每轮只记一条、后续失败只计数；读取失败率熔断在观察满 50 个样本且失败占比不低于 90% 时中止本轮，保留已入索引曲目且挂载保持可用，触发熔断的源定时扫描自动以 1 小时起指数退避、封顶 12 小时，一轮走通即清零，手动更新扫描不受影响；文件夹浏览新增持久快照与同参并发合并，冷请求不再每次全库扫描（约 2 秒），缓存失效由跨重启保留的曲库代号驱动，扫描、音乐源编辑与播放历史写入即整批作废；播放控制台精简信息行，移除终端缓冲上方的连接状态、输出码率与播放/暂停徽标并删除随之无引用的三语词条；前端缓存升到 v83；版本与下载指针统一为 1.05。1.04：退出随机播放恢复进入随机前的顺序队列（持久化 sequence_order），播放控制台频响背景改由正在播放曲目的实时频谱驱动，移除重新随机按钮与 reshuffle API 参数，队列与曲目时长统一为补零时钟格式（mm:ss，满 1 小时 hh:mm:ss），并合入转换透明化批次：ALSA plug 回落（格式/采样率转换）在服务端事件、ZAT 消息与控制台标记全链路披露，S16 软音量加入 TPDF 抖动，终端上报真实 ALSA 缓冲帧数，跳转重建链路时显示瞬时 seeking 状态，Android 控制台说明位完美播放期间的音量锁定；前端缓存升到 v82；版本与下载指针统一为 1.04。1.03：修复终端 Drain 后复用输出未重新激活导致的切歌无声（ALSA/AAudio/USB 复用先重新激活、写入失败自愈重建），修复播放延迟直方图 overflow 分桶越界 panic，非 Debian 终端支持 tar.gz 自升级，设备列表本机音频置顶并折叠播放设备，播放控制台新增频响背景，随机模式入队重新洗牌，前端缓存升到 v78；版本与下载指针统一为 1.03。1.02 修复旧版 Safari 兼容性（AudioContext.resume 返回 undefined 导致的 TypeError 与渐进显示内容被隐藏），补齐官网三语 404、语言跳转与 WebAudio，合并语言审计回归修复（Web 字典、Android strings、PlaybackMediaSession 与 Go 错误英文化），Linux 与 Android 终端控制台精简为只读播放并补齐三语，service worker 缓存升到 v76；版本与下载指针统一为 1.02。1.01：曲库、收藏与操作习惯只维护一份，音乐随心而动。1.01 合入设置页打磨（音乐源操作收进更多菜单、封面补全进度与轮询、各动作独立忙碌态）与随机队列交互（随机队列可直接拖动、播放控制台新增重新随机按钮），前端缓存统一升到 v74。0.97 让随机播放落到队列表：开启随机把锚定当前曲目的 Fisher-Yates 排列写入 playback_queue.track_ids 并清空隐藏的 shuffle_order，步进改为按位置加减并在片尾环绕，遗留行在首次读取时惰性收拢，控制台取消随机态的拖动限制并按模式切换的响应重绘队列；设置页的备份与维护从十张卡收成七张，专辑重新分组的入口取消（重扫、补齐标签与修复乱码都会重算分组，端点为升级回填保留），曲库语境的元数据统一改称标签，清空全部曲目索引与孤立封面清理先读预览拿到曲数与字节再进确认框并受空闲门禁约束（播放中回 409 maintenance_playback_active），POST /settings/maintenance/text-repair 现在要求 confirm 为 REPAIR 否则回 400 text_repair_confirmation_required；百度网盘授权改为轮询结束后一律调用 /mounts/baidu/token 并允许 code 为空，弹窗被拦截时同样使用服务端监听捕获的 code，504 oauth_callback_timeout 另有指明监听地址的提示。1.0 把播放的断点、空档与拔线都接住——终端断线不足 30 秒重连后自动从断点续播（T12②），断线期间队列有任何变动即放弃续播并补发 STOP 释放声卡，转码链不可回跳时整曲重放；STOP 携带 advance 提示（T10①），agent 在 5 秒窗口内复用输出 handle，缩小连续曲目之间的空档；三平台统一上报输出设备消失（T13 device_gone），服务端按节点默认输出→终端默认输出→其它已激活输出→全不可用停播通知的降级链接管，Windows 以 2 秒轮询与 errno 双路径幂等检测插拔；播放历史新增钉选，recent_pins 持久化在服务端，历史列表 pin 项优先，控制台历史行的 pin 按钮点击不重排 DOM；百度网盘音乐源行新增「重新授权」，一键刷新令牌并重新挂载，目录、索引与扫描设置全部不动，SSR 探测的 exit 127 已修复；随机模式下整张专辑或歌单替换队列时改按请求首曲锚定重洗；UE/UI 第二波次（波次一~四共 28 项）收拢库浏览、收藏、设置、体验、终端中心、拓扑与播放接入的文案与交互修正，并含终端任务队列 T18、文档 T2/P2-5 与文案折叠 S1/S3/S5；i18n 死键审计门禁（S6）以零依赖 scripts/i18n-deadkeys.cjs 进 CI，前端死键基线归零；前端 service worker 缓存 CACHE_VERSION 从 v64 升到 v73。上一版拓扑视图的「网络播放设备」层（在线 DLNA 渲染器与 AirPlay 音箱连同启用状态与失败原因独立列出）、手机底部导航的投屏快捷换成播放列表、终端心跳进程级 CPU/内存（/proc/self）与占用 DAC 的进程名上报、控制台终端卡区分整机与 agent 自身两组占用、终端离线（node_offline）、温度 ≥80 °C（node_temp）与 CPU ≥90 %（node_cpu）三条告警规则及确认后 24 小时静默迟滞、红外遥控音量键的 ±5 % 步进与静音切换、断线重连前 30 秒 1s,1s,2s,2s…（封顶 5s）的激进退避、已持有 SPKI pin 的终端在 TLS 探测超时或握手失败时拒绝明文回落并把原因写入快照 Detail、播放器协商真实输出率与警示徽章、PWA 离线冷启动随 ZEPHYR_CONFIG 内联进 index.html 的修复都保留在本版本。0.98 把「播放设备」恢复为侧栏可展开的二级菜单（拓扑、设备列表、软件包与源），右上角账号菜单换成直达「设置」按钮，称呼与锁定管理员仍在设置页内完成，本地目录源可就地修正绝对路径，SMB 源采纳系统 CIFS 挂载并支持 local 行就地转标；拓扑卡的服务端本机输出折叠为可展开列表，前端为 /mounts/baidu/token 单独指定 130 秒超时与服务端两分钟的回调等待对齐，这些都保留在本版本。0.96 引入的首页预计算读取（new-albums 与 stats 两个只读端点、按请求 URI 与曲库代号寻址的弱 ETag 响应缓存、控制台统一 gzip）以及 DTS-in-WAV 识别、-ac 2 整数降混限幅、U 盘待确认发现与随包分发的 udev 挂载链继续生效。终端发现沿用启动即发布 _zephyr-audio._tcp.local，端口被占或主机无组播接口时回落网段扫描与签名的 /api/v1/discover 探测；ZAT 推流按首字节嗅探决定 TLS 或明文，终端 pin 服务端 SPKI 指纹，未升级终端在默认 auto 策略下仍可明文接入，叶证书与控制台共用同一张平台密钥。公网与非私网来源仍要求 HTTPS 或服务端本机连接，公开/播放/管理员三层保持默认拒绝。封面按内容哈希移出 SQLite，发布以 v1.05 自动验证结果为准。",
       "applicationCategory": "MultimediaApplication",
       "applicationSubCategory": "Hi-Fi 机群管理与制品下发",
       "operatingSystem": "Linux 多架构服务端；Windows amd64 服务端；Linux 管理与音频终端 amd64 / arm64 / armhf；Android 8.0+（arm64 / armv7）",
-      "softwareVersion": "1.04",
+      "softwareVersion": "1.05",
       "license": "https://www.gnu.org/licenses/agpl-3.0.html",
-      "downloadUrl": "https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/tag/v1.04",
+      "downloadUrl": "https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/tag/v1.05",
       "installUrl": "https://zephyr.hk/#install",
       "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
       "featureList": [
@@ -178,12 +178,12 @@
       <div class="hero-cta rv" style="--d:230ms">
         <a class="btn gold" href="#install">立即部署<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M3 8h10M9 4l4 4-4 4"/></svg></a>
         <a class="btn line" href="#demo">操纵机群演示</a>
-        <a class="btn ghost" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/tag/v1.04" target="_blank" rel="noopener">v1.04 下载</a>
+        <a class="btn ghost" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/tag/v1.05" target="_blank" rel="noopener">v1.05 下载</a>
       </div>
       <ul class="hero-chips rv" style="--d:310ms">
         <li><b>9</b>能力域</li>
         <li><b>3</b>终端架构</li>
-        <li><b>1.04</b>发布以自动验证为准</li>
+        <li><b>1.05</b>发布以自动验证为准</li>
         <li><b>AGPL-3.0</b>著佐权许可</li>
       </ul>
     </div>
@@ -531,7 +531,7 @@
           <button class="copy" type="button" aria-label="复制服务端安装命令">复制</button>
 <pre><code>curl -fsSL https://zephyr.hk/install.sh | sudo bash</code></pre>
         </div>
-        <p class="ic-p">官网一句话脚本自动定位最新 Release（可用 <code>--version 1.04</code> 指定版本）、按架构选包，并以该 Release 的 <code>SHA256SUMS</code> 校验后执行包内 <code>server/install.sh</code>；安装器落地二进制、systemd 单元、配置、公钥信任根与 <code>/dl</code> 分发目录。仅支持 Linux amd64 / arm64，需要 root 与 systemd；默认安装管理版，音频版追加 <code>--audio</code>（<code>curl -fsSL https://zephyr.hk/install.sh | sudo bash -s -- --audio</code>），<code>--dry-run</code> 只打印解析结果、不修改系统。离线或需手动核对时，下载下方安装包解压后进入 <code>server/</code> 执行 <code>sudo ./install.sh</code>。建议在服务端本机打开 <code>http://localhost:8080/</code>，或经 SSH 隧道访问服务端 localhost，完成首次管理员初始化。需要加密入口时按实际 TLS 配置提供直连 HTTPS；默认值下同处私网的浏览器也能用明文 HTTP 完成管理操作，但仅在反向代理终止 TLS 仍不满足管理操作门禁。</p>
+        <p class="ic-p">官网一句话脚本自动定位最新 Release（可用 <code>--version 1.05</code> 指定版本）、按架构选包，并以该 Release 的 <code>SHA256SUMS</code> 校验后执行包内 <code>server/install.sh</code>；安装器落地二进制、systemd 单元、配置、公钥信任根与 <code>/dl</code> 分发目录。仅支持 Linux amd64 / arm64，需要 root 与 systemd；默认安装管理版，音频版追加 <code>--audio</code>（<code>curl -fsSL https://zephyr.hk/install.sh | sudo bash -s -- --audio</code>），<code>--dry-run</code> 只打印解析结果、不修改系统。离线或需手动核对时，下载下方安装包解压后进入 <code>server/</code> 执行 <code>sudo ./install.sh</code>。建议在服务端本机打开 <code>http://localhost:8080/</code>，或经 SSH 隧道访问服务端 localhost，完成首次管理员初始化。需要加密入口时按实际 TLS 配置提供直连 HTTPS；默认值下同处私网的浏览器也能用明文 HTTP 完成管理操作，但仅在反向代理终止 TLS 仍不满足管理操作门禁。</p>
       </div>
       <div class="inst-card rv">
         <div class="ic-h"><span class="ic-n">B</span><h3>终端 · 每台一条命令</h3><span class="pill cyan">架构自动识别</span></div>
@@ -552,30 +552,30 @@
 <pre><code>powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://zephyr.hk/install.ps1 | iex"</code></pre>
       </div>
       <ul class="ticks">
-        <li>一句话安装：执行上方命令，脚本自动定位最新 Release（版本可用 <code>$env:ZEPHYR_VERSION='1.04'</code> 指定），下载现有 <code>Zephyr-HiFi-Kit-server-1.04-windows-amd64-setup.exe</code>、以发布 <code>SHA256SUMS</code> 校验后静默安装，再在前台启动（<code>Ctrl+C</code> 停止）。仅支持 Windows amd64；ARM64 Windows 11 走系统 x64 模拟，不支持 32 位 Windows。发布集没有 Windows 音频版，<code>--audio</code> 仅 Linux 提供。</li>
-        <li>该 <code>setup.exe</code> 即下方安装程序：按当前用户安装到 <code>%LOCALAPPDATA%\Zephyr-HiFi-Kit\server</code>，提供开始菜单入口与默认勾选的登录自启，不注册 Windows 服务、不改防火墙与执行策略，卸载只删程序目录并保留数据目录。<code>irm | iex</code> 无法直接传参，保存脚本后可用 <code>-Version 1.04</code>、<code>-DryRun</code>、<code>-NoStart</code>。</li>
-        <li>离线或手动：下载 <code>Zephyr-HiFi-Kit-server-1.04-windows-amd64.zip</code> 解压，根目录同名，EXE、<code>start.ps1</code>、<code>dist/</code> 均在根目录，不进入 <code>server/</code>；在该目录执行 <code>.\start.ps1</code>。<code>start.ps1</code> 默认仅监听 HTTP <code>127.0.0.1:8080</code>，ZAT 监听 <code>0.0.0.0:7800</code>。</li>
+        <li>一句话安装：执行上方命令，脚本自动定位最新 Release（版本可用 <code>$env:ZEPHYR_VERSION='1.05'</code> 指定），下载现有 <code>Zephyr-HiFi-Kit-server-1.05-windows-amd64-setup.exe</code>、以发布 <code>SHA256SUMS</code> 校验后静默安装，再在前台启动（<code>Ctrl+C</code> 停止）。仅支持 Windows amd64；ARM64 Windows 11 走系统 x64 模拟，不支持 32 位 Windows。发布集没有 Windows 音频版，<code>--audio</code> 仅 Linux 提供。</li>
+        <li>该 <code>setup.exe</code> 即下方安装程序：按当前用户安装到 <code>%LOCALAPPDATA%\Zephyr-HiFi-Kit\server</code>，提供开始菜单入口与默认勾选的登录自启，不注册 Windows 服务、不改防火墙与执行策略，卸载只删程序目录并保留数据目录。<code>irm | iex</code> 无法直接传参，保存脚本后可用 <code>-Version 1.05</code>、<code>-DryRun</code>、<code>-NoStart</code>。</li>
+        <li>离线或手动：下载 <code>Zephyr-HiFi-Kit-server-1.05-windows-amd64.zip</code> 解压，根目录同名，EXE、<code>start.ps1</code>、<code>dist/</code> 均在根目录，不进入 <code>server/</code>；在该目录执行 <code>.\start.ps1</code>。<code>start.ps1</code> 默认仅监听 HTTP <code>127.0.0.1:8080</code>，ZAT 监听 <code>0.0.0.0:7800</code>。</li>
         <li>首次使用先在本机打开 <code>http://localhost:8080/</code> 设置管理员并登录；管理员初始化只认本机 localhost。</li>
         <li>需要局域网接入：启动前设置 <code>$env:HIFIHUB_LISTEN='0.0.0.0:8080'</code>，并按需配置防火墙，仅向可信终端开放所需端口。管理分层门禁与 Linux 版相同（直连 HTTPS，或默认 <code>HIFIHUB_ADMIN_ALLOW_HTTP=true</code> 时接受私网明文 HTTP，共享网络建议 HTTPS）；扩大监听范围或伪造代理头都不能规避认证，远程管理建议走 SSH 隧道。</li>
         <li>本机播放按真实枚举列出这台机器当前的输出（Windows 活动端点，Linux <code>hw:C,D</code> 与 PipeWire/Pulse sink），未选择时走系统默认输出，不占终端席位，支持队列、暂停/恢复、定位、停止、软件音量与 EQ；直接支持 S16LE 与最多双声道，其他 PCM/DSD 由 ffmpeg 转换，不支持 MQA/DoP 位完美直通。</li>
         <li>远程播放依所选服务端／终端构建而定，原生 DSD 传输尚未实现；完整解码与位完美矩阵见 <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/README.cn.md">README.cn.md</a> 与 <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md">INSTALL.md</a>。</li>
       </ul>
       <div class="dl-stack">
-      <a class="dl-item" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.04/Zephyr-HiFi-Kit-server-1.04-windows-amd64.zip">
+      <a class="dl-item" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.05/Zephyr-HiFi-Kit-server-1.05-windows-amd64.zip">
         <span class="dl-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 19h16"/></svg></span>
-        <span class="dl-txt"><b>Zephyr-HiFi-Kit-server-1.04-windows-amd64.zip</b><i>Windows 服务端 · amd64 · PowerShell 启动</i></span>
+        <span class="dl-txt"><b>Zephyr-HiFi-Kit-server-1.05-windows-amd64.zip</b><i>Windows 服务端 · amd64 · PowerShell 启动</i></span>
         <span class="dl-go">下载</span>
       </a>
-      <a class="dl-item" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.04/Zephyr-HiFi-Kit-server-1.04-windows-amd64-setup.exe">
+      <a class="dl-item" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.05/Zephyr-HiFi-Kit-server-1.05-windows-amd64-setup.exe">
         <span class="dl-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 19h16"/></svg></span>
-        <span class="dl-txt"><b>Zephyr-HiFi-Kit-server-1.04-windows-amd64-setup.exe</b><i>Windows 服务端 · amd64 · 安装程序（可选，按当前用户安装）</i></span>
+        <span class="dl-txt"><b>Zephyr-HiFi-Kit-server-1.05-windows-amd64-setup.exe</b><i>Windows 服务端 · amd64 · 安装程序（可选，按当前用户安装）</i></span>
         <span class="dl-go">下载</span>
       </a>
       </div>
     </div>
     <div class="dl-lead rv">
-      <h3>安装包下载 · v1.04</h3>
-      <p>Zephyr HiFi Kit（和风HiFi音乐播放套件）1.04 按服务端与终端、管理版与音频版提供安装包。发布状态与制品可用性以 v1.04 Release 的自动验证结果为准，下载后核对 SHA256SUMS。</p>
+      <h3>安装包下载 · v1.05</h3>
+      <p>Zephyr HiFi Kit（和风HiFi音乐播放套件）1.05 按服务端与终端、管理版与音频版提供安装包。发布状态与制品可用性以 v1.05 Release 的自动验证结果为准，下载后核对 SHA256SUMS。</p>
     </div>
     <div class="dl-duo">
       <div class="dl-card rv">
@@ -584,20 +584,20 @@
           <span class="pill">install.sh 一键装机</span>
         </div>
         <div class="dl-stack">
-          <a class="dl-item" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.04/Zephyr-HiFi-Kit-server-1.04.tar.gz">
+          <a class="dl-item" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.05/Zephyr-HiFi-Kit-server-1.05.tar.gz">
             <span class="dl-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 19h16"/></svg></span>
-            <span class="dl-txt"><b>Zephyr-HiFi-Kit-server-1.04.tar.gz</b><i>Linux 多架构管理版：服务端 + 三架构管理终端 deb + 安装器</i></span>
+            <span class="dl-txt"><b>Zephyr-HiFi-Kit-server-1.05.tar.gz</b><i>Linux 多架构管理版：服务端 + 三架构管理终端 deb + 安装器</i></span>
             <span class="dl-go">下载</span>
           </a>
           <div class="dl-sub">
             <span class="dl-sub-t">Linux 音频版（服务端 libFLAC 解码 + 终端 ALSA 出声）</span>
             <span class="dl-chips">
-              <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.04/Zephyr-HiFi-Kit-server-1.04-audio-amd64.tar.gz">x86_64</a>
-              <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.04/Zephyr-HiFi-Kit-server-1.04-audio-arm64.tar.gz">aarch64</a>
+              <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.05/Zephyr-HiFi-Kit-server-1.05-audio-amd64.tar.gz">x86_64</a>
+              <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.05/Zephyr-HiFi-Kit-server-1.05-audio-arm64.tar.gz">aarch64</a>
             </span>
           </div>
         </div>
-        <div class="dl-note">管理版解压根目录为 <code>Zephyr-HiFi-Kit-server-1.04/</code>，手动安装时进入 <code>server/</code> 执行安装；官网一句话命令默认安装管理版，加 <code>--audio</code> 选音频版。Linux 音频版采用 libFLAC 解码，<code>server/dist/</code> 内为音频 deb；音频终端才提供 ALSA 播放。NAS（威联通 / 群晖 / TrueNAS / Unraid）容器可用下方 docker run 或 <code>packaging/docker/compose.yml</code> 部署。</div>
+        <div class="dl-note">管理版解压根目录为 <code>Zephyr-HiFi-Kit-server-1.05/</code>，手动安装时进入 <code>server/</code> 执行安装；官网一句话命令默认安装管理版，加 <code>--audio</code> 选音频版。Linux 音频版采用 libFLAC 解码，<code>server/dist/</code> 内为音频 deb；音频终端才提供 ALSA 播放。NAS（威联通 / 群晖 / TrueNAS / Unraid）容器可用下方 docker run 或 <code>packaging/docker/compose.yml</code> 部署。</div>
       </div>
       <div class="dl-card rv">
         <div class="dl-h">
@@ -613,22 +613,22 @@
               <option value="armhf">ARM 32 位</option>
             </select>
           </div>
-          <a class="dl-item" id="dl-deb" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.04/Zephyr-HiFi-Kit-terminal-1.04-linux-arm64.deb">
+          <a class="dl-item" id="dl-deb" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.05/Zephyr-HiFi-Kit-terminal-1.05-linux-arm64.deb">
             <span class="dl-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 9h6v6H9z"/></svg></span>
-            <span class="dl-txt"><b id="dl-deb-name">Zephyr-HiFi-Kit-terminal-1.04-linux-arm64.deb</b><i id="dl-deb-meta">管理版 · 树莓派 3/4/5 · 64 位 · 不含 ALSA 播放</i></span>
+            <span class="dl-txt"><b id="dl-deb-name">Zephyr-HiFi-Kit-terminal-1.05-linux-arm64.deb</b><i id="dl-deb-meta">管理版 · 树莓派 3/4/5 · 64 位 · 不含 ALSA 播放</i></span>
             <span class="dl-go">下载</span>
           </a>
           <div class="dl-sub">
             <span class="dl-sub-t">Linux 真实播放 · 音频终端 tar.gz（ALSA）</span>
             <span class="dl-chips">
-              <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.04/Zephyr-HiFi-Kit-terminal-1.04-audio-amd64.tar.gz">x86_64</a>
-              <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.04/Zephyr-HiFi-Kit-terminal-1.04-audio-arm64.tar.gz">aarch64</a>
-              <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.04/Zephyr-HiFi-Kit-terminal-1.04-audio-armhf.tar.gz">armhf</a>
+              <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.05/Zephyr-HiFi-Kit-terminal-1.05-audio-amd64.tar.gz">x86_64</a>
+              <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.05/Zephyr-HiFi-Kit-terminal-1.05-audio-arm64.tar.gz">aarch64</a>
+              <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.05/Zephyr-HiFi-Kit-terminal-1.05-audio-armhf.tar.gz">armhf</a>
             </span>
           </div>
-          <a class="dl-item" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.04/Zephyr-HiFi-Kit-terminal-1.04.apk">
+          <a class="dl-item" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.05/Zephyr-HiFi-Kit-terminal-1.05.apk">
             <span class="dl-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/></svg></span>
-            <span class="dl-txt"><b>Zephyr-HiFi-Kit-terminal-1.04.apk</b><i>安卓终端 · Android 8.0+ · arm64 / armv7</i></span>
+            <span class="dl-txt"><b>Zephyr-HiFi-Kit-terminal-1.05.apk</b><i>安卓终端 · Android 8.0+ · arm64 / armv7</i></span>
             <span class="dl-go">下载</span>
           </a>
         </div>
@@ -644,14 +644,14 @@
   -p 8080:8080 -p 7800:7800 \
   -v /srv/zephyr/data:/data \
   -v /srv/music:/mnt/zephyr:ro \
-  ghcr.io/eyebright/zephyr-hifi-kit-server:1.04</code></pre>
+  ghcr.io/eyebright/zephyr-hifi-kit-server:1.05</code></pre>
       </div>
       <p class="ic-p">镜像自带 libFLAC、ffmpeg 与 <code>cliairplay</code>，状态全部落在 <code>/data</code> 卷（分发集放 <code>/data/dist</code>）；宿主先挂载 NAS，再以只读 bind 提供给容器。HTTP 8080 与 ZAT 7800 只对可信网段开放，容器通过更换镜像并保留 <code>/data</code> 升级，也可参考仓库 <code>packaging/docker/compose.yml</code> 使用 compose。详见 <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md">INSTALL.md</a> 第 8 节。</p>
     </div>
     <div class="dl-docs">
-      <a class="dl-item rv" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/tag/v1.04" target="_blank" rel="noopener">
+      <a class="dl-item rv" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/tag/v1.05" target="_blank" rel="noopener">
         <span class="dl-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg></span>
-        <span class="dl-txt"><b>Release 说明与校验和</b><i>v1.04 发布以自动验证为准，下载后核对 SHA256SUMS</i></span>
+        <span class="dl-txt"><b>Release 说明与校验和</b><i>v1.05 发布以自动验证为准，下载后核对 SHA256SUMS</i></span>
         <span class="dl-go">查看</span>
       </a>
       <a class="dl-item rv" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md" target="_blank" rel="noopener">
@@ -713,8 +713,8 @@
         <div class="ver-list">
           <div class="ver-i"><b>冒烟测试</b><span>验证 enforce 端到端流程与门禁行为</span></div>
           <div class="ver-i"><b>构建检查</b><span>服务端与 Agent <code>go build / vet / test</code></span></div>
-          <div class="ver-i"><b>发布验证</b><span>v1.04 发布以 GitHub Actions 自动验证结果为准，不代表新 CI 已全部通过</span></div>
-          <div class="ver-i"><b>Windows</b><span>本机已测试；下载 ZIP 的验证状态以 v1.04 Release 为准</span></div>
+          <div class="ver-i"><b>发布验证</b><span>v1.05 发布以 GitHub Actions 自动验证结果为准，不代表新 CI 已全部通过</span></div>
+          <div class="ver-i"><b>Windows</b><span>本机已测试；下载 ZIP 的验证状态以 v1.05 Release 为准</span></div>
           <div class="ver-i"><b>制品校验</b><span>构建后核对安装包与 SHA256SUMS</span></div>
           <div class="ver-i"><b>双视口</b><span>检查控制台桌面 1440 与移动 515 的溢出与裁剪</span></div>
         </div>
@@ -739,7 +739,7 @@
       <details class="rv"><summary>控制台的鉴权在哪里做？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>控制台内置单管理员鉴权，首次引导设置管理员名字与密码。从服务端本机或同一内网打开控制台即自动以管理员身份操作，不要求输入密码；内网以外的管理操作仍需登录，可走直连 HTTPS、服务端本机 localhost，或在默认 HIFIHUB_ADMIN_ALLOW_HTTP=true 下走来自私网/局域网地址的明文 HTTP。判断依据是连接实际到来的地址：只有该地址本身属于本机或内网时，反向代理写入的 X-Forwarded-For 才会被采用，公网连接伪造内网地址拿不到任何权限，转发的 TLS 头（X-Forwarded-Proto）始终不被信任；设 HIFIHUB_LAN_ADMIN=false 可让每台设备重新要求密码。</p></div></details>
       <details class="rv"><summary>误删了 BOM 版本或终端怎么办？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>BOM 保留完整版本历史，可回滚到任意已发布版本；回滚会生成一个新的已发布版本而不是覆盖历史。终端注销后支持撤销恢复。破坏性操作在控制台都带撤销入口。</p></div></details>
       <details class="rv"><summary>支持哪些终端硬件？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>安装器自动识别 amd64、arm64 与 armhf，覆盖 x86 小主机、树莓派 4/5（64 位）与树莓派 2/3（32 位）。管理版 Agent 仅依赖标准库，deb 由内置 debpack 生成，不需要目标机上有构建工具。</p></div></details>
-      <details class="rv"><summary>音频播放是真实的吗？管理版和音频版有什么区别？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>真实。管理版纯 Go（<code>CGO_ENABLED=0</code>），ALSA 输出为占位，适用于无音频硬件的编排场景；音频版经 CGO + libFLAC 解码、终端 ALSA 比特完美出声，走自有 ZAT 协议推流。音频包覆盖 amd64、arm64 与 armhf；原生 amd64/arm64 任务执行 ALSA <code>null</code> 回环和 FLAC 解码往返，armhf 进行交叉构建与包校验。v1.04 结果以发布自动验证记录为准。两版引擎名、配置与 systemd 单元一致，可互相替换。</p></div></details>
+      <details class="rv"><summary>音频播放是真实的吗？管理版和音频版有什么区别？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>真实。管理版纯 Go（<code>CGO_ENABLED=0</code>），ALSA 输出为占位，适用于无音频硬件的编排场景；音频版经 CGO + libFLAC 解码、终端 ALSA 比特完美出声，走自有 ZAT 协议推流。音频包覆盖 amd64、arm64 与 armhf；原生 amd64/arm64 任务执行 ALSA <code>null</code> 回环和 FLAC 解码往返，armhf 进行交叉构建与包校验。v1.05 结果以发布自动验证记录为准。两版引擎名、配置与 systemd 单元一致，可互相替换。</p></div></details>
       <details class="rv"><summary>媒体库怎么接入？支持哪些音频格式？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>Linux 服务端用内核 <code>mount.cifs</code> 挂载 SMB/CIFS 共享（需 <code>cifs-utils</code>），扫描媒体库并按文件头识别音频格式（WAV / FLAC 等），入库为可播放曲目。播放时服务端解码并经 ZAT 推流到已授权终端，终端 ALSA 输出。挂载凭据写入受限文件，绝不出现在命令行或 API 响应里。</p></div></details>
     </div>
   </div>
@@ -751,9 +751,9 @@
     <div class="cta-in rv">
       <span class="kicker">READY TO DEPLOY</span>
       <h2>立刻尝试，让<span class="grad-warm">音乐随心而动</span></h2>
-      <p>选择 1.04 服务端与终端安装包，每台终端一条命令入网；发布状态以 v1.04 自动验证结果为准。</p>
+      <p>选择 1.05 服务端与终端安装包，每台终端一条命令入网；发布状态以 v1.05 自动验证结果为准。</p>
       <div class="cta-btns">
-        <a class="btn gold lg" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.04/Zephyr-HiFi-Kit-server-1.04.tar.gz">下载 v1.04</a>
+        <a class="btn gold lg" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.05/Zephyr-HiFi-Kit-server-1.05.tar.gz">下载 v1.05</a>
         <a class="btn line lg" href="https://github.com/Eyebright/Zephyr-HiFi-Kit" target="_blank" rel="noopener">查看源码</a>
         <a class="btn ghost lg" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md" target="_blank" rel="noopener">部署文档</a>
       </div>
@@ -780,7 +780,7 @@
     </div>
     <div class="foot-bar">
       <span>© 2026 Zephyr HiFi Kit contributors · GNU AGPL-3.0</span>
-      <span class="foot-ver">v1.04 · 管理版纯 Go · 音频版 CGO + libFLAC + ALSA · SQLite 单文件</span>
+      <span class="foot-ver">v1.05 · 管理版纯 Go · 音频版 CGO + libFLAC + ALSA · SQLite 单文件</span>
     </div>
     <p class="foot-credit" data-bgm-credit>背景音乐：<a href="bgm/LICENSE.md">合成钢琴《纸上春风》</a> · 由浏览器实时合成，无第三方录音</p>
   </div>

@@ -9,6 +9,28 @@ Newest first; version numbers match Git tags and GitHub Releases.
 - 三段号标签（`v0.87.1`、`v0.87.2` …）= 安卓热修：只重建并发布 `Zephyr-HiFi-Kit-terminal-<版本>.apk`，服务端与终端沿用上一完整版；打标签前须把该版本同时写入 `agent/internal/androidcore/core.go` 与 `android/app/build.gradle.kts`，CI 会校验；发布后把 `docs/index.html`、`docs/zh.html` 的 APK 下载行改到新补丁号。安卓条目以 `## 0.87.1 — 安卓 …` 形式追加在本文件顶部。
 - 智能体播放插件（`plugins/hifihub-player`）随完整发布分发：`Zephyr-HiFi-Kit-mcp-plugin-<版本>-{windows-amd64,linux-amd64,linux-arm64}.zip`，插件自身保持独立 0.1.x 版本。
 
+## 1.05 — 2026-12-22
+
+**中文**
+
+- **DLNA 渲染器离线判定修复（`036bdf2`）**：渲染器在线判定改按 SSDP 通告的存在周期，不再沿用终端心跳口径，修复播放控制台与拓扑把在网渲染器周期性误标离线、选中后播放失败的问题。
+- **网盘扫描首个失败透出（`7c1bda0`）**：本轮首个音频文件读取失败的具体原因（路径＋原始错误）同步进入实时进度、扫描返回错误与服务端日志；日志每轮仅记一条，后续失败只累加计数。
+- **读取失败率熔断与定时退避（`801bd4b`）**：网盘扫描观察满 50 个读取样本且失败占比不低于 90% 即中止本轮并返回 `ErrScanFailureRate`，中止前已读曲目照常入库、未见行全部保留、挂载保持挂载态以便随时手动更新扫描；触发熔断的源定时扫描以 1 小时起倍增退避、封顶 12 小时，窗口到期重开调度，一轮完整走通清零。
+- **文件夹浏览持久快照与并发合并（`986f554`）**：新增 `browse_cache` 表，无筛选的 folders 目录页按规范化查询＋曲库代号持久缓存，冷请求不再每次全库扫描（约 2 秒），同参同代并发请求合并为一次计算；曲库代号持久化进 `server_state` 跨重启保留，扫描（含熔断中止路径）、音乐源编辑与播放历史写入触发整批失效；快照表随写入裁剪旧代号行并保留最新 512 条。
+- **播放控制台信息行精简（`d06c7e3`）**：播放条不再渲染终端缓冲上方的连接状态、输出采样率与播放中/已暂停徽标，仅保留格式与异常披露类标记；删除随之无引用的 `m817`/`m877`/`outputRate`/`mixerOutputRate` 三语词条与 `outputRateTip` 辅助函数；`CACHE_VERSION` 升到 v83。
+- **文档**：`README.md`、`README.cn.md`、`README.en.md`、`README.zh-Hant.md` 与 `INSTALL.md` 同步 1.05 要点与指针；官网三语页面同步 1.05 描述与下载指针。
+- **统一发布**：服务端、Linux Agent、安卓核心与 APK、构建脚本、CI 默认值、容器镜像、MCP 插件、官网下载入口与安装脚本示例统一为 1.05；前端缓存 `CACHE_VERSION` 随本批升到 v83。
+
+**English**
+
+- **DLNA renderer offline judgement (`036bdf2`)**: renderer liveness now follows SSDP advertisement intervals instead of terminal heartbeats, fixing the periodic false-offline marks in the console and topology and the playback failures behind them.
+- **Cloud-drive scan first-failure surfacing (`7c1bda0`)**: the concrete cause (path plus raw error) of the round’s first unreadable audio file rides in the live progress, the scan error and the server log — exactly one log line per round, later failures only increment the counter.
+- **Read-failure-rate breaker and auto backoff (`801bd4b`)**: past 50 sampled describe attempts with a 90%+ failure share a cloud walk aborts with `ErrScanFailureRate`, committing what was already described, keeping unseen rows and leaving the mount mounted for a manual rescan; scheduled scans of a tripped source back off exponentially from one hour, doubling up to twelve, reopen when the window expires and clear after one full round.
+- **Durable folder-browsing snapshots (`986f554`)**: a new `browse_cache` table stores unfiltered folders pages keyed by normalized query plus library generation, so cold clicks no longer pay the ~2-second full-library walk, and identical concurrent requests coalesce into one computation; the generation persists in `server_state` across restarts, scans (including the breaker path), source edits and play-history writes invalidate it, and the table prunes stale generations down to the newest 512 rows per write.
+- **Console info-row badge trim (`d06c7e3`)**: the player bar drops the connection-state, output-rate and playing/paused badges above the terminal buffer readout, keeping only format and disclosure markers; the now-unreferenced `m817`/`m877`/`outputRate`/`mixerOutputRate` trilingual copy and the `outputRateTip` helper are removed; `CACHE_VERSION` moves to v83.
+- **Docs**: the four READMEs and `INSTALL.md` carry the 1.05 highlights and pointers; the trilingual website pages sync their 1.05 descriptions and download pointers.
+- **Unified release**: server, Linux agent, Android core and APK, build scripts, CI defaults, container images, MCP plugin, website downloads and installer examples all move to 1.05; the front-end `CACHE_VERSION` climbs to v83.
+
 ## 1.04 — 2026-12-21
 
 **中文**
