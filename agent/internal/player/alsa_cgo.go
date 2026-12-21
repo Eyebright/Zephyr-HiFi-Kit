@@ -168,6 +168,9 @@ func (p *alsaPlayer) Open(format zat.Format, rate, channels int, device string) 
 			if ferr := p.openDevice(sf, rate, channels, fallback); ferr != nil {
 				return fmt.Errorf("%w; fallback %s failed: %v", err, fallback, ferr)
 			}
+			// T3①: the plug layer converts now; disclose it instead of letting
+			// the silent success read as a direct-out.
+			p.detail = zat.SetupFallbackDetail(fallback, err.Error())
 			return nil
 		}
 		return err

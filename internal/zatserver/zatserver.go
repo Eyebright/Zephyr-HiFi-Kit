@@ -123,6 +123,7 @@ type PlayStatus struct {
 	DSDRate          int    `json:"dsd_rate"`
 	DoPCapable       bool   `json:"dop_capable"`
 	Converted        bool   `json:"converted"`
+	OutputFallback   string `json:"output_fallback,omitempty"`
 	Local            bool   `json:"local,omitempty"`
 }
 
@@ -466,6 +467,9 @@ type endpoint struct {
 	converted   bool
 	bitPerfect  bool
 	outputRate  int
+	// outputFallback names the ALSA plug device the terminal reopened after a
+	// strict hw direct-out failed (T3① disclosure; empty when never applicable).
+	outputFallback string
 }
 
 // playState is one active push-playback stream.
@@ -1473,6 +1477,7 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 	e.dsdRate = dsdRate
 	e.converted = ps.converted
 	e.bitPerfect = ps.bitPerfect
+	e.outputFallback = zat.SetupFallbackDevice(ack.Detail)
 	s.syncNodePlayingLocked(e)
 	e.mu.Unlock()
 
@@ -1631,6 +1636,7 @@ func (s *Server) stream(e *endpoint, ps *playState, dec decode.Decoder, track li
 		e.converted = false
 		e.bitPerfect = false
 		e.outputRate = 0
+		e.outputFallback = ""
 		s.syncNodePlayingLocked(e)
 	}
 	e.mu.Unlock()
@@ -1873,6 +1879,7 @@ func (s *Server) reSetup(e *endpoint, ps *playState, track library.Track, target
 		}
 		e.mu.Lock()
 		e.bitPerfect = ack.BitPerfect
+		e.outputFallback = zat.SetupFallbackDevice(ack.Detail)
 		if e.play == ps {
 			e.outputRate = ack.Opened.Rate
 		}
@@ -2243,6 +2250,7 @@ func (s *Server) StatusDevice(nodeID, deviceKey string) (PlayStatus, error) {
 	st.DSDRate = e.dsdRate
 	st.DoPCapable = e.caps.DoP
 	st.Converted = e.converted
+	st.OutputFallback = e.outputFallback
 	if e.play != nil {
 		st.SessionID = e.play.sessionID
 		if deviceKey == "" || e.play.deviceKey == deviceKey {
@@ -2270,6 +2278,7 @@ func (s *Server) StatusDevice(nodeID, deviceKey string) (PlayStatus, error) {
 			st.State, st.PTS, st.BufferMS, st.Underruns = string(zat.StateIdle), 0, 0, 0
 			st.QueueMS, st.HwMS, st.BufferedMS = 0, 0, 0
 			st.Playing, st.MQA, st.BitPerfect, st.DoP, st.DSDRate, st.Converted = false, false, false, false, 0, false
+			st.OutputFallback = ""
 			st.ALSADevice, st.PrefDevice = deviceKey[len(nodeID)+2:], deviceKey[len(nodeID)+2:]
 			st.Volume = s.deviceVolume(nodeID, st.ALSADevice)
 		}

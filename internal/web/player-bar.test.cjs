@@ -1740,6 +1740,20 @@ test("mode icon menu reflects and updates the per-terminal mode; codec badge onl
   assert.equal(badge.hidden, true, "MQA icon must stay hidden for non-MQA sources");
 });
 
+test("plug fallback disclosure surfaces as a player bar badge with device tooltip", async t => {
+  const h = harness(t);
+  h.nodes = [h.node("a")];
+  h.plays[deviceKey("a")] = h.play({ mqa: false, dop: false, converted: false, output_fallback: "plug:hw:0,0" });
+  h.queues[deviceKey("a")] = { tracks: ["song-a"], position: 0, mode: "sequence" };
+  await h.init();
+  const badge = h.el("pb-mqa");
+  assert.equal(badge.hidden, false, "the fallback disclosure must show even without mqa/dop/converted");
+  assert.match(badge.innerHTML, /回落输出/);
+  assert.match(badge.title, /plug:hw:0,0/);
+  h.run("S.play['a::hw:1'] = { ...S.play['a::hw:1'], output_fallback: '' }; paintPlayerBar()");
+  assert.equal(badge.hidden, true, "the disclosure must end with the session");
+});
+
 test("two devices on one terminal isolate status queue volume mode and sleep", async t => {
   const h = harness(t); h.nodes = [h.node("a")];
   const first = "a::hw:1", second = "a::hw:2";

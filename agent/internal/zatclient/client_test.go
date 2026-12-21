@@ -39,6 +39,8 @@ type testPlayer struct {
 	writeErr   error
 	writeFails int
 	bitPerf    bool
+	perfDetail string
+	bufFrames  int
 	actual     int
 	underruns  uint64
 	// invalid models a backend left inactive by Drain (ALSA SETUP, AAudio
@@ -86,7 +88,16 @@ func (p *testPlayer) OpenBitPerfect(f zat.Format, rate, ch int, dev string) erro
 	return nil
 }
 
-func (p *testPlayer) BitPerfect() (bool, string) { return p.bitPerf, "test" }
+// T3① disclosure fields on the shared fake: perfDetail overrides the BitPerfect
+// detail text, bufFrames feeds the BufferFrames probe (0 keeps the 4096 fallback).
+func (p *testPlayer) BitPerfect() (bool, string) {
+	if p.perfDetail != "" {
+		return p.bitPerf, p.perfDetail
+	}
+	return p.bitPerf, "test"
+}
+
+func (p *testPlayer) BufferFrames() int { return p.bufFrames }
 
 func (p *testPlayer) OpenedParams() zat.OpenedParams {
 	p.mu.Lock()
@@ -757,6 +768,9 @@ func TestHandshakePlaybackRoundTrip(t *testing.T) {
 	if !ack.OK || ack.Opened.Rate != 44100 || ack.Opened.Format != zat.S16LE {
 		t.Fatalf("bad setup ack: %+v", ack)
 	}
+	if ack.BufferFrames != 4096 {
+		t.Fatalf("BufferFrames = %d, want the no-probe fallback 4096", ack.BufferFrames)
+	}
 
 	src.send(zat.TypePlay, zat.Play{SessionID: "s-1"})
 	src.send(zat.TypeTrackMeta, zat.TrackMeta{TrackID: "trk-1", Title: "One More Time", Artist: "Daft Punk", DurationMS: 5000, Codec: "wav", Rate: 44100, Channels: 2})
@@ -867,6 +881,42 @@ func TestSetupOpenFailure(t *testing.T) {
 	case <-done:
 	case <-time.After(3 * time.Second):
 		t.Fatal("client hung after setup failure")
+	}
+}
+
+func TestSetupAckCarriesFallbackDisclosure(t *testing.T) {
+	fp := &testPlayer{
+		perfDetail: zat.SetupFallbackDetail("plug:hw:0,0", "hw:0,0 busy"),
+		bufFrames:  2048,
+	}
+	src := newFakeSource(t)
+	defer src.close()
+	c := newTestClient(src.addr(), fp)
+	done := runClient(c)
+	src.accept()
+	src.read() // HELLO
+	src.send(zat.TypeHelloAck, zat.HelloAck{PrebufferMS: 0})
+	src.send(zat.TypeSetup, zat.Setup{SessionID: "s-1", TrackID: "trk-1", Format: zat.S16LE, Rate: 44100, Channels: 2, ALSADevice: "hw:0,0"})
+	ackF := src.read()
+	var ack zat.SetupAck
+	_ = json.Unmarshal(ackF.Payload, &ack)
+	if !ack.OK {
+		t.Fatalf("SETUP_ACK not ok: %+v", ack)
+	}
+	if zat.SetupFallbackDevice(ack.Detail) != "plug:hw:0,0" {
+		t.Fatalf("SETUP_ACK lost the fallback disclosure: %q", ack.Detail)
+	}
+	if ack.BitPerfect {
+		t.Fatal("plain-path disclosure must not flip bit-perfect")
+	}
+	if ack.BufferFrames != 2048 {
+		t.Fatalf("BufferFrames = %d, want the player-reported 2048", ack.BufferFrames)
+	}
+	src.send(zat.TypeTeardown, zat.Teardown{SessionID: "s-1", Reason: "done"})
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("client hung after disclosure")
 	}
 }
 

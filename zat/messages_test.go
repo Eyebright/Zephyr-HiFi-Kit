@@ -285,3 +285,20 @@ func TestDeviceGoneErrorJSONContract(t *testing.T) {
 		t.Fatal("unexpected field in device_gone payload")
 	}
 }
+
+func TestSetupFallbackDevice(t *testing.T) {
+	d := SetupFallbackDetail("plug:hw:0,0", "snd_pcm_open(hw:0,0): Device or resource busy")
+	if got := SetupFallbackDevice(d); got != "plug:hw:0,0" {
+		t.Fatalf("SetupFallbackDevice = %q, want plug:hw:0,0", got)
+	}
+	// A detail without the error tail still names the device.
+	if got := SetupFallbackDevice(SetupFallbackPrefix + ": plug:usb_Ctl"); got != "plug:usb_Ctl" {
+		t.Fatalf("bare device form = %q", got)
+	}
+	// Unrelated success details must never read as a fallback.
+	for _, raw := range []string{"", "24-bit 左对齐装入 32-bit hw", "ALSA -19: no such device", DeviceGoneDetail(DeviceGoneUSB, "gone")} {
+		if got := SetupFallbackDevice(raw); got != "" {
+			t.Fatalf("SetupFallbackDevice(%q) = %q, want empty", raw, got)
+		}
+	}
+}

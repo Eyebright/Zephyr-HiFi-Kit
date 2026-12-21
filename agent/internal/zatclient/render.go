@@ -641,6 +641,17 @@ func (s *session) openPlayer(setup zat.Setup, device string) (player.Player, str
 			np, outputDevice = s.c.newPlayer(), "default"
 			res = openResult{err: np.Open(setup.Format, setup.Rate, setup.Channels, outputDevice)}
 		}
+		if res.err == nil {
+			// Normal opens collect the disclosure detail only (T3①: the alsa
+			// plug fallback files it through BitPerfect()); the bit-perfect
+			// verdict stays an MQA/DoP-path property so plain playback labels
+			// keep their existing meaning.
+			if info, ok := np.(interface {
+				BitPerfect() (bool, string)
+			}); ok {
+				_, res.detail = info.BitPerfect()
+			}
+		}
 	}
 	if res.err == nil {
 		res.opened = openedParams(np, setup)
