@@ -231,6 +231,19 @@ func shuffleAnchored(ids []string, current string) []string {
 	return append([]string{current}, rest...)
 }
 
+// shuffleAfterAdd re-rolls a materialised shuffle queue after new entries were
+// merged in. The anchor (the track that is or becomes current) stays at the
+// front and the cursor moves with it, matching SetQueueMode/ReshuffleQueue.
+func shuffleAfterAdd(ids []string, anchor string) ([]string, int) {
+	if len(ids) < 2 {
+		return ids, 0
+	}
+	if indexOf(ids, anchor) < 0 {
+		anchor = ids[0]
+	}
+	return shuffleAnchored(ids, anchor), 0
+}
+
 func equalIDs(a, b []string) bool {
 	if len(a) != len(b) {
 		return false
@@ -482,9 +495,19 @@ func (s *Server) enqueueDevice(ctx context.Context, target playbackTarget, track
 		return QueueState{}, "", err
 	}
 	ids, pos := row.IDs, row.Position
+	anchor := ""
+	if pos >= 0 && pos < len(ids) {
+		anchor = ids[pos]
+	}
 	ids = append(ids, trackID)
 	if autoPlay {
 		pos = len(ids) - 1
+		anchor = trackID
+	}
+	// In shuffle mode adding entries re-rolls the materialised order, keeping
+	// the current (or newly started) track anchored first.
+	if row.Mode == QueueModeShuffle {
+		ids, pos = shuffleAfterAdd(ids, anchor)
 	}
 	if err := s.saveQueue(target.DeviceKey, ids, pos); err != nil {
 		s.qmu.Unlock()
@@ -542,6 +565,10 @@ func (s *Server) enqueueManyDevice(ctx context.Context, target playbackTarget, t
 		return QueueState{}, "", err
 	}
 	ids, pos := row.IDs, row.Position
+	anchor := ""
+	if pos >= 0 && pos < len(ids) {
+		anchor = ids[pos]
+	}
 	if len(ids)+len(trackIDs) > 10000 {
 		s.qmu.Unlock()
 		return QueueState{}, "", fmt.Errorf("队列最多容纳 10000 首曲目")
@@ -560,6 +587,12 @@ func (s *Server) enqueueManyDevice(ctx context.Context, target playbackTarget, t
 	}
 	if autoPlay {
 		pos = at
+		anchor = trackIDs[0]
+	}
+	// In shuffle mode adding entries re-rolls the materialised order, keeping
+	// the current (or newly started) track anchored first.
+	if row.Mode == QueueModeShuffle {
+		merged, pos = shuffleAfterAdd(merged, anchor)
 	}
 	if err = s.saveQueue(target.DeviceKey, merged, pos); err != nil {
 		s.qmu.Unlock()

@@ -892,7 +892,7 @@ func forceReverseShuffle(t *testing.T) {
 	t.Cleanup(func() { shuffleShuffle = old })
 }
 
-func TestShuffleEnqueueKeepsOrderAndAppendsToTail(t *testing.T) {
+func TestShuffleEnqueueRerollsAnchoredOnCurrent(t *testing.T) {
 	forceReverseShuffle(t)
 	h := setup(t)
 	nodeID, _ := h.register(t, "shuffle-enqueue", true)
@@ -911,39 +911,125 @@ func TestShuffleEnqueueKeepsOrderAndAppendsToTail(t *testing.T) {
 	if !equalStrings(playing, want) {
 		t.Fatalf("initial shuffle = %v want %v", playing, want)
 	}
+	// Move the cursor off the head so adding a track proves the current entry
+	// (not just the first one) anchors the re-roll.
+	if _, err := h.srv.QueueNext(context.Background(), nodeID); !errors.Is(err, ErrNotConnected) {
+		t.Fatalf("shuffle next: %v", err)
+	}
 
-	// Adding a single track appends to the tail without re-rolling.
+	// Adding a single track re-rolls the whole queue around current c:
+	// merged [a,c,b,d] anchored at c, rest reversed -> [c,d,b,a].
 	q, _, err = h.srv.Enqueue(context.Background(), nodeID, ids["d"])
 	if err != nil {
 		t.Fatal(err)
 	}
-	want = append(want, ids["d"])
+	want = []string{ids["c"], ids["d"], ids["b"], ids["a"]}
 	if !equalStrings(queueIDs(q), want) || q.Position != 0 || q.Mode != QueueModeShuffle || len(q.ShuffleOrder) != 0 {
 		t.Fatalf("enqueue in shuffle: ids=%v pos=%d mode=%s order=%v", queueIDs(q), q.Position, q.Mode, q.ShuffleOrder)
 	}
 
-	// Insert-next places the batch right after the current entry, in order.
+	// Insert-next merges after current, then re-rolls with c anchored:
+	// [c,e,d,b,a] -> [c,a,b,d,e].
 	q, _, err = h.srv.EnqueueMany(context.Background(), nodeID, []string{ids["e"]}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want = []string{ids["a"], ids["e"], ids["c"], ids["b"], ids["d"]}
-	if !equalStrings(queueIDs(q), want) || q.Position != 0 || q.Mode != QueueModeShuffle {
-		t.Fatalf("insert-next in shuffle: ids=%v pos=%d mode=%s", queueIDs(q), q.Position, q.Mode)
+	want = []string{ids["c"], ids["a"], ids["b"], ids["d"], ids["e"]}
+	if !equalStrings(queueIDs(q), want) || q.Position != 0 || q.Mode != QueueModeShuffle || len(q.ShuffleOrder) != 0 {
+		t.Fatalf("insert-next in shuffle: ids=%v pos=%d mode=%s order=%v", queueIDs(q), q.Position, q.Mode, q.ShuffleOrder)
 	}
 
-	// Plain batch add appends to the tail without re-rolling.
+	// Plain batch add appends, then re-rolls with c anchored:
+	// [c,a,b,d,e,f] -> [c,f,e,d,b,a].
 	q, _, err = h.srv.EnqueueMany(context.Background(), nodeID, []string{ids["f"]}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want = append(want, ids["f"])
+	want = []string{ids["c"], ids["f"], ids["e"], ids["d"], ids["b"], ids["a"]}
 	if !equalStrings(queueIDs(q), want) || q.Position != 0 || q.Mode != QueueModeShuffle || len(q.ShuffleOrder) != 0 {
 		t.Fatalf("batch append in shuffle: ids=%v pos=%d mode=%s order=%v", queueIDs(q), q.Position, q.Mode, q.ShuffleOrder)
 	}
 	mode, order, pos := storedQueueMeta(t, h, makeDeviceKey(nodeID, "default"))
 	if mode != QueueModeShuffle || len(order) != 0 || pos != 0 {
 		t.Fatalf("stored meta mode=%s order=%v pos=%d", mode, order, pos)
+	}
+}
+
+func TestShuffleEnqueueBatchIntoEmptyQueueAnchorsFirst(t *testing.T) {
+	forceReverseShuffle(t)
+	h := setup(t)
+	nodeID, _ := h.register(t, "shuffle-empty", true)
+	ids := h.addTracks(t, "a", "b", "c")
+	if _, err := h.srv.SetQueueMode(nodeID, QueueModeShuffle); err != nil {
+		t.Fatal(err)
+	}
+	q, _, err := h.srv.EnqueueMany(context.Background(), nodeID, []string{ids["a"], ids["b"], ids["c"]}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{ids["a"], ids["c"], ids["b"]}
+	if !equalStrings(queueIDs(q), want) || q.Position != 0 || q.Mode != QueueModeShuffle || len(q.ShuffleOrder) != 0 {
+		t.Fatalf("batch into empty shuffle queue: ids=%v pos=%d mode=%s order=%v", queueIDs(q), q.Position, q.Mode, q.ShuffleOrder)
+	}
+}
+
+func TestShuffleEnqueueWhileIdleAnchorsStartedTrack(t *testing.T) {
+	forceReverseShuffle(t)
+	h := setup(t)
+	ids := h.addTracks(t, "a", "b", "c", "d", "e", "f")
+
+	// Single enqueue on an idle shuffle queue starts the new track and anchors
+	// it first: [a,c,b,d] -> [d,b,c,a].
+	nodeID, secret := h.register(t, "shuffle-idle", true)
+	if err := h.srv.SetQueue(nodeID, []string{ids["a"], ids["b"], ids["c"]}, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.srv.SetQueueMode(nodeID, QueueModeShuffle); err != nil {
+		t.Fatal(err)
+	}
+	ready := make(chan struct{}, 1)
+	results := make(chan epResult, 8)
+	go runEndpointMulti(t, h.srv.Addr(), nodeID, secret, ready, results)
+	<-ready
+
+	q, sessionID, err := h.srv.Enqueue(context.Background(), nodeID, ids["d"])
+	if err != nil || sessionID == "" {
+		t.Fatalf("enqueue while idle: %v session=%q", err, sessionID)
+	}
+	want := []string{ids["d"], ids["b"], ids["c"], ids["a"]}
+	if !equalStrings(queueIDs(q), want) || q.Position != 0 || q.Mode != QueueModeShuffle || len(q.ShuffleOrder) != 0 {
+		t.Fatalf("idle enqueue in shuffle: ids=%v pos=%d mode=%s order=%v", queueIDs(q), q.Position, q.Mode, q.ShuffleOrder)
+	}
+	if res := nextResult(t, results); res.setup.TrackID != ids["d"] {
+		t.Fatalf("idle enqueue played %s want d", res.setup.TrackID)
+	}
+
+	// Batch enqueue on another idle shuffle queue starts its first added track
+	// and anchors that entry: [a,c,b] + after current [e,f] -> [a,e,f,c,b]
+	// anchored at e, rest reversed -> [e,b,c,f,a]. A fresh node keeps EOF
+	// auto-advance of the first playback from making the queue busy.
+	batchNode, batchSecret := h.register(t, "shuffle-idle-batch", true)
+	if err := h.srv.SetQueue(batchNode, []string{ids["a"], ids["b"], ids["c"]}, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.srv.SetQueueMode(batchNode, QueueModeShuffle); err != nil {
+		t.Fatal(err)
+	}
+	batchReady := make(chan struct{}, 1)
+	batchResults := make(chan epResult, 8)
+	go runEndpointMulti(t, h.srv.Addr(), batchNode, batchSecret, batchReady, batchResults)
+	<-batchReady
+
+	q, sessionID, err = h.srv.EnqueueMany(context.Background(), batchNode, []string{ids["e"], ids["f"]}, true)
+	if err != nil || sessionID == "" {
+		t.Fatalf("batch enqueue while idle: %v session=%q", err, sessionID)
+	}
+	want = []string{ids["e"], ids["b"], ids["c"], ids["f"], ids["a"]}
+	if !equalStrings(queueIDs(q), want) || q.Position != 0 || q.Mode != QueueModeShuffle || len(q.ShuffleOrder) != 0 {
+		t.Fatalf("idle batch in shuffle: ids=%v pos=%d mode=%s order=%v", queueIDs(q), q.Position, q.Mode, q.ShuffleOrder)
+	}
+	if res := nextResult(t, batchResults); res.setup.TrackID != ids["e"] {
+		t.Fatalf("idle batch played %s want e", res.setup.TrackID)
 	}
 }
 
@@ -1006,6 +1092,7 @@ func TestReshuffleQueueAnchorsCurrentAndRerolls(t *testing.T) {
 }
 
 func TestLegacyShuffleOrderMaterialisesBeforeEdits(t *testing.T) {
+	forceReverseShuffle(t)
 	h := setup(t)
 	nodeID, _ := h.register(t, "legacy-edits", true)
 	ids := h.addTracks(t, "a", "b", "c", "d")
@@ -1022,25 +1109,26 @@ func TestLegacyShuffleOrderMaterialisesBeforeEdits(t *testing.T) {
 	}
 
 	// Enqueue folds the legacy order in first: current a sits at index 1 in
-	// [c,a,b], then d lands at the tail without losing the cursor.
+	// [c,a,b], then adding d re-rolls around a -> [a,d,b,c].
 	seedLegacy()
 	q, _, err := h.srv.Enqueue(context.Background(), nodeID, ids["d"])
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{ids["c"], ids["a"], ids["b"], ids["d"]}
-	if !equalStrings(queueIDs(q), want) || q.Position != 1 || len(q.ShuffleOrder) != 0 || q.Mode != QueueModeShuffle {
+	want := []string{ids["a"], ids["d"], ids["b"], ids["c"]}
+	if !equalStrings(queueIDs(q), want) || q.Position != 0 || len(q.ShuffleOrder) != 0 || q.Mode != QueueModeShuffle {
 		t.Fatalf("legacy enqueue: ids=%v pos=%d order=%v", queueIDs(q), q.Position, q.ShuffleOrder)
 	}
 
-	// Batch insert-next likewise materialises before inserting after current.
+	// Batch insert-next likewise materialises before inserting after current,
+	// then re-rolls around a: [c,a,d,b] -> [a,b,d,c].
 	seedLegacy()
 	q, _, err = h.srv.EnqueueMany(context.Background(), nodeID, []string{ids["d"]}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want = []string{ids["c"], ids["a"], ids["d"], ids["b"]}
-	if !equalStrings(queueIDs(q), want) || q.Position != 1 || len(q.ShuffleOrder) != 0 {
+	want = []string{ids["a"], ids["b"], ids["d"], ids["c"]}
+	if !equalStrings(queueIDs(q), want) || q.Position != 0 || len(q.ShuffleOrder) != 0 {
 		t.Fatalf("legacy insert-next: ids=%v pos=%d order=%v", queueIDs(q), q.Position, q.ShuffleOrder)
 	}
 
