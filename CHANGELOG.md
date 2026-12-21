@@ -9,6 +9,28 @@ Newest first; version numbers match Git tags and GitHub Releases.
 - 三段号标签（`v0.87.1`、`v0.87.2` …）= 安卓热修：只重建并发布 `Zephyr-HiFi-Kit-terminal-<版本>.apk`，服务端与终端沿用上一完整版；打标签前须把该版本同时写入 `agent/internal/androidcore/core.go` 与 `android/app/build.gradle.kts`，CI 会校验；发布后把 `docs/index.html`、`docs/zh.html` 的 APK 下载行改到新补丁号。安卓条目以 `## 0.87.1 — 安卓 …` 形式追加在本文件顶部。
 - 智能体播放插件（`plugins/hifihub-player`）随完整发布分发：`Zephyr-HiFi-Kit-mcp-plugin-<版本>-{windows-amd64,linux-amd64,linux-arm64}.zip`，插件自身保持独立 0.1.x 版本。
 
+## 1.03 — 2026-12-21
+
+**中文**
+
+- **非 Debian 终端 tar.gz 自升级（`4f2e46f`）**：Agent 心跳上报 `upgrade_format`（有 dpkg 为 `deb`，仅 systemd 为 `tar.gz`），服务端按格式与构建类型下发 `hifihub-agent_<版本>_linux_<架构>[_audio].tar.gz`；终端校验 SHA256 后安全解压（拒绝绝对路径、`..` 与符号链接），原子替换 `/usr/local/bin/hifihub-agent` 并可选更新 systemd 单元，重启失败时尝试恢复；缺少 `systemctl` 明确报错，旧版 1.02 非 Debian 终端首次需用新版安装脚本手动升级。
+- **切歌无声修复（`1ae85a9`）**：终端在 EOF 后复用 gapless 输出 handle 前先重新激活输出（ALSA `snd_pcm_prepare`、AAudio `requestStart`、USB 重启 pump），无法复用时完整重开；其他写失败重建播放器并重试当前 chunk，仍失败则以非致命 underrun 上报并释放句柄。
+- **播放延迟直方图 panic 修复（`1628b2b`）**：`stageHist.quantile` 为 overflow 分桶索引钳制上界，避免 rank 落在 `+Inf` 桶时越界 panic，并补回归测试。
+- **设备列表与播放控制台（`77163cb`、`df6226b`）**：设备列表把本机音频置顶并折叠播放设备；播放控制台新增频响背景，剩余缓冲改用终端自身缓冲数值（STATUS 投影字段不变），前端缓存 `CACHE_VERSION` 随之升到 v77 与 v78。
+- **随机模式入队重洗（`8a919a0`）**：随机模式下入队新曲目时重新洗牌队列，当前（或自动播放的新）曲目锚定首位、游标归零。
+- **文档**：`README.md`、`README.cn.md`、`README.en.md`、`README.zh-Hant.md` 与 `INSTALL.md` 同步 1.03 版本要点与指针；官网三语页面同步 1.03 描述与下载指针。
+- **统一发布**：服务端、Linux Agent、安卓核心与 APK、构建脚本、CI 默认值、容器镜像、MCP 插件、官网下载入口与安装脚本示例统一为 1.03。
+
+**English**
+
+- **tar.gz self-upgrade for non-Debian terminals (`4f2e46f`)**: the agent heartbeat reports `upgrade_format` (`deb` with dpkg, `tar.gz` with systemd only) and the server selects `hifihub-agent_<version>_linux_<arch>[_audio].tar.gz` by format and build flavour; the terminal verifies SHA256, unpacks safely (rejecting absolute paths, `..` and symlinks), atomically replaces `/usr/local/bin/hifihub-agent` with an optional systemd unit update, and restores the previous files when restart fails; missing `systemctl` returns a clear error, and 1.02 non-Debian terminals need one manual upgrade with the new installer first.
+- **Silent track-switch fix (`1ae85a9`)**: the terminal reactivates the output before reusing a gapless handle after EOF (ALSA `snd_pcm_prepare`, AAudio `requestStart`, USB pump restart) and falls back to a full reopen when reuse fails; other write failures rebuild the player and retry the current chunk, then report one non-fatal underrun and release the handle.
+- **Playback-latency histogram panic fix (`1628b2b`)**: `stageHist.quantile` clamps the overflow bucket index's upper edge so a rank landing in the `+Inf` bucket no longer panics, with a regression test.
+- **Device list and playback console (`77163cb`, `df6226b`)**: the device list pins local audio first and folds playback devices; the playback console gains a frequency-response backdrop and shows the terminal's own buffer figure as the remaining buffer (STATUS projection fields unchanged), moving `CACHE_VERSION` to v77 and v78.
+- **Reshuffle on enqueue in shuffle mode (`8a919a0`)**: enqueuing tracks in shuffle mode re-rolls the queue with the current (or autoplaying) track anchored first and the cursor reset to zero.
+- **Docs**: `README.md`, `README.cn.md`, `README.en.md`, `README.zh-Hant.md` and `INSTALL.md` carry the 1.03 highlights and pointers; the trilingual website pages sync their 1.03 descriptions and download pointers.
+- **Unified release**: version pointers for the server, Linux agent, Android core and APK, build scripts, CI defaults, container images, MCP plugin, website downloads and installer examples all move to 1.03.
+
 ## 1.02 — 2026-12-20
 
 **中文**
