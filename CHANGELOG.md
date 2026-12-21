@@ -9,6 +9,32 @@ Newest first; version numbers match Git tags and GitHub Releases.
 - 三段号标签（`v0.87.1`、`v0.87.2` …）= 安卓热修：只重建并发布 `Zephyr-HiFi-Kit-terminal-<版本>.apk`，服务端与终端沿用上一完整版；打标签前须把该版本同时写入 `agent/internal/androidcore/core.go` 与 `android/app/build.gradle.kts`，CI 会校验；发布后把 `docs/index.html`、`docs/zh.html` 的 APK 下载行改到新补丁号。安卓条目以 `## 0.87.1 — 安卓 …` 形式追加在本文件顶部。
 - 智能体播放插件（`plugins/hifihub-player`）随完整发布分发：`Zephyr-HiFi-Kit-mcp-plugin-<版本>-{windows-amd64,linux-amd64,linux-arm64}.zip`，插件自身保持独立 0.1.x 版本。
 
+## 1.04 — 2026-12-21
+
+**中文**
+
+- **转换透明化（`02ef973`、`5d72442`）**：ALSA 直出（hw）打开失败回落 plug 时不再静默转换——终端以机器可读的 `alsa_plug_fallback` 前缀在 SETUP 应答中披露回落设备与原因，服务端状态投影为 `output_fallback`，控制台播放条与播放详情显示「回落输出」徽标，三语说明点名实际设备并说明采样格式由 ALSA plug 层转换、非硬件位完美直通，停播或切换设备即清除；SETUP 应答同时上报终端真实缓冲帧数（无上报的旧终端回落 4096），控制台剩余缓冲显示终端自身数值；S16 软音量在位完美之外叠加 TPDF 抖动，消除小音量渐弱的量化失真与细节丢失。
+- **跳转中间态（`5954c12`）**：seek 打断转码链后、首帧写终端前，播放状态上报 `seeking`，控制台在播放中显示「正在跳转…」警示徽标，暂停态不显示，避免 DTS 等重开耗时数秒时进度看似不动。
+- **安卓终端音量锁定说明（`ca229ae`）**：位完美（MQA/DoP）播放时音量滑杆禁用并在三语提示中说明原因（音量锁定为 100%）。
+- **退出随机恢复顺序队列（`a168d3d`）**：`playback_queue` 新增持久化 `sequence_order`，进入随机时保存进入前的线性顺序；退出随机时恢复该顺序并把游标放回当前曲目（无保存顺序的旧行保持原顺序），随机模式下的编辑、入队与整队列替换同步维护 `sequence_order`。
+- **实时曲目频谱背景（`354af49`、`c6c3be1`）**：服务端对正在推流的 PCM 做频谱分析（2048 点 FFT、12 Hz 更新、24 个对数频段），新增节点频谱查询接口 `/nodes/{id}/spectrum`；播放控制台每 250 ms 轮询并以平滑插值驱动频响背景，空闲或暂停时回落到中性曲线，仍遵守配色、DPR/帧率上限、隐藏标签页暂停与减弱动效静态帧；`CACHE_VERSION` 升到 v79。
+- **移除重新随机按钮（`a81d023`）**：删除播放控制台「重新随机」按钮、`ply-reshuffle` 动作与三语词条，删除 `POST /nodes/{id}/queue/mode` 的 `reshuffle` 参数、`ReshuffleQueue`/`ReshuffleQueueDevice` 及 `reshuffle_not_supported` 错误；随机模式下入队自动重洗保留；`CACHE_VERSION` 升到 v80。
+- **队列时长统一时钟格式（`1d6a746`）**：播放控制台队列总时长复用 `fmtDur`，与播放进度、曲目时长统一为补零时钟格式（不足 1 小时 `mm:ss`，达到 1 小时 `hh:mm:ss`），删除 `queueDurationHours`/`queueDurationMinutes` 文案，播放条与进度初始占位改为 `00:00`；`CACHE_VERSION` 升到 v81。
+- **文档**：`README.md`、`README.cn.md`、`README.en.md`、`README.zh-Hant.md` 与 `INSTALL.md` 同步 1.04 版本要点与指针；官网三语页面同步 1.04 描述与下载指针；转换透明化主题包（P2-7 于 1.01 落地）在本批文档性收口。
+- **统一发布**：服务端、Linux Agent、安卓核心与 APK、构建脚本、CI 默认值、容器镜像、MCP 插件、官网下载入口与安装脚本示例统一为 1.04；前端缓存 `CACHE_VERSION` 随本批升到 v82。
+
+**English**
+
+- **Conversion transparency (`02ef973`, `5d72442`)**: an ALSA hw-open failure that falls back to plug is no longer silent — the terminal discloses the fallback device and reason in the SETUP ack behind the machine-readable `alsa_plug_fallback` prefix, the server projects it as `output_fallback`, and the console's player bar and now-playing details show a "Plug fallback" badge whose trilingual tooltip names the actual device and explains that the sample format is converted by the ALSA plug layer rather than a bit-perfect hardware path; stopping or switching devices clears it. The SETUP ack now also carries the terminal's real buffer frames (older players fall back to 4096) so the remaining-buffer readout reflects the device, and S16 soft volume adds TPDF dithering whenever playback is not bit-perfect, removing quantisation crackle and detail loss in quiet fades.
+- **Seeking transient state (`5954c12`)**: after a seek interrupts the transcode chain and before the first frame reaches the terminal, playback status reports `seeking` and the console shows a "Seeking…" warning badge while playing (suppressed when paused), so slow restarts such as DTS no longer look frozen.
+- **Android volume-lock explanation (`ca229ae`)**: during bit-perfect (MQA/DoP) playback the Android console's volume slider is disabled with a trilingual tooltip stating why (volume locked at 100%).
+- **Restore sequence order when leaving shuffle (`a168d3d`)**: `playback_queue` gains a persisted `sequence_order`; entering shuffle saves the pre-shuffle linear order, leaving shuffle restores it with the cursor placed on the current track (legacy rows without one keep their current order), and shuffle edits, enqueues and whole-queue replacements keep `sequence_order` in sync.
+- **Live track-spectrum backdrop (`354af49`, `c6c3be1`)**: the server analyses the PCM being streamed (2048-point FFT, 12 Hz updates, 24 log-spaced bands) and adds a node spectrum endpoint `/nodes/{id}/spectrum`; the playback console polls it every 250 ms and drives the frequency-response backdrop with smooth interpolation, falling back to neutral curves when idle or paused while keeping palette, DPR/frame-rate caps, hidden-tab pausing and reduced-motion static frames; `CACHE_VERSION` moves to v79.
+- **Remove the reshuffle button (`a81d023`)**: removes the console's Reshuffle button, `ply-reshuffle` action and trilingual copy plus the `reshuffle` parameter on `POST /nodes/{id}/queue/mode`, `ReshuffleQueue`/`ReshuffleQueueDevice` and the `reshuffle_not_supported` error; automatic re-shuffling on enqueue in shuffle mode stays; `CACHE_VERSION` moves to v80.
+- **Unify queue durations to clock style (`1d6a746`)**: the console queue total reuses `fmtDur` and matches player progress and track durations in zero-padded clock style (`mm:ss` under an hour, `hh:mm:ss` from an hour); the `queueDurationHours`/`queueDurationMinutes` copy is removed and initial player/seek placeholders become `00:00`; `CACHE_VERSION` moves to v81.
+- **Docs**: `README.md`, `README.cn.md`, `README.en.md`, `README.zh-Hant.md` and `INSTALL.md` carry the 1.04 highlights and pointers; the trilingual website pages sync their 1.04 descriptions and download pointers; the conversion-transparency wave (with P2-7 already landed in 1.01) closes here.
+- **Unified release**: version pointers for the server, Linux agent, Android core and APK, build scripts, CI defaults, container images, MCP plugin, website downloads and installer examples all move to 1.04; the front-end `CACHE_VERSION` climbs to v82.
+
 ## 1.03 — 2026-12-21
 
 **中文**
