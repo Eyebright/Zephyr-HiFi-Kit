@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"hifihub/server/internal/dlna"
 	"hifihub/server/internal/domain"
 )
 
@@ -17,6 +18,14 @@ const DLNADeviceHW = "upnp"
 
 // ErrNotDLNA means a node id is not a registered renderer.
 var ErrNotDLNA = errors.New("node: not a DLNA renderer")
+
+// dlnaPresenceOfflineAfter is the offline threshold for renderer node rows. The heartbeat-derived
+// threshold (3x the terminal heartbeat) is shorter than the discovery loop's presence interval,
+// so a responding renderer would be marked offline between two M-SEARCH replies and play requests
+// landing in that gap get rejected. Presence is the only heartbeat one of these rows can have, so
+// its threshold derives from the discovery cadence instead: three passes tolerate two lost rounds,
+// the same reasoning as dlna.PendingTTL.
+const dlnaPresenceOfflineAfter = 3 * dlna.DefaultInterval
 
 // ErrNotTerminal says a node is driven over the network by the server itself rather than by
 // an agent it runs, so the remote-management machinery has nothing to talk to.
@@ -136,9 +145,10 @@ func (s *Service) RegisterDLNA(r DLNARenderer) (DLNARenderer, error) {
 			kind=excluded.kind,
 			alias=CASE WHEN COALESCE(nodes.alias,'')<>'' THEN nodes.alias ELSE excluded.alias END,
 			authorized=1,status=excluded.status,last_seen=excluded.last_seen,dac_device=excluded.dac_device,
-			ip=CASE WHEN excluded.ip<>'' THEN excluded.ip ELSE nodes.ip END`,
+			ip=CASE WHEN excluded.ip<>'' THEN excluded.ip ELSE nodes.ip END,
+			offline_after=CASE WHEN COALESCE(nodes.offline_after,0)<excluded.offline_after THEN excluded.offline_after ELSE nodes.offline_after END`,
 		r.NodeID, r.Name, domain.NodeOnline, now, now, 1, now, domain.NodeKindDLNA, r.Address, DLNADeviceHW,
-		"", int64(s.offlineAfter/time.Second)); err != nil {
+		"", int64(dlnaPresenceOfflineAfter/time.Second)); err != nil {
 		return DLNARenderer{}, err
 	}
 	if _, err := tx.Exec(`INSERT INTO dlna_renderers
@@ -284,8 +294,14 @@ func (s *Service) DLNAPresence(nodeID, address string, caps DLNACaps) (bool, err
 		if _, err := tx.Exec(`UPDATE dlna_renderers SET last_seen=? WHERE node_id=?`, now, nodeID); err != nil {
 			return false, err
 		}
-		if _, err := tx.Exec(`UPDATE nodes SET status=?,last_seen=?,ip=CASE WHEN ?<>'' THEN ? ELSE ip END WHERE node_id=?`,
-			domain.NodeOnline, now, address, address, nodeID); err != nil {
+		// A row registered before the presence-tier threshold existed still carries the
+		// heartbeat tier, so each presence raises it to the discovery cadence. One answer to a
+		// search then buys three passes of grace, not less than the interval between answers.
+		if _, err := tx.Exec(`UPDATE nodes SET status=?,last_seen=?,
+			offline_after=CASE WHEN COALESCE(offline_after,0)<? THEN ? ELSE offline_after END,
+			ip=CASE WHEN ?<>'' THEN ? ELSE ip END WHERE node_id=?`,
+			domain.NodeOnline, now, int64(dlnaPresenceOfflineAfter/time.Second), int64(dlnaPresenceOfflineAfter/time.Second),
+			address, address, nodeID); err != nil {
 			return false, err
 		}
 		capsChanged, err := setDLNACaps(tx, nodeID, caps)
