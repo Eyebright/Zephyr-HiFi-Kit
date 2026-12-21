@@ -5449,16 +5449,10 @@ function plyAudioSpec(rate, bits, channels) {
 }
 // V2/T1: the terminal reports its real output clock as output_rate and the server
 // only captures it once confirmed (>0), so the source → output pair is the visible
-// bit-perfect / resample evidence. Android renders through AAudio, where the value
-// is the mixer's rate rather than a DAC clock — label it accordingly.
+// bit-perfect / resample evidence.
 function ratePairTip(p) {
   const src = Number(p.source_rate) || 0, out = Number(p.output_rate) || 0;
   return src && out ? appT("ratePair", { value: fmtKHz(src), value2: fmtKHz(out) }) : "";
-}
-function outputRateTip(p, nodeArch) {
-  const base = nodeArch === "android" ? appT("mixerOutputRate") : appT("outputRate");
-  const pair = ratePairTip(p);
-  return pair ? base + " · " + pair : base;
 }
 function underrunTip(nodeArch) {
   const base = appT("plyUnderrunTip");
@@ -5521,21 +5515,18 @@ function paintPlayerLive() {
   if (hasTrack && t.album_artist && t.album_artist !== artist) tags.push(plyTag(I18n.t("features.libAlbumArtist"), t.album_artist));
   if (hasTrack && t.composer) tags.push(plyTag(I18n.t("features.composers"), t.composer));
   set("#ply-tags", tags.join(""));
-  set("#ply-badges", (connected ? badge(appT("m817"), "ok") : badge(appT("m877"), "muted")) +
+  // 连接状态、输出码率与播放状态不再单列：此处只保留格式与异常披露类徽标。
+  set("#ply-badges",
     (p.mqa ? " " + codecMark("mqa", "MQA") + (p.bit_perfect ? " " + badge(appT("mqaBitPerfect"), "ok") : " " + badge(appT("mqaNotBitPerfect"), "warn")) : "") +
     (p.dop ? " " + codecMark("dsd", "DSD") + (p.bit_perfect ? " " + badge(appT("dopBitPerfect"), "ok") : " " + badge(appT("mqaNotBitPerfect"), "warn")) : "") +
     (p.converted ? " " + codecMark("pcm", "DSD→PCM", [appT("dsdConverted"), ratePairTip(p)].filter(Boolean).join(" · ")) : "") +
     // T3①: the terminal reopened the same card through ALSA's plug layer after a
     // strict hw direct-out failed — disclosed, not silently converted.
     (p.output_fallback ? " " + codecMark("pcm", I18n.t("features.outputFallbackMark"), I18n.t("features.outputFallback", { device: p.output_fallback })) : "") +
-    // V2/T1: the terminal's confirmed output clock; warn when it differs from the
-    // source rate because that pair is the resample the user should be able to see.
-    (active && p.output_rate ? " " + badge(fmtKHz(p.output_rate), p.source_rate && Number(p.output_rate) !== Number(p.source_rate) ? "warn" : "ok", outputRateTip(p, (S.nodes.find(n => n.node_id === PLY.nodeId) || {}).arch)) : "") +
     // A DTS disc is decoded by the server into stereo PCM: not bit-perfect, not DSD, and
     // the reason the file's own "WAV" label does not describe what the DAC is receiving.
     (hasTrack && String(t.codec || (libraryTrack && libraryTrack.codec) || "").toLowerCase() === "dts" ? " " + codecMark("dts", "DTS→PCM", I18n.t("features.dtsDisc")) : "") +
     (p.seeking && playing ? " " + badge(I18n.t("features.seekingMark"), "warn") : "") +
-    (playing ? " " + badge(appT("m819"), "ok") : paused ? " " + badge(appT("m181"), "warn") : "") +
     (p.underruns ? " " + badge(appT("plyUnderruns", { n: Number(p.underruns) }), "warn", underrunTip((S.nodes.find(n => n.node_id === PLY.nodeId) || {}).arch)) : ""));
   set("#ply-buffer", bufferMeterHtml(p, active));
   const sleepAt = Number(p.sleep_stop_at) || 0;
