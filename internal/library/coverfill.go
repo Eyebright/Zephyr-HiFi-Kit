@@ -39,7 +39,7 @@ import (
 // service and its behaviour for third-party clients are unverified, and an unverified source
 // of album art has no business being a default.
 
-// The locked specification (docs/album-cover-autofill-plan.md §10.1).
+// The locked specification for the cover-fill limits.
 const (
 	// coverMaxEdge is the longest side an ingested original may have. It is a ceiling, not a
 	// target: a 500px picture is filed at 500px, because upscaling to meet a number adds bytes
