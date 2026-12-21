@@ -1049,7 +1049,8 @@ test("the console keeps controls in a bottom dock below the now-playing and queu
   assert.equal(dock.contains(h.el("ply-eq")), true);
   assert.equal(dock.contains(h.el("ply-state")), false, "the dock keeps no playback status text");
   assert.equal(h.el("ply-state"), null);
-  assert.match(h.el("ply-badges").innerHTML, /class="badge ok"/, "the info area owns the playing badge");
+  assert.equal(h.el("ply-badges").innerHTML.trim(), "",
+    "the info line drops the connection, output-rate and playing/paused badges");
 });
 
 test("the console renders the queue metadata carried by the live status", async t => {
