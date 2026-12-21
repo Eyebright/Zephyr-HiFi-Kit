@@ -31,6 +31,25 @@ const maxRemoteTagFetch = 64 << 20
 // live share; production always constructs the mounted source's own client.
 var remoteClientFor = func(s *Service, m Mount) (RemoteClient, error) { return s.mountedCloudClient(m) }
 
+// ErrScanFailureRate means the walk stopped itself because too large a share of
+// the cloud source's audio files could not be read. The cause sits on the source
+// (an expired authorization, upstream risk control), not on the files, and a walk
+// that keeps going over hundreds of thousands of entries only burns quota and
+// hours. The auto scanner recognises this sentinel and delays that one source's
+// next attempt instead of re-running the same hopeless walk on every tick.
+var ErrScanFailureRate = errors.New("网盘扫描读取失败率过高，已中止本轮")
+
+const (
+	// remoteFailSamples is how many describe attempts the breaker watches
+	// before it is allowed to judge: a handful of unreadable files in an
+	// otherwise healthy folder is a normal scan result, not an outage.
+	remoteFailSamples = 50
+	// remoteFailPercent is the share of watched attempts that must have
+	// failed for the round to be aborted. 90 leaves room for a source that is
+	// mostly fine yet carries one broken folder of unreadable files.
+	remoteFailPercent = 90
+)
+
 // scanRemoteChanges indexes one WebDAV folder.
 //
 // It shares nothing with the local/SMB walk except the commit rules, because the two
@@ -155,7 +174,20 @@ func (s *Service) scanRemoteChanges(ctx context.Context, m Mount, full bool) (Sc
 		trackPath := filepath.Join(root, filepath.FromSlash(rel))
 		pr, tags, err := s.describeRemote(ctx, client, root, rel, e, m.TextEncoding)
 		if err != nil {
+			if ctx.Err() != nil {
+				// The walk is on its way out already: this file is not a failure
+				// sample, and the breaker must not judge a cancelled scan by it.
+				return ctx.Err()
+			}
 			deferFile(rel, err)
+			// The breaker needs a real sample before it judges, then it judges
+			// harshly: past remoteFailSamples attempts, if nearly all of them
+			// failed there is no point walking the remaining hundred thousand
+			// entries of the same broken answer.
+			attempts := result.Deferred + result.Added + result.Updated
+			if attempts >= remoteFailSamples && result.Deferred*100 >= attempts*remoteFailPercent {
+				return fmt.Errorf("%w：%d/%d 个音频文件无法读取", ErrScanFailureRate, result.Deferred, attempts)
+			}
 			return nil
 		}
 		base := strings.TrimSuffix(e.Name, path.Ext(e.Name))
@@ -196,6 +228,38 @@ func (s *Service) scanRemoteChanges(ctx context.Context, m Mount, full bool) (Sc
 		return nil
 	})
 	if walkErr != nil {
+		if errors.Is(walkErr, ErrScanFailureRate) {
+			// The breaker abort is the one walk error the operator wants as an
+			// explicit state, not as a detail line on a mostly-successful scan:
+			// commit what was described, keep every unseen row (the walk stopped
+			// early, so deletions are not on the table this round), and hand the
+			// sentinel to the scheduler for its backoff. The mount keeps its
+			// mounted status on purpose: an error status would reject the manual
+			// 更新扫描 the message just invited, until a full reconnect.
+			if len(batch) > 0 {
+				if ferr := flush(batch); ferr != nil {
+					slog.Warn("网盘熔断中止时提交已读曲目失败", "mount", id, "err", ferr)
+				}
+			}
+			if len(changed) > 0 {
+				// Committed rows moved the catalog even though the walk stopped: the
+				// durable folder snapshots must not keep answering pre-abort counts.
+				// The keys rebuild is deliberately not run here (the round is already
+				// over); browse falls back to the UDFs until the next scan, exactly
+				// like every other half-finished rebuild window.
+				s.BumpLibraryGeneration()
+			}
+			s.saveBaiduToken(id, client)
+			attempts := result.Deferred + result.Added + result.Updated
+			msg := fmt.Sprintf("网盘读取失败率过高，扫描已中止：%d/%d 个音频文件无法读取", result.Deferred, attempts)
+			if firstFileErr != nil {
+				msg += fmt.Sprintf("；首个失败：%s", remoteDetail(firstFileErr))
+			}
+			msg += "；该源后续定时扫描将自动退避，检查网盘授权/账号状态后可随时手动发起更新扫描"
+			slog.Warn("网盘扫描触发失败率熔断", "mount", id, "deferred", result.Deferred, "attempts", attempts)
+			s.progUpdateFor(id, func(p *ScanProgress) { p.Error = msg })
+			return result, fmt.Errorf("%w：%s", ErrScanFailureRate, msg)
+		}
 		// A walk that could not even list the mounted folder is a broken source, and
 		// the caller must see the real reason: that is what puts "网盘拒绝了账号或密码"
 		// on the card instead of a successful scan of nothing.
