@@ -119,6 +119,23 @@ func TestStageHistBucketsAndQuantiles(t *testing.T) {
 	}
 }
 
+func TestStageHistQuantileOverflowDoesNotPanic(t *testing.T) {
+	for _, ms := range []float64{20000, 16000} {
+		h := newStageHist()
+		h.observe(ms)
+		if got := h.quantile(0.5); got != playBucketsMs[len(playBucketsMs)-1] {
+			t.Fatalf("p50 for overflow-only histogram = %v, want last edge %v", got, playBucketsMs[len(playBucketsMs)-1])
+		}
+		if got := h.quantile(0.95); got != playBucketsMs[len(playBucketsMs)-1] {
+			t.Fatalf("p95 for overflow-only histogram = %v, want last edge %v", got, playBucketsMs[len(playBucketsMs)-1])
+		}
+		snap := h.snapshot()
+		if snap["p50_ms"] == nil || snap["p95_ms"] == nil {
+			t.Fatalf("snapshot lacks percentiles: %v", snap)
+		}
+	}
+}
+
 func TestPlayDeviceRegistryBounded(t *testing.T) {
 	ResetPlayLatency()
 	t.Cleanup(ResetPlayLatency)

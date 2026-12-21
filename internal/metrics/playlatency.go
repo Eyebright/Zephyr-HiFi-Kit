@@ -64,9 +64,9 @@ func (h *stageHist) quantile(q float64) float64 {
 	var cum int64
 	low := 0.0
 	for i, c := range h.buckets {
-		high := playBucketsMs[i]
-		if i == len(h.buckets)-1 {
-			high = playBucketsMs[len(playBucketsMs)-1]
+		high := playBucketsMs[len(playBucketsMs)-1]
+		if i < len(playBucketsMs) {
+			high = playBucketsMs[i]
 		}
 		if cum+c >= int64(rank) {
 			span := high - low
