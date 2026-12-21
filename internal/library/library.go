@@ -22,6 +22,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -42,10 +43,10 @@ import (
 // Source status values. Stored as "mounted"/"unmounted" for backward
 // compatibility; the Go constants use the source-model names (online/offline).
 const (
-	StatusOffline   = "unmounted"
-	StatusOnline    = "mounted"
-	StatusError     = "error"
-	StatusArchived  = "archived"
+	StatusOffline  = "unmounted"
+	StatusOnline   = "mounted"
+	StatusError    = "error"
+	StatusArchived = "archived"
 	// Legacy aliases — remove after all callers migrate.
 	StatusUnmounted = StatusOffline
 	StatusMounted   = StatusOnline
@@ -54,41 +55,41 @@ const (
 // Source is one registered music source (local folder, SMB share, WebDAV or
 // cloud drive). Password is write-only (json:"-").
 type Source struct {
-	Kind         string `json:"kind"`
-	ID           string `json:"id"`
-	Host         string `json:"host"`
-	Share        string `json:"share"`
-	Target       string `json:"target"`
-	RootPath     string `json:"root_path"`
-	VolumeUUID   string `json:"volume_uuid,omitempty"`
-	Username     string `json:"username"`
-	Password     string `json:"-"`
-	Domain       string `json:"domain"`
-	Version      string `json:"version"`
-	TextEncoding string `json:"text_encoding"`
-	Writable     bool   `json:"writable"`
-	AutoScan        int `json:"auto_scan"`
-	ScanIntervalMin int `json:"scan_interval_min"`
-	BaseURL    string `json:"base_url,omitempty"`
-	RemotePath string `json:"remote_path,omitempty"`
-	TLSMode    string `json:"tls_mode,omitempty"`
-	CertPin    string `json:"cert_pin,omitempty"`
-	CredCipher    string     `json:"-"`
-	HasCredential bool       `json:"has_credential,omitempty"`
-	Status        string     `json:"status"`
-	Detail        string     `json:"detail"`
-	CreatedAt     int64      `json:"created_at"`
-	MountedAt     int64      `json:"mounted_at"`
-	LastScan      int64      `json:"last_scan"`
-	LastSeenAt    int64      `json:"last_seen_at"`
-	Label         string     `json:"label"`
-	Removable     bool       `json:"removable,omitempty"`
+	Kind            string `json:"kind"`
+	ID              string `json:"id"`
+	Host            string `json:"host"`
+	Share           string `json:"share"`
+	Target          string `json:"target"`
+	RootPath        string `json:"root_path"`
+	VolumeUUID      string `json:"volume_uuid,omitempty"`
+	Username        string `json:"username"`
+	Password        string `json:"-"`
+	Domain          string `json:"domain"`
+	Version         string `json:"version"`
+	TextEncoding    string `json:"text_encoding"`
+	Writable        bool   `json:"writable"`
+	AutoScan        int    `json:"auto_scan"`
+	ScanIntervalMin int    `json:"scan_interval_min"`
+	BaseURL         string `json:"base_url,omitempty"`
+	RemotePath      string `json:"remote_path,omitempty"`
+	TLSMode         string `json:"tls_mode,omitempty"`
+	CertPin         string `json:"cert_pin,omitempty"`
+	CredCipher      string `json:"-"`
+	HasCredential   bool   `json:"has_credential,omitempty"`
+	Status          string `json:"status"`
+	Detail          string `json:"detail"`
+	CreatedAt       int64  `json:"created_at"`
+	MountedAt       int64  `json:"mounted_at"`
+	LastScan        int64  `json:"last_scan"`
+	LastSeenAt      int64  `json:"last_seen_at"`
+	Label           string `json:"label"`
+	Removable       bool   `json:"removable,omitempty"`
 	// External marks an SMB row that lives on a system-managed (fstab/automount)
 	// kernel mount the service neither creates nor releases; computed on every
 	// read in GetMount/ListMounts, never stored.
-	External     bool       `json:"external,omitempty"`
-	ScanResult    ScanResult `json:"scan_result"`
-	Reused        bool       `json:"reused,omitempty"`
+	External   bool       `json:"external,omitempty"`
+	ScanResult ScanResult `json:"scan_result"`
+	Reused     bool       `json:"reused,omitempty"`
 }
 
 // Mount is the legacy name for Source; kept as an alias so callers that have
@@ -117,22 +118,22 @@ type ScanResult struct {
 
 // AddSourceRequest is the client-supplied source configuration.
 type AddSourceRequest struct {
-	Kind         string `json:"kind"`
-	Path         string `json:"path"`
-	Host         string `json:"host"`
-	Share        string `json:"share"`
-	Username     string `json:"username"`
-	Password     string `json:"password"`
-	Domain       string `json:"domain"`
-	Version      string `json:"version"`
-	TextEncoding string `json:"text_encoding"`
-	Writable     bool   `json:"writable"`
-	BaseURL    string `json:"base_url"`
-	RemotePath string `json:"remote_path"`
-	TLSMode    string `json:"tls_mode"`
-	CertPin    string `json:"cert_pin"`
-	AutoScan        *int `json:"auto_scan,omitempty"`
-	ScanIntervalMin *int `json:"scan_interval_min,omitempty"`
+	Kind            string `json:"kind"`
+	Path            string `json:"path"`
+	Host            string `json:"host"`
+	Share           string `json:"share"`
+	Username        string `json:"username"`
+	Password        string `json:"password"`
+	Domain          string `json:"domain"`
+	Version         string `json:"version"`
+	TextEncoding    string `json:"text_encoding"`
+	Writable        bool   `json:"writable"`
+	BaseURL         string `json:"base_url"`
+	RemotePath      string `json:"remote_path"`
+	TLSMode         string `json:"tls_mode"`
+	CertPin         string `json:"cert_pin"`
+	AutoScan        *int   `json:"auto_scan,omitempty"`
+	ScanIntervalMin *int   `json:"scan_interval_min,omitempty"`
 }
 
 // AddMountRequest is the legacy name for AddSourceRequest.
@@ -218,10 +219,10 @@ type Service struct {
 	// scheduler manages per-source scan locks and concurrent progress tracking.
 	// It replaces the old single-slot scan model with parallel per-source scans.
 	scheduler *scanScheduler
-	db         *sql.DB
-	mounts     mount.Backend
-	mountRoot  string
-	art        *coverStore
+	db        *sql.DB
+	mounts    mount.Backend
+	mountRoot string
+	art       *coverStore
 	// Remote WebDAV sources: where their credentials are sealed, where their
 	// scratch files live, and how many parallel requests one server may see.
 	// boxMu guards the lazily created key ring, so an instance that never gets a
@@ -270,8 +271,21 @@ type Service struct {
 	// libraryGen counts the writes that change what a browse page contains (the
 	// materialized keys and counters, favorites, backfilled covers). The console's
 	// short-lived response cache keys on it, so a mutation invalidates every cached
-	// page in one atomic step instead of needing a per-endpoint purge.
+	// page in one atomic step instead of needing a per-endpoint purge. The counter
+	// is mirrored into server_state by BumpLibraryGeneration so a restarted server
+	// resumes from the same number and can still trust the durable browse_cache.
 	libraryGen atomic.Int64
+	// genWake nudges the single persistence goroutine to mirror the current
+	// libraryGen into server_state (lazily started, see persistGenerationAsync).
+	// Depth 1: a pending nudge already means "flush the latest", so a bump never blocks.
+	genWake      chan struct{}
+	genPersistMu sync.Mutex
+	// browseFlights coalesces concurrent identical cold browse requests: the first
+	// caller computes, the rest wait on it and share the page, so clicking through
+	// a folder view cannot stack N whole-library aggregation passes onto the single
+	// database connection. Guarded by browseMu.
+	browseMu      sync.Mutex
+	browseFlights map[string]*browseFlight
 	// watchStarter is notified when local/removable sources come online or go
 	// offline, so the file system watcher can start/stop monitoring them.
 	// It is nil when no watch manager is configured (e.g., tests).
@@ -303,10 +317,10 @@ type ScanProgress struct {
 	// scan, formatted "path: detail". A walk that defers thousands of files used to
 	// report only a count, which left the operator with no way to see why without
 	// shell access; one sample is enough to name the cause.
-	FileError     string `json:"file_error"`
-	StartedAt     int64  `json:"started_at"`
-	FinishedAt    int64  `json:"finished_at"`
-	Error         string `json:"error"`
+	FileError  string `json:"file_error"`
+	StartedAt  int64  `json:"started_at"`
+	FinishedAt int64  `json:"finished_at"`
+	Error      string `json:"error"`
 }
 
 // MarkScanStarted claims the per-source scan slot; false means a scan is already
@@ -506,10 +520,21 @@ func New(s *store.Store, m mount.Backend, mountRoot, coversDir string) *Service 
 		// extra blob is recoverable, losing one is not.
 		keepBlob = true
 	}
-	return &Service{db: s.DB, mounts: m, mountRoot: mountRoot, art: newCoverStore(coversDir),
+	svc := &Service{db: s.DB, mounts: m, mountRoot: mountRoot, art: newCoverStore(coversDir),
 		keepCoverBlob: keepBlob, autoScanEnv: DefaultAutoScanOptions(), autoScanWake: make(chan struct{}, 1),
 		coverWake: make(chan struct{}, 1), scheduler: newScanScheduler(),
-		webdavDir: filepath.Join(s.Dir, "webdav"), webdavConcurrency: 4}
+		webdavDir: filepath.Join(s.Dir, "webdav"), webdavConcurrency: 4,
+		browseFlights: map[string]*browseFlight{}}
+	// Resume the invalidation counter from its durable mirror: a restart must not
+	// hand gen 1 to snapshots written under gen 7. No row (fresh database, or one
+	// from before the mirror existed) starts the count at zero.
+	var gen string
+	if err := s.DB.QueryRow(`SELECT value FROM server_state WHERE key='library_gen'`).Scan(&gen); err == nil {
+		if n, perr := strconv.ParseInt(gen, 10, 64); perr == nil && n > 0 {
+			svc.libraryGen.Store(n)
+		}
+	}
+	return svc
 }
 
 // SetRemoteSources points the service at the directories a WebDAV source needs

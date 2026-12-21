@@ -1485,6 +1485,12 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 	if historyErr != nil {
 		slog.Warn("zat record history", "node", nodeID, "err", historyErr)
 	} else {
+		// A recorded play changes the play_count column every browse page aggregates,
+		// so it moves the library generation like any other browse-content write —
+		// otherwise the durable folder snapshots would serve stale play badges.
+		if s.lib != nil {
+			s.lib.BumpLibraryGeneration()
+		}
 		ps.listening.start(historyID, format.Rate, time.Now())
 		if paused {
 			ps.listening.gate(false)

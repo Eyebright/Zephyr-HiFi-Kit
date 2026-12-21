@@ -942,6 +942,20 @@ CREATE TABLE IF NOT EXISTS library_stats (
   built_at INTEGER NOT NULL DEFAULT 0
 );
 
+-- Persistent snapshots of the unfiltered folder-browse pages. Every row carries
+-- the library generation it was computed under; BumpLibraryGeneration moves that
+-- counter on every write which changes browse content (scans, metadata applies,
+-- favorites, cover backfill), and the counter itself is durable in server_state,
+-- so a page here is only ever served while it still matches the current
+-- generation — after a restart included. Rows from older generations can never
+-- match again and are pruned on each write.
+CREATE TABLE IF NOT EXISTS browse_cache (
+  key        TEXT PRIMARY KEY,
+  gen        INTEGER NOT NULL,
+  body       TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+
 -- Identity survives catalog cleanup and temporarily missing files, but not source deletion.
 CREATE TABLE IF NOT EXISTS track_identities (
   id       TEXT PRIMARY KEY,

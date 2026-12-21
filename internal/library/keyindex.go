@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"path"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -80,7 +81,65 @@ func (s *Service) RebuildTrackKeys(ctx context.Context) error {
 
 // BumpLibraryGeneration records that catalog content changed. Readers that cache a
 // derived response key on LibraryGeneration, so they need no list of what changed.
-func (s *Service) BumpLibraryGeneration() { s.libraryGen.Add(1) }
+// The new value is also mirrored into server_state by a single background
+// persister, which is what lets the durable browse_cache survive a restart: a
+// snapshot whose generation no longer matches is recomputed, and a server that
+// comes back up resumes from the mirrored number instead of zero. The mirror is
+// written off the caller's goroutine on purpose — several bump sites run while a
+// transaction holds the single SQLite connection, and a synchronous write there
+// would wait on the very connection its caller owns. A crash between the bump and
+// the mirror leaves the durable number one step behind; the window is milliseconds
+// and the only cost is one stale folder page until the next write moves the counter
+// again.
+func (s *Service) BumpLibraryGeneration() {
+	s.libraryGen.Add(1)
+	s.persistGenerationAsync()
+}
+
+// persistGenerationAsync wakes the generation persister without ever blocking the
+// writer: a pending wake already means "flush whatever the counter says by then".
+func (s *Service) persistGenerationAsync() {
+	s.genPersistMu.Lock()
+	if s.genWake == nil {
+		s.genWake = make(chan struct{}, 1)
+		go s.genPersistLoop(s.genWake)
+	}
+	wake := s.genWake
+	s.genPersistMu.Unlock()
+	select {
+	case wake <- struct{}{}:
+	default:
+	}
+}
+
+// genPersistLoop is the single writer of the mirror row. The upsert re-reads the
+// counter at write time, so out-of-order wakeups can never persist a stale value;
+// a busy connection (a scan transaction in flight) is retried a bounded number of
+// times, because the next bump will wake this loop again anyway.
+func (s *Service) genPersistLoop(wake chan struct{}) {
+	for range wake {
+		for attempt := 0; attempt < 20; attempt++ {
+			if err := s.writeLibraryGen(s.LibraryGeneration()); err == nil {
+				break
+			}
+			time.Sleep(250 * time.Millisecond)
+		}
+	}
+}
+
+// writeLibraryGen mirrors the in-memory counter into server_state.
+func (s *Service) writeLibraryGen(n int64) error {
+	_, err := s.db.Exec(`INSERT INTO server_state(key,value) VALUES('library_gen',?)
+		ON CONFLICT(key) DO UPDATE SET value=excluded.value`, strconv.FormatInt(n, 10))
+	return err
+}
+
+// SyncLibraryGeneration writes the current counter to its durable mirror right now,
+// bypassing the background persister. Shutdown paths and tests use it to close the
+// milliseconds-wide window between a bump and its asynchronous flush.
+func (s *Service) SyncLibraryGeneration() error {
+	return s.writeLibraryGen(s.LibraryGeneration())
+}
 
 // LibraryGeneration is the invalidation token for cached library reads. It only
 // ever moves forward, so a cached entry can never be mistaken for the post-write one.
@@ -145,7 +204,10 @@ func (s *Service) rebuildTrackKeys(ctx context.Context, tx *sql.Tx) error {
 		}
 	}
 	now := time.Now().Unix()
-	for _, kv := range []struct{ key string; value int }{
+	for _, kv := range []struct {
+		key   string
+		value int
+	}{
 		{"tracks", len(tracks)},
 		{"albums", len(albums)},
 		{"artists", len(artists)},

@@ -363,6 +363,9 @@ func (s *Service) UpdateMount(id string, req AddMountRequest) (Mount, error) {
 	if m.AutoScan != old.AutoScan || m.ScanIntervalMin != old.ScanIntervalMin {
 		s.NotifyMountScanChange(id, m.AutoScan != AutoScanOff)
 	}
+	// The folders page renders the share name out of the mounts table, and its
+	// durable snapshots key on it, so any saved edit moves the generation.
+	s.BumpLibraryGeneration()
 	return s.GetMount(id)
 }
 

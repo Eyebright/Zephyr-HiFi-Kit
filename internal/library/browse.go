@@ -23,10 +23,10 @@ import (
 // pages: the same seed always replays the same order.
 type BrowseQuery struct {
 	Category, Q, Field, Sort, Direction, ArtistMode, Initial, SourceID, Directory, Seed string
-	Artist, Album, Genre, Composer                                                     *string
-	Year, YearFrom, YearTo                                                             *int
-	Page, PageSize, Offset                                                             int
-	Recursive                                                                          bool
+	Artist, Album, Genre, Composer                                                      *string
+	Year, YearFrom, YearTo                                                              *int
+	Page, PageSize, Offset                                                              int
+	Recursive                                                                           bool
 }
 
 type BrowsePage struct {
@@ -57,7 +57,7 @@ type BrowseItem struct {
 	AlbumCount int    `json:"album_count"`
 	DurationMS int64  `json:"duration_ms"`
 	PlayCount  int64  `json:"play_count,omitempty"`
-	SourceID    string `json:"source_id"`
+	SourceID   string `json:"source_id"`
 	Directory  string `json:"directory"`
 	Initial    string `json:"initial"`
 	Track      *Track `json:"track,omitempty"`
@@ -486,14 +486,12 @@ func entityOrder(q BrowseQuery) (string, []any) {
 	return key + " " + q.Direction + `,` + tiebreak, nil
 }
 
-// Browse returns one server-side page and snapshot-consistent counts. Only the
-// requested page's Track objects are loaded; no full-catalog sort occurs in Go.
-func (s *Service) Browse(query BrowseQuery) (BrowsePage, error) {
-	q, err := normalizeBrowse(query)
+// browseCompute answers one page from the live CTE. Browse is the public entry:
+// it coalesces concurrent identical requests and serves the durable folder-page
+// snapshots, then delegates here (see browse_cache.go). Only the requested page's
+// Track objects are loaded; no full-catalog sort occurs in Go.
+func (s *Service) browseCompute(q BrowseQuery) (BrowsePage, error) {
 	page := BrowsePage{Category: q.Category, Page: q.Page, PageSize: q.PageSize, Offset: q.Offset, Items: []BrowseItem{}}
-	if err != nil {
-		return page, err
-	}
 	cte, args := browseSQL(q, false)
 	tx, err := s.db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
 	if err != nil {
