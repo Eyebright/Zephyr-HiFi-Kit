@@ -663,7 +663,6 @@ func (a *API) setQueueMode(w http.ResponseWriter, r *http.Request) {
 	}
 	var body struct {
 		Mode      string `json:"mode"`
-		Reshuffle bool   `json:"reshuffle"`
 		DeviceKey string `json:"device_key"`
 	}
 	if err := decode(r, &body); err != nil {
@@ -674,19 +673,7 @@ func (a *API) setQueueMode(w http.ResponseWriter, r *http.Request) {
 		writeErrorCode(w, http.StatusBadRequest, "queue_mode_invalid", "队列播放模式无效："+body.Mode, map[string]any{"mode": body.Mode})
 		return
 	}
-	if body.Reshuffle && body.Mode != zatserver.QueueModeShuffle {
-		writeErrorCode(w, http.StatusBadRequest, "reshuffle_not_supported", "仅随机播放模式支持重新随机")
-		return
-	}
-	var (
-		q   zatserver.QueueState
-		err error
-	)
-	if body.Reshuffle {
-		q, err = a.zat.ReshuffleQueueDevice(r.PathValue("id"), body.DeviceKey)
-	} else {
-		q, err = a.zat.SetQueueModeDevice(r.PathValue("id"), body.DeviceKey, body.Mode)
-	}
+	q, err := a.zat.SetQueueModeDevice(r.PathValue("id"), body.DeviceKey, body.Mode)
 	if err != nil {
 		if errors.Is(err, zatserver.ErrQueueMode) {
 			writeServiceError(w, http.StatusBadRequest, err)

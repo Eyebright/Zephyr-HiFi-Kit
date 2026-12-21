@@ -4861,7 +4861,7 @@ async function queueAfter(deviceKey) {
 // PLY.addWin so a re-open or a library change can invalidate it wholesale.
 const ADD_PAGE_SIZE = 200;
 function newAddWindow() { return { items: [], total: 0, loaded: false, busy: false, error: false, q: "", seq: 0 }; }
-const PLY = { deviceKey: "", nodeId: "", dragging: false, volDrag: false, addOpen: false, addTab: "tracks", addBusy: false, addSel: new Set(), addWin: newAddWindow(), addTimer: 0, handoffOpen: false, handoffBusy: false, reshuffleBusy: false, eqOpen: false, eq: null, eqSaveTimer: 0, eqBusy: false, qRange: { from: 0, to: 0 }, qRowH: 0, qCur: "", qData: null, qRaf: 0, qHtml: "", fx: null };
+const PLY = { deviceKey: "", nodeId: "", dragging: false, volDrag: false, addOpen: false, addTab: "tracks", addBusy: false, addSel: new Set(), addWin: newAddWindow(), addTimer: 0, handoffOpen: false, handoffBusy: false, eqOpen: false, eq: null, eqSaveTimer: 0, eqBusy: false, qRange: { from: 0, to: 0 }, qRowH: 0, qCur: "", qData: null, qRaf: 0, qHtml: "", fx: null };
 // Frequency-response backdrop for the player console, driven by the live
 // spectrum of the track the server is streaming. It paints behind the controls
 // in the page palette, caps its frame rate and DPR, pauses with the hidden tab,
@@ -5166,7 +5166,7 @@ async function refreshPlayerSpectrum() {
   plyFxApplySpectrum(fx, res);
 }
 async function openPlayer(deviceKey) {
-  PLY.dragging = false; PLY.volDrag = false; PLY.addOpen = false; PLY.addTab = "tracks"; PLY.addBusy = false; PLY.addSel = new Set(); PLY.handoffOpen = false; PLY.handoffBusy = false; PLY.reshuffleBusy = false;
+  PLY.dragging = false; PLY.volDrag = false; PLY.addOpen = false; PLY.addTab = "tracks"; PLY.addBusy = false; PLY.addSel = new Set(); PLY.handoffOpen = false; PLY.handoffBusy = false;
   clearTimeout(PLY.addTimer); PLY.addWin = newAddWindow();
   PLY.qRange = { from: 0, to: 0 }; PLY.qRowH = 0; PLY.qCur = ""; PLY.qData = null;
   openModal(`${icon("sliders", 18)} ${appH("m864")}`, `<div id="ply-body" class="ply-body">${empty("refresh", appT("m865"), "", true)}</div>`, "", {
@@ -5225,7 +5225,6 @@ function playerShell() {
       <div class="spacer"></div>
       <button class="btn xs ghost ${PLY.addOpen ? "active" : ""}" id="ply-add-toggle" data-act="ply-add-toggle" aria-controls="ply-add" aria-expanded="${PLY.addOpen}">${icon(PLY.addOpen ? "minus" : "plus", 12)} ${appH("m870")}</button>
       <button class="btn xs ghost" id="ply-handoff-toggle" data-act="ply-handoff-toggle" aria-controls="ply-handoff" aria-expanded="false">${icon("send", 12)} ${appH("plyHandoff")}</button>
-      <button class="btn xs ghost" id="ply-reshuffle" data-act="ply-reshuffle" hidden>${icon("refresh", 12)} ${appH("plyReshuffle")}</button>
       <button class="btn xs ghost" id="ply-save" data-act="ply-save">${icon("layers", 12)} ${appH("m871")}</button>
       <button class="btn xs ghost" data-act="queue-clear" data-id="${esc(deviceKey)}">${icon("trash", 12)} ${appH("m872")}</button>
     </div>
@@ -5567,11 +5566,6 @@ function paintPlayerLive() {
   if (next) next.disabled = !connected || !tracks.length || (!wraps && pos >= tracks.length - 1);
   if (stop) stop.disabled = !hasTrack && !p.session_id;
   paintModePopover("ply", mode, connected);
-  const reshuffle = $("#ply-reshuffle");
-  if (reshuffle) {
-    reshuffle.hidden = mode !== "shuffle";
-    reshuffle.disabled = !connected || !tracks.length || PLY.reshuffleBusy;
-  }
   paintDeviceMenu("ply", deviceKey, !PB.loaded || PB.devicesError || !PB.devices.length);
   for (const selector of ["#ply-add-toggle", "#ply-save"]) { const el = $(selector); if (el) el.disabled = !connected; }
   paintPlayerAddToggle();
@@ -6578,24 +6572,7 @@ Object.assign(ACT, {
       if (inConsole && PLY.deviceKey === deviceKey) paintPlayerLive();
     } catch (e) { toast(e.message, "err"); paintPlayerBar(); }
   },
-  "ply-save": () => plySaveQueue(),
-  "ply-reshuffle": async () => {
-    const deviceKey = PLY.deviceKey || PB.deviceKey;
-    const target = requirePlaybackDevice(deviceKey); if (!target || PLY.reshuffleBusy) return;
-    PLY.reshuffleBusy = true;
-    paintPlayerLive();
-    try {
-      const r = await api("POST", `/nodes/${enc(target.id)}/queue/mode`, { mode: "shuffle", reshuffle: true, device_key: deviceKey });
-      if (r && Array.isArray(r.tracks)) S.nodeQueue[deviceKey] = r;
-      toast(appT("plyReshuffled"), "ok");
-      closeSleepPopovers();
-      await refreshPlayerBar();
-    } catch (e) { toast(e.message, "err"); }
-    finally {
-      PLY.reshuffleBusy = false;
-      if (PLY.deviceKey === deviceKey && $("#ply-body")) paintPlayerLive();
-    }
-  }
+  "ply-save": () => plySaveQueue()
 });
 
 /* ================= CHANGE MAP ================= */

@@ -1927,31 +1927,26 @@ test("switching from shuffle back to sequential paints the restored order", asyn
   assert.deepEqual(h.actions.at(-1), [h.run("appT('queueModeChanged',{mode:appT('queueModeSequence')})"), "ok"]);
 });
 
-test("shuffle mode exposes the reshuffle action and posts reshuffle=true", async t => {
+test("the console queue header has no reshuffle button while shuffle stays in the mode menu", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
   const key = deviceKey("a");
   const tracks = ids => ids.map(id => ({ track_id: id }));
   h.queues[key] = { tracks: tracks(["song-a", "song-b"]), position: 0, mode: "shuffle" };
   await h.tick(3000);
-  assert.equal(h.el("ply-reshuffle").hidden, false, "shuffle shows the reshuffle button");
-  assert.equal(h.el("ply-reshuffle").disabled, false);
-  h.queues[key] = { tracks: tracks(["song-a", "song-b"]), position: 0, mode: "sequence" };
-  await h.tick(3000);
-  assert.equal(h.el("ply-reshuffle").hidden, true, "sequential hides the reshuffle button");
-  h.queues[key] = { tracks: tracks(["song-a", "song-b"]), position: 0, mode: "shuffle" };
-  await h.tick(3000);
+  assert.equal(h.el("ply-reshuffle"), null, "the console no longer renders a reshuffle button");
+  assert.doesNotMatch(h.run("playerShell()"), /ply-reshuffle|重新随机|重新隨機|Reshuffle/);
+  assert.equal(h.run("typeof ACT['ply-reshuffle']"), "undefined", "the reshuffle action is no longer bound");
   h.override = (method, route, body) => {
-    if (method !== "POST" || route !== "/nodes/a/queue/mode" || body?.reshuffle !== true) return undefined;
+    if (method !== "POST" || route !== "/nodes/a/queue/mode" || body?.mode !== "shuffle") return undefined;
     h.queues[key] = { tracks: tracks(["song-b", "song-a"]), position: 0, mode: "shuffle" };
     return h.queues[key];
   };
   h.calls.length = 0; h.actions.length = 0;
-  await h.run("ACT['ply-reshuffle']()");
+  await h.run("ACT['pb-mode-set']({mode:'shuffle'})");
   const call = h.calls.find(c => c.route === "/nodes/a/queue/mode");
-  assert.deepEqual(call.body, { mode: "shuffle", reshuffle: true, device_key: key });
-  assert.deepEqual(queueIds(h), ["song-b", "song-a"], "the response queue repaints the new order");
+  assert.deepEqual(call.body, { mode: "shuffle", device_key: key }, "shuffle mode still switches without a reshuffle flag");
+  assert.deepEqual(queueIds(h), ["song-b", "song-a"], "the response queue still repaints the shuffled order");
   assert.equal(h.run("S.nodeQueue['a::hw:1'].mode"), "shuffle");
-  assert.deepEqual(h.actions.at(-1), [h.run("appT('plyReshuffled')"), "ok"]);
 });
 
 test("the touch arm answers with haptics and the lift, and survives a missing vibrate", async t => {

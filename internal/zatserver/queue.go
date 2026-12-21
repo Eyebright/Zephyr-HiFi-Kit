@@ -311,7 +311,7 @@ func shuffleAnchored(ids []string, current string) []string {
 
 // shuffleAfterAdd re-rolls a materialised shuffle queue after new entries were
 // merged in. The anchor (the track that is or becomes current) stays at the
-// front and the cursor moves with it, matching SetQueueMode/ReshuffleQueue.
+// front and the cursor moves with it, matching SetQueueMode.
 func shuffleAfterAdd(ids []string, anchor string) ([]string, int) {
 	if len(ids) < 2 {
 		return ids, 0
@@ -507,44 +507,6 @@ func (s *Server) setQueueModeDevice(target playbackTarget, mode string) (QueueSt
 		sequence = nil
 	}
 	if err := s.saveQueueFull(target.DeviceKey, ids, pos, mode, nil, sequence); err != nil {
-		return QueueState{}, err
-	}
-	return s.queueLocked(target)
-}
-
-// ReshuffleQueue rebuilds the materialised shuffle order, keeping the current
-// track anchored first while the remaining entries are Fisher-Yates shuffled
-// again. Plain SetQueueMode(shuffle) stays idempotent; this is the explicit
-// "re-roll" verb behind the console's reshuffle action.
-func (s *Server) ReshuffleQueue(nodeID string) (QueueState, error) {
-	return s.reshuffleDevice(s.activeTarget(nodeID))
-}
-
-func (s *Server) ReshuffleQueueDevice(nodeID, deviceKey string) (QueueState, error) {
-	target, err := s.resolveTarget(nodeID, deviceKey)
-	if err != nil {
-		return QueueState{}, err
-	}
-	return s.reshuffleDevice(target)
-}
-
-func (s *Server) reshuffleDevice(target playbackTarget) (QueueState, error) {
-	s.qmu.Lock()
-	defer s.qmu.Unlock()
-	row, err := s.loadQueue(target.DeviceKey)
-	if err != nil {
-		return QueueState{}, err
-	}
-	if row, err = s.materialiseShuffle(target.DeviceKey, row); err != nil {
-		return QueueState{}, err
-	}
-	ids, pos := row.IDs, row.Position
-	cur := ""
-	if pos >= 0 && pos < len(ids) {
-		cur = ids[pos]
-	}
-	ids, pos = shuffleAnchored(ids, cur), 0
-	if err := s.saveQueueFull(target.DeviceKey, ids, pos, QueueModeShuffle, nil, row.SequenceOrder); err != nil {
 		return QueueState{}, err
 	}
 	return s.queueLocked(target)

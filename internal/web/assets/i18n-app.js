@@ -853,8 +853,6 @@ I18n.register("app", {
   "plyAddPlaylistsLoadFailed": ["播放列表加载失败，请重试","播放清單載入失敗，請重試","Failed to load playlists. Please retry"],
   "plyFieldJump": ["在音乐库中浏览 {name}","在音樂庫中瀏覽 {name}","Browse {name} in the library"],
   "plyShuffleLocked": ["已按随机顺序排好队列，可拖动调整顺序","已按隨機順序排好佇列，可拖動調整順序","Queue shuffled — drag to adjust the order"],
-  "plyReshuffle": ["重新随机","重新隨機","Reshuffle"],
-  "plyReshuffled": ["已重新随机队列","已重新隨機佇列","Queue reshuffled"],
   "plyQueueShuffled": ["随机播放中","隨機播放中","shuffled"],
   "queueDragHint": ["长按后拖动调整顺序","長按後拖動調整順序","Hold, then drag to reorder"],
   "downloadFailed": ["导出失败，请稍后重试","匯出失敗，請稍後重試","The export failed. Please try again"],

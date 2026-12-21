@@ -324,7 +324,6 @@ I18n.register("errors", {
   dlna_device_not_found: ["设备已不在发现列表中，请重新搜索。", "裝置已不在發現清單中，請重新搜尋。", "The device is no longer in the discovery list. Search again."],
   dlna_device_not_playable: ["该设备未同时提供播放与音量控制服务，无法作为播放终端。", "該裝置未同時提供播放與音量控制服務，無法作為播放終端。", "This device does not provide both playback and volume control services, so it cannot be used as a playback endpoint."],
   queue_mode_invalid: ["队列播放模式无效：{mode}", "佇列播放模式無效：{mode}", "Invalid queue playback mode: {mode}"],
-  reshuffle_not_supported: ["仅随机播放模式支持重新随机。", "僅隨機播放模式支援重新隨機。", "Reshuffling is only available in shuffle mode."],
   discovery_probe_invalid: ["node_id 与 nonce 不能为空。", "node_id 與 nonce 不可為空。", "node_id and nonce are required."],
   node_address_unavailable: ["终端尚未上报 IP 地址。", "終端尚未回報 IP 位址。", "The endpoint has not reported an IP address yet."]
 });
