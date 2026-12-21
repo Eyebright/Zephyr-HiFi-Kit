@@ -286,6 +286,12 @@ type Service struct {
 	// database connection. Guarded by browseMu.
 	browseMu      sync.Mutex
 	browseFlights map[string]*browseFlight
+	// liveCache holds the short-TTL directory windows and in-flight coalescing of
+	// LiveBrowse (folder browsing straight off the cloud source, decoupled from
+	// the scan). Guarded by liveMu; cleared wholesale when the library generation
+	// bumps, because a scan commit is exactly when a page's track join goes stale.
+	liveMu    sync.Mutex
+	liveCache map[liveBrowseKey]*liveFlight
 	// watchStarter is notified when local/removable sources come online or go
 	// offline, so the file system watcher can start/stop monitoring them.
 	// It is nil when no watch manager is configured (e.g., tests).

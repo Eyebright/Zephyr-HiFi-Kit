@@ -376,6 +376,55 @@ func (o *baiduClient) listPages(ctx context.Context, dir string) ([]RemoteEntry,
 	return all, nil
 }
 
+// ListPage answers one raw listing window (start/limit on xpan/file) for live
+// folder browsing: drilling a directory must cost one request, not a walk of
+// every entry, and the visited entries still feed the fs_id cache Open reads.
+func (o *baiduClient) ListPage(ctx context.Context, dir string, offset, limit int) ([]RemoteEntry, bool, error) {
+	if err := o.ensureToken(ctx); err != nil {
+		return nil, false, err
+	}
+	entries, hasMore, err := o.listWindow(ctx, dir, offset, limit)
+	if err != nil && baiduAuthFailure(err) {
+		// Same stale-access-token retry List applies to its walk.
+		if rerr := o.refreshToken(ctx); rerr != nil {
+			return nil, false, rerr
+		}
+		return o.listWindow(ctx, dir, offset, limit)
+	}
+	return entries, hasMore, err
+}
+
+func (o *baiduClient) listWindow(ctx context.Context, dir string, offset, limit int) ([]RemoteEntry, bool, error) {
+	if offset < 0 {
+		offset = 0
+	}
+	if limit <= 0 || limit > baiduListLimit {
+		limit = baiduListLimit
+	}
+	params := url.Values{
+		"method":       {"list"},
+		"access_token": {o.accessToken()},
+		"dir":          {baiduAbsPath(dir)},
+		"limit":        {strconv.Itoa(limit)},
+		"start":        {strconv.Itoa(offset)},
+		"order":        {"name"},
+		"order_type":   {"asc"},
+		"web":          {"web"},
+	}
+	lr, err := o.listPageWithBackoff(ctx, params)
+	if err != nil {
+		return nil, false, err
+	}
+	out := make([]RemoteEntry, 0, len(lr.List))
+	for _, e := range lr.List {
+		entry := baiduEntryToRemote(e)
+		o.rememberPath(e.Path, e.FsID, entry)
+		out = append(out, entry)
+	}
+	// has_more describes the window just served: entries remain beyond it.
+	return out, lr.HasMore != 0 && len(lr.List) > 0, nil
+}
+
 // listPageWithBackoff fetches one list page, retrying 429 and 5xx (transient
 // under Baidu's per-app QPS pressure) with a doubling delay. Previously a 5xx
 // aborted the whole directory walk; other non-200 statuses still fail fast.
@@ -950,7 +999,24 @@ func (s *Service) saveBaiduTokenLocked(mountID string, rc RemoteClient) {
 	if !ok {
 		return
 	}
-	tok := bc.Token()
+	s.saveBaiduTokenValueLocked(mountID, bc.Token())
+}
+
+// persistBaiduTokenAsync schedules a token write taken from a snapshot the caller
+// read outside any lock, off the response path: live browsing must not wait on
+// sourceMu (a scan's commit phase holds it), and a token that lands late is
+// merely refreshed again by the next operation.
+func (s *Service) persistBaiduTokenAsync(mountID string, tok oauthToken) {
+	go func() {
+		s.sourceMu.Lock()
+		defer s.sourceMu.Unlock()
+		s.saveBaiduTokenValueLocked(mountID, tok)
+	}()
+}
+
+// saveBaiduTokenValueLocked is saveBaiduTokenLocked for an already-decoded
+// token; the caller must hold sourceMu.
+func (s *Service) saveBaiduTokenValueLocked(mountID string, tok oauthToken) {
 	if tok.AccessToken == "" || tok.RefreshToken == "" {
 		return
 	}

@@ -62,3 +62,14 @@ type RemoteClient interface {
 	// Close releases resources. The client must not be used afterwards.
 	Close()
 }
+
+// RemotePager is an optional RemoteClient capability: sources whose listing is
+// natively offset-paged (Baidu Netdisk's xpan/file start/limit) answer one
+// window in a single request instead of walking the whole directory. LiveBrowse
+// uses it when present and falls back to List plus slicing otherwise.
+type RemotePager interface {
+	// ListPage returns up to limit entries of dir starting at offset, and
+	// whether more raw entries follow the window. Entries keep List's exact
+	// path and ordering semantics; only the volume served differs.
+	ListPage(ctx context.Context, dir string, offset, limit int) (entries []RemoteEntry, hasMore bool, err error)
+}

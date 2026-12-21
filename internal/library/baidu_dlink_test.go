@@ -345,6 +345,33 @@ func TestBaiduOpenResolvesUnlistedPath(t *testing.T) {
 	}
 }
 
+// TestBaiduListPageSendsWindowAndPrimesFsIDCache pins the live-browse fast path:
+// one xpan/file request carrying start/limit/web=web for the requested window,
+// has_more translated verbatim, and the page's entries cached so Open of any of
+// them needs no further resolution call.
+func TestBaiduListPageSendsWindowAndPrimesFsIDCache(t *testing.T) {
+	bc, rec := newRecordingBaiduClient(t, func(r *apiRecorder, req *http.Request) (*http.Response, error) {
+		if req.URL.Path != "/rest/2.0/xpan/file" {
+			return nil, fmt.Errorf("unexpected request %s", req.URL)
+		}
+		q := req.URL.Query()
+		if q.Get("start") != "5" || q.Get("limit") != "2" || q.Get("web") != "web" {
+			return nil, fmt.Errorf("window params: %q", req.URL.RawQuery)
+		}
+		return okJSON(`{"errno":0,"list":[` + flacEntry(11, "/M/w1.flac", 4) + `,` + flacEntry(12, "/M/w2.flac", 4) + `],"has_more":1}`), nil
+	})
+	entries, hasMore, err := bc.ListPage(t.Context(), "M", 5, 2)
+	if err != nil || len(entries) != 2 || !hasMore {
+		t.Fatalf("window: %v %+v %v", err, entries, hasMore)
+	}
+	if _, fsID, ok := bc.cachedPath("/M/w1.flac"); !ok || fsID != 11 {
+		t.Fatal("paged entry was not cached for Open")
+	}
+	if n := rec.count(func(q recordedRequest) bool { return strings.Contains(q.path, "xpan/file") }); n != 1 {
+		t.Fatalf("requests: %d, want exactly 1", n)
+	}
+}
+
 // TestBaiduErrnoSurfacesUpstreamFields pins item 3's error contract: errno,
 // show_msg and request_id must survive into the reported error verbatim so the
 // first scan failure stays diagnosable (the 31296 forensics depended on it).
