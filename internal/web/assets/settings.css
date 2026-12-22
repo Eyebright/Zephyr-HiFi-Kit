@@ -126,8 +126,6 @@
 /* S5: long preamble folds — the details variants keep the body rhythm tight on open. */
 .settings-disclaimer-fold .settings-disclaimer-list, .settings-restore-note p { margin-top: 2px; }
 .settings-count-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin-top: 16px; }
-/* S3: the folded cover-fill bookkeeping row reuses the tile grid at a tighter rhythm. */
-.settings-cover-fill-details .settings-count-grid { margin-top: 4px; }
 .settings-count-grid > .settings-note { grid-column: 1 / -1; margin: 0; }
 .settings-count { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border: 1px solid var(--soft); border-radius: var(--r-sm); background: var(--surface); }
 .settings-count > span { color: var(--muted); font-size: 11px; }
