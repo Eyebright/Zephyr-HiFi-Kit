@@ -5928,8 +5928,9 @@ function playerQueueList(deviceKey, q, connected = false, from = 0, to = ((q && 
   // A drag permutes the visible rows while the server keeps its own order, so
   // the row actions stay bound to the original index and only the painting moves.
   const src = q.dragOrder || null;
-  // The shuffle badge tells the listener the visible order is a shuffled
-  // playback order they can still drag to adjust.
+  // The shuffle badge only marks unplayed rows: the mode randomises just the
+  // unplayed suffix (played rows and the current row keep their original
+  // order), so only those rows can also be dragged to adjust.
   const shuffled = (q.mode || "sequence") === "shuffle";
   return `<div class="q-list">` + tracks.slice(from, to).map((t, k) => {
     const v = from + k, i = src ? src[v] : v, cur = v === pos, played = v < pos, unplayed = v > pos;
@@ -5939,7 +5940,7 @@ function playerQueueList(deviceKey, q, connected = false, from = 0, to = ((q && 
       <span class="q-idx mono">${cur ? icon("speaker", 12) : v + 1}</span>
       <span class="q-info">
         ${queueTrackTitle(t)}
-        ${queueTrackSub(t, shuffled ? " · " + esc(appT("plyQueueShuffled")) : "")}
+        ${queueTrackSub(t, shuffled && unplayed ? " · " + esc(appT("plyQueueShuffled")) : "")}
       </span>
       <span class="q-acts">
         ${!cur ? `<button class="btn xs ghost" data-act="queue-jump" data-id="${esc(deviceKey)}" data-idx="${i}" ${connected ? "" : "disabled"} title="${appH("m880")}">${icon("play", 12)}</button>` : ""}

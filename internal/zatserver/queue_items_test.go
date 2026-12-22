@@ -139,10 +139,10 @@ func TestQueueRemoveItemShuffleRows(t *testing.T) {
 	}
 
 	// A legacy row: track_ids and shuffle_order disagree. The edit folds the
-	// frozen order first (idempotent), removes the entry the client's index
-	// named in the display list, and the cursor keeps pointing at the same
-	// track it did before (b), which now has no successor in the folded order
-	// [c,b,a] at index 1 — removing b advances through the folded order.
+	// frozen order first (idempotent) — the played prefix [a,b] and the cursor
+	// on b (index 1) stay put and only the unplayed suffix follows the frozen
+	// order, giving [a,b,c] — then removes the entry the client's index named
+	// (b, the current row), which advances through the folded order.
 	idsJSON, _ := json.Marshal(list)
 	orderJSON, _ := json.Marshal([]string{ids["c"], ids["b"], ids["a"]})
 	if _, err := h.st.DB.Exec(`INSERT INTO playback_queue(device_key,track_ids,position,updated_at,mode,shuffle_order) VALUES(?,?,?,?,?,?)`,
@@ -157,10 +157,10 @@ func TestQueueRemoveItemShuffleRows(t *testing.T) {
 		t.Fatalf("legacy row after remove: mode=%q order=%v", mode, order)
 	}
 	got := storedQueueIDs(t, h, devKey)
-	if !equalStrings(got, []string{ids["c"], ids["a"]}) {
+	if !equalStrings(got, []string{ids["a"], ids["c"]}) {
 		t.Fatalf("legacy remove dropped the wrong entries: %v", got)
 	}
-	// b sat at folded index 1; with it gone the successor a takes index 1.
+	// b sat at folded index 1; with it gone the successor c takes index 1.
 	if pos != 1 {
 		t.Fatalf("legacy remove cursor not folded: pos=%d", pos)
 	}
@@ -283,18 +283,19 @@ func TestQueueMoveItemLegacyShuffleRow(t *testing.T) {
 	}
 
 	// Moving display row 0 (a) to the slot held by display row 2 (c): the fold
-	// materialises [c,b,a] first, then the move is anchored on the track ids —
-	// a lands on c's playback slot and the cursor stays on b. The frozen order
-	// itself is dropped: naming slots while shuffling is a rewrite, exactly as
-	// the whole-table PUT treats it.
+	// keeps the played prefix [a,b] and the cursor on b, arranging only the
+	// unplayed suffix per the frozen order — which materialises [a,b,c] — then
+	// the move is anchored on the track ids: a lands after c and the cursor
+	// rides b to index 0. The frozen order itself is dropped: naming slots
+	// while shuffling is a rewrite, exactly as the whole-table PUT treats it.
 	q, err := h.srv.MoveQueueItemDevice(nodeID, 0, 2, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !equalStrings(queueIDs(q), []string{ids["a"], ids["c"], ids["b"]}) {
+	if !equalStrings(queueIDs(q), []string{ids["b"], ids["c"], ids["a"]}) {
 		t.Fatalf("legacy move folded result: %v", queueIDs(q))
 	}
-	if q.Position != 2 || q.Tracks[q.Position].TrackID != ids["b"] {
+	if q.Position != 0 || q.Tracks[q.Position].TrackID != ids["b"] {
 		t.Fatalf("legacy move lost the cursor anchor: %+v", q)
 	}
 	if _, order, _ := storedQueueMeta(t, h, devKey); len(order) != 0 {
