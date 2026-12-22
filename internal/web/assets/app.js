@@ -4446,6 +4446,79 @@ function detailRestore(from) {
 function albumPageActive() { return !!ALB.album || !!ALB.artist; }
 function albumPageOnScreen() { return albumPageActive() && S.view === "library" && S.libTab === "albums"; }
 function albumPageReset() { ALB.artist = ""; ALB.album = ""; ALB.tracks = []; ALB.favorites.clear(); ALB.total = 0; ALB.error = null; ALB.loaded = false; ALB.seq++; ALB.sel.clear(); ALB.origin = null; }
+function albumPageFolder(tracks) {
+  const usable = (Array.isArray(tracks) ? tracks : []).filter(t => t && t.source_id && t.rel_path);
+  if (!usable.length) return null;
+  const sourceID = usable[0].source_id;
+  const dirs = [];
+  for (const t of usable) {
+    if (t.source_id !== sourceID) continue;
+    const rel = String(t.rel_path || "").replace(/\\/g, "/");
+    const cut = rel.lastIndexOf("/");
+    dirs.push((cut >= 0 ? rel.slice(0, cut) : "").split("/").filter(Boolean));
+  }
+  let common = dirs.length ? dirs[0].slice() : [];
+  for (let i = 1; i < dirs.length; i++) {
+    let n = 0;
+    while (n < common.length && n < dirs[i].length && common[n] === dirs[i][n]) n++;
+    common = common.slice(0, n);
+  }
+  return { sourceID, directory: common.join("/") };
+}
+function albumSourceName(source, fallback) {
+  if (!source) return fallback || "";
+  return String(source.share || "").trim() || String(source.target || "").trim() || String(source.host || "").trim() || fallback || "";
+}
+const ALBUM_SOURCES = { attempted: false, list: null };
+function albumSourceRecord(id) {
+  for (const list of [Array.isArray(S.mounts) ? S.mounts : [], Array.isArray(ALBUM_SOURCES.list) ? ALBUM_SOURCES.list : []]) {
+    const found = list.find(m => m && m.id === id);
+    if (found) return found;
+  }
+  return null;
+}
+function albumSourceLookup(id) {
+  if (ALBUM_SOURCES.attempted) return null;
+  ALBUM_SOURCES.attempted = true;
+  let pending;
+  try { pending = api("GET", "/mounts"); } catch (e) { return null; }
+  return pending.then(list => {
+    if (!Array.isArray(list)) return null;
+    ALBUM_SOURCES.list = list; S.mounts = list;
+    return list.find(m => m && m.id === id) || null;
+  }).catch(() => null);
+}
+function albumFolderLive(source) { return !!(source && typeof lbLiveKind === "function" && lbLiveKind(source.kind)); }
+function albumFolderFrames(sourceID, sourceLabel, directory, live) {
+  const blank = () => live
+    ? { category: "folders", offset: 0, page_size: lbPageSize("folders"), field: "path", sort: "name", direction: "asc", artist_mode: "album", q: "", source_id: sourceID, live: "1" }
+    : { category: "folders", page: 1, page_size: lbPageSize("folders"), field: "path", sort: "name", direction: "asc", artist_mode: "album", q: "", source_id: sourceID, recursive: false };
+  const frames = [
+    { get label() { return lbT("libFolders"); }, query: { category: "folders", page: 1, page_size: lbPageSize("folders"), field: "path", sort: "name", direction: "asc", artist_mode: "album", q: "" } },
+    { label: sourceLabel || sourceID, query: { ...blank(), directory: "" } }
+  ];
+  let current = "";
+  for (const segment of String(directory || "").split("/").filter(Boolean)) {
+    current = current ? current + "/" + segment : segment;
+    frames.push({ label: segment, query: { ...blank(), directory: current } });
+  }
+  return frames;
+}
+function albumFolderAdoptSource(frames, sourceID, source) {
+  let liveChanged = false;
+  const name = albumSourceName(source, sourceID);
+  for (const frame of frames) {
+    const q = frame && frame.query;
+    if (!q || q.category !== "folders" || q.source_id !== sourceID) continue;
+    if (!q.directory) frame.label = name;
+    if (albumFolderLive(source) && !q.live) {
+      q.live = "1"; q.offset = 0;
+      delete q.page; delete q.recursive;
+      liveChanged = true;
+    }
+  }
+  return liveChanged;
+}
 async function openAlbumPage(artist, album) {
   if (!album && !artist) return;
   // Album to album through 相似专辑 keeps the origin of the first album, otherwise
@@ -4600,7 +4673,8 @@ function albumPageItems(el) {
     meta.cue ? badge("CUE", "gold") : "",
     meta.codec ? `<span class="tag-mono">${esc(String(meta.codec).toUpperCase())}${meta.rate ? " · " + appFixed(meta.rate / 1000, 1) + " kHz" : ""}${meta.bits ? " · " + meta.bits + " bit" : ""}</span>` : ""
   ].filter(Boolean).join(" ");
-  const folder = String((tracks[0] && tracks[0].rel_path) || "").replace(/[^\\/]+$/, "");
+  const folder = albumPageFolder(tracks);
+  const folderTitle = folder ? folder.directory : "";
   const cover = hash
     ? `<img class="album-hero-cover" src="${esc(coverURL(hash, 640))}" srcset="${esc(coverURL(hash, 384))} 384w, ${esc(coverURL(hash, 640))} 640w" sizes="220px" alt="${esc(ALB.album)}" loading="eager">`
     : `<div class="album-hero-cover album-hero-empty">${icon("disc", 64)}</div>`;
@@ -4627,7 +4701,7 @@ function albumPageItems(el) {
         <div class="album-hero-badges">${badges}</div>
         <div class="album-hero-actions">
           <button class="btn primary" data-act="album-page-push" ${dec ? "" : "disabled"}>${icon("send", 15)} ${appH("m839")}</button>
-          <button class="btn ghost" data-act="album-open-folder" title="${esc(folder)}">${icon("folder", 15)} ${appH("m966")}</button>
+          <button class="btn ghost" data-act="album-open-folder" title="${esc(folderTitle)}">${icon("folder", 15)} ${appH("m966")}</button>
           <div class="spacer"></div>
           ${typeof favoriteAlbumButton === "function" ? favoriteAlbumButton(ALB.artist, ALB.album) : ""}
         </div>
@@ -6555,16 +6629,27 @@ Object.assign(ACT, {
     if (ids.length) openPushPicker({ trackIDs: ids, label: [ALB.album, artistLabel(ALB.artist)].filter(Boolean).join(" · ") });
   },
   "album-open-folder": () => {
-    const t = ALB.tracks.find(x => x.mount_id && x.rel_path) || ALB.tracks[0];
-    if (!t || !t.mount_id) { toast(appT("m172"), "warn"); return; }
-    const rel = String(t.rel_path || "").replace(/\\/g, "/");
-    const dir = rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : "";
-    S.libTab = "folders"; albumPageReset();
+    const folder = albumPageFolder(ALB.tracks);
+    if (!folder) { toast(lbT("libFolderUnavailable"), "warn"); return; }
+    const sourceID = folder.sourceID;
+    const source = albumSourceRecord(sourceID);
+    const frames = albumFolderFrames(sourceID, albumSourceName(source, sourceID), folder.directory, albumFolderLive(source));
+    S.libTab = "folders"; albumPageReset(); LB.sel.clear();
     const state = lbState();
-    state.frames = [
-      { get label() { return lbT("libFolders"); }, query: { category: "folders", page: 1, page_size: lbPageSize("folders"), field: "path", sort: "name", direction: "asc", artist_mode: "album", q: "" } },
-      { label: dir || t.mount_id, query: { category: "folders", page: 1, page_size: lbPageSize("folders"), field: "path", sort: "name", direction: "asc", artist_mode: "album", q: "", source_id: t.mount_id, directory: dir, recursive: false } },
-    ];
+    state.frames = frames;
+    const sourceFrame = frames[1];
+    if (!source) {
+      const pending = albumSourceLookup(sourceID);
+      if (pending) pending.then(found => {
+        if (!found) return;
+        const folders = LB.states && LB.states.folders;
+        if (!folders || !Array.isArray(folders.frames) || !folders.frames.includes(sourceFrame)) return;
+        const upgraded = albumFolderAdoptSource(folders.frames, sourceID, found);
+        if (S.view !== "library" || S.libTab !== "folders") return;
+        if (upgraded) return refreshLibraryBrowser();
+        paintLibraryBrowserHeader();
+      });
+    }
     if (S.view === "library") { if (typeof renderSidebarNav === "function") renderSidebarNav(); return refreshLibraryBrowser(); }
     setView("library");
   },

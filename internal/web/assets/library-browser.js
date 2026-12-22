@@ -425,7 +425,7 @@ function lbItemQuery(item) {
       break;
     case "composer": q.composer = item.value; q.category = "albums"; break;
     case "source": case "folder":
-      q.category = "folders"; q.source_id = item.source_id || item.mount_id; q.directory = item.directory || ""; q.recursive = false;
+      q.category = "folders"; q.source_id = item.source_id; q.directory = item.directory || ""; q.recursive = false;
       // A cloud source switches to the live listing; the flag rides the frame so
       // deeper levels stay live too. Live pages walk a raw cursor, not 1-based
       // pages, so the page counter and the recursive switch drop out.

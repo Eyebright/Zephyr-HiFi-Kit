@@ -59,6 +59,7 @@ I18n.register("features", {
   unassigned: ["未分配", "未指派", "Unassigned"],
   createdAt: ["创建时间", "建立時間", "Created"],
   libFolders: ["文件目录", "檔案目錄", "Folders"],
+  libFolderUnavailable: ["无法定位该专辑所在的文件夹", "無法定位該專輯所在的資料夾", "Cannot locate the folder for this album"],
   libLiveNote: ["实时目录：内容直接来自音乐源，与扫描进度无关；已扫描的曲目可正常播放。", "即時目錄：內容直接來自音樂來源，與掃描進度無關；已掃描的曲目可正常播放。", "Live directory: contents come straight from the source, independent of the scan; scanned tracks still play."],
   libLiveEmpty: ["这个目录没有子文件夹或音频文件。", "這個目錄沒有子資料夾或音訊檔案。", "This folder has no subfolders or audio files."],
   libLiveLoaded: ["已浏览 {count} 项", "已瀏覽 {count} 項", "{count} entries browsed"],
