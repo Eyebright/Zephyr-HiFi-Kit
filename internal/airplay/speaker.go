@@ -173,6 +173,11 @@ type Speaker struct {
 	Text []string `json:"-"`
 	// RAOP carries the legacy stream fields.
 	RAOP RAOPFields `json:"-"`
+	// Compat is the operator's RAOP compatibility-mode switch, carried in from the stored
+	// row by SpecSpeaker. It is not something a LAN advertisement can say, so it is never
+	// read off the wire — json:"-" keeps it out of any listing that serialises a sighting —
+	// and only the legacy RAOP arguments of the command line consult it.
+	Compat bool `json:"-"`
 	// MaxRate is the ceiling the play path negotiates against. It is DefaultRate today
 	// because that is the only rate this release feeds.
 	MaxRate int `json:"max_rate,omitempty"`

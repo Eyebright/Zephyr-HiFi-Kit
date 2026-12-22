@@ -229,6 +229,57 @@ func TestSetAirPlayOffline(t *testing.T) {
 	}
 }
 
+// TestSetAirPlayCompat pins the operator half of compatibility mode: the switch flips a stored
+// choice that every later sighting must survive, it reaches the spec-shaped speaker, and an
+// unknown device id is refused rather than invented.
+func TestSetAirPlayCompat(t *testing.T) {
+	h := newAirPlayHarness(t, "secrets")
+	sp := sightedSpeaker()
+	if err := h.svc.RegisterAirPlay(sp); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := h.svc.GetAirPlay(sp.ID); err != nil || got.Compat {
+		t.Fatalf("a fresh row is not in compatibility mode: %+v (%v)", got, err)
+	}
+	if err := h.svc.SetAirPlayCompat(sp.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	got, err := h.svc.GetAirPlay(sp.ID)
+	if err != nil || !got.Compat {
+		t.Fatalf("switch did not land: %+v (%v)", got, err)
+	}
+	// The command-line builder reads it off the spec-shaped speaker, which is the whole
+	// point of storing it.
+	if !got.SpecSpeaker().Compat {
+		t.Fatalf("compat was dropped on the way to the sidecar: %+v", got.SpecSpeaker())
+	}
+	// Browse passes rewrite sightings and must never reach this column, whichever way they
+	// come in.
+	moved := sightedSpeaker()
+	moved.Address = "192.168.0.99"
+	if err := h.svc.RegisterAirPlay(moved); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.svc.AirPlayPresence(moved); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = h.svc.GetAirPlay(sp.ID); err != nil || !got.Compat {
+		t.Fatalf("a sighting reset the operator's switch: %+v (%v)", got, err)
+	}
+	if err := h.svc.SetAirPlayCompat(sp.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = h.svc.GetAirPlay(sp.ID); err != nil || got.Compat {
+		t.Fatalf("switching off did not stick: %+v (%v)", got, err)
+	}
+	if err := h.svc.SetAirPlayCompat("airplay:00:00:00:00:00:00", true); !errors.Is(err, ErrNotAirPlay) {
+		t.Fatalf("err = %v, want no invented row", err)
+	}
+	if err := h.svc.SetAirPlayCompat("", true); !errors.Is(err, ErrNotAirPlay) {
+		t.Fatalf("empty id err = %v", err)
+	}
+}
+
 func TestRemoveAirPlayCascadesAndKeepsHistory(t *testing.T) {
 	h := newAirPlayHarness(t, "secrets")
 	sp := sightedSpeaker()

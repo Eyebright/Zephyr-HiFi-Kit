@@ -137,7 +137,7 @@ func Spec(sp Speaker, bin string, o Options) (localaudio.RemoteSpec, error) {
 		return localaudio.RemoteSpec{}, fmt.Errorf("airplay: 缺少发送端标识")
 	}
 	address, port := sp.Address, sp.Port
-	text, raop := append([]string(nil), sp.Text...), sp.RAOP
+	text, raop, compat := append([]string(nil), sp.Text...), sp.RAOP, sp.Compat
 	credential, secret, password := Credential{}, "", ""
 	switch o.Credential.Kind {
 	case CredentialAuth:
@@ -158,7 +158,7 @@ func Spec(sp Speaker, bin string, o Options) (localaudio.RemoteSpec, error) {
 		Args: func(fifo string, rate, channels int) []string {
 			return streamArgs(streamRequest{
 				fifo: fifo, address: address, port: port, rate: rate, channels: channels,
-				volume: volume, debug: debug, identity: id, text: text, raop: raop,
+				volume: volume, debug: debug, identity: id, text: text, raop: raop, compat: compat,
 				credential: credential, secret: secret, password: password,
 			})
 		},
@@ -214,6 +214,11 @@ func rateOr(maxRate int) int {
 	return DefaultRate
 }
 
+// CompatModel is the sender class compatibility mode claims on the RAOP handshake. The
+// literal matters: libraop keys its Apple-Challenge behaviour off this exact advertisement,
+// and receivers that demand the challenge read the same word out of the ANNOUNCE.
+const CompatModel = "AirPort"
+
 // streamRequest is the resolved input of one command line, kept as a struct so the argument
 // builder stays readable.
 type streamRequest struct {
@@ -225,6 +230,7 @@ type streamRequest struct {
 	identity       Identity
 	text           []string
 	raop           RAOPFields
+	compat         bool
 	credential     Credential
 	secret         string
 	password       string
@@ -287,13 +293,28 @@ func streamArgs(r streamRequest) []string {
 	}
 	// The legacy fields go by name because they decide the RAOP handshake: the encryption types
 	// and codec list the receiver actually accepted, and its public key.
+	//
+	// Compatibility mode rewrites two of them. libraop only puts an Apple-Challenge header on
+	// the ANNOUNCE when the session is encrypted and the sender presents as an AirPort-class
+	// device, and some third-party receivers refuse an ANNOUNCE without that header at all —
+	// the switch is the operator's answer to that gate. The model string therefore overrides
+	// whatever the receiver advertised, while et/md/pk/pw/cn stay the device's own. An AirPlay 2
+	// credential never reads this part of the command line, so the flag stays inert there.
+	compat := r.compat && r.credential.Kind != CredentialAuth
 	for _, pair := range []struct{ flag, value string }{
 		{"--et", r.raop.ET}, {"--md", r.raop.MD}, {"--am", r.raop.AM},
 		{"--pk", r.raop.PK}, {"--pw", r.raop.PW}, {"--cn", r.raop.CN},
 	} {
+		if compat && pair.flag == "--am" {
+			args = append(args, pair.flag, CompatModel)
+			continue
+		}
 		if v := cleanText(pair.value, 512); v != "" {
 			args = append(args, pair.flag, v)
 		}
+	}
+	if compat {
+		args = append(args, "--encrypt")
 	}
 	// The AirPlay 2 feature record is what `auto` reads. One --txt per pair keeps the command
 	// line readable in a log and avoids depending on how the binary splits a single argument.

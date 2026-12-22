@@ -292,6 +292,7 @@ function tcAirPlayBadges(r) {
   const bits = [];
   if (r.has_credential) bits.push(badge(tcT(r.credential_kind === "secret" ? "tcAirPlayPairedLegacy" : "tcAirPlayPaired"), "ok"));
   if (r.secured) bits.push(badge(tcT(r.has_password ? "tcAirPlayPasswordSet" : "tcAirPlayPasswordNeeded"), r.has_password ? "ok" : "warn"));
+  if (r.compat) bits.push(badge(tcT("tcAirPlayCompatOn"), "info"));
   return bits;
 }
 // The pairing controls sit on the row because they belong to one speaker: a passcode is typed at the
@@ -301,10 +302,16 @@ function tcAirPlayActions(r, locked) {
   const id = esc(r.id);
   const pair = `<button class="btn ghost sm" data-act="tc-airplay-pair" data-id="${id}" ${locked ? "disabled" : ""}>${esc(tcT(r.has_credential ? "tcAirPlayRepair" : "tcAirPlayPair"))}</button>`;
   const pass = `<button class="btn ghost sm" data-act="tc-airplay-password" data-id="${id}" ${locked ? "disabled" : ""}>${esc(tcT("tcAirPlayPassword"))}</button>`;
+  // One click flips the stored choice; the badge above says which side it landed on, so the
+  // button keeps a single label instead of pretending to know the next state. A native
+  // AirPlay 2 speaker has no legacy handshake to rescue, so the switch is not offered there —
+  // unless it was already on, which the operator must be able to undo.
+  const compatLocked = locked || (r.airplay2 && !r.compat);
+  const compat = `<button class="btn ghost sm" data-act="tc-airplay-compat" data-id="${id}" title="${esc(tcT(compatLocked ? "tcAirPlayCompatNative" : "tcAirPlayCompatHint"))}" ${compatLocked ? "disabled" : ""}>${esc(tcT("tcAirPlayCompat"))}</button>`;
   const unpair = (r.has_credential || r.has_password)
     ? `<button class="btn ghost sm" data-act="tc-airplay-unpair" data-id="${id}" ${locked ? "disabled" : ""}>${esc(tcT("tcAirPlayUnpair"))}</button>`
     : "";
-  return pair + pass + unpair;
+  return pair + pass + compat + unpair;
 }
 // A candidate is a device that answered a search and could not be written as an output. Its row has
 // no switch to offer, so the reason is the whole of what the console can tell the operator.
@@ -574,6 +581,20 @@ async function tcAirPlaySavePassword(id) {
     await api("POST", `/airplay/devices/${enc(id)}/password`, { password });
     closeModal();
     toast(password.trim() ? tcT("tcAirPlayPasswordSaved") : tcT("tcAirPlayPasswordCleared"), "ok");
+    await refreshTerminalNetwork();
+  } catch (e) {
+    toast(e.message, "err");
+  }
+}
+// Compatibility mode is flipped from the row because it answers one speaker's firmware, and it
+// reads back through the list refresh rather than an optimistic write: the badge is the server's
+// answer about the stored row, and the next play is built from that row too.
+async function tcAirPlayCompat(id) {
+  const row = tcNetworkRow(id);
+  const enable = !row?.compat;
+  try {
+    await api("POST", `/airplay/devices/${enc(id)}/compat`, { enabled: enable });
+    toast(enable ? tcT("tcAirPlayCompatEnabled") : tcT("tcAirPlayCompatDisabled"), "ok");
     await refreshTerminalNetwork();
   } catch (e) {
     toast(e.message, "err");
@@ -1359,6 +1380,7 @@ Object.assign(ACT, {
   "tc-airplay-cancel": ds => tcAirPlayCancelPair(ds.id),
   "tc-airplay-password": ds => tcAirPlayPassword(ds.id),
   "tc-airplay-password-save": ds => tcAirPlaySavePassword(ds.id),
+  "tc-airplay-compat": ds => tcAirPlayCompat(ds.id),
   "tc-airplay-unpair": ds => tcAirPlayUnpair(ds.id),
   "tc-network-forget": async ds => {
     const r = tcNetworkRow(ds.id);

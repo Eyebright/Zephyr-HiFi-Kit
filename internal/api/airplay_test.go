@@ -345,6 +345,52 @@ func TestAirPlayAPISecrets(t *testing.T) {
 	}
 }
 
+// TestAirPlayAPICompatSwitch covers the operator path of compatibility mode: the console flips
+// the stored choice, both device lists show it, a browse pass cannot reset it, and an unknown
+// speaker is refused exactly like the passcode endpoint refuses one.
+func TestAirPlayAPICompatSwitch(t *testing.T) {
+	base, _, _, a := setupFullAPI(t, "dev")
+	sp := apiSpeaker()
+	registerSpeakers(t, a, sp)
+
+	s, b := doJSON(t, "POST", base+"/airplay/devices/"+sp.ID+"/compat", map[string]any{"enabled": true})
+	if s != http.StatusOK || mustJSON(t, b)["compat"] != true {
+		t.Fatalf("enable compat = %d %s", s, b)
+	}
+	_, body := networkPayload(t, base)
+	view := rowFor(t, body, "devices", sp.ID)
+	if view["compat"] != true {
+		t.Fatalf("merged row did not follow the switch: %v", view)
+	}
+	// The native flag the console uses to refuse the button travels on the same row.
+	if view["airplay2"] != true {
+		t.Fatalf("merged row lost the service-class flag: %v", view)
+	}
+	if _, body = airPlayPayload(t, base); rowFor(t, body, "devices", sp.ID)["compat"] != true {
+		t.Fatalf("speaker list did not follow: %s", body)
+	}
+	// A sighting of the same speaker must not release the operator's choice.
+	registerSpeakers(t, a, sp)
+	_, body = networkPayload(t, base)
+	if rowFor(t, body, "devices", sp.ID)["compat"] != true {
+		t.Fatal("discovery reset the compatibility switch")
+	}
+
+	s, b = doJSON(t, "POST", base+"/airplay/devices/"+sp.ID+"/compat", map[string]any{"enabled": false})
+	if s != http.StatusOK || mustJSON(t, b)["compat"] != false {
+		t.Fatalf("disable compat = %d %s", s, b)
+	}
+	_, body = networkPayload(t, base)
+	if rowFor(t, body, "devices", sp.ID)["compat"] == true {
+		t.Fatal("the badge survived the switch-off")
+	}
+
+	s, b = doJSON(t, "POST", base+"/airplay/devices/airplay:00:11:32:ff:ff:ff/compat", map[string]any{"enabled": true})
+	if s != http.StatusNotFound {
+		t.Fatalf("compat for an unknown speaker = %d %s", s, b)
+	}
+}
+
 // TestAirPlayAPIForgetRunsThroughTheOrdinarySwitch checks the claim this design rests on: an AirPlay
 // speaker is a device of the host node, so the same activate endpoint that switches on an ALSA card
 // switches it on, and removal takes both rows with it.

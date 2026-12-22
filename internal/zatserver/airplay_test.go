@@ -279,6 +279,41 @@ func TestSyncAirPlaySpeakersFollowsTheOperatorSwitch(t *testing.T) {
 	}
 }
 
+// TestCompatSwitchRebuildsTheOutput pins the fingerprint covering the operator's RAOP
+// compatibility switch: flipping it changes the sidecar command line, so the registered output
+// has to move even when nothing else about the speaker did — and moving back restores the
+// original registration rather than leaving a third shape behind.
+func TestCompatSwitchRebuildsTheOutput(t *testing.T) {
+	if !localaudio.RemoteSupported {
+		t.Skip("AirPlay output is Linux-only")
+	}
+	h := setup(t)
+	enableAirPlay(t, h, `echo "nothing"`)
+	sp := airPlaySpeaker()
+	sightAirPlay(t, h, sp)
+	switchAirPlayOn(t, h, sp.ID)
+	h.srv.SyncAirPlaySpeakers()
+	before := syncedSpec(h, sp.ID)
+	if before == "" {
+		t.Fatal("a switched-on speaker got no output")
+	}
+	if err := h.nodes.SetAirPlayCompat(sp.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	h.srv.SyncAirPlaySpeakers()
+	after := syncedSpec(h, sp.ID)
+	if after == "" || after == before {
+		t.Fatalf("the compatibility switch did not move the output: %q -> %q", before, after)
+	}
+	if err := h.nodes.SetAirPlayCompat(sp.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	h.srv.SyncAirPlaySpeakers()
+	if got := syncedSpec(h, sp.ID); got != before {
+		t.Fatalf("switching off did not restore the original output: %q vs %q", got, before)
+	}
+}
+
 // TestAirPlayNeedsAUsableSidecar says what happens when the binary disappears: the speaker keeps its rows
 // and its switch, and stops being an output.
 func TestAirPlayNeedsAUsableSidecar(t *testing.T) {
