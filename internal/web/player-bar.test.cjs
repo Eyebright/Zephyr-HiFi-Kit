@@ -1971,6 +1971,12 @@ test("played rows dim without a grip while unplayed rows keep one and shuffled r
   const shuffledRows = h.el("ply-qlist").querySelectorAll(".q-row");
   assert.equal(shuffledRows[2].dataset.shuffled, undefined, "shuffle rows no longer carry a lock marker");
   assert.match(h.el("ply-qlist").innerHTML, new RegExp(h.run("appT('plyQueueShuffled')").replace(/[.*+?^${}()|[\]\\]/g, "\\\\$&")), "the sub line names the shuffle mode");
+  // The shuffle badge only marks the rows the mode actually randomised: the
+  // played row and the current row keep their original order and stay plain.
+  const badge = h.run("appT('plyQueueShuffled')");
+  const rowHtml = h.el("ply-qlist").innerHTML.split('<div class="q-row').slice(1);
+  assert.equal(rowHtml.length, 4, "each queue row starts its own html segment");
+  assert.deepEqual(rowHtml.map(html => html.includes(badge)), [false, false, true, true], "only unplayed rows carry the shuffled badge");
   assert.ok(shuffledRows[2].querySelector(".q-grip"), "the shuffled unplayed row keeps its active drag handle");
 });
 
@@ -2007,7 +2013,7 @@ test("played rows stay dim and fixed while drag only reorders the unplayed suffi
   assert.deepEqual(current(), [false, false, true, false, false]);
 });
 
-test("the shuffle mode action explains that the order is draggable", async t => {
+test("the shuffle mode action explains that only the unplayed queue is randomised", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
   h.override = (method, route, body) => method === "POST" && route === "/nodes/a/queue/mode" && body?.mode === "shuffle"
     ? { tracks: [{ track_id: "song-a" }, { track_id: "song-b" }], position: 0, mode: "shuffle" }
@@ -2015,6 +2021,8 @@ test("the shuffle mode action explains that the order is draggable", async t => 
   await h.run("ACT['pb-mode-set']({mode:'shuffle'})");
   assert.deepEqual(h.actions.at(-1), [h.run("appT('plyShuffleLocked')"), "ok"]);
   assert.match(h.run("appT('plyShuffleLocked')"), /拖动/);
+  assert.match(h.run("appT('plyShuffleLocked')"), /未播放/, "the toast names the unplayed queue as the shuffled part");
+  assert.match(h.run("appT('plyShuffleLocked')"), /原序/, "the toast promises the played rows keep their order");
 });
 
 test("switching from shuffle back to sequential paints the restored order", async t => {
