@@ -9,6 +9,28 @@ Newest first; version numbers match Git tags and GitHub Releases.
 - 三段号标签（`v0.87.1`、`v0.87.2` …）= 安卓热修：只重建并发布 `Zephyr-HiFi-Kit-terminal-<版本>.apk`，服务端与终端沿用上一完整版；打标签前须把该版本同时写入 `agent/internal/androidcore/core.go` 与 `android/app/build.gradle.kts`，CI 会校验；发布后把 `docs/index.html`、`docs/zh.html` 的 APK 下载行改到新补丁号。安卓条目以 `## 0.87.1 — 安卓 …` 形式追加在本文件顶部。
 - 智能体播放插件（`plugins/hifihub-player`）随完整发布分发：`Zephyr-HiFi-Kit-mcp-plugin-<版本>-{windows-amd64,linux-amd64,linux-arm64}.zip`，插件自身保持独立 0.1.x 版本。
 
+## 1.06 — 2026-12-22
+
+**中文**
+
+- **按音箱的 RAOP 兼容模式（`7a62842`）**：部分第三方老接收器（如飞傲 SR11）会拒绝不带 Apple-Challenge 头的 RTSP ANNOUNCE 握手。播放设备管理为音箱开启「兼容模式」后，侧车按 `--encrypt` 加 `--am AirPort` 的形态发起加密 AirPlay 1 握手并在 .50 实机验证 ANNOUNCE/SETUP/RECORD 与持续播放全链路走通；开关只作用于 legacy RAOP 路线，原生 AirPlay 2 音箱不受影响且界面禁用并说明。`airplay_speakers` 新增 `compat` 列（增量迁移、不被发现扫描回写），新增 `POST /api/v1/airplay/devices/{id}/compat`，设备列表回显 compat/airplay2；翻转开关即重建或还原输出注册，从下一次播放生效且不打断当前曲目。
+- **挂载管理非阻塞取锁（`50464c6`）**：扫描提交阶段长时间持锁，挂载的增删改、归档、挂载/卸载与连接检测此前阻塞排队（v1.05 当晚「服务端卡死」误报的根因）；六处生命周期入口与连接检测改为 TryLock，拿不到锁立即返回 409 + `library_busy`，三语词条与前端忙碌态、错误提示链路复用既有口径。
+- **封面在线补全单进度条（`86ce7b8`、`0517cd2`）**：设置页封面补全卡片只保留累计进度条与说明行（补全进行中/补全完成/无缺封面专辑三态），移除统计宫格、详情折叠与参数标识行；立即补全与回滚保留；清理 17 条无引用词条、新增 5 条进度条词条（三语同步），`CACHE_VERSION` 升到 v84。
+- **百度网盘源取链止血（`08cfdc0`）**：Open 取链不再走字符串路径的 metas 接口（494GB 级大文件报 errno 31296 的源头），改用列表条目自带的数字 fs_id 调 `filemetas` 批量接口（单次最多 100 个 id）；dlink 缓存 50 分钟、下载中途 404/403 作废重取一次，分页对齐 1000 并对 429/5xx 翻倍退避重试，上游 errno/show_msg/request_id 原样透出；RemoteClient 对外接口不变。
+- **云源文件夹浏览与扫描解耦（`e2dda9a`）**：新增 `GET /library/browse/live`，百度/WebDAV 源按需单层实时列目录（游标分页、已索引曲目联查回整行保持可播），服务层 45 秒 TTL 缓存与同参并发合并；不支持实时列举的源返回 400 `live_browse_unsupported`；前端「文件夹」视图对云源改懒加载实时模式，加载中/空目录重试/失败重试三态齐备。
+- **文档**：`README.md`、`README.cn.md`、`README.en.md`、`README.zh-Hant.md` 与 `INSTALL.md` 同步 1.06 要点与指针；官网三语页面同步 1.06 描述与下载指针。
+- **统一发布**：服务端、Linux Agent、安卓核心与 APK、构建脚本、CI 默认值、容器镜像、MCP 插件、官网下载入口与安装脚本示例统一为 1.06；前端缓存 `CACHE_VERSION` 随本批升到 v84。
+
+**English**
+
+- **Per-speaker RAOP compatibility (`7a62842`)**: legacy RAOP receivers such as the FiiO SR11 reject RTSP ANNOUNCE handshakes that lack the Apple-Challenge header. Switching a speaker to compatibility mode in playback device management makes the sidecar negotiate the encrypted AirPlay 1 handshake (`--encrypt` plus `--am AirPort`), verified end to end on the SR11 through ANNOUNCE/SETUP/RECORD with sustained audio. The switch only affects the legacy RAOP path — native AirPlay 2 speakers are untouched and disabled with an explanation in the UI. `airplay_speakers` gains a scan-immune `compat` column, `POST /api/v1/airplay/devices/{id}/compat` lands, the merged device list echoes compat/airplay2, and toggling rebuilds or restores the output registration from the next playback without interrupting the current track.
+- **Non-blocking mount management (`50464c6`)**: mount add/edit/delete/archive/mount/unmount and the connectivity probe used to queue behind the long lock held during scan commits (the root cause of the "frozen server" false alarm on the 1.05 night); all six lifecycle entries now TryLock and answer 409 + `library_busy` immediately, reusing the existing trilingual copy, busy states and error surfaces.
+- **Single cover-fill progress bar (`86ce7b8`, `0517cd2`)**: the settings cover-fill card keeps only the cumulative progress bar and a three-state caption line (running / done / nothing missing), dropping the stat grid, details collapse and parameter line while fill-now and rollback stay; 17 unreferenced trilingual keys removed, 5 added; `CACHE_VERSION` moves to v84.
+- **Baidu Netdisk link fix (`08cfdc0`)**: Open resolves stream links through the numeric fs_id batch `filemetas` API (up to 100 ids per call) instead of string-path metas, which failed with errno 31296 on 494GB-class files; dlinks cache for 50 minutes and are re-resolved once on mid-download 404/403, listing pages align to 1000 with doubling backoff on 429/5xx, and upstream errno/show_msg/request_id surface verbatim; the RemoteClient interface is unchanged.
+- **Live cloud-source browsing (`e2dda9a`)**: `GET /library/browse/live` lists Baidu/WebDAV directories on demand, one level per call with cursor paging, joining indexed tracks back so they stay playable, behind a 45-second TTL cache with request coalescing; sources without live listing answer 400 `live_browse_unsupported`; the folders view lazy-loads cloud sources in live mode with loading/empty/retry and failed/retry states.
+- **Docs**: the four READMEs and `INSTALL.md` carry the 1.06 highlights and pointers; the trilingual website pages sync their 1.06 descriptions and download pointers.
+- **Unified release**: server, Linux agent, Android core and APK, build scripts, CI defaults, container images, MCP plugin, website downloads and installer examples all move to 1.06; the front-end `CACHE_VERSION` climbs to v84.
+
 ## 1.05 — 2026-12-22
 
 **中文**

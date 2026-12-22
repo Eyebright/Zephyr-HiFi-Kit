@@ -14,12 +14,12 @@ val keystoreProps = Properties().apply {
     if (hasKeystore) load(FileInputStream(keystorePropsFile))
 }
 
-val releaseVersion = providers.gradleProperty("zephyrVersion").orElse("1.05").get()
+val releaseVersion = providers.gradleProperty("zephyrVersion").orElse("1.06").get()
 val versionParts = releaseVersion.split('.').map { it.toInt() }
 require(versionParts.size in 2..3 && versionParts.all { it in 0..999 })
 // Each part gets a 1000-wide slot (parts 0..999): monotonic across majors
 // (the old 100-wide formula would rank 2.0=2000 below 1.99=10900) and still
-// above every code built before it (0.99 -> 9900; 1.0 -> 1000000; 1.01 -> 1001000; 1.02 -> 1002000; 1.03 -> 1003000; 1.05 -> 1004000).
+// above every code built before it (0.99 -> 9900; 1.0 -> 1000000; 1.01 -> 1001000; 1.02 -> 1002000; 1.03 -> 1003000; 1.04 -> 1004000; 1.05 -> 1005000; 1.06 -> 1006000).
 val releaseVersionCode = versionParts[0] * 1_000_000 + versionParts[1] * 1_000 + versionParts.getOrElse(2) { 0 }
 
 android {
