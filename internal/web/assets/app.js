@@ -250,6 +250,78 @@ function connOK() {
   CONN.fails = 0;
   if (CONN.down) { setConn(true); setConnDown(false); }
 }
+
+/* ---------- global scan banner ---------- */
+// Incremental scans (manual or scheduled) run in server goroutines and used to
+// be visible only on the settings source card that triggered them; every other
+// page just felt like a stuck server. One shared-manager poll of the play-tier
+// /library/scans summary feeds a sticky banner that any page can see. The tick
+// never raises its own timer: re-registering under the same "scans" key stops
+// the previous interval first, so double starts cannot stack.
+const SCAN_BANNER_POLL_MS = 5000;
+function scanPhaseText(phase) {
+  return {
+    starting: appT("scanPhaseStarting"), walking: appT("scanPhaseWalking"),
+    writing: appT("scanPhaseWriting"), error: appT("scanPhaseError")
+  }[phase] || phase || "";
+}
+// The banner element is created on first paint instead of living in index.html:
+// an idle server must not ship an extra sticky node above every view.
+function ensureScanBanner() {
+  let el = $("#scan-banner");
+  if (el) return el;
+  if (!document.createElement) return null;
+  el = document.createElement("div");
+  el.setAttribute("id", "scan-banner");
+  el.setAttribute("role", "status");
+  el.setAttribute("aria-live", "polite");
+  el.hidden = true;
+  const anchor = $("#conn-banner");
+  if (anchor && anchor.parentElement) anchor.parentElement.insertBefore(el, anchor.nextSibling || null);
+  else if (document.body) document.body.appendChild(el);
+  return el;
+}
+function scanBannerRow(s, withName) {
+  const failed = s.phase === "error";
+  const pct = s.total_estimate > 0 ? clamp(Math.round(((s.walked || 0) / s.total_estimate) * 100), 0, 100) : 0;
+  const detail = failed
+    ? appH("mScanFailed", { message: s.error || s.file_error || appT("m071") })
+    : esc([
+      s.total_estimate > 0 ? appT("scanBannerProgress", { walked: s.walked || 0, total: s.total_estimate }) : "",
+      appT("scanBannerCounts", { added: s.added || 0, updated: s.updated || 0 })
+    ].filter(Boolean).join(" · "));
+  return `<div class="scan-banner-src${failed ? " err" : ""}">
+    <div class="scan-banner-head">${icon(failed ? "alert" : "refresh", 14)}${withName ? `<b>${esc(s.name || s.source_id)}</b>` : ""}<span>${esc(scanPhaseText(s.phase))}</span><span class="scan-banner-detail">${detail}</span></div>
+    <div class="scan-banner-bar${s.total_estimate > 0 ? "" : " indet"}"><i class="scan-banner-fill" data-pct="${pct}"></i></div>
+  </div>`;
+}
+function paintScanBanner(scans) {
+  if (!Array.isArray(scans) || !scans.length) {
+    const el = $("#scan-banner");
+    if (el) { el.hidden = true; el.innerHTML = ""; }
+    return;
+  }
+  const el = ensureScanBanner();
+  if (!el) return;
+  const title = scans.length === 1
+    ? appT("scanBannerOne", { name: scans[0].name || scans[0].source_id })
+    : appT("scanBannerMany", { count: scans.length });
+  el.innerHTML = `<div class="scan-banner-title">${icon("refresh", 15)}<span>${esc(title)}</span></div>` +
+    scans.map(s => scanBannerRow(s, scans.length > 1)).join("");
+  // Widths go through the style property, not a style="" attribute: the inline
+  // style budget in style-guard counts template literals.
+  for (const fill of el.querySelectorAll(".scan-banner-fill")) fill.style.width = (fill.getAttribute("data-pct") || "0") + "%";
+  el.hidden = false;
+}
+async function scanBannerTick() {
+  let data;
+  // Network failures belong to the connection banner; this poll stays silent so
+  // a flaky tick can never raise two banners for one outage.
+  try { data = await api("GET", "/library/scans"); } catch (e) { return; }
+  paintScanBanner(data && Array.isArray(data.scans) ? data.scans : []);
+}
+function startScanBanner() { poll("scans", scanBannerTick, SCAN_BANNER_POLL_MS); }
+
 async function req(method, path, opt) {
   const o = opt || {};
   const timeout = o.timeout === undefined ? 30000 : o.timeout;
@@ -7023,5 +7095,8 @@ function boot() {
   // flight, so the gate is also evaluated directly at boot.
   if (typeof pairEvaluate === "function") pairEvaluate();
   poll("global", globalTick, 4000, true);
+  // The scan banner rides the shared poll manager; the first tick lands after
+  // one interval so boot never stacks a second fetch beside the global one.
+  startScanBanner();
 }
 document.addEventListener("DOMContentLoaded", boot);
