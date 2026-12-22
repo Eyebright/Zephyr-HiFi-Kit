@@ -154,6 +154,10 @@ type Server struct {
 	nodes *node.Service
 	lib   *library.Service
 	db    *sql.DB
+	// rdb is the store's read-only pool: queue loads, DSP lookups and other hot
+	// reads that must not queue behind whichever statement holds the single
+	// writer (a browse aggregation, a scan commit). Writes stay on db.
+	rdb *sql.DB
 
 	ln  net.Listener
 	tls tlsState
@@ -221,8 +225,11 @@ func New(addr string, nodes *node.Service, lib *library.Service, st *store.Store
 }
 
 func newServer(addr string, nodes *node.Service, lib *library.Service, st *store.Store, sinkFactory localaudio.Factory, localAvailable bool) *Server {
-	s := &Server{addr: addr, nodes: nodes, lib: lib, db: st.DB, conns: map[string]*endpoint{}, detectSem: make(chan struct{}, 2),
+	s := &Server{addr: addr, nodes: nodes, lib: lib, db: st.DB, rdb: st.RDB, conns: map[string]*endpoint{}, detectSem: make(chan struct{}, 2),
 		sleepStop: map[string]int64{}, flights: map[string]*playCall{}, advancing: map[string]bool{}, clockSync: newClockSync()}
+	if s.rdb == nil {
+		s.rdb = st.DB
+	}
 	s.clockSync.sendClockSync = s.sendClockSyncToAgent
 	s.loadSleepTimers()
 	if localAvailable {
@@ -249,6 +256,17 @@ func (s *Server) WithLibraryMaintenance(fn func()) {
 	s.libraryGate.Lock()
 	defer s.libraryGate.Unlock()
 	fn()
+}
+
+// reader answers with the store's read-only pool for hot playback reads (queue,
+// device DSP). Falls back to the writer when no pool exists — a Server built on a
+// bare *sql.DB in tests keeps working. Never read through it inside an open
+// transaction on db; uncommitted rows of that transaction stay invisible here.
+func (s *Server) reader() *sql.DB {
+	if s.rdb != nil {
+		return s.rdb
+	}
+	return s.db
 }
 
 // Addr returns the bound listen address (valid after Listen).

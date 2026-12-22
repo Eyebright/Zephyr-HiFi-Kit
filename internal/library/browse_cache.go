@@ -121,7 +121,7 @@ func browseKey(q BrowseQuery) string {
 func (s *Service) loadBrowseSnapshot(key string, gen int64) (BrowsePage, bool) {
 	var storedGen int64
 	var body string
-	err := s.db.QueryRow(`SELECT gen,body FROM browse_cache WHERE key=?`, key).Scan(&storedGen, &body)
+	err := s.reader().QueryRow(`SELECT gen,body FROM browse_cache WHERE key=?`, key).Scan(&storedGen, &body)
 	if err != nil {
 		if !errors.Is(err, sql.ErrNoRows) && !strings.Contains(err.Error(), "no such table") {
 			slog.Debug("browse snapshot read failed", "err", err)

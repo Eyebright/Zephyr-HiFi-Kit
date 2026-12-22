@@ -220,7 +220,13 @@ type Service struct {
 	// It replaces the old single-slot scan model with parallel per-source scans.
 	scheduler *scanScheduler
 	db        *sql.DB
-	mounts    mount.Backend
+	// rdb is the read-only connection pool from store (falls back to db when the
+	// store could not open one). Hot reads — browse pages, the live-directory
+	// track join, GetTrack/GetMount on the play path — go through reader() so a
+	// whole-library aggregation can no longer park a play request behind the
+	// single write connection. Everything that writes stays on db.
+	rdb    *sql.DB
+	mounts mount.Backend
 	mountRoot string
 	art       *coverStore
 	// Remote WebDAV sources: where their credentials are sealed, where their
@@ -526,7 +532,7 @@ func New(s *store.Store, m mount.Backend, mountRoot, coversDir string) *Service 
 		// extra blob is recoverable, losing one is not.
 		keepBlob = true
 	}
-	svc := &Service{db: s.DB, mounts: m, mountRoot: mountRoot, art: newCoverStore(coversDir),
+	svc := &Service{db: s.DB, rdb: s.RDB, mounts: m, mountRoot: mountRoot, art: newCoverStore(coversDir),
 		keepCoverBlob: keepBlob, autoScanEnv: DefaultAutoScanOptions(), autoScanWake: make(chan struct{}, 1),
 		coverWake: make(chan struct{}, 1), scheduler: newScanScheduler(),
 		webdavDir: filepath.Join(s.Dir, "webdav"), webdavConcurrency: 4,
@@ -540,7 +546,22 @@ func New(s *store.Store, m mount.Backend, mountRoot, coversDir string) *Service 
 			svc.libraryGen.Store(n)
 		}
 	}
+	if svc.rdb == nil {
+		svc.rdb = s.DB
+	}
 	return svc
+}
+
+// reader answers with the handle every catalog read should use: the store's
+// read-only pool, or the single writer when no pool was opened. Never read
+// through it inside an open transaction on db — uncommitted rows of that
+// transaction are invisible here, which is exactly why writes and read-your-own
+// writes stay on db.
+func (s *Service) reader() *sql.DB {
+	if s.rdb != nil {
+		return s.rdb
+	}
+	return s.db
 }
 
 // SetRemoteSources points the service at the directories a WebDAV source needs
@@ -754,7 +775,7 @@ var scanMount = scanSource
 // GetMount returns one mount (password included for internal use; the API layer
 // re-marshals Mount which drops it).
 func (s *Service) GetMount(id string) (Mount, error) {
-	row := s.db.QueryRow(`SELECT `+mountCols+` FROM mounts WHERE id=?`, id)
+	row := s.reader().QueryRow(`SELECT `+mountCols+` FROM mounts WHERE id=?`, id)
 	m, err := scanMount(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return m, catalog.ErrNotFound
@@ -1989,7 +2010,7 @@ func (s *Service) ListTracks(mountID string) ([]Track, error) {
 
 // GetTrack returns one track, including its absolute file path for decoding.
 func (s *Service) GetTrack(id string) (Track, error) {
-	row := s.db.QueryRow(`SELECT `+trackCols+` FROM tracks WHERE id=?`, id)
+	row := s.reader().QueryRow(`SELECT `+trackCols+` FROM tracks WHERE id=?`, id)
 	t, err := scanTrack(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return t, catalog.ErrNotFound

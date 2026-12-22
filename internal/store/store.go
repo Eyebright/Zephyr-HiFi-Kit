@@ -17,6 +17,16 @@ import (
 // Store wraps the database handle.
 type Store struct {
 	DB *sql.DB
+	// RDB is a second handle to the same database opened read-only, with a small
+	// connection pool. The WAL journal lets readers run beside the single writer,
+	// so hot read paths (library browse, the play path's track/mount lookups, the
+	// queue) answer from this pool instead of queueing behind whichever statement
+	// holds DB. It is only ever used for queries: a statement that writes fails
+	// with SQLITE_READONLY by design, which is what keeps the single-writer
+	// discipline of DB intact. If the read-only handle cannot be opened (a file
+	// layout that rejects it, a driver quirk), RDB falls back to DB itself and the
+	// server keeps the old serialized behavior rather than failing to boot.
+	RDB *sql.DB
 	// Dir is the directory holding the database file. Side-car state that must
 	// travel with the database (the content-addressed artwork store) defaults to
 	// a subdirectory of it, so a whole-directory backup stays whole.
@@ -46,11 +56,34 @@ func Open(path string) (*Store, error) {
 	if err := s.migrate(); err != nil {
 		return nil, fmt.Errorf("migrate: %w", err)
 	}
+	// The read-only handle opens after migrate: on a fresh database the file and
+	// its WAL sidecars must exist before a mode=ro reader can attach. A few hot
+	// readers run beside the writer; beyond that a growing pool buys latency, not
+	// throughput, on one spinning disk.
+	rdsn := "file:" + path + "?mode=ro&_pragma=busy_timeout(5000)"
+	rdb, err := sql.Open("sqlite", rdsn)
+	if err == nil {
+		rdb.SetMaxOpenConns(4)
+		err = rdb.Ping()
+	}
+	if err != nil {
+		if rdb != nil {
+			_ = rdb.Close()
+		}
+		s.RDB = db
+	} else {
+		s.RDB = rdb
+	}
 	return s, nil
 }
 
 // Close closes the database.
-func (s *Store) Close() error { return s.DB.Close() }
+func (s *Store) Close() error {
+	if s.RDB != nil && s.RDB != s.DB {
+		defer s.RDB.Close()
+	}
+	return s.DB.Close()
+}
 
 func (s *Store) migrate() error {
 	if _, err := s.DB.Exec(schema); err != nil {

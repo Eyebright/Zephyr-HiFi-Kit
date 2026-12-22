@@ -101,7 +101,7 @@ func (s *Server) loadQueue(deviceKey string) (queueRow, error) {
 	var idsJSON, mode, orderJSON, sequenceJSON string
 	var pos int
 	var updatedAt int64
-	err := s.db.QueryRow(`SELECT track_ids,position,updated_at,mode,shuffle_order,sequence_order FROM playback_queue WHERE device_key=?`, deviceKey).
+	err := s.reader().QueryRow(`SELECT track_ids,position,updated_at,mode,shuffle_order,sequence_order FROM playback_queue WHERE device_key=?`, deviceKey).
 		Scan(&idsJSON, &pos, &updatedAt, &mode, &orderJSON, &sequenceJSON)
 	if errors.Is(err, sql.ErrNoRows) {
 		return queueRow{IDs: []string{}, Mode: QueueModeSequence, ShuffleOrder: []string{}, SequenceOrder: []string{}}, nil

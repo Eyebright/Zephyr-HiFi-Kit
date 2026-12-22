@@ -501,7 +501,7 @@ func entityOrder(q BrowseQuery) (string, []any) {
 func (s *Service) browseCompute(q BrowseQuery) (BrowsePage, error) {
 	page := BrowsePage{Category: q.Category, Page: q.Page, PageSize: q.PageSize, Offset: q.Offset, Items: []BrowseItem{}}
 	cte, args := browseSQL(q, false)
-	tx, err := s.db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
+	tx, err := s.reader().BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return page, err
 	}
@@ -643,7 +643,7 @@ func (s *Service) SelectTracks(query BrowseQuery) ([]string, error) {
 	// answered from one indexed count instead of sorting 30k rows to discover it.
 	if bareBrowse(q) {
 		var n int
-		if err := s.db.QueryRow(`SELECT COUNT(*) FROM tracks WHERE decodable=1`).Scan(&n); err != nil {
+		if err := s.reader().QueryRow(`SELECT COUNT(*) FROM tracks WHERE decodable=1`).Scan(&n); err != nil {
 			return nil, err
 		}
 		if n > selectTrackLimit {
@@ -652,7 +652,7 @@ func (s *Service) SelectTracks(query BrowseQuery) ([]string, error) {
 	}
 	cte, args := browseSQL(q, true)
 	order, orderArgs := trackOrder(q)
-	rows, err := s.db.Query(cte+` SELECT t.id FROM tracks t LEFT JOIN track_keys k ON k.id=t.id WHERE t.decodable=1 AND t.id IN (SELECT id FROM members)
+	rows, err := s.reader().Query(cte+` SELECT t.id FROM tracks t LEFT JOIN track_keys k ON k.id=t.id WHERE t.decodable=1 AND t.id IN (SELECT id FROM members)
 		ORDER BY `+order+` LIMIT `+strconv.Itoa(selectTrackLimit+1), append(append([]any{}, args...), orderArgs...)...)
 	if err != nil {
 		return nil, err
