@@ -94,6 +94,9 @@ func (s *Service) RebuildTrackKeys(ctx context.Context) error {
 func (s *Service) BumpLibraryGeneration() {
 	s.libraryGen.Add(1)
 	s.persistGenerationAsync()
+	// Live directory windows join tracks by rel_path; any catalog write makes
+	// those joins stale, and clearing a bounded map is cheap enough for this path.
+	s.clearLiveCache()
 }
 
 // persistGenerationAsync wakes the generation persister without ever blocking the

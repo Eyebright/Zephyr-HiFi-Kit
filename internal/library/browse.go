@@ -61,6 +61,14 @@ type BrowseItem struct {
 	Directory  string `json:"directory"`
 	Initial    string `json:"initial"`
 	Track      *Track `json:"track,omitempty"`
+	// SourceKind labels a source row with its protocol (baidu, webdav, smb, ...)
+	// so the console can switch cloud sources to live folder browsing.
+	SourceKind string `json:"source_kind,omitempty"`
+	// Size and MTime (unix seconds) ride only on live-listing rows: an unindexed
+	// file has no metadata row, so bytes and timestamps come straight off the
+	// directory entry.
+	Size  int64 `json:"size,omitempty"`
+	MTime int64 `json:"mtime,omitempty"`
 }
 
 // Register before any store connection opens. Deterministic SQL functions keep
@@ -547,6 +555,27 @@ func (s *Service) browseCompute(q BrowseQuery) (BrowsePage, error) {
 	rows.Close()
 	if err != nil {
 		return page, err
+	}
+	// Source rows carry their protocol kind so the console can enable live folder
+	// browsing for cloud sources. Mounts are a handful of rows; one tiny query
+	// beats threading a column through every browse category's CTE.
+	if q.Category == "folders" && q.SourceID == "" {
+		kinds := map[string]string{}
+		krows, err := tx.Query(`SELECT id,kind FROM mounts`)
+		if err == nil {
+			for krows.Next() {
+				var id, kind string
+				if err := krows.Scan(&id, &kind); err == nil {
+					kinds[id] = kind
+				}
+			}
+			krows.Close()
+			for i := range page.Items {
+				if page.Items[i].Kind == "source" {
+					page.Items[i].SourceKind = kinds[page.Items[i].Value]
+				}
+			}
+		}
 	}
 	if len(trackIDs) > 0 {
 		marks := strings.TrimSuffix(strings.Repeat("?,", len(trackIDs)), ",")

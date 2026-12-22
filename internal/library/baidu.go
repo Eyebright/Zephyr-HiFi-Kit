@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -22,9 +23,17 @@ import (
 // tokens expire (typically 30 days); the refresh token lasts longer and is what we store
 // encrypted in the credential column.
 //
-// File listing uses xpan/file?method=list; download uses xpan/multimedia?method=download
-// to obtain a time-limited dlink, then a plain GET on that dlink. The dlink supports
-// Range requests, which is what makes streaming possible.
+// File listing uses xpan/file?method=list (with web=web, as AList/OpenList do).
+// A download link comes from the batch file-metadata call xpan/multimedia?
+// method=filemetas&fsids=[<numeric fs_id>,...]&dlink=1 — the numeric fs_id every
+// list entry already carries. The old path-keyed xpan/file?method=metas call is
+// what surfaced as errno 31296 on very large files, so it is gone: Open resolves
+// the fs_id from the listing cache (or a parent search) and asks filemetas for
+// the dlink. dlinks are valid for hours, so each one is cached briefly; a dlink
+// that 404s mid-stream (expired, or the token rotated) is refetched once. The
+// dlink only serves content when the access_token is appended to the URL and the
+// request carries the pan.baidu.com User-Agent. The dlink supports Range
+// requests, which is what makes streaming possible.
 //
 // Rate limits: Baidu enforces per-app QPS. The client serialises listing requests and
 // retries on 429 with backoff. A scan of a large library is therefore slower than a
@@ -43,13 +52,34 @@ const (
 	// A 5-minute margin avoids a token expiring mid-request when the clock on the
 	// server and Baidu's clock disagree by a few seconds.
 	baiduTokenRefreshMargin = 5 * time.Minute
-	// baiduListLimit is the maximum entries per list request. Baidu allows up to 10000
-	// but a smaller page keeps memory bounded on folders with tens of thousands of files.
-	baiduListLimit = 2000
+	// baiduListLimit is the entries per list request. AList/OpenList use 1000
+	// against xpan/file; a bigger value is clamped server-side and a smaller
+	// page keeps memory bounded on folders with tens of thousands of files.
+	baiduListLimit = 1000
 	// baiduMaxListPages caps the pagination for a single directory to prevent a runaway
-	// loop from a server that never returns an empty page.
-	baiduMaxListPages = 50
+	// loop from a server that never returns an empty page (100 x 1000 = 100k entries,
+	// the same total ceiling the previous 50 x 2000 paging allowed).
+	baiduMaxListPages = 100
+	// baiduListMaxRetries is how often one list page is refetched on 429/5xx
+	// before the walk gives up; the delay doubles per attempt.
+	baiduListMaxRetries = 3
+	// baiduMetasBatch is the fsids chunk size for one filemetas (dlink) call.
+	baiduMetasBatch = 100
+	// baiduDlinkTTL caches an issued dlink for a while. Baidu documents hours of
+	// validity; 50 minutes stays under the shortest published window and turns a
+	// per-open filemetas call into a map lookup during a scan.
+	baiduDlinkTTL = 50 * time.Minute
+	// baiduPathCacheTTL bounds how long a listed path -> fs_id/size mapping is
+	// trusted before the path must be resolved again.
+	baiduPathCacheTTL = time.Hour
+	// baiduPathCacheMax caps the path cache; exceeding it resets the map so a
+	// scan of a huge tree cannot grow memory without bound.
+	baiduPathCacheMax = 50000
 )
+
+// baiduListRetryDelay is the base backoff for a 429/5xx list retry (doubles per
+// attempt). A variable so tests can shrink it.
+var baiduListRetryDelay = time.Second
 
 // oauthToken is the JSON blob stored in the credential column for OAuth sources.
 // Both Baidu and OneDrive share this shape; the refresh token is what survives
@@ -77,13 +107,36 @@ func (t oauthToken) fresh(now time.Time) bool {
 
 // baiduClient implements RemoteClient for Baidu Pan.
 type baiduClient struct {
-	mu       sync.Mutex
-	token    oauthToken
+	mu         sync.Mutex
+	token      oauthToken
 	incomplete bool
-	http     *http.Client
-	appID    string
+	http       *http.Client
+	appID      string
 	// The scratch directory is unused for Baidu (no local materialisation in the
 	// common path) but kept for interface symmetry.
+
+	// cacheMu guards the two caches below. The path cache remembers the numeric
+	// fs_id and size that every list call already returns, so Open/Stat resolve a
+	// path without the errno-31296-prone path metas or a full parent scan; the
+	// dlink cache keeps one filemetas batch per file per baiduDlinkTTL.
+	cacheMu    sync.Mutex
+	pathCache  map[string]baiduPathMeta
+	dlinkCache map[int64]baiduFileLink
+}
+
+// baiduPathMeta is one cached path resolution.
+type baiduPathMeta struct {
+	entry    RemoteEntry
+	fsID     int64
+	cachedAt time.Time
+}
+
+// baiduFileLink is one cached dlink plus the size filemetas reports for it
+// (filemetas carries size too, used when the listing did not).
+type baiduFileLink struct {
+	url      string
+	size     int64
+	cachedAt time.Time
 }
 
 // baiduNewClient creates a Baidu client from stored tokens. The caller must ensure
@@ -94,9 +147,11 @@ func baiduNewClient(tok oauthToken) (RemoteClient, error) {
 		return nil, fmt.Errorf("baidu: missing refresh token")
 	}
 	return &baiduClient{
-		token: tok,
-		http:  &http.Client{Timeout: remoteListTimeout},
-		appID: baiduAppID,
+		token:      tok,
+		http:       &http.Client{Timeout: remoteListTimeout},
+		appID:      baiduAppID,
+		pathCache:  make(map[string]baiduPathMeta),
+		dlinkCache: make(map[int64]baiduFileLink),
 	}, nil
 }
 
@@ -255,8 +310,10 @@ func (o *baiduClient) Token() oauthToken {
 
 // baiduListResponse is the JSON shape of xpan/file?method=list.
 type baiduListResponse struct {
-	Errno int `json:"errno"`
-	List  []struct {
+	Errno     int         `json:"errno"`
+	ShowMsg   string      `json:"show_msg"`
+	RequestID json.Number `json:"request_id"`
+	List      []struct {
 		FsID           int64  `json:"fs_id"`
 		Path           string `json:"path"`
 		ServerFilename string `json:"server_filename"`
@@ -294,46 +351,22 @@ func (o *baiduClient) listPages(ctx context.Context, dir string) ([]RemoteEntry,
 			"method":       {"list"},
 			"access_token": {token},
 			"dir":          {absDir},
-			"limit":        {fmt.Sprintf("%d", baiduListLimit)},
-			"start":        {fmt.Sprintf("%d", start)},
+			"limit":        {strconv.Itoa(baiduListLimit)},
+			"start":        {strconv.Itoa(start)},
 			"order":        {"name"},
 			"order_type":   {"asc"},
+			// web=web mirrors AList/OpenList's list call; without it Baidu serves
+			// the legacy limited view for some folders.
+			"web": {"web"},
 		}
-		u := baiduAPIBase + "/xpan/file?" + params.Encode()
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+		lr, err := o.listPageWithBackoff(ctx, params)
 		if err != nil {
 			return nil, err
 		}
-		resp, err := o.http.Do(req)
-		if err != nil {
-			return nil, fmt.Errorf("baidu: list %s: %w", dir, err)
-		}
-		body, err := io.ReadAll(io.LimitReader(resp.Body, 10<<20))
-		resp.Body.Close()
-		if err != nil {
-			return nil, fmt.Errorf("baidu: read list response: %w", err)
-		}
-		if resp.StatusCode == http.StatusTooManyRequests {
-			// Back off and retry once; a second 429 in a row is reported.
-			select {
-			case <-time.After(2 * time.Second):
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			}
-			continue
-		}
-		if resp.StatusCode != http.StatusOK {
-			return nil, baiduAPIError("list", resp.StatusCode, body)
-		}
-		var lr baiduListResponse
-		if err := json.Unmarshal(body, &lr); err != nil {
-			return nil, fmt.Errorf("baidu: parse list response: %w", err)
-		}
-		if lr.Errno != 0 {
-			return nil, baiduErrnoError("list", lr.Errno)
-		}
 		for _, e := range lr.List {
-			all = append(all, baiduEntryToRemote(e))
+			entry := baiduEntryToRemote(e)
+			o.rememberPath(e.Path, e.FsID, entry)
+			all = append(all, entry)
 		}
 		if lr.HasMore == 0 || len(lr.List) == 0 {
 			break
@@ -341,6 +374,126 @@ func (o *baiduClient) listPages(ctx context.Context, dir string) ([]RemoteEntry,
 		start += len(lr.List)
 	}
 	return all, nil
+}
+
+// ListPage answers one raw listing window (start/limit on xpan/file) for live
+// folder browsing: drilling a directory must cost one request, not a walk of
+// every entry, and the visited entries still feed the fs_id cache Open reads.
+func (o *baiduClient) ListPage(ctx context.Context, dir string, offset, limit int) ([]RemoteEntry, bool, error) {
+	if err := o.ensureToken(ctx); err != nil {
+		return nil, false, err
+	}
+	entries, hasMore, err := o.listWindow(ctx, dir, offset, limit)
+	if err != nil && baiduAuthFailure(err) {
+		// Same stale-access-token retry List applies to its walk.
+		if rerr := o.refreshToken(ctx); rerr != nil {
+			return nil, false, rerr
+		}
+		return o.listWindow(ctx, dir, offset, limit)
+	}
+	return entries, hasMore, err
+}
+
+func (o *baiduClient) listWindow(ctx context.Context, dir string, offset, limit int) ([]RemoteEntry, bool, error) {
+	if offset < 0 {
+		offset = 0
+	}
+	if limit <= 0 || limit > baiduListLimit {
+		limit = baiduListLimit
+	}
+	params := url.Values{
+		"method":       {"list"},
+		"access_token": {o.accessToken()},
+		"dir":          {baiduAbsPath(dir)},
+		"limit":        {strconv.Itoa(limit)},
+		"start":        {strconv.Itoa(offset)},
+		"order":        {"name"},
+		"order_type":   {"asc"},
+		"web":          {"web"},
+	}
+	lr, err := o.listPageWithBackoff(ctx, params)
+	if err != nil {
+		return nil, false, err
+	}
+	out := make([]RemoteEntry, 0, len(lr.List))
+	for _, e := range lr.List {
+		entry := baiduEntryToRemote(e)
+		o.rememberPath(e.Path, e.FsID, entry)
+		out = append(out, entry)
+	}
+	// has_more describes the window just served: entries remain beyond it.
+	return out, lr.HasMore != 0 && len(lr.List) > 0, nil
+}
+
+// listPageWithBackoff fetches one list page, retrying 429 and 5xx (transient
+// under Baidu's per-app QPS pressure) with a doubling delay. Previously a 5xx
+// aborted the whole directory walk; other non-200 statuses still fail fast.
+func (o *baiduClient) listPageWithBackoff(ctx context.Context, params url.Values) (baiduListResponse, error) {
+	u := baiduAPIBase + "/xpan/file?" + params.Encode()
+	var lastErr error
+	for attempt := 0; attempt <= baiduListMaxRetries; attempt++ {
+		if attempt > 0 {
+			select {
+			case <-time.After(baiduListRetryDelay << uint(attempt-1)):
+			case <-ctx.Done():
+				return baiduListResponse{}, ctx.Err()
+			}
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+		if err != nil {
+			return baiduListResponse{}, err
+		}
+		resp, err := o.http.Do(req)
+		if err != nil {
+			return baiduListResponse{}, fmt.Errorf("baidu: list %s: %w", params.Get("dir"), err)
+		}
+		body, err := io.ReadAll(io.LimitReader(resp.Body, 10<<20))
+		resp.Body.Close()
+		if err != nil {
+			return baiduListResponse{}, fmt.Errorf("baidu: read list response: %w", err)
+		}
+		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= http.StatusInternalServerError {
+			lastErr = baiduAPIError("list", resp.StatusCode, body)
+			continue
+		}
+		if resp.StatusCode != http.StatusOK {
+			return baiduListResponse{}, baiduAPIError("list", resp.StatusCode, body)
+		}
+		var lr baiduListResponse
+		if err := json.Unmarshal(body, &lr); err != nil {
+			return baiduListResponse{}, fmt.Errorf("baidu: parse list response: %w", err)
+		}
+		if lr.Errno != 0 {
+			return baiduListResponse{}, baiduErrnoError("list", lr.Errno, lr.ShowMsg, lr.RequestID)
+		}
+		return lr, nil
+	}
+	return baiduListResponse{}, lastErr
+}
+
+// rememberPath caches a path -> (fs_id, entry) mapping gathered from a list call.
+func (o *baiduClient) rememberPath(absPath string, fsID int64, entry RemoteEntry) {
+	if fsID == 0 {
+		return
+	}
+	o.cacheMu.Lock()
+	defer o.cacheMu.Unlock()
+	if len(o.pathCache) >= baiduPathCacheMax {
+		// Coarse reset beats an unbounded map on a multi-hundred-gigabyte tree.
+		o.pathCache = make(map[string]baiduPathMeta)
+	}
+	o.pathCache[absPath] = baiduPathMeta{entry: entry, fsID: fsID, cachedAt: time.Now()}
+}
+
+// cachedPath returns a fresh cached resolution for absPath, if any.
+func (o *baiduClient) cachedPath(absPath string) (RemoteEntry, int64, bool) {
+	o.cacheMu.Lock()
+	defer o.cacheMu.Unlock()
+	m, ok := o.pathCache[absPath]
+	if !ok || time.Since(m.cachedAt) > baiduPathCacheTTL {
+		return RemoteEntry{}, 0, false
+	}
+	return m.entry, m.fsID, true
 }
 
 func (o *baiduClient) ListTree(ctx context.Context, fn func(RemoteEntry) error) (int, error) {
@@ -386,12 +539,17 @@ func (o *baiduClient) listTreeDir(ctx context.Context, dir string, fn func(Remot
 	return n, nil
 }
 
-// baiduDownloadResponse is the JSON shape of xpan/multimedia?method=download.
-type baiduDownloadResponse struct {
-	Errno int `json:"errno"`
-	List  []struct {
-		Dlink string `json:"dlink"`
+// baiduFileMetasResponse is the JSON shape of xpan/multimedia?method=filemetas
+// with dlink=1 (批量获取文件详情). The request_id is a large integer, hence
+// json.Number.
+type baiduFileMetasResponse struct {
+	Errno     int         `json:"errno"`
+	ShowMsg   string      `json:"show_msg"`
+	RequestID json.Number `json:"request_id"`
+	List      []struct {
 		FsID  int64  `json:"fs_id"`
+		Dlink string `json:"dlink"`
+		Size  int64  `json:"size"`
 	} `json:"list"`
 }
 
@@ -399,109 +557,224 @@ func (o *baiduClient) Open(ctx context.Context, p string) (RemoteObject, error) 
 	if err := o.ensureToken(ctx); err != nil {
 		return nil, err
 	}
-	// Step 1: get the fs_id from the file metadata.
 	absPath := baiduAbsPath(p)
-	metaParams := url.Values{
-		"method":       {"metas"},
-		"access_token": {o.accessToken()},
-		"fsids":        {fmt.Sprintf("[%q", absPath) + "]"},
-		"dlink":        {"1"},
+	entry, fsID, ok := o.cachedPath(absPath)
+	if !ok {
+		// Never listed (playback reopens with a bare track path on a fresh
+		// client): resolve through Stat, which searches the parent folder and
+		// populates the cache. The old path-keyed metas call on this route is
+		// what surfaced as errno 31296 on very large files.
+		var err error
+		entry, err = o.Stat(ctx, p)
+		if err != nil {
+			return nil, err
+		}
+		_, fsID, ok = o.cachedPath(absPath)
+		if !ok || fsID == 0 {
+			return nil, fmt.Errorf("baidu: file not found: %s", p)
+		}
 	}
-	// The fsids parameter is a JSON array of path strings.
-	metaParams.Set("fsids", fmt.Sprintf(`[%q`, absPath)+`]`)
-	u := baiduAPIBase + "/xpan/file?" + metaParams.Encode()
+	link, err := o.dlinkFor(ctx, fsID)
+	if err != nil {
+		return nil, err
+	}
+	size := entry.Size
+	if size == 0 {
+		size = link.size
+	}
+	return &baiduObject{
+		client: o,
+		fsID:   fsID,
+		dlink:  link.url,
+		size:   size,
+		http:   o.http,
+	}, nil
+}
+
+// dlinkFor returns a cached dlink for the numeric fs_id, fetching one via a
+// batched filemetas call when the cache entry is absent or older than
+// baiduDlinkTTL.
+func (o *baiduClient) dlinkFor(ctx context.Context, fsID int64) (baiduFileLink, error) {
+	o.cacheMu.Lock()
+	if l, ok := o.dlinkCache[fsID]; ok && time.Since(l.cachedAt) < baiduDlinkTTL {
+		o.cacheMu.Unlock()
+		return l, nil
+	}
+	o.cacheMu.Unlock()
+	links, err := o.fetchDlinks(ctx, []int64{fsID})
+	if err != nil {
+		return baiduFileLink{}, err
+	}
+	link, ok := links[fsID]
+	if !ok || link.url == "" {
+		return baiduFileLink{}, fmt.Errorf("baidu: no download link for fs_id %d", fsID)
+	}
+	return link, nil
+}
+
+// fetchDlinks resolves dlinks for many fs_ids at once, chunked to
+// baiduMetasBatch per request. A stale access token rejected mid-batch is
+// refreshed and the batch retried once, like List does.
+func (o *baiduClient) fetchDlinks(ctx context.Context, fsIDs []int64) (map[int64]baiduFileLink, error) {
+	out := make(map[int64]baiduFileLink, len(fsIDs))
+	for start := 0; start < len(fsIDs); start += baiduMetasBatch {
+		end := start + baiduMetasBatch
+		if end > len(fsIDs) {
+			end = len(fsIDs)
+		}
+		links, err := o.fetchDlinkBatch(ctx, fsIDs[start:end])
+		if err != nil && baiduAuthFailure(err) {
+			if rerr := o.refreshToken(ctx); rerr != nil {
+				return nil, rerr
+			}
+			links, err = o.fetchDlinkBatch(ctx, fsIDs[start:end])
+		}
+		if err != nil {
+			return nil, err
+		}
+		for id, l := range links {
+			out[id] = l
+		}
+	}
+	return out, nil
+}
+
+// fetchDlinkBatch performs one filemetas call for a chunk of numeric fs_ids and
+// caches every dlink it returns.
+func (o *baiduClient) fetchDlinkBatch(ctx context.Context, fsIDs []int64) (map[int64]baiduFileLink, error) {
+	ids := make([]string, len(fsIDs))
+	for i, id := range fsIDs {
+		ids[i] = strconv.FormatInt(id, 10)
+	}
+	params := url.Values{
+		"method":       {"filemetas"},
+		"access_token": {o.accessToken()},
+		// fsids is a JSON array of NUMERIC ids, not path strings.
+		"fsids": {"[" + strings.Join(ids, ",") + "]"},
+		"dlink": {"1"},
+	}
+	u := baiduAPIBase + "/xpan/multimedia?" + params.Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return nil, err
 	}
 	resp, err := o.http.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("baidu: meta %s: %w", p, err)
+		return nil, fmt.Errorf("baidu: filemetas: %w", err)
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 10<<20))
 	resp.Body.Close()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("baidu: read filemetas response: %w", err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, baiduAPIError("meta", resp.StatusCode, body)
+		return nil, baiduAPIError("filemetas", resp.StatusCode, body)
 	}
-	var metaResp struct {
-		Errno int `json:"errno"`
-		Info  map[string]struct {
-			FsID  int64  `json:"fs_id"`
-			Size  int64  `json:"size"`
-			Dlink string `json:"dlink"`
-		} `json:"info"`
+	var fr baiduFileMetasResponse
+	if err := json.Unmarshal(body, &fr); err != nil {
+		return nil, fmt.Errorf("baidu: parse filemetas response: %w", err)
 	}
-	if err := json.Unmarshal(body, &metaResp); err != nil {
-		return nil, err
+	if fr.Errno != 0 {
+		return nil, baiduErrnoError("filemetas", fr.Errno, fr.ShowMsg, fr.RequestID)
 	}
-	if metaResp.Errno != 0 {
-		return nil, baiduErrnoError("meta", metaResp.Errno)
+	now := time.Now()
+	links := make(map[int64]baiduFileLink, len(fr.List))
+	o.cacheMu.Lock()
+	for _, e := range fr.List {
+		if e.FsID == 0 || e.Dlink == "" {
+			continue
+		}
+		link := baiduFileLink{url: e.Dlink, size: e.Size, cachedAt: now}
+		o.dlinkCache[e.FsID] = link
+		links[e.FsID] = link
 	}
-	info, ok := metaResp.Info[absPath]
-	if !ok || info.FsID == 0 {
-		return nil, fmt.Errorf("baidu: file not found: %s", p)
-	}
+	o.cacheMu.Unlock()
+	return links, nil
+}
 
-	// Step 2: get the dlink if not already provided by metas.
-	dlink := info.Dlink
-	if dlink == "" {
-		dlParams := url.Values{
-			"method":       {"download"},
-			"access_token": {o.accessToken()},
-			"fsid":         {fmt.Sprintf("%d", info.FsID)},
-		}
-		u := baiduAPIBase + "/xpan/multimedia?" + dlParams.Encode()
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
-		if err != nil {
-			return nil, err
-		}
-		resp, err := o.http.Do(req)
-		if err != nil {
-			return nil, fmt.Errorf("baidu: download link %s: %w", p, err)
-		}
-		body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-		resp.Body.Close()
-		if err != nil {
-			return nil, err
-		}
-		if resp.StatusCode != http.StatusOK {
-			return nil, baiduAPIError("download", resp.StatusCode, body)
-		}
-		var dlResp baiduDownloadResponse
-		if err := json.Unmarshal(body, &dlResp); err != nil {
-			return nil, err
-		}
-		if dlResp.Errno != 0 {
-			return nil, baiduErrnoError("download", dlResp.Errno)
-		}
-		if len(dlResp.List) == 0 || dlResp.List[0].Dlink == "" {
-			return nil, fmt.Errorf("baidu: no download link for %s", p)
-		}
-		dlink = dlResp.List[0].Dlink
-	}
-
-	return &baiduObject{
-		dlink: dlink,
-		size:  info.Size,
-		http:  o.http,
-	}, nil
+// invalidateDlink drops the cached dlink for an fs_id whose download just
+// failed with a bad status (expired link or rotated token).
+func (o *baiduClient) invalidateDlink(fsID int64) {
+	o.cacheMu.Lock()
+	delete(o.dlinkCache, fsID)
+	o.cacheMu.Unlock()
 }
 
 func (o *baiduClient) Stat(ctx context.Context, p string) (RemoteEntry, error) {
-	entries, err := o.List(ctx, path.Dir(p))
-	if err != nil {
+	absPath := baiduAbsPath(p)
+	if entry, _, ok := o.cachedPath(absPath); ok {
+		return entry, nil
+	}
+	if err := o.ensureToken(ctx); err != nil {
 		return RemoteEntry{}, err
 	}
-	name := path.Base(p)
+	name := path.Base(absPath)
+	if name == "" || name == "/" || name == "." {
+		return RemoteEntry{}, fmt.Errorf("baidu: not found: %s", p)
+	}
+	parent := path.Dir(absPath)
+	// Fast path: one list request filtered by name, instead of paging (and
+	// linearly scanning) an entire parent folder.
+	entries, serr := o.searchDir(ctx, parent, name)
+	if serr != nil && baiduAuthFailure(serr) {
+		if rerr := o.refreshToken(ctx); rerr != nil {
+			return RemoteEntry{}, rerr
+		}
+		entries, serr = o.searchDir(ctx, parent, name)
+	}
+	if serr == nil {
+		for _, e := range entries {
+			if e.Name == name {
+				return e, nil
+			}
+		}
+	}
+	// The search matched nothing or the filtered call failed: keep the previous
+	// full-parent paging as the authoritative fallback so Stat never regresses
+	// on folders where the search parameter behaves oddly.
+	entries, lerr := o.listPages(ctx, strings.TrimPrefix(parent, "/"))
+	if lerr != nil {
+		if serr != nil {
+			return RemoteEntry{}, serr
+		}
+		return RemoteEntry{}, lerr
+	}
 	for _, e := range entries {
 		if e.Name == name {
 			return e, nil
 		}
 	}
+	if serr != nil {
+		return RemoteEntry{}, serr
+	}
 	return RemoteEntry{}, fmt.Errorf("baidu: not found: %s", p)
+}
+
+// searchDir asks the list endpoint for one folder filtered by a name keyword.
+// Like listPages it caches every returned entry's fs_id.
+func (o *baiduClient) searchDir(ctx context.Context, absParent, keyword string) ([]RemoteEntry, error) {
+	params := url.Values{
+		"method":       {"list"},
+		"access_token": {o.accessToken()},
+		"dir":          {absParent},
+		"search":       {keyword},
+		"limit":        {strconv.Itoa(baiduListLimit)},
+		"start":        {"0"},
+		"order":        {"name"},
+		"order_type":   {"asc"},
+		"web":          {"web"},
+	}
+	lr, err := o.listPageWithBackoff(ctx, params)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]RemoteEntry, 0, len(lr.List))
+	for _, e := range lr.List {
+		entry := baiduEntryToRemote(e)
+		o.rememberPath(e.Path, e.FsID, entry)
+		out = append(out, entry)
+	}
+	return out, nil
 }
 
 func (o *baiduClient) Incomplete() bool { return o.incomplete }
@@ -511,10 +784,19 @@ func (o *baiduClient) Close() {}
 // baiduObject is an opened Baidu file. It fetches content from the dlink on demand,
 // supporting ReadAt via Range requests and Read via sequential windowing.
 type baiduObject struct {
-	dlink string
-	size  int64
-	http  *http.Client
+	client *baiduClient
+	fsID   int64
+	mu     sync.Mutex // guards dlink across a refetch-on-expiry
+	dlink  string
+	size   int64
+	http   *http.Client
 }
+
+// baiduBadStatus marks a dlink rejection so ReadAt can tell "the link went stale"
+// apart from a transport failure.
+type baiduBadStatus struct{ code int }
+
+func (e *baiduBadStatus) Error() string { return fmt.Sprintf("baidu: dlink returned %d", e.code) }
 
 func (o *baiduObject) Read(p []byte) (int, error) {
 	// Sequential read: fetch the entire remaining content. For large files this is
@@ -536,18 +818,51 @@ func (o *baiduObject) ReadAt(p []byte, off int64) (int, error) {
 	if end >= o.size {
 		end = o.size - 1
 	}
-	req, err := http.NewRequest("GET", o.dlink, nil)
+	n, err := o.tryRange(p, off, end)
+	var bad *baiduBadStatus
+	if errors.As(err, &bad) {
+		// The dlink expired between Open and this read, or the access token was
+		// rotated (Baidu rejects with 404/403): refetch the dlink once and retry.
+		o.client.invalidateDlink(o.fsID)
+		ctx, cancel := context.WithTimeout(context.Background(), remoteListTimeout)
+		link, rerr := o.client.dlinkFor(ctx, o.fsID)
+		cancel()
+		if rerr != nil {
+			return n, fmt.Errorf("baidu: dlink rejected and refetch failed: %w (refetch: %v)", err, rerr)
+		}
+		o.mu.Lock()
+		o.dlink = link.url
+		o.mu.Unlock()
+		return o.tryRange(p, off, end)
+	}
+	return n, err
+}
+
+// tryRange performs one Range request against the current dlink. Baidu only
+// serves the content when the access_token rides along in the query string and
+// the request identifies itself with the pan.baidu.com User-Agent.
+func (o *baiduObject) tryRange(p []byte, off, end int64) (int, error) {
+	o.mu.Lock()
+	dlink := o.dlink
+	o.mu.Unlock()
+	sep := "?"
+	if strings.Contains(dlink, "?") {
+		sep = "&"
+	}
+	u := dlink + sep + "access_token=" + url.QueryEscape(o.client.accessToken())
+	req, err := http.NewRequest(http.MethodGet, u, nil)
 	if err != nil {
 		return 0, err
 	}
 	req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", off, end))
+	req.Header.Set("User-Agent", "pan.baidu.com")
 	resp, err := o.http.Do(req)
 	if err != nil {
-		return 0, fmt.Errorf("baidu: read %s: %w", o.dlink, err)
+		return 0, fmt.Errorf("baidu: read %s: %w", dlink, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusPartialContent && resp.StatusCode != http.StatusOK {
-		return 0, fmt.Errorf("baidu: dlink returned %d", resp.StatusCode)
+		return 0, &baiduBadStatus{code: resp.StatusCode}
 	}
 	return io.ReadFull(resp.Body, p[:end-off+1])
 }
@@ -584,11 +899,19 @@ func baiduAbsPath(rel string) string {
 	return "/" + rel
 }
 
+// baiduAPIError reports a non-200 answer. The body is usually a JSON error blob
+// carrying errno (or error_code) / show_msg / request_id, surfaced verbatim so a
+// failure can be matched against Baidu upstream logs; it is rune-truncated to
+// keep audit lines sane.
 func baiduAPIError(op string, status int, body []byte) error {
-	return fmt.Errorf("baidu: %s returned %d: %s", op, status, body)
+	text := strings.TrimSpace(string(body))
+	if r := []rune(text); len(r) > 600 {
+		text = string(r[:600]) + "…(truncated)"
+	}
+	return fmt.Errorf("baidu: %s returned %d: %s", op, status, text)
 }
 
-func baiduErrnoError(op string, errno int) error {
+func baiduErrnoError(op string, errno int, showMsg string, requestID json.Number) error {
 	msg := "unknown error"
 	switch errno {
 	case -6:
@@ -603,8 +926,16 @@ func baiduErrnoError(op string, errno int) error {
 		msg = "token expired"
 	case 31061:
 		msg = "file operation failed"
+	case 31296:
+		msg = "upstream internal error"
 	}
-	return fmt.Errorf("baidu: %s errno %d: %s", op, errno, msg)
+	err := fmt.Errorf("baidu: %s errno %d: %s", op, errno, msg)
+	// Carry the upstream fields verbatim when present: the 31296 forensics on
+	// 2026-12-22 could only be pinned because show_msg/request_id survived.
+	if showMsg != "" || requestID != "" {
+		err = fmt.Errorf("%w; show_msg=%s, request_id=%s", err, showMsg, requestID)
+	}
+	return err
 }
 
 // baiduMount builds the Mount row for a Baidu source. Host stores the Baidu account
@@ -668,7 +999,24 @@ func (s *Service) saveBaiduTokenLocked(mountID string, rc RemoteClient) {
 	if !ok {
 		return
 	}
-	tok := bc.Token()
+	s.saveBaiduTokenValueLocked(mountID, bc.Token())
+}
+
+// persistBaiduTokenAsync schedules a token write taken from a snapshot the caller
+// read outside any lock, off the response path: live browsing must not wait on
+// sourceMu (a scan's commit phase holds it), and a token that lands late is
+// merely refreshed again by the next operation.
+func (s *Service) persistBaiduTokenAsync(mountID string, tok oauthToken) {
+	go func() {
+		s.sourceMu.Lock()
+		defer s.sourceMu.Unlock()
+		s.saveBaiduTokenValueLocked(mountID, tok)
+	}()
+}
+
+// saveBaiduTokenValueLocked is saveBaiduTokenLocked for an already-decoded
+// token; the caller must hold sourceMu.
+func (s *Service) saveBaiduTokenValueLocked(mountID string, tok oauthToken) {
 	if tok.AccessToken == "" || tok.RefreshToken == "" {
 		return
 	}

@@ -30,6 +30,18 @@ function lbSeed() {
   const raw = typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random();
   return raw.replace(/[^0-9a-zA-Z_-]/g, "").slice(0, 20);
 }
+// Cloud sources browse the folder tree live (one directory per request, straight
+// from the source), so an unscanned or half-scanned drive is still walkable.
+// Local and SMB sources keep the index-backed aggregation untouched.
+function lbLiveKind(kind) { return kind === "baidu" || kind === "webdav"; }
+// lbLiveParams maps the frame query onto the live endpoint: raw-entry cursor
+// paging, no search/sort state, and a one-shot refresh bypass for the reload
+// button (the nonce also walks past the short HTTP-level cache).
+function lbLiveParams(q) {
+  const p = { source_id: q.source_id || "", directory: q.directory || "", offset: String(q.offset || 0), page_size: String(q.page_size || 24) };
+  if (q.refresh) { p.refresh = "1"; p._ = String(Date.now()); delete q.refresh; }
+  return p;
+}
 const LB_RELATED = { drillKey: "", drillGroups: null, drillSeq: 0 };
 // Grid tabs fill whole rows, so their page size follows the columns the mounted grid resolves
 // to; list tabs keep the fixed size.
@@ -85,6 +97,10 @@ function paintLibraryBrowserHeader() {
   if (S.libTab === "playlists" && typeof playlistPageActive === "function" && playlistPageActive()) { playlistPageHeader(el); return; }
   if (S.libTab === "albums" && typeof albumPageActive === "function" && albumPageActive()) { albumPageHeader(el); return; }
   const frame = lbFrame(), q = frame.query, auxiliary = S.libTab === "playlists" || S.libTab === "favorites";
+  // Live frames answer the source, not the index: search, sort, the recursive
+  // switch and whole-list actions all describe indexed aggregates, so the
+  // toolbar becomes a single hint instead of controls that would be ignored.
+  const live = q.category === "folders" && !!q.live;
   const fields = {
     artists: [["all", lbT("libNameAlbums")], ["artist", lbT("libArtistName")]],
     albums: [["all", lbT("libAlbumArtist")], ["album", lbT("libAlbumName")], ["artist", lbT("artists")]],
@@ -101,6 +117,7 @@ function paintLibraryBrowserHeader() {
   el.innerHTML = `<div class="page-head"><div><h1>${icon("music", 20)} ${esc(lbT("libTitle"))}</h1></div><div class="ph-actions"><button class="btn ghost sm" data-act="lib-refresh">${icon("refresh", 14)} ${esc(lbT("refresh"))}</button></div></div>
     ${auxiliary ? `<div class="f-hint lb-note">${esc(lbT(S.libTab === "favorites" ? "libFavoritesNote" : "libPlaylistsNote"))}</div>` : `
     <nav class="lb-crumbs" aria-label="${esc(lbT("libBrowsePath"))}">${lbState().frames.map((f, i) => `<button class="btn ghost xs" data-act="lb-back" data-index="${i}" ${i === lbState().frames.length - 1 ? "disabled" : ""}>${esc(f.label)}</button>`).join('<span aria-hidden="true">/</span>')}</nav>
+    ${live ? `<div class="f-hint lb-note">${esc(lbT("libLiveNote"))}</div>` : `
     <div class="lb-toolbar toolbar">
       <label>${esc(lbT("libSearchScope"))}<select class="inp" data-change="lb-field" aria-label="${esc(lbT("libSearchScope"))}">${lbOptions(categoryFields, q.field)}</select></label>
       <label class="lb-query">${esc(lbT("search"))}<input class="inp" type="search" id="lb-search" data-voice value="${esc(q.q)}" placeholder="${esc(lbT(q.category === "years" ? "libYearPlaceholder" : "libSearchPlaceholder"))}" aria-label="${esc(lbT("libSearch"))}"></label>
@@ -108,12 +125,12 @@ function paintLibraryBrowserHeader() {
       <label>${esc(lbT("libSort"))}<select class="inp" data-change="lb-sort" aria-label="${esc(lbT("libSortLabel"))}">${lbOptions(categorySorts, q.sort)}</select></label>
       ${q.sort === "random" ? `<button class="btn ghost" data-act="lb-reshuffle" aria-label="${esc(lbT("libReshuffle"))}">${icon("modeShuffle", 14)} ${esc(lbT("libReshuffle"))}</button>` : `<button class="btn ghost" data-act="lb-direction" aria-label="${esc(lbT("libDirection"))}">${esc(lbT(q.direction === "asc" ? "libAscending" : "libDescending"))}</button>`}
       ${S.libTab === "artists" ? `<label>${esc(lbT("libArtistMode"))}<select class="inp" data-change="lb-artist-mode" aria-label="${esc(lbT("libArtistMode"))}">${lbOptions([["album", lbT("libAlbumArtistMode")], ["track", lbT("libTrackArtistMode")]], q.artist_mode)}</select></label>` : ""}
-      ${q.category === "folders" && q.source_id ? `<label class="lb-recursive"><input type="checkbox" data-change="lb-recursive" ${q.recursive ? "checked" : ""}>${esc(lbT("libRecursive"))}</label>` : ""}
-    </div>
+      ${q.category === "folders" && q.source_id && !live ? `<label class="lb-recursive"><input type="checkbox" data-change="lb-recursive" ${q.recursive ? "checked" : ""}>${esc(lbT("libRecursive"))}</label>` : ""}
+    </div>`}
     ${q.category === "artists" && lbState().frames.length === 1 ? lbArtistInitials(q) : ""}
     ${q.category === "years" ? `<div class="f-hint lb-note">${esc(lbT("libYearsNote"))}</div>` : ""}
     ${q.category === "tracks" && Object.hasOwn(q, "album") && q.artist_mode === "album" && typeof favoriteAlbumButton === "function" ? `<div class="lb-note">${favoriteAlbumButton(q.artist, q.album)}</div>` : ""}
-    <div class="lb-summary"><span id="lb-total" class="txt-faint"></span><div class="spacer"></div>${lbFrame().query.category === "albums" ? "" : `<button class="btn sm" data-act="lb-all" data-mode="playlist" ${LB.busy ? "disabled" : ""}>${esc(lbT("libAllToPlaylist"))}</button>`}<button class="btn primary sm" data-act="lb-all" data-mode="play" ${LB.busy ? "disabled" : ""}>${esc(lbT("libAllPush"))}</button></div>`}`;
+    <div class="lb-summary"><span id="lb-total" class="txt-faint"></span><div class="spacer"></div>${live || lbFrame().query.category === "albums" ? "" : `<button class="btn sm" data-act="lb-all" data-mode="playlist" ${LB.busy ? "disabled" : ""}>${esc(lbT("libAllToPlaylist"))}</button>`}${live ? "" : `<button class="btn primary sm" data-act="lb-all" data-mode="play" ${LB.busy ? "disabled" : ""}>${esc(lbT("libAllPush"))}</button>`}</div>`}`;
 }
 function lbArtistInitials(q) {
   const counts = new Map(((LB.artist && LB.artist.initials) || []).map(x => [x.key, x.count]));
@@ -174,15 +191,19 @@ async function refreshLibraryBrowser() {
   try {
     let result;
     if (tab === "playlists") result = await api("GET", "/playlists");
+    else if (q.live) result = await api("GET", "/library/browse/live?" + new URLSearchParams(lbLiveParams(q)));
     else result = await api("GET", "/library/browse?" + new URLSearchParams(q));
     if (seq !== LB.request || S.view !== "library" || S.libTab !== tab) return;
     if (tab === "playlists") S.playlists = result || [];
     else {
       LB.page = result;
-      const last = Math.max(1, Math.ceil(result.total / result.page_size));
-      if ((q.offset || 0) >= result.total && result.total > 0) {
-        q.offset = (last - 1) * result.page_size; q.page = 1;
-        return refreshLibraryBrowser();
+      // A live window has no total to clamp against: has_more answers paging.
+      if (!result.live) {
+        const last = Math.max(1, Math.ceil(result.total / result.page_size));
+        if ((q.offset || 0) >= result.total && result.total > 0) {
+          q.offset = (last - 1) * result.page_size; q.page = 1;
+          return refreshLibraryBrowser();
+        }
       }
     }
     LB.busy = false;
@@ -237,16 +258,20 @@ function paintLibraryBrowserItems() {
   if (S.libTab === "artists" && lbFrame().query.category === "artists") { paintArtistIndex(); return; }
   if (!LB.page) return;
   const p = LB.page;
-  $("#lb-total").textContent = lbT("libTotal", { count: I18n.number(p.total), tracks: I18n.number(p.total_tracks) });
+  const live = !!p.live;
+  // A live window has no whole-library total; the count it can honestly show is
+  // the raw entries already walked.
+  $("#lb-total").textContent = live ? lbT("libLiveLoaded", { count: I18n.number(p.next_offset || 0) }) : lbT("libTotal", { count: I18n.number(p.total), tracks: I18n.number(p.total_tracks) });
   const q = lbFrame().query, cat = q.category;
   const albumDrill = cat === "tracks" && Object.hasOwn(q, "album");
   const container = cat === "albums" ? "lb-albums" : "lb-list q-list";
   const items = p.items.map(lbItem).join("");
   const drillRelated = albumDrill && q.artist && q.album ? `<div id="lb-drill-related" class="lb-drill-related"></div>` : "";
-  body.innerHTML = `${lbBulkBar()}` + drillRelated + (p.items.length ? `<div class="${container}">${items}</div>` : empty("music", lbT("libNoMusic"), `<button class="btn ghost sm" data-act="settings-open" data-section="folders">${esc(lbT("libFolderSettings"))}</button>`, true));
+  // The bulk bar drives indexed selections; a live page selects per row instead.
+  body.innerHTML = `${live ? "" : lbBulkBar()}` + drillRelated + (p.items.length ? `<div class="${container}">${items}</div>` : empty(live ? "folder" : "music", lbT(live ? "libLiveEmpty" : "libNoMusic"), live ? `<button class="btn ghost sm" data-act="lib-refresh">${esc(lbT("retry"))}</button>` : `<button class="btn ghost sm" data-act="settings-open" data-section="folders">${esc(lbT("libFolderSettings"))}</button>`, true));
   if (typeof ensureAlbumFavorites === "function") ensureAlbumFavorites();
   if (albumDrill && q.artist && q.album) paintDrillRelatedSlots(q.artist, q.album);
-  $("#lb-pages").innerHTML = lbServerPager(p);
+  $("#lb-pages").innerHTML = live ? lbLivePager(p) : lbServerPager(p);
   lbRestoreAnchor();
   lbAlignGrid(q.page_size, () => refreshLibraryBrowser());
 }
@@ -272,6 +297,14 @@ function lbServerPager(p) {
   const from = p.total ? offset + 1 : 0, to = Math.min(offset + size, p.total);
   const prev = Math.max(0, offset - size), next = Math.min((pages - 1) * size, offset + size);
   return `<div class="lb-pagination"><span class="lb-range">${esc(lbT("libPageRange", { from: I18n.number(from), to: I18n.number(to), total: I18n.number(p.total) }))}</span><div class="spacer"></div><button class="btn sm" data-act="lb-page" data-offset="0" ${page <= 1 ? "disabled" : ""}>${esc(lbT("firstPage"))}</button><button class="btn sm" data-act="lb-page" data-offset="${prev}" ${page <= 1 ? "disabled" : ""}>${esc(lbT("previousPage"))}</button><span class="lb-jump">${esc(lbT("pageNumber"))} <input class="inp" id="lb-page-num" type="number" min="1" max="${pages}" value="${page}" aria-label="${esc(lbT("jumpToPage"))}"> <span>${esc(lbT("pageOf", { pages: I18n.number(pages) }))}</span></span><button class="btn sm" data-act="lb-page-jump">${esc(lbT("jumpToPage"))}</button><button class="btn sm" data-act="lb-page" data-offset="${next}" ${page >= pages ? "disabled" : ""}>${esc(lbT("nextPage"))}</button><button class="btn sm" data-act="lb-page" data-offset="${(pages - 1) * size}" ${page >= pages ? "disabled" : ""}>${esc(lbT("lastPage"))}</button></div>`;
+}
+// lbLivePager walks raw-entry cursors: the previous step returns to the window
+// before this one, "load more" continues at next_offset while has_more holds.
+// Jumping to an arbitrary page is impossible without a total, and pretending
+// otherwise would strand the reader in holes the cloud listing shifted into.
+function lbLivePager(p) {
+  const from = p.offset || 0, prev = Math.max(0, from - (p.page_size || 0));
+  return `<div class="lb-pagination"><span class="lb-range">${esc(lbT("libLiveRange", { from: I18n.number(from + 1), to: I18n.number(p.next_offset || from) }))}</span><div class="spacer"></div><button class="btn sm" data-act="lb-live-prev" data-offset="${prev}" ${from <= 0 ? "disabled" : ""}>${esc(lbT("previousPage"))}</button><button class="btn sm" data-act="lb-live-more" ${p.has_more ? "" : "disabled"}>${esc(lbT("libLiveMore"))}</button></div>`;
 }
 function lbArtistPager(page, pages, total, size) {
   const from = total ? (page - 1) * size + 1 : 0, to = Math.min(page * size, total);
@@ -335,12 +368,24 @@ function lbItemName(item) {
 function lbItem(item, index) {
   if (item.track) return lbTrackRow(item, index);
   if (item.kind === "album") return lbAlbumCard(item, index, lbItemName(item));
+  if (item.kind === "file") return lbLiveFileRow(item, index);
   return lbEntityRow(item, index, lbItemName(item));
+}
+// lbLiveFileRow shows a file the cloud lists but the index has not catalogued
+// yet: no tags, so the name and size stand in, and playback stays disabled
+// until the scan reaches it — the honest answer beats a row that fails on click.
+function lbLiveFileRow(item, index) {
+  const hint = [item.size ? fmtBytes(item.size) : "", lbT("libLiveUnindexed")].filter(Boolean).join(" · ");
+  const title = esc(lbT("libLiveUnindexed"));
+  const actions = `<button class="btn xs ghost" disabled title="${title}">${icon("layers", 12)}<span class="btn-label">${esc(lbT("libAddPlaylistShort"))}</span></button><button class="btn xs primary" disabled title="${title}">${icon("send", 12)}<span class="btn-label">${esc(lbT("libPushShort"))}</span></button>`;
+  return `<div class="q-row lb-entity"><span class="lb-check-space"></span><span class="q-idx lb-entity-mark">${icon("music", 17)}</span><span class="q-info"><span class="q-title">${esc(item.name)}</span><span class="q-sub txt-faint">${esc(hint)}</span></span><span class="q-acts">${actions}</span></div>`;
 }
 /* Genre, year, composer, folder and source rows share the track row skeleton, so
    a mixed list (a folder of files and sub-directories) lines up in one grid. */
 function lbEntityRow(item, index, name) {
-  const detail = [item.artist, lbT("trackCount", { count: I18n.number(item.track_count) }), item.album_count ? lbT("albumCount", { count: I18n.number(item.album_count) }) : "", item.kind === "year" ? "" : item.year || ""].filter(Boolean).join(" · ");
+  // In a live listing the counts and years indexed rows show do not exist yet;
+  // the directory itself is the only truthful detail line.
+  const detail = lbFrame().query.live ? "" : [item.artist, lbT("trackCount", { count: I18n.number(item.track_count) }), item.album_count ? lbT("albumCount", { count: I18n.number(item.album_count) }) : "", item.kind === "year" ? "" : item.year || ""].filter(Boolean).join(" · ");
   const mark = item.initial ? esc(item.initial) : icon(item.kind === "folder" || item.kind === "source" ? "folder" : "music", 17);
   const actions = `<button class="btn xs ghost" data-act="lb-pick" data-index="${index}" data-mode="playlist" title="${esc(lbT("libAddPlaylist"))}">${icon("layers", 12)}<span class="btn-label">${esc(lbT("libAddPlaylistShort"))}</span></button><button class="btn xs primary" data-act="lb-pick" data-index="${index}" data-mode="play" title="${esc(lbT("libPush"))}">${icon("send", 12)}<span class="btn-label">${esc(lbT("libPushShort"))}</span></button>`;
   return `<div class="q-row lb-entity"><span class="lb-check-space"></span><span class="q-idx lb-entity-mark">${mark}</span><span class="q-info"><span class="q-title"><button class="lb-name" data-act="lb-open" data-index="${index}">${esc(name)}</button></span><span class="q-sub txt-faint">${esc(detail)}</span></span><span class="q-acts">${actions}</span></div>`;
@@ -375,7 +420,13 @@ function lbItemQuery(item) {
       q.category = "albums";
       break;
     case "composer": q.composer = item.value; q.category = "albums"; break;
-    case "source": case "folder": q.category = "folders"; q.source_id = item.source_id || item.mount_id; q.directory = item.directory || ""; q.recursive = false; break;
+    case "source": case "folder":
+      q.category = "folders"; q.source_id = item.source_id || item.mount_id; q.directory = item.directory || ""; q.recursive = false;
+      // A cloud source switches to the live listing; the flag rides the frame so
+      // deeper levels stay live too. Live pages walk a raw cursor, not 1-based
+      // pages, so the page counter and the recursive switch drop out.
+      if (item.kind === "source" ? lbLiveKind(item.source_kind) : q.live) { q.live = "1"; delete q.page; delete q.recursive; } else delete q.live;
+      break;
   }
   return q;
 }
@@ -538,8 +589,14 @@ Object.assign(ACT, {
   "lb-bulk-next": () => lbBulkQueue(true, false),
   "lb-bulk-replace": () => lbBulkQueue(false, true),
   "lb-bulk-playlist": () => { if (LB.sel.size) return openPlPicker(Array.from(LB.sel)); },
-  "lb-bulk-clear": () => { LB.sel.clear(); paintLibraryBrowserItems(); }
+  "lb-bulk-clear": () => { LB.sel.clear(); paintLibraryBrowserItems(); },
+  "lb-live-more": () => { if (LB.busy || !LB.page) return; lbFrame().query.offset = Number(LB.page.next_offset) || 0; return refreshLibraryBrowser(); },
+  "lb-live-prev": ds => { if (LB.busy) return; lbFrame().query.offset = Math.max(0, Number(ds.offset) || 0); return refreshLibraryBrowser(); }
 });
+// The reload button on a live frame means "ask the source again", so it bypasses
+// the short directory window on the way to app.js's shared libRefresh handler.
+const lbLibRefresh = ACT["lib-refresh"];
+ACT["lib-refresh"] = () => { const fq = lbFrame().query; if (fq.live) fq.refresh = "1"; return lbLibRefresh(); };
 Object.assign(CHG, {
   "lb-select": el => { const id = el.dataset.id; if (!id) return; if (el.checked) LB.sel.add(id); else LB.sel.delete(id); paintLibraryBrowserItems(); },
   "lb-field": el => { lbFrame().query.field = el.value; lbFrame().query.page = 1; lbFrame().query.offset = 0; return refreshLibraryBrowser(); },
