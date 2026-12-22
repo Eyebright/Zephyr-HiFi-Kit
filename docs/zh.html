@@ -6,7 +6,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Zephyr HiFi Kit · 和风HiFi音乐播放套件 1.08 | 如沐和风，音乐随心而动</title>
 <meta name="description" content="Zephyr HiFi Kit（和风HiFi音乐播放套件）1.08：曲库、收藏与操作习惯只维护一份，音乐随心而动。1.08：百度网盘扫描口径与远程读取根治、增量扫描全站可见——扫描只遍历挂载目录，不再索引账号内其他文件；远程读取改顺序游标与绑定上下文的 Range 请求，标签物化改有界拷贝并由暂存清道夫兜底清理残留，MP4/Ogg 标签改 Range 直读免整份文件下载；扫描提交事务瘦身、热点只读查询改走只读连接池，根治扫描持锁期间整站无响应；新增播放级 /library/scans 汇总与全站增量扫描进度横幅；播放模式切换只作用于未播放队列；本机节点输出列表与激活设备列表剔除网络播放设备；主机节点默认名改为「本机音频」并三语化、拓扑输出列表默认折叠；专辑封面出血铺满卡片；前端缓存升到 v96；版本与下载指针统一为 1.08。1.07：播放与浏览热路径解耦提速——只读连接池让浏览与播放热读不再排队于单一写连接，播放次数改走维护列聚合，浏览缓存不再被播放写入清空并按曲库代际失效；播放请求装填即返回，握手与旧流收尾转入后台，握手失败经轮询收敛为提示条与播控条提示；转移播放保留同步握手语义；百度网盘实时目录浏览直达挂载目录；控制台配对与密码入口按音箱需要收敛；播放控制台频响背景改连续缓动消除轮询节拍的机械感，前端缓存升到 v86；版本与下载指针统一为 1.07。1.06：按音箱的 RAOP 兼容模式开关：SR11 一类拒绝无 Apple-Challenge 握手的 legacy RAOP 路由开启后按加密 AirPlay 1 参数发起握手并打通投送，原生 AirPlay 2 音箱不受影响且界面禁用并说明；挂载管理操作非阻塞取锁，扫描持锁期间快速返回 409 library_busy 不再假死；设置页封面在线补全精简为单进度条（已补全/需补总数累计口径）；百度网盘源取链改走数字 fs_id 的 filemetas 批量接口修复大文件取链失败，云源文件夹浏览与曲库扫描解耦、按需实时列目录；前端缓存升到 v84；版本与下载指针统一为 1.06。1.05：DLNA 渲染器离线判定改按 SSDP 存在周期，修复沿用终端心跳口径导致的周期性误判离线与随之而来的播放失败；网盘扫描把本轮首个音频文件读取失败的具体原因同时送进实时进度、扫描结果与服务端日志，日志每轮只记一条、后续失败只计数；读取失败率熔断在观察满 50 个样本且失败占比不低于 90% 时中止本轮，保留已入索引曲目且挂载保持可用，触发熔断的源定时扫描自动以 1 小时起指数退避、封顶 12 小时，一轮走通即清零，手动更新扫描不受影响；文件夹浏览新增持久快照与同参并发合并，冷请求不再每次全库扫描（约 2 秒），缓存失效由跨重启保留的曲库代号驱动，扫描、音乐源编辑与播放历史写入即整批作废；播放控制台精简信息行，移除终端缓冲上方的连接状态、输出码率与播放/暂停徽标并删除随之无引用的三语词条；前端缓存升到 v83；版本与下载指针统一为 1.05。1.04：退出随机播放恢复进入随机前的顺序队列（持久化 sequence_order），播放控制台频响背景改由正在播放曲目的实时频谱驱动，移除重新随机按钮与 reshuffle API 参数，队列与曲目时长统一为补零时钟格式（mm:ss，满 1 小时 hh:mm:ss），并合入转换透明化批次：ALSA plug 回落（格式/采样率转换）在服务端事件、ZAT 消息与控制台标记全链路披露，S16 软音量加入 TPDF 抖动，终端上报真实 ALSA 缓冲帧数，跳转重建链路时显示瞬时 seeking 状态，Android 控制台说明位完美播放期间的音量锁定；前端缓存升到 v82；版本与下载指针统一为 1.04。1.03：修复终端 Drain 后复用输出未重新激活导致的切歌无声（ALSA/AAudio/USB 复用先重新激活、写入失败自愈重建），修复播放延迟直方图 overflow 分桶越界 panic，非 Debian 终端支持 tar.gz 自升级，设备列表本机音频置顶并折叠播放设备，播放控制台新增频响背景，随机模式入队重新洗牌，前端缓存升到 v78；版本与下载指针统一为 1.03。1.02 修复旧版 Safari 兼容性（AudioContext.resume 返回 undefined 导致的 TypeError 与渐进显示内容被隐藏），补齐官网三语 404、语言跳转与 WebAudio，合并语言审计回归修复（Web 字典、Android strings、PlaybackMediaSession 与 Go 错误英文化），Linux 与 Android 终端控制台精简为只读播放并补齐三语，service worker 缓存升到 v76；版本与下载指针统一为 1.02。1.01：曲库、收藏与操作习惯只维护一份，音乐随心而动。1.01 合入设置页打磨（音乐源操作收进更多菜单、封面补全进度与轮询、各动作独立忙碌态）与随机队列交互（随机队列可直接拖动、播放控制台新增重新随机按钮），前端缓存统一升到 v74。0.97 把随机播放落到实处——开启随机即把当前曲目锚定首位、其余 Fisher-Yates 的排列直接写进队列的 track_ids，并废弃隐藏的 shuffle_order 冻结排列，上一首/下一首与片尾环绕改按位置步进，控制台取消随机态禁止拖动的限制；设置页的备份与维护从十张卡收成七张，曲库语境的元数据统一改称标签，清空全部曲目索引与清理孤立封面先给出数字再经空闲门禁，text-repair 需要值为 REPAIR 的 confirm 令牌（不兼容变更）；百度网盘授权改由服务端捕获回调，弹窗被拦截或跨源读不到 code 时也照常换取令牌。1.0 让播放接得更稳——终端断线不足 30 秒重连后从断点自动续播，断线期间队列有变动即放弃续播并补发 STOP 释放声卡，转码链不可回跳时整曲重放；STOP 携带 advance 提示，agent 在 5 秒窗口内复用输出 handle，缩小连续曲目之间的空档；输出设备在三平台上报消失，服务端按节点默认→终端默认→其它已激活输出→全不可用停播通知的降级链接管，Windows 以 2 秒轮询与 errno 双路径幂等检测插拔；播放历史新增钉选，recent_pins 落库服务端、历史列表 pin 优先，控制台历史行的钉选按钮点击不再重排 DOM；百度网盘音乐源行加「重新授权」一键刷新令牌并重新挂载，目录、索引与扫描设置全部不动，SSR 探测 exit 127 修复，随机模式整张专辑或歌单替换队列改按请求首曲锚定重洗；UE/UI 第二波次（波次一~四共 28 项）收拢库浏览、收藏、设置、体验、终端中心、拓扑与播放接入的文案与交互修正；i18n 死键审计门禁以零依赖脚本进 CI、前端死键基线归零，service worker 缓存从 v64 升到 v73。上一版的拓扑「网络播放设备」层与投屏快捷换成播放列表、心跳进程级 CPU/内存与 DAC 占用进程名上报及离线/温度/CPU 三条告警、红外音量键 ±5 % 映射、激进重连退避、SPKI pin 端拒绝明文回落、真实输出率显示与 PWA 离线冷启动修复都保留在本版本；0.98 的侧栏「播放设备」可展开二级菜单、右上角直达「设置」按钮、本地目录源路径就地修正与 SMB 源采纳系统 CIFS 挂载，拓扑卡的服务端本机音频输出折叠列表与换取百度令牌的 130 秒前端等待，首屏预计算读取与统一 gzip、DTS-in-WAV 环绕碟识别与 -ac 2 整数降混限幅、U 盘首次插入待确认与随包分发的 udev 挂载链、跨设备的 zephyr.local OAuth 回调都保留在本版本。终端发现沿用启动即发布的 mDNS，端口被占或无组播时回落网段扫描与签名探测，ZAT 推流仍走 TLS 与 SPKI 指纹 pin，尚未升级的终端在默认策略下仍可明文接入，播放控制台继续铺满视口并在宽屏队列显示真实源规格。局域网默认可达、公开/播放/管理员三层默认拒绝、签名 enforce 均保持不变。提供 Linux 多架构与 Windows amd64 服务端、服务端本机默认输出（Windows 与 Linux）、Linux 管理终端和音频终端、Android APK、内容寻址封面存储与签名 fleet 下发。发布与制品可用性以 v1.08 Release 的自动验证结果为准。">
-<meta name="keywords" content="Zephyr HiFi Kit,和风HiFi音乐播放套件,Hi-Fi 机群管理,Roon 多终端管理,HQPlayer NAA,听音室系统,音响展厅,多房间音频,一套曲库多处听音,音乐随心而动,树莓派 Hi-Fi 终端,Linux 音乐服务器,Windows 音乐服务器,灰度下发,播放门控,席位授权,ZAT 音频协议,SMB 媒体库,FLAC 解码,ALSA 比特完美">
+<meta name="keywords" content="Zephyr HiFi Kit,和风HiFi音乐播放套件,Hi-Fi 机群管理,Roon 多终端管理,HQPlayer NAA,听音室系统,音响展厅,一套曲库多处听音,多终端独立播放,音乐随心而动,树莓派 Hi-Fi 终端,Linux 音乐服务器,Windows 音乐服务器,灰度下发,播放门控,席位授权,ZAT 音频协议,SMB 媒体库,FLAC 解码,ALSA 比特完美">
 <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
 <meta name="theme-color" content="#07090d">
 <link rel="canonical" href="https://zephyr.hk/zh.html">
@@ -91,7 +91,7 @@
       ],
       "audience": {
         "@type": "Audience",
-        "audienceType": "Hi-Fi 机群运维、听音室、音响展厅、多房间音频集成商"
+        "audienceType": "Hi-Fi 机群运维、听音室、音响展厅、全屋多终端音频集成商"
       }
     },
     {
@@ -233,9 +233,9 @@
       </article>
       <article class="cell rv" data-hue="green">
         <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M9.5 21v-6h5v6"/></svg></div>
-        <h3>家庭多房间音频</h3>
-        <p>客厅、书房、卧室各一台树莓派或小主机，统一期望态、逐房间灰度升级；一条命令入网，误删可撤销恢复。</p>
-        <div class="agent-tags"><span>多房间</span><span>树莓派</span><span>分组灰度</span></div>
+        <h3>一套曲库，多处独立听音</h3>
+        <p>客厅、书房、卧室各一台树莓派或小主机，共用同一份曲库、收藏与聆听统计，各自独立选曲与出声；统一期望态、逐房间灰度升级，一条命令入网，误删可撤销恢复。</p>
+        <div class="agent-tags"><span>一套曲库</span><span>独立播放</span><span>树莓派</span><span>分组灰度</span></div>
       </article>
       <article class="cell rv" data-hue="violet">
         <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="8" cy="18" r="2"/></svg></div>
@@ -320,9 +320,9 @@
       <article class="cell wide rv" data-hue="cyan">
         <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M2 12h3l3-7 4 15 3-10 2 4h5"/></svg></div>
         <h3>音频解决方案 · 自有 ZAT 协议</h3>
-        <p>不止编排别人的播放终端——Zephyr HiFi Kit 自己就是一条完整音频链路：内核挂载 SMB/CIFS 媒体库、按文件头识别 WAV / FLAC 等格式、服务端 libFLAC 解码，经自有 ZAT 协议（采样时钟 PTS、节点密钥鉴权、授权门禁）推流到终端，ALSA 比特完美出声。终端「正在播放」控制台支持暂停、停止、seek、音量与输出设备切换，并与播放门控联动。真实出声需音频版（CGO）；管理版 ALSA 为占位。</p>
-        <ul class="ticks"><li>SMB/CIFS 内核挂载 + 媒体库扫描入库，凭据不上命令行</li><li>WAV / FLAC 格式识别，libFLAC 真实解码</li><li>ZAT 推流：采样时钟 PTS · 节点密钥鉴权 · 授权门禁</li><li>终端 ALSA 比特完美输出 + 正在播放控制台</li></ul>
-        <div class="agent-tags"><span>SMB / CIFS</span><span>WAV · FLAC</span><span>ZAT 协议</span><span>libFLAC</span><span>ALSA</span><span>比特完美</span><span>音频版 CGO</span></div>
+        <p>不止编排别人的播放终端——Zephyr HiFi Kit 自己就是一条完整音频链路：本地目录、SMB/CIFS、WebDAV 与百度网盘四种来源入库，U 盘插入即只读挂载待确认；按文件头识别容器与编码，服务端 FLAC 与整数 PCM WAV 原生解码、外挂 CUE 把整轨镜像切成虚拟分轨、DTS-in-WAV 环绕碟经 ffmpeg 降混限幅、DSF/DFF 以 DoP 输出、MQA / MQA-CD 识别后位完美直通交给 DAC 展开，再经自有 ZAT 协议（采样时钟 PTS、节点密钥鉴权、授权门禁）推到终端 ALSA 比特完美出声，也可交给局域网的 DLNA 渲染器与 AirPlay 音箱。每台播放设备都拥有独立队列、播放模式与均衡。</p>
+        <ul class="ticks"><li>本地目录 / SMB / WebDAV / 百度网盘四种来源，U 盘插入待确认采纳</li><li>FLAC 与整数 WAV 原生解码，按文件头识别格式，libFLAC 真实解码</li><li>CUE 整轨镜像切虚拟分轨，DTS-in-WAV 经 ffmpeg 降混立体声并限幅</li><li>DSF/DFF 走 DoP（立体声、约 DSD256 以内），MQA 识别后位完美直通由 DAC 展开</li><li>ZAT 推流：采样时钟 PTS · 节点密钥鉴权 · 授权门禁 · 断线 30 秒内重连续播</li><li>DLNA 渲染器声明支持时原档直透自解码，AirPlay 经 cliairplay 推送；每台设备独立队列与 16 段 EQ/PEQ</li><li>终端 ALSA 比特完美输出 + 正在播放控制台</li></ul>
+        <div class="agent-tags"><span>本地 / SMB / WebDAV / 网盘</span><span>FLAC · WAV</span><span>CUE 分轨</span><span>DoP DSD</span><span>MQA 直通</span><span>ZAT 协议</span><span>libFLAC</span><span>DLNA</span><span>AirPlay</span><span>ALSA 比特完美</span><span>每设备 EQ</span></div>
       </article>
       <article class="cell wide rv" data-hue="green">
         <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.6-6.3"/><path d="M21 3v6h-6"/><path d="M12 8v4l3 2"/></svg></div>
@@ -692,6 +692,11 @@
           <tr><th>监听</th><td>Linux 安装版 <code>0.0.0.0:8080</code>；Windows <code>start.ps1</code> 默认 HTTP <code>127.0.0.1:8080</code>、ZAT <code>0.0.0.0:7800</code>；管理操作来自本机 localhost、直连 HTTPS，默认也允许私网地址的明文 HTTP</td></tr>
           <tr><th>依赖</th><td>Linux：gnupg（验签）· cifs-utils（SMB 挂载）；ffmpeg 为安装期依赖——Linux 安装脚本缺失时自动 apt-get install（HIFIHUB_SKIP_FFMPEG=1 跳过），容器镜像内置，Windows start.ps1 启动检测缺失时给出 winget install Gyan.FFmpeg（ZIP 不捆绑），自备二进制可用 HIFIHUB_FFMPEG 指定；GPG 按功能安装；ffmpeg 用于本机 PCM/DSD 转换、远程 DoP 回退与网盘在线播放</td></tr>
           <tr><th>音频版</th><td>Linux CGO + libFLAC 解码（另需 <code>libflac8</code> / <code>libflac12</code>）</td></tr>
+          <tr><th>媒体来源</th><td>本地目录 · SMB/CIFS · WebDAV · 百度网盘；U 盘插入由随包 udev 规则只读挂载并等待采纳</td></tr>
+          <tr><th>音频格式</th><td>FLAC 与 16/24-bit 整数 WAV 原生解码；DSF/DFF 经 DoP（立体声、约 DSD256 以内）；外挂 CUE 整轨分轨；DTS-in-WAV 经 ffmpeg 降混；MQA / MQA-CD 识别后位完美直通。MP3/AAC/ALAC/OGG/OPUS 仅编目，DLNA 声明支持时原档直透由设备自解码</td></tr>
+          <tr><th>网络播放</th><td>DLNA 渲染器（服务端作控制点，设备自解码）· AirPlay 音箱（仅 Linux 服务端经 <code>cliairplay</code>，44.1 kHz / 16-bit）</td></tr>
+          <tr><th>界面语言</th><td>简体中文 · 繁体中文 · 英文；控制台、终端、Android 与官网同口径，缺译与死键由 CI 门禁拦截</td></tr>
+          <tr><th>热路径</th><td>只读连接池 · 按曲库代际失效的浏览缓存与持久快照 · 弱 ETag + gzip · 内容寻址封面 · 增量 / fsnotify 扫描与失败率退避 · 播放门控空闲窗口</td></tr>
           <tr><th>许可</th><td>GNU AGPL-3.0（v0.90 及更早为 PolyForm Noncommercial 1.0.0）；版权与必要声明见 <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/NOTICE" target="_blank" rel="noopener">NOTICE</a>，第三方组件许可见 <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/THIRD_PARTY_NOTICES.md" target="_blank" rel="noopener">THIRD_PARTY_NOTICES.md</a></td></tr>
         </table>
       </div>
@@ -740,7 +745,10 @@
       <details class="rv"><summary>误删了 BOM 版本或终端怎么办？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>BOM 保留完整版本历史，可回滚到任意已发布版本；回滚会生成一个新的已发布版本而不是覆盖历史。终端注销后支持撤销恢复。破坏性操作在控制台都带撤销入口。</p></div></details>
       <details class="rv"><summary>支持哪些终端硬件？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>安装器自动识别 amd64、arm64 与 armhf，覆盖 x86 小主机、树莓派 4/5（64 位）与树莓派 2/3（32 位）。管理版 Agent 仅依赖标准库，deb 由内置 debpack 生成，不需要目标机上有构建工具。</p></div></details>
       <details class="rv"><summary>音频播放是真实的吗？管理版和音频版有什么区别？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>真实。管理版纯 Go（<code>CGO_ENABLED=0</code>），ALSA 输出为占位，适用于无音频硬件的编排场景；音频版经 CGO + libFLAC 解码、终端 ALSA 比特完美出声，走自有 ZAT 协议推流。音频包覆盖 amd64、arm64 与 armhf；原生 amd64/arm64 任务执行 ALSA <code>null</code> 回环和 FLAC 解码往返，armhf 进行交叉构建与包校验。v1.08 结果以发布自动验证记录为准。两版引擎名、配置与 systemd 单元一致，可互相替换。</p></div></details>
-      <details class="rv"><summary>媒体库怎么接入？支持哪些音频格式？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>Linux 服务端用内核 <code>mount.cifs</code> 挂载 SMB/CIFS 共享（需 <code>cifs-utils</code>），扫描媒体库并按文件头识别音频格式（WAV / FLAC 等），入库为可播放曲目。播放时服务端解码并经 ZAT 推流到已授权终端，终端 ALSA 输出。挂载凭据写入受限文件，绝不出现在命令行或 API 响应里。</p></div></details>
+      <details class="rv"><summary>媒体库怎么接入？支持哪些音频格式？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>音乐源有四种挂载类型：服务端本地目录、SMB/CIFS 共享（Linux 用内核 <code>mount.cifs</code>，需 <code>cifs-utils</code>；Windows 走系统 SMB/UNC；fstab 里已挂载的目录会被采纳）、WebDAV 与百度网盘（OAuth2 授权后只索引挂载目录范围）。U 盘插入后由随包 udev 规则触发只读挂载，在曲库生成「待确认」卡片，一键采纳或忽略。格式方面：FLAC 与 16/24-bit 整数 PCM WAV 由服务端原生解码（Linux 音频版走 libFLAC）；DSF/DFF 以 DoP 打包输出，立体声、上限约 DSD256，更高自动转 PCM，原生 DSD 与 DST 未实现；外挂 <code>.cue</code> 把整轨 WAV/FLAC 镜像切成虚拟分轨；DTS-in-WAV 环绕碟经 ffmpeg 降混立体声并限幅；MQA / MQA-CD 只做识别与位完美直通，展开在 DAC 完成。MP3/AAC/ALAC/OGG/OPUS 会被编目与识别但不做服务端解码，唯一例外是 DLNA 渲染器声明支持时原档直透、由设备自行解码。挂载凭据写入受限文件，绝不出现在命令行或 API 响应里。</p></div></details>
+      <details class="rv"><summary>除自有协议外还能推给哪些设备？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>三条通路：自研 ZAT 推流到 Linux / Android / Windows 终端，走 TLS 与 SPKI 指纹 pin，断线 30 秒内重连从断点续播，转移播放保留同步握手；DLNA 由服务端作控制点驱动局域网渲染器（发现 → 取能力 → <code>SetAVTransportURI</code> 拉流），渲染器声明支持的格式原档直透、由设备自解码；AirPlay 经 <code>cliairplay</code> sidecar 推送（仅 Linux 服务端），RAOP 与 AirPlay 2 双识别、支持 HomeKit PIN 配对与设密码的音箱，固定 44.1 kHz / 16-bit 立体声、一次只推一台。网络播放设备默认未启用，需操作员逐台开启；对外没有可直连播放的 HTTP 音频流端点。</p></div></details>
+      <details class="rv"><summary>能在不同房间听不同的歌吗？支持跨终端同步吗？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>可以同时对不同房间放不同内容：每台播放设备（终端、DLNA 渲染器、AirPlay 音箱、服务端本机输出）都有自己的队列、播放模式、音量与均衡，共用同一份曲库、收藏与聆听统计，空闲设备入队即播。服务端不做跨终端时钟同步，因此本产品不是「同步多房间」系统；需要全屋同一音场的场景请选用带同步能力的音箱方案。</p></div></details>
+      <details class="rv"><summary>界面支持哪些语言？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>简体中文、繁体中文与英文三语贯穿 Web 控制台、PWA、Linux 终端本地控制台与 Android 终端，官网同样三语对照。服务端只回语义化错误码，由前端词条表本地化；缺译与死键由零依赖审计脚本在 CI 拦截。控制台还提供 PWA 离线壳层（快照与回滚）并遵循系统的「减少动态效果」偏好。</p></div></details>
     </div>
   </div>
 </section>

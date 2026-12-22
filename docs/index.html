@@ -6,7 +6,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Zephyr HiFi Kit · 和風HiFi音樂播放套件 1.08 | 如沐和風，音樂隨心而動</title>
 <meta name="description" content="Zephyr HiFi Kit（和風HiFi音樂播放套件）1.08：曲庫、收藏與操作習慣只維護一份，音樂隨心而動。1.08：百度網盤掃描口徑與遠程讀取根治、增量掃描全站可見——掃描只遍歷掛載目錄，不再索引帳號內其他檔案；遠程讀取改順序遊標與綁定上下文的 Range 請求，標籤物化改有界複製並由暫存清道夫兜底清理殘留，MP4/Ogg 標籤改 Range 直讀免整份檔案下載；掃描提交事務瘦身、熱點唯讀查詢改走唯讀連線池，根治掃描持鎖期間整站無回應；新增播放級 /library/scans 匯總與全站增量掃描進度橫幅；播放模式切換只作用於未播放佇列；本機節點輸出清單與啟用裝置清單剔除網路播放裝置；主機節點預設名改為「本機音訊」並三語化、拓撲輸出清單預設摺疊；專輯封面出血鋪滿卡片；前端快取升到 v96；版本與下載指標統一為 1.08。1.07：播放與瀏覽熱路徑解耦提速——唯讀連線池讓瀏覽與播放熱讀不再排隊於單一寫入連線，播放次數改走維護列聚合，瀏覽快取不再被播放寫入清空並依曲庫世代失效；播放請求裝填即返回，握手與舊流收尾轉入背景，握手失敗經輪詢收斂為吐司與播控條提示；轉移播放保留同步握手語義；百度網盤即時目錄瀏覽直達掛載目錄；控制台配對與密碼入口按音箱需要收斂；播放控制台頻響背景改連續緩動消除輪詢節拍的機械感，前端快取升到 v86；版本與下載指標統一為 1.07。1.06：依音箱的 RAOP 相容模式開關：SR11 一類拒絕無 Apple-Challenge 握手的 legacy RAOP 路由開啟後按加密 AirPlay 1 參數發起握手並打通投送，原生 AirPlay 2 音箱不受影響且介面停用並說明；掛載管理操作非阻塞取鎖，掃描持鎖期間快速回傳 409 library_busy 不再假死；設置頁封面線上補全精簡為單進度條（已補齊／需補總數累計口徑）；網盤來源取鏈改走數字 fs_id 的 filemetas 批量介面修復大檔案取鏈失敗，雲端來源資料夾瀏覽與曲庫掃描解耦、按需即時列目錄；前端快取升到 v84；版本與下載指標統一為 1.06。1.05：DLNA 渲染器離線判定改依 SSDP 存在週期，修復沿用終端心跳口徑造成的週期性誤判離線與隨之而來的播放失敗；網盤掃描將本輪首個音訊檔案讀取失敗的具體原因同步送進即時進度、掃描結果與伺服器端日誌，日誌每輪僅記一則、後續失敗只計數；讀取失敗率熔斷在觀察滿 50 個樣本且失敗佔比不低於 90% 時中止本輪，保留已入索引曲目且掛載保持可用，觸發熔斷的來源定時掃描自動以 1 小時起指數退避、上限 12 小時，一輪走通即歸零，手動更新掃描不受影響；文件夾瀏覽新增持久快照與同參併發合併，冷請求不再每次全庫掃描（約 2 秒），快取失效由跨重啟保留的曲庫代號驅動，掃描、音樂來源編輯與播放歷史寫入即整批作廢；播放控制台精簡資訊列，移除終端緩衝上方的連線狀態、輸出碼率與播放/暫停徽標並刪除隨之無引用的三語詞條；前端快取升到 v83；版本與下載指標統一為 1.05。1.04：退出隨機播放恢復進入隨機前的順序佇列（持久化 sequence_order），播放控制台頻響背景改由正在播放曲目的即時頻譜驅動，移除重新隨機按鈕與 reshuffle API 參數，佇列與曲目時長統一為補零時鐘格式（mm:ss，滿 1 小時 hh:mm:ss），並合入轉換透明化批次：ALSA plug 回落（格式/取樣率轉換）在伺服器端事件、ZAT 訊息與控制台標記全鏈路披露，S16 軟音量加入 TPDF 抖動，終端上報真實 ALSA 緩衝幀數，跳轉重建鏈路時顯示瞬時 seeking 狀態，Android 控制台說明位完美播放期間的音量鎖定；前端快取升到 v82；版本與下載指標統一為 1.04。1.03：修復終端 Drain 後復用輸出未重新激活導致的切歌無聲（ALSA/AAudio/USB 復用先重新激活、寫入失敗自癒重建），修復播放延遲直方圖 overflow 分桶越界 panic，非 Debian 終端支援 tar.gz 自升級，裝置清單本機音訊置頂並折疊播放裝置，播放控制台新增頻響背景，隨機模式入隊重新洗牌，前端快取升到 v78；版本與下載指標統一為 1.03。1.02 修復舊版 Safari 相容性（AudioContext.resume 返回 undefined 導致的 TypeError 與漸進顯示內容被隱藏），補齊官網三語 404、語言跳轉與 WebAudio，合併語言審計回歸修復（Web 字典、Android strings、PlaybackMediaSession 與 Go 錯誤英文化），Linux 與 Android 終端控制台精簡為只讀播放並補齊三語，service worker 快取升到 v76；版本與下載指標統一為 1.02。1.01：曲庫、收藏與操作習慣只維護一份，音樂隨心而動。1.01 合入設定頁打磨（音樂源操作收進更多選單、封面補全進度與輪詢、各動作獨立忙碌態）與隨機佇列互動（隨機佇列可直接拖動、播放控制台新增重新隨機按鈕），前端快取統一升到 v74。0.97 把隨機播放落到實處——開啟隨機即把目前曲目錨定首位、其餘 Fisher-Yates 的排列直接寫進佇列的 track_ids，並廢除隱藏的 shuffle_order 凍結排列，上一首/下一首與片尾環繞改按位置遞進，控制台取消隨機狀態禁止拖動的限制；設定頁的備份與維護從十張卡收成七張，曲庫語境的中繼資料統一改稱標籤，清空全部曲目索引與清理孤兒封面先給出數字再經空檔檢查，text-repair 需要值為 REPAIR 的 confirm 權杖（不相容變更）；百度網盤授權改由伺服器端擷取回調，上彈窗被攔截或跨來源讀不到 code 時也照常換取權杖。1.0 讓播放接得更穩——終端斷線少於 30 秒重連後從斷點自動續播，斷線期間佇列有變動即放棄續播並補發 STOP 釋放聲卡，轉碼鏈不可回跳時整曲重放；STOP 攜帶 advance 提示，agent 在 5 秒窗口內復用輸出 handle，縮小連續曲目之間的空檔；輸出設備在三平台上報消失，服務端按節點默認→終端默認→其它已激活輸出→全不可用停播通知的降級鏈接管，Windows 以 2 秒輪詢與 errno 雙路徑冪等檢測；播放歷史新增釘選，recent_pins 落庫伺服器端、歷史列表 pin 優先，控制台歷史行的釘選按鈕點擊不再重排 DOM；百度網盤音樂源行加「重新授權」一鍵刷新權杖並重掛，目錄、索引與掃描設置全部不動，SSR 探測 exit 127 修復，隨機模式整張專輯或歌單替換佇列改按請求首曲錨定重洗；UE/UI 第二波次（波次一~四共 28 項）收攏庫瀏覽、收藏、設置、體驗、終端中心、拓撲與播放接入的文案與交互修正；i18n 死鍵審計閘以零依賴腳本進 CI、前端死鍵基線歸零，service worker 快取從 v64 升到 v73。上一版的拓撲「網路播放設備」層與投放快捷換成播放清單、心跳進程級 CPU/記憶體與 DAC 佔用進程名上報及離線/溫度/CPU 三條告警、紅外音量鍵 ±5 % 映射、激進重連退避、SPKI pin 端拒絕明文回落、真實輸出率顯示與 PWA 離線冷啟動修復都保留在本版本；0.98 的側欄「播放設備」可展開二級選單、右上角直達「設定」按鈕、本機目錄來源路徑就地修正與 SMB 來源採納系統 CIFS 掛載，拓撲卡的伺服器端本機音訊輸出摺疊清單與換取百度權杖的 130 秒前端等待，首屏預計算讀取與統一 gzip、DTS-in-WAV 環繞碟識別與 -ac 2 整數降混限幅、U 碟首次插入待確認與隨發布包分發的 udev 掛載鏈、跨裝置的 zephyr.local OAuth 回調都保留在本版本。終端發現沿用啟動即發布的 mDNS，埠口被占或無組播時回落網段掃描與簽名探測，ZAT 推流仍走 TLS 與 SPKI 指紋 pin，尚未升級的終端在預設策略下仍可明文接入，播放控制台繼續鋪滿視口並在寬屏佇列顯示真實源規格。區域網路預設可達、公開/播放/管理員三層預設拒絕、簽名 enforce 均保持不變。提供 Linux 多架構與 Windows amd64 伺服器端、Windows 本機預設輸出、Linux 管理終端和音訊終端、Android APK、內容尋址封面儲存與簽名 fleet 下發。發布與產物可用性以 v1.08 Release 的自動驗證結果為準。">
-<meta name="keywords" content="Zephyr HiFi Kit,和風HiFi音樂播放套件,Hi-Fi 機群管理,Roon 多終端管理,HQPlayer NAA,聽音室系統,音響展廳,多房間音訊,一套曲庫多處聽音,音樂隨心而動,樹莓派 Hi-Fi 終端,Linux 音樂伺服器,Windows 音樂伺服器,灰度下發,播放門控,席位授權,ZAT 音訊協議,SMB 媒體庫,FLAC 解碼,ALSA 位元完美">
+<meta name="keywords" content="Zephyr HiFi Kit,和風HiFi音樂播放套件,Hi-Fi 機群管理,Roon 多終端管理,HQPlayer NAA,聽音室系統,音響展廳,一套曲庫多處聽音,多終端獨立播放,音樂隨心而動,樹莓派 Hi-Fi 終端,Linux 音樂伺服器,Windows 音樂伺服器,灰度下發,播放門控,席位授權,ZAT 音訊協議,SMB 媒體庫,FLAC 解碼,ALSA 位元完美">
 <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
 <meta name="theme-color" content="#07090d">
 <link rel="canonical" href="https://zephyr.hk/">
@@ -91,7 +91,7 @@
       ],
       "audience": {
         "@type": "Audience",
-        "audienceType": "Hi-Fi 機群運維、聽音室、音響展廳、多房間音訊集成商"
+        "audienceType": "Hi-Fi 機群運維、聽音室、音響展廳、全屋多終端音訊集成商"
       }
     },
     {
@@ -233,9 +233,9 @@
       </article>
       <article class="cell rv" data-hue="green">
         <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M9.5 21v-6h5v6"/></svg></div>
-        <h3>家庭多房間音訊</h3>
-        <p>客廳、書房、臥室各一臺樹莓派或小主機，統一期望態、逐房間灰度升級；一條命令入網，誤刪可撤銷恢復。</p>
-        <div class="agent-tags"><span>多房間</span><span>樹莓派</span><span>分組灰度</span></div>
+        <h3>一套曲庫，多處獨立聽音</h3>
+        <p>客廳、書房、臥室各一臺樹莓派或小主機，共用同一份曲庫、收藏與聆聽統計，各自獨立選曲與發聲；統一期望態、逐房間灰度升級，一條命令入網，誤刪可撤銷恢復。</p>
+        <div class="agent-tags"><span>一套曲庫</span><span>獨立播放</span><span>樹莓派</span><span>分組灰度</span></div>
       </article>
       <article class="cell rv" data-hue="violet">
         <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="8" cy="18" r="2"/></svg></div>
@@ -320,9 +320,9 @@
       <article class="cell wide rv" data-hue="cyan">
         <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M2 12h3l3-7 4 15 3-10 2 4h5"/></svg></div>
         <h3>音訊解決方案 · 自有 ZAT 協議</h3>
-        <p>不止編排別人的播放終端——Zephyr HiFi Kit 自己就是一條完整音訊鏈路：內核掛載 SMB/CIFS 媒體庫、按文件頭識別 WAV / FLAC 等格式、伺服器端 libFLAC 解碼，經自有 ZAT 協議（取樣時鐘 PTS、節點金鑰鑑權、授權門禁）推流到終端，ALSA 位元完美出聲。終端「正在播放」控制台支援暫停、停止、seek、音量與輸出設備切換，並與播放門控聯動。真實出聲需音訊版（CGO）；管理版 ALSA 為占位。</p>
-        <ul class="ticks"><li>SMB/CIFS 內核掛載 + 媒體庫掃描入庫，憑據不上命令行</li><li>WAV / FLAC 格式識別，libFLAC 真實解碼</li><li>ZAT 推流：取樣時鐘 PTS · 節點金鑰鑑權 · 授權門禁</li><li>終端 ALSA 位元完美輸出 + 正在播放控制台</li></ul>
-        <div class="agent-tags"><span>SMB / CIFS</span><span>WAV · FLAC</span><span>ZAT 協議</span><span>libFLAC</span><span>ALSA</span><span>位元完美</span><span>音訊版 CGO</span></div>
+        <p>不止編排別人的播放終端——Zephyr HiFi Kit 自己就是一條完整音訊鏈路：本地目錄、SMB/CIFS、WebDAV 與百度網盤四種來源入庫，U 盤插入即唯讀掛載待採納；按文件頭識別容器與編碼，伺服器端 FLAC 與整數 PCM WAV 原生解碼、外掛 CUE 把整軌鏡像切成虛擬分軌、DTS-in-WAV 環繞碟經 ffmpeg 降混限幅、DSF/DFF 以 DoP 輸出、MQA / MQA-CD 識別後位元完美直通交給 DAC 展開，再經自有 ZAT 協議（取樣時鐘 PTS、節點金鑰鑑權、授權門禁）推到終端 ALSA 位元完美發聲，也可交給區域網路的 DLNA 渲染器與 AirPlay 喇叭。每臺播放裝置都擁有獨立佇列、播放模式與等化。</p>
+        <ul class="ticks"><li>本地目錄 / SMB / WebDAV / 百度網盤四種來源，U 盤插入待確認採納</li><li>FLAC 與整數 WAV 原生解碼，按文件頭識別格式，libFLAC 真實解碼</li><li>CUE 整軌鏡像切虛擬分軌，DTS-in-WAV 經 ffmpeg 降混立體聲並限幅</li><li>DSF/DFF 走 DoP（立體聲、上限約 DSD256），MQA 識別後位元完美直通由 DAC 展開</li><li>ZAT 推流：取樣時鐘 PTS · 節點金鑰鑑權 · 授權門禁 · 斷線 30 秒內重連續播</li><li>DLNA 渲染器宣告支援時原檔直透自解碼，AirPlay 經 cliairplay 推送；每臺裝置獨立佇列與 16 段 EQ/PEQ</li><li>終端 ALSA 位元完美輸出 + 正在播放控制台</li></ul>
+        <div class="agent-tags"><span>本地 / SMB / WebDAV / 網盤</span><span>FLAC · WAV</span><span>CUE 分軌</span><span>DoP DSD</span><span>MQA 直通</span><span>ZAT 協議</span><span>libFLAC</span><span>DLNA</span><span>AirPlay</span><span>ALSA 位元完美</span><span>每裝置 EQ</span></div>
       </article>
       <article class="cell wide rv" data-hue="green">
         <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.6-6.3"/><path d="M21 3v6h-6"/><path d="M12 8v4l3 2"/></svg></div>
@@ -692,6 +692,11 @@
           <tr><th>監聽</th><td>Linux 安裝版 <code>0.0.0.0:8080</code>；Windows <code>start.ps1</code> 預設 HTTP <code>127.0.0.1:8080</code>、ZAT <code>0.0.0.0:7800</code>；管理操作來自本機 localhost、直連 HTTPS，預設也允許私網地址的明文 HTTP</td></tr>
           <tr><th>依賴</th><td>Linux：gnupg（驗簽）· cifs-utils（SMB 掛載）；ffmpeg 為安裝期依賴——Linux 安裝腳本缺失時自動 apt-get install（HIFIHUB_SKIP_FFMPEG=1 跳過），容器鏡像內建，Windows start.ps1 啟動偵測缺失時給出 winget install Gyan.FFmpeg（ZIP 不捆綁），自備二進位可用 HIFIHUB_FFMPEG 指定；GPG 按功能安裝；ffmpeg 用於本機 PCM/DSD 轉換、遠程 DoP 回退與網盤線上播放</td></tr>
           <tr><th>音訊版</th><td>Linux CGO + libFLAC 解碼（另需 <code>libflac8</code> / <code>libflac12</code>）</td></tr>
+          <tr><th>媒體來源</th><td>本地目錄 · SMB/CIFS · WebDAV · 百度網盤；U 盤插入由隨包 udev 規則唯讀掛載並等待採納</td></tr>
+          <tr><th>音訊格式</th><td>FLAC 與 16/24-bit 整數 WAV 原生解碼；DSF/DFF 經 DoP（立體聲、上限約 DSD256）；外掛 CUE 整軌分軌；DTS-in-WAV 經 ffmpeg 降混；MQA / MQA-CD 識別後位元完美直通。MP3/AAC/ALAC/OGG/OPUS 僅編目，DLNA 宣告支援時原檔直透由裝置自解碼</td></tr>
+          <tr><th>網路播放</th><td>DLNA 渲染器（伺服器端作控制點，裝置自解碼）· AirPlay 喇叭（僅 Linux 伺服器端經 <code>cliairplay</code>，44.1 kHz / 16-bit）</td></tr>
+          <tr><th>介面語言</th><td>簡體中文 · 繁體中文 · 英文；控制台、終端、Android 與官網同口徑，缺譯與死鍵由 CI 閘門攔截</td></tr>
+          <tr><th>熱路徑</th><td>唯讀連線池 · 依曲庫世代失效的瀏覽快取與持久快照 · 弱 ETag + gzip · 內容雜湊封面 · 增量 / fsnotify 掃描與失敗率退避 · 播放門控空閒視窗</td></tr>
           <tr><th>許可</th><td>GNU AGPL-3.0（v0.90 及更早為 PolyForm Noncommercial 1.0.0）；版權與必要聲明見 <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/NOTICE" target="_blank" rel="noopener">NOTICE</a>，第三方元件許可見 <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/THIRD_PARTY_NOTICES.md" target="_blank" rel="noopener">THIRD_PARTY_NOTICES.md</a></td></tr>
         </table>
       </div>
@@ -740,7 +745,10 @@
       <details class="rv"><summary>誤刪了 BOM 版本或終端怎麼辦？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>BOM 保留完整版本歷史，可回滾到任意已發布版本；回滾會生成一個新的已發布版本而不是覆蓋歷史。終端註銷後支援撤銷恢復。破壞性操作在控制台都帶撤銷入口。</p></div></details>
       <details class="rv"><summary>支援哪些終端硬體？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>安裝器自動識別 amd64、arm64 與 armhf，覆蓋 x86 小主機、樹莓派 4/5（64 位）與樹莓派 2/3（32 位）。管理版 Agent 僅依賴標準庫，deb 由內置 debpack 生成，不需要目標機上有構建工具。</p></div></details>
       <details class="rv"><summary>音訊播放是真實的嗎？管理版和音訊版有什麼區別？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>真實。管理版純 Go（<code>CGO_ENABLED=0</code>），ALSA 輸出為占位，適用於無音訊硬體的編排場景；音訊版經 CGO + libFLAC 解碼、終端 ALSA 位元完美出聲，走自有 ZAT 協議推流。音訊包覆蓋 amd64、arm64 與 armhf；原生 amd64/arm64 任務執行 ALSA <code>null</code> 迴環和 FLAC 解碼往返，armhf 進行交叉構建與包校驗。v1.08 結果以發布自動驗證記錄為準。兩版引擎名、配置與 systemd 單元一致，可互相替換。</p></div></details>
-      <details class="rv"><summary>媒體庫怎麼接入？支援哪些音訊格式？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>Linux 伺服器端用內核 <code>mount.cifs</code> 掛載 SMB/CIFS 共享（需 <code>cifs-utils</code>），掃描媒體庫並按文件頭識別音訊格式（WAV / FLAC 等），入庫為可播放曲目。播放時伺服器端解碼並經 ZAT 推流到已授權終端，終端 ALSA 輸出。掛載憑據寫入受限文件，絕不出現在命令行或 API 響應裏。</p></div></details>
+      <details class="rv"><summary>媒體庫怎麼接入？支援哪些音訊格式？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>音樂來源有四種掛載類型：伺服器端本地目錄、SMB/CIFS 共用區（Linux 用核心 <code>mount.cifs</code>，需 <code>cifs-utils</code>；Windows 走系統 SMB/UNC；fstab 已掛載的目錄會被採納）、WebDAV 與百度網盤（OAuth2 授權後只索引掛載目錄範圍）。U 盤插入後由隨包 udev 規則觸發唯讀掛載，在曲庫產生「待確認」卡片，一鍵採納或忽略。格式方面：FLAC 與 16/24-bit 整數 PCM WAV 由伺服器端原生解碼（Linux 音訊版走 libFLAC）；DSF/DFF 以 DoP 打包輸出，立體聲、上限約 DSD256，超過則自動轉 PCM，原生 DSD 與 DST 未實作；外掛 <code>.cue</code> 把整軌 WAV/FLAC 鏡像切成虛擬分軌；DTS-in-WAV 環繞碟經 ffmpeg 降混立體聲並限幅；MQA / MQA-CD 只做識別與位元完美直通，展開在 DAC 完成。MP3/AAC/ALAC/OGG/OPUS 會編目與識別但不做伺服器端解碼，唯一例外是 DLNA 渲染器宣告支援時原檔直透、由裝置自行解碼。掛載憑證寫入受限檔案，絕不出現在命令列或 API 回應裡。</p></div></details>
+      <details class="rv"><summary>除自有協議外還能推給哪些裝置？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>三條通路：自研 ZAT 推流到 Linux / Android / Windows 終端，走 TLS 與 SPKI 指紋釘選，斷線 30 秒內重連從斷點續播，轉移播放保留同步握手；DLNA 由伺服器端作控制點驅動區域網路渲染器（發現 → 取能力 → <code>SetAVTransportURI</code> 拉流），渲染器宣告支援的格式原檔直透、由裝置自解碼；AirPlay 經 <code>cliairplay</code> sidecar 推送（僅 Linux 伺服器端），RAOP 與 AirPlay 2 雙識別、支援 HomeKit PIN 配對與設密碼的喇叭，固定 44.1 kHz / 16-bit 立體聲、一次只推一臺。網路播放裝置預設未啟用，需操作者逐臺開啟；對外沒有可直連播放的 HTTP 音訊流端點。</p></div></details>
+      <details class="rv"><summary>能在不同房間聽不同的歌嗎？支援跨終端同步嗎？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>可以同時對不同房間放不同內容：每臺播放裝置（終端、DLNA 渲染器、AirPlay 喇叭、伺服器端本機輸出）都有自己的佇列、播放模式、音量與等化，共用同一份曲庫、收藏與聆聽統計，空閒裝置入佇列即播。伺服器端不做跨終端時鐘同步，因此本產品不是「同步多房間」系統；需要全屋同一音場的場景請選用帶同步能力的喇叭方案。</p></div></details>
+      <details class="rv"><summary>介面支援哪些語言？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>簡體中文、繁體中文與英文三語貫穿 Web 控制台、PWA、Linux 終端本機控制台與 Android 終端，官網同樣三語對照。伺服器端只回語意化錯誤碼，由前端詞條表在地化；缺譯與死鍵由零依賴稽核腳本在 CI 攔截。控制台另提供 PWA 離線外殼（快照與回滾）並遵循系統的「減少動態效果」偏好。</p></div></details>
     </div>
   </div>
 </section>
