@@ -380,6 +380,14 @@ func main() {
 	}
 	go lib.AutoScanLoop(ctx)
 
+	// Scratch janitor for the cloud sources' tag-reading temp files. Every
+	// materialisation removes its own tags-* file on all paths, so this is only
+	// the backstop for residue whose writer is gone — a crashed or power-cycled
+	// server, like the 2026-12 Baidu read hang that left a tags-*.mp4 past 1 GiB
+	// on disk. Its age thresholds sit far above every in-flight read timeout, so
+	// a live download is never collected mid-copy.
+	go lib.StartScratchJanitor(ctx)
+
 	// USB volume monitoring: watches for removable drives and auto-registers them
 	// as music sources. The watcher is platform-specific (udev on Linux, volume
 	// enumeration on Windows). A nil watcher means the platform doesn't support

@@ -225,8 +225,8 @@ type Service struct {
 	// track join, GetTrack/GetMount on the play path — go through reader() so a
 	// whole-library aggregation can no longer park a play request behind the
 	// single write connection. Everything that writes stays on db.
-	rdb    *sql.DB
-	mounts mount.Backend
+	rdb       *sql.DB
+	mounts    mount.Backend
 	mountRoot string
 	art       *coverStore
 	// Remote WebDAV sources: where their credentials are sealed, where their
@@ -238,6 +238,10 @@ type Service struct {
 	webdavConcurrency int
 	boxMu             sync.Mutex
 	credBox           *secretbox.Box
+	// scratchJanitorOnce makes StartScratchJanitor idempotent per Service: the
+	// server wires the sweeper once at boot, so a second call (a test, a future
+	// embedder) cannot start a duplicate janitor over the same scratch dirs.
+	scratchJanitorOnce sync.Once
 	// keepCoverBlob mirrors new art into the legacy covers.data column while an
 	// older database still has it, so a failed offload migration stays revertible.
 	keepCoverBlob bool

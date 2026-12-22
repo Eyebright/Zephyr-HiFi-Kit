@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -90,35 +89,24 @@ func (s *Service) CleanupStaleRemoteScratch(maxAge time.Duration) (int, error) {
 // scratchJanitorEvery until ctx is cancelled. It returns immediately; the
 // sweeps are best-effort and log nothing by design (residue cleanup failing
 // must never affect indexing).
+//
+// The start is idempotent per Service: cmd/hifihub-server wires it once at boot
+// with the server context, and any later call is a no-op rather than a second
+// sweeper racing the first over the same directories.
 func (s *Service) StartScratchJanitor(ctx context.Context) {
-	go func() {
-		_, _ = s.CleanupStaleRemoteScratch(scratchStartupMaxAge)
-		ticker := time.NewTicker(scratchJanitorEvery)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				_, _ = s.CleanupStaleRemoteScratch(scratchJanitorMaxAge)
+	s.scratchJanitorOnce.Do(func() {
+		go func() {
+			_, _ = s.CleanupStaleRemoteScratch(scratchStartupMaxAge)
+			ticker := time.NewTicker(scratchJanitorEvery)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					_, _ = s.CleanupStaleRemoteScratch(scratchJanitorMaxAge)
+				}
 			}
-		}
-	}()
-}
-
-// scratchJanitorOnce guards the lazy start below. The server runs exactly one
-// library Service, so one janitor per process is the right granularity, and it
-// keeps cmd/hifihub-server/main.go — which this change is not allowed to touch —
-// out of the picture.
-var scratchJanitorOnce sync.Once
-
-// ensureScratchJanitor lazily starts the sweeper the first time a remote file is
-// materialised in this process. Wiring StartScratchJanitor into server startup
-// would need a main.go change; hooking the first materialisation achieves the
-// same guarantee (residue never outlives the process by more than one sweep
-// interval) from inside the scan path itself.
-func (s *Service) ensureScratchJanitor() {
-	scratchJanitorOnce.Do(func() {
-		s.StartScratchJanitor(context.Background())
+		}()
 	})
 }
