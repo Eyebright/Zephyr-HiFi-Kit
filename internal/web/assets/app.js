@@ -4895,6 +4895,17 @@ const PLY = { deviceKey: "", nodeId: "", dragging: false, volDrag: false, addOpe
 const PLY_FX_FRAME_MS = 33;
 const PLY_FX_POLL_MS = 250;
 const PLY_FX_BANDS = 24;
+// Interpolation between polls: each sample re-anchors a reference that glides
+// across ~1.2 poll periods, and every band chases that reference with an
+// asymmetric (fast attack, slow release) time constant carrying a deterministic
+// per-band spread, so the curve never runs-and-freezes on the poll heartbeat nor
+// moves all 24 bands in lockstep.
+const PLY_FX_TWEEN_MS = 300;
+const PLY_FX_TAU_UP = 140;
+const PLY_FX_TAU_DOWN = 380;
+// Height map gamma, matching the site visualizer's power response: quiet bands
+// settle low and peaks pop.
+const PLY_FX_GAMMA = 1.35;
 function plyFxNeutralBands(count) {
   const n = Math.max(4, Math.floor(Number(count) || PLY_FX_BANDS));
   const out = new Array(n);
@@ -4930,6 +4941,7 @@ function plyFxClearSpectrum(fx) {
   if (!fx) return;
   fx.identity = ""; fx.hasData = false; fx.playing = false; fx.paused = false;
   fx.target = null; fx.level = 0; fx.seq = 0;
+  fx.targetFrom = null; fx.targetRef = null; fx.targetAt = 0;
   fx.shown = plyFxNeutralBands(fx.bandCount || PLY_FX_BANDS);
   if (!fx.motion) plyFxDraw(fx, 0);
 }
@@ -4951,6 +4963,14 @@ function plyFxApplySpectrum(fx, data) {
   fx.target = bands;
   if (changed || !Array.isArray(fx.shown) || fx.shown.length !== bands.length) {
     fx.shown = bands.slice();
+    fx.targetFrom = null;
+  } else if (fx.motion && fx.playing) {
+    // A track's ongoing samples re-anchor the moving reference on wherever the
+    // curves actually are: the new poll stays the destination, but the frames
+    // glide to it across the poll gap instead of chasing a teleported step.
+    fx.targetFrom = fx.shown.slice();
+    fx.targetAt = fx.lastT || (typeof performance === "object" && performance.now ? performance.now() : 0);
+    fx.targetRef = null;
   }
   if (!fx.motion) {
     fx.shown = bands.slice();
@@ -5036,8 +5056,24 @@ function plyFxDraw(fx, t) {
   const now = Number(t) || 0;
   const dt = now && fx.lastT ? clamp(now - fx.lastT, 1, 200) : 0;
   if (dt > 0 && fx.motion && fx.playing) {
-    const k = 1 - Math.exp(-dt / 90);
-    for (let i = 0; i < fx.shown.length; i++) fx.shown[i] += (target[i] - fx.shown[i]) * k;
+    // Chase the gliding reference, not the raw sample; with no re-anchored
+    // reference yet (first painted frame) the raw target is the destination.
+    let ref = target;
+    if (Array.isArray(fx.targetFrom) && fx.targetFrom.length === fx.shown.length) {
+      const el = clamp((now - fx.targetAt) / PLY_FX_TWEEN_MS, 0, 1);
+      const u = (1 - Math.cos(el * Math.PI)) / 2;
+      if (!Array.isArray(fx.targetRef) || fx.targetRef.length !== fx.shown.length) fx.targetRef = new Array(fx.shown.length);
+      for (let i = 0; i < fx.shown.length; i++) fx.targetRef[i] = fx.targetFrom[i] + (target[i] - fx.targetFrom[i]) * u;
+      ref = fx.targetRef;
+    }
+    // Asymmetric attack/release plus a deterministic per-band spread: bands
+    // rise quickly and settle slowly, and none of them start or stop together.
+    for (let i = 0; i < fx.shown.length; i++) {
+      const diff = ref[i] - fx.shown[i];
+      const spread = 0.75 + 0.5 * (((i * 7919 + 17) % 100) / 100);
+      const tau = (diff >= 0 ? PLY_FX_TAU_UP : PLY_FX_TAU_DOWN) * spread;
+      fx.shown[i] += diff * (1 - Math.exp(-dt / tau));
+    }
   } else if (!fx.motion || !fx.playing) {
     for (let i = 0; i < fx.shown.length; i++) fx.shown[i] = target[i];
   }
@@ -5057,7 +5093,13 @@ function plyFxDraw(fx, t) {
     const pts = [];
     for (let x = 0; x <= w; x += step) {
       const f = x / w;
-      const v = plyFxBandAt(fx, clamp(f + shift, 0, 1));
+      const pos = clamp(f + shift, 0, 1);
+      let v = plyFxBandAt(fx, pos);
+      // Gamma compresses the quiet floor and lets peaks pop (site visualizer
+      // mapping); the slow travelling sine is ambience between samples, never
+      // the motion itself.
+      v = Math.pow(v < 0 ? 0 : v > 1 ? 1 : v, PLY_FX_GAMMA);
+      if (now && fx.playing && fx.motion) v += 0.014 * Math.sin(now * 0.00062 + pos * 12.9);
       pts.push([x, clamp(baseY - amp * v * gain * breathe, h * 0.08, h * 0.92)]);
     }
     return pts;
@@ -5127,7 +5169,8 @@ function plyFxStart(target) {
     palette: plyFxPalette(cv), strokes: [], fill: null, grid: "",
     resizeObs: null, onResize: null, mq: null, onMotion: null, motion: true,
     bandCount: PLY_FX_BANDS, identity: "", hasData: false, playing: false, paused: false,
-    level: 0, seq: 0, target: null, shown: plyFxNeutralBands(PLY_FX_BANDS), lastT: 0
+    level: 0, seq: 0, target: null, shown: plyFxNeutralBands(PLY_FX_BANDS), lastT: 0,
+    targetFrom: null, targetRef: null, targetAt: 0
   };
   fx.frame = ts => {
     if (PLY.fx !== fx) return;
