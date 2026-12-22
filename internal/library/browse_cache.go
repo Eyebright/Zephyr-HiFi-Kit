@@ -47,9 +47,16 @@ func (s *Service) Browse(query BrowseQuery) (BrowsePage, error) {
 		return page, err
 	}
 	gen := s.LibraryGeneration()
+	stats := s.StatsGeneration()
 	key := browseKey(q)
 	if folderCacheable(q) {
-		if cached, ok := s.loadBrowseSnapshot(key, gen); ok {
+		if cached, statsFresh, ok := s.loadBrowseSnapshot(key, gen, stats); ok {
+			if !statsFresh {
+				// The tree this page lists is still exact; only the play badges it
+				// carries lag one stats bump behind. Serving now and refreshing in
+				// the background is what keeps the click after a play fast.
+				s.scheduleSnapshotRefresh(key, q)
+			}
 			return cached, nil
 		}
 	}
@@ -76,7 +83,7 @@ func (s *Service) Browse(query BrowseQuery) (BrowsePage, error) {
 	f.wg.Done()
 
 	if f.err == nil && folderCacheable(q) {
-		s.storeBrowseSnapshot(key, gen, f.page)
+		s.storeBrowseSnapshot(key, gen, s.StatsGeneration(), f.page)
 	}
 	return f.page, f.err
 }
@@ -115,44 +122,79 @@ func browseKey(q BrowseQuery) string {
 	}, "\x00")
 }
 
-// loadBrowseSnapshot reads a persisted folder page, and only trusts it while it was
-// computed under the generation the caller is serving: any library write since
-// then moved the counter, and a row from another boot carries another number.
-func (s *Service) loadBrowseSnapshot(key string, gen int64) (BrowsePage, bool) {
-	var storedGen int64
+// loadBrowseSnapshot reads a persisted folder page. The content generation is a
+// trust boundary — a row computed under another libraryGen can list a tree that no
+// longer exists, so it never answers. The stats generation is not: inside one
+// content generation only play badges moved, and a page that is exact on the tree
+// but one bump stale on counts is what the caller wants served while the
+// background refresh catches up. statsFresh=false is the caller's signal to nudge it.
+func (s *Service) loadBrowseSnapshot(key string, gen, stats int64) (BrowsePage, bool, bool) {
+	var storedGen, storedStats int64
 	var body string
-	err := s.reader().QueryRow(`SELECT gen,body FROM browse_cache WHERE key=?`, key).Scan(&storedGen, &body)
+	err := s.reader().QueryRow(`SELECT gen,stats_gen,body FROM browse_cache WHERE key=?`, key).Scan(&storedGen, &storedStats, &body)
 	if err != nil {
-		if !errors.Is(err, sql.ErrNoRows) && !strings.Contains(err.Error(), "no such table") {
+		if !errors.Is(err, sql.ErrNoRows) && !strings.Contains(err.Error(), "no such column") && !strings.Contains(err.Error(), "no such table") {
 			slog.Debug("browse snapshot read failed", "err", err)
 		}
-		return BrowsePage{}, false
+		return BrowsePage{}, false, false
 	}
 	if storedGen != gen {
-		return BrowsePage{}, false
+		return BrowsePage{}, false, false
 	}
 	var page BrowsePage
 	// Items nil after unmarshal means a body written by a shape this build cannot
 	// read; recomputing is cheaper than reasoning about the difference.
 	if err := json.Unmarshal([]byte(body), &page); err != nil || page.Items == nil || page.Category != "folders" {
-		return BrowsePage{}, false
+		return BrowsePage{}, false, false
 	}
-	return page, true
+	return page, storedStats == stats, true
+}
+
+// scheduleSnapshotRefresh recomputes one folder page in the background and re-parks
+// it under the current generations. At most one refresh runs per key: the folder a
+// user is staring at may collect several plays before it is opened again, and the
+// first refresh that lands already covers all of them. The compute rides the same
+// single SQLite connection as everything else, off the caller's request, which is
+// exactly the trade this makes — the click answers now, the count catches up soon.
+func (s *Service) scheduleSnapshotRefresh(key string, q BrowseQuery) {
+	s.refreshMu.Lock()
+	if s.refreshing == nil {
+		s.refreshing = map[string]bool{}
+	}
+	if s.refreshing[key] {
+		s.refreshMu.Unlock()
+		return
+	}
+	s.refreshing[key] = true
+	s.refreshMu.Unlock()
+	go func() {
+		defer func() {
+			s.refreshMu.Lock()
+			delete(s.refreshing, key)
+			s.refreshMu.Unlock()
+		}()
+		page, err := browseComputeFn(s, q)
+		if err != nil {
+			slog.Debug("browse snapshot refresh failed", "err", err)
+			return
+		}
+		s.storeBrowseSnapshot(key, s.LibraryGeneration(), s.StatsGeneration(), page)
+	}()
 }
 
 // storeBrowseSnapshot persists one folder page. The write is best effort: a
 // database busy beyond the timeout costs the next cold visit its shortcut, not the
 // request. Every write also retires the rows no future read can match — snapshots
-// of earlier generations and anything beyond the small working set of views a user
-// actually navigates — so the table stays bounded without a janitor.
-func (s *Service) storeBrowseSnapshot(key string, gen int64, page BrowsePage) {
+// of earlier content generations and anything beyond the small working set of views
+// a user actually navigates — so the table stays bounded without a janitor.
+func (s *Service) storeBrowseSnapshot(key string, gen, stats int64, page BrowsePage) {
 	body, err := json.Marshal(page)
 	if err != nil {
 		return
 	}
-	if _, err := s.db.Exec(`INSERT INTO browse_cache(key,gen,body,created_at) VALUES(?,?,?,?)
-		ON CONFLICT(key) DO UPDATE SET gen=excluded.gen, body=excluded.body, created_at=excluded.created_at`,
-		key, gen, string(body), time.Now().Unix()); err != nil {
+	if _, err := s.db.Exec(`INSERT INTO browse_cache(key,gen,stats_gen,body,created_at) VALUES(?,?,?,?,?)
+		ON CONFLICT(key) DO UPDATE SET gen=excluded.gen, stats_gen=excluded.stats_gen, body=excluded.body, created_at=excluded.created_at`,
+		key, gen, stats, string(body), time.Now().Unix()); err != nil {
 		slog.Debug("browse snapshot write failed", "err", err)
 		return
 	}

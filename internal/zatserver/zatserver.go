@@ -1504,10 +1504,11 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 		slog.Warn("zat record history", "node", nodeID, "err", historyErr)
 	} else {
 		// A recorded play changes the play_count column every browse page aggregates,
-		// so it moves the library generation like any other browse-content write —
-		// otherwise the durable folder snapshots would serve stale play badges.
+		// but it touches no catalog content: bump the stats generation only, so the
+		// durable folder snapshots and live directory windows survive the play and the
+		// next directory click stays warm.
 		if s.lib != nil {
-			s.lib.BumpLibraryGeneration()
+			s.lib.BumpStatsGeneration()
 		}
 		ps.listening.start(historyID, format.Rate, time.Now())
 		if paused {

@@ -171,3 +171,101 @@ func TestBrowseSnapshotPrunesStaleGenerations(t *testing.T) {
 		t.Fatalf("stale-generation rows left behind: %d", stale)
 	}
 }
+
+// A recorded play is a stats write, not a content write: the folder snapshot keeps
+// answering (the tree did not move), one background refresh carries the badges
+// forward, and repeats of the stale hit cannot stack extra computes onto the key.
+func TestBrowseFolderSnapshotStaleServeThenBackgroundRefresh(t *testing.T) {
+	s, m := browseFixture(t)
+	q := BrowseQuery{Category: "folders", SourceID: m}
+	first := mustBrowse(t, s, q)
+	if first.Total == 0 {
+		t.Fatalf("empty fixture page: %+v", first)
+	}
+	if _, err := s.db.Exec(`INSERT INTO play_history(id,node_id,track_id,started_at) VALUES('h1','n','b',2)`); err != nil {
+		t.Fatal(err)
+	}
+	s.BumpStatsGeneration()
+	var computes atomic.Int64
+	gate := make(chan struct{})
+	orig := browseComputeFn
+	browseComputeFn = func(sv *Service, qq BrowseQuery) (BrowsePage, error) {
+		computes.Add(1)
+		<-gate
+		return orig(sv, qq)
+	}
+	t.Cleanup(func() { browseComputeFn = orig })
+	if stale := mustBrowse(t, s, q); !reflect.DeepEqual(stale, first) {
+		t.Fatalf("stats bump served a different page than the snapshot: %+v vs %+v", stale, first)
+	}
+	for i := 0; i < 4; i++ {
+		mustBrowse(t, s, q)
+	}
+	if got := computes.Load(); got > 1 {
+		t.Fatalf("stats bump stacked %d refresh computes for one key", got)
+	}
+	close(gate)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var stats int64
+		nq, err := normalizeBrowse(q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.db.QueryRow(`SELECT stats_gen FROM browse_cache WHERE key=?`, browseKey(nq)).Scan(&stats); err != nil {
+			t.Fatal(err)
+		}
+		if stats == s.StatsGeneration() {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("background refresh never landed (stats_gen %d, want %d)", stats, s.StatsGeneration())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	breakBrowse(t, errors.New("refreshed snapshot must answer without a compute"))
+	refreshed := mustBrowse(t, s, q)
+	var plays int64
+	for _, item := range refreshed.Items {
+		plays += item.PlayCount
+	}
+	if plays != 1 || reflect.DeepEqual(refreshed, first) {
+		t.Fatalf("badges after refresh: plays=%d page=%+v", plays, refreshed)
+	}
+}
+
+// The stats generation invalidates nothing durable by itself: no live directory
+// window is dropped and no mirrored content counter moves, which is the whole
+// point of keeping a play off the content path.
+func TestStatsBumpLeavesLiveWindowsAndContentGenAlone(t *testing.T) {
+	s, _ := browseFixture(t)
+	gen := s.LibraryGeneration()
+	liveKey := liveBrowseKey{sourceID: "m1", dir: "x", offset: 0, limit: 100}
+	f := &liveFlight{done: true, at: time.Now()}
+	f.wg.Add(1)
+	f.wg.Done()
+	s.liveMu.Lock()
+	if s.liveCache == nil {
+		s.liveCache = map[liveBrowseKey]*liveFlight{}
+	}
+	s.liveCache[liveKey] = f
+	s.liveMu.Unlock()
+	s.BumpStatsGeneration()
+	if s.LibraryGeneration() != gen {
+		t.Fatalf("stats bump moved the content generation: %d vs %d", s.LibraryGeneration(), gen)
+	}
+	s.liveMu.Lock()
+	kept := s.liveCache[liveKey]
+	s.liveMu.Unlock()
+	if kept != f {
+		t.Fatal("stats bump cleared the live directory windows")
+	}
+	// The content bump still does both, as before.
+	s.BumpLibraryGeneration()
+	s.liveMu.Lock()
+	_, present := s.liveCache[liveKey]
+	s.liveMu.Unlock()
+	if present || s.LibraryGeneration() == gen {
+		t.Fatalf("content bump lost its invalidation: live=%v gen=%d vs %d", present, s.LibraryGeneration(), gen)
+	}
+}

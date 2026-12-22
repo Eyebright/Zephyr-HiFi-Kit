@@ -255,6 +255,11 @@ func (s *Store) additiveMigrate() error {
 		// A row written before the column existed defaults to off, which is exactly the
 		// command-line shape that release built, so the upgrade itself changes nothing.
 		{"airplay_speakers", "compat", "INTEGER NOT NULL DEFAULT 0"},
+		// browse_cache: stats_gen records the play-statistics generation a snapshot was
+		// computed under. Content (libraryGen) must still match exactly for the row to
+		// be trusted at all; a stats-only difference serves the page and triggers one
+		// background refresh, so a recorded play no longer retires the folder snapshot.
+		{"browse_cache", "stats_gen", "INTEGER NOT NULL DEFAULT 0"},
 	}
 	for _, c := range cols {
 		if err := s.addColumnIfMissing(c.table, c.name, c.decl); err != nil {

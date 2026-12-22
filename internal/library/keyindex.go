@@ -99,6 +99,21 @@ func (s *Service) BumpLibraryGeneration() {
 	s.clearLiveCache()
 }
 
+// BumpStatsGeneration records that play-derived numbers changed: one more play on
+// a track, and the badges and plays ordering every page aggregates move with it.
+// Only the in-memory counter runs here. A play is not a catalog write, and taking
+// the content path for it — clearing the live directory windows, retiring the
+// durable folder snapshots, forcing the mirrored generation up the single SQLite
+// connection — is what made the click after every play cold. Readers that cannot
+// afford to lag (the console's 30-second response cache, so a history list shows
+// its newest row) key on this counter; the caches a play may briefly serve stale
+// refresh themselves in the background instead.
+func (s *Service) BumpStatsGeneration() { s.statsGen.Add(1) }
+
+// StatsGeneration is the invalidation token for play-derived numbers. Like the
+// library generation it only moves forward.
+func (s *Service) StatsGeneration() int64 { return s.statsGen.Load() }
+
 // persistGenerationAsync wakes the generation persister without ever blocking the
 // writer: a pending wake already means "flush whatever the counter says by then".
 func (s *Service) persistGenerationAsync() {

@@ -348,9 +348,10 @@ func (s *Server) installDLNAPlay(e *endpoint, ps *playState, ds *dlnaSession, pa
 		historyID, e.nodeID, ps.deviceKey, ds.track.ID, now, ds.track.Title, ds.track.Artist, ds.track.Album, ds.track.Genre, ds.track.CoverHash); err != nil {
 		slog.Warn("dlna record history", "node", e.nodeID, "err", err)
 	} else {
-		// Same play-badge invalidation as the ZAT path's history write.
+		// Same stats-only invalidation as the ZAT path's history write: badges and the
+		// history list move, the browse caches a play cannot make wrong stay served.
 		if s.lib != nil {
-			s.lib.BumpLibraryGeneration()
+			s.lib.BumpStatsGeneration()
 		}
 		ps.listening.start(historyID, ds.rate, time.Now())
 		if paused {

@@ -292,6 +292,19 @@ type Service struct {
 	// database connection. Guarded by browseMu.
 	browseMu      sync.Mutex
 	browseFlights map[string]*browseFlight
+	// statsGen counts the writes that only change play-derived numbers — a recorded
+	// play moves the badges and the plays sort, nothing else. It is deliberately not
+	// libraryGen: a play must not empty the live directory windows and the durable
+	// folder snapshots, because that is what turned every playback into the next
+	// directory click paying a cold whole-library pass. The console's response cache
+	// keys on it, so badges update on the next request, while a stale snapshot is
+	// served until one background refresh per key lands (see browse_cache.go).
+	// In-memory only: after a restart nothing was cached in the first place.
+	statsGen atomic.Int64
+	// refreshing guards the single background snapshot refresh per browse key, so a
+	// burst of plays cannot stack recomputations of the same folder page.
+	refreshMu  sync.Mutex
+	refreshing map[string]bool
 	// liveCache holds the short-TTL directory windows and in-flight coalescing of
 	// LiveBrowse (folder browsing straight off the cloud source, decoupled from
 	// the scan). Guarded by liveMu; cleared wholesale when the library generation
