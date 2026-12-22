@@ -296,12 +296,18 @@ function tcAirPlayBadges(r) {
   return bits;
 }
 // The pairing controls sit on the row because they belong to one speaker: a passcode is typed at the
-// receiver and a PIN is read off it, so the device has to be named in the control.
+// receiver and a PIN is read off it, so the device has to be named in the control. They are offered
+// only where the receiver is the kind that demands them — an AirPlay 2 speaker needs its HomeKit
+// credential, a legacy receiver with pw=1 needs its passcode — because a plain legacy speaker (an
+// SR11-class RAOP box) has no pairing to make, and a button that can never succeed is a dead end.
+// The unpair button is deliberately not gated: it stays on a row that still holds a stored
+// credential or password so the operator can clear one.
 function tcAirPlayActions(r, locked) {
   if (r.kind !== "airplay") return "";
   const id = esc(r.id);
-  const pair = `<button class="btn ghost sm" data-act="tc-airplay-pair" data-id="${id}" ${locked ? "disabled" : ""}>${esc(tcT(r.has_credential ? "tcAirPlayRepair" : "tcAirPlayPair"))}</button>`;
-  const pass = `<button class="btn ghost sm" data-act="tc-airplay-password" data-id="${id}" ${locked ? "disabled" : ""}>${esc(tcT("tcAirPlayPassword"))}</button>`;
+  const credUi = r.airplay2 || r.secured;
+  const pair = credUi ? `<button class="btn ghost sm" data-act="tc-airplay-pair" data-id="${id}" ${locked ? "disabled" : ""}>${esc(tcT(r.has_credential ? "tcAirPlayRepair" : "tcAirPlayPair"))}</button>` : "";
+  const pass = credUi ? `<button class="btn ghost sm" data-act="tc-airplay-password" data-id="${id}" ${locked ? "disabled" : ""}>${esc(tcT("tcAirPlayPassword"))}</button>` : "";
   // One click flips the stored choice; the badge above says which side it landed on, so the
   // button keeps a single label instead of pretending to know the next state. A native
   // AirPlay 2 speaker has no legacy handshake to rescue, so the switch is not offered there —

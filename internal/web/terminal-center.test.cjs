@@ -1633,6 +1633,23 @@ test("an AirPlay row is written through the AirPlay routes", async () => {
   assert.deepEqual(h.calls.filter(c => c.method === "DELETE").map(c => c.route), ["/airplay/devices/" + encodeURIComponent("airplay:001122334466")], "removal follows the row's kind, not the id the click carried");
 });
 
+test("pairing and passcode controls sit only on the speakers that require them", async () => {
+  const h = await networkHarness([
+    networkDeviceRow({ kind: "airplay", node_id: "a1", hw: "airplay", device_key: "a1::airplay", id: "airplay:sr11", name: "客厅SR11" }),
+    networkDeviceRow({ kind: "airplay", node_id: "a2", hw: "airplay", device_key: "a2::airplay", id: "airplay:pod", name: "阳台HomePod", airplay2: true }),
+    networkDeviceRow({ kind: "airplay", node_id: "a3", hw: "airplay", device_key: "a3::airplay", id: "airplay:tv", name: "书房AppleTV", secured: true })
+  ], []);
+  const rows = {};
+  for (const seg of h.elements.get("#tc-network").innerHTML.split('<div class="tc-discovery-row">').slice(1)) {
+    if (seg.includes("客厅SR11")) rows.plain = seg;
+    else if (seg.includes("阳台HomePod")) rows.ap2 = seg;
+    else if (seg.includes("书房AppleTV")) rows.pw = seg;
+  }
+  assert.doesNotMatch(rows.plain, /data-act="tc-airplay-pair"|data-act="tc-airplay-password"|需要密码/, "a plain legacy speaker has no pairing to make and no passcode to type, so its row offers neither control nor warning");
+  assert.match(rows.ap2, /data-act="tc-airplay-pair"/, "an AirPlay 2 speaker keeps its HomeKit pairing");
+  assert.match(rows.pw, /data-act="tc-airplay-password"/, "a pw=1 receiver keeps its passcode box and its warning badge");
+});
+
 test("removing a network output confirms first, names the device, then reloads the workspace", async () => {
   const h = await networkHarness([networkDeviceRow()], []);
   h.run("window.dialogs=[]; confirmDlg=async o => { window.dialogs.push(o); return false; };");
