@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"hifihub/server/internal/media"
+
 	"github.com/google/uuid"
 )
 
@@ -35,6 +37,17 @@ const (
 	liveIndexMaxDepth       = 16
 	liveIndexListWindow     = 1000
 )
+
+// liveIndexFileTimeout bounds ONE candidate file's Stat + describeRemote, the two
+// calls that touch the network per file. On-demand indexing is user-facing: a
+// listener tapped play and is waiting, so a single file that stalls on a dead dlink
+// or a never-draining socket must fail on its own (a per-item error) rather than
+// hold the batch — and the per-source scan lock — hostage. 2 minutes is generous for
+// a stat + a 64 KiB head probe + Range tag reads, and it dominates the materialise
+// timeout (remoteMaterializeTimeout) that describeRemote may nest inside it, so an
+// Ogg/MP4 that must still be downloaded is capped here too. A variable so tests can
+// shrink it and drive the timeout path without a two-minute wait.
+var liveIndexFileTimeout = 2 * time.Minute
 
 // ErrLiveIndexUnsupported marks a source kind that cannot index live entries
 // on demand. The API layer maps it to 400 live_index_unsupported.
@@ -351,23 +364,14 @@ func (s *Service) IndexLiveTracks(ctx context.Context, sourceID string, paths, d
 			appendTrack(c.view, existing)
 			continue
 		}
-		entry := c.entry
-		if c.stat {
-			entry = RemoteEntry{Path: c.full, Name: path.Base(c.full)}
-			if st, serr := client.Stat(ctx, c.full); serr == nil {
-				if st.IsDir {
-					reply.Failed++
-					reply.Items = append(reply.Items, LiveIndexItem{
-						Value: c.view, Name: path.Base(c.full), Error: "该路径是文件夹",
-					})
-					continue
-				}
-				entry.Size, entry.Mtime = st.Size, st.Mtime
-			} else if ctx.Err() != nil {
-				return reply, ctx.Err()
-			}
+		pr, tags, entry, isDir, err := s.describeLiveCandidate(ctx, client, root, c, m.TextEncoding)
+		if isDir {
+			reply.Failed++
+			reply.Items = append(reply.Items, LiveIndexItem{
+				Value: c.view, Name: path.Base(c.full), Error: "该路径是文件夹",
+			})
+			continue
 		}
-		pr, tags, err := s.describeRemote(ctx, client, root, c.full, entry, m.TextEncoding)
 		if err != nil {
 			if ctx.Err() != nil {
 				return reply, ctx.Err()
@@ -418,6 +422,52 @@ func (s *Service) IndexLiveTracks(ctx context.Context, sourceID string, paths, d
 		appendTrack(c.view, stored)
 	}
 	return reply, nil
+}
+
+// errLiveIndexTimeout is the per-item error a file earns when it exhausts its
+// own liveIndexFileTimeout budget while the batch context is still alive. It is
+// a distinct message because the fix differs from an upstream refusal: the file
+// may well be readable, just not within the on-demand wait.
+var errLiveIndexTimeout = errors.New("读取超时，请稍后重试或改用扫描入库")
+
+// describeLiveCandidate runs the two network calls one candidate file needs —
+// Stat (only for an explicit path selection, whose size/mtime are unknown) and
+// describeRemote — under a per-file timeout so one stalled file cannot hold the
+// batch or the per-source scan lock. It reports isDir separately because that is
+// not a failure but a wrong-kind selection the caller words on its own.
+//
+// The parent ctx is checked distinctly from the file budget: a cancelled parent
+// is returned verbatim so the caller aborts the whole batch, while a file that
+// merely ran out of its own time becomes errLiveIndexTimeout and lets the rest
+// of the selection proceed.
+func (s *Service) describeLiveCandidate(ctx context.Context, client RemoteClient, root string, c liveIndexCandidate, encoding string) (media.ProbeResult, media.Tags, RemoteEntry, bool, error) {
+	entry := c.entry
+	fileCtx, cancelFile := context.WithTimeout(ctx, liveIndexFileTimeout)
+	defer cancelFile()
+
+	if c.stat {
+		entry = RemoteEntry{Path: c.full, Name: path.Base(c.full)}
+		st, serr := client.Stat(fileCtx, c.full)
+		switch {
+		case serr == nil && st.IsDir:
+			return media.ProbeResult{}, media.Tags{}, entry, true, nil
+		case serr == nil:
+			entry.Size, entry.Mtime = st.Size, st.Mtime
+		case ctx.Err() != nil:
+			// The batch itself is being torn down; not a per-file failure.
+			return media.ProbeResult{}, media.Tags{}, entry, false, ctx.Err()
+		}
+		// A stat error with the parent still alive is not fatal: describeRemote's
+		// Open surfaces the real read failure (or succeeds) with the bare entry.
+	}
+	pr, tags, err := s.describeRemote(fileCtx, client, root, c.full, entry, encoding)
+	if err != nil {
+		if fileCtx.Err() == context.DeadlineExceeded && ctx.Err() == nil {
+			err = errLiveIndexTimeout
+		}
+		return media.ProbeResult{}, media.Tags{}, entry, false, err
+	}
+	return pr, tags, entry, false, nil
 }
 
 // commitLiveIndexTrack writes one probed track in its own short transaction so

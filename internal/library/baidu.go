@@ -81,6 +81,14 @@ const (
 // attempt). A variable so tests can shrink it.
 var baiduListRetryDelay = time.Second
 
+// baiduRangeTimeout bounds ONE Range request against the dlink, body read
+// included. A Range window in this codebase is at most a few hundred kilobytes
+// (the stream proxy pulls 256 KiB chunks, the tag materialiser 512 KiB); a link
+// that cannot deliver that in a minute is a link the caller must see fail
+// instead of a scan lock must wait on. Same order as remoteListTimeout (60s),
+// which bounds one list page. A variable so tests can shrink it.
+var baiduRangeTimeout = 60 * time.Second
+
 // oauthToken is the JSON blob stored in the credential column for OAuth sources.
 // Both Baidu and OneDrive share this shape; the refresh token is what survives
 // access-token expiry.
@@ -588,6 +596,9 @@ func (o *baiduClient) Open(ctx context.Context, p string) (RemoteObject, error) 
 		dlink:  link.url,
 		size:   size,
 		http:   o.http,
+		// The object outlives this Open call only inside the caller's own
+		// operation, never across operations (see baiduObject.baseCtx).
+		baseCtx: ctx,
 	}, nil
 }
 
@@ -782,14 +793,44 @@ func (o *baiduClient) Incomplete() bool { return o.incomplete }
 func (o *baiduClient) Close() {}
 
 // baiduObject is an opened Baidu file. It fetches content from the dlink on demand,
-// supporting ReadAt via Range requests and Read via sequential windowing.
+// supporting ReadAt via Range requests and Read as a sequential cursor over ReadAt.
 type baiduObject struct {
 	client *baiduClient
 	fsID   int64
-	mu     sync.Mutex // guards dlink across a refetch-on-expiry
+	mu     sync.Mutex // guards dlink across a refetch-on-expiry, and readOff
 	dlink  string
-	size   int64
-	http   *http.Client
+	// readOff is the sequential-read cursor Read advances. The 2026-12 production
+	// hang was a Read implemented as ReadAt(p, 0): io.Copy never saw progress or
+	// EOF and downloaded the same head window into a scratch file forever.
+	readOff int64
+	size    int64
+	http    *http.Client
+	// baseCtx is the context Open was called with, and the cancellation root of
+	// every Range request this object makes.
+	//
+	// Lifecycle audit (2026-12): a baiduObject never outlives the operation that
+	// opened it. Playback goes through remotestream.Broker.ServeHTTP, which calls
+	// dealer.OpenRemote(r.Context(), ...) — one fresh object per decoder range
+	// request, streamed and Closed inside that same handler; r.Context() dies
+	// exactly when the decoder disconnects, which is when the upstream reads MUST
+	// stop. Scans and live indexing open per-file objects with the scan/request
+	// context and describe the file within the same call, so propagating that
+	// context is what lets a cancelled scan interrupt an in-flight Range at all
+	// (the old http.NewRequest ignored cancellation entirely). Storing the raw
+	// context is therefore correct for every caller; context.WithoutCancel would
+	// only resurrect the hang this object exists to prevent. Each Range request
+	// additionally layers its own baiduRangeTimeout, so a caller context without
+	// a deadline can still not pin a socket open forever.
+	baseCtx context.Context
+}
+
+// base returns the cancellation root for Range requests, tolerating objects
+// built without Open (older tests) by falling back to Background.
+func (o *baiduObject) base() context.Context {
+	if o.baseCtx != nil {
+		return o.baseCtx
+	}
+	return context.Background()
 }
 
 // baiduBadStatus marks a dlink rejection so ReadAt can tell "the link went stale"
@@ -799,12 +840,32 @@ type baiduBadStatus struct{ code int }
 func (e *baiduBadStatus) Error() string { return fmt.Sprintf("baidu: dlink returned %d", e.code) }
 
 func (o *baiduObject) Read(p []byte) (int, error) {
-	// Sequential read: fetch the entire remaining content. For large files this is
-	// wasteful, but the scan pipeline uses ReadAt; Read is for io.Copy fallbacks.
+	// Sequential cursor over ReadAt. The previous body was `return o.ReadAt(p, 0)`,
+	// which never advanced and never returned io.EOF: every io.Copy against a Baidu
+	// object looped forever on the head window. That was the 2026-12 production hang
+	// (scratch tags-*.mp4 grew past 1 GiB while the goroutine sat in io.Copy).
 	if len(p) == 0 {
 		return 0, nil
 	}
-	return o.ReadAt(p, 0)
+	o.mu.Lock()
+	off := o.readOff
+	o.mu.Unlock()
+	if off >= o.size {
+		return 0, io.EOF
+	}
+	// ReadAt fetches at most to size-1 and returns io.EOF once the window reaches the
+	// end, so a read can never run past the object or loop.
+	n, err := o.ReadAt(p, off)
+	if n > 0 {
+		o.mu.Lock()
+		// Advance only from the offset this call read: concurrent Read calls are a
+		// misuse of io.Reader, but the cursor must never rewind or double-count.
+		if o.readOff == off {
+			o.readOff = off + int64(n)
+		}
+		o.mu.Unlock()
+	}
+	return n, err
 }
 
 func (o *baiduObject) ReadAt(p []byte, off int64) (int, error) {
@@ -824,7 +885,9 @@ func (o *baiduObject) ReadAt(p []byte, off int64) (int, error) {
 		// The dlink expired between Open and this read, or the access token was
 		// rotated (Baidu rejects with 404/403): refetch the dlink once and retry.
 		o.client.invalidateDlink(o.fsID)
-		ctx, cancel := context.WithTimeout(context.Background(), remoteListTimeout)
+		// Rooted at the object's base context so a cancelled operation stops the
+		// refetch too; the retry below then rides the same root via tryRange.
+		ctx, cancel := context.WithTimeout(o.base(), remoteListTimeout)
 		link, rerr := o.client.dlinkFor(ctx, o.fsID)
 		cancel()
 		if rerr != nil {
@@ -841,7 +904,14 @@ func (o *baiduObject) ReadAt(p []byte, off int64) (int, error) {
 // tryRange performs one Range request against the current dlink. Baidu only
 // serves the content when the access_token rides along in the query string and
 // the request identifies itself with the pan.baidu.com User-Agent.
+//
+// The request rides the object's base context (cancellation from the operation
+// that opened it) plus a per-request baiduRangeTimeout: the old
+// http.NewRequest bound neither, so a cancelled scan or a stalled CDN socket
+// could not interrupt a read in flight — one leg of the 2026-12 hang.
 func (o *baiduObject) tryRange(p []byte, off, end int64) (int, error) {
+	ctx, cancel := context.WithTimeout(o.base(), baiduRangeTimeout)
+	defer cancel()
 	o.mu.Lock()
 	dlink := o.dlink
 	o.mu.Unlock()
@@ -850,7 +920,7 @@ func (o *baiduObject) tryRange(p []byte, off, end int64) (int, error) {
 		sep = "&"
 	}
 	u := dlink + sep + "access_token=" + url.QueryEscape(o.client.accessToken())
-	req, err := http.NewRequest(http.MethodGet, u, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return 0, err
 	}
