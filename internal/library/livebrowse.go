@@ -284,7 +284,7 @@ func (s *Service) tracksByRelPath(sourceID string, paths []string, out map[strin
 		for _, p := range chunk {
 			args = append(args, p)
 		}
-		rows, err := s.db.Query(`SELECT `+trackCols+` FROM tracks WHERE source_id=? AND rel_path IN (`+marks+`)`, args...)
+		rows, err := s.reader().Query(`SELECT `+trackCols+` FROM tracks WHERE source_id=? AND rel_path IN (`+marks+`)`, args...)
 		if err != nil {
 			return err
 		}

@@ -19,7 +19,7 @@ func (s *Server) loadDeviceDSP(deviceKey string) (dsp.Config, error) {
 	cfg := dsp.DefaultConfig()
 	var enabled int
 	var bands, peq string
-	err := s.db.QueryRow(`SELECT enabled,preset,preamp,bands,mode,peq FROM playback_device_dsp WHERE device_key=?`, deviceKey).
+	err := s.reader().QueryRow(`SELECT enabled,preset,preamp,bands,mode,peq FROM playback_device_dsp WHERE device_key=?`, deviceKey).
 		Scan(&enabled, &cfg.Preset, &cfg.Preamp, &bands, &cfg.Mode, &peq)
 	if errors.Is(err, sql.ErrNoRows) {
 		return cfg, nil

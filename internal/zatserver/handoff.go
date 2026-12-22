@@ -96,7 +96,7 @@ func (s *Server) HandoffPlayback(ctx context.Context, sourceDeviceKey, targetDev
 	paused := sourceStatus.State == "paused"
 	newSessionID := ""
 	if sessionID != "" {
-		newSessionID, err = s.startPlayDevice(ctx, targetNodeID, sourceStatus.TrackID, targetDeviceKey, playbackPositionMS(sourceStatus), paused)
+		newSessionID, err = s.startPlayDeviceSync(ctx, targetNodeID, sourceStatus.TrackID, targetDeviceKey, playbackPositionMS(sourceStatus), paused)
 		if err != nil {
 			return HandoffResult{}, errors.Join(err, s.rollbackHandoff(source, target, ""))
 		}
@@ -211,7 +211,7 @@ func (s *Server) restoreHandoffSession(ctx context.Context, snapshot handoffSnap
 	if current == snapshot.status.SessionID {
 		return nil
 	}
-	_, err := s.startPlayDevice(ctx, snapshot.target.NodeID, snapshot.status.TrackID, snapshot.target.DeviceKey,
+	_, err := s.startPlayDeviceSync(ctx, snapshot.target.NodeID, snapshot.status.TrackID, snapshot.target.DeviceKey,
 		playbackPositionMS(snapshot.status), snapshot.status.State == "paused")
 	return err
 }

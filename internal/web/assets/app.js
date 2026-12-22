@@ -1217,7 +1217,10 @@ const PB = {
   deviceKey: "", nodeId: "", device: null, chosen: false,
   nodes: [], devices: [], registry: [], loaded: false, nodesError: false, devicesError: false, nodesAt: 0, inventoryRevision: 0,
   seq: 0, busy: null, fresh: false, trackID: "", track: null, dragging: false, volDrag: false,
-  seekContext: null, seekPending: 0, volPending: 0, mutePrev: {}, pendingTransport: null
+  seekContext: null, seekPending: 0, volPending: 0, mutePrev: {}, pendingTransport: null,
+  // Last play_error toasted per device: the console toasts a new failure once,
+  // and the bar keeps the hint until the server clears it at the next install.
+  playErrShown: {}
 };
 const DEVICE_EVENTS = { source: null, last: "", timer: 0, busy: false, pending: false };
 function invalidateDeviceInventory() {
@@ -1473,6 +1476,15 @@ function refreshPlayerBar() {
       PB.fresh = !!p;
       const previous = S.play[key];
       S.play[key] = p || (previous ? { ...previous, connected: false, playing: false } : { node_id: id, device_key: key, connected: false, playing: false });
+      // The play request is answered once the session is installed, so a
+      // handshake that fails afterwards (the terminal refuses SETUP, the sound
+      // card vanished) reaches us only through this poll. Toast each new
+      // failure once per device; a later install clears it silently.
+      const playErr = (p && p.play_error) || "";
+      if (playErr !== (PB.playErrShown[key] || "")) {
+        PB.playErrShown[key] = playErr;
+        if (playErr) toast(appT("playFailedToast", { detail: playErr }), "err");
+      }
       // While a row drag owns the order, and until the write it queued is
       // certainly reflected server-side, a poll answer would flash the old order.
       if (!QD.on && !(QD.until && Date.now() < QD.until)) S.nodeQueue[key] = q;
@@ -1506,7 +1518,18 @@ function paintPlayerBar() {
   const album = active ? p.album || (t && t.album) || appT("m128") : "";
   const set = (selector, text) => { const el = $(selector); if (el && el.textContent !== text) el.textContent = text; };
   set("#pb-title", title);
-  set("#pb-sub", active ? artist + " · " + album : appT("m156"));
+  // An idle bar whose last play failed by handshake carries the reason until the
+  // next attempt installs; while playing, the normal subtitle owns the line.
+  const barErr = active ? "" : ((S.play[key] || {}).play_error || PB.playErrShown[key] || "");
+  const sub = $("#pb-sub");
+  if (barErr && sub) {
+    const brief = barErr.length > 42 ? barErr.slice(0, 42) + "…" : barErr;
+    set("#pb-sub", appT("playFailedBar", { detail: brief }));
+    if (sub.title !== barErr) sub.title = barErr;
+  } else {
+    set("#pb-sub", active ? artist + " · " + album : appT("m156"));
+    if (sub && sub.title) sub.title = "";
+  }
   root.classList.toggle("is-playing", !!(active && p.playing));
   const cover = $("#pb-cover"), hash = active ? (t && t.cover_hash) || p.cover_hash : "";
   const sig = JSON.stringify([album, artist, hash]);

@@ -114,10 +114,14 @@ func (c *pageCache) reorder(key string) {
 	}
 }
 
-// libraryKey binds a URI to the generation its payload was read from, so a write to
-// the catalog makes every cached page unreachable in one step.
+// libraryKey binds a URI to the two generations its payload was read from: the
+// content one, so a catalog write makes every cached page unreachable in one step,
+// and the play-stats one, so a recorded play surfaces in badges and the history
+// list on the next request even though it deliberately left the durable folder
+// snapshots and live windows alone.
 func (a *API) libraryKey(r *http.Request) string {
-	return r.URL.RequestURI() + "|" + strconv.FormatInt(a.lib.LibraryGeneration(), 10)
+	return r.URL.RequestURI() + "|" + strconv.FormatInt(a.lib.LibraryGeneration(), 10) +
+		"|" + strconv.FormatInt(a.lib.StatsGeneration(), 10)
 }
 
 // serveCachedLibraryJSON runs build() under the page cache: a hit is written straight

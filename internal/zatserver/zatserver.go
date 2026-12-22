@@ -96,15 +96,15 @@ type PlayStatus struct {
 	// BufferedMS is the server's end-to-end water level — those stages plus what
 	// left this process since the last report — and is the single number the
 	// pacing loop gates on, so a console that wants one figure uses this one.
-	QueueMS    int    `json:"queue_ms,omitempty"`
-	HwMS       int    `json:"hw_ms,omitempty"`
-	BufferedMS int    `json:"buffered_ms"`
-	Underruns  int    `json:"underruns"`
-	Playing    bool   `json:"playing"`
+	QueueMS    int  `json:"queue_ms,omitempty"`
+	HwMS       int  `json:"hw_ms,omitempty"`
+	BufferedMS int  `json:"buffered_ms"`
+	Underruns  int  `json:"underruns"`
+	Playing    bool `json:"playing"`
 	// Seeking is the T4 transient: a seek was requested and no audio has been
 	// pushed past it yet. Reopening a transcoded (DTS/ffmpeg) chain takes
 	// seconds; the badge stops the stale position reading as normal playback.
-	Seeking bool `json:"seeking,omitempty"`
+	Seeking    bool   `json:"seeking,omitempty"`
 	Volume     int    `json:"volume"`
 	ALSADevice string `json:"alsa_device"`
 	PrefDevice string `json:"pref_device"`
@@ -112,6 +112,12 @@ type PlayStatus struct {
 	// output removal and its demotion outcome (or its failure). Empty when the
 	// node has reported no such event.
 	Notice string `json:"notice,omitempty"`
+	// PlayError is why the last play attempt failed before audio could start
+	// (SETUP refused, fallback ladder exhausted, control write lost). The play
+	// POST returns as soon as the session is installed, so a tail failure
+	// reaches the console through this field on the status poll instead of the
+	// HTTP response. Empty once a new play installs or one starts streaming.
+	PlayError string `json:"play_error,omitempty"`
 	// SleepStopAt is the unix deadline of the selected device's timer, 0 when off.
 	SleepStopAt int64            `json:"sleep_stop_at"`
 	Devices     []string         `json:"devices"`
@@ -154,6 +160,10 @@ type Server struct {
 	nodes *node.Service
 	lib   *library.Service
 	db    *sql.DB
+	// rdb is the store's read-only pool: queue loads, DSP lookups and other hot
+	// reads that must not queue behind whichever statement holds the single
+	// writer (a browse aggregation, a scan commit). Writes stay on db.
+	rdb *sql.DB
 
 	ln  net.Listener
 	tls tlsState
@@ -221,8 +231,11 @@ func New(addr string, nodes *node.Service, lib *library.Service, st *store.Store
 }
 
 func newServer(addr string, nodes *node.Service, lib *library.Service, st *store.Store, sinkFactory localaudio.Factory, localAvailable bool) *Server {
-	s := &Server{addr: addr, nodes: nodes, lib: lib, db: st.DB, conns: map[string]*endpoint{}, detectSem: make(chan struct{}, 2),
+	s := &Server{addr: addr, nodes: nodes, lib: lib, db: st.DB, rdb: st.RDB, conns: map[string]*endpoint{}, detectSem: make(chan struct{}, 2),
 		sleepStop: map[string]int64{}, flights: map[string]*playCall{}, advancing: map[string]bool{}, clockSync: newClockSync()}
+	if s.rdb == nil {
+		s.rdb = st.DB
+	}
 	s.clockSync.sendClockSync = s.sendClockSyncToAgent
 	s.loadSleepTimers()
 	if localAvailable {
@@ -249,6 +262,17 @@ func (s *Server) WithLibraryMaintenance(fn func()) {
 	s.libraryGate.Lock()
 	defer s.libraryGate.Unlock()
 	fn()
+}
+
+// reader answers with the store's read-only pool for hot playback reads (queue,
+// device DSP). Falls back to the writer when no pool exists — a Server built on a
+// bare *sql.DB in tests keeps working. Never read through it inside an open
+// transaction on db; uncommitted rows of that transaction stay invisible here.
+func (s *Server) reader() *sql.DB {
+	if s.rdb != nil {
+		return s.rdb
+	}
+	return s.db
 }
 
 // Addr returns the bound listen address (valid after Listen).
@@ -460,6 +484,11 @@ type endpoint struct {
 	// removal report and its demotion outcome). Advisory only; playback never
 	// blocks on it.
 	notice string
+	// playErr is the reason the last play tail that owned this endpoint failed
+	// before sound started. Cleared when a new play installs; never records a
+	// play that lost to a newer request (the winner owns the endpoint). Read by
+	// StatusDevice so the console learns of an asynchronous failure.
+	playErr string
 	// localDetail explains, for the server's own output, why the enumerated
 	// device list is empty or partial. Empty when enumeration is healthy.
 	localDetail string
@@ -512,13 +541,13 @@ type playState struct {
 	// by the pump — it is consulted by the poll that asks the device where it has got to.
 	dlna *dlnaSession
 
-	mu               sync.Mutex
-	paused           bool
-	resumeCh         chan struct{} // closed on resume; replaced on each pause
-	seeking          bool
+	mu       sync.Mutex
+	paused   bool
+	resumeCh chan struct{} // closed on resume; replaced on each pause
+	seeking  bool
 	// seekLive outlives takeSeek: the visible seeking state ends only when the
 	// first post-seek frame is written to the terminal (T4).
-	seekLive bool
+	seekLive         bool
 	seekTo           uint64
 	seekWake         chan struct{} // closed on seek; wakes awaitPlaybackEnd
 	pumpCancel       context.CancelFunc
@@ -977,9 +1006,12 @@ func (e *endpoint) readLoop(ctx context.Context) {
 
 // detectMQABounded scans a file for MQA with a hard deadline. A stuck network
 // read must not block playback forever, so the scan runs detached: the play
-// path waits at most mqaDetectTimeout, and a result that arrives later is still
-// persisted for subsequent plays. The semaphore keeps stalled scans from
-// accumulating worker goroutines and open handles.
+// path waits only mqaDetectTimeout — long enough for a healthy local read, far
+// shorter than one cold network mount — and a result that arrives later is still
+// persisted for subsequent plays by the detached worker. A play that outruns the
+// budget goes out as plain PCM this time and is recognised on the next one.
+// The semaphore keeps stalled scans from accumulating worker goroutines and
+// open handles.
 func (s *Server) detectMQABounded(path, trackID string) (mqa.Result, bool) {
 	select {
 	case s.detectSem <- struct{}{}:
@@ -1012,10 +1044,16 @@ func (s *Server) detectMQABounded(path, trackID string) (mqa.Result, bool) {
 	}
 }
 
-const mqaDetectTimeout = 20 * time.Second
+// mqaDetectTimeout bounds how long the play request waits for the scan at all.
+// It sits on the synchronous half of a play, so it stays in the seconds that an
+// operator feels, not the twenty a dead SMB handle once cost.
+const mqaDetectTimeout = 1500 * time.Millisecond
 
 // StartPlay pushes a library track to a connected terminal. It returns the
-// session id. The stream runs in the background until Stop or EOF.
+// session id once that session is installed on the endpoint; the SETUP
+// handshake, the fallback ladder and the stream pump run in the background and
+// converge through the status poll (a tail failure appears as play_error).
+// The stream runs until Stop or EOF.
 func (s *Server) StartPlay(ctx context.Context, nodeID, trackID string) (string, error) {
 	return s.StartPlayDevice(ctx, nodeID, trackID, "")
 }
@@ -1049,7 +1087,7 @@ func (s *Server) startPlayDevice(ctx context.Context, nodeID, trackID, deviceKey
 
 func (s *Server) startPlayDeviceFull(ctx context.Context, nodeID, trackID, deviceKey string, startMS uint64, paused bool, resumeFallback bool) (string, error) {
 	if startMS != 0 || paused {
-		return s.startPlayDeviceOnce(ctx, nodeID, trackID, deviceKey, startMS, paused, resumeFallback)
+		return s.startPlayDeviceOnce(ctx, nodeID, trackID, deviceKey, startMS, paused, resumeFallback, false)
 	}
 	key := nodeID + "\x00" + deviceKey + "\x00" + trackID
 	s.flightMu.Lock()
@@ -1076,11 +1114,20 @@ func (s *Server) startPlayDeviceFull(ctx context.Context, nodeID, trackID, devic
 		s.flightMu.Unlock()
 		close(call.done)
 	}()
-	call.sessionID, call.err = s.startPlayDeviceOnce(ctx, nodeID, trackID, deviceKey, startMS, paused, resumeFallback)
+	call.sessionID, call.err = s.startPlayDeviceOnce(ctx, nodeID, trackID, deviceKey, startMS, paused, resumeFallback, false)
 	return call.sessionID, call.err
 }
 
-func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, deviceKey string, startMS uint64, paused bool, resumeFallback bool) (sessionID string, err error) {
+// startPlayDeviceSync negotiates with the terminal before it returns, the way
+// the play path used to behave end to end. Handoff needs that contract: the
+// rollback (restore both queues, resume the source) is decided by whether the
+// target's SETUP was accepted, and a status poll arriving later cannot undo a
+// transfer already reported as successful.
+func (s *Server) startPlayDeviceSync(ctx context.Context, nodeID, trackID, deviceKey string, startMS uint64, paused bool) (string, error) {
+	return s.startPlayDeviceOnce(ctx, nodeID, trackID, deviceKey, startMS, paused, false, true)
+}
+
+func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, deviceKey string, startMS uint64, paused bool, resumeFallback bool, awaitTail bool) (sessionID string, err error) {
 	// T8 start-of-play instrumentation: t0 is the moment the server takes the
 	// request. The timeline is only committed once every milestone is seen, so
 	// aborted or superseded plays never enter the histograms.
@@ -1205,9 +1252,10 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 		}
 	}
 
-	// The prior stream is cancelled and awaited further down, in the same
-	// endpoint.playMu section that installs this one. Doing it here, hundreds of
-	// milliseconds earlier, is what let two requests read the same e.play.
+	// The prior stream is cancelled further down, inside the endpoint.playMu
+	// install step, and its teardown is awaited by this session's background tail
+	// before its first SETUP. Doing it here, hundreds of milliseconds earlier, is
+	// what let two requests read the same e.play.
 
 	sessionID = "zat-" + uuid.NewString()
 	playCtx, cancel := context.WithCancel(context.Background())
@@ -1265,26 +1313,32 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 	ps.dop, ps.dsdRate, ps.converted = dop, dsdRate, earlyConverted
 	ps.bitstream = bitstreamTarget
 	// Superseding the previous stream and installing this one is a single step.
-	// Reading e.play, cancelling it, waiting for its STOP frame and replacing it
-	// have to be atomic per endpoint: spread across this function they let two
-	// requests that start together (a tap plus a queue auto-advance, or a burst
-	// from the console) each read the same e.play, so the second replaced it
-	// without cancelling the first. Both then waited for an acknowledgement,
-	// only the last SETUP had a reply route, and the terminal rendered two
-	// sessions' PCM into one DAC — audible as tracks interleaving.
+	// Reading e.play, cancelling it and replacing it have to be atomic per
+	// endpoint: spread across this function they let two requests that start
+	// together (a tap plus a queue auto-advance, or a burst from the console)
+	// each read the same e.play, so the second replaced it without cancelling
+	// the first. Both then waited for an acknowledgement, only the last SETUP
+	// had a reply route, and the terminal rendered two sessions' PCM into one
+	// DAC — audible as tracks interleaving.
 	e.playMu.Lock()
 	old := e.play
+	// A tap that lands after the current session's POST returned but before its
+	// background handshake reached the terminal joins that session instead of
+	// cancelling and restarting the same track: while the endpoint still reads
+	// Ready, the exact same request shape is already being served.
+	if old != nil && startMS == 0 && !paused && old.trackID == trackID && old.deviceKey == target.DeviceKey {
+		e.mu.Lock()
+		preparing := e.state == zat.StateReady && e.play == old
+		e.mu.Unlock()
+		if preparing {
+			e.playMu.Unlock()
+			return old.sessionID, nil
+		}
+	}
 	if old != nil {
 		old.cancel()
 		if e.local != nil {
 			e.local.stop()
-		}
-	}
-	if old != nil {
-		select {
-		case <-old.done:
-		case <-time.After(3 * time.Second):
-			slog.Warn("zat superseded play did not finish in time", "node", nodeID, "session", old.sessionID)
 		}
 	}
 	e.mu.Lock()
@@ -1297,221 +1351,274 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 	if track.MQA || dop {
 		e.volume = 100 // strict sessions force unity gain on the terminal
 	}
+	e.playErr = "" // an earlier tail's failure must not shadow this attempt
 	e.mu.Unlock()
 	e.playMu.Unlock()
 
-	bytesPerMS := format.Rate * format.Channels * format.Format.BytesPerSample() / 1000
-	if e.local != nil {
-		bytesPerMS = 0
-	}
-	e.resetPacing(bytesPerMS)
-	setup := zat.Setup{
-		SessionID: sessionID, TrackID: trackID, Format: format.Format, Rate: format.Rate,
-		Channels: format.Channels, PrebufferMS: defaultPrebufferMS, ALSADevice: device, LockDevice: ps.lockDevice,
-		TotalSamples: dec.TotalSamples(), MQA: track.MQA, DoP: dop, DSDRate: dsdRate,
-	}
-	// abort tears down a play that never reached the stream goroutine; it must
-	// close done so a concurrent StartPlay waiting on us can proceed.
-	abort := func(err error) (string, error) {
-		cancel()
-		dec.Close()
+	// The install above is where the play request ends: this session owns the
+	// endpoint (state Ready) and the caller holds its session id. Everything
+	// that used to keep the POST waiting — the superseded stream's teardown,
+	// the SETUP round trip and its retry, the PCM fallback ladder, the history
+	// write, the opening control burst — runs in the tail below and converges
+	// through the status poll the console already does. The request context is
+	// deliberately not carried across the go: it dies with the response, while
+	// supersede cancellation rides ps.ctx. The tail keeps the synchronous
+	// path's (string, error) contract; launching it normally discards the
+	// result, and a failure instead lands on endpoint.playErr for the status
+	// poll to carry. startPlayDeviceSync is the exception: handoff waits the
+	// tail out and takes the error directly.
+	tailErr := make(chan error, 1)
+	runTail := func() (string, error) {
+		reqCtx := context.Background()
+		// Give the superseded stream its STOP frame on the wire before this
+		// session puts its first SETUP there, bounded so a wedged agent cannot
+		// stall the new play behind the old one forever.
+		if old != nil {
+			select {
+			case <-old.done:
+			case <-time.After(3 * time.Second):
+				slog.Warn("zat superseded play did not finish in time", "node", nodeID, "session", old.sessionID)
+			}
+		}
+
+		bytesPerMS := format.Rate * format.Channels * format.Format.BytesPerSample() / 1000
 		if e.local != nil {
-			e.local.stop()
+			bytesPerMS = 0
 		}
-		e.clearPlay(ps)
-		ps.revokeStream()
-		close(ps.done)
-		return "", err
-	}
-	slog.Info("zat play setup sent", "node", nodeID, "track", trackID, "device", device, "rate", format.Rate)
-	ack, ackErr := s.awaitSetup(e, ps, setup, ctx)
-	slog.Info("zat play setup ack", "node", nodeID, "track", trackID, "ok", ack.OK, "bit_perfect", ack.BitPerfect, "err", ackErr)
-	// A play that a newer request superseded bails here. Falling through to the
-	// PCM fallback would send another SETUP to a terminal the newer request has
-	// already claimed, and report two failures for one event.
-	if ps.ctx.Err() != nil {
-		return abort(errSuperseded)
-	}
-	// A timeout says nothing about what the terminal can do. At a queue boundary it
-	// is still tearing down the previous session, and its own stop/drain/open budget
-	// can overrun this wait; treating the silence as incapability drops DoP (or
-	// resamples PCM) for a track the DAC is perfectly able to play. Put one identical
-	// SETUP on the wire before entering the fallback ladder.
-	if !track.MQA && errors.Is(ackErr, errSetupTimeout) {
-		ack, ackErr = s.awaitSetup(e, ps, setup, ctx)
-		slog.Info("zat play setup retry", "node", nodeID, "track", trackID, "ok", ack.OK, "bit_perfect", ack.BitPerfect, "err", ackErr)
-	}
-	if ackErr == nil && ack.OK && (!(track.MQA || dop) || ack.BitPerfect) {
-		ps.bitPerfect = ack.BitPerfect
-	} else if track.MQA {
-		return abort(setupFailure(ack, ackErr))
-	} else {
-		firstFailure := setupFailure(ack, ackErr)
-		dsdRequested := dop
-		convertToPCM := func(rate int) error {
-			if ps.ctx.Err() != nil {
-				return errSuperseded
-			}
-			wantFormat := selectFormat(format.Format, caps)
-			wantChannels := selectChannels(format.Channels, caps)
-			want := decode.PCMFormat{Format: wantFormat, Rate: rate, Channels: wantChannels}
-			bitstream := decode.IsBitstream(dec)
+		e.resetPacing(bytesPerMS)
+		setup := zat.Setup{
+			SessionID: sessionID, TrackID: trackID, Format: format.Format, Rate: format.Rate,
+			Channels: format.Channels, PrebufferMS: defaultPrebufferMS, ALSADevice: device, LockDevice: ps.lockDevice,
+			TotalSamples: dec.TotalSamples(), MQA: track.MQA, DoP: dop, DSDRate: dsdRate,
+		}
+		// abort tears down a play that never reached the stream goroutine; it must
+		// close done so a concurrent StartPlay waiting on us can proceed. The POST
+		// was answered at the install, so the reason is recorded on the endpoint
+		// rather than returned: the status poll surfaces it as play_error.
+		abort := func(err error) (string, error) {
+			cancel()
 			dec.Close()
-			var nd decode.Decoder
-			var cerr error
-			if bitstream {
-				// Same reason as the capability downgrade above: the generic conversion believes
-				// the disc's own header. A terminal that needs a different *rate* cannot be served
-				// at all, because the cue window and every seek position are disc samples.
-				if rate != format.Rate {
-					return fmt.Errorf("环绕碟按 %d Hz 解码，终端要求的 %d Hz 会移动曲目边界", format.Rate, rate)
-				}
-				nd, cerr = reopenBitstreamSource(sourcePath, track.CueStart, track.CueEnd, want)
-			} else {
-				nd, cerr = openConvertedWindow(sourcePath, wantFormat, rate, wantChannels, track.CueStart, track.CueEnd, track.DurationMS)
-			}
-			if cerr != nil {
-				return cerr
-			}
-			if bitstream {
-				// Only once the new chain exists: a seek must rebuild this contract, and a failed
-				// attempt has to leave the session on whatever path it actually ended up on.
-				ps.bitstream = want
-			}
-			dec = nd
-			format = dec.Format()
-			dop = false
-			ps.format, ps.channels, ps.rate = format.Format, format.Channels, format.Rate
-			ps.totalSamples, ps.dop, ps.converted, ps.bitPerfect = dec.TotalSamples(), false, true, false
-			meta.Rate, meta.Channels, meta.DoP, meta.DSDRate = format.Rate, format.Channels, false, dsdRate
-			if format.Rate > 0 {
-				meta.DurationMS = int(dec.TotalSamples() * 1000 / uint64(format.Rate))
-			}
-			e.mu.Lock()
-			e.meta = meta
-			e.volume = volume
-			e.mu.Unlock()
-			bytesPerMS := format.Rate * format.Channels * format.Format.BytesPerSample() / 1000
 			if e.local != nil {
-				bytesPerMS = 0
+				e.local.stop()
 			}
-			e.resetPacing(bytesPerMS)
-			setup = zat.Setup{
-				SessionID: sessionID, TrackID: trackID, Format: format.Format, Rate: format.Rate,
-				Channels: format.Channels, PrebufferMS: defaultPrebufferMS, ALSADevice: device, LockDevice: ps.lockDevice,
-				TotalSamples: dec.TotalSamples(), MQA: false, DoP: false, DSDRate: dsdRate,
+			e.clearPlay(ps)
+			ps.revokeStream()
+			close(ps.done)
+			// Losing to a newer request is not a fault to display: the winner owns
+			// the endpoint from here, and its own tail reports any real failure.
+			if !errors.Is(err, errSuperseded) {
+				e.mu.Lock()
+				if e.play == nil {
+					e.playErr = err.Error()
+				}
+				e.mu.Unlock()
 			}
-			ack, ackErr = s.awaitSetup(e, ps, setup, ctx)
-			if ackErr != nil || !ack.OK {
-				return setupFailure(ack, ackErr)
+			return "", err
+		}
+		slog.Info("zat play setup sent", "node", nodeID, "track", trackID, "device", device, "rate", format.Rate)
+		ack, ackErr := s.awaitSetup(e, ps, setup, reqCtx)
+		slog.Info("zat play setup ack", "node", nodeID, "track", trackID, "ok", ack.OK, "bit_perfect", ack.BitPerfect, "err", ackErr)
+		// A play that a newer request superseded bails here. Falling through to the
+		// PCM fallback would send another SETUP to a terminal the newer request has
+		// already claimed, and report two failures for one event.
+		if ps.ctx.Err() != nil {
+			return abort(errSuperseded)
+		}
+		// A timeout says nothing about what the terminal can do. At a queue boundary it
+		// is still tearing down the previous session, and its own stop/drain/open budget
+		// can overrun this wait; treating the silence as incapability drops DoP (or
+		// resamples PCM) for a track the DAC is perfectly able to play. Put one identical
+		// SETUP on the wire before entering the fallback ladder.
+		if !track.MQA && errors.Is(ackErr, errSetupTimeout) {
+			ack, ackErr = s.awaitSetup(e, ps, setup, reqCtx)
+			slog.Info("zat play setup retry", "node", nodeID, "track", trackID, "ok", ack.OK, "bit_perfect", ack.BitPerfect, "err", ackErr)
+		}
+		if ackErr == nil && ack.OK && (!(track.MQA || dop) || ack.BitPerfect) {
+			ps.bitPerfect = ack.BitPerfect
+		} else if track.MQA {
+			return abort(setupFailure(ack, ackErr))
+		} else {
+			firstFailure := setupFailure(ack, ackErr)
+			dsdRequested := dop
+			convertToPCM := func(rate int) error {
+				if ps.ctx.Err() != nil {
+					return errSuperseded
+				}
+				wantFormat := selectFormat(format.Format, caps)
+				wantChannels := selectChannels(format.Channels, caps)
+				want := decode.PCMFormat{Format: wantFormat, Rate: rate, Channels: wantChannels}
+				bitstream := decode.IsBitstream(dec)
+				dec.Close()
+				var nd decode.Decoder
+				var cerr error
+				if bitstream {
+					// Same reason as the capability downgrade above: the generic conversion believes
+					// the disc's own header. A terminal that needs a different *rate* cannot be served
+					// at all, because the cue window and every seek position are disc samples.
+					if rate != format.Rate {
+						return fmt.Errorf("环绕碟按 %d Hz 解码，终端要求的 %d Hz 会移动曲目边界", format.Rate, rate)
+					}
+					nd, cerr = reopenBitstreamSource(sourcePath, track.CueStart, track.CueEnd, want)
+				} else {
+					nd, cerr = openConvertedWindow(sourcePath, wantFormat, rate, wantChannels, track.CueStart, track.CueEnd, track.DurationMS)
+				}
+				if cerr != nil {
+					return cerr
+				}
+				if bitstream {
+					// Only once the new chain exists: a seek must rebuild this contract, and a failed
+					// attempt has to leave the session on whatever path it actually ended up on.
+					ps.bitstream = want
+				}
+				dec = nd
+				format = dec.Format()
+				dop = false
+				ps.format, ps.channels, ps.rate = format.Format, format.Channels, format.Rate
+				ps.totalSamples, ps.dop, ps.converted, ps.bitPerfect = dec.TotalSamples(), false, true, false
+				meta.Rate, meta.Channels, meta.DoP, meta.DSDRate = format.Rate, format.Channels, false, dsdRate
+				if format.Rate > 0 {
+					meta.DurationMS = int(dec.TotalSamples() * 1000 / uint64(format.Rate))
+				}
+				e.mu.Lock()
+				e.meta = meta
+				e.volume = volume
+				e.mu.Unlock()
+				bytesPerMS := format.Rate * format.Channels * format.Format.BytesPerSample() / 1000
+				if e.local != nil {
+					bytesPerMS = 0
+				}
+				e.resetPacing(bytesPerMS)
+				setup = zat.Setup{
+					SessionID: sessionID, TrackID: trackID, Format: format.Format, Rate: format.Rate,
+					Channels: format.Channels, PrebufferMS: defaultPrebufferMS, ALSADevice: device, LockDevice: ps.lockDevice,
+					TotalSamples: dec.TotalSamples(), MQA: false, DoP: false, DSDRate: dsdRate,
+				}
+				ack, ackErr = s.awaitSetup(e, ps, setup, reqCtx)
+				if ackErr != nil || !ack.OK {
+					return setupFailure(ack, ackErr)
+				}
+				ps.bitPerfect = false
+				return nil
 			}
-			ps.bitPerfect = false
-			return nil
+
+			tried := map[int]bool{ps.rate: true}
+			currentRate := ps.rate
+			fallbackErr := firstFailure
+			if dop {
+				currentRate = selectRate(format.Rate, caps)
+				tried[currentRate] = true
+				fallbackErr = convertToPCM(currentRate)
+			}
+			for fallbackErr != nil {
+				if errors.Is(fallbackErr, errSuperseded) {
+					break
+				}
+				next, ok := nextLowerRate(caps, currentRate)
+				if !ok || tried[next] {
+					break
+				}
+				tried[next] = true
+				currentRate = next
+				fallbackErr = convertToPCM(next)
+			}
+			if fallbackErr != nil {
+				if errors.Is(fallbackErr, errSuperseded) {
+					return abort(errSuperseded)
+				}
+				return abort(fmt.Errorf("终端 SETUP 失败（%v），服务端 PCM 回退失败：%w", firstFailure, fallbackErr))
+			}
+			// Losing a DSD/DoP session is audible in the worst way (the DAC hears a
+			// different stream), so it must be visible in the log with the reason that
+			// forced the ladder. Plain PCM renegotiation stays at INFO.
+			level := slog.LevelInfo
+			if dsdRequested {
+				level = slog.LevelWarn
+			}
+			slog.Log(reqCtx, level, "zat pcm fallback ready", "node", nodeID, "track", trackID, "rate", ps.rate,
+				"channels", ps.channels, "format", ps.format, "dsd", dsdRequested, "reason", firstFailure)
 		}
 
-		tried := map[int]bool{ps.rate: true}
-		currentRate := ps.rate
-		fallbackErr := firstFailure
-		if dop {
-			currentRate = selectRate(format.Rate, caps)
-			tried[currentRate] = true
-			fallbackErr = convertToPCM(currentRate)
-		}
-		for fallbackErr != nil {
-			if errors.Is(fallbackErr, errSuperseded) {
-				break
+		startSamples := uint64(0)
+		if format.Rate > 0 && startMS > 0 {
+			startSamples = startMS * uint64(format.Rate) / 1000
+			if ps.totalSamples > 0 && startSamples > ps.totalSamples {
+				startSamples = ps.totalSamples
 			}
-			next, ok := nextLowerRate(caps, currentRate)
-			if !ok || tried[next] {
-				break
-			}
-			tried[next] = true
-			currentRate = next
-			fallbackErr = convertToPCM(next)
 		}
-		if fallbackErr != nil {
-			if errors.Is(fallbackErr, errSuperseded) {
-				return abort(errSuperseded)
-			}
-			return abort(fmt.Errorf("终端 SETUP 失败（%v），服务端 PCM 回退失败：%w", firstFailure, fallbackErr))
+		// Last gate before the terminal is told to consume: a PLAY here after we were
+		// superseded would start a second session alongside the newer one.
+		if ps.ctx.Err() != nil {
+			return abort(errSuperseded)
 		}
-		// Losing a DSD/DoP session is audible in the worst way (the DAC hears a
-		// different stream), so it must be visible in the log with the reason that
-		// forced the ladder. Plain PCM renegotiation stays at INFO.
-		level := slog.LevelInfo
-		if dsdRequested {
-			level = slog.LevelWarn
-		}
-		slog.Log(ctx, level, "zat pcm fallback ready", "node", nodeID, "track", trackID, "rate", ps.rate,
-			"channels", ps.channels, "format", ps.format, "dsd", dsdRequested, "reason", firstFailure)
-	}
-
-	startSamples := uint64(0)
-	if format.Rate > 0 && startMS > 0 {
-		startSamples = startMS * uint64(format.Rate) / 1000
-		if ps.totalSamples > 0 && startSamples > ps.totalSamples {
-			startSamples = ps.totalSamples
-		}
-	}
-	// Last gate before the terminal is told to consume: a PLAY here after we were
-	// superseded would start a second session alongside the newer one.
-	if ps.ctx.Err() != nil {
-		return abort(errSuperseded)
-	}
-	if err := e.control(zat.TypePlay, zat.Play{SessionID: sessionID, StartPTS: startSamples}); err != nil {
-		return abort(err)
-	}
-	if paused {
-		if err := e.control(zat.TypePause, zat.Pause{SessionID: sessionID}); err != nil {
+		if err := e.control(zat.TypePlay, zat.Play{SessionID: sessionID, StartPTS: startSamples}); err != nil {
 			return abort(err)
 		}
-	}
-	_ = e.control(zat.TypeTrackMeta, meta)
-	if !(track.MQA || dop) && volume != 100 {
-		if err := e.control(zat.TypeVolume, zat.Volume{SessionID: sessionID, Volume: volume}); err != nil {
-			return abort(err)
+		if paused {
+			if err := e.control(zat.TypePause, zat.Pause{SessionID: sessionID}); err != nil {
+				return abort(err)
+			}
 		}
-	}
+		_ = e.control(zat.TypeTrackMeta, meta)
+		if !(track.MQA || dop) && volume != 100 {
+			if err := e.control(zat.TypeVolume, zat.Volume{SessionID: sessionID, Volume: volume}); err != nil {
+				return abort(err)
+			}
+		}
 
-	now := time.Now().Unix()
-	_, _ = s.db.Exec(`INSERT INTO sessions
+		now := time.Now().Unix()
+		_, _ = s.db.Exec(`INSERT INTO sessions
 		(id,node_id,proto,source_client,state,format,volume,dac_device,device_key,started_at,ended_at)
 		VALUES(?,?,?,?,?,?,?,?,?,?,0)`,
-		sessionID, nodeID, "zat", "library", string(zat.StatePlaying), string(format.Format), 100, device, target.DeviceKey, now)
-	historyID := "h-" + uuid.NewString()
-	_, historyErr := s.db.Exec(`INSERT INTO play_history
+			sessionID, nodeID, "zat", "library", string(zat.StatePlaying), string(format.Format), 100, device, target.DeviceKey, now)
+		historyID := "h-" + uuid.NewString()
+		_, historyErr := s.db.Exec(`INSERT INTO play_history
 		(id,node_id,device_key,track_id,started_at,title,artist,album,genre,cover_hash,measured) VALUES(?,?,?,?,?,?,?,?,?,?,1)`,
-		historyID, nodeID, target.DeviceKey, trackID, now, track.Title, track.Artist, track.Album, track.Genre, track.CoverHash)
-	if historyErr != nil {
-		slog.Warn("zat record history", "node", nodeID, "err", historyErr)
-	} else {
-		// A recorded play changes the play_count column every browse page aggregates,
-		// so it moves the library generation like any other browse-content write —
-		// otherwise the durable folder snapshots would serve stale play badges.
-		if s.lib != nil {
-			s.lib.BumpLibraryGeneration()
+			historyID, nodeID, target.DeviceKey, trackID, now, track.Title, track.Artist, track.Album, track.Genre, track.CoverHash)
+		if historyErr != nil {
+			slog.Warn("zat record history", "node", nodeID, "err", historyErr)
+		} else {
+			// A recorded play changes the play_count column every browse page aggregates,
+			// but it touches no catalog content: bump the stats generation only, so the
+			// durable folder snapshots and live directory windows survive the play and the
+			// next directory click stays warm.
+			if s.lib != nil {
+				s.lib.BumpStatsGeneration()
+			}
+			ps.listening.start(historyID, format.Rate, time.Now())
+			if paused {
+				ps.listening.gate(false)
+			}
 		}
-		ps.listening.start(historyID, format.Rate, time.Now())
+		e.mu.Lock()
+		e.state = zat.StatePlaying
 		if paused {
-			ps.listening.gate(false)
+			e.state = zat.StatePaused
+		}
+		e.pts = startSamples
+		e.mqa = track.MQA
+		e.dop = dop
+		e.dsdRate = dsdRate
+		e.converted = ps.converted
+		e.bitPerfect = ps.bitPerfect
+		e.outputFallback = zat.SetupFallbackDevice(ack.Detail)
+		s.syncNodePlayingLocked(e)
+		e.mu.Unlock()
+
+		go s.stream(e, ps, dec, track, startSamples)
+		return sessionID, nil
+	}
+	go func() {
+		_, terr := runTail()
+		tailErr <- terr
+	}()
+	if awaitTail {
+		select {
+		case err := <-tailErr:
+			return sessionID, err
+		case <-ctx.Done():
+			return "", ctx.Err()
 		}
 	}
-	e.mu.Lock()
-	e.state = zat.StatePlaying
-	if paused {
-		e.state = zat.StatePaused
-	}
-	e.pts = startSamples
-	e.mqa = track.MQA
-	e.dop = dop
-	e.dsdRate = dsdRate
-	e.converted = ps.converted
-	e.bitPerfect = ps.bitPerfect
-	e.outputFallback = zat.SetupFallbackDevice(ack.Detail)
-	s.syncNodePlayingLocked(e)
-	e.mu.Unlock()
-
-	go s.stream(e, ps, dec, track, startSamples)
 	return sessionID, nil
 }
 
@@ -1652,11 +1759,17 @@ func (s *Server) stream(e *endpoint, ps *playState, dec decode.Decoder, track li
 	}
 	ps.listening.gate(false)
 	slog.Info("zat stream ended", "node", e.nodeID, "reason", reason)
-	// A natural EOF is followed by autoAdvance below, so the STOP carries the
+	// A natural EOF is followed by spawnAdvance below, so the STOP carries the
 	// advance hint: a gapless-capable terminal keeps the output handle open and
 	// reuses it if the next track negotiated the identical format (T10 phase one).
 	// Every other end (user stop, error) is a plain release.
 	_ = e.control(zat.TypeStop, zat.Stop{SessionID: ps.sessionID, Advance: reason == "eof"})
+	// Claim the advance synchronously, before the endpoint clears: an observer
+	// waiting for the node to go idle must never see the gap between one session
+	// ending and the advance goroutine reserving the next one.
+	if reason == "eof" {
+		s.spawnAdvance(ps.deviceKey, ps.trackID)
+	}
 	e.mu.Lock()
 	if e.play == ps {
 		e.state = zat.StateStopped
@@ -1678,9 +1791,6 @@ func (s *Server) stream(e *endpoint, ps *playState, dec decode.Decoder, track li
 	// from holding one of the broker's few slots against a NAS that is still streaming.
 	ps.revokeStream()
 	close(ps.done)
-	if reason == "eof" {
-		go s.autoAdvance(ps.deviceKey, ps.trackID)
-	}
 	if localGoneErr != nil {
 		go s.demoteDeviceGone(e, zat.DeviceGoneDetail(localDeviceGoneToken(), localGoneErr.Error()), ps)
 	}
@@ -2273,6 +2383,7 @@ func (s *Server) StatusDevice(nodeID, deviceKey string) (PlayStatus, error) {
 	st.ALSADevice = e.alsaDevice
 	st.PrefDevice = e.prefDevice
 	st.Notice = e.notice
+	st.PlayError = e.playErr
 	st.Volume = e.volume
 	st.MQA = e.mqa
 	st.BitPerfect = e.bitPerfect
@@ -2312,6 +2423,7 @@ func (s *Server) StatusDevice(nodeID, deviceKey string) (PlayStatus, error) {
 			st.Playing, st.MQA, st.BitPerfect, st.DoP, st.DSDRate, st.Converted = false, false, false, false, 0, false
 			st.Seeking = false
 			st.OutputFallback = ""
+			st.PlayError = ""
 			st.ALSADevice, st.PrefDevice = deviceKey[len(nodeID)+2:], deviceKey[len(nodeID)+2:]
 			st.Volume = s.deviceVolume(nodeID, st.ALSADevice)
 		}

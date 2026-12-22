@@ -101,7 +101,7 @@ func (s *Server) loadQueue(deviceKey string) (queueRow, error) {
 	var idsJSON, mode, orderJSON, sequenceJSON string
 	var pos int
 	var updatedAt int64
-	err := s.db.QueryRow(`SELECT track_ids,position,updated_at,mode,shuffle_order,sequence_order FROM playback_queue WHERE device_key=?`, deviceKey).
+	err := s.reader().QueryRow(`SELECT track_ids,position,updated_at,mode,shuffle_order,sequence_order FROM playback_queue WHERE device_key=?`, deviceKey).
 		Scan(&idsJSON, &pos, &updatedAt, &mode, &orderJSON, &sequenceJSON)
 	if errors.Is(err, sql.ErrNoRows) {
 		return queueRow{IDs: []string{}, Mode: QueueModeSequence, ShuffleOrder: []string{}, SequenceOrder: []string{}}, nil
@@ -938,9 +938,45 @@ func (s *Server) endAdvance(deviceKey string) {
 	s.advanceMu.Unlock()
 }
 
+// spawnAdvance claims the device's single auto-advance slot synchronously, then
+// runs the advance in the background. The stream teardown calls it while the
+// endpoint still reads as playing, so an observer that waits for the node to go
+// idle can never slip a queue rewrite into the window between the old session
+// ending and the advance reserving the next one.
+func (s *Server) spawnAdvance(deviceKey, finishedTrackID string) {
+	if !s.beginAdvance(deviceKey) {
+		slog.Info("zat queue auto-advance skipped", "device_key", deviceKey, "track", finishedTrackID)
+		return
+	}
+	go func() {
+		defer s.endAdvance(deviceKey)
+		s.autoAdvanceClaimed(deviceKey, finishedTrackID)
+	}()
+}
+
+// advanceInflight reports whether an auto-advance currently holds this device's
+// claim. Together with an idle-node check it lets a caller wait for the queue to
+// settle, not merely for the old stream to stop.
+func (s *Server) advanceInflight(deviceKey string) bool {
+	s.advanceMu.Lock()
+	defer s.advanceMu.Unlock()
+	return s.advancing[deviceKey]
+}
+
 // autoAdvance runs after a stream ends naturally (EOF): if the finished track
 // is still the queued current entry, apply that device's playback mode.
 func (s *Server) autoAdvance(deviceKey, finishedTrackID string) {
+	if !s.beginAdvance(deviceKey) {
+		slog.Info("zat queue auto-advance skipped", "device_key", deviceKey, "track", finishedTrackID)
+		return
+	}
+	defer s.endAdvance(deviceKey)
+	s.autoAdvanceClaimed(deviceKey, finishedTrackID)
+}
+
+// autoAdvanceClaimed is autoAdvance with the single-flight claim already held;
+// callers must pair it with endAdvance when they return.
+func (s *Server) autoAdvanceClaimed(deviceKey, finishedTrackID string) {
 	nodeID, err := s.targetNodeID(deviceKey)
 	if err != nil {
 		return
@@ -948,11 +984,6 @@ func (s *Server) autoAdvance(deviceKey, finishedTrackID string) {
 	if _, err := parseDeviceKey(nodeID, deviceKey); err != nil {
 		return
 	}
-	if !s.beginAdvance(deviceKey) {
-		slog.Info("zat queue auto-advance skipped", "node", nodeID, "device_key", deviceKey, "track", finishedTrackID)
-		return
-	}
-	defer s.endAdvance(deviceKey)
 	s.qmu.Lock()
 	row, err := s.loadQueue(deviceKey)
 	ids, pos := row.IDs, row.Position

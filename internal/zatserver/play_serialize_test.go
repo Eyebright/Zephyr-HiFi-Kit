@@ -3,7 +3,6 @@ package zatserver
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -246,8 +245,9 @@ func describe(results []burstResult) string {
 
 // TestBurstPlaysKeepOneTerminalSession is the regression test for the crossed
 // audio: four play requests for one terminal inside a few milliseconds must
-// collapse to one session on the wire, and the losers must report the supersede
-// quickly instead of retrying SETUP behind the winner's back.
+// collapse to one session on the wire. The play POST returns at the install, so
+// the supersede itself is a background event: the invariant is that only one of
+// the burst ever reaches the terminal as a PLAY and PCM.
 func TestBurstPlaysKeepOneTerminalSession(t *testing.T) {
 	h := setup(t)
 	nodeID, secret := h.register(t, "ep-burst", true)
@@ -257,31 +257,19 @@ func TestBurstPlaysKeepOneTerminalSession(t *testing.T) {
 	results := fireBurst(h.srv, nodeID, []string{ids[0], ids[1], ids[0], ids[1]})
 	t.Logf("burst results: %s", describe(results))
 
-	var winners = map[string]bool{}
-	var superseded int
 	for _, r := range results {
 		if r.elapsed > 5*time.Second {
-			t.Fatalf("a play request took %v; superseded plays must not wait out the SETUP timeout", r.elapsed)
+			t.Fatalf("a play request took %v; the play POST must return at the install, not wait out the SETUP handshake", r.elapsed)
 		}
-		if r.err == nil {
-			winners[r.sessionID] = true
-			continue
+		if r.err != nil {
+			t.Fatalf("play request failed before installing a session: %v (%s)", r.err, describe(results))
 		}
-		if r.sessionID != "" {
-			t.Fatalf("failed play returned a session id: %+v", r)
-		}
-		if !errors.Is(r.err, errSuperseded) {
-			t.Fatalf("play failed with %q, want a plain superseded error: %s", r.err, describe(results))
-		}
-		superseded++
-	}
-	if len(winners) != 1 {
-		t.Fatalf("distinct accepted sessions=%d want 1 (%s)", len(winners), describe(results))
 	}
 
-	// The stream pump starts after StartPlay returns, so give it a moment, plus a
-	// window in which a resurrected loser could still slip a SETUP onto the wire.
-	deadline := time.Now().Add(5 * time.Second)
+	// The stream pump starts after the winning tail's handshake; give it room,
+	// plus a window in which a resurrected loser could still slip a SETUP or a
+	// PLAY onto the wire behind the winner's back.
+	deadline := time.Now().Add(8 * time.Second)
 	setups, plays, _, audio := term.counts()
 	for audio == 0 && time.Now().Before(deadline) {
 		time.Sleep(50 * time.Millisecond)
@@ -303,9 +291,6 @@ func TestBurstPlaysKeepOneTerminalSession(t *testing.T) {
 	term.mu.Unlock()
 	if late != 0 {
 		t.Fatalf("%d SETUP frames reached the terminal after it had started playing", late)
-	}
-	if superseded == 0 {
-		t.Fatalf("nothing reported the supersede: %s", describe(results))
 	}
 }
 

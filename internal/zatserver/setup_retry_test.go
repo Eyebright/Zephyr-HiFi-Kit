@@ -192,10 +192,9 @@ func TestSetupTimeoutRetryKeepsDoP(t *testing.T) {
 	if extra := setupsOf(collectEvents(events, 500*time.Millisecond)); len(extra) != 0 {
 		t.Fatalf("only one retry is allowed, got %+v", extra)
 	}
-	st, err := h.srv.Status(nodeID)
-	if err != nil || !st.DoP || st.Converted || st.DSDRate != 2822400 {
-		t.Fatalf("status after retry = %+v err=%v", st, err)
-	}
+	waitStatus(t, h.srv, nodeID, func(st PlayStatus) bool {
+		return st.DoP && !st.Converted && st.DSDRate == 2822400
+	}, "status after retry")
 	_ = h.srv.Stop(nodeID)
 }
 
@@ -238,10 +237,9 @@ func TestSetupTimeoutRetryFallsBackWithWarning(t *testing.T) {
 	if !setups[0].DoP || setups[0] != setups[1] || setups[2].DoP {
 		t.Fatalf("setup sequence = %+v", setups)
 	}
-	st, err := h.srv.Status(nodeID)
-	if err != nil || !st.Converted || st.DoP {
-		t.Fatalf("fallback status = %+v err=%v", st, err)
-	}
+	waitStatus(t, h.srv, nodeID, func(st PlayStatus) bool {
+		return st.Converted && !st.DoP
+	}, "fallback status")
 	line := logs.lineContaining("zat pcm fallback ready")
 	if line == "" {
 		t.Fatalf("no fallback log captured")

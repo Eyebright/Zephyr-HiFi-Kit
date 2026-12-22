@@ -88,9 +88,12 @@ func TestLocalDevicesComeFromEnumeration(t *testing.T) {
 func TestSetLocalDeviceIsPersisted(t *testing.T) {
 	h := setupLocal(t)
 	local := h.srv.endpoint(node.LocalNodeID)
+	var openedMu sync.Mutex
 	var opened []string
 	local.local.factory = func(o localaudio.Open) (localaudio.Sink, error) {
+		openedMu.Lock()
 		opened = append(opened, o.Device)
+		openedMu.Unlock()
 		return &fakeLocalSink{align: 4}, nil
 	}
 	if err := h.srv.SetDeviceKey(node.LocalNodeID, "local::hw:1,0", ""); !errors.Is(err, ErrDeviceNotActivated) {
@@ -113,8 +116,19 @@ func TestSetLocalDeviceIsPersisted(t *testing.T) {
 	if _, err := h.srv.StartPlay(context.Background(), node.LocalNodeID, trackID); err != nil {
 		t.Fatalf("play on the chosen output: %v", err)
 	}
-	if len(opened) == 0 || opened[len(opened)-1] != "hw:1,0" {
-		t.Fatalf("sink opened for %v, want the chosen output", opened)
+	// The sink opens in the background play tail now; wait for the chosen output.
+	openDeadline := time.Now().Add(5 * time.Second)
+	for {
+		openedMu.Lock()
+		seen := strings.Join(opened, ",")
+		openedMu.Unlock()
+		if strings.HasSuffix(seen, "hw:1,0") {
+			break
+		}
+		if time.Now().After(openDeadline) {
+			t.Fatalf("sink opened for %q, want the chosen output", seen)
+		}
+		time.Sleep(25 * time.Millisecond)
 	}
 	h.srv.Stop(node.LocalNodeID)
 }
@@ -345,8 +359,12 @@ func TestLocalDevicesWithoutHardware(t *testing.T) {
 		return nil, localaudio.ErrUnknownDevice
 	}
 	trackID, _ := h.addWAVTrack(t, 2000)
-	if _, err := h.srv.StartPlay(context.Background(), node.LocalNodeID, trackID); err == nil ||
-		!errors.Is(err, localaudio.ErrUnknownDevice) {
-		t.Fatalf("play with no device = %v, want the sink's refusal", err)
+	if _, err := h.srv.StartPlay(context.Background(), node.LocalNodeID, trackID); err != nil {
+		t.Fatalf("the play POST is answered at the install: %v", err)
+	}
+	// The sink's refusal lands in the background tail now; the console learns of
+	// it through play_error on the status poll.
+	if msg := waitPlayError(t, h.srv, node.LocalNodeID, 10*time.Second); !strings.Contains(msg, localaudio.ErrUnknownDevice.Error()) {
+		t.Fatalf("play with no device = %q, want the sink's refusal", msg)
 	}
 }

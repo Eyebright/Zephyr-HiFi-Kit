@@ -246,7 +246,7 @@ func TestQueueLifecycleAndAutoAdvance(t *testing.T) {
 	if string(res.pcm) != string(pcmA) || !res.stop {
 		t.Fatalf("first playback wrong: stop=%v bytes=%d", res.stop, len(res.pcm))
 	}
-	waitPlaying(t, h.nodes, nodeID, false)
+	waitQuiet(t, h, nodeID)
 
 	// Appending while idle starts the appended track and moves the cursor to it.
 	q, sessionID, err = h.srv.Enqueue(context.Background(), nodeID, b)
@@ -260,7 +260,7 @@ func TestQueueLifecycleAndAutoAdvance(t *testing.T) {
 	if res.setup.TrackID != b || string(res.pcm) != string(pcmB) {
 		t.Fatalf("appended track did not play: %s bytes=%d", res.setup.TrackID, len(res.pcm))
 	}
-	waitPlaying(t, h.nodes, nodeID, false)
+	waitQuiet(t, h, nodeID)
 
 	// At the last entry, next errors without wrapping.
 	if _, err := h.srv.QueueNext(context.Background(), nodeID); err != ErrQueueEnd {
@@ -279,7 +279,7 @@ func TestQueueLifecycleAndAutoAdvance(t *testing.T) {
 	if res.setup.TrackID != b {
 		t.Fatalf("prev playback did not auto-advance: %s", res.setup.TrackID)
 	}
-	waitPlaying(t, h.nodes, nodeID, false)
+	waitQuiet(t, h, nodeID)
 
 	// prev at the head of a single-track queue restarts the current track.
 	if err := h.srv.SetQueue(nodeID, []string{a}, 0); err != nil {
@@ -292,7 +292,7 @@ func TestQueueLifecycleAndAutoAdvance(t *testing.T) {
 	if res.setup.TrackID != a || string(res.pcm) != string(pcmA) {
 		t.Fatalf("prev at head played %s", res.setup.TrackID)
 	}
-	waitPlaying(t, h.nodes, nodeID, false)
+	waitQuiet(t, h, nodeID)
 
 	// Natural EOF auto-advances: play alpha at position 0 of [alpha, beta] and
 	// expect beta to start without any explicit next call.
@@ -310,7 +310,7 @@ func TestQueueLifecycleAndAutoAdvance(t *testing.T) {
 	if res.setup.TrackID != b || string(res.pcm) != string(pcmB) {
 		t.Fatalf("auto-advance did not play beta: %s bytes=%d", res.setup.TrackID, len(res.pcm))
 	}
-	waitPlaying(t, h.nodes, nodeID, false)
+	waitQuiet(t, h, nodeID)
 	q, err = h.srv.Queue(nodeID)
 	if err != nil || q.Position != 1 {
 		t.Fatalf("queue position after auto-advance: %+v %v", q, err)
@@ -328,7 +328,7 @@ func TestQueueLifecycleAndAutoAdvance(t *testing.T) {
 	if res.setup.TrackID != a || !res.stop {
 		t.Fatalf("stopped playback wrong: %+v", res.setup)
 	}
-	waitPlaying(t, h.nodes, nodeID, false)
+	waitQuiet(t, h, nodeID)
 	select {
 	case extra := <-results:
 		t.Fatalf("user stop auto-advanced: %+v", extra.setup)
@@ -375,7 +375,7 @@ func TestQueueEditsStartPlaybackWhenIdle(t *testing.T) {
 	if res.setup.TrackID != b || string(res.pcm) != string(pcmB) {
 		t.Fatalf("appended track did not play: %s", res.setup.TrackID)
 	}
-	waitPlaying(t, h.nodes, nodeID, false)
+	waitQuiet(t, h, nodeID)
 
 	// play-next while idle plays the inserted track at pos+1 (last entry, so its
 	// natural end does not auto-advance and cannot leak into later assertions).
@@ -393,7 +393,7 @@ func TestQueueEditsStartPlaybackWhenIdle(t *testing.T) {
 	if res.setup.TrackID != b {
 		t.Fatalf("play-next played %s", res.setup.TrackID)
 	}
-	waitPlaying(t, h.nodes, nodeID, false)
+	waitQuiet(t, h, nodeID)
 
 	// Replacing the queue while idle starts the new first entry.
 	sessionID, err = h.srv.ReplaceQueue(context.Background(), nodeID, []string{b}, 0)
@@ -404,7 +404,7 @@ func TestQueueEditsStartPlaybackWhenIdle(t *testing.T) {
 	if res.setup.TrackID != b || string(res.pcm) != string(pcmB) {
 		t.Fatalf("replace played %s", res.setup.TrackID)
 	}
-	waitPlaying(t, h.nodes, nodeID, false)
+	waitQuiet(t, h, nodeID)
 
 	// Console-style SetQueue still never starts playback on an idle terminal.
 	if err := h.srv.SetQueue(nodeID, []string{a, b}, 0); err != nil {

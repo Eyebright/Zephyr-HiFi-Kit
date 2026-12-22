@@ -17,6 +17,16 @@ import (
 // Store wraps the database handle.
 type Store struct {
 	DB *sql.DB
+	// RDB is a second handle to the same database opened read-only, with a small
+	// connection pool. The WAL journal lets readers run beside the single writer,
+	// so hot read paths (library browse, the play path's track/mount lookups, the
+	// queue) answer from this pool instead of queueing behind whichever statement
+	// holds DB. It is only ever used for queries: a statement that writes fails
+	// with SQLITE_READONLY by design, which is what keeps the single-writer
+	// discipline of DB intact. If the read-only handle cannot be opened (a file
+	// layout that rejects it, a driver quirk), RDB falls back to DB itself and the
+	// server keeps the old serialized behavior rather than failing to boot.
+	RDB *sql.DB
 	// Dir is the directory holding the database file. Side-car state that must
 	// travel with the database (the content-addressed artwork store) defaults to
 	// a subdirectory of it, so a whole-directory backup stays whole.
@@ -46,11 +56,34 @@ func Open(path string) (*Store, error) {
 	if err := s.migrate(); err != nil {
 		return nil, fmt.Errorf("migrate: %w", err)
 	}
+	// The read-only handle opens after migrate: on a fresh database the file and
+	// its WAL sidecars must exist before a mode=ro reader can attach. A few hot
+	// readers run beside the writer; beyond that a growing pool buys latency, not
+	// throughput, on one spinning disk.
+	rdsn := "file:" + path + "?mode=ro&_pragma=busy_timeout(5000)"
+	rdb, err := sql.Open("sqlite", rdsn)
+	if err == nil {
+		rdb.SetMaxOpenConns(4)
+		err = rdb.Ping()
+	}
+	if err != nil {
+		if rdb != nil {
+			_ = rdb.Close()
+		}
+		s.RDB = db
+	} else {
+		s.RDB = rdb
+	}
 	return s, nil
 }
 
 // Close closes the database.
-func (s *Store) Close() error { return s.DB.Close() }
+func (s *Store) Close() error {
+	if s.RDB != nil && s.RDB != s.DB {
+		defer s.RDB.Close()
+	}
+	return s.DB.Close()
+}
 
 func (s *Store) migrate() error {
 	if _, err := s.DB.Exec(schema); err != nil {
@@ -129,6 +162,11 @@ func (s *Store) additiveMigrate() error {
 		{"tracks", "compilation", "INTEGER NOT NULL DEFAULT 0"},
 		{"tracks", "album_group_artist", "TEXT NOT NULL DEFAULT ''"},
 		{"tracks", "album_group_kind", "TEXT NOT NULL DEFAULT ''"},
+		// tracks: play_count is the maintained aggregate of play_history rows
+		// for this track (hidden rows included, matching every other taste
+		// aggregation), so browse no longer GROUP BYs the whole history table
+		// per request. migrateTrackPlayCounts backfills and keeps it in sync.
+		{"tracks", "play_count", "INTEGER NOT NULL DEFAULT 0"},
 		{"mounts", "kind", "TEXT NOT NULL DEFAULT 'smb'"},
 		{"mounts", "text_encoding", "TEXT NOT NULL DEFAULT 'auto'"},
 		{"mounts", "last_scan", "INTEGER NOT NULL DEFAULT 0"},
@@ -217,6 +255,11 @@ func (s *Store) additiveMigrate() error {
 		// A row written before the column existed defaults to off, which is exactly the
 		// command-line shape that release built, so the upgrade itself changes nothing.
 		{"airplay_speakers", "compat", "INTEGER NOT NULL DEFAULT 0"},
+		// browse_cache: stats_gen records the play-statistics generation a snapshot was
+		// computed under. Content (libraryGen) must still match exactly for the row to
+		// be trusted at all; a stats-only difference serves the page and triggers one
+		// background refresh, so a recorded play no longer retires the folder snapshot.
+		{"browse_cache", "stats_gen", "INTEGER NOT NULL DEFAULT 0"},
 	}
 	for _, c := range cols {
 		if err := s.addColumnIfMissing(c.table, c.name, c.decl); err != nil {
@@ -237,6 +280,9 @@ func (s *Store) additiveMigrate() error {
 		if _, err := s.DB.Exec(idx); err != nil {
 			return fmt.Errorf("create cover index: %w", err)
 		}
+	}
+	if err := s.migrateTrackPlayCounts(); err != nil {
+		return err
 	}
 	if err := s.backfillListeningSnapshots(); err != nil {
 		return err
@@ -374,6 +420,60 @@ func (s *Store) migratePlaybackDeviceState() error {
 		return err
 	}
 	return tx.Commit()
+}
+
+// migrateTrackPlayCounts materialises play_history into tracks.play_count.
+//
+// Browse answered "played n times" and the plays sort by grouping the whole
+// history table inside every page request — work that sits on exactly the hot
+// path it slows down, while the rows only change when something is played. One
+// backfill covers the existing rows; the triggers keep every later insert,
+// delete and track_id rewrite in step. A track row created after its own
+// history (rescan of a removed mount, library restore) re-counts at insert
+// time, so the column cannot drift past a schema the DB itself wrote.
+// Triggers rather than call-site bookkeeping because the restore path and the
+// test fixtures write these tables outside the service helpers.
+func (s *Store) migrateTrackPlayCounts() error {
+	// The triggers and the per-track recount ride play_history(track_id); the
+	// old schema only ever indexed started_at and cover_hash.
+	if _, err := s.DB.Exec(`CREATE INDEX IF NOT EXISTS idx_history_track ON play_history(track_id)`); err != nil {
+		return fmt.Errorf("create history track index: %w", err)
+	}
+	const marker = "track_play_count_v1"
+	var done bool
+	if err := s.DB.QueryRow(`SELECT EXISTS(SELECT 1 FROM server_state WHERE key=?)`, marker).Scan(&done); err != nil {
+		return fmt.Errorf("check track play count backfill: %w", err)
+	}
+	if !done {
+		if _, err := s.DB.Exec(`UPDATE tracks SET play_count=(SELECT COUNT(*) FROM play_history ph WHERE ph.track_id=tracks.id)`); err != nil {
+			return fmt.Errorf("backfill track play counts: %w", err)
+		}
+		if _, err := s.DB.Exec(`INSERT INTO server_state(key,value) VALUES(?, '1')`, marker); err != nil {
+			return fmt.Errorf("mark track play count backfill: %w", err)
+		}
+	}
+	for _, trg := range []string{
+		`CREATE TRIGGER IF NOT EXISTS play_history_track_count_ins AFTER INSERT ON play_history BEGIN
+			UPDATE tracks SET play_count=play_count+1 WHERE id=NEW.track_id;
+		END`,
+		`CREATE TRIGGER IF NOT EXISTS play_history_track_count_del AFTER DELETE ON play_history BEGIN
+			UPDATE tracks SET play_count=CASE WHEN play_count>0 THEN play_count-1 ELSE 0 END WHERE id=OLD.track_id;
+		END`,
+		`CREATE TRIGGER IF NOT EXISTS play_history_track_count_upd AFTER UPDATE OF track_id ON play_history WHEN OLD.track_id<>NEW.track_id BEGIN
+			UPDATE tracks SET play_count=CASE WHEN play_count>0 THEN play_count-1 ELSE 0 END WHERE id=OLD.track_id;
+			UPDATE tracks SET play_count=play_count+1 WHERE id=NEW.track_id;
+		END`,
+		// Recount, not zero: history that predates the row (hidden-source
+		// rescans, restore ordering) belongs to the track the moment it exists.
+		`CREATE TRIGGER IF NOT EXISTS tracks_play_count_refill AFTER INSERT ON tracks BEGIN
+			UPDATE tracks SET play_count=(SELECT COUNT(*) FROM play_history WHERE track_id=NEW.id) WHERE id=NEW.id;
+		END`,
+	} {
+		if _, err := s.DB.Exec(trg); err != nil {
+			return fmt.Errorf("create play count trigger: %w", err)
+		}
+	}
+	return nil
 }
 
 // Freeze legacy metadata once, so future catalog changes cannot rewrite history.

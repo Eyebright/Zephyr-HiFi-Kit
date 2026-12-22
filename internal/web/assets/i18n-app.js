@@ -1052,6 +1052,8 @@ I18n.register("app", {
   "dopBitPerfect": ["DSD 位完美直通","DSD 位完美直通","DSD bit-perfect passthrough"],
   "dopVolumeLocked": ["DSD 位完美播放期间软件音量锁定为 100%，请在 DAC 上调节","DSD 位完美播放期間軟體音量鎖定為 100%，請在 DAC 上調整","Software volume is locked at 100% for bit-perfect DSD; adjust on the DAC"],
   "dsdConverted": ["DSD→PCM（ffmpeg 回退，DAC 未接受 DoP）","DSD→PCM（ffmpeg 回退，DAC 未接受 DoP）","DSD→PCM (ffmpeg fallback; DAC did not accept DoP)"],
+  "playFailedToast": ["播放启动失败：{detail}","播放啟動失敗：{detail}","Playback failed to start: {detail}"],
+  "playFailedBar": ["上次播放失败：{detail}","上次播放失敗：{detail}","Last play failed: {detail}"],
   "ratePair": ["源 {value} → 输出 {value2}","源 {value} → 輸出 {value2}","Source {value} → output {value2}"],
   "plyUnderruns": ["欠载 ×{n}","欠載 ×{n}","Underrun ×{n}"],
   "plyUnderrunTip": ["终端输出断流计数；持续增长说明网络或解码跟不上实时速率","終端輸出斷流計數；持續增長說明網路或解碼跟不上即時速率","Endpoint output starvation count; a growing number means the network or decode cannot keep up with real time"],

@@ -541,17 +541,16 @@ func TestOutputFallbackDisclosure(t *testing.T) {
 		t.Fatalf("StartPlay: %v", err)
 	}
 	waitEvent(t, events, zat.TypeSetup, 3*time.Second)
-	st, err := h.srv.Status(nodeID)
-	if err != nil || st.OutputFallback != "plug:hw:0,0" {
-		t.Fatalf("status output_fallback = %q err=%v", st.OutputFallback, err)
-	}
+	waitStatus(t, h.srv, nodeID, func(st PlayStatus) bool {
+		return st.OutputFallback == "plug:hw:0,0"
+	}, "output_fallback")
 	if err := h.srv.Stop(nodeID); err != nil {
 		t.Fatal(err)
 	}
 	waitEvent(t, events, zat.TypeStop, 5*time.Second)
 	deadline := time.Now().Add(3 * time.Second)
 	for {
-		st, err = h.srv.Status(nodeID)
+		st, err := h.srv.Status(nodeID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -593,10 +592,11 @@ func TestMQAPlaybackStrictPath(t *testing.T) {
 	if !su.setup.MQA {
 		t.Fatalf("SETUP did not request MQA: %+v", su.setup)
 	}
-	st, err := h.srv.Status(nodeID)
-	if err != nil || !st.MQA || !st.BitPerfect || !st.MQACapable {
-		t.Fatalf("status mqa/bitperfect = %+v err=%v", st, err)
-	}
+	// MQA/BitPerfect are learned from the terminal's SETUP_ACK in the
+	// background tail now; poll until the status carries them.
+	waitStatus(t, h.srv, nodeID, func(st PlayStatus) bool {
+		return st.MQA && st.BitPerfect && st.MQACapable
+	}, "mqa/bitperfect")
 	if err := h.srv.SetVolume(nodeID, 40); !errors.Is(err, ErrMQALocked) {
 		t.Fatalf("SetVolume during MQA = %v want ErrMQALocked", err)
 	}
@@ -696,10 +696,11 @@ func testDSDDoPStrictPath(t *testing.T, device string) {
 	if !su.setup.DoP || su.setup.DSDRate != 2822400 || su.setup.Rate != 176400 || su.setup.Format != zat.S24LE {
 		t.Fatalf("DoP setup = %+v", su.setup)
 	}
-	st, err := h.srv.Status(nodeID)
-	if err != nil || !st.DoP || st.DSDRate != 2822400 || !st.BitPerfect || !st.DoPCapable {
-		t.Fatalf("DoP status = %+v err=%v", st, err)
-	}
+	// The play POST returns at the install; the DoP resolution lands in the
+	// status when the background tail takes the terminal's SETUP_ACK.
+	waitStatus(t, h.srv, nodeID, func(st PlayStatus) bool {
+		return st.DoP && st.DSDRate == 2822400 && st.BitPerfect && st.DoPCapable
+	}, "DoP status")
 	if err := h.srv.SetVolume(nodeID, 40); !errors.Is(err, ErrDoPLocked) {
 		t.Fatalf("SetVolume during DoP = %v want ErrDoPLocked", err)
 	}
@@ -780,10 +781,9 @@ func TestDSDDoPSurvivesQueueAutoAdvance(t *testing.T) {
 			t.Fatal("auto-advance set up the second track but never played it")
 		}
 	}
-	st, err := h.srv.Status(nodeID)
-	if err != nil || !st.DoP || st.Converted {
-		t.Fatalf("DoP status after auto-advance = %+v err=%v", st, err)
-	}
+	waitStatus(t, h.srv, nodeID, func(st PlayStatus) bool {
+		return st.DoP && !st.Converted && st.SessionID == second.setup.SessionID
+	}, "DoP status after auto-advance")
 	_ = h.srv.Stop(nodeID)
 }
 
@@ -1252,6 +1252,9 @@ func TestPlaybackDeviceAutoAdvanceAndLegacyWrapper(t *testing.T) {
 	if setup.setup.ALSADevice != "hw:1,0" || setup.setup.LockDevice {
 		t.Fatalf("legacy wrapper SETUP = %+v", setup.setup)
 	}
+	// The tail sends PLAY and starts the pump in the background; the STOP below
+	// belongs to the stream, so the session must be fully live first.
+	waitEvent(t, events, zat.TypePlay, 3*time.Second)
 	if err := h.srv.Stop(nodeID); err != nil {
 		t.Fatal(err)
 	}
@@ -1302,10 +1305,9 @@ func TestDSDDefaultsToPCMConversion(t *testing.T) {
 	if su.setup.Rate != 176400 && su.setup.Rate != 88200 {
 		t.Fatalf("converted PCM rate = %d", su.setup.Rate)
 	}
-	st, err := h.srv.Status(nodeID)
-	if err != nil || st.DoP || !st.Converted {
-		t.Fatalf("default pcm status = %+v err=%v", st, err)
-	}
+	waitStatus(t, h.srv, nodeID, func(st PlayStatus) bool {
+		return st.Converted && !st.DoP
+	}, "default pcm status")
 	_ = h.srv.Stop(nodeID)
 }
 
@@ -1369,10 +1371,9 @@ func TestDSDFallbackToPCM(t *testing.T) {
 			t.Fatalf("fallback SETUP lost device lock: %+v", su)
 		}
 	}
-	st, err := h.srv.Status(nodeID)
-	if err != nil || !st.Converted || st.DoP || st.DSDRate != 2822400 {
-		t.Fatalf("fallback status = %+v err=%v", st, err)
-	}
+	waitStatus(t, h.srv, nodeID, func(st PlayStatus) bool {
+		return st.Converted && !st.DoP && st.DSDRate == 2822400
+	}, "fallback status")
 	if err := h.srv.SetVolumeDevice(nodeID, deviceKey, 40); err != nil {
 		t.Fatalf("volume after PCM fallback should work: %v", err)
 	}

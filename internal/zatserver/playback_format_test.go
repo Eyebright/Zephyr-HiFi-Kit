@@ -111,10 +111,9 @@ func TestHighRatePCMUsesTerminalCapabilities(t *testing.T) {
 	if su.setup.Rate != 96000 || su.setup.Format != zat.S24LE || convertedRate != 96000 {
 		t.Fatalf("setup=%+v convertedRate=%d", su.setup, convertedRate)
 	}
-	st, err := h.srv.Status(nodeID)
-	if err != nil || !st.Converted || st.Rate != 96000 {
-		t.Fatalf("status=%+v err=%v", st, err)
-	}
+	waitStatus(t, h.srv, nodeID, func(st PlayStatus) bool {
+		return st.Converted && st.Rate == 96000
+	}, "high-rate converted status")
 	if err := h.srv.Stop(nodeID); err != nil {
 		t.Fatal(err)
 	}
@@ -149,13 +148,10 @@ func TestPlaybackStatusSeparatesSourceAndOutputRates(t *testing.T) {
 	if meta.Rate != 96000 || meta.SourceRate != 192000 || meta.SourceBits != 16 || meta.BitRate != 6144000 {
 		t.Fatalf("track metadata mixed source/output fields: %+v", meta)
 	}
-	st, err := h.srv.Status(nodeID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if st.Rate != 96000 || st.OutputRate != 768000 || st.SourceRate != 192000 || st.SourceBits != 16 || st.BitRate != 6144000 {
-		t.Fatalf("status mixed source/output fields: %+v", st)
-	}
+	waitStatus(t, h.srv, nodeID, func(st PlayStatus) bool {
+		return st.Rate == 96000 && st.OutputRate == 768000 && st.SourceRate == 192000 &&
+			st.SourceBits == 16 && st.BitRate == 6144000
+	}, "source/output separation")
 	if err := h.srv.Stop(nodeID); err != nil {
 		t.Fatal(err)
 	}
