@@ -396,6 +396,24 @@ func waitPlaying(t *testing.T, nodes *node.Service, nodeID string, want bool) {
 	t.Fatalf("playing=%v, want %v", n.Playing, want)
 }
 
+// waitQuiet waits for the terminal to be idle AND for any auto-advance claimed
+// by the ending stream to settle. Queue rewrites between sections must use this
+// instead of waitPlaying(false): an advance reads the queue from its own
+// goroutine, and racing it against SetQueue lets a stale EOF start a phantom
+// next track on the fresh queue.
+func waitQuiet(t *testing.T, h *harness, nodeID string) {
+	t.Helper()
+	waitPlaying(t, h.nodes, nodeID, false)
+	key := makeDeviceKey(nodeID, "default")
+	deadline := time.Now().Add(15 * time.Second)
+	for h.srv.advanceInflight(key) {
+		if time.Now().After(deadline) {
+			t.Fatal("auto-advance for the device never settled")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 func TestPushPlaybackRoundTrip(t *testing.T) {
 	h := setup(t)
 	nodeID, secret := h.register(t, "ep1", true)

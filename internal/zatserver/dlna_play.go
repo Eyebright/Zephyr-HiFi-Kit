@@ -376,6 +376,11 @@ func (s *Server) monitorDLNA(e *endpoint, ps *playState) {
 		}
 	}
 	ps.listening.gate(false)
+	// Claim the advance while the session still owns the endpoint, exactly as the
+	// ZAT stream teardown does, so an idle observer never races the advance start.
+	if reason == "eof" {
+		s.spawnAdvance(ps.deviceKey, ps.trackID)
+	}
 	e.mu.Lock()
 	if e.play == ps {
 		e.state = zat.StateStopped
@@ -388,9 +393,6 @@ func (s *Server) monitorDLNA(e *endpoint, ps *playState) {
 	ps.revokeStream()
 	close(ps.done)
 	slog.Info("dlna session ended", "node", e.nodeID, "track", ps.trackID, "reason", reason)
-	if reason == "eof" {
-		go s.autoAdvance(ps.deviceKey, ps.trackID)
-	}
 }
 
 // dlnaFollow polls until the track ends, the session is cancelled, or the device stops

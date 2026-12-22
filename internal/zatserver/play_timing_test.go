@@ -82,6 +82,24 @@ func TestStartPlayMilestonesRecordLatency(t *testing.T) {
 	_ = h.srv.Stop(nodeID)
 }
 
+// waitPlayError polls the status until the background play tail records a
+// failure for this endpoint and returns its text. The play POST is answered at
+// the install, so every handshake-era failure reaches the console this way.
+func waitPlayError(t *testing.T, srv *Server, nodeID string, timeout time.Duration) string {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for {
+		st, err := srv.Status(nodeID)
+		if err == nil && st.PlayError != "" {
+			return st.PlayError
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no play_error recorded within %v (status err=%v)", timeout, err)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+}
+
 // An aborted play (the terminal refuses every SETUP) never reaches a buffered
 // sample, so it must not pollute the distributions.
 func TestStartPlayAbortDoesNotRecordLatency(t *testing.T) {
@@ -97,9 +115,11 @@ func TestStartPlayAbortDoesNotRecordLatency(t *testing.T) {
 		rejectSetup: func(zat.Setup) bool { return true },
 	}, ready, events)
 	<-ready
-	if _, err := h.srv.StartPlay(context.Background(), nodeID, trackID); err == nil {
-		t.Fatal("expected the refused setup to fail the play")
+	if _, err := h.srv.StartPlay(context.Background(), nodeID, trackID); err != nil {
+		t.Fatalf("the play POST is answered at the install: %v", err)
 	}
+	// The refusal is discovered by the background tail and reported as play_error.
+	waitPlayError(t, h.srv, nodeID, 10*time.Second)
 	// Give any stray late STATUS a moment; none may commit a sample, so the
 	// aborted terminal must be entirely absent from the histogram registry.
 	deadline := time.Now().Add(500 * time.Millisecond)

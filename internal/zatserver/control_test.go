@@ -696,9 +696,19 @@ func testDSDDoPStrictPath(t *testing.T, device string) {
 	if !su.setup.DoP || su.setup.DSDRate != 2822400 || su.setup.Rate != 176400 || su.setup.Format != zat.S24LE {
 		t.Fatalf("DoP setup = %+v", su.setup)
 	}
-	st, err := h.srv.Status(nodeID)
-	if err != nil || !st.DoP || st.DSDRate != 2822400 || !st.BitPerfect || !st.DoPCapable {
-		t.Fatalf("DoP status = %+v err=%v", st, err)
+	// The play POST returns at the install; the DoP resolution lands in the
+	// status when the background tail takes the terminal's SETUP_ACK.
+	stDeadline := time.Now().Add(5 * time.Second)
+	var st PlayStatus
+	for {
+		st, err = h.srv.Status(nodeID)
+		if err == nil && st.DoP && st.DSDRate == 2822400 && st.BitPerfect && st.DoPCapable {
+			break
+		}
+		if time.Now().After(stDeadline) {
+			t.Fatalf("DoP status = %+v err=%v", st, err)
+		}
+		time.Sleep(25 * time.Millisecond)
 	}
 	if err := h.srv.SetVolume(nodeID, 40); !errors.Is(err, ErrDoPLocked) {
 		t.Fatalf("SetVolume during DoP = %v want ErrDoPLocked", err)
@@ -1252,6 +1262,9 @@ func TestPlaybackDeviceAutoAdvanceAndLegacyWrapper(t *testing.T) {
 	if setup.setup.ALSADevice != "hw:1,0" || setup.setup.LockDevice {
 		t.Fatalf("legacy wrapper SETUP = %+v", setup.setup)
 	}
+	// The tail sends PLAY and starts the pump in the background; the STOP below
+	// belongs to the stream, so the session must be fully live first.
+	waitEvent(t, events, zat.TypePlay, 3*time.Second)
 	if err := h.srv.Stop(nodeID); err != nil {
 		t.Fatal(err)
 	}

@@ -121,10 +121,15 @@ func (s *Server) demoteDeviceGone(e *endpoint, reason string, ps *playState) {
 		e.setNotice(fmt.Sprintf("输出设备 %s 消失（%s），降级到 %s 续播失败：%v", goneHW, label, fallback, err))
 		return
 	}
-	// The play path may have set the fallback device's own stored volume while
-	// starting; re-assert the mute before samples reach the device. The first
-	// audible write waits behind the terminal's prebuffer, so this lands first.
-	_ = e.control(zat.TypeVolume, zat.Volume{SessionID: sid, Volume: 0})
+	// The play tail runs in the background now: a VOLUME aimed at the demoted
+	// session may only be asserted once that session's own SETUP and PLAY are
+	// on the wire, or it lands before the terminal even knows the session and
+	// the tail's stored-volume burst unmutes behind it. The first audible write
+	// waits behind the terminal's prebuffer, so the re-asserted mute still lands
+	// before sound.
+	if s.awaitDemotedPlay(e, sid) {
+		_ = e.control(zat.TypeVolume, zat.Volume{SessionID: sid, Volume: 0})
+	}
 	if s.awaitDemotedStream(e, sid) {
 		if volume > 0 {
 			_ = e.control(zat.TypeVolume, zat.Volume{SessionID: sid, Volume: volume})
@@ -134,6 +139,29 @@ func (s *Server) demoteDeviceGone(e *endpoint, reason string, ps *playState) {
 		e.mu.Unlock()
 	}
 	e.setNotice(fmt.Sprintf("输出设备 %s 消失（%s），已自动降级到 %s 静音续播并恢复音量", goneHW, label, fallback))
+}
+
+// awaitDemotedPlay waits for the demoted session's background play tail to
+// reach the playing state — SETUP acked, PLAY sent, state committed — so the
+// mute re-assert cannot overtake its own PLAY. It gives up when another session
+// replaced this one or the window expires, leaving the stream-muted fallback of
+// awaitDemotedStream to decide the volume restore.
+func (s *Server) awaitDemotedPlay(e *endpoint, sessionID string) bool {
+	deadline := time.Now().Add(deviceGoneSettleTimeout)
+	for time.Now().Before(deadline) {
+		e.mu.Lock()
+		live := e.play != nil && e.play.sessionID == sessionID
+		state := e.state
+		e.mu.Unlock()
+		if !live {
+			return false
+		}
+		if state == zat.StatePlaying || state == zat.StatePaused {
+			return true
+		}
+		time.Sleep(deviceGoneSettleEvery)
+	}
+	return false
 }
 
 // awaitDemotedStream waits until the demoted session reports live rendering —
