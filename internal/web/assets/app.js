@@ -4526,7 +4526,7 @@ async function openAlbumPage(artist, album) {
   const from = albumPageOnScreen() ? ALB.origin : detailOrigin();
   albumPageReset();
   ALB.artist = artist || ""; ALB.album = album || ""; ALB.origin = from;
-  clearTimeout(LB.searchTimer); LB.sel.clear(); S.libTab = "albums";
+  clearTimeout(LB.searchTimer); LB.sel.clear(); LB.liveSel.clear(); S.libTab = "albums";
   const state = lbState();
   state.frames = [{ get label() { return lbT("albums"); }, query: lbDefaultAlbumsQuery() }];
   if (S.view === "library") { if (typeof renderSidebarNav === "function") renderSidebarNav(); return refreshLibraryBrowser(); }
@@ -4790,7 +4790,7 @@ async function openPlaylistPage(id) {
   if (!id) return;
   const from = PLD.id ? PLD.origin : detailOrigin();
   PLD.id = id; PLD.detail = null; PLD.origin = from;
-  clearTimeout(LB.searchTimer); LB.sel.clear(); S.libTab = "playlists";
+  clearTimeout(LB.searchTimer); LB.sel.clear(); LB.liveSel.clear(); S.libTab = "playlists";
   if (S.view === "library") { if (typeof renderSidebarNav === "function") renderSidebarNav(); return refreshLibraryBrowser(); }
   setView("library");
 }
@@ -6634,7 +6634,7 @@ Object.assign(ACT, {
     const sourceID = folder.sourceID;
     const source = albumSourceRecord(sourceID);
     const frames = albumFolderFrames(sourceID, albumSourceName(source, sourceID), folder.directory, albumFolderLive(source));
-    S.libTab = "folders"; albumPageReset(); LB.sel.clear();
+    S.libTab = "folders"; albumPageReset(); LB.sel.clear(); LB.liveSel.clear();
     const state = lbState();
     state.frames = frames;
     const sourceFrame = frames[1];

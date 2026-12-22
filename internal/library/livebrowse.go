@@ -64,6 +64,7 @@ type LiveBrowsePage struct {
 	Total      int          `json:"total"`
 	HasMore    bool         `json:"has_more"`
 	Live       bool         `json:"live"`
+	SourceKind string       `json:"source_kind,omitempty"`
 	Items      []BrowseItem `json:"items"`
 }
 
@@ -172,6 +173,7 @@ func (s *Service) liveBrowseCompute(ctx context.Context, key liveBrowseKey) (Liv
 	if err != nil {
 		return page, err
 	}
+	page.SourceKind = m.Kind
 	if m.Kind != kindBaidu && m.Kind != kindWebDAV {
 		return page, fmt.Errorf("%w：%s", ErrLiveBrowseUnsupported, m.Kind)
 	}

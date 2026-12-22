@@ -280,6 +280,7 @@ I18n.register("errors", {
   remote_stream_limit: ["网盘在线播放的并发流已用完，请稍后重试。", "網路磁碟機線上播放的併發串流已用完，請稍後重試。", "All concurrent WebDAV streams are in use. Try again in a moment."],
   remote_ffmpeg_missing: ["网盘在线播放需要服务器上的 ffmpeg，请安装后重试。", "網路磁碟機線上播放需要伺服器上的 ffmpeg，請安裝後重試。", "Streaming from a WebDAV source needs ffmpeg on the server. Install it and try again."],
   live_browse_unsupported: ["该音乐源不支持实时目录浏览，请使用本地或 SMB 源的普通文件夹视图。", "此音樂來源不支援即時目錄瀏覽，請使用本機或 SMB 來源的一般資料夾檢視。", "This music source does not support live folder browsing. Use the regular folders view for local or SMB sources."],
+  live_index_unsupported: ["仅百度网盘音乐源支持按需入库未扫描音频。", "僅百度網盤音樂來源支援按需入庫未掃描音訊。", "Only Baidu Netdisk sources can index unscanned tracks on demand."],
   missing_code: ["缺少授权码，请重新授权。", "缺少授權碼，請重新授權。", "The authorization code is missing. Please authorize again."],
   baidu_token_failed: ["百度网盘授权失败，请重试。", "百度網盤授權失敗，請重試。", "Baidu Netdisk authorization failed. Please try again."],
   baidu_invalid_token: ["百度网盘令牌无效，请重新授权。", "百度網盤權杖無效，請重新授權。", "The Baidu Netdisk token is invalid. Please authorize again."],

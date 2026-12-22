@@ -419,6 +419,7 @@ func (a *API) routes() {
 	a.adminScope("POST /api/v1/volumes/{uuid}/unignore", a.unignoreDiscoveredVolume)
 	a.playScope("GET /api/v1/library/browse", a.browseLibrary)
 	a.playScope("GET /api/v1/library/browse/live", a.browseLibraryLive)
+	a.playScope("POST /api/v1/library/live/index", a.indexLibraryLive)
 	a.playScope("GET /api/v1/library/related", a.relatedAlbums)
 	a.playScope("GET /api/v1/library/select", a.selectLibraryTracks)
 	a.playScope("GET /api/v1/library/artist-index", a.artistIndex)

@@ -5,6 +5,7 @@
 const lbT = featT;
 const LIB_CATEGORIES = [["artists", "artists"], ["albums", "albums"], ["tracks", "tracks"], ["genres", "genres"], ["years", "years"], ["composers", "composers"], ["folders", "libFolders"]].map(([id, key]) => Object.defineProperty([id], 1, { get: () => lbT(key), enumerable: true }));
 const LB = { states: {}, page: null, error: null, busy: false, request: 0, searchTimer: null, sel: new Set(),
+  liveSel: new Set(), liveScope: "", indexing: false,
   artist: null, artistMode: "", artistAt: 0, artistPage: 1, artistLoading: false, artistError: null,
   gridAligning: false, gridAligned: "", restoreAnchor: null };
 const LB_PAGE_SIZES = { artists: 27, albums: 28, tracks: 24 };
@@ -41,6 +42,88 @@ function lbLiveParams(q) {
   const p = { source_id: q.source_id || "", directory: q.directory || "", offset: String(q.offset || 0), page_size: String(q.page_size || 24) };
   if (q.refresh) { p.refresh = "1"; p._ = String(Date.now()); delete q.refresh; }
   return p;
+}
+// On-demand indexing is a Baidu Netdisk feature: files and folders a live
+// window lists without an indexed row can be probed and committed one item at
+// a time, while WebDAV keeps its inert rows until a scan reaches them.
+function lbLiveIndexable(item) {
+  if (!lbFrame().query.live) return false;
+  const page = LB.page || {};
+  const kind = page.source_kind || (item && item.source_kind) || "";
+  if (kind !== "baidu") return false;
+  return !(item && item.kind === "file" && /\.cue$/i.test(String(item.name || item.value || "")));
+}
+function lbLivePageIndexable() {
+  const page = LB.page || {};
+  if (!page.live) return false;
+  if (page.source_kind) return page.source_kind === "baidu";
+  return (page.items || []).some(it => it && it.source_kind === "baidu");
+}
+function lbLiveScopeKey() {
+  const q = lbFrame().query;
+  return q.live ? JSON.stringify([q.source_id || "", q.directory || ""]) : "";
+}
+function lbSyncLiveScope() {
+  const scope = lbLiveScopeKey();
+  if (scope === LB.liveScope) return;
+  LB.liveScope = scope;
+  LB.liveSel.clear();
+}
+function lbSelectionCount() {
+  return LB.sel.size + (lbFrame().query.live && lbLivePageIndexable() ? LB.liveSel.size : 0);
+}
+function lbLiveCheckbox(token, label) {
+  const on = LB.liveSel.has(token);
+  return `<label class="check" title="${esc(label)}"><input type="checkbox" data-change="lb-live-select" data-token="${esc(token)}" aria-label="${esc(label)}"${on ? " checked" : ""}${LB.indexing ? " disabled" : ""}><span class="box"></span></label>`;
+}
+async function lbIndexLive(sourceID, paths, directories) {
+  if (LB.indexing) return null;
+  if (!sourceID) { toast(lbT("libLiveIndexFailed"), "err"); return null; }
+  const body = { source_id: sourceID };
+  if (paths && paths.length) body.paths = paths;
+  if (directories && directories.length) body.directories = directories;
+  const scope = lbLiveScopeKey();
+  LB.indexing = true;
+  paintLibraryBrowserItems();
+  try {
+    const reply = (await api("POST", "/library/live/index", body, { timeout: 300000 })) || {};
+    const ids = Array.isArray(reply.track_ids) ? reply.track_ids.filter(Boolean) : [];
+    const failed = Number(reply.failed) || 0;
+    LB.liveSel.clear();
+    if (reply.truncated) toast(lbT("libLiveIndexTruncated", { count: I18n.number(ids.length) }), "warn");
+    else if (failed > 0) {
+      if (ids.length) toast(lbT("libLiveIndexPartial", { ok: I18n.number(ids.length), failed: I18n.number(failed) }), "warn");
+      else toast(lbT("libLiveIndexFailed"), "err");
+    } else if (!ids.length) toast(lbT("libLiveNoAudio"), "warn");
+    if (ids.length && lbLiveScopeKey() === scope) {
+      try { await refreshLibraryBrowser(); } catch (e) { /* the caller still owns the indexed ids */ }
+    }
+    return reply;
+  } catch (e) {
+    toast(e.message, "err");
+    return null;
+  } finally {
+    LB.indexing = false;
+    if (LB.page && $("#lb-body")) paintLibraryBrowserItems();
+  }
+}
+async function lbResolveSelection() {
+  const ids = [], seen = new Set();
+  const add = id => { if (id && !seen.has(id)) { seen.add(id); ids.push(id); } };
+  Array.from(LB.sel).forEach(add);
+  const q = lbFrame().query;
+  if (q.live && lbLivePageIndexable() && LB.liveSel.size) {
+    const paths = [], dirs = [];
+    LB.liveSel.forEach(token => {
+      if (token.startsWith("f:")) paths.push(token.slice(2));
+      else if (token.startsWith("d:")) dirs.push(token.slice(2));
+    });
+    const sourceID = q.source_id || (LB.page && LB.page.source_id) || "";
+    const reply = await lbIndexLive(sourceID, paths, dirs);
+    if (!reply) return null;
+    (reply.track_ids || []).forEach(add);
+  }
+  return ids;
 }
 const LB_RELATED = { drillKey: "", drillGroups: null, drillSeq: 0 };
 // Grid tabs fill whole rows, so their page size follows the columns the mounted grid resolves
@@ -263,6 +346,7 @@ function paintLibraryBrowserItems() {
   if (!LB.page) return;
   const p = LB.page;
   const live = !!p.live;
+  lbSyncLiveScope();
   // A live window has no whole-library total; the count it can honestly show is
   // the raw entries already walked.
   $("#lb-total").textContent = live ? lbT("libLiveLoaded", { count: I18n.number(p.next_offset || 0) }) : lbT("libTotal", { count: I18n.number(p.total), tracks: I18n.number(p.total_tracks) });
@@ -271,8 +355,10 @@ function paintLibraryBrowserItems() {
   const container = cat === "albums" ? "lb-albums" : "lb-list q-list";
   const items = p.items.map(lbItem).join("");
   const drillRelated = albumDrill && q.artist && q.album ? `<div id="lb-drill-related" class="lb-drill-related"></div>` : "";
-  // The bulk bar drives indexed selections; a live page selects per row instead.
-  body.innerHTML = `${live ? "" : lbBulkBar()}` + drillRelated + (p.items.length ? `<div class="${container}">${items}</div>` : empty(live ? "folder" : "music", lbT(live ? "libLiveEmpty" : "libNoMusic"), live ? `<button class="btn ghost sm" data-act="lib-refresh">${esc(lbT("retry"))}</button>` : `<button class="btn ghost sm" data-act="settings-open" data-section="folders">${esc(lbT("libFolderSettings"))}</button>`, true));
+  // The bulk bar drives indexed selections and Baidu live selections; WebDAV
+  // live pages stay per-row inert until a scan reaches their files.
+  const liveIndexable = live && lbLivePageIndexable();
+  body.innerHTML = `${live && !liveIndexable ? "" : lbBulkBar()}` + drillRelated + (p.items.length ? `<div class="${container}">${items}</div>` : empty(live ? "folder" : "music", lbT(live ? "libLiveEmpty" : "libNoMusic"), live ? `<button class="btn ghost sm" data-act="lib-refresh">${esc(lbT("retry"))}</button>` : `<button class="btn ghost sm" data-act="settings-open" data-section="folders">${esc(lbT("libFolderSettings"))}</button>`, true));
   if (typeof ensureAlbumFavorites === "function") ensureAlbumFavorites();
   if (albumDrill && q.artist && q.album) paintDrillRelatedSlots(q.artist, q.album);
   $("#lb-pages").innerHTML = live ? lbLivePager(p) : lbServerPager(p);
@@ -326,9 +412,12 @@ function lbTrackRow(item, index) {
 }
 
 function lbBulkBar() {
-  const n = LB.sel.size, deviceKey = PB && PB.deviceKey || "", available = !!availablePlaybackDevice(deviceKey),
-    target = available ? playbackDeviceLabel(deviceKey) : "", hint = target ? lbT("libQueueTarget", { target }) : lbT(deviceKey ? "libQueueTargetUnavailable" : "libQueuePickDevice"), disabled = available ? "" : " disabled";
-  return `<div class="lb-bulk"><span class="b-cnt">${esc(lbT("libSelectedCount", { count: I18n.number(n) }))}</span><span class="hint${target ? "" : " warn"}">${esc(hint)}</span><span class="spacer"></span><button class="btn ghost xs" data-act="lb-bulk-page">${esc(lbT("libSelectPage"))}</button><button class="btn ghost xs" data-act="lb-bulk-filtered">${esc(lbT("libSelectFiltered"))}</button>${n ? `<button class="btn xs" data-act="lb-bulk-enqueue"${disabled}>${esc(lbT("libEnqueue"))}</button><button class="btn xs" data-act="lb-bulk-next"${disabled}>${esc(lbT("libPlayNext"))}</button><button class="btn ghost xs" data-act="lb-bulk-replace"${disabled}>${esc(lbT("libReplaceQueue"))}</button>${lbFrame().query.category === "albums" ? "" : `<button class="btn ghost xs" data-act="lb-bulk-playlist">${esc(lbT("libAddPlaylistShort"))}</button>`}<button class="btn ghost xs" data-act="lb-bulk-clear">${esc(lbT("tcClearSelection"))}</button>` : ""}</div>`;
+  const live = !!lbFrame().query.live, liveBa = live && lbLivePageIndexable();
+  const n = LB.sel.size + (liveBa ? LB.liveSel.size : 0), deviceKey = PB && PB.deviceKey || "", available = !!availablePlaybackDevice(deviceKey),
+    target = available ? playbackDeviceLabel(deviceKey) : "",
+    hint = LB.indexing ? lbT("libLiveIndexing") : target ? lbT("libQueueTarget", { target }) : lbT(deviceKey ? "libQueueTargetUnavailable" : "libQueuePickDevice"),
+    busy = LB.indexing ? " disabled" : "", disabled = available && !LB.indexing ? "" : " disabled";
+  return `<div class="lb-bulk"><span class="b-cnt">${esc(lbT("libSelectedCount", { count: I18n.number(n) }))}</span><span class="hint${target || LB.indexing ? "" : " warn"}">${esc(hint)}</span><span class="spacer"></span><button class="btn ghost xs" data-act="lb-bulk-page"${busy}>${esc(lbT("libSelectPage"))}</button>${live ? "" : `<button class="btn ghost xs" data-act="lb-bulk-filtered"${busy}>${esc(lbT("libSelectFiltered"))}</button>`}${n ? `<button class="btn xs" data-act="lb-bulk-enqueue"${disabled}>${esc(lbT("libEnqueue"))}</button><button class="btn xs" data-act="lb-bulk-next"${disabled}>${esc(lbT("libPlayNext"))}</button><button class="btn ghost xs" data-act="lb-bulk-replace"${disabled}>${esc(lbT("libReplaceQueue"))}</button>${lbFrame().query.category === "albums" ? "" : `<button class="btn ghost xs" data-act="lb-bulk-playlist"${busy}>${esc(lbT("libAddPlaylistShort"))}</button>`}<button class="btn ghost xs" data-act="lb-bulk-clear"${busy}>${esc(lbT("tcClearSelection"))}</button>` : ""}</div>`;
 }
 function lbBulkTarget() {
   const deviceKey = PB && PB.deviceKey || "";
@@ -340,8 +429,10 @@ function lbBulkTarget() {
   return deviceKey;
 }
 async function lbBulkQueue(next, replace) {
-  const deviceKey = lbBulkTarget(); if (!deviceKey || !LB.sel.size) return;
-  const id = playbackNodeID(deviceKey), ids = Array.from(LB.sel);
+  if (LB.indexing) return;
+  const deviceKey = lbBulkTarget(); if (!deviceKey || !lbSelectionCount()) return;
+  const ids = await lbResolveSelection(); if (!ids || !ids.length) return;
+  const id = playbackNodeID(deviceKey);
   try {
     if (replace) await api("PUT", `/nodes/${enc(id)}/queue`, { track_ids: ids, position: 0, play_if_idle: true, device_key: deviceKey });
     else await api("POST", `/nodes/${enc(id)}/queue/batch`, { track_ids: ids, next: !!next, device_key: deviceKey });
@@ -350,7 +441,13 @@ async function lbBulkQueue(next, replace) {
   } catch (e) { toast(e.message, "err"); }
 }
 function lbSelectPage() {
-  (LB.page?.items || []).forEach(item => { if (item.track && item.track.decodable) LB.sel.add(item.track.id); });
+  if (LB.indexing) return;
+  const liveBa = lbFrame().query.live && lbLivePageIndexable();
+  (LB.page?.items || []).forEach(item => {
+    if (item.track && item.track.decodable) LB.sel.add(item.track.id);
+    else if (liveBa && item.kind === "file" && lbLiveIndexable(item)) LB.liveSel.add("f:" + item.value);
+    else if (liveBa && item.kind === "folder" && lbLiveIndexable(item)) LB.liveSel.add("d:" + item.value);
+  });
   paintLibraryBrowserItems();
 }
 async function lbSelectFiltered() {
@@ -376,23 +473,35 @@ function lbItem(item, index) {
   return lbEntityRow(item, index, lbItemName(item));
 }
 // lbLiveFileRow shows a file the cloud lists but the index has not catalogued
-// yet: no tags, so the name and size stand in, and playback stays disabled
-// until the scan reaches it — the honest answer beats a row that fails on click.
+// yet. Baidu rows can be catalogued on demand (individually or from the bulk
+// bar) so their actions stay live; WebDAV rows stay honest but inert until a
+// scan reaches them.
 function lbLiveFileRow(item, index) {
-  const hint = [item.size ? fmtBytes(item.size) : "", lbT("libLiveUnindexed")].filter(Boolean).join(" · ");
-  const title = esc(lbT("libLiveUnindexed"));
-  const actions = `<button class="btn xs ghost" disabled title="${title}">${icon("layers", 12)}<span class="btn-label">${esc(lbT("libAddPlaylistShort"))}</span></button><button class="btn xs primary" disabled title="${title}">${icon("send", 12)}<span class="btn-label">${esc(lbT("libPushShort"))}</span></button>`;
-  return `<div class="q-row lb-entity"><span class="lb-check-space"></span><span class="q-idx lb-entity-mark">${icon("music", 17)}</span><span class="q-info"><span class="q-title">${esc(item.name)}</span><span class="q-sub txt-faint">${esc(hint)}</span></span><span class="q-acts">${actions}</span></div>`;
+  const indexable = lbLiveIndexable(item);
+  const hint = [item.size ? fmtBytes(item.size) : "", lbT(indexable ? "libLiveUnindexedOnDemand" : "libLiveUnindexed")].filter(Boolean).join(" · ");
+  if (!indexable) {
+    const title = esc(lbT("libLiveUnindexed"));
+    const actions = `<button class="btn xs ghost" disabled title="${title}">${icon("layers", 12)}<span class="btn-label">${esc(lbT("libAddPlaylistShort"))}</span></button><button class="btn xs primary" disabled title="${title}">${icon("send", 12)}<span class="btn-label">${esc(lbT("libPushShort"))}</span></button>`;
+    return `<div class="q-row lb-entity"><span class="lb-check-space"></span><span class="q-idx lb-entity-mark">${icon("music", 17)}</span><span class="q-info"><span class="q-title">${esc(item.name)}</span><span class="q-sub txt-faint">${esc(hint)}</span></span><span class="q-acts">${actions}</span></div>`;
+  }
+  const token = "f:" + item.value, on = LB.liveSel.has(token), disabled = LB.indexing ? " disabled" : "";
+  const actions = `<button class="btn xs ghost" data-act="lb-pick" data-index="${index}" data-mode="playlist"${disabled} title="${esc(lbT("libAddPlaylist"))}">${icon("layers", 12)}<span class="btn-label">${esc(lbT("libAddPlaylistShort"))}</span></button><button class="btn xs primary" data-act="lb-pick" data-index="${index}" data-mode="play"${disabled} title="${esc(lbT("libPush"))}">${icon("send", 12)}<span class="btn-label">${esc(lbT("libPushShort"))}</span></button>`;
+  return `<div class="q-row lb-entity${on ? " selected" : ""}">${lbLiveCheckbox(token, lbT("libSelectTrack"))}<span class="q-idx lb-entity-mark">${icon("music", 17)}</span><span class="q-info"><span class="q-title"><button class="lb-name" data-act="lb-pick" data-index="${index}" data-mode="play"${disabled}>${esc(item.name)}</button></span><span class="q-sub txt-faint">${esc(hint)}</span></span><span class="q-acts">${actions}</span></div>`;
 }
 /* Genre, year, composer, folder and source rows share the track row skeleton, so
    a mixed list (a folder of files and sub-directories) lines up in one grid. */
 function lbEntityRow(item, index, name) {
   // In a live listing the counts and years indexed rows show do not exist yet;
   // the directory itself is the only truthful detail line.
-  const detail = lbFrame().query.live ? "" : [item.artist, lbT("trackCount", { count: I18n.number(item.track_count) }), item.album_count ? lbT("albumCount", { count: I18n.number(item.album_count) }) : "", item.kind === "year" ? "" : item.year || ""].filter(Boolean).join(" · ");
+  const live = !!lbFrame().query.live;
+  const detail = live ? "" : [item.artist, lbT("trackCount", { count: I18n.number(item.track_count) }), item.album_count ? lbT("albumCount", { count: I18n.number(item.album_count) }) : "", item.kind === "year" ? "" : item.year || ""].filter(Boolean).join(" · ");
   const mark = item.initial ? esc(item.initial) : icon(item.kind === "folder" || item.kind === "source" ? "folder" : "music", 17);
-  const actions = `<button class="btn xs ghost" data-act="lb-pick" data-index="${index}" data-mode="playlist" title="${esc(lbT("libAddPlaylist"))}">${icon("layers", 12)}<span class="btn-label">${esc(lbT("libAddPlaylistShort"))}</span></button><button class="btn xs primary" data-act="lb-pick" data-index="${index}" data-mode="play" title="${esc(lbT("libPush"))}">${icon("send", 12)}<span class="btn-label">${esc(lbT("libPushShort"))}</span></button>`;
-  return `<div class="q-row lb-entity"><span class="lb-check-space"></span><span class="q-idx lb-entity-mark">${mark}</span><span class="q-info"><span class="q-title"><button class="lb-name" data-act="lb-open" data-index="${index}">${esc(name)}</button></span><span class="q-sub txt-faint">${esc(detail)}</span></span><span class="q-acts">${actions}</span></div>`;
+  const liveFolder = live && item.kind === "folder" && lbLiveIndexable(item);
+  const token = liveFolder ? "d:" + item.value : "", on = liveFolder && LB.liveSel.has(token);
+  const disabled = liveFolder && LB.indexing ? " disabled" : "";
+  const check = liveFolder ? lbLiveCheckbox(token, lbT("libSelectFolder")) : `<span class="lb-check-space"></span>`;
+  const actions = `<button class="btn xs ghost" data-act="lb-pick" data-index="${index}" data-mode="playlist"${disabled} title="${esc(lbT("libAddPlaylist"))}">${icon("layers", 12)}<span class="btn-label">${esc(lbT("libAddPlaylistShort"))}</span></button><button class="btn xs primary" data-act="lb-pick" data-index="${index}" data-mode="play"${disabled} title="${esc(lbT("libPush"))}">${icon("send", 12)}<span class="btn-label">${esc(lbT("libPushShort"))}</span></button>`;
+  return `<div class="q-row lb-entity${on ? " selected" : ""}">${check}<span class="q-idx lb-entity-mark">${mark}</span><span class="q-info"><span class="q-title"><button class="lb-name" data-act="lb-open" data-index="${index}">${esc(name)}</button></span><span class="q-sub txt-faint">${esc(detail)}</span></span><span class="q-acts">${actions}</span></div>`;
 }
 function lbGenreText(genre) {
   const names = typeof genreNames === "function" ? genreNames(genre) : String(genre || "").split(";").map(s => s.trim()).filter(Boolean);
@@ -440,7 +549,7 @@ function lbDefaultAlbumsQuery() {
 async function openArtistAlbums(name) {
   if (!name) return;
   if (typeof albumPageReset === "function") albumPageReset();
-  clearTimeout(LB.searchTimer); LB.sel.clear(); S.libTab = "albums";
+  clearTimeout(LB.searchTimer); LB.sel.clear(); LB.liveSel.clear(); S.libTab = "albums";
   const state = lbState();
   state.frames = [
     { get label() { return lbT("albums"); }, query: lbDefaultAlbumsQuery() },
@@ -451,7 +560,7 @@ async function openArtistAlbums(name) {
 }
 async function openLibraryAlbum(artist, album) {
   if (!album) return;
-  clearTimeout(LB.searchTimer); LB.sel.clear(); S.libTab = "albums";
+  clearTimeout(LB.searchTimer); LB.sel.clear(); LB.liveSel.clear(); S.libTab = "albums";
   const state = lbState();
   state.frames = [
     { get label() { return lbT("albums"); }, query: lbDefaultAlbumsQuery() },
@@ -464,7 +573,7 @@ async function openLibraryAlbum(artist, album) {
 // serves, so a jump lands on the same album list a library drill would build.
 function openAlbumDrill(label, extra) {
   if (typeof albumPageReset === "function") albumPageReset();
-  clearTimeout(LB.searchTimer); LB.sel.clear(); S.libTab = "albums";
+  clearTimeout(LB.searchTimer); LB.sel.clear(); LB.liveSel.clear(); S.libTab = "albums";
   const state = lbState();
   state.frames = [
     { get label() { return lbT("albums"); }, query: lbDefaultAlbumsQuery() },
@@ -512,7 +621,7 @@ async function loadDrillRelated(artist, album) {
 }
 async function libraryBrowserTab(tab) {
   if (!LIB_CATEGORIES.some(c => c[0] === tab) && !["playlists", "favorites"].includes(tab)) return;
-  clearTimeout(LB.searchTimer); S.libTab = tab; LB.sel.clear();
+  clearTimeout(LB.searchTimer); S.libTab = tab; LB.sel.clear(); LB.liveSel.clear();
   if (typeof renderSidebarNav === "function") renderSidebarNav(true);
   await refreshLibraryBrowser();
 }
@@ -534,17 +643,29 @@ function libraryBrowserSearch(text) {
   LB.searchTimer = setTimeout(() => refreshLibraryBrowser(), 300);
 }
 async function lbPick(item, mode) {
-  let ids;
+  if (LB.indexing) return;
+  let ids = [];
+  const label = item ? lbItemName(item) : lbT("libAllResults");
   if (item && item.track) ids = [item.track.id];
-  else {
+  else if (item && lbFrame().query.live && lbLiveIndexable(item)) {
+    const q = lbFrame().query;
+    const sourceID = item.source_id || q.source_id || (LB.page && LB.page.source_id) || "";
+    const paths = item.kind === "file" ? [item.value] : [];
+    const directories = item.kind === "folder" ? [item.value] : [];
+    if (!paths.length && !directories.length) return;
+    const reply = await lbIndexLive(sourceID, paths, directories);
+    if (!reply) return;
+    ids = (reply.track_ids || []).filter(Boolean);
+    if (!ids.length) return;
+  } else {
     const q = item ? lbItemQuery(item) : { ...lbFrame().query };
     if (q.category === "folders") q.recursive = true;
     const result = await api("GET", "/library/select?" + new URLSearchParams(q));
-    ids = result.track_ids;
+    ids = result.track_ids || [];
   }
   if (!ids.length) { toast(lbT("libNoDecodable"), "warn"); return; }
   if (mode === "playlist") await openPlPicker(ids);
-  else await openPushPicker({ trackIDs: ids, track: item && item.track, label: item ? lbItemName(item) : lbT("libAllResults") });
+  else await openPushPicker({ trackIDs: ids, track: item && item.track, label });
 }
 Object.assign(ACT, {
   "lb-open": ds => {
@@ -585,15 +706,19 @@ Object.assign(ACT, {
     if (S.libTab === "artists" && lbFrame().query.category === "artists" && LB.artist) { LB.artistPage = 1; paintLibraryBrowserItems(); return; }
     return refreshLibraryBrowser();
   },
-  "lb-pick": ds => { if (!LB.busy) return lbPick(LB.page.items[Number(ds.index)], ds.mode); },
+  "lb-pick": ds => { if (!LB.busy && !LB.indexing) return lbPick(LB.page.items[Number(ds.index)], ds.mode); },
   "lb-all": ds => { if (!LB.busy && LB.page) return lbPick(null, ds.mode); },
-  "lb-bulk-page": () => { if (!LB.busy) lbSelectPage(); },
+  "lb-bulk-page": () => { if (!LB.busy && !LB.indexing) lbSelectPage(); },
   "lb-bulk-filtered": () => { if (!LB.busy) return lbSelectFiltered(); },
   "lb-bulk-enqueue": () => lbBulkQueue(false, false),
   "lb-bulk-next": () => lbBulkQueue(true, false),
   "lb-bulk-replace": () => lbBulkQueue(false, true),
-  "lb-bulk-playlist": () => { if (LB.sel.size) return openPlPicker(Array.from(LB.sel)); },
-  "lb-bulk-clear": () => { LB.sel.clear(); paintLibraryBrowserItems(); },
+  "lb-bulk-playlist": async () => {
+    if (LB.busy || LB.indexing || !lbSelectionCount()) return;
+    const ids = await lbResolveSelection();
+    if (ids && ids.length) return openPlPicker(ids);
+  },
+  "lb-bulk-clear": () => { if (LB.indexing) return; LB.sel.clear(); LB.liveSel.clear(); paintLibraryBrowserItems(); },
   "lb-live-more": () => { if (LB.busy || !LB.page) return; lbFrame().query.offset = Number(LB.page.next_offset) || 0; return refreshLibraryBrowser(); },
   "lb-live-prev": ds => { if (LB.busy) return; lbFrame().query.offset = Math.max(0, Number(ds.offset) || 0); return refreshLibraryBrowser(); }
 });
@@ -603,6 +728,12 @@ const lbLibRefresh = ACT["lib-refresh"];
 ACT["lib-refresh"] = () => { const fq = lbFrame().query; if (fq.live) fq.refresh = "1"; return lbLibRefresh(); };
 Object.assign(CHG, {
   "lb-select": el => { const id = el.dataset.id; if (!id) return; if (el.checked) LB.sel.add(id); else LB.sel.delete(id); paintLibraryBrowserItems(); },
+  "lb-live-select": el => {
+    if (LB.indexing) return;
+    const token = el.dataset.token; if (!token) return;
+    if (el.checked) LB.liveSel.add(token); else LB.liveSel.delete(token);
+    paintLibraryBrowserItems();
+  },
   "lb-field": el => { lbFrame().query.field = el.value; lbFrame().query.page = 1; lbFrame().query.offset = 0; return refreshLibraryBrowser(); },
   "lb-sort": el => {
     const q = lbFrame().query, sort = el.value;
