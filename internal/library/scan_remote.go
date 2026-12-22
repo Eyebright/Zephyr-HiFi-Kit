@@ -387,7 +387,8 @@ func (s *Service) scanRemoteChanges(ctx context.Context, m Mount, full bool) (Sc
 
 // describeRemote reads just enough of one remote file to index it: the head for the
 // format, then the metadata block for the tags. A Vorbis or MP4 container needs a real
-// path for its tag reader, so those are downloaded first, and only within the size cap.
+// path for its tag reader; those are first tried with Range-only container parsing, and
+// downloaded only when that cannot yield tags, and only within the size cap.
 func (s *Service) describeRemote(ctx context.Context, client RemoteClient, root, rel string, e RemoteEntry, encoding string) (media.ProbeResult, media.Tags, error) {
 	obj, err := client.Open(ctx, e.Path)
 	if err != nil {
@@ -404,6 +405,20 @@ func (s *Service) describeRemote(ctx context.Context, client RemoteClient, root,
 	}
 	tags, err := media.ReadTagsReader(obj, size, encoding)
 	if errors.Is(err, media.ErrLocalFileRequired) {
+		// Before downloading the file, try a Range-only parse of the container:
+		// MP4 and Ogg carry their tags in moov/ilst or the second Ogg packet, and
+		// both are reachable with a handful of positioned reads. Only when that
+		// parse fails (unknown mapping, corrupt layout, budget exceeded) does the
+		// expensive materialisation path run.
+		if rtags, durMS, rerr := media.ReadTagsRange(obj, size, encoding); rerr == nil {
+			if durMS > 0 && pr.DurationMS == 0 {
+				pr.DurationMS = durMS
+				if pr.BitRate == 0 {
+					pr.BitRate = int(size * 8000 / int64(durMS))
+				}
+			}
+			return pr, rtags, nil
+		}
 		return s.describeRemoteMaterialized(ctx, client, root, rel, e, pr, size, encoding)
 	}
 	if err != nil {

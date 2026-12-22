@@ -1,7 +1,9 @@
 package library
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"io"
 	"os"
@@ -62,9 +64,11 @@ func (c *neverEOFClient) ListTree(context.Context, func(RemoteEntry) error) (int
 	return 0, nil
 }
 func (c *neverEOFClient) Open(context.Context, string) (RemoteObject, error) { return c.obj, nil }
-func (c *neverEOFClient) Stat(context.Context, string) (RemoteEntry, error)  { return RemoteEntry{}, nil }
-func (c *neverEOFClient) Incomplete() bool                                    { return false }
-func (c *neverEOFClient) Close()                                              {}
+func (c *neverEOFClient) Stat(context.Context, string) (RemoteEntry, error) {
+	return RemoteEntry{}, nil
+}
+func (c *neverEOFClient) Incomplete() bool { return false }
+func (c *neverEOFClient) Close()           {}
 
 // scratchTagsFiles lists leftover tags-* files under root, the residue the hang
 // left behind and the cleanup every failure path must guarantee.
@@ -224,5 +228,102 @@ func TestScratchRootIsPerMount(t *testing.T) {
 	want := filepath.Join(s.webdavDir, "mnt-1")
 	if got != want {
 		t.Fatalf("remoteDir = %q, want %q", got, want)
+	}
+}
+
+// bytesObject is a well-behaved in-memory RemoteObject: reads terminate at EOF
+// like a real body, unlike neverEOFObject.
+type bytesObject struct {
+	data   []byte
+	closed bool
+	off    int64
+}
+
+func (o *bytesObject) Size() int64 { return int64(len(o.data)) }
+func (o *bytesObject) Close() error {
+	o.closed = true
+	return nil
+}
+func (o *bytesObject) Read(p []byte) (int, error) {
+	if o.off >= int64(len(o.data)) {
+		return 0, io.EOF
+	}
+	n := copy(p, o.data[o.off:])
+	o.off += int64(n)
+	return n, nil
+}
+func (o *bytesObject) ReadAt(p []byte, off int64) (int, error) {
+	return bytes.NewReader(o.data).ReadAt(p, off)
+}
+
+// mp4Box builds one MP4 atom from concatenated payloads.
+func mp4Box(kind string, payload ...[]byte) []byte {
+	body := bytes.Join(payload, nil)
+	b := make([]byte, 8+len(body))
+	binary.BigEndian.PutUint32(b[:4], uint32(8+len(body)))
+	copy(b[4:8], kind)
+	copy(b[8:], body)
+	return b
+}
+
+// taggedMP4Bytes assembles a minimal M4A: ftyp + moov(udta(meta(ilst(©nam)))).
+func taggedMP4Bytes(title string) []byte {
+	data := make([]byte, 8+len(title))
+	binary.BigEndian.PutUint32(data[:4], 1) // type 1 = UTF-8 text
+	copy(data[8:], title)
+	ilst := mp4Box("ilst", mp4Box("\xA9nam", mp4Box("data", data)))
+	meta := mp4Box("meta", []byte{0, 0, 0, 0}, ilst)
+	moov := mp4Box("moov", mp4Box("udta", meta))
+	ftyp := mp4Box("ftyp", []byte("M4A "), []byte{0, 0, 0, 0}, []byte("M4A isom"))
+	return append(ftyp, moov...)
+}
+
+// TestDescribeRemotePrefersRangeTags proves an MP4-family file is described
+// through Range-only parsing: tags come back, the object is closed, and the
+// scratch directory is never touched (no materialisation, no download).
+func TestDescribeRemotePrefersRangeTags(t *testing.T) {
+	s, _ := newService(t, &fakeRunner{}, t.TempDir())
+	root := t.TempDir()
+	data := taggedMP4Bytes("Range 标题")
+	obj := &bytesObject{data: data}
+	client := &neverEOFClient{obj: obj}
+	e := RemoteEntry{Path: "M/a.m4a", Name: "a.m4a", Size: int64(len(data))}
+
+	_, tags, err := s.describeRemote(context.Background(), client, root, "M/a.m4a", e, "auto")
+	if err != nil {
+		t.Fatalf("describeRemote: %v", err)
+	}
+	if tags.Title != "Range 标题" {
+		t.Fatalf("Title = %q, want Range 标题", tags.Title)
+	}
+	if !obj.closed {
+		t.Error("remote object was not closed")
+	}
+	if left := scratchTagsFiles(t, root); len(left) != 0 {
+		t.Fatalf("range-tag path materialized a temp file: %v", left)
+	}
+}
+
+// TestDescribeRemoteFallsBackToMaterializeOnCorruptRange proves a container the
+// range parser rejects still gets described via the (bounded) materialise path,
+// again without residue.
+func TestDescribeRemoteFallsBackToMaterializeOnCorruptRange(t *testing.T) {
+	s, _ := newService(t, &fakeRunner{}, t.TempDir())
+	root := t.TempDir()
+	data := taggedMP4Bytes("损坏标题")
+	data = data[:len(data)-12] // moov now claims bytes past EOF
+	obj := &bytesObject{data: data}
+	client := &neverEOFClient{obj: obj}
+	e := RemoteEntry{Path: "M/bad.m4a", Name: "bad.m4a", Size: int64(len(data))}
+
+	_, _, err := s.describeRemote(context.Background(), client, root, "M/bad.m4a", e, "auto")
+	if err != nil {
+		t.Fatalf("describeRemote should fall back, not fail: %v", err)
+	}
+	if !obj.closed {
+		t.Error("remote object was not closed")
+	}
+	if left := scratchTagsFiles(t, root); len(left) != 0 {
+		t.Fatalf("materialize fallback left residue: %v", left)
 	}
 }
