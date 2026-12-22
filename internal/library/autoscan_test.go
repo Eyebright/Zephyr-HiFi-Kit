@@ -2,6 +2,7 @@ package library
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -377,13 +378,25 @@ func TestAutoScanSourceIntervalTakesEffectWithoutRestart(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go s.AutoScanLoop(ctx)
+	// The fast cycle may hold the source lock at the moment of a save; since the
+	// lifecycle entries went non-blocking (409 library_busy), retry until idle.
+	updateMount := func(req AddMountRequest) {
+		t.Helper()
+		for i := 0; i < 200; i++ {
+			if _, err := s.UpdateMount(m.ID, req); err == nil {
+				return
+			} else if !errors.Is(err, ErrLibraryBusy) {
+				t.Fatal(err)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatal("UpdateMount kept returning library_busy")
+	}
 	buildWAV(t, filepath.Join(dir, "first.wav"))
 	if !waitForTrack(t, s, m.ID, "first.wav", 5*time.Second) {
 		t.Fatal("the startup interval never scanned")
 	}
-	if _, err := s.UpdateMount(m.ID, AddMountRequest{Kind: "local", AutoScan: autoScanInt(AutoScanOn), ScanIntervalMin: autoScanInt(60)}); err != nil {
-		t.Fatal(err)
-	}
+	updateMount(AddMountRequest{Kind: "local", AutoScan: autoScanInt(AutoScanOn), ScanIntervalMin: autoScanInt(60)})
 	buildWAV(t, filepath.Join(dir, "second.wav"))
 	time.Sleep(300 * time.Millisecond)
 	if _, ok := sourceTracksByPath(t, s, m.ID)["second.wav"]; ok {
@@ -392,9 +405,7 @@ func TestAutoScanSourceIntervalTakesEffectWithoutRestart(t *testing.T) {
 	// Handing the interval back to the startup default (a stored 0) re-arms the fast
 	// cycle, and the file that arrived during the calm window is indexed without a
 	// restart. In production that default is 30 minutes unless the environment changed it.
-	if _, err := s.UpdateMount(m.ID, AddMountRequest{Kind: "local", AutoScan: autoScanInt(AutoScanOn), ScanIntervalMin: autoScanInt(AutoScanFollowInterval)}); err != nil {
-		t.Fatal(err)
-	}
+	updateMount(AddMountRequest{Kind: "local", AutoScan: autoScanInt(AutoScanOn), ScanIntervalMin: autoScanInt(AutoScanFollowInterval)})
 	if !waitForTrack(t, s, m.ID, "second.wav", 5*time.Second) {
 		t.Fatal("a saved source interval did not reach the running loop")
 	}
