@@ -3,10 +3,10 @@
 #   powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://zephyr.hk/install.ps1 | iex"
 #
 # Optional, because `irm ... | iex` cannot pass arguments:
-#   $env:ZEPHYR_VERSION = '1.06'
+#   $env:ZEPHYR_VERSION = '1.07'
 #   powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://zephyr.hk/install.ps1 | iex"
 # Or run from a saved copy:
-#   powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Version 1.06 -DryRun
+#   powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Version 1.07 -DryRun
 #
 # Downloads the published Windows setup.exe from GitHub Releases, verifies it
 # against the release SHA256SUMS and runs the existing Inno Setup installer
@@ -37,11 +37,11 @@ $ErrorActionPreference = 'Stop'
         Write-Host @'
 Usage:
   powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://zephyr.hk/install.ps1 | iex"
-  $env:ZEPHYR_VERSION = '1.06'; powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://zephyr.hk/install.ps1 | iex"
+  $env:ZEPHYR_VERSION = '1.07'; powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://zephyr.hk/install.ps1 | iex"
   powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 [-Version <ver>] [-DryRun] [-NoStart]
 
 Options (file mode; piped mode takes the version from ZEPHYR_VERSION):
-  -Version <ver>, --version <ver>   Release version, e.g. 1.06 or v1.06 (default: latest release)
+  -Version <ver>, --version <ver>   Release version, e.g. 1.07 or v1.07 (default: latest release)
   -DryRun, --dry-run                Print version, asset and URLs only; download and install nothing
   -NoStart, --no-start              Install only; do not start the server in the foreground
   -Help, -h, --help                 Show this help
@@ -57,15 +57,15 @@ Windows server build.
     while ($null -ne $ScriptArgs -and $i -lt $ScriptArgs.Count) {
         $arg = [string]$ScriptArgs[$i]
         if ($arg -eq '--version' -or $arg -eq '-Version') {
-            if ($i + 1 -ge $ScriptArgs.Count) { Fail '-Version requires a version, e.g. 1.06' }
+            if ($i + 1 -ge $ScriptArgs.Count) { Fail '-Version requires a version, e.g. 1.07' }
             $RequestedVersion = [string]$ScriptArgs[$i + 1]
-            if ([string]::IsNullOrWhiteSpace($RequestedVersion)) { Fail '-Version requires a version, e.g. 1.06' }
+            if ([string]::IsNullOrWhiteSpace($RequestedVersion)) { Fail '-Version requires a version, e.g. 1.07' }
             $i += 2
             continue
         }
         if ($arg -like '--version=*' -or $arg -like '-Version=*') {
             $RequestedVersion = $arg.Substring($arg.IndexOf('=') + 1)
-            if ([string]::IsNullOrWhiteSpace($RequestedVersion)) { Fail '-Version requires a version, e.g. 1.06' }
+            if ([string]::IsNullOrWhiteSpace($RequestedVersion)) { Fail '-Version requires a version, e.g. 1.07' }
             $i += 1
             continue
         }
@@ -167,7 +167,7 @@ Windows server build.
         $tag = ''
         try { $tag = Resolve-LatestTag } catch { $tag = '' }
         if (-not (Test-ValidVersion $tag)) {
-            Fail 'could not resolve the latest release; set ZEPHYR_VERSION or pass -Version, e.g. 1.06'
+            Fail 'could not resolve the latest release; set ZEPHYR_VERSION or pass -Version, e.g. 1.07'
         }
         $Version = $tag
         if ($Version.StartsWith('v') -or $Version.StartsWith('V')) { $Version = $Version.Substring(1) }

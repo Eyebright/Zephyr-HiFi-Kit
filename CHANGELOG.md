@@ -9,6 +9,28 @@ Newest first; version numbers match Git tags and GitHub Releases.
 - 三段号标签（`v0.87.1`、`v0.87.2` …）= 安卓热修：只重建并发布 `Zephyr-HiFi-Kit-terminal-<版本>.apk`，服务端与终端沿用上一完整版；打标签前须把该版本同时写入 `agent/internal/androidcore/core.go` 与 `android/app/build.gradle.kts`，CI 会校验；发布后把 `docs/index.html`、`docs/zh.html` 的 APK 下载行改到新补丁号。安卓条目以 `## 0.87.1 — 安卓 …` 形式追加在本文件顶部。
 - 智能体播放插件（`plugins/hifihub-player`）随完整发布分发：`Zephyr-HiFi-Kit-mcp-plugin-<版本>-{windows-amd64,linux-amd64,linux-arm64}.zip`，插件自身保持独立 0.1.x 版本。
 
+## 1.07 — 2026-12-22
+
+**中文**
+
+- **播放与浏览热路径解耦提速（`4847328`、`69902a2`、`7f7ed03`）**：存储层启用只读连接池，浏览与播放热读不再排队在单一写连接之后；播放次数改由 `tracks.play_count` 维护列聚合，浏览页不再全表分组播放历史；浏览缓存改按曲库代际失效，播放历史写入不再整批清空缓存，实时列目录联查也走只读池。
+- **播放请求异步化与失败提示收敛（`92f36e0`、`04d1ad8`、`bc0f529`）**：播放 POST 装填会话即返回，握手与旧流收尾转入后台，切换设备不再被前一路流的拆除拖慢；转移播放保留同步握手语义（错误与回滚口径不变）；装填后的握手失败（终端拒绝 SETUP、声卡消失等）经状态轮询收敛为每设备一次的 toast 与播控条闲置提示，下一曲装填即静默清除，三语新增对应词条。
+- **百度网盘实时目录浏览直达挂载目录（`e19785f`）**：live 浏览以 `mount.remote_path` 为根，点击云源直接落在所选集合；带路径穿越校验（越界返回 400 配置错误且不发上游请求），返回条目的目录与值剥成挂载相对路径，已索引曲目仍按完整相对路径联查保持可播；WebDAV 行为不变。
+- **控制台按设备隐藏配对/密码入口（`72ab921`）**：非 AirPlay 2 且未设密码（RAOP `pw`≠true）的 AirPlay 音箱不再展示配对与密码按钮，「需要密码」徽标同口径；移除配对入口保留，可播放例同步。
+- **播放控制台频响背景连续缓动（`4c917a1`）**：帧间追踪的目标由离散采样改为轮询间隔内的滑行参考（约 1.2 个轮询周期余弦缓动），时间常数改为快起（≈140ms）慢落（≈380ms）并按频段加确定性散布，高度映射加 γ=1.35 与缓慢异相微扰，消除跟随 250ms 轮询节拍的机械感；reduced-motion 静态帧、隐藏页暂停与换曲瞬时重绘语义保持不变；前端缓存 `CACHE_VERSION` 随本批升到 v86。
+- **文档**：`README.md`、`README.cn.md`、`README.en.md`、`README.zh-Hant.md` 与 `INSTALL.md` 同步 1.07 要点与指针；官网三语页面描述、下载指针与结构化数据同步 1.07。
+- **统一发布**：服务端、Linux Agent、安卓核心与 APK、构建脚本、CI 默认值、容器镜像、MCP 插件、官网下载入口与安装脚本示例统一为 1.07。
+
+**English**
+
+- **Playback/browse hot paths decoupled (`4847328`, `69902a2`, `7f7ed03`)**: the store opens a read-only connection pool so hot browse and playback reads no longer queue behind the single writer; play counts aggregate through a maintained `tracks.play_count` column instead of grouping the whole play-history table; and the browse cache expires by library generation, so playback-history writes no longer flush it wholesale — the live listing's track join rides the pool too.
+- **Async play requests with surfaced failures (`92f36e0`, `04d1ad8`, `bc0f529`)**: the play POST answers once the session is installed while the handshake and old-stream teardown finish in the background, so switching devices no longer waits on the previous stream; handoff keeps synchronous handshake semantics (errors and rollback unchanged); post-install handshake failures (a terminal refusing SETUP, a vanished sound card) surface through status polling as a one-shot toast per device and an idle player-bar hint, cleared silently at the next install, with new trilingual copy.
+- **Baidu live browsing roots at the mount (`e19785f`)**: live browse now resolves from `mount.remote_path`, so opening a cloud source lands inside the picked collection; traversal outside the mount answers a 400 config error without an upstream call, entries carry mount-relative directories and values, and indexed tracks still join by their full relative path and stay playable; WebDAV behaviour is unchanged.
+- **Per-device AirPlay console actions (`72ab921`)**: pairing and passcode buttons only appear on speakers that require them (AirPlay 2 or RAOP devices advertising a password); the remove action stays as the cleanup path, and the row test covers all three shapes.
+- **Continuously eased console backdrop (`4c917a1`)**: between polls the curves chase a gliding reference (cosine ease over ~1.2 poll periods) instead of a teleported step; the chase becomes asymmetric (≈140 ms attack, ≈380 ms release) with a deterministic per-band spread, the height map gains a γ=1.35 curve and a slow out-of-phase wobble — the 250 ms poll heartbeat no longer reads as mechanical motion; reduced-motion static frames, hidden-tab pause and the snap on track change are unchanged; `CACHE_VERSION` climbs to v86.
+- **Docs**: the four READMEs and `INSTALL.md` carry the 1.07 highlights and pointers; the trilingual website pages sync their descriptions, download pointers and structured data to 1.07.
+- **Unified release**: server, Linux agent, Android core and APK, build scripts, CI defaults, container images, MCP plugin, website downloads and installer examples all move to 1.07.
+
 ## 1.06 — 2026-12-22
 
 **中文**
