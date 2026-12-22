@@ -205,6 +205,68 @@ func TestLiveBrowseRejectsNonCloudSource(t *testing.T) {
 	}
 }
 
+func TestLiveBrowseBaiduRootsAtMountPath(t *testing.T) {
+	s, _ := newService(t, &fakeRunner{}, t.TempDir())
+	client := &livePaged{}
+	client.entries = liveFixtureEntries()
+	orig := remoteClientFor
+	t.Cleanup(func() { remoteClientFor = orig })
+	remoteClientFor = func(*Service, Mount) (RemoteClient, error) { return client, nil }
+	m := addMountedLocalSource(t, s, t.TempDir())
+	if _, err := s.db.Exec(`UPDATE mounts SET kind=?, remote_path=? WHERE id=?`, kindBaidu, "MUSIC", m.ID); err != nil {
+		t.Fatal(err)
+	}
+	// The scan recorded rel_path against the account root, so a rooted listing
+	// must still join the indexed track by its full path.
+	insertIndexedTrack(t, s, m.ID, "MUSIC/a.flac", "A 曲")
+
+	page, err := s.LiveBrowse(context.Background(), m.ID, "", 0, 100, false)
+	if err != nil {
+		t.Fatalf("rooted live browse: %v", err)
+	}
+	if client.dir != "MUSIC" {
+		t.Fatalf("upstream dir = %q, want the mount root MUSIC", client.dir)
+	}
+	want := []struct{ kind, name, value, directory string }{
+		{"folder", "sub", "sub", "sub"},
+		{"track", "A 曲", "trk-MUSIC/a.flac", ""},
+		{"file", "b.mp3", "b.mp3", ""},
+	}
+	if len(page.Items) != len(want) {
+		t.Fatalf("items: %+v", page.Items)
+	}
+	for i, w := range want {
+		it := page.Items[i]
+		if it.Kind != w.kind || it.Name != w.name || it.Value != w.value || it.Directory != w.directory {
+			t.Fatalf("item %d: %+v, want %s %s value=%q dir=%q", i, it, w.kind, w.name, w.value, w.directory)
+		}
+	}
+	// A deeper click re-resolves against the mount root, not the account root.
+	if _, err := s.LiveBrowse(context.Background(), m.ID, "sub", 0, 100, false); err != nil {
+		t.Fatal(err)
+	}
+	if client.dir != "MUSIC/sub" {
+		t.Fatalf("drill dir = %q, want MUSIC/sub", client.dir)
+	}
+	// A traversal attempt never reaches upstream.
+	if _, err := s.LiveBrowse(context.Background(), m.ID, "../私密", 0, 100, false); !IsRemoteConfigError(err) {
+		t.Fatalf("escape dir error = %v, want a remote config error", err)
+	}
+	if client.dir != "MUSIC/sub" {
+		t.Fatalf("escape attempt must not issue a listing, dir = %q", client.dir)
+	}
+	// An empty remote_path keeps the whole account walkable.
+	if _, err := s.db.Exec(`UPDATE mounts SET remote_path='' WHERE id=?`, m.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.LiveBrowse(context.Background(), m.ID, "MUSIC", 0, 100, true); err != nil {
+		t.Fatal(err)
+	}
+	if client.dir != "MUSIC" {
+		t.Fatalf("unrooted dir = %q, want the raw request MUSIC", client.dir)
+	}
+}
+
 func TestLiveBrowseFailureIsNotCached(t *testing.T) {
 	s, _ := newService(t, &fakeRunner{}, t.TempDir())
 	boom := errors.New("HTTP 403 网盘拒绝")

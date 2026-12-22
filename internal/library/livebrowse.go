@@ -175,6 +175,21 @@ func (s *Service) liveBrowseCompute(ctx context.Context, key liveBrowseKey) (Liv
 	if m.Kind != kindBaidu && m.Kind != kindWebDAV {
 		return page, fmt.Errorf("%w：%s", ErrLiveBrowseUnsupported, m.Kind)
 	}
+	// A Baidu mount's remote_path is the source's root: the live view resolves
+	// from there, so opening a source lands inside the picked collection instead
+	// of the account root where courses and software sit beside the music. An
+	// empty remote_path still means the whole account, and WebDAV clients are
+	// already rooted at their share path. The track join below keeps full
+	// account-relative paths on purpose — the scan recorded rel_path against
+	// the account root.
+	prefix := ""
+	if m.Kind == kindBaidu {
+		prefix = strings.Trim(strings.ReplaceAll(m.RemotePath, "\\", "/"), "/")
+	}
+	fullDir, err := liveScopedPath(prefix, key.dir)
+	if err != nil {
+		return page, err
+	}
 	client, err := remoteClientFor(s, m)
 	if err != nil {
 		return page, err
@@ -185,7 +200,7 @@ func (s *Service) liveBrowseCompute(ctx context.Context, key liveBrowseKey) (Liv
 		before = bc.Token().AccessToken
 	}
 
-	entries, hasMore, err := liveListWindow(ctx, client, key.dir, key.offset, key.limit)
+	entries, hasMore, err := liveListWindow(ctx, client, fullDir, key.offset, key.limit)
 	if err != nil {
 		return page, err
 	}
@@ -211,6 +226,14 @@ func (s *Service) liveBrowseCompute(ctx context.Context, key liveBrowseKey) (Liv
 	sort.SliceStable(files, func(i, j int) bool { return files[i].Name < files[j].Name })
 
 	rel := func(e RemoteEntry) string { return strings.Trim(strings.ReplaceAll(e.Path, "\\", "/"), "/") }
+	// Drill identity rides the frame mount-relative, so the next click and the
+	// breadcrumb walk the collection rather than the raw account path.
+	unscope := func(p string) string {
+		if prefix == "" {
+			return p
+		}
+		return strings.Trim(strings.TrimPrefix(p, prefix), "/")
+	}
 	byPath := make(map[string]Track, len(files))
 	paths := make([]string, 0, len(files))
 	for _, e := range files {
@@ -223,7 +246,7 @@ func (s *Service) liveBrowseCompute(ctx context.Context, key liveBrowseKey) (Liv
 	for _, e := range folders {
 		childRel := rel(e)
 		page.Items = append(page.Items, BrowseItem{
-			Kind: "folder", Name: e.Name, Value: childRel, Directory: childRel,
+			Kind: "folder", Name: e.Name, Value: unscope(childRel), Directory: unscope(childRel),
 			SourceID: key.sourceID, SourceKind: m.Kind, MTime: e.Mtime.Unix(),
 		})
 	}
@@ -238,7 +261,7 @@ func (s *Service) liveBrowseCompute(ctx context.Context, key liveBrowseKey) (Liv
 			continue
 		}
 		page.Items = append(page.Items, BrowseItem{
-			Kind: "file", Name: e.Name, Value: p, SourceID: key.sourceID,
+			Kind: "file", Name: e.Name, Value: unscope(p), SourceID: key.sourceID,
 			Directory: key.dir, SourceKind: m.Kind, Size: e.Size, MTime: e.Mtime.Unix(),
 		})
 	}
@@ -248,6 +271,21 @@ func (s *Service) liveBrowseCompute(ctx context.Context, key liveBrowseKey) (Liv
 		}
 	}
 	return page, nil
+}
+
+// liveScopedPath resolves a requested live directory inside the source's root.
+// path.Join's cleaning can quietly walk a "../" out of the prefix, so the
+// result is verified to stay inside it before anything is asked upstream; an
+// escape is a config-shaped 400, not an upstream call.
+func liveScopedPath(prefix, dir string) (string, error) {
+	if prefix == "" {
+		return dir, nil
+	}
+	joined := strings.TrimPrefix(path.Join("/", prefix, dir), "/")
+	if joined != prefix && !strings.HasPrefix(joined, prefix+"/") {
+		return "", RemoteConfigErrorf("实时目录超出了音乐源的挂载范围")
+	}
+	return joined, nil
 }
 
 // liveListWindow fetches one raw window. RemotePager sources answer it with a
