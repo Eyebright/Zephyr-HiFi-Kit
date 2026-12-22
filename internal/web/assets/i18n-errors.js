@@ -116,7 +116,7 @@ I18n.register("errors", {
   device_not_activated: ["播放设备未激活，请先在「播放设备」页激活。", "播放裝置未啟用，請先在「播放裝置」頁啟用。", "Playback device is not activated; activate it on the Devices page first."],
   device_name_invalid: ["设备名称最多40个字符且不含控制字符，留空恢复上报名称。", "裝置名稱最多40個字元且不含控制字元，留空恢復上報名稱。", "Device name must be at most 40 characters without control characters; empty restores the reported name."],
   no_playback_session: ["当前没有正在播放的会话。", "目前沒有正在播放的工作階段。", "There is no active playback session."],
-  queue_empty: ["播放队列为空。", "播放佇列為空。", "The playback queue is empty."],
+  queue_empty: ["队列为空。", "佇列為空。", "The queue is empty."],
   queue_end: ["已是队列最后一首。", "已是佇列最後一首。", "This is the last track in the queue."],
   queue_index_invalid: ["队列位置无效。", "佇列位置無效。", "The queue position is invalid."],
   mqa_unsupported: ["终端版本不支持 MQA 位完美输出，请先升级终端。", "終端版本不支援 MQA 位完美輸出，請先升級終端。", "The endpoint does not support bit-perfect MQA output. Upgrade it first."],

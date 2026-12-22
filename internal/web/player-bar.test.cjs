@@ -1835,36 +1835,80 @@ test("double-clicking a console queue row plays that track without hijacking row
   assert.equal(h.posts().length, 0);
 });
 
+test("console labels are shortened in all three languages and the queue footer hint is gone", async t => {
+  const h = harness(t); await h.live();
+  const labels = {
+    "zh-CN": { m864: "控制台", m869: "队列", m870: "曲目", plyHandoff: "迁移", m871: "保存", auditGroupQueue: "队列", auditOpQueueSet: "修改队列", plPageAdd: "曲目" },
+    "zh-TW": { m864: "控制檯", m869: "佇列", m870: "曲目", plyHandoff: "遷移", m871: "儲存", auditGroupQueue: "佇列", auditOpQueueSet: "修改佇列", plPageAdd: "曲目" },
+    "en": { m864: "Console", m869: "Queue", m870: "Tracks", plyHandoff: "Move", m871: "Save", auditGroupQueue: "Queue", auditOpQueueSet: "Changed queue", plPageAdd: "Tracks" }
+  };
+  for (const [locale, entries] of Object.entries(labels)) {
+    h.run(`I18n.setPreference('${locale}'); appLanguageChanged()`);
+    for (const [key, want] of Object.entries(entries)) assert.equal(h.run(`appT('${key}')`), want, locale + " " + key);
+    assert.equal(h.run("I18n.t('app.m874')"), "app.m874", locale + " removed hint key has no catalog entry");
+    assert.equal(h.run("I18n.t('errors.queue_empty')"), locale === "zh-CN" ? "队列为空。" : locale === "zh-TW" ? "佇列為空。" : "The queue is empty.");
+    const copy = h.run("appT('m854')") + h.run("appT('m875')") + h.run("appT('m879')") + h.run("I18n.t('features.tcNetworkForgetMsg',{name:'x'})");
+    assert.doesNotMatch(copy, locale === "en" ? /Playback queue|Add tracks/ : locale === "zh-CN" ? /播放队列|添加曲目/ : /播放佇列|新增曲目/, locale + " old wording");
+  }
+  h.run("I18n.setPreference('zh-CN'); appLanguageChanged()");
+  await h.run("openPlayer('a::hw:1')");
+  assert.match(h.el("modal-root").innerHTML, /控制台/);
+  assert.doesNotMatch(h.el("modal-root").innerHTML, /播放控制台/);
+  assert.equal(h.document.querySelector(".ply-now").getAttribute("aria-label"), "控制台");
+  assert.equal(h.document.querySelector(".ply-queue-col").getAttribute("aria-label"), "队列");
+  assert.match(h.el("ply-body").innerHTML, /<div class="sec-title">[\s\S]*?队列[\s\S]*?id="ply-qcnt"/);
+  assert.match(h.el("ply-add-toggle").innerHTML, /曲目$/);
+  assert.match(h.el("ply-handoff-toggle").innerHTML, /迁移$/);
+  assert.ok(h.el("ply-save"));
+  assert.match(h.el("ply-body").innerHTML, /id="ply-save"[^>]*>[\s\S]*?保存<\/button>/);
+  assert.doesNotMatch(h.run("playerShell()"), /m874|队列保存在服务端|f-hint mt8/);
+  h.run("closeModal(); I18n.setPreference('en'); appLanguageChanged()");
+  await h.run("openPlayer('a::hw:1')");
+  assert.match(h.el("modal-root").innerHTML, /Console/);
+  assert.doesNotMatch(h.el("modal-root").innerHTML, /Playback console/);
+  assert.equal(h.document.querySelector(".ply-now").getAttribute("aria-label"), "Console");
+  assert.equal(h.document.querySelector(".ply-queue-col").getAttribute("aria-label"), "Queue");
+  assert.match(h.el("ply-add-toggle").innerHTML, /Tracks$/);
+  assert.match(h.el("ply-handoff-toggle").innerHTML, / Move$/);
+  assert.ok(h.el("ply-save"));
+  assert.match(h.el("ply-body").innerHTML, /id="ply-save"[^>]*>[\s\S]*? Save<\/button>/);
+  h.queues[deviceKey("a")] = { tracks: [], position: 0 };
+  await h.tick();
+  assert.match(h.el("ply-qlist").innerHTML, /“Tracks”/);
+  assert.doesNotMatch(h.el("ply-qlist").innerHTML, /Add tracks/);
+});
+
 test("dragging a console queue row rewrites the queue and travels with the playing row", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
   const key = deviceKey("a");
-  h.queues[key] = { tracks: [{ track_id: "song-a" }, { track_id: "song-b" }, { track_id: "song-c" }], position: 2 };
+  h.queues[key] = { tracks: [{ track_id: "song-a" }, { track_id: "song-b" }, { track_id: "song-c" }, { track_id: "song-d" }], position: 1 };
   await h.tick();
-  assert.equal(h.el("ply-qlist").querySelectorAll(".q-row").length, 3);
+  assert.equal(h.el("ply-qlist").querySelectorAll(".q-row").length, 4);
   assert.equal(h.el("ply-qlist").innerHTML.includes("ply-q-up"), false, "the arrow buttons are gone");
   assert.equal(h.el("ply-qlist").innerHTML.includes("ply-q-down"), false, "the arrow buttons are gone");
   const seen = [];
-  await dragRow(h, 2, { mid: () => { seen.push(dragPaint(h), dragMarked(h, 0)); } });
-  assert.deepEqual(seen, ["1,2,0", true], "the rows permute while the pointer travels and the dragged row is marked");
-  assert.deepEqual(queueIds(h), ["song-b", "song-c", "song-a"]);
+  await dragRow(h, 1, { idx: 2, mid: () => { seen.push(dragPaint(h), dragMarked(h, 2)); } });
+  assert.deepEqual(seen, ["0,1,3,2", true], "the rows permute while the pointer travels and the dragged row is marked");
+  assert.deepEqual(queueIds(h), ["song-a", "song-b", "song-d", "song-c"]);
+  assert.equal(h.run("S.nodeQueue['a::hw:1'].position"), 1, "the playing row keeps its slot");
   const write = h.calls.filter(c => c.route === "/nodes/a/queue/move").at(-1);
   assert.ok(write, "a single-row drag commits through the queue move verb");
-  assert.deepEqual(write.body, { from: 0, to: 2, device_key: key }, "the dragged row names its own move");
+  assert.deepEqual(write.body, { from: 2, to: 3, device_key: key }, "the dragged row names its own move");
   assert.equal(h.run("QD.on"), false);
   h.calls.length = 0;
-  await h.run(`onQueuePointerDown({ pointerId: 11, pointerType: "mouse", button: 0, clientY: 300, target: $('#ply-qlist').querySelectorAll('.q-row')[0].querySelector('[data-act="queue-remove"]'), preventDefault(){ throw new Error('row buttons keep their own click'); } })`);
+  await h.run(`onQueuePointerDown({ pointerId: 11, pointerType: "mouse", button: 0, clientY: 300, target: $('#ply-qlist').querySelectorAll('.q-row')[2].querySelector('[data-act="queue-remove"]'), preventDefault(){ throw new Error('row buttons keep their own click'); } })`);
   await h.run(`onQueuePointerMove({ pointerId: 11, pointerType: "mouse", clientY: 400, preventDefault: function () {} }); onQueuePointerUp({ pointerId: 11, pointerType: "mouse" })`);
   assert.equal(h.run("QD.armed"), false, "a press on a row button must not start a drag");
   assert.equal(h.calls.filter(queueWriteCall).length, 0);
   h.calls.length = 0;
   h.run(`(function () {
-    var row = $('#ply-qlist').querySelectorAll('.q-row')[0];
+    var row = $('#ply-qlist').querySelectorAll('.q-row')[2];
     onQueuePointerDown({ pointerId: 13, pointerType: "mouse", button: 0, clientY: 300, target: row, preventDefault: function () {} });
     QD.pitch = 50;
     onQueuePointerMove({ pointerId: 13, pointerType: "mouse", clientY: 400, preventDefault: function () {} });
     onQueuePointerCancel({ pointerId: 13, pointerType: "mouse" });
   })()`);
-  assert.deepEqual(dragPaint(h), "0,1,2", "a lost pointer paints the stored order again");
+  assert.deepEqual(dragPaint(h), "0,1,2,3", "a lost pointer paints the stored order again");
   assert.equal(h.calls.filter(queueWriteCall).length, 0, "a cancelled pointer never writes");
 });
 
@@ -1872,58 +1916,95 @@ test("the queue poll cannot flash an older order over a drag", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
   const key = deviceKey("a");
   const tracks = ids => ids.map(id => ({ track_id: id }));
-  h.queues[key] = { tracks: tracks(["song-a", "song-b", "song-c"]), position: 0 };
+  h.queues[key] = { tracks: tracks(["song-a", "song-b", "song-c", "song-d"]), position: 0 };
   await h.tick();
   const flashed = [];
-  await dragRow(h, 2, { mid: () => { h.queues[key] = { tracks: tracks(["song-c", "song-a", "song-b"]), position: 0 }; return h.tick().then(() => flashed.push(queueIds(h))); } });
-  assert.deepEqual(flashed, [["song-a", "song-b", "song-c"]], "the in-flight poll must not overwrite the held queue");
-  assert.deepEqual(queueIds(h), ["song-a", "song-b", "song-c"], "the stored queue answers the write and settles the panel");
+  await dragRow(h, 2, { idx: 1, mid: () => { h.queues[key] = { tracks: tracks(["song-c", "song-a", "song-b", "song-d"]), position: 0 }; return h.tick().then(() => flashed.push(queueIds(h))); } });
+  assert.deepEqual(flashed, [["song-a", "song-b", "song-c", "song-d"]], "the in-flight poll must not overwrite the held queue");
+  assert.deepEqual(queueIds(h), ["song-c", "song-b", "song-d", "song-a"], "the stored queue answers the move and settles the panel");
   await h.tick();
-  assert.deepEqual(queueIds(h), ["song-a", "song-b", "song-c"], "polling stays in charge once the write is settled");
+  assert.deepEqual(queueIds(h), ["song-c", "song-b", "song-d", "song-a"], "polling stays in charge once the write is settled");
 });
 
 test("a touch row needs the long press and shuffle rows drag too", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
   const key = deviceKey("a");
   const tracks = ids => ids.map(id => ({ track_id: id }));
-  h.queues[key] = { tracks: tracks(["song-a", "song-b"]), position: 0 };
+  h.queues[key] = { tracks: tracks(["song-a", "song-b", "song-c"]), position: 0 };
   await h.tick();
-  await dragRow(h, 1, { type: "touch", hold: false, pointer: 5 });
-  assert.deepEqual(queueIds(h), ["song-a", "song-b"], "a scrolling finger must not reorder");
+  await dragRow(h, 1, { idx: 1, type: "touch", hold: false, pointer: 5 });
+  assert.deepEqual(queueIds(h), ["song-a", "song-b", "song-c"], "a scrolling finger must not reorder");
   assert.equal(h.calls.filter(queueWriteCall).length, 0);
-  await dragRow(h, 1, { type: "touch", pointer: 6 });
-  assert.deepEqual(queueIds(h), ["song-b", "song-a"], "the long press starts the same drag");
-  h.queues[key] = { tracks: tracks(["song-a", "song-b"]), position: 0, mode: "shuffle" };
+  await dragRow(h, 1, { idx: 1, type: "touch", pointer: 6 });
+  assert.deepEqual(queueIds(h), ["song-a", "song-c", "song-b"], "the long press starts the same drag");
+  h.queues[key] = { tracks: tracks(["song-a", "song-b", "song-c"]), position: 0, mode: "shuffle" };
   await h.tick(3000);
   h.calls.length = 0; h.actions.length = 0;
-  await dragRow(h, 1, { type: "mouse", pointer: 7 });
+  await dragRow(h, 1, { idx: 1, type: "mouse", pointer: 7 });
   const write = h.calls.filter(queueWriteCall).at(-1);
   assert.ok(write, "shuffle rows drag through the same single-item move verb");
-  assert.deepEqual(write.body, { from: 0, to: 1, device_key: key }, "the dragged row names its own move");
-  assert.deepEqual(queueIds(h), ["song-b", "song-a"], "shuffled rows accept the new order");
+  assert.deepEqual(write.body, { from: 1, to: 2, device_key: key }, "the dragged row names its own move");
+  assert.deepEqual(queueIds(h), ["song-a", "song-c", "song-b"], "shuffled rows accept the new order");
   assert.equal(h.run("S.nodeQueue['a::hw:1'].mode"), "shuffle", "dragging keeps shuffle mode");
   assert.equal(h.actions.filter(a => a[1] === "warn").length, 0, "the drag no longer raises a refusal toast");
 });
 
-test("every queue row carries a grip and shuffled rows name the mode in the DOM", async t => {
+test("played rows dim without a grip while unplayed rows keep one and shuffled rows name the mode in the DOM", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
   const key = deviceKey("a");
   const tracks = ids => ids.map(id => ({ track_id: id }));
-  h.queues[key] = { tracks: tracks(["song-a", "song-b"]), position: 0 };
+  h.queues[key] = { tracks: tracks(["song-a", "song-b", "song-c", "song-d"]), position: 1 };
   await h.tick();
   const rows = h.el("ply-qlist").querySelectorAll(".q-row");
-  assert.equal(rows.length, 2);
-  for (const row of rows) {
-    assert.ok(row.querySelector(".q-grip"), "each row paints the persistent drag handle");
-    assert.equal(row.dataset.shuffled, undefined, "rows carry no shuffle lock marker");
+  assert.equal(rows.length, 4);
+  assert.deepEqual(rows.map(row => row.classList.contains("played")), [true, false, false, false], "only rows before the cursor are marked played");
+  assert.deepEqual(rows.map(row => row.classList.contains("cur")), [false, true, false, false], "the cursor row keeps its own highlight");
+  assert.equal(rows[0].querySelector(".q-grip"), null, "a played row has no drag handle");
+  assert.equal(rows[1].querySelector(".q-grip"), null, "the current row has no drag handle");
+  for (const row of rows.slice(2)) {
+    assert.ok(row.querySelector(".q-grip"), "each unplayed row paints the persistent drag handle");
   }
+  for (const row of rows) assert.equal(row.dataset.shuffled, undefined, "rows carry no shuffle lock marker");
   assert.ok(!h.el("ply-qlist").innerHTML.includes(h.run("appT('plyQueueShuffled')")), "no shuffled suffix while sequential");
-  h.queues[key] = { tracks: tracks(["song-a", "song-b"]), position: 0, mode: "shuffle" };
+  h.queues[key] = { tracks: tracks(["song-a", "song-b", "song-c", "song-d"]), position: 1, mode: "shuffle" };
   await h.tick(3000);
-  const shuffledRow = h.el("ply-qlist").querySelectorAll(".q-row")[1];
-  assert.equal(shuffledRow.dataset.shuffled, undefined, "shuffle rows no longer carry a lock marker");
+  const shuffledRows = h.el("ply-qlist").querySelectorAll(".q-row");
+  assert.equal(shuffledRows[2].dataset.shuffled, undefined, "shuffle rows no longer carry a lock marker");
   assert.match(h.el("ply-qlist").innerHTML, new RegExp(h.run("appT('plyQueueShuffled')").replace(/[.*+?^${}()|[\]\\]/g, "\\\\$&")), "the sub line names the shuffle mode");
-  assert.ok(shuffledRow.querySelector(".q-grip"), "the shuffled row keeps its active drag handle");
+  assert.ok(shuffledRows[2].querySelector(".q-grip"), "the shuffled unplayed row keeps its active drag handle");
+});
+
+test("played rows stay dim and fixed while drag only reorders the unplayed suffix", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  const key = deviceKey("a");
+  const tracks = ["song-a", "song-b", "song-c", "song-d", "song-e"].map(id => ({ track_id: id }));
+  h.queues[key] = { tracks, position: 2 };
+  await h.tick();
+  const rows = () => h.el("ply-qlist").querySelectorAll(".q-row");
+  const played = () => rows().map(r => r.classList.contains("played"));
+  const current = () => rows().map(r => r.classList.contains("cur"));
+  assert.deepEqual(played(), [true, true, false, false, false]);
+  assert.deepEqual(current(), [false, false, true, false, false]);
+  assert.deepEqual(rows().map(r => !!r.querySelector(".q-grip")), [false, false, false, true, true]);
+  const css = fs.readFileSync(path.join(assets, "style.css"), "utf8");
+  assert.match(css, /\.q-row\.played\s*\{[^}]*opacity:\s*\.45\s*;/);
+  assert.match(css, /\.ply-queue\.dragging \.q-row\.played:not\(\.q-drag\)\s*\{[^}]*opacity:\s*\.45\s*;/);
+  h.calls.length = 0;
+  for (const idx of [0, 1, 2]) {
+    await dragRow(h, 3, { idx, pointer: 20 + idx });
+    assert.equal(h.run("QD.armed"), false, "played and current rows never arm a drag");
+  }
+  assert.equal(h.calls.filter(queueWriteCall).length, 0, "played and current rows never write an order");
+  assert.deepEqual(queueIds(h), ["song-a", "song-b", "song-c", "song-d", "song-e"]);
+  let mid = null;
+  await dragRow(h, -5, { idx: 4, pointer: 30, mid: () => { mid = dragPaint(h); } });
+  assert.equal(mid, "0,1,2,4,3", "the unplayed suffix clamps at the row after the cursor");
+  assert.deepEqual(queueIds(h), ["song-a", "song-b", "song-c", "song-e", "song-d"]);
+  assert.equal(h.run("S.nodeQueue['a::hw:1'].position"), 2, "the cursor stays on song-c");
+  const write = h.calls.filter(c => c.route === "/nodes/a/queue/move").at(-1);
+  assert.deepEqual(write.body, { from: 4, to: 3, device_key: key }, "the dragged unplayed row names its own move");
+  assert.deepEqual(played(), [true, true, false, false, false]);
+  assert.deepEqual(current(), [false, false, true, false, false]);
 });
 
 test("the shuffle mode action explains that the order is draggable", async t => {
@@ -1983,7 +2064,7 @@ test("the console queue header has no reshuffle button while shuffle stays in th
 test("the touch arm answers with haptics and the lift, and survives a missing vibrate", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
   const key = deviceKey("a");
-  h.queues[key] = { tracks: [{ track_id: "song-a" }, { track_id: "song-b" }], position: 0 };
+  h.queues[key] = { tracks: [{ track_id: "song-a" }, { track_id: "song-b" }, { track_id: "song-c" }], position: 0 };
   await h.tick();
   // The harness ships no navigator.vibrate, so every touch arm above already
   // proved the missing-API path; here the present one must buzz once and float
@@ -2005,7 +2086,7 @@ test("the touch arm answers with haptics and the lift, and survives a missing vi
   h.run("onQueuePointerUp({ pointerId: 71, pointerType: \"touch\" })"); await flush();
   h.run("navigator.vibrate = function () { throw new Error('vibrate refused'); }");
   h.run(`(function () {
-    var target = $('#ply-qlist').querySelectorAll('.q-row')[0];
+    var target = $('#ply-qlist').querySelectorAll('.q-row')[2];
     onQueuePointerDown({ pointerId: 73, pointerType: "touch", button: 0, clientY: 300, target: target, preventDefault: function () {} });
     QD.pitch = 50;
     queueDragHold();
@@ -2038,68 +2119,69 @@ test("a press that never travels keeps the row a double click depends on", async
 test("a drag glides the live rows and hands the committed order to the same nodes", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
   const key = deviceKey("a");
-  h.queues[key] = { tracks: [{ track_id: "song-a" }, { track_id: "song-b" }, { track_id: "song-c" }], position: 2 };
+  h.queues[key] = { tracks: [{ track_id: "song-a" }, { track_id: "song-b" }, { track_id: "song-c" }, { track_id: "song-d" }], position: 1 };
   await h.tick();
   const host = h.el("ply-qlist"), rows = () => host.querySelectorAll(".q-row");
-  const lifted = rows()[0], writes = host.htmlWrites;
+  const lifted = rows()[2], writes = host.htmlWrites;
   h.run(`(function () {
-    var target = $('#ply-qlist').querySelectorAll('.q-row').filter(function (el) { return el.dataset.idx === "0"; })[0];
+    var target = $('#ply-qlist').querySelectorAll('.q-row').filter(function (el) { return el.dataset.idx === "2"; })[0];
     onQueuePointerDown({ pointerId: 43, pointerType: "mouse", button: 0, clientY: 300, target: target, preventDefault: function () {} });
     QD.pitch = 50; QD.y = 300; QD.anchor = 300;
     onQueuePointerMove({ pointerId: 43, pointerType: "mouse", clientY: 350, preventDefault: function () {} });
   })()`);
   assert.equal(host.htmlWrites, writes, "the neighbours give way by moving, not by a rebuild");
-  assert.equal(rows()[1], lifted, "the dragged row keeps its element");
-  assert.equal(dragPaint(h), "1,0,2", "the painted slots follow the drag");
-  assert.equal(dragMarked(h, 0), true, "the lifted row is marked");
-  assert.equal(rows()[0].classList.contains("q-drag"), false, "only one row is lifted");
+  assert.equal(rows()[3], lifted, "the dragged row keeps its element");
+  assert.equal(dragPaint(h), "0,1,3,2", "the painted slots follow the drag");
+  assert.equal(dragMarked(h, 2), true, "the lifted row is marked");
+  assert.equal(rows()[2].classList.contains("q-drag"), false, "only one row is lifted");
   h.run(`onQueuePointerMove({ pointerId: 43, pointerType: "mouse", clientY: 368, preventDefault: function () {} })`);
-  assert.equal(dragPaint(h), "1,0,2", "travel shorter than a row does not change the slots");
-  assert.equal(rows()[1].style.transform, "translateY(18px) scale(1.02)", "the row follows the leftover pointer travel");
+  assert.equal(dragPaint(h), "0,1,3,2", "travel shorter than a row does not change the slots");
+  assert.equal(rows()[3].style.transform, "translateY(18px) scale(1.02)", "the row follows the leftover pointer travel");
   h.run(`onQueuePointerUp({ pointerId: 43, pointerType: "mouse" })`);
   await flush();
-  assert.equal(rows()[1].style.transition, "transform 160ms cubic-bezier(.2,.8,.2,1)", "the released row glides into its slot");
-  assert.equal(rows()[1].style.transform, "", "nothing is left pinned to the pointer");
-  assert.equal(rows()[1].classList.contains("q-drag"), false, "the row stops being lifted once dropped");
+  assert.equal(rows()[3].style.transition, "transform 160ms cubic-bezier(.2,.8,.2,1)", "the released row glides into its slot");
+  assert.equal(rows()[3].style.transform, "", "nothing is left pinned to the pointer");
+  assert.equal(rows()[3].classList.contains("q-drag"), false, "the row stops being lifted once dropped");
   assert.equal(host.htmlWrites, writes, "the committed order keeps the very same rows");
-  assert.equal(dragPaint(h), "0,1,2", "the rows carry the indexes they now live at");
-  assert.deepEqual(queueIds(h), ["song-b", "song-a", "song-c"]);
+  assert.equal(dragPaint(h), "0,1,2,3", "the rows carry the indexes they now live at");
+  assert.deepEqual(queueIds(h), ["song-a", "song-b", "song-d", "song-c"]);
+  assert.equal(h.run("S.nodeQueue['a::hw:1'].position"), 1, "the cursor stays on song-b");
 });
 
 test("a poll landing mid-drag cannot rebuild the rows the pointer is holding", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
   const key = deviceKey("a");
-  h.queues[key] = { tracks: [{ track_id: "song-a" }, { track_id: "song-b" }, { track_id: "song-c" }], position: 0 };
+  h.queues[key] = { tracks: [{ track_id: "song-a" }, { track_id: "song-b" }, { track_id: "song-c" }, { track_id: "song-d" }], position: 0 };
   await h.tick();
   const host = h.el("ply-qlist"), rows = () => host.querySelectorAll(".q-row");
-  const lifted = rows()[0];
+  const lifted = rows()[1];
   const seen = [];
-  await dragRow(h, 1, { idx: 0, mid: async () => {
+  await dragRow(h, 1, { idx: 1, mid: async () => {
     const writes = host.htmlWrites;
-    h.queues[key] = { tracks: [{ track_id: "song-c" }, { track_id: "song-a" }, { track_id: "song-b" }], position: 0 };
+    h.queues[key] = { tracks: [{ track_id: "song-c" }, { track_id: "song-a" }, { track_id: "song-b" }, { track_id: "song-d" }], position: 0 };
     await h.tick();
-    seen.push([host.htmlWrites === writes, rows()[1] === lifted, dragPaint(h)]);
+    seen.push([host.htmlWrites === writes, rows()[2] === lifted, dragPaint(h)]);
   } });
-  assert.deepEqual(seen, [[true, true, "1,0,2"]], "the rows survive the tick untouched");
-  assert.deepEqual(queueIds(h), ["song-a", "song-c", "song-b"], "the settled panel answers with the stored order the move returned");
+  assert.deepEqual(seen, [[true, true, "0,2,1,3"]], "the rows survive the tick untouched");
+  assert.deepEqual(queueIds(h), ["song-c", "song-b", "song-a", "song-d"], "the settled panel answers with the stored order the move returned");
 });
 
 test("a refused queue write rebounds the rows onto the stored order", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
   const key = deviceKey("a");
-  h.queues[key] = { tracks: [{ track_id: "song-a" }, { track_id: "song-b" }, { track_id: "song-c" }], position: 0 };
+  h.queues[key] = { tracks: [{ track_id: "song-a" }, { track_id: "song-b" }, { track_id: "song-c" }, { track_id: "song-d" }], position: 0 };
   await h.tick();
   const host = h.el("ply-qlist"), rows = () => host.querySelectorAll(".q-row");
-  const lifted = rows()[0];
+  const lifted = rows()[1];
   h.override = (_, route) => { if (route === "/nodes/a/queue/move") throw new Error("queue locked"); };
-  await dragRow(h, 2, { idx: 0, pointer: 47 });
+  await dragRow(h, 2, { idx: 1, pointer: 47 });
   h.override = null;
-  assert.deepEqual(queueIds(h), ["song-a", "song-b", "song-c"], "the optimistic order is rolled back");
-  assert.equal(dragPaint(h), "0,1,2", "the rows fly back to the stored indexes");
-  assert.equal(rows()[0], lifted, "the rebound row is the same element");
+  assert.deepEqual(queueIds(h), ["song-a", "song-b", "song-c", "song-d"], "the optimistic order is rolled back");
+  assert.equal(dragPaint(h), "0,1,2,3", "the rows fly back to the stored indexes");
+  assert.equal(rows()[1], lifted, "the rebound row is the same element");
   assert.ok(h.actions.some(a => a[0] === "queue locked" && a[1] === "err"), "the refusal is explained");
   await h.tick(3000);
-  assert.equal(dragPaint(h), "0,1,2", "polling shows the stored order again");
+  assert.equal(dragPaint(h), "0,1,2,3", "polling shows the stored order again");
 });
 
 test("console queue heading shows total duration and updates on add remove and clear", async t => {
@@ -2198,7 +2280,8 @@ test("console handoff lists available targets, confirms replacement and follows 
   const choices = h.document.querySelectorAll("[data-act='ply-handoff-pick']");
   assert.equal(choices.length, 1); assert.equal(choices[0].dataset.id, "b::hw:1");
   h.run("I18n.setPreference('en'); appLanguageChanged()");
-  assert.match(h.el("ply-handoff-toggle").innerHTML, /Move to device/);
+  assert.match(h.el("ply-handoff-toggle").innerHTML, / Move$/);
+  assert.doesNotMatch(h.el("ply-handoff-toggle").innerHTML, /Move to device/);
   assert.match(h.el("ply-handoff").innerHTML, /Move to another playback device/);
   const message = h.run("appT('plyHandoffConfirmMessage',{name:'设备 b'})");
   h.override = (method, route, body) => {
@@ -2320,9 +2403,9 @@ test("full console add reorder remove clear and playlist append keep the device 
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
   h.run("S.tracks=[{id:'song-c',title:'C',decodable:true}]; PLY.addSel.add('song-c')");
   await h.run("plyAddGo()");
-  h.queues["a::hw:1"] = { tracks: [{ track_id: "song-a" }, { track_id: "song-b" }], position: 0 };
+  h.queues["a::hw:1"] = { tracks: [{ track_id: "song-a" }, { track_id: "song-b" }, { track_id: "song-c" }, { track_id: "song-d" }], position: 0 };
   await h.tick();
-  await dragRow(h, 1, { pointer: 9 });
+  await dragRow(h, 1, { idx: 1, pointer: 9 });
   h.run("QD.until = 0; S.nodeQueue['a::hw:1']={tracks:[{track_id:'song-a'},{track_id:'song-b'}],position:0}");
   await h.run("queueRemove('a::hw:1',1)");
   await h.run("queueClear('a::hw:1')");
@@ -2332,7 +2415,7 @@ test("full console add reorder remove clear and playlist append keep the device 
   assert.ok(writes.every(c => c.body.device_key === "a::hw:1" || new URLSearchParams(c.route.split("?")[1] || "").get("device_key") === "a::hw:1"));
   assert.ok(writes.some(c => c.route === "/nodes/a/queue/batch" && c.body.track_ids[0] === "song-c" && c.body.next === false));
   assert.ok(writes.some(c => c.route === "/nodes/a/queue/batch" && c.body.track_ids[0] === "song-a" && c.body.next === false));
-  assert.ok(writes.some(c => c.route === "/nodes/a/queue/move" && c.body.from === 0 && c.body.to === 1), "the reorder rides the single-item move verb");
+  assert.ok(writes.some(c => c.route === "/nodes/a/queue/move" && c.body.from === 1 && c.body.to === 2), "the reorder rides the single-item move verb");
   assert.ok(writes.some(c => c.route === "/nodes/a/queue/remove" && c.body.index === 1), "the row delete rides the single-item remove verb");
   assert.ok(writes.some(c => c.route === "/nodes/a/queue" && c.body.track_ids.length === 0));
   assert.ok(writes.some(c => c.route === deviceRoute("a", "stop")));

@@ -4618,7 +4618,7 @@ function trackRow(t, index, o) {
 }
 // F4: the playlist detail page and the player queue paint a byte-identical title span,
 // so that piece lives here once. The sub span differs on purpose: the queue appends a
-// shuffle hint (extra), the playlist page appends nothing. The 添加曲目 candidate rows
+// shuffle hint (extra), the playlist page appends nothing. The 曲目 candidate rows
 // are NOT queue rows — a checkbox picker that keys off t.id and shows the codec instead
 // of the flag badges — so they keep their own markup below.
 function queueTrackTitle(t) {
@@ -5389,7 +5389,6 @@ function playerShell() {
       <div id="ply-add-playlists" class="ply-add-source ${PLY.addTab === "playlists" ? "" : "hidden"}"></div>
     </div>
     <div id="ply-qlist" class="ply-queue"></div>
-    <div class="f-hint mt8">${appH("m874")}</div>
     </section>
     </div>
     <div class="ply-dock">
@@ -5838,18 +5837,33 @@ async function sleepCancel(rawKey) {
     closeSleepPopovers(); refreshPlayerBar();
   } catch (e) { toast(e.message, "err"); }
 }
+function queuePosition(q) {
+  const tracks = (q && q.tracks) || [];
+  if (!tracks.length) return 0;
+  const pos = Number(q && q.position);
+  return Number.isInteger(pos) ? Math.max(0, Math.min(tracks.length - 1, pos)) : 0;
+}
+// Rows before the cursor are already played and the current row stays put; only
+// the unplayed suffix can be reordered.
+function queueReorderStart(q) {
+  const tracks = (q && q.tracks) || [];
+  return tracks.length ? queuePosition(q) + 1 : 0;
+}
 function playerQueueList(deviceKey, q, connected = false, from = 0, to = ((q && q.tracks) || []).length) {
   const tracks = (q && q.tracks) || [];
   if (!tracks.length) return empty("music", appT("m878"), appH("m879"), true);
-  const pos = q.position || 0;
+  const pos = queuePosition(q);
   // A drag permutes the visible rows while the server keeps its own order, so
   // the row actions stay bound to the original index and only the painting moves.
   const src = q.dragOrder || null;
   // The shuffle badge tells the listener the visible order is a shuffled
   // playback order they can still drag to adjust.
   const shuffled = (q.mode || "sequence") === "shuffle";
-  return `<div class="q-list">` + tracks.slice(from, to).map((t, k) => { const v = from + k, i = src ? src[v] : v, cur = v === pos; return `
-    <div class="q-row ${cur ? "cur" : ""}${i === QD.idx && QD.on ? " q-drag" : ""}" data-idx="${i}" data-connected="${connected ? "1" : "0"}">
+  return `<div class="q-list">` + tracks.slice(from, to).map((t, k) => {
+    const v = from + k, i = src ? src[v] : v, cur = v === pos, played = v < pos, unplayed = v > pos;
+    const rowClass = ["q-row", cur ? "cur" : "", played ? "played" : "", i === QD.idx && QD.on ? "q-drag" : ""].filter(Boolean).join(" ");
+    return `
+    <div class="${rowClass}" data-idx="${i}" data-connected="${connected ? "1" : "0"}">
       <span class="q-idx mono">${cur ? icon("speaker", 12) : v + 1}</span>
       <span class="q-info">
         ${queueTrackTitle(t)}
@@ -5859,7 +5873,7 @@ function playerQueueList(deviceKey, q, connected = false, from = 0, to = ((q && 
         ${!cur ? `<button class="btn xs ghost" data-act="queue-jump" data-id="${esc(deviceKey)}" data-idx="${i}" ${connected ? "" : "disabled"} title="${appH("m880")}">${icon("play", 12)}</button>` : ""}
         <button class="btn xs ghost" data-act="queue-remove" data-id="${esc(deviceKey)}" data-idx="${i}" ${connected ? "" : "disabled"} title="${appH("m881")}">${icon("x", 12)}</button>
       </span>
-      <span class="q-grip" aria-hidden="true" title="${appH("queueDragHint")}">${icon("grip", 14)}</span>
+      ${unplayed ? `<span class="q-grip" aria-hidden="true" title="${appH("queueDragHint")}">${icon("grip", 14)}</span>` : ""}
     </div>`; }).join("") + `</div>`;
 }
 const Q_BUFFER = 60, Q_ROW_FALLBACK = 57, Q_ROW_GAP = 4;
@@ -5954,21 +5968,24 @@ function onQueueDoubleClick(e) {
 /* ---- queue row drag reorder ---- */
 const Q_HOLD_MS = 180, Q_MOVE_PX = 4, Q_EDGE_PX = 26, Q_EDGE_STEP = 24, Q_POLL_HOLD_MS = 2500;
 const Q_FLIP_MS = 140, Q_SETTLE_MS = 160, Q_EASE = "cubic-bezier(.2,.8,.2,1)", Q_LIFT_PX = 12;
-const QD = { armed: false, on: false, pointer: 0, idx: -1, at: 0, count: 0, y: 0, anchor: 0, pitch: 0,
+const QD = { armed: false, on: false, pointer: 0, idx: -1, at: 0, count: 0, start: 0, y: 0, anchor: 0, pitch: 0,
   touch: false, timer: 0, host: null, until: 0, ghost: null, raf: 0 };
 // The permutation is kept apart from the rows so the virtual list can paint any
 // window of it, and so a drag can be driven from pointer coordinates alone.
+// Played and current rows keep their slots: only QD.start..count-1 permute.
 function queueDragOrder() {
   const out = [];
-  for (let i = 0; i < QD.count; i++) if (i !== QD.idx) out.push(i);
-  out.splice(Math.max(0, Math.min(out.length, QD.at)), 0, QD.idx);
+  const start = Math.max(0, Math.min(QD.count, QD.start));
+  for (let i = 0; i < start; i++) out.push(i);
+  for (let i = start; i < QD.count; i++) if (i !== QD.idx) out.push(i);
+  out.splice(Math.max(start, Math.min(QD.count - 1, QD.at)), 0, QD.idx);
   return out;
 }
 function queueDragView(q) {
   const tracks = (q && q.tracks) || [];
   if (!QD.on || QD.count !== tracks.length) return q;
   const order = queueDragOrder();
-  return { ...q, tracks: order.map(i => tracks[i]), position: order.indexOf(q.position || 0), dragOrder: order };
+  return { ...q, tracks: order.map(i => tracks[i]), position: order.indexOf(queuePosition(q)), dragOrder: order };
 }
 // Flip the painted rows into `next`: the nodes stay alive, so a neighbour that changed
 // slot glides instead of teleporting. Without layout the move simply happens.
@@ -6055,7 +6072,7 @@ function queueDragPaint(host) {
 function queueDragRelease() {
   clearTimeout(QD.timer); QD.timer = 0;
   const host = QD.host, ghost = QD.ghost;
-  QD.armed = false; QD.on = false; QD.idx = -1; QD.count = 0; QD.pointer = 0;
+  QD.armed = false; QD.on = false; QD.idx = -1; QD.at = 0; QD.count = 0; QD.start = 0; QD.pointer = 0;
   QD.host = null; QD.ghost = null;
   if (ghost && ghost.style && ghost.classList) {
     // The row already sits in the slot it was dropped into, so only the leftover
@@ -6104,9 +6121,10 @@ function onQueuePointerDown(e) {
   if (!hit) return;
   const q = S.nodeQueue[PLY.deviceKey] || {};
   const tracks = q.tracks || [];
-  if (!Number.isInteger(hit.idx) || hit.idx < 0 || hit.idx >= tracks.length || tracks.length < 2) return;
+  const start = queueReorderStart(q);
+  if (!Number.isInteger(hit.idx) || hit.idx < start || hit.idx >= tracks.length || tracks.length - start < 2) return;
   queueDragRelease();
-  QD.armed = true; QD.idx = hit.idx; QD.at = hit.idx; QD.count = tracks.length;
+  QD.armed = true; QD.idx = hit.idx; QD.at = hit.idx; QD.count = tracks.length; QD.start = start;
   QD.y = Number(e.clientY) || 0; QD.anchor = QD.y; QD.pointer = e.pointerId;
   QD.touch = e.pointerType !== "mouse"; QD.host = hit.host;
   QD.pitch = queueRowHeight(hit.host) || Q_ROW_FALLBACK;
@@ -6143,7 +6161,7 @@ function onQueuePointerMove(e) {
   }
   if (typeof e.preventDefault === "function") e.preventDefault();
   queueDragEdge(y);
-  const at = Math.max(0, Math.min(QD.count - 1, QD.idx + Math.round((y - QD.anchor) / QD.pitch)));
+  const at = Math.max(QD.start, Math.min(QD.count - 1, QD.idx + Math.round((y - QD.anchor) / QD.pitch)));
   if (at !== QD.at) {
     QD.at = at;
     queueDragPaint(QD.host);
@@ -6153,10 +6171,11 @@ function onQueuePointerMove(e) {
 function onQueuePointerUp(e) {
   if (!QD.armed || (e && e.pointerId !== undefined && QD.pointer !== e.pointerId)) return;
   const order = QD.on ? queueDragOrder() : null;
+  const moved = QD.idx;
   queueDragRelease();
   // A press that never travelled is a click. Repainting here would rebuild the rows and
   // the browser could no longer pair the two halves into a double click.
-  if (order) queueDragCommit(order);
+  if (order) queueDragCommit(order, moved);
 }
 function onQueuePointerCancel() {
   const wasOn = QD.on, host = QD.host;
@@ -6167,13 +6186,14 @@ function onQueuePointerCancel() {
 // single-item move: the server can fold it under the queue lock and keep the
 // cursor anchored, which the whole-table rewrite cannot promise for shuffle
 // rows. Multi-row permutations remain a reorder of the visible list.
-function queueSingleMove(order) {
+function queueSingleMove(order, moved) {
   let a = -1, b = -1;
   for (let i = 0; i < order.length; i++) if (order[i] !== i) { if (a < 0) a = i; b = i; }
   if (a < 0) return null;
   if (order[a] === a + 1 && order[b] === a) {
     for (let i = a; i < b; i++) if (order[i] !== i + 1) return null;
-    return { from: a, to: b };
+    // An adjacent swap has two equivalent descriptions; name the row the user moved.
+    return moved === b ? { from: b, to: a } : { from: a, to: b };
   }
   if (order[a] === b) {
     for (let i = a + 1; i <= b; i++) if (order[i] !== i - 1) return null;
@@ -6181,13 +6201,19 @@ function queueSingleMove(order) {
   }
   return null;
 }
-async function queueDragCommit(order) {
+async function queueDragCommit(order, moved) {
   const deviceKey = PLY.deviceKey, q = S.nodeQueue[deviceKey];
   const tracks = (q && q.tracks) || [];
-  if (order.every((i, v) => i === v)) { paintPlayerLive(); return; }
+  const pos = queuePosition(q), start = queueReorderStart(q);
+  const valid = Array.isArray(order) && order.length === tracks.length
+    && order.every(i => Number.isInteger(i) && i >= 0 && i < tracks.length)
+    && new Set(order).size === tracks.length
+    && order.slice(0, start).every((i, v) => i === v)
+    && order.slice(start).every(i => i >= start);
+  if (!valid || order.every((i, v) => i === v)) { paintPlayerLive(); return; }
   const target = tracks.length === order.length && tracks.every(t => t && t.track_id) ? requirePlaybackDevice(deviceKey) : null;
   if (!target) { paintPlayerLive(); return; }
-  const position = order.indexOf(q.position || 0);
+  const position = order.indexOf(pos);
   S.nodeQueue[deviceKey] = { ...q, tracks: order.map(i => tracks[i]), position };
   QD.until = Date.now() + Q_POLL_HOLD_MS;
   // The rows already sit in the committed order, so hand them the new indexes and remember
@@ -6195,7 +6221,7 @@ async function queueDragCommit(order) {
   queueIndexes($("#ply-qlist"), PLY.qRange.from || 0);
   queueRemember(deviceKey);
   paintPlayerLive();
-  const mv = queueSingleMove(order);
+  const mv = queueSingleMove(order, moved);
   try {
     const body = mv ? { ...mv, device_key: deviceKey }
       : { track_ids: order.map(i => tracks[i].track_id), position, device_key: deviceKey };

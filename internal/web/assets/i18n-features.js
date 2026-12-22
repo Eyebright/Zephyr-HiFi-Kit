@@ -218,7 +218,7 @@ I18n.register("features", {
   tcNetworkForget: ["移除", "移除", "Remove"],
   tcNetworkForgetHint: ["停止其播放并删除队列与 DSP 设置", "停止其播放並刪除佇列與 DSP 設定", "Stops its playback and deletes its queue and DSP settings"],
   tcNetworkForgetTitle: ["移除网络设备", "移除網路裝置", "Remove network device"],
-  tcNetworkForgetMsg: ["移除 {name} 后，其播放队列、音量和 DSP 设置一并删除，播放历史保留。", "移除 {name} 後，其播放佇列、音量和 DSP 設定一併刪除，播放記錄保留。", "Removing {name} deletes its queue, volume and DSP settings. Play history is kept."],
+  tcNetworkForgetMsg: ["移除 {name} 后，其队列、音量和 DSP 设置一并删除，播放历史保留。", "移除 {name} 後，其佇列、音量和 DSP 設定一併刪除，播放記錄保留。", "Removing {name} deletes its queue, volume and DSP settings. Play history is kept."],
   tcNetworkForgotten: ["已移除", "已移除", "Removed"],
   tcNetworkActionFailed: ["操作失败，可重试：{message}", "操作失敗，可重試：{message}", "Action failed; you can retry: {message}"],
   tcNetworkKindDLNA: ["DLNA", "DLNA", "DLNA"],

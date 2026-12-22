@@ -460,12 +460,14 @@ select.inp option { background: var(--card); color: var(--text); }
   border: 1px solid var(--soft); border-radius: var(--r-sm); background: var(--surface);
 }
 .ply-queue .q-row { transition: opacity .12s ease; }
+.q-row.played { opacity: .45; }
 .q-row.cur { border-color: rgba(var(--cyan-rgb),.45); background: rgba(var(--cyan-rgb),.08); }
 .q-row[data-connected="1"] { cursor: pointer; }
 .q-row[data-connected="1"]:hover { border-color: rgba(var(--cyan-rgb),.35); }
 .q-row.q-drag { position: relative; z-index: 3; border-color: rgba(var(--amber-rgb),.6); background: var(--raised); box-shadow: 0 14px 30px rgba(var(--black-rgb),.48); }
 /* Persistent drag handle at the row end: quiet on desktop, a thumb-sized hit zone
-   on touch. Every playback mode, shuffle included, can be drag-reordered. */
+   on touch. Only the unplayed suffix is drag-reordered; played and current rows
+   keep their slots. */
 .q-grip { flex: none; display: flex; align-items: center; justify-content: center; width: 18px; color: var(--faint); opacity: .38; }
 .q-row:hover .q-grip { opacity: .7; }
 @media (pointer: coarse) {
@@ -473,6 +475,7 @@ select.inp option { background: var(--card); color: var(--text); }
 }
 .ply-queue.dragging { cursor: grabbing; user-select: none; }
 .ply-queue.dragging .q-row:not(.q-drag) { opacity: .72; }
+.ply-queue.dragging .q-row.played:not(.q-drag) { opacity: .45; }
 .q-idx {
   flex: none; width: 20px; display: flex; align-items: center; justify-content: center;
   color: var(--faint); font-size: 12px;
