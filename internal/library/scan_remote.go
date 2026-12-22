@@ -445,6 +445,10 @@ func (s *Service) describeRemoteMaterialized(ctx context.Context, client RemoteC
 	if size <= 0 || size > maxRemoteTagFetch {
 		return pr, media.Tags{}, nil
 	}
+	// Lazily arm the scratch janitor (once per process) so residue from a crash —
+	// the >1 GiB tags-*.mp4 the 2026-12 hang left behind — gets swept even though
+	// this change is not allowed to wire a startup call into main.go.
+	s.ensureScratchJanitor()
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		return pr, media.Tags{}, err
 	}
