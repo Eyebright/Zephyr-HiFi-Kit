@@ -1,6 +1,6 @@
 # Zephyr HiFi Kit · 和风HiFi音乐播放套件
 
-**版本 / Version: 1.07 · Git tag: `v1.07`**
+**版本 / Version: 1.08 · Git tag: `v1.08`**
 
 Zephyr HiFi Kit 是一套面向本地音乐库与网络播放终端的音乐播放及管理套件：服务端读取本地目录或 SMB/NAS 共享，通过内嵌 Web 控制台浏览曲库、管理队列与播放，并可经 ZAT 向 Linux、Android 与 Windows 终端推流，同时提供终端注册、软件下发、授权与维护能力。
 
@@ -34,7 +34,7 @@ Zephyr HiFi Kit is a music playback and management kit for local libraries and n
 
 ### 中文
 
-服务端一句话安装（自动定位最新 Release、按架构选包、用发布 `SHA256SUMS` 校验；版本可加 `--version 1.07` 或 Windows 下设置 `$env:ZEPHYR_VERSION='1.07'`）：
+服务端一句话安装（自动定位最新 Release、按架构选包、用发布 `SHA256SUMS` 校验；版本可加 `--version 1.08` 或 Windows 下设置 `$env:ZEPHYR_VERSION='1.08'`）：
 
 Linux（amd64/arm64，需 root 与 systemd；默认管理版，音频版加 `-s -- --audio`）：
 
@@ -52,7 +52,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://zephyr.hk/in
 
 ### English
 
-Install the server with one line (resolves the latest Release, picks the package for your architecture and verifies it against the release `SHA256SUMS`; pin a version with `--version 1.07` or `$env:ZEPHYR_VERSION='1.07'` on Windows):
+Install the server with one line (resolves the latest Release, picks the package for your architecture and verifies it against the release `SHA256SUMS`; pin a version with `--version 1.08` or `$env:ZEPHYR_VERSION='1.08'` on Windows):
 
 Linux (amd64/arm64; requires root and systemd; management build by default, add `-s -- --audio` for the audio build):
 
