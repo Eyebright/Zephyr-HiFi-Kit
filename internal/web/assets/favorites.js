@@ -68,6 +68,10 @@ async function changeFavorite(identity, saved) {
     const result = await api(saved ? "PUT" : "DELETE", "/favorites", identity);
     if (result?.saved !== saved) throw new Error(fvT("favUnconfirmed"));
     FV.revision++; FV.stateSeq++; FV.stateBusy = false; FV.stateAt = 0; FV.state = null;
+    if (identity.kind === "album") {
+      if (!FV.albumSet) await loadFavoriteAlbums();
+      syncAlbumFavorite(identity.artist || "", identity.album || "", saved);
+    }
     toast(fvT(saved ? (identity.kind === "track" ? "favTrackSaved" : "favAlbumSaved") : "favRemoved"), "ok");
     if (S.view === "overview") refreshFavoritePreview();
     if (S.view === "library" && S.libTab === "favorites") refreshLibraryBrowser();
@@ -75,9 +79,17 @@ async function changeFavorite(identity, saved) {
   finally { FV.pending.delete(key); paintPlayerFavorite(FV.current); }
 }
 function favoriteAlbumButton(artist, album) {
-  return `<button class="btn ghost sm" data-act="favorite-album" data-artist="${esc(artist || "")}" data-album="${esc(album || "")}">${icon("heart", 14)} ${esc(fvT("favSaveAlbum"))}</button>`;
+  return favoriteAlbumHeart(artist, album, "album-hero-fav", 16, "");
 }
 function favoriteAlbumPair(artist, album) { return (artist || "") + "\u0000" + (album || ""); }
+function syncAlbumFavorite(artist, album, saved) {
+  if (!FV.albumSet) FV.albumSet = new Set();
+  const key = favoriteAlbumPair(artist, album);
+  if (saved) FV.albumSet.add(key); else FV.albumSet.delete(key);
+  document.querySelectorAll('[data-act="album-fav"]').forEach(b => {
+    if ((b.dataset.artist || "") === (artist || "") && (b.dataset.album || "") === (album || "")) applyAlbumHeart(b);
+  });
+}
 async function loadFavoriteAlbums() {
   if (FV.albumSet) return FV.albumSet;
   try {
@@ -100,20 +112,14 @@ function applyAlbumHeart(button) {
   button.title = fvT(saved ? "favRemoveAlbum" : "favSaveAlbum");
   button.setAttribute("aria-label", button.title);
 }
-function favoriteAlbumHeart(artist, album, extra) {
+function favoriteAlbumHeart(artist, album, extra, size = 13, variant = "xs") {
   const saved = albumFavoriteState(artist, album), label = fvT(saved ? "favRemoveAlbum" : "favSaveAlbum");
-  return `<button class="btn xs ghost fav-heart ${saved ? "is-favorite" : ""} ${extra || ""}" data-act="album-fav" data-artist="${esc(artist || "")}" data-album="${esc(album || "")}" data-saved="${saved}" aria-pressed="${saved}" aria-label="${esc(label)}" title="${esc(label)}">${icon("heart", 13)}</button>`;
+  const classes = ["btn", variant, "ghost fav-heart", saved ? "is-favorite" : "", extra || ""].filter(Boolean).join(" ");
+  return `<button class="${classes}" data-act="album-fav" data-artist="${esc(artist || "")}" data-album="${esc(album || "")}" data-saved="${saved}" aria-pressed="${saved}" aria-label="${esc(label)}" title="${esc(label)}">${icon("heart", size)}</button>`;
 }
 async function toggleAlbumFavorite(artist, album, saved) {
   if (albumFavoriteState(artist, album) === saved) return;
   await changeFavorite({ kind: "album", artist: artist || "", album: album || "" }, saved);
-  if (FV.albumSet) {
-    const key = favoriteAlbumPair(artist, album);
-    if (saved) FV.albumSet.add(key); else FV.albumSet.delete(key);
-  }
-  document.querySelectorAll('[data-act="album-fav"]').forEach(b => {
-    if ((b.dataset.artist || "") === (artist || "") && (b.dataset.album || "") === (album || "")) applyAlbumHeart(b);
-  });
 }
 function favoriteGreeting() {
   const name = typeof XP !== "undefined" ? XP.profile?.display_name || "" : "";
@@ -199,7 +205,6 @@ async function playFavorite(item) {
 }
 Object.assign(ACT, {
   "favorite-current": ds => ds.id ? changeFavorite({ kind: "track", track_id: ds.id }, ds.saved !== "true") : undefined,
-  "favorite-album": ds => changeFavorite({ kind: "album", artist: ds.artist || "", album: ds.album || "" }, true),
   "album-fav": ds => toggleAlbumFavorite(ds.artist || "", ds.album || "", ds.saved !== "true"),
   "favorite-remove": ds => { const item = favoriteRecord(ds); if (item) return changeFavorite(favoriteIdentity(item), false); },
   "favorite-play": ds => playFavorite(favoriteRecord(ds)),

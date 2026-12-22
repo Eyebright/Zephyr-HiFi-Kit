@@ -4428,7 +4428,7 @@ async function albumPush(key) {
 }
 
 /* ---- independent album page ---- */
-const ALB = { artist: "", album: "", tracks: [], total: 0, error: null, loaded: false, seq: 0, sel: new Set(), origin: null };
+const ALB = { artist: "", album: "", tracks: [], favorites: new Set(), total: 0, error: null, loaded: false, seq: 0, sel: new Set(), origin: null };
 /* Detail pages take over the library view, so they remember what the user was
    looking at — home, a genre/year/composer/folder list, favorites — and hand that
    exact state back on 返回 instead of always dropping them on the album grid. */
@@ -4445,7 +4445,7 @@ function detailRestore(from) {
 }
 function albumPageActive() { return !!ALB.album || !!ALB.artist; }
 function albumPageOnScreen() { return albumPageActive() && S.view === "library" && S.libTab === "albums"; }
-function albumPageReset() { ALB.artist = ""; ALB.album = ""; ALB.tracks = []; ALB.total = 0; ALB.error = null; ALB.loaded = false; ALB.seq++; ALB.sel.clear(); ALB.origin = null; }
+function albumPageReset() { ALB.artist = ""; ALB.album = ""; ALB.tracks = []; ALB.favorites.clear(); ALB.total = 0; ALB.error = null; ALB.loaded = false; ALB.seq++; ALB.sel.clear(); ALB.origin = null; }
 async function openAlbumPage(artist, album) {
   if (!album && !artist) return;
   // Album to album through 相似专辑 keeps the origin of the first album, otherwise
@@ -4469,19 +4469,19 @@ function openAlbumPageFromKey(key) {
 }
 async function albumPageLoad() {
   const artist = ALB.artist, album = ALB.album, seq = ++ALB.seq;
-  ALB.error = null; ALB.loaded = false; ALB.tracks = []; ALB.total = 0;
+  ALB.error = null; ALB.loaded = false; ALB.tracks = []; ALB.favorites.clear(); ALB.total = 0;
   const active = () => ALB.artist === artist && ALB.album === album && seq === ALB.seq && S.view === "library" && S.libTab === "albums";
   const pageSize = 200;
   try {
     let page = 1, total = 0;
-    const tracks = [];
+    const tracks = [], favorites = new Set();
     for (;;) {
       const q = new URLSearchParams({ category: "tracks", artist, album, artist_mode: "album", page: String(page), page_size: String(pageSize), field: "all", sort: "name", direction: "asc", q: "" });
       const r = await api("GET", "/library/browse?" + q);
       if (!active()) return;
       const items = (r && Array.isArray(r.items)) ? r.items : [];
       total = Number(r && r.total) || 0;
-      tracks.push(...items.map(i => i.track).filter(Boolean));
+      for (const item of items) if (item.track) { tracks.push(item.track); if (item.favorite) favorites.add(item.track.id); }
       if (items.length < pageSize || page * pageSize >= total) break;
       page++;
     }
@@ -4489,6 +4489,7 @@ async function albumPageLoad() {
     for (const track of tracks) if (track.id && !byID.has(track.id)) byID.set(track.id, track);
     ALB.total = total;
     ALB.loaded = true;
+    ALB.favorites = favorites;
     ALB.tracks = [...byID.values()]
       .sort((a, b) => (a.disc_number || 0) - (b.disc_number || 0) || (a.track_number || 0) - (b.track_number || 0) || String(a.title || "").localeCompare(String(b.title || ""), "zh"));
     LB.busy = false;
@@ -4537,8 +4538,10 @@ function trackRow(t, index, o) {
   const sub = [t.codec || "?", t.rate ? appFixed(t.rate / 1000, 1) + " kHz" : "", t.duration_ms ? fmtDur(t.duration_ms) : ""].filter(Boolean).join(" · ");
   const seq = opts.index == null ? index + 1 : opts.index;
   const act = opts.rowAct ? ` data-act="${esc(opts.rowAct)}" data-id="${esc(t.id)}"` : "";
+  const favoriteLabel = opts.favoriteLabel || (typeof featT === "function" ? featT("favTrackMarked") : "");
+  const favorite = opts.favorite ? `<span class="fav-mark fav-heart is-favorite" title="${esc(favoriteLabel)}" aria-label="${esc(favoriteLabel)}">${icon("heart", 13)}</span>` : "";
   const extra = opts.extra ? `<span class="q-extra txt-faint truncate" title="${esc(opts.extra)}">${esc(opts.extra)}</span>` : "";
-  return `<div class="q-row${on ? " selected" : ""}${t.decodable ? "" : " is-missing"}"${act}>${check}<span class="q-idx mono">${esc(String(seq))}</span><span class="q-info"><span class="q-title truncate">${esc(t.title || opts.unknownTitle || "—")}${badges ? " " + badges : ""}</span><span class="q-sub txt-faint">${esc(sub)}</span></span>${extra}<span class="q-acts">${opts.actions || ""}</span></div>`;
+  return `<div class="q-row${on ? " selected" : ""}${t.decodable ? "" : " is-missing"}"${act}>${check}<span class="q-idx mono">${esc(String(seq))}</span><span class="q-info"><span class="q-title truncate">${esc(t.title || opts.unknownTitle || "—")}${badges ? " " + badges : ""}${favorite ? " " + favorite : ""}</span><span class="q-sub txt-faint">${esc(sub)}</span></span>${extra}<span class="q-acts">${opts.actions || ""}</span></div>`;
 }
 // F4: the playlist detail page and the player queue paint a byte-identical title span,
 // so that piece lives here once. The sub span differs on purpose: the queue appends a
@@ -4610,6 +4613,7 @@ function albumPageItems(el) {
     selectLabel: typeof lbT === "function" ? lbT("libSelectTrack") : "Select this track",
     missingLabel: appT("m835"),
     rowAct: "album-track-play",
+    favorite: ALB.favorites.has(t.id),
     actions: `<button class="btn xs ghost" data-act="album-track-pl" data-id="${esc(t.id)}" title="${appH("m836")}">${icon("layers", 12)}<span class="btn-label">${esc(typeof lbT === "function" ? lbT("libAddPlaylistShort") : appT("m836"))}</span></button><button class="btn xs primary" data-act="track-play" data-id="${esc(t.id)}" ${t.decodable ? "" : "disabled"} title="${appH("m763")}">${icon("send", 12)}<span class="btn-label">${esc(typeof lbT === "function" ? lbT("libPush") : appT("m763"))}</span></button>`,
   })).join("");
   el.innerHTML = `

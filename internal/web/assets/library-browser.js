@@ -248,7 +248,11 @@ function libraryBrowserLanguageChanged() {
 function paintLibraryBrowserItems() {
   const body = $("#lb-body"); if (!body) return;
   if (S.libTab === "playlists" && typeof playlistPageActive === "function" && playlistPageActive()) { playlistPageItems(body); return; }
-  if (S.libTab === "albums" && typeof albumPageActive === "function" && albumPageActive()) { albumPageItems(body); return; }
+  if (S.libTab === "albums" && typeof albumPageActive === "function" && albumPageActive()) {
+    albumPageItems(body);
+    if (typeof ensureAlbumFavorites === "function") ensureAlbumFavorites();
+    return;
+  }
   if (S.libTab === "playlists") {
     const list = S.playlists.filter(p => hit(p.name));
     body.innerHTML = `<div class="acts mb8"><button class="btn primary sm" data-act="pl-new">${esc(lbT("libNewPlaylist"))}</button></div>` + (list.length ? `<div class="q-list">${list.map(plRow).join("")}</div>` : empty("layers", lbT("libNoPlaylists"), "", true));
@@ -318,7 +322,7 @@ function lbTrackRow(item, index) {
   const q = lbFrame().query;
   const extra = q.category === "folders" ? (t.rel_path || "") : [q.album ? "" : t.album, t.artist].filter(Boolean).join(" · ");
   const actions = `<button class="btn xs ghost" data-act="lb-pick" data-index="${index}" data-mode="playlist" title="${esc(lbT("libAddPlaylist"))}">${icon("layers", 12)}<span class="btn-label">${esc(lbT("libAddPlaylistShort"))}</span></button><button class="btn xs primary" data-act="lb-pick" data-index="${index}" data-mode="play" ${t.decodable ? "" : "disabled"} title="${esc(lbT("libPush"))}">${icon("send", 12)}<span class="btn-label">${esc(lbT("libPushShort"))}</span></button>`;
-  return trackRow(t, index, { isSelected: x => LB.sel.has(x.id), selectEvent: "lb-select", selectLabel: lbT("libSelectTrack"), unknownTitle: lbT("unknownTrack"), extra, actions });
+  return trackRow(t, index, { isSelected: x => LB.sel.has(x.id), selectEvent: "lb-select", selectLabel: lbT("libSelectTrack"), unknownTitle: lbT("unknownTrack"), extra, actions, favorite: item.favorite === true });
 }
 
 function lbBulkBar() {

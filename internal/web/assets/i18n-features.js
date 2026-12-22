@@ -150,6 +150,7 @@ I18n.register("features", {
   favSaveFailed: ["收藏未保存，请重试", "收藏未儲存，請重試", "Favorite not saved. Please try again."],
   favSaveAlbum: ["收藏专辑", "收藏專輯", "Save album"],
   favRemoveAlbum: ["取消收藏专辑", "取消收藏專輯", "Unsave album"],
+  favTrackMarked: ["已收藏曲目", "已收藏曲目", "Favorite track"],
   relatedAlbums: ["相似专辑", "相似專輯", "Similar albums"],
   favLateNight: ["夜深了", "夜深了", "Hello, night owl"],
   favMorning: ["早上好", "早安", "Good morning"],
