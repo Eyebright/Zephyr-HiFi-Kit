@@ -596,7 +596,12 @@ Object.assign(ACT, {
     TOPO.serverOpen = !TOPO.serverOpen;
     try { localStorage.setItem(TP_DEV_KEY, TOPO.serverOpen ? "1" : "0"); } catch (e) { /* private mode keeps it for the session */ }
     const root = tpRoot();
-    if (root) tpSetMarkup(root.querySelector(".tp-map"), tpMapMarkup());
+    if (root) {
+      tpSetMarkup(root.querySelector(".tp-map"), tpMapMarkup());
+      // Opening or closing the output list changes the height of the card, so re-measure
+      // the server-to-terminal links right away instead of leaving them on old geometry.
+      tpScheduleLinks(root);
+    }
   },
   "tp-offline": () => {
     TOPO.offline = !TOPO.offline;

@@ -261,6 +261,21 @@ test("the host card folds its outputs into a list that opens on demand and survi
   assert.equal(fresh.run("TOPO.serverOpen"), true, "a returning user keeps the fold they left");
 });
 
+test("toggling the host output fold re-measures the links against the new card height", async () => {
+  const h = harness();
+  await h.load();
+  const card = element({ dataset: { state: "ready", link: "local" }, rect: { left: 40, top: 220, width: 120, height: 60 } });
+  h.parts.stage.all[".tp-node[data-link]"] = [card];
+  h.parts.svg.dataset.markup = "stale";
+  h.parts.svg.innerHTML = "";
+  h.run("ACT['tp-server-devs']()");
+  assert.match(h.parts.svg.innerHTML, /class="tp-link tp-flow" d="M 300 52 C 300 136 100 136 100 220"/, "opening the output list redraws the links right away");
+  h.parts.svg.innerHTML = "";
+  h.parts.svg.dataset.markup = "stale";
+  h.run("ACT['tp-server-devs']()");
+  assert.match(h.parts.svg.innerHTML, /class="tp-link tp-flow" d="M 300 52 C 300 136 100 136 100 220"/, "closing the output list redraws them too");
+});
+
 test("a streaming host output stays visible even while the fold is closed", async () => {
   const h = harness();
   await h.load();
