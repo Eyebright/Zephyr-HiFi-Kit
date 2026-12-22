@@ -120,6 +120,14 @@ type baiduClient struct {
 	incomplete bool
 	http       *http.Client
 	appID      string
+	// walkRoot is the mount's remote_path: the only folder ListTree descends from.
+	// A Baidu mount points at one collection inside the account, and a walk that
+	// started at the account root indexed the courses and software sitting beside
+	// the music. Empty keeps the whole-account walk, which is what a mount with no
+	// remote_path asks for. Every other call (List, Open, Stat, ListPage) still
+	// speaks account-relative paths, because rel_path was recorded against the
+	// account root and the live view resolves its prefix from there.
+	walkRoot string
 	// The scratch directory is unused for Baidu (no local materialisation in the
 	// common path) but kept for interface symmetry.
 
@@ -149,8 +157,18 @@ type baiduFileLink struct {
 
 // baiduNewClient creates a Baidu client from stored tokens. The caller must ensure
 // the token has a non-empty refresh_token; an empty one means the source was never
-// authorised.
+// authorised. The client walks the whole account; a mount's scanner uses
+// baiduNewClientRooted so it only indexes that mount's remote_path.
 func baiduNewClient(tok oauthToken) (RemoteClient, error) {
+	return baiduNewClientRooted(tok, "")
+}
+
+// baiduNewClientRooted creates a Baidu client whose ListTree starts inside
+// walkRoot. A root that cannot be read as a folder-relative path (an escape, a
+// control character) degrades to the whole account rather than failing the mount:
+// the stored value is normalized when the source is saved, so this only guards
+// against a row written by hand.
+func baiduNewClientRooted(tok oauthToken, walkRoot string) (RemoteClient, error) {
 	if tok.RefreshToken == "" {
 		return nil, fmt.Errorf("baidu: missing refresh token")
 	}
@@ -158,9 +176,21 @@ func baiduNewClient(tok oauthToken) (RemoteClient, error) {
 		token:      tok,
 		http:       &http.Client{Timeout: remoteListTimeout},
 		appID:      baiduAppID,
+		walkRoot:   baiduWalkRoot(walkRoot),
 		pathCache:  make(map[string]baiduPathMeta),
 		dlinkCache: make(map[int64]baiduFileLink),
 	}, nil
+}
+
+// baiduWalkRoot normalizes a mount's remote_path into the directory ListTree
+// descends from. cleanRemotePath drops the surrounding slashes and the backslashes
+// Windows-style rows carry, which is the same normalization live browse and
+// on-demand indexing apply to the prefix, so one folder answers all three.
+func baiduWalkRoot(remotePath string) string {
+	if rel, ok := cleanRemotePath(remotePath); ok {
+		return rel
+	}
+	return ""
 }
 
 // baiduAuthURL builds the URL to send the user to for authorisation. state is an
@@ -506,7 +536,11 @@ func (o *baiduClient) cachedPath(absPath string) (RemoteEntry, int64, bool) {
 
 func (o *baiduClient) ListTree(ctx context.Context, fn func(RemoteEntry) error) (int, error) {
 	o.incomplete = false
-	n, err := o.listTreeDir(ctx, "", fn)
+	// The walk starts at the mount folder, but entries keep the account-absolute
+	// path Baidu reports: rewriting them to mount-relative would move every already
+	// indexed file to a new rel_path, and with it its track id, favourites and play
+	// history. Scoping the walk is enough to scope the index.
+	n, err := o.listTreeDir(ctx, o.walkRoot, fn)
 	if err != nil {
 		return n, err
 	}
@@ -1035,7 +1069,11 @@ func (s *Service) mountedCloudClient(m Mount) (RemoteClient, error) {
 	}
 }
 
-// mountedBaidu reads the stored OAuth token and creates a Baidu client.
+// mountedBaidu reads the stored OAuth token and creates a Baidu client. The client
+// is rooted at the mount's remote_path, which is what makes a cloud scan index the
+// picked folder instead of everything else in the account. Callers that work with
+// explicit account-relative paths — live browse, on-demand indexing, the probe's
+// root listing — are unaffected, since only ListTree consults the root.
 func (s *Service) mountedBaidu(m Mount) (RemoteClient, error) {
 	secret, err := s.openCredential(m)
 	if err != nil {
@@ -1045,7 +1083,7 @@ func (s *Service) mountedBaidu(m Mount) (RemoteClient, error) {
 	if err := json.Unmarshal([]byte(secret), &tok); err != nil {
 		return nil, fmt.Errorf("baidu: stored credential is not a valid token: %w", err)
 	}
-	return baiduNewClient(tok)
+	return baiduNewClientRooted(tok, m.RemotePath)
 }
 
 // saveBaiduToken persists a Baidu client's current OAuth token back to the database.
