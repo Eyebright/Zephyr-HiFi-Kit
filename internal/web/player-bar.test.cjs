@@ -2681,3 +2681,27 @@ test("a UPnP renderer says the server EQ cannot reach it", async t => {
   assert.equal(h.run("PLY.eq.dlna"), true);
   assert.match(h.el("ply-eq").innerHTML, /UPnP 渲染器/);
 });
+
+test("an async play failure toasts once and stays on the idle bar", async t => {
+  const h = harness(t);
+  h.nodes = [h.node("a")];
+  const key = deviceKey("a");
+  h.plays[key] = { connected: true, playing: false, state: "stopped", play_error: "终端 SETUP 失败（已拒绝）" };
+  await h.init();
+  const errToasts = () => h.actions.filter(a => a[1] === "err");
+  assert.equal(errToasts().length, 1, "a new play_error toasts once");
+  assert.equal(errToasts()[0][0], "播放启动失败：终端 SETUP 失败（已拒绝）");
+  assert.equal(h.el("pb-sub").textContent, "上次播放失败：终端 SETUP 失败（已拒绝）");
+  assert.equal(h.el("pb-sub").title, "终端 SETUP 失败（已拒绝）", "the untruncated reason stays on the title");
+  await h.tick();
+  assert.equal(errToasts().length, 1, "the unchanged error must not repeat");
+  // The server clears play_error when the next play installs; the bar follows.
+  h.plays[key] = { connected: true, playing: false, state: "stopped" };
+  await h.tick();
+  assert.equal(h.el("pb-sub").textContent, "选择播放设备，从音乐库推送播放");
+  assert.equal(h.el("pb-sub").title, "");
+  // A playing session owns the line again.
+  h.plays[key] = h.play();
+  await h.tick();
+  assert.equal(h.el("pb-sub").textContent, "Live artist · Live album");
+});
