@@ -1087,7 +1087,7 @@ func (s *Server) startPlayDevice(ctx context.Context, nodeID, trackID, deviceKey
 
 func (s *Server) startPlayDeviceFull(ctx context.Context, nodeID, trackID, deviceKey string, startMS uint64, paused bool, resumeFallback bool) (string, error) {
 	if startMS != 0 || paused {
-		return s.startPlayDeviceOnce(ctx, nodeID, trackID, deviceKey, startMS, paused, resumeFallback)
+		return s.startPlayDeviceOnce(ctx, nodeID, trackID, deviceKey, startMS, paused, resumeFallback, false)
 	}
 	key := nodeID + "\x00" + deviceKey + "\x00" + trackID
 	s.flightMu.Lock()
@@ -1114,11 +1114,20 @@ func (s *Server) startPlayDeviceFull(ctx context.Context, nodeID, trackID, devic
 		s.flightMu.Unlock()
 		close(call.done)
 	}()
-	call.sessionID, call.err = s.startPlayDeviceOnce(ctx, nodeID, trackID, deviceKey, startMS, paused, resumeFallback)
+	call.sessionID, call.err = s.startPlayDeviceOnce(ctx, nodeID, trackID, deviceKey, startMS, paused, resumeFallback, false)
 	return call.sessionID, call.err
 }
 
-func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, deviceKey string, startMS uint64, paused bool, resumeFallback bool) (sessionID string, err error) {
+// startPlayDeviceSync negotiates with the terminal before it returns, the way
+// the play path used to behave end to end. Handoff needs that contract: the
+// rollback (restore both queues, resume the source) is decided by whether the
+// target's SETUP was accepted, and a status poll arriving later cannot undo a
+// transfer already reported as successful.
+func (s *Server) startPlayDeviceSync(ctx context.Context, nodeID, trackID, deviceKey string, startMS uint64, paused bool) (string, error) {
+	return s.startPlayDeviceOnce(ctx, nodeID, trackID, deviceKey, startMS, paused, false, true)
+}
+
+func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, deviceKey string, startMS uint64, paused bool, resumeFallback bool, awaitTail bool) (sessionID string, err error) {
 	// T8 start-of-play instrumentation: t0 is the moment the server takes the
 	// request. The timeline is only committed once every milestone is seen, so
 	// aborted or superseded plays never enter the histograms.
@@ -1354,9 +1363,12 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 	// through the status poll the console already does. The request context is
 	// deliberately not carried across the go: it dies with the response, while
 	// supersede cancellation rides ps.ctx. The tail keeps the synchronous
-	// path's (string, error) contract; launching it discards the result, and a
-	// failure instead lands on endpoint.playErr for the status poll to carry.
-	go func() (string, error) {
+	// path's (string, error) contract; launching it normally discards the
+	// result, and a failure instead lands on endpoint.playErr for the status
+	// poll to carry. startPlayDeviceSync is the exception: handoff waits the
+	// tail out and takes the error directly.
+	tailErr := make(chan error, 1)
+	runTail := func() (string, error) {
 		reqCtx := context.Background()
 		// Give the superseded stream its STOP frame on the wire before this
 		// session puts its first SETUP there, bounded so a wedged agent cannot
@@ -1594,7 +1606,19 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 
 		go s.stream(e, ps, dec, track, startSamples)
 		return sessionID, nil
+	}
+	go func() {
+		_, terr := runTail()
+		tailErr <- terr
 	}()
+	if awaitTail {
+		select {
+		case err := <-tailErr:
+			return sessionID, err
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+	}
 	return sessionID, nil
 }
 

@@ -414,6 +414,27 @@ func waitQuiet(t *testing.T, h *harness, nodeID string) {
 	}
 }
 
+// waitStatus polls the terminal's play status until ok holds. The play POST is
+// answered at the install, so fields the background tail learns from the
+// terminal's SETUP_ACK — MQA/DoP flags, the PCM conversion verdict, the output
+// rate — converge a beat after the SETUP event itself.
+func waitStatus(t *testing.T, srv *Server, nodeID string, ok func(PlayStatus) bool, what string) PlayStatus {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	var st PlayStatus
+	var err error
+	for {
+		st, err = srv.Status(nodeID)
+		if err == nil && ok(st) {
+			return st
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("status %s: %+v err=%v", what, st, err)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+}
+
 func TestPushPlaybackRoundTrip(t *testing.T) {
 	h := setup(t)
 	nodeID, secret := h.register(t, "ep1", true)
