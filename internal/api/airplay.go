@@ -319,6 +319,32 @@ func (a *API) setAirPlayPassword(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "has_password": body.Password != ""})
 }
 
+// setAirPlayCompat flips one speaker's RAOP compatibility mode — the command-line shape that
+// makes the sidecar send the Apple-Challenge header some third-party receivers gate their
+// ANNOUNCE acceptance on. It is an operator choice like the passcode, deliberately off by
+// default, and the resync that follows is what puts the new shape on the next session; a
+// stream already running keeps the process it was dialled with, so this never interrupts it.
+func (a *API) setAirPlayCompat(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Enabled bool `json:"enabled"`
+	}
+	if err := decode(r, &body); err != nil {
+		writeErrorCode(w, http.StatusBadRequest, "bad_json", "请求体不是合法 JSON")
+		return
+	}
+	id := strings.TrimSpace(r.PathValue("id"))
+	if a.nodes == nil {
+		writeErrorCode(w, http.StatusServiceUnavailable, "playback_device_management_unavailable", "播放设备管理未启用")
+		return
+	}
+	if err := a.nodes.SetAirPlayCompat(id, body.Enabled); err != nil {
+		writeAirPlaySpeakerError(w, err)
+		return
+	}
+	a.resyncAirPlay(id)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "compat": body.Enabled})
+}
+
 // clearAirPlayCredential drops a stored pairing result, which is what "pair again" means from the
 // console: the speaker stays registered with its switch and its label, and the next ceremony starts
 // from nothing.

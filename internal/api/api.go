@@ -286,6 +286,7 @@ func (a *API) routes() {
 	a.adminScope("POST /api/v1/airplay/devices/{id}/pair/pin", a.sendAirPlayPairingPIN)
 	a.adminScope("POST /api/v1/airplay/devices/{id}/pair/cancel", a.cancelAirPlayPairing)
 	a.adminScope("POST /api/v1/airplay/devices/{id}/password", a.setAirPlayPassword)
+	a.adminScope("POST /api/v1/airplay/devices/{id}/compat", a.setAirPlayCompat)
 	a.adminScope("DELETE /api/v1/airplay/devices/{id}/credential", a.clearAirPlayCredential)
 
 	// Agent registration consumes a token; reports and command polling verify node secrets.

@@ -55,6 +55,13 @@ type networkDevice struct {
 	HasCredential  bool   `json:"has_credential,omitempty"`
 	CredentialKind string `json:"credential_kind,omitempty"`
 	HasPassword    bool   `json:"has_password,omitempty"`
+	// Compat is the operator's RAOP compatibility-mode switch, shown on the row the toggle
+	// acts on. It is a stored choice, not receiver-advertised, so only AirPlay rows carry it.
+	Compat bool `json:"compat,omitempty"`
+	// AirPlay2 says the speaker also advertises the native service. Compatibility mode is a
+	// legacy-RAOP answer, so the console refuses to offer it as a fresh switch here; an
+	// already-enabled row can still be turned back off.
+	AirPlay2 bool `json:"airplay2,omitempty"`
 }
 
 type networkDevicesResponse struct {
@@ -194,6 +201,7 @@ func airPlayDeviceView(sp node.AirPlaySpeaker) networkDevice {
 		AddedAt: sp.AddedAt, LastSeen: sp.LastSeen,
 		Secured: sp.Secured, HasCredential: sp.HasCredential,
 		CredentialKind: sp.CredentialKind, HasPassword: sp.HasPassword,
+		Compat: sp.Compat, AirPlay2: sp.AirPlay2,
 	}
 }
 
@@ -208,7 +216,8 @@ func airPlayCandidateRow(sp airplay.Speaker) networkDevice {
 		Kind: "airplay", NodeID: node.LocalNodeID, HW: sp.ID, DeviceKey: node.LocalNodeID + "::" + sp.ID,
 		StableID: sp.ID, Name: sp.Name, Address: sp.Address, Model: sp.Model,
 		Online: true, MaxRate: sp.MaxRate, Formats: formats, Reason: sp.Reason,
-		AddedAt: sp.DiscoveredAt, LastSeen: sp.DiscoveredAt,
+		AirPlay2: sp.AirPlay2,
+		AddedAt:  sp.DiscoveredAt, LastSeen: sp.DiscoveredAt,
 	}
 }
 

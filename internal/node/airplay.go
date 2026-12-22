@@ -48,16 +48,21 @@ type AirPlaySpeaker struct {
 	Secured bool `json:"secured,omitempty"`
 	// HasCredential and HasPassword report that a sealed value exists. The values themselves are
 	// never read out of this type: a listing endpoint must not be able to return one by accident.
-	HasCredential  bool     `json:"has_credential,omitempty"`
-	CredentialKind string   `json:"credential_kind,omitempty"`
-	HasPassword    bool     `json:"has_password,omitempty"`
-	Formats        []string `json:"formats,omitempty"`
-	MaxRate        int      `json:"max_rate,omitempty"`
-	Online         bool     `json:"online"`
-	Enabled        bool     `json:"enabled"`
-	AddedAt        int64    `json:"added_at"`
-	LastSeen       int64    `json:"last_seen"`
-	DeviceKey      string   `json:"device_key"`
+	HasCredential  bool   `json:"has_credential,omitempty"`
+	CredentialKind string `json:"credential_kind,omitempty"`
+	HasPassword    bool   `json:"has_password,omitempty"`
+	// Compat is the operator's RAOP compatibility-mode switch: the sidecar argument shape
+	// that sends the Apple-Challenge header some third-party receivers demand. It is a
+	// stored choice, not a sighting — discovery never writes it — and it only reaches the
+	// legacy RAOP route, so an AirPlay 2 pairing ignores it.
+	Compat    bool     `json:"compat,omitempty"`
+	Formats   []string `json:"formats,omitempty"`
+	MaxRate   int      `json:"max_rate,omitempty"`
+	Online    bool     `json:"online"`
+	Enabled   bool     `json:"enabled"`
+	AddedAt   int64    `json:"added_at"`
+	LastSeen  int64    `json:"last_seen"`
+	DeviceKey string   `json:"device_key"`
 }
 
 // Playable reports whether this sighting can be dialled at all. A registered speaker with no address
@@ -89,13 +94,14 @@ func (a AirPlaySpeaker) SpecSpeaker() airplay.Speaker {
 		MaxRate:  rate,
 		Formats:  a.Formats,
 		Secured:  a.Secured,
+		Compat:   a.Compat,
 	}
 }
 
 // airplaySelect reads a speaker, the switch state and label of its device row, and whether a credential
 // exists, in one statement. The credential columns themselves stay out of it: every reader of this select
 // is a listing, and a listing that happens to include a pairing blob is a leak with no code path to fix.
-const airplaySelect = `SELECT s.hw,s.name,s.model,s.host,s.address,s.port,s.airplay2,s.txt,s.raop,s.max_rate,
+const airplaySelect = `SELECT s.hw,s.name,s.model,s.host,s.address,s.port,s.airplay2,s.txt,s.raop,s.max_rate,s.compat,
 	s.added_at,s.last_seen,
 	CASE WHEN COALESCE(s.credential,'')<>'' THEN COALESCE(s.cred_kind,'') ELSE '' END,
 	CASE WHEN COALESCE(s.password,'')<>'' THEN 1 ELSE 0 END,
@@ -116,7 +122,7 @@ func scanAirPlayRow(scan func(dest ...any) error) (AirPlaySpeaker, error) {
 		reported string
 	)
 	err := scan(&a.HW, &a.Name, &a.Model, &a.Host, &a.Address, &a.Port, &a.AirPlay2, &txt, &raop,
-		&a.MaxRate, &a.AddedAt, &a.LastSeen, &cred, &passed, &enabled, &formats, &label, &reported)
+		&a.MaxRate, &a.Compat, &a.AddedAt, &a.LastSeen, &cred, &passed, &enabled, &formats, &label, &reported)
 	a.DeviceKey = LocalNodeID + "::" + a.HW
 	a.Text = airplay.DecodePairs(txt)
 	a.RAOP = airplay.RAOPFromPairs(airplay.DecodePairs(raop))
@@ -208,7 +214,9 @@ func (s *Service) FindAirPlay(hw string) (AirPlaySpeaker, bool) {
 //
 // Re-registering the same device id keeps added_at and every operator choice, so a speaker that moved,
 // renamed itself, or came back after a firmware update is still the same output with the same queue
-// rather than a new one with an empty history.
+// rather than a new one with an empty history. The insert list carries no compat column and the update
+// set never names it: the compatibility switch is the operator's, exactly like the device row's enabled
+// flag, and a sighting must not be able to flip it.
 func (s *Service) RegisterAirPlay(sp airplay.Speaker) error {
 	if sp.ID == "" {
 		return errors.New("node: speaker has no device id")
@@ -390,4 +398,22 @@ func (s *Service) SetAirPlayOffline(hw string) error {
 		return ErrNotAirPlay
 	}
 	return s.notifyAffected(s.db.Exec(`UPDATE airplay_speakers SET last_seen=0 WHERE hw=? AND last_seen<>0`, hw))
+}
+
+// SetAirPlayCompat records the operator's RAOP compatibility-mode choice for one speaker. It is
+// not a sighting: RegisterAirPlay and AirPlayPresence never write the column, so the next browse
+// pass cannot undo this, and every later spec build reads it back through SpecSpeaker. The
+// speaker row has to exist — flipping the switch on a device this server has never registered
+// would invent a row discovery did not see.
+func (s *Service) SetAirPlayCompat(hw string, enabled bool) error {
+	if hw == "" {
+		return ErrNotAirPlay
+	}
+	res, err := s.db.Exec(`UPDATE airplay_speakers SET compat=? WHERE hw=?`, boolInt(enabled), hw)
+	if err != nil {
+		return err
+	}
+	// Same contract as the credential writes: no row is ErrNotAirPlay (a 404 the console can
+	// name), and a hit notifies so the device list repaints the badge.
+	return s.touchedAirPlaySecret(res, err)
 }

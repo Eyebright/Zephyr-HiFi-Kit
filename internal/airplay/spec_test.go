@@ -146,6 +146,60 @@ func TestSpecArgsShape(t *testing.T) {
 	}
 }
 
+// TestSpecCompatMode is the FiiO SR11 answer: some third-party receivers refuse an ANNOUNCE
+// unless the sender presents an encrypted AirPlay 1 handshake with an Apple challenge, and
+// libraop only emits that header when --encrypt and --am AirPort both stand. The operator's
+// switch rewrites exactly those two arguments and nothing else.
+func TestSpecCompatMode(t *testing.T) {
+	id := testIdentity()
+	off, err := Spec(drivableSpeaker(), "cliairplay", Options{Identity: id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if joined := strings.Join(off.Args("fifo", 44100, 2), " "); strings.Contains(joined, "--encrypt") || strings.Contains(joined, "--am AirPort") {
+		t.Fatalf("the default shape grew compatibility flags: %q", joined)
+	}
+	on := drivableSpeaker()
+	on.Compat = true
+	spec, err := Spec(on, "cliairplay", Options{Identity: id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(spec.Args("fifo", 44100, 2), " ")
+	if !strings.Contains(joined, "--encrypt") {
+		t.Errorf("compatibility mode did not request the encrypted handshake: %q", joined)
+	}
+	if !strings.Contains(joined, "--am AirPort") || strings.Contains(joined, "--am HomePod") {
+		t.Errorf("the advertised model was not overridden: %q", joined)
+	}
+	if strings.Count(joined, "--am ") != 1 {
+		t.Errorf("two --am values reached one command line: %q", joined)
+	}
+	// et/md/pk/pw/cn stay the device's own; the override is the model class alone.
+	if !strings.Contains(joined, "--et raw,rsa") || !strings.Contains(joined, "--md 0,1") {
+		t.Errorf("device-advertised fields were dropped: %q", joined)
+	}
+	// A receiver that advertised no am at all still needs the class the challenge keys off.
+	bare := on
+	bare.RAOP = RAOPFields{ET: "0,1"}
+	bareSpec, err := Spec(bare, "cliairplay", Options{Identity: id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if joined := strings.Join(bareSpec.Args("fifo", 44100, 2), " "); !strings.Contains(joined, "--am AirPort") {
+		t.Errorf("a receiver with no advertised am lost the compatibility class: %q", joined)
+	}
+	// An AirPlay 2 pairing does not read this part of the command line; the switch must not
+	// leak into the session it is not for.
+	authSpec, err := Spec(on, "cliairplay", Options{Identity: id, Credential: Credential{Kind: CredentialAuth, Value: "aa"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if joined := strings.Join(authSpec.Args("fifo", 44100, 2), " "); strings.Contains(joined, "--encrypt") || strings.Contains(joined, "--am AirPort") {
+		t.Errorf("compatibility mode reached an AirPlay 2 session: %q", joined)
+	}
+}
+
 func TestSpecArgsOmitAbsentOptions(t *testing.T) {
 	sp := drivableSpeaker()
 	sp.Text = nil
@@ -155,7 +209,7 @@ func TestSpecArgsOmitAbsentOptions(t *testing.T) {
 		t.Fatal(err)
 	}
 	joined := strings.Join(spec.Args("fifo", 0, 0), " ")
-	for _, unwanted := range []string{"--debug", "--udn", "--if", "--publish-ip", "--txt", "--et", "--pw"} {
+	for _, unwanted := range []string{"--debug", "--udn", "--if", "--publish-ip", "--txt", "--et", "--pw", "--encrypt"} {
 		if strings.Contains(joined, unwanted) {
 			t.Errorf("%s appeared with no value to carry: %q", unwanted, joined)
 		}

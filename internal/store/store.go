@@ -213,6 +213,10 @@ func (s *Store) additiveMigrate() error {
 		{"mounts", "last_seen_at", "INTEGER NOT NULL DEFAULT 0"},
 		{"mounts", "label", "TEXT NOT NULL DEFAULT ''"},
 		{"mounts", "removable", "INTEGER NOT NULL DEFAULT 0"},
+		// airplay_speakers: compat is the operator's RAOP compatibility-mode switch.
+		// A row written before the column existed defaults to off, which is exactly the
+		// command-line shape that release built, so the upgrade itself changes nothing.
+		{"airplay_speakers", "compat", "INTEGER NOT NULL DEFAULT 0"},
 	}
 	for _, c := range cols {
 		if err := s.addColumnIfMissing(c.table, c.name, c.decl); err != nil {
@@ -1140,7 +1144,14 @@ CREATE TABLE IF NOT EXISTS airplay_speakers (
   cred_cipher TEXT NOT NULL DEFAULT 'plain',
   cred_kind   TEXT NOT NULL DEFAULT '',
   credential  TEXT NOT NULL DEFAULT '',
-  password    TEXT NOT NULL DEFAULT ''
+  password    TEXT NOT NULL DEFAULT '',
+  -- compat is the operator's RAOP compatibility-mode switch, and the only column here
+  -- that is not a sighting: discovery writes everything above it and never this one, so
+  -- a browse pass cannot flip an operator's choice back. It rewrites two sidecar flags
+  -- on the legacy route (--encrypt, and --am as an AirPort-class sender), which is what
+  -- makes libraop send the Apple-Challenge header some third-party receivers gate their
+  -- ANNOUNCE acceptance on.
+  compat      INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS play_history (
