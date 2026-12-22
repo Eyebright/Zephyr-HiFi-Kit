@@ -618,3 +618,37 @@ func TestSpecSpeakerCarriesWhatTheSidecarDials(t *testing.T) {
 		t.Fatalf("pw=1 did not survive the row: %+v", row)
 	}
 }
+
+// TestSweepAirPlayPresenceNotifiesExpiry pins the event side of the read-time online verdict. The
+// window elapsing writes no row, so without this sweep an open device stream would never learn the
+// picker lost a speaker. The going-offline direction is the only one that needs it — coming back
+// online is itself a write, and writes notify — and the sweep must stay honest about what it
+// touches: last_seen survives as the "was reachable at" stamp, and a speaker already known offline
+// must not wake subscribers on every tick.
+func TestSweepAirPlayPresenceNotifiesExpiry(t *testing.T) {
+	h := newAirPlayHarness(t, "secrets")
+	sp := sightedSpeaker()
+	if err := h.svc.RegisterAirPlay(sp); err != nil {
+		t.Fatal(err)
+	}
+	// The first sweep only records the baseline; it has seen nothing go dark just now.
+	checkChange(t, h.svc, false, func() error { return h.svc.SweepAirPlayPresence() })
+	stale := time.Now().Add(-AirPlayOnlineWindow - time.Minute).Unix()
+	if _, err := h.db.Exec(`UPDATE airplay_speakers SET last_seen=? WHERE hw=?`, stale, sp.ID); err != nil {
+		t.Fatal(err)
+	}
+	checkChange(t, h.svc, true, func() error { return h.svc.SweepAirPlayPresence() })
+	checkChange(t, h.svc, false, func() error { return h.svc.SweepAirPlayPresence() })
+	var seen int64
+	if err := h.db.QueryRow(`SELECT last_seen FROM airplay_speakers WHERE hw=?`, sp.ID).Scan(&seen); err != nil {
+		t.Fatal(err)
+	}
+	if seen != stale {
+		t.Fatalf("the sweep overwrote the sighting stamp: %d != %d", seen, stale)
+	}
+	// A re-sighting wakes subscribers through its own write; the following sweep is quiet.
+	if err := h.svc.AirPlayPresence(sp); err != nil {
+		t.Fatal(err)
+	}
+	checkChange(t, h.svc, false, func() error { return h.svc.SweepAirPlayPresence() })
+}

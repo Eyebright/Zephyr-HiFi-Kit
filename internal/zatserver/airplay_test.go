@@ -482,3 +482,59 @@ func TestHostSpeakerHitsTheActivationGate(t *testing.T) {
 		t.Fatalf("unknown card resolve err = %v", err)
 	}
 }
+
+// TestOfflineSpeakersLeaveTheActiveList is the picker half of the online window: a speaker that
+// stopped answering is no longer offered, while the device-management list keeps showing it grey
+// with the operator's switch and rows intact, so a browse pass that sees it again restores it
+// without anyone touching anything. Sound cards must not be dragged into that removal: they have
+// no presence protocol, and a sleeping speaker says nothing about them.
+func TestOfflineSpeakersLeaveTheActiveList(t *testing.T) {
+	h := setupLocal(t)
+	sp := airPlaySpeaker()
+	stubLocalDevices(t, []localaudio.Device{
+		{ID: "hw:0,0", Name: "测试声卡"},
+		{ID: "hw:1,0", Name: "USB DAC"},
+		{ID: sp.ID, Name: sp.Name, Transport: "airplay"},
+	}, "")
+	sightAirPlay(t, h, sp)
+	switchAirPlayOn(t, h, sp.ID)
+	if err := h.nodes.SetDeviceEnabled(node.LocalNodeID, "hw:0,0", true); err != nil {
+		t.Fatal(err)
+	}
+	speakerKey := makeDeviceKey(node.LocalNodeID, sp.ID)
+	cardKey := makeDeviceKey(node.LocalNodeID, "hw:0,0")
+	if !deviceOffered(h, speakerKey) {
+		t.Fatal("an online switched-on speaker is absent from the picker")
+	}
+	// The speaker sleeps: a control attempt proved it unreachable, which is the instant
+	// version of the window elapsing.
+	if err := h.nodes.SetAirPlayOffline(sp.ID); err != nil {
+		t.Fatal(err)
+	}
+	if deviceOffered(h, speakerKey) {
+		t.Fatal("an offline speaker is still selectable")
+	}
+	if !deviceOffered(h, cardKey) {
+		t.Fatal("the local card vanished with the speaker")
+	}
+	// The management read still lists the row: offline is shown as grey, not hidden, and the
+	// switch stays where the operator left it.
+	st, err := h.srv.Status(node.LocalNodeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := localDevice(t, st, sp.ID); !d.Present {
+		t.Fatalf("offline speaker dropped from the device list entirely: %+v", st.PlayDevices)
+	}
+	fresh, ok := h.nodes.FindAirPlay(sp.ID)
+	if !ok || !fresh.Enabled || fresh.Online {
+		t.Fatalf("sleeping speaker row = %+v %v", fresh, ok)
+	}
+	// A browse pass that saw it again is the way back: no operator action, no re-activation.
+	if err := h.nodes.AirPlayPresence(sp); err != nil {
+		t.Fatal(err)
+	}
+	if !deviceOffered(h, speakerKey) {
+		t.Fatal("a re-sighted speaker did not return to the picker")
+	}
+}

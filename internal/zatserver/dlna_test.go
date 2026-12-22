@@ -313,3 +313,27 @@ func deviceOffered(h *harness, deviceKey string) bool {
 	}
 	return false
 }
+
+// TestOfflineRendererLeavesTheActiveList is the renderer half of the same product rule as the
+// sleeping speaker: the picker only offers devices that can answer right now. The verdict comes
+// from the node row the presence-biased sweep drives, and losing it must cost the renderer its
+// picker entry and nothing else — the registry row and the operator's switch outlive the silence,
+// so the device returns to the list by itself once it answers a search again.
+func TestOfflineRendererLeavesTheActiveList(t *testing.T) {
+	h := setup(t)
+	reg := approvedRenderer(t, h)
+	h.srv.SyncDLNA(reg)
+	if !deviceOffered(h, reg.DeviceKey) {
+		t.Fatal("an approved online renderer is absent from the picker")
+	}
+	if _, err := h.st.DB.Exec(`UPDATE nodes SET status='offline' WHERE node_id=?`, reg.NodeID); err != nil {
+		t.Fatal(err)
+	}
+	if deviceOffered(h, reg.DeviceKey) {
+		t.Fatal("an offline renderer is still selectable")
+	}
+	fresh, ok := h.nodes.FindDLNA(reg.UDN)
+	if !ok || !fresh.Enabled || fresh.Online {
+		t.Fatalf("offline renderer row = %+v %v, want kept, switched on and offline", fresh, ok)
+	}
+}

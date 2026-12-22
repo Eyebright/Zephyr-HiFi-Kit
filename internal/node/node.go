@@ -45,6 +45,12 @@ type Service struct {
 	boxMu      sync.Mutex
 	credBox    *secretbox.Box
 	secretsDir string
+	// presenceMu guards the reachability verdicts last published for registered AirPlay
+	// speakers, which is the only state SweepAirPlayPresence keeps. It exists because the
+	// online verdict is read-time arithmetic on last_seen: when the window lapses nothing is
+	// written, and without this memo the expiry would pass without an inventory event.
+	presenceMu     sync.Mutex
+	presenceOnline map[string]bool
 }
 
 // NotifyChanges invalidates every current inventory subscription.

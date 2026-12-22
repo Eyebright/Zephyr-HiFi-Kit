@@ -597,6 +597,11 @@ func backgroundLoop(ctx context.Context, nodes *node.Service, tasks *task.Servic
 			if n, err := nodes.SweepOffline(); err == nil && n > 0 {
 				slog.Info("marked nodes offline", "count", n)
 			}
+			// An AirPlay speaker's online window lapses without a write, so the sweep is the
+			// only thing that can tell the console its picker entry is now a dead end.
+			if err := nodes.SweepAirPlayPresence(); err != nil {
+				slog.Warn("airplay presence sweep", "err", err)
+			}
 			if _, err := alts.Scan(); err != nil {
 				slog.Warn("alert scan", "err", err)
 			}

@@ -400,6 +400,38 @@ func (s *Service) SetAirPlayOffline(hw string) error {
 	return s.notifyAffected(s.db.Exec(`UPDATE airplay_speakers SET last_seen=0 WHERE hw=? AND last_seen<>0`, hw))
 }
 
+// SweepAirPlayPresence wakes the inventory subscribers when a registered speaker's online window
+// lapses. The verdict itself is read-time arithmetic on last_seen (see scanAirPlayRow), so the
+// lapse writes nothing and nobody notifies: a console holding an open device stream would keep
+// offering a speaker that can no longer be dialled until something else moved. This sweep writes
+// nothing either — last_seen is the "was reachable at" fact the device-management list shows, and
+// the speaker's rows and operator switches survive its sleep so the next browse pass restores it
+// on its own. Only the going-offline direction matters here: coming back online is itself a write
+// (RegisterAirPlay, AirPlayPresence), and every write path already notifies.
+func (s *Service) SweepAirPlayPresence() error {
+	list, err := s.ListAirPlay()
+	if err != nil {
+		return err
+	}
+	online := make(map[string]bool, len(list))
+	for _, a := range list {
+		online[a.HW] = a.Online
+	}
+	s.presenceMu.Lock()
+	expired := false
+	for hw, on := range online {
+		if s.presenceOnline[hw] && !on {
+			expired = true
+		}
+	}
+	s.presenceOnline = online
+	s.presenceMu.Unlock()
+	if expired {
+		s.NotifyChanges()
+	}
+	return nil
+}
+
 // SetAirPlayCompat records the operator's RAOP compatibility-mode choice for one speaker. It is
 // not a sighting: RegisterAirPlay and AirPlayPresence never write the column, so the next browse
 // pass cannot undo this, and every later spec build reads it back through SpecSpeaker. The
