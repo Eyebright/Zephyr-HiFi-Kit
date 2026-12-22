@@ -276,13 +276,34 @@ test("toggling the host output fold re-measures the links against the new card h
   assert.match(h.parts.svg.innerHTML, /class="tp-link tp-flow" d="M 300 52 C 300 136 100 136 100 220"/, "closing the output list redraws them too");
 });
 
-test("a streaming host output stays visible even while the fold is closed", async () => {
+test("a live host output stays reachable while the rest of the fold stays closed", async () => {
   const h = harness();
   await h.load();
+  h.run("S.nodeDevs.local.push({ node_id: 'local', hw: 'hw:0,3', name: 'HDMI 输出', enabled: true, present: true, online: true })");
   h.run("PB.deviceKey = 'local::default'; PB.nodeId = 'local'; S.nodes[0].playing = true");
   const live = h.run("tpServerMarkup()");
-  assert.match(live, /data-device-key="local::default"/, "the live output must stay reachable");
-  assert.doesNotMatch(live, /data-act="tp-server-devs"/, "there is nothing to fold away while the host is carrying the sound");
+  assert.match(live, /data-device-key="local::default"/, "the output carrying the sound must stay stoppable");
+  assert.doesNotMatch(live, /data-device-key="local::hw:0,3"/, "the idle drivers stay folded even while the host plays");
+  assert.match(live, /data-act="tp-server-devs" aria-expanded="false">展开输出</, "a live card keeps its fold control");
+  h.run("ACT['tp-server-devs']()");
+  assert.match(h.parts.map.innerHTML, /data-device-key="local::hw:0,3"/, "opening the fold lists every host output");
+  assert.match(h.parts.map.innerHTML, /data-act="tp-server-devs" aria-expanded="true">收起输出</);
+});
+
+test("the host row is named in the page language instead of the alias stored on it", async () => {
+  const h = harness();
+  await h.load();
+  assert.match(h.run("tpServerMarkup()"), /<span>本机音频<\/span>/, "the untouched host row reads 本机音频");
+  h.run("S.nodes[0].alias = '服务端本机音频'");
+  assert.match(h.run("tpServerMarkup()"), /<span>本机音频<\/span>/, "a row written under the older default is not re-labelled in Chinese only");
+  h.run("I18n.setPreference('zh-TW')");
+  assert.match(h.run("tpServerMarkup()"), /<span>本機音訊<\/span>/);
+  h.run("I18n.setPreference('en')");
+  assert.match(h.run("tpServerMarkup()"), /<span>Local audio<\/span>/, "and in English");
+  assert.match(h.run("TOPO.selected = 'local'; tpDetailMarkup()"), /<h2>[\s\S]*?Local audio/, "the detail head follows the same wording");
+  h.run("S.nodes[0].alias = '录音室'");
+  assert.match(h.run("tpServerMarkup()"), /<span>录音室<\/span>/, "a name the operator typed wins over the default label");
+  assert.match(h.run("TOPO.selected = 'local'; tpDetailMarkup()"), /<h2>[\s\S]*?录音室/);
 });
 
 test("discovered terminals await approval inside the map, reusing the workspace actions", async () => {

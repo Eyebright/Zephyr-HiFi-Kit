@@ -155,8 +155,9 @@ const (
 )
 
 // LocalNodeAlias names the host row until the operator renames it, the same way
-// a terminal is labelled until someone gives it a room name.
-const LocalNodeAlias = "服务端本机音频"
+// a terminal is labelled until someone gives it a room name. Pages show the host
+// through their own wording table, so this default only has to read well as data.
+const LocalNodeAlias = "本机音频"
 
 var ErrLocalNode = errors.New("服务端本机节点不支持远程终端管理")
 

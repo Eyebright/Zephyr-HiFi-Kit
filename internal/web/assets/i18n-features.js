@@ -188,6 +188,9 @@ I18n.register("features", {
   favEmpty: ["还没有收藏，播放时点亮爱心或收藏整张专辑。", "尚無收藏，請在播放時點選愛心或收藏整張專輯。", "No favorites yet. Tap the heart during playback or save an entire album."],
   favNoPlayable: ["收藏仍保留，但当前没有可播放文件", "收藏仍保留，但目前沒有可播放的檔案", "Favorite retained, but no playable files are currently available"],
   favReadTrackFailed: ["无法读取收藏曲目", "無法讀取收藏曲目", "Could not load the favorite track"],
+  // The host row's default alias renders as this, so the machine the server runs on is
+  // named in the page language rather than in whatever Chinese text the row was created with.
+  tcLocalAudioNode: ["本机音频", "本機音訊", "Local audio"],
   tcLocalPlayback: ["服务端本机播放", "伺服器本機播放", "Server-local playback"],
   tcLocalNote: ["播放走服务端本机的音频输出，可在下方选择设备；未选择时使用系统默认输出。不支持远程终端管理。", "播放走伺服器本機的音訊輸出，可在下方選擇裝置；未選擇時使用系統預設輸出。不支援遠端終端管理。", "Playback runs through the server's own audio outputs; pick a device below, or the system default when none is chosen. Remote terminal management is unavailable."],
   tcAdvanced: ["高级维护", "進階維護", "Advanced maintenance"],
