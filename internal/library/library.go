@@ -609,15 +609,35 @@ func (m Mount) spec() mount.Spec {
 	}
 }
 
+// lockLifecycle takes the two locks every mount lifecycle change needs, without
+// queueing behind work already in flight. A scan's commit phase and a remote
+// probe hold sourceMu for minutes over slow storage; the old blocking locks made
+// the console's delete/connect buttons freeze with no feedback (the 服务端卡死
+// false alarm on the v1.05 night, 2026-12-22). Callers surface ErrLibraryBusy
+// instead, so the operator retries when the library is idle. Callers defer
+// sourceMu.Unlock() before defer metadataMu.Unlock(), so LIFO defers release
+// them in acquire order.
+func (s *Service) lockLifecycle() error {
+	if !s.metadataMu.TryLock() {
+		return ErrLibraryBusy
+	}
+	if !s.sourceMu.TryLock() {
+		s.metadataMu.Unlock()
+		return ErrLibraryBusy
+	}
+	return nil
+}
+
 // AddMount validates and registers a share (unmounted). On Linux the local mount
 // point is mountRoot/<id>; path.Join keeps Linux-style forward slashes on every
 // host. On Windows there is no kernel mount: the target is the UNC share itself,
 // read directly through the system SMB client.
 func (s *Service) AddMount(req AddMountRequest) (Mount, error) {
-	s.metadataMu.Lock()
-	defer s.metadataMu.Unlock()
-	s.sourceMu.Lock()
+	if err := s.lockLifecycle(); err != nil {
+		return Mount{}, err
+	}
 	defer s.sourceMu.Unlock()
+	defer s.metadataMu.Unlock()
 	id := "mnt-" + uuid.NewString()
 	m, err := s.configuredMount(id, req)
 	if err != nil {
@@ -757,10 +777,11 @@ func (s *Service) ListMounts() ([]Mount, error) {
 }
 
 func (s *Service) ArchiveMount(ctx context.Context, id string) (Mount, error) {
-	s.metadataMu.Lock()
-	defer s.metadataMu.Unlock()
-	s.sourceMu.Lock()
+	if err := s.lockLifecycle(); err != nil {
+		return Mount{}, err
+	}
 	defer s.sourceMu.Unlock()
+	defer s.metadataMu.Unlock()
 	m, err := s.GetMount(id)
 	if err != nil {
 		return Mount{}, err
@@ -778,10 +799,11 @@ func (s *Service) ArchiveMount(ctx context.Context, id string) (Mount, error) {
 }
 
 func (s *Service) DeleteMount(ctx context.Context, id string) error {
-	s.metadataMu.Lock()
-	defer s.metadataMu.Unlock()
-	s.sourceMu.Lock()
+	if err := s.lockLifecycle(); err != nil {
+		return err
+	}
 	defer s.sourceMu.Unlock()
+	defer s.metadataMu.Unlock()
 	m, err := s.GetMount(id)
 	if err != nil {
 		return err
@@ -843,10 +865,11 @@ func (s *Service) Reconnect(ctx context.Context) (attempted, restored int, failu
 
 // Mount performs the kernel CIFS mount and records the outcome.
 func (s *Service) Mount(ctx context.Context, id string) (Mount, error) {
-	s.metadataMu.Lock()
-	defer s.metadataMu.Unlock()
-	s.sourceMu.Lock()
+	if err := s.lockLifecycle(); err != nil {
+		return Mount{}, err
+	}
 	defer s.sourceMu.Unlock()
+	defer s.metadataMu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return Mount{}, err
 	}
@@ -919,10 +942,11 @@ func (s *Service) Mount(ctx context.Context, id string) (Mount, error) {
 
 // Unmount releases the share and records the outcome.
 func (s *Service) Unmount(ctx context.Context, id string) (Mount, error) {
-	s.metadataMu.Lock()
-	defer s.metadataMu.Unlock()
-	s.sourceMu.Lock()
+	if err := s.lockLifecycle(); err != nil {
+		return Mount{}, err
+	}
 	defer s.sourceMu.Unlock()
+	defer s.metadataMu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return Mount{}, err
 	}

@@ -537,6 +537,10 @@ func fail(w http.ResponseWriter, err error, fallback ...string) {
 		status, code = http.StatusNotFound, "not_found"
 	case errors.Is(err, license.ErrInactive), errors.Is(err, task.ErrNodeUnauthorized):
 		status, code = http.StatusConflict, "license_required"
+	case errors.Is(err, library.ErrLibraryBusy):
+		// Mount lifecycle and probe operations now fast-fail while a scan commits;
+		// the console shows the dictionary line and offers a retry.
+		status, code = http.StatusConflict, "library_busy"
 	}
 	body := newAPIError(code, err.Error(), "")
 	if len(fallback) > 0 && fallback[0] != "" {
