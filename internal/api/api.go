@@ -425,6 +425,9 @@ func (a *API) routes() {
 	a.playScope("GET /api/v1/library/artist-index", a.artistIndex)
 	a.playScope("GET /api/v1/library/new-albums", a.libraryNewAlbums)
 	a.playScope("GET /api/v1/library/stats", a.libraryStats)
+	// Live scan progress for the global banner: the per-source scan routes are
+	// adminScope, so the play tier needs this read-only summary of running scans.
+	a.playScope("GET /api/v1/library/scans", a.libraryScans)
 	a.playScope("GET /api/v1/tracks", a.listTracks)
 	a.playScope("GET /api/v1/tracks/{id}", a.getTrack)
 	a.public("GET /api/v1/tracks/{id}/lyrics", a.getTrackLyrics)
