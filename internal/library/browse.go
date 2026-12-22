@@ -379,10 +379,10 @@ func browseSQL(q BrowseQuery, selecting bool) (string, []any) {
 	// The key columns ride through raw so members/entities order and group without
 	// calling a UDF.
 	metadata := `b.id,b.cover_hash,b.duration_ms,b.added_at,b.mtime_ns,b.year,b.browse_artist,b.album,b.genre,` +
-		`b.sort_title,b.initial_title,b.sort_album,b.initial_album,b.sort_artist,b.initial_artist,b.sort_group,b.initial_group,b.rel_dir,b.genre_json,b.composer_json`
+		`b.sort_title,b.initial_title,b.sort_album,b.initial_album,b.sort_artist,b.initial_artist,b.sort_group,b.initial_group,b.rel_dir,b.genre_json,b.composer_json,b.play_count`
 	// SQLite column aliases are declared once on the raw CTE.
 	base += `raw(id,cover_hash,duration_ms,added_at,mtime_ns,year,browse_artist,album,genre,` +
-		`sort_title,initial_title,sort_album,initial_album,sort_artist,initial_artist,sort_group,initial_group,rel_dir,genre_json,composer_json,` + columns + `) AS (`
+		`sort_title,initial_title,sort_album,initial_album,sort_artist,initial_artist,sort_group,initial_group,rel_dir,genre_json,composer_json,play_count,` + columns + `) AS (`
 	raw := `SELECT ` + metadata + `,` + identity + ` FROM ` + from
 	if q.Category == "folders" && !sources {
 		raw += ` UNION ALL SELECT ` + metadata + `,'track',b.title,b.id,b.artist,b.album,b.source_id,b.rel_dir,b.id FROM base b`
@@ -438,17 +438,18 @@ func browseSQL(q BrowseQuery, selecting bool) (string, []any) {
 		args = append(args, q.Initial)
 	}
 	cte := base + raw + `), members AS (SELECT * FROM raw WHERE ` + strings.Join(memberWhere, " AND ") +
-		// plays is 1:1 with a member row, so the join cannot inflate track_count.
-		`), plays AS (SELECT track_id tid,COUNT(*) play_count FROM play_history GROUP BY track_id), entities AS (`
+		// play_count rides the maintained tracks column into raw, so no history
+		// grouping happens per request any more.
+		`), entities AS (`
 	if q.Category == "tracks" {
 		// One track is one entity: grouping would be an identity, so the page
 		// orders plain member rows instead of aggregating 30k single-row groups,
 		// and sort/initial come straight off the materialized columns.
 		cte += `SELECT kind,name,value,entity_artist,entity_album,entity_mount,entity_dir,track_id,
 			year,cover_hash,genre,1 AS track_count,1 AS album_count,duration_ms,added_at,mtime_ns AS mtime,
-			COALESCE(plays.play_count,0) AS play_count,
+			play_count,
 			sort_title AS sort_key,initial_title AS initial,sort_artist AS artist_sort
-			FROM members LEFT JOIN plays ON plays.tid=members.id)`
+			FROM members)`
 	} else {
 		sortExpr, initExpr, asortExpr := "library_sort(name)", "library_initial(name)", "library_sort(entity_artist)"
 		switch q.Category {
@@ -464,8 +465,8 @@ func browseSQL(q BrowseQuery, selecting bool) (string, []any) {
 			COUNT(id) AS track_count,COUNT(DISTINCT CASE WHEN id IS NOT NULL THEN json_array(browse_artist,album) END) AS album_count,
 			COALESCE(SUM(duration_ms),0) AS duration_ms,COALESCE(MAX(added_at),0) AS added_at,
 			COALESCE(MAX(mtime_ns),0) AS mtime,
-			COALESCE(SUM(plays.play_count),0) AS play_count
-			FROM members LEFT JOIN plays ON plays.tid=members.id
+			COALESCE(SUM(play_count),0) AS play_count
+			FROM members
 			GROUP BY kind,name,value,entity_artist,entity_album,entity_mount,entity_dir,track_id)`
 	}
 	return cte, args
@@ -622,7 +623,7 @@ func trackOrder(q BrowseQuery) (string, []any) {
 	}
 	key := map[string]string{"name": "COALESCE(k.sort_title,library_sort(t.title))", "year": "t.year", "added": "t.added_at", "duration": "t.duration_ms",
 		"artist": groupSort,
-		"plays":  "(SELECT COUNT(*) FROM play_history ph WHERE ph.track_id=t.id)"}[q.Sort]
+		"plays":  "t.play_count"}[q.Sort]
 	return key + " " + q.Direction + "," + tiebreak, nil
 }
 

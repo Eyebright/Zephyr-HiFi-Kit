@@ -162,6 +162,11 @@ func (s *Store) additiveMigrate() error {
 		{"tracks", "compilation", "INTEGER NOT NULL DEFAULT 0"},
 		{"tracks", "album_group_artist", "TEXT NOT NULL DEFAULT ''"},
 		{"tracks", "album_group_kind", "TEXT NOT NULL DEFAULT ''"},
+		// tracks: play_count is the maintained aggregate of play_history rows
+		// for this track (hidden rows included, matching every other taste
+		// aggregation), so browse no longer GROUP BYs the whole history table
+		// per request. migrateTrackPlayCounts backfills and keeps it in sync.
+		{"tracks", "play_count", "INTEGER NOT NULL DEFAULT 0"},
 		{"mounts", "kind", "TEXT NOT NULL DEFAULT 'smb'"},
 		{"mounts", "text_encoding", "TEXT NOT NULL DEFAULT 'auto'"},
 		{"mounts", "last_scan", "INTEGER NOT NULL DEFAULT 0"},
@@ -270,6 +275,9 @@ func (s *Store) additiveMigrate() error {
 		if _, err := s.DB.Exec(idx); err != nil {
 			return fmt.Errorf("create cover index: %w", err)
 		}
+	}
+	if err := s.migrateTrackPlayCounts(); err != nil {
+		return err
 	}
 	if err := s.backfillListeningSnapshots(); err != nil {
 		return err
@@ -407,6 +415,60 @@ func (s *Store) migratePlaybackDeviceState() error {
 		return err
 	}
 	return tx.Commit()
+}
+
+// migrateTrackPlayCounts materialises play_history into tracks.play_count.
+//
+// Browse answered "played n times" and the plays sort by grouping the whole
+// history table inside every page request — work that sits on exactly the hot
+// path it slows down, while the rows only change when something is played. One
+// backfill covers the existing rows; the triggers keep every later insert,
+// delete and track_id rewrite in step. A track row created after its own
+// history (rescan of a removed mount, library restore) re-counts at insert
+// time, so the column cannot drift past a schema the DB itself wrote.
+// Triggers rather than call-site bookkeeping because the restore path and the
+// test fixtures write these tables outside the service helpers.
+func (s *Store) migrateTrackPlayCounts() error {
+	// The triggers and the per-track recount ride play_history(track_id); the
+	// old schema only ever indexed started_at and cover_hash.
+	if _, err := s.DB.Exec(`CREATE INDEX IF NOT EXISTS idx_history_track ON play_history(track_id)`); err != nil {
+		return fmt.Errorf("create history track index: %w", err)
+	}
+	const marker = "track_play_count_v1"
+	var done bool
+	if err := s.DB.QueryRow(`SELECT EXISTS(SELECT 1 FROM server_state WHERE key=?)`, marker).Scan(&done); err != nil {
+		return fmt.Errorf("check track play count backfill: %w", err)
+	}
+	if !done {
+		if _, err := s.DB.Exec(`UPDATE tracks SET play_count=(SELECT COUNT(*) FROM play_history ph WHERE ph.track_id=tracks.id)`); err != nil {
+			return fmt.Errorf("backfill track play counts: %w", err)
+		}
+		if _, err := s.DB.Exec(`INSERT INTO server_state(key,value) VALUES(?, '1')`, marker); err != nil {
+			return fmt.Errorf("mark track play count backfill: %w", err)
+		}
+	}
+	for _, trg := range []string{
+		`CREATE TRIGGER IF NOT EXISTS play_history_track_count_ins AFTER INSERT ON play_history BEGIN
+			UPDATE tracks SET play_count=play_count+1 WHERE id=NEW.track_id;
+		END`,
+		`CREATE TRIGGER IF NOT EXISTS play_history_track_count_del AFTER DELETE ON play_history BEGIN
+			UPDATE tracks SET play_count=CASE WHEN play_count>0 THEN play_count-1 ELSE 0 END WHERE id=OLD.track_id;
+		END`,
+		`CREATE TRIGGER IF NOT EXISTS play_history_track_count_upd AFTER UPDATE OF track_id ON play_history WHEN OLD.track_id<>NEW.track_id BEGIN
+			UPDATE tracks SET play_count=CASE WHEN play_count>0 THEN play_count-1 ELSE 0 END WHERE id=OLD.track_id;
+			UPDATE tracks SET play_count=play_count+1 WHERE id=NEW.track_id;
+		END`,
+		// Recount, not zero: history that predates the row (hidden-source
+		// rescans, restore ordering) belongs to the track the moment it exists.
+		`CREATE TRIGGER IF NOT EXISTS tracks_play_count_refill AFTER INSERT ON tracks BEGIN
+			UPDATE tracks SET play_count=(SELECT COUNT(*) FROM play_history WHERE track_id=NEW.id) WHERE id=NEW.id;
+		END`,
+	} {
+		if _, err := s.DB.Exec(trg); err != nil {
+			return fmt.Errorf("create play count trigger: %w", err)
+		}
+	}
+	return nil
 }
 
 // Freeze legacy metadata once, so future catalog changes cannot rewrite history.
