@@ -36,7 +36,7 @@ const I18n = (() => {
   function t(key, params = {}) {
     const messages = catalog.get(key);
     const template = messages?.[locales.indexOf(currentLocale())] || messages?.[0] || key;
-    return template.replace(/\{(\w+)\}/g, (token, name) => Object.hasOwn(params, name) ? String(params[name] ?? "") : token);
+    return template.replace(/\{(\w+)\}/g, (token, name) => Object.prototype.hasOwnProperty.call(params, name) ? String(params[name] ?? "") : token);
   }
   function apply(root = globalThis.document) {
     const doc = globalThis.document;
