@@ -24,7 +24,7 @@ func hardenedFeed(t *testing.T, ver, arch string) string {
 	tarName := "Zephyr-HiFi-Kit-server-" + ver + ".tar.gz"
 	mux := http.NewServeMux()
 	mux.HandleFunc("/feed", func(w http.ResponseWriter, r *http.Request) {
-		jsonFeedHandler("v"+ver, tarName, "http://"+r.Host+"/asset/"+tarName, "sha256:"+sha(tarBytes))(w, r)
+		jsonFeedHandler("v"+ver, tarName, "http://"+r.Host+"/asset/"+tarName, "sha256:"+sha(tarBytes), int64(len(tarBytes)))(w, r)
 	})
 	mux.HandleFunc("/asset/", func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(tarBytes) })
 	srv := httptest.NewServer(mux)
