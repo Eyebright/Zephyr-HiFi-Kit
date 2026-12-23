@@ -48,6 +48,46 @@
 .settings-about-update { margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--soft); }
 #settings-language-status:not(:empty), [data-xp-language-feedback]:not(:empty) { margin-top: 12px; }
 .settings-language-card .settings-note { margin-bottom: 0; }
+/* 播放控制台背景 picker. Each choice is a live miniature of the effect it names, painted
+   from the same palette tokens the canvas reads, so the picker cannot drift from the
+   console. Colours stay solid tokens with element opacity because the guard bans raw
+   rgba() literals; the caption is decorative, hence hidden where it cannot fit. */
+.settings-backdrop-card .field { width: min(100%, 320px); margin: 0; }
+.settings-backdrop-card select { width: 100%; min-height: 40px; }
+.settings-backdrop-card .settings-note { margin-bottom: 0; }
+.xp-backdrop { display: flex; flex-direction: column; gap: 14px; }
+.xp-backdrop-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.xp-fx-choice { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 10px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); color: var(--text); text-align: left; cursor: pointer; transition: border-color .15s, background .15s; }
+.xp-fx-choice:hover { border-color: var(--amber); }
+.xp-fx-choice.xp-on { border-color: var(--amber); background: var(--raised); }
+.xp-fx-choice:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+.xp-fx-name { font-size: 13px; font-weight: 600; }
+.xp-fx-note { font-size: 11px; line-height: 1.5; color: var(--faint); }
+.xp-fx-choice.xp-on .xp-fx-note { color: var(--muted); }
+.xp-fx-swatch { display: block; position: relative; width: 100%; height: 44px; overflow: hidden; border-radius: var(--r-sm); background: var(--bg); }
+.xp-fx-swatch-fall i { position: absolute; left: 0; right: 0; height: 26%; border-radius: 3px; background: linear-gradient(to right, var(--faint), var(--amber) 45%, var(--cyan) 78%, var(--magenta)); }
+.xp-fx-swatch-fall i:nth-child(1) { top: 8%; }
+.xp-fx-swatch-fall i:nth-child(2) { top: 37%; opacity: .6; }
+.xp-fx-swatch-fall i:nth-child(3) { top: 66%; opacity: .3; }
+.xp-fx-swatch-bars { display: flex; align-items: flex-end; gap: 3px; padding: 0 5px; }
+.xp-fx-swatch-bars i { flex: 1 0 auto; width: 3px; border-radius: 1px; opacity: .78; background: linear-gradient(to top, var(--faint), var(--amber) 55%, var(--cyan)); }
+.xp-fx-swatch-bars i:nth-child(1) { height: 22%; }
+.xp-fx-swatch-bars i:nth-child(2) { height: 46%; }
+.xp-fx-swatch-bars i:nth-child(3) { height: 32%; }
+.xp-fx-swatch-bars i:nth-child(4) { height: 68%; }
+.xp-fx-swatch-bars i:nth-child(5) { height: 44%; }
+.xp-fx-swatch-bars i:nth-child(6) { height: 88%; }
+.xp-fx-swatch-bars i:nth-child(7) { height: 58%; }
+.xp-fx-swatch-bars i:nth-child(8) { height: 36%; }
+.xp-fx-swatch-bars i:nth-child(9) { height: 64%; }
+.xp-fx-swatch-bars i:nth-child(10) { height: 28%; }
+.xp-fx-swatch-bars i:nth-child(11) { height: 40%; }
+.xp-fx-swatch-bars i:nth-child(12) { height: 18%; }
+.xp-fx-swatch-curve svg { position: absolute; left: 4px; width: calc(100% - 8px); height: 56%; }
+.xp-fx-swatch-curve svg:first-of-type { top: 3px; }
+.xp-fx-swatch-curve path { fill: var(--cyan); fill-opacity: .3; stroke: var(--amber); stroke-width: 1.2; }
+.xp-fx-swatch-curve .xp-fx-mirror { top: 55%; transform: scaleY(-1); }
+.xp-fx-swatch-curve .xp-fx-mirror path { stroke: none; fill: var(--violet); fill-opacity: .22; }
 #settings-profile-content form .btn { margin-top: 12px; }
 .settings-card-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; }
 .settings-card-foot { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--soft); color: var(--muted); font-size: 12px; }

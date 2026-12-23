@@ -374,7 +374,7 @@ function installFakeFx(h) {
               return log(["drawImage", a[1], a[2], null, null]);
             };
             if (["setTransform", "beginPath", "moveTo", "lineTo", "stroke", "fill",
-                 "closePath", "save", "restore"].includes(key)) {
+                 "closePath", "save", "restore", "bezierCurveTo", "quadraticCurveTo", "arcTo"].includes(key)) {
               return (...args) => log([key, ...args]);
             }
             if (key === "fillRect") return (...a) => {
@@ -1716,6 +1716,322 @@ test("the console backdrop still binds the live spectrum to a single static fram
   assert.equal(state.columns, 2, "the history keeps advancing one column per poll without a frame loop");
   h.run("closeModal()");
   assert.equal(h.run("polls.has('ply:fx')"), false);
+});
+
+// What a backdrop style actually drew. The counters cover the last painted frame only —
+// everything after its opening setTransform — because the styles differ frame by frame. The
+// gradient tables are build-time products, so they are read from the whole log instead.
+function fxFrames(h) {
+  return h.json(`(function () {
+    var m = window.__fxMain();
+    if (!m) return null;
+    var ops = m.ops, start = 0;
+    for (var i = 0; i < ops.length; i++) if (ops[i][0] === "setTransform") start = i;
+    var out = { fills: 0, strokes: 0, beziers: 0, draws: 0, rects: 0, comps: [], alphas: [], shadows: [], widths: [] };
+    for (var j = start; j < ops.length; j++) {
+      var o = ops[j];
+      if (o[0] === "fill") out.fills++;
+      else if (o[0] === "stroke") out.strokes++;
+      else if (o[0] === "bezierCurveTo") out.beziers++;
+      else if (o[0] === "drawImage") out.draws++;
+      else if (o[0] === "fillRect") out.rects++;
+      else if (o[0] === "set" && o[1] === "globalCompositeOperation") out.comps.push(o[2]);
+      else if (o[0] === "set" && o[1] === "globalAlpha") out.alphas.push(Number(o[2]));
+      else if (o[0] === "set" && o[1] === "shadowBlur") out.shadows.push(Number(o[2]));
+      else if (o[0] === "set" && o[1] === "lineWidth") out.widths.push(Number(o[2]));
+    }
+    out.grads = ops.filter(function (o) { return o[0] === "grad"; }).map(function (o) { return o.slice(1); });
+    out.stops = ops.filter(function (o) { return o[0] === "stop"; }).map(function (o) { return o.slice(1); });
+    return out;
+  })()`);
+}
+// The rectangles of the last painted frame only: everything before the frame's opening
+// clearRect belongs to an earlier one.
+function fxRects(h) {
+  return h.json(`(function () {
+    var m = window.__fxMain(), out = [];
+    for (var i = m.ops.length - 1; i >= 0; i--) {
+      var o = m.ops[i];
+      if (o[0] === "clearRect") break;
+      if (o[0] === "fillRect") out.unshift(o.slice(1).map(Number));
+    }
+    return out;
+  })()`);
+}
+// Curve samples of the last frame, newest pass last, each as { x, top, bottom } anchors.
+function fxCurve(h) {
+  return h.json(`(function () {
+    var m = window.__fxMain(), passes = [], cur = [];
+    for (var i = m.ops.length - 1; i >= 0; i--) {
+      var o = m.ops[i];
+      if (o[0] === "clearRect") break;
+      // Walking backwards, the samples of a path sit between its own beginPath and the
+      // next one, so a beginPath closes the pass accumulated so far rather than opening it.
+      if (o[0] === "beginPath") {
+        var p = cur.slice().reverse();
+        passes.unshift({ count: p.length, segments: p, first: p[0], last: p[p.length - 1] });
+        cur = [];
+        continue;
+      }
+      if (o[0] === "bezierCurveTo") cur.push(o.slice(1).map(Number));
+    }
+    return passes;
+  })()`);
+}
+// A storage stub the player-bar harness does not ship: reads, writes and both failures on
+// demand, so the preference path can be exercised exactly like the language one.
+function installFxStorage(h, initial = {}, fail = {}) {
+  h.run(`(function () {
+    var store = new Map(${JSON.stringify(Object.entries(initial))});
+    window.__fxStore = store;
+    localStorage = {
+      getItem: function (key) { if (${JSON.stringify(!!fail.get)}) throw new Error("mock localStorage unavailable"); return store.has(key) ? store.get(key) : null; },
+      setItem: function (key, value) { if (${JSON.stringify(!!fail.set)}) throw new Error("mock localStorage unavailable"); store.set(key, String(value)); },
+      removeItem: function (key) { store.delete(key); }
+    };
+  })()`);
+  return h.json("Array.from(window.__fxStore.entries())");
+}
+
+test("the console backdrop style is a browser preference that switches a live console", async t => {
+  const h = harness(t); await h.live();
+  installFakeFx(h);
+  const key = h.run("PLY_FX_STYLE_KEY");
+  const styles = h.json("PLY_FX_STYLES.slice()");
+  assert.deepEqual(styles, ["waterfall", "bars", "curve"], "the console offers the waterfall, the thin bars and the mirrored curve");
+  const copy = h.json("XP_BACKDROP.map(function (e) { return [e.style, !!e.label, !!e.desc]; })");
+  assert.deepEqual(copy.map(c => c[0]), styles, "the settings card describes exactly the styles the canvas can draw");
+  assert.ok(copy.every(c => c[1] && c[2]), "every style has a name and a description to translate");
+  assert.deepEqual(installFxStorage(h), [], "no stored preference to begin with");
+  const opened = h.json("(function () { window.__fx.cv = window.__fxCanvas(); var fx = plyFxStart(window.__fx.cv); return { style: fx.style, strip: !!fx.strip, lut: fx.lut.length }; })()");
+  assert.equal(opened.style, "waterfall", "an unset preference keeps the shipped waterfall");
+  assert.equal(opened.strip, true); assert.ok(opened.lut > 0);
+  const switched = h.json(`(function () {
+    var out = plyFxSetStyle("bars");
+    var fx = PLY.fx;
+    return { out: out, style: fx.style, strip: fx.strip, lut: fx.lut.length, fades: [fx.fadeX, fx.fadeY], grid: fx.grid,
+      barFill: !!fx.barFill, bars: fx.bars, curveFill: fx.curveFill, stored: localStorage.getItem(PLY_FX_STYLE_KEY) };
+  })()`);
+  assert.deepEqual(switched.out, { style: "bars", saved: true });
+  assert.equal(switched.stored, "bars", "the choice is stored for the next load");
+  assert.equal(switched.style, "bars", "an open console switches on the spot");
+  assert.equal(switched.strip, null, "the history buffer is dropped, not left drawing off-screen");
+  assert.equal(switched.lut, 0); assert.deepEqual(switched.fades, [null, null]); assert.equal(switched.grid, "");
+  assert.equal(switched.barFill, true); assert.ok(switched.bars >= 8, "the bar row is rebuilt for the new width");
+  assert.equal(switched.curveFill, null, "and nothing is built for the style that is not showing");
+  const back = h.json(`(function () {
+    plyFxSetStyle("waterfall");
+    var fx = PLY.fx;
+    return { style: fx.style, strip: !!fx.strip, lut: fx.lut.length, fades: [!!fx.fadeX, !!fx.fadeY], bars: fx.bars, barFill: fx.barFill };
+  })()`);
+  assert.equal(back.style, "waterfall", "switching back rebuilds the waterfall");
+  assert.equal(back.strip, true, "history starts fresh rather than showing stale columns");
+  assert.ok(back.lut > 0 && back.fades[0] && back.fades[1]);
+  assert.deepEqual([back.bars, back.barFill], [0, null], "and the bar resources go back the way they came");
+  h.run("plyFxStop()");
+  installFxStorage(h, { [key]: "curve" });
+  const restored = h.json("(function () { window.__fx.cv = window.__fxCanvas(); var fx = plyFxStart(window.__fx.cv); return [fx.style, !!fx.curveFill, !!fx.curveA, fx.strip]; })()");
+  assert.deepEqual(restored, ["curve", true, true, null], "a stored curve style starts the console as a curve, with no strip at all");
+});
+
+test("a broken or unknown stored backdrop style falls back to the waterfall without breaking the console", async t => {
+  const h = harness(t); await h.live();
+  installFakeFx(h);
+  const key = h.run("PLY_FX_STYLE_KEY");
+  installFxStorage(h, { [key]: "confetti" });
+  assert.equal(h.run("plyFxStyle()"), "waterfall", "an unknown stored value is not a style");
+  const refused = h.json("plyFxSetStyle('confetti')");
+  assert.deepEqual(refused, { style: "waterfall", saved: true }, "and asking for one writes the default rather than the nonsense");
+  assert.equal(h.json(`window.__fxStore.get(${JSON.stringify(key)})`), "waterfall");
+  h.run("delete localStorage");
+  assert.equal(h.run("plyFxStyle()"), "waterfall", "no storage at all still answers a drawable style");
+  assert.deepEqual(h.json("plyFxSetStyle('bars')"), { style: "bars", saved: false }, "and a switch still applies, it just cannot persist");
+  installFxStorage(h, {}, { get: true });
+  assert.equal(h.run("plyFxStyle()"), "waterfall", "a throwing read falls back instead of failing open");
+  installFxStorage(h, {}, { set: true });
+  const started = h.json("(function () { window.__fx.cv = window.__fxCanvas(); var fx = plyFxStart(window.__fx.cv); var out = plyFxSetStyle('curve'); return [out.saved, fx.style, !!fx.curveFill]; })()");
+  assert.deepEqual(started, [false, "curve", true], "a throwing write reports itself and still switches the picture");
+});
+
+test("the 简约细柱 backdrop paints one thin bar per slot and none of the waterfall machinery", async t => {
+  const h = harness(t); await h.live();
+  installFakeFx(h);
+  h.run("var __realFxStart = plyFxStart; plyFxStart = function () { return __realFxStart(window.__fxCanvas()); };");
+  installFxStorage(h, { [h.run("PLY_FX_STYLE_KEY")]: "bars" });
+  const key = deviceKey("a");
+  h.spectra[key] = { active: true, session_id: "session-a", track_id: "song-a", playing: true, paused: false, level: 0.6, seq: 4,
+    bands: Array.from({ length: 48 }, (_, i) => Number((0.1 + 0.8 * Math.exp(-Math.pow((i - 34) / 3, 2))).toFixed(3))) };
+  await h.run("openPlayer('a::hw:1')"); await flush();
+  const started = h.json("(function () { var fx = PLY.fx; return { style: fx.style, strip: fx.strip, bars: fx.bars, w: fx.w }; })()");
+  assert.equal(started.style, "bars", "a fresh console takes the stored style");
+  assert.equal(started.strip, null, "the bars console never allocates a history buffer");
+  assert.equal(started.bars, Math.round(started.w / h.run("PLY_FX_BAR_PITCH")), "one bar slot per pitch across the card");
+  await h.run("refreshPlayerSpectrum()");
+  const painted = h.json("(function () { var fx = PLY.fx; plyFxDraw(fx, 1000); plyFxDraw(fx, 1040); return { columns: window.__fxStripColumns(), polls: fx.seq }; })()");
+  assert.equal(painted.columns, 0, "the poll writes no column into a strip that does not exist");
+  const frames = fxFrames(h);
+  assert.equal(frames.draws, 0, "no strip is composited");
+  assert.ok(frames.comps.indexOf("destination-out") < 0, "the bar row is never masked, so it needs no erase gradient");
+  assert.equal(frames.strokes, 0, "no grid and no outline: the bars are a single flat fill each");
+  assert.equal(frames.rects, started.bars, "exactly one rectangle per slot, and no second pass over them");
+  const rects = fxRects(h);
+  assert.equal(rects.length, started.bars, "one rectangle per slot, none skipped");
+  const pitch = h.run("PLY.fx.w / PLY.fx.bars"), duty = h.run("PLY_FX_BAR_DUTY");
+  const bottoms = rects.map(r => r[1] + r[3]);
+  assert.ok(bottoms.every(b => Math.abs(b - bottoms[0]) < 0.01), "the row stands on one baseline");
+  assert.ok(rects.every(r => Math.abs(r[2] - Math.max(1, pitch * duty)) < 0.01), "the bars are thin and of one width");
+  assert.ok(rects.every(r => r[2] < pitch / 2), "and each leaves more gap than ink, which is what keeps the row quiet");
+  const tallest = rects.reduce((best, r, i) => (r[3] > rects[best][3] ? i : best), 0);
+  assert.ok(Math.abs(tallest / (rects.length - 1) - 34 / 47) < 0.12, "the tall bar sits at the hot band, not at the card edge");
+  assert.ok(rects[tallest][3] > rects[0][3] * 3 && rects[tallest][3] > rects[rects.length - 1][3] * 3, "energy reads as height");
+  assert.ok(rects.every(r => r[3] >= h.run("PLY_FX_BAR_MIN")), "every slot keeps a floor so the row never vanishes on silence");
+  const span = h.run("PLY.fx.h * PLY_FX_BAR_SPAN");
+  assert.ok(rects.every(r => r[3] <= span + 0.01), "and no bar outgrows its allotted band");
+  // Colour: one vertical gradient, three stops, faint -> amber -> cyan, and quiet.
+  assert.equal(frames.grads.length, 1, "the row shares a single gradient");
+  const grad = frames.grads[0];
+  assert.equal(grad[1], grad[3], "which runs vertically, so height picks the colour");
+  const stops = frames.stops.map(s => ({ at: Number(s[1]), rgb: (s[2].match(/[\d.]+/g) || []).map(Number) }));
+  assert.equal(stops.length, 3);
+  assert.deepEqual(stops.map(s => s.at), [0, 0.5, 1]);
+  assert.deepEqual(stops.map(s => s.rgb.slice(0, 3)), [[0, 204, 221], [255, 170, 0], [102, 119, 136]], "cyan at the top of a full bar, amber through the middle, faint slate at the floor");
+  assert.ok(stops.every(s => s.rgb[3] <= 0.45), "and the whole row stays translucent: it is a backdrop, not the queue");
+  assert.ok(frames.alphas.every(a => a > 0.6 && a <= 1), "the row breathes with the track level but never goes loud");
+});
+
+test("the 镜面柔光曲线 backdrop fills, mirrors and edges one smoothed curve", async t => {
+  const h = harness(t); await h.live();
+  installFakeFx(h);
+  h.run("var __realFxStart = plyFxStart; plyFxStart = function () { return __realFxStart(window.__fxCanvas()); };");
+  installFxStorage(h, { [h.run("PLY_FX_STYLE_KEY")]: "curve" });
+  const key = deviceKey("a");
+  h.spectra[key] = { active: true, session_id: "session-a", track_id: "song-a", playing: true, paused: false, level: 0.8, seq: 3,
+    bands: Array.from({ length: 48 }, (_, i) => Number((0.15 + 0.75 * Math.exp(-Math.pow((i - 12) / 5, 2))).toFixed(3))) };
+  await h.run("openPlayer('a::hw:1')"); await flush();
+  await h.run("refreshPlayerSpectrum()");
+  const built = h.json("(function () { var fx = PLY.fx; plyFxDraw(fx, 1000); return { bars: fx.bars, strip: fx.strip, points: PLY_FX_CURVE_POINTS }; })()");
+  assert.equal(built.strip, null); assert.equal(built.bars, 0, "the curve borrows nothing from the other two styles");
+  const frames = fxFrames(h);
+  assert.equal(frames.draws, 0, "no history is composited");
+  assert.ok(frames.comps.indexOf("destination-out") < 0, "and nothing is erased: the shape is drawn, not cut out");
+  assert.equal(frames.fills, 2, "one solid body under the line, one translucent mirror");
+  assert.equal(frames.strokes, 2, "and two passes on the line itself: the glow, then the thin highlight");
+  assert.equal(frames.beziers, (built.points - 1) * 3, "each pass traces the same spline through every sample");
+  assert.equal(frames.widths.length, 2);
+  assert.ok(frames.widths[1] < frames.widths[0], "the highlight is finer than the glow it sits on");
+  assert.ok(frames.widths.every(wd => wd <= 2), "both edges stay thin");
+  const lit = frames.shadows.filter(s => s > 0);
+  assert.equal(lit.length, 1, "exactly one glow pass per frame");
+  assert.ok(frames.shadows.includes(0), "and the shadow is switched back off before the mirror and the next frame");
+  assert.ok(frames.alphas.includes(h.run("0.6")), "the mirror is the pass that carries the transparency");
+  // Geometry: the body stands on the card's bottom edge, the mirror hangs under the
+  // baseline, and the two are the same shape folded about it.
+  const passes = fxCurve(h);
+  assert.equal(passes.length, 3, "body, mirror, edge");
+  const base = h.run("PLY.fx.h * PLY_FX_CURVE_BASE"), span = h.run("PLY.fx.h * PLY_FX_CURVE_SPAN");
+  assert.ok(passes[0].first[5] < base && passes[0].last[5] < base, "the curve itself rides above the baseline");
+  assert.ok(passes[1].first[5] >= base && passes[1].last[5] >= base, "the reflection is folded below it");
+  assert.deepEqual(passes[0].last, passes[2].last, "the highlighted edge is the same curve the body was filled under");
+  assert.ok(Math.abs(passes[0].last[4] - h.run("PLY.fx.w")) < 0.01, "the spline spans the card from edge to edge");
+  const lo = passes[1].segments.reduce((max, s) => Math.max(max, s[5]), 0);
+  assert.ok(lo <= base + span * h.run("PLY_FX_CURVE_MIRROR") + 0.01, "and stays inside the mirror's allotted depth");
+  const colours = frames.stops.map(s => (s[2].match(/[\d.]+/g) || []).map(Number));
+  const seen = colours.map(c => c.slice(0, 3).join(","));
+  assert.ok(seen.some(s => s === "238,68,170"), "magenta heads the palette under the line");
+  assert.ok(seen.some(s => s === "0,204,221") && seen.some(s => s === "255,170,0") && seen.some(s => s === "102,119,136"),
+    "and it steps through cyan, amber and faint slate, the same four tokens the waterfall uses");
+  assert.equal(frames.grads.length, 2, "one gradient for the body, one for the reflection");
+  assert.ok(frames.grads.every(g => g[1] === g[3]), "both run vertically");
+});
+
+test("every backdrop style holds the frame budget, stops on a hidden page and stays still under reduced motion", async t => {
+  for (const style of ["waterfall", "bars", "curve"]) {
+    const h = harness(t); await h.live();
+    installFakeFx(h);
+    h.run("var __realFxStart = plyFxStart; plyFxStart = function () { return __realFxStart(window.__fxCanvas()); };");
+    installFxStorage(h, { [h.run("PLY_FX_STYLE_KEY")]: style });
+    const key = deviceKey("a");
+    h.spectra[key] = { active: true, session_id: "session-a", track_id: "song-a", playing: true, paused: false, level: 0.5, seq: 1,
+      bands: Array.from({ length: 48 }, (_, i) => Number((0.2 + 0.6 * Math.exp(-Math.pow((i - 20) / 6, 2))).toFixed(3))) };
+    await h.run("openPlayer('a::hw:1')"); await flush();
+    assert.equal(h.run("PLY.fx.style"), style, style + " starts from the stored preference");
+    const budget = h.json(`(function () {
+      var fx = PLY.fx, ts = 20000, painted = window.__fx.ops.length, rafs = window.__fx.rafs.length;
+      fx.last = 0; fx.frame(ts);
+      var firstFrame = window.__fx.ops.length > painted;
+      for (var i = 0; i < 10; i++) { ts += PLY_FX_FRAME_MS + 7; fx.frame(ts); }
+      var advanced = window.__fx.ops.length;
+      for (var j = 0; j < 6; j++) { ts += 4; fx.frame(ts); }
+      return {
+        firstFrame: firstFrame,
+        due: advanced > painted,
+        throttled: window.__fx.ops.length === advanced,
+        rearms: window.__fx.rafs.length - rafs,
+        calls: 17
+      };
+    })()`);
+    assert.ok(budget.firstFrame, style + " paints a frame as soon as one is due");
+    assert.equal(budget.due, true, style + " keeps painting at the frame budget");
+    assert.equal(budget.throttled, true, style + " ignores frames that arrive early");
+    assert.equal(budget.rearms, budget.calls, style + " re-arms exactly one animation frame per call, never a second loop");
+    const hidden = h.json(`(function () {
+      var fx = PLY.fx, before = window.__fx.ops.length;
+      document.hidden = true; fx.last = 0; fx.frame(60000);
+      var whileHidden = window.__fx.ops.length;
+      document.hidden = false; fx.last = 0; fx.frame(60000);
+      return { stopped: whileHidden === before, resumed: window.__fx.ops.length > whileHidden };
+    })()`);
+    assert.equal(hidden.stopped, true, style + " draws nothing while the tab is hidden");
+    assert.equal(hidden.resumed, true, style + " picks the loop back up when it is shown again");
+    h.run("document.hidden = false; plyFxStop(); window.__fx.reduced = true; window.__fx.cv = window.__fxCanvas(); plyFxStart(window.__fx.cv);");
+    const idle = h.json("window.__fx.rafs.length");
+    h.spectra[key] = { ...h.spectra[key], seq: 2, bands: Array.from({ length: 48 }, (_, i) => Number((0.2 + 0.7 * Math.exp(-Math.pow((i - 40) / 4, 2))).toFixed(3))) };
+    await h.run("refreshPlayerSpectrum()");
+    const still = h.json(`(function () {
+      var fx = PLY.fx;
+      return { motion: fx.motion, rafs: window.__fx.rafs.length - ${idle}, style: fx.style, shown: fx.shown, target: fx.target };
+    })()`);
+    assert.equal(still.motion, false, style + " respects reduced motion");
+    assert.equal(still.rafs, 0, style + " schedules no loop under reduced motion");
+    assert.deepEqual(still.shown, still.target, style + " shows the live spectrum outright instead of easing toward it");
+    const ops = h.run("window.__fx.ops.length");
+    h.run("plyFxDraw(PLY.fx, 60000)");
+    assert.ok(h.run("window.__fx.ops.length") > ops, style + " still repaints its single static frame on demand");
+    h.run("plyFxStop(); document.hidden = false; window.__fx.reduced = false;");
+  }
+});
+
+test("the three backdrop styles ship together, described in every language, behind a bumped shell cache", () => {
+  const app = fs.readFileSync(path.join(assets, "app.js"), "utf8");
+  const experience = fs.readFileSync(path.join(assets, "experience.js"), "utf8");
+  const i18n = fs.readFileSync(path.join(assets, "i18n-settings.js"), "utf8");
+  const css = fs.readFileSync(path.join(assets, "settings.css"), "utf8");
+  assert.match(app, /const PLY_FX_STYLES = \["waterfall", "bars", "curve"\];/, "one list declares every drawable style");
+  assert.match(app, /const PLY_FX_STYLE_DEFAULT = "waterfall";/, "and the waterfall stays the shipped default");
+  for (const fn of ["function plyFxDrawBars", "function plyFxCurvePath", "function plyFxDrawCurve", "function plyFxApplyStyle"]) {
+    assert.ok(app.includes(fn), fn + " must ship with the picker that offers it");
+  }
+  assert.match(app, /if \(style === "bars"\) \{ plyFxDrawBars\(fx\); return; \}/);
+  assert.match(app, /if \(style === "curve"\) \{ plyFxDrawCurve\(fx\); return; \}/);
+  // The waterfall fixes this batch inherits: the strip scrolls as a copy rather than
+  // accumulating itself, and the erase masks stay destination-out with a symmetric fade.
+  assert.match(app, new RegExp('ctx\\.globalCompositeOperation = "copy";\\s*ctx\\.drawImage\\(strip\\.canvas, -1, 0\\);\\s*ctx\\.globalCompositeOperation = "source-over";'), "the history still scrolls without stacking alpha");
+  assert.match(app, /ctx\.globalCompositeOperation = "destination-out";/, "the peak mask still erases instead of painting");
+  assert.match(experience, /function experienceBackdropCard\(\)/, "the settings page owns the picker");
+  assert.match(experience, /data-change="xp-backdrop-style"/);
+  assert.match(experience, /data-act="xp-backdrop-choice"/);
+  assert.match(css, /\.settings-backdrop-card/, "the card is styled in the settings sheet, not inline");
+  assert.match(css, /\.xp-fx-swatch-bars/, "each option pictures itself");
+  const zh = ["瀑布频谱", "简约细柱", "镜面柔光曲线", "播放控制台背景", "背景效果"];
+  for (const key of zh) {
+    assert.ok(i18n.includes('"' + key + '": ['), key + " carries translations");
+    const line = i18n.split("\n").find(l => l.trim().startsWith('"' + key + '": ['));
+    assert.match(line.trim(), /^"[^"]+": \["[^"]+", "[^"]+"\],$/, key + " ships a traditional and an english rendering too");
+  }
+  const sw = fs.readFileSync(path.join(assets, "sw.js"), "utf8");
+  const version = /CACHE_VERSION = "v(\d+)"/.exec(sw);
+  assert.ok(version, "the shell cache is still a single bumpable constant");
+  assert.ok(Number(version[1]) >= 99, "the selectable console backdrop ships in v99 or later");
 });
 
 test("the console's now-playing fields jump into the library browse filters", async t => {

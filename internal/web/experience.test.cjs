@@ -1175,6 +1175,149 @@ test("failed localStorage setItem still applies each language preference for thi
   });
 });
 
+const backdropKey = "zephyr-player-backdrop";
+// The backdrop card is mounted the way the language card is: as standalone markup, so the
+// picker, the preference and the live console can be exercised without the full settings DOM.
+async function backdropHarness({ authenticated = false, ...options } = {}) {
+  const h = harness(undefined, options);
+  h.session.configured = true;
+  if (authenticated) h.admin();
+  await h.run("settingsRefreshSession()");
+  await h.run("experienceRefreshLanguage()");
+  h.elements.get("#view").innerHTML = h.run("experienceBackdropCard()");
+  h.run("experienceBackdropFeedback()");
+  return h;
+}
+// The mock vm runs in its own realm, so structured reads come back through JSON rather than
+// being compared against host arrays, the way the player-bar harness does with h.json.
+const backdropJs = (h, code) => JSON.parse(h.run("JSON.stringify(" + code + ")"));
+function backdropChoices(h) {
+  return h.elements.get("#view").querySelectorAll("[data-act='xp-backdrop-choice']")
+    .map(el => ({ style: el.dataset.style, on: el.classList.contains("xp-on"), pressed: el.getAttribute("aria-pressed"), html: el.innerHTML }));
+}
+
+test("the console backdrop picker offers exactly the effects the canvas can draw", async () => {
+  const h = await backdropHarness();
+  const html = h.elements.get("#view").innerHTML;
+  assert.match(html, /class="card settings-backdrop-card"/);
+  assert.match(html, /<select class="inp" id="player-backdrop-style" data-change="xp-backdrop-style">/);
+  const options = [...html.matchAll(/<option value="([\w-]+)"( selected)?>/g)].map(m => [m[1], !!m[2]]);
+  assert.deepEqual(options, [["waterfall", true], ["bars", false], ["curve", false]], "the three shipped styles, with the waterfall selected by default");
+  assert.equal(h.run("experienceBackdropCard().includes('xp-backdrop-choice')"), true);
+  const choices = backdropChoices(h);
+  assert.deepEqual(choices.map(c => c.style), backdropJs(h, "PLY_FX_STYLES"), "the pictures and the select come from one list");
+  assert.deepEqual(choices.map(c => [c.on, c.pressed]), [[true, "true"], [false, "false"], [false, "false"]], "only the live style reads as pressed");
+  assert.equal((html.match(/class="xp-fx-swatch xp-fx-swatch-bars"/g) || []).length, 1);
+  assert.equal((html.match(/class="xp-fx-swatch xp-fx-swatch-curve"/g) || []).length, 1);
+  assert.equal((html.match(/class="xp-fx-swatch xp-fx-swatch-fall"/g) || []).length, 1);
+  for (const style of ["bars", "curve", "fall"]) {
+    assert.match(html, new RegExp(`class="xp-fx-swatch xp-fx-swatch-${style}" aria-hidden="true"`), style + " miniature is decoration only");
+  }
+  assert.equal((html.match(/class="xp-fx-swatch xp-fx-swatch-bars"[^>]*>((?:(?!<\/span>).)*)/)[1].match(/<i>/g) || []).length, 12, "the bar miniature draws the row itself");
+  assert.equal((html.match(/class="xp-fx-swatch xp-fx-swatch-fall"[^>]*>((?:(?!<\/span>).)*)/)[1].match(/<i>/g) || []).length, 3);
+  assert.equal((html.match(/class="xp-fx-swatch xp-fx-swatch-curve"[^>]*>((?:(?!<\/span>).)*)/)[1].match(/<svg/g) || []).length, 2, "the curve miniature carries the reflection next to the line");
+  assert.doesNotMatch(html, /\sstyle="/, "the picker carries no inline styles");
+  assert.match(html, /data-xp-backdrop-feedback role="status" aria-live="polite"/);
+  assert.equal(h.run("XP.backdropNotice"), "", "a freshly opened card has nothing to report");
+  assert.equal(h.storage.get(backdropKey), undefined, "opening the settings writes no preference");
+  assert.equal(writes(h).length, 0);
+  // The card is part of the settings page itself, not an orphan export.
+  const shell = h.run("shellSettings()");
+  assert.ok(shell.includes("settings-backdrop-card"), "the console backdrop rides along on the settings page");
+  assert.ok(h.run("experienceProfileContent()").includes("settings-backdrop-card"));
+});
+
+test("choosing a console backdrop saves it to this browser and steers the live console without a server call", async () => {
+  const h = await backdropHarness();
+  const calls = h.calls.length, storageStart = h.storageCalls.length, actionStart = h.actions.length;
+  const picks = [["bars", "select"], ["curve", "button"], ["waterfall", "select"]];
+  for (const [style, via] of picks) {
+    if (via === "select") {
+      h.input("player-backdrop-style", style);
+      h.run("CHG['xp-backdrop-style']($('#player-backdrop-style'))");
+    } else {
+      h.run(`ACT["xp-backdrop-choice"]({ style: ${JSON.stringify(style)} })`);
+    }
+    assert.equal(h.storage.get(backdropKey), style, style + " is remembered for the next load");
+    assert.equal(h.run("plyFxStyle()"), style, style + " is the style the canvas reads back");
+    assert.equal(h.run("XP.backdropNotice"), "背景效果已应用并保存到此浏览器。");
+    assert.equal(h.run("XP.backdropNoticeKind"), "info");
+    const choices = backdropChoices(h);
+    assert.deepEqual(choices.map(c => [c.on, c.pressed]),
+      backdropJs(h, "PLY_FX_STYLES").map(s => [s === style, String(s === style)]), style + " lights exactly one picture and both controls agree");
+    assert.equal(h.elements.get("#player-backdrop-style").value, style, "the select follows a switch made through the pictures");
+  }
+  assert.deepEqual(h.storageCalls.slice(storageStart).filter(c => c.method === "setItem").map(c => [c.method, c.key, c.value]),
+    picks.map(([style]) => ["setItem", backdropKey, style]), "one write per choice and nothing else");
+  assert.equal(h.actions.slice(actionStart).filter(a => a[0] === "toast" && a[2] === "ok").length, picks.length);
+  assert.equal(h.calls.length, calls, "a backdrop is a browser preference; the server is never asked");
+  assert.equal(writes(h).length, 0);
+  assert.equal(h.events.filter(e => e.type === "language-changed").length, 0, "switching the backdrop does not relayout the UI");
+});
+
+test("an unknown backdrop is refused and a browser that cannot store still switches, with the reason said out loud", async () => {
+  const h = await backdropHarness();
+  h.input("player-backdrop-style", "confetti");
+  h.run("CHG['xp-backdrop-style']($('#player-backdrop-style'))");
+  assert.equal(h.run("XP.backdropNotice"), "未认识该背景效果，已回到瀑布频谱。");
+  assert.equal(h.run("XP.backdropNoticeKind"), "warn");
+  assert.equal(h.run("plyFxStyle()"), "waterfall", "a value the canvas cannot draw never becomes the console's style");
+  assert.equal(backdropChoices(h).filter(c => c.on).map(c => c.style).join(), "waterfall", "and the picker stays on what is actually showing");
+  assert.equal(h.storage.get(backdropKey), "waterfall", "the fallback is what gets stored");
+  const feedback = h.document.querySelector("#view [data-xp-backdrop-feedback]");
+  assert.match(feedback.innerHTML, /未认识该背景效果/);
+  const noticeStart = h.actions.length;
+  assert.equal(h.run(`ACT["xp-backdrop-choice"]({})`), true, "a button without a style is handled, not thrown");
+  assert.equal(h.actions.slice(noticeStart).filter(a => a[0] === "toast" && a[2] === "warn").length, 1);
+  // Storage that throws on write: the effect applies for this visit and says so.
+  const storage = new Map([[backdropKey, "bars"], ["unrelated-preference", "preserve"]]);
+  const broken = await backdropHarness({ storage, storageFailures: { setItem: true } });
+  assert.equal(backdropChoices(broken).filter(c => c.on).map(c => c.style).join(), "bars", "a stored style is shown on load, not reset");
+  broken.input("player-backdrop-style", "curve");
+  broken.run('PLY.fx = { style: "bars", canvas: null, ctx: null, w: 0, h: 0, strip: null };');
+  assert.doesNotThrow(() => broken.run("CHG['xp-backdrop-style']($('#player-backdrop-style'))"));
+  assert.equal(broken.run("PLY.fx.style"), "curve", "the switch reaches the console even though it cannot be kept");
+  assert.equal(broken.run("plyFxStyle()"), "bars", "and the stored value stays the last one the browser could keep");
+  assert.equal(broken.run("XP.backdropNoticeKind"), "warn");
+  assert.match(broken.run("XP.backdropNotice"), /无法保存背景效果偏好.*本次切换仍已生效/);
+  assert.equal(storage.get(backdropKey), "bars", "the failed write leaves the old value standing");
+  assert.equal(storage.get("unrelated-preference"), "preserve", "and never touches another preference");
+  assert.deepEqual(broken.storageCalls.filter(c => c.method === "setItem" && c.key === backdropKey).map(c => c.value), ["curve"],
+    "the write is attempted once, and its failure is what the notice reports");
+  assert.equal(writes(broken).length, 0);
+  // Storage that throws on read: the card still renders, on the shipped default.
+  const unreadable = await backdropHarness({ storageFailures: { getItem: true } });
+  assert.equal(unreadable.run("plyFxStyle()"), "waterfall");
+  assert.deepEqual(backdropChoices(unreadable).map(c => c.on), [true, false, false]);
+  assert.equal(writes(unreadable).length, 0);
+});
+
+test("the console backdrop card speaks all three locales and comes back from storage on a reload", async t => {
+  const copy = {
+    "zh-CN": ["播放控制台背景", "瀑布频谱", "简约细柱", "镜面柔光曲线", "背景效果已应用并保存到此浏览器。"],
+    "zh-TW": ["播放控制台背景", "瀑布頻譜", "簡約細柱", "鏡面柔光曲線", "背景效果已套用並儲存到此瀏覽器。"],
+    en: ["Console backdrop", "Waterfall spectrum", "Minimal bars", "Mirrored glow curve", "Backdrop applied and saved in this browser."]
+  };
+  for (const locale of ["zh-CN", "zh-TW", "en"]) await t.test(locale, async () => {
+    const h = await backdropHarness();
+    h.input("ui-language-preference", locale);
+    h.run("CHG['xp-language-preference']($('#ui-language-preference'))");
+    h.run(`ACT["xp-backdrop-choice"]({ style: "bars" })`);
+    const html = h.run("experienceBackdropCard()");
+    for (const phrase of copy[locale]) assert.ok(html.includes(phrase), locale + " renders " + phrase);
+    for (const other of Object.keys(copy).filter(l => l !== locale)) {
+      if (locale !== "zh-CN") assert.ok(!html.includes(copy[other][4]), locale + " does not leak " + other + "'s notice");
+    }
+    assert.equal(h.storage.get(backdropKey), "bars");
+    const reloaded = await backdropHarness({ storage: new Map([[backdropKey, "curve"]]) });
+    const again = reloaded.run("experienceBackdropCard()");
+    assert.match(again, /<option value="curve" selected>/, "a reload picks up where the browser left off");
+    assert.deepEqual(backdropChoices(reloaded).map(c => c.on), [false, false, true]);
+    assert.equal(reloaded.run("plyFxStyle()"), "curve");
+    assert.equal(writes(reloaded).length, 0);
+  });
+});
+
 test("administrator language save waits for PATCH then GET confirmation and serializes both phases", async () => {
   const h = await languageHarness({ authenticated: true });
   languageDraft(h, "zh-TW");

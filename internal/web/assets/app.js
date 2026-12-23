@@ -5072,6 +5072,68 @@ const PLY_FX_LUT = 24;
 const PLY_FX_BAND_TOP = 0.12;
 const PLY_FX_BAND_H = 0.8;
 const PLY_FX_FADE_X = 0.1;
+// Selectable backdrop styles. The waterfall is the shipped default; the other two
+// paint the same eased spectrum as a row of thin bars or as a mirrored soft-glow
+// curve. Which one the console draws is a browser preference (Settings › 偏好),
+// never a server setting, and an unknown stored value falls back to the default.
+const PLY_FX_STYLES = ["waterfall", "bars", "curve"];
+const PLY_FX_STYLE_DEFAULT = "waterfall";
+const PLY_FX_STYLE_KEY = "zephyr-player-backdrop";
+// The Settings picker's choices, in the order the card lists them: label names the effect and
+// desc says what its picture will do. app.js renders none of this; the copy lives beside
+// PLY_FX_STYLES so an effect and its description cannot drift apart.
+const XP_BACKDROP = [
+  { style: "waterfall", label: "瀑布频谱", desc: "频段随时间沉积成历史色带，保留峰值余辉与网格。" },
+  { style: "bars", label: "简约细柱", desc: "一排细分柱随频段高低起伏，单色淡渐变，无网格无余辉。" },
+  { style: "curve", label: "镜面柔光曲线", desc: "平滑曲线下的实色渐变，加一层中线倒影与柔光描边。" }
+];
+// 简约细柱: one slot per PLY_FX_BAR_PITCH CSS pixels, the bar itself taking
+// PLY_FX_BAR_DUTY of it, so the row stays thin and closely spaced at any width.
+// Bars stand on PLY_FX_BAR_BASE and a full-energy bar reaches PLY_FX_BAR_SPAN of
+// the card height; the floor keeps the row visible on a silent track.
+const PLY_FX_BAR_PITCH = 9;
+const PLY_FX_BAR_DUTY = 0.42;
+const PLY_FX_BAR_BASE = 0.94;
+const PLY_FX_BAR_SPAN = 0.62;
+const PLY_FX_BAR_MIN = 1.5;
+const PLY_FX_BAR_MAX = 220;
+// 镜面柔光曲线: a Catmull-Rom spline over PLY_FX_CURVE_POINTS samples of the band
+// array, filled below, edged with a thin highlight above, and mirrored below its
+// own baseline at PLY_FX_CURVE_MIRROR of the amplitude. PLY_FX_CURVE_GLOW is the
+// single shadowBlur pass — the one thing worth dropping on a weak device.
+const PLY_FX_CURVE_POINTS = 72;
+const PLY_FX_CURVE_BASE = 0.62;
+const PLY_FX_CURVE_SPAN = 0.34;
+const PLY_FX_CURVE_MIRROR = 0.34;
+const PLY_FX_CURVE_GLOW = true;
+function plyFxStyle() {
+  try {
+    const stored = typeof localStorage !== "undefined" ? String(localStorage.getItem(PLY_FX_STYLE_KEY) || "") : "";
+    return PLY_FX_STYLES.indexOf(stored) >= 0 ? stored : PLY_FX_STYLE_DEFAULT;
+  } catch (e) { return PLY_FX_STYLE_DEFAULT; }
+}
+// Persist the choice and switch a live console on the spot. A storage failure is
+// reported rather than swallowed: the switch still applies for this session.
+function plyFxSetStyle(style) {
+  const next = PLY_FX_STYLES.indexOf(style) >= 0 ? style : PLY_FX_STYLE_DEFAULT;
+  let saved = false;
+  try {
+    if (typeof localStorage !== "undefined") { localStorage.setItem(PLY_FX_STYLE_KEY, next); saved = true; }
+  } catch (e) { /* private mode keeps it for the session */ }
+  if (PLY.fx) plyFxApplyStyle(PLY.fx, next);
+  return { style: next, saved };
+}
+function plyFxApplyStyle(fx, style) {
+  if (!fx || fx.style === style) return;
+  fx.style = style;
+  // Every per-style resource is dropped, not reused: the strip, the palette table
+  // and the gradients belong to one renderer only.
+  fx.strip = null; fx.lut = []; fx.fadeX = null; fx.fadeY = null; fx.grid = "";
+  fx.barFill = null; fx.curveFill = null; fx.curveLine = null; fx.curveGlow = null; fx.curveMirror = null;
+  fx.curveA = null; fx.curvePts = null;
+  fx.bars = 0;
+  plyFxResize(fx);
+}
 function plyFxNeutralBands(count) {
   const n = Math.max(4, Math.floor(Number(count) || PLY_FX_BANDS));
   const out = new Array(n);
@@ -5360,6 +5422,51 @@ function plyFxBuild(fx) {
   if (cv.height !== ph) cv.height = ph;
   fx.w = w; fx.h = h; fx.dpr = dpr;
   const ctx = fx.ctx, p = fx.palette;
+  const style = PLY_FX_STYLES.indexOf(fx.style) >= 0 ? fx.style : PLY_FX_STYLE_DEFAULT;
+  fx.style = style;
+  // Only the waterfall needs the colour table, the erase masks and the history
+  // buffer. Building them for another style would be dead weight, and leaving the
+  // buffer attached would let the poll keep painting columns nobody can see, so the
+  // non-waterfall branch drops them and builds just what its own renderer reads.
+  if (style !== "waterfall") {
+    fx.lut = []; fx.strip = null; fx.fadeX = null; fx.fadeY = null; fx.grid = "";
+    const base = h * PLY_FX_BAR_BASE;
+    if (style === "bars") {
+      // One gradient for the whole row, spanning the tallest bar the card can show.
+      // A bar's height then carries its energy and its colour comes from where that
+      // height reaches on the ladder: short bars stay faint slate, tall ones climb
+      // through amber into cyan. Faint -> amber -> cyan only, no magenta: the row is
+      // meant to read as one quiet object, not as a spectrum to be decoded.
+      const g = ctx.createLinearGradient(0, base - h * PLY_FX_BAR_SPAN, 0, base);
+      g.addColorStop(0, plyFxRgba(p.cyan, 0.4));
+      g.addColorStop(0.5, plyFxRgba(p.amber, 0.24));
+      g.addColorStop(1, plyFxRgba(p.faint, 0.08));
+      fx.barFill = g;
+      fx.bars = Math.max(8, Math.min(PLY_FX_BAR_MAX, Math.round(w / PLY_FX_BAR_PITCH)));
+    } else {
+      const span = h * PLY_FX_CURVE_SPAN, top = h * PLY_FX_CURVE_BASE - span;
+      const fill = ctx.createLinearGradient(0, top, 0, h);
+      fill.addColorStop(0, plyFxRgba(p.magenta, 0.3));
+      fill.addColorStop(0.28, plyFxRgba(p.cyan, 0.22));
+      fill.addColorStop(0.62, plyFxRgba(p.amber, 0.12));
+      fill.addColorStop(1, plyFxRgba(p.faint, 0.03));
+      fx.curveFill = fill;
+      const mirror = ctx.createLinearGradient(0, h * PLY_FX_CURVE_BASE, 0, h * PLY_FX_CURVE_BASE + span * PLY_FX_CURVE_MIRROR);
+      mirror.addColorStop(0, plyFxRgba(p.cyan, 0.18));
+      mirror.addColorStop(1, plyFxRgba(p.faint, 0));
+      fx.curveMirror = mirror;
+      fx.curveLine = plyFxRgba(p.cyan, 0.5);
+      fx.curveGlow = plyFxRgba(p.amber, 0.34);
+      // Sample amplitudes and the traced points, both reused by every pass of every
+      // frame: one frame allocates nothing.
+      fx.curveA = new Float64Array(PLY_FX_CURVE_POINTS);
+      fx.curvePts = new Float64Array(PLY_FX_CURVE_POINTS * 2);
+    }
+    return true;
+  }
+  fx.bars = 0; fx.barFill = null;
+  fx.curveFill = null; fx.curveLine = null; fx.curveGlow = null; fx.curveMirror = null;
+  fx.curveA = null; fx.curvePts = null;
   fx.lut = plyFxColorLut(p);
   if (!fx.strip) fx.strip = plyFxStrip();
   // Two erase gradients, applied with destination-out over the composited strip.
@@ -5384,6 +5491,89 @@ function plyFxBuild(fx) {
   fx.fadeY = fadeY;
   fx.grid = plyFxRgba(p.faint, 0.16);
   return true;
+}
+// 简约细柱: the eased band array read as one row of thin bars. Where the waterfall
+// paints a history, this paints the instant — no offscreen buffer, no grid, no peak
+// trail, one fillRect per slot coloured by the shared gradient. The bars are placed on
+// a fixed pitch so the row keeps an even rhythm at any width, and the whole row rides
+// one global alpha that follows the track level: silence leaves a barely there comb,
+// loud music fills it in.
+function plyFxDrawBars(fx) {
+  const ctx = fx.ctx, w = fx.w, h = fx.h;
+  if (!fx.barFill || !fx.bars) return;
+  const base = h * PLY_FX_BAR_BASE, span = h * PLY_FX_BAR_SPAN;
+  const pitch = w / fx.bars, bw = Math.max(1, pitch * PLY_FX_BAR_DUTY);
+  ctx.globalAlpha = 0.72 + 0.28 * clamp(fx.level, 0, 1);
+  ctx.fillStyle = fx.barFill;
+  for (let i = 0; i < fx.bars; i++) {
+    const f = fx.bars > 1 ? i / (fx.bars - 1) : 0;
+    const v = Math.pow(clamp(plyFxBandAt(fx.shown, f), 0, 1), PLY_FX_GAMMA);
+    const bh = Math.min(span, PLY_FX_BAR_MIN + v * span);
+    ctx.fillRect(i * pitch + (pitch - bw) / 2, base - bh, bw, bh);
+  }
+  ctx.globalAlpha = 1;
+}
+// Trace the curve as a Catmull-Rom spline through the sample points, expressed in the
+// usual cubic Bezier segments: each handle is a sixth of the slope across its
+// neighbours, so the line passes through every band and still has no corner between
+// them. mirror folds the amplitude back below the baseline for the reflection pass.
+function plyFxCurvePath(fx, w, base, span, mirror) {
+  const ctx = fx.ctx, n = PLY_FX_CURVE_POINTS, a = fx.curveA, pts = fx.curvePts;
+  for (let i = 0; i < n; i++) {
+    pts[i * 2] = n > 1 ? i / (n - 1) * w : 0;
+    pts[i * 2 + 1] = mirror ? base + a[i] * span * mirror : base - a[i] * span;
+  }
+  ctx.beginPath();
+  ctx.moveTo(pts[0], pts[1]);
+  for (let i = 0; i + 1 < n; i++) {
+    const i0 = Math.max(0, i - 1) * 2, i1 = i * 2, i2 = (i + 1) * 2, i3 = Math.min(n - 1, i + 2) * 2;
+    ctx.bezierCurveTo(
+      pts[i1] + (pts[i2] - pts[i0]) / 6, pts[i1 + 1] + (pts[i2 + 1] - pts[i0 + 1]) / 6,
+      pts[i2] - (pts[i3] - pts[i1]) / 6, pts[i2 + 1] - (pts[i3 + 1] - pts[i1 + 1]) / 6,
+      pts[i2], pts[i2 + 1]
+    );
+  }
+}
+// 镜面柔光曲线: one smooth curve across the card, filled solid below, edged with a thin
+// bright highlight, and mirrored translucently about its own baseline. Four passes total
+// — body, mirror, glow stroke, highlight stroke — and the glow is the only expensive
+// one: PLY_FX_CURVE_GLOW turns that pass off on its own, leaving the rest intact.
+function plyFxDrawCurve(fx) {
+  const ctx = fx.ctx, w = fx.w, h = fx.h;
+  if (!fx.curveFill || !fx.curveA) return;
+  const base = h * PLY_FX_CURVE_BASE, span = h * PLY_FX_CURVE_SPAN, a = fx.curveA;
+  for (let i = 0; i < PLY_FX_CURVE_POINTS; i++) {
+    const f = PLY_FX_CURVE_POINTS > 1 ? i / (PLY_FX_CURVE_POINTS - 1) : 0;
+    a[i] = Math.pow(clamp(plyFxBandAt(fx.shown, f), 0, 1), PLY_FX_GAMMA);
+  }
+  plyFxCurvePath(fx, w, base, span, 0);
+  ctx.lineTo(w, h);
+  ctx.lineTo(0, h);
+  ctx.closePath();
+  ctx.fillStyle = fx.curveFill;
+  ctx.fill();
+  plyFxCurvePath(fx, w, base, span, PLY_FX_CURVE_MIRROR);
+  ctx.lineTo(w, base);
+  ctx.lineTo(0, base);
+  ctx.closePath();
+  ctx.globalAlpha = 0.6;
+  ctx.fillStyle = fx.curveMirror;
+  ctx.fill();
+  ctx.globalAlpha = 1;
+  plyFxCurvePath(fx, w, base, span, 0);
+  ctx.lineJoin = "round";
+  if (PLY_FX_CURVE_GLOW) {
+    ctx.shadowColor = fx.curveGlow;
+    ctx.shadowBlur = Math.max(6, h * 0.05);
+  }
+  ctx.lineWidth = 1.6;
+  ctx.strokeStyle = fx.curveGlow;
+  ctx.stroke();
+  ctx.shadowBlur = 0;
+  ctx.shadowColor = "rgba(0,0,0,0)";
+  ctx.lineWidth = 1.1;
+  ctx.strokeStyle = fx.curveLine;
+  ctx.stroke();
 }
 function plyFxDraw(fx, t) {
   const ctx = fx.ctx, w = fx.w, h = fx.h;
@@ -5419,6 +5609,9 @@ function plyFxDraw(fx, t) {
   fx.lastT = now;
   ctx.setTransform(fx.dpr, 0, 0, fx.dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
+  const style = PLY_FX_STYLES.indexOf(fx.style) >= 0 ? fx.style : PLY_FX_STYLE_DEFAULT;
+  if (style === "bars") { plyFxDrawBars(fx); return; }
+  if (style === "curve") { plyFxDrawCurve(fx); return; }
   const strip = fx.strip;
   if (strip) {
     // Keep the leading column in step with the easing; history is never rewritten.
@@ -5491,8 +5684,10 @@ function plyFxStart(target) {
   try { ctx = cv.getContext("2d"); } catch (e) { ctx = null; }
   if (!ctx) return null;
   const fx = {
-    canvas: cv, ctx, raf: 0, last: 0, w: 0, h: 0, dpr: 1,
+    canvas: cv, ctx, raf: 0, last: 0, w: 0, h: 0, dpr: 1, style: plyFxStyle(),
     palette: plyFxPalette(cv), lut: [], fadeX: null, fadeY: null, strip: null, colAt: 0, grid: "",
+    bars: 0, barFill: null, curveA: null, curvePts: null,
+    curveFill: null, curveLine: null, curveGlow: null, curveMirror: null,
     resizeObs: null, onResize: null, mq: null, onMotion: null, motion: true,
     bandCount: PLY_FX_BANDS, identity: "", hasData: false, playing: false, paused: false,
     level: 0, seq: 0, target: null, shown: plyFxNeutralBands(PLY_FX_BANDS), lastT: 0,
