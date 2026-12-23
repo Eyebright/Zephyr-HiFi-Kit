@@ -5044,26 +5044,34 @@ const PLY = { deviceKey: "", nodeId: "", dragging: false, volDrag: false, addOpe
 // and leaves one static frame when reduced motion is preferred.
 const PLY_FX_FRAME_MS = 33;
 const PLY_FX_POLL_MS = 250;
-const PLY_FX_BANDS = 24;
+const PLY_FX_BANDS = 48;
 // Interpolation between polls: each sample re-anchors a reference that glides
 // across ~1.2 poll periods, and every band chases that reference with an
 // asymmetric (fast attack, slow release) time constant carrying a deterministic
-// per-band spread, so the curve never runs-and-freezes on the poll heartbeat nor
-// moves all 24 bands in lockstep.
+// per-band spread, so the band never runs-and-freezes on the poll heartbeat nor
+// moves every band in lockstep.
 const PLY_FX_TWEEN_MS = 300;
 const PLY_FX_TAU_UP = 140;
 const PLY_FX_TAU_DOWN = 380;
-// Height map gamma, matching the site visualizer's power response: quiet bands
-// settle low and peaks pop.
-const PLY_FX_GAMMA = 1.35;
+// Height map gamma: above 1 keeps quiet bands low, but the waterfall reads energy
+// through colour over time rather than through a peak height, so it stays mild —
+// 1.35 pushed the mid-band majority into the bottom of the palette and the strip
+// looked like flat mud instead of music.
+const PLY_FX_GAMMA = 1.15;
 // Waterfall strip — the offscreen history buffer the backdrop is painted from.
-// 180 columns at the 250 ms poll pitch is about 45 s of spectrum; the 24 server
+// 180 columns at the 250 ms poll pitch is about 45 s of spectrum; the 48 server
 // bands are resampled to 96 rows so the frequency axis interpolates instead of
 // banding, and colour is quantised into a 24 step lookup table so neighbouring
 // columns of similar energy reuse one fillStyle.
 const PLY_FX_STRIP_COLS = 180;
 const PLY_FX_STRIP_ROWS = 96;
 const PLY_FX_LUT = 24;
+// Where the band sits inside the card and how far its oldest end dissolves. The
+// erase masks are built from these same numbers, so the feather can never drift
+// off the edge it is supposed to soften.
+const PLY_FX_BAND_TOP = 0.12;
+const PLY_FX_BAND_H = 0.8;
+const PLY_FX_FADE_X = 0.1;
 function plyFxNeutralBands(count) {
   const n = Math.max(4, Math.floor(Number(count) || PLY_FX_BANDS));
   const out = new Array(n);
@@ -5110,6 +5118,12 @@ function plyFxColumn(fx, bands) {
   const rows = PLY_FX_STRIP_ROWS;
   const last = PLY_FX_STRIP_COLS - 1;
   const n = bands ? bands.length : 0;
+  // Paint into a reset column. The leading column is rewritten on every frame
+  // until the eased values catch up (plyFxRepaintHead), and source-over would
+  // stack each of those passes onto the last one: the head alone would reach
+  // full opacity within a few frames and the fresh edge would glow brighter
+  // than the history it grows out of.
+  ctx.clearRect(last, 0, 1, rows);
   let prev = "";
   for (let y = 0; y < rows; y++) {
     const f = (rows - 1 - y) / (rows - 1);
@@ -5120,6 +5134,26 @@ function plyFxColumn(fx, bands) {
     ctx.fillRect(last, y, 1, 1);
   }
 }
+// One column of history shift. The buffer has to be moved, not merged: drawing a
+// canvas onto itself at dx = -1 with the default source-over composite paints the
+// shifted copy *over* whatever is already in those pixels, so each column would
+// collect the alpha of its successor on every poll and the strip would saturate to
+// an opaque smear within a couple of minutes. "copy" replaces the destination,
+// which additionally leaves the vacated leading column transparent for the sample.
+function plyFxScrollStrip(fx) {
+  const strip = fx.strip;
+  if (!strip) return false;
+  const ctx = strip.ctx;
+  try {
+    ctx.globalCompositeOperation = "copy";
+    ctx.drawImage(strip.canvas, -1, 0);
+    ctx.globalCompositeOperation = "source-over";
+  } catch (e) {
+    ctx.globalCompositeOperation = "source-over";
+    return false;
+  }
+  return true;
+}
 // Called on every poll: scroll the whole history one column left and write the new
 // sample at the right edge, painted from the eased values so the edge the eye
 // watches glides instead of teleporting. The timestamp lets frames slide the strip
@@ -5127,9 +5161,7 @@ function plyFxColumn(fx, bands) {
 function plyFxAppendColumn(fx) {
   const strip = fx.strip;
   if (!strip) return;
-  try {
-    strip.ctx.drawImage(strip.canvas, -1, 0);
-  } catch (e) { return; }
+  if (!plyFxScrollStrip(fx)) return;
   plyFxColumn(fx, fx.shown && fx.shown.length ? fx.shown : fx.target);
   fx.colAt = fx.lastT || (typeof performance === "object" && performance.now ? performance.now() : 0);
   strip.idle = false;
@@ -5166,9 +5198,7 @@ function plyFxResetStrip(fx) {
   for (let i = 0; i < PLY_FX_STRIP_COLS; i++) {
     // Rinse, do not overwrite: scrolling between writes is what carries the neutral
     // column across the whole buffer and pushes the old track out of it.
-    try {
-      strip.ctx.drawImage(strip.canvas, -1, 0);
-    } catch (e) { break; }
+    if (!plyFxScrollStrip(fx)) break;
     plyFxColumn(fx, neutral);
   }
   fx.colAt = 0;
@@ -5274,13 +5304,16 @@ function plyFxRgb(color) {
 // transparent slate, then faint → amber → cyan → magenta as energy climbs. The
 // strip is painted row by row rather than with a gradient, so the scale has to be
 // quantised — 24 steps is finer than the eye separates within a column and far
-// cheaper than a per-pixel lookup.
+// cheaper than a per-pixel lookup. The alpha ladder is deliberately shallow at the
+// bottom and reaches most of the way to opaque at the top: the element itself is
+// still dimmed below, and a table that topped out at 0.78 left a backdrop nobody
+// could see over the queue list.
 function plyFxColorLut(p) {
   const stops = [
-    [0, plyFxRgb(p.faint), 0.05],
-    [0.35, plyFxRgb(p.amber), 0.3],
-    [0.68, plyFxRgb(p.cyan), 0.6],
-    [1, plyFxRgb(p.magenta), 0.78]
+    [0, plyFxRgb(p.faint), 0.06],
+    [0.35, plyFxRgb(p.amber), 0.42],
+    [0.68, plyFxRgb(p.cyan), 0.72],
+    [1, plyFxRgb(p.magenta), 0.9]
   ];
   const lut = new Array(PLY_FX_LUT);
   for (let i = 0; i < PLY_FX_LUT; i++) {
@@ -5330,19 +5363,23 @@ function plyFxBuild(fx) {
   fx.lut = plyFxColorLut(p);
   if (!fx.strip) fx.strip = plyFxStrip();
   // Two erase gradients, applied with destination-out over the composited strip.
-  // Fading the band as a whole, instead of dimming each column by its age, is what
-  // keeps neighbouring columns continuous — and it costs two fills per frame. The
-  // left edge is where the oldest columns leave the screen, so it dissolves rather
-  // than being cut; top and bottom feather so the band has no hard edge.
+  // destination-out removes exactly as much of the band as the mask paints opaque,
+  // so the mask has to be the *inverse* of the visible shape: opaque where the band
+  // must vanish, transparent where it must survive. The left edge is where the
+  // oldest columns leave the screen, so it dissolves there and the rest of the band
+  // is kept whole; top and bottom feather so the band has no hard edge. Fading the
+  // band as a whole, instead of dimming each column by its age, is what keeps
+  // neighbouring columns continuous — and it costs two fills per frame.
+  const fadeBottom = PLY_FX_BAND_TOP + PLY_FX_BAND_H;
   const fadeX = ctx.createLinearGradient(0, 0, w, 0);
-  fadeX.addColorStop(0, "rgba(0,0,0,0)");
-  fadeX.addColorStop(0.12, "rgba(0,0,0,1)");
-  fadeX.addColorStop(1, "rgba(0,0,0,1)");
+  fadeX.addColorStop(0, "rgba(0,0,0,1)");
+  fadeX.addColorStop(PLY_FX_FADE_X, "rgba(0,0,0,0)");
+  fadeX.addColorStop(1, "rgba(0,0,0,0)");
   fx.fadeX = fadeX;
   const fadeY = ctx.createLinearGradient(0, 0, 0, h);
   fadeY.addColorStop(0, "rgba(0,0,0,1)");
-  fadeY.addColorStop(0.14, "rgba(0,0,0,0)");
-  fadeY.addColorStop(0.86, "rgba(0,0,0,0)");
+  fadeY.addColorStop(PLY_FX_BAND_TOP, "rgba(0,0,0,0)");
+  fadeY.addColorStop(fadeBottom, "rgba(0,0,0,0)");
   fadeY.addColorStop(1, "rgba(0,0,0,1)");
   fx.fadeY = fadeY;
   fx.grid = plyFxRgba(p.faint, 0.16);
@@ -5386,7 +5423,7 @@ function plyFxDraw(fx, t) {
   if (strip) {
     // Keep the leading column in step with the easing; history is never rewritten.
     plyFxRepaintHead(fx);
-    const top = h * 0.12, bh = h * 0.8;
+    const top = h * PLY_FX_BAND_TOP, bh = h * PLY_FX_BAND_H;
     // Sub-pixel scroll: the strip advances a whole column per poll but frames run
     // far faster, so the composite is offset by the fraction of the poll gap that
     // has elapsed. Nothing is playing, or motion is off, and the age means nothing

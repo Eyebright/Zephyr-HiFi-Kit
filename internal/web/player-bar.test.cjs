@@ -278,6 +278,13 @@ function harness(t) {
 // told apart: the element under test (composited once per frame) and the offscreen
 // history strip (written once per poll). Each canvas keeps its own op log while
 // window.__fx.ops stays the combined log the frame-count assertions read.
+//
+// The strip is more than a log: it is a small software raster. Both waterfall
+// failures that reached a real browser were invisible to an op log — scrolling the
+// buffer onto itself with the default source-over composite stacks every column's
+// alpha onto its successor until the strip is an opaque smear, and an inverted erase
+// gradient deletes the band it was meant to soften. A raster answers both because it
+// composites the way canvas does, so the assertions can read the pixels back.
 function installFakeFx(h) {
   h.run(`
     window.__fx = { ops: [], rafs: [], cancels: 0, listeners: [], reduced: false, canvases: [] };
@@ -294,37 +301,175 @@ function installFakeFx(h) {
       "--amber": "#ffaa00", "--cyan": "#00ccdd", "--magenta": "#ee44aa", "--violet": "#8877ee", "--faint": "#667788"
     })[name] || "" });
     window.ResizeObserver = class { constructor(fn) { this.fn = fn; } observe() {} disconnect() {} };
-    window.__fxMakeCanvas = main => {
-      var rec = { ops: [], main: main, canvas: null };
+    window.__fxMakeCanvas = (main, raster) => {
+      var rec = { ops: [], main: !!main, raster: !!raster, canvas: null, grad: 0 };
       var log = entry => { rec.ops.push(entry); window.__fx.ops.push(entry); };
+      var px = { w: 0, h: 0, r: null, g: null, b: null, a: null };
+      var state = { fillStyle: "rgba(0,0,0,0)", globalCompositeOperation: "source-over" };
+      var alloc = () => {
+        var n = Math.max(0, px.w * px.h);
+        px.r = new Float64Array(n); px.g = new Float64Array(n); px.b = new Float64Array(n); px.a = new Float64Array(n);
+      };
+      var parse = css => {
+        var m = /rgba?\\(\\s*([\\d.]+)\\s*,\\s*([\\d.]+)\\s*,\\s*([\\d.]+)\\s*(?:,\\s*([\\d.]+)\\s*)?\\)/i.exec(String(css || ""));
+        return m ? [Number(m[1]) / 255, Number(m[2]) / 255, Number(m[3]) / 255, m[4] === undefined ? 1 : Number(m[4])] : [0, 0, 0, 0];
+      };
+      var blend = (i, c, sa) => {
+        var da = px.a[i], out = sa + da * (1 - sa);
+        if (out <= 0) { px.r[i] = 0; px.g[i] = 0; px.b[i] = 0; px.a[i] = 0; return; }
+        px.r[i] = (c[0] * sa + px.r[i] * da * (1 - sa)) / out;
+        px.g[i] = (c[1] * sa + px.g[i] * da * (1 - sa)) / out;
+        px.b[i] = (c[2] * sa + px.b[i] * da * (1 - sa)) / out;
+        px.a[i] = out;
+      };
+      var paint = (x, y, w, h, mode) => {
+        var c = parse(state.fillStyle);
+        var x0 = Math.max(0, Math.round(x)), y0 = Math.max(0, Math.round(y));
+        var x1 = Math.min(px.w, x0 + Math.round(w)), y1 = Math.min(px.h, y0 + Math.round(h));
+        for (var yy = y0; yy < y1; yy++) for (var xx = x0; xx < x1; xx++) {
+          var i = yy * px.w + xx;
+          if (mode === "clear") { px.r[i] = 0; px.g[i] = 0; px.b[i] = 0; px.a[i] = 0; }
+          else if (mode === "copy") { px.r[i] = c[0]; px.g[i] = c[1]; px.b[i] = c[2]; px.a[i] = c[3]; }
+          else blend(i, c, c[3]);
+        }
+      };
+      // drawImage of the buffer onto itself: the whole bitmap moves, and only the
+      // composite op decides whether the vacated space is left standing (copy) or the
+      // shifted copy lands on top of what was already there (source-over).
+      var shift = (dx, dy) => {
+        if (!px.a) return;
+        var src = { r: px.r.slice(), g: px.g.slice(), b: px.b.slice(), a: px.a.slice() };
+        var copy = state.globalCompositeOperation === "copy";
+        if (copy) {
+          px.r = new Float64Array(src.r.length); px.g = new Float64Array(src.r.length);
+          px.b = new Float64Array(src.r.length); px.a = new Float64Array(src.r.length);
+        }
+        for (var y = 0; y < px.h; y++) for (var x = 0; x < px.w; x++) {
+          var sx = x - dx, sy = y - dy, i = y * px.w + x;
+          if (sx < 0 || sy < 0 || sx >= px.w || sy >= px.h) continue;
+          var j = sy * px.w + sx;
+          if (copy) { px.r[i] = src.r[j]; px.g[i] = src.g[j]; px.b[i] = src.b[j]; px.a[i] = src.a[j]; }
+          else blend(i, [src.r[j], src.g[j], src.b[j]], src.a[j]);
+        }
+      };
       var cv = {
-        width: 0, height: 0, isConnected: true,
+        isConnected: true,
+        get width() { return px.w; },
+        set width(v) { px.w = Math.max(0, Number(v) || 0); if (rec.raster) alloc(); },
+        get height() { return px.h; },
+        set height(v) { px.h = Math.max(0, Number(v) || 0); if (rec.raster) alloc(); },
         getBoundingClientRect: () => ({ width: 640, height: 400 }),
         getContext: () => new Proxy({}, {
           get(target, key) {
-            if (key === "createLinearGradient") return () => ({ addColorStop: (at, color) => log(["stop", at, color]) });
+            if (key === "createLinearGradient") return (x0, y0, x1, y1) => {
+              var id = ++rec.grad; log(["grad", id, x0, y0, x1, y1]);
+              return { addColorStop: (at, color) => log(["stop", id, at, color]) };
+            };
             // Nine-argument draws are the element compositing the strip; the two
             // offset arguments are what the sub-pixel scroll is measured on. A
             // three-argument draw is the strip scrolling itself one column left.
-            if (key === "drawImage") return (...a) => a.length >= 9
-              ? log(["drawImage", a[5], a[6], a[7], a[8]])
-              : log(["drawImage", a[1], a[2], null, null]);
-            if (["setTransform", "clearRect", "beginPath", "moveTo", "lineTo", "stroke", "fill",
-                 "closePath", "fillRect", "save", "restore"].includes(key)) {
+            if (key === "drawImage") return (...a) => {
+              if (a.length >= 9) return log(["drawImage", a[5], a[6], a[7], a[8]]);
+              if (rec.raster) shift(Number(a[1]) || 0, Number(a[2]) || 0);
+              return log(["drawImage", a[1], a[2], null, null]);
+            };
+            if (["setTransform", "beginPath", "moveTo", "lineTo", "stroke", "fill",
+                 "closePath", "save", "restore"].includes(key)) {
               return (...args) => log([key, ...args]);
             }
+            if (key === "fillRect") return (...a) => {
+              if (rec.raster) paint(a[0], a[1], a[2], a[3], state.globalCompositeOperation === "copy" ? "copy" : "over");
+              return log(["fillRect", ...a]);
+            };
+            if (key === "clearRect") return (...a) => {
+              if (rec.raster) paint(a[0], a[1], a[2], a[3], "clear");
+              return log(["clearRect", ...a]);
+            };
             return target[key];
           },
-          set(target, key, value) { log(["set", key, String(value)]); return true; }
+          set(target, key, value) {
+            if (rec.raster && (key === "fillStyle" || key === "globalCompositeOperation")) state[key] = String(value);
+            log(["set", key, String(value)]);
+            return true;
+          }
         })
       };
       rec.canvas = cv;
+      rec.alphaAt = (x, y) => (px.a && x >= 0 && y >= 0 && x < px.w && y < px.h) ? px.a[y * px.w + x] : 0;
+      rec.meanAlpha = () => {
+        if (!px.a || !px.a.length) return 0;
+        var s = 0; for (var i = 0; i < px.a.length; i++) s += px.a[i];
+        return s / px.a.length;
+      };
+      rec.filledColumns = () => {
+        if (!px.a) return 0;
+        var n = 0;
+        for (var x = 0; x < px.w; x++) { for (var y = 0; y < px.h; y++) { if (px.a[y * px.w + x] > 0.01) { n++; break; } } }
+        return n;
+      };
+      // Peak alpha of one column, and of the whole buffer. Both are anti-accumulation
+      // reads: a column can only ever be as opaque as the palette entry painted into
+      // it, so a value above the brightest lut alpha means the scroll merged copies
+      // instead of moving them.
+      rec.colAlpha = x => {
+        if (!px.a || x < 0 || x >= px.w) return 0;
+        var best = 0;
+        for (var y = 0; y < px.h; y++) { var a = px.a[y * px.w + x]; if (a > best) best = a; }
+        return best;
+      };
+      rec.maxAlpha = () => {
+        if (!px.a) return 0;
+        var best = 0;
+        for (var x = 0; x < px.w; x++) { var a = rec.colAlpha(x); if (a > best) best = a; }
+        return best;
+      };
+      // Brightest alpha the palette can put on a pixel, straight from the lookup table.
+      rec.lutCeiling = () => {
+        var lut = (typeof PLY === "object" && PLY.fx && PLY.fx.lut) || [];
+        return lut.reduce((best, css) => Math.max(best, parse(css)[3]), 0);
+      };
+      // The recorded gradient read back as the alpha the mask would apply at a point:
+      // the axis-aligned projection onto the gradient line, then stop interpolation.
+      rec.maskAlpha = (id, x, y) => {
+        var g = null;
+        for (var i = 0; i < rec.ops.length; i++) if (rec.ops[i][0] === "grad" && rec.ops[i][1] === id) g = rec.ops[i];
+        if (!g) return null;
+        var stops = rec.ops.filter(o => o[0] === "stop" && o[1] === id).map(o => [Number(o[2]), parse(o[3])[3]]);
+        if (!stops.length) return null;
+        var dx = g[4] - g[2], dy = g[5] - g[3], len2 = dx * dx + dy * dy;
+        var t = len2 ? ((x - g[2]) * dx + (y - g[3]) * dy) / len2 : 0;
+        t = Math.min(1, Math.max(0, t));
+        if (t <= stops[0][0]) return stops[0][1];
+        for (var s = 0; s < stops.length - 1; s++) {
+          if (t <= stops[s + 1][0]) {
+            var span = stops[s + 1][0] - stops[s][0];
+            var u = span > 0 ? (t - stops[s][0]) / span : 0;
+            return stops[s][1] + (stops[s + 1][1] - stops[s][1]) * u;
+          }
+        }
+        return stops[stops.length - 1][1];
+      };
+      rec.axis = id => {
+        for (var i = 0; i < rec.ops.length; i++) if (rec.ops[i][0] === "grad" && rec.ops[i][1] === id) {
+          return rec.ops[i][3] === rec.ops[i][5] ? "x" : "y";
+        }
+        return null;
+      };
       window.__fx.canvases.push(rec);
       return cv;
     };
-    window.__fxCanvas = () => window.__fxMakeCanvas(true);
+    window.__fxCanvas = () => window.__fxMakeCanvas(true, false);
     window.__fxMain = () => window.__fx.canvases.find(c => c.main) || null;
-    window.__fxStripRec = () => window.__fx.canvases.find(c => !c.main) || null;
+    window.__fxStripRec = () => window.__fx.canvases.find(c => c.raster) || window.__fx.canvases.find(c => !c.main) || null;
+    // The two erase gradients of the current build, named by the axis they run along.
+    window.__fxMasks = () => {
+      var m = window.__fxMain();
+      if (!m) return null;
+      var ids = m.ops.filter(o => o[0] === "grad").map(o => o[1]);
+      var out = {};
+      ids.forEach(id => { out[m.axis(id)] = id; });
+      return { x: out.x, y: out.y, alpha: (which, t) => m.maskAlpha(out[which], which === "x" ? 640 * t : 320, which === "y" ? 400 * t : 200) };
+    };
     window.__fxStripColumns = () => {
       var s = window.__fxStripRec();
       if (!s) return 0;
@@ -333,6 +478,21 @@ function installFakeFx(h) {
     window.__fxStripScrolls = () => {
       var s = window.__fxStripRec();
       return s ? s.ops.filter(o => o[0] === "drawImage").length : 0;
+    };
+    // Every scroll must be a move, not a merge: the drawImage that shifts the buffer
+    // has to be bracketed by copy on and source-over off.
+    window.__fxScrollCopies = () => {
+      var s = window.__fxStripRec();
+      if (!s) return { scrolls: 0, copies: 0, restores: 0 };
+      var scrolls = 0, copies = 0, restores = 0, pending = false;
+      for (var i = 0; i < s.ops.length; i++) {
+        var o = s.ops[i];
+        if (o[0] === "set" && o[1] === "globalCompositeOperation") {
+          if (o[2] === "copy") { pending = true; copies++; }
+          else if (o[2] === "source-over" && pending) { restores++; pending = false; }
+        } else if (o[0] === "drawImage") { scrolls++; }
+      }
+      return { scrolls: scrolls, copies: copies, restores: restores };
     };
     // The strip is written at its leading column only: history is scrolled, never
     // redrawn. A write anywhere else means a frame is repainting the past.
@@ -369,17 +529,18 @@ function installFakeFx(h) {
     // strip's own mapping — row order, gamma, quantisation — so changing any of the
     // three alters the picture on purpose rather than by accident.
     window.__fxExpectColumn = bands => {
-      var lut = PLY.fx.lut, rows = PLY.fx.strip ? PLY.fx.strip.canvas.height : 0, out = [];
+      var lut = PLY.fx.lut, rows = PLY.fx.strip ? PLY.fx.strip.canvas.height : 0;
+      var gamma = typeof PLY_FX_GAMMA === "number" ? PLY_FX_GAMMA : 1.15, out = [];
       for (var y = 0; y < rows; y++) {
         var f = (rows - 1 - y) / (rows - 1);
-        var v = Math.pow(Math.min(1, Math.max(0, plyFxBandAt(bands, f))), 1.35);
+        var v = Math.pow(Math.min(1, Math.max(0, plyFxBandAt(bands, f))), gamma);
         out.push(lut[Math.min(lut.length - 1, Math.round(v * (lut.length - 1)))]);
       }
       return out;
     };
     var realCreateElement = document.createElement;
     document.createElement = function (tag) {
-      if (String(tag).toLowerCase() === "canvas") return window.__fxMakeCanvas(false);
+      if (String(tag).toLowerCase() === "canvas") return window.__fxMakeCanvas(false, true);
       if (typeof realCreateElement === "function") return realCreateElement.call(document, tag);
       // This fake DOM has no element factory, and app.js guards its own uses. Hand
       // out an inert node so defining createElement cannot change what those
@@ -1251,17 +1412,35 @@ test("the console backdrop uses the page palette, throttles frames and respects 
   assert.equal(state.width, 640); assert.equal(state.height, 400, "the backing store follows the DPR");
   assert.equal(state.rafs, 1, "animation mode schedules one frame loop");
   assert.ok(state.ops > 10, "the starting frame paints grid and the history band");
-  const stops = h.json("window.__fx.ops.filter(o => o[0] === 'stop').map(o => o[2])");
-  assert.ok(stops.includes("rgba(0,0,0,1)"), "the age fade erases with a full-size gradient");
   const scale = h.json("(PLY.fx.lut || []).slice()");
   assert.equal(scale.length, 24, "energy is quantised onto a 24 step palette scale");
-  assert.equal(scale[0], "rgba(102,119,136,0.050)", "silence is the faint token at almost no alpha");
-  assert.equal(scale[23], "rgba(238,68,170,0.780)", "the loudest band is the magenta token");
+  assert.equal(scale[0], "rgba(102,119,136,0.060)", "silence is the faint token at almost no alpha");
+  assert.equal(scale[23], "rgba(238,68,170,0.900)", "the loudest band is the magenta token, near opaque");
   const rgbOf = css => (css.match(/\d+/g) || []).map(Number);
   const midLow = rgbOf(scale[8]), midHigh = rgbOf(scale[16]);
   assert.ok(midLow[0] > 200 && midLow[2] < 60, "the lower middle of the scale is amber (page tokens, not literals)");
   assert.ok(midHigh[2] > 180 && midHigh[0] < 60, "the upper middle turns cyan on the way to magenta");
   assert.ok(scale.every(c => c.startsWith("rgba(")), "every entry carries its own alpha");
+  // The erase masks are the difference between a band and no band: destination-out
+  // removes as much of the strip as the mask paints opaque, so the mask has to be
+  // opaque only where the band must vanish (the oldest edge, and outside the band)
+  // and transparent across the whole interior. An inverted mask erases the band.
+  const masks = h.json(`(function () {
+    var m = window.__fxMasks();
+    if (!m) return null;
+    return {
+      xEdge: m.alpha("x", 0), xQuarter: m.alpha("x", 0.25), xMid: m.alpha("x", 0.5), xRight: m.alpha("x", 0.99),
+      yTop: m.alpha("y", 0), yBandTop: m.alpha("y", 0.2), yMid: m.alpha("y", 0.5),
+      yBandBottom: m.alpha("y", 0.85), yBottom: m.alpha("y", 1)
+    };
+  })()`);
+  assert.ok(masks, "the backdrop builds two erase gradients");
+  assert.equal(masks.xEdge, 1, "the oldest edge dissolves completely");
+  assert.ok(masks.xQuarter < 0.02 && masks.xMid < 0.02 && masks.xRight < 0.02,
+    "the rest of the band survives the horizontal mask untouched");
+  assert.equal(masks.yTop, 1); assert.equal(masks.yBottom, 1, "the band is feathered outside its rows");
+  assert.ok(masks.yBandTop < 0.02 && masks.yMid < 0.02 && masks.yBandBottom < 0.02,
+    "and kept whole inside them, where the strip actually lands");
   const strip = h.json(`(function () {
     var s = PLY.fx.strip, rec = window.__fxStripRec();
     return s ? {
@@ -1272,7 +1451,7 @@ test("the console backdrop uses the page palette, throttles frames and respects 
   })()`);
   assert.ok(strip, "the backdrop keeps an offscreen history buffer");
   assert.equal(strip.w, 180, "one column per 250 ms poll is about 45 s of spectrum");
-  assert.equal(strip.h, 96, "the 24 server bands are resampled onto 96 frequency rows");
+  assert.equal(strip.h, 96, "the 48 server bands are resampled onto 96 frequency rows");
   assert.equal(strip.smoothing, true, "the buffer stays pixel-exact; the element smooths on the way up");
   assert.equal(strip.columns, 0, "an empty history is not repainted on start");
   assert.equal(strip.scrolls, 0, "and not scrolled either");
@@ -1291,7 +1470,7 @@ test("the console backdrop uses the page palette, throttles frames and respects 
   // — otherwise the band visibly jumps four times a second.
   const scrolled = h.json(`(function () {
     var fx = PLY.fx, geom = [];
-    fx.hasData = true; fx.playing = true; fx.target = plyFxNeutralBands(24); fx.shown = fx.target.slice();
+    fx.hasData = true; fx.playing = true; fx.target = plyFxNeutralBands(PLY_FX_BANDS); fx.shown = fx.target.slice();
     plyFxAppendColumn(fx);
     fx.colAt = 1000;
     [1000, 1125, 1400].forEach(ts => {
@@ -1310,6 +1489,50 @@ test("the console backdrop uses the page palette, throttles frames and respects 
   assert.ok(Math.abs(half[0] + colW / 2) < 1e-6, "half a poll later the band has slid half a column");
   assert.ok(Math.abs(half[1] - (640 + colW / 2)) < 1e-6, "and is widened to cover the gap it opened");
   assert.ok(Math.abs(stale[0] + colW) < 1e-6, "an overdue frame stops at one column of drift");
+
+  // A long run of polls is where both shipped failures showed up in a real browser and
+  // neither is visible in an op log: scrolling the buffer onto itself under the default
+  // composite stacks every column's alpha onto its successor until the strip is an
+  // opaque smear, and re-touching the leading column each frame without resetting it
+  // does the same thing within seconds. The raster reads both back as pixels — no
+  // column may pass the brightest palette entry, and the history has to spread across
+  // the full width instead of parking in one corner of the card.
+  const rolling = h.json(`(function () {
+    var fx = PLY.fx, rec = window.__fxStripRec();
+    var shape = function (peak) {
+      return Array.from({ length: PLY_FX_BANDS }, function (_, i) {
+        return Number((0.08 + 0.84 * Math.exp(-Math.pow((i - peak) / 3, 2))).toFixed(3));
+      });
+    };
+    for (var p = 0; p < 200; p++) {
+      var band = shape(p % 2 ? 8 : 38);
+      fx.target = band.slice();
+      fx.shown = band.map(function (v) { return v * 0.5; });
+      plyFxAppendColumn(fx);
+      // The eased values are still short of the measurement, so the frame rewrites the
+      // column it has already painted — the accumulation path itself.
+      for (var f = 0; f < 3; f++) {
+        fx.shown = band.map(function (v) { return v * (0.5 + f * 0.12); });
+        plyFxRepaintHead(fx);
+      }
+    }
+    plyFxDraw(fx, 9000);
+    return {
+      ceiling: rec.lutCeiling(), max: rec.maxAlpha(),
+      head: rec.colAlpha(PLY_FX_STRIP_COLS - 1), tail: rec.colAlpha(0),
+      filled: rec.filledColumns(), cols: rec.canvas.width, mean: rec.meanAlpha(),
+      copies: window.__fxScrollCopies()
+    };
+  })()`);
+  assert.equal(rolling.copies.scrolls, rolling.copies.copies, "every history scroll runs under the copy composite");
+  assert.equal(rolling.copies.scrolls, rolling.copies.restores, "and every one restores source-over afterwards");
+  assert.ok(rolling.copies.scrolls > 200, "the run moved the buffer rather than writing over it");
+  assert.ok(rolling.ceiling < 1, "the palette itself stops short of full opacity");
+  assert.ok(rolling.max <= rolling.ceiling + 1e-9,
+    `no column accumulates past the entry painted into it (peak ${rolling.max}, ceiling ${rolling.ceiling})`);
+  assert.ok(rolling.head > 0.2 && rolling.tail > 0.2, "the newest and the oldest ends of the history both show");
+  assert.equal(rolling.filled, rolling.cols, "polls fill the whole width instead of a strip down one edge");
+  assert.ok(rolling.mean > 0.05 && rolling.mean < rolling.ceiling, "and the band reads as a picture, not a smear");
   h.run("plyFxStop()");
   assert.equal(h.run("PLY.fx"), null);
   assert.equal(h.run("window.__fx.cancels"), 1, "stopping cancels the pending animation frame");
@@ -1335,8 +1558,10 @@ test("the console backdrop follows the live track spectrum and degrades cleanly 
   installFakeFx(h);
   h.run("var __realFxStart = plyFxStart; plyFxStart = function () { return __realFxStart(window.__fxCanvas()); };");
   const key = deviceKey("a");
-  const shape = peak => Array.from({ length: 24 }, (_, i) => Number((0.08 + 0.84 * Math.exp(-Math.pow((i - peak) / 2.2, 2))).toFixed(3)));
-  const low = shape(3), high = shape(18), mid = shape(11);
+  // The shape mirrors the server's spectrum payload: 48 log-spaced bands from
+  // SpectrumBandCount in internal/zatserver/spectrum.go, one gaussian hot band each.
+  const shape = peak => Array.from({ length: 48 }, (_, i) => Number((0.08 + 0.84 * Math.exp(-Math.pow((i - peak) / 2.2, 2))).toFixed(3)));
+  const low = shape(6), high = shape(37), mid = shape(22);
   const setPlay = patch => h.run(`S.play[${JSON.stringify(key)}] = ${JSON.stringify(h.play(patch))}`);
   h.spectra[key] = { active: true, session_id: "session-a", track_id: "song-a", playing: true, paused: false, rate: 48000, level: 0.8, seq: 4, bands: low };
   await h.run("openPlayer('a::hw:1')"); await flush();
@@ -1348,16 +1573,19 @@ test("the console backdrop follows the live track spectrum and degrades cleanly 
     var fx = PLY.fx;
     return { hasData: fx.hasData, identity: fx.identity, playing: fx.playing, paused: fx.paused,
       level: fx.level, bandCount: fx.bandCount, target: fx.target, shown: fx.shown,
-      neutral: plyFxNeutralBands(24), head: window.__fxHead().map(e => e[1]).join("|"),
+      neutral: plyFxNeutralBands(PLY_FX_BANDS), head: window.__fxHead().map(e => e[1]).join("|"),
       columns: window.__fxStripColumns(), scrolls: window.__fxStripScrolls(), peak: window.__fxHeadPeak() };
   })()`);
   let state = read();
   assert.equal(state.hasData, true);
   assert.equal(state.identity, "session-a:song-a");
   assert.deepEqual(state.target, low, "the band targets are the server's live spectrum");
+  assert.equal(state.bandCount, 48, "the console takes the server's 48 log bands, the count spectrum.go publishes");
   assert.deepEqual(state.shown, low, "a new track snaps to its own shape");
   assert.equal(state.columns, 1, "one poll appends one column and nothing else");
   assert.equal(state.scrolls, 1, "appending scrolls the history one column left");
+  assert.equal(h.json("window.__fxScrollCopies().copies"), 1,
+    "that scroll moves the buffer under the copy composite and restores source-over");
   assert.equal(state.head, h.json(`window.__fxExpectColumn(${JSON.stringify(low)}).join('|')`),
     "the new column is the measured spectrum mapped onto the frequency axis");
   assert.ok(state.peak && state.peak.row > 48, "a bass-heavy track lights the lower rows of the strip");
@@ -1432,7 +1660,7 @@ test("the console backdrop follows the live track spectrum and degrades cleanly 
   assert.equal(state.hasData, false);
   assert.equal(state.identity, "");
   assert.deepEqual(state.shown, state.neutral, "no spectrum data falls back to the neutral shape");
-  assert.equal(state.head, h.run("window.__fxExpectColumn(plyFxNeutralBands(24)).join('|')"),
+  assert.equal(state.head, h.run("window.__fxExpectColumn(plyFxNeutralBands(PLY_FX_BANDS)).join('|')"),
     "and the history is washed out instead of frozen on the finished track");
   assert.equal(state.columns - beforeClear.columns, 180, "clearing is the one moment the whole strip is repainted");
   assert.equal(state.scrolls - beforeClear.scrolls, 180, "each column of that refill is a real scroll step");
@@ -1452,7 +1680,7 @@ test("the console backdrop follows the live track spectrum and degrades cleanly 
   state = read();
   assert.equal(state.hasData, false);
   assert.deepEqual(state.shown, state.neutral, "a disconnected terminal clears to neutral");
-  assert.equal(state.head, h.run("window.__fxExpectColumn(plyFxNeutralBands(24)).join('|')"),
+  assert.equal(state.head, h.run("window.__fxExpectColumn(plyFxNeutralBands(PLY_FX_BANDS)).join('|')"),
     "and its history is cleared with it");
 
   const timers = h.intervals.size;
@@ -1467,8 +1695,8 @@ test("the console backdrop still binds the live spectrum to a single static fram
   installFakeFx(h);
   h.run("window.__fx.reduced = true; var __realFxStart = plyFxStart; plyFxStart = function () { return __realFxStart(window.__fxCanvas()); };");
   const key = deviceKey("a");
-  const low = Array.from({ length: 24 }, (_, i) => Number((0.1 + 0.7 * Math.exp(-Math.pow((i - 4) / 2, 2))).toFixed(3)));
-  const high = Array.from({ length: 24 }, (_, i) => Number((0.1 + 0.7 * Math.exp(-Math.pow((i - 16) / 2, 2))).toFixed(3)));
+  const low = Array.from({ length: 48 }, (_, i) => Number((0.1 + 0.7 * Math.exp(-Math.pow((i - 8) / 4, 2))).toFixed(3)));
+  const high = Array.from({ length: 48 }, (_, i) => Number((0.1 + 0.7 * Math.exp(-Math.pow((i - 32) / 4, 2))).toFixed(3)));
   h.spectra[key] = { active: true, session_id: "session-a", track_id: "song-a", playing: true, paused: false, level: 0.7, seq: 2, bands: low };
   await h.run("openPlayer('a::hw:1')"); await flush();
   let state = h.json("({ motion: PLY.fx.motion, raf: window.__fx.rafs.length, shown: PLY.fx.shown, ops: window.__fx.ops.length })");
