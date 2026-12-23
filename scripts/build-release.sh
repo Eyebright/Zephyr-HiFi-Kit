@@ -70,13 +70,20 @@ GOVERSIONINFO=github.com/josephspurrier/goversioninfo/cmd/goversioninfo@v1.4.0
 embed_windows_version_info() {
   # embed_windows_version_info <package dir> <file description>
   major=${VERSION%%.*}; minor=${VERSION#*.}; minor=${minor%%.*}
+  # goversioninfo parses its numeric flags with strconv base 0, so a zero-padded release part
+  # such as "08" reads as an invalid octal literal and the flag rejects it; 1.07 slipped
+  # through only because "07" happens to be a legal octal for 7. Strip the padding for the
+  # numeric -ver-* flags and leave the dotted FileVersion string in the written form of
+  # the release, so Explorer keeps showing 1.08.0.0 the way it showed 1.07.0.0.
+  ver_major=$(printf %s "$major" | sed "s/^0*//"); ver_major=${ver_major:-0}
+  ver_minor=$(printf %s "$minor" | sed "s/^0*//"); ver_minor=${ver_minor:-0}
   ( cd "$ROOT" && go run "$GOVERSIONINFO" -64 -skip-versioninfo \
       -icon packaging/brand/app.ico \
       -product-name "Zephyr HiFi Kit" \
       -company "Zephyr HiFi Kit contributors" \
       -copyright "Copyright (c) 2026 Zephyr HiFi Kit contributors" \
       -description "$2" \
-      -ver-major "$major" -ver-minor "$minor" -ver-patch 0 -ver-build 0 \
+      -ver-major "$ver_major" -ver-minor "$ver_minor" -ver-patch 0 -ver-build 0 \
       -file-version "$major.$minor.0.0" -product-version "$VERSION" \
       -o "$1/resource_windows_amd64.syso" )
 }
