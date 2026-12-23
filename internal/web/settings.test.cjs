@@ -674,13 +674,17 @@ test("late update status cannot update a departed or newly rendered about page",
 test("music sources show retained indexes and scan statistics with gated actions", () => {
   const h = harness(); h.open("folders");
   h.run(`SETTINGS.mounts = [
-    {id:'active',kind:'local',target:'D:/Music',share:'Music',status:'mounted',last_scan:1700000000,scan_result:{added:1,updated:2,unchanged:3,removed:4}},
+    {id:'active',kind:'local',target:'D:/Music',share:'Music',status:'mounted',last_scan:1700000000,scan_result:{added:1,updated:2,unchanged:3,removed:4,ignored:5}},
     {id:'saved',kind:'smb',target:'//nas/music',host:'nas',share:'music',status:'archived'},
     {id:'unsafe',kind:'local',target:'<img src=x>',share:'<script>bad</script>',status:'unmounted'}
   ]; SETTINGS.counts.set('active',6); settingsPaintSources()`);
   const html = h.elements.get("#settings-sources").innerHTML;
   assert.equal(h.elements.get("#settings-source-count").textContent, "2 个已配置 · 1 个保留索引");
   assert.match(html, /新增 1 \/ 更新 2 \/ 未变 3 \/ 缺失 4/);
+  // Rows the exclusion list dropped are counted apart from files that went missing, and the
+  // segment stays out of the sentence until a scan actually reports one.
+  assert.match(html, /排除 5/);
+  assert.doesNotMatch(html, /排除 0/);
   assert.match(html, /上次成功扫描/);
   assert.match(html, /重新连接/);
   assert.match(html, /NAS 凭据已移除/);
@@ -785,9 +789,9 @@ test("the scan row reads the stored columns as two states", () => {
   assert.deepEqual([value("legacy"), value("never"), value("own"), value("broken"), value("fresh")], ["120", "15", "45", "120", "120"]);
 });
 
-// Omitting the fields would mean "keep the stored value", so every save states both
-// columns, and the identity fields go back exactly as they were read.
-test("saving a source schedule PATCHes both scan columns over the whole record", async () => {
+// Omitting the fields would mean "keep the stored value", so every save states both scan
+// columns and the exclusion list, and the identity fields go back exactly as they were read.
+test("saving a source schedule PATCHes the scan columns and the exclusion list", async () => {
   const h = harness(); h.open("folders");
   h.run(`SETTINGS.session={authenticated:true};SETTINGS.mounts=[
     {id:'nas',kind:'smb',host:'NAS',share:'music',target:'/mnt/nas',username:'guest',domain:'WORK',version:'3.1.1',text_encoding:'utf-8',writable:true,status:'mounted',auto_scan:-1,scan_interval_min:0}
@@ -803,7 +807,7 @@ test("saving a source schedule PATCHes both scan columns over the whole record",
   assert.equal(bodies[0].method + " " + bodies[0].route, "PATCH /api/v1/mounts/nas");
   assert.deepEqual(bodies[0].body, {
     kind: "smb", host: "NAS", share: "music", username: "guest", password: "", domain: "WORK",
-    version: "3.1.1", text_encoding: "utf-8", writable: true, auto_scan: 1, scan_interval_min: 45
+    version: "3.1.1", text_encoding: "utf-8", writable: true, auto_scan: 1, scan_interval_min: 45, ignore_dirs: ""
   });
   assert.equal(h.run("SETTINGS.mounts[0].auto_scan"), 1);
   assert.equal(h.run("SETTINGS.mounts[0].scan_interval_min"), 45);
@@ -939,6 +943,89 @@ test("the row switch owns the interval field and the save button", () => {
   assert.equal(save.dataset.settingsBlocked, "true", "the out-of-range number blocks again once the switch is back on");
 });
 
+// The count belongs to the last-scan sentence, so it travels with it in every language the
+// console speaks. Both Chinese variants keep the same word, and English names it apart from
+// "missing", which is the distinction the server makes too.
+test("the excluded row count reads in every console language", () => {
+  for (const [locale, phrase] of [["zh-CN", "排除 5"], ["zh-TW", "排除 5"], ["en", "excluded 5"]]) {
+    const h = harness(); h.open("folders");
+    h.run(`I18n.setPreference(${JSON.stringify(locale)});SETTINGS.mounts=[
+      {id:'a',kind:'local',target:'D:/M',share:'Music',status:'mounted',last_scan:1700000000,scan_result:{added:1,updated:2,unchanged:3,removed:4,ignored:5}}
+    ];settingsPaintSources()`);
+    const html = h.elements.get("#settings-sources").innerHTML;
+    assert.ok(html.includes(phrase), locale + " reports the excluded rows");
+    if (locale === "en") assert.ok(!/缺失|未变|排除/.test(html), locale + " leaves the summary untranslated: " + html.slice(0, 400));
+  }
+});
+
+// The directory exclusion list belongs to the same row as the schedule, because it is the
+// other half of what a source indexes. The textarea carries the stored lines, the save
+// button wakes only on a real difference, the body goes out normalized the way the server
+// normalizes it, and the confirmation says the cleanup lands on the next scan.
+test("the scan row edits the exclusion list and saves it normalized", async () => {
+  const h = harness(); h.open("folders");
+  const storedList = "Sample\n母带4 740G/24bit母带精品2";
+  h.run(`SETTINGS.session={authenticated:true};SETTINGS.mounts=[
+    {id:'a',kind:'local',target:'D:/M',share:'Music',status:'mounted',auto_scan:1,scan_interval_min:60,ignore_dirs:${JSON.stringify(storedList)}}
+  ];settingsPaintSources()`);
+  const html = h.elements.get("#settings-sources").innerHTML;
+  assert.match(html, new RegExp('id="settings-scan-a-ignore"[^>]*rows="2"[^>]*>' + storedList.replace("/", "\\/") + "<"), "the stored list is in the textarea");
+  const save = { dataset: { settingsBlocked: "true" }, disabled: true };
+  const ignore = { value: storedList };
+  h.elements.set("#settings-scan-a-save", save);
+  h.elements.set("#settings-scan-a-enabled", { checked: true });
+  h.elements.set("#settings-scan-a-interval", { value: "60" });
+  h.elements.set("#settings-scan-a-ignore", ignore);
+  h.run("CHG['settings-mount-scan']({dataset:{id:'a'}})");
+  assert.equal(save.dataset.settingsBlocked, "true", "an untouched list is not a change");
+  ignore.value = "  Sample \n\nSample\n母带4 740G/24bit母带精品2/Stockfisch 老虎鱼合集";
+  h.run("CHG['settings-mount-scan']({dataset:{id:'a'}})");
+  assert.equal(save.dataset.settingsBlocked, undefined, "a deeper path is a change");
+  const bodies = [];
+  h.fetchHandler = (route, opts) => {
+    bodies.push({ route, body: JSON.parse(opts.body) });
+    return response({ id: 'a', kind: 'local', target: 'D:/M', share: 'Music', status: 'mounted', auto_scan: 1, scan_interval_min: 60, ignore_dirs: "Sample\n母带4 740G/24bit母带精品2/Stockfisch 老虎鱼合集" });
+  };
+  h.run("__toasts=[];toast=m=>__toasts.push(m)");
+  await h.run("settingsSaveMountScan('a')");
+  assert.equal(bodies[0].route, "/api/v1/mounts/a");
+  // Blank lines and a repeated entry never reach the server as work, and the leading space
+  // is not part of the folder name.
+  assert.equal(bodies[0].body.ignore_dirs, "Sample\n母带4 740G/24bit母带精品2/Stockfisch 老虎鱼合集");
+  assert.match(h.run("__toasts.join('|')"), /忽略目录已保存/, "the toast explains the deferred cleanup");
+  assert.equal(h.run("SETTINGS.mounts[0].ignore_dirs"), "Sample\n母带4 740G/24bit母带精品2/Stockfisch 老虎鱼合集");
+  // Emptying the list is itself a change and goes out as "", which the server reads as
+  // "index everything" rather than as "no opinion".
+  h.run("CHG['settings-mount-scan']({dataset:{id:'a'}})");
+  assert.equal(save.dataset.settingsBlocked, "true", "the repaint starts from the saved list");
+  ignore.value = "   ";
+  h.run("CHG['settings-mount-scan']({dataset:{id:'a'}})");
+  assert.equal(save.dataset.settingsBlocked, undefined);
+  await h.run("settingsSaveMountScan('a')");
+  assert.equal(bodies[1].body.ignore_dirs, "");
+});
+
+// The row is the only place the list is edited, so its labels are authored Chinese with a
+// catalog entry behind them: an English console must show no leftover simplified Chinese and
+// must leave the path data alone.
+test("the exclusion list controls are translated like the rest of the row", () => {
+  for (const [locale, label, hint] of [
+    ["zh-CN", "忽略目录（每行一个）", "路径相对于该音乐源的根目录"],
+    ["zh-TW", "忽略目錄（每行一個）", "路徑相對於此音樂來源的根目錄"],
+    ["en", "Ignored directories (one per line)", "Paths are relative to the root of this source"],
+  ]) {
+    const h = harness(); h.open("folders");
+    h.run(`I18n.setPreference(${JSON.stringify(locale)});SETTINGS.session={authenticated:true};SETTINGS.mounts=[
+      {id:'a',kind:'local',target:'D:/M',share:'Music',status:'mounted',auto_scan:1,scan_interval_min:60,ignore_dirs:'Sample'}
+    ];settingsPaintSources()`);
+    const row = h.elements.get("#settings-sources").innerHTML.split('class="settings-source-scan"')[1].split("</form>")[0];
+    assert.ok(row.includes(label), locale + " labels the field");
+    assert.ok(row.includes(hint), locale + " explains the field");
+    assert.ok(row.includes(">Sample<"), locale + " keeps the stored directory");
+    if (locale === "en") assert.ok(!/[\u3400-\u9fff]/.test(row.replace("Sample", "")), locale + " leaves no untranslated text: " + row);
+  }
+});
+
 // A source the console just added comes back auto_scan 1 / scan_interval_min 0: the row
 // must show it as scheduled on the default interval, and the first save states that
 // interval explicitly so the source is unambiguously due on its own clock.
@@ -958,7 +1045,7 @@ test("a new source reads as scheduled on the default interval and saves it expli
   h.elements.set("#settings-scan-new-enabled", { checked: true });
   h.elements.set("#settings-scan-new-interval", { value: "120" });
   await h.run("settingsSaveMountScan('new')");
-  assert.deepEqual(bodies, [{ kind: "local", path: "D:/new", share: "new", text_encoding: "auto", auto_scan: 1, scan_interval_min: 120 }]);
+  assert.deepEqual(bodies, [{ kind: "local", path: "D:/new", share: "new", text_encoding: "auto", auto_scan: 1, scan_interval_min: 120, ignore_dirs: "" }]);
 });
 
 // The global card is gone, so nothing on the page may reference it: no markup, no state,

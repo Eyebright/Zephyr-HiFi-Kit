@@ -17,11 +17,16 @@ func TestParseBrowseQueryUnknownAndValidation(t *testing.T) {
 		t.Fatalf("unknown filter: %+v %v", q, err)
 	}
 	q, err = parseBrowseQuery(url.Values{"category": {"albums"}, "artist": {"Band"}, "album": {"Shared"}, "year_from": {"1980"}, "year_to": {"1989"}})
-	if err != nil || q.Year != nil || q.YearFrom == nil || *q.YearFrom != 1980 || q.YearTo == nil || *q.YearTo != 1989 || q.Artist == nil || *q.Artist != "Band" || q.Album == nil || *q.Album != "Shared" {
+	if err != nil || q.Year != nil || q.YearFrom == nil || *q.YearFrom != 1980 || q.YearTo == nil || *q.YearTo != 1989 || q.Artist == nil || *q.Artist != "Band" || q.Album == nil || *q.Album != "Shared" || q.IncludeCopies {
 		t.Fatalf("range filter: %+v %v", q, err)
+	}
+	q, err = parseBrowseQuery(url.Values{"category": {"albums"}, "include_copies": {"1"}})
+	if err != nil || !q.IncludeCopies {
+		t.Fatalf("copies filter: %+v %v", q, err)
 	}
 	for _, v := range []url.Values{
 		{"page": {"-1"}}, {"page": {"1", "2"}}, {"page_size": {"x"}}, {"offset": {"-1"}}, {"year": {"oops"}}, {"recursive": {"maybe"}},
+		{"include_copies": {"maybe"}}, {"include_copies": {"1", "0"}},
 		{"year_from": {""}}, {"year_to": {""}}, {"year_from": {"oops"}}, {"year_to": {"1989.5"}},
 		{"year_from": {"0"}}, {"year_to": {"0"}}, {"year_from": {"-1"}}, {"year_to": {"-1"}},
 		{"year_from": {"10000"}}, {"year_to": {"10000"}}, {"year_from": {"9999999999999999999999999999"}},

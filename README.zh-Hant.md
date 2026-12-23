@@ -10,13 +10,17 @@ Zephyr HiFi Kit 把音樂檔案、曲庫與本機或網路播放設備接在一�
 
 ## 1.10 更新重點
 
-1.10 是 1.09 之後的伺服器端自升級鏈路修復批次：
+1.10 是 1.09 之後的伺服器端自升級鏈路修復批次，並合入本批曲庫計數口徑與掃描排除改動：
 
 - 加固安裝下的自升級改走 **root 置換助手**：標準安裝把伺服器端跑在非 root 的 `hifihub-server` 帳戶上，單元帶 `ProtectSystem=strict` 與 `NoNewPrivileges=true`，`/usr` 在服務自己的命名空間裡是唯讀掛載，而 `/usr/bin/hifihub-server` 屬 root——點「升級」報的「置換二進位失敗：open /usr/bin/hifihub-server.new: read-only file system」正是這一層，`systemctl restart` 同樣被 polkit 擋下，此前只有 root 在 shell 裡手工 `install` 才寫得動。升級器不再做必然失敗的寫入：置換前先探測目標目錄的可寫性，唯讀時直接把已校驗的發布包交給 root 側助手。
 - 交接鏈路：伺服器端把包暫存到 `<DataDir>/update` 並原子寫下 `pending.upgrade`（版本、架構、包與二進位的 sha256、目標路徑），`hifihub-apply-update.path` 以 systemd `PathExists=` 觸發 `/usr/local/libexec/hifihub-apply-update` 以 root 執行，由它複核更新來源發布的 `SHA256SUMS`、重跑包內 `sha256sum --check --strict`、原子置換二進位（舊版本留檔為 `hifihub-server.prev`）並重啟單元，結果經 `apply.result` 或 `pending.upgrade.rejected` 回傳控制台；助手拒絕時原因原樣呈現，等待逾時則請求留在原地由稍後上線的助手取走。服務的沙箱、執行帳戶與 `/usr` 唯讀一概不放寬，也不新增 polkit 授權。
 - 安裝與解除安裝：`install.sh` 隨伺服器端一併裝好助手三件套（`.path` / `.service` / libexec 腳本）並啟用單元，`uninstall.sh` 停用並刪除；暫存目錄落在 systemd 私有 `/tmp` 會被識破並要求改到資料目錄，新增 `HIFIHUB_UPDATE_STAGE_DIR` 供自訂。
 - 測試與閘門：`internal/update/self_hardened_test.go` 覆蓋接受、拒絕、逾時、無助手四條路徑與請求欄位、私有 `/tmp` 閘門，並加跨層閘門釘住 Go 側與 shell 側共用的標記檔名、請求欄位名與兩段版本號口徑。
-- 前端快取：`sw.js` 的 `CACHE_VERSION` 隨本批升到 v102。
+- 播控條與 Safari 相容：桌面檔四欄網格實測約需 1262px CSS 視口才放得下（內容盒下限 960px 加側欄偏移 276px 與右側 26px），而堆疊佈局原本到 1020px 才生效，1021–1300px 這段（macOS Safari 視窗、橫平板、桌面縮放超過 100%）愛心與右端簇會被 `body{overflow-x:hidden}` 裁出屏外；堆疊檔現從 1300px 起，愛心與曲目摘要同列、EQ/音量簇獨佔一列，條高變化由 `--player-bar-height` 跟隨，手機 640px 緊湊檔不變。另補 Safari 缺口：4 處 `Object.hasOwn` 改寫成 `Object.prototype.hasOwnProperty.call`、9 處 `backdrop-filter` 加上 `-webkit-` 孿生行、4 處 `100dvh` 補同屬性 `vh` 兜底，EQ 直排滑桿的 `writing-mode: vertical-lr` 留待實機驗證；`internal/web/safari-compat.test.cjs` 釘住堆疊档區間與前綴孿生。
+- 專輯計數口徑：同一張專輯在 NAS 與雲端各存一份時，專輯卡片標註來源數、專輯頁按來源拆列並掛來源徽標；下載器撞名後追加 `_YYYYMMDDHHMMSS` 時間戳的重複檔案由新增的 `tracks.dup_of` 標記，瀏覽、統計、來源計數、藝術家索引、相似專輯與批次選取預設剔除，專輯頁說明「另有 N 個時間戳副本未計入」並可顯式展開（展開後計數與總時長仍是去重後的數字）。介面新增 `include_copies` 布林參數（非法值回 400），專輯頁回 `hidden_copies`，瀏覽快取鍵隨該參數分片；盤上檔案不動，清空該欄即回到舊口徑。
+- 音樂來源目錄排除清單：設定頁每個音樂來源可填忽略目錄，條目相對該來源根目錄，僅填一個資料夾名稱則在任意層級生效、大小寫不敏感，被排除目錄的整棵子樹不再建立索引；絕對路徑、`..`、磁碟機代號與萬用字元拒絕並報 `errors.ignore_dirs_invalid`。排除不等於刪除——既有索引行在下次更新掃描時依「檔案已消失」的同一條 `DELETE FROM tracks WHERE id=?` 清理，收藏、播放記錄與播放清單保留元資料快照，`track_identities` 讓清空清單後重新掃描取回同一批曲目 id；清理數記在新的 `ScanResult.Ignored` 並在來源卡顯示「排除 N」，與 `Removed` 分列。`mounts.ignore_dirs` 走增量遷移並隨資料庫備份/還原攜帶。
+- 測試與閘門：`internal/library/copies_test.go`、`internal/library/ignore_test.go`、`internal/library/ignore_scan_test.go`、`internal/api/library_browse_copies_test.go`、`internal/api/mount_ignore_dirs_test.go`、`internal/web/album-sources.test.cjs` 與兩條跨層閘門 `internal/web/copies_contract_test.go`、`internal/web/ignore_dirs_contract_test.go` 釘住從欄位、掃描清理、介面欄位到三語文案的完整鏈路。
+- 前端快取：`sw.js` 的 `CACHE_VERSION` 隨升版到 v102，隨 Safari 相容與播控條改動升到 v103，再隨本批專輯計數口徑與目錄排除清單的前端資產變化升到 v104。
 - 文件與官網：`README.md`、`README.cn.md`、`README.en.md`、`README.zh-Hant.md`、`INSTALL.md` 與官網三語頁面同步 1.10 重點與指標。
 - 統一發布：伺服器端、Linux Agent、Android 核心與 APK（版本碼 1010000）、建置腳本、CI 預設值、容器映像、MCP 插件、官網下載入口與安裝腳本範例統一為 1.10。
 

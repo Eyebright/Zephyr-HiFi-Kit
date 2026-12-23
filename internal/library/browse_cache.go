@@ -119,6 +119,7 @@ func browseKey(q BrowseQuery) string {
 		q.Category, q.Field, q.Sort, q.Direction, q.ArtistMode, q.SourceID, q.Directory, q.Seed,
 		ptr(q.Artist), ptr(q.Album), ptr(q.Genre), ptr(q.Composer), num(q.Year), num(q.YearFrom), num(q.YearTo),
 		strconv.Itoa(q.Page), strconv.Itoa(q.PageSize), strconv.Itoa(q.Offset), strconv.FormatBool(q.Recursive),
+		strconv.FormatBool(q.IncludeCopies),
 	}, "\x00")
 }
 

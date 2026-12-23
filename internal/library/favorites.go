@@ -245,7 +245,7 @@ func (s *Service) SaveFavorite(req FavoriteRequest) error {
 	} else {
 		f.Title, f.Artist, f.Album = *req.Album, *req.Artist, *req.Album
 		err = tx.QueryRow(`SELECT COUNT(*),COALESCE(MAX(NULLIF(t.cover_hash,'')),''),COALESCE(SUM(t.duration_ms),0),
-			COALESCE(MAX(t.decodable=1),0) FROM tracks t WHERE `+albumArtistSQL+`=? AND t.album=?`, f.Artist, f.Album).
+			COALESCE(MAX(t.decodable=1),0) FROM tracks t WHERE t.dup_of='' AND `+albumArtistSQL+`=? AND t.album=?`, f.Artist, f.Album).
 			Scan(&f.TrackCount, &f.CoverHash, &f.DurationMS, &f.Decodable)
 		if err == nil && f.TrackCount == 0 {
 			return catalog.ErrNotFound

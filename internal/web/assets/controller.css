@@ -53,7 +53,7 @@ body.conn-down #controller-offline { display: none; }
   .lb-item-acts .btn, .q-acts .btn { min-width: 40px; min-height: 44px; }
   .lb-album-meta-row { flex-wrap: wrap; }
   .lb-album-meta-row .lb-item-acts { margin-left: auto; }
-  .modal { max-height: calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); }
+  .modal { max-height: calc(100vh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); max-height: calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); }
   .modal-foot { flex-wrap: wrap; }
   .modal-foot .btn, .tp-node { min-height: 44px; }
 }

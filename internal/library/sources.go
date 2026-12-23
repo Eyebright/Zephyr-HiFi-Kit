@@ -137,6 +137,16 @@ func (s *Service) configuredMount(id string, req AddMountRequest) (Mount, error)
 		}
 		m.ScanIntervalMin = *req.ScanIntervalMin
 	}
+	if req.IgnoreDirs != nil {
+		// Normalising here rather than at use keeps one canonical column: the scan walks
+		// parse what the settings page wrote, and what they parse is what the page reads
+		// back after a save.
+		list, err := NormalizeIgnoreDirs(*req.IgnoreDirs)
+		if err != nil {
+			return Mount{}, err
+		}
+		m.IgnoreDirs = list
+	}
 	switch kind {
 	case "local":
 		p, err := s.localDirectoryNoLock(req.Path)
@@ -164,6 +174,7 @@ func (s *Service) configuredMount(id string, req AddMountRequest) (Mount, error)
 		// The scan fields were validated above and carry over unchanged: a remote source
 		// is scheduled exactly like a share, which is the whole point of reusing mounts.
 		remote.AutoScan, remote.ScanIntervalMin, remote.TextEncoding = m.AutoScan, m.ScanIntervalMin, encoding
+		remote.IgnoreDirs = m.IgnoreDirs
 		remote.Username = strings.TrimSpace(req.Username)
 		sealed, cipher, err := s.sealCredential(id, req.Password)
 		if err != nil {
@@ -180,6 +191,7 @@ func (s *Service) configuredMount(id string, req AddMountRequest) (Mount, error)
 		}
 		bm := baiduMount(id, s.remoteDir(id), req.Host, folder)
 		bm.AutoScan, bm.ScanIntervalMin, bm.TextEncoding = m.AutoScan, m.ScanIntervalMin, encoding
+		bm.IgnoreDirs = m.IgnoreDirs
 		sealed, cipher, err := s.sealCredential(id, req.Password)
 		if err != nil {
 			return Mount{}, err
@@ -286,6 +298,9 @@ func (s *Service) UpdateMount(id string, req AddMountRequest) (Mount, error) {
 	if req.ScanIntervalMin == nil {
 		req.ScanIntervalMin = intRef(old.ScanIntervalMin)
 	}
+	if req.IgnoreDirs == nil {
+		req.IgnoreDirs = strRef(old.IgnoreDirs)
+	}
 	m, err := s.configuredMount(id, req)
 	if err != nil {
 		return Mount{}, err
@@ -327,9 +342,9 @@ func (s *Service) UpdateMount(id string, req AddMountRequest) (Mount, error) {
 	// keeps writing the same columns it always has; root_path is mirrored only
 	// when the row carried one, matching the migration rule that an empty
 	// root_path means "the library layer fills it at use".
-	set := `host=?,share=?,username=?,password=?,domain=?,version=?,text_encoding=?,writable=?,auto_scan=?,scan_interval_min=?,base_url=?,remote_path=?,tls_mode=?,cert_pin=?,cred_cipher=?`
+	set := `host=?,share=?,username=?,password=?,domain=?,version=?,text_encoding=?,writable=?,auto_scan=?,scan_interval_min=?,ignore_dirs=?,base_url=?,remote_path=?,tls_mode=?,cert_pin=?,cred_cipher=?`
 	args := []any{m.Host, m.Share, m.Username, m.Password, m.Domain, m.Version, m.TextEncoding, boolInt(m.Writable),
-		m.AutoScan, m.ScanIntervalMin, m.BaseURL, m.RemotePath, m.TLSMode, m.CertPin, m.CredCipher}
+		m.AutoScan, m.ScanIntervalMin, m.IgnoreDirs, m.BaseURL, m.RemotePath, m.TLSMode, m.CertPin, m.CredCipher}
 	if localMove || smbConvert || smbMove {
 		set += `,target=?`
 		args = append(args, m.Target)

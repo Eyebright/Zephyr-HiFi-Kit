@@ -212,7 +212,7 @@ function paintLibraryBrowserHeader() {
     </div>`}
     ${q.category === "artists" && lbState().frames.length === 1 ? lbArtistInitials(q) : ""}
     ${q.category === "years" ? `<div class="f-hint lb-note">${esc(lbT("libYearsNote"))}</div>` : ""}
-    ${q.category === "tracks" && Object.hasOwn(q, "album") && q.artist_mode === "album" && typeof favoriteAlbumButton === "function" ? `<div class="lb-note">${favoriteAlbumButton(q.artist, q.album)}</div>` : ""}
+    ${q.category === "tracks" && Object.prototype.hasOwnProperty.call(q, "album") && q.artist_mode === "album" && typeof favoriteAlbumButton === "function" ? `<div class="lb-note">${favoriteAlbumButton(q.artist, q.album)}</div>` : ""}
     <div class="lb-summary"><span id="lb-total" class="txt-faint"></span><div class="spacer"></div>${live || lbFrame().query.category === "albums" ? "" : `<button class="btn sm" data-act="lb-all" data-mode="playlist" ${LB.busy ? "disabled" : ""}>${esc(lbT("libAllToPlaylist"))}</button>`}${live ? "" : `<button class="btn primary sm" data-act="lb-all" data-mode="play" ${LB.busy ? "disabled" : ""}>${esc(lbT("libAllPush"))}</button>`}</div>`}`;
 }
 function lbArtistInitials(q) {
@@ -292,7 +292,7 @@ async function refreshLibraryBrowser() {
     LB.busy = false;
     paintLibraryBrowserHeader(); paintLibraryBrowserItems();
     const fq = lbFrame().query;
-    if (fq.category === "tracks" && Object.hasOwn(fq, "album") && fq.artist && fq.album) loadDrillRelated(fq.artist, fq.album);
+    if (fq.category === "tracks" && Object.prototype.hasOwnProperty.call(fq, "album") && fq.artist && fq.album) loadDrillRelated(fq.artist, fq.album);
   } catch (e) {
     if (seq !== LB.request || S.view !== "library") return;
     LB.busy = false; LB.error = e;
@@ -351,7 +351,7 @@ function paintLibraryBrowserItems() {
   // the raw entries already walked.
   $("#lb-total").textContent = live ? lbT("libLiveLoaded", { count: I18n.number(p.next_offset || 0) }) : lbT("libTotal", { count: I18n.number(p.total), tracks: I18n.number(p.total_tracks) });
   const q = lbFrame().query, cat = q.category;
-  const albumDrill = cat === "tracks" && Object.hasOwn(q, "album");
+  const albumDrill = cat === "tracks" && Object.prototype.hasOwnProperty.call(q, "album");
   const container = cat === "albums" ? "lb-albums" : "lb-list q-list";
   const items = p.items.map(lbItem).join("");
   const drillRelated = albumDrill && q.artist && q.album ? `<div id="lb-drill-related" class="lb-drill-related"></div>` : "";
@@ -509,7 +509,7 @@ function lbGenreText(genre) {
 }
 function lbAlbumCard(item, index, name) {
   const album = item.album ?? item.value ?? "";
-  const meta = [item.year > 0 ? String(item.year) : "", lbGenreText(item.genre), item.play_count > 0 ? lbT("libPlaysCount", { count: I18n.number(item.play_count) }) : ""].filter(Boolean).join(" · ");
+  const meta = [item.year > 0 ? String(item.year) : "", lbGenreText(item.genre), item.play_count > 0 ? lbT("libPlaysCount", { count: I18n.number(item.play_count) }) : "", item.source_count > 1 ? lbT("libAlbumSourcesCount", { count: I18n.number(item.source_count) }) : ""].filter(Boolean).join(" · ");
   const count = lbT("trackCount", { count: I18n.number(item.track_count) });
   const heart = typeof favoriteAlbumHeart === "function" ? favoriteAlbumHeart(item.artist, album, "lb-heart") : "";
   const artistName = artistLabel(item.artist || "");
