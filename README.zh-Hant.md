@@ -16,7 +16,8 @@ Zephyr HiFi Kit 把音樂檔案、曲庫與本機或網路播放設備接在一�
 - 交接鏈路：伺服器端把包暫存到 `<DataDir>/update` 並原子寫下 `pending.upgrade`（版本、架構、包與二進位的 sha256、目標路徑），`hifihub-apply-update.path` 以 systemd `PathExists=` 觸發 `/usr/local/libexec/hifihub-apply-update` 以 root 執行，由它複核更新來源發布的 `SHA256SUMS`、重跑包內 `sha256sum --check --strict`、原子置換二進位（舊版本留檔為 `hifihub-server.prev`）並重啟單元，結果經 `apply.result` 或 `pending.upgrade.rejected` 回傳控制台；助手拒絕時原因原樣呈現，等待逾時則請求留在原地由稍後上線的助手取走。服務的沙箱、執行帳戶與 `/usr` 唯讀一概不放寬，也不新增 polkit 授權。
 - 安裝與解除安裝：`install.sh` 隨伺服器端一併裝好助手三件套（`.path` / `.service` / libexec 腳本）並啟用單元，`uninstall.sh` 停用並刪除；暫存目錄落在 systemd 私有 `/tmp` 會被識破並要求改到資料目錄，新增 `HIFIHUB_UPDATE_STAGE_DIR` 供自訂。
 - 測試與閘門：`internal/update/self_hardened_test.go` 覆蓋接受、拒絕、逾時、無助手四條路徑與請求欄位、私有 `/tmp` 閘門，並加跨層閘門釘住 Go 側與 shell 側共用的標記檔名、請求欄位名與兩段版本號口徑。
-- 前端快取：`sw.js` 的 `CACHE_VERSION` 隨本批升到 v102。
+- 播控條與 Safari 相容：桌面檔四欄網格實測約需 1262px CSS 視口才放得下（內容盒下限 960px 加側欄偏移 276px 與右側 26px），而堆疊佈局原本到 1020px 才生效，1021–1300px 這段（macOS Safari 視窗、橫平板、桌面縮放超過 100%）愛心與右端簇會被 `body{overflow-x:hidden}` 裁出屏外；堆疊檔現從 1300px 起，愛心與曲目摘要同列、EQ/音量簇獨佔一列，條高變化由 `--player-bar-height` 跟隨，手機 640px 緊湊檔不變。另補 Safari 缺口：4 處 `Object.hasOwn` 改寫成 `Object.prototype.hasOwnProperty.call`、9 處 `backdrop-filter` 加上 `-webkit-` 孿生行、4 處 `100dvh` 補同屬性 `vh` 兜底，EQ 直排滑桿的 `writing-mode: vertical-lr` 留待實機驗證；`internal/web/safari-compat.test.cjs` 釘住堆疊档區間與前綴孿生。
+- 前端快取：`sw.js` 的 `CACHE_VERSION` 隨升版到 v102，再隨本批 Safari 相容與播控條改動升到 v103。
 - 文件與官網：`README.md`、`README.cn.md`、`README.en.md`、`README.zh-Hant.md`、`INSTALL.md` 與官網三語頁面同步 1.10 重點與指標。
 - 統一發布：伺服器端、Linux Agent、Android 核心與 APK（版本碼 1010000）、建置腳本、CI 預設值、容器映像、MCP 插件、官網下載入口與安裝腳本範例統一為 1.10。
 
