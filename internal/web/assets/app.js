@@ -4500,7 +4500,7 @@ async function albumPush(key) {
 }
 
 /* ---- independent album page ---- */
-const ALB = { artist: "", album: "", tracks: [], favorites: new Set(), total: 0, error: null, loaded: false, seq: 0, sel: new Set(), origin: null };
+const ALB = { artist: "", album: "", tracks: [], favorites: new Set(), total: 0, error: null, loaded: false, seq: 0, sel: new Set(), origin: null, hidden: 0, copies: false };
 /* Detail pages take over the library view, so they remember what the user was
    looking at — home, a genre/year/composer/folder list, favorites — and hand that
    exact state back on 返回 instead of always dropping them on the album grid. */
@@ -4517,7 +4517,29 @@ function detailRestore(from) {
 }
 function albumPageActive() { return !!ALB.album || !!ALB.artist; }
 function albumPageOnScreen() { return albumPageActive() && S.view === "library" && S.libTab === "albums"; }
-function albumPageReset() { ALB.artist = ""; ALB.album = ""; ALB.tracks = []; ALB.favorites.clear(); ALB.total = 0; ALB.error = null; ALB.loaded = false; ALB.seq++; ALB.sel.clear(); ALB.origin = null; }
+function albumPageReset() { ALB.artist = ""; ALB.album = ""; ALB.tracks = []; ALB.favorites.clear(); ALB.total = 0; ALB.error = null; ALB.loaded = false; ALB.seq++; ALB.sel.clear(); ALB.origin = null; ALB.hidden = 0; ALB.copies = false; }
+/* How many music sources the album page's tracks actually come from, with a human
+   name for each. An album group spans sources on purpose — the same release indexed
+   twice (NAS plus cloud) is one card, and so are two different releases that share a
+   title — so the page states the split instead of leaving a doubled count behind. */
+function albumPageSources(tracks) {
+  const byID = new Map();
+  for (const t of tracks) {
+    if (!t || !t.source_id) continue;
+    const row = byID.get(t.source_id) || { sourceID: t.source_id, tracks: 0 };
+    row.tracks++;
+    byID.set(t.source_id, row);
+  }
+  if (byID.size < 2) return [];
+  const list = [...byID.values()];
+  for (const row of list) row.label = albumSourceName(albumSourceRecord(row.sourceID), row.sourceID);
+  list.sort((a, b) => b.tracks - a.tracks || String(a.label).localeCompare(String(b.label), "zh"));
+  return list;
+}
+function albumSourceLabel(sourceID) {
+  if (!sourceID) return "";
+  return albumSourceName(albumSourceRecord(sourceID), sourceID);
+}
 function albumPageFolder(tracks) {
   const usable = (Array.isArray(tracks) ? tracks : []).filter(t => t && t.source_id && t.rel_path);
   if (!usable.length) return null;
@@ -4614,7 +4636,7 @@ function openAlbumPageFromKey(key) {
 }
 async function albumPageLoad() {
   const artist = ALB.artist, album = ALB.album, seq = ++ALB.seq;
-  ALB.error = null; ALB.loaded = false; ALB.tracks = []; ALB.favorites.clear(); ALB.total = 0;
+  ALB.error = null; ALB.loaded = false; ALB.tracks = []; ALB.favorites.clear(); ALB.total = 0; ALB.hidden = 0;
   const active = () => ALB.artist === artist && ALB.album === album && seq === ALB.seq && S.view === "library" && S.libTab === "albums";
   const pageSize = 200;
   try {
@@ -4622,10 +4644,15 @@ async function albumPageLoad() {
     const tracks = [], favorites = new Set();
     for (;;) {
       const q = new URLSearchParams({ category: "tracks", artist, album, artist_mode: "album", page: String(page), page_size: String(pageSize), field: "all", sort: "name", direction: "asc", q: "" });
+      // The server hides timestamped duplicates from every count. This page can show
+      // them on request, tagged as duplicates, because hiding them silently would
+      // just move the confusion to a folder that still holds both files.
+      if (ALB.copies) q.set("include_copies", "1");
       const r = await api("GET", "/library/browse?" + q);
       if (!active()) return;
       const items = (r && Array.isArray(r.items)) ? r.items : [];
       total = Number(r && r.total) || 0;
+      ALB.hidden = Number(r && r.hidden_copies) || 0;
       for (const item of items) if (item.track) { tracks.push(item.track); if (item.favorite) favorites.add(item.track.id); }
       if (items.length < pageSize || page * pageSize >= total) break;
       page++;
@@ -4640,6 +4667,13 @@ async function albumPageLoad() {
     LB.busy = false;
     if (typeof paintLibraryBrowserHeader === "function") paintLibraryBrowserHeader();
     if (typeof paintLibraryBrowserItems === "function") paintLibraryBrowserItems();
+    // Rows are labelled by source, and the mount list may not be loaded yet: fetch
+    // it once and repaint, so the split reads as two source names rather than two
+    // opaque source ids.
+    if (albumPageSources(ALB.tracks).length > 1) {
+      const pending = albumSourceLookup((ALB.tracks.find(t => t && t.source_id) || {}).source_id || "");
+      if (pending) pending.then(() => { if (active() && typeof paintLibraryBrowserItems === "function") paintLibraryBrowserItems(); });
+    }
     const pages = $("#lb-pages"); if (pages) pages.innerHTML = "";
   } catch (e) {
     if (!active()) return;
@@ -4674,10 +4708,15 @@ function trackRow(t, index, o) {
   const check = t.decodable
     ? `<label class="check" title="${label}"><input type="checkbox" data-change="${esc(opts.selectEvent)}" data-id="${esc(t.id)}" aria-label="${label}" ${on ? "checked" : ""}><span class="box"></span></label>`
     : `<span class="lb-check-space"></span>`;
+  const sourceName = opts.sourceOf ? String(opts.sourceOf(t) || "") : "";
   const badges = [
     t.mqa ? codecMark("mqa", "MQA") : "",
     t.codec === "dsd" ? codecMark("dsd", "DSD") : "",
     t.cue_end ? badge("CUE", "gold") : "",
+    // On an album that spans two music sources each row says which one it came from;
+    // a stamped duplicate says it is a duplicate, and why it is usually not counted.
+    sourceName ? badge(sourceName, "muted") : "",
+    opts.copyLabel && t.dup_of ? badge(opts.copyLabel, "warn", opts.copyTitle || "") : "",
     !t.decodable && opts.missingLabel ? badge(opts.missingLabel, "warn") : "",
   ].filter(Boolean).join(" ");
   const sub = [t.codec || "?", t.rate ? appFixed(t.rate / 1000, 1) + " kHz" : "", t.duration_ms ? fmtDur(t.duration_ms) : ""].filter(Boolean).join(" · ");
@@ -4737,6 +4776,22 @@ function albumPageItems(el) {
   }
   if (!ALB.tracks.length) { el.innerHTML = ALB.loaded ? empty("disc", appT("m128"), "", true) : empty("refresh", appT("m149"), "", true); return; }
   const tracks = ALB.tracks, meta = albumPageMeta(tracks);
+  // Two numbers, on purpose: `shownCopies` is what the expanded listing carries and
+  // `counted` is the number every other view of the library shows, so opening the
+  // duplicates never silently raises the album's own track count.
+  const shownCopies = tracks.filter(t => t && t.dup_of).length;
+  const counted = tracks.length - shownCopies;
+  const countedMS = tracks.reduce((n, t) => n + (t && t.dup_of ? 0 : (t.duration_ms || 0)), 0);
+  const sources = albumPageSources(tracks);
+  const sourceLine = sources.length
+    ? featT("libAlbumSourcesLead", { count: I18n.number(sources.length) }) + sources.map(s => featT("libAlbumSourceItem", { source: s.label, count: I18n.number(s.tracks) })).join(" · ")
+    : "";
+  const copiesNote = ALB.copies
+    ? (shownCopies > 0 ? featT("libCopiesShown", { count: I18n.number(shownCopies) }) : "")
+    : (ALB.hidden > 0 ? featT("libCopiesHidden", { count: I18n.number(ALB.hidden) }) : "");
+  const copiesLine = (copiesNote || ALB.copies)
+    ? `<div class="album-hero-meta">${copiesNote ? `<span class="txt-faint">${esc(copiesNote)}</span> ` : ""}<button class="btn ghost xs" data-act="album-copies-toggle">${esc(featT(ALB.copies ? "libCopiesHide" : "libCopiesShow"))}</button></div>`
+    : "";
   const hash = (tracks.find(t => t.cover_hash) || {}).cover_hash || "";
   const dec = tracks.filter(t => t.decodable).length;
   const badges = [
@@ -4758,6 +4813,9 @@ function albumPageItems(el) {
     selectEvent: "album-track-sel",
     selectLabel: typeof lbT === "function" ? lbT("libSelectTrack") : "Select this track",
     missingLabel: appT("m835"),
+    sourceOf: sources.length > 1 ? t => albumSourceLabel(t.source_id) : null,
+    copyLabel: ALB.copies ? featT("libCopyBadge") : "",
+    copyTitle: ALB.copies ? featT("libCopyTitle") : "",
     rowAct: "album-track-play",
     favorite: ALB.favorites.has(t.id),
     actions: `<button class="btn xs ghost" data-act="album-track-pl" data-id="${esc(t.id)}" title="${appH("m836")}">${icon("layers", 12)}<span class="btn-label">${esc(typeof lbT === "function" ? lbT("libAddPlaylistShort") : appT("m836"))}</span></button><button class="btn xs primary" data-act="track-play" data-id="${esc(t.id)}" ${t.decodable ? "" : "disabled"} title="${appH("m763")}">${icon("send", 12)}<span class="btn-label">${esc(typeof lbT === "function" ? lbT("libPush") : appT("m763"))}</span></button>`,
@@ -4769,7 +4827,9 @@ function albumPageItems(el) {
         <div class="album-hero-kicker">ALBUM</div>
         <h1 class="album-hero-title">${esc(ALB.album || appT("m128"))}</h1>
         <button class="album-hero-artist" data-act="album-artist-open" data-name="${esc(ALB.artist)}">${esc(artistLabel(ALB.artist) || appT("m117"))}</button>
-        <div class="album-hero-meta">${[meta.year > 0 ? String(meta.year) : "", meta.genres.slice(0, 4).join(" / "), appH("m151", { count: appN(tracks.length) }), fmtDur(meta.ms)].filter(Boolean).join(" · ")}</div>
+        <div class="album-hero-meta">${[meta.year > 0 ? String(meta.year) : "", meta.genres.slice(0, 4).join(" / "), appH("m151", { count: appN(counted) }), fmtDur(countedMS)].filter(Boolean).join(" · ")}</div>
+        ${sourceLine ? `<div class="album-hero-meta">${esc(sourceLine)}</div>` : ""}
+        ${copiesLine}
         <div class="album-hero-badges">${badges}</div>
         <div class="album-hero-actions">
           <button class="btn primary" data-act="album-page-push" ${dec ? "" : "disabled"}>${icon("send", 15)} ${appH("m839")}</button>
@@ -7097,6 +7157,13 @@ Object.assign(ACT, {
   "album-sel-push": () => {
     const ids = ALB.tracks.filter(t => t.decodable && ALB.sel.has(t.id)).map(t => t.id);
     if (ids.length) openPushPicker({ trackIDs: ids, label: [ALB.album, artistLabel(ALB.artist)].filter(Boolean).join(" · ") });
+  },
+  "album-copies-toggle": () => {
+    // The album page is re-read rather than filtered in memory: the counted number in
+    // the header belongs to the server, and only the server knows which rows carry a
+    // stamp twin.
+    ALB.copies = !ALB.copies; ALB.sel.clear();
+    return albumPageLoad();
   },
   "album-open-folder": () => {
     const folder = albumPageFolder(ALB.tracks);

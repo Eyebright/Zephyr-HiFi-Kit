@@ -96,6 +96,20 @@ I18n.register("features", {
   libName: ["名称", "名稱", "Name"],
   libAdded: ["添加时间", "加入時間", "Date added"],
   libDuration: ["时长", "長度", "Duration"],
+  // One album group can span two music sources — the same release indexed from the
+  // NAS and the cloud, or two releases that share a title. The card and the album
+  // page both say so, so a bigger number is an explanation rather than a miscount.
+  libAlbumSourcesCount: ["{count} 个来源", "{count} 個來源", "{count} sources"],
+  libAlbumSourcesLead: ["{count} 个来源：", "{count} 個來源：", "Across {count} sources: "],
+  libAlbumSourceItem: ["{source} {count} 首", "{source} {count} 首", "{source} {count} tracks"],
+  // Timestamped duplicates (tracks.dup_of) stay out of every track count; the album
+  // page names how many it left out and lets the operator see them on request.
+  libCopiesHidden: ["另有 {count} 个时间戳副本未计入曲目数", "另有 {count} 個時間戳副本未計入曲目數", "Plus {count} timestamped duplicates not counted"],
+  libCopiesShown: ["已显示 {count} 个时间戳副本", "已顯示 {count} 個時間戳副本", "Showing {count} timestamped duplicates"],
+  libCopiesShow: ["显示副本", "顯示副本", "Show duplicates"],
+  libCopiesHide: ["隐藏副本", "隱藏副本", "Hide duplicates"],
+  libCopyBadge: ["副本", "副本", "Duplicate"],
+  libCopyTitle: ["同一目录里另一份带下载时间戳的文件，内容相同，不计入曲目数。", "同一目錄裡另一份帶下載時間戳的檔案，內容相同，不計入曲目數。", "The same file again in this folder under a download stamp; it is not counted as a track."],
   plyDisc: ["碟片", "碟片", "Disc"],
   plyAudioSpec: ["音质", "音質", "Audio"],
   dtsDisc: ["DTS 环绕碟：文件头写的是 PCM，实际是环绕码流，播放时由服务器解码并降混为立体声。", "DTS 環繞光碟：檔案頭寫的是 PCM，實際是環繞碼流，播放時由伺服器解碼並降混為立體聲。", "A DTS surround disc: the file header claims PCM but the payload is a surround bitstream, so the server decodes it and downmixes to stereo."],

@@ -509,7 +509,7 @@ function lbGenreText(genre) {
 }
 function lbAlbumCard(item, index, name) {
   const album = item.album ?? item.value ?? "";
-  const meta = [item.year > 0 ? String(item.year) : "", lbGenreText(item.genre), item.play_count > 0 ? lbT("libPlaysCount", { count: I18n.number(item.play_count) }) : ""].filter(Boolean).join(" · ");
+  const meta = [item.year > 0 ? String(item.year) : "", lbGenreText(item.genre), item.play_count > 0 ? lbT("libPlaysCount", { count: I18n.number(item.play_count) }) : "", item.source_count > 1 ? lbT("libAlbumSourcesCount", { count: I18n.number(item.source_count) }) : ""].filter(Boolean).join(" · ");
   const count = lbT("trackCount", { count: I18n.number(item.track_count) });
   const heart = typeof favoriteAlbumHeart === "function" ? favoriteAlbumHeart(item.artist, album, "lb-heart") : "";
   const artistName = artistLabel(item.artist || "");

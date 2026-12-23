@@ -167,6 +167,14 @@ func (s *Store) additiveMigrate() error {
 		// aggregation), so browse no longer GROUP BYs the whole history table
 		// per request. migrateTrackPlayCounts backfills and keeps it in sync.
 		{"tracks", "play_count", "INTEGER NOT NULL DEFAULT 0"},
+		// tracks: dup_of marks a timestamped duplicate of another row — same source,
+		// same directory, same byte size, same title, and a file name that differs
+		// only by the `_YYYYMMDDHHMMSS` stamp a downloader appends on a collision.
+		// The marked row is the same recording stored twice, so every library count
+		// hides it; browse shows it again on request (include_copies). The pass that
+		// fills it lives in internal/library/copies.go and files on disk are never
+		// touched, so an upgrade is reversible by clearing the column.
+		{"tracks", "dup_of", "TEXT NOT NULL DEFAULT ''"},
 		{"mounts", "kind", "TEXT NOT NULL DEFAULT 'smb'"},
 		{"mounts", "text_encoding", "TEXT NOT NULL DEFAULT 'auto'"},
 		{"mounts", "last_scan", "INTEGER NOT NULL DEFAULT 0"},
@@ -179,6 +187,15 @@ func (s *Store) additiveMigrate() error {
 		// defaults so an upgraded database behaves as it did before the migration.
 		{"mounts", "auto_scan", "INTEGER NOT NULL DEFAULT -1"},
 		{"mounts", "scan_interval_min", "INTEGER NOT NULL DEFAULT 0"},
+		// mounts: per-source directory exclusions. Newline-separated directories
+		// written relative to the source root; an entry without a slash is a folder
+		// name skipped at any depth. The scan walk refuses to enter them and drops the
+		// index rows it had for their files, the same statement a vanished file is
+		// dropped with, so files on disk and the favourites and history that point at
+		// them are untouched and emptying the list brings the same track ids back.
+		// Parsing lives in internal/library/ignore.go. Empty means "skip nothing",
+		// which is every source written before this column existed.
+		{"mounts", "ignore_dirs", "TEXT NOT NULL DEFAULT ''"},
 		// mounts: remote WebDAV sources. Only kind='webdav' rows read these, so
 		// existing local and SMB rows keep the empty defaults and their lifecycle
 		// is untouched. base_url is the normalised server root without userinfo,

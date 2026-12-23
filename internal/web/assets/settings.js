@@ -779,7 +779,7 @@ function settingsPaintSources() {
     const lastScan = Number.isFinite(m.last_scan) && m.last_scan > 0 ? settingsDate(m.last_scan * 1000, { dateStyle: "medium", timeStyle: "medium" }) : settingsT("尚无记录");
     return settingsHTML`<article class="settings-source"><div class="settings-source-top">${icon(local ? "folder" : dav ? "globe" : baidu ? "cloud" : "server", 20)}<div class="settings-source-title"><strong>${esc(settingsMountTitle(m))}</strong><span class="mono">${esc(m.target || "—")}</span></div>${settingsBadge(local ? "本地目录" : dav ? "WebDAV 网盘" : baidu ? "百度网盘" : "NAS / SMB", local ? "info" : dav ? "blue" : baidu ? "blue" : "violet")}</div>
       <div class="settings-source-meta">${settingsBadge(busy ? "操作进行中" : status, busy ? "info" : mounted ? "ok" : "warn")}<span>${esc(SETTINGS.counts.has(m.id) ? settingsT("{count} 首已索引", { count: settingsNumber(SETTINGS.counts.get(m.id)) }) : settingsT("曲目数 —"))}</span>${dav ? settingsHTML`<span>${esc(settingsT("TLS 校验：{mode}", { mode: settingsDavTls(m.tls_mode) }))} · ${esc(settingsT(m.has_credential ? "凭据已保存" : "未保存凭据"))}</span>` : baidu ? settingsHTML`<span>${esc(settingsT(m.has_credential ? "授权令牌已保存" : "未授权"))}</span>` : local ? "" : settingsHTML`<span>SMB ${esc(m.version || "3.0")} · ${esc(settingsT(m.writable ? "可写" : "只读"))}</span>`}</div>
-      <p class="settings-small">${esc(settingsT("上次成功扫描：{date}", { date: lastScan }))}${esc(m.last_scan > 0 ? settingsT(" · 新增 {added} / 更新 {updated} / 未变 {unchanged} / 缺失 {removed}", { added: settingsNumber(scan.added ?? 0), updated: settingsNumber(scan.updated ?? 0), unchanged: settingsNumber(scan.unchanged ?? 0), removed: settingsNumber(scan.removed ?? 0) }) : settingsT(" · 旧索引仍保留，首次更新会补齐文件指纹"))}</p>
+      <p class="settings-small">${esc(settingsT("上次成功扫描：{date}", { date: lastScan }))}${esc(m.last_scan > 0 ? settingsT(" · 新增 {added} / 更新 {updated} / 未变 {unchanged} / 缺失 {removed}", { added: settingsNumber(scan.added ?? 0), updated: settingsNumber(scan.updated ?? 0), unchanged: settingsNumber(scan.unchanged ?? 0), removed: settingsNumber(scan.removed ?? 0) }) : settingsT(" · 旧索引仍保留，首次更新会补齐文件指纹"))}${esc(Number(scan.ignored) > 0 ? settingsT(" · 排除 {ignored}", { ignored: settingsNumber(scan.ignored) }) : "")}</p>
       ${archived ? settingsHTML`<p class="settings-small">${esc(settingsT(dav ? "重新添加同一地址即可复用索引；WebDAV 凭据已移除，需要认证时请先编辑源。" : baidu ? "重新添加同一目录即可复用索引；百度网盘授权已移除，需要时请先重新授权。" : "重新添加同一地址或连接即可复用索引；NAS 凭据已移除，需要认证时请先编辑源。"))}</p>` : ""}
       ${m.detail ? settingsHTML`<p class="settings-source-detail">${esc(m.detail)}</p>` : ""}
       ${settingsAdmin() ? settingsMountScanRow(m) : ""}
@@ -811,6 +811,10 @@ const AUTO_SCAN_TOASTS = {
   off: "该音乐源已退出自动扫描，手动更新扫描不受影响。",
   on: "该音乐源已启用自动扫描，会按这里的间隔补扫增量。"
 };
+// The exclusion list takes effect on a walk, not on a save, so the confirmation says when
+// and what it does — including that it leaves the files and the taste records alone, which
+// is the first thing anyone asks about a setting that removes index rows.
+const IGNORE_DIRS_TOAST = "忽略目录已保存：下次更新扫描时清理这些目录的索引行，盘上文件与收藏、播放记录不受影响。";
 // A source stores auto_scan 0 (off) or 1 (on); the legacy -1 and any value the console
 // could not have written both read as on, which is what the old "follow the global
 // card" row meant. scan_interval_min 0 stands for the startup default, shown here as
@@ -819,15 +823,35 @@ function settingsScanStored(m) {
   const minutes = Number(m.scan_interval_min);
   return {
     enabled: Number(m.auto_scan) !== 0,
-    minutes: Number.isInteger(minutes) && minutes >= AUTO_SCAN_MIN && minutes <= AUTO_SCAN_MAX ? minutes : AUTO_SCAN_DEFAULT_MINUTES
+    minutes: Number.isInteger(minutes) && minutes >= AUTO_SCAN_MIN && minutes <= AUTO_SCAN_MAX ? minutes : AUTO_SCAN_DEFAULT_MINUTES,
+    ignore: settingsIgnoreLines(m.ignore_dirs).join("\n")
   };
+}
+// settingsIgnoreLines splits an exclusion list the way the server reads it: one directory
+// per line, blank and whitespace-only lines dropped, and repeated names folded to the first
+// spelling. Line endings from a textarea are normalized here so a Windows browser does not
+// look like it changed the setting, and the fold keeps the save button from waking on an
+// entry that was already there.
+function settingsIgnoreLines(text) {
+  const seen = new Set();
+  const out = [];
+  for (const line of String(text == null ? "" : text).split(/\r?\n/)) {
+    const entry = line.trim();
+    const key = entry.toLowerCase();
+    if (!entry || seen.has(key)) continue;
+    seen.add(key);
+    out.push(entry);
+  }
+  return out;
 }
 function settingsMountScanRow(m) {
   const stored = settingsScanStored(m), id = m.id;
   return settingsHTML`<form class="settings-source-scan" data-settings-form="settings-mount-scan-save" data-id="${esc(id)}"><fieldset data-settings-admin data-settings-task="scan:${esc(id)}">
     <label class="switch"><input type="checkbox" id="settings-scan-${esc(id)}-enabled" data-id="${esc(id)}" data-change="settings-mount-scan"${stored.enabled ? " checked" : ""}><span class="track"></span><span class="sw-lbl">自动扫描</span></label>
     <label class="field${stored.enabled ? "" : " hidden"}" id="settings-scan-${esc(id)}-interval-field" for="settings-scan-${esc(id)}-interval"><span>间隔（分钟）</span><input class="inp" id="settings-scan-${esc(id)}-interval" data-id="${esc(id)}" data-change="settings-mount-scan" type="number" min="${AUTO_SCAN_MIN}" max="${AUTO_SCAN_MAX}" step="1" value="${esc(String(stored.minutes))}"${stored.enabled ? "" : " disabled"}"></label>
+    <label class="field settings-scan-ignore" id="settings-scan-${esc(id)}-ignore-field" for="settings-scan-${esc(id)}-ignore"><span>忽略目录（每行一个）</span><textarea class="inp" id="settings-scan-${esc(id)}-ignore" data-id="${esc(id)}" data-change="settings-mount-scan" rows="2" spellcheck="false" placeholder="Sample">${esc(stored.ignore)}</textarea></label>
     ${settingsButton("settings-mount-scan-save", "保存扫描设置", { id, domId: "settings-scan-" + id + "-save", admin: true, task: "scan:" + id, blocked: true })}
+    <div class="f-hint">${esc(settingsT("路径相对于该音乐源的根目录；只填文件夹名则在任意层级生效。被忽略的目录不建立索引，已有索引行会在下次更新扫描时清理，盘上文件与收藏、播放记录不受影响。"))}</div>
     <div class="f-hint">${esc(settingsT("关闭后该源只在手动更新扫描时补索引；间隔可设 {min} 至 {max} 分钟，默认为 {default} 分钟。", { min: settingsNumber(AUTO_SCAN_MIN), max: settingsNumber(AUTO_SCAN_MAX), default: settingsNumber(AUTO_SCAN_DEFAULT_MINUTES) }))}</div>
   </fieldset></form>
   <div id="settings-scan-error-${esc(id)}" role="status"></div>`;
@@ -837,6 +861,9 @@ function settingsScanRead(id) {
   const minutes = Number(String($("#settings-scan-" + id + "-interval")?.value ?? "").trim());
   return {
     enabled, minutes,
+    // Normalized the way the server normalizes it, so a save is judged against what would
+    // actually be written rather than against the keystrokes.
+    ignore: settingsIgnoreLines($("#settings-scan-" + id + "-ignore")?.value).join("\n"),
     // A source that is switched off has no visible interval, so the hidden field's
     // leftover number must not decide whether the row can be saved.
     intervalValid: !enabled || (Number.isInteger(minutes) && minutes >= AUTO_SCAN_MIN && minutes <= AUTO_SCAN_MAX)
@@ -853,16 +880,16 @@ function settingsScanSync(id) {
   if (field) field.classList.toggle("hidden", !read.enabled);
   if (interval) interval.disabled = !read.enabled;
   if (!save) return;
-  const unchanged = read.enabled === stored.enabled && (!read.enabled || read.minutes === stored.minutes);
+  const unchanged = read.enabled === stored.enabled && read.ignore === stored.ignore && (!read.enabled || read.minutes === stored.minutes);
   const blocked = !read.intervalValid || SETTINGS.busy.has("scan:" + id) || unchanged;
   if (blocked) save.dataset.settingsBlocked = "true"; else delete save.dataset.settingsBlocked;
   save.disabled = blocked || !settingsAdmin();
 }
 // PATCH replaces the whole editable record, so the row echoes the source's identity
 // back unchanged — a blank password keeps the stored credential, which never travels
-// to the browser — and states both scan columns explicitly. They are pointers on the
-// server: leaving them out means "keep what is stored", which cannot express a change
-// to the interval the row still shows.
+// to the browser — and states the two scan columns and the exclusion list explicitly.
+// They are pointers on the server: leaving them out means "keep what is stored", which
+// cannot express a change to the interval the row still shows or a list being emptied.
 function settingsScanBody(m, read) {
   const kind = settingsMountKind(m);
   const base = kind === "local"
@@ -875,12 +902,13 @@ function settingsScanBody(m, read) {
         ? { kind: "baidu", host: m.host, remote_path: m.remote_path || "/", password: "", text_encoding: m.text_encoding || "auto", share: m.share || "" }
         : { kind: "smb", host: m.host, share: m.share, username: m.username || "", password: "", domain: m.domain || "", version: m.version || "3.0", text_encoding: m.text_encoding || "auto", writable: !!m.writable };
   const stored = settingsScanStored(m);
-  return Object.assign(base, { auto_scan: read.enabled ? 1 : 0, scan_interval_min: read.enabled ? read.minutes : stored.minutes });
+  return Object.assign(base, { auto_scan: read.enabled ? 1 : 0, scan_interval_min: read.enabled ? read.minutes : stored.minutes, ignore_dirs: read.ignore });
 }
 async function settingsSaveMountScan(id) {
   const m = SETTINGS.mounts.find(x => x.id === id), task = "scan:" + id, errorId = "settings-scan-error-" + id;
   if (!m || SETTINGS.busy.has(task) || !settingsRequireAdmin()) return;
   const read = settingsScanRead(id);
+  const stored = settingsScanStored(m);
   if (!read.intervalValid) {
     settingsError(errorId, settingsT("扫描间隔须为 {min} 至 {max} 分钟的整数。", { min: settingsNumber(AUTO_SCAN_MIN), max: settingsNumber(AUTO_SCAN_MAX) }));
     $("#settings-scan-" + id + "-interval")?.focus?.();
@@ -892,7 +920,10 @@ async function settingsSaveMountScan(id) {
     const next = await api("PATCH", `/mounts/${enc(id)}`, settingsScanBody(m, read));
     if (!next || next.id !== id) throw new Error("自动扫描设置未返回确认，请刷新后重试。");
     SETTINGS.mounts = SETTINGS.mounts.map(x => x.id === id ? next : x); S.mounts = SETTINGS.mounts;
-    settingsToast(read.enabled ? AUTO_SCAN_TOASTS.on : AUTO_SCAN_TOASTS.off, "ok");
+    // One sentence per save, because a toast is translated as a whole phrase. When the
+    // exclusion list changed the row is about to re-index, so that is what gets said; a
+    // save that only moved the schedule keeps the sentence it always kept.
+    settingsToast(read.ignore !== stored.ignore ? IGNORE_DIRS_TOAST : (read.enabled ? AUTO_SCAN_TOASTS.on : AUTO_SCAN_TOASTS.off), "ok");
     settingsPaintSources();
   } catch (e) { await settingsFailure(e, errorId); }
   finally { SETTINGS.busy.delete(task); settingsApplyAccess(); }

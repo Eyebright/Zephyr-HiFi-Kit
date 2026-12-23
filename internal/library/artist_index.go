@@ -99,7 +99,7 @@ func rebuildArtistIndex(ctx context.Context, tx *sql.Tx) error {
 		}
 		rows, err := tx.QueryContext(ctx, `SELECT `+expr+` AS name,COUNT(*),COUNT(DISTINCT t.album),
 			COALESCE(SUM(t.duration_ms),0),COALESCE(MAX(NULLIF(t.cover_hash,'')),'')
-			FROM tracks t GROUP BY `+expr)
+			FROM tracks t WHERE t.dup_of='' GROUP BY `+expr)
 		if err != nil {
 			return err
 		}
