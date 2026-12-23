@@ -3345,6 +3345,89 @@ test("per-device EQ panel loads, edits, saves and bypasses bit-perfect independe
   assert.match(h.el("ply-eq").innerHTML, /data-change="ply-eq-enabled" checked/);
 });
 
+test("the EQ faders are headed by a read-only composite response curve", async t => {
+  const h = harness(t); await h.live();
+  h.run("SETTINGS.session={configured:true,authenticated:true,secure_context:true,can_setup:false}");
+  const cfg = { enabled: true, preset: "flat", preamp: 0, bands: new Array(16).fill(0), bypass: false };
+  h.override = (method, route, body) => {
+    if (route === "/dsp/presets") return [{ id: "flat", name_zh: "平直", name_en: "Flat", preamp: 0, bands: new Array(16).fill(0) }];
+    const m = route.match(/^\/nodes\/([^/]+)\/devices\/([^/]+)\/dsp$/);
+    if (m) {
+      if (method === "GET") return cfg;
+      if (method === "PUT") { Object.assign(cfg, body); return { ok: true }; }
+    }
+    return undefined;
+  };
+  await h.run("openPlayer('a::hw:1')");
+  h.run("PLY.eqOpen=true");
+  await h.run("loadPlayerEQ()");
+
+  // 曲线是服务端滤波链的投影，所以数学口径必须和 internal/dsp/dsp.go 对齐：中心频点正好
+  // 落到设定增益、0 dB 直通、中心频点越过奈奎斯特同样直通（peaking() 的 unity 分支）。
+  assert.equal(h.run("eqPeakingDb(0, 1000, 48000, 1000)"), 0);
+  assert.ok(Math.abs(h.run("eqPeakingDb(6, 1000, 48000, 1000)") - 6) < 0.01, "a peaking band reaches its gain at the centre");
+  assert.ok(Math.abs(h.run("eqPeakingDb(-9, 1000, 48000, 1000)") + 9) < 0.01, "and the same downwards");
+  assert.equal(h.run("eqPeakingDb(12, 20000, 32000, 20000)"), 0, "a band past Nyquist is bypassed like dsp.go does");
+  assert.ok(Math.abs(h.run("eqPeakingDb(6, 1000, 48000, 20)")) < 0.3, "the boost stays local to its band");
+  const flat = h.json("eqGraphicCurve(new Array(16).fill(0), 0, 48000)");
+  assert.equal(flat.length, 161);
+  assert.ok(flat.every(x => Math.abs(x) < 1e-9), "a flat chain draws a flat line");
+  assert.ok(h.json("eqGraphicCurve(new Array(16).fill(0), 3, 48000)").every(x => Math.abs(x - 3) < 1e-9), "preamp shifts the whole curve");
+  const low = h.json("eqGraphicCurve([6,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0], 0, 48000)");
+  const mid = h.json("eqGraphicCurve([0,0,0,0,0,0,5,0,0,0,0,0,0,0,0,0], 0, 48000)");
+  const both = h.json("eqGraphicCurve([6,0,0,0,0,0,5,0,0,0,0,0,0,0,0,0], 0, 48000)");
+  assert.ok(both.every((x, p) => Math.abs(x - (low[p] + mid[p])) < 1e-9), "series filters add in the dB domain");
+  // 形状而非像素：低频抬升必须随频率单调回落，中频凹陷要落在自己的频段里。
+  const lowOnly = h.json("eqGraphicCurve([6,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0], 0, 48000)");
+  assert.ok(lowOnly[0] > lowOnly[40] && lowOnly[40] > lowOnly[120] && lowOnly[120] > lowOnly[160] - 1e-9,
+    "a 25 Hz boost falls away towards the treble");
+  const dip = h.json("eqGraphicCurve([0,0,0,0,0,0,0,0,0,-6,0,0,0,0,0,0], 0, 48000)");
+  const dipAt = Math.round(Math.log(1600 / 20) / Math.log(1000) * 160);
+  assert.ok(dip[dipAt] < dip[70] - 4 && dip[dipAt] < dip[130] - 4, "the 1.6k cut dips between its neighbours");
+
+  // 面板结构：曲线在 16 根杆之上，旋转槽位补齐竖杆；peq 模式仍走自己的表单。
+  const html = h.el("ply-eq").innerHTML;
+  assert.match(html, /id="ply-eq-curve"/);
+  assert.match(html, /data-act="ply-eq-curve"/);
+  assert.ok(html.indexOf("ply-eq-curve") < html.indexOf("eq-bands"), "the curve heads the faders");
+  assert.equal((html.match(/eq-band-slot/g) || []).length, 16, "every fader sits in its own rotation slot");
+  assert.match(html, /id="ply-eq-curve-peak"/);
+  h.run("PLY.eq.cfg.mode='peq'; paintPlayerEQ()");
+  assert.doesNotMatch(h.el("ply-eq").innerHTML, /ply-eq-curve/, "the parametric layout keeps its own space");
+  h.run("PLY.eq.cfg.mode='graphic'; paintPlayerEQ()");
+
+  // 假 DOM 画不出 canvas，但峰值读数走的是同一条采样，可以断言。
+  assert.equal(h.el("ply-eq-curve-peak").textContent, h.run("appT('eqCurvePeak', { db: '0.0' })"));
+  h.run("CHG['ply-eq-preamp']({value:'3'})");
+  assert.equal(h.el("ply-eq-curve-peak").textContent, h.run("appT('eqCurvePeak', { db: '3.0' })"));
+  h.run("CHG['ply-eq-preamp']({value:'0'})");
+
+  // 双击杆归零：走的是和拖拽完全相同的提交路径。
+  h.run("CHG['ply-eq-band']({value:'6',dataset:{band:'0'}})");
+  assert.equal(h.run("PLY.eq.cfg.bands[0]"), 6);
+  await h.run("savePlayerEQ()");
+  assert.equal(cfg.bands[0], 6);
+  assert.equal(h.run("eqBandResetAt(document.querySelector('#ply-eq .eq-band'))"), true, "double-click zeroes the touched band");
+  assert.equal(h.run("PLY.eq.cfg.bands[0]"), 0);
+  assert.equal(h.el("ply-eq-band-0").textContent, "0.0", "the numeric label follows without a rebuild");
+  assert.equal(h.run("document.querySelector('#ply-eq .eq-band input').value"), "0");
+  await h.run("savePlayerEQ()");
+  assert.equal(cfg.bands[0], 0, "the reset is submitted like any other edit");
+  assert.equal(h.run("eqBandResetAt(document.querySelector('#ply-eq .eq-band'))"), false, "an already flat band writes nothing");
+  assert.equal(cfg.bands[0], 0);
+
+  // 点曲线跳频段：对数轴端点落到最外侧两根杆，中间取最近的对数距离。
+  assert.equal(h.run("eqNearestBand(1000)"), 8);
+  assert.equal(h.run("eqNearestBand(300)"), 5, "300 Hz is nearer 250 than 400 on the log axis");
+  assert.equal(h.run("eqNearestBand(20)"), 0);
+  assert.equal(h.run("eqNearestBand(20000)"), 15);
+  h.run("document.getElementById('ply-eq-curve').getBoundingClientRect = () => ({ left: 0, width: 200, height: 128 })");
+  assert.equal(h.run("ACT['ply-eq-curve']({}, null, { clientX: 200 })"), 15);
+  assert.equal(h.document.activeElement, h.run("document.querySelector('#ply-eq [data-band=\"15\"]')"), "the jump focuses the fader so keys keep working");
+  assert.equal(h.run("ACT['ply-eq-curve']({}, null, { clientX: 0 })"), 0);
+  assert.equal(cfg.bands[15], 0, "jumping must not touch any gain");
+});
+
 test("EQ buttons light from the device EQ switch instead of the panel state", async t => {
   const h = harness(t);
   const presets = [{ id: "flat", name_zh: "平直", name_en: "Flat", preamp: 0, bands: new Array(16).fill(0) }];

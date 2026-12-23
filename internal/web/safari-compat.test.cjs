@@ -82,6 +82,25 @@ test("dynamic viewport units keep a vh fallback", () => {
   assert.ok(sheet("style.css").includes("height: 100vh; height: 100dvh"), "the fullscreen playback modal keeps its vh twin");
 });
 
+test("the EQ faders do not depend on writing-mode for their axis", () => {
+  // WebKit and Blink disagree on what `writing-mode: vertical-lr` plus
+  // `direction: rtl` means for a range input, so the same stylesheet can put +12 dB
+  // at the top on one engine and at the bottom on the other. A rotated horizontal
+  // fader has one geometry: -90deg always sends the maximum to the top.
+  const style = sheet("style.css");
+  const fader = style.match(/\.eq-band-slot input\[type="range"\]\s*\{([^}]*)\}/);
+  assert.ok(fader, "the fader rule must live inside its rotation slot");
+  assert.match(fader[1], /transform:\s*translate\(-50%, -50%\) rotate\(-90deg\)/, "the axis is fixed by geometry, not by writing mode");
+  assert.doesNotMatch(fader[1], /writing-mode/, "writing-mode leaves the axis to the engine");
+  assert.doesNotMatch(style, /\.eq-band input\[type="range"\]\s*\{[^}]*writing-mode/, "no fallback rule may reintroduce the ambiguous axis");
+  // The slot has to be square enough to receive the rotated box, or the fader is clipped.
+  const slot = style.match(/\.eq-band-slot\s*\{([^}]*)\}/);
+  assert.ok(slot, "the slot rule must exist");
+  const box = [...slot[1].matchAll(/(?:^|[;\s])(width|height):\s*(\d+)px/g)].map(m => [m[1], Number(m[2])]);
+  const length = Number(fader[1].match(/width:\s*(\d+)px/)[1]);
+  assert.ok(box.some(([k, v]) => k === "height" && v >= length), "the slot must be at least as tall as the fader is long");
+});
+
 test("the player bar stacks before its desktop grid stops fitting", () => {
   const css = sheet("style.css");
   const desktop = css.match(/(^|[}\n])\.player-bar\s*\{([^}]*)\}/);

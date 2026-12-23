@@ -5947,6 +5947,203 @@ function eqCurveLabel(p) {
   const peak = gains.reduce((a, b) => Math.abs(b) > Math.abs(a) ? b : a, 0);
   return appT("eqCurveBands", { count: appN(gains.length), peak: appFixed(peak, 1) });
 }
+/* ---- composite response curve ---- */
+// 曲线是终端实际滤波链的只读投影：频点、Q、前置增益都对齐服务端 internal/dsp/dsp.go 的
+// 口径（16 段 RBJ peaking、bandQ=2.1、preamp 线性乘算）。串联滤波器在 dB 域直接相加，
+// 所以不需要新接口，也不会出现「控制台画的」和「耳朵听到的」两套曲线。
+const EQ_HZ = [25, 40, 63, 100, 160, 250, 400, 630, 1000, 1600, 2500, 4000, 6300, 10000, 16000, 20000];
+const EQ_BAND_Q = 2.1;            // 与 dsp.go bandQ 对齐，服务端改 Q 时这里要同步
+const EQ_CURVE_HZ = [20, 20000];  // 横轴端点：最外侧两根杆两侧留出可读的余量
+const EQ_CURVE_DB = 15;           // 纵轴半程：杆量程 ±12 之外再给 preamp 留余量
+const EQ_CURVE_POINTS = 161;      // 对数等距采样点
+const EQ_CURVE_GRID_DB = [-12, -6, 0, 6, 12];
+const EQ_CURVE_LOG_LO = Math.log(EQ_CURVE_HZ[0]), EQ_CURVE_LOG_SPAN = Math.log(EQ_CURVE_HZ[1]) - Math.log(EQ_CURVE_HZ[0]);
+// 频率↔像素只有一个映射，曲线、刻度与点击命中才不会互相错位。
+function eqCurveX(f, w) { return (Math.log(f) - EQ_CURVE_LOG_LO) / EQ_CURVE_LOG_SPAN * w; }
+function eqCurveHz(x, w) { return Math.exp(EQ_CURVE_LOG_LO + EQ_CURVE_LOG_SPAN * (w > 0 ? x / w : 0)); }
+// |H(e^jw)|² 展开成 A + B·cos w + C·cos 2w，避免逐点建复数对象。
+function eqBiquadDb(b0, b1, b2, a1, a2, w) {
+  const c = Math.cos(w), c2 = Math.cos(2 * w);
+  const num = b0 * b0 + b1 * b1 + b2 * b2 + 2 * (b0 * b1 + b1 * b2) * c + 2 * b0 * b2 * c2;
+  const den = 1 + a1 * a1 + a2 * a2 + 2 * (a1 + a1 * a2) * c + 2 * a2 * c2;
+  return 10 * Math.log10(Math.max(num, 1e-12) / Math.max(den, 1e-12));
+}
+// 单段 peaking 的幅度响应，与 dsp.go peaking() 同式：0 dB 或中心频点超过奈奎斯特都是直通。
+function eqPeakingDb(gain, f0, rate, f) {
+  if (!gain || f0 >= rate / 2) return 0;
+  const A = Math.pow(10, gain / 40);
+  const w0 = 2 * Math.PI * f0 / rate;
+  const alpha = Math.sin(w0) / (2 * EQ_BAND_Q), cw = Math.cos(w0), a0 = 1 + alpha / A;
+  return eqBiquadDb((1 + alpha * A) / a0, (-2 * cw) / a0, (1 - alpha * A) / a0,
+    (-2 * cw) / a0, (1 - alpha / A) / a0, 2 * Math.PI * f / rate);
+}
+// 采样率跟着当前播放流；曲线只到 20kHz，44.1k 与 48k 的差异在像素以下。
+function eqCurveRate() {
+  const r = Number((S.play && S.play[PLY.deviceKey] || {}).rate);
+  return Number.isFinite(r) && r >= 8000 ? r : 48000;
+}
+// 合成总响应，返回 EQ_CURVE_POINTS 个 dB 值。peq 模式由曲线参量层接管。
+function eqGraphicCurve(gains, preamp, rate) {
+  const live = (gains || []).map((g, i) => ({ g: Number(g) || 0, f0: EQ_HZ[i] })).filter(b => b.g && b.f0);
+  const out = new Array(EQ_CURVE_POINTS);
+  const base = Number(preamp) || 0;
+  for (let p = 0; p < EQ_CURVE_POINTS; p++) {
+    const f = Math.exp(EQ_CURVE_LOG_LO + EQ_CURVE_LOG_SPAN * p / (EQ_CURVE_POINTS - 1));
+    let db = base;
+    for (const b of live) db += eqPeakingDb(b.g, b.f0, rate, f);
+    out[p] = db;
+  }
+  return out;
+}
+function eqCurveSource() {
+  const cfg = PLY.eq && PLY.eq.cfg;
+  return cfg && cfg.mode !== "peq" ? eqGraphicCurve(cfg.bands, cfg.preamp, eqCurveRate()) : null;
+}
+function eqCurveColor(cv, name, fallback) {
+  try {
+    const styles = typeof getComputedStyle === "function" ? getComputedStyle(cv) : null;
+    return String(styles && styles.getPropertyValue(name) || "").trim() || fallback;
+  } catch (e) { return fallback; }
+}
+function eqCurveHtml() {
+  const eq = PLY.eq; if (!eq || eq.cfg.mode === "peq") return "";
+  // 画布挂 data-act：点击走既有的事件分发，窄屏时容器自己横向滚动。
+  return `<div class="eq-curve-head"><span class="f-hint">${appH("eqCurveHint")}</span><span class="mono" id="ply-eq-curve-peak"></span></div>
+    <div class="eq-curve-wrap"><canvas id="ply-eq-curve" class="eq-curve" data-act="ply-eq-curve" role="img" aria-label="${appH("eqCurveAria")}"></canvas></div>`;
+}
+// 峰值读数先算，画不出 canvas 的环境（终端本地控制台的降级路径）也有数字可读。
+function paintEqReadout(curve) {
+  const el = $("#ply-eq-curve-peak"); if (!el) return;
+  if (!curve) { el.textContent = ""; return; }
+  const peak = curve.reduce((a, b) => Math.abs(b) > Math.abs(a) ? b : a, 0);
+  el.textContent = appT("eqCurvePeak", { db: appFixed(peak, 1) });
+}
+// 每次重绘都从头画：canvas 随面板 innerHTML 一起重建，没有增量状态需要维护。
+function paintEqCurve() {
+  const curve = eqCurveSource();
+  paintEqReadout(curve);
+  const cv = $("#ply-eq-curve");
+  if (!cv || !curve || typeof cv.getContext !== "function") return;
+  let ctx = null;
+  try { ctx = cv.getContext("2d"); } catch (e) { return; }
+  if (!ctx) return;
+  let rect = null;
+  try { rect = cv.getBoundingClientRect(); } catch (e) {}
+  const w = Math.round(Number(rect && rect.width) || 0);
+  const h = Math.round(Number(rect && rect.height) || 0);
+  if (!w || !h) return; // 面板折叠或尚未布局，下一次重绘再画。
+  const dpr = Math.min(Math.max(1, Number(window.devicePixelRatio) || 1), 2);
+  if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
+    cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+  }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  const line = eqCurveColor(cv, "--line", "#2c3a4f");
+  const faint = eqCurveColor(cv, "--faint", "#5f6f85");
+  const muted = eqCurveColor(cv, "--muted", "#8fa2bd");
+  const amber = eqCurveColor(cv, "--amber", "#f6a821");
+  const pad = 6, top = 12, bottom = h - 14;
+  const plotH = Math.max(10, bottom - top), span = EQ_CURVE_DB;
+  const yAt = db => top + plotH * (1 - (Math.max(-span, Math.min(span, db)) + span) / (2 * span));
+  ctx.lineWidth = 1;
+  ctx.font = "9px ui-monospace, SFMono-Regular, Menlo, monospace";
+  ctx.textBaseline = "middle";
+  // dB 网格：0 线最亮，其余按刻度淡出，让「抬了多少」一眼读得出。
+  for (const db of EQ_CURVE_GRID_DB) {
+    const y = Math.round(yAt(db)) + .5;
+    ctx.strokeStyle = db === 0 ? line : plyFxRgba(line, .55);
+    ctx.beginPath(); ctx.moveTo(pad, y); ctx.lineTo(w - pad, y); ctx.stroke();
+    if (db === 0) continue;
+    ctx.fillStyle = faint;
+    ctx.textAlign = "left";
+    ctx.fillText((db > 0 ? "+" : "") + db, pad, y);
+  }
+  // 频率刻度只标整数档，16 根杆下方已经有很密的标签。
+  ctx.textAlign = "center";
+  for (const f of [25, 100, 400, 1000, 4000, 10000, 20000]) {
+    const x = Math.round(eqCurveX(f, w)) + .5;
+    if (x < 6 || x > w - 6) continue;
+    ctx.strokeStyle = plyFxRgba(line, .45);
+    ctx.beginPath(); ctx.moveTo(x, top); ctx.lineTo(x, bottom); ctx.stroke();
+    ctx.fillStyle = faint;
+    ctx.fillText(f >= 1000 ? f / 1000 + "k" : String(f), x, h - 7);
+  }
+  ctx.beginPath();
+  for (let p = 0; p < curve.length; p++) {
+    const x = eqCurveX(Math.exp(EQ_CURVE_LOG_LO + EQ_CURVE_LOG_SPAN * p / (curve.length - 1)), w);
+    const y = yAt(curve[p]);
+    if (p === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  }
+  const flat = curve.every(db => Math.abs(db) < 0.05);
+  ctx.strokeStyle = flat ? plyFxRgba(muted, .8) : amber;
+  ctx.lineWidth = flat ? 1.5 : 2;
+  ctx.stroke();
+  if (!flat) {
+    // 填充只做体量提示：闭合到 0 dB 线，boost 与 cut 一眼分得开。
+    ctx.lineTo(w, yAt(0)); ctx.lineTo(0, yAt(0)); ctx.closePath();
+    ctx.fillStyle = plyFxRgba(amber, .1);
+    ctx.fill();
+  }
+  // 杆位圆点：把对数轴上的曲线和下方等分的 16 根杆对上。
+  const cfg = PLY.eq.cfg;
+  for (let i = 0; i < EQ_HZ.length; i++) {
+    const g = Number(cfg.bands && cfg.bands[i]) || 0;
+    const x = eqCurveX(EQ_HZ[i], w);
+    if (x < 2 || x > w - 2) continue;
+    ctx.beginPath();
+    ctx.arc(x, yAt(g), Math.abs(g) > 0.05 ? 3 : 1.8, 0, Math.PI * 2);
+    ctx.fillStyle = Math.abs(g) > 0.05 ? amber : plyFxRgba(faint, .8);
+    ctx.fill();
+  }
+}
+// 对数轴上离点击频率最近的频段，命中测试与绘制共用 EQ_HZ 一处来源。
+function eqNearestBand(hz) {
+  let best = 0, dist = Infinity;
+  for (let i = 0; i < EQ_HZ.length; i++) {
+    const d = Math.abs(Math.log(EQ_HZ[i] / hz));
+    if (d < dist) { dist = d; best = i; }
+  }
+  return best;
+}
+// 点击曲线跳到最近的频段：只焦点并选中，不擅自改增益。
+function eqCurveJump(ev) {
+  const cv = $("#ply-eq-curve"); if (!cv || !PLY.eq) return -1;
+  let rect = null;
+  try { rect = cv.getBoundingClientRect(); } catch (e) {}
+  const w = Number(rect && rect.width) || 0;
+  if (!w) return -1;
+  const x = Number(ev && (ev.clientX !== undefined ? ev.clientX - Number(rect.left || 0) : ev.offsetX));
+  if (!Number.isFinite(x)) return -1;
+  const i = eqNearestBand(eqCurveHz(Math.max(0, Math.min(w, x)), w));
+  const input = $(`#ply-eq [data-band="${i}"]`);
+  if (input && typeof input.focus === "function") input.focus();
+  return i;
+}
+// 双击杆归零：拖过头想撤回单段时，不必再把滑杆精准推回 0.0。
+function eqBandResetAt(target) {
+  const band = target && target.closest ? target.closest(".eq-band") : null;
+  if (!band || !PLY.eq || !eqCanManage()) return false;
+  const input = band.querySelector("input");
+  const i = Number(input && input.dataset.band);
+  if (!input || !Number.isInteger(i) || !PLY.eq.cfg.bands[i]) return false;
+  eqSetBand(i, 0, input);
+  return true;
+}
+// 双击落在滑杆、数值标签或频点标签上都算归零该段；只读会话交给 eqBandResetAt 兜。
+function onEqBandDoubleClick(e) {
+  if (!e || !e.target || !e.target.closest) return;
+  if (e.target.closest("#ply-eq") && eqBandResetAt(e.target)) e.preventDefault();
+}
+function eqSetBand(i, gain, input) {
+  if (!PLY.eq || !Number.isInteger(i) || i < 0 || i >= EQ_HZ.length) return;
+  PLY.eq.cfg.bands[i] = gain;
+  PLY.eq.cfg.preset = "custom";
+  if (input) input.value = String(gain);
+  const lab = $(`#ply-eq-band-${i}`); if (lab) lab.textContent = appFixed(gain, 1);
+  const sel = $('#ply-eq [data-change="ply-eq-preset"]'); if (sel) sel.value = "custom";
+  paintEqCurve();
+  eqScheduleSave();
+}
 function eqPanelHtml() {
   const eq = PLY.eq; if (!eq) return empty("refresh", appT("m865"), "", true);
   const cfg = eq.cfg;
@@ -5955,7 +6152,7 @@ function eqPanelHtml() {
   const lock = manage ? "" : " disabled";
   const presetOpts = eq.presets.map(p => `<option value="${esc(p.id)}" ${cfg.preset === p.id ? "selected" : ""}>${esc(eqPresetName(p))}</option>`).join("") +
     `<option value="custom" ${cfg.preset === "custom" ? "selected" : ""}>${appH("eqCustom")}</option>`;
-  const bands = EQ_FREQ.map((freq, i) => { const g = Number(cfg.bands?.[i]) || 0; return `<label class="eq-band"><input type="range" min="-12" max="12" step="0.5" value="${g}" data-change="ply-eq-band" data-band="${i}" aria-label="${esc(freq)} Hz"${lock}><span class="eq-band-val mono" id="ply-eq-band-${i}">${appFixed(g, 1)}</span><span class="eq-band-freq mono">${esc(freq)}</span></label>`; }).join("");
+  const bands = EQ_FREQ.map((freq, i) => { const g = Number(cfg.bands?.[i]) || 0; return `<label class="eq-band"><span class="eq-band-slot"><input type="range" min="-12" max="12" step="0.5" value="${g}" data-change="ply-eq-band" data-band="${i}" aria-label="${esc(freq)} Hz"${lock}></span><span class="eq-band-val mono" id="ply-eq-band-${i}">${appFixed(g, 1)}</span><span class="eq-band-freq mono">${esc(freq)}</span></label>`; }).join("");
   const peqRows = (cfg.peq || []).map((b, i) => `<div class="peq-row">
     <select class="inp xs" data-change="ply-peq-type" data-index="${i}" aria-label="${appH("eqPeqType")}"${lock}>${["peaking", "lowshelf", "highshelf"].map(t => `<option value="${t}" ${b.type === t ? "selected" : ""}>${appH(t === "peaking" ? "eqPeaking" : t === "lowshelf" ? "eqLowShelf" : "eqHighShelf")}</option>`).join("")}</select>
     <label class="peq-f"><span class="mono">${appH("eqFreq")}</span><input class="inp xs" type="number" min="20" max="20000" step="1" value="${Math.round(b.freq)}" data-change="ply-peq-freq" data-index="${i}"${lock}></label>
@@ -5975,13 +6172,13 @@ function eqPanelHtml() {
       ${peq ? "" : `<label class="field"><span>${appH("eqPreset")}</span><select class="inp" data-change="ply-eq-preset" aria-label="${appH("eqPreset")}"${lock}>${presetOpts}</select></label>`}
       <label class="field eq-preamp"><span>${appH("eqPreamp")} <span id="ply-eq-preamp-val" class="mono">${appFixed(cfg.preamp, 1)}</span> dB</span><input type="range" min="-12" max="6" step="0.5" value="${cfg.preamp}" data-change="ply-eq-preamp" aria-label="${appH("eqPreamp")}"${lock}></label>
     </div>
-    ${peq ? `<div class="peq-list">${peqRows || `<div class="f-hint">${appH("eqPeqEmpty")}</div>`}</div><button class="btn xs ghost mt8" data-act="ply-peq-add"${lock}>${icon("plus", 12)} ${appH("eqPeqAdd")}</button>` : `<div class="eq-bands">${bands}</div>`}
+    ${peq ? `<div class="peq-list">${peqRows || `<div class="f-hint">${appH("eqPeqEmpty")}</div>`}</div><button class="btn xs ghost mt8" data-act="ply-peq-add"${lock}>${icon("plus", 12)} ${appH("eqPeqAdd")}</button>` : `${eqCurveHtml()}<div class="eq-bands">${bands}</div>`}
     ${manage ? `<div class="eq-preset-foot"><label class="field"><span>${appH("eqPresetName")}</span><input class="inp" id="ply-eq-preset-name" maxlength="40" placeholder="${appH("eqPresetPlaceholder")}"></label><button class="btn xs ghost" data-act="ply-eq-preset-save">${appH("eqPresetSave")}</button></div>${savedRows ? `<div class="eq-preset-list"><div class="sec-title">${appH("eqPresetSaved")}</div>${savedRows}</div>` : ""}` : ""}`;
 }
 function paintPlayerEQ() {
   const el = $("#ply-eq"); if (!el) return;
   if (!PLY.eqOpen) { el.classList.add("hidden"); el.innerHTML = ""; }
-  else { el.classList.remove("hidden"); el.innerHTML = eqPanelHtml(); }
+  else { el.classList.remove("hidden"); el.innerHTML = eqPanelHtml(); paintEqCurve(); }
   paintEqToggle();
 }
 // The console button opens and collapses the EQ panel; its lit state always
@@ -6075,6 +6272,8 @@ function eqSyncControls() {
   const pre = $('#ply-eq [data-change="ply-eq-preamp"]'); if (pre && document.activeElement !== pre) pre.value = String(eq.cfg.preamp);
   const pv = $("#ply-eq-preamp-val"); if (pv) pv.textContent = appFixed(eq.cfg.preamp, 1);
   const sel = $('#ply-eq [data-change="ply-eq-preset"]'); if (sel) sel.value = eq.cfg.preset;
+  // 预设是一次性换整条链，滑杆逐个同步完再重画总曲线。
+  paintEqCurve();
 }
 function plyTag(label, value, attrs = "") {
   const body = `<span>${esc(label)}</span><b>${esc(value)}</b>`;
@@ -7391,6 +7590,7 @@ Object.assign(ACT, {
     paintPlayerEQ(); eqScheduleSave();
   },
   "ply-eq-preset-save": () => eqPresetSave(),
+  "ply-eq-curve": (ds, el, ev) => eqCurveJump(ev),
   "ply-eq-preset-del": ds => eqPresetDelete(ds.id),
   "ply-peq-del": ds => {
     if (!PLY.eq) return;
@@ -7424,12 +7624,8 @@ Object.assign(CHG, {
   },
   "ply-eq-band": el => {
     if (!PLY.eq) return;
-    const i = Number(el.dataset.band);
-    PLY.eq.cfg.bands[i] = Number(el.value);
-    PLY.eq.cfg.preset = "custom";
-    const lab = $(`#ply-eq-band-${i}`); if (lab) lab.textContent = appFixed(Number(el.value), 1);
-    const sel = $('#ply-eq [data-change="ply-eq-preset"]'); if (sel) sel.value = "custom";
-    eqScheduleSave();
+    // 数值标签、预设下拉、总曲线都归 eqSetBand 一处，双击归零走同一条路。
+    eqSetBand(Number(el.dataset.band), Number(el.value), el);
   },
   "ply-eq-preamp": el => {
     if (!PLY.eq) return;
@@ -7437,6 +7633,7 @@ Object.assign(CHG, {
     PLY.eq.cfg.preset = "custom";
     const pv = $("#ply-eq-preamp-val"); if (pv) pv.textContent = appFixed(Number(el.value), 1);
     const sel = $('#ply-eq [data-change="ply-eq-preset"]'); if (sel) sel.value = "custom";
+    paintEqCurve();
     eqScheduleSave();
   }
 });
@@ -7504,6 +7701,7 @@ function boot() {
   renderSidebarNav();
   document.addEventListener("click", onClick);
   document.addEventListener("dblclick", onQueueDoubleClick);
+  document.addEventListener("dblclick", onEqBandDoubleClick);
   document.addEventListener("click", e => {
     const wrap = $("#pb-mode");
     if (wrap && wrap.open && !wrap.contains(e.target)) wrap.open = false;
@@ -7527,6 +7725,10 @@ function boot() {
   document.addEventListener("focusout", e => {
     if (e.target.matches("#pb-seek, #pb-volume")) { PB.dragging = PB.volDrag = false; PB.seekContext = null; }
   });
+  // 总响应曲线按像素画，视口或侧栏收起改了宽度就要重画；面板没开时直接跳过。
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    window.addEventListener("resize", () => { if (PLY.eqOpen && PLY.eq) paintEqCurve(); });
+  }
   initPlayerBar();
   setView("overview");
   bootstrapExperience();

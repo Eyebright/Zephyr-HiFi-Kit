@@ -632,9 +632,20 @@ img.cover.big { object-fit: cover; background: none; }
 .ply-eq { position: absolute; left: 0; right: 0; bottom: calc(100% + 10px); z-index: 30; max-height: min(70vh, 620px); overflow-y: auto; padding: 12px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); box-shadow: 0 18px 48px rgba(var(--black-rgb),.55); }
 .eq-row { display: flex; gap: 14px; flex-wrap: wrap; align-items: flex-end; margin-top: 8px; }
 .eq-row .field { flex: 1 1 160px; margin: 0; }
+.eq-curve-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-top: 12px; font-size: 11px; }
+.eq-curve-wrap { margin-top: 3px; border: 1px solid var(--line); border-radius: var(--r-sm); background: rgba(var(--deep-rgb),.35); overflow: hidden; }
+.eq-curve { display: block; width: 100%; height: 128px; cursor: crosshair; }
 .eq-bands { display: grid; grid-template-columns: repeat(16, minmax(0, 1fr)); gap: 6px; margin-top: 12px; }
 .eq-band { display: flex; flex-direction: column; align-items: center; gap: 4px; }
-.eq-band input[type="range"] { writing-mode: vertical-lr; direction: rtl; width: 22px; height: 110px; accent-color: var(--amber); cursor: pointer; }
+/* 竖杆用几何旋转而不是 writing-mode: vertical-lr。WebKit 对 vertical-lr + direction: rtl
+   的轴向解释和 Blink 不一致（同一份 CSS 一边上=boost、一边上=cut），而 rotate(-90deg)
+   把「上=+12」钉成几何事实，任何引擎都一样。槽位固定 22x110，旋转后的滑杆居中填满。 */
+.eq-band-slot { position: relative; width: 22px; height: 110px; flex: none; }
+.eq-band-slot input[type="range"] {
+  position: absolute; top: 50%; left: 50%; width: 110px; height: 22px; margin: 0;
+  transform: translate(-50%, -50%) rotate(-90deg);
+  accent-color: var(--amber); cursor: pointer; touch-action: none;
+}
 .eq-band-val { font-size: 11px; color: var(--text); }
 .eq-band-freq { font-size: 10px; color: var(--muted); }
 .peq-list { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
@@ -688,8 +699,12 @@ img.cover.big { object-fit: cover; background: none; }
 .ply-seek input[type="range"] { min-width: 0; width: 100%; }
 .ply-controls { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
 .ply-aux { margin-left: 0; flex-wrap: wrap; justify-content: flex-end; }
-.eq-bands { grid-template-columns: repeat(8, minmax(0, 1fr)); }
-.eq-band input[type="range"] { height: 80px; }
+.eq-bands { display: flex; gap: 4px; overflow-x: auto; padding-bottom: 4px; }
+.eq-band { flex: 0 0 40px; }
+.eq-curve { height: 104px; }
+/* 窄屏不再折成两行八列：16 根杆排不下时横向滚动比错行更好读，槽位加宽到拇指尺寸。 */
+.eq-band-slot { width: 40px; height: 96px; }
+.eq-band-slot input[type="range"] { width: 96px; height: 40px; }
 .pb-vol-menu { min-width: 170px; }
 }
 @media (max-width: 400px) {
