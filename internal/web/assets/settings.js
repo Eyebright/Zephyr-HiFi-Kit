@@ -803,9 +803,10 @@ function settingsPaintScanProg(id, p) {
 }
 // Automatic incremental scanning is configured per music source: this row is the only
 // entry point. The bounds mirror library.MinAutoScanMinutes/MaxAutoScanMinutes; the
-// startup configuration still supplies the default interval and a server-wide kill
+// startup configuration still supplies the default interval (two hours, matching
+// library.defaultAutoScanInterval and HIFIHUB_AUTO_SCAN_INTERVAL) and a server-wide kill
 // switch, but the page has no global control any more.
-const AUTO_SCAN_MIN = 1, AUTO_SCAN_MAX = 43200, AUTO_SCAN_DEFAULT_MINUTES = 30;
+const AUTO_SCAN_MIN = 1, AUTO_SCAN_MAX = 43200, AUTO_SCAN_DEFAULT_MINUTES = 120;
 const AUTO_SCAN_TOASTS = {
   off: "该音乐源已退出自动扫描，手动更新扫描不受影响。",
   on: "该音乐源已启用自动扫描，会按这里的间隔补扫增量。"

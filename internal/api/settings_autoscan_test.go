@@ -100,7 +100,7 @@ func TestSettingsAutoScanWriteIsRetired(t *testing.T) {
 		}
 	}
 	// An administrator session cannot be spent on a verb the endpoint no longer has.
-	assertAutoScanResponse(t, autoscanTestCall(a, "GET", "", cookie), true, 30, "config")
+	assertAutoScanResponse(t, autoscanTestCall(a, "GET", "", cookie), true, 120, "config")
 }
 
 // TestSettingsAutoScanReadsLegacyRow shows the compatibility read: whatever the old card
@@ -109,7 +109,7 @@ func TestSettingsAutoScanReadsLegacyRow(t *testing.T) {
 	a, st := autoscanTestAPI(t, true)
 	cookie := adminTestSetup(t, a)
 	// Nothing stored yet: the environment default is what the read reports.
-	assertAutoScanResponse(t, autoscanTestCall(a, "GET", "", cookie), true, 30, "config")
+	assertAutoScanResponse(t, autoscanTestCall(a, "GET", "", cookie), true, 120, "config")
 	storeLegacyAutoScan(t, st, `{"enabled":false,"interval_minutes":12}`)
 	assertAutoScanResponse(t, autoscanTestCall(a, "GET", "", cookie), false, 12, "settings")
 	// The scheduler measures each source against the startup configuration only, so a
@@ -160,7 +160,7 @@ func TestSettingsAutoScanReadGuards(t *testing.T) {
 			if w.Code != tc.want || w.Header().Get("Cache-Control") != "no-store" {
 				t.Fatalf("autoscan guard %s: %d %s", tc.name, w.Code, w.Body.String())
 			}
-			assertAutoScanResponse(t, autoscanTestCall(a, "GET", "", cookie), true, 30, "config")
+			assertAutoScanResponse(t, autoscanTestCall(a, "GET", "", cookie), true, 120, "config")
 		})
 	}
 	// A real same-origin HTTPS request from the LAN is allowed.
@@ -170,7 +170,7 @@ func TestSettingsAutoScanReadGuards(t *testing.T) {
 	r.Header.Set("Origin", "https://music.example")
 	w := httptest.NewRecorder()
 	a.Handler().ServeHTTP(w, r)
-	assertAutoScanResponse(t, w, true, 30, "config")
+	assertAutoScanResponse(t, w, true, 120, "config")
 	a.admin.now = func() time.Time { return time.Now().Add(settingsSessionTTL + time.Minute) }
 	assertAutoScanFailure(t, autoscanTestCall(a, "GET", "", cookie), http.StatusUnauthorized, "settings_login_required")
 }

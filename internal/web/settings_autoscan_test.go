@@ -183,7 +183,7 @@ func TestSettingsAutoScanIsTranslatedAndWired(t *testing.T) {
 	// arrives as a parameter rather than being closed over, so a rewrite that quietly
 	// drops the guard still fails here.
 	for _, wiring := range []string{
-		`AUTO_SCAN_MIN = 1, AUTO_SCAN_MAX = 43200, AUTO_SCAN_DEFAULT_MINUTES = 30`,
+		`AUTO_SCAN_MIN = 1, AUTO_SCAN_MAX = 43200, AUTO_SCAN_DEFAULT_MINUTES = 120`,
 		`current => settingsRefreshFolders(current)`,
 	} {
 		if !strings.Contains(code, wiring) {
@@ -248,4 +248,56 @@ func TestSettingsSourceScanRowIsWired(t *testing.T) {
 			t.Errorf("settings.css has no rule for the per-source scan row: %s", rule)
 		}
 	}
+}
+
+// TestAutoScanDefaultIntervalAgreesAcrossLayers pins the shipped fallback of two
+// hours everywhere it is restated: the library scheduler constant, the environment
+// default in config, the number the settings row interpolates into the "默认为
+// {default} 分钟" hint in all three languages, and the two places INSTALL.md states
+// it. A copy that drifts silently reschedules every source that left its interval
+// unset, which is exactly the case no per-source row can reveal.
+func TestAutoScanDefaultIntervalAgreesAcrossLayers(t *testing.T) {
+	library := readRepoFile(t, "../library/autoscan.go")
+	config := readRepoFile(t, "../config/config.go")
+	settings := readAsset(t, "settings.js")
+	install := readRepoFile(t, "../../INSTALL.md")
+	if !strings.Contains(library, "defaultAutoScanInterval = 120 * time.Minute") {
+		t.Errorf("library default scan interval is no longer two hours: %s", firstLine(library, "defaultAutoScanInterval ="))
+	}
+	if !strings.Contains(config, `envDuration("HIFIHUB_AUTO_SCAN_INTERVAL", 120*time.Minute)`) {
+		t.Errorf("config default for HIFIHUB_AUTO_SCAN_INTERVAL is no longer two hours: %s", firstLine(config, "HIFIHUB_AUTO_SCAN_INTERVAL"))
+	}
+	if !strings.Contains(settings, "AUTO_SCAN_DEFAULT_MINUTES = 120") {
+		t.Errorf("settings.js shows a default other than 120 minutes: %s", firstLine(settings, "AUTO_SCAN_DEFAULT_MINUTES"))
+	}
+	if !strings.Contains(install, "| `HIFIHUB_AUTO_SCAN_INTERVAL` | `120m` |") {
+		t.Errorf("INSTALL.md still documents a different environment default: %s", firstLine(install, "HIFIHUB_AUTO_SCAN_INTERVAL"))
+	}
+	for _, stale := range []string{"默认的 30 分钟", "`30m`"} {
+		if strings.Contains(install, stale) {
+			t.Errorf("INSTALL.md still says %q", stale)
+		}
+	}
+}
+
+// readRepoFile loads a file outside the assets directory, normalising the CRLF
+// checkout the Windows worktrees carry so the same pattern works everywhere.
+func readRepoFile(t *testing.T, rel string) string {
+	t.Helper()
+	src, err := os.ReadFile(rel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.ReplaceAll(string(src), "\r\n", "\n")
+}
+
+// firstLine reports the line a pattern was expected on, so a failure names the copy
+// that drifted instead of only saying a substring is missing.
+func firstLine(src, needle string) string {
+	for _, line := range strings.Split(src, "\n") {
+		if strings.Contains(line, needle) {
+			return strings.TrimSpace(line)
+		}
+	}
+	return "no line containing " + needle
 }

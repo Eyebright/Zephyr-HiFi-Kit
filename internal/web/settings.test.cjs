@@ -766,7 +766,7 @@ test("per-source scan controls appear only once the console is unlocked", () => 
 
 // The two stored columns are the whole state: a retired -1, a value the console could
 // not have written, or a source that predates them all read as scheduled, and the 0
-// interval shows the 30 minutes it stands for rather than an empty field.
+// interval shows the 120 minutes it stands for rather than an empty field.
 test("the scan row reads the stored columns as two states", () => {
   const h = harness(); h.open("folders");
   h.run(`SETTINGS.session={authenticated:true};SETTINGS.mounts=[
@@ -782,7 +782,7 @@ test("the scan row reads the stored columns as two states", () => {
   const value = id => html.split('id="settings-scan-' + id + '-interval"')[1].slice(0, 400).match(/ value="([^"]*)"/)[1];
   assert.deepEqual([on("legacy"), on("never"), on("own"), on("broken"), on("fresh")], [true, false, true, true, true]);
   assert.deepEqual([shown("legacy"), shown("never"), shown("own"), shown("broken"), shown("fresh")], [true, false, true, true, true]);
-  assert.deepEqual([value("legacy"), value("never"), value("own"), value("broken"), value("fresh")], ["30", "15", "45", "30", "30"]);
+  assert.deepEqual([value("legacy"), value("never"), value("own"), value("broken"), value("fresh")], ["120", "15", "45", "120", "120"]);
 });
 
 // Omitting the fields would mean "keep the stored value", so every save states both
@@ -949,16 +949,16 @@ test("a new source reads as scheduled on the default interval and saves it expli
   ];settingsPaintSources();toast=()=>{}`);
   const html = h.elements.get("#settings-sources").innerHTML;
   assert.match(html.split('id="settings-scan-new-enabled"')[1].split(">")[0], /checked/);
-  assert.match(html.split('id="settings-scan-new-interval"')[1].slice(0, 400), / value="30"/);
+  assert.match(html.split('id="settings-scan-new-interval"')[1].slice(0, 400), / value="120"/);
   const bodies = [];
   h.fetchHandler = (route, opts) => {
     bodies.push(JSON.parse(opts.body));
-    return response({ id: 'new', kind: 'local', target: 'D:/new', share: 'new', status: 'mounted', auto_scan: 1, scan_interval_min: 30 });
+    return response({ id: 'new', kind: 'local', target: 'D:/new', share: 'new', status: 'mounted', auto_scan: 1, scan_interval_min: 120 });
   };
   h.elements.set("#settings-scan-new-enabled", { checked: true });
-  h.elements.set("#settings-scan-new-interval", { value: "30" });
+  h.elements.set("#settings-scan-new-interval", { value: "120" });
   await h.run("settingsSaveMountScan('new')");
-  assert.deepEqual(bodies, [{ kind: "local", path: "D:/new", share: "new", text_encoding: "auto", auto_scan: 1, scan_interval_min: 30 }]);
+  assert.deepEqual(bodies, [{ kind: "local", path: "D:/new", share: "new", text_encoding: "auto", auto_scan: 1, scan_interval_min: 120 }]);
 });
 
 // The global card is gone, so nothing on the page may reference it: no markup, no state,
