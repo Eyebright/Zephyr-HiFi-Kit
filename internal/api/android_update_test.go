@@ -15,7 +15,7 @@ func writeAndroidUpdateFixture(t *testing.T, dir string, mutate func(*androidUpd
 	m := androidUpdateManifest{
 		PackageName:       androidPackageName,
 		VersionName:       "0.85.2",
-		VersionCode:       8502,
+		VersionCode:       85002,
 		APKName:           "Zephyr-HiFi-Kit-terminal-0.85.2.apk",
 		Size:              4,
 		SHA256:            strings.Repeat("a", 64),
@@ -57,7 +57,7 @@ func TestAndroidUpdateMetadataAndDownload(t *testing.T) {
 	if err := json.NewDecoder(resp.Body).Decode(&metadata); err != nil {
 		t.Fatal(err)
 	}
-	if metadata.VersionName != "0.85.2" || metadata.VersionCode != 8502 || metadata.DownloadURL == "" {
+	if metadata.VersionName != "0.85.2" || metadata.VersionCode != 85002 || metadata.DownloadURL == "" {
 		t.Fatalf("unexpected metadata: %+v", metadata)
 	}
 	if strings.Contains(metadata.DownloadURL, "://") || !strings.HasPrefix(metadata.DownloadURL, "/api/v1/android/update/apk/") {
@@ -96,6 +96,16 @@ func TestAndroidUpdateMetadataAndDownload(t *testing.T) {
 	}
 }
 
+// setAndroidVersion rewrites the three manifest fields a version change moves together,
+// so a case can pin one rule instead of re-stating the naming scheme every time.
+func setAndroidVersion(name string, code int64) func(*androidUpdateManifest) {
+	return func(m *androidUpdateManifest) {
+		m.VersionName = name
+		m.VersionCode = code
+		m.APKName = "Zephyr-HiFi-Kit-terminal-" + name + ".apk"
+	}
+}
+
 func TestAndroidUpdateUnavailableAndRejected(t *testing.T) {
 	base, root, dir := setupFull(t, "dev")
 	dist := filepath.Join(dir, "dist")
@@ -113,6 +123,11 @@ func TestAndroidUpdateUnavailableAndRejected(t *testing.T) {
 		mutate func(*androidUpdateManifest)
 	}{
 		{"version code", func(m *androidUpdateManifest) { m.VersionCode++ }},
+		// The pre-1000-wide arithmetic (0.85.2 -> 8502) must stay rejected: it is the drift that
+		// left every shipped android-update.json below the installed APK's versionCode.
+		{"legacy 100-wide code", func(m *androidUpdateManifest) { m.VersionCode = 8502 }},
+		{"part beyond slot", setAndroidVersion("0.1000.2", 1_000_002)},
+		{"slot-width code", setAndroidVersion("1.2.3", 123)},
 		{"apk name", func(m *androidUpdateManifest) { m.APKName = "other.apk" }},
 		{"digest", func(m *androidUpdateManifest) { m.SHA256 = "bad" }},
 		{"certificate", func(m *androidUpdateManifest) { m.SigningCertSHA256 = "" }},

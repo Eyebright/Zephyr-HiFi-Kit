@@ -142,7 +142,11 @@ func validateAndroidUpdateManifest(m androidUpdateManifest) error {
 			return err
 		}
 	}
-	if major > 99 || minor > 99 || patch > 99 || m.VersionCode != major*1000+minor*100+patch {
+	// The manifest must carry the same number the APK was built with, i.e. one 1000-wide slot
+	// per version part, as releaseVersionCode in android/app/build.gradle.kts does. A different
+	// width makes the package the terminal installs look newer than the manifest advertises, so
+	// the OTA check silently declines to offer it. scripts/versioncode-audit.cjs pins all copies.
+	if major > 999 || minor > 999 || patch > 999 || m.VersionCode != major*1_000_000+minor*1_000+patch {
 		return fmt.Errorf("version code mismatch")
 	}
 	if m.APKName != "Zephyr-HiFi-Kit-terminal-"+m.VersionName+".apk" || !androidAPKNameRE.MatchString(m.APKName) {

@@ -66,6 +66,18 @@ jobs:
       - name: i18n dead-key report (non-blocking)
         run: node scripts/i18n-deadkeys.cjs
 
+      # Android OTA matches the manifest versionCode against the installed package's
+      # longVersionCode, and that arithmetic is written out in four places (gradle builds the
+      # APK, build-android.sh writes android-update.json, AppUpdater.kt checks the offer and
+      # the install, android_update.go validates the manifest the server serves). A drift is
+      # silent and total — terminals simply stop being offered updates — so this gate is
+      # blocking, unlike the i18n report above.
+      - name: Android version-code audit tests
+        run: node --test scripts/versioncode-audit.test.cjs
+
+      - name: Android version-code audit
+        run: node scripts/versioncode-audit.cjs
+
       - name: Server unit tests
         run: go test ./...
 
