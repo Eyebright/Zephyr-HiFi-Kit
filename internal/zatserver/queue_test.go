@@ -821,16 +821,16 @@ func TestQueueModeShuffleMaterialisedCycle(t *testing.T) {
 		t.Fatalf("shuffle not materialised: pos=%d ids=%v order=%v", q.Position, playing, q.ShuffleOrder)
 	}
 
-	// Natural EOF walks the materialised order exactly once, with no immediate
-	// repeat, then wraps back to the starting track. The order never re-rolls.
+	// Natural EOF walks the materialised order once and ends at its tail: no
+	// immediate repeat, no wrap, and the order never re-rolls.
 	start := playing[0]
 	cur := start
 	visited := make([]string, 0, len(playing))
-	for i := 0; i < len(playing); i++ {
+	for i := 0; i+1 < len(playing); i++ {
 		h.srv.autoAdvance(makeDeviceKey(nodeID, "default"), cur)
 		pos, tr, st := queuePosition(t, h, nodeID)
-		want := playing[(indexOf(playing, cur)+1)%len(playing)]
-		if tr != want || pos != (indexOf(playing, cur)+1)%len(playing) {
+		want := playing[i+1]
+		if tr != want || pos != i+1 {
 			t.Fatalf("shuffle step %d: got pos=%d track=%s want %s", i, pos, tr, want)
 		}
 		if tr == cur {
@@ -842,31 +842,38 @@ func TestQueueModeShuffleMaterialisedCycle(t *testing.T) {
 		visited = append(visited, tr)
 		cur = tr
 	}
-	if cur != start {
-		t.Fatalf("shuffle cycle did not return to the start: %s != %s", cur, start)
+	if cur != playing[len(playing)-1] {
+		t.Fatalf("shuffle did not reach its tail: %s != %s", cur, playing[len(playing)-1])
 	}
-	if !equalStrings(visited, append(playing[1:], playing[0])) {
-		t.Fatalf("shuffle cycle order %v != materialised order %v", visited, playing)
+	if !equalStrings(visited, playing[1:]) {
+		t.Fatalf("shuffle played %v, want every unplayed entry %v", visited, playing[1:])
+	}
+	// EOF on the last entry ends playback: the cursor stays on the tail instead of
+	// folding back to the start.
+	h.srv.autoAdvance(makeDeviceKey(nodeID, "default"), cur)
+	if pos, tr, st := queuePosition(t, h, nodeID); pos != len(playing)-1 || tr != cur || !equalStrings(queueIDs(st), playing) {
+		t.Fatalf("shuffle wrapped past the end: pos=%d track=%s", pos, tr)
 	}
 
-	// Manual next/prev follow the same materialised order and wrap.
+	// Manual next/prev still step the same materialised order and wrap, so the
+	// listener at the end of a shuffled queue can start it over by hand.
 	if _, err := h.srv.QueueNext(context.Background(), nodeID); !errors.Is(err, ErrNotConnected) {
 		t.Fatalf("shuffle next: %v", err)
 	}
-	if pos, tr, _ := queuePosition(t, h, nodeID); tr != playing[1] || pos != 1 {
-		t.Fatalf("shuffle manual next: pos=%d track=%s want %s", pos, tr, playing[1])
+	if pos, tr, _ := queuePosition(t, h, nodeID); tr != start || pos != 0 {
+		t.Fatalf("shuffle manual next past the tail: pos=%d track=%s want %s", pos, tr, start)
 	}
 	if _, err := h.srv.QueuePrev(context.Background(), nodeID); !errors.Is(err, ErrNotConnected) {
 		t.Fatalf("shuffle prev: %v", err)
 	}
-	if _, tr, _ := queuePosition(t, h, nodeID); tr != start {
-		t.Fatalf("shuffle manual prev: %s want %s", tr, start)
+	if _, tr, _ := queuePosition(t, h, nodeID); tr != cur {
+		t.Fatalf("shuffle manual prev: %s want %s", tr, cur)
 	}
 	if _, err := h.srv.QueuePrev(context.Background(), nodeID); !errors.Is(err, ErrNotConnected) {
 		t.Fatalf("shuffle prev wrap: %v", err)
 	}
-	if _, tr, _ := queuePosition(t, h, nodeID); tr != playing[len(playing)-1] {
-		t.Fatalf("shuffle manual prev wrap: %s want %s", tr, playing[len(playing)-1])
+	if _, tr, _ := queuePosition(t, h, nodeID); tr != playing[len(playing)-2] {
+		t.Fatalf("shuffle manual prev step: %s want %s", tr, playing[len(playing)-2])
 	}
 
 	// A drag-style reorder while shuffling becomes the playback order as-is:
@@ -896,6 +903,97 @@ func TestQueueModeShuffleMaterialisedCycle(t *testing.T) {
 	}
 	if pos, tr, q := queuePosition(t, h, nodeID); pos != 1 || tr != ids["a"] || q.Mode != QueueModeShuffle || len(q.ShuffleOrder) != 0 {
 		t.Fatalf("shuffle step after trim: pos=%d track=%s %+v", pos, tr, q)
+	}
+}
+
+func TestQueueModeShuffleStopsAtEnd(t *testing.T) {
+	h := setup(t)
+	nodeID, _ := h.register(t, "shuffle-stop", true)
+	devKey := makeDeviceKey(nodeID, "default")
+	ids := h.addTracks(t, "a", "b", "c")
+	list := []string{ids["a"], ids["b"], ids["c"]}
+	ctx := context.Background()
+
+	// A queue that only ever held one track has nothing left to play at EOF.
+	if err := h.srv.SetQueue(nodeID, []string{ids["a"]}, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.srv.SetQueueMode(nodeID, QueueModeShuffle); err != nil {
+		t.Fatal(err)
+	}
+	h.srv.autoAdvance(devKey, ids["a"])
+	if pos, tr, st := queuePosition(t, h, nodeID); pos != 0 || tr != ids["a"] || len(queueIDs(st)) != 1 {
+		t.Fatalf("single-track shuffle wrapped: pos=%d track=%s", pos, tr)
+	}
+
+	// A full queue plays every entry once and then stops on the last one.
+	if err := h.srv.SetQueue(nodeID, list, 0); err != nil {
+		t.Fatal(err)
+	}
+	q, err := h.srv.SetQueueMode(nodeID, QueueModeShuffle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	playing := queueIDs(q)
+	if _, err := h.srv.QueueJump(ctx, nodeID, len(playing)-1); !errors.Is(err, ErrNotConnected) {
+		t.Fatalf("jump to tail: %v", err)
+	}
+	tail := playing[len(playing)-1]
+	if pos, tr, _ := queuePosition(t, h, nodeID); pos != len(playing)-1 || tr != tail {
+		t.Fatalf("jump to tail: pos=%d track=%s want %s", pos, tr, tail)
+	}
+	for i := 0; i < 3; i++ {
+		h.srv.autoAdvance(devKey, tail)
+		if pos, tr, st := queuePosition(t, h, nodeID); pos != len(playing)-1 || tr != tail || !equalStrings(queueIDs(st), playing) {
+			t.Fatalf("EOF past the end of a shuffled queue wrapped: pos=%d track=%s", pos, tr)
+		}
+	}
+	// A late EOF for a track that already played cannot revive the finished queue.
+	h.srv.autoAdvance(devKey, playing[0])
+	if pos, tr, _ := queuePosition(t, h, nodeID); pos != len(playing)-1 || tr != tail {
+		t.Fatalf("stale EOF restarted a finished shuffle: pos=%d track=%s", pos, tr)
+	}
+
+	// Deleting the playing last entry ends the queue too: the cursor stays on the
+	// last remaining row rather than folding back to the first.
+	if _, session, err := h.srv.RemoveQueueItemDevice(ctx, nodeID, len(playing)-1, ""); err != nil {
+		t.Fatal(err)
+	} else if session != "" {
+		t.Fatalf("removing the tail started a successor session: %s", session)
+	}
+	left := append([]string{}, playing[:len(playing)-1]...)
+	if pos, tr, st := queuePosition(t, h, nodeID); pos != len(left)-1 || tr != left[len(left)-1] || !equalStrings(queueIDs(st), left) {
+		t.Fatalf("remove tail cursor: pos=%d track=%s ids=%v want %v on %s", pos, tr, queueIDs(st), left, left[len(left)-1])
+	}
+	// The rows still ahead of the end keep playing in order, so the queue can
+	// still be finished by hand.
+	h.srv.autoAdvance(devKey, left[len(left)-1])
+	if pos, tr, _ := queuePosition(t, h, nodeID); pos != len(left)-1 || tr != left[len(left)-1] {
+		t.Fatalf("EOF after the tail deletion moved the queue: pos=%d track=%s", pos, tr)
+	}
+
+	// Only an explicit loop asks for another pass: switching to loop_all lets the
+	// same finished cursor wrap, and manual next does too.
+	if _, err := h.srv.SetQueueMode(nodeID, QueueModeLoopAll); err != nil {
+		t.Fatal(err)
+	}
+	h.srv.autoAdvance(devKey, left[len(left)-1])
+	if pos, _, _ := queuePosition(t, h, nodeID); pos != 0 {
+		t.Fatalf("loop_all stopped at the end: pos=%d", pos)
+	}
+	if _, err := h.srv.SetQueueMode(nodeID, QueueModeShuffle); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.srv.QueueJump(ctx, nodeID, len(left)-1); !errors.Is(err, ErrNotConnected) {
+		t.Fatalf("jump for manual next: %v", err)
+	}
+	_, _, before := queuePosition(t, h, nodeID)
+	shuffled := queueIDs(before)
+	if _, err := h.srv.QueueNext(ctx, nodeID); !errors.Is(err, ErrNotConnected) {
+		t.Fatalf("manual next at the tail: %v", err)
+	}
+	if pos, tr, _ := queuePosition(t, h, nodeID); pos != 0 || tr != shuffled[0] {
+		t.Fatalf("manual next stopped instead of wrapping: pos=%d track=%s", pos, tr)
 	}
 }
 

@@ -21,8 +21,8 @@ import (
 //
 // Deleting a non-current entry only shifts the cursor when rows before it are
 // removed; playback is untouched. Deleting the current entry follows the same
-// step semantics as natural end-of-track auto-advance: loop_all and the
-// (materialised) shuffle order wrap to the successor, sequence and loop_one
+// step semantics as natural end-of-track auto-advance: loop_all wraps to the
+// successor, while sequence, loop_one and the (materialised) shuffle order
 // advance only when one exists — with no successor left, or once the queue
 // empties, playback stops. The returned state is the stored queue; sessionID is
 // non-empty when a successor started playing.
@@ -88,10 +88,13 @@ func (s *Server) RemoveQueueItemDevice(ctx context.Context, nodeID string, index
 		newPos = pos // the current entry is untouched
 	default: // the current entry was removed: advance like end-of-track would
 		switch mode {
-		case QueueModeLoopAll, QueueModeShuffle:
+		case QueueModeLoopAll:
 			newPos = pos % len(next)
 			startID = next[newPos]
-		default: // sequence, loop_one: forward only, stop at the end
+		default: // sequence, loop_one, shuffle: forward only, stop at the end
+			// Shuffle walks its materialised order the same way and ends with it,
+			// so deleting the last playing entry finishes the queue instead of
+			// jumping back to the first track.
 			if pos < len(next) {
 				startID = next[pos]
 			} else {
