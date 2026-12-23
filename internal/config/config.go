@@ -277,7 +277,10 @@ func Load() Config {
 	c.WebDAVDir = env("HIFIHUB_WEBDAV_DIR", c.DataDir+"/webdav")
 	c.WebDAVConcurrency = envInt("HIFIHUB_WEBDAV_CONCURRENCY", 4)
 	c.LibraryAutoScan = envBool("HIFIHUB_AUTO_SCAN", true)
-	c.LibraryScanInterval = envDuration("HIFIHUB_AUTO_SCAN_INTERVAL", 30*time.Minute)
+	// Unset, blank or unparseable falls back to the same two hours the scheduler
+	// uses; an explicit 0 also reaches the scheduler as 0, which library.AutoScanOptions
+	// normalises to that same default rather than to a busy loop.
+	c.LibraryScanInterval = envDuration("HIFIHUB_AUTO_SCAN_INTERVAL", 120*time.Minute)
 	if v := os.Getenv("HIFIHUB_ALLOWED_ROOTS"); v != "" {
 		for _, r := range strings.Split(v, ",") {
 			if r = strings.TrimSpace(r); r != "" {

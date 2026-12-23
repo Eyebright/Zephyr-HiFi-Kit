@@ -10,8 +10,11 @@ import (
 )
 
 // SpectrumBandCount is the number of log-spaced frequency bands reported to
-// the playback console.
-const SpectrumBandCount = 24
+// the playback console. The console resamples the list onto its waterfall rows,
+// so the count only trades JSON size and FFT bin coverage against vertical
+// resolution: 48 bands over 32 Hz–16 kHz keeps at least one bin per band at the
+// 2048-point window and stops the lowest octaves collapsing into one step.
+const SpectrumBandCount = 48
 
 const (
 	spectrumFFTSize    = 2048

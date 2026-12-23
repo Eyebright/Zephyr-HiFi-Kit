@@ -31,7 +31,7 @@ const (
 	QueueModeSequence = "sequence" // stop at the end of the queue
 	QueueModeLoopAll  = "loop_all" // wrap to the first track after the last
 	QueueModeLoopOne  = "loop_one" // repeat the current track at natural EOF
-	QueueModeShuffle  = "shuffle"  // wrap through the materialised shuffled order
+	QueueModeShuffle  = "shuffle"  // walk the materialised shuffled order once, then stop
 )
 
 // ValidQueueMode reports whether mode is a supported playback mode.
@@ -1009,7 +1009,9 @@ func (s *Server) advanceInflight(deviceKey string) bool {
 }
 
 // autoAdvance runs after a stream ends naturally (EOF): if the finished track
-// is still the queued current entry, apply that device's playback mode.
+// is still the queued current entry, apply that device's playback mode. Only
+// loop_all and loop_one keep playing past the last entry; sequence and shuffle
+// end playback there, so a shuffled queue plays every track exactly once.
 func (s *Server) autoAdvance(deviceKey, finishedTrackID string) {
 	if !s.beginAdvance(deviceKey) {
 		slog.Info("zat queue auto-advance skipped", "device_key", deviceKey, "track", finishedTrackID)
@@ -1045,15 +1047,22 @@ func (s *Server) autoAdvanceClaimed(deviceKey, finishedTrackID string) {
 	case QueueModeLoopAll:
 		next = (pos + 1) % len(ids)
 	case QueueModeShuffle:
-		// Step the materialised order with wraparound, folding a legacy frozen
-		// order into the track list first if one is still stored.
+		// Walk the materialised order once and stop at its tail: "随机" re-rolls
+		// the order, it does not promise an endless cycle. EOF on the last entry
+		// leaves the cursor there and ends playback, exactly like sequence. The
+		// legacy frozen order is still folded in first, but only when the queue
+		// has somewhere left to go, so a finished shuffle row is never rewritten.
+		if pos+1 >= len(ids) {
+			s.qmu.Unlock()
+			return
+		}
 		if row, err = s.materialiseShuffle(deviceKey, row); err != nil {
 			s.qmu.Unlock()
 			return
 		}
 		ids, pos, order = row.IDs, row.Position, row.ShuffleOrder
 		sequence = row.SequenceOrder
-		next = (pos + 1) % len(ids)
+		next = pos + 1
 	default: // sequence: stop at the end
 		if pos+1 >= len(ids) {
 			s.qmu.Unlock()

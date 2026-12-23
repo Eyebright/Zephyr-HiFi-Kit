@@ -404,7 +404,7 @@ func TestAutoScanSourceIntervalTakesEffectWithoutRestart(t *testing.T) {
 	}
 	// Handing the interval back to the startup default (a stored 0) re-arms the fast
 	// cycle, and the file that arrived during the calm window is indexed without a
-	// restart. In production that default is 30 minutes unless the environment changed it.
+	// restart. In production that default is two hours unless the environment changed it.
 	updateMount(AddMountRequest{Kind: "local", AutoScan: autoScanInt(AutoScanOn), ScanIntervalMin: autoScanInt(AutoScanFollowInterval)})
 	if !waitForTrack(t, s, m.ID, "second.wav", 5*time.Second) {
 		t.Fatal("a saved source interval did not reach the running loop")
@@ -565,7 +565,7 @@ func TestAutoScanForResolvesPerSourceSettings(t *testing.T) {
 		{"source interval wins over the startup default", Mount{AutoScan: AutoScanOn, ScanIntervalMin: 5}, on, true, 5 * time.Minute},
 		{"stored zero means the startup default", Mount{AutoScan: AutoScanOn, ScanIntervalMin: AutoScanFollowInterval}, on, true, 30 * time.Minute},
 		{"a stray stored value falls back to the default", Mount{AutoScan: 42, ScanIntervalMin: MaxAutoScanMinutes + 5}, on, true, 30 * time.Minute},
-		{"an unset startup interval still means 30 minutes", Mount{AutoScan: AutoScanOn}, AutoScanOptions{Enabled: true}, true, 30 * time.Minute},
+		{"an unset startup interval still means the two hour default", Mount{AutoScan: AutoScanOn}, AutoScanOptions{Enabled: true}, true, 120 * time.Minute},
 	} {
 		run, interval := autoScanFor(c.mount, c.opts)
 		if run != c.wantRun || interval != c.wantMinute {

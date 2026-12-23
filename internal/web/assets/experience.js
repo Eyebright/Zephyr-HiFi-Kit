@@ -7,7 +7,8 @@ const XP = {
   route: "", navEpoch: 0, initialized: false, media: null,
   languageSeq: 0, languageEditSeq: 0, languageBusy: false, languageLoading: false,
   languageLoaded: false, languageDraft: null, languageDirty: false, languageNotice: "", languageNoticeKind: "info",
-  preferenceNotice: "", preferenceNoticeKind: "info"
+  preferenceNotice: "", preferenceNoticeKind: "info",
+  backdropStyle: "", backdropNotice: "", backdropNoticeKind: "info"
 };
 const EXPERIENCE_STEPS = ["管理员与安全", "添加音乐源", "连接播放终端"];
 // Preserve the exported array interface while resolving labels at render time.
@@ -227,7 +228,7 @@ function experienceButton(action, label, options = {}) {
 }
 function experienceProfileShell() { return settingsHTML`<div id="settings-profile-content">${experienceProfileContent()}</div>`; }
 function experienceProfileContent() {
-  return settingsHTML`<section class="card"><h3>${icon("user", 17)} 怎么称呼你？</h3>${!XP.profile ? settingsNote("正在读取管理员资料…") : settingsHTML`<form data-experience-form="xp-profile-save"><label class="field" for="settings-display-name"><span>管理员姓名 / 称呼（必填）</span><input class="inp" id="settings-display-name" name="display_name" autocomplete="name" maxlength="80" required value="${esc(XP.profile.display_name)}" data-xp-admin data-xp-lock${!settingsAdmin() || XP.busy ? " disabled" : ""}></label>${experienceButton("xp-profile-save", "保存称呼", { primary: true, admin: true })}</form>`}<div id="settings-profile-error" role="status" aria-live="polite"></div>${XP.profile && !XP.profile.onboarding_complete ? experienceButton("xp-resume", "继续使用引导") : ""}${typeof settingsSessionFooter === "function" ? settingsSessionFooter() : ""}</section>${experienceLanguageCard()}`;
+  return settingsHTML`<section class="card"><h3>${icon("user", 17)} 怎么称呼你？</h3>${!XP.profile ? settingsNote("正在读取管理员资料…") : settingsHTML`<form data-experience-form="xp-profile-save"><label class="field" for="settings-display-name"><span>管理员姓名 / 称呼（必填）</span><input class="inp" id="settings-display-name" name="display_name" autocomplete="name" maxlength="80" required value="${esc(XP.profile.display_name)}" data-xp-admin data-xp-lock${!settingsAdmin() || XP.busy ? " disabled" : ""}></label>${experienceButton("xp-profile-save", "保存称呼", { primary: true, admin: true })}</form>`}<div id="settings-profile-error" role="status" aria-live="polite"></div>${XP.profile && !XP.profile.onboarding_complete ? experienceButton("xp-resume", "继续使用引导") : ""}${typeof settingsSessionFooter === "function" ? settingsSessionFooter() : ""}</section>${experienceLanguageCard()}${experienceBackdropCard()}`;
 }
 function experienceLanguageOptions(value, preference = false) {
   const options = preference ? [["server", settingsT("服务端默认")], ["browser", settingsT("跟随浏览器")]] : [];
@@ -238,6 +239,81 @@ function experienceBrowserLanguage(id = "ui-language-preference") {
   const preference = typeof I18n !== "undefined" ? I18n.preference : "server";
   return settingsHTML`<div class="xp-browser-language"><label class="field" for="${id}"><span>此浏览器语言</span><select class="inp" id="${id}" data-change="xp-language-preference">${experienceLanguageOptions(preference, true)}</select></label><div data-xp-language-feedback role="status" aria-live="polite">${XP.preferenceNotice ? settingsNote(XP.preferenceNotice, XP.preferenceNoticeKind) : ""}</div></div>`;
 }
+// Miniature of each backdrop style, drawn in CSS so the picker shows the effect rather
+// than describing it. The bar heights live in the stylesheet: the row is decoration, and
+// a swatch that carried them inline would be layout the guard exists to keep out.
+function experienceBackdropSwatch(style) {
+  if (style === "bars") {
+    return `<span class="xp-fx-swatch xp-fx-swatch-bars" aria-hidden="true">${"<i></i>".repeat(12)}</span>`;
+  }
+  if (style === "curve") {
+    const line = "M1 16 C6 16 7 4 12 5 C17 6 17 15 22 13 C27 11 27 2 32 4 C37 6 38 14 42 12 C44 11 46 9 47 9 L47 21 L1 21 Z";
+    return `<span class="xp-fx-swatch xp-fx-swatch-curve" aria-hidden="true"><svg viewBox="0 0 48 22" preserveAspectRatio="none"><path d="${line}"></path></svg><svg class="xp-fx-mirror" viewBox="0 0 48 22" preserveAspectRatio="none"><path d="${line}"></path></svg></span>`;
+  }
+  return `<span class="xp-fx-swatch xp-fx-swatch-fall" aria-hidden="true"><i></i><i></i><i></i></span>`;
+}
+function experienceBackdropEntry(style) {
+  const list = Array.isArray(XP_BACKDROP) ? XP_BACKDROP : [];
+  return list.find(item => item.style === style) || list[0] || { style: "waterfall", label: "瀑布频谱", desc: "" };
+}
+// The card holds the resolved style the same way it holds the language preference: localStorage
+// is read once per page load, then repainted from state, so a language change or an unrelated
+// re-render never touches storage for the backdrop.
+function experienceBackdropCurrent() {
+  const known = entry => Array.isArray(XP_BACKDROP) && XP_BACKDROP.some(item => item.style === entry);
+  if (known(XP.backdropStyle)) return XP.backdropStyle;
+  XP.backdropStyle = typeof plyFxStyle === "function" ? plyFxStyle() : "waterfall";
+  return known(XP.backdropStyle) ? XP.backdropStyle : "waterfall";
+}
+// One card per style, built from XP_BACKDROP in app.js: the select and the pictures are the
+// same list, so the picker can never offer an effect the canvas cannot draw.
+function experienceBackdropPicker() {
+  const current = experienceBackdropCurrent();
+  const list = Array.isArray(XP_BACKDROP) ? XP_BACKDROP : [];
+  const options = list.map(entry => `<option value="${esc(entry.style)}"${entry.style === current ? " selected" : ""}>${esc(settingsT(entry.label))}</option>`).join("");
+  const choices = list.map(entry => {
+    const on = entry.style === current;
+    return `<button type="button" class="xp-fx-choice${on ? " xp-on" : ""}" data-act="xp-backdrop-choice" data-style="${esc(entry.style)}" aria-pressed="${on}">${experienceBackdropSwatch(entry.style)}<b class="xp-fx-name">${esc(settingsT(entry.label))}</b><span class="xp-fx-note">${esc(settingsT(entry.desc))}</span></button>`;
+  }).join("");
+  return settingsHTML`<div class="xp-backdrop"><label class="field" for="player-backdrop-style"><span>背景效果</span><select class="inp" id="player-backdrop-style" data-change="xp-backdrop-style">${options}</select></label><div class="xp-backdrop-choices">${choices}</div></div>`;
+}
+function experienceBackdropCard() {
+  return settingsHTML`<section class="card settings-backdrop-card"><h3>${icon("wave", 17)} 播放控制台背景</h3><p>选择播放控制台的背景效果，只影响当前浏览器，切换后立即生效。</p>${experienceBackdropPicker()}<div data-xp-backdrop-feedback role="status" aria-live="polite">${XP.backdropNotice ? settingsNote(XP.backdropNotice, XP.backdropNoticeKind) : ""}</div></section>`;
+}
+// One entry point for both controls. An unknown style is refused rather than stored, and
+// a storage failure still applies the effect: the notice says which of the two happened.
+function experienceBackdropChanged(value) {
+  if (typeof plyFxSetStyle !== "function") return false;
+  const out = plyFxSetStyle(value);
+  XP.backdropStyle = out.style;
+  // Notices hold the zh-CN source and are translated on render, the same way the
+  // language preference notice does, so a repaint in another locale keeps them current.
+  if (out.style !== value) {
+    XP.backdropNotice = "未认识该背景效果，已回到瀑布频谱。";
+    XP.backdropNoticeKind = "warn";
+  } else {
+    XP.backdropNotice = out.saved
+      ? "背景效果已应用并保存到此浏览器。"
+      : "浏览器无法保存背景效果偏好，本次切换仍已生效；关闭页面后可能恢复原设置。";
+    XP.backdropNoticeKind = out.saved ? "info" : "warn";
+  }
+  experienceBackdropFeedback();
+  settingsToast(XP.backdropNotice, XP.backdropNoticeKind === "info" ? "ok" : "warn");
+  return true;
+}
+// Repaint keeps the picker on the stored style, and a live console follows the same
+// value: the card is the editor, PLY.fx is the preview.
+function experienceBackdropFeedback() {
+  const styles = typeof PLY_FX_STYLES === "object" ? PLY_FX_STYLES : ["waterfall", "bars", "curve"];
+  const current = experienceBackdropCurrent();
+  for (const select of $$("[data-change='xp-backdrop-style']")) if (styles.includes(current)) select.value = current;
+  for (const btn of $$("[data-act='xp-backdrop-choice']")) {
+    const on = btn.dataset.style === current;
+    if (btn.classList.contains("xp-on") !== on) btn.classList.toggle("xp-on", on);
+    if (btn.getAttribute("aria-pressed") !== String(on)) btn.setAttribute("aria-pressed", String(on));
+  }
+  for (const el of $$("[data-xp-backdrop-feedback]")) el.innerHTML = XP.backdropNotice ? settingsNote(XP.backdropNotice, XP.backdropNoticeKind) : "";
+}
 function experienceLanguageCard() {
   const locale = XP.languageDraft || (typeof I18n !== "undefined" ? I18n.defaultLocale : "zh-CN");
   return settingsHTML`<section class="card settings-language-card" id="settings-language-card"><h3>${icon("globe", 17)} 语言</h3><p>浏览器语言对未登录访客也有效，仅影响此浏览器。服务端默认语言仅管理员可保存。</p>${experienceBrowserLanguage()}<div class="settings-language-server"><label class="field" for="server-default-language"><span>服务端默认语言</span><select class="inp" id="server-default-language" data-change="xp-default-language" data-settings-admin data-settings-task="language"${!settingsAdmin() || XP.languageBusy ? " disabled" : ""}>${experienceLanguageOptions(locale)}</select></label>${settingsButton("xp-language-save", XP.languageBusy ? "正在保存…" : "保存默认语言", { admin: true, task: "language", className: "primary", blocked: XP.languageBusy })}${settingsButton("xp-language-refresh", "重新检查默认语言", { blocked: XP.languageBusy })}</div><div id="settings-language-status" role="status" aria-live="polite">${XP.languageLoading ? settingsNote("正在读取默认语言…") : XP.languageNotice ? settingsNote(XP.languageNotice, XP.languageNoticeKind) : ""}</div></section>`;
@@ -247,6 +323,7 @@ function experienceLanguageFeedback() {
   for (const el of $$("[data-xp-language-feedback]")) el.innerHTML = XP.preferenceNotice ? settingsNote(XP.preferenceNotice, XP.preferenceNoticeKind) : "";
   const status = $("#settings-language-status");
   if (status) status.innerHTML = XP.languageLoading ? settingsNote("正在读取默认语言…") : XP.languageNotice ? settingsNote(XP.languageNotice, XP.languageNoticeKind) : "";
+  experienceBackdropFeedback();
   const select = $("#server-default-language");
   if (select && XP.languageDraft) select.value = XP.languageDraft;
   const save = $("[data-act='xp-language-save']");
@@ -570,12 +647,14 @@ function experienceLanguageChanged() {
 
 Object.assign(CHG, {
   "xp-language-preference": el => experiencePreferenceChanged(el),
+  "xp-backdrop-style": el => experienceBackdropChanged(el.value),
   "xp-default-language": el => {
     if (!settingsAdmin() || XP.languageBusy || !["zh-CN", "zh-TW", "en"].includes(el.value)) return;
     XP.languageDraft = el.value; XP.languageDirty = true; XP.languageEditSeq++; XP.languageNotice = ""; experienceLanguageFeedback();
   }
 });
 Object.assign(ACT, {
+  "xp-backdrop-choice": ds => experienceBackdropChanged(ds.style),
   "xp-language-save": () => experienceSaveLanguage(),
   "xp-language-refresh": () => experienceRefreshLanguage(),
   "xp-library-toggle": () => {

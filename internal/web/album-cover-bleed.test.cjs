@@ -1,11 +1,12 @@
 "use strict";
-// Album art has to reach the edges of its frame on both surfaces that show a grid
-// of albums: the home overview card and the library album list. Two regressions
-// are invisible to markup tests, so the CSS is pinned here instead — art that
-// letterboxes (object-fit: contain) shows the placeholder gradient above and
-// below a non-square scan, and the album tile's own padding insets the image on
-// three sides so it floats inside a frame. The large now-playing art is
-// deliberately left letterboxed: cropping it would cut a wide scan in the player.
+// Album art has to reach the edges of its frame on every surface that shows it: the
+// home overview card, the library album list and the large now-playing art in the
+// playback console. Two regressions are invisible to markup tests, so the CSS is
+// pinned here instead — art that letterboxes (object-fit: contain) shows the
+// placeholder gradient above and below a non-square scan, and the album tile's own
+// padding insets the image on three sides so it floats inside a frame. Cropping is
+// the accepted trade on all three: a sleeve that floats with a gap on two sides reads
+// as a broken layout, while a cropped edge reads as a frame.
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -58,17 +59,22 @@ test("the home overview art crops to fill its frame", () => {
   assert.equal(decl(body, "border-radius"), "inherit", "the crop follows the frame corners");
 });
 
-test("the album list art crops while the large player art keeps its letterbox", () => {
+test("the album list and the large player art both crop to fill their frames", () => {
   const tile = rule(style, "img.cover.lb-art");
   assert.ok(tile, "the album tile art has its own rule");
   assert.equal(decl(tile, "object-fit"), "cover");
   assert.equal(decl(tile, "background"), "none");
   const big = rule(style, "img.cover.big");
   assert.ok(big, "the now-playing art keeps a rule of its own");
-  assert.equal(decl(big, "object-fit"), "contain", "the player console must not crop a wide scan");
-  assert.match(decl(big, "background") || "", /radial-gradient/, "its letterbox still sits on the gradient frame");
+  assert.equal(decl(big, "object-fit"), "cover", "the console fills its frame instead of floating a sleeve inside it");
+  assert.equal(decl(big, "background"), "none", "no gradient shows through once the art covers the box");
   assert.ok(!/img\.cover\.lb-art\s*,\s*img\.cover\.big/.test(style),
-    "the two sizes no longer share one selector: that pairing is what forced contain onto the grid");
+    "the two sizes keep separate rules so each surface is stated on its own terms");
+  // The letterbox only ever applied to art that exists; the no-cover placeholder is a
+  // div and must keep the gradient frame it is drawn from.
+  const base = rule(style, ".cover");
+  assert.match(decl(base, "background") || "", /linear-gradient/, "the placeholder keeps its gradient frame");
+  assert.match(decl(rule(style, ".cover.big"), "border-radius") || "", /--r-md/, "the cropped art keeps the frame corners");
 });
 
 test("the album tile bleeds its cover to the card edges", () => {
@@ -110,5 +116,5 @@ test("the shell cache is bumped for the cover change", () => {
   const sw = fs.readFileSync(path.join(assets, "sw.js"), "utf8");
   const version = /CACHE_VERSION = "v(\d+)"/.exec(sw);
   assert.ok(version, "front-end asset changes must bump the shell cache");
-  assert.ok(Number(version[1]) >= 94, "the full-bleed album art ships in v94 or later");
+  assert.ok(Number(version[1]) >= 98, "the filling player cover ships in v98 or later");
 });

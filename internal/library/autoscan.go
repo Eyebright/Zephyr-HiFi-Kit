@@ -32,7 +32,7 @@ type AutoScanOptions struct {
 }
 
 const (
-	defaultAutoScanInterval = 30 * time.Minute
+	defaultAutoScanInterval = 120 * time.Minute
 	defaultAutoScanDrift    = time.Minute
 	defaultAutoScanStart    = 2 * time.Minute
 )
@@ -101,7 +101,7 @@ const (
 	// AutoScanOn puts this source in the schedule on its own interval.
 	AutoScanOn = 1
 	// AutoScanFollowInterval is the stored scan_interval_min meaning "use the
-	// startup default", which is 30 minutes unless the environment changed it.
+	// startup default", which is two hours unless the environment changed it.
 	AutoScanFollowInterval = 0
 )
 
@@ -304,7 +304,7 @@ func (s *Service) GetAutoScan() (AutoScanState, error) {
 // to an explicit setting of their own, once, at boot. A row that still says -1 takes
 // the value that card was enforcing: on when the legacy global switch was on, off
 // when it was off. An interval the console could never have stored is normalised to
-// 0, which keeps standing for the startup default of 30 minutes, so a source that
+// 0, which keeps standing for the startup default of two hours, so a source that
 // asked for its own rhythm keeps it. The statements are idempotent: after a run no
 // row is left outside {0, 1} or with a half-written interval, so restarting repeats
 // the work only in the sense that it changes nothing.
