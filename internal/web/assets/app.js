@@ -668,7 +668,7 @@ const S = {
   mounts: [], tracks: [], tracksError: false, playlistsError: false, libMount: "", play: {},
   aptApps: [], aptSources: [],
   libTab: "albums", playlists: [], sysOpen: false,
-  upd: { server: null, policy: null, fleet: null, disabled: false, busy: false }
+  upd: { server: null, policy: null, fleet: null, manifest: null, disabled: false, busy: false }
 };
 const NAV = [
   { id: "overview", get name() { return appT("m065"); }, icon: "home" },
@@ -3567,6 +3567,7 @@ async function refreshUpdate() {
       }
       S.upd.disabled = false;
       S.upd.server = status.server;
+      S.upd.manifest = status.manifest || null;
       if (scope === "server") root.style.display = "";
       if (scope === "server") {
         if (!$("#upd-server", root) || $("#upd-policy, #upd-fleet", root)) root.innerHTML = `<div id="upd-server"></div>`;
@@ -3596,7 +3597,7 @@ function paintUpdateServer() {
   const st = S.upd.server;
   if (!st) { el.innerHTML = `<div class="upd-pane-t">${icon("server", 15)} ${appH("m623")}</div>` + empty("refresh", appT("m269"), "", true); return; }
   const busy = st.state === "checking" || st.state === "applying" || st.state === "restarting";
-  const canApply = st.available && !busy;
+  const canApply = st.available && !busy && !st.manual_from;
   let h = `<div class="upd-pane-t">${icon("server", 15)} ${appH("m623")} ${updStateBadge(st)}</div>`;
   h += `<div class="ver-flow">
     <div class="vf-box"><div class="vf-lbl">${appH("m624")}</div><div class="vf-ver">v${esc(st.current || "—")}</div></div>
@@ -3609,17 +3610,40 @@ function paintUpdateServer() {
   else if (st.state === "offline") h += `<div class="banner warn">${icon("wifi", 15)}<span>${esc(I18n.detail(st.detail, "app.m629"))}</span></div>`;
   else if (st.available) h += `<div class="banner ok">${icon("arrowUp", 15)}<span>${appH("m632", { version: st.latest })}${st.auto_apply ? appH("m630") : appH("m631")}</span></div>`;
   else if (st.detail) h += `<div class="hint mb12">${esc(st.detail)}</div>`;
+  const mf = S.upd.manifest;
+  // A rejected manifest is the one state an operator must notice: the instance keeps
+  // running its current version on purpose, and only a person can fix the source.
+  if (mf && mf.trust === "invalid" && mf.error) h += `<div class="banner err">${icon("shield", 15)}<span>${appH("m1042")} ${esc(mf.error)}</span></div>`;
+  else if (mf && mf.trust === "fallback" && mf.error) h += `<div class="banner warn">${icon("wifi", 15)}<span>${appH("m1041")} ${esc(mf.error)}</span></div>`;
+  if (st.manual_from) h += `<div class="banner warn">${icon("alert", 15)}<span>${appH("m1043", { version: st.manual_from })}</span></div>`;
   h += `<div class="kv mb12">` +
-    kvRow(appT("m633"), `<span class="mono upd-feed" title="${esc(st.feed_url || "")}">${esc(st.feed_url || appT("m634"))}</span>`) +
+    kvRow(appT("m633"), `<span class="mono upd-feed" title="${esc((mf && mf.url) || st.feed_url || "")}">${esc((mf && mf.url) || st.feed_url || appT("m634"))}</span>`) +
+    kvRow(appT("m1031"), `<span class="mono">${esc((mf && mf.channel) || st.channel || "stable")}</span>`) +
+    kvRow(appT("m1032"), updTrustBadge(mf)) +
+    (mf && mf.sequence ? kvRow(appT("m1038"), `<span class="mono">${esc(appN(mf.sequence))}</span>`) : "") +
+    (mf && mf.verified_at ? kvRow(appT("m1044"), fmtTime(mf.verified_at) + ` <span class="txt-faint">${ago(mf.verified_at)}</span>`) : "") +
+    (mf && mf.expires_at ? kvRow(appT("m1039"), fmtTime(mf.expires_at)) : "") +
+    (mf && Array.isArray(mf.key_ids) && mf.key_ids.length ? kvRow(appT("m1040"), `<span class="mono txt-faint">${esc(mf.key_ids.join("、"))}</span>`) : "") +
     kvRow(appT("m635"), st.checked_at ? ago(st.checked_at) : appH("m272")) +
     (st.staged_at ? kvRow(appT("m636"), fmtTime(st.staged_at)) : "") +
     `</div>`;
   h += `<label class="switch mb12"><input type="checkbox" id="upd-auto" data-change="upd-auto" ${st.auto_apply ? "checked" : ""} ${busy ? "disabled" : ""}><span class="track"></span><span class="sw-lbl">${appH("m637")}</span></label>`;
   h += `<div class="btn-row">
     <button class="btn cyan sm" data-act="upd-check" ${busy ? "disabled" : ""}>${icon("refresh", 14)} ${appH("m640")}</button>
-    <button class="btn primary sm" data-act="upd-apply" ${canApply ? "" : "disabled"}>${icon("arrowUp", 14)} ${st.available ? appH("m638") + esc(st.latest) : appH("m639")}</button>
+    <button class="btn primary sm" data-act="upd-apply" ${canApply ? "" : "disabled"}>${icon("arrowUp", 14)} ${st.available && !st.manual_from ? appH("m638") + esc(st.latest) : appH("m1045")}</button>
   </div>`;
   el.innerHTML = h;
+}
+// updTrustBadge names the chain an answer came from, because "an update is
+// available" means something different when a signature, a cached document or the
+// legacy unsigned feed produced it.
+function updTrustBadge(mf) {
+  const t = (mf && mf.trust) || "none";
+  if (t === "verified") return badge(appT("m1033"), "ok");
+  if (t === "cached") return badge(appT("m1034"), "ok");
+  if (t === "fallback") return badge(appT("m1035"), "warn");
+  if (t === "invalid") return badge(appT("m1036"), "err");
+  return badge(appT("m1037"), "muted");
 }
 function paintUpdatePolicy(force = false) {
   const el = $("#upd-policy"); if (!el) return;
@@ -3663,7 +3687,7 @@ function paintUpdateFleet() {
   let h = `<div class="upd-stats">
     ${stat("converged", appT("m616"), "green")}${stat("upgrading", appT("m613"), "cyan")}${stat("pending", appT("m617"), "blue")}
     ${stat("waiting_idle", appT("m014"), "amber")}${stat("suspended", appT("m026"), "red")}${stat("unsupported", appT("m618"), "faint")}${stat("offline", appT("m004"), "faint")}
-    <span class="spacer"></span><span class="tag-mono">${appH("m658", { value: rep.target || "—" })}</span>
+    <span class="spacer"></span><span class="tag-mono">${appH("m658", { value: rep.target || "—" })}</span>${rep.target_source === "manifest" ? `<span class="tag-mono">${appH("m1046")}</span>` : ""}${rep.android_channel ? `<span class="tag-mono">${appH("m1047", { version: rep.android_channel })}</span>` : ""}
   </div>`;
   h += meter(appT("m659", { value: (rep.ring || 0) + 1, count: rep.ring_size || 1 }), pct, appT("m660", { value: conv, count: appN(parts.length) }), pct === 100 ? "green" : "cyan");
   const list = nodes.filter(r => { const n = S.nodes.find(x => x.node_id === r.node_id); return hit(n && n.alias, r.node_id, r.current, r.target, r.state, r.detail); });
@@ -3691,6 +3715,12 @@ async function updCheck() {
   try {
     const st = await api("POST", "/update/check");
     S.upd.server = st;
+    // A check is exactly the moment the answer source can change, so read the
+    // manifest status back instead of leaving the badge from an earlier poll.
+    try {
+      const full = await api("GET", "/update/status");
+      S.upd.manifest = (full && full.manifest) || S.upd.manifest;
+    } catch (_) { /* the next poll restores it */ }
     if (st.state === "offline") toast(appT("m666") + (st.detail || appT("m667")), "warn");
     else if (st.available) toast(appT("m668", { version: st.latest }), "ok");
     else toast(appT("m669", { version: st.current }), "info");

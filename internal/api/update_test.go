@@ -89,14 +89,50 @@ func TestUpdateStatusRoute(t *testing.T) {
 		t.Fatalf("status: %d %s", s, b)
 	}
 	var out struct {
-		Server domain.ServerUpdateState `json:"server"`
-		Policy domain.FleetUpdatePolicy `json:"policy"`
+		Server   domain.ServerUpdateState `json:"server"`
+		Policy   domain.FleetUpdatePolicy `json:"policy"`
+		Manifest struct {
+			Kind    string `json:"kind"`
+			Channel string `json:"channel"`
+			URL     string `json:"url"`
+			Trust   string `json:"trust"`
+		} `json:"manifest"`
 	}
 	if err := json.Unmarshal(b, &out); err != nil {
 		t.Fatal(err)
 	}
 	if out.Server.Current != "0.3.0" {
 		t.Fatalf("current=%q", out.Server.Current)
+	}
+	// The console renders the release source straight from this object, so it has to
+	// be present and self-describing even before the first successful sync.
+	if out.Manifest.Kind != "github" || out.Manifest.Trust != "none" {
+		t.Fatalf("manifest=%+v", out.Manifest)
+	}
+}
+
+func TestUpdateStatusReportsManifestSource(t *testing.T) {
+	base, _ := setupUpdate(t, offlineFeed{}, update.Options{
+		Current: "0.3.0", Channel: "beta", ManifestURL: "https://mirror.internal/update/v1/beta.json",
+	})
+	s, b := doJSON(t, "GET", base+"/update/status", nil)
+	if s != 200 {
+		t.Fatalf("status: %d %s", s, b)
+	}
+	var out struct {
+		Manifest struct {
+			Kind    string `json:"kind"`
+			Channel string `json:"channel"`
+			URL     string `json:"url"`
+			Trust   string `json:"trust"`
+		} `json:"manifest"`
+	}
+	if err := json.Unmarshal(b, &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Manifest.Kind != "manifest" || out.Manifest.Channel != "beta" ||
+		out.Manifest.URL != "https://mirror.internal/update/v1/beta.json" || out.Manifest.Trust != "none" {
+		t.Fatalf("manifest=%+v", out.Manifest)
 	}
 }
 

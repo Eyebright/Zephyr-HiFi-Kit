@@ -343,13 +343,15 @@ func TestBackoffSeconds(t *testing.T) {
 	}
 }
 
-// jsonFeedHandler serves a GitHub-shaped release JSON pointing at assetSrv.
-func jsonFeedHandler(tag, assetName, assetURL, digest string) http.HandlerFunc {
+// jsonFeedHandler serves a GitHub-shaped release JSON pointing at assetSrv. The
+// size is published because the fetcher checks declared size against the bytes it
+// actually reads, exactly as it checks the digest.
+func jsonFeedHandler(tag, assetName, assetURL, digest string, size int64) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		gr := map[string]any{
 			"tag_name": tag,
 			"assets": []map[string]any{
-				{"name": assetName, "browser_download_url": assetURL, "digest": digest, "size": 1},
+				{"name": assetName, "browser_download_url": assetURL, "digest": digest, "size": size},
 			},
 		}
 		w.Header().Set("Content-Type", "application/json")
