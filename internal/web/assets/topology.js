@@ -205,13 +205,17 @@ function tpServerMarkup() {
   const live = PB.deviceKey && playbackNodeID(PB.deviceKey) === n.node_id;
   // The host opens the same detail pane as a terminal, so its card carries the node
   // identifier and the selection state; only agent-only chrome stays off it. Its outputs are
-  // the same row list a terminal card uses, folded by default — only while the sound actually
-  // runs through the host do they stay open, because a live output must stay stoppable.
-  const open = live || TOPO.serverOpen;
+  // the same row list a terminal card uses, folded by default and staying folded while the
+  // host carries the sound: four driver rows pushed every terminal below the fold, and the
+  // fold that hides them must not hide the output that can still be stopped — so a collapsed
+  // live host keeps showing that one row, and only that one.
+  const open = TOPO.serverOpen;
+  const only = open || !live ? null : devs.filter(d => tpDeviceKey(n.node_id, d) === PB.deviceKey).slice(0, 1)[0] || null;
   return `<div class="tp-server" data-server="yes" data-state="${tpNodeState(n)}" data-selected="${TOPO.selected === n.node_id ? "yes" : "no"}"${live ? ' data-live="yes"' : ""}>
-    <button type="button" class="tp-node-title" data-act="tp-select" data-id="${esc(n.node_id)}" aria-pressed="${TOPO.selected === n.node_id}">${icon("server", 16)}<span>${esc(n.alias || tpT("layerServer"))}</span>${statusBadge(n.status)}</button>
-    <span class="sub">${esc(tpT("outputsCount", { count: I18n.number(devs.length) }))}</span>${devs.length && !live ? `
-    <button type="button" class="btn ghost xs" data-act="tp-server-devs" aria-expanded="${TOPO.serverOpen}">${esc(tpT(open ? "devsHide" : "devsShow"))}</button>` : ""}${devs.length && open ? `
+    <button type="button" class="tp-node-title" data-act="tp-select" data-id="${esc(n.node_id)}" aria-pressed="${TOPO.selected === n.node_id}">${icon("server", 16)}<span>${esc(tcHostAlias(n) || tpT("layerServer"))}</span>${statusBadge(n.status)}</button>
+    <span class="sub">${esc(tpT("outputsCount", { count: I18n.number(devs.length) }))}</span>${devs.length ? `
+    <button type="button" class="btn ghost xs" data-act="tp-server-devs" aria-expanded="${open}">${esc(tpT(open ? "devsHide" : "devsShow"))}</button>` : ""}${devs.length && only ? `
+    <div class="tp-node-devs">${tpDeviceRows(n, [only])}</div>` : ""}${devs.length && open ? `
     <div class="tp-node-devs"><span class="lbl">${esc(tpT("layerOutputs"))}</span>${tpDeviceRows(n, devs)}</div>` : ""}${devs.length ? "" : `
     <span class="sub">${esc(tpT("devNone"))}</span>`}
   </div>`;
@@ -326,7 +330,7 @@ function tpDetailMarkup() {
   const target = playable.map(d => tpDeviceKey(id, d)).find(key => key === PB.deviceKey) || (playable[0] ? tpDeviceKey(id, playable[0]) : "");
   // The drawer's own tab nav is hidden here, so the panel always shows the overview slice.
   TC.detailTab = "overview";
-  return `<div class="tp-detail-head"><h2>${icon(n.local ? "server" : "speaker", 16)} ${esc(n.alias || shortId(id))}</h2>${statusBadge(n.status)}${!n.local && n.authorized !== undefined ? authBadge(n) : ""}<button type="button" class="btn ghost xs tp-close" data-act="tp-close" aria-label="${esc(tpT("sheetClose"))}">${icon("x", 14)}</button></div>
+  return `<div class="tp-detail-head"><h2>${icon(n.local ? "server" : "speaker", 16)} ${esc(n.local ? tcHostAlias(n) || shortId(id) : n.alias || shortId(id))}</h2>${statusBadge(n.status)}${!n.local && n.authorized !== undefined ? authBadge(n) : ""}<button type="button" class="btn ghost xs tp-close" data-act="tp-close" aria-label="${esc(tpT("sheetClose"))}">${icon("x", 14)}</button></div>
     <div class="tp-detail-acts">
       ${target ? `<button type="button" class="btn primary sm" data-act="tp-cast" data-id="${esc(id)}">${icon("send", 13)} ${esc(tpT("actCast"))}</button>` : ""}
       ${target && n.playing ? `<button type="button" class="btn danger sm" data-act="play-stop" data-id="${esc(target)}">${icon("stop", 13)} ${esc(tpT("actStop"))}</button>` : ""}
@@ -596,7 +600,12 @@ Object.assign(ACT, {
     TOPO.serverOpen = !TOPO.serverOpen;
     try { localStorage.setItem(TP_DEV_KEY, TOPO.serverOpen ? "1" : "0"); } catch (e) { /* private mode keeps it for the session */ }
     const root = tpRoot();
-    if (root) tpSetMarkup(root.querySelector(".tp-map"), tpMapMarkup());
+    if (root) {
+      tpSetMarkup(root.querySelector(".tp-map"), tpMapMarkup());
+      // Opening or closing the output list changes the height of the card, so re-measure
+      // the server-to-terminal links right away instead of leaving them on old geometry.
+      tpScheduleLinks(root);
+    }
   },
   "tp-offline": () => {
     TOPO.offline = !TOPO.offline;

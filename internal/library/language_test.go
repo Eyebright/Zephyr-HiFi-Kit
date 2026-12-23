@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"hifihub/server/internal/store"
 )
@@ -168,5 +169,51 @@ func TestSettingsLanguageStorageErrors(t *testing.T) {
 				t.Fatalf("failed write changed language: %q %v", got, err)
 			}
 		})
+	}
+}
+
+// The web handler's locale callback runs GetSettingsLanguage on every "/" page
+// request. During the SMB incident it read through the single writer
+// connection and queued behind an open scan-commit transaction, stalling every
+// page render. It must answer on the WAL read-only pool beside the writer.
+func TestGetSettingsLanguageReadsBesideOpenWriterTransaction(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "language.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	if st.RDB == st.DB {
+		t.Skip("read-only pool unavailable on this platform")
+	}
+	s := New(st, nil, "", "")
+	if _, err := s.UpdateSettingsLanguage("en"); err != nil {
+		t.Fatal(err)
+	}
+	// Hold the single writer connection in an open write transaction: exactly
+	// the state the server is in while a scan commit is in flight.
+	tx, err := st.DB.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`UPDATE server_state SET value=value WHERE key=?`, settingsLanguageKey); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan string, 1)
+	go func() {
+		got, gerr := s.GetSettingsLanguage()
+		if gerr != nil {
+			done <- "error: " + gerr.Error()
+			return
+		}
+		done <- got
+	}()
+	select {
+	case got := <-done:
+		if got != "en" {
+			t.Fatalf("language read beside the writer: %q", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("GetSettingsLanguage queued behind the writer transaction; every page request's locale callback would stall")
 	}
 }

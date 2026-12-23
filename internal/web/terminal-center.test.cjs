@@ -1292,7 +1292,7 @@ test("terminal detail reads each playable device summary but never a duplicate q
   assert.ok(h.calls.every(c => !c.route.endsWith("/queue")));
   const html = h.run("nodeDrawerBody(TC.detail, [])");
   assert.match(html, /tc-dev-key">hw:1,0<\/td>/); assert.match(html, /tc-dev-key">hw:2,0<\/td>/); assert.match(html, /tc-dev-key">hw:3,0<\/td>/);
-  assert.doesNotMatch(html, /播放队列|node-q-prev/);
+  assert.doesNotMatch(html, /队列|node-q-prev/);
 });
 
 test("late terminal detail response does not reopen or overwrite another drawer", async () => {

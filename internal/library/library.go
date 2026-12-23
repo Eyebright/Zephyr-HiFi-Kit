@@ -225,8 +225,8 @@ type Service struct {
 	// track join, GetTrack/GetMount on the play path — go through reader() so a
 	// whole-library aggregation can no longer park a play request behind the
 	// single write connection. Everything that writes stays on db.
-	rdb    *sql.DB
-	mounts mount.Backend
+	rdb       *sql.DB
+	mounts    mount.Backend
 	mountRoot string
 	art       *coverStore
 	// Remote WebDAV sources: where their credentials are sealed, where their
@@ -238,6 +238,10 @@ type Service struct {
 	webdavConcurrency int
 	boxMu             sync.Mutex
 	credBox           *secretbox.Box
+	// scratchJanitorOnce makes StartScratchJanitor idempotent per Service: the
+	// server wires the sweeper once at boot, so a second call (a test, a future
+	// embedder) cannot start a duplicate janitor over the same scratch dirs.
+	scratchJanitorOnce sync.Once
 	// keepCoverBlob mirrors new art into the legacy covers.data column while an
 	// older database still has it, so a failed offload migration stays revertible.
 	keepCoverBlob bool
@@ -1537,6 +1541,50 @@ func (s *Service) scanChanges(ctx context.Context, id string, full bool) (ScanRe
 		}
 		backfillCovers[i] = resolvedCover{h, c}
 	}
+	// Re-verify the source and run the drift pass BEFORE opening the write
+	// transaction, never inside it. s.db is the single-writer pool
+	// (SetMaxOpenConns(1)): while a transaction holds that connection, every
+	// reader that is not on the read-only pool queues behind it, so a CIFS probe
+	// or tens of thousands of network lstats inside the transaction stall the
+	// whole site for as long as the NAS takes to answer — exactly the incident
+	// this ordering prevents. These checks only read the walk's in-memory state
+	// (rootInfo, seen) and the filesystem; they touch no DB row, so running them
+	// before BeginTx keeps the semantics identical: a failure here means no
+	// transaction is opened at all, which is indistinguishable from the old
+	// rollback path.
+	if m.Kind != "local" {
+		if err := s.mounts.Check(ctx, m.Target); err != nil {
+			return ScanResult{}, err
+		}
+	}
+	finalRoot, err := os.Stat(root)
+	if err != nil {
+		return ScanResult{}, err
+	}
+	if !os.SameFile(rootInfo, finalRoot) {
+		return ScanResult{}, fmt.Errorf("扫描期间源目录发生变化，保留已有索引")
+	}
+	// A file that moved on after the walk read it is recorded as deferred
+	// instead of failing the whole scan: what was already written stays valid for
+	// the state that was observed, the stored mtime/size no longer match on the
+	// next pass, and that pass re-reads it. Acting on the drift here (deleting a
+	// row whose Lstat transiently failed) would turn a stalled NAS into mass index
+	// loss, so removal is left to the next walk. The source directory itself being
+	// replaced above stays fatal: that changes what every stored path points at.
+	for p, before := range seen {
+		if err := ctx.Err(); err != nil {
+			return ScanResult{}, err
+		}
+		after, err := scanLstat(p)
+		if err != nil || !after.Mode().IsRegular() || !os.SameFile(before, after) ||
+			before.Size() != after.Size() || !before.ModTime().Equal(after.ModTime()) {
+			result.Deferred++
+			s.progUpdateFor(id, func(pg *ScanProgress) { pg.Deferred++ })
+		}
+	}
+	// From here to Commit the transaction must contain pure DB statements only:
+	// every filesystem or network call would keep the single writer connection
+	// busy and block the rest of the server for its whole duration.
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return ScanResult{}, err
@@ -1613,42 +1661,20 @@ func (s *Service) scanChanges(ctx context.Context, id string, full bool) (ScanRe
 		}
 	}
 	// Stock tracks written by lossy taggers keep '?'; the fallback only needs
-	// stored paths, so no file is reopened here.
+	// stored paths, so no file is reopened here. repairStoredTags stays inside
+	// the transaction: it is a pure DB rewrite of the rows this scan just
+	// touched, it must see this transaction's uncommitted upserts, and it shares
+	// its tx-based signature with the remote scan path. Being DB-only, it never
+	// waits on the network, so it cannot reproduce the SMB stall.
 	repaired, err := s.repairStoredTags(ctx, tx)
 	if err != nil {
 		return ScanResult{}, err
 	}
 	result.TagsRepaired = repaired
-	if m.Kind != "local" {
-		if err := s.mounts.Check(ctx, m.Target); err != nil {
-			return ScanResult{}, err
-		}
-	}
-	finalRoot, err := os.Stat(root)
-	if err != nil {
-		return ScanResult{}, err
-	}
-	if !os.SameFile(rootInfo, finalRoot) {
-		return ScanResult{}, fmt.Errorf("扫描期间源目录发生变化，保留已有索引")
-	}
-	// A file that moved on after the walk read it is recorded as deferred
-	// instead of failing the whole scan: what was already written stays valid for
-	// the state that was observed, the stored mtime/size no longer match on the
-	// next pass, and that pass re-reads it. Acting on the drift here (deleting a
-	// row whose Lstat transiently failed) would turn a stalled NAS into mass index
-	// loss, so removal is left to the next walk. The source directory itself being
-	// replaced above stays fatal: that changes what every stored path points at.
-	for p, before := range seen {
-		if err := ctx.Err(); err != nil {
-			return ScanResult{}, err
-		}
-		after, err := scanLstat(p)
-		if err != nil || !after.Mode().IsRegular() || !os.SameFile(before, after) ||
-			before.Size() != after.Size() || !before.ModTime().Equal(after.ModTime()) {
-			result.Deferred++
-			s.progUpdateFor(id, func(pg *ScanProgress) { pg.Deferred++ })
-		}
-	}
+	// The source re-check (mounts.Check), the root SameFile verification and the
+	// per-file drift lstat pass all ran before BeginTx on purpose; see the
+	// comment there. The drift counts are already final in result.Deferred, so
+	// the scan_result JSON below still records them exactly as before.
 	if err := rememberTrackIdentities(ctx, tx, id); err != nil {
 		return ScanResult{}, err
 	}

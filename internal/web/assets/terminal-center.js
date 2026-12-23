@@ -886,7 +886,7 @@ function tcTransportBadge(n) {
 function nodeRow(n) {
   const id = n.node_id;
   return `<tr class="${S.sel.has(id) ? "selected" : ""}"><td>${n.local ? icon("server", 14) : `<label class="check"><input type="checkbox" data-change="node-sel" data-id="${esc(id)}" aria-label="${esc(tcT("tcSelectNode", { name: n.alias || id }))}" ${S.sel.has(id) ? "checked" : ""}><span class="box"></span></label>`}</td>
-    <td><button class="tc-name" data-act="node-open" data-id="${esc(id)}">${esc(n.alias || shortId(id))}</button><div class="sub mono">${esc(n.ip || (n.local ? "127.0.0.1" : tcT("tcIPNotReported")))}</div>${n.local ? "" : `<div class="sub">${esc(tcT("tcLastHeartbeat"))} · ${esc(n.last_seen ? tcAgo(n.last_seen) : tcT("notReported"))}</div>`}<div class="sub">${esc([n.distro, n.arch].filter(Boolean).join(" · "))}</div><button class="tc-dev-toggle" data-act="tc-dev-expand" data-id="${esc(id)}" aria-expanded="${TC.expanded.has(id)}">${icon("chevR", 12)} ${esc(tcT("tcPlayDevices"))}${Array.isArray(S.nodeDevs[id]) ? " · " + I18n.number(S.nodeDevs[id].length) : ""}</button></td>
+    <td><button class="tc-name" data-act="node-open" data-id="${esc(id)}">${esc(n.local ? tcHostAlias(n) : n.alias || shortId(id))}</button><div class="sub mono">${esc(n.ip || (n.local ? "127.0.0.1" : tcT("tcIPNotReported")))}</div>${n.local ? "" : `<div class="sub">${esc(tcT("tcLastHeartbeat"))} · ${esc(n.last_seen ? tcAgo(n.last_seen) : tcT("notReported"))}</div>`}<div class="sub">${esc([n.distro, n.arch].filter(Boolean).join(" · "))}</div><button class="tc-dev-toggle" data-act="tc-dev-expand" data-id="${esc(id)}" aria-expanded="${TC.expanded.has(id)}">${icon("chevR", 12)} ${esc(tcT("tcPlayDevices"))}${Array.isArray(S.nodeDevs[id]) ? " · " + I18n.number(S.nodeDevs[id].length) : ""}</button></td>
     <td>${statusBadge(n.status)}<div class="sub">${n.status === "online" ? n.playing ? esc(tcT("playing")) + (n.active_proto ? " · " + esc(n.active_proto) : "") : esc(tcT("tcIdle")) : esc(tcT("tcPlaybackUnknown"))}</div>${tcTransportBadge(n) ? `<div class="sub tc-transport" title="${esc(tcT("tcTransportNote"))}">${tcTransportBadge(n)}</div>` : ""}</td>
     <td><div class="mono">${esc(n.local ? tcT("tcLocalPlayback") : n.agent_version || tcT("unknown"))}</div>${n.local ? "" : tcOutdated(n) ? `<div class="sub">→ ${esc(tcTargetVersion())}</div>` : `<div class="sub">${esc(tcT("tcUpToDate"))}</div>`}${n.local ? "" : `<div class="sub">${esc(tcFlavorLabel(n))}</div>`}</td>
     <td class="tc-service-cell">${tcServiceSummary(n)}</td><td>${tcNodeIndicator(n)}<div class="sub">${esc(n.local ? tcT("tcLocalPlayback") : tcT(n.authorized ? "authorized" : "unauthorized"))}</div></td>
@@ -894,6 +894,14 @@ function nodeRow(n) {
 }
 function tcDeviceName(d) {
   return d.name || d.reported_name || (d.hw === "default" ? appT("m262") : d.hw || "—");
+}
+// EnsureLocalHost names the host row with a default alias, and rows written before the shorter
+// wording still carry the old one. Either default is rendered through the dictionary so the host
+// is labelled in the page language instead of a hardcoded Chinese row value; a name the operator
+// typed stays exactly as it was written.
+const tcHostDefaults = ["服务端本机音频", "本机音频"];
+function tcHostAlias(n) {
+  return !n.alias || tcHostDefaults.indexOf(n.alias) >= 0 ? tcT("tcLocalAudioNode") : n.alias;
 }
 // A network output is listed beside a sound card and looks the same until it fails, so the row
 // says which protocol drives it. The kind is what tells an operator whether "not connected" means

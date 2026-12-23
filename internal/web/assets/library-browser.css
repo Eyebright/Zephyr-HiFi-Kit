@@ -17,8 +17,12 @@
 .lb-album { min-width:0; padding:10px; border:1px solid var(--line); border-radius:12px; background:rgba(var(--white-rgb),.015); }
 .lb-album-open { display:flex; flex-direction:column; gap:8px; width:100%; padding:0; border:0; background:none; color:inherit; text-align:left; cursor:pointer; font:inherit; }
 .lb-album-open:hover strong { color:var(--amber); }
-.lb-album-open .lb-art { width:100%; height:auto; aspect-ratio:1; border-radius:9px; object-fit:cover; }
-.lb-album-cover { position:relative; display:block; width:100%; aspect-ratio:1; min-height:0; }
+.lb-album-open .lb-art { width:100%; height:auto; aspect-ratio:1; border-radius:0; object-fit:cover; }
+/* The cover bleeds to the card's inner edges: the tile keeps its padding for the
+   text underneath, so the image cancels that padding on three sides (width plus
+   negative margins, since a 100% width would leave the right padding in place)
+   and clips to the card's top corners instead of floating inside a frame. */
+.lb-album-cover { position:relative; display:block; width:calc(100% + 20px); aspect-ratio:1; min-height:0; margin:-10px 0 0 -10px; border-radius:11px 11px 0 0; overflow:hidden; }
 .lb-album-cover .lb-art { width:100%; height:100%; }
 .lb-album-open strong { max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:14px; }
 .lb-album-open > span { color:var(--muted); font-size:12px; min-height:30px; overflow-wrap:anywhere; }
@@ -48,6 +52,7 @@
 .lb-item-acts { width:100%; justify-content:flex-end; }
 .lb-albums { grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
 .lb-album { padding:8px; }
+.lb-album-cover { width:calc(100% + 16px); margin:-8px 0 0 -8px; }
 .lb-album .lb-item-acts { justify-content:flex-end; }
 .lb-summary > span { width:100%; }
 .lb-pagination { justify-content:center; }

@@ -40,8 +40,16 @@ func readSettingsLanguage(q interface{ QueryRow(string, ...any) *sql.Row }) (str
 	return value, nil
 }
 
+// GetSettingsLanguage answers on the read-only pool on purpose: the web
+// handler's locale callback runs it on every "/" page request. Through the
+// single-writer pool it would queue behind whatever statement holds s.db — an
+// open scan-commit transaction stalled every page render for a minute on a
+// slow SMB source. This is a pure read of committed state (nothing here needs
+// read-your-own-writes), so the WAL-backed reader pool always answers beside
+// the writer. UpdateSettingsLanguage below keeps s.db: the write path must
+// read back its own transaction.
 func (s *Service) GetSettingsLanguage() (string, error) {
-	return readSettingsLanguage(s.db)
+	return readSettingsLanguage(s.reader())
 }
 
 func (s *Service) UpdateSettingsLanguage(language string) (string, error) {

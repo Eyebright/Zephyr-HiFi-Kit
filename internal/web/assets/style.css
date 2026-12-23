@@ -88,6 +88,26 @@ a:hover { color: var(--gold); }
 #conn-banner[hidden] { display: none; }
 #conn-banner.down { color: var(--red); border-bottom-color: rgba(var(--red-rgb),.45); }
 #conn-banner.ok { color: var(--green); border-bottom-color: rgba(var(--green-rgb),.45); }
+/* Global scan banner: same sticky chrome language as #conn-banner, one row per
+   concurrently scanning source, amber while walking and red on failure. */
+#scan-banner { position: sticky; top: 60px; z-index: 35; display: flex; flex-direction: column; gap: 6px; padding: 8px 16px; font-size: 13px; background: var(--surface); border-bottom: 1px solid rgba(var(--amber-rgb),.35); }
+#scan-banner[hidden] { display: none; }
+body.conn-down #scan-banner { top: 97px; }
+.scan-banner-title { display: flex; align-items: center; gap: 7px; font-weight: 600; color: var(--gold); }
+.scan-banner-title .ic { color: var(--amber); animation: scan-banner-spin 1.6s linear infinite; }
+@keyframes scan-banner-spin { to { transform: rotate(360deg); } }
+.scan-banner-src { display: flex; flex-direction: column; gap: 4px; }
+.scan-banner-head { display: flex; align-items: center; gap: 7px; color: var(--muted); }
+.scan-banner-head .ic { color: var(--amber); flex: none; }
+.scan-banner-head b { color: var(--text); font-weight: 600; }
+.scan-banner-detail { color: var(--faint); font-family: var(--mono); font-size: 12px; }
+.scan-banner-src.err .scan-banner-head, .scan-banner-src.err .scan-banner-detail { color: var(--red); }
+.scan-banner-src.err .scan-banner-head .ic { color: var(--red); }
+.scan-banner-bar { height: 5px; border-radius: 4px; background: var(--soft); border: 1px solid var(--line); overflow: hidden; }
+.scan-banner-fill { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--amber), var(--gold)); transition: width .4s; }
+.scan-banner-bar.indet .scan-banner-fill { width: 35%; animation: scan-banner-indet 1.1s ease-in-out infinite alternate; }
+@keyframes scan-banner-indet { from { margin-left: 0; } to { margin-left: 65%; } }
+.scan-banner-src.err .scan-banner-fill { background: var(--red); }
 .sdot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); flex: none; position: relative; }
 .sdot.ok { background: var(--green); }
 .sdot.err { background: var(--red); }
@@ -460,12 +480,14 @@ select.inp option { background: var(--card); color: var(--text); }
   border: 1px solid var(--soft); border-radius: var(--r-sm); background: var(--surface);
 }
 .ply-queue .q-row { transition: opacity .12s ease; }
+.q-row.played { opacity: .45; }
 .q-row.cur { border-color: rgba(var(--cyan-rgb),.45); background: rgba(var(--cyan-rgb),.08); }
 .q-row[data-connected="1"] { cursor: pointer; }
 .q-row[data-connected="1"]:hover { border-color: rgba(var(--cyan-rgb),.35); }
 .q-row.q-drag { position: relative; z-index: 3; border-color: rgba(var(--amber-rgb),.6); background: var(--raised); box-shadow: 0 14px 30px rgba(var(--black-rgb),.48); }
 /* Persistent drag handle at the row end: quiet on desktop, a thumb-sized hit zone
-   on touch. Every playback mode, shuffle included, can be drag-reordered. */
+   on touch. Only the unplayed suffix is drag-reordered; played and current rows
+   keep their slots. */
 .q-grip { flex: none; display: flex; align-items: center; justify-content: center; width: 18px; color: var(--faint); opacity: .38; }
 .q-row:hover .q-grip { opacity: .7; }
 @media (pointer: coarse) {
@@ -473,6 +495,7 @@ select.inp option { background: var(--card); color: var(--text); }
 }
 .ply-queue.dragging { cursor: grabbing; user-select: none; }
 .ply-queue.dragging .q-row:not(.q-drag) { opacity: .72; }
+.ply-queue.dragging .q-row.played:not(.q-drag) { opacity: .45; }
 .q-idx {
   flex: none; width: 20px; display: flex; align-items: center; justify-content: center;
   color: var(--faint); font-size: 12px;
@@ -534,7 +557,11 @@ select.inp option { background: var(--card); color: var(--text); }
   background: linear-gradient(135deg, hsl(var(--h) 55% 24% / .6), hsl(calc(var(--h) + 45) 50% 15% / .55));
 }
 img.cover { object-fit: cover; background: none; }
-img.cover.lb-art, img.cover.big {
+/* Album-list tiles crop their art to fill the frame edge to edge: the tile bleeds
+   the cover to the card border, so letterboxing would expose the frame behind it.
+   Only the large now-playing art stays letterboxed inside its gradient frame. */
+img.cover.lb-art { object-fit: cover; background: none; }
+img.cover.big {
   object-fit: contain;
   background: radial-gradient(circle at 50% 42%, rgba(var(--white-rgb),.05), rgba(var(--deep2-rgb),.55) 72%);
 }
@@ -542,8 +569,7 @@ img.cover.lb-art, img.cover.big {
 .cover.big { width: 180px; height: 180px; border-radius: var(--r-md); }
 .al-cover img.al-img {
   position: absolute; inset: 0; width: 100%; height: 100%;
-  object-fit: contain; border-radius: inherit;
-  background: radial-gradient(circle at 50% 42%, rgba(var(--white-rgb),.05), rgba(var(--deep2-rgb),.55) 72%);
+  object-fit: cover; border-radius: inherit; background: none;
 }
 /* Compact player card (overview / library now-playing) */
 .btn.pc-play { width: 34px; height: 34px; padding: 0; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; }

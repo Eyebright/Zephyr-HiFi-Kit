@@ -527,7 +527,11 @@ func (s *Service) browseCompute(q BrowseQuery) (BrowsePage, error) {
 	order, orderArgs := entityOrder(q)
 	pageArgs := append(append([]any{}, args...), append(orderArgs, q.PageSize, q.Offset)...)
 	rows, err := tx.Query(cte+` SELECT kind,name,value,entity_artist,entity_album,year,cover_hash,genre,track_count,album_count,duration_ms,play_count,entity_mount,entity_dir,initial,track_id,
-		CASE WHEN kind='album' THEN EXISTS(SELECT 1 FROM favorites f WHERE f.kind='album' AND f.artist=entity_artist AND f.album=entity_album) ELSE 0 END
+		CASE
+			WHEN kind='album' THEN EXISTS(SELECT 1 FROM favorites f WHERE f.kind='album' AND f.artist=entity_artist AND f.album=entity_album)
+			WHEN kind='track' THEN EXISTS(SELECT 1 FROM favorites f WHERE f.kind='track' AND f.track_id=entities.track_id)
+			ELSE 0
+		END
 		FROM entities ORDER BY `+order+` LIMIT ? OFFSET ?`, pageArgs...)
 	if err != nil {
 		return page, err

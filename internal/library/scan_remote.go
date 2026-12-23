@@ -26,6 +26,21 @@ import (
 // duration rather than a wrong one.
 const maxRemoteTagFetch = 64 << 20
 
+const (
+	// remoteMaterializeTimeout bounds the whole download-for-tags of ONE file.
+	// The 2026-12 hang held the per-source scan lock forever because nothing
+	// bounded this copy; 5 minutes leaves headroom over a 64 MiB cap at a
+	// sustained ~250 KiB/s (a slow but live link finishes), while a dead or
+	// lying source fails the file instead of the scan. It is far below the
+	// scratch janitor's stale-file threshold, so a live temp file can never be
+	// collected mid-copy.
+	remoteMaterializeTimeout = 5 * time.Minute
+	// remoteMaterializeChunk is one window of the bounded copy. Large enough
+	// that a 64 MiB cap costs ~128 Range requests instead of thousands, small
+	// enough that a ctx cancellation lands within one chunk.
+	remoteMaterializeChunk = 512 << 10
+)
+
 // remoteClientFor builds the client one cloud scan talks through. It exists as a
 // seam: tests hand in a fake client to drive the walk's failure paths without a
 // live share; production always constructs the mounted source's own client.
@@ -372,7 +387,8 @@ func (s *Service) scanRemoteChanges(ctx context.Context, m Mount, full bool) (Sc
 
 // describeRemote reads just enough of one remote file to index it: the head for the
 // format, then the metadata block for the tags. A Vorbis or MP4 container needs a real
-// path for its tag reader, so those are downloaded first, and only within the size cap.
+// path for its tag reader; those are first tried with Range-only container parsing, and
+// downloaded only when that cannot yield tags, and only within the size cap.
 func (s *Service) describeRemote(ctx context.Context, client RemoteClient, root, rel string, e RemoteEntry, encoding string) (media.ProbeResult, media.Tags, error) {
 	obj, err := client.Open(ctx, e.Path)
 	if err != nil {
@@ -389,6 +405,20 @@ func (s *Service) describeRemote(ctx context.Context, client RemoteClient, root,
 	}
 	tags, err := media.ReadTagsReader(obj, size, encoding)
 	if errors.Is(err, media.ErrLocalFileRequired) {
+		// Before downloading the file, try a Range-only parse of the container:
+		// MP4 and Ogg carry their tags in moov/ilst or the second Ogg packet, and
+		// both are reachable with a handful of positioned reads. Only when that
+		// parse fails (unknown mapping, corrupt layout, budget exceeded) does the
+		// expensive materialisation path run.
+		if rtags, durMS, rerr := media.ReadTagsRange(obj, size, encoding); rerr == nil {
+			if durMS > 0 && pr.DurationMS == 0 {
+				pr.DurationMS = durMS
+				if pr.BitRate == 0 {
+					pr.BitRate = int(size * 8000 / int64(durMS))
+				}
+			}
+			return pr, rtags, nil
+		}
 		return s.describeRemoteMaterialized(ctx, client, root, rel, e, pr, size, encoding)
 	}
 	if err != nil {
@@ -403,10 +433,21 @@ func (s *Service) describeRemote(ctx context.Context, client RemoteClient, root,
 // describeRemoteMaterialized downloads one file into the source's scratch directory to
 // read tags the path-based reader needs, then removes it. The scratch copy is not a
 // cache: keeping remote files here would double the disk the library needs.
+//
+// The copy is bounded three ways, all a reaction to the 2026-12 hang where an
+// unbounded io.Copy against a never-EOF remote object grew a temp file past 1 GiB
+// and pinned the scan lock forever: a total-duration timeout, a byte ceiling that is
+// the smaller of the declared size and maxRemoteTagFetch, and a per-chunk ctx check.
+// Every failure, timeout and cancellation path closes and removes the temp file, and
+// the byte count actually written is verified against the expected size before the
+// file is trusted.
 func (s *Service) describeRemoteMaterialized(ctx context.Context, client RemoteClient, root, rel string, e RemoteEntry, pr media.ProbeResult, size int64, encoding string) (media.ProbeResult, media.Tags, error) {
 	if size <= 0 || size > maxRemoteTagFetch {
 		return pr, media.Tags{}, nil
 	}
+	// Crash residue (the >1 GiB tags-*.mp4 the 2026-12 hang left behind) is swept
+	// by the scratch janitor, which the server starts once at boot; this path only
+	// owns the temp file it creates here and removes it on every return below.
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		return pr, media.Tags{}, err
 	}
@@ -415,17 +456,34 @@ func (s *Service) describeRemoteMaterialized(ctx context.Context, client RemoteC
 		return pr, media.Tags{}, err
 	}
 	tmpName := tmp.Name()
-	defer func() {
-		tmp.Close()
-		os.Remove(tmpName)
-	}()
-	obj, err := client.Open(ctx, e.Path)
+	// One defer owns cleanup for EVERY return below, including the ctx timeout and
+	// the byte-count mismatch: close is idempotent enough (a second Close on an
+	// *os.File returns an error we drop) and Remove is a no-op if the file is gone.
+	cleanup := func() {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+	}
+	defer cleanup()
+
+	// Bound the whole download, independent of whatever deadline the caller set.
+	copyCtx, cancel := context.WithTimeout(ctx, remoteMaterializeTimeout)
+	defer cancel()
+
+	obj, err := client.Open(copyCtx, e.Path)
 	if err != nil {
 		return pr, media.Tags{}, err
 	}
 	defer obj.Close()
-	if _, err := io.Copy(tmp, obj); err != nil {
+
+	written, err := copyRemoteBounded(copyCtx, tmp, obj, size)
+	if err != nil {
 		return pr, media.Tags{}, err
+	}
+	if written != size {
+		// The source advertised one length and served another: a truncated body
+		// would be read as a corrupt file by audiometa, so treat it as a failure
+		// and let the caller fall back to name-derived tags.
+		return pr, media.Tags{}, fmt.Errorf("远程文件下载不完整：写入 %d 字节，声明 %d", written, size)
 	}
 	if err := tmp.Close(); err != nil {
 		return pr, media.Tags{}, err
@@ -440,4 +498,51 @@ func (s *Service) describeRemoteMaterialized(ctx context.Context, client RemoteC
 		pr = local
 	}
 	return pr, tags, nil
+}
+
+// copyRemoteBounded copies at most limit bytes from obj into dst, checking ctx and
+// the byte ceiling on every chunk. It is the explicit-loop replacement for the bare
+// io.Copy that hung: a remote object whose Read never advances or never returns EOF
+// (the 2026-12 Baidu bug) is stopped by the limit, not trusted to terminate. The
+// copy deliberately drives ReadAt at an explicit offset rather than the sequential
+// Read, so even an object whose Read cursor is broken cannot spin — the loop's own
+// written counter is the only progress it trusts. Returns the number of bytes written.
+func copyRemoteBounded(ctx context.Context, dst io.Writer, obj RemoteObject, limit int64) (int64, error) {
+	if limit > maxRemoteTagFetch {
+		limit = maxRemoteTagFetch
+	}
+	buf := make([]byte, remoteMaterializeChunk)
+	var written int64
+	for written < limit {
+		if err := ctx.Err(); err != nil {
+			return written, err
+		}
+		want := limit - written
+		if want > int64(len(buf)) {
+			want = int64(len(buf))
+		}
+		n, rerr := obj.ReadAt(buf[:want], written)
+		if n > 0 {
+			wn, werr := dst.Write(buf[:n])
+			written += int64(wn)
+			if werr != nil {
+				return written, werr
+			}
+			if wn != n {
+				return written, io.ErrShortWrite
+			}
+		}
+		if rerr == io.EOF {
+			return written, nil
+		}
+		if rerr != nil {
+			return written, rerr
+		}
+		if n == 0 {
+			// A positioned read that returns neither bytes nor EOF is the exact
+			// shape that spun io.Copy forever; refuse to loop on it.
+			return written, io.ErrNoProgress
+		}
+	}
+	return written, nil
 }

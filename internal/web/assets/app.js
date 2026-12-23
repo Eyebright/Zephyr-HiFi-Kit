@@ -250,6 +250,78 @@ function connOK() {
   CONN.fails = 0;
   if (CONN.down) { setConn(true); setConnDown(false); }
 }
+
+/* ---------- global scan banner ---------- */
+// Incremental scans (manual or scheduled) run in server goroutines and used to
+// be visible only on the settings source card that triggered them; every other
+// page just felt like a stuck server. One shared-manager poll of the play-tier
+// /library/scans summary feeds a sticky banner that any page can see. The tick
+// never raises its own timer: re-registering under the same "scans" key stops
+// the previous interval first, so double starts cannot stack.
+const SCAN_BANNER_POLL_MS = 5000;
+function scanPhaseText(phase) {
+  return {
+    starting: appT("scanPhaseStarting"), walking: appT("scanPhaseWalking"),
+    writing: appT("scanPhaseWriting"), error: appT("scanPhaseError")
+  }[phase] || phase || "";
+}
+// The banner element is created on first paint instead of living in index.html:
+// an idle server must not ship an extra sticky node above every view.
+function ensureScanBanner() {
+  let el = $("#scan-banner");
+  if (el) return el;
+  if (!document.createElement) return null;
+  el = document.createElement("div");
+  el.setAttribute("id", "scan-banner");
+  el.setAttribute("role", "status");
+  el.setAttribute("aria-live", "polite");
+  el.hidden = true;
+  const anchor = $("#conn-banner");
+  if (anchor && anchor.parentElement) anchor.parentElement.insertBefore(el, anchor.nextSibling || null);
+  else if (document.body) document.body.appendChild(el);
+  return el;
+}
+function scanBannerRow(s, withName) {
+  const failed = s.phase === "error";
+  const pct = s.total_estimate > 0 ? clamp(Math.round(((s.walked || 0) / s.total_estimate) * 100), 0, 100) : 0;
+  const detail = failed
+    ? appH("mScanFailed", { message: s.error || s.file_error || appT("m071") })
+    : esc([
+      s.total_estimate > 0 ? appT("scanBannerProgress", { walked: s.walked || 0, total: s.total_estimate }) : "",
+      appT("scanBannerCounts", { added: s.added || 0, updated: s.updated || 0 })
+    ].filter(Boolean).join(" · "));
+  return `<div class="scan-banner-src${failed ? " err" : ""}">
+    <div class="scan-banner-head">${icon(failed ? "alert" : "refresh", 14)}${withName ? `<b>${esc(s.name || s.source_id)}</b>` : ""}<span>${esc(scanPhaseText(s.phase))}</span><span class="scan-banner-detail">${detail}</span></div>
+    <div class="scan-banner-bar${s.total_estimate > 0 ? "" : " indet"}"><i class="scan-banner-fill" data-pct="${pct}"></i></div>
+  </div>`;
+}
+function paintScanBanner(scans) {
+  if (!Array.isArray(scans) || !scans.length) {
+    const el = $("#scan-banner");
+    if (el) { el.hidden = true; el.innerHTML = ""; }
+    return;
+  }
+  const el = ensureScanBanner();
+  if (!el) return;
+  const title = scans.length === 1
+    ? appT("scanBannerOne", { name: scans[0].name || scans[0].source_id })
+    : appT("scanBannerMany", { count: scans.length });
+  el.innerHTML = `<div class="scan-banner-title">${icon("refresh", 15)}<span>${esc(title)}</span></div>` +
+    scans.map(s => scanBannerRow(s, scans.length > 1)).join("");
+  // Widths go through the style property, not a style="" attribute: the inline
+  // style budget in style-guard counts template literals.
+  for (const fill of el.querySelectorAll(".scan-banner-fill")) fill.style.width = (fill.getAttribute("data-pct") || "0") + "%";
+  el.hidden = false;
+}
+async function scanBannerTick() {
+  let data;
+  // Network failures belong to the connection banner; this poll stays silent so
+  // a flaky tick can never raise two banners for one outage.
+  try { data = await api("GET", "/library/scans"); } catch (e) { return; }
+  paintScanBanner(data && Array.isArray(data.scans) ? data.scans : []);
+}
+function startScanBanner() { poll("scans", scanBannerTick, SCAN_BANNER_POLL_MS); }
+
 async function req(method, path, opt) {
   const o = opt || {};
   const timeout = o.timeout === undefined ? 30000 : o.timeout;
@@ -1760,7 +1832,7 @@ async function deleteNodes(ids) {
 /* ================= ADD-NODE WIZARD ================= */
 const WZ = { step: 1, alias: "", group: "", arch: "amd64", ttl: 1800, note: "", token: "", expiresAt: 0, nodeId: "", node: null,
   method: "manual", sshForm: { host: "", port: "22", user: "", auth: "password" }, sshInfo: null, sshCred: null, jobId: "", job: null, serverURL: "", serverAuto: false, adv: false };
-const ANDROID_APK = "https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.07/Zephyr-HiFi-Kit-terminal-1.07.apk";
+const ANDROID_APK = "https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.08/Zephyr-HiFi-Kit-terminal-1.08.apk";
 // The console origin is usually loopback, which a terminal cannot reach, so the
 // server-derived address wins once known and the operator can still override it.
 function serverBase() { return (WZ.serverURL || SERVER_BASE || location.origin).replace(/\/+$/, ""); }
@@ -4428,7 +4500,7 @@ async function albumPush(key) {
 }
 
 /* ---- independent album page ---- */
-const ALB = { artist: "", album: "", tracks: [], total: 0, error: null, loaded: false, seq: 0, sel: new Set(), origin: null };
+const ALB = { artist: "", album: "", tracks: [], favorites: new Set(), total: 0, error: null, loaded: false, seq: 0, sel: new Set(), origin: null };
 /* Detail pages take over the library view, so they remember what the user was
    looking at — home, a genre/year/composer/folder list, favorites — and hand that
    exact state back on 返回 instead of always dropping them on the album grid. */
@@ -4445,7 +4517,80 @@ function detailRestore(from) {
 }
 function albumPageActive() { return !!ALB.album || !!ALB.artist; }
 function albumPageOnScreen() { return albumPageActive() && S.view === "library" && S.libTab === "albums"; }
-function albumPageReset() { ALB.artist = ""; ALB.album = ""; ALB.tracks = []; ALB.total = 0; ALB.error = null; ALB.loaded = false; ALB.seq++; ALB.sel.clear(); ALB.origin = null; }
+function albumPageReset() { ALB.artist = ""; ALB.album = ""; ALB.tracks = []; ALB.favorites.clear(); ALB.total = 0; ALB.error = null; ALB.loaded = false; ALB.seq++; ALB.sel.clear(); ALB.origin = null; }
+function albumPageFolder(tracks) {
+  const usable = (Array.isArray(tracks) ? tracks : []).filter(t => t && t.source_id && t.rel_path);
+  if (!usable.length) return null;
+  const sourceID = usable[0].source_id;
+  const dirs = [];
+  for (const t of usable) {
+    if (t.source_id !== sourceID) continue;
+    const rel = String(t.rel_path || "").replace(/\\/g, "/");
+    const cut = rel.lastIndexOf("/");
+    dirs.push((cut >= 0 ? rel.slice(0, cut) : "").split("/").filter(Boolean));
+  }
+  let common = dirs.length ? dirs[0].slice() : [];
+  for (let i = 1; i < dirs.length; i++) {
+    let n = 0;
+    while (n < common.length && n < dirs[i].length && common[n] === dirs[i][n]) n++;
+    common = common.slice(0, n);
+  }
+  return { sourceID, directory: common.join("/") };
+}
+function albumSourceName(source, fallback) {
+  if (!source) return fallback || "";
+  return String(source.share || "").trim() || String(source.target || "").trim() || String(source.host || "").trim() || fallback || "";
+}
+const ALBUM_SOURCES = { attempted: false, list: null };
+function albumSourceRecord(id) {
+  for (const list of [Array.isArray(S.mounts) ? S.mounts : [], Array.isArray(ALBUM_SOURCES.list) ? ALBUM_SOURCES.list : []]) {
+    const found = list.find(m => m && m.id === id);
+    if (found) return found;
+  }
+  return null;
+}
+function albumSourceLookup(id) {
+  if (ALBUM_SOURCES.attempted) return null;
+  ALBUM_SOURCES.attempted = true;
+  let pending;
+  try { pending = api("GET", "/mounts"); } catch (e) { return null; }
+  return pending.then(list => {
+    if (!Array.isArray(list)) return null;
+    ALBUM_SOURCES.list = list; S.mounts = list;
+    return list.find(m => m && m.id === id) || null;
+  }).catch(() => null);
+}
+function albumFolderLive(source) { return !!(source && typeof lbLiveKind === "function" && lbLiveKind(source.kind)); }
+function albumFolderFrames(sourceID, sourceLabel, directory, live) {
+  const blank = () => live
+    ? { category: "folders", offset: 0, page_size: lbPageSize("folders"), field: "path", sort: "name", direction: "asc", artist_mode: "album", q: "", source_id: sourceID, live: "1" }
+    : { category: "folders", page: 1, page_size: lbPageSize("folders"), field: "path", sort: "name", direction: "asc", artist_mode: "album", q: "", source_id: sourceID, recursive: false };
+  const frames = [
+    { get label() { return lbT("libFolders"); }, query: { category: "folders", page: 1, page_size: lbPageSize("folders"), field: "path", sort: "name", direction: "asc", artist_mode: "album", q: "" } },
+    { label: sourceLabel || sourceID, query: { ...blank(), directory: "" } }
+  ];
+  let current = "";
+  for (const segment of String(directory || "").split("/").filter(Boolean)) {
+    current = current ? current + "/" + segment : segment;
+    frames.push({ label: segment, query: { ...blank(), directory: current } });
+  }
+  return frames;
+}
+function albumFolderAdoptSource(frames, sourceID, source) {
+  let liveChanged = false;
+  const name = albumSourceName(source, sourceID);
+  for (const frame of frames) {
+    const q = frame && frame.query;
+    if (!q || q.category !== "folders" || q.source_id !== sourceID) continue;
+    if (!q.directory) frame.label = name;
+    if (albumFolderLive(source) && !q.live) {
+      q.live = "1"; q.offset = 0;
+      delete q.page; delete q.recursive;
+      liveChanged = true;
+    }
+  }
+  return liveChanged;
+}
 async function openAlbumPage(artist, album) {
   if (!album && !artist) return;
   // Album to album through 相似专辑 keeps the origin of the first album, otherwise
@@ -4453,7 +4598,7 @@ async function openAlbumPage(artist, album) {
   const from = albumPageOnScreen() ? ALB.origin : detailOrigin();
   albumPageReset();
   ALB.artist = artist || ""; ALB.album = album || ""; ALB.origin = from;
-  clearTimeout(LB.searchTimer); LB.sel.clear(); S.libTab = "albums";
+  clearTimeout(LB.searchTimer); LB.sel.clear(); LB.liveSel.clear(); S.libTab = "albums";
   const state = lbState();
   state.frames = [{ get label() { return lbT("albums"); }, query: lbDefaultAlbumsQuery() }];
   if (S.view === "library") { if (typeof renderSidebarNav === "function") renderSidebarNav(); return refreshLibraryBrowser(); }
@@ -4469,19 +4614,19 @@ function openAlbumPageFromKey(key) {
 }
 async function albumPageLoad() {
   const artist = ALB.artist, album = ALB.album, seq = ++ALB.seq;
-  ALB.error = null; ALB.loaded = false; ALB.tracks = []; ALB.total = 0;
+  ALB.error = null; ALB.loaded = false; ALB.tracks = []; ALB.favorites.clear(); ALB.total = 0;
   const active = () => ALB.artist === artist && ALB.album === album && seq === ALB.seq && S.view === "library" && S.libTab === "albums";
   const pageSize = 200;
   try {
     let page = 1, total = 0;
-    const tracks = [];
+    const tracks = [], favorites = new Set();
     for (;;) {
       const q = new URLSearchParams({ category: "tracks", artist, album, artist_mode: "album", page: String(page), page_size: String(pageSize), field: "all", sort: "name", direction: "asc", q: "" });
       const r = await api("GET", "/library/browse?" + q);
       if (!active()) return;
       const items = (r && Array.isArray(r.items)) ? r.items : [];
       total = Number(r && r.total) || 0;
-      tracks.push(...items.map(i => i.track).filter(Boolean));
+      for (const item of items) if (item.track) { tracks.push(item.track); if (item.favorite) favorites.add(item.track.id); }
       if (items.length < pageSize || page * pageSize >= total) break;
       page++;
     }
@@ -4489,6 +4634,7 @@ async function albumPageLoad() {
     for (const track of tracks) if (track.id && !byID.has(track.id)) byID.set(track.id, track);
     ALB.total = total;
     ALB.loaded = true;
+    ALB.favorites = favorites;
     ALB.tracks = [...byID.values()]
       .sort((a, b) => (a.disc_number || 0) - (b.disc_number || 0) || (a.track_number || 0) - (b.track_number || 0) || String(a.title || "").localeCompare(String(b.title || ""), "zh"));
     LB.busy = false;
@@ -4537,12 +4683,14 @@ function trackRow(t, index, o) {
   const sub = [t.codec || "?", t.rate ? appFixed(t.rate / 1000, 1) + " kHz" : "", t.duration_ms ? fmtDur(t.duration_ms) : ""].filter(Boolean).join(" · ");
   const seq = opts.index == null ? index + 1 : opts.index;
   const act = opts.rowAct ? ` data-act="${esc(opts.rowAct)}" data-id="${esc(t.id)}"` : "";
+  const favoriteLabel = opts.favoriteLabel || (typeof featT === "function" ? featT("favTrackMarked") : "");
+  const favorite = opts.favorite ? `<span class="fav-mark fav-heart is-favorite" title="${esc(favoriteLabel)}" aria-label="${esc(favoriteLabel)}">${icon("heart", 13)}</span>` : "";
   const extra = opts.extra ? `<span class="q-extra txt-faint truncate" title="${esc(opts.extra)}">${esc(opts.extra)}</span>` : "";
-  return `<div class="q-row${on ? " selected" : ""}${t.decodable ? "" : " is-missing"}"${act}>${check}<span class="q-idx mono">${esc(String(seq))}</span><span class="q-info"><span class="q-title truncate">${esc(t.title || opts.unknownTitle || "—")}${badges ? " " + badges : ""}</span><span class="q-sub txt-faint">${esc(sub)}</span></span>${extra}<span class="q-acts">${opts.actions || ""}</span></div>`;
+  return `<div class="q-row${on ? " selected" : ""}${t.decodable ? "" : " is-missing"}"${act}>${check}<span class="q-idx mono">${esc(String(seq))}</span><span class="q-info"><span class="q-title truncate">${esc(t.title || opts.unknownTitle || "—")}${badges ? " " + badges : ""}${favorite ? " " + favorite : ""}</span><span class="q-sub txt-faint">${esc(sub)}</span></span>${extra}<span class="q-acts">${opts.actions || ""}</span></div>`;
 }
 // F4: the playlist detail page and the player queue paint a byte-identical title span,
 // so that piece lives here once. The sub span differs on purpose: the queue appends a
-// shuffle hint (extra), the playlist page appends nothing. The 添加曲目 candidate rows
+// shuffle hint (extra), the playlist page appends nothing. The 曲目 candidate rows
 // are NOT queue rows — a checkbox picker that keys off t.id and shows the codec instead
 // of the flag badges — so they keep their own markup below.
 function queueTrackTitle(t) {
@@ -4597,7 +4745,8 @@ function albumPageItems(el) {
     meta.cue ? badge("CUE", "gold") : "",
     meta.codec ? `<span class="tag-mono">${esc(String(meta.codec).toUpperCase())}${meta.rate ? " · " + appFixed(meta.rate / 1000, 1) + " kHz" : ""}${meta.bits ? " · " + meta.bits + " bit" : ""}</span>` : ""
   ].filter(Boolean).join(" ");
-  const folder = String((tracks[0] && tracks[0].rel_path) || "").replace(/[^\\/]+$/, "");
+  const folder = albumPageFolder(tracks);
+  const folderTitle = folder ? folder.directory : "";
   const cover = hash
     ? `<img class="album-hero-cover" src="${esc(coverURL(hash, 640))}" srcset="${esc(coverURL(hash, 384))} 384w, ${esc(coverURL(hash, 640))} 640w" sizes="220px" alt="${esc(ALB.album)}" loading="eager">`
     : `<div class="album-hero-cover album-hero-empty">${icon("disc", 64)}</div>`;
@@ -4610,6 +4759,7 @@ function albumPageItems(el) {
     selectLabel: typeof lbT === "function" ? lbT("libSelectTrack") : "Select this track",
     missingLabel: appT("m835"),
     rowAct: "album-track-play",
+    favorite: ALB.favorites.has(t.id),
     actions: `<button class="btn xs ghost" data-act="album-track-pl" data-id="${esc(t.id)}" title="${appH("m836")}">${icon("layers", 12)}<span class="btn-label">${esc(typeof lbT === "function" ? lbT("libAddPlaylistShort") : appT("m836"))}</span></button><button class="btn xs primary" data-act="track-play" data-id="${esc(t.id)}" ${t.decodable ? "" : "disabled"} title="${appH("m763")}">${icon("send", 12)}<span class="btn-label">${esc(typeof lbT === "function" ? lbT("libPush") : appT("m763"))}</span></button>`,
   })).join("");
   el.innerHTML = `
@@ -4623,7 +4773,7 @@ function albumPageItems(el) {
         <div class="album-hero-badges">${badges}</div>
         <div class="album-hero-actions">
           <button class="btn primary" data-act="album-page-push" ${dec ? "" : "disabled"}>${icon("send", 15)} ${appH("m839")}</button>
-          <button class="btn ghost" data-act="album-open-folder" title="${esc(folder)}">${icon("folder", 15)} ${appH("m966")}</button>
+          <button class="btn ghost" data-act="album-open-folder" title="${esc(folderTitle)}">${icon("folder", 15)} ${appH("m966")}</button>
           <div class="spacer"></div>
           ${typeof favoriteAlbumButton === "function" ? favoriteAlbumButton(ALB.artist, ALB.album) : ""}
         </div>
@@ -4712,7 +4862,7 @@ async function openPlaylistPage(id) {
   if (!id) return;
   const from = PLD.id ? PLD.origin : detailOrigin();
   PLD.id = id; PLD.detail = null; PLD.origin = from;
-  clearTimeout(LB.searchTimer); LB.sel.clear(); S.libTab = "playlists";
+  clearTimeout(LB.searchTimer); LB.sel.clear(); LB.liveSel.clear(); S.libTab = "playlists";
   if (S.view === "library") { if (typeof renderSidebarNav === "function") renderSidebarNav(); return refreshLibraryBrowser(); }
   setView("library");
 }
@@ -5311,7 +5461,6 @@ function playerShell() {
       <div id="ply-add-playlists" class="ply-add-source ${PLY.addTab === "playlists" ? "" : "hidden"}"></div>
     </div>
     <div id="ply-qlist" class="ply-queue"></div>
-    <div class="f-hint mt8">${appH("m874")}</div>
     </section>
     </div>
     <div class="ply-dock">
@@ -5760,28 +5909,44 @@ async function sleepCancel(rawKey) {
     closeSleepPopovers(); refreshPlayerBar();
   } catch (e) { toast(e.message, "err"); }
 }
+function queuePosition(q) {
+  const tracks = (q && q.tracks) || [];
+  if (!tracks.length) return 0;
+  const pos = Number(q && q.position);
+  return Number.isInteger(pos) ? Math.max(0, Math.min(tracks.length - 1, pos)) : 0;
+}
+// Rows before the cursor are already played and the current row stays put; only
+// the unplayed suffix can be reordered.
+function queueReorderStart(q) {
+  const tracks = (q && q.tracks) || [];
+  return tracks.length ? queuePosition(q) + 1 : 0;
+}
 function playerQueueList(deviceKey, q, connected = false, from = 0, to = ((q && q.tracks) || []).length) {
   const tracks = (q && q.tracks) || [];
   if (!tracks.length) return empty("music", appT("m878"), appH("m879"), true);
-  const pos = q.position || 0;
+  const pos = queuePosition(q);
   // A drag permutes the visible rows while the server keeps its own order, so
   // the row actions stay bound to the original index and only the painting moves.
   const src = q.dragOrder || null;
-  // The shuffle badge tells the listener the visible order is a shuffled
-  // playback order they can still drag to adjust.
+  // The shuffle badge only marks unplayed rows: the mode randomises just the
+  // unplayed suffix (played rows and the current row keep their original
+  // order), so only those rows can also be dragged to adjust.
   const shuffled = (q.mode || "sequence") === "shuffle";
-  return `<div class="q-list">` + tracks.slice(from, to).map((t, k) => { const v = from + k, i = src ? src[v] : v, cur = v === pos; return `
-    <div class="q-row ${cur ? "cur" : ""}${i === QD.idx && QD.on ? " q-drag" : ""}" data-idx="${i}" data-connected="${connected ? "1" : "0"}">
+  return `<div class="q-list">` + tracks.slice(from, to).map((t, k) => {
+    const v = from + k, i = src ? src[v] : v, cur = v === pos, played = v < pos, unplayed = v > pos;
+    const rowClass = ["q-row", cur ? "cur" : "", played ? "played" : "", i === QD.idx && QD.on ? "q-drag" : ""].filter(Boolean).join(" ");
+    return `
+    <div class="${rowClass}" data-idx="${i}" data-connected="${connected ? "1" : "0"}">
       <span class="q-idx mono">${cur ? icon("speaker", 12) : v + 1}</span>
       <span class="q-info">
         ${queueTrackTitle(t)}
-        ${queueTrackSub(t, shuffled ? " · " + esc(appT("plyQueueShuffled")) : "")}
+        ${queueTrackSub(t, shuffled && unplayed ? " · " + esc(appT("plyQueueShuffled")) : "")}
       </span>
       <span class="q-acts">
         ${!cur ? `<button class="btn xs ghost" data-act="queue-jump" data-id="${esc(deviceKey)}" data-idx="${i}" ${connected ? "" : "disabled"} title="${appH("m880")}">${icon("play", 12)}</button>` : ""}
         <button class="btn xs ghost" data-act="queue-remove" data-id="${esc(deviceKey)}" data-idx="${i}" ${connected ? "" : "disabled"} title="${appH("m881")}">${icon("x", 12)}</button>
       </span>
-      <span class="q-grip" aria-hidden="true" title="${appH("queueDragHint")}">${icon("grip", 14)}</span>
+      ${unplayed ? `<span class="q-grip" aria-hidden="true" title="${appH("queueDragHint")}">${icon("grip", 14)}</span>` : ""}
     </div>`; }).join("") + `</div>`;
 }
 const Q_BUFFER = 60, Q_ROW_FALLBACK = 57, Q_ROW_GAP = 4;
@@ -5876,21 +6041,24 @@ function onQueueDoubleClick(e) {
 /* ---- queue row drag reorder ---- */
 const Q_HOLD_MS = 180, Q_MOVE_PX = 4, Q_EDGE_PX = 26, Q_EDGE_STEP = 24, Q_POLL_HOLD_MS = 2500;
 const Q_FLIP_MS = 140, Q_SETTLE_MS = 160, Q_EASE = "cubic-bezier(.2,.8,.2,1)", Q_LIFT_PX = 12;
-const QD = { armed: false, on: false, pointer: 0, idx: -1, at: 0, count: 0, y: 0, anchor: 0, pitch: 0,
+const QD = { armed: false, on: false, pointer: 0, idx: -1, at: 0, count: 0, start: 0, y: 0, anchor: 0, pitch: 0,
   touch: false, timer: 0, host: null, until: 0, ghost: null, raf: 0 };
 // The permutation is kept apart from the rows so the virtual list can paint any
 // window of it, and so a drag can be driven from pointer coordinates alone.
+// Played and current rows keep their slots: only QD.start..count-1 permute.
 function queueDragOrder() {
   const out = [];
-  for (let i = 0; i < QD.count; i++) if (i !== QD.idx) out.push(i);
-  out.splice(Math.max(0, Math.min(out.length, QD.at)), 0, QD.idx);
+  const start = Math.max(0, Math.min(QD.count, QD.start));
+  for (let i = 0; i < start; i++) out.push(i);
+  for (let i = start; i < QD.count; i++) if (i !== QD.idx) out.push(i);
+  out.splice(Math.max(start, Math.min(QD.count - 1, QD.at)), 0, QD.idx);
   return out;
 }
 function queueDragView(q) {
   const tracks = (q && q.tracks) || [];
   if (!QD.on || QD.count !== tracks.length) return q;
   const order = queueDragOrder();
-  return { ...q, tracks: order.map(i => tracks[i]), position: order.indexOf(q.position || 0), dragOrder: order };
+  return { ...q, tracks: order.map(i => tracks[i]), position: order.indexOf(queuePosition(q)), dragOrder: order };
 }
 // Flip the painted rows into `next`: the nodes stay alive, so a neighbour that changed
 // slot glides instead of teleporting. Without layout the move simply happens.
@@ -5977,7 +6145,7 @@ function queueDragPaint(host) {
 function queueDragRelease() {
   clearTimeout(QD.timer); QD.timer = 0;
   const host = QD.host, ghost = QD.ghost;
-  QD.armed = false; QD.on = false; QD.idx = -1; QD.count = 0; QD.pointer = 0;
+  QD.armed = false; QD.on = false; QD.idx = -1; QD.at = 0; QD.count = 0; QD.start = 0; QD.pointer = 0;
   QD.host = null; QD.ghost = null;
   if (ghost && ghost.style && ghost.classList) {
     // The row already sits in the slot it was dropped into, so only the leftover
@@ -6026,9 +6194,10 @@ function onQueuePointerDown(e) {
   if (!hit) return;
   const q = S.nodeQueue[PLY.deviceKey] || {};
   const tracks = q.tracks || [];
-  if (!Number.isInteger(hit.idx) || hit.idx < 0 || hit.idx >= tracks.length || tracks.length < 2) return;
+  const start = queueReorderStart(q);
+  if (!Number.isInteger(hit.idx) || hit.idx < start || hit.idx >= tracks.length || tracks.length - start < 2) return;
   queueDragRelease();
-  QD.armed = true; QD.idx = hit.idx; QD.at = hit.idx; QD.count = tracks.length;
+  QD.armed = true; QD.idx = hit.idx; QD.at = hit.idx; QD.count = tracks.length; QD.start = start;
   QD.y = Number(e.clientY) || 0; QD.anchor = QD.y; QD.pointer = e.pointerId;
   QD.touch = e.pointerType !== "mouse"; QD.host = hit.host;
   QD.pitch = queueRowHeight(hit.host) || Q_ROW_FALLBACK;
@@ -6065,7 +6234,7 @@ function onQueuePointerMove(e) {
   }
   if (typeof e.preventDefault === "function") e.preventDefault();
   queueDragEdge(y);
-  const at = Math.max(0, Math.min(QD.count - 1, QD.idx + Math.round((y - QD.anchor) / QD.pitch)));
+  const at = Math.max(QD.start, Math.min(QD.count - 1, QD.idx + Math.round((y - QD.anchor) / QD.pitch)));
   if (at !== QD.at) {
     QD.at = at;
     queueDragPaint(QD.host);
@@ -6075,10 +6244,11 @@ function onQueuePointerMove(e) {
 function onQueuePointerUp(e) {
   if (!QD.armed || (e && e.pointerId !== undefined && QD.pointer !== e.pointerId)) return;
   const order = QD.on ? queueDragOrder() : null;
+  const moved = QD.idx;
   queueDragRelease();
   // A press that never travelled is a click. Repainting here would rebuild the rows and
   // the browser could no longer pair the two halves into a double click.
-  if (order) queueDragCommit(order);
+  if (order) queueDragCommit(order, moved);
 }
 function onQueuePointerCancel() {
   const wasOn = QD.on, host = QD.host;
@@ -6089,13 +6259,14 @@ function onQueuePointerCancel() {
 // single-item move: the server can fold it under the queue lock and keep the
 // cursor anchored, which the whole-table rewrite cannot promise for shuffle
 // rows. Multi-row permutations remain a reorder of the visible list.
-function queueSingleMove(order) {
+function queueSingleMove(order, moved) {
   let a = -1, b = -1;
   for (let i = 0; i < order.length; i++) if (order[i] !== i) { if (a < 0) a = i; b = i; }
   if (a < 0) return null;
   if (order[a] === a + 1 && order[b] === a) {
     for (let i = a; i < b; i++) if (order[i] !== i + 1) return null;
-    return { from: a, to: b };
+    // An adjacent swap has two equivalent descriptions; name the row the user moved.
+    return moved === b ? { from: b, to: a } : { from: a, to: b };
   }
   if (order[a] === b) {
     for (let i = a + 1; i <= b; i++) if (order[i] !== i - 1) return null;
@@ -6103,13 +6274,19 @@ function queueSingleMove(order) {
   }
   return null;
 }
-async function queueDragCommit(order) {
+async function queueDragCommit(order, moved) {
   const deviceKey = PLY.deviceKey, q = S.nodeQueue[deviceKey];
   const tracks = (q && q.tracks) || [];
-  if (order.every((i, v) => i === v)) { paintPlayerLive(); return; }
+  const pos = queuePosition(q), start = queueReorderStart(q);
+  const valid = Array.isArray(order) && order.length === tracks.length
+    && order.every(i => Number.isInteger(i) && i >= 0 && i < tracks.length)
+    && new Set(order).size === tracks.length
+    && order.slice(0, start).every((i, v) => i === v)
+    && order.slice(start).every(i => i >= start);
+  if (!valid || order.every((i, v) => i === v)) { paintPlayerLive(); return; }
   const target = tracks.length === order.length && tracks.every(t => t && t.track_id) ? requirePlaybackDevice(deviceKey) : null;
   if (!target) { paintPlayerLive(); return; }
-  const position = order.indexOf(q.position || 0);
+  const position = order.indexOf(pos);
   S.nodeQueue[deviceKey] = { ...q, tracks: order.map(i => tracks[i]), position };
   QD.until = Date.now() + Q_POLL_HOLD_MS;
   // The rows already sit in the committed order, so hand them the new indexes and remember
@@ -6117,7 +6294,7 @@ async function queueDragCommit(order) {
   queueIndexes($("#ply-qlist"), PLY.qRange.from || 0);
   queueRemember(deviceKey);
   paintPlayerLive();
-  const mv = queueSingleMove(order);
+  const mv = queueSingleMove(order, moved);
   try {
     const body = mv ? { ...mv, device_key: deviceKey }
       : { track_ids: order.map(i => tracks[i].track_id), position, device_key: deviceKey };
@@ -6551,16 +6728,27 @@ Object.assign(ACT, {
     if (ids.length) openPushPicker({ trackIDs: ids, label: [ALB.album, artistLabel(ALB.artist)].filter(Boolean).join(" · ") });
   },
   "album-open-folder": () => {
-    const t = ALB.tracks.find(x => x.mount_id && x.rel_path) || ALB.tracks[0];
-    if (!t || !t.mount_id) { toast(appT("m172"), "warn"); return; }
-    const rel = String(t.rel_path || "").replace(/\\/g, "/");
-    const dir = rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : "";
-    S.libTab = "folders"; albumPageReset();
+    const folder = albumPageFolder(ALB.tracks);
+    if (!folder) { toast(lbT("libFolderUnavailable"), "warn"); return; }
+    const sourceID = folder.sourceID;
+    const source = albumSourceRecord(sourceID);
+    const frames = albumFolderFrames(sourceID, albumSourceName(source, sourceID), folder.directory, albumFolderLive(source));
+    S.libTab = "folders"; albumPageReset(); LB.sel.clear(); LB.liveSel.clear();
     const state = lbState();
-    state.frames = [
-      { get label() { return lbT("libFolders"); }, query: { category: "folders", page: 1, page_size: lbPageSize("folders"), field: "path", sort: "name", direction: "asc", artist_mode: "album", q: "" } },
-      { label: dir || t.mount_id, query: { category: "folders", page: 1, page_size: lbPageSize("folders"), field: "path", sort: "name", direction: "asc", artist_mode: "album", q: "", source_id: t.mount_id, directory: dir, recursive: false } },
-    ];
+    state.frames = frames;
+    const sourceFrame = frames[1];
+    if (!source) {
+      const pending = albumSourceLookup(sourceID);
+      if (pending) pending.then(found => {
+        if (!found) return;
+        const folders = LB.states && LB.states.folders;
+        if (!folders || !Array.isArray(folders.frames) || !folders.frames.includes(sourceFrame)) return;
+        const upgraded = albumFolderAdoptSource(folders.frames, sourceID, found);
+        if (S.view !== "library" || S.libTab !== "folders") return;
+        if (upgraded) return refreshLibraryBrowser();
+        paintLibraryBrowserHeader();
+      });
+    }
     if (S.view === "library") { if (typeof renderSidebarNav === "function") renderSidebarNav(); return refreshLibraryBrowser(); }
     setView("library");
   },
@@ -6908,5 +7096,8 @@ function boot() {
   // flight, so the gate is also evaluated directly at boot.
   if (typeof pairEvaluate === "function") pairEvaluate();
   poll("global", globalTick, 4000, true);
+  // The scan banner rides the shared poll manager; the first tick lands after
+  // one interval so boot never stacks a second fetch beside the global one.
+  startScanBanner();
 }
 document.addEventListener("DOMContentLoaded", boot);

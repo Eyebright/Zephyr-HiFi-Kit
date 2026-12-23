@@ -1,7 +1,12 @@
 const { test, expect } = require('@playwright/test');
 const { BASE_URL, nodeRow, openConsole, openDeviceTable } = require('./lib/harness');
 
-const LOCAL_ALIAS = '服务端本机音频';
+// terminal-center.js shows the host node under the tcLocalAudioNode phrase ("本机音频")
+// whenever its stored alias is empty or one of the two legacy defaults, which is the case on
+// a freshly seeded e2e server. nodeRow() filters on a substring, so localRow() below pins the
+// exact text too: the pre-1.08 literal "服务端本机音频" contains this one and must not be able
+// to satisfy the selector silently.
+const LOCAL_ALIAS = '本机音频';
 
 // The loopback origin is the administrator session, so these reads are the same
 // ones the console issues for itself.
@@ -41,6 +46,15 @@ async function setActivation(page, request, hw, want) {
   await expect.poll(() => pick.isChecked(), { timeout: 25_000 }).toBe(want);
 }
 
+// Resolves the host row and asserts the label is exactly the phrase-table copy, so a
+// regression in either direction (old default leaking through, or a language switch) fails
+// here instead of being papered over by substring matching.
+async function localRow(page) {
+  const row = nodeRow(page, LOCAL_ALIAS);
+  await expect(row.locator('button.tc-name')).toHaveText(/^本机音频$/);
+  return row;
+}
+
 test('the server machine lists its own enumerated audio outputs', async ({ page, request }) => {
   const registry = await apiGet(request, '/nodes/local/devices');
   const aggregate = await apiGet(request, '/playback/devices');
@@ -58,7 +72,7 @@ test('the server machine lists its own enumerated audio outputs', async ({ page,
   // openDeviceTable reveals the offline seeded terminal; the server's own node is online,
   // so the working list has to be read through the online filter instead.
   await page.locator('#nd-chips [data-act="nd-filter"][data-f="online"]').click();
-  const row = nodeRow(page, LOCAL_ALIAS);
+  const row = await localRow(page);
   await expect(row).toBeVisible();
   await expandDevices(row);
 
@@ -100,7 +114,7 @@ test('an output the server no longer has is listed but not selectable', async ({
   await openConsole(page);
   await openDeviceTable(page);
   await page.locator('#nd-chips [data-act="nd-filter"][data-f="online"]').click();
-  const node = nodeRow(page, LOCAL_ALIAS);
+  const node = await localRow(page);
   await expandDevices(node);
   const tr = page.locator('#nd-table .tc-dev-key', { hasText: `local::${stale.hw}` }).locator('xpath=ancestor::tr[1]');
   await expect(tr).toContainText('未上报');

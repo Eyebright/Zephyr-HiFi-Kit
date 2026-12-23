@@ -31,6 +31,12 @@ type Service struct {
 	revision     uint64
 	changes      chan struct{}
 	db           *sql.DB
+	// rdb is the store's read-only pool (WAL, several connections). Hot read
+	// paths that pages poll — List above all — answer through it so they never
+	// queue behind the single writer connection while, say, a scan commit
+	// transaction is open. Write paths and read-your-own-writes stay on db.
+	// When no read-only handle could be opened, rdb falls back to db.
+	rdb          *sql.DB
 	offlineAfter time.Duration
 	// secretsDir and the box built from it serve the AirPlay pairing credential and passcode,
 	// the two values a device row has to give back in full. The key is the same master.key the
@@ -39,6 +45,12 @@ type Service struct {
 	boxMu      sync.Mutex
 	credBox    *secretbox.Box
 	secretsDir string
+	// presenceMu guards the reachability verdicts last published for registered AirPlay
+	// speakers, which is the only state SweepAirPlayPresence keeps. It exists because the
+	// online verdict is read-time arithmetic on last_seen: when the window lapses nothing is
+	// written, and without this memo the expiry would pass without an inventory event.
+	presenceMu     sync.Mutex
+	presenceOnline map[string]bool
 }
 
 // NotifyChanges invalidates every current inventory subscription.
@@ -118,7 +130,22 @@ func (s *Service) notifyAffected(res sql.Result, err error) error {
 
 // New creates a node service.
 func New(s *store.Store, offlineAfter time.Duration) *Service {
-	return &Service{db: s.DB, offlineAfter: offlineAfter}
+	rdb := s.RDB
+	if rdb == nil {
+		rdb = s.DB
+	}
+	return &Service{db: s.DB, rdb: rdb, offlineAfter: offlineAfter}
+}
+
+// reader answers with the handle hot read-only queries should use: the store's
+// read-only pool, or the single writer when no pool was opened. Never read
+// through it where uncommitted state of an open db transaction must be
+// visible.
+func (s *Service) reader() *sql.DB {
+	if s.rdb != nil {
+		return s.rdb
+	}
+	return s.db
 }
 
 // ErrPlaying is returned when a destructive operation is blocked because the
@@ -134,8 +161,9 @@ const (
 )
 
 // LocalNodeAlias names the host row until the operator renames it, the same way
-// a terminal is labelled until someone gives it a room name.
-const LocalNodeAlias = "服务端本机音频"
+// a terminal is labelled until someone gives it a room name. Pages show the host
+// through their own wording table, so this default only has to read well as data.
+const LocalNodeAlias = "本机音频"
 
 var ErrLocalNode = errors.New("服务端本机节点不支持远程终端管理")
 
@@ -347,7 +375,10 @@ func IsNumericCode(s string) bool {
 func (s *Service) TokenStatus(token string) (used bool, expiresAt int64, nodeID string, err error) {
 	var u int
 	var nid sql.NullString
-	err = s.db.QueryRow(`SELECT used,expires_at,node_id FROM registration_tokens WHERE token=?`, token).
+	// The wizard page polls this while a scan may hold the writer; tokens are
+	// always read committed (IssueToken/Register commit before anyone polls), so
+	// the read-only pool is safe here.
+	err = s.reader().QueryRow(`SELECT used,expires_at,node_id FROM registration_tokens WHERE token=?`, token).
 		Scan(&u, &expiresAt, &nid)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, 0, "", catalog.ErrNotFound
@@ -700,8 +731,13 @@ func (s *Service) Get(nodeID string) (domain.Node, error) {
 // rollouts and the console proxies iterate, and all of them talk to an agent process —
 // a renderer has none, so it would only produce failures. Service.ListDLNA is the
 // renderer-shaped view of the same rows.
+//
+// List reads through the read-only pool: /api/v1/nodes is polled by console
+// pages, and on the writer handle it timed out (5s) whenever a scan commit
+// transaction held the single connection over slow SMB I/O. Nothing here needs
+// uncommitted state.
 func (s *Service) List() ([]domain.Node, error) {
-	rows, err := s.db.Query(`SELECT `+nodeCols+` FROM nodes
+	rows, err := s.reader().Query(`SELECT `+nodeCols+` FROM nodes
 		WHERE COALESCE(kind,'agent')<>?
 		ORDER BY CASE WHEN kind='local' THEN 0 ELSE 1 END, alias`, domain.NodeKindDLNA)
 	if err != nil {
@@ -933,7 +969,9 @@ func (s *Service) SetTransport(nodeID, mode string) error {
 // licence limit must not silently block the approval of a device on the LAN.
 func (s *Service) AuthorizedCount() (int, error) {
 	var c int
-	err := s.db.QueryRow(`SELECT COUNT(*) FROM nodes WHERE authorized=1
+	// Pure statistics over committed rows (license seat accounting, alerting);
+	// the read-only pool keeps it off the single writer connection.
+	err := s.reader().QueryRow(`SELECT COUNT(*) FROM nodes WHERE authorized=1
 		AND COALESCE(kind,'agent') NOT IN (?,?)`,
 		domain.NodeKindLocal, domain.NodeKindDLNA).Scan(&c)
 	return c, err

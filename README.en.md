@@ -1,6 +1,6 @@
 # Zephyr HiFi Kit
 
-**和风HiFi音乐播放套件 · Version 1.07 · Release tag `v1.07`**
+**和风HiFi音乐播放套件 · Version 1.08 · Release tag `v1.08`**
 
 [Language selection](README.md) · [繁體中文](README.zh-Hant.md) · [简体中文](README.cn.md) · [Installation guide](INSTALL.md) · [Changelog](CHANGELOG.md)
 
@@ -8,18 +8,20 @@ Zephyr HiFi Kit connects music files, a searchable library and local or network 
 
 Servers target Linux amd64/arm64 and Windows amd64. Linux audio terminals use ALSA; Android terminals use AAudio. **Both the Linux and Windows server can play through the system default output directly and can also stream to remote terminals; the Windows side is not an automatically registered system service.**
 
-## What is new in 1.07
+## What is new in 1.08
 
-1.07 is the hot-path performance and interaction-consistency batch after 1.06:
+1.08 is the cloud-scope, remote-read stability and scan-visibility batch after 1.07:
 
-- Playback and browsing hot paths decoupled: the store opens a read-only connection pool so hot browse and playback reads no longer queue behind the single writer; play counts aggregate through a maintained `tracks` column instead of grouping the whole play-history table per browse page; and the browse cache expires by library generation, so playback-history writes no longer flush it wholesale.
-- Asynchronous play requests: the play POST answers once the session is installed while the handshake and old-stream teardown finish in the background; handoff keeps synchronous handshake semantics; post-install handshake failures (a terminal refusing SETUP, a vanished sound card) now surface through polling as a one-shot toast and an idle player-bar hint instead of going silent.
-- Baidu live folder browsing lands on the mounted directory: live browse roots at the mount's directory with traversal validation, returns mount-relative entries, and keeps joining indexed tracks for playback.
-- Console AirPlay actions trimmed: pairing and passcode buttons now appear only on speakers that actually need them (AirPlay 2 or password-protected RAOP devices).
-- Continuously eased player-console backdrop: targets glide between polls, bands chase them with asymmetric fast-attack/slow-release, per-band time constants, gamma height mapping and a slow travelling wobble — removing the poll-paced mechanical feel; reduced-motion and hidden-tab behaviour are unchanged.
-- Front-end cache: `CACHE_VERSION` in `sw.js` reaches v86 with this batch.
-- Docs and website: `README.md`, `README.cn.md`, `README.en.md`, `README.zh-Hant.md`, `INSTALL.md` and the trilingual website pages sync the 1.07 highlights and pointers.
-- Unified release: server, Linux agent, Android core and APK, build scripts, CI defaults, container images, MCP plugin, website downloads and installer examples move to 1.07.
+- Baidu scans walk only the mounted folder: scanning roots at the mount's `remote_path` (the same normalisation live browsing uses) instead of indexing the rest of the account; entries keep their account-absolute paths so track ids, favourites and history are untouched, and out-of-scope rows are retired by the scan's own deletion path, which keeps the whole index whenever a listing is incomplete or the cloud flaps.
+- Baidu remote-read hangs cured: reads became a sequential cursor that advances and returns EOF, range requests bind to the scan context with a timeout, tag materialisation copies within an explicit byte cap and clears its temp file on every failure path, and MP4/Ogg tags are parsed straight from ranges instead of downloading whole files. A scratch janitor sweeps crash leftovers, and per-file indexing timeouts stop one dead link from stalling a batch or holding the source lock.
+- Scans no longer stall the whole server: the per-file CIFS drift probe, mount check and root verification moved out of the write transaction, and hot read-only queries such as the locale setting and the node list ride the read-only pool while writes stay on the main connection.
+- Incremental scans visible everywhere: a playback-scoped `/library/scans` summary feeds a sticky banner on every page with a progress bar (one row per source, an indeterminate animation without an estimate, the failure reason in red), phase labels matching the settings page and the trilingual copy added.
+- Playback modes only touch the unplayed queue: entering or leaving shuffle reshuffles only the suffix after the cursor, the played prefix and the current row keep their place, the cursor is no longer reset, and the queue badge and hints were trimmed to match.
+- Tighter playback-device and topology views: a host node's device list and the topology show only its own sound cards (AirPlay and DLNA stay on the network-device page, streaming unaffected) and offline network players leave the active-device list; the host node now defaults to the 'Local audio' alias rendered in all three languages, its output list starts collapsed with the sounding row still visible, and links re-layout when it folds.
+- Library browsing and cloud sources: Baidu live folders can be indexed on demand per track, selection or folder and then reuse the existing queue and push paths; album 'open folder' resolves by `source_id`, takes the shared directory for multi-disc albums and lands cloud sources in the live directory; track rows gain the favourite marker, album details use a stateful heart, and home and album covers now bleed edge to edge.
+- Front-end cache: `CACHE_VERSION` in `sw.js` reaches v96 with this batch.
+- Docs and website: `README.md`, `README.cn.md`, `README.en.md`, `README.zh-Hant.md`, `INSTALL.md` and the trilingual website pages sync the 1.08 highlights and pointers.
+- Unified release: server, Linux agent, Android core and APK, build scripts, CI defaults, container images, MCP plugin, website downloads and installer examples move to 1.08.
 
 ## What is new in 1.05 (historical)
 
@@ -119,23 +121,28 @@ Servers target Linux amd64/arm64 and Windows amd64. Linux audio terminals use AL
 
 | Area | Implemented behavior and limitations |
 |---|---|
-| Music sources | Server-side absolute directories and SMB/NAS shares; Windows uses system SMB/UNC sessions, while Linux has a CIFS backend and can also read pre-mounted directories |
+| Music sources | Four mount types: server-local directories (`local`), SMB/NAS (`smb`), WebDAV (`webdav`) and Baidu Netdisk (`baidu`). Windows uses system SMB/UNC sessions, Linux mounts through the kernel `mount.cifs`, and directories already mounted by fstab/systemd are adopted as external sources. WebDAV credentials are sealed with secretbox, TLS offers system-verification/certificate-pinning/explicit-insecure modes and a Range probe runs before cataloguing. Baidu Netdisk uses OAuth2 with a server-side loopback callback, indexes only what falls inside the mounted directory and supports live folder browsing plus on-demand cataloguing. A USB drive inserted while the server runs is mounted read-only through the shipped udev rule and lands in the library as a “pending confirmation” card that can be adopted or dismissed in one click |
 | Source lifecycle | Reuse of an existing physical source; incremental scans skip files whose size and modification time are unchanged; full rescans are available; archiving retains catalog entries and source identity without deleting music files |
 | Library | Artist, album, track, genre, year, composer and folder browsing; search, sorting, pagination, favorites, playlists, history and listening statistics |
-| Playback | ZAT streaming plus local server output (WinMM on Windows, aplay/pw-play/paplay on Linux); per-device queues and order (idle queue actions start playback), pause/resume/stop, seeking, volume, 16-band EQ/PEQ and sleep timers. Remote terminals support DSD PCM/DoP; local PCM output does not support MQA/DoP bit-perfect passthrough |
-| Network outputs | UPnP/DLNA renderers and (Linux servers) AirPlay speakers appear in 播放设备 as soon as discovery finds them and stay switched off until the operator turns one on; nothing can be pushed to a device nobody enabled, which is reported as `device_not_activated`. Enabled state follows the stable device id across address changes and restarts, offline devices are marked offline rather than removed, DLNA pulls audio over the one-time-token stream port `7900`, which needs a firewall rule for the trusted subnet, and AirPlay is push — the speaker never dials back, so no extra listening port opens, only mDNS reachability on the LAN |
+| Audio formats | Native decoding covers FLAC (libFLAC on the Linux audio build, the pure-Go implementation elsewhere) and 16/24-bit integer PCM WAV. DSF/DFF are emitted as DoP, stereo, up to roughly DSD256 — higher rates are converted to PCM automatically, and native DSD and DST are not implemented. DTS-in-WAV discs are downmixed to stereo by ffmpeg with integer clamping (ffmpeg must be present on the host). An external `.cue` (UTF-8/UTF-16 detection, multiple `FILE` blocks, CD-frame indexes) splits a whole-disc WAV/FLAC image into virtual tracks, with a sample window honoured by both native decoding and ffmpeg conversion. MP3/AAC/ALAC/OGG/OPUS are catalogued and identified but never decoded server-side; the single exception is a DLNA renderer that declares support, which receives the original file and decodes it itself. Network-disk sources do not allow CUE splitting or DSD/MQA passthrough |
+| Bit-perfect and MQA | MQA / MQA-CD is detected and passed through bit-perfectly; unfolding stays in an MQA-capable DAC and the server ships no MQA decoder. It requires a terminal that reports MQA capability and a `hw:` output, during which software volume is locked and DSP is bypassed. DSD over DoP likewise applies only to remote audio terminals and must be switched on per device (PCM conversion is the default). Server-local playback is PCM only |
+| Playback | ZAT streaming, server-local output (WinMM on Windows, aplay/pw-play/paplay on Linux) and network outputs (UPnP/DLNA renderers, AirPlay speakers on Linux servers). Every playback device owns its queue and one of four modes (sequential / repeat all / repeat one / shuffle; an idle device starts playing when something is queued), plus pause/resume/stop, seeking, volume and a sleep timer. Per-device equalisation (16-band graphic EQ + up to 8 RBJ PEQ bands + pre-amp gain + soft limiter) runs inside the server PCM path. Sample rates are negotiated against terminal capability and only stepped down to the highest rate at or below the source — silent upsampling never happens |
+| Network outputs | UPnP/DLNA renderers and (Linux servers) AirPlay speakers appear under Playback devices as soon as discovery finds them and stay switched off until the operator turns one on; nothing can be pushed to a device nobody enabled, which is reported as `device_not_activated`. Enabled state follows the stable device id across address changes and restarts, offline devices are marked offline rather than removed, and an offline network speaker also drops out of the active-device list in the playback console until it returns. DLNA pulls audio over the one-time-token stream port `7900`, which needs a firewall rule for the trusted subnet, and AirPlay is push — the speaker never dials back, so no extra listening port opens, only mDNS reachability on the LAN |
+| Playback protocols | Home-grown ZAT: the first four bytes sniff TLS/ZAT1 and version, TLS 1.3 with auto/off/require plaintext policy, SPKI pins handed out at enrollment, pinned terminals refuse a plaintext downgrade, reconnects within 30 s resume playback, and handoff keeps its synchronous handshake. DLNA: the server acts as control point for LAN renderers (M-SEARCH discovery → GetProtocolInfo → SetAVTransportURI pull), forwarding the original file whenever the renderer declares support. AirPlay: streamed through the `cliairplay` sidecar, recognising both RAOP and AirPlay 2, with HomeKit PIN pairing and password-protected speaker support, fixed at 44.1 kHz/16-bit stereo, one process per speaker and one speaker at a time. There is no public HTTP audio-stream endpoint that a player could dial into directly |
 | Administrator | One administrator, session cookies and a display name; localhost receives a trusted session automatically while remote administration still requires explicit login; not a multi-user or role-switching system, and sensitive handlers validate access on the server |
 | First run | Skippable welcome screen and three-step setup; persisted display name and progress; skipping does not create a password, install terminals or bypass authorization |
 | Terminals | One-time enrollment tokens, SSH auto-install with host-key confirmation, online status, per-terminal authorization, DAC and playback-protection settings, Linux software installation and system maintenance |
 | Delivery and licensing | Signed artifacts, BOM desired state, jobs, staged delivery and audit logs; app catalog split into public and self-supplied apps; 3 built-in terminal seats, expandable with an offline-signed license |
+| Interface languages | Simplified Chinese, Traditional Chinese and English across the web console, the Linux terminal's local console, the Android terminal and the marketing site. The server returns semantic error codes that the front-end localises from its own dictionaries, and CI gates both missing translations and dead keys. The PWA shell ships an offline snapshot with rollback and honours `prefers-reduced-motion` |
+| Performance and engineering | A read-only SQLite pool keeps browse and playback hot reads behind the single writer; the browse cache is invalidated by library generation and backed by persistent snapshots with same-query coalescing; responses carry weak ETags through one gzip path; cover art is content-hashed and stored outside SQLite; scans run incrementally, on a schedule and from fsnotify events, with a read-failure circuit breaker that backs off hourly up to 12 h; playback POSTs return once the queue is loaded while the handshake and old-stream teardown move to the background; the play gate defers maintenance and delivery jobs into idle windows; staged terminal rollouts converge per ring with rollouts/BOM rollback and custom apt sources |
 | Agent access | The `hifihub-player` MCP plugin reuses the server admin API for library search, queue and playback control plus per-device equalisation; localhost obtains an admin session automatically while remote deployments supply their own cookie; it bypasses neither seat licensing nor play gates |
 | Maintenance | Music-data export/restore, artwork capacity/missing/orphan reporting and cleanup; exports contain cover metadata only, so artwork files must travel with a whole-data-directory backup. This is not a complete backup of credentials, node identities or original audio files |
 
-This describes source-code capabilities, not acceptance testing on every platform. Release 1.07 follows the CI verification pipeline (including a Windows host job and audio-build tests) and is continuously exercised on the local production server; there is still no claim that every format, DAC, NAS or synchronized multi-room configuration has been verified.
+This describes source-code capabilities, not acceptance testing on every platform. Release 1.08 follows the CI verification pipeline (including a Windows host job and audio-build tests) and is continuously exercised on the local production server; there is still no claim that every format or DAC or NAS has been verified. One library can be listened to from many devices independently, but the server performs no cross-terminal clock sync, so nothing here should be accepted as a synchronized multi-room system.
 
 ### Choosing an audio build
 
-- **Management server:** the pure-Go build decodes FLAC (16/24/32-bit) and supported integer PCM WAV; the Linux CGO audio build uses libFLAC. MQA / MQA-CD is detected and passed through bit-perfectly to the DAC (no resampling, software volume locked); unfolding stays in the DAC. DSD defaults to PCM conversion; bit-perfect DoP requires explicit per-device selection, with an ffmpeg PCM fallback when DoP is rejected; native DSD transport is still planned.
+- **Management server:** the pure-Go build decodes FLAC (16/24/32-bit) and supported integer PCM WAV; the Linux CGO audio build uses libFLAC. MQA / MQA-CD is detected and passed through bit-perfectly to the DAC (no resampling, software volume locked); unfolding happens in the DAC. DSD defaults to PCM conversion and is only bit-perfect over DoP once that is enabled per playback device, capped near DSD256 in stereo with anything higher falling back to PCM. Whole-disc CUE images are split into virtual tracks and DTS-in-WAV discs are downmixed by ffmpeg; MP3/AAC/ALAC/OGG/OPUS and 32-bit float WAV are outside server-side decoding, with DLNA passthrough as the only exception. Where DoP is unsupported an ffmpeg PCM fallback is used; native DSD transport is still to come.
 - **Local server audio:** the outputs enumerated on the server machine are offered and playback uses the one you pick, without consuming a terminal seat — WinMM on Windows, S16LE PCM piped into `aplay`, `pw-play` or `paplay` on Linux. Both support S16LE, the existing sample-rate list and up to two channels; ffmpeg converts other PCM/DSD input. MQA/DoP bit-perfect passthrough is not supported. Linux needs one of those three commands and an account in the `audio` group.
 - **AirPlay output:** Linux servers only, because the upstream `cliairplay` publishes Linux binaries. Decoded S16LE PCM at 44.1 kHz/stereo is piped into the sidecar, which owns the RAOP and AirPlay 2 session; DSD and higher rates are converted to PCM first, and the release bundle carries the pinned binary. Nothing connects back to the server, so no firewall port opens — what matters is that the server can reach the speaker's subnet and that mDNS gets through. One speaker plays per session, with multi-room left for a later release.
 - **Management Linux terminal:** no ALSA playback backend. It supports management and delivery, not audible ZAT playback. Install an audio terminal build to play music.
@@ -144,26 +151,26 @@ This describes source-code capabilities, not acceptance testing on every platfor
 - **Android:** AAudio requests exclusive mode first and may fall back to shared mode. Results depend on the device and system audio path.
 - `ffmpeg` is an install-time dependency: the Linux installer installs it when missing (and the container image ships it), while the Windows start script detects its absence and prints a `winget install Gyan.FFmpeg` command — the ZIP still bundles no external tools. Set `HIFIHUB_FFMPEG` to point at a self-supplied binary. `ffprobe` and GPG remain optional per-feature installs; see [INSTALL.md](INSTALL.md) for their uses and current decoding limits — installing tools does not automatically enable every playback format.
 
-## Get 1.07
+## Get 1.08
 
-Choose `v1.07` in the [existing repository's Releases](https://github.com/Eyebright/Zephyr-HiFi-Kit/releases) and verify the published checksums. The naming table below does not assert that assets have already been uploaded.
+Choose `v1.08` in the [existing repository's Releases](https://github.com/Eyebright/Zephyr-HiFi-Kit/releases) and verify the published checksums. The naming table below does not assert that assets have already been uploaded.
 
 | Purpose | Release asset |
 |---|---|
-| Multi-architecture Linux management server | `Zephyr-HiFi-Kit-server-1.07.tar.gz` |
-| Linux audio server | `Zephyr-HiFi-Kit-server-1.07-audio-amd64.tar.gz` / `Zephyr-HiFi-Kit-server-1.07-audio-arm64.tar.gz` |
-| Windows amd64 server | `Zephyr-HiFi-Kit-server-1.07-windows-amd64.zip` |
-| Windows amd64 server installer (optional, per-user) | `Zephyr-HiFi-Kit-server-1.07-windows-amd64-setup.exe` |
-| Linux management terminal debs | `Zephyr-HiFi-Kit-terminal-1.07-linux-amd64.deb` / `Zephyr-HiFi-Kit-terminal-1.07-linux-arm64.deb` / `Zephyr-HiFi-Kit-terminal-1.07-linux-armhf.deb` |
-| Linux management terminal collection | `Zephyr-HiFi-Kit-terminal-1.07-linux.tar.gz` |
-| Linux audio terminal bundle | `Zephyr-HiFi-Kit-terminal-1.07-audio-amd64.tar.gz` / `Zephyr-HiFi-Kit-terminal-1.07-audio-arm64.tar.gz` / `Zephyr-HiFi-Kit-terminal-1.07-audio-armhf.tar.gz` |
-| Android terminal | `Zephyr-HiFi-Kit-terminal-1.07.apk` |
-| Agent plugin (MCP) | `Zephyr-HiFi-Kit-mcp-plugin-1.07-windows-amd64.zip` / `-linux-amd64.zip` / `-linux-arm64.zip` |
-| Container image | `ghcr.io/eyebright/zephyr-hifi-kit-server:1.07` |
+| Multi-architecture Linux management server | `Zephyr-HiFi-Kit-server-1.08.tar.gz` |
+| Linux audio server | `Zephyr-HiFi-Kit-server-1.08-audio-amd64.tar.gz` / `Zephyr-HiFi-Kit-server-1.08-audio-arm64.tar.gz` |
+| Windows amd64 server | `Zephyr-HiFi-Kit-server-1.08-windows-amd64.zip` |
+| Windows amd64 server installer (optional, per-user) | `Zephyr-HiFi-Kit-server-1.08-windows-amd64-setup.exe` |
+| Linux management terminal debs | `Zephyr-HiFi-Kit-terminal-1.08-linux-amd64.deb` / `Zephyr-HiFi-Kit-terminal-1.08-linux-arm64.deb` / `Zephyr-HiFi-Kit-terminal-1.08-linux-armhf.deb` |
+| Linux management terminal collection | `Zephyr-HiFi-Kit-terminal-1.08-linux.tar.gz` |
+| Linux audio terminal bundle | `Zephyr-HiFi-Kit-terminal-1.08-audio-amd64.tar.gz` / `Zephyr-HiFi-Kit-terminal-1.08-audio-arm64.tar.gz` / `Zephyr-HiFi-Kit-terminal-1.08-audio-armhf.tar.gz` |
+| Android terminal | `Zephyr-HiFi-Kit-terminal-1.08.apk` |
+| Agent plugin (MCP) | `Zephyr-HiFi-Kit-mcp-plugin-1.08-windows-amd64.zip` / `-linux-amd64.zip` / `-linux-arm64.zip` |
+| Container image | `ghcr.io/eyebright/zephyr-hifi-kit-server:1.08` |
 
-The public product name is Zephyr HiFi Kit. **Internal `hifihub` service names, paths, environment variables and APIs remain compatible.** Terminal debs still declare `Package: hifihub-agent`; `/dl/` uses `hifihub-agent_1.07_<arch>.deb` for management and `hifihub-agent_1.07_<arch>_audio.deb` for audio. Do not rename existing configuration just to match the new branding.
+The public product name is Zephyr HiFi Kit. **Internal `hifihub` service names, paths, environment variables and APIs remain compatible.** Terminal debs still declare `Package: hifihub-agent`; `/dl/` uses `hifihub-agent_1.08_<arch>.deb` for management and `hifihub-agent_1.08_<arch>_audio.deb` for audio. Do not rename existing configuration just to match the new branding.
 
-The agent plugin ships with the matching server release: unpack `Zephyr-HiFi-Kit-mcp-plugin-1.07-<platform>.zip` and place the `hifihub-player` folder inside it into your agent's plugin directory. The packaged `.mcp.json` already points at `bin/hifihub-mcp` for that platform. It connects to `http://127.0.0.1:8080` by default and picks up a local admin session; remote deployments must set `HIFIHUB_BASE_URL` and `HIFIHUB_SESSION_COOKIE`. See the [plugin guide](plugins/hifihub-player/README.md).
+The agent plugin ships with the matching server release: unpack `Zephyr-HiFi-Kit-mcp-plugin-1.08-<platform>.zip` and place the `hifihub-player` folder inside it into your agent's plugin directory. The packaged `.mcp.json` already points at `bin/hifihub-mcp` for that platform. It connects to `http://127.0.0.1:8080` by default and picks up a local admin session; remote deployments must set `HIFIHUB_BASE_URL` and `HIFIHUB_SESSION_COOKIE`. See the [plugin guide](plugins/hifihub-player/README.md).
 
 ## Quick start
 
@@ -175,13 +182,13 @@ Run the one-line install in PowerShell (resolves the latest Release, downloads `
 powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://zephyr.hk/install.ps1 | iex"
 ```
 
-The script uses the existing per-user `Zephyr-HiFi-Kit-server-1.07-windows-amd64-setup.exe`, installing to `%LOCALAPPDATA%\Zephyr-HiFi-Kit\server` with Start Menu entries and a start-at-sign-in task — no Windows Service, no firewall or execution-policy changes — then starts the server in the foreground (`Ctrl+C` stops it). Windows amd64 only (Arm64 Windows 11 runs the x64 build via emulation; 32-bit Windows is unsupported). Because `irm | iex` cannot pass arguments, pin a version with `$env:ZEPHYR_VERSION='1.07'`; a saved copy also accepts `-Version 1.07`, `-DryRun` and `-NoStart`. See [INSTALL.md](INSTALL.md) section 2.1.
+The script uses the existing per-user `Zephyr-HiFi-Kit-server-1.08-windows-amd64-setup.exe`, installing to `%LOCALAPPDATA%\Zephyr-HiFi-Kit\server` with Start Menu entries and a start-at-sign-in task — no Windows Service, no firewall or execution-policy changes — then starts the server in the foreground (`Ctrl+C` stops it). Windows amd64 only (Arm64 Windows 11 runs the x64 build via emulation; 32-bit Windows is unsupported). Because `irm | iex` cannot pass arguments, pin a version with `$env:ZEPHYR_VERSION='1.08'`; a saved copy also accepts `-Version 1.08`, `-DryRun` and `-NoStart`. See [INSTALL.md](INSTALL.md) section 2.1.
 
 For offline or restricted environments, install manually: extract the ZIP and enter its same-named directory in PowerShell:
 
 ```powershell
-Expand-Archive -LiteralPath .\Zephyr-HiFi-Kit-server-1.07-windows-amd64.zip -DestinationPath .
-Set-Location .\Zephyr-HiFi-Kit-server-1.07-windows-amd64
+Expand-Archive -LiteralPath .\Zephyr-HiFi-Kit-server-1.08-windows-amd64.zip -DestinationPath .
+Set-Location .\Zephyr-HiFi-Kit-server-1.08-windows-amd64
 .\start.ps1
 ```
 
@@ -210,9 +217,9 @@ $env:HIFIHUB_UPDATE_FLEET = 'false'
 
 For LAN access, explicitly set `HIFIHUB_LISTEN` to the desired LAN address and permit only trusted LAN peers through the firewall. TCP 8080 is HTTP/API/downloads; TCP 7800 is ZAT. Changing the bind address does not enable remote administrator login. Read the authentication and reverse-proxy limitations below before exposing a listener.
 
-The same release also carries `Zephyr-HiFi-Kit-server-1.07-windows-amd64-setup.exe`. It installs exactly the directory above, per user, under `%LOCALAPPDATA%\Zephyr-HiFi-Kit\server`, with Start Menu entries and an optional start-at-sign-in task; it registers no Windows Service, changes no firewall rule or execution policy, and its uninstaller removes program files while leaving the data directory alone. See [INSTALL.md](INSTALL.md) section 2.10.
+The same release also carries `Zephyr-HiFi-Kit-server-1.08-windows-amd64-setup.exe`. It installs exactly the directory above, per user, under `%LOCALAPPDATA%\Zephyr-HiFi-Kit\server`, with Start Menu entries and an optional start-at-sign-in task; it registers no Windows Service, changes no firewall rule or execution policy, and its uninstaller removes program files while leaving the data directory alone. See [INSTALL.md](INSTALL.md) section 2.10.
 
-The Windows distribution set contains management terminal packages. For actual Linux-terminal playback, replace `dist/` with the matching 1.07 audio distribution set: update the installer, audio deb and `SHA256SUMS` together. Do this before enabling fleet convergence; otherwise management packages can replace audio-capable terminals. Keep unrelated architecture files and checksums consistent.
+The Windows distribution set contains management terminal packages. For actual Linux-terminal playback, replace `dist/` with the matching 1.08 audio distribution set: update the installer, audio deb and `SHA256SUMS` together. Do this before enabling fleet convergence; otherwise management packages can replace audio-capable terminals. Keep unrelated architecture files and checksums consistent.
 
 Windows upgrades are manual: stop playback and the server process, back up the complete data directory and configuration, replace the program and distribution files, then restart using the same data path. The package does not promise in-place self-update. Local source paths refer to the server, not the browser's computer; Windows SMB access uses the server account's network session and share permissions.
 
@@ -226,15 +233,15 @@ Run the one-line install on the server (resolves the latest Release, picks the p
 curl -fsSL https://zephyr.hk/install.sh | sudo bash
 ```
 
-Linux amd64/arm64 only, with root and systemd required. The management edition is the default; append `--audio` for the audio edition (`curl -fsSL https://zephyr.hk/install.sh | sudo bash -s -- --audio`), pin a version with `--version 1.07`, and print the resolved URLs without installing using `--dry-run`.
+Linux amd64/arm64 only, with root and systemd required. The management edition is the default; append `--audio` for the audio edition (`curl -fsSL https://zephyr.hk/install.sh | sudo bash -s -- --audio`), pin a version with `--version 1.08`, and print the resolved URLs without installing using `--dry-run`.
 
 For offline or restricted environments, install manually:
 
 ```sh
 sudo apt-get update
 sudo apt-get install -y gnupg
-tar -xzf Zephyr-HiFi-Kit-server-1.07.tar.gz
-cd Zephyr-HiFi-Kit-server-1.07/server
+tar -xzf Zephyr-HiFi-Kit-server-1.08.tar.gz
+cd Zephyr-HiFi-Kit-server-1.08/server
 sudo ./install.sh
 curl -fsS http://127.0.0.1:8080/api/v1/health
 ```
@@ -259,7 +266,7 @@ Audio Devices shows each terminal's current version, the server target version a
 
 ## Upgrades and security
 
-- **Upgrade from 0.4.3 to 1.07 manually once.** The old updater hard-codes the former asset names; the new release cannot repair asset selection in the old running process.
+- **Upgrade from 0.4.3 to 1.08 manually once.** The old updater hard-codes the former asset names; the new release cannot repair asset selection in the old running process.
 - Windows uses manual process replacement with data preservation. Containers are upgraded by replacing the image while retaining the data volume.
 - Linux self-update and terminal convergence depend on enabled settings, suitable assets, verification, runtime permissions and playback gates; unattended upgrades are not guaranteed in every deployment.
 - Keep `HIFIHUB_SIGNATURE_MODE=enforce` in production. Install GPG and import trusted public keys when signature verification is needed. Keep signing private keys offline or on a controlled signing host; release packages must not contain private keys, passwords or private music libraries. Locally supplied packages need no signature of their own: when a detached signature is missing the server signs the artifact with its own key and verifies it before storing it, and `HIFIHUB_SIGNING_KEY` pins the signing key.
@@ -272,7 +279,7 @@ Audio Devices shows each terminal's current version, the server target version a
 Use a Go toolchain satisfying `go.mod` (currently `go 1.27.4`). From the repository root:
 
 ```sh
-VERSION=1.07 sh scripts/build-release.sh
+VERSION=1.08 sh scripts/build-release.sh
 go test ./...
 go -C agent test ./...
 node --test internal/web/*.test.cjs

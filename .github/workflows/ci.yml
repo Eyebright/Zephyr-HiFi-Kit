@@ -66,6 +66,18 @@ jobs:
       - name: i18n dead-key report (non-blocking)
         run: node scripts/i18n-deadkeys.cjs
 
+      # Android OTA matches the manifest versionCode against the installed package's
+      # longVersionCode, and that arithmetic is written out in four places (gradle builds the
+      # APK, build-android.sh writes android-update.json, AppUpdater.kt checks the offer and
+      # the install, android_update.go validates the manifest the server serves). A drift is
+      # silent and total — terminals simply stop being offered updates — so this gate is
+      # blocking, unlike the i18n report above.
+      - name: Android version-code audit tests
+        run: node --test scripts/versioncode-audit.test.cjs
+
+      - name: Android version-code audit
+        run: node scripts/versioncode-audit.cjs
+
       - name: Server unit tests
         run: go test ./...
 
@@ -88,7 +100,7 @@ jobs:
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             VERSION="${GITHUB_REF_NAME#v}"
           else
-            VERSION="1.07"
+            VERSION="1.08"
           fi
           VERSION="$VERSION" sh scripts/build-release.sh
 
@@ -102,7 +114,7 @@ jobs:
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             VERSION="${GITHUB_REF_NAME#v}"
           else
-            VERSION="1.07"
+            VERSION="1.08"
           fi
           tarball=$(ls release/Zephyr-HiFi-Kit-server-*.tar.gz | head -n1)
           tar -tzf "$tarball" > /tmp/usb-bundle-list.txt
@@ -124,7 +136,7 @@ jobs:
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             VERSION="${GITHUB_REF_NAME#v}"
           else
-            VERSION="1.07"
+            VERSION="1.08"
           fi
           VERSION="$VERSION" sh scripts/build-plugin.sh
 
@@ -193,7 +205,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $version = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME.Substring(1) } else { '1.07' }
+          $version = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME.Substring(1) } else { '1.08' }
           $name = "Zephyr-HiFi-Kit-server-$version-windows-amd64"
           $zip = Join-Path $env:RUNNER_TEMP "management-artifact/$name.zip"
           if (-not (Test-Path -LiteralPath $zip -PathType Leaf)) { throw "Missing Windows release: $zip" }
@@ -313,7 +325,7 @@ jobs:
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             VERSION="${GITHUB_REF_NAME#v}"
           else
-            VERSION="1.07"
+            VERSION="1.08"
           fi
           # Inno Setup 6.3+ is required for x64compatible architecture support.
           # Try choco first (common on GitHub runners), fall back to winget.
@@ -379,7 +391,7 @@ jobs:
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             VERSION="${GITHUB_REF_NAME#v}"
           else
-            VERSION="1.07"
+            VERSION="1.08"
           fi
           TEST=1 AUDIO=1 VERSION="$VERSION" sh scripts/build-release.sh
 
@@ -392,7 +404,7 @@ jobs:
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             VERSION="${GITHUB_REF_NAME#v}"
           else
-            VERSION="1.07"
+            VERSION="1.08"
           fi
           case "$(uname -m)" in
             x86_64|amd64) want=cliairplay-linux-x86_64; goarch=amd64 ;;
@@ -515,7 +527,7 @@ jobs:
 
       - name: Cross-build armhf audio agent and terminal bundle
         env:
-          VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '1.07' }}
+          VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '1.08' }}
         run: |
           TARGETS=armhf VERSION="${VERSION#v}" sh scripts/build-audio-cross.sh
           bundle="release/Zephyr-HiFi-Kit-terminal-${VERSION#v}-audio-armhf.tar.gz"
@@ -615,7 +627,7 @@ jobs:
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             VERSION="${GITHUB_REF_NAME#v}"
           else
-            VERSION="1.07"
+            VERSION="1.08"
           fi
           VERSION="$VERSION" sh scripts/build-android.sh
 
@@ -741,7 +753,7 @@ jobs:
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             VERSION="${GITHUB_REF_NAME#v}"
           else
-            VERSION="1.07"
+            VERSION="1.08"
           fi
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
 
@@ -820,9 +832,35 @@ jobs:
             ARM64) ARCH=arm64 ;;
             *) echo "unsupported runner arch"; exit 1 ;;
           esac
+          REF="ghcr.io/eyebright/zephyr-hifi-kit-server:${VERSION}-${ARCH}"
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_REPOSITORY_OWNER" --password-stdin
-          docker tag zephyr-nas:test "ghcr.io/eyebright/zephyr-hifi-kit-server:${VERSION}-${ARCH}"
-          docker push "ghcr.io/eyebright/zephyr-hifi-kit-server:${VERSION}-${ARCH}"
+          docker tag zephyr-nas:test "$REF"
+          # GHCR rejects part of a docker push with a bare "unknown blob" a few seconds in: the
+          # client mounts or skips a layer the registry never stored, so the manifest write fails
+          # closed. It is client- and timing-dependent — the same image lands on a later attempt
+          # or through a client that uploads plainly instead of mounting — and it struck the v1.08
+          # tag three times running on ubuntu-24.04-arm while ubuntu-latest pushed the amd64 side
+          # without complaint. Retry the push, fall back to skopeo over the same daemon image, and
+          # accept nothing until the tag reads back from ghcr.io: nas-manifest joins the two arch
+          # images into the index and publish-release refuses to publish a release whose docker
+          # assets are missing, so one lost arm64 push holds up the whole release.
+          pushed=0
+          for attempt in 1 2 3; do
+            if docker push "$REF"; then pushed=1; break; fi
+            echo "docker push attempt $attempt/3 for $REF failed; re-authenticating" >&2
+            sleep $((attempt * 20))
+            echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_REPOSITORY_OWNER" --password-stdin
+          done
+          if [ "$pushed" != 1 ]; then
+            echo "::warning::docker push failed three times for $REF; falling back to skopeo"
+            sh scripts/ci-apt.sh apt-get update
+            sh scripts/ci-apt.sh apt-get -o Acquire::Retries=5 install -y skopeo
+            skopeo copy --dest-creds "$GITHUB_REPOSITORY_OWNER:$GH_TOKEN" \
+              docker-daemon:zephyr-nas:test "docker://$REF"
+          fi
+          docker buildx imagetools inspect "$REF" >/dev/null \
+            || { echo "!! $REF is not readable back from ghcr.io after the push"; exit 1; }
+          echo "ghcr tag verified: $REF"
           mkdir -p release
           docker tag zephyr-nas:test "zephyr-hifi-kit-server:${VERSION}"
           docker save "zephyr-hifi-kit-server:${VERSION}" | gzip > "release/Zephyr-HiFi-Kit-server-${VERSION}-docker-${ARCH}.tar.gz"
