@@ -42,13 +42,27 @@ type Options struct {
 	DistDir      string
 	StageDir     string
 	GOARCH       string
+	GOOS         string
 	Executable   string
 	Restart      func() error
+
+	// ManifestURL names the signed channel document this instance reads, when the
+	// operator configured one. It doubles as the origin that artifact downloads are
+	// anchored to, so an internal mirror serving both files needs no allowlisting.
+	ManifestURL string
+	// Channel is the display name of the followed channel (stable|beta|canary).
+	Channel string
 }
 
 func (o *Options) defaults() {
 	if o.GOARCH == "" {
 		o.GOARCH = runtime.GOARCH
+	}
+	if o.GOOS == "" {
+		o.GOOS = runtime.GOOS
+	}
+	if o.Channel == "" {
+		o.Channel = ChannelStable
 	}
 	if o.Interval <= 0 {
 		o.Interval = 10 * time.Minute
@@ -78,6 +92,12 @@ type Service struct {
 	feed  Feed
 	opt   Options
 
+	// status and plan are the optional halves a signed-manifest feed implements. A
+	// legacy releases feed leaves both nil and the service behaves as it did before:
+	// no trust column to show, terminals pinned to the server's own version.
+	status  FeedStatus
+	plan    TerminalPlanner
+
 	mu     sync.Mutex
 	state  domain.ServerUpdateState
 	policy domain.FleetUpdatePolicy
@@ -91,6 +111,12 @@ type Service struct {
 func New(s *store.Store, n *node.Service, c *commands.Service, t *task.Service, lic *license.Service, ver signature.Verifier, feed Feed, opt Options) *Service {
 	opt.defaults()
 	sv := &Service{db: s.DB, nodes: n, cmds: c, tasks: t, lic: lic, ver: ver, feed: feed, opt: opt}
+	if st, ok := feed.(FeedStatus); ok {
+		sv.status = st
+	}
+	if pl, ok := feed.(TerminalPlanner); ok {
+		sv.plan = pl
+	}
 	sv.state = domain.ServerUpdateState{Current: opt.Current, State: "idle", AutoApply: opt.AutoApply, FeedURL: opt.FeedURL}
 	sv.policy = domain.FleetUpdatePolicy{Enabled: opt.FleetEnabled, MaxParallel: opt.MaxParallel, MaxAttempts: opt.MaxAttempts, RingPercent: opt.RingPercent}
 	if raw, ok := sv.readKV("update.server"); ok {
@@ -144,6 +170,101 @@ func (s *Service) ServerStatus() domain.ServerUpdateState {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.state
+}
+
+// ManifestStatus reports what the update source is and whether it verified. With a
+// legacy releases feed it still answers, so the console always has a source line to
+// show instead of a blank one.
+func (s *Service) ManifestStatus() ManifestStatus {
+	if s.status != nil {
+		return s.status.Status()
+	}
+	kind, trust := SourceGitHub, TrustNone
+	if s.opt.ManifestURL != "" {
+		kind, trust = SourceManifest, TrustNone
+	}
+	return ManifestStatus{Kind: kind, Channel: s.opt.Channel, URL: s.feedURL(), Trust: trust}
+}
+
+func (s *Service) feedURL() string {
+	if s.opt.ManifestURL != "" {
+		return s.opt.ManifestURL
+	}
+	return s.opt.FeedURL
+}
+
+// assetAnchor is the origin downloads are compared against. A manifest and its
+// artifacts normally share one host, so an internal mirror needs no allowlisting.
+func (s *Service) assetAnchor() string { return s.feedURL() }
+
+// terminalRelease consults the feed's compatibility matrix. It answers false when
+// the configured source carries no matrix, which is what keeps the legacy
+// "terminals follow the server" behaviour untouched.
+func (s *Service) terminalRelease(platform, arch, flavor, format, serverVersion string) (TerminalRelease, bool) {
+	if s.plan == nil {
+		return TerminalRelease{}, false
+	}
+	return s.plan.TerminalRelease(platform, arch, flavor, format, serverVersion)
+}
+
+// nodeTarget names the version one terminal should run: the newest agent this
+// server is allowed to drive per the published matrix, falling back to the
+// server's own version when there is no matrix.
+func (s *Service) nodeTarget(n domain.Node) string {
+	if s.plan == nil {
+		return s.opt.Current
+	}
+	if t, ok := s.terminalRelease(terminalPlatform(n.Arch), n.Arch, n.BuildFlavor, n.UpgradeFormat, s.opt.Current); ok && t.Version != "" {
+		return t.Version
+	}
+	return s.opt.Current
+}
+
+// bundlePin reports the manifest artifact entry for this host's server bundle,
+// which is where a manifest-sourced download takes its URL, mirrors and digest.
+func (s *Service) bundlePin(version string) (ManifestArtifact, bool) {
+	if s.plan == nil {
+		return ManifestArtifact{}, false
+	}
+	return s.plan.BundleArtifact(version)
+}
+
+// minUpgradeFrom is the oldest version allowed to jump to the given release. A
+// publication that needs a migration states it, which is how a very old server
+// stays on the manual path instead of skipping a step it cannot recover from.
+func (s *Service) minUpgradeFrom(version string) string {
+	if s.plan == nil {
+		return ""
+	}
+	if from, ok := s.plan.MinUpgradeFrom(version); ok {
+		return from
+	}
+	return ""
+}
+
+// terminalPin reports the manifest entry that publishes one terminal package, or
+// nil when the configured source does not name it. It is what separates a
+// distribution gap the server can close from one nobody has published.
+func (s *Service) terminalPin(version, arch, flavor, format string) *TerminalRelease {
+	if s.plan == nil {
+		return nil
+	}
+	t, ok := s.terminalRelease(terminalPlatform(arch), arch, flavor, format, s.opt.Current)
+	if !ok || t.Version != version {
+		return nil
+	}
+	return &t
+}
+
+// channelAndroid reports the APK the followed channel publishes for this server
+// version. Informational only: an Android upgrade stays user-confirmed and is
+// served from this server's own /dl/, so a channel version that was never copied
+// there is reported, not pushed.
+func (s *Service) channelAndroid() (TerminalRelease, bool) {
+	if s.plan == nil {
+		return TerminalRelease{}, false
+	}
+	return s.plan.AndroidRelease(s.opt.Current)
 }
 
 // SetAutoApply toggles unattended self-upgrade.
@@ -211,9 +332,25 @@ func (s *Service) Check(ctx context.Context) (domain.ServerUpdateState, error) {
 	s.state.Available = Compare(rel.Version(), s.opt.Current) > 0
 	s.state.LastError = ""
 	s.state.State = "idle"
-	if s.state.Available {
-		s.state.Detail = fmt.Sprintf("发现新版本 %s（当前 %s）", rel.Version(), s.opt.Current)
+	// The source line records which chain answered this poll, so a restart before the
+	// next one still shows the operator what the instance was last trusting.
+	src := s.ManifestStatus()
+	s.state.Channel = src.Channel
+	s.state.Source = src.Kind
+	s.state.Trust = src.Trust
+	// A publication can require a floor version to jump from. Refusing to walk past it
+	// automatically is what keeps a very old server on the documented manual path.
+	if from := s.minUpgradeFrom(rel.Version()); from != "" && Compare(s.opt.Current, from) < 0 {
+		s.state.ManualFrom = from
 	} else {
+		s.state.ManualFrom = ""
+	}
+	switch {
+	case s.state.ManualFrom != "":
+		s.state.Detail = fmt.Sprintf("新版本 %s 需从 %s 及以上手动升级（当前 %s）", rel.Version(), s.state.ManualFrom, s.opt.Current)
+	case s.state.Available:
+		s.state.Detail = fmt.Sprintf("发现新版本 %s（当前 %s）", rel.Version(), s.opt.Current)
+	default:
 		s.state.Detail = "已是最新版本"
 	}
 	s.persistState()
@@ -228,7 +365,8 @@ func (s *Service) Tick(ctx context.Context) {
 	s.mu.Unlock()
 	if selfOn {
 		st, err := s.Check(ctx)
-		if err == nil && auto && st.Available {
+		// A release that names a floor version is never jumped to unattended.
+		if err == nil && auto && st.Available && st.ManualFrom == "" {
 			_, _ = s.Apply(ctx)
 		}
 	}

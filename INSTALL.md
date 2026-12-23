@@ -289,7 +289,7 @@ ZIP 仍是基准产物。`Zephyr-HiFi-Kit-server-1.09-windows-amd64-setup.exe` �
 
 - 不做服务是有意为之：服务端按设计是前台进程，落成 Windows Service 就进了 Session 0，那里的 WinMM 打不开任何输出端点，本机播放直接没声。登录自启是这一版对「一直开着」最诚实的近似。
 - 安装前若发现 `Zephyr-HiFi-Kit-server.exe` 正在运行，会先说明「将结束它，本机播放会停」再动手；选否则中止安装，不会留下半套文件假装成功。完成页默认勾选「启动服务端」（隐藏窗口），另有一个默认不勾选的「打开遥控」——还没配置音乐源时遥控打开只会面对一个空目标，留给「装在 hi-fi PC、人坐在沙发上」的场景自己点；静默安装两个都不执行，免得无人请求就出声或弹窗。
-- 卸载从「安装或卸载程序」里的 `Zephyr HiFi Kit Server 1.09` 进入：先结束服务端进程，再删程序目录，**不动数据目录**——曲库索引、封面、设置与终端授权文件都留在 `%LOCALAPPDATA%\Zephyr-HiFi-Kit\data`，卸载结束会打印该位置，删不删由操作者决定。同 9.4：卸载程序不等于在服务端注销终端。
+- 卸载从「安装或卸载程序」里的 `Zephyr HiFi Kit Server 1.09` 进入：先结束服务端进程，再删程序目录，**不动数据目录**——曲库索引、封面、设置与终端授权文件都留在 `%LOCALAPPDATA%\Zephyr-HiFi-Kit\data`，卸载结束会打印该位置，删不删由操作者决定。同 9.5：卸载程序不等于在服务端注销终端。
 - 校验口径：包内 `SHA256SUMS` 描述程序目录本身，发布页的 `SHA256SUMS` 覆盖包括安装程序在内的全部资产。要逐文件核对内容，仍可用 2.1 的解压路线。
 
 ## 3. 管理员、欢迎页与安全上下文
@@ -782,7 +782,42 @@ docker run -d --name zephyr-hifi-kit \
 
 收敛策略也可能已持久化在数据库中，迁移后应在控制台核对实际策略与分发文件。Windows 不承诺自更新；按需启用 fleet 时，仍须先检查授权、平台支持、音频包类型、版本和校验清单。播放中、离线、缺包或连续失败的节点不应视作已升级；以回连心跳版本为准。
 
-### 9.4 卸载
+### 9.4 签名频道清单与更新源
+
+1.11 起，服务端的更新判定优先读取**签名频道清单**：`update/v1/<channel>.json` 与同名 `.sig` 边车，由发布流水线用 Ed25519 私钥签名，公钥内置在服务端二进制里。不设置任何变量即生效——实例默认跟随官方 `stable` 频道。
+
+一份清单同时给出三类信息：
+
+- **服务端版本序列**：`server.recommended`、`server.min_supported`，以及每个版本的制品（`os`/`arch`/`format`/`url`/`sha256`/`size`）。`versions[].min_from` 声明允许直接升到该版本的最低旧版本。
+- **终端兼容矩阵**：`terminals[]` 按 `platform`/`arch`/`flavor`/`format` 匹配，再用 `min_server`/`max_server` 区间筛选。终端收敛到「当前服务端能驱动的最新 agent」，而不是盲从服务端版本号；Android 沿用 `android-update.json` 的 `version_code`、`signing_cert_sha256`、`abis` 字段。
+- **服务地址**：`services[]` 带 `role`（manifest/releases/mirror/docs），控制台与安装器从同一份可信文档取清单、镜像和文档地址。
+
+校验顺序固定：**先验签，再解析，下载后再核 `sha256` 与 `size`**。`sequence` 回退、`not_after` 过期、验签不通过或文档结构不合规都会拒绝本次更新，保留当前版本与上一次的有效清单，并在控制台「软件更新」面板标为「验签失败」。只有清单取不到（网络故障、404）时才回退到旧版 GitHub Releases 源，此时面板标为「已回退旧源」；回退路径不带签名，只服务旧实例与过渡期。
+
+| 环境变量 | 默认 | 说明 |
+|---|---|---|
+| `HIFIHUB_UPDATE_CHANNEL` | `stable` | 频道名；`beta`/`canary` 需该频道已发布清单 |
+| `HIFIHUB_UPDATE_MANIFEST` | 官方 Pages 地址 | 直接指定 `.json` 清单 URL，内网镜像改这一项 |
+| `HIFIHUB_UPDATE_FEED` | 官方 Releases | 旧版回退源；指向 `.json` 时按清单处理，指向非 `.json` 时只用旧逻辑 |
+| `HIFIHUB_RELEASE_KEYS` | 空 | 追加公钥文件（每行 `key_id base64`，或 JSON 映射）；只能新增 id，不能覆盖内置密钥 |
+| `HIFIHUB_ARTIFACT_HOSTS` | 空 | 追加允许下载制品的域名 |
+
+**内网 / 大陆镜像。** 把清单目录与 Release 制品一起同步到内网可达位置即可，不需要改代码：
+
+```sh
+# 1) 清单与签名（保持 update/v1/ 目录结构）
+wget -r -np -nH --cut-dirs=1 -R 'index.html*' https://eyebright.github.io/Zephyr-HiFi-Kit/update/v1/
+# 2) 制品与校验和
+gh release download v1.11.0 --dir /srv/mirror/hifihub/update/v1
+```
+
+实例侧只需 `HIFIHUB_UPDATE_MANIFEST=https://mirror.internal/update/v1/stable.json`。清单里的下载 URL 是原发布站的绝对地址，`.sig` 只证明文档内容未被改动、不限制下载位置；制品与清单同域时下载域名校验自动通过，把制品另放一处才需要 `HIFIHUB_ARTIFACT_HOSTS` 补上那个域名。想让终端走内网带宽，把 `.deb`/`.tar.gz` 同时放进服务端 `/dl/` 分发集：命中且校验通过的本地包会优先于清单 URL。
+
+**旧版本服务端读不到新清单。** 1.09 及更早的实例不认识清单格式，仍按旧 Releases 逻辑工作，升级它们只有一条路：按 §9.2 手动安装一次。清单的 `min_from` 也会把低于门槛的实例从「立即应用」改为「需手动升级」，自动跟随不会跳级。
+
+**发布侧。** 私钥是 `cmd/release-keygen` 生成的 32 字节种子，存放在仓库 secret `HIFIHUB_RELEASE_ED25519_PRIVATE`；`.github/workflows/release-manifest.yml` 在 Release 发布后用 `cmd/release-manifest` 生成 `<channel>.json(.sig)` 与 `index.json`，推送 `gh-pages` 分支，推送前还会用二进制内置的公钥回读校验一次。轮换密钥时先在一版服务端里同时内置新旧两个公钥，再切换签名私钥，重叠期内网实例用 `HIFIHUB_RELEASE_KEYS` 追加新公钥。
+
+### 9.5 卸载
 
 Linux 服务端使用 1.09 包内 `server/uninstall.sh`，保留配置和数据；它同时删除 `/etc/polkit-1/rules.d/90-hifihub-server-power.rules`，服务不在了就不留电源授权；终端包仍使用内部名。Debian/Ubuntu 终端：
 

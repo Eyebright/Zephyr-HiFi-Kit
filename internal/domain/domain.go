@@ -460,6 +460,16 @@ type ServerUpdateState struct {
 	FeedURL    string `json:"feed_url,omitempty"`
 	LastError  string `json:"last_error,omitempty"`
 	RestartReq bool   `json:"restart_required,omitempty"`
+
+	// Channel, Source and Trust describe where the newest answer came from: which
+	// release channel is followed, whether a signed manifest or the legacy releases
+	// feed answered, and whether that document verified. ManualFrom is the floor a
+	// publication demands to be upgraded from, and therefore the release the
+	// unattended path must leave for the documented manual route.
+	Channel    string `json:"channel,omitempty"`
+	Source     string `json:"source,omitempty"`
+	Trust      string `json:"trust,omitempty"`
+	ManualFrom string `json:"manual_from,omitempty"`
 }
 
 // FleetUpdatePolicy controls server-driven terminal convergence.

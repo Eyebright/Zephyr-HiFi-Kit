@@ -220,7 +220,7 @@ func TestApplyPipeline(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/feed", func(w http.ResponseWriter, r *http.Request) {
 		assetURL := "http://" + r.Host + "/asset/" + tarName
-		jsonFeedHandler("v"+ver, tarName, assetURL, "sha256:"+sum)(w, r)
+		jsonFeedHandler("v"+ver, tarName, assetURL, "sha256:"+sum, int64(len(tarBytes)))(w, r)
 	})
 	mux.HandleFunc("/asset/", func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(tarBytes) })
 	srv := httptest.NewServer(mux)
@@ -269,7 +269,7 @@ func TestApplyBusyGate(t *testing.T) {
 	sum := sha(tarBytes)
 	mux := http.NewServeMux()
 	mux.HandleFunc("/feed", func(w http.ResponseWriter, r *http.Request) {
-		jsonFeedHandler("v"+ver, tarName, "http://"+r.Host+"/asset/"+tarName, "sha256:"+sum)(w, r)
+		jsonFeedHandler("v"+ver, tarName, "http://"+r.Host+"/asset/"+tarName, "sha256:"+sum, int64(len(tarBytes)))(w, r)
 	})
 	mux.HandleFunc("/asset/", func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(tarBytes) })
 	srv := httptest.NewServer(mux)
@@ -529,7 +529,7 @@ func TestTickAutoApply(t *testing.T) {
 	sum := sha(tarBytes)
 	mux := http.NewServeMux()
 	mux.HandleFunc("/feed", func(w http.ResponseWriter, r *http.Request) {
-		jsonFeedHandler("v"+ver, tarName, "http://"+r.Host+"/asset/"+tarName, "sha256:"+sum)(w, r)
+		jsonFeedHandler("v"+ver, tarName, "http://"+r.Host+"/asset/"+tarName, "sha256:"+sum, int64(len(tarBytes)))(w, r)
 	})
 	mux.HandleFunc("/asset/", func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(tarBytes) })
 	srv := httptest.NewServer(mux)

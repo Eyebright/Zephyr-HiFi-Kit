@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"hifihub/server/internal/domain"
@@ -56,10 +57,29 @@ func (s *Service) Apply(ctx context.Context) (domain.ServerUpdateState, error) {
 		return s.state, e
 	}
 
-	tarName := fmt.Sprintf("Zephyr-HiFi-Kit-server-%s.tar.gz", ver)
+	tarName := serverBundleName(ver)
 	asset, ok := rel.Asset(tarName)
 	if !ok {
+		// A signed manifest lists artifacts by os/arch instead of by the historical
+		// release filename, so the bundle pin comes from the artifact table.
+		if pin, has := s.bundlePin(ver); has {
+			asset = Asset{
+				Name:    tarName,
+				URL:     pin.URL,
+				Mirrors: pin.Mirrors,
+				Digest:  "sha256:" + strings.ToLower(strings.TrimSpace(pin.SHA256)),
+				Size:    pin.Size,
+			}
+			ok = true
+		}
+	}
+	if !ok {
 		return fail(fmt.Errorf("更新源缺少资产 %s", tarName))
+	}
+	// The published floor version is a hard stop even for a hand-clicked apply: a
+	// release that needs a migration first cannot be jumped to from below it.
+	if from := s.minUpgradeFrom(ver); from != "" && Compare(s.opt.Current, from) < 0 {
+		return fail(fmt.Errorf("从 %s 直接升级到 %s 不被允许，请先手动升级到 %s 及以上", s.opt.Current, ver, from))
 	}
 	stage := s.opt.StageDir
 	if stage == "" {
@@ -69,14 +89,14 @@ func (s *Service) Apply(ctx context.Context) (domain.ServerUpdateState, error) {
 		return fail(err)
 	}
 	tarPath := filepath.Join(stage, tarName)
-	if _, err := fetchAsset(ctx, s.opt.FeedURL, asset, tarPath); err != nil {
+	if _, err := fetchAsset(ctx, s.assetAnchor(), asset, tarPath); err != nil {
 		return fail(err)
 	}
 	// A published detached signature is mandatory to verify when present; the
 	// server never applies bytes that fail the imported trust root.
 	if asc, ok := rel.Asset(tarName + ".asc"); ok {
 		ascPath := tarPath + ".asc"
-		if _, err := fetchAsset(ctx, s.opt.FeedURL, asc, ascPath); err != nil {
+		if _, err := fetchAsset(ctx, s.assetAnchor(), asc, ascPath); err != nil {
 			return fail(err)
 		}
 		if s.ver != nil {

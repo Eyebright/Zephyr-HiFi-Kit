@@ -614,6 +614,81 @@ test("server update version is inserted as text, not HTML", async () => {
   assert.doesNotMatch(html, /<img src=x/);
 });
 
+test("the update panel names the source, channel, sync time and verification outcome", () => {
+  const h = harness(); h.open("about");
+  h.elements.set("#upd-server", { innerHTML: "" });
+  const now = "Math.floor(Date.now()/1000)";
+  h.run(`S.upd.server={state:'idle',current:'1.10',latest:'1.11',available:true,auto_apply:false,channel:'beta',checked_at:${now}-60};
+    S.upd.manifest={kind:'manifest',channel:'beta',url:'https://mirror.internal/update/v1/beta.json',version:'1.11',sequence:7,trust:'verified',key_ids:['zephyr-update-2026a'],verified_at:${now}-60,expires_at:${now}+86400};
+    paintUpdateServer()`);
+  const html = h.elements.get("#upd-server").innerHTML;
+  // What an operator on an isolated LAN needs to see without reading config files:
+  // the document being followed, its channel, and whether it actually verified.
+  assert.match(html, /mirror\.internal\/update\/v1\/beta\.json/);
+  assert.match(html, /<span class="mono">beta<\/span>/);
+  assert.match(html, /badge ok">已验签/);
+  assert.match(html, /清单序列[\s\S]{0,60}>7</);
+  assert.match(html, /上次验签/);
+  assert.match(html, /清单有效期至/);
+  assert.match(html, /zephyr-update-2026a/);
+  h.run("I18n.setPreference('en'); paintUpdateServer()");
+  assert.match(h.elements.get("#upd-server").innerHTML, /badge ok">Verified</);
+});
+
+test("a rejected manifest is announced as refused instead of looking like no update", () => {
+  const h = harness(); h.open("about");
+  h.elements.set("#upd-server", { innerHTML: "" });
+  h.run(`S.upd.server={state:'idle',current:'1.10',latest:'1.10',available:false,auto_apply:false};
+    S.upd.manifest={kind:'manifest',channel:'stable',url:'https://eyebright.github.io/Zephyr-HiFi-Kit/update/v1/stable.json',trust:'invalid',error:'清单序列回退：6 低于上次有效的 7'};
+    paintUpdateServer()`);
+  const html = h.elements.get("#upd-server").innerHTML;
+  assert.match(html, /banner err/);
+  assert.match(html, /签名清单校验未通过[^<]*清单序列回退/);
+  assert.match(html, /badge err">验签失败/);
+  // A fallback answer is a degraded but working state, so it warns rather than alarms.
+  h.run(`S.upd.manifest={kind:'github',channel:'stable',trust:'fallback',error:'签名清单不可达（HTTP 404），已回退到 GitHub Releases 发布源'};
+    paintUpdateServer()`);
+  const fb = h.elements.get("#upd-server").innerHTML;
+  assert.match(fb, /banner warn/);
+  assert.match(fb, /badge warn">已回退旧源/);
+  assert.doesNotMatch(fb, /banner err/);
+  // Never checked is neither good nor bad.
+  h.run("S.upd.manifest=null; paintUpdateServer()");
+  assert.match(h.elements.get("#upd-server").innerHTML, /badge muted">尚未检查/);
+});
+
+test("manifest diagnostics stay text and a manual floor blocks the apply button", () => {
+  const h = harness(); h.open("about");
+  h.elements.set("#upd-server", { innerHTML: "" });
+  h.run(`S.upd.server={state:'idle',current:'1.9',latest:'1.11',available:true,auto_apply:false,manual_from:'1.10'};
+    S.upd.manifest={kind:'manifest',channel:'stable',url:'https://x/<img src=y>',trust:'invalid',error:'<img src=z onerror=bad>'};
+    paintUpdateServer()`);
+  const html = h.elements.get("#upd-server").innerHTML;
+  assert.doesNotMatch(html, /<img src=y>|<img src=z/);
+  assert.match(html, /&lt;img src=z onerror=bad&gt;/);
+  // Below the published floor the unattended path is closed, so the console must not
+  // invite a click the server would refuse.
+  assert.match(html, /签名清单校验未通过/);
+  assert.match(html, /当前版本低于 1\.10，请先手动升级/);
+  const apply = html.match(/<button[^>]*data-act="upd-apply"[\s\S]*?<\/button>/);
+  assert.ok(apply && /disabled/.test(apply[0]), `apply not disabled: ${html}`);
+  assert.match(apply[0], /需手动升级/);
+});
+
+test("the fleet header says whether targets came from the signed manifest", () => {
+  const h = harness(); h.open("about");
+  h.elements.set("#upd-fleet", { innerHTML: "" });
+  h.run(`S.search=''; S.nodes=[{node_id:'n1',alias:'客厅'}];
+    S.upd.fleet={target:'1.11',counts:{},policy:{},target_source:'manifest',android_channel:'1.11',nodes:[{node_id:'n1',current:'1.10',target:'1.11',state:'converged',attempts:0}]};
+    paintUpdateFleet()`);
+  const html = h.elements.get("#upd-fleet").innerHTML;
+  assert.match(html, /目标来自签名清单/);
+  assert.match(html, /安卓端渠道 1\.11/);
+  h.run(`S.upd.fleet={target:'1.11',counts:{},policy:{},nodes:S.upd.fleet.nodes}; paintUpdateFleet()`);
+  const legacy = h.elements.get("#upd-fleet").innerHTML;
+  assert.doesNotMatch(legacy, /目标来自签名清单|安卓端渠道/);
+});
+
 test("the fleet table tags each in-flight row with its upgrade stage", () => {
   const h = harness(); h.open("about");
   h.elements.set("#upd-fleet", { innerHTML: "" });

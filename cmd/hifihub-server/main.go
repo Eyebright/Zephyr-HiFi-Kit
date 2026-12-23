@@ -187,18 +187,64 @@ func main() {
 	zatCert, zatCertErr := zatTLSCertificate(cfg)
 	zat = zat.WithTLS(cfg.ZATTLS, zatCert)
 
-	// Version convergence: self-upgrade from the official release feed and poll
-	// terminals to this server's version. Restart swaps the running unit via
-	// systemd; without systemd the upgrade stages and waits for a manual restart.
+	// Version convergence: self-upgrade from the release feed and poll terminals to
+	// this server's version. Restart swaps the running unit via systemd; without
+	// systemd the upgrade stages and waits for a manual restart.
+	//
+	// Feed selection is zero-configuration by design. An untouched instance reads the
+	// official signed channel manifest, verified against the compiled-in publication
+	// key, and falls back to the legacy GitHub Releases feed when that document is
+	// simply unreachable — which is also the path an installation that predates signed
+	// manifests keeps using. HIFIHUB_UPDATE_MANIFEST (or HIFIHUB_UPDATE_FEED pointing
+	// at a *.json document) aims the same client at an internal mirror, and a plain
+	// non-JSON HIFIHUB_UPDATE_FEED opts out of manifests entirely.
 	var restart func() error
 	if _, err := exec.LookPath("systemctl"); err == nil {
 		restart = func() error {
 			return exec.Command("systemctl", "restart", "hifihub-server.service").Start()
 		}
 	}
-	upd := update.New(st, nodes, cmds, tasks, lic, verifier, update.NewFeed(cfg.UpdateFeedURL), update.Options{
+	trust, trustErr := update.EmbeddedTrustRoot()
+	if trustErr != nil {
+		logger.Error("解析内置发布公钥失败", "err", trustErr)
+	}
+	if cfg.ReleaseKeysFile != "" && trust != nil {
+		if err := trust.LoadKeysFile(cfg.ReleaseKeysFile); err != nil {
+			logger.Error("加载发布公钥文件失败，继续使用内置信任根", "err", err, "path", cfg.ReleaseKeysFile)
+		}
+	}
+	for _, bad := range update.AddPublicAssetHost(cfg.ArtifactHosts) {
+		logger.Warn("忽略非法的制品主机名", "host", bad)
+	}
+	feedURL := strings.TrimSpace(cfg.UpdateFeedURL)
+	manifestURL := strings.TrimSpace(cfg.UpdateManifestURL)
+	if manifestURL == "" && strings.HasSuffix(feedURL, ".json") {
+		manifestURL, feedURL = feedURL, ""
+	}
+	legacy := update.NewFeed(feedURL)
+	var feed update.Feed = legacy
+	if manifestURL == "" && feedURL == "" && trust != nil && !trust.Empty() {
+		// Nothing configured: the official signed channel.
+		manifestURL = update.DefaultManifestURL(cfg.UpdateChannel)
+	}
+	if manifestURL != "" && trust != nil && !trust.Empty() {
+		feed = update.NewManifestFeed(update.ManifestConfig{
+			URL:      manifestURL,
+			Channel:  cfg.UpdateChannel,
+			CacheDir: filepath.Join(cfg.DataDir, "update-feed"),
+			Trust:    trust,
+			Fallback: legacy,
+			GOOS:     runtime.GOOS,
+			GOARCH:   runtime.GOARCH,
+		})
+	} else if trust != nil && trust.Empty() {
+		logger.Warn("本构建未内置发布公钥，签名清单源已停用，仅使用传统发布源")
+	}
+	upd := update.New(st, nodes, cmds, tasks, lic, verifier, feed, update.Options{
 		Current:      metrics.Version,
-		FeedURL:      cfg.UpdateFeedURL,
+		FeedURL:      feedURL,
+		ManifestURL:  manifestURL,
+		Channel:      cfg.UpdateChannel,
 		SelfEnabled:  cfg.UpdateSelfEnabled,
 		AutoApply:    cfg.UpdateAutoApply,
 		FleetEnabled: cfg.UpdateFleetEnabled,
@@ -208,6 +254,8 @@ func main() {
 		RingPercent:  cfg.UpdateRingPercent,
 		DistDir:      cfg.DistDir,
 		StageDir:     cfg.UpdateStageDir,
+		GOOS:         runtime.GOOS,
+		GOARCH:       runtime.GOARCH,
 		Restart:      restart,
 	})
 	alts.SetUpdateService(upd)

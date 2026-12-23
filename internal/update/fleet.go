@@ -22,6 +22,14 @@ type FleetReport struct {
 	Policy   domain.FleetUpdatePolicy `json:"policy"`
 	Nodes    []domain.NodeUpdateState `json:"nodes"`
 	Counts   map[string]int           `json:"counts"`
+	// TargetSource names where the per-node targets came from: "server" when no
+	// release matrix is available and terminals follow this server's version,
+	// "manifest" when the signed channel's compatibility window chose them.
+	TargetSource string `json:"target_source,omitempty"`
+	// AndroidChannel is the APK version the followed channel publishes, reported
+	// alongside the locally published one so an operator sees a version that still
+	// has to be copied into /dl/ before terminals can confirm it.
+	AndroidChannel string `json:"android_channel,omitempty"`
 }
 
 var fleetArchs = map[string]bool{"amd64": true, "arm64": true, "armhf": true}
@@ -75,12 +83,20 @@ func (s *Service) fleetTick(ctx context.Context, dryRun, force bool) FleetReport
 	s.mu.Unlock()
 
 	rep := FleetReport{Target: target, Policy: policy, Nodes: []domain.NodeUpdateState{}, Counts: map[string]int{}}
+	if s.plan != nil {
+		rep.TargetSource = SourceManifest
+	} else {
+		rep.TargetSource = "server"
+	}
 	ns, err := s.nodes.List()
 	if err != nil {
 		return rep
 	}
 	sums := readDistSums(s.opt.DistDir)
 	androidVer, androidOK := s.publishedAndroidVersion()
+	if t, ok := s.channelAndroid(); ok {
+		rep.AndroidChannel = t.Version
+	}
 	rows := s.loadRows()
 	now := time.Now().Unix()
 	// Android terminals upgrade through a user-confirmed APK, not the deb ring, so
@@ -97,12 +113,18 @@ func (s *Service) fleetTick(ctx context.Context, dryRun, force bool) FleetReport
 		row := rows[n.NodeID]
 		row.NodeID = n.NodeID
 		row.Current = n.AgentVersion
-		row.Target = target
+		// The matrix, when the feed carries one, decides what this terminal runs:
+		// the newest agent whose server window contains the version running here.
+		nodeTarget := target
+		if s.plan != nil && n.Arch != "android" {
+			nodeTarget = s.nodeTarget(n)
+		}
+		row.Target = nodeTarget
 		// Derived per-tick fields are recomputed from scratch below so a terminal that
 		// changed state since the last pass does not carry a stale stage or version.
 		row.Stage = ""
 		row.AvailableVersion = ""
-		pkg := agentPackageName(target, n.Arch, n.BuildFlavor, n.UpgradeFormat)
+		pkg := agentPackageName(nodeTarget, n.Arch, n.BuildFlavor, n.UpgradeFormat)
 		switch {
 		case n.Status != domain.NodeOnline:
 			row.State = "offline"
@@ -127,7 +149,7 @@ func (s *Service) fleetTick(ctx context.Context, dryRun, force bool) FleetReport
 				row.State = "converged"
 				row.Detail = ""
 			}
-		case n.AgentVersion == target:
+		case n.AgentVersion == nodeTarget:
 			row.State = "converged"
 			row.Detail = ""
 			row.Attempts = 0
@@ -135,13 +157,17 @@ func (s *Service) fleetTick(ctx context.Context, dryRun, force bool) FleetReport
 		case !fleetArchs[n.Arch]:
 			row.State = "unsupported"
 			row.Detail = "架构 " + n.Arch + " 不在自动更新范围（安卓经 APK 升级）"
-		case sums[pkg] == "":
+		case sums[pkg] == "" && s.terminalPin(nodeTarget, n.Arch, n.BuildFlavor, n.UpgradeFormat) == nil:
 			row.State = "unsupported"
 			if n.BuildFlavor == FlavorAudio {
 				row.Detail = "服务端分发缺少音频包 " + pkg + "，请导入对应版本的音频终端包"
 			} else {
 				row.Detail = "服务端 /dl/ 缺少 " + pkg + "，请先自升级或补齐分发包"
 			}
+		case sums[pkg] == "":
+			// The release feed names this package, so the gap is one download away.
+			row.State = "pending"
+			row.Detail = "等待服务端从更新源拉取 " + pkg
 		case n.Playing && n.PlayProtect:
 			row.State = "waiting_idle"
 			row.Detail = "FR-3.10：播放中，空闲后自动升级"
@@ -208,9 +234,23 @@ func (s *Service) fleetTick(ctx context.Context, dryRun, force bool) FleetReport
 		if err != nil {
 			continue
 		}
-		pkg := agentPackageName(target, n.Arch, n.BuildFlavor, n.UpgradeFormat)
+		ver := s.nodeTarget(n)
+		pkg := agentPackageName(ver, n.Arch, n.BuildFlavor, n.UpgradeFormat)
+		if sums[pkg] == "" {
+			// Fill the /dl/ gap from the feed before issuing, so the terminal never
+			// gets a command pointing at a file this server cannot serve.
+			sum, err := s.ensureDistPackage(ctx, ver, n.Arch, n.BuildFlavor, n.UpgradeFormat)
+			if err != nil {
+				r.State = "pending"
+				r.Detail = "从更新源拉取 " + pkg + " 失败：" + err.Error()
+				rows[r.NodeID] = r
+				s.saveRow(r)
+				continue
+			}
+			sums[pkg] = sum
+		}
 		cmd, err := s.cmds.Create(n.NodeID, domain.CommandAgentUpgrade, domain.CommandParams{
-			Version: target, Arch: n.Arch, SHA256: sums[pkg], URL: "/dl/" + pkg,
+			Version: ver, Arch: n.Arch, SHA256: sums[pkg], URL: "/dl/" + pkg,
 		})
 		if err != nil {
 			r.State = "pending"

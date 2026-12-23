@@ -1,0 +1,257 @@
+name: Release Manifest
+
+# Publishes the signed update channel documents that instances poll:
+#
+#   https://eyebright.github.io/Zephyr-HiFi-Kit/update/v1/<channel>.json
+#   https://eyebright.github.io/Zephyr-HiFi-Kit/update/v1/<channel>.json.sig
+#   https://eyebright.github.io/Zephyr-HiFi-Kit/update/v1/index.json
+#
+# It runs after a GitHub Release is published, so the assets it pins already
+# exist and their digests are computed from the same bytes an instance will
+# download. The private key never leaves this job: it signs the document, and the
+# servers only hold the public half compiled into internal/update/trust.go.
+#
+# Required repository secret:
+#   HIFIHUB_RELEASE_ED25519_PRIVATE  hex Ed25519 seed from cmd/release-keygen
+#
+# The gh-pages branch is the document host. Its update/v1/ directory is what an
+# isolated LAN mirrors; see INSTALL.md ("内网 / 大陆镜像").
+#
+# Deliberately not automatic: instances keep working with the legacy GitHub
+# Releases feed if these documents are missing, so a failed run here delays the
+# fleet instead of breaking it.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish the channel for (e.g. v1.11.0)"
+        required: false
+        default: ""
+      channel:
+        description: "Channel to rewrite"
+        required: false
+        default: ""
+        type: choice
+        options:
+          - ""
+          - stable
+          - beta
+          - canary
+      min_supported:
+        description: "Oldest server version still offered updates (blank keeps the published value)"
+        required: false
+        default: ""
+      min_from:
+        description: "Oldest version allowed to upgrade straight to this one; below it the console asks for a manual upgrade (blank = no floor)"
+        required: false
+        default: ""
+      dry_run:
+        description: "Build and verify the documents without pushing gh-pages"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-manifest
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      REPO: ${{ github.repository }}
+      PAGES_BRANCH: gh-pages
+      PAGES_DIR: site
+      GO_VERSION: "1.24"
+    steps:
+      - name: Resolve the release and channel
+        id: plan
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+          INPUT_CHANNEL: ${{ github.event.inputs.channel }}
+        run: |
+          TAG="${INPUT_TAG:-${GITHUB_REF_NAME}}"
+          [ -n "$TAG" ] || { echo "::error::no release tag resolved"; exit 1; }
+          VERSION="${TAG#v}"
+          # A pre-release ships to beta so an untouched installation never
+          # auto-follows it; a manual dispatch may still name a channel explicitly.
+          CHANNEL="$INPUT_CHANNEL"
+          if [ -z "$CHANNEL" ]; then
+            if [ "$(gh release view "$TAG" --json isPrerelease --jq .isPrerelease)" = true ]; then
+              CHANNEL=beta
+            else
+              CHANNEL=stable
+            fi
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "channel=$CHANNEL" >> "$GITHUB_OUTPUT"
+          echo "resolved $TAG -> channel $CHANNEL"
+
+      - uses: actions/checkout@v4
+        with:
+          path: app
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: app/go.mod
+
+      - name: Download the published release assets
+        id: assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ steps.plan.outputs.tag }}
+        run: |
+          mkdir -p "app/release"
+          gh release download "$TAG" --dir app/release
+          VERSION="${TAG#v}"
+          # A three-segment tag is the Android hotfix line (see the meta job in
+          # ci.yml): it carries no server bundle, so there is no server channel to
+          # rewrite. Skipping quietly is correct here; failing would make every
+          # hotfix publish look broken.
+          if [ ! -s "app/release/Zephyr-HiFi-Kit-server-$VERSION.tar.gz" ]; then
+            case "$VERSION" in
+              *.*.*)
+                echo "skip=true" >> "$GITHUB_OUTPUT"
+                echo "::notice::$TAG is an Android hotfix release; the server channel is unchanged"
+                exit 0
+                ;;
+            esac
+            echo "::error::release asset missing: Zephyr-HiFi-Kit-server-$VERSION.tar.gz"
+            exit 1
+          fi
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+          # The manifest is worthless without the bundle it pins, and a partially
+          # downloaded release would publish an unpinnable document.
+          for file in \
+            "Zephyr-HiFi-Kit-terminal-$VERSION-linux-amd64.deb" \
+            "Zephyr-HiFi-Kit-terminal-$VERSION-linux-arm64.deb" \
+            "Zephyr-HiFi-Kit-terminal-$VERSION-linux-armhf.deb"; do
+            [ -s "app/release/$file" ] || { echo "::error::release asset missing: $file"; exit 1; }
+          done
+          if [ -s "app/release/android-update.json" ]; then
+            echo "android=release/android-update.json" >> "$GITHUB_OUTPUT"
+          else
+            echo "android=" >> "$GITHUB_OUTPUT"
+            echo "::notice::no android-update.json in $TAG; the Android channel keeps its own document"
+          fi
+          ls -la app/release
+
+      - name: Check out the pages branch
+        if: steps.assets.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          mkdir -p "$PAGES_DIR"
+          cd "$PAGES_DIR"
+          git init -q
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git"
+          if git ls-remote --exit-code --heads origin "$PAGES_BRANCH" >/dev/null 2>&1; then
+            git fetch -q --depth 5 origin "$PAGES_BRANCH"
+            git checkout -q -b "$PAGES_BRANCH" FETCH_HEAD
+            echo "checked out existing $PAGES_BRANCH"
+          else
+            git checkout -q -b "$PAGES_BRANCH"
+            echo "$PAGES_BRANCH does not exist yet; the push will create it"
+          fi
+          mkdir -p update/v1
+
+      - name: Build and sign the channel document
+        if: steps.assets.outputs.skip != 'true'
+        env:
+          KEY: ${{ secrets.HIFIHUB_RELEASE_ED25519_PRIVATE }}
+          VERSION: ${{ steps.plan.outputs.version }}
+          CHANNEL: ${{ steps.plan.outputs.channel }}
+          ANDROID: ${{ steps.assets.outputs.android }}
+          MIN_SUPPORTED: ${{ github.event.inputs.min_supported }}
+          MIN_FROM: ${{ github.event.inputs.min_from }}
+        run: |
+          set -euo pipefail
+          if [ -z "$KEY" ]; then
+            echo "::error::HIFIHUB_RELEASE_ED25519_PRIVATE is not set. Add the hex seed from cmd/release-keygen to the repository secrets before publishing a channel."
+            exit 1
+          fi
+          printf '%s' "$KEY" > "$RUNNER_TEMP/release.key"
+          chmod 600 "$RUNNER_TEMP/release.key"
+          trap 'rm -f "$RUNNER_TEMP/release.key"' EXIT
+          cd app
+          ARGS=(
+            -version "$VERSION"
+            -channel "$CHANNEL"
+            -release-dir release
+            -out "../$PAGES_DIR/update/v1"
+            -key "$RUNNER_TEMP/release.key"
+            -days 45
+          )
+          # Every optional flag needs its own if: a bare `[ -n "$X" ] && ...` at the
+          # end of a chain would abort the step under set -e whenever it is unset.
+          if [ -n "$ANDROID" ]; then
+            ARGS+=(-android "$ANDROID")
+          fi
+          if [ -n "$MIN_SUPPORTED" ]; then
+            ARGS+=(-min-supported "$MIN_SUPPORTED")
+          fi
+          if [ -n "$MIN_FROM" ]; then
+            ARGS+=(-min-from "$MIN_FROM")
+          fi
+          go run ./cmd/release-manifest "${ARGS[@]}"
+
+      - name: Verify the documents with the compiled-in trust root
+        if: steps.assets.outputs.skip != 'true'
+        env:
+          CHANNEL: ${{ steps.plan.outputs.channel }}
+        run: |
+          cd app
+          # Re-reads what was just written and checks it exactly as an instance
+          # would, using only the public key shipped in the binary. A wrong secret
+          # or an already-expired window fails here rather than in the fleet.
+          go run ./cmd/release-manifest -verify -channel "$CHANNEL" -out "../$PAGES_DIR/update/v1"
+
+      - name: Publish to the pages branch
+        if: github.event.inputs.dry_run != 'true' && steps.assets.outputs.skip != 'true'
+        env:
+          CHANNEL: ${{ steps.plan.outputs.channel }}
+          TAG: ${{ steps.plan.outputs.tag }}
+        run: |
+          cd "$PAGES_DIR"
+          git add -A update/v1
+          if git diff --cached --quiet; then
+            echo "channel $CHANNEL unchanged; nothing to push"
+            exit 0
+          fi
+          git commit -q -m "update: 发布 ${CHANNEL} 频道清单（${TAG}）"
+          git push -q origin "HEAD:$PAGES_BRANCH"
+          echo "pushed update/v1/${CHANNEL}.json to $PAGES_BRANCH"
+
+      - name: Keep a copy of the documents for mirrors
+        if: always() && steps.assets.outputs.skip != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: update-manifest-${{ steps.plan.outputs.channel }}-${{ steps.plan.outputs.version }}
+          path: ${{ env.PAGES_DIR }}/update/v1
+          if-no-files-found: warn
+          retention-days: 90
+
+      - name: Next steps
+        if: github.event.inputs.dry_run != 'true' && steps.assets.outputs.skip != 'true'
+        env:
+          CHANNEL: ${{ steps.plan.outputs.channel }}
+        run: |
+          echo "### 频道 ${CHANNEL} 已更新" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "- 清单：<https://eyebright.github.io/Zephyr-HiFi-Kit/update/v1/${CHANNEL}.json>" >> "$GITHUB_STEP_SUMMARY"
+          echo "- 实例端无需配置即可跟随（默认 stable）。内网/大陆镜像把 \`update/v1/\` 与 Release 制品同步到自家站点后，设 \`HIFIHUB_UPDATE_MANIFEST\` 指向镜像的 \`.json\`。" >> "$GITHUB_STEP_SUMMARY"
+          echo "- 验签失败的实例会保持当前版本并在控制台报「验签失败」，不会退回未签名来源。" >> "$GITHUB_STEP_SUMMARY"

@@ -175,6 +175,21 @@ type Config struct {
 	UpdateRingPercent  int
 	UpdateStageDir     string
 
+	// Signed channel feed. UpdateChannel picks stable|beta|canary from the official
+	// manifest tree; UpdateManifestURL overrides the whole document address, which is
+	// how an isolated LAN points at an internal mirror. With neither set the instance
+	// follows the official signed manifest and keeps the legacy GitHub Releases feed
+	// as its automatic fallback, so an untouched installation needs no configuration.
+	// UpdateFeedURL still names the legacy feed and is honoured on its own when the
+	// operator prefers it (or when it points at a *.json manifest mirror).
+	UpdateChannel     string
+	UpdateManifestURL string
+	// ReleaseKeysFile lists additional trusted publication keys so a mirror operator
+	// can rotate without a rebuilt server. ArtifactHosts adds public download hosts
+	// (a regional mirror) to the updater's allowlist.
+	ReleaseKeysFile string
+	ArtifactHosts   string
+
 	// EndpointPushEnabled drives the server-address push to offline terminals.
 	// A second, non-production instance sharing a database copy must set it to
 	// false: the push is persisted by the agent and survives that instance exit.
@@ -321,6 +336,10 @@ func Load() Config {
 	c.ControlSocket = env("HIFIHUB_CONTROL_SOCKET", c.DataDir+"/admin.sock")
 	c.OfflineAfter = 3 * c.HeartbeatInterval
 	c.UpdateFeedURL = env("HIFIHUB_UPDATE_FEED", "")
+	c.UpdateChannel = env("HIFIHUB_UPDATE_CHANNEL", "stable")
+	c.UpdateManifestURL = env("HIFIHUB_UPDATE_MANIFEST", "")
+	c.ReleaseKeysFile = env("HIFIHUB_RELEASE_KEYS", "")
+	c.ArtifactHosts = env("HIFIHUB_ARTIFACT_HOSTS", "")
 	c.UpdateSelfEnabled = envBool("HIFIHUB_UPDATE_SELF", true)
 	c.UpdateAutoApply = envBool("HIFIHUB_UPDATE_AUTO", true)
 	c.UpdateFleetEnabled = envBool("HIFIHUB_UPDATE_FLEET", true)
