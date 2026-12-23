@@ -648,6 +648,17 @@ img.cover.big { object-fit: cover; background: none; }
 }
 .eq-band-val { font-size: 11px; color: var(--text); }
 .eq-band-freq { font-size: 10px; color: var(--muted); }
+/* 参量档画布既是图也是手柄：加高到能分辨相邻频段，touch-action 关掉才不会拖一下滚一页。 */
+.eq-curve.peq { height: 168px; cursor: grab; touch-action: none; }
+.eq-curve.peq:active { cursor: grabbing; }
+.peq-form { margin-top: 12px; }
+.peq-form > summary {
+  display: inline-flex; align-items: center; gap: 6px; list-style: none; cursor: pointer;
+  font-size: 11px; color: var(--muted); transition: color .15s;
+}
+.peq-form > summary::-webkit-details-marker { display: none; }
+.peq-form > summary:hover { color: var(--text); }
+.peq-form[open] > summary { color: var(--amber); }
 .peq-list { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
 .peq-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .peq-row .inp.xs { padding: 3px 6px; font-size: 12px; }
@@ -702,6 +713,8 @@ img.cover.big { object-fit: cover; background: none; }
 .eq-bands { display: flex; gap: 4px; overflow-x: auto; padding-bottom: 4px; }
 .eq-band { flex: 0 0 40px; }
 .eq-curve { height: 104px; }
+/* 参量档在手机上压一档高度，但保留可拖：18px 命中半径靠的是手指而不是像素密度。 */
+.eq-curve.peq { height: 136px; }
 /* 窄屏不再折成两行八列：16 根杆排不下时横向滚动比错行更好读，槽位加宽到拇指尺寸。 */
 .eq-band-slot { width: 40px; height: 96px; }
 .eq-band-slot input[type="range"] { width: 96px; height: 40px; }

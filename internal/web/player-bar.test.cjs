@@ -3385,16 +3385,30 @@ test("the EQ faders are headed by a read-only composite response curve", async t
   const dipAt = Math.round(Math.log(1600 / 20) / Math.log(1000) * 160);
   assert.ok(dip[dipAt] < dip[70] - 4 && dip[dipAt] < dip[130] - 4, "the 1.6k cut dips between its neighbours");
 
-  // 面板结构：曲线在 16 根杆之上，旋转槽位补齐竖杆；peq 模式仍走自己的表单。
+  // 面板结构：曲线在 16 根杆之上，旋转槽位补齐竖杆。
   const html = h.el("ply-eq").innerHTML;
   assert.match(html, /id="ply-eq-curve"/);
   assert.match(html, /data-act="ply-eq-curve"/);
   assert.ok(html.indexOf("ply-eq-curve") < html.indexOf("eq-bands"), "the curve heads the faders");
   assert.equal((html.match(/eq-band-slot/g) || []).length, 16, "every fader sits in its own rotation slot");
   assert.match(html, /id="ply-eq-curve-peak"/);
-  h.run("PLY.eq.cfg.mode='peq'; paintPlayerEQ()");
-  assert.doesNotMatch(h.el("ply-eq").innerHTML, /ply-eq-curve/, "the parametric layout keeps its own space");
-  h.run("PLY.eq.cfg.mode='graphic'; paintPlayerEQ()");
+  assert.doesNotMatch(html, /class="eq-curve peq"/, "the graphic canvas is not a drag surface");
+
+  // 参量档共用同一块画布：曲线在上，数字表单折进 details，圆点才是主控件。
+  h.run("PLY.eq.cfg.mode='peq'; PLY.eq.cfg.peq=[{type:'peaking',freq:1000,gain:3,q:1.2}]; paintPlayerEQ()");
+  const peqHtml = h.el("ply-eq").innerHTML;
+  assert.match(peqHtml, /class="eq-curve peq"/, "the editable parametric canvas opts into drag gestures");
+  assert.ok(peqHtml.indexOf("ply-eq-curve") < peqHtml.indexOf('<details class="peq-form">'), "the curve heads the parametric form");
+  assert.match(peqHtml, /id="ply-peq-freq-0"[^>]*data-change="ply-peq-freq"/, "a dragged point needs its row input addressable");
+  assert.match(peqHtml, /id="ply-peq-gain-0"[^>]*data-change="ply-peq-gain"/);
+  assert.match(peqHtml, /id="ply-peq-q-0"[^>]*data-change="ply-peq-q"/);
+  assert.ok(peqHtml.includes(h.run("appT('eqCurveHintPeq')")), "the parametric hint teaches the drag gestures");
+  assert.ok(peqHtml.includes(h.run("appT('eqPeqForm')")), "the numeric form stays reachable behind a fold");
+  // 只读会话拿到同一张图，但不该把手势与触摸滚动一起接管。
+  h.run("SETTINGS.session={configured:true,authenticated:false,secure_context:true,can_setup:false}; paintPlayerEQ()");
+  assert.match(h.el("ply-eq").innerHTML, /id="ply-eq-curve"/, "a read-only session still sees the parametric curve");
+  assert.doesNotMatch(h.el("ply-eq").innerHTML, /class="eq-curve peq"/, "a read-only canvas keeps page scrolling");
+  h.run("SETTINGS.session={configured:true,authenticated:true,secure_context:true,can_setup:false}; PLY.eq.cfg.mode='graphic'; paintPlayerEQ()");
 
   // 假 DOM 画不出 canvas，但峰值读数走的是同一条采样，可以断言。
   assert.equal(h.el("ply-eq-curve-peak").textContent, h.run("appT('eqCurvePeak', { db: '0.0' })"));
@@ -3426,6 +3440,116 @@ test("the EQ faders are headed by a read-only composite response curve", async t
   assert.equal(h.document.activeElement, h.run("document.querySelector('#ply-eq [data-band=\"15\"]')"), "the jump focuses the fader so keys keep working");
   assert.equal(h.run("ACT['ply-eq-curve']({}, null, { clientX: 0 })"), 0);
   assert.equal(cfg.bands[15], 0, "jumping must not touch any gain");
+});
+
+// 参量档把画布变成控件：拖点改频率/增益、滚轮与长按改 Q、双击加段、右键删段。
+// 这里跑真实的 boot() 事件链而不是直接调函数，因为线上断手势的从来不是算式，而是
+// "监听挂在哪、面板重绘会不会把按着的画布换掉"。
+test("parametric EQ points drag, resize and rebuild through the real event chain", async t => {
+  const h = harness(t);
+  h.nodes = [h.node("a")]; h.devices = [h.device("a")]; h.plays[deviceKey("a")] = h.play();
+  const cfg = {
+    enabled: true, preset: "flat", preamp: 0, bands: new Array(16).fill(0), bypass: false,
+    mode: "peq", peq: [{ type: "peaking", freq: 1000, gain: 0, q: 1 }]
+  };
+  h.override = (method, route, body) => {
+    if (route === "/dsp/presets") return [{ id: "flat", name_zh: "平直", name_en: "Flat", preamp: 0, bands: new Array(16).fill(0) }];
+    const m = route.match(/^\/nodes\/([^/]+)\/devices\/([^/]+)\/dsp$/);
+    if (m) {
+      if (method === "GET") return cfg;
+      if (method === "PUT") { Object.assign(cfg, body); return { ok: true }; }
+    }
+    return undefined;
+  };
+  h.run("boot()"); await h.run("refreshPlayerBar()");
+  h.run("SETTINGS.session={configured:true,authenticated:true,secure_context:true,can_setup:false}");
+  await h.run("openPlayer('a::hw:1')");
+  h.run("PLY.eqOpen=true");
+  await h.run("loadPlayerEQ()");
+  const cv = h.el("ply-eq-curve");
+  assert.ok(cv, "the parametric panel ships the shared canvas");
+  assert.equal(h.run("eqCurveSpan()"), 24, "the parametric axis spans the server gain limit");
+  const rect = { left: 0, top: 0, width: 240, height: 168 };
+  // 面板一重建 canvas 就是新节点，命中坐标要重新挂回当前那块画布。
+  const grab = () => { const c = h.el("ply-eq-curve"); if (c) c.getBoundingClientRect = () => rect; return c; };
+  grab();
+  const at = JSON.parse(h.run('JSON.stringify((()=>{const q=eqCurveGeom($("#ply-eq-curve"));return {x1:q.x(1000),y0:q.y(0),x2:q.x(2000),y6:q.y(6),y18:q.y(18)}})())'));
+  const panel = h.el("ply-eq");
+
+  // 拖点：落点值取整到 1 Hz 与 0.5 dB，正是数字表单能原样写回的量级。
+  const writes = panel.htmlWrites;
+  h.document.dispatch("pointerdown", { target: grab(), clientX: at.x1, clientY: at.y0, pointerId: 3, pointerType: "mouse" });
+  assert.equal(h.run("EQ_DRAG.on"), true);
+  assert.equal(h.run("EQ_DRAG.i"), 0, "the point under the cursor is the one grabbed");
+  h.document.dispatch("pointermove", { target: grab(), clientX: at.x2, clientY: at.y6, pointerId: 3 });
+  assert.equal(h.run("PLY.eq.cfg.peq[0].freq"), 2000);
+  assert.equal(h.run("PLY.eq.cfg.peq[0].gain"), 6);
+  assert.equal(h.run("PLY.eq.cfg.preset"), "custom", "a dragged point leaves any preset");
+  assert.equal(h.el("ply-peq-freq-0").value, "2000", "the folded form follows the drag without a rebuild");
+  assert.equal(h.el("ply-peq-gain-0").value, "6");
+  assert.equal(panel.htmlWrites, writes, "rebuilding the panel mid-drag would drop the canvas under the pointer");
+  h.document.dispatch("pointerup", { target: grab(), pointerId: 3 });
+  assert.equal(h.run("EQ_DRAG.on"), false);
+  await h.run("savePlayerEQ()");
+  assert.equal(cfg.peq[0].freq, 2000, "the drag reaches the device like a typed value does");
+
+  // 每秒轮询与paintPlayerEQ 在拖拽期间只能重画，不能重建。
+  h.document.dispatch("pointerdown", { target: grab(), clientX: at.x2, clientY: at.y6, pointerId: 4, pointerType: "mouse" });
+  h.run("paintPlayerEQ()");
+  assert.equal(panel.htmlWrites, writes, "a paint during a drag must not replace the canvas");
+  h.run("paintPlayerEQ(true)");
+  assert.ok(panel.htmlWrites > writes, "structural callers still get their rebuild");
+  grab();
+  h.document.dispatch("pointerup", { target: grab(), pointerId: 4 });
+
+  // 滚轮改 Q，不动频率与增益，并吃掉页面滚动。
+  let prevented = 0;
+  h.document.dispatch("wheel", { target: grab(), clientX: at.x2, clientY: at.y6, deltaY: -1, preventDefault: () => prevented++ });
+  assert.equal(h.run("PLY.eq.cfg.peq[0].q"), 1.1);
+  assert.equal(h.run("PLY.eq.cfg.peq[0].gain"), 6, "the wheel is bandwidth only");
+  assert.equal(prevented, 1);
+  h.document.dispatch("wheel", { target: grab(), clientX: at.x2, clientY: at.y6, deltaY: 1, preventDefault: () => prevented++ });
+  assert.equal(h.run("PLY.eq.cfg.peq[0].q"), 1, "the opposite notch returns it");
+
+  // 触屏没有滚轮：按住不动切进 Q 档，此后上下拖的是带宽。
+  h.document.dispatch("pointerdown", { target: grab(), clientX: at.x2, clientY: at.y6, pointerId: 5, pointerType: "touch" });
+  const hold = h.run("EQ_DRAG.hold");
+  assert.ok(h.timeouts.get(hold), "a held touch arms the bandwidth mode");
+  h.now += 500; const task = h.timeouts.get(hold); h.timeouts.delete(hold); task.fn();
+  assert.equal(h.run("EQ_DRAG.mode"), "q");
+  h.document.dispatch("pointermove", { target: grab(), clientX: at.x2, clientY: at.y18, pointerId: 5, pointerType: "touch" });
+  assert.equal(h.run("PLY.eq.cfg.peq[0].freq"), 2000, "bandwidth mode never moves the point sideways");
+  assert.ok(h.run("PLY.eq.cfg.peq[0].q") > 1, "dragging up narrows the band");
+  h.document.dispatch("pointerup", { target: grab(), pointerId: 5, pointerType: "touch" });
+
+  // 双击加段、右键删段，段数上限走服务端同一个 8。
+  const before = h.run("PLY.eq.cfg.peq.length");
+  h.document.dispatch("dblclick", { target: grab(), clientX: at.x1, clientY: at.y6 });
+  assert.equal(h.run("PLY.eq.cfg.peq.length"), before + 1);
+  assert.equal(h.run("PLY.eq.cfg.peq[1].freq"), 1000);
+  assert.equal(h.run("PLY.eq.cfg.peq[1].gain"), 6);
+  grab();
+  h.document.dispatch("contextmenu", { target: grab(), clientX: at.x1, clientY: at.y6, preventDefault: () => prevented++ });
+  assert.equal(h.run("PLY.eq.cfg.peq.length"), before, "right-click removes the band it lands on");
+  let removed = prevented;
+  h.document.dispatch("contextmenu", { target: grab(), clientX: at.x1, clientY: at.y0, preventDefault: () => prevented++ });
+  assert.equal(prevented, removed + 1, "the menu is eaten anywhere on the canvas, empty space included");
+  assert.equal(h.run("PLY.eq.cfg.peq.length"), before);
+
+  // 8 段是服务端 MaxPEQBands，加满后再双击只提示，不静默吞掉。
+  h.run("while (PLY.eq.cfg.peq.length < 8) PLY.eq.cfg.peq.push({type:'peaking',freq:4000,gain:0,q:1})");
+  h.document.dispatch("dblclick", { target: grab(), clientX: at.x1, clientY: at.y0 });
+  assert.equal(h.run("PLY.eq.cfg.peq.length"), 8);
+  assert.deepEqual(h.actions.at(-1), [h.run("appT('eqPeqFull')"), "warn"]);
+  grab();
+
+  // 只读会话拿到图，但拿不到手。
+  h.run("SETTINGS.session={configured:true,authenticated:false,secure_context:true,can_setup:false}");
+  const readonlyLen = h.run("PLY.eq.cfg.peq.length");
+  h.document.dispatch("dblclick", { target: grab(), clientX: at.x1, clientY: at.y6 });
+  h.document.dispatch("pointerdown", { target: grab(), clientX: at.x1, clientY: at.y6, pointerId: 9, pointerType: "mouse" });
+  assert.equal(h.run("EQ_DRAG.on"), false);
+  assert.equal(h.run("PLY.eq.cfg.peq.length"), readonlyLen);
 });
 
 test("EQ buttons light from the device EQ switch instead of the panel state", async t => {
