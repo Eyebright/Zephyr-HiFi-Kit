@@ -2238,11 +2238,33 @@ async function queueRemove(deviceKey, idx) {
   await syncPlayUI();
 }
 async function queueClear(deviceKey) {
+  closeSleepPopovers();
   const target = requirePlaybackDevice(deviceKey); if (!target) return;
   try {
     S.nodeQueue[deviceKey] = await api("PUT", `/nodes/${enc(target.id)}/queue`, { track_ids: [], position: 0, device_key: deviceKey });
     await api("POST", `/nodes/${enc(target.id)}/stop?device_key=${enc(deviceKey)}`);
     toast(appT("m267"), "ok");
+  } catch (e) { toast(e.message, "err"); }
+  if (deviceKey === PB.deviceKey) paintPlayerBar();
+  if (deviceKey === PLY.deviceKey) paintPlayerLive();
+  await syncPlayUI();
+}
+// The lighter verb of the same menu: rows up to and including the cursor are
+// already played or currently playing, so they stay exactly where they are and
+// only the unplayed suffix is dropped. Whole-table overwrite with the cursor
+// unchanged keeps the queue invariant, and the device simply stops when the
+// current track ends, so no stop request belongs here.
+async function queueClearPending(deviceKey) {
+  closeSleepPopovers();
+  const q = S.nodeQueue[deviceKey];
+  const ids = ((q && q.tracks) || []).map(t => t.track_id);
+  if (!ids.length) { toast(appT("m878"), "warn"); return; }
+  const pos = queuePosition(q);
+  if (pos >= ids.length - 1) { toast(appT("plyClearPendingEmpty"), "warn"); return; }
+  const target = requirePlaybackDevice(deviceKey); if (!target) return;
+  try {
+    S.nodeQueue[deviceKey] = await api("PUT", `/nodes/${enc(target.id)}/queue`, { track_ids: ids.slice(0, pos + 1), position: pos, device_key: deviceKey });
+    toast(appT("plyClearPendingDone"), "ok");
   } catch (e) { toast(e.message, "err"); }
   if (deviceKey === PB.deviceKey) paintPlayerBar();
   if (deviceKey === PLY.deviceKey) paintPlayerLive();
@@ -5876,7 +5898,11 @@ function playerShell() {
       <button class="btn xs ghost ${PLY.addOpen ? "active" : ""}" id="ply-add-toggle" data-act="ply-add-toggle" aria-controls="ply-add" aria-expanded="${PLY.addOpen}">${icon(PLY.addOpen ? "minus" : "plus", 12)} ${appH("m870")}</button>
       <button class="btn xs ghost" id="ply-handoff-toggle" data-act="ply-handoff-toggle" aria-controls="ply-handoff" aria-expanded="false">${icon("send", 12)} ${appH("plyHandoff")}</button>
       <button class="btn xs ghost" id="ply-save" data-act="ply-save">${icon("layers", 12)} ${appH("m871")}</button>
-      <button class="btn xs ghost" data-act="queue-clear" data-id="${esc(deviceKey)}">${icon("trash", 12)} ${appH("m872")}</button>
+      <details class="pop pb-clear" id="ply-clear-wrap"><summary title="${appH("plyClearTitle")}" aria-label="${appH("plyClearTitle")}">${icon("trash", 12)} ${appH("m872")}</summary><div class="pop-menu pb-clear-menu" role="menu">
+        <div class="pop-head">${appH("plyClearHead")}</div>
+        <button class="pop-item danger" role="menuitem" data-act="queue-clear-all" data-id="${esc(deviceKey)}">${icon("trash", 13)}<span>${appH("plyClearAll")}</span></button>
+        <button class="pop-item" role="menuitem" data-act="queue-clear-pending" data-id="${esc(deviceKey)}">${icon("minus", 13)}<span>${appH("plyClearPending")}</span></button>
+      </div></details>
     </div>
     <div id="ply-handoff" class="ply-handoff hidden"></div>
     <div id="ply-add" class="ply-add ${PLY.addOpen ? "" : "hidden"}">
@@ -7225,7 +7251,8 @@ Object.assign(ACT, {
   "queue-next": ds => queueMove(ds.id, "next"),
   "queue-jump": ds => queueJump(ds.id, parseInt(ds.idx, 10)),
   "queue-remove": ds => queueRemove(ds.id, parseInt(ds.idx, 10)),
-  "queue-clear": ds => queueClear(ds.id),
+  "queue-clear-all": ds => queueClear(ds.id),
+  "queue-clear-pending": ds => queueClearPending(ds.id),
   "track-enqueue-go": () => trackEnqueueGo(),
   "track-next-go": () => trackEnqueueGo(true),
   "play-pause": ds => playPause(ds.id),

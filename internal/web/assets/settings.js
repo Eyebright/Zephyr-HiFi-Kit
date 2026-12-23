@@ -71,7 +71,7 @@ const SETTINGS_LEGACY_MANAGE = new Set([
   "bom-validate", "bom-validate-ed", "apt-src-add", "apt-src-del",
   "upd-check", "upd-apply", "upd-auto",
   "node-config", "node-os", "node-net", "node-console", "node-reboot", "node-shutdown", "node-suspend", "cfg-save", "cfg-delete", "cfg-auth", "cfg-revoke",
-  "play-stop", "play-pause", "queue-prev", "queue-next", "queue-jump", "queue-remove", "queue-clear", "track-enqueue-go"
+  "play-stop", "play-pause", "queue-prev", "queue-next", "queue-jump", "queue-remove", "queue-clear-all", "queue-clear-pending", "track-enqueue-go"
 ]);
 
 function settingsAdmin() { return SETTINGS.session?.authenticated === true; }

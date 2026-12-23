@@ -2227,6 +2227,53 @@ test("clearing a queue empties it and stops the current playing or paused track"
   ]);
 });
 
+test("the clear trigger is one menu whose tail verb keeps the played rows and the cursor", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  const key = deviceKey("a");
+  const rows = ids => ids.map(id => ({ track_id: id }));
+  const shell = h.run("playerShell()");
+  assert.match(shell, /<details class="pop pb-clear"/, "clearing opens a popover like the mode and sleep menus");
+  assert.match(shell, /data-act="queue-clear-all"/);
+  assert.match(shell, /data-act="queue-clear-pending"/);
+  assert.doesNotMatch(shell, /data-act="queue-clear"/, "the old single-shot verb is gone");
+  h.override = (method, route, body) => {
+    if (method === "PUT" && route === "/nodes/a/queue") {
+      h.queues[key] = { tracks: body.track_ids.map(id => ({ track_id: id })), position: body.position };
+      return h.queues[key];
+    }
+  };
+  h.queues[key] = { tracks: rows(["song-a", "song-b", "song-c", "song-d"]), position: 1 };
+  await h.tick();
+  h.calls.length = 0; h.actions.length = 0;
+  await h.run("ACT['queue-clear-pending']($('[data-act=queue-clear-pending]').dataset)");
+  assert.deepEqual(h.calls.filter(queueWriteCall).map(c => [c.method, c.route, c.body]), [
+    ["PUT", "/nodes/a/queue", { track_ids: ["song-a", "song-b"], position: 1, device_key: key }]
+  ], "played rows and the current row survive, only the unplayed tail is dropped");
+  assert.equal(h.calls.filter(c => c.route.split("?")[0].endsWith("/stop")).length, 0, "the current track keeps playing");
+  assert.deepEqual(queueIds(h), ["song-a", "song-b"]);
+  assert.equal(h.run("queuePosition(S.nodeQueue['" + key + "'])"), 1, "the cursor still points at the playing row");
+  assert.deepEqual(h.actions.at(-1), [h.run("appT('plyClearPendingDone')"), "ok"]);
+  h.calls.length = 0; h.actions.length = 0;
+  await h.run("queueClearPending('a::hw:1')");
+  assert.equal(h.calls.length, 0, "a cursor already on the last row never rewrites the table");
+  assert.deepEqual(h.actions.at(-1), [h.run("appT('plyClearPendingEmpty')"), "warn"]);
+  h.queues[key] = { tracks: [], position: 0 }; await h.tick();
+  h.actions.length = 0;
+  await h.run("queueClearPending('a::hw:1')");
+  assert.deepEqual(h.actions.at(-1), [h.run("appT('m878')"), "warn"], "an empty queue keeps its own wording");
+  h.override = (method, route) => {
+    if (method === "PUT" && route === "/nodes/a/queue") { h.queues[key] = { tracks: [], position: 0 }; return h.queues[key]; }
+    if (method === "POST" && route === deviceRoute("a", "stop")) { h.plays[key] = h.play({ playing: false, state: "idle", track_id: "" }); return {}; }
+  };
+  h.queues[key] = { tracks: rows(["song-a", "song-b"]), position: 0 }; await h.tick();
+  h.calls.length = 0;
+  await h.run("ACT['queue-clear-all']($('[data-act=queue-clear-all]').dataset)");
+  assert.deepEqual(h.calls.filter(c => ["PUT", "POST"].includes(c.method)).map(c => [c.method, c.route, c.body]), [
+    ["PUT", "/nodes/a/queue", { track_ids: [], position: 0, device_key: key }],
+    ["POST", deviceRoute("a", "stop"), {}]
+  ], "the first entry keeps the untouched full clear");
+});
+
 test("terminal detail opens the selected console in place; closing it keeps the dock and its poll alive", async t => {
   const h = harness(t); await h.live(); h.run("setView('nodes'); openDrawer('Terminal', '', '', '', {ctx:{kind:'node',id:'b'}})");
   const bar = h.el("player-bar"), timer = h.run("polls.get('playback')");
@@ -2587,6 +2634,7 @@ test("console labels are shortened in all three languages and the queue footer h
   assert.match(h.el("ply-handoff-toggle").innerHTML, /迁移$/);
   assert.ok(h.el("ply-save"));
   assert.match(h.el("ply-body").innerHTML, /id="ply-save"[^>]*>[\s\S]*?保存<\/button>/);
+  assert.match(h.el("ply-body").innerHTML, /data-act="queue-clear-all"[^>]*>[\s\S]*?清空全部[\s\S]*?data-act="queue-clear-pending"[^>]*>[\s\S]*?清空未播放的曲目<\/span>/, "the menu offers both clear verbs in Chinese");
   assert.doesNotMatch(h.run("playerShell()"), /m874|队列保存在服务端|f-hint mt8/);
   h.run("closeModal(); I18n.setPreference('en'); appLanguageChanged()");
   await h.run("openPlayer('a::hw:1')");
@@ -2598,6 +2646,7 @@ test("console labels are shortened in all three languages and the queue footer h
   assert.match(h.el("ply-handoff-toggle").innerHTML, / Move$/);
   assert.ok(h.el("ply-save"));
   assert.match(h.el("ply-body").innerHTML, /id="ply-save"[^>]*>[\s\S]*? Save<\/button>/);
+  assert.match(h.el("ply-body").innerHTML, /data-act="queue-clear-all"[^>]*>[\s\S]*?Clear everything[\s\S]*?data-act="queue-clear-pending"[^>]*>[\s\S]*?Clear unplayed tracks<\/span>/, "and in English");
   h.queues[deviceKey("a")] = { tracks: [], position: 0 };
   await h.tick();
   assert.match(h.el("ply-qlist").innerHTML, /“Tracks”/);
