@@ -63,6 +63,15 @@ func parseBrowseQuery(v url.Values) (library.BrowseQuery, error) {
 		}
 		q.Recursive = b
 	}
+	// Copies are hidden from every count by default; include_copies=1 asks the
+	// marked timestamped duplicates back so the caller can see what is on disk.
+	if v.Has("include_copies") {
+		b, err := strconv.ParseBool(v.Get("include_copies"))
+		if err != nil {
+			return q, invalidInput("include_copies_invalid", "include_copies 必须为布尔值")
+		}
+		q.IncludeCopies = b
+	}
 	return q, nil
 }
 

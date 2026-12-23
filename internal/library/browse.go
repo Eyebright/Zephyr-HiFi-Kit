@@ -27,16 +27,25 @@ type BrowseQuery struct {
 	Year, YearFrom, YearTo                                                              *int
 	Page, PageSize, Offset                                                              int
 	Recursive                                                                           bool
+	// IncludeCopies asks back the timestamped duplicates tracks.dup_of marks. Every
+	// library count hides them by default, which is the point; the album page opts
+	// in when the operator expands "N copies hidden" and wants to see what is there.
+	IncludeCopies bool
 }
 
 type BrowsePage struct {
-	Category    string       `json:"category"`
-	Page        int          `json:"page"`
-	PageSize    int          `json:"page_size"`
-	Offset      int          `json:"offset"`
-	Total       int          `json:"total"`
-	TotalTracks int          `json:"total_tracks"`
-	Items       []BrowseItem `json:"items"`
+	Category    string `json:"category"`
+	Page        int    `json:"page"`
+	PageSize    int    `json:"page_size"`
+	Offset      int    `json:"offset"`
+	Total       int    `json:"total"`
+	TotalTracks int    `json:"total_tracks"`
+	// HiddenCopies counts the timestamped duplicates this page left out. It rides
+	// only on an album drill (artist and album both pinned, copies not requested),
+	// so the album page can say where its own number came from instead of letting
+	// the operator compare it with the folder by hand.
+	HiddenCopies int          `json:"hidden_copies,omitempty"`
+	Items        []BrowseItem `json:"items"`
 }
 
 // Album identity is (Artist, Value); folder identity is (SourceID, Directory).
@@ -55,12 +64,17 @@ type BrowseItem struct {
 	Favorite   bool   `json:"favorite"`
 	TrackCount int    `json:"track_count"`
 	AlbumCount int    `json:"album_count"`
-	DurationMS int64  `json:"duration_ms"`
-	PlayCount  int64  `json:"play_count,omitempty"`
-	SourceID   string `json:"source_id"`
-	Directory  string `json:"directory"`
-	Initial    string `json:"initial"`
-	Track      *Track `json:"track,omitempty"`
+	// SourceCount is how many music sources an album group draws from. Two is the
+	// short answer to "why does this card list 24 tracks when the folder holds 12":
+	// the NAS copy and the cloud copy are one group, and so are two releases that
+	// happen to share a title. Zero on rows where the question does not apply.
+	SourceCount int    `json:"source_count,omitempty"`
+	DurationMS  int64  `json:"duration_ms"`
+	PlayCount   int64  `json:"play_count,omitempty"`
+	SourceID    string `json:"source_id"`
+	Directory   string `json:"directory"`
+	Initial     string `json:"initial"`
+	Track       *Track `json:"track,omitempty"`
 	// SourceKind labels a source row with its protocol (baidu, webdav, smb, ...)
 	// so the console can switch cloud sources to live folder browsing.
 	SourceKind string `json:"source_kind,omitempty"`
@@ -259,6 +273,12 @@ func browseSQL(q BrowseQuery, selecting bool) (string, []any) {
 	where := []string{"1=1"}
 	args := []any{}
 	add := func(expr string, val any) { where = append(where, expr); args = append(args, val) }
+	// Filtering copies at the base relation is what makes one number hold everywhere
+	// at once: the album grid tile, the album page, the artist and genre counters,
+	// the folder listing and a play-all selection all aggregate this relation.
+	if !q.IncludeCopies {
+		where = append(where, "t.dup_of=''")
+	}
 	if q.SourceID != "" {
 		add("t.source_id=?", q.SourceID)
 	}
@@ -377,12 +397,13 @@ func browseSQL(q BrowseQuery, selecting bool) (string, []any) {
 	// Common metadata columns allow source rows without tracks (zero aggregates).
 	// mtime_ns travels along because added_at is a scan stamp, not a per-file one.
 	// The key columns ride through raw so members/entities order and group without
-	// calling a UDF.
+	// calling a UDF. source_id rides through for the same reason: the album tile
+	// needs to know how many sources its group spans.
 	metadata := `b.id,b.cover_hash,b.duration_ms,b.added_at,b.mtime_ns,b.year,b.browse_artist,b.album,b.genre,` +
-		`b.sort_title,b.initial_title,b.sort_album,b.initial_album,b.sort_artist,b.initial_artist,b.sort_group,b.initial_group,b.rel_dir,b.genre_json,b.composer_json,b.play_count`
+		`b.sort_title,b.initial_title,b.sort_album,b.initial_album,b.sort_artist,b.initial_artist,b.sort_group,b.initial_group,b.rel_dir,b.genre_json,b.composer_json,b.play_count,b.source_id`
 	// SQLite column aliases are declared once on the raw CTE.
 	base += `raw(id,cover_hash,duration_ms,added_at,mtime_ns,year,browse_artist,album,genre,` +
-		`sort_title,initial_title,sort_album,initial_album,sort_artist,initial_artist,sort_group,initial_group,rel_dir,genre_json,composer_json,play_count,` + columns + `) AS (`
+		`sort_title,initial_title,sort_album,initial_album,sort_artist,initial_artist,sort_group,initial_group,rel_dir,genre_json,composer_json,play_count,source_id,` + columns + `) AS (`
 	raw := `SELECT ` + metadata + `,` + identity + ` FROM ` + from
 	if q.Category == "folders" && !sources {
 		raw += ` UNION ALL SELECT ` + metadata + `,'track',b.title,b.id,b.artist,b.album,b.source_id,b.rel_dir,b.id FROM base b`
@@ -446,7 +467,7 @@ func browseSQL(q BrowseQuery, selecting bool) (string, []any) {
 		// orders plain member rows instead of aggregating 30k single-row groups,
 		// and sort/initial come straight off the materialized columns.
 		cte += `SELECT kind,name,value,entity_artist,entity_album,entity_mount,entity_dir,track_id,
-			year,cover_hash,genre,1 AS track_count,1 AS album_count,duration_ms,added_at,mtime_ns AS mtime,
+			year,cover_hash,genre,1 AS track_count,1 AS album_count,0 AS source_count,duration_ms,added_at,mtime_ns AS mtime,
 			play_count,
 			sort_title AS sort_key,initial_title AS initial,sort_artist AS artist_sort
 			FROM members)`
@@ -458,11 +479,16 @@ func browseSQL(q BrowseQuery, selecting bool) (string, []any) {
 		case "artists":
 			sortExpr, initExpr, asortExpr = "COALESCE(MAX(sort_group),library_sort(name))", "COALESCE(MAX(initial_group),library_initial(name))", "COALESCE(MAX(sort_group),library_sort(entity_artist))"
 		}
+		// source_count is the distinct music sources behind one group: 2 on an album
+		// whose NAS and cloud files are listed together, and on a title two different
+		// releases share. Rows without a track (an empty source) count as none.
 		cte += `SELECT ` + sortExpr + ` AS sort_key,` + initExpr + ` AS initial,` + asortExpr + ` AS artist_sort,
 			kind,name,value,entity_artist,entity_album,entity_mount,entity_dir,track_id,
 			COALESCE(MAX(year),0) AS year,COALESCE(MAX(NULLIF(cover_hash,'')),'') AS cover_hash,
 			COALESCE(MAX(NULLIF(genre,'')),'') AS genre,
-			COUNT(id) AS track_count,COUNT(DISTINCT CASE WHEN id IS NOT NULL THEN json_array(browse_artist,album) END) AS album_count,
+			COUNT(id) AS track_count,
+			COUNT(DISTINCT CASE WHEN id IS NOT NULL THEN source_id END) AS source_count,
+			COUNT(DISTINCT CASE WHEN id IS NOT NULL THEN json_array(browse_artist,album) END) AS album_count,
 			COALESCE(SUM(duration_ms),0) AS duration_ms,COALESCE(MAX(added_at),0) AS added_at,
 			COALESCE(MAX(mtime_ns),0) AS mtime,
 			COALESCE(SUM(play_count),0) AS play_count
@@ -526,7 +552,7 @@ func (s *Service) browseCompute(q BrowseQuery) (BrowsePage, error) {
 	}
 	order, orderArgs := entityOrder(q)
 	pageArgs := append(append([]any{}, args...), append(orderArgs, q.PageSize, q.Offset)...)
-	rows, err := tx.Query(cte+` SELECT kind,name,value,entity_artist,entity_album,year,cover_hash,genre,track_count,album_count,duration_ms,play_count,entity_mount,entity_dir,initial,track_id,
+	rows, err := tx.Query(cte+` SELECT kind,name,value,entity_artist,entity_album,year,cover_hash,genre,track_count,album_count,source_count,duration_ms,play_count,entity_mount,entity_dir,initial,track_id,
 		CASE
 			WHEN kind='album' THEN EXISTS(SELECT 1 FROM favorites f WHERE f.kind='album' AND f.artist=entity_artist AND f.album=entity_album)
 			WHEN kind='track' THEN EXISTS(SELECT 1 FROM favorites f WHERE f.kind='track' AND f.track_id=entities.track_id)
@@ -540,7 +566,7 @@ func (s *Service) browseCompute(q BrowseQuery) (BrowsePage, error) {
 	for rows.Next() {
 		var item BrowseItem
 		var trackID string
-		if err := rows.Scan(&item.Kind, &item.Name, &item.Value, &item.Artist, &item.Album, &item.Year, &item.CoverHash, &item.Genre, &item.TrackCount, &item.AlbumCount, &item.DurationMS, &item.PlayCount, &item.SourceID, &item.Directory, &item.Initial, &trackID, &item.Favorite); err != nil {
+		if err := rows.Scan(&item.Kind, &item.Name, &item.Value, &item.Artist, &item.Album, &item.Year, &item.CoverHash, &item.Genre, &item.TrackCount, &item.AlbumCount, &item.SourceCount, &item.DurationMS, &item.PlayCount, &item.SourceID, &item.Directory, &item.Initial, &trackID, &item.Favorite); err != nil {
 			rows.Close()
 			return page, err
 		}
@@ -608,6 +634,25 @@ func (s *Service) browseCompute(q BrowseQuery) (BrowsePage, error) {
 			}
 		}
 	}
+	// The album page is where "24 tracks but the folder has 12" gets asked, so it
+	// answers it on the wire: source_count rides the cards, and the copies the
+	// numbers left out are counted here. Bounded by artist plus album, and only on
+	// the drill that shows them, never on a cached folder page.
+	if q.Category == "tracks" && q.Artist != nil && q.Album != nil && !q.IncludeCopies {
+		artistExpr := albumArtistSQL
+		if q.ArtistMode == "track" {
+			artistExpr = "t.artist"
+		}
+		hidden := `SELECT COUNT(*) FROM tracks t WHERE t.dup_of<>'' AND ` + artistExpr + `=? AND t.album=?`
+		hiddenArgs := []any{*q.Artist, *q.Album}
+		if q.SourceID != "" {
+			hidden += ` AND t.source_id=?`
+			hiddenArgs = append(hiddenArgs, q.SourceID)
+		}
+		if err := tx.QueryRow(hidden, hiddenArgs...).Scan(&page.HiddenCopies); err != nil {
+			return page, err
+		}
+	}
 	return page, tx.Commit()
 }
 
@@ -648,7 +693,7 @@ func (s *Service) SelectTracks(query BrowseQuery) ([]string, error) {
 	// answered from one indexed count instead of sorting 30k rows to discover it.
 	if bareBrowse(q) {
 		var n int
-		if err := s.reader().QueryRow(`SELECT COUNT(*) FROM tracks WHERE decodable=1`).Scan(&n); err != nil {
+		if err := s.reader().QueryRow(`SELECT COUNT(*) FROM tracks WHERE decodable=1 AND dup_of=''`).Scan(&n); err != nil {
 			return nil, err
 		}
 		if n > selectTrackLimit {

@@ -251,6 +251,7 @@ I18n.register("errors", {
   year_invalid: ["year 必须为 0..9999（0 表示未知）。", "year 必須為 0..9999（0 表示未知）。", "year must be 0..9999 (0 means unknown)."],
   year_range_invalid: ["{field} 必须为 1..9999。", "{field} 必須為 1..9999。", "{field} must be between 1 and 9999."],
   recursive_invalid: ["recursive 必须为布尔值。", "recursive 必須為布林值。", "recursive must be a boolean."],
+  include_copies_invalid: ["include_copies 必须为布尔值。", "include_copies 必須為布林值。", "include_copies must be a boolean."],
   source_add_failed: ["无法添加音乐源，请检查源配置和访问权限。", "無法新增音樂來源，請檢查來源設定與存取權限。", "Unable to add the music source. Check its configuration and access permissions."],
   local_source_invalid: ["无法添加本地音乐源，请检查绝对目录路径、名称和访问权限。", "無法新增本機音樂來源，請檢查絕對目錄路徑、名稱與存取權限。", "Unable to add the local music source. Check the absolute directory path, name and access permissions."],
   source_update_failed: ["无法更新音乐源，请检查配置；更改位置需新建来源，修改 SMB 凭据前需先卸载。", "無法更新音樂來源，請檢查設定；變更位置需新增來源，修改 SMB 認證資訊前需先卸載。", "Unable to update the music source. Check its configuration; use a new source for a different location and unmount before changing SMB credentials."],

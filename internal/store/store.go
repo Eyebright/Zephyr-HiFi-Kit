@@ -167,6 +167,14 @@ func (s *Store) additiveMigrate() error {
 		// aggregation), so browse no longer GROUP BYs the whole history table
 		// per request. migrateTrackPlayCounts backfills and keeps it in sync.
 		{"tracks", "play_count", "INTEGER NOT NULL DEFAULT 0"},
+		// tracks: dup_of marks a timestamped duplicate of another row — same source,
+		// same directory, same byte size, same title, and a file name that differs
+		// only by the `_YYYYMMDDHHMMSS` stamp a downloader appends on a collision.
+		// The marked row is the same recording stored twice, so every library count
+		// hides it; browse shows it again on request (include_copies). The pass that
+		// fills it lives in internal/library/copies.go and files on disk are never
+		// touched, so an upgrade is reversible by clearing the column.
+		{"tracks", "dup_of", "TEXT NOT NULL DEFAULT ''"},
 		{"mounts", "kind", "TEXT NOT NULL DEFAULT 'smb'"},
 		{"mounts", "text_encoding", "TEXT NOT NULL DEFAULT 'auto'"},
 		{"mounts", "last_scan", "INTEGER NOT NULL DEFAULT 0"},

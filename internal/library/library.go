@@ -178,6 +178,11 @@ type Track struct {
 	MtimeNS          int64  `json:"mtime_ns"`
 	ScannedAt        int64  `json:"scanned_at"`
 	CoverHash        string `json:"cover_hash"`
+	// DupOf is the id of the un-stamped twin when this row is a timestamped
+	// duplicate of it (see internal/library/copies.go). It rides on the wire only
+	// for the rows that carry one, so the console can badge a copy it shows after
+	// the album page asks for copies.
+	DupOf string `json:"dup_of,omitempty"`
 }
 
 func (t Track) rawBitRate() int {
@@ -2003,7 +2008,7 @@ func (s *Service) coverCreatedAt(hash string) time.Time {
 const trackCols = `id,source_id,path,rel_path,title,artist,album,codec,container,rate,channels,bits,bit_rate,
 	total_samples,duration_ms,decodable,mqa,mqa_checked,size,scanned_at,cover_hash,added_at,genre,
 	album_artist,composer,year,disc_number,track_number,mtime_ns,cue_start,cue_end,
-	compilation,album_group_artist,album_group_kind`
+	compilation,album_group_artist,album_group_kind,dup_of`
 
 func scanTrack(row interface{ Scan(...any) error }) (Track, error) {
 	var t Track
@@ -2012,7 +2017,7 @@ func scanTrack(row interface{ Scan(...any) error }) (Track, error) {
 		&t.Codec, &t.Container, &t.Rate, &t.Channels, &t.Bits, &t.BitRate, &t.TotalSamples, &t.DurationMS,
 		&decodable, &mqa, &checked, &t.Size, &t.ScannedAt, &t.CoverHash, &t.AddedAt, &t.Genre,
 		&t.AlbumArtist, &t.Composer, &t.Year, &t.DiscNumber, &t.TrackNumber, &t.MtimeNS, &t.CueStart, &t.CueEnd,
-		&compilation, &t.AlbumGroupArtist, &t.AlbumGroupKind)
+		&compilation, &t.AlbumGroupArtist, &t.AlbumGroupKind, &t.DupOf)
 	t.Decodable = decodable == 1
 	t.MQA = mqa == 1
 	t.MQAChecked = checked == 1

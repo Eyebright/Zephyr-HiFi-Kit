@@ -174,6 +174,15 @@ func main() {
 	// cursor instead of starting over (long NAS walks survive deployments).
 	startInterruptedScanResume(lib, logger)
 
+	// Timestamped duplicates — one file stored twice in the same folder under a name
+	// that only differs by the `_YYYYMMDDHHMMSS` stamp a downloader appends — are
+	// marked here, before the indexes that count them are built, so an upgraded
+	// database answers with the deduped counts on its first request instead of
+	// waiting for the next scan. A library whose marks are already current costs one
+	// extra pass over the catalog rows and no writes.
+	if err := lib.EnsureCopyMarks(context.Background()); err != nil {
+		logger.Warn("copy marks", "err", err)
+	}
 	if err := lib.EnsureArtistIndex(context.Background()); err != nil {
 		logger.Warn("artist index", "err", err)
 	}

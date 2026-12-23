@@ -50,7 +50,8 @@ func libraryDir(s string) string {
 }
 
 type trackKeyRow struct {
-	id, title, artist, album, genre, composer, relPath, groupArtist string
+	id, title, artist, album, genre, composer, relPath, groupArtist, sourceID, dupOf string
+	size                                                                             int64
 }
 
 // RebuildTrackKeys recomputes the materialized browse keys and the library
@@ -167,14 +168,16 @@ func (s *Service) rebuildTrackKeys(ctx context.Context, tx *sql.Tx) error {
 	// Read everything into memory before writing: the store is a single SQLite
 	// connection, so an open rows iteration and interleaved statements would
 	// wait on each other forever.
-	rows, err := tx.QueryContext(ctx, `SELECT t.id,t.title,t.artist,t.album,t.genre,t.composer,t.rel_path,`+albumArtistSQL+` FROM tracks t`)
+	rows, err := tx.QueryContext(ctx, `SELECT t.id,t.title,t.artist,t.album,t.genre,t.composer,t.rel_path,`+albumArtistSQL+
+		`,t.source_id,t.size,t.dup_of FROM tracks t`)
 	if err != nil {
 		return err
 	}
 	var tracks []trackKeyRow
 	for rows.Next() {
 		var r trackKeyRow
-		if err := rows.Scan(&r.id, &r.title, &r.artist, &r.album, &r.genre, &r.composer, &r.relPath, &r.groupArtist); err != nil {
+		if err := rows.Scan(&r.id, &r.title, &r.artist, &r.album, &r.genre, &r.composer, &r.relPath, &r.groupArtist,
+			&r.sourceID, &r.size, &r.dupOf); err != nil {
 			rows.Close()
 			return err
 		}
@@ -185,6 +188,17 @@ func (s *Service) rebuildTrackKeys(ctx context.Context, tx *sql.Tx) error {
 		return err
 	}
 	if err := rows.Close(); err != nil {
+		return err
+	}
+	// The copy pass rides this read instead of doing its own: the rows are already
+	// in memory, and refreshing the marks here means the counters written below —
+	// and every browse total that reads them — are counted over catalog files only.
+	copies := make([]copyRow, 0, len(tracks))
+	for _, r := range tracks {
+		copies = append(copies, copyRow{id: r.id, sourceID: r.sourceID, relPath: r.relPath, title: r.title, size: r.size, dupOf: r.dupOf})
+	}
+	marks := copyMarks(copies)
+	if _, err := applyCopyMarks(ctx, tx, copies, marks); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM track_keys`); err != nil {
@@ -203,14 +217,21 @@ func (s *Service) rebuildTrackKeys(ctx context.Context, tx *sql.Tx) error {
 	genres := map[string]bool{}
 	composers := map[string]bool{}
 	for _, r := range tracks {
-		albums[r.groupArtist+"\x00"+r.album] = true
-		artists[r.groupArtist] = true
-		trackArtists[r.artist] = true
-		for _, g := range splitLibraryValues(r.genre) {
-			genres[g] = true
-		}
-		for _, c := range splitLibraryValues(r.composer) {
-			composers[c] = true
+		// A marked row keeps its materialized keys — the folder listing and the
+		// album page's "show copies" expansion still sort and search it exactly like
+		// any other file — but it feeds no entity counter, which is what stops the
+		// album grid, the album page and the home counters from doubling 12 files
+		// into 24 tracks.
+		if marks[r.id] == "" {
+			albums[r.groupArtist+"\x00"+r.album] = true
+			artists[r.groupArtist] = true
+			trackArtists[r.artist] = true
+			for _, g := range splitLibraryValues(r.genre) {
+				genres[g] = true
+			}
+			for _, c := range splitLibraryValues(r.composer) {
+				composers[c] = true
+			}
 		}
 		if _, err := stmt.ExecContext(ctx, r.id,
 			pinyinKey(r.title), browseInitial(r.title),
@@ -226,7 +247,7 @@ func (s *Service) rebuildTrackKeys(ctx context.Context, tx *sql.Tx) error {
 		key   string
 		value int
 	}{
-		{"tracks", len(tracks)},
+		{"tracks", len(tracks) - len(marks)},
 		{"albums", len(albums)},
 		{"artists", len(artists)},
 		{"track_artists", len(trackArtists)},
@@ -260,7 +281,10 @@ func (s *Service) rebuildSourceCounts(ctx context.Context, tx *sql.Tx, now int64
 		count int
 	}
 	var counts []sourceCount
-	rows, err := tx.QueryContext(ctx, `SELECT m.id,COUNT(t.id) FROM mounts m LEFT JOIN tracks t ON t.source_id=m.id GROUP BY m.id`)
+	// The join condition, not the WHERE, carries the copy filter: an
+	// all-copies-yet-marked source must still answer 0 rather than disappear from
+	// the map.
+	rows, err := tx.QueryContext(ctx, `SELECT m.id,COUNT(t.id) FROM mounts m LEFT JOIN tracks t ON t.source_id=m.id AND t.dup_of='' GROUP BY m.id`)
 	if err != nil {
 		return err
 	}
@@ -306,7 +330,7 @@ func SourceStatsKey(sourceID string) string { return "source_tracks:" + sourceID
 // add is cheaper than the whole-library folders scan it replaces.
 func (s *Service) SeedSourceCount(sourceID string) {
 	var n int
-	if err := s.db.QueryRow(`SELECT COUNT(*) FROM tracks WHERE source_id=?`, sourceID).Scan(&n); err != nil {
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM tracks WHERE source_id=? AND dup_of=''`, sourceID).Scan(&n); err != nil {
 		slog.Warn("count tracks for new source", "source", sourceID, "err", err)
 		return
 	}
@@ -324,7 +348,9 @@ func (s *Service) SeedSourceCount(sourceID string) {
 // run at startup, right beside EnsureArtistIndex.
 func (s *Service) EnsureTrackKeys(ctx context.Context) error {
 	var total, statRows int64
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM tracks`).Scan(&total); err != nil {
+	// Counted the same way the 'tracks' stat is: a library that holds timestamped
+	// copies must not look "moved while the server was down" on every single boot.
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM tracks WHERE dup_of=''`).Scan(&total); err != nil {
 		return err
 	}
 	var stored int64
@@ -436,7 +462,7 @@ func (s *Service) NewAlbums(ctx context.Context, limit int) (NewAlbumsPage, erro
 		COALESCE(SUM(CASE WHEN t.decodable=1 THEN 1 ELSE 0 END),0),
 		COALESCE(MAX(t.year),0),COALESCE(MAX(NULLIF(t.genre,'')),''),
 		COALESCE(MAX(t.added_at),0),COALESCE(MAX(t.mtime_ns),0)
-		FROM tracks t GROUP BY ga,t.album
+		FROM tracks t WHERE t.dup_of='' GROUP BY ga,t.album
 		ORDER BY COALESCE(MAX(t.added_at),0) DESC,COALESCE(MAX(t.mtime_ns),0) DESC,ga,t.album
 		LIMIT ?`, limit)
 	if err != nil {
