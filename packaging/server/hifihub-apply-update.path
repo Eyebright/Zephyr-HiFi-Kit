@@ -1,0 +1,21 @@
+# Zephyr HiFi Kit — self-update handoff watcher.
+#
+# A hardened server install (ProtectSystem=strict, unprivileged service account,
+# root-owned /usr/bin/hifihub-server) cannot swap its own binary. It stages the
+# verified bundle under the state directory and writes pending.upgrade there; this
+# unit notices and runs the root-side swap. install.sh substitutes @DATA_DIR@ with
+# the real state directory because systemd does not expand variables in unit paths.
+#
+# PathExists= fires while the path exists, so removing the request in the helper
+# re-arms the watcher. Rollback: systemctl disable --now hifihub-apply-update.path
+# and delete these two units plus /usr/local/libexec/hifihub-apply-update.
+
+[Unit]
+Description=Zephyr HiFi Kit server self-update request (root swap helper)
+
+[Path]
+PathExists=@DATA_DIR@/update/pending.upgrade
+Unit=hifihub-apply-update.service
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,25 @@
+# Zephyr HiFi Kit — root-side swap, started by hifihub-apply-update.path.
+#
+# This is the one privileged step in the self-update chain, and it is privileged
+# precisely so that the server unit can stay unprivileged and sandboxed. It runs a
+# single script from /usr/local/libexec (root-owned, 0755, installed by install.sh)
+# and nothing else: no socket, no long-lived listener, no polkit grant for the
+# service account.
+#
+# The umask is deliberately left at the default: the helper's result files
+# (apply.result, pending.upgrade.rejected) live in the service's own state
+# directory and have to stay readable by the service account, which is what lets
+# the console report "root 助手已置换" or the rejection reason instead of guessing.
+
+[Unit]
+Description=Apply a staged Zephyr HiFi Kit server update as root
+After=hifihub-server.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/hifihub/server.env
+ExecStart=/usr/local/libexec/hifihub-apply-update
+# The script only needs its own files plus systemctl over D-Bus; it never has to
+# become anybody else.
+NoNewPrivileges=true
+ProtectHome=true

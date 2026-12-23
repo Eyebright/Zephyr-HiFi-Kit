@@ -34,6 +34,17 @@ if [ -f /etc/udev/rules.d/99-music-usb.rules ] || [ -x /usr/local/libexec/music-
 fi
 
 echo "已移除服务端二进制与 systemd 单元。"
+# root 置换助手是服务端自升级链路的一部分，服务走了它就没有存在理由：留着等于
+# 给一个已没人写的请求文件守着一条 root 执行路径。
+if [ -x /usr/local/libexec/hifihub-apply-update ] || [ -f /etc/systemd/system/hifihub-apply-update.path ]; then
+  systemctl disable --now hifihub-apply-update.path 2>/dev/null || true
+  systemctl stop hifihub-apply-update.service 2>/dev/null || true
+  rm -f /etc/systemd/system/hifihub-apply-update.path
+  rm -f /etc/systemd/system/hifihub-apply-update.service
+  rm -f /usr/local/libexec/hifihub-apply-update
+  systemctl daemon-reload
+  echo "已移除自升级 root 置换助手（hifihub-apply-update 三件套）。"
+fi
 # cliairplay 是上游通用二进制：可能被别的程序（如 Music Assistant）共用，卸载脚本不代删。
 if [ -f /usr/bin/cliairplay ]; then
   rm -rf /usr/share/doc/cliairplay

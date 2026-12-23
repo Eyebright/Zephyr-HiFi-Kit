@@ -777,14 +777,15 @@ docker run -d --name zephyr-hifi-kit \
 | `HIFIHUB_UPDATE_MAX_PARALLEL` | `2` | 同通用值 | 并行升级上限 |
 | `HIFIHUB_UPDATE_MAX_ATTEMPTS` | `3` | 同通用值 | 失败挂起阈值 |
 | `HIFIHUB_UPDATE_RING_PERCENT` | `20` | 同通用值 | 每轮灰度比例 |
+| `HIFIHUB_UPDATE_STAGE_DIR` | `<DataDir>/update` | 同通用值 | 自升级暂存目录；必须位于服务可写的数据目录下，root 置换助手才看得到 |
 
-`HIFIHUB_UPDATE_FEED` 可指定发布源；默认使用现有项目 Releases。Linux 自升级涉及资产选择、摘要/包内校验、可选发布签名验证、文件替换和重启权限。默认非 root 加固服务并不自动拥有覆盖 `/usr/bin` 和重启服务的权限，不要把默认 `true` 解读为已保证可完成升级。
+`HIFIHUB_UPDATE_FEED` 可指定发布源；默认使用现有项目 Releases。Linux 自升级涉及资产选择、摘要/包内校验、可选发布签名验证、文件替换和重启权限。默认非 root 加固服务并不自动拥有覆盖 `/usr/bin` 和重启服务的权限，因此 `install.sh` 会一并装上 **root 置换助手**：服务端把校验过的发布包暂存到 `<DataDir>/update` 并写下 `pending.upgrade`，`hifihub-apply-update.path`（systemd `PathExists=`）看到请求即以 root 运行 `/usr/local/libexec/hifihub-apply-update`，由它核对更新源发布的 `SHA256SUMS`、重跑包内校验、原子替换 `/usr/bin/hifihub-server`（旧二进制备份为 `hifihub-server.prev`）并重启单元。服务的沙箱与 `/usr` 只读不变，也不新增 polkit 授权；换不到就明确拒绝并把原因回给控制台，不会静默安装。装了这一套，控制台「升级」在加固安装上才真正可用；没装时服务端直接报「只读安装 + root 手工命令」，而不是含糊的 `read-only file system`。容器与 Windows 仍按镜像/安装包升级，不走这条链路。
 
 收敛策略也可能已持久化在数据库中，迁移后应在控制台核对实际策略与分发文件。Windows 不承诺自更新；按需启用 fleet 时，仍须先检查授权、平台支持、音频包类型、版本和校验清单。播放中、离线、缺包或连续失败的节点不应视作已升级；以回连心跳版本为准。
 
 ### 9.4 卸载
 
-Linux 服务端使用 1.09 包内 `server/uninstall.sh`，保留配置和数据；它同时删除 `/etc/polkit-1/rules.d/90-hifihub-server-power.rules`，服务不在了就不留电源授权；终端包仍使用内部名。Debian/Ubuntu 终端：
+Linux 服务端使用 1.09 包内 `server/uninstall.sh`，保留配置和数据；它同时删除 `/etc/polkit-1/rules.d/90-hifihub-server-power.rules`，服务不在了就不留电源授权，也停用并删除自升级 root 置换助手（`hifihub-apply-update.path` / `.service` / `/usr/local/libexec/hifihub-apply-update`）；终端包仍使用内部名。Debian/Ubuntu 终端：
 
 ```sh
 sudo apt-get remove hifihub-agent

@@ -252,6 +252,31 @@ systemctl daemon-reload
 systemctl enable "$UNIT"
 systemctl restart "$UNIT"
 
+# --- 自升级的 root 置换助手 ---
+# 加固单元里服务端账户写不了 /usr/bin（ProtectSystem=strict + root 属主文件），
+# 置换只能交给 root 侧的一次性助手：服务把校验过的发布包暂存到
+# $DATA_DIR/update 并留下 pending.upgrade，hifihub-apply-update.path 看到该文件就
+# 以 root 运行助手完成置换与重启。装了这一套，控制台的「升级」按钮在加固安装上
+# 才真正可用；没装也安全——服务端会报「只读安装，未装 root 助手」并给出 root 手工
+# 命令，而不是含糊的 read-only file system。
+mkdir -p "$DATA_DIR/update"
+chown "$SVC_USER:$SVC_USER" "$DATA_DIR/update"
+APU_SRC="$SCRIPT_DIR/hifihub-apply-update"
+if [ -f "$APU_SRC" ] && [ -f "$SCRIPT_DIR/hifihub-apply-update.path" ]; then
+  log "安装 root 置换助手 /usr/local/libexec/hifihub-apply-update"
+  install -m 0755 -o root -g root "$APU_SRC" /usr/local/libexec/hifihub-apply-update
+  install -m 0644 -o root -g root "$SCRIPT_DIR/hifihub-apply-update.service" \
+    /etc/systemd/system/hifihub-apply-update.service
+  # systemd 不展开单元路径里的变量，装的时候把状态目录写死进去。
+  sed "s|@DATA_DIR@|$DATA_DIR|g" "$SCRIPT_DIR/hifihub-apply-update.path" \
+    >/etc/systemd/system/hifihub-apply-update.path
+  systemctl daemon-reload
+  systemctl enable --now hifihub-apply-update.path
+  log "已启用 hifihub-apply-update.path（监听 $DATA_DIR/update/pending.upgrade）。"
+else
+  log "提示：发布包里缺少 hifihub-apply-update 三件套（旧包），服务端自升级在加固安装下仍需 root 手工置换。"
+fi
+
 sleep 1
 systemctl --no-pager --full status "$UNIT" 2>/dev/null || true
 
