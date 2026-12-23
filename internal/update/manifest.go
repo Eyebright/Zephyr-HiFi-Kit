@@ -16,12 +16,14 @@ const ManifestSchema = "update/v1"
 const ChannelStable = "stable"
 
 // OfficialManifestBase is where the project publishes its signed channel
-// manifests (GitHub Pages). Pages is served from the CDN that fronts GitHub
-// Pages, which is both cheaper to mirror than the API and cache-friendly for
-// the every-ten-minutes poll. Operators on isolated LANs point
-// HIFIHUB_UPDATE_MANIFEST (or HIFIHUB_UPDATE_FEED at a .json URL) at an
-// internal copy of the same tree.
-const OfficialManifestBase = "https://eyebright.github.io/Zephyr-HiFi-Kit/update/v1/"
+// manifests: the update/v1/ directory of the website, which is GitHub Pages
+// serving the repository's docs/ tree under its own domain (docs/CNAME). The
+// domain is deliberately the product's own rather than *.github.io — the same
+// address is already how install.sh reaches operators, and it stays correct if
+// the site moves off Pages. Instances on isolated LANs or in regions where
+// GitHub is unreliable point HIFIHUB_UPDATE_MANIFEST (or HIFIHUB_UPDATE_FEED at
+// a .json URL) at an internal copy of the same tree.
+const OfficialManifestBase = "https://zephyr.hk/update/v1/"
 
 // MaxManifestBytes bounds the manifest document. It is generous for a channel
 // that lists a few dozen releases and small enough that a hostile or mis-

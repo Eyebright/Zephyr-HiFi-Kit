@@ -50,6 +50,10 @@ func finders(version, native string) []finder {
 		{regexp.MustCompile(`^Zephyr-HiFi-Kit-terminal-` + v + `-linux-` + deb), "terminal", "linux", update.FormatDeb, 1, ""},
 		{regexp.MustCompile(`^Zephyr-HiFi-Kit-terminal-` + v + `-linux-` + tar), "terminal", "linux", update.FormatTarGz, 1, ""},
 		{regexp.MustCompile(`^Zephyr-HiFi-Kit-terminal-` + v + `-linux\.tar\.gz$`), "terminal", "linux", update.FormatTarGz, 0, ""},
+		// The audio-flavored agent tarball is published under this name by
+		// build-release.sh; the hifihub-agent_* rows below cover the same content
+		// under its /dl/ name, so both spellings land on one matrix entry.
+		{regexp.MustCompile(`^Zephyr-HiFi-Kit-terminal-` + v + `-audio-` + tar), "terminal", "linux", update.FormatTarGz, 1, update.FlavorAudio},
 
 		{regexp.MustCompile(`^hifihub-agent_` + v + `_([a-z0-9]+)_audio\.deb$`), "terminal", "linux", update.FormatDeb, 1, update.FlavorAudio},
 		{regexp.MustCompile(`^hifihub-agent_` + v + deb), "terminal", "linux", update.FormatDeb, 1, ""},

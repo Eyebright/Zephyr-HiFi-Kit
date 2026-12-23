@@ -7,8 +7,8 @@
 // inside the release job (secret HIFIHUB_RELEASE_ED25519_PRIVATE) or on the
 // maintainer's machine — never on an instance.
 //
-//	go run ./cmd/release-manifest -version 1.11.0 -release-dir release -out site/update/v1 \
-//	    -key /secure/path/zephyr-update-2026a.key -min-supported 1.10.0
+//	go run ./cmd/release-manifest -version 1.11 -release-dir release -out docs/update/v1 \
+//	    -key /secure/path/zephyr-update-2026a.key -min-supported 1.10
 //
 // Digests and sizes are computed from the files themselves, so a manifest can
 // never claim a checksum the published artifact does not have. Re-running the
@@ -32,9 +32,13 @@ import (
 )
 
 const (
-	defaultRepo      = "Eyebright/Zephyr-HiFi-Kit"
-	defaultKeyID     = "zephyr-update-2026a"
-	defaultPagesBase = "https://eyebright.github.io/Zephyr-HiFi-Kit"
+	defaultRepo = "Eyebright/Zephyr-HiFi-Kit"
+	defaultKeyID = "zephyr-update-2026a"
+	// The website is GitHub Pages over the repository's docs/ tree, so publishing
+	// a channel means committing docs/update/v1/ — no separate pages branch and no
+	// Pages source change that would take the site down.
+	defaultPagesBase = "https://zephyr.hk"
+	defaultOut       = "docs/update/v1"
 	defaultNative    = "amd64"
 )
 
@@ -66,11 +70,11 @@ func main() {
 	flag.StringVar(&o.version, "version", "", "server version being published (required)")
 	flag.StringVar(&o.channel, "channel", update.ChannelStable, "channel name to write")
 	flag.StringVar(&o.releaseDir, "release-dir", "release", "directory holding the built assets")
-	flag.StringVar(&o.out, "out", "site/update/v1", "directory that maps to update/v1/ on the pages site")
+	flag.StringVar(&o.out, "out", defaultOut, "directory that maps to update/v1/ on the published site")
 	flag.StringVar(&o.repo, "repo", defaultRepo, "owner/name of the GitHub project holding the releases")
 	flag.StringVar(&o.downloadBase, "download-base", "", "override the release download base URL")
 	mirrorList := flag.String("mirror", "", "comma-separated mirror base URLs; each yields <base>/<file>")
-	flag.StringVar(&o.pagesBase, "pages-base", defaultPagesBase, "public base of the pages site hosting the manifests")
+	flag.StringVar(&o.pagesBase, "pages-base", defaultPagesBase, "public base of the site hosting the manifests")
 	flag.StringVar(&o.keyPath, "key", "", "file holding the hex Ed25519 seed (or set HIFIHUB_RELEASE_ED25519_PRIVATE)")
 	flag.StringVar(&o.keyID, "key-id", defaultKeyID, "key id recorded in the manifest and sidecar")
 	flag.StringVar(&o.native, "native", defaultNative, "arch assumed for an asset filename without one")
@@ -83,11 +87,19 @@ func main() {
 	flag.Int64Var(&o.sequence, "sequence", 0, "explicit sequence; must exceed the published one")
 	stdout := flag.Bool("stdout", false, "print the documents instead of writing them")
 	verify := flag.Bool("verify", false, "check the published documents against the compiled-in trust root and exit")
+	pubkey := flag.String("pubkey", "", "print the public key for this key file and exit")
 	flag.Parse()
 
 	o.mirrors = splitList(*mirrorList)
 	o.stdout = *stdout
 	o.now = time.Now()
+	if *pubkey != "" {
+		if err := showPublicKey(*pubkey, o.keyID); err != nil {
+			fmt.Fprintln(os.Stderr, "release-manifest:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if *verify {
 		if err := verifyPublished(o); err != nil {
 			fmt.Fprintln(os.Stderr, "release-manifest:", err)
@@ -455,6 +467,29 @@ func terminalKey(t update.TerminalRelease) string {
 		strings.ToLower(strings.TrimSpace(t.Arch)) + "/" +
 		strings.ToLower(strings.TrimSpace(t.Flavor)) + "/" +
 		strings.ToLower(strings.TrimSpace(t.Format)) + "@" + t.Version
+}
+
+// showPublicKey prints only the public half of a key file. The release job and
+// any maintainer can then answer the question that otherwise costs a wasted
+// publication — "is this the key the shipped binaries trust?" — without ever
+// echoing private material into a log.
+func showPublicKey(path, keyID string) error {
+	priv, err := loadPrivateKey(path)
+	if err != nil {
+		return err
+	}
+	pub := priv.Public().(ed25519.PublicKey)
+	root, err := update.EmbeddedTrustRoot()
+	if err != nil {
+		return err
+	}
+	if root.Has(pub) {
+		fmt.Printf("%s %s：内置信任根已包含该公钥，签出的清单可被默认安装验签通过\n",
+			keyID, update.PublicKeyBase64(pub))
+		return nil
+	}
+	return fmt.Errorf("公钥 %s %s 不在内置信任根内：签出的清单会被所有默认实例拒绝，先把公钥加进 internal/update/trust.go",
+		keyID, update.PublicKeyBase64(pub))
 }
 
 func loadPrivateKey(path string) (ed25519.PrivateKey, error) {

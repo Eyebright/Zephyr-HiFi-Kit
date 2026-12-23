@@ -321,6 +321,40 @@ func TestTrustRootVerifiesOnlyItsOwnKeys(t *testing.T) {
 	}
 }
 
+// TestTrustRootHasAnswersBeforeSigning is the publisher-side gate: Has lets the
+// release tool say, before a channel is signed, whether the key it was handed is
+// one any shipped instance trusts. The compiled-in production key must report
+// true here, otherwise the gate would reject its own releases.
+func TestTrustRootHasAnswersBeforeSigning(t *testing.T) {
+	priv, root := testKey(t, "test-2026a")
+	other, _ := testKey(t, "other-2026b")
+	if !root.Has(pubOf(priv)) {
+		t.Fatal("the root's own public key was not recognised")
+	}
+	if root.Has(pubOf(other)) {
+		t.Fatal("an untrusted key reported as trusted")
+	}
+	if root.Has(nil) || root.Has(ed25519.PublicKey(make([]byte, 8))) {
+		t.Fatal("malformed key accepted by Has")
+	}
+	var nilRoot *TrustRoot
+	if nilRoot.Has(pubOf(priv)) {
+		t.Fatal("a nil root trusts nothing")
+	}
+	embedded, err := EmbeddedTrustRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if embedded.Empty() {
+		t.Fatal("the shipped build has no release key, so no published channel can verify")
+	}
+	for _, id := range embedded.IDs() {
+		if !strings.HasPrefix(id, "zephyr-update-") {
+			t.Errorf("unexpected built-in key id %q", id)
+		}
+	}
+}
+
 func mustSign(t *testing.T, payload []byte, priv ed25519.PrivateKey, id string) []byte {
 	t.Helper()
 	sig, err := SignManifest(payload, priv, id)

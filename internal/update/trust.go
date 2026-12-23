@@ -116,6 +116,24 @@ func (t *TrustRoot) IDs() []string {
 // word for it.
 func (t *TrustRoot) Empty() bool { return len(t.keys) == 0 }
 
+// Has reports whether the root already trusts this public key. The publishing
+// tool uses it to answer, before a release is signed, whether the key it was
+// handed is one that shipped in any instance — an untrusted key produces a
+// document every server rejects, and the failure only surfaces as a fleet stuck
+// on the previous version.
+func (t *TrustRoot) Has(pub ed25519.PublicKey) bool {
+	if t == nil || len(pub) != ed25519.PublicKeySize {
+		return false
+	}
+	want := PublicKeyBase64(pub)
+	for _, k := range t.keys {
+		if PublicKeyBase64(k) == want {
+			return true
+		}
+	}
+	return false
+}
+
 func decodeKey(s string) (ed25519.PublicKey, error) {
 	s = strings.TrimSpace(strings.Trim(s, "\""))
 	if s == "" {

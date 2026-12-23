@@ -797,7 +797,7 @@ docker run -d --name zephyr-hifi-kit \
 | 环境变量 | 默认 | 说明 |
 |---|---|---|
 | `HIFIHUB_UPDATE_CHANNEL` | `stable` | 频道名；`beta`/`canary` 需该频道已发布清单 |
-| `HIFIHUB_UPDATE_MANIFEST` | 官方 Pages 地址 | 直接指定 `.json` 清单 URL，内网镜像改这一项 |
+| `HIFIHUB_UPDATE_MANIFEST` | `https://zephyr.hk/update/v1/<channel>.json` | 直接指定 `.json` 清单 URL，内网镜像改这一项 |
 | `HIFIHUB_UPDATE_FEED` | 官方 Releases | 旧版回退源；指向 `.json` 时按清单处理，指向非 `.json` 时只用旧逻辑 |
 | `HIFIHUB_RELEASE_KEYS` | 空 | 追加公钥文件（每行 `key_id base64`，或 JSON 映射）；只能新增 id，不能覆盖内置密钥 |
 | `HIFIHUB_ARTIFACT_HOSTS` | 空 | 追加允许下载制品的域名 |
@@ -806,16 +806,16 @@ docker run -d --name zephyr-hifi-kit \
 
 ```sh
 # 1) 清单与签名（保持 update/v1/ 目录结构）
-wget -r -np -nH --cut-dirs=1 -R 'index.html*' https://eyebright.github.io/Zephyr-HiFi-Kit/update/v1/
+wget -r -np -nH --cut-dirs=1 -R 'index.html*' https://zephyr.hk/update/v1/
 # 2) 制品与校验和
-gh release download v1.11.0 --dir /srv/mirror/hifihub/update/v1
+gh release download v1.11 --dir /srv/mirror/hifihub/update/v1
 ```
 
 实例侧只需 `HIFIHUB_UPDATE_MANIFEST=https://mirror.internal/update/v1/stable.json`。清单里的下载 URL 是原发布站的绝对地址，`.sig` 只证明文档内容未被改动、不限制下载位置；制品与清单同域时下载域名校验自动通过，把制品另放一处才需要 `HIFIHUB_ARTIFACT_HOSTS` 补上那个域名。想让终端走内网带宽，把 `.deb`/`.tar.gz` 同时放进服务端 `/dl/` 分发集：命中且校验通过的本地包会优先于清单 URL。
 
-**旧版本服务端读不到新清单。** 1.09 及更早的实例不认识清单格式，仍按旧 Releases 逻辑工作，升级它们只有一条路：按 §9.2 手动安装一次。清单的 `min_from` 也会把低于门槛的实例从「立即应用」改为「需手动升级」，自动跟随不会跳级。
+**旧版本服务端读不到新清单。** 1.09 及更早的实例不认识清单格式，仍按旧 Releases 逻辑工作，升级它们只有一条路：按 §9.2 手动安装一次。清单的 `min_from` 也会把低于门槛的实例从「立即应用」改为「需手动升级」，自动跟随不会跳级。`min_from`、`min_supported` 与终端的 `min_server`/`max_server` 一律写成本项目实际发布的形式（`1.10`，不是 `1.10.0`）：比较把缺省的末段当作更小值，写成 `1.10.0` 会让所有 `1.10` 实例误判为低于门槛而停掉自动升级。
 
-**发布侧。** 私钥是 `cmd/release-keygen` 生成的 32 字节种子，存放在仓库 secret `HIFIHUB_RELEASE_ED25519_PRIVATE`；`.github/workflows/release-manifest.yml` 在 Release 发布后用 `cmd/release-manifest` 生成 `<channel>.json(.sig)` 与 `index.json`，推送 `gh-pages` 分支，推送前还会用二进制内置的公钥回读校验一次。轮换密钥时先在一版服务端里同时内置新旧两个公钥，再切换签名私钥，重叠期内网实例用 `HIFIHUB_RELEASE_KEYS` 追加新公钥。
+**发布侧。** 私钥是 `cmd/release-keygen` 生成的 32 字节种子，存放在仓库 secret `HIFIHUB_RELEASE_ED25519_PRIVATE`；`.github/workflows/release-manifest.yml` 在 Release 发布后用 `cmd/release-manifest` 生成 `<channel>.json(.sig)` 与 `index.json`，提交到默认分支的 `docs/update/v1/`——站点本身就是 Pages 发布 `docs/` 树（见 `docs/CNAME`），因此不另开 pages 分支，推送前还会用二进制内置的公钥回读校验一次（`-verify`）。签名前可用 `-pubkey <私钥文件>` 只打印公钥，确认它与内置信任根一致；轮换密钥时先在一版服务端里同时内置新旧两个公钥，再切换签名私钥，重叠期内网实例用 `HIFIHUB_RELEASE_KEYS` 追加新公钥。
 
 ### 9.5 卸载
 

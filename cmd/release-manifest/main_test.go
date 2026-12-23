@@ -56,6 +56,7 @@ func TestScanReleaseMapsPublishedNames(t *testing.T) {
 		"Zephyr-HiFi-Kit-server-1.11.0-audio-amd64.tar.gz": "host-installer",
 		"Zephyr-HiFi-Kit-terminal-1.11.0-linux-amd64.deb":  "deb",
 		"Zephyr-HiFi-Kit-terminal-1.11.0-linux.tar.gz":     "tar",
+		"Zephyr-HiFi-Kit-terminal-1.11.0-audio-arm64.tar.gz": "audio-tar",
 		"hifihub-agent_1.11.0_armhf_audio.deb":             "audio-deb",
 		"hifihub-agent_1.10.0_amd64.deb":                   "old",
 		"SHA256SUMS":                                       "sums",
@@ -79,8 +80,8 @@ func TestScanReleaseMapsPublishedNames(t *testing.T) {
 			t.Errorf("%s should not be published", absent)
 		}
 	}
-	if len(entries) != 6 {
-		t.Fatalf("entries=%d want 6: %v", len(entries), names(entries))
+	if len(entries) != 7 {
+		t.Fatalf("entries=%d want 7: %v", len(entries), names(entries))
 	}
 	cases := []struct{ name, kind, goos, arch, format, flavor string }{
 		{"Zephyr-HiFi-Kit-server-1.11.0.tar.gz", "server", "linux", "amd64", "tar.gz", ""},
@@ -88,6 +89,7 @@ func TestScanReleaseMapsPublishedNames(t *testing.T) {
 		{"Zephyr-HiFi-Kit-server-1.11.0-windows-amd64.zip", "server", "windows", "amd64", "zip", ""},
 		{"Zephyr-HiFi-Kit-terminal-1.11.0-linux-amd64.deb", "terminal", "linux", "amd64", "deb", ""},
 		{"Zephyr-HiFi-Kit-terminal-1.11.0-linux.tar.gz", "terminal", "linux", "amd64", "tar.gz", ""},
+		{"Zephyr-HiFi-Kit-terminal-1.11.0-audio-arm64.tar.gz", "terminal", "linux", "arm64", "tar.gz", "audio"},
 		{"hifihub-agent_1.11.0_armhf_audio.deb", "terminal", "linux", "armhf", "deb", "audio"},
 	}
 	for _, c := range cases {
@@ -393,6 +395,31 @@ func TestSignedDocumentsPassServerVerification(t *testing.T) {
 	}
 }
 
+// TestShowPublicKeyRefusesAnUnshippedKey covers the publisher's pre-flight
+// answer: signing with a key that no built binary trusts produces a document the
+// whole fleet rejects, so -pubkey must say so before a release is published.
+func TestShowPublicKeyRefusesAnUnshippedKey(t *testing.T) {
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "release.key")
+	if err := os.WriteFile(path, []byte(hex.EncodeToString(priv.Seed())), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err = showPublicKey(path, "zephyr-update-test")
+	if err == nil {
+		t.Fatal("a key that is not compiled in was reported as trusted")
+	}
+	if !strings.Contains(err.Error(), "不在内置信任根内") {
+		t.Fatalf("expected the trust-root refusal, got %v", err)
+	}
+	// The same command must not invent an answer for a key it cannot read.
+	if err := showPublicKey(filepath.Join(t.TempDir(), "missing"), "zephyr-update-test"); err == nil {
+		t.Fatal("missing key file reported as success")
+	}
+}
+
 func TestLoadPrivateKeyRejectsBadMaterial(t *testing.T) {
 	dir := t.TempDir()
 	for _, body := range []string{"", "zz", hex.EncodeToString(make([]byte, 16))} {
@@ -483,7 +510,7 @@ func TestWriteChannelAndIndex(t *testing.T) {
 	if len(idx.Channels) != 1 || idx.Channels[0].Channel != "stable" || idx.Channels[0].Recommended != "1.11.0" {
 		t.Fatalf("index=%+v", idx.Channels)
 	}
-	if idx.Channels[0].URL != "https://eyebright.github.io/Zephyr-HiFi-Kit/update/v1/stable.json" {
+	if idx.Channels[0].URL != "https://zephyr.hk/update/v1/stable.json" {
 		t.Fatalf("index url=%s", idx.Channels[0].URL)
 	}
 }
