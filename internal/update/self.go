@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"hifihub/server/internal/domain"
@@ -113,6 +114,14 @@ func (s *Service) Apply(ctx context.Context) (domain.ServerUpdateState, error) {
 		}
 	}
 	if exe != "" {
+		// A hardened unit (ProtectSystem=strict, root-owned /usr/bin) cannot
+		// write beside its own executable at all, so asking for the swap first
+		// only produces a doomed EROFS. Probe instead: when the directory is
+		// read-only to this account, hand the verified bundle to the root-side
+		// helper and let it do the swap and the restart.
+		if err := canReplace(exe); err != nil {
+			return s.handoffToRoot(fail, binSrc, exe, tarPath, ver)
+		}
 		if err := swapBinary(binSrc, exe); err != nil {
 			return fail(fmt.Errorf("置换二进制失败：%w", err))
 		}
@@ -188,4 +197,128 @@ func copyTree(src, dst string) error {
 		}
 	}
 	return nil
+}
+
+// canReplace reports whether a copy-then-rename swap of dst is possible for
+// this process: the probe creates a sibling file, which is exactly what
+// swapBinary needs to do. EROFS/EACCES under ProtectSystem=strict, and a
+// root-owned /usr/bin, both show up here.
+func canReplace(dst string) error {
+	probe := dst + ".wtest"
+	f, err := os.OpenFile(probe, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	_ = f.Close()
+	_ = os.Remove(probe)
+	return nil
+}
+
+// Handoff markers between the sandboxed server and the root-side helper. The
+// names, the field keys and the parsing below are shared verbatim with
+// packaging/server/hifihub-apply-update; self_hardened_test.go pins them.
+const (
+	pendingMarker  = "pending.upgrade"
+	appliedMarker  = "apply.result"
+	rejectedMarker = "pending.upgrade.rejected"
+)
+
+// handoffToRoot records the staged bundle for the root helper, then waits a
+// short while for it to answer. Success means the helper took the swap over;
+// the restart is its job, not ours, so opt.Restart is deliberately not called.
+func (s *Service) handoffToRoot(
+	fail func(error) (domain.ServerUpdateState, error),
+	binSrc, exe, tarPath, ver string,
+) (domain.ServerUpdateState, error) {
+	handoff := func() (domain.ServerUpdateState, error) {
+		return fail(fmt.Errorf(
+			"置换二进制失败：运行中的二进制 %s 所在目录对本账户只读（加固安装的 ProtectSystem=strict），"+
+				"且未安装 root 置换助手 %s。请以 root 安装 packaging/server/hifihub-apply-update "+
+				"（install.sh 会一并启用 hifihub-apply-update.path），或手工执行："+
+				"install -m 0755 -o root -g root %s %s && systemctl restart hifihub-server.service",
+			exe, s.opt.HelperUnit, binSrc, exe))
+	}
+	if s.opt.HelperUnit == "" {
+		return handoff()
+	}
+	if _, err := os.Stat(s.opt.HelperUnit); err != nil {
+		return handoff()
+	}
+	stage := s.opt.StageDir
+	// PrivateTmp=true gives the service a private /tmp, so a staged bundle under
+	// it is invisible to the root helper. The default HIFIHUB_UPDATE_STAGE_DIR
+	// lives under the data dir for exactly this reason.
+	if clean := filepath.Clean(stage); clean == "/tmp" || strings.HasPrefix(clean, "/tmp/") || strings.HasPrefix(clean, "/var/tmp/") {
+		return fail(fmt.Errorf(
+			"置换二进制失败：%s 所在目录对本账户只读，而暂存目录 %s 位于私有 /tmp，root 置换助手看不到它。"+
+				"请把 HIFIHUB_UPDATE_STAGE_DIR 改到数据目录下（例如 <DataDir>/update）后重试", exe, stage))
+	}
+	pending := filepath.Join(stage, pendingMarker)
+	applied := filepath.Join(stage, appliedMarker)
+	rejected := filepath.Join(stage, rejectedMarker)
+	for _, stale := range []string{applied, rejected, pending} {
+		if err := os.Remove(stale); err != nil && !os.IsNotExist(err) {
+			return fail(err)
+		}
+	}
+	tarSum, err := fileSHA256(tarPath)
+	if err != nil {
+		return fail(err)
+	}
+	binSum, err := fileSHA256(binSrc)
+	if err != nil {
+		return fail(err)
+	}
+	buf := &strings.Builder{}
+	fmt.Fprintf(buf, "version=%s\narch=%s\ntarball=%s\ntar_sha256=%s\nbinary=%s\nbin_sha256=%s\nexe=%s\n",
+		ver, s.opt.GOARCH, tarPath, tarSum,
+		"server/hifihub-server-linux-"+s.opt.GOARCH, binSum, exe)
+	if err := os.WriteFile(pending+".writing", []byte(buf.String()), 0o644); err != nil {
+		return fail(err)
+	}
+	// Rename publishes the request atomically: the path unit fires on creation,
+	// and the helper must never read a half-written request.
+	if err := os.Rename(pending+".writing", pending); err != nil {
+		return fail(err)
+	}
+
+	waited := time.After(s.opt.HandoffWait)
+	tick := time.NewTicker(50 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		if reason, err := os.ReadFile(rejected); err == nil {
+			_ = os.Remove(rejected)
+			_ = os.Remove(pending)
+			return fail(fmt.Errorf("root 置换助手拒绝本次更新：%s", strings.TrimSpace(string(reason))))
+		}
+		if _, err := os.Stat(applied); err == nil {
+			s.mu.Lock()
+			s.state.StagedAt = time.Now().Unix()
+			s.state.RestartReq = true
+			s.state.LastError = ""
+			s.state.State = "restarting"
+			s.state.Detail = fmt.Sprintf("root 助手已置换 %s，正在由它重启服务", ver)
+			s.persistState()
+			cur := s.state
+			s.mu.Unlock()
+			return cur, nil
+		}
+		select {
+		case <-waited:
+			s.mu.Lock()
+			s.state.StagedAt = time.Now().Unix()
+			s.state.RestartReq = true
+			s.state.LastError = ""
+			s.state.State = "staged"
+			s.state.Detail = fmt.Sprintf(
+				"已暂存 %s 并写入 %s，root 助手在 %s 内未响应；请确认 hifihub-apply-update.path 已启用，"+
+					"或手动执行 systemctl start hifihub-apply-update.path 立即置换",
+				ver, pending, s.opt.HandoffWait)
+			s.persistState()
+			cur := s.state
+			s.mu.Unlock()
+			return cur, nil
+		case <-tick.C:
+		}
+	}
 }

@@ -27,6 +27,10 @@ import (
 // ErrBusy reports that the play gate / in-flight jobs block a self-upgrade.
 var ErrBusy = errors.New("FR-3.10：仍有终端在播放或存在未完成任务，暂缓服务端自升级")
 
+// defaultHelperUnit is where packaging/server/install.sh leaves the systemd path
+// unit that runs the root-side swap for a hardened install.
+const defaultHelperUnit = "/etc/systemd/system/hifihub-apply-update.path"
+
 // Options configures the update service. Restart and Executable are injectable
 // so tests exercise the whole apply pipeline without touching the host.
 type Options struct {
@@ -44,11 +48,28 @@ type Options struct {
 	GOARCH       string
 	Executable   string
 	Restart      func() error
+	// HelperUnit is the root-side systemd path unit that swaps the binary for a
+	// hardened (ProtectSystem=strict) install. Only meaningful on Linux; empty
+	// disables the handoff and a read-only target stays a plain failure.
+	HelperUnit string
+	// HandoffWait bounds how long Apply waits for the helper to take the staged
+	// bundle before reporting the request as pending.
+	HandoffWait time.Duration
 }
 
 func (o *Options) defaults() {
 	if o.GOARCH == "" {
 		o.GOARCH = runtime.GOARCH
+	}
+	// The root-side swap only exists on a systemd install, and its unit file is
+	// how the sandboxed server learns that a handoff is possible at all: without
+	// it a read-only binary stays the plain, correctly explained failure it was
+	// before the helper shipped.
+	if o.HelperUnit == "" && runtime.GOOS == "linux" {
+		o.HelperUnit = defaultHelperUnit
+	}
+	if o.HandoffWait <= 0 {
+		o.HandoffWait = 15 * time.Second
 	}
 	if o.Interval <= 0 {
 		o.Interval = 10 * time.Minute

@@ -40,8 +40,11 @@ server_files() {
   cp "$ROOT/packaging/server/install.sh" "$ROOT/packaging/server/uninstall.sh" \
     "$ROOT/packaging/server/server.env" "$ROOT/packaging/server/hifihub-server.service" \
     "$ROOT/packaging/server/90-hifihub-server-power.rules" \
+    "$ROOT/packaging/server/hifihub-apply-update" \
+    "$ROOT/packaging/server/hifihub-apply-update.path" \
+    "$ROOT/packaging/server/hifihub-apply-update.service" \
     "$ROOT/packaging/server/tmpfiles-hifihub-usb.conf" "$1/"
-  chmod +x "$1/install.sh" "$1/uninstall.sh"
+  chmod +x "$1/install.sh" "$1/uninstall.sh" "$1/hifihub-apply-update"
   # USB volume discovery chain: install.sh needs the udev rule, the template
   # unit and the per-arch mount helper beside it (udev/music-usb-mount-linux-*.
   # binaries are built by the callers, the rule and unit ship verbatim).

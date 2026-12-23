@@ -1,0 +1,141 @@
+#!/usr/bin/env bash
+# Zephyr HiFi Kit — root-side binary swap for the server's self-update.
+#
+# Why this exists. The server runs as its own unprivileged account with
+# NoNewPrivileges=true and ProtectSystem=strict, and the packaged install puts
+# the executable at /usr/bin/hifihub-server owned by root. Inside that namespace
+# /usr is a read-only mount, so the updater cannot create the sibling file its
+# copy-then-rename swap needs: the honest outcome of trying is
+# "open /usr/bin/hifihub-server.new: read-only file system", and nothing short of
+# weakening the sandbox fixes it. Weakening it is the wrong answer, so instead the
+# sandboxed server stages and verifies the release bundle under the state
+# directory, writes a request file, and systemd (hifihub-apply-update.path,
+# PathExists=) starts this script as root to do the two things only root can do:
+# replace the binary and restart the unit. The service keeps zero write access to
+# /usr and gains no privileges of its own.
+#
+# Trust. The request and the staged bytes are written by an account this script
+# deliberately does not trust, so nothing is taken on faith: the tarball is
+# re-checked against the published release SHA256SUMS over HTTPS, the bundle's own
+# checksum gate is re-run as root, and only then is the binary installed. A missing
+# curl, an unreachable feed, a mismatch or an unparseable request is a rejection —
+# the old binary keeps running and the reason is handed back to the console.
+#
+# Markers, under $HIFIHUB_DATA_DIR/update (names pinned by
+# internal/update/self_hardened_test.go):
+#   pending.upgrade             the server's request (key=value, see parse below)
+#   apply.result               "ok <version>" once the swap landed
+#   pending.upgrade.rejected   single-line reason; the request is consumed
+#
+# Rollback: the outgoing binary is kept beside it as hifihub-server.prev, so
+#   mv -f /usr/bin/hifihub-server.prev /usr/bin/hifihub-server
+#   systemctl restart hifihub-server.service
+# returns to the previous version. Removing this script and its two units (or
+# uninstall.sh) removes the whole path; the server then reports the read-only
+# install instead of failing cryptically.
+
+set -u -o pipefail
+
+DATA_DIR="${HIFIHUB_DATA_DIR:-/var/lib/zephyr-music-server}"
+UPDATE_DIR="$DATA_DIR/update"
+BIN_PATH="${HIFIHUB_UPDATE_BIN:-/usr/bin/hifihub-server}"
+UNIT="${HIFIHUB_UPDATE_UNIT:-hifihub-server.service}"
+FEED="${HIFIHUB_UPDATE_FEED:-https://github.com/Eyebright/Zephyr-HiFi-Kit}"
+PENDING="$UPDATE_DIR/pending.upgrade"
+APPLIED="$UPDATE_DIR/apply.result"
+REJECTED="$UPDATE_DIR/pending.upgrade.rejected"
+
+log() { echo "hifihub-apply-update: $*"; }
+
+# Nothing to do on a normal service start: no request, no work, exit quietly.
+[ -f "$PENDING" ] || exit 0
+
+# One swap at a time, and never block the trigger: a second concurrent start just
+# leaves the pending request for the running instance to finish.
+exec 9>"$UPDATE_DIR/.apply.lock" || exit 0
+flock -n 9 || { log "另一个实例正在处理，保留请求"; exit 0; }
+
+reject() {
+	log "拒绝置换：$*"
+	printf '%s\n' "$*" >"$REJECTED.tmp" && mv -f "$REJECTED.tmp" "$REJECTED"
+	rm -f "$PENDING"
+	exit 0
+}
+
+version=""; arch=""; tarball=""; tar_sha=""; binary=""; bin_sha=""; exe=""
+while IFS='=' read -r key val; do
+	case "$key" in
+		version) version="$val" ;;
+		arch) arch="$val" ;;
+		tarball) tarball="$val" ;;
+		tar_sha256) tar_sha="$val" ;;
+		binary) binary="$val" ;;
+		bin_sha256) bin_sha="$val" ;;
+		exe) exe="$val" ;;
+		*) ;;
+	esac
+done <"$PENDING"
+
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || reject "版本号 $version 不合法"
+[[ "$arch" == "amd64" || "$arch" == "arm64" ]] || reject "架构 $arch 不受支持"
+[[ "$tar_sha" =~ ^[0-9a-f]{64}$ && "$bin_sha" =~ ^[0-9a-f]{64}$ ]] || reject "请求里的校验和格式不对"
+tar_name="Zephyr-HiFi-Kit-server-$version.tar.gz"
+bundle_root="Zephyr-HiFi-Kit-server-$version"
+[[ "$binary" == "server/hifihub-server-linux-$arch" ]] || reject "请求里的二进制路径 $binary 不符合约定"
+[[ "$exe" == "$BIN_PATH" ]] || reject "请求的目标 $exe 与本机安装路径 $BIN_PATH 不一致"
+# The staged bundle must be inside the state directory: never a path the request
+# maker picks for us.
+case "$tarball" in
+	"$UPDATE_DIR"/*"$tar_name") ;;
+	*) reject "暂存路径 $tarball 不在 $UPDATE_DIR 下或文件名不符" ;;
+esac
+[ -f "$tarball" ] || reject "找不到暂存的 $tarball"
+
+command -v curl >/dev/null 2>&1 || reject "本机没有 curl，无法向更新源核对发布资产校验表"
+command -v sha256sum >/dev/null 2>&1 || reject "本机没有 sha256sum，无法校验发布资产"
+
+work="$(mktemp -d /var/tmp/hifihub-apply.XXXXXX)" || reject "无法创建 root 私有工作目录"
+chmod 700 "$work"
+trap 'rm -rf "$work"' EXIT
+
+# 1. The staged tarball must match the published release asset byte for byte.
+if ! curl -fsSL --max-time 120 -o "$work/SHA256SUMS" \
+	"$FEED/releases/download/v$version/SHA256SUMS"; then
+	reject "无法从更新源获取 v$version 的资产校验表（$FEED）"
+fi
+want="$(awk -v n="$tar_name" '$2==n {print $1}' "$work/SHA256SUMS" | head -n1)"
+[ -n "$want" ] || reject "更新源的校验表里没有 $tar_name"
+have="$(sha256sum "$tarball" | cut -d' ' -f1)"
+[ "$have" = "$want" ] || reject "$tar_name 与更新源不一致：$have != $want"
+
+# 2. Extract as root and re-run the bundle's own gate over every file in it.
+mkdir -p "$work/x"
+tar -xzf "$tarball" -C "$work/x" || reject "解压 $tar_name 失败"
+inner="$work/x/$bundle_root"
+[ -f "$inner/SHA256SUMS" ] || reject "bundle 内缺少 SHA256SUMS"
+(
+	cd "$inner" || exit 1
+	sha256sum --check --strict SHA256SUMS >/dev/null
+) || reject "bundle 内部校验未通过"
+
+newbin="$inner/$binary"
+[ -f "$newbin" ] || reject "bundle 里没有 $binary"
+newsha="$(sha256sum "$newbin" | cut -d' ' -f1)"
+[ "$newsha" = "$bin_sha" ] || reject "二进制摘要与请求不一致：$newsha != $bin_sha"
+
+# 3. Swap atomically and keep the outgoing binary for a one-line rollback.
+if [ -f "$BIN_PATH" ]; then
+	cp -p "$BIN_PATH" "$BIN_PATH.prev" || reject "备份 $BIN_PATH 失败"
+fi
+cp "$newbin" "$BIN_PATH.new" || reject "写入 $BIN_PATH.new 失败"
+chmod 0755 "$BIN_PATH.new"
+chown root:root "$BIN_PATH.new"
+mv -f "$BIN_PATH.new" "$BIN_PATH" || reject "置换 $BIN_PATH 失败"
+log "已置换 $BIN_PATH 到 $version（sha256 $newsha）"
+
+# 4. Report first, then restart: the waiting console picks the result up and
+# records "正在重启" before the process it is talking to goes away.
+printf 'ok %s\n' "$version" >"$APPLIED.tmp" && mv -f "$APPLIED.tmp" "$APPLIED"
+rm -f "$PENDING"
+systemctl restart "$UNIT" || log "重启 $UNIT 失败，新版本将在下次启动时生效"
+exit 0
