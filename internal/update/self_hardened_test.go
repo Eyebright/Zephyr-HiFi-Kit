@@ -54,24 +54,50 @@ func readOnlyTarget(t *testing.T, dir string) string {
 	return exe
 }
 
+// handoffScratch is the temp root for the hardened suite. t.TempDir() lives under
+// /tmp, and the PrivateTmp guard refuses a stage dir there because a root helper
+// cannot see a sandboxed /tmp — which is the whole point of TestApplyPrivateTmp
+// StageDirIsRejected. So the handoff tests work from a scratch dir beside the
+// package instead (covered by .tmp-*/ in .gitignore).
+func handoffScratch(t *testing.T) string {
+	t.Helper()
+	abs, err := filepath.Abs(filepath.Join(".tmp-hardened", t.Name()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, private := range []string{"/tmp", "/var/tmp"} {
+		if abs == private || strings.HasPrefix(abs, private+"/") {
+			t.Fatalf("scratch dir %s is still inside the private /tmp", abs)
+		}
+	}
+	if err := os.RemoveAll(abs); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(abs, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(filepath.Join(".tmp-hardened", t.Name())) })
+	return abs
+}
+
 func hardenedOptions(t *testing.T, ver, arch string) (Options, string) {
 	t.Helper()
-	tmp := t.TempDir()
+	tmp := handoffScratch(t)
 	unit := filepath.Join(tmp, "hifihub-apply-update.path")
 	if err := os.WriteFile(unit, []byte("[Path]\nPathExists=/var/lib/zephyr-music-server/update/pending.upgrade\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	opt := Options{
-		Current:      "0.3.0",
-		FeedURL:      hardenedFeed(t, ver, arch),
-		SelfEnabled:  true,
-		GOARCH:       arch,
-		DistDir:      filepath.Join(tmp, "dist"),
-		StageDir:     filepath.Join(tmp, "stage"),
-		Executable:   readOnlyTarget(t, filepath.Join(tmp, "bin")),
-		HelperUnit:   unit,
-		HandoffWait:  3 * time.Second,
-		Restart:      func() error { t.Error("root helper owns the restart; opt.Restart must not run"); return nil },
+		Current:     "0.3.0",
+		FeedURL:     hardenedFeed(t, ver, arch),
+		SelfEnabled: true,
+		GOARCH:      arch,
+		DistDir:     filepath.Join(tmp, "dist"),
+		StageDir:    filepath.Join(tmp, "stage"),
+		Executable:  readOnlyTarget(t, filepath.Join(tmp, "bin")),
+		HelperUnit:  unit,
+		HandoffWait: 3 * time.Second,
+		Restart:     func() error { t.Error("root helper owns the restart; opt.Restart must not run"); return nil },
 	}
 	if err := os.MkdirAll(opt.StageDir, 0o755); err != nil {
 		t.Fatal(err)
