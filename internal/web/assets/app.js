@@ -5038,7 +5038,7 @@ async function queueAfter(deviceKey) {
 const ADD_PAGE_SIZE = 200;
 function newAddWindow() { return { items: [], total: 0, loaded: false, busy: false, error: false, q: "", seq: 0 }; }
 const PLY = { deviceKey: "", nodeId: "", dragging: false, volDrag: false, addOpen: false, addTab: "tracks", addBusy: false, addSel: new Set(), addWin: newAddWindow(), addTimer: 0, handoffOpen: false, handoffBusy: false, eqOpen: false, eq: null, eqSaveTimer: 0, eqBusy: false, qRange: { from: 0, to: 0 }, qRowH: 0, qCur: "", qData: null, qRaf: 0, qHtml: "", fx: null };
-// Frequency-response backdrop for the player console, driven by the live
+// Rolling waterfall spectrum for the player console backdrop, driven by the live
 // spectrum of the track the server is streaming. It paints behind the controls
 // in the page palette, caps its frame rate and DPR, pauses with the hidden tab,
 // and leaves one static frame when reduced motion is preferred.
@@ -5056,6 +5056,14 @@ const PLY_FX_TAU_DOWN = 380;
 // Height map gamma, matching the site visualizer's power response: quiet bands
 // settle low and peaks pop.
 const PLY_FX_GAMMA = 1.35;
+// Waterfall strip — the offscreen history buffer the backdrop is painted from.
+// 180 columns at the 250 ms poll pitch is about 45 s of spectrum; the 24 server
+// bands are resampled to 96 rows so the frequency axis interpolates instead of
+// banding, and colour is quantised into a 24 step lookup table so neighbouring
+// columns of similar energy reuse one fillStyle.
+const PLY_FX_STRIP_COLS = 180;
+const PLY_FX_STRIP_ROWS = 96;
+const PLY_FX_LUT = 24;
 function plyFxNeutralBands(count) {
   const n = Math.max(4, Math.floor(Number(count) || PLY_FX_BANDS));
   const out = new Array(n);
@@ -5076,8 +5084,10 @@ function plyFxParseBands(data) {
   }
   return out;
 }
-function plyFxBandAt(fx, f) {
-  const bands = fx.shown;
+// Cosine-interpolated band lookup over a band array at normalised frequency f, so a
+// 24 band spectrum is read the same way wherever it is resampled — strip rows today,
+// anything else that wants a continuous frequency tomorrow.
+function plyFxBandAt(bands, f) {
   const n = bands ? bands.length : 0;
   if (!n) return 0;
   if (n === 1) return bands[0];
@@ -5087,12 +5097,91 @@ function plyFxBandAt(fx, f) {
   const u = (1 - Math.cos(t * Math.PI)) / 2;
   return a + (b - a) * u;
 }
+// One column of the strip: 96 rows, row 0 on top being the high end, so the
+// waterfall reads low-freq-down like the site visualizer. Rows sample the band
+// array continuously (see plyFxBandAt) and take their colour from the palette
+// lookup table; the alpha baked into the table entry is what keeps quiet bands
+// nearly transparent.
+function plyFxColumn(fx, bands) {
+  const strip = fx.strip;
+  if (!strip) return;
+  const ctx = strip.ctx, lut = fx.lut;
+  if (!ctx || !lut || !lut.length) return;
+  const rows = PLY_FX_STRIP_ROWS;
+  const last = PLY_FX_STRIP_COLS - 1;
+  const n = bands ? bands.length : 0;
+  let prev = "";
+  for (let y = 0; y < rows; y++) {
+    const f = (rows - 1 - y) / (rows - 1);
+    let v = n ? plyFxBandAt(bands, f) : 0;
+    v = Math.pow(clamp(v, 0, 1), PLY_FX_GAMMA);
+    const css = lut[Math.min(lut.length - 1, Math.round(v * (lut.length - 1)))];
+    if (css !== prev) { ctx.fillStyle = css; prev = css; }
+    ctx.fillRect(last, y, 1, 1);
+  }
+}
+// Called on every poll: scroll the whole history one column left and write the new
+// sample at the right edge, painted from the eased values so the edge the eye
+// watches glides instead of teleporting. The timestamp lets frames slide the strip
+// sub-pixel rather than jumping a whole column four times a second.
+function plyFxAppendColumn(fx) {
+  const strip = fx.strip;
+  if (!strip) return;
+  try {
+    strip.ctx.drawImage(strip.canvas, -1, 0);
+  } catch (e) { return; }
+  plyFxColumn(fx, fx.shown && fx.shown.length ? fx.shown : fx.target);
+  fx.colAt = fx.lastT || (typeof performance === "object" && performance.now ? performance.now() : 0);
+  strip.idle = false;
+  strip.cleared = false;
+}
+// Leading-edge touch-up. Only the last column ever changes between polls, and
+// only while the eased display values are still chasing the measurement, so a
+// frame costs 96 one-pixel rectangles at most rather than a full strip rebuild.
+function plyFxRepaintHead(fx) {
+  const strip = fx.strip;
+  if (!strip || strip.idle) return;
+  const shown = fx.shown;
+  const target = fx.target;
+  if (!Array.isArray(shown) || !Array.isArray(target) || shown.length !== target.length) return;
+  let same = true;
+  for (let i = 0; i < shown.length; i++) {
+    if (Math.abs(shown[i] - target[i]) > 0.004) { same = false; break; }
+  }
+  if (same) { strip.idle = true; return; }
+  plyFxColumn(fx, shown);
+}
+// Refilling the strip is the one time a frame paints every column: the clear
+// button, a disconnected device and a stale server node must not leave a frozen
+// picture of the last track. `cleared` is separate from `idle` (which only means the
+// leading column has caught up) so returning to neutral is work done once, not on
+// every idle poll.
+function plyFxResetStrip(fx) {
+  const strip = fx.strip;
+  if (!strip || strip.cleared) return;
+  const neutral = plyFxNeutralBands(fx.bandCount || PLY_FX_BANDS);
+  try {
+    strip.ctx.clearRect(0, 0, PLY_FX_STRIP_COLS, PLY_FX_STRIP_ROWS);
+  } catch (e) {}
+  for (let i = 0; i < PLY_FX_STRIP_COLS; i++) {
+    // Rinse, do not overwrite: scrolling between writes is what carries the neutral
+    // column across the whole buffer and pushes the old track out of it.
+    try {
+      strip.ctx.drawImage(strip.canvas, -1, 0);
+    } catch (e) { break; }
+    plyFxColumn(fx, neutral);
+  }
+  fx.colAt = 0;
+  strip.idle = true;
+  strip.cleared = true;
+}
 function plyFxClearSpectrum(fx) {
   if (!fx) return;
   fx.identity = ""; fx.hasData = false; fx.playing = false; fx.paused = false;
   fx.target = null; fx.level = 0; fx.seq = 0;
   fx.targetFrom = null; fx.targetRef = null; fx.targetAt = 0;
   fx.shown = plyFxNeutralBands(fx.bandCount || PLY_FX_BANDS);
+  plyFxResetStrip(fx);
   if (!fx.motion) plyFxDraw(fx, 0);
 }
 function plyFxApplySpectrum(fx, data) {
@@ -5122,10 +5211,14 @@ function plyFxApplySpectrum(fx, data) {
     fx.targetAt = fx.lastT || (typeof performance === "object" && performance.now ? performance.now() : 0);
     fx.targetRef = null;
   }
-  if (!fx.motion) {
-    fx.shown = bands.slice();
-    plyFxDraw(fx, 0);
-  }
+  // Reduced motion skips the chase: the static frame shows the measurement itself.
+  if (!fx.motion) fx.shown = bands.slice();
+  // The sample enters the history exactly once per poll, as the strip's new leading
+  // column, painted from the eased values. Frames never rewrite history — they
+  // re-touch that one column until it has caught up (plyFxRepaintHead), which keeps
+  // the poll cadence and the frame cadence independent of each other.
+  plyFxAppendColumn(fx);
+  if (!fx.motion) plyFxDraw(fx, 0);
 }
 function plyFxMarkIdle(fx, paused) {
   if (!fx) return;
@@ -5165,6 +5258,62 @@ function plyFxPalette(cv) {
     faint: read("--faint") || "#5f6f85"
   };
 }
+function plyFxRgb(color) {
+  const raw = String(color || "").trim();
+  const hex = raw.startsWith("#") ? raw.slice(1) : "";
+  if (/^[0-9a-f]{3}$/i.test(hex) || /^[0-9a-f]{6}$/i.test(hex)) {
+    const full = hex.length === 3 ? hex.replace(/./g, ch => ch + ch) : hex;
+    const n = parseInt(full, 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+  const rgb = raw.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+  if (rgb) return [Number(rgb[1]), Number(rgb[2]), Number(rgb[3])];
+  return [246, 168, 33];
+}
+// Energy-to-colour table for the strip, in the page palette: silence is almost
+// transparent slate, then faint → amber → cyan → magenta as energy climbs. The
+// strip is painted row by row rather than with a gradient, so the scale has to be
+// quantised — 24 steps is finer than the eye separates within a column and far
+// cheaper than a per-pixel lookup.
+function plyFxColorLut(p) {
+  const stops = [
+    [0, plyFxRgb(p.faint), 0.05],
+    [0.35, plyFxRgb(p.amber), 0.3],
+    [0.68, plyFxRgb(p.cyan), 0.6],
+    [1, plyFxRgb(p.magenta), 0.78]
+  ];
+  const lut = new Array(PLY_FX_LUT);
+  for (let i = 0; i < PLY_FX_LUT; i++) {
+    const t = PLY_FX_LUT > 1 ? i / (PLY_FX_LUT - 1) : 0;
+    let s = 0;
+    while (s < stops.length - 2 && t > stops[s + 1][0]) s++;
+    const a = stops[s], b = stops[s + 1];
+    const u = b[0] > a[0] ? clamp((t - a[0]) / (b[0] - a[0]), 0, 1) : 0;
+    const ch = k => Math.round(a[1][k] + (b[1][k] - a[1][k]) * u);
+    const alpha = a[2] + (b[2] - a[2]) * u;
+    lut[i] = `rgba(${ch(0)},${ch(1)},${ch(2)},${alpha.toFixed(3)})`;
+  }
+  return lut;
+}
+// The offscreen history buffer. Nothing about it depends on element size — a
+// column is one poll, a row is one resampled frequency — so it survives resizes
+// and only the compositing scale changes.
+function plyFxStrip() {
+  if (typeof document === "undefined" || typeof document.createElement !== "function") return null;
+  try {
+    const cv = document.createElement("canvas");
+    cv.width = PLY_FX_STRIP_COLS;
+    cv.height = PLY_FX_STRIP_ROWS;
+    const ctx = typeof cv.getContext === "function" ? cv.getContext("2d") : null;
+    if (!ctx) return null;
+    // The buffer stays pixel-exact; the main canvas smooths when it scales it up.
+    try { ctx.imageSmoothingEnabled = false; } catch (e) {}
+    // A fresh buffer is empty rather than neutral: the history grows in from the
+    // right edge, and only a reset (which needs to wash real columns out) paints a
+    // full neutral strip.
+    return { canvas: cv, ctx, idle: false, cleared: false };
+  } catch (e) { return null; }
+}
 function plyFxBuild(fx) {
   const cv = fx.canvas;
   let rect;
@@ -5178,21 +5327,24 @@ function plyFxBuild(fx) {
   if (cv.height !== ph) cv.height = ph;
   fx.w = w; fx.h = h; fx.dpr = dpr;
   const ctx = fx.ctx, p = fx.palette;
-  const line = stops => {
-    const g = ctx.createLinearGradient(0, 0, w, 0);
-    for (const [at, color, alpha] of stops) g.addColorStop(at, plyFxRgba(color, alpha));
-    return g;
-  };
-  fx.strokes = [
-    line([[0, p.amber, 0], [0.3, p.amber, 0.7], [0.62, p.cyan, 0.6], [1, p.cyan, 0]]),
-    line([[0, p.cyan, 0], [0.28, p.cyan, 0.55], [0.66, p.magenta, 0.55], [1, p.magenta, 0]]),
-    line([[0, p.violet, 0], [0.34, p.violet, 0.45], [0.7, p.amber, 0.45], [1, p.amber, 0]])
-  ];
-  const fill = ctx.createLinearGradient(0, 0, 0, h);
-  fill.addColorStop(0, plyFxRgba(p.amber, 0.14));
-  fill.addColorStop(0.55, plyFxRgba(p.cyan, 0.05));
-  fill.addColorStop(1, plyFxRgba(p.amber, 0));
-  fx.fill = fill;
+  fx.lut = plyFxColorLut(p);
+  if (!fx.strip) fx.strip = plyFxStrip();
+  // Two erase gradients, applied with destination-out over the composited strip.
+  // Fading the band as a whole, instead of dimming each column by its age, is what
+  // keeps neighbouring columns continuous — and it costs two fills per frame. The
+  // left edge is where the oldest columns leave the screen, so it dissolves rather
+  // than being cut; top and bottom feather so the band has no hard edge.
+  const fadeX = ctx.createLinearGradient(0, 0, w, 0);
+  fadeX.addColorStop(0, "rgba(0,0,0,0)");
+  fadeX.addColorStop(0.12, "rgba(0,0,0,1)");
+  fadeX.addColorStop(1, "rgba(0,0,0,1)");
+  fx.fadeX = fadeX;
+  const fadeY = ctx.createLinearGradient(0, 0, 0, h);
+  fadeY.addColorStop(0, "rgba(0,0,0,1)");
+  fadeY.addColorStop(0.14, "rgba(0,0,0,0)");
+  fadeY.addColorStop(0.86, "rgba(0,0,0,0)");
+  fadeY.addColorStop(1, "rgba(0,0,0,1)");
+  fx.fadeY = fadeY;
   fx.grid = plyFxRgba(p.faint, 0.16);
   return true;
 }
@@ -5230,52 +5382,37 @@ function plyFxDraw(fx, t) {
   fx.lastT = now;
   ctx.setTransform(fx.dpr, 0, 0, fx.dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
+  const strip = fx.strip;
+  if (strip) {
+    // Keep the leading column in step with the easing; history is never rewritten.
+    plyFxRepaintHead(fx);
+    const top = h * 0.12, bh = h * 0.8;
+    // Sub-pixel scroll: the strip advances a whole column per poll but frames run
+    // far faster, so the composite is offset by the fraction of the poll gap that
+    // has elapsed. Nothing is playing, or motion is off, and the age means nothing
+    // — the history sits still at the edge instead of creeping.
+    const live = fx.motion && fx.playing && fx.hasData;
+    const shift = live ? clamp((now - fx.colAt) / PLY_FX_POLL_MS, 0, 1) : 0;
+    const colW = w / PLY_FX_STRIP_COLS;
+    // Peaks brighten the band the way the main stroke used to carry them, while the
+    // floor stays visible so a quiet track never blanks the console.
+    ctx.globalAlpha = 0.68 + 0.32 * fx.level;
+    ctx.drawImage(strip.canvas, 0, 0, PLY_FX_STRIP_COLS, PLY_FX_STRIP_ROWS,
+      -shift * colW, top, w + shift * colW, bh);
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = "destination-out";
+    ctx.fillStyle = fx.fadeX;
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = fx.fadeY;
+    ctx.fillRect(0, 0, w, h);
+    ctx.globalCompositeOperation = "source-over";
+  }
   ctx.lineWidth = 1;
   ctx.strokeStyle = fx.grid;
   for (let i = 1; i <= 3; i++) {
     const y = Math.round(h * i / 4) + 0.5;
     ctx.beginPath(); ctx.moveTo(w * 0.04, y); ctx.lineTo(w * 0.96, y); ctx.stroke();
   }
-  const step = Math.max(5, w / 140);
-  const scale = Math.min(h * 0.2, 160);
-  const breathe = fx.playing ? 1 + 0.025 * Math.sin(now * 0.0012) * (0.35 + 0.65 * fx.level) : 1;
-  const curve = (baseY, amp, gain, shift) => {
-    const pts = [];
-    for (let x = 0; x <= w; x += step) {
-      const f = x / w;
-      const pos = clamp(f + shift, 0, 1);
-      let v = plyFxBandAt(fx, pos);
-      // Gamma compresses the quiet floor and lets peaks pop (site visualizer
-      // mapping); the slow travelling sine is ambience between samples, never
-      // the motion itself.
-      v = Math.pow(v < 0 ? 0 : v > 1 ? 1 : v, PLY_FX_GAMMA);
-      if (now && fx.playing && fx.motion) v += 0.014 * Math.sin(now * 0.00062 + pos * 12.9);
-      pts.push([x, clamp(baseY - amp * v * gain * breathe, h * 0.08, h * 0.92)]);
-    }
-    return pts;
-  };
-  const main = curve(h * 0.58, scale, 1, 0);
-  ctx.beginPath();
-  ctx.moveTo(main[0][0], h);
-  for (const [x, y] of main) ctx.lineTo(x, y);
-  ctx.lineTo(w, h);
-  ctx.closePath();
-  ctx.fillStyle = fx.fill;
-  ctx.fill();
-  const curves = [
-    main,
-    curve(h * 0.52, scale * 0.94, 0.86, -0.025),
-    curve(h * 0.64, scale * 0.82, 0.78, 0.03)
-  ];
-  for (let i = 0; i < curves.length; i++) {
-    ctx.beginPath();
-    curves[i].forEach(([x, y], idx) => idx ? ctx.lineTo(x, y) : ctx.moveTo(x, y));
-    ctx.lineWidth = i === 0 ? 1.7 : 1.2;
-    ctx.strokeStyle = fx.strokes[i];
-    ctx.globalAlpha = i === 0 ? 0.72 : 0.5 - i * 0.05;
-    ctx.stroke();
-  }
-  ctx.globalAlpha = 1;
 }
 function plyFxResize(fx) {
   if (!plyFxBuild(fx)) return false;
@@ -5293,6 +5430,8 @@ function plyFxPlay(fx) {
   fx.raf = requestAnimationFrame(fx.frame);
 }
 function plyFxStop() {
+  // No canvas release needed: the strip is an unattached element and both contexts
+  // die with PLY.fx, which drops the whole graph for the collector.
   stopPoll("ply:fx");
   const fx = PLY.fx;
   if (!fx) return;
@@ -5316,7 +5455,7 @@ function plyFxStart(target) {
   if (!ctx) return null;
   const fx = {
     canvas: cv, ctx, raf: 0, last: 0, w: 0, h: 0, dpr: 1,
-    palette: plyFxPalette(cv), strokes: [], fill: null, grid: "",
+    palette: plyFxPalette(cv), lut: [], fadeX: null, fadeY: null, strip: null, colAt: 0, grid: "",
     resizeObs: null, onResize: null, mq: null, onMotion: null, motion: true,
     bandCount: PLY_FX_BANDS, identity: "", hasData: false, playing: false, paused: false,
     level: 0, seq: 0, target: null, shown: plyFxNeutralBands(PLY_FX_BANDS), lastT: 0,

@@ -274,9 +274,13 @@ function harness(t) {
   return h;
 }
 
+// The backdrop is a rolling waterfall, so the fake needs two canvases that can be
+// told apart: the element under test (composited once per frame) and the offscreen
+// history strip (written once per poll). Each canvas keeps its own op log while
+// window.__fx.ops stays the combined log the frame-count assertions read.
 function installFakeFx(h) {
   h.run(`
-    window.__fx = { ops: [], rafs: [], cancels: 0, listeners: [], reduced: false };
+    window.__fx = { ops: [], rafs: [], cancels: 0, listeners: [], reduced: false, canvases: [] };
     window.devicePixelRatio = 1;
     window.requestAnimationFrame = fn => { window.__fx.rafs.push(fn); return window.__fx.rafs.length; };
     window.cancelAnimationFrame = () => { window.__fx.cancels++; };
@@ -290,20 +294,105 @@ function installFakeFx(h) {
       "--amber": "#ffaa00", "--cyan": "#00ccdd", "--magenta": "#ee44aa", "--violet": "#8877ee", "--faint": "#667788"
     })[name] || "" });
     window.ResizeObserver = class { constructor(fn) { this.fn = fn; } observe() {} disconnect() {} };
-    window.__fxCanvas = () => ({
-      width: 0, height: 0, isConnected: true,
-      getBoundingClientRect: () => ({ width: 640, height: 400 }),
-      getContext: () => new Proxy({}, {
-        get(target, key) {
-          if (key === "createLinearGradient") return () => ({ addColorStop: (at, color) => window.__fx.ops.push(["stop", at, color]) });
-          if (["setTransform", "clearRect", "beginPath", "moveTo", "lineTo", "stroke", "fill", "closePath"].includes(key)) {
-            return (...args) => window.__fx.ops.push([key, ...args]);
-          }
-          return target[key];
-        },
-        set(target, key) { window.__fx.ops.push(["set", key]); return true; }
-      })
-    });
+    window.__fxMakeCanvas = main => {
+      var rec = { ops: [], main: main, canvas: null };
+      var log = entry => { rec.ops.push(entry); window.__fx.ops.push(entry); };
+      var cv = {
+        width: 0, height: 0, isConnected: true,
+        getBoundingClientRect: () => ({ width: 640, height: 400 }),
+        getContext: () => new Proxy({}, {
+          get(target, key) {
+            if (key === "createLinearGradient") return () => ({ addColorStop: (at, color) => log(["stop", at, color]) });
+            // Nine-argument draws are the element compositing the strip; the two
+            // offset arguments are what the sub-pixel scroll is measured on. A
+            // three-argument draw is the strip scrolling itself one column left.
+            if (key === "drawImage") return (...a) => a.length >= 9
+              ? log(["drawImage", a[5], a[6], a[7], a[8]])
+              : log(["drawImage", a[1], a[2], null, null]);
+            if (["setTransform", "clearRect", "beginPath", "moveTo", "lineTo", "stroke", "fill",
+                 "closePath", "fillRect", "save", "restore"].includes(key)) {
+              return (...args) => log([key, ...args]);
+            }
+            return target[key];
+          },
+          set(target, key, value) { log(["set", key, String(value)]); return true; }
+        })
+      };
+      rec.canvas = cv;
+      window.__fx.canvases.push(rec);
+      return cv;
+    };
+    window.__fxCanvas = () => window.__fxMakeCanvas(true);
+    window.__fxMain = () => window.__fx.canvases.find(c => c.main) || null;
+    window.__fxStripRec = () => window.__fx.canvases.find(c => !c.main) || null;
+    window.__fxStripColumns = () => {
+      var s = window.__fxStripRec();
+      if (!s) return 0;
+      return Math.round(s.ops.filter(o => o[0] === "fillRect").length / Math.max(1, s.canvas.height));
+    };
+    window.__fxStripScrolls = () => {
+      var s = window.__fxStripRec();
+      return s ? s.ops.filter(o => o[0] === "drawImage").length : 0;
+    };
+    // The strip is written at its leading column only: history is scrolled, never
+    // redrawn. A write anywhere else means a frame is repainting the past.
+    window.__fxHeadOnly = () => {
+      var s = window.__fxStripRec();
+      if (!s) return true;
+      return s.ops.every(o => o[0] !== "fillRect" || o[1] === s.canvas.width - 1);
+    };
+    // The strip's leading column read back as painted colours, top row first.
+    window.__fxHead = () => {
+      var s = window.__fxStripRec();
+      if (!s) return [];
+      var last = s.canvas.width - 1, style = "", out = [];
+      for (var i = 0; i < s.ops.length; i++) {
+        var o = s.ops[i];
+        if (o[0] === "set" && o[1] === "fillStyle") style = o[2];
+        else if (o[0] === "fillRect" && o[1] === last) out.push([o[2], style]);
+      }
+      return out.slice(-Math.max(1, s.canvas.height));
+    };
+    // Hot row of the leading column on the palette scale. Rows run high frequency at
+    // the top, so a bass-heavy track peaks near the last row.
+    window.__fxHeadPeak = () => {
+      var lut = (PLY.fx && PLY.fx.lut) || [], head = window.__fxHead();
+      if (!lut.length || head.length < 2) return null;
+      var best = -1, row = -1;
+      for (var i = 0; i < head.length; i++) {
+        var idx = lut.indexOf(head[i][1]);
+        if (idx > best) { best = idx; row = i; }
+      }
+      return best < 0 ? null : { row: row, steps: best + 1, rows: head.length };
+    };
+    // What the leading column must look like for a band array. This restates the
+    // strip's own mapping — row order, gamma, quantisation — so changing any of the
+    // three alters the picture on purpose rather than by accident.
+    window.__fxExpectColumn = bands => {
+      var lut = PLY.fx.lut, rows = PLY.fx.strip ? PLY.fx.strip.canvas.height : 0, out = [];
+      for (var y = 0; y < rows; y++) {
+        var f = (rows - 1 - y) / (rows - 1);
+        var v = Math.pow(Math.min(1, Math.max(0, plyFxBandAt(bands, f))), 1.35);
+        out.push(lut[Math.min(lut.length - 1, Math.round(v * (lut.length - 1)))]);
+      }
+      return out;
+    };
+    var realCreateElement = document.createElement;
+    document.createElement = function (tag) {
+      if (String(tag).toLowerCase() === "canvas") return window.__fxMakeCanvas(false);
+      if (typeof realCreateElement === "function") return realCreateElement.call(document, tag);
+      // This fake DOM has no element factory, and app.js guards its own uses. Hand
+      // out an inert node so defining createElement cannot change what those
+      // guarded paths (scan banner, toasts) leave behind in the tree.
+      return {
+        tagName: String(tag).toUpperCase(), children: [], style: { setProperty() {} },
+        classList: { add() {}, remove() {}, contains: () => false, toggle: () => false },
+        dataset: {}, textContent: "", innerHTML: "", hidden: false,
+        setAttribute() {}, getAttribute: () => null, appendChild(n) { return n; },
+        insertBefore(n) { return n; }, remove() {}, addEventListener() {}, removeEventListener() {},
+        focus() {}, blur() {}, querySelector: () => null, querySelectorAll: () => []
+      };
+    };
   `);
 }
 function assertDisabled(h) {  for (const id of ["pb-prev", "pb-next", "pb-pause", "pb-seek", "pb-volume"]) assert.equal(h.el(id).disabled, true, id);
@@ -1136,7 +1225,7 @@ test("the buffer meter shows only the terminal buffer and ignores the end-to-end
   assert.equal(meter.htmlWrites, stable, "an identical buffer must not rewrite the block");
 });
 
-test("the console mounts a spectrum-driven frequency-response backdrop without localized copy", async t => {
+test("the console mounts a spectrum-driven waterfall backdrop without localized copy", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
   const cv = h.el("ply-fx");
   assert.ok(cv, "the console shell carries the backdrop canvas");
@@ -1161,17 +1250,66 @@ test("the console backdrop uses the page palette, throttles frames and respects 
   assert.equal(state.motion, true);
   assert.equal(state.width, 640); assert.equal(state.height, 400, "the backing store follows the DPR");
   assert.equal(state.rafs, 1, "animation mode schedules one frame loop");
-  assert.ok(state.ops > 10, "the starting frame paints grid and curves");
+  assert.ok(state.ops > 10, "the starting frame paints grid and the history band");
   const stops = h.json("window.__fx.ops.filter(o => o[0] === 'stop').map(o => o[2])");
-  assert.ok(stops.includes("rgba(255,170,0,0.7)"), "curve colors come from the page CSS tokens");
+  assert.ok(stops.includes("rgba(0,0,0,1)"), "the age fade erases with a full-size gradient");
+  const scale = h.json("(PLY.fx.lut || []).slice()");
+  assert.equal(scale.length, 24, "energy is quantised onto a 24 step palette scale");
+  assert.equal(scale[0], "rgba(102,119,136,0.050)", "silence is the faint token at almost no alpha");
+  assert.equal(scale[23], "rgba(238,68,170,0.780)", "the loudest band is the magenta token");
+  const rgbOf = css => (css.match(/\d+/g) || []).map(Number);
+  const midLow = rgbOf(scale[8]), midHigh = rgbOf(scale[16]);
+  assert.ok(midLow[0] > 200 && midLow[2] < 60, "the lower middle of the scale is amber (page tokens, not literals)");
+  assert.ok(midHigh[2] > 180 && midHigh[0] < 60, "the upper middle turns cyan on the way to magenta");
+  assert.ok(scale.every(c => c.startsWith("rgba(")), "every entry carries its own alpha");
+  const strip = h.json(`(function () {
+    var s = PLY.fx.strip, rec = window.__fxStripRec();
+    return s ? {
+      w: s.canvas.width, h: s.canvas.height,
+      smoothing: rec.ops.some(o => o[0] === "set" && o[1] === "imageSmoothingEnabled" && o[2] === "false"),
+      columns: window.__fxStripColumns(), scrolls: window.__fxStripScrolls()
+    } : null;
+  })()`);
+  assert.ok(strip, "the backdrop keeps an offscreen history buffer");
+  assert.equal(strip.w, 180, "one column per 250 ms poll is about 45 s of spectrum");
+  assert.equal(strip.h, 96, "the 24 server bands are resampled onto 96 frequency rows");
+  assert.equal(strip.smoothing, true, "the buffer stays pixel-exact; the element smooths on the way up");
+  assert.equal(strip.columns, 0, "an empty history is not repainted on start");
+  assert.equal(strip.scrolls, 0, "and not scrolled either");
   const before = h.run("window.__fx.ops.length");
   h.run("window.__fx.rafs.shift()(1000)");
   const after = h.run("window.__fx.ops.length");
-  assert.ok(after > before, "a due frame repaints the curves");
+  assert.ok(after > before, "a due frame repaints the backdrop");
   h.run("window.__fx.rafs.shift()(1010)");
   assert.equal(h.run("window.__fx.ops.length"), after, "frames inside the 33 ms budget are skipped");
   h.run("window.__fx.rafs.shift()(1050)");
   assert.ok(h.run("window.__fx.ops.length") > after, "the next due frame repaints");
+  assert.equal(h.run("window.__fxStripColumns()"), 0, "frames composite the history, they never write it");
+
+  // Sub-pixel scroll: the strip advances a whole column only per poll, so a frame
+  // half a poll after the newest column must be composited shifted by half a column
+  // — otherwise the band visibly jumps four times a second.
+  const scrolled = h.json(`(function () {
+    var fx = PLY.fx, geom = [];
+    fx.hasData = true; fx.playing = true; fx.target = plyFxNeutralBands(24); fx.shown = fx.target.slice();
+    plyFxAppendColumn(fx);
+    fx.colAt = 1000;
+    [1000, 1125, 1400].forEach(ts => {
+      window.__fxMain().ops.length = 0;
+      plyFxDraw(fx, ts);
+      var d = window.__fxMain().ops.filter(o => o[0] === "drawImage");
+      geom.push(d.length === 1 ? [d[0][1], d[0][3]] : null);
+    });
+    return { geom: geom, columns: window.__fxStripColumns() };
+  })()`);
+  const colW = 640 / 180;
+  const [fresh, half, stale] = scrolled.geom;
+  assert.ok(fresh && half && stale, "each frame composites the strip exactly once");
+  assert.equal(scrolled.columns, 1, "three frames still cost one poll's column");
+  assert.ok(Math.abs(fresh[0]) < 1e-6, "the frame at the poll instant sits flush with the edge");
+  assert.ok(Math.abs(half[0] + colW / 2) < 1e-6, "half a poll later the band has slid half a column");
+  assert.ok(Math.abs(half[1] - (640 + colW / 2)) < 1e-6, "and is widened to cover the gap it opened");
+  assert.ok(Math.abs(stale[0] + colW) < 1e-6, "an overdue frame stops at one column of drift");
   h.run("plyFxStop()");
   assert.equal(h.run("PLY.fx"), null);
   assert.equal(h.run("window.__fx.cancels"), 1, "stopping cancels the pending animation frame");
@@ -1188,6 +1326,8 @@ test("the console backdrop uses the page palette, throttles frames and respects 
   assert.equal(still.motion, false);
   assert.equal(still.rafs, 0, "reduced motion never starts the animation loop");
   assert.ok(still.ops > 10, "reduced motion still paints one static frame");
+  assert.equal(h.run("window.__fx.ops.filter(o => o[0] === 'drawImage').length"), 1,
+    "that frame is composited once, with no loop behind it");
 });
 
 test("the console backdrop follows the live track spectrum and degrades cleanly on pause, stop, close and track change", async t => {
@@ -1196,7 +1336,7 @@ test("the console backdrop follows the live track spectrum and degrades cleanly 
   h.run("var __realFxStart = plyFxStart; plyFxStart = function () { return __realFxStart(window.__fxCanvas()); };");
   const key = deviceKey("a");
   const shape = peak => Array.from({ length: 24 }, (_, i) => Number((0.08 + 0.84 * Math.exp(-Math.pow((i - peak) / 2.2, 2))).toFixed(3)));
-  const low = shape(3), high = shape(18);
+  const low = shape(3), high = shape(18), mid = shape(11);
   const setPlay = patch => h.run(`S.play[${JSON.stringify(key)}] = ${JSON.stringify(h.play(patch))}`);
   h.spectra[key] = { active: true, session_id: "session-a", track_id: "song-a", playing: true, paused: false, rate: 48000, level: 0.8, seq: 4, bands: low };
   await h.run("openPlayer('a::hw:1')"); await flush();
@@ -1204,67 +1344,102 @@ test("the console backdrop follows the live track spectrum and degrades cleanly 
   assert.ok(timer, "opening the console starts the spectrum poll");
   assert.equal(h.intervals.get(timer).ms, 250, "the spectrum is polled at 4 Hz, not per frame");
   assert.equal(h.count(deviceRoute("a", "spectrum")), 1, "the poll reads the active device spectrum");
-  h.run(`
-    window.__fxPeak = function () {
-      window.__fx.ops.length = 0;
-      plyFxDraw(PLY.fx, 0);
-      var cur = [], pts = [];
-      for (var i = 0; i < window.__fx.ops.length; i++) {
-        var o = window.__fx.ops[i];
-        if (o[0] === "moveTo") { cur = []; continue; }
-        if (o[0] === "closePath") { pts = cur; break; }
-        if (o[0] === "lineTo") cur.push([o[1], o[2]]);
-      }
-      pts.pop();
-      var best = 0;
-      for (var j = 0; j < pts.length; j++) if (pts[j][1] < pts[best][1]) best = j;
-      return { x: pts[best][0], y: pts[best][1], count: pts.length };
-    };
-  `);
-  let state = h.json(`(function () {
+  const read = () => h.json(`(function () {
     var fx = PLY.fx;
     return { hasData: fx.hasData, identity: fx.identity, playing: fx.playing, paused: fx.paused,
-      level: fx.level, bandCount: fx.bandCount, target: fx.target, shown: fx.shown, peak: window.__fxPeak() };
+      level: fx.level, bandCount: fx.bandCount, target: fx.target, shown: fx.shown,
+      neutral: plyFxNeutralBands(24), head: window.__fxHead().map(e => e[1]).join("|"),
+      columns: window.__fxStripColumns(), scrolls: window.__fxStripScrolls(), peak: window.__fxHeadPeak() };
   })()`);
+  let state = read();
   assert.equal(state.hasData, true);
   assert.equal(state.identity, "session-a:song-a");
   assert.deepEqual(state.target, low, "the band targets are the server's live spectrum");
   assert.deepEqual(state.shown, low, "a new track snaps to its own shape");
-  assert.ok(state.peak.x < 120, "the low-frequency peak paints on the left");
-  const lowX = state.peak.x;
+  assert.equal(state.columns, 1, "one poll appends one column and nothing else");
+  assert.equal(state.scrolls, 1, "appending scrolls the history one column left");
+  assert.equal(state.head, h.json(`window.__fxExpectColumn(${JSON.stringify(low)}).join('|')`),
+    "the new column is the measured spectrum mapped onto the frequency axis");
+  assert.ok(state.peak && state.peak.row > 48, "a bass-heavy track lights the lower rows of the strip");
+  assert.ok(state.peak && state.peak.steps >= 12, "and reaches well up the palette scale");
+  const lowRow = state.peak.row;
 
-  // A different track from the server re-shapes the curves immediately.
+  // A different track from the server enters the history as its own column.
   h.spectra[key] = { active: true, session_id: "session-b", track_id: "song-b", playing: true, paused: false, rate: 44100, level: 0.7, seq: 1, bands: high };
   await h.run("refreshPlayerSpectrum()");
-  state = h.json(`({ identity: PLY.fx.identity, shown: PLY.fx.shown, peak: window.__fxPeak() })`);
+  state = read();
   assert.equal(state.identity, "session-b:song-b");
   assert.deepEqual(state.shown, high);
-  assert.ok(state.peak.x > lowX + 150, "the higher-frequency track moves the peak to the right");
-  const highX = state.peak.x;
+  assert.equal(state.columns, 2, "the next poll adds a column instead of repainting the strip");
+  assert.equal(state.head, h.json(`window.__fxExpectColumn(${JSON.stringify(high)}).join('|')`),
+    "the leading column follows the new track");
+  assert.ok(state.peak.row < lowRow - 20, "the higher-frequency track moves the hot band up the axis");
+  const highRow = state.peak.row;
 
-  // Pausing keeps the last analyzed shape static and skips further requests.
+  // Same track, next poll: the leading column eases across the frames in between and
+  // nothing else in the history moves.
+  const writtenAfterTrack = h.run("window.__fxStripColumns()");
+  h.spectra[key] = { active: true, session_id: "session-b", track_id: "song-b", playing: true, paused: false, rate: 44100, level: 0.85, seq: 2, bands: mid };
+  await h.run("refreshPlayerSpectrum()");
+  const eased = h.json(`(function () {
+    var fx = PLY.fx, base = fx.lastT, seen = {}, shapes = 0, rows = [];
+    seen[window.__fxHead().map(e => e[1]).join("|")] = 1;
+    for (var i = 1; i <= 60; i++) {
+      plyFxDraw(fx, base + i * 40);
+      var head = window.__fxHead().map(e => e[1]).join("|");
+      if (!seen[head]) { seen[head] = 1; shapes++; rows.push(window.__fxHeadPeak().row); }
+    }
+    return { shapes: shapes, rows: rows, head: head, settled: window.__fxExpectColumn(${JSON.stringify(mid)}).join("|"),
+      idle: fx.strip.idle, headOnly: window.__fxHeadOnly(), columns: window.__fxStripColumns() };
+  })()`);
+  assert.ok(eased.shapes >= 3, "the column passes through intermediate shapes instead of jumping");
+  assert.equal(eased.head, eased.settled, "and settles on the new sample");
+  assert.ok(eased.rows[0] >= highRow && eased.rows[eased.rows.length - 1] > eased.rows[0],
+    "the hot band travels down towards the new track's frequency");
+  assert.equal(eased.idle, true, "a settled column stops being repainted");
+  assert.equal(eased.headOnly, true, "frames re-touch the leading column, never the past");
+  assert.ok(eased.columns > writtenAfterTrack, "easing writes stay inside the leading column's budget");
+
+  // Pausing keeps the last analysed shape static and skips further requests.
   const callsBefore = h.count(deviceRoute("a", "spectrum"));
+  const writtenBeforePause = h.run("window.__fxStripColumns()");
   setPlay({ playing: false, state: "paused" });
   await h.run("refreshPlayerSpectrum()");
   assert.equal(h.count(deviceRoute("a", "spectrum")), callsBefore, "a paused stream does not request a moving spectrum");
   const paused = h.json(`(function () {
-    var fx = PLY.fx, a = window.__fxPeak(), b = window.__fxPeak();
-    return { identity: fx.identity, paused: fx.paused, playing: fx.playing, same: JSON.stringify(a) === JSON.stringify(b), x: a.x };
+    var fx = PLY.fx, main = window.__fxMain();
+    var snap = () => main.ops.map(o => o.join(",")).join(";");
+    main.ops.length = 0; plyFxDraw(fx, 5000); var a = snap();
+    main.ops.length = 0; plyFxDraw(fx, 5100); var b = snap();
+    return { identity: fx.identity, paused: fx.paused, playing: fx.playing,
+      same: a === b && a.length > 0, columns: window.__fxStripColumns(),
+      head: window.__fxHead().map(e => e[1]).join("|"),
+      expect: window.__fxExpectColumn(fx.target).join("|") };
   })()`);
   assert.equal(paused.paused, true);
   assert.equal(paused.playing, false);
   assert.equal(paused.identity, "session-b:song-b");
   assert.equal(paused.same, true, "a paused backdrop holds one static frame");
-  assert.ok(Math.abs(paused.x - highX) < 2, "pausing preserves the last track shape");
+  assert.equal(paused.columns, writtenBeforePause, "pausing appends no column and rewrites no history");
+  assert.equal(paused.head, paused.expect, "pausing preserves the last track shape in the history");
 
-  // Losing the stream (inactive response) returns to the neutral curve.
+  // Losing the stream (inactive response) returns to the neutral shape.
+  const beforeClear = h.json("({ columns: window.__fxStripColumns(), scrolls: window.__fxStripScrolls() })");
   setPlay({});
   h.spectra[key] = { active: false, bands: [] };
   await h.run("refreshPlayerSpectrum()");
-  state = h.json(`({ hasData: PLY.fx.hasData, identity: PLY.fx.identity, neutral: plyFxNeutralBands(24), shown: PLY.fx.shown })`);
+  state = read();
   assert.equal(state.hasData, false);
   assert.equal(state.identity, "");
-  assert.deepEqual(state.shown, state.neutral, "no spectrum data falls back to the neutral curve");
+  assert.deepEqual(state.shown, state.neutral, "no spectrum data falls back to the neutral shape");
+  assert.equal(state.head, h.run("window.__fxExpectColumn(plyFxNeutralBands(24)).join('|')"),
+    "and the history is washed out instead of frozen on the finished track");
+  assert.equal(state.columns - beforeClear.columns, 180, "clearing is the one moment the whole strip is repainted");
+  assert.equal(state.scrolls - beforeClear.scrolls, 180, "each column of that refill is a real scroll step");
+  assert.equal(h.run("PLY.fx.strip.idle"), true, "a settled strip stops being touched");
+  const idleColumns = state.columns;
+  h.run("plyFxClearSpectrum(PLY.fx)");
+  assert.equal(h.run("window.__fxStripColumns()"), idleColumns, "repeated idle clears paint nothing");
 
   // Disconnecting the terminal clears live data without another request.
   h.spectra[key] = { active: true, session_id: "session-a", track_id: "song-a", playing: true, paused: false, level: 0.8, seq: 2, bands: low };
@@ -1274,9 +1449,11 @@ test("the console backdrop follows the live track spectrum and degrades cleanly 
   const beforeDisconnect = h.count(deviceRoute("a", "spectrum"));
   await h.run("refreshPlayerSpectrum()");
   assert.equal(h.count(deviceRoute("a", "spectrum")), beforeDisconnect, "a disconnected terminal is not polled");
-  state = h.json(`({ hasData: PLY.fx.hasData, neutral: plyFxNeutralBands(24), shown: PLY.fx.shown })`);
+  state = read();
   assert.equal(state.hasData, false);
   assert.deepEqual(state.shown, state.neutral, "a disconnected terminal clears to neutral");
+  assert.equal(state.head, h.run("window.__fxExpectColumn(plyFxNeutralBands(24)).join('|')"),
+    "and its history is cleared with it");
 
   const timers = h.intervals.size;
   h.run("plyFxPollStart(); plyFxPollStart()"); await flush();
@@ -1299,11 +1476,16 @@ test("the console backdrop still binds the live spectrum to a single static fram
   assert.equal(state.raf, 0, "reduced motion never starts an animation loop");
   assert.deepEqual(state.shown, low, "the static frame uses the live track spectrum");
   assert.ok(state.ops > 10, "a data update repaints one frame");
+  assert.equal(h.run("window.__fxStripColumns()"), 1, "one poll writes one strip column");
+  assert.equal(h.run("window.__fxHead().map(e => e[1]).join('|')"),
+    h.run("window.__fxExpectColumn(PLY.fx.target).join('|')"),
+    "and the static frame shows the live spectrum, not an animated approximation");
   h.spectra[key] = { active: true, session_id: "session-a", track_id: "song-a", playing: true, paused: false, level: 0.7, seq: 3, bands: high };
   await h.run("refreshPlayerSpectrum()");
-  state = h.json("({ shown: PLY.fx.shown, rafs: window.__fx.rafs.length })");
+  state = h.json("({ shown: PLY.fx.shown, rafs: window.__fx.rafs.length, columns: window.__fxStripColumns() })");
   assert.deepEqual(state.shown, high, "the next poll updates the static frame without animation");
   assert.equal(state.rafs, 0, "updates do not schedule extra animation frames");
+  assert.equal(state.columns, 2, "the history keeps advancing one column per poll without a frame loop");
   h.run("closeModal()");
   assert.equal(h.run("polls.has('ply:fx')"), false);
 });
