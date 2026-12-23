@@ -181,6 +181,8 @@ I18n.register("errors", {
   node_console_unavailable: ["终端不在线或不存在，无法连接终端控制台。", "終端離線或不存在，無法連線至終端控制台。", "The endpoint is offline or missing, so its console cannot be reached."],
   node_local_no_agent: ["服务端本机节点没有终端控制台，请使用节点管理页面。", "服務端本機節點沒有終端控制台，請使用節點管理頁面。", "The server's own machine has no endpoint console; use the node management page."],
   local_node_no_agent: ["服务端本机节点没有终端代理，无法下发终端类操作。", "服務端本機節點沒有終端代理，無法派送終端類操作。", "The server's own machine runs no endpoint agent, so endpoint operations cannot be queued for it."],
+  host_change_refused: ["服务端不会代执行本机系统变更，请在主机上手动运行对应命令。", "服務端不會代執行本機系統變更，請在主機上手動執行對應命令。", "The server never applies system changes to its own machine. Run the command on the host instead."],
+  host_command_busy: ["本机已有一项检查正在进行，请等待它完成后再试。", "本機已有一項檢查正在進行，請等待其完成後再試。", "A check is already running on this machine. Wait for it to finish, then try again."],
   power_action_invalid: ["未知的电源操作，仅支持 reboot、shutdown 和 suspend。", "未知的電源操作，僅支援 reboot、shutdown 與 suspend。", "Unknown power action. Only reboot, shutdown and suspend are supported."],
   power_unsupported: ["该节点未声明此电源操作，可能离线或终端版本过旧。", "該節點未宣告此電源操作，可能離線或終端版本過舊。", "This node does not advertise that power action. It may be offline, or its endpoint is too old."],
   power_unavailable: ["电源控制未启用。", "電源控制未啟用。", "Power control is not available on this server."],

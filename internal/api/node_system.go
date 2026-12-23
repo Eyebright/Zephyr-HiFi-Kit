@@ -10,9 +10,11 @@
 package api
 
 import (
+	"log/slog"
 	"net/http"
 
 	"hifihub/server/internal/domain"
+	"hifihub/server/internal/hostapt"
 	"hifihub/server/internal/hostinfo"
 	"hifihub/server/internal/metrics"
 )
@@ -29,6 +31,7 @@ func (a *API) nodeSystem(w http.ResponseWriter, r *http.Request) {
 	if n.Local {
 		view = a.hostSystem(n, view)
 	}
+	view.Packages = a.packageSummary(id, n.Local)
 	writeJSON(w, http.StatusOK, view)
 }
 
@@ -36,28 +39,29 @@ func (a *API) nodeSystem(w http.ResponseWriter, r *http.Request) {
 // which the renderer turns into 未检测到; the fields are never invented from a
 // neighbouring value to make a row look complete.
 type systemView struct {
-	NodeID         string         `json:"node_id"`
-	Source         string         `json:"source"` // live|heartbeat
-	CollectedAt    int64          `json:"collected_at"`
-	Hostname       string         `json:"hostname,omitempty"`
-	Arch           string         `json:"arch,omitempty"`
-	Distro         string         `json:"distro,omitempty"`
-	DistroID       string         `json:"distro_id,omitempty"`
-	DistroVersion  string         `json:"distro_version,omitempty"`
-	DistroCodename string         `json:"distro_codename,omitempty"`
-	Kernel         string         `json:"kernel,omitempty"`
-	Cores          int            `json:"cores"`
-	CPUPercent     float64        `json:"cpu_percent"`
-	MemTotalMB     float64        `json:"mem_total_mb"`
-	MemUsedMB      float64        `json:"mem_used_mb"`
-	MemPercent     float64        `json:"mem_percent"`
-	Load           [3]float64     `json:"load"`
-	UptimeSec      float64        `json:"uptime_sec"`
-	TempC          float64        `json:"temp_c"`
-	Process        systemProcess  `json:"process"`
-	Disks          []metrics.Disk `json:"disks"`
-	ServerVersion  string         `json:"server_version,omitempty"`
-	AgentVersion   string         `json:"agent_version,omitempty"`
+	NodeID         string          `json:"node_id"`
+	Source         string          `json:"source"` // live|heartbeat
+	CollectedAt    int64           `json:"collected_at"`
+	Hostname       string          `json:"hostname,omitempty"`
+	Arch           string          `json:"arch,omitempty"`
+	Distro         string          `json:"distro,omitempty"`
+	DistroID       string          `json:"distro_id,omitempty"`
+	DistroVersion  string          `json:"distro_version,omitempty"`
+	DistroCodename string          `json:"distro_codename,omitempty"`
+	Kernel         string          `json:"kernel,omitempty"`
+	Cores          int             `json:"cores"`
+	CPUPercent     float64         `json:"cpu_percent"`
+	MemTotalMB     float64         `json:"mem_total_mb"`
+	MemUsedMB      float64         `json:"mem_used_mb"`
+	MemPercent     float64         `json:"mem_percent"`
+	Load           [3]float64      `json:"load"`
+	UptimeSec      float64         `json:"uptime_sec"`
+	TempC          float64         `json:"temp_c"`
+	Process        systemProcess   `json:"process"`
+	Disks          []metrics.Disk  `json:"disks"`
+	Packages       *systemPackages `json:"packages,omitempty"`
+	ServerVersion  string          `json:"server_version,omitempty"`
+	AgentVersion   string          `json:"agent_version,omitempty"`
 }
 
 // systemProcess is the server (or agent) process's own share, kept separate from
@@ -65,6 +69,42 @@ type systemView struct {
 type systemProcess struct {
 	CPUPercent float64 `json:"cpu_percent"`
 	MemMB      float64 `json:"mem_mb"`
+}
+
+// systemPackages is the maintenance summary the host drawer's 软件包体检 renders. It is
+// read from the stored state, never measured inline: this endpoint is polled, and a
+// package list is produced by a command the operator starts on purpose.
+//
+// UpgradeCommand is text for the operator to copy, present only for the machine running
+// this process. The server does not run it: the service is unprivileged, and the upgrade
+// would replace the libraries underneath whatever is playing.
+type systemPackages struct {
+	CheckedAt      int64  `json:"checked_at,omitempty"`
+	Upgradable     int    `json:"upgradable"`
+	RebootRequired bool   `json:"reboot_required"`
+	UpgradeCommand string `json:"upgrade_command,omitempty"`
+}
+
+// packageSummary reads what the last os-check left behind. No check yet means the block
+// reports that honestly rather than showing zero, which would read as "up to date".
+func (a *API) packageSummary(id string, local bool) *systemPackages {
+	if a.cmds == nil {
+		return nil
+	}
+	st, err := a.cmds.OSUpdates(id)
+	if err != nil {
+		slog.Warn("package state read failed", "node_id", id, "err", err)
+		return nil
+	}
+	pkg := &systemPackages{
+		CheckedAt:      st.LastCheck,
+		Upgradable:     len(st.Packages),
+		RebootRequired: st.RebootRequired,
+	}
+	if local {
+		pkg.UpgradeCommand = hostapt.UpgradeCommand
+	}
+	return pkg
 }
 
 func systemFromNode(n domain.Node) systemView {

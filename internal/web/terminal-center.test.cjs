@@ -996,7 +996,79 @@ test("the host drawer reads the admin system endpoint and renders what it can sa
   guest.nodes = [local];
   await guest.run("openNodeDrawer('local')");
   assert.ok(!guest.calls.some(c => c.route === "/nodes/local/system"), "a visitor does not probe an admin endpoint");
-  assert.doesNotMatch(guest.drawer.body, /系统信息/);
+  // The card's own rows, not the word 系统信息: the host note mentions the card by name and
+  // is shown to everyone.
+  assert.doesNotMatch(guest.drawer.body, /实时读取|最近心跳|未检测到/);
+});
+
+// The host maintenance block reports a stored check and offers the command, nothing more.
+// Two failure modes are worth pinning: rendering "0 可升级" before anyone has run os-check
+// (an unasked question shown as an answered one), and turning the suggestion into a button
+// the server would execute against its own running system.
+test("the host drawer offers the stored package check and the copyable upgrade command", async () => {
+  const h = harness();
+  const local = { node_id: "local", alias: "服务端本机音频", status: "online", arch: "amd64", authorized: true, local: true };
+  h.nodes = [local];
+  h.system.local = {
+    node_id: "local", source: "live", collected_at: 1766000000, hostname: "zephyr-hifi", cores: 4,
+    packages: { checked_at: 1765990000, upgradable: 3, reboot_required: true, upgrade_command: "sudo apt-get update && sudo apt full-upgrade" }
+  };
+  h.run("TC.admin=true");
+  await h.run("openNodeDrawer('local')");
+  assert.match(h.drawer.body, /维护/);
+  assert.match(h.drawer.body, /可升级软件包/);
+  assert.match(h.drawer.body, /需要重启/);
+  assert.match(h.drawer.body, /sudo apt-get update &amp;&amp; sudo apt full-upgrade/);
+  // The verbs that exist for the host: two read-only drawers, no agent log and no
+  // server-run upgrade.
+  assert.match(h.drawer.body, /data-act="node-os" data-id="local"/);
+  assert.match(h.drawer.body, /data-act="node-net" data-id="local"/);
+  assert.doesNotMatch(h.drawer.body, /data-act="node-logs"/);
+  assert.doesNotMatch(h.drawer.body, /data-act="os-upgrade"/);
+  assert.match(h.drawer.body, /不代执行系统变更/);
+
+  // Copy hands over exactly what the payload carried, so the console cannot suggest a
+  // command the server never named.
+  h.run(`copyText = async t => { window.copied = t; return true; }; toast = () => {};`);
+  await h.run("ACT['tc-copy-apt']({id:'local'})");
+  assert.equal(h.run("window.copied"), "sudo apt-get update && sudo apt full-upgrade");
+
+  // No check yet: the block says so instead of showing a count the machine never gave.
+  h.system.local = { node_id: "local", source: "live", collected_at: 1766000000, cores: 4 };
+  await h.run("openNodeDrawer('local')");
+  assert.match(h.drawer.body, /尚未检查/);
+  assert.doesNotMatch(h.drawer.body, /sudo apt/);
+  assert.doesNotMatch(h.drawer.body, /data-act="tc-copy-apt"/);
+
+  // A guest sees neither the counts nor the command.
+  const guest = harness();
+  guest.nodes = [local];
+  guest.system.local = h.system.local;
+  await guest.run("openNodeDrawer('local')");
+  assert.doesNotMatch(guest.drawer.body, /维护|可升级软件包/);
+});
+
+// The shared package drawer must not offer a verb the server refuses on its own machine.
+// Selecting packages is meaningless there, so the host loses both the checkboxes and the
+// upgrade button, and gains the command line to copy.
+test("the host package drawer hands over the command instead of an upgrade verb", () => {
+  const h = harness();
+  const local = { node_id: "local", alias: "服务端主机", status: "online", arch: "amd64", authorized: true, local: true };
+  h.run(`S.nodes=[${JSON.stringify(local)},${JSON.stringify(h.node("a", "online"))}];
+    S.nodeSystem={local:{packages:{checked_at:1765990000, upgradable:2, reboot_required:false, upgrade_command:"sudo apt-get update && sudo apt full-upgrade"}}};
+    OSC.id="local"; OSC.state={last_check:1765990000, packages:[{name:"curl",current:"7.88.1-1",candidate:"7.88.1-2"}]}; OSC.sel=new Set(); OSC.busy=false;`);
+  const foot = h.run("osFoot()");
+  assert.match(foot, /data-act="tc-copy-apt" data-id="local"/);
+  assert.match(foot, /data-act="os-check"/);
+  assert.doesNotMatch(foot, /data-act="os-upgrade"/);
+  const body = h.run("osBody()");
+  assert.match(body, /curl/);
+  assert.doesNotMatch(body, /data-change="os-pkg/);
+
+  // A terminal keeps the verb it has an agent for.
+  h.run(`OSC.id="a"; OSC.sel=new Set(["curl"]);`);
+  assert.match(h.run("osFoot()"), /data-act="os-upgrade"/);
+  assert.match(h.run("osBody()"), /data-change="os-pkg-all"/);
 });
 
 // The verbs come from the live endpoint, never from the node kind: an offline machine, an

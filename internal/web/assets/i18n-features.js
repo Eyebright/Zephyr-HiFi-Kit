@@ -192,7 +192,7 @@ I18n.register("features", {
   // named in the page language rather than in whatever Chinese text the row was created with.
   tcLocalAudioNode: ["本机音频", "本機音訊", "Local audio"],
   tcLocalPlayback: ["服务端本机播放", "伺服器本機播放", "Server-local playback"],
-  tcLocalNote: ["播放走服务端本机的音频输出，可在下方选择设备；未选择时使用系统默认输出。不支持远程终端管理。", "播放走伺服器本機的音訊輸出，可在下方選擇裝置；未選擇時使用系統預設輸出。不支援遠端終端管理。", "Playback runs through the server's own audio outputs; pick a device below, or the system default when none is chosen. Remote terminal management is unavailable."],
+  tcLocalNote: ["播放走服务端本机的音频输出，可在下方选择设备；未选择时使用系统默认输出。本机没有终端代理：系统信息、网络诊断与软件包检查由服务端进程直接读取，系统变更不代执行。", "播放走伺服器本機的音訊輸出，可在下方選擇裝置；未選擇時使用系統預設輸出。本機沒有終端代理：系統資訊、網路診斷與軟體套件檢查由伺服器程序直接讀取，系統變更不會代為執行。", "Playback runs through the server's own audio outputs; pick a device below, or the system default when none is chosen. This machine runs no endpoint agent: system info, network diagnostics and the package check are read by the server process itself, and system changes are never applied on your behalf."],
   tcAdvanced: ["高级维护", "進階維護", "Advanced maintenance"],
   tcWorkspace: ["音频设备工作区", "音訊裝置工作區", "Audio devices workspace"],
   tcAdd: ["添加终端", "新增終端", "Add terminal"],
@@ -486,6 +486,17 @@ I18n.register("features", {
   tcHostUsage: ["已用 / 容量", "已用 / 容量", "Used / total"],
   tcHostPercent: ["使用率", "使用率", "Usage"],
   tcHostNotDetected: ["未检测到", "未偵測到", "Not detected"],
+  // Host maintenance block. The counts come from a stored check, so the empty state reads
+  // as not-checked-yet rather than as a zero the machine never measured.
+  tcHostMaint: ["维护", "維護", "Maintenance"],
+  tcHostPackages: ["可升级软件包", "可升級軟體套件", "Upgradable packages"],
+  tcHostLastCheck: ["上次检查", "上次檢查", "Last check"],
+  tcHostReboot: ["需要重启", "需要重新啟動", "Reboot required"],
+  tcHostRebootYes: ["需要", "需要", "Required"],
+  tcHostRebootNo: ["不需要", "不需要", "Not required"],
+  tcHostNotChecked: ["尚未检查", "尚未檢查", "Not checked yet"],
+  tcHostMaintNote: ["服务端只读取本机状态，不代执行系统变更；升级请在主机上手动进行。", "服務端只讀取本機狀態，不代執行系統變更；升級請在主機上手動進行。", "The server only reads this machine. It never applies system changes — upgrade by hand on the host."],
+  tcHostCopyCmd: ["复制升级命令", "複製升級命令", "Copy the upgrade command"],
   tcPlaybackFailed: ["播放状态读取失败", "播放狀態讀取失敗", "Could not load playback status"],
   tcPaused: ["已暂停", "已暫停", "Paused"],
   tcZATNoTrack: ["ZAT 已连接 · 未报告曲目", "ZAT 已連線 · 未回報曲目", "ZAT connected · No track reported"],

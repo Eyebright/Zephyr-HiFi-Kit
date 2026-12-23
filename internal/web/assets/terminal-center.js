@@ -1106,7 +1106,7 @@ async function openNodeDrawer(id) {
 function nodeDrawerBody(n, apps) {
   const id = n.node_id;
   if (n.local) {
-    return `<div class="d-sec"><span class="lbl">${esc(tcT("tcLocalPlayback"))}</span><div class="kv">${kvRow(tcT("tcConnection"), statusBadge(n.status))}${kvRow(tcT("tcSystemArch"), esc(n.arch || tcT("notReported")))}</div><p class="hint">${esc(tcT("tcLocalNote"))}</p>${tcLocalDeviceSection(n)}</div><div class="d-sec"><span class="lbl">${esc(tcT("tcPlayback"))}</span>${terminalPlaybackSection(n)}<div class="acts mt8">${tcPowerButtons(n)}</div></div>${tcHostSystemSection(n)}`;
+    return `<div class="d-sec"><span class="lbl">${esc(tcT("tcLocalPlayback"))}</span><div class="kv">${kvRow(tcT("tcConnection"), statusBadge(n.status))}${kvRow(tcT("tcSystemArch"), esc(n.arch || tcT("notReported")))}</div><p class="hint">${esc(tcT("tcLocalNote"))}</p>${tcLocalDeviceSection(n)}</div><div class="d-sec"><span class="lbl">${esc(tcT("tcPlayback"))}</span>${terminalPlaybackSection(n)}<div class="acts mt8">${tcPowerButtons(n)}</div></div>${tcHostSystemSection(n)}${tcHostMaintSection(n)}`;
   }
   let html = `<nav class="tc-tabs" aria-label="${esc(tcT("tcNodeDetails"))}">${[["overview", tcT("tcOverview")], ["services", tcT("installedServices")], ["maintenance", tcT("tcMaintenance")]].map(([key, name]) => `<button class="btn ghost sm ${TC.detailTab === key ? "active" : ""}" data-act="tc-detail-tab" data-tab="${key}" aria-pressed="${TC.detailTab === key}">${esc(name)}</button>`).join("")}</nav>`;
   if (n.status !== "online") html += `<div class="banner warn">${esc(tcT("tcOfflineWarning", { time: tcAgo(n.last_seen) }))}</div>`;
@@ -1233,6 +1233,31 @@ function tcHostSystemSection(n) {
     disks.map(d => `<tr><td class="cell-mono sub">${esc(d.path || "—")}</td><td class="cell-mono">${esc(sysDiskSpan(d.used_bytes, d.total_bytes))}</td><td class="cell-mono">${esc(appFixed(Number(d.percent) || 0, 0) + " %")}</td></tr>`).join("") +
     `</tbody></table></div>` : "";
   return `<div class="d-sec"><span class="lbl">${esc(tcT("tcHostSystem"))}</span>${tcResourceGrids(n, tcT("tcHostProcessLoad"))}<div class="kv mt12">${rows}</div>${volumes}</div>`;
+}
+// The host's maintenance block. Package numbers are whatever the last stored check found,
+// never a fresh apt run: this drawer polls, and a read that takes seconds belongs to a
+// command the operator started on purpose. Before any check the block says 尚未检查 —
+// showing "0" would present an unasked question as an answered one.
+//
+// The upgrade command is copyable text, not a button: the server is unprivileged by design
+// and would be replacing the libraries under a playing stream if it ran it.
+function tcHostMaintSection(n) {
+  if (!TC.admin) return "";
+  const sys = S.nodeSystem[n.node_id] || {};
+  const pkg = sys.packages || null;
+  const checked = pkg && Number(pkg.checked_at) > 0;
+  const notChecked = tcT("tcHostNotChecked");
+  const rows =
+    kvRow(tcT("tcHostPackages"), checked ? `<span class="mono">${esc(appN(pkg.upgradable || 0))}</span>` : esc(notChecked)) +
+    kvRow(tcT("tcHostLastCheck"), checked ? `${esc(tcTime(pkg.checked_at))} <span class="txt-faint">${esc(tcAgo(pkg.checked_at))}</span>` : esc(notChecked)) +
+    kvRow(tcT("tcHostReboot"), checked ? (pkg.reboot_required ? badge(tcT("tcHostRebootYes"), "warn") : badge(tcT("tcHostRebootNo"), "muted")) : esc(notChecked));
+  const cmd = (pkg && pkg.upgrade_command) || "";
+  const copy = cmd ? `<div class="log-box mono mt12">${esc(cmd)}</div>` +
+    `<div class="acts mt8"><button class="btn ghost sm" data-act="tc-copy-apt" data-id="${esc(n.node_id)}">${icon("copy", 14)} ${esc(tcT("tcHostCopyCmd"))}</button></div>` : "";
+  return `<div class="d-sec"><span class="lbl">${esc(tcT("tcHostMaint"))}</span><div class="kv">${rows}</div>` +
+    `<p class="hint">${esc(tcT("tcHostMaintNote"))}</p>${copy}` +
+    `<div class="acts mt8"><button class="btn ghost sm" data-act="node-os" data-id="${esc(n.node_id)}">${esc(tcT("tcOSPackages"))}</button>` +
+    `<button class="btn ghost sm" data-act="node-net" data-id="${esc(n.node_id)}">${esc(tcT("tcNetwork"))}</button></div></div>`;
 }
 function tcSourceBadge(source) { return source === "system" ? badge(tcT("sourceSystem"), "info") : ["server", "managed"].includes(source) ? badge(tcT("sourceServer"), "ok") : badge(source || tcT("sourceUnknown"), "muted"); }
 // Each surface passes its own admin flag: the terminal centre caches the session read on
