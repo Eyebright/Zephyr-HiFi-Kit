@@ -662,7 +662,7 @@ const S = {
   view: "overview", search: "",
   health: null, metrics: null,
   nodes: [], apps: [], boms: [], pubBoms: [], jobs: [], rollouts: [], alerts: [], keys: [], license: null, audit: [],
-  nodeApps: {}, nodeOs: {}, nodePlay: {}, nodeQueue: {}, nodeSvc: {}, nodeDevs: {}, nodePower: {},
+  nodeApps: {}, nodeOs: {}, nodePlay: {}, nodeQueue: {}, nodeSvc: {}, nodeDevs: {}, nodePower: {}, nodeSystem: {},
   nodeFilter: "all", nodeSort: { key: "alias", dir: 1 }, sel: new Set(),
   alertFilter: "open", auditFilter: "all",
   mounts: [], tracks: [], tracksError: false, playlistsError: false, libMount: "", play: {},
@@ -2279,6 +2279,12 @@ async function openOsDrawer(id) {
   openDrawer(appH("m268"), esc(id), empty("refresh", appT("m269"), "", true), "", { ctx: { kind: "os", id }, back: { act: "node-open", id } });
   try { OSC.state = await api("GET", `/nodes/${enc(id)}/osupdates`); }
   catch (e) { OSC.err = e.message; }
+  // The copyable upgrade command rides on the system read, which the host drawer may
+  // already have loaded. Without it the footer states the limit instead of guessing.
+  if (isHostNode(id) && !S.nodeSystem[id]) {
+    try { S.nodeSystem[id] = await api("GET", `/nodes/${enc(id)}/system`); }
+    catch (e) { /* 无管理员权限时只少一个复制入口 */ }
+  }
   if (drawerCtx && drawerCtx.kind === "os" && drawerCtx.id === id) repaintOs();
 }
 function osGuard() { return drawerCtx && drawerCtx.kind === "os" && drawerCtx.id === OSC.id; }
@@ -2300,8 +2306,13 @@ function osBody() {
   if (!pkgs.length) h += empty("check", st.last_check ? appT("m279") : appT("m280"), "", true);
   else {
     const allSel = pkgs.every(p => OSC.sel.has(p.name));
-    h += `<div class="tbl-wrap"><table class="tbl min0"><thead><tr><th class="th-check"><label class="check"><input type="checkbox" data-change="os-pkg-all" ${allSel ? "checked" : ""} ${OSC.busy ? "disabled" : ""}><span class="box"></span></label></th><th>${appH("m281")}</th><th>${appH("m282")}</th><th>${appH("m283")}</th></tr></thead><tbody>` +
-      pkgs.map(p => `<tr><td><label class="check"><input type="checkbox" data-change="os-pkg" data-name="${esc(p.name)}" ${OSC.sel.has(p.name) ? "checked" : ""} ${OSC.busy ? "disabled" : ""}><span class="box"></span></label></td><td class="cell-mono">${esc(p.name)}</td><td class="cell-mono sub">${esc(p.current || "—")}</td><td class="cell-mono txt-ok">${esc(p.candidate || "—")}</td></tr>`).join("") +
+    // The host has no upgrade verb to select packages for, so its list carries no
+    // checkboxes: a control with nothing to feed is worse than a shorter table.
+    const host = isHostNode(OSC.id);
+    const headCheck = host ? "" : `<th class="th-check"><label class="check"><input type="checkbox" data-change="os-pkg-all" ${allSel ? "checked" : ""} ${OSC.busy ? "disabled" : ""}><span class="box"></span></label></th>`;
+    const rowCheck = p => host ? "" : `<td><label class="check"><input type="checkbox" data-change="os-pkg" data-name="${esc(p.name)}" ${OSC.sel.has(p.name) ? "checked" : ""} ${OSC.busy ? "disabled" : ""}><span class="box"></span></label></td>`;
+    h += `<div class="tbl-wrap"><table class="tbl min0"><thead><tr>${headCheck}<th>${appH("m281")}</th><th>${appH("m282")}</th><th>${appH("m283")}</th></tr></thead><tbody>` +
+      pkgs.map(p => `<tr>${rowCheck(p)}<td class="cell-mono">${esc(p.name)}</td><td class="cell-mono sub">${esc(p.current || "—")}</td><td class="cell-mono txt-ok">${esc(p.candidate || "—")}</td></tr>`).join("") +
       `</tbody></table></div>`;
   }
   h += `</div>`;
@@ -2309,9 +2320,18 @@ function osBody() {
 }
 function osFoot() {
   const n = OSC.sel.size;
-  return `<button class="btn ghost" data-act="os-check" ${OSC.busy ? "disabled" : ""}>${icon("refresh", 15)} ${appH("m256")}</button><div class="spacer"></div>` +
-    `<button class="btn primary" data-act="os-upgrade" ${OSC.busy || !n ? "disabled" : ""}>${icon("arrowUp", 15)} ${appH("m284", { count: n })}</button>`;
+  const check = `<button class="btn ghost" data-act="os-check" ${OSC.busy ? "disabled" : ""}>${icon("refresh", 15)} ${appH("m256")}</button><div class="spacer"></div>`;
+  // On the server's own machine the upgrade is the operator's: the footer hands over the
+  // command instead of a verb the server will refuse.
+  if (isHostNode(OSC.id)) {
+    const cmd = ((S.nodeSystem[OSC.id] || {}).packages || {}).upgrade_command || "";
+    return cmd
+      ? check + `<button class="btn primary" data-act="tc-copy-apt" data-id="${esc(OSC.id)}">${icon("copy", 15)} ${appH("osHostCopyCmd")}</button>`
+      : check + `<div class="hint">${appH("osHostNoUpgrade")}</div>`;
+  }
+  return check + `<button class="btn primary" data-act="os-upgrade" ${OSC.busy || !n ? "disabled" : ""}>${icon("arrowUp", 15)} ${appH("m284", { count: n })}</button>`;
 }
+function isHostNode(id) { return (Array.isArray(S.nodes) ? S.nodes : []).some(n => n.node_id === id && n.local); }
 async function runOsCommand(type) {
   if (OSC.busy) return;
   const packages = type === "os-upgrade" ? Array.from(OSC.sel) : [];
@@ -2349,6 +2369,9 @@ async function osPollCmd() {
       OSC.log = log;
       if (st === "ok" && OSC.cmdType === "os-upgrade") OSC.sel.clear();
       try { OSC.state = await api("GET", `/nodes/${enc(OSC.id)}/osupdates`); OSC.err = ""; } catch (e) { /* 保留旧状态 */ }
+      // A finished host check changes the copyable command's context too, so the block
+      // beside it refreshes rather than staying on the pre-check answer.
+      if (isHostNode(OSC.id)) { try { S.nodeSystem[OSC.id] = await api("GET", `/nodes/${enc(OSC.id)}/system`); } catch (e) { /* 保留旧值 */ } }
       repaintOs();
       toast(appT("commandResult", { command: CMD_ZH[OSC.cmdType] || appT("m274"), result: appT(st === "ok" ? "m033" : "m034") }), st === "ok" ? "ok" : "err");
       refreshCurrent();
@@ -7707,6 +7730,13 @@ const ACT = {
   "wz-ssh-retry": () => wzSshRetry(),
   "wz-copy-token": async () => { toast(await copyText(WZ.token) ? appT("m890") : appT("m891"), "ok"); },
   "wz-copy-cmd": async () => { const ok = await copyText(installCmd()); toast(ok ? (WZ.arch === "android" ? appT("m892") : appT("m893")) : appT("m891"), "ok"); },
+  // The upgrade command is what the payload carried, so it is copied rather than retyped:
+  // the drawer must never offer a command the server did not name.
+  "tc-copy-apt": async ds => {
+    const cmd = ((S.nodeSystem[ds.id] || {}).packages || {}).upgrade_command || "";
+    if (!cmd) return toast(appT("m891"), "err");
+    toast(await copyText(cmd) ? appT("m890") : appT("m891"), "ok");
+  },
   "wz-auth": async ds => { try { await api("POST", `/nodes/${enc(ds.id)}/authorize`); toast(appT("m894"), "ok"); refreshCurrent(); } catch (e) { toast(e.message, "err"); } },
   "wz-config": ds => { closeModal(); openConfig(ds.id); },
   "wz-console": ds => { closeModal(); openConsole(ds.id); },

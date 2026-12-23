@@ -161,8 +161,16 @@ func (s *Server) syncLocalDevices(e *endpoint) {
 const hostHeartbeatInterval = 15 * time.Second
 
 // hostHeartbeat refreshes the fields a terminal would report about itself. The
-// machine running the server has no agent, so the server publishes its own
-// process numbers: version, whether it is the active player, CPU and memory.
+// machine running the server has no agent, so the server publishes these numbers:
+// version, whether it is the active player, and the machine's own CPU, memory and
+// temperature.
+//
+// CPU and memory here mean the whole machine, the same claim an agent's heartbeat
+// makes, because the console renders the two node kinds side by side in one column.
+// The server process's own share goes into agent_cpu and agent_mem_mb, which is
+// what an agent puts its /proc/self reading into. Reporting the process under the
+// machine's field is how the host row used to read a 3 % process as an idle
+// machine while the box next to it saturated.
 func (s *Server) hostHeartbeat(playing bool) {
 	proto := ""
 	if playing {
@@ -172,13 +180,17 @@ func (s *Server) hostHeartbeat(playing bool) {
 	if err == nil && time.Since(time.Unix(n.LastSeen, 0)) < hostHeartbeatInterval {
 		return
 	}
+	stats := hostinfo.Sample()
 	cpu, mem := metrics.ProcessStats()
 	if _, err := s.nodes.Heartbeat(node.LocalNodeID, node.Heartbeat{
 		AgentVersion: metrics.Version,
 		Playing:      playing,
 		ActiveProto:  proto,
-		CPU:          cpu,
-		MemMB:        mem,
+		CPU:          stats.CPUPercent,
+		MemMB:        stats.MemUsedMB,
+		TempC:        stats.TempC,
+		AgentCPU:     cpu,
+		AgentMemMB:   mem,
 	}, "127.0.0.1"); err != nil {
 		slog.Warn("zat host heartbeat", "err", err)
 	}

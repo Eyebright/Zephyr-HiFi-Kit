@@ -1063,11 +1063,16 @@ async function openNodeDrawer(id) {
     try {
       const n = await api("GET", `/nodes/${enc(id)}`);
       const powerRead = TC.admin ? api("GET", `/nodes/${enc(id)}/power`) : Promise.resolve(null);
+      // The host's 系统信息 card reads the admin-tier system endpoint, which samples
+      // /proc in this process. A visitor gets no request at all: the endpoint is
+      // administrator-only, so asking would only produce an error on every poll.
+      const systemRead = TC.admin && n.local ? api("GET", `/nodes/${enc(id)}/system`) : Promise.resolve(null);
       const responses = n.local ? await Promise.allSettled([
-        Promise.resolve({ devices: [] }), api("GET", `/nodes/${enc(id)}/devices`), Promise.resolve(null), powerRead
+        Promise.resolve({ devices: [] }), api("GET", `/nodes/${enc(id)}/devices`), Promise.resolve(null), powerRead, systemRead
       ]) : await Promise.allSettled([
         api("GET", `/nodes/${enc(id)}/apps`), api("GET", `/nodes/${enc(id)}/devices`),
-        n.status === "online" && TC.admin ? api("GET", `/nodes/${enc(id)}/local/api/status`) : Promise.resolve(null), powerRead
+        n.status === "online" && TC.admin ? api("GET", `/nodes/${enc(id)}/local/api/status`) : Promise.resolve(null), powerRead,
+        Promise.resolve(null)
       ]);
       if (drawerCtx !== context) return;
       S.nodeApps[id] = responses[0].status === "fulfilled" ? (Array.isArray(responses[0].value) ? responses[0].value : responses[0].value?.apps || []) : null;
@@ -1077,6 +1082,7 @@ async function openNodeDrawer(id) {
       S.nodeDevs[id] = devices;
       S.nodeSvc[id] = responses[2].status === "fulfilled" && Array.isArray(responses[2].value?.services) ? responses[2].value.services : null;
       S.nodePower[id] = responses[3].status === "fulfilled" && Array.isArray(responses[3].value?.actions) ? responses[3].value.actions : null;
+      S.nodeSystem[id] = responses[4].status === "fulfilled" ? responses[4].value || null : null;
       const playable = (devices || []).filter(d => n.status === "online" && d.enabled && d.present && d.online);
       const statuses = await Promise.allSettled(playable.map(d => api("GET", `/nodes/${enc(id)}/play?device_key=${enc(playbackDeviceKey(d))}`)));
       if (drawerCtx !== context) return;
@@ -1100,7 +1106,7 @@ async function openNodeDrawer(id) {
 function nodeDrawerBody(n, apps) {
   const id = n.node_id;
   if (n.local) {
-    return `<div class="d-sec"><span class="lbl">${esc(tcT("tcLocalPlayback"))}</span><div class="kv">${kvRow(tcT("tcConnection"), statusBadge(n.status))}${kvRow(tcT("tcSystemArch"), esc(n.arch || tcT("notReported")))}</div><p class="hint">${esc(tcT("tcLocalNote"))}</p>${tcLocalDeviceSection(n)}</div><div class="d-sec"><span class="lbl">${esc(tcT("tcPlayback"))}</span>${terminalPlaybackSection(n)}<div class="acts mt8">${tcPowerButtons(n)}</div></div>`;
+    return `<div class="d-sec"><span class="lbl">${esc(tcT("tcLocalPlayback"))}</span><div class="kv">${kvRow(tcT("tcConnection"), statusBadge(n.status))}${kvRow(tcT("tcSystemArch"), esc(n.arch || tcT("notReported")))}</div><p class="hint">${esc(tcT("tcLocalNote"))}</p>${tcLocalDeviceSection(n)}</div><div class="d-sec"><span class="lbl">${esc(tcT("tcPlayback"))}</span>${terminalPlaybackSection(n)}<div class="acts mt8">${tcPowerButtons(n)}</div></div>${tcHostSystemSection(n)}${tcHostMaintSection(n)}`;
   }
   let html = `<nav class="tc-tabs" aria-label="${esc(tcT("tcNodeDetails"))}">${[["overview", tcT("tcOverview")], ["services", tcT("installedServices")], ["maintenance", tcT("tcMaintenance")]].map(([key, name]) => `<button class="btn ghost sm ${TC.detailTab === key ? "active" : ""}" data-act="tc-detail-tab" data-tab="${key}" aria-pressed="${TC.detailTab === key}">${esc(name)}</button>`).join("")}</nav>`;
   if (n.status !== "online") html += `<div class="banner warn">${esc(tcT("tcOfflineWarning", { time: tcAgo(n.last_seen) }))}</div>`;
@@ -1177,7 +1183,7 @@ async function tcLoadHistory(id) {
 // next to the whole-system numbers. Older agents never report them and the server
 // defaults them to 0, so a zero pair means "nothing to show" and the system-wide
 // group stays the only group — the previous single-grid layout.
-function tcResourceGrids(n) {
+function tcResourceGrids(n, processCaption = tcT("tcAgentLoad")) {
   const box = (label, value) => `<div><span>${esc(label)}</span><strong>${esc(value)}</strong></div>`;
   const pct = v => v == null ? tcT("unknown") : I18n.number(Number(v) / 100, { style: "percent", minimumFractionDigits: 1, maximumFractionDigits: 1 });
   const mem = v => v == null ? tcT("unknown") : I18n.number(Number(v), { maximumFractionDigits: 0 }) + " MB";
@@ -1185,7 +1191,73 @@ function tcResourceGrids(n) {
   const hasAgent = Number(n.agent_cpu) > 0 || Number(n.agent_mem_mb) > 0;
   if (!hasAgent) return systemGrid;
   return `<div class="tc-res-cap">${esc(tcT("tcSystemLoad"))}</div>${systemGrid}` +
-    `<div class="tc-res-cap">${esc(tcT("tcAgentLoad"))}</div><div class="tc-resources">${box("CPU", pct(n.agent_cpu))}${box(tcT("tcMemory"), mem(n.agent_mem_mb))}</div>`;
+    `<div class="tc-res-cap">${esc(processCaption)}</div><div class="tc-resources">${box("CPU", pct(n.agent_cpu))}${box(tcT("tcMemory"), mem(n.agent_mem_mb))}</div>`;
+}
+// The 系统信息 card. The host answers it live from this very process; a terminal
+// answers the same shape from its last heartbeat, and the source row is what keeps
+// those two claims apart.
+//
+// Administrators only, because the payload is a fingerprint: a hostname, a kernel
+// string and a volume layout. GET /metrics/server is public and says none of it.
+//
+// Zero renders as 未检测到 rather than as a measurement. A Windows or Android server
+// has no /proc, so its load, uptime and temperature are claims the machine never
+// made; printing "0.00" would present an unknown as an idle box.
+function tcHostSystemSection(n) {
+  const sys = S.nodeSystem[n.node_id];
+  if (!sys) return "";
+  const none = tcT("tcHostNotDetected");
+  const said = v => Number(v) > 0;
+  const mb = v => I18n.number(Number(v), { maximumFractionDigits: 0 }) + " MB";
+  const live = sys.source === "live";
+  const load = (Array.isArray(sys.load) ? sys.load : []).some(x => Number(x) > 0)
+    ? (sys.load || []).map(x => appFixed(Number(x), 2)).join(" · ") : none;
+  const memory = said(sys.mem_total_mb)
+    ? `${mb(sys.mem_used_mb)} / ${mb(sys.mem_total_mb)} · ${I18n.number(Number(sys.mem_percent) / 100, { style: "percent", maximumFractionDigits: 1 })}`
+    : (said(sys.mem_used_mb) ? mb(sys.mem_used_mb) : none);
+  const version = sys.server_version || sys.agent_version || "";
+  const rows =
+    kvRow(tcT("tcHostHostname"), sys.hostname ? esc(sys.hostname) : esc(none)) +
+    kvRow(tcT("tcSystemArch"), esc([sys.distro, sys.arch].filter(Boolean).join(" · ") || none)) +
+    kvRow(tcT("tcHostKernel"), sys.kernel ? `<span class="mono">${esc(sys.kernel)}</span>` : esc(none)) +
+    kvRow(tcT("tcHostCores"), said(sys.cores) ? esc(appN(sys.cores)) : esc(none)) +
+    kvRow(tcT("tcHostLoad"), esc(load)) +
+    kvRow(tcT("tcMemory"), `<span class="mono">${memory}</span>`) +
+    kvRow(tcT("tcTemperature"), said(sys.temp_c) ? `<span class="mono">${esc(I18n.number(Number(sys.temp_c), { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + " °C")}</span>` : esc(none)) +
+    kvRow(tcT("tcHostUptime"), said(sys.uptime_sec) ? `<span class="mono">${esc(fmtUp(sys.uptime_sec))}</span>` : esc(none)) +
+    kvRow(live ? tcT("tcHostVersion") : tcT("tcHostAgentVersion"), version ? `<span class="mono">${esc(version)}</span>` : esc(none)) +
+    kvRow(tcT("tcHostSampled"), `${live ? badge(tcT("tcHostSourceLive"), "ok") : badge(tcT("tcHostSourceHeartbeat"), "muted")} <span class="mono">${esc(tcTime(sys.collected_at))}</span> <span class="txt-faint">${esc(tcAgo(sys.collected_at))}</span>`);
+  const disks = Array.isArray(sys.disks) ? sys.disks : [];
+  const volumes = disks.length ? `<div class="tc-res-cap">${esc(tcT("tcHostVolumes"))}</div>` +
+    `<div class="tbl-wrap"><table class="tbl min0"><thead><tr><th>${esc(tcT("tcHostMount"))}</th><th>${esc(tcT("tcHostUsage"))}</th><th>${esc(tcT("tcHostPercent"))}</th></tr></thead><tbody>` +
+    disks.map(d => `<tr><td class="cell-mono sub">${esc(d.path || "—")}</td><td class="cell-mono">${esc(sysDiskSpan(d.used_bytes, d.total_bytes))}</td><td class="cell-mono">${esc(appFixed(Number(d.percent) || 0, 0) + " %")}</td></tr>`).join("") +
+    `</tbody></table></div>` : "";
+  return `<div class="d-sec"><span class="lbl">${esc(tcT("tcHostSystem"))}</span>${tcResourceGrids(n, tcT("tcHostProcessLoad"))}<div class="kv mt12">${rows}</div>${volumes}</div>`;
+}
+// The host's maintenance block. Package numbers are whatever the last stored check found,
+// never a fresh apt run: this drawer polls, and a read that takes seconds belongs to a
+// command the operator started on purpose. Before any check the block says 尚未检查 —
+// showing "0" would present an unasked question as an answered one.
+//
+// The upgrade command is copyable text, not a button: the server is unprivileged by design
+// and would be replacing the libraries under a playing stream if it ran it.
+function tcHostMaintSection(n) {
+  if (!TC.admin) return "";
+  const sys = S.nodeSystem[n.node_id] || {};
+  const pkg = sys.packages || null;
+  const checked = pkg && Number(pkg.checked_at) > 0;
+  const notChecked = tcT("tcHostNotChecked");
+  const rows =
+    kvRow(tcT("tcHostPackages"), checked ? `<span class="mono">${esc(appN(pkg.upgradable || 0))}</span>` : esc(notChecked)) +
+    kvRow(tcT("tcHostLastCheck"), checked ? `${esc(tcTime(pkg.checked_at))} <span class="txt-faint">${esc(tcAgo(pkg.checked_at))}</span>` : esc(notChecked)) +
+    kvRow(tcT("tcHostReboot"), checked ? (pkg.reboot_required ? badge(tcT("tcHostRebootYes"), "warn") : badge(tcT("tcHostRebootNo"), "muted")) : esc(notChecked));
+  const cmd = (pkg && pkg.upgrade_command) || "";
+  const copy = cmd ? `<div class="log-box mono mt12">${esc(cmd)}</div>` +
+    `<div class="acts mt8"><button class="btn ghost sm" data-act="tc-copy-apt" data-id="${esc(n.node_id)}">${icon("copy", 14)} ${esc(tcT("tcHostCopyCmd"))}</button></div>` : "";
+  return `<div class="d-sec"><span class="lbl">${esc(tcT("tcHostMaint"))}</span><div class="kv">${rows}</div>` +
+    `<p class="hint">${esc(tcT("tcHostMaintNote"))}</p>${copy}` +
+    `<div class="acts mt8"><button class="btn ghost sm" data-act="node-os" data-id="${esc(n.node_id)}">${esc(tcT("tcOSPackages"))}</button>` +
+    `<button class="btn ghost sm" data-act="node-net" data-id="${esc(n.node_id)}">${esc(tcT("tcNetwork"))}</button></div></div>`;
 }
 function tcSourceBadge(source) { return source === "system" ? badge(tcT("sourceSystem"), "info") : ["server", "managed"].includes(source) ? badge(tcT("sourceServer"), "ok") : badge(source || tcT("sourceUnknown"), "muted"); }
 // Each surface passes its own admin flag: the terminal centre caches the session read on

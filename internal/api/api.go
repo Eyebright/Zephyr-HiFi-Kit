@@ -661,6 +661,8 @@ func serviceErrorCode(err error, fallback string) string {
 		return "node_playing"
 	case errors.Is(err, node.ErrLocalNode):
 		return "local_node_no_agent"
+	case errors.Is(err, commands.ErrHostChangeRefused):
+		return "host_change_refused"
 	case errors.Is(err, commands.ErrPlaying):
 		return "upgrade_playing"
 	case errors.Is(err, commands.ErrPlayingInstall):

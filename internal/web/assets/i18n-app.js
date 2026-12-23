@@ -1165,5 +1165,7 @@ I18n.register("app", {
   "navNoPlaylists": ["还没有播放列表", "還沒有播放清單", "No playlists yet"],
   "plPageBack": ["播放列表", "播放清單", "Playlists"],
   "plPageAdd": ["曲目", "曲目", "Tracks"],
-  "plPageAddHint": ["在音乐库“曲目”页勾选曲目后，点击“加列表”选择本播放列表即可加入。", "在音樂庫「曲目」頁勾選曲目後，點擊「加清單」選擇本播放清單即可加入。", "Select tracks in the library Tracks tab, then use “Add to playlist” and pick this playlist."]
+  "plPageAddHint": ["在音乐库“曲目”页勾选曲目后，点击“加列表”选择本播放列表即可加入。", "在音樂庫「曲目」頁勾選曲目後，點擊「加清單」選擇本播放清單即可加入。", "Select tracks in the library Tracks tab, then use “Add to playlist” and pick this playlist."],
+  "osHostCopyCmd": ["复制升级命令", "複製升級命令", "Copy the upgrade command"],
+  "osHostNoUpgrade": ["服务端不代执行本机升级，请稍后在主机上运行命令。", "服務端不會代執行本機升級，請稍後在主機上執行命令。", "The server never upgrades its own machine. Run the command on the host instead."]
 });
