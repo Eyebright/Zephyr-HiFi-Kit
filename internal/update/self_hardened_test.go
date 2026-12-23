@@ -292,6 +292,11 @@ func TestRootHelperMarkerNamesAgreeWithGo(t *testing.T) {
 	if !strings.Contains(helper, "systemctl restart") {
 		t.Error("helper is expected to restart the unit itself")
 	}
+	// Two-part tags are this project's full-release form (v1.09); a regex that
+	// only accepts three parts rejects every real upgrade.
+	if !strings.Contains(helper, `^[0-9]+\.[0-9]+(\.[0-9]+)?$`) {
+		t.Error("helper does not accept the two-part release version form")
+	}
 	unit, err := os.ReadFile(filepath.Join("..", "..", "packaging", "server", "hifihub-apply-update.path"))
 	if err != nil {
 		t.Fatalf("path unit missing: %v", err)

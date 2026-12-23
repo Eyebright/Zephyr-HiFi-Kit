@@ -76,7 +76,9 @@ while IFS='=' read -r key val; do
 	esac
 done <"$PENDING"
 
-[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || reject "版本号 $version 不合法"
+# Two-part tags are this project's full-release form (v1.09), three-part is the
+# Android hotfix form; both are legitimate swap targets.
+[[ "$version" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || reject "版本号 $version 不合法"
 [[ "$arch" == "amd64" || "$arch" == "arm64" ]] || reject "架构 $arch 不受支持"
 [[ "$tar_sha" =~ ^[0-9a-f]{64}$ && "$bin_sha" =~ ^[0-9a-f]{64}$ ]] || reject "请求里的校验和格式不对"
 tar_name="Zephyr-HiFi-Kit-server-$version.tar.gz"
