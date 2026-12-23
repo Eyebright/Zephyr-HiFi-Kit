@@ -667,10 +667,17 @@ img.cover.big { object-fit: cover; background: none; }
 .peq-f .inp { width: 76px; }
 .eq-preset-foot { display: flex; align-items: flex-end; gap: 10px; margin-top: 14px; padding-top: 12px; border-top: 1px dashed var(--line); }
 .eq-preset-foot .field { flex: 1 1 180px; margin: 0; }
-.eq-preset-list { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; }
-.eq-preset-row { display: flex; align-items: center; gap: 8px; font-size: 12px; }
-.eq-preset-row > span:first-child { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.eq-preset-row .f-hint { flex: 1 1 auto; text-align: right; }
+.eq-presets { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 8px; margin-top: 8px; }
+.eq-preset-card { position: relative; border: 1px solid var(--line); border-radius: var(--r-sm); background: rgba(var(--deep-rgb),.35); transition: border-color .15s, background .15s; }
+.eq-preset-card:hover { border-color: rgba(var(--sand-rgb),.45); }
+.eq-preset-card.on { border-color: var(--amber); background: rgba(var(--amber-rgb),.09); }
+.eq-preset-pick { display: block; width: 100%; padding: 6px 6px 7px; border: 0; background: none; color: inherit; font: inherit; text-align: center; cursor: pointer; }
+.eq-thumb { display: block; width: 100%; height: 42px; }
+.eq-preset-name { display: block; margin-top: 3px; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.eq-preset-lab { display: block; font-size: 10px; color: var(--muted); }
+.eq-preset-del { position: absolute; top: 3px; right: 3px; padding: 2px 5px; opacity: .55; }
+.eq-preset-card:hover .eq-preset-del, .eq-preset-card:focus-within .eq-preset-del { opacity: 1; }
+.eq-preset-tag { margin-left: 6px; font-size: 10px; color: var(--amber); }
 .acts { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 /* The console owns the whole viewport at every width: the queue needs the height the
    rest of the shell leaves, and a centred popup would squeeze it down to a few rows. */
@@ -718,6 +725,9 @@ img.cover.big { object-fit: cover; background: none; }
 /* 窄屏不再折成两行八列：16 根杆排不下时横向滚动比错行更好读，槽位加宽到拇指尺寸。 */
 .eq-band-slot { width: 40px; height: 96px; }
 .eq-band-slot input[type="range"] { width: 96px; height: 40px; }
+/* 缩略卡片在窄屏多挤一列，名字和斜率标签仍各占一行，不靠 hover 才看得到删除。 */
+.eq-presets { grid-template-columns: repeat(auto-fill, minmax(86px, 1fr)); }
+.eq-preset-del { opacity: 1; }
 .pb-vol-menu { min-width: 170px; }
 }
 @media (max-width: 400px) {
