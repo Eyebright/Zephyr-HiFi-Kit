@@ -261,6 +261,11 @@ func (a *API) nodeSubresource(w http.ResponseWriter, r *http.Request) {
 		a.requireSettingsAdmin(a.nodeOSUpdates)(w, r)
 	case "netdiag":
 		a.requireSettingsAdmin(a.nodeNetDiag)(w, r)
+	case "system":
+		// A hostname, a kernel string and a volume layout identify the machine, so
+		// this reads at the administrator tier even though it changes nothing. The
+		// public /metrics/server and the play-scope node list both stay narrower.
+		a.requireSettingsAdmin(a.nodeSystem)(w, r)
 	case "devices":
 		a.requirePlayScope(a.nodeDevices)(w, r)
 	case "power":
