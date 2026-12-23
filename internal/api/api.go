@@ -380,6 +380,7 @@ func (a *API) routes() {
 
 	// Version convergence: server self-update + fleet auto-iteration.
 	a.adminScope("GET /api/v1/update/status", a.updateStatus)
+	a.adminScope("GET /api/v1/update/chain", a.updateChain)
 	a.adminScope("POST /api/v1/update/check", a.updateCheck)
 	a.adminScope("POST /api/v1/update/apply", a.updateApply)
 	a.adminScope("POST /api/v1/update/auto", a.updateAuto)

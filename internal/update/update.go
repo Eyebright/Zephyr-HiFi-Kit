@@ -67,6 +67,18 @@ func (o *Options) defaults() {
 	}
 }
 
+// Option attaches a collaborator that the integrity chain uses. It is kept out
+// of New's positional arguments so every existing caller stays valid while the
+// chain gains capabilities, and so an absent collaborator stays a distinguishable
+// state instead of a zero value that pretends to work.
+type Option func(*Service)
+
+// WithSigner lets the service sign the distribution manifest it rewrites, so
+// /dl/SHA256SUMS.asc keeps covering the bytes the cache actually serves.
+func WithSigner(sg signature.Signer) Option {
+	return func(s *Service) { s.signer = sg }
+}
+
 // Service owns self-update and fleet convergence state.
 type Service struct {
 	db    *sql.DB
@@ -75,8 +87,12 @@ type Service struct {
 	tasks *task.Service
 	lic   *license.Service
 	ver   signature.Verifier
-	feed  Feed
-	opt   Options
+	// signer produces the detached signature that keeps /dl/SHA256SUMS.asc
+	// covering the bytes the cache actually serves. Nil when no signing key is
+	// configured, which is a stated state of the chain rather than a failure.
+	signer signature.Signer
+	feed   Feed
+	opt    Options
 
 	mu     sync.Mutex
 	state  domain.ServerUpdateState
@@ -88,9 +104,12 @@ type Service struct {
 }
 
 // New builds the update service and restores persisted state.
-func New(s *store.Store, n *node.Service, c *commands.Service, t *task.Service, lic *license.Service, ver signature.Verifier, feed Feed, opt Options) *Service {
+func New(s *store.Store, n *node.Service, c *commands.Service, t *task.Service, lic *license.Service, ver signature.Verifier, feed Feed, opt Options, opts ...Option) *Service {
 	opt.defaults()
 	sv := &Service{db: s.DB, nodes: n, cmds: c, tasks: t, lic: lic, ver: ver, feed: feed, opt: opt}
+	for _, o := range opts {
+		o(sv)
+	}
 	sv.state = domain.ServerUpdateState{Current: opt.Current, State: "idle", AutoApply: opt.AutoApply, FeedURL: opt.FeedURL}
 	sv.policy = domain.FleetUpdatePolicy{Enabled: opt.FleetEnabled, MaxParallel: opt.MaxParallel, MaxAttempts: opt.MaxAttempts, RingPercent: opt.RingPercent}
 	if raw, ok := sv.readKV("update.server"); ok {

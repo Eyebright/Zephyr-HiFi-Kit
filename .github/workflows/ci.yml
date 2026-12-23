@@ -812,6 +812,15 @@ jobs:
             grep -q \"signed\":true /tmp/ingested.json || { echo "!! auto-signed ingest missing signed flag"; exit 1; }
             curl -fsS -o /tmp/auto.asc "$base/repo/nas-test/1.0/amd64/sig"
             gpg --homedir /data/gnupg --batch --verify /tmp/auto.asc /tmp/unsigned.deb
+            # The cache manifest the fleet reads is served from /dl/, so its signature
+            # has to be fetchable the same way: a terminal verifies what it downloads
+            # without shell access to /data. A name outside the whitelist still 404s.
+            gpg --homedir /data/gnupg --batch --yes --armor --detach-sign --output /data/dist/SHA256SUMS.asc /data/dist/SHA256SUMS
+            curl -fsS -o /tmp/cache.sums "$origin/dl/SHA256SUMS"
+            curl -fsS -o /tmp/cache.asc "$origin/dl/SHA256SUMS.asc"
+            gpg --homedir /data/gnupg --batch --verify /tmp/cache.asc /tmp/cache.sums
+            code=$(curl -s -o /dev/null -w '%{http_code}' "$origin/dl/SHA256SUMS.asc.bak")
+            [ "$code" = 404 ] || { echo "!! /dl/ served a name outside the whitelist: $code"; exit 1; }
             # A detached signature that cannot be verified is still refused (NFR-S2).
             printf "not-a-signature\n" > /tmp/bad.asc
             code=$(curl -s -o /tmp/rejected.json -w "%{http_code}" -b /tmp/admin.cookies -H "Origin: $origin" -X POST "$base/apps/nas-test/versions" -F "meta={\"version\":\"2.0\",\"arch\":\"amd64\",\"format\":\"deb\"}" -F "artifact=@/tmp/unsigned.deb" -F "signature=@/tmp/bad.asc")
@@ -902,6 +911,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
+          RELEASE_GPG_PRIVATE_KEY: ${{ secrets.RELEASE_GPG_PRIVATE_KEY }}
+          RELEASE_GPG_PASSPHRASE: ${{ secrets.RELEASE_GPG_PASSPHRASE }}
         run: |
           [ "$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft)" = true ] || { echo "Refusing to modify a published release"; exit 1; }
           VERSION="${GITHUB_REF_NAME#v}"
@@ -949,7 +960,27 @@ jobs:
           ( cd "$assets" && find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%f\0' \
               | LC_ALL=C sort -z | xargs -0 sha256sum > SHA256SUMS )
           ( cd "$assets" && sha256sum --check --strict SHA256SUMS )
-          gh release upload "$GITHUB_REF_NAME" "$assets/SHA256SUMS" "$assets/$legacy.tar.gz" --clobber
+          # The manifest is what every downstream checksum is measured against, so it
+          # is the thing worth signing: internal/update/chain.go refuses an unsigned
+          # SHA256SUMS in enforce mode rather than trusting a hash list it cannot
+          # attribute. Without the secret the release still publishes — and the
+          # console's chain card reports the gap instead of pretending it closed.
+          if [ -n "${RELEASE_GPG_PRIVATE_KEY:-}" ]; then
+            GNUPGHOME="$(mktemp -d)"
+            export GNUPGHOME
+            printf '%s\n' "$RELEASE_GPG_PRIVATE_KEY" | gpg --batch --import
+            ( cd "$assets" && gpg --batch --yes --pinentry-mode loopback \
+                --passphrase "${RELEASE_GPG_PASSPHRASE:-}" \
+                --armor --detach-sign --output SHA256SUMS.asc SHA256SUMS )
+            ( cd "$assets" && gpg --batch --verify SHA256SUMS.asc SHA256SUMS )
+            gpg --batch --with-colons --list-keys | awk -F: '/^fpr/{print "release signing key: " $10; exit}'
+            rm -rf "$GNUPGHOME"
+          else
+            echo "::warning::未配置 RELEASE_GPG_PRIVATE_KEY，SHA256SUMS 将以未签名发布；enforce 模式的服务端会拒绝据此更新终端包"
+          fi
+          signed=()
+          if [ -s "$assets/SHA256SUMS.asc" ]; then signed+=("$assets/SHA256SUMS.asc"); fi
+          gh release upload "$GITHUB_REF_NAME" "$assets/SHA256SUMS" ${signed[@]+"${signed[@]}"} "$assets/$legacy.tar.gz" --clobber
           gh release edit "$GITHUB_REF_NAME" --draft=false
 
   e2e:
@@ -1007,6 +1038,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
+          RELEASE_GPG_PRIVATE_KEY: ${{ secrets.RELEASE_GPG_PRIVATE_KEY }}
+          RELEASE_GPG_PASSPHRASE: ${{ secrets.RELEASE_GPG_PASSPHRASE }}
         run: |
           [ "$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft)" = true ] || { echo "Refusing to modify a published release"; exit 1; }
           VERSION="${GITHUB_REF_NAME#v}"
@@ -1018,5 +1051,21 @@ jobs:
           ( cd "$assets" && find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%f\0' \
               | LC_ALL=C sort -z | xargs -0 sha256sum > SHA256SUMS )
           ( cd "$assets" && sha256sum --check --strict SHA256SUMS )
-          gh release upload "$GITHUB_REF_NAME" "$assets/SHA256SUMS" --clobber
+          # Same rule as the full release job: a hotfix manifest that no key vouches for
+          # is refused by enforce-mode servers, so it is signed here when the key exists.
+          if [ -n "${RELEASE_GPG_PRIVATE_KEY:-}" ]; then
+            GNUPGHOME="$(mktemp -d)"
+            export GNUPGHOME
+            printf '%s\n' "$RELEASE_GPG_PRIVATE_KEY" | gpg --batch --import
+            ( cd "$assets" && gpg --batch --yes --pinentry-mode loopback \
+                --passphrase "${RELEASE_GPG_PASSPHRASE:-}" \
+                --armor --detach-sign --output SHA256SUMS.asc SHA256SUMS )
+            ( cd "$assets" && gpg --batch --verify SHA256SUMS.asc SHA256SUMS )
+            rm -rf "$GNUPGHOME"
+          else
+            echo "::warning::未配置 RELEASE_GPG_PRIVATE_KEY，SHA256SUMS 将以未签名发布"
+          fi
+          signed=()
+          if [ -s "$assets/SHA256SUMS.asc" ]; then signed+=("$assets/SHA256SUMS.asc"); fi
+          gh release upload "$GITHUB_REF_NAME" "$assets/SHA256SUMS" ${signed[@]+"${signed[@]}"} --clobber
           gh release edit "$GITHUB_REF_NAME" --draft=false

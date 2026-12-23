@@ -87,8 +87,13 @@ func main() {
 	defer st.Close()
 
 	verifier := signature.New(cfg.SignatureMode, cfg.GPGHome)
+	// One signing identity for the whole instance: artifacts ingested into /repo
+	// and the /dl/ manifest the fleet reads are signed by the same local key, so
+	// the console can say "this cache's manifest verifies" without the operator
+	// running gpg by hand.
+	signer := signature.NewSigner(cfg.SignatureMode, cfg.SigningGPGHome, cfg.SigningKey)
 	cat := catalog.New(st)
-	rp := repo.New(cfg.ArtifactsDir, verifier, repo.WithSigner(signature.NewSigner(cfg.SignatureMode, cfg.SigningGPGHome, cfg.SigningKey)))
+	rp := repo.New(cfg.ArtifactsDir, verifier, repo.WithSigner(signer))
 	boms := bom.New(st, cat)
 	nodes := node.New(st, cfg.OfflineAfter)
 	lic := license.New(st, verifier)
@@ -209,7 +214,7 @@ func main() {
 		DistDir:      cfg.DistDir,
 		StageDir:     cfg.UpdateStageDir,
 		Restart:      restart,
-	})
+	}, update.WithSigner(signer))
 	alts.SetUpdateService(upd)
 
 	var agentDiscovery *discovery.Service
