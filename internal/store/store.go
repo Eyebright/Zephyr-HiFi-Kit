@@ -187,6 +187,15 @@ func (s *Store) additiveMigrate() error {
 		// defaults so an upgraded database behaves as it did before the migration.
 		{"mounts", "auto_scan", "INTEGER NOT NULL DEFAULT -1"},
 		{"mounts", "scan_interval_min", "INTEGER NOT NULL DEFAULT 0"},
+		// mounts: per-source directory exclusions. Newline-separated directories
+		// written relative to the source root; an entry without a slash is a folder
+		// name skipped at any depth. The scan walk refuses to enter them and drops the
+		// index rows it had for their files, the same statement a vanished file is
+		// dropped with, so files on disk and the favourites and history that point at
+		// them are untouched and emptying the list brings the same track ids back.
+		// Parsing lives in internal/library/ignore.go. Empty means "skip nothing",
+		// which is every source written before this column existed.
+		{"mounts", "ignore_dirs", "TEXT NOT NULL DEFAULT ''"},
 		// mounts: remote WebDAV sources. Only kind='webdav' rows read these, so
 		// existing local and SMB rows keep the empty defaults and their lifecycle
 		// is untouched. base_url is the normalised server root without userinfo,

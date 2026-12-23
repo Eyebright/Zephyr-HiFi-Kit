@@ -70,20 +70,23 @@ type Source struct {
 	Writable        bool   `json:"writable"`
 	AutoScan        int    `json:"auto_scan"`
 	ScanIntervalMin int    `json:"scan_interval_min"`
-	BaseURL         string `json:"base_url,omitempty"`
-	RemotePath      string `json:"remote_path,omitempty"`
-	TLSMode         string `json:"tls_mode,omitempty"`
-	CertPin         string `json:"cert_pin,omitempty"`
-	CredCipher      string `json:"-"`
-	HasCredential   bool   `json:"has_credential,omitempty"`
-	Status          string `json:"status"`
-	Detail          string `json:"detail"`
-	CreatedAt       int64  `json:"created_at"`
-	MountedAt       int64  `json:"mounted_at"`
-	LastScan        int64  `json:"last_scan"`
-	LastSeenAt      int64  `json:"last_seen_at"`
-	Label           string `json:"label"`
-	Removable       bool   `json:"removable,omitempty"`
+	// IgnoreDirs lists directories this source must not index, newline-separated and
+	// relative to its root. See internal/library/ignore.go for the matching rules.
+	IgnoreDirs    string `json:"ignore_dirs"`
+	BaseURL       string `json:"base_url,omitempty"`
+	RemotePath    string `json:"remote_path,omitempty"`
+	TLSMode       string `json:"tls_mode,omitempty"`
+	CertPin       string `json:"cert_pin,omitempty"`
+	CredCipher    string `json:"-"`
+	HasCredential bool   `json:"has_credential,omitempty"`
+	Status        string `json:"status"`
+	Detail        string `json:"detail"`
+	CreatedAt     int64  `json:"created_at"`
+	MountedAt     int64  `json:"mounted_at"`
+	LastScan      int64  `json:"last_scan"`
+	LastSeenAt    int64  `json:"last_seen_at"`
+	Label         string `json:"label"`
+	Removable     bool   `json:"removable,omitempty"`
 	// External marks an SMB row that lives on a system-managed (fstab/automount)
 	// kernel mount the service neither creates nor releases; computed on every
 	// read in GetMount/ListMounts, never stored.
@@ -114,6 +117,12 @@ type ScanResult struct {
 	// a whole drive needs to see that those were ignored rather than lost. Local
 	// sources never set it, so omitempty keeps stored scan_result JSON stable.
 	Skipped int `json:"skipped,omitempty"`
+	// Ignored counts the index rows this scan dropped because their directory is on the
+	// source's exclusion list. They are deliberately kept out of Removed: that number is
+	// the walk's verdict about files no longer on disk, and conflating the two would turn
+	// "you excluded 265 folders' worth of music" into "you deleted 265 files". omitempty
+	// keeps stored scan_result JSON stable for every source that never lists a directory.
+	Ignored int `json:"ignored,omitempty"`
 }
 
 // AddSourceRequest is the client-supplied source configuration.
@@ -134,6 +143,10 @@ type AddSourceRequest struct {
 	CertPin         string `json:"cert_pin"`
 	AutoScan        *int   `json:"auto_scan,omitempty"`
 	ScanIntervalMin *int   `json:"scan_interval_min,omitempty"`
+	// IgnoreDirs is a pointer for the same reason the two scan numbers are: an omitted
+	// field on a PATCH means "leave the stored list alone", which a plain string cannot
+	// say once clearing the list is itself a change.
+	IgnoreDirs *string `json:"ignore_dirs,omitempty"`
 }
 
 // AddMountRequest is the legacy name for AddSourceRequest.
@@ -710,6 +723,9 @@ func (s *Service) AddMount(req AddMountRequest) (Mount, error) {
 			if req.ScanIntervalMin == nil {
 				m.ScanIntervalMin = old.ScanIntervalMin
 			}
+			if req.IgnoreDirs == nil {
+				m.IgnoreDirs = old.IgnoreDirs
+			}
 			password, cipher := m.Password, m.CredCipher
 			if req.Password != "" && (m.Kind == kindBaidu || m.Kind == kindWebDAV) {
 				// configuredMount sealed the credential against the freshly generated
@@ -720,8 +736,8 @@ func (s *Service) AddMount(req AddMountRequest) (Mount, error) {
 					return Mount{}, err
 				}
 			}
-			_, err = s.db.Exec(`UPDATE mounts SET status=?,detail='',username=?,password=?,domain=?,version=?,text_encoding=?,writable=?,auto_scan=?,scan_interval_min=?,base_url=?,remote_path=?,tls_mode=?,cert_pin=?,cred_cipher=? WHERE id=?`,
-				StatusUnmounted, m.Username, password, m.Domain, m.Version, m.TextEncoding, boolInt(m.Writable), m.AutoScan, m.ScanIntervalMin,
+			_, err = s.db.Exec(`UPDATE mounts SET status=?,detail='',username=?,password=?,domain=?,version=?,text_encoding=?,writable=?,auto_scan=?,scan_interval_min=?,ignore_dirs=?,base_url=?,remote_path=?,tls_mode=?,cert_pin=?,cred_cipher=? WHERE id=?`,
+				StatusUnmounted, m.Username, password, m.Domain, m.Version, m.TextEncoding, boolInt(m.Writable), m.AutoScan, m.ScanIntervalMin, m.IgnoreDirs,
 				m.BaseURL, m.RemotePath, m.TLSMode, m.CertPin, cipher, old.ID)
 			if err != nil {
 				return Mount{}, err
@@ -753,10 +769,10 @@ func (s *Service) AddMount(req AddMountRequest) (Mount, error) {
 		return old, nil
 	}
 	_, err = s.db.Exec(`INSERT INTO mounts
-		(id,host,share,target,username,password,domain,version,text_encoding,writable,status,detail,created_at,mounted_at,kind,auto_scan,scan_interval_min,base_url,remote_path,tls_mode,cert_pin,cred_cipher)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		(id,host,share,target,username,password,domain,version,text_encoding,writable,status,detail,created_at,mounted_at,kind,auto_scan,scan_interval_min,ignore_dirs,base_url,remote_path,tls_mode,cert_pin,cred_cipher)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		id, m.Host, m.Share, m.Target, m.Username, m.Password, m.Domain, m.Version, m.TextEncoding,
-		boolInt(m.Writable), StatusUnmounted, "", time.Now().Unix(), 0, m.Kind, m.AutoScan, m.ScanIntervalMin,
+		boolInt(m.Writable), StatusUnmounted, "", time.Now().Unix(), 0, m.Kind, m.AutoScan, m.ScanIntervalMin, m.IgnoreDirs,
 		m.BaseURL, m.RemotePath, m.TLSMode, m.CertPin, m.CredCipher)
 	if err != nil {
 		return Mount{}, err
@@ -767,7 +783,7 @@ func (s *Service) AddMount(req AddMountRequest) (Mount, error) {
 	return s.GetMount(id)
 }
 
-const sourceCols = `id,host,share,target,username,password,domain,version,text_encoding,writable,status,detail,created_at,mounted_at,kind,last_scan,scan_result,auto_scan,scan_interval_min,base_url,remote_path,tls_mode,cert_pin,cred_cipher,root_path,volume_uuid,last_seen_at,label,removable`
+const sourceCols = `id,host,share,target,username,password,domain,version,text_encoding,writable,status,detail,created_at,mounted_at,kind,last_scan,scan_result,auto_scan,scan_interval_min,ignore_dirs,base_url,remote_path,tls_mode,cert_pin,cred_cipher,root_path,volume_uuid,last_seen_at,label,removable`
 
 // mountCols is the legacy name for sourceCols.
 const mountCols = sourceCols
@@ -779,7 +795,7 @@ func scanSource(row interface{ Scan(...any) error }) (Source, error) {
 	var removable int
 	err := row.Scan(&m.ID, &m.Host, &m.Share, &m.Target, &m.Username, &m.Password, &m.Domain,
 		&m.Version, &m.TextEncoding, &writable, &m.Status, &m.Detail, &m.CreatedAt, &m.MountedAt, &m.Kind, &m.LastScan, &result,
-		&m.AutoScan, &m.ScanIntervalMin, &m.BaseURL, &m.RemotePath, &m.TLSMode, &m.CertPin, &m.CredCipher,
+		&m.AutoScan, &m.ScanIntervalMin, &m.IgnoreDirs, &m.BaseURL, &m.RemotePath, &m.TLSMode, &m.CertPin, &m.CredCipher,
 		&m.RootPath, &m.VolumeUUID, &m.LastSeenAt, &m.Label, &removable)
 	if err != nil {
 		return m, err
@@ -1169,6 +1185,11 @@ func (s *Service) scanChanges(ctx context.Context, id string, full bool) (ScanRe
 		remaining[t.RelPath] = t
 		prevByRel[t.RelPath] = t
 	}
+	// ign carries mounts.ignore_dirs. A directory on the list is never entered, and the
+	// rows it used to hold are reported and dropped as excluded rather than as files the
+	// user deleted, which is why they get their own set instead of joining remaining.
+	ign := parseIgnoreDirs(m.IgnoreDirs)
+	excluded := map[string]Track{}
 	s.progUpdateFor(id, func(p *ScanProgress) {
 		p.SourceID, p.Running, p.Phase = id, true, "walking"
 		p.TotalEstimate, p.StartedAt = len(previous), time.Now().Unix()
@@ -1335,6 +1356,16 @@ func (s *Service) scanChanges(ctx context.Context, id string, full bool) (ScanRe
 			return nil
 		}
 		if d.IsDir() {
+			// An excluded directory is passed by before anything else about it matters,
+			// so its files are never probed over the mount and its rows can never be
+			// counted as newly indexed.
+			if !ign.empty() {
+				if dirRel, derr := filepath.Rel(root, p); derr == nil {
+					if ign.dir(filepath.ToSlash(dirRel)) {
+						return filepath.SkipDir
+					}
+				}
+			}
 			// While resuming, whole directories lexically before the cursor
 			// cannot contain unprocessed files: skip them instead of walking
 			// every entry over the network mount.
@@ -1497,6 +1528,21 @@ func (s *Service) scanChanges(ctx context.Context, id string, full bool) (ScanRe
 	result.Updated = max(0, result.Updated+cueStats.updated-cueStats.droppedUpdated)
 	result.Unchanged += cueStats.unchanged
 	backfill = append(backfill, cueStats.needsCover...)
+	// The exclusion list is applied to the rows as well as to the walk: a directory that
+	// is now skipped still carries the index rows it gained before it was listed, and
+	// dropping those is the point of the setting. They are counted apart from Removed so
+	// the result reads as "excluded N, deleted M" rather than pretending the user deleted
+	// a folder of music, and so the empty-source guard below judges only the rows the walk
+	// genuinely could not see on disk.
+	if !ign.empty() {
+		for rel, t := range remaining {
+			if ign.file(rel) {
+				excluded[rel] = t
+				delete(remaining, rel)
+			}
+		}
+	}
+	result.Ignored = len(excluded)
 	// A walk that offered no audio file at all while the index still holds rows
 	// is not a trusted deletion signal: the host mount may have vanished and left
 	// an empty directory in its place, and a full scan runs on the same walk, so
@@ -1598,7 +1644,17 @@ func (s *Service) scanChanges(ctx context.Context, id string, full bool) (ScanRe
 	if err := rememberTrackIdentities(ctx, tx, id); err != nil {
 		return ScanResult{}, err
 	}
+	// Ignored rows leave by the same statement as rows whose file is gone, and no other:
+	// favourites, playlist items and play history carry a track_id with no foreign key by
+	// design, so they keep their stored metadata exactly as they do for a deleted file, and
+	// track_identities — refreshed just above, before anything is dropped — means emptying
+	// the list and rescanning brings the same trk- ids back to the same paths.
 	for _, t := range remaining {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM tracks WHERE id=?`, t.ID); err != nil {
+			return ScanResult{}, err
+		}
+	}
+	for _, t := range excluded {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM tracks WHERE id=?`, t.ID); err != nil {
 			return ScanResult{}, err
 		}
@@ -1693,7 +1749,7 @@ func (s *Service) scanChanges(ctx context.Context, id string, full bool) (ScanRe
 	if err := tx.Commit(); err != nil {
 		return ScanResult{}, err
 	}
-	if len(changed) > 0 || len(remaining) > 0 || result.CoversFilled > 0 || result.TagsRepaired > 0 {
+	if len(changed) > 0 || len(remaining) > 0 || len(excluded) > 0 || result.CoversFilled > 0 || result.TagsRepaired > 0 {
 		if err := s.RebuildArtistIndex(ctx); err != nil {
 			slog.Warn("rebuild artist index", "err", err)
 		}
@@ -2149,6 +2205,10 @@ func boolInt(b bool) int {
 // intRef backs the tri-state request fields from stored values, so an omitted
 // field can mean "keep what is there" instead of "set it to zero".
 func intRef(v int) *int { return &v }
+
+// strRef points at a string, for the optional string fields of AddSourceRequest —
+// a pointer is how "not supplied" stays distinct from "supplied, and empty".
+func strRef(v string) *string { return &v }
 
 // ErrNotMounted is returned when playback/scan needs a live mount.
 var ErrNotMounted = fmt.Errorf("共享未挂载")

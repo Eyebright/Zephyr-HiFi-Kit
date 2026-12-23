@@ -51,6 +51,11 @@ type backupSource struct {
 	// destination row alone) distinct from a stored 0, which means "off".
 	AutoScan        *int `json:"auto_scan,omitempty"`
 	ScanIntervalMin *int `json:"scan_interval_min,omitempty"`
+	// Directory exclusions are the other half of "what this source indexes", so they
+	// travel with the source: a restore that lost the list would index the 740 GB archive
+	// straight back. nil means the backup predates the column, which must leave the
+	// destination row's own list alone.
+	IgnoreDirs *string `json:"ignore_dirs,omitempty"`
 	// A WebDAV source is identified by server plus folder, so those two travel with it,
 	// along with the certificate policy it was reached under. Nothing credential-related
 	// is here: username and password stay on the exporting host, which is what makes a
@@ -250,12 +255,12 @@ func (s *Service) ExportLibrary(ctx context.Context) ([]byte, error) {
 		return nil, ErrLibraryMaintenance
 	}
 	if err := backupReadRows(ctx, tx, `SELECT id,`+maintenanceOptional(mountCols, "kind", "'smb'")+`,host,share,target,version,writable,created_at,status='archived',`+
-		maintenanceOptional(mountCols, "auto_scan", "NULL")+`,`+maintenanceOptional(mountCols, "scan_interval_min", "NULL")+`,`+
+		maintenanceOptional(mountCols, "auto_scan", "NULL")+`,`+maintenanceOptional(mountCols, "scan_interval_min", "NULL")+`,`+maintenanceOptional(mountCols, "ignore_dirs", "NULL")+`,`+
 		maintenanceOptional(mountCols, "base_url", "''")+`,`+maintenanceOptional(mountCols, "remote_path", "''")+`,`+
 		maintenanceOptional(mountCols, "tls_mode", "''")+`,`+maintenanceOptional(mountCols, "cert_pin", "''")+` FROM mounts ORDER BY id`, func(r *sql.Rows) error {
 		var v backupSource
 		if err := r.Scan(&v.ID, &v.Kind, &v.Host, &v.Share, &v.Target, &v.Version, &v.Writable, &v.CreatedAt, &v.Archived,
-			&v.AutoScan, &v.ScanIntervalMin, &v.BaseURL, &v.RemotePath, &v.TLSMode, &v.CertPin); err != nil {
+			&v.AutoScan, &v.ScanIntervalMin, &v.IgnoreDirs, &v.BaseURL, &v.RemotePath, &v.TLSMode, &v.CertPin); err != nil {
 			return err
 		}
 		// A migration backfills tls_mode on every row, so the column is not empty for a local
@@ -807,6 +812,19 @@ func (s *Service) RestoreLibrary(ctx context.Context, data []byte) error {
 			cols += `,scan_interval_min`
 			args = append(args, *v.ScanIntervalMin)
 			update += `,scan_interval_min=excluded.scan_interval_min`
+		}
+		// A backup written by a server that had the column carries the source's own
+		// exclusion list; one that did not says nothing. A list the destination cannot
+		// parse is refused rather than half-applied, so a restore never silently indexes
+		// folders its source was configured to skip.
+		if mountCols["ignore_dirs"] && v.IgnoreDirs != nil {
+			list, err := NormalizeIgnoreDirs(*v.IgnoreDirs)
+			if err != nil {
+				return ErrInvalidLibraryBackup
+			}
+			cols += `,ignore_dirs`
+			args = append(args, list)
+			update += `,ignore_dirs=excluded.ignore_dirs`
 		}
 		if v.Kind == kindWebDAV {
 			cols += `,base_url,remote_path,tls_mode,cert_pin`

@@ -105,6 +105,11 @@ func (s *Service) scanRemoteChanges(ctx context.Context, m Mount, full bool) (Sc
 	for _, t := range previous {
 		remaining[t.RelPath] = t
 	}
+	// ign carries mounts.ignore_dirs. A remote walk has no directory to refuse, so the
+	// list is applied per listed file inside the callback, and the rows it leaves behind in
+	// remaining are filed as excluded by the classification pass near the commit.
+	ign := parseIgnoreDirs(m.IgnoreDirs)
+	excluded := map[string]Track{}
 	s.progUpdateFor(id, func(p *ScanProgress) {
 		p.SourceID, p.Running, p.Phase = id, true, "walking"
 		p.TotalEstimate, p.StartedAt = len(previous), time.Now().Unix()
@@ -166,6 +171,14 @@ func (s *Service) scanRemoteChanges(ctx context.Context, m Mount, full bool) (Sc
 			// still looks like an escape is a server bug and gets dropped rather
 			// than written into a path we later join locally.
 			result.Skipped++
+			return nil
+		}
+		// The exclusion list is about folders, so it applies both to the directory
+		// entries a listing answers with and to the files beneath them. An excluded
+		// file is never opened or described, which is the saving a remote source gets
+		// from the setting; its folders are still listed, because pruning the walk
+		// would mean teaching every remote client the list.
+		if !ign.empty() && (e.IsDir && ign.dir(rel) || !e.IsDir && ign.file(rel)) {
 			return nil
 		}
 		ext := strings.ToLower(path.Ext(e.Name))
@@ -301,6 +314,20 @@ func (s *Service) scanRemoteChanges(ctx context.Context, m Mount, full bool) (Sc
 		}
 	}
 
+	// Rows the exclusion list covers are settled before the certainty rules below, which
+	// are about files the walk could not confirm: an excluded folder needs no confirmation,
+	// the user named it. Filing them apart keeps Removed meaning "gone from the share" and
+	// keeps the empty-source guard judging only the rows the walk genuinely missed.
+	if !ign.empty() {
+		for rel, t := range remaining {
+			if ign.file(rel) {
+				excluded[rel] = t
+				delete(remaining, rel)
+			}
+		}
+	}
+	result.Ignored = len(excluded)
+
 	// Deletions need certainty. A walk that was truncated, or that skipped a folder it
 	// could not list, has not seen every file, so everything still unaccounted for is
 	// treated as unchanged and kept.
@@ -345,6 +372,14 @@ func (s *Service) scanRemoteChanges(ctx context.Context, m Mount, full bool) (Sc
 			return ScanResult{}, err
 		}
 	}
+	// Same statement as a file that left the share, and the same reach: only the tracks row
+	// goes, so favourites, playlist items and play history keep their stored metadata and
+	// track_identities keeps the id for the day the list is emptied.
+	for _, t := range excluded {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM tracks WHERE id=?`, t.ID); err != nil {
+			return ScanResult{}, err
+		}
+	}
 	for _, t := range changed {
 		if err := s.upsertTrack(ctx, tx, t); err != nil {
 			return ScanResult{}, err
@@ -368,7 +403,7 @@ func (s *Service) scanRemoteChanges(ctx context.Context, m Mount, full bool) (Sc
 	if err := tx.Commit(); err != nil {
 		return ScanResult{}, err
 	}
-	if len(changed) > 0 || result.Removed > 0 || result.TagsRepaired > 0 {
+	if len(changed) > 0 || result.Removed > 0 || result.Ignored > 0 || result.TagsRepaired > 0 {
 		if err := s.RebuildArtistIndex(ctx); err != nil {
 			slog.Warn("rebuild artist index", "err", err)
 		}

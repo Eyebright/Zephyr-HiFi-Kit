@@ -105,12 +105,16 @@
 .settings-source-title > span { font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
 .settings-source-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; margin-top: 12px; color: var(--muted); font-size: 12px; }
 .settings-source-detail { margin: 10px 0 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
-/* Per-source incremental scan override: the switch, an optional own interval and a
-   save button that stays blocked until the row differs from the stored value. */
+/* Per-source incremental scan override: the switch, an optional own interval, the
+   directories this source must not index, and a save button that stays blocked until the
+   row differs from the stored value. */
 .settings-source-scan { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--soft); }
 .settings-source-scan fieldset { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 8px 12px; }
 .settings-source-scan .field { margin: 0; min-width: 128px; }
-/* The row's one explanation line owns a line of its own instead of squeezing in beside the button. */
+/* The exclusion list owns a line: folder paths are unreadable in a 128px column. */
+.settings-source-scan .settings-scan-ignore { flex-basis: 100%; min-width: 0; }
+.settings-source-scan .settings-scan-ignore textarea { min-height: 56px; resize: vertical; font-family: var(--mono, monospace); }
+/* The row's explanation lines own a line each instead of squeezing in beside the button. */
 .settings-source-scan .f-hint { flex-basis: 100%; }
 .settings-source-scan .btn { min-height: 38px; }
 .settings-source-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 14px; }

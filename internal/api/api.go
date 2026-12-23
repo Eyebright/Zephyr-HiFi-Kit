@@ -724,6 +724,11 @@ func serviceErrorCode(err error, fallback string) string {
 	// card reports, so it reuses that dictionary entry instead of adding a code.
 	case errors.Is(err, library.ErrAutoScanInterval), errors.Is(err, library.ErrAutoScanFlag):
 		return "settings_autoscan_invalid"
+	// A refused directory exclusion list is the same kind of client mistake as a bad
+	// scan setting: the dictionary line says what the field is for, and the message
+	// names the entry that was refused and why.
+	case errors.Is(err, library.ErrIgnoreDirs):
+		return "ignore_dirs_invalid"
 	default:
 		return fallback
 	}
