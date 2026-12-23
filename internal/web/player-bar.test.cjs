@@ -274,9 +274,20 @@ function harness(t) {
   return h;
 }
 
+// The backdrop is a rolling waterfall, so the fake needs two canvases that can be
+// told apart: the element under test (composited once per frame) and the offscreen
+// history strip (written once per poll). Each canvas keeps its own op log while
+// window.__fx.ops stays the combined log the frame-count assertions read.
+//
+// The strip is more than a log: it is a small software raster. Both waterfall
+// failures that reached a real browser were invisible to an op log — scrolling the
+// buffer onto itself with the default source-over composite stacks every column's
+// alpha onto its successor until the strip is an opaque smear, and an inverted erase
+// gradient deletes the band it was meant to soften. A raster answers both because it
+// composites the way canvas does, so the assertions can read the pixels back.
 function installFakeFx(h) {
   h.run(`
-    window.__fx = { ops: [], rafs: [], cancels: 0, listeners: [], reduced: false };
+    window.__fx = { ops: [], rafs: [], cancels: 0, listeners: [], reduced: false, canvases: [] };
     window.devicePixelRatio = 1;
     window.requestAnimationFrame = fn => { window.__fx.rafs.push(fn); return window.__fx.rafs.length; };
     window.cancelAnimationFrame = () => { window.__fx.cancels++; };
@@ -290,20 +301,259 @@ function installFakeFx(h) {
       "--amber": "#ffaa00", "--cyan": "#00ccdd", "--magenta": "#ee44aa", "--violet": "#8877ee", "--faint": "#667788"
     })[name] || "" });
     window.ResizeObserver = class { constructor(fn) { this.fn = fn; } observe() {} disconnect() {} };
-    window.__fxCanvas = () => ({
-      width: 0, height: 0, isConnected: true,
-      getBoundingClientRect: () => ({ width: 640, height: 400 }),
-      getContext: () => new Proxy({}, {
-        get(target, key) {
-          if (key === "createLinearGradient") return () => ({ addColorStop: (at, color) => window.__fx.ops.push(["stop", at, color]) });
-          if (["setTransform", "clearRect", "beginPath", "moveTo", "lineTo", "stroke", "fill", "closePath"].includes(key)) {
-            return (...args) => window.__fx.ops.push([key, ...args]);
+    window.__fxMakeCanvas = (main, raster) => {
+      var rec = { ops: [], main: !!main, raster: !!raster, canvas: null, grad: 0 };
+      var log = entry => { rec.ops.push(entry); window.__fx.ops.push(entry); };
+      var px = { w: 0, h: 0, r: null, g: null, b: null, a: null };
+      var state = { fillStyle: "rgba(0,0,0,0)", globalCompositeOperation: "source-over" };
+      var alloc = () => {
+        var n = Math.max(0, px.w * px.h);
+        px.r = new Float64Array(n); px.g = new Float64Array(n); px.b = new Float64Array(n); px.a = new Float64Array(n);
+      };
+      var parse = css => {
+        var m = /rgba?\\(\\s*([\\d.]+)\\s*,\\s*([\\d.]+)\\s*,\\s*([\\d.]+)\\s*(?:,\\s*([\\d.]+)\\s*)?\\)/i.exec(String(css || ""));
+        return m ? [Number(m[1]) / 255, Number(m[2]) / 255, Number(m[3]) / 255, m[4] === undefined ? 1 : Number(m[4])] : [0, 0, 0, 0];
+      };
+      var blend = (i, c, sa) => {
+        var da = px.a[i], out = sa + da * (1 - sa);
+        if (out <= 0) { px.r[i] = 0; px.g[i] = 0; px.b[i] = 0; px.a[i] = 0; return; }
+        px.r[i] = (c[0] * sa + px.r[i] * da * (1 - sa)) / out;
+        px.g[i] = (c[1] * sa + px.g[i] * da * (1 - sa)) / out;
+        px.b[i] = (c[2] * sa + px.b[i] * da * (1 - sa)) / out;
+        px.a[i] = out;
+      };
+      var paint = (x, y, w, h, mode) => {
+        var c = parse(state.fillStyle);
+        var x0 = Math.max(0, Math.round(x)), y0 = Math.max(0, Math.round(y));
+        var x1 = Math.min(px.w, x0 + Math.round(w)), y1 = Math.min(px.h, y0 + Math.round(h));
+        for (var yy = y0; yy < y1; yy++) for (var xx = x0; xx < x1; xx++) {
+          var i = yy * px.w + xx;
+          if (mode === "clear") { px.r[i] = 0; px.g[i] = 0; px.b[i] = 0; px.a[i] = 0; }
+          else if (mode === "copy") { px.r[i] = c[0]; px.g[i] = c[1]; px.b[i] = c[2]; px.a[i] = c[3]; }
+          else blend(i, c, c[3]);
+        }
+      };
+      // drawImage of the buffer onto itself: the whole bitmap moves, and only the
+      // composite op decides whether the vacated space is left standing (copy) or the
+      // shifted copy lands on top of what was already there (source-over).
+      var shift = (dx, dy) => {
+        if (!px.a) return;
+        var src = { r: px.r.slice(), g: px.g.slice(), b: px.b.slice(), a: px.a.slice() };
+        var copy = state.globalCompositeOperation === "copy";
+        if (copy) {
+          px.r = new Float64Array(src.r.length); px.g = new Float64Array(src.r.length);
+          px.b = new Float64Array(src.r.length); px.a = new Float64Array(src.r.length);
+        }
+        for (var y = 0; y < px.h; y++) for (var x = 0; x < px.w; x++) {
+          var sx = x - dx, sy = y - dy, i = y * px.w + x;
+          if (sx < 0 || sy < 0 || sx >= px.w || sy >= px.h) continue;
+          var j = sy * px.w + sx;
+          if (copy) { px.r[i] = src.r[j]; px.g[i] = src.g[j]; px.b[i] = src.b[j]; px.a[i] = src.a[j]; }
+          else blend(i, [src.r[j], src.g[j], src.b[j]], src.a[j]);
+        }
+      };
+      var cv = {
+        isConnected: true,
+        get width() { return px.w; },
+        set width(v) { px.w = Math.max(0, Number(v) || 0); if (rec.raster) alloc(); },
+        get height() { return px.h; },
+        set height(v) { px.h = Math.max(0, Number(v) || 0); if (rec.raster) alloc(); },
+        getBoundingClientRect: () => ({ width: 640, height: 400 }),
+        getContext: () => new Proxy({}, {
+          get(target, key) {
+            if (key === "createLinearGradient") return (x0, y0, x1, y1) => {
+              var id = ++rec.grad; log(["grad", id, x0, y0, x1, y1]);
+              return { addColorStop: (at, color) => log(["stop", id, at, color]) };
+            };
+            // Nine-argument draws are the element compositing the strip; the two
+            // offset arguments are what the sub-pixel scroll is measured on. A
+            // three-argument draw is the strip scrolling itself one column left.
+            if (key === "drawImage") return (...a) => {
+              if (a.length >= 9) return log(["drawImage", a[5], a[6], a[7], a[8]]);
+              if (rec.raster) shift(Number(a[1]) || 0, Number(a[2]) || 0);
+              return log(["drawImage", a[1], a[2], null, null]);
+            };
+            if (["setTransform", "beginPath", "moveTo", "lineTo", "stroke", "fill",
+                 "closePath", "save", "restore", "bezierCurveTo", "quadraticCurveTo", "arcTo"].includes(key)) {
+              return (...args) => log([key, ...args]);
+            }
+            if (key === "fillRect") return (...a) => {
+              if (rec.raster) paint(a[0], a[1], a[2], a[3], state.globalCompositeOperation === "copy" ? "copy" : "over");
+              return log(["fillRect", ...a]);
+            };
+            if (key === "clearRect") return (...a) => {
+              if (rec.raster) paint(a[0], a[1], a[2], a[3], "clear");
+              return log(["clearRect", ...a]);
+            };
+            return target[key];
+          },
+          set(target, key, value) {
+            if (rec.raster && (key === "fillStyle" || key === "globalCompositeOperation")) state[key] = String(value);
+            log(["set", key, String(value)]);
+            return true;
           }
-          return target[key];
-        },
-        set(target, key) { window.__fx.ops.push(["set", key]); return true; }
-      })
-    });
+        })
+      };
+      rec.canvas = cv;
+      rec.alphaAt = (x, y) => (px.a && x >= 0 && y >= 0 && x < px.w && y < px.h) ? px.a[y * px.w + x] : 0;
+      rec.meanAlpha = () => {
+        if (!px.a || !px.a.length) return 0;
+        var s = 0; for (var i = 0; i < px.a.length; i++) s += px.a[i];
+        return s / px.a.length;
+      };
+      rec.filledColumns = () => {
+        if (!px.a) return 0;
+        var n = 0;
+        for (var x = 0; x < px.w; x++) { for (var y = 0; y < px.h; y++) { if (px.a[y * px.w + x] > 0.01) { n++; break; } } }
+        return n;
+      };
+      // Peak alpha of one column, and of the whole buffer. Both are anti-accumulation
+      // reads: a column can only ever be as opaque as the palette entry painted into
+      // it, so a value above the brightest lut alpha means the scroll merged copies
+      // instead of moving them.
+      rec.colAlpha = x => {
+        if (!px.a || x < 0 || x >= px.w) return 0;
+        var best = 0;
+        for (var y = 0; y < px.h; y++) { var a = px.a[y * px.w + x]; if (a > best) best = a; }
+        return best;
+      };
+      rec.maxAlpha = () => {
+        if (!px.a) return 0;
+        var best = 0;
+        for (var x = 0; x < px.w; x++) { var a = rec.colAlpha(x); if (a > best) best = a; }
+        return best;
+      };
+      // Brightest alpha the palette can put on a pixel, straight from the lookup table.
+      rec.lutCeiling = () => {
+        var lut = (typeof PLY === "object" && PLY.fx && PLY.fx.lut) || [];
+        return lut.reduce((best, css) => Math.max(best, parse(css)[3]), 0);
+      };
+      // The recorded gradient read back as the alpha the mask would apply at a point:
+      // the axis-aligned projection onto the gradient line, then stop interpolation.
+      rec.maskAlpha = (id, x, y) => {
+        var g = null;
+        for (var i = 0; i < rec.ops.length; i++) if (rec.ops[i][0] === "grad" && rec.ops[i][1] === id) g = rec.ops[i];
+        if (!g) return null;
+        var stops = rec.ops.filter(o => o[0] === "stop" && o[1] === id).map(o => [Number(o[2]), parse(o[3])[3]]);
+        if (!stops.length) return null;
+        var dx = g[4] - g[2], dy = g[5] - g[3], len2 = dx * dx + dy * dy;
+        var t = len2 ? ((x - g[2]) * dx + (y - g[3]) * dy) / len2 : 0;
+        t = Math.min(1, Math.max(0, t));
+        if (t <= stops[0][0]) return stops[0][1];
+        for (var s = 0; s < stops.length - 1; s++) {
+          if (t <= stops[s + 1][0]) {
+            var span = stops[s + 1][0] - stops[s][0];
+            var u = span > 0 ? (t - stops[s][0]) / span : 0;
+            return stops[s][1] + (stops[s + 1][1] - stops[s][1]) * u;
+          }
+        }
+        return stops[stops.length - 1][1];
+      };
+      rec.axis = id => {
+        for (var i = 0; i < rec.ops.length; i++) if (rec.ops[i][0] === "grad" && rec.ops[i][1] === id) {
+          return rec.ops[i][3] === rec.ops[i][5] ? "x" : "y";
+        }
+        return null;
+      };
+      window.__fx.canvases.push(rec);
+      return cv;
+    };
+    window.__fxCanvas = () => window.__fxMakeCanvas(true, false);
+    window.__fxMain = () => window.__fx.canvases.find(c => c.main) || null;
+    window.__fxStripRec = () => window.__fx.canvases.find(c => c.raster) || window.__fx.canvases.find(c => !c.main) || null;
+    // The two erase gradients of the current build, named by the axis they run along.
+    window.__fxMasks = () => {
+      var m = window.__fxMain();
+      if (!m) return null;
+      var ids = m.ops.filter(o => o[0] === "grad").map(o => o[1]);
+      var out = {};
+      ids.forEach(id => { out[m.axis(id)] = id; });
+      return { x: out.x, y: out.y, alpha: (which, t) => m.maskAlpha(out[which], which === "x" ? 640 * t : 320, which === "y" ? 400 * t : 200) };
+    };
+    window.__fxStripColumns = () => {
+      var s = window.__fxStripRec();
+      if (!s) return 0;
+      return Math.round(s.ops.filter(o => o[0] === "fillRect").length / Math.max(1, s.canvas.height));
+    };
+    window.__fxStripScrolls = () => {
+      var s = window.__fxStripRec();
+      return s ? s.ops.filter(o => o[0] === "drawImage").length : 0;
+    };
+    // Every scroll must be a move, not a merge: the drawImage that shifts the buffer
+    // has to be bracketed by copy on and source-over off.
+    window.__fxScrollCopies = () => {
+      var s = window.__fxStripRec();
+      if (!s) return { scrolls: 0, copies: 0, restores: 0 };
+      var scrolls = 0, copies = 0, restores = 0, pending = false;
+      for (var i = 0; i < s.ops.length; i++) {
+        var o = s.ops[i];
+        if (o[0] === "set" && o[1] === "globalCompositeOperation") {
+          if (o[2] === "copy") { pending = true; copies++; }
+          else if (o[2] === "source-over" && pending) { restores++; pending = false; }
+        } else if (o[0] === "drawImage") { scrolls++; }
+      }
+      return { scrolls: scrolls, copies: copies, restores: restores };
+    };
+    // The strip is written at its leading column only: history is scrolled, never
+    // redrawn. A write anywhere else means a frame is repainting the past.
+    window.__fxHeadOnly = () => {
+      var s = window.__fxStripRec();
+      if (!s) return true;
+      return s.ops.every(o => o[0] !== "fillRect" || o[1] === s.canvas.width - 1);
+    };
+    // The strip's leading column read back as painted colours, top row first.
+    window.__fxHead = () => {
+      var s = window.__fxStripRec();
+      if (!s) return [];
+      var last = s.canvas.width - 1, style = "", out = [];
+      for (var i = 0; i < s.ops.length; i++) {
+        var o = s.ops[i];
+        if (o[0] === "set" && o[1] === "fillStyle") style = o[2];
+        else if (o[0] === "fillRect" && o[1] === last) out.push([o[2], style]);
+      }
+      return out.slice(-Math.max(1, s.canvas.height));
+    };
+    // Hot row of the leading column on the palette scale. Rows run high frequency at
+    // the top, so a bass-heavy track peaks near the last row.
+    window.__fxHeadPeak = () => {
+      var lut = (PLY.fx && PLY.fx.lut) || [], head = window.__fxHead();
+      if (!lut.length || head.length < 2) return null;
+      var best = -1, row = -1;
+      for (var i = 0; i < head.length; i++) {
+        var idx = lut.indexOf(head[i][1]);
+        if (idx > best) { best = idx; row = i; }
+      }
+      return best < 0 ? null : { row: row, steps: best + 1, rows: head.length };
+    };
+    // What the leading column must look like for a band array. This restates the
+    // strip's own mapping — row order, gamma, quantisation — so changing any of the
+    // three alters the picture on purpose rather than by accident.
+    window.__fxExpectColumn = bands => {
+      var lut = PLY.fx.lut, rows = PLY.fx.strip ? PLY.fx.strip.canvas.height : 0;
+      var gamma = typeof PLY_FX_GAMMA === "number" ? PLY_FX_GAMMA : 1.15, out = [];
+      for (var y = 0; y < rows; y++) {
+        var f = (rows - 1 - y) / (rows - 1);
+        var v = Math.pow(Math.min(1, Math.max(0, plyFxBandAt(bands, f))), gamma);
+        out.push(lut[Math.min(lut.length - 1, Math.round(v * (lut.length - 1)))]);
+      }
+      return out;
+    };
+    var realCreateElement = document.createElement;
+    document.createElement = function (tag) {
+      if (String(tag).toLowerCase() === "canvas") return window.__fxMakeCanvas(false, true);
+      if (typeof realCreateElement === "function") return realCreateElement.call(document, tag);
+      // This fake DOM has no element factory, and app.js guards its own uses. Hand
+      // out an inert node so defining createElement cannot change what those
+      // guarded paths (scan banner, toasts) leave behind in the tree.
+      return {
+        tagName: String(tag).toUpperCase(), children: [], style: { setProperty() {} },
+        classList: { add() {}, remove() {}, contains: () => false, toggle: () => false },
+        dataset: {}, textContent: "", innerHTML: "", hidden: false,
+        setAttribute() {}, getAttribute: () => null, appendChild(n) { return n; },
+        insertBefore(n) { return n; }, remove() {}, addEventListener() {}, removeEventListener() {},
+        focus() {}, blur() {}, querySelector: () => null, querySelectorAll: () => []
+      };
+    };
   `);
 }
 function assertDisabled(h) {  for (const id of ["pb-prev", "pb-next", "pb-pause", "pb-seek", "pb-volume"]) assert.equal(h.el(id).disabled, true, id);
@@ -1136,7 +1386,7 @@ test("the buffer meter shows only the terminal buffer and ignores the end-to-end
   assert.equal(meter.htmlWrites, stable, "an identical buffer must not rewrite the block");
 });
 
-test("the console mounts a spectrum-driven frequency-response backdrop without localized copy", async t => {
+test("the console mounts a spectrum-driven waterfall backdrop without localized copy", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
   const cv = h.el("ply-fx");
   assert.ok(cv, "the console shell carries the backdrop canvas");
@@ -1161,17 +1411,128 @@ test("the console backdrop uses the page palette, throttles frames and respects 
   assert.equal(state.motion, true);
   assert.equal(state.width, 640); assert.equal(state.height, 400, "the backing store follows the DPR");
   assert.equal(state.rafs, 1, "animation mode schedules one frame loop");
-  assert.ok(state.ops > 10, "the starting frame paints grid and curves");
-  const stops = h.json("window.__fx.ops.filter(o => o[0] === 'stop').map(o => o[2])");
-  assert.ok(stops.includes("rgba(255,170,0,0.7)"), "curve colors come from the page CSS tokens");
+  assert.ok(state.ops > 10, "the starting frame paints grid and the history band");
+  const scale = h.json("(PLY.fx.lut || []).slice()");
+  assert.equal(scale.length, 24, "energy is quantised onto a 24 step palette scale");
+  assert.equal(scale[0], "rgba(102,119,136,0.060)", "silence is the faint token at almost no alpha");
+  assert.equal(scale[23], "rgba(238,68,170,0.900)", "the loudest band is the magenta token, near opaque");
+  const rgbOf = css => (css.match(/\d+/g) || []).map(Number);
+  const midLow = rgbOf(scale[8]), midHigh = rgbOf(scale[16]);
+  assert.ok(midLow[0] > 200 && midLow[2] < 60, "the lower middle of the scale is amber (page tokens, not literals)");
+  assert.ok(midHigh[2] > 180 && midHigh[0] < 60, "the upper middle turns cyan on the way to magenta");
+  assert.ok(scale.every(c => c.startsWith("rgba(")), "every entry carries its own alpha");
+  // The erase masks are the difference between a band and no band: destination-out
+  // removes as much of the strip as the mask paints opaque, so the mask has to be
+  // opaque only where the band must vanish (the oldest edge, and outside the band)
+  // and transparent across the whole interior. An inverted mask erases the band.
+  const masks = h.json(`(function () {
+    var m = window.__fxMasks();
+    if (!m) return null;
+    return {
+      xEdge: m.alpha("x", 0), xQuarter: m.alpha("x", 0.25), xMid: m.alpha("x", 0.5), xRight: m.alpha("x", 0.99),
+      yTop: m.alpha("y", 0), yBandTop: m.alpha("y", 0.2), yMid: m.alpha("y", 0.5),
+      yBandBottom: m.alpha("y", 0.85), yBottom: m.alpha("y", 1)
+    };
+  })()`);
+  assert.ok(masks, "the backdrop builds two erase gradients");
+  assert.equal(masks.xEdge, 1, "the oldest edge dissolves completely");
+  assert.ok(masks.xQuarter < 0.02 && masks.xMid < 0.02 && masks.xRight < 0.02,
+    "the rest of the band survives the horizontal mask untouched");
+  assert.equal(masks.yTop, 1); assert.equal(masks.yBottom, 1, "the band is feathered outside its rows");
+  assert.ok(masks.yBandTop < 0.02 && masks.yMid < 0.02 && masks.yBandBottom < 0.02,
+    "and kept whole inside them, where the strip actually lands");
+  const strip = h.json(`(function () {
+    var s = PLY.fx.strip, rec = window.__fxStripRec();
+    return s ? {
+      w: s.canvas.width, h: s.canvas.height,
+      smoothing: rec.ops.some(o => o[0] === "set" && o[1] === "imageSmoothingEnabled" && o[2] === "false"),
+      columns: window.__fxStripColumns(), scrolls: window.__fxStripScrolls()
+    } : null;
+  })()`);
+  assert.ok(strip, "the backdrop keeps an offscreen history buffer");
+  assert.equal(strip.w, 180, "one column per 250 ms poll is about 45 s of spectrum");
+  assert.equal(strip.h, 96, "the 48 server bands are resampled onto 96 frequency rows");
+  assert.equal(strip.smoothing, true, "the buffer stays pixel-exact; the element smooths on the way up");
+  assert.equal(strip.columns, 0, "an empty history is not repainted on start");
+  assert.equal(strip.scrolls, 0, "and not scrolled either");
   const before = h.run("window.__fx.ops.length");
   h.run("window.__fx.rafs.shift()(1000)");
   const after = h.run("window.__fx.ops.length");
-  assert.ok(after > before, "a due frame repaints the curves");
+  assert.ok(after > before, "a due frame repaints the backdrop");
   h.run("window.__fx.rafs.shift()(1010)");
   assert.equal(h.run("window.__fx.ops.length"), after, "frames inside the 33 ms budget are skipped");
   h.run("window.__fx.rafs.shift()(1050)");
   assert.ok(h.run("window.__fx.ops.length") > after, "the next due frame repaints");
+  assert.equal(h.run("window.__fxStripColumns()"), 0, "frames composite the history, they never write it");
+
+  // Sub-pixel scroll: the strip advances a whole column only per poll, so a frame
+  // half a poll after the newest column must be composited shifted by half a column
+  // — otherwise the band visibly jumps four times a second.
+  const scrolled = h.json(`(function () {
+    var fx = PLY.fx, geom = [];
+    fx.hasData = true; fx.playing = true; fx.target = plyFxNeutralBands(PLY_FX_BANDS); fx.shown = fx.target.slice();
+    plyFxAppendColumn(fx);
+    fx.colAt = 1000;
+    [1000, 1125, 1400].forEach(ts => {
+      window.__fxMain().ops.length = 0;
+      plyFxDraw(fx, ts);
+      var d = window.__fxMain().ops.filter(o => o[0] === "drawImage");
+      geom.push(d.length === 1 ? [d[0][1], d[0][3]] : null);
+    });
+    return { geom: geom, columns: window.__fxStripColumns() };
+  })()`);
+  const colW = 640 / 180;
+  const [fresh, half, stale] = scrolled.geom;
+  assert.ok(fresh && half && stale, "each frame composites the strip exactly once");
+  assert.equal(scrolled.columns, 1, "three frames still cost one poll's column");
+  assert.ok(Math.abs(fresh[0]) < 1e-6, "the frame at the poll instant sits flush with the edge");
+  assert.ok(Math.abs(half[0] + colW / 2) < 1e-6, "half a poll later the band has slid half a column");
+  assert.ok(Math.abs(half[1] - (640 + colW / 2)) < 1e-6, "and is widened to cover the gap it opened");
+  assert.ok(Math.abs(stale[0] + colW) < 1e-6, "an overdue frame stops at one column of drift");
+
+  // A long run of polls is where both shipped failures showed up in a real browser and
+  // neither is visible in an op log: scrolling the buffer onto itself under the default
+  // composite stacks every column's alpha onto its successor until the strip is an
+  // opaque smear, and re-touching the leading column each frame without resetting it
+  // does the same thing within seconds. The raster reads both back as pixels — no
+  // column may pass the brightest palette entry, and the history has to spread across
+  // the full width instead of parking in one corner of the card.
+  const rolling = h.json(`(function () {
+    var fx = PLY.fx, rec = window.__fxStripRec();
+    var shape = function (peak) {
+      return Array.from({ length: PLY_FX_BANDS }, function (_, i) {
+        return Number((0.08 + 0.84 * Math.exp(-Math.pow((i - peak) / 3, 2))).toFixed(3));
+      });
+    };
+    for (var p = 0; p < 200; p++) {
+      var band = shape(p % 2 ? 8 : 38);
+      fx.target = band.slice();
+      fx.shown = band.map(function (v) { return v * 0.5; });
+      plyFxAppendColumn(fx);
+      // The eased values are still short of the measurement, so the frame rewrites the
+      // column it has already painted — the accumulation path itself.
+      for (var f = 0; f < 3; f++) {
+        fx.shown = band.map(function (v) { return v * (0.5 + f * 0.12); });
+        plyFxRepaintHead(fx);
+      }
+    }
+    plyFxDraw(fx, 9000);
+    return {
+      ceiling: rec.lutCeiling(), max: rec.maxAlpha(),
+      head: rec.colAlpha(PLY_FX_STRIP_COLS - 1), tail: rec.colAlpha(0),
+      filled: rec.filledColumns(), cols: rec.canvas.width, mean: rec.meanAlpha(),
+      copies: window.__fxScrollCopies()
+    };
+  })()`);
+  assert.equal(rolling.copies.scrolls, rolling.copies.copies, "every history scroll runs under the copy composite");
+  assert.equal(rolling.copies.scrolls, rolling.copies.restores, "and every one restores source-over afterwards");
+  assert.ok(rolling.copies.scrolls > 200, "the run moved the buffer rather than writing over it");
+  assert.ok(rolling.ceiling < 1, "the palette itself stops short of full opacity");
+  assert.ok(rolling.max <= rolling.ceiling + 1e-9,
+    `no column accumulates past the entry painted into it (peak ${rolling.max}, ceiling ${rolling.ceiling})`);
+  assert.ok(rolling.head > 0.2 && rolling.tail > 0.2, "the newest and the oldest ends of the history both show");
+  assert.equal(rolling.filled, rolling.cols, "polls fill the whole width instead of a strip down one edge");
+  assert.ok(rolling.mean > 0.05 && rolling.mean < rolling.ceiling, "and the band reads as a picture, not a smear");
   h.run("plyFxStop()");
   assert.equal(h.run("PLY.fx"), null);
   assert.equal(h.run("window.__fx.cancels"), 1, "stopping cancels the pending animation frame");
@@ -1188,6 +1549,8 @@ test("the console backdrop uses the page palette, throttles frames and respects 
   assert.equal(still.motion, false);
   assert.equal(still.rafs, 0, "reduced motion never starts the animation loop");
   assert.ok(still.ops > 10, "reduced motion still paints one static frame");
+  assert.equal(h.run("window.__fx.ops.filter(o => o[0] === 'drawImage').length"), 1,
+    "that frame is composited once, with no loop behind it");
 });
 
 test("the console backdrop follows the live track spectrum and degrades cleanly on pause, stop, close and track change", async t => {
@@ -1195,8 +1558,10 @@ test("the console backdrop follows the live track spectrum and degrades cleanly 
   installFakeFx(h);
   h.run("var __realFxStart = plyFxStart; plyFxStart = function () { return __realFxStart(window.__fxCanvas()); };");
   const key = deviceKey("a");
-  const shape = peak => Array.from({ length: 24 }, (_, i) => Number((0.08 + 0.84 * Math.exp(-Math.pow((i - peak) / 2.2, 2))).toFixed(3)));
-  const low = shape(3), high = shape(18);
+  // The shape mirrors the server's spectrum payload: 48 log-spaced bands from
+  // SpectrumBandCount in internal/zatserver/spectrum.go, one gaussian hot band each.
+  const shape = peak => Array.from({ length: 48 }, (_, i) => Number((0.08 + 0.84 * Math.exp(-Math.pow((i - peak) / 2.2, 2))).toFixed(3)));
+  const low = shape(6), high = shape(37), mid = shape(22);
   const setPlay = patch => h.run(`S.play[${JSON.stringify(key)}] = ${JSON.stringify(h.play(patch))}`);
   h.spectra[key] = { active: true, session_id: "session-a", track_id: "song-a", playing: true, paused: false, rate: 48000, level: 0.8, seq: 4, bands: low };
   await h.run("openPlayer('a::hw:1')"); await flush();
@@ -1204,67 +1569,105 @@ test("the console backdrop follows the live track spectrum and degrades cleanly 
   assert.ok(timer, "opening the console starts the spectrum poll");
   assert.equal(h.intervals.get(timer).ms, 250, "the spectrum is polled at 4 Hz, not per frame");
   assert.equal(h.count(deviceRoute("a", "spectrum")), 1, "the poll reads the active device spectrum");
-  h.run(`
-    window.__fxPeak = function () {
-      window.__fx.ops.length = 0;
-      plyFxDraw(PLY.fx, 0);
-      var cur = [], pts = [];
-      for (var i = 0; i < window.__fx.ops.length; i++) {
-        var o = window.__fx.ops[i];
-        if (o[0] === "moveTo") { cur = []; continue; }
-        if (o[0] === "closePath") { pts = cur; break; }
-        if (o[0] === "lineTo") cur.push([o[1], o[2]]);
-      }
-      pts.pop();
-      var best = 0;
-      for (var j = 0; j < pts.length; j++) if (pts[j][1] < pts[best][1]) best = j;
-      return { x: pts[best][0], y: pts[best][1], count: pts.length };
-    };
-  `);
-  let state = h.json(`(function () {
+  const read = () => h.json(`(function () {
     var fx = PLY.fx;
     return { hasData: fx.hasData, identity: fx.identity, playing: fx.playing, paused: fx.paused,
-      level: fx.level, bandCount: fx.bandCount, target: fx.target, shown: fx.shown, peak: window.__fxPeak() };
+      level: fx.level, bandCount: fx.bandCount, target: fx.target, shown: fx.shown,
+      neutral: plyFxNeutralBands(PLY_FX_BANDS), head: window.__fxHead().map(e => e[1]).join("|"),
+      columns: window.__fxStripColumns(), scrolls: window.__fxStripScrolls(), peak: window.__fxHeadPeak() };
   })()`);
+  let state = read();
   assert.equal(state.hasData, true);
   assert.equal(state.identity, "session-a:song-a");
   assert.deepEqual(state.target, low, "the band targets are the server's live spectrum");
+  assert.equal(state.bandCount, 48, "the console takes the server's 48 log bands, the count spectrum.go publishes");
   assert.deepEqual(state.shown, low, "a new track snaps to its own shape");
-  assert.ok(state.peak.x < 120, "the low-frequency peak paints on the left");
-  const lowX = state.peak.x;
+  assert.equal(state.columns, 1, "one poll appends one column and nothing else");
+  assert.equal(state.scrolls, 1, "appending scrolls the history one column left");
+  assert.equal(h.json("window.__fxScrollCopies().copies"), 1,
+    "that scroll moves the buffer under the copy composite and restores source-over");
+  assert.equal(state.head, h.json(`window.__fxExpectColumn(${JSON.stringify(low)}).join('|')`),
+    "the new column is the measured spectrum mapped onto the frequency axis");
+  assert.ok(state.peak && state.peak.row > 48, "a bass-heavy track lights the lower rows of the strip");
+  assert.ok(state.peak && state.peak.steps >= 12, "and reaches well up the palette scale");
+  const lowRow = state.peak.row;
 
-  // A different track from the server re-shapes the curves immediately.
+  // A different track from the server enters the history as its own column.
   h.spectra[key] = { active: true, session_id: "session-b", track_id: "song-b", playing: true, paused: false, rate: 44100, level: 0.7, seq: 1, bands: high };
   await h.run("refreshPlayerSpectrum()");
-  state = h.json(`({ identity: PLY.fx.identity, shown: PLY.fx.shown, peak: window.__fxPeak() })`);
+  state = read();
   assert.equal(state.identity, "session-b:song-b");
   assert.deepEqual(state.shown, high);
-  assert.ok(state.peak.x > lowX + 150, "the higher-frequency track moves the peak to the right");
-  const highX = state.peak.x;
+  assert.equal(state.columns, 2, "the next poll adds a column instead of repainting the strip");
+  assert.equal(state.head, h.json(`window.__fxExpectColumn(${JSON.stringify(high)}).join('|')`),
+    "the leading column follows the new track");
+  assert.ok(state.peak.row < lowRow - 20, "the higher-frequency track moves the hot band up the axis");
+  const highRow = state.peak.row;
 
-  // Pausing keeps the last analyzed shape static and skips further requests.
+  // Same track, next poll: the leading column eases across the frames in between and
+  // nothing else in the history moves.
+  const writtenAfterTrack = h.run("window.__fxStripColumns()");
+  h.spectra[key] = { active: true, session_id: "session-b", track_id: "song-b", playing: true, paused: false, rate: 44100, level: 0.85, seq: 2, bands: mid };
+  await h.run("refreshPlayerSpectrum()");
+  const eased = h.json(`(function () {
+    var fx = PLY.fx, base = fx.lastT, seen = {}, shapes = 0, rows = [];
+    seen[window.__fxHead().map(e => e[1]).join("|")] = 1;
+    for (var i = 1; i <= 60; i++) {
+      plyFxDraw(fx, base + i * 40);
+      var head = window.__fxHead().map(e => e[1]).join("|");
+      if (!seen[head]) { seen[head] = 1; shapes++; rows.push(window.__fxHeadPeak().row); }
+    }
+    return { shapes: shapes, rows: rows, head: head, settled: window.__fxExpectColumn(${JSON.stringify(mid)}).join("|"),
+      idle: fx.strip.idle, headOnly: window.__fxHeadOnly(), columns: window.__fxStripColumns() };
+  })()`);
+  assert.ok(eased.shapes >= 3, "the column passes through intermediate shapes instead of jumping");
+  assert.equal(eased.head, eased.settled, "and settles on the new sample");
+  assert.ok(eased.rows[0] >= highRow && eased.rows[eased.rows.length - 1] > eased.rows[0],
+    "the hot band travels down towards the new track's frequency");
+  assert.equal(eased.idle, true, "a settled column stops being repainted");
+  assert.equal(eased.headOnly, true, "frames re-touch the leading column, never the past");
+  assert.ok(eased.columns > writtenAfterTrack, "easing writes stay inside the leading column's budget");
+
+  // Pausing keeps the last analysed shape static and skips further requests.
   const callsBefore = h.count(deviceRoute("a", "spectrum"));
+  const writtenBeforePause = h.run("window.__fxStripColumns()");
   setPlay({ playing: false, state: "paused" });
   await h.run("refreshPlayerSpectrum()");
   assert.equal(h.count(deviceRoute("a", "spectrum")), callsBefore, "a paused stream does not request a moving spectrum");
   const paused = h.json(`(function () {
-    var fx = PLY.fx, a = window.__fxPeak(), b = window.__fxPeak();
-    return { identity: fx.identity, paused: fx.paused, playing: fx.playing, same: JSON.stringify(a) === JSON.stringify(b), x: a.x };
+    var fx = PLY.fx, main = window.__fxMain();
+    var snap = () => main.ops.map(o => o.join(",")).join(";");
+    main.ops.length = 0; plyFxDraw(fx, 5000); var a = snap();
+    main.ops.length = 0; plyFxDraw(fx, 5100); var b = snap();
+    return { identity: fx.identity, paused: fx.paused, playing: fx.playing,
+      same: a === b && a.length > 0, columns: window.__fxStripColumns(),
+      head: window.__fxHead().map(e => e[1]).join("|"),
+      expect: window.__fxExpectColumn(fx.target).join("|") };
   })()`);
   assert.equal(paused.paused, true);
   assert.equal(paused.playing, false);
   assert.equal(paused.identity, "session-b:song-b");
   assert.equal(paused.same, true, "a paused backdrop holds one static frame");
-  assert.ok(Math.abs(paused.x - highX) < 2, "pausing preserves the last track shape");
+  assert.equal(paused.columns, writtenBeforePause, "pausing appends no column and rewrites no history");
+  assert.equal(paused.head, paused.expect, "pausing preserves the last track shape in the history");
 
-  // Losing the stream (inactive response) returns to the neutral curve.
+  // Losing the stream (inactive response) returns to the neutral shape.
+  const beforeClear = h.json("({ columns: window.__fxStripColumns(), scrolls: window.__fxStripScrolls() })");
   setPlay({});
   h.spectra[key] = { active: false, bands: [] };
   await h.run("refreshPlayerSpectrum()");
-  state = h.json(`({ hasData: PLY.fx.hasData, identity: PLY.fx.identity, neutral: plyFxNeutralBands(24), shown: PLY.fx.shown })`);
+  state = read();
   assert.equal(state.hasData, false);
   assert.equal(state.identity, "");
-  assert.deepEqual(state.shown, state.neutral, "no spectrum data falls back to the neutral curve");
+  assert.deepEqual(state.shown, state.neutral, "no spectrum data falls back to the neutral shape");
+  assert.equal(state.head, h.run("window.__fxExpectColumn(plyFxNeutralBands(PLY_FX_BANDS)).join('|')"),
+    "and the history is washed out instead of frozen on the finished track");
+  assert.equal(state.columns - beforeClear.columns, 180, "clearing is the one moment the whole strip is repainted");
+  assert.equal(state.scrolls - beforeClear.scrolls, 180, "each column of that refill is a real scroll step");
+  assert.equal(h.run("PLY.fx.strip.idle"), true, "a settled strip stops being touched");
+  const idleColumns = state.columns;
+  h.run("plyFxClearSpectrum(PLY.fx)");
+  assert.equal(h.run("window.__fxStripColumns()"), idleColumns, "repeated idle clears paint nothing");
 
   // Disconnecting the terminal clears live data without another request.
   h.spectra[key] = { active: true, session_id: "session-a", track_id: "song-a", playing: true, paused: false, level: 0.8, seq: 2, bands: low };
@@ -1274,9 +1677,11 @@ test("the console backdrop follows the live track spectrum and degrades cleanly 
   const beforeDisconnect = h.count(deviceRoute("a", "spectrum"));
   await h.run("refreshPlayerSpectrum()");
   assert.equal(h.count(deviceRoute("a", "spectrum")), beforeDisconnect, "a disconnected terminal is not polled");
-  state = h.json(`({ hasData: PLY.fx.hasData, neutral: plyFxNeutralBands(24), shown: PLY.fx.shown })`);
+  state = read();
   assert.equal(state.hasData, false);
   assert.deepEqual(state.shown, state.neutral, "a disconnected terminal clears to neutral");
+  assert.equal(state.head, h.run("window.__fxExpectColumn(plyFxNeutralBands(PLY_FX_BANDS)).join('|')"),
+    "and its history is cleared with it");
 
   const timers = h.intervals.size;
   h.run("plyFxPollStart(); plyFxPollStart()"); await flush();
@@ -1290,8 +1695,8 @@ test("the console backdrop still binds the live spectrum to a single static fram
   installFakeFx(h);
   h.run("window.__fx.reduced = true; var __realFxStart = plyFxStart; plyFxStart = function () { return __realFxStart(window.__fxCanvas()); };");
   const key = deviceKey("a");
-  const low = Array.from({ length: 24 }, (_, i) => Number((0.1 + 0.7 * Math.exp(-Math.pow((i - 4) / 2, 2))).toFixed(3)));
-  const high = Array.from({ length: 24 }, (_, i) => Number((0.1 + 0.7 * Math.exp(-Math.pow((i - 16) / 2, 2))).toFixed(3)));
+  const low = Array.from({ length: 48 }, (_, i) => Number((0.1 + 0.7 * Math.exp(-Math.pow((i - 8) / 4, 2))).toFixed(3)));
+  const high = Array.from({ length: 48 }, (_, i) => Number((0.1 + 0.7 * Math.exp(-Math.pow((i - 32) / 4, 2))).toFixed(3)));
   h.spectra[key] = { active: true, session_id: "session-a", track_id: "song-a", playing: true, paused: false, level: 0.7, seq: 2, bands: low };
   await h.run("openPlayer('a::hw:1')"); await flush();
   let state = h.json("({ motion: PLY.fx.motion, raf: window.__fx.rafs.length, shown: PLY.fx.shown, ops: window.__fx.ops.length })");
@@ -1299,13 +1704,334 @@ test("the console backdrop still binds the live spectrum to a single static fram
   assert.equal(state.raf, 0, "reduced motion never starts an animation loop");
   assert.deepEqual(state.shown, low, "the static frame uses the live track spectrum");
   assert.ok(state.ops > 10, "a data update repaints one frame");
+  assert.equal(h.run("window.__fxStripColumns()"), 1, "one poll writes one strip column");
+  assert.equal(h.run("window.__fxHead().map(e => e[1]).join('|')"),
+    h.run("window.__fxExpectColumn(PLY.fx.target).join('|')"),
+    "and the static frame shows the live spectrum, not an animated approximation");
   h.spectra[key] = { active: true, session_id: "session-a", track_id: "song-a", playing: true, paused: false, level: 0.7, seq: 3, bands: high };
   await h.run("refreshPlayerSpectrum()");
-  state = h.json("({ shown: PLY.fx.shown, rafs: window.__fx.rafs.length })");
+  state = h.json("({ shown: PLY.fx.shown, rafs: window.__fx.rafs.length, columns: window.__fxStripColumns() })");
   assert.deepEqual(state.shown, high, "the next poll updates the static frame without animation");
   assert.equal(state.rafs, 0, "updates do not schedule extra animation frames");
+  assert.equal(state.columns, 2, "the history keeps advancing one column per poll without a frame loop");
   h.run("closeModal()");
   assert.equal(h.run("polls.has('ply:fx')"), false);
+});
+
+// What a backdrop style actually drew. The counters cover the last painted frame only —
+// everything after its opening setTransform — because the styles differ frame by frame. The
+// gradient tables are build-time products, so they are read from the whole log instead.
+function fxFrames(h) {
+  return h.json(`(function () {
+    var m = window.__fxMain();
+    if (!m) return null;
+    var ops = m.ops, start = 0;
+    for (var i = 0; i < ops.length; i++) if (ops[i][0] === "setTransform") start = i;
+    var out = { fills: 0, strokes: 0, beziers: 0, draws: 0, rects: 0, comps: [], alphas: [], shadows: [], widths: [] };
+    for (var j = start; j < ops.length; j++) {
+      var o = ops[j];
+      if (o[0] === "fill") out.fills++;
+      else if (o[0] === "stroke") out.strokes++;
+      else if (o[0] === "bezierCurveTo") out.beziers++;
+      else if (o[0] === "drawImage") out.draws++;
+      else if (o[0] === "fillRect") out.rects++;
+      else if (o[0] === "set" && o[1] === "globalCompositeOperation") out.comps.push(o[2]);
+      else if (o[0] === "set" && o[1] === "globalAlpha") out.alphas.push(Number(o[2]));
+      else if (o[0] === "set" && o[1] === "shadowBlur") out.shadows.push(Number(o[2]));
+      else if (o[0] === "set" && o[1] === "lineWidth") out.widths.push(Number(o[2]));
+    }
+    out.grads = ops.filter(function (o) { return o[0] === "grad"; }).map(function (o) { return o.slice(1); });
+    out.stops = ops.filter(function (o) { return o[0] === "stop"; }).map(function (o) { return o.slice(1); });
+    return out;
+  })()`);
+}
+// The rectangles of the last painted frame only: everything before the frame's opening
+// clearRect belongs to an earlier one.
+function fxRects(h) {
+  return h.json(`(function () {
+    var m = window.__fxMain(), out = [];
+    for (var i = m.ops.length - 1; i >= 0; i--) {
+      var o = m.ops[i];
+      if (o[0] === "clearRect") break;
+      if (o[0] === "fillRect") out.unshift(o.slice(1).map(Number));
+    }
+    return out;
+  })()`);
+}
+// Curve samples of the last frame, newest pass last, each as { x, top, bottom } anchors.
+function fxCurve(h) {
+  return h.json(`(function () {
+    var m = window.__fxMain(), passes = [], cur = [];
+    for (var i = m.ops.length - 1; i >= 0; i--) {
+      var o = m.ops[i];
+      if (o[0] === "clearRect") break;
+      // Walking backwards, the samples of a path sit between its own beginPath and the
+      // next one, so a beginPath closes the pass accumulated so far rather than opening it.
+      if (o[0] === "beginPath") {
+        var p = cur.slice().reverse();
+        passes.unshift({ count: p.length, segments: p, first: p[0], last: p[p.length - 1] });
+        cur = [];
+        continue;
+      }
+      if (o[0] === "bezierCurveTo") cur.push(o.slice(1).map(Number));
+    }
+    return passes;
+  })()`);
+}
+// A storage stub the player-bar harness does not ship: reads, writes and both failures on
+// demand, so the preference path can be exercised exactly like the language one.
+function installFxStorage(h, initial = {}, fail = {}) {
+  h.run(`(function () {
+    var store = new Map(${JSON.stringify(Object.entries(initial))});
+    window.__fxStore = store;
+    localStorage = {
+      getItem: function (key) { if (${JSON.stringify(!!fail.get)}) throw new Error("mock localStorage unavailable"); return store.has(key) ? store.get(key) : null; },
+      setItem: function (key, value) { if (${JSON.stringify(!!fail.set)}) throw new Error("mock localStorage unavailable"); store.set(key, String(value)); },
+      removeItem: function (key) { store.delete(key); }
+    };
+  })()`);
+  return h.json("Array.from(window.__fxStore.entries())");
+}
+
+test("the console backdrop style is a browser preference that switches a live console", async t => {
+  const h = harness(t); await h.live();
+  installFakeFx(h);
+  const key = h.run("PLY_FX_STYLE_KEY");
+  const styles = h.json("PLY_FX_STYLES.slice()");
+  assert.deepEqual(styles, ["waterfall", "bars", "curve"], "the console offers the waterfall, the thin bars and the mirrored curve");
+  const copy = h.json("XP_BACKDROP.map(function (e) { return [e.style, !!e.label, !!e.desc]; })");
+  assert.deepEqual(copy.map(c => c[0]), styles, "the settings card describes exactly the styles the canvas can draw");
+  assert.ok(copy.every(c => c[1] && c[2]), "every style has a name and a description to translate");
+  assert.deepEqual(installFxStorage(h), [], "no stored preference to begin with");
+  const opened = h.json("(function () { window.__fx.cv = window.__fxCanvas(); var fx = plyFxStart(window.__fx.cv); return { style: fx.style, strip: !!fx.strip, lut: fx.lut.length }; })()");
+  assert.equal(opened.style, "waterfall", "an unset preference keeps the shipped waterfall");
+  assert.equal(opened.strip, true); assert.ok(opened.lut > 0);
+  const switched = h.json(`(function () {
+    var out = plyFxSetStyle("bars");
+    var fx = PLY.fx;
+    return { out: out, style: fx.style, strip: fx.strip, lut: fx.lut.length, fades: [fx.fadeX, fx.fadeY], grid: fx.grid,
+      barFill: !!fx.barFill, bars: fx.bars, curveFill: fx.curveFill, stored: localStorage.getItem(PLY_FX_STYLE_KEY) };
+  })()`);
+  assert.deepEqual(switched.out, { style: "bars", saved: true });
+  assert.equal(switched.stored, "bars", "the choice is stored for the next load");
+  assert.equal(switched.style, "bars", "an open console switches on the spot");
+  assert.equal(switched.strip, null, "the history buffer is dropped, not left drawing off-screen");
+  assert.equal(switched.lut, 0); assert.deepEqual(switched.fades, [null, null]); assert.equal(switched.grid, "");
+  assert.equal(switched.barFill, true); assert.ok(switched.bars >= 8, "the bar row is rebuilt for the new width");
+  assert.equal(switched.curveFill, null, "and nothing is built for the style that is not showing");
+  const back = h.json(`(function () {
+    plyFxSetStyle("waterfall");
+    var fx = PLY.fx;
+    return { style: fx.style, strip: !!fx.strip, lut: fx.lut.length, fades: [!!fx.fadeX, !!fx.fadeY], bars: fx.bars, barFill: fx.barFill };
+  })()`);
+  assert.equal(back.style, "waterfall", "switching back rebuilds the waterfall");
+  assert.equal(back.strip, true, "history starts fresh rather than showing stale columns");
+  assert.ok(back.lut > 0 && back.fades[0] && back.fades[1]);
+  assert.deepEqual([back.bars, back.barFill], [0, null], "and the bar resources go back the way they came");
+  h.run("plyFxStop()");
+  installFxStorage(h, { [key]: "curve" });
+  const restored = h.json("(function () { window.__fx.cv = window.__fxCanvas(); var fx = plyFxStart(window.__fx.cv); return [fx.style, !!fx.curveFill, !!fx.curveA, fx.strip]; })()");
+  assert.deepEqual(restored, ["curve", true, true, null], "a stored curve style starts the console as a curve, with no strip at all");
+});
+
+test("a broken or unknown stored backdrop style falls back to the waterfall without breaking the console", async t => {
+  const h = harness(t); await h.live();
+  installFakeFx(h);
+  const key = h.run("PLY_FX_STYLE_KEY");
+  installFxStorage(h, { [key]: "confetti" });
+  assert.equal(h.run("plyFxStyle()"), "waterfall", "an unknown stored value is not a style");
+  const refused = h.json("plyFxSetStyle('confetti')");
+  assert.deepEqual(refused, { style: "waterfall", saved: true }, "and asking for one writes the default rather than the nonsense");
+  assert.equal(h.json(`window.__fxStore.get(${JSON.stringify(key)})`), "waterfall");
+  h.run("delete localStorage");
+  assert.equal(h.run("plyFxStyle()"), "waterfall", "no storage at all still answers a drawable style");
+  assert.deepEqual(h.json("plyFxSetStyle('bars')"), { style: "bars", saved: false }, "and a switch still applies, it just cannot persist");
+  installFxStorage(h, {}, { get: true });
+  assert.equal(h.run("plyFxStyle()"), "waterfall", "a throwing read falls back instead of failing open");
+  installFxStorage(h, {}, { set: true });
+  const started = h.json("(function () { window.__fx.cv = window.__fxCanvas(); var fx = plyFxStart(window.__fx.cv); var out = plyFxSetStyle('curve'); return [out.saved, fx.style, !!fx.curveFill]; })()");
+  assert.deepEqual(started, [false, "curve", true], "a throwing write reports itself and still switches the picture");
+});
+
+test("the 简约细柱 backdrop paints one thin bar per slot and none of the waterfall machinery", async t => {
+  const h = harness(t); await h.live();
+  installFakeFx(h);
+  h.run("var __realFxStart = plyFxStart; plyFxStart = function () { return __realFxStart(window.__fxCanvas()); };");
+  installFxStorage(h, { [h.run("PLY_FX_STYLE_KEY")]: "bars" });
+  const key = deviceKey("a");
+  h.spectra[key] = { active: true, session_id: "session-a", track_id: "song-a", playing: true, paused: false, level: 0.6, seq: 4,
+    bands: Array.from({ length: 48 }, (_, i) => Number((0.1 + 0.8 * Math.exp(-Math.pow((i - 34) / 3, 2))).toFixed(3))) };
+  await h.run("openPlayer('a::hw:1')"); await flush();
+  const started = h.json("(function () { var fx = PLY.fx; return { style: fx.style, strip: fx.strip, bars: fx.bars, w: fx.w }; })()");
+  assert.equal(started.style, "bars", "a fresh console takes the stored style");
+  assert.equal(started.strip, null, "the bars console never allocates a history buffer");
+  assert.equal(started.bars, Math.round(started.w / h.run("PLY_FX_BAR_PITCH")), "one bar slot per pitch across the card");
+  await h.run("refreshPlayerSpectrum()");
+  const painted = h.json("(function () { var fx = PLY.fx; plyFxDraw(fx, 1000); plyFxDraw(fx, 1040); return { columns: window.__fxStripColumns(), polls: fx.seq }; })()");
+  assert.equal(painted.columns, 0, "the poll writes no column into a strip that does not exist");
+  const frames = fxFrames(h);
+  assert.equal(frames.draws, 0, "no strip is composited");
+  assert.ok(frames.comps.indexOf("destination-out") < 0, "the bar row is never masked, so it needs no erase gradient");
+  assert.equal(frames.strokes, 0, "no grid and no outline: the bars are a single flat fill each");
+  assert.equal(frames.rects, started.bars, "exactly one rectangle per slot, and no second pass over them");
+  const rects = fxRects(h);
+  assert.equal(rects.length, started.bars, "one rectangle per slot, none skipped");
+  const pitch = h.run("PLY.fx.w / PLY.fx.bars"), duty = h.run("PLY_FX_BAR_DUTY");
+  const bottoms = rects.map(r => r[1] + r[3]);
+  assert.ok(bottoms.every(b => Math.abs(b - bottoms[0]) < 0.01), "the row stands on one baseline");
+  assert.ok(rects.every(r => Math.abs(r[2] - Math.max(1, pitch * duty)) < 0.01), "the bars are thin and of one width");
+  assert.ok(rects.every(r => r[2] < pitch / 2), "and each leaves more gap than ink, which is what keeps the row quiet");
+  const tallest = rects.reduce((best, r, i) => (r[3] > rects[best][3] ? i : best), 0);
+  assert.ok(Math.abs(tallest / (rects.length - 1) - 34 / 47) < 0.12, "the tall bar sits at the hot band, not at the card edge");
+  assert.ok(rects[tallest][3] > rects[0][3] * 3 && rects[tallest][3] > rects[rects.length - 1][3] * 3, "energy reads as height");
+  assert.ok(rects.every(r => r[3] >= h.run("PLY_FX_BAR_MIN")), "every slot keeps a floor so the row never vanishes on silence");
+  const span = h.run("PLY.fx.h * PLY_FX_BAR_SPAN");
+  assert.ok(rects.every(r => r[3] <= span + 0.01), "and no bar outgrows its allotted band");
+  // Colour: one vertical gradient, three stops, faint -> amber -> cyan, and quiet.
+  assert.equal(frames.grads.length, 1, "the row shares a single gradient");
+  const grad = frames.grads[0];
+  assert.equal(grad[1], grad[3], "which runs vertically, so height picks the colour");
+  const stops = frames.stops.map(s => ({ at: Number(s[1]), rgb: (s[2].match(/[\d.]+/g) || []).map(Number) }));
+  assert.equal(stops.length, 3);
+  assert.deepEqual(stops.map(s => s.at), [0, 0.5, 1]);
+  assert.deepEqual(stops.map(s => s.rgb.slice(0, 3)), [[0, 204, 221], [255, 170, 0], [102, 119, 136]], "cyan at the top of a full bar, amber through the middle, faint slate at the floor");
+  assert.ok(stops.every(s => s.rgb[3] <= 0.45), "and the whole row stays translucent: it is a backdrop, not the queue");
+  assert.ok(frames.alphas.every(a => a > 0.6 && a <= 1), "the row breathes with the track level but never goes loud");
+});
+
+test("the 镜面柔光曲线 backdrop fills, mirrors and edges one smoothed curve", async t => {
+  const h = harness(t); await h.live();
+  installFakeFx(h);
+  h.run("var __realFxStart = plyFxStart; plyFxStart = function () { return __realFxStart(window.__fxCanvas()); };");
+  installFxStorage(h, { [h.run("PLY_FX_STYLE_KEY")]: "curve" });
+  const key = deviceKey("a");
+  h.spectra[key] = { active: true, session_id: "session-a", track_id: "song-a", playing: true, paused: false, level: 0.8, seq: 3,
+    bands: Array.from({ length: 48 }, (_, i) => Number((0.15 + 0.75 * Math.exp(-Math.pow((i - 12) / 5, 2))).toFixed(3))) };
+  await h.run("openPlayer('a::hw:1')"); await flush();
+  await h.run("refreshPlayerSpectrum()");
+  const built = h.json("(function () { var fx = PLY.fx; plyFxDraw(fx, 1000); return { bars: fx.bars, strip: fx.strip, points: PLY_FX_CURVE_POINTS }; })()");
+  assert.equal(built.strip, null); assert.equal(built.bars, 0, "the curve borrows nothing from the other two styles");
+  const frames = fxFrames(h);
+  assert.equal(frames.draws, 0, "no history is composited");
+  assert.ok(frames.comps.indexOf("destination-out") < 0, "and nothing is erased: the shape is drawn, not cut out");
+  assert.equal(frames.fills, 2, "one solid body under the line, one translucent mirror");
+  assert.equal(frames.strokes, 2, "and two passes on the line itself: the glow, then the thin highlight");
+  assert.equal(frames.beziers, (built.points - 1) * 3, "each pass traces the same spline through every sample");
+  assert.equal(frames.widths.length, 2);
+  assert.ok(frames.widths[1] < frames.widths[0], "the highlight is finer than the glow it sits on");
+  assert.ok(frames.widths.every(wd => wd <= 2), "both edges stay thin");
+  const lit = frames.shadows.filter(s => s > 0);
+  assert.equal(lit.length, 1, "exactly one glow pass per frame");
+  assert.ok(frames.shadows.includes(0), "and the shadow is switched back off before the mirror and the next frame");
+  assert.ok(frames.alphas.includes(h.run("0.6")), "the mirror is the pass that carries the transparency");
+  // Geometry: the body stands on the card's bottom edge, the mirror hangs under the
+  // baseline, and the two are the same shape folded about it.
+  const passes = fxCurve(h);
+  assert.equal(passes.length, 3, "body, mirror, edge");
+  const base = h.run("PLY.fx.h * PLY_FX_CURVE_BASE"), span = h.run("PLY.fx.h * PLY_FX_CURVE_SPAN");
+  assert.ok(passes[0].first[5] < base && passes[0].last[5] < base, "the curve itself rides above the baseline");
+  assert.ok(passes[1].first[5] >= base && passes[1].last[5] >= base, "the reflection is folded below it");
+  assert.deepEqual(passes[0].last, passes[2].last, "the highlighted edge is the same curve the body was filled under");
+  assert.ok(Math.abs(passes[0].last[4] - h.run("PLY.fx.w")) < 0.01, "the spline spans the card from edge to edge");
+  const lo = passes[1].segments.reduce((max, s) => Math.max(max, s[5]), 0);
+  assert.ok(lo <= base + span * h.run("PLY_FX_CURVE_MIRROR") + 0.01, "and stays inside the mirror's allotted depth");
+  const colours = frames.stops.map(s => (s[2].match(/[\d.]+/g) || []).map(Number));
+  const seen = colours.map(c => c.slice(0, 3).join(","));
+  assert.ok(seen.some(s => s === "238,68,170"), "magenta heads the palette under the line");
+  assert.ok(seen.some(s => s === "0,204,221") && seen.some(s => s === "255,170,0") && seen.some(s => s === "102,119,136"),
+    "and it steps through cyan, amber and faint slate, the same four tokens the waterfall uses");
+  assert.equal(frames.grads.length, 2, "one gradient for the body, one for the reflection");
+  assert.ok(frames.grads.every(g => g[1] === g[3]), "both run vertically");
+});
+
+test("every backdrop style holds the frame budget, stops on a hidden page and stays still under reduced motion", async t => {
+  for (const style of ["waterfall", "bars", "curve"]) {
+    const h = harness(t); await h.live();
+    installFakeFx(h);
+    h.run("var __realFxStart = plyFxStart; plyFxStart = function () { return __realFxStart(window.__fxCanvas()); };");
+    installFxStorage(h, { [h.run("PLY_FX_STYLE_KEY")]: style });
+    const key = deviceKey("a");
+    h.spectra[key] = { active: true, session_id: "session-a", track_id: "song-a", playing: true, paused: false, level: 0.5, seq: 1,
+      bands: Array.from({ length: 48 }, (_, i) => Number((0.2 + 0.6 * Math.exp(-Math.pow((i - 20) / 6, 2))).toFixed(3))) };
+    await h.run("openPlayer('a::hw:1')"); await flush();
+    assert.equal(h.run("PLY.fx.style"), style, style + " starts from the stored preference");
+    const budget = h.json(`(function () {
+      var fx = PLY.fx, ts = 20000, painted = window.__fx.ops.length, rafs = window.__fx.rafs.length;
+      fx.last = 0; fx.frame(ts);
+      var firstFrame = window.__fx.ops.length > painted;
+      for (var i = 0; i < 10; i++) { ts += PLY_FX_FRAME_MS + 7; fx.frame(ts); }
+      var advanced = window.__fx.ops.length;
+      for (var j = 0; j < 6; j++) { ts += 4; fx.frame(ts); }
+      return {
+        firstFrame: firstFrame,
+        due: advanced > painted,
+        throttled: window.__fx.ops.length === advanced,
+        rearms: window.__fx.rafs.length - rafs,
+        calls: 17
+      };
+    })()`);
+    assert.ok(budget.firstFrame, style + " paints a frame as soon as one is due");
+    assert.equal(budget.due, true, style + " keeps painting at the frame budget");
+    assert.equal(budget.throttled, true, style + " ignores frames that arrive early");
+    assert.equal(budget.rearms, budget.calls, style + " re-arms exactly one animation frame per call, never a second loop");
+    const hidden = h.json(`(function () {
+      var fx = PLY.fx, before = window.__fx.ops.length;
+      document.hidden = true; fx.last = 0; fx.frame(60000);
+      var whileHidden = window.__fx.ops.length;
+      document.hidden = false; fx.last = 0; fx.frame(60000);
+      return { stopped: whileHidden === before, resumed: window.__fx.ops.length > whileHidden };
+    })()`);
+    assert.equal(hidden.stopped, true, style + " draws nothing while the tab is hidden");
+    assert.equal(hidden.resumed, true, style + " picks the loop back up when it is shown again");
+    h.run("document.hidden = false; plyFxStop(); window.__fx.reduced = true; window.__fx.cv = window.__fxCanvas(); plyFxStart(window.__fx.cv);");
+    const idle = h.json("window.__fx.rafs.length");
+    h.spectra[key] = { ...h.spectra[key], seq: 2, bands: Array.from({ length: 48 }, (_, i) => Number((0.2 + 0.7 * Math.exp(-Math.pow((i - 40) / 4, 2))).toFixed(3))) };
+    await h.run("refreshPlayerSpectrum()");
+    const still = h.json(`(function () {
+      var fx = PLY.fx;
+      return { motion: fx.motion, rafs: window.__fx.rafs.length - ${idle}, style: fx.style, shown: fx.shown, target: fx.target };
+    })()`);
+    assert.equal(still.motion, false, style + " respects reduced motion");
+    assert.equal(still.rafs, 0, style + " schedules no loop under reduced motion");
+    assert.deepEqual(still.shown, still.target, style + " shows the live spectrum outright instead of easing toward it");
+    const ops = h.run("window.__fx.ops.length");
+    h.run("plyFxDraw(PLY.fx, 60000)");
+    assert.ok(h.run("window.__fx.ops.length") > ops, style + " still repaints its single static frame on demand");
+    h.run("plyFxStop(); document.hidden = false; window.__fx.reduced = false;");
+  }
+});
+
+test("the three backdrop styles ship together, described in every language, behind a bumped shell cache", () => {
+  const app = fs.readFileSync(path.join(assets, "app.js"), "utf8");
+  const experience = fs.readFileSync(path.join(assets, "experience.js"), "utf8");
+  const i18n = fs.readFileSync(path.join(assets, "i18n-settings.js"), "utf8");
+  const css = fs.readFileSync(path.join(assets, "settings.css"), "utf8");
+  assert.match(app, /const PLY_FX_STYLES = \["waterfall", "bars", "curve"\];/, "one list declares every drawable style");
+  assert.match(app, /const PLY_FX_STYLE_DEFAULT = "waterfall";/, "and the waterfall stays the shipped default");
+  for (const fn of ["function plyFxDrawBars", "function plyFxCurvePath", "function plyFxDrawCurve", "function plyFxApplyStyle"]) {
+    assert.ok(app.includes(fn), fn + " must ship with the picker that offers it");
+  }
+  assert.match(app, /if \(style === "bars"\) \{ plyFxDrawBars\(fx\); return; \}/);
+  assert.match(app, /if \(style === "curve"\) \{ plyFxDrawCurve\(fx\); return; \}/);
+  // The waterfall fixes this batch inherits: the strip scrolls as a copy rather than
+  // accumulating itself, and the erase masks stay destination-out with a symmetric fade.
+  assert.match(app, new RegExp('ctx\\.globalCompositeOperation = "copy";\\s*ctx\\.drawImage\\(strip\\.canvas, -1, 0\\);\\s*ctx\\.globalCompositeOperation = "source-over";'), "the history still scrolls without stacking alpha");
+  assert.match(app, /ctx\.globalCompositeOperation = "destination-out";/, "the peak mask still erases instead of painting");
+  assert.match(experience, /function experienceBackdropCard\(\)/, "the settings page owns the picker");
+  assert.match(experience, /data-change="xp-backdrop-style"/);
+  assert.match(experience, /data-act="xp-backdrop-choice"/);
+  assert.match(css, /\.settings-backdrop-card/, "the card is styled in the settings sheet, not inline");
+  assert.match(css, /\.xp-fx-swatch-bars/, "each option pictures itself");
+  const zh = ["瀑布频谱", "简约细柱", "镜面柔光曲线", "播放控制台背景", "背景效果"];
+  for (const key of zh) {
+    assert.ok(i18n.includes('"' + key + '": ['), key + " carries translations");
+    const line = i18n.split("\n").find(l => l.trim().startsWith('"' + key + '": ['));
+    assert.match(line.trim(), /^"[^"]+": \["[^"]+", "[^"]+"\],$/, key + " ships a traditional and an english rendering too");
+  }
+  const sw = fs.readFileSync(path.join(assets, "sw.js"), "utf8");
+  const version = /CACHE_VERSION = "v(\d+)"/.exec(sw);
+  assert.ok(version, "the shell cache is still a single bumpable constant");
+  assert.ok(Number(version[1]) >= 99, "the selectable console backdrop ships in v99 or later");
 });
 
 test("the console's now-playing fields jump into the library browse filters", async t => {

@@ -1,12 +1,12 @@
 #!/bin/sh
 # Zephyr HiFi Kit — pure-Go Linux management + Windows release builder.
 # Internal hifihub names are retained for the Linux installer and /dl/ clients.
-#   sh scripts/build-release.sh              # default version 1.08
-#   VERSION=1.08 sh scripts/build-release.sh
+#   sh scripts/build-release.sh              # default version 1.09
+#   VERSION=1.09 sh scripts/build-release.sh
 #   AUDIO=1 sh scripts/build-release.sh      # native Linux audio bundles
 set -eu
 
-VERSION="${VERSION:-1.08}"
+VERSION="${VERSION:-1.09}"
 case "$VERSION" in
   [0-9]*) ;;
   *) echo "version must start with a digit" >&2; exit 1 ;;
@@ -74,7 +74,7 @@ embed_windows_version_info() {
   # such as "08" reads as an invalid octal literal and the flag rejects it; 1.07 slipped
   # through only because "07" happens to be a legal octal for 7. Strip the padding for the
   # numeric -ver-* flags and leave the dotted FileVersion string in the written form of
-  # the release, so Explorer keeps showing 1.08.0.0 the way it showed 1.07.0.0.
+  # the release, so Explorer keeps showing 1.09.0.0 the way it showed 1.08.0.0.
   ver_major=$(printf %s "$major" | sed "s/^0*//"); ver_major=${ver_major:-0}
   ver_minor=$(printf %s "$minor" | sed "s/^0*//"); ver_minor=${ver_minor:-0}
   ( cd "$ROOT" && go run "$GOVERSIONINFO" -64 -skip-versioninfo \
