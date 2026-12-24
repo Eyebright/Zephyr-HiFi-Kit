@@ -38,6 +38,15 @@ name: Release Manifest
 on:
   release:
     types: [published]
+  # The release event above never fires for releases that CI itself publishes:
+  # actions performed with the built-in GITHUB_TOKEN do not start new workflows
+  # (GitHub's anti-recursion rule), so v1.12 and v1.13 each needed a manual
+  # dispatch. This chain closes the loop: when CI & Release finishes a tag run
+  # successfully, the channel is republished from the finished release. The
+  # guard step below ignores non-tag or failed runs.
+  workflow_run:
+    workflows: ["CI & Release"]
+    types: [completed]
   workflow_dispatch:
     inputs:
       tag:
@@ -84,15 +93,35 @@ jobs:
       OUT_DIR: docs/update/v1
       GO_VERSION: "1.24"
     steps:
+      - name: Gate the chained trigger
+        id: gate
+        env:
+          EVENT: ${{ github.event_name }}
+          PARENT_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          PARENT_REF_TYPE: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          # Only a successful tag release on the full line drives the channel.
+          # Branch pushes (head_branch=main) and failed/cancelled runs exit quietly;
+          # three-segment Android hotfix tags pass through and are skipped later by
+          # the asset step, which knows that line carries no server bundle.
+          if [ "$EVENT" != "workflow_run" ]; then exit 0; fi
+          case "$PARENT_REF_TYPE" in
+            v[0-9]*) [ "$PARENT_CONCLUSION" = "success" ] || { echo "parent run $PARENT_CONCLUSION; nothing to publish"; echo "skip=true" >> "$GITHUB_OUTPUT"; exit 0; } ;;
+            *) echo "not a tag run ($PARENT_REF_TYPE); skipping"; echo "skip=true" >> "$GITHUB_OUTPUT"; exit 0 ;;
+          esac
+          echo "chain_tag=$PARENT_REF_TYPE" >> "$GITHUB_OUTPUT"
+
       - name: Resolve the release and channel
+        if: steps.gate.outputs.skip != 'true'
         id: plan
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           INPUT_TAG: ${{ github.event.inputs.tag }}
           INPUT_CHANNEL: ${{ github.event.inputs.channel }}
+          CHAIN_TAG: ${{ steps.gate.outputs.chain_tag }}
         run: |
-          TAG="${INPUT_TAG:-${GITHUB_REF_NAME}}"
+          TAG="${INPUT_TAG:-${CHAIN_TAG:-${GITHUB_REF_NAME}}}"
           [ -n "$TAG" ] || { echo "::error::no release tag resolved"; exit 1; }
           VERSION="${TAG#v}"
           # A pre-release ships to beta so an untouched installation never
@@ -114,17 +143,20 @@ jobs:
       # channel document from docs/update/v1/ to continue its version history and
       # its anti-rollback counter, and the push below has to land on this branch.
       - uses: actions/checkout@v4
+        if: steps.gate.outputs.skip != 'true'
         with:
           path: app
           ref: ${{ env.DEFAULT_BRANCH }}
           fetch-depth: 0
 
       - uses: actions/setup-go@v5
+        if: steps.gate.outputs.skip != 'true'
         with:
           go-version: ${{ env.GO_VERSION }}
           cache-dependency-path: app/go.mod
 
       - name: Download the published release assets
+        if: steps.gate.outputs.skip != 'true'
         id: assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -167,7 +199,7 @@ jobs:
           ls -la app/release
 
       - name: Build and sign the channel document
-        if: steps.assets.outputs.skip != 'true'
+        if: steps.gate.outputs.skip != 'true' && steps.assets.outputs.skip != 'true'
         env:
           KEY: ${{ secrets.HIFIHUB_RELEASE_ED25519_PRIVATE }}
           VERSION: ${{ steps.plan.outputs.version }}
@@ -207,7 +239,7 @@ jobs:
           go run ./cmd/release-manifest "${ARGS[@]}"
 
       - name: Verify the documents with the compiled-in trust root
-        if: steps.assets.outputs.skip != 'true'
+        if: steps.gate.outputs.skip != 'true' && steps.assets.outputs.skip != 'true'
         env:
           CHANNEL: ${{ steps.plan.outputs.channel }}
         run: |
@@ -218,7 +250,7 @@ jobs:
           go run ./cmd/release-manifest -verify -channel "$CHANNEL" -out "$OUT_DIR"
 
       - name: Publish onto the default branch
-        if: github.event.inputs.dry_run != 'true' && steps.assets.outputs.skip != 'true'
+        if: steps.gate.outputs.skip != 'true' && github.event.inputs.dry_run != 'true' && steps.assets.outputs.skip != 'true'
         env:
           CHANNEL: ${{ steps.plan.outputs.channel }}
           TAG: ${{ steps.plan.outputs.tag }}
@@ -241,7 +273,7 @@ jobs:
           echo "pushed $OUT_DIR/${CHANNEL}.json to $DEFAULT_BRANCH"
 
       - name: Keep a copy of the documents for mirrors
-        if: always() && steps.assets.outputs.skip != 'true'
+        if: steps.gate.outputs.skip != 'true' && always() && steps.assets.outputs.skip != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: update-manifest-${{ steps.plan.outputs.channel }}-${{ steps.plan.outputs.version }}
@@ -250,7 +282,7 @@ jobs:
           retention-days: 90
 
       - name: Next steps
-        if: github.event.inputs.dry_run != 'true' && steps.assets.outputs.skip != 'true'
+        if: steps.gate.outputs.skip != 'true' && github.event.inputs.dry_run != 'true' && steps.assets.outputs.skip != 'true'
         env:
           CHANNEL: ${{ steps.plan.outputs.channel }}
         run: |
