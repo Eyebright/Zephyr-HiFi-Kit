@@ -6,10 +6,26 @@ import (
 	"net/url"
 )
 
-// ProtocolVersion is the MCP revision this server speaks. Clients may answer
-// with their own supported revision during initialize; both the stdio plugin
-// and the in-process HTTP endpoint share this table.
+// SupportedProtocolVersions are the MCP revisions this server negotiates. A
+// client that asks for one of them gets it echoed back (strict clients abort on
+// a mismatched echo); anything else gets -32022 with the supported list, which
+// is how the 2026-07-28 line expects a modern client to renegotiate.
+var SupportedProtocolVersions = []string{"2025-03-26", "2025-06-18", "2025-11-25"}
+
+// ProtocolVersion is the default advertised when a client names nothing.
 const ProtocolVersion = "2025-06-18"
+
+func negotiateVersion(requested string) (string, bool) {
+	if requested == "" {
+		return ProtocolVersion, true
+	}
+	for _, v := range SupportedProtocolVersions {
+		if v == requested {
+			return v, true
+		}
+	}
+	return "", false
+}
 
 type Tool struct {
 	Name   string
@@ -174,6 +190,7 @@ func toolText(text string, isErr bool) any {
 type RpcErr struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
+	Data    any    `json:"data,omitempty"`
 }
 
 // Caller executes one admin-API request on behalf of a tool. The stdio plugin
@@ -188,10 +205,21 @@ type Caller interface {
 func Dispatch(c Caller, serverName, serverVersion string, method string, params json.RawMessage, readOnly bool) (any, *RpcErr) {
 	switch method {
 	case "initialize":
+		var p struct {
+			ProtocolVersion string `json:"protocolVersion"`
+		}
+		_ = json.Unmarshal(params, &p)
+		agreed, ok := negotiateVersion(p.ProtocolVersion)
+		if !ok {
+			return nil, &RpcErr{Code: -32022, Message: "unsupported protocol version", Data: map[string]any{
+				"supported": SupportedProtocolVersions, "requested": p.ProtocolVersion,
+			}}
+		}
 		return map[string]any{
-			"protocolVersion": ProtocolVersion,
+			"protocolVersion": agreed,
 			"capabilities":    map[string]any{"tools": map[string]any{}},
 			"serverInfo":      map[string]any{"name": serverName, "version": serverVersion},
+			"instructions":    "用 search_library 找曲目，list_playback_devices 选设备，play_track/pause/queue_* 控制播放；node_id 来自 list_nodes。",
 		}, nil
 	case "ping":
 		return map[string]any{}, nil
@@ -203,7 +231,7 @@ func Dispatch(c Caller, serverName, serverVersion string, method string, params 
 			Arguments map[string]any `json:"arguments"`
 		}
 		if err := json.Unmarshal(params, &p); err != nil {
-			return nil, &RpcErr{-32602, "invalid params"}
+			return nil, &RpcErr{Code: -32602, Message: "invalid params"}
 		}
 		for _, t := range Tools {
 			if t.Name != p.Name {
@@ -222,9 +250,9 @@ func Dispatch(c Caller, serverName, serverVersion string, method string, params 
 			}
 			return toolText(string(data), status >= 400), nil
 		}
-		return nil, &RpcErr{-32602, "unknown tool: " + p.Name}
+		return nil, &RpcErr{Code: -32602, Message: "unknown tool: " + p.Name}
 	}
-	return nil, &RpcErr{-32601, "method not found: " + method}
+	return nil, &RpcErr{Code: -32601, Message: "method not found: " + method}
 }
 
 func jsonString(s string) string {
@@ -288,7 +316,7 @@ func handleOne(c Caller, serverName, serverVersion string, req rpcReq, readOnly 
 }
 
 func rpcErrorRaw(id any, code int, msg string) []byte {
-	b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "error": &RpcErr{code, msg}})
+	b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "error": &RpcErr{Code: code, Message: msg}})
 	return b
 }
 

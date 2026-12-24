@@ -98,6 +98,18 @@ func (c *mcpSelfCaller) Do(method, path string, q url.Values, body any) (int, []
 }
 
 func (a *API) mcpEndpoint(w http.ResponseWriter, r *http.Request) {
+	// Browser-embedded agents (WorkBuddy web views, IDE webviews) reach the
+	// endpoint cross-origin. No ambient credentials ride these requests — the
+	// bearer token is the whole auth — so a permissive CORS policy is the
+	// documented MCP server guidance for HTTP transports.
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	w.Header().Set("Access-Control-Allow-Methods", "POST, GET, OPTIONS")
+	w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, MCP-Protocol-Version, Mcp-Session-Id, Last-Event-ID")
+	w.Header().Set("Access-Control-Expose-Headers", "MCP-Session-Id, MCP-Protocol-Version, Content-Type")
+	if r.Method == http.MethodOptions {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	if a.agents == nil || a.internalToken == "" {
 		writeErrorCode(w, http.StatusServiceUnavailable, "mcp_unavailable", "智能体接口未启用")
 		return
@@ -109,6 +121,7 @@ func (a *API) mcpEndpoint(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", "POST, OPTIONS")
 		writeErrorCode(w, http.StatusMethodNotAllowed, "mcp_post_required", "MCP 端点只接受 POST")
 		return
 	}

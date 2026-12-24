@@ -645,3 +645,23 @@ test("favorites tracks support multi-select bulk actions", async () => {
   h.run(`CHG["favorite-sel"]({dataset:{id:"a"},checked:true}); ACT["favorite-library-kind"]({kind:"album"})`);
   assert.equal(h.run("FV.sel.size"), 0, "switching to the album tab drops the track selection");
 });
+
+test("the favorites album tab renders library album wall cards", () => {
+  const h = harness();
+  h.run(`S.view="library"; S.libTab="favorites"; FV.kind="album"; LB.busy=false;
+    LB.states={favorites:{frames:[{label:"我喜欢的",query:{category:"favorites",page:1,page_size:24,q:""}}]}};
+    FV.page={items:[
+      {kind:"album",artist:"维也纳爱乐",album:"金色大厅之声",track_count:12,cover_hash:"c1",missing:false,decodable:true},
+      {kind:"album",artist:"失链乐队",album:"旧现场",track_count:3,missing:true,decodable:false}],total:2};
+    refreshLibraryBrowser=async()=>{}; setView=v=>{S.view=v};
+    paintFavoriteLibrary();`);
+  const body = h.elements.get("#lb-body").innerHTML;
+  assert.match(body, /class="lb-albums"/, "albums use the wall grid");
+  assert.equal((body.match(/<article class="lb-album/g) || []).length, 2);
+  assert.match(body, /data-act="favorite-album-open"/, "cards open the album page");
+  assert.match(body, /金色大厅之声/);
+  assert.match(body, /听过 12 首|12/, "track count badge");
+  assert.match(body, /class="badge warn">文件不可用/, "missing albums stay honest");
+  assert.match(body, /is-missing/, "missing card marked");
+  assert.doesNotMatch(body, /data-change="favorite-sel"/, "no track checkboxes on album cards");
+});

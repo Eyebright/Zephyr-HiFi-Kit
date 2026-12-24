@@ -495,41 +495,33 @@ test("about includes product, existing links, copyleft license terms and qualifi
   assert.doesNotMatch(h.run("settingsAboutShell()"), /<input|尚未接入|暂无可用授权入口|data-act="tc-goto"/);
 });
 
-test("组件与软件包 hosts the component sources and the full catalog", () => {
+test("组件与软件包 carries the catalog and the APT sources, no prose table", () => {
   const h = harness();
-  // A catalog snapshot so the mapping has real entries to join against.
-  h.run(`S.apps=[{app_id:"mpd",origin:"distro"},{app_id:"shairport-sync",origin:"distro"},{app_id:"nqptp",origin:"distro"},{app_id:"upmpdcli",origin:"distro"},{app_id:"gmediarender",origin:"distro",self_build_required:true},{app_id:"roonbridge",origin:"self"},{app_id:"networkaudiod",origin:"vendor"},{app_id:"librespot",origin:"distro"},{app_id:"squeezelite",origin:"distro"},{app_id:"snapclient",origin:"distro"},{app_id:"qbzd",origin:"distro"}]`);
   const html = h.run("settingsComponentsShell()");
-  const sources = html.match(/<dl class="settings-component-list">[\s\S]*?<\/dl>/)?.[0];
-  assert.ok(sources);
-  assert.deepEqual([...sources.matchAll(/<dt>([^<]+)<\/dt>/g)].map(m => m[1]), ["QPlay", "MPD", "AirPlay", "UPnP / OpenHome", "UPnP/DLNA 渲染", "Roon Bridge", "HQPlayer NAA", "Spotify Connect", "LMS / Squeezebox", "多房间同步", "Qobuz Connect", "ZAT"]);
-  assert.equal((sources.match(/<dd>/g) || []).length, 12);
-  // Every catalog-backed row carries its app_id chips; unlisted components say so.
-  const mpdRow = sources.match(/<dt>MPD<\/dt><dd>([\s\S]*?)<\/dd>/)?.[1] || "";
-  assert.ok(mpdRow.includes('class="tag-mono">mpd<'), "MPD maps to catalog id mpd");
-  const airplayRow = sources.match(/<dt>AirPlay<\/dt><dd>([\s\S]*?)<\/dd>/)?.[1] || "";
-  assert.ok(airplayRow.includes(">shairport-sync<") && airplayRow.includes(">nqptp<"), "AirPlay maps to both ids");
-  const qplayRow = sources.match(/<dt>QPlay<\/dt><dd>([\s\S]*?)<\/dd>/)?.[1] || "";
-  assert.ok(!qplayRow.includes("tag-mono"), "QPlay has no catalog entry to point at");
-  // With an empty catalog the mapping degrades to an honest 未收录 badge.
-  h.run("S.apps=[]");
-  const empty = h.run("settingsComponentsShell()");
-  assert.ok((empty.match(/未收录/g) || []).length >= 9, "unlisted catalog ids are flagged, not silently dropped");
-  // The inventory moved here from the devices sub-page: catalog hosts, BOM block
-  // and the lazy loader that feeds them.
+  assert.doesNotMatch(html, /组件来源与获取渠道/, "the static prose table is gone");
+  // The inventory: catalog hosts, BOM block, and the apt source card.
   assert.match(html, /id="cat-apps"/);
   assert.match(html, /id="bom-report"/);
   assert.match(html, /settings-advanced/);
-  assert.deepEqual(h.run("JSON.stringify((SETTINGS_SECTION_LOADERS.packages||[]).length)"), "1");
+  assert.match(html, /settings-apt-host/);
+  assert.match(html, /安装源（APT）/);
+  assert.match(html, /正在读取安装源…/);
+  h.run("SETTINGS.aptSources=[{name:'deb.debian.org',url:'http://deb.debian.org/debian',components:'main',distros:['bookworm']}]");
+  const withSrc = h.run("settingsComponentsShell()");
+  assert.match(withSrc, /deb\.debian\.org/);
+  assert.match(withSrc, /bookworm/);
+  assert.deepEqual(h.run("JSON.stringify((SETTINGS_SECTION_LOADERS.packages||[]).length)"), "2");
   const zhTw = h.run(`I18n.setPreference("zh-TW"); const s = SETTINGS_SECTIONS.find(x => x[0] === "packages")[1]; I18n.setPreference("zh-CN"); s`);
   assert.equal(zhTw, "元件與軟體套件");
 });
 
-test("the MCP card is an operations sheet: config for this host, tools, assets", () => {
+test("the MCP block rides inside 怎么连接: config for this host, tools, assets", () => {
   const h = harness();
-  const html = h.run("settingsAboutShell()");
-  const plugin = html.match(/<section class="card" aria-labelledby="settings-plugin-title">[\s\S]*?<\/section>/)?.[0];
-  assert.ok(plugin, "the agent plugin card is rendered");
+  const html = h.run("settingsConnectShell()");
+  assert.match(html, /id="connect-card"/);
+  assert.ok(html.indexOf("connect-body") < html.indexOf("settings-plugin-title"), "connection addresses come first, agent access second");
+  const plugin = html.match(/<div class="settings-mcp-block">[\s\S]*<\/div>/)?.[0];
+  assert.ok(plugin, "the agent access block is rendered");
   assert.match(plugin, /HIFIHUB_BASE_URL&quot;: &quot;http:\/\/localhost:8080&quot;/, "the example points at the host serving this console");
   assert.match(plugin, /hifihub-mcp\.exe/);
   assert.match(plugin, /data-act="settings-mcp-copy"/);
@@ -541,6 +533,8 @@ test("the MCP card is an operations sheet: config for this host, tools, assets",
   assert.ok(plugin.includes("Zephyr-HiFi-Kit-mcp-plugin-&lt;server-version&gt;-linux-arm64.zip"));
   assert.match(plugin, /scripts\/build-plugin\.sh/);
   assert.equal((plugin.match(/target="_blank"/g) || []).length, 2);
+  // 关于我们 itself no longer carries the plugin card.
+  assert.doesNotMatch(h.run("settingsAboutShell()"), /settings-plugin-title/);
 });
 
 test("server self-update is merged into the about product card only", () => {
@@ -559,7 +553,7 @@ test("server self-update is merged into the about product card only", () => {
   assert.match(maintenance, /^<section class="card"><h3>音乐数据概况<\/h3><div id="settings-maintenance-counts"/);
   assert.equal((shell.match(/settings-maintenance-counts/g) || []).length, 1);
   assert.match(maintenance, /音乐数据备份/);
-  assert.equal((about.match(/<section /g) || []).length, 3, "product, MCP and disclaimer: the component table moved to 组件与软件包");
+  assert.equal((about.match(/<section /g) || []).length, 2, "product and disclaimer: MCP moved into 怎么连接");
 });
 
 test("disabled self-update hides only its region and recovers without hiding product details", async () => {

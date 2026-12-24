@@ -165,6 +165,19 @@ function favoriteRow(item, index, scope) {
   // Same row skeleton as the track lists; only the leading cell keeps the cover.
   return `<div class="q-row fav-row${FV.sel.has(item.track_id) ? " selected" : ""}">${check}<span class="q-idx">${coverArt(item.album, item.artist, "thumb", 20, item.cover_hash)}</span><span class="q-info"><span class="q-title truncate">${name}${note ? " " + note : ""}</span><span class="q-sub txt-faint">${esc(detail)}</span></span><span class="q-acts"><button class="btn ghost xs" data-act="favorite-play" ${attrs} ${item.missing || !item.decodable ? "disabled" : ""} aria-label="${esc(fvT("favPlayLabel", { title }))}">${icon("play", 14)}</button><button class="btn ghost xs fav-heart is-favorite" data-act="favorite-remove" ${attrs} aria-label="${esc(fvT("favRemoveLabel", { title }))}" aria-pressed="true">${icon("heart", 15)}</button></span></div>`;
 }
+function favoriteAlbumCard(item, index) {
+  const attrs = `data-index="${index}" data-scope="library"`;
+  const album = item.album || fvT("unknownAlbum");
+  const count = fvT("trackCount", { count: I18n.number(item.track_count) });
+  const artistName = artistLabel(item.artist || "") || fvT("unknownArtist");
+  const artist = item.artist
+    ? `<button class="lb-artist-link truncate" data-act="lb-artist-albums" data-name="${esc(item.artist)}" title="${esc(artistName)}">${esc(artistName)}</button>`
+    : `<span class="hint truncate">${esc(artistName)}</span>`;
+  const note = item.missing ? `<span class="badge warn">${esc(fvT("favMissing"))}</span>` : !item.decodable ? `<span class="badge warn">${esc(fvT("favNoDecodable"))}</span>` : "";
+  // The library album wall card, with the favorite actions: open goes to the
+  // album page, the heart is already lit (click removes), send pushes.
+  return `<article class="lb-album${item.missing ? " is-missing" : ""}"><button class="lb-album-open" data-act="favorite-album-open" ${attrs}><span class="lb-album-cover">${coverArt(album, item.artist, "lb-art", 30, item.cover_hash)}<span class="al-cnt mono">${esc(count)}</span></span><strong class="truncate">${esc(album)}</strong></button><div class="lb-album-line">${artist}<button class="btn ghost xs fav-heart is-favorite" data-act="favorite-remove" ${attrs} aria-label="${esc(fvT("favRemoveLabel", { title: album }))}" aria-pressed="true">${icon("heart", 15)}</button></div><div class="lb-album-meta-row"><div class="lb-album-meta hint truncate">${note}</div><div class="lb-item-acts"><button class="btn xs ghost" data-act="favorite-play" ${attrs} ${item.missing || !item.decodable ? "disabled" : ""} title="${esc(fvT("favPlayLabel", { title: album }))}" aria-label="${esc(fvT("favPlayLabel", { title: album }))}">${icon("send", 12)}</button></div></div></article>`;
+}
 async function refreshFavoriteLibrary(seq) {
   const root = $("#lb-body"), q = { ...lbFrame().query }, kind = FV.kind;
   try {
@@ -217,7 +230,7 @@ function paintFavoriteLibrary() {
   const root = $("#lb-body"), p = FV.page; if (!root || !p) return;
   root.innerHTML = `<div class="fav-heading">${favoriteTabs(FV.kind, "favorite-library-kind")}<label class="fav-query">${esc(fvT("favSearch"))}<input class="inp" type="search" id="fav-search" data-voice value="${esc(lbFrame().query.q)}" placeholder="${esc(fvT("favSearchPlaceholder"))}"></label><button class="btn sm" data-act="favorite-search">${esc(fvT("search"))}</button><span class="hint">${esc(fvT("favCount", { count: I18n.number(p.total) }))}</span>${FV.kind === "track" ? `<button class="btn sm" data-act="favorite-push-all" ${p.total ? "" : "disabled"}>${icon("send", 14)} ${esc(fvT("favPushAll"))}</button>` : ""}</div>` +
     (FV.kind === "track" ? favBulkBar() : "") +
-    (p.items.length ? `<div class="fav-list">${p.items.map((item, index) => favoriteRow(item, index, "library")).join("")}</div>` : empty("heart", fvT(lbFrame().query.q ? "favNoMatches" : "favEmpty"), "", true));
+    (p.items.length ? (FV.kind === "album" ? `<div class="lb-albums">${p.items.map((item, index) => favoriteAlbumCard(item, index)).join("")}</div>` : `<div class="fav-list">${p.items.map((item, index) => favoriteRow(item, index, "library")).join("")}</div>`) : empty("heart", fvT(lbFrame().query.q ? "favNoMatches" : "favEmpty"), "", true));
   const pages = Math.max(1, Math.ceil(p.total / p.page_size));
   $("#lb-pages").innerHTML = `<div class="lb-pagination"><span>${esc(fvT("pageItems", { page: I18n.number(p.page), pages: I18n.number(pages), count: I18n.number(p.total) }))}</span><button class="btn sm" data-act="lb-page" data-page="${p.page - 1}" ${p.page <= 1 ? "disabled" : ""}>${esc(fvT("previousPage"))}</button><button class="btn sm" data-act="lb-page" data-page="${p.page + 1}" ${p.page >= pages ? "disabled" : ""}>${esc(fvT("nextPage"))}</button></div>`;
 }

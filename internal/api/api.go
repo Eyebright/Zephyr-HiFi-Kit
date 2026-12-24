@@ -399,7 +399,7 @@ func (a *API) routes() {
 	// Media library: SMB mounts are operator configuration, the scanned catalog
 	// is what a paired player reads.
 	a.adminScope("GET /api/v1/mounts", a.listMounts)
-	a.public("POST /api/v1/mcp", a.mcpEndpoint)
+	a.public("/api/v1/mcp", a.mcpEndpoint)
 	a.adminScope("GET /api/v1/settings/agent-tokens", a.listAgentTokens)
 	a.adminScope("POST /api/v1/settings/agent-tokens", a.createAgentToken)
 	a.adminScope("DELETE /api/v1/settings/agent-tokens/{id}", a.deleteAgentToken)

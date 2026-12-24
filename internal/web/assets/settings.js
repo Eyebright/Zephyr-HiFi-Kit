@@ -50,7 +50,7 @@ const SETTINGS = {
   epoch: 0, refreshSeq: 0, sessionSeq: 0, authSeq: 0, busy: new Set(), mounts: [], counts: new Map(),
   discoveries: null, ignoredOpen: false,
   maintenance: null, metadataPreview: null, metadataSeq: 0, albumRegroupPreview: null, albumRegroupSeq: 0, observer: null, pendingJump: "", eq: null, mcpConfig: "",
-  loaded: new Set()
+  loaded: new Set(), aptSources: null
 };
 // The connect-info card paints from one /settings/tls read: https_addr carries the
 // console port and sans carries every name and IP the certificate already answers
@@ -458,7 +458,9 @@ function settingsConnectBody() {
   return parts.join("");
 }
 function settingsConnectShell() {
-  return settingsHTML`<section class="card" id="connect-card" aria-labelledby="connect-card-title"><h3 id="connect-card-title">${icon("globe", 17)} ${settingsT("怎么连接")}</h3><div id="connect-body">${settingsConnectBody()}</div></section>`;
+  // One card answers "how do I connect": devices reaching the console first,
+  // agents reaching the MCP endpoint second — same page, same address base.
+  return settingsHTML`<section class="card" id="connect-card" aria-labelledby="connect-card-title"><h3 id="connect-card-title">${icon("globe", 17)} ${settingsT("怎么连接")}</h3><div id="connect-body">${settingsConnectBody()}</div><div class="settings-connect-mcp">${settingsMcpCard()}</div></section>`;
 }
 function settingsPaintConnect() {
   const el = $("#connect-body");
@@ -497,7 +499,8 @@ const SETTINGS_SECTION_LOADERS = {
     () => settingsAdmin() ? refreshKeys() : settingsPaintKeysLocked()
   ],
   packages: [
-    () => refreshCatalog()
+    () => refreshCatalog(),
+    () => settingsRefreshAptSources()
   ],
   maintenance: [current => settingsRefreshMaintenance(current)],
   about: [
@@ -1692,42 +1695,40 @@ async function settingsBaiduReauthSave() {
   settingsBaiduPaint();
 }
 
-// 组件与软件包: the static component-source table, moved out of 关于我们 so the
-// release notes sit beside the package inventory they describe. The manageable
-// inventory itself remains the 软件包与源 page under 播放设备.
-// Each row names the catalog app_ids it corresponds to, so the table and the
-// component library below answer to the same identifiers; ""-less rows have no
-// catalog entry by design (bundled in the server, or not provided at all).
-const SETTINGS_COMPONENT_SOURCES = [
-  ["QPlay", "当前尚未提供 QPlay 组件，不包含腾讯官方实现。", []],
-  ["MPD", "Music Player Daemon 开源项目，可从项目公开发布或 Linux APT 软件源获取。", ["mpd"]],
-  ["AirPlay", "shairport-sync / nqptp 开源项目，AirPlay 1 / AirPlay 2 接收端（RAOP），可从项目公开发布或支持的软件源获取。", ["shairport-sync", "nqptp"]],
-  ["UPnP / OpenHome", "upmpdcli、MPD 开源项目，可从项目公开发布或 Linux APT 软件源获取。", ["upmpdcli", "mpd"]],
-  ["UPnP/DLNA 渲染", "gmrender-resurrect 开源项目，支持到 24/192 hi-res；bookworm 无现成包，需自备预编译包或源码构建。", ["gmediarender"]],
-  ["Roon Bridge", "Roon Labs 厂商组件，RAAT 端点；公开获取渠道为厂商官方发布，非开源，受厂商许可约束；经签名本地包导入安装。", ["roonbridge"]],
-  ["HQPlayer NAA", "Signalyst networkaudiod 厂商组件，公开获取渠道为厂商官方发布；非开源，受厂商许可约束。", ["networkaudiod"]],
-  ["Spotify Connect", "librespot 开源项目，可由 moode 软件源或自备构建获取；运行后可被 Spotify App 发现。", ["librespot"]],
-  ["LMS / Squeezebox", "Squeezelite 开源项目，可从 Linux APT 软件源获取。", ["squeezelite"]],
-  ["多房间同步", "Snapcast（snapclient）开源项目，可从 Linux APT 软件源获取；与 snapserver 时间同步。", ["snapclient"]],
-  ["Qobuz Connect", "qbzd 厂商组件，bit-perfect 端点；公开获取渠道为厂商官方发布，非开源，受厂商许可约束；经签名本地包导入安装。", ["qbzd"]],
-  ["ZAT", "Zephyr HiFi Kit 自有音频传输实现，随服务端二进制发布，不占组件库条目；源代码随本项目公开，采用 AGPL-3.0 许可。", []]
-];
-function settingsComponentCatalogNote(appId) {
-  const apps = Array.isArray(S.apps) ? S.apps : [];
-  const hit = apps.find(a => a.app_id === appId);
-  if (!hit) return `<span class="tag-mono">${esc(appId)}</span> ${badge(settingsT("未收录"), "muted")}`;
-  return `<span class="tag-mono">${esc(appId)}</span> ${typeof appOriginBadge === "function" ? appOriginBadge(hit.origin) : ""}${hit.self_build_required ? badge(settingsT("需自备构建"), "warn") : ""}${hit.maintainer_state === "inactive" ? badge(settingsT("维护停更"), "err") : ""}`;
-}
-// 组件与软件包: the whole package inventory lives here now — the component-source
-// table on top (each row cross-referenced to its catalog app_ids), the manageable
-// catalog (apps, BOMs, APT sources) underneath. shellCatalog gates its own write
-// buttons on tcManage(), which refreshSettings keeps honest against the settings session.
+// 组件与软件包: the manageable inventory — component library, BOM templates and
+// the APT source registry — lives here. The old static 组件来源与获取渠道 prose
+// table was dropped: each component's origin now shows on its own catalog card,
+// and the sources that terminals actually pull from are listed below it.
+// shellCatalog gates its write buttons on tcManage(), which refreshSettings
+// keeps honest against the settings session.
 function settingsComponentsShell() {
   const hint = settingsAdmin() ? "" : settingsHTML`<section class="card"><p class="settings-small">${settingsT("只读浏览软件包与安装源；上传、编辑与下发需先解锁管理员。")}</p></section>`;
-  const table = settingsHTML`<section class="card"><h3>${icon("speaker", 17)} ${settingsT("组件来源与获取渠道")}</h3>
-    <p class="settings-small">${settingsT("每行标注其在下方组件库中的对应条目；未收录表示该组件不随组件库分发。")}</p>
-    <dl class="settings-component-list">${SETTINGS_COMPONENT_SOURCES.map(([name, source, ids]) => settingsHTML`<div><dt>${esc(settingsT(name))}</dt><dd>${ids.length ? `<div>${ids.map(id => settingsComponentCatalogNote(id)).join(" ")}</div>` : ""}<div>${esc(settingsT(source))}</div></dd></div>`).join("")}</dl></section>`;
-  return table + hint + shellCatalog();
+  return hint + shellCatalog() + settingsAptSourcesCard();
+}
+function settingsAptSourcesCard() {
+  return `<section class="card settings-apt-host">${settingsAptSourcesBody()}</section>`;
+}
+function settingsAptSourcesBody() {
+  const list = SETTINGS.aptSources;
+  const rows = Array.isArray(list) && list.length ? list.map(src => settingsHTML`<div class="settings-apt-row"><strong>${esc(src.name || "")}</strong><span class="mono txt-faint">${esc(src.url || "")}</span><span class="settings-small">${esc((src.components || "main").toString())}${Array.isArray(src.distros) && src.distros.length ? " · " + esc(src.distros.join(" ")) : ""}</span></div>`).join("")
+    : list === null || list === undefined ? settingsHTML`<p class="settings-small">${settingsT("正在读取安装源…")}</p>`
+    : settingsHTML`<p class="settings-small">${settingsT("尚未登记第三方 APT 源；发行版自带的软件包无需额外源。")}</p>`;
+  const manage = settingsAdmin() ? settingsButton("apt-sources", settingsT("管理安装源"), { icon: "globe", className: "ghost sm" }) : "";
+  return `<h3>${icon("globe", 17)} ${settingsT("安装源（APT）")}</h3>${rows}<div class="settings-card-foot">${manage}</div>`;
+}
+async function settingsRefreshAptSources() {
+  if (!settingsAdmin()) { SETTINGS.aptSources = []; settingsPaintAptSources(); return; }
+  try {
+    const res = await api("GET", "/apt-sources");
+    SETTINGS.aptSources = Array.isArray(res) ? res : (Array.isArray(res?.sources) ? res.sources : []);
+  } catch (e) {
+    SETTINGS.aptSources = Array.isArray(SETTINGS.aptSources) ? SETTINGS.aptSources : [];
+  }
+  settingsPaintAptSources();
+}
+function settingsPaintAptSources() {
+  const host = document.querySelector("#settings-block-packages .settings-apt-host");
+  if (host) host.innerHTML = settingsAptSourcesBody();
 }
 // The MCP card is an operations sheet, not marketing copy: the server itself
 // speaks Streamable HTTP at /api/v1/mcp, so the primary path is a URL plus a
@@ -1763,7 +1764,7 @@ function settingsMcpCard() {
     "把解压出的 hifihub-player 目录放到智能体可读的位置；Qoder 直接放入插件目录，包内 .mcp.json 已按平台指向可执行文件。",
     "其他 MCP 客户端按下例把 command 指向包内 bin/hifihub-mcp，重启客户端后即可看到 21 个播放工具。"
   ];
-  return settingsHTML`<h3 id="settings-plugin-title">${icon("box", 17)} ${settingsT("智能体接入（MCP）")}</h3>
+  return settingsHTML`<div class="settings-mcp-block"><h4 id="settings-plugin-title">${icon("box", 16)} ${settingsT("智能体接入（MCP）")}</h4>
     <p>${settingsT("服务端自带 Streamable HTTP 的 MCP 端点（/api/v1/mcp），智能体凭令牌直连即可检索曲库与控制播放，无需安装任何组件；标准输出（stdio）插件作为同机回环的备用通道保留。")}</p>
     <h4>${settingsT("直连（推荐）")}</h4>
     <div class="settings-mcp-config"><div class="settings-mcp-config-head"><span class="settings-small">${settingsT("客户端配置示例（把 <TOKEN> 换成下方生成的令牌）")}</span>${settingsButton("settings-mcp-copy-http", "复制配置", { icon: "copy", className: "ghost xs" })}</div><pre class="mono">${esc(SETTINGS.mcpConfigHttp)}</pre></div>
@@ -1779,7 +1780,7 @@ function settingsMcpCard() {
     <h4>${settingsT("安装包")}</h4>
     <dl class="settings-component-list">${[["Windows amd64", "Zephyr-HiFi-Kit-mcp-plugin-<server-version>-windows-amd64.zip"], ["Linux amd64", "Zephyr-HiFi-Kit-mcp-plugin-<server-version>-linux-amd64.zip"], ["Linux arm64", "Zephyr-HiFi-Kit-mcp-plugin-<server-version>-linux-arm64.zip"]].map(([platform, asset]) => settingsHTML`<div><dt>${esc(platform)}</dt><dd class="mono">${esc(asset)}</dd></div>`).join("")}</dl>
     <p class="settings-small">${settingsT("若当前版本的下载页尚无该资产，可用 sh scripts/build-plugin.sh 从源码构建。")}</p>
-    <p><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/latest" target="_blank" rel="noopener noreferrer">${settingsT("下载与校验和")}</a> · <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/tree/main/plugins/hifihub-player" target="_blank" rel="noopener noreferrer">${settingsT("插件说明与源码")}</a></p>`;
+    <p><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/latest" target="_blank" rel="noopener noreferrer">${settingsT("下载与校验和")}</a> · <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/tree/main/plugins/hifihub-player" target="_blank" rel="noopener noreferrer">${settingsT("插件说明与源码")}</a></p></div>`;
 }
 function settingsMcpTokensBody() {
   if (!settingsAdmin()) return settingsHTML`<p class="settings-small">${settingsT("解锁管理员后可生成与管理智能体令牌。")}</p>`;
@@ -1863,7 +1864,6 @@ function settingsAboutShell() {
       <p>${esc(settingsT("只为{name} 如沐和风，让音乐随心而动！", { name: settingsGreetName() }))}</p>
       <p><a href="https://www.zephyr.hk" target="_blank" rel="noopener noreferrer">官方网站</a> · <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit" target="_blank" rel="noopener noreferrer">源代码仓库</a></p>
       <div class="settings-about-update" id="upd-body" data-update-scope="server" role="region" aria-label="${esc(settingsT("服务端自升级"))}"><div id="upd-server"></div></div></section>
-    <section class="card" aria-labelledby="settings-plugin-title">${settingsMcpCard()}</section>
     <section class="card settings-disclaimer" aria-labelledby="settings-disclaimer-title"><h3 id="settings-disclaimer-title">${icon("info", 17)} 免责声明</h3><details class="settings-advanced settings-disclaimer-fold"><summary>${esc(settingsT("许可、关联、支持边界、担保与合法使用共 5 条声明"))}</summary><ul class="settings-disclaimer-list">
       <li><strong>许可与归属：</strong>本项目采用 <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">GNU AGPL-3.0 许可</a>，允许商业使用，通过网络提供服务时须同时提供对应源码，复制或分发时须保留版权声明及许可声明。第三方组件遵循各自许可，项目、产品名、协议名及商标归各自权利人所有。</li>
       <li><strong>非官方关联：</strong>名称引用仅用于说明来源与兼容性，不表示获得 Apple、腾讯、Signalyst 或其他权利人的官方授权、认证、背书或合作。</li>

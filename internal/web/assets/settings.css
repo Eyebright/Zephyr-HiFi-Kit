@@ -257,3 +257,11 @@
    这里只让底板按码宽收缩，不把整行卡片撑成一条白带。 */
 .connect-qr { width: fit-content; margin: 2px 0 4px; }
 .connect-qr .qr-svg { width: min(9.75rem, 58vw); }
+/* 怎么连接卡内的智能体接入分区：分隔线 + 缩进层级，读起来是一页两段。 */
+.settings-connect-mcp { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.settings-connect-mcp h4 { display: flex; align-items: center; gap: 7px; margin: 0 0 8px; font-size: 15px; }
+.settings-apt-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; padding: 7px 0; border-bottom: 1px dashed var(--line); }
+.settings-apt-row:last-of-type { border-bottom: 0; }
+.settings-apt-row strong { min-width: 120px; }
+.settings-mcp-token-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 6px 0; border-bottom: 1px dashed var(--line); }
+.settings-mcp-token-row:last-of-type { border-bottom: 0; }
