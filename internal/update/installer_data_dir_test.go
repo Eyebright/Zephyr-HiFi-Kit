@@ -50,6 +50,13 @@ func TestShippedUnitCarriesNoHardcodedDataPath(t *testing.T) {
 	if strings.Contains(unit, "ReadWritePaths=/var/lib/hifihub-server") {
 		t.Fatal("unit still pins ReadWritePaths to the default data directory; an instance with HIFIHUB_DATA_DIR elsewhere would get a read-only database")
 	}
+	// WorkingDirectory belongs to the same instance, not to the packaged default.
+	if !strings.Contains(unit, "WorkingDirectory=@DATA_DIR@") {
+		t.Fatalf("unit does not template WorkingDirectory:\n%s", unit)
+	}
+	if strings.Contains(unit, "/var/lib/hifihub-server") {
+		t.Fatal("unit still carries a literal default state path")
+	}
 	install := readPackagingFile(t, "install.sh")
 	if !strings.Contains(install, `sed "s|@DATA_DIR@|$DATA_DIR|g" "$SCRIPT_DIR/$UNIT"`) {
 		t.Fatal("install.sh no longer substitutes the data directory into the main unit")
@@ -136,6 +143,9 @@ func TestRenderedUnitGrantsWritabilityToTheRealDataDir(t *testing.T) {
 	got := string(out)
 	if !strings.Contains(got, "ReadWritePaths=/var/lib/zephyr-music-server /run/music-usb") {
 		t.Fatalf("rendered unit lost the state path or /run/music-usb:\n%s", got)
+	}
+	if !strings.Contains(got, "WorkingDirectory=/var/lib/zephyr-music-server") {
+		t.Fatalf("rendered unit lost the working directory:\n%s", got)
 	}
 	if strings.Contains(got, "@DATA_DIR@") {
 		t.Fatal("rendered unit still carries the marker")

@@ -283,7 +283,12 @@ func Load() Config {
 	// what lets a 700 KB picture be served without the single pooled connection.
 	c.CoversDir = env("HIFIHUB_COVERS_DIR", c.DataDir+"/artwork")
 	c.DBPath = env("HIFIHUB_DB_PATH", c.DataDir+"/hifihub.db")
-	c.DistDir = env("HIFIHUB_DIST_DIR", "/var/lib/hifihub-server/dist")
+	// The distribution set is served at /dl/ and is where install.sh lays down the
+	// terminal packages. Like artifacts, artwork and the database it belongs to the
+	// instance's own data directory: pinning it to the packaged default made a
+	// relocated instance read terminal packages from a directory that is not its
+	// own, so an upgrade wrote one tree while /dl/ served another.
+	c.DistDir = env("HIFIHUB_DIST_DIR", c.DataDir+"/dist")
 	c.ZATAddr = env("HIFIHUB_ZAT_ADDR", "0.0.0.0:7800")
 	c.MountDir = env("HIFIHUB_MOUNT_DIR", "/mnt/zephyr")
 	c.MountCredDir = env("HIFIHUB_MOUNT_CRED_DIR", c.DataDir+"/cifs")
