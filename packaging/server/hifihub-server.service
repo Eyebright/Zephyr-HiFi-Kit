@@ -9,7 +9,7 @@ Type=simple
 User=hifihub-server
 Group=hifihub-server
 EnvironmentFile=-/etc/hifihub/server.env
-WorkingDirectory=/var/lib/hifihub-server
+WorkingDirectory=@DATA_DIR@
 ExecStart=/usr/bin/hifihub-server
 Restart=on-failure
 RestartSec=5
@@ -25,7 +25,11 @@ MemoryMax=512M
 # with a drive plugged in).
 
 # Hardening: the server only serves HTTP, reads artifacts and runs gpg verify.
-# It never needs root. All writable state lives under /var/lib/hifihub-server.
+# It never needs root. All writable state lives under the data directory, which
+# is @DATA_DIR@ here and substituted by install.sh at install time (systemd does
+# not expand variables in paths, so the installed unit carries the real one) —
+# instances that moved their library with HIFIHUB_DATA_DIR would otherwise come
+# up with a read-only database under ProtectSystem=strict.
 # /run/music-usb is listed explicitly because ProtectSystem=strict makes the
 # rest of /run read-only and the watcher binds its socket there (a
 # RuntimeDirectory= would do the same, but its recursive chown/cleanup
@@ -34,7 +38,7 @@ NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
-ReadWritePaths=/var/lib/hifihub-server /run/music-usb
+ReadWritePaths=@DATA_DIR@ /run/music-usb
 
 [Install]
 WantedBy=multi-user.target
