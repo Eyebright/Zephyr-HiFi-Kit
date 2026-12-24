@@ -3,21 +3,17 @@ package update
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 )
 
 // ensureDistPackage fills a missing /dl/ terminal package by downloading the
-// matching release asset from the feed. Integrity chain: a release-level SHA256SUMS
-// that is itself pinned to the trust root (mandatory under enforce mode, see
-// upstreamManifest), the feed-published digest (when present), that manifest over
-// the downloaded asset, and — for terminal bundles — the bundle's own SHA256SUMS
-// over the extracted agent tree. The selected deb or tar.gz is then registered in
-// the distribution SHA256SUMS so fleet convergence and the /dl/ handler see the
-// same bytes, and the rewritten manifest is re-signed so the cache keeps a
-// signature that actually covers what it lists.
+// matching release asset from the feed. Integrity chain: the feed-published
+// digest (when present), the release-level SHA256SUMS over the downloaded
+// asset, and — for terminal bundles — the bundle's own SHA256SUMS over the
+// extracted agent tree. The selected deb or tar.gz is then registered in the
+// distribution SHA256SUMS so fleet convergence and the /dl/ handler see the same bytes.
 func (s *Service) ensureDistPackage(ctx context.Context, version, arch, flavor, format string) (string, error) {
 	if s.opt.DistDir == "" {
 		return "", fmt.Errorf("未配置终端分发目录")
@@ -58,6 +54,10 @@ func (s *Service) ensureDistPackage(ctx context.Context, version, arch, flavor, 
 	if !ok {
 		return "", fmt.Errorf("更新源缺少资产 %s", assetName)
 	}
+	sumsAsset, ok := rel.Asset("SHA256SUMS")
+	if !ok {
+		return "", fmt.Errorf("更新源缺少 SHA256SUMS，无法校验终端包")
+	}
 	stage := s.opt.StageDir
 	if stage == "" {
 		stage = filepath.Join(os.TempDir(), "hifihub-update")
@@ -65,16 +65,13 @@ func (s *Service) ensureDistPackage(ctx context.Context, version, arch, flavor, 
 	if err := os.MkdirAll(stage, 0o755); err != nil {
 		return "", err
 	}
-	// The manifest is pinned before any asset is downloaded: under enforce mode an
-	// unsigned manifest refuses the whole read, and a 40 MB download would only be
-	// a slower way of saying so.
-	sumsPath := filepath.Join(stage, ManifestName+"-"+version)
-	if _, err := s.upstreamManifest(ctx, rel, sumsPath, true); err != nil {
-		return "", err
-	}
 	assetPath := filepath.Join(stage, assetName)
 	got, err := fetchAsset(ctx, s.assetAnchor(), asset, assetPath)
 	if err != nil {
+		return "", err
+	}
+	sumsPath := filepath.Join(stage, "SHA256SUMS-"+version)
+	if _, err := fetchAsset(ctx, s.assetAnchor(), sumsAsset, sumsPath); err != nil {
 		return "", err
 	}
 	if err := verifyReleaseSum(sumsPath, assetName, got); err != nil {
@@ -111,12 +108,6 @@ func (s *Service) ensureDistPackage(ctx context.Context, version, arch, flavor, 
 	}
 	if err := upsertDistSum(s.opt.DistDir, pkg, pkgSum); err != nil {
 		return "", err
-	}
-	// The package itself is verified and in place at this point, so a signing
-	// problem must not undo the download; it is logged and left to the chain card,
-	// which reports an unsigned cache instead of pretending otherwise.
-	if err := s.signDistManifest(s.opt.DistDir); err != nil {
-		slog.Warn("distribution manifest not signed", "dir", s.opt.DistDir, "err", err)
 	}
 	return pkgSum, nil
 }

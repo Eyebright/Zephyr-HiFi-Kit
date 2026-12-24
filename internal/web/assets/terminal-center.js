@@ -8,7 +8,7 @@ const TC = {
   errors: [], commands: [], nodeErrors: {}, taskNode: "", taskType: "all", taskState: "all", page: 1,
   detail: null, detailTab: "overview", fleetError: "", devEdit: null, expanded: new Set(),
   history: { id: "", loading: false, error: "", samples: null },
-  aggregated: false, discovery: tcDiscoveryState(), network: tcNetworkState(), chain: tcChainState()
+  aggregated: false, discovery: tcDiscoveryState(), network: tcNetworkState()
 };
 function tcDiscoveryState() {
   return { items: [], loaded: false, loading: false, error: "", pending: new Set(), errors: new Map(), request: null };
@@ -33,7 +33,7 @@ async function tcRefreshAdmin() {
   return TC.admin;
 }
 function tcClearDiscovery() {
-  TC.admin = false; TC.discovery = tcDiscoveryState(); TC.network = tcNetworkState(); TC.chain = tcChainState();
+  TC.admin = false; TC.discovery = tcDiscoveryState(); TC.network = tcNetworkState();
   paintTerminalDiscovery(); paintTerminalNetwork();
 }
 function tcTime(value) {
@@ -91,7 +91,6 @@ function shellPackages() {
     <div class="page-head"><div><h1>${icon("box", 20)} ${esc(tcT("tcPackagesTitle"))}</h1><p class="hint">${esc(tcT("tcPackagesIntro"))}</p></div><div class="ph-actions"><button class="btn ghost sm" data-act="refresh-view">${icon("refresh", 15)} ${esc(tcT("refresh"))}</button></div></div>
     <div id="packages-error" role="status"></div>
     <div id="packages-access"></div>
-    ${shellPackagesChain()}
     ${shellCatalog()}
   </section>`;
 }
@@ -112,12 +111,6 @@ async function refreshPackages() {
   // admin flag flips. Redrawing the static shell beats re-deriving every button in place.
   if (TC.admin !== wasAdmin) repaintPackagesShell();
   paintPackagesAccess();
-  // The chain read comes before the catalog because it is the shorter answer: an operator
-  // asking why a terminal did not take this version wants the link state even when the
-  // library request fails, and a broken chain reports on its own card rather than as a
-  // failed catalog.
-  if (TC.admin) await refreshPackagesChain();
-  if (gone()) return;
   try {
     await refreshCatalog();
     if (gone()) return;
@@ -140,106 +133,6 @@ function paintPackagesAccess() {
   const el = $("#packages-access"); if (!el) return;
   el.innerHTML = TC.admin ? "" : `<div class="tc-readonly"><span>${icon("lock", 14)} ${esc(tcT("tcPackagesReadOnly"))}</span><button class="btn ghost xs" data-act="tc-login">${esc(tcT("tcLoginSettings"))}</button></div>`;
 }
-/* ---------- 更新链路: 上游 → 内网缓存 → 终端分布 ---------- */
-// The catalog says what this server could push; the chain says whether a terminal could pull it.
-// A release travels through three places and each one can be sound while the next is not — a
-// signed upstream release can sit above a cache whose manifest was rewritten by hand, and a
-// perfect cache cannot converge a terminal whose architecture it has no build for. So the card
-// reports the three links separately instead of one merged "updates are fine".
-function tcChainState() { return { loading: false, error: "", data: null }; }
-// The server's four statuses are a vocabulary, not a colour list: unknown stays separate from
-// warn because "nothing has been read yet" and "this link is broken" have different fixes.
-const tcChainStatusKind = { ok: "ok", warn: "warn", err: "err", unknown: "muted" };
-const tcChainStatusLabel = { ok: "tcChainOk", warn: "tcChainWarn", err: "tcChainErr", unknown: "tcChainUnknown" };
-// The report is an admin-tier read, so a visitor gets no card at all rather than one whose
-// numbers would have to be invented.
-function shellPackagesChain() {
-  if (!TC.admin) return "";
-  return `<section class="card tc-chain" id="packages-chain"><div id="packages-chain-body" aria-live="polite"></div></section>`;
-}
-async function refreshPackagesChain() {
-  const epoch = TC.epoch;
-  const gone = () => TC.epoch !== epoch || S.view !== "packages";
-  TC.chain.loading = true; TC.chain.error = "";
-  paintPackagesChain();
-  try {
-    const rep = await api("GET", "/update/chain");
-    TC.chain.data = rep || null;
-    if (!rep) TC.chain.error = tcT("tcChainEmpty");
-  } catch (e) {
-    TC.chain.error = e.message || String(e);
-  }
-  // The read is over either way, so the spinner comes down before the view check: leaving the
-  // page mid-read must not leave a card that paints itself as still working on its next visit.
-  TC.chain.loading = false;
-  if (gone()) return;
-  paintPackagesChain();
-}
-function tcChainFact(label, value) {
-  return `<span class="tc-chain-fact"><span>${esc(label)}</span><span class="mono">${esc(value)}</span></span>`;
-}
-// The upstream link has nothing to say until the release feed has been read, and this card is
-// where an operator notices the gap, so it carries the read half of 检查更新. Applying a server
-// update — the part that restarts the process and can disturb a live stream — stays on the
-// settings update card, where the play gate and the restart are explained before anything runs.
-async function tcChainCheck() {
-  if (!TC.admin) return;
-  TC.chain.loading = true;
-  paintPackagesChain();
-  // A feed read that fails is not kept as this button's error: the re-read below reports the
-  // same fact on the link it belongs to, with the server's reason attached.
-  try { await api("POST", "/update/check"); } catch (e) { /* reported by the chain re-read */ }
-  await refreshPackagesChain();
-}
-function tcChainTrio(state, yes, no, none) {
-  if (state === true) return yes;
-  if (state === false) return no;
-  return none;
-}
-function tcChainStage(title, stage, facts) {
-  const status = tcChainStatusKind[stage?.status] ? stage.status : "unknown";
-  const detail = String(stage?.detail || "");
-  return `<div class="tc-chain-stage" data-status="${esc(status)}"><div class="tc-chain-line"><span class="tc-chain-name">${esc(title)}</span>${badge(tcT(tcChainStatusLabel[status]), tcChainStatusKind[status], detail)}</div><p class="tc-chain-detail">${esc(detail || tcT("tcChainNoDetail"))}</p>${facts ? `<p class="tc-chain-facts">${facts}</p>` : ""}</div>`;
-}
-function paintPackagesChain() {
-  const el = $("#packages-chain-body"); if (!el) return;
-  const c = TC.chain, d = c.data;
-  const mode = d?.mode ? tcChainFact(tcT("tcChainMode"), d.mode) : "";
-  const root = d?.trust_root
-    ? tcChainFact(tcT("tcChainTrustRoot"), shortId(d.trust_root))
-    : (d ? tcChainFact(tcT("tcChainTrustRoot"), tcT("tcChainTrustRootMissing")) : "");
-  const head = `<div class="sec-head"><div class="sec-title">${icon("send", 15)} ${esc(tcT("tcChainTitle"))}</div><div class="spacer"></div><span class="hint">${esc(tcT("tcChainIntro"))}</span><button class="btn ghost xs" data-act="tc-chain-check" ${c.loading ? "disabled" : ""}>${esc(tcT("tcChainCheck"))}</button><button class="btn ghost xs" data-act="refresh-view" ${c.loading ? "disabled" : ""}>${esc(tcT("refresh"))}</button></div>`;
-  if (c.error) {
-    el.innerHTML = head + `<div class="banner err"><span>${esc(tcT("tcChainFailed", { message: c.error }))}</span><button class="btn ghost xs" data-act="refresh-view">${esc(tcT("retry"))}</button></div>`;
-    return;
-  }
-  if (!d) {
-    el.innerHTML = head + `<p class="hint">${esc(tcT(c.loading ? "tcChainLoading" : "tcChainUnknown"))}</p>`;
-    return;
-  }
-  const up = d.upstream || {}, cache = d.cache || {}, fleet = d.fleet || {};
-  const signed = tcChainTrio(up.manifest_signed, tcT("tcChainSigned"), tcT("tcChainUnsigned"), tcT("tcChainNotRead"));
-  const stages = [
-    tcChainStage(tcT("tcChainUpstream"), up, [
-      tcChainFact(tcT("tcChainVersions"), `${up.current || "—"} → ${up.latest || "—"}`),
-      tcChainFact(tcT("tcChainManifest"), signed)
-    ].join("")),
-    tcChainStage(tcT("tcChainCache"), cache, [
-      tcChainFact(tcT("tcChainTarget"), cache.version || "—"),
-      tcChainFact(tcT("tcChainPackages"), I18n.number(cache.packages || 0)),
-      tcChainFact(tcT("tcChainManifest"), cache.manifest_signed ? tcT("tcChainSigned") : tcT("tcChainUnsigned")),
-      tcChainFact(tcT("tcChainVerified"), cache.verified ? tcT("tcChainVerifiedYes") : tcT("tcChainVerifiedNo"))
-    ].join("")),
-    tcChainStage(tcT("tcChainFleet"), fleet, [
-      tcChainFact(tcT("tcChainOutdated"), I18n.number(fleet.outdated || 0)),
-      tcChainFact(tcT("tcChainConverged"), I18n.number(fleet.converged || 0)),
-      fleet.unserved ? tcChainFact(tcT("tcChainUnserved"), I18n.number(fleet.unserved)) : "",
-      fleet.unavailable ? tcChainFact(tcT("tcChainUnavailable"), I18n.number(fleet.unavailable)) : "",
-      fleet.offline ? tcChainFact(tcT("tcChainOffline"), I18n.number(fleet.offline)) : ""
-    ].filter(Boolean).join(""))
-  ].join(`<span class="tc-chain-arrow" aria-hidden="true">→</span>`);
-  el.innerHTML = head + `<div class="tc-chain-stages">${stages}</div><div class="tc-chain-foot">${mode}${root}</div>`;
-}
 // Locale changes must not replay the catalog reads, so only the static chrome is swapped and the
 // cached application and BOM hosts are painted from state.
 function packagesLanguageChanged() {
@@ -257,10 +150,6 @@ function packagesLanguageChanged() {
     if (old && fresh) old.replaceWith(fresh);
   }
   paintPackagesAccess();
-  // The chain card keeps its last read, so a locale change re-translates it from state; the
-  // reason it is painted wholesale instead of swapped node-by-node is that its head is part of
-  // the painted body, which keeps this hook out of the createElement-driven host swap above.
-  paintPackagesChain();
   paintApps(); paintBoms();
 }
 document.addEventListener("language-changed", () => { if (S.view === "packages") packagesLanguageChanged(); });
@@ -1589,7 +1478,6 @@ Object.assign(ACT, {
     if (ok) await tcNetworkAction(r, "forget");
   },
   "tc-packages": () => { closeModal(); setView("packages"); },
-  "tc-chain-check": () => tcChainCheck(),
   "tc-tab": ds => setTerminalTab(ds.tab),
   "tc-install": ds => openTerminalInstall((ds.id ? [ds.id] : Array.from(S.sel)).filter(id => id !== "local" && S.nodes.some(n => n.node_id === id && !n.local))),
   "node-upgrade": ds => upgradeTerminalNodes([ds.id]),

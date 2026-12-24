@@ -95,9 +95,6 @@ func TestDLWhitelist(t *testing.T) {
 	os.WriteFile(filepath.Join(dist, "hifihub-agent_0.1.0_linux_amd64.tar.gz"), []byte("tar"), 0o644)
 	os.WriteFile(filepath.Join(dist, "hifihub-agent_0.1.0_linux_arm64_audio.tar.gz"), []byte("tar"), 0o644)
 	os.WriteFile(filepath.Join(dist, "SHA256SUMS"), []byte("x"), 0o644)
-	// The manifest is only as good as its signature, and a terminal's install
-	// script has to be able to fetch that signature from the same place.
-	os.WriteFile(filepath.Join(dist, "SHA256SUMS.asc"), []byte("-----BEGIN PGP SIGNATURE-----\n"), 0o644)
 	cases := []struct {
 		name string
 		want int
@@ -107,9 +104,6 @@ func TestDLWhitelist(t *testing.T) {
 		{"hifihub-agent_0.1.0_linux_amd64.tar.gz", 200},
 		{"hifihub-agent_0.1.0_linux_arm64_audio.tar.gz", 200},
 		{"SHA256SUMS", 200},
-		{"SHA256SUMS.asc", 200},
-		{"SHA256SUMS.asc.bak", 404},
-		{"SHA256SUMS.sig", 404},
 		{"evil.txt", 404},
 		{"passwd", 404},
 		{"hifihub-agent_0.1.0_mips.deb", 404},
@@ -134,11 +128,6 @@ func TestDLWhitelist(t *testing.T) {
 			if c.want == 200 && strings.HasSuffix(c.name, ".tar.gz") &&
 				resp.Header.Get("Content-Type") != "application/gzip" {
 				t.Fatalf("tar.gz content-type=%q", resp.Header.Get("Content-Type"))
-			}
-			// gpg --verify reads the body, so a text/plain mislabel is only cosmetic —
-			// but a download helper that dispatches on type must see a signature.
-			if c.name == "SHA256SUMS.asc" && !strings.HasPrefix(resp.Header.Get("Content-Type"), "application/pgp-signature") {
-				t.Fatalf("asc content-type=%q", resp.Header.Get("Content-Type"))
 			}
 		})
 	}

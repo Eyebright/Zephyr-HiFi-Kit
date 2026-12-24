@@ -7,22 +7,11 @@ const path = require("node:path");
 const vm = require("node:vm");
 const assets = path.join(__dirname, "assets");
 function deferred() { let resolve, reject; const promise = new Promise((r, j) => { resolve = r; reject = j; }); return { promise, resolve, reject }; }
-// A release the server has already read: the chain card is a pure state read, so the
-// harness hands it the report instead of a feed. Tests overwrite h.chain when the shape
-// of a link is the thing under test.
-function chainReport() {
-  return {
-    mode: "enforce", strict: true, trust_root: "0123456789abcdef0123456789abcdef",
-    upstream: { status: "ok", detail: "SHA256SUMS 已随发布签名", feed_url: "https://github.example/releases/latest", checked_at: 20, current: "0.57", latest: "0.58", available: true, manifest_signed: true },
-    cache: { status: "warn", detail: "缓存的 SHA256SUMS 签名缺失", version: "0.58", packages: 2, manifest_signed: false, verified: false },
-    fleet: { status: "ok", detail: "1 台待升级，分发包齐备", target: "0.58", total: 3, unavailable: 1, converged: 1, outdated: 1, unserved: 0, offline: 0 }
-  };
-}
 function harness() {
   const elements = new Map();
   const element = () => ({ innerHTML: "", textContent: "", dataset: {}, contains: () => false, classList: { toggle() {}, add() {}, remove() {} }, setAttribute() {}, querySelectorAll: () => [] });
   for (const id of ["terminal-center", "tc-access", "tc-errors", "tc-discovery", "tc-network", "tc-workspace", "nd-chips", "nd-bulk", "nd-table", "tc-seats", "tc-task-filters", "tc-task-list", "tc-task-pages", "drawer-root", "modal-root"]) elements.set("#" + id, element());
-  const h = { elements, calls: [], nodes: [], jobs: [], rollouts: [], commands: {}, apps: {}, devices: {}, statuses: {}, power: {}, system: {}, chain: chainReport(), agents: [], history: {}, historyReads: [], network: { dlna: true, airplay: false, devices: [], candidates: [] }, authenticated: false, actions: [], playerRefreshes: 0, sessionEvents: [], listeners: {} };
+  const h = { elements, calls: [], nodes: [], jobs: [], rollouts: [], commands: {}, apps: {}, devices: {}, statuses: {}, power: {}, system: {}, agents: [], history: {}, historyReads: [], network: { dlna: true, airplay: false, devices: [], candidates: [] }, authenticated: false, actions: [], playerRefreshes: 0, sessionEvents: [], listeners: {} };
   const on = (type, fn) => { (h.listeners[type] = h.listeners[type] || []).push(fn); };
   const context = {
     console, URL, URLSearchParams, AbortController, setTimeout: () => 1, clearTimeout() {}, setInterval: () => 1, clearInterval() {},
@@ -37,7 +26,6 @@ function harness() {
       if (method === "POST" && /^\/(dlna|airplay)\/devices\/[^/]+\/ignore$/.test(route)) return { ignored: true };
       if (method === "DELETE" && /^\/(dlna|airplay)\/devices\//.test(route)) return { removed: true };
       if (method === "POST" && /^\/nodes\/[^/]+\/devices\/[^/]+\/activate$/.test(route)) return { ok: true };
-      if (method === "POST" && route === "/update/check") return { state: "idle" };
       assert.equal(method, "GET");
       if (route === "/nodes") return h.nodes;
       if (route === "/discovery/agents") return h.agents;
@@ -47,7 +35,6 @@ function harness() {
       if (route === "/license") return { effective_seats: 3, builtin_seats: 3 };
       if (route === "/settings/session") return { authenticated: h.authenticated };
       if (route === "/update/fleet") return { nodes: [] };
-      if (route === "/update/chain") return h.chain;
       const [pathname, query = ""] = route.split("?");
       const match = pathname.match(/^\/nodes\/([^/]+)(?:\/(.+))?$/);
       if (match) {
@@ -593,7 +580,6 @@ test("the package page ships its own shell, async hosts and admin-gated controls
   assert.match(guest, /data-act="refresh-view"/);
   assert.doesNotMatch(guest, /data-act="apt-sources"/, "a read-only visitor gets no source entry at all");
   assert.equal((guest.match(/<section class="card/g) || []).length, 2, "the standalone source card is gone; only the library and the BOM card remain");
-  assert.doesNotMatch(guest, /id="packages-chain"/, "the chain report is admin-tier, so a visitor gets no half-populated card");
   assert.match(guest, /<details class="settings-advanced[^>]*">\s*<summary>/, "the advanced block keeps the summary the locale repaint targets");
   for (const act of ["app-create", "bom-new", "bom-import"]) assert.doesNotMatch(guest, new RegExp(`data-act="${act}"`), act + " must stay hidden from a read-only visitor");
   assert.doesNotMatch(guest, /settings-block-packages|settings-anchors|data-anchor=/, "the moved module carries no settings chrome");
@@ -602,8 +588,6 @@ test("the package page ships its own shell, async hosts and admin-gated controls
   const admin = h.run("shellPackages()");
   for (const act of ["app-create", "apt-sources", "bom-new", "bom-import"]) assert.match(admin, new RegExp(`data-act="${act}"`), act);
   assert.match(admin, /data-act="apt-sources"[\s\S]*?data-act="app-create"/, "sources is a sibling button beside 添加组件, not a nested section");
-  assert.match(admin, /id="packages-chain"/, "an admin shell carries the update chain card");
-  assert.equal((admin.match(/<section class="card/g) || []).length, 3, "the chain card is the only card an admin session adds");
 });
 
 test("opening the package page reads the session and the catalog only", async () => {
@@ -653,133 +637,6 @@ test("a failed package read offers a reload instead of a silently empty page", a
   const banner = h.elements.get("#packages-error").innerHTML;
   assert.match(banner, /网络中断/);
   assert.match(banner, /data-act="refresh-view"/);
-});
-
-/* ---------- 更新链路卡 ---------- */
-test("the chain card reads once and judges each link on its own", async () => {
-  const h = harness();
-  h.authenticated = true;
-  h.override = (_, route) => route === "/apps" || route.startsWith("/boms") ? [] : undefined;
-  for (const id of ["#packages-access", "#packages-error"]) h.elements.set(id, { innerHTML: "" });
-  const chain = { innerHTML: "" };
-  h.elements.set("#packages-chain-body", chain);
-  h.run("S.view='packages'; TC.admin=true; S.apps=[]; S.boms=[]; S.search=''");
-  await h.run("refreshPackages()");
-  assert.equal(h.calls.filter(c => c.route === "/update/chain").length, 1, "one read covers all three links");
-  const painted = chain.innerHTML;
-  for (const part of ["上游发布源", "内网缓存", "终端分布", "SHA256SUMS 已随发布签名", "缓存的 SHA256SUMS 签名缺失", "1 台待升级", 'data-status="ok"', 'data-status="warn"']) {
-    assert.ok(painted.includes(part), part);
-  }
-  // A signed upstream above an unsigned cache is two facts, not one status: the card keeps a
-  // badge and a detail line per link so the operator can tell which one to fix.
-  assert.equal((painted.match(/class="badge/g) || []).length, 3, "one status per link");
-  assert.ok(painted.includes("已签名") && painted.includes("未签名"), "each link states its own manifest signature");
-  assert.match(painted, /未核验/, "dev mode never claims a verification it did not run");
-  assert.equal(h.run("TC.chain.loading"), false);
-});
-
-test("a chain read that fails stays on its own card and leaves the catalog usable", async () => {
-  const h = harness();
-  h.authenticated = true;
-  h.override = (_, route) => {
-    if (route === "/apps" || route.startsWith("/boms")) return [];
-    if (route === "/update/chain") throw new Error("服务重启中");
-    return undefined;
-  };
-  for (const id of ["#packages-access", "#packages-error"]) h.elements.set(id, { innerHTML: "" });
-  const chain = { innerHTML: "" };
-  h.elements.set("#packages-chain-body", chain);
-  h.run("S.view='packages'; TC.admin=true; S.apps=[]; S.boms=[]; S.search=''");
-  await h.run("refreshPackages()");
-  assert.match(chain.innerHTML, /服务重启中/);
-  assert.match(chain.innerHTML, /data-act="refresh-view"/, "the failed card offers its own retry");
-  assert.equal(h.elements.get("#packages-error").innerHTML, "", "a broken chain read is not a broken catalog");
-  assert.equal(h.run("TC.chain.data"), null, "a failed read keeps no half report");
-  assert.equal(h.run("TC.chain.loading"), false);
-});
-
-test("a chain read that answers nothing says so instead of painting healthy links", async () => {
-  const h = harness();
-  h.authenticated = true;
-  h.chain = null;
-  h.override = (_, route) => route === "/apps" || route.startsWith("/boms") ? [] : undefined;
-  for (const id of ["#packages-access", "#packages-error"]) h.elements.set(id, { innerHTML: "" });
-  const chain = { innerHTML: "" };
-  h.elements.set("#packages-chain-body", chain);
-  h.run("S.view='packages'; TC.admin=true; S.apps=[]; S.boms=[]");
-  await h.run("refreshPackages()");
-  assert.match(chain.innerHTML, /服务端没有返回链路状态/);
-  assert.doesNotMatch(chain.innerHTML, /data-status="ok"/, "an empty report must not render a green link");
-});
-
-test("a chain read that lands after the page left keeps its paint to itself", async () => {
-  const h = harness();
-  h.authenticated = true;
-  const read = deferred();
-  let started;
-  const gate = new Promise(r => { started = r; });
-  h.override = async (_, route) => {
-    if (route === "/apps" || route.startsWith("/boms")) return [];
-    if (route === "/update/chain") { started(); return read.promise; }
-    return undefined;
-  };
-  for (const id of ["#packages-access", "#packages-error"]) h.elements.set(id, { innerHTML: "" });
-  const chain = { innerHTML: "" };
-  h.elements.set("#packages-chain-body", chain);
-  h.run("S.view='packages'; TC.admin=true; S.apps=[]; S.boms=[]");
-  const work = h.run("refreshPackages()");
-  await gate;
-  h.run("S.view='overview'");
-  read.resolve(chainReport());
-  await work;
-  assert.doesNotMatch(chain.innerHTML, /上游发布源/, "a report nobody is looking at must not land on a stale card");
-  assert.match(chain.innerHTML, /正在读取更新链路/, "the card keeps its last paint instead of being swapped behind the view change");
-  assert.equal(h.run("TC.chain.loading"), false, "a finished read must not leave the card spinning for the next visit");
-});
-
-test("the chain card re-reads the feed without touching anything else", async () => {
-  const h = harness();
-  h.authenticated = true;
-  h.override = (_, route) => route === "/apps" || route.startsWith("/boms") ? [] : undefined;
-  for (const id of ["#packages-access", "#packages-error"]) h.elements.set(id, { innerHTML: "" });
-  const chain = { innerHTML: "" };
-  h.elements.set("#packages-chain-body", chain);
-  h.run("S.view='packages'; TC.admin=true; S.apps=[]; S.boms=[]");
-  await h.run("refreshPackages()");
-  h.calls.length = 0;
-  await h.run("ACT['tc-chain-check']()");
-  // One feed read plus one chain read: applying the release, which would restart the
-  // server and can disturb a live stream, stays on the settings update card.
-  assert.deepEqual(h.calls.map(c => c.method + " " + c.route), ["POST /update/check", "GET /update/chain"]);
-  assert.doesNotMatch(h.calls.map(c => c.route).join(" "), /update\/apply/, "the card never applies a server update");
-  assert.match(chain.innerHTML, /上游发布源/);
-  h.calls.length = 0;
-  h.run("TC.admin=false");
-  await h.run("ACT['tc-chain-check']()");
-  assert.deepEqual(h.calls, [], "a read-only visitor cannot drive the feed read");
-});
-
-test("the chain repaints from its last read when the locale changes", async () => {
-  const h = harness();
-  h.authenticated = true;
-  h.override = (_, route) => route === "/apps" || route.startsWith("/boms") ? [] : undefined;
-  for (const id of ["#packages-access", "#packages-error"]) h.elements.set(id, { innerHTML: "" });
-  const chain = { innerHTML: "" };
-  h.elements.set("#packages-chain-body", chain);
-  h.elements.set("#packages-page", { querySelector: () => null });
-  h.run("S.view='packages'; TC.admin=true; S.apps=[]; S.boms=[]; S.search=''");
-  await h.run("refreshPackages()");
-  assert.match(chain.innerHTML, /上游发布源/);
-  h.context.document.createElement = () => ({ innerHTML: "", querySelector: () => null });
-  for (const [locale, upstream, cache, warn] of [["en", "Upstream feed", "Local cache", "Needs attention"], ["zh-TW", "上游發布源", "內網快取", "需留意"]]) {
-    h.calls.length = 0;
-    h.run(`I18n.setPreference(${JSON.stringify(locale)})`);
-    h.run("packagesLanguageChanged()");
-    assert.match(chain.innerHTML, new RegExp(upstream));
-    assert.match(chain.innerHTML, new RegExp(cache));
-    assert.match(chain.innerHTML, new RegExp(warn), "the warn link keeps its own word in every locale");
-    assert.deepEqual(h.calls, [], "a locale change must not replay the chain read");
-  }
 });
 
 test("the package page repaints its chrome per locale without replaying catalog reads", () => {
@@ -1019,9 +876,7 @@ test("the package shell grows its write controls once the session turns out to b
   assert.match(view.innerHTML, /data-act="app-create"/, "the shell renders before the session read and must grow afterwards");
   assert.match(view.innerHTML, /data-act="bom-new"/);
   assert.equal(h.elements.get("#packages-access").innerHTML, "");
-  // An admin read carries one extra hop: the chain card fills before the catalog so the
-  // link state survives even when the library request fails.
-  assert.deepEqual(h.calls.map(c => c.route), ["/settings/session", "/update/chain", "/apps", "/boms", "/boms?status=published"]);
+  assert.deepEqual(h.calls.map(c => c.route), ["/settings/session", "/apps", "/boms", "/boms?status=published"]);
   view.dataset.view = "devices";
   h.auth = false;
   const painted = view.innerHTML;

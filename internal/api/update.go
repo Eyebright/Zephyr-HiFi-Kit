@@ -25,24 +25,6 @@ func (a *API) updateStatus(w http.ResponseWriter, _ *http.Request) {
 	})
 }
 
-// updateChain reports the integrity chain behind 软件包与源: the upstream release
-// feed, this server's /dl/ cache, and the terminals meant to converge on the
-// server's version. It is a pure read of state the services already hold, so the
-// card can be polled with the catalog; the feed itself is refreshed by
-// /update/check. The trust-root fingerprint comes from the keyring rather than the
-// update service, because that is the only place that knows which key is trusted.
-func (a *API) updateChain(w http.ResponseWriter, _ *http.Request) {
-	if a.upd == nil {
-		writeErrorCode(w, http.StatusServiceUnavailable, "update_unavailable", "更新服务未启用")
-		return
-	}
-	rep := a.upd.ChainStatus()
-	if a.keys != nil {
-		rep.TrustRoot = a.keys.TrustRootFingerprint()
-	}
-	writeJSON(w, http.StatusOK, rep)
-}
-
 // updateCheck polls the release feed now. The returned state encodes the outcome
 // (idle/offline/failed), so an unreachable feed is a 200 with state=offline.
 func (a *API) updateCheck(w http.ResponseWriter, r *http.Request) {
