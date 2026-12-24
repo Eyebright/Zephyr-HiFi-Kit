@@ -19,6 +19,12 @@ func (a *API) createCommand(w http.ResponseWriter, r *http.Request) {
 		writeErrorCode(w, http.StatusBadRequest, "bad_json", "请求体不是合法 JSON")
 		return
 	}
+	// The host's read-only checks are measured here rather than queued, because there is
+	// no agent on this machine to fetch the row. Everything else keeps the agent meaning,
+	// including the refusal of a command that would change the system.
+	if a.hostCommand(w, r, r.PathValue("id"), body.Type) {
+		return
+	}
 	c, err := a.cmds.Create(r.PathValue("id"), body.Type, body.Params)
 	if err != nil {
 		if errors.Is(err, catalog.ErrNotFound) {

@@ -121,6 +121,37 @@ func TestLoadOrGenerateReusesUntilSANChanges(t *testing.T) {
 	}
 }
 
+// Growing the SAN set with a DNS name — the ".local" alias an mDNS advertisement
+// adds after an upgrade — reissues the leaf, and the reissue must ride the stored
+// key: a fleet of pinned terminals tolerates a name change but not a key change.
+func TestLoadOrGenerateDNSNameGrowthKeepsPin(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now().UTC()
+	first, err := LoadOrGenerate(dir, []string{"hifi-pi"}, nil, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	grown, err := LoadOrGenerate(dir, []string{"hifi-pi", "hifi-pi.local"}, nil, now.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if grown.Fingerprint == first.Fingerprint {
+		t.Fatal("a new DNS name must reissue the leaf, not reuse the narrower one")
+	}
+	if grown.SPKI() != first.SPKI() {
+		t.Fatalf("SAN growth changed the pinned key: %s then %s", first.SPKI(), grown.SPKI())
+	}
+	own := map[string]bool{}
+	for _, n := range grown.TLS.Leaf.DNSNames {
+		own[n] = true
+	}
+	for _, want := range []string{"localhost", "hifi-pi", "hifi-pi.local"} {
+		if !own[want] {
+			t.Fatalf("reissued leaf lost %q: %v", want, grown.SANs())
+		}
+	}
+}
+
 func TestLoadOrGenerateRefreshesNearExpiry(t *testing.T) {
 	dir := t.TempDir()
 	now := time.Now().UTC()

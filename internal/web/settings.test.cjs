@@ -12,9 +12,24 @@ const errorResponse = (status, code) => ({ ok: false, status, json: async () => 
 const updateStatus = (server = {}) => response({ server: { state: "idle", current: "0.85", latest: "0.85", available: false, auto_apply: false, feed_url: "", ...server } });
 
 // Isolated DOM and fetch doubles: never starts a browser or contacts a server.
-function harness() {
+function harness({ qr = false } = {}) {
   const elements = new Map();
-  const element = (textContent = "", dataset = {}) => ({ textContent, innerHTML: "", dataset: { ...dataset }, style: {}, querySelector: () => null, querySelectorAll: () => [], setAttribute() {}, removeAttribute() {} });
+  // A stub element carries a working classList because the settings cards hide and reveal
+  // themselves through it (the discovered-USB card folds away when nothing is pending), and
+  // an assertion that a block was hidden has to be able to run against something real.
+  const element = (textContent = "", dataset = {}) => {
+    const cls = new Set();
+    return {
+      textContent, innerHTML: "", dataset: { ...dataset }, style: {},
+      classList: {
+        add: (...names) => names.forEach(n => cls.add(n)),
+        remove: (...names) => names.forEach(n => cls.delete(n)),
+        toggle: (name, on) => { if (on === undefined) { if (cls.has(name)) cls.delete(name); else cls.add(name); } else if (on) cls.add(name); else cls.delete(name); return cls.has(name); },
+        contains: name => cls.has(name)
+      },
+      querySelector: () => null, querySelectorAll: () => [], setAttribute() {}, removeAttribute() {}
+    };
+  };
   const h = { elements, calls: [], frames: [], scrolls: [] };
   const context = {
     console, URL, URLSearchParams, AbortController,
@@ -29,6 +44,7 @@ function harness() {
       assert.equal(opts.method || "GET", "GET");
       if (route === "/api/v1/settings/session") return response({ configured: true, authenticated: false, can_setup: false, secure_context: true });
       if (route === "/api/v1/update/status") return updateStatus();
+      if (route === "/api/v1/volumes/discoveries") return response({ pending: [], ignored: [] });
       throw new Error("Unexpected mock request: " + route);
     },
     __view: view => {
@@ -39,13 +55,19 @@ function harness() {
       for (const match of h.html.matchAll(/<[^>]*\bid="([^"]+)"[^>]*>/g)) {
         const dataset = {};
         for (const attr of match[0].matchAll(/\bdata-([\w-]+)="([^"]*)"/g)) dataset[attr[1].replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = attr[2];
-        elements.set("#" + match[1], element("", dataset));
+        // The id is carried like a real element's so code that maps a node back to the
+        // block it belongs to (the intersection watcher) works here too.
+        elements.set("#" + match[1], Object.assign(element("", dataset), { id: match[1] }));
       }
     }
   };
   context.window = context;
   vm.createContext(context);
-  for (const file of ["i18n.js", "i18n-app.js", "i18n-settings.js", "i18n-errors.js", "app.js", "settings.js"]) vm.runInContext(fs.readFileSync(path.join(assets, file), "utf8"), context, { filename: file });
+  // The connect card only paints a code when the encoder is there, exactly as index.html
+  // orders them; the default harness keeps it out so the guard stays covered.
+  const files = ["i18n.js", "i18n-app.js", "i18n-settings.js", "i18n-errors.js", "app.js", "settings.js"];
+  if (qr) files.splice(files.indexOf("app.js"), 0, "qrcode.js");
+  for (const file of files) vm.runInContext(fs.readFileSync(path.join(assets, file), "utf8"), context, { filename: file });
   vm.runInContext("setView=__view", context);
   h.run = code => vm.runInContext(code, context);
   h.open = section => h.run(`openSettings(${JSON.stringify(section)})`);
@@ -126,7 +148,7 @@ test("metadata organization preview is read-only and allows an explicit unavaila
   assert.deepEqual(h.calls, [{ method: "GET", route: "/api/v1/settings/maintenance/metadata-preview" }]);
   assert.equal(h.run("SETTINGS.metadataPreview.count"), 2);
   const note = h.elements.get("#metadata-organization-note").innerHTML;
-  assert.match(note, /待整理 2 首/);
+  assert.match(note, /待补齐 2 首/);
   assert.match(note, /&lt;script&gt;bad&lt;\/script&gt;/);
   assert.doesNotMatch(note, /<script>bad/);
   assert.match(note, /1 首音乐源不可用/);
@@ -152,8 +174,8 @@ test("metadata organization apply requires a usable preview, confirmation and id
   await h.run("ACT['metadata-apply']()");
   assert.deepEqual(posted, [{ confirm: "ORGANIZE", preview_token: "preview-token", skip_unavailable: true }]);
   assert.equal(h.run("SETTINGS.metadataPreview"), null);
-  assert.equal(h.run("SETTINGS.busy.has('maintenance')"), false);
-  assert.match(h.elements.get("#metadata-organization-note").innerHTML, /先预览，确认后才会修改曲库/);
+  assert.equal(h.run("SETTINGS.busy.has('metadata-apply')"), false);
+  assert.equal(h.elements.get("#metadata-organization-note").innerHTML, "", "the note clears with the preview");
 
   h.run("SETTINGS.metadataPreview={count:2,estimated_albums:1,unavailable:0,preview_token:'clean-token'}");
   h.fetchHandler = (route, opts) => {
@@ -183,7 +205,7 @@ test("metadata organization rejects an incomplete preview token", async () => {
   await h.run("ACT['metadata-preview']()");
   assert.equal(h.run("SETTINGS.metadataPreview"), null);
   assert.equal(h.elements.get("#metadata-apply").dataset.settingsBlocked, "true");
-  assert.match(h.elements.get("#settings-maintenance-error").innerHTML, /分类预览结果无效/);
+  assert.match(h.elements.get("#settings-maintenance-error").innerHTML, /补齐预览结果无效/);
 });
 
 test("late metadata preview cannot restore data after logout, session loss or view changes", async () => {
@@ -205,7 +227,7 @@ test("late metadata preview cannot restore data after logout, session loss or vi
     pending.resolve(response({ count: 2, estimated_albums: 1, unavailable: 0, preview_token: "stale-token" }));
     await old;
     assert.equal(h.run("SETTINGS.metadataPreview"), null, change);
-    assert.equal(h.run("SETTINGS.busy.has('maintenance')"), false, change);
+    assert.equal(h.run("SETTINGS.busy.has('metadata-preview')"), false, change);
   }
 });
 
@@ -219,61 +241,84 @@ test("metadata preview mismatch clears the apply token and requires a new previe
   assert.match(h.elements.get("#settings-maintenance-error").innerHTML, /请重新预览/);
 });
 
-test("album regroup preview is read-only and enables apply only for real changes", async () => {
+// Album regrouping lost its own card in 0.97: the tag fill and the damaged-tag repair each regroup the
+// rows they touch, and the console no longer offers a library-wide regroup button. These tests pin the
+// merged card and the confirm/idle contract the repair apply now shares with the backend.
+test("the maintenance shell offers one repair card with two fill/repair actions", () => {
   const h = harness(); h.open("maintenance");
-  h.run("SETTINGS.session={authenticated:true};toast=()=>{}");
-  const preview = { updated: 12, albums_before: 9, albums_after: 6, favorite_migrated: 2, favorite_merged: 1 };
-  h.fetchHandler = route => { assert.equal(route, "/api/v1/settings/maintenance/album-regroup-preview"); return response(preview); };
-  await h.run("ACT['album-regroup-preview']()");
-  assert.deepEqual(h.calls, [{ method: "GET", route: "/api/v1/settings/maintenance/album-regroup-preview" }]);
-  assert.equal(h.run("SETTINGS.albumRegroupPreview.updated"), 12);
-  assert.equal(h.elements.get("#album-regroup-apply").dataset.settingsBlocked, "false");
-  assert.match(h.elements.get("#album-regroup-note").innerHTML, /卡片由 9 张合并为 6 张/);
-
-  h.calls.length = 0;
-  h.fetchHandler = route => { assert.equal(route, "/api/v1/settings/maintenance/album-regroup-preview"); return response({ ...preview, updated: 0, albums_before: 6, albums_after: 6 }); };
-  await h.run("ACT['album-regroup-preview']()");
-  assert.equal(h.elements.get("#album-regroup-apply").dataset.settingsBlocked, "true");
-  assert.match(h.elements.get("#album-regroup-note").innerHTML, /没有需要重新分组/);
+  const shell = h.run("settingsMaintenanceShell()");
+  assert.doesNotMatch(shell, /album-regroup/, "regrouping is folded into the actions that touch those rows");
+  assert.equal(h.run("typeof ACT['album-regroup-preview']"), "undefined");
+  assert.equal(h.run("typeof ACT['album-regroup-apply']"), "undefined");
+  assert.match(shell, /曲库信息修复/, "one card covers both repairs");
+  assert.match(shell, /补齐缺失标签/);
+  assert.match(shell, /修复乱码标签/);
+  assert.equal((shell.match(/先预览，确认后才写曲库/g) || []).length, 1, "the preview-then-write note is stated once");
+  assert.equal(shell.split('<section class="card').length - 1, 8, "eight cards remain in the maintenance section");
+  let at = -1;
+  for (const title of ["音乐数据概况", "封面管理", "歌词管理", "曲库信息修复", "音乐数据备份", "从备份恢复", "数据清理", "播放记录清理"]) {
+    const found = shell.indexOf(title);
+    assert.ok(found > at, title + " opens after the previous card");
+    at = found;
+  }
+  assert.match(shell, /口味统计[^<]*不受影响/, "the clear card repeats the cosmetic-only promise");
+  // S5: the restore preamble folds behind one conclusion line, full text intact inside.
+  assert.match(shell, /<details class="settings-advanced settings-restore-note"><summary>会用备份覆盖当前曲库；恢复前请先读注意事项。<\/summary><p>会用备份覆盖当前曲库。先下载现有备份/);
 });
 
-test("album regroup apply requires confirmation and idle endpoints before posting", async () => {
+test("clearing play history confirms first and only ever hides rows", async () => {
   const h = harness(); h.open("maintenance");
-  h.run("SETTINGS.session={authenticated:true};toast=()=>{};refreshSettings=async()=>{}");
-  await h.run("ACT['album-regroup-apply']()");
-  assert.equal(h.calls.length, 0);
-  h.run("SETTINGS.albumRegroupPreview={updated:12,albums_before:9,albums_after:6,favorite_migrated:2,favorite_merged:1};var confirmed=false;confirmDlg=async()=>confirmed");
-  await h.run("ACT['album-regroup-apply']()");
-  assert.equal(h.calls.length, 0);
+  h.run("SETTINGS.session={authenticated:true};toast=()=>{};refreshSettings=async()=>{};var confirmed=false;confirmDlg=async()=>confirmed");
+  await h.run("ACT['settings-history-clear']()");
+  assert.deepEqual(h.calls, [], "a declined dialog writes nothing");
+  h.run("confirmed=true");
+  h.fetchHandler = (route, opts) => {
+    if (route === "/api/v1/history" && opts?.method === "DELETE") return response({ ok: true, hidden: 12 });
+    return response([]);
+  };
+  await h.run("ACT['settings-history-clear']()");
+  assert.deepEqual(h.calls.filter(c => c.route === "/api/v1/history"), [{ method: "DELETE", route: "/api/v1/history" }], "the clear rides the admin DELETE, not a row delete");
+  assert.equal(h.run("SETTINGS.busy.has('history-clear')"), false);
+});
+
+test("damaged-tag repair confirms before it writes and posts the REPAIR token", async () => {
+  const h = harness(); h.open("maintenance");
+  h.run("SETTINGS.session={authenticated:true};toast=()=>{};refreshSettings=async()=>{};var confirmed=false;confirmDlg=async()=>confirmed");
+  h.fetchHandler = route => route === "/api/v1/settings/maintenance/text-preview" ? response({ count: 4 }) : response([]);
+  await h.run("ACT['text-repair-apply']()");
+  assert.deepEqual(h.calls, [{ method: "GET", route: "/api/v1/settings/maintenance/text-preview" }], "a declined dialog writes nothing");
   h.run("confirmed=true");
   const posted = [];
   h.fetchHandler = (route, opts) => {
     if (route === "/api/v1/nodes") return response([]);
-    assert.equal(route, "/api/v1/settings/maintenance/album-regroup");
+    if (route === "/api/v1/settings/maintenance/text-preview") return response({ count: 4 });
+    assert.equal(route, "/api/v1/settings/maintenance/text-repair");
     posted.push(JSON.parse(opts.body));
-    return response({ updated: 12, albums: 6, favorite_migrated: 2, favorite_merged: 1 });
+    return response({ updated: 4 });
   };
-  await h.run("ACT['album-regroup-apply']()");
-  assert.deepEqual(posted, [{ confirm: "REGROUP" }]);
-  assert.equal(h.run("SETTINGS.albumRegroupPreview"), null);
-  assert.equal(h.run("SETTINGS.busy.has('maintenance')"), false);
-  assert.equal(h.elements.get("#album-regroup-apply").dataset.settingsBlocked, "true");
+  await h.run("ACT['text-repair-apply']()");
+  assert.deepEqual(posted, [{ confirm: "REPAIR" }]);
+  assert.equal(h.run("SETTINGS.busy.has('text-repair-apply')"), false);
 });
 
-test("album regroup apply does not write while an endpoint is playing", async () => {
+test("damaged-tag repair does not write while an endpoint is playing", async () => {
   const h = harness(); h.open("maintenance");
-  h.run("SETTINGS.session={authenticated:true};SETTINGS.albumRegroupPreview={updated:12,albums_before:9,albums_after:6,favorite_migrated:2,favorite_merged:1};toast=()=>{};confirmDlg=async()=>true;refreshSettings=async()=>{}");
-  h.fetchHandler = route => { assert.equal(route, "/api/v1/nodes"); return response([{ playing: true }]); };
-  await h.run("ACT['album-regroup-apply']()");
-  assert.deepEqual(h.calls, [{ method: "GET", route: "/api/v1/nodes" }]);
-  assert.equal(h.run("SETTINGS.albumRegroupPreview.updated"), 12);
+  h.run("SETTINGS.session={authenticated:true};toast=()=>{};confirmDlg=async()=>true;refreshSettings=async()=>{}");
+  const routes = [];
+  h.fetchHandler = route => {
+    routes.push(route);
+    return route === "/api/v1/nodes" ? response([{ playing: true }]) : response({ count: 4 });
+  };
+  await h.run("ACT['text-repair-apply']()");
+  assert.ok(routes.includes("/api/v1/nodes"), routes.join(","));
+  assert.equal(routes.includes("/api/v1/settings/maintenance/text-repair"), false, "the write waits for idle endpoints");
   assert.match(h.elements.get("#settings-maintenance-error").innerHTML, /正在播放/);
 });
 
-test("about is last and removed account/protocol sections fall back safely", () => {
+test("authorization is last and removed account/protocol sections fall back safely", () => {
   const h = harness();
   const sections = JSON.parse(h.run("JSON.stringify(SETTINGS_SECTIONS.map(s => s[0]))"));
-  assert.deepEqual(sections, ["profile", "folders", "authorization", "packages", "maintenance", "about"]);
+  assert.deepEqual(sections, ["profile", "folders", "packages", "maintenance", "about", "authorization"]);
   assert.equal(h.run("typeof settingsAccountsShell"), "undefined");
   assert.equal(h.run("typeof settingsProtocolsShell"), "undefined");
   for (const section of ["accounts", "protocols"]) {
@@ -287,11 +332,115 @@ test("about is last and removed account/protocol sections fall back safely", () 
   assert.match(h.html, /关于我们/);
   assert.match(h.html, /id="upd-body"/);
   assert.doesNotMatch(h.html, /settings-about-version/);
+  const aboutShell = h.run("settingsSectionShell('about')");
+  assert.match(aboutShell, /^<section class="card" id="connect-card"/, "the connect card leads the about section");
+  assert.ok(aboutShell.indexOf('id="connect-card"') < aboutShell.indexOf("Zephyr HiFi Kit"), "the connect card renders above the product card");
   h.open("playback");
   assert.equal(h.run("SETTINGS.section"), "profile", "the retired playback section falls back to profile");
   h.open("authorization");
   assert.doesNotMatch(h.html, /play-auth-host|remote-auth-card/, "遥控设备列表 moved to the device list, so settings keeps no second entry");
+  assert.doesNotMatch(h.run("settingsSectionShell('authorization')"), /id="connect-card"/, "the connect card sits only in the about section");
+  h.open("profile");
+  assert.doesNotMatch(h.run("settingsSectionShell('profile')"), /id="connect-card"/, "the connect card left the profile section");
+  assert.ok(h.html.indexOf('id="connect-card"') > h.html.indexOf('id="settings-content-profile"'), "the connect card renders after the profile block");
+  assert.ok(h.html.indexOf('id="connect-card"') < h.html.indexOf('id="settings-content-authorization"'), "the connect card renders before the authorization block");
   assert.equal(h.calls.length, 0);
+});
+
+test("the connect-info card reads the console TLS facts and offers one-click copy", async () => {
+  const h = harness(); h.open("about");
+  assert.match(h.html, /解锁管理员后查看服务端接入地址/, "a locked visit keeps the card but not the addresses");
+  assert.equal(h.calls.length, 0, "the locked card reads nothing");
+  h.run("SETTINGS.session={configured:true,authenticated:true,secure_context:true}; window.toasts=[]; toast=m=>{window.toasts.push(m)}; copyText=async t=>{window.copied=t;return true}");
+  h.fetchHandler = route => {
+    if (route === "/api/v1/settings/tls") return response({ enabled: true, https_addr: "0.0.0.0:8443", sans: ["hifi", "hifi.local", "10.0.0.5", "192.168.1.20", "169.254.9.9"] });
+    throw new Error("Unexpected mock request: " + route);
+  };
+  await h.run("settingsRefreshConnect()");
+  const body = h.elements.get("#connect-body").innerHTML;
+  // 手机推荐入口排最前，私有网段 IP 取两条，link-local 不展示。
+  assert.ok(body.indexOf("https://hifi.local:8443") < body.indexOf("https://10.0.0.5:8443"), body);
+  assert.match(body, /https:\/\/192\.168\.1\.20:8443/);
+  assert.doesNotMatch(body, /169\.254/);
+  assert.match(body, /data-act="connect-copy"/);
+  await h.run(`ACT["connect-copy"]({kind:"https://hifi.local:8443"})`);
+  assert.equal(h.run("window.copied"), "https://hifi.local:8443");
+  assert.equal(JSON.stringify(h.run("window.toasts")), JSON.stringify(["已复制接入地址。"]));
+  assert.equal(h.run("SETTINGS_SECTION_LOADERS.profile.length"), 1, "profile keeps only its admin profile reader");
+  assert.equal(h.run("SETTINGS_SECTION_LOADERS.about.length"), 2, "the about block reads connect addresses and update status");
+  assert.equal(h.run("SETTINGS_SECTION_LOADERS.authorization.length"), 1, "authorization keeps only its key reader");
+});
+
+test("a failing connect-address read stays inside the card", async () => {
+  const h = harness(); h.open("about");
+  h.run("SETTINGS.session={configured:true,authenticated:true,secure_context:true};toast=()=>{}");
+  h.fetchHandler = () => { throw new Error("network down"); };
+  await h.run("settingsRefreshConnect()");
+  assert.match(h.elements.get("#connect-body").innerHTML, /无法连接服务器/, "the failure is painted inside the card");
+  assert.equal(h.run("CONNECT.busy"), false);
+  assert.equal(h.run("CONNECT.error") !== "", true, "the card remembers why it is empty");
+});
+
+// The gate code is only useful if a phone can reach the same console, so the leading
+// address is printed as a QR right under the rows (Wave 1 P0-2, landed on P0-1 card).
+const connectTLS = route => {
+  if (route === "/api/v1/settings/tls") return response({ enabled: true, https_addr: "0.0.0.0:8443", sans: ["hifi", "hifi.local", "10.0.0.5", "192.168.1.20", "169.254.9.9"] });
+  throw new Error("Unexpected mock request: " + route);
+};
+const connectAdmin = h => h.run("SETTINGS.session={configured:true,authenticated:true,secure_context:true};toast=()=>{}");
+
+test("the connect-info card prints its leading address as a scan code", async () => {
+  const h = harness({ qr: true }); h.open("about");
+  connectAdmin(h);
+  h.fetchHandler = connectTLS;
+  await h.run("settingsRefreshConnect()");
+  const body = h.elements.get("#connect-body").innerHTML;
+  const frame = /<div class="connect-qr qr-frame" role="img" aria-label="([^"]*)">([\s\S]*?)<\/div>/.exec(body);
+  assert.ok(frame, "the card carries a scannable copy of the address");
+  assert.ok(frame[1].length > 4, "and says what scanning it does");
+  assert.match(frame[2], /^<svg class="qr-svg" viewBox="-2 -2 (\d+) \1" shape-rendering="crispEdges"/);
+  // https://hifi.local:8443 is 23 bytes: version 2 plus two quiet modules on each side.
+  assert.equal(/viewBox="-2 -2 (\d+)/.exec(frame[2])[1], "29");
+  assert.ok(body.indexOf("connect-list") < body.indexOf("connect-qr"), "the plate sits under the address rows");
+  assert.equal((body.match(/class="connect-qr qr-frame"/g) || []).length, 1, "one code, for the first address");
+  assert.equal(h.run('qrSVG("https://hifi.local:8443")').length, frame[2].length, "the plate holds the leading address itself");
+});
+
+test("the connect card drops the plate when it cannot encode the address", async () => {
+  const bare = harness(); bare.open("about");
+  connectAdmin(bare);
+  bare.fetchHandler = connectTLS;
+  await bare.run("settingsRefreshConnect()");
+  const body = bare.elements.get("#connect-body").innerHTML;
+  assert.match(body, /https:\/\/hifi\.local:8443/, "the addresses stay listed without the encoder");
+  assert.doesNotMatch(body, /connect-qr|qr-frame/);
+
+  const h = harness({ qr: true }); h.open("about");
+  connectAdmin(h);
+  // The address in use leads the list, so an oversized one has to come from there.
+  h.run('location.hostname = "living-room-music-server-0123456789.lab.example.com";');
+  h.fetchHandler = connectTLS;
+  await h.run("settingsRefreshConnect()");
+  const long = h.elements.get("#connect-body").innerHTML;
+  assert.match(long, /living-room-music-server-0123456789/, "the row is still copyable");
+  assert.doesNotMatch(long, /connect-qr/, "an oversized address leaves no empty plate behind");
+});
+
+test("the connect plate says what it does in every console language", async () => {
+  const css = fs.readFileSync(path.join(assets, "settings.css"), "utf8");
+  assert.match(css, /\.connect-qr \{[^}]*width: fit-content/, "the plate shrinks to the code, not to the row");
+  assert.match(css, /\.connect-qr \.qr-svg \{[^}]*width: min\(/, "and stays inside a phone screen");
+  for (const locale of ["zh-CN", "zh-TW", "en"]) {
+    const h = harness({ qr: true }); h.open("about");
+    connectAdmin(h);
+    h.run(`I18n.setPreference(${JSON.stringify(locale)})`);
+    h.fetchHandler = connectTLS;
+    await h.run("settingsRefreshConnect()");
+    const label = /class="connect-qr qr-frame" role="img" aria-label="([^"]*)"/.exec(h.elements.get("#connect-body").innerHTML);
+    assert.ok(label, locale + " keeps the plate labelled");
+    if (locale === "en") assert.match(label[1], /scan/i, locale + " labels the frame in English");
+    if (locale === "zh-TW") assert.match(label[1], /掃/, locale);
+  }
 });
 
 test("about includes product, existing links, copyleft license terms and qualified third-party sources", () => {
@@ -338,23 +487,24 @@ test("about includes product, existing links, copyleft license terms and qualifi
   const disclaimer = h.html.match(/<section class="card settings-disclaimer"[^>]+>[\s\S]*?<\/section>/)?.[0];
   assert.ok(disclaimer);
   assert.match(disclaimer, /<h3 id="settings-disclaimer-title">[^]*?免责声明<\/h3>/);
+  // S5: the five statements fold behind a one-line summary; nothing is deleted.
+  assert.match(disclaimer, /<details class="settings-advanced settings-disclaimer-fold"><summary>许可、关联、支持边界、担保与合法使用共 5 条声明<\/summary><ul class="settings-disclaimer-list">/);
   for (const heading of ["许可与归属", "非官方关联", "支持边界", "无担保与责任限制", "合法使用"]) {
     assert.ok(disclaimer.includes(`<strong>${heading}：</strong>`));
   }
   assert.doesNotMatch(h.run("settingsAboutShell()"), /<input|尚未接入|暂无可用授权入口|data-act="tc-goto"/);
 });
 
-test("组件与软件包 groups the twelve component sources with the catalog shell", () => {
+test("组件与软件包 hosts the twelve component sources outside the about page", () => {
   const h = harness();
   const html = h.run("settingsComponentsShell()");
-  const sources = html.match(/<h3>[\s\S]*?<\/h3><dl class="settings-component-list">[\s\S]*?<\/dl><\/section>/)?.[0];
+  const sources = html.match(/<dl class="settings-component-list">[\s\S]*?<\/dl>/)?.[0];
   assert.ok(sources);
   assert.deepEqual([...sources.matchAll(/<dt>([^<]+)<\/dt>/g)].map(m => m[1]), ["QPlay", "MPD", "AirPlay", "UPnP / OpenHome", "UPnP/DLNA 渲染", "Roon Bridge", "HQPlayer NAA", "Spotify Connect", "LMS / Squeezebox", "多房间同步", "Qobuz Connect", "ZAT"]);
   assert.equal((sources.match(/<dd>/g) || []).length, 12);
-  // The inventory host and the advanced BOM block come from the shared catalog shell.
-  assert.match(html, /id="cat-apps"/);
-  assert.match(html, /id="bom-report"/);
-  assert.match(html, /settings-advanced/);
+  // The manageable inventory stays the 软件包与源 page; the section only points there.
+  assert.doesNotMatch(html, /id="cat-apps"/);
+  assert.match(html, /软件包与源/);
   const zhTw = h.run(`I18n.setPreference("zh-TW"); const s = SETTINGS_SECTIONS.find(x => x[0] === "packages")[1]; I18n.setPreference("zh-CN"); s`);
   assert.equal(zhTw, "元件與軟體套件");
 });
@@ -466,6 +616,120 @@ test("server update version is inserted as text, not HTML", async () => {
   assert.doesNotMatch(html, /<img src=x/);
 });
 
+test("the update panel names the source, channel, sync time and verification outcome", () => {
+  const h = harness(); h.open("about");
+  h.elements.set("#upd-server", { innerHTML: "" });
+  const now = "Math.floor(Date.now()/1000)";
+  h.run(`S.upd.server={state:'idle',current:'1.10',latest:'1.11',available:true,auto_apply:false,channel:'beta',checked_at:${now}-60};
+    S.upd.manifest={kind:'manifest',channel:'beta',url:'https://mirror.internal/update/v1/beta.json',version:'1.11',sequence:7,trust:'verified',key_ids:['zephyr-update-2026a'],verified_at:${now}-60,expires_at:${now}+86400};
+    paintUpdateServer()`);
+  const html = h.elements.get("#upd-server").innerHTML;
+  // What an operator on an isolated LAN needs to see without reading config files:
+  // the document being followed, its channel, and whether it actually verified.
+  assert.match(html, /mirror\.internal\/update\/v1\/beta\.json/);
+  assert.match(html, /<span class="mono">beta<\/span>/);
+  assert.match(html, /badge ok">已验签/);
+  assert.match(html, /清单序列[\s\S]{0,60}>7</);
+  assert.match(html, /上次验签/);
+  assert.match(html, /清单有效期至/);
+  assert.match(html, /zephyr-update-2026a/);
+  h.run("I18n.setPreference('en'); paintUpdateServer()");
+  assert.match(h.elements.get("#upd-server").innerHTML, /badge ok">Verified</);
+});
+
+test("a rejected manifest is announced as refused instead of looking like no update", () => {
+  const h = harness(); h.open("about");
+  h.elements.set("#upd-server", { innerHTML: "" });
+  h.run(`S.upd.server={state:'idle',current:'1.10',latest:'1.10',available:false,auto_apply:false};
+    S.upd.manifest={kind:'manifest',channel:'stable',url:'https://eyebright.github.io/Zephyr-HiFi-Kit/update/v1/stable.json',trust:'invalid',error:'清单序列回退：6 低于上次有效的 7'};
+    paintUpdateServer()`);
+  const html = h.elements.get("#upd-server").innerHTML;
+  assert.match(html, /banner err/);
+  assert.match(html, /签名清单校验未通过[^<]*清单序列回退/);
+  assert.match(html, /badge err">验签失败/);
+  // A fallback answer is a degraded but working state, so it warns rather than alarms.
+  h.run(`S.upd.manifest={kind:'github',channel:'stable',trust:'fallback',error:'签名清单不可达（HTTP 404），已回退到 GitHub Releases 发布源'};
+    paintUpdateServer()`);
+  const fb = h.elements.get("#upd-server").innerHTML;
+  assert.match(fb, /banner warn/);
+  assert.match(fb, /badge warn">已回退旧源/);
+  assert.doesNotMatch(fb, /banner err/);
+  // Never checked is neither good nor bad.
+  h.run("S.upd.manifest=null; paintUpdateServer()");
+  assert.match(h.elements.get("#upd-server").innerHTML, /badge muted">尚未检查/);
+});
+
+test("manifest diagnostics stay text and a manual floor blocks the apply button", () => {
+  const h = harness(); h.open("about");
+  h.elements.set("#upd-server", { innerHTML: "" });
+  h.run(`S.upd.server={state:'idle',current:'1.9',latest:'1.11',available:true,auto_apply:false,manual_from:'1.10'};
+    S.upd.manifest={kind:'manifest',channel:'stable',url:'https://x/<img src=y>',trust:'invalid',error:'<img src=z onerror=bad>'};
+    paintUpdateServer()`);
+  const html = h.elements.get("#upd-server").innerHTML;
+  assert.doesNotMatch(html, /<img src=y>|<img src=z/);
+  assert.match(html, /&lt;img src=z onerror=bad&gt;/);
+  // Below the published floor the unattended path is closed, so the console must not
+  // invite a click the server would refuse.
+  assert.match(html, /签名清单校验未通过/);
+  assert.match(html, /当前版本低于 1\.10，请先手动升级/);
+  const apply = html.match(/<button[^>]*data-act="upd-apply"[\s\S]*?<\/button>/);
+  assert.ok(apply && /disabled/.test(apply[0]), `apply not disabled: ${html}`);
+  assert.match(apply[0], /需手动升级/);
+});
+
+test("the fleet header says whether targets came from the signed manifest", () => {
+  const h = harness(); h.open("about");
+  h.elements.set("#upd-fleet", { innerHTML: "" });
+  h.run(`S.search=''; S.nodes=[{node_id:'n1',alias:'客厅'}];
+    S.upd.fleet={target:'1.11',counts:{},policy:{},target_source:'manifest',android_channel:'1.11',nodes:[{node_id:'n1',current:'1.10',target:'1.11',state:'converged',attempts:0}]};
+    paintUpdateFleet()`);
+  const html = h.elements.get("#upd-fleet").innerHTML;
+  assert.match(html, /目标来自签名清单/);
+  assert.match(html, /安卓端渠道 1\.11/);
+  h.run(`S.upd.fleet={target:'1.11',counts:{},policy:{},nodes:S.upd.fleet.nodes}; paintUpdateFleet()`);
+  const legacy = h.elements.get("#upd-fleet").innerHTML;
+  assert.doesNotMatch(legacy, /目标来自签名清单|安卓端渠道/);
+});
+
+test("the fleet table tags each in-flight row with its upgrade stage", () => {
+  const h = harness(); h.open("about");
+  h.elements.set("#upd-fleet", { innerHTML: "" });
+  h.run(`S.search=''; S.nodes=[{node_id:'n1',alias:'客厅'},{node_id:'n2',alias:'书房'},{node_id:'n3',alias:'卧室'}];
+    S.upd.fleet={target:'0.99',ring:1,ring_size:3,policy:{max_attempts:3},counts:{},nodes:[
+      {node_id:'n1',current:'0.98',target:'0.99',state:'upgrading',stage:'download',attempts:1},
+      {node_id:'n2',current:'0.98',target:'0.99',state:'upgrading',stage:'suspended_stage',attempts:1},
+      {node_id:'n3',current:'0.99',target:'0.99',state:'converged',attempts:0}]};
+    paintUpdateFleet()`);
+  const html = h.elements.get("#upd-fleet").innerHTML;
+  for (const [stage, label] of [["download", "下载中"], ["verify", "校验中"], ["dpkg", "安装中"], ["install", "安装中"], ["restart", "重启中"]]) {
+    assert.equal(h.run(`fleetStageBadge(${JSON.stringify(stage)})`), `<span class="badge ${stage === "restart" ? "warn" : "info"}">${label}</span>`);
+  }
+  // An unrecognized stage is never leaked as a raw machine token; a converged row has none.
+  assert.equal(h.run("fleetStageBadge('suspended_stage')"), "");
+  assert.equal(h.run("fleetStageBadge('')"), "");
+  assert.match(html, /badge info">下载中/);
+  assert.equal((html.match(/badge (?:info|warn)">?(?:下载中|校验中|安装中|重启中)/g) || []).length, 1);
+  h.run("I18n.setPreference('en'); paintUpdateFleet()");
+  assert.match(h.elements.get("#upd-fleet").innerHTML, /badge info">Downloading/);
+});
+
+test("an android row points at the published version awaiting user confirmation", () => {
+  const h = harness(); h.open("about");
+  h.elements.set("#upd-fleet", { innerHTML: "" });
+  h.run(`S.search=''; S.nodes=[{node_id:'a1',alias:'手机'}];
+    S.upd.fleet={target:'0.99',counts:{},policy:{},nodes:[{node_id:'a1',current:'0.97',target:'0.99',state:'await_confirm',available_version:'0.99',attempts:0}]};
+    paintUpdateFleet()`);
+  const html = h.elements.get("#upd-fleet").innerHTML;
+  assert.match(html, /badge gold">待用户确认/);
+  assert.match(html, /已发布 0\.99，等待用户在终端确认/);
+  assert.doesNotMatch(html, /await_confirm/);
+  // Without a published package there is nothing to confirm, so no version line is invented.
+  assert.equal(h.run(`fleetAwaitLine({state:'await_confirm',available_version:''})`), "");
+  assert.equal(h.run(`fleetAwaitLine({state:'upgrading',available_version:'0.99'})`), "");
+  h.run("I18n.setPreference('en'); paintUpdateFleet()");
+  assert.match(h.elements.get("#upd-fleet").innerHTML, /Published 0\.99; waiting for the user/);
+});
+
 test("late update status cannot update a departed or newly rendered about page", async () => {
   for (const returnToAbout of [false, true]) {
     const h = harness(); h.open("about");
@@ -487,18 +751,22 @@ test("late update status cannot update a departed or newly rendered about page",
 test("music sources show retained indexes and scan statistics with gated actions", () => {
   const h = harness(); h.open("folders");
   h.run(`SETTINGS.mounts = [
-    {id:'active',kind:'local',target:'D:/Music',share:'Music',status:'mounted',last_scan:1700000000,scan_result:{added:1,updated:2,unchanged:3,removed:4}},
+    {id:'active',kind:'local',target:'D:/Music',share:'Music',status:'mounted',last_scan:1700000000,scan_result:{added:1,updated:2,unchanged:3,removed:4,ignored:5}},
     {id:'saved',kind:'smb',target:'//nas/music',host:'nas',share:'music',status:'archived'},
     {id:'unsafe',kind:'local',target:'<img src=x>',share:'<script>bad</script>',status:'unmounted'}
   ]; SETTINGS.counts.set('active',6); settingsPaintSources()`);
   const html = h.elements.get("#settings-sources").innerHTML;
   assert.equal(h.elements.get("#settings-source-count").textContent, "2 个已配置 · 1 个保留索引");
   assert.match(html, /新增 1 \/ 更新 2 \/ 未变 3 \/ 缺失 4/);
+  // Rows the exclusion list dropped are counted apart from files that went missing, and the
+  // segment stays out of the sentence until a scan actually reports one.
+  assert.match(html, /排除 5/);
+  assert.doesNotMatch(html, /排除 0/);
   assert.match(html, /上次成功扫描/);
   assert.match(html, /重新连接/);
   assert.match(html, /NAS 凭据已移除/);
   assert.match(html, /移除并保留索引/);
-  assert.match(html, /彻底删除索引/);
+  assert.match(html, /删除该源及其索引/);
   assert.match(html, /data-legacy="lib-scan-full"/);
   assert.match(html, /&lt;script&gt;bad&lt;\/script&gt;/);
   assert.doesNotMatch(html, /<script>bad|<img src=x>/);
@@ -507,6 +775,46 @@ test("music sources show retained indexes and scan statistics with gated actions
   const enabled = h.elements.get("#settings-sources").innerHTML;
   assert.doesNotMatch(enabled.match(/<button[^>]*data-id="active"[^>]*data-legacy="lib-scan"[^>]*>/)[0], / disabled/);
   assert.match(enabled.match(/<button[^>]*data-id="saved"[^>]*data-legacy="lib-scan"[^>]*>/)[0], / disabled/);
+});
+
+// S1: the action row shows 更新扫描 / 编辑源 / 更多… and nothing else; every folded
+// action stays in the DOM (two clicks away) and both destructive ones keep the
+// danger styling plus their own confirm dialogs (covered by the ACT tests below).
+test("music source actions fold behind a more menu without losing the danger cluster", () => {
+  const h = harness(); h.open("folders");
+  h.run("SETTINGS.session={authenticated:true};SETTINGS.mounts=[{id:'a',kind:'local',target:'D:/Music',share:'Music',status:'mounted'}];settingsPaintSources()");
+  const html = h.elements.get("#settings-sources").innerHTML;
+  const region = html.split('class="settings-source-actions">')[1].split('id="scan-prog-')[0];
+  const [inline, folded] = region.split('<details class="settings-source-more">');
+  assert.ok(folded.includes("</details>"), "folded menu must stay closed by default");
+  assert.ok((inline.match(/<button/g) || []).length <= 2, "常态可见按钮（含更多开关）≤3");
+  assert.match(inline, /更新扫描/);
+  assert.match(inline, /data-legacy="lib-scan"/);
+  assert.match(inline, /settings-mount-edit/);
+  assert.match(folded, /^<summary>更多…<\/summary>/);
+  for (const label of ["重新读取全部文件", "停用目录", "连接检测", "移除并保留索引", "删除该源及其索引"]) {
+    assert.match(folded, new RegExp(label));
+    assert.doesNotMatch(inline, new RegExp(label));
+  }
+  assert.match(folded, /data-legacy="lib-scan-full"/);
+  assert.match(folded, /data-legacy="lib-unmount"/);
+  assert.equal((folded.match(/class="btn danger sm"/g) || []).length, 2);
+  assert.match(folded, /<span class="settings-source-danger">/);
+});
+
+// Regression: an English comment block inside the template used to leak into the DOM,
+// leaving an unmatched <details> that wrapped the action row.
+test("music source markup leaks neither template comments nor an unexpected details menu", () => {
+  const h = harness(); h.open("folders");
+  h.run("SETTINGS.session={authenticated:true};SETTINGS.mounts=[{id:'a',kind:'local',target:'D:/Music',share:'Music',status:'mounted'}];settingsPaintSources()");
+  const html = h.elements.get("#settings-sources").innerHTML;
+  assert.doesNotMatch(html, /\/\/\s*S1/);
+  const region = html.split('class="settings-source-actions">')[1].split('id="scan-prog-')[0];
+  const beforeMenu = region.split('<details class="settings-source-more">')[0];
+  assert.doesNotMatch(beforeMenu, /<details/);
+  assert.equal((beforeMenu.match(/<\/details>/g) || []).length, 0);
+  assert.equal((region.match(/<details/g) || []).length, 1, "only the intentional more menu opens");
+  assert.equal((region.match(/<\/details>/g) || []).length, 1);
 });
 
 // The row is a two-state switch with a required interval, rendered only once the
@@ -539,7 +847,7 @@ test("per-source scan controls appear only once the console is unlocked", () => 
 
 // The two stored columns are the whole state: a retired -1, a value the console could
 // not have written, or a source that predates them all read as scheduled, and the 0
-// interval shows the 30 minutes it stands for rather than an empty field.
+// interval shows the 120 minutes it stands for rather than an empty field.
 test("the scan row reads the stored columns as two states", () => {
   const h = harness(); h.open("folders");
   h.run(`SETTINGS.session={authenticated:true};SETTINGS.mounts=[
@@ -555,12 +863,12 @@ test("the scan row reads the stored columns as two states", () => {
   const value = id => html.split('id="settings-scan-' + id + '-interval"')[1].slice(0, 400).match(/ value="([^"]*)"/)[1];
   assert.deepEqual([on("legacy"), on("never"), on("own"), on("broken"), on("fresh")], [true, false, true, true, true]);
   assert.deepEqual([shown("legacy"), shown("never"), shown("own"), shown("broken"), shown("fresh")], [true, false, true, true, true]);
-  assert.deepEqual([value("legacy"), value("never"), value("own"), value("broken"), value("fresh")], ["30", "15", "45", "30", "30"]);
+  assert.deepEqual([value("legacy"), value("never"), value("own"), value("broken"), value("fresh")], ["120", "15", "45", "120", "120"]);
 });
 
-// Omitting the fields would mean "keep the stored value", so every save states both
-// columns, and the identity fields go back exactly as they were read.
-test("saving a source schedule PATCHes both scan columns over the whole record", async () => {
+// Omitting the fields would mean "keep the stored value", so every save states both scan
+// columns and the exclusion list, and the identity fields go back exactly as they were read.
+test("saving a source schedule PATCHes the scan columns and the exclusion list", async () => {
   const h = harness(); h.open("folders");
   h.run(`SETTINGS.session={authenticated:true};SETTINGS.mounts=[
     {id:'nas',kind:'smb',host:'NAS',share:'music',target:'/mnt/nas',username:'guest',domain:'WORK',version:'3.1.1',text_encoding:'utf-8',writable:true,status:'mounted',auto_scan:-1,scan_interval_min:0}
@@ -576,7 +884,7 @@ test("saving a source schedule PATCHes both scan columns over the whole record",
   assert.equal(bodies[0].method + " " + bodies[0].route, "PATCH /api/v1/mounts/nas");
   assert.deepEqual(bodies[0].body, {
     kind: "smb", host: "NAS", share: "music", username: "guest", password: "", domain: "WORK",
-    version: "3.1.1", text_encoding: "utf-8", writable: true, auto_scan: 1, scan_interval_min: 45
+    version: "3.1.1", text_encoding: "utf-8", writable: true, auto_scan: 1, scan_interval_min: 45, ignore_dirs: ""
   });
   assert.equal(h.run("SETTINGS.mounts[0].auto_scan"), 1);
   assert.equal(h.run("SETTINGS.mounts[0].scan_interval_min"), 45);
@@ -587,6 +895,79 @@ test("saving a source schedule PATCHes both scan columns over the whole record",
   await h.run("settingsSaveMountScan('nas')");
   assert.deepEqual(bodies[1].body.auto_scan, 0);
   assert.deepEqual(bodies[1].body.scan_interval_min, 45);
+});
+
+// A plain local source is the one kind whose physical location may be corrected
+// in place: the editor leaves settings-edit-path writable, the hint explains the
+// repair flow, and saving PATCHes the edited absolute path back to the server.
+test("the local editor fixes the absolute path in place", async () => {
+  const h = harness(); h.open("folders");
+  h.run(`SETTINGS.session={authenticated:true};SETTINGS.mounts=[
+    {id:'loc',kind:'local',target:'/mnt/old/music',share:'music',status:'error',text_encoding:'auto'}
+  ];settingsPaintSources();toast=()=>{};refreshSettings=async()=>{}`);
+  const path = { value: "/mnt/old/music", innerHTML: "", focus() {} };
+  for (const [id, el] of [["settings-edit-path", path], ["settings-edit-label", { value: "music" }], ["settings-edit-encoding", { value: "auto" }], ["settings-edit-error", { innerHTML: "" }]]) {
+    h.elements.set("#" + id, el);
+  }
+  h.elements.get("#settings-folder-editor").scrollIntoView = () => {};
+  h.run("settingsEditMount('loc')");
+  assert.match(h.elements.get("#settings-folder-editor").innerHTML, /可就地修正绝对目录/, "the hint offers in-place repair, not a new source");
+  assert.equal(path.readOnly, undefined, "the path field is no longer swept to read-only");
+  const bodies = [];
+  h.fetchHandler = (route, opts) => {
+    bodies.push({ route, method: opts.method, body: JSON.parse(opts.body) });
+    return response({ id: 'loc', kind: 'local', target: '/mnt/zephyr/music', share: 'music', status: 'unmounted' });
+  };
+  path.value = "/mnt/zephyr/music";
+  await h.run("settingsSaveMount('loc')");
+  assert.equal(bodies.length, 1);
+  assert.equal(bodies[0].method + " " + bodies[0].route, "PATCH /api/v1/mounts/loc");
+  assert.deepEqual(bodies[0].body, { kind: "local", path: "/mnt/zephyr/music", share: "music", text_encoding: "auto" });
+  // A browser-local relative path is refused client-side before any request.
+  path.value = "music/2020";
+  await h.run("settingsSaveMount('loc')");
+  assert.equal(bodies.length, 1, "no PATCH for an invalid path");
+  assert.match(h.elements.get("#settings-edit-error").innerHTML, /请输入服务端绝对目录/);
+});
+
+// An SMB row riding on a system-managed mount (external=true) shows the mount
+// point as its editable location: the hint drops the credential advice, the
+// path travels in the PATCH, and an invalid path is refused client-side.
+test("the editor fixes a system-mounted SMB source at its mount point", async () => {
+  const h = harness(); h.open("folders");
+  h.run(`SETTINGS.session={authenticated:true};SETTINGS.mounts=[
+    {id:'nas',kind:'smb',host:'192.168.0.138',share:'music',target:'/mnt/zephyr/music',status:'mounted',external:true,version:'3.0',username:'admin',text_encoding:'auto'}
+  ];settingsPaintSources();toast=()=>{};refreshSettings=async()=>{}`);
+  const path = { value: "/mnt/zephyr/music", focus() {} };
+  for (const [id, el] of [["settings-edit-path", path], ["settings-edit-host", { value: "192.168.0.138" }], ["settings-edit-share", { value: "music" }],
+    ["settings-edit-username", { value: "admin" }], ["settings-edit-password", { value: "" }], ["settings-edit-domain", { value: "" }],
+    ["settings-edit-version", { value: "3.0" }], ["settings-edit-writable", { checked: false }], ["settings-edit-encoding", { value: "auto" }],
+    ["settings-edit-error", { innerHTML: "" }]]) {
+    h.elements.set("#" + id, el);
+  }
+  h.elements.get("#settings-folder-editor").scrollIntoView = () => {};
+  h.run("settingsEditMount('nas')");
+  const editor = h.elements.get("#settings-folder-editor").innerHTML;
+  assert.match(editor, /settings-edit-path/, "the mount point field is present");
+  assert.match(editor, /本机挂载点/, "the field is labelled as the system mount");
+  assert.match(editor, /该源沿用系统挂载点/, "the hint explains the fstab ownership");
+  assert.equal(path.readOnly, undefined);
+  assert.equal(h.elements.get("#settings-edit-host").readOnly, true, "the share identity stays read-only");
+  const bodies = [];
+  h.fetchHandler = (route, opts) => {
+    bodies.push({ route, method: opts.method, body: JSON.parse(opts.body) });
+    return response({ id: 'nas', kind: 'smb', host: '192.168.0.138', share: 'music', target: '/mnt/zephyr-music', status: 'mounted', external: true });
+  };
+  path.value = "/mnt/zephyr-music";
+  await h.run("settingsSaveMount('nas')");
+  assert.equal(bodies.length, 1);
+  assert.equal(bodies[0].method + " " + bodies[0].route, "PATCH /api/v1/mounts/nas");
+  assert.deepEqual(bodies[0].body, { kind: "smb", host: "192.168.0.138", share: "music", username: "admin", password: "", domain: "", version: "3.0", text_encoding: "auto", writable: false, path: "/mnt/zephyr-music" });
+  // A relative path never reaches the server for this kind either.
+  path.value = "zephyr-music";
+  await h.run("settingsSaveMount('nas')");
+  assert.equal(bodies.length, 1, "no PATCH for an invalid mount point");
+  assert.match(h.elements.get("#settings-edit-error").innerHTML, /请输入服务端绝对目录/);
 });
 
 test("an unusable interval is refused in the row before any request", async () => {
@@ -639,6 +1020,89 @@ test("the row switch owns the interval field and the save button", () => {
   assert.equal(save.dataset.settingsBlocked, "true", "the out-of-range number blocks again once the switch is back on");
 });
 
+// The count belongs to the last-scan sentence, so it travels with it in every language the
+// console speaks. Both Chinese variants keep the same word, and English names it apart from
+// "missing", which is the distinction the server makes too.
+test("the excluded row count reads in every console language", () => {
+  for (const [locale, phrase] of [["zh-CN", "排除 5"], ["zh-TW", "排除 5"], ["en", "excluded 5"]]) {
+    const h = harness(); h.open("folders");
+    h.run(`I18n.setPreference(${JSON.stringify(locale)});SETTINGS.mounts=[
+      {id:'a',kind:'local',target:'D:/M',share:'Music',status:'mounted',last_scan:1700000000,scan_result:{added:1,updated:2,unchanged:3,removed:4,ignored:5}}
+    ];settingsPaintSources()`);
+    const html = h.elements.get("#settings-sources").innerHTML;
+    assert.ok(html.includes(phrase), locale + " reports the excluded rows");
+    if (locale === "en") assert.ok(!/缺失|未变|排除/.test(html), locale + " leaves the summary untranslated: " + html.slice(0, 400));
+  }
+});
+
+// The directory exclusion list belongs to the same row as the schedule, because it is the
+// other half of what a source indexes. The textarea carries the stored lines, the save
+// button wakes only on a real difference, the body goes out normalized the way the server
+// normalizes it, and the confirmation says the cleanup lands on the next scan.
+test("the scan row edits the exclusion list and saves it normalized", async () => {
+  const h = harness(); h.open("folders");
+  const storedList = "Sample\n母带4 740G/24bit母带精品2";
+  h.run(`SETTINGS.session={authenticated:true};SETTINGS.mounts=[
+    {id:'a',kind:'local',target:'D:/M',share:'Music',status:'mounted',auto_scan:1,scan_interval_min:60,ignore_dirs:${JSON.stringify(storedList)}}
+  ];settingsPaintSources()`);
+  const html = h.elements.get("#settings-sources").innerHTML;
+  assert.match(html, new RegExp('id="settings-scan-a-ignore"[^>]*rows="2"[^>]*>' + storedList.replace("/", "\\/") + "<"), "the stored list is in the textarea");
+  const save = { dataset: { settingsBlocked: "true" }, disabled: true };
+  const ignore = { value: storedList };
+  h.elements.set("#settings-scan-a-save", save);
+  h.elements.set("#settings-scan-a-enabled", { checked: true });
+  h.elements.set("#settings-scan-a-interval", { value: "60" });
+  h.elements.set("#settings-scan-a-ignore", ignore);
+  h.run("CHG['settings-mount-scan']({dataset:{id:'a'}})");
+  assert.equal(save.dataset.settingsBlocked, "true", "an untouched list is not a change");
+  ignore.value = "  Sample \n\nSample\n母带4 740G/24bit母带精品2/Stockfisch 老虎鱼合集";
+  h.run("CHG['settings-mount-scan']({dataset:{id:'a'}})");
+  assert.equal(save.dataset.settingsBlocked, undefined, "a deeper path is a change");
+  const bodies = [];
+  h.fetchHandler = (route, opts) => {
+    bodies.push({ route, body: JSON.parse(opts.body) });
+    return response({ id: 'a', kind: 'local', target: 'D:/M', share: 'Music', status: 'mounted', auto_scan: 1, scan_interval_min: 60, ignore_dirs: "Sample\n母带4 740G/24bit母带精品2/Stockfisch 老虎鱼合集" });
+  };
+  h.run("__toasts=[];toast=m=>__toasts.push(m)");
+  await h.run("settingsSaveMountScan('a')");
+  assert.equal(bodies[0].route, "/api/v1/mounts/a");
+  // Blank lines and a repeated entry never reach the server as work, and the leading space
+  // is not part of the folder name.
+  assert.equal(bodies[0].body.ignore_dirs, "Sample\n母带4 740G/24bit母带精品2/Stockfisch 老虎鱼合集");
+  assert.match(h.run("__toasts.join('|')"), /忽略目录已保存/, "the toast explains the deferred cleanup");
+  assert.equal(h.run("SETTINGS.mounts[0].ignore_dirs"), "Sample\n母带4 740G/24bit母带精品2/Stockfisch 老虎鱼合集");
+  // Emptying the list is itself a change and goes out as "", which the server reads as
+  // "index everything" rather than as "no opinion".
+  h.run("CHG['settings-mount-scan']({dataset:{id:'a'}})");
+  assert.equal(save.dataset.settingsBlocked, "true", "the repaint starts from the saved list");
+  ignore.value = "   ";
+  h.run("CHG['settings-mount-scan']({dataset:{id:'a'}})");
+  assert.equal(save.dataset.settingsBlocked, undefined);
+  await h.run("settingsSaveMountScan('a')");
+  assert.equal(bodies[1].body.ignore_dirs, "");
+});
+
+// The row is the only place the list is edited, so its labels are authored Chinese with a
+// catalog entry behind them: an English console must show no leftover simplified Chinese and
+// must leave the path data alone.
+test("the exclusion list controls are translated like the rest of the row", () => {
+  for (const [locale, label, hint] of [
+    ["zh-CN", "忽略目录（每行一个）", "路径相对于该音乐源的根目录"],
+    ["zh-TW", "忽略目錄（每行一個）", "路徑相對於此音樂來源的根目錄"],
+    ["en", "Ignored directories (one per line)", "Paths are relative to the root of this source"],
+  ]) {
+    const h = harness(); h.open("folders");
+    h.run(`I18n.setPreference(${JSON.stringify(locale)});SETTINGS.session={authenticated:true};SETTINGS.mounts=[
+      {id:'a',kind:'local',target:'D:/M',share:'Music',status:'mounted',auto_scan:1,scan_interval_min:60,ignore_dirs:'Sample'}
+    ];settingsPaintSources()`);
+    const row = h.elements.get("#settings-sources").innerHTML.split('class="settings-source-scan"')[1].split("</form>")[0];
+    assert.ok(row.includes(label), locale + " labels the field");
+    assert.ok(row.includes(hint), locale + " explains the field");
+    assert.ok(row.includes(">Sample<"), locale + " keeps the stored directory");
+    if (locale === "en") assert.ok(!/[\u3400-\u9fff]/.test(row.replace("Sample", "")), locale + " leaves no untranslated text: " + row);
+  }
+});
+
 // A source the console just added comes back auto_scan 1 / scan_interval_min 0: the row
 // must show it as scheduled on the default interval, and the first save states that
 // interval explicitly so the source is unambiguously due on its own clock.
@@ -649,16 +1113,16 @@ test("a new source reads as scheduled on the default interval and saves it expli
   ];settingsPaintSources();toast=()=>{}`);
   const html = h.elements.get("#settings-sources").innerHTML;
   assert.match(html.split('id="settings-scan-new-enabled"')[1].split(">")[0], /checked/);
-  assert.match(html.split('id="settings-scan-new-interval"')[1].slice(0, 400), / value="30"/);
+  assert.match(html.split('id="settings-scan-new-interval"')[1].slice(0, 400), / value="120"/);
   const bodies = [];
   h.fetchHandler = (route, opts) => {
     bodies.push(JSON.parse(opts.body));
-    return response({ id: 'new', kind: 'local', target: 'D:/new', share: 'new', status: 'mounted', auto_scan: 1, scan_interval_min: 30 });
+    return response({ id: 'new', kind: 'local', target: 'D:/new', share: 'new', status: 'mounted', auto_scan: 1, scan_interval_min: 120 });
   };
   h.elements.set("#settings-scan-new-enabled", { checked: true });
-  h.elements.set("#settings-scan-new-interval", { value: "30" });
+  h.elements.set("#settings-scan-new-interval", { value: "120" });
   await h.run("settingsSaveMountScan('new')");
-  assert.deepEqual(bodies, [{ kind: "local", path: "D:/new", share: "new", text_encoding: "auto", auto_scan: 1, scan_interval_min: 30 }]);
+  assert.deepEqual(bodies, [{ kind: "local", path: "D:/new", share: "new", text_encoding: "auto", auto_scan: 1, scan_interval_min: 120, ignore_dirs: "" }]);
 });
 
 // The global card is gone, so nothing on the page may reference it: no markup, no state,
@@ -717,7 +1181,7 @@ test("retaining an index and permanent deletion are separate confirmed requests"
     {method:"POST",route:"/api/v1/mounts/a/archive"}, {method:"DELETE",route:"/api/v1/mounts/a"}
   ]);
   assert.match(h.run("dialogs[0].message"), /索引、封面、播放列表与历史仍保留/);
-  assert.match(h.run("dialogs[1].message"), /同地址下次需重新建立索引/);
+  assert.match(h.run("dialogs[1].message"), /同一地址下次添加要重新扫描/);
 });
 
 test("source management actions reject locked, duplicate and unknown operations", async () => {
@@ -734,6 +1198,26 @@ test("source management actions reject locked, duplicate and unknown operations"
   await h.run("settingsMountAction({id:'a',legacy:'lib-scan-full'})");
   assert.equal(h.run("sourceActions"), 1);
   assert.equal(h.run("SETTINGS.busy.size"), 0);
+});
+
+test("deleting a source during a scan marks the task busy and shows the busy sentence", async () => {
+  const h = harness(); h.open("folders");
+  const env = { code: "library_busy", message_code: "errors.library_busy", error: "library scan or source operation in progress" };
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  h.fetchHandler = (route, opts) => (opts.method === "DELETE"
+    ? gate.then(() => ({ ok: false, status: 409, json: async () => env, text: async () => JSON.stringify(env) }))
+    : response({}));
+  h.run(`SETTINGS.session={authenticated:true};window.__t=[];toast=m=>window.__t.push(m);
+    refreshCurrent=async()=>{};refreshSettings=async()=>{};confirmDlg=async()=>true`);
+  const pending = h.run("settingsMountAction({id:'a',legacy:'lib-delete'})");
+  await new Promise(r => process.nextTick(r));
+  // The row's delete button renders disabled while the request is in flight.
+  assert.equal(h.run("SETTINGS.busy.has('mount:a')"), true);
+  release();
+  await pending;
+  assert.equal(h.run("SETTINGS.busy.size"), 0);
+  assert.match(h.run("window.__t.join('|')"), /曲库正在扫描或更新来源/);
 });
 
 test("readding a local directory tells the user its index was reused", async () => {
@@ -756,6 +1240,144 @@ test("settings refresh is settings-only for every route including removed ones",
     assert.ok(h.calls.every(c => c.method === "GET"));
     assert.ok(!routes.some(r => /\/play|\/queue|\/tracks/.test(r)));
   }
+});
+
+/* ---------- lazy blocks on one scrolling page ---------- */
+// The observer double records which blocks the page asked to watch and lets the test report
+// them as visible, so this covers the request timing rather than the browser's layout.
+const drain = async () => { for (let i = 0; i < 30; i++) await Promise.resolve(); };
+
+test("a settings block below the fold reads its data when it comes into view", async () => {
+  const h = harness(); h.open("profile");
+  h.run(`__blocks=[]; IntersectionObserver=class {
+    constructor(cb){ this.cb=cb; this.targets=[]; __blocks.push(this); }
+    observe(el){ this.targets.push(el); }
+    unobserve(el){ this.targets=this.targets.filter(t=>t!==el); }
+    disconnect(){ this.targets=[]; }
+  };
+  __reveal=id=>{ for (const o of __blocks) { const t=o.targets.find(e=>e.id==="settings-block-"+id); if(!t) continue; o.unobserve(t); o.cb([{target:t,isIntersecting:true}]); } };
+  RAN=[]; __polls=[]; setInterval=(fn,ms)=>{ __polls.push(ms); return 1; }; clearInterval=()=>{}; toast=()=>{};
+  settingsRefreshSession=async()=>{ SETTINGS.session={configured:true,authenticated:true,can_setup:false,secure_context:true}; };
+  refreshExperienceProfile=async()=>{ RAN.push("profile"); };
+  settingsRefreshFolders=async()=>{ RAN.push("folders"); };
+  settingsRefreshAllowedRoots=async()=>{};
+  refreshKeys=async()=>{ RAN.push("authorization"); };
+  settingsRefreshMaintenance=async()=>{ RAN.push("maintenance"); };
+  refreshUpdate=async()=>{ RAN.push("about"); };`);
+  await h.run("refreshSettings()");
+  assert.equal(JSON.stringify(h.run("RAN")), JSON.stringify(["profile"]), "only the block on screen reads: " + h.run("RAN"));
+  assert.equal(h.run("__polls.length"), 0, "the update tick belongs to the card that shows it");
+  assert.equal(h.run("SETTINGS.loaded.has('maintenance')"), false);
+  assert.equal(h.run("SETTINGS.loaded.has('about')"), false);
+
+  // The anchor chip is an explicit request for that block, so it loads with the jump.
+  h.run("settingsAnchorsJump('maintenance')");
+  await drain();
+  assert.ok(h.run("RAN").includes("maintenance"), "jumping to a block must fill it");
+  // Scrolling the update card into view starts its status tick; it never ran before.
+  h.run("__reveal('about')");
+  await drain();
+  assert.ok(h.run("RAN").includes("about"), "revealing the about block must read it");
+  assert.ok(h.run("__polls").includes(4000), "revealing the update card starts its status tick");
+  assert.equal(h.run("SETTINGS.loaded.has('about')"), true);
+  // Revealing the same block twice does not read it again, and losing the session
+  // forgets every block so the next pass re-reads what is on screen.
+  h.run("RAN=[]; __reveal('about'); settingsAnchorsJump('about')");
+  await drain();
+  assert.equal(JSON.stringify(h.run("RAN")), "[]", "a block already filled stays filled: " + h.run("RAN"));
+  h.run("SETTINGS.session={configured:true,authenticated:false,can_setup:false,secure_context:true}; SETTINGS.sessionSeq++; settingsInvalidateMetadata(false); RAN=[]");
+  await h.run("refreshSettings()");
+  // Forgetting the blocks makes the ones the operator can see (the top of the page and the
+  // section the anchors last landed on) read again, while a block that was never shown stays
+  // unread.
+  assert.equal(JSON.stringify(h.run("RAN").slice().sort()), JSON.stringify(["about", "profile"]), "what is on screen reads again: " + h.run("RAN"));
+  assert.equal(h.run("SETTINGS.loaded.has('about')"), true);
+  assert.equal(h.run("SETTINGS.loaded.has('folders')"), false, "an unfilled block stays unfilled");
+});
+
+test("a page without intersection support reads every block, as before", async () => {
+  const h = harness(); h.open("profile");
+  h.run(`RAN=[]; toast=()=>{};
+    settingsRefreshSession=async()=>{ SETTINGS.session={configured:true,authenticated:true,can_setup:false,secure_context:true}; };
+    refreshExperienceProfile=async()=>{ RAN.push("profile"); };
+    settingsRefreshFolders=async()=>{ RAN.push("folders"); }; settingsRefreshAllowedRoots=async()=>{};
+    refreshKeys=async()=>{ RAN.push("authorization"); }; settingsRefreshMaintenance=async()=>{ RAN.push("maintenance"); };
+    refreshUpdate=async()=>{ RAN.push("about"); };`);
+  await h.run("refreshSettings()");
+  assert.equal(h.run("RAN.length"), 5, "no observer means nothing is deferred: " + h.run("RAN"));
+});
+
+test("the authorization card shares one terminal read across overlapping refreshes", async () => {
+  const h = harness(); h.open("authorization");
+  h.run("SETTINGS.session={authenticated:true};toast=()=>{}");
+  h.fetchHandler = route => {
+    if (route === "/api/v1/license") return response(null);
+    if (route === "/api/v1/keys") return response([]);
+    if (route === "/api/v1/nodes") return response([{ node_id: "slow", alias: "Slow" }, { node_id: "fast", alias: "Fast" }]);
+    throw new Error("Unexpected mock request: " + route);
+  };
+  // A loader, a language repaint and a session flip can all land in the same frame.
+  const both = h.run("Promise.all([refreshKeys(), refreshKeys()])");
+  await both;
+  assert.equal(h.calls.filter(c => c.route === "/api/v1/nodes").length, 1, "the seat summary reads the terminals once");
+  assert.equal(h.run("S.nodes.map(n => n.node_id).join(',')"), "slow,fast", "and keeps the server order the summary renders");
+});
+
+test("the source card counts from the materialized stats, never a folders browse", async () => {
+  const h = harness(); h.open("folders");
+  h.fetchHandler = route => {
+    if (route === "/api/v1/mounts") return response([{ id: "active", kind: "local", target: "D:/Music", share: "Music", status: "mounted" }, { id: "quiet", kind: "local", target: "D:/Quiet", share: "Quiet", status: "unmounted" }]);
+    if (route === "/api/v1/library/stats") return response({ tracks: 6, albums: 1, "source_tracks:active": 6 });
+    throw new Error("Unexpected mock request: " + route);
+  };
+  await h.run("settingsRefreshFolders(() => true)");
+  const routes = h.calls.map(c => c.route);
+  assert.ok(routes.includes("/api/v1/library/stats"), routes.join(" "));
+  assert.equal(routes.some(r => r.includes("category=folders")), false, "the whole-library grouping query must stay off this card");
+  assert.equal(h.run("SETTINGS.counts.get('active')"), 6);
+  assert.equal(h.run("SETTINGS.counts.has('quiet')"), false, "a source with no row is marked —, not counted as zero");
+  assert.match(h.elements.get("#settings-sources").innerHTML, /6 首已索引/);
+  assert.equal(h.elements.get("#settings-count-note").innerHTML, "");
+
+  // A stats outage degrades to the note instead of falling back to the heavy browse.
+  const h2 = harness(); h2.open("folders");
+  h2.fetchHandler = route => route === "/api/v1/mounts"
+    ? response([{ id: "active", kind: "local", target: "D:/Music", share: "Music", status: "mounted" }])
+    : errorResponse(500, "server_error");
+  await h2.run("settingsRefreshFolders(() => true)");
+  assert.match(h2.elements.get("#settings-count-note").innerHTML, /计数暂不可用/);
+  assert.equal(h2.run("SETTINGS.counts.size"), 0);
+  assert.equal(h2.calls.filter(c => c.route.includes("category=folders")).length, 0);
+});
+
+// The discovered-USB card rides the same read as the source card, so it is painted from the
+// same function: a pending volume has to surface with its confirm controls, and an empty list
+// has to fold the card away instead of leaving an empty panel on the page.
+test("a pending USB volume shows the confirmation card and an empty list folds it", async () => {
+  const volume = { uuid: "ABCD-1234", label: "试音古璇", mount_point: "/run/music-usb/ABCD-1234", fs_type: "vfat", total_bytes: 34359738368, online: true };
+  const h = harness(); h.open("folders");
+  h.fetchHandler = route => {
+    if (route === "/api/v1/mounts") return response([]);
+    if (route === "/api/v1/library/stats") return response({});
+    if (route === "/api/v1/volumes/discoveries") return response({ pending: [volume], ignored: [] });
+    throw new Error("Unexpected mock request: " + route);
+  };
+  await h.run("settingsRefreshFolders(() => true)");
+  assert.equal(h.run("SETTINGS.discoveries.pending.length"), 1);
+  assert.equal(h.elements.get("#settings-discoveries").classList.contains("hidden"), false);
+  const body = h.elements.get("#settings-discoveries-body").innerHTML;
+  assert.match(body, /试音古璇/);
+  assert.match(body, /挂载为音乐源/, "the card offers confirmation, not automatic ingestion");
+  assert.match(body, /确认后才会挂载并扫描/);
+  assert.match(h.elements.get("#settings-discoveries-count").textContent, /1 个待确认/);
+
+  // Nothing pending and nothing ignored: the card is hidden, and a discovery failure leaves
+  // source management working (the folders read above still throws only on its own failure).
+  const h2 = harness(); h2.open("folders");
+  h2.fetchHandler = route => route === "/api/v1/volumes/discoveries" ? errorResponse(404, "not_found") : response(route === "/api/v1/mounts" ? [] : {});
+  await h2.run("settingsRefreshFolders(() => true)");
+  assert.equal(h2.run("SETTINGS.discoveries.pending.length"), 0);
+  assert.equal(h2.elements.get("#settings-discoveries").classList.contains("hidden"), true);
 });
 
 /* ---------- adding a WebDAV drive ---------- */
@@ -1244,130 +1866,6 @@ test("provider presets are invisible and inert for a locked session", () => {
   assert.deepEqual(h.calls, [], "a locked change contacts no endpoint");
 });
 
-test("the EQ card tunes one device and keeps named curves", async () => {
-  const h = harness(); h.open("profile");
-  h.run("SETTINGS.session={authenticated:true};toast=()=>{};confirmDlg=async()=>true");
-  const zero = new Array(16).fill(0);
-  let presets = [
-    { id: "flat", name_zh: "平直", name_en: "Flat", preamp: 0, bands: zero.slice() },
-    { id: "rock", name_zh: "摇滚", name_en: "Rock", preamp: -1, bands: zero.slice() }
-  ];
-  let stored = { enabled: false, preset: "flat", preamp: 0, bands: zero.slice(), mode: "graphic", peq: [] };
-  let bypass = false;
-  const writes = [];
-  h.fetchHandler = (route, opts = {}) => {
-    const method = opts.method || "GET";
-    if (route === "/api/v1/nodes") return response([{ node_id: "node-1", alias: "书房主机" }, { node_id: "node-2", alias: "客厅" }]);
-    if (route === "/api/v1/nodes/node-1/devices") return response({ devices: [{ hw: "hw:1,0", name: "USB DAC", transport: "alsa" }] });
-    if (route === "/api/v1/nodes/node-2/devices") return response({ devices: [{ hw: "dlna-1", reported_name: "Renderer", transport: "dlna" }] });
-    if (route === "/api/v1/dsp/presets" && method === "GET") return response(presets);
-    if (route === "/api/v1/dsp/presets" && method === "POST") {
-      const body = JSON.parse(opts.body);
-      const view = { id: "saved-1", name_zh: body.name, name_en: body.name, preamp: body.config.preamp, bands: body.config.bands, mode: body.config.mode, user: true };
-      presets = presets.concat([view]);
-      return response(view);
-    }
-    if (route === "/api/v1/dsp/presets/saved-1" && method === "DELETE") { presets = presets.filter(p => p.id !== "saved-1"); return response({ deleted: true }); }
-    if (route === "/api/v1/nodes/node-1/devices/hw%3A1%2C0/dsp") {
-      if (method === "PUT") { const cfg = JSON.parse(opts.body); writes.push(cfg); stored = cfg; return response({ ok: true }); }
-      return response({ ...stored, bypass });
-    }
-    if (route === "/api/v1/nodes/node-2/devices/dlna-1/dsp") {
-      if (method === "PUT") { const cfg = JSON.parse(opts.body); writes.push(cfg); stored = cfg; return response({ ok: true }); }
-      return response({ ...stored, bypass });
-    }
-    throw new Error("unexpected EQ request " + method + " " + route);
-  };
-  await h.run("settingsRefreshEQ()");
-  assert.equal(h.run("SETTINGS.eq.node"), "node-1", "the first output is the one shown");
-  const panel = () => h.elements.get("#settings-eq-body").innerHTML;
-  assert.match(panel(), /书房主机 · USB DAC/, "the picker names the terminal and the output together");
-  assert.equal((panel().match(/data-change="settings-eq-band"/g) || []).length, 16, "every band gets one slider");
-  assert.equal((panel().match(/data-change="settings-eq-preset"/g) || []).length, 1);
-  assert.doesNotMatch(panel(), /UPnP 渲染器/, "an ALSA card has nothing to warn about");
-  assert.deepEqual(writes, [], "reading a curve sends no write");
-
-  h.run("CHG['settings-eq-band']({dataset:{band:'0'},value:'3'})");
-  assert.equal(h.run("SETTINGS.eq.cfg.bands[0]"), 3);
-  assert.equal(h.run("SETTINGS.eq.cfg.preset"), "custom", "a hand move stops naming a reference curve");
-  assert.equal(h.run("SETTINGS.eq.dirty"), true);
-  await h.run("settingsEQSave()");
-  assert.deepEqual(writes.map(w => [w.bands[0], w.preset, w.enabled]), [[3, "custom", false]], "one write per burst, switch untouched");
-  assert.equal(h.run("SETTINGS.eq.dirty"), false);
-  assert.equal(h.run("SETTINGS.busy.has('eq')"), false, "the busy flag is released even after a save");
-
-  // Naming a curve keeps it: the preset joins the dropdown and the device is pointed at it.
-  h.elements.set("#settings-eq-preset-name", { value: "书房 + 低音", dataset: {} });
-  await h.run("ACT['settings-eq-preset-save']()");
-  assert.equal(h.run("SETTINGS.eq.cfg.preset"), "saved-1");
-  assert.equal(writes.length, 2, "the saved name is written back to the device too");
-  assert.equal(writes[1].preset, "saved-1");
-  assert.match(panel(), /书房 \+ 低音/, "the saved curve is listed for deletion");
-  assert.equal(h.run("SETTINGS.eq.devices.length"), 2);
-
-  await h.run("ACT['settings-eq-preset-delete']({id:'saved-1'})");
-  assert.equal(h.run("SETTINGS.eq.presets.some(p => p.id === 'saved-1')"), false);
-  assert.equal(h.run("SETTINGS.eq.cfg.preset"), "custom", "a device left pointing at a deleted curve reads as custom");
-  assert.equal(writes.length, 2, "deleting a preset rewrites no device");
-
-  // Another output means another memory, and a renderer has to be told it is out of reach.
-  bypass = true;
-  await h.run("(async () => { CHG['settings-eq-device']({value:'node-2::dlna-1'}); await settingsLoadEQDevice(); })()");
-  assert.equal(h.run("SETTINGS.eq.hw"), "dlna-1");
-  assert.match(panel(), /UPnP 渲染器/, "a pull-based renderer cannot be equalised by the server");
-  assert.match(panel(), /位完美会话/, "a bit-perfect session shows the bypass it is running");
-  assert.match(panel(), /<input type="checkbox"[^>]*disabled/, "the enable switch is off-limits while bypassed");
-
-  // A locked console browses nothing and writes nothing.
-  h.run("SETTINGS.session={authenticated:false}");
-  await h.run("settingsRefreshEQ()");
-  assert.equal(h.run("SETTINGS.eq"), null);
-  assert.match(panel(), /解锁管理员/, "the card says what unlocks it");
-  assert.equal(writes.length, 2, "locking the page sent no further write");
-});
-
-// The card is authored in simplified Chinese and translated by literal, so an English console that
-// still shows a sentence from the source means a missing dictionary entry rather than a bug in the panel.
-test("the EQ card speaks every console language", async () => {
-  const h = harness(); h.open("profile");
-  h.run("SETTINGS.session={authenticated:true};toast=()=>{};confirmDlg=async()=>true");
-  const zero = new Array(16).fill(0);
-  let bypass = false;
-  h.fetchHandler = (route, opts = {}) => {
-    const method = opts.method || "GET";
-    if (route === "/api/v1/nodes") return response([{ node_id: "study", alias: "Study" }]);
-    if (route === "/api/v1/nodes/study/devices") return response({ devices: [{ hw: "card0", name: "USB DAC", transport: "dlna" }] });
-    if (route === "/api/v1/dsp/presets") return response([
-      { id: "flat", name_zh: "Flat", name_en: "Flat", preamp: 0, bands: zero.slice() },
-      { id: "warm", name_zh: "Warm", name_en: "Warm", preamp: -2, bands: [6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -3, 0], mode: "graphic", user: true },
-      { id: "wide", name_zh: "Wide", name_en: "Wide", mode: "peq", peq: [{ type: "peaking", freq: 120, gain: 2, q: 0.8 }, { type: "lowshelf", freq: 40, gain: 1.5, q: 0.7 }], user: true }
-    ]);
-    if (route === "/api/v1/nodes/study/devices/card0/dsp") return response({ enabled: true, preset: "flat", preamp: 0, bands: zero.slice(), mode: "graphic", peq: [], bypass });
-    throw new Error("unexpected locale request " + method + " " + route);
-  };
-  for (const locale of ["zh-CN", "zh-TW", "en"]) {
-    h.run(`I18n.setPreference(${JSON.stringify(locale)})`);
-    await h.run("settingsRefreshEQ()");
-    const panel = h.elements.get("#settings-eq-body").innerHTML;
-    assert.equal((panel.match(/data-change="settings-eq-band"/g) || []).length, 16, locale + " renders the full slider set");
-    assert.match(panel, /settings-eq-preset-name/, locale + " keeps the save field");
-    if (locale === "en") {
-      assert.doesNotMatch(panel, /[\u3400-\u9fff]/, "English still shows authored Chinese: " + panel.replace(/\s+/g, " ").slice(0, 400));
-      assert.match(panel, /Playback device|Preset curve|Preamp/);
-      assert.match(panel, /2 PEQ bands/, "a stored PEQ curve is described rather than left blank");
-      assert.match(panel, /2 bands adjusted, peak 6\.0 dB/);
-      assert.match(panel, /Delete preset/, "a stored curve offers removal; a reference curve does not");
-    }
-    if (locale === "zh-TW") assert.match(panel, /播放設備|前置增益/);
-  }
-  bypass = true;
-  h.run("I18n.setPreference('en')");
-  await h.run("settingsRefreshEQ()");
-  const warn = h.elements.get("#settings-eq-body").innerHTML;
-  assert.match(warn, /renderer|bit-perfect/i, "the two limits are explained in the operator's language");
-  assert.doesNotMatch(warn, /[\u3400-\u9fff]/);
-});
-
 // The cover fill card sits in the maintenance section and gives the operator two buttons: one to
 // re-queue every album still missing a picture, and one to roll back the ones the server fetched
 // online. The preview endpoint is the gate before the rollback, so an operator sees what will be
@@ -1402,11 +1900,9 @@ test("the cover fill card re-queues missing albums and rolls back online covers"
   };
   await h.run("settingsRefreshMaintenance(() => true)");
   const panel = () => h.elements.get("#settings-cover-fill-body").innerHTML;
-  assert.match(panel(), /在线补图已开启/, "the status line reads the online flag");
-  assert.match(panel(), /扫描后自动补全/, "the status line reads the auto-fill flag");
-  assert.doesNotMatch(panel(), /Deezer 兜底已开启/, "a disabled fallback is not listed");
-  assert.match(panel(), /42/, "the missing count is shown");
-  assert.match(panel(), /20/, "the online cover count is shown");
+  assert.match(panel(), /补全进行中…/, "an active queue announces the live run");
+  assert.match(panel(), /已补全 20 \/ 共 62 张/, "the bar line reports cumulative progress");
+  assert.doesNotMatch(panel(), /在线补全已开启|扫描后自动补全|待补专辑|详情/, "the flag line and stat tiles are gone");
   assert.match(panel(), /立即补全封面/, "the fill button is present");
   assert.match(panel(), /回滚在线封面/, "the rollback button is present");
 
@@ -1414,7 +1910,7 @@ test("the cover fill card re-queues missing albums and rolls back online covers"
   await h.run("ACT['settings-cover-fill-run']()");
   assert.deepEqual(posts, ["fill"], "the fill button posts once");
   assert.equal(h.run("SETTINGS.maintenance.cover_fill.albums_missing"), 0, "the missing count drops to zero after enqueue");
-  assert.equal(h.run("SETTINGS.busy.has('cover-fill')"), false, "the busy flag is released after the fill");
+  assert.equal(h.run("SETTINGS.busy.has('cover-fill-run')"), false, "the busy flag is released after the fill");
 
   // The rollback previews, confirms, then posts; a cancelled confirm stops the write.
   h.run("confirmDlg=async()=>false");
@@ -1423,8 +1919,33 @@ test("the cover fill card re-queues missing albums and rolls back online covers"
   h.run("confirmDlg=async()=>true");
   await h.run("ACT['settings-cover-fill-reset']()");
   assert.deepEqual(posts, ["fill", "reset"], "a confirmed reset posts once");
-  assert.equal(h.run("SETTINGS.maintenance.cover_fill.online_covers"), 0, "the online cover count drops after rollback");
-  assert.equal(h.run("SETTINGS.busy.has('cover-fill')"), false, "the busy flag is released after the reset");
+  assert.equal(h.run("SETTINGS.maintenance.cover_fill.online_covers"), 0, "the online cover count refreshes from the server after rollback");
+  assert.equal(h.calls.filter(c => c.route === "/api/v1/settings/maintenance").length, 2, "the rollback re-reads the full maintenance status");
+  assert.equal(h.run("SETTINGS.busy.has('cover-fill-reset')"), false, "the busy flag is released after the reset");
+});
+
+// The card is one cumulative bar: 已补全 over 需补总数 (still bare + already filled). The
+// bookkeeping tiles, the flag line and the per-round counters are gone from the surface.
+test("the cover fill card shows only the cumulative progress bar", async () => {
+  const h = harness(); h.open("maintenance");
+  h.run("SETTINGS.session={authenticated:true};toast=()=>{}");
+  h.fetchHandler = route => {
+    if (route === "/api/v1/settings/maintenance") return response({ counts: maintenanceCounts, cover_fill: coverFillStatus });
+    throw new Error("unexpected request " + route);
+  };
+  await h.run("settingsRefreshMaintenance(() => true)");
+  const panel = h.elements.get("#settings-cover-fill-body").innerHTML;
+  assert.match(panel, /<div class="scan-bar" role="progressbar" aria-label="封面补全进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="22"><span style="width:22%"><\/span><\/div>/, "the idle card draws one labelled bar at the cumulative share");
+  assert.match(panel, /已补全 6 \/ 共 27 张/, "the line reads filled over total");
+  assert.doesNotMatch(panel, /补全进行中…|补全完成|曲库没有缺封面/, "an idle partial fill carries no status word");
+  assert.doesNotMatch(panel, /class="settings-count"|<details/, "no stat tiles and no folded row remain");
+  // An English console translates the whole card.
+  h.run("I18n.setPreference('en')");
+  await h.run("settingsRefreshMaintenance(() => true)");
+  const english = h.elements.get("#settings-cover-fill-body").innerHTML;
+  assert.match(english, /Filled 6 of 27 albums/);
+  assert.match(english, /aria-label="Cover fill progress"/);
+  assert.doesNotMatch(english.replace(/\s+/g, " "), /[㐀-鿿]/, "no leftover simplified Chinese in the slimmed card");
 });
 
 // The cover fill card is authored in simplified Chinese and translated by literal, so an English
@@ -1448,10 +1969,484 @@ test("the cover fill card speaks every console language", async () => {
     assert.match(panel, /回滚在线封面|復原線上封面|Roll back online covers/, locale + " renders the rollback button");
     if (locale === "en") {
       assert.doesNotMatch(panel, /[\u3400-\u9fff]/, "English still shows authored Chinese: " + panel.replace(/\s+/g, " ").slice(0, 400));
-      assert.match(panel, /Online cover fill is on/, "the online flag is translated");
-      assert.match(panel, /Deezer fallback is on/, "the Deezer flag is translated");
-      assert.match(panel, /Albums to fill|Enqueued|Online covers/, "the count labels are translated");
+      assert.match(panel, /Filled 8 of 18 albums/, "the progress line is translated");
+      assert.match(panel, /aria-label="Cover fill progress"/, "the bar label is translated");
     }
-    if (locale === "zh-TW") assert.match(panel, /封面補全|線上封面/);
+    if (locale === "zh-TW") assert.match(panel, /封面線上補全|已補全 8 \/ 共 18 張/);
   }
+});
+
+test("the cover fill card tracks the live pass and polls only while active", async () => {
+  const h = harness(); h.open("maintenance");
+  h.run("SETTINGS.session={authenticated:true};toast=()=>{};__intervals=[];setInterval=(fn,ms)=>{__intervals.push(ms);return 42;};clearInterval=()=>{};");
+  const counts = { mounts: 1, history: 1, covers: 10, audit: 1, covers_bytes: 0, covers_orphan: 0, covers_missing: 10, lyrics: 0, lyrics_bytes: 0, lyrics_synced: 0 };
+  let coverFill = {
+    ...coverFillStatus, queued: 4, running: 1,
+    pass: { running: true, total: 8, processed: 3, resolved: 2, local: 1, manual: 0, pending: 1, disabled: 0, started_at: 1700000000, finished_at: 0 }
+  };
+  h.fetchHandler = route => {
+    if (route === "/api/v1/settings/maintenance") return response({ counts, cover_fill: coverFill });
+    throw new Error("unexpected progress request " + route);
+  };
+  await h.run("settingsRefreshMaintenance(() => true)");
+  let panel = h.elements.get("#settings-cover-fill-body").innerHTML;
+  assert.match(panel, /<div class="scan-bar" role="progressbar" aria-label="封面补全进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="22"><span style="width:22%"><\/span><\/div>/, "a live pass renders the cumulative bar");
+  assert.match(panel, /补全进行中… · 已补全 6 \/ 共 27 张/, "the line announces the run over the cumulative counts");
+  assert.equal(h.run("polls.has('view:cover-fill')"), true, "an active queue keeps the status polling");
+  assert.ok(h.run("__intervals").some(ms => ms >= 2000 && ms <= 3000), "polling runs every 2-3 seconds");
+
+  // The finished pass stops the poll; a partial fill stays an ordinary idle reading.
+  coverFill = { ...coverFill, queued: 0, running: 0, pass: { ...coverFill.pass, running: false, finished_at: 1700000010 } };
+  await h.run("settingsRefreshMaintenance(() => true)");
+  assert.equal(h.run("polls.has('view:cover-fill')"), false, "an idle queue stops the poll");
+  panel = h.elements.get("#settings-cover-fill-body").innerHTML;
+  assert.doesNotMatch(panel, /补全进行中…/, "the finished run drops the live label");
+  assert.match(panel, /已补全 6 \/ 共 27 张/, "the cumulative share stays on screen");
+
+  // A running pass is enough to keep polling even when the queue counts are still zero.
+  coverFill = { ...coverFill, pass: { ...coverFill.pass, running: true } };
+  await h.run("settingsRefreshMaintenance(() => true)");
+  assert.equal(h.run("polls.has('view:cover-fill')"), true, "pass.running counts as active");
+  h.run("SETTINGS.section='profile'; settingsSyncCoverFillPoll()");
+  assert.equal(h.run("polls.has('view:cover-fill')"), false, "leaving the maintenance block stops the poll");
+
+  // Nothing counted yet while a pass runs: the bar goes indeterminate and no zero-total line shows.
+  h.run("SETTINGS.section='maintenance'; SETTINGS.maintenance.cover_fill={online:true,auto_fill:false,deezer:false,albums_missing:0,queued:0,running:0,pending:0,manual:0,resolved:0,disabled:0,reviewed:0,online_covers:0,pass:{running:true,total:0,processed:0,resolved:0,local:0,manual:0,pending:0,disabled:0,started_at:1,finished_at:0}}; settingsPaintCoverFill()");
+  const indet = h.elements.get("#settings-cover-fill-body").innerHTML;
+  assert.match(indet, /class="scan-bar indet" role="progressbar" aria-label="封面补全进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="补全进行中…"/, "an empty tally during a run renders as indeterminate");
+  assert.doesNotMatch(indet, /已补全 0 \/ 共 0/, "the zero total is not spelled out");
+
+  // An idle empty library reads as done: a full bar and the no-missing-cover message.
+  h.run("SETTINGS.maintenance.cover_fill={...SETTINGS.maintenance.cover_fill, pass:{running:false,total:0,processed:0,resolved:0,local:0,manual:0,pending:0,disabled:0,started_at:0,finished_at:0}}; settingsPaintCoverFill()");
+  const empty = h.elements.get("#settings-cover-fill-body").innerHTML;
+  assert.match(empty, /aria-valuenow="100"><span style="width:100%"/, "nothing missing means a full bar");
+  assert.match(empty, /曲库没有缺封面的专辑。/, "the idle empty library gets its own message");
+
+  // An older server without the pass field still gets the cumulative bar.
+  h.run("SETTINGS.maintenance.cover_fill={online:true,auto_fill:false,deezer:false,min_score:70,batch:10,albums_missing:21,queued:0,running:0,pending:0,manual:0,resolved:9,disabled:0,reviewed:3,online_covers:6}; settingsPaintCoverFill()");
+  const legacy = h.elements.get("#settings-cover-fill-body").innerHTML;
+  assert.match(legacy, /role="progressbar"/, "a missing pass keeps the card usable");
+  assert.match(legacy, /已补全 6 \/ 共 27 张/, "the cumulative bar reads the counters alone");
+});
+
+test("maintenance actions track separate busy tasks and swap their labels", () => {
+  const h = harness(); h.run("SETTINGS.session={authenticated:true}"); h.open("maintenance");
+  h.run("SETTINGS.busy.add('metadata-preview')");
+  let shell = h.run("settingsMaintenanceShell()");
+  assert.match(shell, /data-act="metadata-preview"[^>]*data-settings-task="metadata-preview"[^>]*disabled>/, "the running preview locks itself");
+  assert.match(shell, /data-act="metadata-preview"[\s\S]*?正在预览…/, "the running button shows its busy label");
+  assert.match(shell, /data-act="settings-backup"[^>]*data-settings-task="settings-backup"[^>]*>/, "an unrelated action stays enabled");
+  assert.doesNotMatch(shell, /data-act="settings-backup"[^>]*disabled/, "one task no longer greys every action");
+  assert.match(shell, /data-act="text-repair-apply"[^>]*data-settings-task="text-repair-apply"[^>]*>/, "each repair action has its own task");
+
+  h.run("SETTINGS.busy.add('settings-backup')");
+  shell = h.run("settingsMaintenanceShell()");
+  assert.match(shell, /data-act="settings-backup"[\s\S]*?正在备份…/, "the busy label replaces the idle one");
+  assert.match(shell, /data-act="settings-backup"[^>]*data-settings-task="settings-backup"/);
+  assert.match(h.run('settingsButton("x","立即补全封面",{task:"t",busyLabel:"正在入队…"})'), /data-idle="立即补全封面" data-busy="正在入队…"/, "busy labels travel on the button for later repaints");
+  h.run("I18n.setPreference('en')");
+  const en = h.run('settingsButton("x","立即补全封面",{task:"t",busyLabel:"正在入队…"})');
+  assert.doesNotMatch(en, /[\u3400-\u9fff]/, "both labels are translated so an English console stays clean");
+  assert.match(en, /data-idle="Fill covers now" data-busy="Enqueuing…"/, "the attributes carry the translated pair");
+});
+
+// The maintenance section used to mix three subjects into one grid. The overview now answers only
+// "how big is the library"; covers and lyrics each own a card, and the orphan-cover cleanup row
+// moved out of the danger zone with the numbers it acts on.
+test("covers and lyrics get their own cards in the maintenance section", () => {
+  const h = harness();
+  const shell = h.run("settingsMaintenanceShell()");
+  for (const id of ["settings-maintenance-counts", "settings-covers-body", "settings-cover-fill-body", "settings-lyrics-body", "settings-lyrics-error"]) {
+    assert.equal((shell.split('id="' + id + '"').length) - 1, 1, id + " appears once in the shell");
+  }
+  assert.match(shell, /<h3>音乐数据概况<\/h3>/, "the overview keeps its own heading");
+  assert.match(shell, /封面管理/, "the covers card is titled");
+  assert.match(shell, /歌词管理/, "the lyrics card is titled");
+  assert.ok(shell.indexOf('id="settings-cover-fill-body"') > shell.indexOf('id="settings-covers-body"'), "the fill block lives inside the covers card");
+  assert.ok(shell.indexOf('id="settings-cover-fill-body"') < shell.indexOf('id="settings-lyrics-body"'), "the lyrics card opens after it");
+  const danger = shell.slice(shell.indexOf("数据清理"));
+  assert.match(danger, /曲目索引/, "the index reset still lives in the danger zone");
+  assert.doesNotMatch(danger, /孤立封面/, "the orphan-cover row moved to the covers card");
+  const overview = shell.slice(0, shell.indexOf("封面管理"));
+  assert.doesNotMatch(overview, /封面|歌词/, "nothing cover or lyric related stays in the overview");
+});
+
+const maintenanceCounts = {
+  tracks: 850, albums: 42, playlists: 6, mounts: 3, history: 120, audit: 30,
+  covers: 95, cover_files: 88, covers_bytes: 3145728, covers_orphan: 7, covers_missing: 21,
+  lyrics: 300, lyrics_bytes: 1572864, lyrics_synced: 120,
+  lyrics_embedded: 180, lyrics_sidecar: 40, lyrics_online: 80, lyrics_none: 550, lyrics_pending: 12,
+};
+const coverFillStatus = {
+  online: true, auto_fill: false, deezer: false, min_score: 70, batch: 10,
+  albums_missing: 21, queued: 0, running: 0, pending: 0, manual: 0, resolved: 9, disabled: 0, reviewed: 3, online_covers: 6,
+};
+
+test("the cover card reports art usage and owns the orphan cleanup", async () => {
+  const h = harness(); h.open("maintenance");
+  h.run("SETTINGS.session={authenticated:true};toast=()=>{};confirmDlg=async()=>true");
+  h.fetchHandler = route => {
+    if (route === "/api/v1/settings/maintenance") return response({ counts: maintenanceCounts, cover_fill: coverFillStatus });
+    throw new Error("unexpected maintenance request " + route);
+  };
+  await h.run("settingsRefreshMaintenance(() => true)");
+  const overview = h.elements.get("#settings-maintenance-counts").innerHTML;
+  assert.match(overview, /<span>曲目<\/span><strong>850<\/strong>/, "the overview starts with the track count");
+  assert.match(overview, /<span>专辑<\/span><strong>42<\/strong>/, "albums join the overview from the same read");
+  assert.doesNotMatch(overview, /封面|歌词/, "the overview no longer mixes art into the library size");
+  const covers = h.elements.get("#settings-covers-body").innerHTML;
+  assert.match(covers, /<span>封面记录<\/span><strong>95<\/strong>/, "the record count is shown");
+  assert.match(covers, /<span>封面文件<\/span><strong>88<\/strong>/, "the file count is shown");
+  assert.match(covers, /<span>封面占用<\/span><strong>3\.0 MB<\/strong>/, "storage is reported in megabytes");
+  assert.match(covers, /<span>孤立封面<\/span><strong>7<\/strong>/, "the orphan count stays with the cleaner");
+  assert.match(covers, /<span>封面文件缺失<\/span><strong>21<\/strong>/, "missing files join the cover picture");
+  assert.match(covers, /data-act="settings-cleanup" data-kind="orphan-covers"/, "the cleanup acts on orphan covers only");
+  assert.match(h.elements.get("#settings-cover-fill-body").innerHTML, /<h4>封面在线补全<\/h4>/, "the fill block sits under its own heading");
+});
+
+test("the lyrics card splits cached sources and tolerates an older server", async () => {
+  const h = harness(); h.open("maintenance");
+  h.run("SETTINGS.session={authenticated:true};toast=()=>{}");
+  let payload = {
+    tracks: 850, albums: 42, playlists: 6, mounts: 3, history: 120, audit: 30, lyrics: 300,
+    lyrics_bytes: 1572864, lyrics_synced: 120, lyrics_embedded: 180, lyrics_sidecar: 40,
+    lyrics_online: 80, lyrics_none: 550, lyrics_pending: 12, lyrics_online_enabled: true,
+    cover_fill: coverFillStatus,
+  };
+  h.fetchHandler = route => {
+    if (route === "/api/v1/settings/maintenance") return response(payload);
+    throw new Error("unexpected maintenance request " + route);
+  };
+  await h.run("settingsRefreshMaintenance(() => true)");
+  const lyrics = () => h.elements.get("#settings-lyrics-body").innerHTML;
+  assert.match(lyrics(), /<span>歌词缓存<\/span><strong>300<\/strong>/, "the cache count is shown");
+  assert.match(lyrics(), /<span>歌词占用<\/span><strong>1\.5 MB<\/strong>/, "storage is reported in megabytes");
+  assert.match(lyrics(), /<span>同步歌词<\/span><strong>120<\/strong>/, "synced lyrics are counted");
+  assert.match(lyrics(), /<span>内嵌歌词<\/span><strong>180<\/strong>/, "the embedded split is read");
+  assert.match(lyrics(), /<span>侧车歌词<\/span><strong>40<\/strong>/, "the sidecar split is read");
+  assert.match(lyrics(), /<span>在线歌词<\/span><strong>80<\/strong>/, "the online split is read");
+  assert.match(lyrics(), /<span>无歌词<\/span><strong>550<\/strong>/, "tracks without lyrics are counted");
+  assert.match(lyrics(), /<span>待补歌词<\/span><strong>12<\/strong>/, "pending lyric jobs are counted");
+  assert.match(lyrics(), /<span>歌词覆盖<\/span><strong>35%<\/strong>/, "coverage is 300 of 850 tracks");
+  assert.doesNotMatch(lyrics(), /曲库还没有歌词缓存/, "a populated cache does not show the empty state");
+
+  // An older server answers without the source split: the card must still read what exists.
+  payload = { tracks: 850, lyrics: 300, lyrics_bytes: 1572864, lyrics_synced: 120, lyrics_online_enabled: true };
+  await h.run("settingsRefreshMaintenance(() => true)");
+  assert.match(lyrics(), /<span>歌词缓存<\/span><strong>300<\/strong>/, "the basic counts still render");
+  for (const label of ["内嵌歌词", "侧车歌词", "在线歌词", "无歌词", "待补歌词"]) {
+    assert.doesNotMatch(lyrics(), new RegExp("<span>" + label + "</span>"), label + " is hidden until the server reports it");
+  }
+  assert.match(lyrics(), /<span>歌词覆盖<\/span><strong>35%<\/strong>/, "coverage only needs the two shared fields");
+  assert.match(lyrics(), /在线抓取已开启/, "the switch is stated even without the split");
+
+  // A closed switch explains a queue that will not drain by itself.
+  payload = { tracks: 850, lyrics: 300, lyrics_bytes: 1572864, lyrics_synced: 120, lyrics_pending: 12 };
+  await h.run("settingsRefreshMaintenance(() => true)");
+  assert.match(lyrics(), /在线抓取已关闭/, "the switch reads as off");
+  assert.match(lyrics(), /有待补歌词/, "and the pending queue is called out");
+
+  // An empty library says so instead of showing a grid of zeros.
+  payload = { tracks: 40, lyrics: 0, lyrics_bytes: 0, lyrics_synced: 0, lyrics_online_enabled: true };
+  await h.run("settingsRefreshMaintenance(() => true)");
+  assert.match(lyrics(), /曲库还没有歌词缓存/, "the empty state explains where records come from");
+});
+
+test("the cover and lyrics cards speak every console language", async () => {
+  const h = harness(); h.open("maintenance");
+  h.run("SETTINGS.session={authenticated:true};toast=()=>{}");
+  h.fetchHandler = route => {
+    if (route === "/api/v1/settings/maintenance") return response({ counts: maintenanceCounts, cover_fill: coverFillStatus });
+    throw new Error("unexpected locale request " + route);
+  };
+  for (const locale of ["zh-CN", "zh-TW", "en"]) {
+    h.run(`I18n.setPreference(${JSON.stringify(locale)})`);
+    await h.run("settingsRefreshMaintenance(() => true)");
+    const covers = h.elements.get("#settings-covers-body").innerHTML;
+    const lyrics = h.elements.get("#settings-lyrics-body").innerHTML;
+    const t = key => h.run(`settingsT(${JSON.stringify(key)})`);
+    assert.ok(covers.includes(t("孤立封面")), locale + " labels the orphan row");
+    assert.ok(lyrics.includes(t("歌词缓存")), locale + " labels the lyrics cache");
+    assert.ok(covers.includes(t("清理孤立封面…")), locale + " offers the cleanup");
+    assert.ok(covers.includes(t("删除已无引用的封面记录与图片文件。")), locale + " explains the cleanup");
+    assert.ok(lyrics.includes(t("歌词覆盖")), locale + " labels the coverage tile");
+    if (locale === "en") {
+      const joined = (covers + lyrics).replace(/\s+/g, " ");
+      assert.doesNotMatch(joined, /[㐀-鿿]/, "English still shows authored Chinese: " + joined.slice(0, 300));
+      assert.match(joined, /Cover records|Cover files|Cover storage|Missing cover files/, "the cover tiles are translated");
+      assert.match(joined, /Embedded lyrics|Sidecar lyrics|Online lyrics|No lyrics|Lyrics to fill|Lyric coverage/, "the lyrics tiles are translated");
+    }
+    if (locale === "zh-TW") assert.match(lyrics, /內嵌歌詞|側車歌詞/);
+  }
+});
+
+test("locked sessions keep the cover and lyrics cards as notes", () => {
+  const h = harness(); h.open("maintenance");
+  const shell = h.run("settingsMaintenanceShell()");
+  assert.match(shell, /解锁管理员后读取封面统计。/, "the covers card opens with the unlock note");
+  assert.match(shell, /解锁管理员后读取歌词统计。/, "the lyrics card opens with the unlock note");
+  h.run("SETTINGS.session={authenticated:false};SETTINGS.maintenance={counts:{tracks:850,covers:95,lyrics:300}}");
+  return h.run("settingsRefreshMaintenance(() => true)").then(() => {
+    assert.equal(h.run("SETTINGS.maintenance"), null, "a locked refresh drops the cached stats");
+    assert.deepEqual(h.calls, [], "and sends no maintenance request");
+  });
+});
+
+// Clearing the lyric cache costs a re-lookup on the next listen, so the card previews first and only
+// writes the scope the operator confirmed.
+test("the lyrics card previews a clear and writes only the confirmed scope", async () => {
+  const h = harness(); h.open("maintenance");
+  h.run("SETTINGS.session={authenticated:true};confirmDlg=async()=>true;TOASTS=[];toast=(m,k)=>TOASTS.push(m+'|'+(k||''))");
+  let preview = { scope: "online", rows: 3, bytes: 2048, applied: false };
+  const posts = [];
+  h.fetchHandler = (route, opts = {}) => {
+    const method = opts.method || "GET";
+    if (route === "/api/v1/settings/maintenance") return response({ tracks: 40, lyrics: 12, lyrics_bytes: 2048, lyrics_online_enabled: true });
+    if (method === "GET" && route.startsWith("/api/v1/settings/maintenance/lyrics-preview")) {
+      const scope = route.split("scope=")[1];
+      if (scope !== "online" && scope !== "all") throw new Error("unknown preview scope " + scope);
+      return response({ ...preview, scope });
+    }
+    if (method === "POST" && route === "/api/v1/settings/maintenance/lyrics/clear") {
+      const body = JSON.parse(opts.body);
+      if (body.confirm !== "RESET") throw new Error("clear accepted without a RESET confirm: " + opts.body);
+      posts.push(body.scope);
+      return response({ scope: body.scope, deleted: preview.rows, freed_bytes: preview.bytes, applied: true });
+    }
+    throw new Error("unexpected lyrics request " + method + " " + route);
+  };
+  await h.run("settingsRefreshMaintenance(() => true)");
+  const body = () => h.elements.get("#settings-lyrics-body").innerHTML;
+  assert.match(body(), /data-act="settings-lyrics-clear" data-kind="online"/, "the online scope has its own button");
+  assert.match(body(), /class="btn danger sm" data-act="settings-lyrics-clear" data-kind="all"/, "clearing everything is marked dangerous");
+
+  // A cancelled dialog reads the preview and stops before the write.
+  h.run("confirmDlg=async()=>false");
+  await h.run("ACT['settings-lyrics-clear']({ kind: 'online' })");
+  assert.deepEqual(posts, [], "a cancelled confirm sends no write");
+  assert.ok(h.calls.some(c => c.route.startsWith("/api/v1/settings/maintenance/lyrics-preview")), "but it did ask for the preview");
+  assert.equal(h.run("SETTINGS.busy.has('lyrics-clear-online')"), false, "the card is interactive again");
+
+  h.run("confirmDlg=async()=>true");
+  await h.run("ACT['settings-lyrics-clear']({ kind: 'online' })");
+  assert.deepEqual(posts, ["online"], "a confirmed clear posts its own scope once");
+  assert.equal(h.run("SETTINGS.busy.has('lyrics-clear-online')"), false, "and releases the card afterwards");
+  assert.ok(h.run("TOASTS").some(t => t.startsWith("已清理")), "the toast reports the deleted rows");
+  assert.equal(h.calls.filter(c => c.route === "/api/v1/settings/maintenance").length, 2, "the card re-reads the stats it changed");
+
+  // The other scope travels unchanged.
+  posts.length = 0;
+  await h.run("ACT['settings-lyrics-clear']({ kind: 'all' })");
+  assert.deepEqual(posts, ["all"], "the whole cache is a separate decision");
+
+  // Nothing to delete is reported without a confirmation prompt at all.
+  posts.length = 0;
+  preview = { scope: "online", rows: 0, bytes: 0, applied: false };
+  h.run("TOASTS=[]");
+  await h.run("ACT['settings-lyrics-clear']({ kind: 'online' })");
+  assert.deepEqual(posts, [], "an empty preview sends no write");
+  assert.ok(h.run("TOASTS").some(t => t.includes("没有在线抓取的歌词可清理")), "and the card says so");
+});
+
+// A stale or failing write must not leave the card guessing: the numbers come from the server again
+// and the error lands inside the lyrics card rather than the shared maintenance strip.
+test("a failed lyrics clear reports itself inside the card", async () => {
+  const h = harness(); h.open("maintenance");
+  h.run("SETTINGS.session={authenticated:true};confirmDlg=async()=>true;toast=()=>{}");
+  h.fetchHandler = (route, opts = {}) => {
+    const method = opts.method || "GET";
+    if (route === "/api/v1/settings/maintenance") return response({ tracks: 40, lyrics: 12, lyrics_bytes: 2048 });
+    if (method === "GET" && route.startsWith("/api/v1/settings/maintenance/lyrics-preview")) return response({ scope: "all", rows: 4, bytes: 4096, applied: false });
+    if (method === "POST" && route === "/api/v1/settings/maintenance/lyrics/clear") return errorResponse(500, "lyrics_clear_failed");
+    throw new Error("unexpected lyrics failure request " + method + " " + route);
+  };
+  await h.run("settingsRefreshMaintenance(() => true)");
+  await h.run("ACT['settings-lyrics-clear']({ kind: 'all' })");
+  assert.match(h.elements.get("#settings-lyrics-error").innerHTML, /歌词缓存清理失败/, "the card carries its own failure line");
+  assert.equal(h.run("SETTINGS.busy.has('lyrics-clear-all')"), false, "the buttons come back for a retry");
+  assert.match(h.elements.get("#settings-lyrics-body").innerHTML, /清空全部歌词缓存…/, "and the label is no longer the in-progress one");
+});
+
+
+// The Baidu popup lands on http://zephyr.local:18931/callback, which is cross-origin to the
+// console and closes itself, so the code is normally unreadable here. Until 0.97 the flow
+// treated that as "授权未完成" and never called the token endpoint, which left the server's
+// own captured callback unused. These tests pin the new contract: polling always ends in a
+// token request, and only that request can fail.
+test("the baidu authorize flow hands the exchange to the server even without a readable popup", async () => {
+  const popups = {
+    "blocked by the browser": "null",
+    "cross-origin and self-closing": '({ location: { get href() { throw new Error("cross-origin"); } }, close() {} })'
+  };
+  for (const [name, popupExpr] of Object.entries(popups)) {
+    const h = harness();
+    h.elements.set("#baidu-err", { innerHTML: "" });
+    h.run(`SETTINGS.session={authenticated:true};toast=()=>{};window.open=()=>${popupExpr};
+      setInterval=()=>1;clearInterval=()=>{};setTimeout=(fn,ms)=>{ if (ms === 120000) fn(); return 1; }`);
+    const posted = [];
+    h.fetchHandler = (route, opts) => {
+      if (route === "/api/v1/mounts/baidu/auth") return response({ auth_url: "https://open.baidu.com/connect?", redirect_uri: "http://zephyr.local:18931/callback" });
+      assert.equal(route, "/api/v1/mounts/baidu/token", name);
+      posted.push(JSON.parse(opts.body));
+      return response({ ok: true, access_token: "at", refresh_token: "rt", account: "music" });
+    };
+    await h.run("settingsBaiduAuth()");
+    assert.deepEqual(posted, [{ code: "", redirect_uri: "http://zephyr.local:18931/callback" }], name);
+    assert.equal(h.run("SETTINGS_BAUDU.access_token"), "at", name);
+    assert.equal(h.run("SETTINGS_BAUDU.refresh_token"), "rt", name);
+    assert.equal(h.run("SETTINGS.busy.has('baidu:auth')"), false, name);
+    assert.equal(h.elements.get("#baidu-err").innerHTML, "", name);
+  }
+});
+
+test("a baidu popup that does expose the code still sends it to the token endpoint", async () => {
+  const h = harness();
+  h.elements.set("#baidu-err", { innerHTML: "" });
+  // The tick is deferred because the poller clears its own handle: calling it synchronously
+  // reads `check` before setInterval returns, and the reference error lands in the same
+  // catch block that swallows a cross-origin read. setTimeout stays silent so only the
+  // popup-supplied code can finish the wait.
+  h.run('SETTINGS.session={authenticated:true};toast=()=>{};window.open=()=>({location:{href:"http://zephyr.local:18931/callback?code=popup-code"},close(){}});' +
+    "setInterval=(fn)=>{ Promise.resolve().then(fn); return 1 };clearInterval=()=>{};setTimeout=()=>1");
+  const posted = [];
+  h.fetchHandler = (route, opts) => {
+    if (route === "/api/v1/mounts/baidu/auth") return response({ auth_url: "https://open.baidu.com/connect?", redirect_uri: "http://zephyr.local:18931/callback" });
+    assert.equal(route, "/api/v1/mounts/baidu/token");
+    posted.push(JSON.parse(opts.body));
+    return response({ ok: true, access_token: "at2", refresh_token: "rt2", account: "music" });
+  };
+  await h.run("settingsBaiduAuth()");
+  assert.deepEqual(posted, [{ code: "popup-code", redirect_uri: "http://zephyr.local:18931/callback" }]);
+  assert.equal(h.run("SETTINGS_BAUDU.access_token"), "at2");
+});
+
+test("a missing baidu callback outlives the server wait and names the listener", async () => {
+  for (const [locale, expected] of [
+    ["zh-CN", /未收到百度网盘的授权回调/],
+    ["zh-TW", /未收到百度網盤的授權回呼/],
+    ["en", /No authorization callback reached the server/]
+  ]) {
+    const h = harness();
+    h.elements.set("#baidu-err", { innerHTML: "" });
+    // A virtual clock instead of the inert harness timers, so the exchange is timed the way the
+    // browser times it: the poller ticks every 500 ms, `req` arms one abort timer per request,
+    // and the server answers only after baiduAuthTimeout (2 min) of holding the request.
+    h.run(`I18n.setPreference(${JSON.stringify(locale)});SETTINGS.session={authenticated:true};toast=()=>{};window.open=()=>null;
+      CLOCK={now:0,seq:0,timers:[]};
+      setTimeout=(fn,ms)=>{CLOCK.timers.push({id:++CLOCK.seq,at:CLOCK.now+(ms||0),fn});return CLOCK.seq;};
+      clearTimeout=id=>{const i=CLOCK.timers.findIndex(t=>t.id===id);if(i>=0)CLOCK.timers.splice(i,1);};
+      setInterval=(fn,ms)=>{CLOCK.timers.push({id:++CLOCK.seq,at:CLOCK.now+(ms||0),fn,every:ms});return CLOCK.seq;};
+      clearInterval=id=>{const i=CLOCK.timers.findIndex(t=>t.id===id);if(i>=0)CLOCK.timers.splice(i,1);};`);
+    const clock = h.run("CLOCK");
+    // Timers are armed as the awaited chain advances, so every step flushes the microtask
+    // queue before looking for the next deadline.
+    async function advanceTo(target) {
+      for (let guard = 0; guard < 2000; guard++) {
+        await new Promise(r => setImmediate(r));
+        const due = clock.timers.filter(t => t.at <= target).sort((a, b) => a.at - b.at)[0];
+        if (!due) { clock.now = target; return; }
+        clock.timers.splice(clock.timers.indexOf(due), 1);
+        clock.now = due.at;
+        if (due.every) clock.timers.push({ id: due.id, at: due.at + due.every, fn: due.fn, every: due.every });
+        due.fn();
+      }
+      throw new Error("the timer queue never drains: " + locale);
+    }
+    let pending = null;
+    h.fetchHandler = (route, opts) => {
+      if (route === "/api/v1/mounts/baidu/auth") return response({ auth_url: "https://open.baidu.com/connect?", redirect_uri: "http://192.168.0.6:18931/callback" });
+      assert.equal(route, "/api/v1/mounts/baidu/token", locale);
+      return new Promise((resolve, reject) => {
+        pending = { resolve, aborted: () => opts.signal.aborted };
+        opts.signal.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" })));
+      });
+    };
+    const flow = h.run("settingsBaiduAuth()");
+    await advanceTo(600);
+    assert.ok(pending, locale + ": a blocked popup still puts the token request in flight");
+    // The server gives up two minutes after the exchange started.
+    await advanceTo(600 + 120000);
+    assert.equal(pending.aborted(), false, locale + ": the console is still holding the request when the server gives up");
+    pending.resolve(errorResponse(504, "oauth_callback_timeout"));
+    await flow;
+    const note = h.elements.get("#baidu-err").innerHTML;
+    assert.match(note, expected, locale);
+    assert.ok(note.includes("192.168.0.6:18931"), locale + " names the address from the redirect_uri");
+    assert.doesNotMatch(note, /授权未完成|請求逾時|Request timed out|requestTimeout/, locale + " does not fall back to a generic timeout");
+    assert.equal(h.run("SETTINGS_BAUDU.access_token"), "", locale + " keeps the account unauthorized");
+    assert.equal(h.run("SETTINGS.busy.has('baidu:auth')"), false, locale);
+  }
+});
+
+test("reauthorizing a baidu source updates its token and remounts without re-entering app details", async () => {
+  const h = harness();
+  h.elements.set("#baidu-err", { innerHTML: "" });
+  h.run(`SETTINGS.session={authenticated:true};
+    SETTINGS.mounts=[{id:"mnt-1",kind:"baidu",host:"acct",remote_path:"apps/Music",share:"MUSIC",text_encoding:"gbk",status:"error"}];
+    CLOSED=0; REFRESHED=0; OPENED=null; TOASTS=[];
+    toast=(m,k)=>TOASTS.push([m,k]);
+    openModal=(title,body,foot)=>{ modalSeq++; OPENED={title,body,foot}; };
+    setModalBody=()=>{}; setModalFoot=()=>{};
+    closeModal=()=>{CLOSED++}; refreshSettings=async()=>{REFRESHED++};
+    window.open=()=>null; setInterval=()=>1; clearInterval=()=>{}; setTimeout=(fn,ms)=>{ if(ms===120000) fn(); return 1; }`);
+  h.run(`settingsBaiduOpenReauth("mnt-1")`);
+  const opened = h.run("OPENED");
+  assert.match(opened.title, /重新授权百度网盘/);
+  assert.doesNotMatch(opened.body, /wz-steps/);
+  assert.match(opened.foot, /更新授权并重新挂载/);
+  assert.match(opened.foot, /data-act="settings-baidu-reauth-save"[^>]*data-settings-blocked="true"[^>]*disabled/);
+  assert.equal(h.run("SETTINGS_BAUDU.reauthId"), "mnt-1");
+  assert.equal(h.run("SETTINGS_BAUDU.selected"), "/apps/Music");
+  assert.equal(h.run("SETTINGS_BAUDU.name"), "MUSIC");
+  assert.equal(h.run("SETTINGS_BAUDU.encoding"), "gbk");
+
+  const requested = [];
+  h.fetchHandler = (route, opts = {}) => {
+    const method = opts.method || "GET";
+    requested.push({ method, route, body: opts.body ? JSON.parse(opts.body) : null });
+    if (route === "/api/v1/mounts/baidu/auth") return response({ auth_url: "https://open.baidu.com/connect?", redirect_uri: "http://zephyr.local:18931/callback" });
+    if (route === "/api/v1/mounts/baidu/token") return response({ ok: true, access_token: "new-at", refresh_token: "new-rt", expires_at: 1234567890, account: "acct2" });
+    if (method === "PATCH" && route === "/api/v1/mounts/mnt-1") return response({ id: "mnt-1" });
+    if (method === "POST" && route === "/api/v1/mounts/mnt-1/mount") return response({ id: "mnt-1", status: "mounted" });
+    throw new Error("unexpected request " + method + " " + route);
+  };
+  await h.run("settingsBaiduAuth()");
+  assert.deepEqual(requested.map(r => r.method + " " + r.route), [
+    "POST /api/v1/mounts/baidu/auth",
+    "POST /api/v1/mounts/baidu/token",
+    "PATCH /api/v1/mounts/mnt-1",
+    "POST /api/v1/mounts/mnt-1/mount"
+  ]);
+  const patch = requested[2].body;
+  assert.equal(patch.kind, "baidu");
+  assert.equal(patch.host, "acct");
+  assert.equal(patch.remote_path, "apps/Music");
+  assert.equal(patch.share, "MUSIC");
+  assert.equal(patch.text_encoding, "gbk");
+  assert.deepEqual(JSON.parse(patch.password), { access_token: "new-at", refresh_token: "new-rt", expires_at: 1234567890 });
+  assert.equal(h.run("SETTINGS_BAUDU.account"), "acct2");
+  assert.equal(h.run("CLOSED"), 1);
+  assert.equal(h.run("REFRESHED"), 1);
+  assert.equal(h.elements.get("#baidu-err").innerHTML, "");
+  assert.match(JSON.stringify(h.run("TOASTS")), /已重新挂载/);
+});
+
+test("a baidu browse response hands back a refreshed token and expiry", async () => {
+  const h = harness();
+  h.elements.set("#baidu-err", { innerHTML: "" });
+  h.run(`SETTINGS.session={authenticated:true};
+    setModalBody=()=>{}; setModalFoot=()=>{};
+    Object.assign(SETTINGS_BAUDU,{access_token:"old-at",refresh_token:"old-rt",expires_at:111,step:2});`);
+  let sent = null;
+  h.fetchHandler = (route, opts = {}) => {
+    assert.equal(route, "/api/v1/mounts/baidu/browse");
+    sent = JSON.parse(opts.body);
+    return response({ ok: true, access_token: "fresh-at", refresh_token: "fresh-rt", expires_at: 222333444, path: "/", parent: null, entries: [], truncated: false });
+  };
+  await h.run('settingsBaiduBrowse("")');
+  assert.deepEqual(sent, { access_token: "old-at", refresh_token: "old-rt", expires_at: 111, dir: "/" });
+  assert.equal(h.run("SETTINGS_BAUDU.access_token"), "fresh-at");
+  assert.equal(h.run("SETTINGS_BAUDU.refresh_token"), "fresh-rt");
+  assert.equal(h.run("SETTINGS_BAUDU.expires_at"), 222333444);
+  assert.equal(h.run("SETTINGS_BAUDU.step"), 2);
 });

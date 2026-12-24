@@ -9,17 +9,18 @@ function harness() {
   const elements = new Map();
   const element = () => ({ innerHTML: "", textContent: "", value: "", dataset: {}, disabled: false, attrs: {}, classList: { toggle() {}, add() {}, remove() {} }, setAttribute(k, v) { this.attrs[k] = v; }, querySelectorAll: () => [] });
   for (const id of ["view", "pb-favorite", "pb-favorite-album", "pb-favorite-menu", "ov-greeting", "ov-favorites", "lb-header", "lb-body", "lb-pages", "lb-total", "global-search", "modal-root"]) elements.set("#" + id, element());
-  const h = { elements, calls: [], messages: [], events: {}, pages: {}, states: {}, pushed: [] };
+  const h = { elements, calls: [], messages: [], events: {}, pages: {}, states: {}, pushed: [], albumButtons: [], albumFavorites: [] };
   const context = {
     console, URL, URLSearchParams, AbortController,
     setTimeout: () => 1, clearTimeout() {}, setInterval: () => 1, clearInterval() {},
-    document: { querySelector: s => elements.get(s) || null, querySelectorAll: () => [], addEventListener: (name, cb) => { h.events[name] = cb; } },
+    document: { querySelector: s => elements.get(s) || null, querySelectorAll: s => (s === '[data-act="album-fav"]' ? h.albumButtons : []), addEventListener: (name, cb) => { h.events[name] = cb; } },
     location: { protocol: "http:", host: "localhost" }, navigator: {},
     __api: async (method, route, body) => {
       h.calls.push({ method, route, body });
       if (h.override) { const result = await h.override(method, route, body); if (result !== undefined) return result; }
       if (route.startsWith("/favorites/state?")) return h.states[new URLSearchParams(route.split("?")[1]).get("track_id")] || { track: false, album: false, artist: "专辑艺术家", album_name: "专辑" };
       if (method !== "GET") return { saved: method === "PUT" };
+      if (route === "/favorites/albums") return { items: h.albumFavorites };
       if (route.startsWith("/favorites?")) { const q = new URLSearchParams(route.split("?")[1]); return h.pages[q.get("kind")] || { items: [], total: 0, page: Number(q.get("page")), page_size: Number(q.get("page_size")) }; }
       throw new Error("Unexpected route " + route);
     },
@@ -128,8 +129,8 @@ test("removing a missing favorite uses its stored identity without resolving the
   assert.equal(h.calls[0].method, 'DELETE'); assert.equal(h.calls[0].body.track_id, 'gone');
 });
 
-test("album action uses effective album identity and never creates track favorites", async () => {
-  const h = harness(); await h.run("ACT['favorite-current-album']({id:'a',artist:'合辑艺术家',album:'合辑',saved:'false'})");
+test("album heart action uses effective album identity and never creates track favorites", async () => {
+  const h = harness(); await h.run("ACT['album-fav']({artist:'合辑艺术家',album:'合辑',saved:'false'})");
   const body = h.calls.find(c => c.method === "PUT").body;
   assert.equal(body.kind, "album"); assert.equal(body.artist, "合辑艺术家"); assert.equal(body.album, "合辑");
   assert.equal(body.track_id, undefined);
@@ -269,7 +270,7 @@ test("the library track list and the album page build rows from one component", 
   const libGone = h.run(`lbTrackRow({track: ${JSON.stringify(gone)}}, 3)`);
   assert.match(lib, /^<div class="q-row">/);
   assert.match(lib, /<span class="q-idx mono">3<\/span>/);
-  assert.match(lib, /<span class="q-sub txt-faint">flac · 88\.2 kHz · 1:01<\/span>/);
+  assert.match(lib, /<span class="q-sub txt-faint">flac · 88\.2 kHz · 01:01<\/span>/);
   assert.doesNotMatch(lib, /24 bit/);
   assert.equal((lib.match(/<button/g) || []).length, 2);
   assert.match(libGone, /^<div class="q-row is-missing">/);
@@ -282,7 +283,7 @@ test("the library track list and the album page build rows from one component", 
   assert.equal(rows.length, 2);
   assert.match(rows[0], /^<div class="q-row" data-act="album-track-play" data-id="t1">/);
   assert.match(rows[0], /<span class="q-idx mono">7<\/span>/);
-  assert.match(rows[0], /<span class="q-sub txt-faint">flac · 88\.2 kHz · 1:01<\/span>/);
+  assert.match(rows[0], /<span class="q-sub txt-faint">flac · 88\.2 kHz · 01:01<\/span>/);
   // 曲库行有两个操作（加入播放列表 + 推送播放），专辑行必须同源，不能再少一个入口。
   assert.equal((rows[0].match(/<button/g) || []).length, (lib.match(/<button/g) || []).length, "专辑行与曲库行的操作数一致");
   assert.match(rows[0], /data-act="album-track-pl"/, "专辑行要有加入播放列表");
@@ -451,4 +452,126 @@ test("a late album page cannot overwrite a newly opened album", async () => {
   assert.equal(h.run("ALB.artist"), "艺术家 B");
   assert.equal(h.run("ALB.album"), "专辑 B");
   assert.equal(h.run("ALB.tracks.map(t=>t.id).join(',')"), "new");
+});
+
+function albumHeartButton(artist, album) {
+  const classes = new Set();
+  return {
+    dataset: { artist, album }, attrs: {}, title: "",
+    classList: { toggle(name, on) { if (on) classes.add(name); else classes.delete(name); }, contains: name => classes.has(name) },
+    setAttribute(name, value) { this.attrs[name] = value; }
+  };
+}
+
+test("library track rows show a read-only favorite mark from browse flags", () => {
+  const h = harness();
+  h.run("I18n.setPreference('zh-CN')");
+  const track = { id: "t1", title: "曲一", decodable: true, codec: "flac" };
+  const marked = h.run(`lbTrackRow(${JSON.stringify({ track, favorite: true })}, 0)`);
+  assert.match(marked, /class="fav-mark fav-heart is-favorite" title="已收藏曲目" aria-label="已收藏曲目"/);
+  assert.doesNotMatch(marked, /fav-mark[^>]*data-act/, "the track favorite mark is read-only");
+  const plain = h.run(`lbTrackRow(${JSON.stringify({ track, favorite: false })}, 1)`);
+  assert.doesNotMatch(plain, /fav-mark/);
+});
+
+test("album detail uses the stateful album heart and marks favorite track rows", () => {
+  const h = harness();
+  h.run("I18n.setPreference('zh-CN')");
+  h.override = (_, route) => route.startsWith("/library/related?") ? { items: [] } : undefined;
+  h.run(`FV.albumSet = new Set([favoriteAlbumPair('艺术家', '专辑')]);
+    ALB.artist = '艺术家'; ALB.album = '专辑'; ALB.loaded = true; ALB.error = null;
+    ALB.favorites = new Set(['t1']); ALB.tracks = [
+      { id: 't1', title: '曲一', decodable: true, codec: 'flac', track_number: 1 },
+      { id: 't2', title: '曲二', decodable: true, codec: 'flac', track_number: 2 }
+    ];`);
+  h.run("albumPageItems(document.querySelector('#lb-body'))");
+  const html = h.elements.get("#lb-body").innerHTML;
+  const heart = html.match(/<button[^>]*data-act="album-fav"[^>]*>/);
+  assert.ok(heart, "the album header keeps a heart button");
+  assert.match(heart[0], /data-saved="true"/);
+  assert.match(heart[0], /is-favorite/);
+  assert.match(heart[0], /aria-pressed="true"/);
+  assert.match(heart[0], /取消收藏专辑/);
+  assert.doesNotMatch(html, /data-act="favorite-album"/, "the old stateless text button is gone");
+  const rows = html.split(/(?=<div class="q-row)/).filter(part => part.startsWith('<div class="q-row'));
+  assert.match(rows[0], /class="fav-mark fav-heart is-favorite" title="已收藏曲目" aria-label="已收藏曲目"/);
+  assert.doesNotMatch(rows[1], /fav-mark/);
+  const drill = h.run("favoriteAlbumButton('艺术家', '专辑')");
+  assert.match(drill, /data-act="album-fav"/);
+  assert.match(drill, /is-favorite/);
+  assert.match(drill, /取消收藏专辑/);
+  h.run("FV.albumSet = new Set()");
+  const unsaved = h.run("favoriteAlbumButton('未收藏', '专辑')");
+  assert.match(unsaved, /data-act="album-fav"/);
+  assert.doesNotMatch(unsaved, /is-favorite/);
+  assert.match(unsaved, /data-saved="false"/);
+});
+
+test("album detail branch loads album favorites instead of skipping them", async () => {
+  const h = harness();
+  h.run("I18n.setPreference('zh-CN')");
+  h.albumFavorites = [{ artist: "艺术家", album: "专辑" }];
+  const button = albumHeartButton("艺术家", "专辑");
+  h.albumButtons = [button];
+  h.override = (_, route) => route.startsWith("/library/related?") ? { items: [] } : undefined;
+  h.run(`S.view = 'library'; S.libTab = 'albums'; LB.request++; FV.albumSet = null;
+    ALB.artist = '艺术家'; ALB.album = '专辑'; ALB.loaded = true; ALB.error = null;
+    ALB.favorites = new Set(); ALB.tracks = [{ id: 't1', title: '曲一', decodable: true }];
+    __ensured = 0; __pendingEnsure = null; __origEnsure = ensureAlbumFavorites;
+    ensureAlbumFavorites = () => { __ensured++; __pendingEnsure = __origEnsure(); return __pendingEnsure; };`);
+  h.run("paintLibraryBrowserItems()");
+  assert.equal(h.run("__ensured"), 1, "the album page early branch must still ensure favorites");
+  await h.run("__pendingEnsure");
+  assert.equal(h.run("albumFavoriteState('艺术家', '专辑')"), true);
+  assert.equal(button.dataset.saved, "true");
+  assert.equal(button.classList.contains("is-favorite"), true);
+  assert.equal(h.calls.some(c => c.route === "/favorites/albums"), true);
+});
+
+test("album page rows carry browse favorite flags", async () => {
+  const h = harness();
+  h.run("I18n.setPreference('zh-CN')");
+  h.override = (_, route) => {
+    if (route.startsWith("/library/related?")) return { items: [] };
+    if (route.startsWith("/library/browse?")) return {
+      items: [{ kind: "track", favorite: true, track: browseTrack("t1") }, { kind: "track", favorite: false, track: browseTrack("t2", 2) }],
+      total: 2, page: 1, page_size: 200
+    };
+    return undefined;
+  };
+  h.run("S.view = 'library'; S.libTab = 'albums'; FV.albumSet = new Set(); ALB.artist = '艺术家'; ALB.album = '专辑';");
+  await h.run("albumPageLoad()");
+  assert.equal(h.run("ALB.favorites.has('t1')"), true);
+  assert.equal(h.run("ALB.favorites.has('t2')"), false);
+  const rows = h.elements.get("#lb-body").innerHTML.split(/(?=<div class="q-row)/).filter(part => part.startsWith('<div class="q-row'));
+  assert.match(rows[0], /fav-mark fav-heart is-favorite/);
+  assert.doesNotMatch(rows[1], /fav-mark/);
+});
+
+test("toggling an album heart keeps FV.albumSet and every rendered heart in sync", async () => {
+  const h = harness();
+  h.run("I18n.setPreference('zh-CN')");
+  h.albumFavorites = [{ artist: "艺术家", album: "专辑" }];
+  const detail = albumHeartButton("艺术家", "专辑");
+  const card = albumHeartButton("艺术家", "专辑");
+  const other = albumHeartButton("别的艺术家", "专辑");
+  h.albumButtons = [detail, card, other];
+  h.run("FV.albumSet = new Set([favoriteAlbumPair('艺术家', '专辑')]);");
+  await h.run("ACT['album-fav']({ artist: '艺术家', album: '专辑', saved: 'true' })");
+  assert.equal(h.run("albumFavoriteState('艺术家', '专辑')"), false);
+  for (const button of [detail, card]) {
+    assert.equal(button.dataset.saved, "false");
+    assert.equal(button.classList.contains("is-favorite"), false);
+    assert.equal(button.title, "收藏专辑");
+  }
+  assert.equal(other.dataset.saved, undefined, "another album's heart is untouched");
+  assert.equal(h.calls.filter(c => c.method === "DELETE" && c.route === "/favorites").length, 1);
+  await h.run("ACT['album-fav']({ artist: '艺术家', album: '专辑', saved: 'false' })");
+  assert.equal(h.run("albumFavoriteState('艺术家', '专辑')"), true);
+  for (const button of [detail, card]) {
+    assert.equal(button.dataset.saved, "true");
+    assert.equal(button.classList.contains("is-favorite"), true);
+    assert.equal(button.title, "取消收藏专辑");
+  }
+  assert.equal(h.calls.filter(c => c.method === "PUT" && c.route === "/favorites").length, 1);
 });

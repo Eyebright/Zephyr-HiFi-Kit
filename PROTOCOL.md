@@ -308,13 +308,16 @@ ZAT 帧本身不加密，加密发生在它下面一层：源端按 §5.1 的嗅
 // PLAY / PAUSE / STOP / SEEK / VOLUME
 { "session_id": "s-123", "start_pts": 0 }          // PLAY
 { "session_id": "s-123" }                          // PAUSE / STOP
+{ "session_id": "s-123", "advance": true }         // STOP（队列自动切曲，提示可保留设备句柄）
 { "session_id": "s-123", "pts": 4800000 }          // SEEK
 { "session_id": "s-123", "volume": 80 }            // VOLUME
 
 // STATUS (sink→source, 每 ~500ms；会话建立前也上报，session_id 为空)
 { "session_id": "s-123", "state": "playing", "pts": 4800000,
-  "buffer_ms": 240, "underruns": 0, "alsa_device": "hw:1,0",
+  "buffer_ms": 240, "queue_ms": 180, "hw_ms": 60, "underruns": 0, "alsa_device": "hw:1,0",
   "pref_device": "hw:1,0", "clock_ppm": 0, "dac_holder_pid": 4242 }
+// `queue_ms` 是已收到但未交给设备的 PCM，`hw_ms` 是设备已接收但未播出的部分，
+// `buffer_ms` 始终是两者之和（旧终端只报 `buffer_ms`，新源按 `queue_ms+hw_ms` 优先）。
 // 热插拔刷新（可选，仅声卡列表变化时携带；旧源忽略未知字段）：
 // { …, "alsa_devices": ["hw:0,0","hw:3,0"],
 //   "alsa_device_info": [{"hw":"hw:0,0","name":"b1"},{"hw":"hw:3,0","name":"AUDIO"}] }
@@ -390,10 +393,14 @@ IDLE ──HELLO──> AUTHENTICATED ──SETUP──> READY ──PLAY──>
 
 ## 8. 缓冲、时钟与播放
 
-- **预缓冲**：终端收到 `PLAY` 后先累积 `prebuffer_ms`（默认 250ms）PCM 再开 ALSA 写入，
-  降低 underrun。缓冲电平在 `STATUS.buffer_ms` 上报。
-- ** pacing**：服务端按曲目采样率 pacing 推送（不一次性灌满），维持终端缓冲在
-  `[prebuffer_ms, prebuffer_ms*3]` 区间；终端缓冲过高时服务端减速（v0.1 用简单水位）。
+- **预缓冲**：终端收到 `PLAY` 后先累积 `prebuffer_ms`（服务端默认 200ms，`SETUP` 可按流覆盖，
+  取不到时回落 `HELLO_ACK` 值）PCM 再开首次 ALSA 写入，降低 underrun；整段曲目短于该目标时
+  按剩余长度放行，软件队列已满时也直接放行，避免卡住控制帧。目标一旦达成即闭锁，队列短暂
+  回落不会二次起播。缓冲电平在 `STATUS.buffer_ms` 上报，并按 `queue_ms` / `hw_ms` 分段。
+- ** pacing**：服务端按曲目采样率 pacing 推送（不一次性灌满），把「终端已报水位 + 上次上报后
+  已发送 − 按终端时钟折算的已消费」合成一个端到端数字，超过 600ms 停发，回落到 540ms 以下才
+  恢复（滞回防振荡）。`STATUS.clock_ppm` 参与折算：终端时钟偏慢时消费估计相应收紧，修正量经
+  死区（10ppm）、增益（0.5）与上限（300ppm）三重约束，漂移小即不动作。
 - **时钟**：PTS 以样本计；终端 ALSA 消费时钟即播放时钟。`STATUS.pts` 为当前已写入
   ALSA 的样本位置。v0.1 单终端不做跨设备同步。
 - **underrun**：ALSA 返回 `-EPIPE` → `snd_pcm_prepare` 恢复，`underruns++`，
@@ -419,9 +426,13 @@ IDLE ──HELLO──> AUTHENTICATED ──SETUP──> READY ──PLAY──>
 
 ## 10. Gapless 与曲目切换
 
-- 同一会话内切曲：服务端发新 `SETUP`（新 `track_id`，格式若不变可复用 ALSA 句柄），
-  终端在上一曲 PTS 到达 `total_samples` 时无缝接下一曲首帧（ALSA 不 close）。
-- 格式变化需重开 ALSA：发 `STOP`→`SETUP`→`PLAY`，允许短暂间隙（v0.1）。
+- 同一会话内切曲：服务端在 EOF 后发 `STOP{advance:true}`（提示队列将继续），终端 drain 尾缓冲后
+  **保留 ALSA 句柄不 close**；随后的 `SETUP`（新 `session_id`/`track_id`）若与上一会话协商出的
+  输出格式逐字段一致（format/rate/channels/MQA/DoP/DSD 模式与输出设备），走轻量复用路径——只重置
+  缓冲与位点，不重开设备；音量与 `TRACK_META` 仍按新会话生效。advance 只是提示：旧终端忽略它即回退
+  原关设备行为；终端在复用等待超时或格式不一致时也必须关闭句柄。
+- 格式变化需重开 ALSA：`STOP{advance:true}` 后新 `SETUP` 格式不一致（含跨 PCM/DoP/MQA 边界），
+  终端回退完整 close→reopen，允许短暂间隙。双槽预开（真 gapless 拼接）不在本节范围。
 - 播放列表/队列由服务端控制台管理，ZAT 只承载单曲流与切换信令。
 
 ---
@@ -469,6 +480,7 @@ IDLE ──HELLO──> AUTHENTICATED ──SETUP──> READY ──PLAY──>
 | `session_timeout` | 是 | 保活超时 |
 | `mount_failed` | 是 | SMB/CIFS 挂载失败（服务端，会话前） |
 | `power_unsupported` | 否 | HOST_ACTION 的动词未在本端 `caps.power` 中声明 |
+| `device_gone` | 否 | 终端渲染时输出设备消失（ALSA 写失败 / waveOut 设备失效 / AAudio 断开）。`detail` 以机器可读原因前缀承载：`alsa_device_gone` / `usb_dac_gone` / `aaudio_disconnected` / `waveout_device_gone`，格式 `reason: 人读消息`；未知前缀按无原因处理。sink 发完此帧即停流但保持连接，等待源端降级到回退输出 |
 | `internal` | 是 | 未分类错误 |
 
 ---
@@ -504,7 +516,7 @@ IDLE ──HELLO──> AUTHENTICATED ──SETUP──> READY ──PLAY──>
 | 节点传输观测 | `nodes.zat_tls_mode`（`tls`/`plain`/`unsupported`，空=未上报） | 由 `HELLO.caps.tls` + 该连接实际传输折算；控制台终端列表与安全设置据此显示，`GET /api/v1/settings/zat` 汇总分布 |
 | Android 传输透传 | `ZatStart` 配置的 `zat_tls`/`zat_spki`；`ZatTransport()` 读回 | JNI 符号表只增一个只读导出，APK 无 mDNS/签名通告时按 `auto` + TOFU 起步 |
 | ZAT 证书 | `HIFIHUB_TLS_CERT` + `HIFIHUB_TLS_KEY` | 与控制台同一份材料；任一路径缺失/不可用即回落 `<data>/tls` 自签叶子（`off` 时根本不加载证书） |
-| 预缓冲 | 250 ms | `SETUP.prebuffer_ms` |
+| 预缓冲 | 200 ms | `HELLO_ACK.prebuffer_ms` / `SETUP.prebuffer_ms` |
 | STATUS 周期 | 500 ms | 终端上报 |
 | 保活超时 | 15 s | 无 PING/PONG/STATUS |
 | 音频帧上限 | 64 KiB PCM | 单帧 |

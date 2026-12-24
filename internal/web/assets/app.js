@@ -17,6 +17,10 @@ const appT = (key, params) => I18n.t("app." + key, params && Object.fromEntries(
 const appH = (key, params) => esc(appT(key, params));
 const appN = (value, options) => I18n.number(value, options);
 const appFixed = (value, digits) => appN(value, { minimumFractionDigits: digits, maximumFractionDigits: digits });
+// F4: single features-namespace wrapper. terminal-center.js (tcT), library-browser.js (lbT)
+// and favorites.js (fvT) each re-implemented this exact lambda; they now share this one,
+// which app.js defines because index.html loads app.js before every feature file.
+const featT = (key, params) => I18n.t("features." + key, params);
 const VARIOUS_ARTISTS = "Various Artists";
 function trackGroupArtist(track) { return (track && (track.album_group_artist || track.album_artist || track.artist)) || ""; }
 function artistLabel(name) { return name === VARIOUS_ARTISTS ? appT("variousArtists") : name || ""; }
@@ -56,7 +60,10 @@ function fmtBytes(n) {
   return appFixed(n / 1073741824, 2) + " GB";
 }
 function shortId(s) { s = String(s ?? ""); return s.length > 16 ? s.slice(0, 12) + "…" : s; }
-function badge(text, kind) { return `<span class="badge ${kind || ""}">${esc(text)}</span>`; }
+function badge(text, kind, title) {
+  const tip = title ? ` title="${esc(title)}"` : "";
+  return `<span class="badge ${kind || ""}"${tip}>${esc(text)}</span>`;
+}
 function splitList(s) { return String(s ?? "").split(/[,，\s]+/).map(x => x.trim()).filter(Boolean); }
 
 /* ---------- inline SVG icons ---------- */
@@ -104,6 +111,7 @@ const ICONS = {
   speaker: '<rect x="6" y="3" width="12" height="18" rx="2"/><circle cx="12" cy="14" r="3.5"/><path d="M12 7h.01"/>',
   edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4L16.5 3.5z"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  grip: '<circle cx="9" cy="6" r="1.1"/><circle cx="9" cy="12" r="1.1"/><circle cx="9" cy="18" r="1.1"/><circle cx="15" cy="6" r="1.1"/><circle cx="15" cy="12" r="1.1"/><circle cx="15" cy="18" r="1.1"/>',
   database: '<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>',
   eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/>',
   stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
@@ -122,9 +130,9 @@ const ICONS = {
 function icon(name, size = 16, cls = "") {
   return `<svg class="ic ${cls}" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ICONS.info}</svg>`;
 }
-function codecMark(kind, label) {
+function codecMark(kind, label, title) {
   const name = kind === "mqa" ? "mqa" : kind === "pcm" ? "refresh" : "wave";
-  return `<span class="codec-icon ${kind}" title="${esc(label)}">${icon(name, 12)}<b>${esc(label)}</b></span>`;
+  return `<span class="codec-icon ${kind}" title="${esc(title || label)}">${icon(name, 12)}<b>${esc(label)}</b></span>`;
 }
 
 /* ---------- domain badges ---------- */
@@ -159,10 +167,6 @@ function sigModeZh(m) { return ({ enforce: appT("m036"), strict: appT("m036"), d
 function catBadge(c) {
   const m = { renderer: appT("m041"), dependency: appT("m042"), tool: appT("m043"), source: appT("m044"), core: appT("m045"), audio: appT("m046"), streamer: appT("m047") };
   return badge(m[c] || c || appT("m048"), "violet");
-}
-function lcBadge(lc) {
-  const m = { available: [appT("m049"), "ok"], deprecated: [appT("m050"), "warn"], revoked: [appT("m051"), "err"] };
-  const x = m[lc] || [lc || appT("m049"), "muted"]; return badge(x[0], x[1]);
 }
 function resultBadge(r) {
   const s = String(r || "").toLowerCase();
@@ -213,6 +217,111 @@ function paintConn() {
   el.title = detail; el.setAttribute("aria-label", detail);
 }
 function setConn(ok) { appConnOK = !!ok; paintConn(); }
+// poll 与 SSE 共用这一条连接通道：连续 CONN_DOWN_AFTER 次 tick 失败才拉横幅，
+// 单次瞬时抖动只累计、不出横幅；任何一次成功（含 SSE open）立即清零。
+const CONN = { fails: 0, down: false, restored: false, timer: 0 };
+const CONN_DOWN_AFTER = 2;
+function paintConnBanner() {
+  const el = $("#conn-banner"); if (!el) return;
+  if (document.body && document.body.classList) document.body.classList.toggle("conn-down", CONN.down);
+  el.classList.toggle("down", CONN.down);
+  el.classList.toggle("ok", CONN.restored && !CONN.down);
+  el.hidden = !CONN.down && !CONN.restored;
+  el.textContent = CONN.down ? appT("connLost") : CONN.restored ? appT("connRestored") : "";
+}
+function setConnDown(down) {
+  if (CONN.down === down) return;
+  CONN.down = down;
+  clearTimeout(CONN.timer);
+  if (!down) {
+    CONN.restored = true;
+    paintConnBanner();
+    CONN.timer = setTimeout(() => { CONN.restored = false; paintConnBanner(); }, 2000);
+    return;
+  }
+  CONN.restored = false;
+  paintConnBanner();
+}
+function connFail() {
+  CONN.fails++;
+  if (!CONN.down && CONN.fails >= CONN_DOWN_AFTER) { setConn(false); setConnDown(true); }
+}
+function connOK() {
+  CONN.fails = 0;
+  if (CONN.down) { setConn(true); setConnDown(false); }
+}
+
+/* ---------- global scan banner ---------- */
+// Incremental scans (manual or scheduled) run in server goroutines and used to
+// be visible only on the settings source card that triggered them; every other
+// page just felt like a stuck server. One shared-manager poll of the play-tier
+// /library/scans summary feeds a sticky banner that any page can see. The tick
+// never raises its own timer: re-registering under the same "scans" key stops
+// the previous interval first, so double starts cannot stack.
+const SCAN_BANNER_POLL_MS = 5000;
+function scanPhaseText(phase) {
+  return {
+    starting: appT("scanPhaseStarting"), walking: appT("scanPhaseWalking"),
+    writing: appT("scanPhaseWriting"), error: appT("scanPhaseError")
+  }[phase] || phase || "";
+}
+// The banner element is created on first paint instead of living in index.html:
+// an idle server must not ship an extra sticky node above every view.
+function ensureScanBanner() {
+  let el = $("#scan-banner");
+  if (el) return el;
+  if (!document.createElement) return null;
+  el = document.createElement("div");
+  el.setAttribute("id", "scan-banner");
+  el.setAttribute("role", "status");
+  el.setAttribute("aria-live", "polite");
+  el.hidden = true;
+  const anchor = $("#conn-banner");
+  if (anchor && anchor.parentElement) anchor.parentElement.insertBefore(el, anchor.nextSibling || null);
+  else if (document.body) document.body.appendChild(el);
+  return el;
+}
+function scanBannerRow(s, withName) {
+  const failed = s.phase === "error";
+  const pct = s.total_estimate > 0 ? clamp(Math.round(((s.walked || 0) / s.total_estimate) * 100), 0, 100) : 0;
+  const detail = failed
+    ? appH("mScanFailed", { message: s.error || s.file_error || appT("m071") })
+    : esc([
+      s.total_estimate > 0 ? appT("scanBannerProgress", { walked: s.walked || 0, total: s.total_estimate }) : "",
+      appT("scanBannerCounts", { added: s.added || 0, updated: s.updated || 0 })
+    ].filter(Boolean).join(" · "));
+  return `<div class="scan-banner-src${failed ? " err" : ""}">
+    <div class="scan-banner-head">${icon(failed ? "alert" : "refresh", 14)}${withName ? `<b>${esc(s.name || s.source_id)}</b>` : ""}<span>${esc(scanPhaseText(s.phase))}</span><span class="scan-banner-detail">${detail}</span></div>
+    <div class="scan-banner-bar${s.total_estimate > 0 ? "" : " indet"}"><i class="scan-banner-fill" data-pct="${pct}"></i></div>
+  </div>`;
+}
+function paintScanBanner(scans) {
+  if (!Array.isArray(scans) || !scans.length) {
+    const el = $("#scan-banner");
+    if (el) { el.hidden = true; el.innerHTML = ""; }
+    return;
+  }
+  const el = ensureScanBanner();
+  if (!el) return;
+  const title = scans.length === 1
+    ? appT("scanBannerOne", { name: scans[0].name || scans[0].source_id })
+    : appT("scanBannerMany", { count: scans.length });
+  el.innerHTML = `<div class="scan-banner-title">${icon("refresh", 15)}<span>${esc(title)}</span></div>` +
+    scans.map(s => scanBannerRow(s, scans.length > 1)).join("");
+  // Widths go through the style property, not a style="" attribute: the inline
+  // style budget in style-guard counts template literals.
+  for (const fill of el.querySelectorAll(".scan-banner-fill")) fill.style.width = (fill.getAttribute("data-pct") || "0") + "%";
+  el.hidden = false;
+}
+async function scanBannerTick() {
+  let data;
+  // Network failures belong to the connection banner; this poll stays silent so
+  // a flaky tick can never raise two banners for one outage.
+  try { data = await api("GET", "/library/scans"); } catch (e) { return; }
+  paintScanBanner(data && Array.isArray(data.scans) ? data.scans : []);
+}
+function startScanBanner() { poll("scans", scanBannerTick, SCAN_BANNER_POLL_MS); }
+
 async function req(method, path, opt) {
   const o = opt || {};
   const timeout = o.timeout === undefined ? 30000 : o.timeout;
@@ -250,6 +359,33 @@ async function req(method, path, opt) {
 }
 const api = (method, path, body, opt) => req(method, path, Object.assign(method === "GET" || method === "HEAD" ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body === undefined ? {} : body) }, opt || {}));
 const apiForm = (path, fd, opt) => req("POST", path, Object.assign({ body: fd }, opt || {}));
+// V12 (F3): the admin session, the license answer and the terminal fleet (/nodes) back several
+// console surfaces each, and those surfaces used to fetch them independently. All three reads
+// now run through these shared single-flight readers: overlapping callers join one in-flight
+// GET, and the slot is dropped the moment the request settles, so the next read always sees the
+// server's newest answer. Rejections pass through unchanged so every call site keeps its own
+// conservative fallback; an authentication flip or a license activation calls the invalidate
+// helper first, which discards an in-flight pre-flip read instead of handing it to a post-flip
+// caller. Views keep only their derived caches (S.nodes, PB.nodes, CFG.nodes) written from here.
+const SHARED_READS = { session: null, license: null, nodes: null };
+function sharedRead(kind, path) {
+  if (SHARED_READS[kind]) return SHARED_READS[kind];
+  const read = api("GET", path).then(value => {
+    if (SHARED_READS[kind] === read) SHARED_READS[kind] = null;
+    return value;
+  }, error => {
+    if (SHARED_READS[kind] === read) SHARED_READS[kind] = null;
+    throw error;
+  });
+  SHARED_READS[kind] = read;
+  return read;
+}
+const readSession = () => sharedRead("session", "/settings/session");
+const readLicense = () => sharedRead("license", "/license");
+const readNodes = () => sharedRead("nodes", "/nodes");
+const invalidateSessionRead = () => { SHARED_READS.session = null; };
+const invalidateLicenseRead = () => { SHARED_READS.license = null; };
+const invalidateNodesRead = () => { SHARED_READS.nodes = null; };
 async function rootJson(path) {
   const r = await fetch(serverURL(path));
   if (!r.ok) {
@@ -262,7 +398,27 @@ async function rootJson(path) {
   }
   return r.json();
 }
-function download(path) { window.location.href = API_BASE + path; }
+// Exports go through fetch so a server-side refusal surfaces as a toast instead of a
+// silent navigation; the object URL is revoked once the browser has taken the blob.
+async function download(path, name) {
+  let url = "";
+  try {
+    const r = await fetch(API_BASE + path, { method: "GET" });
+    if (!r.ok) throw new Error(String(r.status));
+    const blob = await r.blob();
+    url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = name || path.split("?")[0].split("/").filter(Boolean).pop() || "download";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  } catch (e) {
+    toast(appT("downloadFailed"), "err");
+  } finally {
+    if (url && typeof URL.revokeObjectURL === "function") URL.revokeObjectURL(url);
+  }
+}
 async function copyText(text) {
   try { await navigator.clipboard.writeText(text); return true; }
   catch (e) {
@@ -304,6 +460,61 @@ function removeToast(tid, instant) {
   el.classList.add("out"); setTimeout(() => el.remove(), 220);
 }
 
+/* ---------- UI layers and the browser back stack ----------
+   Every drawer, modal (the player console included) and confirm layer mirrors
+   itself into a history entry, so the browser back key closes exactly one
+   layer. The entry carries its stack depth; the popstate handler reconciles
+   the open layers against that depth, which makes a gesture close and the
+   resulting popstate converge without a second counter. Programmatic closes
+   drop their entry with history.go(-1) up front, so a later back never
+   double-closes; a pending traversal swallowed by a quick re-open simply
+   never fires, and the pushed entry already carries the fresh depth. */
+const uiLayers = [];
+function uiHistoryOn() {
+  return typeof history !== "undefined" && typeof history.pushState === "function" &&
+    typeof history.go === "function" && typeof window !== "undefined" &&
+    typeof window.addEventListener === "function";
+}
+function uiPushLayer(kind) {
+  uiLayers.push({ kind: kind });
+  if (uiHistoryOn()) {
+    try { history.pushState({ ui: { kind: kind, depth: uiLayers.length } }, ""); } catch (e) { /* sandboxed history: layers keep their close buttons */ }
+  }
+}
+function uiReplaceLayer(kind) {
+  if (!uiLayers.length) return uiPushLayer(kind);
+  uiLayers[uiLayers.length - 1] = { kind: kind };
+  if (uiHistoryOn()) {
+    try { history.replaceState({ ui: { kind: kind, depth: uiLayers.length } }, ""); } catch (e) { /* same degradation as push */ }
+  }
+}
+function uiDropLayer(kinds) {
+  for (let i = uiLayers.length - 1; i >= 0; i--) {
+    if (kinds.indexOf(uiLayers[i].kind) >= 0) {
+      uiLayers.splice(i, 1);
+      if (uiHistoryOn()) { try { history.go(-1); } catch (e) { /* stale entry: the popstate walker repairs it */ } }
+      return true;
+    }
+  }
+  return false;
+}
+function uiCloseLayerDom(kind) {
+  if (kind === "modal" || kind === "player") closeModalDom();
+  else if (kind === "drawer") closeDrawerDom();
+  else if (kind === "confirm") closeConfirmDom(false);
+}
+if (uiHistoryOn()) window.addEventListener("popstate", ev => {
+  const st = ev && ev.state && ev.state.ui;
+  const depth = st && typeof st.depth === "number" ? st.depth : 0;
+  if (depth > uiLayers.length) {
+    // A forward walk into stale entries (a programmatic close already dropped
+    // the layer): keep stepping back until the position matches the screen.
+    if (uiHistoryOn()) { try { history.go(-(depth - uiLayers.length)); } catch (e) { /* best effort */ } }
+    return;
+  }
+  while (uiLayers.length > depth) uiCloseLayerDom(uiLayers.pop().kind);
+});
+
 /* ---------- confirm dialog ---------- */
 let confirmResolve = null;
 function confirmDlg({ title = appT("m061"), message = "", okText = appT("m062"), danger = true } = {}) {
@@ -321,19 +532,28 @@ function confirmDlg({ title = appT("m061"), message = "", okText = appT("m062"),
           </div>
         </div>
       </div>`;
+    uiPushLayer("confirm");
   });
 }
-function closeConfirm(v) {
+function closeConfirmDom(v) {
   if (!confirmResolve) return;
   const r = confirmResolve; confirmResolve = null;
   $("#confirm-root").innerHTML = ""; r(v);
+}
+function closeConfirm(v) {
+  if (!confirmResolve) return;
+  uiDropLayer(["confirm"]);
+  closeConfirmDom(v);
 }
 
 /* ---------- modal ---------- */
 let modalOnClose = null;
 let modalSeq = 0;
 function openModal(title, body, foot = "", opts = {}) {
-  closeModal();
+  const kind = opts.fullscreen ? "player" : "modal";
+  const top = uiLayers.length ? uiLayers[uiLayers.length - 1].kind : "";
+  const replace = top === "modal" || top === "player";
+  closeModalDom();
   modalSeq++;
   modalOnClose = opts.onClose || null;
   $("#modal-root").innerHTML = `
@@ -347,6 +567,7 @@ function openModal(title, body, foot = "", opts = {}) {
         ${foot ? `<div class="modal-foot">${foot}</div>` : ""}
       </div>
     </div>`;
+  if (replace) uiReplaceLayer(kind); else uiPushLayer(kind);
 }
 function setModalBody(html) { const b = $(".modal-body"); if (!b) return; const st = b.scrollTop; b.innerHTML = html; b.scrollTop = st; }
 function setModalFoot(html) {
@@ -354,19 +575,28 @@ function setModalFoot(html) {
   if (!f && html) { const m = $(".modal"); if (m) m.insertAdjacentHTML("beforeend", `<div class="modal-foot"></div>`); f = $(".modal-foot"); }
   if (f) f.innerHTML = html;
 }
-function closeModal() {
-  modalSeq++;
+function closeModalDom() {
   const root = $("#modal-root");
   if (!root || !root.firstElementChild) { modalOnClose = null; return; }
   const cb = modalOnClose; modalOnClose = null;
   root.innerHTML = "";
   if (cb) { try { cb(); } catch (e) { /* cleanup best-effort */ } }
 }
+function closeModal() {
+  // Bump the sequence before anything else: in-flight modal work (the upload
+  // review, wizard fetches) compares against it and must drop even when the
+  // root is already empty in this DOM model.
+  modalSeq++;
+  uiDropLayer(["modal", "player"]);
+  closeModalDom();
+}
 
 /* ---------- drawer ---------- */
 let drawerOnClose = null, drawerCtx = null;
 function openDrawer(title, sub, body, foot = "", opts = {}) {
-  closeDrawer();
+  const top = uiLayers.length ? uiLayers[uiLayers.length - 1].kind : "";
+  const replace = top === "drawer";
+  closeDrawerDom();
   drawerOnClose = opts.onClose || null;
   drawerCtx = opts.ctx || null;
   if (typeof renderSidebarNav === "function") renderSidebarNav(true);
@@ -385,6 +615,7 @@ function openDrawer(title, sub, body, foot = "", opts = {}) {
       <div class="drawer-body">${body}</div>
       ${foot ? `<div class="drawer-foot">${foot}</div>` : ""}
     </div>`;
+  if (replace) uiReplaceLayer("drawer"); else uiPushLayer("drawer");
 }
 function setDrawerBody(html) { const b = $(".drawer-body"); if (!b) return; const st = b.scrollTop; b.innerHTML = html; b.scrollTop = st; }
 function setDrawerFoot(html) {
@@ -396,7 +627,7 @@ function setDrawerTitle(title, sub) {
   const t = $(".d-title"); if (t) t.innerHTML = title;
   const s = $(".d-sub"); if (s && sub !== undefined) s.innerHTML = sub;
 }
-function closeDrawer() {
+function closeDrawerDom() {
   const root = $("#drawer-root");
   ["node:poll", "os:cmd", "net:cmd", "job:poll"].forEach(stopPoll);
   if (!root || !root.firstElementChild) { drawerOnClose = null; drawerCtx = null; return; }
@@ -404,6 +635,10 @@ function closeDrawer() {
   root.innerHTML = "";
   if (typeof renderSidebarNav === "function") renderSidebarNav(true);
   if (cb) { try { cb(); } catch (e) { /* cleanup best-effort */ } }
+}
+function closeDrawer() {
+  uiDropLayer(["drawer"]);
+  closeDrawerDom();
 }
 
 /* ---------- poll manager (no leaked intervals) ---------- */
@@ -427,13 +662,13 @@ const S = {
   view: "overview", search: "",
   health: null, metrics: null,
   nodes: [], apps: [], boms: [], pubBoms: [], jobs: [], rollouts: [], alerts: [], keys: [], license: null, audit: [],
-  nodeApps: {}, nodeOs: {}, nodePlay: {}, nodeQueue: {}, nodeSvc: {}, nodeDevs: {}, nodePower: {},
+  nodeApps: {}, nodeOs: {}, nodePlay: {}, nodeQueue: {}, nodeSvc: {}, nodeDevs: {}, nodePower: {}, nodeSystem: {},
   nodeFilter: "all", nodeSort: { key: "alias", dir: 1 }, sel: new Set(),
   alertFilter: "open", auditFilter: "all",
-  mounts: [], tracks: [], libMount: "", play: {},
+  mounts: [], tracks: [], tracksError: false, playlistsError: false, libMount: "", play: {},
   aptApps: [], aptSources: [],
   libTab: "albums", playlists: [], sysOpen: false,
-  upd: { server: null, policy: null, fleet: null, disabled: false, busy: false }
+  upd: { server: null, policy: null, fleet: null, manifest: null, disabled: false, busy: false }
 };
 const NAV = [
   { id: "overview", get name() { return appT("m065"); }, icon: "home" },
@@ -480,6 +715,9 @@ function shellFor(v) {
   // terminal workspace that manages every node and device. The topology map renders over
   // them and reuses the same data, so it must not add a third read.
   if (v === "devices") return (typeof shellTopology === "function" ? shellTopology() : "") + shellNodes();
+  // 软件包与源 left the settings page for the devices sub-menu; the module keeps its own
+  // read set so opening it never pulls the node table behind it.
+  if (v === "packages") return typeof shellPackages === "function" ? shellPackages() : "";
   return ({ overview: shellOverview, library: shellLibrary, keys: shellKeys, audit: shellAudit }[v] || shellOverview)();
 }
 async function refreshFor(v, silent) {
@@ -490,6 +728,7 @@ async function refreshFor(v, silent) {
     // The chooser half repaints from the player-bar refresh, so this must not force a
     // second /nodes read on every poll round. Map mode folds that read into the aggregate.
     else if (v === "devices") { await (typeof refreshDevicesView === "function" ? refreshDevicesView() : refreshTerminalCenter()); await refreshPlayerBar(); }
+    else if (v === "packages") await (typeof refreshPackages === "function" ? refreshPackages() : null);
     else if (v === "keys") await refreshKeys();
     else if (v === "audit") await refreshAudit();
   } catch (e) { if (!silent) viewError(e); }
@@ -497,6 +736,7 @@ async function refreshFor(v, silent) {
 function refreshCurrent() { return refreshFor(S.view, true); }
 function setView(v) {
   if (v === "keys") { openSettings("authorization"); return; }
+  if (v === "catalog") v = "packages";
   if (v === "nodes") v = "devices";
   stopPrefix("view:");
   cleanupOverview();
@@ -525,20 +765,34 @@ function setView(v) {
 // Alerts and terminal OS update state are management reads: a play session asking for
 // them would only write a denial into the operation log on every poll.
 function canManage() { return typeof settingsAdmin !== "function" || settingsAdmin(); }
+// F9: globalTick, refreshOverview and refetchAlerts all fetch /alerts concurrently.
+// Each fetch claims the next sequence number when it starts; a response only lands
+// in S.alerts while it is still the newest claim, so a slow stale poll can never
+// overwrite a newer ack/resolve refetch (or vice versa).
+let alertsSeq = 0;
+function adoptAlerts(al, seq) {
+  if (seq !== alertsSeq) return false;
+  S.alerts = Array.isArray(al) ? al : [];
+  paintBell();
+  if (drawerCtx && drawerCtx.kind === "alerts") paintAlerts();
+  if (S.view === "overview") paintOverviewKpis();
+  return true;
+}
 async function globalTick() {
   try {
     const h = await api("GET", "/health");
     S.health = h;
     const bv = $("#brand-ver"); if (bv) bv.textContent = h && h.version ? ("v" + h.version) : "v—";
+    connOK();
     paintConn();
-  } catch (e) { /* connection state handled in api */ }
-  if (!canManage()) { S.alerts = []; paintBell(); return; }
+  } catch (e) {
+    // HTTP 错误说明服务端还在应答，只有网络层失败才计入断线通道。
+    if (e && e.status) connOK(); else connFail();
+  }
+  if (!canManage()) { alertsSeq++; S.alerts = []; paintBell(); return; }
+  const seq = ++alertsSeq;
   try {
-    const al = await api("GET", "/alerts");
-    S.alerts = Array.isArray(al) ? al : [];
-    paintBell();
-    if (drawerCtx && drawerCtx.kind === "alerts") paintAlerts();
-    if (S.view === "overview") paintOverviewKpis();
+    adoptAlerts(await api("GET", "/alerts"), seq);
   } catch (e) { /* non-fatal */ }
 }
 function paintBell() {
@@ -551,14 +805,22 @@ function paintBell() {
 // Listening filters and playback target deliberately have separate state.
 const OV = {
   days: 7, data: null, error: "", statsBusy: false, statsSeq: 0,
-  epoch: 0, busy: false, loaded: false, tracksError: false, playlistsError: false, nodesError: false,
-  recentMore: false, addedMore: false, recentTab: "tracks"
+  epoch: 0, busy: false, loaded: false, newAlbumsError: false, playlistsError: false, nodesError: false,
+  // The overview reads the lightweight new-albums/stats endpoints instead of
+  // the whole /tracks dump; the library only loads when a view needs it.
+  newAlbums: [], newAlbumsUnknown: 0,
+  recentMore: false, addedMore: false, recentTab: "tracks",
+  // The resume entry is a one-shot read of the server queue, so it needs its own
+  // busy flag: a double click must not open two player consoles.
+  resumeBusy: false
 };
 function cleanupOverview() {
   OV.epoch++; OV.statsSeq++;
-  OV.busy = OV.statsBusy = false;
+  OV.busy = OV.statsBusy = OV.resumeBusy = false;
+  Object.assign(HIST, { open: false, rows: [], offset: 0, done: false, busy: false, error: "" });
   OV.data = null; OV.error = ""; OV.loaded = false;
-  OV.nodesError = OV.tracksError = OV.playlistsError = false;
+  OV.nodesError = OV.newAlbumsError = OV.playlistsError = false;
+  OV.newAlbums = []; OV.newAlbumsUnknown = 0;
 }
 function shellOverview() {
   return `<header class="ov-head">
@@ -581,28 +843,36 @@ async function refreshOverview() {
   if (S.view !== "overview" || OV.busy) return;
   OV.busy = true;
   const epoch = OV.epoch;
+  // F9: the alerts fetch joins the shared sequence so a globalTick response that
+  // lands later cannot overwrite this newer overview snapshot (or vice versa).
+  const alertSeq = canManage() ? ++alertsSeq : 0;
   try {
-    const [nodes, tracks, playlists, metrics, jobs, alerts, libT, libA, libAr, libG] = await Promise.all([
-      api("GET", "/nodes").catch(() => null), api("GET", "/tracks").catch(() => null),
+    // Home must not drag the whole catalog on screen: new-albums and stats are
+    // precomputed server-side, /tracks loads only when a view needs it.
+    const [nodes, newAlbums, stats, playlists, metrics, jobs, alerts] = await Promise.all([
+      readNodes().catch(() => null), api("GET", "/library/new-albums").catch(() => null),
+      api("GET", "/library/stats").catch(() => null),
       api("GET", "/playlists").catch(() => null), rootJson("/metrics/server").catch(() => null),
-      api("GET", "/jobs").catch(() => null), canManage() ? api("GET", "/alerts").catch(() => null) : Promise.resolve(null),
-      api("GET", "/library/browse?category=tracks&page_size=1").catch(() => null),
-      api("GET", "/library/browse?category=albums&page_size=1").catch(() => null),
-      api("GET", "/library/browse?category=artists&page_size=1").catch(() => null),
-      api("GET", "/library/browse?category=genres&page_size=1").catch(() => null)
+      api("GET", "/jobs").catch(() => null), canManage() ? api("GET", "/alerts").catch(() => null) : Promise.resolve(null)
     ]);
-    OV.lib = { tracks: libT?.total, albums: libA?.total, artists: libAr?.total, genres: libG?.total };
+    OV.newAlbumsError = !newAlbums || !Array.isArray(newAlbums.items);
+    OV.lib = stats && typeof stats === "object" ? stats : null;
     if (S.view !== "overview" || epoch !== OV.epoch) return;
-    OV.nodesError = !Array.isArray(nodes); OV.tracksError = !Array.isArray(tracks); OV.playlistsError = !Array.isArray(playlists);
+    OV.nodesError = !Array.isArray(nodes); OV.playlistsError = !Array.isArray(playlists);
     if (Array.isArray(nodes)) S.nodes = nodes;
-    if (Array.isArray(tracks)) S.tracks = tracks;
+    if (newAlbums && Array.isArray(newAlbums.items)) {
+      OV.newAlbums = newAlbums.items;
+      OV.newAlbumsUnknown = Number(newAlbums.unknown_added) || 0;
+    } else {
+      OV.newAlbums = []; OV.newAlbumsUnknown = 0;
+    }
     if (Array.isArray(playlists)) {
       S.playlists = playlists;
       if (typeof refreshSidebarPlaylists === "function") refreshSidebarPlaylists();
     }
     S.metrics = metrics;
     if (Array.isArray(jobs)) S.jobs = jobs;
-    if (Array.isArray(alerts)) S.alerts = alerts;
+    if (Array.isArray(alerts) && alertSeq === alertsSeq) S.alerts = alerts;
     OV.loaded = true;
     paintBell(); paintOverview();
     if (typeof refreshFavoritePreview === "function") refreshFavoritePreview();
@@ -772,18 +1042,99 @@ if (typeof window !== "undefined" && window.addEventListener) {
     gridResizeTimer = setTimeout(gridResized, 200);
   });
 }
-function ovAlbumHead(title, kind, more, count) {
+// HIST is the single-track history drill inside the recent-listening card: the
+// album grid is the surface view, this is the second level backed by the
+// offset-paged GET /history. Hide is deliberately one row at a time so the
+// listener tidies the list without ever touching the taste aggregations. Pin
+// marks the row's track in the recent_pins shortlist; the server answers
+// pinned-first, so the rendered order already carries the shortlist to the top
+// and the front end never re-sorts locally.
+const HIST = { open: false, rows: [], offset: 0, done: false, busy: false, error: "" };
+const HIST_PAGE = 20;
+async function histLoad(reset) {
+  if (HIST.busy) return;
+  if (reset) { HIST.rows = []; HIST.offset = 0; HIST.done = false; HIST.error = ""; }
+  HIST.busy = true;
+  const epoch = OV.epoch;
+  paintOvRecent();
+  try {
+    const rows = await api("GET", `/history?limit=${HIST_PAGE}&offset=${HIST.offset}`);
+    if (epoch !== OV.epoch || !HIST.open) return;
+    if (!Array.isArray(rows)) throw new Error(appT("m084"));
+    HIST.rows = HIST.rows.concat(rows);
+    HIST.done = rows.length < HIST_PAGE;
+    HIST.offset += rows.length;
+  } catch (e) {
+    if (epoch !== OV.epoch) return;
+    if (reset) HIST.error = e.message || appT("m085");
+  } finally {
+    if (epoch === OV.epoch) { HIST.busy = false; paintOvRecent(); }
+  }
+}
+function ovHistoryList() {
+  const head = secHead(icon("clock", 17) + " " + appH("ovHistoryTitle"),
+    `<button class="btn xs ghost" data-act="ov-hist-back">${icon("chevL", 12)} ${appH("ovHistBack")}</button>`);
+  const note = `<p class="ov-note">${appH("ovHistNote")}</p>`;
+  if (HIST.error) return head + empty("alert", HIST.error, `<button class="btn xs ghost" data-act="ov-hist-retry">${icon("refresh", 12)} ${appH("m072")}</button>`, true);
+  if (!HIST.rows.length) return head + note + (HIST.busy ? empty("refresh", appT("m149"), "", true) : empty("clock", appT("ovHistEmpty"), "", true));
+  const rows = HIST.rows.map(r => {
+    const name = r.title || appT("m128");
+    const meta = [artistLabel(r.artist) || appT("m117"), r.album || ""].filter(Boolean).join(" · ");
+    return `<div class="ov-hist-row"><span class="ov-hist-name truncate">${esc(name)}${r.pinned ? `<i class="ov-hist-flag">${appH("ovHistPinned")}</i>` : ""}</span>` +
+      `<span class="ov-hist-meta truncate" title="${appH("m130", { value: r.album || appT("m128") })}">${esc(meta)}</span>` +
+      `<span class="hint ov-hist-ago" title="${esc(fmtTime(r.started_at))}">${ago(r.started_at)}</span>` +
+      `<button class="btn xs ghost" data-act="ov-hist-pin" data-track="${esc(r.track_id || "")}" aria-pressed="${r.pinned ? "true" : "false"}">${appH(r.pinned ? "ovHistUnpin" : "ovHistPin")}</button>` +
+      `<button class="btn xs ghost" data-act="ov-hist-hide" data-id="${esc(r.id)}">${appH("ovHistHide")}</button></div>`;
+  }).join("");
+  const foot = HIST.busy ? `<span class="hint">${appT("m149")}</span>`
+    : HIST.done ? "" : `<button class="btn xs ghost" data-act="ov-hist-more">${appH("ovHistMore")}</button>`;
+  return head + note + `<div class="ov-hist-list">${rows}</div><div class="ov-hist-foot">${foot}</div>`;
+}
+async function histHide(id) {
+  if (!id || HIST.busy) return;
+  try {
+    await api("POST", "/history/hide", { ids: [id] });
+    HIST.rows = HIST.rows.filter(r => r.id !== id);
+    toast(appT("ovHistHidden"), "ok");
+    paintOvRecent();
+  } catch (e) {
+    toast(e.message, "err");
+  }
+}
+// histPin toggles the track behind a drill row on the recent_pins shortlist.
+// The flag flips on every row of that track at once (the pin is track-scoped,
+// not row-scoped), but the list order is left exactly as the server returned
+// it — the pinned-first re-sort arrives with the next GET /history.
+async function histPin(trackID) {
+  if (!trackID || HIST.busy) return;
+  const row = HIST.rows.find(r => r.track_id === trackID);
+  const on = !(row && row.pinned);
+  try {
+    await api("POST", "/history/pin", { track_id: trackID, on });
+    HIST.rows.forEach(r => { if (r.track_id === trackID) r.pinned = on; });
+    toast(appT(on ? "ovHistPinnedToast" : "ovHistUnpinnedToast"), "ok");
+    paintOvRecent();
+  } catch (e) {
+    toast(e.message, "err");
+  }
+}
+function ovAlbumHead(title, kind, more, count, extra = "") {
   return secHead(icon(kind === "recent" ? "clock" : "disc", 17) + " " + esc(title),
-    `${count > OVERVIEW_ALBUM_PREVIEW ? `<button class="btn xs ghost" data-act="ov-more" data-kind="${kind}" aria-expanded="${more}">${more ? appH("m121") : appH("m122")}</button>` : ""}`);
+    `${extra}${count > OVERVIEW_ALBUM_PREVIEW ? `<button class="btn xs ghost" data-act="ov-more" data-kind="${kind}" aria-expanded="${more}">${more ? appH("m121") : appH("m122")}</button>` : ""}`);
 }
 function ovAlbumCard(g, info = {}) {
   const historical = info.history === true, missing = !g;
   const album = historical ? info.album : g.album, artist = historical ? info.artist : g.artist;
   const hash = historical ? info.cover_hash : albumCoverHash(g);
-  const playable = !missing && g.tracks.some(t => t.decodable);
-  const key = g ? esc(albumKey(g)) : "";
+  // A missing group usually just means the overview never pulled /tracks (it no
+  // longer does). The album key alone opens the album page and pushes through
+  // the server-side selection, so keyed cards stay live; only a keyless card
+  // falls back to the unavailable state.
+  const key = esc(missing ? JSON.stringify([artist || "", album || ""]) : albumKey(g));
+  const openable = !missing || historical;
+  const playable = missing ? openable && OV.loaded && !OV.newAlbumsError : g.tracks.some(t => t.decodable);
   const count = appT(historical ? "listenedTracks" : "m151", { count: historical ? info.track_count : g.tracks.length });
-  const unavailable = !OV.loaded ? appT("m125") : OV.tracksError ? appT("m126") : appT("m127");
+  const unavailable = !OV.loaded ? appT("m125") : OV.newAlbumsError ? appT("m126") : appT("m127");
   const favArtist = missing ? (artist || "") : albumGroupArtist(g);
   const meta = missing ? { year: 0, genres: [] } : albumGroupMeta(g);
   const metaText = [meta.year > 0 ? String(meta.year) : "", meta.genres.slice(0, 2).join(" / ")].filter(Boolean).join(" · ");
@@ -792,49 +1143,115 @@ function ovAlbumCard(g, info = {}) {
     ? `<span class="ov-album-artist truncate">${esc(artistLabel(artist) || appT("m117"))}</span>`
     : `<button class="ov-album-artist truncate" data-act="artist-albums" data-name="${esc(favArtist || artist || "")}">${esc(artistLabel(artist) || appT("m117"))}</button>`;
   return `<article class="ov-album">
-    <button class="ov-album-open" ${missing ? 'disabled aria-disabled="true"' : `data-act="album-open" data-ak="${key}"`} ${missing ? `title="${esc(unavailable)}"` : ""} aria-label="${appH("m130", { value: album || appT("m128") })}">
+    <button class="ov-album-open" ${openable ? `data-act="album-open" data-ak="${key}"` : 'disabled aria-disabled="true"'} ${openable ? "" : `title="${esc(unavailable)}"`} aria-label="${appH("m130", { value: album || appT("m128") })}">
       <span class="al-cover">${hash ? `<img class="al-img" src="${esc(coverURL(hash, 384))}" alt="" loading="lazy">` : icon("disc", 30)}<span class="al-cnt mono">${esc(count)}</span></span>
       <span class="al-name truncate">${esc(album || appT("m128"))}</span>
     </button>
     <div class="ov-album-artist-line">${artistLine}${heart}</div>
     ${metaText ? `<div class="al-meta mono truncate">${esc(metaText)}</div>` : ""}
-    <div class="ov-album-foot"><span class="hint truncate" title="${esc(info.time ? fmtTime(info.time) : "")}">${info.time ? ago(info.time) : ""}</span><button class="btn xs ghost" data-act="album-push" data-ak="${key}" ${playable ? "" : "disabled"} title="${missing ? esc(unavailable) : appH("m129")}" aria-label="${appH("m131", { value: album || appT("m128") })}">${icon("send", 12)}</button></div>
+    <div class="ov-album-foot"><span class="hint truncate" title="${esc(info.time ? fmtTime(info.time) : "")}">${info.plays ? esc(appT("ovFreqPlays", { count: info.plays })) : info.time ? ago(info.time) : ""}</span><button class="btn xs ghost" data-act="album-push" data-ak="${key}" ${playable ? "" : "disabled"} title="${playable ? appH("m129") : esc(unavailable)}" aria-label="${appH("m131", { value: album || appT("m128") })}">${icon("send", 12)}</button></div>
   </article>`;
 }
-function ovAddedAlbums(groups) {
-  const cached = ALBUM_ADDED_CACHE.get(groups);
-  if (cached) return cached;
-  const list = groups.map(g => {
-    const times = g.tracks.map(t => ts(t.added_at)).filter(t => t > 0);
-    return { g, added: times.length ? Math.max(...times) : 0 };
-  }).sort((a, b) => b.added - a.added || albumKey(a.g).localeCompare(albumKey(b.g), "zh"));
-  ALBUM_ADDED_CACHE.set(groups, list);
-  return list;
+// ovAddedAlbumsFromServer adapts the /library/new-albums rows to the group
+// shape ovAlbumCard renders: synthetic tracks carry the cover/year/genre the
+// first card needs and the decodable flags the play button checks, so the home
+// page never needs the raw /tracks dump. The server list is already newest
+// first and capped (200 groups), which comfortably covers the 45-card ceiling.
+function ovAddedAlbumsFromServer() {
+  return (Array.isArray(OV.newAlbums) ? OV.newAlbums : []).map(a => {
+    const tracks = [];
+    for (let i = 0; i < Math.max(1, Number(a.track_count) || 1); i++) tracks.push({ decodable: i < (Number(a.decodable_count) || 0) });
+    tracks[0].cover_hash = a.cover_hash || "";
+    tracks[0].year = Number(a.year) || 0;
+    tracks[0].genre = a.genre || "";
+    return { g: { artist: a.artist || "", album: a.album || "", tracks }, added: ts(a.added_at) || 0 };
+  });
+}
+// ovResumeButton heads the recent-listening card. It lives on the card rather
+// than on a single album because what it resumes is the terminal's queue, which
+// belongs to the output, not to one record.
+function ovResumeButton() {
+  return `<button class="btn xs ghost" data-act="ov-resume" ${OV.resumeBusy ? "disabled" : ""} title="${appH("ovResumeHint")}">${icon("play", 12)} ${appH("ovResume")}</button>`;
+}
+function ovHistoryButton() {
+  return `<button class="btn xs ghost" data-act="ov-history-open" title="${appH("ovHistoryTitle")}">${icon("chevR", 12)} ${appH("ovHistoryOpen")}</button>`;
+}
+// resumeDeviceKey names the output the last play used. play_history already
+// carries device_key, so a multi-terminal home resumes on the box the listener
+// walked away from; PB.deviceKey only fills in for rows written before outputs
+// were recorded.
+function resumeDeviceKey(entry) {
+  for (const key of [entry && entry.device_key, PB.deviceKey]) {
+    if (key && availablePlaybackDevice(String(key))) return String(key);
+  }
+  const live = (Array.isArray(PB.devices) ? PB.devices : []).find(d => availablePlaybackDevice(playbackDeviceKey(d)));
+  return live ? playbackDeviceKey(live) : "";
+}
+// ovResumePlay hands the listener back to where they stopped: a non-empty server
+// queue opens the player console on its current row, an empty one falls back to
+// pushing the album of the most recent play. Both branches reuse the existing
+// entry points, so the activation / offline gate stays a single copy path.
+async function ovResumePlay() {
+  if (OV.resumeBusy) return;
+  OV.resumeBusy = true;
+  paintOvRecent();
+  try {
+    if (!PB.loaded) await refreshPlayerBar();
+    const rows = await api("GET", "/history?limit=1").catch(() => null);
+    const entry = Array.isArray(rows) && rows.length ? rows[0] : null;
+    const target = requirePlaybackDevice(resumeDeviceKey(entry));
+    if (!target) { guidePlaybackDevice("play"); return; }
+    const key = target.key;
+    const q = await api("GET", `/nodes/${enc(target.id)}/queue?device_key=${enc(key)}`).catch(() => null);
+    if (q && Array.isArray(q.tracks) && q.tracks.length) {
+      // The server owns the queue: handing the snapshot to the player is the whole
+      // job, because paintPlayerLive centres the virtual list on q.position.
+      S.nodeQueue[key] = q;
+      await openPlayer(key);
+      return;
+    }
+    if (!entry || (!entry.album && !entry.artist)) { toast(appT("ovResumeNothing"), "warn"); return; }
+    await albumPush(JSON.stringify([entry.artist || "", entry.album || ""]));
+  } catch (e) {
+    toast(e.message, "err");
+  } finally {
+    OV.resumeBusy = false;
+    if (S.view === "overview") paintOvRecent();
+  }
 }
 // paintOvRecent renders one merged card with two views: recently listened
 // (tracks and albums interleaved by last play) and newly added albums.
 function paintOvRecent() {
   const el = $("#ov-recent"); if (!el) return;
-  const tab = OV.recentTab === "added" ? "added" : "recent";
+  const tab = OV.recentTab === "added" ? "added" : OV.recentTab === "top" ? "top" : "recent";
   if (typeof ensureAlbumFavorites === "function") ensureAlbumFavorites();
-  const groups = new Map(OV.loaded && !OV.tracksError ? albumGroups().map(g => [albumKey(g), g]) : []);
+  const groups = new Map(albumGroups().map(g => [albumKey(g), g]));
   const albums = OV.data && Array.isArray(OV.data.recent_albums) ? OV.data.recent_albums.filter(g => hit(g.artist, g.album)) : [];
   const items = albums.map(a => ({ time: a.last_played_at || 0, a })).sort((x, y) => y.time - x.time);
-  const addedAll = ovAddedAlbums(albumGroups());
-  const addedUnknown = addedAll.filter(a => !a.added).length;
+  const addedAll = ovAddedAlbumsFromServer();
+  const addedUnknown = OV.newAlbumsUnknown;
   const addedList = addedAll.filter(a => a.added && hit(a.g.artist, a.g.album));
-  const chips = `<div class="ov-recent-tabs" role="tablist">${[["recent", appT("recentListened"), items.length], ["added", appT("m137"), addedList.length]].map(([id, label, count]) => `<button class="chip ${tab === id ? "active" : ""}" role="tab" aria-selected="${tab === id}" data-act="ov-recent-tab" data-tab="${id}">${esc(label)}<span class="cnt">${esc(I18n.number(count))}</span></button>`).join("")}</div>`;
+  const tops = OV.data && Array.isArray(OV.data.top_albums) ? OV.data.top_albums.filter(g => hit(g.artist, g.album)) : [];
+  const chips = `<div class="ov-recent-tabs" role="tablist">${[["recent", appT("chipNow"), items.length], ["top", appT("chipFrequent"), tops.length], ["added", appT("m137"), addedList.length]].map(([id, label, count]) => `<button class="chip ${tab === id ? "active" : ""}" role="tab" aria-selected="${tab === id}" data-act="ov-recent-tab" data-tab="${id}">${esc(label)}<span class="cnt">${esc(I18n.number(count))}</span></button>`).join("")}</div>`;
+  if (HIST.open) { el.innerHTML = ovHistoryList(); return; }
   if (tab === "added") {
     const head = ovAlbumHead(appT("m137"), "added", OV.addedMore, addedList.length);
-    if (!OV.loaded || OV.tracksError) { el.innerHTML = head + chips + empty(OV.tracksError ? "alert" : "disc", OV.tracksError ? appT("m138") : appT("m139"), OV.tracksError ? ovRetry("ov-library-retry") : "", true); return; }
+    if (!OV.loaded || OV.newAlbumsError) { el.innerHTML = head + chips + empty(OV.newAlbumsError ? "alert" : "disc", OV.newAlbumsError ? appT("m138") : appT("m139"), OV.newAlbumsError ? ovRetry("ov-library-retry") : "", true); return; }
     const note = addedUnknown ? `<p class="ov-note">${appH("m140", { count: addedUnknown })}</p>` : "";
     if (!addedList.length) { el.innerHTML = head + chips + note + empty("disc", S.search ? appT("m142") : addedUnknown ? appT("m143") : appT("m144"), `<button class="btn xs ghost" data-act="ov-goto" data-tab="albums">${appH("m145")}</button>`, true); return; }
     ovAlbumGrid(el, head, chips, note, addedList, a => ovAlbumCard(a.g, { time: a.added }), OV.addedMore, NEW_ALBUM_LIMIT);
     return;
   }
-  const head = ovAlbumHead(appT("recentListened"), "recent", OV.recentMore, items.length);
+  if (tab === "top") {
+    const head = ovAlbumHead(appT("chipFrequent"), "recent", OV.recentMore, tops.length, ovResumeButton() + ovHistoryButton());
+    if (!OV.data) { el.innerHTML = head + chips + ovStatEmpty(); return; }
+    if (!tops.length) { el.innerHTML = head + chips + empty("disc", S.search ? appT("m135") : appT("m136"), "", true); return; }
+    ovAlbumGrid(el, head, chips, "", tops, a => ovAlbumCard(groups.get(albumKey(a)), Object.assign({}, a, { history: true, time: a.last_played_at, plays: a.plays })), OV.recentMore, RECENT_ALBUM_LIMIT);
+    return;
+  }
+  const head = ovAlbumHead(appT("recentListened"), "recent", OV.recentMore, items.length, ovResumeButton() + ovHistoryButton());
   if (!OV.data) { el.innerHTML = head + chips + ovStatEmpty(); return; }
-  const note = OV.tracksError ? `<p class="ov-note">${appH("m133")} ${ovRetry("ov-library-retry")}</p>` : "";
+  const note = OV.newAlbumsError ? `<p class="ov-note">${appH("m133")} ${ovRetry("ov-library-retry")}</p>` : "";
   if (!items.length) { el.innerHTML = head + chips + note + empty("disc", S.search ? appT("m135") : appT("m136"), "", true); return; }
   ovAlbumGrid(el, head, chips, note, items, it => ovAlbumCard(groups.get(albumKey(it.a)), Object.assign({}, it.a, { history: true, time: it.a.last_played_at })), OV.recentMore, RECENT_ALBUM_LIMIT);
 }
@@ -872,11 +1289,17 @@ const PB = {
   deviceKey: "", nodeId: "", device: null, chosen: false,
   nodes: [], devices: [], registry: [], loaded: false, nodesError: false, devicesError: false, nodesAt: 0, inventoryRevision: 0,
   seq: 0, busy: null, fresh: false, trackID: "", track: null, dragging: false, volDrag: false,
-  seekContext: null, seekPending: 0, volPending: 0, mutePrev: {}, pendingTransport: null
+  seekContext: null, seekPending: 0, volPending: 0, mutePrev: {}, pendingTransport: null,
+  // Last play_error toasted per device: the console toasts a new failure once,
+  // and the bar keeps the hint until the server clears it at the next install.
+  playErrShown: {}
 };
 const DEVICE_EVENTS = { source: null, last: "", timer: 0, busy: false, pending: false };
 function invalidateDeviceInventory() {
   PB.inventoryRevision++; PB.nodesAt = 0;
+  // Track windows are library snapshots: mounts, scans and node churn all
+  // surface here, so the paged rows and metadata index reset with them.
+  invalidateTrackWindows();
   DEVICE_EVENTS.pending = true;
   if (DEVICE_EVENTS.timer || DEVICE_EVENTS.busy) return;
   DEVICE_EVENTS.timer = setTimeout(() => { DEVICE_EVENTS.timer = 0; refreshDeviceInventory(); }, 120);
@@ -902,6 +1325,8 @@ function startDeviceEvents(restart = false) {
   if (DEVICE_EVENTS.source) return;
   const source = new EventSource("/api/v1/devices/events");
   DEVICE_EVENTS.source = source;
+  source.addEventListener("open", () => { if (DEVICE_EVENTS.source === source) connOK(); });
+  source.addEventListener("error", () => { if (DEVICE_EVENTS.source === source) connFail(); });
   source.addEventListener("devices", event => {
     if (DEVICE_EVENTS.source !== source || !event.lastEventId || event.lastEventId === DEVICE_EVENTS.last) return;
     DEVICE_EVENTS.last = event.lastEventId;
@@ -1027,7 +1452,7 @@ function playerBarShell() {
     </div>
     <div class="pb-transport-block">
       <div class="player-bar-transport"><button class="btn ghost" id="pb-prev" data-act="queue-prev" aria-label="${appH("m158")}" title="${appH("m158")}" disabled>${icon("chevL", 17)}</button><button class="btn primary pc-play" id="pb-pause" data-act="play-pause" aria-label="${appH("m159")}" title="${appH("m159")}" disabled>${icon("play", 18)}</button><button class="btn ghost" id="pb-next" data-act="queue-next" aria-label="${appH("m160")}" title="${appH("m160")}" disabled>${icon("chevR", 17)}</button></div>
-      <div class="player-bar-seek"><span id="pb-elapsed" class="mono">0:00</span><input id="pb-seek" type="range" min="0" max="0" step="500" value="0" data-change="pb-seek" aria-label="${appH("m162")}" disabled><span id="pb-total" class="mono">0:00</span></div>
+      <div class="player-bar-seek"><span id="pb-elapsed" class="mono">00:00</span><input id="pb-seek" type="range" min="0" max="0" step="500" value="0" data-change="pb-seek" aria-label="${appH("m162")}" disabled><span id="pb-total" class="mono">00:00</span></div>
     </div>
     <div class="pb-aux">
       ${devicePopoverHtml()}
@@ -1084,9 +1509,14 @@ function refreshPlayerBar() {
   const work = (async () => {
     if (!PB.loaded || !PB.nodesAt) {
       const revision = PB.inventoryRevision;
+      // The bar's inventory read belongs to one device-event generation, and a newer refresh may
+      // start while an older read is still on the wire. It therefore opens a fresh read instead of
+      // joining an older generation's — but the read it opens is the shared slot, so the rest of
+      // the console coalesces onto it.
+      invalidateNodesRead();
       const [devices, nodes] = await Promise.all([
         api("GET", "/playback/devices").catch(() => null),
-        api("GET", "/nodes").catch(() => null)
+        readNodes().catch(() => null)
       ]);
       if (seq !== PB.seq) return;
       PB.loaded = true; PB.devicesError = !Array.isArray(devices); PB.nodesError = !Array.isArray(nodes); PB.nodesAt = revision === PB.inventoryRevision ? Date.now() || 1 : 0;
@@ -1118,13 +1548,22 @@ function refreshPlayerBar() {
       PB.fresh = !!p;
       const previous = S.play[key];
       S.play[key] = p || (previous ? { ...previous, connected: false, playing: false } : { node_id: id, device_key: key, connected: false, playing: false });
+      // The play request is answered once the session is installed, so a
+      // handshake that fails afterwards (the terminal refuses SETUP, the sound
+      // card vanished) reaches us only through this poll. Toast each new
+      // failure once per device; a later install clears it silently.
+      const playErr = (p && p.play_error) || "";
+      if (playErr !== (PB.playErrShown[key] || "")) {
+        PB.playErrShown[key] = playErr;
+        if (playErr) toast(appT("playFailedToast", { detail: playErr }), "err");
+      }
       // While a row drag owns the order, and until the write it queued is
       // certainly reflected server-side, a poll answer would flash the old order.
       if (!QD.on && !(QD.until && Date.now() < QD.until)) S.nodeQueue[key] = q;
       const trackID = p && p.track_id || "";
       if (trackID !== PB.trackID) {
         PB.trackID = trackID; PB.track = null;
-        const cached = S.tracks.find(t => t.id === trackID);
+        const cached = trackIndex().get(trackID);
         const track = cached || (trackID && !p.cover_hash ? await api("GET", `/tracks/${enc(trackID)}`).catch(() => null) : null);
         if (seq !== PB.seq || key !== PB.deviceKey) return;
         PB.track = track;
@@ -1144,14 +1583,25 @@ function paintPlayerBar() {
   const key = PB.deviceKey, device = availablePlaybackDevice(key), p = S.play[key] || {};
   root.dataset.needDevice = device ? "0" : "1";
   const connected = playerBarConnected(), active = connected && (p.playing || p.state === "paused");
-  const t = active && p.track_id ? S.tracks.find(t => t.id === p.track_id) || (PB.trackID === p.track_id ? PB.track : null) : null;
+  const t = active && p.track_id ? trackIndex().get(p.track_id) || (PB.trackID === p.track_id ? PB.track : null) : null;
   if (typeof paintPlayerFavorite === "function") paintPlayerFavorite(active ? p.track_id || "" : "");
   const title = active ? p.title || (t && t.title) || appT("m171") : appT("m155");
   const artist = active ? p.artist || (t && t.artist) || appT("m117") : "";
   const album = active ? p.album || (t && t.album) || appT("m128") : "";
   const set = (selector, text) => { const el = $(selector); if (el && el.textContent !== text) el.textContent = text; };
   set("#pb-title", title);
-  set("#pb-sub", active ? artist + " · " + album : appT("m156"));
+  // An idle bar whose last play failed by handshake carries the reason until the
+  // next attempt installs; while playing, the normal subtitle owns the line.
+  const barErr = active ? "" : ((S.play[key] || {}).play_error || PB.playErrShown[key] || "");
+  const sub = $("#pb-sub");
+  if (barErr && sub) {
+    const brief = barErr.length > 42 ? barErr.slice(0, 42) + "…" : barErr;
+    set("#pb-sub", appT("playFailedBar", { detail: brief }));
+    if (sub.title !== barErr) sub.title = barErr;
+  } else {
+    set("#pb-sub", active ? artist + " · " + album : appT("m156"));
+    if (sub && sub.title) sub.title = "";
+  }
   root.classList.toggle("is-playing", !!(active && p.playing));
   const cover = $("#pb-cover"), hash = active ? (t && t.cover_hash) || p.cover_hash : "";
   const sig = JSON.stringify([album, artist, hash]);
@@ -1169,13 +1619,16 @@ function paintPlayerBar() {
   paintModePopover("pb", mode, connected);
   paintBarEq(key);
   const mqa = !!(active && p.mqa), dop = !!(active && p.dop), converted = !!(active && p.converted), strict = mqa || dop;
+  const fallbackTip = active && p.output_fallback ? I18n.t("features.outputFallback", { device: p.output_fallback }) : "";
   const mqaBadge = $("#pb-mqa");
   if (mqaBadge) {
-    mqaBadge.hidden = !(strict || converted);
+    mqaBadge.hidden = !(strict || converted || fallbackTip);
     if (converted) mqaBadge.innerHTML = codecMark("pcm", "DSD→PCM");
     else if (dop) mqaBadge.innerHTML = codecMark("dsd", "DSD");
     else if (mqa) mqaBadge.innerHTML = codecMark("mqa", "MQA");
-    mqaBadge.title = converted ? appT("dsdConverted") : dop ? (p.bit_perfect ? appT("dopBitPerfect") : appT("dopBadge")) : (p.bit_perfect ? appT("mqaBitPerfect") : appT("mqaBadge"));
+    else if (fallbackTip) mqaBadge.innerHTML = codecMark("pcm", I18n.t("features.outputFallbackMark"), fallbackTip);
+    const convTip = converted ? [appT("dsdConverted"), ratePairTip(p), fallbackTip].filter(Boolean).join(" · ") : "";
+    mqaBadge.title = convTip || fallbackTip || (dop ? (p.bit_perfect ? appT("dopBitPerfect") : appT("dopBadge")) : (p.bit_perfect ? appT("mqaBitPerfect") : appT("mqaBadge")));
   }
   const rate = p.rate || (t && t.rate) || 0;
   const total = active ? Math.max(0, p.duration_ms || (t && t.duration_ms) || 0) : 0;
@@ -1224,7 +1677,6 @@ function paintSysStrip() {
   const m = S.metrics;
   const running = S.jobs.filter(jobActive).length;
   let pkgs = 0; S.nodes.forEach(n => { const o = S.nodeOs[n.node_id]; if (o && Array.isArray(o.packages)) pkgs += o.packages.length; });
-  const open = S.alerts.filter(a => a.status === "open").length;
   const cpu = m ? Number(m.cpu_percent) || 0 : null;
   const mem = m ? Number(m.mem_mb) || 0 : null;
   const disks = sysDisks(m);
@@ -1236,7 +1688,6 @@ function paintSysStrip() {
       <span class="sys-item">${icon("server", 13)} ${appH("sysDisk")} <b class="mono ${disks.length && disks[0].percent >= 85 ? "txt-gold" : ""}">${disks.length ? esc(disks[0].text) : "—"}</b></span>
       <span class="sys-item">${icon("send", 13)} ${appH("m191")} <b class="mono">${esc(typeof (running) === "number" ? appN(running) : (running))}</b></span>
       <span class="sys-item">${icon("download", 13)} ${appH("m192")} <b class="mono">${esc(typeof (pkgs) === "number" ? appN(pkgs) : (pkgs))}</b></span>
-      <button class="sys-item link" data-act="bell">${icon("bell", 13)} ${appH("m193")} <b class="mono ${open ? "txt-gold" : ""}">${esc(typeof (open) === "number" ? appN(open) : (open))}</b></button>
     </div>` +
     (S.sysOpen ? `<div class="divider"></div>` + sysDetail() : "");
 }
@@ -1287,7 +1738,20 @@ function sysDetail() {
 
 /* ---- album aggregation (shared by overview & library) ---- */
 const ALBUM_GROUPS_CACHE = new WeakMap();
-const ALBUM_ADDED_CACHE = new WeakMap();
+// The current-track metadata lookups (player bar, live panel) run on every
+// one-second playback tick, so they hit a Map index of the loaded library
+// rows instead of scanning the array linearly. The WeakMap is keyed by the
+// S.tracks identity, exactly like ALBUM_GROUPS_CACHE: replacing the array
+// drops both caches at once.
+const TRACK_INDEX_CACHE = new WeakMap();
+function trackIndex() {
+  const cached = TRACK_INDEX_CACHE.get(S.tracks);
+  if (cached) return cached;
+  const map = new Map();
+  for (const t of S.tracks) if (t && t.id) map.set(t.id, t);
+  TRACK_INDEX_CACHE.set(S.tracks, map);
+  return map;
+}
 const NEW_ALBUM_LIMIT = 45;
 // The listening summary hands back 50 albums, so both expanded rows share that ceiling.
 const RECENT_ALBUM_LIMIT = 45;
@@ -1309,7 +1773,6 @@ function albumGroups() {
   ALBUM_GROUPS_CACHE.set(S.tracks, out);
   return out;
 }
-function filteredAlbums() { return albumGroups().filter(g => hit(g.artist, g.album)); }
 function albumKey(g) { return JSON.stringify([g.artist || "", g.album || ""]); }
 function albumByKey(key) { return albumGroups().find(g => albumKey(g) === key); }
 function genreNames(raw) {
@@ -1327,14 +1790,6 @@ function albumGroupMeta(g) {
 }
 function albumGroupArtist(g) {
   return g.artist || trackGroupArtist(g.tracks[0]) || "";
-}
-function albumCard(g, i, sm) {
-  return `<div class="album-card ${sm ? "sm" : ""}" data-act="album-open" data-ak="${esc(albumKey(g))}" role="button" tabindex="0">
-    <div class="al-cover">${albumCoverHash(g) ? `<img class="al-img" src="${esc(coverURL(albumCoverHash(g), 384))}" alt="" loading="lazy">` : icon("disc", sm ? 22 : 30)}<span class="al-cnt mono">${appH("m151", { count: appN(g.tracks.length) })}</span></div>
-    <div class="al-name truncate">${esc(g.album || appT("m128"))}</div>
-    <div class="al-artist truncate">${esc(artistLabel(g.artist) || appT("m117"))}</div>
-    ${sm ? "" : `<div class="al-meta mono">${fmtDur(g.ms)}</div>`}
-  </div>`;
 }
 
 /* ================= NODES ================= */
@@ -1361,6 +1816,9 @@ async function deleteNodes(ids) {
   }
   if (failed.length) toast(appT("m206") + failed.join("；"), "err");
   if (deleted.length) {
+    // F3: a deletion changes the fleet, so drop any in-flight /nodes read — the follow-up
+    // refresh must not join a pre-delete GET that is still on the wire.
+    invalidateNodesRead();
     toast(appT("m207", { count: appN(deleted.length) }), "ok", {
       undo: async () => {
         let ok = 0; for (const node of deleted) { try { await api("POST", "/nodes/restore", { node }); ok++; } catch (e) { /* best-effort */ } }
@@ -1374,7 +1832,7 @@ async function deleteNodes(ids) {
 /* ================= ADD-NODE WIZARD ================= */
 const WZ = { step: 1, alias: "", group: "", arch: "amd64", ttl: 1800, note: "", token: "", expiresAt: 0, nodeId: "", node: null,
   method: "manual", sshForm: { host: "", port: "22", user: "", auth: "password" }, sshInfo: null, sshCred: null, jobId: "", job: null, serverURL: "", serverAuto: false, adv: false };
-const ANDROID_APK = "https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v0.95/Zephyr-HiFi-Kit-terminal-0.95.apk";
+const ANDROID_APK = "https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.11/Zephyr-HiFi-Kit-terminal-1.11.apk";
 // The console origin is usually loopback, which a terminal cannot reach, so the
 // server-derived address wins once known and the operator can still override it.
 function serverBase() { return (WZ.serverURL || SERVER_BASE || location.origin).replace(/\/+$/, ""); }
@@ -1517,6 +1975,14 @@ function wzStep2() {
     <div class="waiting"><span class="w-pulse"></span><div class="u-flex1x"><div class="w-txt">${appH("m239")}</div><div class="w-sub">${appH("m240")}</div></div><span class="spin"></span></div>`;
 }
 const SSH_STAGE_LABEL = { connect: "m920", download: "m921", install: "m922", verify: "m923" };
+// The install job finishes before the registration token is redeemed, so the node id may
+// still be unknown here. Either way the entry is the flow the wizard already has: the
+// authorize action for a known terminal, otherwise the terminal list that offers it.
+function wzAuthEntry() {
+  return WZ.nodeId
+    ? `<button class="btn sm" data-act="wz-auth" data-id="${esc(WZ.nodeId)}">${appH("m242")}</button>`
+    : `<button class="btn sm" data-act="nav" data-view="nodes">${appH("m1030")}</button>`;
+}
 function sshProgressHtml() {
   const names = ["connect", "download", "install", "verify"];
   const job = WZ.job;
@@ -1526,7 +1992,13 @@ function sshProgressHtml() {
     const color = s.state === "done" ? "var(--green)" : s.state === "failed" ? "var(--red)" : s.state === "running" ? "var(--gold)" : "var(--muted)";
     return `<div class="ssh-step" style="color:${color}"><span class="ssh-step-mark">${mark}</span><span class="ssh-step-label">${esc(appT(SSH_STAGE_LABEL[s.name] || s.name))}</span>${s.detail ? `<span class="mono ssh-step-detail">${esc(s.detail)}</span>` : ""}</div>`;
   }).join("") + `</div>`;
-  if (job && job.state === "done") h += `<div class="banner ok">${icon("check", 15)}<span>${appH("m927")}</span></div>`;
+  if (job && job.state === "done") {
+    h += `<div class="banner ok">${icon("check", 15)}<span>${appH("m927")}</span></div>`;
+    // A finished install only proves the agent is on the machine. Until the operator
+    // approves it, the terminal holds no seat, so it is excluded from update convergence
+    // and from playback — say so here rather than let the fleet table look stuck.
+    if (job.awaiting_authorization) h += `<div class="banner warn">${icon("shield", 15)}<div class="u-flex1x"><span>${appH("m1029")}</span>${wzAuthEntry()}</div></div>`;
+  }
   if (job && job.state === "failed") {
     h += `<div class="banner warn">${icon("alert", 15)}<div class="u-flex1x"><b>${appH("m924")}</b><div class="mono ssh-step-error">${esc(job.error || "")}</div></div></div>
       <button class="btn sm block mt8" data-act="wz-ssh-retry">${icon("refresh", 14)} ${appH("m925")}</button>`;
@@ -1753,23 +2225,46 @@ async function queueRemove(deviceKey, idx) {
   const target = requirePlaybackDevice(deviceKey); if (!target) return;
   const ids = (q.tracks || []).map(t => t.track_id);
   if (idx < 0 || idx >= ids.length) return;
-  ids.splice(idx, 1);
-  let pos = q.position || 0;
-  if (idx < pos) pos--;
-  if (pos >= ids.length) pos = ids.length - 1;
-  if (pos < 0) pos = 0;
-  try { S.nodeQueue[deviceKey] = await api("PUT", `/nodes/${enc(target.id)}/queue`, { track_ids: ids, position: pos, device_key: deviceKey }); toast(appT("m266"), "ok"); }
+  // Single-row verb: the server re-clamps the cursor, folds shuffle rows and
+  // steps the current track itself, so the panel no longer rewrites the table.
+  try {
+    const r = await api("POST", `/nodes/${enc(target.id)}/queue/remove`, { index: idx, device_key: deviceKey });
+    if (r && r.queue) S.nodeQueue[deviceKey] = r.queue;
+    toast(appT("m266"), "ok");
+  }
   catch (e) { toast(e.message, "err"); }
   if (deviceKey === PB.deviceKey) paintPlayerBar();
   if (deviceKey === PLY.deviceKey) paintPlayerLive();
   await syncPlayUI();
 }
 async function queueClear(deviceKey) {
+  closeSleepPopovers();
   const target = requirePlaybackDevice(deviceKey); if (!target) return;
   try {
     S.nodeQueue[deviceKey] = await api("PUT", `/nodes/${enc(target.id)}/queue`, { track_ids: [], position: 0, device_key: deviceKey });
     await api("POST", `/nodes/${enc(target.id)}/stop?device_key=${enc(deviceKey)}`);
     toast(appT("m267"), "ok");
+  } catch (e) { toast(e.message, "err"); }
+  if (deviceKey === PB.deviceKey) paintPlayerBar();
+  if (deviceKey === PLY.deviceKey) paintPlayerLive();
+  await syncPlayUI();
+}
+// The lighter verb of the same menu: rows up to and including the cursor are
+// already played or currently playing, so they stay exactly where they are and
+// only the unplayed suffix is dropped. Whole-table overwrite with the cursor
+// unchanged keeps the queue invariant, and the device simply stops when the
+// current track ends, so no stop request belongs here.
+async function queueClearPending(deviceKey) {
+  closeSleepPopovers();
+  const q = S.nodeQueue[deviceKey];
+  const ids = ((q && q.tracks) || []).map(t => t.track_id);
+  if (!ids.length) { toast(appT("m878"), "warn"); return; }
+  const pos = queuePosition(q);
+  if (pos >= ids.length - 1) { toast(appT("plyClearPendingEmpty"), "warn"); return; }
+  const target = requirePlaybackDevice(deviceKey); if (!target) return;
+  try {
+    S.nodeQueue[deviceKey] = await api("PUT", `/nodes/${enc(target.id)}/queue`, { track_ids: ids.slice(0, pos + 1), position: pos, device_key: deviceKey });
+    toast(appT("plyClearPendingDone"), "ok");
   } catch (e) { toast(e.message, "err"); }
   if (deviceKey === PB.deviceKey) paintPlayerBar();
   if (deviceKey === PLY.deviceKey) paintPlayerLive();
@@ -1784,6 +2279,12 @@ async function openOsDrawer(id) {
   openDrawer(appH("m268"), esc(id), empty("refresh", appT("m269"), "", true), "", { ctx: { kind: "os", id }, back: { act: "node-open", id } });
   try { OSC.state = await api("GET", `/nodes/${enc(id)}/osupdates`); }
   catch (e) { OSC.err = e.message; }
+  // The copyable upgrade command rides on the system read, which the host drawer may
+  // already have loaded. Without it the footer states the limit instead of guessing.
+  if (isHostNode(id) && !S.nodeSystem[id]) {
+    try { S.nodeSystem[id] = await api("GET", `/nodes/${enc(id)}/system`); }
+    catch (e) { /* 无管理员权限时只少一个复制入口 */ }
+  }
   if (drawerCtx && drawerCtx.kind === "os" && drawerCtx.id === id) repaintOs();
 }
 function osGuard() { return drawerCtx && drawerCtx.kind === "os" && drawerCtx.id === OSC.id; }
@@ -1805,8 +2306,13 @@ function osBody() {
   if (!pkgs.length) h += empty("check", st.last_check ? appT("m279") : appT("m280"), "", true);
   else {
     const allSel = pkgs.every(p => OSC.sel.has(p.name));
-    h += `<div class="tbl-wrap"><table class="tbl min0"><thead><tr><th class="th-check"><label class="check"><input type="checkbox" data-change="os-pkg-all" ${allSel ? "checked" : ""} ${OSC.busy ? "disabled" : ""}><span class="box"></span></label></th><th>${appH("m281")}</th><th>${appH("m282")}</th><th>${appH("m283")}</th></tr></thead><tbody>` +
-      pkgs.map(p => `<tr><td><label class="check"><input type="checkbox" data-change="os-pkg" data-name="${esc(p.name)}" ${OSC.sel.has(p.name) ? "checked" : ""} ${OSC.busy ? "disabled" : ""}><span class="box"></span></label></td><td class="cell-mono">${esc(p.name)}</td><td class="cell-mono sub">${esc(p.current || "—")}</td><td class="cell-mono txt-ok">${esc(p.candidate || "—")}</td></tr>`).join("") +
+    // The host has no upgrade verb to select packages for, so its list carries no
+    // checkboxes: a control with nothing to feed is worse than a shorter table.
+    const host = isHostNode(OSC.id);
+    const headCheck = host ? "" : `<th class="th-check"><label class="check"><input type="checkbox" data-change="os-pkg-all" ${allSel ? "checked" : ""} ${OSC.busy ? "disabled" : ""}><span class="box"></span></label></th>`;
+    const rowCheck = p => host ? "" : `<td><label class="check"><input type="checkbox" data-change="os-pkg" data-name="${esc(p.name)}" ${OSC.sel.has(p.name) ? "checked" : ""} ${OSC.busy ? "disabled" : ""}><span class="box"></span></label></td>`;
+    h += `<div class="tbl-wrap"><table class="tbl min0"><thead><tr>${headCheck}<th>${appH("m281")}</th><th>${appH("m282")}</th><th>${appH("m283")}</th></tr></thead><tbody>` +
+      pkgs.map(p => `<tr>${rowCheck(p)}<td class="cell-mono">${esc(p.name)}</td><td class="cell-mono sub">${esc(p.current || "—")}</td><td class="cell-mono txt-ok">${esc(p.candidate || "—")}</td></tr>`).join("") +
       `</tbody></table></div>`;
   }
   h += `</div>`;
@@ -1814,9 +2320,18 @@ function osBody() {
 }
 function osFoot() {
   const n = OSC.sel.size;
-  return `<button class="btn ghost" data-act="os-check" ${OSC.busy ? "disabled" : ""}>${icon("refresh", 15)} ${appH("m256")}</button><div class="spacer"></div>` +
-    `<button class="btn primary" data-act="os-upgrade" ${OSC.busy || !n ? "disabled" : ""}>${icon("arrowUp", 15)} ${appH("m284", { count: n })}</button>`;
+  const check = `<button class="btn ghost" data-act="os-check" ${OSC.busy ? "disabled" : ""}>${icon("refresh", 15)} ${appH("m256")}</button><div class="spacer"></div>`;
+  // On the server's own machine the upgrade is the operator's: the footer hands over the
+  // command instead of a verb the server will refuse.
+  if (isHostNode(OSC.id)) {
+    const cmd = ((S.nodeSystem[OSC.id] || {}).packages || {}).upgrade_command || "";
+    return cmd
+      ? check + `<button class="btn primary" data-act="tc-copy-apt" data-id="${esc(OSC.id)}">${icon("copy", 15)} ${appH("osHostCopyCmd")}</button>`
+      : check + `<div class="hint">${appH("osHostNoUpgrade")}</div>`;
+  }
+  return check + `<button class="btn primary" data-act="os-upgrade" ${OSC.busy || !n ? "disabled" : ""}>${icon("arrowUp", 15)} ${appH("m284", { count: n })}</button>`;
 }
+function isHostNode(id) { return (Array.isArray(S.nodes) ? S.nodes : []).some(n => n.node_id === id && n.local); }
 async function runOsCommand(type) {
   if (OSC.busy) return;
   const packages = type === "os-upgrade" ? Array.from(OSC.sel) : [];
@@ -1854,6 +2369,9 @@ async function osPollCmd() {
       OSC.log = log;
       if (st === "ok" && OSC.cmdType === "os-upgrade") OSC.sel.clear();
       try { OSC.state = await api("GET", `/nodes/${enc(OSC.id)}/osupdates`); OSC.err = ""; } catch (e) { /* 保留旧状态 */ }
+      // A finished host check changes the copyable command's context too, so the block
+      // beside it refreshes rather than staying on the pre-check answer.
+      if (isHostNode(OSC.id)) { try { S.nodeSystem[OSC.id] = await api("GET", `/nodes/${enc(OSC.id)}/system`); } catch (e) { /* 保留旧值 */ } }
       repaintOs();
       toast(appT("commandResult", { command: CMD_ZH[OSC.cmdType] || appT("m274"), result: appT(st === "ok" ? "m033" : "m034") }), st === "ok" ? "ok" : "err");
       refreshCurrent();
@@ -1950,9 +2468,9 @@ async function openConfig(id) {
   CFG.node = n; CFG.offline = clamp(Number(n.offline_after) || 45, 15, 86400);
   const [boms, lic, apps, nodes] = await Promise.all([
     api("GET", "/boms?status=published").catch(() => []),
-    api("GET", "/license").catch(() => null),
+    readLicense().catch(() => null),
     api("GET", `/nodes/${enc(id)}/apps`).catch(() => []),
-    api("GET", "/nodes").catch(() => [])
+    readNodes().catch(() => [])
   ]);
   CFG.boms = Array.isArray(boms) ? boms : [];
   CFG.license = lic;
@@ -2662,7 +3180,7 @@ async function submitBomImport() {
     closeModal(); await refreshCatalog();
   } catch (e) { fail(e.message); toast(e.message, "err"); }
 }
-function bomExport(ds) { download(`/boms/${enc(ds.id)}/versions/${enc(ds.ver)}/export`); toast(appT("m494"), "info"); }
+async function bomExport(ds) { await download(`/boms/${enc(ds.id)}/versions/${enc(ds.ver)}/export`, `${ds.id}@${ds.ver}.json`); }
 async function bomRollback(ds) {
   const ok = await confirmDlg({ title: appT("m495"), message: appT("m496", { id: ds.id, version: ds.ver }), okText: appT("m497"), danger: false });
   if (!ok) return;
@@ -2911,13 +3429,6 @@ async function aptSrcDel(id) {
   } catch (e) { toast(e.message, "err"); }
 }
 const jobNodes = j => (Array.isArray(j.node_ids) && j.node_ids.length) ? j.node_ids : (j.node_id ? [j.node_id] : []);
-function jobProgress(j) {
-  if (jobState(j) === "done") return 100;
-  const ph = j.phases || [];
-  if (!ph.length) return 0;
-  const done = ph.filter(p => p.state === "ok" || p.state === "skipped").length;
-  return clamp(Math.round(done / ph.length * 100), 0, 100);
-}
 function currentPhase(j) {
   const ph = j.phases || [];
   return ph.find(p => p.state === "running") || ph.slice().reverse().find(p => p.state !== "pending") || ph[0] || { name: jobState(j), state: "" };
@@ -3010,7 +3521,17 @@ const UPD_STATE_ZH = {
 };
 const FLEET_STATE_ZH = {
   get converged() { return [appT("m616"), "ok"]; }, get pending() { return [appT("m617"), "info"]; }, get upgrading() { return [appT("m613"), "info"]; },
-  get waiting_idle() { return [appT("m014"), "warn"]; }, get suspended() { return [appT("m026"), "err"]; }, get unsupported() { return [appT("m618"), "muted"]; }, get offline() { return [appT("m004"), "muted"]; }
+  get waiting_idle() { return [appT("m014"), "warn"]; }, get suspended() { return [appT("m026"), "err"]; }, get unsupported() { return [appT("m618"), "muted"]; }, get offline() { return [appT("m004"), "muted"]; },
+  // Android terminals are never pushed: the operator publishes an APK and the user
+  // confirms it in-app, so convergence reports an await rather than an upgrade step.
+  get await_confirm() { return [appT("m1027"), "gold"]; }
+};
+// The five agent-upgrade steps carried on NodeUpdateState.stage. Only shown while a
+// command is in flight, so a converged row stays a single badge.
+const FLEET_STAGE_ZH = {
+  get download() { return [appT("m1023"), "info"]; }, get verify() { return [appT("m1024"), "info"]; },
+  get dpkg() { return [appT("m1025"), "info"]; }, get install() { return [appT("m1025"), "info"]; },
+  get restart() { return [appT("m1026"), "warn"]; }
 };
 function updStateBadge(st) {
   const s = st && st.state;
@@ -3019,6 +3540,13 @@ function updStateBadge(st) {
   return badge(x[0], x[1]);
 }
 function fleetStateBadge(s) { const x = FLEET_STATE_ZH[s] || [s || appT("m617"), "muted"]; return badge(x[0], x[1]); }
+function fleetStageBadge(s) { const x = FLEET_STAGE_ZH[s]; return x ? badge(x[0], x[1]) : ""; }
+// The Android row has no push to show progress on, so it names the published package the
+// user still has to confirm on the device instead of the server-side detail string.
+function fleetAwaitLine(r) {
+  return r.state === "await_confirm" && r.available_version
+    ? `<div class="sub">${esc(appT("m1028", { version: r.available_version }))}</div>` : "";
+}
 async function refreshUpdate() {
   const root = $("#upd-body"), scope = root && root.dataset.updateScope;
   if (!root || !["server", "fleet"].includes(scope) || S.upd.busy) return;
@@ -3039,6 +3567,7 @@ async function refreshUpdate() {
       }
       S.upd.disabled = false;
       S.upd.server = status.server;
+      S.upd.manifest = status.manifest || null;
       if (scope === "server") root.style.display = "";
       if (scope === "server") {
         if (!$("#upd-server", root) || $("#upd-policy, #upd-fleet", root)) root.innerHTML = `<div id="upd-server"></div>`;
@@ -3068,7 +3597,7 @@ function paintUpdateServer() {
   const st = S.upd.server;
   if (!st) { el.innerHTML = `<div class="upd-pane-t">${icon("server", 15)} ${appH("m623")}</div>` + empty("refresh", appT("m269"), "", true); return; }
   const busy = st.state === "checking" || st.state === "applying" || st.state === "restarting";
-  const canApply = st.available && !busy;
+  const canApply = st.available && !busy && !st.manual_from;
   let h = `<div class="upd-pane-t">${icon("server", 15)} ${appH("m623")} ${updStateBadge(st)}</div>`;
   h += `<div class="ver-flow">
     <div class="vf-box"><div class="vf-lbl">${appH("m624")}</div><div class="vf-ver">v${esc(st.current || "—")}</div></div>
@@ -3081,17 +3610,40 @@ function paintUpdateServer() {
   else if (st.state === "offline") h += `<div class="banner warn">${icon("wifi", 15)}<span>${esc(I18n.detail(st.detail, "app.m629"))}</span></div>`;
   else if (st.available) h += `<div class="banner ok">${icon("arrowUp", 15)}<span>${appH("m632", { version: st.latest })}${st.auto_apply ? appH("m630") : appH("m631")}</span></div>`;
   else if (st.detail) h += `<div class="hint mb12">${esc(st.detail)}</div>`;
+  const mf = S.upd.manifest;
+  // A rejected manifest is the one state an operator must notice: the instance keeps
+  // running its current version on purpose, and only a person can fix the source.
+  if (mf && mf.trust === "invalid" && mf.error) h += `<div class="banner err">${icon("shield", 15)}<span>${appH("m1042")} ${esc(mf.error)}</span></div>`;
+  else if (mf && mf.trust === "fallback" && mf.error) h += `<div class="banner warn">${icon("wifi", 15)}<span>${appH("m1041")} ${esc(mf.error)}</span></div>`;
+  if (st.manual_from) h += `<div class="banner warn">${icon("alert", 15)}<span>${appH("m1043", { version: st.manual_from })}</span></div>`;
   h += `<div class="kv mb12">` +
-    kvRow(appT("m633"), `<span class="mono upd-feed" title="${esc(st.feed_url || "")}">${esc(st.feed_url || appT("m634"))}</span>`) +
+    kvRow(appT("m633"), `<span class="mono upd-feed" title="${esc((mf && mf.url) || st.feed_url || "")}">${esc((mf && mf.url) || st.feed_url || appT("m634"))}</span>`) +
+    kvRow(appT("m1031"), `<span class="mono">${esc((mf && mf.channel) || st.channel || "stable")}</span>`) +
+    kvRow(appT("m1032"), updTrustBadge(mf)) +
+    (mf && mf.sequence ? kvRow(appT("m1038"), `<span class="mono">${esc(appN(mf.sequence))}</span>`) : "") +
+    (mf && mf.verified_at ? kvRow(appT("m1044"), fmtTime(mf.verified_at) + ` <span class="txt-faint">${ago(mf.verified_at)}</span>`) : "") +
+    (mf && mf.expires_at ? kvRow(appT("m1039"), fmtTime(mf.expires_at)) : "") +
+    (mf && Array.isArray(mf.key_ids) && mf.key_ids.length ? kvRow(appT("m1040"), `<span class="mono txt-faint">${esc(mf.key_ids.join("、"))}</span>`) : "") +
     kvRow(appT("m635"), st.checked_at ? ago(st.checked_at) : appH("m272")) +
     (st.staged_at ? kvRow(appT("m636"), fmtTime(st.staged_at)) : "") +
     `</div>`;
   h += `<label class="switch mb12"><input type="checkbox" id="upd-auto" data-change="upd-auto" ${st.auto_apply ? "checked" : ""} ${busy ? "disabled" : ""}><span class="track"></span><span class="sw-lbl">${appH("m637")}</span></label>`;
   h += `<div class="btn-row">
     <button class="btn cyan sm" data-act="upd-check" ${busy ? "disabled" : ""}>${icon("refresh", 14)} ${appH("m640")}</button>
-    <button class="btn primary sm" data-act="upd-apply" ${canApply ? "" : "disabled"}>${icon("arrowUp", 14)} ${st.available ? appH("m638") + esc(st.latest) : appH("m639")}</button>
+    <button class="btn primary sm" data-act="upd-apply" ${canApply ? "" : "disabled"}>${icon("arrowUp", 14)} ${st.available && !st.manual_from ? appH("m638") + esc(st.latest) : appH("m1045")}</button>
   </div>`;
   el.innerHTML = h;
+}
+// updTrustBadge names the chain an answer came from, because "an update is
+// available" means something different when a signature, a cached document or the
+// legacy unsigned feed produced it.
+function updTrustBadge(mf) {
+  const t = (mf && mf.trust) || "none";
+  if (t === "verified") return badge(appT("m1033"), "ok");
+  if (t === "cached") return badge(appT("m1034"), "ok");
+  if (t === "fallback") return badge(appT("m1035"), "warn");
+  if (t === "invalid") return badge(appT("m1036"), "err");
+  return badge(appT("m1037"), "muted");
 }
 function paintUpdatePolicy(force = false) {
   const el = $("#upd-policy"); if (!el) return;
@@ -3135,7 +3687,7 @@ function paintUpdateFleet() {
   let h = `<div class="upd-stats">
     ${stat("converged", appT("m616"), "green")}${stat("upgrading", appT("m613"), "cyan")}${stat("pending", appT("m617"), "blue")}
     ${stat("waiting_idle", appT("m014"), "amber")}${stat("suspended", appT("m026"), "red")}${stat("unsupported", appT("m618"), "faint")}${stat("offline", appT("m004"), "faint")}
-    <span class="spacer"></span><span class="tag-mono">${appH("m658", { value: rep.target || "—" })}</span>
+    <span class="spacer"></span><span class="tag-mono">${appH("m658", { value: rep.target || "—" })}</span>${rep.target_source === "manifest" ? `<span class="tag-mono">${appH("m1046")}</span>` : ""}${rep.android_channel ? `<span class="tag-mono">${appH("m1047", { version: rep.android_channel })}</span>` : ""}
   </div>`;
   h += meter(appT("m659", { value: (rep.ring || 0) + 1, count: rep.ring_size || 1 }), pct, appT("m660", { value: conv, count: appN(parts.length) }), pct === 100 ? "green" : "cyan");
   const list = nodes.filter(r => { const n = S.nodes.find(x => x.node_id === r.node_id); return hit(n && n.alias, r.node_id, r.current, r.target, r.state, r.detail); });
@@ -3148,7 +3700,7 @@ function paintUpdateFleet() {
       return `<tr>
         <td><button class="btn ghost xs" data-act="node-open" data-id="${esc(r.node_id)}">${esc(alias)}</button><div class="sub mono">${esc(shortId(r.node_id))}${n && n.arch ? " · " + esc(n.arch) : ""}</div></td>
         <td class="mono nowrap">${same ? `<span class="txt-ok">${esc(r.current)}</span>` : `${esc(r.current || "—")} <span class="vf-mini">→</span> <span class="txt-gold">${esc(r.target || "—")}</span>`}</td>
-        <td>${fleetStateBadge(r.state)}</td>
+        <td>${fleetStateBadge(r.state)}${fleetStageBadge(r.stage)}${fleetAwaitLine(r)}</td>
         <td class="mono">${esc(typeof (r.attempts || 0) === "number" ? appN(r.attempts || 0) : (r.attempts || 0))}${r.state === "suspended" ? " / " + ((rep.policy && rep.policy.max_attempts) || 3) : ""}</td>
         <td class="sub nowrap">${r.last_attempt ? ago(r.last_attempt) : "—"}</td>
         <td class="sub upd-detail" title="${esc(r.detail || "")}">${esc(r.detail || "—")}</td>
@@ -3163,6 +3715,12 @@ async function updCheck() {
   try {
     const st = await api("POST", "/update/check");
     S.upd.server = st;
+    // A check is exactly the moment the answer source can change, so read the
+    // manifest status back instead of leaving the badge from an earlier poll.
+    try {
+      const full = await api("GET", "/update/status");
+      S.upd.manifest = (full && full.manifest) || S.upd.manifest;
+    } catch (_) { /* the next poll restores it */ }
     if (st.state === "offline") toast(appT("m666") + (st.detail || appT("m667")), "warn");
     else if (st.available) toast(appT("m668", { version: st.latest }), "ok");
     else toast(appT("m669", { version: st.current }), "info");
@@ -3240,10 +3798,12 @@ function shellKeys() {
     <div class="banner info mt16">${icon("server", 16)}<span>${appH("m682")}</span><button class="btn ghost sm" data-act="tc-goto">${appH("m683")}</button></div>`;
 }
 async function refreshKeys() {
+  // The seat summary rides the console-wide single-flight /nodes reader so a repaint and the
+  // loader cannot send the same request twice.
   const [lic, keys, nodes] = await Promise.all([
-    api("GET", "/license").catch(() => null),
+    readLicense().catch(() => null),
     api("GET", "/keys").catch(() => []),
-    api("GET", "/nodes").catch(() => [])
+    readNodes().catch(() => [])
   ]);
   S.license = lic; S.keys = Array.isArray(keys) ? keys : []; S.nodes = Array.isArray(nodes) ? nodes : [];
   paintLicense(); paintKeys();
@@ -3337,6 +3897,8 @@ async function licSubmit() {
     await api("POST", "/license/activate", { payload_b64: b64utf8(payloadText), sig_b64: b64utf8(sigText) });
     toast(appT("m725"), "ok");
     closeModal();
+    // The activation changed the license, so the shared read must not serve the pre-activation body.
+    invalidateLicenseRead();
     if (S.view === "keys") await refreshKeys(); else await refreshCurrent();
     globalTick();
   } catch (e) { fail(e.message); toast(e.message, "err"); }
@@ -3367,27 +3929,6 @@ async function keyTrust(id) {
     await api("POST", `/keys/${enc(id)}/trust-root`);
     toast(appT("m734"), "ok");
     await refreshKeys();
-  } catch (e) { toast(e.message, "err"); }
-}
-async function keyExport() {
-  try {
-    const r = await fetch(API_BASE + "/keys/trust-root.asc");
-    if (!r.ok) {
-      const text = await r.text();
-      let data = null; try { data = JSON.parse(text); } catch (e) { /* non-JSON response */ }
-      const err = new Error(I18n.message(data, appT("exportFailed", { status: r.status })));
-      err.status = r.status; err.data = data; err.code = data && (data.code || data.error?.code);
-      err.rawMessage = data?.error?.message || data?.error || data?.message || text;
-      throw err;
-    }
-    const text = await r.text();
-    if (!text.trim()) { toast(appT("m736"), "warn"); return; }
-    const url = URL.createObjectURL(new Blob([text], { type: "application/pgp-keys" }));
-    const a = document.createElement("a");
-    a.href = url; a.download = "trust-root.asc";
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 4000);
-    toast(appT("m737"), "ok");
   } catch (e) { toast(e.message, "err"); }
 }
 
@@ -3455,6 +3996,8 @@ const AUD_OPS = [
   [/\/queue\/(next|prev)$/, "queue", "auditOpQueueSkip"],
   [/\/queue\/jump$/, "queue", "auditOpQueueJump"],
   [/\/queue\/(enqueue|batch)$/, "queue", "auditOpQueueAdd"],
+  [/\/queue\/remove$/, "queue", "auditOpQueueRemove"],
+  [/\/queue\/move$/, "queue", "auditOpQueueMove"],
   [/\/queue\/mode$/, "queue", "auditOpQueueSet"],
   [/\/queue$/, "queue", "auditOpQueueSet"],
   [/\/play$/, "play", "auditOpPlay"],
@@ -3594,9 +4137,8 @@ function auditMore() {
   if (AUD.done || AUD.loading) return;
   auditLoad(true);
 }
-function auditExport(fmt) {
-  download(`/audit/export?format=${fmt === "json" ? "json" : "csv"}`);
-  toast(appT("m745", { value: fmt.toUpperCase() }), "info");
+async function auditExport(fmt) {
+  await download(`/audit/export?format=${fmt === "json" ? "json" : "csv"}`, "audit." + (fmt === "json" ? "json" : "csv"));
 }
 
 /* ================= ALERTS ================= */
@@ -3639,11 +4181,9 @@ function alertsHtml() {
   return h;
 }
 async function refetchAlerts() {
+  const seq = ++alertsSeq;
   try {
-    const al = await api("GET", "/alerts");
-    S.alerts = Array.isArray(al) ? al : [];
-    paintBell(); paintAlerts();
-    if (S.view === "overview") paintOverviewKpis();
+    adoptAlerts(await api("GET", "/alerts"), seq);
   } catch (e) { /* 连接状态由 api 层处理 */ }
 }
 async function alertAct(id, act) {
@@ -3665,18 +4205,19 @@ async function alertScan() {
 /* ================= MUSIC LIBRARY ================= */
 function fmtDur(ms) {
   const s = Math.max(0, Math.round((Number(ms) || 0) / 1000));
-  return appN(Math.floor(s / 60), { useGrouping: false }) + ":" + p2(s % 60);
+  const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, sec = s % 60;
+  return h ? p2(h) + ":" + p2(m) + ":" + p2(sec) : p2(Math.floor(s / 60)) + ":" + p2(sec);
 }
 function codecBadge(c) {
   const k = String(c || "").toLowerCase();
   const lossless = ["flac", "alac", "pcm", "wav", "aiff", "dsd"];
+  // A DTS disc is neither: the container says PCM 16-bit and the payload is a surround
+  // bitstream, so it cannot pass through bit-perfect and it is not lossless. It gets its
+  // own colour and a one-line explanation instead of the amber "unrecognised" badge,
+  // because "why is my WAV playing hiss" is answered by this row.
+  if (k === "dts" || k === "dca") return badge("DTS", "blue", I18n.t("features.dtsDisc"));
   const kind = !k || k === "unknown" ? "muted" : lossless.some(x => k.includes(x)) ? "ok" : "warn";
   return badge(c || appT("m005"), kind);
-}
-function mountBadge(st) {
-  if (st === "mounted") return badge(appT("m757"), "ok");
-  if (st === "error") return badge(appT("m758"), "err");
-  return badge(appT("m759"), "muted");
 }
 function shellLibrary() { return shellLibraryBrowser(); }
 async function refreshLibrary() { await refreshLibraryBrowser(); }
@@ -3836,7 +4377,7 @@ async function openPlPush(id) {
 async function refreshPushDevices(selection = TP.cur) {
   const [devices, nodes] = await Promise.all([
     api("GET", "/playback/devices").catch(() => null),
-    api("GET", "/nodes").catch(() => null)
+    readNodes().catch(() => null)
   ]);
   if (!$(".modal") || TP.cur !== selection) return false;
   TP.loaded = true; TP.error = !Array.isArray(devices);
@@ -3929,7 +4470,7 @@ async function trackPlayGo() {
       r = await api("POST", `/playlists/${enc(TP.playlistID)}/push`, { node_id: nodeID, device_key: deviceKey });
     } else {
       r = await api("POST", `/nodes/${enc(nodeID)}/play`, { track_id: TP.trackIDs[0], device_key: deviceKey });
-      if (TP.trackIDs.length > 1) await api("PUT", `/nodes/${enc(nodeID)}/queue`, { track_ids: TP.trackIDs, position: 0, device_key: deviceKey });
+      if (TP.trackIDs.length > 1) await api("PUT", `/nodes/${enc(nodeID)}/queue`, { track_ids: TP.trackIDs, position: 0, play_if_idle: true, device_key: deviceKey });
     }
     toast(appT("m828", { count: TP.trackIDs.length > 1 ? " " + TP.trackIDs.length + appT("m124") : "", value: label, id: r && r.session_id ? " · " + shortId(r.session_id) : "" }), "ok");
     closeModal();
@@ -4013,15 +4554,28 @@ function albumRelatedResized() {
   const columns = gridColumnCount(el.querySelector(".album-related-grid"));
   if (columns && gridPageSize(ALBUM_RELATED_LIMIT, columns) !== ALB_RELATED.limit) loadAlbumRelated(ALB_RELATED.artist, ALB_RELATED.album);
 }
-function albumPush(key) {
-  const g = albumByKey(key); if (!g) { toast(appT("m834"), "warn"); return; }
+async function albumPush(key) {
+  const g = albumByKey(key);
+  if (!g) {
+    // The overview no longer loads /tracks, so most home-page pushes land here:
+    // resolve the same album group server-side through the browse selection.
+    let artist = "", album = "";
+    try { const parts = JSON.parse(key); artist = parts[0] || ""; album = parts[1] || ""; } catch (e) { /* legacy key */ }
+    if (!album && !artist) { toast(appT("m834"), "warn"); return; }
+    const q = "category=albums&artist=" + enc(artist) + "&album=" + enc(album);
+    const res = await api("GET", `/library/select?${q}`).catch(() => null);
+    const ids = res && Array.isArray(res.track_ids) ? res.track_ids : [];
+    if (!ids.length) { toast(appT(res ? "m840" : "m126"), "warn"); return; }
+    openPushPicker({ trackIDs: ids, label: (album || appT("m128")) + " · " + (artistLabel(artist) || appT("m117")) });
+    return;
+  }
   const ids = g.tracks.filter(t => t.decodable).map(t => t.id);
   if (!ids.length) { toast(appT("m840"), "warn"); return; }
   openPushPicker({ trackIDs: ids, label: (g.album || appT("m128")) + " · " + (artistLabel(g.artist) || appT("m117")) });
 }
 
 /* ---- independent album page ---- */
-const ALB = { artist: "", album: "", tracks: [], total: 0, error: null, loaded: false, seq: 0, sel: new Set(), origin: null };
+const ALB = { artist: "", album: "", tracks: [], favorites: new Set(), total: 0, error: null, loaded: false, seq: 0, sel: new Set(), origin: null, hidden: 0, copies: false };
 /* Detail pages take over the library view, so they remember what the user was
    looking at — home, a genre/year/composer/folder list, favorites — and hand that
    exact state back on 返回 instead of always dropping them on the album grid. */
@@ -4038,7 +4592,102 @@ function detailRestore(from) {
 }
 function albumPageActive() { return !!ALB.album || !!ALB.artist; }
 function albumPageOnScreen() { return albumPageActive() && S.view === "library" && S.libTab === "albums"; }
-function albumPageReset() { ALB.artist = ""; ALB.album = ""; ALB.tracks = []; ALB.total = 0; ALB.error = null; ALB.loaded = false; ALB.seq++; ALB.sel.clear(); ALB.origin = null; }
+function albumPageReset() { ALB.artist = ""; ALB.album = ""; ALB.tracks = []; ALB.favorites.clear(); ALB.total = 0; ALB.error = null; ALB.loaded = false; ALB.seq++; ALB.sel.clear(); ALB.origin = null; ALB.hidden = 0; ALB.copies = false; }
+/* How many music sources the album page's tracks actually come from, with a human
+   name for each. An album group spans sources on purpose — the same release indexed
+   twice (NAS plus cloud) is one card, and so are two different releases that share a
+   title — so the page states the split instead of leaving a doubled count behind. */
+function albumPageSources(tracks) {
+  const byID = new Map();
+  for (const t of tracks) {
+    if (!t || !t.source_id) continue;
+    const row = byID.get(t.source_id) || { sourceID: t.source_id, tracks: 0 };
+    row.tracks++;
+    byID.set(t.source_id, row);
+  }
+  if (byID.size < 2) return [];
+  const list = [...byID.values()];
+  for (const row of list) row.label = albumSourceName(albumSourceRecord(row.sourceID), row.sourceID);
+  list.sort((a, b) => b.tracks - a.tracks || String(a.label).localeCompare(String(b.label), "zh"));
+  return list;
+}
+function albumSourceLabel(sourceID) {
+  if (!sourceID) return "";
+  return albumSourceName(albumSourceRecord(sourceID), sourceID);
+}
+function albumPageFolder(tracks) {
+  const usable = (Array.isArray(tracks) ? tracks : []).filter(t => t && t.source_id && t.rel_path);
+  if (!usable.length) return null;
+  const sourceID = usable[0].source_id;
+  const dirs = [];
+  for (const t of usable) {
+    if (t.source_id !== sourceID) continue;
+    const rel = String(t.rel_path || "").replace(/\\/g, "/");
+    const cut = rel.lastIndexOf("/");
+    dirs.push((cut >= 0 ? rel.slice(0, cut) : "").split("/").filter(Boolean));
+  }
+  let common = dirs.length ? dirs[0].slice() : [];
+  for (let i = 1; i < dirs.length; i++) {
+    let n = 0;
+    while (n < common.length && n < dirs[i].length && common[n] === dirs[i][n]) n++;
+    common = common.slice(0, n);
+  }
+  return { sourceID, directory: common.join("/") };
+}
+function albumSourceName(source, fallback) {
+  if (!source) return fallback || "";
+  return String(source.share || "").trim() || String(source.target || "").trim() || String(source.host || "").trim() || fallback || "";
+}
+const ALBUM_SOURCES = { attempted: false, list: null };
+function albumSourceRecord(id) {
+  for (const list of [Array.isArray(S.mounts) ? S.mounts : [], Array.isArray(ALBUM_SOURCES.list) ? ALBUM_SOURCES.list : []]) {
+    const found = list.find(m => m && m.id === id);
+    if (found) return found;
+  }
+  return null;
+}
+function albumSourceLookup(id) {
+  if (ALBUM_SOURCES.attempted) return null;
+  ALBUM_SOURCES.attempted = true;
+  let pending;
+  try { pending = api("GET", "/mounts"); } catch (e) { return null; }
+  return pending.then(list => {
+    if (!Array.isArray(list)) return null;
+    ALBUM_SOURCES.list = list; S.mounts = list;
+    return list.find(m => m && m.id === id) || null;
+  }).catch(() => null);
+}
+function albumFolderLive(source) { return !!(source && typeof lbLiveKind === "function" && lbLiveKind(source.kind)); }
+function albumFolderFrames(sourceID, sourceLabel, directory, live) {
+  const blank = () => live
+    ? { category: "folders", offset: 0, page_size: lbPageSize("folders"), field: "path", sort: "name", direction: "asc", artist_mode: "album", q: "", source_id: sourceID, live: "1" }
+    : { category: "folders", page: 1, page_size: lbPageSize("folders"), field: "path", sort: "name", direction: "asc", artist_mode: "album", q: "", source_id: sourceID, recursive: false };
+  const frames = [
+    { get label() { return lbT("libFolders"); }, query: { category: "folders", page: 1, page_size: lbPageSize("folders"), field: "path", sort: "name", direction: "asc", artist_mode: "album", q: "" } },
+    { label: sourceLabel || sourceID, query: { ...blank(), directory: "" } }
+  ];
+  let current = "";
+  for (const segment of String(directory || "").split("/").filter(Boolean)) {
+    current = current ? current + "/" + segment : segment;
+    frames.push({ label: segment, query: { ...blank(), directory: current } });
+  }
+  return frames;
+}
+function albumFolderAdoptSource(frames, sourceID, source) {
+  let liveChanged = false;
+  const name = albumSourceName(source, sourceID);
+  for (const frame of frames) {
+    const q = frame && frame.query;
+    if (!q || q.category !== "folders" || q.source_id !== sourceID) continue;
+    if (!q.directory) frame.label = name;
+    if (albumFolderLive(source) && !q.live) {
+      q.live = "1"; q.offset = 0;
+      delete q.page; delete q.recursive;
+      liveChanged = true;
+    }
+  }
+  return liveChanged;
+}
 async function openAlbumPage(artist, album) {
   if (!album && !artist) return;
   // Album to album through 相似专辑 keeps the origin of the first album, otherwise
@@ -4046,7 +4695,7 @@ async function openAlbumPage(artist, album) {
   const from = albumPageOnScreen() ? ALB.origin : detailOrigin();
   albumPageReset();
   ALB.artist = artist || ""; ALB.album = album || ""; ALB.origin = from;
-  clearTimeout(LB.searchTimer); LB.sel.clear(); S.libTab = "albums";
+  clearTimeout(LB.searchTimer); LB.sel.clear(); LB.liveSel.clear(); S.libTab = "albums";
   const state = lbState();
   state.frames = [{ get label() { return lbT("albums"); }, query: lbDefaultAlbumsQuery() }];
   if (S.view === "library") { if (typeof renderSidebarNav === "function") renderSidebarNav(); return refreshLibraryBrowser(); }
@@ -4062,19 +4711,24 @@ function openAlbumPageFromKey(key) {
 }
 async function albumPageLoad() {
   const artist = ALB.artist, album = ALB.album, seq = ++ALB.seq;
-  ALB.error = null; ALB.loaded = false; ALB.tracks = []; ALB.total = 0;
+  ALB.error = null; ALB.loaded = false; ALB.tracks = []; ALB.favorites.clear(); ALB.total = 0; ALB.hidden = 0;
   const active = () => ALB.artist === artist && ALB.album === album && seq === ALB.seq && S.view === "library" && S.libTab === "albums";
   const pageSize = 200;
   try {
     let page = 1, total = 0;
-    const tracks = [];
+    const tracks = [], favorites = new Set();
     for (;;) {
       const q = new URLSearchParams({ category: "tracks", artist, album, artist_mode: "album", page: String(page), page_size: String(pageSize), field: "all", sort: "name", direction: "asc", q: "" });
+      // The server hides timestamped duplicates from every count. This page can show
+      // them on request, tagged as duplicates, because hiding them silently would
+      // just move the confusion to a folder that still holds both files.
+      if (ALB.copies) q.set("include_copies", "1");
       const r = await api("GET", "/library/browse?" + q);
       if (!active()) return;
       const items = (r && Array.isArray(r.items)) ? r.items : [];
       total = Number(r && r.total) || 0;
-      tracks.push(...items.map(i => i.track).filter(Boolean));
+      ALB.hidden = Number(r && r.hidden_copies) || 0;
+      for (const item of items) if (item.track) { tracks.push(item.track); if (item.favorite) favorites.add(item.track.id); }
       if (items.length < pageSize || page * pageSize >= total) break;
       page++;
     }
@@ -4082,11 +4736,19 @@ async function albumPageLoad() {
     for (const track of tracks) if (track.id && !byID.has(track.id)) byID.set(track.id, track);
     ALB.total = total;
     ALB.loaded = true;
+    ALB.favorites = favorites;
     ALB.tracks = [...byID.values()]
       .sort((a, b) => (a.disc_number || 0) - (b.disc_number || 0) || (a.track_number || 0) - (b.track_number || 0) || String(a.title || "").localeCompare(String(b.title || ""), "zh"));
     LB.busy = false;
     if (typeof paintLibraryBrowserHeader === "function") paintLibraryBrowserHeader();
     if (typeof paintLibraryBrowserItems === "function") paintLibraryBrowserItems();
+    // Rows are labelled by source, and the mount list may not be loaded yet: fetch
+    // it once and repaint, so the split reads as two source names rather than two
+    // opaque source ids.
+    if (albumPageSources(ALB.tracks).length > 1) {
+      const pending = albumSourceLookup((ALB.tracks.find(t => t && t.source_id) || {}).source_id || "");
+      if (pending) pending.then(() => { if (active() && typeof paintLibraryBrowserItems === "function") paintLibraryBrowserItems(); });
+    }
     const pages = $("#lb-pages"); if (pages) pages.innerHTML = "";
   } catch (e) {
     if (!active()) return;
@@ -4121,17 +4783,35 @@ function trackRow(t, index, o) {
   const check = t.decodable
     ? `<label class="check" title="${label}"><input type="checkbox" data-change="${esc(opts.selectEvent)}" data-id="${esc(t.id)}" aria-label="${label}" ${on ? "checked" : ""}><span class="box"></span></label>`
     : `<span class="lb-check-space"></span>`;
+  const sourceName = opts.sourceOf ? String(opts.sourceOf(t) || "") : "";
   const badges = [
     t.mqa ? codecMark("mqa", "MQA") : "",
     t.codec === "dsd" ? codecMark("dsd", "DSD") : "",
     t.cue_end ? badge("CUE", "gold") : "",
+    // On an album that spans two music sources each row says which one it came from;
+    // a stamped duplicate says it is a duplicate, and why it is usually not counted.
+    sourceName ? badge(sourceName, "muted") : "",
+    opts.copyLabel && t.dup_of ? badge(opts.copyLabel, "warn", opts.copyTitle || "") : "",
     !t.decodable && opts.missingLabel ? badge(opts.missingLabel, "warn") : "",
   ].filter(Boolean).join(" ");
   const sub = [t.codec || "?", t.rate ? appFixed(t.rate / 1000, 1) + " kHz" : "", t.duration_ms ? fmtDur(t.duration_ms) : ""].filter(Boolean).join(" · ");
   const seq = opts.index == null ? index + 1 : opts.index;
   const act = opts.rowAct ? ` data-act="${esc(opts.rowAct)}" data-id="${esc(t.id)}"` : "";
+  const favoriteLabel = opts.favoriteLabel || (typeof featT === "function" ? featT("favTrackMarked") : "");
+  const favorite = opts.favorite ? `<span class="fav-mark fav-heart is-favorite" title="${esc(favoriteLabel)}" aria-label="${esc(favoriteLabel)}">${icon("heart", 13)}</span>` : "";
   const extra = opts.extra ? `<span class="q-extra txt-faint truncate" title="${esc(opts.extra)}">${esc(opts.extra)}</span>` : "";
-  return `<div class="q-row${on ? " selected" : ""}${t.decodable ? "" : " is-missing"}"${act}>${check}<span class="q-idx mono">${esc(String(seq))}</span><span class="q-info"><span class="q-title truncate">${esc(t.title || opts.unknownTitle || "—")}${badges ? " " + badges : ""}</span><span class="q-sub txt-faint">${esc(sub)}</span></span>${extra}<span class="q-acts">${opts.actions || ""}</span></div>`;
+  return `<div class="q-row${on ? " selected" : ""}${t.decodable ? "" : " is-missing"}"${act}>${check}<span class="q-idx mono">${esc(String(seq))}</span><span class="q-info"><span class="q-title truncate">${esc(t.title || opts.unknownTitle || "—")}${badges ? " " + badges : ""}${favorite ? " " + favorite : ""}</span><span class="q-sub txt-faint">${esc(sub)}</span></span>${extra}<span class="q-acts">${opts.actions || ""}</span></div>`;
+}
+// F4: the playlist detail page and the player queue paint a byte-identical title span,
+// so that piece lives here once. The sub span differs on purpose: the queue appends a
+// shuffle hint (extra), the playlist page appends nothing. The 曲目 candidate rows
+// are NOT queue rows — a checkbox picker that keys off t.id and shows the codec instead
+// of the flag badges — so they keep their own markup below.
+function queueTrackTitle(t) {
+  return `<span class="q-title truncate">${esc(t.title || t.track_id)}${t.mqa ? " " + badge("MQA", "gold") : ""}${t.codec === "dsd" ? " " + badge("DSD", "gold") : ""}${t.cue_end ? " " + badge("CUE", "gold") : ""}${t.missing ? " " + badge(appT("m348"), "warn") : ""}</span>`;
+}
+function queueTrackSub(t, extra) {
+  return `<span class="q-sub txt-faint">${esc([t.artist, t.album].filter(Boolean).join(" · ") || "—")}${t.duration_ms ? " · " + fmtDur(t.duration_ms) : ""}${extra || ""}</span>`;
 }
 // One button carries both directions of the page selection. It only offers to clear once every
 // playable track on the page is ticked, so a partial selection keeps the way to finish it instead
@@ -4171,6 +4851,22 @@ function albumPageItems(el) {
   }
   if (!ALB.tracks.length) { el.innerHTML = ALB.loaded ? empty("disc", appT("m128"), "", true) : empty("refresh", appT("m149"), "", true); return; }
   const tracks = ALB.tracks, meta = albumPageMeta(tracks);
+  // Two numbers, on purpose: `shownCopies` is what the expanded listing carries and
+  // `counted` is the number every other view of the library shows, so opening the
+  // duplicates never silently raises the album's own track count.
+  const shownCopies = tracks.filter(t => t && t.dup_of).length;
+  const counted = tracks.length - shownCopies;
+  const countedMS = tracks.reduce((n, t) => n + (t && t.dup_of ? 0 : (t.duration_ms || 0)), 0);
+  const sources = albumPageSources(tracks);
+  const sourceLine = sources.length
+    ? featT("libAlbumSourcesLead", { count: I18n.number(sources.length) }) + sources.map(s => featT("libAlbumSourceItem", { source: s.label, count: I18n.number(s.tracks) })).join(" · ")
+    : "";
+  const copiesNote = ALB.copies
+    ? (shownCopies > 0 ? featT("libCopiesShown", { count: I18n.number(shownCopies) }) : "")
+    : (ALB.hidden > 0 ? featT("libCopiesHidden", { count: I18n.number(ALB.hidden) }) : "");
+  const copiesLine = (copiesNote || ALB.copies)
+    ? `<div class="album-hero-meta">${copiesNote ? `<span class="txt-faint">${esc(copiesNote)}</span> ` : ""}<button class="btn ghost xs" data-act="album-copies-toggle">${esc(featT(ALB.copies ? "libCopiesHide" : "libCopiesShow"))}</button></div>`
+    : "";
   const hash = (tracks.find(t => t.cover_hash) || {}).cover_hash || "";
   const dec = tracks.filter(t => t.decodable).length;
   const badges = [
@@ -4179,7 +4875,8 @@ function albumPageItems(el) {
     meta.cue ? badge("CUE", "gold") : "",
     meta.codec ? `<span class="tag-mono">${esc(String(meta.codec).toUpperCase())}${meta.rate ? " · " + appFixed(meta.rate / 1000, 1) + " kHz" : ""}${meta.bits ? " · " + meta.bits + " bit" : ""}</span>` : ""
   ].filter(Boolean).join(" ");
-  const folder = String((tracks[0] && tracks[0].rel_path) || "").replace(/[^\\/]+$/, "");
+  const folder = albumPageFolder(tracks);
+  const folderTitle = folder ? folder.directory : "";
   const cover = hash
     ? `<img class="album-hero-cover" src="${esc(coverURL(hash, 640))}" srcset="${esc(coverURL(hash, 384))} 384w, ${esc(coverURL(hash, 640))} 640w" sizes="220px" alt="${esc(ALB.album)}" loading="eager">`
     : `<div class="album-hero-cover album-hero-empty">${icon("disc", 64)}</div>`;
@@ -4191,7 +4888,11 @@ function albumPageItems(el) {
     selectEvent: "album-track-sel",
     selectLabel: typeof lbT === "function" ? lbT("libSelectTrack") : "Select this track",
     missingLabel: appT("m835"),
+    sourceOf: sources.length > 1 ? t => albumSourceLabel(t.source_id) : null,
+    copyLabel: ALB.copies ? featT("libCopyBadge") : "",
+    copyTitle: ALB.copies ? featT("libCopyTitle") : "",
     rowAct: "album-track-play",
+    favorite: ALB.favorites.has(t.id),
     actions: `<button class="btn xs ghost" data-act="album-track-pl" data-id="${esc(t.id)}" title="${appH("m836")}">${icon("layers", 12)}<span class="btn-label">${esc(typeof lbT === "function" ? lbT("libAddPlaylistShort") : appT("m836"))}</span></button><button class="btn xs primary" data-act="track-play" data-id="${esc(t.id)}" ${t.decodable ? "" : "disabled"} title="${appH("m763")}">${icon("send", 12)}<span class="btn-label">${esc(typeof lbT === "function" ? lbT("libPush") : appT("m763"))}</span></button>`,
   })).join("");
   el.innerHTML = `
@@ -4201,11 +4902,13 @@ function albumPageItems(el) {
         <div class="album-hero-kicker">ALBUM</div>
         <h1 class="album-hero-title">${esc(ALB.album || appT("m128"))}</h1>
         <button class="album-hero-artist" data-act="album-artist-open" data-name="${esc(ALB.artist)}">${esc(artistLabel(ALB.artist) || appT("m117"))}</button>
-        <div class="album-hero-meta">${[meta.year > 0 ? String(meta.year) : "", meta.genres.slice(0, 4).join(" / "), appH("m151", { count: appN(tracks.length) }), fmtDur(meta.ms)].filter(Boolean).join(" · ")}</div>
+        <div class="album-hero-meta">${[meta.year > 0 ? String(meta.year) : "", meta.genres.slice(0, 4).join(" / "), appH("m151", { count: appN(counted) }), fmtDur(countedMS)].filter(Boolean).join(" · ")}</div>
+        ${sourceLine ? `<div class="album-hero-meta">${esc(sourceLine)}</div>` : ""}
+        ${copiesLine}
         <div class="album-hero-badges">${badges}</div>
         <div class="album-hero-actions">
           <button class="btn primary" data-act="album-page-push" ${dec ? "" : "disabled"}>${icon("send", 15)} ${appH("m839")}</button>
-          <button class="btn ghost" data-act="album-open-folder" title="${esc(folder)}">${icon("folder", 15)} ${appH("m966")}</button>
+          <button class="btn ghost" data-act="album-open-folder" title="${esc(folderTitle)}">${icon("folder", 15)} ${appH("m966")}</button>
           <div class="spacer"></div>
           ${typeof favoriteAlbumButton === "function" ? favoriteAlbumButton(ALB.artist, ALB.album) : ""}
         </div>
@@ -4294,7 +4997,7 @@ async function openPlaylistPage(id) {
   if (!id) return;
   const from = PLD.id ? PLD.origin : detailOrigin();
   PLD.id = id; PLD.detail = null; PLD.origin = from;
-  clearTimeout(LB.searchTimer); LB.sel.clear(); S.libTab = "playlists";
+  clearTimeout(LB.searchTimer); LB.sel.clear(); LB.liveSel.clear(); S.libTab = "playlists";
   if (S.view === "library") { if (typeof renderSidebarNav === "function") renderSidebarNav(); return refreshLibraryBrowser(); }
   setView("library");
 }
@@ -4347,8 +5050,8 @@ function playlistPageItems(el) {
     <div class="q-row">
       <span class="q-idx mono">${i + 1}</span>
       <span class="q-info">
-        <span class="q-title truncate">${esc(t.title || t.track_id)}${t.mqa ? " " + badge("MQA", "gold") : ""}${t.codec === "dsd" ? " " + badge("DSD", "gold") : ""}${t.cue_end ? " " + badge("CUE", "gold") : ""}${t.missing ? " " + badge(appT("m348"), "warn") : ""}</span>
-        <span class="q-sub txt-faint">${esc([t.artist, t.album].filter(Boolean).join(" · ") || "—")}${t.duration_ms ? " · " + fmtDur(t.duration_ms) : ""}</span>
+        ${queueTrackTitle(t)}
+        ${queueTrackSub(t)}
       </span>
       <span class="q-acts">
         <button class="btn xs ghost" data-act="pl-item-send" data-i="${i}" title="${appH("m763")}" ${t.missing ? "disabled" : ""}>${icon("send", 12)}</button>
@@ -4463,21 +5166,746 @@ async function queueAfter(deviceKey) {
 }
 
 /* ================= PLAYER CONSOLE ================= */
-const PLY = { deviceKey: "", nodeId: "", dragging: false, volDrag: false, addOpen: false, addTab: "tracks", addBusy: false, addSel: new Set(), addSearch: "", handoffOpen: false, handoffBusy: false, eqOpen: false, eq: null, eqSaveTimer: 0, qRange: { from: 0, to: 0 }, qRowH: 0, qCur: "", qData: null, qRaf: 0, qHtml: "" };
+// The 单曲 tab no longer pulls the whole /tracks dump: it walks a paged
+// browse window (ADD_PAGE_SIZE rows per page) that only fills when the panel
+// is opened, plus a debounced server-side search. The window state lives on
+// PLY.addWin so a re-open or a library change can invalidate it wholesale.
+const ADD_PAGE_SIZE = 200;
+function newAddWindow() { return { items: [], total: 0, loaded: false, busy: false, error: false, q: "", seq: 0 }; }
+const PLY = { deviceKey: "", nodeId: "", dragging: false, volDrag: false, addOpen: false, addTab: "tracks", addBusy: false, addSel: new Set(), addWin: newAddWindow(), addTimer: 0, handoffOpen: false, handoffBusy: false, eqOpen: false, eq: null, eqSaveTimer: 0, eqBusy: false, qRange: { from: 0, to: 0 }, qRowH: 0, qCur: "", qData: null, qRaf: 0, qHtml: "", fx: null };
+// Rolling waterfall spectrum for the player console backdrop, driven by the live
+// spectrum of the track the server is streaming. It paints behind the controls
+// in the page palette, caps its frame rate and DPR, pauses with the hidden tab,
+// and leaves one static frame when reduced motion is preferred.
+const PLY_FX_FRAME_MS = 33;
+const PLY_FX_POLL_MS = 250;
+const PLY_FX_BANDS = 48;
+// Interpolation between polls: each sample re-anchors a reference that glides
+// across ~1.2 poll periods, and every band chases that reference with an
+// asymmetric (fast attack, slow release) time constant carrying a deterministic
+// per-band spread, so the band never runs-and-freezes on the poll heartbeat nor
+// moves every band in lockstep.
+const PLY_FX_TWEEN_MS = 300;
+const PLY_FX_TAU_UP = 140;
+const PLY_FX_TAU_DOWN = 380;
+// Height map gamma: above 1 keeps quiet bands low, but the waterfall reads energy
+// through colour over time rather than through a peak height, so it stays mild —
+// 1.35 pushed the mid-band majority into the bottom of the palette and the strip
+// looked like flat mud instead of music.
+const PLY_FX_GAMMA = 1.15;
+// Waterfall strip — the offscreen history buffer the backdrop is painted from.
+// 180 columns at the 250 ms poll pitch is about 45 s of spectrum; the 48 server
+// bands are resampled to 96 rows so the frequency axis interpolates instead of
+// banding, and colour is quantised into a 24 step lookup table so neighbouring
+// columns of similar energy reuse one fillStyle.
+const PLY_FX_STRIP_COLS = 180;
+const PLY_FX_STRIP_ROWS = 96;
+const PLY_FX_LUT = 24;
+// Where the band sits inside the card and how far its oldest end dissolves. The
+// erase masks are built from these same numbers, so the feather can never drift
+// off the edge it is supposed to soften.
+const PLY_FX_BAND_TOP = 0.12;
+const PLY_FX_BAND_H = 0.8;
+const PLY_FX_FADE_X = 0.1;
+// Selectable backdrop styles. The waterfall is the shipped default; the other two
+// paint the same eased spectrum as a row of thin bars or as a mirrored soft-glow
+// curve. Which one the console draws is a browser preference (Settings › 偏好),
+// never a server setting, and an unknown stored value falls back to the default.
+const PLY_FX_STYLES = ["waterfall", "bars", "curve"];
+const PLY_FX_STYLE_DEFAULT = "waterfall";
+const PLY_FX_STYLE_KEY = "zephyr-player-backdrop";
+// The Settings picker's choices, in the order the card lists them: label names the effect and
+// desc says what its picture will do. app.js renders none of this; the copy lives beside
+// PLY_FX_STYLES so an effect and its description cannot drift apart.
+const XP_BACKDROP = [
+  { style: "waterfall", label: "瀑布频谱", desc: "频段随时间沉积成历史色带，保留峰值余辉与网格。" },
+  { style: "bars", label: "简约细柱", desc: "一排细分柱随频段高低起伏，单色淡渐变，无网格无余辉。" },
+  { style: "curve", label: "镜面柔光曲线", desc: "平滑曲线下的实色渐变，加一层中线倒影与柔光描边。" }
+];
+// 简约细柱: one slot per PLY_FX_BAR_PITCH CSS pixels, the bar itself taking
+// PLY_FX_BAR_DUTY of it, so the row stays thin and closely spaced at any width.
+// Bars stand on PLY_FX_BAR_BASE and a full-energy bar reaches PLY_FX_BAR_SPAN of
+// the card height; the floor keeps the row visible on a silent track.
+const PLY_FX_BAR_PITCH = 9;
+const PLY_FX_BAR_DUTY = 0.42;
+const PLY_FX_BAR_BASE = 0.94;
+const PLY_FX_BAR_SPAN = 0.62;
+const PLY_FX_BAR_MIN = 1.5;
+const PLY_FX_BAR_MAX = 220;
+// 镜面柔光曲线: a Catmull-Rom spline over PLY_FX_CURVE_POINTS samples of the band
+// array, filled below, edged with a thin highlight above, and mirrored below its
+// own baseline at PLY_FX_CURVE_MIRROR of the amplitude. PLY_FX_CURVE_GLOW is the
+// single shadowBlur pass — the one thing worth dropping on a weak device.
+const PLY_FX_CURVE_POINTS = 72;
+const PLY_FX_CURVE_BASE = 0.62;
+const PLY_FX_CURVE_SPAN = 0.34;
+const PLY_FX_CURVE_MIRROR = 0.34;
+const PLY_FX_CURVE_GLOW = true;
+function plyFxStyle() {
+  try {
+    const stored = typeof localStorage !== "undefined" ? String(localStorage.getItem(PLY_FX_STYLE_KEY) || "") : "";
+    return PLY_FX_STYLES.indexOf(stored) >= 0 ? stored : PLY_FX_STYLE_DEFAULT;
+  } catch (e) { return PLY_FX_STYLE_DEFAULT; }
+}
+// Persist the choice and switch a live console on the spot. A storage failure is
+// reported rather than swallowed: the switch still applies for this session.
+function plyFxSetStyle(style) {
+  const next = PLY_FX_STYLES.indexOf(style) >= 0 ? style : PLY_FX_STYLE_DEFAULT;
+  let saved = false;
+  try {
+    if (typeof localStorage !== "undefined") { localStorage.setItem(PLY_FX_STYLE_KEY, next); saved = true; }
+  } catch (e) { /* private mode keeps it for the session */ }
+  if (PLY.fx) plyFxApplyStyle(PLY.fx, next);
+  return { style: next, saved };
+}
+function plyFxApplyStyle(fx, style) {
+  if (!fx || fx.style === style) return;
+  fx.style = style;
+  // Every per-style resource is dropped, not reused: the strip, the palette table
+  // and the gradients belong to one renderer only.
+  fx.strip = null; fx.lut = []; fx.fadeX = null; fx.fadeY = null; fx.grid = "";
+  fx.barFill = null; fx.curveFill = null; fx.curveLine = null; fx.curveGlow = null; fx.curveMirror = null;
+  fx.curveA = null; fx.curvePts = null;
+  fx.bars = 0;
+  plyFxResize(fx);
+}
+function plyFxNeutralBands(count) {
+  const n = Math.max(4, Math.floor(Number(count) || PLY_FX_BANDS));
+  const out = new Array(n);
+  for (let i = 0; i < n; i++) {
+    const f = n > 1 ? i / (n - 1) : 0;
+    out[i] = clamp(0.16 + Math.exp(-Math.pow((f - 0.42) / 0.34, 2)) * 0.16, 0, 1);
+  }
+  return out;
+}
+function plyFxParseBands(data) {
+  const raw = data && Array.isArray(data.bands) ? data.bands : null;
+  if (!raw || raw.length < 4) return null;
+  const out = new Array(raw.length);
+  for (let i = 0; i < raw.length; i++) {
+    const v = Number(raw[i]);
+    if (!Number.isFinite(v)) return null;
+    out[i] = clamp(v, 0, 1);
+  }
+  return out;
+}
+// Cosine-interpolated band lookup over a band array at normalised frequency f, so a
+// 24 band spectrum is read the same way wherever it is resampled — strip rows today,
+// anything else that wants a continuous frequency tomorrow.
+function plyFxBandAt(bands, f) {
+  const n = bands ? bands.length : 0;
+  if (!n) return 0;
+  if (n === 1) return bands[0];
+  const p = clamp(Number(f) || 0, 0, 1) * (n - 1);
+  const i = Math.floor(p), t = p - i;
+  const a = bands[i], b = bands[Math.min(i + 1, n - 1)];
+  const u = (1 - Math.cos(t * Math.PI)) / 2;
+  return a + (b - a) * u;
+}
+// One column of the strip: 96 rows, row 0 on top being the high end, so the
+// waterfall reads low-freq-down like the site visualizer. Rows sample the band
+// array continuously (see plyFxBandAt) and take their colour from the palette
+// lookup table; the alpha baked into the table entry is what keeps quiet bands
+// nearly transparent.
+function plyFxColumn(fx, bands) {
+  const strip = fx.strip;
+  if (!strip) return;
+  const ctx = strip.ctx, lut = fx.lut;
+  if (!ctx || !lut || !lut.length) return;
+  const rows = PLY_FX_STRIP_ROWS;
+  const last = PLY_FX_STRIP_COLS - 1;
+  const n = bands ? bands.length : 0;
+  // Paint into a reset column. The leading column is rewritten on every frame
+  // until the eased values catch up (plyFxRepaintHead), and source-over would
+  // stack each of those passes onto the last one: the head alone would reach
+  // full opacity within a few frames and the fresh edge would glow brighter
+  // than the history it grows out of.
+  ctx.clearRect(last, 0, 1, rows);
+  let prev = "";
+  for (let y = 0; y < rows; y++) {
+    const f = (rows - 1 - y) / (rows - 1);
+    let v = n ? plyFxBandAt(bands, f) : 0;
+    v = Math.pow(clamp(v, 0, 1), PLY_FX_GAMMA);
+    const css = lut[Math.min(lut.length - 1, Math.round(v * (lut.length - 1)))];
+    if (css !== prev) { ctx.fillStyle = css; prev = css; }
+    ctx.fillRect(last, y, 1, 1);
+  }
+}
+// One column of history shift. The buffer has to be moved, not merged: drawing a
+// canvas onto itself at dx = -1 with the default source-over composite paints the
+// shifted copy *over* whatever is already in those pixels, so each column would
+// collect the alpha of its successor on every poll and the strip would saturate to
+// an opaque smear within a couple of minutes. "copy" replaces the destination,
+// which additionally leaves the vacated leading column transparent for the sample.
+function plyFxScrollStrip(fx) {
+  const strip = fx.strip;
+  if (!strip) return false;
+  const ctx = strip.ctx;
+  try {
+    ctx.globalCompositeOperation = "copy";
+    ctx.drawImage(strip.canvas, -1, 0);
+    ctx.globalCompositeOperation = "source-over";
+  } catch (e) {
+    ctx.globalCompositeOperation = "source-over";
+    return false;
+  }
+  return true;
+}
+// Called on every poll: scroll the whole history one column left and write the new
+// sample at the right edge, painted from the eased values so the edge the eye
+// watches glides instead of teleporting. The timestamp lets frames slide the strip
+// sub-pixel rather than jumping a whole column four times a second.
+function plyFxAppendColumn(fx) {
+  const strip = fx.strip;
+  if (!strip) return;
+  if (!plyFxScrollStrip(fx)) return;
+  plyFxColumn(fx, fx.shown && fx.shown.length ? fx.shown : fx.target);
+  fx.colAt = fx.lastT || (typeof performance === "object" && performance.now ? performance.now() : 0);
+  strip.idle = false;
+  strip.cleared = false;
+}
+// Leading-edge touch-up. Only the last column ever changes between polls, and
+// only while the eased display values are still chasing the measurement, so a
+// frame costs 96 one-pixel rectangles at most rather than a full strip rebuild.
+function plyFxRepaintHead(fx) {
+  const strip = fx.strip;
+  if (!strip || strip.idle) return;
+  const shown = fx.shown;
+  const target = fx.target;
+  if (!Array.isArray(shown) || !Array.isArray(target) || shown.length !== target.length) return;
+  let same = true;
+  for (let i = 0; i < shown.length; i++) {
+    if (Math.abs(shown[i] - target[i]) > 0.004) { same = false; break; }
+  }
+  if (same) { strip.idle = true; return; }
+  plyFxColumn(fx, shown);
+}
+// Refilling the strip is the one time a frame paints every column: the clear
+// button, a disconnected device and a stale server node must not leave a frozen
+// picture of the last track. `cleared` is separate from `idle` (which only means the
+// leading column has caught up) so returning to neutral is work done once, not on
+// every idle poll.
+function plyFxResetStrip(fx) {
+  const strip = fx.strip;
+  if (!strip || strip.cleared) return;
+  const neutral = plyFxNeutralBands(fx.bandCount || PLY_FX_BANDS);
+  try {
+    strip.ctx.clearRect(0, 0, PLY_FX_STRIP_COLS, PLY_FX_STRIP_ROWS);
+  } catch (e) {}
+  for (let i = 0; i < PLY_FX_STRIP_COLS; i++) {
+    // Rinse, do not overwrite: scrolling between writes is what carries the neutral
+    // column across the whole buffer and pushes the old track out of it.
+    if (!plyFxScrollStrip(fx)) break;
+    plyFxColumn(fx, neutral);
+  }
+  fx.colAt = 0;
+  strip.idle = true;
+  strip.cleared = true;
+}
+function plyFxClearSpectrum(fx) {
+  if (!fx) return;
+  fx.identity = ""; fx.hasData = false; fx.playing = false; fx.paused = false;
+  fx.target = null; fx.level = 0; fx.seq = 0;
+  fx.targetFrom = null; fx.targetRef = null; fx.targetAt = 0;
+  fx.shown = plyFxNeutralBands(fx.bandCount || PLY_FX_BANDS);
+  plyFxResetStrip(fx);
+  if (!fx.motion) plyFxDraw(fx, 0);
+}
+function plyFxApplySpectrum(fx, data) {
+  if (!fx) return;
+  const bands = plyFxParseBands(data);
+  const session = data && data.session_id ? String(data.session_id) : "";
+  const track = data && data.track_id ? String(data.track_id) : "";
+  const identity = session && track ? session + ":" + track : "";
+  if (!bands || !identity) { plyFxClearSpectrum(fx); return; }
+  const changed = fx.identity !== identity;
+  fx.identity = identity;
+  fx.hasData = true;
+  fx.playing = data.playing !== false && !data.paused;
+  fx.paused = !!data.paused;
+  fx.level = clamp(Number(data.level) || 0, 0, 1);
+  fx.seq = Number(data.seq) || 0;
+  fx.bandCount = bands.length;
+  fx.target = bands;
+  if (changed || !Array.isArray(fx.shown) || fx.shown.length !== bands.length) {
+    fx.shown = bands.slice();
+    fx.targetFrom = null;
+  } else if (fx.motion && fx.playing) {
+    // A track's ongoing samples re-anchor the moving reference on wherever the
+    // curves actually are: the new poll stays the destination, but the frames
+    // glide to it across the poll gap instead of chasing a teleported step.
+    fx.targetFrom = fx.shown.slice();
+    fx.targetAt = fx.lastT || (typeof performance === "object" && performance.now ? performance.now() : 0);
+    fx.targetRef = null;
+  }
+  // Reduced motion skips the chase: the static frame shows the measurement itself.
+  if (!fx.motion) fx.shown = bands.slice();
+  // The sample enters the history exactly once per poll, as the strip's new leading
+  // column, painted from the eased values. Frames never rewrite history — they
+  // re-touch that one column until it has caught up (plyFxRepaintHead), which keeps
+  // the poll cadence and the frame cadence independent of each other.
+  plyFxAppendColumn(fx);
+  if (!fx.motion) plyFxDraw(fx, 0);
+}
+function plyFxMarkIdle(fx, paused) {
+  if (!fx) return;
+  fx.playing = false;
+  if (paused) {
+    fx.paused = true;
+    if (!fx.motion) plyFxDraw(fx, 0);
+    return;
+  }
+  if (fx.identity || fx.hasData) plyFxClearSpectrum(fx);
+  else fx.paused = false;
+}
+function plyFxRgba(color, alpha) {
+  const raw = String(color || "").trim();
+  const hex = raw.startsWith("#") ? raw.slice(1) : "";
+  if (/^[0-9a-f]{3}$/i.test(hex) || /^[0-9a-f]{6}$/i.test(hex)) {
+    const full = hex.length === 3 ? hex.replace(/./g, ch => ch + ch) : hex;
+    const n = parseInt(full, 16);
+    return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${alpha})`;
+  }
+  const rgb = raw.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+  if (rgb) return `rgba(${rgb[1]},${rgb[2]},${rgb[3]},${alpha})`;
+  return `rgba(246,168,33,${alpha})`;
+}
+function plyFxPalette(cv) {
+  const read = name => {
+    try {
+      const styles = typeof getComputedStyle === "function" ? getComputedStyle(cv) : null;
+      return styles ? String(styles.getPropertyValue(name) || "").trim() : "";
+    } catch (e) { return ""; }
+  };
+  return {
+    amber: read("--amber") || "#f6a821",
+    cyan: read("--cyan") || "#34d3eb",
+    magenta: read("--magenta") || "#ff5db1",
+    violet: read("--violet") || "#9b8cff",
+    faint: read("--faint") || "#5f6f85"
+  };
+}
+function plyFxRgb(color) {
+  const raw = String(color || "").trim();
+  const hex = raw.startsWith("#") ? raw.slice(1) : "";
+  if (/^[0-9a-f]{3}$/i.test(hex) || /^[0-9a-f]{6}$/i.test(hex)) {
+    const full = hex.length === 3 ? hex.replace(/./g, ch => ch + ch) : hex;
+    const n = parseInt(full, 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+  const rgb = raw.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+  if (rgb) return [Number(rgb[1]), Number(rgb[2]), Number(rgb[3])];
+  return [246, 168, 33];
+}
+// Energy-to-colour table for the strip, in the page palette: silence is almost
+// transparent slate, then faint → amber → cyan → magenta as energy climbs. The
+// strip is painted row by row rather than with a gradient, so the scale has to be
+// quantised — 24 steps is finer than the eye separates within a column and far
+// cheaper than a per-pixel lookup. The alpha ladder is deliberately shallow at the
+// bottom and reaches most of the way to opaque at the top: the element itself is
+// still dimmed below, and a table that topped out at 0.78 left a backdrop nobody
+// could see over the queue list.
+function plyFxColorLut(p) {
+  const stops = [
+    [0, plyFxRgb(p.faint), 0.06],
+    [0.35, plyFxRgb(p.amber), 0.42],
+    [0.68, plyFxRgb(p.cyan), 0.72],
+    [1, plyFxRgb(p.magenta), 0.9]
+  ];
+  const lut = new Array(PLY_FX_LUT);
+  for (let i = 0; i < PLY_FX_LUT; i++) {
+    const t = PLY_FX_LUT > 1 ? i / (PLY_FX_LUT - 1) : 0;
+    let s = 0;
+    while (s < stops.length - 2 && t > stops[s + 1][0]) s++;
+    const a = stops[s], b = stops[s + 1];
+    const u = b[0] > a[0] ? clamp((t - a[0]) / (b[0] - a[0]), 0, 1) : 0;
+    const ch = k => Math.round(a[1][k] + (b[1][k] - a[1][k]) * u);
+    const alpha = a[2] + (b[2] - a[2]) * u;
+    lut[i] = `rgba(${ch(0)},${ch(1)},${ch(2)},${alpha.toFixed(3)})`;
+  }
+  return lut;
+}
+// The offscreen history buffer. Nothing about it depends on element size — a
+// column is one poll, a row is one resampled frequency — so it survives resizes
+// and only the compositing scale changes.
+function plyFxStrip() {
+  if (typeof document === "undefined" || typeof document.createElement !== "function") return null;
+  try {
+    const cv = document.createElement("canvas");
+    cv.width = PLY_FX_STRIP_COLS;
+    cv.height = PLY_FX_STRIP_ROWS;
+    const ctx = typeof cv.getContext === "function" ? cv.getContext("2d") : null;
+    if (!ctx) return null;
+    // The buffer stays pixel-exact; the main canvas smooths when it scales it up.
+    try { ctx.imageSmoothingEnabled = false; } catch (e) {}
+    // A fresh buffer is empty rather than neutral: the history grows in from the
+    // right edge, and only a reset (which needs to wash real columns out) paints a
+    // full neutral strip.
+    return { canvas: cv, ctx, idle: false, cleared: false };
+  } catch (e) { return null; }
+}
+function plyFxBuild(fx) {
+  const cv = fx.canvas;
+  let rect;
+  try { rect = cv.getBoundingClientRect(); } catch (e) { rect = null; }
+  const w = Math.max(0, Number(rect && rect.width) || 0);
+  const h = Math.max(0, Number(rect && rect.height) || 0);
+  if (!w || !h) return false;
+  const dpr = Math.min(Math.max(1, Number(window.devicePixelRatio) || 1), 2);
+  const pw = Math.max(1, Math.round(w * dpr)), ph = Math.max(1, Math.round(h * dpr));
+  if (cv.width !== pw) cv.width = pw;
+  if (cv.height !== ph) cv.height = ph;
+  fx.w = w; fx.h = h; fx.dpr = dpr;
+  const ctx = fx.ctx, p = fx.palette;
+  const style = PLY_FX_STYLES.indexOf(fx.style) >= 0 ? fx.style : PLY_FX_STYLE_DEFAULT;
+  fx.style = style;
+  // Only the waterfall needs the colour table, the erase masks and the history
+  // buffer. Building them for another style would be dead weight, and leaving the
+  // buffer attached would let the poll keep painting columns nobody can see, so the
+  // non-waterfall branch drops them and builds just what its own renderer reads.
+  if (style !== "waterfall") {
+    fx.lut = []; fx.strip = null; fx.fadeX = null; fx.fadeY = null; fx.grid = "";
+    const base = h * PLY_FX_BAR_BASE;
+    if (style === "bars") {
+      // One gradient for the whole row, spanning the tallest bar the card can show.
+      // A bar's height then carries its energy and its colour comes from where that
+      // height reaches on the ladder: short bars stay faint slate, tall ones climb
+      // through amber into cyan. Faint -> amber -> cyan only, no magenta: the row is
+      // meant to read as one quiet object, not as a spectrum to be decoded.
+      const g = ctx.createLinearGradient(0, base - h * PLY_FX_BAR_SPAN, 0, base);
+      g.addColorStop(0, plyFxRgba(p.cyan, 0.4));
+      g.addColorStop(0.5, plyFxRgba(p.amber, 0.24));
+      g.addColorStop(1, plyFxRgba(p.faint, 0.08));
+      fx.barFill = g;
+      fx.bars = Math.max(8, Math.min(PLY_FX_BAR_MAX, Math.round(w / PLY_FX_BAR_PITCH)));
+    } else {
+      const span = h * PLY_FX_CURVE_SPAN, top = h * PLY_FX_CURVE_BASE - span;
+      const fill = ctx.createLinearGradient(0, top, 0, h);
+      fill.addColorStop(0, plyFxRgba(p.magenta, 0.3));
+      fill.addColorStop(0.28, plyFxRgba(p.cyan, 0.22));
+      fill.addColorStop(0.62, plyFxRgba(p.amber, 0.12));
+      fill.addColorStop(1, plyFxRgba(p.faint, 0.03));
+      fx.curveFill = fill;
+      const mirror = ctx.createLinearGradient(0, h * PLY_FX_CURVE_BASE, 0, h * PLY_FX_CURVE_BASE + span * PLY_FX_CURVE_MIRROR);
+      mirror.addColorStop(0, plyFxRgba(p.cyan, 0.18));
+      mirror.addColorStop(1, plyFxRgba(p.faint, 0));
+      fx.curveMirror = mirror;
+      fx.curveLine = plyFxRgba(p.cyan, 0.5);
+      fx.curveGlow = plyFxRgba(p.amber, 0.34);
+      // Sample amplitudes and the traced points, both reused by every pass of every
+      // frame: one frame allocates nothing.
+      fx.curveA = new Float64Array(PLY_FX_CURVE_POINTS);
+      fx.curvePts = new Float64Array(PLY_FX_CURVE_POINTS * 2);
+    }
+    return true;
+  }
+  fx.bars = 0; fx.barFill = null;
+  fx.curveFill = null; fx.curveLine = null; fx.curveGlow = null; fx.curveMirror = null;
+  fx.curveA = null; fx.curvePts = null;
+  fx.lut = plyFxColorLut(p);
+  if (!fx.strip) fx.strip = plyFxStrip();
+  // Two erase gradients, applied with destination-out over the composited strip.
+  // destination-out removes exactly as much of the band as the mask paints opaque,
+  // so the mask has to be the *inverse* of the visible shape: opaque where the band
+  // must vanish, transparent where it must survive. The left edge is where the
+  // oldest columns leave the screen, so it dissolves there and the rest of the band
+  // is kept whole; top and bottom feather so the band has no hard edge. Fading the
+  // band as a whole, instead of dimming each column by its age, is what keeps
+  // neighbouring columns continuous — and it costs two fills per frame.
+  const fadeBottom = PLY_FX_BAND_TOP + PLY_FX_BAND_H;
+  const fadeX = ctx.createLinearGradient(0, 0, w, 0);
+  fadeX.addColorStop(0, "rgba(0,0,0,1)");
+  fadeX.addColorStop(PLY_FX_FADE_X, "rgba(0,0,0,0)");
+  fadeX.addColorStop(1, "rgba(0,0,0,0)");
+  fx.fadeX = fadeX;
+  const fadeY = ctx.createLinearGradient(0, 0, 0, h);
+  fadeY.addColorStop(0, "rgba(0,0,0,1)");
+  fadeY.addColorStop(PLY_FX_BAND_TOP, "rgba(0,0,0,0)");
+  fadeY.addColorStop(fadeBottom, "rgba(0,0,0,0)");
+  fadeY.addColorStop(1, "rgba(0,0,0,1)");
+  fx.fadeY = fadeY;
+  fx.grid = plyFxRgba(p.faint, 0.16);
+  return true;
+}
+// 简约细柱: the eased band array read as one row of thin bars. Where the waterfall
+// paints a history, this paints the instant — no offscreen buffer, no grid, no peak
+// trail, one fillRect per slot coloured by the shared gradient. The bars are placed on
+// a fixed pitch so the row keeps an even rhythm at any width, and the whole row rides
+// one global alpha that follows the track level: silence leaves a barely there comb,
+// loud music fills it in.
+function plyFxDrawBars(fx) {
+  const ctx = fx.ctx, w = fx.w, h = fx.h;
+  if (!fx.barFill || !fx.bars) return;
+  const base = h * PLY_FX_BAR_BASE, span = h * PLY_FX_BAR_SPAN;
+  const pitch = w / fx.bars, bw = Math.max(1, pitch * PLY_FX_BAR_DUTY);
+  ctx.globalAlpha = 0.72 + 0.28 * clamp(fx.level, 0, 1);
+  ctx.fillStyle = fx.barFill;
+  for (let i = 0; i < fx.bars; i++) {
+    const f = fx.bars > 1 ? i / (fx.bars - 1) : 0;
+    const v = Math.pow(clamp(plyFxBandAt(fx.shown, f), 0, 1), PLY_FX_GAMMA);
+    const bh = Math.min(span, PLY_FX_BAR_MIN + v * span);
+    ctx.fillRect(i * pitch + (pitch - bw) / 2, base - bh, bw, bh);
+  }
+  ctx.globalAlpha = 1;
+}
+// Trace the curve as a Catmull-Rom spline through the sample points, expressed in the
+// usual cubic Bezier segments: each handle is a sixth of the slope across its
+// neighbours, so the line passes through every band and still has no corner between
+// them. mirror folds the amplitude back below the baseline for the reflection pass.
+function plyFxCurvePath(fx, w, base, span, mirror) {
+  const ctx = fx.ctx, n = PLY_FX_CURVE_POINTS, a = fx.curveA, pts = fx.curvePts;
+  for (let i = 0; i < n; i++) {
+    pts[i * 2] = n > 1 ? i / (n - 1) * w : 0;
+    pts[i * 2 + 1] = mirror ? base + a[i] * span * mirror : base - a[i] * span;
+  }
+  ctx.beginPath();
+  ctx.moveTo(pts[0], pts[1]);
+  for (let i = 0; i + 1 < n; i++) {
+    const i0 = Math.max(0, i - 1) * 2, i1 = i * 2, i2 = (i + 1) * 2, i3 = Math.min(n - 1, i + 2) * 2;
+    ctx.bezierCurveTo(
+      pts[i1] + (pts[i2] - pts[i0]) / 6, pts[i1 + 1] + (pts[i2 + 1] - pts[i0 + 1]) / 6,
+      pts[i2] - (pts[i3] - pts[i1]) / 6, pts[i2 + 1] - (pts[i3 + 1] - pts[i1 + 1]) / 6,
+      pts[i2], pts[i2 + 1]
+    );
+  }
+}
+// 镜面柔光曲线: one smooth curve across the card, filled solid below, edged with a thin
+// bright highlight, and mirrored translucently about its own baseline. Four passes total
+// — body, mirror, glow stroke, highlight stroke — and the glow is the only expensive
+// one: PLY_FX_CURVE_GLOW turns that pass off on its own, leaving the rest intact.
+function plyFxDrawCurve(fx) {
+  const ctx = fx.ctx, w = fx.w, h = fx.h;
+  if (!fx.curveFill || !fx.curveA) return;
+  const base = h * PLY_FX_CURVE_BASE, span = h * PLY_FX_CURVE_SPAN, a = fx.curveA;
+  for (let i = 0; i < PLY_FX_CURVE_POINTS; i++) {
+    const f = PLY_FX_CURVE_POINTS > 1 ? i / (PLY_FX_CURVE_POINTS - 1) : 0;
+    a[i] = Math.pow(clamp(plyFxBandAt(fx.shown, f), 0, 1), PLY_FX_GAMMA);
+  }
+  plyFxCurvePath(fx, w, base, span, 0);
+  ctx.lineTo(w, h);
+  ctx.lineTo(0, h);
+  ctx.closePath();
+  ctx.fillStyle = fx.curveFill;
+  ctx.fill();
+  plyFxCurvePath(fx, w, base, span, PLY_FX_CURVE_MIRROR);
+  ctx.lineTo(w, base);
+  ctx.lineTo(0, base);
+  ctx.closePath();
+  ctx.globalAlpha = 0.6;
+  ctx.fillStyle = fx.curveMirror;
+  ctx.fill();
+  ctx.globalAlpha = 1;
+  plyFxCurvePath(fx, w, base, span, 0);
+  ctx.lineJoin = "round";
+  if (PLY_FX_CURVE_GLOW) {
+    ctx.shadowColor = fx.curveGlow;
+    ctx.shadowBlur = Math.max(6, h * 0.05);
+  }
+  ctx.lineWidth = 1.6;
+  ctx.strokeStyle = fx.curveGlow;
+  ctx.stroke();
+  ctx.shadowBlur = 0;
+  ctx.shadowColor = "rgba(0,0,0,0)";
+  ctx.lineWidth = 1.1;
+  ctx.strokeStyle = fx.curveLine;
+  ctx.stroke();
+}
+function plyFxDraw(fx, t) {
+  const ctx = fx.ctx, w = fx.w, h = fx.h;
+  if (!ctx || !w || !h) return;
+  const count = fx.bandCount || PLY_FX_BANDS;
+  if (!Array.isArray(fx.shown) || fx.shown.length !== count) fx.shown = plyFxNeutralBands(count);
+  const target = fx.hasData && Array.isArray(fx.target) && fx.target.length === fx.shown.length
+    ? fx.target : plyFxNeutralBands(fx.shown.length);
+  const now = Number(t) || 0;
+  const dt = now && fx.lastT ? clamp(now - fx.lastT, 1, 200) : 0;
+  if (dt > 0 && fx.motion && fx.playing) {
+    // Chase the gliding reference, not the raw sample; with no re-anchored
+    // reference yet (first painted frame) the raw target is the destination.
+    let ref = target;
+    if (Array.isArray(fx.targetFrom) && fx.targetFrom.length === fx.shown.length) {
+      const el = clamp((now - fx.targetAt) / PLY_FX_TWEEN_MS, 0, 1);
+      const u = (1 - Math.cos(el * Math.PI)) / 2;
+      if (!Array.isArray(fx.targetRef) || fx.targetRef.length !== fx.shown.length) fx.targetRef = new Array(fx.shown.length);
+      for (let i = 0; i < fx.shown.length; i++) fx.targetRef[i] = fx.targetFrom[i] + (target[i] - fx.targetFrom[i]) * u;
+      ref = fx.targetRef;
+    }
+    // Asymmetric attack/release plus a deterministic per-band spread: bands
+    // rise quickly and settle slowly, and none of them start or stop together.
+    for (let i = 0; i < fx.shown.length; i++) {
+      const diff = ref[i] - fx.shown[i];
+      const spread = 0.75 + 0.5 * (((i * 7919 + 17) % 100) / 100);
+      const tau = (diff >= 0 ? PLY_FX_TAU_UP : PLY_FX_TAU_DOWN) * spread;
+      fx.shown[i] += diff * (1 - Math.exp(-dt / tau));
+    }
+  } else if (!fx.motion || !fx.playing) {
+    for (let i = 0; i < fx.shown.length; i++) fx.shown[i] = target[i];
+  }
+  fx.lastT = now;
+  ctx.setTransform(fx.dpr, 0, 0, fx.dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  const style = PLY_FX_STYLES.indexOf(fx.style) >= 0 ? fx.style : PLY_FX_STYLE_DEFAULT;
+  if (style === "bars") { plyFxDrawBars(fx); return; }
+  if (style === "curve") { plyFxDrawCurve(fx); return; }
+  const strip = fx.strip;
+  if (strip) {
+    // Keep the leading column in step with the easing; history is never rewritten.
+    plyFxRepaintHead(fx);
+    const top = h * PLY_FX_BAND_TOP, bh = h * PLY_FX_BAND_H;
+    // Sub-pixel scroll: the strip advances a whole column per poll but frames run
+    // far faster, so the composite is offset by the fraction of the poll gap that
+    // has elapsed. Nothing is playing, or motion is off, and the age means nothing
+    // — the history sits still at the edge instead of creeping.
+    const live = fx.motion && fx.playing && fx.hasData;
+    const shift = live ? clamp((now - fx.colAt) / PLY_FX_POLL_MS, 0, 1) : 0;
+    const colW = w / PLY_FX_STRIP_COLS;
+    // Peaks brighten the band the way the main stroke used to carry them, while the
+    // floor stays visible so a quiet track never blanks the console.
+    ctx.globalAlpha = 0.68 + 0.32 * fx.level;
+    ctx.drawImage(strip.canvas, 0, 0, PLY_FX_STRIP_COLS, PLY_FX_STRIP_ROWS,
+      -shift * colW, top, w + shift * colW, bh);
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = "destination-out";
+    ctx.fillStyle = fx.fadeX;
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = fx.fadeY;
+    ctx.fillRect(0, 0, w, h);
+    ctx.globalCompositeOperation = "source-over";
+  }
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = fx.grid;
+  for (let i = 1; i <= 3; i++) {
+    const y = Math.round(h * i / 4) + 0.5;
+    ctx.beginPath(); ctx.moveTo(w * 0.04, y); ctx.lineTo(w * 0.96, y); ctx.stroke();
+  }
+}
+function plyFxResize(fx) {
+  if (!plyFxBuild(fx)) return false;
+  plyFxDraw(fx, fx.last || 0);
+  return true;
+}
+function plyFxPause(fx) {
+  if (fx.raf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(fx.raf);
+  fx.raf = 0; fx.last = 0;
+  if (fx.w && fx.h) plyFxDraw(fx, 0);
+}
+function plyFxPlay(fx) {
+  if (fx.raf || !fx.motion || typeof requestAnimationFrame !== "function") return;
+  fx.last = 0;
+  fx.raf = requestAnimationFrame(fx.frame);
+}
+function plyFxStop() {
+  // No canvas release needed: the strip is an unattached element and both contexts
+  // die with PLY.fx, which drops the whole graph for the collector.
+  stopPoll("ply:fx");
+  const fx = PLY.fx;
+  if (!fx) return;
+  PLY.fx = null;
+  if (fx.raf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(fx.raf);
+  if (fx.resizeObs && typeof fx.resizeObs.disconnect === "function") fx.resizeObs.disconnect();
+  if (fx.onResize && typeof window !== "undefined" && typeof window.removeEventListener === "function") window.removeEventListener("resize", fx.onResize);
+  if (fx.mq) {
+    try {
+      if (typeof fx.mq.removeEventListener === "function") fx.mq.removeEventListener("change", fx.onMotion);
+      else if (typeof fx.mq.removeListener === "function") fx.mq.removeListener(fx.onMotion);
+    } catch (e) {}
+  }
+}
+function plyFxStart(target) {
+  plyFxStop();
+  const cv = target || $("#ply-fx");
+  if (!cv || typeof cv.getContext !== "function") return null;
+  let ctx = null;
+  try { ctx = cv.getContext("2d"); } catch (e) { ctx = null; }
+  if (!ctx) return null;
+  const fx = {
+    canvas: cv, ctx, raf: 0, last: 0, w: 0, h: 0, dpr: 1, style: plyFxStyle(),
+    palette: plyFxPalette(cv), lut: [], fadeX: null, fadeY: null, strip: null, colAt: 0, grid: "",
+    bars: 0, barFill: null, curveA: null, curvePts: null,
+    curveFill: null, curveLine: null, curveGlow: null, curveMirror: null,
+    resizeObs: null, onResize: null, mq: null, onMotion: null, motion: true,
+    bandCount: PLY_FX_BANDS, identity: "", hasData: false, playing: false, paused: false,
+    level: 0, seq: 0, target: null, shown: plyFxNeutralBands(PLY_FX_BANDS), lastT: 0,
+    targetFrom: null, targetRef: null, targetAt: 0
+  };
+  fx.frame = ts => {
+    if (PLY.fx !== fx) return;
+    fx.raf = 0;
+    if (fx.canvas && fx.canvas.isConnected === false) { plyFxStop(); return; }
+    if (!fx.motion || typeof requestAnimationFrame !== "function") return;
+    fx.raf = requestAnimationFrame(fx.frame);
+    if (typeof document !== "undefined" && document.hidden) { fx.last = 0; return; }
+    if (!fx.w || !fx.h) { if (!plyFxBuild(fx)) return; }
+    if (!fx.last) fx.last = ts - PLY_FX_FRAME_MS;
+    if (ts - fx.last < PLY_FX_FRAME_MS) return;
+    fx.last = ts;
+    plyFxDraw(fx, ts);
+  };
+  const mq = typeof window !== "undefined" && typeof window.matchMedia === "function"
+    ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
+  fx.mq = mq;
+  fx.motion = !(mq && mq.matches);
+  fx.onMotion = () => {
+    fx.motion = !(mq && mq.matches);
+    if (fx.motion) plyFxPlay(fx); else plyFxPause(fx);
+  };
+  if (mq) {
+    try {
+      if (typeof mq.addEventListener === "function") mq.addEventListener("change", fx.onMotion);
+      else if (typeof mq.addListener === "function") mq.addListener(fx.onMotion);
+    } catch (e) {}
+  }
+  PLY.fx = fx;
+  plyFxResize(fx);
+  if (typeof ResizeObserver === "function") {
+    try {
+      fx.resizeObs = new ResizeObserver(() => { if (PLY.fx === fx) plyFxResize(fx); });
+      fx.resizeObs.observe(cv);
+    } catch (e) { fx.resizeObs = null; }
+  }
+  if (!fx.resizeObs && typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    fx.onResize = () => { if (PLY.fx === fx) plyFxResize(fx); };
+    window.addEventListener("resize", fx.onResize);
+  }
+  plyFxPlay(fx);
+  return fx;
+}
+function plyFxPollStart() {
+  stopPoll("ply:fx");
+  if (!PLY.fx || !PLY.deviceKey) return;
+  poll("ply:fx", refreshPlayerSpectrum, PLY_FX_POLL_MS, true);
+}
+async function refreshPlayerSpectrum() {
+  const fx = PLY.fx, deviceKey = PLY.deviceKey;
+  if (!fx || !deviceKey || !$("#ply-body")) return;
+  const connected = deviceKey === PB.deviceKey && playerBarConnected();
+  const p = S.play[deviceKey] || {};
+  if (!connected || !p.playing) {
+    if (PLY.fx === fx && PLY.deviceKey === deviceKey) plyFxMarkIdle(fx, connected && p.state === "paused");
+    return;
+  }
+  const id = PLY.nodeId || playbackNodeID(deviceKey);
+  const res = await api("GET", `/nodes/${enc(id)}/spectrum?device_key=${enc(deviceKey)}`).catch(() => null);
+  if (PLY.fx !== fx || PLY.deviceKey !== deviceKey || !$("#ply-body")) return;
+  if (!res || res.active === false) { plyFxClearSpectrum(fx); return; }
+  plyFxApplySpectrum(fx, res);
+}
 async function openPlayer(deviceKey) {
-  PLY.dragging = false; PLY.volDrag = false; PLY.addOpen = false; PLY.addTab = "tracks"; PLY.addBusy = false; PLY.addSel = new Set(); PLY.addSearch = ""; PLY.handoffOpen = false; PLY.handoffBusy = false;
+  PLY.dragging = false; PLY.volDrag = false; PLY.addOpen = false; PLY.addTab = "tracks"; PLY.addBusy = false; PLY.addSel = new Set(); PLY.handoffOpen = false; PLY.handoffBusy = false;
+  clearTimeout(PLY.addTimer); PLY.addWin = newAddWindow();
   PLY.qRange = { from: 0, to: 0 }; PLY.qRowH = 0; PLY.qCur = ""; PLY.qData = null;
   openModal(`${icon("sliders", 18)} ${appH("m864")}`, `<div id="ply-body" class="ply-body">${empty("refresh", appT("m865"), "", true)}</div>`, "", {
     fullscreen: true,
-    onClose: () => { if (PLY.deviceKey === deviceKey) { PLY.deviceKey = ""; PLY.nodeId = ""; } }
+    onClose: () => { plyFxStop(); if (PLY.deviceKey === deviceKey) { PLY.deviceKey = ""; PLY.nodeId = ""; } }
   });
   PLY.deviceKey = deviceKey; PLY.nodeId = playbackNodeID(deviceKey); PLY.eq = null;
   const root = $("#ply-body");
   await selectPlayerBar(deviceKey);
-  if (!S.tracks.length) { const tr = await api("GET", "/tracks").catch(() => []); S.tracks = Array.isArray(tr) ? tr : []; }
-  if (!S.playlists.length) { const pl = await api("GET", "/playlists").catch(() => []); S.playlists = Array.isArray(pl) ? pl : []; }
+  if (!S.playlists.length) await loadAddPlaylists();
   if ($("#ply-body") !== root || PLY.deviceKey !== deviceKey) return;
   root.innerHTML = playerShell();
+  plyFxStart();
+  plyFxPollStart();
   PLY.qHtml = "";
   const queueHost = $("#ply-qlist");
   if (queueHost && typeof queueHost.addEventListener === "function") {
@@ -4498,6 +5926,7 @@ async function openPlayer(deviceKey) {
 function playerShell() {
   const deviceKey = PLY.deviceKey, id = PLY.nodeId;
   return `<div class="ply">
+    <canvas id="ply-fx" class="ply-fx" aria-hidden="true"></canvas>
     <div class="ply-main">
     <section class="ply-now" aria-label="${appH("m864")}">
       <div id="ply-cover" class="ply-cover"></div>
@@ -4512,6 +5941,7 @@ function playerShell() {
         <div class="ply-album" id="ply-album"></div>
         <div class="ply-tags" id="ply-tags"></div>
         <div class="ply-badges" id="ply-badges" role="status"></div>
+        <div id="ply-buffer"></div>
       </div>
     </section>
     <section class="ply-queue-col" aria-label="${appH("m869")}">
@@ -4521,7 +5951,11 @@ function playerShell() {
       <button class="btn xs ghost ${PLY.addOpen ? "active" : ""}" id="ply-add-toggle" data-act="ply-add-toggle" aria-controls="ply-add" aria-expanded="${PLY.addOpen}">${icon(PLY.addOpen ? "minus" : "plus", 12)} ${appH("m870")}</button>
       <button class="btn xs ghost" id="ply-handoff-toggle" data-act="ply-handoff-toggle" aria-controls="ply-handoff" aria-expanded="false">${icon("send", 12)} ${appH("plyHandoff")}</button>
       <button class="btn xs ghost" id="ply-save" data-act="ply-save">${icon("layers", 12)} ${appH("m871")}</button>
-      <button class="btn xs ghost" data-act="queue-clear" data-id="${esc(deviceKey)}">${icon("trash", 12)} ${appH("m872")}</button>
+      <details class="pop pb-clear" id="ply-clear-wrap"><summary title="${appH("plyClearTitle")}" aria-label="${appH("plyClearTitle")}">${icon("trash", 12)} ${appH("m872")}</summary><div class="pop-menu pb-clear-menu" role="menu">
+        <div class="pop-head">${appH("plyClearHead")}</div>
+        <button class="pop-item danger" role="menuitem" data-act="queue-clear-all" data-id="${esc(deviceKey)}">${icon("trash", 13)}<span>${appH("plyClearAll")}</span></button>
+        <button class="pop-item" role="menuitem" data-act="queue-clear-pending" data-id="${esc(deviceKey)}">${icon("minus", 13)}<span>${appH("plyClearPending")}</span></button>
+      </div></details>
     </div>
     <div id="ply-handoff" class="ply-handoff hidden"></div>
     <div id="ply-add" class="ply-add ${PLY.addOpen ? "" : "hidden"}">
@@ -4537,7 +5971,6 @@ function playerShell() {
       <div id="ply-add-playlists" class="ply-add-source ${PLY.addTab === "playlists" ? "" : "hidden"}"></div>
     </div>
     <div id="ply-qlist" class="ply-queue"></div>
-    <div class="f-hint mt8">${appH("m874")}</div>
     </section>
     </div>
     <div class="ply-dock">
@@ -4549,9 +5982,9 @@ function playerShell() {
           <button class="btn danger" id="ply-stop" data-act="play-stop" data-id="${esc(deviceKey)}" title="${appH("m390")}">${icon("stop", 16)}</button>
         </div>
         <div class="ply-seek">
-          <span class="ply-time mono" id="ply-el">0:00</span>
+          <span class="ply-time mono" id="ply-el">00:00</span>
           <input type="range" id="ply-seek" min="0" max="0" step="500" value="0" data-change="ply-seek" disabled>
-          <span class="ply-time mono" id="ply-total">0:00</span>
+          <span class="ply-time mono" id="ply-total">00:00</span>
         </div>
         <div class="ply-controls">
           <div class="ply-src">${devicePopoverHtml("ply")}</div>
@@ -4569,36 +6002,703 @@ function playerShell() {
 }
 
 const EQ_FREQ = ["25", "40", "63", "100", "160", "250", "400", "630", "1k", "1.6k", "2.5k", "4k", "6.3k", "10k", "16k", "20k"];
-function eqPresetName(p) { return I18n.locale === "en" ? p.name_en : p.name_zh; }
+const EQ_PRESET_KEYS = {
+  flat: "eqPresetFlat", bass: "eqPresetBass", vocal: "eqPresetVocal", classical: "eqPresetClassical",
+  rock: "eqPresetRock", pop: "eqPresetPop", jazz: "eqPresetJazz", country: "eqPresetCountry",
+  electronic: "eqPresetElectronic", loudness: "eqPresetLoudness", headphone: "eqPresetHeadphone"
+};
+function eqPresetName(p) {
+  if (p && !p.user && EQ_PRESET_KEYS[p.id]) return appT(EQ_PRESET_KEYS[p.id]);
+  return (I18n.locale === "en" ? p.name_en : p.name_zh) || p.name_zh || p.name_en || p.id;
+}
+// 曲线写入走 adminScope 接口：只有播放授权的会话也能打开这个面板，但每拖一格滑杆都会
+// 换来一个 401。所以按会话收成只读，写入入口（预设区）干脆不渲染。
+function eqCanManage() {
+  const session = typeof SETTINGS !== "undefined" ? SETTINGS.session : null;
+  if (session) return session.authenticated === true;
+  return tcManage();
+}
+// 预设下拉里只有名字，看不出曲线差在哪，列表补一行摘要。
+function eqCurveLabel(p) {
+  if (p.mode === "peq") return appT("eqCurvePeq", { count: appN((p.peq || []).length) });
+  const gains = (p.bands || []).map(Number).filter(x => Number.isFinite(x) && x !== 0);
+  if (!gains.length) return appT("eqCurveFlat");
+  const peak = gains.reduce((a, b) => Math.abs(b) > Math.abs(a) ? b : a, 0);
+  return appT("eqCurveBands", { count: appN(gains.length), peak: appFixed(peak, 1) });
+}
+/* ---- composite response curve ---- */
+// 曲线是终端实际滤波链的投影：频点、Q、前置增益都对齐服务端 internal/dsp/dsp.go 的口径
+// （graphic 是 16 段 RBJ peaking、bandQ=2.1；peq 是至多 8 段 peaking/lowshelf/highshelf；
+// preamp 线性乘算）。串联滤波器在 dB 域直接相加，所以不需要新接口，也不会出现「控制台画的」
+// 和「耳朵听到的」两套曲线。
+const EQ_HZ = [25, 40, 63, 100, 160, 250, 400, 630, 1000, 1600, 2500, 4000, 6300, 10000, 16000, 20000];
+const EQ_BAND_Q = 2.1;            // 与 dsp.go bandQ 对齐，服务端改 Q 时这里要同步
+const EQ_CURVE_HZ = [20, 20000];  // 横轴端点：最外侧两根杆两侧留出可读的余量
+const EQ_CURVE_DB = 15;           // 图形档纵轴半程：杆量程 ±12 之外再给 preamp 留余量
+const EQ_PEQ_DB = 24;             // 参量档纵轴半程：与服务端 gain 的合法上限一致
+const EQ_PEQ_FREQ = [20, 20000];   // 拖点的频率界限，与数字表单的 min/max 同口径
+const EQ_PEQ_GAIN = 24, EQ_PEQ_Q = [0.1, 10];
+const EQ_CURVE_POINTS = 161;      // 对数等距采样点
+const EQ_CURVE_LOG_LO = Math.log(EQ_CURVE_HZ[0]), EQ_CURVE_LOG_SPAN = Math.log(EQ_CURVE_HZ[1]) - Math.log(EQ_CURVE_HZ[0]);
+// 频率↔像素只有一个映射，曲线、刻度、拖点命中才不会互相错位。
+function eqCurveX(f, w) { return (Math.log(f) - EQ_CURVE_LOG_LO) / EQ_CURVE_LOG_SPAN * w; }
+function eqCurveHz(x, w) { return Math.exp(EQ_CURVE_LOG_LO + EQ_CURVE_LOG_SPAN * (w > 0 ? x / w : 0)); }
+function eqCurveSpan() { return PLY.eq && PLY.eq.cfg.mode === "peq" ? EQ_PEQ_DB : EQ_CURVE_DB; }
+// dB 刻度只取 6 的整倍数，端点不外溢：±15 画到 ±12，±24 画到 ±24。
+function eqGridDb(span) { const m = Math.floor(span / 6) * 6, out = []; for (let d = -m; d <= m; d += 6) out.push(d); return out; }
+// |H(e^jw)|² 展开成 A + B·cos w + C·cos 2w，避免逐点建复数对象。
+function eqBiquadDb(b0, b1, b2, a1, a2, w) {
+  const c = Math.cos(w), c2 = Math.cos(2 * w);
+  const num = b0 * b0 + b1 * b1 + b2 * b2 + 2 * (b0 * b1 + b1 * b2) * c + 2 * b0 * b2 * c2;
+  const den = 1 + a1 * a1 + a2 * a2 + 2 * (a1 + a1 * a2) * c + 2 * a2 * c2;
+  return 10 * Math.log10(Math.max(num, 1e-12) / Math.max(den, 1e-12));
+}
+// 单段 peaking 的系数 [b0,b1,b2,a1,a2]，与 dsp.go peaking() 同式：0 dB 或中心频点超过
+// 奈奎斯特返回 null，表示这一段就是直通。
+function eqPeakingCoeffs(gain, f0, rate, q) {
+  if (!gain || !(f0 > 0) || f0 >= rate / 2) return null;
+  const A = Math.pow(10, gain / 40);
+  const w0 = 2 * Math.PI * f0 / rate;
+  const alpha = Math.sin(w0) / (2 * (q || EQ_BAND_Q)), cw = Math.cos(w0), a0 = 1 + alpha / A;
+  return [(1 + alpha * A) / a0, (-2 * cw) / a0, (1 - alpha * A) / a0, (-2 * cw) / a0, (1 - alpha / A) / a0];
+}
+// 低/高架系数同 dsp.go shelf()：sq=2√A 与 alpha 的写法照搬，保证画的是同一条链。
+function eqShelfCoeffs(gain, f0, rate, q, high) {
+  if (!gain || !(f0 > 0) || f0 >= rate / 2) return null;
+  const A = Math.pow(10, gain / 40);
+  const w0 = 2 * Math.PI * f0 / rate, cw = Math.cos(w0);
+  const sq = 2 * Math.sqrt(A);
+  const alpha = Math.sin(w0) / 2 * Math.sqrt(Math.max(0, (A + 1 / A) * (1 / (q || 0.707) - 1) + 2));
+  let b0, b1, b2, a0, a1, a2;
+  if (high) {
+    b0 = A * ((A + 1) + (A - 1) * cw + sq * alpha);
+    b1 = -2 * A * ((A - 1) + (A + 1) * cw);
+    b2 = A * ((A + 1) + (A - 1) * cw - sq * alpha);
+    a0 = (A + 1) - (A - 1) * cw + sq * alpha;
+    a1 = 2 * ((A - 1) - (A + 1) * cw);
+    a2 = (A + 1) - (A - 1) * cw - sq * alpha;
+  } else {
+    b0 = A * ((A + 1) - (A - 1) * cw + sq * alpha);
+    b1 = 2 * A * ((A - 1) - (A + 1) * cw);
+    b2 = A * ((A + 1) - (A - 1) * cw - sq * alpha);
+    a0 = (A + 1) + (A - 1) * cw + sq * alpha;
+    a1 = -2 * ((A - 1) + (A + 1) * cw);
+    a2 = (A + 1) + (A - 1) * cw - sq * alpha;
+  }
+  return [b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0];
+}
+// 一段 PEQ 的系数，按 type 分派，与 dsp.go design() 的 switch 一致。
+function eqPeqCoeffs(band, rate) {
+  const q = Math.min(Math.max(Number(band.q) || 1, EQ_PEQ_Q[0]), EQ_PEQ_Q[1]);
+  if (band.type === "lowshelf") return eqShelfCoeffs(Number(band.gain) || 0, Number(band.freq) || 0, rate, q, false);
+  if (band.type === "highshelf") return eqShelfCoeffs(Number(band.gain) || 0, Number(band.freq) || 0, rate, q, true);
+  return eqPeakingCoeffs(Number(band.gain) || 0, Number(band.freq) || 0, rate, q);
+}
+// 单段在某频率上的增益（dB），只用于探针与测试；整条曲线走 eqFold。
+function eqPeakingDb(gain, f0, rate, f, q) {
+  const c = eqPeakingCoeffs(gain, f0, rate, q);
+  return c ? eqBiquadDb(c[0], c[1], c[2], c[3], c[4], 2 * Math.PI * f / rate) : 0;
+}
+function eqShelfDb(gain, f0, rate, f, q, high) {
+  const c = eqShelfCoeffs(gain, f0, rate, q, high);
+  return c ? eqBiquadDb(c[0], c[1], c[2], c[3], c[4], 2 * Math.PI * f / rate) : 0;
+}
+function eqBandDb(band, rate, f) {
+  const c = eqPeqCoeffs(band, rate);
+  return c ? eqBiquadDb(c[0], c[1], c[2], c[3], c[4], 2 * Math.PI * f / rate) : 0;
+}
+// 采样率跟着当前播放流；曲线只到 20kHz，44.1k 与 48k 的差异在像素以下。
+function eqCurveRate() {
+  const r = Number((S.play && S.play[PLY.deviceKey] || {}).rate);
+  return Number.isFinite(r) && r >= 8000 ? r : 48000;
+}
+// 系数在采样点循环外算一次，循环里只剩 cos 与乘加：一次重绘约 161×8 次评估。
+function eqFold(coeffs, preamp, rate) {
+  const out = new Array(EQ_CURVE_POINTS);
+  const base = Number(preamp) || 0;
+  for (let p = 0; p < EQ_CURVE_POINTS; p++) {
+    const w = 2 * Math.PI * Math.exp(EQ_CURVE_LOG_LO + EQ_CURVE_LOG_SPAN * p / (EQ_CURVE_POINTS - 1)) / rate;
+    let db = base;
+    for (const c of coeffs) db += eqBiquadDb(c[0], c[1], c[2], c[3], c[4], w);
+    out[p] = db;
+  }
+  return out;
+}
+function eqGraphicCurve(gains, preamp, rate) {
+  const coeffs = [];
+  (gains || []).forEach((g, i) => { const c = eqPeakingCoeffs(Number(g) || 0, EQ_HZ[i], rate); if (c) coeffs.push(c); });
+  return eqFold(coeffs, preamp, rate);
+}
+function eqPeqCurve(bands, preamp, rate) {
+  const coeffs = [];
+  for (const b of bands || []) { const c = eqPeqCoeffs(b, rate); if (c) coeffs.push(c); }
+  return eqFold(coeffs, preamp, rate);
+}
+function eqCurveSource() {
+  const cfg = PLY.eq && PLY.eq.cfg;
+  if (!cfg) return null;
+  return cfg.mode === "peq"
+    ? eqPeqCurve(cfg.peq, cfg.preamp, eqCurveRate())
+    : eqGraphicCurve(cfg.bands, cfg.preamp, eqCurveRate());
+}
+function eqCurveColor(cv, name, fallback) {
+  try {
+    const styles = typeof getComputedStyle === "function" ? getComputedStyle(cv) : null;
+    return String(styles && styles.getPropertyValue(name) || "").trim() || fallback;
+  } catch (e) { return fallback; }
+}
+function eqCurveHtml() {
+  const eq = PLY.eq; if (!eq) return "";
+  const peq = eq.cfg.mode === "peq";
+  const hint = peq ? (eqCanManage() && !PLY.eqBusy ? "eqCurveHintPeq" : "eqCurveHintPeqView") : "eqCurveHint";
+  // peq 类同时是"可拖"开关：只读会话保留 crosshair 光标，也不吃掉手指的纵向滚动。
+  const drag = peq && eqCanManage() && !PLY.eqBusy;
+  // 画布挂 data-act：点击走既有的事件分发，窄屏时容器自己横向滚动。
+  return `<div class="eq-curve-head"><span class="f-hint">${appH(hint)}</span><span class="mono" id="ply-eq-curve-peak"></span></div>
+    <div class="eq-curve-wrap"><canvas id="ply-eq-curve" class="eq-curve${drag ? " peq" : ""}" data-act="ply-eq-curve" role="img" aria-label="${appH(peq ? "eqCurveAriaPeq" : "eqCurveAria")}"></canvas></div>`;
+}
+// 画布几何只有一处定义：绘制、命中、拖拽都从它算，曲线和圆点不会错位。
+// 同一套映射也喂给预设缩略图，卡片上的小曲线和大曲线是同一个口径。
+function eqGeomBox(w, h, span, top, bottom) {
+  const plotH = Math.max(10, bottom - top);
+  return {
+    w, h, span, top, bottom, plotH,
+    x: f => eqCurveX(Math.min(Math.max(f, EQ_CURVE_HZ[0]), EQ_CURVE_HZ[1]), w),
+    hz: x => eqCurveHz(Math.max(0, Math.min(w, x)), w),
+    y: db => top + plotH * (1 - (Math.max(-span, Math.min(span, db)) + span) / (2 * span)),
+    db: y => 2 * span * (1 - (Math.max(top, Math.min(bottom, y)) - top) / plotH) - span
+  };
+}
+// 采样点在对数轴上等距，第 p 个点是哪一个 Hz 只有一处算法。
+function eqCurveFreq(p, total) { return Math.exp(EQ_CURVE_LOG_LO + EQ_CURVE_LOG_SPAN * p / (total - 1)); }
+// 描一条曲线：只走 lineTo，填充与描边由调用方决定。
+function eqTraceCurve(ctx, curve, geom) {
+  ctx.beginPath();
+  for (let p = 0; p < curve.length; p++) {
+    const x = geom.x(eqCurveFreq(p, curve.length)), y = geom.y(curve[p]);
+    if (p === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  }
+}
+function eqBoxSize(cv) {
+  let rect = null;
+  try { rect = cv.getBoundingClientRect(); } catch (e) {}
+  return { rect, w: Math.round(Number(rect && rect.width) || 0), h: Math.round(Number(rect && rect.height) || 0) };
+}
+function eqCurveGeom(cv) {
+  const box = eqBoxSize(cv);
+  if (!box.w || !box.h) return null;
+  const geom = eqGeomBox(box.w, box.h, eqCurveSpan(), 12, box.h - 14);
+  geom.rect = box.rect;
+  return geom;
+}
+// 峰值读数先算，画不出 canvas 的环境（终端本地控制台的降级路径）也有数字可读。
+function paintEqReadout(curve) {
+  const el = $("#ply-eq-curve-peak"); if (!el) return;
+  if (!curve) { el.textContent = ""; return; }
+  const peak = curve.reduce((a, b) => Math.abs(b) > Math.abs(a) ? b : a, 0);
+  el.textContent = appT("eqCurvePeak", { db: appFixed(peak, 1) });
+}
+// 每次重绘都从头画：canvas 随面板 innerHTML 一起重建，没有增量状态需要维护。
+function paintEqCurve() {
+  const curve = eqCurveSource();
+  paintEqReadout(curve);
+  const cv = $("#ply-eq-curve");
+  if (!cv || !curve || typeof cv.getContext !== "function") return;
+  const geom = eqCurveGeom(cv);
+  if (!geom) return; // 面板折叠或尚未布局，下一次重绘再画。
+  let ctx = null;
+  try { ctx = cv.getContext("2d"); } catch (e) { return; }
+  if (!ctx) return;
+  const dpr = Math.min(Math.max(1, Number(window.devicePixelRatio) || 1), 2);
+  if (cv.width !== Math.round(geom.w * dpr) || cv.height !== Math.round(geom.h * dpr)) {
+    cv.width = Math.round(geom.w * dpr); cv.height = Math.round(geom.h * dpr);
+  }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, geom.w, geom.h);
+  const cfg = PLY.eq.cfg, peq = cfg.mode === "peq", w = geom.w, h = geom.h, yAt = geom.y;
+  const line = eqCurveColor(cv, "--line", "#2a3444");
+  const faint = eqCurveColor(cv, "--faint", "#5f6f85");
+  const muted = eqCurveColor(cv, "--muted", "#94a3b8");
+  const amber = eqCurveColor(cv, "--amber", "#f6a821");
+  const cyan = eqCurveColor(cv, "--cyan", "#34d3eb");
+  const pad = 6;
+  ctx.lineWidth = 1;
+  ctx.font = "9px ui-monospace, SFMono-Regular, Menlo, monospace";
+  ctx.textBaseline = "middle";
+  // dB 网格：0 线最亮，其余按刻度淡出，让「抬了多少」一眼读得出。
+  for (const db of eqGridDb(geom.span)) {
+    const y = Math.round(yAt(db)) + .5;
+    ctx.strokeStyle = db === 0 ? line : plyFxRgba(line, .55);
+    ctx.beginPath(); ctx.moveTo(pad, y); ctx.lineTo(w - pad, y); ctx.stroke();
+    if (db === 0) continue;
+    ctx.fillStyle = faint;
+    ctx.textAlign = "left";
+    ctx.fillText((db > 0 ? "+" : "") + db, pad, y);
+  }
+  // 频率刻度只标整数档，16 根杆下方已经有很密的标签。
+  ctx.textAlign = "center";
+  for (const f of [25, 100, 400, 1000, 4000, 10000, 20000]) {
+    const x = Math.round(geom.x(f)) + .5;
+    if (x < 6 || x > w - 6) continue;
+    ctx.strokeStyle = plyFxRgba(line, .45);
+    ctx.beginPath(); ctx.moveTo(x, geom.top); ctx.lineTo(x, geom.bottom); ctx.stroke();
+    ctx.fillStyle = faint;
+    ctx.fillText(f >= 1000 ? f / 1000 + "k" : String(f), x, h - 7);
+  }
+  // A/B 的另一档画成虚线垫在下面：切档前就看得见"切回去会变成什么样"。
+  const ref = eqABReference(curve, cfg);
+  if (ref) {
+    eqTraceCurve(ctx, ref.curve, geom);
+    ctx.setLineDash([4, 3]);
+    ctx.strokeStyle = plyFxRgba(cyan, .75);
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = cyan;
+    ctx.textAlign = "right";
+    ctx.fillText(ref.slot, w - pad, geom.top - 4);
+  }
+  const flat = curve.every(db => Math.abs(db) < 0.05);
+  eqTraceCurve(ctx, curve, geom);
+  ctx.strokeStyle = flat ? plyFxRgba(muted, .8) : amber;
+  ctx.lineWidth = flat ? 1.5 : 2;
+  ctx.stroke();
+  if (!flat) {
+    // 填充只做体量提示：闭合到 0 dB 线，boost 与 cut 一眼分得开。
+    ctx.lineTo(w, yAt(0)); ctx.lineTo(0, yAt(0)); ctx.closePath();
+    ctx.fillStyle = plyFxRgba(amber, .1);
+    ctx.fill();
+  }
+  if (peq) { paintEqHandles(ctx, geom, cfg, cyan, amber, faint); return; }
+  // 杆位圆点：把对数轴上的曲线和下方等分的 16 根杆对上。
+  for (let i = 0; i < EQ_HZ.length; i++) {
+    const g = Number(cfg.bands && cfg.bands[i]) || 0;
+    const x = geom.x(EQ_HZ[i]);
+    if (x < 2 || x > w - 2) continue;
+    ctx.beginPath();
+    ctx.arc(x, yAt(g), Math.abs(g) > 0.05 ? 3 : 1.8, 0, Math.PI * 2);
+    ctx.fillStyle = Math.abs(g) > 0.05 ? amber : plyFxRgba(faint, .8);
+    ctx.fill();
+  }
+}
+// 参量档的可拖点：外圈随 Q 变宽窄，拖拽中的点高亮并带一行读数。
+function paintEqHandles(ctx, geom, cfg, cyan, amber, faint) {
+  const bands = cfg.peq || [];
+  ctx.lineWidth = 1.5;
+  for (let i = 0; i < bands.length; i++) {
+    const b = bands[i], x = geom.x(Number(b.freq) || 0), y = geom.y(Number(b.gain) || 0);
+    const q = Math.min(Math.max(Number(b.q) || 1, EQ_PEQ_Q[0]), EQ_PEQ_Q[1]);
+    const active = (EQ_DRAG.on && EQ_DRAG.i === i) || EQ_DRAG.pick === i;
+    ctx.beginPath();
+    ctx.arc(x, y, 5 + Math.min(9, 11 / q), 0, Math.PI * 2);
+    ctx.strokeStyle = active ? cyan : plyFxRgba(cyan, .4);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(x, y, active ? 5.5 : 4.5, 0, Math.PI * 2);
+    ctx.fillStyle = Math.abs(Number(b.gain) || 0) > 0.05 ? amber : plyFxRgba(faint, .9);
+    ctx.fill();
+  }
+  const tip = bands[EQ_DRAG.on ? EQ_DRAG.i : EQ_DRAG.pick];
+  if (!tip) return;
+  ctx.textAlign = "center";
+  ctx.fillStyle = cyan;
+  ctx.fillText(`${appN(Math.round(Number(tip.freq) || 0))} Hz · ${appFixed(Number(tip.gain) || 0, 1)} dB · Q ${appFixed(Number(tip.q) || 1, 1)}`,
+    Math.min(Math.max(geom.x(Number(tip.freq) || 0), 58), geom.w - 58), 8);
+}
+// 对数轴上离点击频率最近的频段，命中测试与绘制共用 EQ_HZ 一处来源。
+function eqNearestBand(hz) {
+  let best = 0, dist = Infinity;
+  for (let i = 0; i < EQ_HZ.length; i++) {
+    const d = Math.abs(Math.log(EQ_HZ[i] / hz));
+    if (d < dist) { dist = d; best = i; }
+  }
+  return best;
+}
+// 点击曲线跳到最近的频段：只焦点并选中，不擅自改增益。
+function eqCurveJump(ev) {
+  if (PLY.eq && PLY.eq.cfg.mode === "peq") return -1; // 参量档的画布归拖拽层管，点击不改任何值。
+  const cv = $("#ply-eq-curve"); if (!cv || !PLY.eq) return -1;
+  const geom = eqCurveGeom(cv); if (!geom || !geom.rect) return -1;
+  // 跳转只认横轴：跳到最近的频段，光标落在曲线的哪一节无所谓。
+  const x = Number(ev && ev.clientX) - (Number(geom.rect.left) || 0);
+  if (!Number.isFinite(x)) return -1;
+  const i = eqNearestBand(geom.hz(x));
+  const input = $(`#ply-eq [data-band="${i}"]`);
+  if (input && typeof input.focus === "function") input.focus();
+  return i;
+}
+/* ---- 参量曲线的可拖点 ---- */
+// 点位、滚轮与长按都改同一个 PLY.eq.cfg.peq，改完只重画 canvas 和对应数字框：
+// 面板整块 innerHTML 重建会把指针正在按住的画布换掉，拖拽就会断在手势中间。
+const EQ_HIT_PX = 18, EQ_Q_HOLD_MS = 420, EQ_PEQ_MAX = 8, EQ_GAIN_STEP = .5, EQ_MOVE_PX = 3;
+const EQ_DRAG = { on: false, i: -1, pick: -1, mode: "band", id: 0, hold: 0, x: 0, y: 0, q0: 1, y0: 0, moved: false };
+function eqPeqEditable() { return !!(PLY.eq && PLY.eq.cfg.mode === "peq" && eqCanManage() && !PLY.eqBusy); }
+// 事件坐标 → 画布内像素。没有可用矩形（假 DOM、隐藏面板）时返回 null 让调用方跳过。
+function eqPointAt(ev, geom) {
+  if (!ev || !geom || !geom.rect) return null;
+  const left = Number(geom.rect.left) || 0, top = Number(geom.rect.top) || 0;
+  const x = Number(ev.clientX), y = Number(ev.clientY);
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+  return { x: x - left, y: y - top };
+}
+function eqHitBand(geom, x, y) {
+  const bands = (PLY.eq && PLY.eq.cfg.peq) || [];
+  let best = -1, dist = EQ_HIT_PX;
+  for (let i = 0; i < bands.length; i++) {
+    const dx = geom.x(Number(bands[i].freq) || 0) - x, dy = geom.y(Number(bands[i].gain) || 0) - y;
+    const d = Math.hypot(dx, dy);
+    if (d <= dist) { dist = d; best = i; }
+  }
+  return best;
+}
+function eqCurveCanvas() { return $("#ply-eq-curve"); }
+// 频率取整 Hz、增益取 .5 dB 台阶：数字框与拖点共用同一套落点，拖完的值一定写得回去。
+function eqClampFreq(hz) {
+  const v = Number(hz);
+  if (!Number.isFinite(v)) return 1000;
+  return Math.min(EQ_PEQ_FREQ[1], Math.max(EQ_PEQ_FREQ[0], Math.round(v)));
+}
+function eqClampGain(db) {
+  const v = Number(db);
+  if (!Number.isFinite(v)) return 0;
+  return Math.min(EQ_PEQ_GAIN, Math.max(-EQ_PEQ_GAIN, Math.round(v / EQ_GAIN_STEP) * EQ_GAIN_STEP));
+}
+function eqFreqAt(geom, x) { return eqClampFreq(geom.hz(x)); }
+function eqGainAt(geom, y) { return eqClampGain(geom.db(y)); }
+// Q 落在服务端 design() 的同一条带内，超出的输入按端点截断而不是回落到 1。
+function eqClampQ(q) {
+  const v = Number(q);
+  if (!Number.isFinite(v) || v <= 0) return 1;
+  return Math.min(EQ_PEQ_Q[1], Math.max(EQ_PEQ_Q[0], Math.round(v * 10) / 10));
+}
+// 拖拽中的段落只改自己那一行的数字框，避免抢走键盘焦点。
+function eqSyncPeqRow(i) {
+  const b = PLY.eq && PLY.eq.cfg.peq[i]; if (!b) return;
+  const fields = [["freq", Math.round(Number(b.freq) || 0)], ["gain", Number(appFixed(b.gain, 1))], ["q", Number(appFixed(b.q, 1))]];
+  for (const [name, value] of fields) {
+    const el = $(`#ply-peq-${name}-${i}`);
+    if (el && document.activeElement !== el) el.value = String(value);
+  }
+}
+function eqPeqEdited(i) {
+  PLY.eq.cfg.preset = "custom";
+  eqSyncPeqRow(i);
+  paintEqCurve();
+  eqScheduleSave();
+}
+function onEqPointerDown(e) {
+  if (!eqPeqEditable() || !e || !e.target || e.target !== eqCurveCanvas()) return;
+  const geom = eqCurveGeom(e.target); const pt = eqPointAt(e, geom); if (!pt) return;
+  const hit = eqHitBand(geom, pt.x, pt.y);
+  if (hit < 0) { EQ_DRAG.pick = -1; return; }
+  const band = PLY.eq.cfg.peq[hit];
+  EQ_DRAG.on = true; EQ_DRAG.i = hit; EQ_DRAG.pick = hit; EQ_DRAG.mode = "band";
+  EQ_DRAG.id = Number(e.pointerId) || 0;
+  EQ_DRAG.x = pt.x; EQ_DRAG.y = pt.y; EQ_DRAG.y0 = pt.y; EQ_DRAG.q0 = Number(band.q) || 1; EQ_DRAG.moved = false;
+  clearTimeout(EQ_DRAG.hold);
+  // 手指没有滚轮：按住不动就切进 Q 档，此后上下移动改带宽而不是增益。
+  if (e.pointerType === "touch") {
+    EQ_DRAG.hold = setTimeout(() => { if (EQ_DRAG.on && EQ_DRAG.i === hit && !EQ_DRAG.moved) { EQ_DRAG.mode = "q"; EQ_DRAG.y0 = EQ_DRAG.y; if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") navigator.vibrate(12); } }, EQ_Q_HOLD_MS);
+  }
+  if (typeof e.target.setPointerCapture === "function" && e.pointerId !== undefined) {
+    try { e.target.setPointerCapture(e.pointerId); } catch (err) {}
+  }
+  paintEqCurve();
+}
+function onEqPointerMove(e) {
+  if (!EQ_DRAG.on || !e) return;
+  if (EQ_DRAG.id && e.pointerId !== undefined && Number(e.pointerId) !== EQ_DRAG.id) return;
+  const cv = eqCurveCanvas(); if (!cv) return;
+  const geom = eqCurveGeom(cv); const pt = eqPointAt(e, geom); if (!pt) return;
+  if (!EQ_DRAG.moved && Math.hypot(pt.x - EQ_DRAG.x, pt.y - EQ_DRAG.y) < EQ_MOVE_PX) return;
+  EQ_DRAG.moved = true;
+  clearTimeout(EQ_DRAG.hold);
+  const band = PLY.eq && PLY.eq.cfg.peq[EQ_DRAG.i]; if (!band) { onEqPointerUp(e); return; }
+  if (EQ_DRAG.mode === "q") {
+    // 向上拖 = 带宽变窄（Q 变大），和音频界「往上更尖」的直觉一致。
+    const drop = EQ_DRAG.y0 - pt.y;
+    band.q = Math.min(EQ_PEQ_Q[1], Math.max(EQ_PEQ_Q[0], Math.round(EQ_DRAG.q0 * Math.pow(1.6, drop / 24) * 10) / 10));
+  } else {
+    band.freq = eqFreqAt(geom, pt.x);
+    band.gain = eqGainAt(geom, pt.y);
+  }
+  eqPeqEdited(EQ_DRAG.i);
+}
+function onEqPointerUp(e) {
+  if (!EQ_DRAG.on) return;
+  clearTimeout(EQ_DRAG.hold);
+  const wasDrag = EQ_DRAG.moved;
+  EQ_DRAG.on = false; EQ_DRAG.i = -1; EQ_DRAG.moved = false; EQ_DRAG.mode = "band";
+  if (wasDrag) { paintEqCurve(); eqScheduleSave(); }
+  else paintEqCurve();
+}
+// 滚轮改 Q：光标点靠近哪个点就改哪段，没有点就退到选中段。页面滚动让给面板本体。
+function onEqWheel(e) {
+  if (!eqPeqEditable() || !e || !e.target || e.target !== eqCurveCanvas()) return;
+  const geom = eqCurveGeom(e.target); if (!geom) return;
+  const pt = eqPointAt(e, geom);
+  let i = pt ? eqHitBand(geom, pt.x, pt.y) : -1;
+  if (i < 0) i = EQ_DRAG.pick;
+  const band = i >= 0 && PLY.eq.cfg.peq[i]; if (!band) return;
+  if (typeof e.preventDefault === "function") e.preventDefault();
+  const step = e.deltaY > 0 ? 0.9 : 1.1;
+  band.q = Math.min(EQ_PEQ_Q[1], Math.max(EQ_PEQ_Q[0], Math.round((Number(band.q) || 1) * step * 10) / 10));
+  EQ_DRAG.pick = i;
+  eqPeqEdited(i);
+}
+function onEqContextMenu(e) {
+  if (!eqPeqEditable() || !e || !e.target || e.target !== eqCurveCanvas()) return;
+  const geom = eqCurveGeom(e.target); const pt = eqPointAt(e, geom); if (!pt) return;
+  const i = eqHitBand(geom, pt.x, pt.y);
+  if (typeof e.preventDefault === "function") e.preventDefault();
+  if (i >= 0) eqPeqRemove(i);
+}
+function onEqCurveDoubleClick(e) {
+  if (!eqPeqEditable() || !e || !e.target || e.target !== eqCurveCanvas()) return;
+  if (typeof e.preventDefault === "function") e.preventDefault();
+  const geom = eqCurveGeom(e.target); const pt = eqPointAt(e, geom); if (!pt) return;
+  eqPeqAddAt(eqFreqAt(geom, pt.x), eqGainAt(geom, pt.y));
+}
+function eqPeqAddAt(freq, gain) {
+  if (!PLY.eq) return;
+  const cfg = PLY.eq.cfg;
+  if ((cfg.peq || []).length >= EQ_PEQ_MAX) { toast(appT("eqPeqFull"), "warn"); return false; }
+  cfg.peq.push({ type: "peaking", freq: eqClampFreq(freq), gain: eqClampGain(gain), q: 1 });
+  cfg.preset = "custom";
+  EQ_DRAG.pick = cfg.peq.length - 1;
+  paintPlayerEQ(true); eqScheduleSave();
+  return true;
+}
+function eqPeqRemove(i) {
+  if (!PLY.eq) return;
+  const cfg = PLY.eq.cfg;
+  if (!cfg.peq[i]) return;
+  cfg.peq.splice(i, 1);
+  cfg.preset = "custom";
+  if (EQ_DRAG.pick >= cfg.peq.length) EQ_DRAG.pick = cfg.peq.length - 1;
+  paintPlayerEQ(true); eqScheduleSave();
+}
+// 双击杆归零：拖过头想撤回单段时，不必再把滑杆精准推回 0.0。
+function eqBandResetAt(target) {
+  const band = target && target.closest ? target.closest(".eq-band") : null;
+  if (!band || !PLY.eq || !eqCanManage()) return false;
+  const input = band.querySelector("input");
+  const i = Number(input && input.dataset.band);
+  if (!input || !Number.isInteger(i) || !PLY.eq.cfg.bands[i]) return false;
+  eqSetBand(i, 0, input);
+  return true;
+}
+// 双击落在滑杆、数值标签或频点标签上都算归零该段；只读会话交给 eqBandResetAt 兜。
+function onEqBandDoubleClick(e) {
+  if (!e || !e.target || !e.target.closest) return;
+  if (e.target.closest("#ply-eq") && eqBandResetAt(e.target)) e.preventDefault();
+}
+function eqSetBand(i, gain, input) {
+  if (!PLY.eq || !Number.isInteger(i) || i < 0 || i >= EQ_HZ.length) return;
+  PLY.eq.cfg.bands[i] = gain;
+  PLY.eq.cfg.preset = "custom";
+  if (input) input.value = String(gain);
+  const lab = $(`#ply-eq-band-${i}`); if (lab) lab.textContent = appFixed(gain, 1);
+  eqSyncPresetCards();
+  paintEqCurve();
+  eqScheduleSave();
+}
+/* ---- 预设卡片与 A/B ---- */
+// 预设原来只是下拉里的一行名字，看不出曲线差在哪；卡片画的就是这条曲线落到终端后的样子。
+// A/B 存两档调法，切档即改设备增益链——比较听感不必来回拖杆。
+const EQ_THUMB_DB = 12;           // 缩略图统一按 ±12 dB 取量程，卡片之间才可比
+function eqCurveOf(snapshot, rate) {
+  if (!snapshot) return null;
+  return snapshot.mode === "peq"
+    ? eqPeqCurve(snapshot.peq, snapshot.preamp, rate)
+    : eqGraphicCurve(snapshot.bands, snapshot.preamp, rate);
+}
+function eqPresetCurve(preset, rate) {
+  return eqCurveOf({ mode: preset.mode, peq: preset.peq, bands: preset.bands, preamp: preset.preamp }, rate);
+}
+// 应用预设要连均衡类型一起换：用户存的 PEQ 预设从前只会被套上增益，滤波器整段丢掉。
+function eqApplyPreset(id) {
+  const eq = PLY.eq; if (!eq) return;
+  const p = eq.presets.find(x => x.id === id);
+  if (!p) { eq.cfg.preset = id; eqSyncControls(); eqScheduleSave(); return; }
+  eq.cfg.preset = p.id;
+  eq.cfg.mode = p.mode === "peq" ? "peq" : "graphic";
+  eq.cfg.preamp = Number(p.preamp) || 0;
+  eq.cfg.bands = EQ_FREQ.map((_, i) => Number(p.bands && p.bands[i]) || 0);
+  eq.cfg.peq = (Array.isArray(p.peq) ? p.peq.slice(0, EQ_PEQ_MAX) : []).map(b => ({
+    type: b.type === "lowshelf" || b.type === "highshelf" ? b.type : "peaking",
+    freq: eqClampFreq(b.freq), gain: eqClampGain(b.gain), q: eqClampQ(b.q)
+  }));
+  paintPlayerEQ(true); eqScheduleSave();
+}
+// A/B 跟着设备走：换终端时把两档清空，免得把 A 终端的曲线切给 B 终端。
+function eqAB() {
+  if (!PLY.eqAB || PLY.eqAB.device !== PLY.deviceKey) PLY.eqAB = { device: PLY.deviceKey, slot: "a", a: null, b: null };
+  return PLY.eqAB;
+}
+function eqSnapshot() {
+  const cfg = PLY.eq.cfg;
+  return { mode: cfg.mode, preset: cfg.preset, preamp: cfg.preamp, bands: (cfg.bands || []).slice(), peq: (cfg.peq || []).map(b => ({ ...b })) };
+}
+function eqRestore(s) {
+  const cfg = PLY.eq.cfg;
+  cfg.mode = s.mode === "peq" ? "peq" : "graphic";
+  cfg.preset = s.preset;
+  cfg.preamp = Number(s.preamp) || 0;
+  cfg.bands = (s.bands || []).slice();
+  cfg.peq = (s.peq || []).map(b => ({ ...b }));
+}
+function eqABOther() { const ab = eqAB(); return ab.slot === "a" ? "b" : "a"; }
+function eqABToggle() {
+  if (!PLY.eq || !eqCanManage() || PLY.eqBusy) return;
+  const ab = eqAB(), other = ab.slot === "a" ? "b" : "a", now = eqSnapshot();
+  ab[ab.slot] = now;
+  if (!ab[other]) ab[other] = eqSnapshot();   // 空档先复制一份，第一次切过去听不出差别是对的
+  ab.slot = other;
+  eqRestore(ab[other]);
+  EQ_DRAG.pick = -1;
+  paintPlayerEQ(true); eqScheduleSave();
+  toast(appT("eqABSlot", { slot: other.toUpperCase() }), "ok");
+}
+// 只在同一均衡类型下叠参考线：图形档和参量档的纵轴量程不同，叠在一起是自欺。
+function eqABReference(curve, cfg) {
+  const ab = PLY.eqAB;
+  if (!ab || ab.device !== PLY.deviceKey || !PLY.eq) return null;
+  const other = ab.slot === "a" ? "b" : "a";
+  const snap = ab[other];
+  if (!snap || snap.mode !== cfg.mode) return null;
+  const ref = eqCurveOf(snap, eqCurveRate());
+  if (!ref || ref.length !== curve.length || ref.every((v, i) => Math.abs(v - curve[i]) < 0.05)) return null;
+  return { curve: ref, slot: other.toUpperCase() };
+}
+function paintEqAB() {
+  const chip = $("#ply-eq-ab-slot"); if (!chip || !PLY.eq) return;
+  const ab = eqAB();
+  chip.textContent = ab.slot.toUpperCase();
+  const btn = $("#ply-eq-ab");
+  if (!btn) return;
+  const other = eqABOther();
+  // 未占用的高亮说明"这一档已经存过东西"，第一按只是复制，不会凭空丢曲线。
+  btn.title = ab[other]
+    ? appT("eqABSwitch", { from: ab.slot.toUpperCase(), to: other.toUpperCase() })
+    : appT("eqABFirst", { slot: other.toUpperCase() });
+  btn.setAttribute("aria-pressed", String(ab.slot === "b"));
+}
+// 缩略图跟着面板一起重建，画完就结束：它们没有拖拽状态，不需要增量维护。
+function paintEqThumbs() {
+  const host = $("#ply-eq"), eq = PLY.eq;
+  if (!host || !eq || !host.querySelectorAll) return;
+  PLY.eqThumbOn = eq.cfg.preset;
+  const rate = eqCurveRate();
+  const dpr = Math.min(Math.max(1, Number(window.devicePixelRatio) || 1), 2);
+  for (const cv of host.querySelectorAll(".eq-thumb")) {
+    const p = eq.presets.find(x => x.id === cv.dataset.preset);
+    if (!p || typeof cv.getContext !== "function") continue;
+    const box = eqBoxSize(cv);
+    if (!box.w || !box.h) continue;
+    let ctx = null;
+    try { ctx = cv.getContext("2d"); } catch (e) { continue; }
+    if (!ctx) continue;
+    if (cv.width !== Math.round(box.w * dpr) || cv.height !== Math.round(box.h * dpr)) {
+      cv.width = Math.round(box.w * dpr); cv.height = Math.round(box.h * dpr);
+    }
+    const geom = eqGeomBox(box.w, box.h, EQ_THUMB_DB, 4, box.h - 4);
+    eqPaintThumb(cv, ctx, geom, eqPresetCurve(p, rate), cv.classList.contains("on"), dpr);
+  }
+}
+function eqPaintThumb(cv, ctx, geom, curve, on, dpr) {
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, geom.w, geom.h);
+  const line = eqCurveColor(cv, "--line", "#2a3444");
+  const faint = eqCurveColor(cv, "--faint", "#5f6f85");
+  const amber = eqCurveColor(cv, "--amber", "#f6a821");
+  const y0 = Math.round(geom.y(0)) + .5;
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = plyFxRgba(line, .7);
+  ctx.beginPath(); ctx.moveTo(0, y0); ctx.lineTo(geom.w, y0); ctx.stroke();
+  if (!curve) return;
+  eqTraceCurve(ctx, curve, geom);
+  ctx.strokeStyle = on ? amber : plyFxRgba(faint, .85);
+  ctx.lineWidth = on ? 1.8 : 1.4;
+  ctx.stroke();
+  if (!on) return;
+  ctx.lineTo(geom.w, y0); ctx.lineTo(0, y0); ctx.closePath();
+  ctx.fillStyle = plyFxRgba(amber, .12);
+  ctx.fill();
+}
+// 高亮换人了才重画缩略图：一次重算是 11 张卡 × 16 段 × 161 点，拖杆时每秒都摊不起。
+function eqSyncPresetCards() {
+  const host = $("#ply-eq"), eq = PLY.eq;
+  if (!host || !eq || !host.querySelectorAll) return;
+  const active = eq.cfg.preset;
+  if (PLY.eqThumbOn === active) return;
+  PLY.eqThumbOn = active;
+  for (const pick of host.querySelectorAll(".eq-preset-pick")) {
+    const on = pick.dataset.id === active;
+    pick.setAttribute("aria-pressed", on ? "true" : "false");
+    const thumb = pick.querySelector(".eq-thumb");
+    if (thumb) thumb.classList.toggle("on", on);
+    if (pick.parentElement) pick.parentElement.classList.toggle("on", on);
+  }
+  paintEqThumbs();
+}
+function eqPresetCards() {
+  const eq = PLY.eq;
+  // 删除入口和命名保存同进同退：访客看到的是同一张曲线图，但拿不到写控件。
+  const canWrite = eqCanManage() && !PLY.eqBusy;
+  const refs = eq.presets.filter(p => !p.user), mine = eq.presets.filter(p => p.user);
+  const card = p => {
+    const on = eq.cfg.preset === p.id;
+    return `<div class="eq-preset-card${on ? " on" : ""}">
+      <button type="button" class="eq-preset-pick" data-act="ply-eq-pick" data-id="${esc(p.id)}" aria-pressed="${on ? "true" : "false"}" title="${esc(eqPresetName(p))} · ${esc(eqCurveLabel(p))}">
+        <canvas class="eq-thumb${on ? " on" : ""}" data-preset="${esc(p.id)}" aria-label="${appH("eqThumbAria", { name: eqPresetName(p) })}"></canvas>
+        <span class="eq-preset-name">${esc(eqPresetName(p))}</span>
+        <span class="eq-preset-lab mono">${esc(eqCurveLabel(p))}</span>
+      </button>${p.user && canWrite ? `<button class="btn xs ghost eq-preset-del" data-act="ply-eq-preset-del" data-id="${esc(p.id)}" title="${appH("eqPresetDelete")}">${icon("trash", 12)}</button>` : ""}
+    </div>`;
+  };
+  const grid = list => `<div class="eq-presets">${list.map(card).join("")}</div>`;
+  // 一条没对上任何卡片的曲线也要说明它在编辑态，不然高亮全灭看起来像坏了。
+  const custom = eq.cfg.preset === "custom" ? `<span class="eq-preset-tag mono">${appH("eqCustom")}</span>` : "";
+  return `${refs.length ? `<div class="sec-title mt8">${appH("eqPreset")}${custom}</div>${grid(refs)}` : ""}${mine.length ? `<div class="sec-title mt8">${appH("eqPresetSaved")}</div>${grid(mine)}` : ""}`;
+}
 function eqPanelHtml() {
   const eq = PLY.eq; if (!eq) return empty("refresh", appT("m865"), "", true);
   const cfg = eq.cfg;
   const peq = cfg.mode === "peq";
-  const presetOpts = eq.presets.map(p => `<option value="${esc(p.id)}" ${cfg.preset === p.id ? "selected" : ""}>${esc(eqPresetName(p))}</option>`).join("") +
-    `<option value="custom" ${cfg.preset === "custom" ? "selected" : ""}>${appH("eqCustom")}</option>`;
-  const bands = EQ_FREQ.map((freq, i) => { const g = Number(cfg.bands?.[i]) || 0; return `<label class="eq-band"><input type="range" min="-12" max="12" step="0.5" value="${g}" data-change="ply-eq-band" data-band="${i}" aria-label="${esc(freq)} Hz"><span class="eq-band-val mono" id="ply-eq-band-${i}">${appFixed(g, 1)}</span><span class="eq-band-freq mono">${esc(freq)}</span></label>`; }).join("");
+  const manage = eqCanManage() && !PLY.eqBusy;
+  const lock = manage ? "" : " disabled";
+  const bands = EQ_FREQ.map((freq, i) => { const g = Number(cfg.bands?.[i]) || 0; return `<label class="eq-band"><span class="eq-band-slot"><input type="range" min="-12" max="12" step="0.5" value="${g}" data-change="ply-eq-band" data-band="${i}" aria-label="${esc(freq)} Hz"${lock}></span><span class="eq-band-val mono" id="ply-eq-band-${i}">${appFixed(g, 1)}</span><span class="eq-band-freq mono">${esc(freq)}</span></label>`; }).join("");
   const peqRows = (cfg.peq || []).map((b, i) => `<div class="peq-row">
-    <select class="inp xs" data-change="ply-peq-type" data-index="${i}" aria-label="${appH("eqPeqType")}">${["peaking", "lowshelf", "highshelf"].map(t => `<option value="${t}" ${b.type === t ? "selected" : ""}>${appH(t === "peaking" ? "eqPeaking" : t === "lowshelf" ? "eqLowShelf" : "eqHighShelf")}</option>`).join("")}</select>
-    <label class="peq-f"><span class="mono">${appH("eqFreq")}</span><input class="inp xs" type="number" min="20" max="20000" step="1" value="${Math.round(b.freq)}" data-change="ply-peq-freq" data-index="${i}"></label>
-    <label class="peq-f"><span class="mono">${appH("eqGain")}</span><input class="inp xs" type="number" min="-24" max="24" step="0.5" value="${b.gain}" data-change="ply-peq-gain" data-index="${i}"></label>
-    <label class="peq-f"><span class="mono">Q</span><input class="inp xs" type="number" min="0.1" max="10" step="0.1" value="${b.q}" data-change="ply-peq-q" data-index="${i}"></label>
-    <button class="btn xs ghost" data-act="ply-peq-del" data-index="${i}" title="${appH("eqPeqDel")}">${icon("trash", 12)}</button>
+    <select class="inp xs" data-change="ply-peq-type" data-index="${i}" aria-label="${appH("eqPeqType")}"${lock}>${["peaking", "lowshelf", "highshelf"].map(t => `<option value="${t}" ${b.type === t ? "selected" : ""}>${appH(t === "peaking" ? "eqPeaking" : t === "lowshelf" ? "eqLowShelf" : "eqHighShelf")}</option>`).join("")}</select>
+    <label class="peq-f"><span class="mono">${appH("eqFreq")}</span><input class="inp xs" type="number" id="ply-peq-freq-${i}" min="20" max="20000" step="1" value="${Math.round(b.freq)}" data-change="ply-peq-freq" data-index="${i}"${lock}></label>
+    <label class="peq-f"><span class="mono">${appH("eqGain")}</span><input class="inp xs" type="number" id="ply-peq-gain-${i}" min="-24" max="24" step="0.5" value="${b.gain}" data-change="ply-peq-gain" data-index="${i}"${lock}></label>
+    <label class="peq-f"><span class="mono">Q</span><input class="inp xs" type="number" id="ply-peq-q-${i}" min="0.1" max="10" step="0.1" value="${b.q}" data-change="ply-peq-q" data-index="${i}"${lock}></label>
+    <button class="btn xs ghost" data-act="ply-peq-del" data-index="${i}" title="${appH("eqPeqDel")}"${lock}>${icon("trash", 12)}</button>
   </div>`).join("");
   return `<div class="sec-head"><div class="sec-title">${icon("sliders", 16)} ${appH("eqTitle")}</div><div class="spacer"></div>
-    <label class="switch sm" title="${appH("eqEnable")}"><input type="checkbox" data-change="ply-eq-enabled" ${cfg.enabled ? "checked" : ""} ${eq.bypass ? "disabled" : ""} aria-label="${appH("eqEnable")}"><span class="track"></span></label>
-    <button class="btn xs ghost" data-act="ply-eq-reset">${appH("eqReset")}</button></div>
+    <label class="switch sm" title="${appH("eqEnable")}"><input type="checkbox" data-change="ply-eq-enabled" ${cfg.enabled ? "checked" : ""} ${eq.bypass || !manage ? "disabled" : ""} aria-label="${appH("eqEnable")}"><span class="track"></span></label>
+    <button class="btn xs ghost" id="ply-eq-ab" data-act="ply-eq-ab"${lock}>A/B <span class="mono" id="ply-eq-ab-slot">A</span></button>
+    <button class="btn xs ghost" data-act="ply-eq-reset"${lock}>${appH("eqReset")}</button></div>
     ${eq.bypass ? `<div class="banner warn mt8">${appH("eqBypass")}</div>` : ""}
+    ${eq.dlna ? `<div class="banner warn mt8">${appH("eqDlnaNote")}</div>` : ""}
+    ${manage ? "" : `<div class="banner warn mt8">${appH("eqReadOnly")}</div>`}
     <div class="eq-row">
-      <label class="field"><span>${appH("eqMode")}</span><select class="inp" data-change="ply-eq-mode" aria-label="${appH("eqMode")}"><option value="graphic" ${!peq ? "selected" : ""}>${appH("eqGraphic")}</option><option value="peq" ${peq ? "selected" : ""}>${appH("eqPeq")}</option></select></label>
-      ${peq ? "" : `<label class="field"><span>${appH("eqPreset")}</span><select class="inp" data-change="ply-eq-preset" aria-label="${appH("eqPreset")}">${presetOpts}</select></label>`}
-      <label class="field eq-preamp"><span>${appH("eqPreamp")} <span id="ply-eq-preamp-val" class="mono">${appFixed(cfg.preamp, 1)}</span> dB</span><input type="range" min="-12" max="6" step="0.5" value="${cfg.preamp}" data-change="ply-eq-preamp" aria-label="${appH("eqPreamp")}"></label>
+      <label class="field"><span>${appH("eqMode")}</span><select class="inp" data-change="ply-eq-mode" aria-label="${appH("eqMode")}"${lock}><option value="graphic" ${!peq ? "selected" : ""}>${appH("eqGraphic")}</option><option value="peq" ${peq ? "selected" : ""}>${appH("eqPeq")}</option></select></label>
+      <label class="field eq-preamp"><span>${appH("eqPreamp")} <span id="ply-eq-preamp-val" class="mono">${appFixed(cfg.preamp, 1)}</span> dB</span><input type="range" min="-12" max="6" step="0.5" value="${cfg.preamp}" data-change="ply-eq-preamp" aria-label="${appH("eqPreamp")}"${lock}></label>
     </div>
-    ${peq ? `<div class="peq-list">${peqRows || `<div class="f-hint">${appH("eqPeqEmpty")}</div>`}</div><button class="btn xs ghost mt8" data-act="ply-peq-add">${icon("plus", 12)} ${appH("eqPeqAdd")}</button>` : `<div class="eq-bands">${bands}</div>`}`;
+    ${peq ? `${eqCurveHtml()}<details class="peq-form"><summary>${appH("eqPeqForm")}</summary><div class="peq-list">${peqRows || `<div class="f-hint">${appH("eqPeqEmpty")}</div>`}</div><button class="btn xs ghost mt8" data-act="ply-peq-add"${lock}>${icon("plus", 12)} ${appH("eqPeqAdd")}</button></details>` : `${eqCurveHtml()}<div class="eq-bands">${bands}</div>`}
+    ${eqPresetCards()}
+    ${manage ? `<div class="eq-preset-foot"><label class="field"><span>${appH("eqPresetName")}</span><input class="inp" id="ply-eq-preset-name" maxlength="40" placeholder="${appH("eqPresetPlaceholder")}"></label><button class="btn xs ghost" data-act="ply-eq-preset-save">${appH("eqPresetSave")}</button></div>` : ""}`;
 }
-function paintPlayerEQ() {
+function paintPlayerEQ(structural) {
   const el = $("#ply-eq"); if (!el) return;
   if (!PLY.eqOpen) { el.classList.add("hidden"); el.innerHTML = ""; }
-  else { el.classList.remove("hidden"); el.innerHTML = eqPanelHtml(); }
+  // 拖点期间不重建面板：innerHTML 一换，指针按着的那块 canvas 就没了，手势当场断。
+  // 结构变化（加段、删段、换模式）必须重建，调用方传 structural 强行穿透这道守卫。
+  else if (EQ_DRAG.on && !structural) { el.classList.remove("hidden"); paintEqCurve(); }
+  // 缩略图是一次性静态画，跟面板同生同死，不参与每秒重绘。
+  else { el.classList.remove("hidden"); el.innerHTML = eqPanelHtml(); paintEqThumbs(); paintEqCurve(); paintEqAB(); }
   paintEqToggle();
 }
 // The console button opens and collapses the EQ panel; its lit state always
@@ -4619,11 +6719,12 @@ async function loadPlayerEQ() {
       api("GET", `/nodes/${enc(PLY.nodeId)}/devices/${enc(hw)}/dsp`)
     ]);
     if (PLY.deviceKey !== deviceKey) return;
-    PLY.eq = { presets: Array.isArray(presets) ? presets : [], cfg: { enabled: !!cfg.enabled, preset: cfg.preset || "flat", preamp: Number(cfg.preamp) || 0, bands: Array.isArray(cfg.bands) ? cfg.bands.slice(0, EQ_FREQ.length) : new Array(EQ_FREQ.length).fill(0), mode: cfg.mode === "peq" ? "peq" : "graphic", peq: Array.isArray(cfg.peq) ? cfg.peq.slice(0, 8) : [] }, bypass: !!cfg.bypass };
-    while (PLY.eq.cfg.bands.length < EQ_FREQ.length) PLY.eq.cfg.bands.push(0);
     const known = (PB.registry || []).find(x => playbackDeviceKey(x) === deviceKey);
+    // DLNA 渲染器由设备自己出声，终端的增益链不经过它，EQ 开关在服务端就是 bypass。
+    PLY.eq = { presets: Array.isArray(presets) ? presets : [], cfg: { enabled: !!cfg.enabled, preset: cfg.preset || "flat", preamp: Number(cfg.preamp) || 0, bands: Array.isArray(cfg.bands) ? cfg.bands.slice(0, EQ_FREQ.length) : new Array(EQ_FREQ.length).fill(0), mode: cfg.mode === "peq" ? "peq" : "graphic", peq: Array.isArray(cfg.peq) ? cfg.peq.slice(0, 8) : [] }, bypass: !!cfg.bypass, dlna: known?.transport === "dlna" };
+    while (PLY.eq.cfg.bands.length < EQ_FREQ.length) PLY.eq.cfg.bands.push(0);
     if (known) known.dsp_enabled = PLY.eq.cfg.enabled;
-    paintPlayerEQ();
+    paintPlayerEQ(true);
     paintBarEq(PB.deviceKey);
   } catch (e) {
     if (PLY.deviceKey === deviceKey) { PLY.eq = null; const el = $("#ply-eq"); if (el && PLY.eqOpen) el.innerHTML = `<div class="banner err">${esc(appT("eqLoadFailed"))}：${esc(e.message)}</div>`; }
@@ -4635,6 +6736,8 @@ function eqScheduleSave() {
 }
 async function savePlayerEQ() {
   const eq = PLY.eq, deviceKey = PLY.deviceKey; if (!eq || !deviceKey) return;
+  // 面板按会话收成只读，这里再兜一道：访客的拖拽改动留在内存，不发写入请求。
+  if (!eqCanManage()) return;
   const hw = deviceKey.slice(PLY.nodeId.length + 2);
   try {
     await api("PUT", `/nodes/${enc(PLY.nodeId)}/devices/${enc(hw)}/dsp`, eq.cfg);
@@ -4645,6 +6748,41 @@ async function savePlayerEQ() {
     paintBarEq(PB.deviceKey);
   } catch (e) { toast(e.message, "err"); }
 }
+async function eqPresetSave() {
+  const eq = PLY.eq; if (!eq || PLY.eqBusy || !eqCanManage()) return;
+  const input = $("#ply-eq-preset-name"), name = (input?.value || "").trim();
+  if (!name || Array.from(name).length > 40) { toast(appT("eqPresetNameRequired"), "warn"); return; }
+  const deviceKey = PLY.deviceKey;
+  PLY.eqBusy = true; paintPlayerEQ(true);
+  try {
+    const saved = await api("POST", "/dsp/presets", { name, config: eq.cfg });
+    if (!saved || !saved.id) throw new Error(appT("eqPresetSaveFailed"));
+    const presets = await api("GET", "/dsp/presets");
+    if (PLY.eq !== eq) return;
+    eq.presets = Array.isArray(presets) ? presets : eq.presets;
+    // 命名曲线同时把设备指到它，下拉框显示的名字才和实际增益一致。
+    eq.cfg.preset = saved.id;
+    await api("PUT", `/nodes/${enc(PLY.nodeId)}/devices/${enc(deviceKey.slice(PLY.nodeId.length + 2))}/dsp`, eq.cfg);
+    if (input) input.value = "";
+    toast(appT("eqPresetSavedToast", { name: eqPresetName(saved) }), "ok");
+  } catch (e) { toast(e.message, "err"); }
+  finally { PLY.eqBusy = false; paintPlayerEQ(true); }
+}
+async function eqPresetDelete(id) {
+  const eq = PLY.eq; if (!eq || PLY.eqBusy || !eqCanManage()) return;
+  const preset = eq.presets.find(p => p.id === id); if (!preset) return;
+  const ok = await confirmDlg({ title: appT("eqPresetDeleteTitle"), message: appT("eqPresetDeleteMessage", { name: eqPresetName(preset) }), okText: appT("eqPresetDelete") });
+  if (!ok) return;
+  PLY.eqBusy = true; paintPlayerEQ(true);
+  try {
+    await api("DELETE", `/dsp/presets/${enc(id)}`);
+    // 设备行保留它由哪条曲线建出的增益；服务端读回时会把失效的标签降级为自定义。
+    eq.presets = eq.presets.filter(p => p.id !== id);
+    if (eq.cfg.preset === id) eq.cfg.preset = "custom";
+    toast(appT("eqPresetDeleted"), "ok");
+  } catch (e) { toast(e.message, "err"); }
+  finally { PLY.eqBusy = false; paintPlayerEQ(true); }
+}
 function eqSyncControls() {
   const eq = PLY.eq; if (!eq) return;
   eq.cfg.bands.forEach((g, i) => {
@@ -4653,7 +6791,9 @@ function eqSyncControls() {
   });
   const pre = $('#ply-eq [data-change="ply-eq-preamp"]'); if (pre && document.activeElement !== pre) pre.value = String(eq.cfg.preamp);
   const pv = $("#ply-eq-preamp-val"); if (pv) pv.textContent = appFixed(eq.cfg.preamp, 1);
-  const sel = $('#ply-eq [data-change="ply-eq-preset"]'); if (sel) sel.value = eq.cfg.preset;
+  eqSyncPresetCards();
+  // 预设是一次性换整条链，滑杆逐个同步完再重画总曲线。
+  paintEqCurve();
 }
 function plyTag(label, value, attrs = "") {
   const body = `<span>${esc(label)}</span><b>${esc(value)}</b>`;
@@ -4666,9 +6806,33 @@ function plyTag(label, value, attrs = "") {
 function plyDrill(act, name) {
   return `data-act="${act}" data-name="${esc(name)}" title="${appH("plyFieldJump", { name })}"`;
 }
+function fmtKHz(rate) {
+  return rate ? (Number.isInteger(rate / 1000) ? appN(rate / 1000) : appFixed(rate / 1000, 1)) + " kHz" : "—";
+}
 function plyAudioSpec(rate, bits, channels) {
-  const kHz = rate ? (Number.isInteger(rate / 1000) ? appN(rate / 1000) : appFixed(rate / 1000, 1)) + " kHz" : "—";
-  return [kHz, bits ? appN(bits) + " bit" : "—", channels ? appN(channels) + " ch" : "—"].join(" / ");
+  return [fmtKHz(rate), bits ? appN(bits) + " bit" : "—", channels ? appN(channels) + " ch" : "—"].join(" / ");
+}
+// V2/T1: the terminal reports its real output clock as output_rate and the server
+// only captures it once confirmed (>0), so the source → output pair is the visible
+// bit-perfect / resample evidence.
+function ratePairTip(p) {
+  const src = Number(p.source_rate) || 0, out = Number(p.output_rate) || 0;
+  return src && out ? appT("ratePair", { value: fmtKHz(src), value2: fmtKHz(out) }) : "";
+}
+function underrunTip(nodeArch) {
+  const base = appT("plyUnderrunTip");
+  return nodeArch === "android" ? base + " · " + appT("plyUnderrunAndroidNote") : base;
+}
+// The console shows only the terminal's own buffer_ms on a two-second scale. The server's
+// end-to-end projection (buffered_ms, queue_ms, hw_ms) stays in the status payload for
+// reporting and pacing, but is deliberately not surfaced in the interface.
+const PLY_BUFFER_FULL_MS = 2000;
+function bufferMeterHtml(p, active) {
+  if (!active || !p) return "";
+  const ms = Number(p.buffer_ms) || 0;
+  const pct = Math.round(clamp(ms / PLY_BUFFER_FULL_MS * 100, 0, 100));
+  const color = pct < 15 ? "red" : pct >= 50 ? "green" : "";
+  return meter(appT("plyBufferMeter"), pct, appN(ms) + " ms", color);
 }
 function paintPlayerLive() {
   const deviceKey = PLY.deviceKey; if (!deviceKey || !$("#ply-body")) return;
@@ -4678,7 +6842,7 @@ function paintPlayerLive() {
   const pos = q.position || 0;
   const queueTrack = (p.track_id && tracks.find(x => x && x.track_id === p.track_id)) || tracks[pos] || null;
   const qt = queueTrack && typeof queueTrack === "object" ? queueTrack : {};
-  const libraryTrack = p.track_id ? S.tracks.find(x => x.id === p.track_id) || (PB.trackID === p.track_id ? PB.track : null) : null;
+  const libraryTrack = p.track_id ? trackIndex().get(p.track_id) || (PB.trackID === p.track_id ? PB.track : null) : null;
   const t = { ...(libraryTrack || {}), ...qt };
   const connected = deviceKey === PB.deviceKey && playerBarConnected();
   const playing = connected && !!p.playing, paused = connected && p.state === "paused", active = playing || paused;
@@ -4716,12 +6880,20 @@ function paintPlayerLive() {
   if (hasTrack && t.album_artist && t.album_artist !== artist) tags.push(plyTag(I18n.t("features.libAlbumArtist"), t.album_artist));
   if (hasTrack && t.composer) tags.push(plyTag(I18n.t("features.composers"), t.composer));
   set("#ply-tags", tags.join(""));
-  set("#ply-badges", (connected ? badge(appT("m817"), "ok") : badge(appT("m877"), "muted")) +
+  // 连接状态、输出码率与播放状态不再单列：此处只保留格式与异常披露类徽标。
+  set("#ply-badges",
     (p.mqa ? " " + codecMark("mqa", "MQA") + (p.bit_perfect ? " " + badge(appT("mqaBitPerfect"), "ok") : " " + badge(appT("mqaNotBitPerfect"), "warn")) : "") +
     (p.dop ? " " + codecMark("dsd", "DSD") + (p.bit_perfect ? " " + badge(appT("dopBitPerfect"), "ok") : " " + badge(appT("mqaNotBitPerfect"), "warn")) : "") +
-    (p.converted ? " " + codecMark("pcm", "DSD→PCM") : "") +
-    (playing ? " " + badge(appT("m819"), "ok") : paused ? " " + badge(appT("m181"), "warn") : "") +
-    (p.underruns ? " " + badge("underrun ×" + p.underruns, "warn") : ""));
+    (p.converted ? " " + codecMark("pcm", "DSD→PCM", [appT("dsdConverted"), ratePairTip(p)].filter(Boolean).join(" · ")) : "") +
+    // T3①: the terminal reopened the same card through ALSA's plug layer after a
+    // strict hw direct-out failed — disclosed, not silently converted.
+    (p.output_fallback ? " " + codecMark("pcm", I18n.t("features.outputFallbackMark"), I18n.t("features.outputFallback", { device: p.output_fallback })) : "") +
+    // A DTS disc is decoded by the server into stereo PCM: not bit-perfect, not DSD, and
+    // the reason the file's own "WAV" label does not describe what the DAC is receiving.
+    (hasTrack && String(t.codec || (libraryTrack && libraryTrack.codec) || "").toLowerCase() === "dts" ? " " + codecMark("dts", "DTS→PCM", I18n.t("features.dtsDisc")) : "") +
+    (p.seeking && playing ? " " + badge(I18n.t("features.seekingMark"), "warn") : "") +
+    (p.underruns ? " " + badge(appT("plyUnderruns", { n: Number(p.underruns) }), "warn", underrunTip((S.nodes.find(n => n.node_id === PLY.nodeId) || {}).arch)) : ""));
+  set("#ply-buffer", bufferMeterHtml(p, active));
   const sleepAt = Number(p.sleep_stop_at) || 0;
   paintSleepPopover("ply", connected ? deviceKey : "", sleepAt);
   const seek = $("#ply-seek");
@@ -4751,10 +6923,11 @@ function paintPlayerLive() {
     pp.setAttribute("aria-label", label);
   }
   const prev = $("#ply-prev"), next = $("#ply-next"), stop = $("#ply-stop");
-  if (prev) prev.disabled = !connected || !tracks.length;
-  if (next) next.disabled = !connected || !tracks.length || pos >= tracks.length - 1;
-  if (stop) stop.disabled = !hasTrack && !p.session_id;
   const mode = q.mode || "sequence";
+  const wraps = mode === "loop_all" || mode === "shuffle";
+  if (prev) prev.disabled = !connected || !tracks.length || (!wraps && pos <= 0);
+  if (next) next.disabled = !connected || !tracks.length || (!wraps && pos >= tracks.length - 1);
+  if (stop) stop.disabled = !hasTrack && !p.session_id;
   paintModePopover("ply", mode, connected);
   paintDeviceMenu("ply", deviceKey, !PB.loaded || PB.devicesError || !PB.devices.length);
   for (const selector of ["#ply-add-toggle", "#ply-save"]) { const el = $(selector); if (el) el.disabled = !connected; }
@@ -4886,24 +7059,44 @@ async function sleepCancel(rawKey) {
     closeSleepPopovers(); refreshPlayerBar();
   } catch (e) { toast(e.message, "err"); }
 }
+function queuePosition(q) {
+  const tracks = (q && q.tracks) || [];
+  if (!tracks.length) return 0;
+  const pos = Number(q && q.position);
+  return Number.isInteger(pos) ? Math.max(0, Math.min(tracks.length - 1, pos)) : 0;
+}
+// Rows before the cursor are already played and the current row stays put; only
+// the unplayed suffix can be reordered.
+function queueReorderStart(q) {
+  const tracks = (q && q.tracks) || [];
+  return tracks.length ? queuePosition(q) + 1 : 0;
+}
 function playerQueueList(deviceKey, q, connected = false, from = 0, to = ((q && q.tracks) || []).length) {
   const tracks = (q && q.tracks) || [];
   if (!tracks.length) return empty("music", appT("m878"), appH("m879"), true);
-  const pos = q.position || 0;
+  const pos = queuePosition(q);
   // A drag permutes the visible rows while the server keeps its own order, so
   // the row actions stay bound to the original index and only the painting moves.
   const src = q.dragOrder || null;
-  return `<div class="q-list">` + tracks.slice(from, to).map((t, k) => { const v = from + k, i = src ? src[v] : v, cur = v === pos; return `
-    <div class="q-row ${cur ? "cur" : ""}${i === QD.idx && QD.on ? " q-drag" : ""}" data-idx="${i}" data-connected="${connected ? "1" : "0"}">
+  // The shuffle badge only marks unplayed rows: the mode randomises just the
+  // unplayed suffix (played rows and the current row keep their original
+  // order), so only those rows can also be dragged to adjust.
+  const shuffled = (q.mode || "sequence") === "shuffle";
+  return `<div class="q-list">` + tracks.slice(from, to).map((t, k) => {
+    const v = from + k, i = src ? src[v] : v, cur = v === pos, played = v < pos, unplayed = v > pos;
+    const rowClass = ["q-row", cur ? "cur" : "", played ? "played" : "", i === QD.idx && QD.on ? "q-drag" : ""].filter(Boolean).join(" ");
+    return `
+    <div class="${rowClass}" data-idx="${i}" data-connected="${connected ? "1" : "0"}">
       <span class="q-idx mono">${cur ? icon("speaker", 12) : v + 1}</span>
       <span class="q-info">
-        <span class="q-title truncate">${esc(t.title || t.track_id)}${t.mqa ? " " + badge("MQA", "gold") : ""}${t.codec === "dsd" ? " " + badge("DSD", "gold") : ""}${t.cue_end ? " " + badge("CUE", "gold") : ""}${t.missing ? " " + badge(appT("m348"), "warn") : ""}</span>
-        <span class="q-sub txt-faint">${esc([t.artist, t.album].filter(Boolean).join(" · ") || "—")}${t.duration_ms ? " · " + fmtDur(t.duration_ms) : ""}</span>
+        ${queueTrackTitle(t)}
+        ${queueTrackSub(t, shuffled && unplayed ? " · " + esc(appT("plyQueueShuffled")) : "")}
       </span>
       <span class="q-acts">
         ${!cur ? `<button class="btn xs ghost" data-act="queue-jump" data-id="${esc(deviceKey)}" data-idx="${i}" ${connected ? "" : "disabled"} title="${appH("m880")}">${icon("play", 12)}</button>` : ""}
         <button class="btn xs ghost" data-act="queue-remove" data-id="${esc(deviceKey)}" data-idx="${i}" ${connected ? "" : "disabled"} title="${appH("m881")}">${icon("x", 12)}</button>
       </span>
+      ${unplayed ? `<span class="q-grip" aria-hidden="true" title="${appH("queueDragHint")}">${icon("grip", 14)}</span>` : ""}
     </div>`; }).join("") + `</div>`;
 }
 const Q_BUFFER = 60, Q_ROW_FALLBACK = 57, Q_ROW_GAP = 4;
@@ -4922,10 +7115,8 @@ function setQueueHTML(host, html) {
   host.innerHTML = html;
 }
 function playerQueueDuration(tracks) {
-  const seconds = Math.floor(tracks.reduce((total, track) => total + (Number.isFinite(track?.duration_ms) ? Math.max(0, track.duration_ms) : 0), 0) / 1000);
-  const hours = Math.floor(seconds / 3600), minutes = Math.floor(seconds / 60) % 60;
-  return hours ? appT("queueDurationHours", { hours: appN(hours), minutes: appN(minutes) })
-    : appT("queueDurationMinutes", { minutes: appN(minutes), seconds: appN(seconds % 60) });
+  const ms = tracks.reduce((total, track) => total + (Number.isFinite(track?.duration_ms) ? Math.max(0, track.duration_ms) : 0), 0);
+  return fmtDur(ms);
 }
 function paintQueueViewport(host, deviceKey, state, connected, center, scrollOnly = false) {
   if (!host) return;
@@ -5000,21 +7191,24 @@ function onQueueDoubleClick(e) {
 /* ---- queue row drag reorder ---- */
 const Q_HOLD_MS = 180, Q_MOVE_PX = 4, Q_EDGE_PX = 26, Q_EDGE_STEP = 24, Q_POLL_HOLD_MS = 2500;
 const Q_FLIP_MS = 140, Q_SETTLE_MS = 160, Q_EASE = "cubic-bezier(.2,.8,.2,1)", Q_LIFT_PX = 12;
-const QD = { armed: false, on: false, pointer: 0, idx: -1, at: 0, count: 0, y: 0, anchor: 0, pitch: 0,
+const QD = { armed: false, on: false, pointer: 0, idx: -1, at: 0, count: 0, start: 0, y: 0, anchor: 0, pitch: 0,
   touch: false, timer: 0, host: null, until: 0, ghost: null, raf: 0 };
 // The permutation is kept apart from the rows so the virtual list can paint any
 // window of it, and so a drag can be driven from pointer coordinates alone.
+// Played and current rows keep their slots: only QD.start..count-1 permute.
 function queueDragOrder() {
   const out = [];
-  for (let i = 0; i < QD.count; i++) if (i !== QD.idx) out.push(i);
-  out.splice(Math.max(0, Math.min(out.length, QD.at)), 0, QD.idx);
+  const start = Math.max(0, Math.min(QD.count, QD.start));
+  for (let i = 0; i < start; i++) out.push(i);
+  for (let i = start; i < QD.count; i++) if (i !== QD.idx) out.push(i);
+  out.splice(Math.max(start, Math.min(QD.count - 1, QD.at)), 0, QD.idx);
   return out;
 }
 function queueDragView(q) {
   const tracks = (q && q.tracks) || [];
   if (!QD.on || QD.count !== tracks.length) return q;
   const order = queueDragOrder();
-  return { ...q, tracks: order.map(i => tracks[i]), position: order.indexOf(q.position || 0), dragOrder: order };
+  return { ...q, tracks: order.map(i => tracks[i]), position: order.indexOf(queuePosition(q)), dragOrder: order };
 }
 // Flip the painted rows into `next`: the nodes stay alive, so a neighbour that changed
 // slot glides instead of teleporting. Without layout the move simply happens.
@@ -5101,7 +7295,7 @@ function queueDragPaint(host) {
 function queueDragRelease() {
   clearTimeout(QD.timer); QD.timer = 0;
   const host = QD.host, ghost = QD.ghost;
-  QD.armed = false; QD.on = false; QD.idx = -1; QD.count = 0; QD.pointer = 0;
+  QD.armed = false; QD.on = false; QD.idx = -1; QD.at = 0; QD.count = 0; QD.start = 0; QD.pointer = 0;
   QD.host = null; QD.ghost = null;
   if (ghost && ghost.style && ghost.classList) {
     // The row already sits in the slot it was dropped into, so only the leftover
@@ -5120,6 +7314,12 @@ function queueDragStart() {
   const host = QD.host;
   if (!host) return;
   queueGhost(host);
+  // The long press is the commitment point on touch: haptic feedback plus the
+  // row already floating under the finger, before any travel is required.
+  if (QD.touch) {
+    if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") { try { navigator.vibrate(12); } catch (e) { /* unsupported */ } }
+    queueLift(host, QD.y);
+  }
   // Touch gestures that were already scrolling must not steal the pointer once
   // the long press wins.
   if (host.style && typeof host.style.setProperty === "function") host.style.setProperty("touch-action", "none");
@@ -5143,11 +7343,11 @@ function onQueuePointerDown(e) {
   const hit = queueDragRow(e, e.target);
   if (!hit) return;
   const q = S.nodeQueue[PLY.deviceKey] || {};
-  if ((q.mode || "sequence") === "shuffle") { toast(appT("plyDragShuffle"), "warn"); return; }
   const tracks = q.tracks || [];
-  if (!Number.isInteger(hit.idx) || hit.idx < 0 || hit.idx >= tracks.length || tracks.length < 2) return;
+  const start = queueReorderStart(q);
+  if (!Number.isInteger(hit.idx) || hit.idx < start || hit.idx >= tracks.length || tracks.length - start < 2) return;
   queueDragRelease();
-  QD.armed = true; QD.idx = hit.idx; QD.at = hit.idx; QD.count = tracks.length;
+  QD.armed = true; QD.idx = hit.idx; QD.at = hit.idx; QD.count = tracks.length; QD.start = start;
   QD.y = Number(e.clientY) || 0; QD.anchor = QD.y; QD.pointer = e.pointerId;
   QD.touch = e.pointerType !== "mouse"; QD.host = hit.host;
   QD.pitch = queueRowHeight(hit.host) || Q_ROW_FALLBACK;
@@ -5184,7 +7384,7 @@ function onQueuePointerMove(e) {
   }
   if (typeof e.preventDefault === "function") e.preventDefault();
   queueDragEdge(y);
-  const at = Math.max(0, Math.min(QD.count - 1, QD.idx + Math.round((y - QD.anchor) / QD.pitch)));
+  const at = Math.max(QD.start, Math.min(QD.count - 1, QD.idx + Math.round((y - QD.anchor) / QD.pitch)));
   if (at !== QD.at) {
     QD.at = at;
     queueDragPaint(QD.host);
@@ -5194,23 +7394,49 @@ function onQueuePointerMove(e) {
 function onQueuePointerUp(e) {
   if (!QD.armed || (e && e.pointerId !== undefined && QD.pointer !== e.pointerId)) return;
   const order = QD.on ? queueDragOrder() : null;
+  const moved = QD.idx;
   queueDragRelease();
   // A press that never travelled is a click. Repainting here would rebuild the rows and
   // the browser could no longer pair the two halves into a double click.
-  if (order) queueDragCommit(order);
+  if (order) queueDragCommit(order, moved);
 }
 function onQueuePointerCancel() {
   const wasOn = QD.on, host = QD.host;
   queueDragRelease();
   if (wasOn && !queueFlipRestore(host)) paintPlayerLive();
 }
-async function queueDragCommit(order) {
+// A drag that displaced exactly one row (everything else stayed put) is a
+// single-item move: the server can fold it under the queue lock and keep the
+// cursor anchored, which the whole-table rewrite cannot promise for shuffle
+// rows. Multi-row permutations remain a reorder of the visible list.
+function queueSingleMove(order, moved) {
+  let a = -1, b = -1;
+  for (let i = 0; i < order.length; i++) if (order[i] !== i) { if (a < 0) a = i; b = i; }
+  if (a < 0) return null;
+  if (order[a] === a + 1 && order[b] === a) {
+    for (let i = a; i < b; i++) if (order[i] !== i + 1) return null;
+    // An adjacent swap has two equivalent descriptions; name the row the user moved.
+    return moved === b ? { from: b, to: a } : { from: a, to: b };
+  }
+  if (order[a] === b) {
+    for (let i = a + 1; i <= b; i++) if (order[i] !== i - 1) return null;
+    return { from: b, to: a };
+  }
+  return null;
+}
+async function queueDragCommit(order, moved) {
   const deviceKey = PLY.deviceKey, q = S.nodeQueue[deviceKey];
   const tracks = (q && q.tracks) || [];
-  if (order.every((i, v) => i === v)) { paintPlayerLive(); return; }
+  const pos = queuePosition(q), start = queueReorderStart(q);
+  const valid = Array.isArray(order) && order.length === tracks.length
+    && order.every(i => Number.isInteger(i) && i >= 0 && i < tracks.length)
+    && new Set(order).size === tracks.length
+    && order.slice(0, start).every((i, v) => i === v)
+    && order.slice(start).every(i => i >= start);
+  if (!valid || order.every((i, v) => i === v)) { paintPlayerLive(); return; }
   const target = tracks.length === order.length && tracks.every(t => t && t.track_id) ? requirePlaybackDevice(deviceKey) : null;
   if (!target) { paintPlayerLive(); return; }
-  const position = order.indexOf(q.position || 0);
+  const position = order.indexOf(pos);
   S.nodeQueue[deviceKey] = { ...q, tracks: order.map(i => tracks[i]), position };
   QD.until = Date.now() + Q_POLL_HOLD_MS;
   // The rows already sit in the committed order, so hand them the new indexes and remember
@@ -5218,10 +7444,15 @@ async function queueDragCommit(order) {
   queueIndexes($("#ply-qlist"), PLY.qRange.from || 0);
   queueRemember(deviceKey);
   paintPlayerLive();
+  const mv = queueSingleMove(order, moved);
   try {
-    const r = await api("PUT", `/nodes/${enc(target.id)}/queue`, { track_ids: order.map(i => tracks[i].track_id), position, device_key: deviceKey });
+    const body = mv ? { ...mv, device_key: deviceKey }
+      : { track_ids: order.map(i => tracks[i].track_id), position, device_key: deviceKey };
+    const r = mv ? await api("POST", `/nodes/${enc(target.id)}/queue/move`, body)
+      : await api("PUT", `/nodes/${enc(target.id)}/queue`, body);
+    const next = mv && r ? r.queue : r;
     // The write answers with the stored queue, so polling may take over again.
-    if (r && Array.isArray(r.tracks)) { S.nodeQueue[deviceKey] = r; QD.until = 0; }
+    if (next && Array.isArray(next.tracks)) { S.nodeQueue[deviceKey] = next; QD.until = 0; }
   } catch (e) {
     toast(e.message, "err");
     S.nodeQueue[deviceKey] = q;
@@ -5317,7 +7548,14 @@ function plyAddToggle() {
   PLY.addOpen = !PLY.addOpen;
   const box = $("#ply-add"); if (box) box.classList.toggle("hidden", !PLY.addOpen);
   paintPlayerAddToggle();
-  if (PLY.addOpen) { paintPlayerAddPanel(); const s = $("#ply-add-search"); if (s && PLY.addTab === "tracks") s.focus(); }
+  if (PLY.addOpen) {
+    // The first paged window is pulled when the panel actually opens, never
+    // when the player modal does: opening the player no longer touches the
+    // library at all.
+    const win = PLY.addWin;
+    if (PLY.addTab === "tracks" && !win.loaded && !win.busy && !win.error) plyAddLoad();
+    paintPlayerAddPanel(); const s = $("#ply-add-search"); if (s && PLY.addTab === "tracks") s.focus();
+  }
 }
 function plyAddTab(tab) {
   if (tab !== "tracks" && tab !== "playlists") return;
@@ -5336,34 +7574,98 @@ function paintPlayerAddPanel() {
   }
   if (playlists) paintPlayerAddPlaylists(); else paintPlayerAddList();
 }
-function plyAddFiltered() {
-  const q = PLY.addSearch.trim().toLowerCase();
-  return S.tracks.filter(t => t.decodable && (!q || [t.title, t.artist, t.album].some(x => String(x || "").toLowerCase().includes(q))));
+// Paged library window for the 单曲 tab: reuses /library/browse?category=tracks
+// (page_size caps at 200, the same ceiling the old client-side slice applied).
+// The search box forwards its query to the server with a 300ms debounce, so a
+// 29 MB full-library dump never crosses the wire just to fill a checklist.
+async function plyAddLoad(more = false) {
+  const win = PLY.addWin;
+  const q = win.q, seq = ++win.seq;
+  if (!more) { win.items = []; win.total = 0; win.loaded = false; }
+  win.busy = true; win.error = false;
+  paintPlayerAddList();
+  const page = more ? Math.floor(win.items.length / ADD_PAGE_SIZE) + 1 : 1;
+  try {
+    const r = await api("GET", "/library/browse?" + new URLSearchParams({
+      category: "tracks", page: String(page), page_size: String(ADD_PAGE_SIZE),
+      field: "all", sort: "name", direction: "asc", q
+    }));
+    if (seq !== win.seq) return;
+    const items = ((r && r.items) || []).map(i => i && i.track).filter(t => t && t.id && t.decodable);
+    if (more) {
+      const seen = new Set(win.items.map(t => t.id));
+      win.items = win.items.concat(items.filter(t => !seen.has(t.id)));
+    } else {
+      const seen = new Set();
+      win.items = items.filter(t => !seen.has(t.id) && seen.add(t.id));
+    }
+    win.total = Number(r && r.total) || win.items.length;
+    win.loaded = true;
+  } catch (e) {
+    if (seq !== win.seq) return;
+    win.error = true;
+  } finally {
+    if (seq === win.seq) { win.busy = false; paintPlayerAddList(); }
+  }
 }
 function plyAddCnt() {
+  const win = PLY.addWin;
   const cnt = $("#ply-add-cnt");
-  if (cnt) cnt.textContent = appT("m883", { count: appN(PLY.addSel.size), count2: plyAddFiltered().length > 200 ? appT("m882") : "" });
+  const left = Math.max(0, (Number(win.total) || 0) - win.items.length);
+  if (cnt) cnt.textContent = appT("m883", { count: appN(PLY.addSel.size), count2: win.error || left <= 0 ? "" : appT("plyAddMoreHint", { count: appN(left) }) });
   const go = $("#ply-add-go");
   if (go) {
     go.disabled = PLY.addBusy || !PLY.addSel.size;
     go.innerHTML = `${icon(PLY.addBusy ? "refresh" : "plus", 14)} ${appH(PLY.addBusy ? "m829" : "m811")}`;
   }
 }
+async function loadAddPlaylists() {
+  try { const pl = await api("GET", "/playlists"); S.playlists = Array.isArray(pl) ? pl : []; S.playlistsError = false; }
+  catch (e) { S.playlistsError = true; }
+}
+// Library changes (device inventory invalidation, mount add/remove, scan
+// completion surfacing through the devices stream) drop every track window:
+// the paged rows and the metadata index are snapshots, not sources of truth.
+function invalidateTrackWindows() {
+  clearTimeout(PLY.addTimer);
+  const win = PLY.addWin;
+  win.seq++;
+  win.items = []; win.total = 0; win.loaded = false; win.busy = false; win.error = false;
+  S.tracks = []; S.tracksError = false;
+  if (PLY.addOpen && PLY.addTab === "tracks" && $("#ply-add-list")) plyAddLoad();
+}
 function paintPlayerAddList() {
   const el = $("#ply-add-list"); if (!el) return;
-  const list = plyAddFiltered().slice(0, 200);
-  el.innerHTML = list.length ? list.map(t => `
+  const win = PLY.addWin;
+  if (win.error && !win.items.length) {
+    el.innerHTML = empty("alert", appT("plyAddTracksLoadFailed"), `<button class="btn primary sm" data-act="ply-add-retry" data-tab="tracks">${icon("refresh", 14)} ${appH("m072")}</button>`, true);
+    plyAddCnt();
+    return;
+  }
+  if (!win.items.length && win.busy) {
+    el.innerHTML = empty("refresh", I18n.t("features.loading"), "", true);
+    plyAddCnt();
+    return;
+  }
+  const rows = win.items.map(t => `
     <label class="ply-add-row ${PLY.addSel.has(t.id) ? "sel" : ""}">
       <input type="checkbox" data-change="ply-add-sel" data-id="${esc(t.id)}" ${PLY.addSel.has(t.id) ? "checked" : ""}>
       <span class="q-info">
         <span class="q-title truncate">${esc(t.title || t.id)}</span>
         <span class="q-sub txt-faint">${esc([t.artist, t.album].filter(Boolean).join(" · ") || "—")} · ${esc(t.codec || "?")}${t.duration_ms ? " · " + fmtDur(t.duration_ms) : ""}</span>
       </span>
-    </label>`).join("") : empty("search", appT("m884"), "", true);
+    </label>`).join("");
+  const more = win.total > win.items.length
+    ? `<div class="acts mt4"><button type="button" class="btn xs ghost" data-act="ply-add-more" ${win.busy ? "disabled" : ""}>${icon("plus", 12)} ${appH("plyAddMore")}</button></div>` : "";
+  el.innerHTML = rows || more ? rows + more : empty("search", appT("m884"), "", true);
   plyAddCnt();
 }
 function paintPlayerAddPlaylists() {
   const el = $("#ply-add-playlists"); if (!el) return;
+  if (S.playlistsError && !S.playlists.length) {
+    el.innerHTML = empty("alert", appT("plyAddPlaylistsLoadFailed"), `<button class="btn primary sm" data-act="ply-add-retry" data-tab="playlists">${icon("refresh", 14)} ${appH("m072")}</button>`, true);
+    return;
+  }
   el.innerHTML = S.playlists.length ? `<div class="ply-add-list">` + S.playlists.map(pl => `
     <div class="ply-add-row">
       <span class="q-info">
@@ -5458,6 +7760,13 @@ const ACT = {
   "wz-ssh-retry": () => wzSshRetry(),
   "wz-copy-token": async () => { toast(await copyText(WZ.token) ? appT("m890") : appT("m891"), "ok"); },
   "wz-copy-cmd": async () => { const ok = await copyText(installCmd()); toast(ok ? (WZ.arch === "android" ? appT("m892") : appT("m893")) : appT("m891"), "ok"); },
+  // The upgrade command is what the payload carried, so it is copied rather than retyped:
+  // the drawer must never offer a command the server did not name.
+  "tc-copy-apt": async ds => {
+    const cmd = ((S.nodeSystem[ds.id] || {}).packages || {}).upgrade_command || "";
+    if (!cmd) return toast(appT("m891"), "err");
+    toast(await copyText(cmd) ? appT("m890") : appT("m891"), "ok");
+  },
   "wz-auth": async ds => { try { await api("POST", `/nodes/${enc(ds.id)}/authorize`); toast(appT("m894"), "ok"); refreshCurrent(); } catch (e) { toast(e.message, "err"); } },
   "wz-config": ds => { closeModal(); openConfig(ds.id); },
   "wz-console": ds => { closeModal(); openConsole(ds.id); },
@@ -5511,11 +7820,10 @@ Object.assign(ACT, {
   "upd-retry": ds => updRetry(ds.id),
   "lic-open": () => openLicenseActivate(),
   "lic-submit": () => licSubmit(),
-  "lic-receipt": () => { download("/license/receipt"); toast(appT("m895"), "info"); },
+  "lic-receipt": () => download("/license/receipt", "license-receipt.txt"),
   "key-import": () => openKeyImport(),
   "key-import-submit": () => keyImportSubmit(),
   "key-trust": ds => keyTrust(ds.id),
-  "key-export": () => keyExport(),
   "audit-export": ds => auditExport(ds.fmt),
   "audit-filter": ds => {
     if (drawerCtx && drawerCtx.kind === "audit") {
@@ -5533,7 +7841,6 @@ Object.assign(ACT, {
   "alert-filter": ds => { S.alertFilter = ds.f; paintAlerts(); },
   "alert-ack": ds => alertAct(ds.id, "ack"),
   "alert-resolve": ds => alertAct(ds.id, "resolve"),
-  "lib-add": () => openMountAdd(),
   "lib-add-submit": () => submitMountAdd(),
   "lib-refresh": () => libRefresh(),
   "lib-mount": ds => libMountAct(ds.id, "mount"),
@@ -5542,16 +7849,20 @@ Object.assign(ACT, {
   "lib-scan-full": ds => libMountAct(ds.id, "scan-full"),
   "lib-archive": ds => libArchive(ds.id),
   "lib-delete": ds => libDelete(ds.id),
-  "lib-tab": ds => libraryBrowserTab(ds.f),
-  "lib-goto-nodes": () => { closeModal(); setView("nodes"); },
   "ov-goto": ds => { S.libTab = ds.tab || "albums"; setView("library"); },
   "ov-sys-toggle": () => { S.sysOpen = !S.sysOpen; paintSysStrip(); },
   "ov-days": ds => ovSetDays(Number(ds.days)),
   "ov-retry": () => refreshListening(true),
   "ov-library-retry": () => refreshOverview(),
   "ov-more": ds => { if (ds.kind === "recent") { OV.recentMore = !OV.recentMore; } else { OV.addedMore = !OV.addedMore; } paintOvRecent(); },
-  "ov-recent-tab": ds => { OV.recentTab = ds.tab === "added" ? "added" : "recent"; OV.recentMore = false; OV.addedMore = false; paintOvRecent(); },
-  "ov-track-play": ds => openTrackPlay(ds.id),
+  "ov-recent-tab": ds => { OV.recentTab = ds.tab === "added" ? "added" : ds.tab === "top" ? "top" : "recent"; OV.recentMore = false; OV.addedMore = false; paintOvRecent(); },
+  "ov-resume": () => ovResumePlay(),
+  "ov-history-open": () => { HIST.open = true; histLoad(true); },
+  "ov-hist-back": () => { HIST.open = false; paintOvRecent(); },
+  "ov-hist-more": () => histLoad(false),
+  "ov-hist-retry": () => histLoad(true),
+  "ov-hist-pin": ds => histPin(ds.track),
+  "ov-hist-hide": ds => histHide(ds.id),
   "album-open": ds => openAlbumPageFromKey(ds.ak),
   "album-page-back": () => { const from = ALB.origin; albumPageReset(); if (from) return detailRestore(from); if (S.view === "library") { if (typeof renderSidebarNav === "function") renderSidebarNav(); return refreshLibraryBrowser(); } setView("library"); },
   "album-page-retry": () => refreshLibraryBrowser(),
@@ -5573,24 +7884,41 @@ Object.assign(ACT, {
     const ids = ALB.tracks.filter(t => t.decodable && ALB.sel.has(t.id)).map(t => t.id);
     if (ids.length) openPushPicker({ trackIDs: ids, label: [ALB.album, artistLabel(ALB.artist)].filter(Boolean).join(" · ") });
   },
+  "album-copies-toggle": () => {
+    // The album page is re-read rather than filtered in memory: the counted number in
+    // the header belongs to the server, and only the server knows which rows carry a
+    // stamp twin.
+    ALB.copies = !ALB.copies; ALB.sel.clear();
+    return albumPageLoad();
+  },
   "album-open-folder": () => {
-    const t = ALB.tracks.find(x => x.mount_id && x.rel_path) || ALB.tracks[0];
-    if (!t || !t.mount_id) { toast(appT("m172"), "warn"); return; }
-    const rel = String(t.rel_path || "").replace(/\\/g, "/");
-    const dir = rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : "";
-    S.libTab = "folders"; albumPageReset();
+    const folder = albumPageFolder(ALB.tracks);
+    if (!folder) { toast(lbT("libFolderUnavailable"), "warn"); return; }
+    const sourceID = folder.sourceID;
+    const source = albumSourceRecord(sourceID);
+    const frames = albumFolderFrames(sourceID, albumSourceName(source, sourceID), folder.directory, albumFolderLive(source));
+    S.libTab = "folders"; albumPageReset(); LB.sel.clear(); LB.liveSel.clear();
     const state = lbState();
-    state.frames = [
-      { get label() { return lbT("libFolders"); }, query: { category: "folders", page: 1, page_size: lbPageSize("folders"), field: "path", sort: "name", direction: "asc", artist_mode: "album", q: "" } },
-      { label: dir || t.mount_id, query: { category: "folders", page: 1, page_size: lbPageSize("folders"), field: "path", sort: "name", direction: "asc", artist_mode: "album", q: "", source_id: t.mount_id, directory: dir, recursive: false } },
-    ];
+    state.frames = frames;
+    const sourceFrame = frames[1];
+    if (!source) {
+      const pending = albumSourceLookup(sourceID);
+      if (pending) pending.then(found => {
+        if (!found) return;
+        const folders = LB.states && LB.states.folders;
+        if (!folders || !Array.isArray(folders.frames) || !folders.frames.includes(sourceFrame)) return;
+        const upgraded = albumFolderAdoptSource(folders.frames, sourceID, found);
+        if (S.view !== "library" || S.libTab !== "folders") return;
+        if (upgraded) return refreshLibraryBrowser();
+        paintLibraryBrowserHeader();
+      });
+    }
     if (S.view === "library") { if (typeof renderSidebarNav === "function") renderSidebarNav(); return refreshLibraryBrowser(); }
     setView("library");
   },
   "album-track-play": ds => { const t = ALB.tracks.find(x => x.id === ds.id); if (t && t.decodable) openPushPicker({ trackIDs: [t.id], track: { id: t.id, title: t.title, artist: t.artist, album: t.album, codec: t.codec, mqa: t.mqa, duration_ms: t.duration_ms }, label: ALB.album }); },
   "artist-albums": ds => { if (typeof openArtistAlbums === "function") openArtistAlbums(ds.name || ""); },
   "album-push": ds => albumPush(ds.ak),
-  "album-pl": ds => { const g = albumByKey(ds.ak); if (g) openPlPicker(g.tracks.map(t => t.id)); },
   "album-track-pl": ds => openPlPicker([ds.id]),
   "pl-new": () => openPlNew([]),
   "pl-new-submit": () => plNewSubmit(),
@@ -5623,16 +7951,21 @@ Object.assign(ACT, {
   "queue-next": ds => queueMove(ds.id, "next"),
   "queue-jump": ds => queueJump(ds.id, parseInt(ds.idx, 10)),
   "queue-remove": ds => queueRemove(ds.id, parseInt(ds.idx, 10)),
-  "queue-clear": ds => queueClear(ds.id),
+  "queue-clear-all": ds => queueClear(ds.id),
+  "queue-clear-pending": ds => queueClearPending(ds.id),
   "track-enqueue-go": () => trackEnqueueGo(),
   "track-next-go": () => trackEnqueueGo(true),
-  "player-open": ds => openPlayer(ds.id),
   "play-pause": ds => playPause(ds.id),
   "ply-artist-open": ds => openLibraryArtist(ds.name || ""),
   "ply-album-open": ds => openLibraryAlbum(ds.artist || "", ds.album || ""),
   "ply-genre-open": ds => openLibraryGenre(ds.name || ""),
   "ply-year-open": ds => openLibraryYear(ds.name || ""),
   "ply-add-toggle": () => plyAddToggle(),
+  "ply-add-retry": async ds => {
+    if (ds.tab === "playlists") { await loadAddPlaylists(); paintPlayerAddPlaylists(); }
+    else { await plyAddLoad(); }
+  },
+  "ply-add-more": () => plyAddLoad(true),
   "ply-add-tab": ds => plyAddTab(ds.tab),
   "ply-add-playlist": ds => plyAddPlaylist(ds.id),
   "ply-add-go": () => plyAddGo(),
@@ -5644,9 +7977,11 @@ Object.assign(ACT, {
     const target = requirePlaybackDevice(deviceKey); if (!target || !ds.mode) return;
     const def = PB_MODES.find(x => x[0] === ds.mode) || PB_MODES[0];
     try {
-      await api("POST", `/nodes/${enc(target.id)}/queue/mode`, { mode: ds.mode, device_key: deviceKey });
-      if (S.nodeQueue[deviceKey]) S.nodeQueue[deviceKey].mode = ds.mode;
-      toast(appT("queueModeChanged", { mode: appT(def[2]) }), "ok");
+      const r = await api("POST", `/nodes/${enc(target.id)}/queue/mode`, { mode: ds.mode, device_key: deviceKey });
+      if (r && Array.isArray(r.tracks)) S.nodeQueue[deviceKey] = r;
+      else if (S.nodeQueue[deviceKey]) S.nodeQueue[deviceKey].mode = ds.mode;
+      if (ds.mode === "shuffle") toast(appT("plyShuffleLocked"), "ok");
+      else toast(appT("queueModeChanged", { mode: appT(def[2]) }), "ok");
       closeSleepPopovers();
       await refreshPlayerBar();
       if (inConsole && PLY.deviceKey === deviceKey) paintPlayerLive();
@@ -5659,6 +7994,7 @@ Object.assign(ACT, {
 const CHG = {
   "pb-seek": el => playerBarRangeChange(el, false),
   "pb-volume": el => playerBarRangeChange(el, true),
+  "node-sel": (el, ds) => { if (el.checked) S.sel.add(ds.id); else S.sel.delete(ds.id); paintBulkBar(); paintNodeTable(); },
   "node-sel-all": el => { const list = listNodes().filter(n => !n.local); list.forEach(n => { if (el.checked) S.sel.add(n.node_id); else S.sel.delete(n.node_id); }); paintNodes(); },
   "os-pkg": (el, ds) => { if (el.checked) OSC.sel.add(ds.name); else OSC.sel.delete(ds.name); repaintOs(); },
   "os-pkg-all": el => { const pkgs = (OSC.state && OSC.state.packages) || []; pkgs.forEach(p => { if (el.checked) OSC.sel.add(p.name); else OSC.sel.delete(p.name); }); repaintOs(); },
@@ -5716,11 +8052,11 @@ function appLanguageChanged() {
   text(".brand-sub", "brandSubtitle");
   attr("#pb-term", "title", "m164"); attr("#pb-term", "aria-label", "m164");  attr("#global-search", "placeholder", "globalSearchPlaceholder");
   attr("#global-search", "aria-label", "globalSearch");
-  attr("#conn", "title", "connectionStatus");
+  // F4: #conn's title is owned solely by core.connection in index.html — I18n.apply()
+  // re-runs on every locale change, so no app.* mirror key is needed here.
   attr("#sidebar", "aria-label", "mainNavigation"); attr("#nav", "aria-label", "mainNavigation");
   attr("#nav-backdrop", "aria-label", "closeNavigation"); attr("#mobile-nav-close", "aria-label", "closeNavigation");
   attr("#mobile-nav-toggle", "aria-label", "openNavigation");
-  attr("#xp-account", "aria-label", "adminPreferences");
   attr(".topbar .bell", "title", "m746"); attr(".topbar .bell", "aria-label", "m746");
   attr("#player-bar", "aria-label", "m154");
   for (const [selector, key] of [["#pb-prev", "m158"], ["#pb-next", "m160"]]) {
@@ -5728,7 +8064,7 @@ function appLanguageChanged() {
   }
   attr("#pb-seek", "aria-label", "m162"); attr("#pb-volume", "aria-label", "m163");
   attr("#pb-vol-btn", "title", "m163"); attr("#pb-vol-btn", "aria-label", "m163");
-  setConn(appConnOK); paintBell(); paintPlayerBar();
+  setConn(appConnOK); paintConnBanner(); paintBell(); paintPlayerBar();
   if (PLY.deviceKey && $("#ply-body")) {
     paintPlayerLive();
     text("#ply-add-tab-tracks", "plyAddTracksTab"); text("#ply-add-tab-playlists", "plyAddPlaylistsTab");
@@ -5768,25 +8104,20 @@ CHG["album-track-sel"] = (el, ds) => {
 Object.assign(ACT, {
   "ply-eq-toggle": async () => {
     PLY.eqOpen = !PLY.eqOpen;
-    if (PLY.eqOpen && !PLY.eq) await loadPlayerEQ(); else paintPlayerEQ();
+    if (PLY.eqOpen && !PLY.eq) await loadPlayerEQ(); else paintPlayerEQ(true);
   },
   "ply-eq-reset": () => {
     if (!PLY.eq) return;
     PLY.eq.cfg = { enabled: PLY.eq.cfg.enabled, preset: "flat", preamp: 0, bands: new Array(EQ_FREQ.length).fill(0), mode: PLY.eq.cfg.mode, peq: PLY.eq.cfg.mode === "peq" ? [] : PLY.eq.cfg.peq };
-    paintPlayerEQ(); eqScheduleSave();
+    paintPlayerEQ(true); eqScheduleSave();
   },
-  "ply-peq-add": () => {
-    if (!PLY.eq || PLY.eq.cfg.peq.length >= 8) return;
-    PLY.eq.cfg.peq.push({ type: "peaking", freq: 1000, gain: 0, q: 1 });
-    PLY.eq.cfg.preset = "custom";
-    paintPlayerEQ(); eqScheduleSave();
-  },
-  "ply-peq-del": ds => {
-    if (!PLY.eq) return;
-    PLY.eq.cfg.peq.splice(Number(ds.index), 1);
-    PLY.eq.cfg.preset = "custom";
-    paintPlayerEQ(); eqScheduleSave();
-  },
+  "ply-peq-add": () => eqPeqAddAt(1000, 0),
+  "ply-eq-preset-save": () => eqPresetSave(),
+  "ply-eq-pick": ds => { if (eqCanManage() && !PLY.eqBusy) eqApplyPreset(ds.id); },
+  "ply-eq-ab": () => eqABToggle(),
+  "ply-eq-curve": (ds, el, ev) => eqCurveJump(ev),
+  "ply-eq-preset-del": ds => eqPresetDelete(ds.id),
+  "ply-peq-del": ds => eqPeqRemove(Number(ds.index)),
   "pb-eq": async () => {
     if (!PB.deviceKey) { toast(appT("m174"), "warn"); return; }
     PLY.eqOpen = true;
@@ -5798,34 +8129,24 @@ Object.assign(CHG, {
   "ply-eq-mode": el => {
     if (!PLY.eq) return;
     PLY.eq.cfg.mode = el.value === "peq" ? "peq" : "graphic";
-    paintPlayerEQ(); eqScheduleSave();
+    paintPlayerEQ(true); eqScheduleSave();
   },
-  "ply-peq-type": el => { const b = PLY.eq && PLY.eq.cfg.peq[Number(el.dataset.index)]; if (b) { b.type = el.value; PLY.eq.cfg.preset = "custom"; eqScheduleSave(); } },
-  "ply-peq-freq": el => { const b = PLY.eq && PLY.eq.cfg.peq[Number(el.dataset.index)]; if (b) { b.freq = Number(el.value) || 1000; PLY.eq.cfg.preset = "custom"; eqScheduleSave(); } },
-  "ply-peq-gain": el => { const b = PLY.eq && PLY.eq.cfg.peq[Number(el.dataset.index)]; if (b) { b.gain = Number(el.value) || 0; PLY.eq.cfg.preset = "custom"; eqScheduleSave(); } },
-  "ply-peq-q": el => { const b = PLY.eq && PLY.eq.cfg.peq[Number(el.dataset.index)]; if (b) { b.q = Number(el.value) || 1; PLY.eq.cfg.preset = "custom"; eqScheduleSave(); } },
-  "ply-eq-preset": el => {
-    if (!PLY.eq) return;
-    const p = PLY.eq.presets.find(x => x.id === el.value);
-    if (p) { PLY.eq.cfg.preset = p.id; PLY.eq.cfg.preamp = p.preamp != null ? p.preamp : 0; PLY.eq.cfg.bands = EQ_FREQ.map((_, i) => Number(p.bands?.[i]) || 0); }
-    else PLY.eq.cfg.preset = el.value;
-    eqSyncControls(); eqScheduleSave();
-  },
+  "ply-peq-type": el => { const b = PLY.eq && PLY.eq.cfg.peq[Number(el.dataset.index)]; if (b) { b.type = el.value; eqPeqEdited(Number(el.dataset.index)); } },
+  "ply-peq-freq": el => { const i = Number(el.dataset.index); const b = PLY.eq && PLY.eq.cfg.peq[i]; if (b) { b.freq = eqClampFreq(el.value); eqPeqEdited(i); } },
+  "ply-peq-gain": el => { const i = Number(el.dataset.index); const b = PLY.eq && PLY.eq.cfg.peq[i]; if (b) { b.gain = eqClampGain(el.value); eqPeqEdited(i); } },
+  "ply-peq-q": el => { const i = Number(el.dataset.index); const b = PLY.eq && PLY.eq.cfg.peq[i]; if (b) { b.q = eqClampQ(el.value); eqPeqEdited(i); } },
   "ply-eq-band": el => {
     if (!PLY.eq) return;
-    const i = Number(el.dataset.band);
-    PLY.eq.cfg.bands[i] = Number(el.value);
-    PLY.eq.cfg.preset = "custom";
-    const lab = $(`#ply-eq-band-${i}`); if (lab) lab.textContent = appFixed(Number(el.value), 1);
-    const sel = $('#ply-eq [data-change="ply-eq-preset"]'); if (sel) sel.value = "custom";
-    eqScheduleSave();
+    // 数值标签、预设下拉、总曲线都归 eqSetBand 一处，双击归零走同一条路。
+    eqSetBand(Number(el.dataset.band), Number(el.value), el);
   },
   "ply-eq-preamp": el => {
     if (!PLY.eq) return;
     PLY.eq.cfg.preamp = Number(el.value);
     PLY.eq.cfg.preset = "custom";
     const pv = $("#ply-eq-preamp-val"); if (pv) pv.textContent = appFixed(Number(el.value), 1);
-    const sel = $('#ply-eq [data-change="ply-eq-preset"]'); if (sel) sel.value = "custom";
+    eqSyncPresetCards();
+    paintEqCurve();
     eqScheduleSave();
   }
 });
@@ -5851,7 +8172,15 @@ function onInput(e) {
   }
   if (t.id === "ply-seek") { PLY.dragging = true; const el = $("#ply-el"); if (el) el.textContent = fmtDur(Number(t.value)); return; }
   if (t.id === "ply-volume") { PLY.volDrag = true; const v = $("#ply-volume-value"); if (v) v.textContent = appN(Number(t.value)); return; }
-  if (t.id === "ply-add-search") { PLY.addSearch = t.value; paintPlayerAddList(); return; }
+  if (t.id === "ply-add-search") {
+    // Debounced server-side search over the browse window, mirroring the
+    // library browser; typing never filters a client-side full dump anymore.
+    PLY.addWin.q = t.value;
+    clearTimeout(PLY.addTimer);
+    PLY.addTimer = setTimeout(() => plyAddLoad(), 300);
+    paintPlayerAddList();
+    return;
+  }
   if (t.classList && t.classList.contains("tc-dev-input")) { if (typeof TC !== "undefined" && TC.devEdit) TC.devEdit.value = t.value; return; }
 }
 function onKey(e) {
@@ -5875,15 +8204,17 @@ function onKey(e) {
 }
 function paintSearch() {
   const v = S.view;
-  if (v === "overview") { paintOvRecent(); paintOvAlbums(); paintOvPlaylists(); }
+  if (v === "overview") { paintOvRecent(); paintOvPlaylists(); }
   else if (v === "devices") { if (typeof paintTopology === "function") paintTopology(); if (typeof paintTerminalSearch === "function") paintTerminalSearch(); }
   else if (v === "library") libraryBrowserSearch(S.search);
+  else if (v === "packages") { paintApps(); paintBoms(); }
   else if (v === "audit") paintAudit();
 }
 function boot() {
   renderSidebarNav();
   document.addEventListener("click", onClick);
   document.addEventListener("dblclick", onQueueDoubleClick);
+  document.addEventListener("dblclick", onEqBandDoubleClick);
   document.addEventListener("click", e => {
     const wrap = $("#pb-mode");
     if (wrap && wrap.open && !wrap.contains(e.target)) wrap.open = false;
@@ -5900,6 +8231,15 @@ function boot() {
   document.addEventListener("pointermove", onQueuePointerMove);
   document.addEventListener("pointerup", onQueuePointerUp);
   document.addEventListener("pointercancel", onQueuePointerCancel);
+  // 参量曲线的拖点挂 document：面板重绘会换掉 canvas 节点，绑在元素上的监听随旧节点一起消失，
+  // 手势就会在拖到一半时断掉。指针捕获负责把画布外的移动与抬起也送回来。
+  document.addEventListener("pointerdown", onEqPointerDown);
+  document.addEventListener("pointermove", onEqPointerMove);
+  document.addEventListener("pointerup", onEqPointerUp);
+  document.addEventListener("pointercancel", onEqPointerUp);
+  document.addEventListener("wheel", onEqWheel, { passive: false });
+  document.addEventListener("contextmenu", onEqContextMenu);
+  document.addEventListener("dblclick", onEqCurveDoubleClick);
   document.addEventListener("pointerup", () => { PB.dragging = PB.volDrag = false; });
   document.addEventListener("pointercancel", e => {
     if (e.target.matches("#pb-seek, #pb-volume")) { PB.dragging = PB.volDrag = false; PB.seekContext = null; e.target.blur(); paintPlayerBar(); }
@@ -5907,6 +8247,11 @@ function boot() {
   document.addEventListener("focusout", e => {
     if (e.target.matches("#pb-seek, #pb-volume")) { PB.dragging = PB.volDrag = false; PB.seekContext = null; }
   });
+  // 总响应曲线按像素画，视口或侧栏收起改了宽度就要重画；面板没开时直接跳过。
+  // 缩略卡片同理，它们随网格换列宽，不重画会被拉成模糊的旧位图。
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    window.addEventListener("resize", () => { if (PLY.eqOpen && PLY.eq) { paintEqThumbs(); paintEqCurve(); } });
+  }
   initPlayerBar();
   setView("overview");
   bootstrapExperience();
@@ -5914,5 +8259,8 @@ function boot() {
   // flight, so the gate is also evaluated directly at boot.
   if (typeof pairEvaluate === "function") pairEvaluate();
   poll("global", globalTick, 4000, true);
+  // The scan banner rides the shared poll manager; the first tick lands after
+  // one interval so boot never stacks a second fetch beside the global one.
+  startScanBanner();
 }
 document.addEventListener("DOMContentLoaded", boot);

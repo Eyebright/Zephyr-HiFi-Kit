@@ -65,7 +65,10 @@ mkdir -p "$TMP/data" "$TMP/dist"
 # Seed the distribution dir so /dl/ whitelist + serving can be exercised.
 printf '#!/bin/sh\necho zephyr agent installer\n' > "$TMP/dist/agent-install.sh"
 printf 'fake agent deb for smoke\n' > "$TMP/dist/hifihub-agent_0.1.0_amd64.deb"
-( cd "$TMP/dist" && sha256sum agent-install.sh hifihub-agent_0.1.0_amd64.deb > SHA256SUMS )
+printf 'fake agent tar for smoke\n' > "$TMP/dist/hifihub-agent_0.1.0_linux_amd64.tar.gz"
+printf 'fake audio tar for smoke\n' > "$TMP/dist/hifihub-agent_0.1.0_linux_amd64_audio.tar.gz"
+( cd "$TMP/dist" && sha256sum agent-install.sh hifihub-agent_0.1.0_amd64.deb \
+    hifihub-agent_0.1.0_linux_amd64.tar.gz hifihub-agent_0.1.0_linux_amd64_audio.tar.gz > SHA256SUMS )
 MSYS_NO_PATHCONV=1 HIFIHUB_LISTEN="127.0.0.1:$PORT" HIFIHUB_DATA_DIR="$TW/data" \
 HIFIHUB_GPG_HOME="$TMP/gnupg" HIFIHUB_DIST_DIR="$TW/dist" HIFIHUB_SIGNATURE_MODE=enforce HIFIHUB_PLAY_GATE=true \
 HIFIHUB_LAN_ADMIN=0 \
@@ -288,7 +291,12 @@ ACTIVE=$(jsonint "$BODY" active)
 [ "$ACTIVE" -ge 1 ] && ok "alerts scan found conditions" || bad "alerts scan found conditions" "$ACTIVE"
 req GET /alerts ""; check "alerts list 200" "$CODE" "200"
 printf '%s' "$BODY" | grep -q "reboot_required" && ok "reboot_required alert present" || bad "reboot_required alert present" "missing"
+# The ack target has to be an open alert. The unfiltered list is newest-first and a
+# background scan can leave a condition that this same pass auto-resolved on top, and
+# acking a resolved alert is a 409, so pick the id from the open-only listing instead.
+req GET "/alerts?status=open" ""; check "open alerts 200" "$CODE" "200"
 AID=$(jsonstr "$BODY" id)
+[ -n "$AID" ] && ok "open alert id present" || bad "open alert id present" "empty"
 req POST /alerts/ack-all ""; check "alerts ack-all 200" "$CODE" "200"
 req POST "/alerts/$AID/ack" ""; check "alert ack 200" "$CODE" "200"
 check "alert acked" "$(jsonstr "$BODY" status)" "ack"
@@ -382,12 +390,18 @@ DCODE=$(curl -s -o "$TMP/dl-install.sh" -w '%{http_code}' "http://127.0.0.1:$POR
 check "dl agent-install.sh 200" "$DCODE" "200"
 DCODE=$(curl -s -o "$TMP/dl-agent.deb" -w '%{http_code}' "http://127.0.0.1:$PORT/dl/hifihub-agent_0.1.0_amd64.deb")
 check "dl agent deb 200" "$DCODE" "200"
+DCODE=$(curl -s -o "$TMP/dl-agent.tar.gz" -w '%{http_code}' "http://127.0.0.1:$PORT/dl/hifihub-agent_0.1.0_linux_amd64.tar.gz")
+check "dl agent tar 200" "$DCODE" "200"
+DCODE=$(curl -s -o "$TMP/dl-agent-audio.tar.gz" -w '%{http_code}' "http://127.0.0.1:$PORT/dl/hifihub-agent_0.1.0_linux_amd64_audio.tar.gz")
+check "dl agent audio tar 200" "$DCODE" "200"
 DCODE=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT/dl/SHA256SUMS")
 check "dl SHA256SUMS 200" "$DCODE" "200"
 DCODE=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT/dl/not-whitelisted.bin")
 check "dl bad name rejected 404" "$DCODE" "404"
 DCODE=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT/dl/hifihub-agent_0.1.0_mips.deb")
 check "dl bad arch rejected 404" "$DCODE" "404"
+DCODE=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT/dl/hifihub-agent_0.1.0_mips.tar.gz")
+check "dl bad tar arch rejected 404" "$DCODE" "404"
 
 # --- server self metrics ---
 MCODE=$(curl -s -o "$TMP/metrics.json" -w '%{http_code}' "http://127.0.0.1:$PORT/metrics/server")

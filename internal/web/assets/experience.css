@@ -1,6 +1,6 @@
 /* Sidebar is the only settings navigation. Mobile uses the same real drawer. */
-.xp-account-label { min-width: 0; max-width: 10em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#xp-account, #xp-account > .ic { flex: none; }
+.xp-top-label { min-width: 0; max-width: 10em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#xp-settings, #xp-settings > .ic { flex: none; }
 .xp-settings-group { margin-top: 10px; padding-top: 12px; border-top: 1px solid var(--soft); }
 .xp-settings-toggle { width: 100%; }
 .xp-settings-toggle .xp-chevron { margin-left: auto; transition: transform .18s; }
@@ -59,7 +59,7 @@
 @media (max-width: 980px) {
   #mobile-nav-toggle, #mobile-nav-close { display: inline-flex; flex: none; }
   #mobile-nav-close { align-self: flex-end; margin-bottom: 8px; }
-  #sidebar { position: fixed; inset: 0 auto 0 0; z-index: 91; width: min(310px, 88vw); height: 100dvh; display: flex; flex-direction: column; align-items: stretch; gap: 0; padding: 18px 16px; padding-bottom: max(18px, env(safe-area-inset-bottom)); overflow-y: auto; border-right: 1px solid var(--line); border-bottom: 0; background: var(--surface); transform: translateX(-105%); visibility: hidden; transition: transform .2s, visibility .2s; }
+  #sidebar { position: fixed; inset: 0 auto 0 0; z-index: 91; width: min(310px, 88vw); height: 100vh; height: 100dvh; display: flex; flex-direction: column; align-items: stretch; gap: 0; padding: 18px 16px; padding-bottom: max(18px, env(safe-area-inset-bottom)); overflow-y: auto; border-right: 1px solid var(--line); border-bottom: 0; background: var(--surface); transform: translateX(-105%); visibility: hidden; transition: transform .2s, visibility .2s; }
   body.xp-nav-open { overflow: hidden; }
   body.xp-nav-open #sidebar { transform: translateX(0); visibility: visible; }
   #sidebar .brand { flex: none; }
@@ -78,8 +78,9 @@
   .top-right { gap: 6px; }
   .search-box { min-width: 0; flex: 1; }
   .search-box input { min-width: 0; width: 100%; }
-  .xp-account-label { display: none; }
+  .xp-top-label { display: none; }
   #conn-text { display: none; }
+  body.conn-down #conn-text { display: inline; }
   #top-audit { display: none; }
   .xp-onboarding { padding: 16px; }
   .xp-onboarding-head, .xp-profile-prompt { align-items: flex-start; flex-direction: column; }

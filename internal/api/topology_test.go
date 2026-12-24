@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"reflect"
 	"testing"
+
+	"hifihub/server/internal/node"
 )
 
 // The aggregate is an administrator read: it carries the full node rows, so nothing may
@@ -151,5 +153,35 @@ func TestTopologyCarriesAdminFieldsAndNoSecret(t *testing.T) {
 	}
 	if acts, _ := mustJSON(t, b)["actions"].([]any); len(acts) != 0 {
 		t.Fatalf("the aggregate and GET /nodes/%s/power disagree: %v", id, acts)
+	}
+}
+
+// The aggregate shares deviceRows with the per-node endpoint, so the 输出设备 presentation rule
+// has to hold in the map too: the local node's outputs are its own sound cards, never the
+// AirPlay speakers or DLNA renderers that share node_devices with them.
+func TestTopologyHidesNetworkOutputs(t *testing.T) {
+	base, _, _, a := setupFullAPI(t, "dev")
+	sp := apiSpeaker()
+	registerSpeakers(t, a, sp)
+	if err := a.nodes.SyncDevices(node.LocalNodeID, map[string]string{"hw:0,0": "Built-in DAC"}); err != nil {
+		t.Fatal(err)
+	}
+	row := nodeByKey(topologyNodes(t, base), node.LocalNodeID)
+	if row == nil {
+		t.Fatalf("local node missing from the aggregate: %v", topologyNodes(t, base))
+	}
+	got, _ := row["devices"].([]any)
+	sawCard := false
+	for _, item := range got {
+		d := item.(map[string]any)
+		if d["hw"] == sp.ID {
+			t.Fatalf("the aggregate still lists the AirPlay speaker for the local node: %v", d)
+		}
+		if d["hw"] == "hw:0,0" {
+			sawCard = true
+		}
+	}
+	if !sawCard {
+		t.Fatalf("the aggregate dropped a local sound card: %v", got)
 	}
 }

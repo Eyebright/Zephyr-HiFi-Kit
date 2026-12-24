@@ -440,3 +440,55 @@ func TestBrowseWindowLeavesRoomForTheSweep(t *testing.T) {
 		t.Fatalf("mDNS wire identity changed: %s:%d", GroupIPv4, Port)
 	}
 }
+
+// The whole point of advertising a host name is that "<host>.local" resolves: the
+// SRV target and every A record must carry the same FQDN, or a browser that
+// followed the announcement would dial a name nothing answers for.
+func TestAdvertisedARecordsShareTheSRVTarget(t *testing.T) {
+	a := newAdvertised(Params{Instance: "srv-9", HostLabel: "mm.upper", ZATPort: 7800,
+		HTTPPort: 9090, ProtoVersion: "1"}, "srv-9",
+		[]net.IP{net.ParseIP("192.168.1.20"), net.ParseIP("10.0.0.5")})
+	if a.host != "mm-upper.local." {
+		t.Fatalf("host FQDN = %q, want the sanitized label under %s", a.host, Domain)
+	}
+	if got := a.srv(DefaultTTL).Target; got != a.host {
+		t.Fatalf("SRV target %q does not match the A-record owner %q", got, a.host)
+	}
+	recs := a.aRecords(DefaultTTL)
+	if len(recs) != 2 {
+		t.Fatalf("A records = %d, want one per IPv4 address", len(recs))
+	}
+	for _, rr := range recs {
+		if rr.Header().Name != a.host {
+			t.Fatalf("A record published under %q, want %q", rr.Header().Name, a.host)
+		}
+	}
+	for _, rr := range a.announce().Answer {
+		if rr.Header().Rrtype == dns.TypeA && rr.Header().Name != a.host {
+			t.Fatalf("announcement carries an A record for %q, not the advertised host", rr.Header().Name)
+		}
+	}
+	// A query for the host name must be answerable, which is what turns the SRV
+	// target into a connectable address.
+	q := new(dns.Msg)
+	q.Question = []dns.Question{question(a.host, dns.TypeA)}
+	resp := a.answer(q)
+	if resp == nil || len(resp.Answer) != 2 {
+		t.Fatalf("A query for the advertised host = %v", resp)
+	}
+}
+
+// Without an explicit HostLabel the advertisement still has to own a name, or every
+// A record would be published under the empty label. The machine hostname is the
+// fallback, and only a host with no name at all drops to the synthetic one.
+func TestAdvertisedHostFallsBackToMachineName(t *testing.T) {
+	a := newAdvertised(Params{Instance: "srv-9", ZATPort: 7800, HTTPPort: 9090,
+		ProtoVersion: "1"}, "srv-9", []net.IP{net.ParseIP("192.168.1.20")})
+	want := hostName()
+	if want == "" {
+		want = FallbackInstance + "-host"
+	}
+	if a.host != dns.Fqdn(want+"."+Domain) {
+		t.Fatalf("unnamed advertisement owns %q, want the machine name %q", a.host, dns.Fqdn(want+"."+Domain))
+	}
+}

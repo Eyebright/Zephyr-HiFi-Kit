@@ -82,6 +82,10 @@ func pushTo(ctx context.Context, nodeID, agentAddr, secret string, httpPort, zat
 	if err != nil {
 		return Result{}, err
 	}
+	// The read gate (T19, HIFIHUB_AGENT_LOCAL_READONLY_AUTH) protects this GET with
+	// the node secret the caller already holds; when the flag is off the header is
+	// ignored, so the challenge behaves exactly as before.
+	req.Header.Set("X-Node-Secret", secret)
 	resp, err := client.Do(req)
 	if err != nil {
 		return Result{}, err

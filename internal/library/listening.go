@@ -30,6 +30,9 @@ type HeardAlbum struct {
 	LastPlayedAt int64  `json:"last_played_at"`
 	CoverHash    string `json:"cover_hash"`
 	TrackCount   int    `json:"track_count"`
+	// Plays counts every playback start in the window, hidden rows included:
+	// the 常听 view promises tidying never changes the taste numbers.
+	Plays int `json:"plays"`
 }
 
 type ListeningSummary struct {
@@ -46,6 +49,10 @@ type ListeningSummary struct {
 	Artists         []ListeningRank `json:"artists"`
 	RecentTracks    []HeardTrack    `json:"recent_tracks"`
 	RecentAlbums    []HeardAlbum    `json:"recent_albums"`
+	// TopAlbums ranks the window's albums by play count, the home page's 常听
+	// sub-view. It reads the same rows as the taste rankings, so hiding a play
+	// from the history list never removes an album from here.
+	TopAlbums []HeardAlbum `json:"top_albums"`
 }
 
 func (s *Service) Listening(days int, nodeID string) (ListeningSummary, error) {
@@ -61,7 +68,8 @@ func (s *Service) listeningAt(days int, nodeID string, now time.Time) (Listening
 	}
 	start := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()).AddDate(0, 0, 1-days)
 	out := ListeningSummary{Days: days, From: start.Unix(), Until: now.Unix(), Timezone: now.Format("MST -07:00"),
-		Genres: []ListeningRank{}, Artists: []ListeningRank{}, RecentTracks: []HeardTrack{}, RecentAlbums: []HeardAlbum{}}
+		Genres: []ListeningRank{}, Artists: []ListeningRank{}, RecentTracks: []HeardTrack{},
+		RecentAlbums: []HeardAlbum{}, TopAlbums: []HeardAlbum{}}
 	rows, err := s.db.Query(`SELECT h.track_id, h.title, h.measured, h.artist, COALESCE(NULLIF(h.group_artist,''),h.artist), h.album, h.genre, h.cover_hash,
 		COALESCE(d.listen_ms,0), COALESCE(d.last_at,h.started_at)
 		FROM play_history h
@@ -84,6 +92,7 @@ func (s *Service) listeningAt(days int, nodeID string, now time.Time) (Listening
 	albums := map[albumKey]HeardAlbum{}
 	recentTracks := map[string]HeardTrack{}
 	albumTracks := map[albumKey]map[string]bool{}
+	albumPlays := map[albumKey]int{}
 	addRank := func(ranks map[string]*rank, name, id string, ms int64) {
 		if ranks[name] == nil {
 			ranks[name] = &rank{tracks: map[string]bool{}}
@@ -112,6 +121,7 @@ func (s *Service) listeningAt(days int, nodeID string, now time.Time) (Listening
 		// album view uses, so a compilation played track-by-track stays one card.
 		// HeardAlbum.Artist carries that group key.
 		key := albumKey{group, album}
+		albumPlays[key]++
 		if albumTracks[key] == nil {
 			albumTracks[key] = map[string]bool{}
 		}
@@ -166,6 +176,7 @@ func (s *Service) listeningAt(days int, nodeID string, now time.Time) (Listening
 	}
 	for key, a := range albums {
 		a.TrackCount = len(albumTracks[key])
+		a.Plays = albumPlays[key]
 		out.RecentAlbums = append(out.RecentAlbums, a)
 	}
 	sort.Slice(out.RecentAlbums, func(i, j int) bool {
@@ -178,6 +189,21 @@ func (s *Service) listeningAt(days int, nodeID string, now time.Time) (Listening
 		}
 		return a.LastPlayedAt > b.LastPlayedAt
 	})
+	// 常听 is the same window's albums ranked by play count, ties broken by the
+	// freshest play so a recently revisited favourite edges ahead. It is built
+	// from the untruncated album set: a heavily replayed album whose newest play
+	// is old must still surface here.
+	out.TopAlbums = append([]HeardAlbum{}, out.RecentAlbums...)
+	sort.Slice(out.TopAlbums, func(i, j int) bool {
+		a, b := out.TopAlbums[i], out.TopAlbums[j]
+		if a.Plays == b.Plays {
+			return a.LastPlayedAt > b.LastPlayedAt
+		}
+		return a.Plays > b.Plays
+	})
+	if len(out.TopAlbums) > 50 {
+		out.TopAlbums = out.TopAlbums[:50]
+	}
 	if len(out.RecentAlbums) > 50 {
 		out.RecentAlbums = out.RecentAlbums[:50]
 	}

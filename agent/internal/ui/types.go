@@ -126,18 +126,16 @@ type Backend interface {
 	OSCheck(ctx context.Context) serverclient.CommandResult
 	OSUpgrade(ctx context.Context, packages []string) serverclient.CommandResult
 	Netdiag(ctx context.Context) serverclient.CommandResult
-	// Playback returns the live ZAT now-playing state. The control methods drive
-	// the local render pipeline; they are playback controls and are NOT subject to
-	// the play-protection gate (PROTOCOL.md §11), only ALLOW_LOCAL + node secret.
+	// Playback returns the live ZAT now-playing state for the read-only console.
+	// The remaining write methods back the infrared remote's local playback
+	// routes (play/pause/stop/next/prev/volume); they are playback controls and
+	// are NOT subject to the play-protection gate (PROTOCOL.md §11), only
+	// ALLOW_LOCAL + node secret. The queue read supplies position telemetry.
 	Playback() PlaybackState
 	PlaybackPlay(ctx context.Context) error
 	PlaybackPause() (bool, error)
 	PlaybackStop() error
-	PlaybackSeek(pts uint64) error
 	PlaybackVolume(v int) error
-	PlaybackDevice(dev string) error
-	// The playlist lives server-side: queue reads and prev/next proxy to the
-	// management server, which owns queue position and auto-advance.
 	PlaybackQueue(ctx context.Context) (serverclient.QueueState, error)
 	PlaybackNext(ctx context.Context) error
 	PlaybackPrev(ctx context.Context) error

@@ -245,7 +245,7 @@ func (s *Service) SaveFavorite(req FavoriteRequest) error {
 	} else {
 		f.Title, f.Artist, f.Album = *req.Album, *req.Artist, *req.Album
 		err = tx.QueryRow(`SELECT COUNT(*),COALESCE(MAX(NULLIF(t.cover_hash,'')),''),COALESCE(SUM(t.duration_ms),0),
-			COALESCE(MAX(t.decodable=1),0) FROM tracks t WHERE `+albumArtistSQL+`=? AND t.album=?`, f.Artist, f.Album).
+			COALESCE(MAX(t.decodable=1),0) FROM tracks t WHERE t.dup_of='' AND `+albumArtistSQL+`=? AND t.album=?`, f.Artist, f.Album).
 			Scan(&f.TrackCount, &f.CoverHash, &f.DurationMS, &f.Decodable)
 		if err == nil && f.TrackCount == 0 {
 			return catalog.ErrNotFound
@@ -263,7 +263,13 @@ func (s *Service) SaveFavorite(req FavoriteRequest) error {
 	if err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	// A cached browse page painted this heart unfilled; retire that payload with
+	// the row instead of letting the grid serve a stale one until its TTL ends.
+	s.BumpLibraryGeneration()
+	return nil
 }
 
 func favoriteIdentity(req FavoriteRequest) (string, []any) {
@@ -278,6 +284,13 @@ func (s *Service) DeleteFavorite(req FavoriteRequest) error {
 		return err
 	}
 	where, args := favoriteIdentity(req)
-	_, err := s.db.Exec(`DELETE FROM favorites WHERE `+where, args...)
-	return err
+	res, err := s.db.Exec(`DELETE FROM favorites WHERE `+where, args...)
+	if err != nil {
+		return err
+	}
+	// Only a row that actually went away invalidates the cached grids.
+	if n, err := res.RowsAffected(); err == nil && n > 0 {
+		s.BumpLibraryGeneration()
+	}
+	return nil
 }

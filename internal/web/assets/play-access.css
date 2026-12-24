@@ -6,7 +6,7 @@
   position: fixed; inset: 0; z-index: 80; display: flex; flex-direction: column;
   overflow-y: auto; overscroll-behavior: contain;
   padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
-  background: rgba(var(--deep-rgb), .82); backdrop-filter: blur(6px); animation: fade .18s ease both;
+  background: rgba(var(--deep-rgb), .82); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); animation: fade .18s ease both;
 }
 .pair-card {
   width: min(470px, 100%); flex: none; margin: auto; display: flex; flex-direction: column; gap: 12px; padding: 26px 20px;
@@ -21,6 +21,10 @@
   border-radius: 50%; color: var(--amber); border: 1px solid rgba(var(--amber-rgb), .38); background: rgba(var(--amber-rgb), .1);
 }
 .pair-code { font-size: clamp(1.5rem, 8vw, 2rem); font-weight: 700; letter-spacing: .1em; white-space: nowrap; color: var(--gold); user-select: all; }
+/* The gate owns its own plate size: .qr-frame in style.css carries the light
+   background, here the code grows to fill the card without spilling off a phone. */
+.pair-qr { align-self: center; }
+.pair-qr .qr-svg { width: min(11.5rem, 56vw); }
 .pair-count { color: var(--faint); font-size: .8125rem; }
 .pair-actions { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; margin-top: 2px; }
 .pair-actions .btn { min-height: 44px; max-width: 100%; font-size: .875rem; white-space: normal; overflow-wrap: anywhere; }

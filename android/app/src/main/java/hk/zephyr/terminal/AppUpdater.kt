@@ -355,8 +355,12 @@ class AppUpdater(
         val major = parts[0].toLong()
         val minor = parts[1].toLong()
         val patch = if (parts.size == 3) parts[2].toLong() else 0
-        if (major !in 0..99 || minor !in 0..99 || patch !in 0..99) fail(R.string.update_invalid_metadata)
-        return major * 1000 + minor * 100 + patch
+        // Slot widths must match releaseVersionCode in app/build.gradle.kts: this result is
+        // compared against PackageInfo.longVersionCode, so any narrower formula here makes the
+        // advertised update look older than what is installed and OTA stops offering it.
+        // scripts/versioncode-audit.cjs pins every copy of the formula.
+        if (major !in 0..999 || minor !in 0..999 || patch !in 0..999) fail(R.string.update_invalid_metadata)
+        return major * 1_000_000 + minor * 1_000 + patch
     }
 
     private fun sha256(bytes: ByteArray): String =

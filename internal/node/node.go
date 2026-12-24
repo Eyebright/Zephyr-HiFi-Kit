@@ -31,6 +31,12 @@ type Service struct {
 	revision     uint64
 	changes      chan struct{}
 	db           *sql.DB
+	// rdb is the store's read-only pool (WAL, several connections). Hot read
+	// paths that pages poll — List above all — answer through it so they never
+	// queue behind the single writer connection while, say, a scan commit
+	// transaction is open. Write paths and read-your-own-writes stay on db.
+	// When no read-only handle could be opened, rdb falls back to db.
+	rdb          *sql.DB
 	offlineAfter time.Duration
 	// secretsDir and the box built from it serve the AirPlay pairing credential and passcode,
 	// the two values a device row has to give back in full. The key is the same master.key the
@@ -39,6 +45,12 @@ type Service struct {
 	boxMu      sync.Mutex
 	credBox    *secretbox.Box
 	secretsDir string
+	// presenceMu guards the reachability verdicts last published for registered AirPlay
+	// speakers, which is the only state SweepAirPlayPresence keeps. It exists because the
+	// online verdict is read-time arithmetic on last_seen: when the window lapses nothing is
+	// written, and without this memo the expiry would pass without an inventory event.
+	presenceMu     sync.Mutex
+	presenceOnline map[string]bool
 }
 
 // NotifyChanges invalidates every current inventory subscription.
@@ -67,6 +79,8 @@ func sameNodeState(a, b domain.Node) bool {
 	a.CPU, b.CPU = 0, 0
 	a.MemMB, b.MemMB = 0, 0
 	a.TempC, b.TempC = 0, 0
+	a.AgentCPU, b.AgentCPU = 0, 0
+	a.AgentMemMB, b.AgentMemMB = 0, 0
 	a.Secret, b.Secret = "", ""
 	return reflect.DeepEqual(a, b)
 }
@@ -116,7 +130,22 @@ func (s *Service) notifyAffected(res sql.Result, err error) error {
 
 // New creates a node service.
 func New(s *store.Store, offlineAfter time.Duration) *Service {
-	return &Service{db: s.DB, offlineAfter: offlineAfter}
+	rdb := s.RDB
+	if rdb == nil {
+		rdb = s.DB
+	}
+	return &Service{db: s.DB, rdb: rdb, offlineAfter: offlineAfter}
+}
+
+// reader answers with the handle hot read-only queries should use: the store's
+// read-only pool, or the single writer when no pool was opened. Never read
+// through it where uncommitted state of an open db transaction must be
+// visible.
+func (s *Service) reader() *sql.DB {
+	if s.rdb != nil {
+		return s.rdb
+	}
+	return s.db
 }
 
 // ErrPlaying is returned when a destructive operation is blocked because the
@@ -132,8 +161,9 @@ const (
 )
 
 // LocalNodeAlias names the host row until the operator renames it, the same way
-// a terminal is labelled until someone gives it a room name.
-const LocalNodeAlias = "服务端本机音频"
+// a terminal is labelled until someone gives it a room name. Pages show the host
+// through their own wording table, so this default only has to read well as data.
+const LocalNodeAlias = "本机音频"
 
 var ErrLocalNode = errors.New("服务端本机节点不支持远程终端管理")
 
@@ -230,16 +260,20 @@ type RegisterRequest struct {
 
 // Heartbeat is the periodic liveness/state report (doc 4.2).
 type Heartbeat struct {
-	AgentVersion string  `json:"agent_version"`
-	BuildFlavor  string  `json:"build_flavor"`
-	BomID        string  `json:"bom_id"`
-	BomVersion   int     `json:"bom_version"`
-	Playing      bool    `json:"playing"`
-	ActiveProto  string  `json:"active_proto"`
-	DacHolderPID int     `json:"dac_holder_pid"`
-	CPU          float64 `json:"cpu"`
-	MemMB        float64 `json:"mem_mb"`
-	TempC        float64 `json:"temp_c"`
+	AgentVersion     string  `json:"agent_version"`
+	BuildFlavor      string  `json:"build_flavor"`
+	UpgradeFormat    string  `json:"upgrade_format"`
+	BomID            string  `json:"bom_id"`
+	BomVersion       int     `json:"bom_version"`
+	Playing          bool    `json:"playing"`
+	ActiveProto      string  `json:"active_proto"`
+	DacHolderPID     int     `json:"dac_holder_pid"`
+	DacHolderProcess string  `json:"dac_holder_process"`
+	CPU              float64 `json:"cpu"`
+	MemMB            float64 `json:"mem_mb"`
+	TempC            float64 `json:"temp_c"`
+	AgentCPU         float64 `json:"agent_cpu"`
+	AgentMemMB       float64 `json:"agent_mem_mb"`
 }
 
 // HeartbeatResult is returned to the agent so it can apply server-side policy.
@@ -341,7 +375,10 @@ func IsNumericCode(s string) bool {
 func (s *Service) TokenStatus(token string) (used bool, expiresAt int64, nodeID string, err error) {
 	var u int
 	var nid sql.NullString
-	err = s.db.QueryRow(`SELECT used,expires_at,node_id FROM registration_tokens WHERE token=?`, token).
+	// The wizard page polls this while a scan may hold the writer; tokens are
+	// always read committed (IssueToken/Register commit before anyone polls), so
+	// the read-only pool is safe here.
+	err = s.reader().QueryRow(`SELECT used,expires_at,node_id FROM registration_tokens WHERE token=?`, token).
 		Scan(&u, &expiresAt, &nid)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, 0, "", catalog.ErrNotFound
@@ -430,10 +467,10 @@ func newSecret() (string, error) {
 
 const insertNodeSQL = `INSERT INTO nodes
 	(node_id,alias,node_group,tags,arch,distro,kernel,status,last_seen,bom_id,bom_version,
-	 agent_version,build_flavor,playing,active_proto,dac_holder_pid,cert_fingerprint,registered_at,
+	 agent_version,build_flavor,upgrade_format,playing,active_proto,dac_holder_pid,cert_fingerprint,registered_at,
 	 note,ip,authorized,authorized_at,play_protect,auto_os_update,os_window,offline_after,
 	 dac_arbitration,dac_device,secret,secret_hash,zat_tls_mode,kind)
-	VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'agent')`
+	VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'agent')`
 
 func (s *Service) insertNode(n domain.Node) error {
 	if err := insertNode(s.db, n); err != nil {
@@ -469,7 +506,7 @@ func insertNode(db sqlExecutor, n domain.Node) error {
 	}
 	_, err := db.Exec(insertNodeSQL,
 		n.NodeID, n.Alias, n.Group, store.ToJSON(n.Tags), n.Arch, n.Distro, n.Kernel,
-		n.Status, n.LastSeen, n.BomID, n.BomVersion, n.AgentVersion, n.BuildFlavor, boolInt(n.Playing),
+		n.Status, n.LastSeen, n.BomID, n.BomVersion, n.AgentVersion, n.BuildFlavor, n.UpgradeFormat, boolInt(n.Playing),
 		n.ActiveProto, n.DacHolderPID, n.CertFingerprint, n.RegisteredAt,
 		n.Note, n.IP, boolInt(n.Authorized), n.AuthorizedAt, boolInt(n.PlayProtect),
 		boolInt(n.AutoOSUpdate), n.OSWindow, n.OfflineAfter, n.DacArbitration, n.DacDevice, n.Secret, secretHash, n.ZATTLSMode)
@@ -530,18 +567,26 @@ func (s *Service) Heartbeat(nodeID string, hb Heartbeat, peerIP string) (Heartbe
 	if reachableAddress(peerIP) {
 		stored = peerIP
 	}
-	// Older agents omit build_flavor; keep the last reported value instead of
-	// clearing it on every heartbeat.
+	// Older agents omit build_flavor/upgrade_format; keep the last reported value
+	// instead of clearing it on every heartbeat.
+	now := time.Now().Unix()
 	n, err := s.updateNode(nodeID, false, func(tx *sql.Tx, _ domain.Node) (bool, error) {
 		_, err := tx.Exec(`UPDATE nodes SET status=?,last_seen=?,agent_version=?,
 		build_flavor=CASE WHEN ? <> '' THEN ? ELSE build_flavor END,
+		upgrade_format=CASE WHEN ? <> '' THEN ? ELSE upgrade_format END,
 		ip=CASE WHEN ? <> '' THEN ? WHEN COALESCE(ip,'')='' THEN ? ELSE ip END,
-		bom_id=?,bom_version=?,playing=?,active_proto=?,dac_holder_pid=?,cpu=?,mem_mb=?,temp_c=? WHERE node_id=?`,
-			domain.NodeOnline, time.Now().Unix(), hb.AgentVersion, hb.BuildFlavor, hb.BuildFlavor,
+		bom_id=?,bom_version=?,playing=?,active_proto=?,dac_holder_pid=?,dac_holder_process=?,
+		cpu=?,mem_mb=?,temp_c=?,agent_cpu=?,agent_mem_mb=? WHERE node_id=?`,
+			domain.NodeOnline, now, hb.AgentVersion, hb.BuildFlavor, hb.BuildFlavor,
+			hb.UpgradeFormat, hb.UpgradeFormat,
 			stored, stored, fallback,
 			hb.BomID, hb.BomVersion,
-			boolInt(hb.Playing), hb.ActiveProto, hb.DacHolderPID, hb.CPU, hb.MemMB, hb.TempC, nodeID)
-		return false, err
+			boolInt(hb.Playing), hb.ActiveProto, hb.DacHolderPID, hb.DacHolderProcess,
+			hb.CPU, hb.MemMB, hb.TempC, hb.AgentCPU, hb.AgentMemMB, nodeID)
+		if err != nil {
+			return false, err
+		}
+		return false, s.sampleMetrics(tx, nodeID, hb, now)
 	})
 	if err != nil {
 		return res, err
@@ -634,23 +679,26 @@ func installedApps(db interface {
 
 const nodeCols = `node_id,COALESCE(alias,''),COALESCE(node_group,''),COALESCE(tags,'[]'),
 	COALESCE(arch,''),COALESCE(distro,''),COALESCE(kernel,''),status,COALESCE(last_seen,0),
-	COALESCE(bom_id,''),COALESCE(bom_version,0),COALESCE(agent_version,''),COALESCE(build_flavor,''),playing,
+	COALESCE(bom_id,''),COALESCE(bom_version,0),COALESCE(agent_version,''),COALESCE(build_flavor,''),
+	COALESCE(upgrade_format,''),playing,
 	COALESCE(active_proto,''),COALESCE(dac_holder_pid,0),COALESCE(cert_fingerprint,''),registered_at,
 	COALESCE(note,''),COALESCE(ip,''),authorized,COALESCE(authorized_at,0),play_protect,
 	auto_os_update,COALESCE(os_window,'23:00–07:00'),COALESCE(offline_after,90),
 	COALESCE(dac_arbitration,''),COALESCE(dac_device,''),COALESCE(secret,''),
-	COALESCE(cpu,0),COALESCE(mem_mb,0),COALESCE(temp_c,0),COALESCE(zat_tls_mode,''),COALESCE(kind,'agent')`
+	COALESCE(cpu,0),COALESCE(mem_mb,0),COALESCE(temp_c,0),COALESCE(zat_tls_mode,''),COALESCE(kind,'agent'),
+	COALESCE(agent_cpu,0),COALESCE(agent_mem_mb,0),COALESCE(dac_holder_process,'')`
 
 func scanNode(row interface{ Scan(...any) error }) (domain.Node, error) {
 	var n domain.Node
 	var tags string
 	var playing, authorized, playProtect, autoOS int
 	err := row.Scan(&n.NodeID, &n.Alias, &n.Group, &tags, &n.Arch, &n.Distro, &n.Kernel,
-		&n.Status, &n.LastSeen, &n.BomID, &n.BomVersion, &n.AgentVersion, &n.BuildFlavor, &playing,
+		&n.Status, &n.LastSeen, &n.BomID, &n.BomVersion, &n.AgentVersion, &n.BuildFlavor, &n.UpgradeFormat, &playing,
 		&n.ActiveProto, &n.DacHolderPID, &n.CertFingerprint, &n.RegisteredAt,
 		&n.Note, &n.IP, &authorized, &n.AuthorizedAt, &playProtect, &autoOS,
 		&n.OSWindow, &n.OfflineAfter, &n.DacArbitration, &n.DacDevice, &n.Secret,
-		&n.CPU, &n.MemMB, &n.TempC, &n.ZATTLSMode, &n.Kind)
+		&n.CPU, &n.MemMB, &n.TempC, &n.ZATTLSMode, &n.Kind,
+		&n.AgentCPU, &n.AgentMemMB, &n.DacHolderProcess)
 	if err != nil {
 		return n, err
 	}
@@ -683,8 +731,13 @@ func (s *Service) Get(nodeID string) (domain.Node, error) {
 // rollouts and the console proxies iterate, and all of them talk to an agent process —
 // a renderer has none, so it would only produce failures. Service.ListDLNA is the
 // renderer-shaped view of the same rows.
+//
+// List reads through the read-only pool: /api/v1/nodes is polled by console
+// pages, and on the writer handle it timed out (5s) whenever a scan commit
+// transaction held the single connection over slow SMB I/O. Nothing here needs
+// uncommitted state.
 func (s *Service) List() ([]domain.Node, error) {
-	rows, err := s.db.Query(`SELECT `+nodeCols+` FROM nodes
+	rows, err := s.reader().Query(`SELECT `+nodeCols+` FROM nodes
 		WHERE COALESCE(kind,'agent')<>?
 		ORDER BY CASE WHEN kind='local' THEN 0 ELSE 1 END, alias`, domain.NodeKindDLNA)
 	if err != nil {
@@ -916,7 +969,9 @@ func (s *Service) SetTransport(nodeID, mode string) error {
 // licence limit must not silently block the approval of a device on the LAN.
 func (s *Service) AuthorizedCount() (int, error) {
 	var c int
-	err := s.db.QueryRow(`SELECT COUNT(*) FROM nodes WHERE authorized=1
+	// Pure statistics over committed rows (license seat accounting, alerting);
+	// the read-only pool keeps it off the single writer connection.
+	err := s.reader().QueryRow(`SELECT COUNT(*) FROM nodes WHERE authorized=1
 		AND COALESCE(kind,'agent') NOT IN (?,?)`,
 		domain.NodeKindLocal, domain.NodeKindDLNA).Scan(&c)
 	return c, err

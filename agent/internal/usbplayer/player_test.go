@@ -85,6 +85,9 @@ func TestPlayerStreamsPCMAndDrains(t *testing.T) {
 	if err := p.Drain(); err != nil {
 		t.Fatal(err)
 	}
+	if n := p.Underruns(); n != 0 {
+		t.Fatalf("the usbfs pump zero-fills a starved URB instead of failing, so it must report 0 underruns, got %d", n)
+	}
 	tr.mu.Lock()
 	out := append([]byte(nil), tr.out...)
 	tr.mu.Unlock()
@@ -119,6 +122,45 @@ func TestPlayerSendsSilenceAndRestartsAfterDrop(t *testing.T) {
 	tr.mu.Unlock()
 	if provider.closes != 0 {
 		t.Fatal("Drop released the claimed USB interface")
+	}
+	if err := p.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPlayerReactivatesAfterDrain(t *testing.T) {
+	tr := &fakeTransport{calls: make(chan struct{}, 8)}
+	installFakeTransport(t, tr)
+	provider := &fakeProvider{devices: []Device{{ID: "usb:test"}}}
+	p := New(provider, "usb:test")
+	if err := p.Open(zat.S24LE, 384000, 2, "usb:test"); err != nil {
+		t.Fatal(err)
+	}
+	first := []byte{1, 2, 3, 4, 5, 6}
+	if err := p.Write(first); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Drain(); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Reactivate(); err != nil {
+		t.Fatalf("reactivate after drain: %v", err)
+	}
+	second := []byte{9, 10, 11, 12, 13, 14}
+	if err := p.Write(second); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Drain(); err != nil {
+		t.Fatal(err)
+	}
+	tr.mu.Lock()
+	out := append([]byte(nil), tr.out...)
+	tr.mu.Unlock()
+	if !bytes.Contains(out, first) || !bytes.Contains(out, second) {
+		t.Fatalf("USB stream lost audio across reactivate: %x", out)
+	}
+	if provider.closes != 0 {
+		t.Fatal("Reactivate released the claimed USB interface")
 	}
 	if err := p.Close(); err != nil {
 		t.Fatal(err)

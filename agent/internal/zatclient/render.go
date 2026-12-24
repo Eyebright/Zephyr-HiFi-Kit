@@ -5,10 +5,12 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"math"
 	"net"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -21,9 +23,18 @@ import (
 const (
 	pcmQueueChunks = 8 // bounded PCM queue: full queue backpressures the source
 	statusEvery    = 500 * time.Millisecond
+	// prebufferPollEvery is how often the render loop re-checks the first-write
+	// gate while it is waiting for the queue to reach PrebufferMS.
+	prebufferPollEvery = 20 * time.Millisecond
 	// Fallback re-enumeration when /proc/asound/cards is unavailable.
 	devRefreshEvery = 60 * time.Second
 )
+
+// trackReuseWindow bounds how long an advance STOP parks the output handle
+// open awaiting the auto-advance SETUP that may reuse it. Past it the source
+// was not advancing the queue and the DAC is handed back. A var so tests can
+// shrink the wait (same pattern as disconnectHoldWindow).
+var trackReuseWindow = 5 * time.Second
 
 // cardsSignature is a seam for tests; production reads procfs.
 var cardsSignature = audio.CardsSignature
@@ -41,6 +52,8 @@ const (
 	cmdPlay
 	cmdPause
 	cmdStop
+	// cmdHoldExpire closes a parked advance-STOP handle whose reuse window expired.
+	cmdHoldExpire
 )
 
 type renderCmd struct {
@@ -48,14 +61,41 @@ type renderCmd struct {
 	setup  zat.Setup
 	device string
 	drain  bool
-	ack    chan openResult
+	// advance marks a STOP the source follows with the next queued track's
+	// SETUP (T10 gapless phase one): the drained handle stays open pending a
+	// same-format reuse instead of being closed.
+	advance bool
+	// gen tags a hold-expiry command so a stale timer cannot close a newer hold.
+	gen int
+	ack chan openResult
+}
+
+// heldHandle is the parked output handle after an advance STOP: the exact
+// output the live player was opened for, plus the open result the next
+// same-format SETUP should report back instead of re-opening the device.
+type heldHandle struct {
+	setup  zat.Setup
+	device string
+	res    openResult
+}
+
+// sameOutput reports whether a new SETUP negotiated the identical output the
+// held handle drives: same PCM format/rate/channels, same DSD/DoP/MQA path and
+// the same output device. Any difference (including crossing the PCM/DoP/MQA
+// boundary) forces the full close/reopen path.
+func (h *heldHandle) sameOutput(setup zat.Setup, device string) bool {
+	return h.setup.Format == setup.Format && h.setup.Rate == setup.Rate &&
+		h.setup.Channels == setup.Channels && h.setup.MQA == setup.MQA &&
+		h.setup.DoP == setup.DoP && h.setup.DSDRate == setup.DSDRate &&
+		h.device == device
 }
 
 type openResult struct {
-	err        error
-	opened     zat.OpenedParams
-	bitPerfect bool
-	detail     string
+	err          error
+	opened       zat.OpenedParams
+	bitPerfect   bool
+	detail       string
+	bufferFrames int
 }
 
 // session holds one connection's playback state. The render goroutine owns the
@@ -86,8 +126,18 @@ type session struct {
 	bytesPerMS  int
 	frameBytes  int
 	prebufferMS int
-	bitPerfect  bool
-	actualRate  int // real output sample rate reported by the player (0 = use setup)
+	// prebufferLatched records that PLAY's prebuffer target was met once, so the
+	// render loop stops gating until the next SETUP or STOP.
+	prebufferLatched bool
+	bitPerfect       bool
+	actualRate       int // real output sample rate reported by the player (0 = use setup)
+
+	// Underrun accounting: livePlayer is the player the render loop currently
+	// owns (nil between open/close), underrunBase accumulates the counts of
+	// players already released, so a pause that closes the device does not
+	// lose its history. Both are guarded by mu; statusLoop reads them.
+	livePlayer   player.Player
+	underrunBase uint64
 
 	// Hotplug reporting state, owned by statusLoop.
 	cardsSig   string
@@ -99,6 +149,11 @@ type session struct {
 	stopRender chan struct{}
 	renderDone chan struct{}
 	closeOnce  sync.Once
+	// held marks the "waiting out a network outage" state entered when the source
+	// connection drops mid-playback: the render loop stops consuming PCM but keeps
+	// the output device open, so the current track's context (and what is already
+	// queued) survives until the reconnect decides the next instruction.
+	held bool
 }
 
 func newSession(c *Client, conn net.Conn, nodeID string) *session {
@@ -151,11 +206,105 @@ func usbDeviceGone(err error) bool {
 	return errors.Is(err, syscall.ENODEV) || errors.Is(err, syscall.EBADF)
 }
 
-func (s *session) bufferMSLocked() int {
-	if s.bytesPerMS <= 0 {
-		return 0
+// deviceGoneReason classifies a render error as an output-device removal and
+// names it with the machine-readable token the source demotes on (T13):
+// raw-USB DAC loss, an ALSA write against a card that vanished, or a backend
+// (AAudio) that reports its stream as gone. Any other error — a recoverable
+// starvation on a live device — reports no reason.
+func deviceGoneReason(p player.Player, err error) string {
+	if err == nil {
+		return ""
 	}
-	return int(s.queuedBytes / int64(s.bytesPerMS))
+	if _, usb := p.(*usbplayer.Player); usb && usbDeviceGone(err) {
+		return zat.DeviceGoneUSB
+	}
+	if usbDeviceGone(err) {
+		return zat.DeviceGoneAlsa
+	}
+	if errors.Is(err, player.ErrDeviceGone) {
+		return zat.DeviceGoneAAudio
+	}
+	return ""
+}
+
+func (s *session) bufferMSLocked() int {
+	queueMS, hwMS := s.bufferSplitLocked()
+	return queueMS + hwMS
+}
+
+// bufferSplitLocked reports the two stages audio sits in before it becomes
+// sound: PCM received but not yet handed to the device, and what the device has
+// accepted but not rendered. Backends without a delay signal report an empty
+// second stage, so the total degrades to what the terminal has always measured
+// rather than guessing at the hardware.
+func (s *session) bufferSplitLocked() (queueMS, hwMS int) {
+	if s.bytesPerMS > 0 {
+		queueMS = int(s.queuedBytes / int64(s.bytesPerMS))
+	}
+	if dp, ok := s.livePlayer.(player.DelayPlayer); ok {
+		hwMS = max(dp.DelayMS(), 0)
+	}
+	return queueMS, hwMS
+}
+
+// prebufferReadyLocked reports whether the render loop may hand the device its
+// first sample of this session. HELLO_ACK and SETUP both carry the target, so the
+// server can tune it per stream; the latch stays open once the queue has reached
+// it, so a momentary dip never stalls playback into a stutter. A full software
+// queue opens the gate regardless — the read loop is blocked there anyway, so
+// waiting would buy nothing and would keep control frames behind the backlog.
+func (s *session) prebufferReadyLocked() bool {
+	if s.prebufferLatched || s.prebufferMS <= 0 || s.bytesPerMS <= 0 {
+		return true
+	}
+	if len(s.pcmCh) == cap(s.pcmCh) {
+		return true
+	}
+	need := int64(s.prebufferMS) * int64(s.bytesPerMS)
+	// A track shorter than the prebuffer must still start: ask for what exists.
+	if rate := int64(s.setup.Rate); rate > 0 && s.setup.TotalSamples > 0 {
+		if remain := int64(s.setup.TotalSamples) - int64(s.pts); remain > 0 {
+			if remainMS := remain * 1000 / rate; remainMS < int64(s.prebufferMS) {
+				need = remainMS * int64(s.bytesPerMS)
+			}
+		}
+	}
+	if s.queuedBytes < need {
+		return false
+	}
+	s.prebufferLatched = true
+	return true
+}
+
+// adoptPlayer publishes the player the render loop just opened so statusLoop
+// can read its live underrun count.
+func (s *session) adoptPlayer(p player.Player) {
+	s.mu.Lock()
+	s.livePlayer = p
+	s.mu.Unlock()
+}
+
+// retirePlayer folds a released player's underrun count into the session total.
+func (s *session) retirePlayer(p player.Player) {
+	if p == nil {
+		return
+	}
+	count := p.Underruns()
+	s.mu.Lock()
+	if s.livePlayer == p {
+		s.livePlayer = nil
+	}
+	s.underrunBase += count
+	s.mu.Unlock()
+}
+
+// underrunsLocked totals the released players and the live one.
+func (s *session) underrunsLocked() uint64 {
+	total := s.underrunBase
+	if s.livePlayer != nil {
+		total += s.livePlayer.Underruns()
+	}
+	return total
 }
 
 func (s *session) snapshotLocked() Snapshot {
@@ -190,32 +339,93 @@ func (s *session) publish() {
 }
 
 // renderLoop owns the player: it opens on SETUP or resume, writes PCM at the
-// sample clock, and drops/closes on pause, STOP or disconnect. Paused chunks
-// stay in the software queue; ALSA is closed so its DAC is no longer occupied.
+// sample clock, and drops/closes on pause or STOP. An advance STOP instead
+// drains the handle and parks it (heldHandle) so the next same-format SETUP
+// reuses the open device without a close/reopen — the T10 gapless path. A
+// dropped source connection parks in the held state (enterHold): paused
+// consumption, device open, and that state machine is untouched by the reuse
+// path (a parked-for-reuse session is already STOPPED, so it never holds).
+// Paused chunks stay in the software queue; ALSA is closed so its DAC is no
+// longer occupied.
 func (s *session) renderLoop() {
 	defer close(s.renderDone)
 	var p player.Player
+	// cur* remember the output the live handle was opened for, so an advance
+	// STOP can park it and a following SETUP can decide reuse vs reopen.
+	var curSetup zat.Setup
+	var curDevice string
+	var curRes openResult
+	var held *heldHandle
+	holdGen := 0
+	// Gating the first write must not put the loop to sleep: nothing else wakes it
+	// when the queue crosses the target, so a waiting gate polls on this ticker.
+	prebufferPoll := time.NewTicker(prebufferPollEvery)
+	defer prebufferPoll.Stop()
 	for {
 		s.mu.Lock()
-		paused := s.paused
+		paused, heldOn := s.paused, s.held
+		ready := s.prebufferReadyLocked()
 		s.mu.Unlock()
 		var pcmCh chan audioChunk
-		if !paused {
-			pcmCh = s.pcmCh
+		var pollCh <-chan time.Time
+		if !paused && !heldOn {
+			if ready {
+				pcmCh = s.pcmCh
+			} else {
+				pollCh = prebufferPoll.C
+			}
 		}
 		select {
 		case <-s.stopRender:
 			if p != nil {
 				_ = p.Drop()
 				_ = p.Close()
+				s.retirePlayer(p)
 			}
 			return
+		case <-pollCh:
+			// Re-evaluate the prebuffer gate; no work to do here.
 		case cmd := <-s.ctrlCh:
 			switch cmd.kind {
 			case cmdSetup:
+				// Gapless reuse: an advance STOP parked this exact output, so keep the
+				// handle open. The buffers were flushed by the stop (drain/drop), the
+				// software queue purge below clears stragglers, and handleSetup has
+				// already reset pts, the prebuffer latch and the queued-byte ledger —
+				// the "position reset" of the reuse path lives there, not here.
+				// Drain left the backend inactive (ALSA SETUP, AAudio stopped, USB
+				// pump ended), so the handle must be reactivated before the next
+				// track's audio arrives; if it cannot be, fall back to a full reopen.
+				// Volume and track metadata are not part of the format signature:
+				// they keep flowing through VOLUME/TRACK_META and the fresh SETUP.
+				if held != nil && p != nil && held.sameOutput(cmd.setup, cmd.device) {
+					if rp, ok := p.(player.ReactivatePlayer); ok {
+						if err := rp.Reactivate(); err == nil {
+							held = nil
+							for {
+								select {
+								case <-s.pcmCh:
+									continue
+								default:
+								}
+								break
+							}
+							cmd.ack <- curRes
+							curSetup, curDevice = cmd.setup, cmd.device
+							s.mu.Lock()
+							s.device = curDevice
+							s.actualRate = curRes.opened.Rate
+							s.livePlayer = p
+							s.mu.Unlock()
+							continue
+						}
+					}
+				}
+				held = nil
 				if p != nil {
 					_ = p.Drop()
 					_ = p.Close()
+					s.retirePlayer(p)
 					p = nil
 				}
 				for {
@@ -233,9 +443,11 @@ func (s *session) renderLoop() {
 					continue
 				}
 				p = np
+				curSetup, curDevice, curRes = cmd.setup, outputDevice, res
 				s.mu.Lock()
 				s.device = outputDevice
 				s.actualRate = res.opened.Rate
+				s.livePlayer = p
 				s.mu.Unlock()
 			case cmdPlay:
 				res := openResult{}
@@ -252,11 +464,13 @@ func (s *session) renderLoop() {
 						_ = np.Close()
 					} else {
 						p = np
+						curSetup, curDevice, curRes = setup, outputDevice, res
 						s.mu.Lock()
 						s.device = outputDevice
 						s.actualRate = res.opened.Rate
 						s.bitPerfect = res.bitPerfect
 						s.detail = res.detail
+						s.livePlayer = p
 						s.mu.Unlock()
 					}
 				}
@@ -266,6 +480,7 @@ func (s *session) renderLoop() {
 					if _, ok := p.(player.PauseReleasePlayer); ok {
 						_ = p.Drop()
 						_ = p.Close()
+						s.retirePlayer(p)
 						p = nil
 					}
 				}
@@ -277,13 +492,45 @@ func (s *session) renderLoop() {
 					} else {
 						_ = p.Drop()
 					}
-					_ = p.Close()
-					p = nil
+					if cmd.advance && cmd.drain {
+						// The tail is rendered and the source promises the next queued
+						// track's SETUP: park the handle instead of releasing the DAC.
+						held = &heldHandle{setup: curSetup, device: curDevice, res: curRes}
+						holdGen++
+						gen := holdGen
+						time.AfterFunc(trackReuseWindow, func() { s.expireReuseHold(gen) })
+					} else {
+						_ = p.Close()
+						s.retirePlayer(p)
+						p = nil
+						held = nil
+					}
 				}
 				s.mu.Lock()
 				s.queuedBytes = 0
+				s.prebufferLatched = false
 				s.mu.Unlock()
 				cmd.ack <- openResult{}
+			case cmdHoldExpire:
+				// A stale timer (a newer hold exists) or a handle that has already
+				// been reused or closed must not touch the live pipeline.
+				if cmd.gen != holdGen || held == nil || p == nil {
+					if cmd.ack != nil {
+						cmd.ack <- openResult{}
+					}
+					continue
+				}
+				held = nil
+				_ = p.Close()
+				s.retirePlayer(p)
+				p = nil
+				s.mu.Lock()
+				s.actualRate = 0
+				s.bitPerfect = false
+				s.mu.Unlock()
+				if cmd.ack != nil {
+					cmd.ack <- openResult{}
+				}
 			}
 		case chunk := <-pcmCh:
 			if p == nil {
@@ -291,38 +538,67 @@ func (s *session) renderLoop() {
 				continue
 			}
 			s.mu.Lock()
-			format, vol, isMQA, isDoP := s.setup.Format, s.volume, s.setup.MQA, s.setup.DoP
+			format, vol, isMQA, isDoP, bp := s.setup.Format, s.volume, s.setup.MQA, s.setup.DoP, s.bitPerfect
 			s.mu.Unlock()
 			pcm := chunk.pcm
 			if !isMQA && !isDoP {
-				pcm = applyVolume(chunk.pcm, format, vol)
+				pcm = applyVolume(chunk.pcm, format, vol, !bp)
 			}
 			err := p.Write(pcm)
-			s.refreshActualRate(p)
-			s.addQueued(-int64(len(chunk.pcm)))
 			if err != nil {
-				if _, usb := p.(*usbplayer.Player); usb && usbDeviceGone(err) {
-					_ = p.Close()
-					p = nil
-					s.mu.Lock()
-					device, sid := s.device, s.sessionID
-					s.state = zat.StateStopped
-					s.paused = false
-					s.device = ""
-					s.actualRate = 0
-					s.bitPerfect = false
-					s.queuedBytes = 0
-					s.detail = "USB DAC disconnected"
-					s.mu.Unlock()
-					_ = s.write(zat.TypeError, zat.Error{SessionID: sid, Code: zat.ErrInternal, Detail: err.Error(), Fatal: true})
-					s.c.clearPreferredDevice(device)
-					s.publish()
+				if reason := deviceGoneReason(p, err); reason != "" {
+					s.reportDeviceGone(p, reason, err)
+					p, held = nil, nil
+					curRes = openResult{}
 					continue
 				}
+				// A write failure on a live handle (stale/stopped backend state,
+				// backend-specific error) is recovered by rebuilding the output once
+				// and retrying the same chunk instead of only reporting an underrun.
+				np, outputDevice, res, ok := s.replacePlayer(p, curSetup, curDevice)
+				if ok {
+					p, curDevice, curRes = np, outputDevice, res
+					err = p.Write(pcm)
+					if err == nil {
+						s.refreshActualRate(p)
+						s.addQueued(-int64(len(chunk.pcm)))
+						s.mu.Lock()
+						s.pts = chunk.pts + uint64(chunk.samples)
+						s.mu.Unlock()
+						s.publish()
+						continue
+					}
+					if reason := deviceGoneReason(p, err); reason != "" {
+						s.reportDeviceGone(p, reason, err)
+						p, held = nil, nil
+						curRes = openResult{}
+						continue
+					}
+				} else {
+					if res.err != nil {
+						err = res.err
+					}
+					p = nil
+				}
+				if p != nil {
+					_ = p.Close()
+					s.retirePlayer(p)
+					p = nil
+				}
+				held = nil
+				curRes = openResult{}
+				s.mu.Lock()
+				s.device = ""
+				s.actualRate = 0
+				s.bitPerfect = false
+				s.mu.Unlock()
+				s.addQueued(-int64(len(chunk.pcm)))
 				_ = s.write(zat.TypeError, zat.Error{SessionID: s.sessionID, Code: zat.ErrUnderrun, Detail: err.Error(), Fatal: false})
 				s.publish()
 				continue
 			}
+			s.refreshActualRate(p)
+			s.addQueued(-int64(len(chunk.pcm)))
 			s.mu.Lock()
 			s.pts = chunk.pts + uint64(chunk.samples)
 			s.mu.Unlock()
@@ -365,9 +641,23 @@ func (s *session) openPlayer(setup zat.Setup, device string) (player.Player, str
 			np, outputDevice = s.c.newPlayer(), "default"
 			res = openResult{err: np.Open(setup.Format, setup.Rate, setup.Channels, outputDevice)}
 		}
+		if res.err == nil {
+			// Normal opens collect the disclosure detail only (T3①: the alsa
+			// plug fallback files it through BitPerfect()); the bit-perfect
+			// verdict stays an MQA/DoP-path property so plain playback labels
+			// keep their existing meaning.
+			if info, ok := np.(interface {
+				BitPerfect() (bool, string)
+			}); ok {
+				_, res.detail = info.BitPerfect()
+			}
+		}
 	}
 	if res.err == nil {
 		res.opened = openedParams(np, setup)
+		if bf, ok := np.(interface{ BufferFrames() int }); ok {
+			res.bufferFrames = bf.BufferFrames()
+		}
 	}
 	return np, outputDevice, res
 }
@@ -397,6 +687,58 @@ func (s *session) refreshActualRate(p player.Player) {
 	s.mu.Lock()
 	s.actualRate = rate
 	s.mu.Unlock()
+}
+
+// replacePlayer releases the failed output and opens a fresh handle for the
+// current setup, publishing it for status reporting. It is the write-failure
+// self-heal path; a failed open leaves the render loop without a live player so
+// the source can time out the session and recover on the next SETUP.
+func (s *session) replacePlayer(old player.Player, setup zat.Setup, device string) (player.Player, string, openResult, bool) {
+	if old != nil {
+		_ = old.Close()
+		s.retirePlayer(old)
+	}
+	np, outputDevice, res := s.openPlayer(setup, device)
+	if res.err != nil {
+		_ = np.Close()
+		return nil, outputDevice, res, false
+	}
+	s.mu.Lock()
+	s.device = outputDevice
+	s.actualRate = res.opened.Rate
+	s.bitPerfect = res.bitPerfect
+	if res.detail != "" {
+		s.detail = res.detail
+	}
+	s.livePlayer = np
+	s.mu.Unlock()
+	return np, outputDevice, res, true
+}
+
+// reportDeviceGone releases the dead handle, parks the session in STOPPED, and
+// files a NON-fatal device_gone ERROR whose detail leads with the
+// machine-readable reason. The connection stays open on purpose: the source
+// demotes this session to the node's fallback output over it (a fatal report
+// would drop the endpoint and leave the track dead).
+func (s *session) reportDeviceGone(p player.Player, reason string, err error) {
+	_ = p.Close()
+	s.retirePlayer(p)
+	detail := zat.DeviceGoneDetail(reason, err.Error())
+	s.mu.Lock()
+	device, sid := s.device, s.sessionID
+	s.state = zat.StateStopped
+	s.paused = false
+	s.device = ""
+	s.actualRate = 0
+	s.bitPerfect = false
+	s.queuedBytes = 0
+	s.detail = detail
+	s.mu.Unlock()
+	_ = s.write(zat.TypeError, zat.Error{
+		SessionID: sid, Code: zat.ErrDeviceGone, Detail: detail, Fatal: false,
+	})
+	s.c.clearPreferredDevice(device)
+	s.publish()
 }
 
 func (s *session) renderCommand(ctx context.Context, kind renderCmdKind) (openResult, error) {
@@ -484,7 +826,14 @@ func (s *session) readLoop(ctx context.Context, prebufferMS int) error {
 			_ = json.Unmarshal(fr.Payload, &sk)
 			s.seek(sk.PTS)
 		case zat.TypeStop:
-			s.stopPlayback()
+			var st zat.Stop
+			_ = json.Unmarshal(fr.Payload, &st)
+			s.stopPlayback(st.Advance)
+			// T13: the source stopped this terminal for good (an abandoned
+			// resume files exactly this frame). A session parked by an earlier
+			// outage waits on the same output device — release it now instead
+			// of holding the DAC idle until disconnectHoldWindow expires.
+			s.c.releaseHeld(nil)
 		case zat.TypeVolume:
 			var v zat.Volume
 			_ = json.Unmarshal(fr.Payload, &v)
@@ -517,7 +866,7 @@ func (s *session) readLoop(ctx context.Context, prebufferMS int) error {
 			_ = json.Unmarshal(fr.Payload, &p)
 			_ = s.write(zat.TypePong, zat.Pong{Nonce: p.Nonce})
 		case zat.TypeTeardown:
-			s.stopPlayback()
+			s.stopPlayback(false)
 			return nil
 		case zat.TypeError:
 			var ze zat.Error
@@ -560,6 +909,12 @@ func (s *session) handleSetup(ctx context.Context, fr zat.Frame) error {
 	s.actualRate = 0
 	s.detail = ""
 	s.state = zat.StateReady
+	// SETUP re-tunes the first-write target for this stream. A zero keeps the
+	// HELLO_ACK value, which is what a source that never tunes it sends.
+	if su.PrebufferMS > 0 {
+		s.prebufferMS = su.PrebufferMS
+	}
+	s.prebufferLatched = false
 	if su.MQA || su.DoP {
 		s.volume = 100
 	}
@@ -579,8 +934,12 @@ func (s *session) handleSetup(ctx context.Context, fr zat.Frame) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+	bufFrames := res.bufferFrames
+	if bufFrames <= 0 {
+		bufFrames = 4096 // players without a real buffer report keep the historical claim
+	}
 	ack := zat.SetupAck{
-		SessionID: su.SessionID, OK: res.err == nil, BufferFrames: 4096, BitPerfect: res.bitPerfect,
+		SessionID: su.SessionID, OK: res.err == nil, BufferFrames: bufFrames, BitPerfect: res.bitPerfect,
 		Opened: res.opened,
 	}
 	if res.err != nil {
@@ -641,15 +1000,32 @@ func (s *session) hostAction(a zat.HostAction) {
 		})
 		return
 	}
-	s.stopPlayback()
+	s.stopPlayback(false)
 	if err := s.c.powerRun(a.Action); err != nil {
 		_ = s.write(zat.TypeError, zat.Error{SessionID: sid, Code: zat.ErrInternal, Fatal: false, Detail: err.Error()})
 	}
 }
 
+// enterHold parks a session whose source connection fell over mid-playback: the
+// render loop stops writing to the device (queued PCM stays in the software
+// buffer) and the current track context survives until the client's reconnect
+// either releases this session or the hold window expires. It reports false when
+// nothing was actively rendering, so the caller can close the session as usual.
+func (s *session) enterHold() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.state != zat.StatePlaying {
+		return false
+	}
+	s.held = true
+	return true
+}
+
 // stopPlayback releases the player immediately, except at EOF where the final
-// hardware buffer is drained before close.
-func (s *session) stopPlayback() {
+// hardware buffer is drained before close. With advance the drained handle is
+// instead parked for the auto-advance SETUP that may reuse it (T10 gapless);
+// TEARDOWN, host actions and local stops never park.
+func (s *session) stopPlayback(advance bool) {
 	s.mu.Lock()
 	drain := s.setup.TotalSamples > 0 && s.pts >= s.setup.TotalSamples
 	s.state = zat.StateStopped
@@ -657,11 +1033,22 @@ func (s *session) stopPlayback() {
 	s.mu.Unlock()
 	ackCh := make(chan openResult, 1)
 	select {
-	case s.ctrlCh <- renderCmd{kind: cmdStop, drain: drain, ack: ackCh}:
+	case s.ctrlCh <- renderCmd{kind: cmdStop, drain: drain, advance: advance, ack: ackCh}:
 		<-ackCh
 	case <-time.After(2 * time.Second):
 	}
 	s.publish()
+}
+
+// expireReuseHold closes a parked reuse handle whose follow-up SETUP never
+// arrived within trackReuseWindow, so a queue that stops at EOF hands the DAC
+// back. The render loop ignores the command when its generation no longer
+// matches the current hold (the handle was reused, replaced or closed).
+func (s *session) expireReuseHold(gen int) {
+	select {
+	case s.ctrlCh <- renderCmd{kind: cmdHoldExpire, gen: gen}:
+	case <-s.stopRender:
+	}
 }
 
 // deviceReport re-enumerates ALSA outputs when the sound card list changes
@@ -708,13 +1095,17 @@ func (s *session) statusLoop(ctx context.Context) {
 			caps := s.capabilityReport()
 			s.mu.Lock()
 			sid := s.sessionID
+			underruns := s.underrunsLocked()
+			queueMS, hwMS := s.bufferSplitLocked()
 			st := zat.Status{
 				SessionID: sid, State: string(s.state), PTS: s.pts,
-				BufferMS: s.bufferMSLocked(), ALSADevice: s.device, OutputRate: s.actualRate,
+				BufferMS: queueMS + hwMS, QueueMS: queueMS, HwMS: hwMS,
+				ALSADevice: s.device, OutputRate: s.actualRate,
 				PrefDevice:  s.c.PreferredDevice(),
 				ALSADevices: hws, ALSADeviceInfo: info, Caps: caps,
 				ClockOffsetNS: s.c.clockSync.Offset(),
 				ClockPPM:      s.c.clockSync.DriftPPM(),
+				Underruns:     int(min(underruns, uint64(math.MaxInt32))),
 			}
 			s.mu.Unlock()
 			// Report even before the first SETUP so the source can monitor the
@@ -783,7 +1174,7 @@ func (s *session) localStop() {
 	sid := s.sessionID
 	s.mu.Unlock()
 	_ = s.write(zat.TypeTeardown, zat.Teardown{SessionID: sid, Reason: "user_stop"})
-	s.stopPlayback()
+	s.stopPlayback(false)
 }
 
 func (s *session) seek(pts uint64) {
@@ -811,7 +1202,10 @@ func (s *session) setVolume(v int) {
 
 // applyVolume scales interleaved little-endian PCM by volume/100 (soft volume,
 // PROTOCOL.md §8). Unity (100) returns the input unchanged; 0 returns silence.
-func applyVolume(pcm []byte, format zat.Format, volume int) []byte {
+// dither adds ±1 LSB TPDF noise on 16-bit output so the integer truncation
+// does not quantise quiet material into audible staircase distortion; the
+// caller leaves it off for bit-perfect paths, which must stay exact.
+func applyVolume(pcm []byte, format zat.Format, volume int, dither bool) []byte {
 	if volume >= 100 {
 		return pcm
 	}
@@ -837,6 +1231,14 @@ func applyVolume(pcm []byte, format zat.Format, volume int) []byte {
 			v = int32(binary.LittleEndian.Uint32(pcm[i:]))
 		}
 		v = int32(int64(v) * int64(volume) / 100)
+		if dither && bps == 2 {
+			v += tpdfLSB()
+			if v > math.MaxInt16 {
+				v = math.MaxInt16
+			} else if v < math.MinInt16 {
+				v = math.MinInt16
+			}
+		}
 		switch bps {
 		case 2:
 			binary.LittleEndian.PutUint16(out[i:], uint16(int16(v)))
@@ -848,3 +1250,17 @@ func applyVolume(pcm []byte, format zat.Format, volume int) []byte {
 	}
 	return out
 }
+
+// ditherState feeds splitmix64: cheap, decorrelated across concurrent
+// sessions through the shared atomic counter — good enough for ±1 LSB noise.
+var ditherState atomic.Uint64
+
+func ditherNext() uint64 {
+	z := ditherState.Add(0x9E3779B97F4A7C15)
+	z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9
+	z = (z ^ (z >> 27)) * 0x94D049BB133111EB
+	return z ^ (z >> 31)
+}
+
+// tpdfLSB is a triangular dither value in {-1, 0, +1}.
+func tpdfLSB() int32 { return int32(ditherNext()&1) + int32(ditherNext()&1) - 1 }

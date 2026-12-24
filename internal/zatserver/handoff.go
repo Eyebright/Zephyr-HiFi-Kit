@@ -88,7 +88,7 @@ func (s *Server) HandoffPlayback(ctx context.Context, sourceDeviceKey, targetDev
 
 	source := handoffSnapshot{endpoint: sourceEndpoint, target: sourceTarget, row: sourceRow, status: sourceStatus}
 	target := handoffSnapshot{endpoint: targetEndpoint, target: targetTarget, row: targetRow, status: targetStatus}
-	if err := s.saveQueueFull(targetDeviceKey, sourceRow.IDs, sourceRow.Position, sourceRow.Mode, sourceRow.ShuffleOrder); err != nil {
+	if err := s.saveQueueFull(targetDeviceKey, sourceRow.IDs, sourceRow.Position, sourceRow.Mode, sourceRow.ShuffleOrder, sourceRow.SequenceOrder); err != nil {
 		_ = s.restoreQueueRow(targetDeviceKey, targetRow)
 		return HandoffResult{}, err
 	}
@@ -96,7 +96,7 @@ func (s *Server) HandoffPlayback(ctx context.Context, sourceDeviceKey, targetDev
 	paused := sourceStatus.State == "paused"
 	newSessionID := ""
 	if sessionID != "" {
-		newSessionID, err = s.startPlayDevice(ctx, targetNodeID, sourceStatus.TrackID, targetDeviceKey, playbackPositionMS(sourceStatus), paused)
+		newSessionID, err = s.startPlayDeviceSync(ctx, targetNodeID, sourceStatus.TrackID, targetDeviceKey, playbackPositionMS(sourceStatus), paused)
 		if err != nil {
 			return HandoffResult{}, errors.Join(err, s.rollbackHandoff(source, target, ""))
 		}
@@ -186,10 +186,14 @@ func (s *Server) restoreQueueRow(deviceKey string, row queueRow) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.db.Exec(`INSERT INTO playback_queue(device_key,track_ids,position,updated_at,mode,shuffle_order) VALUES(?,?,?,?,?,?)
+	sequence, err := json.Marshal(row.SequenceOrder)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(`INSERT INTO playback_queue(device_key,track_ids,position,updated_at,mode,shuffle_order,sequence_order) VALUES(?,?,?,?,?,?,?)
 		ON CONFLICT(device_key) DO UPDATE SET track_ids=excluded.track_ids,position=excluded.position,
-		updated_at=excluded.updated_at,mode=excluded.mode,shuffle_order=excluded.shuffle_order`,
-		deviceKey, string(ids), row.Position, row.UpdatedAt, row.Mode, string(order))
+		updated_at=excluded.updated_at,mode=excluded.mode,shuffle_order=excluded.shuffle_order,sequence_order=excluded.sequence_order`,
+		deviceKey, string(ids), row.Position, row.UpdatedAt, row.Mode, string(order), string(sequence))
 	return err
 }
 
@@ -207,7 +211,7 @@ func (s *Server) restoreHandoffSession(ctx context.Context, snapshot handoffSnap
 	if current == snapshot.status.SessionID {
 		return nil
 	}
-	_, err := s.startPlayDevice(ctx, snapshot.target.NodeID, snapshot.status.TrackID, snapshot.target.DeviceKey,
+	_, err := s.startPlayDeviceSync(ctx, snapshot.target.NodeID, snapshot.status.TrackID, snapshot.target.DeviceKey,
 		playbackPositionMS(snapshot.status), snapshot.status.State == "paused")
 	return err
 }

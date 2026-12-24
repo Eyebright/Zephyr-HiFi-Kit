@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestParseCPUStat(t *testing.T) {
@@ -105,5 +106,76 @@ func TestCollectorSample(t *testing.T) {
 	m2 := c.Sample()
 	if m2.CPUPercent < 49 || m2.CPUPercent > 51 {
 		t.Fatalf("second sample cpu=%v want ~50", m2.CPUPercent)
+	}
+}
+
+func TestParseProcSelfStat(t *testing.T) {
+	// utime=300, stime=200; comm deliberately contains a space and the parser
+	// must anchor on the last ')' like the server's metrics package does.
+	line := "4242 (hifi hub-agent) S 1 4242 4242 0 -1 4194560 100 0 0 0 300 200 0 0 20 0 12 0 999 12345678 5000\n"
+	ticks, ok := parseProcSelfStat(line)
+	if !ok || ticks != 500 {
+		t.Fatalf("ticks=%d ok=%v want 500", ticks, ok)
+	}
+	for _, bad := range []string{"", "garbage", "4242 (x) S 1 2", "4242 (x) S 1 2 3 4 5 6 7 8 9 a b c"} {
+		if _, ok := parseProcSelfStat(bad); ok {
+			t.Fatalf("%q must not parse", bad)
+		}
+	}
+}
+
+func TestParseProcSelfStatm(t *testing.T) {
+	rss, ok := parseProcSelfStatm("7000 5000 300 200 100 400 0\n")
+	if !ok || rss != 5000 {
+		t.Fatalf("rss=%d ok=%v want 5000", rss, ok)
+	}
+	if _, ok := parseProcSelfStatm("7000\n"); ok {
+		t.Fatal("truncated statm must not parse")
+	}
+}
+
+// TestCollectorProcessSample covers the agent's own usage: the first sample
+// reports zero CPU (no delta yet), the second converts the tick delta over the
+// wall time into a percentage, and RSS follows statm times the page size.
+func TestCollectorProcessSample(t *testing.T) {
+	root := t.TempDir()
+	write := func(rel, content string) {
+		p := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("proc/self/stat", "4242 (hifihub-agent) S 1 4242 4242 0 -1 4194560 100 0 0 0 300 200 0 0 20 0 12 0 999 12345678 5000\n")
+	write("proc/self/statm", "7000 5000 300 200 100 400 0\n")
+	c := NewRooted(root, root)
+	m := c.Sample()
+	if m.ProcCPUPercent != 0 {
+		t.Fatalf("first process sample cpu should be 0, got %v", m.ProcCPUPercent)
+	}
+	wantMB := float64(5000*int64(os.Getpagesize())) / (1024 * 1024)
+	if m.ProcMemMB != wantMB {
+		t.Fatalf("proc mem=%v want %v", m.ProcMemMB, wantMB)
+	}
+	// 200 extra ticks (2 CPU-seconds at USER_HZ=100) over a pinned 2s wall delta
+	// is 100% of one core.
+	write("proc/self/stat", "4242 (hifihub-agent) S 1 4242 4242 0 -1 4194560 100 0 0 0 400 300 0 0 20 0 12 0 999 12345678 5000\n")
+	c.prevProcTime = time.Now().Add(-2 * time.Second)
+	m2 := c.Sample()
+	if m2.ProcCPUPercent < 99 || m2.ProcCPUPercent > 101 {
+		t.Fatalf("process cpu=%v want ~100", m2.ProcCPUPercent)
+	}
+}
+
+// A platform without /proc/self leaves the process fields at zero rather than
+// failing the whole sample.
+func TestCollectorProcessSampleMissingProcSelf(t *testing.T) {
+	root := t.TempDir()
+	c := NewRooted(root, root)
+	m := c.Sample()
+	if m.ProcCPUPercent != 0 || m.ProcMemMB != 0 {
+		t.Fatalf("expected zero process metrics, got %+v", m)
 	}
 }

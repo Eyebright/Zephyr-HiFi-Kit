@@ -25,7 +25,7 @@ async function openConsole(page) {
 }
 
 async function openSettings(page, section = 'profile') {
-  await page.locator('#nav [data-act="settings-open"]').click();
+  await page.locator('#xp-settings').click();
   await expect(page.locator('#settings-page')).toBeVisible();
   if (section !== 'profile') {
     await page.locator(`[data-act="settings-anchor"][data-anchor="${section}"]`).click();

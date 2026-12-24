@@ -1,6 +1,6 @@
 # Zephyr HiFi Kit · 和风HiFi音乐播放套件
 
-**版本 0.95 · 发布标签 `v0.95`**
+**版本 1.11 · 发布标签 `v1.11`**
 
 [语言入口](README.md) · [繁體中文](README.zh-Hant.md) · [English](README.en.md) · [安装与部署](INSTALL.md) · [版本更新](CHANGELOG.md)
 
@@ -8,39 +8,141 @@ Zephyr HiFi Kit 把音乐文件、曲库和本地或网络播放设备连接起�
 
 服务端支持 Linux amd64/arm64 和 Windows amd64；Linux 播放终端使用 ALSA 音频版，Android 终端使用 AAudio。**Linux 与 Windows 服务端都能通过系统默认输出直接播放，也可推流到远程终端；Windows 侧不是自动注册的系统服务。**
 
-## 0.95 更新要点
+## 1.11 更新要点
 
-- 服务端本机音频设备真实枚举：「播放设备」里的服务端本机输出不再是一条凭空的 `local::default`，而是这台机器当前真实拥有的输出。Windows 读取注册表 `MMDevices\Audio\Render` 的活动端点，设备号形如 `win:<guid>`，按组合名称映射到 waveOut 索引，只有 waveOut 能打开、注册表未列出的驱动记作 `win:waveN`；Linux 合并 `aplay -l` 的 `hw:C,D` 与 `aplay -L`／PipeWire／PulseAudio 的 sink，命名出口走 `pw-play`／`paplay`。三个平台一套口径：枚举、可读名、稳定 id、热插拔重扫、打不开明确报错。
-- 本机输出与终端同权管理：枚举到的输出带着系统上报的名字进入音频设备表，和终端 DAC 一样支持激活与改名；服务端本机一律解码成 PCM，因此不提供 DSD 输出列。插拔后下一次状态读取即重扫，设备消失后行与标签保留但标记为不可用，显式选择时报新错误码 `local_device_unavailable`（三语词条已补）。没有选择输出时仍走系统默认，行为与旧版一致；旧的 `local::default` 偏好不会被静默改写，按「设备不可用／需重选」处理。
-- 安卓终端补上同一标准：Kotlin 用 `AudioManager.getDevices(GET_DEVICES_OUTPUTS)` 枚举输出、`AudioDeviceCallback` 上报热插拔，设备号形如 `and:<id>`；AAudio 经 `AAudioStreamBuilder_setDeviceId` 路由到所选输出，符号用 `dlsym` 取得以保持 API 26 底线，Android 9 以下回落默认输出并记日志。
-- 安装链路补齐：安装入口从侧栏整体搬进一次性弹窗，长段说明删干净。首次打开页面时在播放条上方浮出一行操作路径（iPhone/iPad：「分享 → 添加到主屏幕」；安卓：「⋮ → 安装应用」；其余：「浏览器菜单 → 添加到主屏幕」），带关闭按钮、Esc 也能关，关一次写进 `localStorage`（`zephyr.pwa.installHint`）后不再自动弹；已处于 standalone、或浏览器没有 Service Worker（含以 `file:` 打开）时完全不弹。HTTPS 且浏览器给出 `beforeinstallprompt` 时，那一行本身就是安装按钮。
-- 文案精简：离线提示压成一句「离线不可用，需连接服务器」，「网络可用；播放控制仍需连接服务器」整句删除，缓存准备失败压成「离线不可用，重新加载可重试」；manifest 图标补 `any maskable` 用途，`index.html` 补 `apple-mobile-web-app-title`。
-- 前端缓存：`sw.js` 的 `CACHE_VERSION` 由 v29 升到 v31。
-- 网络播放输出统一走「播放设备」这一道闸门：UPnP / DLNA 渲染器与 AirPlay 音箱（AirPlay 仅 Linux 服务端）由发现循环搜索到就登记进列表，但**默认未启用**；旧版的「批准」按钮和并行的批准列表取消，批准与启用原是同一决定的两次表达。服务端在每条推送入口（DLNA/AirPlay 的播放与队列、快捷播放与自动播放、旧接口兼容路径）先读 `node_devices.enabled`，未启用直接返回 `device_not_activated` 并指名设备，既不建立端点、也不启动 sidecar、更不发一帧音频。启用状态按稳定标识存库（DLNA 认 UDN，AirPlay 认设备标识/MAC），换 IP、重新发现、服务重启都不丢，不应答只标「离线」而不自动删行；播放途中关掉开关会立即停止该设备播放并释放端点（DLNA 真发一次 `Stop`，AirPlay 结束 sidecar）并记入操作日志。从旧版升级时做一次性的映射，已批准的设备变成已启用，不会升级完集体失效。播放目标选择器只列已启用且在线的设备，`GET /api/v1/devices/network` 一次给出两类设备与「已发现但不可驱动」的候选。
-- AirPlay 输出（仅 Linux 服务端）：服务端新增一条与 DLNA 并列的网络输出路径——把 S16LE 裸 PCM 灌进 `cliairplay` 子进程的标准输入，播放控制走命名管道，RAOP / AirPlay 2 的握手、加密与时序由上游完成。音箱发现复用 ZAT 的 mDNS / DNS-SD 栈，同时浏览 `_raop._tcp` 与 `_airplay._tcp`，默认每 3 分钟做一次、每次 2 秒；候选音箱 9 分钟不应答才离开列表，手动「忽略」记 24 天，与 DLNA 同一套习惯。本版固定 44100／16／立体声，一台音箱一个进程、一次只推一台，多房间留后续版本。需要配对的 AirPlay 2 音箱走屏上 PIN 配对，有密码的经典 RAOP 填密码框；配对凭据与接收端密码不回传客户端、不写日志、不进错误文案。发布包与容器镜像自带固定版本的 `cliairplay`（0.5.24），构建期与安装期各按上游 SHA-256 校验一次，自备二进制用 `HIFIHUB_CLIAIRPLAY` 指定。平台限制来自上游本身：cliairplay 只发布 Linux 二进制，所以 Windows 服务端的 AirPlay 区块只显示原因、不出现可点的开关。
-- 统一发布：服务端、Linux Agent、安卓核心与 APK、构建脚本、CI、容器镜像、MCP 插件及官网下载入口统一为 0.95。
-- 升级建议：从 0.93 换二进制即可，数据库结构与曲库索引、播放授权文件都不需要迁移；服务端本机的输出选择记在 `server_state` 的新键里，未选择时仍走系统默认。Linux 本机出声仍需要机器上有 `aplay`／`pw-play`／`paplay` 之一，且服务端运行账户能访问音频设备（部署侧可用 systemd `SupplementaryGroups=audio`）。详见 [CHANGELOG.md](CHANGELOG.md) 的「推荐与升级注意事项」。
+1.11 把更新判定从「最新 tag」换成签名频道清单，并补齐服务端本机节点的系统信息、队列清空的两选菜单与均衡器三档的可用性：
+
+- 签名频道清单成为主源：`stable.json` 由发布私钥签出 ed25519 边车 `.sig`，服务端先验签、再解析、下载后核 `sha256` 与 `size`；`sequence` 回退、`not_after` 过期、验签不通过或结构不合规都是硬失败——拒绝本次更新、保留当前版本与上一次有效清单并在控制台明说验签失败，绝不把拒绝降级成回落。只有传输层取不到才让旧 GitHub Releases 源应答，并标成 `trust=fallback`；上次有效清单落盘只存原始字节与边车，重启后重新验签，退避也分清单与整源两级。
+- 兼容语义进了文档：`min_from` 声明允许直接升到本版本的最低旧版本，低于门槛的实例把「立即应用」变成「需手动升级」并跳过自动应用；终端目标改由兼容矩阵在 `min_server`/`max_server` 区间里挑选，终端不再等服务端先动，也不会收到服务端驱动不了的 agent。
+- 零配置跟随签名源：官方清单地址 `https://zephyr.hk/update/v1/<channel>.json` 与发布公钥内置，默认 `stable`；`HIFIHUB_UPDATE_MANIFEST` 指内网或大陆镜像、`HIFIHUB_UPDATE_CHANNEL` 换频道、`HIFIHUB_RELEASE_KEYS` 在轮换重叠期追加公钥（只增不替）、`HIFIHUB_ARTIFACT_HOSTS` 补制品域名，既有 `HIFIHUB_UPDATE_FEED` 指向 `.json` 按清单读、指向非 `.json` 仍是纯旧源；下载域名放开 GitHub Pages/raw 系，其余仍要求与清单同源。
+- 发布侧：`cmd/release-keygen` 生成种子并打印要内置的公钥行，`cmd/release-manifest` 扫 Release 制品算摘要与体积、递增 `sequence`、保留历史条目并写 `index.json`，`-verify` 用二进制内置的根回读校验，`-pubkey` 在签名前就回答这把钥匙签出的清单会不会被已发布实例整批拒收；`release-manifest.yml` 在 Release 发布后把清单签名推送到默认分支的 `docs/update/v1/`，与站点共用 Pages 已在服务的同一棵 docs 树。版本口径一律两段——`min_from` 写成 `1.10.0` 会让所有 `1.10` 实例被判成低于门槛而停掉自动升级。
+- 服务端本机节点补齐「系统信息」：终端侧采集件移植进 `hostinfo` 包，新增 `GET /api/v1/nodes/{id}/system`，本机走进程内实时采样（`source=live`）、终端回答最近心跳（`source=heartbeat`），差别由字段暴露而不是藏在数字里；主机行不再把服务端进程自身的 CPU/内存当成整机读数，进程份额改走 `agent_cpu`/`agent_mem_mb`，磁盘与 `/metrics/server` 用同一份读数。主机名、内核串与卷布局只在管理员层出现。
+- 本机的「网络诊断」与「软件包体检」由服务端进程自己执行，探针后台跑完再走与 agent 完全相同的 Result 路径落库，抽屉不必按节点类型分支；探针目标由本包固定（服务端监听地址与两个知名组播组），请求不能指定主机或端口，`os-upgrade`/`apt-install`/`apt-source` 明确拒绝并给出应复制的命令，每轮写 `node_command_host` 审计，一轮只允许一个进行中的检查；体检刻意不跑 `apt-get update`（服务账户写不动 `/var/lib/apt/lists`），改报索引陈旧度并随 `packages` 返回可升级数量与需重启。
+- 播放队列的「清空」改为两选菜单：「清空全部」保持既有行为（空表覆盖并停止播放），「清空未播放的曲目」只丢掉游标之后的尾段，已播放前缀与当前曲原样保留、带上原 `position` 整表覆盖，因此不发 `stop`，当前曲播完自然收尾；队列为空与游标已在末行各有明确提示。
+- 均衡器三档真正可用：图形档在滑杆上方画出只读总响应曲线（前端合成服务端同一条滤波链），双击杆归零、点曲线跳到最近频段，窄屏改横向滚动；参量档把曲线变成控件，拖点改频率与增益、滚轮改 Q、触屏长按进带宽档、双击加段、右键删段，段数上限与服务端一致，数字表单折进 `<details>`；预设从下拉里的一行名字改成缩略曲线卡片，套用连均衡类型与滤波器一起换，另加 A/B 两档对比与虚线参考线。接口与 `dsp.go` 不动。
+- 测试与门禁：清单结构与选型、兼容矩阵区间、验签（篡改、回退、过期、频道不符、错误 key_id）、条件请求与缓存重启、两级退避、回退只发生在传输失败、`min_from` 阻断自动应用、制品镜像与 size 强校验与下载域名白名单各有用例；前端补队列菜单结构、游标保留与两条空态守卫，并钉住 Go 侧与 shell 助手共享的标记名与两段号口径。
+- 前端缓存：`sw.js` 的 `CACHE_VERSION` 自 1.10 的 v104 随队列清空菜单升到 v105、随 EQ 曲线升到 v106，本批合流后取 v107。
+- 文档与官网：`README.md`、`README.cn.md`、`README.en.md`、`README.zh-Hant.md`、`INSTALL.md` 与官网三语页面同步 1.11 要点与指针，含清单变量表、镜像命令与两段号口径。
+- 统一发布：服务端、Linux Agent、安卓核心与 APK（版本码 1011000）、构建脚本、CI 默认值、容器镜像、MCP 插件、官网下载入口与安装脚本示例统一为 1.11。
+## 1.05 更新要点（历史版本）
+
+1.05 是 1.04 之后的播放稳定性与曲库性能批次：
+
+- DLNA 渲染器离线判定修复：存在性改按 SSDP 通告周期判定，不再沿用终端心跳口径，消除周期性误判离线与随之而来的播放失败。
+- 网盘扫描首个失败透出：本轮首个音频文件读取失败的具体原因同步进入实时进度、扫描结果与服务端日志，日志每轮仅记一条，后续失败只计数不刷屏。
+- 读取失败率熔断与定时退避：网盘扫描观察满 50 个读取样本且失败占比不低于 90% 即中止本轮，保留已入索引曲目、挂载保持可用；触发熔断的源定时扫描以 1 小时起指数退避、封顶 12 小时，一轮走通即清零，手动更新扫描不受影响。
+- 文件夹浏览持久快照：无筛选的 folders 目录页按查询与曲库代号缓存进 browse_cache 表，冷请求不再每次全库扫描（约 2 秒），同参并发合并为一次计算；代号持久化跨重启保留，扫描、音乐源编辑与播放历史写入即整批失效。
+- 播放控制台徽标精简：信息行移除终端缓冲上方的连接状态、输出码率与播放/暂停徽标，删除随之无引用的三语词条。
+- 前端缓存：`sw.js` 的 `CACHE_VERSION` 随本批升到 v83。
+- 文档与官网：`README.md`、`README.cn.md`、`README.en.md`、`README.zh-Hant.md`、`INSTALL.md` 与官网三语页面同步 1.05 要点与指针。
+- 统一发布：服务端、Linux Agent、安卓核心与 APK、构建脚本、CI 默认值、容器镜像、MCP 插件、官网下载入口与安装脚本示例统一为 1.05。
+
+## 1.04 更新要点（历史版本）
+
+1.04 是 1.03 之后的转换透明化、跳转状态、随机队列与播放控制台批次：
+
+- ALSA 回落披露：终端直出（hw）打开失败回落 plug 时不再静默转换——SETUP 应答以机器可读的 `alsa_plug_fallback` 前缀上报回落设备与原因，服务端状态投影 `output_fallback`，控制台播放条与播放详情显示「回落输出」徽标，三语说明点名实际设备并讲清采样格式由 ALSA plug 层转换、非硬件位完美直通；停播或切换设备即清除。
+- 软音量抖动与真实缓冲：S16 软音量在位完美播放之外叠加 TPDF 抖动，消除小音量渐弱的量化失真与细节丢失；SETUP 应答上报终端真实缓冲帧数（无上报的旧终端回落 4096），控制台剩余缓冲显示终端自身数值。
+- 跳转中间态：seek 打断转码链后、首帧写入终端前，播放状态上报 `seeking`，控制台在播放中显示「正在跳转…」警示徽标，暂停态不显示，DTS 等重开耗时数秒时进度不再看似冻结。
+- 安卓终端说明：位完美（MQA/DoP）播放中音量滑杆禁用时补三语提示，说明音量锁定为 100% 的原因。
+- 退出随机恢复顺序队列：进入随机前保存原本的线性顺序（`sequence_order`），退出随机时按当前曲目位置恢复顺序队列；随机模式下的编辑与入队也会同步维护该顺序。
+- 实时频谱背景：播放控制台频响背景改由正在播放曲目的实时频谱驱动；服务端提供 24 段对数频段数据，控制台轮询更新，空闲或暂停时回落到静态中性曲线。
+- 移除重新随机按钮：播放控制台移除「重新随机」按钮、对应动作与三语词条，以及 `POST /nodes/{id}/queue/mode` 的 `reshuffle` 参数和 `reshuffle_not_supported` 错误；随机模式下入队新曲仍会自动重洗。
+- 时长统一时钟格式：播放控制台队列总时长与播放进度、曲目时长统一为补零时钟格式（不足 1 小时 `mm:ss`，达到 1 小时 `hh:mm:ss`），删除 `queueDurationHours`/`queueDurationMinutes` 文案。
+- 前端缓存：`sw.js` 的 `CACHE_VERSION` 随本批升到 v82。
+- 文档与官网：`README.md`、`README.cn.md`、`README.en.md`、`README.zh-Hant.md`、`INSTALL.md` 与官网三语页面同步 1.04 要点与指针。
+- 统一发布：服务端、Linux Agent、安卓核心与 APK、构建脚本、CI 默认值、容器镜像、MCP 插件、官网下载入口与安装脚本示例统一为 1.04。
+
+## 1.03 更新要点（历史版本）
+
+1.03 是 1.02 之后的终端升级与播放稳定性修复批次：
+
+- 非 Debian 终端 tar.gz 自升级：Agent 心跳上报 `upgrade_format`（有 dpkg 为 `deb`，仅有 systemd 为 `tar.gz`），服务端按格式与构建类型下发管理版或音频版 `hifihub-agent_<版本>_linux_<架构>[_audio].tar.gz`；终端校验 SHA256 后安全解压（拒绝绝对路径、`..` 与符号链接），原子替换 `/usr/local/bin/hifihub-agent` 并可更新 systemd 单元，重启失败时尝试恢复原文件。缺少 `systemctl` 时明确报错；旧版 1.02 非 Debian 终端首次需用新版安装脚本手动升级一次。
+- 切歌无声修复：终端在 EOF 后复用 gapless 输出 handle 前先重新激活输出（ALSA `snd_pcm_prepare`、AAudio `requestStart`、USB 重启 pump），无法复用时完整重开；其他写入失败重建播放器并重试当前 chunk，仍失败则以非致命 underrun 上报并释放句柄，不再出现服务端显示播放中但终端无声。
+- 播放延迟统计修复：`stageHist.quantile` 的 overflow 分桶索引越界 panic 修复，并补回归测试。
+- 设备与播放控制台：设备列表把本机音频置顶并折叠播放设备；播放控制台新增频响背景，剩余缓冲显示改用终端自身缓冲数值。
+- 随机队列：随机模式下入队新曲目时重新洗牌队列，并保持当前（或自动播放的新）曲目锚定首位、游标归零。
+- 前端缓存：`sw.js` 的 `CACHE_VERSION` 升到 v78。
+- 统一发布：服务端、Linux Agent、安卓核心与 APK、构建脚本、CI 默认值、容器镜像、MCP 插件、官网下载入口与安装脚本示例统一为 1.03。
+
+## 1.02 更新要点（历史版本）
+
+1.02 是 1.01 之后的 Safari 兼容、三语文案与终端控制台收敛批次：
+
+- 官网旧版 Safari 兼容：修复 `AudioContext.resume` 返回 undefined 导致的 TypeError 与 `.rv` 渐进显示内容被隐藏问题；补齐三语 404 页面、语言跳转、WebAudio 渐进修复与启动 watchdog。
+- 语言审计回归修复：Web 字典、i18n、预渲染页面、Android strings 与 `PlaybackMediaSession` 三语补齐，Go 错误文本改为英文（26 个文件）。
+- 终端控制台收敛：Linux 终端控制台精简为只读播放并补充整页三语；Android 终端控制台补齐 zh-CN、zh-TW 与 en。
+- 前端缓存：`sw.js` 的 `CACHE_VERSION` 升到 v76。
+- 统一发布：服务端、Linux Agent、安卓核心与 APK、构建脚本、CI 默认值、容器镜像、MCP 插件、官网下载入口与安装脚本示例统一为 1.02。
+
+## 1.01 更新要点（历史版本）
+
+1.01 是 1.0 之后的设置页打磨与随机队列交互批次：前四条是本版新增，其余条目为 1.0/0.99/0.98/0.97/0.96 引入、本版本全盘保留的内容。
+
+- 设置页继续打磨：音乐源行操作收进「更多…」菜单，封面在线补全增加本轮进度条与「已处理 / 总数 / 已解决 / 待重试」摘要并在补全进行中轮询刷新；维护、备份与恢复、数据清理与歌词清理拆分为各自独立的忙碌态并显示对应处理中文案；连接信息卡并入「关于我们」，授权信息分区只保留密钥管理；三语词条与设置页测试同步更新。
+- 随机队列拖动与重新随机：随机播放中的队列允许直接拖动调整顺序，单条移动与整表改写都保持 shuffle 模式并按新顺序播放；播放控制台新增「重新随机」按钮，调用 `POST /nodes/{id}/queue/mode` 带 `reshuffle:true`，当前曲锚定首位后重新 Fisher-Yates 并置 `position=0`，普通模式请求仍保持幂等；安卓控制台队列行标注「随机播放中」，Linux 终端本地控制台显示播放模式并在随机/列表循环下允许上一首/下一首边界环绕。
+- 前端缓存：`sw.js` 的 `CACHE_VERSION` 升到 v74——两条分支都把缓存从 v73 升到 v74，合流后统一为 v74。
+- 统一发布：服务端、Linux Agent、安卓核心与 APK、构建脚本、CI、容器镜像、MCP 插件及官网下载入口统一为 1.01。
+
+- 断线自动续播（T12 阶段二）：终端短暂断线（30 秒窗口内）后回线，服务端按断点位置（pts 换算毫秒）自动续播当前曲目，agent 断线期间保持 PCM 缓冲驻留；断线期间队列有任何变动（跳转/重排/清空）则放弃续播并向已回线终端补发 STOP 释放声卡；不可回跳的转码链自动回落到整曲重放。
+- 轨间衔接优化（T10 阶段一）：STOP 帧携带可选 advance 提示，EOF 自动切曲随带该提示；agent 在 5 秒窗口内同设备同格式曲目复用已持有的输出 handle，缩短连续曲目间的空档，超时或格式变化回落到关闭-重开。
+- 设备拔出降级链（T13）：ZAT 协议新增机器可读的 `device_gone` 错误码，Linux/Android/Windows 三平台把输出设备消失按非致命上报；服务端按「节点默认 → 终端 default → 按 sort 扫其它已激活输出 → 全不可用则清续播标记、停播并给出点名原因的提示」降级；Windows 因 waveOut 无回调走 2 秒轮询 + errno 双路径幂等检测。
+- 播放历史钉选与队列单项操作（T18）：「最近听过」新增服务端持久 `recent_pins` 短路表（按 kind 键控，专辑/艺人日后可直接加入），列表 pin 优先返回，`POST /api/v1/history/pin` 暴露在 play 层；控制台历史行新增 pin 按钮、点击不重排 DOM；队列新增单项移除/移动端点，播放器面板可直接对单条操作。
+- UE/UI 第二波次 · 接入链与手机基本盘：连接信息卡集中展示控制台地址；配对码可打印、扫码即消费；mDNS 主机名转正并钉进证书；文档把手机引导到 `.local` 控制台入口；抽屉与播放器模态接入浏览器历史栈、新增防抖断线横幅与队列添加重试态；触控尺寸与输入防放大扩展到 980px；壳层快照 stale-while-revalidate 与预压缩资产缓存；播放器改读队列快照与曲库分页窗口；总览页可一键续播上次播放上下文。
+- UE/UI 第二波次 · 终端健康与可观测：各后端输出欠载计数随 STATUS 上报并端到端打通到控制台徽标与端点缓冲水位 meter；起播按四个里程碑逐终端打点直方图；心跳采样写入有界终端指标环表并在终端详情抽屉展示 7 天资源趋势图；`agent-logs` 一键远程取终端最近日志（密钥脱敏）并配控制台日志抽屉。
+- UE/UI 第二波次 · 水位闭环、换址与升级切面：缓冲状态分级上报并按分级闭合 pacing，播放器水位由端到端投影驱动（T6）；终端对已迁移的服务端地址免重启热切换（T11）；升级失败按阶段归类并展示安卓待确认行（T23），发现扫描与 agent 回退端口可覆写，SSH 安装完成后直接指向授权门禁。
+- UE/UI 第二波次 · 终端侧、远端与前端收敛：终端控制台新增本机睡眠定时与队列跳转；安卓播放通知带 MediaStyle 传输控件；zephyr-remote 获得播放列表 ls/show/play 动词与只读 DSP 面板；Linux 与安卓终端控制台新增最近历史面板（P2-4）；前端收敛为会话、许可证、/nodes、时钟的单一事实源，终端抽屉改差异重绘；队列拖拽手柄加触感并拒绝随机中的拖动，最近听过卡片长出常听列表与历史整理。
+- UE/UI 第二波次 · 设置页打磨与安全：音乐源操作折进「更多」菜单，封面补全磁贴折进详情行，冗长设置文案折成一句话结论；终端本地控制台新增 `HIFIHUB_AGENT_LOCAL_READONLY_AUTH` 开关（默认关）把只读请求置于鉴权之后；文档补 Windows 房间定位与远程访问指引。
+- i18n 死键审计门禁（S6）：新增零依赖脚本 `scripts/i18n-deadkeys.cjs`（锚点 + 括号配平 + `vm` 静态求值，685 文件语料），挂在 CI 前端套件之后；死键基线归零（最后一个 `topology.intro` 已删除）。
+- 线上问题修复：SSH 探测不再被目标机缺 `hostname`（exit 127）打断；百度网盘音乐源行新增「重新授权」按钮——刷新 token 并重新挂载，目录、索引与扫描设置保持不变，webdav/baidu 源的「连接测试」不再被卡住；随机模式下整专辑/歌单替换队列时按请求首曲锚定重洗，不再尾部顺接。
+- 前端缓存（1.0）：`sw.js` 的 `CACHE_VERSION` 从 v64 升到 v73。
+- 拓扑视图新增「网络播放设备」层：设备拓扑页在 服务器→终端→终端挂载输出 之外，把在线的网络播放设备（DLNA renderer、AirPlay 扬声器等）作为独立层展示，含启用状态与失败原因。
+- 手机底部导航把投屏快捷换成播放列表，控制器底栏直达播放列表。
+- 终端健康白盒化：agent 心跳增报进程级 CPU/内存（`/proc/self`）与占用 DAC 的进程名，终端卡区分「整机 / agent 自身」两组占用并直接显示 DAC 占用进程；告警新增终端离线（`node_offline`）、温度 ≥80 °C（`node_temp`）、CPU ≥90 %（`node_cpu`）三条规则，复用 ack 后 24 小时静默迟滞防噪音。
+- 红外遥控音量键：`KEY_VOLUMEUP`/`KEY_VOLUMEDOWN`/`KEY_MUTE` 映射为音量步进（±5 %）与静音切换，以 ZAT snapshot 音量为单一真值，与控制台滑杆同步。
+- 断线重连激进退避：断线后前 30 秒用 1s,1s,2s,2s…（封顶 5s）快速重试，短闪断秒级恢复；超窗回到原倍增序列，上限不变。
+- 安全收口：已持有 SPKI pin 的终端在 TLS 探测超时/握手失败时拒绝明文回落（此前唯一的安全降级路径），原因写入快照 Detail 供控制台展示。
+- 播放器显示协商出的真实输出率（`output_rate`），源率与输出率不一致时给出警示徽章与解释提示；PWA 离线冷启动修复——`ZEPHYR_CONFIG` 内联进 `index.html`、删除 `server-config.js`，离线预缓存清单不再漏文件导致断网冷启动抛错。
+- 前端护栏与并发补强：新增 ACT/CHG 静态一致性测试（`data-act` 生产者×注册表双向比对，动态键显式白名单），按确证清单删除死词条键、孤儿动作与零调用函数及无调用方的 album-regroup 维护路由；alerts 双写共享序号、拓扑刷新 busy 合并、AirPlay 配对轮询在标签页隐藏时跳过。
+- 前端缓存：`sw.js` 的 `CACHE_VERSION` 升到 v64（0.98 为 v61，导航线 v62、拓扑线 v63、0.99 批次 v64；1.0 已再升到 v73；1.01 再升到 v74；1.02 升到 v76）。
+- 「播放设备」恢复为侧栏可展开分组：入口展开后是 拓扑 / 设备列表 / 软件包与源 三个子项，分别把播放设备页切到拓扑图、清单与软件包视图；分组默认展开、展开状态记在会话内，移动端抽屉渲染同一份列表。
+- 设置改为右上角一键直达：顶栏的「管理员」下拉撤除，原位换成「设置」按钮，点击即打开设置页——管理员未解锁时仍走设置页内的解锁卡片；原下拉里的称呼编辑与锁定管理员入口在设置页内照旧可达。图标、title 与 aria-label 随三语 `core.settings` 词条调整。
+- 音乐文件夹的本地目录源可就地改绝对路径：设置→音乐文件夹里，普通本地源（非 U 盘卷）的「服务端绝对目录」不再只读，直接改成正确位置即可——后端只为这一种情形放行 `target`，新路径照旧过绝对路径、目录存在性与 `allowedRoots` 校验；曲目身份是「源 ID + 相对路径」，指向同一批文件时索引与播放统计原样保留，无须删源重加，U 盘卷行仍拒绝改路径。
+- SMB 源采纳系统挂载点：服务端以非特权账号运行，自建 CIFS 挂载不可行，因此 SMB 源可以填写 fstab/systemd automount 已在挂载的目录——`/proc/mounts` 里该目录确为同一 host+share 的 cifs 挂载即被采纳，`Mount()` 只校验内核条目、绝不调用 `mount.cifs`，卸载/归档/删除也不释放系统挂载；目录恰为该共享系统挂载的 local 行还能就地改标成 SMB 源（索引、统计与曲目身分全留），挂载行新增只读 `external` 栏位供前端识别。
+- 随机队列落到实处：队列表里那个隐藏的 `shuffle_order` 冻结排列取消了，开随机时把「当前曲锚在首位、其余 Fisher-Yates」的结果直接写进 `playback_queue.track_ids` 并清空顺序列，界面上看到的就是实际播放顺序。上一曲/下一曲与片尾环绕因此改成 `pos±1`，旧库里仍存着冻结顺序的行在第一次读取时惰性折叠，随机态下的手动编辑保留用户的新顺序，退出随机则把随机序原样留作线性顺序。控制台去掉「随机时不许拖动」的门禁，切换模式后按接口响应重绘队列，并给出「已按随机顺序锁定队列，可拖动调整」的提示（三语词条已补）。
+- 备份与维护从十张卡收成七张：「音乐分类整理」「专辑重新分组」「标签编码修复」合成一张「曲库信息修复」（补齐缺失标签 / 修复乱码标签），两张危险卡合成一张「数据清理」（全部曲目索引 / 操作日志）。专辑重新分组不再有独立入口——重新读取全部文件、补齐缺失标签与修复乱码标签都会重算所触曲目的分组，`/settings/maintenance/album-regroup` 端点仍为升级回填保留。曲库语境的「元数据」在界面与错误文案里统一改称「标签」；软件包与 APT 的 metadata 是另一回事，仍写作「元数据」。
+- 危险动作先给数字：清空全部曲目索引的确认框带上当前曲数，清理孤立封面先读新增的 `GET /settings/maintenance/orphan-covers-preview` 拿记录条数与占用字节再进确认框，索引清空与封面清理都过空闲门禁（播放中返回 409 `maintenance_playback_active`）。另设十五组文案精简与 88 条死词条清理。
+- `POST /settings/maintenance/text-repair` 补 confirm 契约（不兼容变更）：请求体必须带 `{"confirm":"REPAIR"}`，缺失或错值返回 400 `text_repair_confirmation_required`。仍缓存旧版控制台的浏览器点「修复乱码标签」会直接吃到这个 400 并读到对应提示，直到 service worker 取到本版。
+- 百度网盘授权不再卡在弹窗：控制台是 `https://zephyr.local`、回调页是 `http://zephyr.local:18931/callback`，跨源读不到 `popup.location.href`，回调页又自行关闭，旧逻辑拿到空 code 就提示「授权未完成」并退出，token 接口从未被调用。现在轮询结束后无条件调用取码接口、`code` 允许空串，弹窗被拦也走服务端捕获路径；只有取码失败才报错，`oauth_callback_timeout` 单独映射成指明该设备需能打开 `{host}` 的提示。这一处取码单独放宽到 130 秒——服务端等回调要握满两分钟才回 504，控制台的 30 秒默认值会抢先把提示成通用超时。
+- 拓扑页的服务端本机音频收成折叠列表：主机卡的输出改用终端同款的行列表，默认收起，展开状态记在本地因而刷新后仍在原位；声音确实从主机播出时强制展开且不给折叠按钮，正在播的输出不会被收进看不见的地方。
+- 统一发布（1.0）：服务端、Linux Agent、安卓核心与 APK、构建脚本、CI、容器镜像、MCP 插件及官网下载入口统一为 1.0。
+- 升级建议：1.0 本批仍以换二进制与内嵌控制台为主，新增的 `recent_pins` 历史钉选表与终端指标环表由程序自动建表迁移，曲库索引、播放队列与授权文件不涉及数据搬迁；续播、轨间衔接与设备拔出降级依赖终端协议增强，服务端与终端（Linux agent、安卓 APK）建议同批升级，旧终端上这些能力自动退化为原有行为。0.99 相对 0.98 只换二进制与内嵌控制台；0.97 相对 0.96 也只是换二进制，队列的 `shuffle_order` 列由程序自动清空，转码播放与 DTS 环绕碟依赖 ffmpeg，U 盘自动挂载需要的 udev 链已在 0.96 落盘（见 [INSTALL.md](INSTALL.md)）。详见 [CHANGELOG.md](CHANGELOG.md) 的「推荐与升级注意事项」。
 
 ## 当前能力与边界
 
 | 领域 | 已实现能力与限制 |
 |---|---|
-| 音乐源 | 服务端本地绝对路径、SMB/NAS；Windows 通过系统 SMB/UNC 会话连接，Linux 使用 CIFS 后端，也可添加预挂载目录 |
+| 音乐源 | 四种挂载类型：服务端本地目录（`local`）、SMB/NAS（`smb`）、WebDAV（`webdav`）、百度网盘（`baidu`）。Windows 经系统 SMB/UNC 会话连接，Linux 用内核 `mount.cifs` 挂载，fstab/systemd 已挂载的目录会被采纳为外部源；WebDAV 凭据经 secretbox 密封、TLS 支持系统校验/指纹钉扎/显式跳过，入库前先做 Range 探测；百度网盘走 OAuth2 与服务端回调取令牌，只索引挂载目录范围内的内容，支持实时目录浏览与按需入库。U 盘插入由随包 udev 规则触发 systemd 只读挂载，曲库出现「待确认」卡片，可一键采纳或忽略 |
 | 源生命周期 | 同一实际来源复用已有源；默认增量扫描，按文件大小与修改时间跳过未变化文件；可完全重新扫描；归档保留索引与来源身份，不删除原始音乐 |
 | 曲库 | 艺术家、专辑、曲目、流派、年份、作曲家、文件夹浏览；搜索、排序、分页、收藏、播放列表、历史与聆听统计 |
-| 播放 | ZAT 推流、服务端本机输出（Windows 经 WinMM，Linux 经 aplay/pw-play/paplay）与网络输出（UPnP / DLNA 渲染器，AirPlay 音箱仅 Linux 服务端）；每播放设备独立队列与模式（空闲设备入队即播）、暂停/恢复/停止、定位、音量、16 段 EQ/PEQ 与定时关闭；远程终端支持 DSD PCM/DoP，本机 PCM 输出不支持 MQA/DoP 位完美直通 |
+| 音频格式 | 原生解码 FLAC（Linux 音频版走 libFLAC，其他构建走纯 Go 实现）与 16/24-bit 整数 PCM WAV；DSF/DFF 以 DoP 打包输出、立体声上限约 DSD256，更高自动转 PCM，原生 DSD 与 DST 未实现；DTS-in-WAV 环绕碟经 ffmpeg 降混立体声并做整数值限幅（需系统装有 ffmpeg）；外挂 `.cue`（UTF-8/UTF-16 编码识别、多 `FILE` 块、CD 帧索引）把整轨 WAV/FLAC 镜像切成虚拟分轨，原生解码与 ffmpeg 转换都带样本窗口。MP3/AAC/ALAC/OGG/OPUS 只编目与识别编码、服务端不解码播放，唯一例外是 DLNA 渲染器声明支持时原文件直透、由设备自解码；网盘来源不放行 CUE 分轨与 DSD/MQA 直通 |
+| 位完美与 MQA | MQA / MQA-CD 只做识别与位完美直通，展开交给支持 MQA 的 DAC，服务端不含 MQA 解码实现；需终端上报 MQA 能力并走 `hw:` 输出，期间软件音量锁定、DSP 旁通。DSD 的 DoP 输出同样只适用于远程音频终端且需在该设备手动开启（默认转 PCM）。服务端本机出声只有 PCM 通路 |
+| 播放 | ZAT 推流、服务端本机输出（Windows 经 WinMM，Linux 经 aplay/pw-play/paplay）与网络输出（UPnP / DLNA 渲染器，AirPlay 音箱仅 Linux 服务端）；每台播放设备独立队列与 4 种播放模式（顺序 / 循环全部 / 单曲循环 / 随机，空闲设备入队即播）、暂停/恢复/停止、定位、音量与定时关闭；每设备独立均衡（16 段 graphic EQ + ≤8 段 RBJ PEQ + 前级增益 + 软限幅）在服务端 PCM 通路内生效；采样率按终端能力协商，只下调到不超过源率的最高档，不悄悄升采样 |
+| 播放协议 | 自研 ZAT：首 4 字节嗅探 TLS/ZAT1 与版本、TLS 1.3、明文策略 auto/off/require、注册下发 SPKI pin 且已钉扎的终端拒绝明文回落、断线 30 秒内重连续播、转移播放同步握手。DLNA：服务端作为控制点驱动局域网渲染器（M-SEARCH 发现 → GetProtocolInfo 取能力 → SetAVTransportURI 拉流），渲染器声明支持的格式原文件直透。AirPlay：经 `cliairplay` 子进程推流，RAOP 与 AirPlay 2 双识别、支持 HomeKit PIN 配对与设密码的音箱，固定 44.1 kHz/16-bit 立体声、一台一进程、一次只推一台。对外没有可直连播放的 HTTP 音频流端点 |
 | 管理员 | 单管理员、会话 Cookie 与姓名/称呼；本机 localhost 自动获得可信会话，远程管理仍需显式登录；不是多用户账号系统或角色切换，敏感接口在服务端再次校验 |
 | 首次使用 | 可跳过的欢迎页与三步引导；称呼和进度持久化；跳过不会创建密码、自动安装终端或绕过权限 |
 | 终端管理 | 一次性注册令牌、SSH 自动安装（主机指纹确认）、在线状态、逐终端授权、DAC 与播放保护配置、Linux 软件安装及系统维护 |
 | 软件与授权 | 签名制品、BOM 期望态、任务与灰度下发、审计；应用目录区分公开应用与自备上传；服务端内置 3 个终端席位，可导入离线签名许可证扩容 |
+| 界面语言 | 简体中文、繁体中文与英文三语：Web 控制台、Linux 终端本地控制台、Android 终端与官网都随语言切换；服务端只回语义化错误码、由前端词条表本地化，缺译与死键由 CI 门禁校验；PWA 离线壳层带快照与回滚，并遵循 `prefers-reduced-motion` |
+| 性能与工程 | 存储层只读连接池让浏览与播放热读不再排队在单一写连接之后；浏览缓存按曲库代际失效，配持久快照与同参并发合并；响应统一弱 ETag 与 gzip；封面按内容哈希存储并移出 SQLite；扫描支持增量、定时与 fsnotify 触发，读取失败率熔断后按 1 小时起指数退避、封顶 12 小时；播放请求装填即返回、握手与旧流收尾转入后台；播放门控把维护与下发任务排进空闲窗口；终端灰度发布按 ring 收敛，配 rollouts / BOM 回退与自定义 apt 源 |
 | 智能体接入 | `hifihub-player` MCP 插件复用服务端管理 API，提供曲库检索、队列与播放控制、每设备均衡；本机自动取得管理会话，远程部署需自带会话 Cookie；不绕过席位授权与播放门控 |
 | 备份与维护 | 音乐数据导出/恢复、封面容量/缺失/孤立统计与清理；曲库导出只含封面元数据，封面文件须随整个数据目录备份；导出不是包含密码、节点身份和原音频的整机备份 |
 
-这些是源码能力说明，不是全部平台的验收结论。0.95 沿用 CI 自动验证流程（含 Windows 实机任务与音频构建测试），本机生产环境亦持续验证；仍不承诺全部音频格式、任意 DAC、所有 NAS 或多房间同步均已验证。
+这些是源码能力说明，不是全部平台的验收结论。1.11 沿用 CI 自动验证流程（含 Windows 实机任务与音频构建测试），本机生产环境亦持续验证；仍不承诺全部音频格式、任意 DAC 与所有 NAS 均已验证。同一份曲库可在多台设备独立收听，但服务端不做跨终端时钟同步，因此不能按「同步多房间」系统验收。
 
 ### 音频版本怎么选
 
-- **管理版服务端**：纯 Go 构建可解码 FLAC（16/24/32-bit）与受支持的整数 PCM WAV；Linux CGO 音频版继续使用 libFLAC。MQA / MQA-CD 可识别并位完美直通至 DAC（不重采样、锁定软件音量），展开由 DAC 完成；DSD 默认转换为 PCM，按播放设备显式选择 DoP 后才位完美直通；不支持 DoP 时使用 ffmpeg PCM 回退；原生 DSD 传输待后续版本。
+- **管理版服务端**：纯 Go 构建可解码 FLAC（16/24/32-bit）与受支持的整数 PCM WAV；Linux CGO 音频版继续使用 libFLAC。MQA / MQA-CD 可识别并位完美直通至 DAC（不重采样、锁定软件音量），展开由 DAC 完成；DSD 默认转换为 PCM，按播放设备显式选择 DoP 后才位完美直通，立体声上限约 DSD256、更高自动转 PCM；CUE 整轨镜像切为虚拟分轨、DTS-in-WAV 环绕碟经 ffmpeg 降混立体声；MP3/AAC/ALAC/OGG/OPUS 与 32-bit 浮点 WAV 不在服务端解码范围，仅 DLNA 直透例外；不支持 DoP 时使用 ffmpeg PCM 回退；原生 DSD 传输待后续版本。
 - **服务端本机音频**：枚举本机真实输出（`win:<guid>`／`hw:C,D`／PipeWire·Pulse sink），选哪台走哪台，不占终端席位；未选择时走系统默认设备。Windows 经 WinMM，Linux 把 S16LE 裸 PCM 交给 `aplay`／`pw-play`／`paplay`；两者都支持 S16LE、既有采样率与最多双声道，其他 PCM/DSD 由 ffmpeg 转换；不支持 MQA/DoP 位完美直通。Linux 侧需要机器上装有上述任一命令且运行账户在 `audio` 组里。
 - **AirPlay 输出**：只有 Linux 服务端能当 AirPlay 发送端，因为上游 `cliairplay` 只发布 Linux 二进制。服务端把解码后的 S16LE PCM（44.1 kHz／立体声，DSD 与更高码率先转成 PCM）灌进 cliairplay 子进程，RAOP 与 AirPlay 2 的会话由上游建立；音箱是被推的一方，不会反向连服务端，因此不需要额外开放监听端口，前提是服务端与音箱在同一可达网段、mDNS 组播能通。一台音箱一个进程、一次只推一台，多房间留后续版本；未装或校验不过 cliairplay 时，这一条路径显示原因并停用，其他播放不受影响。
 - **管理版 Linux 终端**：没有 ALSA 播放后端，用于管理与下发，不具备 ZAT 实际出声能力。真实播放须换装音频版终端。
@@ -49,36 +151,44 @@ Zephyr HiFi Kit 把音乐文件、曲库和本地或网络播放设备连接起�
 - **Android**：AAudio 优先请求独占模式，失败时可回退共享模式；实际效果取决于设备和系统音频路径。
 - `ffmpeg` 是安装期依赖：Linux 安装脚本检测缺失时自动安装（容器镜像已内置），Windows 启动脚本检测缺失时给出 `winget install Gyan.FFmpeg` 命令，ZIP 仍不捆绑外部工具；自备二进制可用 `HIFIHUB_FFMPEG` 指定。`ffprobe`、GPG 仍按功能自选，用途与当前解码限制见 [INSTALL.md](INSTALL.md)；不要假定安装外部工具便自动扩展所有播放能力。
 
-## 获取 0.95
+## 获取 1.11
 
-从[现有项目 Releases](https://github.com/Eyebright/Zephyr-HiFi-Kit/releases)选择 `v0.95`。包名与用途如下，下载后核对发布校验和；此表不表示资产已经上传。
+从[现有项目 Releases](https://github.com/Eyebright/Zephyr-HiFi-Kit/releases)选择 `v1.11`。包名与用途如下，下载后核对发布校验和；此表不表示资产已经上传。
 
 | 用途 | 发布资产 |
 |---|---|
-| Linux 多架构服务端管理包 | `Zephyr-HiFi-Kit-server-0.95.tar.gz` |
-| Linux 服务端音频包 | `Zephyr-HiFi-Kit-server-0.95-audio-amd64.tar.gz` / `Zephyr-HiFi-Kit-server-0.95-audio-arm64.tar.gz` |
-| Windows amd64 服务端 | `Zephyr-HiFi-Kit-server-0.95-windows-amd64.zip` |
-| Windows amd64 服务端安装程序（可选，按当前用户安装） | `Zephyr-HiFi-Kit-server-0.95-windows-amd64-setup.exe` |
-| Linux 终端管理 deb | `Zephyr-HiFi-Kit-terminal-0.95-linux-amd64.deb` / `Zephyr-HiFi-Kit-terminal-0.95-linux-arm64.deb` / `Zephyr-HiFi-Kit-terminal-0.95-linux-armhf.deb` |
-| Linux 终端管理合集 | `Zephyr-HiFi-Kit-terminal-0.95-linux.tar.gz` |
-| Linux 音频终端包 | `Zephyr-HiFi-Kit-terminal-0.95-audio-amd64.tar.gz` / `Zephyr-HiFi-Kit-terminal-0.95-audio-arm64.tar.gz` / `Zephyr-HiFi-Kit-terminal-0.95-audio-armhf.tar.gz` |
-| Android 终端 | `Zephyr-HiFi-Kit-terminal-0.95.apk` |
-| 智能体插件（MCP） | `Zephyr-HiFi-Kit-mcp-plugin-0.95-windows-amd64.zip` / `-linux-amd64.zip` / `-linux-arm64.zip` |
-| 容器镜像 | `ghcr.io/eyebright/zephyr-hifi-kit-server:0.95` |
+| Linux 多架构服务端管理包 | `Zephyr-HiFi-Kit-server-1.11.tar.gz` |
+| Linux 服务端音频包 | `Zephyr-HiFi-Kit-server-1.11-audio-amd64.tar.gz` / `Zephyr-HiFi-Kit-server-1.11-audio-arm64.tar.gz` |
+| Windows amd64 服务端 | `Zephyr-HiFi-Kit-server-1.11-windows-amd64.zip` |
+| Windows amd64 服务端安装程序（可选，按当前用户安装） | `Zephyr-HiFi-Kit-server-1.11-windows-amd64-setup.exe` |
+| Linux 终端管理 deb | `Zephyr-HiFi-Kit-terminal-1.11-linux-amd64.deb` / `Zephyr-HiFi-Kit-terminal-1.11-linux-arm64.deb` / `Zephyr-HiFi-Kit-terminal-1.11-linux-armhf.deb` |
+| Linux 终端管理合集 | `Zephyr-HiFi-Kit-terminal-1.11-linux.tar.gz` |
+| Linux 音频终端包 | `Zephyr-HiFi-Kit-terminal-1.11-audio-amd64.tar.gz` / `Zephyr-HiFi-Kit-terminal-1.11-audio-arm64.tar.gz` / `Zephyr-HiFi-Kit-terminal-1.11-audio-armhf.tar.gz` |
+| Android 终端 | `Zephyr-HiFi-Kit-terminal-1.11.apk` |
+| 智能体插件（MCP） | `Zephyr-HiFi-Kit-mcp-plugin-1.11-windows-amd64.zip` / `-linux-amd64.zip` / `-linux-arm64.zip` |
+| 容器镜像 | `ghcr.io/eyebright/zephyr-hifi-kit-server:1.11` |
 
-对外名称统一为 Zephyr HiFi Kit，**内部 `hifihub` 的服务名、目录、环境变量和 API 保持兼容**。终端 deb 的内部 `Package` 仍为 `hifihub-agent`，`/dl/` 管理包使用 `hifihub-agent_0.95_<arch>.deb`，音频包使用 `hifihub-agent_0.95_<arch>_audio.deb`，不要仅为改名迁移现有配置。
+对外名称统一为 Zephyr HiFi Kit，**内部 `hifihub` 的服务名、目录、环境变量和 API 保持兼容**。终端 deb 的内部 `Package` 仍为 `hifihub-agent`，`/dl/` 管理包使用 `hifihub-agent_1.11_<arch>.deb`，音频包使用 `hifihub-agent_1.11_<arch>_audio.deb`，不要仅为改名迁移现有配置。
 
-智能体插件与服务端同版本分发：解压对应平台的 `Zephyr-HiFi-Kit-mcp-plugin-0.95-<平台>.zip`，把其中的 `hifihub-player` 目录放入智能体的插件目录；包内 `.mcp.json` 已按平台指向 `bin/hifihub-mcp`。默认连接本机 `http://127.0.0.1:8080` 并自动取得管理会话，远程部署需自行设置 `HIFIHUB_BASE_URL` 与 `HIFIHUB_SESSION_COOKIE`。详见[插件说明](plugins/hifihub-player/README.md)。
+智能体插件与服务端同版本分发：解压对应平台的 `Zephyr-HiFi-Kit-mcp-plugin-1.11-<平台>.zip`，把其中的 `hifihub-player` 目录放入智能体的插件目录；包内 `.mcp.json` 已按平台指向 `bin/hifihub-mcp`。默认连接本机 `http://127.0.0.1:8080` 并自动取得管理会话，远程部署需自行设置 `HIFIHUB_BASE_URL` 与 `HIFIHUB_SESSION_COOKIE`。详见[插件说明](plugins/hifihub-player/README.md)。
 
 ## 快速开始
 
 ### Windows 服务端
 
-解压 ZIP，在 PowerShell 中进入解压后的同名目录：
+在 PowerShell 中执行一句话安装（自动定位最新 Release、下载 `setup.exe` 并按发布 `SHA256SUMS` 校验后静默安装）：
 
 ```powershell
-Expand-Archive -LiteralPath .\Zephyr-HiFi-Kit-server-0.95-windows-amd64.zip -DestinationPath .
-Set-Location .\Zephyr-HiFi-Kit-server-0.95-windows-amd64
+powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://zephyr.hk/install.ps1 | iex"
+```
+
+脚本使用现有 `Zephyr-HiFi-Kit-server-1.11-windows-amd64-setup.exe`，按当前用户安装到 `%LOCALAPPDATA%\Zephyr-HiFi-Kit\server`，创建开始菜单入口与登录自启，不注册 Windows 服务、不改防火墙与执行策略；装完后在前台启动服务端，`Ctrl+C` 停止。仅支持 Windows amd64（ARM64 Windows 11 走 x64 模拟，不支持 32 位）；`irm | iex` 无法直接传参，指定版本用 `$env:ZEPHYR_VERSION='1.11'`，保存脚本后也可用 `-Version 1.11`、`-DryRun`、`-NoStart`。详见 [INSTALL.md](INSTALL.md) 2.1。
+
+离线或受限环境可手动安装：解压 ZIP，在 PowerShell 中进入解压后的同名目录：
+
+```powershell
+Expand-Archive -LiteralPath .\Zephyr-HiFi-Kit-server-1.11-windows-amd64.zip -DestinationPath .
+Set-Location .\Zephyr-HiFi-Kit-server-1.11-windows-amd64
 .\start.ps1
 ```
 
@@ -86,22 +196,32 @@ Set-Location .\Zephyr-HiFi-Kit-server-0.95-windows-amd64
 
 若 PowerShell 执行策略限制脚本，不要全局关闭执行策略；[安装指南](INSTALL.md)提供手动设置环境变量并直接运行 EXE 的等价方法。LAN 访问须明确配置 `HIFIHUB_LISTEN`、仅向可信 LAN 开放防火墙，并考虑 TLS/反代限制。
 
-同版本另有 `Zephyr-HiFi-Kit-server-0.95-windows-amd64-setup.exe`：装的就是上面这个 ZIP 的目录内容，按当前用户放到 `%LOCALAPPDATA%\Zephyr-HiFi-Kit\server`，给开始菜单入口和可选的登录自启，不注册 Windows 服务、不改防火墙与执行策略，卸载只删程序目录并保留数据目录。详见 [安装指南](INSTALL.md) 2.10。
+同版本另有 `Zephyr-HiFi-Kit-server-1.11-windows-amd64-setup.exe`：装的就是上面这个 ZIP 的目录内容，按当前用户放到 `%LOCALAPPDATA%\Zephyr-HiFi-Kit\server`，给开始菜单入口和可选的登录自启，不注册 Windows 服务、不改防火墙与执行策略，卸载只删程序目录并保留数据目录。详见 [安装指南](INSTALL.md) 2.10。
 
 ### Linux 服务端
 
 在可信网络环境安装；默认 Linux 模板监听 `0.0.0.0:8080`，应先限制网络入口。
 
+在服务端机器上执行一句话安装（自动定位最新 Release、按架构选择安装包、用发布 `SHA256SUMS` 校验后执行包内 `server/install.sh`）：
+
+```sh
+curl -fsSL https://zephyr.hk/install.sh | sudo bash
+```
+
+仅支持 Linux amd64/arm64，需要 root 与 systemd；默认安装管理版，音频版追加 `--audio`（`curl -fsSL https://zephyr.hk/install.sh | sudo bash -s -- --audio`），指定版本用 `--version 1.11`，只看解析结果用 `--dry-run`。
+
+离线或受限环境可手动安装：
+
 ```sh
 sudo apt-get update
 sudo apt-get install -y gnupg
-tar -xzf Zephyr-HiFi-Kit-server-0.95.tar.gz
-cd Zephyr-HiFi-Kit-server-0.95/server
+tar -xzf Zephyr-HiFi-Kit-server-1.11.tar.gz
+cd Zephyr-HiFi-Kit-server-1.11/server
 sudo ./install.sh
 curl -fsS http://127.0.0.1:8080/api/v1/health
 ```
 
-需要服务端原生 FLAC 解码时改用匹配架构的音频包，并安装匹配的 libFLAC 运行库。无桌面的 Linux 机器可使用 SSH 本地端口转发，在浏览器通过 localhost 完成首次设置；详见安装指南。
+需要服务端原生 FLAC 解码时改用匹配架构的音频包（或上面一句话命令加 `--audio`），并安装匹配的 libFLAC 运行库。无桌面的 Linux 机器可使用 SSH 本地端口转发，在浏览器通过 localhost 完成首次设置；详见安装指南。
 
 ### 欢迎页与三步引导
 
@@ -111,11 +231,11 @@ curl -fsS http://127.0.0.1:8080/api/v1/health
 
 欢迎页可选“跳过，我自己配置”，之后从“设置 → 管理员与偏好”继续。跳过只是隐藏引导，不代表完成配置；“开始聆听”结束引导并返回主页，不会自动播放。已有管理员的旧实例不会被强制重设密码或重走引导。
 
-**初始化与登录同级**：首次创建管理员不再要求坐在服务端机器前，任何能打开控制台的设备都能完成；凭据一旦存在，该入口即永久关闭（重启后同样拒绝），并按来源地址与总量限流（15 分钟窗口内每地址 10 次、总量 30 次，超出返回 429）。管理员登录接受安全上下文（服务端识别的 TLS 或严格的回环直连），并在 `HIFIHUB_ADMIN_ALLOW_HTTP=true`（默认值）下同时允许来自私网/局域网地址的明文 HTTP 管理请求；公网或非私网来源仍要求 HTTPS 或服务端本机连接，把该开关设为 `false` 即可关闭明文管理。明文管理、播放配对与强制跳转三项都是运行时开关，可在“播放设备 → 设备列表 → 遥控设备列表 → 服务端访问方式”里直接改，改动持久保存并即刻生效，环境变量只是首次启动的默认值（详见 INSTALL.md 3.3）。局域网本身免密：`HIFIHUB_LAN_ADMIN=true`（默认值）下，来自服务端本机或私网地址的请求直接以管理员身份进入，不再要求输入密码；设为 `false` 则每台设备都要密码（服务端本机浏览器仍会自动取得会话）。这里的依据是连接的真实来源地址——只有该地址本身位于本机或内网时，代理写的 `X-Forwarded-For` 才会被采用，公网连接伪造内网地址拿不到任何权限，它只可能把一条连接判成外部。仅添加 `X-Forwarded-Proto` 的 TLS 反代不会获得信任。同源、CSRF、JSON 与跨站检查在内网来源上一律照旧。共享网络上的明文登录会把密码与会话 Cookie 暴露在链路中，请据此选择网络范围。实际部署边界见 [INSTALL.md](INSTALL.md)。
+**初始化与登录同级**：首次创建管理员不再要求坐在服务端机器前，任何能打开控制台的设备都能完成；凭据一旦存在，该入口即永久关闭（重启后同样拒绝），并按来源地址与总量限流（15 分钟窗口内每地址 10 次、总量 30 次，超出返回 429）。管理员登录接受安全上下文（服务端识别的 TLS 或严格的回环直连），并在 `HIFIHUB_ADMIN_ALLOW_HTTP=true`（默认值）下同时允许来自私网/局域网地址的明文 HTTP 管理请求；公网或非私网来源仍要求 HTTPS 或服务端本机连接，把该开关设为 `false` 即可关闭明文管理。明文管理、播放配对与强制跳转三项都是运行时开关，可在“播放设备 → 设备列表 → 遥控设备列表 → 服务端访问方式”里直接改，改动持久保存并即刻生效，环境变量只是首次启动的默认值（详见 INSTALL.md 3.3）。局域网本身免密：`HIFIHUB_LAN_ADMIN=true`（默认值）下，来自服务端本机或私网地址的请求直接以管理员身份进入，不再要求输入密码；设为 `false` 则每台设备都要密码（服务端本机浏览器仍会自动取得会话）。这里的依据是连接的真实来源地址——只有该地址本身位于本机或内网时，代理写的 `X-Forwarded-For` 才会被采用，公网连接伪造内网地址拿不到任何权限，它只可能把一条连接判成外部。仅添加 `X-Forwarded-Proto` 的 TLS 反代不会获得信任。同源、CSRF、JSON 与跨站检查在内网来源上一律照旧。共享网络上的明文登录会把密码与会话 Cookie 暴露在链路中，请据此选择网络范围。手机与服务端同处一个局域网时，首选入口是直接打开 `https://<主机名>.local:8443/`：服务端已用 mDNS 广播自己的主机名，SRV/A 记录与证书 SAN 出自同一个值（详见 INSTALL.md 3.3）。实际部署边界见 [INSTALL.md](INSTALL.md)。
 
 ### 连接终端
 
-先以管理员身份打开“音频设备 → 添加终端”，获取一次性注册令牌与安装命令。使用终端能访问的服务端 LAN 地址，不能照搬 localhost。Linux 安装脚本自动选择架构；Android 安装 APK 后填写地址、6–8 位数字验证码和可选别名。注册、上线、授权是三个不同状态，内置 3 席也需要逐台授权。
+先以管理员身份打开“音频设备 → 添加终端”，获取一次性注册令牌与安装命令。使用终端能访问的服务端 LAN 地址，不能照搬 localhost。Linux 安装脚本自动选择架构；Android 安装 APK 后首次启动会自动搜索局域网内的服务端，搜不到才需要手动填写服务端地址，再填 6–8 位数字验证码和可选别名。注册、上线、授权是三个不同状态，内置 3 席也需要逐台授权。
 
 音频设备会显示每台终端的当前版本、服务端目标版本和构建类型（音频版/管理版），可单台或批量直接升级 Agent。升级会校验 SHA256，播放中的终端等待空闲，服务端按构建类型选择安装包，不会把音频终端换成管理版；音频包导入方法见 INSTALL.md 6.3。
 
@@ -123,7 +243,7 @@ Windows 包内 `dist/` 是管理版终端分发集。要实际出声，按 [INST
 
 ## 升级与安全
 
-- **从 0.4.3 升到 0.95 必须手动安装一次**：旧自动更新器硬编码旧包名，不能靠新版本修复旧进程的资产选择。
+- **从 0.4.3 升到 1.11 必须手动安装一次**：旧自动更新器硬编码旧包名，不能靠新版本修复旧进程的资产选择。
 - Windows 使用“停止进程 → 完整备份数据和配置 → 替换程序/分发集 → 保留原数据目录启动”的手动升级方式，不承诺自更新。容器通过更换镜像并保留数据卷升级。
 - Linux 自升级与终端版本收敛受启用状态、发布资产、校验、运行权限和播放保护约束，不保证所有安装环境无操作自动升级。
 - 生产保持 `HIFIHUB_SIGNATURE_MODE=enforce`；需要签名校验时安装 GPG 并导入可信公钥。私钥留在离线/受控签名端；发布包不包含私钥、密码或私人曲库。用户自备的本地包无需自行签名：缺少 detached 签名时由服务端本机密钥代签并验签后入库，可用 `HIFIHUB_SIGNING_KEY` 固定签发密钥。
@@ -136,7 +256,7 @@ Windows 包内 `dist/` 是管理版终端分发集。要实际出声，按 [INST
 使用满足 `go.mod` 的 Go 工具链（当前声明 `go 1.27.4`）。在仓库根目录运行：
 
 ```sh
-VERSION=0.95 sh scripts/build-release.sh
+VERSION=1.11 sh scripts/build-release.sh
 go test ./...
 go -C agent test ./...
 node --test internal/web/*.test.cjs

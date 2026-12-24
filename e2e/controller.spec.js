@@ -56,7 +56,7 @@ async function reachable(page, locator, minimumWidth = 0) {
 async function controllerShell(page) {
   await expect(page.locator('#player-bar')).toBeVisible();
   if (mobile(page)) {
-    for (const target of ['overview', 'library', 'devices', 'cast']) await reachable(page, nav(page, target), 44);
+    for (const target of ['overview', 'library', 'devices', 'playlists']) await reachable(page, nav(page, target), 44);
     const bar = await page.locator('#player-bar').boundingBox();
     const bottom = await page.locator('#controller-nav').boundingBox();
     expect(bar.y + bar.height, 'player must sit above bottom navigation').toBeLessThanOrEqual(bottom.y);
@@ -94,13 +94,25 @@ async function openApprovedController(page, request) {
 
 async function openView(page, target) {
   if (mobile(page)) await nav(page, target).click();
-  else if (target === 'library' || target === 'cast') {
-    await page.locator(`#nav [data-act="xp-lib-tab"][data-tab="${target === 'cast' ? 'tracks' : 'albums'}"]`).click();
+  else if (target === 'library') {
+    await page.locator('#nav [data-act="xp-lib-tab"][data-tab="albums"]').click();
+  } else if (target === 'playlists') {
+    // Desktop reaches the playlist page through the sidebar group: a collapsed
+    // group expands and opens the page, so normalize by toggling twice.
+    const toggle = page.locator('#nav [data-act="xp-playlists-toggle"]');
+    await toggle.click();
+    await toggle.click();
   } else if (target === 'devices') {
     await page.locator('#nav [data-act="xp-devices-tab"][data-tab="map"]').click();
   } else await page.locator(`#nav [data-act="nav"][data-view="${target}"]`).click();
-  await expect(page.locator('#view')).toHaveAttribute('data-view', target === 'cast' ? 'library' : target);
-  if (mobile(page)) await expect(nav(page, target === 'cast' ? 'library' : target)).toHaveAttribute('aria-current', 'page');
+  await expect(page.locator('#view')).toHaveAttribute('data-view', target === 'library' || target === 'playlists' ? 'library' : target);
+  if (mobile(page)) await expect(nav(page, target)).toHaveAttribute('aria-current', 'page');
+}
+
+async function openTracks(page) {
+  if (mobile(page)) await page.locator('#mobile-nav-toggle').click();
+  await page.locator('#nav [data-act="xp-lib-tab"][data-tab="tracks"]').click();
+  await expect(page.locator('#view')).toHaveAttribute('data-view', 'library');
 }
 
 async function approvedScreenshot(page, testInfo, name) {
@@ -237,7 +249,7 @@ for (const viewport of VIEWPORTS) {
       await controllerShell(page);
 
       const tracks = browseResponse(page, 'tracks');
-      await openView(page, 'cast');
+      await openTracks(page);
       expect((await tracks).status()).toBe(200);
       await expect(page.locator('#lb-body .q-row .q-title')).toHaveText(TRACK_TITLES);
       await controllerShell(page);
@@ -280,6 +292,13 @@ for (const viewport of VIEWPORTS) {
         await expect(cards.locator('.tp-node-title')).toContainText(NODE_ALIAS);
         await expect(cards).toContainText('已授权');
         await expect(cards).not.toContainText('未授权');
+        // Online DLNA/AirPlay outputs render as their own card kind; the fixture environment
+        // guarantees none, so this pins the selector contract for the machines that do have them.
+        const netdevs = page.locator('#view .tp-root [data-tp-kind="netdev"]');
+        for (let i = 0; i < await netdevs.count(); i++) {
+          await expect(netdevs.nth(i)).toHaveAttribute('data-net-kind', /^(dlna|airplay)$/);
+          await expect(netdevs.nth(i)).toHaveAttribute('data-device-key', /.+::.+/);
+        }
         const devRow = device => cards.locator(`.tp-dev[data-device-key="${device.device_key}"]`);
         const output = device => devRow(device).locator('[data-act="pb-device-pick"]');
         // A phone folds the outputs under the card, so open it the way a user would.
@@ -319,7 +338,7 @@ for (const viewport of VIEWPORTS) {
         await expect(output(headphones)).toHaveAttribute('aria-pressed', 'true');
         expect(hardware.commands, 'read-only device selection must not mutate terminal configuration').toEqual([]);
 
-        await openView(page, 'cast');
+        await openTracks(page);
         await expect(page.locator('#lb-body .q-row .q-title')).toHaveText(TRACK_TITLES);
         const row = page.locator('#lb-body .q-row', { has: page.locator('.q-title', { hasText: 'Aurora' }) });
         const cast = row.locator('[data-act="lb-pick"][data-mode="play"]');

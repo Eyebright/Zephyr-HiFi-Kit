@@ -56,6 +56,28 @@ jobs:
       - name: Frontend regression tests
         run: node --test internal/web/*.test.cjs agent/internal/ui/*.test.cjs
 
+      # i18n dead-key audit (report-only this round): the script and the
+      # --strict gate knob live in scripts/i18n-deadkeys.cjs. Nothing here
+      # can delete dictionary entries; a non-zero exit only ever comes from
+      # the unit tests below.
+      - name: i18n dead-key audit tests
+        run: node --test scripts/i18n-deadkeys.test.cjs
+
+      - name: i18n dead-key report (non-blocking)
+        run: node scripts/i18n-deadkeys.cjs
+
+      # Android OTA matches the manifest versionCode against the installed package's
+      # longVersionCode, and that arithmetic is written out in four places (gradle builds the
+      # APK, build-android.sh writes android-update.json, AppUpdater.kt checks the offer and
+      # the install, android_update.go validates the manifest the server serves). A drift is
+      # silent and total — terminals simply stop being offered updates — so this gate is
+      # blocking, unlike the i18n report above.
+      - name: Android version-code audit tests
+        run: node --test scripts/versioncode-audit.test.cjs
+
+      - name: Android version-code audit
+        run: node scripts/versioncode-audit.cjs
+
       - name: Server unit tests
         run: go test ./...
 
@@ -78,7 +100,7 @@ jobs:
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             VERSION="${GITHUB_REF_NAME#v}"
           else
-            VERSION="0.95"
+            VERSION="1.11"
           fi
           VERSION="$VERSION" sh scripts/build-release.sh
 
@@ -86,9 +108,14 @@ jobs:
       # the udev rule, the template unit and both helper binaries install.sh
       # expects. A release missing one of these silently degrades every server
       # install to "no USB prompt", so the bundle contents are asserted here.
-      - name: USB discovery chain ships in the Linux server bundle
+      - name: USB discovery chain and agent tarballs ship in the Linux server bundle
         if: needs.meta.outputs.android_only != 'true'
         run: |
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION="1.11"
+          fi
           tarball=$(ls release/Zephyr-HiFi-Kit-server-*.tar.gz | head -n1)
           tar -tzf "$tarball" > /tmp/usb-bundle-list.txt
           for f in 99-music-usb.rules 'music-usb-mount@.service' \
@@ -98,6 +125,10 @@ jobs:
           done
           grep -q "/server/tmpfiles-hifihub-usb.conf\$" /tmp/usb-bundle-list.txt \
             || { echo "bundle $tarball is missing tmpfiles-hifihub-usb.conf"; exit 1; }
+          for arch in amd64 arm64 armhf; do
+            grep -q "/server/dist/hifihub-agent_${VERSION}_linux_${arch}\.tar\.gz\$" /tmp/usb-bundle-list.txt \
+              || { echo "bundle $tarball is missing dist/hifihub-agent_${VERSION}_linux_${arch}.tar.gz"; exit 1; }
+          done
 
       - name: Package the MCP player plugin
         if: needs.meta.outputs.android_only != 'true'
@@ -105,7 +136,7 @@ jobs:
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             VERSION="${GITHUB_REF_NAME#v}"
           else
-            VERSION="0.95"
+            VERSION="1.11"
           fi
           VERSION="$VERSION" sh scripts/build-plugin.sh
 
@@ -174,7 +205,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $version = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME.Substring(1) } else { '0.95' }
+          $version = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME.Substring(1) } else { '1.11' }
           $name = "Zephyr-HiFi-Kit-server-$version-windows-amd64"
           $zip = Join-Path $env:RUNNER_TEMP "management-artifact/$name.zip"
           if (-not (Test-Path -LiteralPath $zip -PathType Leaf)) { throw "Missing Windows release: $zip" }
@@ -253,7 +284,7 @@ jobs:
               } catch { throw "Local admin bootstrap failed: $($_.Exception.Message)" }
               $update = Invoke-RestMethod "$base/api/v1/update/status" -WebSession $admin -TimeoutSec 10
               if ($update.server.auto_apply -ne $false -or $update.policy.enabled -ne $false -or $update.server.checked_at) { throw 'Automatic updates must be off' }
-              foreach ($file in @('agent-install.sh', 'SHA256SUMS', "hifihub-agent_${version}_amd64.deb", "hifihub-agent_${version}_arm64.deb", "hifihub-agent_${version}_armhf.deb")) {
+              foreach ($file in @('agent-install.sh', 'SHA256SUMS', "hifihub-agent_${version}_amd64.deb", "hifihub-agent_${version}_arm64.deb", "hifihub-agent_${version}_armhf.deb", "hifihub-agent_${version}_linux_amd64.tar.gz", "hifihub-agent_${version}_linux_arm64.tar.gz", "hifihub-agent_${version}_linux_armhf.tar.gz")) {
                 $download = Join-Path $sandbox "$mode-$file"
                 Invoke-WebRequest "$base/dl/$file" -OutFile $download -TimeoutSec 30
                 if ((Get-FileHash -LiteralPath $download).Hash -ne (Get-FileHash -LiteralPath (Join-Path $dist $file)).Hash) { throw "dist download mismatch: $file" }
@@ -294,7 +325,7 @@ jobs:
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             VERSION="${GITHUB_REF_NAME#v}"
           else
-            VERSION="0.95"
+            VERSION="1.11"
           fi
           # Inno Setup 6.3+ is required for x64compatible architecture support.
           # Try choco first (common on GitHub runners), fall back to winget.
@@ -360,7 +391,7 @@ jobs:
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             VERSION="${GITHUB_REF_NAME#v}"
           else
-            VERSION="0.95"
+            VERSION="1.11"
           fi
           TEST=1 AUDIO=1 VERSION="$VERSION" sh scripts/build-release.sh
 
@@ -370,9 +401,14 @@ jobs:
           # build on a missing download or a hash that differs from packaging/cliairplay/SHA256SUMS.
           # This step asserts the result actually landed in the tarball: a bundle whose AirPlay
           # directory is empty would install a server that lists speakers it can never drive.
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION="1.11"
+          fi
           case "$(uname -m)" in
-            x86_64|amd64) want=cliairplay-linux-x86_64 ;;
-            aarch64|arm64) want=cliairplay-linux-aarch64 ;;
+            x86_64|amd64) want=cliairplay-linux-x86_64; goarch=amd64 ;;
+            aarch64|arm64) want=cliairplay-linux-aarch64; goarch=arm64 ;;
             *) echo "unexpected runner arch: $(uname -m)"; exit 1 ;;
           esac
           tarball=$(ls release/Zephyr-HiFi-Kit-server-*-audio-*.tar.gz | head -n1)
@@ -384,7 +420,15 @@ jobs:
             grep -q "/server/cliairplay/$f\$" /tmp/bundle-list.txt \
               || { echo "bundle $tarball is missing cliairplay/$f"; exit 1; }
           done
-          echo "airplay sidecar present in $(basename "$tarball"): $want"
+          for prefix in /server/dist /agent; do
+            grep -q "${prefix}/hifihub-agent_${VERSION}_linux_${goarch}_audio\.tar\.gz\$" /tmp/bundle-list.txt \
+              || { echo "bundle $tarball is missing ${prefix#/}/hifihub-agent_${VERSION}_linux_${goarch}_audio.tar.gz"; exit 1; }
+          done
+          terminal_audio=$(ls release/Zephyr-HiFi-Kit-terminal-*-audio-*.tar.gz | head -n1)
+          [ -n "$terminal_audio" ] || { echo "no terminal audio bundle built"; exit 1; }
+          tar -tzf "$terminal_audio" | grep -q "/agent/hifihub-agent_${VERSION}_linux_${goarch}_audio\.tar\.gz\$" \
+            || { echo "terminal bundle $terminal_audio is missing agent audio tar"; exit 1; }
+          echo "airplay sidecar and audio agent tar present in $(basename "$tarball"): $want"
 
       - name: Upload audio bundle artifact (non-tag builds)
         if: github.ref_type != 'tag'
@@ -435,9 +479,17 @@ jobs:
           deb [arch=${host_arch}] http://archive.ubuntu.com/ubuntu noble-updates main universe
           deb [arch=${host_arch}] http://security.ubuntu.com/ubuntu noble-security main universe
           EOF
+          # The armhf source set must mirror the host one suite for suite. libgcc-s1
+          # is Multi-Arch: same, so every armhf package that pulls it needs the armhf
+          # candidate at exactly the version the amd64 side resolves to. The host list
+          # carries noble-security, where the current gcc-14 and glibc fixes live, so
+          # without the ports security suite the armhf candidate stops at the older
+          # -updates build and apt answers "libc6:armhf : Depends: libgcc-s1:armhf but
+          # it is not going to be installed".
           sudo tee "$apt_root/armhf.list" >/dev/null <<'EOF'
           deb [arch=armhf] http://ports.ubuntu.com/ubuntu-ports noble main universe
           deb [arch=armhf] http://ports.ubuntu.com/ubuntu-ports noble-updates main universe
+          deb [arch=armhf] http://ports.ubuntu.com/ubuntu-ports noble-security main universe
           EOF
           apt_common=(
             -o Dir::Etc::sourceparts=-
@@ -475,10 +527,13 @@ jobs:
 
       - name: Cross-build armhf audio agent and terminal bundle
         env:
-          VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '0.95' }}
+          VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '1.11' }}
         run: |
           TARGETS=armhf VERSION="${VERSION#v}" sh scripts/build-audio-cross.sh
-          test -s "release/Zephyr-HiFi-Kit-terminal-${VERSION#v}-audio-armhf.tar.gz"
+          bundle="release/Zephyr-HiFi-Kit-terminal-${VERSION#v}-audio-armhf.tar.gz"
+          test -s "$bundle"
+          tar -tzf "$bundle" | grep -q "/agent/hifihub-agent_${VERSION#v}_linux_armhf_audio\.tar\.gz\$" \
+            || { echo "bundle $bundle is missing agent/hifihub-agent_${VERSION#v}_linux_armhf_audio.tar.gz"; exit 1; }
 
       - name: Upload armhf audio bundle artifact (non-tag builds)
         if: github.ref_type != 'tag'
@@ -572,7 +627,7 @@ jobs:
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             VERSION="${GITHUB_REF_NAME#v}"
           else
-            VERSION="0.95"
+            VERSION="1.11"
           fi
           VERSION="$VERSION" sh scripts/build-android.sh
 
@@ -698,7 +753,7 @@ jobs:
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             VERSION="${GITHUB_REF_NAME#v}"
           else
-            VERSION="0.95"
+            VERSION="1.11"
           fi
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
 
@@ -777,9 +832,35 @@ jobs:
             ARM64) ARCH=arm64 ;;
             *) echo "unsupported runner arch"; exit 1 ;;
           esac
+          REF="ghcr.io/eyebright/zephyr-hifi-kit-server:${VERSION}-${ARCH}"
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_REPOSITORY_OWNER" --password-stdin
-          docker tag zephyr-nas:test "ghcr.io/eyebright/zephyr-hifi-kit-server:${VERSION}-${ARCH}"
-          docker push "ghcr.io/eyebright/zephyr-hifi-kit-server:${VERSION}-${ARCH}"
+          docker tag zephyr-nas:test "$REF"
+          # GHCR rejects part of a docker push with a bare "unknown blob" a few seconds in: the
+          # client mounts or skips a layer the registry never stored, so the manifest write fails
+          # closed. It is client- and timing-dependent — the same image lands on a later attempt
+          # or through a client that uploads plainly instead of mounting — and it struck the v1.08
+          # tag three times running on ubuntu-24.04-arm while ubuntu-latest pushed the amd64 side
+          # without complaint. Retry the push, fall back to skopeo over the same daemon image, and
+          # accept nothing until the tag reads back from ghcr.io: nas-manifest joins the two arch
+          # images into the index and publish-release refuses to publish a release whose docker
+          # assets are missing, so one lost arm64 push holds up the whole release.
+          pushed=0
+          for attempt in 1 2 3; do
+            if docker push "$REF"; then pushed=1; break; fi
+            echo "docker push attempt $attempt/3 for $REF failed; re-authenticating" >&2
+            sleep $((attempt * 20))
+            echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_REPOSITORY_OWNER" --password-stdin
+          done
+          if [ "$pushed" != 1 ]; then
+            echo "::warning::docker push failed three times for $REF; falling back to skopeo"
+            sh scripts/ci-apt.sh apt-get update
+            sh scripts/ci-apt.sh apt-get -o Acquire::Retries=5 install -y skopeo
+            skopeo copy --dest-creds "$GITHUB_REPOSITORY_OWNER:$GH_TOKEN" \
+              docker-daemon:zephyr-nas:test "docker://$REF"
+          fi
+          docker buildx imagetools inspect "$REF" >/dev/null \
+            || { echo "!! $REF is not readable back from ghcr.io after the push"; exit 1; }
+          echo "ghcr tag verified: $REF"
           mkdir -p release
           docker tag zephyr-nas:test "zephyr-hifi-kit-server:${VERSION}"
           docker save "zephyr-hifi-kit-server:${VERSION}" | gzip > "release/Zephyr-HiFi-Kit-server-${VERSION}-docker-${ARCH}.tar.gz"

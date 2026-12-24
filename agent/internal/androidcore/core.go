@@ -29,7 +29,7 @@ import (
 )
 
 // Version is the Android terminal agent version (kept in step with the release).
-var Version = "0.95"
+var Version = "1.11"
 
 // Config is the JSON configuration handed over by the Kotlin shell at startup.
 type Config struct {
@@ -264,6 +264,7 @@ func (c *Core) Heartbeat(ctx context.Context) error {
 	p, err := c.client.Heartbeat(ctx, s.NodeID, serverclient.Heartbeat{
 		AgentVersion: Version, Playing: playing, ActiveProto: active,
 		CPU: m.CPUPercent, MemMB: m.MemUsedMB, TempC: m.TempC,
+		AgentCPU: m.ProcCPUPercent, AgentMemMB: m.ProcMemMB,
 	})
 	if err != nil {
 		return err
@@ -350,9 +351,19 @@ func (c *Core) Volume(v int) error { return c.zat.SetVolume(v) }
 func (c *Core) PlaybackQueue(ctx context.Context) (serverclient.QueueState, error) {
 	s := c.st.Snapshot()
 	if !s.Registered {
-		return serverclient.QueueState{}, fmt.Errorf("终端未注册，无服务端播放列表")
+		return serverclient.QueueState{}, fmt.Errorf("terminal is not registered; no server playlist")
 	}
 	return c.client.Queue(ctx, s.NodeID)
+}
+
+// PlaybackHistory returns the node's recent finished plays from the server
+// history endpoint, through the same serverclient channel as the queue read.
+func (c *Core) PlaybackHistory(ctx context.Context, limit int) ([]serverclient.HistoryEntry, error) {
+	s := c.st.Snapshot()
+	if !s.Registered {
+		return nil, fmt.Errorf("terminal is not registered; no server playback history")
+	}
+	return c.client.NodeHistory(ctx, s.NodeID, limit)
 }
 
 // PlaybackLyrics returns the lyrics for the current ZAT track. Results are
@@ -386,7 +397,7 @@ func (c *Core) PlaybackLyrics(ctx context.Context) (serverclient.Lyrics, error) 
 func (c *Core) PlaybackNext(ctx context.Context) error {
 	s := c.st.Snapshot()
 	if !s.Registered {
-		return fmt.Errorf("终端未注册，无服务端播放列表")
+		return fmt.Errorf("terminal is not registered; no server playlist")
 	}
 	return c.client.QueueNext(ctx, s.NodeID)
 }
@@ -395,7 +406,7 @@ func (c *Core) PlaybackNext(ctx context.Context) error {
 func (c *Core) PlaybackPrev(ctx context.Context) error {
 	s := c.st.Snapshot()
 	if !s.Registered {
-		return fmt.Errorf("终端未注册，无服务端播放列表")
+		return fmt.Errorf("terminal is not registered; no server playlist")
 	}
 	return c.client.QueuePrev(ctx, s.NodeID)
 }
@@ -404,7 +415,7 @@ func (c *Core) PlaybackPrev(ctx context.Context) error {
 func (c *Core) PlaybackJump(ctx context.Context, index int) error {
 	s := c.st.Snapshot()
 	if !s.Registered {
-		return fmt.Errorf("终端未注册，无服务端播放列表")
+		return fmt.Errorf("terminal is not registered; no server playlist")
 	}
 	return c.client.QueueJump(ctx, s.NodeID, index)
 }

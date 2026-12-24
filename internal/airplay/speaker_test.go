@@ -215,3 +215,19 @@ func TestDeviceKeyIsHostNodeScoped(t *testing.T) {
 		t.Fatalf("device key = %q", got)
 	}
 }
+
+// TestIsSpeakerID pins the exported namespace predicate that lets the console's device list
+// tell a network speaker apart from one of the host's own sound cards: only the prefix is the
+// boundary, so a name that merely starts with the same letters is not a speaker.
+func TestIsSpeakerID(t *testing.T) {
+	for _, id := range []string{"airplay:foo", "airplay:00:11:32:0a:1b:2c", idPrefix} {
+		if !IsSpeakerID(id) {
+			t.Fatalf("IsSpeakerID(%q) = false, want true", id)
+		}
+	}
+	for _, id := range []string{"hw:0,0", "upnp", "", "airplay-foo", "AirPlay:foo", " airplay:foo"} {
+		if IsSpeakerID(id) {
+			t.Fatalf("IsSpeakerID(%q) = true, want false", id)
+		}
+	}
+}

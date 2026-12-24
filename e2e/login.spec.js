@@ -94,7 +94,12 @@ test('administrator unlock rejects a wrong password and accepts the right one', 
   await context.tracing.start({ screenshots: true, snapshots: true });
   tracingActive = true;
 
-  await expect(admin).toContainText('管理员已解锁');
+  // Unlocking collapses the admin card entirely: the session state, the note and the
+  // lock entry now ride at the bottom of the profile card, so the empty hidden section
+  // is the expected shape and the footer is where the unlocked text lives.
+  await expect(admin).toBeHidden();
+  await expect(admin).toBeEmpty();
+  await expect(page.locator('#settings-session-footer')).toContainText('管理员已解锁');
   await expect(page.locator('[data-act="settings-logout"]')).toBeVisible();
   await expect(page.locator('form[data-settings-form="settings-auth-submit"]')).toHaveCount(0);
 

@@ -75,10 +75,26 @@ type Client struct {
 
 	clockSync *agentClockSync
 
+	// curCancel tears down the session on the wire so the reconnect loop dials
+	// again immediately. Reconnect uses it to adopt a pushed server address without
+	// restarting the whole agent (which would cut audio and lose the fresh endpoint
+	// the client already holds). It is a pointer so connectAndServe's teardown can
+	// tell its own cancel from a newer session's (funcs are not comparable).
+	curCancel *context.CancelFunc
+	// onStuck is notified after dialStuckThreshold consecutive connection-level
+	// failures following a Reconnect: the new address is not reachable, so core falls
+	// back to a full restart. stuckFails counts the current run of failures.
+	onStuck    func()
+	stuckFails int
+
 	mu         sync.Mutex
 	snap       Snapshot
 	prefDevice string
 	cur        *session
+	// held is the session whose source connection dropped mid-playback. Its PCM
+	// queue and output device stay parked (see session.enterHold) until the next
+	// authenticated connection releases it or disconnectHoldWindow expires.
+	held *session
 }
 
 // New builds a sink client. addr is the server ZAT TCP address (host:port).
@@ -234,11 +250,61 @@ func (c *Client) setSnap(fn func(*Snapshot)) {
 	c.mu.Unlock()
 }
 
+// reconnectBackoff paces the reconnect loop. The first aggressiveWindow of an
+// outage retries on short fixed steps (1s,1s,2s,2s,3s,3s… capped at
+// aggressiveCap) so a momentary network blip reconnects within seconds; once the
+// outage outlives the window the historical doubling resumes (1,2,4,8,16s cap) so
+// a source that is really down is not hammered forever. A session that lived past
+// the window is a healthy link, so its drop starts a fresh outage.
+type reconnectBackoff struct {
+	start   time.Time
+	steps   int
+	doubled time.Duration
+}
+
+const (
+	reconnectAggressiveWindow = 30 * time.Second
+	reconnectAggressiveCap    = 5 * time.Second
+	reconnectDoublingCap      = 15 * time.Second
+	// dialStuckThreshold bounds how many consecutive connection-level dials to a
+	// freshly pushed address may fail before the agent gives up on the live switch
+	// and restarts, so an unreachable new server is not hammered indefinitely.
+	dialStuckThreshold = 5
+)
+
+// disconnectHoldWindow bounds how long a dropped session keeps its PCM queue and
+// output device parked awaiting the reconnect that resumes (or replaces) it. It
+// matches the aggressive reconnect window: past it the outage is not a blip and
+// the DAC is handed back. A var so tests can shrink the wait.
+var disconnectHoldWindow = 30 * time.Second
+
+func newReconnectBackoff(now time.Time) *reconnectBackoff {
+	return &reconnectBackoff{start: now, doubled: time.Second}
+}
+
+// next returns the delay before the following reconnect attempt and advances the
+// schedule. now is a parameter so the sequence is unit-testable without sleeping.
+func (b *reconnectBackoff) next(now time.Time) time.Duration {
+	if now.Sub(b.start) < reconnectAggressiveWindow {
+		b.steps++
+		d := time.Duration((b.steps+1)/2) * time.Second
+		if d > reconnectAggressiveCap {
+			d = reconnectAggressiveCap
+		}
+		return d
+	}
+	d := b.doubled
+	if b.doubled < reconnectDoublingCap {
+		b.doubled *= 2
+	}
+	return d
+}
+
 // Run is the reconnect loop: it waits for credentials, dials, authenticates and
 // serves one connection until it drops, then backs off and retries. It returns
 // when ctx is cancelled.
 func (c *Client) Run(ctx context.Context) {
-	backoff := time.Second
+	bo := newReconnectBackoff(time.Now())
 	for {
 		if ctx.Err() != nil {
 			return
@@ -250,25 +316,90 @@ func (c *Client) Run(ctx context.Context) {
 			}
 			continue
 		}
+		attemptStart := time.Now()
 		err := c.connectAndServe(ctx, nodeID, secret)
 		if ctx.Err() != nil {
 			return
 		}
+		// A session that connected then dropped is a healthy link that died; only
+		// failures that never established a socket count toward the stuck threshold,
+		// so an unreachable new address can trigger the restart fallback while a
+		// flaky-but-reachable one keeps retrying.
+		if fire, hook := c.recordDialOutcome(err); fire && hook != nil {
+			hook()
+		}
+		// An outage keeps one schedule: fast attempts that never establish must not
+		// each restart the window. Only a session that lived past the aggressive
+		// window counts as a fresh outage when it drops.
+		if time.Since(attemptStart) >= reconnectAggressiveWindow {
+			bo = newReconnectBackoff(time.Now())
+		}
+		detail := ""
 		if err != nil {
 			log.Printf("zat client: %v", err)
+			// Keep the reason on the snapshot so the local console can show why
+			// the terminal is not connected (e.g. a refused plaintext downgrade).
+			detail = err.Error()
 		}
 		c.setSnap(func(s *Snapshot) {
 			s.Connected = false
 			s.State = string(zat.StateIdle)
-			s.Detail = ""
+			s.Detail = detail
 		})
-		if !waitCtx(ctx, backoff) {
+		if !waitCtx(ctx, bo.next(time.Now())) {
 			return
 		}
-		if backoff < 15*time.Second {
-			backoff *= 2
-		}
 	}
+}
+
+// SetStuckHandler installs the callback the loop fires after dialStuckThreshold
+// consecutive connection-level dial failures. Core uses it to fall back to a full
+// restart when a pushed server address turns out to be unreachable. A nil handler
+// disables the fallback; it fires once per run of failures.
+func (c *Client) SetStuckHandler(fn func()) {
+	c.mu.Lock()
+	c.onStuck = fn
+	c.mu.Unlock()
+}
+
+// Reconnect adopts an endpoint already set via SetEndpoint by dropping the live
+// session so the reconnect loop dials the new address at once. Without a session on
+// the wire the loop is already about to dial, so the call is a no-op.
+func (c *Client) Reconnect() {
+	c.mu.Lock()
+	cancel := c.curCancel
+	c.stuckFails = 0
+	c.mu.Unlock()
+	if cancel == nil {
+		return
+	}
+	c.setSnap(func(s *Snapshot) {
+		s.Connected = false
+		s.State = string(zat.StateIdle)
+		s.Detail = ""
+	})
+	(*cancel)()
+}
+
+// recordDialOutcome folds one connectAndServe result into the stuck counter. Only
+// failures that never established a socket (errDialFailed) accumulate: a session that
+// connected then dropped, or an endpoint that changed mid-dial, means the address is
+// reachable, so the run resets. It reports whether the threshold was crossed and the
+// handler to fire, letting Run invoke it outside the lock.
+func (c *Client) recordDialOutcome(err error) (bool, func()) {
+	c.mu.Lock()
+	if errors.Is(err, errDialFailed) {
+		c.stuckFails++
+	} else {
+		c.stuckFails = 0
+	}
+	fire := c.stuckFails >= dialStuckThreshold
+	if fire {
+		c.stuckFails = 0
+	}
+	hook := c.onStuck
+	c.mu.Unlock()
+	return fire, hook
 }
 
 func waitCtx(ctx context.Context, d time.Duration) bool {
@@ -285,6 +416,34 @@ func waitCtx(ctx context.Context, d time.Duration) bool {
 func secretHash(secret string) string {
 	sum := sha256.Sum256([]byte(secret))
 	return hex.EncodeToString(sum[:])
+}
+
+// adoptHeld parks s as the session waiting for a reconnect, retiring any older
+// hold first: one output device cannot be shared, so a stale hold must release
+// ALSA before a newer one (or the next connection) takes over. The hold expires
+// on its own if no reconnect lands inside disconnectHoldWindow.
+func (c *Client) adoptHeld(s *session) {
+	c.releaseHeld(nil)
+	c.mu.Lock()
+	c.held = s
+	c.mu.Unlock()
+	time.AfterFunc(disconnectHoldWindow, func() { c.releaseHeld(s) })
+}
+
+// releaseHeld retires the parked session: with a specific session it only fires
+// while that one is still held (a late expiry timer must not close a newer
+// hold); with nil it clears whatever is parked, which is what a fresh
+// authenticated connection does before the source re-commands the terminal.
+func (c *Client) releaseHeld(s *session) {
+	c.mu.Lock()
+	if c.held == nil || (s != nil && c.held != s) {
+		c.mu.Unlock()
+		return
+	}
+	held := c.held
+	c.held = nil
+	c.mu.Unlock()
+	held.close()
 }
 
 // connectAndServe dials, authenticates and runs one connection to completion.
@@ -311,13 +470,28 @@ func (c *Client) connectAndServe(ctx context.Context, nodeID, secret string) err
 	c.cur = s
 	c.mu.Unlock()
 	sctx, cancel := context.WithCancel(ctx)
+	cancelRef := cancel
+	c.mu.Lock()
+	c.curCancel = &cancelRef
+	c.mu.Unlock()
+	var sessionErr error
 	defer func() {
 		cancel()
 		c.mu.Lock()
+		if c.curCancel == &cancelRef {
+			c.curCancel = nil
+		}
 		if c.cur == s {
 			c.cur = nil
 		}
 		c.mu.Unlock()
+		if sessionErr != nil && !errors.Is(sessionErr, context.Canceled) && s.enterHold() {
+			// A network outage while rendering: park the PCM queue and the output
+			// device and wait for the reconnect that brings the source's next
+			// instruction, instead of dropping the current track on the floor.
+			c.adoptHeld(s)
+			return
+		}
 		s.close()
 	}()
 
@@ -355,8 +529,12 @@ func (c *Client) connectAndServe(ctx context.Context, nodeID, secret string) err
 		sn.Detail = ""
 	})
 
+	// The link is back: the source will re-command this terminal (a resume SETUP or
+	// a fresh play), so the parked outage session must hand the device over first.
+	c.releaseHeld(nil)
 	s.start()
-	return s.readLoop(sctx, ack.PrebufferMS)
+	sessionErr = s.readLoop(sctx, ack.PrebufferMS)
+	return sessionErr
 }
 
 // --- local playback controls (act on the current session) ---

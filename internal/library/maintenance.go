@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"log/slog"
 	"path"
 	"path/filepath"
 	"runtime"
@@ -30,6 +31,9 @@ var ErrLibraryMaintenance = errors.New("library maintenance failed")
 var ErrLibraryBusy = errors.New("library scan or source operation in progress")
 var ErrInvalidLibraryCleanup = errors.New("invalid cleanup kind or cutoff")
 
+// ErrInvalidLyricsScope rejects a lyric cleanup that names nothing the cache stores.
+var ErrInvalidLyricsScope = errors.New("invalid lyrics clear scope")
+
 // These DTOs and SQL column lists are deliberately independent of Mount/Track:
 // adding a credential or runtime field to those types cannot leak it in backups.
 type backupSource struct {
@@ -47,6 +51,11 @@ type backupSource struct {
 	// destination row alone) distinct from a stored 0, which means "off".
 	AutoScan        *int `json:"auto_scan,omitempty"`
 	ScanIntervalMin *int `json:"scan_interval_min,omitempty"`
+	// Directory exclusions are the other half of "what this source indexes", so they
+	// travel with the source: a restore that lost the list would index the 740 GB archive
+	// straight back. nil means the backup predates the column, which must leave the
+	// destination row's own list alone.
+	IgnoreDirs *string `json:"ignore_dirs,omitempty"`
 	// A WebDAV source is identified by server plus folder, so those two travel with it,
 	// along with the certificate policy it was reached under. Nothing credential-related
 	// is here: username and password stay on the exporting host, which is what makes a
@@ -60,7 +69,7 @@ type backupSource struct {
 
 type backupTrack struct {
 	ID          string `json:"id"`
-	SourceID     string `json:"source_id"`
+	SourceID    string `json:"source_id"`
 	Path        string `json:"path"`
 	RelPath     string `json:"rel_path"`
 	Title       string `json:"title"`
@@ -103,10 +112,10 @@ func (v backupTrack) audioRelPath() (string, bool) {
 }
 
 type backupTrackIdentity struct {
-	ID      string `json:"id"`
+	ID       string `json:"id"`
 	SourceID string `json:"source_id"`
-	RelPath string `json:"rel_path"`
-	AddedAt int64  `json:"added_at"`
+	RelPath  string `json:"rel_path"`
+	AddedAt  int64  `json:"added_at"`
 }
 
 // backupCover carries album art metadata. Current exports never carry Data:
@@ -249,12 +258,12 @@ func (s *Service) ExportLibrary(ctx context.Context) ([]byte, error) {
 		return nil, ErrLibraryMaintenance
 	}
 	if err := backupReadRows(ctx, tx, `SELECT id,`+maintenanceOptional(mountCols, "kind", "'smb'")+`,host,share,target,version,writable,created_at,status='archived',`+
-		maintenanceOptional(mountCols, "auto_scan", "NULL")+`,`+maintenanceOptional(mountCols, "scan_interval_min", "NULL")+`,`+
+		maintenanceOptional(mountCols, "auto_scan", "NULL")+`,`+maintenanceOptional(mountCols, "scan_interval_min", "NULL")+`,`+maintenanceOptional(mountCols, "ignore_dirs", "NULL")+`,`+
 		maintenanceOptional(mountCols, "base_url", "''")+`,`+maintenanceOptional(mountCols, "remote_path", "''")+`,`+
 		maintenanceOptional(mountCols, "tls_mode", "''")+`,`+maintenanceOptional(mountCols, "cert_pin", "''")+` FROM mounts ORDER BY id`, func(r *sql.Rows) error {
 		var v backupSource
 		if err := r.Scan(&v.ID, &v.Kind, &v.Host, &v.Share, &v.Target, &v.Version, &v.Writable, &v.CreatedAt, &v.Archived,
-			&v.AutoScan, &v.ScanIntervalMin, &v.BaseURL, &v.RemotePath, &v.TLSMode, &v.CertPin); err != nil {
+			&v.AutoScan, &v.ScanIntervalMin, &v.IgnoreDirs, &v.BaseURL, &v.RemotePath, &v.TLSMode, &v.CertPin); err != nil {
 			return err
 		}
 		// A migration backfills tls_mode on every row, so the column is not empty for a local
@@ -815,6 +824,19 @@ func (s *Service) RestoreLibrary(ctx context.Context, data []byte) error {
 			args = append(args, *v.ScanIntervalMin)
 			update += `,scan_interval_min=excluded.scan_interval_min`
 		}
+		// A backup written by a server that had the column carries the source's own
+		// exclusion list; one that did not says nothing. A list the destination cannot
+		// parse is refused rather than half-applied, so a restore never silently indexes
+		// folders its source was configured to skip.
+		if mountCols["ignore_dirs"] && v.IgnoreDirs != nil {
+			list, err := NormalizeIgnoreDirs(*v.IgnoreDirs)
+			if err != nil {
+				return ErrInvalidLibraryBackup
+			}
+			cols += `,ignore_dirs`
+			args = append(args, list)
+			update += `,ignore_dirs=excluded.ignore_dirs`
+		}
 		if v.Kind == kindWebDAV {
 			cols += `,base_url,remote_path,tls_mode,cert_pin`
 			args = append(args, v.BaseURL, v.RemotePath, v.TLSMode, v.CertPin)
@@ -913,7 +935,21 @@ func (s *Service) RestoreLibrary(ctx context.Context, data []byte) error {
 	if err := tx.Commit(); err != nil {
 		return ErrLibraryMaintenance
 	}
+	// The restored catalog is a different library than the one the materialized keys
+	// and counters describe, so they are rebuilt here rather than waiting for the
+	// next scan or restart.
+	s.rebuildSnapshotAfterSwap(ctx, "restore")
 	return nil
+}
+
+// rebuildSnapshotAfterSwap refreshes track_keys, the library counters and the
+// per-source counts after a write that replaced the whole catalog. Failures are
+// logged, not returned: the data write already succeeded, and browse keeps working
+// through the UDF fallback while the snapshot lags.
+func (s *Service) rebuildSnapshotAfterSwap(ctx context.Context, what string) {
+	if err := s.RebuildTrackKeys(ctx); err != nil {
+		slog.Warn("rebuild track keys after "+what, "err", err)
+	}
 }
 
 func backupPlaceholders(n int) string { return strings.TrimSuffix(strings.Repeat("?,", n), ",") }
@@ -933,6 +969,14 @@ type LibraryMaintenanceStats struct {
 	LyricsBytes   int64 `json:"lyrics_bytes"`
 	LyricsSynced  int64 `json:"lyrics_synced"`
 	Albums        int64 `json:"albums"`
+	// Lyrics are cached per track, so the source split answers "where did the words come
+	// from" without a second read. embedded+sidecar+online+none covers every track: none
+	// counts the ones with no text, which includes a pending lookup and a confirmed miss.
+	LyricsEmbedded int64 `json:"lyrics_embedded"`
+	LyricsSidecar  int64 `json:"lyrics_sidecar"`
+	LyricsOnline   int64 `json:"lyrics_online"`
+	LyricsNone     int64 `json:"lyrics_none"`
+	LyricsPending  int64 `json:"lyrics_pending"`
 }
 
 func (s *Service) LibraryMaintenanceStatus() (LibraryMaintenanceStats, error) {
@@ -945,9 +989,15 @@ func (s *Service) LibraryMaintenanceStatus() (LibraryMaintenanceStats, error) {
 		(SELECT COUNT(*) FROM track_lyrics),
 		(SELECT COALESCE(SUM(LENGTH(text)),0) FROM track_lyrics),
 		(SELECT COALESCE(SUM(synced),0) FROM track_lyrics),
-		(SELECT COUNT(*) FROM (SELECT DISTINCT album, `+albumArtistSQL+` FROM tracks t WHERE t.album<>''))`).
+		(SELECT COUNT(*) FROM (SELECT DISTINCT album, `+albumArtistSQL+` FROM tracks t WHERE t.album<>'')),
+		(SELECT COUNT(*) FROM track_lyrics WHERE source='`+lyricsSourceEmbedded+`'),
+		(SELECT COUNT(*) FROM track_lyrics WHERE source='`+lyricsSourceSidecar+`'),
+		(SELECT COUNT(*) FROM track_lyrics WHERE source='`+lyricsSourceOnline+`'),
+		(SELECT COUNT(*) FROM tracks t LEFT JOIN track_lyrics l ON l.track_id=t.id WHERE l.track_id IS NULL OR trim(l.text)=''),
+		(SELECT COUNT(*) FROM track_lyrics WHERE source='`+lyricsSourcePending+`')`).
 		Scan(&out.Tracks, &out.Mounts, &out.Playlists, &out.History, &out.Covers, &out.Audit,
-			&out.CoversOrphan, &out.Lyrics, &out.LyricsBytes, &out.LyricsSynced, &out.Albums)
+			&out.CoversOrphan, &out.Lyrics, &out.LyricsBytes, &out.LyricsSynced, &out.Albums,
+			&out.LyricsEmbedded, &out.LyricsSidecar, &out.LyricsOnline, &out.LyricsNone, &out.LyricsPending)
 	if err != nil {
 		return out, ErrLibraryMaintenance
 	}
@@ -1044,9 +1094,130 @@ func (s *Service) CleanLibrary(ctx context.Context, kind string, before int64) (
 		return 0, ErrLibraryMaintenance
 	}
 	s.art.Remove(doomed)
+	if kind == "catalog" {
+		// The counters, the materialized keys and the per-source rows all described
+		// the catalog that was just emptied; the folders card would keep showing it.
+		s.rebuildSnapshotAfterSwap(ctx, "cleanup")
+	}
 	return n, nil
 }
 
 // orphanCoverPredicate matches artwork no track, play-history row or favorite
 // references any more. LibraryMaintenanceStatus counts it, CleanLibrary deletes it.
 const orphanCoverPredicate = `NOT EXISTS(SELECT 1 FROM tracks WHERE tracks.cover_hash=covers.hash) AND NOT EXISTS(SELECT 1 FROM play_history WHERE play_history.cover_hash=covers.hash) AND NOT EXISTS(SELECT 1 FROM favorites WHERE favorites.cover_hash=covers.hash)`
+
+// lyricsClearScope maps a lyric cleanup to the cache rows it takes back. "online" removes what the
+// provider fetched together with the misses and queued lookups it left behind, so the next play
+// asks again; "all" also drops the words read off the files, which a scan or a play re-derives from
+// the audio and its sidecar. Neither touches the audio or a .lrc file: the cache is a cache.
+func lyricsClearScope(scope string) (string, bool) {
+	switch scope {
+	case "online":
+		return `source IN ('` + lyricsSourceOnline + "','" + lyricsSourceNone + "','" + lyricsSourcePending + `')`, true
+	case "all":
+		return `1=1`, true
+	default:
+		return "", false
+	}
+}
+
+// LyricsClearPreview is what a lyric cleanup would take back. Nothing is written until ClearLyrics.
+type LyricsClearPreview struct {
+	Scope string `json:"scope"`
+	Rows  int64  `json:"rows"`
+	Bytes int64  `json:"bytes"`
+}
+
+// LyricsClearReport is the cleanup's own answer rather than a second status read: the page marks the
+// freed space with the same numbers it just deleted.
+type LyricsClearReport struct {
+	Scope   string `json:"scope"`
+	Deleted int64  `json:"deleted"`
+	Freed   int64  `json:"freed_bytes"`
+	Applied bool   `json:"applied"`
+}
+
+func (s *Service) PreviewLyricsClear(ctx context.Context, scope string) (LyricsClearPreview, error) {
+	predicate, ok := lyricsClearScope(scope)
+	if !ok {
+		return LyricsClearPreview{}, ErrInvalidLyricsScope
+	}
+	out := LyricsClearPreview{Scope: scope}
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*),COALESCE(SUM(LENGTH(text)),0) FROM track_lyrics WHERE `+predicate).
+		Scan(&out.Rows, &out.Bytes)
+	if err != nil {
+		return out, ErrLibraryMaintenance
+	}
+	return out, nil
+}
+
+// ClearLyrics empties the lyric cache for one scope. The bytes are summed before the DELETE because
+// the rows are the only list of their own size, and the whole thing sits behind the same source lock
+// a scan takes so cleanup never races a writer.
+func (s *Service) ClearLyrics(ctx context.Context, scope string) (LyricsClearReport, error) {
+	predicate, ok := lyricsClearScope(scope)
+	if !ok {
+		return LyricsClearReport{}, ErrInvalidLyricsScope
+	}
+	report := LyricsClearReport{Scope: scope}
+	if !s.sourceMu.TryLock() {
+		return report, ErrLibraryBusy
+	}
+	defer s.sourceMu.Unlock()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return report, ErrLibraryMaintenance
+	}
+	defer tx.Rollback()
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*),COALESCE(SUM(LENGTH(text)),0) FROM track_lyrics WHERE `+predicate).
+		Scan(&report.Deleted, &report.Freed); err != nil {
+		return report, ErrLibraryMaintenance
+	}
+	result, err := tx.ExecContext(ctx, `DELETE FROM track_lyrics WHERE `+predicate)
+	if err != nil {
+		return report, ErrLibraryMaintenance
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return report, ErrLibraryMaintenance
+	}
+	report.Deleted = n
+	if err := tx.Commit(); err != nil {
+		return report, ErrLibraryMaintenance
+	}
+	report.Applied = true
+	return report, nil
+}
+
+// OrphanCoverPreview is what an orphan cleanup would take back. Rows counts the cover records the
+// orphan predicate matches; bytes sums the artwork files behind them. The cleanup deletes both, so the
+// confirmation needs the same two numbers the row shows.
+type OrphanCoverPreview struct {
+	Rows  int64 `json:"rows"`
+	Bytes int64 `json:"bytes"`
+}
+
+// PreviewOrphanCovers counts orphan cover records and their artwork files without writing anything, so
+// the cleanup dialog can state a number the way the lyric and cover-fill previews do.
+func (s *Service) PreviewOrphanCovers(ctx context.Context) (OrphanCoverPreview, error) {
+	out := OrphanCoverPreview{}
+	rows, err := s.db.QueryContext(ctx, `SELECT hash FROM covers WHERE `+orphanCoverPredicate)
+	if err != nil {
+		return out, ErrLibraryMaintenance
+	}
+	defer rows.Close()
+	hashes := []string{}
+	for rows.Next() {
+		var h string
+		if err := rows.Scan(&h); err != nil {
+			return out, ErrLibraryMaintenance
+		}
+		hashes = append(hashes, h)
+	}
+	if err := rows.Err(); err != nil {
+		return out, ErrLibraryMaintenance
+	}
+	out.Rows = int64(len(hashes))
+	out.Bytes = s.art.OriginalBytes(hashes)
+	return out, nil
+}

@@ -59,6 +59,10 @@ type Core struct {
 	compatAt     time.Time
 	compatKey    string
 	compatCached sysinfo.CompatibilityReport
+
+	// restartFn performs the fallback service restart after an unreachable moved
+	// address. nil uses systemctl; tests swap it to observe the fallback.
+	restartFn func() error
 }
 
 // New builds the agent core from configuration.
@@ -122,6 +126,9 @@ func newCore(cfg config.Config, machineID string) (*Core, error) {
 	// trust-on-first-use pin so the next boot verifies the same key instead of
 	// trusting whatever handshake arrives.
 	c.zat = c.zat.WithTLS(cfg.ZATTLS, cfg.ZATSPKI, c.pinSaver(cfg.ZATAddr))
+	// A moved address is adopted live; only when the sink cannot reach the new
+	// server after repeated dials does the agent fall back to a restart.
+	c.zat.SetStuckHandler(c.restartAgent)
 	return c, nil
 }
 
@@ -132,9 +139,16 @@ func (c *Core) State() *state.Store { return c.st }
 func (c *Core) Secret() string { return c.st.Snapshot().Secret }
 
 // SetServerEndpoint applies the address pushed by the management server, together
-// with the transport it advertises for that address. A moved address restarts the
-// agent so HTTP and ZAT reconnect; a transport-only change for the address already in
-// use is applied live, because restarting would cut off the audio being played.
+// with the transport it advertises for that address. A moved address is adopted
+// live: the HTTP client, command executor and ZAT sink are pointed at the new
+// endpoint and the current ZAT session is dropped so the sink redials, which keeps
+// the agent up instead of restarting it (a restart would cut the audio being played
+// for the transition and race the console's own poll). A transport-only change for
+// the address already in use was always live. If the new address turns out to be
+// unreachable — the sink fails to dial it repeatedly — the agent falls back to a full
+// restart so config on disk, the registration loop and any component without a live
+// path all pick the new address up cleanly. The endpoint is reported as changed so
+// the caller knows a switch was attempted.
 func (c *Core) SetServerEndpoint(serverURL, zatAddr, tlsMode, spki string) (bool, error) {
 	serverURL = strings.TrimRight(strings.TrimSpace(serverURL), "/")
 	u, err := url.Parse(serverURL)
@@ -166,15 +180,44 @@ func (c *Core) SetServerEndpoint(serverURL, zatAddr, tlsMode, spki string) (bool
 		c.zat.SetTLS(next.ZATTLS, next.ZATSPKI)
 	}
 	if changed {
-		log.Printf("server endpoint updated to %s; restarting", serverURL)
-		go func() {
-			time.Sleep(300 * time.Millisecond)
-			if err := exec.Command("systemctl", "restart", "hifihub-agent.service").Run(); err != nil {
-				log.Printf("restart after endpoint update: %v", err)
-			}
-		}()
+		log.Printf("server endpoint updated to %s; hot-switching", serverURL)
+		c.hotSwitchEndpoint(next)
 	}
 	return changed, nil
+}
+
+// hotSwitchEndpoint repoints every address-aware component at a moved server and drops
+// the live ZAT session so the sink redials. It is the non-enrollment counterpart of
+// adoptEnrollmentEndpoint: enrollment runs before any session exists, so it only needs
+// to set the endpoint; here a session is already on the wire and must be torn down for
+// the new address to take effect. The three setters (client, cmdExec, zat) are all
+// mutex-guarded, so switching under no lock is safe. If the new address proves
+// unreachable the sink's stuck handler restarts the agent as a last resort.
+func (c *Core) hotSwitchEndpoint(next serveraddr.State) {
+	c.zat.SetEndpoint(next.ZATAddr, next.ZATTLS, next.ZATSPKI, c.pinSaver(next.ZATAddr))
+	c.client.SetBaseURL(next.ServerURL)
+	c.cmdExec.SetServerURL(next.ServerURL)
+	c.zat.Reconnect()
+}
+
+// restartAgent stops and starts the agent service so a moved address every component
+// reads from disk is picked up wholesale. It is injected in tests so the hot-switch and
+// fallback paths can be told apart without touching systemd.
+func (c *Core) restartAgent() {
+	if c.restartFn != nil {
+		if err := c.restartFn(); err != nil {
+			log.Printf("restart after endpoint update: %v", err)
+		}
+		return
+	}
+	// The real path gives the console's HTTP response a moment to flush before the
+	// service is torn down, so the caller that pushed the address sees a 200.
+	go func() {
+		time.Sleep(300 * time.Millisecond)
+		if err := exec.Command("systemctl", "restart", "hifihub-agent.service").Run(); err != nil {
+			log.Printf("restart after endpoint update: %v", err)
+		}
+	}()
 }
 
 // ApplyTransport adopts a transport the server advertised for the endpoint already in
@@ -642,10 +685,11 @@ func (c *Core) Heartbeat(ctx context.Context) error {
 	m := c.sys.Sample()
 	holders := c.DAC()
 	playing := len(holders) > 0
-	active, pid := "", 0
+	active, pid, holderProcess := "", 0, ""
 	if playing {
 		active = c.protoForProcess(holders[0].Process)
 		pid = holders[0].PID
+		holderProcess = holders[0].Process
 	}
 	// The agent's own ZAT sink counts as playback and owns the active protocol.
 	if c.zat.Playing() {
@@ -654,7 +698,10 @@ func (c *Core) Heartbeat(ctx context.Context) error {
 	}
 	p, err := c.client.Heartbeat(ctx, s.NodeID, serverclient.Heartbeat{
 		AgentVersion: c.cfg.AgentVersion, BuildFlavor: c.cfg.BuildFlavor, Playing: playing, ActiveProto: active,
-		DacHolderPID: pid, CPU: m.CPUPercent, MemMB: m.MemUsedMB, TempC: m.TempC,
+		DacHolderPID: pid, DacHolderProcess: holderProcess,
+		CPU: m.CPUPercent, MemMB: m.MemUsedMB, TempC: m.TempC,
+		AgentCPU: m.ProcCPUPercent, AgentMemMB: m.ProcMemMB,
+		UpgradeFormat: c.cmdExec.UpgradeFormat(),
 	})
 	if err != nil {
 		return err
@@ -805,7 +852,7 @@ func (c *Core) PlaybackPlay(ctx context.Context) error {
 	}
 	st := c.st.Snapshot()
 	if !st.Registered {
-		return fmt.Errorf("终端未注册，无服务端播放列表")
+		return fmt.Errorf("terminal is not registered; no server playlist")
 	}
 	deviceKey := c.playbackDeviceKey(ctx)
 	q, err := c.client.QueueDevice(ctx, st.NodeID, deviceKey)
@@ -813,10 +860,10 @@ func (c *Core) PlaybackPlay(ctx context.Context) error {
 		return err
 	}
 	if len(q.Tracks) == 0 {
-		return fmt.Errorf("服务端播放列表为空")
+		return fmt.Errorf("server playlist is empty")
 	}
 	if q.Position < 0 || q.Position >= len(q.Tracks) {
-		return fmt.Errorf("服务端播放列表位置无效")
+		return fmt.Errorf("server playlist position is out of range")
 	}
 	return c.client.QueueJumpDevice(ctx, st.NodeID, deviceKey, q.Position)
 }
@@ -824,20 +871,14 @@ func (c *Core) PlaybackPlay(ctx context.Context) error {
 // PlaybackStop drains ALSA and tears down the ZAT session.
 func (c *Core) PlaybackStop() error { return c.zat.Stop() }
 
-// PlaybackSeek skips forward to a sample position.
-func (c *Core) PlaybackSeek(pts uint64) error { return c.zat.Seek(pts) }
-
 // PlaybackVolume sets soft volume 0..100.
 func (c *Core) PlaybackVolume(v int) error { return c.zat.SetVolume(v) }
-
-// PlaybackDevice sets a local preferred ALSA device (overrides the server suggestion).
-func (c *Core) PlaybackDevice(dev string) error { c.zat.SetDevice(dev); return nil }
 
 // PlaybackQueue returns the server-side playlist (the queue lives on the server).
 func (c *Core) PlaybackQueue(ctx context.Context) (serverclient.QueueState, error) {
 	s := c.st.Snapshot()
 	if !s.Registered {
-		return serverclient.QueueState{}, fmt.Errorf("终端未注册，无服务端播放列表")
+		return serverclient.QueueState{}, fmt.Errorf("terminal is not registered; no server playlist")
 	}
 	return c.client.Queue(ctx, s.NodeID)
 }
@@ -846,7 +887,7 @@ func (c *Core) PlaybackQueue(ctx context.Context) (serverclient.QueueState, erro
 func (c *Core) PlaybackNext(ctx context.Context) error {
 	s := c.st.Snapshot()
 	if !s.Registered {
-		return fmt.Errorf("终端未注册，无服务端播放列表")
+		return fmt.Errorf("terminal is not registered; no server playlist")
 	}
 	return c.client.QueueNextDevice(ctx, s.NodeID, c.playbackDeviceKey(ctx))
 }
@@ -855,7 +896,7 @@ func (c *Core) PlaybackNext(ctx context.Context) error {
 func (c *Core) PlaybackPrev(ctx context.Context) error {
 	s := c.st.Snapshot()
 	if !s.Registered {
-		return fmt.Errorf("终端未注册，无服务端播放列表")
+		return fmt.Errorf("terminal is not registered; no server playlist")
 	}
 	return c.client.QueuePrevDevice(ctx, s.NodeID, c.playbackDeviceKey(ctx))
 }

@@ -89,7 +89,7 @@ func candidateView(rd dlna.Renderer) dlnaCandidate {
 func (a *API) approveDLNA(w http.ResponseWriter, r *http.Request) {
 	svc := a.dlnaService()
 	if svc == nil {
-		writeError(w, http.StatusServiceUnavailable, "DLNA 设备发现未启用")
+		writeErrorCode(w, http.StatusServiceUnavailable, "dlna_discovery_unavailable", "DLNA 设备发现未启用")
 		return
 	}
 	udn := strings.TrimSpace(r.PathValue("udn"))
@@ -100,11 +100,11 @@ func (a *API) approveDLNA(w http.ResponseWriter, r *http.Request) {
 	}
 	rd, ok := svc.Resolve(udn)
 	if !ok {
-		writeError(w, http.StatusNotFound, "设备已不在发现列表中，请重新搜索")
+		writeErrorCode(w, http.StatusNotFound, "dlna_device_not_found", "设备已不在发现列表中，请重新搜索")
 		return
 	}
 	if !rd.Playable() {
-		writeError(w, http.StatusConflict, "该设备未同时提供播放与音量控制服务，无法作为播放终端")
+		writeErrorCode(w, http.StatusConflict, "dlna_device_not_playable", "该设备未同时提供播放与音量控制服务，无法作为播放终端")
 		return
 	}
 	reg, err := a.nodes.RegisterDLNA(node.DLNARenderer{
@@ -134,7 +134,7 @@ func (a *API) approveDLNA(w http.ResponseWriter, r *http.Request) {
 func (a *API) ignoreDLNA(w http.ResponseWriter, r *http.Request) {
 	svc := a.dlnaService()
 	if svc == nil {
-		writeError(w, http.StatusServiceUnavailable, "DLNA 设备发现未启用")
+		writeErrorCode(w, http.StatusServiceUnavailable, "dlna_discovery_unavailable", "DLNA 设备发现未启用")
 		return
 	}
 	udn := strings.TrimSpace(r.PathValue("udn"))
@@ -150,7 +150,7 @@ func (a *API) ignoreDLNA(w http.ResponseWriter, r *http.Request) {
 func (a *API) searchDLNA(w http.ResponseWriter, r *http.Request) {
 	svc := a.dlnaService()
 	if svc == nil {
-		writeError(w, http.StatusServiceUnavailable, "DLNA 设备发现未启用")
+		writeErrorCode(w, http.StatusServiceUnavailable, "dlna_discovery_unavailable", "DLNA 设备发现未启用")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
@@ -166,7 +166,7 @@ func (a *API) searchDLNA(w http.ResponseWriter, r *http.Request) {
 func (a *API) forgetDLNA(w http.ResponseWriter, r *http.Request) {
 	nodeID := strings.TrimSpace(r.PathValue("id"))
 	if nodeID == "" {
-		writeError(w, http.StatusBadRequest, "缺少设备标识")
+		writeErrorCode(w, http.StatusBadRequest, "device_id_required", "缺少设备标识")
 		return
 	}
 	if err := a.nodes.RemoveDLNA(nodeID); err != nil {

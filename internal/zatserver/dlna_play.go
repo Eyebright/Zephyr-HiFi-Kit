@@ -348,6 +348,11 @@ func (s *Server) installDLNAPlay(e *endpoint, ps *playState, ds *dlnaSession, pa
 		historyID, e.nodeID, ps.deviceKey, ds.track.ID, now, ds.track.Title, ds.track.Artist, library.AlbumGroupArtistKey(ds.track), ds.track.Album, ds.track.Genre, ds.track.CoverHash); err != nil {
 		slog.Warn("dlna record history", "node", e.nodeID, "err", err)
 	} else {
+		// Same stats-only invalidation as the ZAT path's history write: badges and the
+		// history list move, the browse caches a play cannot make wrong stay served.
+		if s.lib != nil {
+			s.lib.BumpStatsGeneration()
+		}
 		ps.listening.start(historyID, ds.rate, time.Now())
 		if paused {
 			ps.listening.gate(false)
@@ -371,6 +376,11 @@ func (s *Server) monitorDLNA(e *endpoint, ps *playState) {
 		}
 	}
 	ps.listening.gate(false)
+	// Claim the advance while the session still owns the endpoint, exactly as the
+	// ZAT stream teardown does, so an idle observer never races the advance start.
+	if reason == "eof" {
+		s.spawnAdvance(ps.deviceKey, ps.trackID)
+	}
 	e.mu.Lock()
 	if e.play == ps {
 		e.state = zat.StateStopped
@@ -383,9 +393,6 @@ func (s *Server) monitorDLNA(e *endpoint, ps *playState) {
 	ps.revokeStream()
 	close(ps.done)
 	slog.Info("dlna session ended", "node", e.nodeID, "track", ps.trackID, "reason", reason)
-	if reason == "eof" {
-		go s.autoAdvance(ps.deviceKey, ps.trackID)
-	}
 }
 
 // dlnaFollow polls until the track ends, the session is cancelled, or the device stops

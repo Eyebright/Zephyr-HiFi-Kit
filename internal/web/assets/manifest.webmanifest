@@ -2,7 +2,7 @@
   "id": "/",
   "name": "Zephyr HiFi Controller",
   "short_name": "Zephyr",
-  "description": "Control your Zephyr music server. A server connection is required; offline playback is not supported.",
+  "description": "Zephyr HiFi 音乐服务器控制台 · Zephyr HiFi 音樂伺服器控制台 · Control your Zephyr music server. A server connection is required; offline playback is not supported.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

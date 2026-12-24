@@ -22,6 +22,9 @@ const (
 	KeyPreviousSong uint16 = 0xc1
 	KeyStop         uint16 = 0x58
 	KeyStopCD       uint16 = 0xa6
+	KeyMute         uint16 = 0x71 // KEY_MUTE
+	KeyVolumeDown   uint16 = 0x72 // KEY_VOLUMEDOWN
+	KeyVolumeUp     uint16 = 0x73 // KEY_VOLUMEUP
 )
 
 type Action string
@@ -32,6 +35,9 @@ const (
 	ActionStop        Action = "stop"
 	ActionNext        Action = "next"
 	ActionPrev        Action = "prev"
+	ActionVolumeUp    Action = "volume_up"
+	ActionVolumeDown  Action = "volume_down"
+	ActionMuteToggle  Action = "mute_toggle"
 )
 
 type Event struct {
@@ -304,6 +310,12 @@ func actionForCode(code uint16) (Action, bool) {
 		return ActionPrev, true
 	case KeyStop, KeyStopCD:
 		return ActionStop, true
+	case KeyVolumeUp:
+		return ActionVolumeUp, true
+	case KeyVolumeDown:
+		return ActionVolumeDown, true
+	case KeyMute:
+		return ActionMuteToggle, true
 	default:
 		return "", false
 	}
@@ -323,6 +335,12 @@ func keyName(code uint16) string {
 		return "KEY_STOP"
 	case KeyStopCD:
 		return "KEY_STOPCD"
+	case KeyMute:
+		return "KEY_MUTE"
+	case KeyVolumeDown:
+		return "KEY_VOLUMEDOWN"
+	case KeyVolumeUp:
+		return "KEY_VOLUMEUP"
 	default:
 		return "KEY_" + strconv.Itoa(int(code))
 	}

@@ -57,7 +57,7 @@ func (a *API) discoveryError(w http.ResponseWriter, err error) {
 func (a *API) claimAgent(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if a.discovery == nil || a.nodes == nil {
-		writeError(w, http.StatusServiceUnavailable, "终端发现未启用")
+		writeErrorCode(w, http.StatusServiceUnavailable, "agent_discovery_unavailable", "终端发现未启用")
 		return
 	}
 	p, err := a.discovery.Begin(r.PathValue("id"))
@@ -84,7 +84,7 @@ func (a *API) claimAgent(w http.ResponseWriter, r *http.Request) {
 	_, portText, err := net.SplitHostPort(a.cfg.ListenAddr)
 	port, parseErr := strconv.Atoi(portText)
 	if err != nil || parseErr != nil || port <= 0 || port > 65535 {
-		writeError(w, http.StatusServiceUnavailable, "服务端监听端口不可用于终端注册")
+		writeErrorCode(w, http.StatusServiceUnavailable, "agent_discovery_port_unusable", "服务端监听端口不可用于终端注册")
 		return
 	}
 	n, err := a.nodes.Enroll(peer.Probe(), p.IP)
@@ -112,7 +112,7 @@ func (a *API) claimAgent(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) ignoreAgent(w http.ResponseWriter, r *http.Request) {
 	if a.discovery == nil {
-		writeError(w, http.StatusServiceUnavailable, "终端发现未启用")
+		writeErrorCode(w, http.StatusServiceUnavailable, "agent_discovery_unavailable", "终端发现未启用")
 		return
 	}
 	if err := a.discovery.Ignore(r.PathValue("id")); err != nil {

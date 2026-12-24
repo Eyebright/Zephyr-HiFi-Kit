@@ -7,7 +7,9 @@ import (
 	"strconv"
 	"time"
 
+	"hifihub/server/internal/airplay"
 	"hifihub/server/internal/catalog"
+	"hifihub/server/internal/node"
 	"hifihub/server/internal/zatserver"
 )
 
@@ -94,6 +96,9 @@ func (a *API) deviceRows(id string) ([]map[string]any, error) {
 	out := make([]map[string]any, 0, len(rows))
 	host := a.nodes.IsLocal(id)
 	for _, d := range rows {
+		if networkOutputHW(d.HW) {
+			continue
+		}
 		reported := d.ReportedName
 		if reported == "" {
 			reported = names[d.HW]
@@ -106,6 +111,17 @@ func (a *API) deviceRows(id string) ([]map[string]any, error) {
 		})
 	}
 	return out, nil
+}
+
+// networkOutputHW reports whether a stored device row is a network output rather
+// than one of the node's own sound cards. AirPlay speakers and registered DLNA
+// renderers live in node_devices so the console's enable switch and the playback
+// router share one row, but a node's 输出设备 list is its local sound cards: the
+// network outputs are listed by GET /api/v1/devices/network, which reads the same
+// rows' enable state. Filtering here is presentation-only — routing and the
+// per-hw activate/rename/dsp/dsd routes read node_devices directly.
+func networkOutputHW(hw string) bool {
+	return hw == node.DLNADeviceHW || airplay.IsSpeakerID(hw)
 }
 
 func (a *API) setNodeDeviceDSDMode(w http.ResponseWriter, r *http.Request) {

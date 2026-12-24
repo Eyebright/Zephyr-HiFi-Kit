@@ -218,6 +218,9 @@ func (s *Service) ApplyMetadataOrganization(ctx context.Context, previewToken st
 	if err := rebuildArtistIndex(ctx, tx); err != nil {
 		return result, err
 	}
+	if err := s.rebuildTrackKeys(ctx, tx); err != nil {
+		return result, err
+	}
 	if err := tx.Commit(); err != nil {
 		return result, err
 	}
@@ -644,6 +647,9 @@ func (s *Service) RegroupAlbums(ctx context.Context) (AlbumRegroupResult, error)
 	}
 	out.FavoriteMigrated, out.FavoriteMerged = migrated, merged
 	if err := rebuildArtistIndex(ctx, tx); err != nil {
+		return out, err
+	}
+	if err := s.rebuildTrackKeys(ctx, tx); err != nil {
 		return out, err
 	}
 	return out, tx.Commit()

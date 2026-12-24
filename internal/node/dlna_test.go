@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"hifihub/server/internal/dlna"
 	"hifihub/server/internal/domain"
 	"hifihub/server/internal/store"
 )
@@ -464,5 +465,107 @@ func TestDLNAEnabledStateSurvivesReopen(t *testing.T) {
 	}
 	if byUDN[off.UDN].Online {
 		t.Fatal("offline renderer came back online without answering a search")
+	}
+}
+
+// The sweep tier for a renderer follows the discovery cadence, not the terminal heartbeat:
+// a renderer that answered the last search must survive the interval between searches, while
+// a terminal row of the same age is still swept on the heartbeat tier.
+func TestDLNAOfflineThresholdFollowsPresenceCadence(t *testing.T) {
+	h := newDLNAHarness(t)
+	s := h.svc
+	reg, err := registeredRenderer(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.Get(reg.NodeID); err != nil {
+		t.Fatal(err)
+	} else if n.OfflineAfter < int(dlnaPresenceOfflineAfter/time.Second) {
+		t.Fatalf("renderer offline_after = %d, want >= %d", n.OfflineAfter, int(dlnaPresenceOfflineAfter/time.Second))
+	}
+
+	// One discovery pass after the last presence, with a heartbeat-derived 45s threshold
+	// the row would already be swept and its play requests rejected.
+	age := time.Now().Unix() - int64(dlna.DefaultInterval/time.Second) - 5
+	if _, err := h.db.Exec(`UPDATE nodes SET last_seen=? WHERE node_id=?`, age, reg.NodeID); err != nil {
+		t.Fatal(err)
+	}
+	agent, _ := registeredNode(t, s, "192.168.1.77")
+	// Pin the terminal row to the same heartbeat tier the harness configures, so both rows
+	// are judged on the heartbeat cadence and only the renderer escapes it.
+	if _, err := h.db.Exec(`UPDATE nodes SET last_seen=?, offline_after=? WHERE node_id=?`,
+		age, int64(45*time.Second/time.Second), agent.NodeID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SweepOffline(); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.Get(reg.NodeID); err != nil || got.Status != domain.NodeOnline {
+		t.Fatalf("renderer swept between presences: %+v (%v)", got, err)
+	}
+	if got, err := s.Get(agent.NodeID); err != nil || got.Status != domain.NodeOffline {
+		t.Fatalf("agent row of the same age not swept: %+v (%v)", got, err)
+	}
+
+	// Silence beyond the grace of three passes still takes the renderer offline.
+	if _, err := h.db.Exec(`UPDATE nodes SET last_seen=? WHERE node_id=?`,
+		time.Now().Unix()-int64(dlnaPresenceOfflineAfter/time.Second)-5, reg.NodeID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SweepOffline(); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.Get(reg.NodeID); err != nil || got.Status != domain.NodeOffline {
+		t.Fatalf("renderer silent for three passes stayed online: %+v (%v)", got, err)
+	}
+}
+
+// Rows written before the presence-tier threshold existed carry the heartbeat tier; the next
+// presence — and the next registration — must raise them so the flapping stops without an
+// operator step or a schema migration.
+func TestDLNAPresenceAndRegisterRaiseLegacyThreshold(t *testing.T) {
+	h := newDLNAHarness(t)
+	s := h.svc
+	reg, err := registeredRenderer(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.db.Exec(`UPDATE nodes SET offline_after=? WHERE node_id=?`,
+		int64(45*time.Second/time.Second), reg.NodeID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DLNAPresence(reg.NodeID, reg.Address, DLNACaps{}); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.Get(reg.NodeID); err != nil {
+		t.Fatal(err)
+	} else if n.OfflineAfter < int(dlnaPresenceOfflineAfter/time.Second) {
+		t.Fatalf("presence left the legacy threshold: %d", n.OfflineAfter)
+	}
+
+	// The registration conflict path raises it too, and never lowers a larger value.
+	if _, err := h.db.Exec(`UPDATE nodes SET offline_after=? WHERE node_id=?`,
+		int64(45*time.Second/time.Second), reg.NodeID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RegisterDLNA(reg); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.Get(reg.NodeID); err != nil {
+		t.Fatal(err)
+	} else if n.OfflineAfter != int(dlnaPresenceOfflineAfter/time.Second) {
+		t.Fatalf("re-registration offline_after = %d, want %d", n.OfflineAfter, int(dlnaPresenceOfflineAfter/time.Second))
+	}
+	if _, err := h.db.Exec(`UPDATE nodes SET offline_after=? WHERE node_id=?`,
+		int64(time.Hour/time.Second), reg.NodeID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RegisterDLNA(reg); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.Get(reg.NodeID); err != nil {
+		t.Fatal(err)
+	} else if n.OfflineAfter != int(time.Hour/time.Second) {
+		t.Fatalf("a larger threshold was lowered: %d", n.OfflineAfter)
 	}
 }

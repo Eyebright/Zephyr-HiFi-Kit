@@ -125,6 +125,9 @@ type PlayStatus struct {
 	PrefDevice       string       `json:"pref_device"`
 	PlayDevices      []PlayDevice `json:"play_devices"`
 	ConfiguredDevice string       `json:"configured_device"`
+	// SleepStopAt is the unix deadline of the server-side sleep timer for the
+	// active device, 0 when no timer is set.
+	SleepStopAt int64 `json:"sleep_stop_at"`
 }
 
 // QueueTrack is one server-side playlist entry with resolved library metadata.
@@ -147,6 +150,22 @@ type QueueState struct {
 	Position  int          `json:"position"`
 	Mode      string       `json:"mode,omitempty"`
 	UpdatedAt int64        `json:"updated_at"`
+}
+
+// HistoryEntry is one finished server-side play event, newest first. It mirrors
+// the library.HistoryEntry contract served by GET /api/v1/history.
+type HistoryEntry struct {
+	ID         int64  `json:"id"`
+	TrackID    string `json:"track_id"`
+	Title      string `json:"title"`
+	Artist     string `json:"artist"`
+	Album      string `json:"album"`
+	DurationMS int    `json:"duration_ms"`
+	Codec      string `json:"codec"`
+	Decodable  bool   `json:"decodable"`
+	Missing    bool   `json:"missing"`
+	// StartedAt is the unix second the track started playing.
+	StartedAt int64 `json:"started_at"`
 }
 
 // LyricsLine is one server-cached lyric line.
@@ -208,14 +227,24 @@ type CommandResult struct {
 
 // Heartbeat is the periodic liveness report.
 type Heartbeat struct {
-	AgentVersion string  `json:"agent_version"`
-	BuildFlavor  string  `json:"build_flavor,omitempty"`
-	Playing      bool    `json:"playing"`
-	ActiveProto  string  `json:"active_proto"`
-	DacHolderPID int     `json:"dac_holder_pid"`
-	CPU          float64 `json:"cpu"`
-	MemMB        float64 `json:"mem_mb"`
-	TempC        float64 `json:"temp_c"`
+	AgentVersion string `json:"agent_version"`
+	BuildFlavor  string `json:"build_flavor,omitempty"`
+	Playing      bool   `json:"playing"`
+	ActiveProto  string `json:"active_proto"`
+	DacHolderPID int    `json:"dac_holder_pid"`
+	// DacHolderProcess is the name of the process holding the DAC, so the
+	// console can answer "who occupies the DAC" without a remote command.
+	DacHolderProcess string  `json:"dac_holder_process"`
+	CPU              float64 `json:"cpu"`
+	MemMB            float64 `json:"mem_mb"`
+	TempC            float64 `json:"temp_c"`
+	// AgentCPU/AgentMemMB are the agent process's own share (from /proc/self),
+	// which whole-machine numbers on a thin terminal do not reveal.
+	AgentCPU   float64 `json:"agent_cpu"`
+	AgentMemMB float64 `json:"agent_mem_mb"`
+	// UpgradeFormat advertises the self-upgrade package format this host can
+	// apply: "deb" when dpkg is present, "tar.gz" on systemd-only distros.
+	UpgradeFormat string `json:"upgrade_format,omitempty"`
 }
 
 // InstalledApp is one reported inventory entry.
@@ -467,6 +496,16 @@ func (c *Client) TrackLyrics(ctx context.Context, trackID string) (Lyrics, error
 	return l, err
 }
 
+// NodeHistory returns the node's most recent finished play events, newest
+// first, from the server-side history (GET /history?node_id=). The panel shows
+// a handful of entries, so limit keeps the payload small server-side.
+func (c *Client) NodeHistory(ctx context.Context, nodeID string, limit int) ([]HistoryEntry, error) {
+	var hs []HistoryEntry
+	q := url.Values{"node_id": {nodeID}, "limit": {fmt.Sprintf("%d", limit)}}
+	err := c.do(ctx, "GET", "/history?"+q.Encode(), nil, &hs)
+	return hs, err
+}
+
 // QueueNext advances the server queue and starts the next track.
 func (c *Client) QueueNext(ctx context.Context, nodeID string) error {
 	return c.do(ctx, "POST", "/nodes/"+nodeID+"/queue/next", nil, nil)
@@ -510,6 +549,13 @@ func (c *Client) QueuePrevDevice(ctx context.Context, nodeID, deviceKey string) 
 func (c *Client) QueueJumpDevice(ctx context.Context, nodeID, deviceKey string, index int) error {
 	path := withDeviceKey("/nodes/"+nodeID+"/queue/jump", deviceKey)
 	return c.do(ctx, "POST", path, map[string]int{"index": index}, nil)
+}
+
+// CancelSleepDevice clears the server-side sleep timer for one output. A local
+// terminal timer overrides the server's, so arming one cancels the other; when
+// the server is unreachable this simply fails and the local timer stays armed.
+func (c *Client) CancelSleepDevice(ctx context.Context, nodeID, deviceKey string) error {
+	return c.do(ctx, "DELETE", withDeviceKey("/nodes/"+nodeID+"/sleep", deviceKey), nil, nil)
 }
 
 func withDeviceKey(path, deviceKey string) string {

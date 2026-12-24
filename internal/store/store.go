@@ -17,6 +17,16 @@ import (
 // Store wraps the database handle.
 type Store struct {
 	DB *sql.DB
+	// RDB is a second handle to the same database opened read-only, with a small
+	// connection pool. The WAL journal lets readers run beside the single writer,
+	// so hot read paths (library browse, the play path's track/mount lookups, the
+	// queue) answer from this pool instead of queueing behind whichever statement
+	// holds DB. It is only ever used for queries: a statement that writes fails
+	// with SQLITE_READONLY by design, which is what keeps the single-writer
+	// discipline of DB intact. If the read-only handle cannot be opened (a file
+	// layout that rejects it, a driver quirk), RDB falls back to DB itself and the
+	// server keeps the old serialized behavior rather than failing to boot.
+	RDB *sql.DB
 	// Dir is the directory holding the database file. Side-car state that must
 	// travel with the database (the content-addressed artwork store) defaults to
 	// a subdirectory of it, so a whole-directory backup stays whole.
@@ -46,11 +56,34 @@ func Open(path string) (*Store, error) {
 	if err := s.migrate(); err != nil {
 		return nil, fmt.Errorf("migrate: %w", err)
 	}
+	// The read-only handle opens after migrate: on a fresh database the file and
+	// its WAL sidecars must exist before a mode=ro reader can attach. A few hot
+	// readers run beside the writer; beyond that a growing pool buys latency, not
+	// throughput, on one spinning disk.
+	rdsn := "file:" + path + "?mode=ro&_pragma=busy_timeout(5000)"
+	rdb, err := sql.Open("sqlite", rdsn)
+	if err == nil {
+		rdb.SetMaxOpenConns(4)
+		err = rdb.Ping()
+	}
+	if err != nil {
+		if rdb != nil {
+			_ = rdb.Close()
+		}
+		s.RDB = db
+	} else {
+		s.RDB = rdb
+	}
 	return s, nil
 }
 
 // Close closes the database.
-func (s *Store) Close() error { return s.DB.Close() }
+func (s *Store) Close() error {
+	if s.RDB != nil && s.RDB != s.DB {
+		defer s.RDB.Close()
+	}
+	return s.DB.Close()
+}
 
 func (s *Store) migrate() error {
 	if _, err := s.DB.Exec(schema); err != nil {
@@ -67,6 +100,7 @@ func (s *Store) additiveMigrate() error {
 	cols := []col{
 		// nodes: management + licensing + OS-update + console fields (FR-3/4/6).
 		{"nodes", "build_flavor", "TEXT NOT NULL DEFAULT ''"},
+		{"nodes", "upgrade_format", "TEXT NOT NULL DEFAULT ''"},
 		{"nodes", "note", "TEXT NOT NULL DEFAULT ''"},
 		{"nodes", "ip", "TEXT NOT NULL DEFAULT ''"},
 		{"nodes", "authorized", "INTEGER NOT NULL DEFAULT 0"},
@@ -82,6 +116,12 @@ func (s *Store) additiveMigrate() error {
 		{"nodes", "cpu", "REAL NOT NULL DEFAULT 0"},
 		{"nodes", "mem_mb", "REAL NOT NULL DEFAULT 0"},
 		{"nodes", "temp_c", "REAL NOT NULL DEFAULT 0"},
+		// nodes: the agent process's own CPU/RSS share (agent_cpu, agent_mem_mb)
+		// and the name of the process holding the DAC (dac_holder_process), all
+		// refreshed by every heartbeat alongside the whole-machine numbers.
+		{"nodes", "agent_cpu", "REAL NOT NULL DEFAULT 0"},
+		{"nodes", "agent_mem_mb", "REAL NOT NULL DEFAULT 0"},
+		{"nodes", "dac_holder_process", "TEXT NOT NULL DEFAULT ''"},
 		// nodes: 'agent' is a terminal that registered over its own connection;
 		// 'local' is the server's own machine, written by the server at startup.
 		// The distinction replaces the scattered nodeID == "local" comparisons: the
@@ -90,6 +130,9 @@ func (s *Store) additiveMigrate() error {
 		{"nodes", "kind", "TEXT NOT NULL DEFAULT 'agent'"},
 		// nodes: the ZAT transport a terminal last reached the source with (3b).
 		{"nodes", "zat_tls_mode", "TEXT NOT NULL DEFAULT ''"},
+		// update_nodes: the machine-readable agent-upgrade stage the last command
+		// reached (download|verify|install|dpkg|restart), surfaced on fleet rows (T23①).
+		{"update_nodes", "stage", "TEXT NOT NULL DEFAULT ''"},
 		// alerts: lifecycle status + ack/resolve timestamps (FR-7.1).
 		{"alerts", "kind", "TEXT NOT NULL DEFAULT ''"},
 		{"alerts", "status", "TEXT NOT NULL DEFAULT 'open'"},
@@ -119,6 +162,19 @@ func (s *Store) additiveMigrate() error {
 		{"tracks", "compilation", "INTEGER NOT NULL DEFAULT 0"},
 		{"tracks", "album_group_artist", "TEXT NOT NULL DEFAULT ''"},
 		{"tracks", "album_group_kind", "TEXT NOT NULL DEFAULT ''"},
+		// tracks: play_count is the maintained aggregate of play_history rows
+		// for this track (hidden rows included, matching every other taste
+		// aggregation), so browse no longer GROUP BYs the whole history table
+		// per request. migrateTrackPlayCounts backfills and keeps it in sync.
+		{"tracks", "play_count", "INTEGER NOT NULL DEFAULT 0"},
+		// tracks: dup_of marks a timestamped duplicate of another row — same source,
+		// same directory, same byte size, same title, and a file name that differs
+		// only by the `_YYYYMMDDHHMMSS` stamp a downloader appends on a collision.
+		// The marked row is the same recording stored twice, so every library count
+		// hides it; browse shows it again on request (include_copies). The pass that
+		// fills it lives in internal/library/copies.go and files on disk are never
+		// touched, so an upgrade is reversible by clearing the column.
+		{"tracks", "dup_of", "TEXT NOT NULL DEFAULT ''"},
 		{"mounts", "kind", "TEXT NOT NULL DEFAULT 'smb'"},
 		{"mounts", "text_encoding", "TEXT NOT NULL DEFAULT 'auto'"},
 		{"mounts", "last_scan", "INTEGER NOT NULL DEFAULT 0"},
@@ -131,6 +187,15 @@ func (s *Store) additiveMigrate() error {
 		// defaults so an upgraded database behaves as it did before the migration.
 		{"mounts", "auto_scan", "INTEGER NOT NULL DEFAULT -1"},
 		{"mounts", "scan_interval_min", "INTEGER NOT NULL DEFAULT 0"},
+		// mounts: per-source directory exclusions. Newline-separated directories
+		// written relative to the source root; an entry without a slash is a folder
+		// name skipped at any depth. The scan walk refuses to enter them and drops the
+		// index rows it had for their files, the same statement a vanished file is
+		// dropped with, so files on disk and the favourites and history that point at
+		// them are untouched and emptying the list brings the same track ids back.
+		// Parsing lives in internal/library/ignore.go. Empty means "skip nothing",
+		// which is every source written before this column existed.
+		{"mounts", "ignore_dirs", "TEXT NOT NULL DEFAULT ''"},
 		// mounts: remote WebDAV sources. Only kind='webdav' rows read these, so
 		// existing local and SMB rows keep the empty defaults and their lifecycle
 		// is untouched. base_url is the normalised server root without userinfo,
@@ -162,6 +227,9 @@ func (s *Store) additiveMigrate() error {
 		{"apps", "notes", "TEXT NOT NULL DEFAULT ''"},
 		{"sessions", "device_key", "TEXT NOT NULL DEFAULT ''"},
 		{"play_history", "device_key", "TEXT NOT NULL DEFAULT ''"},
+		// hidden keeps taste stats alive while the listener tidies the lists:
+		// hidden rows stay in every aggregation and only drop out of display.
+		{"play_history", "hidden", "INTEGER NOT NULL DEFAULT 0"},
 		{"node_devices", "reported_name", "TEXT NOT NULL DEFAULT ''"},
 		{"node_devices", "volume", "INTEGER NOT NULL DEFAULT 100"},
 		{"node_devices", "dsd_mode", "TEXT NOT NULL DEFAULT 'pcm'"},
@@ -185,6 +253,9 @@ func (s *Store) additiveMigrate() error {
 		// node_queue: per-terminal playback mode + frozen shuffle order.
 		{"node_queue", "mode", "TEXT NOT NULL DEFAULT 'sequence'"},
 		{"node_queue", "shuffle_order", "TEXT NOT NULL DEFAULT '[]'"},
+		// playback_queue: linear order preserved while shuffle is active, so
+		// leaving shuffle can restore the original queue order.
+		{"playback_queue", "sequence_order", "TEXT NOT NULL DEFAULT '[]'"},
 		// track_lyrics: the online lyrics lookup leaves a receipt. provider_id is the
 		// entry the text came from, fetched_at is when the last request was answered or
 		// failed — the difference between "this song has no lyrics" and "we could not ask
@@ -201,6 +272,15 @@ func (s *Store) additiveMigrate() error {
 		{"mounts", "last_seen_at", "INTEGER NOT NULL DEFAULT 0"},
 		{"mounts", "label", "TEXT NOT NULL DEFAULT ''"},
 		{"mounts", "removable", "INTEGER NOT NULL DEFAULT 0"},
+		// airplay_speakers: compat is the operator's RAOP compatibility-mode switch.
+		// A row written before the column existed defaults to off, which is exactly the
+		// command-line shape that release built, so the upgrade itself changes nothing.
+		{"airplay_speakers", "compat", "INTEGER NOT NULL DEFAULT 0"},
+		// browse_cache: stats_gen records the play-statistics generation a snapshot was
+		// computed under. Content (libraryGen) must still match exactly for the row to
+		// be trusted at all; a stats-only difference serves the page and triggers one
+		// background refresh, so a recorded play no longer retires the folder snapshot.
+		{"browse_cache", "stats_gen", "INTEGER NOT NULL DEFAULT 0"},
 	}
 	for _, c := range cols {
 		if err := s.addColumnIfMissing(c.table, c.name, c.decl); err != nil {
@@ -221,6 +301,9 @@ func (s *Store) additiveMigrate() error {
 		if _, err := s.DB.Exec(idx); err != nil {
 			return fmt.Errorf("create cover index: %w", err)
 		}
+	}
+	if err := s.migrateTrackPlayCounts(); err != nil {
+		return err
 	}
 	if err := s.backfillListeningSnapshots(); err != nil {
 		return err
@@ -361,6 +444,60 @@ func (s *Store) migratePlaybackDeviceState() error {
 		return err
 	}
 	return tx.Commit()
+}
+
+// migrateTrackPlayCounts materialises play_history into tracks.play_count.
+//
+// Browse answered "played n times" and the plays sort by grouping the whole
+// history table inside every page request — work that sits on exactly the hot
+// path it slows down, while the rows only change when something is played. One
+// backfill covers the existing rows; the triggers keep every later insert,
+// delete and track_id rewrite in step. A track row created after its own
+// history (rescan of a removed mount, library restore) re-counts at insert
+// time, so the column cannot drift past a schema the DB itself wrote.
+// Triggers rather than call-site bookkeeping because the restore path and the
+// test fixtures write these tables outside the service helpers.
+func (s *Store) migrateTrackPlayCounts() error {
+	// The triggers and the per-track recount ride play_history(track_id); the
+	// old schema only ever indexed started_at and cover_hash.
+	if _, err := s.DB.Exec(`CREATE INDEX IF NOT EXISTS idx_history_track ON play_history(track_id)`); err != nil {
+		return fmt.Errorf("create history track index: %w", err)
+	}
+	const marker = "track_play_count_v1"
+	var done bool
+	if err := s.DB.QueryRow(`SELECT EXISTS(SELECT 1 FROM server_state WHERE key=?)`, marker).Scan(&done); err != nil {
+		return fmt.Errorf("check track play count backfill: %w", err)
+	}
+	if !done {
+		if _, err := s.DB.Exec(`UPDATE tracks SET play_count=(SELECT COUNT(*) FROM play_history ph WHERE ph.track_id=tracks.id)`); err != nil {
+			return fmt.Errorf("backfill track play counts: %w", err)
+		}
+		if _, err := s.DB.Exec(`INSERT INTO server_state(key,value) VALUES(?, '1')`, marker); err != nil {
+			return fmt.Errorf("mark track play count backfill: %w", err)
+		}
+	}
+	for _, trg := range []string{
+		`CREATE TRIGGER IF NOT EXISTS play_history_track_count_ins AFTER INSERT ON play_history BEGIN
+			UPDATE tracks SET play_count=play_count+1 WHERE id=NEW.track_id;
+		END`,
+		`CREATE TRIGGER IF NOT EXISTS play_history_track_count_del AFTER DELETE ON play_history BEGIN
+			UPDATE tracks SET play_count=CASE WHEN play_count>0 THEN play_count-1 ELSE 0 END WHERE id=OLD.track_id;
+		END`,
+		`CREATE TRIGGER IF NOT EXISTS play_history_track_count_upd AFTER UPDATE OF track_id ON play_history WHEN OLD.track_id<>NEW.track_id BEGIN
+			UPDATE tracks SET play_count=CASE WHEN play_count>0 THEN play_count-1 ELSE 0 END WHERE id=OLD.track_id;
+			UPDATE tracks SET play_count=play_count+1 WHERE id=NEW.track_id;
+		END`,
+		// Recount, not zero: history that predates the row (hidden-source
+		// rescans, restore ordering) belongs to the track the moment it exists.
+		`CREATE TRIGGER IF NOT EXISTS tracks_play_count_refill AFTER INSERT ON tracks BEGIN
+			UPDATE tracks SET play_count=(SELECT COUNT(*) FROM play_history WHERE track_id=NEW.id) WHERE id=NEW.id;
+		END`,
+	} {
+		if _, err := s.DB.Exec(trg); err != nil {
+			return fmt.Errorf("create play count trigger: %w", err)
+		}
+	}
+	return nil
 }
 
 // Freeze legacy metadata once, so future catalog changes cannot rewrite history.
@@ -639,12 +776,32 @@ CREATE TABLE IF NOT EXISTS nodes (
   bom_version      INTEGER,
   agent_version    TEXT,
   build_flavor     TEXT NOT NULL DEFAULT '',
+  upgrade_format   TEXT NOT NULL DEFAULT '',
   playing          INTEGER NOT NULL DEFAULT 0,
   active_proto     TEXT,
   dac_holder_pid   INTEGER,
   cert_fingerprint TEXT,
   registered_at    INTEGER NOT NULL
 );
+
+-- node_metrics_history is a bounded ring of per-node runtime samples. The heartbeat
+-- writes one row every metricsSampleInterval (5 min) from the whole-machine numbers
+-- already stored on the nodes row, so the console can draw a 7-day trend without a
+-- separate collector. Pruned two ways on every insert: rows older than the 7-day
+-- horizon, and, as a hard ceiling against any heartbeat storm, the oldest rows past
+-- metricsHistoryCap per node. (node_id, ts) is the key so a sample is unique per
+-- instant and the newest-N trim can walk the clustered index.
+CREATE TABLE IF NOT EXISTS node_metrics_history (
+  node_id      TEXT NOT NULL,
+  ts           INTEGER NOT NULL,
+  cpu          REAL NOT NULL DEFAULT 0,
+  mem_mb       REAL NOT NULL DEFAULT 0,
+  temp_c       REAL NOT NULL DEFAULT 0,
+  agent_cpu    REAL NOT NULL DEFAULT 0,
+  agent_mem_mb REAL NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_node_metrics_key ON node_metrics_history(node_id, ts);
+CREATE INDEX IF NOT EXISTS idx_node_metrics_ts ON node_metrics_history(ts);
 
 CREATE TABLE IF NOT EXISTS installed_apps (
   node_id     TEXT NOT NULL,
@@ -814,7 +971,8 @@ CREATE TABLE IF NOT EXISTS update_nodes (
   attempts     INTEGER NOT NULL DEFAULT 0,
   last_attempt INTEGER NOT NULL DEFAULT 0,
   command_id   TEXT NOT NULL DEFAULT '',
-  detail       TEXT NOT NULL DEFAULT ''
+  detail       TEXT NOT NULL DEFAULT '',
+  stage        TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS mounts (
@@ -898,6 +1056,48 @@ CREATE TABLE IF NOT EXISTS artist_index_meta (
   mode      TEXT PRIMARY KEY,
   built_at  INTEGER NOT NULL DEFAULT 0,
   tracks    INTEGER NOT NULL DEFAULT 0
+);
+
+-- Per-track materializations of the browse SQL functions (pinyin sort keys,
+-- initials, genre/composer JSON expansion, album directory). Rebuilt by
+-- library.RebuildTrackKeys after every scan, text repair and metadata apply;
+-- browse queries COALESCE these with the UDF so a row that predates the last
+-- rebuild still reads correctly, it just pays the callback for that row.
+CREATE TABLE IF NOT EXISTS track_keys (
+  id            TEXT PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
+  sort_title    TEXT,
+  initial_title TEXT,
+  sort_album    TEXT,
+  initial_album TEXT,
+  sort_artist   TEXT,
+  initial_artist TEXT,
+  sort_group    TEXT,
+  initial_group TEXT,
+  rel_dir       TEXT,
+  genre_json    TEXT,
+  composer_json TEXT
+);
+
+-- Unfiltered library counters for the home page, written by the same rebuild
+-- pass as track_keys so a scan commit updates both together.
+CREATE TABLE IF NOT EXISTS library_stats (
+  key      TEXT PRIMARY KEY,
+  value    INTEGER NOT NULL DEFAULT 0,
+  built_at INTEGER NOT NULL DEFAULT 0
+);
+
+-- Persistent snapshots of the unfiltered folder-browse pages. Every row carries
+-- the library generation it was computed under; BumpLibraryGeneration moves that
+-- counter on every write which changes browse content (scans, metadata applies,
+-- favorites, cover backfill), and the counter itself is durable in server_state,
+-- so a page here is only ever served while it still matches the current
+-- generation — after a restart included. Rows from older generations can never
+-- match again and are pruned on each write.
+CREATE TABLE IF NOT EXISTS browse_cache (
+  key        TEXT PRIMARY KEY,
+  gen        INTEGER NOT NULL,
+  body       TEXT NOT NULL,
+  created_at INTEGER NOT NULL
 );
 
 -- Identity survives catalog cleanup and temporarily missing files, but not source deletion.
@@ -992,7 +1192,8 @@ CREATE TABLE IF NOT EXISTS playback_queue (
   position      INTEGER NOT NULL DEFAULT 0,
   updated_at    INTEGER NOT NULL DEFAULT 0,
   mode          TEXT NOT NULL DEFAULT 'sequence',
-  shuffle_order TEXT NOT NULL DEFAULT '[]'
+  shuffle_order TEXT NOT NULL DEFAULT '[]',
+  sequence_order TEXT NOT NULL DEFAULT '[]'
 );
 
 CREATE TABLE IF NOT EXISTS playback_sleep_timer (
@@ -1083,7 +1284,14 @@ CREATE TABLE IF NOT EXISTS airplay_speakers (
   cred_cipher TEXT NOT NULL DEFAULT 'plain',
   cred_kind   TEXT NOT NULL DEFAULT '',
   credential  TEXT NOT NULL DEFAULT '',
-  password    TEXT NOT NULL DEFAULT ''
+  password    TEXT NOT NULL DEFAULT '',
+  -- compat is the operator's RAOP compatibility-mode switch, and the only column here
+  -- that is not a sighting: discovery writes everything above it and never this one, so
+  -- a browse pass cannot flip an operator's choice back. It rewrites two sidecar flags
+  -- on the legacy route (--encrypt, and --am as an AirPort-class sender), which is what
+  -- makes libraop send the Apple-Challenge header some third-party receivers gate their
+  -- ANNOUNCE acceptance on.
+  compat      INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS play_history (
@@ -1093,6 +1301,18 @@ CREATE TABLE IF NOT EXISTS play_history (
   started_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_history_at ON play_history(started_at);
+
+-- recent_pins is the shortlist tail of the history drill (P1-3): kind-keyed so
+-- track pins land today (kind='track', key=track id) and album/artist pins can
+-- join later without a new table. Pinned rows survive the soft history clear
+-- (play_history keeps its rows anyway) and are re-frozen into the list order
+-- every time GET /history runs.
+CREATE TABLE IF NOT EXISTS recent_pins (
+  kind      TEXT NOT NULL,
+  key       TEXT NOT NULL,
+  pinned_at INTEGER NOT NULL,
+  PRIMARY KEY (kind, key)
+);
 
 CREATE TABLE IF NOT EXISTS listen_daily (
   history_id     TEXT NOT NULL REFERENCES play_history(id) ON DELETE CASCADE,

@@ -21,7 +21,7 @@ func (a *API) pushServerEndpoint(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if n.IP == "" {
-		writeErrorCode(w, http.StatusBadRequest, "bad_request", "终端尚未上报 IP 地址")
+		writeErrorCode(w, http.StatusBadRequest, "node_address_unavailable", "终端尚未上报 IP 地址")
 		return
 	}
 	res, err := serverpush.Push(r.Context(), n.NodeID, n.IP, n.Secret, httpPort(a.cfg.ListenAddr), zatPort(a.cfg.ZATAddr), a.zatTransport())

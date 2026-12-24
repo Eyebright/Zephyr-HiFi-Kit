@@ -38,6 +38,10 @@
     <string name="update_install_failed">无法打开系统安装器</string>
     <string name="channel_name">ZAT 播放</string>
     <string name="notif_text">Zephyr HiFi Kit 终端运行中 · ZAT 音频</string>
+    <string name="notif_prev">上一首</string>
+    <string name="notif_play">播放</string>
+    <string name="notif_pause">暂停</string>
+    <string name="notif_next">下一首</string>
     <string name="discovering">正在扫描局域网内的服务端…</string>
     <string name="err_discover">未发现服务端，请确认与服务端在同一局域网，或手动填写服务端地址</string>
     <string name="err_code">请输入 6–8 位数字匹配码</string>
@@ -185,4 +189,9 @@
     <string name="usb_log_async_pass">异步端点短时验证完成；反馈节奏尚未验证</string>
     <string name="usb_log_pass">短时独占传输验证完成</string>
     <string name="usb_log_stop_requested">已请求停止测试</string>
+    <string name="playback_pause_failed">播放/暂停失败</string>
+    <string name="playback_next_failed">下一首失败</string>
+    <string name="playback_prev_failed">上一首失败</string>
+    <string name="playback_error_format">%1$s：%2$s</string>
+    <string name="playback_unknown_error">未知错误</string>
 </resources>

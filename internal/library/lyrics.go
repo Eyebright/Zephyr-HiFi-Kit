@@ -262,6 +262,10 @@ func (s *Service) lyricsEnabled() bool {
 	return s.lyrics.Online
 }
 
+// LyricsOnlineEnabled reports whether the provider may be asked at all. The maintenance page shows it
+// beside the cache so a queue of pending lookups reads as "online fetch is off" rather than a stall.
+func (s *Service) LyricsOnlineEnabled() bool { return s.lyricsEnabled() }
+
 // SetLyricsOptions configures the online level. Calling it replaces any provider built
 // from the previous settings, so an operator changing the base URL or the User-Agent
 // does not need a restart of the library service.

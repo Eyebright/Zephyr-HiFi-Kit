@@ -175,6 +175,21 @@ type Config struct {
 	UpdateRingPercent  int
 	UpdateStageDir     string
 
+	// Signed channel feed. UpdateChannel picks stable|beta|canary from the official
+	// manifest tree; UpdateManifestURL overrides the whole document address, which is
+	// how an isolated LAN points at an internal mirror. With neither set the instance
+	// follows the official signed manifest and keeps the legacy GitHub Releases feed
+	// as its automatic fallback, so an untouched installation needs no configuration.
+	// UpdateFeedURL still names the legacy feed and is honoured on its own when the
+	// operator prefers it (or when it points at a *.json manifest mirror).
+	UpdateChannel     string
+	UpdateManifestURL string
+	// ReleaseKeysFile lists additional trusted publication keys so a mirror operator
+	// can rotate without a rebuilt server. ArtifactHosts adds public download hosts
+	// (a regional mirror) to the updater's allowlist.
+	ReleaseKeysFile string
+	ArtifactHosts   string
+
 	// EndpointPushEnabled drives the server-address push to offline terminals.
 	// A second, non-production instance sharing a database copy must set it to
 	// false: the push is persisted by the agent and survives that instance exit.
@@ -190,6 +205,13 @@ type Config struct {
 	// Bonjour owns it, or when no multicast-capable interface is up; that is
 	// logged as a warning and the signed /24 probe keeps working.
 	MDNSEnabled bool
+	// MDNSHostname is the name the advertisement publishes itself under: the SRV
+	// target and the owner of every A record, so it reaches the LAN as
+	// "<hostname>.local". It defaults to the machine hostname, which is also the
+	// name the console certificate lists in its SAN set — the two have to agree or
+	// a phone that resolved the name still gets a TLS warning. Empty means no
+	// multicast host name is available at all.
+	MDNSHostname string
 
 	// DLNAEnabled turns on UPnP renderer discovery and the registry that turns an
 	// approved renderer into a selectable output. The searches are outgoing only —
@@ -270,7 +292,10 @@ func Load() Config {
 	c.WebDAVDir = env("HIFIHUB_WEBDAV_DIR", c.DataDir+"/webdav")
 	c.WebDAVConcurrency = envInt("HIFIHUB_WEBDAV_CONCURRENCY", 4)
 	c.LibraryAutoScan = envBool("HIFIHUB_AUTO_SCAN", true)
-	c.LibraryScanInterval = envDuration("HIFIHUB_AUTO_SCAN_INTERVAL", 30*time.Minute)
+	// Unset, blank or unparseable falls back to the same two hours the scheduler
+	// uses; an explicit 0 also reaches the scheduler as 0, which library.AutoScanOptions
+	// normalises to that same default rather than to a busy loop.
+	c.LibraryScanInterval = envDuration("HIFIHUB_AUTO_SCAN_INTERVAL", 120*time.Minute)
 	if v := os.Getenv("HIFIHUB_ALLOWED_ROOTS"); v != "" {
 		for _, r := range strings.Split(v, ",") {
 			if r = strings.TrimSpace(r); r != "" {
@@ -311,6 +336,10 @@ func Load() Config {
 	c.ControlSocket = env("HIFIHUB_CONTROL_SOCKET", c.DataDir+"/admin.sock")
 	c.OfflineAfter = 3 * c.HeartbeatInterval
 	c.UpdateFeedURL = env("HIFIHUB_UPDATE_FEED", "")
+	c.UpdateChannel = env("HIFIHUB_UPDATE_CHANNEL", "stable")
+	c.UpdateManifestURL = env("HIFIHUB_UPDATE_MANIFEST", "")
+	c.ReleaseKeysFile = env("HIFIHUB_RELEASE_KEYS", "")
+	c.ArtifactHosts = env("HIFIHUB_ARTIFACT_HOSTS", "")
 	c.UpdateSelfEnabled = envBool("HIFIHUB_UPDATE_SELF", true)
 	c.UpdateAutoApply = envBool("HIFIHUB_UPDATE_AUTO", true)
 	c.UpdateFleetEnabled = envBool("HIFIHUB_UPDATE_FLEET", true)
@@ -321,6 +350,7 @@ func Load() Config {
 	c.UpdateStageDir = env("HIFIHUB_UPDATE_STAGE_DIR", c.DataDir+"/update")
 	c.DiscoveryEnabled = envBool("HIFIHUB_DISCOVERY", true)
 	c.MDNSEnabled = envBool("HIFIHUB_MDNS", true)
+	c.MDNSHostname = cleanHostName(env("HIFIHUB_MDNS_HOSTNAME", systemHostName()))
 	c.DLNAEnabled = envBool("HIFIHUB_DLNA", true)
 	c.DLNAInterval = envDuration("HIFIHUB_DLNA_INTERVAL", time.Minute)
 	c.DLNAStreamAddr = env("HIFIHUB_DLNA_STREAM_ADDR", "0.0.0.0:7900")
@@ -361,6 +391,28 @@ func loadDiscoveryID(dir string) string {
 	_ = os.MkdirAll(dir, 0o755)
 	_ = os.WriteFile(path, []byte(id+"\n"), 0o600)
 	return id
+}
+
+// systemHostName is the name the host answers to on its own, or "" when it has none.
+// Both sources of that name — os.Hostname and the resolver's FQDN — have been seen
+// returning a port, a trailing dot or upper case, none of which belongs in a DNS
+// label or a certificate SAN.
+func systemHostName() string {
+	name, err := os.Hostname()
+	if err != nil {
+		return ""
+	}
+	return cleanHostName(name)
+}
+
+// cleanHostName reduces a name to what a DNS label and a SAN entry can both carry.
+// The label characters a multicast responder actually keeps are its own concern
+// (mdns.SanitizeInstance), so this only removes the decoration the host adds.
+func cleanHostName(name string) string {
+	if h, _, err := net.SplitHostPort(name); err == nil {
+		name = h
+	}
+	return strings.Trim(strings.ToLower(strings.TrimSpace(name)), ".")
 }
 
 // zatTLSPolicy normalises HIFIHUB_ZAT_TLS. A typo must not silently disable the

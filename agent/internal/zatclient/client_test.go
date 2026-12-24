@@ -21,24 +21,45 @@ import (
 // --- fake player ---
 
 type testPlayer struct {
-	mu       sync.Mutex
-	format   zat.Format
-	rate     int
-	channels int
-	device   string
-	pcm      []byte
-	writes   int
-	drained  bool
-	dropped  bool
-	closed   bool
-	drains   int
-	drops    int
-	closes   int
-	opens    int
-	openErr  error
-	writeErr error
-	bitPerf  bool
-	actual   int
+	mu         sync.Mutex
+	format     zat.Format
+	rate       int
+	channels   int
+	device     string
+	pcm        []byte
+	writes     int
+	drained    bool
+	dropped    bool
+	closed     bool
+	drains     int
+	drops      int
+	closes     int
+	opens      int
+	openErr    error
+	writeErr   error
+	writeFails int
+	bitPerf    bool
+	perfDetail string
+	bufFrames  int
+	actual     int
+	underruns  uint64
+	// invalid models a backend left inactive by Drain (ALSA SETUP, AAudio
+	// stopped, USB pump ended): writes fail until Reactivate or Open succeeds.
+	invalid       bool
+	reactivateErr error
+	reactivations int
+}
+
+func (p *testPlayer) setUnderruns(n uint64) {
+	p.mu.Lock()
+	p.underruns = n
+	p.mu.Unlock()
+}
+
+func (p *testPlayer) Underruns() uint64 {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.underruns
 }
 
 func (p *testPlayer) Open(f zat.Format, rate, ch int, dev string) error {
@@ -48,6 +69,8 @@ func (p *testPlayer) Open(f zat.Format, rate, ch int, dev string) error {
 		return p.openErr
 	}
 	p.format, p.rate, p.channels, p.device = f, rate, ch, dev
+	p.invalid = false
+	p.closed = false
 	p.opens++
 	return nil
 }
@@ -59,11 +82,22 @@ func (p *testPlayer) OpenBitPerfect(f zat.Format, rate, ch int, dev string) erro
 	}
 	p.format, p.rate, p.channels, p.device = f, rate, ch, dev
 	p.bitPerf = true
+	p.invalid = false
+	p.closed = false
 	p.opens++
 	return nil
 }
 
-func (p *testPlayer) BitPerfect() (bool, string) { return p.bitPerf, "test" }
+// T3① disclosure fields on the shared fake: perfDetail overrides the BitPerfect
+// detail text, bufFrames feeds the BufferFrames probe (0 keeps the 4096 fallback).
+func (p *testPlayer) BitPerfect() (bool, string) {
+	if p.perfDetail != "" {
+		return p.bitPerf, p.perfDetail
+	}
+	return p.bitPerf, "test"
+}
+
+func (p *testPlayer) BufferFrames() int { return p.bufFrames }
 
 func (p *testPlayer) OpenedParams() zat.OpenedParams {
 	p.mu.Lock()
@@ -87,6 +121,16 @@ func (p *actualRateOnlyPlayer) ActualSampleRate() int { return p.actual }
 func (p *testPlayer) Write(pcm []byte) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.invalid {
+		return errors.New("player: snd_pcm_writei: File descriptor in bad state")
+	}
+	if p.writeFails > 0 {
+		p.writeFails--
+		if p.writeErr != nil {
+			return p.writeErr
+		}
+		return errors.New("test transient write failure")
+	}
 	if p.writeErr != nil {
 		return p.writeErr
 	}
@@ -97,8 +141,19 @@ func (p *testPlayer) Write(pcm []byte) error {
 func (p *testPlayer) Drain() error {
 	p.mu.Lock()
 	p.drained = true
+	p.invalid = true
 	p.drains++
 	p.mu.Unlock()
+	return nil
+}
+func (p *testPlayer) Reactivate() error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.reactivateErr != nil {
+		return p.reactivateErr
+	}
+	p.invalid = false
+	p.reactivations++
 	return nil
 }
 func (p *testPlayer) Drop() error {
@@ -124,6 +179,12 @@ func (p *testPlayer) counts() (opens, drains, drops, closes int) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.opens, p.drains, p.drops, p.closes
+}
+
+func (p *testPlayer) reactivationCount() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.reactivations
 }
 
 func rampPCM(frames, channels, bps int) []byte {
@@ -404,13 +465,13 @@ func TestSnapshotSeparatesSourceAndOutputRates(t *testing.T) {
 
 func TestApplyVolume(t *testing.T) {
 	pcm := rampPCM(4, 2, 2)
-	if got := applyVolume(pcm, zat.S16LE, 100); !bytes.Equal(got, pcm) {
+	if got := applyVolume(pcm, zat.S16LE, 100, false); !bytes.Equal(got, pcm) {
 		t.Fatal("unity volume must return input unchanged")
 	}
-	if got := applyVolume(pcm, zat.S16LE, 0); !bytes.Equal(got, make([]byte, len(pcm))) {
+	if got := applyVolume(pcm, zat.S16LE, 0, true); !bytes.Equal(got, make([]byte, len(pcm))) {
 		t.Fatal("zero volume must be silence")
 	}
-	half := applyVolume(pcm, zat.S16LE, 50)
+	half := applyVolume(pcm, zat.S16LE, 50, false)
 	for i := 0; i+2 <= len(pcm); i += 2 {
 		src := int16(binary.LittleEndian.Uint16(pcm[i:]))
 		got := int16(binary.LittleEndian.Uint16(half[i:]))
@@ -418,12 +479,33 @@ func TestApplyVolume(t *testing.T) {
 			t.Fatalf("S16 sample %d: got %d want %d", i/2, got, int(src)/2)
 		}
 	}
-	// S24 and S32 scale without overflow.
+	// T3②: dithered 16-bit output stays within ±1 LSB of the exact scale and
+	// genuinely decorrelates the truncation over a long ramp.
+	long := rampPCM(2000, 2, 2)
+	exact := applyVolume(long, zat.S16LE, 50, false)
+	dithered := applyVolume(long, zat.S16LE, 50, true)
+	differs := false
+	for i := 0; i+2 <= len(long); i += 2 {
+		gap := int(int16(binary.LittleEndian.Uint16(dithered[i:]))) - int(int16(binary.LittleEndian.Uint16(exact[i:])))
+		if gap < -1 || gap > 1 {
+			t.Fatalf("dithered sample %d deviates by %d", i/2, gap)
+		}
+		if gap != 0 {
+			differs = true
+		}
+	}
+	if !differs {
+		t.Fatal("dither must decorrelate quantisation on long ramps")
+	}
+	// S24 and S32 scale without overflow; dither only concerns 16-bit output.
 	for _, f := range []zat.Format{zat.S24LE, zat.S32LE} {
 		p := rampPCM(4, 2, f.BytesPerSample())
-		out := applyVolume(p, f, 50)
+		out := applyVolume(p, f, 50, false)
 		if len(out) != len(p) {
 			t.Fatalf("%s length mismatch", f)
+		}
+		if alt := applyVolume(p, f, 50, true); !bytes.Equal(alt, out) {
+			t.Fatalf("%s must ignore the dither flag", f)
 		}
 	}
 }
@@ -686,6 +768,9 @@ func TestHandshakePlaybackRoundTrip(t *testing.T) {
 	if !ack.OK || ack.Opened.Rate != 44100 || ack.Opened.Format != zat.S16LE {
 		t.Fatalf("bad setup ack: %+v", ack)
 	}
+	if ack.BufferFrames != 4096 {
+		t.Fatalf("BufferFrames = %d, want the no-probe fallback 4096", ack.BufferFrames)
+	}
 
 	src.send(zat.TypePlay, zat.Play{SessionID: "s-1"})
 	src.send(zat.TypeTrackMeta, zat.TrackMeta{TrackID: "trk-1", Title: "One More Time", Artist: "Daft Punk", DurationMS: 5000, Codec: "wav", Rate: 44100, Channels: 2})
@@ -799,6 +884,42 @@ func TestSetupOpenFailure(t *testing.T) {
 	}
 }
 
+func TestSetupAckCarriesFallbackDisclosure(t *testing.T) {
+	fp := &testPlayer{
+		perfDetail: zat.SetupFallbackDetail("plug:hw:0,0", "hw:0,0 busy"),
+		bufFrames:  2048,
+	}
+	src := newFakeSource(t)
+	defer src.close()
+	c := newTestClient(src.addr(), fp)
+	done := runClient(c)
+	src.accept()
+	src.read() // HELLO
+	src.send(zat.TypeHelloAck, zat.HelloAck{PrebufferMS: 0})
+	src.send(zat.TypeSetup, zat.Setup{SessionID: "s-1", TrackID: "trk-1", Format: zat.S16LE, Rate: 44100, Channels: 2, ALSADevice: "hw:0,0"})
+	ackF := src.read()
+	var ack zat.SetupAck
+	_ = json.Unmarshal(ackF.Payload, &ack)
+	if !ack.OK {
+		t.Fatalf("SETUP_ACK not ok: %+v", ack)
+	}
+	if zat.SetupFallbackDevice(ack.Detail) != "plug:hw:0,0" {
+		t.Fatalf("SETUP_ACK lost the fallback disclosure: %q", ack.Detail)
+	}
+	if ack.BitPerfect {
+		t.Fatal("plain-path disclosure must not flip bit-perfect")
+	}
+	if ack.BufferFrames != 2048 {
+		t.Fatalf("BufferFrames = %d, want the player-reported 2048", ack.BufferFrames)
+	}
+	src.send(zat.TypeTeardown, zat.Teardown{SessionID: "s-1", Reason: "done"})
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("client hung after disclosure")
+	}
+}
+
 func TestLocalStopSendsTeardown(t *testing.T) {
 	fp := &testPlayer{}
 	src := newFakeSource(t)
@@ -857,7 +978,9 @@ func TestPauseDiscardsAudioThenResume(t *testing.T) {
 	done := runClient(c)
 	src.accept()
 	src.read()
-	src.send(zat.TypeHelloAck, zat.HelloAck{PrebufferMS: 200})
+	// Prebuffer off: the chunks this test feeds are far below any target, and the
+	// pause path — not the first-write gate — is what is under test.
+	src.send(zat.TypeHelloAck, zat.HelloAck{PrebufferMS: 0})
 	src.send(zat.TypeSetup, zat.Setup{SessionID: "s-1", TrackID: "trk-1", Format: zat.S16LE, Rate: 44100, Channels: 2, ALSADevice: "default"})
 	src.read()
 	src.send(zat.TypePlay, zat.Play{SessionID: "s-1"})
@@ -951,7 +1074,7 @@ func TestPauseReleasesALSAAndResumeReopens(t *testing.T) {
 	done := runClient(c)
 	src.accept()
 	src.read()
-	src.send(zat.TypeHelloAck, zat.HelloAck{PrebufferMS: 200})
+	src.send(zat.TypeHelloAck, zat.HelloAck{PrebufferMS: 0})
 	src.send(zat.TypeSetup, zat.Setup{SessionID: "s-1", TrackID: "trk-1", Format: zat.S16LE, Rate: 44100, Channels: 2, ALSADevice: "hw:0,0"})
 	src.read()
 	src.send(zat.TypePlay, zat.Play{SessionID: "s-1"})
@@ -1011,6 +1134,83 @@ func TestPauseReleasesALSAAndResumeReopens(t *testing.T) {
 	case <-done:
 	case <-time.After(3 * time.Second):
 		t.Fatal("client hung")
+	}
+}
+
+// TestStatusCarriesUnderrunsAcrossPlayerRelease pins the underrun telemetry
+// wiring: STATUS must carry the live player count, and a released player must
+// fold its count into the session at close so history survives the reopen on
+// resume.
+func TestStatusCarriesUnderrunsAcrossPlayerRelease(t *testing.T) {
+	factory := &releasePlayerFactory{}
+	src := newFakeSource(t)
+	defer src.close()
+	c := New(src.addr(), "test/0.1", func() (string, string) { return "n-1", "secret-1" }, nil)
+	c.WithPlayerFactory(factory.newPlayer)
+	done := runClient(c)
+	src.accept()
+	src.read()
+	src.send(zat.TypeHelloAck, zat.HelloAck{PrebufferMS: 50})
+	src.send(zat.TypeSetup, zat.Setup{SessionID: "s-1", TrackID: "trk-1", Format: zat.S16LE, Rate: 44100, Channels: 2, ALSADevice: "hw:0,0"})
+	src.read()
+	src.send(zat.TypePlay, zat.Play{SessionID: "s-1"})
+	waitPlaying(t, c, true)
+
+	factory.snapshot()[0].setUnderruns(2)
+	waitStatusUnderruns(t, src, 2)
+
+	src.send(zat.TypePause, zat.Pause{SessionID: "s-1"})
+	waitPlaying(t, c, false)
+	if _, _, _, closes := factory.snapshot()[0].counts(); closes == 0 {
+		t.Fatal("pause did not release the player, so its count never folded in")
+	}
+	// The released count keeps reporting while no live player exists.
+	waitStatusUnderruns(t, src, 2)
+
+	src.send(zat.TypePlay, zat.Play{SessionID: "s-1"})
+	waitPlaying(t, c, true)
+	deadline := time.Now().Add(2 * time.Second)
+	for len(factory.snapshot()) < 2 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	players := factory.snapshot()
+	if len(players) != 2 {
+		t.Fatalf("resume did not reopen a player: %d players", len(players))
+	}
+	players[1].setUnderruns(1)
+	waitStatusUnderruns(t, src, 3)
+
+	src.send(zat.TypeStop, zat.Stop{SessionID: "s-1"})
+	src.close()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("client hung")
+	}
+}
+
+func waitStatusUnderruns(t *testing.T, src *fakeSource, want int) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		_ = src.conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+		fr, err := zat.ReadFrame(src.conn)
+		if err != nil {
+			t.Fatalf("status read while waiting for %d underruns: %v", want, err)
+		}
+		if fr.Type != zat.TypeStatus {
+			continue
+		}
+		var st zat.Status
+		if err := json.Unmarshal(fr.Payload, &st); err != nil {
+			t.Fatal(err)
+		}
+		if st.SessionID == "s-1" && st.Underruns == want {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("STATUS never reported %d underruns, last %+v", want, st)
+		}
 	}
 }
 
@@ -1111,7 +1311,7 @@ func TestPauseHoldsQueuedAudioThenResume(t *testing.T) {
 	done := runClient(c)
 	src.accept()
 	src.read()
-	src.send(zat.TypeHelloAck, zat.HelloAck{PrebufferMS: 200})
+	src.send(zat.TypeHelloAck, zat.HelloAck{PrebufferMS: 0})
 	src.send(zat.TypeSetup, zat.Setup{SessionID: "s-1", TrackID: "trk-1", Format: zat.S16LE, Rate: 44100, Channels: 2, ALSADevice: "null"})
 	src.read()
 	src.send(zat.TypePlay, zat.Play{SessionID: "s-1"})
@@ -1167,7 +1367,7 @@ func TestSeekSkipsForward(t *testing.T) {
 	done := runClient(c)
 	src.accept()
 	src.read()
-	src.send(zat.TypeHelloAck, zat.HelloAck{PrebufferMS: 200})
+	src.send(zat.TypeHelloAck, zat.HelloAck{PrebufferMS: 0})
 	src.send(zat.TypeSetup, zat.Setup{SessionID: "s-1", TrackID: "trk-1", Format: zat.S16LE, Rate: 44100, Channels: 2, ALSADevice: "default", TotalSamples: 2000})
 	src.read()
 	src.send(zat.TypePlay, zat.Play{SessionID: "s-1"})
@@ -1207,7 +1407,7 @@ func TestVolumeAppliedToRender(t *testing.T) {
 	done := runClient(c)
 	src.accept()
 	src.read()
-	src.send(zat.TypeHelloAck, zat.HelloAck{PrebufferMS: 200})
+	src.send(zat.TypeHelloAck, zat.HelloAck{PrebufferMS: 0})
 	src.send(zat.TypeSetup, zat.Setup{SessionID: "s-1", TrackID: "trk-1", Format: zat.S16LE, Rate: 44100, Channels: 2, ALSADevice: "default"})
 	src.read()
 	src.send(zat.TypePlay, zat.Play{SessionID: "s-1"})
@@ -1217,7 +1417,7 @@ func TestVolumeAppliedToRender(t *testing.T) {
 	}
 	pcm := rampPCM(500, 2, 2)
 	src.sendAudio(0, pcm)
-	want := applyVolume(pcm, zat.S16LE, 50)
+	want := applyVolume(pcm, zat.S16LE, 50, false)
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		if got, _, _, _ := fp.snapshot(); len(got) >= len(want) {
@@ -1226,8 +1426,16 @@ func TestVolumeAppliedToRender(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	got, _, _, _ := fp.snapshot()
-	if !bytes.Equal(got, want) {
-		t.Fatal("rendered PCM not volume-scaled")
+	// The soft-volume render path dithers (session is not bit-perfect), so the
+	// scaled reference is only ±1 LSB exact per sample.
+	if len(got) < len(want) {
+		t.Fatalf("rendered %d bytes, want at least %d", len(got), len(want))
+	}
+	for i := 0; i+2 <= len(want); i += 2 {
+		gap := int(int16(binary.LittleEndian.Uint16(got[i:]))) - int(int16(binary.LittleEndian.Uint16(want[i:])))
+		if gap < -1 || gap > 1 {
+			t.Fatalf("rendered sample %d deviates by %d from volume-scaled reference", i/2, gap)
+		}
 	}
 	if c.Snapshot().Volume != 50 {
 		t.Fatalf("snapshot volume = %d", c.Snapshot().Volume)

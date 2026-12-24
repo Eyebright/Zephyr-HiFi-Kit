@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"strings"
 
+	"hifihub/server/internal/airplay"
 	"hifihub/server/internal/domain"
 	"hifihub/server/internal/node"
 )
@@ -262,7 +263,7 @@ func (s *Server) activeDevices() []PlayDevice {
 			continue
 		}
 		for _, d := range st.PlayDevices {
-			if d.Present {
+			if d.Present && s.networkOutputOnline(d) {
 				out = append(out, d)
 			}
 		}
@@ -284,13 +285,39 @@ func (s *Server) activeDevices() []PlayDevice {
 				continue
 			}
 			for _, d := range st.PlayDevices {
-				if d.Present {
+				if d.Present && s.networkOutputOnline(d) {
 					out = append(out, d)
 				}
 			}
 		}
 	}
 	return out
+}
+
+// networkOutputOnline answers for the outputs this server reaches over the LAN — an AirPlay
+// speaker, a DLNA renderer — whether the device is answering right now. A sound card or a
+// terminal DAC has nothing to answer: its row is present when the enumeration reports it, and a
+// vanished one already drops out through Present. A network output keeps its registered row
+// while the device sleeps, so without this check a speaker that left the room stays in the
+// picker, grey for nobody, and every click on it is a session that cannot open.
+//
+// Going offline changes nothing else: the row, its activation switch and its queue survive,
+// because the device-management list is supposed to keep showing the speaker with the reason it
+// is grey (see AirPlayOnlineWindow), and one that wakes up is offered again by the next browse
+// pass without the operator touching anything.
+func (s *Server) networkOutputOnline(d PlayDevice) bool {
+	switch {
+	case airplay.IsSpeakerID(d.HW):
+		sp, ok := s.nodes.FindAirPlay(d.HW)
+		return ok && sp.Online
+	case d.HW == node.DLNADeviceHW:
+		// The renderer loop above already gates on the registry's own verdict; this is the
+		// same answer for a renderer row surfacing anywhere else, asked of the same source.
+		r, err := s.nodes.GetDLNA(d.NodeID)
+		return err == nil && r.Online
+	default:
+		return true
+	}
 }
 
 // deviceDSDMode reports how DSD should be delivered to one output ("pcm" or

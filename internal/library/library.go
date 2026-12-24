@@ -22,8 +22,10 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -41,10 +43,10 @@ import (
 // Source status values. Stored as "mounted"/"unmounted" for backward
 // compatibility; the Go constants use the source-model names (online/offline).
 const (
-	StatusOffline   = "unmounted"
-	StatusOnline    = "mounted"
-	StatusError     = "error"
-	StatusArchived  = "archived"
+	StatusOffline  = "unmounted"
+	StatusOnline   = "mounted"
+	StatusError    = "error"
+	StatusArchived = "archived"
 	// Legacy aliases — remove after all callers migrate.
 	StatusUnmounted = StatusOffline
 	StatusMounted   = StatusOnline
@@ -53,37 +55,44 @@ const (
 // Source is one registered music source (local folder, SMB share, WebDAV or
 // cloud drive). Password is write-only (json:"-").
 type Source struct {
-	Kind         string `json:"kind"`
-	ID           string `json:"id"`
-	Host         string `json:"host"`
-	Share        string `json:"share"`
-	Target       string `json:"target"`
-	RootPath     string `json:"root_path"`
-	VolumeUUID   string `json:"volume_uuid,omitempty"`
-	Username     string `json:"username"`
-	Password     string `json:"-"`
-	Domain       string `json:"domain"`
-	Version      string `json:"version"`
-	TextEncoding string `json:"text_encoding"`
-	Writable     bool   `json:"writable"`
-	AutoScan        int `json:"auto_scan"`
-	ScanIntervalMin int `json:"scan_interval_min"`
-	BaseURL    string `json:"base_url,omitempty"`
-	RemotePath string `json:"remote_path,omitempty"`
-	TLSMode    string `json:"tls_mode,omitempty"`
-	CertPin    string `json:"cert_pin,omitempty"`
-	CredCipher    string     `json:"-"`
-	HasCredential bool       `json:"has_credential,omitempty"`
-	Status        string     `json:"status"`
-	Detail        string     `json:"detail"`
-	CreatedAt     int64      `json:"created_at"`
-	MountedAt     int64      `json:"mounted_at"`
-	LastScan      int64      `json:"last_scan"`
-	LastSeenAt    int64      `json:"last_seen_at"`
-	Label         string     `json:"label"`
-	Removable     bool       `json:"removable,omitempty"`
-	ScanResult    ScanResult `json:"scan_result"`
-	Reused        bool       `json:"reused,omitempty"`
+	Kind            string `json:"kind"`
+	ID              string `json:"id"`
+	Host            string `json:"host"`
+	Share           string `json:"share"`
+	Target          string `json:"target"`
+	RootPath        string `json:"root_path"`
+	VolumeUUID      string `json:"volume_uuid,omitempty"`
+	Username        string `json:"username"`
+	Password        string `json:"-"`
+	Domain          string `json:"domain"`
+	Version         string `json:"version"`
+	TextEncoding    string `json:"text_encoding"`
+	Writable        bool   `json:"writable"`
+	AutoScan        int    `json:"auto_scan"`
+	ScanIntervalMin int    `json:"scan_interval_min"`
+	// IgnoreDirs lists directories this source must not index, newline-separated and
+	// relative to its root. See internal/library/ignore.go for the matching rules.
+	IgnoreDirs    string `json:"ignore_dirs"`
+	BaseURL       string `json:"base_url,omitempty"`
+	RemotePath    string `json:"remote_path,omitempty"`
+	TLSMode       string `json:"tls_mode,omitempty"`
+	CertPin       string `json:"cert_pin,omitempty"`
+	CredCipher    string `json:"-"`
+	HasCredential bool   `json:"has_credential,omitempty"`
+	Status        string `json:"status"`
+	Detail        string `json:"detail"`
+	CreatedAt     int64  `json:"created_at"`
+	MountedAt     int64  `json:"mounted_at"`
+	LastScan      int64  `json:"last_scan"`
+	LastSeenAt    int64  `json:"last_seen_at"`
+	Label         string `json:"label"`
+	Removable     bool   `json:"removable,omitempty"`
+	// External marks an SMB row that lives on a system-managed (fstab/automount)
+	// kernel mount the service neither creates nor releases; computed on every
+	// read in GetMount/ListMounts, never stored.
+	External   bool       `json:"external,omitempty"`
+	ScanResult ScanResult `json:"scan_result"`
+	Reused     bool       `json:"reused,omitempty"`
 }
 
 // Mount is the legacy name for Source; kept as an alias so callers that have
@@ -108,26 +117,36 @@ type ScanResult struct {
 	// a whole drive needs to see that those were ignored rather than lost. Local
 	// sources never set it, so omitempty keeps stored scan_result JSON stable.
 	Skipped int `json:"skipped,omitempty"`
+	// Ignored counts the index rows this scan dropped because their directory is on the
+	// source's exclusion list. They are deliberately kept out of Removed: that number is
+	// the walk's verdict about files no longer on disk, and conflating the two would turn
+	// "you excluded 265 folders' worth of music" into "you deleted 265 files". omitempty
+	// keeps stored scan_result JSON stable for every source that never lists a directory.
+	Ignored int `json:"ignored,omitempty"`
 }
 
 // AddSourceRequest is the client-supplied source configuration.
 type AddSourceRequest struct {
-	Kind         string `json:"kind"`
-	Path         string `json:"path"`
-	Host         string `json:"host"`
-	Share        string `json:"share"`
-	Username     string `json:"username"`
-	Password     string `json:"password"`
-	Domain       string `json:"domain"`
-	Version      string `json:"version"`
-	TextEncoding string `json:"text_encoding"`
-	Writable     bool   `json:"writable"`
-	BaseURL    string `json:"base_url"`
-	RemotePath string `json:"remote_path"`
-	TLSMode    string `json:"tls_mode"`
-	CertPin    string `json:"cert_pin"`
-	AutoScan        *int `json:"auto_scan,omitempty"`
-	ScanIntervalMin *int `json:"scan_interval_min,omitempty"`
+	Kind            string `json:"kind"`
+	Path            string `json:"path"`
+	Host            string `json:"host"`
+	Share           string `json:"share"`
+	Username        string `json:"username"`
+	Password        string `json:"password"`
+	Domain          string `json:"domain"`
+	Version         string `json:"version"`
+	TextEncoding    string `json:"text_encoding"`
+	Writable        bool   `json:"writable"`
+	BaseURL         string `json:"base_url"`
+	RemotePath      string `json:"remote_path"`
+	TLSMode         string `json:"tls_mode"`
+	CertPin         string `json:"cert_pin"`
+	AutoScan        *int   `json:"auto_scan,omitempty"`
+	ScanIntervalMin *int   `json:"scan_interval_min,omitempty"`
+	// IgnoreDirs is a pointer for the same reason the two scan numbers are: an omitted
+	// field on a PATCH means "leave the stored list alone", which a plain string cannot
+	// say once clearing the list is itself a change.
+	IgnoreDirs *string `json:"ignore_dirs,omitempty"`
 }
 
 // AddMountRequest is the legacy name for AddSourceRequest.
@@ -172,6 +191,11 @@ type Track struct {
 	MtimeNS          int64  `json:"mtime_ns"`
 	ScannedAt        int64  `json:"scanned_at"`
 	CoverHash        string `json:"cover_hash"`
+	// DupOf is the id of the un-stamped twin when this row is a timestamped
+	// duplicate of it (see internal/library/copies.go). It rides on the wire only
+	// for the rows that carry one, so the console can badge a copy it shows after
+	// the album page asks for copies.
+	DupOf string `json:"dup_of,omitempty"`
 }
 
 // AlbumGroupArtistKey is the release-level grouping key the album view uses
@@ -222,13 +246,20 @@ type Service struct {
 	sourceMu   sync.Mutex // serialize source lifecycle changes
 	metadataMu sync.Mutex // serialize metadata organization apply (backup/restore)
 	artistMu   sync.Mutex // serialize artist-index rebuilds
+	keyMu      sync.Mutex // serialize track-key/stats rebuilds
 	// scheduler manages per-source scan locks and concurrent progress tracking.
 	// It replaces the old single-slot scan model with parallel per-source scans.
 	scheduler *scanScheduler
-	db         *sql.DB
-	mounts     mount.Backend
-	mountRoot  string
-	art        *coverStore
+	db        *sql.DB
+	// rdb is the read-only connection pool from store (falls back to db when the
+	// store could not open one). Hot reads — browse pages, the live-directory
+	// track join, GetTrack/GetMount on the play path — go through reader() so a
+	// whole-library aggregation can no longer park a play request behind the
+	// single write connection. Everything that writes stays on db.
+	rdb       *sql.DB
+	mounts    mount.Backend
+	mountRoot string
+	art       *coverStore
 	// Remote WebDAV sources: where their credentials are sealed, where their
 	// scratch files live, and how many parallel requests one server may see.
 	// boxMu guards the lazily created key ring, so an instance that never gets a
@@ -238,6 +269,10 @@ type Service struct {
 	webdavConcurrency int
 	boxMu             sync.Mutex
 	credBox           *secretbox.Box
+	// scratchJanitorOnce makes StartScratchJanitor idempotent per Service: the
+	// server wires the sweeper once at boot, so a second call (a test, a future
+	// embedder) cannot start a duplicate janitor over the same scratch dirs.
+	scratchJanitorOnce sync.Once
 	// keepCoverBlob mirrors new art into the legacy covers.data column while an
 	// older database still has it, so a failed offload migration stays revertible.
 	keepCoverBlob bool
@@ -268,9 +303,49 @@ type Service struct {
 	coverMB   *coverart.MusicBrainz
 	coverCAA  *coverart.Archive
 	coverWake chan struct{}
+	// coverPass is the live (or last finished) cover fill pass, kept in memory only.
+	coverPassMu sync.Mutex
+	coverPass   CoverFillPass
 	// allowedRoots restricts which server-side directories may be added as
 	// local music sources. An empty list means any absolute path is accepted.
 	allowedRoots []string
+	// libraryGen counts the writes that change what a browse page contains (the
+	// materialized keys and counters, favorites, backfilled covers). The console's
+	// short-lived response cache keys on it, so a mutation invalidates every cached
+	// page in one atomic step instead of needing a per-endpoint purge. The counter
+	// is mirrored into server_state by BumpLibraryGeneration so a restarted server
+	// resumes from the same number and can still trust the durable browse_cache.
+	libraryGen atomic.Int64
+	// genWake nudges the single persistence goroutine to mirror the current
+	// libraryGen into server_state (lazily started, see persistGenerationAsync).
+	// Depth 1: a pending nudge already means "flush the latest", so a bump never blocks.
+	genWake      chan struct{}
+	genPersistMu sync.Mutex
+	// browseFlights coalesces concurrent identical cold browse requests: the first
+	// caller computes, the rest wait on it and share the page, so clicking through
+	// a folder view cannot stack N whole-library aggregation passes onto the single
+	// database connection. Guarded by browseMu.
+	browseMu      sync.Mutex
+	browseFlights map[string]*browseFlight
+	// statsGen counts the writes that only change play-derived numbers — a recorded
+	// play moves the badges and the plays sort, nothing else. It is deliberately not
+	// libraryGen: a play must not empty the live directory windows and the durable
+	// folder snapshots, because that is what turned every playback into the next
+	// directory click paying a cold whole-library pass. The console's response cache
+	// keys on it, so badges update on the next request, while a stale snapshot is
+	// served until one background refresh per key lands (see browse_cache.go).
+	// In-memory only: after a restart nothing was cached in the first place.
+	statsGen atomic.Int64
+	// refreshing guards the single background snapshot refresh per browse key, so a
+	// burst of plays cannot stack recomputations of the same folder page.
+	refreshMu  sync.Mutex
+	refreshing map[string]bool
+	// liveCache holds the short-TTL directory windows and in-flight coalescing of
+	// LiveBrowse (folder browsing straight off the cloud source, decoupled from
+	// the scan). Guarded by liveMu; cleared wholesale when the library generation
+	// bumps, because a scan commit is exactly when a page's track join goes stale.
+	liveMu    sync.Mutex
+	liveCache map[liveBrowseKey]*liveFlight
 	// watchStarter is notified when local/removable sources come online or go
 	// offline, so the file system watcher can start/stop monitoring them.
 	// It is nil when no watch manager is configured (e.g., tests).
@@ -298,9 +373,14 @@ type ScanProgress struct {
 	Removed       int    `json:"removed"`
 	CoversFilled  int    `json:"covers_filled"`
 	Deferred      int    `json:"deferred"`
-	StartedAt     int64  `json:"started_at"`
-	FinishedAt    int64  `json:"finished_at"`
-	Error         string `json:"error"`
+	// FileError is the first concrete per-file read failure of the running (or last)
+	// scan, formatted "path: detail". A walk that defers thousands of files used to
+	// report only a count, which left the operator with no way to see why without
+	// shell access; one sample is enough to name the cause.
+	FileError  string `json:"file_error"`
+	StartedAt  int64  `json:"started_at"`
+	FinishedAt int64  `json:"finished_at"`
+	Error      string `json:"error"`
 }
 
 // MarkScanStarted claims the per-source scan slot; false means a scan is already
@@ -500,10 +580,36 @@ func New(s *store.Store, m mount.Backend, mountRoot, coversDir string) *Service 
 		// extra blob is recoverable, losing one is not.
 		keepBlob = true
 	}
-	return &Service{db: s.DB, mounts: m, mountRoot: mountRoot, art: newCoverStore(coversDir),
+	svc := &Service{db: s.DB, rdb: s.RDB, mounts: m, mountRoot: mountRoot, art: newCoverStore(coversDir),
 		keepCoverBlob: keepBlob, autoScanEnv: DefaultAutoScanOptions(), autoScanWake: make(chan struct{}, 1),
 		coverWake: make(chan struct{}, 1), scheduler: newScanScheduler(),
-		webdavDir: filepath.Join(s.Dir, "webdav"), webdavConcurrency: 4}
+		webdavDir: filepath.Join(s.Dir, "webdav"), webdavConcurrency: 4,
+		browseFlights: map[string]*browseFlight{}}
+	// Resume the invalidation counter from its durable mirror: a restart must not
+	// hand gen 1 to snapshots written under gen 7. No row (fresh database, or one
+	// from before the mirror existed) starts the count at zero.
+	var gen string
+	if err := s.DB.QueryRow(`SELECT value FROM server_state WHERE key='library_gen'`).Scan(&gen); err == nil {
+		if n, perr := strconv.ParseInt(gen, 10, 64); perr == nil && n > 0 {
+			svc.libraryGen.Store(n)
+		}
+	}
+	if svc.rdb == nil {
+		svc.rdb = s.DB
+	}
+	return svc
+}
+
+// reader answers with the handle every catalog read should use: the store's
+// read-only pool, or the single writer when no pool was opened. Never read
+// through it inside an open transaction on db — uncommitted rows of that
+// transaction are invisible here, which is exactly why writes and read-your-own
+// writes stay on db.
+func (s *Service) reader() *sql.DB {
+	if s.rdb != nil {
+		return s.rdb
+	}
+	return s.db
 }
 
 // SetRemoteSources points the service at the directories a WebDAV source needs
@@ -566,7 +672,7 @@ func (s *Service) remoteDir(id string) string {
 // source is an HTTP endpoint; neither has anything for mount.cifs to unmount, and
 // asking for one would be an error the user cannot fix.
 func (s *Service) mountable(m Mount) bool {
-	return m.Kind != "local" && m.Kind != kindWebDAV && m.Kind != kindBaidu
+	return m.Kind != "local" && m.Kind != kindWebDAV && m.Kind != kindBaidu && !s.usesSystemMount(m)
 }
 
 // spec builds the mount.Spec for a stored mount row.
@@ -578,15 +684,35 @@ func (m Mount) spec() mount.Spec {
 	}
 }
 
+// lockLifecycle takes the two locks every mount lifecycle change needs, without
+// queueing behind work already in flight. A scan's commit phase and a remote
+// probe hold sourceMu for minutes over slow storage; the old blocking locks made
+// the console's delete/connect buttons freeze with no feedback (the 服务端卡死
+// false alarm on the v1.05 night, 2026-12-22). Callers surface ErrLibraryBusy
+// instead, so the operator retries when the library is idle. Callers defer
+// sourceMu.Unlock() before defer metadataMu.Unlock(), so LIFO defers release
+// them in acquire order.
+func (s *Service) lockLifecycle() error {
+	if !s.metadataMu.TryLock() {
+		return ErrLibraryBusy
+	}
+	if !s.sourceMu.TryLock() {
+		s.metadataMu.Unlock()
+		return ErrLibraryBusy
+	}
+	return nil
+}
+
 // AddMount validates and registers a share (unmounted). On Linux the local mount
 // point is mountRoot/<id>; path.Join keeps Linux-style forward slashes on every
 // host. On Windows there is no kernel mount: the target is the UNC share itself,
 // read directly through the system SMB client.
 func (s *Service) AddMount(req AddMountRequest) (Mount, error) {
-	s.metadataMu.Lock()
-	defer s.metadataMu.Unlock()
-	s.sourceMu.Lock()
+	if err := s.lockLifecycle(); err != nil {
+		return Mount{}, err
+	}
 	defer s.sourceMu.Unlock()
+	defer s.metadataMu.Unlock()
 	id := "mnt-" + uuid.NewString()
 	m, err := s.configuredMount(id, req)
 	if err != nil {
@@ -610,9 +736,40 @@ func (s *Service) AddMount(req AddMountRequest) (Mount, error) {
 			if req.ScanIntervalMin == nil {
 				m.ScanIntervalMin = old.ScanIntervalMin
 			}
-			_, err = s.db.Exec(`UPDATE mounts SET status=?,detail='',username=?,password=?,domain=?,version=?,text_encoding=?,writable=?,auto_scan=?,scan_interval_min=?,base_url=?,remote_path=?,tls_mode=?,cert_pin=?,cred_cipher=? WHERE id=?`,
-				StatusUnmounted, m.Username, m.Password, m.Domain, m.Version, m.TextEncoding, boolInt(m.Writable), m.AutoScan, m.ScanIntervalMin,
-				m.BaseURL, m.RemotePath, m.TLSMode, m.CertPin, m.CredCipher, old.ID)
+			if req.IgnoreDirs == nil {
+				m.IgnoreDirs = old.IgnoreDirs
+			}
+			password, cipher := m.Password, m.CredCipher
+			if req.Password != "" && (m.Kind == kindBaidu || m.Kind == kindWebDAV) {
+				// configuredMount sealed the credential against the freshly generated
+				// id, but the row that keeps it is old.ID and the ciphertext is bound
+				// to the mount id via AAD. Reseal so the archived row stays readable.
+				password, cipher, err = s.sealCredential(old.ID, req.Password)
+				if err != nil {
+					return Mount{}, err
+				}
+			}
+			_, err = s.db.Exec(`UPDATE mounts SET status=?,detail='',username=?,password=?,domain=?,version=?,text_encoding=?,writable=?,auto_scan=?,scan_interval_min=?,ignore_dirs=?,base_url=?,remote_path=?,tls_mode=?,cert_pin=?,cred_cipher=? WHERE id=?`,
+				StatusUnmounted, m.Username, password, m.Domain, m.Version, m.TextEncoding, boolInt(m.Writable), m.AutoScan, m.ScanIntervalMin, m.IgnoreDirs,
+				m.BaseURL, m.RemotePath, m.TLSMode, m.CertPin, cipher, old.ID)
+			if err != nil {
+				return Mount{}, err
+			}
+			old, err = s.GetMount(old.ID)
+			if err != nil {
+				return Mount{}, err
+			}
+			s.SeedSourceCount(old.ID)
+		} else if req.Password != "" && (old.Kind == kindBaidu || old.Kind == kindWebDAV) {
+			// Re-adding the same cloud folder with fresh credentials (typically a
+			// reauthorised Baidu token or a rotated WebDAV password) must replace the
+			// stored secret bound to this row's id and let the next Mount re-probe.
+			password, cipher, serr := s.sealCredential(old.ID, req.Password)
+			if serr != nil {
+				return Mount{}, serr
+			}
+			_, err = s.db.Exec(`UPDATE mounts SET password=?,cred_cipher=?,status=?,detail='' WHERE id=?`,
+				password, cipher, StatusUnmounted, old.ID)
 			if err != nil {
 				return Mount{}, err
 			}
@@ -625,18 +782,21 @@ func (s *Service) AddMount(req AddMountRequest) (Mount, error) {
 		return old, nil
 	}
 	_, err = s.db.Exec(`INSERT INTO mounts
-		(id,host,share,target,username,password,domain,version,text_encoding,writable,status,detail,created_at,mounted_at,kind,auto_scan,scan_interval_min,base_url,remote_path,tls_mode,cert_pin,cred_cipher)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		(id,host,share,target,username,password,domain,version,text_encoding,writable,status,detail,created_at,mounted_at,kind,auto_scan,scan_interval_min,ignore_dirs,base_url,remote_path,tls_mode,cert_pin,cred_cipher)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		id, m.Host, m.Share, m.Target, m.Username, m.Password, m.Domain, m.Version, m.TextEncoding,
-		boolInt(m.Writable), StatusUnmounted, "", time.Now().Unix(), 0, m.Kind, m.AutoScan, m.ScanIntervalMin,
+		boolInt(m.Writable), StatusUnmounted, "", time.Now().Unix(), 0, m.Kind, m.AutoScan, m.ScanIntervalMin, m.IgnoreDirs,
 		m.BaseURL, m.RemotePath, m.TLSMode, m.CertPin, m.CredCipher)
 	if err != nil {
 		return Mount{}, err
 	}
+	// The source list and the folders card are cached together, so the new row's count
+	// has to be there before either page is painted again.
+	s.SeedSourceCount(id)
 	return s.GetMount(id)
 }
 
-const sourceCols = `id,host,share,target,username,password,domain,version,text_encoding,writable,status,detail,created_at,mounted_at,kind,last_scan,scan_result,auto_scan,scan_interval_min,base_url,remote_path,tls_mode,cert_pin,cred_cipher,root_path,volume_uuid,last_seen_at,label,removable`
+const sourceCols = `id,host,share,target,username,password,domain,version,text_encoding,writable,status,detail,created_at,mounted_at,kind,last_scan,scan_result,auto_scan,scan_interval_min,ignore_dirs,base_url,remote_path,tls_mode,cert_pin,cred_cipher,root_path,volume_uuid,last_seen_at,label,removable`
 
 // mountCols is the legacy name for sourceCols.
 const mountCols = sourceCols
@@ -648,7 +808,7 @@ func scanSource(row interface{ Scan(...any) error }) (Source, error) {
 	var removable int
 	err := row.Scan(&m.ID, &m.Host, &m.Share, &m.Target, &m.Username, &m.Password, &m.Domain,
 		&m.Version, &m.TextEncoding, &writable, &m.Status, &m.Detail, &m.CreatedAt, &m.MountedAt, &m.Kind, &m.LastScan, &result,
-		&m.AutoScan, &m.ScanIntervalMin, &m.BaseURL, &m.RemotePath, &m.TLSMode, &m.CertPin, &m.CredCipher,
+		&m.AutoScan, &m.ScanIntervalMin, &m.IgnoreDirs, &m.BaseURL, &m.RemotePath, &m.TLSMode, &m.CertPin, &m.CredCipher,
 		&m.RootPath, &m.VolumeUUID, &m.LastSeenAt, &m.Label, &removable)
 	if err != nil {
 		return m, err
@@ -666,11 +826,12 @@ var scanMount = scanSource
 // GetMount returns one mount (password included for internal use; the API layer
 // re-marshals Mount which drops it).
 func (s *Service) GetMount(id string) (Mount, error) {
-	row := s.db.QueryRow(`SELECT `+mountCols+` FROM mounts WHERE id=?`, id)
+	row := s.reader().QueryRow(`SELECT `+mountCols+` FROM mounts WHERE id=?`, id)
 	m, err := scanMount(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return m, catalog.ErrNotFound
 	}
+	m.External = s.usesSystemMount(m)
 	return m, err
 }
 
@@ -687,16 +848,18 @@ func (s *Service) ListMounts() ([]Mount, error) {
 		if err != nil {
 			return nil, err
 		}
+		m.External = s.usesSystemMount(m)
 		out = append(out, m)
 	}
 	return out, rows.Err()
 }
 
 func (s *Service) ArchiveMount(ctx context.Context, id string) (Mount, error) {
-	s.metadataMu.Lock()
-	defer s.metadataMu.Unlock()
-	s.sourceMu.Lock()
+	if err := s.lockLifecycle(); err != nil {
+		return Mount{}, err
+	}
 	defer s.sourceMu.Unlock()
+	defer s.metadataMu.Unlock()
 	m, err := s.GetMount(id)
 	if err != nil {
 		return Mount{}, err
@@ -714,10 +877,11 @@ func (s *Service) ArchiveMount(ctx context.Context, id string) (Mount, error) {
 }
 
 func (s *Service) DeleteMount(ctx context.Context, id string) error {
-	s.metadataMu.Lock()
-	defer s.metadataMu.Unlock()
-	s.sourceMu.Lock()
+	if err := s.lockLifecycle(); err != nil {
+		return err
+	}
 	defer s.sourceMu.Unlock()
+	defer s.metadataMu.Unlock()
 	m, err := s.GetMount(id)
 	if err != nil {
 		return err
@@ -740,6 +904,11 @@ func (s *Service) DeleteMount(ctx context.Context, id string) error {
 	}
 	if err := tx.Commit(); err != nil {
 		return err
+	}
+	// The counters and materialized keys describe the catalog that just lost a
+	// whole source; without this they would sit stale until the next scan.
+	if err := s.RebuildTrackKeys(ctx); err != nil {
+		slog.Warn("rebuild track keys", "err", err)
 	}
 	s.pruneCovers()
 	return nil
@@ -774,10 +943,11 @@ func (s *Service) Reconnect(ctx context.Context) (attempted, restored int, failu
 
 // Mount performs the kernel CIFS mount and records the outcome.
 func (s *Service) Mount(ctx context.Context, id string) (Mount, error) {
-	s.metadataMu.Lock()
-	defer s.metadataMu.Unlock()
-	s.sourceMu.Lock()
+	if err := s.lockLifecycle(); err != nil {
+		return Mount{}, err
+	}
 	defer s.sourceMu.Unlock()
+	defer s.metadataMu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return Mount{}, err
 	}
@@ -822,6 +992,20 @@ func (s *Service) Mount(ctx context.Context, id string) (Mount, error) {
 	}
 	// Best-effort: mount.cifs needs this dir and surfaces the real error if absent.
 	// UNC targets are remote shares; creating them locally would be wrong.
+	if s.usesSystemMount(m) {
+		// The share is mounted by the system (an fstab entry or a systemd automount
+		// unit). The service neither creates nor releases that mount; it proves the
+		// kernel mount table still backs this host+share at this directory and
+		// adopts it. mount.cifs would fail here anyway without root.
+		ok, err := externalMountMatches(m.Target, m.Host, m.Share)
+		if err != nil || !ok {
+			s.setStatus(id, StatusError,
+				fmt.Sprintf("%s 当前不是 %s 的系统挂载点，请恢复 fstab/automount 后重试", m.Target, normalizeUNC(m.Host, m.Share)), 0)
+			return s.GetMount(id)
+		}
+		s.setStatus(id, StatusMounted, "", time.Now().Unix())
+		return s.GetMount(id)
+	}
 	if !mount.IsUNC(m.Target) {
 		_ = os.MkdirAll(m.Target, 0o755)
 	}
@@ -836,10 +1020,11 @@ func (s *Service) Mount(ctx context.Context, id string) (Mount, error) {
 
 // Unmount releases the share and records the outcome.
 func (s *Service) Unmount(ctx context.Context, id string) (Mount, error) {
-	s.metadataMu.Lock()
-	defer s.metadataMu.Unlock()
-	s.sourceMu.Lock()
+	if err := s.lockLifecycle(); err != nil {
+		return Mount{}, err
+	}
 	defer s.sourceMu.Unlock()
+	defer s.metadataMu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return Mount{}, err
 	}
@@ -847,9 +1032,10 @@ func (s *Service) Unmount(ctx context.Context, id string) (Mount, error) {
 	if err != nil {
 		return m, err
 	}
-	if m.Kind == "local" || m.Kind == kindWebDAV || m.Kind == kindBaidu {
-		// Nothing kernel-side to release; a remote source only stops being scanned and
-		// played, which is a status change.
+	if m.Kind == "local" || m.Kind == kindWebDAV || m.Kind == kindBaidu || s.usesSystemMount(m) {
+		// Nothing kernel-side to release: a remote source only stops being scanned
+		// and played, and a system-managed mount belongs to fstab/systemd, not to
+		// this service. Unmounting one here would take the share away from the host.
 		s.setStatus(id, StatusUnmounted, "", 0)
 		return s.GetMount(id)
 	}
@@ -1012,6 +1198,11 @@ func (s *Service) scanChanges(ctx context.Context, id string, full bool) (ScanRe
 		remaining[t.RelPath] = t
 		prevByRel[t.RelPath] = t
 	}
+	// ign carries mounts.ignore_dirs. A directory on the list is never entered, and the
+	// rows it used to hold are reported and dropped as excluded rather than as files the
+	// user deleted, which is why they get their own set instead of joining remaining.
+	ign := parseIgnoreDirs(m.IgnoreDirs)
+	excluded := map[string]Track{}
 	s.progUpdateFor(id, func(p *ScanProgress) {
 		p.SourceID, p.Running, p.Phase = id, true, "walking"
 		p.TotalEstimate, p.StartedAt = len(previous), time.Now().Unix()
@@ -1178,6 +1369,16 @@ func (s *Service) scanChanges(ctx context.Context, id string, full bool) (ScanRe
 			return nil
 		}
 		if d.IsDir() {
+			// An excluded directory is passed by before anything else about it matters,
+			// so its files are never probed over the mount and its rows can never be
+			// counted as newly indexed.
+			if !ign.empty() {
+				if dirRel, derr := filepath.Rel(root, p); derr == nil {
+					if ign.dir(filepath.ToSlash(dirRel)) {
+						return filepath.SkipDir
+					}
+				}
+			}
 			// While resuming, whole directories lexically before the cursor
 			// cannot contain unprocessed files: skip them instead of walking
 			// every entry over the network mount.
@@ -1340,6 +1541,21 @@ func (s *Service) scanChanges(ctx context.Context, id string, full bool) (ScanRe
 	result.Updated = max(0, result.Updated+cueStats.updated-cueStats.droppedUpdated)
 	result.Unchanged += cueStats.unchanged
 	backfill = append(backfill, cueStats.needsCover...)
+	// The exclusion list is applied to the rows as well as to the walk: a directory that
+	// is now skipped still carries the index rows it gained before it was listed, and
+	// dropping those is the point of the setting. They are counted apart from Removed so
+	// the result reads as "excluded N, deleted M" rather than pretending the user deleted
+	// a folder of music, and so the empty-source guard below judges only the rows the walk
+	// genuinely could not see on disk.
+	if !ign.empty() {
+		for rel, t := range remaining {
+			if ign.file(rel) {
+				excluded[rel] = t
+				delete(remaining, rel)
+			}
+		}
+	}
+	result.Ignored = len(excluded)
 	// A walk that offered no audio file at all while the index still holds rows
 	// is not a trusted deletion signal: the host mount may have vanished and left
 	// an empty directory in its place, and a full scan runs on the same walk, so
@@ -1389,6 +1605,50 @@ func (s *Service) scanChanges(ctx context.Context, id string, full bool) (ScanRe
 		}
 		backfillCovers[i] = resolvedCover{h, c}
 	}
+	// Re-verify the source and run the drift pass BEFORE opening the write
+	// transaction, never inside it. s.db is the single-writer pool
+	// (SetMaxOpenConns(1)): while a transaction holds that connection, every
+	// reader that is not on the read-only pool queues behind it, so a CIFS probe
+	// or tens of thousands of network lstats inside the transaction stall the
+	// whole site for as long as the NAS takes to answer — exactly the incident
+	// this ordering prevents. These checks only read the walk's in-memory state
+	// (rootInfo, seen) and the filesystem; they touch no DB row, so running them
+	// before BeginTx keeps the semantics identical: a failure here means no
+	// transaction is opened at all, which is indistinguishable from the old
+	// rollback path.
+	if m.Kind != "local" {
+		if err := s.mounts.Check(ctx, m.Target); err != nil {
+			return ScanResult{}, err
+		}
+	}
+	finalRoot, err := os.Stat(root)
+	if err != nil {
+		return ScanResult{}, err
+	}
+	if !os.SameFile(rootInfo, finalRoot) {
+		return ScanResult{}, fmt.Errorf("扫描期间源目录发生变化，保留已有索引")
+	}
+	// A file that moved on after the walk read it is recorded as deferred
+	// instead of failing the whole scan: what was already written stays valid for
+	// the state that was observed, the stored mtime/size no longer match on the
+	// next pass, and that pass re-reads it. Acting on the drift here (deleting a
+	// row whose Lstat transiently failed) would turn a stalled NAS into mass index
+	// loss, so removal is left to the next walk. The source directory itself being
+	// replaced above stays fatal: that changes what every stored path points at.
+	for p, before := range seen {
+		if err := ctx.Err(); err != nil {
+			return ScanResult{}, err
+		}
+		after, err := scanLstat(p)
+		if err != nil || !after.Mode().IsRegular() || !os.SameFile(before, after) ||
+			before.Size() != after.Size() || !before.ModTime().Equal(after.ModTime()) {
+			result.Deferred++
+			s.progUpdateFor(id, func(pg *ScanProgress) { pg.Deferred++ })
+		}
+	}
+	// From here to Commit the transaction must contain pure DB statements only:
+	// every filesystem or network call would keep the single writer connection
+	// busy and block the rest of the server for its whole duration.
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return ScanResult{}, err
@@ -1397,7 +1657,17 @@ func (s *Service) scanChanges(ctx context.Context, id string, full bool) (ScanRe
 	if err := rememberTrackIdentities(ctx, tx, id); err != nil {
 		return ScanResult{}, err
 	}
+	// Ignored rows leave by the same statement as rows whose file is gone, and no other:
+	// favourites, playlist items and play history carry a track_id with no foreign key by
+	// design, so they keep their stored metadata exactly as they do for a deleted file, and
+	// track_identities — refreshed just above, before anything is dropped — means emptying
+	// the list and rescanning brings the same trk- ids back to the same paths.
 	for _, t := range remaining {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM tracks WHERE id=?`, t.ID); err != nil {
+			return ScanResult{}, err
+		}
+	}
+	for _, t := range excluded {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM tracks WHERE id=?`, t.ID); err != nil {
 			return ScanResult{}, err
 		}
@@ -1465,42 +1735,20 @@ func (s *Service) scanChanges(ctx context.Context, id string, full bool) (ScanRe
 		}
 	}
 	// Stock tracks written by lossy taggers keep '?'; the fallback only needs
-	// stored paths, so no file is reopened here.
+	// stored paths, so no file is reopened here. repairStoredTags stays inside
+	// the transaction: it is a pure DB rewrite of the rows this scan just
+	// touched, it must see this transaction's uncommitted upserts, and it shares
+	// its tx-based signature with the remote scan path. Being DB-only, it never
+	// waits on the network, so it cannot reproduce the SMB stall.
 	repaired, err := s.repairStoredTags(ctx, tx)
 	if err != nil {
 		return ScanResult{}, err
 	}
 	result.TagsRepaired = repaired
-	if m.Kind != "local" {
-		if err := s.mounts.Check(ctx, m.Target); err != nil {
-			return ScanResult{}, err
-		}
-	}
-	finalRoot, err := os.Stat(root)
-	if err != nil {
-		return ScanResult{}, err
-	}
-	if !os.SameFile(rootInfo, finalRoot) {
-		return ScanResult{}, fmt.Errorf("扫描期间源目录发生变化，保留已有索引")
-	}
-	// A file that moved on after the walk read it is recorded as deferred
-	// instead of failing the whole scan: what was already written stays valid for
-	// the state that was observed, the stored mtime/size no longer match on the
-	// next pass, and that pass re-reads it. Acting on the drift here (deleting a
-	// row whose Lstat transiently failed) would turn a stalled NAS into mass index
-	// loss, so removal is left to the next walk. The source directory itself being
-	// replaced above stays fatal: that changes what every stored path points at.
-	for p, before := range seen {
-		if err := ctx.Err(); err != nil {
-			return ScanResult{}, err
-		}
-		after, err := scanLstat(p)
-		if err != nil || !after.Mode().IsRegular() || !os.SameFile(before, after) ||
-			before.Size() != after.Size() || !before.ModTime().Equal(after.ModTime()) {
-			result.Deferred++
-			s.progUpdateFor(id, func(pg *ScanProgress) { pg.Deferred++ })
-		}
-	}
+	// The source re-check (mounts.Check), the root SameFile verification and the
+	// per-file drift lstat pass all ran before BeginTx on purpose; see the
+	// comment there. The drift counts are already final in result.Deferred, so
+	// the scan_result JSON below still records them exactly as before.
 	if err := rememberTrackIdentities(ctx, tx, id); err != nil {
 		return ScanResult{}, err
 	}
@@ -1514,9 +1762,12 @@ func (s *Service) scanChanges(ctx context.Context, id string, full bool) (ScanRe
 	if err := tx.Commit(); err != nil {
 		return ScanResult{}, err
 	}
-	if len(changed) > 0 || len(remaining) > 0 || result.CoversFilled > 0 || result.TagsRepaired > 0 {
+	if len(changed) > 0 || len(remaining) > 0 || len(excluded) > 0 || result.CoversFilled > 0 || result.TagsRepaired > 0 {
 		if err := s.RebuildArtistIndex(ctx); err != nil {
 			slog.Warn("rebuild artist index", "err", err)
+		}
+		if err := s.RebuildTrackKeys(ctx); err != nil {
+			slog.Warn("rebuild track keys", "err", err)
 		}
 	}
 	s.pruneCovers()
@@ -1826,7 +2077,7 @@ func (s *Service) coverCreatedAt(hash string) time.Time {
 const trackCols = `id,source_id,path,rel_path,title,artist,album,codec,container,rate,channels,bits,bit_rate,
 	total_samples,duration_ms,decodable,mqa,mqa_checked,size,scanned_at,cover_hash,added_at,genre,
 	album_artist,composer,year,disc_number,track_number,mtime_ns,cue_start,cue_end,
-	compilation,album_group_artist,album_group_kind`
+	compilation,album_group_artist,album_group_kind,dup_of`
 
 func scanTrack(row interface{ Scan(...any) error }) (Track, error) {
 	var t Track
@@ -1835,7 +2086,7 @@ func scanTrack(row interface{ Scan(...any) error }) (Track, error) {
 		&t.Codec, &t.Container, &t.Rate, &t.Channels, &t.Bits, &t.BitRate, &t.TotalSamples, &t.DurationMS,
 		&decodable, &mqa, &checked, &t.Size, &t.ScannedAt, &t.CoverHash, &t.AddedAt, &t.Genre,
 		&t.AlbumArtist, &t.Composer, &t.Year, &t.DiscNumber, &t.TrackNumber, &t.MtimeNS, &t.CueStart, &t.CueEnd,
-		&compilation, &t.AlbumGroupArtist, &t.AlbumGroupKind)
+		&compilation, &t.AlbumGroupArtist, &t.AlbumGroupKind, &t.DupOf)
 	t.Decodable = decodable == 1
 	t.MQA = mqa == 1
 	t.MQAChecked = checked == 1
@@ -1872,7 +2123,7 @@ func (s *Service) ListTracks(mountID string) ([]Track, error) {
 
 // GetTrack returns one track, including its absolute file path for decoding.
 func (s *Service) GetTrack(id string) (Track, error) {
-	row := s.db.QueryRow(`SELECT `+trackCols+` FROM tracks WHERE id=?`, id)
+	row := s.reader().QueryRow(`SELECT `+trackCols+` FROM tracks WHERE id=?`, id)
 	t, err := scanTrack(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return t, catalog.ErrNotFound
@@ -1967,6 +2218,10 @@ func boolInt(b bool) int {
 // intRef backs the tri-state request fields from stored values, so an omitted
 // field can mean "keep what is there" instead of "set it to zero".
 func intRef(v int) *int { return &v }
+
+// strRef points at a string, for the optional string fields of AddSourceRequest —
+// a pointer is how "not supplied" stays distinct from "supplied, and empty".
+func strRef(v string) *string { return &v }
 
 // ErrNotMounted is returned when playback/scan needs a live mount.
 var ErrNotMounted = fmt.Errorf("共享未挂载")

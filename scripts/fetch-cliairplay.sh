@@ -70,6 +70,9 @@ log "pinned cliairplay $VERSION -> $DEST"
 
 while read -r want name; do
   [ -n "$name" ] || continue
+  # A CRLF checkout of the pin leaves the carriage return on the last field, which curl
+  # reads as a malformed path. VERSION above is already stripped the same way.
+  name=$(printf '%s' "$name" | tr -d '\r')
   case "$name" in
     cliairplay-linux-*) ;;
     *) die "unexpected asset in the pin: $name (only the Linux sidecars are distributed)" ;;

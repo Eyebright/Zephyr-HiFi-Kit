@@ -13,9 +13,11 @@ func TestListenerCapturesCode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Simulate the provider redirecting the user's browser.
+	// Simulate the provider redirecting the user's browser. The registered
+	// redirect host (zephyr.local) does not resolve on test machines, and Start
+	// binds every interface, so dial the loopback the wildcard covers.
 	go func() {
-		resp, err := http.Get(l.RedirectURL() + "?code=abc123&state=xyz")
+		resp, err := http.Get(loopbackURL() + "?code=abc123&state=xyz")
 		if err != nil {
 			t.Errorf("callback request: %v", err)
 			return
@@ -40,7 +42,7 @@ func TestListenerCapturesError(t *testing.T) {
 		t.Fatal(err)
 	}
 	go func() {
-		resp, err := http.Get(l.RedirectURL() + "?error=access_denied")
+		resp, err := http.Get(loopbackURL() + "?error=access_denied")
 		if err != nil {
 			t.Errorf("callback request: %v", err)
 			return
@@ -92,8 +94,14 @@ func TestRedirectURLFormat(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer l.shutdown()
-	want := fmt.Sprintf("http://localhost:%d/callback", CallbackPort)
+	want := fmt.Sprintf("http://%s:%d/callback", callbackHost, CallbackPort)
 	if got := l.RedirectURL(); got != want {
 		t.Errorf("RedirectURL() = %q, want %q", got, want)
 	}
+}
+
+// loopbackURL is the same endpoint RedirectURL advertises, addressed so it resolves
+// on any machine: the listener binds the wildcard, which covers 127.0.0.1.
+func loopbackURL() string {
+	return fmt.Sprintf("http://127.0.0.1:%d/callback", CallbackPort)
 }

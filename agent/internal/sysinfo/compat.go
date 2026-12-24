@@ -82,15 +82,17 @@ func EvaluateCompatibility(in CompatibilityInput) CompatibilityReport {
 		}
 	}
 
-	distro := in.Distro.ID + " " + in.Distro.VersionID
+	distro := strings.TrimSpace(in.Distro.ID + " " + in.Distro.VersionID)
 	versions := supportedReleases[in.Distro.ID]
 	family := in.Distro.ID
 	if versions == nil {
 		family = derivedFamily(in.Distro.IDLike)
 	}
 	switch {
-	case in.Distro.ID == "" || in.Distro.VersionID == "":
+	case in.Distro.ID == "":
 		add("os", "发行版", CompatibilityFail, distro, SupportSummary(), "无法读取 /etc/os-release")
+	case versions != nil && in.Distro.VersionID == "":
+		add("os", "发行版", CompatibilityWarn, distro, SupportSummary(), "无法读取发行版版本号")
 	case versions[in.Distro.VersionID]:
 		add("os", "发行版", CompatibilityPass, distro, "受支持的发行版版本", in.Distro.PrettyName)
 	case versions != nil:
@@ -98,7 +100,7 @@ func EvaluateCompatibility(in CompatibilityInput) CompatibilityReport {
 	case family != "":
 		add("os", "发行版", CompatibilityWarn, distro, SupportSummary(), "ID_LIKE 指向 "+family+"，按同源衍生版处理")
 	default:
-		add("os", "发行版", CompatibilityFail, distro, SupportSummary(), "当前设计依赖 apt/dpkg 与 systemd")
+		add("os", "发行版", CompatibilityWarn, distro, SupportSummary(), "非 Debian/Ubuntu 发行版：使用静态 tar.gz + systemd 安装，apt/dpkg 相关功能不可用")
 	}
 
 	archOK := in.Arch == "amd64" || in.Arch == "arm64" || in.Arch == "armhf"
@@ -122,10 +124,12 @@ func EvaluateCompatibility(in CompatibilityInput) CompatibilityReport {
 
 	pmOK := in.APT && in.Dpkg
 	pmStatus := CompatibilityPass
+	pmDetail := ""
 	if !pmOK {
-		pmStatus = CompatibilityFail
+		pmStatus = CompatibilityWarn
+		pmDetail = "缺少 apt/dpkg：静态 tar 安装、本地控制台与 systemd 服务仍可用；目录应用安装与 deb 自升级不可用"
 	}
-	add("package_manager", "包管理", pmStatus, fmt.Sprintf("apt=%t dpkg=%t", in.APT, in.Dpkg), "apt 与 dpkg 均可用", "")
+	add("package_manager", "包管理", pmStatus, fmt.Sprintf("apt=%t dpkg=%t", in.APT, in.Dpkg), "apt 与 dpkg 均可用（Debian 系）", pmDetail)
 
 	systemdStatus := CompatibilityPass
 	if !in.Systemd {
@@ -138,7 +142,7 @@ func EvaluateCompatibility(in CompatibilityInput) CompatibilityReport {
 	if !in.ALSAUtils {
 		if in.Flavor == "audio" {
 			alsaUtilsStatus = CompatibilityWarn
-			alsaUtilsDetail = "缺少 alsa-utils：出声仍走 libasound，但设备枚举与命令行排障不可用，建议 apt-get install alsa-utils"
+			alsaUtilsDetail = "缺少 alsa-utils：出声仍走 libasound，但设备枚举与命令行排障不可用，建议安装 alsa-utils"
 		} else {
 			alsaUtilsDetail = "管理版无需 aplay"
 		}

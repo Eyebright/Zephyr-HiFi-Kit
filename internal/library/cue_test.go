@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"golang.org/x/text/encoding/simplifiedchinese"
+
+	"hifihub/server/internal/media"
 )
 
 func writeCueWAV(t *testing.T, path string, frames int) {
@@ -309,5 +311,76 @@ func TestScanKeepsImageWhenCueAudioMissing(t *testing.T) {
 	tracks, _ := s.ListTracks(m.ID)
 	if len(tracks) != 1 || tracks[0].RelPath != "image.wav" {
 		t.Fatalf("tracks = %+v", tracks)
+	}
+}
+
+// TestScanSplitsCueSheetOverDTSImage pins the half of the DTS feature that lives in the
+// library: a surround disc is still an image with a sheet over it, so the split must run for
+// codec "dts" too. When it was limited to flac and pcm, relabelling the image took its track
+// list with it — the album collapsed to one 61-minute row and the cue timings, the progress bar
+// and end-of-track all went with them.
+func TestScanSplitsCueSheetOverDTSImage(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "DTSAlbum")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeCueWAV(t, filepath.Join(dir, "CDImage.wav"), 3*44100)
+	cue := "TITLE \"Surround Disc\"\nFILE \"CDImage.wav\" WAVE\n" +
+		"  TRACK 01 AUDIO\n    TITLE \"One\"\n    INDEX 01 00:00:00\n" +
+		"  TRACK 02 AUDIO\n    TITLE \"Two\"\n    INDEX 01 00:01:00\n" +
+		"  TRACK 03 AUDIO\n    TITLE \"Three\"\n    INDEX 01 00:02:00\n"
+	if err := os.WriteFile(filepath.Join(dir, "CDImage.cue"), []byte(cue), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	orig := scanProbe
+	t.Cleanup(func() { scanProbe = orig })
+	scanProbe = func(p string) (media.ProbeResult, error) {
+		if !strings.HasSuffix(p, "CDImage.wav") {
+			return orig(p)
+		}
+		// What the byte reading plus the decoder check now reports for a DTS CD: the frame
+		// geometry of the lie in fmt, with the codec taken off the payload.
+		return media.ProbeResult{Codec: "dts", Container: "wav", Rate: 44100, Channels: 2,
+			Bits: 16, BitRate: 1411000, TotalSamples: 3 * 44100, DurationMS: 3000,
+			Decodable: true, PCMCodec: "pcm_s16le"}, nil
+	}
+	s, _ := newService(t, &fakeRunner{}, t.TempDir())
+	m := addMountedLocalSource(t, s, root)
+	res, err := s.ScanChanges(context.Background(), m.ID, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Added != 3 {
+		t.Fatalf("scan = %+v, want three virtual tracks off the surround image", res)
+	}
+	tracks, err := s.ListTracks(m.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tracks) != 3 {
+		t.Fatalf("tracks = %+v, the whole-image row must not stay beside its cue tracks", tracks)
+	}
+	byNum := map[int]Track{}
+	for _, tr := range tracks {
+		byNum[tr.TrackNumber] = tr
+	}
+	for n, want := range map[int][2]uint64{1: {0, 44100}, 2: {44100, 88200}, 3: {88200, 132300}} {
+		tr := byNum[n]
+		if tr.Codec != "dts" {
+			t.Fatalf("track %d codec = %q, want the surround label so playback takes the decoder", n, tr.Codec)
+		}
+		if tr.CueStart != want[0] || tr.CueEnd != want[1] || tr.TotalSamples != want[1]-want[0] || tr.DurationMS != 1000 {
+			t.Fatalf("track %d window = %d-%d (%d samples, %dms)", n, tr.CueStart, tr.CueEnd, tr.TotalSamples, tr.DurationMS)
+		}
+	}
+	// The second scan must not churn: the split is stable, so a surround album does not
+	// rewrite its rows on every incremental pass.
+	res, err = s.ScanChanges(context.Background(), m.ID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Added != 0 || res.Updated != 0 || res.Removed != 0 {
+		t.Fatalf("incremental scan = %+v", res)
 	}
 }

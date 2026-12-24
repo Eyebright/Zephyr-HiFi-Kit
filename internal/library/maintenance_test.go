@@ -486,7 +486,7 @@ func TestLibraryCleanupPreservesHistoryAndPlaylists(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if stats != (LibraryMaintenanceStats{Tracks: 1, Mounts: 1, Playlists: 1, History: 1, Covers: 3, Audit: 1, CoversBytes: 222, CoversOrphan: 1, CoverFiles: 3, Albums: 1}) {
+	if stats != (LibraryMaintenanceStats{Tracks: 1, Mounts: 1, Playlists: 1, History: 1, Covers: 3, Audit: 1, CoversBytes: 222, CoversOrphan: 1, CoverFiles: 3, Albums: 1, LyricsNone: 1}) {
 		t.Fatalf("stats: %+v", stats)
 	}
 	n, err := s.CleanLibrary(context.Background(), "catalog", 0)
@@ -533,6 +533,44 @@ func TestLibraryCleanupPreservesHistoryAndPlaylists(t *testing.T) {
 	}
 	if _, err := s.CleanLibrary(context.Background(), "/arbitrary/log/path", 0); !errors.Is(err, ErrInvalidLibraryCleanup) {
 		t.Fatal("arbitrary cleanup accepted")
+	}
+}
+
+// The lyrics card splits the cache by where the words came from. A track belongs to its source
+// bucket only while that bucket holds text; a queued lookup and a confirmed miss both fall under
+// "nothing yet", so the four buckets always add up to the library.
+func TestLibraryMaintenanceSplitsLyricSources(t *testing.T) {
+	s, _ := maintenanceTestService(t)
+	maintenanceFixture(t, s)
+	maintenanceExec(t, s.db, `INSERT INTO tracks(id,source_id,path,rel_path,title,artist,album,scanned_at) VALUES
+		('t2','m1','/mnt/nas/two.flac','two.flac','two','artist','album b',10),
+		('t3','m1','/mnt/nas/three.flac','three.flac','three','artist','album c',10),
+		('t4','m1','/mnt/nas/four.flac','four.flac','four','artist','album d',10),
+		('t5','m1','/mnt/nas/five.flac','five.flac','five','artist','album e',10)`)
+	maintenanceExec(t, s.db, `INSERT INTO track_lyrics(track_id,source,synced,text,lines,source_mtime_ns,source_size,updated_at,provider_id,fetched_at) VALUES
+		('t1','embedded',1,'line one','[]',0,0,10,'',0),
+		('t2','sidecar',0,'line two','[]',0,0,10,'',0),
+		('t3','lrclib',1,'line three','[]',0,0,10,'lrclib',10),
+		('t4','pending',0,'','[]',0,0,10,'',0),
+		('t5','none',0,'   ','[]',0,0,10,'',0)`)
+	stats, err := s.LibraryMaintenanceStatus()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stats.LyricsEmbedded != 1 || stats.LyricsSidecar != 1 || stats.LyricsOnline != 1 {
+		t.Fatalf("source split: %+v", stats)
+	}
+	if stats.LyricsPending != 1 {
+		t.Fatalf("pending lookup not counted: %+v", stats)
+	}
+	if stats.LyricsNone != 2 {
+		t.Fatalf("empty answers: %+v", stats)
+	}
+	if stats.Tracks != 5 || stats.LyricsEmbedded+stats.LyricsSidecar+stats.LyricsOnline+stats.LyricsNone != stats.Tracks {
+		t.Fatalf("the split does not cover the library: %+v", stats)
+	}
+	if stats.Lyrics != 5 || stats.LyricsSynced != 2 {
+		t.Fatalf("cache totals drifted: %+v", stats)
 	}
 }
 

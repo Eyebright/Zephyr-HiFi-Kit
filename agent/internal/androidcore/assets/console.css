@@ -251,6 +251,18 @@ input[type="range"]:disabled { cursor: default; opacity: .38; }
 .telemetry strong.link-plain { color: var(--amber); }
 .telemetry strong.link-failed { color: var(--red); }
 
+/* P2-4: recent-play strip inside the now-playing panel. */
+.history-block { margin: 16px 4px 0; padding: 12px 13px; border: 1px solid rgba(128, 150, 184, .13); border-radius: 13px; background: rgba(255, 255, 255, .02); }
+.history-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+.history-hint { color: var(--faint); font-size: 10px; }
+.history-list { display: flex; flex-direction: column; }
+.history-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 5px 0; border-top: 1px solid rgba(128, 150, 184, .08); font-size: 12px; }
+.history-row:first-child { border-top: 0; }
+.history-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #dbe4f5; }
+.history-when { flex: none; color: var(--faint); font-size: 10px; font-variant-numeric: tabular-nums; }
+.history-state { padding: 5px 0; color: var(--faint); font-size: 11px; text-align: center; }
+.history-state[hidden] { display: none; }
+
 .pane-resizer { display: none; }
 
 .side-pane {
@@ -378,6 +390,7 @@ input[type="range"]:disabled { cursor: default; opacity: .38; }
 .queue-info { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .queue-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 650; }
 .queue-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 10px; }
+.queue-row.shuffled .queue-sub { color: rgba(242, 184, 75, .72); }
 .queue-duration { color: var(--faint); font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 10px; }
 .queue-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 210px; padding: 28px; color: var(--faint); text-align: center; }
 .queue-empty .icon { width: 36px; height: 36px; margin-bottom: 13px; }

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"hifihub/server/internal/localaudio"
+	"hifihub/server/internal/node"
 )
 
 func readDeviceEvent(t *testing.T, reader *bufio.Reader) string {
@@ -275,5 +276,100 @@ func TestNodeDeviceRegistry(t *testing.T) {
 		if m["hw"] == "hw:2,0" && m["enabled"] != false {
 			t.Fatalf("deactivate not persisted: %s", b)
 		}
+	}
+}
+
+// TestNodeDeviceListHidesNetworkOutputs pins the console's 输出设备 presentation rule: a node's
+// own list is its local sound cards. AirPlay speakers and registered DLNA renderers share
+// node_devices with the cards — the playback router, the per-hw activate switch and the network
+// devices page all read those rows directly — so the filter is presentation-only: the rows must
+// stay in storage, the switches must keep working, and GET /devices/network must keep listing them.
+func TestNodeDeviceListHidesNetworkOutputs(t *testing.T) {
+	base, _, _, a := setupFullAPI(t, "dev")
+	sp := apiSpeaker()
+	registerSpeakers(t, a, sp)
+	if err := a.nodes.SyncDevices(node.LocalNodeID, map[string]string{
+		"hw:0,0": "Built-in DAC", "hw:0,3": "HDMI",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	reg, err := a.nodes.RegisterDLNA(node.DLNARenderer{
+		NodeID:  "dlna-0f1e2d3c4b5a0001",
+		UDN:     "uuid:deadbeef-0000-4000-8000-aaaabbbb0001",
+		Name:    "客厅功放",
+		Address: "192.168.0.51:49152",
+		AVTURL:  "http://192.168.0.51:49152/AVTransport/control",
+		RCURL:   "http://192.168.0.51:49152/RenderingControl/control",
+		Caps:    node.DLNACaps{Formats: []string{"lpcm"}, MaxRate: 192000, Gapless: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	listed := func(id string) map[string]bool {
+		t.Helper()
+		s, b := doJSON(t, "GET", base+"/nodes/"+id+"/devices", nil)
+		if s != http.StatusOK {
+			t.Fatalf("devices for %s = %d %s", id, s, b)
+		}
+		got := map[string]bool{}
+		for _, item := range mustJSON(t, b)["devices"].([]any) {
+			got[item.(map[string]any)["hw"].(string)] = true
+		}
+		return got
+	}
+	stored := func(id string) map[string]bool {
+		t.Helper()
+		rows, err := a.nodes.Devices(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]bool{}
+		for _, d := range rows {
+			got[d.HW] = d.Enabled
+		}
+		return got
+	}
+
+	local := listed(node.LocalNodeID)
+	if local[sp.ID] {
+		t.Fatalf("the AirPlay speaker is still in the local 输出设备 list: %v", local)
+	}
+	if !local["hw:0,0"] || !local["hw:0,3"] {
+		t.Fatalf("a local sound card was filtered away: %v", local)
+	}
+	renderer := listed(reg.NodeID)
+	if renderer[node.DLNADeviceHW] {
+		t.Fatalf("the renderer's upnp row is still in its 输出设备 list: %v", renderer)
+	}
+	rows := stored(node.LocalNodeID)
+	if _, ok := rows[sp.ID]; !ok {
+		t.Fatal("the speaker row is gone from node_devices: the filter must be presentation-only")
+	}
+	if _, ok := stored(reg.NodeID)[node.DLNADeviceHW]; !ok {
+		t.Fatal("the renderer's device row is gone from node_devices")
+	}
+
+	// The per-hw switch is what the network page and the playback router act through, and it
+	// addresses the storage rather than the list, so a filtered-away row must still flip.
+	s, b := doJSON(t, "POST", base+"/nodes/"+node.LocalNodeID+"/devices/"+sp.ID+"/activate",
+		map[string]any{"enabled": true})
+	if s != http.StatusOK {
+		t.Fatalf("activate speaker = %d %s", s, b)
+	}
+	s, b = doJSON(t, "POST", base+"/nodes/"+reg.NodeID+"/devices/"+node.DLNADeviceHW+"/activate",
+		map[string]any{"enabled": true})
+	if s != http.StatusOK {
+		t.Fatalf("activate renderer = %d %s", s, b)
+	}
+	if rows := stored(node.LocalNodeID); !rows[sp.ID] {
+		t.Fatalf("the switch did not flip the speaker row: %v", rows)
+	}
+	if rows := stored(reg.NodeID); !rows[node.DLNADeviceHW] {
+		t.Fatalf("the switch did not flip the renderer row: %v", rows)
+	}
+	// And the 播放设备管理 page, which reads the same rows, still lists both.
+	if !networkHas(t, base, sp.ID) || !networkHas(t, base, node.DLNADeviceHW) {
+		t.Fatal("the network devices page lost a filtered output")
 	}
 }

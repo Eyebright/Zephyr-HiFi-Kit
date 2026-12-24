@@ -32,7 +32,7 @@ type AutoScanOptions struct {
 }
 
 const (
-	defaultAutoScanInterval = 30 * time.Minute
+	defaultAutoScanInterval = 120 * time.Minute
 	defaultAutoScanDrift    = time.Minute
 	defaultAutoScanStart    = 2 * time.Minute
 )
@@ -101,7 +101,7 @@ const (
 	// AutoScanOn puts this source in the schedule on its own interval.
 	AutoScanOn = 1
 	// AutoScanFollowInterval is the stored scan_interval_min meaning "use the
-	// startup default", which is 30 minutes unless the environment changed it.
+	// startup default", which is two hours unless the environment changed it.
 	AutoScanFollowInterval = 0
 )
 
@@ -304,7 +304,7 @@ func (s *Service) GetAutoScan() (AutoScanState, error) {
 // to an explicit setting of their own, once, at boot. A row that still says -1 takes
 // the value that card was enforcing: on when the legacy global switch was on, off
 // when it was off. An interval the console could never have stored is normalised to
-// 0, which keeps standing for the startup default of 30 minutes, so a source that
+// 0, which keeps standing for the startup default of two hours, so a source that
 // asked for its own rhythm keeps it. The statements are idempotent: after a run no
 // row is left outside {0, 1} or with a half-written interval, so restarting repeats
 // the work only in the sense that it changes nothing.
@@ -376,6 +376,12 @@ type autoScanner struct {
 	s         *Service
 	opts      AutoScanOptions
 	retrySoon map[string]bool
+	// backoff holds when a source that tripped the read-failure breaker may next be
+	// walked, and failStreak counts the consecutive breaker trips behind it. Without
+	// them a cloud source whose authorization expired would be re-walked on every
+	// ordinary interval — hours of hopeless requests, forever.
+	backoff    map[string]time.Time
+	failStreak map[string]int
 }
 
 // pass scans every mounted source whose own settings let it run and that is due.
@@ -431,16 +437,65 @@ func (a *autoScanner) pass(ctx context.Context) bool {
 func (a *autoScanner) isDue(m Mount) bool {
 	if m.Status != StatusMounted {
 		delete(a.retrySoon, m.ID)
+		delete(a.backoff, m.ID)
+		delete(a.failStreak, m.ID)
 		return false
 	}
 	enabled, interval := autoScanFor(m, a.opts)
 	if !enabled {
 		delete(a.retrySoon, m.ID)
+		delete(a.backoff, m.ID)
+		delete(a.failStreak, m.ID)
 		return false
+	}
+	// A breaker-delayed source waits out its window; the entry is dropped when it
+	// expires so a later success-and-failure cycle starts the doubling fresh from
+	// the streak, not from a stale due time.
+	if until, ok := a.backoff[m.ID]; ok {
+		if time.Now().Before(until) {
+			return false
+		}
+		delete(a.backoff, m.ID)
 	}
 	minAge := int64(interval / time.Second)
 	due := m.LastScan <= 0 || minAge <= 0 || time.Now().Unix()-m.LastScan >= minAge
 	return due || a.retrySoon[m.ID]
+}
+
+const (
+	// autoScanMinBackoff is the first delay a breaker-tripped source gets: an hour
+	// at least, so the scheduler never retries a hopeless walk faster than it was
+	// already attempting healthy ones.
+	autoScanMinBackoff = time.Hour
+	// autoScanMaxBackoff caps the doubling: a source left broken for days is
+	// retried twice a day, which still recovers by itself once the operator fixes
+	// the authorization, while a manual 更新扫描 always works immediately.
+	autoScanMaxBackoff = 12 * time.Hour
+)
+
+// noteFailure doubles one source's retry window for each consecutive failure-rate
+// breaker trip (1h, 2h, 4h … capped at 12h) and returns the delay applied.
+func (a *autoScanner) noteFailure(id string) time.Duration {
+	if a.backoff == nil {
+		a.backoff = map[string]time.Time{}
+	}
+	if a.failStreak == nil {
+		a.failStreak = map[string]int{}
+	}
+	a.failStreak[id]++
+	delay := autoScanMinBackoff << min(a.failStreak[id]-1, 8)
+	if delay > autoScanMaxBackoff || delay <= 0 {
+		delay = autoScanMaxBackoff
+	}
+	a.backoff[id] = time.Now().Add(delay)
+	return delay
+}
+
+// noteSuccess retires the breaker state: a source that scanned through is back on
+// its ordinary schedule, and its streak starts over at the next trip.
+func (a *autoScanner) noteSuccess(id string) {
+	delete(a.backoff, id)
+	delete(a.failStreak, id)
 }
 
 func (a *autoScanner) scanSource(ctx context.Context, m Mount) (retry bool) {
@@ -457,15 +512,25 @@ func (a *autoScanner) scanSource(ctx context.Context, m Mount) (retry bool) {
 	// ScanChanges handles per-source locking and cancellation
 	res, err := a.s.ScanChanges(ctx, m.ID, false)
 	if err != nil {
-		if ctx.Err() != nil {
+		switch {
+		case ctx.Err() != nil:
 			slog.Info("定时增量扫描已取消", "mount", m.ID)
-		} else {
+		case errors.Is(err, ErrScanFailureRate):
+			// The walk itself stopped early and the source row carries the reason;
+			// here the schedule learns to leave this source alone for a while,
+			// doubling each time it trips again.
+			delay := a.noteFailure(m.ID)
+			slog.Warn("定时增量扫描触发失败率熔断，已延后该源下一轮", "mount", m.ID,
+				"backoff", delay.String(), "连续熔断", a.failStreak[m.ID])
+			return false
+		default:
 			slog.Warn("定时增量扫描失败", "mount", m.ID, "err", err)
 		}
 	} else {
 		slog.Info("定时增量扫描完成", "mount", m.ID, "count", res.Count,
 			"added", res.Added, "updated", res.Updated, "unchanged", res.Unchanged,
 			"removed", res.Removed, "deferred", res.Deferred)
+		a.noteSuccess(m.ID)
 	}
 	if res.Deferred > 0 {
 		return true

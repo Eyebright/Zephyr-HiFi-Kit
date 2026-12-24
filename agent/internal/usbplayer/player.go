@@ -220,6 +220,31 @@ func (p *Player) Drain() error {
 	return p.Health()
 }
 
+// Reactivate restarts the USB pump after a draining END: the claimed interface
+// and transport stay open, so the next track can feed the same endpoint again.
+func (p *Player) Reactivate() error {
+	p.mu.Lock()
+	if p.closed || p.transport == nil || p.ending == nil || p.done == nil {
+		p.mu.Unlock()
+		return errors.New("usbplayer: not open")
+	}
+	select {
+	case <-p.done:
+	default:
+		p.mu.Unlock()
+		return errors.New("usbplayer: stream still active")
+	}
+	p.chunks = make(chan []byte, pcmQueueChunks)
+	p.cancel = make(chan struct{})
+	p.done = make(chan struct{})
+	p.ending = make(chan struct{})
+	p.endOnce = sync.Once{}
+	p.err = nil
+	p.mu.Unlock()
+	p.startPump()
+	return nil
+}
+
 func (p *Player) Drop() error {
 	p.mu.Lock()
 	if p.transport == nil {
@@ -286,6 +311,11 @@ func (p *Player) OpenedParams() zat.OpenedParams {
 }
 
 func (p *Player) BitPerfect() (bool, string) { return p.perfect, p.detail }
+
+// Underruns reports nothing: the usbfs pump zero-fills a starved URB instead of
+// failing, and its tail is indistinguishable from the end of a track, so any
+// counter here would false-positive on every clean EOF.
+func (p *Player) Underruns() uint64 { return 0 }
 
 func (p *Player) Health() error {
 	p.mu.RLock()

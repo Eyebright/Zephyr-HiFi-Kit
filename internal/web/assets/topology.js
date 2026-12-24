@@ -3,7 +3,6 @@
 I18n.register("topology", {
   title: ["设备拓扑", "裝置拓撲", "Device topology"],
   listTitle: ["播放设备", "播放裝置", "Playback devices"],
-  intro: ["服务端、终端与其输出设备的连接关系。", "伺服器、終端與其輸出裝置的連線關係。", "How the server, its terminals and their outputs connect."],
   mapBtn: ["拓扑", "拓撲", "Map"],
   listBtn: ["列表", "列表", "List"],
   refresh: ["刷新", "重新整理", "Refresh"],
@@ -31,6 +30,8 @@ I18n.register("topology", {
   sheetClose: ["收起详情", "收起詳情", "Close details"],
   devNone: ["无输出设备", "無輸出裝置", "No outputs"],
   devLoading: ["输出设备读取中…", "輸出裝置讀取中…", "Reading outputs…"],
+  devsShow: ["展开输出", "展開輸出", "Show outputs"],
+  devsHide: ["收起输出", "收起輸出", "Hide outputs"],
   devCast: ["设为输出", "設為輸出", "Use as output"],
   actCast: ["推流", "推流", "Cast"],
   actCastHint: ["在该终端的输出上打开播放器。", "在該終端的輸出上開啟播放器。", "Open the player on this terminal's output."],
@@ -50,15 +51,22 @@ I18n.register("topology", {
   ctrlNever: ["尚未使用", "尚未使用", "Not used yet"],
   actRevokeGrant: ["撤销授权", "撤銷授權", "Revoke"],
   grantRevoked: ["已撤销该控制器的播放授权。", "已撤銷該控制器的播放授權。", "That controller's playback grant was revoked."],
+  netLayer: ["网络播放设备", "網路播放裝置", "Network playback devices"],
+  netHint: ["只显示在线的网络输出；离线的会自动离开拓扑。启用、配对与移除在设备列表里进行。", "只顯示在線的網路輸出；離線的會自動離開拓撲。啟用、配對與移除在裝置列表裡進行。", "Only online network outputs appear; offline ones leave the topology on their own. Enabling, pairing and removal live in the device list."],
+  netDisabled: ["未启用", "未啟用", "Not enabled"],
   idleBtn: ["空闲链路", "空閒鏈路", "Idle links"],
   idleHint: ["开启后为就绪但未播放的输出画一条静态细线。", "開啟後為就緒但未播放的輸出畫一條靜態細線。", "Draw a static hairline to outputs that are ready but idle."],
   aggregateFail: ["拓扑聚合读取失败：{message}", "拓撲聚合讀取失敗：{message}", "The topology read failed: {message}"]
 });
 const tpT = (key, params) => I18n.t("topology." + key, params);
 
-const TP_IDLE_KEY = "zephyr-topology-idle-links", TP_MODE_KEY = "zephyr-topology-mode", TP_SLOW_MS = 15000;
+const TP_IDLE_KEY = "zephyr-topology-idle-links", TP_MODE_KEY = "zephyr-topology-mode", TP_DEV_KEY = "zephyr-topology-server-outputs", TP_SLOW_MS = 15000;
 function tpIdlePref() {
   try { return localStorage.getItem(TP_IDLE_KEY) === "1"; } catch (e) { return false; }
+}
+// The host's own outputs fold away by default; a user who opened them once keeps them open.
+function tpServerOpenPref() {
+  try { return localStorage.getItem(TP_DEV_KEY) === "1"; } catch (e) { return false; }
 }
 // The page keeps one header across both modes, so the choice the user last made wins over the
 // width heuristic; the media query is only the first-run default.
@@ -71,13 +79,14 @@ function tpNarrow() {
 function tpMotionOK() {
   try { return !window.matchMedia("(prefers-reduced-motion: reduce)").matches; } catch (e) { return true; }
 }
-// mode: what the user picked. controllers/discoveryAt/controllerAt are the slow layer's
-// own clock, so a 4 s repaint cycle does not turn into a 4 s discovery poll.
+// mode: what the user picked. The controller, network and discovery layers each keep their own
+// slow clock, so a 4 s repaint cycle does not turn into a 4 s discovery poll.
 const TOPO = {
   mode: tpStoredMode() || "map", selected: "", device: "", offline: false, playLoaded: new Set(),
-  open: new Set(),
+  open: new Set(), serverOpen: tpServerOpenPref(),
   links: {}, idle: tpIdlePref(), controllers: null, controller: "", controllerAt: 0, controllerBlocked: false,
-  discoveryAt: 0, fail: ""
+  network: null, networkAt: 0, networkBlocked: false,
+  discoveryAt: 0, fail: "", busy: null
 };
 
 function tpActive() {
@@ -114,6 +123,11 @@ function tpDeviceState(n, d, key) {
 }
 function tpTerminals() {
   return filteredNodes().filter(n => !n.local);
+}
+// The map reads the same merged discovery list the device-list card manages, and shows only the
+// registered rows that are online right now — an offline speaker leaves without a manual refresh.
+function tpNetDevices() {
+  return Array.isArray(TOPO.network) ? TOPO.network.filter(r => r && r.online === true && r.device_key) : [];
 }
 function tpServerNode() {
   return S.nodes.find(n => n.local) || { node_id: "local", alias: "", local: true, status: "online" };
@@ -175,25 +189,36 @@ function tpMapMarkup() {
     parts.push(`<div class="tp-layer">${esc(tpT("layerTerminals"))} · ${esc(I18n.number(online.length))}</div>`);
     parts.push(online.length ? `<div class="tp-nodes">${online.map(tpNodeMarkup).join("")}</div>` : `<p class="tp-hint">${esc(tpT("noOnline"))}</p>`);
   }
+  const net = tpNetMarkup();
+  if (net) parts.push(net);
   if (TC.admin && TC.discovery.items.length) parts.push(tpPendingMarkup(TC.discovery.items));
   parts.push(tpControllerMarkup());
   if (TOPO.fail) parts.push(`<p class="tp-fail" role="status">${esc(tpT("aggregateFail", { message: TOPO.fail }))}</p>`);
   return parts.join("");
 }
 function tpServerMarkup() {
-  const n = tpServerNode(), devs = S.nodeDevs[n.node_id] || [];
+  const n = tpServerNode();
+  // AirPlay speakers are host device rows, and the network layer shows the same endpoints; a
+  // device that layer renders leaves the host's own output list so it appears exactly once.
+  const shown = new Set(tpNetDevices().map(r => r.device_key));
+  const devs = (S.nodeDevs[n.node_id] || []).filter(d => !shown.has(tpDeviceKey(n.node_id, d)));
   const live = PB.deviceKey && playbackNodeID(PB.deviceKey) === n.node_id;
   // The host opens the same detail pane as a terminal, so its card carries the node
-  // identifier and the selection state; only agent-only chrome stays off it.
+  // identifier and the selection state; only agent-only chrome stays off it. Its outputs are
+  // the same row list a terminal card uses, folded by default and staying folded while the
+  // host carries the sound: four driver rows pushed every terminal below the fold, and the
+  // fold that hides them must not hide the output that can still be stopped — so a collapsed
+  // live host keeps showing that one row, and only that one.
+  const open = TOPO.serverOpen;
+  const only = open || !live ? null : devs.filter(d => tpDeviceKey(n.node_id, d) === PB.deviceKey).slice(0, 1)[0] || null;
   return `<div class="tp-server" data-server="yes" data-state="${tpNodeState(n)}" data-selected="${TOPO.selected === n.node_id ? "yes" : "no"}"${live ? ' data-live="yes"' : ""}>
-    <button type="button" class="tp-node-title" data-act="tp-select" data-id="${esc(n.node_id)}" aria-pressed="${TOPO.selected === n.node_id}">${icon("server", 16)}<span>${esc(n.alias || tpT("layerServer"))}</span>${statusBadge(n.status)}</button>
-    <span class="sub">${esc(tpT("outputsCount", { count: I18n.number(devs.length) }))}</span>
-    ${devs.length ? devs.map(d => tpServerChip(n, d)).join("") : `<span class="sub">${esc(tpT("devNone"))}</span>`}
+    <button type="button" class="tp-node-title" data-act="tp-select" data-id="${esc(n.node_id)}" aria-pressed="${TOPO.selected === n.node_id}">${icon("server", 16)}<span>${esc(tcHostAlias(n) || tpT("layerServer"))}</span>${statusBadge(n.status)}</button>
+    <span class="sub">${esc(tpT("outputsCount", { count: I18n.number(devs.length) }))}</span>${devs.length ? `
+    <button type="button" class="btn ghost xs" data-act="tp-server-devs" aria-expanded="${open}">${esc(tpT(open ? "devsHide" : "devsShow"))}</button>` : ""}${devs.length && only ? `
+    <div class="tp-node-devs">${tpDeviceRows(n, [only])}</div>` : ""}${devs.length && open ? `
+    <div class="tp-node-devs"><span class="lbl">${esc(tpT("layerOutputs"))}</span>${tpDeviceRows(n, devs)}</div>` : ""}${devs.length ? "" : `
+    <span class="sub">${esc(tpT("devNone"))}</span>`}
   </div>`;
-}
-function tpServerChip(n, d) {
-  const key = tpDeviceKey(n.node_id, d), state = tpDeviceState(n, d, key);
-  return `<span class="tp-dev tp-chip" data-device-key="${esc(key)}" data-state="${state}"><span class="tp-dev-name">${esc(tcDeviceName(d))}</span>${tpDeviceActions(n, d, key, n.playing && (state === "live" || key === PB.deviceKey))}</span>`;
 }
 function tpDeviceActions(n, d, key, stoppable) {
   const pick = tpPlayable(n, d) ? `<button type="button" class="btn ${key === PB.deviceKey ? "primary" : "ghost"} xs" data-act="pb-device-pick" data-device-key="${esc(key)}" aria-pressed="${key === PB.deviceKey}">${esc(tpT("devCast"))}</button>` : "";
@@ -259,6 +284,24 @@ function tpControllerMarkup() {
     </article>`;
   }).join("")}</div>`;
 }
+function tpNetMarkup() {
+  const rows = tpNetDevices();
+  if (!rows.length) return "";
+  return `<div class="tp-layer">${esc(tpT("netLayer"))} · ${esc(I18n.number(rows.length))}</div>
+    <p class="tp-hint">${esc(tpT("netHint"))}</p><div class="tp-cards">${rows.map(tpNetCard).join("")}</div>`;
+}
+// A network output card keeps the two playback controls an output row already offers — use as
+// output, and stop while it is the current one. Registration and pairing stay in the list card,
+// so the switch that decides what may play keeps a single home.
+function tpNetCard(r) {
+  const key = String(r.device_key), current = key === PB.deviceKey;
+  const acts = `${current ? `<button type="button" class="btn ghost xs" data-act="play-stop" data-id="${esc(key)}" title="${esc(tpT("actStop"))}">${icon("stop", 12)}</button>` : ""}${r.enabled ? `<button type="button" class="btn ${current ? "primary" : "ghost"} xs" data-act="pb-device-pick" data-device-key="${esc(key)}" aria-pressed="${current}">${esc(tpT("devCast"))}</button>` : ""}`;
+  return `<article class="tp-card" data-tp-kind="netdev" data-net-kind="${esc(String(r.kind || ""))}" data-device-key="${esc(key)}" data-enabled="${r.enabled ? "yes" : "no"}">
+    <span class="tp-net-head"><span class="tp-dot tp-dot-online" aria-hidden="true"></span><strong>${esc(r.name || key)}</strong>${tcNetworkKindBadge(r.kind)}${r.enabled ? "" : badge(tpT("netDisabled"), "warn")}</span>
+    <span class="sub mono">${esc(r.address || tcT("notReported"))}</span>${acts ? `
+    <span class="tp-card-acts">${acts}</span>` : ""}
+  </article>`;
+}
 function tpOfflineMarkup() {
   const offline = tpTerminals().filter(n => n.status !== "online");
   if (!offline.length) return "";
@@ -287,7 +330,7 @@ function tpDetailMarkup() {
   const target = playable.map(d => tpDeviceKey(id, d)).find(key => key === PB.deviceKey) || (playable[0] ? tpDeviceKey(id, playable[0]) : "");
   // The drawer's own tab nav is hidden here, so the panel always shows the overview slice.
   TC.detailTab = "overview";
-  return `<div class="tp-detail-head"><h2>${icon(n.local ? "server" : "speaker", 16)} ${esc(n.alias || shortId(id))}</h2>${statusBadge(n.status)}${!n.local && n.authorized !== undefined ? authBadge(n) : ""}<button type="button" class="btn ghost xs tp-close" data-act="tp-close" aria-label="${esc(tpT("sheetClose"))}">${icon("x", 14)}</button></div>
+  return `<div class="tp-detail-head"><h2>${icon(n.local ? "server" : "speaker", 16)} ${esc(n.local ? tcHostAlias(n) || shortId(id) : n.alias || shortId(id))}</h2>${statusBadge(n.status)}${!n.local && n.authorized !== undefined ? authBadge(n) : ""}<button type="button" class="btn ghost xs tp-close" data-act="tp-close" aria-label="${esc(tpT("sheetClose"))}">${icon("x", 14)}</button></div>
     <div class="tp-detail-acts">
       ${target ? `<button type="button" class="btn primary sm" data-act="tp-cast" data-id="${esc(id)}">${icon("send", 13)} ${esc(tpT("actCast"))}</button>` : ""}
       ${target && n.playing ? `<button type="button" class="btn danger sm" data-act="play-stop" data-id="${esc(target)}">${icon("stop", 13)} ${esc(tpT("actStop"))}</button>` : ""}
@@ -332,7 +375,6 @@ function tpSetMode(mode) {
   // The sidebar mirrors the two modes as sub-entries, so a mode change is also a route change.
   if (typeof renderSidebarNav === "function") renderSidebarNav();
   if (TOPO.mode === "list") {
-    if (tpExpandList() && typeof paintNodeTable === "function") paintNodeTable();
     // The remote controller list only renders in the list, so entering it reads the grants
     // right away instead of waiting for the next poll tick.
     if (typeof refreshPlayAuth === "function") refreshPlayAuth(true);
@@ -420,9 +462,9 @@ async function tpNodesRead(root, epoch) {
   let value;
   try { value = await api("GET", "/topology"); }
   catch (e) {
-    if (e && (e.status === 401 || e.status === 403)) { TOPO.fail = ""; return api("GET", "/nodes"); }
+    if (e && (e.status === 401 || e.status === 403)) { TOPO.fail = ""; return readNodes(); }
     TOPO.fail = (e && e.message) || String(e);
-    return api("GET", "/nodes");
+    return readNodes();
   }
   if (!tcHere(root, epoch)) return [];
   const rows = Array.isArray(value && value.nodes) ? value.nodes : [];
@@ -468,6 +510,23 @@ async function tpLoadControllers(force) {
   }
   if (tpActive()) paintTopology();
 }
+// The merged discovery list is the network layer's one read; presence writes already raise the
+// device-events revision, so a speaker going quiet reaches the map through the forced path.
+async function tpLoadNetwork(force) {
+  if (!TC.admin) { TOPO.network = null; TOPO.networkBlocked = false; return; }
+  const now = Date.now();
+  if (!force && (TOPO.networkBlocked || now - TOPO.networkAt < TP_SLOW_MS)) return;
+  TOPO.networkAt = now;
+  try {
+    const value = await api("GET", "/devices/network");
+    TOPO.network = Array.isArray(value?.devices) ? value.devices : [];
+    TOPO.networkBlocked = false;
+  } catch (e) {
+    TOPO.network = null;
+    TOPO.networkBlocked = e?.status === 403;
+  }
+  if (tpActive()) paintTopology();
+}
 async function tpTickDiscovery(force) {
   if (!TC.admin) return;
   const now = Date.now();
@@ -475,28 +534,27 @@ async function tpTickDiscovery(force) {
   TOPO.discoveryAt = now;
   await refreshTerminalDiscovery($("#terminal-center"), TC.epoch);
 }
+// F9: the view poll, the device-events inventory pass and an explicit tp-refresh can all
+// reach the map at once. Concurrent callers share one in-flight promise (the TC.busy merge),
+// so overlapping rounds cannot race their writes into TOPO and S.
 async function refreshTopology(force = false) {
-  await refreshTerminalCenter(true);
-  await Promise.allSettled([tpTickDiscovery(force), tpLoadControllers(force)]);
-  if (tpActive()) paintTopology();
+  if (TOPO.busy) return TOPO.busy;
+  const work = (async () => {
+    await refreshTerminalCenter(true);
+    await Promise.allSettled([tpTickDiscovery(force), tpLoadControllers(force), tpLoadNetwork(force)]);
+    if (tpActive()) paintTopology();
+  })();
+  TOPO.busy = work;
+  try { return await work; } finally { if (TOPO.busy === work) TOPO.busy = null; }
 }
 // Writes from either half of the devices page come through here: map mode re-reads the aggregate,
 // list mode keeps the workspace's per-node refresh.
 function refreshDevicesView(force = false) {
   if (tpActive()) return refreshTopology(force);
-  tpExpandList();
   // The remote controller card renders under this list, so its read belongs here; the map keeps
   // its own controller layer instead of paying for the card.
   const auth = typeof refreshPlayAuth === "function" ? refreshPlayAuth(force, true) : null;
   return Promise.all([auth, refreshTerminalCenter()]);
-}
-// The list view is the same devices the map draws, so entering it opens each terminal's outputs
-// once instead of leaving a second layer to unfold. A manual collapse still sticks.
-function tpExpandList() {
-  if (TC.listExpanded) return false;
-  TC.listExpanded = true;
-  (S.nodes || []).forEach(n => TC.expanded.add(n.node_id));
-  return true;
 }
 async function tpRevokeGrant(id) {
   if (!id || !await terminalRequireAdmin()) return;
@@ -528,11 +586,27 @@ document.addEventListener("click", e => {
 Object.assign(ACT, {
   "tp-mode": ds => tpSetMode(ds.mode),
   "tp-refresh": () => {
-    TOPO.playLoaded.clear(); TOPO.discoveryAt = 0; TOPO.controllerAt = 0;
+    TOPO.playLoaded.clear(); TOPO.discoveryAt = 0; TOPO.controllerAt = 0; TOPO.networkAt = 0;
     invalidateDeviceInventory();
-    return refreshDeviceInventory();
+    if (!tpActive()) return refreshDeviceInventory();
+    // F9: the map rides the busy merge in refreshTopology instead of firing a bare
+    // inventory round on top of the debounce it just scheduled; disarming the pending
+    // flag leaves the player bar to pick up the bumped revision on its own clock.
+    DEVICE_EVENTS.pending = false;
+    return refreshTopology(true);
   },
   "tp-idle": () => tpSetIdle(!TOPO.idle),
+  "tp-server-devs": () => {
+    TOPO.serverOpen = !TOPO.serverOpen;
+    try { localStorage.setItem(TP_DEV_KEY, TOPO.serverOpen ? "1" : "0"); } catch (e) { /* private mode keeps it for the session */ }
+    const root = tpRoot();
+    if (root) {
+      tpSetMarkup(root.querySelector(".tp-map"), tpMapMarkup());
+      // Opening or closing the output list changes the height of the card, so re-measure
+      // the server-to-terminal links right away instead of leaving them on old geometry.
+      tpScheduleLinks(root);
+    }
+  },
   "tp-offline": () => {
     TOPO.offline = !TOPO.offline;
     const el = $("#view .tp-root .tp-offline");

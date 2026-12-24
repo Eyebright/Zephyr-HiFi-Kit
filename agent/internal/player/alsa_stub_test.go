@@ -21,4 +21,7 @@ func TestStubPlayerErrors(t *testing.T) {
 	if err := p.Close(); err != nil {
 		t.Fatalf("stub Close should be a no-op, got %v", err)
 	}
+	if n := p.Underruns(); n != 0 {
+		t.Fatalf("stub Underruns should report 0, got %d", n)
+	}
 }

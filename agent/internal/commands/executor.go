@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -36,6 +37,8 @@ type Executor struct {
 	playing     func() bool
 	playProtect func() bool
 	rebootPath  string
+	// hostOS gates the Linux-only agent-logs command; tests override it.
+	hostOS string
 
 	// agent-upgrade inputs. download fetches a distribution path from this
 	// agent's own server; arch/currentVersion enable the idempotency check that
@@ -44,6 +47,9 @@ type Executor struct {
 	currentVersion string
 	dataDir        string
 	download       func(ctx context.Context, urlPath, dest string) (string, error)
+	// Non-Debian tar.gz install targets (overridable in tests).
+	agentBinPath  string
+	agentUnitPath string
 
 	// apt-source / apt-install filesystem targets (overridable in tests).
 	aptKeyringDir string
@@ -62,6 +68,7 @@ func New(run systemctrl.Runner, serverURL string, playing, playProtect func() bo
 		playing:     playing,
 		playProtect: playProtect,
 		rebootPath:  "/var/run/reboot-required",
+		hostOS:      runtime.GOOS,
 	}
 }
 
@@ -119,6 +126,8 @@ func (e *Executor) Execute(ctx context.Context, cmd serverclient.Command) (resul
 		return e.aptSource(ctx, cmd.Params.Sources)
 	case "apt-install":
 		return e.aptInstall(ctx, cmd.Params.Packages)
+	case "agent-logs":
+		return e.agentLogs(ctx)
 	default:
 		return serverclient.CommandResult{Status: "err", Log: fmt.Sprintf("unknown command type %q", cmd.Type)}
 	}
@@ -217,23 +226,42 @@ func (e *Executor) osUpgrade(ctx context.Context, packages []string) serverclien
 	return serverclient.CommandResult{Status: status, Log: log.String(), Data: data}
 }
 
-// UpgradeData is the agent-upgrade result payload.
+// UpgradeData is the agent-upgrade result payload. Stage names the pipeline step the
+// upgrade reached (or failed in) as a machine-readable token — download, verify, install,
+// dpkg or restart — so the server and console can classify a failure without scraping the
+// human log. It is empty for a command rejected before any transfer began.
 type UpgradeData struct {
 	Version   string `json:"version"`
 	Arch      string `json:"arch"`
 	SHA256    string `json:"sha256"`
 	Installed bool   `json:"installed"`
+	Stage     string `json:"stage,omitempty"`
 }
 
-// agentUpgrade installs the exact signed-chain agent deb the server pinned,
-// verifies its sha256 before dpkg touches it, and lets the deb's postinst restart
-// the unit. It is idempotent by version so the post-restart re-poll of a still
-// pending command reports success instead of reinstalling in a loop.
+// Upgrade pipeline stages, in order. Reported on UpgradeData.Stage.
+const (
+	StageDownload = "download"
+	StageVerify   = "verify"
+	StageInstall  = "install"
+	StageDpkg     = "dpkg"
+	StageRestart  = "restart"
+)
+
+// agentUpgrade installs the exact agent package the server pinned, verifies its
+// sha256 before applying it, and restarts the agent service. Debian systems use
+// dpkg on the deb; other systemd systems unpack the static tar.gz into
+// /usr/local/bin and /etc/systemd/system. It is idempotent by version so the
+// post-restart re-poll of a still pending command reports success instead of
+// reinstalling in a loop.
 func (e *Executor) agentUpgrade(ctx context.Context, p serverclient.CommandParams) serverclient.CommandResult {
 	var log strings.Builder
+	// curStage tracks the furthest step entered, so every failure reports the stage
+	// it died in as well as the human-readable log line.
+	var curStage string
 	fail := func(msg string) serverclient.CommandResult {
 		log.WriteString(msg + "\n")
-		return serverclient.CommandResult{Status: "err", Log: log.String()}
+		return serverclient.CommandResult{Status: "err", Log: log.String(),
+			Data: UpgradeData{Version: p.Version, Arch: p.Arch, Stage: curStage}}
 	}
 	if e.playing != nil && e.playing() && e.playProtect != nil && e.playProtect() {
 		return fail("FR-3.10：终端正在播放，请先停止播放再升级")
@@ -250,14 +278,23 @@ func (e *Executor) agentUpgrade(ctx context.Context, p serverclient.CommandParam
 	if p.Version == e.currentVersion {
 		log.WriteString(fmt.Sprintf("已运行目标版本 %s，无需重复安装。\n", p.Version))
 		return serverclient.CommandResult{Status: "ok", Log: log.String(),
-			Data: UpgradeData{Version: p.Version, Arch: p.Arch, SHA256: p.SHA256, Installed: false}}
+			Data: UpgradeData{Version: p.Version, Arch: p.Arch, SHA256: p.SHA256,
+				Installed: false, Stage: StageRestart}}
 	}
 	if e.download == nil {
 		return fail("终端未配置下载通道，无法自升级")
 	}
 	name := filepath.Base(p.URL)
-	if !strings.HasSuffix(name, ".deb") || strings.Contains(name, "..") {
+	isTarGz := strings.HasSuffix(name, ".tar.gz")
+	if (!strings.HasSuffix(name, ".deb") && !isTarGz) || strings.Contains(name, "..") {
 		return fail(fmt.Sprintf("非法的分发文件名 %q", name))
+	}
+	if isTarGz {
+		if _, err := e.lookup("systemctl"); err != nil {
+			return fail("此系统未安装 systemctl（非 systemd），暂不支持 Agent 的 tar.gz 自升级。")
+		}
+	} else if _, err := e.lookup("dpkg"); err != nil {
+		return fail("此系统未安装 dpkg（非 Debian 系），暂不支持 Agent 的 deb 自升级。")
 	}
 	dir := e.dataDir
 	if dir == "" {
@@ -266,21 +303,33 @@ func (e *Executor) agentUpgrade(ctx context.Context, p serverclient.CommandParam
 	dest := filepath.Join(dir, "updates", name)
 	uctx, cancel := context.WithTimeout(ctx, 600*time.Second)
 	defer cancel()
+	curStage = StageDownload
 	log.WriteString("$ download " + p.URL + "\n")
 	got, err := e.download(uctx, p.URL, dest)
 	if err != nil {
 		return fail(fmt.Sprintf("下载失败: %v", err))
 	}
+	curStage = StageVerify
 	if !strings.EqualFold(got, p.SHA256) {
 		_ = os.Remove(dest)
 		return fail(fmt.Sprintf("SHA256 校验失败: got %s want %s", got, p.SHA256))
 	}
 	log.WriteString("sha256 校验通过: " + got + "\n")
+	if isTarGz {
+		if err := e.installTarGzAgent(uctx, dest, dir, &log, &curStage); err != nil {
+			return fail(err.Error())
+		}
+		log.WriteString("安装完成，已重启终端服务以加载新版本。\n")
+		return serverclient.CommandResult{Status: "ok", Log: log.String(),
+			Data: UpgradeData{Version: p.Version, Arch: p.Arch, SHA256: got,
+				Installed: true, Stage: curStage}}
+	}
 	// Detach dpkg into a transient scope: the deb postinst restarts this very
 	// unit, so a same-cgroup install would be killed mid-transaction.
 	// Keep modified agent.env instead of prompting: unattended upgrades have no
 	// TTY, and a conffile prompt would abort the transaction.
-	if _, lpErr := exec.LookPath("systemd-run"); lpErr == nil {
+	curStage = StageDpkg
+	if _, lpErr := e.lookup("systemd-run"); lpErr == nil {
 		out, rerr := e.run.Run(uctx, "systemd-run", "--scope", "--quiet", "dpkg", "--force-confdef", "--force-confold", "-i", dest)
 		log.WriteString("$ systemd-run --scope --quiet dpkg --force-confdef --force-confold -i " + dest + "\n" + out)
 		if rerr != nil {
@@ -293,7 +342,11 @@ func (e *Executor) agentUpgrade(ctx context.Context, p serverclient.CommandParam
 			return fail(fmt.Sprintf("dpkg 安装失败: %v", rerr))
 		}
 	}
+	// The transaction committed; the deb's postinst performs the service restart,
+	// the last stage. Reporting it lets the fleet view show "pending restart".
+	curStage = StageRestart
 	log.WriteString("安装完成，deb postinst 将重启终端服务以加载新版本。\n")
 	return serverclient.CommandResult{Status: "ok", Log: log.String(),
-		Data: UpgradeData{Version: p.Version, Arch: p.Arch, SHA256: got, Installed: true}}
+		Data: UpgradeData{Version: p.Version, Arch: p.Arch, SHA256: got,
+			Installed: true, Stage: curStage}}
 }

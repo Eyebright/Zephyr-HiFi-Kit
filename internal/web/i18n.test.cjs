@@ -89,25 +89,67 @@ test("formatters follow locale without changing source timestamps or values", ()
 });
 
 test("only marked UI elements are translated, not arbitrary user content", () => {
-  const h = harness({ saved: "en" }), user = { textContent: "管理员" };
-  const title = { textContent: "管理员", getAttribute: () => "core.administrator" };
+  const h = harness({ saved: "en" }), user = { textContent: "设置" };
+  const title = { textContent: "设置", getAttribute: () => "core.settings" };
   const placeholder = { getAttribute: () => "core.search", setAttribute(name, value) { this[name] = value; } };
   h.context.document.querySelectorAll = selector => selector === "[data-i18n]" ? [title] : selector === "[data-i18n-placeholder]" ? [placeholder] : [];
   h.run("I18n.apply()");
-  assert.equal(title.textContent, "Administrator");
+  assert.equal(title.textContent, "Settings");
   assert.equal(placeholder.placeholder, "Global search");
-  assert.equal(user.textContent, "管理员");
+  assert.equal(user.textContent, "设置");
 });
 
 test("message codes select translations while unknown diagnostics stay intact", () => {
   const h = harness({ saved: "en" });
   h.run("I18n.register('errors', { denied: ['操作被拒绝', '操作遭拒絕', 'Operation denied'] })");
   assert.equal(h.run("I18n.message({message_code:'errors.denied',error:'原始诊断'})"), "Operation denied");
-  assert.match(h.run("I18n.message({error:'设备 音乐房 <offline>'})"), /Original diagnostic: 设备 音乐房 <offline>/);
+  assert.match(h.run("I18n.message({error:'disk full offline'})"), /Original diagnostic: disk full offline/);
   assert.equal(h.run("I18n.detail('歌曲名称')"), "歌曲名称");
   h.run("I18n.register('errors', { bad_request: ['请求无效', '請求無效', 'Invalid request'] })");
-  assert.match(h.run("I18n.message({message_code:'errors.bad_request',error:'路径 /音乐 无效'})"), /Invalid request\nOriginal diagnostic: 路径 \/音乐 无效/);
+  assert.equal(h.run("I18n.message({message_code:'errors.bad_request',error:'路径 /音乐 无效'})"), "Invalid request");
+  assert.match(h.run("I18n.message({message_code:'errors.bad_request',error:'path /music invalid'})"), /Invalid request\nOriginal diagnostic: path \/music invalid/);
   assert.match(h.run("I18n.message({message_code:'errors.denied',detail:'external stderr'})"), /Operation denied\nOriginal diagnostic: external stderr/);
+  h.run("I18n.setPreference('zh-TW')");
+  assert.equal(h.run("I18n.message({message_code:'errors.bad_request',error:'路径 /音乐 无效'})"), "請求無效");
+  assert.match(h.run("I18n.message({message_code:'errors.bad_request',error:'路徑 /音樂 無效'})"), /請求無效\n原始診斷：路徑 \/音樂 無效/);
+  h.run("I18n.setPreference('zh-CN')");
+  assert.match(h.run("I18n.message({message_code:'errors.bad_request',error:'路径 /音乐 无效'})"), /请求无效\n原始诊断：路径 \/音乐 无效/);
+});
+
+test("initial locale follows the server-rendered shell language without writing storage", () => {
+  const storage = new Map([["zephyr-ui-language", "server"]]);
+  const writes = [];
+  const context = {
+    navigator: { languages: ["en-US"] },
+    localStorage: {
+      getItem(key) { return storage.get(key) ?? null; },
+      setItem(key, value) { writes.push([key, value]); storage.set(key, value); }
+    },
+    document: { documentElement: { lang: "en" }, querySelectorAll: () => [], addEventListener() {} }
+  };
+  vm.createContext(context);
+  vm.runInContext(fs.readFileSync(path.join(assets, "i18n.js"), "utf8"), context);
+  assert.equal(vm.runInContext("I18n.locale", context), "en");
+  assert.equal(context.document.documentElement.lang, "en");
+  vm.runInContext("I18n.setDefault('zh-TW')", context);
+  assert.equal(vm.runInContext("I18n.locale", context), "zh-TW");
+  assert.deepEqual(writes, []);
+});
+
+test("catalog sources have no duplicate keys and zh-TW has no simplified-only characters", () => {
+  const simplified = /[时这为说会对发实现见动务单选择电话开关线网体数据记录设项应该从与进还过将无个么吗让给获输错视频专备间两图导内补环门问题长条头显标签认证语读写听声乐书车东马鱼龙华国爱广学觉义礼万亿币银钱价买卖费资产业术农铁钢红绿蓝复种历压边变处传断队难点热启码软构层删闭仅临优状态总览确检测试验锁凭载远连续]/;
+  for (const file of dictionaries) {
+    const source = fs.readFileSync(path.join(assets, file), "utf8");
+    const seen = new Map();
+    source.split("\n").forEach((line, index) => {
+      const match = line.match(/^\s*"((?:[^"\\]|\\.)*)":\s*\[\s*"((?:[^"\\]|\\.)*)"\s*,\s*"((?:[^"\\]|\\.)*)"\s*,\s*"((?:[^"\\]|\\.)*)"/);
+      if (!match) return;
+      assert.ok(!seen.has(match[1]), file + ":" + (index + 1) + " duplicate key " + match[1] + " (first at line " + seen.get(match[1]) + ")");
+      seen.set(match[1], index + 1);
+      assert.ok(!simplified.test(match[3]), file + ":" + (index + 1) + " zh-TW contains simplified character: " + match[3]);
+      assert.ok(!/[\u3400-\u9fff]/.test(match[4]), file + ":" + (index + 1) + " en contains CJK: " + match[4]);
+    });
+  }
 });
 
 test("request errors keep non-JSON and nested diagnostics visible", async () => {
@@ -159,6 +201,8 @@ test("all catalogs have three nonempty translations and identical interpolation 
     const source = fs.readFileSync(path.join(assets, file), "utf8");
     for (const match of source.matchAll(/I18n\.t\(\s*["']([^"']+)["']\s*[,)]/g)) assert.ok(all.has(match[1]) || match[1].startsWith("core."), file + " missing " + match[1]);
     for (const match of source.matchAll(/app[TH]\(\s*["']([^"']+)["']\s*[,)]/g)) assert.ok(all.has("app." + match[1]), file + " missing app." + match[1]);
-    for (const match of source.matchAll(/(?:lb|fv|tc|ti)T\(\s*["']([^"']+)["']\s*[,)]/g)) assert.ok(all.has("features." + match[1]), file + " missing features." + match[1]);
+    // F4: lbT/fvT/tcT are now aliases of app.js's featT — scan the shared name too so any
+    // direct features call in app.js keeps being validated against i18n-features.js.
+    for (const match of source.matchAll(/(?:lb|fv|tc|ti|feat)T\(\s*["']([^"']+)["']\s*[,)]/g)) assert.ok(all.has("features." + match[1]), file + " missing features." + match[1]);
   }
 });

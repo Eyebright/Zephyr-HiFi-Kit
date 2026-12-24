@@ -124,7 +124,7 @@ function makeDOM() {
 }
 
 function harness(t) {
-  const h = { calls: [], unexpected: [], actions: [], nodes: [], devices: [], plays: {}, queues: {}, intervals: new Map(), timeouts: new Map(), sources: [], observers: [], now: 100000 };
+  const h = { calls: [], unexpected: [], actions: [], nodes: [], devices: [], plays: {}, queues: {}, spectra: {}, intervals: new Map(), timeouts: new Map(), sources: [], observers: [], now: 100000 };
   const document = makeDOM(); let timer = 0, deviceRevision = 0;
   const context = {
     console, URL, URLSearchParams, AbortController, document,
@@ -160,24 +160,55 @@ function harness(t) {
         if (pathname === "/nodes") return h.nodes;
         if (pathname === "/playback/devices") return h.devices;
         if (pathname === "/tracks" || pathname === "/playlists") return [];
+        if (pathname === "/library/browse") return { category: "tracks", page: 1, page_size: 200, total: 0, items: [] };
         if (pathname.startsWith("/tracks/")) return { id: decodeURIComponent(pathname.slice(8)), cover_hash: "cover-" + pathname.slice(8) };
         if (/^\/playlists\/[^/]+$/.test(pathname)) return { id: decodeURIComponent(pathname.slice(11)), name: "Playlist", items: [] };
         if (pathname === "/listening") return { listen_ms: 3000, track_count: 1, album_count: 1, artist_count: 1, unmeasured_plays: 0, genres: [], artists: [], recent_albums: [] };
-        const match = pathname.match(/^\/nodes\/([^/]+)\/(play|queue)$/);
+        const match = pathname.match(/^\/nodes\/([^/]+)\/(play|queue|spectrum)$/);
         if (match) {
           const id = decodeURIComponent(match[1]), key = new URLSearchParams(query).get("device_key");
-          return key
-            ? match[2] === "play" ? h.plays[key] || { connected: false } : h.queues[key] || { tracks: [], position: 0 }
-            : assert.fail("playback reads must carry device_key");
+          assert.ok(key, "playback reads must carry device_key");
+          if (match[2] === "play") return h.plays[key] || { connected: false };
+          if (match[2] === "queue") return h.queues[key] || { tracks: [], position: 0 };
+          if (h.spectra[key] !== undefined) return h.spectra[key];
+          const p = h.plays[key];
+          if (!p || !p.connected || !p.track_id) return { node_id: id, device_key: key, active: false, bands: [] };
+          return {
+            node_id: id, device_key: key, active: true,
+            session_id: p.session_id || "session-a", track_id: p.track_id,
+            playing: !!p.playing, paused: p.state === "paused", rate: p.rate || 48000, level: 0.6, seq: 1,
+            bands: Array.from({ length: 24 }, (_, i) => Number((0.2 + 0.55 * Math.exp(-Math.pow((i - 9) / 6, 2))).toFixed(3)))
+          };
         }
         if (pathname.endsWith("/stop")) assert.fail("stop must use POST");
       }
-      const write = pathname.match(/^\/nodes\/([^/]+)\/(play|stop|pause|resume|seek|volume|sleep|queue|queue\/(prev|next|mode|jump|enqueue|batch))$/);
+      const write = pathname.match(/^\/nodes\/([^/]+)\/(play|stop|pause|resume|seek|volume|sleep|queue|queue\/(prev|next|mode|jump|enqueue|batch|remove|move))$/);
       if (write && ["POST", "PUT", "DELETE"].includes(method)) {
-        const action = write[2], key = new URLSearchParams(query).get("device_key");
+        const action = write[2], key = new URLSearchParams(query).get("device_key") || body?.device_key;
         if (["pause", "resume", "stop", "queue/prev", "queue/next", "queue/jump"].includes(action) || (action === "sleep" && method === "DELETE")) assert.ok(key, action + " must carry device_key");
         else assert.ok(body?.device_key, action + " must carry device_key");
         if (action === "queue/jump") assert.equal(body?.device_key, undefined, "queue jump reads its target from the query");
+        if (action === "queue/remove" || action === "queue/move") {
+          // Emulate the server-side single-item verbs so optimistic panels see
+          // the same stored state the real endpoint would answer with.
+          const q = h.queues[key] || { tracks: [], position: 0 };
+          const tracks = (q.tracks || []).slice();
+          const current = tracks[q.position || 0];
+          if (action === "queue/remove") {
+            tracks.splice(body.index, 1);
+            let position = q.position || 0;
+            if (body.index < position) position--;
+            position = tracks.length ? Math.max(0, Math.min(position, tracks.length - 1)) : 0;
+            h.queues[key] = { ...q, tracks, position };
+            return { queue: h.queues[key], session_id: "" };
+          }
+          const [moved] = tracks.splice(body.from, 1);
+          tracks.splice(Math.max(0, Math.min(body.to, tracks.length)), 0, moved);
+          let position = current !== undefined ? tracks.indexOf(current) : -1;
+          if (position < 0) position = q.position || 0;
+          h.queues[key] = { ...q, tracks, position };
+          return { queue: h.queues[key] };
+        }
         return {};
       }
       if (method === "POST" && /^\/playlists\/[^/]+\/push$/.test(pathname)) return {};
@@ -243,8 +274,289 @@ function harness(t) {
   return h;
 }
 
-function assertDisabled(h) {
-  for (const id of ["pb-prev", "pb-next", "pb-pause", "pb-seek", "pb-volume"]) assert.equal(h.el(id).disabled, true, id);
+// The backdrop is a rolling waterfall, so the fake needs two canvases that can be
+// told apart: the element under test (composited once per frame) and the offscreen
+// history strip (written once per poll). Each canvas keeps its own op log while
+// window.__fx.ops stays the combined log the frame-count assertions read.
+//
+// The strip is more than a log: it is a small software raster. Both waterfall
+// failures that reached a real browser were invisible to an op log — scrolling the
+// buffer onto itself with the default source-over composite stacks every column's
+// alpha onto its successor until the strip is an opaque smear, and an inverted erase
+// gradient deletes the band it was meant to soften. A raster answers both because it
+// composites the way canvas does, so the assertions can read the pixels back.
+function installFakeFx(h) {
+  h.run(`
+    window.__fx = { ops: [], rafs: [], cancels: 0, listeners: [], reduced: false, canvases: [] };
+    window.devicePixelRatio = 1;
+    window.requestAnimationFrame = fn => { window.__fx.rafs.push(fn); return window.__fx.rafs.length; };
+    window.cancelAnimationFrame = () => { window.__fx.cancels++; };
+    window.matchMedia = query => ({
+      matches: window.__fx.reduced === true,
+      media: query,
+      addEventListener(name, fn) { window.__fx.listeners.push([name, fn]); },
+      removeEventListener(name, fn) { window.__fx.listeners = window.__fx.listeners.filter(l => l[1] !== fn); }
+    });
+    window.getComputedStyle = () => ({ getPropertyValue: name => ({
+      "--amber": "#ffaa00", "--cyan": "#00ccdd", "--magenta": "#ee44aa", "--violet": "#8877ee", "--faint": "#667788"
+    })[name] || "" });
+    window.ResizeObserver = class { constructor(fn) { this.fn = fn; } observe() {} disconnect() {} };
+    window.__fxMakeCanvas = (main, raster) => {
+      var rec = { ops: [], main: !!main, raster: !!raster, canvas: null, grad: 0 };
+      var log = entry => { rec.ops.push(entry); window.__fx.ops.push(entry); };
+      var px = { w: 0, h: 0, r: null, g: null, b: null, a: null };
+      var state = { fillStyle: "rgba(0,0,0,0)", globalCompositeOperation: "source-over" };
+      var alloc = () => {
+        var n = Math.max(0, px.w * px.h);
+        px.r = new Float64Array(n); px.g = new Float64Array(n); px.b = new Float64Array(n); px.a = new Float64Array(n);
+      };
+      var parse = css => {
+        var m = /rgba?\\(\\s*([\\d.]+)\\s*,\\s*([\\d.]+)\\s*,\\s*([\\d.]+)\\s*(?:,\\s*([\\d.]+)\\s*)?\\)/i.exec(String(css || ""));
+        return m ? [Number(m[1]) / 255, Number(m[2]) / 255, Number(m[3]) / 255, m[4] === undefined ? 1 : Number(m[4])] : [0, 0, 0, 0];
+      };
+      var blend = (i, c, sa) => {
+        var da = px.a[i], out = sa + da * (1 - sa);
+        if (out <= 0) { px.r[i] = 0; px.g[i] = 0; px.b[i] = 0; px.a[i] = 0; return; }
+        px.r[i] = (c[0] * sa + px.r[i] * da * (1 - sa)) / out;
+        px.g[i] = (c[1] * sa + px.g[i] * da * (1 - sa)) / out;
+        px.b[i] = (c[2] * sa + px.b[i] * da * (1 - sa)) / out;
+        px.a[i] = out;
+      };
+      var paint = (x, y, w, h, mode) => {
+        var c = parse(state.fillStyle);
+        var x0 = Math.max(0, Math.round(x)), y0 = Math.max(0, Math.round(y));
+        var x1 = Math.min(px.w, x0 + Math.round(w)), y1 = Math.min(px.h, y0 + Math.round(h));
+        for (var yy = y0; yy < y1; yy++) for (var xx = x0; xx < x1; xx++) {
+          var i = yy * px.w + xx;
+          if (mode === "clear") { px.r[i] = 0; px.g[i] = 0; px.b[i] = 0; px.a[i] = 0; }
+          else if (mode === "copy") { px.r[i] = c[0]; px.g[i] = c[1]; px.b[i] = c[2]; px.a[i] = c[3]; }
+          else blend(i, c, c[3]);
+        }
+      };
+      // drawImage of the buffer onto itself: the whole bitmap moves, and only the
+      // composite op decides whether the vacated space is left standing (copy) or the
+      // shifted copy lands on top of what was already there (source-over).
+      var shift = (dx, dy) => {
+        if (!px.a) return;
+        var src = { r: px.r.slice(), g: px.g.slice(), b: px.b.slice(), a: px.a.slice() };
+        var copy = state.globalCompositeOperation === "copy";
+        if (copy) {
+          px.r = new Float64Array(src.r.length); px.g = new Float64Array(src.r.length);
+          px.b = new Float64Array(src.r.length); px.a = new Float64Array(src.r.length);
+        }
+        for (var y = 0; y < px.h; y++) for (var x = 0; x < px.w; x++) {
+          var sx = x - dx, sy = y - dy, i = y * px.w + x;
+          if (sx < 0 || sy < 0 || sx >= px.w || sy >= px.h) continue;
+          var j = sy * px.w + sx;
+          if (copy) { px.r[i] = src.r[j]; px.g[i] = src.g[j]; px.b[i] = src.b[j]; px.a[i] = src.a[j]; }
+          else blend(i, [src.r[j], src.g[j], src.b[j]], src.a[j]);
+        }
+      };
+      var cv = {
+        isConnected: true,
+        get width() { return px.w; },
+        set width(v) { px.w = Math.max(0, Number(v) || 0); if (rec.raster) alloc(); },
+        get height() { return px.h; },
+        set height(v) { px.h = Math.max(0, Number(v) || 0); if (rec.raster) alloc(); },
+        getBoundingClientRect: () => ({ width: 640, height: 400 }),
+        getContext: () => new Proxy({}, {
+          get(target, key) {
+            if (key === "createLinearGradient") return (x0, y0, x1, y1) => {
+              var id = ++rec.grad; log(["grad", id, x0, y0, x1, y1]);
+              return { addColorStop: (at, color) => log(["stop", id, at, color]) };
+            };
+            // Nine-argument draws are the element compositing the strip; the two
+            // offset arguments are what the sub-pixel scroll is measured on. A
+            // three-argument draw is the strip scrolling itself one column left.
+            if (key === "drawImage") return (...a) => {
+              if (a.length >= 9) return log(["drawImage", a[5], a[6], a[7], a[8]]);
+              if (rec.raster) shift(Number(a[1]) || 0, Number(a[2]) || 0);
+              return log(["drawImage", a[1], a[2], null, null]);
+            };
+            if (["setTransform", "beginPath", "moveTo", "lineTo", "stroke", "fill",
+                 "closePath", "save", "restore", "bezierCurveTo", "quadraticCurveTo", "arcTo"].includes(key)) {
+              return (...args) => log([key, ...args]);
+            }
+            if (key === "fillRect") return (...a) => {
+              if (rec.raster) paint(a[0], a[1], a[2], a[3], state.globalCompositeOperation === "copy" ? "copy" : "over");
+              return log(["fillRect", ...a]);
+            };
+            if (key === "clearRect") return (...a) => {
+              if (rec.raster) paint(a[0], a[1], a[2], a[3], "clear");
+              return log(["clearRect", ...a]);
+            };
+            return target[key];
+          },
+          set(target, key, value) {
+            if (rec.raster && (key === "fillStyle" || key === "globalCompositeOperation")) state[key] = String(value);
+            log(["set", key, String(value)]);
+            return true;
+          }
+        })
+      };
+      rec.canvas = cv;
+      rec.alphaAt = (x, y) => (px.a && x >= 0 && y >= 0 && x < px.w && y < px.h) ? px.a[y * px.w + x] : 0;
+      rec.meanAlpha = () => {
+        if (!px.a || !px.a.length) return 0;
+        var s = 0; for (var i = 0; i < px.a.length; i++) s += px.a[i];
+        return s / px.a.length;
+      };
+      rec.filledColumns = () => {
+        if (!px.a) return 0;
+        var n = 0;
+        for (var x = 0; x < px.w; x++) { for (var y = 0; y < px.h; y++) { if (px.a[y * px.w + x] > 0.01) { n++; break; } } }
+        return n;
+      };
+      // Peak alpha of one column, and of the whole buffer. Both are anti-accumulation
+      // reads: a column can only ever be as opaque as the palette entry painted into
+      // it, so a value above the brightest lut alpha means the scroll merged copies
+      // instead of moving them.
+      rec.colAlpha = x => {
+        if (!px.a || x < 0 || x >= px.w) return 0;
+        var best = 0;
+        for (var y = 0; y < px.h; y++) { var a = px.a[y * px.w + x]; if (a > best) best = a; }
+        return best;
+      };
+      rec.maxAlpha = () => {
+        if (!px.a) return 0;
+        var best = 0;
+        for (var x = 0; x < px.w; x++) { var a = rec.colAlpha(x); if (a > best) best = a; }
+        return best;
+      };
+      // Brightest alpha the palette can put on a pixel, straight from the lookup table.
+      rec.lutCeiling = () => {
+        var lut = (typeof PLY === "object" && PLY.fx && PLY.fx.lut) || [];
+        return lut.reduce((best, css) => Math.max(best, parse(css)[3]), 0);
+      };
+      // The recorded gradient read back as the alpha the mask would apply at a point:
+      // the axis-aligned projection onto the gradient line, then stop interpolation.
+      rec.maskAlpha = (id, x, y) => {
+        var g = null;
+        for (var i = 0; i < rec.ops.length; i++) if (rec.ops[i][0] === "grad" && rec.ops[i][1] === id) g = rec.ops[i];
+        if (!g) return null;
+        var stops = rec.ops.filter(o => o[0] === "stop" && o[1] === id).map(o => [Number(o[2]), parse(o[3])[3]]);
+        if (!stops.length) return null;
+        var dx = g[4] - g[2], dy = g[5] - g[3], len2 = dx * dx + dy * dy;
+        var t = len2 ? ((x - g[2]) * dx + (y - g[3]) * dy) / len2 : 0;
+        t = Math.min(1, Math.max(0, t));
+        if (t <= stops[0][0]) return stops[0][1];
+        for (var s = 0; s < stops.length - 1; s++) {
+          if (t <= stops[s + 1][0]) {
+            var span = stops[s + 1][0] - stops[s][0];
+            var u = span > 0 ? (t - stops[s][0]) / span : 0;
+            return stops[s][1] + (stops[s + 1][1] - stops[s][1]) * u;
+          }
+        }
+        return stops[stops.length - 1][1];
+      };
+      rec.axis = id => {
+        for (var i = 0; i < rec.ops.length; i++) if (rec.ops[i][0] === "grad" && rec.ops[i][1] === id) {
+          return rec.ops[i][3] === rec.ops[i][5] ? "x" : "y";
+        }
+        return null;
+      };
+      window.__fx.canvases.push(rec);
+      return cv;
+    };
+    window.__fxCanvas = () => window.__fxMakeCanvas(true, false);
+    window.__fxMain = () => window.__fx.canvases.find(c => c.main) || null;
+    window.__fxStripRec = () => window.__fx.canvases.find(c => c.raster) || window.__fx.canvases.find(c => !c.main) || null;
+    // The two erase gradients of the current build, named by the axis they run along.
+    window.__fxMasks = () => {
+      var m = window.__fxMain();
+      if (!m) return null;
+      var ids = m.ops.filter(o => o[0] === "grad").map(o => o[1]);
+      var out = {};
+      ids.forEach(id => { out[m.axis(id)] = id; });
+      return { x: out.x, y: out.y, alpha: (which, t) => m.maskAlpha(out[which], which === "x" ? 640 * t : 320, which === "y" ? 400 * t : 200) };
+    };
+    window.__fxStripColumns = () => {
+      var s = window.__fxStripRec();
+      if (!s) return 0;
+      return Math.round(s.ops.filter(o => o[0] === "fillRect").length / Math.max(1, s.canvas.height));
+    };
+    window.__fxStripScrolls = () => {
+      var s = window.__fxStripRec();
+      return s ? s.ops.filter(o => o[0] === "drawImage").length : 0;
+    };
+    // Every scroll must be a move, not a merge: the drawImage that shifts the buffer
+    // has to be bracketed by copy on and source-over off.
+    window.__fxScrollCopies = () => {
+      var s = window.__fxStripRec();
+      if (!s) return { scrolls: 0, copies: 0, restores: 0 };
+      var scrolls = 0, copies = 0, restores = 0, pending = false;
+      for (var i = 0; i < s.ops.length; i++) {
+        var o = s.ops[i];
+        if (o[0] === "set" && o[1] === "globalCompositeOperation") {
+          if (o[2] === "copy") { pending = true; copies++; }
+          else if (o[2] === "source-over" && pending) { restores++; pending = false; }
+        } else if (o[0] === "drawImage") { scrolls++; }
+      }
+      return { scrolls: scrolls, copies: copies, restores: restores };
+    };
+    // The strip is written at its leading column only: history is scrolled, never
+    // redrawn. A write anywhere else means a frame is repainting the past.
+    window.__fxHeadOnly = () => {
+      var s = window.__fxStripRec();
+      if (!s) return true;
+      return s.ops.every(o => o[0] !== "fillRect" || o[1] === s.canvas.width - 1);
+    };
+    // The strip's leading column read back as painted colours, top row first.
+    window.__fxHead = () => {
+      var s = window.__fxStripRec();
+      if (!s) return [];
+      var last = s.canvas.width - 1, style = "", out = [];
+      for (var i = 0; i < s.ops.length; i++) {
+        var o = s.ops[i];
+        if (o[0] === "set" && o[1] === "fillStyle") style = o[2];
+        else if (o[0] === "fillRect" && o[1] === last) out.push([o[2], style]);
+      }
+      return out.slice(-Math.max(1, s.canvas.height));
+    };
+    // Hot row of the leading column on the palette scale. Rows run high frequency at
+    // the top, so a bass-heavy track peaks near the last row.
+    window.__fxHeadPeak = () => {
+      var lut = (PLY.fx && PLY.fx.lut) || [], head = window.__fxHead();
+      if (!lut.length || head.length < 2) return null;
+      var best = -1, row = -1;
+      for (var i = 0; i < head.length; i++) {
+        var idx = lut.indexOf(head[i][1]);
+        if (idx > best) { best = idx; row = i; }
+      }
+      return best < 0 ? null : { row: row, steps: best + 1, rows: head.length };
+    };
+    // What the leading column must look like for a band array. This restates the
+    // strip's own mapping — row order, gamma, quantisation — so changing any of the
+    // three alters the picture on purpose rather than by accident.
+    window.__fxExpectColumn = bands => {
+      var lut = PLY.fx.lut, rows = PLY.fx.strip ? PLY.fx.strip.canvas.height : 0;
+      var gamma = typeof PLY_FX_GAMMA === "number" ? PLY_FX_GAMMA : 1.15, out = [];
+      for (var y = 0; y < rows; y++) {
+        var f = (rows - 1 - y) / (rows - 1);
+        var v = Math.pow(Math.min(1, Math.max(0, plyFxBandAt(bands, f))), gamma);
+        out.push(lut[Math.min(lut.length - 1, Math.round(v * (lut.length - 1)))]);
+      }
+      return out;
+    };
+    var realCreateElement = document.createElement;
+    document.createElement = function (tag) {
+      if (String(tag).toLowerCase() === "canvas") return window.__fxMakeCanvas(false, true);
+      if (typeof realCreateElement === "function") return realCreateElement.call(document, tag);
+      // This fake DOM has no element factory, and app.js guards its own uses. Hand
+      // out an inert node so defining createElement cannot change what those
+      // guarded paths (scan banner, toasts) leave behind in the tree.
+      return {
+        tagName: String(tag).toUpperCase(), children: [], style: { setProperty() {} },
+        classList: { add() {}, remove() {}, contains: () => false, toggle: () => false },
+        dataset: {}, textContent: "", innerHTML: "", hidden: false,
+        setAttribute() {}, getAttribute: () => null, appendChild(n) { return n; },
+        insertBefore(n) { return n; }, remove() {}, addEventListener() {}, removeEventListener() {},
+        focus() {}, blur() {}, querySelector: () => null, querySelectorAll: () => []
+      };
+    };
+  `);
+}
+function assertDisabled(h) {  for (const id of ["pb-prev", "pb-next", "pb-pause", "pb-seek", "pb-volume"]) assert.equal(h.el(id).disabled, true, id);
   assert.equal(h.run("playerBarConnected()"), false);
 }
 function beginControl(h, kind, value) {
@@ -276,6 +588,13 @@ function dragMarked(h, idx) {
   return h.run(`$('#ply-qlist').querySelectorAll('.q-row').filter(function (el) { return el.dataset.idx === "${idx}"; })[0].classList.contains("q-drag")`);
 }
 function queueIds(h, key = "a::hw:1") { return h.json(`(S.nodeQueue['${key}'].tracks || []).map(function (t) { return t.track_id; })`); }
+// Every way the console may rewrite the stored queue: the whole-table PUT for a
+// multi-row permutation, and the single-item verbs for one row's move/remove.
+function queueWriteCall(c) {
+  const path = c.route.split("?")[0];
+  return (c.method === "PUT" && path === "/nodes/a/queue") ||
+    (c.method === "POST" && /\/nodes\/a\/queue\/(move|remove)$/.test(path));
+}
 
 test("language changes preserve live playback controls, pending work and selected metadata", async t => {
   const h = harness(t); await h.live();
@@ -404,6 +723,24 @@ test("same-target refresh shares one promise and one-second playback ticks never
   assert.equal(h.count("/nodes"), 0); assert.equal(h.count("/playback/devices"), 0);
   assert.equal(h.count(deviceRoute("a", "play")), 61); assert.equal(h.count(deviceRoute("a", "queue")), 61);
   assert.ok(h.calls.every(c => [deviceRoute("a", "play"), deviceRoute("a", "queue")].includes(c.route)));
+});
+
+// F3: /nodes is served by the console-wide readNodes() single-flight reader. Two refreshes that
+// overlap must join one in-flight GET, and once it settles the slot is cleared so a later read
+// issues a fresh request rather than reusing a stale fleet list.
+test("two concurrent fleet reads share one /nodes GET and a settled read refetches", async t => {
+  const h = harness(t); await h.live(); h.calls.length = 0;
+  const pending = deferred();
+  h.override = (method, route) => route === "/nodes" ? pending.promise : undefined;
+  const first = h.run("readNodes()"), second = h.run("readNodes()");
+  assert.equal(first, second, "the second reader joins the in-flight /nodes GET");
+  assert.equal(h.count("/nodes"), 1, "only one request leaves the reader");
+  pending.resolve([{ node_id: "a" }]);
+  assert.deepEqual(JSON.parse(JSON.stringify(await first)), [{ node_id: "a" }]);
+  h.override = null;
+  // Settled: a new read must hit the network again instead of replaying the resolved promise.
+  await h.run("readNodes()");
+  assert.equal(h.count("/nodes"), 2, "a settled slot is dropped and the next read refetches");
 });
 
 test("device events use one stream and ignore duplicate revisions, empty IDs and reconnects without redraw", async t => {
@@ -609,7 +946,7 @@ test("background playback reads selected playback and track metadata, never the 
   assert.match(h.el("pb-cover").innerHTML, /cover-song-a/);
   assert.equal(h.run("S.tracks.length"), 0);
   assert.equal(h.el("pb-title").textContent, "Live title"); assert.equal(h.el("pb-sub").textContent, "Live artist · Live album");
-  assert.equal(h.el("pb-total").textContent, "3:00"); assert.equal(h.el("pb-seek").value, "10000");
+  assert.equal(h.el("pb-total").textContent, "03:00"); assert.equal(h.el("pb-seek").value, "10000");
 });
 
 test("late discovery from an old target cannot replace nodes or the explicit new target", async t => {
@@ -814,7 +1151,7 @@ test("focused or dragged ranges and focused terminal select are not overwritten 
   h.el("pb-seek").value = "31000"; h.run("onInput({target: $('#pb-seek')})");
   h.el("pb-volume").value = "31"; h.run("onInput({target: $('#pb-volume')})");
   await h.tick();
-  assert.equal(h.el("pb-seek").value, "31000"); assert.equal(h.el("pb-elapsed").textContent, "0:31");
+  assert.equal(h.el("pb-seek").value, "31000"); assert.equal(h.el("pb-elapsed").textContent, "00:31");
   assert.equal(h.el("pb-volume").value, "31"); assert.equal(h.el("pb-volume-value").textContent, "31");
   assert.deepEqual(h.json("PB.seekContext"), { deviceKey: "a::hw:1", nodeId: "a", track: "song-a", session: "session-a" });
 });
@@ -962,7 +1299,8 @@ test("the console keeps controls in a bottom dock below the now-playing and queu
   assert.equal(dock.contains(h.el("ply-eq")), true);
   assert.equal(dock.contains(h.el("ply-state")), false, "the dock keeps no playback status text");
   assert.equal(h.el("ply-state"), null);
-  assert.match(h.el("ply-badges").innerHTML, /class="badge ok"/, "the info area owns the playing badge");
+  assert.equal(h.el("ply-badges").innerHTML.trim(), "",
+    "the info line drops the connection, output-rate and playing/paused badges");
 });
 
 test("the console renders the queue metadata carried by the live status", async t => {
@@ -986,6 +1324,714 @@ test("the console renders the queue metadata carried by the live status", async 
   assert.match(h.el("ply-tags").innerHTML, /Rock/);
   assert.match(h.el("ply-tags").innerHTML, /Album artist/);
   assert.match(h.el("ply-tags").innerHTML, /Composer/);
+});
+
+test("the console surfaces endpoint underruns and the buffer water level", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  const key = deviceKey("a");
+  // A healthy stream: no badge, and the reported fill reads green on the meter.
+  h.plays[key] = h.play({ buffer_ms: 1200 });
+  await h.tick();
+  assert.equal(h.el("ply-badges").innerHTML.includes(h.run(`esc(appT("plyUnderruns", { n: 1 }))`)), false,
+    "zero underruns must not raise a badge");
+  assert.match(h.el("ply-buffer").innerHTML, /class="meter"/, "an active session shows the endpoint buffer meter");
+  assert.match(h.el("ply-buffer").innerHTML, /m-fill green" style="width:60%"/);
+  // Starvation: the warn badge carries the count and the tip; a near-empty buffer reads red.
+  h.plays[key] = h.play({ buffer_ms: 100, underruns: 3 });
+  await h.tick();
+  const badgeText = h.run(`esc(appT("plyUnderruns", { n: 3 }))`);
+  assert.equal(h.el("ply-badges").innerHTML.includes(badgeText), true, "the underrun count renders as a badge");
+  assert.equal(h.el("ply-badges").innerHTML.includes(h.run(`esc(appT("plyUnderrunTip"))`)), true,
+    "the badge explains what the count means");
+  assert.equal(h.el("ply-badges").innerHTML.includes(h.run(`esc(appT("plyUnderrunAndroidNote"))`)), false,
+    "the shared-mode caveat belongs to Android terminals only");
+  assert.match(h.el("ply-buffer").innerHTML, /m-fill red" style="width:5%"/);
+  // An Android terminal gets the mixer caveat in the same tooltip.
+  h.run("S.nodes=[{node_id:'a',arch:'android'}]");
+  await h.tick();
+  assert.equal(h.el("ply-badges").innerHTML.includes(h.run(`esc(appT("plyUnderrunAndroidNote"))`)), true,
+    "Android counts include the system mixer, and the copy must say so");
+  // Stopped or disconnected: no feed is in flight, so the meter clears.
+  h.plays[key] = h.play({ playing: false, state: "stopped", buffer_ms: 1200 });
+  await h.tick();
+  assert.equal(h.el("ply-buffer").innerHTML, "", "an idle session shows no water level");
+  h.plays[key] = h.play({ connected: false, buffer_ms: 1200 });
+  await h.tick();
+  assert.equal(h.el("ply-buffer").innerHTML, "", "a disconnected endpoint shows no water level");
+});
+
+test("the buffer meter shows only the terminal buffer and ignores the end-to-end projection", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  const key = deviceKey("a");
+  h.plays[key] = h.play({ buffer_ms: 1200, buffered_ms: 400, queue_ms: 120, hw_ms: 200 });
+  await h.tick();
+  const meter = h.el("ply-buffer");
+  assert.match(meter.innerHTML, /终端缓冲/, "the meter keeps the terminal-buffer label");
+  assert.doesNotMatch(meter.innerHTML, /端到端|其中队列/, "end-to-end projection copy is not surfaced");
+  assert.ok(meter.innerHTML.includes(h.run('appN(1200) + " ms"')), "buffer_ms is the displayed figure");
+  assert.match(meter.innerHTML, /m-fill green" style="width:60%"/, "the two-second scale stays tied to buffer_ms");
+  // Polls that only move projection fields must not rewrite the meter.
+  const writes = meter.htmlWrites;
+  h.plays[key] = h.play({ buffer_ms: 1200, buffered_ms: 150, queue_ms: 100, hw_ms: 50 });
+  await h.tick();
+  assert.equal(meter.htmlWrites, writes, "projection-only changes leave the meter untouched");
+  assert.doesNotMatch(meter.innerHTML, /端到端|其中队列/);
+  // A starved terminal buffer still reads red near the bottom of the track.
+  h.plays[key] = h.play({ buffer_ms: 100 });
+  await h.tick();
+  assert.match(meter.innerHTML, /m-fill red" style="width:5%"/);
+  // An unchanged poll must not remount the meter.
+  const stable = meter.htmlWrites;
+  await h.tick(); await h.tick();
+  assert.equal(meter.htmlWrites, stable, "an identical buffer must not rewrite the block");
+});
+
+test("the console mounts a spectrum-driven waterfall backdrop without localized copy", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  const cv = h.el("ply-fx");
+  assert.ok(cv, "the console shell carries the backdrop canvas");
+  assert.equal(cv.tagName, "CANVAS");
+  assert.equal(cv.getAttribute("aria-hidden"), "true");
+  assert.equal(cv.getAttribute("data-i18n"), null, "the backdrop carries no localized copy");
+  assert.equal(h.run("PLY.fx"), null, "a DOM without a 2d context skips the backdrop without error");
+});
+
+test("the console backdrop uses the page palette, throttles frames and respects reduced motion", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  installFakeFx(h);
+  const state = h.json(`(function () {
+    window.__fx.cv = window.__fxCanvas();
+    var fx = plyFxStart(window.__fx.cv);
+    return {
+      active: PLY.fx === fx, motion: fx.motion, rafs: window.__fx.rafs.length,
+      ops: window.__fx.ops.length, width: window.__fx.cv.width, height: window.__fx.cv.height
+    };
+  })()`);
+  assert.equal(state.active, true);
+  assert.equal(state.motion, true);
+  assert.equal(state.width, 640); assert.equal(state.height, 400, "the backing store follows the DPR");
+  assert.equal(state.rafs, 1, "animation mode schedules one frame loop");
+  assert.ok(state.ops > 10, "the starting frame paints grid and the history band");
+  const scale = h.json("(PLY.fx.lut || []).slice()");
+  assert.equal(scale.length, 24, "energy is quantised onto a 24 step palette scale");
+  assert.equal(scale[0], "rgba(102,119,136,0.060)", "silence is the faint token at almost no alpha");
+  assert.equal(scale[23], "rgba(238,68,170,0.900)", "the loudest band is the magenta token, near opaque");
+  const rgbOf = css => (css.match(/\d+/g) || []).map(Number);
+  const midLow = rgbOf(scale[8]), midHigh = rgbOf(scale[16]);
+  assert.ok(midLow[0] > 200 && midLow[2] < 60, "the lower middle of the scale is amber (page tokens, not literals)");
+  assert.ok(midHigh[2] > 180 && midHigh[0] < 60, "the upper middle turns cyan on the way to magenta");
+  assert.ok(scale.every(c => c.startsWith("rgba(")), "every entry carries its own alpha");
+  // The erase masks are the difference between a band and no band: destination-out
+  // removes as much of the strip as the mask paints opaque, so the mask has to be
+  // opaque only where the band must vanish (the oldest edge, and outside the band)
+  // and transparent across the whole interior. An inverted mask erases the band.
+  const masks = h.json(`(function () {
+    var m = window.__fxMasks();
+    if (!m) return null;
+    return {
+      xEdge: m.alpha("x", 0), xQuarter: m.alpha("x", 0.25), xMid: m.alpha("x", 0.5), xRight: m.alpha("x", 0.99),
+      yTop: m.alpha("y", 0), yBandTop: m.alpha("y", 0.2), yMid: m.alpha("y", 0.5),
+      yBandBottom: m.alpha("y", 0.85), yBottom: m.alpha("y", 1)
+    };
+  })()`);
+  assert.ok(masks, "the backdrop builds two erase gradients");
+  assert.equal(masks.xEdge, 1, "the oldest edge dissolves completely");
+  assert.ok(masks.xQuarter < 0.02 && masks.xMid < 0.02 && masks.xRight < 0.02,
+    "the rest of the band survives the horizontal mask untouched");
+  assert.equal(masks.yTop, 1); assert.equal(masks.yBottom, 1, "the band is feathered outside its rows");
+  assert.ok(masks.yBandTop < 0.02 && masks.yMid < 0.02 && masks.yBandBottom < 0.02,
+    "and kept whole inside them, where the strip actually lands");
+  const strip = h.json(`(function () {
+    var s = PLY.fx.strip, rec = window.__fxStripRec();
+    return s ? {
+      w: s.canvas.width, h: s.canvas.height,
+      smoothing: rec.ops.some(o => o[0] === "set" && o[1] === "imageSmoothingEnabled" && o[2] === "false"),
+      columns: window.__fxStripColumns(), scrolls: window.__fxStripScrolls()
+    } : null;
+  })()`);
+  assert.ok(strip, "the backdrop keeps an offscreen history buffer");
+  assert.equal(strip.w, 180, "one column per 250 ms poll is about 45 s of spectrum");
+  assert.equal(strip.h, 96, "the 48 server bands are resampled onto 96 frequency rows");
+  assert.equal(strip.smoothing, true, "the buffer stays pixel-exact; the element smooths on the way up");
+  assert.equal(strip.columns, 0, "an empty history is not repainted on start");
+  assert.equal(strip.scrolls, 0, "and not scrolled either");
+  const before = h.run("window.__fx.ops.length");
+  h.run("window.__fx.rafs.shift()(1000)");
+  const after = h.run("window.__fx.ops.length");
+  assert.ok(after > before, "a due frame repaints the backdrop");
+  h.run("window.__fx.rafs.shift()(1010)");
+  assert.equal(h.run("window.__fx.ops.length"), after, "frames inside the 33 ms budget are skipped");
+  h.run("window.__fx.rafs.shift()(1050)");
+  assert.ok(h.run("window.__fx.ops.length") > after, "the next due frame repaints");
+  assert.equal(h.run("window.__fxStripColumns()"), 0, "frames composite the history, they never write it");
+
+  // Sub-pixel scroll: the strip advances a whole column only per poll, so a frame
+  // half a poll after the newest column must be composited shifted by half a column
+  // — otherwise the band visibly jumps four times a second.
+  const scrolled = h.json(`(function () {
+    var fx = PLY.fx, geom = [];
+    fx.hasData = true; fx.playing = true; fx.target = plyFxNeutralBands(PLY_FX_BANDS); fx.shown = fx.target.slice();
+    plyFxAppendColumn(fx);
+    fx.colAt = 1000;
+    [1000, 1125, 1400].forEach(ts => {
+      window.__fxMain().ops.length = 0;
+      plyFxDraw(fx, ts);
+      var d = window.__fxMain().ops.filter(o => o[0] === "drawImage");
+      geom.push(d.length === 1 ? [d[0][1], d[0][3]] : null);
+    });
+    return { geom: geom, columns: window.__fxStripColumns() };
+  })()`);
+  const colW = 640 / 180;
+  const [fresh, half, stale] = scrolled.geom;
+  assert.ok(fresh && half && stale, "each frame composites the strip exactly once");
+  assert.equal(scrolled.columns, 1, "three frames still cost one poll's column");
+  assert.ok(Math.abs(fresh[0]) < 1e-6, "the frame at the poll instant sits flush with the edge");
+  assert.ok(Math.abs(half[0] + colW / 2) < 1e-6, "half a poll later the band has slid half a column");
+  assert.ok(Math.abs(half[1] - (640 + colW / 2)) < 1e-6, "and is widened to cover the gap it opened");
+  assert.ok(Math.abs(stale[0] + colW) < 1e-6, "an overdue frame stops at one column of drift");
+
+  // A long run of polls is where both shipped failures showed up in a real browser and
+  // neither is visible in an op log: scrolling the buffer onto itself under the default
+  // composite stacks every column's alpha onto its successor until the strip is an
+  // opaque smear, and re-touching the leading column each frame without resetting it
+  // does the same thing within seconds. The raster reads both back as pixels — no
+  // column may pass the brightest palette entry, and the history has to spread across
+  // the full width instead of parking in one corner of the card.
+  const rolling = h.json(`(function () {
+    var fx = PLY.fx, rec = window.__fxStripRec();
+    var shape = function (peak) {
+      return Array.from({ length: PLY_FX_BANDS }, function (_, i) {
+        return Number((0.08 + 0.84 * Math.exp(-Math.pow((i - peak) / 3, 2))).toFixed(3));
+      });
+    };
+    for (var p = 0; p < 200; p++) {
+      var band = shape(p % 2 ? 8 : 38);
+      fx.target = band.slice();
+      fx.shown = band.map(function (v) { return v * 0.5; });
+      plyFxAppendColumn(fx);
+      // The eased values are still short of the measurement, so the frame rewrites the
+      // column it has already painted — the accumulation path itself.
+      for (var f = 0; f < 3; f++) {
+        fx.shown = band.map(function (v) { return v * (0.5 + f * 0.12); });
+        plyFxRepaintHead(fx);
+      }
+    }
+    plyFxDraw(fx, 9000);
+    return {
+      ceiling: rec.lutCeiling(), max: rec.maxAlpha(),
+      head: rec.colAlpha(PLY_FX_STRIP_COLS - 1), tail: rec.colAlpha(0),
+      filled: rec.filledColumns(), cols: rec.canvas.width, mean: rec.meanAlpha(),
+      copies: window.__fxScrollCopies()
+    };
+  })()`);
+  assert.equal(rolling.copies.scrolls, rolling.copies.copies, "every history scroll runs under the copy composite");
+  assert.equal(rolling.copies.scrolls, rolling.copies.restores, "and every one restores source-over afterwards");
+  assert.ok(rolling.copies.scrolls > 200, "the run moved the buffer rather than writing over it");
+  assert.ok(rolling.ceiling < 1, "the palette itself stops short of full opacity");
+  assert.ok(rolling.max <= rolling.ceiling + 1e-9,
+    `no column accumulates past the entry painted into it (peak ${rolling.max}, ceiling ${rolling.ceiling})`);
+  assert.ok(rolling.head > 0.2 && rolling.tail > 0.2, "the newest and the oldest ends of the history both show");
+  assert.equal(rolling.filled, rolling.cols, "polls fill the whole width instead of a strip down one edge");
+  assert.ok(rolling.mean > 0.05 && rolling.mean < rolling.ceiling, "and the band reads as a picture, not a smear");
+  h.run("plyFxStop()");
+  assert.equal(h.run("PLY.fx"), null);
+  assert.equal(h.run("window.__fx.cancels"), 1, "stopping cancels the pending animation frame");
+  assert.equal(h.run("window.__fx.listeners.length"), 0, "stopping detaches the motion listener");
+  const still = h.json(`(function () {
+    window.__fx.reduced = true;
+    window.__fx.rafs.length = 0;
+    window.__fx.ops.length = 0;
+    var fx = plyFxStart(window.__fxCanvas());
+    var state = { motion: fx.motion, rafs: window.__fx.rafs.length, ops: window.__fx.ops.length };
+    plyFxStop();
+    return state;
+  })()`);
+  assert.equal(still.motion, false);
+  assert.equal(still.rafs, 0, "reduced motion never starts the animation loop");
+  assert.ok(still.ops > 10, "reduced motion still paints one static frame");
+  assert.equal(h.run("window.__fx.ops.filter(o => o[0] === 'drawImage').length"), 1,
+    "that frame is composited once, with no loop behind it");
+});
+
+test("the console backdrop follows the live track spectrum and degrades cleanly on pause, stop, close and track change", async t => {
+  const h = harness(t); await h.live();
+  installFakeFx(h);
+  h.run("var __realFxStart = plyFxStart; plyFxStart = function () { return __realFxStart(window.__fxCanvas()); };");
+  const key = deviceKey("a");
+  // The shape mirrors the server's spectrum payload: 48 log-spaced bands from
+  // SpectrumBandCount in internal/zatserver/spectrum.go, one gaussian hot band each.
+  const shape = peak => Array.from({ length: 48 }, (_, i) => Number((0.08 + 0.84 * Math.exp(-Math.pow((i - peak) / 2.2, 2))).toFixed(3)));
+  const low = shape(6), high = shape(37), mid = shape(22);
+  const setPlay = patch => h.run(`S.play[${JSON.stringify(key)}] = ${JSON.stringify(h.play(patch))}`);
+  h.spectra[key] = { active: true, session_id: "session-a", track_id: "song-a", playing: true, paused: false, rate: 48000, level: 0.8, seq: 4, bands: low };
+  await h.run("openPlayer('a::hw:1')"); await flush();
+  const timer = h.run("polls.get('ply:fx')");
+  assert.ok(timer, "opening the console starts the spectrum poll");
+  assert.equal(h.intervals.get(timer).ms, 250, "the spectrum is polled at 4 Hz, not per frame");
+  assert.equal(h.count(deviceRoute("a", "spectrum")), 1, "the poll reads the active device spectrum");
+  const read = () => h.json(`(function () {
+    var fx = PLY.fx;
+    return { hasData: fx.hasData, identity: fx.identity, playing: fx.playing, paused: fx.paused,
+      level: fx.level, bandCount: fx.bandCount, target: fx.target, shown: fx.shown,
+      neutral: plyFxNeutralBands(PLY_FX_BANDS), head: window.__fxHead().map(e => e[1]).join("|"),
+      columns: window.__fxStripColumns(), scrolls: window.__fxStripScrolls(), peak: window.__fxHeadPeak() };
+  })()`);
+  let state = read();
+  assert.equal(state.hasData, true);
+  assert.equal(state.identity, "session-a:song-a");
+  assert.deepEqual(state.target, low, "the band targets are the server's live spectrum");
+  assert.equal(state.bandCount, 48, "the console takes the server's 48 log bands, the count spectrum.go publishes");
+  assert.deepEqual(state.shown, low, "a new track snaps to its own shape");
+  assert.equal(state.columns, 1, "one poll appends one column and nothing else");
+  assert.equal(state.scrolls, 1, "appending scrolls the history one column left");
+  assert.equal(h.json("window.__fxScrollCopies().copies"), 1,
+    "that scroll moves the buffer under the copy composite and restores source-over");
+  assert.equal(state.head, h.json(`window.__fxExpectColumn(${JSON.stringify(low)}).join('|')`),
+    "the new column is the measured spectrum mapped onto the frequency axis");
+  assert.ok(state.peak && state.peak.row > 48, "a bass-heavy track lights the lower rows of the strip");
+  assert.ok(state.peak && state.peak.steps >= 12, "and reaches well up the palette scale");
+  const lowRow = state.peak.row;
+
+  // A different track from the server enters the history as its own column.
+  h.spectra[key] = { active: true, session_id: "session-b", track_id: "song-b", playing: true, paused: false, rate: 44100, level: 0.7, seq: 1, bands: high };
+  await h.run("refreshPlayerSpectrum()");
+  state = read();
+  assert.equal(state.identity, "session-b:song-b");
+  assert.deepEqual(state.shown, high);
+  assert.equal(state.columns, 2, "the next poll adds a column instead of repainting the strip");
+  assert.equal(state.head, h.json(`window.__fxExpectColumn(${JSON.stringify(high)}).join('|')`),
+    "the leading column follows the new track");
+  assert.ok(state.peak.row < lowRow - 20, "the higher-frequency track moves the hot band up the axis");
+  const highRow = state.peak.row;
+
+  // Same track, next poll: the leading column eases across the frames in between and
+  // nothing else in the history moves.
+  const writtenAfterTrack = h.run("window.__fxStripColumns()");
+  h.spectra[key] = { active: true, session_id: "session-b", track_id: "song-b", playing: true, paused: false, rate: 44100, level: 0.85, seq: 2, bands: mid };
+  await h.run("refreshPlayerSpectrum()");
+  const eased = h.json(`(function () {
+    var fx = PLY.fx, base = fx.lastT, seen = {}, shapes = 0, rows = [];
+    seen[window.__fxHead().map(e => e[1]).join("|")] = 1;
+    for (var i = 1; i <= 60; i++) {
+      plyFxDraw(fx, base + i * 40);
+      var head = window.__fxHead().map(e => e[1]).join("|");
+      if (!seen[head]) { seen[head] = 1; shapes++; rows.push(window.__fxHeadPeak().row); }
+    }
+    return { shapes: shapes, rows: rows, head: head, settled: window.__fxExpectColumn(${JSON.stringify(mid)}).join("|"),
+      idle: fx.strip.idle, headOnly: window.__fxHeadOnly(), columns: window.__fxStripColumns() };
+  })()`);
+  assert.ok(eased.shapes >= 3, "the column passes through intermediate shapes instead of jumping");
+  assert.equal(eased.head, eased.settled, "and settles on the new sample");
+  assert.ok(eased.rows[0] >= highRow && eased.rows[eased.rows.length - 1] > eased.rows[0],
+    "the hot band travels down towards the new track's frequency");
+  assert.equal(eased.idle, true, "a settled column stops being repainted");
+  assert.equal(eased.headOnly, true, "frames re-touch the leading column, never the past");
+  assert.ok(eased.columns > writtenAfterTrack, "easing writes stay inside the leading column's budget");
+
+  // Pausing keeps the last analysed shape static and skips further requests.
+  const callsBefore = h.count(deviceRoute("a", "spectrum"));
+  const writtenBeforePause = h.run("window.__fxStripColumns()");
+  setPlay({ playing: false, state: "paused" });
+  await h.run("refreshPlayerSpectrum()");
+  assert.equal(h.count(deviceRoute("a", "spectrum")), callsBefore, "a paused stream does not request a moving spectrum");
+  const paused = h.json(`(function () {
+    var fx = PLY.fx, main = window.__fxMain();
+    var snap = () => main.ops.map(o => o.join(",")).join(";");
+    main.ops.length = 0; plyFxDraw(fx, 5000); var a = snap();
+    main.ops.length = 0; plyFxDraw(fx, 5100); var b = snap();
+    return { identity: fx.identity, paused: fx.paused, playing: fx.playing,
+      same: a === b && a.length > 0, columns: window.__fxStripColumns(),
+      head: window.__fxHead().map(e => e[1]).join("|"),
+      expect: window.__fxExpectColumn(fx.target).join("|") };
+  })()`);
+  assert.equal(paused.paused, true);
+  assert.equal(paused.playing, false);
+  assert.equal(paused.identity, "session-b:song-b");
+  assert.equal(paused.same, true, "a paused backdrop holds one static frame");
+  assert.equal(paused.columns, writtenBeforePause, "pausing appends no column and rewrites no history");
+  assert.equal(paused.head, paused.expect, "pausing preserves the last track shape in the history");
+
+  // Losing the stream (inactive response) returns to the neutral shape.
+  const beforeClear = h.json("({ columns: window.__fxStripColumns(), scrolls: window.__fxStripScrolls() })");
+  setPlay({});
+  h.spectra[key] = { active: false, bands: [] };
+  await h.run("refreshPlayerSpectrum()");
+  state = read();
+  assert.equal(state.hasData, false);
+  assert.equal(state.identity, "");
+  assert.deepEqual(state.shown, state.neutral, "no spectrum data falls back to the neutral shape");
+  assert.equal(state.head, h.run("window.__fxExpectColumn(plyFxNeutralBands(PLY_FX_BANDS)).join('|')"),
+    "and the history is washed out instead of frozen on the finished track");
+  assert.equal(state.columns - beforeClear.columns, 180, "clearing is the one moment the whole strip is repainted");
+  assert.equal(state.scrolls - beforeClear.scrolls, 180, "each column of that refill is a real scroll step");
+  assert.equal(h.run("PLY.fx.strip.idle"), true, "a settled strip stops being touched");
+  const idleColumns = state.columns;
+  h.run("plyFxClearSpectrum(PLY.fx)");
+  assert.equal(h.run("window.__fxStripColumns()"), idleColumns, "repeated idle clears paint nothing");
+
+  // Disconnecting the terminal clears live data without another request.
+  h.spectra[key] = { active: true, session_id: "session-a", track_id: "song-a", playing: true, paused: false, level: 0.8, seq: 2, bands: low };
+  await h.run("refreshPlayerSpectrum()");
+  assert.equal(h.run("PLY.fx.hasData"), true);
+  setPlay({ connected: false, playing: false });
+  const beforeDisconnect = h.count(deviceRoute("a", "spectrum"));
+  await h.run("refreshPlayerSpectrum()");
+  assert.equal(h.count(deviceRoute("a", "spectrum")), beforeDisconnect, "a disconnected terminal is not polled");
+  state = read();
+  assert.equal(state.hasData, false);
+  assert.deepEqual(state.shown, state.neutral, "a disconnected terminal clears to neutral");
+  assert.equal(state.head, h.run("window.__fxExpectColumn(plyFxNeutralBands(PLY_FX_BANDS)).join('|')"),
+    "and its history is cleared with it");
+
+  const timers = h.intervals.size;
+  h.run("plyFxPollStart(); plyFxPollStart()"); await flush();
+  assert.equal(h.intervals.size, timers, "restarting the spectrum poll keeps one timer");
+  h.run("closeModal()");
+  assert.equal(h.run("polls.has('ply:fx')"), false, "closing the console stops the spectrum poll");
+});
+
+test("the console backdrop still binds the live spectrum to a single static frame under reduced motion", async t => {
+  const h = harness(t); await h.live();
+  installFakeFx(h);
+  h.run("window.__fx.reduced = true; var __realFxStart = plyFxStart; plyFxStart = function () { return __realFxStart(window.__fxCanvas()); };");
+  const key = deviceKey("a");
+  const low = Array.from({ length: 48 }, (_, i) => Number((0.1 + 0.7 * Math.exp(-Math.pow((i - 8) / 4, 2))).toFixed(3)));
+  const high = Array.from({ length: 48 }, (_, i) => Number((0.1 + 0.7 * Math.exp(-Math.pow((i - 32) / 4, 2))).toFixed(3)));
+  h.spectra[key] = { active: true, session_id: "session-a", track_id: "song-a", playing: true, paused: false, level: 0.7, seq: 2, bands: low };
+  await h.run("openPlayer('a::hw:1')"); await flush();
+  let state = h.json("({ motion: PLY.fx.motion, raf: window.__fx.rafs.length, shown: PLY.fx.shown, ops: window.__fx.ops.length })");
+  assert.equal(state.motion, false, "reduced motion disables the animation loop");
+  assert.equal(state.raf, 0, "reduced motion never starts an animation loop");
+  assert.deepEqual(state.shown, low, "the static frame uses the live track spectrum");
+  assert.ok(state.ops > 10, "a data update repaints one frame");
+  assert.equal(h.run("window.__fxStripColumns()"), 1, "one poll writes one strip column");
+  assert.equal(h.run("window.__fxHead().map(e => e[1]).join('|')"),
+    h.run("window.__fxExpectColumn(PLY.fx.target).join('|')"),
+    "and the static frame shows the live spectrum, not an animated approximation");
+  h.spectra[key] = { active: true, session_id: "session-a", track_id: "song-a", playing: true, paused: false, level: 0.7, seq: 3, bands: high };
+  await h.run("refreshPlayerSpectrum()");
+  state = h.json("({ shown: PLY.fx.shown, rafs: window.__fx.rafs.length, columns: window.__fxStripColumns() })");
+  assert.deepEqual(state.shown, high, "the next poll updates the static frame without animation");
+  assert.equal(state.rafs, 0, "updates do not schedule extra animation frames");
+  assert.equal(state.columns, 2, "the history keeps advancing one column per poll without a frame loop");
+  h.run("closeModal()");
+  assert.equal(h.run("polls.has('ply:fx')"), false);
+});
+
+// What a backdrop style actually drew. The counters cover the last painted frame only —
+// everything after its opening setTransform — because the styles differ frame by frame. The
+// gradient tables are build-time products, so they are read from the whole log instead.
+function fxFrames(h) {
+  return h.json(`(function () {
+    var m = window.__fxMain();
+    if (!m) return null;
+    var ops = m.ops, start = 0;
+    for (var i = 0; i < ops.length; i++) if (ops[i][0] === "setTransform") start = i;
+    var out = { fills: 0, strokes: 0, beziers: 0, draws: 0, rects: 0, comps: [], alphas: [], shadows: [], widths: [] };
+    for (var j = start; j < ops.length; j++) {
+      var o = ops[j];
+      if (o[0] === "fill") out.fills++;
+      else if (o[0] === "stroke") out.strokes++;
+      else if (o[0] === "bezierCurveTo") out.beziers++;
+      else if (o[0] === "drawImage") out.draws++;
+      else if (o[0] === "fillRect") out.rects++;
+      else if (o[0] === "set" && o[1] === "globalCompositeOperation") out.comps.push(o[2]);
+      else if (o[0] === "set" && o[1] === "globalAlpha") out.alphas.push(Number(o[2]));
+      else if (o[0] === "set" && o[1] === "shadowBlur") out.shadows.push(Number(o[2]));
+      else if (o[0] === "set" && o[1] === "lineWidth") out.widths.push(Number(o[2]));
+    }
+    out.grads = ops.filter(function (o) { return o[0] === "grad"; }).map(function (o) { return o.slice(1); });
+    out.stops = ops.filter(function (o) { return o[0] === "stop"; }).map(function (o) { return o.slice(1); });
+    return out;
+  })()`);
+}
+// The rectangles of the last painted frame only: everything before the frame's opening
+// clearRect belongs to an earlier one.
+function fxRects(h) {
+  return h.json(`(function () {
+    var m = window.__fxMain(), out = [];
+    for (var i = m.ops.length - 1; i >= 0; i--) {
+      var o = m.ops[i];
+      if (o[0] === "clearRect") break;
+      if (o[0] === "fillRect") out.unshift(o.slice(1).map(Number));
+    }
+    return out;
+  })()`);
+}
+// Curve samples of the last frame, newest pass last, each as { x, top, bottom } anchors.
+function fxCurve(h) {
+  return h.json(`(function () {
+    var m = window.__fxMain(), passes = [], cur = [];
+    for (var i = m.ops.length - 1; i >= 0; i--) {
+      var o = m.ops[i];
+      if (o[0] === "clearRect") break;
+      // Walking backwards, the samples of a path sit between its own beginPath and the
+      // next one, so a beginPath closes the pass accumulated so far rather than opening it.
+      if (o[0] === "beginPath") {
+        var p = cur.slice().reverse();
+        passes.unshift({ count: p.length, segments: p, first: p[0], last: p[p.length - 1] });
+        cur = [];
+        continue;
+      }
+      if (o[0] === "bezierCurveTo") cur.push(o.slice(1).map(Number));
+    }
+    return passes;
+  })()`);
+}
+// A storage stub the player-bar harness does not ship: reads, writes and both failures on
+// demand, so the preference path can be exercised exactly like the language one.
+function installFxStorage(h, initial = {}, fail = {}) {
+  h.run(`(function () {
+    var store = new Map(${JSON.stringify(Object.entries(initial))});
+    window.__fxStore = store;
+    localStorage = {
+      getItem: function (key) { if (${JSON.stringify(!!fail.get)}) throw new Error("mock localStorage unavailable"); return store.has(key) ? store.get(key) : null; },
+      setItem: function (key, value) { if (${JSON.stringify(!!fail.set)}) throw new Error("mock localStorage unavailable"); store.set(key, String(value)); },
+      removeItem: function (key) { store.delete(key); }
+    };
+  })()`);
+  return h.json("Array.from(window.__fxStore.entries())");
+}
+
+test("the console backdrop style is a browser preference that switches a live console", async t => {
+  const h = harness(t); await h.live();
+  installFakeFx(h);
+  const key = h.run("PLY_FX_STYLE_KEY");
+  const styles = h.json("PLY_FX_STYLES.slice()");
+  assert.deepEqual(styles, ["waterfall", "bars", "curve"], "the console offers the waterfall, the thin bars and the mirrored curve");
+  const copy = h.json("XP_BACKDROP.map(function (e) { return [e.style, !!e.label, !!e.desc]; })");
+  assert.deepEqual(copy.map(c => c[0]), styles, "the settings card describes exactly the styles the canvas can draw");
+  assert.ok(copy.every(c => c[1] && c[2]), "every style has a name and a description to translate");
+  assert.deepEqual(installFxStorage(h), [], "no stored preference to begin with");
+  const opened = h.json("(function () { window.__fx.cv = window.__fxCanvas(); var fx = plyFxStart(window.__fx.cv); return { style: fx.style, strip: !!fx.strip, lut: fx.lut.length }; })()");
+  assert.equal(opened.style, "waterfall", "an unset preference keeps the shipped waterfall");
+  assert.equal(opened.strip, true); assert.ok(opened.lut > 0);
+  const switched = h.json(`(function () {
+    var out = plyFxSetStyle("bars");
+    var fx = PLY.fx;
+    return { out: out, style: fx.style, strip: fx.strip, lut: fx.lut.length, fades: [fx.fadeX, fx.fadeY], grid: fx.grid,
+      barFill: !!fx.barFill, bars: fx.bars, curveFill: fx.curveFill, stored: localStorage.getItem(PLY_FX_STYLE_KEY) };
+  })()`);
+  assert.deepEqual(switched.out, { style: "bars", saved: true });
+  assert.equal(switched.stored, "bars", "the choice is stored for the next load");
+  assert.equal(switched.style, "bars", "an open console switches on the spot");
+  assert.equal(switched.strip, null, "the history buffer is dropped, not left drawing off-screen");
+  assert.equal(switched.lut, 0); assert.deepEqual(switched.fades, [null, null]); assert.equal(switched.grid, "");
+  assert.equal(switched.barFill, true); assert.ok(switched.bars >= 8, "the bar row is rebuilt for the new width");
+  assert.equal(switched.curveFill, null, "and nothing is built for the style that is not showing");
+  const back = h.json(`(function () {
+    plyFxSetStyle("waterfall");
+    var fx = PLY.fx;
+    return { style: fx.style, strip: !!fx.strip, lut: fx.lut.length, fades: [!!fx.fadeX, !!fx.fadeY], bars: fx.bars, barFill: fx.barFill };
+  })()`);
+  assert.equal(back.style, "waterfall", "switching back rebuilds the waterfall");
+  assert.equal(back.strip, true, "history starts fresh rather than showing stale columns");
+  assert.ok(back.lut > 0 && back.fades[0] && back.fades[1]);
+  assert.deepEqual([back.bars, back.barFill], [0, null], "and the bar resources go back the way they came");
+  h.run("plyFxStop()");
+  installFxStorage(h, { [key]: "curve" });
+  const restored = h.json("(function () { window.__fx.cv = window.__fxCanvas(); var fx = plyFxStart(window.__fx.cv); return [fx.style, !!fx.curveFill, !!fx.curveA, fx.strip]; })()");
+  assert.deepEqual(restored, ["curve", true, true, null], "a stored curve style starts the console as a curve, with no strip at all");
+});
+
+test("a broken or unknown stored backdrop style falls back to the waterfall without breaking the console", async t => {
+  const h = harness(t); await h.live();
+  installFakeFx(h);
+  const key = h.run("PLY_FX_STYLE_KEY");
+  installFxStorage(h, { [key]: "confetti" });
+  assert.equal(h.run("plyFxStyle()"), "waterfall", "an unknown stored value is not a style");
+  const refused = h.json("plyFxSetStyle('confetti')");
+  assert.deepEqual(refused, { style: "waterfall", saved: true }, "and asking for one writes the default rather than the nonsense");
+  assert.equal(h.json(`window.__fxStore.get(${JSON.stringify(key)})`), "waterfall");
+  h.run("delete localStorage");
+  assert.equal(h.run("plyFxStyle()"), "waterfall", "no storage at all still answers a drawable style");
+  assert.deepEqual(h.json("plyFxSetStyle('bars')"), { style: "bars", saved: false }, "and a switch still applies, it just cannot persist");
+  installFxStorage(h, {}, { get: true });
+  assert.equal(h.run("plyFxStyle()"), "waterfall", "a throwing read falls back instead of failing open");
+  installFxStorage(h, {}, { set: true });
+  const started = h.json("(function () { window.__fx.cv = window.__fxCanvas(); var fx = plyFxStart(window.__fx.cv); var out = plyFxSetStyle('curve'); return [out.saved, fx.style, !!fx.curveFill]; })()");
+  assert.deepEqual(started, [false, "curve", true], "a throwing write reports itself and still switches the picture");
+});
+
+test("the 简约细柱 backdrop paints one thin bar per slot and none of the waterfall machinery", async t => {
+  const h = harness(t); await h.live();
+  installFakeFx(h);
+  h.run("var __realFxStart = plyFxStart; plyFxStart = function () { return __realFxStart(window.__fxCanvas()); };");
+  installFxStorage(h, { [h.run("PLY_FX_STYLE_KEY")]: "bars" });
+  const key = deviceKey("a");
+  h.spectra[key] = { active: true, session_id: "session-a", track_id: "song-a", playing: true, paused: false, level: 0.6, seq: 4,
+    bands: Array.from({ length: 48 }, (_, i) => Number((0.1 + 0.8 * Math.exp(-Math.pow((i - 34) / 3, 2))).toFixed(3))) };
+  await h.run("openPlayer('a::hw:1')"); await flush();
+  const started = h.json("(function () { var fx = PLY.fx; return { style: fx.style, strip: fx.strip, bars: fx.bars, w: fx.w }; })()");
+  assert.equal(started.style, "bars", "a fresh console takes the stored style");
+  assert.equal(started.strip, null, "the bars console never allocates a history buffer");
+  assert.equal(started.bars, Math.round(started.w / h.run("PLY_FX_BAR_PITCH")), "one bar slot per pitch across the card");
+  await h.run("refreshPlayerSpectrum()");
+  const painted = h.json("(function () { var fx = PLY.fx; plyFxDraw(fx, 1000); plyFxDraw(fx, 1040); return { columns: window.__fxStripColumns(), polls: fx.seq }; })()");
+  assert.equal(painted.columns, 0, "the poll writes no column into a strip that does not exist");
+  const frames = fxFrames(h);
+  assert.equal(frames.draws, 0, "no strip is composited");
+  assert.ok(frames.comps.indexOf("destination-out") < 0, "the bar row is never masked, so it needs no erase gradient");
+  assert.equal(frames.strokes, 0, "no grid and no outline: the bars are a single flat fill each");
+  assert.equal(frames.rects, started.bars, "exactly one rectangle per slot, and no second pass over them");
+  const rects = fxRects(h);
+  assert.equal(rects.length, started.bars, "one rectangle per slot, none skipped");
+  const pitch = h.run("PLY.fx.w / PLY.fx.bars"), duty = h.run("PLY_FX_BAR_DUTY");
+  const bottoms = rects.map(r => r[1] + r[3]);
+  assert.ok(bottoms.every(b => Math.abs(b - bottoms[0]) < 0.01), "the row stands on one baseline");
+  assert.ok(rects.every(r => Math.abs(r[2] - Math.max(1, pitch * duty)) < 0.01), "the bars are thin and of one width");
+  assert.ok(rects.every(r => r[2] < pitch / 2), "and each leaves more gap than ink, which is what keeps the row quiet");
+  const tallest = rects.reduce((best, r, i) => (r[3] > rects[best][3] ? i : best), 0);
+  assert.ok(Math.abs(tallest / (rects.length - 1) - 34 / 47) < 0.12, "the tall bar sits at the hot band, not at the card edge");
+  assert.ok(rects[tallest][3] > rects[0][3] * 3 && rects[tallest][3] > rects[rects.length - 1][3] * 3, "energy reads as height");
+  assert.ok(rects.every(r => r[3] >= h.run("PLY_FX_BAR_MIN")), "every slot keeps a floor so the row never vanishes on silence");
+  const span = h.run("PLY.fx.h * PLY_FX_BAR_SPAN");
+  assert.ok(rects.every(r => r[3] <= span + 0.01), "and no bar outgrows its allotted band");
+  // Colour: one vertical gradient, three stops, faint -> amber -> cyan, and quiet.
+  assert.equal(frames.grads.length, 1, "the row shares a single gradient");
+  const grad = frames.grads[0];
+  assert.equal(grad[1], grad[3], "which runs vertically, so height picks the colour");
+  const stops = frames.stops.map(s => ({ at: Number(s[1]), rgb: (s[2].match(/[\d.]+/g) || []).map(Number) }));
+  assert.equal(stops.length, 3);
+  assert.deepEqual(stops.map(s => s.at), [0, 0.5, 1]);
+  assert.deepEqual(stops.map(s => s.rgb.slice(0, 3)), [[0, 204, 221], [255, 170, 0], [102, 119, 136]], "cyan at the top of a full bar, amber through the middle, faint slate at the floor");
+  assert.ok(stops.every(s => s.rgb[3] <= 0.45), "and the whole row stays translucent: it is a backdrop, not the queue");
+  assert.ok(frames.alphas.every(a => a > 0.6 && a <= 1), "the row breathes with the track level but never goes loud");
+});
+
+test("the 镜面柔光曲线 backdrop fills, mirrors and edges one smoothed curve", async t => {
+  const h = harness(t); await h.live();
+  installFakeFx(h);
+  h.run("var __realFxStart = plyFxStart; plyFxStart = function () { return __realFxStart(window.__fxCanvas()); };");
+  installFxStorage(h, { [h.run("PLY_FX_STYLE_KEY")]: "curve" });
+  const key = deviceKey("a");
+  h.spectra[key] = { active: true, session_id: "session-a", track_id: "song-a", playing: true, paused: false, level: 0.8, seq: 3,
+    bands: Array.from({ length: 48 }, (_, i) => Number((0.15 + 0.75 * Math.exp(-Math.pow((i - 12) / 5, 2))).toFixed(3))) };
+  await h.run("openPlayer('a::hw:1')"); await flush();
+  await h.run("refreshPlayerSpectrum()");
+  const built = h.json("(function () { var fx = PLY.fx; plyFxDraw(fx, 1000); return { bars: fx.bars, strip: fx.strip, points: PLY_FX_CURVE_POINTS }; })()");
+  assert.equal(built.strip, null); assert.equal(built.bars, 0, "the curve borrows nothing from the other two styles");
+  const frames = fxFrames(h);
+  assert.equal(frames.draws, 0, "no history is composited");
+  assert.ok(frames.comps.indexOf("destination-out") < 0, "and nothing is erased: the shape is drawn, not cut out");
+  assert.equal(frames.fills, 2, "one solid body under the line, one translucent mirror");
+  assert.equal(frames.strokes, 2, "and two passes on the line itself: the glow, then the thin highlight");
+  assert.equal(frames.beziers, (built.points - 1) * 3, "each pass traces the same spline through every sample");
+  assert.equal(frames.widths.length, 2);
+  assert.ok(frames.widths[1] < frames.widths[0], "the highlight is finer than the glow it sits on");
+  assert.ok(frames.widths.every(wd => wd <= 2), "both edges stay thin");
+  const lit = frames.shadows.filter(s => s > 0);
+  assert.equal(lit.length, 1, "exactly one glow pass per frame");
+  assert.ok(frames.shadows.includes(0), "and the shadow is switched back off before the mirror and the next frame");
+  assert.ok(frames.alphas.includes(h.run("0.6")), "the mirror is the pass that carries the transparency");
+  // Geometry: the body stands on the card's bottom edge, the mirror hangs under the
+  // baseline, and the two are the same shape folded about it.
+  const passes = fxCurve(h);
+  assert.equal(passes.length, 3, "body, mirror, edge");
+  const base = h.run("PLY.fx.h * PLY_FX_CURVE_BASE"), span = h.run("PLY.fx.h * PLY_FX_CURVE_SPAN");
+  assert.ok(passes[0].first[5] < base && passes[0].last[5] < base, "the curve itself rides above the baseline");
+  assert.ok(passes[1].first[5] >= base && passes[1].last[5] >= base, "the reflection is folded below it");
+  assert.deepEqual(passes[0].last, passes[2].last, "the highlighted edge is the same curve the body was filled under");
+  assert.ok(Math.abs(passes[0].last[4] - h.run("PLY.fx.w")) < 0.01, "the spline spans the card from edge to edge");
+  const lo = passes[1].segments.reduce((max, s) => Math.max(max, s[5]), 0);
+  assert.ok(lo <= base + span * h.run("PLY_FX_CURVE_MIRROR") + 0.01, "and stays inside the mirror's allotted depth");
+  const colours = frames.stops.map(s => (s[2].match(/[\d.]+/g) || []).map(Number));
+  const seen = colours.map(c => c.slice(0, 3).join(","));
+  assert.ok(seen.some(s => s === "238,68,170"), "magenta heads the palette under the line");
+  assert.ok(seen.some(s => s === "0,204,221") && seen.some(s => s === "255,170,0") && seen.some(s => s === "102,119,136"),
+    "and it steps through cyan, amber and faint slate, the same four tokens the waterfall uses");
+  assert.equal(frames.grads.length, 2, "one gradient for the body, one for the reflection");
+  assert.ok(frames.grads.every(g => g[1] === g[3]), "both run vertically");
+});
+
+test("every backdrop style holds the frame budget, stops on a hidden page and stays still under reduced motion", async t => {
+  for (const style of ["waterfall", "bars", "curve"]) {
+    const h = harness(t); await h.live();
+    installFakeFx(h);
+    h.run("var __realFxStart = plyFxStart; plyFxStart = function () { return __realFxStart(window.__fxCanvas()); };");
+    installFxStorage(h, { [h.run("PLY_FX_STYLE_KEY")]: style });
+    const key = deviceKey("a");
+    h.spectra[key] = { active: true, session_id: "session-a", track_id: "song-a", playing: true, paused: false, level: 0.5, seq: 1,
+      bands: Array.from({ length: 48 }, (_, i) => Number((0.2 + 0.6 * Math.exp(-Math.pow((i - 20) / 6, 2))).toFixed(3))) };
+    await h.run("openPlayer('a::hw:1')"); await flush();
+    assert.equal(h.run("PLY.fx.style"), style, style + " starts from the stored preference");
+    const budget = h.json(`(function () {
+      var fx = PLY.fx, ts = 20000, painted = window.__fx.ops.length, rafs = window.__fx.rafs.length;
+      fx.last = 0; fx.frame(ts);
+      var firstFrame = window.__fx.ops.length > painted;
+      for (var i = 0; i < 10; i++) { ts += PLY_FX_FRAME_MS + 7; fx.frame(ts); }
+      var advanced = window.__fx.ops.length;
+      for (var j = 0; j < 6; j++) { ts += 4; fx.frame(ts); }
+      return {
+        firstFrame: firstFrame,
+        due: advanced > painted,
+        throttled: window.__fx.ops.length === advanced,
+        rearms: window.__fx.rafs.length - rafs,
+        calls: 17
+      };
+    })()`);
+    assert.ok(budget.firstFrame, style + " paints a frame as soon as one is due");
+    assert.equal(budget.due, true, style + " keeps painting at the frame budget");
+    assert.equal(budget.throttled, true, style + " ignores frames that arrive early");
+    assert.equal(budget.rearms, budget.calls, style + " re-arms exactly one animation frame per call, never a second loop");
+    const hidden = h.json(`(function () {
+      var fx = PLY.fx, before = window.__fx.ops.length;
+      document.hidden = true; fx.last = 0; fx.frame(60000);
+      var whileHidden = window.__fx.ops.length;
+      document.hidden = false; fx.last = 0; fx.frame(60000);
+      return { stopped: whileHidden === before, resumed: window.__fx.ops.length > whileHidden };
+    })()`);
+    assert.equal(hidden.stopped, true, style + " draws nothing while the tab is hidden");
+    assert.equal(hidden.resumed, true, style + " picks the loop back up when it is shown again");
+    h.run("document.hidden = false; plyFxStop(); window.__fx.reduced = true; window.__fx.cv = window.__fxCanvas(); plyFxStart(window.__fx.cv);");
+    const idle = h.json("window.__fx.rafs.length");
+    h.spectra[key] = { ...h.spectra[key], seq: 2, bands: Array.from({ length: 48 }, (_, i) => Number((0.2 + 0.7 * Math.exp(-Math.pow((i - 40) / 4, 2))).toFixed(3))) };
+    await h.run("refreshPlayerSpectrum()");
+    const still = h.json(`(function () {
+      var fx = PLY.fx;
+      return { motion: fx.motion, rafs: window.__fx.rafs.length - ${idle}, style: fx.style, shown: fx.shown, target: fx.target };
+    })()`);
+    assert.equal(still.motion, false, style + " respects reduced motion");
+    assert.equal(still.rafs, 0, style + " schedules no loop under reduced motion");
+    assert.deepEqual(still.shown, still.target, style + " shows the live spectrum outright instead of easing toward it");
+    const ops = h.run("window.__fx.ops.length");
+    h.run("plyFxDraw(PLY.fx, 60000)");
+    assert.ok(h.run("window.__fx.ops.length") > ops, style + " still repaints its single static frame on demand");
+    h.run("plyFxStop(); document.hidden = false; window.__fx.reduced = false;");
+  }
+});
+
+test("the three backdrop styles ship together, described in every language, behind a bumped shell cache", () => {
+  const app = fs.readFileSync(path.join(assets, "app.js"), "utf8");
+  const experience = fs.readFileSync(path.join(assets, "experience.js"), "utf8");
+  const i18n = fs.readFileSync(path.join(assets, "i18n-settings.js"), "utf8");
+  const css = fs.readFileSync(path.join(assets, "settings.css"), "utf8");
+  assert.match(app, /const PLY_FX_STYLES = \["waterfall", "bars", "curve"\];/, "one list declares every drawable style");
+  assert.match(app, /const PLY_FX_STYLE_DEFAULT = "waterfall";/, "and the waterfall stays the shipped default");
+  for (const fn of ["function plyFxDrawBars", "function plyFxCurvePath", "function plyFxDrawCurve", "function plyFxApplyStyle"]) {
+    assert.ok(app.includes(fn), fn + " must ship with the picker that offers it");
+  }
+  assert.match(app, /if \(style === "bars"\) \{ plyFxDrawBars\(fx\); return; \}/);
+  assert.match(app, /if \(style === "curve"\) \{ plyFxDrawCurve\(fx\); return; \}/);
+  // The waterfall fixes this batch inherits: the strip scrolls as a copy rather than
+  // accumulating itself, and the erase masks stay destination-out with a symmetric fade.
+  assert.match(app, new RegExp('ctx\\.globalCompositeOperation = "copy";\\s*ctx\\.drawImage\\(strip\\.canvas, -1, 0\\);\\s*ctx\\.globalCompositeOperation = "source-over";'), "the history still scrolls without stacking alpha");
+  assert.match(app, /ctx\.globalCompositeOperation = "destination-out";/, "the peak mask still erases instead of painting");
+  assert.match(experience, /function experienceBackdropCard\(\)/, "the settings page owns the picker");
+  assert.match(experience, /data-change="xp-backdrop-style"/);
+  assert.match(experience, /data-act="xp-backdrop-choice"/);
+  assert.match(css, /\.settings-backdrop-card/, "the card is styled in the settings sheet, not inline");
+  assert.match(css, /\.xp-fx-swatch-bars/, "each option pictures itself");
+  const zh = ["瀑布频谱", "简约细柱", "镜面柔光曲线", "播放控制台背景", "背景效果"];
+  for (const key of zh) {
+    assert.ok(i18n.includes('"' + key + '": ['), key + " carries translations");
+    const line = i18n.split("\n").find(l => l.trim().startsWith('"' + key + '": ['));
+    assert.match(line.trim(), /^"[^"]+": \["[^"]+", "[^"]+"\],$/, key + " ships a traditional and an english rendering too");
+  }
+  const sw = fs.readFileSync(path.join(assets, "sw.js"), "utf8");
+  const version = /CACHE_VERSION = "v(\d+)"/.exec(sw);
+  assert.ok(version, "the shell cache is still a single bumpable constant");
+  assert.ok(Number(version[1]) >= 99, "the selectable console backdrop ships in v99 or later");
 });
 
 test("the console's now-playing fields jump into the library browse filters", async t => {
@@ -1181,10 +2227,57 @@ test("clearing a queue empties it and stops the current playing or paused track"
   ]);
 });
 
+test("the clear trigger is one menu whose tail verb keeps the played rows and the cursor", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  const key = deviceKey("a");
+  const rows = ids => ids.map(id => ({ track_id: id }));
+  const shell = h.run("playerShell()");
+  assert.match(shell, /<details class="pop pb-clear"/, "clearing opens a popover like the mode and sleep menus");
+  assert.match(shell, /data-act="queue-clear-all"/);
+  assert.match(shell, /data-act="queue-clear-pending"/);
+  assert.doesNotMatch(shell, /data-act="queue-clear"/, "the old single-shot verb is gone");
+  h.override = (method, route, body) => {
+    if (method === "PUT" && route === "/nodes/a/queue") {
+      h.queues[key] = { tracks: body.track_ids.map(id => ({ track_id: id })), position: body.position };
+      return h.queues[key];
+    }
+  };
+  h.queues[key] = { tracks: rows(["song-a", "song-b", "song-c", "song-d"]), position: 1 };
+  await h.tick();
+  h.calls.length = 0; h.actions.length = 0;
+  await h.run("ACT['queue-clear-pending']($('[data-act=queue-clear-pending]').dataset)");
+  assert.deepEqual(h.calls.filter(queueWriteCall).map(c => [c.method, c.route, c.body]), [
+    ["PUT", "/nodes/a/queue", { track_ids: ["song-a", "song-b"], position: 1, device_key: key }]
+  ], "played rows and the current row survive, only the unplayed tail is dropped");
+  assert.equal(h.calls.filter(c => c.route.split("?")[0].endsWith("/stop")).length, 0, "the current track keeps playing");
+  assert.deepEqual(queueIds(h), ["song-a", "song-b"]);
+  assert.equal(h.run("queuePosition(S.nodeQueue['" + key + "'])"), 1, "the cursor still points at the playing row");
+  assert.deepEqual(h.actions.at(-1), [h.run("appT('plyClearPendingDone')"), "ok"]);
+  h.calls.length = 0; h.actions.length = 0;
+  await h.run("queueClearPending('a::hw:1')");
+  assert.equal(h.calls.length, 0, "a cursor already on the last row never rewrites the table");
+  assert.deepEqual(h.actions.at(-1), [h.run("appT('plyClearPendingEmpty')"), "warn"]);
+  h.queues[key] = { tracks: [], position: 0 }; await h.tick();
+  h.actions.length = 0;
+  await h.run("queueClearPending('a::hw:1')");
+  assert.deepEqual(h.actions.at(-1), [h.run("appT('m878')"), "warn"], "an empty queue keeps its own wording");
+  h.override = (method, route) => {
+    if (method === "PUT" && route === "/nodes/a/queue") { h.queues[key] = { tracks: [], position: 0 }; return h.queues[key]; }
+    if (method === "POST" && route === deviceRoute("a", "stop")) { h.plays[key] = h.play({ playing: false, state: "idle", track_id: "" }); return {}; }
+  };
+  h.queues[key] = { tracks: rows(["song-a", "song-b"]), position: 0 }; await h.tick();
+  h.calls.length = 0;
+  await h.run("ACT['queue-clear-all']($('[data-act=queue-clear-all]').dataset)");
+  assert.deepEqual(h.calls.filter(c => ["PUT", "POST"].includes(c.method)).map(c => [c.method, c.route, c.body]), [
+    ["PUT", "/nodes/a/queue", { track_ids: [], position: 0, device_key: key }],
+    ["POST", deviceRoute("a", "stop"), {}]
+  ], "the first entry keeps the untouched full clear");
+});
+
 test("terminal detail opens the selected console in place; closing it keeps the dock and its poll alive", async t => {
   const h = harness(t); await h.live(); h.run("setView('nodes'); openDrawer('Terminal', '', '', '', {ctx:{kind:'node',id:'b'}})");
   const bar = h.el("player-bar"), timer = h.run("polls.get('playback')");
-  await h.run("ACT['tc-device-player']({id:'b',deviceKey:'b::hw:1'})");
+  await h.run("tcOpenTerminalPlayer('b','b::hw:1')");
   assert.equal(h.run("S.view"), "devices"); assert.equal(h.run("drawerCtx"), null); assert.equal(h.el("drawer-root").firstElementChild, null);
   assert.equal(h.run("PB.deviceKey"), deviceKey("b")); assert.equal(h.run("PLY.deviceKey"), deviceKey("b")); assert.ok(h.el("ply-body"));
   assert.equal(h.run("PB.deviceKey"), deviceKey("b")); assert.equal(h.run("polls.has('player:poll')"), false);
@@ -1228,12 +2321,50 @@ test("reopening the same target while loading cannot paint the detached earlier 
 
 test("late optional console library data cannot repaint a newer same-target modal", async t => {
   const h = harness(t); await h.live(); const pending = deferred(); let reads = 0;
-  h.override = (_, route) => route === "/tracks" && ++reads === 1 ? pending.promise : undefined;
+  h.override = (_, route) => route === "/playlists" && ++reads === 1 ? pending.promise : undefined;
   const first = h.run("openPlayer('a::hw:1')"); await flush(); const oldRoot = h.el("ply-body");
   const second = h.run("openPlayer('a::hw:1')"); await second; const currentRoot = h.el("ply-body"), writes = currentRoot.htmlWrites;
   pending.resolve([]); await first;
   assert.equal(h.el("ply-body"), currentRoot); assert.equal(currentRoot.htmlWrites, writes); assert.equal(oldRoot.isConnected, false);
   assert.equal(h.run("PLY.deviceKey"), deviceKey("a"));
+});
+
+test("opening the player pulls no track inventory and no browse window until the add panel opens", async t => {
+  const h = harness(t); await h.live();
+  await h.run("openPlayer('a::hw:1')");
+  assert.equal(h.countPath("/tracks"), 0); assert.equal(h.countPath("/library/browse"), 0);
+  await h.tick(); await h.tick();
+  assert.equal(h.countPath("/tracks"), 0); assert.equal(h.countPath("/library/browse"), 0);
+  h.run("plyAddToggle()"); await flush();
+  assert.equal(h.countPath("/library/browse"), 1); assert.equal(h.countPath("/tracks"), 0);
+  const route = h.calls.filter(c => c.route.startsWith("/library/browse")).at(-1).route;
+  assert.match(route, /category=tracks/); assert.match(route, /page=1/); assert.match(route, /page_size=200/);
+});
+
+test("the add window pages on demand and the search box queries the browse endpoint debounced", async t => {
+  const h = harness(t); await h.live();
+  const page = n => ({ category: "tracks", page: n, page_size: 200, total: 450,
+    items: Array.from({ length: 200 }, (_, i) => ({ kind: "track", track: { id: "t" + ((n - 1) * 200 + i), title: "Song " + ((n - 1) * 200 + i), artist: "A", album: "B", codec: "FLAC", duration_ms: 1000, decodable: true } })) });
+  h.override = (method, route) => route.startsWith("/library/browse") ? page(new URLSearchParams(route.split("?")[1]).get("page")) : undefined;
+  await h.run("openPlayer('a::hw:1')");
+  h.run("plyAddToggle()"); await flush();
+  assert.equal(h.run("PLY.addWin.items.length"), 200);
+  assert.equal(h.run("PLY.addWin.total"), 450);
+  assert.match(h.el("ply-add-list").innerHTML, /data-act="ply-add-more"/);
+  assert.match(h.el("ply-add-cnt").textContent, /还有 250 首可加载/);
+  await h.run(`ACT["ply-add-more"]()`);
+  assert.equal(h.run("PLY.addWin.items.length"), 400);
+  const moreRoute = h.calls.filter(c => c.route.startsWith("/library/browse")).at(-1).route;
+  assert.match(moreRoute, /page=2/);
+  // The search box debounces into a fresh paged query instead of filtering locally.
+  h.run("S.tracks=[{id:'t0',title:'Song 0',decodable:true}]");
+  h.run(`onInput({target: Object.assign($('#ply-add-search'), { id: "ply-add-search", value: "jazz" })})`);
+  assert.equal(h.run("PLY.addWin.q"), "jazz");
+  assert.equal(h.run("PLY.addTimer") > 0, true);
+  h.now += 400; const timer = h.run("PLY.addTimer"); h.timeouts.get(timer).fn(); h.timeouts.delete(timer);
+  await flush();
+  const searchRoute = h.calls.filter(c => c.route.startsWith("/library/browse")).at(-1).route;
+  assert.match(searchRoute, /q=jazz/); assert.match(searchRoute, /page=1/);
 });
 
 test("console terminal switch synchronizes the global dock without navigating or adding a timer", async t => {
@@ -1383,6 +2514,36 @@ test("mode icon menu reflects and updates the per-terminal mode; codec badge onl
   assert.equal(badge.hidden, true, "MQA icon must stay hidden for non-MQA sources");
 });
 
+test("plug fallback disclosure surfaces as a player bar badge with device tooltip", async t => {
+  const h = harness(t);
+  h.nodes = [h.node("a")];
+  h.plays[deviceKey("a")] = h.play({ mqa: false, dop: false, converted: false, output_fallback: "plug:hw:0,0" });
+  h.queues[deviceKey("a")] = { tracks: ["song-a"], position: 0, mode: "sequence" };
+  await h.init();
+  const badge = h.el("pb-mqa");
+  assert.equal(badge.hidden, false, "the fallback disclosure must show even without mqa/dop/converted");
+  assert.match(badge.innerHTML, /回落输出/);
+  assert.match(badge.title, /plug:hw:0,0/);
+  h.run("S.play['a::hw:1'] = { ...S.play['a::hw:1'], output_fallback: '' }; paintPlayerBar()");
+  assert.equal(badge.hidden, true, "the disclosure must end with the session");
+});
+
+test("T4 seeking transient badges show while audio catches up and stay hidden when paused", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  const key = deviceKey("a");
+  h.plays[key] = h.play({ seeking: true });
+  await h.tick();
+  assert.match(h.el("ply-badges").innerHTML, /正在跳转/, "a live seek shows the transient badge");
+  h.plays[key] = h.play({ seeking: false });
+  await h.tick();
+  assert.equal(h.el("ply-badges").innerHTML.includes("正在跳转"), false,
+    "the badge ends with the first post-seek frame");
+  h.plays[key] = h.play({ seeking: true, playing: false, state: "paused" });
+  await h.tick();
+  assert.equal(h.el("ply-badges").innerHTML.includes("正在跳转"), false,
+    "a paused session shows the pause badge, not seeking");
+});
+
 test("two devices on one terminal isolate status queue volume mode and sleep", async t => {
   const h = harness(t); h.nodes = [h.node("a")];
   const first = "a::hw:1", second = "a::hw:2";
@@ -1447,75 +2608,274 @@ test("double-clicking a console queue row plays that track without hijacking row
   assert.equal(h.posts().length, 0);
 });
 
+test("console labels are shortened in all three languages and the queue footer hint is gone", async t => {
+  const h = harness(t); await h.live();
+  const labels = {
+    "zh-CN": { m864: "控制台", m869: "队列", m870: "曲目", plyHandoff: "迁移", m871: "保存", auditGroupQueue: "队列", auditOpQueueSet: "修改队列", plPageAdd: "曲目" },
+    "zh-TW": { m864: "控制檯", m869: "佇列", m870: "曲目", plyHandoff: "遷移", m871: "儲存", auditGroupQueue: "佇列", auditOpQueueSet: "修改佇列", plPageAdd: "曲目" },
+    "en": { m864: "Console", m869: "Queue", m870: "Tracks", plyHandoff: "Move", m871: "Save", auditGroupQueue: "Queue", auditOpQueueSet: "Changed queue", plPageAdd: "Tracks" }
+  };
+  for (const [locale, entries] of Object.entries(labels)) {
+    h.run(`I18n.setPreference('${locale}'); appLanguageChanged()`);
+    for (const [key, want] of Object.entries(entries)) assert.equal(h.run(`appT('${key}')`), want, locale + " " + key);
+    assert.equal(h.run("I18n.t('app.m874')"), "app.m874", locale + " removed hint key has no catalog entry");
+    assert.equal(h.run("I18n.t('errors.queue_empty')"), locale === "zh-CN" ? "队列为空。" : locale === "zh-TW" ? "佇列為空。" : "The queue is empty.");
+    const copy = h.run("appT('m854')") + h.run("appT('m875')") + h.run("appT('m879')") + h.run("I18n.t('features.tcNetworkForgetMsg',{name:'x'})");
+    assert.doesNotMatch(copy, locale === "en" ? /Playback queue|Add tracks/ : locale === "zh-CN" ? /播放队列|添加曲目/ : /播放佇列|新增曲目/, locale + " old wording");
+  }
+  h.run("I18n.setPreference('zh-CN'); appLanguageChanged()");
+  await h.run("openPlayer('a::hw:1')");
+  assert.match(h.el("modal-root").innerHTML, /控制台/);
+  assert.doesNotMatch(h.el("modal-root").innerHTML, /播放控制台/);
+  assert.equal(h.document.querySelector(".ply-now").getAttribute("aria-label"), "控制台");
+  assert.equal(h.document.querySelector(".ply-queue-col").getAttribute("aria-label"), "队列");
+  assert.match(h.el("ply-body").innerHTML, /<div class="sec-title">[\s\S]*?队列[\s\S]*?id="ply-qcnt"/);
+  assert.match(h.el("ply-add-toggle").innerHTML, /曲目$/);
+  assert.match(h.el("ply-handoff-toggle").innerHTML, /迁移$/);
+  assert.ok(h.el("ply-save"));
+  assert.match(h.el("ply-body").innerHTML, /id="ply-save"[^>]*>[\s\S]*?保存<\/button>/);
+  assert.match(h.el("ply-body").innerHTML, /data-act="queue-clear-all"[^>]*>[\s\S]*?清空全部[\s\S]*?data-act="queue-clear-pending"[^>]*>[\s\S]*?清空未播放的曲目<\/span>/, "the menu offers both clear verbs in Chinese");
+  assert.doesNotMatch(h.run("playerShell()"), /m874|队列保存在服务端|f-hint mt8/);
+  h.run("closeModal(); I18n.setPreference('en'); appLanguageChanged()");
+  await h.run("openPlayer('a::hw:1')");
+  assert.match(h.el("modal-root").innerHTML, /Console/);
+  assert.doesNotMatch(h.el("modal-root").innerHTML, /Playback console/);
+  assert.equal(h.document.querySelector(".ply-now").getAttribute("aria-label"), "Console");
+  assert.equal(h.document.querySelector(".ply-queue-col").getAttribute("aria-label"), "Queue");
+  assert.match(h.el("ply-add-toggle").innerHTML, /Tracks$/);
+  assert.match(h.el("ply-handoff-toggle").innerHTML, / Move$/);
+  assert.ok(h.el("ply-save"));
+  assert.match(h.el("ply-body").innerHTML, /id="ply-save"[^>]*>[\s\S]*? Save<\/button>/);
+  assert.match(h.el("ply-body").innerHTML, /data-act="queue-clear-all"[^>]*>[\s\S]*?Clear everything[\s\S]*?data-act="queue-clear-pending"[^>]*>[\s\S]*?Clear unplayed tracks<\/span>/, "and in English");
+  h.queues[deviceKey("a")] = { tracks: [], position: 0 };
+  await h.tick();
+  assert.match(h.el("ply-qlist").innerHTML, /“Tracks”/);
+  assert.doesNotMatch(h.el("ply-qlist").innerHTML, /Add tracks/);
+});
+
 test("dragging a console queue row rewrites the queue and travels with the playing row", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
   const key = deviceKey("a");
-  h.queues[key] = { tracks: [{ track_id: "song-a" }, { track_id: "song-b" }, { track_id: "song-c" }], position: 2 };
+  h.queues[key] = { tracks: [{ track_id: "song-a" }, { track_id: "song-b" }, { track_id: "song-c" }, { track_id: "song-d" }], position: 1 };
   await h.tick();
-  assert.equal(h.el("ply-qlist").querySelectorAll(".q-row").length, 3);
+  assert.equal(h.el("ply-qlist").querySelectorAll(".q-row").length, 4);
   assert.equal(h.el("ply-qlist").innerHTML.includes("ply-q-up"), false, "the arrow buttons are gone");
   assert.equal(h.el("ply-qlist").innerHTML.includes("ply-q-down"), false, "the arrow buttons are gone");
   const seen = [];
-  await dragRow(h, 2, { mid: () => { seen.push(dragPaint(h), dragMarked(h, 0)); } });
-  assert.deepEqual(seen, ["1,2,0", true], "the rows permute while the pointer travels and the dragged row is marked");
-  assert.deepEqual(queueIds(h), ["song-b", "song-c", "song-a"]);
-  const write = h.calls.filter(c => c.method === "PUT").at(-1);
-  assert.equal(write.route, "/nodes/a/queue");
-  assert.deepEqual(write.body.track_ids, ["song-b", "song-c", "song-a"]);
-  assert.equal(write.body.position, 1, "the playing index follows its track");
-  assert.equal(write.body.device_key, key);
+  await dragRow(h, 1, { idx: 2, mid: () => { seen.push(dragPaint(h), dragMarked(h, 2)); } });
+  assert.deepEqual(seen, ["0,1,3,2", true], "the rows permute while the pointer travels and the dragged row is marked");
+  assert.deepEqual(queueIds(h), ["song-a", "song-b", "song-d", "song-c"]);
+  assert.equal(h.run("S.nodeQueue['a::hw:1'].position"), 1, "the playing row keeps its slot");
+  const write = h.calls.filter(c => c.route === "/nodes/a/queue/move").at(-1);
+  assert.ok(write, "a single-row drag commits through the queue move verb");
+  assert.deepEqual(write.body, { from: 2, to: 3, device_key: key }, "the dragged row names its own move");
   assert.equal(h.run("QD.on"), false);
   h.calls.length = 0;
-  await h.run(`onQueuePointerDown({ pointerId: 11, pointerType: "mouse", button: 0, clientY: 300, target: $('#ply-qlist').querySelectorAll('.q-row')[0].querySelector('[data-act="queue-remove"]'), preventDefault(){ throw new Error('row buttons keep their own click'); } })`);
+  await h.run(`onQueuePointerDown({ pointerId: 11, pointerType: "mouse", button: 0, clientY: 300, target: $('#ply-qlist').querySelectorAll('.q-row')[2].querySelector('[data-act="queue-remove"]'), preventDefault(){ throw new Error('row buttons keep their own click'); } })`);
   await h.run(`onQueuePointerMove({ pointerId: 11, pointerType: "mouse", clientY: 400, preventDefault: function () {} }); onQueuePointerUp({ pointerId: 11, pointerType: "mouse" })`);
   assert.equal(h.run("QD.armed"), false, "a press on a row button must not start a drag");
-  assert.equal(h.calls.filter(c => c.method === "PUT").length, 0);
+  assert.equal(h.calls.filter(queueWriteCall).length, 0);
   h.calls.length = 0;
   h.run(`(function () {
-    var row = $('#ply-qlist').querySelectorAll('.q-row')[0];
+    var row = $('#ply-qlist').querySelectorAll('.q-row')[2];
     onQueuePointerDown({ pointerId: 13, pointerType: "mouse", button: 0, clientY: 300, target: row, preventDefault: function () {} });
     QD.pitch = 50;
     onQueuePointerMove({ pointerId: 13, pointerType: "mouse", clientY: 400, preventDefault: function () {} });
     onQueuePointerCancel({ pointerId: 13, pointerType: "mouse" });
   })()`);
-  assert.deepEqual(dragPaint(h), "0,1,2", "a lost pointer paints the stored order again");
-  assert.equal(h.calls.filter(c => c.method === "PUT").length, 0, "a cancelled pointer never writes");
+  assert.deepEqual(dragPaint(h), "0,1,2,3", "a lost pointer paints the stored order again");
+  assert.equal(h.calls.filter(queueWriteCall).length, 0, "a cancelled pointer never writes");
 });
 
 test("the queue poll cannot flash an older order over a drag", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
   const key = deviceKey("a");
   const tracks = ids => ids.map(id => ({ track_id: id }));
-  h.queues[key] = { tracks: tracks(["song-a", "song-b", "song-c"]), position: 0 };
+  h.queues[key] = { tracks: tracks(["song-a", "song-b", "song-c", "song-d"]), position: 0 };
   await h.tick();
-  await dragRow(h, 2, { mid: () => { h.queues[key] = { tracks: tracks(["song-c", "song-a", "song-b"]), position: 0 }; return h.tick(); } });
-  assert.deepEqual(queueIds(h), ["song-b", "song-c", "song-a"], "the in-flight poll must be ignored");
-  h.queues[key] = { tracks: tracks(["song-a", "song-b", "song-c"]), position: 0 };
+  const flashed = [];
+  await dragRow(h, 2, { idx: 1, mid: () => { h.queues[key] = { tracks: tracks(["song-c", "song-a", "song-b", "song-d"]), position: 0 }; return h.tick().then(() => flashed.push(queueIds(h))); } });
+  assert.deepEqual(flashed, [["song-a", "song-b", "song-c", "song-d"]], "the in-flight poll must not overwrite the held queue");
+  assert.deepEqual(queueIds(h), ["song-c", "song-b", "song-d", "song-a"], "the stored queue answers the move and settles the panel");
   await h.tick();
-  assert.deepEqual(queueIds(h), ["song-b", "song-c", "song-a"], "the window after the drop keeps the order just written");
-  h.now += 3000;
-  await h.tick();
-  assert.deepEqual(queueIds(h), ["song-a", "song-b", "song-c"], "polling resumes once the write is settled");
+  assert.deepEqual(queueIds(h), ["song-c", "song-b", "song-d", "song-a"], "polling stays in charge once the write is settled");
 });
 
-test("a touch row needs the long press and shuffle mode refuses the drag", async t => {
+test("a touch row needs the long press and shuffle rows drag too", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
   const key = deviceKey("a");
   const tracks = ids => ids.map(id => ({ track_id: id }));
-  h.queues[key] = { tracks: tracks(["song-a", "song-b"]), position: 0 };
+  h.queues[key] = { tracks: tracks(["song-a", "song-b", "song-c"]), position: 0 };
   await h.tick();
-  await dragRow(h, 1, { type: "touch", hold: false, pointer: 5 });
-  assert.deepEqual(queueIds(h), ["song-a", "song-b"], "a scrolling finger must not reorder");
-  assert.equal(h.calls.filter(c => c.method === "PUT").length, 0);
-  await dragRow(h, 1, { type: "touch", pointer: 6 });
-  assert.deepEqual(queueIds(h), ["song-b", "song-a"], "the long press starts the same drag");
-  h.queues[key] = { tracks: tracks(["song-a", "song-b"]), position: 0, mode: "shuffle" };
+  await dragRow(h, 1, { idx: 1, type: "touch", hold: false, pointer: 5 });
+  assert.deepEqual(queueIds(h), ["song-a", "song-b", "song-c"], "a scrolling finger must not reorder");
+  assert.equal(h.calls.filter(queueWriteCall).length, 0);
+  await dragRow(h, 1, { idx: 1, type: "touch", pointer: 6 });
+  assert.deepEqual(queueIds(h), ["song-a", "song-c", "song-b"], "the long press starts the same drag");
+  h.queues[key] = { tracks: tracks(["song-a", "song-b", "song-c"]), position: 0, mode: "shuffle" };
   await h.tick(3000);
   h.calls.length = 0; h.actions.length = 0;
-  await dragRow(h, 1, { type: "mouse", pointer: 7 });
-  assert.equal(h.calls.filter(c => c.method === "PUT").length, 0, "shuffle keeps the stored order");
-  assert.equal(h.run("QD.armed"), false);
-  assert.ok(h.actions.some(a => a[1] === "warn"), "shuffle explains why nothing moved");
+  await dragRow(h, 1, { idx: 1, type: "mouse", pointer: 7 });
+  const write = h.calls.filter(queueWriteCall).at(-1);
+  assert.ok(write, "shuffle rows drag through the same single-item move verb");
+  assert.deepEqual(write.body, { from: 1, to: 2, device_key: key }, "the dragged row names its own move");
+  assert.deepEqual(queueIds(h), ["song-a", "song-c", "song-b"], "shuffled rows accept the new order");
+  assert.equal(h.run("S.nodeQueue['a::hw:1'].mode"), "shuffle", "dragging keeps shuffle mode");
+  assert.equal(h.actions.filter(a => a[1] === "warn").length, 0, "the drag no longer raises a refusal toast");
+});
+
+test("played rows dim without a grip while unplayed rows keep one and shuffled rows name the mode in the DOM", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  const key = deviceKey("a");
+  const tracks = ids => ids.map(id => ({ track_id: id }));
+  h.queues[key] = { tracks: tracks(["song-a", "song-b", "song-c", "song-d"]), position: 1 };
+  await h.tick();
+  const rows = h.el("ply-qlist").querySelectorAll(".q-row");
+  assert.equal(rows.length, 4);
+  assert.deepEqual(rows.map(row => row.classList.contains("played")), [true, false, false, false], "only rows before the cursor are marked played");
+  assert.deepEqual(rows.map(row => row.classList.contains("cur")), [false, true, false, false], "the cursor row keeps its own highlight");
+  assert.equal(rows[0].querySelector(".q-grip"), null, "a played row has no drag handle");
+  assert.equal(rows[1].querySelector(".q-grip"), null, "the current row has no drag handle");
+  for (const row of rows.slice(2)) {
+    assert.ok(row.querySelector(".q-grip"), "each unplayed row paints the persistent drag handle");
+  }
+  for (const row of rows) assert.equal(row.dataset.shuffled, undefined, "rows carry no shuffle lock marker");
+  assert.ok(!h.el("ply-qlist").innerHTML.includes(h.run("appT('plyQueueShuffled')")), "no shuffled suffix while sequential");
+  h.queues[key] = { tracks: tracks(["song-a", "song-b", "song-c", "song-d"]), position: 1, mode: "shuffle" };
+  await h.tick(3000);
+  const shuffledRows = h.el("ply-qlist").querySelectorAll(".q-row");
+  assert.equal(shuffledRows[2].dataset.shuffled, undefined, "shuffle rows no longer carry a lock marker");
+  assert.match(h.el("ply-qlist").innerHTML, new RegExp(h.run("appT('plyQueueShuffled')").replace(/[.*+?^${}()|[\]\\]/g, "\\\\$&")), "the sub line names the shuffle mode");
+  // The shuffle badge only marks the rows the mode actually randomised: the
+  // played row and the current row keep their original order and stay plain.
+  const badge = h.run("appT('plyQueueShuffled')");
+  const rowHtml = h.el("ply-qlist").innerHTML.split('<div class="q-row').slice(1);
+  assert.equal(rowHtml.length, 4, "each queue row starts its own html segment");
+  assert.deepEqual(rowHtml.map(html => html.includes(badge)), [false, false, true, true], "only unplayed rows carry the shuffled badge");
+  assert.ok(shuffledRows[2].querySelector(".q-grip"), "the shuffled unplayed row keeps its active drag handle");
+});
+
+test("played rows stay dim and fixed while drag only reorders the unplayed suffix", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  const key = deviceKey("a");
+  const tracks = ["song-a", "song-b", "song-c", "song-d", "song-e"].map(id => ({ track_id: id }));
+  h.queues[key] = { tracks, position: 2 };
+  await h.tick();
+  const rows = () => h.el("ply-qlist").querySelectorAll(".q-row");
+  const played = () => rows().map(r => r.classList.contains("played"));
+  const current = () => rows().map(r => r.classList.contains("cur"));
+  assert.deepEqual(played(), [true, true, false, false, false]);
+  assert.deepEqual(current(), [false, false, true, false, false]);
+  assert.deepEqual(rows().map(r => !!r.querySelector(".q-grip")), [false, false, false, true, true]);
+  const css = fs.readFileSync(path.join(assets, "style.css"), "utf8");
+  assert.match(css, /\.q-row\.played\s*\{[^}]*opacity:\s*\.45\s*;/);
+  assert.match(css, /\.ply-queue\.dragging \.q-row\.played:not\(\.q-drag\)\s*\{[^}]*opacity:\s*\.45\s*;/);
+  h.calls.length = 0;
+  for (const idx of [0, 1, 2]) {
+    await dragRow(h, 3, { idx, pointer: 20 + idx });
+    assert.equal(h.run("QD.armed"), false, "played and current rows never arm a drag");
+  }
+  assert.equal(h.calls.filter(queueWriteCall).length, 0, "played and current rows never write an order");
+  assert.deepEqual(queueIds(h), ["song-a", "song-b", "song-c", "song-d", "song-e"]);
+  let mid = null;
+  await dragRow(h, -5, { idx: 4, pointer: 30, mid: () => { mid = dragPaint(h); } });
+  assert.equal(mid, "0,1,2,4,3", "the unplayed suffix clamps at the row after the cursor");
+  assert.deepEqual(queueIds(h), ["song-a", "song-b", "song-c", "song-e", "song-d"]);
+  assert.equal(h.run("S.nodeQueue['a::hw:1'].position"), 2, "the cursor stays on song-c");
+  const write = h.calls.filter(c => c.route === "/nodes/a/queue/move").at(-1);
+  assert.deepEqual(write.body, { from: 4, to: 3, device_key: key }, "the dragged unplayed row names its own move");
+  assert.deepEqual(played(), [true, true, false, false, false]);
+  assert.deepEqual(current(), [false, false, true, false, false]);
+});
+
+test("the shuffle mode action explains that only the unplayed queue is randomised", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  h.override = (method, route, body) => method === "POST" && route === "/nodes/a/queue/mode" && body?.mode === "shuffle"
+    ? { tracks: [{ track_id: "song-a" }, { track_id: "song-b" }], position: 0, mode: "shuffle" }
+    : undefined;
+  await h.run("ACT['pb-mode-set']({mode:'shuffle'})");
+  assert.deepEqual(h.actions.at(-1), [h.run("appT('plyShuffleLocked')"), "ok"]);
+  assert.match(h.run("appT('plyShuffleLocked')"), /拖动/);
+  assert.match(h.run("appT('plyShuffleLocked')"), /未播放/, "the toast names the unplayed queue as the shuffled part");
+  assert.match(h.run("appT('plyShuffleLocked')"), /原序/, "the toast promises the played rows keep their order");
+});
+
+test("switching from shuffle back to sequential paints the restored order", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  const key = deviceKey("a");
+  const tracks = ids => ids.map(id => ({ track_id: id }));
+  h.queues[key] = { tracks: tracks(["song-a", "song-c", "song-b"]), position: 2, mode: "shuffle" };
+  await h.tick(3000);
+  assert.deepEqual(queueIds(h), ["song-a", "song-c", "song-b"], "the console starts on the shuffled order");
+  h.override = (method, route, body) => {
+    if (method !== "POST" || route !== "/nodes/a/queue/mode" || body?.mode !== "sequence") return undefined;
+    h.queues[key] = { tracks: tracks(["song-a", "song-b", "song-c"]), position: 1, mode: "sequence" };
+    return h.queues[key];
+  };
+  h.calls.length = 0; h.actions.length = 0;
+  await h.run("ACT['pb-mode-set']({mode:'sequence'})");
+  const call = h.calls.find(c => c.route === "/nodes/a/queue/mode");
+  assert.deepEqual(call.body, { mode: "sequence", device_key: key });
+  assert.deepEqual(queueIds(h), ["song-a", "song-b", "song-c"], "the restored server order repaints the queue");
+  assert.equal(h.run("S.nodeQueue['a::hw:1'].mode"), "sequence");
+  assert.equal(h.run("S.nodeQueue['a::hw:1'].position"), 1, "the cursor lands on the current track's original slot");
+  assert.deepEqual(h.actions.at(-1), [h.run("appT('queueModeChanged',{mode:appT('queueModeSequence')})"), "ok"]);
+});
+
+test("the console queue header has no reshuffle button while shuffle stays in the mode menu", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  const key = deviceKey("a");
+  const tracks = ids => ids.map(id => ({ track_id: id }));
+  h.queues[key] = { tracks: tracks(["song-a", "song-b"]), position: 0, mode: "shuffle" };
+  await h.tick(3000);
+  assert.equal(h.el("ply-reshuffle"), null, "the console no longer renders a reshuffle button");
+  assert.doesNotMatch(h.run("playerShell()"), /ply-reshuffle|重新随机|重新隨機|Reshuffle/);
+  assert.equal(h.run("typeof ACT['ply-reshuffle']"), "undefined", "the reshuffle action is no longer bound");
+  h.override = (method, route, body) => {
+    if (method !== "POST" || route !== "/nodes/a/queue/mode" || body?.mode !== "shuffle") return undefined;
+    h.queues[key] = { tracks: tracks(["song-b", "song-a"]), position: 0, mode: "shuffle" };
+    return h.queues[key];
+  };
+  h.calls.length = 0; h.actions.length = 0;
+  await h.run("ACT['pb-mode-set']({mode:'shuffle'})");
+  const call = h.calls.find(c => c.route === "/nodes/a/queue/mode");
+  assert.deepEqual(call.body, { mode: "shuffle", device_key: key }, "shuffle mode still switches without a reshuffle flag");
+  assert.deepEqual(queueIds(h), ["song-b", "song-a"], "the response queue still repaints the shuffled order");
+  assert.equal(h.run("S.nodeQueue['a::hw:1'].mode"), "shuffle");
+});
+
+test("the touch arm answers with haptics and the lift, and survives a missing vibrate", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  const key = deviceKey("a");
+  h.queues[key] = { tracks: [{ track_id: "song-a" }, { track_id: "song-b" }, { track_id: "song-c" }], position: 0 };
+  await h.tick();
+  // The harness ships no navigator.vibrate, so every touch arm above already
+  // proved the missing-API path; here the present one must buzz once and float
+  // the row under the finger before any travel.
+  h.run("navigator.vibrate = function (ms) { globalThis.__vibes = (globalThis.__vibes || 0) + 1; globalThis.__vibeMs = ms; }");
+  h.run(`(function () {
+    var target = $('#ply-qlist').querySelectorAll('.q-row')[1];
+    onQueuePointerDown({ pointerId: 71, pointerType: "touch", button: 0, clientY: 300, target: target, preventDefault: function () {} });
+    QD.pitch = 50;
+    queueDragHold();
+  })()`);
+  assert.equal(h.run("globalThis.__vibes"), 1, "the long press commits with a single haptic tick");
+  assert.equal(h.run("globalThis.__vibeMs"), 12);
+  assert.equal(h.run("QD.on"), true, "the long press arms the drag itself");
+  const ghost = h.el("ply-qlist").querySelectorAll(".q-row").filter(r => r.dataset.idx === "1")[0];
+  assert.equal(ghost.classList.contains("q-drag"), true, "the committed row is the lifted ghost");
+  assert.match(ghost.style.transform || "", /translateY\(-12px\)/, "the row floats under the finger without any travel");
+  // A vibrate that throws (blocked autoplay-style contexts) must not kill the drag.
+  h.run("onQueuePointerUp({ pointerId: 71, pointerType: \"touch\" })"); await flush();
+  h.run("navigator.vibrate = function () { throw new Error('vibrate refused'); }");
+  h.run(`(function () {
+    var target = $('#ply-qlist').querySelectorAll('.q-row')[2];
+    onQueuePointerDown({ pointerId: 73, pointerType: "touch", button: 0, clientY: 300, target: target, preventDefault: function () {} });
+    QD.pitch = 50;
+    queueDragHold();
+  })()`);
+  assert.equal(h.run("QD.on"), true, "a throwing vibrate never cancels the arm");
+  h.run("onQueuePointerUp({ pointerId: 73, pointerType: \"touch\" })");
 });
 
 test("a press that never travels keeps the row a double click depends on", async t => {
@@ -1531,7 +2891,7 @@ test("a press that never travels keeps the row a double click depends on", async
   })()`);
   await flush();
   assert.equal(h.run("QD.armed"), false);
-  assert.equal(h.calls.filter(c => c.method === "PUT").length, 0, "a press that never moved never reorders");
+  assert.equal(h.calls.filter(queueWriteCall).length, 0, "a press that never moved never reorders");
   await h.tick();
   assert.equal(host.htmlWrites, writes, "a landing poll leaves the queue rows alone");
   assert.equal(rows()[1], row, "the row keeps the identity the double click needs");
@@ -1542,68 +2902,69 @@ test("a press that never travels keeps the row a double click depends on", async
 test("a drag glides the live rows and hands the committed order to the same nodes", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
   const key = deviceKey("a");
-  h.queues[key] = { tracks: [{ track_id: "song-a" }, { track_id: "song-b" }, { track_id: "song-c" }], position: 2 };
+  h.queues[key] = { tracks: [{ track_id: "song-a" }, { track_id: "song-b" }, { track_id: "song-c" }, { track_id: "song-d" }], position: 1 };
   await h.tick();
   const host = h.el("ply-qlist"), rows = () => host.querySelectorAll(".q-row");
-  const lifted = rows()[0], writes = host.htmlWrites;
+  const lifted = rows()[2], writes = host.htmlWrites;
   h.run(`(function () {
-    var target = $('#ply-qlist').querySelectorAll('.q-row').filter(function (el) { return el.dataset.idx === "0"; })[0];
+    var target = $('#ply-qlist').querySelectorAll('.q-row').filter(function (el) { return el.dataset.idx === "2"; })[0];
     onQueuePointerDown({ pointerId: 43, pointerType: "mouse", button: 0, clientY: 300, target: target, preventDefault: function () {} });
     QD.pitch = 50; QD.y = 300; QD.anchor = 300;
     onQueuePointerMove({ pointerId: 43, pointerType: "mouse", clientY: 350, preventDefault: function () {} });
   })()`);
   assert.equal(host.htmlWrites, writes, "the neighbours give way by moving, not by a rebuild");
-  assert.equal(rows()[1], lifted, "the dragged row keeps its element");
-  assert.equal(dragPaint(h), "1,0,2", "the painted slots follow the drag");
-  assert.equal(dragMarked(h, 0), true, "the lifted row is marked");
-  assert.equal(rows()[0].classList.contains("q-drag"), false, "only one row is lifted");
+  assert.equal(rows()[3], lifted, "the dragged row keeps its element");
+  assert.equal(dragPaint(h), "0,1,3,2", "the painted slots follow the drag");
+  assert.equal(dragMarked(h, 2), true, "the lifted row is marked");
+  assert.equal(rows()[2].classList.contains("q-drag"), false, "only one row is lifted");
   h.run(`onQueuePointerMove({ pointerId: 43, pointerType: "mouse", clientY: 368, preventDefault: function () {} })`);
-  assert.equal(dragPaint(h), "1,0,2", "travel shorter than a row does not change the slots");
-  assert.equal(rows()[1].style.transform, "translateY(18px) scale(1.02)", "the row follows the leftover pointer travel");
+  assert.equal(dragPaint(h), "0,1,3,2", "travel shorter than a row does not change the slots");
+  assert.equal(rows()[3].style.transform, "translateY(18px) scale(1.02)", "the row follows the leftover pointer travel");
   h.run(`onQueuePointerUp({ pointerId: 43, pointerType: "mouse" })`);
   await flush();
-  assert.equal(rows()[1].style.transition, "transform 160ms cubic-bezier(.2,.8,.2,1)", "the released row glides into its slot");
-  assert.equal(rows()[1].style.transform, "", "nothing is left pinned to the pointer");
-  assert.equal(rows()[1].classList.contains("q-drag"), false, "the row stops being lifted once dropped");
+  assert.equal(rows()[3].style.transition, "transform 160ms cubic-bezier(.2,.8,.2,1)", "the released row glides into its slot");
+  assert.equal(rows()[3].style.transform, "", "nothing is left pinned to the pointer");
+  assert.equal(rows()[3].classList.contains("q-drag"), false, "the row stops being lifted once dropped");
   assert.equal(host.htmlWrites, writes, "the committed order keeps the very same rows");
-  assert.equal(dragPaint(h), "0,1,2", "the rows carry the indexes they now live at");
-  assert.deepEqual(queueIds(h), ["song-b", "song-a", "song-c"]);
+  assert.equal(dragPaint(h), "0,1,2,3", "the rows carry the indexes they now live at");
+  assert.deepEqual(queueIds(h), ["song-a", "song-b", "song-d", "song-c"]);
+  assert.equal(h.run("S.nodeQueue['a::hw:1'].position"), 1, "the cursor stays on song-b");
 });
 
 test("a poll landing mid-drag cannot rebuild the rows the pointer is holding", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
   const key = deviceKey("a");
-  h.queues[key] = { tracks: [{ track_id: "song-a" }, { track_id: "song-b" }, { track_id: "song-c" }], position: 0 };
+  h.queues[key] = { tracks: [{ track_id: "song-a" }, { track_id: "song-b" }, { track_id: "song-c" }, { track_id: "song-d" }], position: 0 };
   await h.tick();
   const host = h.el("ply-qlist"), rows = () => host.querySelectorAll(".q-row");
-  const lifted = rows()[0];
+  const lifted = rows()[1];
   const seen = [];
-  await dragRow(h, 1, { idx: 0, mid: async () => {
+  await dragRow(h, 1, { idx: 1, mid: async () => {
     const writes = host.htmlWrites;
-    h.queues[key] = { tracks: [{ track_id: "song-c" }, { track_id: "song-a" }, { track_id: "song-b" }], position: 0 };
+    h.queues[key] = { tracks: [{ track_id: "song-c" }, { track_id: "song-a" }, { track_id: "song-b" }, { track_id: "song-d" }], position: 0 };
     await h.tick();
-    seen.push([host.htmlWrites === writes, rows()[1] === lifted, dragPaint(h)]);
+    seen.push([host.htmlWrites === writes, rows()[2] === lifted, dragPaint(h)]);
   } });
-  assert.deepEqual(seen, [[true, true, "1,0,2"]], "the rows survive the tick untouched");
-  assert.deepEqual(queueIds(h), ["song-b", "song-a", "song-c"]);
+  assert.deepEqual(seen, [[true, true, "0,2,1,3"]], "the rows survive the tick untouched");
+  assert.deepEqual(queueIds(h), ["song-c", "song-b", "song-a", "song-d"], "the settled panel answers with the stored order the move returned");
 });
 
 test("a refused queue write rebounds the rows onto the stored order", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
   const key = deviceKey("a");
-  h.queues[key] = { tracks: [{ track_id: "song-a" }, { track_id: "song-b" }, { track_id: "song-c" }], position: 0 };
+  h.queues[key] = { tracks: [{ track_id: "song-a" }, { track_id: "song-b" }, { track_id: "song-c" }, { track_id: "song-d" }], position: 0 };
   await h.tick();
   const host = h.el("ply-qlist"), rows = () => host.querySelectorAll(".q-row");
-  const lifted = rows()[0];
-  h.override = method => { if (method === "PUT") throw new Error("queue locked"); };
-  await dragRow(h, 2, { idx: 0, pointer: 47 });
+  const lifted = rows()[1];
+  h.override = (_, route) => { if (route === "/nodes/a/queue/move") throw new Error("queue locked"); };
+  await dragRow(h, 2, { idx: 1, pointer: 47 });
   h.override = null;
-  assert.deepEqual(queueIds(h), ["song-a", "song-b", "song-c"], "the optimistic order is rolled back");
-  assert.equal(dragPaint(h), "0,1,2", "the rows fly back to the stored indexes");
-  assert.equal(rows()[0], lifted, "the rebound row is the same element");
+  assert.deepEqual(queueIds(h), ["song-a", "song-b", "song-c", "song-d"], "the optimistic order is rolled back");
+  assert.equal(dragPaint(h), "0,1,2,3", "the rows fly back to the stored indexes");
+  assert.equal(rows()[1], lifted, "the rebound row is the same element");
   assert.ok(h.actions.some(a => a[0] === "queue locked" && a[1] === "err"), "the refusal is explained");
   await h.tick(3000);
-  assert.equal(dragPaint(h), "0,1,2", "polling shows the stored order again");
+  assert.equal(dragPaint(h), "0,1,2,3", "polling shows the stored order again");
 });
 
 test("console queue heading shows total duration and updates on add remove and clear", async t => {
@@ -1611,13 +2972,16 @@ test("console queue heading shows total duration and updates on add remove and c
   const key = deviceKey("a");
   h.queues[key] = { tracks: [{ track_id: "song-a", duration_ms: 720000 }, { track_id: "song-b", duration_ms: 30000 }], position: 0 };
   await h.run("openPlayer('a::hw:1')");
-  assert.equal(h.el("ply-qcnt").textContent, "(12 分 30 秒)");
+  assert.equal(h.el("ply-qcnt").textContent, "(12:30)");
   h.queues[key].tracks.push({ track_id: "song-c", duration_ms: 10770000 });
   await h.tick();
-  assert.equal(h.el("ply-qcnt").textContent, "(3 小时 12 分)");
+  assert.equal(h.el("ply-qcnt").textContent, "(03:12:00)");
+  assert.match(h.el("ply-qlist").innerHTML, /12:00/);
+  assert.match(h.el("ply-qlist").innerHTML, /00:30/);
+  assert.match(h.el("ply-qlist").innerHTML, /02:59:30/);
   h.queues[key].tracks.reverse();
   await h.tick();
-  assert.equal(h.el("ply-qcnt").textContent, "(3 小时 12 分)");
+  assert.equal(h.el("ply-qcnt").textContent, "(03:12:00)");
   h.override = (method, route, body) => {
     if (method === "PUT" && route === "/nodes/a/queue") {
       h.queues[key] = { tracks: body.track_ids.map(id => h.queues[key].tracks.find(t => t.track_id === id)), position: body.position };
@@ -1625,23 +2989,25 @@ test("console queue heading shows total duration and updates on add remove and c
     }
   };
   await h.run("queueRemove('a::hw:1',0)");
-  assert.equal(h.el("ply-qcnt").textContent, "(12 分 30 秒)");
+  assert.equal(h.el("ply-qcnt").textContent, "(12:30)");
   await h.run("queueClear('a::hw:1')");
-  assert.equal(h.el("ply-qcnt").textContent, "(0 分 0 秒)");
+  assert.equal(h.el("ply-qcnt").textContent, "(00:00)");
 });
 
-test("queue duration counts duplicates, handles missing durations and localizes boundaries", async t => {
+test("queue duration counts duplicates, handles missing durations and formats boundaries", async t => {
   const h = harness(t);
   for (const [durations, expected] of [
-    [[], "0 分 0 秒"], [[59999], "0 分 59 秒"], [[60000], "1 分 0 秒"],
-    [[3599999], "59 分 59 秒"], [[3600000], "1 小时 0 分"],
-    [[500, 500], "0 分 1 秒"], [[60000, 60000], "2 分 0 秒"], [[null, -1000, "bad"], "0 分 0 秒"]
+    [[], "00:00"], [[59999], "01:00"], [[60000], "01:00"],
+    [[599000], "09:59"], [[3599999], "01:00:00"], [[3600000], "01:00:00"],
+    [[500, 500], "00:01"], [[60000, 60000], "02:00"], [[null, -1000, "bad"], "00:00"]
   ]) assert.equal(h.run(`playerQueueDuration(${JSON.stringify(durations)}.map(duration_ms=>({track_id:'same',duration_ms})))`), expected);
   h.run("I18n.setPreference('en')");
-  assert.equal(h.run("playerQueueDuration([{duration_ms:11520000}])"), "3 hr 12 min");
-  assert.equal(h.run("playerQueueDuration([{duration_ms:750000}])"), "12 min 30 sec");
+  assert.equal(h.run("playerQueueDuration([{duration_ms:11520000}])"), "03:12:00");
+  assert.equal(h.run("playerQueueDuration([{duration_ms:750000}])"), "12:30");
   h.run("I18n.setPreference('zh-TW')");
-  assert.equal(h.run("playerQueueDuration([{duration_ms:11520000}])"), "3 小時 12 分");
+  assert.equal(h.run("playerQueueDuration([{duration_ms:11520000}])"), "03:12:00");
+  assert.equal(h.run("fmtDur(61000)"), "01:01");
+  assert.equal(h.run("fmtDur(223200000)"), "62:00:00");
 });
 
 test("scrolling a long queued list keeps the total duration heading", async t => {
@@ -1649,13 +3015,13 @@ test("scrolling a long queued list keeps the total duration heading", async t =>
   h.queues[deviceKey("a")] = { tracks: Array.from({ length: 1000 }, (_, i) => ({ track_id: `song-${i}`, duration_ms: 60000 })), position: 0 };
   await h.run("openPlayer('a::hw:1')");
   const host = h.el("ply-qlist");
-  assert.equal(h.el("ply-qcnt").textContent, "(16 小时 40 分)");
+  assert.equal(h.el("ply-qcnt").textContent, "(16:40:00)");
   const writes = host.htmlWrites;
   h.run("PLY.qRowH = 40");
   host.clientHeight = 400; host.scrollTop = 20000;
   h.run("paintQueueViewport(document.getElementById('ply-qlist'),'a::hw:1',S.nodeQueue['a::hw:1'],true,false,true)");
   assert.equal(host.htmlWrites, writes, "a scrolled repaint must not rebuild the rows");
-  assert.equal(h.el("ply-qcnt").textContent, "(16 小时 40 分)", "a scrolled repaint must not rewrite the heading");
+  assert.equal(h.el("ply-qcnt").textContent, "(16:40:00)", "a scrolled repaint must not rewrite the heading");
 });
 
 test("add tracks toggle reflects panel expansion through repaints and language changes", async t => {
@@ -1697,15 +3063,16 @@ test("console handoff lists available targets, confirms replacement and follows 
   const choices = h.document.querySelectorAll("[data-act='ply-handoff-pick']");
   assert.equal(choices.length, 1); assert.equal(choices[0].dataset.id, "b::hw:1");
   h.run("I18n.setPreference('en'); appLanguageChanged()");
-  assert.match(h.el("ply-handoff-toggle").innerHTML, /Move to device/);
+  assert.match(h.el("ply-handoff-toggle").innerHTML, / Move$/);
+  assert.doesNotMatch(h.el("ply-handoff-toggle").innerHTML, /Move to device/);
   assert.match(h.el("ply-handoff").innerHTML, /Move to another playback device/);
   const message = h.run("appT('plyHandoffConfirmMessage',{name:'设备 b'})");
   h.override = (method, route, body) => {
     if (method !== "POST" || route !== "/playback/handoff") return undefined;
     assert.deepEqual(body, { source_device_key: "a::hw:1", target_device_key: "b::hw:1", session_id: "session-a", allow_replace: true });
-    h.queues["a::hw:1"] = { tracks: [{ track_id: "song-a" }, { track_id: "song-b" }], position: 0, mode: "shuffle", shuffle_order: [1, 0] };
+    h.queues["a::hw:1"] = { tracks: [{ track_id: "song-a" }, { track_id: "song-b" }], position: 0, mode: "shuffle" };
     h.plays["a::hw:1"] = h.play({ connected: true, playing: false, state: "idle", session_id: "", track_id: "", title: "" });
-    const queue = { tracks: [{ track_id: "song-a" }, { track_id: "song-b" }], position: 0, mode: "shuffle", shuffle_order: [1, 0] };
+    const queue = { tracks: [{ track_id: "song-a" }, { track_id: "song-b" }], position: 0, mode: "shuffle" };
     const status = h.play({ session_id: "session-moved", title: "Moved A", volume: 27 });
     h.queues["b::hw:1"] = queue; h.plays["b::hw:1"] = status;
     return { source_device_key: "a::hw:1", target_device_key: "b::hw:1", session_id: status.session_id, queue, status };
@@ -1717,8 +3084,8 @@ test("console handoff lists available targets, confirms replacement and follows 
   assert.equal(h.count("/playback/handoff"), 1);
   assert.equal(h.run("PB.deviceKey"), "b::hw:1"); assert.equal(h.run("PLY.deviceKey"), "b::hw:1");
   assert.equal(h.el("ply-pp").dataset.id, "b::hw:1"); assert.equal(h.el("ply-title").innerHTML, "Moved A");
-  assert.equal(h.el("ply-qcnt").textContent, "(0 min 0 sec)"); assert.equal(h.run("PLY.handoffOpen"), false);
-  assert.deepEqual(h.json("S.nodeQueue['b::hw:1'].shuffle_order"), [1, 0]);
+  assert.equal(h.el("ply-qcnt").textContent, "(00:00)"); assert.equal(h.run("PLY.handoffOpen"), false);
+  assert.deepEqual(h.json("S.nodeQueue['b::hw:1'].tracks.map(function (tr) { return tr.track_id; })"), ["song-a", "song-b"]);
   assert.equal(h.queues["a::hw:1"].tracks.length, 2, "successful handoff must preserve the source queue");
   assert.equal(h.queues["a::hw:1"].mode, "shuffle");
   assert.equal(h.plays["a::hw:1"].session_id, "", "successful handoff must stop the source session");
@@ -1819,9 +3186,9 @@ test("full console add reorder remove clear and playlist append keep the device 
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
   h.run("S.tracks=[{id:'song-c',title:'C',decodable:true}]; PLY.addSel.add('song-c')");
   await h.run("plyAddGo()");
-  h.queues["a::hw:1"] = { tracks: [{ track_id: "song-a" }, { track_id: "song-b" }], position: 0 };
+  h.queues["a::hw:1"] = { tracks: [{ track_id: "song-a" }, { track_id: "song-b" }, { track_id: "song-c" }, { track_id: "song-d" }], position: 0 };
   await h.tick();
-  await dragRow(h, 1, { pointer: 9 });
+  await dragRow(h, 1, { idx: 1, pointer: 9 });
   h.run("QD.until = 0; S.nodeQueue['a::hw:1']={tracks:[{track_id:'song-a'},{track_id:'song-b'}],position:0}");
   await h.run("queueRemove('a::hw:1',1)");
   await h.run("queueClear('a::hw:1')");
@@ -1831,8 +3198,8 @@ test("full console add reorder remove clear and playlist append keep the device 
   assert.ok(writes.every(c => c.body.device_key === "a::hw:1" || new URLSearchParams(c.route.split("?")[1] || "").get("device_key") === "a::hw:1"));
   assert.ok(writes.some(c => c.route === "/nodes/a/queue/batch" && c.body.track_ids[0] === "song-c" && c.body.next === false));
   assert.ok(writes.some(c => c.route === "/nodes/a/queue/batch" && c.body.track_ids[0] === "song-a" && c.body.next === false));
-  assert.ok(writes.some(c => c.route === "/nodes/a/queue" && c.body.track_ids.join(",") === "song-b,song-a"));
-  assert.ok(writes.some(c => c.route === "/nodes/a/queue" && c.body.track_ids.join(",") === "song-a"));
+  assert.ok(writes.some(c => c.route === "/nodes/a/queue/move" && c.body.from === 1 && c.body.to === 2), "the reorder rides the single-item move verb");
+  assert.ok(writes.some(c => c.route === "/nodes/a/queue/remove" && c.body.index === 1), "the row delete rides the single-item remove verb");
   assert.ok(writes.some(c => c.route === "/nodes/a/queue" && c.body.track_ids.length === 0));
   assert.ok(writes.some(c => c.route === deviceRoute("a", "stop")));
 });
@@ -1979,6 +3346,8 @@ test("adding tracks to a playlist remembers which tracks were picked", async t =
 
 test("per-device EQ panel loads, edits, saves and bypasses bit-perfect independently", async t => {
   const h = harness(t); await h.live();
+  // 曲线写入是管理员接口，测试先给出已解锁会话，只读门禁另有专门的用例。
+  h.run("SETTINGS.session={configured:true,authenticated:true,secure_context:true,can_setup:false}");
   const presets = [
     { id: "flat", name_zh: "平直", name_en: "Flat", preamp: 0, bands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
     { id: "bass", name_zh: "低音增强", name_en: "Bass", preamp: -3, bands: [6, 5, 4, 2, 0, 0, 0, 0, 0, 0] }
@@ -2014,8 +3383,11 @@ test("per-device EQ panel loads, edits, saves and bypasses bit-perfect independe
   assert.equal(cfgs.a.bands[0], 6);
   assert.equal(cfgs.b.bands[0], 6, "device b must keep its own curve");
   assert.equal(cfgs.b.preset, "bass");
-  h.run("PLY.eq.presets=PLY.eq.presets.slice(0,1); CHG['ply-eq-preset']({value:'flat'})");
+  h.run("ACT['ply-eq-pick']({ id: 'bass' })");
   assert.equal(h.run("PLY.eq.cfg.bands.length"), 16, "preset selection always renders sixteen bands");
+  assert.deepEqual(h.json("PLY.eq.cfg.bands.slice(10)"), [0, 0, 0, 0, 0, 0], "legacy ten-band curves are padded on apply");
+  assert.equal(h.run("PLY.eq.cfg.preset"), "bass");
+  assert.equal(h.run("PLY.eq.cfg.mode"), "graphic", "a graphic preset keeps the panel on the fader grid");
   await h.run("openPlayer('b::hw:1')");
   await flush();
   assert.equal(h.run("PLY.eq.cfg.preset"), "bass");
@@ -2023,6 +3395,335 @@ test("per-device EQ panel loads, edits, saves and bypasses bit-perfect independe
   assert.ok(h.el("ply-eq").innerHTML.includes("位完美"), "bypass banner shown");
   assert.equal(h.el("ply-eq-toggle").disabled, true, "bit-perfect session disables EQ switch");
   assert.match(h.el("ply-eq").innerHTML, /data-change="ply-eq-enabled" checked/);
+});
+
+test("the EQ faders are headed by a read-only composite response curve", async t => {
+  const h = harness(t); await h.live();
+  h.run("SETTINGS.session={configured:true,authenticated:true,secure_context:true,can_setup:false}");
+  const cfg = { enabled: true, preset: "flat", preamp: 0, bands: new Array(16).fill(0), bypass: false };
+  h.override = (method, route, body) => {
+    if (route === "/dsp/presets") return [{ id: "flat", name_zh: "平直", name_en: "Flat", preamp: 0, bands: new Array(16).fill(0) }];
+    const m = route.match(/^\/nodes\/([^/]+)\/devices\/([^/]+)\/dsp$/);
+    if (m) {
+      if (method === "GET") return cfg;
+      if (method === "PUT") { Object.assign(cfg, body); return { ok: true }; }
+    }
+    return undefined;
+  };
+  await h.run("openPlayer('a::hw:1')");
+  h.run("PLY.eqOpen=true");
+  await h.run("loadPlayerEQ()");
+
+  // 曲线是服务端滤波链的投影，所以数学口径必须和 internal/dsp/dsp.go 对齐：中心频点正好
+  // 落到设定增益、0 dB 直通、中心频点越过奈奎斯特同样直通（peaking() 的 unity 分支）。
+  assert.equal(h.run("eqPeakingDb(0, 1000, 48000, 1000)"), 0);
+  assert.ok(Math.abs(h.run("eqPeakingDb(6, 1000, 48000, 1000)") - 6) < 0.01, "a peaking band reaches its gain at the centre");
+  assert.ok(Math.abs(h.run("eqPeakingDb(-9, 1000, 48000, 1000)") + 9) < 0.01, "and the same downwards");
+  assert.equal(h.run("eqPeakingDb(12, 20000, 32000, 20000)"), 0, "a band past Nyquist is bypassed like dsp.go does");
+  assert.ok(Math.abs(h.run("eqPeakingDb(6, 1000, 48000, 20)")) < 0.3, "the boost stays local to its band");
+  const flat = h.json("eqGraphicCurve(new Array(16).fill(0), 0, 48000)");
+  assert.equal(flat.length, 161);
+  assert.ok(flat.every(x => Math.abs(x) < 1e-9), "a flat chain draws a flat line");
+  assert.ok(h.json("eqGraphicCurve(new Array(16).fill(0), 3, 48000)").every(x => Math.abs(x - 3) < 1e-9), "preamp shifts the whole curve");
+  const low = h.json("eqGraphicCurve([6,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0], 0, 48000)");
+  const mid = h.json("eqGraphicCurve([0,0,0,0,0,0,5,0,0,0,0,0,0,0,0,0], 0, 48000)");
+  const both = h.json("eqGraphicCurve([6,0,0,0,0,0,5,0,0,0,0,0,0,0,0,0], 0, 48000)");
+  assert.ok(both.every((x, p) => Math.abs(x - (low[p] + mid[p])) < 1e-9), "series filters add in the dB domain");
+  // 形状而非像素：低频抬升必须随频率单调回落，中频凹陷要落在自己的频段里。
+  const lowOnly = h.json("eqGraphicCurve([6,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0], 0, 48000)");
+  assert.ok(lowOnly[0] > lowOnly[40] && lowOnly[40] > lowOnly[120] && lowOnly[120] > lowOnly[160] - 1e-9,
+    "a 25 Hz boost falls away towards the treble");
+  const dip = h.json("eqGraphicCurve([0,0,0,0,0,0,0,0,0,-6,0,0,0,0,0,0], 0, 48000)");
+  const dipAt = Math.round(Math.log(1600 / 20) / Math.log(1000) * 160);
+  assert.ok(dip[dipAt] < dip[70] - 4 && dip[dipAt] < dip[130] - 4, "the 1.6k cut dips between its neighbours");
+
+  // 面板结构：曲线在 16 根杆之上，旋转槽位补齐竖杆。
+  const html = h.el("ply-eq").innerHTML;
+  assert.match(html, /id="ply-eq-curve"/);
+  assert.match(html, /data-act="ply-eq-curve"/);
+  assert.ok(html.indexOf("ply-eq-curve") < html.indexOf("eq-bands"), "the curve heads the faders");
+  assert.equal((html.match(/eq-band-slot/g) || []).length, 16, "every fader sits in its own rotation slot");
+  assert.match(html, /id="ply-eq-curve-peak"/);
+  assert.doesNotMatch(html, /class="eq-curve peq"/, "the graphic canvas is not a drag surface");
+
+  // 参量档共用同一块画布：曲线在上，数字表单折进 details，圆点才是主控件。
+  h.run("PLY.eq.cfg.mode='peq'; PLY.eq.cfg.peq=[{type:'peaking',freq:1000,gain:3,q:1.2}]; paintPlayerEQ()");
+  const peqHtml = h.el("ply-eq").innerHTML;
+  assert.match(peqHtml, /class="eq-curve peq"/, "the editable parametric canvas opts into drag gestures");
+  assert.ok(peqHtml.indexOf("ply-eq-curve") < peqHtml.indexOf('<details class="peq-form">'), "the curve heads the parametric form");
+  assert.match(peqHtml, /id="ply-peq-freq-0"[^>]*data-change="ply-peq-freq"/, "a dragged point needs its row input addressable");
+  assert.match(peqHtml, /id="ply-peq-gain-0"[^>]*data-change="ply-peq-gain"/);
+  assert.match(peqHtml, /id="ply-peq-q-0"[^>]*data-change="ply-peq-q"/);
+  assert.ok(peqHtml.includes(h.run("appT('eqCurveHintPeq')")), "the parametric hint teaches the drag gestures");
+  assert.ok(peqHtml.includes(h.run("appT('eqPeqForm')")), "the numeric form stays reachable behind a fold");
+  // 只读会话拿到同一张图，但不该把手势与触摸滚动一起接管。
+  h.run("SETTINGS.session={configured:true,authenticated:false,secure_context:true,can_setup:false}; paintPlayerEQ()");
+  assert.match(h.el("ply-eq").innerHTML, /id="ply-eq-curve"/, "a read-only session still sees the parametric curve");
+  assert.doesNotMatch(h.el("ply-eq").innerHTML, /class="eq-curve peq"/, "a read-only canvas keeps page scrolling");
+  h.run("SETTINGS.session={configured:true,authenticated:true,secure_context:true,can_setup:false}; PLY.eq.cfg.mode='graphic'; paintPlayerEQ()");
+
+  // 假 DOM 画不出 canvas，但峰值读数走的是同一条采样，可以断言。
+  assert.equal(h.el("ply-eq-curve-peak").textContent, h.run("appT('eqCurvePeak', { db: '0.0' })"));
+  h.run("CHG['ply-eq-preamp']({value:'3'})");
+  assert.equal(h.el("ply-eq-curve-peak").textContent, h.run("appT('eqCurvePeak', { db: '3.0' })"));
+  h.run("CHG['ply-eq-preamp']({value:'0'})");
+
+  // 双击杆归零：走的是和拖拽完全相同的提交路径。
+  h.run("CHG['ply-eq-band']({value:'6',dataset:{band:'0'}})");
+  assert.equal(h.run("PLY.eq.cfg.bands[0]"), 6);
+  await h.run("savePlayerEQ()");
+  assert.equal(cfg.bands[0], 6);
+  assert.equal(h.run("eqBandResetAt(document.querySelector('#ply-eq .eq-band'))"), true, "double-click zeroes the touched band");
+  assert.equal(h.run("PLY.eq.cfg.bands[0]"), 0);
+  assert.equal(h.el("ply-eq-band-0").textContent, "0.0", "the numeric label follows without a rebuild");
+  assert.equal(h.run("document.querySelector('#ply-eq .eq-band input').value"), "0");
+  await h.run("savePlayerEQ()");
+  assert.equal(cfg.bands[0], 0, "the reset is submitted like any other edit");
+  assert.equal(h.run("eqBandResetAt(document.querySelector('#ply-eq .eq-band'))"), false, "an already flat band writes nothing");
+  assert.equal(cfg.bands[0], 0);
+
+  // 点曲线跳频段：对数轴端点落到最外侧两根杆，中间取最近的对数距离。
+  assert.equal(h.run("eqNearestBand(1000)"), 8);
+  assert.equal(h.run("eqNearestBand(300)"), 5, "300 Hz is nearer 250 than 400 on the log axis");
+  assert.equal(h.run("eqNearestBand(20)"), 0);
+  assert.equal(h.run("eqNearestBand(20000)"), 15);
+  h.run("document.getElementById('ply-eq-curve').getBoundingClientRect = () => ({ left: 0, width: 200, height: 128 })");
+  assert.equal(h.run("ACT['ply-eq-curve']({}, null, { clientX: 200 })"), 15);
+  assert.equal(h.document.activeElement, h.run("document.querySelector('#ply-eq [data-band=\"15\"]')"), "the jump focuses the fader so keys keep working");
+  assert.equal(h.run("ACT['ply-eq-curve']({}, null, { clientX: 0 })"), 0);
+  assert.equal(cfg.bands[15], 0, "jumping must not touch any gain");
+});
+
+// 参量档把画布变成控件：拖点改频率/增益、滚轮与长按改 Q、双击加段、右键删段。
+// 这里跑真实的 boot() 事件链而不是直接调函数，因为线上断手势的从来不是算式，而是
+// "监听挂在哪、面板重绘会不会把按着的画布换掉"。
+test("parametric EQ points drag, resize and rebuild through the real event chain", async t => {
+  const h = harness(t);
+  h.nodes = [h.node("a")]; h.devices = [h.device("a")]; h.plays[deviceKey("a")] = h.play();
+  const cfg = {
+    enabled: true, preset: "flat", preamp: 0, bands: new Array(16).fill(0), bypass: false,
+    mode: "peq", peq: [{ type: "peaking", freq: 1000, gain: 0, q: 1 }]
+  };
+  h.override = (method, route, body) => {
+    if (route === "/dsp/presets") return [{ id: "flat", name_zh: "平直", name_en: "Flat", preamp: 0, bands: new Array(16).fill(0) }];
+    const m = route.match(/^\/nodes\/([^/]+)\/devices\/([^/]+)\/dsp$/);
+    if (m) {
+      if (method === "GET") return cfg;
+      if (method === "PUT") { Object.assign(cfg, body); return { ok: true }; }
+    }
+    return undefined;
+  };
+  h.run("boot()"); await h.run("refreshPlayerBar()");
+  h.run("SETTINGS.session={configured:true,authenticated:true,secure_context:true,can_setup:false}");
+  await h.run("openPlayer('a::hw:1')");
+  h.run("PLY.eqOpen=true");
+  await h.run("loadPlayerEQ()");
+  const cv = h.el("ply-eq-curve");
+  assert.ok(cv, "the parametric panel ships the shared canvas");
+  assert.equal(h.run("eqCurveSpan()"), 24, "the parametric axis spans the server gain limit");
+  const rect = { left: 0, top: 0, width: 240, height: 168 };
+  // 面板一重建 canvas 就是新节点，命中坐标要重新挂回当前那块画布。
+  const grab = () => { const c = h.el("ply-eq-curve"); if (c) c.getBoundingClientRect = () => rect; return c; };
+  grab();
+  const at = JSON.parse(h.run('JSON.stringify((()=>{const q=eqCurveGeom($("#ply-eq-curve"));return {x1:q.x(1000),y0:q.y(0),x2:q.x(2000),y6:q.y(6),y18:q.y(18)}})())'));
+  const panel = h.el("ply-eq");
+
+  // 拖点：落点值取整到 1 Hz 与 0.5 dB，正是数字表单能原样写回的量级。
+  const writes = panel.htmlWrites;
+  h.document.dispatch("pointerdown", { target: grab(), clientX: at.x1, clientY: at.y0, pointerId: 3, pointerType: "mouse" });
+  assert.equal(h.run("EQ_DRAG.on"), true);
+  assert.equal(h.run("EQ_DRAG.i"), 0, "the point under the cursor is the one grabbed");
+  h.document.dispatch("pointermove", { target: grab(), clientX: at.x2, clientY: at.y6, pointerId: 3 });
+  assert.equal(h.run("PLY.eq.cfg.peq[0].freq"), 2000);
+  assert.equal(h.run("PLY.eq.cfg.peq[0].gain"), 6);
+  assert.equal(h.run("PLY.eq.cfg.preset"), "custom", "a dragged point leaves any preset");
+  assert.equal(h.el("ply-peq-freq-0").value, "2000", "the folded form follows the drag without a rebuild");
+  assert.equal(h.el("ply-peq-gain-0").value, "6");
+  assert.equal(panel.htmlWrites, writes, "rebuilding the panel mid-drag would drop the canvas under the pointer");
+  h.document.dispatch("pointerup", { target: grab(), pointerId: 3 });
+  assert.equal(h.run("EQ_DRAG.on"), false);
+  await h.run("savePlayerEQ()");
+  assert.equal(cfg.peq[0].freq, 2000, "the drag reaches the device like a typed value does");
+
+  // 每秒轮询与paintPlayerEQ 在拖拽期间只能重画，不能重建。
+  h.document.dispatch("pointerdown", { target: grab(), clientX: at.x2, clientY: at.y6, pointerId: 4, pointerType: "mouse" });
+  h.run("paintPlayerEQ()");
+  assert.equal(panel.htmlWrites, writes, "a paint during a drag must not replace the canvas");
+  h.run("paintPlayerEQ(true)");
+  assert.ok(panel.htmlWrites > writes, "structural callers still get their rebuild");
+  grab();
+  h.document.dispatch("pointerup", { target: grab(), pointerId: 4 });
+
+  // 滚轮改 Q，不动频率与增益，并吃掉页面滚动。
+  let prevented = 0;
+  h.document.dispatch("wheel", { target: grab(), clientX: at.x2, clientY: at.y6, deltaY: -1, preventDefault: () => prevented++ });
+  assert.equal(h.run("PLY.eq.cfg.peq[0].q"), 1.1);
+  assert.equal(h.run("PLY.eq.cfg.peq[0].gain"), 6, "the wheel is bandwidth only");
+  assert.equal(prevented, 1);
+  h.document.dispatch("wheel", { target: grab(), clientX: at.x2, clientY: at.y6, deltaY: 1, preventDefault: () => prevented++ });
+  assert.equal(h.run("PLY.eq.cfg.peq[0].q"), 1, "the opposite notch returns it");
+
+  // 触屏没有滚轮：按住不动切进 Q 档，此后上下拖的是带宽。
+  h.document.dispatch("pointerdown", { target: grab(), clientX: at.x2, clientY: at.y6, pointerId: 5, pointerType: "touch" });
+  const hold = h.run("EQ_DRAG.hold");
+  assert.ok(h.timeouts.get(hold), "a held touch arms the bandwidth mode");
+  h.now += 500; const task = h.timeouts.get(hold); h.timeouts.delete(hold); task.fn();
+  assert.equal(h.run("EQ_DRAG.mode"), "q");
+  h.document.dispatch("pointermove", { target: grab(), clientX: at.x2, clientY: at.y18, pointerId: 5, pointerType: "touch" });
+  assert.equal(h.run("PLY.eq.cfg.peq[0].freq"), 2000, "bandwidth mode never moves the point sideways");
+  assert.ok(h.run("PLY.eq.cfg.peq[0].q") > 1, "dragging up narrows the band");
+  h.document.dispatch("pointerup", { target: grab(), pointerId: 5, pointerType: "touch" });
+
+  // 双击加段、右键删段，段数上限走服务端同一个 8。
+  const before = h.run("PLY.eq.cfg.peq.length");
+  h.document.dispatch("dblclick", { target: grab(), clientX: at.x1, clientY: at.y6 });
+  assert.equal(h.run("PLY.eq.cfg.peq.length"), before + 1);
+  assert.equal(h.run("PLY.eq.cfg.peq[1].freq"), 1000);
+  assert.equal(h.run("PLY.eq.cfg.peq[1].gain"), 6);
+  grab();
+  h.document.dispatch("contextmenu", { target: grab(), clientX: at.x1, clientY: at.y6, preventDefault: () => prevented++ });
+  assert.equal(h.run("PLY.eq.cfg.peq.length"), before, "right-click removes the band it lands on");
+  let removed = prevented;
+  h.document.dispatch("contextmenu", { target: grab(), clientX: at.x1, clientY: at.y0, preventDefault: () => prevented++ });
+  assert.equal(prevented, removed + 1, "the menu is eaten anywhere on the canvas, empty space included");
+  assert.equal(h.run("PLY.eq.cfg.peq.length"), before);
+
+  // 8 段是服务端 MaxPEQBands，加满后再双击只提示，不静默吞掉。
+  h.run("while (PLY.eq.cfg.peq.length < 8) PLY.eq.cfg.peq.push({type:'peaking',freq:4000,gain:0,q:1})");
+  h.document.dispatch("dblclick", { target: grab(), clientX: at.x1, clientY: at.y0 });
+  assert.equal(h.run("PLY.eq.cfg.peq.length"), 8);
+  assert.deepEqual(h.actions.at(-1), [h.run("appT('eqPeqFull')"), "warn"]);
+  grab();
+
+  // 只读会话拿到图，但拿不到手。
+  h.run("SETTINGS.session={configured:true,authenticated:false,secure_context:true,can_setup:false}");
+  const readonlyLen = h.run("PLY.eq.cfg.peq.length");
+  h.document.dispatch("dblclick", { target: grab(), clientX: at.x1, clientY: at.y6 });
+  h.document.dispatch("pointerdown", { target: grab(), clientX: at.x1, clientY: at.y6, pointerId: 9, pointerType: "mouse" });
+  assert.equal(h.run("EQ_DRAG.on"), false);
+  assert.equal(h.run("PLY.eq.cfg.peq.length"), readonlyLen);
+});
+
+// 预设卡片把「这条曲线长什么样」放进点击目标本身，A/B 则把「比较两版调法」变成一次点击。
+// 两块都靠同一套画布几何，所以这里的断言一半在 DOM，一半直接喂假 ctx 看采样是否对齐。
+test("preset cards draw their own curve and A/B keeps two tunings to flip", async t => {
+  const h = harness(t); await h.live();
+  const presets = [
+    { id: "flat", name_zh: "平直", name_en: "Flat", mode: "graphic", preamp: 0, bands: new Array(16).fill(0) },
+    { id: "bass", name_zh: "低音增强", name_en: "Bass", mode: "graphic", preamp: -3, bands: [6, 5, 4, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
+    { id: "p1", name_zh: "书房", name_en: "Study", user: true, mode: "peq", preamp: -1, peq: [
+      { type: "peaking", freq: 5, gain: 99, q: 99 },
+      { type: "bogus", freq: 120, gain: -4, q: 0.02 },
+      { type: "lowshelf", freq: 80, gain: 3, q: 0.7 },
+      { type: "peaking", freq: 4000, gain: 2, q: 1.4 }
+    ] }
+  ];
+  const cfgs = { a: { enabled: true, preset: "flat", preamp: 0, bands: new Array(16).fill(0), mode: "graphic", peq: [], bypass: false } };
+  h.override = (method, route, body) => {
+    if (route === "/dsp/presets") return presets;
+    const m = route.match(/^\/nodes\/([^/]+)\/devices\/([^/]+)\/dsp$/);
+    if (m) {
+      const id = decodeURIComponent(m[1]);
+      if (method === "GET") return cfgs[id];
+      if (method === "PUT") { cfgs[id] = { ...cfgs[id], ...body }; return { ok: true }; }
+    }
+    return undefined;
+  };
+  h.run("SETTINGS.session={configured:true,authenticated:true,secure_context:true,can_setup:false}");
+  await h.run("openPlayer('a::hw:1')");
+  h.run("PLY.eqOpen=true");
+  await h.run("loadPlayerEQ()");
+  const panel = h.el("ply-eq");
+
+  // 分组与缩略图：参考曲线在上，自存曲线在下，每张卡都带自己的曲线和摘要。
+  let html = panel.innerHTML;
+  assert.equal((html.match(/class="eq-thumb/g) || []).length, 3, "every preset shows a thumbnail of its own curve");
+  assert.equal((html.match(/class="eq-presets"/g) || []).length, 2, "reference curves and saved curves each get a grid");
+  assert.ok(html.indexOf(h.run("appT('eqPreset')")) < html.indexOf(h.run("appT('eqPresetSaved')")), "reference curves group above the saved ones");
+  assert.match(html, /class="eq-preset-name">书房</);
+  assert.match(html, /data-preset="p1" aria-label="[^"]*书房/, "the thumbnail names the curve it draws");
+  assert.doesNotMatch(html, /eq-preset-tag/, "a curve that matches a card needs no editing badge");
+  assert.equal(panel.querySelector('[data-id="flat"]').getAttribute("aria-pressed"), "true", "the device's current curve is lit");
+  assert.equal(panel.querySelector('[data-id="flat"]').parentElement.classList.contains("on"), true);
+
+  // 缩略图与主曲线共用一份几何：顶点数、横轴两端、正负对称都由它决定。
+  const trace = h.json(`(()=>{const g=eqGeomBox(200,60,12,4,56),p=[];eqTraceCurve({beginPath(){},moveTo:(x,y)=>p.push([x,y]),lineTo:(x,y)=>p.push([x,y])},[0,6,-6,0],g);return {n:p.length,x0:p[0][0],x3:p[3][0],y0:p[0][1],up:p[1][1],down:p[2][1]}})()`);
+  assert.equal(trace.n, 4, "one vertex per sampled point");
+  assert.ok(Math.abs(trace.x0) < 1e-6 && Math.abs(trace.x3 - 200) < 1e-6, "the trace runs edge to edge across the plot");
+  assert.equal(trace.y0, 30, "0 dB sits on the plot midline");
+  assert.ok(Math.abs((trace.up + trace.down) / 2 - trace.y0) < 1e-9, "+6 dB and -6 dB mirror around the midline");
+  const thumb = on => h.json(`(()=>{const g=eqGeomBox(120,42,12,4,38),p={v:0,fill:false};eqPaintThumb({classList:{contains:()=>${on}}},{setTransform(){},clearRect(){},beginPath(){},closePath(){},stroke(){},fill(){p.fill=true},fillText(){},arc(){},setLineDash(){},moveTo(){p.v++},lineTo(){p.v++}},g,eqPresetCurve(PLY.eq.presets[1],48000),${on},1);return p})()`);
+  assert.deepEqual(thumb(true), { v: 165, fill: true }, "the active card draws the midline, the curve and its fill");
+  assert.deepEqual(thumb(false), { v: 163, fill: false }, "an inactive card keeps the outline and drops the body");
+  assert.equal(h.json("eqPresetCurve(PLY.eq.presets[0],48000).every(v => Math.abs(v) < 0.05)"), true, "the flat preset is a straight line");
+  const bassCurve = h.json("eqPresetCurve(PLY.eq.presets[1],48000)");
+  assert.ok(bassCurve[0] > 0 && bassCurve[160] < 0, "bass boost decays to the preamp floor by 20 kHz");
+
+  // 点卡片等于整条链换档：均衡类型、前置增益、滤波器一起套上，越界值按服务端口径收敛。
+  h.run("ACT['ply-eq-pick']({ id: 'p1' })");
+  assert.equal(h.run("PLY.eq.cfg.mode"), "peq", "a parametric preset switches the filter type, not just the gains");
+  assert.deepEqual(h.json("PLY.eq.cfg.peq.map(b => [b.type, b.freq, b.gain, b.q])"), [
+    ["peaking", 20, 24, 10], ["peaking", 120, -4, 0.1], ["lowshelf", 80, 3, 0.7], ["peaking", 4000, 2, 1.4]
+  ], "applied filters land inside the limits the drag gestures use");
+  assert.equal(h.run("PLY.eq.cfg.preamp"), -1);
+  assert.equal(h.run("PLY.eq.cfg.bands.length"), 16, "a preset without graphic bands still pads the grid");
+  await h.run("savePlayerEQ()");
+  assert.equal(cfgs.a.peq.length, 4, "the device receives the same clamped list the card shows");
+  assert.equal(panel.querySelector('[data-id="p1"]').getAttribute("aria-pressed"), "true");
+
+  // 认不出的预设标签也要留下曲线，不然高亮会全灭看起来像坏了。
+  h.run("ACT['ply-eq-pick']({ id: 'gone' })");
+  assert.equal(h.run("PLY.eq.cfg.preset"), "gone", "an unknown label is kept rather than swallowed");
+  h.run("ACT['ply-eq-pick']({ id: 'bass' })");
+  assert.equal(h.run("PLY.eq.cfg.mode"), "graphic", "a graphic preset brings the fader grid back");
+  assert.equal(h.run("PLY.eq.cfg.bands[0]"), 6);
+
+  // 拖一杆就离开预设：高亮迁移不能靠重建面板，重建会连画布一起换掉。
+  const writes = panel.htmlWrites;
+  h.run("CHG['ply-eq-band']({value:'3',dataset:{band:'2'}})");
+  assert.equal(h.run("PLY.eqThumbOn"), "custom");
+  assert.equal(panel.htmlWrites, writes, "a fader drag relights the cards instead of rebuilding the panel");
+  assert.equal(panel.querySelector('[data-id="bass"]').getAttribute("aria-pressed"), "false");
+  const stale = panel.querySelector('[data-id="flat"]');
+  stale.setAttribute("aria-pressed", "broken");
+  h.run("eqSyncPresetCards()");
+  assert.equal(stale.getAttribute("aria-pressed"), "broken", "the relight is gated on an actual highlight change");
+  h.run("paintPlayerEQ(true)");
+  assert.ok(panel.innerHTML.includes('class="eq-preset-tag mono">') && panel.innerHTML.includes(h.run("appT('eqCustom')")), "an edited curve says it is custom");
+
+  // A/B：第一按只存档位，之后每次切档都精确回到另一档存下的增益。
+  assert.equal(h.el("ply-eq-ab").title, h.run("appT('eqABFirst', { slot: 'B' })"), "the first press copies instead of pretending to switch");
+  h.run("ACT['ply-eq-ab']()");
+  assert.deepEqual(h.actions.at(-1), [h.run("appT('eqABSlot', { slot: 'B' })"), "ok"]);
+  assert.equal(h.el("ply-eq-ab-slot").textContent, "B");
+  assert.equal(h.el("ply-eq-ab").getAttribute("aria-pressed"), "true");
+  assert.equal(h.el("ply-eq-ab").title, h.run("appT('eqABSwitch', { from: 'B', to: 'A' })"));
+  assert.equal(h.run("PLY.eq.cfg.bands[2]"), 3, "the first flip cannot lose the curve on screen");
+  assert.equal(h.run("eqABReference(eqCurveSource(), PLY.eq.cfg)"), null, "two identical slots draw no reference line");
+  h.run("CHG['ply-eq-band']({value:'-6',dataset:{band:'5'}})");
+  assert.deepEqual(h.json("(()=>{const r=eqABReference(eqCurveSource(),PLY.eq.cfg);return r&&[r.slot,r.curve.length]})()"), ["A", 161], "the stored slot sits under the live curve");
+  h.run("PLY.eq.cfg.mode='peq'; PLY.eq.cfg.peq=[]");
+  assert.equal(h.run("eqABReference(eqCurveSource(), PLY.eq.cfg)"), null, "a reference line never crosses between filter types");
+  h.run("PLY.eq.cfg.mode='graphic'; PLY.eq.cfg.peq=[]");
+  h.run("ACT['ply-eq-ab']()");
+  assert.equal(h.run("PLY.eq.cfg.bands[5]"), 0, "flipping back restores the stored slot exactly");
+  assert.equal(h.run("PLY.eq.cfg.bands[2]"), 3);
+  assert.equal(h.el("ply-eq-ab-slot").textContent, "A");
+  assert.equal(h.json("(()=>{const r=eqABReference(eqCurveSource(),PLY.eq.cfg);return r&&r.slot})()"), "B");
+
+  // 只读会话看见卡片，但点不动它们，也切不了档。
+  h.calls.length = 0;
+  h.run("SETTINGS.session={configured:true,authenticated:false,secure_context:true,can_setup:false}; paintPlayerEQ(true)");
+  html = panel.innerHTML;
+  assert.match(html, /data-act="ply-eq-pick"/, "a visitor still sees the curve cards");
+  assert.match(html, /id="ply-eq-ab"[^>]*disabled/, "the audition button is locked with everything else");
+  assert.doesNotMatch(html, /data-act="ply-eq-preset-del"/, "the delete entry disappears with the naming entry");
+  h.run("ACT['ply-eq-pick']({ id: 'bass' }); ACT['ply-eq-ab']()");
+  assert.equal(h.run("PLY.eq.cfg.preset"), "custom", "a visitor click changes nothing");
+  assert.equal(h.run("eqAB().slot"), "a", "and it does not flip the audition slot either");
+  assert.equal(h.calls.some(c => c.method === "PUT"), false, "no write leaves the browser");
+  h.run("PLY.deviceKey='b::hw:1'");
+  assert.deepEqual(h.json("eqAB()"), { device: "b::hw:1", slot: "a", a: null, b: null }, "the slots belong to a device, not to the session");
 });
 
 test("EQ buttons light from the device EQ switch instead of the panel state", async t => {
@@ -2046,6 +3747,7 @@ test("EQ buttons light from the device EQ switch instead of the panel state", as
   h.devices = [h.device("a", { dsp_enabled: true }), h.device("b")];
   h.plays[deviceKey("a")] = h.play(); h.plays[deviceKey("b")] = h.play({ track_id: "song-b", session_id: "session-b" });
   h.queues[deviceKey("a")] = { tracks: ["song-a"], position: 0 }; h.queues[deviceKey("b")] = { tracks: ["song-b"], position: 0 };
+  h.run("SETTINGS.session={configured:true,authenticated:true,secure_context:true,can_setup:false}");
   await h.init();
 
   const lit = id => h.el(id).classList.contains("on");
@@ -2080,4 +3782,124 @@ test("EQ buttons light from the device EQ switch instead of the panel state", as
   assert.equal(lit("pb-eq"), true, "the switch state drives the dock even for a bit-perfect device");
   assert.equal(lit("ply-eq-toggle"), true);
   assert.equal(h.el("ply-eq-toggle").disabled, true, "a bypassed EQ stays uneditable");
+});
+
+test("the console EQ panel is read-only until the administrator unlocks", async t => {
+  const h = harness(t); await h.live();
+  const cfgs = { a: { enabled: false, preset: "flat", preamp: 0, bands: new Array(16).fill(0), bypass: false } };
+  h.override = (method, route, body) => {
+    if (route === "/dsp/presets") return [{ id: "flat", name_zh: "平直", name_en: "Flat", preamp: 0, bands: new Array(16).fill(0) }];
+    const m = route.match(/^\/nodes\/([^/]+)\/devices\/([^/]+)\/dsp$/);
+    if (m) {
+      const id = decodeURIComponent(m[1]);
+      if (method === "GET") return cfgs[id];
+      if (method === "PUT") { cfgs[id] = { ...cfgs[id], ...body }; return { ok: true }; }
+    }
+    return undefined;
+  };
+  h.run("SETTINGS.session={configured:true,authenticated:false,secure_context:true,can_setup:false}");
+  await h.run("openPlayer('a::hw:1')");
+  h.run("PLY.eqOpen=true");
+  await h.run("loadPlayerEQ()");
+  const html = h.el("ply-eq").innerHTML;
+  assert.match(html, /均衡曲线仅管理员可调整/, "the panel says why it is frozen");
+  assert.equal((html.match(/data-change="ply-eq-band"[^>]*disabled/g) || []).length, 16, "every slider is locked");
+  assert.match(html, /data-change="ply-eq-enabled"[^>]*disabled/);
+  assert.doesNotMatch(html, /ply-eq-preset-save/, "the writer entry does not exist for a visitor");
+  h.calls.length = 0;
+  h.run("CHG['ply-eq-band']({value:'6',dataset:{band:'0'}})");
+  await h.run("savePlayerEQ()");
+  await flush();
+  assert.equal(h.calls.some(c => c.method === "PUT"), false, "a visitor drag never reaches the admin route");
+  assert.equal(cfgs.a.bands[0], 0);
+  h.run("SETTINGS.session.authenticated=true; paintPlayerEQ()");
+  const unlocked = h.el("ply-eq").innerHTML;
+  assert.doesNotMatch(unlocked, /均衡曲线仅管理员可调整/, "unlocking repaints the same panel without a reload");
+  assert.match(unlocked, /data-act="ply-eq-preset-save"/);
+  assert.equal((unlocked.match(/data-change="ply-eq-band"[^>]*disabled/g) || []).length, 0);
+});
+
+test("the console names a saved curve and forgets it again", async t => {
+  const h = harness(t); await h.live();
+  const preset = { id: "p1", name_zh: "书房", name_en: "Study", user: true, mode: "graphic", preamp: -2, bands: [6, 5, 4, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] };
+  const presets = [{ id: "flat", name_zh: "平直", name_en: "Flat", preamp: 0, bands: new Array(16).fill(0) }, preset];
+  const cfgs = { a: { enabled: true, preset: "flat", preamp: 0, bands: new Array(16).fill(0), bypass: false } };
+  h.override = (method, route, body) => {
+    if (route === "/dsp/presets" && method === "GET") return presets;
+    if (route === "/dsp/presets" && method === "POST") { presets.push({ ...preset, id: "p2", name: body.name, user: true }); return { id: "p2", name_zh: body.name, user: true, ...body.config }; }
+    if (route === "/dsp/presets/p1" && method === "DELETE") return { deleted: true };
+    const m = route.match(/^\/nodes\/([^/]+)\/devices\/([^/]+)\/dsp$/);
+    if (m) {
+      const id = decodeURIComponent(m[1]);
+      if (method === "GET") return cfgs[id];
+      if (method === "PUT") { cfgs[id] = { ...cfgs[id], ...body }; return { ok: true }; }
+    }
+    return undefined;
+  };
+  h.run("SETTINGS.session={configured:true,authenticated:true,secure_context:true,can_setup:false}");
+  await h.run("openPlayer('a::hw:1')");
+  h.run("PLY.eqOpen=true");
+  await h.run("loadPlayerEQ()");
+  const html = h.el("ply-eq").innerHTML;
+  assert.match(html, /data-act="ply-eq-preset-del" data-id="p1"/, "a saved curve can be removed");
+  assert.match(html, /4 段已调，峰值 6\.0 dB/, "the row states what the curve does");
+  assert.equal((html.match(/data-act="ply-eq-preset-del"/g) || []).length, 1, "reference curves are not offered for deletion");
+  h.el("ply-eq-preset-name").value = "书房 · 低音";
+  h.run("CHG['ply-eq-band']({value:'3',dataset:{band:'4'}})");
+  await h.run("ACT['ply-eq-preset-save']()");
+  await flush();
+  const save = h.calls.find(c => c.method === "POST" && c.route === "/dsp/presets");
+  assert.equal(save.body.name, "书房 · 低音");
+  assert.equal(save.body.config.bands[4], 3, "the preset keeps the curve on screen");
+  assert.equal(cfgs.a.preset, "p2", "naming a curve also points the device at it");
+  assert.deepEqual(h.actions.at(-1), ["已保存预设「书房 · 低音」。", "ok"]);
+  h.run("confirmDlg=async()=>true; PLY.eq.cfg.preset='p1'");
+  await h.run("ACT['ply-eq-preset-del']({ id: 'p1' })");
+  await flush();
+  assert.ok(h.calls.some(c => c.method === "DELETE" && c.route === "/dsp/presets/p1"));
+  assert.equal(h.run("PLY.eq.presets.some(p => p.id === 'p1')"), false);
+  assert.equal(h.run("PLY.eq.cfg.preset"), "custom", "the dead label falls back instead of saving a dangling preset");
+  assert.deepEqual(h.actions.at(-1), ["预设已删除。", "ok"]);
+});
+
+test("a UPnP renderer says the server EQ cannot reach it", async t => {
+  const h = harness(t);
+  h.nodes = [h.node("a")];
+  h.devices = [h.device("a", { transport: "dlna" })];
+  h.override = (method, route) => {
+    if (route === "/dsp/presets") return [{ id: "flat", name_zh: "平直", name_en: "Flat", preamp: 0, bands: new Array(16).fill(0) }];
+    if (/\/devices\/hw%3A1\/dsp$/.test(route)) return { enabled: false, preset: "flat", preamp: 0, bands: new Array(16).fill(0), bypass: false };
+    return undefined;
+  };
+  h.run("SETTINGS.session={configured:true,authenticated:true,secure_context:true,can_setup:false}");
+  await h.init();
+  await h.run("openPlayer('a::hw:1')");
+  h.run("PLY.eqOpen=true");
+  await h.run("loadPlayerEQ()");
+  assert.equal(h.run("PLY.eq.dlna"), true);
+  assert.match(h.el("ply-eq").innerHTML, /UPnP 渲染器/);
+});
+
+test("an async play failure toasts once and stays on the idle bar", async t => {
+  const h = harness(t);
+  h.nodes = [h.node("a")];
+  const key = deviceKey("a");
+  h.plays[key] = { connected: true, playing: false, state: "stopped", play_error: "终端 SETUP 失败（已拒绝）" };
+  await h.init();
+  const errToasts = () => h.actions.filter(a => a[1] === "err");
+  assert.equal(errToasts().length, 1, "a new play_error toasts once");
+  assert.equal(errToasts()[0][0], "播放启动失败：终端 SETUP 失败（已拒绝）");
+  assert.equal(h.el("pb-sub").textContent, "上次播放失败：终端 SETUP 失败（已拒绝）");
+  assert.equal(h.el("pb-sub").title, "终端 SETUP 失败（已拒绝）", "the untruncated reason stays on the title");
+  await h.tick();
+  assert.equal(errToasts().length, 1, "the unchanged error must not repeat");
+  // The server clears play_error when the next play installs; the bar follows.
+  h.plays[key] = { connected: true, playing: false, state: "stopped" };
+  await h.tick();
+  assert.equal(h.el("pb-sub").textContent, "选择播放设备，从音乐库推送播放");
+  assert.equal(h.el("pb-sub").title, "");
+  // A playing session owns the line again.
+  h.plays[key] = h.play();
+  await h.tick();
+  assert.equal(h.el("pb-sub").textContent, "Live artist · Live album");
 });

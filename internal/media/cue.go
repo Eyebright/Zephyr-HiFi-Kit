@@ -241,7 +241,11 @@ func ParseCue(text string) (CueSheet, error) {
 	}
 	flush()
 	valid := false
-	for _, f := range sheet.Files {
+	// Through a pointer, not the range copy: writing kept back to a copy leaves the
+	// stored slice at its old length, so the compacted tail stays in the array and the
+	// last track of the sheet is reported twice next to the gap left by the dropped one.
+	for i := range sheet.Files {
+		f := &sheet.Files[i]
 		kept := f.Tracks[:0]
 		for _, t := range f.Tracks {
 			if t.StartFrames >= 0 {
@@ -293,7 +297,11 @@ func cueTime(s string) (int, bool) {
 	mm, err1 := strconv.Atoi(parts[0])
 	ss, err2 := strconv.Atoi(parts[1])
 	ff, err3 := strconv.Atoi(parts[2])
-	if err1 != nil || err2 != nil || err3 != nil || mm < 0 || ss < 0 || ss >= 60 || ff < 0 || ff >= 75 {
+	// ff up to and including 75: CDDB and several rippers write "31:08:75", one frame past
+	// the last of the second. The frame arithmetic rolls that into the next second, while
+	// rejecting it loses the track from the album — the sheet says a song is there and the
+	// library shows nothing.
+	if err1 != nil || err2 != nil || err3 != nil || mm < 0 || ss < 0 || ss >= 60 || ff < 0 || ff > 75 {
 		return 0, false
 	}
 	return mm*60*75 + ss*75 + ff, true

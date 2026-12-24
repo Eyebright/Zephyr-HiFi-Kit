@@ -139,21 +139,22 @@ const (
 
 // Node is a registered terminal (FR-4).
 type Node struct {
-	NodeID       string   `json:"node_id"`
-	Alias        string   `json:"alias"`
-	Group        string   `json:"group"`
-	Tags         []string `json:"tags"`
-	Arch         string   `json:"arch"` // amd64|arm64|armhf|armv7hf|android
-	Distro       string   `json:"distro"`
-	Kernel       string   `json:"kernel"`
-	Status       string   `json:"status"` // online|offline|unknown
-	LastSeen     int64    `json:"last_seen"`
-	BomID        string   `json:"bom_id"`
-	BomVersion   int      `json:"bom_version"`
-	AgentVersion string   `json:"agent_version"`
-	BuildFlavor  string   `json:"build_flavor,omitempty"`
-	Playing      bool     `json:"playing"`
-	ActiveProto  string   `json:"active_proto"`
+	NodeID        string   `json:"node_id"`
+	Alias         string   `json:"alias"`
+	Group         string   `json:"group"`
+	Tags          []string `json:"tags"`
+	Arch          string   `json:"arch"` // amd64|arm64|armhf|armv7hf|android
+	Distro        string   `json:"distro"`
+	Kernel        string   `json:"kernel"`
+	Status        string   `json:"status"` // online|offline|unknown
+	LastSeen      int64    `json:"last_seen"`
+	BomID         string   `json:"bom_id"`
+	BomVersion    int      `json:"bom_version"`
+	AgentVersion  string   `json:"agent_version"`
+	BuildFlavor   string   `json:"build_flavor,omitempty"`
+	UpgradeFormat string   `json:"upgrade_format,omitempty"` // deb|tar.gz; empty means legacy deb
+	Playing       bool     `json:"playing"`
+	ActiveProto   string   `json:"active_proto"`
 	// ZATTLSMode is the transport the terminal last reached the audio source with:
 	// "tls", "plain" (it can encrypt but this session did not) or "unsupported"
 	// (an agent that predates the transport). Empty means it never connected.
@@ -185,6 +186,13 @@ type Node struct {
 	CPU   float64 `json:"cpu"`
 	MemMB float64 `json:"mem_mb"`
 	TempC float64 `json:"temp_c"`
+	// The agent process's own share of the machine (from /proc/self), which the
+	// whole-system numbers above do not reveal on a thin terminal.
+	AgentCPU   float64 `json:"agent_cpu"`
+	AgentMemMB float64 `json:"agent_mem_mb"`
+	// DacHolderProcess names the process behind DacHolderPID, so the console can
+	// answer "who occupies the DAC" without dispatching a remote command.
+	DacHolderProcess string `json:"dac_holder_process"`
 
 	// Secret authenticates the server->agent console proxy. It is never
 	// serialized into node JSON; only the register response carries it once.
@@ -385,6 +393,8 @@ const (
 	CommandAgentUpgrade = "agent-upgrade"
 	CommandAptSource    = "apt-source"
 	CommandAptInstall   = "apt-install"
+	// V9/T22: tail the terminal's own agent journal for remote diagnosis.
+	CommandAgentLogs = "agent-logs"
 )
 
 // Command is a queued server->agent instruction and its eventual result.
@@ -450,6 +460,16 @@ type ServerUpdateState struct {
 	FeedURL    string `json:"feed_url,omitempty"`
 	LastError  string `json:"last_error,omitempty"`
 	RestartReq bool   `json:"restart_required,omitempty"`
+
+	// Channel, Source and Trust describe where the newest answer came from: which
+	// release channel is followed, whether a signed manifest or the legacy releases
+	// feed answered, and whether that document verified. ManualFrom is the floor a
+	// publication demands to be upgraded from, and therefore the release the
+	// unattended path must leave for the documented manual route.
+	Channel    string `json:"channel,omitempty"`
+	Source     string `json:"source,omitempty"`
+	Trust      string `json:"trust,omitempty"`
+	ManualFrom string `json:"manual_from,omitempty"`
 }
 
 // FleetUpdatePolicy controls server-driven terminal convergence.
@@ -470,6 +490,14 @@ type NodeUpdateState struct {
 	LastAttempt int64  `json:"last_attempt,omitempty"`
 	CommandID   string `json:"command_id,omitempty"`
 	Detail      string `json:"detail,omitempty"`
+	// Stage is the machine-readable agent-upgrade step the last command reached (or
+	// failed in): download|verify|install|dpkg|restart. Empty until a result is reported.
+	Stage string `json:"stage,omitempty"`
+	// AvailableVersion is set for Android terminals that auto-converge never drives:
+	// the newest APK the operator has published, when it is ahead of the version the
+	// terminal last reported. The in-app prompt is the user's to confirm, so this node
+	// reaches "await_confirm" rather than being pushed.
+	AvailableVersion string `json:"available_version,omitempty"`
 }
 
 // OSPackage is one upgradable OS package reported by the agent.

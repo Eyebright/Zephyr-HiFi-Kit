@@ -333,3 +333,59 @@ func TestFavoriteConcurrentSaveAndSchemaReopen(t *testing.T) {
 		t.Fatalf("favorite must survive source deletion: %+v", p)
 	}
 }
+
+func TestBrowseFavoriteFlagsCoverTrackAndAlbumRows(t *testing.T) {
+	s, m := favoriteFixture(t)
+	seedFavoriteTrack(t, s, m, "a", "Song A", "Guest", "Band", "Shared", true)
+	seedFavoriteTrack(t, s, m, "b", "Song B", "Guest", "Band", "Shared", true)
+	seedFavoriteTrack(t, s, m, "c", "Song C", "Other", "", "Solo", true)
+	mustSaveFavorite(t, s, FavoriteRequest{Kind: "track", TrackID: "a"})
+	mustSaveFavorite(t, s, FavoriteRequest{Kind: "album", TrackID: "a"})
+
+	trackFlags := map[string]bool{}
+	for _, item := range mustBrowse(t, s, BrowseQuery{Category: "tracks", PageSize: 100}).Items {
+		if item.Kind == "track" {
+			trackFlags[item.Value] = item.Favorite
+		}
+	}
+	if !reflect.DeepEqual(trackFlags, map[string]bool{"a": true, "b": false, "c": false}) {
+		t.Fatalf("track favorite flags = %v", trackFlags)
+	}
+
+	albumFlags := map[string]bool{}
+	for _, item := range mustBrowse(t, s, BrowseQuery{Category: "albums", PageSize: 100}).Items {
+		if item.Kind == "album" {
+			albumFlags[item.Album] = item.Favorite
+		}
+	}
+	if !reflect.DeepEqual(albumFlags, map[string]bool{"Shared": true, "Solo": false}) {
+		t.Fatalf("album favorite flags = %v", albumFlags)
+	}
+
+	for _, cat := range []string{"artists", "genres", "composers", "years"} {
+		for _, item := range mustBrowse(t, s, BrowseQuery{Category: cat, PageSize: 100}).Items {
+			if item.Favorite {
+				t.Fatalf("%s row %q must not inherit favorite state: %+v", cat, item.Name, item)
+			}
+		}
+	}
+
+	folderTracks := map[string]bool{}
+	for _, item := range mustBrowse(t, s, BrowseQuery{Category: "folders", SourceID: m, Recursive: true, PageSize: 100}).Items {
+		if item.Kind == "track" {
+			folderTracks[item.Value] = item.Favorite
+		}
+	}
+	if !reflect.DeepEqual(folderTracks, map[string]bool{"a": true, "b": false, "c": false}) {
+		t.Fatalf("folder track favorite flags = %v", folderTracks)
+	}
+
+	if err := s.DeleteFavorite(FavoriteRequest{Kind: "track", TrackID: "a"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range mustBrowse(t, s, BrowseQuery{Category: "tracks", PageSize: 100}).Items {
+		if item.Value == "a" && item.Favorite {
+			t.Fatalf("track favorite flag survived deletion: %+v", item)
+		}
+	}
+}

@@ -37,7 +37,7 @@ func relatedAlbumsSQL(byAlbum bool) string {
 		COUNT(*) AS track_count,
 		COALESCE(SUM(duration_ms),0) AS duration_ms,
 		COALESCE(MAX(added_at),0) AS added_at
-	FROM tracks t WHERE t.album<>'' GROUP BY 1,2
+	FROM tracks t WHERE t.album<>'' AND t.dup_of='' GROUP BY 1,2
 ), targets AS (SELECT artist,album,year,genre FROM albums WHERE ` + cond + `), scored AS (
 	SELECT a.artist,a.album,a.year,a.genre,a.cover_hash,a.track_count,a.duration_ms,
 		t.artist AS target_artist,t.album AS target_album,
@@ -142,7 +142,7 @@ const relatedPairsSQL = `WITH albums AS (
 		COUNT(*) AS track_count,
 		COALESCE(SUM(duration_ms),0) AS duration_ms,
 		COALESCE(MAX(added_at),0) AS added_at
-	FROM tracks t WHERE t.album<>'' GROUP BY 1,2
+	FROM tracks t WHERE t.album<>'' AND t.dup_of='' GROUP BY 1,2
 ), pairs AS (
 	SELECT json_extract(value,'$.artist') AS artist,json_extract(value,'$.album') AS album
 	FROM json_each(?)

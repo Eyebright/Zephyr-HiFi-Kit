@@ -225,6 +225,24 @@ func (c *coverStore) Remove(hashes []string) {
 	}
 }
 
+// OriginalBytes sums the originals behind the given hashes. The orphan preview
+// needs it: a cleanup row is only worth confirming when the operator can see how
+// much disk it frees. A file the database still lists but the disk lost counts as
+// zero, matching what Remove will report after the fact.
+func (c *coverStore) OriginalBytes(hashes []string) int64 {
+	var total int64
+	for _, hash := range hashes {
+		full, err := c.originalPath(hash)
+		if err != nil {
+			continue
+		}
+		if fi, err := os.Stat(full); err == nil && fi.Mode().IsRegular() {
+			total += fi.Size()
+		}
+	}
+	return total
+}
+
 // Usage reports the bytes and files currently held on disk. Variants count too:
 // the tile answers "how much disk does album art take".
 func (c *coverStore) Usage() (int64, int64) {

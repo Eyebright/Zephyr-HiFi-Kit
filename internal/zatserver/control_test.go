@@ -27,6 +27,7 @@ type ctrlEvent struct {
 	meta     zat.TrackMeta
 	play     zat.Play
 	seek     zat.Seek
+	stop     zat.Stop
 	volume   zat.Volume
 	hostAct  string
 	audioPTS uint64
@@ -46,6 +47,8 @@ type ctrlOpts struct {
 	statusPTS     *atomic.Uint64
 	persistent    bool
 	deviceUpdates <-chan []zat.ALSADevice
+	// setupAckDetail rides on an OK SetupAck, e.g. the T3① plug-fallback token.
+	setupAckDetail string
 }
 
 // runCtrlEndpoint authenticates and stays connected across sessions, auto-ACKing
@@ -149,6 +152,8 @@ func runCtrlEndpointOpts(t *testing.T, addr, nodeID, secret string, opts ctrlOpt
 			detail := ""
 			if !ok {
 				detail = "rate rejected by test endpoint"
+			} else if opts.setupAckDetail != "" {
+				detail = opts.setupAckDetail
 			}
 			openedRate := su.Rate
 			if opts.openedRate > 0 {
@@ -198,7 +203,9 @@ func runCtrlEndpointOpts(t *testing.T, addr, nodeID, secret string, opts ctrlOpt
 			}
 			events <- ctrlEvent{typ: zat.TypeAudio, audioPTS: ap.PTS, audioLen: len(ap.PCM)}
 		case zat.TypeStop:
-			events <- ctrlEvent{typ: zat.TypeStop}
+			var st zat.Stop
+			_ = json.Unmarshal(fr.Payload, &st)
+			events <- ctrlEvent{typ: zat.TypeStop, stop: st}
 			mu.Lock()
 			sid = ""
 			paused = false
@@ -510,6 +517,53 @@ func TestVolumeAndNoSession(t *testing.T) {
 	}
 }
 
+// TestOutputFallbackDisclosure pins T3①: an OK SetupAck whose detail carries the
+// alsa_plug_fallback token surfaces the fallback device in status, and the
+// disclosure ends with the session.
+func TestOutputFallbackDisclosure(t *testing.T) {
+	h := setup(t)
+	nodeID, secret := h.register(t, "ep-fallback", true)
+	trackID, _ := h.addWAVTrack(t, 200000)
+	if _, err := h.st.DB.Exec(`UPDATE nodes SET dac_device='hw:0,0' WHERE node_id=?`, nodeID); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.nodes.SetDeviceEnabled(nodeID, "hw:0,0", true); err != nil {
+		t.Fatal(err)
+	}
+	ready := make(chan struct{}, 1)
+	events := make(chan ctrlEvent, 512)
+	go runCtrlEndpointOpts(t, h.srv.Addr(), nodeID, secret, ctrlOpts{
+		caps:           zat.Caps{MaxChannels: 2, ALSADevices: []string{"hw:0,0", "plug:hw:0,0"}, ALSADeviceInfo: []zat.ALSADevice{{HW: "hw:0,0", Name: "Test DAC"}}},
+		setupAckDetail: zat.SetupFallbackDetail("plug:hw:0,0", "snd_pcm_open(hw:0,0): Device or resource busy"),
+	}, ready, events)
+	<-ready
+	if _, err := h.srv.StartPlay(context.Background(), nodeID, trackID); err != nil {
+		t.Fatalf("StartPlay: %v", err)
+	}
+	waitEvent(t, events, zat.TypeSetup, 3*time.Second)
+	waitStatus(t, h.srv, nodeID, func(st PlayStatus) bool {
+		return st.OutputFallback == "plug:hw:0,0"
+	}, "output_fallback")
+	if err := h.srv.Stop(nodeID); err != nil {
+		t.Fatal(err)
+	}
+	waitEvent(t, events, zat.TypeStop, 5*time.Second)
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		st, err := h.srv.Status(nodeID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st.OutputFallback == "" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("output_fallback not cleared after stop")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
 func TestMQAPlaybackStrictPath(t *testing.T) {
 	h := setup(t)
 	nodeID, secret := h.register(t, "ep-mqa", true)
@@ -538,10 +592,11 @@ func TestMQAPlaybackStrictPath(t *testing.T) {
 	if !su.setup.MQA {
 		t.Fatalf("SETUP did not request MQA: %+v", su.setup)
 	}
-	st, err := h.srv.Status(nodeID)
-	if err != nil || !st.MQA || !st.BitPerfect || !st.MQACapable {
-		t.Fatalf("status mqa/bitperfect = %+v err=%v", st, err)
-	}
+	// MQA/BitPerfect are learned from the terminal's SETUP_ACK in the
+	// background tail now; poll until the status carries them.
+	waitStatus(t, h.srv, nodeID, func(st PlayStatus) bool {
+		return st.MQA && st.BitPerfect && st.MQACapable
+	}, "mqa/bitperfect")
 	if err := h.srv.SetVolume(nodeID, 40); !errors.Is(err, ErrMQALocked) {
 		t.Fatalf("SetVolume during MQA = %v want ErrMQALocked", err)
 	}
@@ -641,10 +696,11 @@ func testDSDDoPStrictPath(t *testing.T, device string) {
 	if !su.setup.DoP || su.setup.DSDRate != 2822400 || su.setup.Rate != 176400 || su.setup.Format != zat.S24LE {
 		t.Fatalf("DoP setup = %+v", su.setup)
 	}
-	st, err := h.srv.Status(nodeID)
-	if err != nil || !st.DoP || st.DSDRate != 2822400 || !st.BitPerfect || !st.DoPCapable {
-		t.Fatalf("DoP status = %+v err=%v", st, err)
-	}
+	// The play POST returns at the install; the DoP resolution lands in the
+	// status when the background tail takes the terminal's SETUP_ACK.
+	waitStatus(t, h.srv, nodeID, func(st PlayStatus) bool {
+		return st.DoP && st.DSDRate == 2822400 && st.BitPerfect && st.DoPCapable
+	}, "DoP status")
 	if err := h.srv.SetVolume(nodeID, 40); !errors.Is(err, ErrDoPLocked) {
 		t.Fatalf("SetVolume during DoP = %v want ErrDoPLocked", err)
 	}
@@ -725,10 +781,9 @@ func TestDSDDoPSurvivesQueueAutoAdvance(t *testing.T) {
 			t.Fatal("auto-advance set up the second track but never played it")
 		}
 	}
-	st, err := h.srv.Status(nodeID)
-	if err != nil || !st.DoP || st.Converted {
-		t.Fatalf("DoP status after auto-advance = %+v err=%v", st, err)
-	}
+	waitStatus(t, h.srv, nodeID, func(st PlayStatus) bool {
+		return st.DoP && !st.Converted && st.SessionID == second.setup.SessionID
+	}, "DoP status after auto-advance")
 	_ = h.srv.Stop(nodeID)
 }
 
@@ -1197,6 +1252,9 @@ func TestPlaybackDeviceAutoAdvanceAndLegacyWrapper(t *testing.T) {
 	if setup.setup.ALSADevice != "hw:1,0" || setup.setup.LockDevice {
 		t.Fatalf("legacy wrapper SETUP = %+v", setup.setup)
 	}
+	// The tail sends PLAY and starts the pump in the background; the STOP below
+	// belongs to the stream, so the session must be fully live first.
+	waitEvent(t, events, zat.TypePlay, 3*time.Second)
 	if err := h.srv.Stop(nodeID); err != nil {
 		t.Fatal(err)
 	}
@@ -1247,10 +1305,9 @@ func TestDSDDefaultsToPCMConversion(t *testing.T) {
 	if su.setup.Rate != 176400 && su.setup.Rate != 88200 {
 		t.Fatalf("converted PCM rate = %d", su.setup.Rate)
 	}
-	st, err := h.srv.Status(nodeID)
-	if err != nil || st.DoP || !st.Converted {
-		t.Fatalf("default pcm status = %+v err=%v", st, err)
-	}
+	waitStatus(t, h.srv, nodeID, func(st PlayStatus) bool {
+		return st.Converted && !st.DoP
+	}, "default pcm status")
 	_ = h.srv.Stop(nodeID)
 }
 
@@ -1314,10 +1371,9 @@ func TestDSDFallbackToPCM(t *testing.T) {
 			t.Fatalf("fallback SETUP lost device lock: %+v", su)
 		}
 	}
-	st, err := h.srv.Status(nodeID)
-	if err != nil || !st.Converted || st.DoP || st.DSDRate != 2822400 {
-		t.Fatalf("fallback status = %+v err=%v", st, err)
-	}
+	waitStatus(t, h.srv, nodeID, func(st PlayStatus) bool {
+		return st.Converted && !st.DoP && st.DSDRate == 2822400
+	}, "fallback status")
 	if err := h.srv.SetVolumeDevice(nodeID, deviceKey, 40); err != nil {
 		t.Fatalf("volume after PCM fallback should work: %v", err)
 	}

@@ -17,7 +17,7 @@ set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$ROOT"
 
-VERSION="${VERSION:-0.94}"
+VERSION="${VERSION:-1.11}"
 case "$VERSION" in
   [0-9]*) ;;
   *) echo "version must start with a digit" >&2; exit 1 ;;
@@ -130,9 +130,14 @@ notes_file = pathlib.Path(sys.argv[4])
 abis = sys.argv[5].split()
 out = pathlib.Path(sys.argv[6])
 parts = [int(p) for p in version.split(".")]
-if len(parts) not in (2, 3) or any(p < 0 or p > 99 for p in parts):
-    raise SystemExit("version must have two or three numeric parts in 0..99")
-code = parts[0] * 1000 + parts[1] * 100 + (parts[2] if len(parts) == 3 else 0)
+if len(parts) not in (2, 3) or any(p < 0 or p > 999 for p in parts):
+    raise SystemExit("version must have two or three numeric parts in 0..999")
+# Every part gets a 1000-wide slot, which is exactly how android/app/build.gradle.kts
+# computes releaseVersionCode for the APK this manifest describes. The OTA client compares
+# this number against the installed package's longVersionCode, so a manifest computed with a
+# narrower slot than the APK never looks newer and silently stops offering updates.
+# scripts/versioncode-audit.cjs pins all four copies of this formula.
+code = parts[0] * 1_000_000 + parts[1] * 1_000 + (parts[2] if len(parts) == 3 else 0)
 manifest = {
     "package_name": "hk.zephyr.terminal",
     "version_name": version,

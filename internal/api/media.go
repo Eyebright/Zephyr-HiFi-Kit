@@ -362,6 +362,19 @@ func (a *API) playStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, st)
 }
 
+func (a *API) nodeSpectrum(w http.ResponseWriter, r *http.Request) {
+	if a.zat == nil {
+		writeErrorCode(w, http.StatusServiceUnavailable, "zat_unavailable", "ZAT 服务未启用")
+		return
+	}
+	st, err := a.zat.SpectrumDevice(r.PathValue("id"), r.URL.Query().Get("device_key"))
+	if err != nil {
+		zatControlFail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, st)
+}
+
 func (a *API) setNodeDevice(w http.ResponseWriter, r *http.Request) {
 	if a.zat == nil {
 		writeErrorCode(w, http.StatusServiceUnavailable, "zat_unavailable", "ZAT 服务未启用")
@@ -657,7 +670,7 @@ func (a *API) setQueueMode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !zatserver.ValidQueueMode(body.Mode) {
-		writeErrorCode(w, http.StatusBadRequest, "bad_request", "队列播放模式无效："+body.Mode)
+		writeErrorCode(w, http.StatusBadRequest, "queue_mode_invalid", "队列播放模式无效："+body.Mode, map[string]any{"mode": body.Mode})
 		return
 	}
 	q, err := a.zat.SetQueueModeDevice(r.PathValue("id"), body.DeviceKey, body.Mode)

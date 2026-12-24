@@ -1,12 +1,12 @@
 #!/bin/sh
 # Zephyr HiFi Kit — pure-Go Linux management + Windows release builder.
 # Internal hifihub names are retained for the Linux installer and /dl/ clients.
-#   sh scripts/build-release.sh              # default version 0.94
-#   VERSION=0.94 sh scripts/build-release.sh
+#   sh scripts/build-release.sh              # default version 1.11
+#   VERSION=1.11 sh scripts/build-release.sh
 #   AUDIO=1 sh scripts/build-release.sh      # native Linux audio bundles
 set -eu
 
-VERSION="${VERSION:-0.94}"
+VERSION="${VERSION:-1.11}"
 case "$VERSION" in
   [0-9]*) ;;
   *) echo "version must start with a digit" >&2; exit 1 ;;
@@ -40,8 +40,11 @@ server_files() {
   cp "$ROOT/packaging/server/install.sh" "$ROOT/packaging/server/uninstall.sh" \
     "$ROOT/packaging/server/server.env" "$ROOT/packaging/server/hifihub-server.service" \
     "$ROOT/packaging/server/90-hifihub-server-power.rules" \
+    "$ROOT/packaging/server/hifihub-apply-update" \
+    "$ROOT/packaging/server/hifihub-apply-update.path" \
+    "$ROOT/packaging/server/hifihub-apply-update.service" \
     "$ROOT/packaging/server/tmpfiles-hifihub-usb.conf" "$1/"
-  chmod +x "$1/install.sh" "$1/uninstall.sh"
+  chmod +x "$1/install.sh" "$1/uninstall.sh" "$1/hifihub-apply-update"
   # USB volume discovery chain: install.sh needs the udev rule, the template
   # unit and the per-arch mount helper beside it (udev/music-usb-mount-linux-*.
   # binaries are built by the callers, the rule and unit ship verbatim).
@@ -70,13 +73,20 @@ GOVERSIONINFO=github.com/josephspurrier/goversioninfo/cmd/goversioninfo@v1.4.0
 embed_windows_version_info() {
   # embed_windows_version_info <package dir> <file description>
   major=${VERSION%%.*}; minor=${VERSION#*.}; minor=${minor%%.*}
+  # goversioninfo parses its numeric flags with strconv base 0, so a zero-padded release part
+  # such as "08" reads as an invalid octal literal and the flag rejects it; 1.07 slipped
+  # through only because "07" happens to be a legal octal for 7. Strip the padding for the
+  # numeric -ver-* flags and leave the dotted FileVersion string in the written form of
+  # the release, so Explorer keeps showing 1.11.0.0 the way it showed 1.08.0.0.
+  ver_major=$(printf %s "$major" | sed "s/^0*//"); ver_major=${ver_major:-0}
+  ver_minor=$(printf %s "$minor" | sed "s/^0*//"); ver_minor=${ver_minor:-0}
   ( cd "$ROOT" && go run "$GOVERSIONINFO" -64 -skip-versioninfo \
       -icon packaging/brand/app.ico \
       -product-name "Zephyr HiFi Kit" \
       -company "Zephyr HiFi Kit contributors" \
       -copyright "Copyright (c) 2026 Zephyr HiFi Kit contributors" \
       -description "$2" \
-      -ver-major "$major" -ver-minor "$minor" -ver-patch 0 -ver-build 0 \
+      -ver-major "$ver_major" -ver-minor "$ver_minor" -ver-patch 0 -ver-build 0 \
       -file-version "$major.$minor.0.0" -product-version "$VERSION" \
       -o "$1/resource_windows_amd64.syso" )
 }
@@ -115,8 +125,9 @@ if [ "${AUDIO:-0}" = "1" ]; then
     -o "$OUT/server/udev/music-usb-mount-linux-$NATIVE" ./cmd/music-usb-mount
   sidecar_files "$OUT/server"
   cp -R "$RELEASE/Zephyr-HiFi-Kit-terminal-$VERSION-audio-$NATIVE/agent" "$OUT/agent"
-  cp "$OUT/agent/hifihub-agent_${VERSION}_${NATIVE}.deb" "$OUT/agent/agent-install.sh" \
-    "$OUT/agent/SHA256SUMS" "$OUT/server/dist/"
+  cp "$OUT/agent/hifihub-agent_${VERSION}_${NATIVE}.deb" \
+    "$OUT/agent/hifihub-agent_${VERSION}_linux_${NATIVE}_audio.tar.gz" \
+    "$OUT/agent/agent-install.sh" "$OUT/agent/SHA256SUMS" "$OUT/server/dist/"
   copy_docs "$OUT"
   checksums "$OUT"
   ( cd "$RELEASE" && tar -czf "$TARBALL" "$NAME" )
@@ -197,6 +208,15 @@ build_agent() {
   ( cd "$ROOT/agent" && go run ./cmd/debpack \
       -bin "$bin" -arch "$arch" -version "$VERSION" \
       -pkgdir packaging -out "$OUT/agent/hifihub-agent_${VERSION}_${arch}.deb" )
+  stage="$OUT/.agent-tar-$arch"
+  mkdir -p "$stage"
+  cp "$bin" "$stage/hifihub-agent"
+  cp "$ROOT/agent/packaging/hifihub-agent-nondeb.service" "$stage/hifihub-agent.service"
+  chmod 0755 "$stage/hifihub-agent"
+  chmod 0644 "$stage/hifihub-agent.service"
+  tar -czf "$OUT/agent/hifihub-agent_${VERSION}_linux_${arch}.tar.gz" \
+    -C "$stage" hifihub-agent hifihub-agent.service
+  rm -rf "$stage"
   rm "$bin"
   # External release name only: Package and /dl/ filenames stay compatible.
   cp "$OUT/agent/hifihub-agent_${VERSION}_${arch}.deb" "$RELEASE/$TERMINAL_NAME-$arch.deb"
@@ -207,8 +227,11 @@ build_agent armhf arm 7
 
 # debpack already bakes the installer version without replacing its sentinel.
 cp "$OUT/agent/install.sh" "$OUT/agent/agent-install.sh"
-cp "$OUT"/agent/hifihub-agent_"$VERSION"_*.deb "$OUT/agent/agent-install.sh" "$OUT/server/dist/"
-( cd "$OUT/server/dist" && sha256sum hifihub-agent_"$VERSION"_*.deb agent-install.sh > SHA256SUMS )
+cp "$OUT"/agent/hifihub-agent_"$VERSION"_*.deb \
+  "$OUT"/agent/hifihub-agent_"$VERSION"_linux_*.tar.gz \
+  "$OUT/agent/agent-install.sh" "$OUT/server/dist/"
+( cd "$OUT/server/dist" && sha256sum hifihub-agent_"$VERSION"_*.deb \
+    hifihub-agent_"$VERSION"_linux_*.tar.gz agent-install.sh > SHA256SUMS )
 cp "$OUT/server/dist/SHA256SUMS" "$OUT/agent/SHA256SUMS"
 cp -R "$OUT/agent" "$TERMINAL/agent"
 cp -R "$OUT/server/dist" "$WINDOWS/dist"

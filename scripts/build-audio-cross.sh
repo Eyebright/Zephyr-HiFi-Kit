@@ -21,7 +21,7 @@ set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$ROOT"
 
-VERSION="${VERSION:-0.94}"
+VERSION="${VERSION:-1.11}"
 case "$VERSION" in
   [0-9]*) ;;
   *) echo "version must start with a digit" >&2; exit 1 ;;
@@ -93,14 +93,23 @@ build_target() {
   ( cd "$ROOT/agent" && go build -trimpath -ldflags "-s -w -X hifihub/agent/internal/config.BuildVersion=$VERSION -X hifihub/agent/internal/config.BuildFlavor=audio" -o "$bin" ./cmd/hifihub-agent )
   "$DEBPACK" -audio -bin "$bin" -arch "$arch" -version "$VERSION" \
     -pkgdir "$ROOT/agent/packaging" -out "$OUT/hifihub-agent_${VERSION}_${arch}.deb"
+  audio_tar_name="hifihub-agent_${VERSION}_linux_${arch}_audio.tar.gz"
+  stage="$OUT/.tar-stage-$arch"
+  mkdir -p "$stage"
+  cp "$bin" "$stage/hifihub-agent"
+  cp "$ROOT/agent/packaging/hifihub-agent-nondeb.service" "$stage/hifihub-agent.service"
+  chmod 0755 "$stage/hifihub-agent"
+  chmod 0644 "$stage/hifihub-agent.service"
+  tar -czf "$OUT/$audio_tar_name" -C "$stage" hifihub-agent hifihub-agent.service
+  rm -rf "$stage"
 
   name="Zephyr-HiFi-Kit-terminal-$VERSION-audio-$arch"
   terminal="$ROOT/release/$name"
   mkdir -p "$terminal/agent"
-  cp "$OUT/hifihub-agent_${VERSION}_${arch}.deb" "$terminal/agent/"
+  cp "$OUT/hifihub-agent_${VERSION}_${arch}.deb" "$OUT/$audio_tar_name" "$terminal/agent/"
   cp "$OUT/install.sh" "$terminal/agent/install.sh"
   cp "$OUT/install.sh" "$terminal/agent/agent-install.sh"
-  ( cd "$terminal/agent" && sha256sum hifihub-agent_"$VERSION"_"$arch".deb agent-install.sh > SHA256SUMS )
+  ( cd "$terminal/agent" && sha256sum hifihub-agent_"$VERSION"_"$arch".deb "$audio_tar_name" agent-install.sh > SHA256SUMS )
   cp "$ROOT/README.md" "$ROOT/README.cn.md" "$ROOT/README.zh-Hant.md" "$ROOT/README.en.md" "$ROOT/INSTALL.md" "$ROOT/LICENSE" "$ROOT/NOTICE" "$ROOT/THIRD_PARTY_NOTICES.md" "$terminal/"
   ( cd "$terminal" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS )
   ( cd "$ROOT/release" && tar -czf "$terminal.tar.gz" "$name" )

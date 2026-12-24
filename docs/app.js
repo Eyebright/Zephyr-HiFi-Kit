@@ -85,25 +85,32 @@
       if (this.ctx) return;
       var AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return;
-      try { this.ctx = new AC(); } catch (e) { return; }
-      this.master = this.ctx.createGain();
-      // Fixed output trim for the whole page: there is no master mute any more, only the
-      // music switch below, so the level is set once here and never taken to zero.
-      this.master.gain.value = 0.58;
-      this.analyser = this.ctx.createAnalyser();
-      this.analyser.fftSize = 128;
-      this.analyser.smoothingTimeConstant = 0.82;
-      this.data = new Uint8Array(this.analyser.frequencyBinCount);
-      // The piano is the only background source, and it lands on this one gain, so the music
-      // switch cannot leave anything sounding behind. No bed, no pad, no idle oscillator.
-      this.bgmGain = this.ctx.createGain();
-      this.bgmGain.gain.value = bgmOn ? 1 : 0;
-      this.bgmGain.connect(this.analyser);
-      this.analyser.connect(this.master);
-      this.master.connect(this.ctx.destination);
-      this.buildPiano();
-      this.started = true;
-      if (bgmOn) this.startLoop();
+      try {
+        this.ctx = new AC();
+        this.master = this.ctx.createGain();
+        // Fixed output trim for the whole page: there is no master mute any more, only the
+        // music switch below, so the level is set once here and never taken to zero.
+        this.master.gain.value = 0.58;
+        this.analyser = this.ctx.createAnalyser();
+        this.analyser.fftSize = 128;
+        this.analyser.smoothingTimeConstant = 0.82;
+        this.data = new Uint8Array(this.analyser.frequencyBinCount);
+        // The piano is the only background source, and it lands on this one gain, so the music
+        // switch cannot leave anything sounding behind. No bed, no pad, no idle oscillator.
+        this.bgmGain = this.ctx.createGain();
+        this.bgmGain.gain.value = bgmOn ? 1 : 0;
+        this.bgmGain.connect(this.analyser);
+        this.analyser.connect(this.master);
+        this.master.connect(this.ctx.destination);
+        this.buildPiano();
+        this.started = true;
+        if (bgmOn) this.startLoop();
+      } catch (e) {
+        // Older WebKit builds lack parts of the audio graph; the page must still work without music.
+        this.stopLoop();
+        this.ctx = null;
+        this.started = false;
+      }
     },
     buildPiano: function () {
       var dry = this.ctx.createGain();
@@ -136,17 +143,21 @@
     },
     tickLoop: function () {
       if (!this.ctx || this.ctx.state !== "running") return;
-      var now = this.ctx.currentTime;
-      var bars = TRACK.chords ? TRACK.chords.length : 1;
-      var barDur = 4 * SPB;
-      // Keep more than one bar queued so a throttled timer (background tab, busy main thread)
-      // cannot empty the queue; the bar grid itself never moves, only the queue head does.
-      var horizon = Math.max(0.7, barDur * 1.5);
-      if (!this.loopNext || this.loopNext < now) this.loopNext = now + 0.05;
-      while (this.loopNext < now + horizon) {
-        this.renderBar(TRACK.chords ? TRACK.chords[this.loopBar % bars] : null, this.loopNext, this.loopBar, bars);
-        this.loopBar++;
-        this.loopNext += barDur;
+      try {
+        var now = this.ctx.currentTime;
+        var bars = TRACK.chords ? TRACK.chords.length : 1;
+        var barDur = 4 * SPB;
+        // Keep more than one bar queued so a throttled timer (background tab, busy main thread)
+        // cannot empty the queue; the bar grid itself never moves, only the queue head does.
+        var horizon = Math.max(0.7, barDur * 1.5);
+        if (!this.loopNext || this.loopNext < now) this.loopNext = now + 0.05;
+        while (this.loopNext < now + horizon) {
+          this.renderBar(TRACK.chords ? TRACK.chords[this.loopBar % bars] : null, this.loopNext, this.loopBar, bars);
+          this.loopBar++;
+          this.loopNext += barDur;
+        }
+      } catch (e) {
+        this.stopLoop();
       }
     },
     renderBar: function (chord, t0, bar, bars) {
@@ -197,22 +208,34 @@
       wob.start(t); wob.stop(t + dur + 0.6);
     },
     resume: function () {
-      this.init();
+      try { this.init(); } catch (e) {}
       if (!this.ctx) return Promise.resolve();
       var self = this;
-      var p = this.ctx.state === "suspended" ? this.ctx.resume() : Promise.resolve();
-      return p.then(function () { self._sync(); self.arm(); }, function () { self._sync(); });
+      var p = null;
+      try {
+        if (this.ctx.state === "suspended" && typeof this.ctx.resume === "function") p = this.ctx.resume();
+      } catch (e) { p = null; }
+      // Safari < 14.1 returns undefined from resume() even though it starts the context; calling
+      // .then on that would throw and abort the rest of the page script.
+      if (!p || typeof p.then !== "function") {
+        this._sync();
+        try { this.arm(); } catch (e) {}
+        return Promise.resolve();
+      }
+      return p.then(function () { self._sync(); try { self.arm(); } catch (e) {} }, function () { self._sync(); });
     },
     // The only place that decides whether the music scheduler may run: switch on, context
     // actually running. Anything else stops it, so no path can leave sound behind.
     arm: function () {
       var running = !!this.ctx && this.ctx.state === "running";
-      if (bgmOn && running) this.startLoop(); else this.stopLoop();
+      try { if (bgmOn && running) this.startLoop(); else this.stopLoop(); } catch (e) { this.stopLoop(); }
     },
     setBgm: function (v) {
       bgmOn = v;
       bgmSave(v);
-      if (this.bgmGain && this.ctx) this.bgmGain.gain.setTargetAtTime(v ? 1 : 0, this.ctx.currentTime, 0.08);
+      try {
+        if (this.bgmGain && this.ctx) this.bgmGain.gain.setTargetAtTime(v ? 1 : 0, this.ctx.currentTime, 0.08);
+      } catch (e) {}
       this.arm();
     },
     _sync: function () {
@@ -222,15 +245,17 @@
     },
     blip: function (freq, dur, type, vol) {
       if (!this.ctx) return;
-      var t = this.ctx.currentTime;
-      var o = this.ctx.createOscillator(), g = this.ctx.createGain();
-      o.type = type || "sine"; o.frequency.setValueAtTime(freq, t);
-      o.frequency.exponentialRampToValueAtTime(Math.max(40, freq * 0.62), t + dur);
-      g.gain.setValueAtTime(0.0001, t);
-      g.gain.exponentialRampToValueAtTime(vol || 0.16, t + 0.012);
-      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-      o.connect(g); g.connect(this.master);
-      o.start(t); o.stop(t + dur + 0.03);
+      try {
+        var t = this.ctx.currentTime;
+        var o = this.ctx.createOscillator(), g = this.ctx.createGain();
+        o.type = type || "sine"; o.frequency.setValueAtTime(freq, t);
+        o.frequency.exponentialRampToValueAtTime(Math.max(40, freq * 0.62), t + dur);
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.exponentialRampToValueAtTime(vol || 0.16, t + 0.012);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+        o.connect(g); g.connect(this.master);
+        o.start(t); o.stop(t + dur + 0.03);
+      } catch (e) {}
     },
     spectrum: function () {
       if (this.analyser && this.started) { this.analyser.getByteFrequencyData(this.data); return this.data; }
@@ -289,14 +314,25 @@
           bgmOn ? "ok" : "info");
   });
   paintBgm();
+  var safeResume = function () {
+    try {
+      var p = Audio2.resume();
+      if (p && typeof p.catch === "function") p.catch(function () {});
+    } catch (e) {}
+  };
   var unlock = function () {
-    Audio2.resume().then(function () {
-      if (Audio2.ctx && Audio2.ctx.state === "running") {
-        document.removeEventListener("pointerdown", unlock);
-        document.removeEventListener("keydown", unlock);
-        document.removeEventListener("touchstart", unlock);
+    try {
+      var p = Audio2.resume();
+      if (p && typeof p.then === "function") {
+        p.then(function () {
+          if (Audio2.ctx && Audio2.ctx.state === "running") {
+            document.removeEventListener("pointerdown", unlock);
+            document.removeEventListener("keydown", unlock);
+            document.removeEventListener("touchstart", unlock);
+          }
+        }, function () {});
       }
-    });
+    } catch (e) {}
   };
   document.addEventListener("pointerdown", unlock, { once: false });
   document.addEventListener("keydown", unlock, { once: false });
@@ -304,14 +340,14 @@
   document.addEventListener("visibilitychange", function () {
     // A tab nobody is looking at should not keep making music; arm() on return restarts the loop.
     if (document.hidden) Audio2.stopLoop();
-    else Audio2.resume();
+    else safeResume();
   });
   // Attempt true autoplay at open; browsers that permit it (repeat visits /
   // autoplay-allowed settings) start immediately, others fall back to unlock.
-  Audio2.resume();
-  window.addEventListener("load", function () { Audio2.resume(); });
-  setTimeout(function () { Audio2.resume(); }, 400);
-  setTimeout(function () { Audio2.resume(); }, 1200);
+  safeResume();
+  window.addEventListener("load", safeResume);
+  setTimeout(safeResume, 400);
+  setTimeout(safeResume, 1200);
   window.__za = Audio2;
 
   /* ─────────── nav ─────────── */
@@ -341,7 +377,10 @@
     });
   });
   var tt = $("#totop");
-  if (tt) tt.addEventListener("click", function () { window.scrollTo({ top: 0, behavior: reduced ? "auto" : "smooth" }); });
+  if (tt) tt.addEventListener("click", function () {
+    try { window.scrollTo({ top: 0, behavior: reduced ? "auto" : "smooth" }); }
+    catch (e) { window.scrollTo(0, 0); }
+  });
 
   /* ─────────── reveal ─────────── */
   if ("IntersectionObserver" in window) {
@@ -355,9 +394,9 @@
   } else $$(".rv").forEach(function (el) { el.classList.add("in"); });
 
   /* ─────────── marquee ─────────── */
-  var MQ = [T("GPG enforced verification", "GPG 强制验签", "GPG 強制驗簽"), T("BOM desired state", "BOM 期望态", "BOM 期望態"), T("Ring-based rollout", "灰度环推进", "灰度環推進"), T("Playback gate FR-3.10", "播放门控 FR-3.10", "播放門控 FR-3.10"), T("Seat licensing", "席位授权", "席位授權"), T("Audit log", "操作日志", "操作日誌"), T("DAC arbitration", "DAC 仲裁"),
-    T("One-time enrollment token", "一次性注册令牌", "一次性註冊令牌"), T("systemd allowlist", "systemd 白名单", "systemd 白名單"), T("mDNS / SSDP diagnostics", "mDNS / SSDP 诊断", "mDNS / SSDP 診斷"), T("Version history rollback", "版本历史回滚", "版本歷史回滾"), T("CSV / JSON export", "CSV / JSON 导出", "CSV / JSON 導出"), T("Command channel", "命令通道"), T("Trust root separation", "信任根分工"),
-    T("SMB media library", "SMB 媒体库", "SMB 媒體庫"), T("ZAT streaming protocol", "ZAT 推流协议", "ZAT 推流協議"), T("libFLAC decoding", "libFLAC 解码", "libFLAC 解碼"), T("ALSA bit-perfect", "ALSA 比特完美", "ALSA 位元完美"), T("Audio format detection", "音频格式识别", "音訊格式識別"), T("Now Playing console", "正在播放控制台"),
+  var MQ = [T("GPG enforced verification", "GPG 强制验签", "GPG 強制驗簽"), T("BOM desired state", "BOM 期望态", "BOM 期望態"), T("Ring-based rollout", "灰度环推进", "灰度環推進"), T("Playback gate FR-3.10", "播放门控 FR-3.10", "播放門控 FR-3.10"), T("Seat licensing", "席位授权", "席位授權"), T("Audit log", "操作日志", "操作日誌"), T("DAC arbitration", "DAC 仲裁", "DAC 仲裁"),
+    T("One-time enrollment token", "一次性注册令牌", "一次性註冊令牌"), T("systemd allowlist", "systemd 白名单", "systemd 白名單"), T("mDNS / SSDP diagnostics", "mDNS / SSDP 诊断", "mDNS / SSDP 診斷"), T("Version history rollback", "版本历史回滚", "版本歷史回滾"), T("CSV / JSON export", "CSV / JSON 导出", "CSV / JSON 導出"), T("Command channel", "命令通道", "命令通道"), T("Trust root separation", "信任根分工", "信任根分工"),
+    T("SMB media library", "SMB 媒体库", "SMB 媒體庫"), T("ZAT streaming protocol", "ZAT 推流协议", "ZAT 推流協議"), T("libFLAC decoding", "libFLAC 解码", "libFLAC 解碼"), T("ALSA bit-perfect", "ALSA 比特完美", "ALSA 位元完美"), T("Audio format detection", "音频格式识别", "音訊格式識別"), T("Now Playing console", "正在播放控制台", "正在播放控制台"),
     T("Server self-upgrade", "服务端自升级", "伺服器端自升級"), T("Terminal version convergence", "终端版本收敛", "終端版本收斂"), T("SHA256 + GPG verification", "SHA256 + GPG 校验", "SHA256 + GPG 校驗"), T("Atomic swap restart", "原子置换重启", "原子置換重啟"), T("Backoff retry on failure", "失败退避重试", "失敗退避重試")];
   var mq = $("#mq-track");
   if (mq) {
@@ -406,7 +445,7 @@
 
   /* ─────────── fleet simulation (shared state) ─────────── */
   var ROOMS = [T("Living room main system", "客厅主力", "客廳主力"), T("Study bookshelf", "书房书架箱", "書房書架箱"), T("Bedroom nightstand", "卧室床头", "臥室牀頭"), T("Kitchen ceiling", "厨房吸顶", "廚房吸頂"), T("Rack core", "机柜核心", "機櫃核心"), T("Lab reference", "实验室基准", "實驗室基準"), T("Media room preamp", "影音室前级", "影音室前級"), T("Balcony baffle", "阳台障板", "陽臺障板"),
-    T("Tea room horn", "茶室号角", "茶室號角"), T("Basement subwoofer", "地下室低音"), T("Attic monitors", "阁楼监听", "閣樓監聽"), T("Hallway ceiling", "走廊吸顶", "走廊吸頂"), T("Garden weatherproof", "花园防水", "花園防水"), T("Studio nearfield", "工作室近场", "工作室近場"), T("Piano room upright", "琴房立式"), T("Listening room flagship", "试听室旗舰", "試聽室旗艦"),
+    T("Tea room horn", "茶室号角", "茶室號角"), T("Basement subwoofer", "地下室低音", "地下室低音"), T("Attic monitors", "阁楼监听", "閣樓監聽"), T("Hallway ceiling", "走廊吸顶", "走廊吸頂"), T("Garden weatherproof", "花园防水", "花園防水"), T("Studio nearfield", "工作室近场", "工作室近場"), T("Piano room upright", "琴房立式", "琴房立式"), T("Listening room flagship", "试听室旗舰", "試聽室旗艦"),
     T("Master bedroom floorstanders", "主卧落地", "主臥落地"), T("Kids room bookshelf", "儿童房书架", "兒童房書架"), T("Dining room in-wall", "餐厅嵌入", "餐廳嵌入"), T("Foyer ambience", "门厅背景", "門廳背景"), T("Poolside outdoor", "泳池户外", "泳池戶外"), T("Garage workshop", "车库工作", "車庫工作"), T("Guest room nightstand", "客房床头", "客房牀頭"), T("Art studio baffle", "画室障板", "畫室障板")];
   var ARCHES = ["arm64", "amd64", "armhf", "arm64", "amd64"];
   var BOMS = [["renderer-standard", 4], ["core-server", 1], ["renderer-hq", 1]];
@@ -423,7 +462,7 @@
     var b = pick(BOMS);
     return {
       id: "n-" + (1000 + i), alias: ROOMS[i % ROOMS.length] + (i >= ROOMS.length ? " " + (Math.floor(i / ROOMS.length) + 1) : ""),
-      group: pick([T("Residential", "住宅"), T("Commercial", "商用"), T("Test", "测试", "測試"), T("Media", "影音")]), arch: ARCHES[i % ARCHES.length],
+      group: pick([T("Residential", "住宅", "住宅"), T("Commercial", "商用", "商用"), T("Test", "测试", "測試"), T("Media", "影音", "影音")]), arch: ARCHES[i % ARCHES.length],
       bom: b[0], ver: b[1], playing: Math.random() * 100 < F.p.play, status: "online",
       cpu: rnd(4, 46), mem: rnd(180, 1900), temp: rnd(38, 62), dac: Math.random() < 0.34,
       seen: performance.now(), phaseLeft: rnd(3000, 18000), targetVer: 0,
@@ -727,7 +766,7 @@
       return '<div class="ring ' + cls + '"><b>' + r.name + " · " + r.percent + '%</b><i style="--p:' + pct + '%"></i><span>' + tail + "</span></div>";
     }).join("");
   }
-  var SC = { precheck: [T("Precheck", "预检", "預檢"), "cyan"], resolve_deps: [T("Resolve deps", "解析依赖", "解析依賴"), "cyan"], waiting_idle: [T("Waiting for idle", "等待空闲", "等待空閒"), "amber"], downloading: [T("Downloading", "下载", "下載"), "cyan"], verifying: [T("Verifying", "验签", "驗簽"), "violet"], installing: [T("Installing", "安装", "安裝"), "amber"], rendering_config: [T("Rendering config", "渲染配置"), "cyan"], enabling_units: [T("Enabling units", "启用单元", "啟用單元"), "cyan"], validating: [T("Validating", "验证", "驗證"), "violet"], done: [T("Done", "完成"), "green"], rejected: [T("Blocked", "已拦截", "已攔截"), "red"], failed_rolledback: [T("Rolled back", "已回滚", "已回滾"), "red"] };
+  var SC = { precheck: [T("Precheck", "预检", "預檢"), "cyan"], resolve_deps: [T("Resolve deps", "解析依赖", "解析依賴"), "cyan"], waiting_idle: [T("Waiting for idle", "等待空闲", "等待空閒"), "amber"], downloading: [T("Downloading", "下载", "下載"), "cyan"], verifying: [T("Verifying", "验签", "驗簽"), "violet"], installing: [T("Installing", "安装", "安裝"), "amber"], rendering_config: [T("Rendering config", "渲染配置", "渲染配置"), "cyan"], enabling_units: [T("Enabling units", "启用单元", "啟用單元"), "cyan"], validating: [T("Validating", "验证", "驗證"), "violet"], done: [T("Done", "完成", "完成"), "green"], rejected: [T("Blocked", "已拦截", "已攔截"), "red"], failed_rolledback: [T("Rolled back", "已回滚", "已回滾"), "red"] };
   var PC = { cyan: "rgba(52,211,235,.14);color:#34d3eb", amber: "rgba(246,168,33,.15);color:#f6a821", violet: "rgba(155,140,255,.15);color:#9b8cff", green: "rgba(70,224,138,.14);color:#46e08a", red: "rgba(255,107,107,.15);color:#ff6b6b" };
   function paintJobs() {
     var box = $("#dj-list"), cnt = $("#dj-count"); if (!box) return;
@@ -745,7 +784,7 @@
     var box = $("#hp-rows"); if (!box) return;
     box.innerHTML = F.nodes.slice(0, 6).map(function (n) {
       var col = n.status === "offline" ? C.off : n.playing ? C.play : C.online;
-      var st = n.status === "offline" ? [T("Offline", "离线", "離線"), "rgba(255,107,107,.14);color:#ff6b6b"] : n.playing ? [T("Playing", "播放中"), "rgba(246,168,33,.15);color:#f6a821"] : [T("Idle", "空闲", "空閒"), "rgba(70,224,138,.13);color:#46e08a"];
+      var st = n.status === "offline" ? [T("Offline", "离线", "離線"), "rgba(255,107,107,.14);color:#ff6b6b"] : n.playing ? [T("Playing", "播放中", "播放中"), "rgba(246,168,33,.15);color:#f6a821"] : [T("Idle", "空闲", "空閒"), "rgba(70,224,138,.13);color:#46e08a"];
       return '<div class="hp-row"><i style="background:' + col + ';box-shadow:0 0 8px ' + col + '"></i>' +
         '<span class="n">' + esc(n.alias) + '</span><span class="s">' + n.arch + '</span>' +
         '<span class="p" style="background:' + st[1] + '">' + st[0] + "</span></div>";
@@ -763,12 +802,12 @@
   }
   function paintDetail() {
     var n = F.sel; if (!n || !ddBody) return;
-    var st = n.status === "offline" ? T("Offline", "离线", "離線") : n.playing ? T("Playing", "播放中") : T("Idle", "空闲", "空閒");
+    var st = n.status === "offline" ? T("Offline", "离线", "離線") : n.playing ? T("Playing", "播放中", "播放中") : T("Idle", "空闲", "空閒");
     ddBody.innerHTML =
       row(T("Node ID", "节点 ID", "節點 ID"), n.id) + row(T("Group / arch", "分组 / 架构", "分組 / 架構"), n.group + " · " + n.arch) +
-      row(T("Status", "状态", "狀態"), st) + row(T("Expected BOM", "期望 BOM"), n.bom + "@" + n.ver) +
+      row(T("Status", "状态", "狀態"), st) + row(T("Expected BOM", "期望 BOM", "期望 BOM"), n.bom + "@" + n.ver) +
       row(T("License", "授权", "授權"), n.authorized ? T("Licensed", "已授权", "已授權") : T("Unlicensed", "未授权", "未授權")) +
-      row(T("DAC in use", "DAC 占用", "DAC 使用者"), n.dac ? T("Held", "持有") : T("Released", "释放", "釋放")) +
+      row(T("DAC in use", "DAC 占用", "DAC 使用者"), n.dac ? T("Held", "持有", "持有") : T("Released", "释放", "釋放")) +
       row(T("Current job", "当前任务", "當前任務"), n.job ? (SC[n.job.state] || [n.job.state])[0] : T("None", "无", "無")) +
       meter("CPU", n.cpu, 100, n.cpu.toFixed(0) + "%") +
       meter(T("Memory", "内存", "記憶體"), n.mem, 2048, Math.round(n.mem) + " MB") +
@@ -883,7 +922,7 @@
         if (hover) {
           tip.hidden = false;
           tip.innerHTML = "<b>" + esc(hover.alias) + "</b><span>" + hover.arch + " · " + hover.bom + "@" + hover.ver +
-            "<br>" + (hover.status === "offline" ? T("Offline", "离线", "離線") : hover.playing ? T("Playing", "播放中") : T("Idle", "空闲", "空閒")) + " · CPU " + hover.cpu.toFixed(0) + "%</span>";
+            "<br>" + (hover.status === "offline" ? T("Offline", "离线", "離線") : hover.playing ? T("Playing", "播放中", "播放中") : T("Idle", "空闲", "空閒")) + " · CPU " + hover.cpu.toFixed(0) + "%</span>";
           var tw = 210;
           tip.style.left = clamp(mx + 14, 6, Math.max(6, r.width - tw)) + "px";
           tip.style.top = clamp(my - 10, 6, Math.max(6, r.height - 76)) + "px";
@@ -1101,7 +1140,7 @@
   function playPill() {
     var p = $("#gate-play-pill"); if (!p) return;
     var playing = gPlay && gPlay.checked;
-    p.textContent = playing ? T("Playing", "播放中") : T("Idle", "空闲", "空閒");
+    p.textContent = playing ? T("Playing", "播放中", "播放中") : T("Idle", "空闲", "空閒");
     p.className = "pill " + (playing ? "" : "cyan");
   }
   if (gPlay) gPlay.addEventListener("change", playPill);
@@ -1143,7 +1182,11 @@
         setTimeout(function () { btn.textContent = T("Copy", "复制", "複製"); btn.classList.remove("ok"); }, 1900);
       };
       if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(txt).then(done).catch(function () { fallback(txt, done); });
+        try {
+          var wrote = navigator.clipboard.writeText(txt);
+          if (wrote && typeof wrote.then === "function") wrote.then(done, function () { fallback(txt, done); });
+          else fallback(txt, done);
+        } catch (e) { fallback(txt, done); }
       } else fallback(txt, done);
     });
   });
@@ -1155,14 +1198,14 @@
     ta.remove();
   }
   var DEBS = {
-    amd64: ["Zephyr-HiFi-Kit-terminal-0.95-linux-amd64.deb", T("Management build · x86_64 PC · no ALSA playback", "管理版 · x86_64 PC · 不含 ALSA 播放")],
-    arm64: ["Zephyr-HiFi-Kit-terminal-0.95-linux-arm64.deb", T("Management build · Raspberry Pi 3/4/5 · 64-bit · no ALSA playback", "管理版 · 树莓派 3/4/5 · 64 位 · 不含 ALSA 播放", "管理版 · 樹莓派 3/4/5 · 64 位 · 不含 ALSA 播放")],
-    armhf: ["Zephyr-HiFi-Kit-terminal-0.95-linux-armhf.deb", T("Management build · Raspberry Pi 2/3/4 · 32-bit · no ALSA playback", "管理版 · 树莓派 2/3/4 · 32 位 · 不含 ALSA 播放", "管理版 · 樹莓派 2/3/4 · 32 位 · 不含 ALSA 播放")]
+    amd64: ["Zephyr-HiFi-Kit-terminal-1.11-linux-amd64.deb", T("Management build · x86_64 PC · no ALSA playback", "管理版 · x86_64 PC · 不含 ALSA 播放", "管理版 · x86_64 PC · 不含 ALSA 播放")],
+    arm64: ["Zephyr-HiFi-Kit-terminal-1.11-linux-arm64.deb", T("Management build · Raspberry Pi 3/4/5 · 64-bit · no ALSA playback", "管理版 · 树莓派 3/4/5 · 64 位 · 不含 ALSA 播放", "管理版 · 樹莓派 3/4/5 · 64 位 · 不含 ALSA 播放")],
+    armhf: ["Zephyr-HiFi-Kit-terminal-1.11-linux-armhf.deb", T("Management build · Raspberry Pi 2/3/4 · 32-bit · no ALSA playback", "管理版 · 树莓派 2/3/4 · 32 位 · 不含 ALSA 播放", "管理版 · 樹莓派 2/3/4 · 32 位 · 不含 ALSA 播放")]
   };
   var archSel = $("#dl-arch");
   if (archSel) archSel.addEventListener("change", function () {
     var d = DEBS[archSel.value], link = $("#dl-deb");
-    if (link) link.href = "https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v0.95/" + d[0];
+    if (link) link.href = "https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.11/" + d[0];
     var n = $("#dl-deb-name"), m = $("#dl-deb-meta");
     if (n) n.textContent = d[0]; if (m) m.textContent = d[1];
     Audio2.blip(560, .08, "sine", .08);
@@ -1178,4 +1221,5 @@
   /* ─────────── boot ─────────── */
   rebuild(); syncControls(); paintJobs(); paintStats(); paintRings(); paintArch(); onScroll();
   window.addEventListener("resize", function () { parts = []; });
+  window.__zephyrSiteBooted = true;
 })();

@@ -32,6 +32,12 @@ const Transport = "airplay"
 // anything the LAN advertises freely.
 const idPrefix = "airplay:"
 
+// IsSpeakerID reports whether a device id belongs to the AirPlay name space. The prefix is
+// what keeps a speaker's id from ever colliding with an ALSA card name in the shared device
+// table, and callers use it to tell a network speaker apart from one of the host's own
+// sound cards.
+func IsSpeakerID(id string) bool { return strings.HasPrefix(id, idPrefix) }
+
 // DefaultRate is the one sample rate this release feeds a speaker. RAOP negotiates its
 // format in the ANNOUNCE request and 44100/16/stereo is the profile every receiver in the
 // field accepts; it is also cliairplay's own default. Anything richer is a per-device
@@ -173,6 +179,11 @@ type Speaker struct {
 	Text []string `json:"-"`
 	// RAOP carries the legacy stream fields.
 	RAOP RAOPFields `json:"-"`
+	// Compat is the operator's RAOP compatibility-mode switch, carried in from the stored
+	// row by SpecSpeaker. It is not something a LAN advertisement can say, so it is never
+	// read off the wire — json:"-" keeps it out of any listing that serialises a sighting —
+	// and only the legacy RAOP arguments of the command line consult it.
+	Compat bool `json:"-"`
 	// MaxRate is the ceiling the play path negotiates against. It is DefaultRate today
 	// because that is the only rate this release feeds.
 	MaxRate int `json:"max_rate,omitempty"`

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -20,9 +21,14 @@ func (f *fakeLocalPlaybackSource) Playback() ui.PlaybackState { return f.playbac
 func (f *fakeLocalPlaybackSource) Secret() string             { return f.secret }
 
 func TestLocalPlaybackControlRoutesActions(t *testing.T) {
-	requests := make(chan *http.Request, 8)
+	type seen struct {
+		r    *http.Request
+		body string
+	}
+	requests := make(chan seen, 8)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requests <- r
+		b, _ := io.ReadAll(r.Body)
+		requests <- seen{r, string(b)}
 		_, _ = w.Write([]byte(`{"ok":true}`))
 	}))
 	defer srv.Close()
@@ -32,25 +38,35 @@ func TestLocalPlaybackControlRoutesActions(t *testing.T) {
 		action remotecontrol.Action
 		state  ui.PlaybackState
 		path   string
+		body   string
 	}{
-		{remotecontrol.ActionPlay, ui.PlaybackState{}, "/local/api/playback/play"},
-		{remotecontrol.ActionTogglePause, ui.PlaybackState{}, "/local/api/playback/play"},
-		{remotecontrol.ActionTogglePause, ui.PlaybackState{State: "playing"}, "/local/api/playback/pause"},
-		{remotecontrol.ActionTogglePause, ui.PlaybackState{State: "paused"}, "/local/api/playback/pause"},
-		{remotecontrol.ActionStop, ui.PlaybackState{Playing: true}, "/local/api/playback/stop"},
-		{remotecontrol.ActionNext, ui.PlaybackState{}, "/local/api/playback/next"},
-		{remotecontrol.ActionPrev, ui.PlaybackState{}, "/local/api/playback/prev"},
+		{remotecontrol.ActionPlay, ui.PlaybackState{}, "/local/api/playback/play", ""},
+		{remotecontrol.ActionTogglePause, ui.PlaybackState{}, "/local/api/playback/play", ""},
+		{remotecontrol.ActionTogglePause, ui.PlaybackState{State: "playing"}, "/local/api/playback/pause", ""},
+		{remotecontrol.ActionTogglePause, ui.PlaybackState{State: "paused"}, "/local/api/playback/pause", ""},
+		{remotecontrol.ActionStop, ui.PlaybackState{Playing: true}, "/local/api/playback/stop", ""},
+		{remotecontrol.ActionNext, ui.PlaybackState{}, "/local/api/playback/next", ""},
+		{remotecontrol.ActionPrev, ui.PlaybackState{}, "/local/api/playback/prev", ""},
+		{remotecontrol.ActionVolumeUp, ui.PlaybackState{Volume: 40}, "/local/api/playback/volume", `{"volume":45}`},
+		{remotecontrol.ActionVolumeUp, ui.PlaybackState{Volume: 98}, "/local/api/playback/volume", `{"volume":100}`},
+		{remotecontrol.ActionVolumeDown, ui.PlaybackState{Volume: 40}, "/local/api/playback/volume", `{"volume":35}`},
+		{remotecontrol.ActionVolumeDown, ui.PlaybackState{Volume: 2}, "/local/api/playback/volume", `{"volume":0}`},
+		{remotecontrol.ActionMuteToggle, ui.PlaybackState{Volume: 30}, "/local/api/playback/volume", `{"volume":0}`},
+		{remotecontrol.ActionMuteToggle, ui.PlaybackState{Volume: 0}, "/local/api/playback/volume", `{"volume":50}`},
 	}
 	for _, tc := range cases {
 		source.playback = tc.state
 		if err := control(context.Background(), tc.action); err != nil {
 			t.Fatalf("%s: %v", tc.action, err)
 		}
-		r := <-requests
-		if r.Method != http.MethodPost || r.URL.Path != tc.path {
-			t.Fatalf("%s: %s %s, want POST %s", tc.action, r.Method, r.URL.Path, tc.path)
+		got := <-requests
+		if got.r.Method != http.MethodPost || got.r.URL.Path != tc.path {
+			t.Fatalf("%s: %s %s, want POST %s", tc.action, got.r.Method, got.r.URL.Path, tc.path)
 		}
-		if r.Header.Get("X-Node-Secret") != source.secret || r.Header.Get("X-Local-UI") != "" {
+		if got.body != tc.body {
+			t.Fatalf("%s: body = %q, want %q", tc.action, got.body, tc.body)
+		}
+		if got.r.Header.Get("X-Node-Secret") != source.secret || got.r.Header.Get("X-Local-UI") != "" {
 			t.Fatalf("%s: unexpected authorization headers", tc.action)
 		}
 	}
@@ -59,15 +75,15 @@ func TestLocalPlaybackControlRoutesActions(t *testing.T) {
 		t.Fatal(err)
 	}
 	select {
-	case r := <-requests:
-		t.Fatalf("stop while already stopped sent %s", r.URL.Path)
+	case got := <-requests:
+		t.Fatalf("stop while already stopped sent %s", got.r.URL.Path)
 	default:
 	}
 	source.secret = "rotated-secret"
 	if err := control(context.Background(), remotecontrol.ActionPlay); err != nil {
 		t.Fatal(err)
 	}
-	if got := (<-requests).Header.Get("X-Node-Secret"); got != source.secret {
+	if got := (<-requests).r.Header.Get("X-Node-Secret"); got != source.secret {
 		t.Fatalf("secret header = %q, want current secret", got)
 	}
 	if err := control(context.Background(), remotecontrol.Action("unknown")); err == nil {
@@ -127,8 +143,8 @@ func TestLoopbackConsoleURL(t *testing.T) {
 	}
 }
 
-func TestPlaybackActionPathRejectsUnknown(t *testing.T) {
-	if _, err := playbackActionPath(remotecontrol.Action("restart"), ui.PlaybackState{}); err == nil {
+func TestPlaybackActionRequestRejectsUnknown(t *testing.T) {
+	if _, _, err := playbackActionRequest(remotecontrol.Action("restart"), ui.PlaybackState{}); err == nil {
 		t.Fatal("unknown action must fail")
 	}
 }

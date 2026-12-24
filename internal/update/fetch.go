@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -14,19 +15,40 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
+	"sync"
 	"time"
 )
 
-// fetchAsset downloads one release asset to dest, enforcing same-origin with
-// the configured feed (a compromised or hostile feed cannot redirect the
-// updater at arbitrary internal hosts), then verifies the feed-published
-// sha256 digest when present. Returns the computed sha256 hex.
+// fetchAsset downloads one release asset to dest. Integrity is enforced in three
+// steps: the URL is checked against the feed's own origin or the public hosting
+// allowlist (so a compromised or hostile feed cannot point the updater at an
+// internal host), the bytes are hashed while they stream to disk, and the
+// feed-published digest — a GitHub asset digest or a signed-manifest pin — must
+// match. Mirrors named by the feed are tried in order, each under the same URL
+// policy and the same digest, so a regional copy cannot substitute other bytes.
+// Returns the computed sha256 hex.
 func fetchAsset(ctx context.Context, feedURL string, a Asset, dest string) (string, error) {
-	if err := validateAssetURL(feedURL, a.URL); err != nil {
+	var errs []string
+	for _, raw := range append([]string{a.URL}, a.Mirrors...) {
+		got, err := fetchOne(ctx, feedURL, a, raw, dest)
+		if err == nil {
+			return got, nil
+		}
+		errs = append(errs, fmt.Sprintf("%s: %v", raw, err))
+	}
+	if len(errs) == 1 {
+		return "", errors.New(errs[0])
+	}
+	return "", fmt.Errorf("资产 %s 下载失败：%s", a.Name, strings.Join(errs, "；"))
+}
+
+func fetchOne(ctx context.Context, feedURL string, a Asset, rawURL, dest string) (string, error) {
+	if err := validateAssetURL(feedURL, rawURL); err != nil {
 		return "", err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.URL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return "", err
 	}
@@ -45,7 +67,14 @@ func fetchAsset(ctx context.Context, feedURL string, a Asset, dest string) (stri
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("asset %s: HTTP %d", a.Name, resp.StatusCode)
+		return "", fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	if a.Size > 0 {
+		// A published size turns a truncated transfer into an error before the hash
+		// is even consulted, and stops a hostile host from streaming forever.
+		if cl := resp.ContentLength; cl > 0 && cl != a.Size {
+			return "", fmt.Errorf("大小不符：声明 %d，实际 %d", a.Size, cl)
+		}
 	}
 	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
 		return "", err
@@ -56,22 +85,41 @@ func fetchAsset(ctx context.Context, feedURL string, a Asset, dest string) (stri
 	}
 	defer f.Close()
 	h := sha256.New()
-	if _, err := io.Copy(io.MultiWriter(f, h), resp.Body); err != nil {
+	var limit int64 = -1
+	if a.Size > 0 {
+		limit = a.Size
+	}
+	written, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(resp.Body, maxReader(limit)))
+	if err != nil {
 		return "", err
 	}
 	sum := hex.EncodeToString(h.Sum(nil))
 	if a.Digest != "" {
 		want := strings.TrimPrefix(a.Digest, "sha256:")
 		if !strings.EqualFold(sum, want) {
-			return "", fmt.Errorf("asset %s digest mismatch: got %s want %s", a.Name, sum, want)
+			return "", fmt.Errorf("digest 不符：得到 %s 期望 %s", sum, want)
 		}
+	}
+	if a.Size > 0 && written != a.Size {
+		return "", fmt.Errorf("大小不符：声明 %d，实际 %d", a.Size, written)
 	}
 	return sum, nil
 }
 
-// validateAssetURL pins downloads to the feed's own origin and blocks cloud
-// metadata endpoints. Loopback/link-local are only reachable when the operator
-// deliberately configured a feed there (internal mirror / local bring-up).
+func maxReader(n int64) int64 {
+	if n <= 0 {
+		return 1 << 40
+	}
+	return n
+}
+
+// validateAssetURL keeps downloads on the feed's own host, or on one of the
+// public artifact hosts a signed manifest or the official GitHub feed can name,
+// and blocks cloud metadata endpoints. Loopback/link-local are only reachable
+// when the operator deliberately configured a feed there (internal mirror / local
+// bring-up). An internal mirror that is not on the allowlist stays strictly
+// same-origin, so publishing a manifest never widens what a hostile feed may point
+// at.
 func validateAssetURL(feedURL, assetURL string) error {
 	fu, err := url.Parse(feedURL)
 	if err != nil {
@@ -108,21 +156,122 @@ func validateAssetURL(feedURL, assetURL string) error {
 	return nil
 }
 
-// sameAssetOrigin keeps downloads on the feed's own host, with one bounded
-// exception: the official GitHub feed (api.github.com / github.com) serves
-// release bytes from github.com and the *.githubusercontent.com CDN, so those
-// specific hosts are trusted only when the feed itself is GitHub. A custom
-// internal mirror stays strictly same-origin.
+// sameAssetOrigin reports whether a download address is reachable under the feed.
+// Two ways in: the host is the feed's own (an internal mirror stays strictly
+// same-origin), or it is one of the public artifact hosts the release pipeline is
+// allowed to name. The second half is what lets a signed manifest on GitHub Pages
+// hand out bytes from GitHub Releases, raw, the CDN behind release assets, or a
+// project mirror — without letting it name an arbitrary host.
 func sameAssetOrigin(feedHost, assetHost string) bool {
 	fh, ah := strings.ToLower(feedHost), strings.ToLower(assetHost)
 	if fh == ah {
 		return true
 	}
-	if fh == "api.github.com" || fh == "github.com" {
-		if ah == "github.com" || ah == "api.github.com" {
+	return publicAssetHost(ah)
+}
+
+// publicArtifactHosts are the hosts that legitimately serve published release
+// bytes for this project. Membership is by exact host or by an allowlisted
+// suffix, never by a resolved address, so DNS rebinding against an internal
+// service cannot borrow a name here.
+var publicArtifactHosts = []string{
+	"github.com",
+	"api.github.com",
+	"codeload.github.com",
+	"raw.githubusercontent.com",
+	"objects.githubusercontent.com",
+	"release-assets.githubusercontent.com",
+}
+
+// publicArtifactSuffixes are host suffixes whose *subdomains* are public artifact
+// hosts: GitHub Pages sites live at <owner>.github.io, and *.githubusercontent.com
+// is the CDN family the release assets and raw endpoints redirect through.
+var publicArtifactSuffixes = []string{
+	".github.io",
+	".githubusercontent.com",
+}
+
+// AddPublicAssetHost extends the allowlist at boot, which is how an operator
+// declares their own mainland-reachable mirror (HIFIHUB_ARTIFACT_HOSTS) without a
+// rebuilt binary. Only plain hostnames are accepted; a URL, a path, a wildcard or
+// a private address range never joins the list.
+func AddPublicAssetHost(hosts string) []string {
+	var rejected []string
+	for _, h := range strings.Split(hosts, ",") {
+		h = strings.ToLower(strings.TrimSpace(h))
+		if h == "" {
+			continue
+		}
+		if !publicHostSafe(h) {
+			rejected = append(rejected, h)
+			continue
+		}
+		publicHostMu.Lock()
+		if !containsFold(publicArtifactHosts, publicHosts, h) {
+			publicHosts = append(publicHosts, h)
+		}
+		publicHostMu.Unlock()
+	}
+	return rejected
+}
+
+var (
+	publicHostMu sync.Mutex
+	publicHosts  []string
+)
+
+func publicHostSafe(h string) bool {
+	if strings.ContainsAny(h, "/\\@:*? \t") {
+		return false
+	}
+	if h != strings.ToLower(h) {
+		h = strings.ToLower(h)
+	}
+	// Never accept an address literal or a name that could resolve inside the LAN
+	// as a "public" host: a mirror is fine, a router is not.
+	if ip := net.ParseIP(h); ip != nil {
+		return ip.IsGlobalUnicast() && !ip.IsPrivate() && !ip.IsLoopback() && !ip.IsLinkLocalUnicast()
+	}
+	if !domainLabelRE.MatchString(h) {
+		return false
+	}
+	// Refuse the names that could reach a cloud metadata service or an internal
+	// DNS suffix even when they look like domains.
+	if h == "localhost" || strings.HasSuffix(h, ".localhost") ||
+		strings.HasSuffix(h, ".internal") || strings.HasSuffix(h, ".local") ||
+		strings.HasSuffix(h, ".svc.cluster.local") || h == "metadata.google.internal" {
+		return false
+	}
+	return true
+}
+
+var domainLabelRE = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$`)
+
+func containsFold(list []string, extra []string, h string) bool {
+	for _, x := range list {
+		if strings.EqualFold(x, h) {
 			return true
 		}
-		if strings.HasSuffix(ah, ".githubusercontent.com") {
+	}
+	for _, x := range extra {
+		if strings.EqualFold(x, h) {
+			return true
+		}
+	}
+	return false
+}
+
+func publicAssetHost(h string) bool {
+	if !publicHostSafe(h) {
+		return false
+	}
+	publicHostMu.Lock()
+	defer publicHostMu.Unlock()
+	if containsFold(publicArtifactHosts, publicHosts, h) {
+		return true
+	}
+	for _, s := range publicArtifactSuffixes {
+		if strings.HasSuffix(h, s) {
 			return true
 		}
 	}

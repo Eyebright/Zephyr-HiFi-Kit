@@ -11,14 +11,14 @@ function harness() {
   const elements = new Map();
   const element = () => ({ innerHTML: "", textContent: "", dataset: {}, contains: () => false, classList: { toggle() {}, add() {}, remove() {} }, setAttribute() {}, querySelectorAll: () => [] });
   for (const id of ["terminal-center", "tc-access", "tc-errors", "tc-discovery", "tc-network", "tc-workspace", "nd-chips", "nd-bulk", "nd-table", "tc-seats", "tc-task-filters", "tc-task-list", "tc-task-pages", "drawer-root", "modal-root"]) elements.set("#" + id, element());
-  const h = { elements, calls: [], nodes: [], jobs: [], rollouts: [], commands: {}, apps: {}, devices: {}, statuses: {}, power: {}, play: null, agents: [], network: { dlna: true, airplay: false, devices: [], candidates: [] }, authenticated: false, actions: [], playerRefreshes: 0, sessionEvents: [], listeners: {} };
+  const h = { elements, calls: [], nodes: [], jobs: [], rollouts: [], commands: {}, apps: {}, devices: {}, statuses: {}, power: {}, play: null, system: {}, agents: [], history: {}, historyReads: [], network: { dlna: true, airplay: false, devices: [], candidates: [] }, authenticated: false, actions: [], playerRefreshes: 0, sessionEvents: [], listeners: {} };
   const on = (type, fn) => { (h.listeners[type] = h.listeners[type] || []).push(fn); };
   const context = {
     console, URL, URLSearchParams, AbortController, setTimeout: () => 1, clearTimeout() {}, setInterval: () => 1, clearInterval() {},
     document: { hidden: false, activeElement: null, addEventListener: on, getElementById: () => null, querySelector: s => elements.get(s) || null, querySelectorAll: () => [] },
     navigator: {}, location: { protocol: "http:", host: "localhost" },
     settingsAdmin: () => h.authenticated,
-    experienceSessionChanged: (...args) => h.sessionEvents.push(args),
+    experienceSessionChanged: (...args) => { if (typeof context.terminalCenterSessionChanged === "function") context.terminalCenterSessionChanged(); return h.sessionEvents.push(args); },
     __api: async (method, route, body) => {
       h.calls.push({ method, route, body });
       if (h.override) { const value = await h.override(method, route, body); if (value !== undefined) return value; }
@@ -45,6 +45,8 @@ function harness() {
         if (match[2] === "devices") return { devices: h.devices[id] || [] };
         if (match[2] === "local/api/status") return h.statuses[id];
         if (match[2] === "power") return { actions: h.power[id] || [] };
+        if (match[2] === "system") return h.system[id];
+        if (match[2] === "metrics/history") { h.historyReads.push({ id, query }); return h.history[id] || []; }
         if (match[2] === "play") return h.play || { connected: false, device_key: new URLSearchParams(query).get("device_key") };
       }
       throw new Error("Unexpected route: " + route);
@@ -108,6 +110,93 @@ test("heartbeat timestamps and telemetry do not replace the device table", async
   assert.match(html, /书房 DAC/);
   assert.doesNotMatch(html, /HDA Intel PCH · ALC3253 Analog/);
   assert.equal(h.run("playbackDeviceKey({node_id:'a',hw:'hw:0,0'})"), "a::hw:0,0");
+});
+
+// A card stand-in whose switches read the live DOM: every query re-parses the painted HTML,
+// and an assignment by the "operator" shadows it until the next paint replaces the rows.
+function switchCard() {
+  const el = { dataset: {}, contains: () => false, classList: { toggle() {}, add() {}, remove() {} }, setAttribute() {}, textContent: "", writes: 0, _html: "", user: new Map() };
+  el.querySelectorAll = selector => selector === '[data-change="tc-dev-act"]' ? tcParsedSwitches(el) : [];
+  el.querySelector = selector => el.querySelectorAll(selector)[0] || null;
+  Object.defineProperty(el, "innerHTML", {
+    get: () => el._html,
+    set: value => { el._html = String(value); el.writes++; el.user.clear(); }
+  });
+  return el;
+}
+function tcParsedSwitches(el) {
+  return (el._html.match(/<input[^>]*data-change="tc-dev-act"[^>]*>/g) || []).map(tag => {
+    const id = (tag.match(/data-id="([^"]*)"/) || [])[1] || "", hw = (tag.match(/data-hw="([^"]*)"/) || [])[1] || "";
+    const key = id + " " + hw;
+    return { dataset: { id, hw }, get checked() { return el.user.has(key) ? el.user.get(key) : / checked/.test(tag); }, set checked(v) { el.user.set(key, !!v); } };
+  });
+}
+
+test("heartbeat ticks re-paint neither the discovery nor the network card", async () => {
+  const h = harness(); h.authenticated = true; h.nodes = [h.node("a", "online")];
+  h.agents = [discoveryAgent()];
+  h.network = { dlna: true, airplay: false, stream_addr: "http://192.168.1.5", devices: [
+    { id: "spk-1", kind: "airplay", node_id: "a", hw: "airplay:1", name: "书房音箱", address: "192.168.1.9", online: true, enabled: false, registered: true }
+  ], candidates: [] };
+  await h.run("refreshTerminalCenter()");
+  const discovery = h.elements.get("#tc-discovery"), network = h.elements.get("#tc-network");
+  const counted = new Map();
+  for (const el of [discovery, network]) {
+    let html = el.innerHTML, writes = 0;
+    Object.defineProperty(el, "innerHTML", { get: () => html, set: value => { html = value; writes++; } });
+    counted.set(el, () => writes);
+  }
+  h.nodes[0].last_seen = 99999; h.nodes[0].cpu = 66; h.nodes[0].mem_mb = 900; h.nodes[0].temp_c = 55;
+  await h.run("refreshTerminalCenter()");
+  assert.equal(counted.get(discovery)(), 0, "the discovery card survives the heartbeat refresh");
+  assert.equal(counted.get(network)(), 0, "the network card survives the heartbeat refresh");
+  h.network.devices[0].name = "客厅音箱";
+  await h.run("refreshTerminalCenter()");
+  assert.ok(counted.get(network)() > 0, "a renamed speaker does repaint the network card");
+});
+
+test("a hand-flipped network switch survives an unrelated repaint and yields to its own answer", async () => {
+  const h = harness(); h.authenticated = true; h.nodes = [h.node("a", "online")];
+  h.network = { dlna: true, airplay: false, devices: [
+    { id: "spk-1", kind: "airplay", node_id: "a", hw: "airplay:1", name: "书房音箱", address: "192.168.1.9", online: true, enabled: false, registered: true }
+  ], candidates: [] };
+  const card = switchCard();
+  h.elements.set("#tc-network", card);
+  await h.run("refreshTerminalCenter()");
+  const painted = card.writes;
+  assert.ok(painted > 0, "the admin read paints the card once");
+  const spk = card.querySelectorAll('[data-change="tc-dev-act"]')[0];
+  assert.equal(spk.checked, false, "the painted row starts switched off");
+  spk.checked = true; // the operator clicks; the activate write is still in flight
+  await h.run("refreshTerminalCenter()");
+  assert.equal(card.writes, painted, "an unchanged read must not replace the card at all");
+  assert.equal(card.querySelectorAll('[data-change="tc-dev-act"]')[0].checked, true, "the poll that changed nothing keeps the hand on the switch");
+  h.network.devices[0].name = "客厅音箱";
+  await h.run("refreshTerminalCenter()");
+  assert.ok(card.writes > painted, "a real change repaints the card");
+  assert.match(card.innerHTML, /客厅音箱/);
+  assert.equal(card.querySelectorAll('[data-change="tc-dev-act"]')[0].checked, true, "the repaint keeps the unconfirmed switch value");
+  h.network.devices[0].enabled = true; // the write landed
+  await h.run("refreshTerminalCenter()");
+  assert.equal(card.querySelectorAll('[data-change="tc-dev-act"]')[0].checked, true);
+  h.network.devices[0].enabled = false; h.network.devices[0].name = "书房音箱";
+  await h.run("refreshTerminalCenter()");
+  assert.equal(card.querySelectorAll('[data-change="tc-dev-act"]')[0].checked, false, "a server-side flip paints the truth once no hand opposes it");
+});
+
+test("the task table keeps its rows across a poll that changed nothing", async () => {
+  const h = harness(); h.nodes = [h.node("a", "online")];
+  h.jobs = [{ id: "job-1", kind: "deploy", status: "running", created_at: 100, node_ids: ["a"] }];
+  h.run("TC.tab='tasks'; S.nodes=[{node_id:'a',alias:'终端 a',status:'online'}]; TC.loading=false");
+  await h.run("refreshTerminalTaskRecords()");
+  const list = h.elements.get("#tc-task-list");
+  let html = list.innerHTML, writes = 0;
+  Object.defineProperty(list, "innerHTML", { get: () => html, set: value => { html = value; writes++; } });
+  await h.run("refreshTerminalTaskRecords()");
+  assert.equal(writes, 0, "an identical task poll leaves the table (and the caret) alone");
+  h.jobs[0].status = "done";
+  await h.run("refreshTerminalTaskRecords()");
+  assert.equal(writes, 1, "a finished job repaints the row");
 });
 
 test("task polling never reloads the device inventory", async () => {
@@ -483,6 +572,140 @@ test("the workspace subscribes to locale changes itself, now that it is not host
 });
 
 /* ---------- 软件包与源, now a 播放设备 sub-page ---------- */
+test("the package page ships its own shell, async hosts and admin-gated controls", () => {
+  const h = harness();
+  h.run("TC.admin=false");
+  const guest = h.run("shellPackages()");
+  for (const id of ["packages-page", "packages-error", "packages-access", "cat-apps", "cat-boms", "bom-report"]) assert.ok(guest.includes(`id="${id}"`), id);
+  assert.match(guest, /data-act="refresh-view"/);
+  assert.doesNotMatch(guest, /data-act="apt-sources"/, "a read-only visitor gets no source entry at all");
+  assert.equal((guest.match(/<section class="card/g) || []).length, 2, "the standalone source card is gone; only the library and the BOM card remain");
+  assert.match(guest, /<details class="settings-advanced[^>]*">\s*<summary>/, "the advanced block keeps the summary the locale repaint targets");
+  for (const act of ["app-create", "bom-new", "bom-import"]) assert.doesNotMatch(guest, new RegExp(`data-act="${act}"`), act + " must stay hidden from a read-only visitor");
+  assert.doesNotMatch(guest, /settings-block-packages|settings-anchors|data-anchor=/, "the moved module carries no settings chrome");
+  assert.equal(h.run("shellFor('packages') === shellPackages()"), true);
+  h.run("TC.admin=true");
+  const admin = h.run("shellPackages()");
+  for (const act of ["app-create", "apt-sources", "bom-new", "bom-import"]) assert.match(admin, new RegExp(`data-act="${act}"`), act);
+  assert.match(admin, /data-act="apt-sources"[\s\S]*?data-act="app-create"/, "sources is a sibling button beside 添加组件, not a nested section");
+});
+
+test("opening the package page reads the session and the catalog only", async () => {
+  const h = harness();
+  h.override = (_, route) => route === "/apps" || route.startsWith("/boms") ? [] : undefined;
+  h.elements.set("#packages-access", { innerHTML: "old note" });
+  h.elements.set("#packages-error", { innerHTML: "old banner" });
+  h.run("S.view='packages'; TC.epoch=4; S.nodes=[{node_id:'a',alias:'Keep me'}]; S.apps=[]; S.boms=[];");
+  await h.run("refreshPackages()");
+  assert.deepEqual(h.calls.map(c => c.route), ["/settings/session", "/apps", "/boms", "/boms?status=published"]);
+  assert.equal(h.run("TC.admin"), false);
+  assert.equal(h.run("S.nodes.length"), 1, "the inventory must not pull the terminal table behind it");
+  assert.equal(h.run("S.nodes[0].alias"), "Keep me");
+  assert.match(h.elements.get("#packages-access").innerHTML, /data-act="tc-login"/);
+  assert.equal(h.elements.get("#packages-error").innerHTML, "");
+  h.calls.length = 0;
+  h.authenticated = true;
+  await h.run("refreshPackages()");
+  assert.equal(h.run("TC.admin"), true);
+  assert.equal(h.elements.get("#packages-access").innerHTML, "");
+  h.calls.length = 0;
+  await h.run("refreshFor('packages')");
+  assert.equal(h.calls.filter(c => c.route === "/settings/session").length, 1, "refreshFor routes to the package page");
+});
+
+test("a package read that lands after the view left paints nothing", async () => {
+  const h = harness();
+  h.elements.set("#packages-access", { innerHTML: "" });
+  const session = deferred();
+  h.override = (_, route) => route === "/settings/session" ? session.promise : undefined;
+  h.run("S.view='packages'");
+  const work = h.run("refreshPackages()");
+  h.run("S.view='overview'");
+  session.resolve({ authenticated: true });
+  await work;
+  assert.deepEqual(h.calls.map(c => c.route), ["/settings/session"], "leaving the page stops the catalog reads");
+  assert.equal(h.elements.get("#packages-access").innerHTML, "");
+});
+
+test("a failed package read offers a reload instead of a silently empty page", async () => {
+  const h = harness();
+  h.elements.set("#packages-access", { innerHTML: "" });
+  h.elements.set("#packages-error", { innerHTML: "" });
+  h.run("S.view='packages'");
+  h.override = (_, route) => { if (route === "/apps") throw new Error("网络中断"); };
+  await h.run("refreshPackages()");
+  const banner = h.elements.get("#packages-error").innerHTML;
+  assert.match(banner, /网络中断/);
+  assert.match(banner, /data-act="refresh-view"/);
+});
+
+test("the package page repaints its chrome per locale without replaying catalog reads", () => {
+  const h = harness();
+  h.elements.set("#packages-access", { innerHTML: "" });
+  h.elements.set("#packages-error", { innerHTML: "" });
+  const parts = new Map();
+  const part = key => { const node = { innerHTML: "old " + key, replaceWith(next) { assert.ok(next.innerHTML, key + " replacement must not be empty"); node.innerHTML = next.innerHTML; } }; parts.set(key, node); return node; };
+  for (const key of [".page-head", "details.settings-advanced summary", "head:cat-apps", "head:cat-boms"]) part(key);
+  const root = { querySelector: selector => parts.get(selector) || null };
+  h.elements.set("#packages-page", root);
+  for (const cid of ["cat-apps", "cat-boms"]) h.elements.set("#" + cid, { innerHTML: "", parentElement: { querySelector: () => parts.get("head:" + cid) } });
+  const appsHost = h.elements.get("#cat-apps"), bomsHost = h.elements.get("#cat-boms");
+  let fresh = "";
+  h.context.document.createElement = () => ({
+    set innerHTML(html) { fresh = html; },
+    get innerHTML() { return fresh; },
+    querySelector(selector) {
+      const slice = re => { const m = fresh.match(re); return m ? { innerHTML: m[1] } : null; };
+      if (selector === ".page-head") return slice(/<div class="page-head">([\s\S]*?)<div id="packages-error"/);
+      if (selector === "details.settings-advanced summary") return slice(/<summary>([\s\S]*?)<\/summary>/);
+      const host = selector.match(/^#([\w-]+)$/);
+      if (host) return { parentElement: { querySelector: () => slice(new RegExp(`<div class="sec-head">([\\s\\S]*?)<\\/div>\\s*<div id="${host[1]}"`)) } };
+      return null;
+    }
+  });
+  h.run("S.view='packages'; TC.admin=false; S.apps=[]; S.boms=[]; S.search=''");
+  const state = h.run("JSON.stringify([S,TC])");
+  // Translated chrome is HTML-escaped on the way out, so match the escaped form.
+  const rx = text => new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/&/g, "&amp;"));
+  for (const [locale, title, advanced, apps, boms, appEmpty, bomEmpty, note] of [
+    ["en", "Packages & sources", "deployment templates", "Component library", "Desired-state BOMs", "The library is empty", "No BOMs yet", "read-only"],
+    ["zh-TW", "軟體套件與來源", "部署範本", "組件庫", "BOM 期望態", "組件庫為空", "暫無 BOM", "唯讀瀏覽"],
+    ["zh-CN", "软件包与源", "部署模板", "组件库", "BOM 期望态", "组件库为空", "暂无 BOM", "只读浏览"]
+  ]) {
+    h.run(`I18n.setPreference(${JSON.stringify(locale)})`);
+    h.calls.length = 0;
+    h.run("packagesLanguageChanged()");
+    assert.match(parts.get(".page-head").innerHTML, rx(title));
+    assert.match(parts.get("details.settings-advanced summary").innerHTML, rx(advanced), "the collapsed advanced block repaints too");
+    assert.match(parts.get("head:cat-apps").innerHTML, rx(apps));
+    assert.match(parts.get("head:cat-boms").innerHTML, rx(boms));
+    assert.match(h.elements.get("#packages-access").innerHTML, rx(note));
+    assert.match(appsHost.innerHTML, rx(appEmpty), "cached applications repaint from state");
+    assert.match(h.elements.get("#cat-boms").innerHTML, rx(bomEmpty));
+    assert.doesNotMatch(appsHost.innerHTML, /data-act="app-create"/, "a read-only locale repaint must not add write controls");
+    assert.equal(h.elements.get("#cat-apps"), appsHost, "the cached application host keeps its identity");
+    assert.equal(h.elements.get("#cat-boms"), bomsHost, "the cached BOM host keeps its identity");
+    assert.equal(h.run("JSON.stringify([S,TC])"), state);
+    assert.deepEqual(h.calls, [], "a locale change must not replay the catalog reads");
+  }
+  h.elements.delete("#packages-page");
+  h.context.document.createElement = () => assert.fail("a missing page must be a no-op");
+  assert.doesNotThrow(() => h.run("packagesLanguageChanged()"));
+});
+
+test("the retired catalog route and the devices chip both land on the package sub-page", () => {
+  const h = harness();
+  h.override = (_, route) => route === "/settings/session" ? { authenticated: false } : route === "/apps" || route.startsWith("/boms") ? [] : undefined;
+  const view = { innerHTML: "", dataset: {}, classList: { add() {}, remove() {} } };
+  h.elements.set("#view", view);
+  h.run("S.view='overview'; ACT['tc-packages']()");
+  assert.equal(h.run("S.view"), "packages");
+  assert.equal(view.dataset.view, "packages");
+  assert.match(view.innerHTML, /id="packages-page"/);
+  h.run("setView('catalog')");
+  assert.equal(h.run("S.view"), "packages", "the retired catalog route must not fall through to the overview");
+});
+
 test("the source modal renders every write control only for an admin session", async () => {
   const h = harness();
   const body = { innerHTML: "", scrollTop: 0 }, foot = { innerHTML: "" };
@@ -633,11 +856,32 @@ test("BOM rows and history entries delete only after an administrator confirmati
   assert.doesNotMatch(h.elements.get(".modal-body").innerHTML, /data-ver="2"/, "the removed version is gone from the open modal");
 });
 
-test("the advanced modal's package button jumps to the settings section", () => {
+test("the package shell grows its write controls once the session turns out to be admin", async () => {
   const h = harness();
-  h.run("window.__jumps = []; openSettings = section => window.__jumps.push(section)");
-  h.run("ACT['tc-packages']()");
-  assert.deepEqual(h.run("JSON.stringify(window.__jumps)"), '["packages"]', "软件包与源 is the 组件与软件包 settings section now");
+  const view = { innerHTML: "", dataset: { view: "packages" } };
+  h.elements.set("#view", view);
+  h.elements.set("#packages-access", { innerHTML: "" });
+  h.elements.set("#packages-error", { innerHTML: "" });
+  h.override = (_, route) => route === "/apps" || route.startsWith("/boms") ? [] : route === "/settings/session" ? { authenticated: h.auth } : undefined;
+  h.auth = false;
+  h.run("S.view='packages'; TC.admin=false");
+  await h.run("refreshPackages()");
+  assert.match(h.elements.get("#packages-access").innerHTML, /data-act="tc-login"/);
+  assert.doesNotMatch(view.innerHTML, /data-act="app-create"/);
+  h.auth = true;
+  h.calls.length = 0;
+  view.innerHTML = h.run("shellPackages()");
+  h.run("S.view='packages'; TC.admin=false");
+  await h.run("refreshPackages()");
+  assert.match(view.innerHTML, /data-act="app-create"/, "the shell renders before the session read and must grow afterwards");
+  assert.match(view.innerHTML, /data-act="bom-new"/);
+  assert.equal(h.elements.get("#packages-access").innerHTML, "");
+  assert.deepEqual(h.calls.map(c => c.route), ["/settings/session", "/apps", "/boms", "/boms?status=published"]);
+  view.dataset.view = "devices";
+  h.auth = false;
+  const painted = view.innerHTML;
+  await h.run("refreshPackages()");
+  assert.equal(view.innerHTML, painted, "a stale admin flip must not overwrite another view");
 });
 
 test("audio devices live on the devices page, with no standalone terminal nav or old deployment selectors", () => {
@@ -710,6 +954,128 @@ test("local server node drawer only reads devices and playback without remote co
   assert.doesNotMatch(h.drawer.body, /tc-dev-dsd" data-change="tc-dev-dsd" data-id="local"/);
   assert.doesNotMatch(h.drawer.body, /local::default/);
   assert.doesNotMatch(h.drawer.body, /data-act="tc-detail-tab"|data-act="tc-install"|data-act="node-auth"|data-act="node-reboot"|data-act="node-shutdown"|data-act="node-suspend"/);
+});
+
+// The host has no agent to ask, so its 系统信息 card is one more admin read the drawer
+// makes. Two contracts matter here: the card shows what the machine actually said, and it
+// stays silent about what it did not. A zero load, uptime or temperature is "未检测到",
+// never "0.00" — an unknown rendered as an idle machine is how a console lies.
+test("the host drawer reads the admin system endpoint and renders what it can say", async () => {
+  const h = harness();
+  const local = { node_id: "local", alias: "服务端本机音频", status: "online", arch: "amd64", authorized: true, local: true, cpu: 8.5, mem_mb: 8000, temp_c: 55.123, agent_cpu: 1.2, agent_mem_mb: 24 };
+  h.nodes = [local];
+  h.devices.local = [{ hw: "hw:0,0", name: "扬声器 (Synaptics HD Audio)", reported_name: "扬声器 (Synaptics HD Audio)", enabled: true, present: true, online: true, dsd_mode: "pcm", local: true }];
+  h.system.local = {
+    node_id: "local", source: "live", collected_at: 1766000000, hostname: "zephyr-hifi", arch: "amd64",
+    distro: "Debian GNU/Linux 12 (bookworm)", distro_id: "debian", kernel: "6.1.0-32-amd64", cores: 4,
+    cpu_percent: 8.5, mem_total_mb: 16000, mem_used_mb: 8000, mem_percent: 50, load: [0.52, 0.47, 0.41],
+    uptime_sec: 86400, temp_c: 55.123, process: { cpu_percent: 1.2, mem_mb: 24 },
+    disks: [{ path: "/var/lib/hifihub-server", kind: "data", total_bytes: 107374182400, used_bytes: 53687091200, free_bytes: 53687091200, percent: 50 }],
+    server_version: "1.09", agent_version: "1.09"
+  };
+  h.run("TC.admin=true");
+  await h.run("openNodeDrawer('local')");
+  assert.ok(h.calls.some(c => c.route === "/nodes/local/system"), "the card is worth one admin read per drawer");
+  assert.match(h.drawer.body, /系统信息/);
+  assert.match(h.drawer.body, /zephyr-hifi/);
+  assert.match(h.drawer.body, /6\.1\.0-32-amd64/);
+  assert.match(h.drawer.body, /Debian GNU\/Linux 12/);
+  assert.match(h.drawer.body, /0\.52 · 0\.47 · 0\.41/);
+  assert.match(h.drawer.body, /1 天 00:00:00/);
+  assert.match(h.drawer.body, /实时读取/);
+  assert.match(h.drawer.body, /\/var\/lib\/hifihub-server/);
+  // The server process's own share is captioned as the server, not as an agent the host
+  // does not run.
+  assert.match(h.drawer.body, /服务端进程/);
+  assert.doesNotMatch(h.drawer.body, /agent 自身/);
+
+  // A platform without /proc says nothing about load, uptime or temperature; the card
+  // must show 未检测到 and skip the volume table rather than print zeros.
+  h.system.local = { node_id: "local", source: "live", collected_at: 1766000000, cores: 0, load: [0, 0, 0], uptime_sec: 0, temp_c: 0, mem_total_mb: 0, mem_used_mb: 0, mem_percent: 0, disks: [] };
+  await h.run("openNodeDrawer('local')");
+  assert.match(h.drawer.body, /未检测到/);
+  assert.doesNotMatch(h.drawer.body, /0\.00 · 0\.00 · 0\.00/);
+  assert.doesNotMatch(h.drawer.body, /存储卷/);
+
+  // A visitor never asks: the endpoint is administrator-only, so the request would only
+  // fail, and the card is simply absent.
+  const guest = harness();
+  guest.nodes = [local];
+  await guest.run("openNodeDrawer('local')");
+  assert.ok(!guest.calls.some(c => c.route === "/nodes/local/system"), "a visitor does not probe an admin endpoint");
+  // The card's own rows, not the word 系统信息: the host note mentions the card by name and
+  // is shown to everyone.
+  assert.doesNotMatch(guest.drawer.body, /实时读取|最近心跳|未检测到/);
+});
+
+// The host maintenance block reports a stored check and offers the command, nothing more.
+// Two failure modes are worth pinning: rendering "0 可升级" before anyone has run os-check
+// (an unasked question shown as an answered one), and turning the suggestion into a button
+// the server would execute against its own running system.
+test("the host drawer offers the stored package check and the copyable upgrade command", async () => {
+  const h = harness();
+  const local = { node_id: "local", alias: "服务端本机音频", status: "online", arch: "amd64", authorized: true, local: true };
+  h.nodes = [local];
+  h.system.local = {
+    node_id: "local", source: "live", collected_at: 1766000000, hostname: "zephyr-hifi", cores: 4,
+    packages: { checked_at: 1765990000, upgradable: 3, reboot_required: true, upgrade_command: "sudo apt-get update && sudo apt full-upgrade" }
+  };
+  h.run("TC.admin=true");
+  await h.run("openNodeDrawer('local')");
+  assert.match(h.drawer.body, /维护/);
+  assert.match(h.drawer.body, /可升级软件包/);
+  assert.match(h.drawer.body, /需要重启/);
+  assert.match(h.drawer.body, /sudo apt-get update &amp;&amp; sudo apt full-upgrade/);
+  // The verbs that exist for the host: two read-only drawers, no agent log and no
+  // server-run upgrade.
+  assert.match(h.drawer.body, /data-act="node-os" data-id="local"/);
+  assert.match(h.drawer.body, /data-act="node-net" data-id="local"/);
+  assert.doesNotMatch(h.drawer.body, /data-act="node-logs"/);
+  assert.doesNotMatch(h.drawer.body, /data-act="os-upgrade"/);
+  assert.match(h.drawer.body, /不代执行系统变更/);
+
+  // Copy hands over exactly what the payload carried, so the console cannot suggest a
+  // command the server never named.
+  h.run(`copyText = async t => { window.copied = t; return true; }; toast = () => {};`);
+  await h.run("ACT['tc-copy-apt']({id:'local'})");
+  assert.equal(h.run("window.copied"), "sudo apt-get update && sudo apt full-upgrade");
+
+  // No check yet: the block says so instead of showing a count the machine never gave.
+  h.system.local = { node_id: "local", source: "live", collected_at: 1766000000, cores: 4 };
+  await h.run("openNodeDrawer('local')");
+  assert.match(h.drawer.body, /尚未检查/);
+  assert.doesNotMatch(h.drawer.body, /sudo apt/);
+  assert.doesNotMatch(h.drawer.body, /data-act="tc-copy-apt"/);
+
+  // A guest sees neither the counts nor the command.
+  const guest = harness();
+  guest.nodes = [local];
+  guest.system.local = h.system.local;
+  await guest.run("openNodeDrawer('local')");
+  assert.doesNotMatch(guest.drawer.body, /维护|可升级软件包/);
+});
+
+// The shared package drawer must not offer a verb the server refuses on its own machine.
+// Selecting packages is meaningless there, so the host loses both the checkboxes and the
+// upgrade button, and gains the command line to copy.
+test("the host package drawer hands over the command instead of an upgrade verb", () => {
+  const h = harness();
+  const local = { node_id: "local", alias: "服务端主机", status: "online", arch: "amd64", authorized: true, local: true };
+  h.run(`S.nodes=[${JSON.stringify(local)},${JSON.stringify(h.node("a", "online"))}];
+    S.nodeSystem={local:{packages:{checked_at:1765990000, upgradable:2, reboot_required:false, upgrade_command:"sudo apt-get update && sudo apt full-upgrade"}}};
+    OSC.id="local"; OSC.state={last_check:1765990000, packages:[{name:"curl",current:"7.88.1-1",candidate:"7.88.1-2"}]}; OSC.sel=new Set(); OSC.busy=false;`);
+  const foot = h.run("osFoot()");
+  assert.match(foot, /data-act="tc-copy-apt" data-id="local"/);
+  assert.match(foot, /data-act="os-check"/);
+  assert.doesNotMatch(foot, /data-act="os-upgrade"/);
+  const body = h.run("osBody()");
+  assert.match(body, /curl/);
+  assert.doesNotMatch(body, /data-change="os-pkg/);
+
+  // A terminal keeps the verb it has an agent for.
+  h.run(`OSC.id="a"; OSC.sel=new Set(["curl"]);`);
+  assert.match(h.run("osFoot()"), /data-act="os-upgrade"/);
+  assert.match(h.run("osBody()"), /data-change="os-pkg-all"/);
 });
 
 // The verbs come from the live endpoint, never from the node kind: an offline machine, an
@@ -848,6 +1214,47 @@ test("the 全部 chip counts the terminals the working list actually shows", () 
   for (const [filter, count] of [["all", 2], ["online", 2], ["offline", 1], ["playing", 1]]) {
     assert.match(chips, new RegExp('data-f="' + filter + '"[^>]*>[^<]*<span class="cnt">' + count + "</span>"));
   }
+});
+
+test("the local server node stays first regardless of rename or sort direction", () => {
+  const h = harness();
+  h.run(`TC.loading = false; S.nodes = [
+    {node_id:'local', alias:'zz 服务端本机音频', status:'online', local:true},
+    {node_id:'b', alias:'A 终端', status:'online'},
+    {node_id:'a', alias:'M 终端', status:'online'},
+    {node_id:'c', alias:'Z 终端', status:'online'}
+  ];`);
+  const order = () => h.run("listNodes().map(n => n.node_id).join(',')");
+  assert.equal(order(), "local,b,a,c");
+  h.run("ACT['nd-sort']({ key: 'alias' })");
+  assert.equal(order(), "local,c,a,b", "descending order moves only the remote terminals");
+  const html = h.elements.get("#nd-table").innerHTML;
+  assert.ok(html.indexOf('data-act="node-open" data-id="local"') < html.indexOf('data-act="node-open" data-id="c"'), "the table paints the local node first");
+  h.run("S.nodes.find(n => n.local).alias = 'a 服务端本机音频'");
+  assert.equal(order(), "local,c,a,b", "renaming the local node keeps it pinned on top");
+  h.run("ACT['nd-sort']({ key: 'alias' })");
+  assert.equal(order(), "local,b,a,c", "ascending order leaves the local node on top");
+  h.run("S.nodeSort = { key: 'node_id', dir: -1 }");
+  assert.equal(order(), "local,c,b,a", "every sort key and direction treats the local node as fixed");
+});
+
+test("the 全部 view keeps the local server node even when it reports offline", () => {
+  const h = harness();
+  h.run(`S.nodes = [
+    {node_id:'a', alias:'A', status:'online'},
+    {node_id:'local', alias:'服务端本机音频', status:'offline', local:true},
+    {node_id:'b', alias:'B', status:'offline'}
+  ]; S.nodeFilter = 'all';`);
+  assert.equal(h.run("listNodes().map(n => n.node_id).join(',')"), "local,a");
+  h.run("paintNodeChips()");
+  const chips = h.elements.get("#nd-chips").innerHTML;
+  for (const [filter, count] of [["all", 2], ["online", 1], ["offline", 2], ["playing", 0]]) {
+    assert.match(chips, new RegExp('data-f="' + filter + '"[^>]*>[^<]*<span class="cnt">' + count + "</span>"));
+  }
+  h.run("ACT['nd-filter']({ f: 'offline' })");
+  assert.equal(h.run("listNodes().map(n => n.node_id).join(',')"), "local,b", "an explicit offline filter still lists the local node");
+  h.run("ACT['nd-filter']({ f: 'online' })");
+  assert.equal(h.run("listNodes().map(n => n.node_id).join(',')"), "a", "an online filter still applies the status rule to the local node");
 });
 
 test("refresh prunes removed selections without selecting newly discovered terminals", async () => {
@@ -1015,7 +1422,7 @@ test("terminal detail reads each playable device summary but never a duplicate q
   assert.ok(h.calls.every(c => !c.route.endsWith("/queue")));
   const html = h.run("nodeDrawerBody(TC.detail, [])");
   assert.match(html, /tc-dev-key">hw:1,0<\/td>/); assert.match(html, /tc-dev-key">hw:2,0<\/td>/); assert.match(html, /tc-dev-key">hw:3,0<\/td>/);
-  assert.doesNotMatch(html, /播放队列|node-q-prev/);
+  assert.doesNotMatch(html, /队列|node-q-prev/);
 });
 
 test("late terminal detail response does not reopen or overwrite another drawer", async () => {
@@ -1027,12 +1434,62 @@ test("late terminal detail response does not reopen or overwrite another drawer"
   assert.equal(h.drawer, before);
 });
 
+test("the 7-day trend is read once per drawer, only for an administrator", async () => {
+  const h = harness(); h.nodes = [h.node("a", "online")];
+  h.history.a = [
+    { ts: 100, cpu: 50, mem_mb: 800, temp_c: 60 },
+    { ts: 200, cpu: 25, mem_mb: 400, temp_c: 40 }
+  ];
+  await h.run("openNodeDrawer('a')");
+  assert.equal(h.historyReads.length, 0, "a read-only visitor never calls the admin-only endpoint");
+  assert.match(h.drawer.body, new RegExp(h.run("tcT('tcTrendLogin')").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  h.run("TC.admin=true"); h.calls.length = 0; h.historyReads.length = 0;
+  await h.run("openNodeDrawer('a')");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(h.historyReads, [{ id: "a", query: "limit=2016" }], "opening the drawer reads the ring exactly once");
+  // The drawer body is repainted from the answer.
+  assert.match(h.drawer.body, /tc-spark/);
+  const html = h.run("tcHistorySection({node_id:'a'})");
+  // Coordinates are pure JS: the first sample sits at x=0 and the max at the top of the band.
+  assert.equal((html.match(/<polyline points="0\.0,2\.0 100\.0,26\.0"\/>/g) || []).length, 3, "all three metrics normalize to the same band");
+  assert.equal((html.match(/<svg class="tc-spark tc-spark-(?:temp|cpu|mem)"/g) || []).length, 3);
+  // The headline number is the newest sample, the sparkline carries the 7-day shape.
+  assert.match(html, /40\.0 °C/); assert.match(html, /25\.0 %/); assert.match(html, /400 MB/);
+  assert.match(html, /2 个采样点/);
+  assert.equal(h.run("tcHistorySection({node_id:'local',local:true})"), "");
+  // Repainting the drawer (the 4s poll does this) must not re-read the ring.
+  h.run("nodeDrawerBody(TC.detail, [])");
+  assert.equal(h.historyReads.length, 1, "the trend is read per open, not per repaint");
+});
+
+test("the trend block distinguishes an empty ring from a failed read", async () => {
+  const h = harness(); h.nodes = [h.node("a", "online")]; h.authenticated = true; h.run("TC.admin=true");
+  await h.run("openNodeDrawer('a')");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(h.run("tcHistorySection({node_id:'a'})"), /class="empty sm"/);
+  assert.ok(h.run("tcHistorySection({node_id:'a'})").includes(h.run("tcT('tcTrendEmpty')")));
+  assert.doesNotMatch(h.run("tcHistorySection({node_id:'a'})"), /polyline/);
+  // F11: a failed read says so and offers the retry, it never collapses into the empty state.
+  h.run("TC.history={id:'a',loading:false,error:'boom 500',samples:null}");
+  const failed = h.run("tcHistorySection({node_id:'a'})");
+  assert.match(failed, /banner err/);
+  assert.ok(failed.includes(h.run("tcT('tcTrendFailed', { message: 'boom 500' })")));
+  assert.match(failed, /data-act="tc-history-retry" data-id="a"/);
+  // While the read is in flight the block is a loading line, not a stale or empty chart.
+  h.run("TC.history={id:'a',loading:true,error:'',samples:null}");
+  assert.match(h.run("tcHistorySection({node_id:'a'})"), new RegExp(h.run("tcT('tcTrendLoading')").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  assert.doesNotMatch(h.run("tcHistorySection({node_id:'a'})"), /polyline/);
+  // A different terminal's samples must never leak into this drawer.
+  h.run("TC.history={id:'b',loading:false,error:'',samples:[{ts:1,cpu:1,mem_mb:1,temp_c:1}]}");
+  assert.match(h.run("tcHistorySection({node_id:'a'})"), /正在读取历史采样/);
+});
+
 test("opening a device player closes terminal detail and passes the explicit device key", () => {
   const h = harness(), root = h.elements.get("#drawer-root");
   root.innerHTML = "terminal detail"; root.firstElementChild = {};
   h.run(`PB.devices=[{node_id:'explicit',device_key:'explicit::hw:3,0',hw:'hw:3,0',name:'Living DAC',enabled:true,present:true,online:true}];
     setView=__view; S.search='keep filter'; S.sel.add('selected'); drawerCtx={kind:'node',id:'explicit'}; drawerOnClose=()=>__toast('drawer-closed');
-    ACT['tc-device-player']({id:'explicit',deviceKey:'explicit::hw:3,0'})`);
+    tcOpenTerminalPlayer('explicit','explicit::hw:3,0')`);
   assert.equal(h.run("S.view"), "devices");
   assert.equal(h.run("S.search"), "keep filter"); assert.equal(h.run("S.sel.has('selected')"), true);
   assert.equal(h.run("drawerCtx"), null); assert.equal(root.innerHTML, "");
@@ -1306,6 +1763,23 @@ test("an AirPlay row is written through the AirPlay routes", async () => {
   assert.deepEqual(h.calls.filter(c => c.method === "DELETE").map(c => c.route), ["/airplay/devices/" + encodeURIComponent("airplay:001122334466")], "removal follows the row's kind, not the id the click carried");
 });
 
+test("pairing and passcode controls sit only on the speakers that require them", async () => {
+  const h = await networkHarness([
+    networkDeviceRow({ kind: "airplay", node_id: "a1", hw: "airplay", device_key: "a1::airplay", id: "airplay:sr11", name: "客厅SR11" }),
+    networkDeviceRow({ kind: "airplay", node_id: "a2", hw: "airplay", device_key: "a2::airplay", id: "airplay:pod", name: "阳台HomePod", airplay2: true }),
+    networkDeviceRow({ kind: "airplay", node_id: "a3", hw: "airplay", device_key: "a3::airplay", id: "airplay:tv", name: "书房AppleTV", secured: true })
+  ], []);
+  const rows = {};
+  for (const seg of h.elements.get("#tc-network").innerHTML.split('<div class="tc-discovery-row">').slice(1)) {
+    if (seg.includes("客厅SR11")) rows.plain = seg;
+    else if (seg.includes("阳台HomePod")) rows.ap2 = seg;
+    else if (seg.includes("书房AppleTV")) rows.pw = seg;
+  }
+  assert.doesNotMatch(rows.plain, /data-act="tc-airplay-pair"|data-act="tc-airplay-password"|需要密码/, "a plain legacy speaker has no pairing to make and no passcode to type, so its row offers neither control nor warning");
+  assert.match(rows.ap2, /data-act="tc-airplay-pair"/, "an AirPlay 2 speaker keeps its HomeKit pairing");
+  assert.match(rows.pw, /data-act="tc-airplay-password"/, "a pw=1 receiver keeps its passcode box and its warning badge");
+});
+
 test("removing a network output confirms first, names the device, then reloads the workspace", async () => {
   const h = await networkHarness([networkDeviceRow()], []);
   h.run("window.dialogs=[]; confirmDlg=async o => { window.dialogs.push(o); return false; };");
@@ -1395,3 +1869,130 @@ test("the device table badges a network output by transport", () => {
   assert.match(html, /data-change="tc-dev-act" data-id="a" data-hw="upnp" checked/);
   assert.doesNotMatch(html, /data-change="tc-dev-act" data-id="a" data-hw="airplay" checked/, "the badge follows the enabled column, not the transport");
 });
+
+/* ---------- V9/T22: agent-logs remote log fetching ---------- */
+
+test("the maintenance drawer offers agent-logs and both acts stay registered", () => {
+  const h = harness();
+  h.run("TC.detailTab='maintenance'");
+  const html = h.run("nodeDrawerBody({node_id:'a',status:'online'}, [])");
+  assert.match(html, /data-act="node-logs" data-id="a"/);
+  assert.match(html, />取日志<\/button>/);
+  assert.equal(h.run("typeof ACT['node-logs']"), "function");
+  assert.equal(h.run("typeof ACT['tc-logs-refresh']"), "function");
+});
+
+test("the logs drawer posts agent-logs and renders the journal tail with the redaction note", async () => {
+  const h = harness(); h.authenticated = true;
+  h.override = (method, route, body) => {
+    if (method === "POST" && route === "/nodes/a/commands") {
+      assert.equal(body.type, "agent-logs");
+      return { id: "cmd-9" };
+    }
+  };
+  await h.run("ACT['node-logs']({id:'a'})");
+  assert.equal(h.run("LOGC.busy"), true);
+  assert.equal(h.run("LOGC.cmdId"), "cmd-9");
+  assert.match(h.drawer.body, /正在获取终端日志/);
+  h.commands.a = [{ id: "cmd-9", node_id: "a", type: "agent-logs", status: "done", result_status: "ok", created_at: 10, log: "$ journalctl -u hifihub-agent -n 500 --no-pager\ntoken=*** accepted" }];
+  await h.run("logsPollCmd()");
+  assert.equal(h.run("LOGC.busy"), false);
+  assert.match(h.drawer.body, /日志已获取/);
+  assert.match(h.drawer.body, /token=\*\*\* accepted/);
+  assert.match(h.drawer.body, /密钥与令牌片段已打码/);
+  assert.match(h.drawer.foot, /data-act="tc-logs-refresh"/);
+  assert.deepEqual(h.actions.at(-1), ["日志已获取", "ok"]);
+});
+
+test("an agent that predates agent-logs gets the unsupported note instead of the raw refusal", async () => {
+  const h = harness(); h.authenticated = true;
+  h.override = (method, route) => {
+    if (method === "POST" && route === "/nodes/a/commands") return { id: "cmd-8" };
+  };
+  await h.run("ACT['node-logs']({id:'a'})");
+  h.commands.a = [{ id: "cmd-8", node_id: "a", type: "agent-logs", status: "done", result_status: "err", created_at: 10, log: 'unknown command type "agent-logs"' }];
+  await h.run("logsPollCmd()");
+  assert.equal(h.run("LOGC.unsupported"), true);
+  assert.match(h.drawer.body, /不支持远程取日志/);
+  assert.doesNotMatch(h.drawer.body, /unknown command type/);
+});
+
+test("readSession answers overlapping callers from one request and re-reads after it settles", async () => {
+  const h = harness(), gate = deferred();
+  h.override = (_, route) => route === "/settings/session" ? gate.promise : undefined;
+  const pair = h.run("Promise.all([readSession(), tcRefreshAdmin().then(() => TC.admin)])");
+  assert.equal(h.calls.filter(c => c.route === "/settings/session").length, 1, "the second caller joins the in-flight read");
+  gate.resolve({ authenticated: true });
+  assert.equal(JSON.stringify(await pair), '[{"authenticated":true},true]');
+  h.override = null; h.authenticated = false;
+  assert.equal(await h.run("tcRefreshAdmin()"), false, "the settled read is dropped, so the next refresh asks the server again");
+  assert.equal(h.calls.filter(c => c.route === "/settings/session").length, 2);
+});
+
+test("invalidateSessionRead keeps an in-flight pre-flip answer out of the next refresh", async () => {
+  const h = harness(), gate = deferred();
+  h.override = (_, route) => route === "/settings/session" ? gate.promise : undefined;
+  const stale = h.run("readSession()");
+  h.run("invalidateSessionRead()");
+  gate.resolve({ authenticated: true });
+  assert.deepEqual(await stale, { authenticated: true }, "the original caller still gets its own answer");
+  h.override = null; h.authenticated = false;
+  assert.deepEqual(await h.run("readSession()"), { authenticated: false }, "and the next reader refetches instead of reusing the dropped one");
+});
+
+test("a logout broadcast flips the terminal-center copy and the shared reader agrees", async () => {
+  const h = harness(); h.authenticated = true; h.nodes = [h.node("a", "online")];
+  await h.run("refreshTerminalCenter()");
+  assert.equal(h.run("TC.admin"), true);
+  h.authenticated = false; h.sessionEvents.length = 0;
+  h.run("experienceSessionChanged(true)");
+  assert.deepEqual(h.sessionEvents, [[true]], "the broadcast still reaches its original body");
+  assert.equal(h.run("TC.admin"), false, "the terminal-center copy follows the session without waiting for a read");
+  assert.equal(await h.run("tcRefreshAdmin()"), false);
+  assert.equal(h.calls.filter(c => c.route === "/settings/session").length, 2, "the re-read goes through the shared session reader");
+});
+
+test("readLicense answers overlapping consumers from one request and refetches after a flip", async () => {
+  const h = harness(), gate = deferred();
+  h.override = (_, route) => route === "/license" ? gate.promise : undefined;
+  const pair = h.run("Promise.all([readLicense(), readLicense()])");
+  assert.equal(h.calls.filter(c => c.route === "/license").length, 1);
+  gate.resolve({ status: "activated" });
+  assert.equal(JSON.stringify(await pair), '[{"status":"activated"},{"status":"activated"}]');
+  const gate2 = deferred();
+  h.override = (_, route) => route === "/license" ? gate2.promise : undefined;
+  const inflight = h.run("readLicense()");
+  h.run("invalidateLicenseRead()"); // what a license activation does before it re-reads
+  gate2.resolve({ status: "expired" });
+  await inflight;
+  h.override = null;
+  await h.run("readLicense()");
+  assert.equal(h.calls.filter(c => c.route === "/license").length, 3, "the invalidated in-flight read is never handed on");
+});
+
+test("the seat line is a read-only summary with a jump to settings and no license actions", async () => {
+  const h = harness(); h.authenticated = true; h.nodes = [h.node("a", "online")];
+  h.override = (_, route) => route === "/license" ? { status: "activated", effective_seats: 5, builtin_seats: 3, expires_at: 1893456000 } : undefined;
+  await h.run("refreshTerminalCenter()");
+  const seats = h.elements.get("#tc-seats").textContent;
+  assert.match(seats, /授权 1 \/ 5 台/, "the summary keeps counting authorized remote terminals");
+  assert.match(seats, /到期/, "and shows the expiry the license carries");
+  assert.doesNotMatch(seats, /ZEP|studio@/, "no license key or account leaks into the workspace");
+  const shell = h.run("tcWorkspace()");
+  assert.match(shell, /data-act="tc-license-settings"/, "management lives behind one jump");
+  for (const act of ["lic-open", "lic-receipt", "lic-submit", "key-import"]) {
+    assert.doesNotMatch(shell, new RegExp(`data-act="${act}"`), act + " stays on the settings authorization section");
+  }
+  const jumps = [];
+  h.context.openSettings = section => { jumps.push(section); };
+  await h.run("ACT['tc-license-settings']()");
+  assert.deepEqual(jumps, ["authorization"], "the jump lands on the license card");
+});
+
+test("a guest keeps seeing only the unread license notice beside the settings jump", async () => {
+  const h = harness(); h.nodes = [h.node("a", "online")];
+  h.override = (_, route) => { if (route === "/license") throw new Error("403"); };
+  await h.run("refreshTerminalCenter()");
+  assert.equal(h.elements.get("#tc-seats").textContent, "授权状态未读取", "the guest line is what it was before the convergence");
+  assert.match(h.run("tcWorkspace()"), /data-act="tc-license-settings"/, "the jump is navigation, not a management action");
+});

@@ -95,6 +95,10 @@ type API struct {
 
 	baiduOAuthMu sync.Mutex
 	baiduOAuth   *oauthcallback.Listener
+
+	// pages caches the JSON of library reads that are expensive to compute and cheap
+	// to repeat (browse, related, a selection, the artist index). See response_cache.go.
+	pages *pageCache
 }
 
 // New builds the API and registers routes.
@@ -109,6 +113,7 @@ func New(cfg config.Config, d Deps) *API {
 	}
 	a.admin = newSettingsAdmin(cfg)
 	a.play = newPlayVault(cfg)
+	a.pages = newPageCache(libraryCacheTTL, libraryCacheMaxBytes)
 	a.deviceEpoch = uuid.NewString()
 	if a.nodes != nil {
 		a.play.onChange = a.nodes.NotifyChanges
@@ -169,12 +174,15 @@ func (a *API) routes() {
 	a.adminScope("PATCH /api/v1/settings/onboarding", a.updateSettingsOnboarding)
 	a.adminScope("GET /api/v1/settings/maintenance", a.settingsMaintenance)
 	a.adminScope("GET /api/v1/settings/maintenance/text-preview", a.settingsTextRepairPreview)
-	a.adminScope("POST /api/v1/settings/maintenance/text-repair", a.settingsTextRepairApply)
+	// The tag repair rewrites rows and rebuilds the artist/track keys, so it is wrapped and
+	// confirmed like every other maintenance write. A console cached before 0.97 posts without a
+	// token and is rejected with 400 rather than getting a silent write.
+	a.adminScope("POST /api/v1/settings/maintenance/text-repair", a.withLibraryMaintenance(a.settingsTextRepairApply))
+	a.adminScope("GET /api/v1/settings/maintenance/orphan-covers-preview", a.settingsOrphanCoverPreview)
 	a.adminScope("GET /api/v1/settings/maintenance/metadata-preview", a.settingsMetadataOrganizationPreview)
 	a.adminScope("POST /api/v1/settings/maintenance/metadata-organize", a.withLibraryMaintenance(a.settingsMetadataOrganizationApply))
-	a.adminScope("GET /api/v1/settings/maintenance/album-regroup-preview", a.settingsAlbumRegroupPreview)
-	a.adminScope("POST /api/v1/settings/maintenance/album-regroup", a.withLibraryMaintenance(a.settingsAlbumRegroupApply))
 	a.registerSettingsCoverRoutes()
+	a.registerSettingsLyricsRoutes()
 	a.adminScope("POST /api/v1/settings/backup", a.exportSettingsBackup)
 	a.adminScope("POST /api/v1/settings/restore", a.withLibraryMaintenance(a.restoreSettingsBackup))
 	a.adminScope("POST /api/v1/settings/cleanup", a.withLibraryMaintenance(a.cleanupSettingsLibrary))
@@ -278,6 +286,7 @@ func (a *API) routes() {
 	a.adminScope("POST /api/v1/airplay/devices/{id}/pair/pin", a.sendAirPlayPairingPIN)
 	a.adminScope("POST /api/v1/airplay/devices/{id}/pair/cancel", a.cancelAirPlayPairing)
 	a.adminScope("POST /api/v1/airplay/devices/{id}/password", a.setAirPlayPassword)
+	a.adminScope("POST /api/v1/airplay/devices/{id}/compat", a.setAirPlayCompat)
 	a.adminScope("DELETE /api/v1/airplay/devices/{id}/credential", a.clearAirPlayCredential)
 
 	// Agent registration consumes a token; reports and command polling verify node secrets.
@@ -295,6 +304,9 @@ func (a *API) routes() {
 	// full node rows; a play session keeps using the endpoints its own tier exposes.
 	a.adminScope("GET /api/v1/topology", a.topology)
 	a.adminScope("GET /api/v1/nodes/{id}", a.getNode)
+	// Path has a trailing /history segment: a literal 4th segment ("metrics") would
+	// collide with the wildcarded GET /api/v1/nodes/token/{token}, since neither wins.
+	a.adminScope("GET /api/v1/nodes/{id}/metrics/history", a.nodeMetricsHistory)
 	a.adminScope("PATCH /api/v1/nodes/{id}", a.patchNode)
 	a.adminScope("DELETE /api/v1/nodes/{id}", a.deleteNode)
 	a.adminScope("POST /api/v1/nodes/{id}/authorize", a.authorizeNode)
@@ -406,9 +418,16 @@ func (a *API) routes() {
 	a.adminScope("POST /api/v1/volumes/{uuid}/ignore", a.ignoreDiscoveredVolume)
 	a.adminScope("POST /api/v1/volumes/{uuid}/unignore", a.unignoreDiscoveredVolume)
 	a.playScope("GET /api/v1/library/browse", a.browseLibrary)
+	a.playScope("GET /api/v1/library/browse/live", a.browseLibraryLive)
+	a.playScope("POST /api/v1/library/live/index", a.indexLibraryLive)
 	a.playScope("GET /api/v1/library/related", a.relatedAlbums)
 	a.playScope("GET /api/v1/library/select", a.selectLibraryTracks)
 	a.playScope("GET /api/v1/library/artist-index", a.artistIndex)
+	a.playScope("GET /api/v1/library/new-albums", a.libraryNewAlbums)
+	a.playScope("GET /api/v1/library/stats", a.libraryStats)
+	// Live scan progress for the global banner: the per-source scan routes are
+	// adminScope, so the play tier needs this read-only summary of running scans.
+	a.playScope("GET /api/v1/library/scans", a.libraryScans)
 	a.playScope("GET /api/v1/tracks", a.listTracks)
 	a.playScope("GET /api/v1/tracks/{id}", a.getTrack)
 	a.public("GET /api/v1/tracks/{id}/lyrics", a.getTrackLyrics)
@@ -440,10 +459,18 @@ func (a *API) routes() {
 	a.public("POST /api/v1/nodes/{id}/queue/prev", a.queuePrev)
 	a.public("POST /api/v1/nodes/{id}/queue/jump", a.queueJump)
 	a.playScope("POST /api/v1/nodes/{id}/queue/mode", a.setQueueMode)
+	a.playScope("POST /api/v1/nodes/{id}/queue/remove", a.removeQueueItem)
+	a.playScope("POST /api/v1/nodes/{id}/queue/move", a.moveQueueItem)
 	a.adminScope("POST /api/v1/nodes/{id}/server-endpoint", a.pushServerEndpoint)
 
 	// Playlists + play history (music-centric console).
 	a.playScope("GET /api/v1/history", a.listHistory)
+	a.playScope("POST /api/v1/history/hide", a.hideHistory)
+	// P1-3 tail: the recent-listening shortlist rides the same play tier as the
+	// hide verb — both are a listener tidying their own history surface, while
+	// the whole-table clear stays admin-only.
+	a.playScope("POST /api/v1/history/pin", a.setHistoryPin)
+	a.adminScope("DELETE /api/v1/history", a.clearHistory)
 	a.playScope("GET /api/v1/listening", a.listListening)
 	a.playScope("GET /api/v1/favorites", a.listFavorites)
 	a.playScope("GET /api/v1/favorites/albums", a.listFavoriteAlbums)
@@ -515,6 +542,10 @@ func fail(w http.ResponseWriter, err error, fallback ...string) {
 		status, code = http.StatusNotFound, "not_found"
 	case errors.Is(err, license.ErrInactive), errors.Is(err, task.ErrNodeUnauthorized):
 		status, code = http.StatusConflict, "license_required"
+	case errors.Is(err, library.ErrLibraryBusy):
+		// Mount lifecycle and probe operations now fast-fail while a scan commits;
+		// the console shows the dictionary line and offers a retry.
+		status, code = http.StatusConflict, "library_busy"
 	}
 	body := newAPIError(code, err.Error(), "")
 	if len(fallback) > 0 && fallback[0] != "" {
@@ -630,6 +661,8 @@ func serviceErrorCode(err error, fallback string) string {
 		return "node_playing"
 	case errors.Is(err, node.ErrLocalNode):
 		return "local_node_no_agent"
+	case errors.Is(err, commands.ErrHostChangeRefused):
+		return "host_change_refused"
 	case errors.Is(err, commands.ErrPlaying):
 		return "upgrade_playing"
 	case errors.Is(err, commands.ErrPlayingInstall):
@@ -674,6 +707,11 @@ func serviceErrorCode(err error, fallback string) string {
 		return "dop_device_requires_hw"
 	case errors.Is(err, zatserver.ErrDoPLocked):
 		return "dop_volume_locked"
+	case errors.Is(err, zatserver.ErrDTSNoFFmpeg):
+		// A DTS disc has no pure-Go decoder in this build: ffmpeg is not a preference, it is
+		// the only thing that reads the format. Naming it beats "decode failed", which leaves
+		// the operator looking at the music source instead of at the server package list.
+		return "dts_ffmpeg_missing"
 	case errors.Is(err, library.ErrNotMounted):
 		return "source_not_mounted"
 	case errors.Is(err, library.ErrLibraryBusy):
@@ -688,6 +726,11 @@ func serviceErrorCode(err error, fallback string) string {
 	// card reports, so it reuses that dictionary entry instead of adding a code.
 	case errors.Is(err, library.ErrAutoScanInterval), errors.Is(err, library.ErrAutoScanFlag):
 		return "settings_autoscan_invalid"
+	// A refused directory exclusion list is the same kind of client mistake as a bad
+	// scan setting: the dictionary line says what the field is for, and the message
+	// names the entry that was refused and why.
+	case errors.Is(err, library.ErrIgnoreDirs):
+		return "ignore_dirs_invalid"
 	default:
 		return fallback
 	}

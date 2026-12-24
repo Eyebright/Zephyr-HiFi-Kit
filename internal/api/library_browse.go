@@ -63,6 +63,15 @@ func parseBrowseQuery(v url.Values) (library.BrowseQuery, error) {
 		}
 		q.Recursive = b
 	}
+	// Copies are hidden from every count by default; include_copies=1 asks the
+	// marked timestamped duplicates back so the caller can see what is on disk.
+	if v.Has("include_copies") {
+		b, err := strconv.ParseBool(v.Get("include_copies"))
+		if err != nil {
+			return q, invalidInput("include_copies_invalid", "include_copies 必须为布尔值")
+		}
+		q.IncludeCopies = b
+	}
 	return q, nil
 }
 
@@ -86,12 +95,10 @@ func (a *API) browseLibrary(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	page, err := a.lib.Browse(q)
-	if err != nil {
-		fail(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, page)
+	// One page is one whole-library aggregation of a snapshot that rarely moves, so
+	// the same URI is answered from cache rather than recomputed on the single
+	// SQLite connection.
+	a.serveCachedLibraryJSON(w, r, func() (any, error) { return a.lib.Browse(q) })
 }
 
 // relatedAlbums serves album suggestions scored by same artist, genre and year.
@@ -128,12 +135,13 @@ func (a *API) relatedAlbums(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		groups, err := a.lib.RelatedAlbumsForPairs(pairs, limit)
-		if err != nil {
-			fail(w, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"groups": groups})
+		a.serveCachedLibraryJSON(w, r, func() (any, error) {
+			groups, err := a.lib.RelatedAlbumsForPairs(pairs, limit)
+			if err != nil {
+				return nil, err
+			}
+			return map[string]any{"groups": groups}, nil
+		})
 		return
 	}
 	artist := v.Get("artist")
@@ -142,20 +150,22 @@ func (a *API) relatedAlbums(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if album := v.Get("album"); album != "" {
-		items, err := a.lib.RelatedAlbums(artist, album, limit)
+		a.serveCachedLibraryJSON(w, r, func() (any, error) {
+			items, err := a.lib.RelatedAlbums(artist, album, limit)
+			if err != nil {
+				return nil, err
+			}
+			return map[string]any{"items": items}, nil
+		})
+		return
+	}
+	a.serveCachedLibraryJSON(w, r, func() (any, error) {
+		groups, err := a.lib.RelatedAlbumsByArtist(artist, limit)
 		if err != nil {
-			fail(w, err)
-			return
+			return nil, err
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"items": items})
-		return
-	}
-	groups, err := a.lib.RelatedAlbumsByArtist(artist, limit)
-	if err != nil {
-		fail(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": groups})
+		return map[string]any{"items": groups}, nil
+	})
 }
 
 func (a *API) artistIndex(w http.ResponseWriter, r *http.Request) {
@@ -167,12 +177,7 @@ func (a *API) artistIndex(w http.ResponseWriter, r *http.Request) {
 	if mode == "" {
 		mode = r.URL.Query().Get("mode")
 	}
-	idx, err := a.lib.ArtistIndex(r.Context(), mode)
-	if err != nil {
-		fail(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, idx)
+	a.serveCachedLibraryJSON(w, r, func() (any, error) { return a.lib.ArtistIndex(r.Context(), mode) })
 }
 
 func (a *API) selectLibraryTracks(w http.ResponseWriter, r *http.Request) {
@@ -185,12 +190,49 @@ func (a *API) selectLibraryTracks(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	ids, err := a.lib.SelectTracks(q)
-	if err != nil {
-		fail(w, err)
+	// "Select all" is retried after a rejected attempt more often than it is changed,
+	// and a retry must not pay for the aggregation again.
+	a.serveCachedLibraryJSON(w, r, func() (any, error) {
+		ids, err := a.lib.SelectTracks(q)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"track_ids": ids, "total": len(ids)}, nil
+	})
+}
+
+// libraryNewAlbums answers the home-page "newly added albums" grid without
+// shipping the whole catalog: one aggregated row per album group, newest first.
+func (a *API) libraryNewAlbums(w http.ResponseWriter, r *http.Request) {
+	if a.lib == nil {
+		writeErrorCode(w, http.StatusServiceUnavailable, "library_unavailable", "媒体库未启用")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"track_ids": ids, "total": len(ids)})
+	limit := 200
+	if s := r.URL.Query().Get("limit"); s != "" {
+		n, err := strconv.Atoi(s)
+		if err != nil || n <= 0 {
+			writeErrorCode(w, http.StatusBadRequest, "positive_integer_required", "limit 必须为正整数", map[string]any{"field": "limit"})
+			return
+		}
+		limit = n
+	}
+	// The play middleware marks these routes no-store; a few seconds of shared
+	// freshness is harmless here (no per-user data) and cheap for the 15s poll. The
+	// cached payload below adds the ETag that makes the revalidation free.
+	a.serveCachedLibraryJSON(w, r, func() (any, error) { return a.lib.NewAlbums(r.Context(), limit) })
+}
+
+// libraryStats serves the four home-page counters from the precomputed rows,
+// written by the same rebuild that refreshes track_keys and the artist index.
+func (a *API) libraryStats(w http.ResponseWriter, r *http.Request) {
+	if a.lib == nil {
+		writeErrorCode(w, http.StatusServiceUnavailable, "library_unavailable", "媒体库未启用")
+		return
+	}
+	// The folders card reads the per-source counts out of this same flat map, so the
+	// settings page asks for it instead of running a folders browse for 2.5 seconds.
+	a.serveCachedLibraryJSON(w, r, func() (any, error) { return a.lib.LibraryStats(r.Context()) })
 }
 
 func (a *API) patchMount(w http.ResponseWriter, r *http.Request) {

@@ -252,6 +252,31 @@ systemctl daemon-reload
 systemctl enable "$UNIT"
 systemctl restart "$UNIT"
 
+# --- 自升级的 root 置换助手 ---
+# 加固单元里服务端账户写不了 /usr/bin（ProtectSystem=strict + root 属主文件），
+# 置换只能交给 root 侧的一次性助手：服务把校验过的发布包暂存到
+# $DATA_DIR/update 并留下 pending.upgrade，hifihub-apply-update.path 看到该文件就
+# 以 root 运行助手完成置换与重启。装了这一套，控制台的「升级」按钮在加固安装上
+# 才真正可用；没装也安全——服务端会报「只读安装，未装 root 助手」并给出 root 手工
+# 命令，而不是含糊的 read-only file system。
+mkdir -p "$DATA_DIR/update"
+chown "$SVC_USER:$SVC_USER" "$DATA_DIR/update"
+APU_SRC="$SCRIPT_DIR/hifihub-apply-update"
+if [ -f "$APU_SRC" ] && [ -f "$SCRIPT_DIR/hifihub-apply-update.path" ]; then
+  log "安装 root 置换助手 /usr/local/libexec/hifihub-apply-update"
+  install -m 0755 -o root -g root "$APU_SRC" /usr/local/libexec/hifihub-apply-update
+  install -m 0644 -o root -g root "$SCRIPT_DIR/hifihub-apply-update.service" \
+    /etc/systemd/system/hifihub-apply-update.service
+  # systemd 不展开单元路径里的变量，装的时候把状态目录写死进去。
+  sed "s|@DATA_DIR@|$DATA_DIR|g" "$SCRIPT_DIR/hifihub-apply-update.path" \
+    >/etc/systemd/system/hifihub-apply-update.path
+  systemctl daemon-reload
+  systemctl enable --now hifihub-apply-update.path
+  log "已启用 hifihub-apply-update.path（监听 $DATA_DIR/update/pending.upgrade）。"
+else
+  log "提示：发布包里缺少 hifihub-apply-update 三件套（旧包），服务端自升级在加固安装下仍需 root 手工置换。"
+fi
+
 sleep 1
 systemctl --no-pager --full status "$UNIT" 2>/dev/null || true
 
@@ -260,4 +285,37 @@ log "播放到 UPnP/DLNA 音箱时另开音频拉流端口 :7900（HIFIHUB_DLNA_
 log "健康检查：curl -s http://127.0.0.1:8080/api/v1/health"
 log "有浏览器的主机：本机打开 http://localhost:8080/ 完成管理员初始化。"
 log "无浏览器的主机：hifihub-server admin init 走本机控制套接字，admin cert show 打印需要核对的证书指纹。"
+
+# --- 接入信息打印 ---
+# 与控制台 consoleEndpoints 同源：解析 server.env 的 HTTPS 开关与端口，再列出
+# 本机可到达的局域网 IPv4（最多两条），供手机浏览器直接输入。
+env_get() { sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//p" "$CONF_DIR/server.env" 2>/dev/null | tail -n 1 | tr -d '\r' || true; }
+https_on=true
+case "$(env_get HIFIHUB_HTTPS | tr 'A-Z' 'a-z')" in
+  false|0|no|off) https_on=false ;;
+esac
+if [ "$https_on" = true ]; then
+  https_port=8443
+  https_addr="$(env_get HIFIHUB_HTTPS_ADDR)"
+  [ -n "$https_addr" ] || https_addr="$(env_get HIFIHUB_LISTEN)"
+  case "$https_addr" in
+    *:*) https_port="${https_addr##*:}" ;;
+  esac
+  [ -n "$https_port" ] || https_port=8443
+  log "接入信息（管理控制台，手机浏览器直接输入即可）："
+  lan_ips="$(ip -4 -o addr show scope global 2>/dev/null | awk '{split($4,a,"/"); print a[1]}' || true)"
+  [ -n "$lan_ips" ] || lan_ips="$(hostname -I 2>/dev/null || true)"
+  shown=0
+  for lan_ip in $lan_ips; do
+    if [ "$shown" -ge 2 ]; then break; fi
+    log "  https://${lan_ip}:${https_port}"
+    shown=$((shown+1))
+  done
+  host_name="$(hostname 2>/dev/null || true)"
+  if [ -n "$host_name" ]; then
+    log "  https://${host_name}:${https_port}"
+  fi
+  log "  完整地址列表、复制按钮与配对二维码：控制台 设置 → 关于我们 → 「怎么连接」卡。"
+fi
+
 log "下一步：导入签名公钥 -> 上传已签名制品 -> 签发终端注册令牌（见 INSTALL.md）。"

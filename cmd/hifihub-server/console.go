@@ -22,6 +22,7 @@ import (
 	"hifihub/server/internal/config"
 	"hifihub/server/internal/secure"
 	"hifihub/zat"
+	"hifihub/zat/mdns"
 )
 
 type consoleTLS struct {
@@ -88,24 +89,31 @@ func consoleCertificate(cfg config.Config) (*secure.Certificate, error) {
 		}
 		slog.Warn("configured TLS pair unusable, using the instance leaf certificate", "cert", cfg.ProvidedCert, "err", err)
 	}
-	return secure.LoadOrGenerate(cfg.DataDir, hostDNSNames(), secure.LANAddresses(), time.Now())
+	return secure.LoadOrGenerate(cfg.DataDir, hostDNSNames(cfg), secure.LANAddresses(), time.Now())
 }
 
 // hostDNSNames keeps the machine hostname in the SAN set so the address a user
-// copies from an ssh banner works without a name-mismatch warning.
-func hostDNSNames() []string {
-	name, err := os.Hostname()
-	if err != nil {
-		return nil
-	}
-	if h, _, err := net.SplitHostPort(name); err == nil {
-		name = h
-	}
-	name = strings.Trim(strings.ToLower(strings.TrimSpace(name)), ".")
+// copies from an ssh banner works without a name-mismatch warning, and adds the
+// ".local" name the mDNS advertisement publishes this host under.
+//
+// Both names come from one configured value because they must describe the same
+// host: a phone that reads <host>.local out of a multicast answer still checks that
+// name against the leaf it is handed, so a SAN that disagrees with the advertisement
+// turns a working discovery into a certificate warning. Adding a name only grows the
+// set, and a reissue reuses the stored key, so terminals keep their SPKI pin.
+func hostDNSNames(cfg config.Config) []string {
+	name := cfg.MDNSHostname
 	if name == "" || !validDNSName(name) {
 		return nil
 	}
-	return []string{name}
+	out := []string{name}
+	// A label cannot carry a dot, so an FQDN hostname is published with hyphens and
+	// the local name has to follow the same rule the responder applies.
+	local := strings.ReplaceAll(name, ".", "-") + "." + mdns.Domain
+	if local != name && validDNSName(local) {
+		out = append(out, local)
+	}
+	return out
 }
 
 func validDNSName(name string) bool {

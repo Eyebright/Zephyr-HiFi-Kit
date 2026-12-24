@@ -16,10 +16,14 @@ import (
 type fakeRunner struct {
 	calls [][]string
 	err   error
+	fn    func(name string, args []string) error
 }
 
 func (f *fakeRunner) Run(_ context.Context, name string, args ...string) (string, error) {
 	f.calls = append(f.calls, append([]string{name}, args...))
+	if f.fn != nil {
+		return "fake-output", f.fn(name, args)
+	}
 	return "fake-output", f.err
 }
 
@@ -66,6 +70,7 @@ func fakeDownload(content []byte, sum string, err error) DownloadFunc {
 func newUpgradeExec(t *testing.T, currentVer, arch string, dl DownloadFunc, run *fakeRunner, playing, protect bool) *Executor {
 	t.Helper()
 	e := New(run, "http://server", func() bool { return playing }, func() bool { return protect })
+	e.lookPath = func(string) (string, error) { return "/usr/bin/tool", nil }
 	e.SetUpgrade(arch, currentVer, t.TempDir(), dl)
 	return e
 }
@@ -198,6 +203,30 @@ func TestAgentUpgradeDpkgError(t *testing.T) {
 	}
 }
 
+func TestAgentUpgradeRequiresDpkg(t *testing.T) {
+	run := &fakeRunner{}
+	called := false
+	dl := func(_ context.Context, _, _ string) (string, error) { called = true; return "", nil }
+	e := newUpgradeExec(t, "0.3.0", "amd64", dl, run, false, true)
+	e.lookPath = func(name string) (string, error) {
+		if name == "dpkg" {
+			return "", errors.New("not found")
+		}
+		return "/usr/bin/tool", nil
+	}
+	res := e.Execute(context.Background(), serverclient.Command{Type: "agent-upgrade", Params: upParams()})
+	if res.Status != "err" || !strings.Contains(res.Log, "dpkg") {
+		t.Fatalf("missing dpkg not surfaced: %+v", res)
+	}
+	data := res.Data.(UpgradeData)
+	if data.Stage != "" {
+		t.Fatalf("stage=%q want empty before transfer", data.Stage)
+	}
+	if called || len(run.calls) != 0 {
+		t.Fatal("missing dpkg must not download or run dpkg")
+	}
+}
+
 func TestAgentUpgradeNoDownload(t *testing.T) {
 	run := &fakeRunner{}
 	e := New(run, "http://server", func() bool { return false }, func() bool { return true })
@@ -205,5 +234,47 @@ func TestAgentUpgradeNoDownload(t *testing.T) {
 	res := e.Execute(context.Background(), serverclient.Command{Type: "agent-upgrade", Params: upParams()})
 	if res.Status != "err" {
 		t.Fatal("missing download channel should be rejected")
+	}
+}
+
+// TestAgentUpgradeStageTagging asserts the machine-readable stage token reported on
+// UpgradeData for every exit of the pipeline: empty before any transfer begins, then
+// download/verify/dpkg/restart as the failure (or success) point.
+func TestAgentUpgradeStageTagging(t *testing.T) {
+	content := []byte("deb-bytes")
+	goodSum := sumOf(content)
+	cases := []struct {
+		name string
+		cur  string
+		dl   DownloadFunc
+		run  *fakeRunner
+		want string
+	}{
+		{"no channel before any stage", "0.3.0", nil, &fakeRunner{}, ""},
+		{"download fails", "0.3.0", fakeDownload(nil, "", errors.New("connection refused")), &fakeRunner{}, StageDownload},
+		{"verify fails", "0.3.0", fakeDownload(content, "deadbeef", nil), &fakeRunner{}, StageVerify},
+		{"dpkg fails", "0.3.0", fakeDownload(content, goodSum, nil), &fakeRunner{err: errors.New("dpkg: dependency problems")}, StageDpkg},
+		{"success reports restart", "0.3.0", fakeDownload(content, goodSum, nil), &fakeRunner{}, StageRestart},
+		{"already at target", "0.4.0", fakeDownload(nil, "", nil), &fakeRunner{}, StageRestart},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			e := newUpgradeExec(t, c.cur, "amd64", c.dl, c.run, false, true)
+			if c.dl == nil {
+				e = New(c.run, "http://server", func() bool { return false }, func() bool { return true })
+				e.SetUpgrade("amd64", c.cur, t.TempDir(), nil)
+			}
+			res := e.Execute(context.Background(), serverclient.Command{Type: "agent-upgrade", Params: upParams()})
+			data, ok := res.Data.(UpgradeData)
+			if !ok {
+				t.Fatalf("data type %T, want UpgradeData", res.Data)
+			}
+			if data.Stage != c.want {
+				t.Fatalf("stage=%q want %q (status=%s log=%s)", data.Stage, c.want, res.Status, res.Log)
+			}
+			if c.want == StageRestart && res.Status == "ok" && c.cur != "0.4.0" && !data.Installed {
+				t.Fatal("stage restart with ok status should mark installed")
+			}
+		})
 	}
 }

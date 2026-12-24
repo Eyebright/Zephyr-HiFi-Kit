@@ -10,6 +10,12 @@ import (
 
 var serverPCMRates = []int{44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000, 705600, 768000}
 
+// ErrDTSNoFFmpeg re-exports the decoder's missing-dependency sentinel. Playing a DTS
+// disc has no pure-Go path in this build, so the operator has to be told to install
+// something; the alias is what lets the API layer map it to a localisable code without
+// importing internal/decode, which the request layer otherwise never touches.
+var ErrDTSNoFFmpeg = decode.ErrNoFFmpeg
+
 // advertisedCodecs is the codec set the server promises, in the HELLO_ACK caps
 // and in the mDNS TXT record. One list so the two announcements cannot drift.
 var advertisedCodecs = []string{"flac", "pcm_s16le", "pcm_s24le", "pcm_s32le"}
@@ -138,9 +144,30 @@ func nextLowerRate(caps zat.Caps, current int) (int, bool) {
 	return 0, false
 }
 
+// openConvertedPCM converts a whole file (or a loopback stream URL, which is already
+// one track) to the terminal's PCM.
 func openConvertedPCM(path string, format zat.Format, rate, channels, durationMS int) (decode.Decoder, error) {
-	if format == zat.S24LE {
-		return openFallbackPCM(path, rate, channels, durationMS)
-	}
-	return openFallbackPCMFormat(path, format, rate, channels, durationMS)
+	return openConvertedWindow(path, format, rate, channels, 0, 0, durationMS)
 }
+
+// openConvertedWindow converts [start, end) samples of a local file, which is what a
+// CUE virtual track is: the source is one image file and the track is a window in it.
+// Without the window, an ffmpeg conversion of a CUE track streams the whole disc while
+// the terminal is told the length of one song.
+//
+// It is a var so the format-negotiation tests can keep stubbing the two decode seams
+// below; the no-window case still routes through them, and a windowed conversion is
+// exercised against the real decoder boundary in internal/decode's own tests.
+var openConvertedWindow = func(path string, format zat.Format, rate, channels int, start, end uint64, durationMS int) (decode.Decoder, error) {
+	if start == 0 && end == 0 {
+		if format == zat.S24LE {
+			return openFallbackPCM(path, rate, channels, durationMS)
+		}
+		return openFallbackPCMFormat(path, format, rate, channels, durationMS)
+	}
+	return openFFmpegWindow(path, format, rate, channels, start, end, durationMS)
+}
+
+// openFFmpegWindow is the windowed conversion seam, kept separate from the two above
+// because those are stubbed by capability-negotiation tests that predate CUE windows.
+var openFFmpegWindow = decode.OpenFFmpegPCMWindow

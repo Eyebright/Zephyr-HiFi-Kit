@@ -111,28 +111,75 @@ func TestListenPort(t *testing.T) {
 	}
 }
 
-// A terminal handed the loopback console origin downloads from its own console,
-// which listens on the same port, so the resolved address must never be one.
-func TestResolveInstallServerURLReplacesLoopback(t *testing.T) {
+func TestResolveInstallServerURLPrefersRouteIP(t *testing.T) {
 	a := &API{cfg: config.Config{ListenAddr: "0.0.0.0:8080"}}
 	r := httptest.NewRequest(http.MethodPost, "http://example.internal:8080/api/v1/nodes/ssh/install", nil)
+	fake := func(string, string) string { return "192.168.0.42" }
 	for _, requested := range []string{"", "http://127.0.0.1:8080", "http://localhost:8080"} {
-		got, err := a.resolveInstallServerURL(r, requested, "192.168.0.123", 22)
+		got, err := a.resolveInstallServerURLWithRoute(r, requested, "192.168.0.46", 22, fake)
 		if err != nil {
 			t.Fatalf("requested %q: %v", requested, err)
 		}
-		if got != "http://example.internal:8080" {
+		if got != "http://192.168.0.42:8080" {
 			t.Fatalf("requested %q resolved to %q", requested, got)
 		}
 	}
 }
 
-func TestResolveInstallServerURLKeepsExplicitAddress(t *testing.T) {
+// A browser may resolve zephyr.local through mDNS while a minimal Arch terminal
+// cannot. The installer must send a terminal-reachable IP candidate first and
+// keep the operator's hostname only as a fallback.
+func TestInstallServerURLCandidatesPrefersIPBeforeHostname(t *testing.T) {
+	a := &API{cfg: config.Config{
+		ListenAddr:   "0.0.0.0:80",
+		HTTPSEnabled: true,
+		HTTPSAddr:    "0.0.0.0:443",
+	}}
+	r := httptest.NewRequest(http.MethodPost, "https://zephyr.local/api/v1/nodes/ssh/install", nil)
+	r.Host = "zephyr.local"
+	fake := func(string, string) string { return "192.168.0.42" }
+
+	urls, err := a.installServerURLCandidatesWithRoute(r, "https://zephyr.local", "192.168.0.46", 22, fake)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(urls) < 3 {
+		t.Fatalf("expected fallback candidates, got %v", urls)
+	}
+	if urls[0] != "http://192.168.0.42:80" {
+		t.Fatalf("IP cleartext candidate should lead: %v", urls)
+	}
+	if !strings.Contains(urls[1], "192.168.0.42:443") {
+		t.Fatalf("configured HTTPS IP should follow: %v", urls)
+	}
+	if urls[len(urls)-1] != "https://zephyr.local:443" {
+		t.Fatalf("requested hostname should remain the fallback: %v", urls)
+	}
+}
+
+// An explicitly typed IP is the operator's intent and must not be reordered.
+func TestInstallServerURLCandidatesKeepsExplicitIP(t *testing.T) {
 	a := &API{cfg: config.Config{ListenAddr: "0.0.0.0:8080"}}
-	r := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8080/api/v1/nodes/ssh/install", nil)
-	got, err := a.resolveInstallServerURL(r, "http://10.0.0.5:8080/", "10.0.0.99", 22)
-	if err != nil || got != "http://10.0.0.5:8080" {
-		t.Fatalf("explicit address changed: %q %v", got, err)
+	r := httptest.NewRequest(http.MethodPost, "http://zephyr.local:8080/api/v1/nodes/ssh/install", nil)
+	fake := func(string, string) string { return "192.168.0.99" }
+	urls, err := a.installServerURLCandidatesWithRoute(r, "http://10.0.0.5:8080/", "10.0.0.99", 22, fake)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(urls) == 0 || urls[0] != "http://10.0.0.5:8080" {
+		t.Fatalf("explicit IP moved: %v", urls)
+	}
+}
+
+func TestTerminalServerURLKeepsSameHostLoopbackTerminal(t *testing.T) {
+	a := &API{cfg: config.Config{ListenAddr: "0.0.0.0:8080"}}
+	r := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8080/api/v1/nodes/ssh/probe", nil)
+	got, err := a.resolveInstallServerURLWithRoute(r, "", "127.0.0.1", 22, func(string, string) string { return "127.0.0.1" })
+	if err != nil {
+		t.Fatalf("same-machine terminal rejected: %v", err)
+	}
+	if want := "http://127.0.0.1:8080"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
 	}
 }
 
@@ -160,18 +207,6 @@ func TestPreferredServerURLNeverLoopback(t *testing.T) {
 		if isLoopbackHost(hostOfURL(t, u)) {
 			t.Fatalf("local list contains loopback: %q", u)
 		}
-	}
-}
-
-func TestTerminalServerURLKeepsSameHostLoopbackTerminal(t *testing.T) {
-	a := &API{cfg: config.Config{ListenAddr: "0.0.0.0:8080"}}
-	r := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8080/api/v1/nodes/ssh/probe", nil)
-	got, err := a.resolveInstallServerURL(r, "", "127.0.0.1", 22)
-	if err != nil {
-		t.Fatalf("same-machine terminal rejected: %v", err)
-	}
-	if want := "http://127.0.0.1:8080"; got != want {
-		t.Fatalf("got %q, want %q", got, want)
 	}
 }
 
@@ -274,5 +309,32 @@ func TestInstallInfoEndpoint(t *testing.T) {
 	}
 	if code := remoteGateCall(t, a, http.MethodGet, "/nodes/install-info", ""); code != http.StatusUnauthorized {
 		t.Fatalf("install-info reachable without admin login: %d", code)
+	}
+}
+
+// TestSSHInstallJobAwaitingAuthorization pins the machine-readable hand-off field: a
+// finished install reports awaiting_authorization=true (the terminal registers but must
+// be approved before it joins convergence), while running/failed jobs never set it.
+func TestSSHInstallJobAwaitingAuthorization(t *testing.T) {
+	j := newSSHInstallJob()
+	if snap := j.snapshot(); snap["awaiting_authorization"] != false {
+		t.Fatalf("running job = %v", snap["awaiting_authorization"])
+	}
+	j.finish(errors.New("boom"))
+	if snap := j.snapshot(); snap["awaiting_authorization"] != false {
+		t.Fatalf("failed job = %v", snap["awaiting_authorization"])
+	}
+	j2 := newSSHInstallJob()
+	for _, s := range sshStages {
+		j2.advance(s, "")
+	}
+	j2.finish(nil)
+	snap := j2.snapshot()
+	if snap["state"] != "done" || snap["awaiting_authorization"] != true {
+		t.Fatalf("done job = %+v", snap)
+	}
+	raw, err := json.Marshal(snap)
+	if err != nil || !strings.Contains(string(raw), `"awaiting_authorization":true`) {
+		t.Fatalf("serialized snapshot = %s err=%v", raw, err)
 	}
 }

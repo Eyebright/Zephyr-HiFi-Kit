@@ -2,7 +2,7 @@
 .settings-layout { display: block; }
 .settings-main, #settings-content { min-width: 0; }
 .settings-section-heading { margin: 24px 0 16px; }
-.settings-anchors { position: sticky; top: 62px; z-index: 20; display: flex; flex-wrap: wrap; gap: 6px; margin: 14px 0 6px; padding: 8px 0; background: rgba(var(--bg-rgb),.85); backdrop-filter: blur(8px); }
+.settings-anchors { position: sticky; top: 62px; z-index: 20; display: flex; flex-wrap: wrap; gap: 6px; margin: 14px 0 6px; padding: 8px 0; background: rgba(var(--bg-rgb),.85); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
 .settings-block { scroll-margin-top: 118px; }
 .settings-block .settings-section-heading { margin-top: 18px; }
 .settings-section-heading h2 { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 19px; }
@@ -28,6 +28,12 @@
 .settings-note.err > .ic { color: var(--red); }
 .settings-admin { border-color: rgba(var(--amber-rgb),.3); background: linear-gradient(125deg, rgba(var(--amber-rgb),.055), var(--card) 65%); }
 .settings-admin .settings-note { margin: 12px 0; }
+/* 已解锁时管理员卡整块留白不如收起来：节点设 hidden，锚点条直接顶上去。 */
+.settings-admin[hidden] { display: none; }
+/* 会话状态与锁定入口跟在称呼卡末尾，用一条虚线分开填写区与会话区。 */
+.settings-session-foot { margin-top: 14px; padding-top: 12px; border-top: 1px dashed var(--line); }
+.settings-session-foot:empty { margin-top: 0; padding-top: 0; border-top: 0; }
+.settings-session-foot .settings-note { margin: 10px 0 12px; }
 .settings-auth-form { display: flex; align-items: flex-end; gap: 12px; max-width: 620px; }
 .settings-auth-form .field { flex: 1; margin: 0; }
 .settings-auth-form .btn { min-height: 40px; }
@@ -42,6 +48,46 @@
 .settings-about-update { margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--soft); }
 #settings-language-status:not(:empty), [data-xp-language-feedback]:not(:empty) { margin-top: 12px; }
 .settings-language-card .settings-note { margin-bottom: 0; }
+/* 播放控制台背景 picker. Each choice is a live miniature of the effect it names, painted
+   from the same palette tokens the canvas reads, so the picker cannot drift from the
+   console. Colours stay solid tokens with element opacity because the guard bans raw
+   rgba() literals; the caption is decorative, hence hidden where it cannot fit. */
+.settings-backdrop-card .field { width: min(100%, 320px); margin: 0; }
+.settings-backdrop-card select { width: 100%; min-height: 40px; }
+.settings-backdrop-card .settings-note { margin-bottom: 0; }
+.xp-backdrop { display: flex; flex-direction: column; gap: 14px; }
+.xp-backdrop-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.xp-fx-choice { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 10px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); color: var(--text); text-align: left; cursor: pointer; transition: border-color .15s, background .15s; }
+.xp-fx-choice:hover { border-color: var(--amber); }
+.xp-fx-choice.xp-on { border-color: var(--amber); background: var(--raised); }
+.xp-fx-choice:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+.xp-fx-name { font-size: 13px; font-weight: 600; }
+.xp-fx-note { font-size: 11px; line-height: 1.5; color: var(--faint); }
+.xp-fx-choice.xp-on .xp-fx-note { color: var(--muted); }
+.xp-fx-swatch { display: block; position: relative; width: 100%; height: 44px; overflow: hidden; border-radius: var(--r-sm); background: var(--bg); }
+.xp-fx-swatch-fall i { position: absolute; left: 0; right: 0; height: 26%; border-radius: 3px; background: linear-gradient(to right, var(--faint), var(--amber) 45%, var(--cyan) 78%, var(--magenta)); }
+.xp-fx-swatch-fall i:nth-child(1) { top: 8%; }
+.xp-fx-swatch-fall i:nth-child(2) { top: 37%; opacity: .6; }
+.xp-fx-swatch-fall i:nth-child(3) { top: 66%; opacity: .3; }
+.xp-fx-swatch-bars { display: flex; align-items: flex-end; gap: 3px; padding: 0 5px; }
+.xp-fx-swatch-bars i { flex: 1 0 auto; width: 3px; border-radius: 1px; opacity: .78; background: linear-gradient(to top, var(--faint), var(--amber) 55%, var(--cyan)); }
+.xp-fx-swatch-bars i:nth-child(1) { height: 22%; }
+.xp-fx-swatch-bars i:nth-child(2) { height: 46%; }
+.xp-fx-swatch-bars i:nth-child(3) { height: 32%; }
+.xp-fx-swatch-bars i:nth-child(4) { height: 68%; }
+.xp-fx-swatch-bars i:nth-child(5) { height: 44%; }
+.xp-fx-swatch-bars i:nth-child(6) { height: 88%; }
+.xp-fx-swatch-bars i:nth-child(7) { height: 58%; }
+.xp-fx-swatch-bars i:nth-child(8) { height: 36%; }
+.xp-fx-swatch-bars i:nth-child(9) { height: 64%; }
+.xp-fx-swatch-bars i:nth-child(10) { height: 28%; }
+.xp-fx-swatch-bars i:nth-child(11) { height: 40%; }
+.xp-fx-swatch-bars i:nth-child(12) { height: 18%; }
+.xp-fx-swatch-curve svg { position: absolute; left: 4px; width: calc(100% - 8px); height: 56%; }
+.xp-fx-swatch-curve svg:first-of-type { top: 3px; }
+.xp-fx-swatch-curve path { fill: var(--cyan); fill-opacity: .3; stroke: var(--amber); stroke-width: 1.2; }
+.xp-fx-swatch-curve .xp-fx-mirror { top: 55%; transform: scaleY(-1); }
+.xp-fx-swatch-curve .xp-fx-mirror path { stroke: none; fill: var(--violet); fill-opacity: .22; }
 #settings-profile-content form .btn { margin-top: 12px; }
 .settings-card-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; }
 .settings-card-foot { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--soft); color: var(--muted); font-size: 12px; }
@@ -59,17 +105,33 @@
 .settings-source-title > span { font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
 .settings-source-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; margin-top: 12px; color: var(--muted); font-size: 12px; }
 .settings-source-detail { margin: 10px 0 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
-/* Per-source incremental scan override: the switch, an optional own interval and a
-   save button that stays blocked until the row differs from the stored value. */
+/* Per-source incremental scan override: the switch, an optional own interval, the
+   directories this source must not index, and a save button that stays blocked until the
+   row differs from the stored value. */
 .settings-source-scan { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--soft); }
 .settings-source-scan fieldset { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 8px 12px; }
 .settings-source-scan .field { margin: 0; min-width: 128px; }
-/* The row's one explanation line owns a line of its own instead of squeezing in beside the button. */
+/* The exclusion list owns a line: folder paths are unreadable in a 128px column. */
+.settings-source-scan .settings-scan-ignore { flex-basis: 100%; min-width: 0; }
+.settings-source-scan .settings-scan-ignore textarea { min-height: 56px; resize: vertical; font-family: var(--mono, monospace); }
+/* The row's explanation lines own a line each instead of squeezing in beside the button. */
 .settings-source-scan .f-hint { flex-basis: 100%; }
 .settings-source-scan .btn { min-height: 38px; }
 .settings-source-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+/* S1: the folded actions live in a details menu under 更多…; the destructive cluster
+   keeps a separated look inside the menu so 移除/删除 never read as ordinary rows. */
+.settings-source-more summary {
+  display: inline-flex; align-items: center; gap: 6px; cursor: pointer;
+  min-height: 30px; padding: 4px 12px; border: 1px solid var(--line); border-radius: var(--r-sm);
+  color: var(--muted); font-size: 12px; font-weight: 600; background: none; list-style: none;
+}
+.settings-source-more summary::-webkit-details-marker { display: none; }
+.settings-source-more summary::after { content: "▾"; color: var(--faint); font-size: 10px; }
+.settings-source-more[open] > summary { color: var(--gold); border-color: var(--gold); }
+.settings-source-more-list { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; flex-basis: 100%; padding-top: 2px; }
 /* Dropping an index is the only irreversible thing in the row, so it keeps its own separated cluster. */
 .settings-source-actions .settings-source-danger { margin-left: auto; padding-left: 12px; border-left: 1px solid var(--soft); }
+.settings-source-more-list .settings-source-danger { margin-left: 0; padding: 8px 0 0; border-left: 0; border-top: 1px solid var(--soft); flex-basis: 100%; display: flex; gap: 8px; flex-wrap: wrap; }
 .settings-test-result:not(:empty) { margin-top: 12px; }
 .settings-test-result .settings-note { margin-bottom: 0; }
 /* The allowed-roots list is a simple vertical stack of monospace paths; each one is
@@ -105,6 +167,8 @@
 .settings-disclaimer-list { margin: 14px 0; padding-left: 20px; color: var(--muted); font-size: 13px; line-height: 1.8; }
 .settings-disclaimer-list li + li { margin-top: 8px; }
 .settings-disclaimer-list strong { color: var(--text); }
+/* S5: long preamble folds — the details variants keep the body rhythm tight on open. */
+.settings-disclaimer-fold .settings-disclaimer-list, .settings-restore-note p { margin-top: 2px; }
 .settings-count-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin-top: 16px; }
 .settings-count-grid > .settings-note { grid-column: 1 / -1; margin: 0; }
 .settings-count { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border: 1px solid var(--soft); border-radius: var(--r-sm); background: var(--surface); }
@@ -150,6 +214,13 @@
   .settings-source-scan .btn { align-self: flex-start; }
   .settings-count-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+/* ≤980px 触控断点三件套（对齐 controller.css 的 pop 菜单）：更多菜单的开关与
+   菜单项命中区 44px、字号上调。放在 760 段之后，保证最窄屏也不回落到 36px。 */
+@media (max-width: 980px) {
+  .settings-source-more summary { min-height: 44px; font-size: 13px; }
+  .settings-source-more-list .btn { min-height: 44px; }
+  .settings-source-more summary::after { font-size: 12px; }
+}
 @media (prefers-reduced-motion: reduce) {
   .settings-page *, .settings-page *::before, .settings-page *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
@@ -171,22 +242,18 @@
 .settings-advanced[open] > summary { color: var(--gold); }
 .settings-advanced .f-hint { margin: 2px 0 8px; }
 
-/* Live scan progress inside a music-source row. */
-.settings-scan-prog:empty { display: none; }
-.settings-scan-prog .scan-bar { height: 6px; border-radius: 4px; background: var(--soft); border: 1px solid var(--line); overflow: hidden; margin: 8px 0 4px; }
-.settings-scan-prog .scan-bar > span { display: block; height: 100%; background: linear-gradient(90deg, var(--amber), var(--gold)); transition: width .4s; }
-.settings-scan-prog .scan-bar.indet > span { width: 35% !important; animation: scan-indet 1.1s ease-in-out infinite alternate; }
+/* Live scan and cover-fill progress bars. */
+.settings-scan-prog:empty, .settings-cover-fill-progress:empty { display: none; }
+.settings-scan-prog .scan-bar, .settings-cover-fill-progress .scan-bar { height: 6px; border-radius: 4px; background: var(--soft); border: 1px solid var(--line); overflow: hidden; margin: 8px 0 4px; }
+.settings-scan-prog .scan-bar > span, .settings-cover-fill-progress .scan-bar > span { display: block; height: 100%; background: linear-gradient(90deg, var(--amber), var(--gold)); transition: width .4s; }
+.settings-scan-prog .scan-bar.indet > span, .settings-cover-fill-progress .scan-bar.indet > span { width: 35% !important; animation: scan-indet 1.1s ease-in-out infinite alternate; }
 @keyframes scan-indet { from { margin-left: 0; } to { margin-left: 65%; } }
 
-/* Playback EQ card. The band sliders themselves come from style.css; this lays out the picker
-   rows so the card reads like the rest of the page instead of a second console. */
-.settings-eq-head { display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; }
-.settings-eq-head .field { flex: 1 1 220px; margin: 0; }
-.settings-eq-foot { display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
-.settings-eq-foot .field { flex: 1 1 220px; margin: 0; }
-.settings-eq-foot .btn { min-height: 38px; }
-.settings-eq-list { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--soft); }
-.settings-eq-list h4 { margin: 0 0 4px; font-size: 13px; color: var(--muted); }
-.settings-eq-preset { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 7px 0; border-bottom: 1px solid var(--line); }
-.settings-eq-preset > span:first-child { flex: 1 1 140px; overflow-wrap: anywhere; }
-.settings-eq-preset .btn { margin-left: auto; }
+/* 接入信息卡：一行一个可达地址，右侧跟随复制按钮。 */
+.connect-list { display: flex; flex-direction: column; gap: 8px; margin: 10px 0; }
+.connect-list .connect-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r, 10px); background: var(--soft); }
+.connect-list .connect-row .mono { word-break: break-all; }
+/* 首条地址的二维码：浅色底板与内边距由 style.css 的 .qr-frame 统一给出，
+   这里只让底板按码宽收缩，不把整行卡片撑成一条白带。 */
+.connect-qr { width: fit-content; margin: 2px 0 4px; }
+.connect-qr .qr-svg { width: min(9.75rem, 58vw); }

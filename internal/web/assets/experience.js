@@ -7,7 +7,8 @@ const XP = {
   route: "", navEpoch: 0, initialized: false, media: null,
   languageSeq: 0, languageEditSeq: 0, languageBusy: false, languageLoading: false,
   languageLoaded: false, languageDraft: null, languageDirty: false, languageNotice: "", languageNoticeKind: "info",
-  preferenceNotice: "", preferenceNoticeKind: "info"
+  preferenceNotice: "", preferenceNoticeKind: "info",
+  backdropStyle: "", backdropNotice: "", backdropNoticeKind: "info"
 };
 const EXPERIENCE_STEPS = ["管理员与安全", "添加音乐源", "连接播放终端"];
 // Preserve the exported array interface while resolving labels at render time.
@@ -28,16 +29,22 @@ const NAV_LIB_TABS = [
   ["composers", "navCatComposers", "edit"],
   ["folders", "navCatFolders", "folder"]
 ];
-// 播放设备 is a group now: the topology map and the working list are two places an
-// operator goes to on that page, not one page with hidden layers. The package inventory
-// lives in settings (组件与软件包) beside the component sources it documents.
+// 播放设备 is a group again: the topology map, the working list and the package inventory are
+// three places an operator goes to, pinned in the bottom slot where 设置 used to sit.
 const NAV_DEVICE_TABS = [
   ["map", "navDevicesTopology", "layers"],
-  ["list", "navDevicesList", "listView"]
+  ["list", "navDevicesList", "listView"],
+  ["packages", "navDevicesPackages", "box"]
 ];
 function devicesSubTab() {
+  if (S.view === "packages") return "packages";
   if (S.view !== "devices") return "";
   return typeof TOPO !== "undefined" && TOPO.mode === "list" ? "list" : "map";
+}
+function openDevicesTab(tab) {
+  if (tab === "packages") { setView("packages"); return; }
+  if (typeof tpSetMode === "function") tpSetMode(tab === "list" ? "list" : "map");
+  if (S.view === "devices") renderSidebarNav(); else setView("devices");
 }
 function renderSidebarNav(languageOnly = false) {
   const route = S.view + (S.view === "settings" ? ":" + SETTINGS.section : S.view === "library" ? ":" + (S.libTab || "albums") : S.view === "devices" ? ":" + devicesSubTab() : "");
@@ -58,14 +65,12 @@ function renderSidebarNav(languageOnly = false) {
   const playlistChildren = (S.playlists || []).map(p => settingsHTML`<button type="button" class="xp-settings-link${detailId === p.id ? " active" : ""}" data-act="xp-open-playlist" data-id="${esc(p.id)}" title="${esc(p.name)}"${detailId === p.id ? ' aria-current="page"' : ""}>${icon("music", 15)}<span class="truncate">${esc(p.name)}</span><span class="xp-pl-count">${esc(I18n.number(p.count || 0))}</span></button>`).join("");
   const playlists = settingsHTML`<div class="xp-settings-group"><button type="button" class="nav-item xp-settings-toggle${auxTab && libTab === "playlists" ? " active" : ""}" data-act="xp-playlists-toggle" aria-expanded="${XP.playlistsOpen}" aria-controls="sidebar-playlists">${icon("layers", 17)}<span>${esc(appT("navPlaylists"))}</span>${icon("chevR", 14, "xp-chevron")}</button><div id="sidebar-playlists" class="xp-settings-children xp-playlist-children"${XP.playlistsOpen ? "" : " hidden"}>${playlistChildren || settingsHTML`<div class="xp-settings-empty">${esc(appT("navNoPlaylists"))}</div>`}<button type="button" class="xp-settings-link" data-act="xp-new-playlist">${icon("plus", 15)}<span>${esc(appT("navNewPlaylist"))}</span></button></div></div>`;
   const library = settingsHTML`<div class="xp-settings-group"><button type="button" class="nav-item xp-settings-toggle${libCategory ? " active" : ""}" data-act="xp-library-toggle" aria-expanded="${XP.libraryOpen}" aria-controls="sidebar-library">${icon("library", 17)}<span>${esc(appT("m066"))}</span>${icon("chevR", 14, "xp-chevron")}</button><div id="sidebar-library" class="xp-settings-children"${XP.libraryOpen ? "" : " hidden"}>${NAV_LIB_TABS.map(([tab, key, ic]) => settingsHTML`<button type="button" class="xp-settings-link${libCategory && libTab === tab ? " active" : ""}" data-act="xp-lib-tab" data-tab="${esc(tab)}"${libCategory && libTab === tab ? ' aria-current="page"' : ""}>${icon(ic, 15)}<span>${esc(appT(key))}</span></button>`).join("")}</div></div>`;
-  const settings = NAV.find(n => n.id === "settings");
-  const settingsActive = S.view === "settings";
-  const settingsGroup = settingsHTML`<div class="nav-bottom"><button type="button" class="nav-item${settingsActive ? " active" : ""}" data-act="settings-open" data-section="profile"${settingsActive ? ' aria-current="page"' : ""}>${icon(settings.icon, 17)}<span>${esc(settings.name)}</span></button></div>`;
+  // Settings lives in the topbar as a direct entry; the pinned bottom slot carries the
+  // 播放设备 group, and the mobile drawer renders this same list.
   const devTab = devicesSubTab();
-  // Choosing an output is what the console is opened for, so it sits beside 主页 instead of
-  // waiting behind the library group; the mobile drawer renders this same list.
-  const devices = typeof controllerT === "function" ? settingsHTML`<div class="xp-settings-group"><button type="button" class="nav-item xp-settings-toggle${S.view === "devices" ? " active" : ""}" data-act="xp-devices-toggle" aria-expanded="${XP.devicesOpen}" aria-controls="sidebar-devices">${icon("speaker", 17)}<span>${esc(controllerT("devices"))}</span>${icon("chevR", 14, "xp-chevron")}</button><div id="sidebar-devices" class="xp-settings-children"${XP.devicesOpen ? "" : " hidden"}>${NAV_DEVICE_TABS.map(([tab, key, ic]) => settingsHTML`<button type="button" class="xp-settings-link${devTab === tab ? " active" : ""}" data-act="xp-devices-tab" data-tab="${tab}"${devTab === tab ? ' aria-current="page"' : ""}>${icon(ic, 15)}<span>${esc(appT(key))}</span></button>`).join("")}</div></div>` : "";
-  nav.innerHTML = [item(NAV[0]), devices, library, aux("favorites", appT("navFavorites"), "heart"), playlists, settingsGroup].join("");
+  const devicesActive = S.view === "devices" || S.view === "packages";
+  const devices = typeof controllerT === "function" ? settingsHTML`<div class="nav-bottom"><div class="xp-settings-group"><button type="button" class="nav-item xp-settings-toggle${devicesActive ? " active" : ""}" data-act="xp-devices-toggle" aria-expanded="${XP.devicesOpen}" aria-controls="sidebar-devices">${icon("speaker", 17)}<span>${esc(controllerT("devices"))}</span>${icon("chevR", 14, "xp-chevron")}</button><div id="sidebar-devices" class="xp-settings-children"${XP.devicesOpen ? "" : " hidden"}>${NAV_DEVICE_TABS.map(([tab, key, ic]) => settingsHTML`<button type="button" class="xp-settings-link${devTab === tab ? " active" : ""}" data-act="xp-devices-tab" data-tab="${tab}"${devTab === tab ? ' aria-current="page"' : ""}>${icon(ic, 15)}<span>${esc(appT(key))}</span></button>`).join("")}</div></div></div>` : "";
+  nav.innerHTML = [item(NAV[0]), library, aux("favorites", appT("navFavorites"), "heart"), playlists, devices].join("");
   if (typeof controllerNav === "function") controllerNav();
   const audit = $("#top-audit");
   if (audit) {
@@ -76,12 +81,10 @@ function renderSidebarNav(languageOnly = false) {
   if (focused) Array.from(nav.querySelectorAll("button")).find(el => el.dataset.act === focused.act && el.dataset.view === focused.view && el.dataset.section === focused.section && el.dataset.tab === focused.tab)?.focus();
   if (changed) experiencePaintOnboarding();
 }
-function experienceOpenSettings() { XP.settingsOpen = true; toggleExperienceNav(false); }
-// The devices group drives one page with two modes; the mode is chosen before the
-// shell renders rather than repainted after it.
-function openDevicesTab(tab) {
-  if (typeof tpSetMode === "function") tpSetMode(tab === "list" ? "list" : "map");
-  if (S.view === "devices") renderSidebarNav(); else setView("devices");
+function experienceOpenSettings() {
+  XP.settingsOpen = true;
+  if (typeof closeSleepPopovers === "function") closeSleepPopovers();
+  toggleExperienceNav(false);
 }
 let sidebarPlaylistSig = "";
 // refreshSidebarPlaylists re-renders only when playlist names or counts change.
@@ -133,16 +136,9 @@ function experienceValidateProfile(value) {
   if ((value.onboarding_complete && value.onboarding_step !== 3) || (value.onboarding_step > 1 && !value.display_name.trim() && !(value.legacy && value.onboarding_complete))) throw new Error("管理员资料与引导进度不一致，请重新检查，不能跳过姓名设置。");
   return { display_name: value.display_name, onboarding_step: value.onboarding_step, onboarding_complete: value.onboarding_complete, legacy: value.legacy };
 }
-function experiencePaintAccount() {
-  const name = XP.profile?.display_name.trim() || "", label = $("#xp-account-label"), button = $("#xp-account");
-  if (label) label.textContent = name || settingsT("管理员");
-  button?.setAttribute("aria-label", name ? settingsT("{name} · 管理员与偏好", { name }) : settingsT("管理员与偏好"));
-  button?.setAttribute("title", name || settingsT("管理员与偏好"));
-}
 function experienceSetProfile(profile) {
   const changed = JSON.stringify(XP.profile) !== JSON.stringify(profile);
   XP.profile = profile;
-  experiencePaintAccount();
   if (changed) document.dispatchEvent(new CustomEvent("profile-updated", { detail: { ...profile } }));
 }
 async function refreshExperienceProfile(current = () => true) {
@@ -187,6 +183,10 @@ async function bootstrapExperience() {
   }
 }
 function experienceSessionChanged(invalidate = false) {
+  // V12: the terminal center used to wrap this function at load time to keep its admin copy in
+  // step with the session. The explicit hook keeps that behavior without depending on the order
+  // the scripts were loaded in, and it runs first, exactly as the wrapper did.
+  if (typeof terminalCenterSessionChanged === "function") terminalCenterSessionChanged(invalidate);
   const authenticated = settingsAdmin();
   const changed = authenticated !== XP.authenticated;
   if (invalidate || (XP.authenticated && !authenticated)) {
@@ -200,6 +200,8 @@ function experienceSessionChanged(invalidate = false) {
     startDeviceEvents(true); invalidateDeviceInventory();
   }
   if (changed || invalidate || !SETTINGS.session) experiencePaintOnboarding();
+  // 控制台 EQ 面板的读写权限跟着会话走：解锁后不必刷新页面就能拖动滑杆。
+  if (changed && typeof paintPlayerEQ === "function") paintPlayerEQ();
   experienceApplyAccess();
 }
 function experienceAuthenticationStarted() {
@@ -226,7 +228,7 @@ function experienceButton(action, label, options = {}) {
 }
 function experienceProfileShell() { return settingsHTML`<div id="settings-profile-content">${experienceProfileContent()}</div>`; }
 function experienceProfileContent() {
-  return settingsHTML`<section class="card"><h3>${icon("user", 17)} 怎么称呼你？</h3>${!XP.profile ? settingsNote("正在读取管理员资料…") : settingsHTML`<form data-experience-form="xp-profile-save"><label class="field" for="settings-display-name"><span>管理员姓名 / 称呼（必填）</span><input class="inp" id="settings-display-name" name="display_name" autocomplete="name" maxlength="80" required value="${esc(XP.profile.display_name)}" data-xp-admin data-xp-lock${!settingsAdmin() || XP.busy ? " disabled" : ""}></label>${experienceButton("xp-profile-save", "保存称呼", { primary: true, admin: true })}</form>`}<div id="settings-profile-error" role="status" aria-live="polite"></div>${XP.profile && !XP.profile.onboarding_complete ? experienceButton("xp-resume", "继续使用引导") : ""}</section>${experienceLanguageCard()}`;
+  return settingsHTML`<section class="card"><h3>${icon("user", 17)} 怎么称呼你？</h3>${!XP.profile ? settingsNote("正在读取管理员资料…") : settingsHTML`<form data-experience-form="xp-profile-save"><label class="field" for="settings-display-name"><span>管理员姓名 / 称呼（必填）</span><input class="inp" id="settings-display-name" name="display_name" autocomplete="name" maxlength="80" required value="${esc(XP.profile.display_name)}" data-xp-admin data-xp-lock${!settingsAdmin() || XP.busy ? " disabled" : ""}></label>${experienceButton("xp-profile-save", "保存称呼", { primary: true, admin: true })}</form>`}<div id="settings-profile-error" role="status" aria-live="polite"></div>${XP.profile && !XP.profile.onboarding_complete ? experienceButton("xp-resume", "继续使用引导") : ""}${typeof settingsSessionFooter === "function" ? settingsSessionFooter() : ""}</section>${experienceLanguageCard()}${experienceBackdropCard()}`;
 }
 function experienceLanguageOptions(value, preference = false) {
   const options = preference ? [["server", settingsT("服务端默认")], ["browser", settingsT("跟随浏览器")]] : [];
@@ -237,6 +239,81 @@ function experienceBrowserLanguage(id = "ui-language-preference") {
   const preference = typeof I18n !== "undefined" ? I18n.preference : "server";
   return settingsHTML`<div class="xp-browser-language"><label class="field" for="${id}"><span>此浏览器语言</span><select class="inp" id="${id}" data-change="xp-language-preference">${experienceLanguageOptions(preference, true)}</select></label><div data-xp-language-feedback role="status" aria-live="polite">${XP.preferenceNotice ? settingsNote(XP.preferenceNotice, XP.preferenceNoticeKind) : ""}</div></div>`;
 }
+// Miniature of each backdrop style, drawn in CSS so the picker shows the effect rather
+// than describing it. The bar heights live in the stylesheet: the row is decoration, and
+// a swatch that carried them inline would be layout the guard exists to keep out.
+function experienceBackdropSwatch(style) {
+  if (style === "bars") {
+    return `<span class="xp-fx-swatch xp-fx-swatch-bars" aria-hidden="true">${"<i></i>".repeat(12)}</span>`;
+  }
+  if (style === "curve") {
+    const line = "M1 16 C6 16 7 4 12 5 C17 6 17 15 22 13 C27 11 27 2 32 4 C37 6 38 14 42 12 C44 11 46 9 47 9 L47 21 L1 21 Z";
+    return `<span class="xp-fx-swatch xp-fx-swatch-curve" aria-hidden="true"><svg viewBox="0 0 48 22" preserveAspectRatio="none"><path d="${line}"></path></svg><svg class="xp-fx-mirror" viewBox="0 0 48 22" preserveAspectRatio="none"><path d="${line}"></path></svg></span>`;
+  }
+  return `<span class="xp-fx-swatch xp-fx-swatch-fall" aria-hidden="true"><i></i><i></i><i></i></span>`;
+}
+function experienceBackdropEntry(style) {
+  const list = Array.isArray(XP_BACKDROP) ? XP_BACKDROP : [];
+  return list.find(item => item.style === style) || list[0] || { style: "waterfall", label: "瀑布频谱", desc: "" };
+}
+// The card holds the resolved style the same way it holds the language preference: localStorage
+// is read once per page load, then repainted from state, so a language change or an unrelated
+// re-render never touches storage for the backdrop.
+function experienceBackdropCurrent() {
+  const known = entry => Array.isArray(XP_BACKDROP) && XP_BACKDROP.some(item => item.style === entry);
+  if (known(XP.backdropStyle)) return XP.backdropStyle;
+  XP.backdropStyle = typeof plyFxStyle === "function" ? plyFxStyle() : "waterfall";
+  return known(XP.backdropStyle) ? XP.backdropStyle : "waterfall";
+}
+// One card per style, built from XP_BACKDROP in app.js: the select and the pictures are the
+// same list, so the picker can never offer an effect the canvas cannot draw.
+function experienceBackdropPicker() {
+  const current = experienceBackdropCurrent();
+  const list = Array.isArray(XP_BACKDROP) ? XP_BACKDROP : [];
+  const options = list.map(entry => `<option value="${esc(entry.style)}"${entry.style === current ? " selected" : ""}>${esc(settingsT(entry.label))}</option>`).join("");
+  const choices = list.map(entry => {
+    const on = entry.style === current;
+    return `<button type="button" class="xp-fx-choice${on ? " xp-on" : ""}" data-act="xp-backdrop-choice" data-style="${esc(entry.style)}" aria-pressed="${on}">${experienceBackdropSwatch(entry.style)}<b class="xp-fx-name">${esc(settingsT(entry.label))}</b><span class="xp-fx-note">${esc(settingsT(entry.desc))}</span></button>`;
+  }).join("");
+  return settingsHTML`<div class="xp-backdrop"><label class="field" for="player-backdrop-style"><span>背景效果</span><select class="inp" id="player-backdrop-style" data-change="xp-backdrop-style">${options}</select></label><div class="xp-backdrop-choices">${choices}</div></div>`;
+}
+function experienceBackdropCard() {
+  return settingsHTML`<section class="card settings-backdrop-card"><h3>${icon("wave", 17)} 播放控制台背景</h3><p>选择播放控制台的背景效果，只影响当前浏览器，切换后立即生效。</p>${experienceBackdropPicker()}<div data-xp-backdrop-feedback role="status" aria-live="polite">${XP.backdropNotice ? settingsNote(XP.backdropNotice, XP.backdropNoticeKind) : ""}</div></section>`;
+}
+// One entry point for both controls. An unknown style is refused rather than stored, and
+// a storage failure still applies the effect: the notice says which of the two happened.
+function experienceBackdropChanged(value) {
+  if (typeof plyFxSetStyle !== "function") return false;
+  const out = plyFxSetStyle(value);
+  XP.backdropStyle = out.style;
+  // Notices hold the zh-CN source and are translated on render, the same way the
+  // language preference notice does, so a repaint in another locale keeps them current.
+  if (out.style !== value) {
+    XP.backdropNotice = "未认识该背景效果，已回到瀑布频谱。";
+    XP.backdropNoticeKind = "warn";
+  } else {
+    XP.backdropNotice = out.saved
+      ? "背景效果已应用并保存到此浏览器。"
+      : "浏览器无法保存背景效果偏好，本次切换仍已生效；关闭页面后可能恢复原设置。";
+    XP.backdropNoticeKind = out.saved ? "info" : "warn";
+  }
+  experienceBackdropFeedback();
+  settingsToast(XP.backdropNotice, XP.backdropNoticeKind === "info" ? "ok" : "warn");
+  return true;
+}
+// Repaint keeps the picker on the stored style, and a live console follows the same
+// value: the card is the editor, PLY.fx is the preview.
+function experienceBackdropFeedback() {
+  const styles = typeof PLY_FX_STYLES === "object" ? PLY_FX_STYLES : ["waterfall", "bars", "curve"];
+  const current = experienceBackdropCurrent();
+  for (const select of $$("[data-change='xp-backdrop-style']")) if (styles.includes(current)) select.value = current;
+  for (const btn of $$("[data-act='xp-backdrop-choice']")) {
+    const on = btn.dataset.style === current;
+    if (btn.classList.contains("xp-on") !== on) btn.classList.toggle("xp-on", on);
+    if (btn.getAttribute("aria-pressed") !== String(on)) btn.setAttribute("aria-pressed", String(on));
+  }
+  for (const el of $$("[data-xp-backdrop-feedback]")) el.innerHTML = XP.backdropNotice ? settingsNote(XP.backdropNotice, XP.backdropNoticeKind) : "";
+}
 function experienceLanguageCard() {
   const locale = XP.languageDraft || (typeof I18n !== "undefined" ? I18n.defaultLocale : "zh-CN");
   return settingsHTML`<section class="card settings-language-card" id="settings-language-card"><h3>${icon("globe", 17)} 语言</h3><p>浏览器语言对未登录访客也有效，仅影响此浏览器。服务端默认语言仅管理员可保存。</p>${experienceBrowserLanguage()}<div class="settings-language-server"><label class="field" for="server-default-language"><span>服务端默认语言</span><select class="inp" id="server-default-language" data-change="xp-default-language" data-settings-admin data-settings-task="language"${!settingsAdmin() || XP.languageBusy ? " disabled" : ""}>${experienceLanguageOptions(locale)}</select></label>${settingsButton("xp-language-save", XP.languageBusy ? "正在保存…" : "保存默认语言", { admin: true, task: "language", className: "primary", blocked: XP.languageBusy })}${settingsButton("xp-language-refresh", "重新检查默认语言", { blocked: XP.languageBusy })}</div><div id="settings-language-status" role="status" aria-live="polite">${XP.languageLoading ? settingsNote("正在读取默认语言…") : XP.languageNotice ? settingsNote(XP.languageNotice, XP.languageNoticeKind) : ""}</div></section>`;
@@ -246,6 +323,7 @@ function experienceLanguageFeedback() {
   for (const el of $$("[data-xp-language-feedback]")) el.innerHTML = XP.preferenceNotice ? settingsNote(XP.preferenceNotice, XP.preferenceNoticeKind) : "";
   const status = $("#settings-language-status");
   if (status) status.innerHTML = XP.languageLoading ? settingsNote("正在读取默认语言…") : XP.languageNotice ? settingsNote(XP.languageNotice, XP.languageNoticeKind) : "";
+  experienceBackdropFeedback();
   const select = $("#server-default-language");
   if (select && XP.languageDraft) select.value = XP.languageDraft;
   const save = $("[data-act='xp-language-save']");
@@ -309,6 +387,7 @@ async function experienceSaveLanguage() {
     settingsToast(XP.languageNotice, "err");
     if (error.status === 401) {
       SETTINGS.session = SETTINGS.session ? { ...SETTINGS.session, authenticated: false } : null;
+      invalidateSessionRead(); invalidateLicenseRead();
       experienceSessionChanged(true); settingsPaintSession();
     }
     return false;
@@ -352,12 +431,12 @@ function experiencePaintOnboarding() {
   if (!XP.active) { root.hidden = true; root.innerHTML = ""; return; }
   if (XP.stage === "welcome") {
     const continuing = SETTINGS.session?.configured || XP.profile.onboarding_step > 1;
-    root.innerHTML = settingsHTML`<section class="xp-onboarding xp-intro card settings-page" aria-labelledby="onboarding-title"><span class="settings-eyebrow">Zephyr HiFi Kit</span><h2 tabindex="-1" id="onboarding-title">欢迎使用 Zephyr HiFi Kit</h2><p class="xp-intro-lead">只需简单3步完成配置就可开始体验</p>${experienceBrowserLanguage("onboarding-language-preference")}${experienceProgress(0)}${continuing ? settingsHTML`<p>${esc(settingsT("已保存到第 {step} 步，继续配置不会清除已有设置。", { step: settingsNumber(XP.profile.onboarding_step) }))}</p>` : ""}<div class="xp-intro-actions">${experienceButton("xp-resume", continuing ? "继续配置" : "开始配置", { primary: true })}${experienceButton("xp-skip", "跳过，我自己配置")}</div><p class="settings-small">可随时从设置 → 管理员与偏好继续使用引导。</p><div id="onboarding-error" role="status" aria-live="polite">${experienceErrorContent()}</div></section>`;
+    root.innerHTML = settingsHTML`<section class="xp-onboarding xp-intro card settings-page" aria-labelledby="onboarding-title"><span class="settings-eyebrow">Zephyr HiFi Kit</span><h2 tabindex="-1" id="onboarding-title">欢迎使用 Zephyr HiFi Kit</h2><p class="xp-intro-lead">只需简单3步完成配置就可开始体验</p>${experienceBrowserLanguage("onboarding-language-preference")}${experienceProgress(0)}${continuing ? settingsHTML`<p>${esc(settingsT("已保存到第 {step} 步，继续配置不会清除已有设置。", { step: settingsNumber(XP.profile.onboarding_step) }))}</p>` : ""}<div class="xp-intro-actions">${experienceButton("xp-resume", continuing ? "继续配置" : "开始配置", { primary: true })}${experienceButton("xp-skip", "跳过，我自己配置")}</div><p class="settings-small">可随时从设置页继续使用引导。</p><div id="onboarding-error" role="status" aria-live="polite">${experienceErrorContent()}</div></section>`;
     experienceApplyAccess(); return;
   }
   const step = experienceStep();
   if (XP.stage === "complete" && step === 3) {
-    root.innerHTML = settingsHTML`<section class="xp-onboarding xp-intro card settings-page" aria-labelledby="onboarding-title"><span class="settings-eyebrow">Zephyr HiFi Kit</span><h2 tabindex="-1" id="onboarding-title">如沐和风，音乐随您而行！</h2><p class="xp-intro-lead">配置引导已走完，随时可以在设置中继续调整。</p>${experienceProgress(3, true)}<div id="onboarding-summary">${experienceSummaryContent()}</div><div id="onboarding-error" role="status" aria-live="polite">${experienceErrorContent()}</div><div class="xp-intro-actions">${experienceButton("xp-finish", "开始聆听", { primary: true, admin: true })}${experienceButton("xp-resume", "返回配置", { admin: true })}${experienceButton("xp-skip", "跳过，我自己配置")}</div><p class="settings-small">点击开始聆听后结束引导并进入主页，不会自动播放音乐。</p></section>`;
+    root.innerHTML = settingsHTML`<section class="xp-onboarding xp-intro card settings-page" aria-labelledby="onboarding-title"><span class="settings-eyebrow">Zephyr HiFi Kit</span><h2 tabindex="-1" id="onboarding-title">如沐和风，音乐随您而行！</h2><p class="xp-intro-lead">配置引导已走完，随时可以在设置中继续调整。</p>${experienceProgress(3, true)}<div id="onboarding-summary">${experienceSummaryContent()}</div>${typeof settingsConnectShell === "function" ? settingsConnectShell() : ""}<div id="onboarding-error" role="status" aria-live="polite">${experienceErrorContent()}</div><div class="xp-intro-actions">${experienceButton("xp-finish", "开始聆听", { primary: true, admin: true })}${experienceButton("xp-resume", "返回配置", { admin: true })}${experienceButton("xp-skip", "跳过，我自己配置")}</div><p class="settings-small">点击开始聆听后结束引导并进入主页，不会自动播放音乐。</p></section>`;
     experienceApplyAccess(); return;
   }
   const inPlace = step === 2 ? S.view === "settings" && SETTINGS.section === "folders" : step === 3 ? S.view === "devices" : true;
@@ -428,6 +507,7 @@ function experienceFailure(error, target = "onboarding-error") {
   settingsToast(message, "err");
   if (error.status === 401) {
     SETTINGS.session = SETTINGS.session ? { ...SETTINGS.session, authenticated: false } : null;
+    invalidateSessionRead(); invalidateLicenseRead();
     experienceSessionChanged(true); settingsPaintSession(); settingsApplyAccess();
   }
 }
@@ -496,7 +576,7 @@ async function experienceRefreshSummary() {
   XP.summary = null; experienceApplyAccess();
   const el = $("#onboarding-summary"); if (el) el.innerHTML = settingsNote("正在读取真实配置摘要…");
   try {
-    const [mounts, nodes, license] = await Promise.all([api("GET", "/mounts"), api("GET", "/nodes"), api("GET", "/license")]);
+    const [mounts, nodes, license] = await Promise.all([api("GET", "/mounts"), readNodes(), readLicense()]);
     if (seq !== XP.summarySeq || epoch !== XP.epoch || experienceStep() !== 3) return;
     if (!Array.isArray(mounts) || !Array.isArray(nodes) || !license || typeof license !== "object" || Array.isArray(license)) throw new Error("配置摘要响应不完整，请重试。");
     XP.summary = { mounts, nodes, license }; XP.error = "";
@@ -561,19 +641,20 @@ function experienceLanguageChanged() {
     }
     if ($("#onboarding-root")) experiencePaintOnboarding();
   });
-  experiencePaintAccount();
   if ($("#sidebar")) $("#sidebar").setAttribute("aria-label", settingsT("主导航"));
   if ($("#nav")) renderSidebarNav(true);
 }
 
 Object.assign(CHG, {
   "xp-language-preference": el => experiencePreferenceChanged(el),
+  "xp-backdrop-style": el => experienceBackdropChanged(el.value),
   "xp-default-language": el => {
     if (!settingsAdmin() || XP.languageBusy || !["zh-CN", "zh-TW", "en"].includes(el.value)) return;
     XP.languageDraft = el.value; XP.languageDirty = true; XP.languageEditSeq++; XP.languageNotice = ""; experienceLanguageFeedback();
   }
 });
 Object.assign(ACT, {
+  "xp-backdrop-choice": ds => experienceBackdropChanged(ds.style),
   "xp-language-save": () => experienceSaveLanguage(),
   "xp-language-refresh": () => experienceRefreshLanguage(),
   "xp-library-toggle": () => {
@@ -591,7 +672,7 @@ Object.assign(ACT, {
   "xp-lib-tab": ds => { toggleExperienceNav(false); if (typeof openLibraryTab === "function") return openLibraryTab(ds.tab || "albums"); },
   "xp-devices-toggle": () => {
     XP.devicesOpen = !XP.devicesOpen;
-    if (XP.devicesOpen && S.view !== "devices") return openDevicesTab("map");
+    if (XP.devicesOpen && S.view !== "devices" && S.view !== "packages") return openDevicesTab("map");
     renderSidebarNav();
   },
   "xp-devices-tab": ds => { toggleExperienceNav(false); return openDevicesTab(ds.tab || "map"); },

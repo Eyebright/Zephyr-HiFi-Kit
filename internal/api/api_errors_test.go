@@ -123,6 +123,7 @@ func TestServiceErrorsUseIdentityAndPreserveDiagnostics(t *testing.T) {
 		{catalog.ErrNotFound, "not_found"}, {license.ErrInactive, "license_required"},
 		{task.ErrNodeUnauthorized, "node_unauthorized"}, {node.ErrPlaying, "node_playing"},
 		{node.ErrLocalNode, "local_node_no_agent"},
+		{commands.ErrHostChangeRefused, "host_change_refused"},
 		{commands.ErrPlaying, "upgrade_playing"}, {commands.ErrPlayingInstall, "install_playing"},
 		{update.ErrBusy, "update_busy"}, {rollouts.ErrRingBusy, "rollout_ring_busy"},
 		{zatserver.ErrNotConnected, "zat_not_connected"}, {zatserver.ErrAudioBackendUnavailable, "audio_backend_unavailable"}, {zatserver.ErrInvalidDeviceKey, "invalid_playback_device"},
@@ -155,6 +156,15 @@ func TestServiceErrorsUseIdentityAndPreserveDiagnostics(t *testing.T) {
 	body := errorBody(t, w, http.StatusConflict)
 	if body["code"] != "license_required" || body["message_code"] != "errors.node_unauthorized" || body["message"] != err.Error() {
 		t.Fatalf("fail must preserve its legacy code: %s", w.Body.String())
+	}
+	// A mount lifecycle call that lost the TryLock race must surface as 409 with
+	// the dictionary code, not the 400 fail() otherwise assumes.
+	w = httptest.NewRecorder()
+	err = fmt.Errorf("删除音乐源: %w", library.ErrLibraryBusy)
+	fail(w, err)
+	body = errorBody(t, w, http.StatusConflict)
+	if body["code"] != "library_busy" || body["message_code"] != "errors.library_busy" || body["message"] != err.Error() {
+		t.Fatalf("fail must map the busy sentinel: %s", w.Body.String())
 	}
 }
 

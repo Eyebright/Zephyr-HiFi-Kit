@@ -47,9 +47,7 @@ type fakeBackend struct {
 	pauseCalls     int
 	playCalls      int
 	stopCalls      int
-	seekPTS        uint64
 	volumeSet      int
-	deviceSet      string
 	queue          serverclient.QueueState
 	queueErr       error
 	nextCalls      int
@@ -153,16 +151,8 @@ func (f *fakeBackend) PlaybackPause() (bool, error) {
 	return f.playbackPaused, f.playbackErr
 }
 func (f *fakeBackend) PlaybackStop() error { f.stopCalls++; return f.playbackErr }
-func (f *fakeBackend) PlaybackSeek(pts uint64) error {
-	f.seekPTS = pts
-	return f.playbackErr
-}
 func (f *fakeBackend) PlaybackVolume(v int) error {
 	f.volumeSet = v
-	return f.playbackErr
-}
-func (f *fakeBackend) PlaybackDevice(dev string) error {
-	f.deviceSet = dev
 	return f.playbackErr
 }
 func (f *fakeBackend) PlaybackQueue(context.Context) (serverclient.QueueState, error) {
@@ -198,17 +188,25 @@ func TestServesIndex(t *testing.T) {
 		t.Fatal("style.css not served")
 	}
 	for _, id := range []string{
-		"np-cover", "np-pause-icon", "np-queue-list", "component-list", "component-summary",
-		"compat-status", "compat-checks", "btn-compat-refresh", "audio-current", "dev-list", "dac-list",
+		"np-cover", "np-progress", "np-progress-fill", "np-volume-val", "np-output-val", "np-queue",
+		"component-list", "component-summary", "compat-status", "compat-checks", "btn-compat-refresh",
+		"audio-current", "dev-list", "dac-list",
 	} {
 		if !strings.Contains(body, `id="`+id+`"`) {
 			t.Fatalf("index missing %s", id)
 		}
 	}
-	for _, old := range []string{`id="cards"`, `id="dac-panel"`, `id="dev-panel"`} {
+	for _, old := range []string{
+		`id="cards"`, `id="dac-panel"`, `id="dev-panel"`, `id="np-pause"`, `id="np-prev"`,
+		`id="np-next"`, `id="np-stop"`, `id="np-seek"`, `id="np-volume"`, `id="np-device"`,
+		`id="np-sleep"`, `id="np-history"`, `id="np-queue-list"`,
+	} {
 		if strings.Contains(body, old) {
 			t.Fatalf("index still contains obsolete element %s", old)
 		}
+	}
+	if !strings.Contains(body, "__zephyrUiLocale") {
+		t.Fatal("index missing inline locale bootstrap")
 	}
 }
 
@@ -498,6 +496,24 @@ func TestPlaybackQueueRoutes(t *testing.T) {
 	}
 }
 
+func TestRemovedConsoleOnlyRoutesAreGone(t *testing.T) {
+	f := newFake()
+	h := New(f).Handler()
+	for _, tc := range []struct{ method, path, body string }{
+		{"GET", "/local/api/playback/history", ""},
+		{"GET", "/local/api/playback/sleep", ""},
+		{"POST", "/local/api/playback/sleep", `{"minutes":30}`},
+		{"DELETE", "/local/api/playback/sleep", ""},
+		{"POST", "/local/api/playback/seek", `{"pts":12345}`},
+		{"POST", "/local/api/playback/device", `{"device":"hw:1,0"}`},
+		{"POST", "/local/api/playback/jump", `{"index":1}`},
+	} {
+		if code, body := do(t, h, tc.method, tc.path, tc.body); code == 200 {
+			t.Fatalf("%s %s must be removed, got 200 %s", tc.method, tc.path, body)
+		}
+	}
+}
+
 func TestPlaybackControlsBypassPlayProtect(t *testing.T) {
 	f := newFake()
 	f.gate.Playing = true
@@ -517,12 +533,6 @@ func TestPlaybackControlsBypassPlayProtect(t *testing.T) {
 	}
 	if code, _ := do(t, h, "POST", "/local/api/playback/volume", `{"volume":50}`); code != 200 || f.volumeSet != 50 {
 		t.Fatalf("volume during playback: %d", code)
-	}
-	if code, _ := do(t, h, "POST", "/local/api/playback/seek", `{"pts":12345}`); code != 200 || f.seekPTS != 12345 {
-		t.Fatalf("seek during playback: %d", code)
-	}
-	if code, _ := do(t, h, "POST", "/local/api/playback/device", `{"device":"hw:1,0"}`); code != 200 || f.deviceSet != "hw:1,0" {
-		t.Fatalf("device during playback: %d", code)
 	}
 
 	// Non-playback mutations remain blocked by FR-3.10.
@@ -682,5 +692,113 @@ func TestServerEndpointCarriesTransportFields(t *testing.T) {
 	}
 	if f.lastZATTLS != "require" || f.lastZATSPKI != "sha256/AAAA" {
 		t.Fatalf("transport not applied: tls=%q spki=%q", f.lastZATTLS, f.lastZATSPKI)
+	}
+}
+
+// doFrom issues a GET with an explicit RemoteAddr, optional node secret and an
+// optional extra header — the inputs the T19 read gate keys on.
+func doFrom(t *testing.T, h http.Handler, addr, secret, path string, header ...string) (int, string) {
+	t.Helper()
+	r := httptest.NewRequest("GET", path, nil)
+	r.RemoteAddr = addr
+	if secret != "" {
+		r.Header.Set("X-Node-Secret", secret)
+	}
+	if len(header) == 2 {
+		r.Header.Set(header[0], header[1])
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	return w.Code, w.Body.String()
+}
+
+// readonlyPaths lists every open GET the flag tightens. /local/api/secret and
+// the static asset tree stay outside the read gate (loopback-only and public).
+func readonlyPaths() []string {
+	return []string{
+		"/local/api/status",
+		"/local/api/services",
+		"/local/api/metrics",
+		"/local/api/catalog",
+		"/local/api/playback",
+		"/local/api/playback/queue",
+		"/local/api/identity?nonce=abc",
+	}
+}
+
+// TestReadGateDefaultOff pins the switch-off contract: a non-loopback GET with
+// no secret still gets 200 on every read route, byte-identical to pre-T19.
+func TestReadGateDefaultOff(t *testing.T) {
+	f := newFake()
+	f.gate.Secret = "s3cret"
+	h := New(f).Handler()
+	for _, p := range readonlyPaths() {
+		if code, body := do(t, h, "GET", p, ""); code != 200 {
+			t.Fatalf("flag off %s: %d %s", p, code, body)
+		}
+	}
+}
+
+func TestReadGateOnRequiresSecret(t *testing.T) {
+	f := newFake()
+	f.gate.Secret = "s3cret"
+	s := New(f)
+	s.SetReadonlyAuth(true)
+	h := s.Handler()
+	for _, p := range readonlyPaths() {
+		// Non-loopback without the secret: same 403 + X-Node-Secret error shape
+		// the mutation gate uses.
+		if code, body := doFrom(t, h, "192.0.2.1:54321", "", p); code != 403 || !strings.Contains(body, "X-Node-Secret") {
+			t.Fatalf("no secret %s: %d %s", p, code, body)
+		}
+		// Wrong secret is rejected too.
+		if code, _ := doFrom(t, h, "192.0.2.1:54321", "wrong", p); code != 403 {
+			t.Fatalf("wrong secret %s: %d", p, code)
+		}
+		// The node secret the server proxy injects unlocks the read.
+		if code, body := doFrom(t, h, "192.0.2.1:54321", "s3cret", p); code != 200 {
+			t.Fatalf("with secret %s: %d %s", p, code, body)
+		}
+		// X-Local-UI must not substitute for the secret on reads: any LAN
+		// browser loading the console page can set it.
+		if code, _ := doFrom(t, h, "192.0.2.1:54321", "", p, "X-Local-UI", "1"); code != 403 {
+			t.Fatalf("X-Local-UI bypass on %s: %d", p, code)
+		}
+		// Loopback stays exempt either way (Pi-with-a-screen browsing).
+		for _, addr := range []string{"127.0.0.1:54321", "[::1]:54321"} {
+			if code, body := doFrom(t, h, addr, "", p); code != 200 {
+				t.Fatalf("loopback %s via %s: %d %s", p, addr, code, body)
+			}
+		}
+	}
+	// Static assets and the already loopback-gated secret route are unchanged.
+	if code, _ := doFrom(t, h, "192.0.2.1:54321", "", "/"); code != 200 {
+		t.Fatalf("index must stay open: %d", code)
+	}
+	if code, _ := doFrom(t, h, "192.0.2.1:54321", "s3cret", "/local/api/secret"); code != 403 {
+		t.Fatalf("secret route must stay loopback-only: %d", code)
+	}
+	// Mutations keep their own gate (no regression into read semantics): the
+	// read-gate loopback exemption must not leak into gateBase.
+	mr := httptest.NewRequest("POST", "/local/api/playback/play", nil)
+	mr.RemoteAddr = "127.0.0.1:54321"
+	mw := httptest.NewRecorder()
+	h.ServeHTTP(mw, mr)
+	if mw.Code != 403 {
+		t.Fatalf("loopback mutation must still require the secret: %d", mw.Code)
+	}
+}
+
+// TestReadGateSkippedPreRegistration mirrors gateBase's empty-secret skip: an
+// unregistered terminal has no secret to check, so reads stay reachable.
+func TestReadGateSkippedPreRegistration(t *testing.T) {
+	f := newFake()
+	s := New(f)
+	s.SetReadonlyAuth(true)
+	h := s.Handler()
+	for _, p := range readonlyPaths() {
+		if code, body := doFrom(t, h, "192.0.2.1:54321", "", p); code != 200 {
+			t.Fatalf("pre-registration %s: %d %s", p, code, body)
+		}
 	}
 }

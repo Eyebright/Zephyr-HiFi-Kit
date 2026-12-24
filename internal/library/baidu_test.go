@@ -1,130 +1,195 @@
 package library
 
 import (
-	"context"
 	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
-	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 )
 
-// fakeBaidu serves just enough of xpan/file to observe which "dir" the client
-// asks for and to answer with absolute 网盘 paths like the real API.
-func fakeBaidu(t *testing.T, dirs map[string][]map[string]any) (*baiduClient, *[]string) {
-	t.Helper()
-	var asked []string
-	mux := http.NewServeMux()
-	mux.HandleFunc("/rest/2.0/xpan/file", func(w http.ResponseWriter, r *http.Request) {
-		dir := r.URL.Query().Get("dir")
-		asked = append(asked, dir)
-		if r.URL.Query().Get("method") == "metas" {
-			var fsids []string
-			_ = json.Unmarshal([]byte(r.URL.Query().Get("fsids")), &fsids)
-			info := map[string]any{}
-			for _, p := range fsids {
-				info[p] = map[string]any{"fs_id": 7, "size": 10, "dlink": "https://dlink.example/song.flac"}
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func okJSON(body string) *http.Response {
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Body:       io.NopCloser(strings.NewReader(body)),
+		Header:     make(http.Header),
+	}
+}
+
+func TestOAuthTokenFresh(t *testing.T) {
+	now := time.Now()
+	cases := []struct {
+		name string
+		tok  oauthToken
+		want bool
+	}{
+		{"legacy blob without expiry trusts access token", oauthToken{AccessToken: "a"}, true},
+		{"missing access token", oauthToken{RefreshToken: "r"}, false},
+		{"expired", oauthToken{AccessToken: "a", ExpiresAt: now.Add(-time.Minute).Unix()}, false},
+		{"inside refresh margin", oauthToken{AccessToken: "a", ExpiresAt: now.Add(2 * time.Minute).Unix()}, false},
+		{"comfortably valid", oauthToken{AccessToken: "a", ExpiresAt: now.Add(time.Hour).Unix()}, true},
+	}
+	for _, tc := range cases {
+		if got := tc.tok.fresh(now); got != tc.want {
+			t.Errorf("%s: fresh=%v want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestBaiduDetailClassification(t *testing.T) {
+	cases := []struct {
+		err  error
+		want string
+	}{
+		{fmt.Errorf(`baidu: token request: Post "https://openapi.baidu.com/oauth/2.0/token": dial tcp: i/o timeout`), "无法连接百度网盘，请检查网络"},
+		{fmt.Errorf(`baidu: token request: Post "https://openapi.baidu.com/oauth/2.0/token": dial tcp: connect: connection refused`), "无法连接百度网盘，请检查网络"},
+		{fmt.Errorf("baidu: list errno 31045: token expired"), "百度网盘授权已过期，请重新授权"},
+		{fmt.Errorf("baidu: token error: invalid_grant: refresh token is invalid"), "百度网盘授权已过期，请重新授权"},
+		{fmt.Errorf("baidu: list returned 401: unauthorized"), "百度网盘授权已过期，请重新授权"},
+		{fmt.Errorf("baidu: list errno -7: permission denied"), "百度网盘返回错误：baidu: list errno -7: permission denied"},
+	}
+	for _, tc := range cases {
+		if got := baiduDetail(tc.err); got != tc.want {
+			t.Errorf("baiduDetail(%q)=%q want %q", tc.err, got, tc.want)
+		}
+	}
+}
+
+func TestBaiduListRefreshesAuthFailureAndListsRoot(t *testing.T) {
+	old := http.DefaultTransport
+	var listDirs []string
+	refreshes := 0
+	http.DefaultTransport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		switch {
+		case strings.Contains(req.URL.Path, "/oauth/2.0/token"):
+			refreshes++
+			return okJSON(`{"access_token":"new-access","refresh_token":"new-refresh","expires_in":3600}`), nil
+		case strings.Contains(req.URL.Path, "xpan/file"):
+			listDirs = append(listDirs, req.URL.Query().Get("dir"))
+			if req.URL.Query().Get("access_token") == "old-access" {
+				return okJSON(`{"errno":31045,"list":[]}`), nil
 			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"errno": 0, "info": info})
-			return
+			return okJSON(`{"errno":0,"list":[{"fs_id":1,"path":"/Music","server_filename":"Music","isdir":1,"size":0,"server_mtime":1700000000,"server_ctime":1700000000}],"has_more":0}`), nil
+		default:
+			return nil, fmt.Errorf("unexpected request %s", req.URL)
 		}
-		entries := dirs[dir]
-		if entries == nil {
-			entries = []map[string]any{}
-		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"errno": 0, "list": entries, "has_more": 0})
 	})
-	srv := httptest.NewServer(mux)
-	t.Cleanup(srv.Close)
-	c := &baiduClient{
-		token: oauthToken{AccessToken: "a", RefreshToken: "r", ExpiresAt: 1 << 40},
-		http:  &http.Client{Transport: &rewriteTransport{target: srv.URL}},
-		root:  "Music",
-	}
-	return c, &asked
-}
+	t.Cleanup(func() { http.DefaultTransport = old })
 
-type rewriteTransport struct{ target string }
-
-func (rt *rewriteTransport) RoundTrip(r *http.Request) (*http.Response, error) {
-	req := r.Clone(r.Context())
-	u, err := req.URL.Parse(rt.target + req.URL.Path + "?" + req.URL.RawQuery)
-	if err != nil {
-		return nil, err
-	}
-	req.URL = u
-	req.Host = ""
-	return http.DefaultTransport.RoundTrip(req)
-}
-
-func TestBaiduClientScopedToFolder(t *testing.T) {
-	c, asked := fakeBaidu(t, map[string][]map[string]any{
-		"/Music": {
-			{"path": "/Music/Album", "server_filename": "Album", "isdir": 1, "size": 0, "server_mtime": 100},
-			{"path": "/Outside.mp3", "server_filename": "Outside.mp3", "isdir": 0, "size": 9, "server_mtime": 100},
-		},
-		"/": {
-			{"path": "/Music", "server_filename": "Music", "isdir": 1, "size": 0, "server_mtime": 100},
-		},
-		"/Music/Album": {
-			{"path": "/Music/Album/song.flac", "server_filename": "song.flac", "isdir": 0, "size": 10, "server_mtime": 200},
-		},
-	})
-	var paths []string
-	seen, err := c.ListTree(context.Background(), func(e RemoteEntry) error {
-		paths = append(paths, e.Path)
-		return nil
-	})
+	rc, err := baiduNewClient(oauthToken{AccessToken: "old-access", RefreshToken: "refresh", ExpiresAt: 0})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if seen != 1 || len(paths) != 1 || paths[0] != "Album/song.flac" {
-		t.Fatalf("walk files=%d paths=%v, want one entry Album/song.flac", seen, paths)
-	}
-	if !c.Incomplete() {
-		t.Fatal("an entry outside the folder must mark the listing incomplete, not be indexed")
-	}
-	if (*asked)[0] != "/Music" {
-		t.Fatalf("first listing dir=%q, want /Music", (*asked)[0])
-	}
-	for _, d := range *asked {
-		if d != "/Music" && d != "/Music/Album" {
-			t.Fatalf("walk left the folder: %q", d)
-		}
-	}
-	// Listing the mounted folder answers in mount-relative coordinates.
-	entries, err := c.List(context.Background(), "")
+	entries, err := rc.List(t.Context(), "")
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("List after auth refresh: %v", err)
 	}
-	if len(entries) != 1 || entries[0].Path != "Album" || !entries[0].IsDir {
-		t.Fatalf("scoped listing=%+v, want only the Album directory relative to /Music", entries)
+	if refreshes != 1 {
+		t.Fatalf("expected one forced refresh, got %d", refreshes)
 	}
-	// Open speaks mount-relative paths and asks upstream for the absolute one.
-	if _, err := c.Open(context.Background(), "Album/song.flac"); err != nil {
-		t.Fatal(err)
+	if len(listDirs) != 2 || listDirs[0] != "/" || listDirs[1] != "/" {
+		t.Fatalf("expected both attempts to list root '/', got %q", listDirs)
 	}
-	// Stat("") is how mounting probes the folder itself: it must list the folder's
-	// parent (the only sanctioned read above the scope) and find it there.
-	if _, err := c.Stat(context.Background(), ""); err != nil {
-		t.Fatalf("scoped Stat of the mounted folder: %v", err)
+	if len(entries) != 1 || entries[0].Name != "Music" || !entries[0].IsDir {
+		t.Fatalf("unexpected entries: %+v", entries)
+	}
+	tok, ok := BaiduClientToken(rc)
+	if !ok || tok.AccessToken != "new-access" || tok.RefreshToken != "new-refresh" || tok.ExpiresAt <= time.Now().Unix() {
+		t.Fatalf("refreshed token not exposed: %+v %v", tok, ok)
 	}
 }
 
-func TestBaiduClientUnscopedKeepsRootWalk(t *testing.T) {
-	c, asked := fakeBaidu(t, map[string][]map[string]any{
-		"/": {
-			{"path": "/track.mp3", "server_filename": "track.mp3", "isdir": 0, "size": 3, "server_mtime": 1},
-		},
+func TestAddMountBaiduReuseReplacesCredentialForExistingID(t *testing.T) {
+	s, _ := newService(t, &fakeRunner{}, t.TempDir())
+	s.SetRemoteSources(t.TempDir(), "", 0)
+	req := func(tok string) AddMountRequest {
+		return AddMountRequest{Kind: kindBaidu, Host: "acct", RemotePath: "apps/HibyMusic/MUSIC", Share: "MUSIC", Password: tok}
+	}
+	first, err := s.AddMount(req(`{"access_token":"a1","refresh_token":"r1"}`))
+	if err != nil || first.Reused {
+		t.Fatalf("first add: %+v %v", first, err)
+	}
+	second, err := s.AddMount(req(`{"access_token":"a2","refresh_token":"r2","expires_at":123}`))
+	if err != nil || !second.Reused || second.ID != first.ID {
+		t.Fatalf("second add must reuse row: %+v %v", second, err)
+	}
+	cred, err := s.openCredential(second)
+	if err != nil || !strings.Contains(cred, `"access_token":"a2"`) {
+		t.Fatalf("reused row credential not replaced/readable: %q %v", cred, err)
+	}
+	if second.Status != StatusUnmounted {
+		t.Fatalf("reused row status=%q want unmounted", second.Status)
+	}
+	// Archive clears the stored secret; re-adding must reseal the new token
+	// against the archived row's id, not the freshly generated one.
+	if _, err := s.ArchiveMount(t.Context(), first.ID); err != nil {
+		t.Fatalf("archive: %v", err)
+	}
+	third, err := s.AddMount(req(`{"access_token":"a3","refresh_token":"r3"}`))
+	if err != nil || !third.Reused || third.ID != first.ID {
+		t.Fatalf("re-add archived row: %+v %v", third, err)
+	}
+	cred, err = s.openCredential(third)
+	if err != nil || !strings.Contains(cred, `"access_token":"a3"`) {
+		t.Fatalf("archived row credential unreadable after reseal: %q %v", cred, err)
+	}
+}
+
+func TestBaiduTestMountListsRootAndPersistsRefresh(t *testing.T) {
+	old := http.DefaultTransport
+	listDirs := []string{}
+	http.DefaultTransport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		switch {
+		case strings.Contains(req.URL.Path, "/oauth/2.0/token"):
+			return okJSON(`{"access_token":"fresh-access","refresh_token":"fresh-refresh","expires_in":3600}`), nil
+		case strings.Contains(req.URL.Path, "xpan/file"):
+			listDirs = append(listDirs, req.URL.Query().Get("dir"))
+			if req.URL.Query().Get("access_token") == "stale-access" {
+				return okJSON(`{"errno":31045,"list":[]}`), nil
+			}
+			return okJSON(`{"errno":0,"list":[],"has_more":0}`), nil
+		default:
+			return nil, fmt.Errorf("unexpected request %s", req.URL)
+		}
 	})
-	c.root = ""
-	entries, err := c.List(context.Background(), "")
+	t.Cleanup(func() { http.DefaultTransport = old })
+
+	s, _ := newService(t, &fakeRunner{}, t.TempDir())
+	s.SetRemoteSources(t.TempDir(), "", 0)
+	m, err := s.AddMount(AddMountRequest{
+		Kind: kindBaidu, Host: "acct", RemotePath: "apps/HibyMusic/MUSIC", Share: "MUSIC",
+		Password: `{"access_token":"stale-access","refresh_token":"old-refresh"}`,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(entries) != 1 || entries[0].Path != "track.mp3" {
-		t.Fatalf("unscoped listing=%+v, want track.mp3 at the netdisk root", entries)
+	if _, err := s.TestMount(t.Context(), m.ID); err != nil {
+		t.Fatalf("TestMount must probe Baidu root and succeed: %v", err)
 	}
-	if (*asked)[0] != "/" {
-		t.Fatalf("unscoped listing dir=%q, want /", (*asked)[0])
+	for _, d := range listDirs {
+		if d != "/" {
+			t.Fatalf("baidu probe listed %q, want '/' (must not probe '/.')", d)
+		}
+	}
+	after, err := s.GetMount(m.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cred, err := s.openCredential(after)
+	if err != nil {
+		t.Fatalf("open refreshed credential: %v", err)
+	}
+	var tok oauthToken
+	if err := json.Unmarshal([]byte(cred), &tok); err != nil {
+		t.Fatalf("stored credential is not token JSON: %v", err)
+	}
+	if tok.AccessToken != "fresh-access" || tok.RefreshToken != "fresh-refresh" || tok.ExpiresAt <= time.Now().Unix() {
+		t.Fatalf("refreshed token was not persisted: %+v", tok)
 	}
 }

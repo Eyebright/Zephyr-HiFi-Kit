@@ -7,7 +7,7 @@ const PAIR = {
   mode: "idle", code: "", codeDraft: "", expiresAt: 0, busy: false, note: "", seq: 0,
   view: null, loadError: "", refreshSeq: 0, rename: "", renameValue: "", tls: null, tlsTried: false,
   zat: null, zatTried: false, gateOpen: false, returnFocus: null, inertRoots: [],
-  addOpen: false, authAt: 0, paintPending: false
+  addOpen: false, authAt: 0, paintPending: false, deepDone: false
 };
 const PAIR_AUTH_MS = 5000;
 
@@ -23,14 +23,42 @@ function pairRemainingText() {
   if (left <= 0) return settingsT("配对码已失效，请重新申请。");
   return settingsT("{min} 分 {sec} 秒后失效", { min: Math.floor(left / 60), sec: String(left % 60).padStart(2, "0") });
 }
+// The QR next to the code carries the same console URL the operator is on, with
+// the pairing code as a query parameter, so a second device lands on the right
+// server without typing an address (Wave 1 P0-2).
+function pairDeepHref(code) {
+  const origin = location.origin || ((location.protocol || "") + "//" + (location.host || ""));
+  return origin + "/?pair=" + code;
+}
+// The parameter is consumed once per page load and scrubbed immediately, so a
+// back navigation or a shared screenshot cannot replay the pairing intent.
+function pairDeepCode() {
+  if (PAIR.deepDone) return "";
+  PAIR.deepDone = true;
+  let code = "";
+  try { code = (new URLSearchParams(location.search || "")).get("pair") || ""; } catch (e) { return ""; }
+  if (!/^\d{6}$/.test(code)) return "";
+  try {
+    if (typeof history !== "undefined" && typeof history.replaceState === "function") {
+      const u = new URL(location.href || (location.host || ""));
+      u.searchParams.delete("pair");
+      history.replaceState(null, "", u.pathname + (u.search || "") + (u.hash || ""));
+    }
+  } catch (e) { /* a platform that refuses the scrub keeps the code usable */ }
+  return code;
+}
 function pairMarkup() {
   const pending = PAIR.mode === "pending";
+  // An address too long for the encoder returns no markup, and the frame goes with
+  // it instead of leaving an empty square in the middle of the gate.
+  const qr = pending && PAIR.code && typeof qrSVG === "function" ? qrSVG(pairDeepHref(PAIR.code), { margin: 2 }) : "";
   return settingsHTML`<div class="pair-gate" role="dialog" aria-modal="true" aria-label="${esc(settingsT("播放授权"))}" tabindex="-1">
     <div class="pair-card">
       <div class="pair-mark">${icon("wifi", 24)}</div>
       <h2>${esc(settingsT("这台设备还没有播放授权"))}</h2>
       <p>${esc(settingsT("点击申请配对，然后在任意已登录管理员的控制台里输入下方配对码批准一次。批准后可长期控制播放，无需管理员密码。"))}</p>
       ${pending && PAIR.code ? settingsHTML`<div class="pair-code mono" role="group" aria-label="${esc(settingsT("配对码"))}" dir="ltr">${esc(PAIR.code)}</div>` : ""}
+      ${qr ? settingsHTML`<div class="pair-qr qr-frame" role="img" aria-label="${esc(settingsT("用手机浏览器扫码即可继续配对。"))}">${qr}</div>` : ""}
       ${pending ? settingsHTML`<div role="status" aria-live="polite">${settingsNote("配对请求已提交，正在等待管理员批准。", "info")}</div>` : ""}
       ${pending && PAIR.expiresAt ? settingsHTML`<div class="pair-count" data-pair-count>${esc(pairRemainingText())}</div>` : ""}
       ${PAIR.note ? settingsHTML`<div role="status" aria-live="polite">${settingsNote(PAIR.note, "warn")}</div>` : ""}
@@ -91,6 +119,18 @@ function pairPaint() {
 }
 function pairWatch() { poll("pair:gate", pairTick, 2000); }
 function pairEvaluate() {
+  // A console opened from a pairing QR consumes its code once (Wave 1 P0-2): a
+  // device that still needs a grant files the request without another click,
+  // while an administrator gets the approval box pre-filled instead.
+  const deep = pairDeepCode();
+  if (deep) {
+    if (pairNeeded()) { pairRequest(); return; }
+    if (settingsAdmin()) {
+      PAIR.codeDraft = deep; PAIR.addOpen = true;
+      paintPlayAuth();
+      settingsToast("扫码带来的配对码已填入批准框。", "info");
+    }
+  }
   if (!pairNeeded()) {
     if (PAIR.mode !== "idle") stopPoll("pair:gate");
     PAIR.mode = "idle"; PAIR.code = ""; PAIR.expiresAt = 0; PAIR.note = "";

@@ -14,7 +14,7 @@ set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$ROOT"
 
-VERSION="${VERSION:-0.94}"
+VERSION="${VERSION:-1.11}"
 case "$VERSION" in
   [0-9]*) ;;
   *) echo "version must start with a digit" >&2; exit 1 ;;
@@ -96,10 +96,19 @@ echo "== packaging audio agent deb ($ARCH) =="
 ( cd "$ROOT/agent" && go run ./cmd/debpack -audio \
     -bin "$OUT/hifihub-agent" -arch "$ARCH" -version "$VERSION" \
     -pkgdir packaging -out "$OUT/hifihub-agent_${VERSION}_${ARCH}.deb" )
-cp "$OUT/hifihub-agent_${VERSION}_${ARCH}.deb" "$TERMINAL/agent/"
+AUDIO_TAR_NAME="hifihub-agent_${VERSION}_linux_${ARCH}_audio.tar.gz"
+TAR_STAGE="$OUT/.tar-stage"
+mkdir -p "$TAR_STAGE"
+cp "$OUT/hifihub-agent" "$TAR_STAGE/hifihub-agent"
+cp "$ROOT/agent/packaging/hifihub-agent-nondeb.service" "$TAR_STAGE/hifihub-agent.service"
+chmod 0755 "$TAR_STAGE/hifihub-agent"
+chmod 0644 "$TAR_STAGE/hifihub-agent.service"
+tar -czf "$OUT/$AUDIO_TAR_NAME" -C "$TAR_STAGE" hifihub-agent hifihub-agent.service
+rm -rf "$TAR_STAGE"
+cp "$OUT/hifihub-agent_${VERSION}_${ARCH}.deb" "$OUT/$AUDIO_TAR_NAME" "$TERMINAL/agent/"
 cp "$OUT/install.sh" "$TERMINAL/agent/install.sh"
 cp "$OUT/install.sh" "$TERMINAL/agent/agent-install.sh"
-( cd "$TERMINAL/agent" && sha256sum hifihub-agent_"$VERSION"_"$ARCH".deb agent-install.sh > SHA256SUMS )
+( cd "$TERMINAL/agent" && sha256sum hifihub-agent_"$VERSION"_"$ARCH".deb "$AUDIO_TAR_NAME" agent-install.sh > SHA256SUMS )
 cp "$ROOT/README.md" "$ROOT/README.cn.md" "$ROOT/README.zh-Hant.md" "$ROOT/README.en.md" "$ROOT/INSTALL.md" "$ROOT/LICENSE" "$ROOT/NOTICE" "$ROOT/THIRD_PARTY_NOTICES.md" "$TERMINAL/"
 ( cd "$TERMINAL" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS )
 ( cd "$ROOT/release" && tar -czf "$TARBALL" "$NAME" )

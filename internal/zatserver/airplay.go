@@ -346,14 +346,15 @@ func (s *Server) syncAirPlay(sp node.AirPlaySpeaker) bool {
 }
 
 // airPlayFingerprint describes a registered output by everything its command line is built from: where
-// the speaker was last seen, what it advertised, the binary and rate the session would use, and whether
-// pairing material exists. It never includes a credential value, so a fingerprint is safe to compare and
-// to print. Without the address in it, a speaker that roamed to a new lease would look unchanged and keep
-// being dialled at the old one.
+// the speaker was last seen, what it advertised, the binary and rate the session would use, whether
+// pairing material exists, and where the compatibility switch stands. It never includes a credential
+// value, so a fingerprint is safe to compare and to print. Without the address in it, a speaker that
+// roamed to a new lease would look unchanged and keep being dialled at the old one; without compat,
+// flipping the switch would leave the old command line registered.
 func airPlayFingerprint(sp node.AirPlaySpeaker, spec localaudio.RemoteSpec, credential airplay.Credential, password string) string {
 	return strings.Join([]string{
 		sp.Address, strconv.Itoa(sp.Port), airplay.EncodePairs(sp.Text), airplay.EncodePairs(sp.RAOP.ToPairs()),
-		spec.Name, spec.Bin, strconv.Itoa(spec.Rate),
+		spec.Name, spec.Bin, strconv.Itoa(spec.Rate), strconv.FormatBool(sp.Compat),
 		credential.Kind, strconv.FormatBool(credential.Value != ""), strconv.FormatBool(password != ""),
 	}, "|")
 }

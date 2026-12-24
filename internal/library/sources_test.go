@@ -56,8 +56,17 @@ func TestLocalSourceLifecycleNeverCallsSMBOrDeletesFiles(t *testing.T) {
 	if len(after) != 1 || after[0].ID != before[0].ID || after[0].AddedAt != before[0].AddedAt {
 		t.Fatalf("rename changed identity: %+v %+v", before, after)
 	}
-	if _, err := s.UpdateMount(m.ID, AddMountRequest{Kind: "local", Path: t.TempDir()}); err == nil {
-		t.Fatal("physical source reassignment accepted")
+	// Fixing the absolute directory in place is the one allowed location
+	// change for a plain local source; it resets the mount verdict so the next
+	// Mount validates against the repaired path.
+	alt := t.TempDir()
+	wantAlt, err := filepath.EvalSymlinks(filepath.Clean(alt))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err = s.UpdateMount(m.ID, AddMountRequest{Kind: "local", Path: alt})
+	if err != nil || m.Status != StatusUnmounted || m.Target != wantAlt {
+		t.Fatalf("path repair: %+v %v", m, err)
 	}
 	m, err = s.Unmount(context.Background(), m.ID)
 	if err != nil || m.Status != StatusUnmounted {
@@ -84,6 +93,79 @@ func TestLocalSourceLifecycleNeverCallsSMBOrDeletesFiles(t *testing.T) {
 	}
 	if len(run.calls) != 0 {
 		t.Fatalf("local operation called SMB: %v", run.calls)
+	}
+}
+
+func TestLocalSourcePathRepairKeepsIndexAndGuards(t *testing.T) {
+	run := &fakeRunner{}
+	s, _ := newService(t, run, t.TempDir())
+	root := t.TempDir()
+	file := filepath.Join(root, "song.wav")
+	buildWAV(t, file)
+	m, err := s.AddMount(AddMountRequest{Kind: "local", Path: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Mount(context.Background(), m.ID); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.Scan(context.Background(), m.ID); err != nil || n != 1 {
+		t.Fatalf("scan: %d %v", n, err)
+	}
+	before, _ := s.ListTracks(m.ID)
+
+	// Move away to a second folder and back. Track identity is mount ID plus
+	// the path relative to the root, so returning to the same files must not
+	// re-ingest them under new IDs.
+	other := t.TempDir()
+	if _, err := s.UpdateMount(m.ID, AddMountRequest{Kind: "local", Path: other}); err != nil {
+		t.Fatalf("move away: %v", err)
+	}
+	m, err = s.UpdateMount(m.ID, AddMountRequest{Kind: "local", Path: root})
+	if err != nil {
+		t.Fatalf("move back: %v", err)
+	}
+	if _, err := s.Mount(context.Background(), m.ID); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.Scan(context.Background(), m.ID); err != nil || n != 1 {
+		t.Fatalf("rescan after repair: %d %v", n, err)
+	}
+	after, _ := s.ListTracks(m.ID)
+	if len(after) != 1 || after[0].ID != before[0].ID || after[0].AddedAt != before[0].AddedAt {
+		t.Fatalf("path repair changed identity: %+v %+v", before, after)
+	}
+
+	// A repaired row that carried a scanner root mirrors it onto the new
+	// target; a row that never had one stays empty for the fill-at-use path.
+	if _, err := s.db.Exec(`UPDATE mounts SET root_path=? WHERE id=?`, "stale-root", m.ID); err != nil {
+		t.Fatal(err)
+	}
+	moved, err := s.UpdateMount(m.ID, AddMountRequest{Kind: "local", Path: other})
+	if err != nil || moved.Target != moved.RootPath || moved.Target == "stale-root" {
+		t.Fatalf("root_path mirror: %+v %v", moved, err)
+	}
+	vol, err := s.AddMount(AddMountRequest{Kind: "local", Path: root, Share: "usb-like"})
+	if err != nil || vol.Reused {
+		t.Fatalf("second local source: %+v %v", vol, err)
+	}
+	if _, err := s.db.Exec(`UPDATE mounts SET volume_uuid='USB-UUID' WHERE id=?`, vol.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpdateMount(vol.ID, AddMountRequest{Kind: "local", Path: other}); err == nil {
+		t.Fatal("volume-backed path change accepted")
+	}
+	if _, err := s.UpdateMount(vol.ID, AddMountRequest{Share: "renamed"}); err != nil {
+		t.Fatalf("volume-backed rename: %v", err)
+	}
+	if _, err := s.UpdateMount(m.ID, AddMountRequest{Kind: "local", Path: filepath.Join(other, "missing")}); err == nil {
+		t.Fatal("nonexistent repair path accepted")
+	}
+	if _, err := os.Stat(file); err != nil {
+		t.Fatalf("repair deleted files: %v", err)
+	}
+	if len(run.calls) != 0 {
+		t.Fatalf("repair touched SMB: %v", run.calls)
 	}
 }
 
@@ -220,8 +302,15 @@ func TestArchiveSourceAndReAddPreserveIndex(t *testing.T) {
 	for _, kind := range []string{"local", "smb"} {
 		t.Run(kind, func(t *testing.T) {
 			run := &fakeRunner{}
-			s, st := newService(t, run, t.TempDir())
-			root := t.TempDir()
+			mountRoot := t.TempDir()
+			s, st := newService(t, run, mountRoot)
+			// insertMounted uses the fixed id mnt-test; keeping its target inside
+			// the managed mount root marks it as an app-owned CIFS mount, not an
+			// adopted system one (see sources_smb.go).
+			root := filepath.Join(mountRoot, "mnt-test")
+			if err := os.MkdirAll(root, 0o755); err != nil {
+				t.Fatal(err)
+			}
 			file := filepath.Join(root, "song.wav")
 			buildWAV(t, file)
 			var m Mount

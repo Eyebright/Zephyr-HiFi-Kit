@@ -40,7 +40,7 @@ func (s *Service) Create(nodeID, typ string, params domain.CommandParams) (domai
 	var c domain.Command
 	switch typ {
 	case domain.CommandOSCheck, domain.CommandOSUpgrade, domain.CommandNetdiag, domain.CommandAgentUpgrade,
-		domain.CommandAptSource, domain.CommandAptInstall:
+		domain.CommandAptSource, domain.CommandAptInstall, domain.CommandAgentLogs:
 	default:
 		return c, fmt.Errorf("无效的命令类型：%s", typ)
 	}
@@ -55,8 +55,13 @@ func (s *Service) Create(nodeID, typ string, params domain.CommandParams) (domai
 	}
 	switch kind {
 	case domain.NodeKindLocal:
-		// Every command type is an agent operation and the server's own machine
-		// runs no agent, so a queued command would sit pending forever.
+		// Every queued command is an agent operation and the server's own machine runs no
+		// agent, so a queued command would sit pending forever. The two read-only verbs are
+		// the exception and never reach here: the API answers them in-process. A verb that
+		// would change this system says so plainly instead of blaming a missing agent.
+		if HostChange(typ) {
+			return c, ErrHostChangeRefused
+		}
 		return c, node.ErrLocalNode
 	case domain.NodeKindDLNA:
 		// A renderer is driven over UPnP and runs no agent of its own: the same reasoning

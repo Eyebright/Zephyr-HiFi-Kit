@@ -27,8 +27,232 @@ const model = {
   paneManual: false,
   paneAutoPending: true,
   sideRatio: 0.59,
-  toastTimer: 0
+  toastTimer: 0,
+  history: null,
+  historyError: "",
+  historyBusy: false,
+  historySignature: ""
 };
+
+// Vocabulary for the whole Android terminal console. The language set, detection
+// order and placeholder style mirror the Linux console and main web console.
+const CONSOLE_LANG = (() => {
+  const supported = ["zh-CN", "zh-TW", "en"];
+  const preset = typeof globalThis !== "undefined" ? globalThis.__zephyrUiLocale : "";
+  if (supported.indexOf(preset) >= 0) return preset;
+  const nav = typeof navigator !== "undefined" ? navigator : {};
+  const languages = Array.isArray(nav.languages) && nav.languages.length ? nav.languages : [nav.language];
+  for (const language of languages) {
+    const tag = String(language || "").toLowerCase();
+    if (/^en(?:-|$)/.test(tag)) return "en";
+    if (/^zh(?:-|$)/.test(tag)) return /(?:^|-)(?:hant|tw|hk|mo)(?:-|$)/.test(tag) ? "zh-TW" : "zh-CN";
+  }
+  return "zh-CN";
+})();
+const STRINGS = {
+  "zh-CN": {
+    pageTitle: "Zephyr HiFi Kit · Android 播放终端",
+    brandSubtitle: "Android 播放终端",
+    connecting: "连接中", nowPlayingAria: "正在播放", albumCover: "专辑封面",
+    waitingPlayback: "等待播放", waitingServerPush: "等待服务端推送音乐",
+    selectTrackHint: "从服务端播放列表选择一首曲目", playbackProgress: "播放进度",
+    playbackControls: "播放控制", prevTrack: "上一首", nextTrack: "下一首",
+    play: "播放", pause: "暂停", resume: "继续", stop: "停止", volume: "音量",
+    currentAudioOutputTitle: "当前音频输出", aaudioDefaultOutput: "AAudio 默认输出",
+    playbackStatusAria: "播放状态", buffer: "缓冲", queue: "队列", server: "服务端",
+    audioLink: "音频链路", checking: "检查中",
+    historyLabel: "最近播放", historyHint: "最近 5 条播放记录",
+    historyEmpty: "暂无播放历史。", historyFailed: "获取播放历史失败：{error}",
+    historyJustNow: "刚刚", historyMinAgo: "{mins} 分钟前", historyHourAgo: "{hours} 小时前", historyDayAgo: "{days} 天前",
+    resizerAria: "拖动调整歌词/播放列表宽度", resizerTitle: "拖动调整宽度",
+    tabsAria: "歌词与播放列表切换", lyricsTab: "歌词", lyricsAria: "歌词", queueTab: "播放列表",
+    noLyrics: "暂无歌词",
+    lyricsEmptyDetail: "播放曲目后，这里会显示服务端缓存的内嵌歌词或同名 LRC 歌词",
+    lyricsFooterIdle: "歌词由服务端统一缓存 · 随播放进度同步",
+    queueFooterDefault: "播放列表保存在服务端 · 点击曲目可直接播放",
+    queueEmpty: "播放列表为空", queueEmptyDetail: "在服务端控制台选择音乐后，这里会同步显示",
+    queueFooter: "{mode} · 播放列表保存在服务端 · 点击曲目可直接播放",
+    queueStoredServer: "播放列表保存在服务端", queueLoadFailed: "无法读取播放列表",
+    trackMissing: "曲目已丢失", shufflePlaying: "随机播放中", queueRowAria: "播放第 {index} 首：{title}",
+    statusPlaying: "正在播放", statusPaused: "已暂停", statusReady: "准备就绪",
+    statusStopped: "已停止", statusError: "播放异常",
+    modeSequence: "顺序播放", modeLoopAll: "循环全部", modeLoopOne: "单曲循环", modeShuffle: "随机播放",
+    actualOutput: "实际输出",
+    transportUnknownTitle: "尚未取到终端的传输状态。", transportEncrypted: "已加密",
+    transportEncryptedTitle: "音频以 TLS 传输。校验的服务端公钥指纹：{fingerprint}",
+    transportTofu: "首次握手记下（TOFU）", transportPlaintext: "明文",
+    transportOffTitle: "终端已关闭 ZAT 传输加密。", transportWaiting: "待连接",
+    transportWaitingTitle: "还没有到服务端的 ZAT 会话。", transportFailed: "加密失败",
+    transportFailedTitle: "服务端要求 TLS，但握手未完成；音频不会退回明文。",
+    transportUntracked: "尚未记录",
+    transportPlainTitle: "服务端不接受 TLS 握手，音频以明文继续播放。指纹：{fingerprint}",
+    localApiError: "本地接口异常", localApiErrorShort: "接口异常",
+    zatConnected: "ZAT 已连接", connectedShort: "已连接",
+    waitingRegistration: "等待注册", waitingRegistrationShort: "待注册",
+    serverOffline: "服务端离线", offline: "离线", androidTerminal: "Android 终端",
+    untitledTrack: "未命名曲目", unknownArtist: "未知艺术家",
+    prevTrackWithTitle: "上一首：{title}", nextTrackWithTitle: "下一首：{title}",
+    replayCurrent: "重新播放当前曲目",
+    usbExclusive: "USB 独占 · {device}", aaudioDevice: "AAudio · {device}",
+    volumeLocked: "位完美播放（MQA/DSD），音量锁定为 100%",
+    lyricsReadFailedShort: "读取失败", lyricsReadFailedTitle: "无法读取歌词",
+    lyricsReadFailedFooter: "歌词读取失败不影响音频播放", loading: "读取中",
+    lyricsLoadingTitle: "正在读取歌词",
+    lyricsLoadingDetail: "服务端正在提取内嵌歌词、同名歌词文件，或查询在线歌词库",
+    lyricsPending: "歌词待补",
+    lyricsPendingDetail: "在线歌词库暂未回答，服务端会自动重试；也可在音频中内嵌歌词或放置同名歌词文件",
+    lyricsNoneDetail: "可在音频中内嵌歌词，或放置同名 .lrc / .ttml / .elrc 文件后重新播放",
+    lyricsFooterCached: "歌词由服务端统一缓存", lyricsSynced: "LRC 同步", lyricsPlain: "纯文本",
+    lyricsSourceEmbedded: "内嵌歌词 · 服务端缓存", lyricsSourceSidecar: "同名歌词文件 · 服务端缓存",
+    lyricsSourceLrclib: "LRCLIB 在线歌词 · 服务端缓存", lyricsSourceCache: "服务端缓存歌词",
+    errTimeout: "本地接口请求超时", errOperation: "操作失败", errSeek: "定位失败",
+    errVolume: "音量设置失败", errStateUnavailable: "本地状态接口不可用",
+    errServerUnavailable: "服务端暂时不可用",
+    toastPaused: "已暂停", toastResumed: "继续播放", toastPrev: "已切换到上一首",
+    toastNext: "已切换到下一首", toastStopped: "播放已停止", toastJump: "开始播放第 {index} 首",
+  },
+  "zh-TW": {
+    pageTitle: "Zephyr HiFi Kit · Android 播放終端",
+    brandSubtitle: "Android 播放終端",
+    connecting: "連線中", nowPlayingAria: "正在播放", albumCover: "專輯封面",
+    waitingPlayback: "等待播放", waitingServerPush: "等待伺服器推送音樂",
+    selectTrackHint: "從伺服器播放清單選擇一首曲目", playbackProgress: "播放進度",
+    playbackControls: "播放控制", prevTrack: "上一首", nextTrack: "下一首",
+    play: "播放", pause: "暫停", resume: "繼續", stop: "停止", volume: "音量",
+    currentAudioOutputTitle: "目前音訊輸出", aaudioDefaultOutput: "AAudio 預設輸出",
+    playbackStatusAria: "播放狀態", buffer: "緩衝", queue: "佇列", server: "伺服器",
+    audioLink: "音訊鏈路", checking: "檢查中",
+    historyLabel: "最近播放", historyHint: "最近 5 條播放記錄",
+    historyEmpty: "暫無播放歷史。", historyFailed: "取得播放歷史失敗：{error}",
+    historyJustNow: "剛剛", historyMinAgo: "{mins} 分鐘前", historyHourAgo: "{hours} 小時前", historyDayAgo: "{days} 天前",
+    resizerAria: "拖曳調整歌詞/播放清單寬度", resizerTitle: "拖曳調整寬度",
+    tabsAria: "歌詞與播放清單切換", lyricsTab: "歌詞", lyricsAria: "歌詞", queueTab: "播放清單",
+    noLyrics: "暫無歌詞",
+    lyricsEmptyDetail: "播放曲目後，這裡會顯示伺服器快取的內嵌歌詞或同名 LRC 歌詞",
+    lyricsFooterIdle: "歌詞由伺服器統一快取 · 隨播放進度同步",
+    queueFooterDefault: "播放清單儲存在伺服器 · 點擊曲目可直接播放",
+    queueEmpty: "播放清單為空", queueEmptyDetail: "在伺服器控制台選擇音樂後，這裡會同步顯示",
+    queueFooter: "{mode} · 播放清單儲存在伺服器 · 點擊曲目可直接播放",
+    queueStoredServer: "播放清單儲存在伺服器", queueLoadFailed: "無法讀取播放清單",
+    trackMissing: "曲目已遺失", shufflePlaying: "隨機播放中", queueRowAria: "播放第 {index} 首：{title}",
+    statusPlaying: "正在播放", statusPaused: "已暫停", statusReady: "準備就緒",
+    statusStopped: "已停止", statusError: "播放異常",
+    modeSequence: "順序播放", modeLoopAll: "循環全部", modeLoopOne: "單曲循環", modeShuffle: "隨機播放",
+    actualOutput: "實際輸出",
+    transportUnknownTitle: "尚未取得終端的傳輸狀態。", transportEncrypted: "已加密",
+    transportEncryptedTitle: "音訊以 TLS 傳輸。校驗的伺服器公鑰指紋：{fingerprint}",
+    transportTofu: "首次握手記下（TOFU）", transportPlaintext: "明文",
+    transportOffTitle: "終端已關閉 ZAT 傳輸加密。", transportWaiting: "待連線",
+    transportWaitingTitle: "還沒有到伺服器的 ZAT 工作階段。", transportFailed: "加密失敗",
+    transportFailedTitle: "伺服器要求 TLS，但握手未完成；音訊不會退回明文。",
+    transportUntracked: "尚未記錄",
+    transportPlainTitle: "伺服器不接受 TLS 握手，音訊以明文繼續播放。指紋：{fingerprint}",
+    localApiError: "本機介面異常", localApiErrorShort: "介面異常",
+    zatConnected: "ZAT 已連線", connectedShort: "已連線",
+    waitingRegistration: "等待註冊", waitingRegistrationShort: "待註冊",
+    serverOffline: "伺服器離線", offline: "離線", androidTerminal: "Android 終端",
+    untitledTrack: "未命名曲目", unknownArtist: "未知演出者",
+    prevTrackWithTitle: "上一首：{title}", nextTrackWithTitle: "下一首：{title}",
+    replayCurrent: "重新播放目前曲目",
+    usbExclusive: "USB 獨佔 · {device}", aaudioDevice: "AAudio · {device}",
+    volumeLocked: "位元完美播放（MQA/DSD），音量鎖定為 100%",
+    lyricsReadFailedShort: "讀取失敗", lyricsReadFailedTitle: "無法讀取歌詞",
+    lyricsReadFailedFooter: "歌詞讀取失敗不影響音訊播放", loading: "讀取中",
+    lyricsLoadingTitle: "正在讀取歌詞",
+    lyricsLoadingDetail: "伺服器正在擷取內嵌歌詞、同名歌詞檔案，或查詢線上歌詞庫",
+    lyricsPending: "歌詞待補",
+    lyricsPendingDetail: "線上歌詞庫暫未回應，伺服器會自動重試；也可在音訊中內嵌歌詞或放置同名歌詞檔案",
+    lyricsNoneDetail: "可在音訊中內嵌歌詞，或放置同名 .lrc / .ttml / .elrc 檔案後重新播放",
+    lyricsFooterCached: "歌詞由伺服器統一快取", lyricsSynced: "LRC 同步", lyricsPlain: "純文字",
+    lyricsSourceEmbedded: "內嵌歌詞 · 伺服器快取", lyricsSourceSidecar: "同名歌詞檔案 · 伺服器快取",
+    lyricsSourceLrclib: "LRCLIB 線上歌詞 · 伺服器快取", lyricsSourceCache: "伺服器快取歌詞",
+    errTimeout: "本機介面請求逾時", errOperation: "操作失敗", errSeek: "定位失敗",
+    errVolume: "音量設定失敗", errStateUnavailable: "本機狀態介面不可用",
+    errServerUnavailable: "伺服器暫時不可用",
+    toastPaused: "已暫停", toastResumed: "繼續播放", toastPrev: "已切換到上一首",
+    toastNext: "已切換到下一首", toastStopped: "播放已停止", toastJump: "開始播放第 {index} 首",
+  },
+  en: {
+    pageTitle: "Zephyr HiFi Kit · Android Player",
+    brandSubtitle: "Android player",
+    connecting: "Connecting", nowPlayingAria: "Now playing", albumCover: "Album cover",
+    waitingPlayback: "Waiting for playback", waitingServerPush: "Waiting for the server to push music",
+    selectTrackHint: "Pick a track from the server queue", playbackProgress: "Playback progress",
+    playbackControls: "Playback controls", prevTrack: "Previous", nextTrack: "Next",
+    play: "Play", pause: "Pause", resume: "Resume", stop: "Stop", volume: "Volume",
+    currentAudioOutputTitle: "Current audio output", aaudioDefaultOutput: "AAudio default output",
+    playbackStatusAria: "Playback status", buffer: "Buffer", queue: "Queue", server: "Server",
+    audioLink: "Audio link", checking: "Checking",
+    historyLabel: "Recently played", historyHint: "Latest 5 finished tracks",
+    historyEmpty: "No play history yet.", historyFailed: "Failed to load play history: {error}",
+    historyJustNow: "just now", historyMinAgo: "{mins} min ago", historyHourAgo: "{hours} h ago", historyDayAgo: "{days} d ago",
+    resizerAria: "Drag to resize lyrics and queue panes", resizerTitle: "Drag to resize",
+    tabsAria: "Switch between lyrics and queue", lyricsTab: "Lyrics", lyricsAria: "Lyrics", queueTab: "Queue",
+    noLyrics: "No lyrics",
+    lyricsEmptyDetail: "Play a track to show server-cached embedded lyrics or a matching LRC file here",
+    lyricsFooterIdle: "Lyrics are cached by the server · synced with playback",
+    queueFooterDefault: "Queue is stored on the server · Select a track to play",
+    queueEmpty: "Queue is empty", queueEmptyDetail: "Choose music from the server console and it will appear here",
+    queueFooter: "{mode} · Queue is stored on the server · Select a track to play",
+    queueStoredServer: "Queue is stored on the server", queueLoadFailed: "Failed to load the queue",
+    trackMissing: "Track missing", shufflePlaying: "Shuffled", queueRowAria: "Play track {index}: {title}",
+    statusPlaying: "Playing", statusPaused: "Paused", statusReady: "Ready",
+    statusStopped: "Stopped", statusError: "Playback error",
+    modeSequence: "Sequential", modeLoopAll: "Repeat all", modeLoopOne: "Repeat one", modeShuffle: "Shuffle",
+    actualOutput: "Output",
+    transportUnknownTitle: "Terminal transport status is not available yet.", transportEncrypted: "Encrypted",
+    transportEncryptedTitle: "Audio is carried over TLS. Verified server public key fingerprint: {fingerprint}",
+    transportTofu: "recorded on first handshake (TOFU)", transportPlaintext: "Plaintext",
+    transportOffTitle: "ZAT transport encryption is disabled on this terminal.", transportWaiting: "Waiting",
+    transportWaitingTitle: "No ZAT session with the server yet.", transportFailed: "Encryption failed",
+    transportFailedTitle: "The server requires TLS but the handshake did not complete; audio will not fall back to plaintext.",
+    transportUntracked: "not recorded",
+    transportPlainTitle: "The server does not accept a TLS handshake; audio continues in plaintext. Fingerprint: {fingerprint}",
+    localApiError: "Local API error", localApiErrorShort: "API error",
+    zatConnected: "ZAT connected", connectedShort: "Connected",
+    waitingRegistration: "Waiting for registration", waitingRegistrationShort: "Unregistered",
+    serverOffline: "Server offline", offline: "Offline", androidTerminal: "Android terminal",
+    untitledTrack: "Untitled track", unknownArtist: "Unknown artist",
+    prevTrackWithTitle: "Previous: {title}", nextTrackWithTitle: "Next: {title}",
+    replayCurrent: "Replay current track",
+    usbExclusive: "USB exclusive · {device}", aaudioDevice: "AAudio · {device}",
+    volumeLocked: "Bit-perfect playback (MQA/DSD); volume is locked at 100%",
+    lyricsReadFailedShort: "Read failed", lyricsReadFailedTitle: "Unable to load lyrics",
+    lyricsReadFailedFooter: "Lyrics failures do not affect audio playback", loading: "Loading",
+    lyricsLoadingTitle: "Loading lyrics",
+    lyricsLoadingDetail: "The server is extracting embedded lyrics, a matching lyrics file, or querying the online lyrics library",
+    lyricsPending: "Lyrics pending",
+    lyricsPendingDetail: "The online lyrics library has not responded yet; the server will retry, or you can embed lyrics in the audio or place a matching lyrics file",
+    lyricsNoneDetail: "Embed lyrics in the audio or place a matching .lrc / .ttml / .elrc file, then play again",
+    lyricsFooterCached: "Lyrics are cached by the server", lyricsSynced: "LRC synced", lyricsPlain: "Plain text",
+    lyricsSourceEmbedded: "Embedded lyrics · server cache", lyricsSourceSidecar: "Matching lyrics file · server cache",
+    lyricsSourceLrclib: "LRCLIB online lyrics · server cache", lyricsSourceCache: "Server-cached lyrics",
+    errTimeout: "Local API request timed out", errOperation: "Action failed", errSeek: "Seek failed",
+    errVolume: "Failed to set volume", errStateUnavailable: "Local status API unavailable",
+    errServerUnavailable: "Server temporarily unavailable",
+    toastPaused: "Paused", toastResumed: "Resumed", toastPrev: "Switched to the previous track",
+    toastNext: "Switched to the next track", toastStopped: "Playback stopped", toastJump: "Starting playback of track {index}",
+  },
+};
+function t(key, vars) {
+  const table = STRINGS[CONSOLE_LANG] || STRINGS["zh-CN"];
+  let s = table[key] != null ? table[key] : STRINGS["zh-CN"][key];
+  if (s == null) return key;
+  Object.keys(vars || {}).forEach((k) => { s = s.replace("{" + k + "}", vars[k]); });
+  return s;
+}
+function applyI18n() {
+  if (typeof document === "undefined") return;
+  if (document.documentElement) document.documentElement.lang = CONSOLE_LANG;
+  if (document.title !== undefined) document.title = t("pageTitle");
+  if (!document.querySelectorAll) return;
+  for (const el of document.querySelectorAll("[data-i18n]")) el.textContent = t(el.getAttribute("data-i18n"));
+  for (const attr of ["title", "placeholder", "aria-label", "aria-description", "alt"]) {
+    for (const el of document.querySelectorAll("[data-i18n-" + attr + "]")) {
+      el.setAttribute(attr, t(el.getAttribute("data-i18n-" + attr)));
+    }
+  }
+}
 
 function formatTime(ms) {
   const total = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
@@ -39,11 +263,11 @@ function formatTime(ms) {
 }
 
 function playbackLabel(state) {
-  return ({ playing: "正在播放", paused: "已暂停", ready: "准备就绪", idle: "等待播放", stopped: "已停止", error: "播放异常" })[state] || "等待播放";
+  return ({ playing: t("statusPlaying"), paused: t("statusPaused"), ready: t("statusReady"), idle: t("waitingPlayback"), stopped: t("statusStopped"), error: t("statusError") })[state] || t("waitingPlayback");
 }
 
 function queueModeLabel(mode) {
-  return ({ sequence: "顺序播放", loop_all: "循环全部", loop_one: "单曲循环", shuffle: "随机播放" })[mode] || "顺序播放";
+  return ({ sequence: t("modeSequence"), loop_all: t("modeLoopAll"), loop_one: t("modeLoopOne"), shuffle: t("modeShuffle") })[mode] || t("modeSequence");
 }
 
 async function api(path, method = "GET", body) {
@@ -60,7 +284,7 @@ async function api(path, method = "GET", body) {
     if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
     return data;
   } catch (error) {
-    if (error.name === "AbortError") throw new Error("本地接口请求超时");
+    if (error.name === "AbortError") throw new Error(t("errTimeout"));
     throw error;
   } finally {
     clearTimeout(timeout);
@@ -154,7 +378,7 @@ function formatSourceSpec(current, p) {
 }
 
 function formatOutputSpec(p) {
-  const parts = ["实际输出", formatAudioRate(Number(p.output_rate) || Number(p.rate))];
+  const parts = [t("actualOutput"), formatAudioRate(Number(p.output_rate) || Number(p.rate))];
   if (p.channels) parts.push(`${p.channels} ch`);
   if (p.dop) parts.push("DoP");
   return parts.join("  ·  ");
@@ -270,27 +494,27 @@ function renderLyrics() {
   const lyrics = model.lyrics;
   model.lyricIndex = -1;
   if (!trackID) {
-    status.textContent = "等待播放";
-    title.textContent = "暂无歌词";
-    detail.textContent = "播放曲目后，这里会显示服务端缓存的内嵌歌词或同名 LRC 歌词";
-    footer.textContent = "歌词由服务端统一缓存 · 随播放进度同步";
+    status.textContent = t("waitingPlayback");
+    title.textContent = t("noLyrics");
+    detail.textContent = t("lyricsEmptyDetail");
+    footer.textContent = t("lyricsFooterIdle");
     list.replaceChildren();
     empty.hidden = false;
     return;
   }
   if (model.lyricsError) {
-    status.textContent = "读取失败";
-    title.textContent = "无法读取歌词";
+    status.textContent = t("lyricsReadFailedShort");
+    title.textContent = t("lyricsReadFailedTitle");
     detail.textContent = model.lyricsError;
-    footer.textContent = "歌词读取失败不影响音频播放";
+    footer.textContent = t("lyricsReadFailedFooter");
     list.replaceChildren();
     empty.hidden = false;
     return;
   }
   if (model.lyricsBusy && !lyrics) {
-    status.textContent = "读取中";
-    title.textContent = "正在读取歌词";
-    detail.textContent = "服务端正在提取内嵌歌词、同名歌词文件，或查询在线歌词库";
+    status.textContent = t("loading");
+    title.textContent = t("lyricsLoadingTitle");
+    detail.textContent = t("lyricsLoadingDetail");
     list.replaceChildren();
     empty.hidden = false;
     return;
@@ -299,17 +523,17 @@ function renderLyrics() {
     // A pending row means the server could not ask the online library yet (rate limit or
     // outage), which is not the same statement as "this song has no lyrics".
     const pending = lyrics && lyrics.source === "pending";
-    status.textContent = pending ? "歌词待补" : "暂无歌词";
-    title.textContent = pending ? "歌词待补" : "暂无歌词";
-    detail.textContent = pending ? "在线歌词库暂未回答，服务端会自动重试；也可在音频中内嵌歌词或放置同名歌词文件" : "可在音频中内嵌歌词，或放置同名 .lrc / .ttml / .elrc 文件后重新播放";
-    footer.textContent = "歌词由服务端统一缓存";
+    status.textContent = pending ? t("lyricsPending") : t("noLyrics");
+    title.textContent = pending ? t("lyricsPending") : t("noLyrics");
+    detail.textContent = pending ? t("lyricsPendingDetail") : t("lyricsNoneDetail");
+    footer.textContent = t("lyricsFooterCached");
     list.replaceChildren();
     empty.hidden = false;
     return;
   }
   empty.hidden = true;
-  status.textContent = lyrics.synced ? "LRC 同步" : "纯文本";
-  footer.textContent = lyrics.source === "embedded" ? "内嵌歌词 · 服务端缓存" : lyrics.source === "sidecar" ? "同名歌词文件 · 服务端缓存" : lyrics.source === "lrclib" ? "LRCLIB 在线歌词 · 服务端缓存" : "服务端缓存歌词";
+  status.textContent = lyrics.synced ? t("lyricsSynced") : t("lyricsPlain");
+  footer.textContent = lyrics.source === "embedded" ? t("lyricsSourceEmbedded") : lyrics.source === "sidecar" ? t("lyricsSourceSidecar") : lyrics.source === "lrclib" ? t("lyricsSourceLrclib") : t("lyricsSourceCache");
   const signature = JSON.stringify([lyrics.track_id, lyrics.source, lyrics.synced, lyrics.lines]);
   if (signature !== model.lyricsSignature) {
     model.lyricsSignature = signature;
@@ -337,7 +561,7 @@ async function loadLyrics(trackID) {
       model.lyricsError = "";
     }
   } catch (error) {
-    if (model.lyricsTrackID === trackID) model.lyricsError = error.message || "服务端暂时不可用";
+    if (model.lyricsTrackID === trackID) model.lyricsError = error.message || t("errServerUnavailable");
   } finally {
     model.lyricsBusy = false;
     if (model.lyricsTrackID === trackID) { renderLyrics(); autoSelectPane(); }
@@ -347,25 +571,25 @@ async function loadLyrics(trackID) {
 
 /* The audio link is what the core resolved, not what the shell asked for: "auto" over
    a plaintext socket is the designed fallback when the source refuses a handshake, so
-   it reads as 明文 rather than as a fault, and only a required handshake that never
+   it reads as cleartext rather than as a fault, and only a required handshake that never
    completed is an error. */
 function transportLabel(p) {
   const tr = model.transport;
-  if (!tr || !tr.policy) return { text: "检查中", cls: "", title: "尚未取到终端的传输状态。" };
+  if (!tr || !tr.policy) return { text: t("checking"), cls: "", title: t("transportUnknownTitle") };
   if (tr.encrypted) {
     return {
-      text: "已加密", cls: "link-tls",
-      title: "音频以 TLS 传输。校验的服务端公钥指纹：" + (tr.spki || "首次握手记下（TOFU）"),
+      text: t("transportEncrypted"), cls: "link-tls",
+      title: t("transportEncryptedTitle", { fingerprint: tr.spki || t("transportTofu") }),
     };
   }
-  if (tr.policy === "off") return { text: "明文", cls: "link-plain", title: "终端已关闭 ZAT 传输加密。" };
-  if (!p.connected) return { text: "待连接", cls: "", title: "还没有到服务端的 ZAT 会话。" };
+  if (tr.policy === "off") return { text: t("transportPlaintext"), cls: "link-plain", title: t("transportOffTitle") };
+  if (!p.connected) return { text: t("transportWaiting"), cls: "", title: t("transportWaitingTitle") };
   if (tr.policy === "require") {
-    return { text: "加密失败", cls: "link-failed", title: "服务端要求 TLS，但握手未完成；音频不会退回明文。" };
+    return { text: t("transportFailed"), cls: "link-failed", title: t("transportFailedTitle") };
   }
   return {
-    text: "明文", cls: "link-plain",
-    title: "服务端不接受 TLS 握手，音频以明文继续播放。指纹：" + (tr.spki || "尚未记录"),
+    text: t("transportPlaintext"), cls: "link-plain",
+    title: t("transportPlainTitle", { fingerprint: tr.spki || t("transportUntracked") }),
   };
 }
 
@@ -374,25 +598,25 @@ function renderConnection() {
   const id = model.identity;
   const node = $("connection");
   node.className = "status-pill";
-  let label = "连接中";
+  let label = t("connecting");
   let cls = "";
-  let short = "连接中";
+  let short = t("connecting");
   if (model.stateError) {
-    cls = "offline"; label = "本地接口异常"; short = "接口异常";
+    cls = "offline"; label = t("localApiError"); short = t("localApiErrorShort");
   } else if (p.connected) {
-    cls = "online"; label = "ZAT 已连接"; short = "已连接";
+    cls = "online"; label = t("zatConnected"); short = t("connectedShort");
   } else if (id.registered === false) {
-    cls = "offline"; label = "等待注册"; short = "待注册";
+    cls = "offline"; label = t("waitingRegistration"); short = t("waitingRegistrationShort");
   } else if (id.server_reachable === false) {
-    cls = "offline"; label = "服务端离线"; short = "离线";
+    cls = "offline"; label = t("serverOffline"); short = t("offline");
   }
   if (cls) node.classList.add(cls);
   node.querySelector("span").textContent = label;
   const chip = $("link-chip");
   chip.className = "link-chip" + (cls ? " " + cls : "");
   $("link-chip-text").textContent = short;
-  $("terminal-name").textContent = id.alias || "Android 终端";
-  $("server-state").textContent = model.stateError ? "接口异常" : id.server_reachable ? "已连接" : "离线";
+  $("terminal-name").textContent = id.alias || t("androidTerminal");
+  $("server-state").textContent = model.stateError ? t("localApiErrorShort") : id.server_reachable ? t("connectedShort") : t("offline");
   $("server-state").title = model.stateError;
   const link = transportLabel(p);
   const linkView = $("transport-state");
@@ -419,8 +643,8 @@ function renderPlayback() {
 
   renderConnection();
   $("playback-state").textContent = playbackLabel(p.state);
-  $("title").textContent = hasTrack ? (current.title || "未命名曲目") : "等待服务端推送音乐";
-  $("artist").textContent = hasTrack ? (current.artist || "未知艺术家") : "从服务端播放列表选择一首曲目";
+  $("title").textContent = hasTrack ? (current.title || t("untitledTrack")) : t("waitingServerPush");
+  $("artist").textContent = hasTrack ? (current.artist || t("unknownArtist")) : t("selectTrackHint");
   $("album").textContent = hasTrack ? (current.album || "") : "";
   $("format").textContent = hasTrack ? `${formatSourceSpec(current, p)}\n${formatOutputSpec(p)}` : "";
   $("badges").replaceChildren();
@@ -442,9 +666,9 @@ function renderPlayback() {
   const play = $("play-pause");
   play.disabled = model.controlBusy || !active;
   $("play-icon").setAttribute("href", playing ? "#i-pause" : "#i-play");
-  $("play-label").textContent = playing ? "暂停" : "继续";
-  play.setAttribute("aria-label", playing ? "暂停" : "继续");
-  play.title = playing ? "暂停" : "继续";
+  $("play-label").textContent = playing ? t("pause") : t("resume");
+  play.setAttribute("aria-label", playing ? t("pause") : t("resume"));
+  play.title = playing ? t("pause") : t("resume");
 
   const q = model.queue;
   const tracks = q && Array.isArray(q.tracks) ? q.tracks : [];
@@ -453,18 +677,20 @@ function renderPlayback() {
   $("prev").disabled = model.controlBusy || !connected || !tracks.length;
   $("next").disabled = model.controlBusy || !connected || !tracks.length || (mode === "sequence" && pos >= tracks.length - 1);
   $("stop").disabled = model.controlBusy || !connected || (!hasTrack && !p.session_id);
-  $("prev").title = pos > 0 && tracks[pos - 1] ? `上一首：${tracks[pos - 1].title || tracks[pos - 1].track_id}` : "重新播放当前曲目";
-  $("next").title = pos < tracks.length - 1 && tracks[pos + 1] ? `下一首：${tracks[pos + 1].title || tracks[pos + 1].track_id}` : "下一首";
+  $("prev").title = pos > 0 && tracks[pos - 1] ? t("prevTrackWithTitle", { title: tracks[pos - 1].title || tracks[pos - 1].track_id }) : t("replayCurrent");
+  $("next").title = pos < tracks.length - 1 && tracks[pos + 1] ? t("nextTrackWithTitle", { title: tracks[pos + 1].title || tracks[pos + 1].track_id }) : t("nextTrack");
 
   const volume = $("volume");
-  volume.disabled = !connected || !!(p.mqa || p.dop);
+  const volumeLocked = !!(p.mqa || p.dop);
+  volume.disabled = !connected || volumeLocked;
+  volume.title = volumeLocked ? t("volumeLocked") : "";
   if (!model.volumeBusy) {
     volume.value = String(p.volume != null ? p.volume : 100);
     $("volume-value").textContent = `${p.volume != null ? p.volume : 100}%`;
   }
   $("output").textContent = p.alsa_device && p.alsa_device.startsWith("usb:")
-    ? `USB 独占 · ${p.alsa_device.slice(4)}`
-    : p.alsa_device && p.alsa_device !== "default" ? `AAudio · ${p.alsa_device}` : "AAudio 默认输出";
+    ? t("usbExclusive", { device: p.alsa_device.slice(4) })
+    : p.alsa_device && p.alsa_device !== "default" ? t("aaudioDevice", { device: p.alsa_device }) : t("aaudioDefaultOutput");
   $("buffer").textContent = `${p.buffer_ms || 0} ms`;
   $("queue-position").textContent = tracks.length ? `${pos + 1} / ${tracks.length}` : "—";
   renderArtwork();
@@ -496,6 +722,7 @@ function renderQueue() {
   const q = model.queue;
   const tracks = q && Array.isArray(q.tracks) ? q.tracks : [];
   const pos = q ? Math.max(0, Number(q.position) || 0) : 0;
+  const shuffled = !!q && q.mode === "shuffle";
   const signature = JSON.stringify([q && q.updated_at, pos, q && q.mode, tracks.map(t => [t.track_id, t.title, t.cover_hash, t.missing])]);
   const list = $("queue-list");
   if (signature !== model.queueSignature) {
@@ -504,9 +731,9 @@ function renderQueue() {
     tracks.forEach((track, index) => {
       const row = document.createElement("button");
       row.type = "button";
-      row.className = `queue-row${index === pos ? " current" : ""}`;
+      row.className = `queue-row${index === pos ? " current" : ""}${shuffled ? " shuffled" : ""}`;
       row.disabled = !!track.missing || !model.playback.connected || model.controlBusy;
-      row.setAttribute("aria-label", `播放第 ${index + 1} 首：${track.title || track.track_id}`);
+      row.setAttribute("aria-label", t("queueRowAria", { index: index + 1, title: track.title || track.track_id }));
       row.appendChild(makeQueueThumb(track));
       const number = document.createElement("span");
       number.className = "queue-index";
@@ -519,7 +746,9 @@ function renderQueue() {
       title.textContent = track.title || track.track_id;
       const sub = document.createElement("span");
       sub.className = "queue-sub";
-      sub.textContent = [track.artist, track.album].filter(Boolean).join(" · ") || (track.missing ? "曲目已丢失" : "—");
+      const subParts = [track.artist, track.album].filter(Boolean);
+      if (shuffled) subParts.push(t("shufflePlaying"));
+      sub.textContent = subParts.join(" · ") || (track.missing ? t("trackMissing") : "—");
       info.append(title, sub);
       row.appendChild(info);
       const duration = document.createElement("span");
@@ -537,10 +766,10 @@ function renderQueue() {
   const empty = $("queue-empty");
   empty.hidden = tracks.length > 0;
   if (!tracks.length) {
-    empty.querySelector("strong").textContent = model.queueError ? "无法读取播放列表" : "播放列表为空";
-    empty.querySelector("span").textContent = model.queueError || "在服务端控制台选择音乐后，这里会同步显示";
+    empty.querySelector("strong").textContent = model.queueError ? t("queueLoadFailed") : t("queueEmpty");
+    empty.querySelector("span").textContent = model.queueError || t("queueEmptyDetail");
   }
-  document.querySelector(".queue-footer").textContent = tracks.length ? `${queueModeLabel(q.mode)} · 播放列表保存在服务端 · 点击曲目可直接播放` : "播放列表保存在服务端";
+  document.querySelector(".queue-footer").textContent = tracks.length ? t("queueFooter", { mode: queueModeLabel(q.mode) }) : t("queueStoredServer");
   if (q && pos !== model.lastPosition) {
     model.lastPosition = pos;
     const current = list.children[pos];
@@ -572,7 +801,7 @@ async function loadState() {
     renderPlayback();
     renderQueue();
   } catch (error) {
-    model.stateError = error.message || "本地状态接口不可用";
+    model.stateError = error.message || t("errStateUnavailable");
     renderConnection();
   } finally {
     model.stateBusy = false;
@@ -586,7 +815,7 @@ async function loadQueue() {
     model.queue = await api("/api/queue");
     model.queueError = "";
   } catch (error) {
-    model.queueError = error.message || "服务端暂时不可用";
+    model.queueError = error.message || t("errServerUnavailable");
   } finally {
     model.queueBusy = false;
     renderPlayback();
@@ -604,7 +833,7 @@ async function control(path, message, body = {}) {
     if (message) toast(message);
     await Promise.all([loadState(), loadQueue()]);
   } catch (error) {
-    toast(error.message || "操作失败", "error");
+    toast(error.message || t("errOperation"), "error");
   } finally {
     model.controlBusy = false;
     renderPlayback();
@@ -613,16 +842,86 @@ async function control(path, message, body = {}) {
 }
 
 async function jumpTo(index) {
-  await control("/api/jump", `开始播放第 ${index + 1} 首`, { index });
+  await control("/api/jump", t("toastJump", { index: index + 1 }), { index });
+}
+
+function historyTimeLabel(unixSec) {
+  const delta = Math.max(0, Math.floor(Date.now() / 1000) - (Number(unixSec) || 0));
+  if (delta < 60) return t("historyJustNow");
+  if (delta < 3600) return t("historyMinAgo", { mins: Math.floor(delta / 60) });
+  if (delta < 86400) return t("historyHourAgo", { hours: Math.floor(delta / 3600) });
+  return t("historyDayAgo", { days: Math.floor(delta / 86400) });
+}
+
+// renderHistory fills the now-playing panel's recent-5 list. Empty and failed
+// reads both get their own visible line; a failure is never shown as "no
+// history".
+function renderHistory() {
+  const list = $("history-list");
+  const stateEl = $("history-state");
+  const title = $("history-title");
+  const hint = $("history-hint");
+  if (title) title.textContent = t("historyLabel");
+  if (hint) hint.textContent = t("historyHint");
+  if (!list || !stateEl) return;
+  if (model.historyError) {
+    list.replaceChildren();
+    stateEl.hidden = false;
+    stateEl.textContent = t("historyFailed", { error: model.historyError });
+    model.historySignature = "";
+    return;
+  }
+  const items = Array.isArray(model.history) ? model.history.slice(0, 5) : [];
+  if (!items.length) {
+    list.replaceChildren();
+    stateEl.hidden = false;
+    stateEl.textContent = t("historyEmpty");
+    model.historySignature = "";
+    return;
+  }
+  stateEl.hidden = true;
+  const signature = JSON.stringify([
+    Math.floor(Date.now() / 60000),
+    items.map((h) => [h.id, h.title, h.artist, h.started_at]),
+  ]);
+  if (signature === model.historySignature) return;
+  model.historySignature = signature;
+  list.replaceChildren();
+  items.forEach((h) => {
+    const row = document.createElement("div");
+    row.className = "history-row";
+    const name = document.createElement("span");
+    name.className = "history-name";
+    name.textContent = [h.title || h.track_id, h.artist].filter(Boolean).join(" — ");
+    const when = document.createElement("span");
+    when.className = "history-when";
+    when.textContent = historyTimeLabel(h.started_at);
+    row.append(name, when);
+    list.appendChild(row);
+  });
+}
+
+async function loadHistory() {
+  if (model.historyBusy) return;
+  model.historyBusy = true;
+  try {
+    model.history = await api("/api/history");
+    model.historyError = "";
+  } catch (error) {
+    model.historyError = error.message || t("errServerUnavailable");
+  } finally {
+    model.historyBusy = false;
+    renderHistory();
+  }
 }
 
 $("play-pause").addEventListener("click", () => {
   const playing = model.playback.state === "playing";
-  control("/api/pause", playing ? "已暂停" : "继续播放");
+  control("/api/pause", playing ? t("toastPaused") : t("toastResumed"));
 });
-$("prev").addEventListener("click", () => control("/api/prev", "已切换到上一首"));
-$("next").addEventListener("click", () => control("/api/next", "已切换到下一首"));
-$("stop").addEventListener("click", () => control("/api/stop", "播放已停止"));
+$("prev").addEventListener("click", () => control("/api/prev", t("toastPrev")));
+$("next").addEventListener("click", () => control("/api/next", t("toastNext")));
+$("stop").addEventListener("click", () => control("/api/stop", t("toastStopped")));
 
 $("seek").addEventListener("input", () => {
   model.seeking = true;
@@ -636,7 +935,7 @@ $("seek").addEventListener("change", async () => {
     await api("/api/seek", "POST", { pts });
     await loadState();
   } catch (error) {
-    toast(error.message || "定位失败", "error");
+    toast(error.message || t("errSeek"), "error");
     await loadState();
   }
 });
@@ -650,7 +949,7 @@ $("volume").addEventListener("change", async () => {
   try {
     await api("/api/volume", "POST", { volume: value });
   } catch (error) {
-    toast(error.message || "音量设置失败", "error");
+    toast(error.message || t("errVolume"), "error");
   } finally {
     model.volumeBusy = false;
     await loadState();
@@ -728,12 +1027,16 @@ applySideRatio(model.sideRatio);
   handle.addEventListener("pointercancel", end);
 })();
 
+applyI18n();
 renderPlayback();
 renderQueue();
 renderLyrics();
+renderHistory();
 Promise.all([loadState(), loadQueue()]);
+loadHistory();
 setInterval(loadState, 1000);
 setInterval(loadQueue, 3000);
+setInterval(loadHistory, 15000);
 document.addEventListener("visibilitychange", () => {
   loadState();
   loadQueue();

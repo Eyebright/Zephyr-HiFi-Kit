@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"hifihub/server/internal/config"
+	"hifihub/zat/mdns"
 )
 
 // closeSocket stops the channel and proves the inode is left clean, which is what
@@ -167,6 +168,45 @@ func TestValidDNSNameRejectsUnusableHostnames(t *testing.T) {
 	for _, name := range []string{"", "-lead", "trail-", "under_score", "two..dots", "with space", strings.Repeat("a", 64)} {
 		if validDNSName(name) {
 			t.Fatalf("%q must be rejected before it reaches the SAN set", name)
+		}
+	}
+}
+
+// The ".local" SAN must be exactly the name the responder publishes, or a phone that
+// resolved the multicast answer still gets a TLS warning: the responder sanitizes
+// dots into hyphens before appending ".local", and the certificate has to agree.
+func TestHostDNSNamesMirrorsTheMDNSHostLabel(t *testing.T) {
+	cases := []struct {
+		hostname string
+		want     []string
+	}{
+		{"hifi-pi", []string{"hifi-pi", "hifi-pi.local"}},
+		{"nas.example.com", []string{"nas.example.com", "nas-example-com.local"}},
+		// A user who types the .local form still gets the sanitized name the
+		// responder publishes, alongside the literal one they configured.
+		{"hifi-pi.local", []string{"hifi-pi.local", "hifi-pi-local.local"}},
+		{"", nil},
+		{"-lead", nil},
+		{"two..dots", nil},
+	}
+	for _, tc := range cases {
+		got := hostDNSNames(config.Config{MDNSHostname: tc.hostname})
+		if len(got) != len(tc.want) {
+			t.Fatalf("hostDNSNames(%q) = %v, want %v", tc.hostname, got, tc.want)
+		}
+		for i := range got {
+			if got[i] != tc.want[i] {
+				t.Fatalf("hostDNSNames(%q) = %v, want %v", tc.hostname, got, tc.want)
+			}
+		}
+		for _, name := range got {
+			if name == tc.hostname || !strings.HasSuffix(name, "."+mdns.Domain) {
+				continue
+			}
+			label := strings.TrimSuffix(name, "."+mdns.Domain)
+			if mdns.SanitizeInstance(tc.hostname) != label {
+				t.Fatalf("local SAN %q is not the name the responder would publish for %q", name, tc.hostname)
+			}
 		}
 	}
 }

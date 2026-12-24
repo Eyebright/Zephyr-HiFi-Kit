@@ -174,8 +174,20 @@ func main() {
 	// cursor instead of starting over (long NAS walks survive deployments).
 	startInterruptedScanResume(lib, logger)
 
+	// Timestamped duplicates — one file stored twice in the same folder under a name
+	// that only differs by the `_YYYYMMDDHHMMSS` stamp a downloader appends — are
+	// marked here, before the indexes that count them are built, so an upgraded
+	// database answers with the deduped counts on its first request instead of
+	// waiting for the next scan. A library whose marks are already current costs one
+	// extra pass over the catalog rows and no writes.
+	if err := lib.EnsureCopyMarks(context.Background()); err != nil {
+		logger.Warn("copy marks", "err", err)
+	}
 	if err := lib.EnsureArtistIndex(context.Background()); err != nil {
 		logger.Warn("artist index", "err", err)
+	}
+	if err := lib.EnsureTrackKeys(context.Background()); err != nil {
+		logger.Warn("track keys", "err", err)
 	}
 	zat := zatserver.New(cfg.ZATAddr, nodes, lib, st)
 	// The ZAT source shares the platform leaf with the console: one key on the
@@ -184,18 +196,64 @@ func main() {
 	zatCert, zatCertErr := zatTLSCertificate(cfg)
 	zat = zat.WithTLS(cfg.ZATTLS, zatCert)
 
-	// Version convergence: self-upgrade from the official release feed and poll
-	// terminals to this server's version. Restart swaps the running unit via
-	// systemd; without systemd the upgrade stages and waits for a manual restart.
+	// Version convergence: self-upgrade from the release feed and poll terminals to
+	// this server's version. Restart swaps the running unit via systemd; without
+	// systemd the upgrade stages and waits for a manual restart.
+	//
+	// Feed selection is zero-configuration by design. An untouched instance reads the
+	// official signed channel manifest, verified against the compiled-in publication
+	// key, and falls back to the legacy GitHub Releases feed when that document is
+	// simply unreachable — which is also the path an installation that predates signed
+	// manifests keeps using. HIFIHUB_UPDATE_MANIFEST (or HIFIHUB_UPDATE_FEED pointing
+	// at a *.json document) aims the same client at an internal mirror, and a plain
+	// non-JSON HIFIHUB_UPDATE_FEED opts out of manifests entirely.
 	var restart func() error
 	if _, err := exec.LookPath("systemctl"); err == nil {
 		restart = func() error {
 			return exec.Command("systemctl", "restart", "hifihub-server.service").Start()
 		}
 	}
-	upd := update.New(st, nodes, cmds, tasks, lic, verifier, update.NewFeed(cfg.UpdateFeedURL), update.Options{
+	trust, trustErr := update.EmbeddedTrustRoot()
+	if trustErr != nil {
+		logger.Error("解析内置发布公钥失败", "err", trustErr)
+	}
+	if cfg.ReleaseKeysFile != "" && trust != nil {
+		if err := trust.LoadKeysFile(cfg.ReleaseKeysFile); err != nil {
+			logger.Error("加载发布公钥文件失败，继续使用内置信任根", "err", err, "path", cfg.ReleaseKeysFile)
+		}
+	}
+	for _, bad := range update.AddPublicAssetHost(cfg.ArtifactHosts) {
+		logger.Warn("忽略非法的制品主机名", "host", bad)
+	}
+	feedURL := strings.TrimSpace(cfg.UpdateFeedURL)
+	manifestURL := strings.TrimSpace(cfg.UpdateManifestURL)
+	if manifestURL == "" && strings.HasSuffix(feedURL, ".json") {
+		manifestURL, feedURL = feedURL, ""
+	}
+	legacy := update.NewFeed(feedURL)
+	var feed update.Feed = legacy
+	if manifestURL == "" && feedURL == "" && trust != nil && !trust.Empty() {
+		// Nothing configured: the official signed channel.
+		manifestURL = update.DefaultManifestURL(cfg.UpdateChannel)
+	}
+	if manifestURL != "" && trust != nil && !trust.Empty() {
+		feed = update.NewManifestFeed(update.ManifestConfig{
+			URL:      manifestURL,
+			Channel:  cfg.UpdateChannel,
+			CacheDir: filepath.Join(cfg.DataDir, "update-feed"),
+			Trust:    trust,
+			Fallback: legacy,
+			GOOS:     runtime.GOOS,
+			GOARCH:   runtime.GOARCH,
+		})
+	} else if trust != nil && trust.Empty() {
+		logger.Warn("本构建未内置发布公钥，签名清单源已停用，仅使用传统发布源")
+	}
+	upd := update.New(st, nodes, cmds, tasks, lic, verifier, feed, update.Options{
 		Current:      metrics.Version,
-		FeedURL:      cfg.UpdateFeedURL,
+		FeedURL:      feedURL,
+		ManifestURL:  manifestURL,
+		Channel:      cfg.UpdateChannel,
 		SelfEnabled:  cfg.UpdateSelfEnabled,
 		AutoApply:    cfg.UpdateAutoApply,
 		FleetEnabled: cfg.UpdateFleetEnabled,
@@ -205,6 +263,8 @@ func main() {
 		RingPercent:  cfg.UpdateRingPercent,
 		DistDir:      cfg.DistDir,
 		StageDir:     cfg.UpdateStageDir,
+		GOOS:         runtime.GOOS,
+		GOARCH:       runtime.GOARCH,
 		Restart:      restart,
 	})
 	alts.SetUpdateService(upd)
@@ -278,11 +338,20 @@ func main() {
 
 	// Root mux: REST API under /api/v1/, agent distribution files under /dl/,
 	// self metrics under /metrics/, embedded management console at /.
-	root := http.NewServeMux()
-	root.Handle("/api/v1/", a.Handler())
-	root.Handle("/dl/", a.Handler())
-	root.Handle("/metrics/", a.Handler())
-	root.Handle("/", web.Handler())
+	mux := http.NewServeMux()
+	mux.Handle("/api/v1/", a.Handler())
+	mux.Handle("/dl/", a.Handler())
+	mux.Handle("/metrics/", a.Handler())
+	mux.Handle("/", web.Handler(func() string {
+		language, err := lib.GetSettingsLanguage()
+		if err != nil {
+			return "zh-CN"
+		}
+		return language
+	}))
+	// One compression layer in front of every console transport: SSE, range
+	// reads and /dl/ artifacts pass through, JSON and static text get gzipped.
+	root := web.Gzip(mux)
 
 	// Console transports. Both are optional: a failure here must not stop the
 	// plain listener, because on a single-host install the loopback path is still
@@ -367,6 +436,14 @@ func main() {
 		slog.Warn("音乐源自动扫描设置换算失败，旧数据按启用处理", "err", err)
 	}
 	go lib.AutoScanLoop(ctx)
+
+	// Scratch janitor for the cloud sources' tag-reading temp files. Every
+	// materialisation removes its own tags-* file on all paths, so this is only
+	// the backstop for residue whose writer is gone — a crashed or power-cycled
+	// server, like the 2026-12 Baidu read hang that left a tags-*.mp4 past 1 GiB
+	// on disk. Its age thresholds sit far above every in-flight read timeout, so
+	// a live download is never collected mid-copy.
+	go lib.StartScratchJanitor(ctx)
 
 	// USB volume monitoring: watches for removable drives and auto-registers them
 	// as music sources. The watcher is platform-specific (udev on Linux, volume
@@ -577,6 +654,11 @@ func backgroundLoop(ctx context.Context, nodes *node.Service, tasks *task.Servic
 			if n, err := nodes.SweepOffline(); err == nil && n > 0 {
 				slog.Info("marked nodes offline", "count", n)
 			}
+			// An AirPlay speaker's online window lapses without a write, so the sweep is the
+			// only thing that can tell the console its picker entry is now a dead end.
+			if err := nodes.SweepAirPlayPresence(); err != nil {
+				slog.Warn("airplay presence sweep", "err", err)
+			}
 			if _, err := alts.Scan(); err != nil {
 				slog.Warn("alert scan", "err", err)
 			}
@@ -667,6 +749,7 @@ func advertiseZAT(ctx context.Context, cfg config.Config, zatAddr string, logger
 	}
 	adv, err := mdns.Start(ctx, mdns.Params{
 		Instance:     cfg.DiscoveryID,
+		HostLabel:    cfg.MDNSHostname,
 		ZATPort:      zatPort,
 		HTTPPort:     listenPort(cfg.ListenAddr),
 		ProtoVersion: zatserver.ProtoVersion(),

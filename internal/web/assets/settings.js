@@ -49,15 +49,21 @@ const SETTINGS = {
   section: "profile", session: null, sessionError: "", authBusy: false,
   epoch: 0, refreshSeq: 0, sessionSeq: 0, authSeq: 0, busy: new Set(), mounts: [], counts: new Map(),
   discoveries: null, ignoredOpen: false,
-  maintenance: null, metadataPreview: null, metadataSeq: 0, albumRegroupPreview: null, albumRegroupSeq: 0, observer: null, pendingJump: "", eq: null, mcpConfig: ""
+  maintenance: null, metadataPreview: null, metadataSeq: 0, albumRegroupPreview: null, albumRegroupSeq: 0, observer: null, pendingJump: "", eq: null, mcpConfig: "",
+  loaded: new Set()
 };
+// The connect-info card paints from one /settings/tls read: https_addr carries the
+// console port and sans carries every name and IP the certificate already answers
+// for, so no server-side route is needed to list the reachable addresses.
+const CONNECT = { tls: null, busy: false, error: "" };
+// 授权信息排在最后：许可证与公钥是装机时才看的内容，日常运维到「关于我们」为止。
 const SETTINGS_SECTIONS = settingsTranslatedList([
   ["profile", "管理员与偏好", "user"],
   ["folders", "音乐文件夹", "folder"],
-  ["authorization", "授权信息", "shield"],
   ["packages", "组件与软件包", "box"],
   ["maintenance", "备份与维护", "database"],
-  ["about", "关于我们", "info"]
+  ["about", "关于我们", "info"],
+  ["authorization", "授权信息", "shield"]
 ], [1]);
 const SETTINGS_LEGACY_MANAGE = new Set([
   "lic-open", "lic-submit", "key-import", "key-import-submit", "key-trust", "node-auth", "node-revoke", "goto-add-node",
@@ -66,7 +72,7 @@ const SETTINGS_LEGACY_MANAGE = new Set([
   "bom-validate", "bom-validate-ed", "apt-src-add", "apt-src-del",
   "upd-check", "upd-apply", "upd-auto",
   "node-config", "node-os", "node-net", "node-console", "node-reboot", "node-shutdown", "node-suspend", "cfg-save", "cfg-delete", "cfg-auth", "cfg-revoke",
-  "play-stop", "play-pause", "queue-prev", "queue-next", "queue-jump", "queue-remove", "queue-clear", "track-enqueue-go"
+  "play-stop", "play-pause", "queue-prev", "queue-next", "queue-jump", "queue-remove", "queue-clear-all", "queue-clear-pending", "track-enqueue-go"
 ]);
 
 function settingsAdmin() { return SETTINGS.session?.authenticated === true; }
@@ -78,7 +84,11 @@ function settingsError(id, message) { const el = $("#" + id); if (el) el.innerHT
 // domId only exists where a script has to reach one specific button again, such as
 // the per-source scan row; every other button is found by its data-act/data-id pair.
 function settingsButton(action, label, opts = {}) {
-  return settingsHTML`<button type="button" class="btn ${opts.className || "ghost sm"}"${opts.domId ? settingsHTML` id="${esc(opts.domId)}"` : ""} data-act="${esc(action)}"${opts.id ? settingsHTML` data-id="${esc(opts.id)}"` : ""}${opts.path ? settingsHTML` data-path="${esc(opts.path)}"` : ""}${opts.legacy ? settingsHTML` data-legacy="${esc(opts.legacy)}"` : ""}${opts.kind ? settingsHTML` data-kind="${esc(opts.kind)}"` : ""}${opts.admin ? " data-settings-admin" : ""}${opts.task ? settingsHTML` data-settings-task="${esc(opts.task)}"` : ""}${opts.blocked ? ' data-settings-blocked="true"' : ""}${opts.blocked || (opts.admin && !settingsAdmin()) || SETTINGS.busy.has(opts.task) ? " disabled" : ""}>${opts.icon ? icon(opts.icon, 14) : ""}${esc(settingsT(label))}</button>`;
+  const busy = opts.task && SETTINGS.busy.has(opts.task);
+  const text = opts.busyLabel
+    ? settingsHTML`<span data-settings-btn-text data-idle="${esc(settingsT(label))}" data-busy="${esc(settingsT(opts.busyLabel))}">${esc(settingsT(busy ? opts.busyLabel : label))}</span>`
+    : esc(settingsT(label));
+  return settingsHTML`<button type="button" class="btn ${opts.className || "ghost sm"}"${opts.domId ? settingsHTML` id="${esc(opts.domId)}"` : ""} data-act="${esc(action)}"${opts.id ? settingsHTML` data-id="${esc(opts.id)}"` : ""}${opts.path ? settingsHTML` data-path="${esc(opts.path)}"` : ""}${opts.legacy ? settingsHTML` data-legacy="${esc(opts.legacy)}"` : ""}${opts.kind ? settingsHTML` data-kind="${esc(opts.kind)}"` : ""}${opts.admin ? " data-settings-admin" : ""}${opts.task ? settingsHTML` data-settings-task="${esc(opts.task)}"` : ""}${opts.blocked ? ' data-settings-blocked="true"' : ""}${opts.blocked || (opts.admin && !settingsAdmin()) || SETTINGS.busy.has(opts.task) ? " disabled" : ""}>${opts.icon ? icon(opts.icon, 14) : ""}${text}</button>`;
 }
 function settingsRequireAdmin() {
   if (settingsAdmin()) return true;
@@ -99,6 +109,10 @@ function settingsApplyAccess() {
       const title = !settingsAdmin() ? settingsT("请先解锁管理员") : "";
       if (el.title !== title) el.title = title;
     });
+    root.querySelectorAll("button[data-settings-task]:not([data-settings-admin])").forEach(el => {
+      const disabled = el.dataset.settingsBlocked === "true" || SETTINGS.busy.has(el.dataset.settingsTask);
+      if (el.disabled !== disabled) el.disabled = disabled;
+    });
     root.querySelectorAll("button[data-act], select[data-change], input[data-change='upd-auto']").forEach(el => {
       if (!settingsLegacyManage(el)) return;
       if (!settingsAdmin() && !el.disabled) {
@@ -111,6 +125,13 @@ function settingsApplyAccess() {
         el.removeAttribute("aria-description");
       }
     });
+    root.querySelectorAll("[data-settings-btn-text]").forEach(span => {
+      const button = span.closest ? span.closest("[data-settings-task]") : null;
+      const task = button?.dataset.settingsTask;
+      const busy = task && SETTINGS.busy.has(task);
+      const text = settingsT(busy ? span.dataset.busy : span.dataset.idle);
+      if (span.textContent !== text) span.textContent = text;
+    });
   }
 }
 function settingsObserve() {
@@ -120,7 +141,13 @@ function settingsObserve() {
   settingsApplyAccess();
 }
 function shellSettings(languageOnly = false) {
-  if (!languageOnly) { SETTINGS.epoch++; settingsInvalidateMetadata(false); }
+  if (!languageOnly) {
+    SETTINGS.epoch++;
+    // A rebuilt page has to read its blocks again, and the old observer is watching nodes
+    // that are no longer in the document.
+    settingsForgetBlocks();
+    settingsInvalidateMetadata(false);
+  }
   const section = SETTINGS_SECTIONS.find(x => x[0] === SETTINGS.section) || SETTINGS_SECTIONS[0];
   SETTINGS.section = section[0];
   const anchors = `<nav class="settings-anchors" aria-label="${esc(settingsT("设置分区"))}">${SETTINGS_SECTIONS.map(([id, name]) => `<button class="chip ${id === section[0] ? "active" : ""}" data-act="settings-anchor" data-anchor="${esc(id)}" aria-pressed="${id === section[0]}">${esc(name)}</button>`).join("")}</nav>`;
@@ -148,6 +175,10 @@ function openSettings(section = "profile") {
 function settingsAnchorsJump(id, smooth = true) {
   if (!SETTINGS_SECTIONS.some(x => x[0] === id)) return;
   SETTINGS.section = id;
+  // The chip click is the operator asking for that block now, so its data starts with the
+  // scroll instead of waiting for the observer to catch up.
+  void settingsLoadSection(id);
+  if (typeof settingsSyncCoverFillPoll === "function") settingsSyncCoverFillPoll();
   document.querySelectorAll("#settings-page .settings-anchors .chip").forEach(chip => {
     const active = chip.dataset.anchor === id;
     chip.classList.toggle("active", active);
@@ -180,6 +211,7 @@ function settingsSyncSpy() {
   }
   if (current === SETTINGS.section) return;
   SETTINGS.section = current;
+  if (typeof settingsSyncCoverFillPoll === "function") settingsSyncCoverFillPoll();
   document.querySelectorAll("#settings-page .settings-anchors .chip").forEach(chip => {
     const active = chip.dataset.anchor === current;
     chip.classList.toggle("active", active);
@@ -188,15 +220,14 @@ function settingsSyncSpy() {
 }
 function settingsSectionShell(id = SETTINGS.section) {
   switch (id) {
-    // The EQ card rides along with the profile block: it is a listening preference the operator
-    // tunes once per speaker, not a section of its own, and SETTINGS_SECTIONS stays five anchors.
-    case "profile": return (typeof experienceProfileShell === "function" ? experienceProfileShell() : settingsNote("管理员资料界面尚未加载，请刷新页面。", "warn")) + settingsEQShell();
-    // The phone and tablet access card moved out of this block and into the device list as the
-    // remote controller list; what stays here is the signing material it has always owned.
+    case "profile": return typeof experienceProfileShell === "function" ? experienceProfileShell() : settingsNote("管理员资料界面尚未加载，请刷新页面。", "warn");
+    // 授权信息只保留签发与验签材料；手机与平板接入卡已移到「关于我们」顶部。
     case "authorization": return settingsNote("公钥仅用于验签；签发私钥不生成、上传或导出。") + shellKeys();
     case "packages": return settingsComponentsShell();
     case "maintenance": return settingsMaintenanceShell();
-    case "about": return settingsAboutShell();
+    // 怎么连接卡放在「关于我们」顶部：它决定手机、平板如何连到这台服务端，
+    // 是日常最常查到的信息；下面紧跟产品、组件来源、插件与免责声明。
+    case "about": return settingsConnectShell() + settingsAboutShell();
     default: return settingsFoldersShell();
   }
 }
@@ -211,26 +242,48 @@ function settingsPaintSession() {
   if (el.dataset.signature === signature) return;
   el.dataset.signature = signature;
   if (!session) {
-    el.innerHTML = settingsHTML`<h3>${icon("lock", 17)} 管理员解锁</h3>${settingsNote(SETTINGS.sessionError || "正在检查管理员会话…", SETTINGS.sessionError ? "err" : "info")}${settingsButton("settings-session-refresh", "重新检查")}`;
+    el.hidden = false;
+    // 没有独立的「重新检查」按钮：页面顶部的「刷新状态」第一步就是复查会话。
+    el.innerHTML = settingsHTML`<h3>${icon("lock", 17)} 管理员解锁</h3>${settingsNote(SETTINGS.sessionError || "正在检查管理员会话…", SETTINGS.sessionError ? "err" : "info")}`;
+    settingsPaintSessionFooter();
     return;
   }
   if (session.authenticated) {
-    el.innerHTML = settingsHTML`<div class="settings-card-head"><h3>${icon("unlock", 17)} 管理员已解锁</h3>${settingsBadge("会话已认证", "ok")}</div><p>离开共享电脑前请锁定。</p>${settingsNote("从服务端本机或同一内网打开控制台会自动解锁管理员，不会要求输入密码；内网以外的访问仍需管理员密码。来源按实际连接地址判断，只有本机或内网代理转发的请求才采信 X-Forwarded-For；设 HIFIHUB_LAN_ADMIN=0 可让所有设备都要密码。", "info")}${settingsButton("settings-logout", SETTINGS.authBusy ? "正在锁定…" : "锁定管理员", { blocked: SETTINGS.authBusy, icon: "lock" })}`;
+    // 已解锁时这一整块不再占位：管理员状态与锁定入口都搬到了称呼卡底部。节点留在原处
+    // 只设 hidden，语言重绘与 `$("#settings-password")` 一类的定位不用关心卡片是否存在。
+    el.hidden = true; el.innerHTML = "";
+    settingsPaintSessionFooter();
     return;
   }
   const setup = !session.configured, canSubmit = session.secure_context && (!setup || session.can_setup);
+  el.hidden = false;
   el.innerHTML = settingsHTML`<div class="settings-card-head"><h3>${icon("lock", 17)} 管理员解锁</h3>${settingsBadge("只读浏览", "warn")}</div>
     <p>${esc(settingsT(setup ? "首次设置为服务端创建唯一的管理员：填写称呼与至少 12 个字符的密码，在任何能打开本页的设备上都能完成；创建后该入口立即关闭。" : "输入管理员密码以解锁管理操作。"))}</p>
     ${!session.secure_context ? settingsNote("远程明文 HTTP 不能登录。请使用 HTTPS，或在服务端本机通过 localhost 访问。", "warn") : setup && !session.can_setup ? settingsNote("服务端暂时无法创建管理员：凭据存储或数据目录不可用，请在服务端检查后重试。", "warn") : ""}
     ${canSubmit ? settingsHTML`<form data-settings-form="settings-auth-submit" class="settings-auth-form${setup ? " settings-setup-form" : ""}">${settingsAuthFields(setup)}${settingsButton("settings-auth-submit", SETTINGS.authBusy ? "正在验证…" : setup ? "设置并验证会话" : "解锁管理员", { className: "primary", blocked: SETTINGS.authBusy })}</form>` : ""}
     <div id="settings-auth-error" role="status" aria-live="polite"></div>`;
+  settingsPaintSessionFooter();
+}
+// 解锁之后，管理员状态与「锁定管理员」入口跟在称呼卡底部：设置页只保留一个会话入口，
+// 未解锁时这里什么都不渲染，解锁表单仍在上方的管理员卡里。
+function settingsSessionFooterInner() {
+  if (!settingsAdmin()) return "";
+  // S5: the card shows one conclusion line; the full mechanics (connection-address
+  // judgement, X-Forwarded-For, HIFIHUB_LAN_ADMIN=0) stay verbatim inside the fold.
+  return settingsHTML`<div class="settings-card-head"><h4>${icon("unlock", 16)} 管理员已解锁</h4>${settingsBadge("会话已认证", "ok")}</div><p>离开共享电脑前请锁定。</p><details class="settings-advanced settings-session-note"><summary>${esc(settingsT("本机与同一内网自动解锁管理员；外网仍需密码。"))}</summary>${settingsNote("从服务端本机或同一内网打开控制台会自动解锁管理员，不会要求输入密码；内网以外的访问仍需管理员密码。来源按实际连接地址判断，只有本机或内网代理转发的请求才采信 X-Forwarded-For；设 HIFIHUB_LAN_ADMIN=0 可让所有设备都要密码。", "info")}</details>${settingsButton("settings-logout", SETTINGS.authBusy ? "正在锁定…" : "锁定管理员", { blocked: SETTINGS.authBusy, icon: "lock" })}`;
+}
+function settingsSessionFooter() { return settingsHTML`<div id="settings-session-footer" class="settings-session-foot">${settingsSessionFooterInner()}</div>`; }
+function settingsPaintSessionFooter() {
+  const box = $("#settings-session-footer"); if (!box) return;
+  const html = settingsSessionFooterInner();
+  if (box.innerHTML !== html) box.innerHTML = html;
 }
 async function settingsRefreshSession(duringAuth = false) {
   if (SETTINGS.authBusy && !duringAuth) return SETTINGS.session;
   const seq = ++SETTINGS.sessionSeq;
   const wasAuthenticated = settingsAdmin();
   try {
-    const session = await api("GET", "/settings/session");
+    const session = await readSession();
     if (seq !== SETTINGS.sessionSeq) return;
     if (!session || !["configured", "authenticated", "can_setup", "secure_context"].every(k => typeof session[k] === "boolean")) throw new Error("管理员会话响应不完整");
     SETTINGS.session = session; SETTINGS.sessionError = "";
@@ -265,6 +318,9 @@ async function settingsAuthenticate(options = {}) {
   const seq = ++SETTINGS.authSeq, epoch = SETTINGS.epoch, view = S.view;
   if (typeof experienceAuthenticationStarted === "function") experienceAuthenticationStarted();
   SETTINGS.sessionSeq++; // Invalidate any pre-login session read.
+  // Drop the shared reads too, so an in-flight pre-login answer cannot be handed to a caller
+  // that starts after the login settled. The license is admin-scoped, so it goes as well.
+  invalidateSessionRead(); invalidateLicenseRead();
   settingsInvalidateMetadata();
   SETTINGS.authBusy = true; settingsPaintSession();
   if (typeof experienceApplyAccess === "function") experienceApplyAccess();
@@ -296,6 +352,9 @@ async function settingsAuthenticate(options = {}) {
 async function settingsLogout() {
   if (SETTINGS.authBusy) return;
   SETTINGS.authSeq++; SETTINGS.sessionSeq++;
+  // The lock starts now, before the logout POST: a session read issued while the page still
+  // believed the operator was an admin must not answer a refresh issued after this point.
+  invalidateSessionRead(); invalidateLicenseRead();
   settingsInvalidateMetadata();
   SETTINGS.authBusy = true;
   SETTINGS.session = SETTINGS.session ? { ...SETTINGS.session, authenticated: false } : null;
@@ -309,6 +368,7 @@ async function settingsLogout() {
     else throw new Error("会话未退出");
   } catch (e) {
     SETTINGS.sessionSeq++; SETTINGS.session = null;
+    invalidateSessionRead(); invalidateLicenseRead();
     SETTINGS.sessionError = "锁定失败，无法确认服务端会话已退出，请重新检查并重试锁定。";
     settingsToast(SETTINGS.sessionError, "err");
   } finally {
@@ -316,14 +376,185 @@ async function settingsLogout() {
     if (typeof experienceSessionChanged === "function") experienceSessionChanged();
   }
 }
-async function settingsFailure(e, target) {
+async function settingsFailure(e, target, fallback) {
   if (e.status === 401) {
     SETTINGS.session = null;
     settingsInvalidateMetadata();
+    // A read issued before the 401 may still claim the session is valid; it cannot answer the
+    // refresh that follows.
+    invalidateSessionRead(); invalidateLicenseRead();
     await settingsRefreshSession();
   }
-  const message = e.status === 401 ? "管理员会话已失效，请重新解锁后重试。" : e.message || "操作失败，请重试。";
+  const message = e.status === 401 ? "管理员会话已失效，请重新解锁后重试。" : e.message || fallback || "操作失败，请重试。";
   settingsError(target, message); settingsToast(message, "err");
+}
+// Each block of the single settings page owns the readers that fill it. The profile block
+// is what the operator sees first; the music-source block, the maintenance card and the
+// update card used to all fire on open, and the source alone cost seconds of whole-library
+// aggregation. Data now arrives with the block it paints.
+// 授权信息只在管理员会话下读取：许可证密钥、座位数与验签公钥都是管理员才需要看的内容，
+// 锁定状态下卡片保留原位，只换成一句说明，避免「未激活」之类的误读。
+function settingsPaintKeysLocked() {
+  const note = settingsNote("解锁管理员后查看许可证与验签公钥。", "info");
+  const lic = $("#lic-card");
+  if (lic) lic.innerHTML = settingsHTML`<h3>${icon("shield", 17)} 许可证</h3>${note}`;
+  const gpg = $("#gpg-card");
+  if (gpg) gpg.innerHTML = settingsHTML`<h3>${icon("key", 17)} 验签公钥</h3>${note}`;
+}
+/* 怎么连接卡：把证书 SAN 与 HTTPS 监听口拼成浏览器可直接抄走的地址。多网卡时按
+   可达性排序（当前主机名 → .local 名 → 私有网段 IP），卡片只展示最靠前的两条
+   局域网地址；未读取时先给出当前访问地址，避免引导完成页出现空白卡。 */
+function connectPort(t) {
+  const addr = String((t && t.https_addr) || "");
+  const i = addr.lastIndexOf(":");
+  return i > 0 ? addr.slice(i + 1) : "";
+}
+function connectURL(host, port) {
+  const wrapped = host.includes(":") ? "[" + host + "]" : host;
+  return port && port !== "443" ? "https://" + wrapped + ":" + port : "https://" + wrapped;
+}
+function connectTargets() {
+  const t = CONNECT.tls;
+  const here = location.hostname || "";
+  const isIP = v => /^\d+(\.\d+){3}$/.test(v) || v.includes(":");
+  if (!t) {
+    // 没有读取结果时至少给出当前正在使用的访问地址，引导完成页不会拿到空卡。
+    const origin = location.origin || ((location.protocol || "") + "//" + (location.host || ""));
+    return { localName: "", urls: origin && origin !== "null" ? [origin] : [] };
+  }
+  const port = connectPort(t);
+  const sans = Array.isArray(t.sans) ? t.sans : [];
+  const names = sans.filter(v => !isIP(v));
+  const localName = names.find(v => v.endsWith(".local")) || "";
+  const private4 = v => /^10\./.test(v) || /^192\.168\./.test(v) || /^172\.(1[6-9]|2[0-9]|3[01])\./.test(v);
+  const ips = sans.filter(isIP)
+    // link-local 只在没有别的地址时才是兜底，排在最后。
+    .sort((a, b) => (private4(b) ? 1 : 0) - (private4(a) ? 1 : 0) || /^169\.254\./.test(a) - /^169\.254\./.test(b) || a.localeCompare(b, undefined, { numeric: true }));
+  const urls = [];
+  const push = u => { if (u && !urls.includes(u)) urls.push(u); };
+  // 当前正在使用的访问地址天然可达，排在第一；其余局域网地址最多再取两条。
+  if (here) push(connectURL(here, port));
+  if (localName) push(connectURL(localName, port));
+  ips.slice(0, 2).forEach(v => push(connectURL(v, port)));
+  return { localName, urls: urls.slice(0, 3) };
+}
+function settingsConnectBody() {
+  if (!settingsAdmin()) return settingsNote("解锁管理员后查看服务端接入地址。", "info");
+  const { localName, urls } = connectTargets();
+  const parts = [];
+  if (urls.length) {
+    parts.push(settingsHTML`<div class="connect-list">${urls.map(u => settingsHTML`<div class="connect-row"><span class="mono txt-faint">${esc(u)}</span>${settingsButton("connect-copy", "复制", { kind: u, icon: "copy" })}</div>`).join("")}</div>`);
+    // 第一条地址同时给一张二维码：手机不必抄主机名和端口，扫一下就落在同一台服务端上。
+    // 编码器对超出容量的地址返回空串，那时整块二维码不出现，地址行照常。
+    const qr = typeof qrSVG === "function" ? qrSVG(urls[0], { margin: 2 }) : "";
+    if (qr) parts.push(settingsHTML`<div class="connect-qr qr-frame" role="img" aria-label="${esc(settingsT("用手机浏览器扫码打开控制台。"))}">${qr}</div>`);
+  } else {
+    parts.push(settingsNote(CONNECT.busy ? "正在读取接入地址…" : "尚未读取到服务端 HTTPS 地址。", "info"));
+  }
+  // 读取失败时保留上面已有的行，只在卡内追加一句可重试的错误。
+  if (CONNECT.error && !CONNECT.busy) parts.push(settingsNote(CONNECT.error, "err"));
+  if (localName) parts.push(settingsNote("手机在同一局域网内时优先直接访问 .local 地址，无需记录 IP。", "info"));
+  parts.push(settingsButton("connect-refresh", CONNECT.busy ? "正在读取…" : "重新读取接入地址", { icon: "refresh", blocked: CONNECT.busy }));
+  return parts.join("");
+}
+function settingsConnectShell() {
+  return settingsHTML`<section class="card" id="connect-card" aria-labelledby="connect-card-title"><h3 id="connect-card-title">${icon("globe", 17)} ${settingsT("怎么连接")}</h3><div id="connect-body">${settingsConnectBody()}</div></section>`;
+}
+function settingsPaintConnect() {
+  const el = $("#connect-body");
+  if (el) el.innerHTML = settingsConnectBody();
+  settingsApplyAccess();
+}
+// Reads once per request and repaints the card body; failures stay contained here so a
+// locked or half-loaded console never turns this read into a page-level error banner.
+async function settingsRefreshConnect(current) {
+  if (CONNECT.busy) return;
+  CONNECT.busy = true;
+  settingsPaintConnect();
+  try {
+    const t = await api("GET", "/settings/tls");
+    if (current && !current()) return;
+    CONNECT.tls = t || null;
+    CONNECT.error = "";
+  } catch (e) {
+    if (current && !current()) return;
+    // 会话过期交给统一的会话复查处理，这里只留一句可重试的提示。
+    CONNECT.error = e && e.status === 401 ? "" : String((e && e.message) || "无法读取服务端接入地址。");
+  } finally {
+    CONNECT.busy = false;
+    settingsPaintConnect();
+  }
+}
+const SETTINGS_SECTION_LOADERS = {
+  profile: [
+    current => typeof refreshExperienceProfile === "function" ? refreshExperienceProfile(current) : null
+  ],
+  folders: [
+    current => settingsRefreshFolders(current),
+    () => settingsRefreshAllowedRoots()
+  ],
+  authorization: [
+    () => settingsAdmin() ? refreshKeys() : settingsPaintKeysLocked()
+  ],
+  maintenance: [current => settingsRefreshMaintenance(current)],
+  about: [
+    current => settingsAdmin() ? settingsRefreshConnect(current) : null,
+    current => {
+      if (!$("#settings-content-about")) return null;
+      // The four-second status tick only matters while the card that shows it exists, so it
+      // starts with the block instead of with the page. A pass that was already superseded
+      // must not restart a stopped poll, so it is registered only while this one is live.
+      if (!current || current()) poll("view:server-update", () => { if (settingsHere()) return refreshUpdateLive(); }, 4000);
+      return refreshUpdate();
+    }
+  ]
+};
+// A lazy load has no refresh sequence to belong to: it carries its own epoch so a rebuild of
+// the page discards a response that lands after the shell was replaced.
+function settingsSectionGuard() {
+  const epoch = SETTINGS.epoch;
+  return () => settingsHere() && epoch === SETTINGS.epoch;
+}
+// settingsLoadSection runs one block's readers once and remembers the block, so scrolling
+// back or clicking the anchor again does not repeat the work. Failures come back as settled
+// results rather than throwing: a card that cannot read must not stop the rest of the page.
+function settingsLoadSection(id, force, current) {
+  const loaders = SETTINGS_SECTION_LOADERS[id];
+  if (!loaders || (!force && SETTINGS.loaded.has(id))) return Promise.resolve([]);
+  SETTINGS.loaded.add(id);
+  const guard = current || settingsSectionGuard();
+  return Promise.allSettled(loaders.map(async run => run(guard))).then(results => {
+    // An aborted pass painted nothing; forget the block so the next pass tries again.
+    if (!guard()) SETTINGS.loaded.delete(id);
+    return results;
+  });
+}
+let settingsBlockWatcher = null;
+// settingsForgetBlocks drops both the record of which blocks were read and the observer
+// watching them: the elements it was handed may already be gone, and the next pass over the
+// page has to read them again.
+function settingsForgetBlocks() {
+  SETTINGS.loaded.clear();
+  if (settingsBlockWatcher) { settingsBlockWatcher.disconnect(); settingsBlockWatcher = null; }
+}
+// Watching the blocks is what keeps the request list honest: an off-screen card asks for
+// nothing. Where the platform has no observer, the caller loads everything instead.
+function settingsWatchBlocks() {
+  if (typeof IntersectionObserver !== "function") return false;
+  if (settingsBlockWatcher) settingsBlockWatcher.disconnect();
+  settingsBlockWatcher = new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      const id = String(entry.target.id || "").replace("settings-block-", "");
+      settingsBlockWatcher.unobserve(entry.target);
+      void settingsLoadSection(id);
+    }
+  }, { rootMargin: "400px 0px" });
+  for (const [id] of SETTINGS_SECTIONS) {
+    const el = $("#settings-block-" + id);
+    if (el && !SETTINGS.loaded.has(id)) settingsBlockWatcher.observe(el);
+  }
+  return true;
 }
 async function refreshSettings() {
   if (!settingsHere()) return;
@@ -333,23 +564,13 @@ async function refreshSettings() {
   const current = () => settingsHere() && epoch === SETTINGS.epoch && seq === SETTINGS.refreshSeq;
   await settingsRefreshSession();
   if (!current()) return;
-  // The catalog cards gate their write buttons on TC.admin (tcManage); keep that flag
-  // honest for users who reach 组件与软件包 without ever opening the terminal center.
-  if (typeof TC !== "undefined") TC.admin = settingsAdmin();
   settingsError("settings-section-error", "");
-  // Register before awaiting so a late response cannot restart a stopped view poll.
-  poll("view:server-update", () => { if (settingsHere()) return refreshUpdateLive(); }, 4000);
-  const loaders = [
-    () => typeof refreshExperienceProfile === "function" ? refreshExperienceProfile(current) : null,
-    () => refreshKeys(),
-    () => settingsRefreshFolders(current),
-    () => settingsRefreshAllowedRoots(),
-    () => settingsRefreshMaintenance(current),
-    () => settingsRefreshEQ(current),
-    () => $("#settings-content-packages") ? refreshCatalog() : null,
-    () => $("#settings-content-about") ? refreshUpdate() : null
-  ];
-  const results = await Promise.allSettled(loaders.map(async run => run()));
+  // The top of the page, wherever the operator asked to land, and anything this page has
+  // already shown are refreshed; the rest waits for the observer.
+  const seen = new Set(["profile", SETTINGS.section, SETTINGS.pendingJump, ...SETTINGS.loaded]);
+  if (!settingsWatchBlocks()) for (const [id] of SETTINGS_SECTIONS) seen.add(id);
+  const groups = await Promise.all([...seen].map(id => settingsLoadSection(id, true, current)));
+  const results = groups.flat();
   if (!current()) return;
   const failed = results.find(r => r.status === "rejected");
   if (failed) await settingsFailure(failed.reason, "settings-section-error");
@@ -438,7 +659,7 @@ function settingsMountLabel(m) {
   const kind = settingsMountKind(m);
   if (kind === "local") return m.target;
   if (kind === "webdav") return settingsDavHost(m.base_url) + (settingsDavNormPath(m.remote_path) || "/");
-  if (kind === "baidu") return (m.host || "百度网盘") + ":" + (settingsDavNormPath(m.remote_path) || "/");
+  if (kind === "baidu") return (m.host || settingsT("百度网盘")) + ":" + (settingsDavNormPath(m.remote_path) || "/");
   return settingsHTML`${m.host}/${m.share}`;
 }
 // A WebDAV source carries an operator-chosen label in the same column SMB uses for the
@@ -462,9 +683,13 @@ function settingsDavNormPath(value) {
   if (withRoot.split("/").includes("..")) return null;
   return withRoot.length > 1 ? withRoot.replace(/\/+$/, "") : "/";
 }
+// The card needs one number per source, so it reads the materialized per-source rows out
+// of /library/stats instead of the folders browse. That endpoint grouped the whole catalog
+// to answer it: 2.5 s of the single SQLite connection for a card that shows a dozen rows,
+// and every page beyond the first had to be fetched one after another.
 async function settingsRefreshFolders(current) {
-  const [mounts, browse, discoveries] = await Promise.allSettled([
-    api("GET", "/mounts"), api("GET", "/library/browse?category=folders&page_size=96"), api("GET", "/volumes/discoveries")
+  const [mounts, stats, discoveries] = await Promise.allSettled([
+    api("GET", "/mounts"), api("GET", "/library/stats"), api("GET", "/volumes/discoveries")
   ]);
   if (!current()) return;
   // A discovery-list failure must not block source management; the card just
@@ -479,25 +704,20 @@ async function settingsRefreshFolders(current) {
   if (!Array.isArray(mounts.value)) throw new Error("音乐源响应格式不正确");
   SETTINGS.mounts = mounts.value; S.mounts = mounts.value;
   SETTINGS.counts = new Map();
-  if (browse.status === "fulfilled" && Array.isArray(browse.value?.items)) {
-    const items = browse.value.items.slice();
-    let partial = false;
-    const pages = Math.ceil((Number(browse.value.total) || SETTINGS.mounts.length) / 96);
-    for (let page = 2; page <= pages; page++) {
-      try {
-        const more = await api("GET", `/library/browse?category=folders&page_size=96&page=${page}`);
-        if (!current()) return;
-        if (Array.isArray(more?.items)) items.push(...more.items); else partial = true;
-      } catch (e) { partial = true; }
-    }
-    if (!current()) return;
-    for (const item of items) {
-      if (item.kind === "source" && item.source_id && typeof item.track_count === "number" && Number.isFinite(item.track_count) && item.track_count >= 0) SETTINGS.counts.set(item.source_id, item.track_count);
-    }
-    const note = $("#settings-count-note"); if (note) note.innerHTML = partial ? settingsNote("部分源计数读取失败，以 — 标记；可刷新重试，不影响源管理。", "warn") : "";
-  } else {
-    const el = $("#settings-count-note"); if (el) el.innerHTML = settingsNote("目录曲目计数暂不可用，源管理仍可使用；不会退回全量曲目请求。", "warn");
+  const note = $("#settings-count-note");
+  const counts = stats.status === "fulfilled" && stats.value && typeof stats.value === "object" ? stats.value : null;
+  if (!counts) {
+    if (note) note.innerHTML = settingsNote("目录曲目计数暂不可用，源管理仍可使用；不会退回全量曲目请求。", "warn");
+    settingsPaintSources();
+    return;
   }
+  // A source with no row is a source that has never been counted, not a source with no
+  // music, so it is left out of the map and the card marks it with — like before.
+  for (const m of SETTINGS.mounts) {
+    const count = Number(counts["source_tracks:" + m.id]);
+    if (Number.isFinite(count) && count >= 0) SETTINGS.counts.set(m.id, count);
+  }
+  if (note) note.innerHTML = "";
   settingsPaintSources();
 }
 // settingsRefreshAllowedRoots loads the persisted whitelist and paints it into the
@@ -550,6 +770,7 @@ function settingsPaintSources() {
   const archivedCount = SETTINGS.mounts.filter(m => m.status === "archived").length;
   const count = $("#settings-source-count"); if (count) count.textContent = settingsT("{configured} 个已配置 · {archived} 个保留索引", { configured: settingsNumber(SETTINGS.mounts.length - archivedCount), archived: settingsNumber(archivedCount) });
   if (!SETTINGS.mounts.length) { el.innerHTML = settingsNote("还没有音乐源。先添加本地目录、NAS 共享或 WebDAV 网盘，然后更新扫描。"); return; }
+  // 每行只露 更新扫描 / 编辑源 / 更多…，其余操作收在“更多…”菜单里，删除类操作保留各自的确认框。
   el.innerHTML = settingsHTML`<div class="settings-source-list">${SETTINGS.mounts.map(m => {
     const kind = settingsMountKind(m), local = kind === "local", dav = kind === "webdav", baidu = kind === "baidu";
     const mounted = m.status === "mounted", archived = m.status === "archived";
@@ -560,15 +781,15 @@ function settingsPaintSources() {
     const lastScan = Number.isFinite(m.last_scan) && m.last_scan > 0 ? settingsDate(m.last_scan * 1000, { dateStyle: "medium", timeStyle: "medium" }) : settingsT("尚无记录");
     return settingsHTML`<article class="settings-source"><div class="settings-source-top">${icon(local ? "folder" : dav ? "globe" : baidu ? "cloud" : "server", 20)}<div class="settings-source-title"><strong>${esc(settingsMountTitle(m))}</strong><span class="mono">${esc(m.target || "—")}</span></div>${settingsBadge(local ? "本地目录" : dav ? "WebDAV 网盘" : baidu ? "百度网盘" : "NAS / SMB", local ? "info" : dav ? "blue" : baidu ? "blue" : "violet")}</div>
       <div class="settings-source-meta">${settingsBadge(busy ? "操作进行中" : status, busy ? "info" : mounted ? "ok" : "warn")}<span>${esc(SETTINGS.counts.has(m.id) ? settingsT("{count} 首已索引", { count: settingsNumber(SETTINGS.counts.get(m.id)) }) : settingsT("曲目数 —"))}</span>${dav ? settingsHTML`<span>${esc(settingsT("TLS 校验：{mode}", { mode: settingsDavTls(m.tls_mode) }))} · ${esc(settingsT(m.has_credential ? "凭据已保存" : "未保存凭据"))}</span>` : baidu ? settingsHTML`<span>${esc(settingsT(m.has_credential ? "授权令牌已保存" : "未授权"))}</span>` : local ? "" : settingsHTML`<span>SMB ${esc(m.version || "3.0")} · ${esc(settingsT(m.writable ? "可写" : "只读"))}</span>`}</div>
-      <p class="settings-small">${esc(settingsT("上次成功扫描：{date}", { date: lastScan }))}${esc(m.last_scan > 0 ? settingsT(" · 新增 {added} / 更新 {updated} / 未变 {unchanged} / 缺失 {removed}", { added: settingsNumber(scan.added ?? 0), updated: settingsNumber(scan.updated ?? 0), unchanged: settingsNumber(scan.unchanged ?? 0), removed: settingsNumber(scan.removed ?? 0) }) : settingsT(" · 旧索引仍保留，首次更新会补齐文件指纹"))}</p>
+      <p class="settings-small">${esc(settingsT("上次成功扫描：{date}", { date: lastScan }))}${esc(m.last_scan > 0 ? settingsT(" · 新增 {added} / 更新 {updated} / 未变 {unchanged} / 缺失 {removed}", { added: settingsNumber(scan.added ?? 0), updated: settingsNumber(scan.updated ?? 0), unchanged: settingsNumber(scan.unchanged ?? 0), removed: settingsNumber(scan.removed ?? 0) }) : settingsT(" · 旧索引仍保留，首次更新会补齐文件指纹"))}${esc(Number(scan.ignored) > 0 ? settingsT(" · 排除 {ignored}", { ignored: settingsNumber(scan.ignored) }) : "")}</p>
       ${archived ? settingsHTML`<p class="settings-small">${esc(settingsT(dav ? "重新添加同一地址即可复用索引；WebDAV 凭据已移除，需要认证时请先编辑源。" : baidu ? "重新添加同一目录即可复用索引；百度网盘授权已移除，需要时请先重新授权。" : "重新添加同一地址或连接即可复用索引；NAS 凭据已移除，需要认证时请先编辑源。"))}</p>` : ""}
       ${m.detail ? settingsHTML`<p class="settings-source-detail">${esc(m.detail)}</p>` : ""}
       ${settingsAdmin() ? settingsMountScanRow(m) : ""}
       <div class="settings-source-actions">${settingsButton("settings-mount-action", scanning ? "扫描中…" : "更新扫描", { ...options, icon: "refresh", legacy: "lib-scan", blocked: scanning || !mounted })}
-        ${settingsButton("settings-mount-action", "全量重扫…", { ...options, legacy: "lib-scan-full", blocked: scanning || !mounted })}
+        ${settingsButton("settings-mount-edit", "编辑源", { ...options, icon: "edit" })}
+        <details class="settings-source-more"><summary>${esc(settingsT("更多…"))}</summary><div class="settings-source-more-list">${settingsButton("settings-mount-action", "重新读取全部文件…", { ...options, legacy: "lib-scan-full", blocked: scanning || !mounted })}
         ${settingsButton("settings-mount-action", archived ? "重新连接" : mounted ? local ? "停用目录" : "卸载共享" : local ? "启用目录" : "挂载共享", { ...options, legacy: mounted ? "lib-unmount" : "lib-mount" })}
-        ${settingsButton("settings-mount-test", "连接检测", { ...options, blocked: scanning || (!local && !mounted) })}${settingsButton("settings-mount-edit", "编辑源", { ...options, icon: "edit" })}
-        <span class="settings-source-danger">${archived ? "" : settingsButton("settings-mount-action", "移除并保留索引…", { ...options, legacy: "lib-archive" })}${settingsButton("settings-mount-action", "彻底删除索引…", { ...options, legacy: "lib-delete", className: "danger sm" })}</span></div><div id="scan-prog-${esc(m.id)}" class="settings-scan-prog" role="status"></div><div class="settings-test-result" data-settings-test-result="${esc(m.id)}" role="status"></div></article>`;
+        ${baidu && !archived ? settingsButton("settings-mount-reauth", "重新授权", { ...options }) : ""}${settingsButton("settings-mount-test", "连接检测", { ...options, blocked: scanning || (!local && !dav && !baidu && !mounted) })}${archived ? "" : settingsHTML`<span class="settings-source-danger">${settingsButton("settings-mount-action", "移除并保留索引…", { ...options, legacy: "lib-archive", className: "danger sm" })}${settingsButton("settings-mount-action", "删除该源及其索引…", { ...options, legacy: "lib-delete", className: "danger sm" })}</span>`}</div></details></div><div id="scan-prog-${esc(m.id)}" class="settings-scan-prog" role="status"></div><div class="settings-test-result" data-settings-test-result="${esc(m.id)}" role="status"></div></article>`;
   }).join("")}</div>`;
   if (SETTINGS.scanWatch && SETTINGS.scanProgress) settingsPaintScanProg(SETTINGS.scanWatch, SETTINGS.scanProgress);
   settingsApplyAccess();
@@ -584,13 +805,18 @@ function settingsPaintScanProg(id, p) {
 }
 // Automatic incremental scanning is configured per music source: this row is the only
 // entry point. The bounds mirror library.MinAutoScanMinutes/MaxAutoScanMinutes; the
-// startup configuration still supplies the default interval and a server-wide kill
+// startup configuration still supplies the default interval (two hours, matching
+// library.defaultAutoScanInterval and HIFIHUB_AUTO_SCAN_INTERVAL) and a server-wide kill
 // switch, but the page has no global control any more.
-const AUTO_SCAN_MIN = 1, AUTO_SCAN_MAX = 43200, AUTO_SCAN_DEFAULT_MINUTES = 30;
+const AUTO_SCAN_MIN = 1, AUTO_SCAN_MAX = 43200, AUTO_SCAN_DEFAULT_MINUTES = 120;
 const AUTO_SCAN_TOASTS = {
   off: "该音乐源已退出自动扫描，手动更新扫描不受影响。",
   on: "该音乐源已启用自动扫描，会按这里的间隔补扫增量。"
 };
+// The exclusion list takes effect on a walk, not on a save, so the confirmation says when
+// and what it does — including that it leaves the files and the taste records alone, which
+// is the first thing anyone asks about a setting that removes index rows.
+const IGNORE_DIRS_TOAST = "忽略目录已保存：下次更新扫描时清理这些目录的索引行，盘上文件与收藏、播放记录不受影响。";
 // A source stores auto_scan 0 (off) or 1 (on); the legacy -1 and any value the console
 // could not have written both read as on, which is what the old "follow the global
 // card" row meant. scan_interval_min 0 stands for the startup default, shown here as
@@ -599,15 +825,35 @@ function settingsScanStored(m) {
   const minutes = Number(m.scan_interval_min);
   return {
     enabled: Number(m.auto_scan) !== 0,
-    minutes: Number.isInteger(minutes) && minutes >= AUTO_SCAN_MIN && minutes <= AUTO_SCAN_MAX ? minutes : AUTO_SCAN_DEFAULT_MINUTES
+    minutes: Number.isInteger(minutes) && minutes >= AUTO_SCAN_MIN && minutes <= AUTO_SCAN_MAX ? minutes : AUTO_SCAN_DEFAULT_MINUTES,
+    ignore: settingsIgnoreLines(m.ignore_dirs).join("\n")
   };
+}
+// settingsIgnoreLines splits an exclusion list the way the server reads it: one directory
+// per line, blank and whitespace-only lines dropped, and repeated names folded to the first
+// spelling. Line endings from a textarea are normalized here so a Windows browser does not
+// look like it changed the setting, and the fold keeps the save button from waking on an
+// entry that was already there.
+function settingsIgnoreLines(text) {
+  const seen = new Set();
+  const out = [];
+  for (const line of String(text == null ? "" : text).split(/\r?\n/)) {
+    const entry = line.trim();
+    const key = entry.toLowerCase();
+    if (!entry || seen.has(key)) continue;
+    seen.add(key);
+    out.push(entry);
+  }
+  return out;
 }
 function settingsMountScanRow(m) {
   const stored = settingsScanStored(m), id = m.id;
   return settingsHTML`<form class="settings-source-scan" data-settings-form="settings-mount-scan-save" data-id="${esc(id)}"><fieldset data-settings-admin data-settings-task="scan:${esc(id)}">
     <label class="switch"><input type="checkbox" id="settings-scan-${esc(id)}-enabled" data-id="${esc(id)}" data-change="settings-mount-scan"${stored.enabled ? " checked" : ""}><span class="track"></span><span class="sw-lbl">自动扫描</span></label>
     <label class="field${stored.enabled ? "" : " hidden"}" id="settings-scan-${esc(id)}-interval-field" for="settings-scan-${esc(id)}-interval"><span>间隔（分钟）</span><input class="inp" id="settings-scan-${esc(id)}-interval" data-id="${esc(id)}" data-change="settings-mount-scan" type="number" min="${AUTO_SCAN_MIN}" max="${AUTO_SCAN_MAX}" step="1" value="${esc(String(stored.minutes))}"${stored.enabled ? "" : " disabled"}"></label>
+    <label class="field settings-scan-ignore" id="settings-scan-${esc(id)}-ignore-field" for="settings-scan-${esc(id)}-ignore"><span>忽略目录（每行一个）</span><textarea class="inp" id="settings-scan-${esc(id)}-ignore" data-id="${esc(id)}" data-change="settings-mount-scan" rows="2" spellcheck="false" placeholder="Sample">${esc(stored.ignore)}</textarea></label>
     ${settingsButton("settings-mount-scan-save", "保存扫描设置", { id, domId: "settings-scan-" + id + "-save", admin: true, task: "scan:" + id, blocked: true })}
+    <div class="f-hint">${esc(settingsT("路径相对于该音乐源的根目录；只填文件夹名则在任意层级生效。被忽略的目录不建立索引，已有索引行会在下次更新扫描时清理，盘上文件与收藏、播放记录不受影响。"))}</div>
     <div class="f-hint">${esc(settingsT("关闭后该源只在手动更新扫描时补索引；间隔可设 {min} 至 {max} 分钟，默认为 {default} 分钟。", { min: settingsNumber(AUTO_SCAN_MIN), max: settingsNumber(AUTO_SCAN_MAX), default: settingsNumber(AUTO_SCAN_DEFAULT_MINUTES) }))}</div>
   </fieldset></form>
   <div id="settings-scan-error-${esc(id)}" role="status"></div>`;
@@ -617,6 +863,9 @@ function settingsScanRead(id) {
   const minutes = Number(String($("#settings-scan-" + id + "-interval")?.value ?? "").trim());
   return {
     enabled, minutes,
+    // Normalized the way the server normalizes it, so a save is judged against what would
+    // actually be written rather than against the keystrokes.
+    ignore: settingsIgnoreLines($("#settings-scan-" + id + "-ignore")?.value).join("\n"),
     // A source that is switched off has no visible interval, so the hidden field's
     // leftover number must not decide whether the row can be saved.
     intervalValid: !enabled || (Number.isInteger(minutes) && minutes >= AUTO_SCAN_MIN && minutes <= AUTO_SCAN_MAX)
@@ -633,16 +882,16 @@ function settingsScanSync(id) {
   if (field) field.classList.toggle("hidden", !read.enabled);
   if (interval) interval.disabled = !read.enabled;
   if (!save) return;
-  const unchanged = read.enabled === stored.enabled && (!read.enabled || read.minutes === stored.minutes);
+  const unchanged = read.enabled === stored.enabled && read.ignore === stored.ignore && (!read.enabled || read.minutes === stored.minutes);
   const blocked = !read.intervalValid || SETTINGS.busy.has("scan:" + id) || unchanged;
   if (blocked) save.dataset.settingsBlocked = "true"; else delete save.dataset.settingsBlocked;
   save.disabled = blocked || !settingsAdmin();
 }
 // PATCH replaces the whole editable record, so the row echoes the source's identity
 // back unchanged — a blank password keeps the stored credential, which never travels
-// to the browser — and states both scan columns explicitly. They are pointers on the
-// server: leaving them out means "keep what is stored", which cannot express a change
-// to the interval the row still shows.
+// to the browser — and states the two scan columns and the exclusion list explicitly.
+// They are pointers on the server: leaving them out means "keep what is stored", which
+// cannot express a change to the interval the row still shows or a list being emptied.
 function settingsScanBody(m, read) {
   const kind = settingsMountKind(m);
   const base = kind === "local"
@@ -655,12 +904,13 @@ function settingsScanBody(m, read) {
         ? { kind: "baidu", host: m.host, remote_path: m.remote_path || "/", password: "", text_encoding: m.text_encoding || "auto", share: m.share || "" }
         : { kind: "smb", host: m.host, share: m.share, username: m.username || "", password: "", domain: m.domain || "", version: m.version || "3.0", text_encoding: m.text_encoding || "auto", writable: !!m.writable };
   const stored = settingsScanStored(m);
-  return Object.assign(base, { auto_scan: read.enabled ? 1 : 0, scan_interval_min: read.enabled ? read.minutes : stored.minutes });
+  return Object.assign(base, { auto_scan: read.enabled ? 1 : 0, scan_interval_min: read.enabled ? read.minutes : stored.minutes, ignore_dirs: read.ignore });
 }
 async function settingsSaveMountScan(id) {
   const m = SETTINGS.mounts.find(x => x.id === id), task = "scan:" + id, errorId = "settings-scan-error-" + id;
   if (!m || SETTINGS.busy.has(task) || !settingsRequireAdmin()) return;
   const read = settingsScanRead(id);
+  const stored = settingsScanStored(m);
   if (!read.intervalValid) {
     settingsError(errorId, settingsT("扫描间隔须为 {min} 至 {max} 分钟的整数。", { min: settingsNumber(AUTO_SCAN_MIN), max: settingsNumber(AUTO_SCAN_MAX) }));
     $("#settings-scan-" + id + "-interval")?.focus?.();
@@ -672,7 +922,10 @@ async function settingsSaveMountScan(id) {
     const next = await api("PATCH", `/mounts/${enc(id)}`, settingsScanBody(m, read));
     if (!next || next.id !== id) throw new Error("自动扫描设置未返回确认，请刷新后重试。");
     SETTINGS.mounts = SETTINGS.mounts.map(x => x.id === id ? next : x); S.mounts = SETTINGS.mounts;
-    settingsToast(read.enabled ? AUTO_SCAN_TOASTS.on : AUTO_SCAN_TOASTS.off, "ok");
+    // One sentence per save, because a toast is translated as a whole phrase. When the
+    // exclusion list changed the row is about to re-index, so that is what gets said; a
+    // save that only moved the schedule keeps the sentence it always kept.
+    settingsToast(read.ignore !== stored.ignore ? IGNORE_DIRS_TOAST : (read.enabled ? AUTO_SCAN_TOASTS.on : AUTO_SCAN_TOASTS.off), "ok");
     settingsPaintSources();
   } catch (e) { await settingsFailure(e, errorId); }
   finally { SETTINGS.busy.delete(task); settingsApplyAccess(); }
@@ -719,20 +972,20 @@ function settingsEditMount(id, languageOnly = false) {
   const kind = settingsMountKind(mount), local = kind === "local", dav = kind === "webdav", baidu = kind === "baidu";
   const field = (name, label, value = "", type = "text") => settingsHTML`<label class="field" for="settings-edit-${name}"><span>${esc(settingsT(label))}</span><input id="settings-edit-${name}" class="inp" type="${type}"${type === "password" ? ' autocomplete="new-password"' : settingsHTML` value="${esc(value)}"`}></label>`;
   const encoding = mount.text_encoding || "auto";
-  const encodingField = settingsHTML`<label class="field" for="settings-edit-encoding"><span>${esc(settingsT("标签/文件名编码"))}</span><select class="inp" id="settings-edit-encoding">${DAV_ENCODINGS.map(([v, label]) => settingsHTML`<option value="${v}"${v === encoding ? " selected" : ""}>${esc(settingsT(label))}</option>`).join("")}</select><div class="f-hint">${esc(settingsT("编码变更后请执行全量重扫以更新已索引的元数据。"))}</div></label>`;
+  const encodingField = settingsHTML`<label class="field" for="settings-edit-encoding"><span>${esc(settingsT("标签/文件名编码"))}</span><select class="inp" id="settings-edit-encoding">${DAV_ENCODINGS.map(([v, label]) => settingsHTML`<option value="${v}"${v === encoding ? " selected" : ""}>${esc(settingsT(label))}</option>`).join("")}</select><div class="f-hint">${esc(settingsT("编码变更后请重新读取全部文件，以更新已索引的标签。"))}</div></label>`;
   const tlsField = settingsHTML`<label class="field" for="settings-edit-tls"><span>${esc(settingsT("TLS 模式"))}</span><select class="inp" id="settings-edit-tls">${DAV_TLS_MODES.map(([v, label]) => settingsHTML`<option value="${v}"${v === (mount.tls_mode || "verify") ? " selected" : ""}>${esc(settingsT(label))}</option>`).join("")}</select><div class="f-hint">${esc(settingsT("自签证书的服务端请改用钉扎指纹；“不校验”会接受任意证书，只在排障时短暂使用。"))}</div></label>`;
   const identity = local
-    ? field("path", "服务端绝对目录（位置不可修改）", mount.target) + field("label", "音乐源名称", mount.share)
+    ? field("path", "服务端绝对目录", mount.target) + field("label", "音乐源名称", mount.share)
     : dav
       ? field("url", "网盘地址（不可修改）", mount.base_url) + field("remote", "远端目录（不可修改）", mount.remote_path) + field("label", "音乐源名称", mount.share) + field("username", "用户名（空为匿名）", mount.username) + field("password", "密码（留空保留）", "", "password") + tlsField + field("pin", "证书指纹（留空保留）", "")
       : baidu
         ? field("host", "百度账号（不可修改）", mount.host) + field("remote", "远端目录（不可修改）", mount.remote_path) + field("label", "音乐源名称", mount.share)
-        : field("host", "主机", mount.host) + field("share", "共享名", mount.share) + field("username", "用户名（空为 guest）", mount.username) + field("password", "密码（留空保留）", "", "password") + field("domain", "域", mount.domain) + settingsHTML`<label class="field" for="settings-edit-version"><span>SMB 版本</span><select class="inp" id="settings-edit-version">${["3.0", "3.1.1", "2.1", "2.0", "1.0"].map(v => settingsHTML`<option${v === (mount.version || "3.0") ? " selected" : ""}>${v}</option>`).join("")}</select></label>`;
+        : (mount.external ? field("path", "本机挂载点（系统挂载）", mount.target) : "") + field("host", "主机", mount.host) + field("share", "共享名", mount.share) + field("username", "用户名（空为 guest）", mount.username) + field("password", "密码（留空保留）", "", "password") + field("domain", "域", mount.domain) + settingsHTML`<label class="field" for="settings-edit-version"><span>SMB 版本</span><select class="inp" id="settings-edit-version">${["3.0", "3.1.1", "2.1", "2.0", "1.0"].map(v => settingsHTML`<option${v === (mount.version || "3.0") ? " selected" : ""}>${v}</option>`).join("")}</select></label>`;
   el.classList.remove("hidden");
-  el.innerHTML = settingsHTML`<div class="settings-card-head"><h3>${esc(settingsT("编辑{source}", { source: settingsT(local ? "本地目录" : dav ? " WebDAV 网盘" : baidu ? " 百度网盘" : " NAS 共享") }))}</h3>${settingsButton("settings-mount-edit-cancel", "关闭")}</div><p>${dav ? esc(settingsT("更换地址或目录请添加新源并重扫；修改 WebDAV 凭据前请先卸载。密码留空保留。")) : baidu ? esc(settingsT("更换目录请添加新源并重扫；百度网盘授权过期时请先重新授权。")) : "更换位置请添加新源并重扫；修改 NAS 凭据前请先卸载。密码留空保留。"}</p><form data-settings-form="settings-mount-save" data-id="${esc(id)}"><fieldset data-settings-admin data-settings-task="edit:${esc(id)}"><div class="settings-form-grid">${identity}${encodingField}</div>${local || dav || baidu ? "" : settingsHTML`<label class="settings-checkbox"><input id="settings-edit-writable" type="checkbox" ${mount.writable ? "checked" : ""}>允许写入共享（曲库仅读取；默认只读）</label>`}<div id="settings-edit-error" role="status"></div>${settingsButton("settings-mount-save", "保存音乐源", { id, admin: true, task: "edit:" + id, className: "primary", icon: "check" })}</fieldset></form>`;
-  for (const id of ["settings-edit-path", "settings-edit-host", "settings-edit-share", "settings-edit-url", "settings-edit-remote"]) { const input = $("#" + id); if (input) input.readOnly = true; }
+  el.innerHTML = settingsHTML`<div class="settings-card-head"><h3>${esc(settingsT("编辑{source}", { source: settingsT(local ? "本地目录" : dav ? " WebDAV 网盘" : baidu ? " 百度网盘" : " NAS 共享") }))}</h3>${settingsButton("settings-mount-edit-cancel", "关闭")}</div><p>${local ? esc(settingsT("可就地修正绝对目录；换到新位置后请重新挂载并扫描，指向同一批文件时曲目记录保留。")) : dav ? esc(settingsT("更换地址或目录请添加新源并重扫；修改 WebDAV 凭据前请先卸载。密码留空保留。")) : baidu ? esc(settingsT("更换目录请添加新源并重扫；百度网盘授权过期时请先重新授权。")) : mount.external ? esc(settingsT("该源沿用系统挂载点：挂载与卸载由 fstab/systemd 管理，这里仅可修正挂载目录；更换共享请添加新源。")) : "更换位置请添加新源并重扫；修改 NAS 凭据前请先卸载。密码留空保留。"}</p><form data-settings-form="settings-mount-save" data-id="${esc(id)}"><fieldset data-settings-admin data-settings-task="edit:${esc(id)}"><div class="settings-form-grid">${identity}${encodingField}</div>${local || dav || baidu ? "" : settingsHTML`<label class="settings-checkbox"><input id="settings-edit-writable" type="checkbox" ${mount.writable ? "checked" : ""}>允许写入共享（曲库仅读取；默认只读）</label>`}<div id="settings-edit-error" role="status"></div>${settingsButton("settings-mount-save", "保存音乐源", { id, admin: true, task: "edit:" + id, className: "primary", icon: "check" })}</fieldset></form>`;
+  for (const id of ["settings-edit-host", "settings-edit-share", "settings-edit-url", "settings-edit-remote"]) { const input = $("#" + id); if (input) input.readOnly = true; }
   settingsApplyAccess();
-  if (!languageOnly) { el.scrollIntoView({ behavior: "smooth", block: "nearest" }); $(local ? "#settings-edit-label" : "#settings-edit-username")?.focus(); }
+  if (!languageOnly) { el.scrollIntoView({ behavior: "smooth", block: "nearest" }); $(local || mount.external ? "#settings-edit-path" : "#settings-edit-username")?.focus(); }
 }
 async function settingsSaveMount(id) {
   const mount = SETTINGS.mounts.find(m => m.id === id), task = "edit:" + id;
@@ -747,9 +1000,13 @@ async function settingsSaveMount(id) {
         ? { kind: "baidu", host: read("host").trim(), remote_path: read("remote").trim(), share: read("label").trim(), password: "", text_encoding: encoding }
         : { kind: "smb", host: read("host").trim(), share: read("share").trim(), username: read("username").trim(), password: read("password"), domain: read("domain").trim(), version: read("version"), text_encoding: encoding, writable: !!$("#settings-edit-writable")?.checked };
   const password = $("#settings-edit-password"); if (password) password.value = "";
-  if ((local && !settingsAbsolutePath(body.path)) || (dav && (!settingsDavValidUrl(body.base_url) || !settingsDavNormPath(body.remote_path)))) {
-    if (!local) body.password = "";
-    settingsError("settings-edit-error", dav ? "请填写以 http(s):// 开头的网盘地址与远端目录。" : local ? "请输入服务端绝对目录。" : "请填写主机及单段共享名，不能包含斜杠或空格。"); return;
+  // A system-mounted SMB row edits its local mount point like a local folder;
+  // every other SMB row keeps the mount target managed by the backend.
+  const extSMB = kind === "smb" && mount.external;
+  if (extSMB) body.path = read("path").trim();
+  if (((local || extSMB) && !settingsAbsolutePath(body.path)) || (dav && (!settingsDavValidUrl(body.base_url) || !settingsDavNormPath(body.remote_path)))) {
+    if (!local && !extSMB) body.password = "";
+    settingsError("settings-edit-error", dav ? "请填写以 http(s):// 开头的网盘地址与远端目录。" : (local || extSMB) ? "请输入服务端绝对目录。" : "请填写主机及单段共享名，不能包含斜杠或空格。"); return;
   }
   if (!local && !dav && !baidu && (!body.host || !body.share || /[/\\\s]/.test(body.host + body.share))) {
     body.password = "";
@@ -944,7 +1201,7 @@ function settingsDavReviewBody() {
   const joined = settingsDavJoin(state.root, state.selected) || state.selected;
   return settingsHTML`<div id="dav-err" role="status" aria-live="polite"></div>${settingsDavSteps()}
     <div class="field"><label for="dav-name">${esc(settingsT("音乐源名称"))}</label><input id="dav-name" class="inp" maxlength="60" value="${esc(state.name || settingsDavLeaf(state.selected))}"><div class="f-hint">${esc(settingsT("名称显示在音乐源列表里，之后还可以在编辑源时改。"))}</div></div>
-    <div class="field"><label for="dav-encoding">${esc(settingsT("标签/文件名编码"))}</label><select id="dav-encoding" class="inp">${DAV_ENCODINGS.map(([value, label]) => settingsHTML`<option value="${value}"${value === state.encoding ? " selected" : ""}>${esc(settingsT(label))}</option>`).join("")}</select><div class="f-hint">${esc(settingsT("编码变更后请执行全量重扫以更新已索引的元数据。"))}</div></div>
+    <div class="field"><label for="dav-encoding">${esc(settingsT("标签/文件名编码"))}</label><select id="dav-encoding" class="inp">${DAV_ENCODINGS.map(([value, label]) => settingsHTML`<option value="${value}"${value === state.encoding ? " selected" : ""}>${esc(settingsT(label))}</option>`).join("")}</select><div class="f-hint">${esc(settingsT("编码变更后请重新读取全部文件，以更新已索引的标签。"))}</div></div>
     <div class="m-sec"><span class="lbl">${esc(settingsT("网盘地址"))}</span><div class="mono">${esc(state.url)}</div></div>
     <div class="m-sec"><span class="lbl">${esc(settingsT("远端目录"))}</span><div class="mono">${esc(joined)}</div></div>
     <div class="m-sec"><span class="lbl">${esc(settingsT("TLS 模式"))}</span><div>${esc(settingsDavTls(state.tls))}</div></div>
@@ -1116,13 +1373,13 @@ async function settingsDavSave() {
 const BAIDU_STEPS = ["授权", "浏览目录", "保存为音乐源"];
 const BAIDU_ENCODINGS = [["auto", "自动（推荐）"], ["utf-8", "UTF-8"], ["gbk", "简体中文（GBK）"]];
 const SETTINGS_BAUDU = {
-  seq: 0, step: 1, account: "", access_token: "", refresh_token: "",
-  dir: "", parent: "", entries: [], truncated: false, selected: "", name: "", encoding: "auto"
+  seq: 0, step: 1, account: "", access_token: "", refresh_token: "", expires_at: 0,
+  dir: "", parent: "", entries: [], truncated: false, selected: "", name: "", encoding: "auto", reauthId: ""
 };
 function settingsBaiduReset() {
   Object.assign(SETTINGS_BAUDU, {
-    step: 1, account: "", access_token: "", refresh_token: "",
-    dir: "", parent: "", entries: [], truncated: false, selected: "", name: "", encoding: "auto"
+    step: 1, account: "", access_token: "", refresh_token: "", expires_at: 0,
+    dir: "", parent: "", entries: [], truncated: false, selected: "", name: "", encoding: "auto", reauthId: ""
   });
 }
 function settingsBaiduBody() {
@@ -1137,11 +1394,11 @@ function settingsBaiduSteps() {
 }
 function settingsBaiduAuthBody() {
   const state = SETTINGS_BAUDU;
-  const authorized = !!state.access_token;
-  return settingsHTML`<div id="baidu-err" role="status" aria-live="polite"></div>${settingsBaiduSteps()}
-    <div class="banner info">${icon("cloud", 15)}<span>${esc(settingsT("百度网盘通过 OAuth 授权访问，服务端不会存储你的百度登录密码。"))}</span></div>
+  const authorized = !!state.access_token, reauth = !!state.reauthId;
+  return settingsHTML`<div id="baidu-err" role="status" aria-live="polite"></div>${reauth ? "" : settingsBaiduSteps()}
+    <div class="banner info">${icon("cloud", 15)}<span>${esc(settingsT(reauth ? "将为现有百度网盘音乐源更新授权令牌并重新挂载，原有目录、索引与扫描设置保持不变。" : "百度网盘通过 OAuth 授权访问，服务端不会存储你的百度登录密码。"))}</span></div>
     <div class="field mt8"><label>${esc(settingsT("百度账号"))}</label><div class="mono">${authorized ? esc(state.account || "已授权") : esc(settingsT("尚未授权"))}</div></div>
-    ${authorized ? settingsHTML`<div class="banner info mt8">${icon("check", 15)}<span>${esc(settingsT("授权成功，请点击下一步浏览网盘目录。"))}</span></div>` : ""}`;
+    ${authorized ? settingsHTML`<div class="banner info mt8">${icon("check", 15)}<span>${esc(settingsT(reauth ? "授权成功，正在更新音乐源授权…" : "授权成功，请点击下一步浏览网盘目录。"))}</span></div>` : ""}`;
 }
 function settingsBaiduBrowseBody() {
   const state = SETTINGS_BAUDU;
@@ -1159,7 +1416,7 @@ function settingsBaiduBrowseBody() {
 function settingsBaiduReviewBody() {
   const state = SETTINGS_BAUDU;
   return settingsHTML`<div id="baidu-err" role="status" aria-live="polite"></div>${settingsBaiduSteps()}
-    <div class="field"><label for="baidu-name">${esc(settingsT("音乐源名称"))}</label><input id="baidu-name" class="inp" maxlength="60" value="${esc(state.name || settingsDavLeaf(state.selected) || "百度网盘")}"><div class="f-hint">${esc(settingsT("名称显示在音乐源列表里，之后还可以在编辑源时改。"))}</div></div>
+    <div class="field"><label for="baidu-name">${esc(settingsT("音乐源名称"))}</label><input id="baidu-name" class="inp" maxlength="60" value="${esc(state.name || settingsDavLeaf(state.selected) || settingsT("百度网盘"))}"><div class="f-hint">${esc(settingsT("名称显示在音乐源列表里，之后还可以在编辑源时改。"))}</div></div>
     <div class="field"><label for="baidu-encoding">${esc(settingsT("标签/文件名编码"))}</label><select id="baidu-encoding" class="inp">${BAIDU_ENCODINGS.map(([value, label]) => settingsHTML`<option value="${value}"${value === state.encoding ? " selected" : ""}>${esc(settingsT(label))}</option>`).join("")}</select></div>
     <div class="m-sec"><span class="lbl">${esc(settingsT("百度账号"))}</span><div class="mono">${esc(state.account || "—")}</div></div>
     <div class="m-sec"><span class="lbl">${esc(settingsT("远端目录"))}</span><div class="mono">${esc(state.selected || "/")}</div></div>
@@ -1168,6 +1425,10 @@ function settingsBaiduReviewBody() {
 function settingsBaiduFoot() {
   const state = SETTINGS_BAUDU, cancel = settingsButton("settings-baidu-cancel", "取消", { className: "ghost" }), spacer = `<div class="spacer"></div>`;
   if (state.step === 1) {
+    if (state.reauthId) {
+      const busy = SETTINGS.busy.has("baidu:auth") || SETTINGS.busy.has("baidu:save");
+      return settingsHTML`${cancel}${spacer}${settingsButton("settings-baidu-auth", SETTINGS.busy.has("baidu:auth") ? "正在授权…" : "授权登录百度", { admin: true, task: "baidu:auth", className: state.access_token ? "" : "primary" })}${settingsButton("settings-baidu-reauth-save", SETTINGS.busy.has("baidu:save") ? "正在更新…" : "更新授权并重新挂载", { admin: true, task: "baidu:save", className: "primary", icon: "check", blocked: !state.access_token || busy })}`;
+    }
     return settingsHTML`${cancel}${spacer}${settingsButton("settings-baidu-auth", SETTINGS.busy.has("baidu:auth") ? "正在授权…" : "授权登录百度", { admin: true, task: "baidu:auth", className: "primary" })}${settingsButton("settings-baidu-next", "下一步 · 浏览目录", { admin: true, className: "primary", task: "baidu:next", blocked: !state.access_token })}`;
   }
   if (state.step === 2) {
@@ -1179,7 +1440,24 @@ function settingsBaiduOpen() {
   if (!settingsRequireAdmin()) return;
   settingsBaiduReset();
   SETTINGS_BAUDU.seq += 1;
-  openModal(settingsHTML`${icon("cloud", 18)} 添加百度网盘`, settingsBaiduBody(), settingsBaiduFoot(), {
+  openModal(settingsHTML`${icon("cloud", 18)} ${esc(settingsT("添加百度网盘"))}`, settingsBaiduBody(), settingsBaiduFoot(), {
+    narrow: true, onClose: () => { SETTINGS_BAUDU.seq += 1; }
+  });
+}
+function settingsBaiduOpenReauth(id) {
+  if (!settingsRequireAdmin()) return;
+  const mount = SETTINGS.mounts.find(m => m.id === id);
+  if (!mount || settingsMountKind(mount) !== "baidu") return;
+  settingsBaiduReset();
+  SETTINGS_BAUDU.seq += 1;
+  Object.assign(SETTINGS_BAUDU, {
+    reauthId: id,
+    account: mount.host || "",
+    selected: settingsDavNormPath(mount.remote_path || "/") || "/",
+    name: mount.share || "",
+    encoding: mount.text_encoding || "auto"
+  });
+  openModal(settingsHTML`${icon("cloud", 18)} ${esc(settingsT("重新授权百度网盘"))}`, settingsBaiduBody(), settingsBaiduFoot(), {
     narrow: true, onClose: () => { SETTINGS_BAUDU.seq += 1; }
   });
 }
@@ -1190,7 +1468,7 @@ function settingsBaiduStep(next) {
   // Collect review-step fields before leaving step 3.
   if (SETTINGS_BAUDU.step === 3) {
     Object.assign(SETTINGS_BAUDU, {
-      name: String($("#baidu-name")?.value || "").trim() || settingsDavLeaf(SETTINGS_BAUDU.selected) || "百度网盘",
+      name: String($("#baidu-name")?.value || "").trim() || settingsDavLeaf(SETTINGS_BAUDU.selected) || settingsT("百度网盘"),
       encoding: $("#baidu-encoding")?.value || "auto"
     });
   }
@@ -1215,12 +1493,18 @@ async function settingsBaiduAuth() {
     settingsError("baidu-err", "未能获取授权链接，请重试。");
     setModalFoot(settingsBaiduFoot()); return;
   }
-  // Open the authorization URL in a popup. The user logs in, Baidu redirects to our
-  // localhost callback listener, and the popup URL changes to include the code.
-  // We poll the popup location to extract it; the server-side listener also captures
-  // the code independently, so either path yields the authorization code.
+  // Open the authorization URL in a popup. Baidu redirects it to our local callback
+  // listener (http://zephyr.local:18931/callback), which is a different origin than the
+  // console (https://zephyr.local): reading popup.location.href throws there, and the
+  // callback page closes itself before a same-origin read could ever win the race. A
+  // blocked popup has no location at all. Polling is therefore only a lucky fast path -
+  // the listener captures the redirect on its own, so the code read here is an
+  // optimisation and never a precondition for finishing the authorization.
   const popup = window.open(authResult.auth_url, "baidu_auth", "width=600,height=700,scrollbars=yes");
   const code = await new Promise((resolve) => {
+    // F9 exemption: this probe deliberately has no document.hidden guard. While the user
+    // works inside the OAuth popup the console tab is always hidden, so gating on
+    // visibility would stop the authorization-code detection exactly when it must run.
     const check = setInterval(() => {
       if (!popup || popup.closed) { clearInterval(check); resolve(""); return; }
       try {
@@ -1233,31 +1517,44 @@ async function settingsBaiduAuth() {
         }
       } catch (e) { /* cross-origin, keep waiting */ }
     }, 500);
-    // Timeout after 2 minutes.
+    // Stop polling after 2 minutes. An empty code is the normal outcome, not a failure.
     setTimeout(() => { clearInterval(check); resolve(""); }, 120000);
   });
-  if (!code) {
-    if (!live()) return;
-    settingsError("baidu-err", "授权未完成，请重试。");
-    setModalFoot(settingsBaiduFoot()); return;
-  }
-  // Exchange the code for tokens.
+  // Exchange the code for tokens whatever the popup yielded, and even when no popup opened:
+  // the request handler uses the code its own listener captured whenever the body sends none.
+  // The exchange outruns the console's default 30 s read only because the server holds the
+  // request for baiduAuthTimeout (2 min) while it waits for that redirect, so this one call
+  // carries a budget past it; otherwise the generic 请求超时 fires first and the listener
+  // address named below never reaches the operator.
   SETTINGS.busy.add("baidu:auth"); setModalFoot(settingsBaiduFoot());
   let tokenResult = null;
-  try { tokenResult = await api("POST", "/mounts/baidu/token", { code: code, redirect_uri: authResult.redirect_uri || "" }); } catch (e) { failure = e; }
+  try { tokenResult = await api("POST", "/mounts/baidu/token", { code: code || "", redirect_uri: authResult.redirect_uri || "" }, { timeout: 130000 }); } catch (e) { failure = e; }
   SETTINGS.busy.delete("baidu:auth");
   if (!live()) return;
-  if (failure) { await settingsFailure(failure, "baidu-err"); setModalFoot(settingsBaiduFoot()); return; }
+  if (failure) {
+    // A timeout means the server never saw the redirect, so the blocker is this device
+    // reaching the listener rather than the login itself. Name the address instead of the
+    // old vague "授权未完成", which sent people back to the same dead end.
+    if (failure.code === "oauth_callback_timeout") {
+      let callback = "zephyr.local:18931";
+      try { callback = new URL(authResult.redirect_uri).host || callback; } catch (e) { /* keep the documented default */ }
+      settingsError("baidu-err", settingsT("未收到百度网盘的授权回调，请确认这台设备能打开 {host} 后重试。", { host: callback }));
+      setModalFoot(settingsBaiduFoot()); return;
+    }
+    await settingsFailure(failure, "baidu-err"); setModalFoot(settingsBaiduFoot()); return;
+  }
   if (!tokenResult || !tokenResult.ok || !tokenResult.access_token) {
     settingsError("baidu-err", "授权令牌交换失败，请重试。");
     setModalFoot(settingsBaiduFoot()); return;
   }
   Object.assign(SETTINGS_BAUDU, {
-    account: tokenResult.account || "百度网盘用户",
+    account: tokenResult.account || SETTINGS_BAUDU.account || settingsT("百度网盘用户"),
     access_token: tokenResult.access_token,
-    refresh_token: tokenResult.refresh_token || ""
+    refresh_token: tokenResult.refresh_token || "",
+    expires_at: Number(tokenResult.expires_at) > 0 ? Number(tokenResult.expires_at) : 0
   });
   settingsBaiduPaint();
+  if (SETTINGS_BAUDU.reauthId) { await settingsBaiduReauthSave(); return; }
   settingsToast("百度网盘授权成功，请选择要索引的文件夹。", "ok");
 }
 async function settingsBaiduBrowse(dir) {
@@ -1271,11 +1568,19 @@ async function settingsBaiduBrowse(dir) {
     listing = await api("POST", "/mounts/baidu/browse", {
       access_token: SETTINGS_BAUDU.access_token,
       refresh_token: SETTINGS_BAUDU.refresh_token,
+      expires_at: Number(SETTINGS_BAUDU.expires_at) || 0,
       dir: path
     });
   } catch (e) { failure = e; }
   SETTINGS.busy.delete("baidu:browse");
   if (!live()) return;
+  if (listing && listing.access_token) {
+    Object.assign(SETTINGS_BAUDU, {
+      access_token: listing.access_token,
+      refresh_token: listing.refresh_token || SETTINGS_BAUDU.refresh_token,
+      expires_at: Number(listing.expires_at) > 0 ? Number(listing.expires_at) : 0
+    });
+  }
   settingsBaiduPaint();
   if (failure) { await settingsFailure(failure, "baidu-err"); return; }
   if (!listing || !Array.isArray(listing.entries)) { settingsError("baidu-err", "目录列表读取失败，请重试或换一个子目录。"); return; }
@@ -1292,7 +1597,7 @@ function settingsBaiduPick(path) {
   const chosen = settingsDavNormPath(path);
   if (!chosen) { settingsError("baidu-err", "请在列表里选择一个文件夹。"); return; }
   SETTINGS_BAUDU.selected = chosen;
-  SETTINGS_BAUDU.name = settingsDavLeaf(chosen) || "百度网盘";
+  SETTINGS_BAUDU.name = settingsDavLeaf(chosen) || settingsT("百度网盘");
   settingsError("baidu-err", "");
   settingsBaiduPaint();
 }
@@ -1300,7 +1605,7 @@ async function settingsBaiduSave() {
   if (SETTINGS.busy.has("baidu:save") || !settingsRequireAdmin()) return;
   // Collect review-step fields.
   Object.assign(SETTINGS_BAUDU, {
-    name: String($("#baidu-name")?.value || "").trim() || settingsDavLeaf(SETTINGS_BAUDU.selected) || "百度网盘",
+    name: String($("#baidu-name")?.value || "").trim() || settingsDavLeaf(SETTINGS_BAUDU.selected) || settingsT("百度网盘"),
     encoding: $("#baidu-encoding")?.value || "auto"
   });
   const chosen = SETTINGS_BAUDU.selected;
@@ -1308,7 +1613,9 @@ async function settingsBaiduSave() {
   const seq = SETTINGS_BAUDU.seq, modal = modalSeq;
   const live = () => seq === SETTINGS_BAUDU.seq && modal === modalSeq;
   // The credential is the OAuth token JSON, sealed by the server.
-  const tokenJSON = JSON.stringify({ access_token: SETTINGS_BAUDU.access_token, refresh_token: SETTINGS_BAUDU.refresh_token });
+  const token = { access_token: SETTINGS_BAUDU.access_token, refresh_token: SETTINGS_BAUDU.refresh_token };
+  if (Number(SETTINGS_BAUDU.expires_at) > 0) token.expires_at = Number(SETTINGS_BAUDU.expires_at);
+  const tokenJSON = JSON.stringify(token);
   const body = {
     kind: "baidu", host: SETTINGS_BAUDU.account, remote_path: chosen,
     password: tokenJSON, share: SETTINGS_BAUDU.name,
@@ -1325,12 +1632,54 @@ async function settingsBaiduSave() {
   closeModal();
   await refreshSettings();
 }
+async function settingsBaiduReauthSave() {
+  const state = SETTINGS_BAUDU;
+  if (SETTINGS.busy.has("baidu:save") || !settingsRequireAdmin()) return;
+  const id = state.reauthId;
+  const mount = SETTINGS.mounts.find(m => m.id === id);
+  if (!mount || !state.access_token) {
+    settingsError("baidu-err", "授权尚未完成，请先登录百度账号。");
+    settingsBaiduPaint();
+    return;
+  }
+  const seq = state.seq, modal = modalSeq;
+  const live = () => seq === SETTINGS_BAUDU.seq && modal === modalSeq;
+  const token = { access_token: state.access_token, refresh_token: state.refresh_token };
+  if (Number(state.expires_at) > 0) token.expires_at = Number(state.expires_at);
+  const tokenJSON = JSON.stringify(token);
+  // The folder identity is fixed for an existing source; only the credential changes.
+  const body = {
+    kind: "baidu", host: mount.host, remote_path: mount.remote_path || "/",
+    share: mount.share || "", password: tokenJSON,
+    text_encoding: mount.text_encoding || "auto"
+  };
+  let updated = null, mounted = null, failure = null;
+  SETTINGS.busy.add("baidu:save"); settingsBaiduPaint();
+  try {
+    updated = await api("PATCH", `/mounts/${enc(id)}`, body);
+    if (!updated || updated.id !== id) throw new Error("更新授权未返回确认，请刷新后重试。");
+    mounted = await api("POST", `/mounts/${enc(id)}/mount`, {});
+  } catch (e) { failure = e; }
+  SETTINGS.busy.delete("baidu:save");
+  if (!live()) return;
+  if (failure) { await settingsFailure(failure, "baidu-err"); settingsBaiduPaint(); return; }
+  if (!mounted || mounted.id !== id) {
+    settingsError("baidu-err", "更新授权后未收到挂载结果，请刷新后重试。");
+    settingsBaiduPaint(); return;
+  }
+  if (mounted.status === "mounted") {
+    settingsToast("百度网盘授权已更新，音乐源已重新挂载。", "ok");
+    closeModal();
+    await refreshSettings();
+    return;
+  }
+  settingsError("baidu-err", settingsT("授权已保存，但重新挂载失败：{detail}", { detail: mounted.detail || settingsT("请检查网络后重试。") }));
+  settingsBaiduPaint();
+}
 
-// 组件与软件包: the package inventory that used to be its own devices sub-page, back in
-// settings where operators look for it. The static component-source table moved here from
-// 关于我们: both halves answer the same question — what ships with the system, from where,
-// and how it is updated. The catalog stays admin-gated; a read-only session sees the same
-// inventory with the unlock hint, matching the rest of the page.
+// 组件与软件包: the static component-source table, moved out of 关于我们 so the
+// release notes sit beside the package inventory they describe. The manageable
+// inventory itself remains the 软件包与源 page under 播放设备.
 const SETTINGS_COMPONENT_SOURCES = [
   ["QPlay", "当前尚未提供 QPlay 组件，不包含腾讯官方实现。"],
   ["MPD", "Music Player Daemon 开源项目，可从项目公开发布或 Linux APT 软件源获取。"],
@@ -1346,10 +1695,7 @@ const SETTINGS_COMPONENT_SOURCES = [
   ["ZAT", "Zephyr HiFi Kit 自有音频传输实现，随本项目源代码公开，采用 AGPL-3.0 许可。"]
 ];
 function settingsComponentsShell() {
-  const intro = settingsHTML`<section class="card"><h3>${icon("speaker", 17)} ${settingsT("组件来源与获取渠道")}</h3><dl class="settings-component-list">${SETTINGS_COMPONENT_SOURCES.map(([name, source]) => settingsHTML`<div><dt>${esc(settingsT(name))}</dt><dd>${esc(settingsT(source))}</dd></div>`).join("")}</dl></section>`;
-  // shellCatalog hides the write buttons itself while the session is read-only.
-  const catalog = settingsHTML`<section class="card"><p class="settings-small">${settingsT("只读浏览软件包与安装源；上传、编辑与下发需先解锁管理员。")}</p></section>`;
-  return intro + (settingsAdmin() ? "" : catalog) + shellCatalog();
+  return settingsHTML`<section class="card"><h3>${icon("speaker", 17)} ${settingsT("组件来源与获取渠道")}</h3><p class="settings-small">${settingsT("可管理的软件包、部署模板与更新链路在「播放设备 › 软件包与源」。")}</p><dl class="settings-component-list">${SETTINGS_COMPONENT_SOURCES.map(([name, source]) => settingsHTML`<div><dt>${esc(settingsT(name))}</dt><dd>${esc(settingsT(source))}</dd></div>`).join("")}</dl></section>`;
 }
 // The MCP card is an operations sheet, not marketing copy: it states the transport,
 // generates the client config against the address this console is actually served from,
@@ -1409,13 +1755,13 @@ function settingsAboutShell() {
       <p><a href="https://www.zephyr.hk" target="_blank" rel="noopener noreferrer">官方网站</a> · <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit" target="_blank" rel="noopener noreferrer">源代码仓库</a></p>
       <div class="settings-about-update" id="upd-body" data-update-scope="server" role="region" aria-label="${esc(settingsT("服务端自升级"))}"><div id="upd-server"></div></div></section>
     <section class="card" aria-labelledby="settings-plugin-title">${settingsMcpCard()}</section>
-    <section class="card settings-disclaimer" aria-labelledby="settings-disclaimer-title"><h3 id="settings-disclaimer-title">${icon("info", 17)} 免责声明</h3><ul class="settings-disclaimer-list">
+    <section class="card settings-disclaimer" aria-labelledby="settings-disclaimer-title"><h3 id="settings-disclaimer-title">${icon("info", 17)} 免责声明</h3><details class="settings-advanced settings-disclaimer-fold"><summary>${esc(settingsT("许可、关联、支持边界、担保与合法使用共 5 条声明"))}</summary><ul class="settings-disclaimer-list">
       <li><strong>许可与归属：</strong>本项目采用 <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">GNU AGPL-3.0 许可</a>，允许商业使用，通过网络提供服务时须同时提供对应源码，复制或分发时须保留版权声明及许可声明。第三方组件遵循各自许可，项目、产品名、协议名及商标归各自权利人所有。</li>
       <li><strong>非官方关联：</strong>名称引用仅用于说明来源与兼容性，不表示获得 Apple、腾讯、Signalyst 或其他权利人的官方授权、认证、背书或合作。</li>
       <li><strong>支持边界：</strong>列出来源不表示任何服务已安装或正在运行，也不保证所有协议能力可用；实际支持取决于组件版本、构建、设备与配置。</li>
       <li><strong>无担保与责任限制：</strong>在适用法律允许的范围内，软件按“原样”提供，不作任何明示或默示保证；作者及版权持有人不承担因使用软件产生的索赔、损害或其他责任。</li>
       <li><strong>合法使用：</strong>公开可获取不等于开源或可自由再分发；请遵守组件许可及适用法律，仅使用合法授权的音源与服务，并自行妥善备份数据。</li>
-    </ul><p class="settings-small">Copyright (c) 2026 Zephyr HiFi Kit contributors</p></section>`;
+    </ul></details><p class="settings-small">Copyright (c) 2026 Zephyr HiFi Kit contributors</p></section>`;
 }
 // The about card greets the administrator by the name they chose on the profile
 // step; the server version is reported by the self-update block in the same card.
@@ -1426,21 +1772,21 @@ function settingsGreetName() {
 
 function settingsMaintenanceShell() {
   return settingsHTML`<section class="card"><h3>音乐数据概况</h3><div id="settings-maintenance-counts" class="settings-count-grid">${settingsNote("解锁管理员后读取维护统计。")}</div></section>
-    <section class="card"><h3>${icon("image", 17)} 封面补全</h3><p>为曲库里没有封面的专辑从在线源补图；只写记录，不修改原音频。</p><div id="settings-cover-fill-body">${settingsNote("解锁管理员后读取封面补全状态。")}</div><div id="settings-cover-fill-error" role="status" aria-live="polite"></div></section>
-    <section class="card"><h3>${icon("edit", 17)} ${settingsT("音乐分类整理")}</h3><p>${settingsT("只补齐曲库标签，不修改音频，不联网识别。")}</p><div class="settings-maintenance-row"><div><strong>${settingsT("未分类曲目整理")}</strong><p>${settingsT("预览专辑分组与未识别曲目；确认后回填。")}</p></div><span class="acts">${settingsButton("metadata-preview", "只读预览", { admin: true, task: "maintenance", icon: "eye" })}${settingsHTML`<button id="metadata-apply" type="button" class="btn danger sm" data-act="metadata-apply" data-settings-admin data-settings-task="maintenance" disabled>${settingsT("按预览整理…")}</button>`}</span></div><div id="metadata-organization-note" class="settings-small" role="status" aria-live="polite">${settingsT("先预览，确认后才会修改曲库。")}</div></section>
-    <section class="card"><h3>${icon("edit", 17)} ${settingsT("专辑重新分组")}</h3><p>${settingsT("按每张专辑的艺术家合并合辑卡片，只更新曲库分组，不修改音频或原始标签。")}</p><div class="settings-maintenance-row"><div><strong>${settingsT("合辑专辑分组回填")}</strong><p>${settingsT("先预览卡片数量变化；确认后回填，并同步收藏。")}</p></div><span class="acts">${settingsButton("album-regroup-preview", "预览重新分组", { admin: true, task: "maintenance", icon: "eye" })}<button id="album-regroup-apply" type="button" class="btn danger sm" data-act="album-regroup-apply" data-settings-admin data-settings-task="maintenance" data-settings-blocked="true" disabled>${settingsT("重新分组专辑…")}</button></span></div><div id="album-regroup-note" class="settings-small" role="status" aria-live="polite">${settingsT("先预览，确认后才会修改曲库。")}</div></section>
-    <section class="card"><h3>${icon("edit", 17)} 标签编码修复</h3><div class="settings-maintenance-row"><div><strong>乱码标签回填</strong><p>仅修改损坏字段，原音频与曲目 ID 不变。</p></div><span class="acts">${settingsButton("text-repair-preview", "预览乱码修复", { icon: "eye" })}${settingsButton("text-repair-apply", "修复乱码标签…", { admin: true, task: "maintenance", className: "danger sm" })}</span></div><div id="text-repair-note" class="settings-small" role="status"></div></section>
+    <section class="card"><h3>${icon("grid", 17)} ${settingsT("封面管理")}</h3><p>${settingsT("封面记录与图片都存在服务端；这里读用量、补全封面并清理，原音频不受影响。")}</p><div id="settings-covers-body">${settingsNote("解锁管理员后读取封面统计。")}</div><div id="settings-cover-fill-body">${settingsNote("解锁管理员后读取封面补全状态。")}</div><div id="settings-cover-fill-error" role="status" aria-live="polite"></div></section>
+    <section class="card"><h3>${icon("listView", 17)} ${settingsT("歌词管理")}</h3><p>${settingsT("歌词按曲目缓存在服务端；终端播放时按需在线拉取，这里只读统计与清理。")}</p><div id="settings-lyrics-body">${settingsNote("解锁管理员后读取歌词统计。")}</div><div id="settings-lyrics-error" role="status" aria-live="polite"></div></section>
+    <section class="card"><h3>${icon("edit", 17)} ${settingsT("曲库信息修复")}</h3><p>两种修复都只改写曲库记录，不动原音频；先预览，确认后才写曲库。</p><div class="settings-maintenance-row"><div><strong>${settingsT("补齐缺失标签")}</strong><p>${settingsT("读取每个候选文件的标签，按标签与目录规则填空，并重新合并这些曲目的专辑卡片。")}</p></div><span class="acts">${settingsButton("metadata-preview", "只读预览", { admin: true, task: "metadata-preview", icon: "eye", busyLabel: "正在预览…" })}${settingsButton("metadata-apply", "按预览补齐…", { domId: "metadata-apply", admin: true, task: "metadata-apply", className: "danger sm", busyLabel: "正在补齐…", blocked: true })}</span></div><div id="metadata-organization-note" class="settings-small" role="status" aria-live="polite"></div><div class="settings-maintenance-row"><div><strong>${settingsT("修复乱码标签")}</strong><p>${settingsT("只依据文件名和上级目录改写损坏字段；不读音频、不改曲目 ID。")}</p></div><span class="acts">${settingsButton("text-repair-preview", "预览乱码修复", { icon: "eye", task: "text-repair-preview", busyLabel: "正在预览…" })}${settingsButton("text-repair-apply", "修复乱码标签…", { admin: true, task: "text-repair-apply", className: "danger sm", busyLabel: "正在修复…" })}</span></div><div id="text-repair-note" class="settings-small" role="status"></div></section>
     <div id="settings-maintenance-error" role="status" aria-live="polite"></div>
-    <section class="card"><h3>${icon("download", 17)} 音乐数据备份</h3><p>包含音乐源配置、曲库、封面记录、播放列表与播放历史；不含凭据、终端身份、许可证、私钥或原音频。</p><p class="settings-small">封面文件不在 JSON 中；整机迁移请同时备份 artwork 目录。</p><p class="settings-small">备份可能包含目录与收听记录，请妥善保管。</p>${settingsButton("settings-backup", "下载音乐 JSON 备份", { admin: true, task: "maintenance", icon: "download", className: "primary" })}</section>
-    <section class="card settings-danger-zone"><h3>${icon("upload", 17)} 从备份恢复</h3><p>恢复会覆盖当前音乐数据。请先备份，并停止播放、卸载所有 SMB 共享。不会恢复凭据、封面文件或原音频；恢复后请检查目录并重扫。</p><fieldset data-settings-admin data-settings-task="maintenance" ${settingsAdmin() ? "" : "disabled"}><label class="field" for="settings-restore-file"><span>选择音乐 JSON 备份（最大 64 MiB）</span><input id="settings-restore-file" class="inp" type="file" accept=".json,application/json" data-change="settings-restore-file"></label><p id="settings-restore-file-note" class="settings-small" role="status">只在你选择文件并点击恢复后读取内容。</p>${settingsButton("settings-restore", "恢复并覆盖音乐数据…", { admin: true, task: "maintenance", className: "danger" })}</fieldset></section>
-    <section class="card settings-danger-zone"><h3>清理音乐数据</h3><div class="settings-maintenance-row"><div><strong>孤立封面</strong><p>删除无引用封面，不删除原音频。</p></div>${settingsButton("settings-cleanup", "清理孤立封面…", { admin: true, task: "maintenance", kind: "orphan-covers" })}</div><div class="settings-maintenance-row"><div><strong>曲库索引</strong><p>清空索引后需重扫；原音频、播放历史与播放列表不变。</p></div>${settingsButton("settings-cleanup", "清空曲库索引…", { admin: true, task: "maintenance", kind: "catalog", className: "danger sm" })}</div></section>
-    <section class="card settings-danger-zone"><h3>${icon("audit", 17)} 操作日志清理</h3><p>仅删除此日期之前的数据库操作日志，不影响进程日志。</p><fieldset data-settings-admin data-settings-task="maintenance" ${settingsAdmin() ? "" : "disabled"}><label class="field settings-date-field" for="settings-audit-before"><span>保留此日期及之后的操作日志</span><input id="settings-audit-before" class="inp" type="date" required></label>${settingsButton("settings-cleanup", "按日期清理操作日志…", { admin: true, task: "maintenance", kind: "audit", className: "danger sm" })}</fieldset></section>`;
+    <section class="card"><h3>${icon("download", 17)} 音乐数据备份</h3><p>含：音乐源配置（不含凭据）、曲库、封面记录、播放列表与播放历史。</p><p class="settings-small">不含：凭据、终端身份、许可证、私钥、原音频与封面图片文件；整机迁移请同时备份 artwork 目录。</p>${settingsButton("settings-backup", "下载音乐 JSON 备份", { admin: true, task: "settings-backup", icon: "download", className: "primary", busyLabel: "正在备份…" })}</section>
+    <section class="card settings-danger-zone"><h3>${icon("upload", 17)} 从备份恢复</h3><details class="settings-advanced settings-restore-note"><summary>${esc(settingsT("会用备份覆盖当前曲库；恢复前请先读注意事项。"))}</summary><p>会用备份覆盖当前曲库。先下载现有备份，并停止播放、卸载全部 SMB 共享。恢复后需重新填写目录凭据并重新扫描；封面图片与原音频不在备份内。</p></details><fieldset data-settings-admin data-settings-task="settings-restore" ${settingsAdmin() ? "" : "disabled"}><label class="field" for="settings-restore-file"><span>选择音乐 JSON 备份（最大 64 MiB）</span><input id="settings-restore-file" class="inp" type="file" accept=".json,application/json" data-change="settings-restore-file"></label><p id="settings-restore-file-note" class="settings-small" role="status">只在你选择文件并点击恢复后读取内容。</p>${settingsButton("settings-restore", "恢复并覆盖音乐数据…", { admin: true, task: "settings-restore", className: "danger", busyLabel: "正在恢复…" })}</fieldset></section>
+    <section class="card settings-danger-zone"><h3>${icon("audit", 17)} 数据清理</h3><p>只删服务端保存的记录与缓存，不改原音频；播放中拒绝执行。</p><div class="settings-maintenance-row"><div><strong>${settingsT("全部曲目索引")}</strong><p>${settingsT("删除所有音乐源的曲目索引；清空后每个源都要重新扫描才能恢复浏览与播放，播放历史与播放列表保留。")}</p></div>${settingsButton("settings-cleanup", "清空全部曲目索引…", { admin: true, task: "cleanup-catalog", kind: "catalog", className: "danger sm", busyLabel: "正在清空…" })}</div><div class="settings-maintenance-row"><div><strong>${settingsT("操作日志")}</strong><p>${settingsT("只删数据库里的操作日志，不含进程日志文件。")}</p></div><fieldset data-settings-admin data-settings-task="cleanup-audit" ${settingsAdmin() ? "" : "disabled"}><label class="field settings-date-field" for="settings-audit-before"><span>保留此日期及之后的操作日志</span><input id="settings-audit-before" class="inp" type="date" required></label>${settingsButton("settings-cleanup", "按日期清理操作日志…", { admin: true, task: "cleanup-audit", kind: "audit", className: "danger sm", busyLabel: "正在清理…" })}</fieldset></div></section>
+    <section class="card settings-danger-zone"><h3>${icon("clock", 17)} 播放记录清理</h3><p>${settingsT("清空只是把全部播放记录从展示中隐藏：口味统计、听歌时长与播放列表都不受影响，之后还能照常记录新的播放。")}</p><p>${settingsT("想逐条管理，请到首页「最近听过 → 单曲历史」里隐藏单条记录。")}</p>${settingsButton("settings-history-clear", "清空播放记录展示…", { admin: true, task: "history-clear", className: "danger", busyLabel: "正在清空…" })}</section>`;
 }
 async function settingsRefreshMaintenance(current) {
   if (!settingsAdmin()) {
     SETTINGS.maintenance = null; settingsInvalidateMetadata(false);
     const el = $("#settings-maintenance-counts"); if (el) el.innerHTML = settingsNote("维护统计、备份、恢复与清理均需管理员解锁。");
-    settingsPaintMetadataOrganization(); settingsPaintAlbumRegroup();
+    settingsPaintMetadataOrganization();
+    settingsSyncCoverFillPoll();
     return;
   }
   // Paint the last known stats instantly; the fresh fetch replaces them in
@@ -1458,7 +1804,10 @@ async function settingsRefreshMaintenance(current) {
     try { sessionStorage.setItem("zephyr-maintenance-stats", JSON.stringify(result)); } catch {}
   }
   settingsPaintMaintenance();
+  settingsSyncCoverFillPoll();
 }
+const settingsMegabytes = n => (Number(n) / 1048576).toFixed(1) + " MB";
+function settingsCountNumber(value) { return typeof value === "number" && Number.isFinite(value) && value >= 0; }
 function settingsPaintMaintenance() {
   const result = SETTINGS.maintenance;
   if (!result || !settingsAdmin()) {
@@ -1466,49 +1815,135 @@ function settingsPaintMaintenance() {
     return;
   }
   const counts = result?.counts || result, el = $("#settings-maintenance-counts"); if (!el) return;
-  const mb = n => (Number(n) / 1048576).toFixed(1) + " MB";
-  const tiles = [["mounts", "音乐源"], ["history", "历史记录"], ["covers", "封面"], ["audit", "操作日志"], ["covers_bytes", "封面占用", mb], ["covers_orphan", "孤立封面"], ["covers_missing", "封面文件缺失"], ["lyrics", "歌词缓存"], ["lyrics_bytes", "歌词占用", mb], ["lyrics_synced", "同步歌词"]];
-  el.innerHTML = tiles.map(([key, label, fmt]) => settingsHTML`<div class="settings-count"><span>${esc(settingsT(label))}</span><strong>${typeof counts?.[key] === "number" && Number.isFinite(counts[key]) && counts[key] >= 0 ? esc(fmt ? fmt(counts[key]) : settingsNumber(counts[key])) : "—"}</strong></div>`).join("");
+  // 概况只回答曲库有多大；封面与歌词的附属数据各自成卡，读一张卡不必再扫一眼另一张。
+  const tiles = [["tracks", "曲目"], ["albums", "专辑"], ["playlists", "播放列表"], ["mounts", "音乐源"], ["history", "历史记录"], ["audit", "操作日志"]];
+  el.innerHTML = tiles.map(([key, label]) => settingsHTML`<div class="settings-count"><span>${esc(settingsT(label))}</span><strong>${settingsCountNumber(counts?.[key]) ? esc(settingsNumber(counts[key])) : "—"}</strong></div>`).join("");
+  settingsPaintCovers();
   settingsPaintCoverFill();
+  settingsPaintLyrics();
+}
+function settingsPaintCovers() {
+  const el = $("#settings-covers-body"); if (!el) return;
+  const result = SETTINGS.maintenance;
+  if (!result || !settingsAdmin()) { el.innerHTML = settingsNote("解锁管理员后读取封面统计。"); return; }
+  const counts = result?.counts || result;
+  const tiles = [["covers", "封面记录"], ["cover_files", "封面文件"], ["covers_bytes", "封面占用", settingsMegabytes], ["covers_orphan", "孤立封面"], ["covers_missing", "封面文件缺失"]];
+  const grid = tiles.map(([key, label, fmt]) => settingsHTML`<div class="settings-count"><span>${esc(settingsT(label))}</span><strong>${settingsCountNumber(counts?.[key]) ? esc(fmt ? fmt(counts[key]) : settingsNumber(counts[key])) : "—"}</strong></div>`).join("");
+  el.innerHTML = settingsHTML`<div class="settings-count-grid">${grid}</div>
+    <div class="settings-maintenance-row"><div><strong>${settingsT("孤立封面")}</strong><p>${settingsT("删除已无引用的封面记录与图片文件。")}</p></div>${settingsButton("settings-cleanup", "清理孤立封面…", { admin: true, task: "cleanup-orphan-covers", kind: "orphan-covers", busyLabel: "正在清理…" })}</div>`;
+}
+function settingsPaintLyrics() {
+  const el = $("#settings-lyrics-body"); if (!el) return;
+  const result = SETTINGS.maintenance;
+  if (!result || !settingsAdmin()) { el.innerHTML = settingsNote("解锁管理员后读取歌词统计。"); return; }
+  const counts = result?.counts || result;
+  const tiles = [["lyrics", "歌词缓存"], ["lyrics_bytes", "歌词占用", settingsMegabytes], ["lyrics_synced", "同步歌词"]];
+  // 歌词来源拆分是 0.97 服务端才有的字段；旧服务端不返回时这一行干脆不出现。
+  const sources = [["lyrics_embedded", "内嵌歌词"], ["lyrics_sidecar", "侧车歌词"], ["lyrics_online", "在线歌词"], ["lyrics_none", "无歌词"], ["lyrics_pending", "待补歌词"]].filter(([key]) => settingsCountNumber(counts?.[key]));
+  const tracks = Number(counts?.tracks), have = Number(counts?.lyrics);
+  const coverage = settingsCountNumber(counts?.lyrics) && tracks > 0 ? settingsNumber(Math.round(have / tracks * 100)) + "%" : "—";
+  const grid = [...tiles, ...sources].map(([key, label, fmt]) => settingsHTML`<div class="settings-count"><span>${esc(settingsT(label))}</span><strong>${settingsCountNumber(counts?.[key]) ? esc(fmt ? fmt(counts[key]) : settingsNumber(counts[key])) : "—"}</strong></div>`).join("") +
+    settingsHTML`<div class="settings-count"><span>${esc(settingsT("歌词覆盖"))}</span><strong>${esc(coverage)}</strong></div>`;
+  const online = result.lyrics_online_enabled === true;
+  const notes = [online ? settingsT("在线抓取已开启") : settingsT("在线抓取已关闭")];
+  if (!online && settingsCountNumber(counts?.lyrics_pending) && counts.lyrics_pending > 0) notes.push(settingsT("有待补歌词，但在线抓取已关闭；开启后播放时才会补上。"));
+  el.innerHTML = settingsHTML`<div class="settings-count-grid">${grid}</div>
+    <p class="settings-small">${esc(notes.join(" · "))}</p>
+    ${have === 0 ? settingsNote("曲库还没有歌词缓存。扫描带词文件或在终端播放后这里才会出现记录。") : ""}
+    <div class="settings-maintenance-row"><div><strong>${settingsT("清理在线歌词")}</strong><p>${settingsT("删除在线抓到的歌词，以及它留下的未命中与待补记录；下次播放重新查找。内嵌与同名侧车歌词不受影响。")}</p></div><span class="acts">${settingsButton("settings-lyrics-clear", "清理在线歌词…", { admin: true, task: SETTINGS_LYRICS_TASKS.online, kind: "online", busyLabel: "正在清理…" })}</span></div>
+    <div class="settings-maintenance-row"><div><strong>${settingsT("清空全部歌词缓存")}</strong><p>${settingsT("删除全部歌词缓存行；内嵌与 .lrc 文件本身不动，重扫或播放后重建。")}</p></div><span class="acts">${settingsButton("settings-lyrics-clear", "清空全部歌词缓存…", { admin: true, task: SETTINGS_LYRICS_TASKS.all, kind: "all", className: "danger sm", busyLabel: "正在清空…" })}</span></div>`;
+}
+// --- 歌词缓存清理 ---
+// A lyric row is a cache: deleting one costs a re-read or a request to the provider on the next
+// listen, and nothing else. The card therefore previews first and shows the exact row count in the
+// confirmation, so an operator clears the online answers without emptying the local reads by accident.
+const SETTINGS_LYRICS_TASKS = { online: "lyrics-clear-online", all: "lyrics-clear-all" };
+async function settingsLyricsClear(scope) {
+  const wanted = scope === "all" ? "all" : "online";
+  const task = SETTINGS_LYRICS_TASKS[wanted];
+  if (!settingsRequireAdmin() || SETTINGS.busy.has(task)) return;
+  SETTINGS.busy.add(task); settingsApplyAccess(); settingsPaintLyrics();
+  settingsError("settings-lyrics-error", "");
+  try {
+    const preview = await api("GET", "/settings/maintenance/lyrics-preview?scope=" + wanted);
+    if (!preview || typeof preview.rows !== "number" || preview.rows < 0 || typeof preview.bytes !== "number") throw new Error("服务端未返回歌词预览，请刷新后重试。");
+    if (preview.rows === 0) {
+      settingsToast(settingsT(wanted === "all" ? "歌词缓存已经是空的。" : "没有在线抓取的歌词可清理。"), "warn");
+      return;
+    }
+    const confirmed = await confirmDlg({
+      title: settingsT(wanted === "all" ? "清空全部歌词缓存？" : "清理在线歌词？"),
+      message: settingsT("即将删除 {rows} 条歌词缓存（约 {size}）。原音频与歌词文件不受影响，播放时会重新建立缓存。", { rows: settingsNumber(preview.rows), size: settingsMegabytes(preview.bytes) }),
+      okText: settingsT(wanted === "all" ? "确认清空" : "确认清理"),
+      danger: true
+    });
+    if (!confirmed) return;
+    const result = await api("POST", "/settings/maintenance/lyrics/clear", { scope: wanted, confirm: "RESET" });
+    if (!result || result.applied !== true || typeof result.deleted !== "number") throw new Error("服务端未返回清理结果，请刷新后核实。");
+    settingsToast(settingsT("已清理 {rows} 条歌词缓存。", { rows: settingsNumber(result.deleted) }), "ok");
+    await settingsRefreshMaintenance(() => true);
+  } catch (e) {
+    await settingsFailure(e, "settings-lyrics-error", settingsT("歌词缓存清理失败，请刷新状态核实。"));
+  } finally {
+    SETTINGS.busy.delete(task); settingsApplyAccess(); settingsPaintLyrics();
+  }
 }
 // --- 封面补全 ---
 // The cover worker runs on its own pace; this card just reads the queue and hands the operator two
 // buttons: one to re-queue every album still missing a picture, and one to roll back the ones the
 // server fetched online. The preview endpoint is the gate before the rollback, so an operator sees
 // what will be cleared before confirming.
-const SETTINGS_COVER_FILL_TASK = "cover-fill";
+const SETTINGS_COVER_FILL_RUN_TASK = "cover-fill-run";
+const SETTINGS_COVER_FILL_RESET_TASK = "cover-fill-reset";
+const SETTINGS_COVER_FILL_POLL = "view:cover-fill";
+const SETTINGS_COVER_FILL_POLL_MS = 2500;
+function settingsCoverFillPolling() {
+  if (!settingsHere() || SETTINGS.section !== "maintenance" || !settingsAdmin()) return false;
+  const cf = SETTINGS.maintenance?.cover_fill;
+  if (!cf) return false;
+  return Number(cf.queued) > 0 || Number(cf.running) > 0 || cf.pass?.running === true;
+}
+function settingsSyncCoverFillPoll() {
+  if (typeof poll !== "function" || typeof stopPoll !== "function" || typeof polls === "undefined") return;
+  if (!settingsCoverFillPolling()) { stopPoll(SETTINGS_COVER_FILL_POLL); return; }
+  if (polls.has(SETTINGS_COVER_FILL_POLL)) return;
+  poll(SETTINGS_COVER_FILL_POLL, () => {
+    if (!settingsCoverFillPolling()) { stopPoll(SETTINGS_COVER_FILL_POLL); return null; }
+    return settingsRefreshMaintenance(() => settingsHere() && SETTINGS.section === "maintenance");
+  }, SETTINGS_COVER_FILL_POLL_MS);
+}
 function settingsPaintCoverFill() {
   const el = $("#settings-cover-fill-body"); if (!el) return;
   const result = SETTINGS.maintenance;
   if (!result || !settingsAdmin()) { el.innerHTML = settingsNote("解锁管理员后读取封面补全状态。"); return; }
   const cf = result.cover_fill;
   if (!cf) { el.innerHTML = settingsNote("服务端未返回封面补全统计，请刷新后重试。"); return; }
-  const locked = !settingsAdmin() || SETTINGS.busy.has(SETTINGS_COVER_FILL_TASK);
-  const status = [];
-  if (cf.online) status.push(settingsT("在线补图已开启"));
-  if (cf.auto_fill) status.push(settingsT("扫描后自动补全"));
-  if (cf.deezer) status.push(settingsT("Deezer 兜底已开启"));
-  if (!status.length) status.push(settingsT("在线补图已关闭"));
-  const tiles = [
-    ["albums_missing", "待补专辑"],
-    ["queued", "已入队"],
-    ["running", "正在处理"],
-    ["pending", "等待中"],
-    ["manual", "手动标记"],
-    ["resolved", "已解决"],
-    ["disabled", "已禁用"],
-    ["reviewed", "已审阅"],
-    ["online_covers", "在线封面"]
-  ];
-  const grid = tiles.map(([key, label]) => settingsHTML`<div class="settings-count"><span>${esc(settingsT(label))}</span><strong>${typeof cf[key] === "number" && Number.isFinite(cf[key]) && cf[key] >= 0 ? esc(settingsNumber(cf[key])) : "—"}</strong></div>`).join("");
-  el.innerHTML = settingsHTML`<p class="settings-small">${esc(status.join(" · "))}</p>
-    <div class="settings-count-grid">${grid}</div>
-    <div class="settings-maintenance-row"><div><strong>${settingsT("立即补全封面")}</strong><p>${settingsT("把曲库里还没有封面的专辑全部入队，由后台 worker 按节奏处理。")}</p></div><span class="acts">${settingsButton("settings-cover-fill-run", SETTINGS.busy.has(SETTINGS_COVER_FILL_TASK) ? "正在入队…" : "立即补全封面", { admin: true, task: SETTINGS_COVER_FILL_TASK, icon: "refresh" })}</span></div>
-    <div class="settings-maintenance-row"><div><strong>${settingsT("回滚在线封面")}</strong><p>${settingsT("只清除服务端从在线源补来的封面；专辑自带的图片与已审阅的封面不受影响。")}</p></div><span class="acts">${settingsButton("settings-cover-fill-reset", "回滚在线封面…", { admin: true, task: SETTINGS_COVER_FILL_TASK, className: "danger sm" })}</span></div>`;
+  // One cumulative bar answers the only question the operator asks: how many albums needed art and
+  // how many the server has already borrowed. Total is what is still bare plus what is filled; the
+  // pass and queue states only decide whether the card announces a live run (the poll in
+  // settingsSyncCoverFillPoll keeps those numbers moving while anything is in flight).
+  const count = v => Number.isFinite(Number(v)) && Number(v) >= 0 ? Math.floor(Number(v)) : 0;
+  const missing = count(cf.albums_missing), done = count(cf.online_covers);
+  const total = missing + done;
+  const active = cf.pass?.running === true || count(cf.queued) > 0 || count(cf.running) > 0;
+  const pct = total > 0 ? Math.round(done / total * 100) : 100;
+  const line = [];
+  if (active) line.push(settingsT("补全进行中…"));
+  else if (total === 0) line.push(settingsT("曲库没有缺封面的专辑。"));
+  else if (missing === 0) line.push(settingsT("补全完成"));
+  if (total > 0) line.push(settingsT("已补全 {done} / 共 {total} 张", { done: settingsNumber(done), total: settingsNumber(total) }));
+  el.innerHTML = settingsHTML`<h4>${settingsT("封面在线补全")}</h4>
+    <div class="settings-cover-fill-progress">
+      <div class="scan-bar${active && total === 0 ? " indet" : ""}" role="progressbar" aria-label="${esc(settingsT("封面补全进度"))}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${active && total === 0 ? 0 : pct}"${active && total === 0 ? settingsHTML` aria-valuetext="${esc(settingsT("补全进行中…"))}"` : ""}><span style="width:${active && total === 0 ? 0 : pct}%"></span></div>
+      <p class="settings-small">${esc(line.join(" · "))}</p>
+    </div>
+    <div class="settings-maintenance-row"><div><strong>${settingsT("立即补全封面")}</strong><p>${settingsT("把缺封面的专辑加入后台补全队列，按节奏联网查找；不覆盖已有封面。")}</p></div><span class="acts">${settingsButton("settings-cover-fill-run", "立即补全封面", { admin: true, task: SETTINGS_COVER_FILL_RUN_TASK, icon: "refresh", busyLabel: "正在入队…" })}</span></div>
+    <div class="settings-maintenance-row"><div><strong>${settingsT("回滚在线封面")}</strong><p>${settingsT("只删在线补全的封面，保留专辑自带与已审阅的。")}</p></div><span class="acts">${settingsButton("settings-cover-fill-reset", "回滚在线封面…", { admin: true, task: SETTINGS_COVER_FILL_RESET_TASK, className: "danger sm", busyLabel: "正在回滚…" })}</span></div>`;
 }
 async function settingsCoverFillRun() {
-  if (!settingsRequireAdmin() || SETTINGS.busy.has(SETTINGS_COVER_FILL_TASK)) return;
-  SETTINGS.busy.add(SETTINGS_COVER_FILL_TASK); settingsApplyAccess(); settingsPaintCoverFill();
+  const task = SETTINGS_COVER_FILL_RUN_TASK;
+  if (!settingsRequireAdmin() || SETTINGS.busy.has(task)) return;
+  SETTINGS.busy.add(task); settingsApplyAccess(); settingsPaintCoverFill();
   settingsError("settings-cover-fill-error", "");
   try {
     const result = await api("POST", "/settings/maintenance/cover-fill");
@@ -1517,14 +1952,15 @@ async function settingsCoverFillRun() {
     settingsPaintCoverFill();
     settingsToast(settingsT("已入队 {count} 张专辑。", { count: settingsNumber(result.enqueued) }), "ok");
   } catch (e) {
-    settingsError("settings-cover-fill-error", settingsFailure(e, settingsT("封面补全未能入队，曲库未被修改。")));
+    await settingsFailure(e, "settings-cover-fill-error", settingsT("封面补全未能入队，曲库未被修改。"));
   } finally {
-    SETTINGS.busy.delete(SETTINGS_COVER_FILL_TASK); settingsApplyAccess(); settingsPaintCoverFill();
+    SETTINGS.busy.delete(task); settingsApplyAccess(); settingsPaintCoverFill(); settingsSyncCoverFillPoll();
   }
 }
 async function settingsCoverFillReset() {
-  if (!settingsRequireAdmin() || SETTINGS.busy.has(SETTINGS_COVER_FILL_TASK)) return;
-  SETTINGS.busy.add(SETTINGS_COVER_FILL_TASK); settingsApplyAccess(); settingsPaintCoverFill();
+  const task = SETTINGS_COVER_FILL_RESET_TASK;
+  if (!settingsRequireAdmin() || SETTINGS.busy.has(task)) return;
+  SETTINGS.busy.add(task); settingsApplyAccess(); settingsPaintCoverFill();
   settingsError("settings-cover-fill-error", "");
   try {
     const preview = await api("GET", "/settings/maintenance/cover-fill-preview");
@@ -1542,253 +1978,24 @@ async function settingsCoverFillReset() {
     if (!confirmed) return;
     const result = await api("POST", "/settings/maintenance/cover-fill/reset", { confirm: "RESET" });
     if (!result || typeof result.albums !== "number" || typeof result.images !== "number") throw new Error("服务端未返回回滚结果，请刷新后重试。");
-    SETTINGS.maintenance = { ...SETTINGS.maintenance, cover_fill: { ...SETTINGS.maintenance?.cover_fill, online_covers: Math.max(0, (SETTINGS.maintenance?.cover_fill?.online_covers || 0) - result.images) } };
-    settingsPaintCoverFill();
     settingsToast(settingsT("已清除 {albums} 张专辑的 {images} 张在线封面。", { albums: settingsNumber(result.albums), images: settingsNumber(result.images) }), "ok");
+    await settingsRefreshMaintenance(() => true);
   } catch (e) {
-    settingsError("settings-cover-fill-error", settingsFailure(e, settingsT("封面回滚失败，请刷新状态核实。")));
+    await settingsFailure(e, "settings-cover-fill-error", settingsT("封面回滚失败，请刷新状态核实。"));
   } finally {
-    SETTINGS.busy.delete(SETTINGS_COVER_FILL_TASK); settingsApplyAccess(); settingsPaintCoverFill();
+    SETTINGS.busy.delete(task); settingsApplyAccess(); settingsPaintCoverFill(); settingsSyncCoverFillPoll();
   }
 }
-// --- 播放均衡（EQ）---
-// The playback console owns the full editor; this card is the admin console's way into the same
-// per-device memory, plus the one thing the console never had: naming a curve and keeping it.
-// Writes use the released PUT endpoint, so a curve saved here is exactly what a terminal plays with
-// after a restart. app.js keeps its own band list rather than a shared module.
-const SETTINGS_EQ_FREQ = ["25", "40", "63", "100", "160", "250", "400", "630", "1k", "1.6k", "2.5k", "4k", "6.3k", "10k", "16k", "20k"];
-const SETTINGS_EQ_TASK = "eq";
-// seq drops a late device read after the operator switched output; timer folds a slider drag into
-// one write.
-const SETTINGS_EQ = { seq: 0, timer: 0 };
-function settingsEQPresetName(p) { return (typeof I18n !== "undefined" && I18n.locale === "en" ? p.name_en : p.name_zh) || p.name_zh || p.id; }
-function settingsEQFixed(value) { return settingsNumber(Number(value), { minimumFractionDigits: 1, maximumFractionDigits: 1 }); }
-function settingsEQDeviceKey(eq) { return eq && eq.node && eq.hw ? `${eq.node}::${eq.hw}` : ""; }
-function settingsEQChosen() {
-  const eq = SETTINGS.eq; if (!eq) return null;
-  return eq.devices.find(d => d.node === eq.node && d.hw === eq.hw) || null;
-}
-// A UPnP renderer dials the stream URL the server minted for it, so the PCM pump this card
-// configures never runs for it. Saying so beats a slider panel that silently does nothing.
-function settingsEQTransportNote(device) {
-  if (device && (device.transport || "alsa") === "dlna") return settingsNote("该输出是 UPnP 渲染器，由设备自行拉取音频流，服务端 EQ 对它无效。", "warn");
-  return "";
-}
-// The panel needs exactly 16 gains and numbers the engine accepts, whatever an older device row or
-// a partially upgraded server answers with.
-function settingsEQReadConfig(raw) {
-  const bands = Array.isArray(raw?.bands) ? raw.bands.slice(0, SETTINGS_EQ_FREQ.length).map(x => Math.max(-12, Math.min(12, Number(x) || 0))) : [];
-  while (bands.length < SETTINGS_EQ_FREQ.length) bands.push(0);
-  return {
-    enabled: !!raw?.enabled, preset: raw?.preset || "custom", preamp: Math.max(-12, Math.min(6, Number(raw?.preamp) || 0)),
-    bands, mode: raw?.mode === "peq" ? "peq" : "graphic", peq: Array.isArray(raw?.peq) ? raw.peq.slice(0, 8) : []
-  };
-}
-// The curve label tells an operator whether a saved preset is worth applying without opening a chart.
-function settingsEQCurveLabel(p) {
-  if (p.mode === "peq") return settingsT("{count} 段 PEQ", { count: settingsNumber((p.peq || []).length) });
-  const gains = (p.bands || []).map(Number).filter(x => Number.isFinite(x) && x !== 0);
-  if (!gains.length) return settingsT("平直曲线");
-  const peak = gains.reduce((a, b) => Math.abs(b) > Math.abs(a) ? b : a, 0);
-  return settingsT("{count} 段已调，峰值 {peak} dB", { count: settingsNumber(gains.length), peak: settingsEQFixed(peak) });
-}
-function settingsEQShell() {
-  return settingsHTML`<section class="card settings-eq"><h3>${icon("sliders", 17)} 播放均衡（EQ）</h3>
-    <p>曲线按播放设备保存：服务端在出料前处理 PCM，终端无需改动，重启后沿用这里的曲线。</p>
-    <div id="settings-eq-body">${settingsNote("正在读取播放设备…")}</div>
-    <div id="settings-eq-error" role="status" aria-live="polite"></div></section>`;
-}
-function settingsEQStatusText() {
-  const eq = SETTINGS.eq;
-  if (!eq) return "";
-  if (SETTINGS.busy.has(SETTINGS_EQ_TASK)) return settingsT("正在保存…");
-  if (eq.savedAt) return settingsT("曲线已保存 · {time}", { time: settingsDate(eq.savedAt, { hour: "2-digit", minute: "2-digit", second: "2-digit" }) });
-  return settingsT("调整后自动保存，并立刻作用于正在播放的曲目。");
-}
-function settingsEQPanel() {
-  const eq = SETTINGS.eq;
-  if (!eq) return settingsNote("解锁管理员后可读取并保存每台播放设备的均衡曲线。");
-  if (!eq.devices.length) return settingsNote("还没有播放设备。先添加终端，或在播放设备页启用服务端本机输出。");
-  const cfg = eq.cfg, chosen = settingsEQChosen(), locked = !settingsAdmin() || SETTINGS.busy.has(SETTINGS_EQ_TASK);
-  if (!cfg) return settingsNote("正在读取该设备的均衡曲线…");
-  const options = eq.devices.map(d => settingsHTML`<option value="${esc(`${d.node}::${d.hw}`)}"${d.node === eq.node && d.hw === eq.hw ? " selected" : ""}>${esc(`${d.alias} · ${d.name}`)}</option>`).join("");
-  const presetOptions = eq.presets.map(p => settingsHTML`<option value="${esc(p.id)}"${cfg.preset === p.id ? " selected" : ""}>${esc(settingsEQPresetName(p))}</option>`).join("");
-  const savedRows = eq.presets.filter(p => p.user).map(p => settingsHTML`<div class="settings-eq-preset"><span>${esc(settingsEQPresetName(p))}</span><span class="mono settings-small">${esc(settingsEQCurveLabel(p))}</span>${settingsButton("settings-eq-preset-delete", "删除预设", { admin: true, task: SETTINGS_EQ_TASK, id: p.id })}</div>`).join("");
-  const bands = SETTINGS_EQ_FREQ.map((freq, i) => settingsHTML`<label class="eq-band"><input type="range" min="-12" max="12" step="0.5" value="${cfg.bands[i]}" data-change="settings-eq-band" data-band="${i}" aria-label="${esc(freq)} Hz"><span class="eq-band-val mono" id="settings-eq-band-${i}">${esc(settingsEQFixed(cfg.bands[i]))}</span><span class="eq-band-freq mono">${esc(freq)}</span></label>`).join("");
-  return settingsHTML`<div class="settings-eq-head">
-      <label class="field"><span>播放设备</span><select class="inp" data-change="settings-eq-device" data-settings-admin data-settings-task="${SETTINGS_EQ_TASK}" aria-label="播放设备"${locked ? " disabled" : ""}>${options}</select></label>
-      <label class="switch sm" title="启用 EQ"><input type="checkbox" data-change="settings-eq-enabled" data-settings-admin data-settings-task="${SETTINGS_EQ_TASK}"${cfg.enabled ? " checked" : ""}${eq.bypass || locked ? " disabled" : ""} aria-label="启用 EQ"><span class="track"></span></label>
-      ${settingsButton("settings-eq-refresh", "刷新 EQ", { icon: "refresh" })}
-    </div>
-    ${eq.bypass ? settingsNote("该设备正在跑位完美会话（MQA 或 DoP），服务端已自动旁路 EQ。", "warn") : ""}
-    ${settingsEQTransportNote(chosen)}
-    <div class="eq-row">
-      <label class="field"><span>预设曲线</span><select class="inp" data-change="settings-eq-preset" aria-label="预设曲线">${presetOptions}<option value="custom"${eq.presets.some(p => p.id === cfg.preset) ? "" : " selected"}>自定义</option></select></label>
-      <label class="field eq-preamp"><span>前置增益 <span class="mono" id="settings-eq-preamp-val">${esc(settingsEQFixed(cfg.preamp))}</span> dB</span><input type="range" min="-12" max="6" step="0.5" value="${cfg.preamp}" data-change="settings-eq-preamp" aria-label="前置增益"></label>
-    </div>
-    ${cfg.mode === "peq" ? settingsNote("该设备保存的是参数均衡（PEQ）曲线，频段滑杆无法表示它；请在播放控制台编辑各段参数。", "warn") : settingsHTML`<div class="eq-bands">${bands}</div>`}
-    <div class="settings-eq-foot">
-      <label class="field"><span>预设名称</span><input class="inp" id="settings-eq-preset-name" maxlength="40" placeholder="例如：书房 · 低音 +3" data-settings-admin data-settings-task="${SETTINGS_EQ_TASK}"${locked ? " disabled" : ""}></label>
-      ${settingsButton("settings-eq-preset-save", "保存当前曲线为预设", { admin: true, task: SETTINGS_EQ_TASK })}
-    </div>
-    ${savedRows ? settingsHTML`<div class="settings-eq-list"><h4>已保存的预设</h4>${savedRows}</div>` : ""}
-    <p class="settings-small" id="settings-eq-status" role="status">${esc(settingsEQStatusText())}</p>`;
-}
-function settingsPaintEQ() {
-  const el = $("#settings-eq-body"); if (!el) return;
-  const eq = SETTINGS.eq;
-  const signature = JSON.stringify([eq ? eq.devices.map(d => `${d.node}::${d.hw}`) : null, settingsEQDeviceKey(eq), eq ? eq.cfg : null, eq ? eq.bypass : false, eq ? eq.presets : null, typeof I18n !== "undefined" ? I18n.locale : "zh-CN"]);
-  if (el.dataset.signature === signature) return;
-  el.dataset.signature = signature;
-  el.innerHTML = settingsEQPanel();
-}
-function settingsPaintEQStatus() {
-  const el = $("#settings-eq-status"); if (el) el.textContent = settingsEQStatusText();
-}
-// One read of every node's outputs rather than a second endpoint: the card is meant to look at the
-// same rows the device list already shows, and a console page tolerates a few small requests.
-async function settingsRefreshEQ(current) {
-  if (!$("#settings-eq-body")) return;
-  const seq = ++SETTINGS_EQ.seq;
-  const alive = () => (!current || current()) && seq === SETTINGS_EQ.seq;
-  if (!settingsAdmin()) { SETTINGS.eq = null; settingsPaintEQ(); return; }
-  settingsError("settings-eq-error", "");
-  try {
-    const nodes = await api("GET", "/nodes");
-    if (!alive()) return;
-    const devices = [];
-    for (const n of Array.isArray(nodes) ? nodes : []) {
-      if (!n || !n.node_id) continue;
-      const read = await api("GET", `/nodes/${enc(n.node_id)}/devices`).catch(() => null);
-      if (!alive()) return;
-      for (const d of read?.devices || []) {
-        if (!d || !d.hw) continue;
-        devices.push({ node: n.node_id, alias: n.alias || n.name || n.node_id, hw: d.hw, name: d.name || d.reported_name || d.hw, transport: d.transport || "alsa" });
-      }
-    }
-    const presets = await api("GET", "/dsp/presets");
-    if (!alive()) return;
-    const remembered = settingsEQDeviceKey(SETTINGS.eq);
-    const picked = devices.find(d => `${d.node}::${d.hw}` === remembered) || devices[0] || null;
-    SETTINGS.eq = { devices, presets: Array.isArray(presets) ? presets : [], node: picked ? picked.node : "", hw: picked ? picked.hw : "", cfg: null, bypass: false, savedAt: 0, dirty: false };
-    settingsPaintEQ();
-    if (picked) await settingsLoadEQDevice(alive);
-  } catch (e) {
-    if (alive()) await settingsFailure(e, "settings-eq-error");
-  }
-}
-async function settingsLoadEQDevice(alive) {
-  const eq = SETTINGS.eq; if (!eq || !eq.node || !eq.hw) return;
-  const seq = SETTINGS_EQ.seq;
-  const settled = () => (!alive || alive()) && seq === SETTINGS_EQ.seq;
-  try {
-    const raw = await api("GET", `/nodes/${enc(eq.node)}/devices/${enc(eq.hw)}/dsp`);
-    if (!settled()) return;
-    eq.cfg = settingsEQReadConfig(raw); eq.bypass = !!raw?.bypass; eq.savedAt = 0; eq.dirty = false;
-    settingsPaintEQ();
-  } catch (e) { if (settled()) await settingsFailure(e, "settings-eq-error"); }
-}
-// Slider drags would otherwise be one PUT per step. The server cross-fades coefficients over a
-// short ramp, so one write per burst is both enough and click-free; a write that arrives while an
-// earlier one is still in flight stays queued instead of being dropped.
-function settingsEQSaveSoon() {
-  const eq = SETTINGS.eq; if (!eq) return;
-  eq.dirty = true;
-  clearTimeout(SETTINGS_EQ.timer);
-  SETTINGS_EQ.timer = setTimeout(settingsEQSave, 400);
-}
-async function settingsEQSave() {
-  clearTimeout(SETTINGS_EQ.timer);
-  const eq = SETTINGS.eq;
-  if (!eq || !eq.cfg || !eq.node || !eq.hw || !eq.dirty || !settingsAdmin()) return;
-  if (SETTINGS.busy.has(SETTINGS_EQ_TASK)) { SETTINGS_EQ.timer = setTimeout(settingsEQSave, 300); return; }
-  const seq = SETTINGS_EQ.seq, node = eq.node, hw = eq.hw;
-  const cfg = JSON.parse(JSON.stringify(eq.cfg));
-  eq.dirty = false;
-  SETTINGS.busy.add(SETTINGS_EQ_TASK); settingsApplyAccess(); settingsPaintEQStatus();
-  try {
-    await api("PUT", `/nodes/${enc(node)}/devices/${enc(hw)}/dsp`, cfg);
-    if (seq !== SETTINGS_EQ.seq || !SETTINGS.eq) return;
-    SETTINGS.eq.savedAt = Date.now();
-    settingsPaintEQStatus();
-  } catch (e) {
-    if (seq === SETTINGS_EQ.seq) await settingsFailure(e, "settings-eq-error");
-  } finally {
-    SETTINGS.busy.delete(SETTINGS_EQ_TASK); settingsApplyAccess();
-  }
-}
-function settingsEQPickDevice(key) {
-  const eq = SETTINGS.eq; if (!eq) return;
-  const at = key.indexOf("::");
-  const node = at > 0 ? key.slice(0, at) : "", hw = at > 0 ? key.slice(at + 2) : "";
-  if (!node || !hw || (node === eq.node && hw === eq.hw)) return;
-  clearTimeout(SETTINGS_EQ.timer);
-  SETTINGS_EQ.seq++;
-  eq.node = node; eq.hw = hw; eq.cfg = null; eq.bypass = false; eq.savedAt = 0; eq.dirty = false;
-  settingsPaintEQ();
-  settingsLoadEQDevice();
-}
-function settingsEQPickPreset(id) {
-  const eq = SETTINGS.eq; if (!eq || !eq.cfg) return;
-  const preset = eq.presets.find(p => p.id === id);
-  if (!preset) { eq.cfg.preset = id; return; }
-  // Choosing a curve moves the sliders; the enable switch stays as the listener left it.
-  const curve = settingsEQReadConfig(preset);
-  eq.cfg.preset = preset.id; eq.cfg.preamp = curve.preamp; eq.cfg.mode = curve.mode; eq.cfg.peq = curve.peq; eq.cfg.bands = curve.bands;
-}
-async function settingsEQPresetSave() {
-  const eq = SETTINGS.eq;
-  if (!eq || !eq.cfg || SETTINGS.busy.has(SETTINGS_EQ_TASK) || !settingsRequireAdmin()) return;
-  const input = $("#settings-eq-preset-name"), name = (input?.value || "").trim();
-  if (!name || Array.from(name).length > 40) { settingsError("settings-eq-error", "请填写 1-40 个字符的预设名称。"); return; }
-  const seq = SETTINGS_EQ.seq;
-  SETTINGS.busy.add(SETTINGS_EQ_TASK); settingsApplyAccess();
-  try {
-    const saved = await api("POST", "/dsp/presets", { name, config: eq.cfg });
-    if (!saved || !saved.id) throw new Error("服务端未返回预设标识，请刷新后重试。");
-    const presets = await api("GET", "/dsp/presets");
-    if (seq !== SETTINGS_EQ.seq || !SETTINGS.eq) return;
-    SETTINGS.eq.presets = Array.isArray(presets) ? presets : SETTINGS.eq.presets;
-    // Naming the curve also points this device at it, so the dropdown label stays the truth.
-    SETTINGS.eq.cfg.preset = saved.id;
-    await api("PUT", `/nodes/${enc(SETTINGS.eq.node)}/devices/${enc(SETTINGS.eq.hw)}/dsp`, SETTINGS.eq.cfg);
-    if (seq !== SETTINGS_EQ.seq || !SETTINGS.eq) return;
-    SETTINGS.eq.savedAt = Date.now();
-    if (input) input.value = "";
-    settingsToast(settingsT("已保存预设「{name}」。", { name: settingsEQPresetName(saved) }), "ok");
-    settingsPaintEQ();
-  } catch (e) { await settingsFailure(e, "settings-eq-error"); }
-  finally { SETTINGS.busy.delete(SETTINGS_EQ_TASK); settingsApplyAccess(); }
-}
-async function settingsEQPresetDelete(id) {
-  const eq = SETTINGS.eq;
-  if (!eq || SETTINGS.busy.has(SETTINGS_EQ_TASK) || !settingsRequireAdmin()) return;
-  const preset = eq.presets.find(p => p.id === id);
-  if (!preset) return;
-  const ok = await confirmDlg({ title: settingsT("删除 EQ 预设？"), message: settingsT("删除「{name}」只把它从下拉列表移除；正在使用该曲线的设备保持现有增益不变。", { name: settingsEQPresetName(preset) }), okText: settingsT("删除预设") });
-  if (!ok) return;
-  const seq = SETTINGS_EQ.seq;
-  SETTINGS.busy.add(SETTINGS_EQ_TASK); settingsApplyAccess();
-  try {
-    await api("DELETE", `/dsp/presets/${enc(id)}`);
-    if (seq !== SETTINGS_EQ.seq || !SETTINGS.eq) return;
-    // The device row keeps the gains it was built from; the server downgrades the dead label
-    // when it reads the curve back, so no rewrite is needed here.
-    SETTINGS.eq.presets = SETTINGS.eq.presets.filter(p => p.id !== id);
-    if (SETTINGS.eq.cfg && SETTINGS.eq.cfg.preset === id) SETTINGS.eq.cfg.preset = "custom";
-    settingsToast("预设已删除。", "ok");
-    settingsPaintEQ();
-  } catch (e) { await settingsFailure(e, "settings-eq-error"); }
-  finally { SETTINGS.busy.delete(SETTINGS_EQ_TASK); settingsApplyAccess(); }
-}
+// F3: the seats summary and the idle guard both ride the console-wide readNodes() reader in
+// app.js, so a repaint, a session flip and the pre-action check share one in-flight /nodes GET.
 async function settingsEnsureIdle() {
-  const nodes = await api("GET", "/nodes");
+  const nodes = await readNodes();
   if (!Array.isArray(nodes)) throw new Error("无法检查终端播放状态，请稍后重试。");
   if (nodes.some(n => n.playing)) throw new Error("有终端正在播放，已取消操作。请停止播放后重试；服务端会再次校验。");
 }
 async function settingsBackup() {
-  if (SETTINGS.busy.has("maintenance") || !settingsRequireAdmin()) return;
-  SETTINGS.busy.add("maintenance"); settingsApplyAccess(); settingsError("settings-maintenance-error", "");
+  if (SETTINGS.busy.has("settings-backup") || !settingsRequireAdmin()) return;
+  SETTINGS.busy.add("settings-backup"); settingsApplyAccess(); settingsError("settings-maintenance-error", "");
   try {
     const response = await fetch(API_BASE + "/settings/backup", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: "{}" });
     if (!response.ok) { const error = new Error(settingsT("备份失败（HTTP {status}），未生成下载文件。", { status: response.status })); error.status = response.status; throw error; }
@@ -1801,17 +2008,17 @@ async function settingsBackup() {
     setTimeout(() => URL.revokeObjectURL(url), 60000);
     settingsToast("音乐备份已生成并交给浏览器下载。", "ok"); await refreshSettings();
   } catch (e) { await settingsFailure(e, "settings-maintenance-error"); }
-  finally { SETTINGS.busy.delete("maintenance"); settingsApplyAccess(); }
+  finally { SETTINGS.busy.delete("settings-backup"); settingsApplyAccess(); }
 }
 function settingsRestoreFileChanged(input) {
   const file = input.files?.[0], note = $("#settings-restore-file-note");
   if (note) note.textContent = !file ? settingsT("只在你选择文件并点击恢复后读取内容。") : file.size > 64 * 1024 * 1024 ? settingsT("文件超过 64 MiB，请选择更小的音乐 JSON 备份。") : settingsT("{name} · {size}；尚未读取内容。", { name: file.name, size: fmtBytes(file.size) });
 }
 async function settingsRestore() {
-  if (SETTINGS.busy.has("maintenance") || !settingsRequireAdmin()) return;
+  if (SETTINGS.busy.has("settings-restore") || !settingsRequireAdmin()) return;
   const input = $("#settings-restore-file"), file = input?.files?.[0];
   if (!file || !file.size || file.size > 64 * 1024 * 1024) { settingsError("settings-maintenance-error", "请选择非空音乐 JSON 备份，文件最大 64 MiB。"); return; }
-  SETTINGS.busy.add("maintenance"); settingsApplyAccess(); settingsError("settings-maintenance-error", "");
+  SETTINGS.busy.add("settings-restore"); settingsApplyAccess(); settingsError("settings-maintenance-error", "");
   let backup;
   try {
     try { backup = JSON.parse(await file.text()); } catch (e) { throw new Error("无法读取或解析 JSON 备份，请检查文件；当前数据未更改。"); }
@@ -1824,14 +2031,20 @@ async function settingsRestore() {
     input.value = ""; settingsRestoreFileChanged(input);
     settingsToast("音乐数据已恢复，请检查源路径与 NAS 凭据。", "ok"); await refreshSettings();
   } catch (e) { await settingsFailure(e, "settings-maintenance-error"); }
-  finally { backup = null; SETTINGS.busy.delete("maintenance"); settingsApplyAccess(); }
+  finally { backup = null; SETTINGS.busy.delete("settings-restore"); settingsApplyAccess(); }
 }
 function settingsInvalidateMetadata(repaint = true) {
   SETTINGS.metadataSeq++;
   SETTINGS.metadataPreview = null;
-  SETTINGS.albumRegroupSeq++;
-  SETTINGS.albumRegroupPreview = null;
-  if (repaint && settingsHere()) { settingsPaintMetadataOrganization(); settingsPaintAlbumRegroup(); }
+  // Every call site means "what this page holds is no longer trustworthy" (the session
+  // flipped, a destructive action wiped the catalog, the server rejected a token), and a
+  // locked page reads different rows than an unlocked one. Forgetting which blocks already
+  // have data is what makes the next pass fill them again instead of leaving a skeleton.
+  // Album regrouping has no card of its own any more: the re-scan, the tag fill and the
+  // damaged-tag repair each regroup the rows they touch, so there is no preview token here
+  // to invalidate.
+  settingsForgetBlocks();
+  if (repaint && settingsHere()) settingsPaintMetadataOrganization();
 }
 function settingsPaintMetadataOrganization() {
   const note = $("#metadata-organization-note"), apply = $("#metadata-apply"), preview = SETTINGS.metadataPreview;
@@ -1839,19 +2052,19 @@ function settingsPaintMetadataOrganization() {
   const ready = !!preview && typeof preview.preview_token === "string" && !!preview.preview_token && Number.isFinite(preview.count) && preview.count > 0;
   if (ready) apply.dataset.settingsBlocked = "false"; else apply.dataset.settingsBlocked = "true";
   settingsApplyAccess();
-  if (!preview) { note.innerHTML = settingsNote("先预览，确认后才会修改曲库。"); return; }
-  if (!Number.isFinite(preview.count) || preview.count < 0) { note.innerHTML = settingsNote("分类预览结果无效，请重新预览。", "err"); return; }
+  if (!preview) { note.innerHTML = ""; return; }
+  if (!Number.isFinite(preview.count) || preview.count < 0) { note.innerHTML = settingsNote("补齐预览结果无效，请重新预览。", "err"); return; }
   const blocks = [];
   if (!preview.count) {
-    blocks.push(settingsNote("没有需要整理的音乐分类。"));
+    blocks.push(settingsNote("没有缺失标签需要补齐。"));
   } else {
     const kind = preview.unavailable > 0 ? "warn" : "info";
-    blocks.push(settingsNote(settingsT("待整理 {count} 首；预计形成 {albums} 个专辑分组，其中 {unidentified} 首仍标记为未识别。", { count: settingsNumber(preview.count), albums: settingsNumber(preview.estimated_albums || 0), unidentified: settingsNumber(preview.unidentified || 0) }), kind));
+    blocks.push(settingsNote(settingsT("待补齐 {count} 首；预计形成 {albums} 个专辑分组，其中 {unidentified} 首没有可依据的标签。", { count: settingsNumber(preview.count), albums: settingsNumber(preview.estimated_albums || 0), unidentified: settingsNumber(preview.unidentified || 0) }), kind));
     const formats = Object.entries(preview.formats || {}).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([name, count]) => `${name} ${settingsNumber(count)}`).join("、");
     if (formats) blocks.push(settingsHTML`<p class="settings-small">${esc(settingsT("格式分布：{formats}", { formats }))}</p>`);
     const kept = (preview.favorite_risks || []).filter(x => x.action === "keep").length;
     if (kept) blocks.push(settingsNote(settingsT("{count} 个收藏专辑因目标不唯一而保留原收藏记录。", { count: settingsNumber(kept) }), "warn"));
-    if (preview.unavailable > 0) blocks.push(settingsNote(settingsT("{count} 首音乐源不可用，将保持原分类不变；确认整理时会明确跳过这些曲目。", { count: settingsNumber(preview.unavailable) }), "warn"));
+    if (preview.unavailable > 0) blocks.push(settingsNote(settingsT("{count} 首音乐源不可用，会保持原样；确认补齐时会明确跳过这些曲目。", { count: settingsNumber(preview.unavailable) }), "warn"));
     if (preview.tag_errors > 0) blocks.push(settingsNote(settingsT("{count} 首标签解析异常；仍按可读取标签与目录规则预览。", { count: settingsNumber(preview.tag_errors) }), "warn"));
     const samples = (preview.samples || []).slice(0, 8);
     if (samples.length) blocks.push(settingsHTML`<ul class="settings-small">${samples.map(s => settingsHTML`<li>${esc(s.rel_path)} → ${esc(s.new_artist || "—")} / ${esc(s.new_album || "—")}</li>`).join("")}</ul>`);
@@ -1859,115 +2072,54 @@ function settingsPaintMetadataOrganization() {
   note.innerHTML = blocks.join("");
 }
 async function settingsMetadataPreview() {
-  if (SETTINGS.busy.has("maintenance") || !settingsRequireAdmin()) return;
+  if (SETTINGS.busy.has("metadata-preview") || !settingsRequireAdmin()) return;
   const epoch = SETTINGS.epoch, seq = ++SETTINGS.metadataSeq;
   SETTINGS.metadataPreview = null; settingsPaintMetadataOrganization();
-  SETTINGS.busy.add("maintenance"); settingsApplyAccess(); settingsError("settings-maintenance-error", "");
+  SETTINGS.busy.add("metadata-preview"); settingsApplyAccess(); settingsError("settings-maintenance-error", "");
   try {
     const preview = await api("GET", "/settings/maintenance/metadata-preview");
     if (!settingsHere() || epoch !== SETTINGS.epoch || seq !== SETTINGS.metadataSeq) return;
-    if (!preview || typeof preview.preview_token !== "string" || !preview.preview_token || !Number.isFinite(preview.count) || preview.count < 0) throw new Error("分类预览结果无效，请重新预览。");
+    if (!preview || typeof preview.preview_token !== "string" || !preview.preview_token || !Number.isFinite(preview.count) || preview.count < 0) throw new Error("补齐预览结果无效，请重新预览。");
     SETTINGS.metadataPreview = preview;
     settingsPaintMetadataOrganization();
-    settingsToast(settingsT("分类预览完成：{count} 首", { count: settingsNumber(preview.count) }), "ok");
+    settingsToast(settingsT("补齐预览完成：{count} 首", { count: settingsNumber(preview.count) }), "ok");
   } catch (e) {
     if (!settingsHere() || epoch !== SETTINGS.epoch || seq !== SETTINGS.metadataSeq) return;
     settingsInvalidateMetadata(); await settingsFailure(e, "settings-maintenance-error");
-  } finally { SETTINGS.busy.delete("maintenance"); settingsApplyAccess(); }
+  } finally { SETTINGS.busy.delete("metadata-preview"); settingsApplyAccess(); }
 }
 async function settingsMetadataApply() {
   const preview = SETTINGS.metadataPreview;
   if (!preview?.count || typeof preview.preview_token !== "string" || !preview.preview_token) { settingsError("settings-maintenance-error", "请先运行只读预览。"); return; }
-  if (SETTINGS.busy.has("maintenance") || !settingsRequireAdmin()) return;
+  if (SETTINGS.busy.has("metadata-apply") || !settingsRequireAdmin()) return;
   const epoch = SETTINGS.epoch, seq = SETTINGS.metadataSeq;
-  SETTINGS.busy.add("maintenance"); settingsApplyAccess(); settingsError("settings-maintenance-error", "");
+  SETTINGS.busy.add("metadata-apply"); settingsApplyAccess(); settingsError("settings-maintenance-error", "");
   try {
     const skipped = preview.unavailable > 0 ? settingsNumber(preview.unavailable) : "0";
-    const message = settingsT("将只补齐 {count} 首曲目的缺失标签，预计形成 {albums} 个专辑分组。有效标签与原音频不变；不唯一的收藏专辑会保留原记录。", { count: settingsNumber(preview.count), albums: settingsNumber(preview.estimated_albums || 0) }) + (preview.unavailable > 0 ? " " + settingsT("{count} 首音乐源不可用，将保持原分类不变；确认整理时会明确跳过这些曲目。", { count: skipped }) : "");
-    const ok = await confirmDlg({ title: settingsT("确认整理音乐分类"), message, okText: preview.unavailable > 0 ? settingsT("开始整理并跳过 {count} 首", { count: skipped }) : settingsT("开始整理") });
+    const message = settingsT("将只补齐 {count} 首曲目的缺失标签，预计形成 {albums} 个专辑分组。有效标签与原音频不变；不唯一的收藏专辑会保留原记录。", { count: settingsNumber(preview.count), albums: settingsNumber(preview.estimated_albums || 0) }) + (preview.unavailable > 0 ? " " + settingsT("{count} 首音乐源不可用，会保持原样；确认补齐时会明确跳过这些曲目。", { count: skipped }) : "");
+    const ok = await confirmDlg({ title: settingsT("补齐缺失标签？"), message, okText: preview.unavailable > 0 ? settingsT("开始补齐并跳过 {count} 首", { count: skipped }) : settingsT("开始补齐"), danger: true });
     if (!ok) { settingsPaintMetadataOrganization(); return; }
     if (!settingsHere() || epoch !== SETTINGS.epoch || seq !== SETTINGS.metadataSeq || !settingsRequireAdmin()) return;
     await settingsEnsureIdle();
     if (!settingsHere() || epoch !== SETTINGS.epoch || seq !== SETTINGS.metadataSeq || !settingsRequireAdmin()) return;
     const result = await api("POST", "/settings/maintenance/metadata-organize", { confirm: "ORGANIZE", preview_token: preview.preview_token, skip_unavailable: preview.unavailable > 0 });
     if (!settingsHere() || epoch !== SETTINGS.epoch || seq !== SETTINGS.metadataSeq) return;
-    if (!Number.isFinite(result?.updated) || result.updated < 0 || !Number.isFinite(result?.skipped) || result.skipped < 0) throw new Error("服务端未返回整理结果，请刷新状态核实后重试。");
+    if (!Number.isFinite(result?.updated) || result.updated < 0 || !Number.isFinite(result?.skipped) || result.skipped < 0) throw new Error("服务端未返回补齐结果，请刷新状态核实后重试。");
     SETTINGS.metadataSeq++; SETTINGS.metadataPreview = null; settingsPaintMetadataOrganization();
-    settingsToast(settingsT("已整理 {count} 首；跳过 {skipped} 首不可用曲目；{kept} 个收藏专辑因目标不唯一而保留。", { count: settingsNumber(result.updated), skipped: settingsNumber(result.skipped), kept: settingsNumber(result.favorite_kept || 0) }), "ok");
+    settingsToast(settingsT("已补齐 {count} 首；跳过 {skipped} 首不可用曲目；{kept} 个收藏专辑因目标不唯一而保留。", { count: settingsNumber(result.updated), skipped: settingsNumber(result.skipped), kept: settingsNumber(result.favorite_kept || 0) }), "ok");
     await refreshSettings();
   } catch (e) {
     if (!settingsHere() || epoch !== SETTINGS.epoch || seq !== SETTINGS.metadataSeq) return;
     if (e.code === "metadata_preview_mismatch" || e.code === "metadata_source_unavailable") settingsInvalidateMetadata();
     await settingsFailure(e, "settings-maintenance-error");
-  } finally { SETTINGS.busy.delete("maintenance"); settingsApplyAccess(); }
-}
-function settingsAlbumRegroupValid(preview) {
-  return !!preview && ["updated", "albums_before", "albums_after", "favorite_migrated", "favorite_merged"].every(key => Number.isFinite(preview[key]) && preview[key] >= 0);
-}
-function settingsPaintAlbumRegroup() {
-  const note = $("#album-regroup-note"), apply = $("#album-regroup-apply"), preview = SETTINGS.albumRegroupPreview;
-  if (!note || !apply) return;
-  const ready = settingsAlbumRegroupValid(preview) && preview.updated > 0;
-  apply.dataset.settingsBlocked = ready ? "false" : "true";
-  settingsApplyAccess();
-  if (!preview) { note.innerHTML = settingsNote("先预览，确认后才会修改曲库。"); return; }
-  if (!settingsAlbumRegroupValid(preview)) { note.innerHTML = settingsNote("重新分组预览结果无效，请重新预览。", "err"); return; }
-  if (!preview.updated) { note.innerHTML = settingsNote("没有需要重新分组的专辑。"); return; }
-  note.innerHTML = settingsNote(settingsT("将更新 {updated} 首曲目的专辑分组；卡片由 {before} 张合并为 {after} 张，收藏迁移 {migrated} 项、合并 {merged} 项。", {
-    updated: settingsNumber(preview.updated), before: settingsNumber(preview.albums_before), after: settingsNumber(preview.albums_after),
-    migrated: settingsNumber(preview.favorite_migrated), merged: settingsNumber(preview.favorite_merged)
-  }));
-}
-async function settingsAlbumRegroupPreview() {
-  if (SETTINGS.busy.has("maintenance") || !settingsRequireAdmin()) return;
-  const epoch = SETTINGS.epoch, seq = ++SETTINGS.albumRegroupSeq;
-  SETTINGS.albumRegroupPreview = null; settingsPaintAlbumRegroup();
-  SETTINGS.busy.add("maintenance"); settingsApplyAccess(); settingsError("settings-maintenance-error", "");
-  try {
-    const preview = await api("GET", "/settings/maintenance/album-regroup-preview");
-    if (!settingsHere() || epoch !== SETTINGS.epoch || seq !== SETTINGS.albumRegroupSeq) return;
-    if (!settingsAlbumRegroupValid(preview)) throw new Error("重新分组预览结果无效，请重新预览。");
-    SETTINGS.albumRegroupPreview = preview;
-    settingsPaintAlbumRegroup();
-    settingsToast(settingsT("重新分组预览完成：{before} → {after} 张专辑卡片", { before: settingsNumber(preview.albums_before), after: settingsNumber(preview.albums_after) }), "ok");
-  } catch (e) {
-    if (!settingsHere() || epoch !== SETTINGS.epoch || seq !== SETTINGS.albumRegroupSeq) return;
-    SETTINGS.albumRegroupPreview = null; settingsPaintAlbumRegroup(); await settingsFailure(e, "settings-maintenance-error");
-  } finally { SETTINGS.busy.delete("maintenance"); settingsApplyAccess(); }
-}
-async function settingsAlbumRegroupApply() {
-  const preview = SETTINGS.albumRegroupPreview;
-  if (!settingsAlbumRegroupValid(preview) || !preview.updated) { settingsError("settings-maintenance-error", "请先运行只读预览。"); return; }
-  if (SETTINGS.busy.has("maintenance") || !settingsRequireAdmin()) return;
-  const epoch = SETTINGS.epoch, seq = SETTINGS.albumRegroupSeq;
-  SETTINGS.busy.add("maintenance"); settingsApplyAccess(); settingsError("settings-maintenance-error", "");
-  try {
-    const message = settingsT("将更新 {updated} 首曲目的专辑分组，卡片由 {before} 张合并为 {after} 张；收藏迁移 {migrated} 项、合并 {merged} 项。原始音频与原始标签不变。", {
-      updated: settingsNumber(preview.updated), before: settingsNumber(preview.albums_before), after: settingsNumber(preview.albums_after),
-      migrated: settingsNumber(preview.favorite_migrated), merged: settingsNumber(preview.favorite_merged)
-    });
-    const ok = await confirmDlg({ title: settingsT("确认重新分组专辑"), message, okText: settingsT("开始重新分组") });
-    if (!ok) { settingsPaintAlbumRegroup(); return; }
-    if (!settingsHere() || epoch !== SETTINGS.epoch || seq !== SETTINGS.albumRegroupSeq || !settingsRequireAdmin()) return;
-    await settingsEnsureIdle();
-    if (!settingsHere() || epoch !== SETTINGS.epoch || seq !== SETTINGS.albumRegroupSeq || !settingsRequireAdmin()) return;
-    const result = await api("POST", "/settings/maintenance/album-regroup", { confirm: "REGROUP" });
-    if (!settingsHere() || epoch !== SETTINGS.epoch || seq !== SETTINGS.albumRegroupSeq) return;
-    if (!result || !["updated", "albums", "favorite_migrated", "favorite_merged"].every(key => Number.isFinite(result[key]) && result[key] >= 0)) throw new Error("服务端未返回重新分组结果，请刷新状态核实后重试。");
-    SETTINGS.albumRegroupSeq++; SETTINGS.albumRegroupPreview = null; settingsPaintAlbumRegroup();
-    settingsToast(settingsT("已重新分组 {updated} 首曲目，形成 {albums} 张专辑卡片；收藏迁移 {migrated} 项、合并 {merged} 项。", {
-      updated: settingsNumber(result.updated), albums: settingsNumber(result.albums), migrated: settingsNumber(result.favorite_migrated), merged: settingsNumber(result.favorite_merged)
-    }), "ok");
-    await refreshSettings();
-  } catch (e) {
-    if (!settingsHere() || epoch !== SETTINGS.epoch || seq !== SETTINGS.albumRegroupSeq) return;
-    await settingsFailure(e, "settings-maintenance-error");
-  } finally { SETTINGS.busy.delete("maintenance"); settingsApplyAccess(); }
+  } finally { SETTINGS.busy.delete("metadata-apply"); settingsApplyAccess(); }
 }
 
 async function settingsTextRepairPreview() {
+  if (SETTINGS.busy.has("text-repair-preview") || !settingsRequireAdmin()) return;
   const note = $("#text-repair-note");
   if (note) note.innerHTML = settingsNote("正在预览…");
+  SETTINGS.busy.add("text-repair-preview"); settingsApplyAccess();
   try {
     const p = await api("GET", "/settings/maintenance/text-preview");
     if (!note) return;
@@ -1976,27 +2128,55 @@ async function settingsTextRepairPreview() {
     note.innerHTML = settingsNote(settingsT("发现 {count} 首需要修复；示例：{samples}", { count: settingsNumber(p.count), samples }));
   } catch (e) {
     if (note) note.innerHTML = settingsNote(e.message, "err");
+  } finally {
+    SETTINGS.busy.delete("text-repair-preview"); settingsApplyAccess();
   }
 }
+// The repair writes rows and rebuilds the artist/track keys, so it follows the same contract as the
+// other maintenance writes: preview first, then a REPAIR token, then an idle library. Older cached
+// pages post without the token and get 400 text_repair_confirmation_required.
 async function settingsTextRepairApply() {
-  if (!settingsRequireAdmin()) return;
-  const note = $("#text-repair-note");
+  if (SETTINGS.busy.has("text-repair-apply") || !settingsRequireAdmin()) return;
+  const note = $("#text-repair-note"), epoch = SETTINGS.epoch;
+  SETTINGS.busy.add("text-repair-apply"); settingsApplyAccess(); settingsError("settings-maintenance-error", "");
   try {
     const p = await api("GET", "/settings/maintenance/text-preview");
-    if (!p || !p.count) { if (note) note.innerHTML = settingsNote("没有需要修复的乱码标签。"); return; }
-    const ok = await confirmDlg({ title: settingsT("标签编码修复"), message: settingsT("将修复 {count} 首曲目的标题/艺术家/专辑，使用文件名与目录回退值。原始音频不变。", { count: settingsNumber(p.count) }), okText: settingsT("开始修复") });
-    if (!ok) { if (note) note.innerHTML = settingsNote("未执行修复。", "warn"); return; }
-    const r = await api("POST", "/settings/maintenance/text-repair");
-    settingsToast(settingsT("已修复 {count} 首", { count: settingsNumber(r?.updated || 0) }), "ok");
+    if (!p || !Number.isFinite(p.count) || p.count < 0) { if (note) note.innerHTML = settingsNote("乱码预览结果无效，请重新预览。", "err"); return; }
+    if (!p.count) { if (note) note.innerHTML = settingsNote("没有需要修复的乱码标签。"); return; }
+    const ok = await confirmDlg({
+      title: settingsT("修复乱码标签？"),
+      message: settingsT("将按文件名与上级目录改写 {count} 首曲目的标题、艺术家与专辑，并重新合并这些曲目的专辑卡片。只改损坏字段，不读取音频文件，曲目 ID 不变。", { count: settingsNumber(p.count) }),
+      okText: settingsT("开始修复"),
+      danger: true
+    });
+    if (!ok) return;
+    if (!settingsHere("maintenance") || epoch !== SETTINGS.epoch || !settingsRequireAdmin()) return;
+    await settingsEnsureIdle();
+    if (!settingsHere("maintenance") || epoch !== SETTINGS.epoch) return;
+    const r = await api("POST", "/settings/maintenance/text-repair", { confirm: "REPAIR" });
+    if (!Number.isFinite(r?.updated) || r.updated < 0) throw new Error("服务端未返回修复结果，请刷新状态核实后重试。");
     if (note) note.innerHTML = "";
+    settingsToast(settingsT("已修复 {count} 首", { count: settingsNumber(r.updated) }), "ok");
     await refreshSettings();
   } catch (e) {
-    if (note) note.innerHTML = settingsNote(e.message, "err");
+    await settingsFailure(e, "settings-maintenance-error", settingsT("标签修复失败，请刷新状态核实。"));
+  } finally {
+    SETTINGS.busy.delete("text-repair-apply"); settingsApplyAccess();
   }
 }
 
+// The catalog confirmation repeats the number the overview tile just showed, so the operator is not
+// asked to trust a cleanup whose size is a surprise. Without stats the sentence simply omits it.
+function settingsCatalogSizeNote() {
+  const counts = SETTINGS.maintenance?.counts || SETTINGS.maintenance;
+  const n = Number(counts?.tracks);
+  return Number.isFinite(n) && n >= 0 ? settingsT("（当前 {count} 首）", { count: settingsNumber(n) }) : "";
+}
+
 async function settingsCleanup(kind) {
-  if (!["orphan-covers", "catalog", "audit"].includes(kind) || SETTINGS.busy.has("maintenance") || !settingsRequireAdmin()) return;
+  if (!["orphan-covers", "catalog", "audit"].includes(kind) || !settingsRequireAdmin()) return;
+  const task = "cleanup-" + kind;
+  if (SETTINGS.busy.has(task)) return;
   let before = 0, date = "";
   if (kind === "audit") {
     date = $("#settings-audit-before")?.value || "";
@@ -2004,22 +2184,50 @@ async function settingsCleanup(kind) {
     const now = new Date(), today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() / 1000;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(before) || before <= 0 || before >= today) { settingsError("settings-maintenance-error", "请选择早于今天的有效操作日志截止日期。"); return; }
   }
-  const messages = {
-    "orphan-covers": ["清理孤立封面？", "只删除不再被引用的封面记录与图片文件，不删除原音频。"],
-    catalog: ["清空曲库索引？", "将清空曲库索引，不删除原音频、播放历史或播放列表。列表中的曲目可能暂时缺失，需重新扫描音乐源。播放中拒绝执行。"],
-    audit: ["清理操作日志？", settingsT("将删除 {date} 00:00（浏览器本地时区）之前的数据库操作日志，无法撤销。不清理进程文件日志。", { date })]
-  };
   const epoch = SETTINGS.epoch;
-  SETTINGS.busy.add("maintenance"); settingsApplyAccess(); settingsError("settings-maintenance-error", "");
+  SETTINGS.busy.add(task); settingsApplyAccess(); settingsError("settings-maintenance-error", "");
   try {
-    if (!await confirmDlg({ title: settingsT(messages[kind][0]), message: settingsT(messages[kind][1]), okText: settingsT("确认清理") })) return;
+    // Orphan artwork is the one cleanup whose size nobody can read off the tile: the row count is
+    // already on screen, but the bytes only make sense next to the files the DELETE unlinks.
+    let orphan = null;
+    if (kind === "orphan-covers") {
+      orphan = await api("GET", "/settings/maintenance/orphan-covers-preview");
+      if (!orphan || !Number.isFinite(orphan.rows) || orphan.rows < 0 || !Number.isFinite(orphan.bytes)) throw new Error("服务端未返回孤立封面预览，请刷新后重试。");
+      if (orphan.rows === 0) { settingsToast(settingsT("没有孤立封面需要清理。"), "warn"); return; }
+    }
+    const messages = {
+      "orphan-covers": [settingsT("清理孤立封面？"), settingsT("将删除 {rows} 条封面记录与对应图片文件（约 {size}）。原音频与仍被引用的封面不变。", { rows: settingsNumber(orphan.rows), size: settingsMegabytes(orphan.bytes) })],
+      catalog: [settingsT("清空全部曲目索引？"), settingsT("将删除所有音乐源的曲目索引{count}。原音频、播放历史与播放列表保留；重新扫描之前，列表中的曲目显示缺失。", { count: settingsCatalogSizeNote() })],
+      audit: [settingsT("清理操作日志？"), settingsT("将删除 {date} 00:00（浏览器本地时区）之前的数据库操作日志，无法撤销。不清理进程文件日志。", { date })]
+    };
+    if (!await confirmDlg({ title: messages[kind][0], message: messages[kind][1], okText: settingsT("确认清理"), danger: true })) return;
     if (!settingsHere("maintenance") || epoch !== SETTINGS.epoch || !settingsRequireAdmin()) return;
-    if (kind === "catalog") await settingsEnsureIdle();
+    // Both library-wide cleanups are refused while a node plays; the server checks again.
+    if (kind === "catalog" || kind === "orphan-covers") await settingsEnsureIdle();
+    if (!settingsHere("maintenance") || epoch !== SETTINGS.epoch || !settingsRequireAdmin()) return;
     const result = await api("POST", "/settings/cleanup", { kind, before, confirm: "CLEAN" });
     if (result?.kind !== kind || typeof result.deleted !== "number" || result.deleted < 0) throw new Error("服务端未返回清理结果，请刷新状态核实后重试。");
     settingsToast(settingsT("清理已完成：删除 {count} 条记录", { count: settingsNumber(result.deleted) }), "ok"); await refreshSettings();
   } catch (e) { await settingsFailure(e, "settings-maintenance-error"); }
-  finally { SETTINGS.busy.delete("maintenance"); settingsApplyAccess(); }
+  finally { SETTINGS.busy.delete(task); settingsApplyAccess(); }
+}
+
+// The play-history clear is the one maintenance verb that never deletes: it
+// hides every row so the taste statistics and listen durations survive, which is
+// exactly the promise printed on the card. Admin-gated and re-checked after the
+// confirmation, like every other write in this section.
+async function settingsHistoryClear() {
+  if (SETTINGS.busy.has("history-clear") || !settingsRequireAdmin()) return;
+  const epoch = SETTINGS.epoch;
+  SETTINGS.busy.add("history-clear"); settingsApplyAccess(); settingsError("settings-maintenance-error", "");
+  try {
+    if (!await confirmDlg({ title: settingsT("清空播放记录？"), message: settingsT("将把全部播放记录从首页与各列表的展示中隐藏；口味统计与听歌时长照常累计，新的播放还会继续记录。"), okText: settingsT("确认清空"), danger: true })) return;
+    if (!settingsHere("maintenance") || epoch !== SETTINGS.epoch || !settingsRequireAdmin()) return;
+    const r = await api("DELETE", "/history");
+    if (!r || r.ok !== true || typeof r.hidden !== "number") throw new Error(settingsT("服务端未返回清空结果，请刷新后核实。"));
+    settingsToast(settingsT("已隐藏 {count} 条播放记录", { count: settingsNumber(r.hidden) }), "ok");
+  } catch (e) { await settingsFailure(e, "settings-maintenance-error"); }
+  finally { SETTINGS.busy.delete("history-clear"); settingsApplyAccess(); }
 }
 
 // Preserve embedded controls and use cached state without replaying requests.
@@ -2037,14 +2245,18 @@ function settingsLanguageChanged() {
   for (const [id] of SETTINGS_SECTIONS) {
     const old = $("#settings-content-" + id), fresh = next.querySelector("#settings-content-" + id);
     if (!old || !fresh) continue;
-    if (id === "authorization") {
-      // Retain embedded roots so pending responses can still update them.
-      const o = old.children[0], f = fresh.children[0];
-      if (o && f) o.replaceWith(f);
-      paintLicense(); paintKeys();
+    if (id === "profile") {
+      old.replaceChildren(...fresh.childNodes);
+      if (typeof experienceApplyAccess === "function") experienceApplyAccess();
+    } else if (id === "authorization") {
+      // 保留许可证与验签公钥卡片节点，等待中的响应仍能画到当前页面上。
+      const grid = old.children[1], freshGrid = fresh.children[1];
+      if (grid && freshGrid) freshGrid.replaceWith(grid);
+      old.replaceChildren(...Array.from(fresh.children));
+      if (settingsAdmin()) { paintLicense(); paintKeys(); } else settingsPaintKeysLocked();
     } else if (id === "maintenance") {
       old.replaceChildren(...fresh.childNodes);
-      settingsPaintMaintenance(); settingsPaintMetadataOrganization();
+      settingsPaintMaintenance(); settingsPaintMetadataOrganization(); settingsSyncCoverFillPoll();
     } else if (id === "folders") {
       const editor = $("#settings-folder-editor [data-settings-form='settings-mount-save']")?.dataset.id;
       const countNote = $("#settings-count-note");
@@ -2059,6 +2271,8 @@ function settingsLanguageChanged() {
         $("#upd-body")?.replaceWith(update);
         update.setAttribute("aria-label", settingsT("服务端自升级"));
       }
+      // 重绘只换文案：接入地址卡用缓存状态重画，不重新发请求。
+      if ($("#connect-card")) settingsPaintConnect();
       paintUpdateServer();
     } else {
       old.replaceChildren(...fresh.childNodes);
@@ -2072,7 +2286,6 @@ Object.assign(ACT, {
   "settings-anchor": ds => { SETTINGS.pendingJump = ""; settingsAnchorsJump(ds.anchor || "profile"); },
   "settings-refresh": () => refreshSettings(),
   "settings-mcp-copy": () => settingsMcpCopy(),
-  "settings-session-refresh": () => settingsRefreshSession(),
   "settings-auth-submit": () => settingsAuthenticate(),
   "settings-logout": () => settingsLogout(),
   "settings-local-add": () => settingsLocalAdd(),
@@ -2097,8 +2310,10 @@ Object.assign(ACT, {
   "settings-baidu-enter": ds => settingsBaiduBrowse(ds.path),
   "settings-baidu-pick": ds => settingsBaiduPick(ds.path),
   "settings-baidu-save": () => settingsBaiduSave(),
+  "settings-baidu-reauth-save": () => settingsBaiduReauthSave(),
   "settings-baidu-cancel": () => closeModal(),
   "settings-mount-action": ds => settingsMountAction(ds),
+  "settings-mount-reauth": ds => settingsBaiduOpenReauth(ds.id),
   "settings-volume-mount": ds => settingsVolumeAction(ds.id, "mount", "U 盘已挂载并添加为音乐源，正在扫描。"),
   "settings-volume-ignore": ds => settingsVolumeAction(ds.id, "ignore", "已忽略该 U 盘，再次插入不会提示。"),
   "settings-volume-unignore": ds => settingsVolumeAction(ds.id, "unignore", "已恢复该 U 盘的确认提示。"),
@@ -2111,42 +2326,25 @@ Object.assign(ACT, {
   "settings-backup": () => settingsBackup(),
   "settings-restore": () => settingsRestore(),
   "settings-cleanup": ds => settingsCleanup(ds.kind),
+  "settings-history-clear": () => settingsHistoryClear(),
   "settings-cover-fill-run": () => settingsCoverFillRun(),
   "settings-cover-fill-reset": () => settingsCoverFillReset(),
+  "settings-lyrics-clear": ds => settingsLyricsClear(ds.kind),
   "metadata-preview": () => settingsMetadataPreview(),
   "metadata-apply": () => settingsMetadataApply(),
-  "album-regroup-preview": () => settingsAlbumRegroupPreview(),
-  "album-regroup-apply": () => settingsAlbumRegroupApply(),
   "text-repair-preview": () => settingsTextRepairPreview(),
   "text-repair-apply": () => settingsTextRepairApply(),
-  "settings-eq-refresh": () => settingsRefreshEQ(),
-  "settings-eq-preset-save": () => settingsEQPresetSave(),
-  "settings-eq-preset-delete": ds => settingsEQPresetDelete(ds.id)
+  "connect-copy": async ds => {
+    const text = ds.kind || "";
+    if (!text) return;
+    settingsToast(await copyText(text) ? "已复制接入地址。" : "复制失败，请手动选中地址。", "ok");
+  },
+  "connect-refresh": () => settingsRefreshConnect(),
 });
 Object.assign(CHG, {
   "settings-restore-file": el => settingsRestoreFileChanged(el),
   "settings-mount-scan": el => settingsScanSync(el.dataset.id),
   "settings-dav-provider": el => settingsDavProvider(el.value),
-  "settings-eq-device": el => settingsEQPickDevice(el.value),
-  "settings-eq-enabled": el => { const eq = SETTINGS.eq; if (!eq || !eq.cfg) return; eq.cfg.enabled = el.checked; eq.savedAt = 0; settingsPaintEQStatus(); settingsEQSaveSoon(); },
-  // Picking a preset rewrites the whole slider set, so the panel repaints; a slider move only
-  // updates its own readout, which keeps the drag under the pointer.
-  "settings-eq-preset": el => { settingsEQPickPreset(el.value); settingsPaintEQ(); settingsEQSaveSoon(); },
-  "settings-eq-band": el => {
-    const eq = SETTINGS.eq; if (!eq || !eq.cfg) return;
-    const i = Number(el.dataset.band), gain = Number(el.value);
-    eq.cfg.bands[i] = gain; eq.cfg.preset = "custom"; eq.savedAt = 0;
-    const lab = $(`#settings-eq-band-${i}`); if (lab) lab.textContent = settingsEQFixed(gain);
-    const sel = $('#settings-eq-body [data-change="settings-eq-preset"]'); if (sel) sel.value = "custom";
-    settingsPaintEQStatus(); settingsEQSaveSoon();
-  },
-  "settings-eq-preamp": el => {
-    const eq = SETTINGS.eq; if (!eq || !eq.cfg) return;
-    eq.cfg.preamp = Number(el.value); eq.cfg.preset = "custom"; eq.savedAt = 0;
-    const val = $("#settings-eq-preamp-val"); if (val) val.textContent = settingsEQFixed(el.value);
-    const sel = $('#settings-eq-body [data-change="settings-eq-preset"]'); if (sel) sel.value = "custom";
-    settingsPaintEQStatus(); settingsEQSaveSoon();
-  }
 });
 function settingsCaptureAccess(event) {
   if (!settingsHere() || settingsAdmin()) return;

@@ -32,7 +32,9 @@ func (s *Service) UpgradeNode(ctx context.Context, nodeID string) (domain.NodeUp
 	if err != nil {
 		return domain.NodeUpdateState{}, err
 	}
-	target := s.opt.Current
+	// The same matrix the ring uses decides a hand-clicked upgrade, so "升级此终端"
+	// and convergence can never disagree about the target version.
+	target := s.nodeTarget(n)
 	st := domain.NodeUpdateState{NodeID: n.NodeID, Current: n.AgentVersion, Target: target}
 	switch {
 	case n.Status != domain.NodeOnline:
@@ -53,16 +55,16 @@ func (s *Service) UpgradeNode(ctx context.Context, nodeID string) (domain.NodeUp
 	}
 
 	sums := readDistSums(s.opt.DistDir)
-	deb := debName(target, n.Arch, n.BuildFlavor)
+	pkg := agentPackageName(target, n.Arch, n.BuildFlavor, n.UpgradeFormat)
 	downloaded := false
-	if sums[deb] == "" {
-		sum, err := s.ensureDistPackage(ctx, target, n.Arch, n.BuildFlavor)
+	if sums[pkg] == "" {
+		sum, err := s.ensureDistPackage(ctx, target, n.Arch, n.BuildFlavor, n.UpgradeFormat)
 		if err != nil {
 			st.State = "unsupported"
 			st.Detail = "自动下载终端包失败：" + err.Error()
 			return st, fmt.Errorf("%w：%s", ErrNodePackageMissing, st.Detail)
 		}
-		sums[deb] = sum
+		sums[pkg] = sum
 		downloaded = true
 	}
 	if n.Playing && n.PlayProtect {
@@ -80,7 +82,7 @@ func (s *Service) UpgradeNode(ctx context.Context, nodeID string) (domain.NodeUp
 	s.mu.Unlock()
 
 	cmd, err := s.cmds.Create(n.NodeID, domain.CommandAgentUpgrade, domain.CommandParams{
-		Version: target, Arch: n.Arch, SHA256: sums[deb], URL: "/dl/" + deb,
+		Version: target, Arch: n.Arch, SHA256: sums[pkg], URL: "/dl/" + pkg,
 	})
 	if err != nil {
 		return st, err

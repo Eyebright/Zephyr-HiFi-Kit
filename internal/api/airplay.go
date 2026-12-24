@@ -118,7 +118,7 @@ func airPlayCandidateView(sp airplay.Speaker) airPlayCandidate {
 func (a *API) searchAirPlay(w http.ResponseWriter, r *http.Request) {
 	svc := a.airPlayService()
 	if svc == nil {
-		writeError(w, http.StatusServiceUnavailable, "AirPlay 设备发现未启用")
+		writeErrorCode(w, http.StatusServiceUnavailable, "airplay_discovery_unavailable", "AirPlay 设备发现未启用")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
@@ -132,12 +132,12 @@ func (a *API) searchAirPlay(w http.ResponseWriter, r *http.Request) {
 func (a *API) ignoreAirPlay(w http.ResponseWriter, r *http.Request) {
 	svc := a.airPlayService()
 	if svc == nil {
-		writeError(w, http.StatusServiceUnavailable, "AirPlay 设备发现未启用")
+		writeErrorCode(w, http.StatusServiceUnavailable, "airplay_discovery_unavailable", "AirPlay 设备发现未启用")
 		return
 	}
 	id := strings.TrimSpace(r.PathValue("id"))
 	if id == "" {
-		writeError(w, http.StatusBadRequest, "缺少设备标识")
+		writeErrorCode(w, http.StatusBadRequest, "device_id_required", "缺少设备标识")
 		return
 	}
 	if err := svc.Ignore(id); err != nil {
@@ -156,11 +156,11 @@ func (a *API) ignoreAirPlay(w http.ResponseWriter, r *http.Request) {
 func (a *API) forgetAirPlay(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(r.PathValue("id"))
 	if id == "" {
-		writeError(w, http.StatusBadRequest, "缺少设备标识")
+		writeErrorCode(w, http.StatusBadRequest, "device_id_required", "缺少设备标识")
 		return
 	}
 	if a.zat == nil || a.nodes == nil {
-		writeError(w, http.StatusServiceUnavailable, "播放设备管理未启用")
+		writeErrorCode(w, http.StatusServiceUnavailable, "playback_device_management_unavailable", "播放设备管理未启用")
 		return
 	}
 	// A row has to exist for there to be anything to forget. Deleting without one would answer 200 to a
@@ -195,7 +195,7 @@ func (a *API) startAirPlayPairing(w http.ResponseWriter, r *http.Request) {
 	}
 	pairer := a.airPlayPairer()
 	if pairer == nil {
-		writeError(w, http.StatusServiceUnavailable, "AirPlay 输出未启用")
+		writeErrorCode(w, http.StatusServiceUnavailable, "airplay_output_unavailable", "AirPlay 输出未启用")
 		return
 	}
 	if !a.zatProbe().Usable() {
@@ -265,7 +265,7 @@ func (a *API) sendAirPlayPairingPIN(w http.ResponseWriter, r *http.Request) {
 	if !ok || !job.Running() {
 		// A finished job is kept so the console can still read its output, but writing to it is not
 		// a pairing the operator can rescue by typing the digits again — starting over is.
-		writeError(w, http.StatusNotFound, "没有正在进行的配对任务，请重新开始配对")
+		writeErrorCode(w, http.StatusNotFound, "airplay_pair_not_running", "没有正在进行的配对任务，请重新开始配对")
 		return
 	}
 	if err := job.Send(pin); err != nil {
@@ -304,7 +304,7 @@ func (a *API) setAirPlayPassword(w http.ResponseWriter, r *http.Request) {
 	}
 	id := strings.TrimSpace(r.PathValue("id"))
 	if a.nodes == nil {
-		writeError(w, http.StatusServiceUnavailable, "播放设备管理未启用")
+		writeErrorCode(w, http.StatusServiceUnavailable, "playback_device_management_unavailable", "播放设备管理未启用")
 		return
 	}
 	if err := a.nodes.SetAirPlayPassword(id, body.Password); err != nil {
@@ -319,13 +319,39 @@ func (a *API) setAirPlayPassword(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "has_password": body.Password != ""})
 }
 
+// setAirPlayCompat flips one speaker's RAOP compatibility mode — the command-line shape that
+// makes the sidecar send the Apple-Challenge header some third-party receivers gate their
+// ANNOUNCE acceptance on. It is an operator choice like the passcode, deliberately off by
+// default, and the resync that follows is what puts the new shape on the next session; a
+// stream already running keeps the process it was dialled with, so this never interrupts it.
+func (a *API) setAirPlayCompat(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Enabled bool `json:"enabled"`
+	}
+	if err := decode(r, &body); err != nil {
+		writeErrorCode(w, http.StatusBadRequest, "bad_json", "请求体不是合法 JSON")
+		return
+	}
+	id := strings.TrimSpace(r.PathValue("id"))
+	if a.nodes == nil {
+		writeErrorCode(w, http.StatusServiceUnavailable, "playback_device_management_unavailable", "播放设备管理未启用")
+		return
+	}
+	if err := a.nodes.SetAirPlayCompat(id, body.Enabled); err != nil {
+		writeAirPlaySpeakerError(w, err)
+		return
+	}
+	a.resyncAirPlay(id)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "compat": body.Enabled})
+}
+
 // clearAirPlayCredential drops a stored pairing result, which is what "pair again" means from the
 // console: the speaker stays registered with its switch and its label, and the next ceremony starts
 // from nothing.
 func (a *API) clearAirPlayCredential(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(r.PathValue("id"))
 	if a.nodes == nil {
-		writeError(w, http.StatusServiceUnavailable, "播放设备管理未启用")
+		writeErrorCode(w, http.StatusServiceUnavailable, "playback_device_management_unavailable", "播放设备管理未启用")
 		return
 	}
 	if err := a.nodes.ClearAirPlayCredential(id); err != nil {
@@ -390,7 +416,7 @@ func (a *API) airPlayPairBlockedReason() string {
 func writeAirPlaySpeakerError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, node.ErrNotAirPlay), errors.Is(err, airplay.ErrNotFound):
-		writeError(w, http.StatusNotFound, "该音箱不在设备列表中，请重新搜索")
+		writeErrorCode(w, http.StatusNotFound, "airplay_speaker_not_found", "该音箱不在设备列表中，请重新搜索")
 	default:
 		fail(w, err, "airplay_speaker_unavailable")
 	}

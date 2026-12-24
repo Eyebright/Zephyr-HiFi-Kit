@@ -5,6 +5,7 @@
 .fav-heart { flex-shrink: 0; }
 .fav-heart.is-favorite { color: #ef7d91; }
 .fav-heart.is-favorite .ic { fill: currentColor; }
+.fav-mark { display: inline-flex; align-items: center; vertical-align: -2px; pointer-events: none; }
 .fav-player { display: flex; align-items: center; gap: 2px; margin-left: auto; flex-shrink: 0; }
 .fav-player details { position: relative; }
 .fav-player summary { cursor: pointer; list-style: none; padding: 10px 7px; color: var(--muted); border-radius: 6px; }

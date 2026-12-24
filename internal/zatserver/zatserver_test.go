@@ -285,6 +285,10 @@ func writeWAV(t *testing.T, path string, rate, channels, bits int, pcm []byte) {
 	}
 }
 
+// endpointStatus lets one test shape the STATUS frames the fake terminal reports,
+// so a live projection can be asserted without duplicating this harness.
+var endpointStatus func(sessionID string, pts uint64) zat.Status
+
 type epResult struct {
 	pcm   []byte
 	pts   []uint64
@@ -355,6 +359,9 @@ func runEndpoint(t *testing.T, addr, nodeID, secret string, ready chan<- struct{
 			// detect completion when PTS reaches total_samples.
 			st := zat.Status{SessionID: res.setup.SessionID, State: "playing",
 				PTS: ap.PTS + uint64(len(ap.PCM)/4), BufferMS: 100}
+			if endpointStatus != nil {
+				st = endpointStatus(res.setup.SessionID, st.PTS)
+			}
 			stf, _ := zat.ControlFrame(zat.TypeStatus, 3, st)
 			_ = zat.WriteFrame(conn, stf)
 		case zat.TypeStop:
@@ -387,6 +394,45 @@ func waitPlaying(t *testing.T, nodes *node.Service, nodeID string, want bool) {
 	}
 	n, _ := nodes.Get(nodeID)
 	t.Fatalf("playing=%v, want %v", n.Playing, want)
+}
+
+// waitQuiet waits for the terminal to be idle AND for any auto-advance claimed
+// by the ending stream to settle. Queue rewrites between sections must use this
+// instead of waitPlaying(false): an advance reads the queue from its own
+// goroutine, and racing it against SetQueue lets a stale EOF start a phantom
+// next track on the fresh queue.
+func waitQuiet(t *testing.T, h *harness, nodeID string) {
+	t.Helper()
+	waitPlaying(t, h.nodes, nodeID, false)
+	key := makeDeviceKey(nodeID, "default")
+	deadline := time.Now().Add(15 * time.Second)
+	for h.srv.advanceInflight(key) {
+		if time.Now().After(deadline) {
+			t.Fatal("auto-advance for the device never settled")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// waitStatus polls the terminal's play status until ok holds. The play POST is
+// answered at the install, so fields the background tail learns from the
+// terminal's SETUP_ACK — MQA/DoP flags, the PCM conversion verdict, the output
+// rate — converge a beat after the SETUP event itself.
+func waitStatus(t *testing.T, srv *Server, nodeID string, ok func(PlayStatus) bool, what string) PlayStatus {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	var st PlayStatus
+	var err error
+	for {
+		st, err = srv.Status(nodeID)
+		if err == nil && ok(st) {
+			return st
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("status %s: %+v err=%v", what, st, err)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
 }
 
 func TestPushPlaybackRoundTrip(t *testing.T) {
@@ -732,5 +778,32 @@ func TestStatusRefreshesHotpluggedDevices(t *testing.T) {
 	st, _ = h.srv.Status(nodeID)
 	if len(st.Devices) != 2 || st.Devices[1] != "hw:3,0" {
 		t.Fatalf("plain STATUS cleared device list: %+v", st)
+	}
+}
+
+// TestSeekLiveState pins T4: the pump interrupt lives from requestSeek to
+// takeSeek, while the visible seeking state lives until the first frame written
+// past the seek — the gap is the seconds-long reopen of a transcoded chain.
+func TestSeekLiveState(t *testing.T) {
+	ps := &playState{seekWake: make(chan struct{})}
+	if ps.seekLiveVisible() {
+		t.Fatal("fresh play state must not report seeking")
+	}
+	ps.requestSeek(44100)
+	if !ps.seekPending() || !ps.seekLiveVisible() {
+		t.Fatal("requestSeek must arm the pump interrupt and the visible state")
+	}
+	if _, ok := ps.takeSeek(); !ok {
+		t.Fatal("takeSeek lost the target")
+	}
+	if ps.seekPending() {
+		t.Fatal("takeSeek must clear the pump interrupt")
+	}
+	if !ps.seekLiveVisible() {
+		t.Fatal("visible seeking must survive takeSeek until the first post-seek frame")
+	}
+	ps.endSeekLive()
+	if ps.seekLiveVisible() {
+		t.Fatal("the first post-seek frame must end the visible seeking state")
 	}
 }

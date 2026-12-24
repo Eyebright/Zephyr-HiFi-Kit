@@ -229,6 +229,57 @@ func TestSetAirPlayOffline(t *testing.T) {
 	}
 }
 
+// TestSetAirPlayCompat pins the operator half of compatibility mode: the switch flips a stored
+// choice that every later sighting must survive, it reaches the spec-shaped speaker, and an
+// unknown device id is refused rather than invented.
+func TestSetAirPlayCompat(t *testing.T) {
+	h := newAirPlayHarness(t, "secrets")
+	sp := sightedSpeaker()
+	if err := h.svc.RegisterAirPlay(sp); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := h.svc.GetAirPlay(sp.ID); err != nil || got.Compat {
+		t.Fatalf("a fresh row is not in compatibility mode: %+v (%v)", got, err)
+	}
+	if err := h.svc.SetAirPlayCompat(sp.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	got, err := h.svc.GetAirPlay(sp.ID)
+	if err != nil || !got.Compat {
+		t.Fatalf("switch did not land: %+v (%v)", got, err)
+	}
+	// The command-line builder reads it off the spec-shaped speaker, which is the whole
+	// point of storing it.
+	if !got.SpecSpeaker().Compat {
+		t.Fatalf("compat was dropped on the way to the sidecar: %+v", got.SpecSpeaker())
+	}
+	// Browse passes rewrite sightings and must never reach this column, whichever way they
+	// come in.
+	moved := sightedSpeaker()
+	moved.Address = "192.168.0.99"
+	if err := h.svc.RegisterAirPlay(moved); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.svc.AirPlayPresence(moved); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = h.svc.GetAirPlay(sp.ID); err != nil || !got.Compat {
+		t.Fatalf("a sighting reset the operator's switch: %+v (%v)", got, err)
+	}
+	if err := h.svc.SetAirPlayCompat(sp.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = h.svc.GetAirPlay(sp.ID); err != nil || got.Compat {
+		t.Fatalf("switching off did not stick: %+v (%v)", got, err)
+	}
+	if err := h.svc.SetAirPlayCompat("airplay:00:00:00:00:00:00", true); !errors.Is(err, ErrNotAirPlay) {
+		t.Fatalf("err = %v, want no invented row", err)
+	}
+	if err := h.svc.SetAirPlayCompat("", true); !errors.Is(err, ErrNotAirPlay) {
+		t.Fatalf("empty id err = %v", err)
+	}
+}
+
 func TestRemoveAirPlayCascadesAndKeepsHistory(t *testing.T) {
 	h := newAirPlayHarness(t, "secrets")
 	sp := sightedSpeaker()
@@ -566,4 +617,38 @@ func TestSpecSpeakerCarriesWhatTheSidecarDials(t *testing.T) {
 	if !row.Secured || !row.SpecSpeaker().Secured {
 		t.Fatalf("pw=1 did not survive the row: %+v", row)
 	}
+}
+
+// TestSweepAirPlayPresenceNotifiesExpiry pins the event side of the read-time online verdict. The
+// window elapsing writes no row, so without this sweep an open device stream would never learn the
+// picker lost a speaker. The going-offline direction is the only one that needs it — coming back
+// online is itself a write, and writes notify — and the sweep must stay honest about what it
+// touches: last_seen survives as the "was reachable at" stamp, and a speaker already known offline
+// must not wake subscribers on every tick.
+func TestSweepAirPlayPresenceNotifiesExpiry(t *testing.T) {
+	h := newAirPlayHarness(t, "secrets")
+	sp := sightedSpeaker()
+	if err := h.svc.RegisterAirPlay(sp); err != nil {
+		t.Fatal(err)
+	}
+	// The first sweep only records the baseline; it has seen nothing go dark just now.
+	checkChange(t, h.svc, false, func() error { return h.svc.SweepAirPlayPresence() })
+	stale := time.Now().Add(-AirPlayOnlineWindow - time.Minute).Unix()
+	if _, err := h.db.Exec(`UPDATE airplay_speakers SET last_seen=? WHERE hw=?`, stale, sp.ID); err != nil {
+		t.Fatal(err)
+	}
+	checkChange(t, h.svc, true, func() error { return h.svc.SweepAirPlayPresence() })
+	checkChange(t, h.svc, false, func() error { return h.svc.SweepAirPlayPresence() })
+	var seen int64
+	if err := h.db.QueryRow(`SELECT last_seen FROM airplay_speakers WHERE hw=?`, sp.ID).Scan(&seen); err != nil {
+		t.Fatal(err)
+	}
+	if seen != stale {
+		t.Fatalf("the sweep overwrote the sighting stamp: %d != %d", seen, stale)
+	}
+	// A re-sighting wakes subscribers through its own write; the following sweep is quiet.
+	if err := h.svc.AirPlayPresence(sp); err != nil {
+		t.Fatal(err)
+	}
+	checkChange(t, h.svc, false, func() error { return h.svc.SweepAirPlayPresence() })
 }
