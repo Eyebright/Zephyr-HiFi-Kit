@@ -1552,7 +1552,7 @@ test("language changes repaint cached library and audit views without remounting
       assert.equal(h.run("LB.page"), page);
       assert.equal(h.run("S.sel.has('selected')"), true);
       if (route === "library") {
-        assert.ok(h.elements.get("#lb-header").innerHTML.includes(h.run("lbT('libTitle')")));
+        assert.ok(h.elements.get("#lb-header").innerHTML.includes(h.run(`lbT("libTab" + S.libTab[0].toUpperCase() + S.libTab.slice(1))`)), "the header names the current view, not the 音乐库 container");
         assert.match(h.elements.get("#lb-body").innerHTML, /Cached album/);
         assert.match(h.elements.get("#lb-pages").innerHTML, /data-offset="0"/);
       } else {

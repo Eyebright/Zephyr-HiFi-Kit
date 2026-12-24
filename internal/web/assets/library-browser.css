@@ -1,6 +1,7 @@
 .lb-browser { padding-bottom: 0; }
 .lb-crumbs { display:flex; align-items:center; flex-wrap:wrap; gap:6px; margin:14px 0; color:var(--muted); }
 .lb-toolbar { display:flex; align-items:flex-end; flex-wrap:wrap; gap:10px; }
+.lb-search-toggle { display:none; }
 .lb-toolbar .lb-query { flex:1; min-width:160px; }
 .lb-toolbar .lb-recursive { flex-direction:row; align-items:center; padding:10px 0; }
 .lb-initials { display:flex; flex-wrap:wrap; gap:4px; margin-top:18px; }
@@ -100,6 +101,12 @@
 .ar-name { font-size: 13.5px; font-weight: 600; }
 .ar-meta { font-size: 12px; color: var(--muted); }
 @media (max-width: 640px) {
+/* The phone toolbar keeps only the two selects and the direction arrow; search
+   collapses to the magnifier and expands into a full-width row on demand. */
+.lb-toolbar .lb-search-toggle { display:inline-flex; }
+.lb-toolbar:not(.search-open) .lb-query, .lb-toolbar:not(.search-open) [data-act="lb-search"] { display:none; }
+.lb-toolbar.search-open .lb-query { flex:1 1 100%; order:-1; }
+.lb-toolbar.search-open [data-act="lb-search"] { order:-1; }
 .album-related-grid { grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 10px; }
 .album-related-card { padding: 8px; }
 .lb-browser { padding: 12px 10px 0; }

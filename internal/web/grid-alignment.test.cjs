@@ -260,6 +260,22 @@ test("the history drill toggles the shortlist and never re-sorts locally", async
   assert.doesNotMatch(html(), /undefined|NaN/);
 });
 
+test("library header names the view; direction is an icon; search collapses to a magnifier", () => {
+  const h = harness();
+  h.run(`S.view="library"; S.libTab="albums"; S.search=""; LB.searchOpen=false; paintLibraryBrowserHeader();`);
+  const head = h.html("lb-header");
+  assert.ok(head.includes(">专辑<"), "the h1 names the current view");
+  assert.ok(!/<h1>[^]*专辑[^]*音乐库[^]*<\/h1>/.test(head) && !head.includes("icon(\"music\", 20) 音乐库") && !head.includes(" 音乐库</h1>"), "libTitle no longer titles the page");
+  assert.match(head, /data-act="lb-direction"/);
+  const dirBtn = (head.match(/<button[^>]*data-act="lb-direction"[^>]*>([\s\S]*?)<\/button>/) || ["", ""])[1];
+  assert.match(dirBtn, /<svg/, "the direction button renders an arrow icon");
+  assert.ok(!dirBtn.replace(/<svg[\s\S]*?<\/svg>/, "").includes("升序") && !dirBtn.replace(/<svg[\s\S]*?<\/svg>/, "").includes("降序"), "no words left inside the direction button");
+  assert.match(head, /data-act="lb-search-toggle"[^>]*aria-expanded="false"/, "the magnifier is present and collapsed by default");
+  h.run("ACT['lb-search-toggle'](); paintLibraryBrowserHeader()");
+  assert.match(h.html("lb-header"), /lb-toolbar toolbar search-open/, "tapping the magnifier opens the search row");
+  assert.match(h.html("lb-header"), /aria-expanded="true"/);
+});
+
 test("a resize re-aligns the mounted overview row", () => {
   const h = harness();
   h.seedOverview(); h.columns = 6;

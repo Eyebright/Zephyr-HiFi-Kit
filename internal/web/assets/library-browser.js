@@ -7,7 +7,7 @@ const LIB_CATEGORIES = [["artists", "artists"], ["albums", "albums"], ["tracks",
 const LB = { states: {}, page: null, error: null, busy: false, request: 0, searchTimer: null, sel: new Set(),
   liveSel: new Set(), liveScope: "", indexing: false,
   artist: null, artistMode: "", artistAt: 0, artistPage: 1, artistLoading: false, artistError: null,
-  gridAligning: false, gridAligned: "", restoreAnchor: null };
+  gridAligning: false, gridAligned: "", restoreAnchor: null, searchOpen: false };
 const LB_PAGE_SIZES = { artists: 27, albums: 28, tracks: 24 };
 // Only these two tabs lay their cards out in an auto-fill grid; every other category is a
 // single-column list where a page cannot leave holes.
@@ -197,16 +197,21 @@ function paintLibraryBrowserHeader() {
     q.sort = categorySorts[0][0];
     q.direction = lbDefaultDirection(q.category, q.sort);
   }
-  el.innerHTML = `<div class="page-head"><div><h1>${icon("music", 20)} ${esc(lbT("libTitle"))}</h1></div><div class="ph-actions"><button class="btn ghost sm" data-act="lib-refresh">${icon("refresh", 14)} ${esc(lbT("refresh"))}</button></div></div>
+  // The header names the current view (专辑 / 艺术家 / …), not the 音乐库 container
+  // the sidebar already lights; on phones the toolbar collapses further (CSS).
+  const tabTitles = { albums: "libTabAlbums", artists: "libTabArtists", tracks: "libTabTracks", genres: "libTabGenres", years: "libTabYears", composers: "libTabComposers", folders: "libTabFolders" };
+  const titleKey = S.libTab === "favorites" ? "libTabFavorites" : S.libTab === "playlists" ? "libTabPlaylists" : tabTitles[S.libTab] || "libTitle";
+  el.innerHTML = `<div class="page-head"><div><h1>${icon("music", 20)} ${esc(lbT(titleKey))}</h1></div><div class="ph-actions"><button class="btn ghost sm" data-act="lib-refresh">${icon("refresh", 14)} ${esc(lbT("refresh"))}</button></div></div>
     ${auxiliary ? `<div class="f-hint lb-note">${esc(lbT(S.libTab === "favorites" ? "libFavoritesNote" : "libPlaylistsNote"))}</div>` : `
     <nav class="lb-crumbs" aria-label="${esc(lbT("libBrowsePath"))}">${lbState().frames.map((f, i) => `<button class="btn ghost xs" data-act="lb-back" data-index="${i}" ${i === lbState().frames.length - 1 ? "disabled" : ""}>${esc(f.label)}</button>`).join('<span aria-hidden="true">/</span>')}</nav>
     ${live ? `<div class="f-hint lb-note">${esc(lbT("libLiveNote"))}</div>` : `
-    <div class="lb-toolbar toolbar">
+    <div class="lb-toolbar toolbar${LB.searchOpen ? " search-open" : ""}">
       <label>${esc(lbT("libSearchScope"))}<select class="inp" data-change="lb-field" aria-label="${esc(lbT("libSearchScope"))}">${lbOptions(categoryFields, q.field)}</select></label>
       <label class="lb-query">${esc(lbT("search"))}<input class="inp" type="search" id="lb-search" data-voice value="${esc(q.q)}" placeholder="${esc(lbT(q.category === "years" ? "libYearPlaceholder" : "libSearchPlaceholder"))}" aria-label="${esc(lbT("libSearch"))}"></label>
       <button class="btn" data-act="lb-search">${esc(lbT("search"))}</button>
+      <button class="btn ghost lb-search-toggle" data-act="lb-search-toggle" aria-expanded="${LB.searchOpen}" aria-label="${esc(lbT("libSearchToggle"))}" title="${esc(lbT("libSearchToggle"))}">${icon("search", 15)}</button>
       <label>${esc(lbT("libSort"))}<select class="inp" data-change="lb-sort" aria-label="${esc(lbT("libSortLabel"))}">${lbOptions(categorySorts, q.sort)}</select></label>
-      ${q.sort === "random" ? `<button class="btn ghost" data-act="lb-reshuffle" aria-label="${esc(lbT("libReshuffle"))}">${icon("modeShuffle", 14)} ${esc(lbT("libReshuffle"))}</button>` : `<button class="btn ghost" data-act="lb-direction" aria-label="${esc(lbT("libDirection"))}">${esc(lbT(q.direction === "asc" ? "libAscending" : "libDescending"))}</button>`}
+      ${q.sort === "random" ? `<button class="btn ghost" data-act="lb-reshuffle" aria-label="${esc(lbT("libReshuffle"))}">${icon("modeShuffle", 14)} ${esc(lbT("libReshuffle"))}</button>` : `<button class="btn ghost lb-direction" data-act="lb-direction" aria-label="${esc(lbT(q.direction === "asc" ? "libAscending" : "libDescending"))}" title="${esc(lbT(q.direction === "asc" ? "libAscending" : "libDescending"))}">${icon(q.direction === "asc" ? "arrowUp" : "arrowDown", 15)}</button>`}
       ${S.libTab === "artists" ? `<label>${esc(lbT("libArtistMode"))}<select class="inp" data-change="lb-artist-mode" aria-label="${esc(lbT("libArtistMode"))}">${lbOptions([["album", lbT("libAlbumArtistMode")], ["track", lbT("libTrackArtistMode")]], q.artist_mode)}</select></label>` : ""}
       ${q.category === "folders" && q.source_id && !live ? `<label class="lb-recursive"><input type="checkbox" data-change="lb-recursive" ${q.recursive ? "checked" : ""}>${esc(lbT("libRecursive"))}</label>` : ""}
     </div>`}
@@ -679,6 +684,11 @@ Object.assign(ACT, {
   "lb-back": ds => { lbState().frames.splice(Number(ds.index) + 1); return refreshLibraryBrowser(); },
   "lb-page": ds => { if (LB.busy) return; const q = lbFrame().query; q.offset = Math.max(0, Number(ds.offset) || 0); q.page = 1; LB.restoreAnchor = q.offset; return refreshLibraryBrowser(); },
   "lb-direction": () => { const q = lbFrame().query; q.direction = q.direction === "asc" ? "desc" : "asc"; q.page = 1; q.offset = 0; return refreshLibraryBrowser(); },
+  "lb-search-toggle": () => {
+    LB.searchOpen = true;
+    paintLibraryBrowserHeader();
+    $("#lb-search")?.focus();
+  },
   "lb-reshuffle": () => { const q = lbFrame().query; q.seed = lbSeed(); q.page = 1; q.offset = 0; return refreshLibraryBrowser(); },
   "lb-initial": ds => {
     const q = lbFrame().query; q.initial = ds.initial; q.page = 1; q.offset = 0;
