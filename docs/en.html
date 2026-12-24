@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <script>(function(){var d=document.documentElement;d.classList.add("js");window.addEventListener("error",function(){if(!window.__zephyrSiteBooted)d.classList.remove("js")});setTimeout(function(){if(!window.__zephyrSiteBooted)d.classList.remove("js")},3000);})();</script>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Zephyr HiFi Kit 1.14 | Music follows your heart · 和风HiFi音乐播放套件</title>
-<meta name="description" content="Zephyr HiFi Kit (和风HiFi音乐播放套件) 1.14: one library, one set of favorites, one set of habits — your music follows your heart. 1.14: a signed channel manifest becomes the primary source for update decisions — stable.json carries an ed25519 sidecar .sig, the server verifies before parsing and checks sha256 and size after download, and a sequence rollback, an expired not_after, a failed signature or an invalid document are hard failures that keep the current version and the last valid manifest, so only a transport failure lets the legacy GitHub Releases feed answer, marked trust=fallback; the cached manifest is re-verified after a restart and backoff is two-tier. min_from spells the limit that older servers cannot read the new manifest: instances below the floor turn Apply now into a manual upgrade and skip auto-apply, while terminal targets come from the compatibility matrix within min_server/max_server instead of waiting for the server, and the official address https://zephyr.hk/update/v1/stable.json plus the release keys are built in so zero configuration follows the signed source, with HIFIHUB_UPDATE_MANIFEST for an internal or mainland mirror, HIFIHUB_UPDATE_CHANNEL for the channel, HIFIHUB_RELEASE_KEYS to append keys during a rotation and HIFIHUB_ARTIFACT_HOSTS for artifact domains; cmd/release-keygen and cmd/release-manifest sign and re-verify, -pubkey answers before signing whether shipped instances would trust that key, and release-manifest.yml publishes the document to docs/update/v1/ on the default branch rather than trading the whole site for a separate gh-pages branch. The server's own host node gained system information: the local node samples in-process (source=live) while a terminal answers its last heartbeat (source=heartbeat), the host row no longer reports the server process CPU and memory as whole-machine readings, and local network diagnostics plus the package health check run inside the server itself — probe targets fixed by the package so no port scanner wears a console badge, system changes refused with the command to copy, a node_command_host audit row every round, and no apt-get update since the service account cannot write the package lists, index staleness reported instead. The queue Clear button became a two-choice menu where clearing unplayed tracks drops only the tail past the cursor and lets the current track finish, and all three equaliser modes became usable: the graphic mode draws a read-only composite response curve above the faders, the parametric curve turns into a control (drag for frequency and gain, wheel for Q, a touch hold for band width, double-click to add a band, right-click to delete, capped at the server's limit) and presets became thumbnail curve cards with an A/B slot and a dashed reference line; the front-end cache rises from v104 to v107 with this batch and version and download pointers unified on 1.11.1.10: self-update on a hardened install now hands off to a root swap helper — ProtectSystem=strict makes /usr read-only inside the service's own namespace, so the unprivileged account can neither create /usr/bin/hifihub-server.new nor restart the unit, and pressing Upgrade only returned a bare read-only file system; the updater first probes whether the target directory is writable and, when it is not, stages the verified bundle atomically under the data directory and publishes pending.upgrade, letting the hifihub-apply-update.path unit (systemd PathExists) start the root helper, which re-checks the release SHA256SUMS, re-runs the bundle's own checksum gate, swaps the binary atomically keeping .prev and restarts the unit, with the outcome or the helper's rejection reason reported straight back to the console and a stage directory inside the private /tmp detected and explained rather than silently failing; nothing about the sandbox or polkit is relaxed, install.sh ships the helper trio and uninstall.sh removes it, and new tests plus a cross-layer gate pin the marker names and the two-part version form shared between Go and the shell helper; the player bar switches to its stacked layout from about 1300px down, because the desktop four-column grid measured needs roughly 1262px of viewport and the old 1020px breakpoint left 1021 to 1300px — a macOS Safari window, a landscape tablet or desktop zoom past 100% — clipping the heart and the right-hand cluster away, so the heart now shares the summary row and the EQ/volume cluster takes its own row while the 640px phone layout stays as it was; Safari compatibility gains -webkit- twins for 9 backdrop-filter declarations, a vh fallback before all 4 100dvh uses and a compatible replacement for 4 Object.hasOwn calls, with the EQ vertical faders left as they are; new static front-end assertions pin the stacked range and the prefixed twins; album double-counting resolved — an album kept on both the NAS and a cloud source now states its source count on the card and splits by source on the album page, duplicates a downloader left behind with a _YYYYMMDDHHMMSS timestamp suffix are marked in tracks.dup_of and skipped by browsing, statistics, the artist index and similar albums until expanded on request, with no file on disk touched; sources gain an ignored-directory list — the settings page takes entries relative to that source's root, a bare folder name matching at any depth regardless of case, whole subtrees stop being indexed and their existing rows are cleared on the next update scan by the same statement a vanished file uses, favourites and play history keep their stored metadata so emptying the list brings the same track ids back, and the pruned count is reported apart from the missing count; the front-end cache rises to v104; version and download pointers unified on 1.10.1.09: a selectable console backdrop, the invisible waterfall fixed and a calmer scan cadence — the console background moves from a curve repainted every frame to a one-dimensional scrolling waterfall (180 columns, about 45 seconds of history, one column per poll, faded at the left), and Settings gains a 'Player console backdrop' card offering waterfall spectrum, slim bars or a mirrored soft curve, stored only as a per-browser preference with no server request; two root causes behind an invisible waterfall are cured — the strip scrolls with copy compositing instead of accumulating alpha column by column, and the erase gradient is reversed so the strip is no longer a sliver at the left edge — spectrum resolution rises from 24 to 48 bands, the palette and opacity are retuned, and the tests rasterise pixels instead of counting calls; console album art covers its frame rather than fitting it; shuffle now stops when the queue ends instead of wrapping back to the first track; the automatic incremental scan default moves from 30 to 120 minutes, with the scheduler constant, the environment fallback, the trilingual settings hint and INSTALL.md pinned together by a cross-layer gate while explicit per-source intervals and the migration conversion stay unchanged; the front-end cache rises to v101; version and download pointers unified on 1.09.1.08: the Baidu scan scope and remote-read cure with a visible incremental scan — scans walk only the mounted folder instead of indexing the whole account, remote reads ride a sequential cursor and context-bound range requests, tag materialisation copies within a byte cap while a scratch janitor sweeps the leftovers, and MP4/Ogg tags are read through ranges instead of whole-file downloads; the scan commit transaction drops its filesystem probes and hot read-only queries ride the read-only pool, so a running scan no longer stalls the whole console; a playback-scoped /library/scans summary feeds a site-wide incremental-scan banner; playback modes only touch the unplayed queue; the local node's output list and the active-device list drop network players; the host node now defaults to 'Local audio' in all three languages with its output list collapsed by default; album art bleeds to the card edge; the front-end cache rises to v96; version and download pointers unified on 1.08. 1.07: the playback and browse hot paths are decoupled and faster - a read-only connection pool keeps hot browse and playback reads off the single writer, play counts ride a maintained column, and the browse cache survives playback writes and expires by library generation; the play POST answers once the session is installed while handshake and old-stream teardown finish in the background, post-install handshake failures surface through polling as a toast and a player-bar hint, and handoff keeps synchronous handshake semantics; Baidu live folder browsing now lands directly in the mounted directory; the console hides pairing and passcode actions on speakers that need neither; the player-console spectrum backdrop eases continuously, removing the poll-paced mechanical feel, with the front-end cache at v86; version and download pointers unified on 1.07. 1.06 a per-speaker RAOP compatibility switch: legacy RAOP receivers such as the FiiO SR11 that reject RTSP handshakes without the Apple-Challenge header can be cast to once it is on, negotiating the encrypted AirPlay 1 handshake; native AirPlay 2 speakers are unaffected and disabled in the UI. Mount management now locks non-blockingly, so operations during a scan return 409 library_busy fast instead of appearing to hang. The settings cover-fill card is trimmed to a single cumulative progress bar (filled / to-fill). Baidu Netdisk links resolve through the numeric fs_id batch filemetas API, fixing large-file failures, and cloud-source folder browsing is decoupled from scanning with on-demand live listing. Front-end cache rises to v84; version and download pointers unify on 1.06. 1.05 rejudges DLNA renderer presence on SSDP advertisement intervals instead of terminal heartbeats, ending the periodic false-offline marks and the playback failures behind them; cloud-drive scans surface the first audio-file read failure of the round verbatim in live progress, the scan report and a single server-log line, while a read-failure-rate breaker aborts a hopeless walk once 90% or more of 50+ sampled reads fail, keeping indexed rows and leaving the mount usable; a tripped source’s scheduled scans back off exponentially from one hour to twelve and clear on any clean round, with manual rescans unaffected; folder browsing answers cold clicks from durable snapshots with identical concurrent requests coalesced into one computation, removing the roughly two-second full-library rescan, invalidated through a restart-durable library generation bumped by scans, source edits and play-history writes; the console player row sheds its connection-state, output-rate and playing/paused badges along with the trilingual copy left unreferenced; the service worker cache moves to v83 and all version and download pointers unify at 1.05. 1.04 restores the pre-shuffle sequence queue when leaving shuffle (persisting sequence_order), drives the playback console's frequency-response backdrop from the live spectrum of the playing track, removes the reshuffle button and its reshuffle API parameter, unifies queue and track durations to zero-padded clock formatting (mm:ss, or hh:mm:ss from an hour), and lands the convert-transparency batch: ALSA plug fallback (format/rate conversion) is disclosed across server events, ZAT messages and console marks, S16 software volume gains TPDF dither, terminals report their real ALSA buffer frame count, a transient seeking state appears while a seek reopens the chain, and the Android console explains the locked volume slider during bit-perfect play; moves CACHE_VERSION to v82 and unifies version and download pointers at 1.04. 1.03 fixes silent track switches after a drained gapless reuse (ALSA/AAudio/USB outputs reactivate before reuse and rebuild on write failure), the playback-latency histogram overflow-bucket panic, adds tar.gz self-upgrade for non-Debian terminals, pins local audio first with folded playback devices, a frequency-response backdrop on the playback console and reshuffles when tracks are enqueued in shuffle mode, moves CACHE_VERSION to v78 and unifies version pointers at 1.03. 1.02 fixes old Safari compatibility (AudioContext.resume returning undefined caused a TypeError and hid progressively revealed content), completes the website's trilingual 404, language routing and WebAudio, lands language-audit regression fixes across web dictionaries, Android strings, PlaybackMediaSession and English Go errors, slims the Linux and Android terminal consoles to read-only playback with full trilingual copy, and moves the service worker cache to v76; all version and download pointers move to 1.02. 1.01 lands the settings-polish and shuffle-UX branches — music-source actions fold behind a more menu, cover-fill tiles show progress and poll while running, maintenance and cleanup actions get independent busy states, shuffled queues can be drag-reordered, and the player console adds a reshuffle button; the service worker cache moves to v74. 0.97 makes shuffle the queue itself: switching shuffle on writes the anchored Fisher-Yates permutation into playback_queue.track_ids and retires the hidden shuffle_order column, next and previous step by position with an end-of-queue wrap, and the console drops its no-dragging-while-shuffled gate. The settings page collapses backup and maintenance from ten cards to seven, library metadata is now spoken of as tags, and the destructive cleanups quote their numbers before the dialog opens behind an idle gate, while the text-repair endpoint demands a confirm token worth REPAIR (a breaking change). Baidu authorization now ends in a token request whether or not the popup survives, because the server captures the callback itself. 1.0 hardens playback continuity and the join between tracks: a terminal that reconnects within 30 seconds of dropping off resumes automatically from the break point, a queue change during the outage abandons the resume and a STOP is sent through to release the sound card, and a whole track replays when its transcode chain cannot seek back; STOP carries an advance hint so the agent reuses its output handle within a 5-second window, tightening the gap between consecutive tracks; when an output device vanishes all three platforms report device_gone and the server degrades along node default → terminal default → another activated output → a stop-with-notification when nothing is left, with Windows catching removal through idempotent 2-second polling plus errno paths; play history gains pins persisted server-side as recent_pins, listed first, and the console's pin button no longer reshuffles the DOM; the Baidu Netdisk source row gains one-click re-authorization that refreshes the token and remounts without touching directories, indexes or scan settings, and the SSR probe's exit 127 is fixed; shuffle mode re-shuffles an album or playlist queue replacement anchored on the first requested track; the second UE/UI wave closes waves one through four with 28 copy and interaction fixes across library browsing, favorites, settings, experience, terminal hub, topology and playback access; a zero-dependency i18n dead-key audit gate joins CI with the front-end dead-key baseline at zero, and the service worker cache climbs from v64 to v73. Everything 0.99 introduced — the network-playback-device layer in the topology view, the phone's playlist shortcut, white-box terminal health with process-level CPU/memory and DAC-holder reporting, the offline/temperature/CPU alert rules, aggressive reconnection backoff, the SPKI-pin plaintext refusal, the negotiated output rate display and the fixed PWA offline cold start — carries in as well. Everything 0.98 introduced carries in full: the sidebar playback-devices sub-menu, the direct Settings button in the topbar, in-place path repair for local folder sources, SMB adoption of system CIFS mounts, the folding host-audio expander on the topology card and the 130-second Baidu token wait. Precomputed first-screen reads with one gzip layer, DTS-in-WAV detection with the integer -ac 2 downmix and in-graph limiting, the confirm-before-ingest USB gate with its bundled udev chain and the zephyr.local OAuth callback all remain in this release. Terminals still find the server over mDNS with a subnet sweep and the signed /api/v1/discover probe as fallback, ZAT streaming still runs over TLS with SPKI pinning, terminals that have not upgraded can still connect in plaintext under the default policy, and the console keeps a full-viewport layout with real source specs in the wide queue. LAN-reachable defaults stay, public or non-private sources still need HTTPS or a connection on the server itself, and the public / playback / admin layers stay denied by default. Linux multi-arch and Windows amd64 servers, Windows local output, Linux management and audio terminals, the Android APK, content-addressed covers and signed fleet delivery all continue. Availability is subject to the v1.14 automated verification result.">
-<meta name="keywords" content="Zephyr HiFi Kit,和风HiFi音乐播放套件,Hi-Fi fleet management,Roon multi-terminal management,HQPlayer NAA,listening room system,audio showroom,one library many rooms,independent multi-device playback,music follows your heart,Raspberry Pi Hi-Fi terminal,Linux music server,Windows music server,staged rollout,playback gating,seat licensing,ZAT audio protocol,SMB music library,FLAC decoding,ALSA bit-perfect">
+<title>Zephyr HiFi Kit · One library. Every room. | Self-hosted Hi-Fi music server v1.14</title>
+<meta name="description" content="Zephyr HiFi Kit v1.14: a self-hosted Hi-Fi music library and multi-endpoint playback platform. One Linux / Windows server manages the library and every player, streaming bit-perfect audio to Linux, Android and Windows devices plus AirPlay and DLNA.">
+<meta name="keywords" content="Zephyr HiFi Kit,self-hosted music server,Hi-Fi music library,multi-room playback,bit-perfect,ZAT audio protocol,DLNA,AirPlay,Android player,Raspberry Pi Hi-Fi,Linux music server,Windows music server">
 <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
 <meta name="theme-color" content="#07090d">
 <link rel="canonical" href="https://zephyr.hk/en.html">
@@ -17,18 +17,18 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Zephyr HiFi Kit · 和风HiFi音乐播放套件">
 <meta property="og:locale" content="en_US">
-<meta property="og:title" content="Zephyr HiFi Kit 1.14 | Music follows your heart · 和风HiFi音乐播放套件">
-<meta property="og:description" content="Zephyr HiFi Kit (和风HiFi音乐播放套件): one library, one set of favorites, one set of habits — your music follows your heart. 1.14: a signed channel manifest becomes the primary source for update decisions — stable.json carries an ed25519 sidecar .sig, the server verifies before parsing and checks sha256 and size after download, and a sequence rollback, an expired not_after, a failed signature or an invalid document are hard failures that keep the current version and the last valid manifest, so only a transport failure lets the legacy GitHub Releases feed answer, marked trust=fallback; the cached manifest is re-verified after a restart and backoff is two-tier. min_from spells the limit that older servers cannot read the new manifest: instances below the floor turn Apply now into a manual upgrade and skip auto-apply, while terminal targets come from the compatibility matrix within min_server/max_server instead of waiting for the server, and the official address https://zephyr.hk/update/v1/stable.json plus the release keys are built in so zero configuration follows the signed source, with HIFIHUB_UPDATE_MANIFEST for an internal or mainland mirror, HIFIHUB_UPDATE_CHANNEL for the channel, HIFIHUB_RELEASE_KEYS to append keys during a rotation and HIFIHUB_ARTIFACT_HOSTS for artifact domains; cmd/release-keygen and cmd/release-manifest sign and re-verify, -pubkey answers before signing whether shipped instances would trust that key, and release-manifest.yml publishes the document to docs/update/v1/ on the default branch rather than trading the whole site for a separate gh-pages branch. The server's own host node gained system information: the local node samples in-process (source=live) while a terminal answers its last heartbeat (source=heartbeat), the host row no longer reports the server process CPU and memory as whole-machine readings, and local network diagnostics plus the package health check run inside the server itself — probe targets fixed by the package so no port scanner wears a console badge, system changes refused with the command to copy, a node_command_host audit row every round, and no apt-get update since the service account cannot write the package lists, index staleness reported instead. The queue Clear button became a two-choice menu where clearing unplayed tracks drops only the tail past the cursor and lets the current track finish, and all three equaliser modes became usable: the graphic mode draws a read-only composite response curve above the faders, the parametric curve turns into a control (drag for frequency and gain, wheel for Q, a touch hold for band width, double-click to add a band, right-click to delete, capped at the server's limit) and presets became thumbnail curve cards with an A/B slot and a dashed reference line; the front-end cache rises from v104 to v107 with this batch and version and download pointers unified on 1.11.1.10: self-update on a hardened install now hands off to a root swap helper — ProtectSystem=strict makes /usr read-only inside the service's own namespace, so the unprivileged account can neither create /usr/bin/hifihub-server.new nor restart the unit, and pressing Upgrade only returned a bare read-only file system; the updater first probes whether the target directory is writable and, when it is not, stages the verified bundle atomically under the data directory and publishes pending.upgrade, letting the hifihub-apply-update.path unit (systemd PathExists) start the root helper, which re-checks the release SHA256SUMS, re-runs the bundle's own checksum gate, swaps the binary atomically keeping .prev and restarts the unit, with the outcome or the helper's rejection reason reported straight back to the console and a stage directory inside the private /tmp detected and explained rather than silently failing; nothing about the sandbox or polkit is relaxed, install.sh ships the helper trio and uninstall.sh removes it, and new tests plus a cross-layer gate pin the marker names and the two-part version form shared between Go and the shell helper; the player bar switches to its stacked layout from about 1300px down, because the desktop four-column grid measured needs roughly 1262px of viewport and the old 1020px breakpoint left 1021 to 1300px — a macOS Safari window, a landscape tablet or desktop zoom past 100% — clipping the heart and the right-hand cluster away, so the heart now shares the summary row and the EQ/volume cluster takes its own row while the 640px phone layout stays as it was; Safari compatibility gains -webkit- twins for 9 backdrop-filter declarations, a vh fallback before all 4 100dvh uses and a compatible replacement for 4 Object.hasOwn calls, with the EQ vertical faders left as they are; new static front-end assertions pin the stacked range and the prefixed twins; album double-counting resolved — an album kept on both the NAS and a cloud source now states its source count on the card and splits by source on the album page, duplicates a downloader left behind with a _YYYYMMDDHHMMSS timestamp suffix are marked in tracks.dup_of and skipped by browsing, statistics, the artist index and similar albums until expanded on request, with no file on disk touched; sources gain an ignored-directory list — the settings page takes entries relative to that source's root, a bare folder name matching at any depth regardless of case, whole subtrees stop being indexed and their existing rows are cleared on the next update scan by the same statement a vanished file uses, favourites and play history keep their stored metadata so emptying the list brings the same track ids back, and the pruned count is reported apart from the missing count; the front-end cache rises to v104; version and download pointers unified on 1.10.1.09: a selectable console backdrop, the invisible waterfall fixed and a calmer scan cadence — the console background moves from a curve repainted every frame to a one-dimensional scrolling waterfall (180 columns, about 45 seconds of history, one column per poll, faded at the left), and Settings gains a 'Player console backdrop' card offering waterfall spectrum, slim bars or a mirrored soft curve, stored only as a per-browser preference with no server request; two root causes behind an invisible waterfall are cured — the strip scrolls with copy compositing instead of accumulating alpha column by column, and the erase gradient is reversed so the strip is no longer a sliver at the left edge — spectrum resolution rises from 24 to 48 bands, the palette and opacity are retuned, and the tests rasterise pixels instead of counting calls; console album art covers its frame rather than fitting it; shuffle now stops when the queue ends instead of wrapping back to the first track; the automatic incremental scan default moves from 30 to 120 minutes, with the scheduler constant, the environment fallback, the trilingual settings hint and INSTALL.md pinned together by a cross-layer gate while explicit per-source intervals and the migration conversion stay unchanged; the front-end cache rises to v101; version and download pointers unified on 1.09.1.08: the Baidu scan scope and remote-read cure with a visible incremental scan — scans walk only the mounted folder instead of indexing the whole account, remote reads ride a sequential cursor and context-bound range requests, tag materialisation copies within a byte cap while a scratch janitor sweeps the leftovers, and MP4/Ogg tags are read through ranges instead of whole-file downloads; the scan commit transaction drops its filesystem probes and hot read-only queries ride the read-only pool, so a running scan no longer stalls the whole console; a playback-scoped /library/scans summary feeds a site-wide incremental-scan banner; playback modes only touch the unplayed queue; the local node's output list and the active-device list drop network players; the host node now defaults to 'Local audio' in all three languages with its output list collapsed by default; album art bleeds to the card edge; the front-end cache rises to v96; version and download pointers unified on 1.08. 1.07: the playback and browse hot paths are decoupled and faster - a read-only connection pool keeps hot browse and playback reads off the single writer, play counts ride a maintained column, and the browse cache survives playback writes and expires by library generation; the play POST answers once the session is installed while handshake and old-stream teardown finish in the background, post-install handshake failures surface through polling as a toast and a player-bar hint, and handoff keeps synchronous handshake semantics; Baidu live folder browsing now lands directly in the mounted directory; the console hides pairing and passcode actions on speakers that need neither; the player-console spectrum backdrop eases continuously, removing the poll-paced mechanical feel, with the front-end cache at v86; version and download pointers unified on 1.07. 1.06 a per-speaker RAOP compatibility switch: legacy RAOP receivers such as the FiiO SR11 that reject RTSP handshakes without the Apple-Challenge header can be cast to once it is on, negotiating the encrypted AirPlay 1 handshake; native AirPlay 2 speakers are unaffected and disabled in the UI. Mount management now locks non-blockingly, so operations during a scan return 409 library_busy fast instead of appearing to hang. The settings cover-fill card is trimmed to a single cumulative progress bar (filled / to-fill). Baidu Netdisk links resolve through the numeric fs_id batch filemetas API, fixing large-file failures, and cloud-source folder browsing is decoupled from scanning with on-demand live listing. Front-end cache rises to v84; version and download pointers unify on 1.06. 1.05 rejudges DLNA renderer presence on SSDP advertisement intervals instead of terminal heartbeats, ending the periodic false-offline marks and the playback failures behind them; cloud-drive scans surface the first audio-file read failure of the round verbatim in live progress, the scan report and a single server-log line, while a read-failure-rate breaker aborts a hopeless walk once 90% or more of 50+ sampled reads fail, keeping indexed rows and leaving the mount usable; a tripped source’s scheduled scans back off exponentially from one hour to twelve and clear on any clean round, with manual rescans unaffected; folder browsing answers cold clicks from durable snapshots with identical concurrent requests coalesced into one computation, removing the roughly two-second full-library rescan, invalidated through a restart-durable library generation bumped by scans, source edits and play-history writes; the console player row sheds its connection-state, output-rate and playing/paused badges along with the trilingual copy left unreferenced; the service worker cache moves to v83 and all version and download pointers unify at 1.05. 1.04 restores the pre-shuffle sequence queue when leaving shuffle (persisting sequence_order), drives the playback console's frequency-response backdrop from the live spectrum of the playing track, removes the reshuffle button and its reshuffle API parameter, unifies queue and track durations to zero-padded clock formatting (mm:ss, or hh:mm:ss from an hour), and lands the convert-transparency batch: ALSA plug fallback (format/rate conversion) is disclosed across server events, ZAT messages and console marks, S16 software volume gains TPDF dither, terminals report their real ALSA buffer frame count, a transient seeking state appears while a seek reopens the chain, and the Android console explains the locked volume slider during bit-perfect play; moves CACHE_VERSION to v82 and unifies version and download pointers at 1.04. 1.03 fixes silent track switches after a drained gapless reuse (ALSA/AAudio/USB outputs reactivate before reuse and rebuild on write failure), the playback-latency histogram overflow-bucket panic, adds tar.gz self-upgrade for non-Debian terminals, pins local audio first with folded playback devices, a frequency-response backdrop on the playback console and reshuffles when tracks are enqueued in shuffle mode, moves CACHE_VERSION to v78 and unifies version pointers at 1.03. 1.02 fixes old Safari compatibility (AudioContext.resume returning undefined caused a TypeError and hid progressively revealed content), completes the website's trilingual 404, language routing and WebAudio, lands language-audit regression fixes across web dictionaries, Android strings, PlaybackMediaSession and English Go errors, slims the Linux and Android terminal consoles to read-only playback with full trilingual copy, and moves the service worker cache to v76; all version and download pointers move to 1.02. 1.01 lands the settings-polish and shuffle-UX branches — music-source actions fold behind a more menu, cover-fill tiles show progress and poll while running, maintenance and cleanup actions get independent busy states, shuffled queues can be drag-reordered, and the player console adds a reshuffle button; the service worker cache moves to v74. 0.97 writes shuffle straight into the queue (track_ids holds the played order, the hidden shuffle_order column retires, dragging works while shuffled and stepping goes by position), collapses the maintenance section from ten cards to seven with a tags vocabulary and numbers shown before destructive actions, requires a REPAIR confirm token on the text-repair endpoint, and lets the server capture the Baidu callback so a blocked popup no longer dead-ends the wizard. 1.0 auto-resumes from the break point when a terminal reconnects within 30 seconds (a queue change during the outage abandons the resume and a STOP releases the sound card; an unseekable transcode chain replays the track), STOP's advance hint lets the agent reuse its output handle for 5 seconds to tighten track gaps, a vanished output device reports device_gone on all three platforms and degrades through node default, terminal default, other activated outputs or a stop notification, play history pins persist server-side and sort first, Baidu sources re-authorize with one click, shuffle album/playlist replacements re-shuffle anchored on the first requested track, the second UE/UI wave lands 28 fixes and a zero-dependency i18n dead-key gate joins CI with the service worker cache at v73; 0.99's network-playback-device layer (online DLNA renderers and AirPlay speakers with enabled state and failure reasons), the phone's playlist shortcut, process-level terminal heartbeats with the new offline, temperature and CPU alerts and the SPKI-pin plaintext refusal carry over; 0.98's sidebar playback-devices sub-menu and one-click settings button carry over. Zero-configuration mDNS discovery with a subnet and signed fallback, TLS ZAT streaming with SPKI pinning and a plaintext fallback for terminals that have not upgraded, and real source specs in the wide queue all carry over. LAN-reachable defaults stay, public or non-private sources still need HTTPS or a connection on the server itself and every route keeps its layer. Linux / Windows servers, Windows local output, the Android APK, content-addressed covers and signed delivery continue. Release 1.14 availability is subject to automated verification.">
+<meta property="og:title" content="Zephyr HiFi Kit · One library. Every room. (v1.14)">
+<meta property="og:description" content="A self-hosted Hi-Fi music library and multi-endpoint player: one Linux / Windows server runs the library and your players, streaming bit-perfect audio to Linux, Android and Windows plus AirPlay / DLNA devices.">
 <meta property="og:url" content="https://zephyr.hk/en.html">
 <meta property="og:image" content="https://zephyr.hk/og.png">
 <meta property="og:image:width" content="1536">
 <meta property="og:image:height" content="1024">
-<meta property="og:image:alt" content="Zephyr HiFi Kit · 和风HiFi音乐播放套件 — the single delivery source for your Hi-Fi fleet">
+<meta property="og:image:alt" content="Zephyr HiFi Kit · 和风HiFi音乐播放套件 — One library. Every room.">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Zephyr HiFi Kit · 和风HiFi音乐播放套件 1.14">
-<meta name="twitter:description" content="Zephyr HiFi Kit (和风HiFi音乐播放套件): one library, many listening rooms. 1.14: a signed channel manifest becomes the primary source for update decisions — stable.json carries an ed25519 sidecar .sig, the server verifies before parsing and checks sha256 and size after download, and a sequence rollback, an expired not_after, a failed signature or an invalid document are hard failures that keep the current version and the last valid manifest, so only a transport failure lets the legacy GitHub Releases feed answer, marked trust=fallback; the cached manifest is re-verified after a restart and backoff is two-tier. min_from spells the limit that older servers cannot read the new manifest: instances below the floor turn Apply now into a manual upgrade and skip auto-apply, while terminal targets come from the compatibility matrix within min_server/max_server instead of waiting for the server, and the official address https://zephyr.hk/update/v1/stable.json plus the release keys are built in so zero configuration follows the signed source, with HIFIHUB_UPDATE_MANIFEST for an internal or mainland mirror, HIFIHUB_UPDATE_CHANNEL for the channel, HIFIHUB_RELEASE_KEYS to append keys during a rotation and HIFIHUB_ARTIFACT_HOSTS for artifact domains; cmd/release-keygen and cmd/release-manifest sign and re-verify, -pubkey answers before signing whether shipped instances would trust that key, and release-manifest.yml publishes the document to docs/update/v1/ on the default branch rather than trading the whole site for a separate gh-pages branch. The server's own host node gained system information: the local node samples in-process (source=live) while a terminal answers its last heartbeat (source=heartbeat), the host row no longer reports the server process CPU and memory as whole-machine readings, and local network diagnostics plus the package health check run inside the server itself — probe targets fixed by the package so no port scanner wears a console badge, system changes refused with the command to copy, a node_command_host audit row every round, and no apt-get update since the service account cannot write the package lists, index staleness reported instead. The queue Clear button became a two-choice menu where clearing unplayed tracks drops only the tail past the cursor and lets the current track finish, and all three equaliser modes became usable: the graphic mode draws a read-only composite response curve above the faders, the parametric curve turns into a control (drag for frequency and gain, wheel for Q, a touch hold for band width, double-click to add a band, right-click to delete, capped at the server's limit) and presets became thumbnail curve cards with an A/B slot and a dashed reference line; the front-end cache rises from v104 to v107 with this batch and version and download pointers unified on 1.11.1.10: self-update on a hardened install now hands off to a root swap helper — ProtectSystem=strict makes /usr read-only inside the service's own namespace, so the unprivileged account can neither create /usr/bin/hifihub-server.new nor restart the unit, and pressing Upgrade only returned a bare read-only file system; the updater first probes whether the target directory is writable and, when it is not, stages the verified bundle atomically under the data directory and publishes pending.upgrade, letting the hifihub-apply-update.path unit (systemd PathExists) start the root helper, which re-checks the release SHA256SUMS, re-runs the bundle's own checksum gate, swaps the binary atomically keeping .prev and restarts the unit, with the outcome or the helper's rejection reason reported straight back to the console and a stage directory inside the private /tmp detected and explained rather than silently failing; nothing about the sandbox or polkit is relaxed, install.sh ships the helper trio and uninstall.sh removes it, and new tests plus a cross-layer gate pin the marker names and the two-part version form shared between Go and the shell helper; the player bar switches to its stacked layout from about 1300px down, because the desktop four-column grid measured needs roughly 1262px of viewport and the old 1020px breakpoint left 1021 to 1300px — a macOS Safari window, a landscape tablet or desktop zoom past 100% — clipping the heart and the right-hand cluster away, so the heart now shares the summary row and the EQ/volume cluster takes its own row while the 640px phone layout stays as it was; Safari compatibility gains -webkit- twins for 9 backdrop-filter declarations, a vh fallback before all 4 100dvh uses and a compatible replacement for 4 Object.hasOwn calls, with the EQ vertical faders left as they are; new static front-end assertions pin the stacked range and the prefixed twins; album double-counting resolved — an album kept on both the NAS and a cloud source now states its source count on the card and splits by source on the album page, duplicates a downloader left behind with a _YYYYMMDDHHMMSS timestamp suffix are marked in tracks.dup_of and skipped by browsing, statistics, the artist index and similar albums until expanded on request, with no file on disk touched; sources gain an ignored-directory list — the settings page takes entries relative to that source's root, a bare folder name matching at any depth regardless of case, whole subtrees stop being indexed and their existing rows are cleared on the next update scan by the same statement a vanished file uses, favourites and play history keep their stored metadata so emptying the list brings the same track ids back, and the pruned count is reported apart from the missing count; the front-end cache rises to v104; version and download pointers unified on 1.10.1.09: a selectable console backdrop, the invisible waterfall fixed and a calmer scan cadence — the console background moves from a curve repainted every frame to a one-dimensional scrolling waterfall (180 columns, about 45 seconds of history, one column per poll, faded at the left), and Settings gains a 'Player console backdrop' card offering waterfall spectrum, slim bars or a mirrored soft curve, stored only as a per-browser preference with no server request; two root causes behind an invisible waterfall are cured — the strip scrolls with copy compositing instead of accumulating alpha column by column, and the erase gradient is reversed so the strip is no longer a sliver at the left edge — spectrum resolution rises from 24 to 48 bands, the palette and opacity are retuned, and the tests rasterise pixels instead of counting calls; console album art covers its frame rather than fitting it; shuffle now stops when the queue ends instead of wrapping back to the first track; the automatic incremental scan default moves from 30 to 120 minutes, with the scheduler constant, the environment fallback, the trilingual settings hint and INSTALL.md pinned together by a cross-layer gate while explicit per-source intervals and the migration conversion stay unchanged; the front-end cache rises to v101; version and download pointers unified on 1.09.1.08: the Baidu scan scope and remote-read cure with a visible incremental scan — scans walk only the mounted folder instead of indexing the whole account, remote reads ride a sequential cursor and context-bound range requests, tag materialisation copies within a byte cap while a scratch janitor sweeps the leftovers, and MP4/Ogg tags are read through ranges instead of whole-file downloads; the scan commit transaction drops its filesystem probes and hot read-only queries ride the read-only pool, so a running scan no longer stalls the whole console; a playback-scoped /library/scans summary feeds a site-wide incremental-scan banner; playback modes only touch the unplayed queue; the local node's output list and the active-device list drop network players; the host node now defaults to 'Local audio' in all three languages with its output list collapsed by default; album art bleeds to the card edge; the front-end cache rises to v96; version and download pointers unified on 1.08. 1.07: the playback and browse hot paths are decoupled and faster - a read-only connection pool keeps hot browse and playback reads off the single writer, play counts ride a maintained column, and the browse cache survives playback writes and expires by library generation; the play POST answers once the session is installed while handshake and old-stream teardown finish in the background, post-install handshake failures surface through polling as a toast and a player-bar hint, and handoff keeps synchronous handshake semantics; Baidu live folder browsing now lands directly in the mounted directory; the console hides pairing and passcode actions on speakers that need neither; the player-console spectrum backdrop eases continuously, removing the poll-paced mechanical feel, with the front-end cache at v86; version and download pointers unified on 1.07. 1.06 a per-speaker RAOP compatibility switch: legacy RAOP receivers such as the FiiO SR11 that reject RTSP handshakes without the Apple-Challenge header can be cast to once it is on, negotiating the encrypted AirPlay 1 handshake; native AirPlay 2 speakers are unaffected and disabled in the UI. Mount management now locks non-blockingly, so operations during a scan return 409 library_busy fast instead of appearing to hang. The settings cover-fill card is trimmed to a single cumulative progress bar (filled / to-fill). Baidu Netdisk links resolve through the numeric fs_id batch filemetas API, fixing large-file failures, and cloud-source folder browsing is decoupled from scanning with on-demand live listing. Front-end cache rises to v84; version and download pointers unify on 1.06. 1.05 rejudges DLNA renderer presence on SSDP advertisement intervals instead of terminal heartbeats, ending the periodic false-offline marks and the playback failures behind them; cloud-drive scans surface the first audio-file read failure of the round verbatim in live progress, the scan report and a single server-log line, while a read-failure-rate breaker aborts a hopeless walk once 90% or more of 50+ sampled reads fail, keeping indexed rows and leaving the mount usable; a tripped source’s scheduled scans back off exponentially from one hour to twelve and clear on any clean round, with manual rescans unaffected; folder browsing answers cold clicks from durable snapshots with identical concurrent requests coalesced into one computation, removing the roughly two-second full-library rescan, invalidated through a restart-durable library generation bumped by scans, source edits and play-history writes; the console player row sheds its connection-state, output-rate and playing/paused badges along with the trilingual copy left unreferenced; the service worker cache moves to v83 and all version and download pointers unify at 1.05. 1.04 restores the pre-shuffle sequence queue when leaving shuffle (persisting sequence_order), drives the playback console's frequency-response backdrop from the live spectrum of the playing track, removes the reshuffle button and its reshuffle API parameter, unifies queue and track durations to zero-padded clock formatting (mm:ss, or hh:mm:ss from an hour), and lands the convert-transparency batch: ALSA plug fallback (format/rate conversion) is disclosed across server events, ZAT messages and console marks, S16 software volume gains TPDF dither, terminals report their real ALSA buffer frame count, a transient seeking state appears while a seek reopens the chain, and the Android console explains the locked volume slider during bit-perfect play; moves CACHE_VERSION to v82 and unifies version and download pointers at 1.04. 1.03 fixes silent track switches after a drained gapless reuse (ALSA/AAudio/USB outputs reactivate before reuse and rebuild on write failure), the playback-latency histogram overflow-bucket panic, adds tar.gz self-upgrade for non-Debian terminals, pins local audio first with folded playback devices, a frequency-response backdrop on the playback console and reshuffles when tracks are enqueued in shuffle mode, moves CACHE_VERSION to v78 and unifies version pointers at 1.03. 1.02 fixes old Safari compatibility (AudioContext.resume returning undefined caused a TypeError and hid progressively revealed content), completes the website's trilingual 404, language routing and WebAudio, lands language-audit regression fixes across web dictionaries, Android strings, PlaybackMediaSession and English Go errors, slims the Linux and Android terminal consoles to read-only playback with full trilingual copy, and moves the service worker cache to v76; all version and download pointers move to 1.02. 1.01 lands the settings-polish and shuffle-UX branches with drag-reorderable shuffled queues, a reshuffle button and the service worker cache at v74. 0.97 puts shuffle in the queue itself (shuffle_order retires, dragging works while shuffled, stepping goes by position), collapses the settings maintenance cards from ten to seven with a tags vocabulary and previews that quote counts and bytes first, requires a confirm token on text repair, and has the server capture the Baidu callback so authorization survives a blocked popup. 1.0 resumes playback from the break point after a sub-30-second reconnect (a queue change during the outage gives up and a STOP frees the sound card), an advance-tagged STOP keeps the output handle alive for 5 seconds to narrow track gaps, a vanished device reports device_gone on all three platforms and degrades through node default, terminal default, other activated outputs or a stop notification, play history gains persisted pins, Baidu sources re-authorize in one click, the second UE/UI wave closes 28 fixes and a zero-dependency i18n dead-key audit gates CI with the cache at v73; 0.99's network-playback-device layer, the phone's playlists shortcut and white-box terminal health with offline, temperature and CPU alerts plus the SPKI-pin plaintext refusal carry over; 0.98's sidebar sub-menu and direct settings button carry over. Precomputed first-screen reads behind a library-generation cache, DTS-in-WAV playback and the gated USB ingest carry over. mDNS discovery with a subnet fallback and TLS ZAT streaming with SPKI pinning plus a plaintext fallback for older terminals carry over, the LAN stays reachable without a pairing code and public access still needs HTTPS or a server-local connection. Availability is subject to the v1.14 automated verification result.">
+<meta name="twitter:title" content="Zephyr HiFi Kit · One library. Every room. (v1.14)">
+<meta name="twitter:description" content="A self-hosted Hi-Fi music library and multi-endpoint player: one Linux / Windows server runs the library and your players, streaming bit-perfect audio to Linux, Android and Windows plus AirPlay / DLNA devices.">
 <meta name="twitter:image" content="https://zephyr.hk/og.png">
-<meta name="twitter:image:alt" content="Zephyr HiFi Kit · 和风HiFi音乐播放套件 — the single delivery source for your Hi-Fi fleet">
+<meta name="twitter:image:alt" content="Zephyr HiFi Kit · 和风HiFi音乐播放套件 — One library. Every room.">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="icon" href="favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -44,67 +44,48 @@
       "@type": "WebSite",
       "name": "Zephyr HiFi Kit",
       "alternateName": "和风HiFi音乐播放套件",
-      "url": "https://zephyr.hk/",
+      "url": "https://zephyr.hk/en.html",
       "inLanguage": "en"
     },
     {
       "@type": "SoftwareApplication",
       "name": "Zephyr HiFi Kit",
       "alternateName": "和风HiFi音乐播放套件",
-      "url": "https://zephyr.hk/",
+      "url": "https://zephyr.hk/en.html",
       "image": "https://zephyr.hk/og.png",
-      "screenshot": "https://zephyr.hk/og.png",
-      "description": "Zephyr HiFi Kit (和风HiFi音乐播放套件) 1.14: one library, one set of favorites, one set of habits — your music follows your heart. 1.14: a signed channel manifest becomes the primary source for update decisions — stable.json carries an ed25519 sidecar .sig, the server verifies before parsing and checks sha256 and size after download, and a sequence rollback, an expired not_after, a failed signature or an invalid document are hard failures that keep the current version and the last valid manifest, so only a transport failure lets the legacy GitHub Releases feed answer, marked trust=fallback; the cached manifest is re-verified after a restart and backoff is two-tier. min_from spells the limit that older servers cannot read the new manifest: instances below the floor turn Apply now into a manual upgrade and skip auto-apply, while terminal targets come from the compatibility matrix within min_server/max_server instead of waiting for the server, and the official address https://zephyr.hk/update/v1/stable.json plus the release keys are built in so zero configuration follows the signed source, with HIFIHUB_UPDATE_MANIFEST for an internal or mainland mirror, HIFIHUB_UPDATE_CHANNEL for the channel, HIFIHUB_RELEASE_KEYS to append keys during a rotation and HIFIHUB_ARTIFACT_HOSTS for artifact domains; cmd/release-keygen and cmd/release-manifest sign and re-verify, -pubkey answers before signing whether shipped instances would trust that key, and release-manifest.yml publishes the document to docs/update/v1/ on the default branch rather than trading the whole site for a separate gh-pages branch. The server's own host node gained system information: the local node samples in-process (source=live) while a terminal answers its last heartbeat (source=heartbeat), the host row no longer reports the server process CPU and memory as whole-machine readings, and local network diagnostics plus the package health check run inside the server itself — probe targets fixed by the package so no port scanner wears a console badge, system changes refused with the command to copy, a node_command_host audit row every round, and no apt-get update since the service account cannot write the package lists, index staleness reported instead. The queue Clear button became a two-choice menu where clearing unplayed tracks drops only the tail past the cursor and lets the current track finish, and all three equaliser modes became usable: the graphic mode draws a read-only composite response curve above the faders, the parametric curve turns into a control (drag for frequency and gain, wheel for Q, a touch hold for band width, double-click to add a band, right-click to delete, capped at the server's limit) and presets became thumbnail curve cards with an A/B slot and a dashed reference line; the front-end cache rises from v104 to v107 with this batch and version and download pointers unified on 1.11.1.10: self-update on a hardened install now hands off to a root swap helper — ProtectSystem=strict makes /usr read-only inside the service's own namespace, so the unprivileged account can neither create /usr/bin/hifihub-server.new nor restart the unit, and pressing Upgrade only returned a bare read-only file system; the updater first probes whether the target directory is writable and, when it is not, stages the verified bundle atomically under the data directory and publishes pending.upgrade, letting the hifihub-apply-update.path unit (systemd PathExists) start the root helper, which re-checks the release SHA256SUMS, re-runs the bundle's own checksum gate, swaps the binary atomically keeping .prev and restarts the unit, with the outcome or the helper's rejection reason reported straight back to the console and a stage directory inside the private /tmp detected and explained rather than silently failing; nothing about the sandbox or polkit is relaxed, install.sh ships the helper trio and uninstall.sh removes it, and new tests plus a cross-layer gate pin the marker names and the two-part version form shared between Go and the shell helper; the player bar switches to its stacked layout from about 1300px down, because the desktop four-column grid measured needs roughly 1262px of viewport and the old 1020px breakpoint left 1021 to 1300px — a macOS Safari window, a landscape tablet or desktop zoom past 100% — clipping the heart and the right-hand cluster away, so the heart now shares the summary row and the EQ/volume cluster takes its own row while the 640px phone layout stays as it was; Safari compatibility gains -webkit- twins for 9 backdrop-filter declarations, a vh fallback before all 4 100dvh uses and a compatible replacement for 4 Object.hasOwn calls, with the EQ vertical faders left as they are; new static front-end assertions pin the stacked range and the prefixed twins; album double-counting resolved — an album kept on both the NAS and a cloud source now states its source count on the card and splits by source on the album page, duplicates a downloader left behind with a _YYYYMMDDHHMMSS timestamp suffix are marked in tracks.dup_of and skipped by browsing, statistics, the artist index and similar albums until expanded on request, with no file on disk touched; sources gain an ignored-directory list — the settings page takes entries relative to that source's root, a bare folder name matching at any depth regardless of case, whole subtrees stop being indexed and their existing rows are cleared on the next update scan by the same statement a vanished file uses, favourites and play history keep their stored metadata so emptying the list brings the same track ids back, and the pruned count is reported apart from the missing count; the front-end cache rises to v104; version and download pointers unified on 1.10.1.09: a selectable console backdrop, the invisible waterfall fixed and a calmer scan cadence — the console background moves from a curve repainted every frame to a one-dimensional scrolling waterfall (180 columns, about 45 seconds of history, one column per poll, faded at the left), and Settings gains a 'Player console backdrop' card offering waterfall spectrum, slim bars or a mirrored soft curve, stored only as a per-browser preference with no server request; two root causes behind an invisible waterfall are cured — the strip scrolls with copy compositing instead of accumulating alpha column by column, and the erase gradient is reversed so the strip is no longer a sliver at the left edge — spectrum resolution rises from 24 to 48 bands, the palette and opacity are retuned, and the tests rasterise pixels instead of counting calls; console album art covers its frame rather than fitting it; shuffle now stops when the queue ends instead of wrapping back to the first track; the automatic incremental scan default moves from 30 to 120 minutes, with the scheduler constant, the environment fallback, the trilingual settings hint and INSTALL.md pinned together by a cross-layer gate while explicit per-source intervals and the migration conversion stay unchanged; the front-end cache rises to v101; version and download pointers unified on 1.09.1.08: the Baidu scan scope and remote-read cure with a visible incremental scan — scans walk only the mounted folder instead of indexing the whole account, remote reads ride a sequential cursor and context-bound range requests, tag materialisation copies within a byte cap while a scratch janitor sweeps the leftovers, and MP4/Ogg tags are read through ranges instead of whole-file downloads; the scan commit transaction drops its filesystem probes and hot read-only queries ride the read-only pool, so a running scan no longer stalls the whole console; a playback-scoped /library/scans summary feeds a site-wide incremental-scan banner; playback modes only touch the unplayed queue; the local node's output list and the active-device list drop network players; the host node now defaults to 'Local audio' in all three languages with its output list collapsed by default; album art bleeds to the card edge; the front-end cache rises to v96; version and download pointers unified on 1.08. 1.07: the playback and browse hot paths are decoupled and faster - a read-only connection pool keeps hot browse and playback reads off the single writer, play counts ride a maintained column, and the browse cache survives playback writes and expires by library generation; the play POST answers once the session is installed while handshake and old-stream teardown finish in the background, post-install handshake failures surface through polling as a toast and a player-bar hint, and handoff keeps synchronous handshake semantics; Baidu live folder browsing now lands directly in the mounted directory; the console hides pairing and passcode actions on speakers that need neither; the player-console spectrum backdrop eases continuously, removing the poll-paced mechanical feel, with the front-end cache at v86; version and download pointers unified on 1.07. 1.06 a per-speaker RAOP compatibility switch: legacy RAOP receivers such as the FiiO SR11 that reject RTSP handshakes without the Apple-Challenge header can be cast to once it is on, negotiating the encrypted AirPlay 1 handshake; native AirPlay 2 speakers are unaffected and disabled in the UI. Mount management now locks non-blockingly, so operations during a scan return 409 library_busy fast instead of appearing to hang. The settings cover-fill card is trimmed to a single cumulative progress bar (filled / to-fill). Baidu Netdisk links resolve through the numeric fs_id batch filemetas API, fixing large-file failures, and cloud-source folder browsing is decoupled from scanning with on-demand live listing. Front-end cache rises to v84; version and download pointers unify on 1.06. 1.05 rejudges DLNA renderer presence on SSDP advertisement intervals instead of terminal heartbeats, ending the periodic false-offline marks and the playback failures behind them; cloud-drive scans surface the first audio-file read failure of the round verbatim in live progress, the scan report and a single server-log line, while a read-failure-rate breaker aborts a hopeless walk once 90% or more of 50+ sampled reads fail, keeping indexed rows and leaving the mount usable; a tripped source’s scheduled scans back off exponentially from one hour to twelve and clear on any clean round, with manual rescans unaffected; folder browsing answers cold clicks from durable snapshots with identical concurrent requests coalesced into one computation, removing the roughly two-second full-library rescan, invalidated through a restart-durable library generation bumped by scans, source edits and play-history writes; the console player row sheds its connection-state, output-rate and playing/paused badges along with the trilingual copy left unreferenced; the service worker cache moves to v83 and all version and download pointers unify at 1.05. 1.04 restores the pre-shuffle sequence queue when leaving shuffle (persisting sequence_order), drives the playback console's frequency-response backdrop from the live spectrum of the playing track, removes the reshuffle button and its reshuffle API parameter, unifies queue and track durations to zero-padded clock formatting (mm:ss, or hh:mm:ss from an hour), and lands the convert-transparency batch: ALSA plug fallback (format/rate conversion) is disclosed across server events, ZAT messages and console marks, S16 software volume gains TPDF dither, terminals report their real ALSA buffer frame count, a transient seeking state appears while a seek reopens the chain, and the Android console explains the locked volume slider during bit-perfect play; moves CACHE_VERSION to v82 and unifies version and download pointers at 1.04. 1.03 fixes silent track switches after a drained gapless reuse (ALSA/AAudio/USB outputs reactivate before reuse and rebuild on write failure), the playback-latency histogram overflow-bucket panic, adds tar.gz self-upgrade for non-Debian terminals, pins local audio first with folded playback devices, a frequency-response backdrop on the playback console and reshuffles when tracks are enqueued in shuffle mode, moves CACHE_VERSION to v78 and unifies version pointers at 1.03. 1.02 fixes old Safari compatibility (AudioContext.resume returning undefined caused a TypeError and hid progressively revealed content), completes the website's trilingual 404, language routing and WebAudio, lands language-audit regression fixes across web dictionaries, Android strings, PlaybackMediaSession and English Go errors, slims the Linux and Android terminal consoles to read-only playback with full trilingual copy, and moves the service worker cache to v76; all version and download pointers move to 1.02. 1.01 lands the settings-polish and shuffle-UX branches — music-source actions fold behind a more menu, cover-fill tiles show progress and poll while running, maintenance and cleanup actions get independent busy states, shuffled queues can be drag-reordered, and the player console adds a reshuffle button; the service worker cache moves to v74. 0.97 puts the shuffle order in the queue: enabling shuffle writes the anchored Fisher-Yates permutation into playback_queue.track_ids and clears the hidden shuffle_order column, next/previous and the end-of-queue wrap step by position, legacy rows fold their frozen order lazily on first read, edits during shuffle keep the listener's order, and the console drops its drag gate and repaints from the mode-switch response. Settings collapses backup and maintenance from ten cards to seven — album regrouping loses its entry because the re-scan, tag fill and tag repair each regroup what they touch, while /settings/maintenance/album-regroup stays for upgrade backfill — the library sense of metadata reads tags across three languages, and both destructive cleanups quote live counts and bytes through GET /settings/maintenance/orphan-covers-preview behind the idle gate that answers 409 maintenance_playback_active while anything plays. POST /settings/maintenance/text-repair now requires a body confirm value of REPAIR and answers 400 text_repair_confirmation_required otherwise, which is incompatible with a console cached from an earlier release. The Baidu wizard always ends in POST /mounts/baidu/token with an empty code allowed, so a popup that is blocked or unreadable across origins still exchanges through the code the server listener captured, and 504 oauth_callback_timeout gets its own message naming the address the device must reach. 1.0 catches playback's breaks, gaps and unplug events: a terminal that reconnects under 30 seconds after dropping off resumes from the break point on its own (T12②), a queue change during the outage abandons the resume and the server sends a STOP to release the sound card, and a track whose transcode chain cannot seek back replays whole; STOP now carries an advance hint (T10①) so the agent keeps its output handle alive for a 5-second window, tightening the gap between consecutive tracks; all three platforms report a vanished output device (T13 device_gone) and the server degrades through node default → terminal default → another activated output → a stop-with-notification when nothing is left, with Windows catching removal idempotently through 2-second polling and errno paths; play history gains pins — recent_pins persists on the server, pinned rows sort first, and the console's history-row pin button no longer reshuffles the DOM; a Baidu Netdisk source row gains re-authorization that refreshes the token and remounts in one click while directories, indexes and scan settings stay untouched, and the SSR probe's exit 127 is fixed; shuffle mode now re-shuffles a whole-album or playlist queue replacement anchored on the first requested track; the second UE/UI wave (28 fixes across waves one to four) lands copy and interaction corrections for library browsing, favorites, settings, experience, the terminal hub, topology and playback access, plus the terminal task queue (T18), docs (T2/P2-5) and copy folding (S1/S3/S5); the i18n dead-key audit gate (S6) enters CI with a zero-dependency scripts/i18n-deadkeys.cjs and the front-end dead-key baseline drops to zero; the front-end service worker CACHE_VERSION moves from v64 to v73. Everything 0.99 introduced carries in: the dedicated network-playback-device layer listing online DLNA renderers and AirPlay speakers with their enabled state and failure reasons, the phone's cast shortcut swapped for playlists, agent heartbeats reporting process-level CPU and memory from /proc/self plus the process holding the DAC with whole-machine and agent-own usage split, the node_offline, node_temp (≥80 °C) and node_cpu (≥90 %) alert rules with their 24-hour post-acknowledgement hysteresis, IR volume keys driving ±5 % steps and mute against the ZAT snapshot volume, the aggressive 1s,1s,2s,2s… capped-at-5s reconnection schedule for the first 30 seconds, pinned terminals refusing the plaintext fallback on TLS probe timeout or handshake failure with the reason recorded in the snapshot detail, players showing the negotiated output_rate with a warning badge, and the PWA offline cold start fixed by inlining ZEPHYR_CONFIG into index.html. Everything 0.98 introduced carries in full: the playback-devices entry expanding back into topology, device list and packages & sources in the sidebar, the direct settings button replacing the topbar account menu with the display-name field and lock-administrator inside the settings page, in-place absolute-path repair for local folder sources, SMB adoption of system CIFS mounts with local→SMB relabeling, the topology card folding the server's local audio outputs into an expandable list, and POST /mounts/baidu/token carrying its own 130-second front-end timeout aligned with the two-minute server-side callback wait. The 0.96 work stays: precomputed home reads (new-albums and stats, a generation-keyed cache with weak ETags, one gzip layer), DTS-in-WAV detection with the integer -ac 2 downmix and in-graph limiter, the confirm-before-ingest USB gate and the bundled udev chain. Terminals still find the server over mDNS with a subnet sweep and the signed /api/v1/discover probe as fallback, ZAT streaming still sniffs TLS versus plaintext on the first byte with the terminal pinning the server SPKI, and un-upgraded terminals stay reachable in plaintext under the default auto policy. Public and non-private origins still require HTTPS or a server-local connection, and the public / playback / admin layers remain denied by default. Covers live outside SQLite addressed by content hash; release 1.14 availability is subject to the automated verification result.",
+      "screenshot": "https://zephyr.hk/img/console-player.jpg",
+      "description": "Zephyr HiFi Kit v1.14 is a self-hosted Hi-Fi music library and multi-endpoint playback platform: one Linux / Windows server manages the library and the players; tracks, tags, favorites and play history are kept once, on the server, and reach Linux, Android and Windows terminals bit-perfect over the native ZAT protocol, with DLNA renderers and AirPlay speakers joining in. Server and terminals update themselves over an ed25519-signed channel, one command away from install.",
       "applicationCategory": "MultimediaApplication",
-      "applicationSubCategory": "Hi-Fi fleet management and artifact delivery",
-      "operatingSystem": "Linux multi-arch server; Windows amd64 server; Linux management and audio terminals amd64 / arm64 / armhf; Android 8.0+ (arm64 / armv7)",
+      "applicationSubCategory": "Self-hosted music server with multi-endpoint playback",
+      "operatingSystem": "Multi-architecture Linux server; Windows amd64 server; Linux terminals amd64 / arm64 / armhf; Android 8.0+; DLNA / AirPlay compatible devices",
       "softwareVersion": "1.14",
       "license": "https://www.gnu.org/licenses/agpl-3.0.html",
       "downloadUrl": "https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/tag/v1.14",
-      "installUrl": "https://zephyr.hk/#install",
+      "installUrl": "https://zephyr.hk/en.html#install",
       "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
       "featureList": [
-        "Unified orchestration for multi-terminal Hi-Fi fleets (Roon Bridge / HQPlayer NAA / system updates)",
-        "GPG-signed artifact repository and BOM desired state",
-        "Ring-based staged rollouts with automatic rollback on failure",
-        "Playback gating on both the server and the terminal",
-        "Seat licensing with offline license verification",
-        "Operation log and command channel",
-        "SMB/CIFS library mounts with audio format detection (WAV / FLAC)",
-        "ZAT streaming protocol with bit-perfect ALSA playback on Linux audio terminals (management terminals contain no ALSA playback)",
-        "Local server playback through the host default output — WinMM on Windows, aplay/pw-play/paplay on Linux — without consuming a terminal seat",
-        "Cross-device playback handoff that preserves progress and leaves the source queue intact",
-        "Integrated Add Tracks panel with playlists and playback-device handoff",
-        "Linux terminal compatibility checks and armhf audio packages",
-        "SSH enrollment with a terminal-reachable server URL derived from local network routes",
-        "Local artifact upload with automatic deb/tar.bz2 metadata analysis and signed atomic import",
-        "Mobile fullscreen playback console with safe-area-aware compact layout",
-        "EQ controls that illuminate while the equalizer is enabled",
-        "Linux terminal media-key playback controls with hotplug support",
-        "Release-level album grouping so multi-artist compilations stay together, with localized various-artist names",
-        "Rewritten mojibake scoring, per-track CUE parsing and forced re-parse backfill for existing catalogs",
-        "Albums sorted by newest added first, file modification time for scan-batch ties, plus artist, play-count and seeded random ordering",
-        "Server-signed local packages: uploads are signed with the server keyring before import, no detached .asc required",
-        "Double-click a playback queue row to start that track",
-        "Content-addressed artwork storage with one-time migration, maintenance reporting and whole-directory backup guidance",
-        "Management build: pure-Go single binary, single SQLite file, runs offline on an intranet; audio build: CGO + libFLAC + ALSA"
+        "One library: tracks, tags, favorites and play history are maintained once, on the server",
+        "Native ZAT streaming: TLS with SPKI fingerprint pinning, reconnect and resume within 30 s",
+        "Bit-perfect output: native FLAC and integer WAV decode, ALSA / AAudio straight to the DAC, every conversion disclosed",
+        "DLNA renderers and AirPlay speakers join; every device keeps its own queue, volume and EQ",
+        "mDNS auto-discovery, falling back to subnet scan and signed probes when the port is taken or multicast is missing",
+        "Signed self-update: stable.json leads the manifest via an ed25519 sidecar; verify first, apply after, keep the status quo on failure",
+        "One-command install: Linux install.sh, Windows install.ps1, ghcr.io container image and Android APK",
+        "Trilingual UI (Simplified Chinese, Traditional Chinese, English); missing keys and dead bindings are blocked by CI"
       ],
       "audience": {
         "@type": "Audience",
-        "audienceType": "Hi-Fi fleet operators, listening rooms, audio showrooms, whole-home multi-device audio integrators"
+        "audienceType": "Home and small commercial listening rooms; multi-room music integrators"
       }
     },
     {
       "@type": "FAQPage",
       "mainEntity": [
-        { "@type": "Question", "name": "Does the server need internet access?", "acceptedAnswer": { "@type": "Answer", "text": "No. Master key operations and license issuance can run fully offline, and the whole chain can operate inside an isolated LAN. Terminal installers fetch packages from the server's /dl/ and never reach the public internet." } },
-        { "@type": "Question", "name": "Why no online builds or binary patches?", "acceptedAnswer": { "@type": "Answer", "text": "Online builds would require built-in cross toolchains, which is unacceptable in size and attack surface; binary patches would break the signature chain. Both were removed in favor of one verifiable path: offline/CI build → sign → upload to the repository." } },
-        { "@type": "Question", "name": "Will upgrades interrupt a terminal that is playing?", "acceptedAnswer": { "@type": "Answer", "text": "No. Playback gating runs on both the server and the terminal, and jobs enter waiting_idle until the terminal is free. System upgrades, service stops, and shutdown are blocked during playback as well." } },
-        { "@type": "Question", "name": "How does licensing work?", "acceptedAnswer": { "@type": "Answer", "text": "The server ships with authorization for 3 terminals. Beyond that, a private issuer signs expansion licenses offline; the server verifies them with the issuer's public key and tracks seat usage. Terminals need no certificate." } },
-        { "@type": "Question", "name": "How do staged rollouts advance?", "acceptedAnswer": { "@type": "Answer", "text": "Ring percentages must sum to 100, and the bound BOM version must already be published. While the current ring has unfinished jobs, advancing returns 409 so a failure does not spread. Changes can be undone." } },
-        { "@type": "Question", "name": "Where does console authentication happen?", "acceptedAnswer": { "@type": "Answer", "text": "The console has built-in single-admin authentication; first run walks you through setting the admin name and password. Opening it from the server itself or from the same local network acts as the administrator, with no password prompt. Anywhere else, admin operations are accepted over HTTPS, from the server's own localhost, or — with the shipped default HIFIHUB_ADMIN_ALLOW_HTTP=true — over plain HTTP from a private/LAN address. What counts is the address the connection arrived from: X-Forwarded-For is believed only when that address is itself this machine or a host inside the network, so a client on the internet gains nothing by claiming a LAN address, and TLS forwarding headers are never trusted. Set HIFIHUB_LAN_ADMIN=false to ask every device for the password again." } },
-        { "@type": "Question", "name": "What if I delete a BOM version or a terminal by mistake?", "acceptedAnswer": { "@type": "Answer", "text": "BOM keeps its full version history and can be rolled back; a rollback creates a new published version instead of overwriting history. Deregistered terminals can be restored." } },
-        { "@type": "Question", "name": "Which terminal hardware is supported?", "acceptedAnswer": { "@type": "Answer", "text": "Linux installers detect amd64, arm64, and armhf automatically, covering x86 mini PCs, Raspberry Pi 4/5 (64-bit), and Raspberry Pi 2/3 (32-bit). There is also an Android terminal APK for Android 8.0+ devices on arm64 / armv7, with bit-perfect output through AAudio." } }
+        { "@type": "Question", "name": "Does the server need internet access?", "acceptedAnswer": { "@type": "Answer", "text": "No. Verification only uses public keys, and the master key plus licenses can be minted offline; installers and update manifests can point at an intranet mirror, so the whole chain closes inside an air-gapped LAN. Terminal installers pull packages from the server's /dl/ path and never touch the public internet." } },
+        { "@type": "Question", "name": "Which audio files are supported? Is it bit-perfect?", "acceptedAnswer": { "@type": "Answer", "text": "FLAC and 16/24-bit integer WAV decode natively on the server and play out bit-perfect; DSF/DFF ride DoP (stereo, up to roughly DSD256); MQA and MQA-CD are detected and passed through untouched for the DAC to unfold; MP3 / AAC / ALAC / OGG / OPUS are catalogued as usual and streamed file-intact when the DLNA device declares support. Any conversion (plugin fallback, downmix) is disclosed end-to-end in the console." } },
+        { "@type": "Question", "name": "Can different rooms play different songs?", "acceptedAnswer": { "@type": "Answer", "text": "Yes. Every playback device owns its queue, play mode and volume while sharing the same library, favorites and listening stats; an idle device starts playing as soon as something is queued. The server performs no cross-terminal clock sync, so this is not a synchronised multi-room system; for one soundstage across the whole house pick speakers with built-in sync." } },
+        { "@type": "Question", "name": "How do phones and tablets fit in?", "acceptedAnswer": { "@type": "Answer", "text": "Any arm64 / armv7 device on Android 8.0+ installs the v1.14 APK, then joins with the server address and a one-time token, playing bit-perfect through AAudio. The console itself is a PWA, so a phone browser can add it to the home screen too." } },
+        { "@type": "Question", "name": "Is it paid? How does licensing work?", "acceptedAnswer": { "@type": "Answer", "text": "The software is free and open source under GNU AGPL-3.0. The server ships with 3 terminal licenses; beyond that a private issuer can mint additional licenses offline, and the server only verifies signatures and tallies seat usage. Terminals never need to buy their own certificate." } }
       ]
     }
   ]
@@ -134,26 +115,17 @@
       </span>
     </a>
     <nav class="links" id="nav-links" aria-label="Page navigation">
-      <a href="#scenarios" data-spy="scenarios">Scenarios</a>
-      <a href="#features" data-spy="features">Capabilities</a>
-      <a href="#architecture" data-spy="architecture">Architecture</a>
-      <a href="#security" data-spy="security">Security</a>
+      <a href="#features" data-spy="features">Features</a>
       <a href="#demo" data-spy="demo">Demo</a>
       <a href="#install" data-spy="install">Install</a>
-      <a href="#specs" data-spy="specs">Specs</a>
-      <a href="#faq" data-spy="faq">FAQ</a>
+      <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md" target="_blank" rel="noopener">Docs</a>
+      <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit" target="_blank" rel="noopener">GitHub</a>
     </nav>
     <div class="nav-act">
-      <a class="lang-switch" href="index.html" hreflang="zh-Hant" lang="zh-Hant" data-lang-switch title="繁體中文">繁</a>
-      <a class="lang-switch" href="zh.html" hreflang="zh-CN" lang="zh-CN" data-lang-switch title="简体中文">简</a>
-      <button class="snd bgm" id="bgm" type="button" aria-pressed="true" title="Background music: this site only — it never touches the player console or local audio">
-        <span class="bgm-ico" aria-hidden="true"></span><span id="bgm-txt">Music on</span>
-      </button>
-      <a class="btn gold sm" href="https://github.com/Eyebright/Zephyr-HiFi-Kit" target="_blank" rel="noopener">
-        <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.14-.28-.15-.68-.52-.01-.53.63-.01 1.09.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 2-.27c.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
-        GitHub
-      </a>
-      <button class="burger" id="burger" type="button" aria-label="Open navigation" aria-expanded="false"><span></span><span></span><span></span></button>
+      <a class="lang-switch" href="index.html" hreflang="zh-Hant" lang="zh-Hant" data-lang-switch title="Switch to Traditional Chinese">繁</a>
+      <a class="lang-switch" href="zh.html" hreflang="zh-CN" lang="zh-CN" data-lang-switch title="Switch to Simplified Chinese">简</a>
+      <a class="btn gold sm" href="#install">Download v1.14</a>
+      <button class="burger" id="burger" type="button" aria-label="Open menu" aria-expanded="false"><span></span><span></span><span></span></button>
     </div>
   </div>
   <div class="nav-prog" id="nav-prog" aria-hidden="true"></div>
@@ -163,301 +135,142 @@
 
 <!-- ══════════ HERO ══════════ -->
 <section class="hero" id="top">
-  <canvas id="hero-cv" aria-hidden="true"></canvas>
   <div class="hero-in">
-    <div class="hero-copy">
-      <div class="eyebrow rv" style="--d:0ms"><span class="dot"></span>MUSIC FOLLOWS YOUR HEART · ONE LIBRARY · EVERY ROOM</div>
-      <h1 class="rv" style="--d:70ms">Like a gentle breeze,<br><span class="grad-warm">music follows your heart</span></h1>
-      <p class="lede rv" style="--d:150ms">
-        Living room, study, listening room, showroom — the library, favorites, and playlists are maintained once, on the server.
-        Wherever you listen, your music and your habits come with you; Roon / HQPlayer / Raspberry Pi / Android terminals share one
-        interface, so changing rooms never means rescanning the library, rebuilding playlists, or relearning the controls. One Linux or
-        Windows server converges the whole fleet: signed artifacts, staged rollouts, playback gating, seat licensing, and bit-perfect
-        delivery of SMB library audio to terminals over the ZAT protocol. <b>Management builds are pure Go with a single SQLite file and
-        an embedded console; audio builds use CGO + libFLAC + ALSA.</b>
-      </p>
-      <div class="hero-cta rv" style="--d:230ms">
-        <a class="btn gold" href="#install">Deploy now<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M3 8h10M9 4l4 4-4 4"/></svg></a>
-        <a class="btn line" href="#demo">Drive the fleet demo</a>
-        <a class="btn ghost" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/tag/v1.14" target="_blank" rel="noopener">Download v1.14</a>
+    <div class="hero-kick rv" style="--d:0ms">ZEPHYR HIFI KIT · v1.14 · AGPL-3.0</div>
+    <h1 class="rv" style="--d:70ms">One library.<br><span class="grad-warm">Every room.</span></h1>
+    <p class="hero-brand rv" style="--d:130ms">As a gentle breeze — music follows your heart</p>
+    <p class="hero-lede rv" style="--d:180ms">A self-hosted Hi-Fi music library and multi-endpoint player. One Linux / Windows server runs the library and every player, streaming bit-perfect audio to Linux, Android and Windows plus AirPlay / DLNA devices.</p>
+    <div class="hero-cmd rv" style="--d:250ms" id="hero-cmd">
+      <div class="hc-tabs" role="group" aria-label="Choose install command">
+        <button class="hc-tab on" type="button" data-os="linux" aria-pressed="true">Linux</button>
+        <button class="hc-tab" type="button" data-os="win" aria-pressed="false">Windows</button>
       </div>
-      <ul class="hero-chips rv" style="--d:310ms">
-        <li><b>9</b>capability domains</li>
-        <li><b>3</b>terminal architectures</li>
-        <li><b>1.14</b>subject to automated verification</li>
-        <li><b>AGPL-3.0</b>copyleft license</li>
-      </ul>
+      <div class="code" data-copy id="hc-linux">
+        <button class="copy" type="button" aria-label="Copy the Linux install command">Copy</button>
+<pre><code>curl -fsSL https://zephyr.hk/install.sh | sudo bash</code></pre>
+      </div>
+      <div class="code" data-copy id="hc-win" hidden>
+        <button class="copy" type="button" aria-label="Copy the Windows install command">Copy</button>
+<pre><code>powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://zephyr.hk/install.ps1 | iex"</code></pre>
+      </div>
     </div>
-    <aside class="hero-panel rv" style="--d:380ms" aria-label="Live fleet overview">
-      <div class="hp-top">
-        <span class="hp-t">FLEET · LIVE OVERVIEW</span>
-        <span class="hp-live"><i></i>LIVE</span>
-      </div>
-      <div class="hp-kpis">
-        <div class="hp-k"><b id="hp-online">—</b><span>Online terminals</span></div>
-        <div class="hp-k"><b id="hp-play">—</b><span>Playing now</span></div>
-        <div class="hp-k"><b id="hp-jobs">—</b><span>Rollout jobs</span></div>
-      </div>
-      <div class="hp-spec" id="hp-spec" aria-hidden="true"></div>
-      <div class="hp-rows" id="hp-rows"></div>
-      <div class="hp-foot">Interactive demo · locally simulated data, not a real fleet</div>
-    </aside>
+    <div class="hero-cta rv" style="--d:310ms">
+      <a class="btn ghost" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/tag/v1.14" target="_blank" rel="noopener">Download v1.14</a>
+      <a class="hero-link" href="https://github.com/Eyebright/Zephyr-HiFi-Kit" target="_blank" rel="noopener">GitHub</a>
+      <a class="hero-link" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md" target="_blank" rel="noopener">Docs</a>
+    </div>
+    <ul class="hero-chips rv" style="--d:370ms">
+      <li>Bit-perfect output</li>
+      <li>ZAT streaming</li>
+      <li>mDNS discovery</li>
+      <li>Signed self-update</li>
+      <li>AirPlay · DLNA</li>
+      <li>Single Go binary</li>
+    </ul>
+    <div class="hero-meta rv" style="--d:420ms">Version v1.14 <span>·</span> Platforms Linux / Windows / Android / DLNA / AirPlay <span>·</span> License AGPL-3.0</div>
+  </div>
+  <div class="hero-peek rv" style="--d:480ms" aria-hidden="true">
+    <img src="img/console-player.jpg" width="1400" height="913" alt="" loading="eager">
   </div>
   <a class="scroll-hint" href="#features" aria-label="Scroll down"><span></span></a>
 </section>
 
-<!-- ══════════ MARQUEE ══════════ -->
-<div class="marquee" aria-hidden="true">
-  <div class="mq-track" id="mq-track"></div>
-</div>
-
-<!-- ══════════ SCENARIOS ══════════ -->
-<section class="sec alt" id="scenarios">
-  <div class="wrap">
-    <header class="sec-h rv">
-      <span class="kicker">SCENARIOS</span>
-      <h2>What it manages, <span class="grad-warm">and who it is for</span></h2>
-      <p>From a single listening room to a multi-terminal Hi-Fi fleet — Zephyr HiFi Kit converges Roon / HQPlayer playback terminals, x86 mini PCs, and Raspberry Pi ARM terminals onto one Linux or Windows server, with unified orchestration, signed delivery, and staged rollouts. These are the situations it is built for.</p>
-    </header>
-    <div class="bento">
-      <article class="cell rv" data-hue="amber">
-        <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></div>
-        <h3>Multi-terminal Hi-Fi fleets</h3>
-        <p>One server runs many playback terminals, and Roon Bridge, HQPlayer NAA, and system updates share a single GPG-signed delivery chain: define the desired state once and the whole fleet converges.</p>
-        <div class="agent-tags"><span>Roon Bridge</span><span>HQPlayer NAA</span><span>Fleet orchestration</span></div>
-      </article>
-      <article class="cell rv" data-hue="cyan">
-        <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2"/><circle cx="12" cy="14" r="3.4"/><circle cx="12" cy="6.5" r="1.4"/></svg></div>
-        <h3>Listening rooms and showrooms</h3>
-        <p>Demo stations and display fleets are orchestrated together and grouped by room or alias. Playback gating intercepts on both sides, so upgrades and service restarts never cut off a listening session.</p>
-        <div class="agent-tags"><span>Listening rooms</span><span>Showrooms</span><span>Playback gating</span></div>
-      </article>
-      <article class="cell rv" data-hue="green">
-        <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M9.5 21v-6h5v6"/></svg></div>
-        <h3>One library, many independent rooms</h3>
-        <p>A Raspberry Pi or mini PC in every room, all sharing one library, favorites set and listening history while each picks its own music and plays independently. One desired state for the fleet, staged upgrades room by room, terminals joining with a single command and accidental deletions that can be undone.</p>
-        <div class="agent-tags"><span>One library</span><span>Independent playback</span><span>Raspberry Pi</span><span>Grouped rollouts</span></div>
-      </article>
-      <article class="cell rv" data-hue="violet">
-        <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="8" cy="18" r="2"/></svg></div>
-        <h3>Roon / HQPlayer power users</h3>
-        <p>For enthusiasts already running Roon Core or HQPlayer: converge NAA terminals and versions onto one rollback-capable delivery source, with full BOM history kept.</p>
-        <div class="agent-tags"><span>Roon Core</span><span>HQPlayer</span><span>Version rollback</span></div>
-      </article>
-      <article class="cell rv" data-hue="magenta">
-        <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="16" rx="2"/><path d="M6.5 9l3 3-3 3M12.5 15h5"/></svg></div>
-        <h3>Operators and integrators</h3>
-        <p>Batch deployment and remote operations for clients: seat licensing, ring-by-ring rollouts, an operation log, a dedicated command channel, and mDNS / SSDP network diagnostics — all in one console.</p>
-        <div class="agent-tags"><span>Batch deployment</span><span>Seat licensing</span><span>Operation log</span></div>
-      </article>
-      <article class="cell rv" data-hue="blue">
-        <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5l-8-3Z"/><path d="M9 12h6"/></svg></div>
-        <h3>Offline and air-gapped networks</h3>
-        <p>Master keys and licenses are issued offline and the server only verifies signatures. A pure-Go single binary with a single SQLite file keeps the whole chain inside an isolated LAN with no internet access.</p>
-        <div class="agent-tags"><span>Offline signing</span><span>Isolated LAN</span><span>Pure Go</span></div>
-      </article>
-    </div>
-    <p class="scn-plat rv">Server <b>Linux multi-arch / Windows amd64</b> · Management terminals <b>amd64 / arm64 / armhf</b> · Linux audio terminals <b>amd64 / arm64 / armhf</b> (x86 mini PCs · Raspberry Pi 4/5 · Raspberry Pi 2/3) · Apps <b>Roon Bridge / HQPlayer NAA / system updates</b></p>
-  </div>
-</section>
-
-<!-- ══════════ FEATURES ══════════ -->
+<!-- ══════════ AT A GLANCE ══════════ -->
 <section class="sec" id="features">
   <div class="wrap">
     <header class="sec-h rv">
-      <span class="kicker">01 · CAPABILITIES</span>
-      <h2>Nine domains, <span class="grad-cool">all really implemented</span></h2>
-      <p>Not a roadmap, not placeholders. Every item below has corresponding Go code, API routes, and end-to-end smoke assertions in the repository.</p>
+      <span class="kicker">01 · AT A GLANCE</span>
+      <h2>At a <span class="grad-warm">glance</span></h2>
+      <p>Four sentences say what this is. Full capabilities and limits live in the README; deployment details in INSTALL.md.</p>
     </header>
-    <div class="bento">
-      <article class="cell big rv" data-hue="amber">
+    <div class="bento glance">
+      <article class="cell rv" data-hue="amber">
         <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2 3 6.5v11L12 22l9-4.5v-11L12 2Z"/><path d="M3 6.5 12 11l9-4.5M12 11v11"/></svg></div>
-        <h3>Delivery core</h3>
-        <p>An application catalog and multi-arch artifact repository, with GPG verification enforced on ingest. BOM desired state supports draft, validate, publish, import, export, and rollback to history; the job state machine runs from preflight to verification, with automatic rollback on failure.</p>
-        <ul class="ticks">
-          <li>Ingest enforces signature verification; unsigned artifacts are rejected</li>
-          <li>Full BOM version history, rollback to any published version</li>
-          <li>Playback gating: never interrupt playback, services wait for idle</li>
-          <li>10-stage job state machine with a failure rollback chain</li>
-        </ul>
-        <div class="pipeline" id="feat-pipeline" aria-label="Job state machine"></div>
+        <h3>One library</h3>
+        <p>Tracks, tags, favorites and play history are maintained once, on the server. Wherever you sit, the music and your habits follow you into that room.</p>
+        <div class="agent-tags"><span>Single source</span><span>Tag engine</span><span>Play history</span></div>
       </article>
       <article class="cell rv" data-hue="cyan">
         <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4M7 8h6M7 11h10"/></svg></div>
-        <h3>Terminal lifecycle</h3>
-        <p>One-time registration tokens (TTL optional), a three-step add wizard, terminal configuration panels, and restore after deregistration.</p>
-        <ul class="ticks"><li>Alias · room · desired BOM · DAC arbitration</li><li>Playback protection · maintenance windows · offline threshold</li><li>Deregister with undo, so mistakes are reversible</li></ul>
-      </article>
-      <article class="cell rv" data-hue="magenta">
-        <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5l-8-3Z"/><path d="m9 12 2 2 4-4"/></svg></div>
-        <h3>Licensing</h3>
-        <p>Offline-signed license activation, real-time seat usage, and per-terminal grant and revoke.</p>
-        <ul class="ticks"><li>Licenses are signed offline; the server only verifies</li><li>License and authorization gates before every rollout</li><li>Seat usage at a glance; overage is blocked immediately</li></ul>
+        <h3>Every endpoint</h3>
+        <p>Linux / Android / Windows terminals join over the native ZAT protocol; DLNA renderers and AirPlay speakers are enabled one by one. Each device owns its queue, volume and EQ without disturbing the others.</p>
+        <div class="agent-tags"><span>ZAT</span><span>Android APK</span><span>DLNA</span><span>AirPlay</span></div>
       </article>
       <article class="cell rv" data-hue="green">
         <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 18V9M9 18V5M14 18v-7M19 18v-4"/><path d="M2 21h20"/></svg></div>
-        <h3>Operations and diagnostics</h3>
-        <p>Remote apt checks and upgrades over a dedicated command channel; mDNS / SSDP / multicast network diagnostics; alerts for a kernel awaiting reboot.</p>
-        <ul class="ticks"><li>Rollouts advance ring by ring; no progress while a ring is incomplete</li><li>System upgrades gated by playback protection on both sides</li><li>Network diagnostics pinpoint discovery protocol faults</li></ul>
+        <h3>Bit-perfect</h3>
+        <p>FLAC and 16/24-bit integer WAV decode natively and reach the DAC untouched over ALSA / AAudio; DSD rides DoP, MQA passes through for the DAC to unfold; every conversion is disclosed end-to-end in the console.</p>
+        <div class="agent-tags"><span>ALSA</span><span>DoP DSD</span><span>MQA passthrough</span><span>Disclosed chain</span></div>
       </article>
       <article class="cell rv" data-hue="violet">
-        <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="8" cy="12" r="4"/><path d="M12 12h9M17 12v3M20 12v2"/></svg></div>
-        <h3>Trust root</h3>
-        <p>An offline master key, controlled signing subkeys, and a server-side public-key trust root split the work; keys can be imported and trust roots exported.</p>
-        <ul class="ticks"><li>The server never holds a private key</li><li>Terminal local console changes require the node key</li><li>Operation log with CSV / JSON export</li></ul>
-      </article>
-      <article class="cell rv" data-hue="blue">
-        <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></div>
-        <h3>Music and Audio Devices</h3>
-        <p>Start listening from the home page, with a site-wide player bar available on every page; a categorized library and favorites make picking tracks easy, and the Audio Devices manages playback devices in one place.</p>
-        <ul class="ticks"><li>Home page and site-wide player bar</li><li>Categorized library and favorites</li><li>Add and manage terminals in the Audio Devices</li></ul>
-      </article>
-      <article class="cell wide rv" data-hue="amber">
-        <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10v4M10 10v4M14 10v4M18 10v4"/></svg></div>
-        <h3>Terminal agent</h3>
-        <p>Registration, heartbeat, snapshots; job execution covers apt, dpkg, config rendering, and a systemd unit allowlist; DAC arbitration and local playback protection gates; a built-in local console (services, system updates, network diagnostics, power). It runs as root, but every action is bound by the allowlist and switches.</p>
-        <div class="agent-tags"><span>amd64</span><span>arm64</span><span>armhf</span><span>systemd allowlist</span><span>ALLOW_POWER</span><span>ALLOW_LOCAL</span><span>Node key gate</span></div>
-      </article>
-      <article class="cell wide rv" data-hue="cyan">
         <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M2 12h3l3-7 4 15 3-10 2 4h5"/></svg></div>
-        <h3>Audio stack · the ZAT protocol</h3>
-        <p>Not just orchestrating someone else's playback terminals — Zephyr HiFi Kit is a complete audio path in its own right: local folders, SMB/CIFS, WebDAV and Baidu Netdisk all feed the library, and a plugged-in USB drive is mounted read-only and waits for adoption. Containers are recognised by file header, FLAC and integer PCM WAV decode natively, an external CUE splits a whole-disc image into virtual tracks, DTS-in-WAV discs are downmixed by ffmpeg, DSF/DFF travel as DoP, and MQA / MQA-CD is detected then passed through bit-perfectly for the DAC to unfold. Audio reaches terminals over the home-grown ZAT protocol (sample-clock PTS, node-key authentication, license gating) for bit-perfect ALSA output, or is handed to LAN DLNA renderers and AirPlay speakers. Every playback device owns its queue, playback mode and equalisation.</p>
-        <ul class="ticks"><li>Local folders / SMB / WebDAV / Baidu Netdisk sources, USB drives adopted after a confirmation card</li><li>Native FLAC and integer WAV decoding, containers detected by file header, real libFLAC on the audio build</li><li>Whole-disc CUE images become virtual tracks, DTS-in-WAV is downmixed to stereo and clamped by ffmpeg</li><li>DSF/DFF over DoP (stereo, up to roughly DSD256), MQA detected and passed through for the DAC to unfold</li><li>ZAT streaming: sample-clock PTS · node-key authentication · license gating · resume after a reconnect inside 30 s</li><li>DLNA renderers get the original file when they declare support, AirPlay is pushed through cliairplay; each device keeps its own queue and 16-band EQ/PEQ</li><li>Bit-perfect ALSA output on the terminal plus the now-playing console</li></ul>
-        <div class="agent-tags"><span>Local / SMB / WebDAV / Netdisk</span><span>FLAC · WAV</span><span>CUE tracks</span><span>DoP DSD</span><span>MQA passthrough</span><span>ZAT protocol</span><span>libFLAC</span><span>DLNA</span><span>AirPlay</span><span>ALSA bit-perfect</span><span>Per-device EQ</span></div>
-      </article>
-      <article class="cell wide rv" data-hue="green">
-        <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.6-6.3"/><path d="M21 3v6h-6"/><path d="M12 8v4l3 2"/></svg></div>
-        <h3>Auto-update · server self-upgrade and terminal convergence</h3>
-        <p>The server periodically checks the release source for the latest version, verifies it three ways (feed SHA256 digest, optional GPG signature, and the in-package SHA256SUMS), then atomically swaps the binary and restarts while refreshing the terminal distribution set. Terminal agents always follow the server: signed upgrade commands go out ring by ring, and download, verification, dpkg, and restart are fully automatic; convergence is confirmed only after the heartbeat reports the new version. Failures back off and retry, and once the limit is reached they are suspended with one-click retry, while playing terminals wait for idle on their own. On an offline network, point the release source at a mirror and the loop closes.</p>
-        <ul class="ticks"><li>Triple verification plus atomic swap; a crash never leaves a half-written binary</li><li>Rings advance only when fully aligned; parallelism and retry limits are adjustable</li><li>Playback protection gates both sides, so upgrades never cut the sound</li><li>Live console state: check · upgrade · converge · retry suspended</li></ul>
-        <div class="agent-tags"><span>Release source check</span><span>SHA256 + GPG</span><span>Atomic swap</span><span>Rollout rings</span><span>Backoff retry</span><span>Playback protection</span><span>Offline mirror</span></div>
+        <h3>One-command deploy</h3>
+        <p>One curl line on Linux or one PowerShell line on Windows sets up the server and its signed update channel; each terminal joins with a single command minted by the console wizard, found over mDNS with an automatic fallback when multicast is absent.</p>
+        <div class="agent-tags"><span>install.sh</span><span>install.ps1</span><span>Docker</span><span>mDNS</span></div>
       </article>
     </div>
   </div>
 </section>
 
-<!-- ══════════ ARCHITECTURE ══════════ -->
-<section class="sec alt" id="architecture">
+<!-- ══════════ GET STARTED ══════════ -->
+<section class="sec alt" id="start">
   <div class="wrap">
     <header class="sec-h rv">
-      <span class="kicker">02 · ARCHITECTURE</span>
-      <h2>The signing chain decides <span class="grad-warm">who can deliver</span></h2>
-      <p>Artifacts enter the repository from an offline signing host; the server holds only the public-key trust root, and terminals accept only desired states that pass verification.</p>
+      <span class="kicker">02 · GET STARTED</span>
+      <h2>Three steps to <span class="grad-cool">start</span></h2>
+      <p>From install to first note in three steps; the complete walkthrough for each lives in INSTALL.md.</p>
     </header>
-    <div class="arch">
-      <div class="arch-sticky">
-        <div class="arch-card rv">
-          <svg class="arch-svg" viewBox="0 0 460 520" role="img" aria-label="Signing and delivery architecture diagram">
-            <defs>
-              <linearGradient id="gA" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffd479"/><stop offset="1" stop-color="#f6a821"/></linearGradient>
-              <linearGradient id="gC" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#34d3eb"/><stop offset="1" stop-color="#9b8cff"/></linearGradient>
-              <linearGradient id="gG" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#46e08a"/><stop offset="1" stop-color="#34d3eb"/></linearGradient>
-              <filter id="glow" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="4" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
-            </defs>
-            <g class="arch-node" data-step="0">
-              <rect x="130" y="14" width="200" height="62" rx="12"/>
-              <text x="230" y="40" class="an-t">Offline master key</text>
-              <text x="230" y="60" class="an-s">OFFLINE MASTER · NEVER ONLINE</text>
-            </g>
-            <path class="arch-link" id="al0" d="M230 76 V116" />
-            <g class="arch-node" data-step="1">
-              <rect x="130" y="116" width="200" height="62" rx="12"/>
-              <text x="230" y="142" class="an-t">Signing subkeys</text>
-              <text x="230" y="162" class="an-s">Controlled signing host · offline/CI build</text>
-            </g>
-            <path class="arch-link" id="al1" d="M230 178 V218"/>
-            <g class="arch-node" data-step="2">
-              <rect x="106" y="218" width="248" height="70" rx="12"/>
-              <text x="230" y="245" class="an-t">Server · public-key trust root</text>
-              <text x="230" y="266" class="an-s">Artifact repo + BOM + jobs + licensing</text>
-            </g>
-            <path class="arch-link" id="al2" d="M230 288 V326"/>
-            <g class="arch-node" data-step="3">
-              <rect x="106" y="326" width="248" height="62" rx="12"/>
-              <text x="230" y="352" class="an-t">enforce verification gate</text>
-              <text x="230" y="372" class="an-s">Unsigned artifacts rejected at ingest / delivery</text>
-            </g>
-            <path class="arch-link" id="al3" d="M230 388 V414 M110 414 H350 M110 414 V440 M230 414 V440 M350 414 V440"/>
-            <g class="arch-node leaf" data-step="4">
-              <rect x="52" y="440" width="116" height="58" rx="11"/>
-              <text x="110" y="466" class="an-t">Raspberry Pi</text><text x="110" y="484" class="an-s">arm64 / armhf</text>
-            </g>
-            <g class="arch-node leaf" data-step="4">
-              <rect x="172" y="440" width="116" height="58" rx="11"/>
-              <text x="230" y="466" class="an-t">x86 mini PC</text><text x="230" y="484" class="an-s">amd64</text>
-            </g>
-            <g class="arch-node leaf" data-step="4">
-              <rect x="292" y="440" width="116" height="58" rx="11"/>
-              <text x="350" y="466" class="an-t">Playback terminal</text><text x="350" y="484" class="an-s">DAC arbitration</text>
-            </g>
-            <circle class="pkt" r="4"><animateMotion dur="2.6s" repeatCount="indefinite" keyPoints="0;1" keyTimes="0;1" calcMode="linear"><mpath href="#al0"/></animateMotion></circle>
-            <circle class="pkt c2" r="4"><animateMotion dur="2.6s" begin="0.5s" repeatCount="indefinite"><mpath href="#al1"/></animateMotion></circle>
-            <circle class="pkt c3" r="4"><animateMotion dur="2.2s" begin="1s" repeatCount="indefinite"><mpath href="#al2"/></animateMotion></circle>
-          </svg>
+    <ol class="steps">
+      <li class="rv">
+        <span class="st-n">1</span>
+        <div class="st-b">
+          <h3>Install the server</h3>
+          <p>Run the command from the hero above (PowerShell on Windows, the ghcr.io image on NAS boxes). The installer locates the latest release, verifies <code>SHA256SUMS</code> and drops a systemd unit. Then open <code>http://localhost:8080/</code> to create the admin account.</p>
         </div>
-      </div>
-      <ol class="arch-steps">
-        <li class="rv" data-astep="0"><span class="as-n">01</span><div><h4>The master key stays offline</h4><p>The master key lives on media that never touches a network and is used only to issue subkeys and licenses. It never enters the server, and never enters CI.</p></div></li>
-        <li class="rv" data-astep="1"><span class="as-n">02</span><div><h4>Subkeys sign artifacts</h4><p>Builds run on an offline host or in CI, and the signing subkey issues detached signatures over artifacts. The server does no online builds and no binary patching — that would break the signing chain.</p></div></li>
-        <li class="rv" data-astep="2"><span class="as-n">03</span><div><h4>The server holds only public keys</h4><p>The server imports the public key as its trust root and owns the repository, BOM desired states, job orchestration, seat licensing, and the operation log. Private-key exposure shrinks to a single signing host.</p></div></li>
-        <li class="rv" data-astep="3"><span class="as-n">04</span><div><h4>enforce on both gates</h4><p>Ingest and delivery both verify signatures. Production must use <code>enforce</code>; <code>dev</code> is only for local integration testing. Delivery also passes the license and terminal authorization gates.</p></div></li>
-        <li class="rv" data-astep="4"><span class="as-n">05</span><div><h4>Constrained execution on terminals</h4><p>The agent runs as root, but actions are bound three ways by the systemd unit allowlist, <code>ALLOW_POWER</code> / <code>ALLOW_LOCAL</code>, and the node key. Playback protection is enforced on both the server and the terminal.</p></div></li>
-      </ol>
-    </div>
+      </li>
+      <li class="rv">
+        <span class="st-n">2</span>
+        <div class="st-b">
+          <h3>Add music sources</h3>
+          <p>Four source types: local folders, SMB/CIFS shares, WebDAV and Baidu Netdisk. A USB stick mounts read-only the moment it is plugged in, ready for one-click adoption. Scans run incrementally; tags and covers fill themselves in.</p>
+        </div>
+      </li>
+      <li class="rv">
+        <span class="st-n">3</span>
+        <div class="st-b">
+          <h3>Add terminals</h3>
+          <p>Audio devices → Add terminal in the console mints a one-time token and an install command, one line per machine; Android boxes just install the APK and type the server address. DLNA / AirPlay devices are listed automatically and switched on individually.</p>
+        </div>
+      </li>
+    </ol>
   </div>
 </section>
 
-<!-- ══════════ SECURITY ══════════ -->
-<section class="sec" id="security">
+<!-- ══════════ REAL SCREENSHOTS ══════════ -->
+<section class="sec" id="demo">
   <div class="wrap">
     <header class="sec-h rv">
-      <span class="kicker">03 · SECURITY</span>
-      <h2>Throw the gates <span class="grad-cool">yourself</span></h2>
-      <p>Below is an interactive replica of the real gate logic: switch the signing mode and playback protection, and watch how artifacts and jobs get through or get blocked.</p>
+      <span class="kicker">03 · REAL INTERFACE</span>
+      <h2>The <span class="grad-warm">real</span> interface</h2>
+      <p>Every shot below comes from the 1.14 console itself, not a mock-up. Want to drive a simulated fleet and flip the gates by hand? Expand the interactive demos underneath.</p>
     </header>
-    <div class="gate-grid">
-      <div class="gate-card rv">
-        <div class="gc-h"><h3>Artifact ingest gate</h3><span class="pill" id="gate-mode-pill">enforce</span></div>
-        <div class="gc-ctrl">
-          <label class="sw"><input type="checkbox" id="gate-enforce" checked><span class="sw-t"></span><span class="sw-l">Enforce signatures <code>enforce</code></span></label>
-          <label class="sw"><input type="checkbox" id="gate-signed" checked><span class="sw-t"></span><span class="sw-l">Artifact carries a detached signature <code>.asc</code></span></label>
-          <label class="sw"><input type="checkbox" id="gate-trusted" checked><span class="sw-t"></span><span class="sw-l">Signature comes from an imported trust root</span></label>
-        </div>
-        <button class="btn gold block" id="gate-submit" type="button">Upload artifact</button>
-        <div class="gate-out" id="gate-out" role="status" aria-live="polite"></div>
-      </div>
-      <div class="gate-card rv">
-        <div class="gc-h"><h3>Playback delivery gate</h3><span class="pill cyan" id="gate-play-pill">Idle</span></div>
-        <div class="gc-ctrl">
-          <label class="sw"><input type="checkbox" id="gate-playgate" checked><span class="sw-t"></span><span class="sw-l">Playback gate <code>PLAY_GATE</code></span></label>
-          <label class="sw"><input type="checkbox" id="gate-playing"><span class="sw-t"></span><span class="sw-l">Terminal is playing</span></label>
-          <label class="sw"><input type="checkbox" id="gate-authorized" checked><span class="sw-t"></span><span class="sw-l">Terminal authorized and seats available</span></label>
-        </div>
-        <button class="btn line block" id="gate-deliver" type="button">Deliver BOM to this terminal</button>
-        <div class="gate-out" id="gate-out2" role="status" aria-live="polite"></div>
-      </div>
-      <div class="gate-card facts rv">
-        <h3>Invariants</h3>
-        <ul class="facts-list">
-          <li><b>The server never holds a private key</b><span>Only public-key trust roots are imported; the key import API rejects PRIVATE KEY BLOCK.</span></li>
-          <li><b>Licenses are signed offline</b><span>The server only verifies signatures and counts seats; it never issues licenses.</span></li>
-          <li><b>Agent action allowlist</b><span>systemd unit allowlist + ALLOW_POWER / ALLOW_LOCAL + node key.</span></li>
-          <li><b>Playback protection on both sides</b><span>The server blocks delivery and upgrades, and the terminal's local console likewise blocks service stops and shutdown.</span></li>
-          <li><b>Operation log</b><span>Records admin operations and supports CSV / JSON export.</span></li>
-        </ul>
-      </div>
+    <div class="shots">
+      <figure class="shot rv" data-hue="amber">
+        <img src="img/console-home.jpg" width="1400" height="913" alt="Console home: fleet, node status and playback overview" loading="lazy">
+        <figcaption>Console home · library and node overview</figcaption>
+      </figure>
+      <figure class="shot rv" data-hue="cyan">
+        <img src="img/console-player.jpg" width="1400" height="913" alt="Playback console: queue, spectrogram backdrop and equalizer" loading="lazy">
+        <figcaption>Playback console · queue, spectrum backdrop and EQ</figcaption>
+      </figure>
+      <figure class="shot rv" data-hue="violet">
+        <img src="img/console-plugins.jpg" width="1400" height="913" alt="Audio devices page: terminals, output devices and music sources" loading="lazy">
+        <figcaption>Audio devices · terminals and music sources</figcaption>
+      </figure>
     </div>
-  </div>
-</section>
-
-<!-- ══════════ DEMO ══════════ -->
-<section class="sec alt" id="demo">
-  <div class="wrap">
-    <header class="sec-h rv">
-      <span class="kicker">04 · LIVE SIMULATION</span>
-      <h2>Drive <span class="grad-warm">a whole fleet</span> yourself</h2>
-      <p>This fleet is entirely yours to drive: change the terminal count, playback ratio, heartbeat and telemetry, rollout rings, signing mode, and gates, and the picture responds at once. Click any terminal for details, or press Start rollout to run the full job chain.</p>
-    </header>
+    <details class="fold rv">
+      <summary>Interactive demo · drive a simulated fleet<span class="fd-x" aria-hidden="true"></span></summary>
+      <div class="fold-b">
     <div class="demo">
       <div class="demo-ctrl" id="demo-ctrl" aria-label="Fleet parameter console">
         <div class="dc-h"><span class="dc-t">CONTROL DECK</span><span class="dc-sub">13 live parameters</span></div>
@@ -513,164 +326,36 @@
         <div class="dd-b" id="dd-body"></div>
       </aside>
     </div>
-    <p class="demo-note">This demo runs entirely in your browser to show the real product's state machine and gate behavior. It connects to no real terminal; the real console is embedded in the server binary.</p>
-  </div>
-</section>
-
-<!-- ══════════ INSTALL ══════════ -->
-<section class="sec" id="install">
-  <div class="wrap">
-    <header class="sec-h rv">
-      <span class="kicker">05 · DEPLOY</span>
-      <h2>One command to install, <span class="grad-cool">one command to join</span></h2>
-      <p>The server ships as a Linux multi-arch management build, Linux amd64 / arm64 audio builds, and a Windows amd64 build. Linux terminal installers detect amd64 / arm64 / armhf and pull the matching deb from the server's <code>/dl/</code>; management builds contain no ALSA playback, so choose the audio build for real playback. The Android terminal joins the network once you install the APK and enter the server address and token.</p>
-    </header>
-    <div class="inst">
-      <div class="inst-card rv">
-        <div class="ic-h"><span class="ic-n">A</span><h3>Server · Linux amd64 / arm64</h3><span class="pill">systemd</span></div>
-        <div class="code" data-copy>
-          <button class="copy" type="button" aria-label="Copy the server install command">Copy</button>
-<pre><code>curl -fsSL https://zephyr.hk/install.sh | sudo bash</code></pre>
+        <p class="demo-note">This demo is a local in-browser simulation of the real product's state machine and gate behaviour; it never connects to a real terminal. The actual console ships embedded in the server binary.</p>
+      </div>
+    </details>
+    <details class="fold rv">
+      <summary>Gate lab · flip signature enforcement and the play gate by hand<span class="fd-x" aria-hidden="true"></span></summary>
+      <div class="fold-b">
+    <div class="gate-grid">
+      <div class="gate-card rv">
+        <div class="gc-h"><h3>Artifact ingest gate</h3><span class="pill" id="gate-mode-pill">enforce</span></div>
+        <div class="gc-ctrl">
+          <label class="sw"><input type="checkbox" id="gate-enforce" checked><span class="sw-t"></span><span class="sw-l">Enforce signatures <code>enforce</code></span></label>
+          <label class="sw"><input type="checkbox" id="gate-signed" checked><span class="sw-t"></span><span class="sw-l">Artifact carries a detached signature <code>.asc</code></span></label>
+          <label class="sw"><input type="checkbox" id="gate-trusted" checked><span class="sw-t"></span><span class="sw-l">Signature comes from an imported trust root</span></label>
         </div>
-        <p class="ic-p">The zephyr.hk one-liner resolves the latest Release (pin one with <code>--version 1.14</code>), picks the package for the architecture, verifies it against the release <code>SHA256SUMS</code> and runs the bundled <code>server/install.sh</code>; that installer lays down the binary, the systemd unit, configuration, the public-key trust root, and the <code>/dl</code> distribution directory. Linux amd64 / arm64 only, with root and systemd required; the management edition is the default, add <code>--audio</code> for the audio edition (<code>curl -fsSL https://zephyr.hk/install.sh | sudo bash -s -- --audio</code>), and <code>--dry-run</code> prints the resolved result without changing the system. Offline or manual verification: download a bundle below, unpack it and run <code>sudo ./install.sh</code> inside <code>server/</code>. Complete first-time admin setup by opening <code>http://localhost:8080/</code> on the server itself, or by reaching the server's localhost through an SSH tunnel. For an encrypted path, serve direct HTTPS with real TLS; with the shipped defaults a browser on the same private network can also administer over plain HTTP, while terminating TLS at a reverse proxy still does not satisfy the admin-operation gate.</p>
+        <button class="btn gold block" id="gate-submit" type="button">Upload artifact</button>
+        <div class="gate-out" id="gate-out" role="status" aria-live="polite"></div>
       </div>
-      <div class="inst-card rv">
-        <div class="ic-h"><span class="ic-n">B</span><h3>Terminals · one command each</h3><span class="pill cyan">Arch auto-detect</span></div>
-        <p class="ic-p">After initialization, sign in to the console and open Audio Devices → Add terminal. The wizard generates a one-time token and an install command; run it on the target terminal. No admin credentials are needed for this example.</p>
-        <div class="code" data-copy>
-          <button class="copy" type="button" aria-label="Copy the terminal install command">Copy</button>
-<pre><code>curl -fsSL http://&lt;server-IP&gt;:8080/dl/agent-install.sh | \
-  sudo bash -s -- --server http://&lt;server-IP&gt;:8080 \
-                  --token &lt;one-time-token&gt;</code></pre>
+      <div class="gate-card rv">
+        <div class="gc-h"><h3>Playback delivery gate</h3><span class="pill cyan" id="gate-play-pill">Idle</span></div>
+        <div class="gc-ctrl">
+          <label class="sw"><input type="checkbox" id="gate-playgate" checked><span class="sw-t"></span><span class="sw-l">Playback gate <code>PLAY_GATE</code></span></label>
+          <label class="sw"><input type="checkbox" id="gate-playing"><span class="sw-t"></span><span class="sw-l">Terminal is playing</span></label>
+          <label class="sw"><input type="checkbox" id="gate-authorized" checked><span class="sw-t"></span><span class="sw-l">Terminal authorized and seats available</span></label>
         </div>
-        <p class="ic-p">The shape above is the same command the Audio Devices → Add terminal wizard prints after issuing a token; replace <code>&lt;server-IP&gt;</code> and <code>&lt;one-time-token&gt;</code> with the actual server address and token it shows. On an offline network you can install the bundled deb directly with <code>dpkg -i</code>. A terminal that registers appears in the console immediately.</p>
+        <button class="btn line block" id="gate-deliver" type="button">Deliver BOM to this terminal</button>
+        <div class="gate-out" id="gate-out2" role="status" aria-live="polite"></div>
       </div>
-    </div>
-    <div class="inst-card rv" id="windows-server">
-      <div class="ic-h"><span class="ic-n">C</span><h3>Server · Windows amd64</h3><span class="pill cyan">PowerShell</span></div>
-      <div class="code" data-copy>
-        <button class="copy" type="button" aria-label="Copy the Windows server install command">Copy</button>
-<pre><code>powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://zephyr.hk/install.ps1 | iex"</code></pre>
-      </div>
-      <ul class="ticks">
-        <li>One-line install: run the command above. The script resolves the latest Release (pin a version with <code>$env:ZEPHYR_VERSION='1.14'</code>), downloads the existing <code>Zephyr-HiFi-Kit-server-1.14-windows-amd64-setup.exe</code>, verifies it against the release <code>SHA256SUMS</code>, installs silently and then starts the server in the foreground (<code>Ctrl+C</code> stops it). Windows amd64 only; Arm64 Windows 11 runs the x64 build through system emulation, and 32-bit Windows is unsupported. There is no Windows audio-edition server build, so <code>--audio</code> is Linux-only.</li>
-        <li>That <code>setup.exe</code> is the installer listed below: per user into <code>%LOCALAPPDATA%\Zephyr-HiFi-Kit\server</code>, Start Menu entries and a default-checked start-at-sign-in task, no Windows Service, no firewall or execution-policy change, and an uninstall that removes program files while keeping the data directory. Because <code>irm | iex</code> cannot pass arguments, a saved copy accepts <code>-Version 1.14</code>, <code>-DryRun</code> and <code>-NoStart</code>.</li>
-        <li>Offline or manual: download and unzip <code>Zephyr-HiFi-Kit-server-1.14-windows-amd64.zip</code> — the root folder keeps the same name with the EXE, <code>start.ps1</code> and <code>dist/</code> inside, not <code>server/</code> — then run <code>.\start.ps1</code> there. By default <code>start.ps1</code> listens only on HTTP <code>127.0.0.1:8080</code>, with ZAT on <code>0.0.0.0:7800</code>.</li>
-        <li>First run: open <code>http://localhost:8080/</code> on that machine to create the admin account and sign in — admin setup is accepted from its own localhost only.</li>
-        <li>For LAN access set <code>$env:HIFIHUB_LISTEN='0.0.0.0:8080'</code> before starting and open only the ports trusted terminals need in the firewall. The admin tiers match the Linux card (direct HTTPS, or plain HTTP from a private address while <code>HIFIHUB_ADMIN_ALLOW_HTTP=true</code>); widening the listener or forging proxy headers never bypasses authentication, and an SSH tunnel is the usual way to administer remotely.</li>
-        <li>Local playback lists the outputs the machine actually has — active Windows endpoints, Linux <code>hw:C,D</code> plus PipeWire/Pulse sinks — and uses the system default when nothing is picked, without consuming a terminal seat: queues, pause/resume, seeking, stop, software volume and EQ, in S16LE up to two channels, with ffmpeg converting other PCM/DSD. MQA/DoP bit-perfect passthrough is not supported.</li>
-        <li>Remote playback depends on the server and terminal build chosen, and native DSD transport is not implemented yet — the full decode matrix is in <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/README.en.md">README.en.md</a> and <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md">INSTALL.md</a>.</li>
-      </ul>
-      <div class="dl-stack">
-      <a class="dl-item" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.14/Zephyr-HiFi-Kit-server-1.14-windows-amd64.zip">
-        <span class="dl-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 19h16"/></svg></span>
-        <span class="dl-txt"><b>Zephyr-HiFi-Kit-server-1.14-windows-amd64.zip</b><i>Windows server · amd64 · started with PowerShell</i></span>
-        <span class="dl-go">Download</span>
-      </a>
-      <a class="dl-item" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.14/Zephyr-HiFi-Kit-server-1.14-windows-amd64-setup.exe">
-        <span class="dl-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 19h16"/></svg></span>
-        <span class="dl-txt"><b>Zephyr-HiFi-Kit-server-1.14-windows-amd64-setup.exe</b><i>Windows server · amd64 · installer (optional, per user)</i></span>
-        <span class="dl-go">Download</span>
-      </a>
-      </div>
-    </div>
-    <div class="dl-lead rv">
-      <h3>Downloads · v1.14</h3>
-      <p>Zephyr HiFi Kit (和风HiFi音乐播放套件) 1.14 ships packages for server and terminal, in management and audio builds. Release status and artifact availability are subject to the v1.14 release's automated verification result; verify SHA256SUMS after downloading.</p>
-    </div>
-    <div class="dl-duo">
-      <div class="dl-card rv">
-        <div class="dl-h">
-          <h3>Linux server · one per deployment</h3>
-          <span class="pill">install.sh one-step install</span>
         </div>
-        <div class="dl-stack">
-          <a class="dl-item" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.14/Zephyr-HiFi-Kit-server-1.11.tar.gz">
-            <span class="dl-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 19h16"/></svg></span>
-            <span class="dl-txt"><b>Zephyr-HiFi-Kit-server-1.11.tar.gz</b><i>Linux multi-arch management build: server + management terminal debs for three architectures + installer</i></span>
-            <span class="dl-go">Download</span>
-          </a>
-          <div class="dl-sub">
-            <span class="dl-sub-t">Linux audio build (libFLAC decoding on the server + ALSA output on terminals)</span>
-            <span class="dl-chips">
-              <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.14/Zephyr-HiFi-Kit-server-1.14-audio-amd64.tar.gz">x86_64</a>
-              <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.14/Zephyr-HiFi-Kit-server-1.14-audio-arm64.tar.gz">aarch64</a>
-            </span>
-          </div>
-        </div>
-        <div class="dl-note">Management builds unpack to <code>Zephyr-HiFi-Kit-server-1.14/</code>; for a manual install enter <code>server/</code> and run the installer. The zephyr.hk one-liner installs the management build by default; add <code>--audio</code> for the audio build. The Linux audio build decodes with libFLAC and ships audio debs in <code>server/dist/</code>; only audio terminals provide ALSA playback. The NAS container (QNAP / Synology / TrueNAS / Unraid) can run the docker run command below or <code>packaging/docker/compose.yml</code>.</div>
       </div>
-      <div class="dl-card rv">
-        <div class="dl-h">
-          <h3>Terminals · one per device</h3>
-          <span class="pill cyan">Linux / Android</span>
-        </div>
-        <div class="dl-stack">
-          <div class="dl-os">
-            <span class="dl-os-t">Linux management terminal · Debian / Raspberry Pi OS</span>
-            <select id="dl-arch" class="dl-sel" aria-label="Linux terminal architecture">
-              <option value="arm64" selected>ARM 64-bit</option>
-              <option value="amd64">x86_64</option>
-              <option value="armhf">ARM 32-bit</option>
-            </select>
-          </div>
-          <a class="dl-item" id="dl-deb" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.14/Zephyr-HiFi-Kit-terminal-1.14-linux-arm64.deb">
-            <span class="dl-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 9h6v6H9z"/></svg></span>
-            <span class="dl-txt"><b id="dl-deb-name">Zephyr-HiFi-Kit-terminal-1.14-linux-arm64.deb</b><i id="dl-deb-meta">Management build · Raspberry Pi 3/4/5 · 64-bit · no ALSA playback</i></span>
-            <span class="dl-go">Download</span>
-          </a>
-          <div class="dl-sub">
-            <span class="dl-sub-t">Real Linux playback · audio terminal tar.gz (ALSA)</span>
-            <span class="dl-chips">
-              <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.14/Zephyr-HiFi-Kit-terminal-1.14-audio-amd64.tar.gz">x86_64</a>
-              <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.14/Zephyr-HiFi-Kit-terminal-1.14-audio-arm64.tar.gz">aarch64</a>
-              <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.14/Zephyr-HiFi-Kit-terminal-1.14-audio-armhf.tar.gz">armhf</a>
-            </span>
-          </div>
-          <a class="dl-item" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.14/Zephyr-HiFi-Kit-terminal-1.11.apk">
-            <span class="dl-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/></svg></span>
-            <span class="dl-txt"><b>Zephyr-HiFi-Kit-terminal-1.11.apk</b><i>Android terminal · Android 8.0+ · arm64 / armv7</i></span>
-            <span class="dl-go">Download</span>
-          </a>
-        </div>
-        <div class="dl-note">The Linux debs linked above are all management builds and contain no ALSA playback. For real playback, choose the amd64 / arm64 / armhf audio terminal tar.gz and install the deb inside. One-command join fetches the terminal package for the detected architecture from the server's <code>/dl/</code>, so playback capability depends on whether the server distributes the management or the audio build. Get the install command and one-time token from the signed-in console; offline installs can use <code>dpkg -i</code>. For Android, install the APK and enter the server address and one-time token to join.</div>
-      </div>
-    </div>
-    <div class="inst-card rv" id="container">
-      <div class="ic-h"><span class="ic-n">D</span><h3>Container · NAS / Docker</h3><span class="pill">ghcr.io</span></div>
-      <div class="code" data-copy>
-        <button class="copy" type="button" aria-label="Copy the container run command">Copy</button>
-<pre><code>docker run -d --name zephyr-hifi-kit \
-  --restart unless-stopped \
-  -p 8080:8080 -p 7800:7800 \
-  -v /srv/zephyr/data:/data \
-  -v /srv/music:/mnt/zephyr:ro \
-  ghcr.io/eyebright/zephyr-hifi-kit-server:1.14</code></pre>
-      </div>
-      <p class="ic-p">The image ships libFLAC, ffmpeg and <code>cliairplay</code>; all state lives in the <code>/data</code> volume (the distribution set goes in <code>/data/dist</code>). Mount NAS shares on the host first and bind them read-only into the container. Expose HTTP 8080 and ZAT 7800 only to trusted networks; upgrade by replacing the image and keeping <code>/data</code>. The repository's <code>packaging/docker/compose.yml</code> offers the same setup for compose users. See <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md">INSTALL.md</a> section 8.</p>
-    </div>
-    <div class="dl-docs">
-      <a class="dl-item rv" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/tag/v1.14" target="_blank" rel="noopener">
-        <span class="dl-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg></span>
-        <span class="dl-txt"><b>Release notes and checksums</b><i>v1.14 availability is subject to automated verification; verify SHA256SUMS after downloading</i></span>
-        <span class="dl-go">View</span>
-      </a>
-      <a class="dl-item rv" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md" target="_blank" rel="noopener">
-        <span class="dl-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg></span>
-        <span class="dl-txt"><b>Deployment guide · INSTALL.md</b><i>Server install · terminal join · Android setup · auto-update</i></span>
-        <span class="dl-go">View</span>
-      </a>
-      <a class="dl-item rv" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/README.cn.md" target="_blank" rel="noopener" hreflang="zh-CN">
-        <span class="dl-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg></span>
-        <span class="dl-txt"><b>Chinese README</b><i>和风HiFi音乐播放套件 · README.cn.md</i></span>
-        <span class="dl-go">View</span>
-      </a>
-      <a class="dl-item rv" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/README.en.md" target="_blank" rel="noopener" hreflang="en">
-        <span class="dl-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg></span>
-        <span class="dl-txt"><b>English README</b><i>Zephyr HiFi Kit · README.en.md</i></span>
-        <span class="dl-go">View</span>
-      </a>
-    </div>
+    </details>
   </div>
 </section>
 
@@ -678,78 +363,152 @@
 <section class="sec alt" id="specs">
   <div class="wrap">
     <header class="sec-h rv">
-      <span class="kicker">06 · SPECIFICATIONS</span>
-      <h2>Specifications</h2>
-      <p>No hidden runtime, no external database service, no container orchestration dependency.</p>
+      <span class="kicker">04 · SPECIFICATIONS</span>
+      <h2>The <span class="grad-cool">spec sheet</span></h2>
+      <p>No hidden runtimes, no external database service, no orchestrator dependency. The full format matrix and dependency list live in the README and INSTALL.md.</p>
     </header>
-    <div class="spec-grid">
+    <div class="spec-grid one">
       <div class="spec-card rv">
-        <h3>Server</h3>
         <table class="spec-t">
-          <tr><th>Language</th><td>Go 1.27+ · management build <code>CGO_ENABLED=0</code></td></tr>
-          <tr><th>Storage</th><td>Single SQLite file (modernc.org/sqlite, pure Go)</td></tr>
-          <tr><th>Console</th><td><code>go:embed</code>-embedded SPA, shipped inside the binary</td></tr>
-          <tr><th>Targets</th><td>Linux multi-arch management build + systemd; Linux amd64 / arm64 audio builds; Windows amd64 + PowerShell</td></tr>
-          <tr><th>Listeners</th><td>Linux installer <code>0.0.0.0:8080</code>; Windows <code>start.ps1</code> defaults to HTTP <code>127.0.0.1:8080</code> with ZAT on <code>0.0.0.0:7800</code>; admin operations from localhost, over direct HTTPS, or over cleartext HTTP from private addresses by default</td></tr>
-          <tr><th>Dependencies</th><td>Linux: gnupg (verification) · cifs-utils (SMB mounts); ffmpeg is an install-time dependency — the Linux installer runs apt-get install when it is missing (skip with HIFIHUB_SKIP_FFMPEG=1), the container image ships it, and start.ps1 on Windows detects its absence and prints winget install Gyan.FFmpeg (the ZIP bundles nothing); point HIFIHUB_FFMPEG at a self-supplied binary; GPG as needed; ffmpeg covers local PCM/DSD conversion, remote DoP fallback and WebDAV streaming</td></tr>
-          <tr><th>Audio build</th><td>Linux CGO + libFLAC decoding (also needs <code>libflac8</code> / <code>libflac12</code>)</td></tr>
-          <tr><th>Library sources</th><td>Local folders · SMB/CIFS · WebDAV · Baidu Netdisk; a USB drive is mounted read-only by the shipped udev rule and waits for adoption</td></tr>
-          <tr><th>Audio formats</th><td>Native FLAC and 16/24-bit integer WAV; DSF/DFF over DoP (stereo, up to roughly DSD256); external CUE splitting; DTS-in-WAV downmixed by ffmpeg; MQA / MQA-CD detected and passed through bit-perfectly. MP3/AAC/ALAC/OGG/OPUS are catalogued only, with DLNA passthrough as the sole playback exception</td></tr>
-          <tr><th>Network playback</th><td>DLNA renderers (server as control point, device decodes) · AirPlay speakers (Linux servers via <code>cliairplay</code>, 44.1 kHz / 16-bit)</td></tr>
-          <tr><th>Interface languages</th><td>Simplified Chinese · Traditional Chinese · English across console, terminals, Android and this site; missing translations and dead keys fail CI</td></tr>
-          <tr><th>Hot path</th><td>Read-only connection pool · browse cache invalidated by library generation with persistent snapshots · weak ETags + gzip · content-addressed covers · incremental / fsnotify scans with failure-rate backoff · play gate defers work into idle windows</td></tr>
-          <tr><th>License</th><td>GNU AGPL-3.0 (v0.90 and earlier: PolyForm Noncommercial 1.0.0); copyright and the required notice live in <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/NOTICE" target="_blank" rel="noopener">NOTICE</a>, third-party terms in <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/THIRD_PARTY_NOTICES.md" target="_blank" rel="noopener">THIRD_PARTY_NOTICES.md</a></td></tr>
+          <tr><th>Server</th><td>Single Go binary · single SQLite file · embedded console; multi-arch Linux (systemd) · Windows amd64 · container image on ghcr.io</td></tr>
+          <tr><th>Terminals</th><td>Linux amd64 / arm64 / armhf (x86 mini PCs, Raspberry Pi 4/5 and 2/3) · Android 8.0+ (arm64 / armv7 APK) · local output on Windows takes no seat</td></tr>
+          <tr><th>Network gear</th><td>DLNA renderers (the server acts as control point) · AirPlay speakers (served from the Linux server via <code>cliairplay</code>, 44.1 kHz / 16-bit)</td></tr>
+          <tr><th>Music sources</th><td>Local folders · SMB/CIFS · WebDAV · Baidu Netdisk; USB sticks mount read-only via bundled udev rules, waiting to be adopted</td></tr>
+          <tr><th>Audio</th><td>FLAC and 16/24-bit integer WAV decode natively; DSF/DFF over DoP (up to roughly DSD256); MQA identified then passed through; MP3 / AAC / ALAC / OGG / OPUS catalogued and streamed file-intact when the DLNA device declares support</td></tr>
+          <tr><th>Transport</th><td>Native ZAT protocol: TLS + SPKI fingerprint pinning, reconnect and resume from the dropout within 30 s, every conversion disclosed along the chain</td></tr>
+          <tr><th>Discovery</th><td>mDNS published at boot; falls back to subnet scan and signed probes when the port is taken or multicast is missing</td></tr>
+          <tr><th>Updates</th><td>Signed stable.json channel (ed25519 <code>.sig</code> sidecar): verify first, parse next, sha256-check after download, keep the status quo on failure; terminal versions converge per the compatibility matrix</td></tr>
+          <tr><th>UI languages</th><td>Simplified Chinese · Traditional Chinese · English across console, terminal and Android; missing keys and dead bindings intercepted by CI</td></tr>
+          <tr><th>Licensing</th><td>GNU AGPL-3.0; 3 terminal licenses built in, extra seats can be minted offline</td></tr>
+          <tr><th>This release</th><td>v1.14 · release and asset availability follow the automated checks on the v1.14 Release</td></tr>
         </table>
-      </div>
-      <div class="spec-card rv">
-        <h3>Terminal agent</h3>
-        <table class="spec-t">
-          <tr><th>Module</th><td>Standalone Go module · management build uses the standard library only</td></tr>
-          <tr><th>Architectures</th><td>amd64 · arm64 · armhf (GOARM=7)</td></tr>
-          <tr><th>Packaging</th><td>Built-in <code>debpack</code> produces debs; no dpkg-deb or cross gcc needed</td></tr>
-          <tr><th>Privileges</th><td>root, constrained by the systemd unit allowlist</td></tr>
-          <tr><th>Switches</th><td><code>ALLOW_POWER</code> · <code>ALLOW_LOCAL</code></td></tr>
-          <tr><th>Local console</th><td>Port 8080; changes require the node key</td></tr>
-          <tr><th>Heartbeat</th><td>15s by default; offline threshold = 3× heartbeat</td></tr>
-          <tr><th>Audio build</th><td>CGO + ALSA (<code>libasound2</code>) bit-perfect output</td></tr>
-        </table>
-      </div>
-      <div class="spec-card rv">
-        <h3>Verification</h3>
-        <div class="ver-list">
-          <div class="ver-i"><b>Smoke tests</b><span>Exercise the enforce end-to-end flow and gate behavior</span></div>
-          <div class="ver-i"><b>Build checks</b><span>Server and agent <code>go build / vet / test</code></span></div>
-          <div class="ver-i"><b>Release verification</b><span>v1.14 availability is subject to the GitHub Actions automated verification result and does not mean a new CI has fully passed</span></div>
-          <div class="ver-i"><b>Windows</b><span>Tested locally; the verification state of the downloadable ZIP is subject to the v1.14 release</span></div>
-          <div class="ver-i"><b>Artifact checks</b><span>Installers are checked against SHA256SUMS after each build</span></div>
-          <div class="ver-i"><b>Two viewports</b><span>Check the console for overflow and clipping at desktop 1440 and mobile 515</span></div>
-        </div>
       </div>
     </div>
   </div>
 </section>
 
+<!-- ══════════ INSTALL / TRUST &amp; DOWNLOADS ══════════ -->
+<section class="sec" id="install">
+  <div class="wrap">
+    <header class="sec-h rv">
+      <span class="kicker">05 · TRUST &amp; DOWNLOADS</span>
+      <h2>One trust chain, <span class="grad-warm">ready to download</span></h2>
+      <p>Private keys never touch the server: from minting to first note, every step carries a verifiable signature.</p>
+    </header>
+    <ol class="chain rv">
+      <li><b>Offline master key</b><span>kept off the grid; the issuer only comes online to sign artifacts and licenses</span></li>
+      <li><b>Signed artifacts</b><span>installers ship with an ed25519 manifest + <code>.sig</code>, detached GPG signatures and <code>SHA256SUMS</code></span></li>
+      <li><b>Server-side verification</b><span>verify before parsing; a failed check is a hard stop that keeps the status quo. The server only holds public trust roots</span></li>
+      <li><b>ZAT / TLS</b><span>streaming with SPKI fingerprint pinning; public sources must be HTTPS or local</span></li>
+      <li><b>Terminal playback</b><span>bit-perfect audio via ALSA / AAudio; versions converge batch by batch along the compatibility matrix</span></li>
+    </ol>
+    <ul class="facts-list chain-facts rv">
+      <li><b>The server never holds a private key</b><span>only public trust roots are imported; the key import API rejects PRIVATE KEY BLOCK.</span></li>
+      <li><b>Licenses are minted offline</b><span>the server only verifies signatures and tallies seats; it never generates a license.</span></li>
+      <li><b>Agent action allow-list</b><span>systemd unit allow-list + ALLOW_POWER / ALLOW_LOCAL + per-node keys.</span></li>
+      <li><b>Playback guard on both sides</b><span>the server blocks dispatch and upgrades mid-play; the terminal's local console blocks service stop and shutdown the same way.</span></li>
+      <li><b>Operation log</b><span>every admin action is recorded, exportable as CSV / JSON.</span></li>
+    </ul>
+    <div class="dl-lead rv">
+      <h3>Downloads · v1.14</h3>
+      <p>Check every download against the <code>SHA256SUMS</code> on the release page; the long guide, flags and offline deployment all live in INSTALL.md.</p>
+    </div>
+    <div class="dl-duo">
+      <div class="dl-card rv">
+        <div class="dl-h">
+          <h3>Server</h3>
+          <span class="pill">one command works too</span>
+        </div>
+        <div class="dl-stack">
+          <a class="dl-item" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.14/Zephyr-HiFi-Kit-server-1.14.tar.gz">
+            <span class="dl-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 19h16"/></svg></span>
+            <span class="dl-txt"><b>Zephyr-HiFi-Kit-server-1.14.tar.gz</b><i>Multi-arch Linux management bundle: server + admin terminal debs for 3 arches + installer</i></span>
+            <span class="dl-go">Download</span>
+          </a>
+          <div class="dl-sub">
+            <span class="dl-sub-t">Linux audio build (libFLAC decode + ALSA output)</span>
+            <span class="dl-chips">
+              <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.14/Zephyr-HiFi-Kit-server-1.14-audio-amd64.tar.gz">x86_64</a>
+              <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.14/Zephyr-HiFi-Kit-server-1.14-audio-arm64.tar.gz">aarch64</a>
+            </span>
+          </div>
+          <a class="dl-item" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.14/Zephyr-HiFi-Kit-server-1.14-windows-amd64-setup.exe">
+            <span class="dl-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 19h16"/></svg></span>
+            <span class="dl-txt"><b>Zephyr-HiFi-Kit-server-1.14-windows-amd64-setup.exe</b><i>Windows server · amd64 · installer (ZIP package also available)</i></span>
+            <span class="dl-go">Download</span>
+          </a>
+        </div>
+        <div class="dl-note">On NAS (QNAP / Synology / TrueNAS / Unraid) use the container image <code>ghcr.io/eyebright/zephyr-hifi-kit-server:1.14</code>; compose examples sit under <code>packaging/docker/</code> in the repo — section 8 of <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md">INSTALL.md</a> covers the details.</div>
+      </div>
+      <div class="dl-card rv">
+        <div class="dl-h">
+          <h3>Terminals</h3>
+          <span class="pill cyan">Linux / Android</span>
+        </div>
+        <div class="dl-stack">
+          <div class="dl-sub">
+            <span class="dl-sub-t">Linux admin terminal deb (no ALSA playback)</span>
+            <span class="dl-chips">
+              <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.14/Zephyr-HiFi-Kit-terminal-1.14-linux-amd64.deb">x86_64</a>
+              <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.14/Zephyr-HiFi-Kit-terminal-1.14-linux-arm64.deb">arm64</a>
+              <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.14/Zephyr-HiFi-Kit-terminal-1.14-linux-armhf.deb">armhf</a>
+            </span>
+          </div>
+          <div class="dl-sub">
+            <span class="dl-sub-t">Linux audio terminal tar.gz (bit-perfect ALSA)</span>
+            <span class="dl-chips">
+              <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.14/Zephyr-HiFi-Kit-terminal-1.14-audio-amd64.tar.gz">x86_64</a>
+              <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.14/Zephyr-HiFi-Kit-terminal-1.14-audio-arm64.tar.gz">aarch64</a>
+              <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.14/Zephyr-HiFi-Kit-terminal-1.14-audio-armhf.tar.gz">armhf</a>
+            </span>
+          </div>
+          <a class="dl-item" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.14/Zephyr-HiFi-Kit-terminal-1.14.apk">
+            <span class="dl-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/></svg></span>
+            <span class="dl-txt"><b>Zephyr-HiFi-Kit-terminal-1.14.apk</b><i>Android terminal · Android 8.0+ · arm64 / armv7</i></span>
+            <span class="dl-go">Download</span>
+          </a>
+        </div>
+        <div class="dl-note">Pick an audio terminal for real playback; the one-line join command is minted by the console wizard (Audio devices → Add terminal). Offline boxes work too — just <code>dpkg -i</code> the bundled deb.</div>
+      </div>
+    </div>
+    <div class="dl-docs">
+      <a class="dl-item rv" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/tag/v1.14" target="_blank" rel="noopener">
+        <span class="dl-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg></span>
+        <span class="dl-txt"><b>Release notes &amp; checksums</b><i>v1.14 ships with automated verification; check SHA256SUMS after downloading</i></span>
+        <span class="dl-go">View</span>
+      </a>
+      <a class="dl-item rv" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md" target="_blank" rel="noopener">
+        <span class="dl-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg></span>
+        <span class="dl-txt"><b>Deployment guide INSTALL.md</b><i>install · join · cloud-drive licensing · auto-update · offline</i></span>
+        <span class="dl-go">View</span>
+      </a>
+      <a class="dl-item rv" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/issues" target="_blank" rel="noopener">
+        <span class="dl-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.6-6.3"/><path d="M21 3v6h-6"/></svg></span>
+        <span class="dl-txt"><b>GitHub Issues</b><i>bug reports and feature requests</i></span>
+        <span class="dl-go">Contribute</span>
+      </a>
+      <a class="dl-item rv" href="mailto:services@zephyr.hk">
+        <span class="dl-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg></span>
+        <span class="dl-txt"><b>services@zephyr.hk</b><i>business and deployment inquiries</i></span>
+        <span class="dl-go">Email</span>
+      </a>
+    </div>
+  </div>
+</section>
+
 <!-- ══════════ FAQ ══════════ -->
-<section class="sec" id="faq">
+<section class="sec alt" id="faq">
   <div class="wrap narrow">
     <header class="sec-h rv">
-      <span class="kicker">07 · FAQ</span>
-      <h2>Frequently asked questions</h2>
+      <span class="kicker">FAQ</span>
+      <h2>Frequently asked</h2>
     </header>
     <div class="faq" id="faq-list">
-      <details class="rv"><summary>Does the server need internet access?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>No. Master key operations and license issuance can run fully offline. The server only verifies signatures at ingest and pushes artifacts to terminals at delivery, so the whole chain can run inside an isolated LAN. Terminal installers fetch packages from the server's <code>/dl/</code> and never reach the public internet.</p></div></details>
-      <details class="rv"><summary>Why no online builds or binary patches?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>Online builds would require the server to carry a cross toolchain for every application, which is unacceptable in size and attack surface; binary patches would break the signature chain of signed artifacts. Both were removed in favor of one verifiable path: offline/CI build → sign → upload to the repository.</p></div></details>
-      <details class="rv"><summary>Will upgrades interrupt a terminal that is playing?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>No. Playback gating (FR-3.10) runs on both the server and the terminal: jobs enter <code>waiting_idle</code> until the terminal is free, and system upgrades, service stops, and shutdown are blocked during playback as well. The server returns 409, and the terminal's local console refuses as well.</p></div></details>
-      <details class="rv"><summary>How does licensing work?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>The server ships with authorization for 3 terminals. Beyond that, a private issuer can sign expansion licenses offline; the server verifies them with the issuer's public key and tracks seat usage. Terminals need no certificate.</p></div></details>
-      <details class="rv"><summary>How do staged rollouts advance?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>Ring percentages must sum to 100, and the bound BOM version must already be published. While the current ring still has unfinished jobs, advancing one step returns 409 so a failure does not spread to the next ring. Deleting a rollout does not revoke jobs already delivered, and the change can be undone.</p></div></details>
-      <details class="rv"><summary>Where does console authentication happen?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>The console has built-in single-admin authentication, and first run walks you through setting the admin name and password. Opening it from the server itself or from the same local network acts as the administrator, with no password prompt. Anywhere else, admin operations are accepted over HTTPS, from the server's own localhost, or — with the shipped default HIFIHUB_ADMIN_ALLOW_HTTP=true — over plain HTTP from a private/LAN address. What counts is the address the connection arrived from, so a client on the internet gains nothing by claiming a LAN address in X-Forwarded-For, and TLS forwarding headers from reverse proxies are never trusted.</p></div></details>
-      <details class="rv"><summary>What if I delete a BOM version or a terminal by mistake?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>BOM keeps full version history and can roll back to any published version; a rollback creates a new published version instead of overwriting history. Deregistered terminals can be restored. Destructive actions in the console all come with an undo entry.</p></div></details>
-      <details class="rv"><summary>Which terminal hardware is supported?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>The installer detects amd64, arm64, and armhf automatically, covering x86 mini PCs, Raspberry Pi 4/5 (64-bit), and Raspberry Pi 2/3 (32-bit). The management agent depends only on the standard library, and debs are produced by the built-in debpack, so target machines need no build tools.</p></div></details>
-      <details class="rv"><summary>Is the audio playback real? How do the management and audio builds differ?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>Yes. The management build is pure Go (<code>CGO_ENABLED=0</code>) with placeholder ALSA output, suited to orchestration-only setups without audio hardware; the audio build decodes with CGO + libFLAC and outputs bit-perfect ALSA on the terminal, streamed over the ZAT protocol. Audio packages cover amd64, arm64 and armhf; native amd64/arm64 jobs exercise the ALSA <code>null</code> loopback and FLAC decode round trip, while armhf is cross-built and package-validated. v1.14 results are subject to the release's automated verification record. Both builds share the same engine name, configuration, and systemd unit, so they are interchangeable.</p></div></details>
-      <details class="rv"><summary>How are music libraries connected, and which formats are supported?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>Four mount types feed the library: server-local folders, SMB/CIFS shares (the Linux server calls <code>mount.cifs</code> and needs <code>cifs-utils</code>, Windows uses system SMB/UNC sessions, and directories already in fstab are adopted), WebDAV, and Baidu Netdisk (OAuth2, then only the mounted directory range is indexed). A USB drive is mounted read-only through the shipped udev rule and shows up as a “pending confirmation” card that can be adopted or dismissed. As for formats: FLAC and 16/24-bit integer PCM WAV decode natively (libFLAC on the Linux audio build); DSF/DFF are emitted as DoP, stereo, up to roughly DSD256 with anything higher converted to PCM, while native DSD and DST are not implemented; an external <code>.cue</code> turns a whole-disc WAV/FLAC image into virtual tracks; DTS-in-WAV discs are downmixed to stereo by ffmpeg; MQA / MQA-CD is only detected and passed through bit-perfectly, with the DAC doing the unfolding. MP3/AAC/ALAC/OGG/OPUS are catalogued and identified but never decoded server-side — the one exception is a DLNA renderer that declares support, which receives the original file and decodes it itself. Mount credentials go into restricted files and never appear on a command line or in an API response.</p></div></details>
-      <details class="rv"><summary>Besides the home-grown protocol, what can be driven?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>Three paths. ZAT streams to Linux, Android and Windows terminals over TLS with SPKI pinning, resumes from the breakpoint after a reconnect inside 30 s, and keeps the synchronous handshake for playback handoff. DLNA has the server act as control point for LAN renderers (discovery → capabilities → <code>SetAVTransportURI</code> pull), forwarding the original file whenever the renderer declares support. AirPlay is pushed through the <code>cliairplay</code> sidecar (Linux servers only), recognising both RAOP and AirPlay 2, with HomeKit PIN pairing and password-protected speaker support, fixed at 44.1 kHz / 16-bit stereo and one speaker at a time. Network playback devices are disabled until an operator switches each one on, and there is no public HTTP audio-stream endpoint a player could dial into directly.</p></div></details>
-      <details class="rv"><summary>Can different rooms play different music? Is playback synchronised across terminals?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>Yes to the first question: every playback device (terminal, DLNA renderer, AirPlay speaker, server-local output) keeps its own queue, playback mode, volume and equalisation, shares one library, favorites set and listening history, and an idle device starts playing as soon as something is queued. The server performs no cross-terminal clock sync, so this is not a synchronized multi-room system; if a whole-home time-aligned soundfield is the requirement, pick speakers that synchronise among themselves.</p></div></details>
-      <details class="rv"><summary>Which interface languages are supported?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>Simplified Chinese, Traditional Chinese and English run through the web console, the PWA, the Linux terminal's local console and the Android terminal, and this site mirrors the same three languages. The server returns semantic error codes that the front-end localises from its own dictionaries, and a zero-dependency audit script fails CI on missing translations or dead keys. The console also ships an offline PWA shell with snapshot and rollback, and honours the system's reduce-motion preference.</p></div></details>
+      <details class="rv"><summary>Does the server need internet access?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>No. Signature checks only need public keys, and the master key and licenses can all be minted offline. Installers and update manifests can point at an intranet mirror (<code>HIFIHUB_UPDATE_MANIFEST</code>), so the whole chain closes inside an isolated LAN. Terminal installers pull packages from the server's <code>/dl/</code> path and never touch the public internet.</p></div></details>
+      <details class="rv"><summary>Which audio files are supported? Is it bit-perfect?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>FLAC and 16/24-bit integer WAV decode natively on the server and play out bit-perfect; DSF/DFF are packaged over DoP (stereo, up to roughly DSD256); MQA and MQA-CD are detected and passed through bit-perfect for the DAC to unfold; MP3 / AAC / ALAC / OGG / OPUS are catalogued as usual and streamed file-intact whenever the DLNA device declares support. Any conversion (plugin fallback, downmix) is disclosed end-to-end in the console.</p></div></details>
+      <details class="rv"><summary>Can different rooms play different songs?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>Yes. Every playback device owns its queue, play mode and volume while sharing one library, favorites and listening stats; an idle device starts playing the moment something is queued. The server performs no cross-terminal clock sync, so this is not a synchronised multi-room system — for one soundstage across the whole house, pick speakers with built-in sync.</p></div></details>
+      <details class="rv"><summary>How do phones and tablets fit in?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>Any arm64 / armv7 device on Android 8.0+ installs the v1.14 APK, then joins with the server address and a one-time token, playing bit-perfect through AAudio. The console itself is a PWA, so a phone browser can add it to the home screen as well.</p></div></details>
+      <details class="rv"><summary>Is it paid? How does licensing work?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>The software is free and open source under GNU AGPL-3.0. The server ships with 3 terminal licenses; beyond that a private issuer can mint extra licenses offline, and the server only verifies signatures and tallies seat usage. Terminals never need to purchase their own credential.</p></div></details>
     </div>
   </div>
 </section>
@@ -758,13 +517,13 @@
 <section class="cta">
   <div class="wrap">
     <div class="cta-in rv">
-      <span class="kicker">READY TO DEPLOY</span>
-      <h2>Try it now, and let <span class="grad-warm">music follow your heart</span></h2>
-      <p>Choose the 1.14 server and terminal packages and join each terminal with one command; release status is subject to the v1.14 automated verification result.</p>
+      <span class="kicker">READY TO LISTEN</span>
+      <h2>Let music <span class="grad-warm">follow your heart</span></h2>
+      <p>Install the server with one command; every terminal joins with one more. Release status follows the automated checks on v1.14.</p>
       <div class="cta-btns">
-        <a class="btn gold lg" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.14/Zephyr-HiFi-Kit-server-1.11.tar.gz">Download v1.14</a>
+        <a class="btn gold lg" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.14/Zephyr-HiFi-Kit-server-1.14.tar.gz">Download v1.14</a>
         <a class="btn line lg" href="https://github.com/Eyebright/Zephyr-HiFi-Kit" target="_blank" rel="noopener">View source</a>
-        <a class="btn ghost lg" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md" target="_blank" rel="noopener">Deployment docs</a>
+        <a class="btn ghost lg" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md" target="_blank" rel="noopener">Deploy guide</a>
       </div>
     </div>
   </div>
@@ -780,18 +539,21 @@
           <span class="brand-mark" aria-hidden="true"><img src="favicon.svg" width="28" height="28" alt=""></span>
           <span class="brand-txt"><b>Zephyr HiFi Kit</b><i>和风HiFi音乐播放套件</i></span>
         </div>
-        <p>A music service and terminal delivery platform for home and small commercial Hi-Fi fleets: one library and one set of habits, bit-perfect streaming over the ZAT protocol, music that follows your heart.</p>
+        <p>A self-hosted Hi-Fi platform for home and small commercial listening: one library, one set of habits; bit-perfect streams over the native ZAT protocol — music follows your heart.</p>
         <div class="foot-eq" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
       </div>
-      <div class="foot-col"><h4>Product</h4><a href="#scenarios">Scenarios</a><a href="#features">Capabilities</a><a href="#architecture">Architecture</a><a href="#security">Security</a><a href="#demo">Live demo</a></div>
-      <div class="foot-col"><h4>Resources</h4><a href="#install">Install</a><a href="#specs">Specs</a><a href="#faq">FAQ</a><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md" target="_blank" rel="noopener">INSTALL.md</a><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases" target="_blank" rel="noopener">All releases</a><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Changelog</a><a class="lang-switch" href="index.html" hreflang="zh-Hant" lang="zh-Hant" data-lang-switch title="繁體中文">繁</a><a class="lang-switch" href="zh.html" hreflang="zh-CN" lang="zh-CN" data-lang-switch title="简体中文">简</a></div>
+      <div class="foot-col"><h4>Product</h4><a href="#features">At a glance</a><a href="#start">Three steps</a><a href="#demo">Real interface</a><a href="#specs">Spec sheet</a></div>
+      <div class="foot-col"><h4>Resources</h4><a href="#install">Downloads &amp; deployment</a><a href="#faq">FAQ</a><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md" target="_blank" rel="noopener">INSTALL.md</a><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases" target="_blank" rel="noopener">All releases</a><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Changelog</a><a class="lang-switch" href="index.html" hreflang="zh-Hant" lang="zh-Hant" data-lang-switch title="Switch to Traditional Chinese">繁</a><a class="lang-switch" href="zh.html" hreflang="zh-CN" lang="zh-CN" data-lang-switch title="Switch to Simplified Chinese">简</a></div>
       <div class="foot-col"><h4>Contact</h4><a href="mailto:services@zephyr.hk">services@zephyr.hk</a><a href="https://www.zephyr.hk" target="_blank" rel="noopener">www.zephyr.hk</a><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit" target="_blank" rel="noopener">GitHub repository</a><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/issues" target="_blank" rel="noopener">Report an issue</a></div>
     </div>
     <div class="foot-bar">
       <span>© 2026 Zephyr HiFi Kit contributors · GNU AGPL-3.0</span>
-      <span class="foot-ver">v1.14 · management build in pure Go · audio build CGO + libFLAC + ALSA · single-file SQLite</span>
+      <span class="foot-ver">v1.14 · single Go binary · single SQLite file</span>
+      <button class="snd bgm foot-bgm" id="bgm" type="button" aria-pressed="false" title="Background music switch: affects this site only, never the playback console or local audio">
+        <span class="bgm-ico" aria-hidden="true"></span><span id="bgm-txt">Music off</span>
+      </button>
     </div>
-    <p class="foot-credit" data-bgm-credit>Background music: <a href="bgm/LICENSE.md">synthesised piano “Winter Light”</a> · rendered live in your browser, no third-party recording</p>
+    <p class="foot-credit" data-bgm-credit>Background music: <a href="bgm/LICENSE.md">synthesised piano “Winter Light”</a> · rendered live in the browser, no third-party recording</p>
   </div>
 </footer>
 

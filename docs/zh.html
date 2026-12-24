@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <script>(function(){var d=document.documentElement;d.classList.add("js");window.addEventListener("error",function(){if(!window.__zephyrSiteBooted)d.classList.remove("js")});setTimeout(function(){if(!window.__zephyrSiteBooted)d.classList.remove("js")},3000);})();</script>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Zephyr HiFi Kit · 和风HiFi音乐播放套件 1.14 | 如沐和风，音乐随心而动</title>
-<meta name="description" content="Zephyr HiFi Kit（和风HiFi音乐播放套件）1.14：曲库、收藏与操作习惯只维护一份，音乐随心而动。1.14：更新判定改由签名频道清单主导——stable.json 由发布私钥签出 ed25519 边车 .sig，服务端先验签、再解析、下载后核 sha256 与 size，sequence 回退、not_after 过期、验签失败或结构不合规都是硬失败并保留当前版本与上一次有效清单，只有传输层取不到才让旧 GitHub Releases 源应答并标注 trust=fallback，落盘缓存重启后重新验签，退避分清单与整源两级；min_from 把旧服务端读不到新清单这条限制写成清单门槛，低于门槛的实例把立即应用改成需手动升级并跳过自动应用，终端目标改由兼容矩阵在 min_server/max_server 区间挑选而不再等服务端先动，官方清单地址 https://zephyr.hk/update/v1/stable.json 与发布公钥内置、零配置即跟随签名源，HIFIHUB_UPDATE_MANIFEST 指内网或大陆镜像、HIFIHUB_UPDATE_CHANNEL 换频道、HIFIHUB_RELEASE_KEYS 在轮换重叠期追加公钥、HIFIHUB_ARTIFACT_HOSTS 补制品域名，cmd/release-keygen 与 cmd/release-manifest 负责签发与回读校验、-pubkey 在签名前确认公钥已在内置信任根内，release-manifest.yml 在 Release 发布后把清单推送到默认分支的 docs/update/v1/ 而不另起 gh-pages 换掉整站；服务端本机节点补齐系统信息，本机走进程内实时采样、终端回答最近心跳并以 source 字段区分，主机行不再把服务端进程自身的 CPU/内存冒充整机读数，网络诊断与软件包体检在本机由服务端进程自己执行——探针目标固定不给端口扫描留口、系统变更只交回可复制的命令不代执行、每轮写 node_command_host 审计、刻意不跑 apt-get update 而改报索引陈旧度；播放队列的清空改两选菜单，清空未播放的曲目只丢掉游标之后的尾段并保留当前曲继续播放到自然收尾；均衡器三档可用——图形档在滑杆上方补只读总响应曲线、参量档的曲线圆点变成可拖控件（拖点改频率与增益、滚轮改 Q、触屏长按进带宽档、双击加段、右键删段，段数上限与服务端一致）、预设改缩略曲线卡片并支持 A/B 对比与虚线参考线；前端缓存自 v104 随本批升到 v107；版本与下载指标统一为 1.14。1.10：加固安装下的服务端自升级修复——保护单元让 /usr 在服务自己的命名空间内只读，非 root 账户既建不出 /usr/bin/hifihub-server.new 也重启不了服务，控制台点升级只会得到一句含糊的 read-only file system；升级器现先探测目标目录的可写性，只读时把校验过的发布包原子暂存到数据目录的 update 并写下 pending.upgrade，由 hifihub-apply-update.path 以 systemd 的 PathExists 触发 root 助手，由它复核发布源的 SHA256SUMS、重跑包内校验、置换二进制并留档旧版 .prev、重启单元，结果与拒绝原因原样回传控制台，暂存目录落在私有 /tmp 也会被识破并说明，服务沙箱与 polkit 授权一概不放宽；install.sh 随套件装好助手三件套、uninstall.sh 负责移除，并补上覆盖接受、拒绝、超时、无助手与私有 /tmp 的测试，以及钉住 Go 与 shell 共用标记名和两段版本号口径的跨层门禁；播控条在约 1300px 以下的窄视口改走堆叠布局——桌面档四列实测需约 1262px 才放得下，旧堆叠断点 1020px 让 1021 至 1300px 这段（macOS Safari 窗口、横屏平板、缩放超过 100%）把爱心与右端簇裁出屏外，现爱心与曲目摘要同行、EQ 与音量簇独占一行且手机 640px 紧凑档不变；Safari 兼容补齐 9 处 backdrop-filter 的 -webkit- 孪生行、4 处 100dvh 的 vh 兜底与 4 处 Object.hasOwn 的兼容写法，EQ 竖排滑杆暂不动；新增前端静态断言钉住堆叠档区间与前缀孪生；专辑重复计数口径修正——同一张专辑在 NAS 与云端各存一份时专辑卡片标注来源数、专辑页按来源拆行并挂来源徽标，下载器撞名后带 _YYYYMMDDHHMMSS 时间戳的重复文件由 tracks.dup_of 标记并自浏览、统计、艺术家索引与相似专辑默认剔除，专辑页说明另有 N 个时间戳副本未计入且可显式展开，盘上文件一律不动；音乐源目录排除清单——设置页每个音乐源可填忽略目录，条目相对该源根目录、只填文件夹名则在任意层级生效且大小写不敏感，被排除目录的整棵子树不再建索引，既有索引行在下次更新扫描时按文件已消失的同一条语句清理，收藏与播放记录保留元数据快照、清空清单后重新扫描会取回同一批曲目 id，清理数与缺失数分列显示；前端缓存升到 v104；版本与下载指标统一为 1.10。1.09：播放控制台背景三选一、瀑布频谱修复与扫描节拍放缓——控制台背景由每帧重绘的实时频响曲线改成一维滚动瀑布（180 列约 45 秒历史、逐轮询左移一列、左缘渐隐），设置页新增「播放控制台背景」卡片可选瀑布频谱、简约细柱与镜面柔光曲线，选择仅写入本浏览器偏好且不产生服务端请求；修掉瀑布看不见的两处根因——条带滚动改用 copy 合成消除逐列透明度累积、擦除渐变方向纠正后不再只剩左缘一小条，频谱分辨率由 24 段提到 48 段并重调色彩与透明度，测试改软件光栅像素回读；控制台专辑封面由 contain 改 cover 铺满不留黑边；随机模式队列播完即停、不再回绕到首曲，显式循环与手动上下曲不受影响；自动增量扫描默认间隔由 30 分钟改为 120 分钟，调度器常量、环境变量回落、设置页三语提示与安装文档口径同步并加跨层门禁，每源显式间隔与迁移换算不变；前端缓存升到 v101；版本与下载指针统一为 1.09。1.08：百度网盘扫描口径与远程读取根治、增量扫描全站可见——扫描只遍历挂载目录，不再索引账号内其他文件；远程读取改顺序游标与绑定上下文的 Range 请求，标签物化改有界拷贝并由暂存清道夫兜底清理残留，MP4/Ogg 标签改 Range 直读免整份文件下载；扫描提交事务瘦身、热点只读查询改走只读连接池，根治扫描持锁期间整站无响应；新增播放级 /library/scans 汇总与全站增量扫描进度横幅；播放模式切换只作用于未播放队列；本机节点输出列表与激活设备列表剔除网络播放设备；主机节点默认名改为「本机音频」并三语化、拓扑输出列表默认折叠；专辑封面出血铺满卡片；前端缓存升到 v96；版本与下载指针统一为 1.08。1.07：播放与浏览热路径解耦提速——只读连接池让浏览与播放热读不再排队于单一写连接，播放次数改走维护列聚合，浏览缓存不再被播放写入清空并按曲库代际失效；播放请求装填即返回，握手与旧流收尾转入后台，握手失败经轮询收敛为提示条与播控条提示；转移播放保留同步握手语义；百度网盘实时目录浏览直达挂载目录；控制台配对与密码入口按音箱需要收敛；播放控制台频响背景改连续缓动消除轮询节拍的机械感，前端缓存升到 v86；版本与下载指针统一为 1.07。1.06：按音箱的 RAOP 兼容模式开关：SR11 一类拒绝无 Apple-Challenge 握手的 legacy RAOP 路由开启后按加密 AirPlay 1 参数发起握手并打通投送，原生 AirPlay 2 音箱不受影响且界面禁用并说明；挂载管理操作非阻塞取锁，扫描持锁期间快速返回 409 library_busy 不再假死；设置页封面在线补全精简为单进度条（已补全/需补总数累计口径）；百度网盘源取链改走数字 fs_id 的 filemetas 批量接口修复大文件取链失败，云源文件夹浏览与曲库扫描解耦、按需实时列目录；前端缓存升到 v84；版本与下载指针统一为 1.06。1.05：DLNA 渲染器离线判定改按 SSDP 存在周期，修复沿用终端心跳口径导致的周期性误判离线与随之而来的播放失败；网盘扫描把本轮首个音频文件读取失败的具体原因同时送进实时进度、扫描结果与服务端日志，日志每轮只记一条、后续失败只计数；读取失败率熔断在观察满 50 个样本且失败占比不低于 90% 时中止本轮，保留已入索引曲目且挂载保持可用，触发熔断的源定时扫描自动以 1 小时起指数退避、封顶 12 小时，一轮走通即清零，手动更新扫描不受影响；文件夹浏览新增持久快照与同参并发合并，冷请求不再每次全库扫描（约 2 秒），缓存失效由跨重启保留的曲库代号驱动，扫描、音乐源编辑与播放历史写入即整批作废；播放控制台精简信息行，移除终端缓冲上方的连接状态、输出码率与播放/暂停徽标并删除随之无引用的三语词条；前端缓存升到 v83；版本与下载指针统一为 1.05。1.04：退出随机播放恢复进入随机前的顺序队列（持久化 sequence_order），播放控制台频响背景改由正在播放曲目的实时频谱驱动，移除重新随机按钮与 reshuffle API 参数，队列与曲目时长统一为补零时钟格式（mm:ss，满 1 小时 hh:mm:ss），并合入转换透明化批次：ALSA plug 回落（格式/采样率转换）在服务端事件、ZAT 消息与控制台标记全链路披露，S16 软音量加入 TPDF 抖动，终端上报真实 ALSA 缓冲帧数，跳转重建链路时显示瞬时 seeking 状态，Android 控制台说明位完美播放期间的音量锁定；前端缓存升到 v82；版本与下载指针统一为 1.04。1.03：修复终端 Drain 后复用输出未重新激活导致的切歌无声（ALSA/AAudio/USB 复用先重新激活、写入失败自愈重建），修复播放延迟直方图 overflow 分桶越界 panic，非 Debian 终端支持 tar.gz 自升级，设备列表本机音频置顶并折叠播放设备，播放控制台新增频响背景，随机模式入队重新洗牌，前端缓存升到 v78；版本与下载指针统一为 1.03。1.02 修复旧版 Safari 兼容性（AudioContext.resume 返回 undefined 导致的 TypeError 与渐进显示内容被隐藏），补齐官网三语 404、语言跳转与 WebAudio，合并语言审计回归修复（Web 字典、Android strings、PlaybackMediaSession 与 Go 错误英文化），Linux 与 Android 终端控制台精简为只读播放并补齐三语，service worker 缓存升到 v76；版本与下载指针统一为 1.02。1.01：曲库、收藏与操作习惯只维护一份，音乐随心而动。1.01 合入设置页打磨（音乐源操作收进更多菜单、封面补全进度与轮询、各动作独立忙碌态）与随机队列交互（随机队列可直接拖动、播放控制台新增重新随机按钮），前端缓存统一升到 v74。0.97 把随机播放落到实处——开启随机即把当前曲目锚定首位、其余 Fisher-Yates 的排列直接写进队列的 track_ids，并废弃隐藏的 shuffle_order 冻结排列，上一首/下一首与片尾环绕改按位置步进，控制台取消随机态禁止拖动的限制；设置页的备份与维护从十张卡收成七张，曲库语境的元数据统一改称标签，清空全部曲目索引与清理孤立封面先给出数字再经空闲门禁，text-repair 需要值为 REPAIR 的 confirm 令牌（不兼容变更）；百度网盘授权改由服务端捕获回调，弹窗被拦截或跨源读不到 code 时也照常换取令牌。1.0 让播放接得更稳——终端断线不足 30 秒重连后从断点自动续播，断线期间队列有变动即放弃续播并补发 STOP 释放声卡，转码链不可回跳时整曲重放；STOP 携带 advance 提示，agent 在 5 秒窗口内复用输出 handle，缩小连续曲目之间的空档；输出设备在三平台上报消失，服务端按节点默认→终端默认→其它已激活输出→全不可用停播通知的降级链接管，Windows 以 2 秒轮询与 errno 双路径幂等检测插拔；播放历史新增钉选，recent_pins 落库服务端、历史列表 pin 优先，控制台历史行的钉选按钮点击不再重排 DOM；百度网盘音乐源行加「重新授权」一键刷新令牌并重新挂载，目录、索引与扫描设置全部不动，SSR 探测 exit 127 修复，随机模式整张专辑或歌单替换队列改按请求首曲锚定重洗；UE/UI 第二波次（波次一~四共 28 项）收拢库浏览、收藏、设置、体验、终端中心、拓扑与播放接入的文案与交互修正；i18n 死键审计门禁以零依赖脚本进 CI、前端死键基线归零，service worker 缓存从 v64 升到 v73。上一版的拓扑「网络播放设备」层与投屏快捷换成播放列表、心跳进程级 CPU/内存与 DAC 占用进程名上报及离线/温度/CPU 三条告警、红外音量键 ±5 % 映射、激进重连退避、SPKI pin 端拒绝明文回落、真实输出率显示与 PWA 离线冷启动修复都保留在本版本；0.98 的侧栏「播放设备」可展开二级菜单、右上角直达「设置」按钮、本地目录源路径就地修正与 SMB 源采纳系统 CIFS 挂载，拓扑卡的服务端本机音频输出折叠列表与换取百度令牌的 130 秒前端等待，首屏预计算读取与统一 gzip、DTS-in-WAV 环绕碟识别与 -ac 2 整数降混限幅、U 盘首次插入待确认与随包分发的 udev 挂载链、跨设备的 zephyr.local OAuth 回调都保留在本版本。终端发现沿用启动即发布的 mDNS，端口被占或无组播时回落网段扫描与签名探测，ZAT 推流仍走 TLS 与 SPKI 指纹 pin，尚未升级的终端在默认策略下仍可明文接入，播放控制台继续铺满视口并在宽屏队列显示真实源规格。局域网默认可达、公开/播放/管理员三层默认拒绝、签名 enforce 均保持不变。提供 Linux 多架构与 Windows amd64 服务端、服务端本机默认输出（Windows 与 Linux）、Linux 管理终端和音频终端、Android APK、内容寻址封面存储与签名 fleet 下发。发布与制品可用性以 v1.14 Release 的自动验证结果为准。">
-<meta name="keywords" content="Zephyr HiFi Kit,和风HiFi音乐播放套件,Hi-Fi 机群管理,Roon 多终端管理,HQPlayer NAA,听音室系统,音响展厅,一套曲库多处听音,多终端独立播放,音乐随心而动,树莓派 Hi-Fi 终端,Linux 音乐服务器,Windows 音乐服务器,灰度下发,播放门控,席位授权,ZAT 音频协议,SMB 媒体库,FLAC 解码,ALSA 比特完美">
+<title>Zephyr HiFi Kit · 一套曲库，处处听音 | 自托管 Hi-Fi 音乐服务器 v1.14</title>
+<meta name="description" content="Zephyr HiFi Kit v1.14：自托管 Hi-Fi 音乐库与多终端播放平台，一台 Linux / Windows 服务器管理曲库与终端，位完美推流到 Linux、Android、Windows 及 AirPlay / DLNA 设备。">
+<meta name="keywords" content="Zephyr HiFi Kit,和风HiFi音乐播放套件,自托管音乐库,Hi-Fi 音乐服务器,多终端播放,位完美,ZAT 音频协议,DLNA,AirPlay,Android 终端,树莓派 Hi-Fi,Linux 音乐服务器,Windows 音乐服务器">
 <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
 <meta name="theme-color" content="#07090d">
 <link rel="canonical" href="https://zephyr.hk/zh.html">
@@ -17,18 +17,18 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Zephyr HiFi Kit · 和风HiFi音乐播放套件">
 <meta property="og:locale" content="zh_CN">
-<meta property="og:title" content="Zephyr HiFi Kit · 和风HiFi音乐播放套件 1.14">
-<meta property="og:description" content="和风HiFi音乐播放套件：曲库、收藏与操作习惯只维护一份，音乐随心而动。1.14：更新判定改由签名频道清单主导——stable.json 由发布私钥签出 ed25519 边车 .sig，服务端先验签、再解析、下载后核 sha256 与 size，sequence 回退、not_after 过期、验签失败或结构不合规都是硬失败并保留当前版本与上一次有效清单，只有传输层取不到才让旧 GitHub Releases 源应答并标注 trust=fallback，落盘缓存重启后重新验签，退避分清单与整源两级；min_from 把旧服务端读不到新清单这条限制写成清单门槛，低于门槛的实例把立即应用改成需手动升级并跳过自动应用，终端目标改由兼容矩阵在 min_server/max_server 区间挑选而不再等服务端先动，官方清单地址 https://zephyr.hk/update/v1/stable.json 与发布公钥内置、零配置即跟随签名源，HIFIHUB_UPDATE_MANIFEST 指内网或大陆镜像、HIFIHUB_UPDATE_CHANNEL 换频道、HIFIHUB_RELEASE_KEYS 在轮换重叠期追加公钥、HIFIHUB_ARTIFACT_HOSTS 补制品域名，cmd/release-keygen 与 cmd/release-manifest 负责签发与回读校验、-pubkey 在签名前确认公钥已在内置信任根内，release-manifest.yml 在 Release 发布后把清单推送到默认分支的 docs/update/v1/ 而不另起 gh-pages 换掉整站；服务端本机节点补齐系统信息，本机走进程内实时采样、终端回答最近心跳并以 source 字段区分，主机行不再把服务端进程自身的 CPU/内存冒充整机读数，网络诊断与软件包体检在本机由服务端进程自己执行——探针目标固定不给端口扫描留口、系统变更只交回可复制的命令不代执行、每轮写 node_command_host 审计、刻意不跑 apt-get update 而改报索引陈旧度；播放队列的清空改两选菜单，清空未播放的曲目只丢掉游标之后的尾段并保留当前曲继续播放到自然收尾；均衡器三档可用——图形档在滑杆上方补只读总响应曲线、参量档的曲线圆点变成可拖控件（拖点改频率与增益、滚轮改 Q、触屏长按进带宽档、双击加段、右键删段，段数上限与服务端一致）、预设改缩略曲线卡片并支持 A/B 对比与虚线参考线；前端缓存自 v104 随本批升到 v107；版本与下载指标统一为 1.14。1.10：加固安装下的服务端自升级修复——保护单元让 /usr 在服务自己的命名空间内只读，非 root 账户既建不出 /usr/bin/hifihub-server.new 也重启不了服务，控制台点升级只会得到一句含糊的 read-only file system；升级器现先探测目标目录的可写性，只读时把校验过的发布包原子暂存到数据目录的 update 并写下 pending.upgrade，由 hifihub-apply-update.path 以 systemd 的 PathExists 触发 root 助手，由它复核发布源的 SHA256SUMS、重跑包内校验、置换二进制并留档旧版 .prev、重启单元，结果与拒绝原因原样回传控制台，暂存目录落在私有 /tmp 也会被识破并说明，服务沙箱与 polkit 授权一概不放宽；install.sh 随套件装好助手三件套、uninstall.sh 负责移除，并补上覆盖接受、拒绝、超时、无助手与私有 /tmp 的测试，以及钉住 Go 与 shell 共用标记名和两段版本号口径的跨层门禁；播控条在约 1300px 以下的窄视口改走堆叠布局——桌面档四列实测需约 1262px 才放得下，旧堆叠断点 1020px 让 1021 至 1300px 这段（macOS Safari 窗口、横屏平板、缩放超过 100%）把爱心与右端簇裁出屏外，现爱心与曲目摘要同行、EQ 与音量簇独占一行且手机 640px 紧凑档不变；Safari 兼容补齐 9 处 backdrop-filter 的 -webkit- 孪生行、4 处 100dvh 的 vh 兜底与 4 处 Object.hasOwn 的兼容写法，EQ 竖排滑杆暂不动；新增前端静态断言钉住堆叠档区间与前缀孪生；专辑重复计数口径修正——同一张专辑在 NAS 与云端各存一份时专辑卡片标注来源数、专辑页按来源拆行并挂来源徽标，下载器撞名后带 _YYYYMMDDHHMMSS 时间戳的重复文件由 tracks.dup_of 标记并自浏览、统计、艺术家索引与相似专辑默认剔除，专辑页说明另有 N 个时间戳副本未计入且可显式展开，盘上文件一律不动；音乐源目录排除清单——设置页每个音乐源可填忽略目录，条目相对该源根目录、只填文件夹名则在任意层级生效且大小写不敏感，被排除目录的整棵子树不再建索引，既有索引行在下次更新扫描时按文件已消失的同一条语句清理，收藏与播放记录保留元数据快照、清空清单后重新扫描会取回同一批曲目 id，清理数与缺失数分列显示；前端缓存升到 v104；版本与下载指标统一为 1.10。1.09：播放控制台背景三选一、瀑布频谱修复与扫描节拍放缓——控制台背景由每帧重绘的实时频响曲线改成一维滚动瀑布（180 列约 45 秒历史、逐轮询左移一列、左缘渐隐），设置页新增「播放控制台背景」卡片可选瀑布频谱、简约细柱与镜面柔光曲线，选择仅写入本浏览器偏好且不产生服务端请求；修掉瀑布看不见的两处根因——条带滚动改用 copy 合成消除逐列透明度累积、擦除渐变方向纠正后不再只剩左缘一小条，频谱分辨率由 24 段提到 48 段并重调色彩与透明度，测试改软件光栅像素回读；控制台专辑封面由 contain 改 cover 铺满不留黑边；随机模式队列播完即停、不再回绕到首曲，显式循环与手动上下曲不受影响；自动增量扫描默认间隔由 30 分钟改为 120 分钟，调度器常量、环境变量回落、设置页三语提示与安装文档口径同步并加跨层门禁，每源显式间隔与迁移换算不变；前端缓存升到 v101；版本与下载指针统一为 1.09。1.08：百度网盘扫描口径与远程读取根治、增量扫描全站可见——扫描只遍历挂载目录，不再索引账号内其他文件；远程读取改顺序游标与绑定上下文的 Range 请求，标签物化改有界拷贝并由暂存清道夫兜底清理残留，MP4/Ogg 标签改 Range 直读免整份文件下载；扫描提交事务瘦身、热点只读查询改走只读连接池，根治扫描持锁期间整站无响应；新增播放级 /library/scans 汇总与全站增量扫描进度横幅；播放模式切换只作用于未播放队列；本机节点输出列表与激活设备列表剔除网络播放设备；主机节点默认名改为「本机音频」并三语化、拓扑输出列表默认折叠；专辑封面出血铺满卡片；前端缓存升到 v96；版本与下载指针统一为 1.08。1.07：播放与浏览热路径解耦提速——只读连接池让浏览与播放热读不再排队于单一写连接，播放次数改走维护列聚合，浏览缓存不再被播放写入清空并按曲库代际失效；播放请求装填即返回，握手与旧流收尾转入后台，握手失败经轮询收敛为提示条与播控条提示；转移播放保留同步握手语义；百度网盘实时目录浏览直达挂载目录；控制台配对与密码入口按音箱需要收敛；播放控制台频响背景改连续缓动消除轮询节拍的机械感，前端缓存升到 v86；版本与下载指针统一为 1.07。1.06：按音箱的 RAOP 兼容模式开关：SR11 一类拒绝无 Apple-Challenge 握手的 legacy RAOP 路由开启后按加密 AirPlay 1 参数发起握手并打通投送，原生 AirPlay 2 音箱不受影响且界面禁用并说明；挂载管理操作非阻塞取锁，扫描持锁期间快速返回 409 library_busy 不再假死；设置页封面在线补全精简为单进度条（已补全/需补总数累计口径）；百度网盘源取链改走数字 fs_id 的 filemetas 批量接口修复大文件取链失败，云源文件夹浏览与曲库扫描解耦、按需实时列目录；前端缓存升到 v84；版本与下载指针统一为 1.06。1.05：DLNA 渲染器离线判定改按 SSDP 存在周期，修复沿用终端心跳口径导致的周期性误判离线与随之而来的播放失败；网盘扫描把本轮首个音频文件读取失败的具体原因同时送进实时进度、扫描结果与服务端日志，日志每轮只记一条、后续失败只计数；读取失败率熔断在观察满 50 个样本且失败占比不低于 90% 时中止本轮，保留已入索引曲目且挂载保持可用，触发熔断的源定时扫描自动以 1 小时起指数退避、封顶 12 小时，一轮走通即清零，手动更新扫描不受影响；文件夹浏览新增持久快照与同参并发合并，冷请求不再每次全库扫描（约 2 秒），缓存失效由跨重启保留的曲库代号驱动，扫描、音乐源编辑与播放历史写入即整批作废；播放控制台精简信息行，移除终端缓冲上方的连接状态、输出码率与播放/暂停徽标并删除随之无引用的三语词条；前端缓存升到 v83；版本与下载指针统一为 1.05。1.04：退出随机播放恢复进入随机前的顺序队列（持久化 sequence_order），播放控制台频响背景改由正在播放曲目的实时频谱驱动，移除重新随机按钮与 reshuffle API 参数，队列与曲目时长统一为补零时钟格式（mm:ss，满 1 小时 hh:mm:ss），并合入转换透明化批次：ALSA plug 回落（格式/采样率转换）在服务端事件、ZAT 消息与控制台标记全链路披露，S16 软音量加入 TPDF 抖动，终端上报真实 ALSA 缓冲帧数，跳转重建链路时显示瞬时 seeking 状态，Android 控制台说明位完美播放期间的音量锁定；前端缓存升到 v82；版本与下载指针统一为 1.04。1.03：修复终端 Drain 后复用输出未重新激活导致的切歌无声（ALSA/AAudio/USB 复用先重新激活、写入失败自愈重建），修复播放延迟直方图 overflow 分桶越界 panic，非 Debian 终端支持 tar.gz 自升级，设备列表本机音频置顶并折叠播放设备，播放控制台新增频响背景，随机模式入队重新洗牌，前端缓存升到 v78；版本与下载指针统一为 1.03。1.02 修复旧版 Safari 兼容性（AudioContext.resume 返回 undefined 导致 TypeError 与渐进显示内容被隐藏），补齐官网三语 404、语言跳转与 WebAudio，合并语言审计回归修复（Web 字典、Android strings、PlaybackMediaSession 与 Go 错误英文化），Linux 与 Android 终端控制台精简为只读播放并补齐三语，service worker 缓存升到 v76；版本与下载指针统一为 1.02。1.01 合入设置页打磨（音乐源操作收进更多菜单、封面补全进度与轮询、各动作独立忙碌态）与随机队列交互（随机队列可直接拖动、播放控制台新增重新随机按钮），前端缓存统一升到 v74。0.97 让随机播放真正落到队列表上（开随机即写入 track_ids、隐藏顺序 shuffle_order 退役、随机态可拖动且按位置步进），把设置页的备份与维护从十张卡收成七张并统一标签口径、危险动作先给数字、text-repair 需要 confirm 令牌，百度网盘授权改由服务端捕获回调因而弹窗被拦也能完成；1.0 让终端断线不足 30 秒重连即从断点自动续播（断线期间队列变动即放弃并补发 STOP 释放声卡、转码链不可回跳则整曲重放），STOP 带 advance 提示让 agent 在 5 秒窗口复用输出 handle 缩小轨间空档，输出设备三平台上报消失后按节点默认→终端默认→其它已激活输出→停播通知降级，播放历史钉选落库且 pin 优先不重排 DOM，百度网盘一键重新授权重挂而目录索引不动，随机模式整专/歌单替换队列按首曲锚定重洗，UE/UI 第二波次 28 项修正与零依赖 i18n 死键审计门禁进 CI、前端缓存升到 v73；0.99 的拓扑「网络播放设备」层（在线 DLNA 渲染器与 AirPlay 音箱含启用状态与失败原因）、手机底部导航的播放列表、终端心跳增报进程级 CPU/内存与 DAC 占用进程名并新增离线/温度/CPU 三条告警、已持有 SPKI pin 的终端拒绝明文回落都保留在本版本；0.98 的侧栏「播放设备」二级菜单与直达「设置」入口保留。终端仍自己找到服务端（mDNS 自动发现，端口被占或无组播时回落网段扫描与签名探测），ZAT 推流支持 TLS 与 SPKI 指纹 pin，旧终端在默认策略下仍可明文接入，宽屏队列显示碟号、作曲家、年份、容器等真实源规格。局域网默认可达、公网仍要求 HTTPS 或服务端本机连接、公开/播放/管理员三层默认拒绝。Linux / Windows 服务端、服务端本机输出、Android APK、内容寻址封面与签名下发继续提供。发布以 v1.14 自动验证结果为准。">
+<meta property="og:title" content="Zephyr HiFi Kit · 一套曲库，处处听音（v1.14）">
+<meta property="og:description" content="自托管 Hi-Fi 音乐库与多终端播放平台：一台 Linux / Windows 服务器管理曲库与终端，位完美推流到 Linux、Android、Windows 及 AirPlay / DLNA 设备。">
 <meta property="og:url" content="https://zephyr.hk/zh.html">
 <meta property="og:image" content="https://zephyr.hk/og.png">
 <meta property="og:image:width" content="1536">
 <meta property="og:image:height" content="1024">
-<meta property="og:image:alt" content="Zephyr HiFi Kit · 和风HiFi音乐播放套件 — Hi-Fi 机群唯一下发源">
+<meta property="og:image:alt" content="Zephyr HiFi Kit · 和风HiFi音乐播放套件 — 一套曲库，处处听音">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Zephyr HiFi Kit · 和风HiFi音乐播放套件 1.14">
-<meta name="twitter:description" content="和风HiFi音乐播放套件：一套曲库，多处听音。1.14：更新判定改由签名频道清单主导——stable.json 由发布私钥签出 ed25519 边车 .sig，服务端先验签、再解析、下载后核 sha256 与 size，sequence 回退、not_after 过期、验签失败或结构不合规都是硬失败并保留当前版本与上一次有效清单，只有传输层取不到才让旧 GitHub Releases 源应答并标注 trust=fallback，落盘缓存重启后重新验签，退避分清单与整源两级；min_from 把旧服务端读不到新清单这条限制写成清单门槛，低于门槛的实例把立即应用改成需手动升级并跳过自动应用，终端目标改由兼容矩阵在 min_server/max_server 区间挑选而不再等服务端先动，官方清单地址 https://zephyr.hk/update/v1/stable.json 与发布公钥内置、零配置即跟随签名源，HIFIHUB_UPDATE_MANIFEST 指内网或大陆镜像、HIFIHUB_UPDATE_CHANNEL 换频道、HIFIHUB_RELEASE_KEYS 在轮换重叠期追加公钥、HIFIHUB_ARTIFACT_HOSTS 补制品域名，cmd/release-keygen 与 cmd/release-manifest 负责签发与回读校验、-pubkey 在签名前确认公钥已在内置信任根内，release-manifest.yml 在 Release 发布后把清单推送到默认分支的 docs/update/v1/ 而不另起 gh-pages 换掉整站；服务端本机节点补齐系统信息，本机走进程内实时采样、终端回答最近心跳并以 source 字段区分，主机行不再把服务端进程自身的 CPU/内存冒充整机读数，网络诊断与软件包体检在本机由服务端进程自己执行——探针目标固定不给端口扫描留口、系统变更只交回可复制的命令不代执行、每轮写 node_command_host 审计、刻意不跑 apt-get update 而改报索引陈旧度；播放队列的清空改两选菜单，清空未播放的曲目只丢掉游标之后的尾段并保留当前曲继续播放到自然收尾；均衡器三档可用——图形档在滑杆上方补只读总响应曲线、参量档的曲线圆点变成可拖控件（拖点改频率与增益、滚轮改 Q、触屏长按进带宽档、双击加段、右键删段，段数上限与服务端一致）、预设改缩略曲线卡片并支持 A/B 对比与虚线参考线；前端缓存自 v104 随本批升到 v107；版本与下载指标统一为 1.14。1.10：加固安装下的服务端自升级修复——保护单元让 /usr 在服务自己的命名空间内只读，非 root 账户既建不出 /usr/bin/hifihub-server.new 也重启不了服务，控制台点升级只会得到一句含糊的 read-only file system；升级器现先探测目标目录的可写性，只读时把校验过的发布包原子暂存到数据目录的 update 并写下 pending.upgrade，由 hifihub-apply-update.path 以 systemd 的 PathExists 触发 root 助手，由它复核发布源的 SHA256SUMS、重跑包内校验、置换二进制并留档旧版 .prev、重启单元，结果与拒绝原因原样回传控制台，暂存目录落在私有 /tmp 也会被识破并说明，服务沙箱与 polkit 授权一概不放宽；install.sh 随套件装好助手三件套、uninstall.sh 负责移除，并补上覆盖接受、拒绝、超时、无助手与私有 /tmp 的测试，以及钉住 Go 与 shell 共用标记名和两段版本号口径的跨层门禁；播控条在约 1300px 以下的窄视口改走堆叠布局——桌面档四列实测需约 1262px 才放得下，旧堆叠断点 1020px 让 1021 至 1300px 这段（macOS Safari 窗口、横屏平板、缩放超过 100%）把爱心与右端簇裁出屏外，现爱心与曲目摘要同行、EQ 与音量簇独占一行且手机 640px 紧凑档不变；Safari 兼容补齐 9 处 backdrop-filter 的 -webkit- 孪生行、4 处 100dvh 的 vh 兜底与 4 处 Object.hasOwn 的兼容写法，EQ 竖排滑杆暂不动；新增前端静态断言钉住堆叠档区间与前缀孪生；专辑重复计数口径修正——同一张专辑在 NAS 与云端各存一份时专辑卡片标注来源数、专辑页按来源拆行并挂来源徽标，下载器撞名后带 _YYYYMMDDHHMMSS 时间戳的重复文件由 tracks.dup_of 标记并自浏览、统计、艺术家索引与相似专辑默认剔除，专辑页说明另有 N 个时间戳副本未计入且可显式展开，盘上文件一律不动；音乐源目录排除清单——设置页每个音乐源可填忽略目录，条目相对该源根目录、只填文件夹名则在任意层级生效且大小写不敏感，被排除目录的整棵子树不再建索引，既有索引行在下次更新扫描时按文件已消失的同一条语句清理，收藏与播放记录保留元数据快照、清空清单后重新扫描会取回同一批曲目 id，清理数与缺失数分列显示；前端缓存升到 v104；版本与下载指标统一为 1.10。1.09：播放控制台背景三选一、瀑布频谱修复与扫描节拍放缓——控制台背景由每帧重绘的实时频响曲线改成一维滚动瀑布（180 列约 45 秒历史、逐轮询左移一列、左缘渐隐），设置页新增「播放控制台背景」卡片可选瀑布频谱、简约细柱与镜面柔光曲线，选择仅写入本浏览器偏好且不产生服务端请求；修掉瀑布看不见的两处根因——条带滚动改用 copy 合成消除逐列透明度累积、擦除渐变方向纠正后不再只剩左缘一小条，频谱分辨率由 24 段提到 48 段并重调色彩与透明度，测试改软件光栅像素回读；控制台专辑封面由 contain 改 cover 铺满不留黑边；随机模式队列播完即停、不再回绕到首曲，显式循环与手动上下曲不受影响；自动增量扫描默认间隔由 30 分钟改为 120 分钟，调度器常量、环境变量回落、设置页三语提示与安装文档口径同步并加跨层门禁，每源显式间隔与迁移换算不变；前端缓存升到 v101；版本与下载指针统一为 1.09。1.08：百度网盘扫描口径与远程读取根治、增量扫描全站可见——扫描只遍历挂载目录，不再索引账号内其他文件；远程读取改顺序游标与绑定上下文的 Range 请求，标签物化改有界拷贝并由暂存清道夫兜底清理残留，MP4/Ogg 标签改 Range 直读免整份文件下载；扫描提交事务瘦身、热点只读查询改走只读连接池，根治扫描持锁期间整站无响应；新增播放级 /library/scans 汇总与全站增量扫描进度横幅；播放模式切换只作用于未播放队列；本机节点输出列表与激活设备列表剔除网络播放设备；主机节点默认名改为「本机音频」并三语化、拓扑输出列表默认折叠；专辑封面出血铺满卡片；前端缓存升到 v96；版本与下载指针统一为 1.08。1.07：播放与浏览热路径解耦提速——只读连接池让浏览与播放热读不再排队于单一写连接，播放次数改走维护列聚合，浏览缓存不再被播放写入清空并按曲库代际失效；播放请求装填即返回，握手与旧流收尾转入后台，握手失败经轮询收敛为提示条与播控条提示；转移播放保留同步握手语义；百度网盘实时目录浏览直达挂载目录；控制台配对与密码入口按音箱需要收敛；播放控制台频响背景改连续缓动消除轮询节拍的机械感，前端缓存升到 v86；版本与下载指针统一为 1.07。1.06：按音箱的 RAOP 兼容模式开关：SR11 一类拒绝无 Apple-Challenge 握手的 legacy RAOP 路由开启后按加密 AirPlay 1 参数发起握手并打通投送，原生 AirPlay 2 音箱不受影响且界面禁用并说明；挂载管理操作非阻塞取锁，扫描持锁期间快速返回 409 library_busy 不再假死；设置页封面在线补全精简为单进度条（已补全/需补总数累计口径）；百度网盘源取链改走数字 fs_id 的 filemetas 批量接口修复大文件取链失败，云源文件夹浏览与曲库扫描解耦、按需实时列目录；前端缓存升到 v84；版本与下载指针统一为 1.06。1.05：DLNA 渲染器离线判定改按 SSDP 存在周期，修复沿用终端心跳口径导致的周期性误判离线与随之而来的播放失败；网盘扫描把本轮首个音频文件读取失败的具体原因同时送进实时进度、扫描结果与服务端日志，日志每轮只记一条、后续失败只计数；读取失败率熔断在观察满 50 个样本且失败占比不低于 90% 时中止本轮，保留已入索引曲目且挂载保持可用，触发熔断的源定时扫描自动以 1 小时起指数退避、封顶 12 小时，一轮走通即清零，手动更新扫描不受影响；文件夹浏览新增持久快照与同参并发合并，冷请求不再每次全库扫描（约 2 秒），缓存失效由跨重启保留的曲库代号驱动，扫描、音乐源编辑与播放历史写入即整批作废；播放控制台精简信息行，移除终端缓冲上方的连接状态、输出码率与播放/暂停徽标并删除随之无引用的三语词条；前端缓存升到 v83；版本与下载指针统一为 1.05。1.04：退出随机播放恢复进入随机前的顺序队列（持久化 sequence_order），播放控制台频响背景改由正在播放曲目的实时频谱驱动，移除重新随机按钮与 reshuffle API 参数，队列与曲目时长统一为补零时钟格式（mm:ss，满 1 小时 hh:mm:ss），并合入转换透明化批次：ALSA plug 回落（格式/采样率转换）在服务端事件、ZAT 消息与控制台标记全链路披露，S16 软音量加入 TPDF 抖动，终端上报真实 ALSA 缓冲帧数，跳转重建链路时显示瞬时 seeking 状态，Android 控制台说明位完美播放期间的音量锁定；前端缓存升到 v82；版本与下载指针统一为 1.04。1.03：修复终端 Drain 后复用输出未重新激活导致的切歌无声（ALSA/AAudio/USB 复用先重新激活、写入失败自愈重建），修复播放延迟直方图 overflow 分桶越界 panic，非 Debian 终端支持 tar.gz 自升级，设备列表本机音频置顶并折叠播放设备，播放控制台新增频响背景，随机模式入队重新洗牌，前端缓存升到 v78；版本与下载指针统一为 1.03。1.02 修复旧版 Safari 兼容性（AudioContext.resume 返回 undefined 导致 TypeError 与渐进显示内容被隐藏），补齐官网三语 404、语言跳转与 WebAudio，合并语言审计回归修复（Web 字典、Android strings、PlaybackMediaSession 与 Go 错误英文化），Linux 与 Android 终端控制台精简为只读播放并补齐三语，service worker 缓存升到 v76；版本与下载指针统一为 1.02。1.01 合入设置页打磨与随机队列交互（可拖动的随机队列、重新随机按钮），前端缓存升到 v74。0.97 把随机播放写进队列本身（shuffle_order 冻结排列退役、随机态可以拖动并按位置步进），设置页维护卡从十张收成七张并把曲库元数据统一改称标签、危险动作先给出数字，text-repair 需要 confirm 令牌、百度网盘授权改由服务端捕获回调让弹窗被拦也能完成；1.0 让断线不足 30 秒重连的终端从断点自动续播（断线期间队列变动即放弃并补发 STOP 释放声卡），STOP 带 advance 提示在 5 秒窗口复用输出 handle 缩小轨间空档，输出设备消失三平台上报并按节点默认→终端默认→其它已激活输出→停播通知降级，播放历史钉选落库 pin 优先，百度网盘一键重新授权重挂，UE/UI 第二波次 28 项修正与 i18n 死键审计门禁进 CI、前端缓存升到 v73；0.99 的网络播放设备层、手机底部导航换上播放列表、终端心跳上报进程级 CPU/内存与 DAC 占用进程名并新增离线/温度/CPU 告警、已 pin 的终端拒绝明文回落都保留在本版本；0.98 的侧栏二级菜单与直达设置保留。终端仍自己找到服务端（mDNS 自动发现，无组播时回落网段扫描与签名探测），ZAT 推流走 TLS 与 SPKI 指纹 pin，未升级终端在默认 auto 策略下仍可明文接入。局域网依旧免配对可达，公网来源仍要求 HTTPS 或服务端本机。发布以 v1.14 自动验证结果为准。">
+<meta name="twitter:title" content="Zephyr HiFi Kit · 一套曲库，处处听音（v1.14）">
+<meta name="twitter:description" content="自托管 Hi-Fi 音乐库与多终端播放平台：一台 Linux / Windows 服务器管理曲库与终端，位完美推流到 Linux、Android、Windows 及 AirPlay / DLNA 设备。">
 <meta name="twitter:image" content="https://zephyr.hk/og.png">
-<meta name="twitter:image:alt" content="Zephyr HiFi Kit · 和风HiFi音乐播放套件 — Hi-Fi 机群唯一下发源">
+<meta name="twitter:image:alt" content="Zephyr HiFi Kit · 和风HiFi音乐播放套件 — 一套曲库，处处听音">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="icon" href="favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -44,67 +44,48 @@
       "@type": "WebSite",
       "name": "Zephyr HiFi Kit",
       "alternateName": "和风HiFi音乐播放套件",
-      "url": "https://zephyr.hk/",
+      "url": "https://zephyr.hk/zh.html",
       "inLanguage": "zh-CN"
     },
     {
       "@type": "SoftwareApplication",
       "name": "Zephyr HiFi Kit",
       "alternateName": "和风HiFi音乐播放套件",
-      "url": "https://zephyr.hk/",
+      "url": "https://zephyr.hk/zh.html",
       "image": "https://zephyr.hk/og.png",
-      "screenshot": "https://zephyr.hk/og.png",
-      "description": "Zephyr HiFi Kit（和风HiFi音乐播放套件）1.14：曲库、收藏与操作习惯只维护一份，音乐随心而动。1.14：更新判定改由签名频道清单主导——stable.json 由发布私钥签出 ed25519 边车 .sig，服务端先验签、再解析、下载后核 sha256 与 size，sequence 回退、not_after 过期、验签失败或结构不合规都是硬失败并保留当前版本与上一次有效清单，只有传输层取不到才让旧 GitHub Releases 源应答并标注 trust=fallback，落盘缓存重启后重新验签，退避分清单与整源两级；min_from 把旧服务端读不到新清单这条限制写成清单门槛，低于门槛的实例把立即应用改成需手动升级并跳过自动应用，终端目标改由兼容矩阵在 min_server/max_server 区间挑选而不再等服务端先动，官方清单地址 https://zephyr.hk/update/v1/stable.json 与发布公钥内置、零配置即跟随签名源，HIFIHUB_UPDATE_MANIFEST 指内网或大陆镜像、HIFIHUB_UPDATE_CHANNEL 换频道、HIFIHUB_RELEASE_KEYS 在轮换重叠期追加公钥、HIFIHUB_ARTIFACT_HOSTS 补制品域名，cmd/release-keygen 与 cmd/release-manifest 负责签发与回读校验、-pubkey 在签名前确认公钥已在内置信任根内，release-manifest.yml 在 Release 发布后把清单推送到默认分支的 docs/update/v1/ 而不另起 gh-pages 换掉整站；服务端本机节点补齐系统信息，本机走进程内实时采样、终端回答最近心跳并以 source 字段区分，主机行不再把服务端进程自身的 CPU/内存冒充整机读数，网络诊断与软件包体检在本机由服务端进程自己执行——探针目标固定不给端口扫描留口、系统变更只交回可复制的命令不代执行、每轮写 node_command_host 审计、刻意不跑 apt-get update 而改报索引陈旧度；播放队列的清空改两选菜单，清空未播放的曲目只丢掉游标之后的尾段并保留当前曲继续播放到自然收尾；均衡器三档可用——图形档在滑杆上方补只读总响应曲线、参量档的曲线圆点变成可拖控件（拖点改频率与增益、滚轮改 Q、触屏长按进带宽档、双击加段、右键删段，段数上限与服务端一致）、预设改缩略曲线卡片并支持 A/B 对比与虚线参考线；前端缓存自 v104 随本批升到 v107；版本与下载指标统一为 1.14。1.10：加固安装下的服务端自升级修复——保护单元让 /usr 在服务自己的命名空间内只读，非 root 账户既建不出 /usr/bin/hifihub-server.new 也重启不了服务，控制台点升级只会得到一句含糊的 read-only file system；升级器现先探测目标目录的可写性，只读时把校验过的发布包原子暂存到数据目录的 update 并写下 pending.upgrade，由 hifihub-apply-update.path 以 systemd 的 PathExists 触发 root 助手，由它复核发布源的 SHA256SUMS、重跑包内校验、置换二进制并留档旧版 .prev、重启单元，结果与拒绝原因原样回传控制台，暂存目录落在私有 /tmp 也会被识破并说明，服务沙箱与 polkit 授权一概不放宽；install.sh 随套件装好助手三件套、uninstall.sh 负责移除，并补上覆盖接受、拒绝、超时、无助手与私有 /tmp 的测试，以及钉住 Go 与 shell 共用标记名和两段版本号口径的跨层门禁；播控条在约 1300px 以下的窄视口改走堆叠布局——桌面档四列实测需约 1262px 才放得下，旧堆叠断点 1020px 让 1021 至 1300px 这段（macOS Safari 窗口、横屏平板、缩放超过 100%）把爱心与右端簇裁出屏外，现爱心与曲目摘要同行、EQ 与音量簇独占一行且手机 640px 紧凑档不变；Safari 兼容补齐 9 处 backdrop-filter 的 -webkit- 孪生行、4 处 100dvh 的 vh 兜底与 4 处 Object.hasOwn 的兼容写法，EQ 竖排滑杆暂不动；新增前端静态断言钉住堆叠档区间与前缀孪生；专辑重复计数口径修正——同一张专辑在 NAS 与云端各存一份时专辑卡片标注来源数、专辑页按来源拆行并挂来源徽标，下载器撞名后带 _YYYYMMDDHHMMSS 时间戳的重复文件由 tracks.dup_of 标记并自浏览、统计、艺术家索引与相似专辑默认剔除，专辑页说明另有 N 个时间戳副本未计入且可显式展开，盘上文件一律不动；音乐源目录排除清单——设置页每个音乐源可填忽略目录，条目相对该源根目录、只填文件夹名则在任意层级生效且大小写不敏感，被排除目录的整棵子树不再建索引，既有索引行在下次更新扫描时按文件已消失的同一条语句清理，收藏与播放记录保留元数据快照、清空清单后重新扫描会取回同一批曲目 id，清理数与缺失数分列显示；前端缓存升到 v104；版本与下载指标统一为 1.10。1.09：播放控制台背景三选一、瀑布频谱修复与扫描节拍放缓——控制台背景由每帧重绘的实时频响曲线改成一维滚动瀑布（180 列约 45 秒历史、逐轮询左移一列、左缘渐隐），设置页新增「播放控制台背景」卡片可选瀑布频谱、简约细柱与镜面柔光曲线，选择仅写入本浏览器偏好且不产生服务端请求；修掉瀑布看不见的两处根因——条带滚动改用 copy 合成消除逐列透明度累积、擦除渐变方向纠正后不再只剩左缘一小条，频谱分辨率由 24 段提到 48 段并重调色彩与透明度，测试改软件光栅像素回读；控制台专辑封面由 contain 改 cover 铺满不留黑边；随机模式队列播完即停、不再回绕到首曲，显式循环与手动上下曲不受影响；自动增量扫描默认间隔由 30 分钟改为 120 分钟，调度器常量、环境变量回落、设置页三语提示与安装文档口径同步并加跨层门禁，每源显式间隔与迁移换算不变；前端缓存升到 v101；版本与下载指针统一为 1.09。1.08：百度网盘扫描口径与远程读取根治、增量扫描全站可见——扫描只遍历挂载目录，不再索引账号内其他文件；远程读取改顺序游标与绑定上下文的 Range 请求，标签物化改有界拷贝并由暂存清道夫兜底清理残留，MP4/Ogg 标签改 Range 直读免整份文件下载；扫描提交事务瘦身、热点只读查询改走只读连接池，根治扫描持锁期间整站无响应；新增播放级 /library/scans 汇总与全站增量扫描进度横幅；播放模式切换只作用于未播放队列；本机节点输出列表与激活设备列表剔除网络播放设备；主机节点默认名改为「本机音频」并三语化、拓扑输出列表默认折叠；专辑封面出血铺满卡片；前端缓存升到 v96；版本与下载指针统一为 1.08。1.07：播放与浏览热路径解耦提速——只读连接池让浏览与播放热读不再排队于单一写连接，播放次数改走维护列聚合，浏览缓存不再被播放写入清空并按曲库代际失效；播放请求装填即返回，握手与旧流收尾转入后台，握手失败经轮询收敛为提示条与播控条提示；转移播放保留同步握手语义；百度网盘实时目录浏览直达挂载目录；控制台配对与密码入口按音箱需要收敛；播放控制台频响背景改连续缓动消除轮询节拍的机械感，前端缓存升到 v86；版本与下载指针统一为 1.07。1.06：按音箱的 RAOP 兼容模式开关：SR11 一类拒绝无 Apple-Challenge 握手的 legacy RAOP 路由开启后按加密 AirPlay 1 参数发起握手并打通投送，原生 AirPlay 2 音箱不受影响且界面禁用并说明；挂载管理操作非阻塞取锁，扫描持锁期间快速返回 409 library_busy 不再假死；设置页封面在线补全精简为单进度条（已补全/需补总数累计口径）；百度网盘源取链改走数字 fs_id 的 filemetas 批量接口修复大文件取链失败，云源文件夹浏览与曲库扫描解耦、按需实时列目录；前端缓存升到 v84；版本与下载指针统一为 1.06。1.05：DLNA 渲染器离线判定改按 SSDP 存在周期，修复沿用终端心跳口径导致的周期性误判离线与随之而来的播放失败；网盘扫描把本轮首个音频文件读取失败的具体原因同时送进实时进度、扫描结果与服务端日志，日志每轮只记一条、后续失败只计数；读取失败率熔断在观察满 50 个样本且失败占比不低于 90% 时中止本轮，保留已入索引曲目且挂载保持可用，触发熔断的源定时扫描自动以 1 小时起指数退避、封顶 12 小时，一轮走通即清零，手动更新扫描不受影响；文件夹浏览新增持久快照与同参并发合并，冷请求不再每次全库扫描（约 2 秒），缓存失效由跨重启保留的曲库代号驱动，扫描、音乐源编辑与播放历史写入即整批作废；播放控制台精简信息行，移除终端缓冲上方的连接状态、输出码率与播放/暂停徽标并删除随之无引用的三语词条；前端缓存升到 v83；版本与下载指针统一为 1.05。1.04：退出随机播放恢复进入随机前的顺序队列（持久化 sequence_order），播放控制台频响背景改由正在播放曲目的实时频谱驱动，移除重新随机按钮与 reshuffle API 参数，队列与曲目时长统一为补零时钟格式（mm:ss，满 1 小时 hh:mm:ss），并合入转换透明化批次：ALSA plug 回落（格式/采样率转换）在服务端事件、ZAT 消息与控制台标记全链路披露，S16 软音量加入 TPDF 抖动，终端上报真实 ALSA 缓冲帧数，跳转重建链路时显示瞬时 seeking 状态，Android 控制台说明位完美播放期间的音量锁定；前端缓存升到 v82；版本与下载指针统一为 1.04。1.03：修复终端 Drain 后复用输出未重新激活导致的切歌无声（ALSA/AAudio/USB 复用先重新激活、写入失败自愈重建），修复播放延迟直方图 overflow 分桶越界 panic，非 Debian 终端支持 tar.gz 自升级，设备列表本机音频置顶并折叠播放设备，播放控制台新增频响背景，随机模式入队重新洗牌，前端缓存升到 v78；版本与下载指针统一为 1.03。1.02 修复旧版 Safari 兼容性（AudioContext.resume 返回 undefined 导致的 TypeError 与渐进显示内容被隐藏），补齐官网三语 404、语言跳转与 WebAudio，合并语言审计回归修复（Web 字典、Android strings、PlaybackMediaSession 与 Go 错误英文化），Linux 与 Android 终端控制台精简为只读播放并补齐三语，service worker 缓存升到 v76；版本与下载指针统一为 1.02。1.01：曲库、收藏与操作习惯只维护一份，音乐随心而动。1.01 合入设置页打磨（音乐源操作收进更多菜单、封面补全进度与轮询、各动作独立忙碌态）与随机队列交互（随机队列可直接拖动、播放控制台新增重新随机按钮），前端缓存统一升到 v74。0.97 让随机播放落到队列表：开启随机把锚定当前曲目的 Fisher-Yates 排列写入 playback_queue.track_ids 并清空隐藏的 shuffle_order，步进改为按位置加减并在片尾环绕，遗留行在首次读取时惰性收拢，控制台取消随机态的拖动限制并按模式切换的响应重绘队列；设置页的备份与维护从十张卡收成七张，专辑重新分组的入口取消（重扫、补齐标签与修复乱码都会重算分组，端点为升级回填保留），曲库语境的元数据统一改称标签，清空全部曲目索引与孤立封面清理先读预览拿到曲数与字节再进确认框并受空闲门禁约束（播放中回 409 maintenance_playback_active），POST /settings/maintenance/text-repair 现在要求 confirm 为 REPAIR 否则回 400 text_repair_confirmation_required；百度网盘授权改为轮询结束后一律调用 /mounts/baidu/token 并允许 code 为空，弹窗被拦截时同样使用服务端监听捕获的 code，504 oauth_callback_timeout 另有指明监听地址的提示。1.0 把播放的断点、空档与拔线都接住——终端断线不足 30 秒重连后自动从断点续播（T12②），断线期间队列有任何变动即放弃续播并补发 STOP 释放声卡，转码链不可回跳时整曲重放；STOP 携带 advance 提示（T10①），agent 在 5 秒窗口内复用输出 handle，缩小连续曲目之间的空档；三平台统一上报输出设备消失（T13 device_gone），服务端按节点默认输出→终端默认输出→其它已激活输出→全不可用停播通知的降级链接管，Windows 以 2 秒轮询与 errno 双路径幂等检测插拔；播放历史新增钉选，recent_pins 持久化在服务端，历史列表 pin 项优先，控制台历史行的 pin 按钮点击不重排 DOM；百度网盘音乐源行新增「重新授权」，一键刷新令牌并重新挂载，目录、索引与扫描设置全部不动，SSR 探测的 exit 127 已修复；随机模式下整张专辑或歌单替换队列时改按请求首曲锚定重洗；UE/UI 第二波次（波次一~四共 28 项）收拢库浏览、收藏、设置、体验、终端中心、拓扑与播放接入的文案与交互修正，并含终端任务队列 T18、文档 T2/P2-5 与文案折叠 S1/S3/S5；i18n 死键审计门禁（S6）以零依赖 scripts/i18n-deadkeys.cjs 进 CI，前端死键基线归零；前端 service worker 缓存 CACHE_VERSION 从 v64 升到 v73。上一版拓扑视图的「网络播放设备」层（在线 DLNA 渲染器与 AirPlay 音箱连同启用状态与失败原因独立列出）、手机底部导航的投屏快捷换成播放列表、终端心跳进程级 CPU/内存（/proc/self）与占用 DAC 的进程名上报、控制台终端卡区分整机与 agent 自身两组占用、终端离线（node_offline）、温度 ≥80 °C（node_temp）与 CPU ≥90 %（node_cpu）三条告警规则及确认后 24 小时静默迟滞、红外遥控音量键的 ±5 % 步进与静音切换、断线重连前 30 秒 1s,1s,2s,2s…（封顶 5s）的激进退避、已持有 SPKI pin 的终端在 TLS 探测超时或握手失败时拒绝明文回落并把原因写入快照 Detail、播放器协商真实输出率与警示徽章、PWA 离线冷启动随 ZEPHYR_CONFIG 内联进 index.html 的修复都保留在本版本。0.98 把「播放设备」恢复为侧栏可展开的二级菜单（拓扑、设备列表、软件包与源），右上角账号菜单换成直达「设置」按钮，称呼与锁定管理员仍在设置页内完成，本地目录源可就地修正绝对路径，SMB 源采纳系统 CIFS 挂载并支持 local 行就地转标；拓扑卡的服务端本机输出折叠为可展开列表，前端为 /mounts/baidu/token 单独指定 130 秒超时与服务端两分钟的回调等待对齐，这些都保留在本版本。0.96 引入的首页预计算读取（new-albums 与 stats 两个只读端点、按请求 URI 与曲库代号寻址的弱 ETag 响应缓存、控制台统一 gzip）以及 DTS-in-WAV 识别、-ac 2 整数降混限幅、U 盘待确认发现与随包分发的 udev 挂载链继续生效。终端发现沿用启动即发布 _zephyr-audio._tcp.local，端口被占或主机无组播接口时回落网段扫描与签名的 /api/v1/discover 探测；ZAT 推流按首字节嗅探决定 TLS 或明文，终端 pin 服务端 SPKI 指纹，未升级终端在默认 auto 策略下仍可明文接入，叶证书与控制台共用同一张平台密钥。公网与非私网来源仍要求 HTTPS 或服务端本机连接，公开/播放/管理员三层保持默认拒绝。封面按内容哈希移出 SQLite，发布以 v1.14 自动验证结果为准。",
+      "screenshot": "https://zephyr.hk/img/console-player.jpg",
+      "description": "Zephyr HiFi Kit v1.14 是自托管 Hi-Fi 音乐库与多终端播放平台：一台 Linux / Windows 服务器管理曲库与终端，曲库、标签、收藏与播放历史只维护一份，经自有 ZAT 协议位完美推流到 Linux、Android、Windows 终端，并接入 DLNA 渲染器与 AirPlay 音箱。服务器端与终端走 ed25519 签名频道自更新，一行命令完成安装。",
       "applicationCategory": "MultimediaApplication",
-      "applicationSubCategory": "Hi-Fi 机群管理与制品下发",
-      "operatingSystem": "Linux 多架构服务端；Windows amd64 服务端；Linux 管理与音频终端 amd64 / arm64 / armhf；Android 8.0+（arm64 / armv7）",
+      "applicationSubCategory": "自托管音乐服务器与多终端播放",
+      "operatingSystem": "Linux 多架构服务器端；Windows amd64 服务器端；Linux 终端 amd64 / arm64 / armhf；Android 8.0+；DLNA / AirPlay 兼容设备",
       "softwareVersion": "1.14",
       "license": "https://www.gnu.org/licenses/agpl-3.0.html",
       "downloadUrl": "https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/tag/v1.14",
-      "installUrl": "https://zephyr.hk/#install",
+      "installUrl": "https://zephyr.hk/zh.html#install",
       "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
       "featureList": [
-        "多终端 Hi-Fi 机群统一编排（Roon Bridge / HQPlayer NAA / 系统更新）",
-        "GPG 签名制品仓库与 BOM 期望态",
-        "灰度环下发与失败自动回滚",
-        "播放门控（服务端与终端双侧）",
-        "席位授权与离线许可证验签",
-        "操作日志与命令通道",
-        "SMB/CIFS 媒体库挂载与音频格式识别（WAV / FLAC）",
-        "自有 ZAT 协议推流、Linux 音频终端 ALSA 比特完美播放（管理版终端不含 ALSA 播放）",
-        "服务端经 WinMM（Windows）或 aplay/pw-play/paplay（Linux）使用系统默认输出本机播放，不占终端席位",
-        "跨播放设备迁移，保留播放进度与源设备队列",
-        "添加曲目面板整合播放列表与播放设备迁移",
-        "Linux 终端兼容性检查与 armhf 音频包",
-        "SSH 入网根据本地网络路由推导终端可达的服务端地址",
-        "本地上传自动分析 deb/tar.bz2 元数据并签名原子入库",
-        "手机播放控制台全屏与安全区紧凑布局",
-        "EQ 开启时点亮的均衡器控制",
-        "Linux 终端媒体键播放控制与热插拔支持",
-        "多艺人合辑按发行级统计分组，群星名称随界面语言显示",
-        "反乱码评分重写、CUE 逐行解码与强制重解析存量回填",
-        "专辑默认按最新添加排序，并列改用文件修改时间，支持艺术家/播放次数/随机",
-        "上传的本地包由服务端密钥环自动代签后入库，无需自备 detached 签名",
-        "双击播放控制台队列行直接播放该曲目",
-        "内容寻址封面存储、一次性迁移、维护统计与整目录备份说明",
-        "管理版纯 Go 单二进制、SQLite 单文件、可离线内网运行；音频版 CGO + libFLAC + ALSA"
+        "一套曲库：曲库、标签、收藏与播放历史只在服务器端维护一份",
+        "自有 ZAT 协议推流：TLS 与 SPKI 指纹钉选，断线 30 秒内从断点续播",
+        "位完美输出：FLAC 与整数 WAV 原生解码，ALSA / AAudio 直送 DAC，转换全链路标明",
+        "DLNA 渲染器与 AirPlay 音箱接入，每台设备独立队列、音量与均衡",
+        "mDNS 自动发现服务器端，端口被占或无组播时回落网段扫描与签名探测",
+        "签名自更新：stable.json 由 ed25519 清单主导，先验签再套用，失败保留现状",
+        "一行命令装机：Linux install.sh、Windows install.ps1、ghcr.io 容器镜像与 Android APK",
+        "三语界面（简体中文 · 繁体中文 · 英文），缺译与死键由 CI 闸门拦截"
       ],
       "audience": {
         "@type": "Audience",
-        "audienceType": "Hi-Fi 机群运维、听音室、音响展厅、全屋多终端音频集成商"
+        "audienceType": "家庭与小型商用 Hi-Fi 听音环境、多终端音乐集成商"
       }
     },
     {
       "@type": "FAQPage",
       "mainEntity": [
-        { "@type": "Question", "name": "服务端必须联网吗？", "acceptedAnswer": { "@type": "Answer", "text": "不需要。主密钥与许可证签发都可完全离线，整个链路可在隔离 LAN 内闭环运行；终端安装器从服务端 /dl/ 取包，不访问公网。" } },
-        { "@type": "Question", "name": "为什么不做在线构建和二进制补丁？", "acceptedAnswer": { "@type": "Answer", "text": "在线构建需内置交叉工具链，体积与攻击面不可接受；二进制补丁会破坏签名链。改为离线/CI 构建 → 签名 → 上传入库的可验证路径。" } },
-        { "@type": "Question", "name": "播放中的终端会被升级打断吗？", "acceptedAnswer": { "@type": "Answer", "text": "不会。播放门控在服务端与终端双侧执行，任务进入 waiting_idle 等待空闲；播放中系统升级、停服务与关机同样被拦截。" } },
-        { "@type": "Question", "name": "许可证是怎么工作的？", "acceptedAnswer": { "@type": "Answer", "text": "服务端内置 3 台终端授权；超出可由私有签发端离线签发许可证扩容，服务端使用签发公钥验签并统计席位占用；终端无需证书。" } },
-        { "@type": "Question", "name": "灰度发布怎么推进？", "acceptedAnswer": { "@type": "Answer", "text": "环百分比合计 100，绑定 BOM 版本必须已发布；当前环有未完成任务时推进返回 409，避免故障扩散；支持撤销恢复。" } },
-        { "@type": "Question", "name": "控制台的鉴权在哪里做？", "acceptedAnswer": { "@type": "Answer", "text": "控制台内置单管理员鉴权，首次引导设置管理员名字与密码。从服务端本机或同一内网打开控制台即自动以管理员身份操作，不要求输入密码；内网以外的管理操作仍需登录，可走直连 HTTPS、服务端本机 localhost，或在默认 HIFIHUB_ADMIN_ALLOW_HTTP=true 下走来自私网/局域网地址的明文 HTTP。判断依据是连接实际到来的地址：只有该地址本身属于本机或内网时，反向代理写入的 X-Forwarded-For 才会被采用，公网连接伪造内网地址拿不到任何权限，转发的 TLS 头（X-Forwarded-Proto）始终不被信任；设 HIFIHUB_LAN_ADMIN=false 可让每台设备重新要求密码。" } },
-        { "@type": "Question", "name": "误删了 BOM 版本或终端怎么办？", "acceptedAnswer": { "@type": "Answer", "text": "BOM 保留完整版本历史可回滚；回滚生成新的已发布版本而非覆盖历史；终端注销支持撤销恢复。" } },
-        { "@type": "Question", "name": "支持哪些终端硬件？", "acceptedAnswer": { "@type": "Answer", "text": "Linux 安装器自动识别 amd64、arm64 与 armhf，覆盖 x86 小主机、树莓派 4/5（64 位）与树莓派 2/3（32 位）；另提供安卓终端 APK，支持 Android 8.0 及以上的 arm64 / armv7 设备，经 AAudio 比特完美出声。" } }
+        { "@type": "Question", "name": "服务器端一定要联网吗？", "acceptedAnswer": { "@type": "Answer", "text": "不需要。验签只用公钥，主密钥与许可证都可离线签发；安装包与更新清单可指向内网镜像，整条链路能在隔离 LAN 内闭环运行，终端安装器从服务器端 /dl/ 取包，不访问公网。" } },
+        { "@type": "Question", "name": "支持哪些音乐文件？是不是位完美？", "acceptedAnswer": { "@type": "Answer", "text": "FLAC 与 16/24-bit 整数 WAV 由服务器端原生解码并位完美输出；DSF/DFF 以 DoP 打包（立体声、上限约 DSD256）；MQA / MQA-CD 识别后位完美直通、由 DAC 展开；MP3 / AAC / ALAC / OGG / OPUS 照常编目收藏，DLNA 设备宣告支持时原文件直透自行解码。任何转换（plug 回落、降混）都会在控制台全链路标明。" } },
+        { "@type": "Question", "name": "能在不同房间听不同的歌吗？", "acceptedAnswer": { "@type": "Answer", "text": "可以。每台播放设备都有自己的队列、播放模式与音量，共用同一份曲库、收藏与聆听统计，空闲设备入队列即播。服务器端不做跨终端时钟同步，因此这不是“同步多房间”系统；需要全屋同一声场请选用带同步能力的音箱方案。" } },
+        { "@type": "Question", "name": "手机与平板怎么用？", "acceptedAnswer": { "@type": "Answer", "text": "Android 8.0 及以上的 arm64 / armv7 设备直接安装 v1.14 APK，填服务器端地址与一次性令牌即入网，经 AAudio 位完美出声；控制台本身是 PWA，手机浏览器也能添加到主屏幕使用。" } },
+        { "@type": "Question", "name": "收费吗？授权怎么计算？", "acceptedAnswer": { "@type": "Answer", "text": "软件免费并以 GNU AGPL-3.0 开源。服务器端内置 3 台终端授权；超出部分可由私有签发端离线签发许可证扩容，服务器端只验签并统计席位占用，终端无需另购凭证。" } }
       ]
     }
   ]
@@ -112,7 +93,7 @@
 </script>
 </head>
 <body>
-<a class="skip" href="#main">跳到主内容</a>
+<a class="skip" href="#main">跳到主要内容</a>
 
 <div class="bg-layer" aria-hidden="true">
   <div class="aurora a1"></div>
@@ -134,25 +115,16 @@
       </span>
     </a>
     <nav class="links" id="nav-links" aria-label="页面导航">
-      <a href="#scenarios" data-spy="scenarios">场景</a>
-      <a href="#features" data-spy="features">能力</a>
-      <a href="#architecture" data-spy="architecture">架构</a>
-      <a href="#security" data-spy="security">安全</a>
+      <a href="#features" data-spy="features">功能</a>
       <a href="#demo" data-spy="demo">演示</a>
       <a href="#install" data-spy="install">安装</a>
-      <a href="#specs" data-spy="specs">规格</a>
-      <a href="#faq" data-spy="faq">FAQ</a>
+      <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md" target="_blank" rel="noopener">文档</a>
+      <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit" target="_blank" rel="noopener">GitHub</a>
     </nav>
     <div class="nav-act">
-      <a class="lang-switch" href="index.html" hreflang="zh-Hant" lang="zh-Hant" data-lang-switch title="切换到繁體中文">繁</a>
+      <a class="lang-switch" href="index.html" hreflang="zh-Hant" lang="zh-Hant" data-lang-switch title="切换到繁体中文">繁</a>
       <a class="lang-switch" href="en.html" hreflang="en" lang="en" data-lang-switch title="Switch to English">EN</a>
-      <button class="snd bgm" id="bgm" type="button" aria-pressed="true" title="背景音乐开关：只作用于本站页面，不影响播放控制台与本机音频">
-        <span class="bgm-ico" aria-hidden="true"></span><span id="bgm-txt">音乐 开</span>
-      </button>
-      <a class="btn gold sm" href="https://github.com/Eyebright/Zephyr-HiFi-Kit" target="_blank" rel="noopener">
-        <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.14-.28-.15-.68-.52-.01-.53.63-.01 1.09.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 2-.27c.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
-        GitHub
-      </a>
+      <a class="btn gold sm" href="#install">下载 v1.14</a>
       <button class="burger" id="burger" type="button" aria-label="展开导航" aria-expanded="false"><span></span><span></span><span></span></button>
     </div>
   </div>
@@ -163,300 +135,142 @@
 
 <!-- ══════════ HERO ══════════ -->
 <section class="hero" id="top">
-  <canvas id="hero-cv" aria-hidden="true"></canvas>
   <div class="hero-in">
-    <div class="hero-copy">
-      <div class="eyebrow rv" style="--d:0ms"><span class="dot"></span>MUSIC FOLLOWS YOUR HEART · 一套曲库 · 多处听音</div>
-      <h1 class="rv" style="--d:70ms">如沐和风，<br><span class="grad-warm">音乐随心而动</span></h1>
-      <p class="lede rv" style="--d:150ms">
-        客厅、书房、听音室、展厅——曲库、收藏与播放列表在服务端只维护一份，人在哪个听音环境，
-        音乐与操作习惯就跟到哪里；Roon / HQPlayer / 树莓派 / Android 终端共用同一套界面，
-        换房间不用重新扫库、重建列表、重学操作。一台 Linux 或 Windows 服务端统一收敛机群：签名制品、
-        灰度下发、播放门控、席位授权，并以自有 ZAT 协议把 SMB 媒体库音频
-        比特完美推送到终端出声。<b>管理版纯 Go、SQLite 单文件、控制台内嵌；音频版 CGO + libFLAC + ALSA。</b>
-      </p>
-      <div class="hero-cta rv" style="--d:230ms">
-        <a class="btn gold" href="#install">立即部署<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M3 8h10M9 4l4 4-4 4"/></svg></a>
-        <a class="btn line" href="#demo">操纵机群演示</a>
-        <a class="btn ghost" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/tag/v1.14" target="_blank" rel="noopener">v1.14 下载</a>
+    <div class="hero-kick rv" style="--d:0ms">ZEPHYR HIFI KIT · v1.14 · AGPL-3.0</div>
+    <h1 class="rv" style="--d:70ms">一套曲库，<br><span class="grad-warm">处处听音。</span></h1>
+    <p class="hero-brand rv" style="--d:130ms">如沐和风，音乐随心而动</p>
+    <p class="hero-lede rv" style="--d:180ms">自托管 Hi-Fi 音乐库与多终端播放平台。一台 Linux / Windows 服务器管理曲库与终端，位完美推流到 Linux、Android、Windows 及 AirPlay / DLNA 设备。</p>
+    <div class="hero-cmd rv" style="--d:250ms" id="hero-cmd">
+      <div class="hc-tabs" role="group" aria-label="选择安装命令">
+        <button class="hc-tab on" type="button" data-os="linux" aria-pressed="true">Linux</button>
+        <button class="hc-tab" type="button" data-os="win" aria-pressed="false">Windows</button>
       </div>
-      <ul class="hero-chips rv" style="--d:310ms">
-        <li><b>9</b>能力域</li>
-        <li><b>3</b>终端架构</li>
-        <li><b>1.14</b>发布以自动验证为准</li>
-        <li><b>AGPL-3.0</b>著佐权许可</li>
-      </ul>
+      <div class="code" data-copy id="hc-linux">
+        <button class="copy" type="button" aria-label="复制 Linux 安装命令">复制</button>
+<pre><code>curl -fsSL https://zephyr.hk/install.sh | sudo bash</code></pre>
+      </div>
+      <div class="code" data-copy id="hc-win" hidden>
+        <button class="copy" type="button" aria-label="复制 Windows 安装命令">复制</button>
+<pre><code>powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://zephyr.hk/install.ps1 | iex"</code></pre>
+      </div>
     </div>
-    <aside class="hero-panel rv" style="--d:380ms" aria-label="实时机群概览">
-      <div class="hp-top">
-        <span class="hp-t">FLEET · 实时概览</span>
-        <span class="hp-live"><i></i>LIVE</span>
-      </div>
-      <div class="hp-kpis">
-        <div class="hp-k"><b id="hp-online">—</b><span>在线终端</span></div>
-        <div class="hp-k"><b id="hp-play">—</b><span>正在播放</span></div>
-        <div class="hp-k"><b id="hp-jobs">—</b><span>下发任务</span></div>
-      </div>
-      <div class="hp-spec" id="hp-spec" aria-hidden="true"></div>
-      <div class="hp-rows" id="hp-rows"></div>
-      <div class="hp-foot">交互演示 · 本地模拟数据，非真实机群</div>
-    </aside>
+    <div class="hero-cta rv" style="--d:310ms">
+      <a class="btn ghost" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/tag/v1.14" target="_blank" rel="noopener">下载 v1.14</a>
+      <a class="hero-link" href="https://github.com/Eyebright/Zephyr-HiFi-Kit" target="_blank" rel="noopener">GitHub</a>
+      <a class="hero-link" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md" target="_blank" rel="noopener">文档</a>
+    </div>
+    <ul class="hero-chips rv" style="--d:370ms">
+      <li>位完美输出</li>
+      <li>ZAT 推流协议</li>
+      <li>mDNS 自动发现</li>
+      <li>签名自更新</li>
+      <li>AirPlay · DLNA</li>
+      <li>纯 Go 单文件</li>
+    </ul>
+    <div class="hero-meta rv" style="--d:420ms">版本 v1.14 <span>·</span> 平台 Linux / Windows / Android / DLNA / AirPlay <span>·</span> 授权 AGPL-3.0</div>
+  </div>
+  <div class="hero-peek rv" style="--d:480ms" aria-hidden="true">
+    <img src="img/console-player.jpg" width="1400" height="913" alt="" loading="eager">
   </div>
   <a class="scroll-hint" href="#features" aria-label="向下滚动"><span></span></a>
 </section>
 
-<!-- ══════════ MARQUEE ══════════ -->
-<div class="marquee" aria-hidden="true">
-  <div class="mq-track" id="mq-track"></div>
-</div>
-
-<!-- ══════════ SCENARIOS / 适用范围 ══════════ -->
-<section class="sec alt" id="scenarios">
-  <div class="wrap">
-    <header class="sec-h rv">
-      <span class="kicker">SCENARIOS · 适用范围</span>
-      <h2>它管哪些机器，<span class="grad-warm">适合谁用</span></h2>
-      <p>从一间听音室到一片多终端 Hi-Fi 机群——Zephyr HiFi Kit 把 Roon / HQPlayer 播放终端、x86 小主机与树莓派 ARM 终端收敛到一台 Linux 或 Windows 服务端，统一编排、签名下发、灰度推进。下面这些场景，都是它的主场。</p>
-    </header>
-    <div class="bento">
-      <article class="cell rv" data-hue="amber">
-        <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></div>
-        <h3>多终端 Hi-Fi 机群</h3>
-        <p>一台服务端统管多台播放终端，Roon Bridge、HQPlayer NAA 与系统更新走同一条 GPG 签名下发链，期望态一处定义、全机群收敛。</p>
-        <div class="agent-tags"><span>Roon Bridge</span><span>HQPlayer NAA</span><span>多终端编排</span></div>
-      </article>
-      <article class="cell rv" data-hue="cyan">
-        <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2"/><circle cx="12" cy="14" r="3.4"/><circle cx="12" cy="6.5" r="1.4"/></svg></div>
-        <h3>听音室与音响展厅</h3>
-        <p>试听位与展示机群集中编排，按房间、别名分组管理；播放门控双侧拦截，升级与停服务绝不中断正在进行的试听。</p>
-        <div class="agent-tags"><span>听音室</span><span>音响展厅</span><span>播放门控</span></div>
-      </article>
-      <article class="cell rv" data-hue="green">
-        <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M9.5 21v-6h5v6"/></svg></div>
-        <h3>一套曲库，多处独立听音</h3>
-        <p>客厅、书房、卧室各一台树莓派或小主机，共用同一份曲库、收藏与聆听统计，各自独立选曲与出声；统一期望态、逐房间灰度升级，一条命令入网，误删可撤销恢复。</p>
-        <div class="agent-tags"><span>一套曲库</span><span>独立播放</span><span>树莓派</span><span>分组灰度</span></div>
-      </article>
-      <article class="cell rv" data-hue="violet">
-        <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="8" cy="18" r="2"/></svg></div>
-        <h3>Roon / HQPlayer 重度用户</h3>
-        <p>已在跑 Roon Core / HQPlayer 的发烧友，把 NAA 终端与版本收敛到一个可回滚的下发源，BOM 历史完整保留、随时回退。</p>
-        <div class="agent-tags"><span>Roon Core</span><span>HQPlayer</span><span>版本回滚</span></div>
-      </article>
-      <article class="cell rv" data-hue="magenta">
-        <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="16" rx="2"/><path d="M6.5 9l3 3-3 3M12.5 15h5"/></svg></div>
-        <h3>运维与集成商</h3>
-        <p>为客户批量部署与远程运维：席位授权、灰度环推进、操作日志、独立命令通道与 mDNS / SSDP 网络诊断，一个控制台看全。</p>
-        <div class="agent-tags"><span>批量部署</span><span>席位授权</span><span>操作日志</span></div>
-      </article>
-      <article class="cell rv" data-hue="blue">
-        <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5l-8-3Z"/><path d="M9 12h6"/></svg></div>
-        <h3>离线 / 隔离内网</h3>
-        <p>主密钥与许可证离线签发，服务端只验签；纯 Go 单二进制、SQLite 单文件，整链路可在隔离 LAN 闭环运行，不访问公网。</p>
-        <div class="agent-tags"><span>离线签发</span><span>隔离 LAN</span><span>纯 Go</span></div>
-      </article>
-    </div>
-    <p class="scn-plat rv">服务端 <b>Linux 多架构 / Windows amd64</b> · 管理终端 <b>amd64 / arm64 / armhf</b> · Linux 音频终端 <b>amd64 / arm64 / armhf</b>（x86 小主机 · 树莓派 4/5 · 树莓派 2/3）· 应用 <b>Roon Bridge / HQPlayer NAA / 系统更新</b></p>
-  </div>
-</section>
-
-<!-- ══════════ FEATURES ══════════ -->
+<!-- ══════════ 一眼看懂 ══════════ -->
 <section class="sec" id="features">
   <div class="wrap">
     <header class="sec-h rv">
-      <span class="kicker">01 · CAPABILITIES</span>
-      <h2>九个域，<span class="grad-cool">全部真实实现</span></h2>
-      <p>不是路线图，不是占位。以下每一项都在仓库里有对应的 Go 代码、API 路由与端到端冒烟断言。</p>
+      <span class="kicker">01 · AT A GLANCE</span>
+      <h2>一眼<span class="grad-warm">看懂</span></h2>
+      <p>四句话说完这个产品；能力明细与边界见 README，部署细节见 INSTALL.md。</p>
     </header>
-    <div class="bento">
-      <article class="cell big rv" data-hue="amber">
+    <div class="bento glance">
+      <article class="cell rv" data-hue="amber">
         <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2 3 6.5v11L12 22l9-4.5v-11L12 2Z"/><path d="M3 6.5 12 11l9-4.5M12 11v11"/></svg></div>
-        <h3>下发核心</h3>
-        <p>应用目录与多架构制品仓库，入库强制 GPG 验签。BOM 期望态支持草稿、校验、发布、导入、导出与历史回滚；任务状态机贯穿预检到验证，失败自动回滚。</p>
-        <ul class="ticks">
-          <li>制品入库 enforce 验签，未签名直接拒绝</li>
-          <li>BOM 版本历史完整保留，可回滚到任意已发布版本</li>
-          <li>播放门控：播放中绝不中断，等空闲再动服务</li>
-          <li>10 段任务状态机 + 失败回滚链</li>
-        </ul>
-        <div class="pipeline" id="feat-pipeline" aria-label="任务状态机"></div>
+        <h3>一套曲库</h3>
+        <p>曲库、标签、收藏与播放历史只在服务器端维护一份；人在哪个房间，音乐和操作习惯就跟到哪个房间。</p>
+        <div class="agent-tags"><span>单一来源</span><span>标签引擎</span><span>播放历史</span></div>
       </article>
       <article class="cell rv" data-hue="cyan">
         <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4M7 8h6M7 11h10"/></svg></div>
-        <h3>终端生命周期</h3>
-        <p>一次性注册令牌（TTL 可选）、三步添加向导、终端配置面板，以及注销后的撤销恢复。</p>
-        <ul class="ticks"><li>别名 · 房间 · 期望 BOM · DAC 仲裁</li><li>播放保护 · 维护窗口 · 离线阈值</li><li>注销 + 撤销恢复，误操作可回退</li></ul>
-      </article>
-      <article class="cell rv" data-hue="magenta">
-        <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5l-8-3Z"/><path d="m9 12 2 2 4-4"/></svg></div>
-        <h3>授权与许可</h3>
-        <p>离线签名许可证激活，席位实时占用统计，逐终端授权与撤销。</p>
-        <ul class="ticks"><li>许可证离线签发，服务端只验签</li><li>下发前许可证 + 授权双门禁</li><li>席位占用可视化，超额即时拦截</li></ul>
+        <h3>多终端播放</h3>
+        <p>Linux / Android / Windows 终端经自有 ZAT 协议接入，DLNA 渲染器与 AirPlay 音箱逐台启用；每台设备独立队列、音量与均衡，互不打扰。</p>
+        <div class="agent-tags"><span>ZAT</span><span>Android APK</span><span>DLNA</span><span>AirPlay</span></div>
       </article>
       <article class="cell rv" data-hue="green">
         <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 18V9M9 18V5M14 18v-7M19 18v-4"/><path d="M2 21h20"/></svg></div>
-        <h3>运维与诊断</h3>
-        <p>远程 apt 检查与升级走独立命令通道；mDNS / SSDP / 多播网络诊断；内核待重启消息。</p>
-        <ul class="ticks"><li>灰度发布按环推进，环内未完成禁止推进</li><li>系统升级受播放保护双侧拦截</li><li>网络诊断定位发现协议故障</li></ul>
+        <h3>位完美</h3>
+        <p>FLAC 与 16/24-bit 整数 WAV 原生解码，经 ALSA / AAudio 原样送到 DAC；DSD 走 DoP，MQA 直通由 DAC 展开；一切转换在控制台全链路标明。</p>
+        <div class="agent-tags"><span>ALSA</span><span>DoP DSD</span><span>MQA 直通</span><span>转换披露</span></div>
       </article>
       <article class="cell rv" data-hue="violet">
-        <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="8" cy="12" r="4"/><path d="M12 12h9M17 12v3M20 12v2"/></svg></div>
-        <h3>安全信任根</h3>
-        <p>离线主密钥、受控签名子密钥、服务端公钥信任根三层分工，密钥导入与信任根导出。</p>
-        <ul class="ticks"><li>服务端永不持有私钥</li><li>终端本地控制台变更需节点密钥</li><li>操作日志 + CSV / JSON 导出</li></ul>
-      </article>
-      <article class="cell rv" data-hue="blue">
-        <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></div>
-        <h3>音乐与音频设备</h3>
-        <p>从主页开始听音，全站播放栏随页可用；分类曲库与收藏便于选曲，音频设备集中管理播放设备。</p>
-        <ul class="ticks"><li>主页与全站播放栏</li><li>分类曲库与收藏</li><li>音频设备添加与管理终端</li></ul>
-      </article>
-      <article class="cell wide rv" data-hue="amber">
-        <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10v4M10 10v4M14 10v4M18 10v4"/></svg></div>
-        <h3>终端 Agent</h3>
-        <p>注册、心跳、快照；任务执行覆盖 apt、dpkg、配置渲染与 systemd 单元白名单；DAC 仲裁执行与播放保护本地门禁；自带本地控制台（服务、系统更新、网络诊断、电源）。以 root 运行，但每个动作都被白名单与开关约束。</p>
-        <div class="agent-tags"><span>amd64</span><span>arm64</span><span>armhf</span><span>systemd 白名单</span><span>ALLOW_POWER</span><span>ALLOW_LOCAL</span><span>节点密钥门禁</span></div>
-      </article>
-      <article class="cell wide rv" data-hue="cyan">
         <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M2 12h3l3-7 4 15 3-10 2 4h5"/></svg></div>
-        <h3>音频解决方案 · 自有 ZAT 协议</h3>
-        <p>不止编排别人的播放终端——Zephyr HiFi Kit 自己就是一条完整音频链路：本地目录、SMB/CIFS、WebDAV 与百度网盘四种来源入库，U 盘插入即只读挂载待确认；按文件头识别容器与编码，服务端 FLAC 与整数 PCM WAV 原生解码、外挂 CUE 把整轨镜像切成虚拟分轨、DTS-in-WAV 环绕碟经 ffmpeg 降混限幅、DSF/DFF 以 DoP 输出、MQA / MQA-CD 识别后位完美直通交给 DAC 展开，再经自有 ZAT 协议（采样时钟 PTS、节点密钥鉴权、授权门禁）推到终端 ALSA 比特完美出声，也可交给局域网的 DLNA 渲染器与 AirPlay 音箱。每台播放设备都拥有独立队列、播放模式与均衡。</p>
-        <ul class="ticks"><li>本地目录 / SMB / WebDAV / 百度网盘四种来源，U 盘插入待确认采纳</li><li>FLAC 与整数 WAV 原生解码，按文件头识别格式，libFLAC 真实解码</li><li>CUE 整轨镜像切虚拟分轨，DTS-in-WAV 经 ffmpeg 降混立体声并限幅</li><li>DSF/DFF 走 DoP（立体声、约 DSD256 以内），MQA 识别后位完美直通由 DAC 展开</li><li>ZAT 推流：采样时钟 PTS · 节点密钥鉴权 · 授权门禁 · 断线 30 秒内重连续播</li><li>DLNA 渲染器声明支持时原档直透自解码，AirPlay 经 cliairplay 推送；每台设备独立队列与 16 段 EQ/PEQ</li><li>终端 ALSA 比特完美输出 + 正在播放控制台</li></ul>
-        <div class="agent-tags"><span>本地 / SMB / WebDAV / 网盘</span><span>FLAC · WAV</span><span>CUE 分轨</span><span>DoP DSD</span><span>MQA 直通</span><span>ZAT 协议</span><span>libFLAC</span><span>DLNA</span><span>AirPlay</span><span>ALSA 比特完美</span><span>每设备 EQ</span></div>
-      </article>
-      <article class="cell wide rv" data-hue="green">
-        <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.6-6.3"/><path d="M21 3v6h-6"/><path d="M12 8v4l3 2"/></svg></div>
-        <h3>自动更新 · 服务端自升级 + 终端收敛</h3>
-        <p>服务端周期检测发布源最新版本，经 feed SHA256 摘要、可选 GPG 验签与包内 SHA256SUMS 三重校验后原子置换二进制并重启，同时刷新终端分发集。终端 Agent 版本恒跟随服务端：按灰度环逐批下发签名升级命令，下载、校验、dpkg、重启全自动，心跳确认版本后才判定收敛；失败退避重试、达上限挂起可一键重试，播放中的终端自动等待空闲。离线内网把发布源指向镜像即可闭环。</p>
-        <ul class="ticks"><li>三重校验 + 原子置换，崩溃不留半截二进制</li><li>灰度环整环对齐才推进，并行数与重试上限可调</li><li>播放保护双侧门禁，升级绝不中断出声</li><li>控制台实时状态：检查 · 升级 · 收敛 · 挂起重试</li></ul>
-        <div class="agent-tags"><span>发布源检测</span><span>SHA256 + GPG</span><span>原子置换</span><span>灰度环</span><span>退避重试</span><span>播放保护</span><span>离线镜像</span></div>
+        <h3>一键部署</h3>
+        <p>Linux 一行 curl、Windows 一行 PowerShell 装好服务器端与签名自更新通道；终端按控制台向导签发的一条命令入网，mDNS 自动发现、无组播时自动回落。</p>
+        <div class="agent-tags"><span>install.sh</span><span>install.ps1</span><span>Docker</span><span>mDNS</span></div>
       </article>
     </div>
   </div>
 </section>
 
-<!-- ══════════ ARCHITECTURE ══════════ -->
-<section class="sec alt" id="architecture">
+<!-- ══════════ 三步开始 ══════════ -->
+<section class="sec alt" id="start">
   <div class="wrap">
     <header class="sec-h rv">
-      <span class="kicker">02 · ARCHITECTURE</span>
-      <h2>签名链决定<span class="grad-warm">谁能下发</span></h2>
-      <p>制品从离线签名主机进入仓库，服务端只持公钥信任根，终端只接受通过验签的期望态。</p>
+      <span class="kicker">02 · GET STARTED</span>
+      <h2>三步<span class="grad-cool">开始</span></h2>
+      <p>从装机到出声只需要三步；每一步的完整说明都在 INSTALL.md。</p>
     </header>
-    <div class="arch">
-      <div class="arch-sticky">
-        <div class="arch-card rv">
-          <svg class="arch-svg" viewBox="0 0 460 520" role="img" aria-label="签名与下发架构图">
-            <defs>
-              <linearGradient id="gA" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffd479"/><stop offset="1" stop-color="#f6a821"/></linearGradient>
-              <linearGradient id="gC" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#34d3eb"/><stop offset="1" stop-color="#9b8cff"/></linearGradient>
-              <linearGradient id="gG" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#46e08a"/><stop offset="1" stop-color="#34d3eb"/></linearGradient>
-              <filter id="glow" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="4" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
-            </defs>
-            <g class="arch-node" data-step="0">
-              <rect x="130" y="14" width="200" height="62" rx="12"/>
-              <text x="230" y="40" class="an-t">离线主密钥</text>
-              <text x="230" y="60" class="an-s">OFFLINE MASTER · 永不联网</text>
-            </g>
-            <path class="arch-link" id="al0" d="M230 76 V116" />
-            <g class="arch-node" data-step="1">
-              <rect x="130" y="116" width="200" height="62" rx="12"/>
-              <text x="230" y="142" class="an-t">签名子密钥</text>
-              <text x="230" y="162" class="an-s">受控签名主机 · 离线/CI 构建</text>
-            </g>
-            <path class="arch-link" id="al1" d="M230 178 V218"/>
-            <g class="arch-node" data-step="2">
-              <rect x="106" y="218" width="248" height="70" rx="12"/>
-              <text x="230" y="245" class="an-t">服务端 · 公钥信任根</text>
-              <text x="230" y="266" class="an-s">制品仓库 + BOM + 任务 + 授权</text>
-            </g>
-            <path class="arch-link" id="al2" d="M230 288 V326"/>
-            <g class="arch-node" data-step="3">
-              <rect x="106" y="326" width="248" height="62" rx="12"/>
-              <text x="230" y="352" class="an-t">enforce 验签门禁</text>
-              <text x="230" y="372" class="an-s">未签名制品拒绝入库 / 拒绝下发</text>
-            </g>
-            <path class="arch-link" id="al3" d="M230 388 V414 M110 414 H350 M110 414 V440 M230 414 V440 M350 414 V440"/>
-            <g class="arch-node leaf" data-step="4">
-              <rect x="52" y="440" width="116" height="58" rx="11"/>
-              <text x="110" y="466" class="an-t">树莓派</text><text x="110" y="484" class="an-s">arm64 / armhf</text>
-            </g>
-            <g class="arch-node leaf" data-step="4">
-              <rect x="172" y="440" width="116" height="58" rx="11"/>
-              <text x="230" y="466" class="an-t">x86 小主机</text><text x="230" y="484" class="an-s">amd64</text>
-            </g>
-            <g class="arch-node leaf" data-step="4">
-              <rect x="292" y="440" width="116" height="58" rx="11"/>
-              <text x="350" y="466" class="an-t">播放终端</text><text x="350" y="484" class="an-s">DAC 仲裁</text>
-            </g>
-            <circle class="pkt" r="4"><animateMotion dur="2.6s" repeatCount="indefinite" keyPoints="0;1" keyTimes="0;1" calcMode="linear"><mpath href="#al0"/></animateMotion></circle>
-            <circle class="pkt c2" r="4"><animateMotion dur="2.6s" begin="0.5s" repeatCount="indefinite"><mpath href="#al1"/></animateMotion></circle>
-            <circle class="pkt c3" r="4"><animateMotion dur="2.2s" begin="1s" repeatCount="indefinite"><mpath href="#al2"/></animateMotion></circle>
-          </svg>
+    <ol class="steps">
+      <li class="rv">
+        <span class="st-n">1</span>
+        <div class="st-b">
+          <h3>装服务器端</h3>
+          <p>执行上方那行命令（Windows 用 PowerShell，NAS 走 ghcr.io 容器镜像），自动定位最新发布、核对 <code>SHA256SUMS</code> 后落地 systemd 单元。完成后打开 <code>http://localhost:8080/</code> 创建管理员。</p>
         </div>
-      </div>
-      <ol class="arch-steps">
-        <li class="rv" data-astep="0"><span class="as-n">01</span><div><h4>主密钥离线</h4><p>主密钥保存在不联网的介质上，只用于签发子密钥与许可证。它从不进入服务端，也不进入 CI。</p></div></li>
-        <li class="rv" data-astep="1"><span class="as-n">02</span><div><h4>子密钥签名</h4><p>构建在离线主机或 CI 完成，签名子密钥对制品出具分离签名。服务端不做在线构建，也不做二进制补丁——那会破坏签名链。</p></div></li>
-        <li class="rv" data-astep="2"><span class="as-n">03</span><div><h4>服务端只持公钥</h4><p>服务端导入公钥作为信任根，负责仓库、BOM 期望态、任务编排、席位授权与操作日志。私钥泄露面被压缩到签名主机一处。</p></div></li>
-        <li class="rv" data-astep="3"><span class="as-n">04</span><div><h4>enforce 双门禁</h4><p>入库与下发都验签。生产必须 <code>enforce</code>；<code>dev</code> 仅用于本地联调。下发前还要过许可证与终端授权两道门。</p></div></li>
-        <li class="rv" data-astep="4"><span class="as-n">05</span><div><h4>终端受约束执行</h4><p>Agent 以 root 运行，但动作被 systemd 单元白名单、<code>ALLOW_POWER</code> / <code>ALLOW_LOCAL</code> 与节点密钥三重约束。播放保护在服务端与终端双侧执行。</p></div></li>
-      </ol>
-    </div>
+      </li>
+      <li class="rv">
+        <span class="st-n">2</span>
+        <div class="st-b">
+          <h3>加音乐源</h3>
+          <p>本地目录、SMB/CIFS 共享区、WebDAV 与百度网盘四类来源；U 盘插入即只读挂载、一键采纳。扫描增量进行，标签与封面自动补齐。</p>
+        </div>
+      </li>
+      <li class="rv">
+        <span class="st-n">3</span>
+        <div class="st-b">
+          <h3>加终端</h3>
+          <p>控制台“音频设备 → 添加终端”生成一次性令牌与安装命令，每台终端一行命令；Android 装 APK 填地址即入网；DLNA / AirPlay 设备自动列出、逐台开启。</p>
+        </div>
+      </li>
+    </ol>
   </div>
 </section>
 
-<!-- ══════════ SECURITY ══════════ -->
-<section class="sec" id="security">
+<!-- ══════════ 真实界面 ══════════ -->
+<section class="sec" id="demo">
   <div class="wrap">
     <header class="sec-h rv">
-      <span class="kicker">03 · SECURITY</span>
-      <h2>把门禁<span class="grad-cool">亲手拨一遍</span></h2>
-      <p>下面是真实门禁逻辑的可交互复刻：切换签名模式与播放保护，看制品与任务如何被放行或拦截。</p>
+      <span class="kicker">03 · REAL INTERFACE</span>
+      <h2>真实<span class="grad-warm">界面</span></h2>
+      <p>以下截图均来自 1.14 版控制台本体，非设计稿。想亲手驱动一片模拟机群、拨一遍门禁逻辑，展开下方的交互演示。</p>
     </header>
-    <div class="gate-grid">
-      <div class="gate-card rv">
-        <div class="gc-h"><h3>制品入库门禁</h3><span class="pill" id="gate-mode-pill">enforce</span></div>
-        <div class="gc-ctrl">
-          <label class="sw"><input type="checkbox" id="gate-enforce" checked><span class="sw-t"></span><span class="sw-l">强制验签 <code>enforce</code></span></label>
-          <label class="sw"><input type="checkbox" id="gate-signed" checked><span class="sw-t"></span><span class="sw-l">制品带分离签名 <code>.asc</code></span></label>
-          <label class="sw"><input type="checkbox" id="gate-trusted" checked><span class="sw-t"></span><span class="sw-l">签名出自已导入信任根</span></label>
-        </div>
-        <button class="btn gold block" id="gate-submit" type="button">上传制品入库</button>
-        <div class="gate-out" id="gate-out" role="status" aria-live="polite"></div>
-      </div>
-      <div class="gate-card rv">
-        <div class="gc-h"><h3>下发播放门控</h3><span class="pill cyan" id="gate-play-pill">空闲</span></div>
-        <div class="gc-ctrl">
-          <label class="sw"><input type="checkbox" id="gate-playgate" checked><span class="sw-t"></span><span class="sw-l">播放门控 <code>PLAY_GATE</code></span></label>
-          <label class="sw"><input type="checkbox" id="gate-playing"><span class="sw-t"></span><span class="sw-l">终端正在播放</span></label>
-          <label class="sw"><input type="checkbox" id="gate-authorized" checked><span class="sw-t"></span><span class="sw-l">终端已授权且席位充足</span></label>
-        </div>
-        <button class="btn line block" id="gate-deliver" type="button">向该终端下发 BOM</button>
-        <div class="gate-out" id="gate-out2" role="status" aria-live="polite"></div>
-      </div>
-      <div class="gate-card facts rv">
-        <h3>不变量</h3>
-        <ul class="facts-list">
-          <li><b>服务端永不持有私钥</b><span>只导入公钥信任根；密钥导入接口拒绝 PRIVATE KEY BLOCK。</span></li>
-          <li><b>许可证离线签发</b><span>服务端只验签与统计席位，不生成许可证。</span></li>
-          <li><b>Agent 动作白名单</b><span>systemd 单元白名单 + ALLOW_POWER / ALLOW_LOCAL + 节点密钥。</span></li>
-          <li><b>播放保护双侧执行</b><span>服务端拦截下发与升级，终端本地控制台同样拦截停服务与关机。</span></li>
-          <li><b>操作日志</b><span>记录管理操作，支持 CSV / JSON 导出。</span></li>
-        </ul>
-      </div>
+    <div class="shots">
+      <figure class="shot rv" data-hue="amber">
+        <img src="img/console-home.jpg" width="1400" height="913" alt="控制台首页：机群、节点状态与播放总览" loading="lazy">
+        <figcaption>控制台首页 · 曲库与节点总览</figcaption>
+      </figure>
+      <figure class="shot rv" data-hue="cyan">
+        <img src="img/console-player.jpg" width="1400" height="913" alt="播放控制台：队列、频谱瀑布背景与均衡器" loading="lazy">
+        <figcaption>播放控制台 · 队列、频谱背景与均衡</figcaption>
+      </figure>
+      <figure class="shot rv" data-hue="violet">
+        <img src="img/console-plugins.jpg" width="1400" height="913" alt="音频设备页：终端、输出设备与音乐来源管理" loading="lazy">
+        <figcaption>音频设备 · 终端与音乐来源管理</figcaption>
+      </figure>
     </div>
-  </div>
-</section>
-
-<!-- ══════════ DEMO ══════════ -->
-<section class="sec alt" id="demo">
-  <div class="wrap">
-    <header class="sec-h rv">
-      <span class="kicker">04 · LIVE SIMULATION</span>
-      <h2>亲手操纵<span class="grad-warm">一整片机群</span></h2>
-      <p>下面这台机群完全由你驱动：改数量、改播放比例、改心跳与遥测、改灰度环、改签名模式与门控，画面立刻响应。点任意终端看详情，按「开始灰度下发」跑完整任务链。</p>
-    </header>
+    <details class="fold rv">
+      <summary>交互演示 · 操纵一片模拟机群<span class="fd-x" aria-hidden="true"></span></summary>
+      <div class="fold-b">
     <div class="demo">
       <div class="demo-ctrl" id="demo-ctrl" aria-label="机群参数控制台">
         <div class="dc-h"><span class="dc-t">CONTROL DECK</span><span class="dc-sub">13 项实时参数</span></div>
@@ -512,141 +326,150 @@
         <div class="dd-b" id="dd-body"></div>
       </aside>
     </div>
-    <p class="demo-note">本演示为浏览器内本地模拟，用于展示真实产品的状态机与门禁行为，不连接任何真实终端。真实控制台内嵌在服务端二进制中。</p>
+        <p class="demo-note">本演示为浏览器内本地模拟，用于展示真实产品的状态机与门禁行为，不连接任何真实终端。真实控制台内嵌在服务器端二进制中。</p>
+      </div>
+    </details>
+    <details class="fold rv">
+      <summary>门禁交互 · 把签名验签与播放门控亲手拨一遍<span class="fd-x" aria-hidden="true"></span></summary>
+      <div class="fold-b">
+    <div class="gate-grid">
+      <div class="gate-card rv">
+        <div class="gc-h"><h3>制品入库门禁</h3><span class="pill" id="gate-mode-pill">enforce</span></div>
+        <div class="gc-ctrl">
+          <label class="sw"><input type="checkbox" id="gate-enforce" checked><span class="sw-t"></span><span class="sw-l">强制验签 <code>enforce</code></span></label>
+          <label class="sw"><input type="checkbox" id="gate-signed" checked><span class="sw-t"></span><span class="sw-l">制品带分离签名 <code>.asc</code></span></label>
+          <label class="sw"><input type="checkbox" id="gate-trusted" checked><span class="sw-t"></span><span class="sw-l">签名出自已导入信任根</span></label>
+        </div>
+        <button class="btn gold block" id="gate-submit" type="button">上传制品入库</button>
+        <div class="gate-out" id="gate-out" role="status" aria-live="polite"></div>
+      </div>
+      <div class="gate-card rv">
+        <div class="gc-h"><h3>下发播放门控</h3><span class="pill cyan" id="gate-play-pill">空闲</span></div>
+        <div class="gc-ctrl">
+          <label class="sw"><input type="checkbox" id="gate-playgate" checked><span class="sw-t"></span><span class="sw-l">播放门控 <code>PLAY_GATE</code></span></label>
+          <label class="sw"><input type="checkbox" id="gate-playing"><span class="sw-t"></span><span class="sw-l">终端正在播放</span></label>
+          <label class="sw"><input type="checkbox" id="gate-authorized" checked><span class="sw-t"></span><span class="sw-l">终端已授权且席位充足</span></label>
+        </div>
+        <button class="btn line block" id="gate-deliver" type="button">向该终端下发 BOM</button>
+        <div class="gate-out" id="gate-out2" role="status" aria-live="polite"></div>
+      </div>
+        </div>
+      </div>
+    </details>
   </div>
 </section>
 
-<!-- ══════════ INSTALL ══════════ -->
+<!-- ══════════ 规格速览 ══════════ -->
+<section class="sec alt" id="specs">
+  <div class="wrap">
+    <header class="sec-h rv">
+      <span class="kicker">04 · SPECIFICATIONS</span>
+      <h2>规格<span class="grad-cool">速览</span></h2>
+      <p>没有隐藏运行时，没有外部数据库服务，没有容器编排依赖。完整格式矩阵与依赖清单见 README 与 INSTALL.md。</p>
+    </header>
+    <div class="spec-grid one">
+      <div class="spec-card rv">
+        <table class="spec-t">
+          <tr><th>服务器端</th><td>Go 单二进制 · SQLite 单文件 · 控制台内嵌；Linux 多架构（systemd）· Windows amd64 · ghcr.io 容器镜像</td></tr>
+          <tr><th>终端</th><td>Linux amd64 / arm64 / armhf（x86 小主机、树莓派 4/5 与 2/3）· Android 8.0+（arm64 / armv7 APK）· Windows 本机输出不占席位</td></tr>
+          <tr><th>网络设备</th><td>DLNA 渲染器（服务器端作控制点）· AirPlay 音箱（Linux 服务器端经 <code>cliairplay</code>，44.1 kHz / 16-bit）</td></tr>
+          <tr><th>音乐来源</th><td>本地目录 · SMB/CIFS · WebDAV · 百度网盘；U 盘随包 udev 规则只读挂载待采纳</td></tr>
+          <tr><th>音频</th><td>FLAC 与 16/24-bit 整数 WAV 原生解码；DSF/DFF 走 DoP（上限约 DSD256）；MQA 识别后直通；MP3 / AAC / ALAC / OGG / OPUS 编目，DLNA 宣告支持时直透</td></tr>
+          <tr><th>传输</th><td>自有 ZAT 协议：TLS + SPKI 指纹钉选、断线 30 秒内重连从断点续播、转换全链路披露</td></tr>
+          <tr><th>发现</th><td>mDNS 启动即发布，端口被占或无组播时回落网段扫描与签名探测</td></tr>
+          <tr><th>更新</th><td>stable.json 签名频道（ed25519 边车 <code>.sig</code>）：先验签、再解析、下载后核 sha256，失败保留现状；终端版本按兼容矩阵收敛</td></tr>
+          <tr><th>界面语言</th><td>简体中文 · 繁体中文 · 英文贯穿控制台、终端与 Android；缺译与死键由 CI 拦截</td></tr>
+          <tr><th>授权</th><td>GNU AGPL-3.0；内置 3 台终端授权，超出可离线签发扩容</td></tr>
+          <tr><th>本版</th><td>v1.14 · 发布与产物可用性以 v1.14 Release 的自动验证结果为准</td></tr>
+        </table>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ══════════ 安全架构 + 下载与社区 ══════════ -->
 <section class="sec" id="install">
   <div class="wrap">
     <header class="sec-h rv">
-      <span class="kicker">05 · DEPLOY</span>
-      <h2>一条命令装机，<span class="grad-cool">一条命令入网</span></h2>
-      <p>服务端提供 Linux 多架构管理版、Linux amd64 / arm64 音频版和 Windows amd64 版。Linux 终端安装器自动识别 amd64 / arm64 / armhf，从服务端 <code>/dl/</code> 拉取对应 deb；管理版不含 ALSA 播放，真实播放请选择音频版。安卓终端安装 APK 后填服务端地址与令牌即可入网。</p>
+      <span class="kicker">05 · TRUST &amp; DOWNLOADS</span>
+      <h2>一条信任链，<span class="grad-warm">下载即用</span></h2>
+      <p>私钥永不进服务器端：从签发到出声，每一步都有可验的签名。</p>
     </header>
-    <div class="inst">
-      <div class="inst-card rv">
-        <div class="ic-h"><span class="ic-n">A</span><h3>服务端 · Linux amd64 / arm64</h3><span class="pill">systemd</span></div>
-        <div class="code" data-copy>
-          <button class="copy" type="button" aria-label="复制服务端安装命令">复制</button>
-<pre><code>curl -fsSL https://zephyr.hk/install.sh | sudo bash</code></pre>
-        </div>
-        <p class="ic-p">官网一句话脚本自动定位最新 Release（可用 <code>--version 1.14</code> 指定版本）、按架构选包，并以该 Release 的 <code>SHA256SUMS</code> 校验后执行包内 <code>server/install.sh</code>；安装器落地二进制、systemd 单元、配置、公钥信任根与 <code>/dl</code> 分发目录。仅支持 Linux amd64 / arm64，需要 root 与 systemd；默认安装管理版，音频版追加 <code>--audio</code>（<code>curl -fsSL https://zephyr.hk/install.sh | sudo bash -s -- --audio</code>），<code>--dry-run</code> 只打印解析结果、不修改系统。离线或需手动核对时，下载下方安装包解压后进入 <code>server/</code> 执行 <code>sudo ./install.sh</code>。建议在服务端本机打开 <code>http://localhost:8080/</code>，或经 SSH 隧道访问服务端 localhost，完成首次管理员初始化。需要加密入口时按实际 TLS 配置提供直连 HTTPS；默认值下同处私网的浏览器也能用明文 HTTP 完成管理操作，但仅在反向代理终止 TLS 仍不满足管理操作门禁。</p>
-      </div>
-      <div class="inst-card rv">
-        <div class="ic-h"><span class="ic-n">B</span><h3>终端 · 每台一条命令</h3><span class="pill cyan">架构自动识别</span></div>
-        <p class="ic-p">完成初始化并登录控制台后，进入「音频设备 → 添加终端」，按向导生成一次性令牌与安装命令，再到目标终端执行。无需在此示例中填写管理员凭据。</p>
-        <div class="code" data-copy>
-          <button class="copy" type="button" aria-label="复制终端安装命令">复制</button>
-<pre><code>curl -fsSL http://&lt;服务端IP&gt;:8080/dl/agent-install.sh | \
-  sudo bash -s -- --server http://&lt;服务端IP&gt;:8080 \
-                  --token &lt;一次性令牌&gt;</code></pre>
-        </div>
-        <p class="ic-p">上方命令即控制台「音频设备 → 添加终端」向导签发令牌后给出的同款命令；<code>&lt;服务端IP&gt;</code> 与 <code>&lt;一次性令牌&gt;</code> 需替换为向导显示的实际服务端地址与令牌。离线环境可直接 <code>dpkg -i</code> 包内 deb。注册成功后终端立即出现在控制台。</p>
-      </div>
-    </div>
-    <div class="inst-card rv" id="windows-server">
-      <div class="ic-h"><span class="ic-n">C</span><h3>服务端 · Windows amd64</h3><span class="pill cyan">PowerShell</span></div>
-      <div class="code" data-copy>
-        <button class="copy" type="button" aria-label="复制 Windows 服务端安装命令">复制</button>
-<pre><code>powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://zephyr.hk/install.ps1 | iex"</code></pre>
-      </div>
-      <ul class="ticks">
-        <li>一句话安装：执行上方命令，脚本自动定位最新 Release（版本可用 <code>$env:ZEPHYR_VERSION='1.14'</code> 指定），下载现有 <code>Zephyr-HiFi-Kit-server-1.14-windows-amd64-setup.exe</code>、以发布 <code>SHA256SUMS</code> 校验后静默安装，再在前台启动（<code>Ctrl+C</code> 停止）。仅支持 Windows amd64；ARM64 Windows 11 走系统 x64 模拟，不支持 32 位 Windows。发布集没有 Windows 音频版，<code>--audio</code> 仅 Linux 提供。</li>
-        <li>该 <code>setup.exe</code> 即下方安装程序：按当前用户安装到 <code>%LOCALAPPDATA%\Zephyr-HiFi-Kit\server</code>，提供开始菜单入口与默认勾选的登录自启，不注册 Windows 服务、不改防火墙与执行策略，卸载只删程序目录并保留数据目录。<code>irm | iex</code> 无法直接传参，保存脚本后可用 <code>-Version 1.14</code>、<code>-DryRun</code>、<code>-NoStart</code>。</li>
-        <li>离线或手动：下载 <code>Zephyr-HiFi-Kit-server-1.14-windows-amd64.zip</code> 解压，根目录同名，EXE、<code>start.ps1</code>、<code>dist/</code> 均在根目录，不进入 <code>server/</code>；在该目录执行 <code>.\start.ps1</code>。<code>start.ps1</code> 默认仅监听 HTTP <code>127.0.0.1:8080</code>，ZAT 监听 <code>0.0.0.0:7800</code>。</li>
-        <li>首次使用先在本机打开 <code>http://localhost:8080/</code> 设置管理员并登录；管理员初始化只认本机 localhost。</li>
-        <li>需要局域网接入：启动前设置 <code>$env:HIFIHUB_LISTEN='0.0.0.0:8080'</code>，并按需配置防火墙，仅向可信终端开放所需端口。管理分层门禁与 Linux 版相同（直连 HTTPS，或默认 <code>HIFIHUB_ADMIN_ALLOW_HTTP=true</code> 时接受私网明文 HTTP，共享网络建议 HTTPS）；扩大监听范围或伪造代理头都不能规避认证，远程管理建议走 SSH 隧道。</li>
-        <li>本机播放按真实枚举列出这台机器当前的输出（Windows 活动端点，Linux <code>hw:C,D</code> 与 PipeWire/Pulse sink），未选择时走系统默认输出，不占终端席位，支持队列、暂停/恢复、定位、停止、软件音量与 EQ；直接支持 S16LE 与最多双声道，其他 PCM/DSD 由 ffmpeg 转换，不支持 MQA/DoP 位完美直通。</li>
-        <li>远程播放依所选服务端／终端构建而定，原生 DSD 传输尚未实现；完整解码与位完美矩阵见 <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/README.cn.md">README.cn.md</a> 与 <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md">INSTALL.md</a>。</li>
-      </ul>
-      <div class="dl-stack">
-      <a class="dl-item" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.14/Zephyr-HiFi-Kit-server-1.14-windows-amd64.zip">
-        <span class="dl-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 19h16"/></svg></span>
-        <span class="dl-txt"><b>Zephyr-HiFi-Kit-server-1.14-windows-amd64.zip</b><i>Windows 服务端 · amd64 · PowerShell 启动</i></span>
-        <span class="dl-go">下载</span>
-      </a>
-      <a class="dl-item" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.14/Zephyr-HiFi-Kit-server-1.14-windows-amd64-setup.exe">
-        <span class="dl-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 19h16"/></svg></span>
-        <span class="dl-txt"><b>Zephyr-HiFi-Kit-server-1.14-windows-amd64-setup.exe</b><i>Windows 服务端 · amd64 · 安装程序（可选，按当前用户安装）</i></span>
-        <span class="dl-go">下载</span>
-      </a>
-      </div>
-    </div>
+    <ol class="chain rv">
+      <li><b>离线主密钥</b><span>签发端离线保管，只在签发产物与许可证时上机</span></li>
+      <li><b>签名产物</b><span>安装包附 ed25519 清单与 <code>.sig</code>、GPG 分离签名与 <code>SHA256SUMS</code></span></li>
+      <li><b>服务器端验签</b><span>先验签再解析，未过即硬失败并保留现状；只持有公钥信任根</span></li>
+      <li><b>ZAT / TLS</b><span>SPKI 指纹钉选推流，公网来源要求 HTTPS 或本机连接</span></li>
+      <li><b>终端出声</b><span>ALSA / AAudio 位完美播放，版本按兼容矩阵逐批收敛</span></li>
+    </ol>
+    <ul class="facts-list chain-facts rv">
+      <li><b>服务器端永不持有私钥</b><span>只导入公钥信任根；密钥导入接口拒绝 PRIVATE KEY BLOCK。</span></li>
+      <li><b>许可证离线签发</b><span>服务器端只验签与统计席位，不生成许可证。</span></li>
+      <li><b>Agent 动作白名单</b><span>systemd 单元白名单 + ALLOW_POWER / ALLOW_LOCAL + 节点密钥。</span></li>
+      <li><b>播放保护双侧执行</b><span>服务器端拦截下发与升级，终端本地控制台同样拦截停服务与关机。</span></li>
+      <li><b>操作日志</b><span>记录管理操作，支持 CSV / JSON 导出。</span></li>
+    </ul>
     <div class="dl-lead rv">
       <h3>安装包下载 · v1.14</h3>
-      <p>Zephyr HiFi Kit（和风HiFi音乐播放套件）1.14 按服务端与终端、管理版与音频版提供安装包。发布状态与制品可用性以 v1.14 Release 的自动验证结果为准，下载后核对 SHA256SUMS。</p>
+      <p>下载后请与发布页的 <code>SHA256SUMS</code> 核对；长说明、旗标与离线部署全部收在 INSTALL.md。</p>
     </div>
     <div class="dl-duo">
       <div class="dl-card rv">
         <div class="dl-h">
-          <h3>Linux 服务端 · 每台部署一份</h3>
-          <span class="pill">install.sh 一键装机</span>
+          <h3>服务器端</h3>
+          <span class="pill">一行命令亦可</span>
         </div>
         <div class="dl-stack">
-          <a class="dl-item" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.14/Zephyr-HiFi-Kit-server-1.11.tar.gz">
+          <a class="dl-item" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.14/Zephyr-HiFi-Kit-server-1.14.tar.gz">
             <span class="dl-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 19h16"/></svg></span>
-            <span class="dl-txt"><b>Zephyr-HiFi-Kit-server-1.11.tar.gz</b><i>Linux 多架构管理版：服务端 + 三架构管理终端 deb + 安装器</i></span>
+            <span class="dl-txt"><b>Zephyr-HiFi-Kit-server-1.14.tar.gz</b><i>Linux 多架构管理版：服务器端 + 三架构管理终端 deb + 安装器</i></span>
             <span class="dl-go">下载</span>
           </a>
           <div class="dl-sub">
-            <span class="dl-sub-t">Linux 音频版（服务端 libFLAC 解码 + 终端 ALSA 出声）</span>
+            <span class="dl-sub-t">Linux 音频版（libFLAC 解码 + ALSA 出声）</span>
             <span class="dl-chips">
               <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.14/Zephyr-HiFi-Kit-server-1.14-audio-amd64.tar.gz">x86_64</a>
               <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.14/Zephyr-HiFi-Kit-server-1.14-audio-arm64.tar.gz">aarch64</a>
             </span>
           </div>
+          <a class="dl-item" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.14/Zephyr-HiFi-Kit-server-1.14-windows-amd64-setup.exe">
+            <span class="dl-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 19h16"/></svg></span>
+            <span class="dl-txt"><b>Zephyr-HiFi-Kit-server-1.14-windows-amd64-setup.exe</b><i>Windows 服务器端 · amd64 · 安装程序（ZIP 包同场提供）</i></span>
+            <span class="dl-go">下载</span>
+          </a>
         </div>
-        <div class="dl-note">管理版解压根目录为 <code>Zephyr-HiFi-Kit-server-1.14/</code>，手动安装时进入 <code>server/</code> 执行安装；官网一句话命令默认安装管理版，加 <code>--audio</code> 选音频版。Linux 音频版采用 libFLAC 解码，<code>server/dist/</code> 内为音频 deb；音频终端才提供 ALSA 播放。NAS（威联通 / 群晖 / TrueNAS / Unraid）容器可用下方 docker run 或 <code>packaging/docker/compose.yml</code> 部署。</div>
+        <div class="dl-note">NAS（威联通 / 群晖 / TrueNAS / Unraid）用容器镜像 <code>ghcr.io/eyebright/zephyr-hifi-kit-server:1.14</code>，compose 示例见仓库 <code>packaging/docker/</code>；详见 <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md">INSTALL.md</a> 第 8 节。</div>
       </div>
       <div class="dl-card rv">
         <div class="dl-h">
-          <h3>终端 · 每台设备一份</h3>
+          <h3>终端</h3>
           <span class="pill cyan">Linux / Android</span>
         </div>
         <div class="dl-stack">
-          <div class="dl-os">
-            <span class="dl-os-t">Linux 管理终端 · Debian / 树莓派 OS</span>
-            <select id="dl-arch" class="dl-sel" aria-label="Linux 终端架构">
-              <option value="arm64" selected>ARM 64 位</option>
-              <option value="amd64">x86_64</option>
-              <option value="armhf">ARM 32 位</option>
-            </select>
-          </div>
-          <a class="dl-item" id="dl-deb" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.14/Zephyr-HiFi-Kit-terminal-1.14-linux-arm64.deb">
-            <span class="dl-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 9h6v6H9z"/></svg></span>
-            <span class="dl-txt"><b id="dl-deb-name">Zephyr-HiFi-Kit-terminal-1.14-linux-arm64.deb</b><i id="dl-deb-meta">管理版 · 树莓派 3/4/5 · 64 位 · 不含 ALSA 播放</i></span>
-            <span class="dl-go">下载</span>
-          </a>
           <div class="dl-sub">
-            <span class="dl-sub-t">Linux 真实播放 · 音频终端 tar.gz（ALSA）</span>
+            <span class="dl-sub-t">Linux 管理终端 deb（不含 ALSA 播放）</span>
+            <span class="dl-chips">
+              <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.14/Zephyr-HiFi-Kit-terminal-1.14-linux-amd64.deb">x86_64</a>
+              <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.14/Zephyr-HiFi-Kit-terminal-1.14-linux-arm64.deb">arm64</a>
+              <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.14/Zephyr-HiFi-Kit-terminal-1.14-linux-armhf.deb">armhf</a>
+            </span>
+          </div>
+          <div class="dl-sub">
+            <span class="dl-sub-t">Linux 音频终端 tar.gz（ALSA 位完美）</span>
             <span class="dl-chips">
               <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.14/Zephyr-HiFi-Kit-terminal-1.14-audio-amd64.tar.gz">x86_64</a>
               <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.14/Zephyr-HiFi-Kit-terminal-1.14-audio-arm64.tar.gz">aarch64</a>
               <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.14/Zephyr-HiFi-Kit-terminal-1.14-audio-armhf.tar.gz">armhf</a>
             </span>
           </div>
-          <a class="dl-item" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.14/Zephyr-HiFi-Kit-terminal-1.11.apk">
+          <a class="dl-item" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.14/Zephyr-HiFi-Kit-terminal-1.14.apk">
             <span class="dl-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/></svg></span>
-            <span class="dl-txt"><b>Zephyr-HiFi-Kit-terminal-1.11.apk</b><i>安卓终端 · Android 8.0+ · arm64 / armv7</i></span>
+            <span class="dl-txt"><b>Zephyr-HiFi-Kit-terminal-1.14.apk</b><i>安卓终端 · Android 8.0+ · arm64 / armv7</i></span>
             <span class="dl-go">下载</span>
           </a>
         </div>
-        <div class="dl-note">上方直接下载的 Linux deb 均为管理版，不含 ALSA 播放。真实播放请选择 amd64 / arm64 / armhf 音频终端 tar.gz，解压后安装包内 deb。一键入网按架构获取服务端 <code>/dl/</code> 中的终端包，播放能力取决于服务端分发的是管理版还是音频版。请从已登录控制台获取安装命令与一次性令牌；离线安装可用 <code>dpkg -i</code>。安卓安装 APK 后填服务端地址与一次性令牌即入网。</div>
+        <div class="dl-note">真实播放请选音频终端；一键入网命令由控制台“音频设备 → 添加终端”向导签发，离线环境 <code>dpkg -i</code> 包内 deb 亦可。</div>
       </div>
-    </div>
-    <div class="inst-card rv" id="container">
-      <div class="ic-h"><span class="ic-n">D</span><h3>容器 · NAS / Docker</h3><span class="pill">ghcr.io</span></div>
-      <div class="code" data-copy>
-        <button class="copy" type="button" aria-label="复制容器运行命令">复制</button>
-<pre><code>docker run -d --name zephyr-hifi-kit \
-  --restart unless-stopped \
-  -p 8080:8080 -p 7800:7800 \
-  -v /srv/zephyr/data:/data \
-  -v /srv/music:/mnt/zephyr:ro \
-  ghcr.io/eyebright/zephyr-hifi-kit-server:1.14</code></pre>
-      </div>
-      <p class="ic-p">镜像自带 libFLAC、ffmpeg 与 <code>cliairplay</code>，状态全部落在 <code>/data</code> 卷（分发集放 <code>/data/dist</code>）；宿主先挂载 NAS，再以只读 bind 提供给容器。HTTP 8080 与 ZAT 7800 只对可信网段开放，容器通过更换镜像并保留 <code>/data</code> 升级，也可参考仓库 <code>packaging/docker/compose.yml</code> 使用 compose。详见 <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md">INSTALL.md</a> 第 8 节。</p>
     </div>
     <div class="dl-docs">
       <a class="dl-item rv" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/tag/v1.14" target="_blank" rel="noopener">
@@ -656,99 +479,36 @@
       </a>
       <a class="dl-item rv" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md" target="_blank" rel="noopener">
         <span class="dl-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg></span>
-        <span class="dl-txt"><b>部署说明 INSTALL.md</b><i>服务端装机 · 终端入网 · 安卓安装 · 自动更新</i></span>
+        <span class="dl-txt"><b>部署说明 INSTALL.md</b><i>装机 · 入网 · 网盘授权 · 自动更新 · 离线部署</i></span>
         <span class="dl-go">查看</span>
       </a>
-      <a class="dl-item rv" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/README.cn.md" target="_blank" rel="noopener" hreflang="zh-CN">
-        <span class="dl-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg></span>
-        <span class="dl-txt"><b>中文 README</b><i>和风HiFi音乐播放套件 · README.cn.md</i></span>
-        <span class="dl-go">查看</span>
+      <a class="dl-item rv" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/issues" target="_blank" rel="noopener">
+        <span class="dl-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.6-6.3"/><path d="M21 3v6h-6"/></svg></span>
+        <span class="dl-txt"><b>GitHub Issues</b><i>问题反馈与功能建议</i></span>
+        <span class="dl-go">参与</span>
       </a>
-      <a class="dl-item rv" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/README.en.md" target="_blank" rel="noopener" hreflang="en">
-        <span class="dl-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg></span>
-        <span class="dl-txt"><b>English README</b><i>Zephyr HiFi Kit · README.en.md</i></span>
-        <span class="dl-go">查看</span>
+      <a class="dl-item rv" href="mailto:services@zephyr.hk">
+        <span class="dl-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg></span>
+        <span class="dl-txt"><b>services@zephyr.hk</b><i>商务与部署咨询</i></span>
+        <span class="dl-go">写信</span>
       </a>
-    </div>
-  </div>
-</section>
-
-<!-- ══════════ SPECS ══════════ -->
-<section class="sec alt" id="specs">
-  <div class="wrap">
-    <header class="sec-h rv">
-      <span class="kicker">06 · SPECIFICATIONS</span>
-      <h2>技术规格</h2>
-      <p>没有隐藏运行时，没有外部数据库服务，没有容器编排依赖。</p>
-    </header>
-    <div class="spec-grid">
-      <div class="spec-card rv">
-        <h3>服务端</h3>
-        <table class="spec-t">
-          <tr><th>语言</th><td>Go 1.27+ · 管理版 <code>CGO_ENABLED=0</code></td></tr>
-          <tr><th>存储</th><td>SQLite 单文件（modernc.org/sqlite，纯 Go）</td></tr>
-          <tr><th>控制台</th><td><code>go:embed</code> 内嵌 SPA，随二进制分发</td></tr>
-          <tr><th>目标</th><td>Linux 多架构管理版 + systemd；Linux amd64 / arm64 音频版；Windows amd64 + PowerShell</td></tr>
-          <tr><th>监听</th><td>Linux 安装版 <code>0.0.0.0:8080</code>；Windows <code>start.ps1</code> 默认 HTTP <code>127.0.0.1:8080</code>、ZAT <code>0.0.0.0:7800</code>；管理操作来自本机 localhost、直连 HTTPS，默认也允许私网地址的明文 HTTP</td></tr>
-          <tr><th>依赖</th><td>Linux：gnupg（验签）· cifs-utils（SMB 挂载）；ffmpeg 为安装期依赖——Linux 安装脚本缺失时自动 apt-get install（HIFIHUB_SKIP_FFMPEG=1 跳过），容器镜像内置，Windows start.ps1 启动检测缺失时给出 winget install Gyan.FFmpeg（ZIP 不捆绑），自备二进制可用 HIFIHUB_FFMPEG 指定；GPG 按功能安装；ffmpeg 用于本机 PCM/DSD 转换、远程 DoP 回退与网盘在线播放</td></tr>
-          <tr><th>音频版</th><td>Linux CGO + libFLAC 解码（另需 <code>libflac8</code> / <code>libflac12</code>）</td></tr>
-          <tr><th>媒体来源</th><td>本地目录 · SMB/CIFS · WebDAV · 百度网盘；U 盘插入由随包 udev 规则只读挂载并等待采纳</td></tr>
-          <tr><th>音频格式</th><td>FLAC 与 16/24-bit 整数 WAV 原生解码；DSF/DFF 经 DoP（立体声、约 DSD256 以内）；外挂 CUE 整轨分轨；DTS-in-WAV 经 ffmpeg 降混；MQA / MQA-CD 识别后位完美直通。MP3/AAC/ALAC/OGG/OPUS 仅编目，DLNA 声明支持时原档直透由设备自解码</td></tr>
-          <tr><th>网络播放</th><td>DLNA 渲染器（服务端作控制点，设备自解码）· AirPlay 音箱（仅 Linux 服务端经 <code>cliairplay</code>，44.1 kHz / 16-bit）</td></tr>
-          <tr><th>界面语言</th><td>简体中文 · 繁体中文 · 英文；控制台、终端、Android 与官网同口径，缺译与死键由 CI 门禁拦截</td></tr>
-          <tr><th>热路径</th><td>只读连接池 · 按曲库代际失效的浏览缓存与持久快照 · 弱 ETag + gzip · 内容寻址封面 · 增量 / fsnotify 扫描与失败率退避 · 播放门控空闲窗口</td></tr>
-          <tr><th>许可</th><td>GNU AGPL-3.0（v0.90 及更早为 PolyForm Noncommercial 1.0.0）；版权与必要声明见 <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/NOTICE" target="_blank" rel="noopener">NOTICE</a>，第三方组件许可见 <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/THIRD_PARTY_NOTICES.md" target="_blank" rel="noopener">THIRD_PARTY_NOTICES.md</a></td></tr>
-        </table>
-      </div>
-      <div class="spec-card rv">
-        <h3>终端 Agent</h3>
-        <table class="spec-t">
-          <tr><th>模块</th><td>独立 Go module · 管理版仅标准库</td></tr>
-          <tr><th>架构</th><td>amd64 · arm64 · armhf（GOARM=7）</td></tr>
-          <tr><th>打包</th><td>内置 <code>debpack</code> 生成 deb，无需 dpkg-deb / 交叉 gcc</td></tr>
-          <tr><th>权限</th><td>root，受 systemd 单元白名单约束</td></tr>
-          <tr><th>开关</th><td><code>ALLOW_POWER</code> · <code>ALLOW_LOCAL</code></td></tr>
-          <tr><th>本地控制台</th><td>端口 8080，变更需节点密钥</td></tr>
-          <tr><th>心跳</th><td>默认 15s，离线阈值 = 3× 心跳</td></tr>
-          <tr><th>音频版</th><td>CGO + ALSA（<code>libasound2</code>）比特完美输出</td></tr>
-        </table>
-      </div>
-      <div class="spec-card rv">
-        <h3>验证项目</h3>
-        <div class="ver-list">
-          <div class="ver-i"><b>冒烟测试</b><span>验证 enforce 端到端流程与门禁行为</span></div>
-          <div class="ver-i"><b>构建检查</b><span>服务端与 Agent <code>go build / vet / test</code></span></div>
-          <div class="ver-i"><b>发布验证</b><span>v1.14 发布以 GitHub Actions 自动验证结果为准，不代表新 CI 已全部通过</span></div>
-          <div class="ver-i"><b>Windows</b><span>本机已测试；下载 ZIP 的验证状态以 v1.14 Release 为准</span></div>
-          <div class="ver-i"><b>制品校验</b><span>构建后核对安装包与 SHA256SUMS</span></div>
-          <div class="ver-i"><b>双视口</b><span>检查控制台桌面 1440 与移动 515 的溢出与裁剪</span></div>
-        </div>
-      </div>
     </div>
   </div>
 </section>
 
 <!-- ══════════ FAQ ══════════ -->
-<section class="sec" id="faq">
+<section class="sec alt" id="faq">
   <div class="wrap narrow">
     <header class="sec-h rv">
-      <span class="kicker">07 · FAQ</span>
+      <span class="kicker">FAQ</span>
       <h2>常见问题</h2>
     </header>
     <div class="faq" id="faq-list">
-      <details class="rv"><summary>服务端必须联网吗？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>不需要。主密钥与许可证签发都可以完全离线。服务端只在入库时验签、在下发时把制品推给终端，整个链路可以在隔离 LAN 内闭环运行。终端安装器从服务端 <code>/dl/</code> 取包，不访问公网。</p></div></details>
-      <details class="rv"><summary>为什么不做在线构建和二进制补丁？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>在线构建要求服务端内置各应用的交叉工具链，体积与攻击面都不可接受；二进制补丁会破坏已签名制品的签名链。两者都被删除，改为「离线/CI 构建 → 签名 → 上传入库」这一条可验证的路径。</p></div></details>
-      <details class="rv"><summary>播放中的终端会被升级打断吗？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>不会。播放门控（FR-3.10）在服务端与终端双侧执行：任务进入 <code>waiting_idle</code> 等待空闲，系统升级、停服务与关机在播放中同样被拦截。服务端返回 409，终端本地控制台也拒绝执行。</p></div></details>
-      <details class="rv"><summary>许可证是怎么工作的？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>服务端内置 3 台终端授权；超出可由私有签发端离线签发许可证扩容，服务端使用签发公钥验签并统计席位占用；终端无需证书。</p></div></details>
-      <details class="rv"><summary>灰度发布怎么推进？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>环的百分比必须合计 100，绑定的 BOM 版本必须已发布。当前环仍有未完成任务时推进一步会返回 409，避免把故障扩散到下一环。删除灰度不会撤销已下发的任务，且支持撤销恢复。</p></div></details>
-      <details class="rv"><summary>控制台的鉴权在哪里做？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>控制台内置单管理员鉴权，首次引导设置管理员名字与密码。从服务端本机或同一内网打开控制台即自动以管理员身份操作，不要求输入密码；内网以外的管理操作仍需登录，可走直连 HTTPS、服务端本机 localhost，或在默认 HIFIHUB_ADMIN_ALLOW_HTTP=true 下走来自私网/局域网地址的明文 HTTP。判断依据是连接实际到来的地址：只有该地址本身属于本机或内网时，反向代理写入的 X-Forwarded-For 才会被采用，公网连接伪造内网地址拿不到任何权限，转发的 TLS 头（X-Forwarded-Proto）始终不被信任；设 HIFIHUB_LAN_ADMIN=false 可让每台设备重新要求密码。</p></div></details>
-      <details class="rv"><summary>误删了 BOM 版本或终端怎么办？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>BOM 保留完整版本历史，可回滚到任意已发布版本；回滚会生成一个新的已发布版本而不是覆盖历史。终端注销后支持撤销恢复。破坏性操作在控制台都带撤销入口。</p></div></details>
-      <details class="rv"><summary>支持哪些终端硬件？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>安装器自动识别 amd64、arm64 与 armhf，覆盖 x86 小主机、树莓派 4/5（64 位）与树莓派 2/3（32 位）。管理版 Agent 仅依赖标准库，deb 由内置 debpack 生成，不需要目标机上有构建工具。</p></div></details>
-      <details class="rv"><summary>音频播放是真实的吗？管理版和音频版有什么区别？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>真实。管理版纯 Go（<code>CGO_ENABLED=0</code>），ALSA 输出为占位，适用于无音频硬件的编排场景；音频版经 CGO + libFLAC 解码、终端 ALSA 比特完美出声，走自有 ZAT 协议推流。音频包覆盖 amd64、arm64 与 armhf；原生 amd64/arm64 任务执行 ALSA <code>null</code> 回环和 FLAC 解码往返，armhf 进行交叉构建与包校验。v1.14 结果以发布自动验证记录为准。两版引擎名、配置与 systemd 单元一致，可互相替换。</p></div></details>
-      <details class="rv"><summary>媒体库怎么接入？支持哪些音频格式？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>音乐源有四种挂载类型：服务端本地目录、SMB/CIFS 共享（Linux 用内核 <code>mount.cifs</code>，需 <code>cifs-utils</code>；Windows 走系统 SMB/UNC；fstab 里已挂载的目录会被采纳）、WebDAV 与百度网盘（OAuth2 授权后只索引挂载目录范围）。U 盘插入后由随包 udev 规则触发只读挂载，在曲库生成「待确认」卡片，一键采纳或忽略。格式方面：FLAC 与 16/24-bit 整数 PCM WAV 由服务端原生解码（Linux 音频版走 libFLAC）；DSF/DFF 以 DoP 打包输出，立体声、上限约 DSD256，更高自动转 PCM，原生 DSD 与 DST 未实现；外挂 <code>.cue</code> 把整轨 WAV/FLAC 镜像切成虚拟分轨；DTS-in-WAV 环绕碟经 ffmpeg 降混立体声并限幅；MQA / MQA-CD 只做识别与位完美直通，展开在 DAC 完成。MP3/AAC/ALAC/OGG/OPUS 会被编目与识别但不做服务端解码，唯一例外是 DLNA 渲染器声明支持时原档直透、由设备自行解码。挂载凭据写入受限文件，绝不出现在命令行或 API 响应里。</p></div></details>
-      <details class="rv"><summary>除自有协议外还能推给哪些设备？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>三条通路：自研 ZAT 推流到 Linux / Android / Windows 终端，走 TLS 与 SPKI 指纹 pin，断线 30 秒内重连从断点续播，转移播放保留同步握手；DLNA 由服务端作控制点驱动局域网渲染器（发现 → 取能力 → <code>SetAVTransportURI</code> 拉流），渲染器声明支持的格式原档直透、由设备自解码；AirPlay 经 <code>cliairplay</code> sidecar 推送（仅 Linux 服务端），RAOP 与 AirPlay 2 双识别、支持 HomeKit PIN 配对与设密码的音箱，固定 44.1 kHz / 16-bit 立体声、一次只推一台。网络播放设备默认未启用，需操作员逐台开启；对外没有可直连播放的 HTTP 音频流端点。</p></div></details>
-      <details class="rv"><summary>能在不同房间听不同的歌吗？支持跨终端同步吗？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>可以同时对不同房间放不同内容：每台播放设备（终端、DLNA 渲染器、AirPlay 音箱、服务端本机输出）都有自己的队列、播放模式、音量与均衡，共用同一份曲库、收藏与聆听统计，空闲设备入队即播。服务端不做跨终端时钟同步，因此本产品不是「同步多房间」系统；需要全屋同一音场的场景请选用带同步能力的音箱方案。</p></div></details>
-      <details class="rv"><summary>界面支持哪些语言？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>简体中文、繁体中文与英文三语贯穿 Web 控制台、PWA、Linux 终端本地控制台与 Android 终端，官网同样三语对照。服务端只回语义化错误码，由前端词条表本地化；缺译与死键由零依赖审计脚本在 CI 拦截。控制台还提供 PWA 离线壳层（快照与回滚）并遵循系统的「减少动态效果」偏好。</p></div></details>
+      <details class="rv"><summary>服务器端一定要联网吗？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>不需要。验签只用公钥，主密钥与许可证都可离线签发；安装包与更新清单可指向内网镜像（<code>HIFIHUB_UPDATE_MANIFEST</code>），整条链路能在隔离 LAN 内闭环运行。终端安装器从服务器端 <code>/dl/</code> 取包，不访问公网。</p></div></details>
+      <details class="rv"><summary>支持哪些音乐文件？是不是位完美？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>FLAC 与 16/24-bit 整数 WAV 由服务器端原生解码并位完美输出；DSF/DFF 以 DoP 打包（立体声、上限约 DSD256）；MQA / MQA-CD 识别后位完美直通、由 DAC 展开；MP3 / AAC / ALAC / OGG / OPUS 照常编目收藏，DLNA 设备宣告支持时原文件直透自行解码。任何转换（plug 回落、降混）都会在控制台全链路标明。</p></div></details>
+      <details class="rv"><summary>能在不同房间听不同的歌吗？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>可以。每台播放设备都有自己的队列、播放模式与音量，共用同一份曲库、收藏与聆听统计，空闲设备入队列即播。服务器端不做跨终端时钟同步，因此这不是“同步多房间”系统；需要全屋同一声场请选用带同步能力的音箱方案。</p></div></details>
+      <details class="rv"><summary>手机与平板怎么用？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>Android 8.0 及以上的 arm64 / armv7 设备直接安装 v1.14 APK，填服务器端地址与一次性令牌即入网，经 AAudio 位完美出声；控制台本身是 PWA，手机浏览器也能添加到主屏幕使用。</p></div></details>
+      <details class="rv"><summary>收费吗？授权怎么计算？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>软件免费并以 GNU AGPL-3.0 开源。服务器端内置 3 台终端授权；超出部分可由私有签发端离线签发许可证扩容，服务器端只验签并统计席位占用，终端无需另购凭证。</p></div></details>
     </div>
   </div>
 </section>
@@ -757,11 +517,11 @@
 <section class="cta">
   <div class="wrap">
     <div class="cta-in rv">
-      <span class="kicker">READY TO DEPLOY</span>
-      <h2>立刻尝试，让<span class="grad-warm">音乐随心而动</span></h2>
-      <p>选择 1.14 服务端与终端安装包，每台终端一条命令入网；发布状态以 v1.14 自动验证结果为准。</p>
+      <span class="kicker">READY TO LISTEN</span>
+      <h2>让音乐<span class="grad-warm">随心而动</span></h2>
+      <p>一行命令装好服务器端，每台终端一条命令入网；发布状态以 v1.14 自动验证结果为准。</p>
       <div class="cta-btns">
-        <a class="btn gold lg" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.14/Zephyr-HiFi-Kit-server-1.11.tar.gz">下载 v1.14</a>
+        <a class="btn gold lg" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.14/Zephyr-HiFi-Kit-server-1.14.tar.gz">下载 v1.14</a>
         <a class="btn line lg" href="https://github.com/Eyebright/Zephyr-HiFi-Kit" target="_blank" rel="noopener">查看源码</a>
         <a class="btn ghost lg" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md" target="_blank" rel="noopener">部署文档</a>
       </div>
@@ -779,16 +539,19 @@
           <span class="brand-mark" aria-hidden="true"><img src="favicon.svg" width="28" height="28" alt=""></span>
           <span class="brand-txt"><b>Zephyr HiFi Kit</b><i>和风HiFi音乐播放套件</i></span>
         </div>
-        <p>面向家庭与小型商用 Hi-Fi 机群的音乐服务与终端推送平台：曲库与操作习惯只维护一份，自有 ZAT 协议比特完美推流，音乐随心而动。</p>
+        <p>面向家庭与小型商用听音环境的自托管 Hi-Fi 平台：曲库与操作习惯只维护一份，自有 ZAT 协议位完美推流，音乐随心而动。</p>
         <div class="foot-eq" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
       </div>
-      <div class="foot-col"><h4>产品</h4><a href="#scenarios">适用范围</a><a href="#features">能力</a><a href="#architecture">架构</a><a href="#security">安全</a><a href="#demo">交互演示</a></div>
-      <div class="foot-col"><h4>资源</h4><a href="#install">安装</a><a href="#specs">规格</a><a href="#faq">FAQ</a><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md" target="_blank" rel="noopener">INSTALL.md</a><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases" target="_blank" rel="noopener">全部发布</a><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/CHANGELOG.md" target="_blank" rel="noopener">版本记录</a><a class="lang-switch" href="index.html" hreflang="zh-Hant" lang="zh-Hant" data-lang-switch title="切换到繁體中文">繁</a><a class="lang-switch" href="en.html" hreflang="en" lang="en" data-lang-switch title="Switch to English">EN</a></div>
+      <div class="foot-col"><h4>产品</h4><a href="#features">一眼看懂</a><a href="#start">三步开始</a><a href="#demo">真实界面</a><a href="#specs">规格速览</a></div>
+      <div class="foot-col"><h4>资源</h4><a href="#install">下载与部署</a><a href="#faq">FAQ</a><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md" target="_blank" rel="noopener">INSTALL.md</a><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases" target="_blank" rel="noopener">全部发布</a><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/CHANGELOG.md" target="_blank" rel="noopener">版本记录</a><a class="lang-switch" href="index.html" hreflang="zh-Hant" lang="zh-Hant" data-lang-switch title="切换到繁体中文">繁</a><a class="lang-switch" href="en.html" hreflang="en" lang="en" data-lang-switch title="Switch to English">EN</a></div>
       <div class="foot-col"><h4>联系</h4><a href="mailto:services@zephyr.hk">services@zephyr.hk</a><a href="https://www.zephyr.hk" target="_blank" rel="noopener">www.zephyr.hk</a><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit" target="_blank" rel="noopener">GitHub 仓库</a><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/issues" target="_blank" rel="noopener">问题反馈</a></div>
     </div>
     <div class="foot-bar">
       <span>© 2026 Zephyr HiFi Kit contributors · GNU AGPL-3.0</span>
-      <span class="foot-ver">v1.14 · 管理版纯 Go · 音频版 CGO + libFLAC + ALSA · SQLite 单文件</span>
+      <span class="foot-ver">v1.14 · 纯 Go 单二进制 · SQLite 单文件</span>
+      <button class="snd bgm foot-bgm" id="bgm" type="button" aria-pressed="false" title="背景音乐开关：只作用于本站页面，不影响播放控制台与本机音频">
+        <span class="bgm-ico" aria-hidden="true"></span><span id="bgm-txt">音乐 关</span>
+      </button>
     </div>
     <p class="foot-credit" data-bgm-credit>背景音乐：<a href="bgm/LICENSE.md">合成钢琴《纸上春风》</a> · 由浏览器实时合成，无第三方录音</p>
   </div>

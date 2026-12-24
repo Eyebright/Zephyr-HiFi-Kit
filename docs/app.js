@@ -68,10 +68,10 @@
     room: { mix: 0.16, time: 0.19, fb: 0.28, cut: 2000 }
   };
   function bgmStored() {
-    // On by default: this page already tried to start its music on load, so a silent
-    // landing page would be a regression. If storage is unavailable the preference cannot be
-    // honoured later, so the safe answer is to stay quiet rather than to play unseen.
-    try { var v = localStorage.getItem(BGM_STORE); return v === null ? true : v === "on"; } catch (e) { return false; }
+    // Off by default: background music is an opt-in. Nothing on this page starts audio before
+    // the visitor presses the music switch; if storage is unavailable the preference cannot be
+    // honoured later, so the safe answer is to stay quiet either way.
+    try { var v = localStorage.getItem(BGM_STORE); return v === null ? false : v === "on"; } catch (e) { return false; }
   }
   function bgmSave(on) {
     try { localStorage.setItem(BGM_STORE, on ? "on" : "off"); } catch (e) {}
@@ -342,12 +342,8 @@
     if (document.hidden) Audio2.stopLoop();
     else safeResume();
   });
-  // Attempt true autoplay at open; browsers that permit it (repeat visits /
-  // autoplay-allowed settings) start immediately, others fall back to unlock.
-  safeResume();
-  window.addEventListener("load", safeResume);
-  setTimeout(safeResume, 400);
-  setTimeout(safeResume, 1200);
+  // No autoplay: the music switch owns every start. resume() is still wired to interaction so
+  // a visitor who turned music on in a previous visit gets it after the first gesture.
   window.__za = Audio2;
 
   /* ─────────── nav ─────────── */
@@ -393,46 +389,20 @@
     });
   } else $$(".rv").forEach(function (el) { el.classList.add("in"); });
 
-  /* ─────────── marquee ─────────── */
-  var MQ = [T("GPG enforced verification", "GPG 强制验签", "GPG 強制驗簽"), T("BOM desired state", "BOM 期望态", "BOM 期望態"), T("Ring-based rollout", "灰度环推进", "灰度環推進"), T("Playback gate FR-3.10", "播放门控 FR-3.10", "播放門控 FR-3.10"), T("Seat licensing", "席位授权", "席位授權"), T("Audit log", "操作日志", "操作日誌"), T("DAC arbitration", "DAC 仲裁", "DAC 仲裁"),
-    T("One-time enrollment token", "一次性注册令牌", "一次性註冊令牌"), T("systemd allowlist", "systemd 白名单", "systemd 白名單"), T("mDNS / SSDP diagnostics", "mDNS / SSDP 诊断", "mDNS / SSDP 診斷"), T("Version history rollback", "版本历史回滚", "版本歷史回滾"), T("CSV / JSON export", "CSV / JSON 导出", "CSV / JSON 導出"), T("Command channel", "命令通道", "命令通道"), T("Trust root separation", "信任根分工", "信任根分工"),
-    T("SMB media library", "SMB 媒体库", "SMB 媒體庫"), T("ZAT streaming protocol", "ZAT 推流协议", "ZAT 推流協議"), T("libFLAC decoding", "libFLAC 解码", "libFLAC 解碼"), T("ALSA bit-perfect", "ALSA 比特完美", "ALSA 位元完美"), T("Audio format detection", "音频格式识别", "音訊格式識別"), T("Now Playing console", "正在播放控制台", "正在播放控制台"),
-    T("Server self-upgrade", "服务端自升级", "伺服器端自升級"), T("Terminal version convergence", "终端版本收敛", "終端版本收斂"), T("SHA256 + GPG verification", "SHA256 + GPG 校验", "SHA256 + GPG 校驗"), T("Atomic swap restart", "原子置换重启", "原子置換重啟"), T("Backoff retry on failure", "失败退避重试", "失敗退避重試")];
-  var mq = $("#mq-track");
-  if (mq) {
-    var html = MQ.map(function (t) { return '<span class="mq-i"><b>' + t + "</b></span>"; }).join("");
-    mq.innerHTML = html + html;
-  }
-
-  /* ─────────── feature pipeline ─────────── */
-  var STATES = ["precheck", "resolve_deps", "waiting_idle", "downloading", "verifying", "installing", "rendering_config", "enabling_units", "validating", "done"];
-  var fp = $("#feat-pipeline"), fpIdx = 0;
-  if (fp) {
-    fp.innerHTML = STATES.map(function (s) { return '<span class="pl-s">' + s + "</span>"; }).join("");
-    if (!reduced) setInterval(function () {
-      var kids = fp.children;
-      for (var i = 0; i < kids.length; i++) {
-        kids[i].classList.toggle("hot", i === fpIdx);
-        kids[i].classList.toggle("done", i < fpIdx);
-      }
-      fpIdx = (fpIdx + 1) % (STATES.length + 3);
-    }, 620);
-  }
-
-  /* ─────────── architecture scroll link ─────────── */
-  var aSteps = $$(".arch-steps li[data-astep]"), aNodes = $$(".arch-node[data-step]");
-  function paintArch() {
-    if (!aSteps.length) return;
-    var mid = window.innerHeight * 0.58, best = null, bd = 1e9;
-    aSteps.forEach(function (li) {
-      var r = li.getBoundingClientRect(), d = Math.abs(r.top + r.height / 2 - mid);
-      if (d < bd) { bd = d; best = li; }
+  /* ─────────── hero install command tabs ─────────── */
+  var hcTabs = $$("#hero-cmd .hc-tab");
+  hcTabs.forEach(function (tab) {
+    tab.addEventListener("click", function () {
+      hcTabs.forEach(function (t) {
+        var on = t === tab;
+        t.classList.toggle("on", on);
+        t.setAttribute("aria-pressed", on ? "true" : "false");
+        var box = $("#hc-" + t.dataset.os);
+        if (box) box.hidden = !on;
+      });
+      Audio2.blip(660, .06, "sine", .07);
     });
-    var step = best ? best.dataset.astep : null;
-    aSteps.forEach(function (li) { li.classList.toggle("on", li === best); });
-    aNodes.forEach(function (g) { g.classList.toggle("on", step !== null && +g.dataset.step <= +step); });
-  }
-  window.addEventListener("scroll", paintArch, { passive: true });
+  });
 
   /* ─────────── cell pointer glow ─────────── */
   $$(".cell").forEach(function (c) {
@@ -752,8 +722,6 @@
     }
     var m = $("#ds-mode"); if (m) { m.textContent = F.p.mode; m.className = "pill " + (F.p.mode === "enforce" ? "" : "red"); }
     var g = $("#ds-gate"); if (g) { g.textContent = F.p.playgate ? T("Gate on", "门控开", "門控開") : T("Gate off", "门控关", "門控關"); g.className = "pill " + (F.p.playgate ? "cyan" : "red"); }
-    set("hp-online", on + " / " + F.nodes.length); set("hp-play", pl); set("hp-jobs", F.jobs.filter(function (j) { return j.state !== "done" && j.state !== "rejected"; }).length);
-    paintHeroRows();
   }
   function paintRings() {
     var box = $("#ds-rings"); if (!box) return;
@@ -780,16 +748,6 @@
     }).join("");
   }
   function esc(s) { return String(s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
-  function paintHeroRows() {
-    var box = $("#hp-rows"); if (!box) return;
-    box.innerHTML = F.nodes.slice(0, 6).map(function (n) {
-      var col = n.status === "offline" ? C.off : n.playing ? C.play : C.online;
-      var st = n.status === "offline" ? [T("Offline", "离线", "離線"), "rgba(255,107,107,.14);color:#ff6b6b"] : n.playing ? [T("Playing", "播放中", "播放中"), "rgba(246,168,33,.15);color:#f6a821"] : [T("Idle", "空闲", "空閒"), "rgba(70,224,138,.13);color:#46e08a"];
-      return '<div class="hp-row"><i style="background:' + col + ';box-shadow:0 0 8px ' + col + '"></i>' +
-        '<span class="n">' + esc(n.alias) + '</span><span class="s">' + n.arch + '</span>' +
-        '<span class="p" style="background:' + st[1] + '">' + st[0] + "</span></div>";
-    }).join("");
-  }
 
   /* ── detail panel ── */
   var detail = $("#demo-detail"), ddBody = $("#dd-body"), ddAlias = $("#dd-alias");
@@ -828,76 +786,6 @@
     if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
     return { w: r.width, h: r.height, dpr: dpr };
   }
-
-  /* hero canvas */
-  var hcv = $("#hero-cv"), hctx = hcv ? hcv.getContext("2d") : null;
-  var hVisible = true, parts = [];
-  function seedParts(w, h) {
-    parts = [];
-    var n = clamp(Math.round(w * h / 26000), 24, 78);
-    for (var i = 0; i < n; i++) parts.push({ x: Math.random() * w, y: Math.random() * h, vx: rnd(-.13, .13), vy: rnd(-.1, .1), r: rnd(.7, 2.1), a: rnd(.16, .55) });
-  }
-  if (hcv && "IntersectionObserver" in window) {
-    new IntersectionObserver(function (e) { hVisible = e[0].isIntersecting; }, { threshold: 0 }).observe(hcv);
-  }
-  function drawHero(t, dt) {
-    if (!hctx || !hVisible) return;
-    var s = fitCanvas(hcv), w = s.w, h = s.h;
-    hctx.setTransform(s.dpr, 0, 0, s.dpr, 0, 0);
-    hctx.clearRect(0, 0, w, h);
-    if (!parts.length || Math.abs(parts._w - w) > 40) { seedParts(w, h); parts._w = w; }
-    var hue = HUES[F.p.theme], gl = F.p.glow / 100;
-    var spec = Audio2.spectrum();
-    var bars = 72, bw = w / bars;
-    for (var i = 0; i < bars; i++) {
-      var v;
-      if (spec) v = spec[Math.floor(i / bars * spec.length)] / 255;
-      else v = (Math.sin(t * 0.0011 + i * 0.34) * 0.5 + 0.5) * (Math.sin(t * 0.0004 + i * 0.09) * 0.35 + 0.5);
-      v = Math.pow(v, 1.5);
-      var bh = 8 + v * h * 0.30;
-      var g = hctx.createLinearGradient(0, h - bh, 0, h);
-      g.addColorStop(0, hue.lit); g.addColorStop(1, "rgba(246,168,33,0.03)");
-      hctx.globalAlpha = 0.13 + gl * 0.3;
-      hctx.fillStyle = g;
-      hctx.fillRect(i * bw + bw * 0.22, h - bh, bw * 0.58, bh);
-    }
-    hctx.globalAlpha = 1;
-    hctx.lineWidth = 1.5;
-    for (var L = 0; L < 3; L++) {
-      hctx.beginPath();
-      var amp = h * (0.045 + L * 0.022) * (0.5 + gl), yb = h * (0.40 + L * 0.075);
-      for (var x = 0; x <= w; x += 6) {
-        var y = yb + Math.sin(x * 0.006 + t * 0.0009 + L * 1.7) * amp * Math.sin(x * 0.0013 + t * 0.0004);
-        if (x === 0) hctx.moveTo(x, y); else hctx.lineTo(x, y);
-      }
-      var lg = hctx.createLinearGradient(0, 0, w, 0);
-      lg.addColorStop(0, "rgba(52,211,235,0)");
-      lg.addColorStop(0.35, L === 0 ? hue.key : L === 1 ? "#34d3eb" : "#ff5db1");
-      lg.addColorStop(0.7, L === 0 ? "#34d3eb" : hue.lit);
-      lg.addColorStop(1, "rgba(155,140,255,0)");
-      hctx.strokeStyle = lg; hctx.globalAlpha = 0.16 + gl * 0.24 - L * 0.04;
-      hctx.stroke();
-    }
-    hctx.globalAlpha = 1;
-    for (var p = 0; p < parts.length; p++) {
-      var q = parts[p];
-      q.x += q.vx * dt * 0.06; q.y += q.vy * dt * 0.06;
-      if (q.x < -10) q.x = w + 10; if (q.x > w + 10) q.x = -10;
-      if (q.y < -10) q.y = h + 10; if (q.y > h + 10) q.y = -10;
-      hctx.beginPath(); hctx.arc(q.x, q.y, q.r, 0, 6.2832);
-      hctx.fillStyle = hue.lit; hctx.globalAlpha = q.a * (0.35 + gl * 0.6); hctx.fill();
-    }
-    hctx.globalAlpha = 1;
-    var cx = w * 0.72, cy = h * 0.34, rr = Math.min(w, h) * 0.20;
-    var rg = hctx.createRadialGradient(cx, cy, 0, cx, cy, rr);
-    rg.addColorStop(0, "rgba(246,168,33," + (0.10 + gl * 0.13) + ")");
-    rg.addColorStop(1, "rgba(246,168,33,0)");
-    hctx.fillStyle = rg; hctx.beginPath(); hctx.arc(cx, cy, rr, 0, 6.2832); hctx.fill();
-  }
-
-  /* hero mini spectrum */
-  var hpSpec = $("#hp-spec"), hpBars = [];
-  if (hpSpec) { for (var i = 0; i < 40; i++) { var b = document.createElement("i"); hpSpec.appendChild(b); hpBars.push(b); } }
 
   /* fleet canvas */
   var fcv = $("#fleet-cv"), fctx = fcv ? fcv.getContext("2d") : null;
@@ -1073,14 +961,6 @@
     }
     if (statAcc > 420) { statAcc = 0; paintStats(); paintRings(); }
     if (detAcc > 380) { detAcc = 0; if (F.sel) paintDetail(); }
-    if (hpBars.length) {
-      var spec = Audio2.spectrum();
-      for (var i = 0; i < hpBars.length; i++) {
-        var v = spec ? spec[Math.floor(i / hpBars.length * spec.length)] / 255
-          : (Math.sin(t * 0.0016 + i * 0.42) * .5 + .5) * (Math.sin(t * 0.0006 + i * .13) * .4 + .55);
-        hpBars[i].style.height = (10 + Math.pow(v, 1.4) * 88) + "%";
-      }
-    }
   }
 
   /* ─────────── single rAF ─────────── */
@@ -1091,7 +971,6 @@
     var dt = Math.min(64, ts - last); last = ts;
     if (document.hidden) return;
     tick(ts, dt);
-    drawHero(ts, dt);
     drawFleet(ts, dt);
   }
   raf = requestAnimationFrame(frame);
@@ -1197,20 +1076,6 @@
     try { document.execCommand("copy"); done(); } catch (e) { toast(T("Copy failed, please select the command manually", "复制失败，请手动选择命令", "複製失敗，請手動選擇命令"), "err"); }
     ta.remove();
   }
-  var DEBS = {
-    amd64: ["Zephyr-HiFi-Kit-terminal-1.14-linux-amd64.deb", T("Management build · x86_64 PC · no ALSA playback", "管理版 · x86_64 PC · 不含 ALSA 播放", "管理版 · x86_64 PC · 不含 ALSA 播放")],
-    arm64: ["Zephyr-HiFi-Kit-terminal-1.14-linux-arm64.deb", T("Management build · Raspberry Pi 3/4/5 · 64-bit · no ALSA playback", "管理版 · 树莓派 3/4/5 · 64 位 · 不含 ALSA 播放", "管理版 · 樹莓派 3/4/5 · 64 位 · 不含 ALSA 播放")],
-    armhf: ["Zephyr-HiFi-Kit-terminal-1.14-linux-armhf.deb", T("Management build · Raspberry Pi 2/3/4 · 32-bit · no ALSA playback", "管理版 · 树莓派 2/3/4 · 32 位 · 不含 ALSA 播放", "管理版 · 樹莓派 2/3/4 · 32 位 · 不含 ALSA 播放")]
-  };
-  var archSel = $("#dl-arch");
-  if (archSel) archSel.addEventListener("change", function () {
-    var d = DEBS[archSel.value], link = $("#dl-deb");
-    if (link) link.href = "https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.14/" + d[0];
-    var n = $("#dl-deb-name"), m = $("#dl-deb-meta");
-    if (n) n.textContent = d[0]; if (m) m.textContent = d[1];
-    Audio2.blip(560, .08, "sine", .08);
-  });
-
   /* Language switch keeps the current section across the two pages. */
   $$("[data-lang-switch]").forEach(function (a) {
     a.addEventListener("click", function () {
@@ -1219,7 +1084,6 @@
   });
 
   /* ─────────── boot ─────────── */
-  rebuild(); syncControls(); paintJobs(); paintStats(); paintRings(); paintArch(); onScroll();
-  window.addEventListener("resize", function () { parts = []; });
+  rebuild(); syncControls(); paintJobs(); paintStats(); paintRings(); onScroll();
   window.__zephyrSiteBooted = true;
 })();

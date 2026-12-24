@@ -152,6 +152,97 @@ This describes source-code capabilities, not acceptance testing on every platfor
 - **Android:** AAudio requests exclusive mode first and may fall back to shared mode. Results depend on the device and system audio path.
 - `ffmpeg` is an install-time dependency: the Linux installer installs it when missing (and the container image ships it), while the Windows start script detects its absence and prints a `winget install Gyan.FFmpeg` command — the ZIP still bundles no external tools. Set `HIFIHUB_FFMPEG` to point at a self-supplied binary. `ffprobe` and GPG remain optional per-feature installs; see [INSTALL.md](INSTALL.md) for their uses and current decoding limits — installing tools does not automatically enable every playback format.
 
+## Scenarios
+
+From a single listening room to a multi-terminal Hi-Fi fleet — Zephyr HiFi Kit converges Roon / HQPlayer playback terminals, x86 mini PCs, and Raspberry Pi ARM terminals onto one Linux or Windows server, with unified orchestration, signed delivery, and staged rollouts. These are the situations it is built for.
+
+- **Multi-terminal Hi-Fi fleets**: one server runs many playback terminals, and Roon Bridge, HQPlayer NAA, and system updates share a single GPG-signed delivery chain — define the desired state once and the whole fleet converges.
+- **Listening rooms and showrooms**: demo stations and display fleets are orchestrated together and grouped by room or alias; playback gating intercepts on both sides, so upgrades and service restarts never cut off a listening session.
+- **One library, many independent rooms**: a Raspberry Pi or mini PC in every room, all sharing one library, favorites set and listening history while each picks its own music and plays independently — one desired state, staged upgrades room by room, terminals joining with a single command, accidental deletions that can be undone.
+- **Roon / HQPlayer power users**: for enthusiasts already running Roon Core or HQPlayer, converge NAA terminals and versions onto one rollback-capable delivery source, with full BOM history kept.
+- **Operators and integrators**: batch deployment and remote operations for clients — seat licensing, ring-by-ring rollouts, an operation log, a dedicated command channel, and mDNS / SSDP network diagnostics, all in one console.
+- **Offline and air-gapped networks**: master keys and licenses are issued offline and the server only verifies signatures; a pure-Go single binary with a single SQLite file keeps the whole chain inside an isolated LAN with no internet access.
+
+Platform coverage: server on **Linux multi-arch / Windows amd64** · management terminals on **amd64 / arm64 / armhf** · Linux audio terminals on **amd64 / arm64 / armhf** (x86 mini PCs · Raspberry Pi 4/5 · Raspberry Pi 2/3) · managed apps **Roon Bridge / HQPlayer NAA / system updates**.
+
+## Capabilities across nine domains
+
+Not a roadmap, not placeholders. Every item below has corresponding Go code, API routes, and end-to-end smoke assertions in the repository. The landing page keeps only a summary; this section is the full list.
+
+### Delivery core
+
+An application catalog and multi-arch artifact repository, with GPG verification enforced on ingest. BOM desired state supports draft, validate, publish, import, export, and rollback to history; the job state machine runs from preflight to verification, with automatic rollback on failure.
+
+- Ingest enforces signature verification; unsigned artifacts are rejected
+- Full BOM version history, rollback to any published version
+- Playback gating: never interrupt playback, services wait for idle
+- 10-stage job state machine with a failure rollback chain
+
+### Terminal lifecycle
+
+One-time registration tokens (TTL optional), a three-step add wizard, terminal configuration panels, and restore after deregistration.
+
+- Alias · room · desired BOM · DAC arbitration
+- Playback protection · maintenance windows · offline threshold
+- Deregister with undo, so mistakes are reversible
+
+### Licensing
+
+Offline-signed license activation, real-time seat usage, and per-terminal grant and revoke.
+
+- Licenses are signed offline; the server only verifies
+- License and authorization gates before every rollout
+- Seat usage at a glance; overage is blocked immediately
+
+### Operations and diagnostics
+
+Remote apt checks and upgrades over a dedicated command channel; mDNS / SSDP / multicast network diagnostics; alerts for a kernel awaiting reboot.
+
+- Rollouts advance ring by ring; no progress while a ring is incomplete
+- System upgrades gated by playback protection on both sides
+- Network diagnostics pinpoint discovery protocol faults
+
+### Trust root
+
+An offline master key, controlled signing subkeys, and a server-side public-key trust root split the work; keys can be imported and trust roots exported.
+
+- The server never holds a private key
+- Terminal local console changes require the node key
+- Operation log with CSV / JSON export
+
+### Music and audio devices
+
+Start listening from the home page, with a site-wide player bar on every page; a categorized library and favorites make picking tracks easy, and the Audio Devices page manages playback devices in one place.
+
+- Home page and site-wide player bar
+- Categorized library and favorites
+- Add and manage terminals in Audio Devices
+
+### Terminal agent
+
+Registration, heartbeat, snapshots; job execution covers apt, dpkg, config rendering, and a systemd unit allowlist; DAC arbitration and local playback protection gates; a built-in local console (services, system updates, network diagnostics, power). It runs as root, but every action is bound by the allowlist and switches (amd64 / arm64 / armhf, ALLOW_POWER, ALLOW_LOCAL, node key gate).
+
+### Audio stack · the ZAT protocol
+
+Not just orchestrating someone else's playback terminals — Zephyr HiFi Kit is a complete audio path in its own right: local folders, SMB/CIFS, WebDAV and Baidu Netdisk all feed the library, and a plugged-in USB drive is mounted read-only and waits for adoption. Containers are recognised by file header; FLAC and integer PCM WAV decode natively, an external CUE splits a whole-disc image into virtual tracks, DTS-in-WAV discs are downmixed by ffmpeg, DSF/DFF travel as DoP, and MQA / MQA-CD is detected then passed through bit-perfectly for the DAC to unfold. Audio reaches terminals over the home-grown ZAT protocol (sample-clock PTS, node-key authentication, license gating) for bit-perfect ALSA output, or is handed to LAN DLNA renderers and AirPlay speakers. Every playback device owns its queue, playback mode and equalisation.
+
+- Local folders / SMB / WebDAV / Baidu Netdisk sources, USB drives adopted after a confirmation card
+- Native FLAC and integer WAV decoding, containers detected by file header, real libFLAC on the audio build
+- Whole-disc CUE images become virtual tracks, DTS-in-WAV is downmixed to stereo and clamped by ffmpeg
+- DSF/DFF over DoP (stereo, up to roughly DSD256), MQA detected and passed through for the DAC to unfold
+- ZAT streaming: sample-clock PTS · node-key authentication · license gating · resume after a reconnect inside 30 s
+- DLNA renderers get the original file when they declare support, AirPlay is pushed through cliairplay; each device keeps its own queue and 16-band EQ/PEQ
+- Bit-perfect ALSA output on the terminal plus the now-playing console
+
+### Auto-update · server self-upgrade and terminal convergence
+
+The server periodically checks the release source for the latest version, verifies it three ways (feed SHA256 digest, optional GPG signature, and the in-package SHA256SUMS), then atomically swaps the binary and restarts while refreshing the terminal distribution set. Terminal agents always follow the server: signed upgrade commands go out ring by ring, and download, verification, dpkg, and restart are fully automatic; convergence is confirmed only after the heartbeat reports the new version. Failures back off and retry, and once the limit is reached they are suspended with one-click retry, while playing terminals wait for idle on their own. On an offline network, point the release source at a mirror and the loop closes.
+
+- Triple verification plus atomic swap; a crash never leaves a half-written binary
+- Rings advance only when fully aligned; parallelism and retry limits are adjustable
+- Playback protection gates both sides, so upgrades never cut the sound
+- Live console state: check · upgrade · converge · retry suspended
+
 ## Get 1.14
 
 Choose `v1.14` in the [existing repository's Releases](https://github.com/Eyebright/Zephyr-HiFi-Kit/releases) and verify the published checksums. The naming table below does not assert that assets have already been uploaded.
