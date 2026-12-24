@@ -174,8 +174,7 @@ test("settings is one pinned nav item and renders every section on a single page
   assert.match(after, /class="nav-item active" data-act="settings-open"/);
   const shell = h.run("shellSettings()");
   assert.match(shell, /settings-anchors/);
-  for (const id of ["profile", "authorization", "folders", "maintenance", "about"]) assert.ok(shell.includes("settings-block-" + id), id);
-  assert.equal(shell.includes("settings-block-packages"), false, "软件包与源 no longer renders inside the settings page");
+  for (const id of ["profile", "authorization", "folders", "packages", "maintenance", "about"]) assert.ok(shell.includes("settings-block-" + id), id);
   assert.equal(h.run("SETTINGS_SECTIONS.at(-1)[0]"), "about");
   assert.doesNotMatch(after, /data-section="(?:accounts|protocols)"|音乐服务账号|协议说明/);
   h.run("openSettings('about')");
@@ -191,7 +190,7 @@ test("播放设备 sits directly under 主页 as a group and every other nav ent
   assert.equal(h.run("NAV.some(n => n.id === 'devices')"), false);
   assert.match(h.elements.get("#nav").innerHTML, /id="sidebar-devices"[^>]*class="xp-settings-children"/);
   const tabs = h.run("NAV_DEVICE_TABS.map(t => t[0]).join(',')");
-  assert.equal(tabs, "map,list,packages");
+  assert.equal(tabs, "map,list", "the package inventory moved to settings; the group keeps map and list");
   h.run("ACT.nav({ view: 'devices' })");
   assert.equal(h.run("S.view"), "devices");
   const nav = h.elements.get("#nav").innerHTML;
@@ -200,18 +199,18 @@ test("播放设备 sits directly under 主页 as a group and every other nav ent
   assert.doesNotMatch(nav, /data-act="nav" data-view="devices"/);
 });
 
-test("the devices sub-entries route to the map and the package page", () => {
+test("the devices sub-entries route between the map and the list, with no package tab", () => {
   const h = harness();
   h.run("ACT.nav({ view: 'devices' })");
-  h.run("ACT['xp-devices-tab']({ tab: 'packages' })");
-  assert.equal(h.run("S.view"), "packages");
-  assert.equal(h.run("devicesSubTab()"), "packages");
   const nav = h.elements.get("#nav").innerHTML;
-  assert.match(nav, /data-act="xp-devices-tab" data-tab="packages"[^>]*aria-current="page"/);
-  assert.match(nav, /class="nav-item xp-settings-toggle active" data-act="xp-devices-toggle"/, "the parent stays lit while its package sub-page is open");
-  assert.doesNotMatch(nav, /data-act="xp-devices-tab" data-tab="map"[^>]*aria-current="page"/);
-  h.run("ACT['xp-devices-tab']({ tab: 'map' })");
+  assert.doesNotMatch(nav, /data-act="xp-devices-tab" data-tab="packages"/, "软件包与源 is a settings section now");
+  h.run("tpSetMode = mode => { TOPO = { mode }; }");
+  h.run("ACT['xp-devices-tab']({ tab: 'list' })");
   assert.equal(h.run("S.view"), "devices");
+  assert.equal(h.run("devicesSubTab()"), "list");
+  assert.match(h.elements.get("#nav").innerHTML, /data-act="xp-devices-tab" data-tab="list"[^>]*aria-current="page"/);
+  h.run("ACT['xp-devices-tab']({ tab: 'map' })");
+  assert.equal(h.run("devicesSubTab()"), "map");
   assert.match(h.elements.get("#nav").innerHTML, /data-act="xp-devices-tab" data-tab="map"[^>]*aria-current="page"/);
 });
 

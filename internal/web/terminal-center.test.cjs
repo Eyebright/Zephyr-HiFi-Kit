@@ -11,7 +11,7 @@ function harness() {
   const elements = new Map();
   const element = () => ({ innerHTML: "", textContent: "", dataset: {}, contains: () => false, classList: { toggle() {}, add() {}, remove() {} }, setAttribute() {}, querySelectorAll: () => [] });
   for (const id of ["terminal-center", "tc-access", "tc-errors", "tc-discovery", "tc-network", "tc-workspace", "nd-chips", "nd-bulk", "nd-table", "tc-seats", "tc-task-filters", "tc-task-list", "tc-task-pages", "drawer-root", "modal-root"]) elements.set("#" + id, element());
-  const h = { elements, calls: [], nodes: [], jobs: [], rollouts: [], commands: {}, apps: {}, devices: {}, statuses: {}, power: {}, agents: [], network: { dlna: true, airplay: false, devices: [], candidates: [] }, authenticated: false, actions: [], playerRefreshes: 0, sessionEvents: [], listeners: {} };
+  const h = { elements, calls: [], nodes: [], jobs: [], rollouts: [], commands: {}, apps: {}, devices: {}, statuses: {}, power: {}, play: null, agents: [], network: { dlna: true, airplay: false, devices: [], candidates: [] }, authenticated: false, actions: [], playerRefreshes: 0, sessionEvents: [], listeners: {} };
   const on = (type, fn) => { (h.listeners[type] = h.listeners[type] || []).push(fn); };
   const context = {
     console, URL, URLSearchParams, AbortController, setTimeout: () => 1, clearTimeout() {}, setInterval: () => 1, clearInterval() {},
@@ -45,7 +45,7 @@ function harness() {
         if (match[2] === "devices") return { devices: h.devices[id] || [] };
         if (match[2] === "local/api/status") return h.statuses[id];
         if (match[2] === "power") return { actions: h.power[id] || [] };
-        if (match[2] === "play") return { connected: false, device_key: new URLSearchParams(query).get("device_key") };
+        if (match[2] === "play") return h.play || { connected: false, device_key: new URLSearchParams(query).get("device_key") };
       }
       throw new Error("Unexpected route: " + route);
     },
@@ -483,140 +483,6 @@ test("the workspace subscribes to locale changes itself, now that it is not host
 });
 
 /* ---------- 软件包与源, now a 播放设备 sub-page ---------- */
-test("the package page ships its own shell, async hosts and admin-gated controls", () => {
-  const h = harness();
-  h.run("TC.admin=false");
-  const guest = h.run("shellPackages()");
-  for (const id of ["packages-page", "packages-error", "packages-access", "cat-apps", "cat-boms", "bom-report"]) assert.ok(guest.includes(`id="${id}"`), id);
-  assert.match(guest, /data-act="refresh-view"/);
-  assert.doesNotMatch(guest, /data-act="apt-sources"/, "a read-only visitor gets no source entry at all");
-  assert.equal((guest.match(/<section class="card/g) || []).length, 2, "the standalone source card is gone; only the library and the BOM card remain");
-  assert.match(guest, /<details class="settings-advanced[^>]*">\s*<summary>/, "the advanced block keeps the summary the locale repaint targets");
-  for (const act of ["app-create", "bom-new", "bom-import"]) assert.doesNotMatch(guest, new RegExp(`data-act="${act}"`), act + " must stay hidden from a read-only visitor");
-  assert.doesNotMatch(guest, /settings-block-packages|settings-anchors|data-anchor=/, "the moved module carries no settings chrome");
-  assert.equal(h.run("shellFor('packages') === shellPackages()"), true);
-  h.run("TC.admin=true");
-  const admin = h.run("shellPackages()");
-  for (const act of ["app-create", "apt-sources", "bom-new", "bom-import"]) assert.match(admin, new RegExp(`data-act="${act}"`), act);
-  assert.match(admin, /data-act="apt-sources"[\s\S]*?data-act="app-create"/, "sources is a sibling button beside 添加组件, not a nested section");
-});
-
-test("opening the package page reads the session and the catalog only", async () => {
-  const h = harness();
-  h.override = (_, route) => route === "/apps" || route.startsWith("/boms") ? [] : undefined;
-  h.elements.set("#packages-access", { innerHTML: "old note" });
-  h.elements.set("#packages-error", { innerHTML: "old banner" });
-  h.run("S.view='packages'; TC.epoch=4; S.nodes=[{node_id:'a',alias:'Keep me'}]; S.apps=[]; S.boms=[];");
-  await h.run("refreshPackages()");
-  assert.deepEqual(h.calls.map(c => c.route), ["/settings/session", "/apps", "/boms", "/boms?status=published"]);
-  assert.equal(h.run("TC.admin"), false);
-  assert.equal(h.run("S.nodes.length"), 1, "the inventory must not pull the terminal table behind it");
-  assert.equal(h.run("S.nodes[0].alias"), "Keep me");
-  assert.match(h.elements.get("#packages-access").innerHTML, /data-act="tc-login"/);
-  assert.equal(h.elements.get("#packages-error").innerHTML, "");
-  h.calls.length = 0;
-  h.authenticated = true;
-  await h.run("refreshPackages()");
-  assert.equal(h.run("TC.admin"), true);
-  assert.equal(h.elements.get("#packages-access").innerHTML, "");
-  h.calls.length = 0;
-  await h.run("refreshFor('packages')");
-  assert.equal(h.calls.filter(c => c.route === "/settings/session").length, 1, "refreshFor routes to the package page");
-});
-
-test("a package read that lands after the view left paints nothing", async () => {
-  const h = harness();
-  h.elements.set("#packages-access", { innerHTML: "" });
-  const session = deferred();
-  h.override = (_, route) => route === "/settings/session" ? session.promise : undefined;
-  h.run("S.view='packages'");
-  const work = h.run("refreshPackages()");
-  h.run("S.view='overview'");
-  session.resolve({ authenticated: true });
-  await work;
-  assert.deepEqual(h.calls.map(c => c.route), ["/settings/session"], "leaving the page stops the catalog reads");
-  assert.equal(h.elements.get("#packages-access").innerHTML, "");
-});
-
-test("a failed package read offers a reload instead of a silently empty page", async () => {
-  const h = harness();
-  h.elements.set("#packages-access", { innerHTML: "" });
-  h.elements.set("#packages-error", { innerHTML: "" });
-  h.run("S.view='packages'");
-  h.override = (_, route) => { if (route === "/apps") throw new Error("网络中断"); };
-  await h.run("refreshPackages()");
-  const banner = h.elements.get("#packages-error").innerHTML;
-  assert.match(banner, /网络中断/);
-  assert.match(banner, /data-act="refresh-view"/);
-});
-
-test("the package page repaints its chrome per locale without replaying catalog reads", () => {
-  const h = harness();
-  h.elements.set("#packages-access", { innerHTML: "" });
-  h.elements.set("#packages-error", { innerHTML: "" });
-  const parts = new Map();
-  const part = key => { const node = { innerHTML: "old " + key, replaceWith(next) { assert.ok(next.innerHTML, key + " replacement must not be empty"); node.innerHTML = next.innerHTML; } }; parts.set(key, node); return node; };
-  for (const key of [".page-head", "details.settings-advanced summary", "head:cat-apps", "head:cat-boms"]) part(key);
-  const root = { querySelector: selector => parts.get(selector) || null };
-  h.elements.set("#packages-page", root);
-  for (const cid of ["cat-apps", "cat-boms"]) h.elements.set("#" + cid, { innerHTML: "", parentElement: { querySelector: () => parts.get("head:" + cid) } });
-  const appsHost = h.elements.get("#cat-apps"), bomsHost = h.elements.get("#cat-boms");
-  let fresh = "";
-  h.context.document.createElement = () => ({
-    set innerHTML(html) { fresh = html; },
-    get innerHTML() { return fresh; },
-    querySelector(selector) {
-      const slice = re => { const m = fresh.match(re); return m ? { innerHTML: m[1] } : null; };
-      if (selector === ".page-head") return slice(/<div class="page-head">([\s\S]*?)<div id="packages-error"/);
-      if (selector === "details.settings-advanced summary") return slice(/<summary>([\s\S]*?)<\/summary>/);
-      const host = selector.match(/^#([\w-]+)$/);
-      if (host) return { parentElement: { querySelector: () => slice(new RegExp(`<div class="sec-head">([\\s\\S]*?)<\\/div>\\s*<div id="${host[1]}"`)) } };
-      return null;
-    }
-  });
-  h.run("S.view='packages'; TC.admin=false; S.apps=[]; S.boms=[]; S.search=''");
-  const state = h.run("JSON.stringify([S,TC])");
-  // Translated chrome is HTML-escaped on the way out, so match the escaped form.
-  const rx = text => new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/&/g, "&amp;"));
-  for (const [locale, title, advanced, apps, boms, appEmpty, bomEmpty, note] of [
-    ["en", "Packages & sources", "deployment templates", "Component library", "Desired-state BOMs", "The library is empty", "No BOMs yet", "read-only"],
-    ["zh-TW", "軟體套件與來源", "部署範本", "組件庫", "BOM 期望態", "組件庫為空", "暫無 BOM", "唯讀瀏覽"],
-    ["zh-CN", "软件包与源", "部署模板", "组件库", "BOM 期望态", "组件库为空", "暂无 BOM", "只读浏览"]
-  ]) {
-    h.run(`I18n.setPreference(${JSON.stringify(locale)})`);
-    h.calls.length = 0;
-    h.run("packagesLanguageChanged()");
-    assert.match(parts.get(".page-head").innerHTML, rx(title));
-    assert.match(parts.get("details.settings-advanced summary").innerHTML, rx(advanced), "the collapsed advanced block repaints too");
-    assert.match(parts.get("head:cat-apps").innerHTML, rx(apps));
-    assert.match(parts.get("head:cat-boms").innerHTML, rx(boms));
-    assert.match(h.elements.get("#packages-access").innerHTML, rx(note));
-    assert.match(appsHost.innerHTML, rx(appEmpty), "cached applications repaint from state");
-    assert.match(h.elements.get("#cat-boms").innerHTML, rx(bomEmpty));
-    assert.doesNotMatch(appsHost.innerHTML, /data-act="app-create"/, "a read-only locale repaint must not add write controls");
-    assert.equal(h.elements.get("#cat-apps"), appsHost, "the cached application host keeps its identity");
-    assert.equal(h.elements.get("#cat-boms"), bomsHost, "the cached BOM host keeps its identity");
-    assert.equal(h.run("JSON.stringify([S,TC])"), state);
-    assert.deepEqual(h.calls, [], "a locale change must not replay the catalog reads");
-  }
-  h.elements.delete("#packages-page");
-  h.context.document.createElement = () => assert.fail("a missing page must be a no-op");
-  assert.doesNotThrow(() => h.run("packagesLanguageChanged()"));
-});
-
-test("the retired catalog route and the devices chip both land on the package sub-page", () => {
-  const h = harness();
-  h.override = (_, route) => route === "/settings/session" ? { authenticated: false } : route === "/apps" || route.startsWith("/boms") ? [] : undefined;
-  const view = { innerHTML: "", dataset: {}, classList: { add() {}, remove() {} } };
-  h.elements.set("#view", view);
-  h.run("S.view='overview'; ACT['tc-packages']()");
-  assert.equal(h.run("S.view"), "packages");
-  assert.equal(view.dataset.view, "packages");
-  assert.match(view.innerHTML, /id="packages-page"/);
-  h.run("setView('catalog')");
-  assert.equal(h.run("S.view"), "packages", "the retired catalog route must not fall through to the overview");
-});
-
 test("the source modal renders every write control only for an admin session", async () => {
   const h = harness();
   const body = { innerHTML: "", scrollTop: 0 }, foot = { innerHTML: "" };
@@ -767,32 +633,11 @@ test("BOM rows and history entries delete only after an administrator confirmati
   assert.doesNotMatch(h.elements.get(".modal-body").innerHTML, /data-ver="2"/, "the removed version is gone from the open modal");
 });
 
-test("the package shell grows its write controls once the session turns out to be admin", async () => {
+test("the advanced modal's package button jumps to the settings section", () => {
   const h = harness();
-  const view = { innerHTML: "", dataset: { view: "packages" } };
-  h.elements.set("#view", view);
-  h.elements.set("#packages-access", { innerHTML: "" });
-  h.elements.set("#packages-error", { innerHTML: "" });
-  h.override = (_, route) => route === "/apps" || route.startsWith("/boms") ? [] : route === "/settings/session" ? { authenticated: h.auth } : undefined;
-  h.auth = false;
-  h.run("S.view='packages'; TC.admin=false");
-  await h.run("refreshPackages()");
-  assert.match(h.elements.get("#packages-access").innerHTML, /data-act="tc-login"/);
-  assert.doesNotMatch(view.innerHTML, /data-act="app-create"/);
-  h.auth = true;
-  h.calls.length = 0;
-  view.innerHTML = h.run("shellPackages()");
-  h.run("S.view='packages'; TC.admin=false");
-  await h.run("refreshPackages()");
-  assert.match(view.innerHTML, /data-act="app-create"/, "the shell renders before the session read and must grow afterwards");
-  assert.match(view.innerHTML, /data-act="bom-new"/);
-  assert.equal(h.elements.get("#packages-access").innerHTML, "");
-  assert.deepEqual(h.calls.map(c => c.route), ["/settings/session", "/apps", "/boms", "/boms?status=published"]);
-  view.dataset.view = "devices";
-  h.auth = false;
-  const painted = view.innerHTML;
-  await h.run("refreshPackages()");
-  assert.equal(view.innerHTML, painted, "a stale admin flip must not overwrite another view");
+  h.run("window.__jumps = []; openSettings = section => window.__jumps.push(section)");
+  h.run("ACT['tc-packages']()");
+  assert.deepEqual(h.run("JSON.stringify(window.__jumps)"), '["packages"]', "软件包与源 is the 组件与软件包 settings section now");
 });
 
 test("audio devices live on the devices page, with no standalone terminal nav or old deployment selectors", () => {
@@ -846,6 +691,7 @@ test("local server node drawer only reads devices and playback without remote co
   const local = { node_id: "local", alias: "服务端本机音频", status: "online", arch: "amd64", authorized: true, local: true };
   h.nodes = [local];
   h.devices.local = [{ hw: "hw:0,0", name: "扬声器 (Synaptics HD Audio)", reported_name: "扬声器 (Synaptics HD Audio)", enabled: true, present: true, online: true, dsd_mode: "pcm", local: true }];
+  h.play = { connected: true, title: "月光", artist: "德彪西", album: "贝加马斯克", state: "playing", rate: 44100, source_bits: 24, channels: 2, volume: 65 };
   h.run("TC.admin=true");
   await h.run("openNodeDrawer('local')");
   assert.ok(h.calls.some(c => c.route === "/nodes/local/devices"));
@@ -854,6 +700,12 @@ test("local server node drawer only reads devices and playback without remote co
   assert.equal(h.drawer.foot, "");
   assert.match(h.drawer.body, /服务端本机播放/);
   assert.match(h.drawer.body, /tc-dev-key">hw:0,0<\/td>/);
+  // The playback summary merged into the device rows: one card shows activation,
+  // the live track and the output format together.
+  assert.match(h.drawer.body, /月光/);
+  assert.match(h.drawer.body, /44\.1 kHz · 24 bit · 2 ch/);
+  assert.match(h.drawer.body, /♪ 65%/);
+  assert.doesNotMatch(h.drawer.body, /播放概况/);
   assert.match(h.drawer.body, /data-change="tc-dev-act" data-id="local"/);
   assert.doesNotMatch(h.drawer.body, /tc-dev-dsd" data-change="tc-dev-dsd" data-id="local"/);
   assert.doesNotMatch(h.drawer.body, /local::default/);

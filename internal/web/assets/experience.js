@@ -28,15 +28,14 @@ const NAV_LIB_TABS = [
   ["composers", "navCatComposers", "edit"],
   ["folders", "navCatFolders", "folder"]
 ];
-// 播放设备 is a group now: the topology map, the working list and the package inventory are three
-// places an operator goes to on that page, not one page with hidden layers.
+// 播放设备 is a group now: the topology map and the working list are two places an
+// operator goes to on that page, not one page with hidden layers. The package inventory
+// lives in settings (组件与软件包) beside the component sources it documents.
 const NAV_DEVICE_TABS = [
   ["map", "navDevicesTopology", "layers"],
-  ["list", "navDevicesList", "listView"],
-  ["packages", "navDevicesPackages", "box"]
+  ["list", "navDevicesList", "listView"]
 ];
 function devicesSubTab() {
-  if (S.view === "packages") return "packages";
   if (S.view !== "devices") return "";
   return typeof TOPO !== "undefined" && TOPO.mode === "list" ? "list" : "map";
 }
@@ -65,7 +64,7 @@ function renderSidebarNav(languageOnly = false) {
   const devTab = devicesSubTab();
   // Choosing an output is what the console is opened for, so it sits beside 主页 instead of
   // waiting behind the library group; the mobile drawer renders this same list.
-  const devices = typeof controllerT === "function" ? settingsHTML`<div class="xp-settings-group"><button type="button" class="nav-item xp-settings-toggle${S.view === "devices" || S.view === "packages" ? " active" : ""}" data-act="xp-devices-toggle" aria-expanded="${XP.devicesOpen}" aria-controls="sidebar-devices">${icon("speaker", 17)}<span>${esc(controllerT("devices"))}</span>${icon("chevR", 14, "xp-chevron")}</button><div id="sidebar-devices" class="xp-settings-children"${XP.devicesOpen ? "" : " hidden"}>${NAV_DEVICE_TABS.map(([tab, key, ic]) => settingsHTML`<button type="button" class="xp-settings-link${devTab === tab ? " active" : ""}" data-act="xp-devices-tab" data-tab="${tab}"${devTab === tab ? ' aria-current="page"' : ""}>${icon(ic, 15)}<span>${esc(appT(key))}</span></button>`).join("")}</div></div>` : "";
+  const devices = typeof controllerT === "function" ? settingsHTML`<div class="xp-settings-group"><button type="button" class="nav-item xp-settings-toggle${S.view === "devices" ? " active" : ""}" data-act="xp-devices-toggle" aria-expanded="${XP.devicesOpen}" aria-controls="sidebar-devices">${icon("speaker", 17)}<span>${esc(controllerT("devices"))}</span>${icon("chevR", 14, "xp-chevron")}</button><div id="sidebar-devices" class="xp-settings-children"${XP.devicesOpen ? "" : " hidden"}>${NAV_DEVICE_TABS.map(([tab, key, ic]) => settingsHTML`<button type="button" class="xp-settings-link${devTab === tab ? " active" : ""}" data-act="xp-devices-tab" data-tab="${tab}"${devTab === tab ? ' aria-current="page"' : ""}>${icon(ic, 15)}<span>${esc(appT(key))}</span></button>`).join("")}</div></div>` : "";
   nav.innerHTML = [item(NAV[0]), devices, library, aux("favorites", appT("navFavorites"), "heart"), playlists, settingsGroup].join("");
   if (typeof controllerNav === "function") controllerNav();
   const audit = $("#top-audit");
@@ -78,10 +77,9 @@ function renderSidebarNav(languageOnly = false) {
   if (changed) experiencePaintOnboarding();
 }
 function experienceOpenSettings() { XP.settingsOpen = true; toggleExperienceNav(false); }
-// The devices group drives one page with two modes plus the package inventory, so the mode is
-// chosen before the shell renders rather than repainted after it.
+// The devices group drives one page with two modes; the mode is chosen before the
+// shell renders rather than repainted after it.
 function openDevicesTab(tab) {
-  if (tab === "packages") { setView("packages"); return; }
   if (typeof tpSetMode === "function") tpSetMode(tab === "list" ? "list" : "map");
   if (S.view === "devices") renderSidebarNav(); else setView("devices");
 }
@@ -593,7 +591,7 @@ Object.assign(ACT, {
   "xp-lib-tab": ds => { toggleExperienceNav(false); if (typeof openLibraryTab === "function") return openLibraryTab(ds.tab || "albums"); },
   "xp-devices-toggle": () => {
     XP.devicesOpen = !XP.devicesOpen;
-    if (XP.devicesOpen && S.view !== "devices" && S.view !== "packages") return openDevicesTab("map");
+    if (XP.devicesOpen && S.view !== "devices") return openDevicesTab("map");
     renderSidebarNav();
   },
   "xp-devices-tab": ds => { toggleExperienceNav(false); return openDevicesTab(ds.tab || "map"); },
