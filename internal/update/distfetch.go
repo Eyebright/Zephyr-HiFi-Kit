@@ -1,6 +1,8 @@
 package update
 
 import (
+	"archive/tar"
+	"compress/gzip"
 	"context"
 	"fmt"
 	"os"
@@ -22,7 +24,15 @@ func (s *Service) ensureDistPackage(ctx context.Context, version, arch, flavor, 
 	defer s.distMu.Unlock()
 	pkg := agentPackageName(version, arch, flavor, format)
 	if sum := readDistSums(s.opt.DistDir)[pkg]; sum != "" {
-		return sum, nil
+		// An older build staged the pinned outer bundle under the inner package
+		// name; the terminal verifies the digest happily and then finds no
+		// hifihub-agent inside. A tar.gz entry that lacks the root agent binary is
+		// not the payload, so drop it and re-stage below.
+		if !strings.HasSuffix(pkg, ".tar.gz") || distPackageSane(filepath.Join(s.opt.DistDir, pkg)) {
+			return sum, nil
+		}
+		_ = os.Remove(filepath.Join(s.opt.DistDir, pkg))
+		dropDistSum(s.opt.DistDir, pkg)
 	}
 	// A signed channel names each installable file directly, with its digest. That is
 	// the shortest honest chain: manifest signature -> published sha256 -> the bytes
@@ -136,13 +146,93 @@ func (s *Service) stageTerminalArtifact(ctx context.Context, pin TerminalRelease
 	if err != nil {
 		return "", err
 	}
-	if err := copyFile(dest, filepath.Join(s.opt.DistDir, pkg), 0o644); err != nil {
+	src := dest
+	// The channel pins the tar.gz lines to the published terminal bundle, because
+	// the release carries no standalone inner agent archive. The terminal installs
+	// the inner file, so unwrap the bundle exactly like the feed import path —
+	// verified by the bundle's own SHA256SUMS — and stage its content instead.
+	if strings.HasSuffix(pkg, ".tar.gz") && filepath.Base(pin.URL) != pkg {
+		rootName := strings.TrimSuffix(filepath.Base(pin.URL), ".tar.gz")
+		extractDir := filepath.Join(stage, "pin-"+strings.TrimSuffix(pkg, ".tar.gz"))
+		if err := os.RemoveAll(extractDir); err != nil {
+			return "", err
+		}
+		if err := extractTarGz(dest, extractDir); err != nil {
+			return "", err
+		}
+		agentDir := filepath.Join(extractDir, rootName, "agent")
+		if err := verifySums(agentDir, filepath.Join(agentDir, "SHA256SUMS")); err != nil {
+			return "", err
+		}
+		src = filepath.Join(agentDir, pkg)
+		if fi, err := os.Stat(src); err != nil || fi.IsDir() {
+			return "", fmt.Errorf("终端包 %s 内缺少 %s", filepath.Base(pin.URL), pkg)
+		}
+		if got, err = fileSHA256(src); err != nil {
+			return "", err
+		}
+	}
+	if err := copyFile(src, filepath.Join(s.opt.DistDir, pkg), 0o644); err != nil {
 		return "", err
 	}
 	if err := upsertDistSum(s.opt.DistDir, pkg, got); err != nil {
 		return "", err
 	}
 	return got, nil
+}
+
+// distPackageSane reports whether a staged agent tar.gz really is the agent
+// payload — a root hifihub-agent entry — rather than an outer terminal bundle
+// staged under the inner name by an older build. Debs are installed by dpkg
+// directly and are not checked.
+func distPackageSane(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	zr, err := gzip.NewReader(f)
+	if err != nil {
+		return false
+	}
+	defer zr.Close()
+	tr := tar.NewReader(zr)
+	for {
+		hdr, err := tr.Next()
+		if err != nil {
+			return false
+		}
+		if hdr.Name == "hifihub-agent" && hdr.Typeflag != tar.TypeDir {
+			return true
+		}
+	}
+}
+
+// dropDistSum removes one filename's line from the distribution SHA256SUMS,
+// used when a staged file turns out to be the wrong artifact.
+func dropDistSum(dir, name string) {
+	path := filepath.Join(dir, "SHA256SUMS")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	var out strings.Builder
+	for _, line := range strings.Split(string(raw), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+		parts := strings.Fields(trimmed)
+		if len(parts) >= 2 && strings.TrimPrefix(parts[1], "*") == name {
+			continue
+		}
+		out.WriteString(trimmed + "\n")
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, []byte(out.String()), 0o644); err != nil {
+		return
+	}
+	_ = os.Rename(tmp, path)
 }
 
 // verifyReleaseSum checks one downloaded asset against the release-level
