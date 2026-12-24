@@ -67,14 +67,24 @@ type baiduClient struct {
 	incomplete bool
 	http     *http.Client
 	appID    string
+	// root scopes the client to the mounted folder (网盘绝对路径,无前导斜杠;
+	// "" 表示整个网盘)。所有接口都以挂载相对路径对话,内部再拼成网盘路径。
+	root string
 	// The scratch directory is unused for Baidu (no local materialisation in the
 	// common path) but kept for interface symmetry.
 }
 
-// baiduNewClient creates a Baidu client from stored tokens. The caller must ensure
-// the token has a non-empty refresh_token; an empty one means the source was never
-// authorised.
+// baiduNewClient creates a client over the whole netdisk from stored tokens. The
+// caller must ensure the token has a non-empty refresh_token; an empty one means
+// the source was never authorised.
 func baiduNewClient(tok oauthToken) (RemoteClient, error) {
+	return baiduNewClientRooted(tok, "")
+}
+
+// baiduNewClientRooted scopes every listing, open and stat to folder (the source's
+// 网盘绝对路径,"" for the netdisk root), so a scan walks only the chosen music
+// folder and paths outside it can never be addressed.
+func baiduNewClientRooted(tok oauthToken, folder string) (RemoteClient, error) {
 	if tok.RefreshToken == "" {
 		return nil, fmt.Errorf("baidu: missing refresh token")
 	}
@@ -82,6 +92,7 @@ func baiduNewClient(tok oauthToken) (RemoteClient, error) {
 		token: tok,
 		http:  &http.Client{Timeout: remoteListTimeout},
 		appID: baiduAppID,
+		root:  strings.Trim(folder, "/"),
 	}, nil
 }
 
@@ -224,7 +235,7 @@ func (o *baiduClient) List(ctx context.Context, dir string) ([]RemoteEntry, erro
 	if err := o.ensureToken(ctx); err != nil {
 		return nil, err
 	}
-	absDir := baiduAbsPath(dir)
+	absDir := o.absPath(dir)
 	var all []RemoteEntry
 	start := 0
 	for page := 0; page < baiduMaxListPages; page++ {
@@ -271,7 +282,12 @@ func (o *baiduClient) List(ctx context.Context, dir string) ([]RemoteEntry, erro
 			return nil, baiduErrnoError("list", lr.Errno)
 		}
 		for _, e := range lr.List {
-			all = append(all, baiduEntryToRemote(e))
+			entry, ok := o.remoteEntry(e)
+			if !ok {
+				o.incomplete = true
+				continue
+			}
+			all = append(all, entry)
 		}
 		if lr.HasMore == 0 || len(lr.List) == 0 {
 			break
@@ -338,7 +354,7 @@ func (o *baiduClient) Open(ctx context.Context, p string) (RemoteObject, error) 
 		return nil, err
 	}
 	// Step 1: get the fs_id from the file metadata.
-	absPath := baiduAbsPath(p)
+	absPath := o.absPath(p)
 	metaParams := url.Values{
 		"method":       {"metas"},
 		"access_token": {o.token.AccessToken},
@@ -429,6 +445,22 @@ func (o *baiduClient) Open(ctx context.Context, p string) (RemoteObject, error) 
 }
 
 func (o *baiduClient) Stat(ctx context.Context, p string) (RemoteEntry, error) {
+	// The mounted folder itself has no listing inside the scope; answer it from
+	// the parent listing, which is exactly how the mounting probe checks that the
+	// selected folder still exists.
+	if p == "" && o.root != "" {
+		entries, err := o.listUnscoped(ctx, path.Dir("/" + o.root))
+		if err != nil {
+			return RemoteEntry{}, err
+		}
+		want := path.Base("/" + o.root)
+		for _, e := range entries {
+			if e.Name == want {
+				return RemoteEntry{Path: "", Name: want, IsDir: e.IsDir, Size: e.Size, Mtime: e.Mtime}, nil
+			}
+		}
+		return RemoteEntry{}, fmt.Errorf("baidu: not found: %s", o.root)
+	}
 	entries, err := o.List(ctx, path.Dir(p))
 	if err != nil {
 		return RemoteEntry{}, err
@@ -440,6 +472,59 @@ func (o *baiduClient) Stat(ctx context.Context, p string) (RemoteEntry, error) {
 		}
 	}
 	return RemoteEntry{}, fmt.Errorf("baidu: not found: %s", p)
+}
+
+// listUnscoped lists an absolute 网盘 directory that may sit above the mounted
+// folder (Stat of the root only). The answer is still mount-relative: the parent
+// listing's root entry maps to "".
+func (o *baiduClient) listUnscoped(ctx context.Context, absDir string) ([]RemoteEntry, error) {
+	if err := o.ensureToken(ctx); err != nil {
+		return nil, err
+	}
+	params := url.Values{
+		"method":     {"list"},
+		"access_token": {o.token.AccessToken},
+		"dir":        {absDir},
+		"limit":      {fmt.Sprintf("%d", baiduListLimit)},
+		"start":      {"0"},
+		"order":      {"name"},
+		"order_type": {"asc"},
+	}
+	u := baiduAPIBase + "/xpan/file?" + params.Encode()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := o.http.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("baidu: list %s: %w", absDir, err)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 10<<20))
+	resp.Body.Close()
+	if err != nil {
+		return nil, fmt.Errorf("baidu: read list response: %w", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, baiduAPIError("list", resp.StatusCode, body)
+	}
+	var lr baiduListResponse
+	if err := json.Unmarshal(body, &lr); err != nil {
+		return nil, fmt.Errorf("baidu: parse list response: %w", err)
+	}
+	if lr.Errno != 0 {
+		return nil, baiduErrnoError("list", lr.Errno)
+	}
+	out := []RemoteEntry{}
+	for _, e := range lr.List {
+		out = append(out, RemoteEntry{
+			Path:  e.Path,
+			Name:  e.ServerFilename,
+			IsDir: e.IsDir != 0,
+			Size:  e.Size,
+			Mtime: time.Unix(e.ServerMtime, 0),
+		})
+	}
+	return out, nil
 }
 
 func (o *baiduClient) Incomplete() bool { return o.incomplete }
@@ -494,8 +579,11 @@ func (o *baiduObject) Close() error { return nil }
 
 func (o *baiduObject) Size() int64 { return o.size }
 
-// baiduEntryToRemote converts a Baidu API listing entry to the common RemoteEntry.
-func baiduEntryToRemote(e struct {
+// remoteEntry converts a Baidu API listing entry to the common RemoteEntry,
+// rewritten into mount-relative coordinates. An entry outside the mounted folder
+// (a server anomaly, never a supported layout) is refused so the walk can drop it
+// and report the listing incomplete rather than indexing paths the user never shared.
+func (o *baiduClient) remoteEntry(e struct {
 	FsID           int64  `json:"fs_id"`
 	Path           string `json:"path"`
 	ServerFilename string `json:"server_filename"`
@@ -503,23 +591,43 @@ func baiduEntryToRemote(e struct {
 	Size           int64  `json:"size"`
 	ServerMtime    int64  `json:"server_mtime"`
 	ServerCtime    int64  `json:"server_ctime"`
-}) RemoteEntry {
+}) (RemoteEntry, bool) {
+	rel, ok := o.relPath(e.Path)
+	if !ok {
+		return RemoteEntry{}, false
+	}
 	return RemoteEntry{
-		Path:  strings.TrimPrefix(e.Path, "/"),
+		Path:  rel,
 		Name:  e.ServerFilename,
 		IsDir: e.IsDir != 0,
 		Size:  e.Size,
 		Mtime: time.Unix(e.ServerMtime, 0),
-	}
+	}, true
 }
 
-// baiduAbsPath prepends the root slash Baidu expects. The mount-relative path ""
-// becomes "/", and "Music/Album" becomes "/Music/Album".
-func baiduAbsPath(rel string) string {
-	if rel == "" {
-		return "/"
+// absPath turns a mount-relative path into the absolute 网盘 path Baidu expects.
+// The mounted folder is the relative root: "" becomes it, "Album/song.flac" joins
+// onto it. An unscoped client sees the netdisk root instead.
+func (o *baiduClient) absPath(rel string) string {
+	return path.Clean("/" + o.root + "/" + strings.TrimPrefix(rel, "/"))
+}
+
+// relPath is the inverse: an absolute 网盘 path from an API response becomes
+// mount-relative. Entries outside the root (a server anomaly, never a supported
+// layout) keep their full path and are refused downstream by cleanRemotePath's
+// callers rather than silently rewritten.
+func (o *baiduClient) relPath(abs string) (string, bool) {
+	if o.root == "" {
+		return strings.TrimPrefix(abs, "/"), true
 	}
-	return "/" + rel
+	root := "/" + o.root
+	if abs == root {
+		return "", true
+	}
+	if strings.HasPrefix(abs, root+"/") {
+		return abs[len(root)+1:], true
+	}
+	return "", false
 }
 
 func baiduAPIError(op string, status int, body []byte) error {
@@ -572,7 +680,8 @@ func (s *Service) mountedCloudClient(m Mount) (RemoteClient, error) {
 	}
 }
 
-// mountedBaidu reads the stored OAuth token and creates a Baidu client.
+// mountedBaidu reads the stored OAuth token and creates a Baidu client scoped to
+// the source's selected folder.
 func (s *Service) mountedBaidu(m Mount) (RemoteClient, error) {
 	secret, err := s.openCredential(m)
 	if err != nil {
@@ -582,7 +691,7 @@ func (s *Service) mountedBaidu(m Mount) (RemoteClient, error) {
 	if err := json.Unmarshal([]byte(secret), &tok); err != nil {
 		return nil, fmt.Errorf("baidu: stored credential is not a valid token: %w", err)
 	}
-	return baiduNewClient(tok)
+	return baiduNewClientRooted(tok, m.RemotePath)
 }
 
 // saveBaiduToken persists a Baidu client's current OAuth token back to the database.
