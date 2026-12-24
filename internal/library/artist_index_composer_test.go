@@ -50,7 +50,41 @@ func TestArtistIndexComposerMode(t *testing.T) {
 	if err := s.db.QueryRow(`SELECT COUNT(DISTINCT mode) FROM artist_index_meta`).Scan(&modes); err != nil {
 		t.Fatal(err)
 	}
-	if modes != 3 {
-		t.Fatalf("modes=%d want 3", modes)
+	if modes != 4 {
+		t.Fatalf("modes=%d want 4", modes)
+	}
+}
+
+func TestArtistIndexGenreMode(t *testing.T) {
+	s, m := browseFixture(t)
+	ctx := context.Background()
+	if _, err := s.db.Exec(`UPDATE tracks SET genre=''`); err != nil {
+		t.Fatal(err)
+	}
+	// One track carries two genres; another carries a padded single value; a
+	// third has no genre at all.
+	favoriteExec(t, s, `INSERT INTO tracks(id,source_id,path,rel_path,title,artist,album,genre,duration_ms,codec,decodable,scanned_at)
+		VALUES('g1',?,?, 'g1.flac','G1','A','Al1','摇滚;民谣',60000,'flac',1,1),
+		('g2',?,?, 'g2.flac','G2','A','Al2',' 古典 ',60000,'flac',1,1),
+		('g3',?,?, 'g3.flac','G3','A','Al3','',60000,'flac',1,1)`, m, "/test/g1.flac", m, "/test/g2.flac", m, "/test/g3.flac")
+	if err := s.RebuildArtistIndex(ctx); err != nil {
+		t.Fatal(err)
+	}
+	idx, err := s.ArtistIndex(ctx, "genre")
+	if err != nil {
+		t.Fatal(err)
+	}
+	byName := map[string]ArtistIndexEntry{}
+	for _, item := range idx.Items {
+		byName[item.Name] = item
+	}
+	if _, ok := byName[" 古典 "]; ok || byName["古典"].TrackCount != 1 {
+		t.Fatalf("padded genre not trimmed/merged: %+v", idx.Items)
+	}
+	if byName["摇滚"].TrackCount != 1 || byName["民谣"].TrackCount != 1 {
+		t.Fatalf("multi-value split wrong: %+v", idx.Items)
+	}
+	if _, ok := byName[""]; ok {
+		t.Fatal("empty genre indexed")
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 	"unicode"
@@ -59,17 +60,17 @@ func (s *Service) EnsureArtistIndex(ctx context.Context) error {
 		return err
 	}
 	_ = s.db.QueryRow(`SELECT COALESCE(MAX(tracks),0) FROM artist_index_meta`).Scan(&built)
-	// The composer mode is the third build; an index set written before it existed
-	// must be rebuilt once so the 作曲家 tab has data.
+	// The composer and genre modes are later builds; an index set written before
+	// them must be rebuilt once so the 作曲家/风格 tabs have data.
 	var modes int
 	_ = s.db.QueryRow(`SELECT COUNT(DISTINCT mode) FROM artist_index_meta`).Scan(&modes)
-	if total == 0 || (built == total && modes >= 3) {
+	if total == 0 || (built == total && modes >= 4) {
 		return nil
 	}
 	return s.RebuildArtistIndex(ctx)
 }
 
-// RebuildArtistIndex recomputes both artist modes after a scan.
+// RebuildArtistIndex recomputes all indexed views after a scan.
 func (s *Service) RebuildArtistIndex(ctx context.Context) error {
 	s.artistMu.Lock()
 	defer s.artistMu.Unlock()
@@ -96,7 +97,80 @@ func rebuildArtistIndex(ctx context.Context, tx *sql.Tx) error {
 	}
 	defer stmt.Close()
 	now := time.Now().Unix()
-	for _, mode := range []string{"album", "track", "composer"} {
+	for _, mode := range []string{"album", "track", "composer", "genre"} {
+		count := 0
+		if mode == "genre" {
+			// Genres are multi-value ("摇滚;民谣"): one track feeds every tag it
+			// carries, so the grouping cannot be a single SQL expression.
+			type genreAgg struct {
+				tracks int
+				albums map[string]bool
+				dur    int64
+				cover  string
+			}
+			agg := map[string]*genreAgg{}
+			rows, err := tx.QueryContext(ctx, `SELECT t.genre,t.album,COALESCE(t.duration_ms,0),COALESCE(t.cover_hash,'')
+				FROM tracks t WHERE t.dup_of='' AND t.genre<>''`)
+			if err != nil {
+				return err
+			}
+			for rows.Next() {
+				var genre, album, cover string
+				var dur int64
+				if err := rows.Scan(&genre, &album, &dur, &cover); err != nil {
+					rows.Close()
+					return err
+				}
+				for _, part := range strings.Split(genre, ";") {
+					part = strings.TrimSpace(part)
+					if part == "" {
+						continue
+					}
+					a := agg[part]
+					if a == nil {
+						a = &genreAgg{albums: map[string]bool{}}
+						agg[part] = a
+					}
+					a.tracks++
+					if album != "" {
+						a.albums[album] = true
+					}
+					a.dur += dur
+					if a.cover == "" && cover != "" {
+						a.cover = cover
+					}
+				}
+			}
+			if err := rows.Err(); err != nil {
+				rows.Close()
+				return err
+			}
+			rows.Close()
+			names := make([]string, 0, len(agg))
+			for name := range agg {
+				names = append(names, name)
+			}
+			sort.Slice(names, func(i, j int) bool {
+				if a, b := pinyinKey(names[i]), pinyinKey(names[j]); a != b {
+					return a < b
+				}
+				return names[i] < names[j]
+			})
+			for _, name := range names {
+				a := agg[name]
+				if _, err := stmt.ExecContext(ctx, mode, name, pinyinKey(name), browseInitial(name),
+					browseFirstChar(name), a.tracks, len(a.albums), a.dur, a.cover); err != nil {
+					return err
+				}
+				count++
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO artist_index_meta(mode,built_at,tracks) VALUES(?,?,?)
+				ON CONFLICT(mode) DO UPDATE SET built_at=excluded.built_at,tracks=excluded.tracks`,
+				mode, now, count); err != nil {
+				return err
+			}
+			continue
+		}
 		expr := albumArtistSQL
 		where := `t.dup_of=''`
 		switch mode {
@@ -114,7 +188,6 @@ func rebuildArtistIndex(ctx context.Context, tx *sql.Tx) error {
 		if err != nil {
 			return err
 		}
-		count := 0
 		for rows.Next() {
 			var name, cover string
 			var tracks, albums int
@@ -149,7 +222,7 @@ func (s *Service) ArtistIndex(ctx context.Context, mode string) (ArtistIndex, er
 	if mode == "" {
 		mode = "album"
 	}
-	if mode != "album" && mode != "track" && mode != "composer" {
+	if mode != "album" && mode != "track" && mode != "composer" && mode != "genre" {
 		return ArtistIndex{}, fmt.Errorf("无效艺术家模式")
 	}
 	out := ArtistIndex{Mode: mode, Items: []ArtistIndexEntry{}, Initials: []InitialCount{}}

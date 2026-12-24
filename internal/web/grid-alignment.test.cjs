@@ -439,3 +439,21 @@ test("the measured selectors are the auto-fill grids in the stylesheet", () => {
   assert.match(css, /\.ov-album-row\.expanded \{[^}]*repeat\(auto-fill/);
   assert.match(css, /\.q-list \{[^}]*flex-direction: ?column/, "track lists stay single-column, so they need no alignment");
 });
+
+test("the genres tab rides the same initial index as artists", async () => {
+  const h = harness();
+  h.columns = 5;
+  h.run(`S.view = "library"; S.libTab = "genres"; S.search = ""; LB.states = {};
+    LB.artist = { items: Array.from({ length: 40 }, (_, i) => ({ name: '风格 ' + i, initial: 'F', first_char: 'F', track_count: i })), total: 40, initials: [{ key: 'F', count: 40 }] };
+    LB.artistMode = "genre"; LB.artistAt = Date.now(); LB.artistPage = 1;`);
+  await h.run("refreshLibraryBrowser()");
+  await flush();
+  assert.match(h.html("lb-header"), /按首字母瓦片检索；点击字母或风格图标筛选/, "the genre note replaces the artist wording");
+  assert.match(h.html("lb-body"), /class="lb-artist-tile"/, "genre tiles reuse the artist grid");
+  assert.match(h.elements.get("#lb-total").textContent, /40 个风格 · 匹配 40 个/);
+  h.run(`ACT["lb-artist-open"]({ name: "爵士" });`);
+  await flush();
+  const q = h.run("JSON.stringify(lbFrame().query)");
+  assert.match(q, /"category":"albums"/, "a genre tile drills to that genre's albums");
+  assert.match(q, /"genre":"爵士"/);
+});

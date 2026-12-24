@@ -158,11 +158,14 @@ function lbGridResized() {
   if (!selector) return;
   const grid = $(selector);
   if (!grid) return;
-  if (q.category === "artists" || q.category === "composers") return paintArtistIndex();
+  if (q.category === "artists" || q.category === "composers" || q.category === "genres") return paintArtistIndex();
   const size = gridPageSize(LB_PAGE_SIZES.albums, gridColumnCount(grid));
   if (size && size !== q.page_size) refreshLibraryBrowser();
 }
 const LB_ARTIST_TTL = 5 * 60 * 1000;
+function lbIndexKey(composerKey, genreKey, artistKey) {
+  return lbT(LB.artistMode === "composer" ? composerKey : LB.artistMode === "genre" ? genreKey : artistKey);
+}
 function lbState() {
   const category = S.libTab || "albums";
   if (!LB.states[category]) LB.states[category] = { frames: [{ get label() { return String((LIB_CATEGORIES.find(c => c[0] === category) || [category, category])[1]); }, query: category === "albums" ? lbDefaultAlbumsQuery() : { category, page: 1, page_size: 24, field: "all", sort: "name", direction: "asc", artist_mode: "album", q: "" } }] };
@@ -221,7 +224,7 @@ function paintLibraryBrowserHeader() {
       ${S.libTab === "artists" ? `<label>${esc(lbT("libArtistMode"))}<select class="inp" data-change="lb-artist-mode" aria-label="${esc(lbT("libArtistMode"))}">${lbOptions([["album", lbT("libAlbumArtistMode")], ["track", lbT("libTrackArtistMode")]], q.artist_mode)}</select></label>` : ""}
       ${q.category === "folders" && q.source_id && !live ? `<label class="lb-recursive"><input type="checkbox" data-change="lb-recursive" ${q.recursive ? "checked" : ""}>${esc(lbT("libRecursive"))}</label>` : ""}
     </div>`}
-    ${(q.category === "artists" || q.category === "composers") && frames.length === 1 ? lbArtistInitials(q) : ""}
+    ${(q.category === "artists" || q.category === "composers" || q.category === "genres") && frames.length === 1 ? lbArtistInitials(q) : ""}
     ${q.category === "years" ? `<div class="f-hint lb-note">${esc(lbT("libYearsNote"))}</div>` : ""}
     ${q.category === "tracks" && Object.prototype.hasOwnProperty.call(q, "album") && q.artist_mode === "album" && typeof favoriteAlbumButton === "function" ? `<div class="lb-note">${favoriteAlbumButton(q.artist, q.album)}</div>` : ""}
     <div class="lb-summary"><span id="lb-total" class="txt-faint"></span><div class="spacer"></div>${live || lbFrame().query.category === "albums" ? "" : `<button class="btn sm" data-act="lb-all" data-mode="playlist" ${LB.busy ? "disabled" : ""}>${esc(lbT("libAllToPlaylist"))}</button>`}${live ? "" : `<button class="btn primary sm" data-act="lb-all" data-mode="play" ${LB.busy ? "disabled" : ""}>${esc(lbT("libAllPush"))}</button>`}</div>`}`;
@@ -232,7 +235,7 @@ function lbArtistInitials(q) {
   return `<div class="lb-initials lb-index-tiles" aria-label="${esc(lbT("libInitials"))}">${keys.map(initial => {
     const count = initial ? counts.get(initial) : 0;
     return `<button class="lb-index-tile ${String(q.initial || "") === initial ? "active" : ""}" data-act="lb-initial" data-initial="${initial}" aria-pressed="${String(q.initial || "") === initial}"><b>${initial || esc(lbT("all"))}</b>${count ? `<span>${I18n.number(count)}</span>` : ""}</button>`;
-  }).join("")}</div><div class="f-hint lb-note">${esc(lbT(LB.artistMode === "composer" ? "libComposerIndexNote" : "libArtistIndexNote"))}</div>`;
+  }).join("")}</div><div class="f-hint lb-note">${esc(lbIndexKey("libComposerIndexNote", "libGenreIndexNote", "libArtistIndexNote"))}</div>`;
 }
 function lbArtistFiltered() {
   const q = lbFrame().query, initial = q.initial || "", text = String(q.q || "").trim().toLowerCase();
@@ -280,7 +283,7 @@ async function refreshLibraryBrowser() {
   }
   $("#lb-body").innerHTML = empty("refresh", lbT("loading"), "", true);
   $("#lb-pages").innerHTML = "";
-  if ((tab === "artists" || tab === "composers") && lbFrame().query.category === tab) return refreshArtistIndex(seq);
+  if ((tab === "artists" || tab === "composers" || tab === "genres") && lbFrame().query.category === tab) return refreshArtistIndex(seq);
   if (tab === "favorites") return refreshFavoriteLibrary(seq);
   try {
     let result;
@@ -313,7 +316,7 @@ async function refreshLibraryBrowser() {
 async function refreshArtistIndex(seq) {
   // The 作曲家 tab reuses the same index machinery against the composer build;
   // the 艺术家 tab follows its scope selector (album artist by default).
-  const mode = S.libTab === "composers" ? "composer" : (lbFrame().query.artist_mode || "album");
+  const mode = S.libTab === "composers" ? "composer" : S.libTab === "genres" ? "genre" : (lbFrame().query.artist_mode || "album");
   if (LB.artist && LB.artistMode === mode && Date.now() - LB.artistAt < LB_ARTIST_TTL) {
     LB.busy = false; LB.artistPage = 1;
     paintLibraryBrowserHeader(); paintLibraryBrowserItems();
@@ -322,7 +325,7 @@ async function refreshArtistIndex(seq) {
   LB.artistLoading = true; LB.artistError = null;
   try {
     const data = await api("GET", "/library/artist-index?artist_mode=" + encodeURIComponent(mode));
-    if (seq !== LB.request || S.view !== "library" || (S.libTab !== "artists" && S.libTab !== "composers")) return;
+    if (seq !== LB.request || S.view !== "library" || !["artists", "composers", "genres"].includes(S.libTab)) return;
     if (!data || !Array.isArray(data.items)) throw new Error("invalid artist index");
     LB.artist = data; LB.artistMode = mode; LB.artistAt = Date.now(); LB.artistPage = 1;
     LB.artistLoading = false; LB.busy = false;
@@ -355,7 +358,7 @@ function paintLibraryBrowserItems() {
     return;
   }
   if (S.libTab === "favorites") { paintFavoriteLibrary(); return; }
-  if ((S.libTab === "artists" || S.libTab === "composers") && lbFrame().query.category === S.libTab) { paintArtistIndex(); return; }
+  if ((S.libTab === "artists" || S.libTab === "composers" || S.libTab === "genres") && lbFrame().query.category === S.libTab) { paintArtistIndex(); return; }
   if (!LB.page) return;
   const p = LB.page;
   const live = !!p.live;
@@ -388,9 +391,9 @@ function paintArtistIndex() {
   const pages = Math.max(1, Math.ceil(items.length / size));
   if (LB.artistPage > pages) LB.artistPage = pages;
   const start = (LB.artistPage - 1) * size, slice = items.slice(start, start + size);
-  const composer = LB.artistMode === "composer";
-  $("#lb-total").textContent = lbT(composer ? "libComposerTotal" : "libArtistTotal", { count: I18n.number(LB.artist.total), matched: I18n.number(items.length) });
-  body.innerHTML = slice.length ? `<div class="lb-artist-grid">${slice.map(lbArtistTile).join("")}</div>` : empty("music", lbT(composer ? "libNoComposers" : "libNoArtists"), "", true);
+  const composer = LB.artistMode === "composer", genre = LB.artistMode === "genre";
+  $("#lb-total").textContent = lbT(composer ? "libComposerTotal" : genre ? "libGenreTotal" : "libArtistTotal", { count: I18n.number(LB.artist.total), matched: I18n.number(items.length) });
+  body.innerHTML = slice.length ? `<div class="lb-artist-grid">${slice.map(lbArtistTile).join("")}</div>` : empty("music", lbT(composer ? "libNoComposers" : genre ? "libNoGenres" : "libNoArtists"), "", true);
   $("#lb-pages").innerHTML = lbArtistPager(LB.artistPage, pages, items.length, size);
   lbAlignGrid(size, () => paintArtistIndex());
 }
@@ -718,9 +721,9 @@ Object.assign(ACT, {
     refreshLibraryBrowser();
   },
   "lb-artist-open": ds => {
-    const kind = LB.artistMode === "composer" ? "composer" : "artist";
+    const kind = LB.artistMode === "composer" ? "composer" : LB.artistMode === "genre" ? "genre" : "artist";
     const q = lbItemQuery({ kind, value: ds.name || "" });
-    lbState().frames.push({ label: ds.name || lbT(kind === "composer" ? "unknownComposer" : "unknownArtist"), query: q });
+    lbState().frames.push({ label: ds.name || lbT(kind === "composer" ? "unknownComposer" : kind === "genre" ? "unknownGenre" : "unknownArtist"), query: q });
     return refreshLibraryBrowser();
   },
   "lb-artist-albums": ds => openArtistAlbums(ds.name || ""),
