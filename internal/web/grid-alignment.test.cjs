@@ -273,6 +273,10 @@ test("library header names the view; direction is an icon; search collapses to a
   assert.match(head, /data-act="lb-search-toggle"[^>]*aria-expanded="false"/, "the magnifier is present and collapsed by default");
   h.run("ACT['lb-search-toggle'](); paintLibraryBrowserHeader()");
   assert.match(h.html("lb-header"), /lb-toolbar toolbar search-open/, "tapping the magnifier opens the search row");
+  const openHead = h.html("lb-header");
+  assert.match(openHead, /class="btn ghost lb-search-toggle" data-act="lb-search"/, "once open the magnifier submits, it does not duplicate 搜索");
+  assert.match(openHead, /class="btn lb-go"/, "the text button stays for desktop");
+  assert.match(openHead, /label class="lb-scope"/, "the scope picker rides the search row on phones (CSS)");
   assert.match(h.html("lb-header"), /aria-expanded="true"/);
 });
 

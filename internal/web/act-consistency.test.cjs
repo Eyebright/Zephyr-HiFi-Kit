@@ -200,6 +200,7 @@ const DYNAMIC_SITES = [
   'play-access.js data-act="${action}"',           // play-access button helper
   'settings.js data-act="${esc(action)}"',         // settingsBtn helper (+ data-legacy bridge, whitelist 3)
   'terminal-center.js data-act="${n.authorized ? "node-revoke" : "node-auth"}"',
+  'library-browser.js data-act="${LB.searchOpen ? "lb-search" : "lb-search-toggle"}"', // phone magnifier: open, then submit
   'terminal-center.js data-act="${act}"',          // tcActionBtn helper
   'topology.js data-act="${n.authorized ? "node-revoke" : "node-auth"}"'
 ];

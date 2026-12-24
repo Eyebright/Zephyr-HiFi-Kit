@@ -215,10 +215,10 @@ function paintLibraryBrowserHeader() {
     + `${auxiliary ? `<div class="f-hint lb-note">${esc(lbT(S.libTab === "favorites" ? "libFavoritesNote" : "libPlaylistsNote"))}</div>` : `
     ${live ? `<div class="f-hint lb-note">${esc(lbT("libLiveNote"))}</div>` : `
     <div class="lb-toolbar toolbar${LB.searchOpen ? " search-open" : ""}">
-      <label>${esc(lbT("libSearchScope"))}<select class="inp" data-change="lb-field" aria-label="${esc(lbT("libSearchScope"))}">${lbOptions(categoryFields, q.field)}</select></label>
+      <label class="lb-scope">${esc(lbT("libSearchScope"))}<select class="inp" data-change="lb-field" aria-label="${esc(lbT("libSearchScope"))}">${lbOptions(categoryFields, q.field)}</select></label>
       <label class="lb-query">${esc(lbT("search"))}<input class="inp" type="search" id="lb-search" data-voice value="${esc(q.q)}" placeholder="${esc(lbT(q.category === "years" ? "libYearPlaceholder" : "libSearchPlaceholder"))}" aria-label="${esc(lbT("libSearch"))}"></label>
-      <button class="btn" data-act="lb-search">${esc(lbT("search"))}</button>
-      <button class="btn ghost lb-search-toggle" data-act="lb-search-toggle" aria-expanded="${LB.searchOpen}" aria-label="${esc(lbT("libSearchToggle"))}" title="${esc(lbT("libSearchToggle"))}">${icon("search", 15)}</button>
+      <button class="btn lb-go" data-act="lb-search">${esc(lbT("search"))}</button>
+      <button class="btn ghost lb-search-toggle" data-act="${LB.searchOpen ? "lb-search" : "lb-search-toggle"}" aria-expanded="${LB.searchOpen}" aria-label="${esc(lbT(LB.searchOpen ? "search" : "libSearchToggle"))}" title="${esc(lbT(LB.searchOpen ? "search" : "libSearchToggle"))}">${icon("search", 15)}</button>
       <label>${esc(lbT("libSort"))}<select class="inp" data-change="lb-sort" aria-label="${esc(lbT("libSortLabel"))}">${lbOptions(categorySorts, q.sort)}</select></label>
       ${q.sort === "random" ? `<button class="btn ghost" data-act="lb-reshuffle" aria-label="${esc(lbT("libReshuffle"))}">${icon("modeShuffle", 14)} ${esc(lbT("libReshuffle"))}</button>` : `<button class="btn ghost lb-direction" data-act="lb-direction" aria-label="${esc(lbT(q.direction === "asc" ? "libAscending" : "libDescending"))}" title="${esc(lbT(q.direction === "asc" ? "libAscending" : "libDescending"))}">${icon(q.direction === "asc" ? "arrowUp" : "arrowDown", 15)}</button>`}
       ${S.libTab === "artists" ? `<label>${esc(lbT("libArtistMode"))}<select class="inp" data-change="lb-artist-mode" aria-label="${esc(lbT("libArtistMode"))}">${lbOptions([["album", lbT("libAlbumArtistMode")], ["track", lbT("libTrackArtistMode")]], q.artist_mode)}</select></label>` : ""}
