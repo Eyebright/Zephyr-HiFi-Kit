@@ -367,7 +367,7 @@ test("the connect-info card reads the console TLS facts and offers one-click cop
   assert.equal(h.run("window.copied"), "https://hifi.local:8443");
   assert.equal(JSON.stringify(h.run("window.toasts")), JSON.stringify(["已复制接入地址。"]));
   assert.equal(h.run("SETTINGS_SECTION_LOADERS.profile.length"), 1, "profile keeps only its admin profile reader");
-  assert.equal(h.run("SETTINGS_SECTION_LOADERS.about.length"), 2, "the about block reads connect addresses and update status");
+  assert.equal(h.run("SETTINGS_SECTION_LOADERS.about.length"), 3, "the about block reads connect addresses, agent tokens and update status");
   assert.equal(h.run("SETTINGS_SECTION_LOADERS.authorization.length"), 1, "authorization keeps only its key reader");
 });
 

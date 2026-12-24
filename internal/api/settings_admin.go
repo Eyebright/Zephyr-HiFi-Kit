@@ -396,6 +396,13 @@ func (a *API) settingsRequestAllowed(w http.ResponseWriter, r *http.Request, mut
 		writeErrorCode(w, http.StatusForbidden, "settings_secure_context_required", "管理操作需要 HTTPS 或本机连接；如需局域网明文管理请开启 HIFIHUB_ADMIN_ALLOW_HTTP")
 		return false
 	}
+	// The process-internal bearer (see mcpSelfCaller) authenticates the server's
+	// own MCP endpoint when it replays tool calls through this same HTTP stack.
+	// There is no browser and no ambient credential in that hop, so the CSRF
+	// shape checks do not apply; possession of the secret is the check.
+	if a.internalBearer(r) {
+		return true
+	}
 	if !sameOriginRequest(w, r, mutation) {
 		return false
 	}

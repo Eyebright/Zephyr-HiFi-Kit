@@ -502,6 +502,7 @@ const SETTINGS_SECTION_LOADERS = {
   maintenance: [current => settingsRefreshMaintenance(current)],
   about: [
     current => settingsAdmin() ? settingsRefreshConnect(current) : null,
+    () => $("#settings-content-about") ? settingsMcpTokensRefresh() : null,
     current => {
       if (!$("#settings-content-about")) return null;
       // The four-second status tick only matters while the card that shows it exists, so it
@@ -1716,9 +1717,12 @@ function settingsComponentsShell() {
   const hint = settingsAdmin() ? "" : settingsHTML`<section class="card"><p class="settings-small">${settingsT("只读浏览软件包与安装源；上传、编辑与下发需先解锁管理员。")}</p></section>`;
   return settingsHTML`<section class="card"><h3>${icon("speaker", 17)} ${settingsT("组件来源与获取渠道")}</h3><dl class="settings-component-list">${SETTINGS_COMPONENT_SOURCES.map(([name, source]) => settingsHTML`<div><dt>${esc(settingsT(name))}</dt><dd>${esc(settingsT(source))}</dd></div>`).join("")}</dl></section>` + hint + shellCatalog();
 }
-// The MCP card is an operations sheet, not marketing copy: it states the transport,
-// generates the client config against the address this console is actually served from,
-// and lists the tools so an operator can wire an agent without leaving the page.
+// The MCP card is an operations sheet, not marketing copy: the server itself
+// speaks Streamable HTTP at /api/v1/mcp, so the primary path is a URL plus a
+// revocable tier token minted right here; the stdio plugin stays as the
+// loopback/offline fallback. Configs are generated against the address this
+// console is actually served from.
+const SETTINGS_MCP = { tokens: null, error: "", busy: false };
 const SETTINGS_MCP_TOOLS = [
   ["发现", "list_nodes · list_playback_devices · list_devices"],
   ["播放控制", "play_track · pause · resume · stop · seek · set_volume · select_device"],
@@ -1728,6 +1732,12 @@ const SETTINGS_MCP_TOOLS = [
 ];
 function settingsMcpCard() {
   const origin = (typeof location !== "undefined" && location.origin && location.origin !== "null") ? location.origin : "http://127.0.0.1:8080";
+  SETTINGS.mcpHttpUrl = origin + "/api/v1/mcp";
+  SETTINGS.mcpConfigHttp = JSON.stringify({
+    mcpServers: {
+      "hifihub-player": { type: "http", url: SETTINGS.mcpHttpUrl, headers: { Authorization: "Bearer <TOKEN>" } }
+    }
+  }, null, 2);
   SETTINGS.mcpConfig = JSON.stringify({
     mcpServers: {
       "hifihub-player": {
@@ -1741,12 +1751,16 @@ function settingsMcpCard() {
     "把解压出的 hifihub-player 目录放到智能体可读的位置；Qoder 直接放入插件目录，包内 .mcp.json 已按平台指向可执行文件。",
     "其他 MCP 客户端按下例把 command 指向包内 bin/hifihub-mcp，重启客户端后即可看到 21 个播放工具。"
   ];
-  return settingsHTML`<h3 id="settings-plugin-title">${icon("box", 17)} ${settingsT("智能体插件（MCP）")}</h3>
-    <p>${settingsT("hifihub-player 以标准输出（stdio）MCP 服务封装本服务端，供任意 MCP 客户端检索曲库并控制播放。插件版本独立于服务端版本号，安装包与服务端同版本发布。")}</p>
-    <h4>${settingsT("快速接入")}</h4><ol class="settings-mcp-steps">${steps.map(s => settingsHTML`<li>${settingsT(s)}</li>`).join("")}</ol>
+  return settingsHTML`<h3 id="settings-plugin-title">${icon("box", 17)} ${settingsT("智能体接入（MCP）")}</h3>
+    <p>${settingsT("服务端自带 Streamable HTTP 的 MCP 端点（/api/v1/mcp），智能体凭令牌直连即可检索曲库与控制播放，无需安装任何组件；标准输出（stdio）插件作为同机回环的备用通道保留。")}</p>
+    <h4>${settingsT("直连（推荐）")}</h4>
+    <div class="settings-mcp-config"><div class="settings-mcp-config-head"><span class="settings-small">${settingsT("客户端配置示例（把 <TOKEN> 换成下方生成的令牌）")}</span>${settingsButton("settings-mcp-copy-http", "复制配置", { icon: "copy", className: "ghost xs" })}</div><pre class="mono">${esc(SETTINGS.mcpConfigHttp)}</pre></div>
+    <div class="settings-mcp-tokens" id="settings-mcp-tokens">${settingsMcpTokensBody()}</div>
+    <h4>${settingsT("备用：stdio 插件")}</h4>
+    <ol class="settings-mcp-steps">${steps.map(s => settingsHTML`<li>${settingsT(s)}</li>`).join("")}</ol>
     <div class="settings-mcp-config"><div class="settings-mcp-config-head"><span class="settings-small">${settingsT("客户端配置示例（路径按实际位置修改）")}</span>${settingsButton("settings-mcp-copy", "复制配置", { icon: "copy", className: "ghost xs" })}</div><pre class="mono">${esc(SETTINGS.mcpConfig)}</pre></div>
     <h4>${settingsT("认证")}</h4>
-    <p>${settingsT("MCP 服务与服务端同机时走 127.0.0.1 回环，自动取得管理会话，无需任何凭据。跨机部署时设置 HIFIHUB_BASE_URL 指向服务端地址，并提供 HIFIHUB_SESSION_COOKIE（已登录会话 cookie，name=value 形式）；切勿把管理员密码写入配置。")}</p>
+    <p>${settingsT("直连令牌分两档：只读档仅暴露查询类工具（节点、状态、队列查询、检索、EQ 读取）；播放控制档包含全部 21 个工具。令牌可随时吊销，明文只在创建时显示一次。stdio 插件与服务端同机时走 127.0.0.1 回环自动取得会话，跨机部署设置 HIFIHUB_BASE_URL 与 HIFIHUB_SESSION_COOKIE；任何方式都切勿把管理员密码写入配置。")}</p>
     <h4>${settingsT("最小调用链")}</h4>
     <p class="mono settings-small">list_playback_devices → play_track → player_status</p>
     <details><summary>${settingsT("21 个工具一览")}</summary><dl class="settings-component-list">${SETTINGS_MCP_TOOLS.map(([group, tools]) => settingsHTML`<div><dt>${settingsT(group)}</dt><dd class="mono">${esc(tools)}</dd></div>`).join("")}</dl><p class="settings-small">${settingsT("每台设备独立。")}</p></details>
@@ -1755,8 +1769,72 @@ function settingsMcpCard() {
     <p class="settings-small">${settingsT("若当前版本的下载页尚无该资产，可用 sh scripts/build-plugin.sh 从源码构建。")}</p>
     <p><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/latest" target="_blank" rel="noopener noreferrer">${settingsT("下载与校验和")}</a> · <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/tree/main/plugins/hifihub-player" target="_blank" rel="noopener noreferrer">${settingsT("插件说明与源码")}</a></p>`;
 }
-async function settingsMcpCopy() {
-  const text = SETTINGS.mcpConfig || "";
+function settingsMcpTokensBody() {
+  if (!settingsAdmin()) return settingsHTML`<p class="settings-small">${settingsT("解锁管理员后可生成与管理智能体令牌。")}</p>`;
+  if (SETTINGS_MCP.tokens === null) return settingsHTML`<div id="settings-mcp-tokens-list">${settingsNote("正在读取令牌…")}</div>${settingsMcpActions("")}`;
+  const rows = SETTINGS_MCP.tokens.length ? SETTINGS_MCP.tokens.map(t => settingsHTML`<div class="settings-mcp-token-row"><span class="mono">${esc(t.label || settingsT("未命名"))}</span><span>${esc(settingsT(t.scope === "read" ? "只读" : "播放控制"))}</span><span class="settings-small">${esc(settingsDate(t.created_at * 1000, { dateStyle: "medium" }))}</span><span class="settings-small">${t.last_used ? settingsT("最近使用 {time}", { time: settingsDate(t.last_used * 1000, { dateStyle: "short", timeStyle: "short" }) }) : settingsT("从未使用")}</span>${settingsButton("settings-mcp-token-del", settingsT("吊销"), { className: "ghost xs", id: t.id, admin: true })}</div>`).join("") : settingsHTML`<p class="settings-small">${settingsT("尚无令牌。")}</p>`;
+  return settingsHTML`<div class="settings-mcp-token-head"><h4>${settingsT("直连令牌")}</h4></div>${settingsMcpActions("")}<div id="settings-mcp-tokens-list">${rows}</div>`;
+}
+function settingsMcpActions() {
+  return settingsHTML`<span class="btn-row">${settingsButton("settings-mcp-token-new", settingsT("生成只读令牌"), { icon: "plus", admin: true, task: "mcp-token" })}${settingsButton("settings-mcp-token-new-ctrl", settingsT("生成播放控制令牌"), { icon: "plus", admin: true, task: "mcp-token" })}</span>`;
+}
+async function settingsMcpTokensRefresh() {
+  if (!settingsAdmin()) return;
+  try {
+    SETTINGS_MCP.tokens = await api("GET", "/settings/agent-tokens");
+    SETTINGS_MCP.error = "";
+  } catch (e) {
+    SETTINGS_MCP.tokens = SETTINGS_MCP.tokens || [];
+    SETTINGS_MCP.error = e.message || String(e);
+  }
+  settingsMcpPaintTokens();
+}
+function settingsMcpPaintTokens() {
+  const el = $("#settings-mcp-tokens");
+  if (el) el.innerHTML = settingsMcpTokensBody();
+  settingsApplyAccess();
+}
+async function settingsMcpTokenCreate(scope) {
+  if (!settingsRequireAdmin() || SETTINGS_MCP.busy) return;
+  SETTINGS_MCP.busy = true;
+  settingsMcpPaintTokens();
+  try {
+    const res = await api("POST", "/settings/agent-tokens", { label: "", scope });
+    SETTINGS_MCP.secret = res.secret;
+    await settingsMcpTokensRefresh();
+    settingsShowMcpSecret(res.secret, scope);
+    settingsToast("令牌已生成，明文只显示这一次，请立即复制保存。", "ok");
+  } catch (e) {
+    settingsToast(e.message || String(e), "err");
+  } finally {
+    SETTINGS_MCP.busy = false;
+    settingsMcpPaintTokens();
+  }
+}
+function settingsShowMcpSecret(secret, scope) {
+  openModal(settingsHTML`${icon("key", 18)} ${settingsT("新令牌")}${settingsT("（")}${settingsT(scope === "read" ? "只读" : "播放控制")}${settingsT("）")}`,
+    settingsHTML`<p class="settings-small">${settingsT("把下面的 Bearer 令牌填入智能体 MCP 配置的 Authorization 头；关闭本窗口后无法再次查看。")}</p><div class="token-box"><span class="tok mono" id="mcp-secret">${esc(secret)}</span>${settingsButton("settings-mcp-secret-copy", settingsT("复制"), { icon: "copy", className: "ghost sm" })}</div>`,
+    settingsButton("modal-close", settingsT("我已保存"), { className: "primary" }), { onClose: () => { SETTINGS_MCP.secret = ""; } });
+}
+async function settingsMcpSecretCopy() {
+  const text = SETTINGS_MCP.secret || "";
+  if (!text) return;
+  try {
+    if (typeof navigator !== "undefined" && navigator.clipboard && navigator.clipboard.writeText) await navigator.clipboard.writeText(text);
+    settingsToast("令牌已复制到剪贴板。", "ok");
+  } catch (e) { settingsToast("复制失败，请手动选中复制。", "err"); }
+}
+async function settingsMcpTokenDelete(id) {
+  if (!settingsRequireAdmin()) return;
+  if (!await confirmDlg({ title: settingsT("吊销令牌"), message: settingsT("使用该令牌的智能体将立即失去访问，且无法恢复。"), okText: settingsT("吊销"), danger: true })) return;
+  try {
+    await api("DELETE", "/settings/agent-tokens/" + encodeURIComponent(id));
+    settingsToast("令牌已吊销。", "ok");
+    await settingsMcpTokensRefresh();
+  } catch (e) { settingsToast(e.message || String(e), "err"); }
+}
+async function settingsMcpCopy(target) {
+  const text = target === "http" ? SETTINGS.mcpConfigHttp : SETTINGS.mcpConfig;
   try {
     if (typeof navigator !== "undefined" && navigator.clipboard && navigator.clipboard.writeText) {
       await navigator.clipboard.writeText(text);
@@ -2305,6 +2383,11 @@ Object.assign(ACT, {
   "settings-anchor": ds => { SETTINGS.pendingJump = ""; settingsAnchorsJump(ds.anchor || "profile"); },
   "settings-refresh": () => refreshSettings(),
   "settings-mcp-copy": () => settingsMcpCopy(),
+  "settings-mcp-copy-http": () => settingsMcpCopy("http"),
+  "settings-mcp-token-new": () => settingsMcpTokenCreate("read"),
+  "settings-mcp-token-new-ctrl": () => settingsMcpTokenCreate("control"),
+  "settings-mcp-token-del": ds => settingsMcpTokenDelete(ds.id),
+  "settings-mcp-secret-copy": () => settingsMcpSecretCopy(),
   "settings-auth-submit": () => settingsAuthenticate(),
   "settings-logout": () => settingsLogout(),
   "settings-local-add": () => settingsLocalAdd(),

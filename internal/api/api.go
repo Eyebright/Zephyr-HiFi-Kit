@@ -25,6 +25,7 @@ import (
 	"hifihub/server/internal/domain"
 	"hifihub/server/internal/keys"
 	"hifihub/server/internal/library"
+	"hifihub/server/internal/agenttokens"
 	"hifihub/server/internal/license"
 	"hifihub/server/internal/localaudio"
 	"hifihub/server/internal/metrics"
@@ -56,6 +57,7 @@ type Deps struct {
 	ZAT       *zatserver.Server
 	Update    *update.Service
 	Discovery *discovery.Service
+	Agents    *agenttokens.Service
 }
 
 // API aggregates the services and the router.
@@ -84,6 +86,11 @@ type API struct {
 	play         *playVault
 	mux          *http.ServeMux
 	deviceEpoch  string
+	// agents stores the revocable MCP bearer tokens; internalToken authenticates
+	// the process's own MCP endpoint when it replays tool calls through the HTTP
+	// stack. Both are nil/empty on API values built for tests without the wiring.
+	agents        *agenttokens.Service
+	internalToken string
 
 	sshMu   sync.Mutex
 	sshJobs map[string]*sshInstallJob
@@ -110,6 +117,7 @@ func New(cfg config.Config, d Deps) *API {
 		sshJobs: map[string]*sshInstallJob{}, sshSem: make(chan struct{}, 2),
 		imports: map[string]*stagedImport{}, importSem: make(chan struct{}, 2),
 		discovery: d.Discovery, connectAgent: connectAgentPeer,
+		agents: d.Agents, internalToken: newInternalToken(),
 	}
 	a.admin = newSettingsAdmin(cfg)
 	a.play = newPlayVault(cfg)
@@ -391,6 +399,10 @@ func (a *API) routes() {
 	// Media library: SMB mounts are operator configuration, the scanned catalog
 	// is what a paired player reads.
 	a.adminScope("GET /api/v1/mounts", a.listMounts)
+	a.public("POST /api/v1/mcp", a.mcpEndpoint)
+	a.adminScope("GET /api/v1/settings/agent-tokens", a.listAgentTokens)
+	a.adminScope("POST /api/v1/settings/agent-tokens", a.createAgentToken)
+	a.adminScope("DELETE /api/v1/settings/agent-tokens/{id}", a.deleteAgentToken)
 	a.adminScope("POST /api/v1/mounts", a.addMount)
 	a.adminScope("GET /api/v1/mounts/{id}", a.getMount)
 	a.adminScope("PATCH /api/v1/mounts/{id}", a.patchMount)

@@ -22,6 +22,7 @@ import (
 	"hifihub/server/internal/airplay"
 	"hifihub/server/internal/alerts"
 	"hifihub/server/internal/api"
+	"hifihub/server/internal/agenttokens"
 	"hifihub/server/internal/aptsrc"
 	"hifihub/server/internal/audit"
 	"hifihub/server/internal/bom"
@@ -113,6 +114,7 @@ func main() {
 	ks := keys.New(cfg.GPGHome, st)
 	cmds := commands.New(st)
 	aptSrc := aptsrc.New(st)
+	agents := agenttokens.New(st)
 	if err := aptSrc.Seed(); err != nil {
 		logger.Warn("seed apt sources", "err", err)
 	}
@@ -333,7 +335,7 @@ func main() {
 	a := api.New(cfg, api.Deps{
 		Cat: cat, Repo: rp, Boms: boms, Nodes: nodes, Tasks: tasks,
 		License: lic, Keys: ks, Audit: aud, Alerts: alts, Commands: cmds, AptSrc: aptSrc,
-		Rollouts: rolls, Metrics: met, Library: lib, ZAT: zat, Update: upd, Discovery: agentDiscovery,
+		Rollouts: rolls, Metrics: met, Library: lib, ZAT: zat, Update: upd, Discovery: agentDiscovery, Agents: agents,
 	})
 
 	// Root mux: REST API under /api/v1/, agent distribution files under /dl/,

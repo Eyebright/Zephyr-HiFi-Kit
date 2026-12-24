@@ -1365,4 +1365,16 @@ CREATE TABLE IF NOT EXISTS apt_sources (
   distros    TEXT NOT NULL DEFAULT '[]',
   created_at INTEGER NOT NULL
 );
+
+-- agent_tokens: revocable bearer credentials for the Streamable HTTP MCP
+-- endpoint. Only the SHA-256 of the secret is stored; the plaintext is shown
+-- once at creation. scope 'read' sees query tools, 'control' adds playback.
+CREATE TABLE IF NOT EXISTS agent_tokens (
+  id         TEXT PRIMARY KEY,
+  hash       TEXT NOT NULL UNIQUE,
+  label      TEXT NOT NULL DEFAULT '',
+  scope      TEXT NOT NULL CHECK (scope IN ('read','control')),
+  created_at INTEGER NOT NULL,
+  last_used  INTEGER NOT NULL DEFAULT 0
+);
 `

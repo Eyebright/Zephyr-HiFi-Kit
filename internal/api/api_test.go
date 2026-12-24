@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"hifihub/server/internal/agenttokens"
 	"hifihub/server/internal/alerts"
 	"hifihub/server/internal/aptsrc"
 	"hifihub/server/internal/audit"
@@ -90,7 +91,7 @@ func setupFullAPI(t *testing.T, sigMode string) (base, root, dir string, api *AP
 	a := New(cfg, Deps{
 		Cat: cat, Repo: rp, Boms: boms, Nodes: nodes, Tasks: tasks,
 		License: lic, Keys: ks, Audit: aud, Alerts: alts, Commands: cmds, AptSrc: aptSrc,
-		Rollouts: rolls, Metrics: met, Library: lib, ZAT: zat,
+		Rollouts: rolls, Metrics: met, Library: lib, ZAT: zat, Agents: agenttokens.New(st),
 	})
 	srv := httptest.NewServer(a.Handler())
 	t.Cleanup(srv.Close)
