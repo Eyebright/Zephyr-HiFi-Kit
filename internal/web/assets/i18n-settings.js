@@ -10,7 +10,6 @@ const SETTINGS_I18N_ENTRIES = {
   "备份与维护": ["備份與維護", "Backup & maintenance"],
   "关于我们": ["關於我們", "About"],
   "组件与软件包": ["元件與軟體套件", "Components & packages"],
-  "可管理的软件包、部署模板与更新链路在「播放设备 › 软件包与源」。": ["可管理的軟體套件、部署範本與更新鏈路在「播放裝置 › 軟體套件與來源」。", "The manageable packages, deployment templates and update chain live under Playback devices › Packages & sources."],
   "只读浏览软件包与安装源；上传、编辑与下发需先解锁管理员。": ["唯讀瀏覽軟體套件與安裝來源；上傳、編輯與下發需先解鎖管理員。", "Packages and install sources are read-only. Unlock administrator access to upload, edit, or deploy."],
   "智能体插件（MCP）": ["智能體外掛（MCP）", "Agent plugin (MCP)"],
   "hifihub-player 以标准输出（stdio）MCP 服务封装本服务端，供任意 MCP 客户端检索曲库并控制播放。插件版本独立于服务端版本号，安装包与服务端同版本发布。": ["hifihub-player 以標準輸出（stdio）MCP 服務封裝本伺服器，供任何 MCP 用戶端檢索曲庫並控制播放。外掛版本獨立於伺服器版本號，安裝套件與伺服器同版本發布。", "hifihub-player wraps this server as a stdio MCP service so any MCP client can search the library and control playback. The plugin has its own version line; its packages ship with each server release."],

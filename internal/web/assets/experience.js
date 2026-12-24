@@ -29,20 +29,17 @@ const NAV_LIB_TABS = [
   ["composers", "navCatComposers", "edit"],
   ["folders", "navCatFolders", "folder"]
 ];
-// 播放设备 is a group again: the topology map, the working list and the package inventory are
-// three places an operator goes to, pinned in the bottom slot where 设置 used to sit.
+// 播放设备 is a group: the topology map and the working list, pinned in the bottom
+// slot where 设置 used to sit. The package inventory lives in settings (组件与软件包).
 const NAV_DEVICE_TABS = [
   ["map", "navDevicesTopology", "layers"],
-  ["list", "navDevicesList", "listView"],
-  ["packages", "navDevicesPackages", "box"]
+  ["list", "navDevicesList", "listView"]
 ];
 function devicesSubTab() {
-  if (S.view === "packages") return "packages";
   if (S.view !== "devices") return "";
   return typeof TOPO !== "undefined" && TOPO.mode === "list" ? "list" : "map";
 }
 function openDevicesTab(tab) {
-  if (tab === "packages") { setView("packages"); return; }
   if (typeof tpSetMode === "function") tpSetMode(tab === "list" ? "list" : "map");
   if (S.view === "devices") renderSidebarNav(); else setView("devices");
 }
@@ -68,7 +65,7 @@ function renderSidebarNav(languageOnly = false) {
   // Settings lives in the topbar as a direct entry; the pinned bottom slot carries the
   // 播放设备 group, and the mobile drawer renders this same list.
   const devTab = devicesSubTab();
-  const devicesActive = S.view === "devices" || S.view === "packages";
+  const devicesActive = S.view === "devices";
   const devices = typeof controllerT === "function" ? settingsHTML`<div class="nav-bottom"><div class="xp-settings-group"><button type="button" class="nav-item xp-settings-toggle${devicesActive ? " active" : ""}" data-act="xp-devices-toggle" aria-expanded="${XP.devicesOpen}" aria-controls="sidebar-devices">${icon("speaker", 17)}<span>${esc(controllerT("devices"))}</span>${icon("chevR", 14, "xp-chevron")}</button><div id="sidebar-devices" class="xp-settings-children"${XP.devicesOpen ? "" : " hidden"}>${NAV_DEVICE_TABS.map(([tab, key, ic]) => settingsHTML`<button type="button" class="xp-settings-link${devTab === tab ? " active" : ""}" data-act="xp-devices-tab" data-tab="${tab}"${devTab === tab ? ' aria-current="page"' : ""}>${icon(ic, 15)}<span>${esc(appT(key))}</span></button>`).join("")}</div></div></div>` : "";
   nav.innerHTML = [item(NAV[0]), library, aux("favorites", appT("navFavorites"), "heart"), playlists, devices].join("");
   if (typeof controllerNav === "function") controllerNav();
@@ -672,7 +669,7 @@ Object.assign(ACT, {
   "xp-lib-tab": ds => { toggleExperienceNav(false); if (typeof openLibraryTab === "function") return openLibraryTab(ds.tab || "albums"); },
   "xp-devices-toggle": () => {
     XP.devicesOpen = !XP.devicesOpen;
-    if (XP.devicesOpen && S.view !== "devices" && S.view !== "packages") return openDevicesTab("map");
+    if (XP.devicesOpen && S.view !== "devices") return openDevicesTab("map");
     renderSidebarNav();
   },
   "xp-devices-tab": ds => { toggleExperienceNav(false); return openDevicesTab(ds.tab || "map"); },

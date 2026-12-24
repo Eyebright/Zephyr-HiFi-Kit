@@ -496,6 +496,9 @@ const SETTINGS_SECTION_LOADERS = {
   authorization: [
     () => settingsAdmin() ? refreshKeys() : settingsPaintKeysLocked()
   ],
+  packages: [
+    () => refreshCatalog()
+  ],
   maintenance: [current => settingsRefreshMaintenance(current)],
   about: [
     current => settingsAdmin() ? settingsRefreshConnect(current) : null,
@@ -564,6 +567,9 @@ async function refreshSettings() {
   const current = () => settingsHere() && epoch === SETTINGS.epoch && seq === SETTINGS.refreshSeq;
   await settingsRefreshSession();
   if (!current()) return;
+  // The catalog cards gate their write buttons on TC.admin (tcManage); keep that
+  // flag honest for operators who reach 组件与软件包 without the terminal center.
+  if (typeof TC !== "undefined") TC.admin = settingsAdmin();
   settingsError("settings-section-error", "");
   // The top of the page, wherever the operator asked to land, and anything this page has
   // already shown are refreshed; the rest waits for the observer.
@@ -1702,8 +1708,13 @@ const SETTINGS_COMPONENT_SOURCES = [
   ["Qobuz Connect", "qbzd 厂商组件，bit-perfect 端点；公开获取渠道为厂商官方发布，非开源，受厂商许可约束；经签名本地包导入安装。"],
   ["ZAT", "Zephyr HiFi Kit 自有音频传输实现，随本项目源代码公开，采用 AGPL-3.0 许可。"]
 ];
+// 组件与软件包: the whole package inventory lives here now — the static
+// component-source table on top, the manageable catalog (apps, BOMs, APT sources)
+// underneath. shellCatalog gates its own write buttons on tcManage(), which
+// refreshSettings keeps honest against the settings session.
 function settingsComponentsShell() {
-  return settingsHTML`<section class="card"><h3>${icon("speaker", 17)} ${settingsT("组件来源与获取渠道")}</h3><p class="settings-small">${settingsT("可管理的软件包、部署模板与更新链路在「播放设备 › 软件包与源」。")}</p><dl class="settings-component-list">${SETTINGS_COMPONENT_SOURCES.map(([name, source]) => settingsHTML`<div><dt>${esc(settingsT(name))}</dt><dd>${esc(settingsT(source))}</dd></div>`).join("")}</dl></section>`;
+  const hint = settingsAdmin() ? "" : settingsHTML`<section class="card"><p class="settings-small">${settingsT("只读浏览软件包与安装源；上传、编辑与下发需先解锁管理员。")}</p></section>`;
+  return settingsHTML`<section class="card"><h3>${icon("speaker", 17)} ${settingsT("组件来源与获取渠道")}</h3><dl class="settings-component-list">${SETTINGS_COMPONENT_SOURCES.map(([name, source]) => settingsHTML`<div><dt>${esc(settingsT(name))}</dt><dd>${esc(settingsT(source))}</dd></div>`).join("")}</dl></section>` + hint + shellCatalog();
 }
 // The MCP card is an operations sheet, not marketing copy: it states the transport,
 // generates the client config against the address this console is actually served from,

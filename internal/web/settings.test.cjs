@@ -495,16 +495,19 @@ test("about includes product, existing links, copyleft license terms and qualifi
   assert.doesNotMatch(h.run("settingsAboutShell()"), /<input|尚未接入|暂无可用授权入口|data-act="tc-goto"/);
 });
 
-test("组件与软件包 hosts the twelve component sources outside the about page", () => {
+test("组件与软件包 hosts the component sources and the full catalog", () => {
   const h = harness();
   const html = h.run("settingsComponentsShell()");
   const sources = html.match(/<dl class="settings-component-list">[\s\S]*?<\/dl>/)?.[0];
   assert.ok(sources);
   assert.deepEqual([...sources.matchAll(/<dt>([^<]+)<\/dt>/g)].map(m => m[1]), ["QPlay", "MPD", "AirPlay", "UPnP / OpenHome", "UPnP/DLNA 渲染", "Roon Bridge", "HQPlayer NAA", "Spotify Connect", "LMS / Squeezebox", "多房间同步", "Qobuz Connect", "ZAT"]);
   assert.equal((sources.match(/<dd>/g) || []).length, 12);
-  // The manageable inventory stays the 软件包与源 page; the section only points there.
-  assert.doesNotMatch(html, /id="cat-apps"/);
-  assert.match(html, /软件包与源/);
+  // The inventory moved here from the devices sub-page: catalog hosts, BOM block
+  // and the lazy loader that feeds them.
+  assert.match(html, /id="cat-apps"/);
+  assert.match(html, /id="bom-report"/);
+  assert.match(html, /settings-advanced/);
+  assert.deepEqual(h.run("JSON.stringify((SETTINGS_SECTION_LOADERS.packages||[]).length)"), "1");
   const zhTw = h.run(`I18n.setPreference("zh-TW"); const s = SETTINGS_SECTIONS.find(x => x[0] === "packages")[1]; I18n.setPreference("zh-CN"); s`);
   assert.equal(zhTw, "元件與軟體套件");
 });

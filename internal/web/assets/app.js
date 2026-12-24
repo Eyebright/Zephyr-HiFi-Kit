@@ -715,9 +715,6 @@ function shellFor(v) {
   // terminal workspace that manages every node and device. The topology map renders over
   // them and reuses the same data, so it must not add a third read.
   if (v === "devices") return (typeof shellTopology === "function" ? shellTopology() : "") + shellNodes();
-  // 软件包与源 left the settings page for the devices sub-menu; the module keeps its own
-  // read set so opening it never pulls the node table behind it.
-  if (v === "packages") return typeof shellPackages === "function" ? shellPackages() : "";
   return ({ overview: shellOverview, library: shellLibrary, keys: shellKeys, audit: shellAudit }[v] || shellOverview)();
 }
 async function refreshFor(v, silent) {
@@ -728,7 +725,6 @@ async function refreshFor(v, silent) {
     // The chooser half repaints from the player-bar refresh, so this must not force a
     // second /nodes read on every poll round. Map mode folds that read into the aggregate.
     else if (v === "devices") { await (typeof refreshDevicesView === "function" ? refreshDevicesView() : refreshTerminalCenter()); await refreshPlayerBar(); }
-    else if (v === "packages") await (typeof refreshPackages === "function" ? refreshPackages() : null);
     else if (v === "keys") await refreshKeys();
     else if (v === "audit") await refreshAudit();
   } catch (e) { if (!silent) viewError(e); }
@@ -736,7 +732,7 @@ async function refreshFor(v, silent) {
 function refreshCurrent() { return refreshFor(S.view, true); }
 function setView(v) {
   if (v === "keys") { openSettings("authorization"); return; }
-  if (v === "catalog") v = "packages";
+  if (v === "catalog") { openSettings("packages"); return; }
   if (v === "nodes") v = "devices";
   stopPrefix("view:");
   cleanupOverview();
@@ -8207,7 +8203,6 @@ function paintSearch() {
   if (v === "overview") { paintOvRecent(); paintOvPlaylists(); }
   else if (v === "devices") { if (typeof paintTopology === "function") paintTopology(); if (typeof paintTerminalSearch === "function") paintTerminalSearch(); }
   else if (v === "library") libraryBrowserSearch(S.search);
-  else if (v === "packages") { paintApps(); paintBoms(); }
   else if (v === "audit") paintAudit();
 }
 function boot() {

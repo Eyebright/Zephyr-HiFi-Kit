@@ -1121,7 +1121,6 @@ I18n.register("app", {
   "navPlaylists": ["播放列表", "播放清單", "Playlists"],
   "navDevicesTopology": ["设备拓扑", "裝置拓撲", "Device topology"],
   "navDevicesList": ["设备列表", "裝置清單", "Device list"],
-  "navDevicesPackages": ["软件包与源", "軟體套件與來源", "Packages & sources"],
   "navCatArtists": ["艺术家", "藝術家", "Artists"],
   "navCatAlbums": ["专辑", "專輯", "Albums"],
   "navCatTracks": ["曲目", "曲目", "Tracks"],
