@@ -344,6 +344,32 @@ test("the artists index re-slices to whole rows without new requests", () => {
   assert.match(h.html("lb-pages"), /31–60/, "the visible range follows the aligned page size");
 });
 
+test("the composers tab rides the artist index and the breadcrumb titles the page", async () => {
+  const h = harness();
+  h.columns = 5;
+  h.run(`S.view = "library"; S.libTab = "composers"; S.search = ""; LB.states = {};
+    LB.artist = { items: Array.from({ length: 40 }, (_, i) => ({ name: '作曲家 ' + i, initial: 'K', first_char: 'K', track_count: i })), total: 40, initials: [{ key: 'K', count: 40 }] };
+    LB.artistMode = "composer"; LB.artistAt = Date.now(); LB.artistPage = 1;`);
+  await h.run("refreshLibraryBrowser()");
+  await flush();
+  const head = h.html("lb-header");
+  assert.match(head, /<h1 class="lb-title-crumbs">[\s\S]*data-act="lb-back"[\s\S]*作曲家[\s\S]*<\/h1>/, "the breadcrumb sits inside the h1");
+  assert.match(head, /btn ghost xs current" data-act="lb-back"/, "the current segment carries the title class");
+  assert.doesNotMatch(head, /data-change="lb-artist-mode"/, "the scope selector belongs to the artists tab only");
+  assert.match(h.html("lb-body"), /class="lb-artist-tile"/, "composer tiles reuse the artist grid");
+  assert.match(h.elements.get("#lb-total").textContent, /40 位作曲家 · 匹配 40 位/);
+  assert.match(head, /按首字母瓦片检索；点击字母或作曲家图标筛选/, "the composer note replaces the artist wording");
+  h.run(`ACT["lb-artist-open"]({ name: "贝多芬" });`);
+  await flush();
+  const q = h.run("JSON.stringify(lbFrame().query)");
+  assert.match(q, /"category":"albums"/, "a composer tile drills to that composer's albums");
+  assert.match(q, /"composer":"贝多芬"/);
+  h.run(`S.libTab = "artists"; LB.states = {};`);
+  await h.run("refreshLibraryBrowser()");
+  await flush();
+  assert.match(h.html("lb-header"), /data-change="lb-artist-mode"/, "the artists tab keeps the album/track scope picker");
+});
+
 test("a resize realigns the album wall once", async () => {
   const h = harness();
   h.columns = 6;

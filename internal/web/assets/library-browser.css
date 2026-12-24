@@ -1,5 +1,11 @@
 .lb-browser { padding-bottom: 0; }
 .lb-crumbs { display:flex; align-items:center; flex-wrap:wrap; gap:6px; margin:14px 0; color:var(--muted); }
+/* The breadcrumb doubles as the page title: earlier segments stay path-sized,
+   the current one takes the h1's voice. */
+h1.lb-title-crumbs .lb-crumbs { margin:0; gap:8px; }
+h1.lb-title-crumbs .btn { font-size:14px; color:var(--muted); }
+h1.lb-title-crumbs .btn.current { font-size:23px; font-weight:650; color:var(--text); }
+h1.lb-title-crumbs > nav > span { font-size:15px; }
 .lb-toolbar { display:flex; align-items:flex-end; flex-wrap:wrap; gap:10px; }
 .lb-search-toggle { display:none; }
 .lb-toolbar .lb-query { flex:1; min-width:160px; }
@@ -104,6 +110,7 @@
 /* The phone toolbar keeps only the two selects and the direction arrow; search
    collapses to the magnifier and expands into a full-width row on demand. */
 .lb-toolbar .lb-search-toggle { display:inline-flex; }
+h1.lb-title-crumbs .btn.current { font-size:19px; }
 .lb-toolbar:not(.search-open) .lb-query, .lb-toolbar:not(.search-open) [data-act="lb-search"] { display:none; }
 .lb-toolbar.search-open .lb-query { flex:1 1 100%; order:-1; }
 .lb-toolbar.search-open [data-act="lb-search"] { order:-1; }

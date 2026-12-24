@@ -59,7 +59,11 @@ func (s *Service) EnsureArtistIndex(ctx context.Context) error {
 		return err
 	}
 	_ = s.db.QueryRow(`SELECT COALESCE(MAX(tracks),0) FROM artist_index_meta`).Scan(&built)
-	if total == 0 || built == total {
+	// The composer mode is the third build; an index set written before it existed
+	// must be rebuilt once so the 作曲家 tab has data.
+	var modes int
+	_ = s.db.QueryRow(`SELECT COUNT(DISTINCT mode) FROM artist_index_meta`).Scan(&modes)
+	if total == 0 || (built == total && modes >= 3) {
 		return nil
 	}
 	return s.RebuildArtistIndex(ctx)
@@ -92,14 +96,21 @@ func rebuildArtistIndex(ctx context.Context, tx *sql.Tx) error {
 	}
 	defer stmt.Close()
 	now := time.Now().Unix()
-	for _, mode := range []string{"album", "track"} {
+	for _, mode := range []string{"album", "track", "composer"} {
 		expr := albumArtistSQL
-		if mode == "track" {
+		where := `t.dup_of=''`
+		switch mode {
+		case "track":
 			expr = "t.artist"
+		case "composer":
+			// Unnamed composer rows are not a person; they would flood the index
+			// with an empty entry that can never be drilled into.
+			expr = "t.composer"
+			where += " AND t.composer<>''"
 		}
 		rows, err := tx.QueryContext(ctx, `SELECT `+expr+` AS name,COUNT(*),COUNT(DISTINCT t.album),
 			COALESCE(SUM(t.duration_ms),0),COALESCE(MAX(NULLIF(t.cover_hash,'')),'')
-			FROM tracks t WHERE t.dup_of='' GROUP BY `+expr)
+			FROM tracks t WHERE `+where+` GROUP BY `+expr)
 		if err != nil {
 			return err
 		}
@@ -138,7 +149,7 @@ func (s *Service) ArtistIndex(ctx context.Context, mode string) (ArtistIndex, er
 	if mode == "" {
 		mode = "album"
 	}
-	if mode != "album" && mode != "track" {
+	if mode != "album" && mode != "track" && mode != "composer" {
 		return ArtistIndex{}, fmt.Errorf("无效艺术家模式")
 	}
 	out := ArtistIndex{Mode: mode, Items: []ArtistIndexEntry{}, Initials: []InitialCount{}}
