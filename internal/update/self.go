@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,12 +13,13 @@ import (
 	"hifihub/server/internal/domain"
 )
 
-// Apply downloads the newest release bundle, verifies it end to end (feed
-// digest, optional detached GPG signature against the imported trust root, and
-// the bundle's own SHA256SUMS over every extracted file), refreshes the agent
-// distribution set so terminals can converge to the same version, atomically
-// replaces the running server binary and restarts the unit. It refuses to run
-// while any terminal is playing under play protection or a job is in flight.
+// Apply downloads the newest release bundle, verifies it end to end (a release
+// manifest pinned to the imported trust root, whose checksum must cover this
+// bundle, the optional per-asset detached signature, and the bundle's own
+// SHA256SUMS over every extracted file), refreshes the agent distribution set so
+// terminals can converge to the same version, atomically replaces the running
+// server binary and restarts the unit. It refuses to run while any terminal is
+// playing under play protection or a job is in flight.
 func (s *Service) Apply(ctx context.Context) (domain.ServerUpdateState, error) {
 	st, err := s.Check(ctx)
 	if err != nil {
@@ -88,9 +90,24 @@ func (s *Service) Apply(ctx context.Context) (domain.ServerUpdateState, error) {
 	if err := os.MkdirAll(stage, 0o755); err != nil {
 		return fail(err)
 	}
-	tarPath := filepath.Join(stage, tarName)
-	if _, err := fetchAsset(ctx, s.assetAnchor(), asset, tarPath); err != nil {
+	// The release manifest is the cheapest thing that can say these bytes came from
+	// the vendor, and under enforce mode it is what the bundle's own checksums are
+	// trusted through, so it is read — and refused, if unsigned — before any of the
+	// bundle is pulled.
+	sumsPath := filepath.Join(stage, ManifestName+"-"+ver)
+	pinned, err := s.upstreamManifest(ctx, rel, sumsPath, false)
+	if err != nil {
 		return fail(err)
+	}
+	tarPath := filepath.Join(stage, tarName)
+	got, err := fetchAsset(ctx, s.assetAnchor(), asset, tarPath)
+	if err != nil {
+		return fail(err)
+	}
+	if pinned {
+		if err := verifyReleaseSum(sumsPath, tarName, got); err != nil {
+			return fail(err)
+		}
 	}
 	// A published detached signature is mandatory to verify when present; the
 	// server never applies bytes that fail the imported trust root.
@@ -120,10 +137,16 @@ func (s *Service) Apply(ctx context.Context) (domain.ServerUpdateState, error) {
 	if _, err := os.Stat(binSrc); err != nil {
 		return fail(fmt.Errorf("bundle 缺少 %s 二进制: %w", s.opt.GOARCH, err))
 	}
-	// Refresh /dl/ so the fleet converges to exactly this server version.
+	// Refresh /dl/ so the fleet converges to exactly this server version. The
+	// bundle carries its own manifest, which overwrites the cache's, so the
+	// signature has to be rewritten in the same breath or the cache ends up
+	// holding a detached signature over bytes it no longer serves.
 	if s.opt.DistDir != "" {
 		if err := copyTree(filepath.Join(root, "server", "dist"), s.opt.DistDir); err != nil {
 			return fail(fmt.Errorf("刷新终端分发目录失败：%w", err))
+		}
+		if err := s.signDistManifest(s.opt.DistDir); err != nil {
+			slog.Warn("distribution manifest not signed after self-update", "dir", s.opt.DistDir, "err", err)
 		}
 	}
 	exe := s.opt.Executable

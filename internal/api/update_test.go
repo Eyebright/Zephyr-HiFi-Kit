@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -262,5 +263,90 @@ func TestNodeUpgradeEndpoint(t *testing.T) {
 	s, _ = doJSON(t, "POST", base+"/nodes/ghost/upgrade", map[string]any{})
 	if s != 404 {
 		t.Fatalf("unknown node: %d", s)
+	}
+}
+
+// The 软件包与源 chain card reads one endpoint instead of three, so the route has
+// to carry the same admin tier as the rest of /update/ and describe each link of
+// the chain separately: an unreachable feed and an unsigned cache are different
+// problems with different fixes.
+func TestUpdateChainRoute(t *testing.T) {
+	dist := filepath.Join(t.TempDir(), "dl")
+	writeUpdDist(t, dist, "0.4.0", "arm64")
+	base, st := setupUpdate(t, offlineFeed{}, update.Options{Current: "0.4.0", DistDir: dist})
+	insertUpdNode(t, st, "n1", "arm64", "0.3.0")
+	insertUpdNode(t, st, "n2", "arm64", "0.4.0")
+
+	s, b := doJSON(t, "GET", base+"/update/chain", nil)
+	if s != 200 {
+		t.Fatalf("chain: %d %s", s, b)
+	}
+	var rep update.ChainReport
+	if err := json.Unmarshal(b, &rep); err != nil {
+		t.Fatal(err)
+	}
+	// Nothing has read the feed yet, so the upstream link is unknown rather than
+	// merely unhappy, and the card must not offer a green tick for it.
+	if rep.Upstream.Status != "unknown" || rep.Upstream.ManifestSigned != nil {
+		t.Fatalf("upstream=%+v", rep.Upstream)
+	}
+	if rep.Cache.Version != "0.4.0" || rep.Cache.Packages != 1 || rep.Cache.ManifestSigned {
+		t.Fatalf("cache=%+v", rep.Cache)
+	}
+	if rep.Fleet.Total != 2 || rep.Fleet.Converged != 1 || rep.Fleet.Outdated != 1 || rep.Fleet.Unserved != 0 {
+		t.Fatalf("fleet=%+v", rep.Fleet)
+	}
+	if rep.Mode != "dev" || rep.Strict {
+		t.Fatalf("mode=%q strict=%v", rep.Mode, rep.Strict)
+	}
+
+	// An unreachable feed breaks the upstream link only: the cache the terminals
+	// can already be served from is still reported.
+	doJSON(t, "POST", base+"/update/check", map[string]any{})
+	s, b = doJSON(t, "GET", base+"/update/chain", nil)
+	if err := json.Unmarshal(b, &rep); err != nil {
+		t.Fatal(err)
+	}
+	if rep.Upstream.Status != "err" || !strings.Contains(rep.Upstream.Detail, "更新源不可达") {
+		t.Fatalf("offline upstream=%+v", rep.Upstream)
+	}
+	if rep.Cache.Status != "warn" {
+		t.Fatalf("unsigned cache must stay visible offline: %+v", rep.Cache)
+	}
+}
+
+// A signature the dev verifier would wave through is not a verified chain, so the
+// card says it was not checked instead of reporting it green.
+func TestUpdateChainRouteReportsDevModeHonestly(t *testing.T) {
+	dist := filepath.Join(t.TempDir(), "dl")
+	writeUpdDist(t, dist, "0.4.0", "arm64")
+	if err := os.WriteFile(filepath.Join(dist, "SHA256SUMS.asc"), []byte("armor"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	base, _ := setupUpdate(t, offlineFeed{}, update.Options{Current: "0.4.0", DistDir: dist})
+	_, b := doJSON(t, "GET", base+"/update/chain", nil)
+	var rep update.ChainReport
+	if err := json.Unmarshal(b, &rep); err != nil {
+		t.Fatal(err)
+	}
+	if !rep.Cache.ManifestSigned || rep.Cache.Verified || rep.Cache.Status != "warn" {
+		t.Fatalf("cache=%+v", rep.Cache)
+	}
+	if !strings.Contains(rep.Cache.Detail, "dev") {
+		t.Fatalf("dev mode has to be named in the detail: %q", rep.Cache.Detail)
+	}
+}
+
+// Chain reads are admin-tier like the rest of /update/, because they expose the
+// release feed and the fleet inventory.
+func TestUpdateChainRequiresAdmin(t *testing.T) {
+	base, _ := setupUpdate(t, offlineFeed{}, update.Options{Current: "0.4.0"})
+	resp, err := http.Get(base + "/update/chain")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("anonymous chain = %d, want 401", resp.StatusCode)
 	}
 }
