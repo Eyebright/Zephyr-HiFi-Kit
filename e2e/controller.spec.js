@@ -135,6 +135,10 @@ function browseResponse(page, category, query = '') {
 }
 
 async function searchTracks(page, query) {
+  // On phone viewports the search collapses behind the magnifier; the toggle is
+  // display:none on desktop, so the click is attempted only when it is visible.
+  const toggle = page.locator('.lb-search-toggle');
+  if (await toggle.isVisible().catch(() => false)) await toggle.click();
   await reachable(page, page.locator('#lb-search'));
   await page.locator('#lb-search').fill(query);
   const response = browseResponse(page, 'tracks', query);
