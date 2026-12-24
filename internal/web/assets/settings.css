@@ -213,6 +213,8 @@
   .settings-source-scan fieldset { align-items: stretch; flex-direction: column; }
   .settings-source-scan .btn { align-self: flex-start; }
   .settings-count-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .settings-mcp-token-row { gap: 4px 10px; }
+  .settings-mcp-config pre { font-size: 11.5px; padding: 8px 10px; }
 }
 /* ≤980px 触控断点三件套（对齐 controller.css 的 pop 菜单）：更多菜单的开关与
    菜单项命中区 44px、字号上调。放在 760 段之后，保证最窄屏也不回落到 36px。 */
@@ -260,6 +262,13 @@
 /* 怎么连接卡内的智能体接入分区：分隔线 + 缩进层级，读起来是一页两段。 */
 .settings-connect-mcp { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
 .settings-connect-mcp h4 { display: flex; align-items: center; gap: 7px; margin: 0 0 8px; font-size: 15px; }
+/* MCP 配置块：说明+复制按钮一行，JSON 预格式区自身横向滚动，窄屏不再撑破卡片。 */
+.settings-mcp-config { margin: 10px 0; }
+.settings-mcp-config-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
+.settings-mcp-config pre { margin: 0; padding: 10px 12px; max-width: 100%; overflow-x: auto; background: var(--soft); border: 1px solid var(--line); border-radius: var(--r-sm); font-size: 12px; line-height: 1.6; white-space: pre; }
+.settings-mcp-steps { margin: 6px 0 10px; padding-left: 20px; display: grid; gap: 5px; font-size: 13px; }
+.settings-mcp-token-head { display: flex; align-items: center; gap: 8px; margin: 10px 0 4px; }
+.settings-mcp-token-row .btn-row, .settings-mcp-token-row .btn { white-space: nowrap; }
 .settings-apt-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; padding: 7px 0; border-bottom: 1px dashed var(--line); }
 .settings-apt-row:last-of-type { border-bottom: 0; }
 .settings-apt-row strong { min-width: 120px; }
