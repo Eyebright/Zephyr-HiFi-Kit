@@ -240,6 +240,7 @@ const SETTINGS_I18N_ENTRIES = {
   "刷新": ["重新整理", "Refresh"],
   "共 {total} 项": ["共 {total} 項", "{total} entries"],
   "服务器返回的条目过多，列表已截断；请进入更具体的子目录。": ["伺服器回傳項目過多，清單已截斷；請進入更明確的子目錄。", "The server returned too many entries and the list is truncated. Open a more specific subfolder."],
+  "服务器返回的条目过多，文件夹已优先排在最前，列表已截断至前 {total} 项（含 {dirs} 个文件夹）。": ["伺服器回傳項目過多，資料夾已優先排在最前，清單已截斷至前 {total} 項（含 {dirs} 個資料夾）。", "The server returned too many entries; folders lead the list in full, and the list is truncated at {total} entries ({dirs} folders)."],
   "名称": ["名稱", "Name"],
   "大小": ["大小", "Size"],
   "修改时间": ["修改時間", "Modified"],
