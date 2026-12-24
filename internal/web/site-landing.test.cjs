@@ -152,8 +152,8 @@ test("background music is one synthesised piano track per page language, with no
   assert.equal(/Kevin MacLeod|incompetech|CC-BY|占位/.test(lic), false, "no third-party recording attribution left behind");
   for (const file of Object.keys(PAGES)) {
     const html = read(file);
-    assert.match(html, /<script src="bgm\/config\.js"><\/script>\n<script src="app\.js"><\/script>/,
-      file + " loads the score table before the app");
+    assert.match(html, /<script src="bgm\/config\.js"><\/script>\n<script src="app\.js\?v=[^"]+"><\/script>/,
+      file + " loads the score table before the cache-versioned app");
     assert.equal((html.match(/id="bgm"/g) || []).length, 1, file + " has one music toggle");
     assert.equal(html.includes('id="snd"'), false, file + " has no separate sound master switch");
     assert.equal((html.match(/data-bgm-credit/g) || []).length, 1, file + " has one attribution slot");
