@@ -22,6 +22,9 @@ type HeardTrack struct {
 }
 
 type HeardAlbum struct {
+	// Artist is the release-level group key (per-track artist fallback for rows
+	// predating the snapshot), matching the album view; per-track artists live on
+	// HeardTrack and the artist ranks.
 	Artist       string `json:"artist"`
 	Album        string `json:"album"`
 	LastPlayedAt int64  `json:"last_played_at"`
@@ -59,7 +62,7 @@ func (s *Service) listeningAt(days int, nodeID string, now time.Time) (Listening
 	start := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()).AddDate(0, 0, 1-days)
 	out := ListeningSummary{Days: days, From: start.Unix(), Until: now.Unix(), Timezone: now.Format("MST -07:00"),
 		Genres: []ListeningRank{}, Artists: []ListeningRank{}, RecentTracks: []HeardTrack{}, RecentAlbums: []HeardAlbum{}}
-	rows, err := s.db.Query(`SELECT h.track_id, h.title, h.measured, h.artist, h.album, h.genre, h.cover_hash,
+	rows, err := s.db.Query(`SELECT h.track_id, h.title, h.measured, h.artist, COALESCE(NULLIF(h.group_artist,''),h.artist), h.album, h.genre, h.cover_hash,
 		COALESCE(d.listen_ms,0), COALESCE(d.last_at,h.started_at)
 		FROM play_history h
 		LEFT JOIN (SELECT history_id,SUM(listen_ms) listen_ms,MAX(last_played_at) last_at
@@ -74,7 +77,7 @@ func (s *Service) listeningAt(days int, nodeID string, now time.Time) (Listening
 		ms     int64
 		tracks map[string]bool
 	}
-	type albumKey struct{ artist, album string }
+	type albumKey struct{ group, album string }
 	tracks := map[string]bool{}
 	artists := map[string]*rank{}
 	genres := map[string]*rank{}
@@ -90,10 +93,10 @@ func (s *Service) listeningAt(days int, nodeID string, now time.Time) (Listening
 	}
 	artistNames := map[string]bool{}
 	for rows.Next() {
-		var id, title, artist, album, genre, cover string
+		var id, title, artist, group, album, genre, cover string
 		var measured bool
 		var ms, last int64
-		if err := rows.Scan(&id, &title, &measured, &artist, &album, &genre, &cover, &ms, &last); err != nil {
+		if err := rows.Scan(&id, &title, &measured, &artist, &group, &album, &genre, &cover, &ms, &last); err != nil {
 			rows.Close()
 			return out, err
 		}
@@ -105,13 +108,16 @@ func (s *Service) listeningAt(days int, nodeID string, now time.Time) (Listening
 		if !measured {
 			out.UnmeasuredPlays++
 		}
-		key := albumKey{artist, album}
+		// Recent albums group on the release-level artist snapshot, the same key the
+		// album view uses, so a compilation played track-by-track stays one card.
+		// HeardAlbum.Artist carries that group key.
+		key := albumKey{group, album}
 		if albumTracks[key] == nil {
 			albumTracks[key] = map[string]bool{}
 		}
 		albumTracks[key][id] = true
 		if prev, ok := albums[key]; !ok || last > prev.LastPlayedAt {
-			albums[key] = HeardAlbum{Artist: artist, Album: album, LastPlayedAt: last, CoverHash: cover}
+			albums[key] = HeardAlbum{Artist: group, Album: album, LastPlayedAt: last, CoverHash: cover}
 		}
 		if artist == "" {
 			artist = "未知艺术家"

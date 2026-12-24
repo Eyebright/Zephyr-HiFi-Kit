@@ -174,6 +174,19 @@ type Track struct {
 	CoverHash        string `json:"cover_hash"`
 }
 
+// AlbumGroupArtistKey is the release-level grouping key the album view uses
+// (albumArtistSQL). Playback history snapshots it so a compilation played
+// track-by-track stays one "recently listened" card.
+func AlbumGroupArtistKey(t Track) string {
+	if t.AlbumGroupArtist != "" {
+		return t.AlbumGroupArtist
+	}
+	if t.AlbumArtist != "" {
+		return t.AlbumArtist
+	}
+	return t.Artist
+}
+
 func (t Track) rawBitRate() int {
 	if t.Rate <= 0 || t.Channels <= 0 {
 		return 0

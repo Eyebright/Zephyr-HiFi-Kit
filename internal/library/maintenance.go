@@ -143,6 +143,9 @@ type backupHistory struct {
 	Genre     string `json:"genre"`
 	CoverHash string `json:"cover_hash"`
 	Measured  bool   `json:"measured"`
+	// GroupArtist travels in the backup so recent-album grouping survives a
+	// restore without re-deriving from tracks that may have been retagged since.
+	GroupArtist string `json:"group_artist,omitempty"`
 }
 
 type backupDaily struct {
@@ -318,9 +321,13 @@ func (s *Service) ExportLibrary(ctx context.Context) ([]byte, error) {
 	}); err != nil {
 		return nil, ErrLibraryMaintenance
 	}
-	if err := backupReadRows(ctx, tx, `SELECT id,node_id,track_id,started_at,title,artist,album,genre,cover_hash,measured FROM play_history ORDER BY id`, func(r *sql.Rows) error {
+	historyCols, err := maintenanceColumns(ctx, tx, "play_history")
+	if err != nil {
+		return nil, ErrLibraryMaintenance
+	}
+	if err := backupReadRows(ctx, tx, `SELECT id,node_id,track_id,started_at,title,artist,`+maintenanceOptional(historyCols, "group_artist", "''")+`,album,genre,cover_hash,measured FROM play_history ORDER BY id`, func(r *sql.Rows) error {
 		var v backupHistory
-		if err := r.Scan(&v.ID, &v.NodeID, &v.TrackID, &v.StartedAt, &v.Title, &v.Artist, &v.Album, &v.Genre, &v.CoverHash, &v.Measured); err != nil {
+		if err := r.Scan(&v.ID, &v.NodeID, &v.TrackID, &v.StartedAt, &v.Title, &v.Artist, &v.GroupArtist, &v.Album, &v.Genre, &v.CoverHash, &v.Measured); err != nil {
 			return err
 		}
 		return appendBackupRecord(&b.History, v, &encodedBytes)
@@ -632,7 +639,7 @@ func validateLibraryBackup(b *libraryBackup) error {
 		positions[key] = true
 	}
 	for _, v := range b.History {
-		if !add(history, v.ID) || v.TrackID == "" || !backupText(256, v.NodeID, v.TrackID) || !backupText(4096, v.Title, v.Artist, v.Album, v.Genre) || (v.CoverHash != "" && !covers[v.CoverHash]) || v.StartedAt < 0 {
+		if !add(history, v.ID) || v.TrackID == "" || !backupText(256, v.NodeID, v.TrackID) || !backupText(4096, v.Title, v.Artist, v.GroupArtist, v.Album, v.Genre) || (v.CoverHash != "" && !covers[v.CoverHash]) || v.StartedAt < 0 {
 			return ErrInvalidLibraryBackup
 		}
 	}
@@ -699,6 +706,10 @@ func (s *Service) RestoreLibrary(ctx context.Context, data []byte) error {
 		return ErrLibraryMaintenance
 	}
 	trackCols, err := maintenanceColumns(ctx, tx, "tracks")
+	if err != nil {
+		return ErrLibraryMaintenance
+	}
+	historyCols, err := maintenanceColumns(ctx, tx, "play_history")
 	if err != nil {
 		return ErrLibraryMaintenance
 	}
@@ -884,7 +895,13 @@ func (s *Service) RestoreLibrary(ctx context.Context, data []byte) error {
 		}
 	}
 	for _, v := range b.History {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO play_history(id,node_id,track_id,started_at,title,artist,album,genre,cover_hash,measured) VALUES(?,?,?,?,?,?,?,?,?,?)`, v.ID, v.NodeID, v.TrackID, v.StartedAt, v.Title, v.Artist, v.Album, v.Genre, v.CoverHash, v.Measured); err != nil {
+		cols := `id,node_id,track_id,started_at,title,artist,album,genre,cover_hash,measured`
+		args := []any{v.ID, v.NodeID, v.TrackID, v.StartedAt, v.Title, v.Artist, v.Album, v.Genre, v.CoverHash, v.Measured}
+		if historyCols["group_artist"] {
+			cols += ",group_artist"
+			args = append(args, v.GroupArtist)
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO play_history(`+cols+`) VALUES(`+backupPlaceholders(len(args))+`)`, args...); err != nil {
 			return ErrLibraryMaintenance
 		}
 	}

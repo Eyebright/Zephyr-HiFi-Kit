@@ -66,6 +66,7 @@ func TestListeningSummary(t *testing.T) {
 	if len(summary.Genres) != 2 || summary.Genres[0].Name != "Jazz" || summary.Genres[0].ListenMS != 50000 || summary.Genres[0].TrackCount != 2 || summary.Genres[1].Name != "未分类" {
 		t.Fatalf("genre ranks=%+v", summary.Genres)
 	}
+	// Pre-snapshot rows fall back to the per-track artist for the album group key.
 	wantAlbums := []HeardAlbum{
 		{Artist: "Artist", Album: "Album", LastPlayedAt: now.Add(-time.Minute).Unix(), CoverHash: "snapshot-cover", TrackCount: 2},
 		{Artist: "Other", Album: "Lost", LastPlayedAt: now.Add(-2 * time.Hour).Unix(), TrackCount: 1},
@@ -134,6 +135,59 @@ func TestListeningSummary(t *testing.T) {
 			if err != nil || !reflect.DeepEqual(after, want) {
 				t.Fatalf("%s changed summary for %+v: got %+v, want %+v, err=%v", change, f, after, want, err)
 			}
+		}
+	}
+}
+
+func TestListeningRecentAlbumsUseGroupArtist(t *testing.T) {
+	s, st := newService(t, &fakeRunner{}, "/mnt/zephyr")
+	m, err := s.AddMount(AddMountRequest{Host: "nas", Share: "music"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedTrack(t, st, m.ID, "c1", "Song One")
+	seedTrack(t, st, m.ID, "c2", "Song Two")
+	if _, err := st.DB.Exec(`UPDATE tracks SET album='Compilation', album_group_artist='HQ Studio' WHERE id IN ('c1','c2')`); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	if _, err := st.DB.Exec(`INSERT INTO play_history(id,node_id,track_id,artist,group_artist,album,started_at,measured) VALUES
+		('ch1','n1','c1','歌手甲','HQ Studio','Compilation',?,1),
+		('ch2','n1','c2','歌手乙','HQ Studio','Compilation',?,1)`, now.Unix()-2, now.Unix()-1); err != nil {
+		t.Fatal(err)
+	}
+	// Measured plays only count once the session reported listening time.
+	if _, err := st.DB.Exec(`INSERT INTO listen_daily(history_id,day,listen_ms,last_played_at) VALUES
+		('ch1',?,?,?),('ch2',?,?,?)`,
+		now.Unix(), 4000, now.Unix()-2, now.Unix(), 5000, now.Unix()-1); err != nil {
+		t.Fatal(err)
+	}
+	// A row from before the group snapshot existed falls back to its per-track artist.
+	if _, err := st.DB.Exec(`INSERT INTO play_history(id,node_id,track_id,artist,album,started_at,measured) VALUES
+		('ch3','n1','c1','独唱丙','Solo Works',?,0)`, now.Unix()-3); err != nil {
+		t.Fatal(err)
+	}
+	summary, err := s.listeningAt(1, "", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(summary.RecentAlbums) != 2 {
+		t.Fatalf("albums=%+v", summary.RecentAlbums)
+	}
+	want := HeardAlbum{Artist: "HQ Studio", Album: "Compilation", LastPlayedAt: now.Unix() - 1, TrackCount: 2}
+	if summary.RecentAlbums[0] != want {
+		t.Fatalf("merged album=%+v, want %+v", summary.RecentAlbums[0], want)
+	}
+	if summary.RecentAlbums[1].Album != "Solo Works" || summary.RecentAlbums[1].Artist != "独唱丙" {
+		t.Fatalf("legacy fallback album=%+v", summary.RecentAlbums[1])
+	}
+	// Track rows and artist ranks keep the per-track snapshot; only album cards group.
+	if len(summary.RecentTracks) != 2 || summary.ArtistCount != 3 || summary.UnmeasuredPlays != 1 {
+		t.Fatalf("tracks=%+v artists=%d unmeasured=%d", summary.RecentTracks, summary.ArtistCount, summary.UnmeasuredPlays)
+	}
+	for _, tr := range summary.RecentTracks {
+		if tr.TrackID == "c1" && tr.Artist != "歌手甲" {
+			t.Fatalf("track artist overwritten: %+v", summary.RecentTracks)
 		}
 	}
 }

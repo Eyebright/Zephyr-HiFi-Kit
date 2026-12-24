@@ -344,8 +344,8 @@ func (s *Server) installDLNAPlay(e *endpoint, ps *playState, ds *dlnaSession, pa
 		ps.sessionID, e.nodeID, "upnp", "library", string(state), string(ds.pf.Format), volume, ps.device, ps.deviceKey, now)
 	historyID := "h-" + uuid.NewString()
 	if _, err := s.db.Exec(`INSERT INTO play_history
-		(id,node_id,device_key,track_id,started_at,title,artist,album,genre,cover_hash,measured) VALUES(?,?,?,?,?,?,?,?,?,?,1)`,
-		historyID, e.nodeID, ps.deviceKey, ds.track.ID, now, ds.track.Title, ds.track.Artist, ds.track.Album, ds.track.Genre, ds.track.CoverHash); err != nil {
+		(id,node_id,device_key,track_id,started_at,title,artist,group_artist,album,genre,cover_hash,measured) VALUES(?,?,?,?,?,?,?,?,?,?,?,1)`,
+		historyID, e.nodeID, ps.deviceKey, ds.track.ID, now, ds.track.Title, ds.track.Artist, library.AlbumGroupArtistKey(ds.track), ds.track.Album, ds.track.Genre, ds.track.CoverHash); err != nil {
 		slog.Warn("dlna record history", "node", e.nodeID, "err", err)
 	} else {
 		ps.listening.start(historyID, ds.rate, time.Now())
