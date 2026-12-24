@@ -15,6 +15,7 @@ type scanScheduler struct {
 	locks     map[string]*sync.Mutex
 	running   map[string]context.CancelFunc
 	progress  map[string]*ScanProgress
+	removed   map[string]bool
 }
 
 func newScanScheduler() *scanScheduler {
@@ -22,6 +23,7 @@ func newScanScheduler() *scanScheduler {
 		locks:    make(map[string]*sync.Mutex),
 		running:  make(map[string]context.CancelFunc),
 		progress: make(map[string]*ScanProgress),
+		removed:  make(map[string]bool),
 	}
 }
 
@@ -29,6 +31,10 @@ func newScanScheduler() *scanScheduler {
 // Returns false if a scan is already running for this source.
 func (s *scanScheduler) lockSource(id string) bool {
 	s.mu.Lock()
+	if s.removed[id] {
+		s.mu.Unlock()
+		return false
+	}
 	if _, ok := s.running[id]; ok {
 		s.mu.Unlock()
 		return false
@@ -81,9 +87,16 @@ func (s *scanScheduler) isRunning(id string) bool {
 	return ok
 }
 
-// setProgress updates the progress for one source.
+// setProgress updates the progress for one source. A source that was deleted
+// stays forgotten: the walk it left behind reports back through this method when
+// it finally notices the cancellation, and resurrecting the card would put a
+// traversal for a vanished source back on the console banner.
 func (s *scanScheduler) setProgress(id string, p *ScanProgress) {
 	s.mu.Lock()
+	if s.removed[id] {
+		s.mu.Unlock()
+		return
+	}
 	s.progress[id] = p
 	s.mu.Unlock()
 }
@@ -91,8 +104,11 @@ func (s *scanScheduler) setProgress(id string, p *ScanProgress) {
 // getProgress returns a copy of the progress for one source.
 func (s *scanScheduler) getProgress(id string) ScanProgress {
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.removed[id] {
+		return ScanProgress{}
+	}
 	p, ok := s.progress[id]
-	s.mu.Unlock()
 	if !ok || p == nil {
 		return ScanProgress{}
 	}
@@ -105,18 +121,30 @@ func (s *scanScheduler) allProgress() map[string]ScanProgress {
 	defer s.mu.Unlock()
 	out := make(map[string]ScanProgress, len(s.progress))
 	for id, p := range s.progress {
-		if p != nil {
+		if p != nil && !s.removed[id] {
 			out[id] = *p
 		}
 	}
 	return out
 }
 
-// cleanupSource removes all state for a source that was deleted.
-func (s *scanScheduler) cleanupSource(id string) {
+// cleanupSource forgets every bit of scheduler state for a source that is going
+// away, and aborts the scan still walking it. The walk only checks its context
+// between entries, so without this cancel the goroutine keeps indexing a source
+// whose row is deleted, and the in-memory progress card keyed by that id keeps
+// saying Running=true for a source the console can no longer name: the scan
+// banner then shows a traversal that never ends, and the cancel control cannot
+// reach it because the lookup is by source id. Reports whether a scan was live.
+func (s *scanScheduler) cleanupSource(id string) bool {
 	s.mu.Lock()
-	delete(s.locks, id)
+	cancel := s.running[id]
+	s.removed[id] = true
 	delete(s.running, id)
+	delete(s.locks, id)
 	delete(s.progress, id)
 	s.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	return cancel != nil
 }
