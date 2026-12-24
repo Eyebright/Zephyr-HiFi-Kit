@@ -11,7 +11,7 @@ function harness() {
   const elements = new Map();
   const element = () => ({ innerHTML: "", textContent: "", dataset: {}, contains: () => false, classList: { toggle() {}, add() {}, remove() {} }, setAttribute() {}, querySelectorAll: () => [] });
   for (const id of ["terminal-center", "tc-access", "tc-errors", "tc-discovery", "tc-network", "tc-workspace", "nd-chips", "nd-bulk", "nd-table", "tc-seats", "tc-task-filters", "tc-task-list", "tc-task-pages", "drawer-root", "modal-root"]) elements.set("#" + id, element());
-  const h = { elements, calls: [], nodes: [], jobs: [], rollouts: [], commands: {}, apps: {}, devices: {}, statuses: {}, power: {}, system: {}, agents: [], history: {}, historyReads: [], network: { dlna: true, airplay: false, devices: [], candidates: [] }, authenticated: false, actions: [], playerRefreshes: 0, sessionEvents: [], listeners: {} };
+  const h = { elements, calls: [], nodes: [], jobs: [], rollouts: [], commands: {}, apps: {}, devices: {}, statuses: {}, power: {}, play: null, system: {}, agents: [], history: {}, historyReads: [], network: { dlna: true, airplay: false, devices: [], candidates: [] }, authenticated: false, actions: [], playerRefreshes: 0, sessionEvents: [], listeners: {} };
   const on = (type, fn) => { (h.listeners[type] = h.listeners[type] || []).push(fn); };
   const context = {
     console, URL, URLSearchParams, AbortController, setTimeout: () => 1, clearTimeout() {}, setInterval: () => 1, clearInterval() {},
@@ -47,7 +47,7 @@ function harness() {
         if (match[2] === "power") return { actions: h.power[id] || [] };
         if (match[2] === "system") return h.system[id];
         if (match[2] === "metrics/history") { h.historyReads.push({ id, query }); return h.history[id] || []; }
-        if (match[2] === "play") return { connected: false, device_key: new URLSearchParams(query).get("device_key") };
+        if (match[2] === "play") return h.play || { connected: false, device_key: new URLSearchParams(query).get("device_key") };
       }
       throw new Error("Unexpected route: " + route);
     },
@@ -935,6 +935,7 @@ test("local server node drawer only reads devices and playback without remote co
   const local = { node_id: "local", alias: "服务端本机音频", status: "online", arch: "amd64", authorized: true, local: true };
   h.nodes = [local];
   h.devices.local = [{ hw: "hw:0,0", name: "扬声器 (Synaptics HD Audio)", reported_name: "扬声器 (Synaptics HD Audio)", enabled: true, present: true, online: true, dsd_mode: "pcm", local: true }];
+  h.play = { connected: true, title: "月光", artist: "德彪西", album: "贝加马斯克", state: "playing", rate: 44100, source_bits: 24, channels: 2, volume: 65 };
   h.run("TC.admin=true");
   await h.run("openNodeDrawer('local')");
   assert.ok(h.calls.some(c => c.route === "/nodes/local/devices"));
@@ -943,6 +944,12 @@ test("local server node drawer only reads devices and playback without remote co
   assert.equal(h.drawer.foot, "");
   assert.match(h.drawer.body, /服务端本机播放/);
   assert.match(h.drawer.body, /tc-dev-key">hw:0,0<\/td>/);
+  // The playback summary merged into the device rows: one card shows activation,
+  // the live track and the output format together.
+  assert.match(h.drawer.body, /月光/);
+  assert.match(h.drawer.body, /44\.1 kHz · 24 bit · 2 ch/);
+  assert.match(h.drawer.body, /♪ 65%/);
+  assert.doesNotMatch(h.drawer.body, /播放概况/);
   assert.match(h.drawer.body, /data-change="tc-dev-act" data-id="local"/);
   assert.doesNotMatch(h.drawer.body, /tc-dev-dsd" data-change="tc-dev-dsd" data-id="local"/);
   assert.doesNotMatch(h.drawer.body, /local::default/);
@@ -1988,4 +1995,4 @@ test("a guest keeps seeing only the unread license notice beside the settings ju
   await h.run("refreshTerminalCenter()");
   assert.equal(h.elements.get("#tc-seats").textContent, "授权状态未读取", "the guest line is what it was before the convergence");
   assert.match(h.run("tcWorkspace()"), /data-act="tc-license-settings"/, "the jump is navigation, not a management action");
-});
+});

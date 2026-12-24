@@ -932,7 +932,9 @@ function tcDeviceTable(n, devices, opts = {}) {
       ? `<div class="tc-dev-edit"><input class="inp sm tc-dev-input" data-id="${esc(id)}" data-hw="${esc(d.hw)}" value="${esc(TC.devEdit.value)}" maxlength="40" aria-label="${esc(tcT("tcDevRename"))}"><button class="btn primary xs" data-act="tc-dev-rename-save" data-id="${esc(id)}" data-hw="${esc(d.hw)}" title="${esc(appT("m858"))}">${icon("check", 12)}</button><button class="btn ghost xs" data-act="tc-dev-rename-cancel" title="${esc(appT("m063"))}">${icon("x", 12)}</button></div>`
       : `<div class="tc-dev-name-line"><span class="tc-dev-name">${esc(tcDeviceName(d))}</span>${tcKindBadge(d)}${editable && TC.admin ? `<button class="btn ghost xs" data-act="tc-dev-rename" data-id="${esc(id)}" data-hw="${esc(d.hw)}" title="${esc(tcT("tcDevRename"))}">${icon("edit", 12)} ${esc(tcT("tcDevRename"))}</button>` : ""}</div>`;
     const activateCell = editable ? `<td><label class="switch sm" title="${esc(tcT("tcDevActivate"))}"><input type="checkbox" data-change="tc-dev-act" data-id="${esc(id)}" data-hw="${esc(d.hw)}" ${d.enabled ? "checked" : ""} ${TC.admin ? "" : "disabled"} aria-label="${esc(tcT("tcDevActivate"))} ${esc(label)}"><span class="track"></span></label></td>` : "";
-    const playCell = editable ? "" : `<td>${playable ? terminalPlaySummary(opts.playStates?.[deviceKey]) : ""}</td>`;
+    // The local drawer merges the device list and the playback summary into one table:
+    // its rows carry the live play cell alongside the activation switch.
+    const playCell = editable && !opts.local ? "" : `<td>${playable ? terminalPlaySummary(opts.playStates?.[deviceKey]) : ""}</td>`;
     return `<tr class="tc-device-row ${d.enabled ? "on" : ""} ${d.present ? "" : "absent"}">${activateCell}<td>${nameCell}</td><td class="mono tc-dev-key">${esc(deviceKey.slice(deviceKey.indexOf("::") + 2))}</td><td><div class="tc-dev-states">${states.join("")}</div>${showDSD ? `<select class="inp xs tc-dev-dsd" data-change="tc-dev-dsd" data-id="${esc(id)}" data-hw="${esc(d.hw)}" aria-label="${esc(tcT("tcDsdMode"))}" title="${esc(tcT("tcDsdMode"))}"><option value="pcm" ${d.dsd_mode !== "dop" ? "selected" : ""}>${esc(tcT("tcDsdPcm"))}</option><option value="dop" ${d.dsd_mode === "dop" ? "selected" : ""}>${esc(tcT("tcDsdDop"))}</option></select>` : ""}</td>${playCell}</tr>`;
   }).join("");
   return `<div class="tc-device-table-wrap${opts.inline ? " inline" : ""}"><table class="tbl tc-device-table"><tbody>${rows}</tbody></table></div>`;
@@ -943,7 +945,7 @@ function tcLocalDeviceSection(n) {
   const devs = S.nodeDevs[n.node_id];
   if (!Array.isArray(devs)) return `<div class="tc-dev-empty"><span class="lbl">${esc(tcT("tcPlayDevices"))}</span><span class="sub">${esc(tcT("tcDevsNotLoaded"))}</span></div>`;
   if (!devs.length) return `<div class="tc-dev-empty"><span class="lbl">${esc(tcT("tcPlayDevices"))}</span><span class="sub">${esc(tcT("tcNoDevs"))}</span></div>`;
-  return `<div class="lbl tc-dev-title">${esc(tcT("tcPlayDevices"))}</div>${tcDeviceTable(n, devs, { editable: true, local: true })}`;
+  return `<div class="lbl tc-dev-title">${esc(tcT("tcPlayDevices"))}</div>${tcDeviceTable(n, devs, { editable: true, local: true, playStates: S.nodePlay })}`;
 }
 function tcDevStrip(n) {
   const id = n.node_id, devs = S.nodeDevs[id];
@@ -1106,7 +1108,10 @@ async function openNodeDrawer(id) {
 function nodeDrawerBody(n, apps) {
   const id = n.node_id;
   if (n.local) {
-    return `<div class="d-sec"><span class="lbl">${esc(tcT("tcLocalPlayback"))}</span><div class="kv">${kvRow(tcT("tcConnection"), statusBadge(n.status))}${kvRow(tcT("tcSystemArch"), esc(n.arch || tcT("notReported")))}</div><p class="hint">${esc(tcT("tcLocalNote"))}</p>${tcLocalDeviceSection(n)}</div><div class="d-sec"><span class="lbl">${esc(tcT("tcPlayback"))}</span>${terminalPlaybackSection(n)}<div class="acts mt8">${tcPowerButtons(n)}</div></div>${tcHostSystemSection(n)}${tcHostMaintSection(n)}`;
+    // One card holds the device table and the live play column side by side; the
+    // former 播放概况 card repeated the same devices just to show the track name.
+    return `<div class="d-sec"><span class="lbl">${esc(tcT("tcLocalPlayback"))}</span><p class="hint">${esc(tcT("tcLocalNote"))}</p>${tcLocalDeviceSection(n)}<div class="acts mt8">${tcPowerButtons(n)}</div></div>
+      <div class="d-sec"><span class="lbl">${esc(tcT("tcOverview"))}</span><div class="kv">${kvRow(tcT("tcConnection"), statusBadge(n.status))}${kvRow(tcT("tcSystemArch"), esc(n.arch || tcT("notReported")))}</div></div>${tcHostSystemSection(n)}${tcHostMaintSection(n)}`;
   }
   let html = `<nav class="tc-tabs" aria-label="${esc(tcT("tcNodeDetails"))}">${[["overview", tcT("tcOverview")], ["services", tcT("installedServices")], ["maintenance", tcT("tcMaintenance")]].map(([key, name]) => `<button class="btn ghost sm ${TC.detailTab === key ? "active" : ""}" data-act="tc-detail-tab" data-tab="${key}" aria-pressed="${TC.detailTab === key}">${esc(name)}</button>`).join("")}</nav>`;
   if (n.status !== "online") html += `<div class="banner warn">${esc(tcT("tcOfflineWarning", { time: tcAgo(n.last_seen) }))}</div>`;
@@ -1302,8 +1307,12 @@ async function nodePower(id, action) {
 // a card of its own for the server host, which put a reboot button one scroll away from
 // the now-playing strip; the drawer answers the same need with the node named in it.
 function terminalPlaySummary(p) {
-  if (!p) return `<span class="hint">${esc(tcT("tcPlaybackFailed"))}</span>`;
-  return `<span>${esc(p.connected ? p.title ? p.title : tcT(p.state === "paused" ? "tcPaused" : "tcZATNoTrack") : tcT("tcZATDisconnected"))}</span><span class="hint">${esc([p.artist, p.album].filter(Boolean).join(" · "))}</span>`;
+  const line = !p ? `<span class="hint">${esc(tcT("tcPlaybackFailed"))}</span>`
+    : `<span>${esc(p.connected ? p.title ? p.title : tcT(p.state === "paused" ? "tcPaused" : "tcZATNoTrack") : tcT("tcZATDisconnected"))}</span><span class="hint">${esc([p.artist, p.album].filter(Boolean).join(" · "))}</span>`;
+  const format = p && p.connected && (p.rate || p.source_bits)
+    ? `<span class="sub mono">${esc([[p.rate ? I18n.number(p.rate / 1000, { maximumFractionDigits: 1 }) + " kHz" : "", p.source_bits ? p.source_bits + " bit" : "", p.channels ? I18n.number(p.channels) + " ch" : ""].filter(Boolean).join(" · "),
+        p.volume != null ? "♪ " + I18n.number(p.volume) + "%" : ""].filter(Boolean).join(" · "))}</span>` : "";
+  return `<span${!p ? ` title="${esc(tcT("tcDevPlayPending"))}"` : ""}>${line}${format}</span>`;
 }
 function terminalPlaybackSection(n) {
   const id = n.node_id, devices = S.nodeDevs[id];

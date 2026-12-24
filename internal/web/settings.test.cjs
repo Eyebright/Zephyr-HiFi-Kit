@@ -37,7 +37,7 @@ function harness({ qr = false } = {}) {
     setTimeout: () => 1, clearTimeout() {}, setInterval: () => 1, clearInterval() {},
     MutationObserver: class { observe() {} disconnect() {} },
     document: { hidden: false, addEventListener() {}, querySelector: s => elements.get(s) || null, querySelectorAll: () => [] },
-    navigator: {}, location: { protocol: "http:", host: "localhost" },
+    navigator: {}, location: { protocol: "http:", host: "localhost", origin: "http://localhost:8080" },
     fetch: async (route, opts = {}) => {
       h.calls.push({ method: opts.method || "GET", route });
       if (h.fetchHandler) return h.fetchHandler(route, opts);
@@ -318,7 +318,7 @@ test("damaged-tag repair does not write while an endpoint is playing", async () 
 test("authorization is last and removed account/protocol sections fall back safely", () => {
   const h = harness();
   const sections = JSON.parse(h.run("JSON.stringify(SETTINGS_SECTIONS.map(s => s[0]))"));
-  assert.deepEqual(sections, ["profile", "folders", "maintenance", "about", "authorization"]);
+  assert.deepEqual(sections, ["profile", "folders", "packages", "maintenance", "about", "authorization"]);
   assert.equal(h.run("typeof settingsAccountsShell"), "undefined");
   assert.equal(h.run("typeof settingsProtocolsShell"), "undefined");
   for (const section of ["accounts", "protocols"]) {
@@ -327,10 +327,7 @@ test("authorization is last and removed account/protocol sections fall back safe
     assert.doesNotMatch(h.html, /音乐服务账号|协议说明/);
   }
   const shell = h.run("shellSettings()");
-  assert.doesNotMatch(shell, /settings-block-packages|settings-content-packages|data-anchor="packages"/);
-  h.open("packages");
-  assert.equal(h.run("SETTINGS.section"), "profile", "软件包与源 moved to the devices sub-menu and falls back");
-
+  assert.match(shell, /settings-block-packages/);
   h.open("about");
   assert.match(h.html, /关于我们/);
   assert.match(h.html, /id="upd-body"/);
@@ -481,41 +478,13 @@ test("about includes product, existing links, copyleft license terms and qualifi
   assert.match(h.html, /第三方组件遵循各自许可/);
   assert.match(h.html, /商标归各自权利人所有/);
   assert.match(h.html, /不表示获得 Apple、腾讯、Signalyst 或其他权利人的官方授权、认证、背书或合作/);
-  assert.match(h.html, /当前尚未提供 QPlay 组件/);
-  assert.match(h.html, /Music Player Daemon 开源项目/);
-  assert.match(h.html, /shairport-sync \/ nqptp 开源项目/);
-  assert.match(h.html, /upmpdcli、MPD 开源项目/);
-  assert.match(h.html, /gmrender-resurrect 开源项目/);
-  assert.match(h.html, /需自备预编译包或源码构建/);
-  assert.match(h.html, /Signalyst networkaudiod 厂商组件，公开获取渠道为厂商官方发布；非开源/);
-  assert.match(h.html, /随本项目源代码公开，采用 AGPL-3.0 许可/);
+  assert.doesNotMatch(h.run("settingsAboutShell()"), /当前尚未提供 QPlay 组件|Music Player Daemon 开源项目/, "the component-source table lives in 组件与软件包 now");
   assert.match(h.html, /不表示任何服务已安装或正在运行/);
   assert.match(h.html, /公开可获取不等于开源或可自由再分发/);
   assert.match(h.html, /在适用法律允许的范围内/);
   assert.match(h.html, /仅使用合法授权的音源与服务/);
-  assert.doesNotMatch(h.run("settingsAboutShell()"), /<input|尚未接入|暂无可用授权入口|data-act="tc-goto"/);
-});
-
-test("about groups all twelve component sources in one list and makes the disclaimer explicit", () => {
-  const h = harness();
-  const html = h.run("settingsAboutShell()");
-  const sources = html.match(/<section[^>]+aria-labelledby="settings-component-title">[\s\S]*?<\/section>/)?.[0];
-  assert.ok(sources);
-  assert.deepEqual([...sources.matchAll(/<dt>([^<]+)<\/dt>/g)].map(m => m[1]), ["QPlay", "MPD", "AirPlay", "UPnP / OpenHome", "UPnP/DLNA 渲染", "Roon Bridge", "HQPlayer NAA", "Spotify Connect", "LMS / Squeezebox", "多房间同步", "Qobuz Connect", "ZAT"]);
-  assert.equal((sources.match(/<dd>/g) || []).length, 12);
-  assert.equal((html.match(/<section /g) || []).length, 4);
-  assert.doesNotMatch(html, /<article|settings-capability|协议能力与来源|前往终端中心/);
-  const plugin = html.match(/<section class="card" aria-labelledby="settings-plugin-title">[\s\S]*?<\/section>/)?.[0];
-  assert.ok(plugin, "the agent plugin card is rendered");
-  assert.deepEqual([...plugin.matchAll(/<dt>([^<]+)<\/dt>/g)].map(m => m[1]), ["Windows amd64", "Linux amd64", "Linux arm64"]);
-  assert.deepEqual([...plugin.matchAll(/<dd class="mono">([^<]+)<\/dd>/g)].map(m => m[1]), [
-    "Zephyr-HiFi-Kit-mcp-plugin-&lt;server-version&gt;-windows-amd64.zip",
-    "Zephyr-HiFi-Kit-mcp-plugin-&lt;server-version&gt;-linux-amd64.zip",
-    "Zephyr-HiFi-Kit-mcp-plugin-&lt;server-version&gt;-linux-arm64.zip"
-  ]);
-  assert.match(plugin, /scripts\/build-plugin\.sh/);
-  assert.equal((plugin.match(/target="_blank"/g) || []).length, 2);
-  const disclaimer = html.match(/<section class="card settings-disclaimer"[^>]+>[\s\S]*?<\/section>/)?.[0];
+  assert.match(h.html, /仅使用合法授权的音源与服务/);
+  const disclaimer = h.html.match(/<section class="card settings-disclaimer"[^>]+>[\s\S]*?<\/section>/)?.[0];
   assert.ok(disclaimer);
   assert.match(disclaimer, /<h3 id="settings-disclaimer-title">[^]*?免责声明<\/h3>/);
   // S5: the five statements fold behind a one-line summary; nothing is deleted.
@@ -523,6 +492,39 @@ test("about groups all twelve component sources in one list and makes the discla
   for (const heading of ["许可与归属", "非官方关联", "支持边界", "无担保与责任限制", "合法使用"]) {
     assert.ok(disclaimer.includes(`<strong>${heading}：</strong>`));
   }
+  assert.doesNotMatch(h.run("settingsAboutShell()"), /<input|尚未接入|暂无可用授权入口|data-act="tc-goto"/);
+});
+
+test("组件与软件包 hosts the twelve component sources outside the about page", () => {
+  const h = harness();
+  const html = h.run("settingsComponentsShell()");
+  const sources = html.match(/<dl class="settings-component-list">[\s\S]*?<\/dl>/)?.[0];
+  assert.ok(sources);
+  assert.deepEqual([...sources.matchAll(/<dt>([^<]+)<\/dt>/g)].map(m => m[1]), ["QPlay", "MPD", "AirPlay", "UPnP / OpenHome", "UPnP/DLNA 渲染", "Roon Bridge", "HQPlayer NAA", "Spotify Connect", "LMS / Squeezebox", "多房间同步", "Qobuz Connect", "ZAT"]);
+  assert.equal((sources.match(/<dd>/g) || []).length, 12);
+  // The manageable inventory stays the 软件包与源 page; the section only points there.
+  assert.doesNotMatch(html, /id="cat-apps"/);
+  assert.match(html, /软件包与源/);
+  const zhTw = h.run(`I18n.setPreference("zh-TW"); const s = SETTINGS_SECTIONS.find(x => x[0] === "packages")[1]; I18n.setPreference("zh-CN"); s`);
+  assert.equal(zhTw, "元件與軟體套件");
+});
+
+test("the MCP card is an operations sheet: config for this host, tools, assets", () => {
+  const h = harness();
+  const html = h.run("settingsAboutShell()");
+  const plugin = html.match(/<section class="card" aria-labelledby="settings-plugin-title">[\s\S]*?<\/section>/)?.[0];
+  assert.ok(plugin, "the agent plugin card is rendered");
+  assert.match(plugin, /HIFIHUB_BASE_URL&quot;: &quot;http:\/\/localhost:8080&quot;/, "the example points at the host serving this console");
+  assert.match(plugin, /hifihub-mcp\.exe/);
+  assert.match(plugin, /data-act="settings-mcp-copy"/);
+  assert.match(plugin, /HIFIHUB_SESSION_COOKIE/);
+  assert.match(plugin, /list_playback_devices → play_track → player_status/);
+  const dts = [...plugin.matchAll(/<dt>([^<]+)<\/dt>/g)].map(m => m[1]).filter(x => x.includes("amd64") || x.includes("arm64"));
+  assert.deepEqual(dts, ["Windows amd64", "Linux amd64", "Linux arm64"]);
+  assert.ok(plugin.includes("Zephyr-HiFi-Kit-mcp-plugin-&lt;server-version&gt;-windows-amd64.zip"));
+  assert.ok(plugin.includes("Zephyr-HiFi-Kit-mcp-plugin-&lt;server-version&gt;-linux-arm64.zip"));
+  assert.match(plugin, /scripts\/build-plugin\.sh/);
+  assert.equal((plugin.match(/target="_blank"/g) || []).length, 2);
 });
 
 test("server self-update is merged into the about product card only", () => {
@@ -541,7 +543,7 @@ test("server self-update is merged into the about product card only", () => {
   assert.match(maintenance, /^<section class="card"><h3>音乐数据概况<\/h3><div id="settings-maintenance-counts"/);
   assert.equal((shell.match(/settings-maintenance-counts/g) || []).length, 1);
   assert.match(maintenance, /音乐数据备份/);
-  assert.equal((about.match(/<section /g) || []).length, 4);
+  assert.equal((about.match(/<section /g) || []).length, 3, "product, MCP and disclaimer: the component table moved to 组件与软件包");
 });
 
 test("disabled self-update hides only its region and recovers without hiding product details", async () => {

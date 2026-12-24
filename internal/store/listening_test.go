@@ -165,6 +165,51 @@ func TestListeningHistorySnapshotMigration(t *testing.T) {
 	}
 }
 
+func TestListeningGroupArtistBackfill(t *testing.T) {
+	path, db := listeningHistoryFixture(t, true)
+	// The fixture predates the column; migrate adds it in a real database.
+	if _, err := db.Exec(`ALTER TABLE tracks ADD COLUMN album_artist TEXT NOT NULL DEFAULT '';
+		ALTER TABLE tracks ADD COLUMN album_group_artist TEXT NOT NULL DEFAULT '';
+		ALTER TABLE play_history ADD COLUMN group_artist TEXT NOT NULL DEFAULT ''`); err != nil {
+		t.Fatal(err)
+	}
+	// 'measured' is the new-format row that already carries the snapshot; the rest
+	// predate the column and must be resolved from the catalog on first boot.
+	if _, err := db.Exec(`UPDATE tracks SET album_artist='Album Artist', album_group_artist='Group Artist' WHERE id='t1';
+		UPDATE play_history SET group_artist='Group Artist' WHERE id='measured'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	st, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	rows, err := st.DB.Query(`SELECT id,group_artist FROM play_history`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	got := map[string]string{}
+	for rows.Next() {
+		var id, group string
+		if err := rows.Scan(&id, &group); err != nil {
+			t.Fatal(err)
+		}
+		got[id] = group
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"legacy": "Group Artist", "partial": "Group Artist", "saved": "Group Artist",
+		"measured": "Group Artist", "measured-empty": "Group Artist", "missing-partial": "", "missing": ""}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("group artists=%+v, want %+v", got, want)
+	}
+}
+
 func playbackDeviceStateFixture(t *testing.T) (string, *sql.DB) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "legacy-devices.db")

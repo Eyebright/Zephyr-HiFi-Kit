@@ -1572,8 +1572,8 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 			sessionID, nodeID, "zat", "library", string(zat.StatePlaying), string(format.Format), 100, device, target.DeviceKey, now)
 		historyID := "h-" + uuid.NewString()
 		_, historyErr := s.db.Exec(`INSERT INTO play_history
-		(id,node_id,device_key,track_id,started_at,title,artist,album,genre,cover_hash,measured) VALUES(?,?,?,?,?,?,?,?,?,?,1)`,
-			historyID, nodeID, target.DeviceKey, trackID, now, track.Title, track.Artist, track.Album, track.Genre, track.CoverHash)
+		(id,node_id,device_key,track_id,started_at,title,artist,group_artist,album,genre,cover_hash,measured) VALUES(?,?,?,?,?,?,?,?,?,?,?,1)`,
+			historyID, nodeID, target.DeviceKey, trackID, now, track.Title, track.Artist, library.AlbumGroupArtistKey(track), track.Album, track.Genre, track.CoverHash)
 		if historyErr != nil {
 			slog.Warn("zat record history", "node", nodeID, "err", historyErr)
 		} else {

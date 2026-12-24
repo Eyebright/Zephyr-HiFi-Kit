@@ -214,6 +214,10 @@ func (s *Store) additiveMigrate() error {
 		{"play_history", "genre", "TEXT NOT NULL DEFAULT ''"},
 		{"play_history", "cover_hash", "TEXT NOT NULL DEFAULT ''"},
 		{"play_history", "measured", "INTEGER NOT NULL DEFAULT 0"},
+		// play_history: the album-group artist at play time. A compilation carries a
+		// different per-track artist on every file, so grouping recent albums on
+		// "artist" alone splits one release into one card per performer.
+		{"play_history", "group_artist", "TEXT NOT NULL DEFAULT ''"},
 		// app_versions: distro package name for format=apt entries.
 		{"app_versions", "apt_package", "TEXT NOT NULL DEFAULT ''"},
 		// apps: how the artifact is obtained (distro | vendor | self).
@@ -302,6 +306,9 @@ func (s *Store) additiveMigrate() error {
 		return err
 	}
 	if err := s.backfillListeningSnapshots(); err != nil {
+		return err
+	}
+	if err := s.backfillListeningGroupArtists(); err != nil {
 		return err
 	}
 	if err := s.migratePlaybackDeviceState(); err != nil {
@@ -523,6 +530,22 @@ func (s *Store) backfillListeningSnapshots() error {
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit listening snapshot backfill: %w", err)
+	}
+	return nil
+}
+
+// backfillListeningGroupArtists resolves the album-group artist for history rows
+// written before play_history.group_artist existed. The group key is snapshotted
+// at play time—like the other history metadata—so a later retag never rewrites
+// listening statistics. Rows whose track is already gone keep the empty default;
+// Listening falls back to the per-track artist snapshot for those.
+// Idempotent: it only fills empty values, so it runs on every boot without a marker.
+func (s *Store) backfillListeningGroupArtists() error {
+	if _, err := s.DB.Exec(`UPDATE play_history SET group_artist=COALESCE(NULLIF(t.album_group_artist,''),
+		COALESCE(NULLIF(t.album_artist,''),t.artist))
+		FROM tracks t WHERE t.id=play_history.track_id AND play_history.group_artist=''
+		AND COALESCE(NULLIF(t.album_group_artist,''),COALESCE(NULLIF(t.album_artist,''),t.artist))<>''`); err != nil {
+		return fmt.Errorf("backfill listening group artists: %w", err)
 	}
 	return nil
 }

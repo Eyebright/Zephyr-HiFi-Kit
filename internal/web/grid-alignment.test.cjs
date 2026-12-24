@@ -169,6 +169,27 @@ test("overview rows show everything when the library is short", () => {
   assert.doesNotMatch(h.html("ov-recent"), /undefined|NaN/);
 });
 
+test("recent album cards group on the release artist snapshot", () => {
+  const h = harness();
+  h.run(`
+    S.view = "overview"; S.search = ""; OV.loaded = true; OV.tracksError = false; OV.recentTab = "recent";
+    OV.recentMore = false; OV.addedMore = false;
+    S.tracks = [
+      { id: 'x1', artist: '歌手甲', album_group_artist: '天笈乐团', album: '天笈宝鉴', duration_ms: 1000, decodable: true, added_at: 1 },
+      { id: 'x2', artist: '歌手乙', album_group_artist: '天笈乐团', album: '天笈宝鉴', duration_ms: 1000, decodable: true, added_at: 2 }];
+    OV.data = { listen_ms: 1000, track_count: 2, album_count: 1, artist_count: 2, unmeasured_plays: 0, genres: [], artists: [],
+      recent_albums: [{ artist: '天笈乐团', album: '天笈宝鉴', last_played_at: 99, cover_hash: 'c1', track_count: 2 }] };
+    paintOvRecent();
+  `);
+  const html = h.html("ov-recent");
+  assert.equal((html.match(/<article class="ov-album">/g) || []).length, 1);
+  assert.ok(html.includes("天笈乐团"), "the card shows the group artist, not one performer");
+  assert.ok(h.run(`const _g = albumGroups().find(g => g.album === '天笈宝鉴'); document.getElementById("ov-recent").innerHTML.includes('data-ak="' + esc(JSON.stringify([_g.artist, _g.album])) + '"')`),
+    "the card links to the library album group");
+  h.run(`OV.data.recent_albums = [{ artist: '独唱丙', album: '旧专辑', last_played_at: 98, cover_hash: 'c2', track_count: 1 }]; paintOvRecent()`);
+  assert.ok(h.html("ov-recent").includes("独唱丙"), "a pre-snapshot row falls back to its artist");
+});
+
 test("the recent card offers a frequent view and a paged single-track history drill", async () => {
   const h = harness();
   h.seedOverview(); h.columns = 6;

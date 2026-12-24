@@ -49,7 +49,7 @@ const SETTINGS = {
   section: "profile", session: null, sessionError: "", authBusy: false,
   epoch: 0, refreshSeq: 0, sessionSeq: 0, authSeq: 0, busy: new Set(), mounts: [], counts: new Map(),
   discoveries: null, ignoredOpen: false,
-  maintenance: null, metadataPreview: null, metadataSeq: 0, observer: null, pendingJump: "",
+  maintenance: null, metadataPreview: null, metadataSeq: 0, albumRegroupPreview: null, albumRegroupSeq: 0, observer: null, pendingJump: "", eq: null, mcpConfig: "",
   loaded: new Set()
 };
 // The connect-info card paints from one /settings/tls read: https_addr carries the
@@ -60,6 +60,7 @@ const CONNECT = { tls: null, busy: false, error: "" };
 const SETTINGS_SECTIONS = settingsTranslatedList([
   ["profile", "管理员与偏好", "user"],
   ["folders", "音乐文件夹", "folder"],
+  ["packages", "组件与软件包", "box"],
   ["maintenance", "备份与维护", "database"],
   ["about", "关于我们", "info"],
   ["authorization", "授权信息", "shield"]
@@ -222,6 +223,7 @@ function settingsSectionShell(id = SETTINGS.section) {
     case "profile": return typeof experienceProfileShell === "function" ? experienceProfileShell() : settingsNote("管理员资料界面尚未加载，请刷新页面。", "warn");
     // 授权信息只保留签发与验签材料；手机与平板接入卡已移到「关于我们」顶部。
     case "authorization": return settingsNote("公钥仅用于验签；签发私钥不生成、上传或导出。") + shellKeys();
+    case "packages": return settingsComponentsShell();
     case "maintenance": return settingsMaintenanceShell();
     // 怎么连接卡放在「关于我们」顶部：它决定手机、平板如何连到这台服务端，
     // 是日常最常查到的信息；下面紧跟产品、组件来源、插件与免责声明。
@@ -1675,27 +1677,84 @@ async function settingsBaiduReauthSave() {
   settingsBaiduPaint();
 }
 
-function settingsAboutShell() {
-  const components = [
-    ["QPlay", "当前尚未提供 QPlay 组件，不包含腾讯官方实现。"],
-    ["MPD", "Music Player Daemon 开源项目，可从项目公开发布或 Linux APT 软件源获取。"],
-    ["AirPlay", "shairport-sync / nqptp 开源项目，AirPlay 1 / AirPlay 2 接收端（RAOP），可从项目公开发布或支持的软件源获取。"],
-    ["UPnP / OpenHome", "upmpdcli、MPD 开源项目，可从项目公开发布或 Linux APT 软件源获取。"],
-    ["UPnP/DLNA 渲染", "gmrender-resurrect 开源项目，支持到 24/192 hi-res；bookworm 无现成包，需自备预编译包或源码构建。"],
-    ["Roon Bridge", "Roon Labs 厂商组件，RAAT 端点；公开获取渠道为厂商官方发布，非开源，受厂商许可约束；经签名本地包导入安装。"],
-    ["HQPlayer NAA", "Signalyst networkaudiod 厂商组件，公开获取渠道为厂商官方发布；非开源，受厂商许可约束。"],
-    ["Spotify Connect", "librespot 开源项目，可由 moode 软件源或自备构建获取；运行后可被 Spotify App 发现。"],
-    ["LMS / Squeezebox", "Squeezelite 开源项目，可从 Linux APT 软件源获取。"],
-    ["多房间同步", "Snapcast（snapclient）开源项目，可从 Linux APT 软件源获取；与 snapserver 时间同步。"],
-    ["Qobuz Connect", "qbzd 厂商组件，bit-perfect 端点；公开获取渠道为厂商官方发布，非开源，受厂商许可约束；经签名本地包导入安装。"],
-    ["ZAT", "Zephyr HiFi Kit 自有音频传输实现，随本项目源代码公开，采用 AGPL-3.0 许可。"]
+// 组件与软件包: the static component-source table, moved out of 关于我们 so the
+// release notes sit beside the package inventory they describe. The manageable
+// inventory itself remains the 软件包与源 page under 播放设备.
+const SETTINGS_COMPONENT_SOURCES = [
+  ["QPlay", "当前尚未提供 QPlay 组件，不包含腾讯官方实现。"],
+  ["MPD", "Music Player Daemon 开源项目，可从项目公开发布或 Linux APT 软件源获取。"],
+  ["AirPlay", "shairport-sync / nqptp 开源项目，AirPlay 1 / AirPlay 2 接收端（RAOP），可从项目公开发布或支持的软件源获取。"],
+  ["UPnP / OpenHome", "upmpdcli、MPD 开源项目，可从项目公开发布或 Linux APT 软件源获取。"],
+  ["UPnP/DLNA 渲染", "gmrender-resurrect 开源项目，支持到 24/192 hi-res；bookworm 无现成包，需自备预编译包或源码构建。"],
+  ["Roon Bridge", "Roon Labs 厂商组件，RAAT 端点；公开获取渠道为厂商官方发布，非开源，受厂商许可约束；经签名本地包导入安装。"],
+  ["HQPlayer NAA", "Signalyst networkaudiod 厂商组件，公开获取渠道为厂商官方发布；非开源，受厂商许可约束。"],
+  ["Spotify Connect", "librespot 开源项目，可由 moode 软件源或自备构建获取；运行后可被 Spotify App 发现。"],
+  ["LMS / Squeezebox", "Squeezelite 开源项目，可从 Linux APT 软件源获取。"],
+  ["多房间同步", "Snapcast（snapclient）开源项目，可从 Linux APT 软件源获取；与 snapserver 时间同步。"],
+  ["Qobuz Connect", "qbzd 厂商组件，bit-perfect 端点；公开获取渠道为厂商官方发布，非开源，受厂商许可约束；经签名本地包导入安装。"],
+  ["ZAT", "Zephyr HiFi Kit 自有音频传输实现，随本项目源代码公开，采用 AGPL-3.0 许可。"]
+];
+function settingsComponentsShell() {
+  return settingsHTML`<section class="card"><h3>${icon("speaker", 17)} ${settingsT("组件来源与获取渠道")}</h3><p class="settings-small">${settingsT("可管理的软件包、部署模板与更新链路在「播放设备 › 软件包与源」。")}</p><dl class="settings-component-list">${SETTINGS_COMPONENT_SOURCES.map(([name, source]) => settingsHTML`<div><dt>${esc(settingsT(name))}</dt><dd>${esc(settingsT(source))}</dd></div>`).join("")}</dl></section>`;
+}
+// The MCP card is an operations sheet, not marketing copy: it states the transport,
+// generates the client config against the address this console is actually served from,
+// and lists the tools so an operator can wire an agent without leaving the page.
+const SETTINGS_MCP_TOOLS = [
+  ["发现", "list_nodes · list_playback_devices · list_devices"],
+  ["播放控制", "play_track · pause · resume · stop · seek · set_volume · select_device"],
+  ["队列", "queue_get · queue_set · queue_enqueue · queue_next · queue_prev · queue_jump · queue_mode"],
+  ["检索", "search_library（albums / tracks / artists / genres / years）· player_status"],
+  ["均衡", "eq_get · eq_set"],
+];
+function settingsMcpCard() {
+  const origin = (typeof location !== "undefined" && location.origin && location.origin !== "null") ? location.origin : "http://127.0.0.1:8080";
+  SETTINGS.mcpConfig = JSON.stringify({
+    mcpServers: {
+      "hifihub-player": {
+        command: "C:/hifihub-player/bin/hifihub-mcp.exe",
+        env: { HIFIHUB_BASE_URL: origin }
+      }
+    }
+  }, null, 2);
+  const steps = [
+    "从下方链接下载对应平台的安装包并解压（SHA256SUMS 可校验完整性）。",
+    "把解压出的 hifihub-player 目录放到智能体可读的位置；Qoder 直接放入插件目录，包内 .mcp.json 已按平台指向可执行文件。",
+    "其他 MCP 客户端按下例把 command 指向包内 bin/hifihub-mcp，重启客户端后即可看到 21 个播放工具。"
   ];
+  return settingsHTML`<h3 id="settings-plugin-title">${icon("box", 17)} ${settingsT("智能体插件（MCP）")}</h3>
+    <p>${settingsT("hifihub-player 以标准输出（stdio）MCP 服务封装本服务端，供任意 MCP 客户端检索曲库并控制播放。插件版本独立于服务端版本号，安装包与服务端同版本发布。")}</p>
+    <h4>${settingsT("快速接入")}</h4><ol class="settings-mcp-steps">${steps.map(s => settingsHTML`<li>${settingsT(s)}</li>`).join("")}</ol>
+    <div class="settings-mcp-config"><div class="settings-mcp-config-head"><span class="settings-small">${settingsT("客户端配置示例（路径按实际位置修改）")}</span>${settingsButton("settings-mcp-copy", "复制配置", { icon: "copy", className: "ghost xs" })}</div><pre class="mono">${esc(SETTINGS.mcpConfig)}</pre></div>
+    <h4>${settingsT("认证")}</h4>
+    <p>${settingsT("MCP 服务与服务端同机时走 127.0.0.1 回环，自动取得管理会话，无需任何凭据。跨机部署时设置 HIFIHUB_BASE_URL 指向服务端地址，并提供 HIFIHUB_SESSION_COOKIE（已登录会话 cookie，name=value 形式）；切勿把管理员密码写入配置。")}</p>
+    <h4>${settingsT("最小调用链")}</h4>
+    <p class="mono settings-small">list_playback_devices → play_track → player_status</p>
+    <details><summary>${settingsT("21 个工具一览")}</summary><dl class="settings-component-list">${SETTINGS_MCP_TOOLS.map(([group, tools]) => settingsHTML`<div><dt>${settingsT(group)}</dt><dd class="mono">${esc(tools)}</dd></div>`).join("")}</dl><p class="settings-small">${settingsT("每台设备独立。")}</p></details>
+    <h4>${settingsT("安装包")}</h4>
+    <dl class="settings-component-list">${[["Windows amd64", "Zephyr-HiFi-Kit-mcp-plugin-<server-version>-windows-amd64.zip"], ["Linux amd64", "Zephyr-HiFi-Kit-mcp-plugin-<server-version>-linux-amd64.zip"], ["Linux arm64", "Zephyr-HiFi-Kit-mcp-plugin-<server-version>-linux-arm64.zip"]].map(([platform, asset]) => settingsHTML`<div><dt>${esc(platform)}</dt><dd class="mono">${esc(asset)}</dd></div>`).join("")}</dl>
+    <p class="settings-small">${settingsT("若当前版本的下载页尚无该资产，可用 sh scripts/build-plugin.sh 从源码构建。")}</p>
+    <p><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/latest" target="_blank" rel="noopener noreferrer">${settingsT("下载与校验和")}</a> · <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/tree/main/plugins/hifihub-player" target="_blank" rel="noopener noreferrer">${settingsT("插件说明与源码")}</a></p>`;
+}
+async function settingsMcpCopy() {
+  const text = SETTINGS.mcpConfig || "";
+  try {
+    if (typeof navigator !== "undefined" && navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      const ta = document.createElement("textarea");
+      ta.value = text; ta.setAttribute("aria-hidden", "true");
+      document.body.appendChild(ta); ta.select(); document.execCommand("copy"); ta.remove();
+    }
+    settingsToast("配置已复制到剪贴板。", "ok");
+  } catch (e) { settingsToast("复制失败，请手动选中复制。", "err"); }
+}
+function settingsAboutShell() {
   return settingsHTML`<section class="card"><h3>${icon("music", 17)} Zephyr HiFi Kit</h3><p>和风HiFi音乐播放套件</p>
       <p>${esc(settingsT("只为{name} 如沐和风，让音乐随心而动！", { name: settingsGreetName() }))}</p>
       <p><a href="https://www.zephyr.hk" target="_blank" rel="noopener noreferrer">官方网站</a> · <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit" target="_blank" rel="noopener noreferrer">源代码仓库</a></p>
       <div class="settings-about-update" id="upd-body" data-update-scope="server" role="region" aria-label="${esc(settingsT("服务端自升级"))}"><div id="upd-server"></div></div></section>
-    <section class="card" aria-labelledby="settings-component-title"><h3 id="settings-component-title">${icon("speaker", 17)} 组件来源与获取渠道</h3><dl class="settings-component-list">${components.map(([name, source]) => settingsHTML`<div><dt>${esc(settingsT(name))}</dt><dd>${esc(settingsT(source))}</dd></div>`).join("")}</dl></section>
-    <section class="card" aria-labelledby="settings-plugin-title"><h3 id="settings-plugin-title">${icon("box", 17)} 智能体插件（MCP）</h3><p>${esc(settingsT("hifihub-player 把本服务端封装为 MCP 服务，供外部智能体检索曲库并控制播放，共 21 个工具：终端与播放设备、队列与播放模式、音量、跳转、每设备均衡与曲库检索。"))}</p><p>${esc(settingsT("插件版本独立于服务端版本号；安装包与服务端同版本发布。"))}</p><dl class="settings-component-list">${[["Windows amd64", "Zephyr-HiFi-Kit-mcp-plugin-<server-version>-windows-amd64.zip"], ["Linux amd64", "Zephyr-HiFi-Kit-mcp-plugin-<server-version>-linux-amd64.zip"], ["Linux arm64", "Zephyr-HiFi-Kit-mcp-plugin-<server-version>-linux-arm64.zip"]].map(([platform, asset]) => settingsHTML`<div><dt>${esc(platform)}</dt><dd class="mono">${esc(asset)}</dd></div>`).join("")}</dl><p>${esc(settingsT("解压后把 hifihub-player 目录放入智能体的插件目录即可；包内 .mcp.json 已按平台指向对应可执行文件，并附 SHA256SUMS 供自校验。"))}</p><p>${esc(settingsT("默认连接本机 http://127.0.0.1:8080 并自动取得管理会话；远程部署需自行设置 HIFIHUB_BASE_URL 与 HIFIHUB_SESSION_COOKIE。"))}</p><p class="settings-small">${esc(settingsT("若当前版本的下载页尚无该资产，可用 sh scripts/build-plugin.sh 从源码构建。"))}</p><p><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/latest" target="_blank" rel="noopener noreferrer">${esc(settingsT("下载与校验和"))}</a> · <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/tree/main/plugins/hifihub-player" target="_blank" rel="noopener noreferrer">${esc(settingsT("插件说明与源码"))}</a></p></section>
+    <section class="card" aria-labelledby="settings-plugin-title">${settingsMcpCard()}</section>
     <section class="card settings-disclaimer" aria-labelledby="settings-disclaimer-title"><h3 id="settings-disclaimer-title">${icon("info", 17)} 免责声明</h3><details class="settings-advanced settings-disclaimer-fold"><summary>${esc(settingsT("许可、关联、支持边界、担保与合法使用共 5 条声明"))}</summary><ul class="settings-disclaimer-list">
       <li><strong>许可与归属：</strong>本项目采用 <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">GNU AGPL-3.0 许可</a>，允许商业使用，通过网络提供服务时须同时提供对应源码，复制或分发时须保留版权声明及许可声明。第三方组件遵循各自许可，项目、产品名、协议名及商标归各自权利人所有。</li>
       <li><strong>非官方关联：</strong>名称引用仅用于说明来源与兼容性，不表示获得 Apple、腾讯、Signalyst 或其他权利人的官方授权、认证、背书或合作。</li>
@@ -2226,6 +2285,7 @@ Object.assign(ACT, {
   "settings-open": ds => openSettings(ds.section || "profile"),
   "settings-anchor": ds => { SETTINGS.pendingJump = ""; settingsAnchorsJump(ds.anchor || "profile"); },
   "settings-refresh": () => refreshSettings(),
+  "settings-mcp-copy": () => settingsMcpCopy(),
   "settings-auth-submit": () => settingsAuthenticate(),
   "settings-logout": () => settingsLogout(),
   "settings-local-add": () => settingsLocalAdd(),

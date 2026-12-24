@@ -35,7 +35,9 @@ test('saving the server default language repaints the console and can be undone'
   await expect(devicesEntry).toHaveText('Devices');
   await expect(settingsEntry).toHaveText('Settings');
   await expect(page.locator('#settings-page [data-anchor="devices"]')).toHaveCount(0);
-  await expect(page.locator('#settings-page [data-anchor="packages"], #settings-block-packages')).toHaveCount(0);
+  // 组件与软件包 returned to settings as a static section (the manageable
+  // inventory still lives under 播放设备), so the anchor chip must render once.
+  await expect(page.locator('#settings-page [data-anchor="packages"]')).toHaveCount(1);
   await expect(page).toHaveTitle(/Operations Console/);
 
   // The default is server state, so the spec puts it back before the next one runs.

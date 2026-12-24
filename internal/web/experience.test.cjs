@@ -176,8 +176,7 @@ test("settings left the sidebar for a direct topbar entry and still renders ever
   assert.doesNotMatch(after, /sidebar-settings/);
   const shell = h.run("shellSettings()");
   assert.match(shell, /settings-anchors/);
-  for (const id of ["profile", "authorization", "folders", "maintenance", "about"]) assert.ok(shell.includes("settings-block-" + id), id);
-  assert.equal(shell.includes("settings-block-packages"), false, "软件包与源 no longer renders inside the settings page");
+  for (const id of ["profile", "folders", "packages", "maintenance", "about", "authorization"]) assert.ok(shell.includes("settings-block-" + id), id);
   assert.equal(h.run("SETTINGS_SECTIONS.at(-1)[0]"), "authorization");
   assert.doesNotMatch(after, /data-section="(?:accounts|protocols)"|音乐服务账号|协议说明/);
   h.run("openSettings('about')");

@@ -398,6 +398,7 @@ I18n.register("features", {
   tcDisabled: ["未开启", "未啟用", "Disabled"],
   tcPlayDevices: ["播放设备", "播放裝置", "Playback devices"],
   tcDevActivate: ["激活为播放设备", "啟用為播放裝置", "Activate as playback device"],
+  tcDevPlayPending: ["等待该设备的播放状态", "等待該裝置的播放狀態", "Waiting for this device's playback status"],
   tcDevRename: ["自定义名称", "自訂名稱", "Custom name"],
   tcDevRenamed: ["设备名称已保存。", "裝置名稱已儲存。", "Device name saved."],
   tcDevAbsent: ["未上报", "未回報", "Not reported"],
