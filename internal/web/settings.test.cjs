@@ -497,11 +497,24 @@ test("about includes product, existing links, copyleft license terms and qualifi
 
 test("组件与软件包 hosts the component sources and the full catalog", () => {
   const h = harness();
+  // A catalog snapshot so the mapping has real entries to join against.
+  h.run(`S.apps=[{app_id:"mpd",origin:"distro"},{app_id:"shairport-sync",origin:"distro"},{app_id:"nqptp",origin:"distro"},{app_id:"upmpdcli",origin:"distro"},{app_id:"gmediarender",origin:"distro",self_build_required:true},{app_id:"roonbridge",origin:"self"},{app_id:"networkaudiod",origin:"vendor"},{app_id:"librespot",origin:"distro"},{app_id:"squeezelite",origin:"distro"},{app_id:"snapclient",origin:"distro"},{app_id:"qbzd",origin:"distro"}]`);
   const html = h.run("settingsComponentsShell()");
   const sources = html.match(/<dl class="settings-component-list">[\s\S]*?<\/dl>/)?.[0];
   assert.ok(sources);
   assert.deepEqual([...sources.matchAll(/<dt>([^<]+)<\/dt>/g)].map(m => m[1]), ["QPlay", "MPD", "AirPlay", "UPnP / OpenHome", "UPnP/DLNA 渲染", "Roon Bridge", "HQPlayer NAA", "Spotify Connect", "LMS / Squeezebox", "多房间同步", "Qobuz Connect", "ZAT"]);
   assert.equal((sources.match(/<dd>/g) || []).length, 12);
+  // Every catalog-backed row carries its app_id chips; unlisted components say so.
+  const mpdRow = sources.match(/<dt>MPD<\/dt><dd>([\s\S]*?)<\/dd>/)?.[1] || "";
+  assert.ok(mpdRow.includes('class="tag-mono">mpd<'), "MPD maps to catalog id mpd");
+  const airplayRow = sources.match(/<dt>AirPlay<\/dt><dd>([\s\S]*?)<\/dd>/)?.[1] || "";
+  assert.ok(airplayRow.includes(">shairport-sync<") && airplayRow.includes(">nqptp<"), "AirPlay maps to both ids");
+  const qplayRow = sources.match(/<dt>QPlay<\/dt><dd>([\s\S]*?)<\/dd>/)?.[1] || "";
+  assert.ok(!qplayRow.includes("tag-mono"), "QPlay has no catalog entry to point at");
+  // With an empty catalog the mapping degrades to an honest 未收录 badge.
+  h.run("S.apps=[]");
+  const empty = h.run("settingsComponentsShell()");
+  assert.ok((empty.match(/未收录/g) || []).length >= 9, "unlisted catalog ids are flagged, not silently dropped");
   // The inventory moved here from the devices sub-page: catalog hosts, BOM block
   // and the lazy loader that feeds them.
   assert.match(html, /id="cat-apps"/);

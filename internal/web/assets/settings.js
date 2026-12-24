@@ -1695,27 +1695,39 @@ async function settingsBaiduReauthSave() {
 // 组件与软件包: the static component-source table, moved out of 关于我们 so the
 // release notes sit beside the package inventory they describe. The manageable
 // inventory itself remains the 软件包与源 page under 播放设备.
+// Each row names the catalog app_ids it corresponds to, so the table and the
+// component library below answer to the same identifiers; ""-less rows have no
+// catalog entry by design (bundled in the server, or not provided at all).
 const SETTINGS_COMPONENT_SOURCES = [
-  ["QPlay", "当前尚未提供 QPlay 组件，不包含腾讯官方实现。"],
-  ["MPD", "Music Player Daemon 开源项目，可从项目公开发布或 Linux APT 软件源获取。"],
-  ["AirPlay", "shairport-sync / nqptp 开源项目，AirPlay 1 / AirPlay 2 接收端（RAOP），可从项目公开发布或支持的软件源获取。"],
-  ["UPnP / OpenHome", "upmpdcli、MPD 开源项目，可从项目公开发布或 Linux APT 软件源获取。"],
-  ["UPnP/DLNA 渲染", "gmrender-resurrect 开源项目，支持到 24/192 hi-res；bookworm 无现成包，需自备预编译包或源码构建。"],
-  ["Roon Bridge", "Roon Labs 厂商组件，RAAT 端点；公开获取渠道为厂商官方发布，非开源，受厂商许可约束；经签名本地包导入安装。"],
-  ["HQPlayer NAA", "Signalyst networkaudiod 厂商组件，公开获取渠道为厂商官方发布；非开源，受厂商许可约束。"],
-  ["Spotify Connect", "librespot 开源项目，可由 moode 软件源或自备构建获取；运行后可被 Spotify App 发现。"],
-  ["LMS / Squeezebox", "Squeezelite 开源项目，可从 Linux APT 软件源获取。"],
-  ["多房间同步", "Snapcast（snapclient）开源项目，可从 Linux APT 软件源获取；与 snapserver 时间同步。"],
-  ["Qobuz Connect", "qbzd 厂商组件，bit-perfect 端点；公开获取渠道为厂商官方发布，非开源，受厂商许可约束；经签名本地包导入安装。"],
-  ["ZAT", "Zephyr HiFi Kit 自有音频传输实现，随本项目源代码公开，采用 AGPL-3.0 许可。"]
+  ["QPlay", "当前尚未提供 QPlay 组件，不包含腾讯官方实现。", []],
+  ["MPD", "Music Player Daemon 开源项目，可从项目公开发布或 Linux APT 软件源获取。", ["mpd"]],
+  ["AirPlay", "shairport-sync / nqptp 开源项目，AirPlay 1 / AirPlay 2 接收端（RAOP），可从项目公开发布或支持的软件源获取。", ["shairport-sync", "nqptp"]],
+  ["UPnP / OpenHome", "upmpdcli、MPD 开源项目，可从项目公开发布或 Linux APT 软件源获取。", ["upmpdcli", "mpd"]],
+  ["UPnP/DLNA 渲染", "gmrender-resurrect 开源项目，支持到 24/192 hi-res；bookworm 无现成包，需自备预编译包或源码构建。", ["gmediarender"]],
+  ["Roon Bridge", "Roon Labs 厂商组件，RAAT 端点；公开获取渠道为厂商官方发布，非开源，受厂商许可约束；经签名本地包导入安装。", ["roonbridge"]],
+  ["HQPlayer NAA", "Signalyst networkaudiod 厂商组件，公开获取渠道为厂商官方发布；非开源，受厂商许可约束。", ["networkaudiod"]],
+  ["Spotify Connect", "librespot 开源项目，可由 moode 软件源或自备构建获取；运行后可被 Spotify App 发现。", ["librespot"]],
+  ["LMS / Squeezebox", "Squeezelite 开源项目，可从 Linux APT 软件源获取。", ["squeezelite"]],
+  ["多房间同步", "Snapcast（snapclient）开源项目，可从 Linux APT 软件源获取；与 snapserver 时间同步。", ["snapclient"]],
+  ["Qobuz Connect", "qbzd 厂商组件，bit-perfect 端点；公开获取渠道为厂商官方发布，非开源，受厂商许可约束；经签名本地包导入安装。", ["qbzd"]],
+  ["ZAT", "Zephyr HiFi Kit 自有音频传输实现，随服务端二进制发布，不占组件库条目；源代码随本项目公开，采用 AGPL-3.0 许可。", []]
 ];
-// 组件与软件包: the whole package inventory lives here now — the static
-// component-source table on top, the manageable catalog (apps, BOMs, APT sources)
-// underneath. shellCatalog gates its own write buttons on tcManage(), which
-// refreshSettings keeps honest against the settings session.
+function settingsComponentCatalogNote(appId) {
+  const apps = Array.isArray(S.apps) ? S.apps : [];
+  const hit = apps.find(a => a.app_id === appId);
+  if (!hit) return `<span class="tag-mono">${esc(appId)}</span> ${badge(settingsT("未收录"), "muted")}`;
+  return `<span class="tag-mono">${esc(appId)}</span> ${typeof appOriginBadge === "function" ? appOriginBadge(hit.origin) : ""}${hit.self_build_required ? badge(settingsT("需自备构建"), "warn") : ""}${hit.maintainer_state === "inactive" ? badge(settingsT("维护停更"), "err") : ""}`;
+}
+// 组件与软件包: the whole package inventory lives here now — the component-source
+// table on top (each row cross-referenced to its catalog app_ids), the manageable
+// catalog (apps, BOMs, APT sources) underneath. shellCatalog gates its own write
+// buttons on tcManage(), which refreshSettings keeps honest against the settings session.
 function settingsComponentsShell() {
   const hint = settingsAdmin() ? "" : settingsHTML`<section class="card"><p class="settings-small">${settingsT("只读浏览软件包与安装源；上传、编辑与下发需先解锁管理员。")}</p></section>`;
-  return settingsHTML`<section class="card"><h3>${icon("speaker", 17)} ${settingsT("组件来源与获取渠道")}</h3><dl class="settings-component-list">${SETTINGS_COMPONENT_SOURCES.map(([name, source]) => settingsHTML`<div><dt>${esc(settingsT(name))}</dt><dd>${esc(settingsT(source))}</dd></div>`).join("")}</dl></section>` + hint + shellCatalog();
+  const table = settingsHTML`<section class="card"><h3>${icon("speaker", 17)} ${settingsT("组件来源与获取渠道")}</h3>
+    <p class="settings-small">${settingsT("每行标注其在下方组件库中的对应条目；未收录表示该组件不随组件库分发。")}</p>
+    <dl class="settings-component-list">${SETTINGS_COMPONENT_SOURCES.map(([name, source, ids]) => settingsHTML`<div><dt>${esc(settingsT(name))}</dt><dd>${ids.length ? `<div>${ids.map(id => settingsComponentCatalogNote(id)).join(" ")}</div>` : ""}<div>${esc(settingsT(source))}</div></dd></div>`).join("")}</dl></section>`;
+  return table + hint + shellCatalog();
 }
 // The MCP card is an operations sheet, not marketing copy: the server itself
 // speaks Streamable HTTP at /api/v1/mcp, so the primary path is a URL plus a
