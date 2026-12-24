@@ -9,6 +9,28 @@ Newest first; version numbers match Git tags and GitHub Releases.
 - 三段号标签（`v0.87.1`、`v0.87.2` …）= 安卓热修：只重建并发布 `Zephyr-HiFi-Kit-terminal-<版本>.apk`，服务端与终端沿用上一完整版；打标签前须把该版本同时写入 `agent/internal/androidcore/core.go` 与 `android/app/build.gradle.kts`，CI 会校验；发布后把 `docs/index.html`、`docs/zh.html` 的 APK 下载行改到新补丁号。安卓条目以 `## 0.87.1 — 安卓 …` 形式追加在本文件顶部。
 - 智能体播放插件（`plugins/hifihub-player`）随完整发布分发：`Zephyr-HiFi-Kit-mcp-plugin-<版本>-{windows-amd64,linux-amd64,linux-arm64}.zip`，插件自身保持独立 0.1.x 版本。
 
+## 1.13 — 2026-12-24
+
+**中文**
+
+- **安装器不再把状态目录钉在打包默认值（`826b66e`，PR #13）**：用 `HIFIHUB_DATA_DIR` 把曲库放在非默认目录的实例，此前每升一级就被写死的 `DATA_DIR` 与 systemd unit 夺走写权限（`attempt to write a readonly database`），心跳、告警与索引写入全部失败。安装脚本改为尊重既有配置与运维改过的 unit；zephyr.local 在 1.11/1.12 两次踩中的问题就此根治。
+- **MCP 直连端点与两档智能体令牌（`e127c69`）**：服务端自带 Streamable HTTP 的 MCP 端点 `POST /api/v1/mcp`，智能体凭 Bearer 令牌直连即可检索曲库与控制播放，无需安装任何组件。令牌在设置里生成、可吊销、明文只显示一次，分两档：只读（7 个查询工具）与播放控制（全部 21 个）；工具调用以进程内部令牌回环重放真实管理 API，档位在服务端强制。stdio 插件保留为备用通道，与端点共用同一张工具表。
+- **软件包与源迁入设置（`366fb4d`）**：播放设备侧栏去掉软件包子页，「组件与软件包」分区承载组件来源表与完整目录（组件库 / BOM / APT 源），目录随分区滚动懒加载；终端中心高级弹窗入口同步改跳。
+- **曲库页头与移动端工具栏（`6bb9b69`）**：页头不再重复「音乐库」，直接显示当前视图名（专辑 / 艺术家 / 曲目 …）；升降序按钮改为纯箭头图标；≤640px 把搜索折叠为放大镜，点开整宽展开并自动聚焦，桌面布局不变。
+- **网盘目录选择器修复（`c7185fa`）**：百度 / WebDAV 添加向导的浏览弹窗恢复默认宽度，「进入 / 选中此文件夹」操作列不再被裁掉；目录列表先按文件夹优先排序再截顶，条目多的目录不再出现"只见文件、进不去也选不了"。
+- **文档**：`README.md`、`README.cn.md`、`README.en.md`、`README.zh-Hant.md` 与 `INSTALL.md` 同步 1.13 要点与指针。
+- **统一发布**：服务端、Linux Agent、安卓核心与 APK、构建脚本、CI 默认值、容器镜像、MCP 插件、官网下载行统一指向 1.13；前端 shell 缓存保持 v108。
+
+**English**
+
+- **The installer no longer pins the state directory to the packaged default (`826b66e`, PR #13)**: instances keeping the library under `HIFIHUB_DATA_DIR` lost write access after every upgrade — a hardcoded `DATA_DIR` plus an unconditionally overwritten systemd unit turned the database read-only (`attempt to write a readonly database`), breaking heartbeats, alert scans and indexing. The script now respects the existing configuration and operator-edited units; the failure hit zephyr.local on both 1.11 and 1.12.
+- **Direct MCP endpoint with two-tier agent tokens (`e127c69`)**: the server itself speaks Streamable HTTP MCP at `POST /api/v1/mcp`; agents connect with a bearer token — no component to install. Tokens are minted and revoked in Settings, shown in plaintext once, and come in two tiers: read-only (7 query tools) and playback-control (all 21). Tool calls are replayed through the real admin API with a process-internal token, and the tier is enforced server-side. The stdio plugin remains as the fallback and shares the same tool table.
+- **Packages & sources moved into Settings (`366fb4d`)**: the devices sidebar drops its package tab; the Components & packages section now hosts the component-source table and the full catalog (apps / BOMs / APT sources), loaded lazily as the section scrolls into view.
+- **Library header and mobile toolbar (`6bb9b69`)**: page headers name the current view (Albums / Artists / Tracks …) instead of repeating "Music library"; the direction button is a bare arrow icon; on phones search collapses into a magnifier that expands full-width and focuses on tap. Desktop is unchanged.
+- **Cloud folder picker fixed (`c7185fa`)**: the Baidu / WebDAV browse dialog keeps the default width so the Enter / Select column is no longer clipped, and listings sort folders to the top before the 2000-entry cap, so crowded directories no longer show only files with nothing to enter.
+- **Docs**: `README.md`, `README.cn.md`, `README.en.md`, `README.zh-Hant.md` and `INSTALL.md` sync the 1.13 highlights and pointers.
+- **Unified release**: server, Linux agent, Android core and APK, build scripts, CI defaults, container images, MCP plugin and website download rows all point at 1.13; the shell cache stays at v108.
+
 ## 1.12 — 2026-12-24
 
 **中文**
