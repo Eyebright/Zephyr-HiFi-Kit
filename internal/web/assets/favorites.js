@@ -210,10 +210,9 @@ Object.assign(ACT, {
   "favorite-play": ds => playFavorite(favoriteRecord(ds)),
   "favorite-album-open": ds => {
     const item = favoriteRecord(ds); if (!item || item.missing) return;
-    S.libTab = "albums";
-    const state = lbState(); state.frames.splice(1);
-    state.frames.push({ get label() { return item.album || fvT("unknownAlbum"); }, query: { ...state.frames[0].query, category: "tracks", artist_mode: "album", artist: item.artist || "", album: item.album || "", page: 1, q: "" } });
-    setView("library");
+    // Same destination as the album wall: the full album page. openAlbumPage
+    // records the favorites tab as its origin, so 返回 lands back on the list.
+    openAlbumPage(item.artist || "", item.album || "");
   },
   "favorites-open": ds => { FV.kind = ds.kind === "album" ? "album" : "track"; S.libTab = "favorites"; lbFrame().query.page = 1; setView("library"); },
   "favorite-preview-kind": ds => { if (!["track", "album"].includes(ds.kind)) return; FV.previewKind = ds.kind; FV.preview = null; FV.previewError = ""; paintFavoritePreview(); return refreshFavoritePreview(); },

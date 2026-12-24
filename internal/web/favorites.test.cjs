@@ -575,3 +575,19 @@ test("toggling an album heart keeps FV.albumSet and every rendered heart in sync
   }
   assert.equal(h.calls.filter(c => c.method === "PUT" && c.route === "/favorites").length, 1);
 });
+
+test("a favorite album opens the album page and 返回 comes back to the list", () => {
+  const h = harness();
+  h.run(`S.view="library"; S.libTab="favorites"; FV.kind="album"; LB.busy=false;
+    LB.states={favorites:{frames:[{label:"我喜欢的",query:{category:"favorites",page:1,page_size:24,q:""}}]}};
+    FV.page={items:[{kind:"album",artist:"维也纳爱乐",album:"金色大厅之声",track_count:12,missing:false,decodable:true}],total:1};
+    refreshLibraryBrowser=async()=>{}; setView=v=>{S.view=v};`);
+  h.run(`ACT["favorite-album-open"]({index:0,scope:"library"})`);
+  assert.deepEqual(h.run("JSON.stringify([ALB.artist,ALB.album])"), JSON.stringify(["维也纳爱乐", "金色大厅之声"]));
+  assert.equal(h.run("S.libTab"), "albums", "the album page renders, not the old drill list");
+  assert.equal(h.run("ALB.origin.libTab"), "favorites", "back returns to the favorites list");
+  assert.equal(h.run("albumPageActive()"), true);
+  h.run("ACT['album-page-back']()");
+  assert.equal(h.run("S.libTab"), "favorites");
+  assert.equal(h.run("albumPageActive()"), false);
+});
