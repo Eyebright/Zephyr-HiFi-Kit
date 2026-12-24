@@ -9,6 +9,28 @@ Newest first; version numbers match Git tags and GitHub Releases.
 - 三段号标签（`v0.87.1`、`v0.87.2` …）= 安卓热修：只重建并发布 `Zephyr-HiFi-Kit-terminal-<版本>.apk`，服务端与终端沿用上一完整版；打标签前须把该版本同时写入 `agent/internal/androidcore/core.go` 与 `android/app/build.gradle.kts`，CI 会校验；发布后把 `docs/index.html`、`docs/zh.html` 的 APK 下载行改到新补丁号。安卓条目以 `## 0.87.1 — 安卓 …` 形式追加在本文件顶部。
 - 智能体播放插件（`plugins/hifihub-player`）随完整发布分发：`Zephyr-HiFi-Kit-mcp-plugin-<版本>-{windows-amd64,linux-amd64,linux-arm64}.zip`，插件自身保持独立 0.1.x 版本。
 
+## 1.12 — 2026-12-24
+
+**中文**
+
+- **最近在听按专辑归组（`07140c4`）**：合辑逐首播放时，主页「最近听过」会按每首歌的演唱者把同一张专辑裂成多张卡。播放历史现在随记录快照专辑组艺术家（`play_history.group_artist`，与专辑墙同一把钥匙：组合艺术家 → 专辑艺术家 → 演唱者），升级后开机按当时曲库一次性回填存量记录；曲目行、艺术家与流派排行仍按原快照统计，历史总量不因改标签而变动。注意：专辑收藏改按组艺术家记录，旧收藏可能需重新点亮。
+- **服务端本机音频详情合并（`4fc643f`）**：本机节点抽屉不再出现两张内容重复的卡——「播放设备」与「播放概况」合成一张：每台设备一行，直接带上当前曲目、输出格式（采样率 / 位深 / 声道）与音量；连接状态与系统架构移入下方「概况」块，电源操作收进卡底。
+- **设置新增「组件与软件包」（`4fc643f`、合流）**：原「关于我们」里的组件来源与获取渠道表迁到设置独立分区，与发布说明贴在一起；可管理的软件包、部署模板与更新链路仍在「播放设备 › 软件包与源」。关于我们只保留项目卡、服务端自升级与 MCP 接入指南。
+- **MCP 接入指南重写（`4fc643f`）**：设置里的智能体插件（MCP）卡从说明文字升级为可照做的操作单：三步接入、按当前访问地址生成的客户端配置示例（一键复制）、回环免凭据与远程 `HIFIHUB_SESSION_COOKIE` 的认证口径、21 个工具分组折叠、最小调用链示例。
+- **百度网盘扫描限定所选文件夹（main `c3ef237`）**：添加源时选中的音乐文件夹此前只存不用，扫描从账号根目录全盘遍历，把与挂载无关的课程、软件一并入库。现在遍历、按需入库与实时目录浏览统一收口到挂载目录（walkRoot），文件夹外条目拒绝索引并如实标记不完整；挂载探活改查所选文件夹本身。已有百度源升级后请完整重扫一次，误入库的目录会被清理。
+- **文档**：`README.md`、`README.cn.md`、`README.en.md`、`README.zh-Hant.md` 与 `INSTALL.md` 同步 1.12 要点与指针。
+- **统一发布**：服务端、Linux Agent、安卓核心与 APK、构建脚本、CI 默认值、容器镜像、MCP 插件、官网下载行统一指向 1.12；前端 shell 缓存升到 v108。
+
+**English**
+
+- **Recently-played albums group on the release artist (`07140c4`)**: playing a compilation track by track used to split one album into one card per performer on the home page. Playback history now snapshots the album-group artist (`play_history.group_artist` — the same key the album wall uses: group artist → album artist → track artist), backfilled once at startup from the catalog for older rows. Track rows and the artist/genre rankings keep the per-track snapshot, so historical totals never move with retagging. Note: album favorites are keyed on the group artist, so previously hearted compilations may need re-liking.
+- **The server host's playback card merges (`4fc643f`)**: the local node drawer no longer shows two overlapping cards. Devices and the playback summary become one table — each row carries the live track, output format (rate / bits / channels) and volume; connection state and architecture move to an overview block, power actions to the card foot.
+- **Settings gains Components & packages (`4fc643f`)**: the component origins & availability table moves out of About into its own settings section, next to the release notes it belongs to; the manageable inventory (packages, BOM templates, update chain) stays under Playback devices › Packages & sources. About now keeps the product card, self-update and the MCP guide.
+- **The MCP card becomes an operations sheet (`4fc643f`)**: three-step setup, a client config example generated against the address serving the console (with a copy button), loopback-no-credentials vs remote `HIFIHUB_SESSION_COOKIE` auth, a collapsible listing of all 21 tools and a minimal call chain.
+- **Baidu Pan scans stay inside the selected folder (main `c3ef237`)**: the folder chosen when adding a source was stored but never applied — scans walked the account root and indexed courses and software beside the music. Walking, on-demand indexing and live browsing now share one mount-root scope; out-of-folder entries are refused and reported honestly, and the mount probe checks the folder itself. Re-scan existing Baidu sources after upgrading: wrongly indexed folders will be pruned.
+- **Docs**: `README.md`, `README.cn.md`, `README.en.md`, `README.zh-Hant.md` and `INSTALL.md` sync the 1.12 highlights and pointers.
+- **Unified release**: server, Linux agent, Android core and APK, build scripts, CI defaults, container images, MCP plugin and website download rows all point at 1.12; the shell cache moves to v108.
+
 ## 1.11 — 2026-12-24
 
 **中文**

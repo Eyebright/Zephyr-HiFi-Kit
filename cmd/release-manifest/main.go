@@ -7,7 +7,7 @@
 // inside the release job (secret HIFIHUB_RELEASE_ED25519_PRIVATE) or on the
 // maintainer's machine — never on an instance.
 //
-//	go run ./cmd/release-manifest -version 1.11 -release-dir release -out docs/update/v1 \
+//	go run ./cmd/release-manifest -version 1.12 -release-dir release -out docs/update/v1 \
 //	    -key /secure/path/zephyr-update-2026a.key -min-supported 1.10
 //
 // Digests and sizes are computed from the files themselves, so a manifest can
