@@ -100,7 +100,7 @@ jobs:
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             VERSION="${GITHUB_REF_NAME#v}"
           else
-            VERSION="1.13"
+            VERSION="1.14"
           fi
           VERSION="$VERSION" sh scripts/build-release.sh
 
@@ -114,7 +114,7 @@ jobs:
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             VERSION="${GITHUB_REF_NAME#v}"
           else
-            VERSION="1.13"
+            VERSION="1.14"
           fi
           tarball=$(ls release/Zephyr-HiFi-Kit-server-*.tar.gz | head -n1)
           tar -tzf "$tarball" > /tmp/usb-bundle-list.txt
@@ -136,7 +136,7 @@ jobs:
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             VERSION="${GITHUB_REF_NAME#v}"
           else
-            VERSION="1.13"
+            VERSION="1.14"
           fi
           VERSION="$VERSION" sh scripts/build-plugin.sh
 
@@ -205,7 +205,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $version = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME.Substring(1) } else { '1.13' }
+          $version = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME.Substring(1) } else { '1.14' }
           $name = "Zephyr-HiFi-Kit-server-$version-windows-amd64"
           $zip = Join-Path $env:RUNNER_TEMP "management-artifact/$name.zip"
           if (-not (Test-Path -LiteralPath $zip -PathType Leaf)) { throw "Missing Windows release: $zip" }
@@ -325,7 +325,7 @@ jobs:
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             VERSION="${GITHUB_REF_NAME#v}"
           else
-            VERSION="1.13"
+            VERSION="1.14"
           fi
           # Inno Setup 6.3+ is required for x64compatible architecture support.
           # Try choco first (common on GitHub runners), fall back to winget.
@@ -391,7 +391,7 @@ jobs:
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             VERSION="${GITHUB_REF_NAME#v}"
           else
-            VERSION="1.13"
+            VERSION="1.14"
           fi
           TEST=1 AUDIO=1 VERSION="$VERSION" sh scripts/build-release.sh
 
@@ -404,7 +404,7 @@ jobs:
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             VERSION="${GITHUB_REF_NAME#v}"
           else
-            VERSION="1.13"
+            VERSION="1.14"
           fi
           case "$(uname -m)" in
             x86_64|amd64) want=cliairplay-linux-x86_64; goarch=amd64 ;;
@@ -527,7 +527,7 @@ jobs:
 
       - name: Cross-build armhf audio agent and terminal bundle
         env:
-          VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '1.13' }}
+          VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '1.14' }}
         run: |
           TARGETS=armhf VERSION="${VERSION#v}" sh scripts/build-audio-cross.sh
           bundle="release/Zephyr-HiFi-Kit-terminal-${VERSION#v}-audio-armhf.tar.gz"
@@ -627,7 +627,7 @@ jobs:
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             VERSION="${GITHUB_REF_NAME#v}"
           else
-            VERSION="1.13"
+            VERSION="1.14"
           fi
           VERSION="$VERSION" sh scripts/build-android.sh
 
@@ -753,7 +753,7 @@ jobs:
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             VERSION="${GITHUB_REF_NAME#v}"
           else
-            VERSION="1.13"
+            VERSION="1.14"
           fi
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
 

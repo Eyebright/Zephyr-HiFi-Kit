@@ -9,6 +9,28 @@ Newest first; version numbers match Git tags and GitHub Releases.
 - 三段号标签（`v0.87.1`、`v0.87.2` …）= 安卓热修：只重建并发布 `Zephyr-HiFi-Kit-terminal-<版本>.apk`，服务端与终端沿用上一完整版；打标签前须把该版本同时写入 `agent/internal/androidcore/core.go` 与 `android/app/build.gradle.kts`，CI 会校验；发布后把 `docs/index.html`、`docs/zh.html` 的 APK 下载行改到新补丁号。安卓条目以 `## 0.87.1 — 安卓 …` 形式追加在本文件顶部。
 - 智能体播放插件（`plugins/hifihub-player`）随完整发布分发：`Zephyr-HiFi-Kit-mcp-plugin-<版本>-{windows-amd64,linux-amd64,linux-arm64}.zip`，插件自身保持独立 0.1.x 版本。
 
+## 1.14 — 2026-12-24
+
+**中文**
+
+- **终端升级修复：音频包解包（`6ae1c3d`）**：签名清单把音频 tar.gz 行指向发布的外层终端 bundle，而旧的分发暂存把 bundle 原名登记为内层 agent 包——终端校验"通过"后在包里找不到 `hifihub-agent`，升级报"安装包内缺少 hifihub-agent"（1900 升 1.13 即败于此）。现在 pin 指向 bundle 时按 bundle 自带 SHA256SUMS 验签解包、暂存真正的内层文件；已入库的坏条目下次分发自动替换，无需手工清理。
+- **曲库导航改版（`4b9c417`、`cf7f440`）**：面包屑升格为页头标题——首段小号、当前段大号即页面名，点任意段回跳，每页少一行；作曲家、风格两页签接入与艺术家同款的首字母索引（服务端索引新增 composer/genre 模式，风格按多值标签拆分聚合，空值不建条目，旧索引升级后自动补建），点瓦片直接下钻对应专辑。
+- **我喜欢的全面增强（`0a8a21a`、`fdd3c93`、`91f8e34`）**：收藏专辑点开进入与专辑墙一致的专辑详情页（返回落回收藏列表）；曲目页头新增"推送播放"一键推送全部可播放收藏；曲目行支持多选——全选筛选结果（跨页）、加入队列、下一首播放、加到播放列表，队列顺序按收藏时间保持列表次序。
+- **组件来源与组件库一一对应（`d7139ec`）**：设置「组件与软件包」的来源表每行标注其在组件库中的 app_id 与来源档徽章（发行版/厂商/自备构建），目录未收录的明确标出；QPlay、ZAT 说明写明不分发原因。
+- **CI（`fcc4ddf`）**：Release Manifest 改由 workflow_run 链式触发，标签发布后频道清单自动重发，不再依赖手动触发。
+- **文档**：`README.md`、`README.cn.md`、`README.en.md`、`README.zh-Hant.md` 与 `INSTALL.md` 同步 1.14 要点与指针。
+- **统一发布**：服务端、Linux Agent、安卓核心与 APK、构建脚本、CI 默认值、容器镜像、MCP 插件、官网下载行统一指向 1.14。
+
+**English**
+
+- **Terminal upgrade fix: audio bundle unwrapping (`6ae1c3d`)**: the signed channel pins audio tar.gz lines to the published outer terminal bundle, and an older staging path registered that bundle under the inner agent package name — terminals verified the digest, then found no `hifihub-agent` inside, which is what failed the 1900 node's 1.13 attempt. Pinning a bundle now unwraps it (verified against the bundle's own SHA256SUMS) and stages the real inner file; poisoned dist entries are replaced automatically on the next run.
+- **Library navigation refresh (`4b9c417`, `cf7f440`)**: the breadcrumb is now the page title — earlier segments stay path-sized, the current one speaks as the heading, every page gains a row back. Composers and genres join artists on the initial-letter index (the server gains composer/genre index modes; multi-value genre tags are split and empty ones dropped; old index sets rebuild themselves on boot); tiles drill straight into matching albums.
+- **Favorites upgrades (`0a8a21a`, `fdd3c93`, `91f8e34`)**: favorite albums open the same album page as the album wall (back lands on the favorites list); the tracks tab gains a one-click "push play" for every playable favorite, plus multi-select bulk actions — select-all-filtered (across pages), enqueue, play next, add to playlist — with queue order following the favorites list, not click order.
+- **Component table maps 1:1 to the library (`d7139ec`)**: each row in Settings → Components & packages now names its catalog app_ids with origin badges (distro/vendor/self-build); ids missing from the catalog say so, and QPlay/ZAT explain why they are not distributed.
+- **CI (`fcc4ddf`)**: the Release Manifest workflow now chains off CI & Release via workflow_run, so channel documents republish automatically after tag releases.
+- **Docs**: `README.md`, `README.cn.md`, `README.en.md`, `README.zh-Hant.md` and `INSTALL.md` sync the 1.14 highlights and pointers.
+- **Unified release**: server, Linux agent, Android core and APK, build scripts, CI defaults, container images, MCP plugin and website download rows all point at 1.14.
+
 ## 1.13 — 2026-12-24
 
 **中文**

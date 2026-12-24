@@ -1,7 +1,7 @@
 ; Zephyr HiFi Kit — Windows server installer (Inno Setup 6).
 ;
 ; Compiled by scripts/build-windows-installer.sh, which CI runs on a Windows runner:
-;   iscc /DVersion=1.13 /DSourceDir="..\release\Zephyr-HiFi-Kit-server-1.13-windows-amd64" install.iss
+;   iscc /DVersion=1.14 /DSourceDir="..\release\Zephyr-HiFi-Kit-server-1.14-windows-amd64" install.iss
 ; Both /D values have defaults below, so a plain  iscc install.iss  works from a checkout whose
 ; release/ directory was filled by scripts/build-release.sh.
 ;
@@ -24,7 +24,7 @@
 
 #define MyAppName "Zephyr HiFi Kit Server"
 #ifndef Version
-  #define Version "1.13"
+  #define Version "1.14"
 #endif
 ; The staged Windows bundle from scripts/build-release.sh. It is the contract: the same directory the CI
 ; job verifies file by file, including the assertion that it carries no cliairplay directory.
