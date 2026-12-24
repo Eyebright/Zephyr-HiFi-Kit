@@ -178,7 +178,7 @@ async function refreshFavoriteLibrary(seq) {
 }
 function paintFavoriteLibrary() {
   const root = $("#lb-body"), p = FV.page; if (!root || !p) return;
-  root.innerHTML = `<div class="fav-heading">${favoriteTabs(FV.kind, "favorite-library-kind")}<label class="fav-query">${esc(fvT("favSearch"))}<input class="inp" type="search" id="fav-search" data-voice value="${esc(lbFrame().query.q)}" placeholder="${esc(fvT("favSearchPlaceholder"))}"></label><button class="btn sm" data-act="favorite-search">${esc(fvT("search"))}</button><span class="hint">${esc(fvT("favCount", { count: I18n.number(p.total) }))}</span></div>` +
+  root.innerHTML = `<div class="fav-heading">${favoriteTabs(FV.kind, "favorite-library-kind")}<label class="fav-query">${esc(fvT("favSearch"))}<input class="inp" type="search" id="fav-search" data-voice value="${esc(lbFrame().query.q)}" placeholder="${esc(fvT("favSearchPlaceholder"))}"></label><button class="btn sm" data-act="favorite-search">${esc(fvT("search"))}</button><span class="hint">${esc(fvT("favCount", { count: I18n.number(p.total) }))}</span>${FV.kind === "track" ? `<button class="btn sm" data-act="favorite-push-all" ${p.total ? "" : "disabled"}>${icon("send", 14)} ${esc(fvT("favPushAll"))}</button>` : ""}</div>` +
     (p.items.length ? `<div class="fav-list">${p.items.map((item, index) => favoriteRow(item, index, "library")).join("")}</div>` : empty("heart", fvT(lbFrame().query.q ? "favNoMatches" : "favEmpty"), "", true));
   const pages = Math.max(1, Math.ceil(p.total / p.page_size));
   $("#lb-pages").innerHTML = `<div class="lb-pagination"><span>${esc(fvT("pageItems", { page: I18n.number(p.page), pages: I18n.number(pages), count: I18n.number(p.total) }))}</span><button class="btn sm" data-act="lb-page" data-page="${p.page - 1}" ${p.page <= 1 ? "disabled" : ""}>${esc(fvT("previousPage"))}</button><button class="btn sm" data-act="lb-page" data-page="${p.page + 1}" ${p.page >= pages ? "disabled" : ""}>${esc(fvT("nextPage"))}</button></div>`;
@@ -218,7 +218,17 @@ Object.assign(ACT, {
   "favorite-preview-kind": ds => { if (!["track", "album"].includes(ds.kind)) return; FV.previewKind = ds.kind; FV.preview = null; FV.previewError = ""; paintFavoritePreview(); return refreshFavoritePreview(); },
   "favorite-preview-refresh": refreshFavoritePreview,
   "favorite-library-kind": ds => { if (!["track", "album"].includes(ds.kind)) return; FV.kind = ds.kind; lbFrame().query.page = 1; return refreshLibraryBrowser(); },
-  "favorite-search": () => { lbFrame().query.q = $("#fav-search").value; lbFrame().query.page = 1; return refreshLibraryBrowser(); }
+  "favorite-search": () => { lbFrame().query.q = $("#fav-search").value; lbFrame().query.page = 1; return refreshLibraryBrowser(); },
+  "favorite-push-all": async () => {
+    if (S.libTab !== "favorites" || FV.kind !== "track") return;
+    const q = lbFrame().query.q || "";
+    try {
+      const res = await api("GET", "/favorites/select?" + new URLSearchParams({ q }));
+      const ids = Array.isArray(res?.track_ids) ? res.track_ids : [];
+      if (!ids.length) { toast(fvT("favPushEmpty"), "warn"); return; }
+      await openPushPicker({ trackIDs: ids, label: fvT("favPushAllLabel", { count: I18n.number(ids.length) }) });
+    } catch (e) { toast(e.message || fvT("favReadTrackFailed"), "err"); }
+  }
 });
 document.addEventListener("profile-updated", paintFavoritePreview);
 document.addEventListener("keydown", e => { if (e.target.id === "fav-search" && e.key === "Enter") { e.preventDefault(); ACT["favorite-search"](); } });

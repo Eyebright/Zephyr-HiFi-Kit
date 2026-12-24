@@ -214,6 +214,9 @@ I18n.register("features", {
   favNoMatches: ["没有匹配的收藏", "沒有符合的收藏", "No matching favorites"],
   favEmpty: ["还没有收藏，播放时点亮爱心或收藏整张专辑。", "尚無收藏，請在播放時點選愛心或收藏整張專輯。", "No favorites yet. Tap the heart during playback or save an entire album."],
   favNoPlayable: ["收藏仍保留，但当前没有可播放文件", "收藏仍保留，但目前沒有可播放的檔案", "Favorite retained, but no playable files are currently available"],
+  favPushAll: ["推送播放", "推送播放", "Push play"],
+  favPushAllLabel: ["我喜欢的 · {count} 首", "我喜歡的 · {count} 首", "Favorites · {count} tracks"],
+  favPushEmpty: ["没有可推送播放的收藏曲目", "沒有可推送播放的收藏曲目", "No playable favorites to push"],
   favReadTrackFailed: ["无法读取收藏曲目", "無法讀取收藏曲目", "Could not load the favorite track"],
   // The host row's default alias renders as this, so the machine the server runs on is
   // named in the page language rather than in whatever Chinese text the row was created with.

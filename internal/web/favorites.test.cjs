@@ -591,3 +591,22 @@ test("a favorite album opens the album page and 返回 comes back to the list", 
   assert.equal(h.run("S.libTab"), "favorites");
   assert.equal(h.run("albumPageActive()"), false);
 });
+
+test("the favorites track header pushes every playable favorite", async () => {
+  const h = harness();
+  h.override = (method, route) => route.startsWith("/favorites/select?") ? { track_ids: ["c", "a"], total: 2 } : undefined;
+  h.run(`S.view="library"; S.libTab="favorites"; FV.kind="track"; LB.busy=false;
+    LB.states={favorites:{frames:[{label:"我喜欢的",query:{category:"favorites",page:1,page_size:24,q:""}}]}};
+    FV.page={items:[{kind:"track",track_id:"a",title:"甲",artist:"A",album:"X",decodable:true,missing:false}],total:2};
+    refreshLibraryBrowser=async()=>{}; setView=v=>{S.view=v};
+    paintFavoriteLibrary();`);
+  assert.match(h.elements.get("#lb-body").innerHTML, /data-act="favorite-push-all"/, "the track tab offers a bulk push");
+  h.run("FV.kind='album'; paintFavoriteLibrary()");
+  assert.doesNotMatch(h.elements.get("#lb-body").innerHTML, /favorite-push-all/, "album rows already push whole albums");
+  h.run("FV.kind='track'; paintFavoriteLibrary()");
+  h.calls.length = 0; h.pushed.length = 0;
+  await h.run(`ACT["favorite-push-all"]()`);
+  assert.deepEqual(h.calls.map(c => c.route), ["/favorites/select?q="]);
+  assert.deepEqual(h.pushed[0].trackIDs, ["c", "a"]);
+  assert.match(h.pushed[0].label, /我喜欢的 · 2 首/);
+});

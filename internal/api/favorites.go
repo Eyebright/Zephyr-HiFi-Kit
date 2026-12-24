@@ -226,3 +226,24 @@ func (a *API) writeFavorite(w http.ResponseWriter, r *http.Request, save bool) {
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"saved": save})
 }
+
+// selectFavoriteTracks answers the 我喜欢的-曲目 bulk push: every playable
+// favorite under the current search filter, in one shot.
+func (a *API) selectFavoriteTracks(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if a.lib == nil {
+		writeErrorCode(w, http.StatusServiceUnavailable, "library_unavailable", "媒体库未启用")
+		return
+	}
+	v, err := favoriteQueryValues(r, "q")
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	ids, err := a.lib.SelectFavoriteTracks(library.FavoriteQuery{Q: v.Get("q")})
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"track_ids": ids, "total": len(ids)})
+}

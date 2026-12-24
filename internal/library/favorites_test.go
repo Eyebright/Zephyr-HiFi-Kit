@@ -389,3 +389,33 @@ func TestBrowseFavoriteFlagsCoverTrackAndAlbumRows(t *testing.T) {
 		}
 	}
 }
+
+func TestSelectFavoriteTracks(t *testing.T) {
+	s, m := favoriteFixture(t)
+	seedFavoriteTrack(t, s, m, "a", "蓝色", "X", "", "Album1", true)
+	seedFavoriteTrack(t, s, m, "b", "不可解码", "Y", "", "Album2", false)
+	seedFavoriteTrack(t, s, m, "c", "蓝色二期", "Z", "", "Album3", true)
+	for _, id := range []string{"a", "b", "c"} {
+		mustSaveFavorite(t, s, FavoriteRequest{Kind: "track", TrackID: id})
+	}
+	// A favorite whose file left the library must not join the queue.
+	favoriteExec(t, s, `INSERT INTO tracks(id,source_id,path,rel_path,title,artist,album,duration_ms,codec,decodable,scanned_at)
+		VALUES('gone',?,'/test/gone.flac','gone.flac','gone','G','',60000,'flac',1,1)`, m)
+	mustSaveFavorite(t, s, FavoriteRequest{Kind: "track", TrackID: "gone"})
+	favoriteExec(t, s, `DELETE FROM tracks WHERE id='gone'`)
+
+	ids, err := s.SelectFavoriteTracks(FavoriteQuery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(ids, []string{"c", "a"}) {
+		t.Fatalf("select all=%v want [c a] (decodable only, newest favorite first)", ids)
+	}
+	ids, err = s.SelectFavoriteTracks(FavoriteQuery{Q: "二期"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(ids, []string{"c"}) {
+		t.Fatalf("filtered=%v want [c]", ids)
+	}
+}

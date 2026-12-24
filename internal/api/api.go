@@ -485,6 +485,7 @@ func (a *API) routes() {
 	a.adminScope("DELETE /api/v1/history", a.clearHistory)
 	a.playScope("GET /api/v1/listening", a.listListening)
 	a.playScope("GET /api/v1/favorites", a.listFavorites)
+	a.playScope("GET /api/v1/favorites/select", a.selectFavoriteTracks)
 	a.playScope("GET /api/v1/favorites/albums", a.listFavoriteAlbums)
 	a.playScope("GET /api/v1/favorites/state", a.favoriteState)
 	a.playScope("PUT /api/v1/favorites", a.saveFavorite)

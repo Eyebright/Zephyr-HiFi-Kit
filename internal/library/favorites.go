@@ -167,6 +167,40 @@ func (s *Service) ListFavorites(query FavoriteQuery) (FavoritePage, error) {
 	return page, tx.Commit()
 }
 
+// SelectFavoriteTracks returns the playable track ids behind the current track
+// favorites filter, newest favorite first. It backs 我喜欢的-曲目's bulk push,
+// where paging through 96 at a time would be silly.
+func (s *Service) SelectFavoriteTracks(q FavoriteQuery) ([]string, error) {
+	q.Kind = "track"
+	norm, err := normalizeFavoriteQuery(q)
+	if err != nil {
+		return nil, err
+	}
+	sqlText := `SELECT f.track_id FROM favorites f JOIN tracks t ON t.id=f.track_id
+		WHERE f.kind='track' AND t.decodable=1 AND t.dup_of=''`
+	args := []any{}
+	if norm.Q != "" {
+		sqlText += ` AND (t.title LIKE ? ESCAPE '\' OR t.artist LIKE ? ESCAPE '\' OR t.album LIKE ? ESCAPE '\')`
+		term := likeLiteral(norm.Q)
+		args = append(args, term, term, term)
+	}
+	sqlText += ` ORDER BY f.added_at DESC,f.id DESC`
+	rows, err := s.db.Query(sqlText, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ids := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
 // A saved snapshot cannot establish the current album identity of a missing track.
 func (s *Service) GetFavoriteState(trackID string) (FavoriteState, error) {
 	var state FavoriteState
