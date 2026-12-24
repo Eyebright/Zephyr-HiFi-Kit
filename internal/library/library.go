@@ -886,6 +886,17 @@ func (s *Service) DeleteMount(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
+	// The walk has to die with the source. It only inspects its context between
+	// entries, so deleting the row alone leaves a scan indexing a source that no
+	// longer exists, plus a progress card that keeps reporting Running=true under
+	// an id nothing can cancel any more (scheduler.cleanupSource). Same order the
+	// volume-disappeared path uses: stop the scan and the watcher, then erase.
+	s.scheduler.cleanupSource(id)
+	if s.watchStarter != nil {
+		if err := s.watchStarter.StopWatch(id); err != nil {
+			slog.Warn("停止文件监听失败", "source", id, "err", err)
+		}
+	}
 	if s.mountable(m) && m.Status == StatusMounted {
 		if err := s.mounts.Unmount(ctx, m.Target); err != nil {
 			return err
@@ -904,6 +915,13 @@ func (s *Service) DeleteMount(ctx context.Context, id string) error {
 	}
 	if err := tx.Commit(); err != nil {
 		return err
+	}
+	// Drop the scheduling entry as well: an auto-scan pass that still holds this
+	// id would otherwise re-arm a scan for a source that is gone, and a resume
+	// cursor pointing at it could never be cleared from the console.
+	s.NotifyMountScanChange(id, false)
+	if cm, _, ok := s.InterruptedScan(); ok && cm == id {
+		s.clearScanCursor()
 	}
 	// The counters and materialized keys describe the catalog that just lost a
 	// whole source; without this they would sit stale until the next scan.
