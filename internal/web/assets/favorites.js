@@ -4,7 +4,7 @@
 const fvT = featT;
 ICONS.heart = '<path d="M20.8 4.6a5.5 5.5 0 00-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 00-7.8 7.8L12 21l8.8-8.6a5.5 5.5 0 000-7.8z"/>';
 const FV = {
-  kind: "track", previewKind: "track", preview: null, previewError: "", previewSeq: 0,
+  kind: "track", previewKind: "track", preview: null, previewError: "", previewSeq: 0, sel: new Set(),
   page: null, revision: 0, pending: new Set(), current: "", state: null, stateAt: 0, stateSeq: 0, stateBusy: false, stateError: "", albumSet: null
 };
 function favoriteIdentity(item) {
@@ -157,8 +157,13 @@ function favoriteRow(item, index, scope) {
   const detail = item.kind === "album" ? fvT("favAlbumDetail", { artist: artistLabel(item.artist) || fvT("unknownArtist"), count: I18n.number(item.track_count) }) : fvT("favTrackDetail", { artist: item.artist || fvT("unknownArtist"), album: item.album || fvT("unknownAlbum") });
   const note = item.missing ? `<span class="badge warn">${esc(fvT("favMissing"))}</span>` : !item.decodable ? `<span class="badge warn">${esc(fvT("favNoDecodable"))}</span>` : "";
   const name = item.kind === "album" && !item.missing ? `<button class="lb-name" data-act="favorite-album-open" ${attrs}>${esc(title)}</button>` : esc(title);
+  // Track rows get the same selection checkbox the library lists use; album rows
+  // already push the whole album per row.
+  const check = item.kind === "track" && !item.missing && item.decodable
+    ? `<label class="check" title="${esc(fvT("libSelectTrack"))}"><input type="checkbox" data-change="favorite-sel" data-id="${esc(item.track_id)}" aria-label="${esc(title)}" ${FV.sel.has(item.track_id) ? "checked" : ""}><span class="box"></span></label>`
+    : `<span class="lb-check-space"></span>`;
   // Same row skeleton as the track lists; only the leading cell keeps the cover.
-  return `<div class="q-row fav-row"><span class="q-idx">${coverArt(item.album, item.artist, "thumb", 20, item.cover_hash)}</span><span class="q-info"><span class="q-title truncate">${name}${note ? " " + note : ""}</span><span class="q-sub txt-faint">${esc(detail)}</span></span><span class="q-acts"><button class="btn ghost xs" data-act="favorite-play" ${attrs} ${item.missing || !item.decodable ? "disabled" : ""} aria-label="${esc(fvT("favPlayLabel", { title }))}">${icon("play", 14)}</button><button class="btn ghost xs fav-heart is-favorite" data-act="favorite-remove" ${attrs} aria-label="${esc(fvT("favRemoveLabel", { title }))}" aria-pressed="true">${icon("heart", 15)}</button></span></div>`;
+  return `<div class="q-row fav-row${FV.sel.has(item.track_id) ? " selected" : ""}">${check}<span class="q-idx">${coverArt(item.album, item.artist, "thumb", 20, item.cover_hash)}</span><span class="q-info"><span class="q-title truncate">${name}${note ? " " + note : ""}</span><span class="q-sub txt-faint">${esc(detail)}</span></span><span class="q-acts"><button class="btn ghost xs" data-act="favorite-play" ${attrs} ${item.missing || !item.decodable ? "disabled" : ""} aria-label="${esc(fvT("favPlayLabel", { title }))}">${icon("play", 14)}</button><button class="btn ghost xs fav-heart is-favorite" data-act="favorite-remove" ${attrs} aria-label="${esc(fvT("favRemoveLabel", { title }))}" aria-pressed="true">${icon("heart", 15)}</button></span></div>`;
 }
 async function refreshFavoriteLibrary(seq) {
   const root = $("#lb-body"), q = { ...lbFrame().query }, kind = FV.kind;
@@ -176,9 +181,42 @@ async function refreshFavoriteLibrary(seq) {
     root.innerHTML = empty("alert", fvT("favLoadFailed", { message: e.message }), `<button class="btn ghost" data-act="lib-refresh">${esc(fvT("retry"))}</button>`, true);
   }
 }
+function favBulkBar() {
+  const n = FV.sel.size;
+  if (!n) return "";
+  return `<div class="lb-bulk"><span class="b-cnt">${esc(fvT("libSelectedCount", { count: I18n.number(n) }))}</span><span class="spacer"></span><button class="btn ghost xs" data-act="favorite-sel-filtered">${esc(fvT("libSelectFiltered"))}</button><button class="btn xs" data-act="favorite-bulk-enqueue">${esc(fvT("libEnqueue"))}</button><button class="btn xs" data-act="favorite-bulk-next">${esc(fvT("libPlayNext"))}</button><button class="btn ghost xs" data-act="favorite-bulk-playlist">${esc(fvT("libAddPlaylistShort"))}</button><button class="btn ghost xs" data-act="favorite-bulk-clear">${esc(fvT("tcClearSelection"))}</button></div>`;
+}
+// The selection acts in list order: the server's favorite order (newest first)
+// filtered by what is checked, so cross-page selections keep their place.
+async function favResolveSelection() {
+  const res = await api("GET", "/favorites/select?" + new URLSearchParams({ q: lbFrame().query.q || "" }));
+  const all = Array.isArray(res?.track_ids) ? res.track_ids : [];
+  const ordered = all.filter(id => FV.sel.has(id));
+  const seen = new Set(ordered);
+  FV.sel.forEach(id => { if (!seen.has(id)) ordered.push(id); });
+  return ordered;
+}
+function favSelectedCount() { return FV.sel.size; }
+async function favBulkQueue(next) {
+  const deviceKey = PB && PB.deviceKey || "";
+  if (!availablePlaybackDevice(deviceKey)) {
+    toast(fvT(deviceKey ? "libQueueTargetUnavailable" : "libQueuePickDevice"), "warn");
+    if (typeof refreshPlayerBar === "function") refreshPlayerBar();
+    return;
+  }
+  const ids = await favResolveSelection();
+  if (!ids.length) return;
+  const id = playbackNodeID(deviceKey);
+  try {
+    await api("POST", `/nodes/${enc(id)}/queue/batch`, { track_ids: ids, next: !!next, device_key: deviceKey });
+    toast(fvT(next ? "libQueuedNext" : "libQueued", { count: I18n.number(ids.length) }), "ok");
+    await refreshPlayerBar();
+  } catch (e) { toast(e.message || String(e), "err"); }
+}
 function paintFavoriteLibrary() {
   const root = $("#lb-body"), p = FV.page; if (!root || !p) return;
   root.innerHTML = `<div class="fav-heading">${favoriteTabs(FV.kind, "favorite-library-kind")}<label class="fav-query">${esc(fvT("favSearch"))}<input class="inp" type="search" id="fav-search" data-voice value="${esc(lbFrame().query.q)}" placeholder="${esc(fvT("favSearchPlaceholder"))}"></label><button class="btn sm" data-act="favorite-search">${esc(fvT("search"))}</button><span class="hint">${esc(fvT("favCount", { count: I18n.number(p.total) }))}</span>${FV.kind === "track" ? `<button class="btn sm" data-act="favorite-push-all" ${p.total ? "" : "disabled"}>${icon("send", 14)} ${esc(fvT("favPushAll"))}</button>` : ""}</div>` +
+    (FV.kind === "track" ? favBulkBar() : "") +
     (p.items.length ? `<div class="fav-list">${p.items.map((item, index) => favoriteRow(item, index, "library")).join("")}</div>` : empty("heart", fvT(lbFrame().query.q ? "favNoMatches" : "favEmpty"), "", true));
   const pages = Math.max(1, Math.ceil(p.total / p.page_size));
   $("#lb-pages").innerHTML = `<div class="lb-pagination"><span>${esc(fvT("pageItems", { page: I18n.number(p.page), pages: I18n.number(pages), count: I18n.number(p.total) }))}</span><button class="btn sm" data-act="lb-page" data-page="${p.page - 1}" ${p.page <= 1 ? "disabled" : ""}>${esc(fvT("previousPage"))}</button><button class="btn sm" data-act="lb-page" data-page="${p.page + 1}" ${p.page >= pages ? "disabled" : ""}>${esc(fvT("nextPage"))}</button></div>`;
@@ -217,7 +255,7 @@ Object.assign(ACT, {
   "favorites-open": ds => { FV.kind = ds.kind === "album" ? "album" : "track"; S.libTab = "favorites"; lbFrame().query.page = 1; setView("library"); },
   "favorite-preview-kind": ds => { if (!["track", "album"].includes(ds.kind)) return; FV.previewKind = ds.kind; FV.preview = null; FV.previewError = ""; paintFavoritePreview(); return refreshFavoritePreview(); },
   "favorite-preview-refresh": refreshFavoritePreview,
-  "favorite-library-kind": ds => { if (!["track", "album"].includes(ds.kind)) return; FV.kind = ds.kind; lbFrame().query.page = 1; return refreshLibraryBrowser(); },
+  "favorite-library-kind": ds => { if (!["track", "album"].includes(ds.kind)) return; FV.kind = ds.kind; FV.sel.clear(); lbFrame().query.page = 1; return refreshLibraryBrowser(); },
   "favorite-search": () => { lbFrame().query.q = $("#fav-search").value; lbFrame().query.page = 1; return refreshLibraryBrowser(); },
   "favorite-push-all": async () => {
     if (S.libTab !== "favorites" || FV.kind !== "track") return;
@@ -228,6 +266,27 @@ Object.assign(ACT, {
       if (!ids.length) { toast(fvT("favPushEmpty"), "warn"); return; }
       await openPushPicker({ trackIDs: ids, label: fvT("favPushAllLabel", { count: I18n.number(ids.length) }) });
     } catch (e) { toast(e.message || fvT("favReadTrackFailed"), "err"); }
+  },
+  "favorite-sel-filtered": async () => {
+    try {
+      const res = await api("GET", "/favorites/select?" + new URLSearchParams({ q: lbFrame().query.q || "" }));
+      (Array.isArray(res?.track_ids) ? res.track_ids : []).forEach(id => FV.sel.add(id));
+      paintFavoriteLibrary();
+    } catch (e) { toast(e.message || fvT("favReadTrackFailed"), "err"); }
+  },
+  "favorite-bulk-enqueue": () => favBulkQueue(false),
+  "favorite-bulk-next": () => favBulkQueue(true),
+  "favorite-bulk-playlist": async () => {
+    const ids = await favResolveSelection();
+    if (ids.length) return openPlPicker(ids);
+  },
+  "favorite-bulk-clear": () => { FV.sel.clear(); paintFavoriteLibrary(); }
+});
+Object.assign(CHG, {
+  "favorite-sel": el => {
+    const id = el.dataset.id; if (!id) return;
+    if (el.checked) FV.sel.add(id); else FV.sel.delete(id);
+    paintFavoriteLibrary();
   }
 });
 document.addEventListener("profile-updated", paintFavoritePreview);

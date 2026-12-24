@@ -610,3 +610,38 @@ test("the favorites track header pushes every playable favorite", async () => {
   assert.deepEqual(h.pushed[0].trackIDs, ["c", "a"]);
   assert.match(h.pushed[0].label, /我喜欢的 · 2 首/);
 });
+
+test("favorites tracks support multi-select bulk actions", async () => {
+  const h = harness();
+  h.override = (method, route) => route.startsWith("/favorites/select?") ? { track_ids: ["b", "a"], total: 2 } : undefined;
+  h.run(`S.view="library"; S.libTab="favorites"; FV.kind="track"; LB.busy=false;
+    LB.states={favorites:{frames:[{label:"我喜欢的",query:{category:"favorites",page:1,page_size:24,q:""}}]}};
+    FV.page={items:[{kind:"track",track_id:"a",title:"甲",artist:"A",album:"X",decodable:true,missing:false},
+                    {kind:"track",track_id:"b",title:"乙",artist:"B",album:"Y",decodable:true,missing:false}],total:2};
+    PB.deviceKey="n1::hw:0,0"; availablePlaybackDevice=()=>true; playbackNodeID=k=>k.split("::")[0];
+    refreshPlayerBar=async()=>{}; openPlPicker=ids=>{window.__pl=ids}; refreshLibraryBrowser=async()=>{}; setView=v=>{S.view=v};
+    paintFavoriteLibrary();`);
+  assert.doesNotMatch(h.elements.get("#lb-body").innerHTML, /class="lb-bulk"/, "no bar before anything is checked");
+  assert.equal((h.elements.get("#lb-body").innerHTML.match(/data-change="favorite-sel"/g) || []).length, 2, "playable rows carry checkboxes");
+  h.run(`CHG["favorite-sel"]({dataset:{id:"a"},checked:true})`);
+  let body = h.elements.get("#lb-body").innerHTML;
+  assert.match(body, /class="lb-bulk"/);
+  assert.match(body, /已选 1 首/);
+  assert.match(body, /data-act="favorite-bulk-enqueue"/);
+  assert.match(body, /data-act="favorite-bulk-next"/);
+  assert.ok(h.run("FV.sel.size") === 1);
+  await h.run(`ACT["favorite-sel-filtered"]()`);
+  assert.deepEqual([...h.run("FV.sel")], ["a", "b"], "select-all-filtered tops up from the server order");
+  h.calls.length = 0;
+  await h.run(`ACT["favorite-bulk-enqueue"]()`);
+  const post = h.calls.find(c => c.method === "POST" && c.route === "/nodes/n1/queue/batch");
+  assert.equal(JSON.stringify(post.body.track_ids), JSON.stringify(["b", "a"]), "the queue follows the favorite order, not check order");
+  assert.equal(post.body.next, false);
+  await h.run(`ACT["favorite-bulk-playlist"]()`);
+  assert.deepEqual(h.run("window.__pl"), ["b", "a"]);
+  h.run(`ACT["favorite-bulk-clear"]()`);
+  assert.equal(h.run("FV.sel.size"), 0);
+  assert.doesNotMatch(h.elements.get("#lb-body").innerHTML, /class="lb-bulk"/);
+  h.run(`CHG["favorite-sel"]({dataset:{id:"a"},checked:true}); ACT["favorite-library-kind"]({kind:"album"})`);
+  assert.equal(h.run("FV.sel.size"), 0, "switching to the album tab drops the track selection");
+});
