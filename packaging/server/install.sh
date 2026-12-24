@@ -5,10 +5,31 @@
 set -eu
 
 CONF_DIR="/etc/hifihub"
-DATA_DIR="/var/lib/hifihub-server"
 SVC_USER="hifihub-server"
 UNIT="hifihub-server.service"
 BIN_DST="/usr/bin/hifihub-server"
+
+# 数据目录：环境里已有的值优先，其次是既有 conffile 里的 HIFIHUB_DATA_DIR，
+# 最后才是默认值。之前这里写死 /var/lib/hifihub-server，于是把曲库搬到别处的
+# 实例一旦重跑安装器（升级到新版本必然重跑），随包的 unit 会把 ReadWritePaths
+# 指到那个默认路径，ProtectSystem=strict 便让真正的数据目录变回只读——服务端起
+# 得来、health 也 ok，但满屏 attempt to write a readonly database，心跳与告警扫描
+# 全在报错（zephyr.local 升级到 1.11 时就是这样，只能靠 drop-in 兜）。
+pick_data_dir() {
+  if [ -n "${HIFIHUB_DATA_DIR:-}" ]; then
+    printf '%s\n' "$HIFIHUB_DATA_DIR"
+    return
+  fi
+  if [ -f "$CONF_DIR/server.env" ]; then
+    v=$(sed -n 's/^[[:space:]]*HIFIHUB_DATA_DIR[[:space:]]*=[[:space:]]*//p' "$CONF_DIR/server.env" | tail -n 1 | tr -d '\r"')
+    if [ -n "$v" ]; then
+      printf '%s\n' "$v"
+      return
+    fi
+  fi
+  printf '/var/lib/hifihub-server\n'
+}
+DATA_DIR=$(pick_data_dir)
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 
@@ -246,8 +267,17 @@ else
 fi
 
 # --- systemd unit ---
-log "安装 systemd 单元 $UNIT"
-install -m 0644 "$SCRIPT_DIR/$UNIT" "/etc/systemd/system/$UNIT"
+# Same substitution as hifihub-apply-update.path: systemd does not expand
+# variables in unit paths, so the data directory is baked in at install time.
+log "安装 systemd 单元 $UNIT（数据目录 $DATA_DIR）"
+sed "s|@DATA_DIR@|$DATA_DIR|g" "$SCRIPT_DIR/$UNIT" >/etc/systemd/system/"$UNIT"
+# A leftover marker means an old bundle met a new installer (or the reverse):
+# better to stop than to hand out a unit whose state path is a literal @DATA_DIR@.
+if grep -q '@DATA_DIR@' /etc/systemd/system/"$UNIT"; then
+  rm -f /etc/systemd/system/"$UNIT"
+  die "$UNIT 里仍有未替换的 @DATA_DIR@，请把发布包与 install.sh 一起更新"
+fi
+chmod 644 /etc/systemd/system/"$UNIT"
 systemctl daemon-reload
 systemctl enable "$UNIT"
 systemctl restart "$UNIT"
