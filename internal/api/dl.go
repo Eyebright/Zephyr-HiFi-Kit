@@ -9,8 +9,10 @@ import (
 )
 
 // distNameRE whitelists the exact distributable file names; anything else
-// (including path traversal attempts) is a 404.
-var distNameRE = regexp.MustCompile(`^(hifihub-agent_[0-9.]+_(amd64|arm64|armhf)(_audio)?\.deb|hifihub-agent_[0-9.]+_linux_(amd64|arm64|armhf)(_audio)?\.tar\.gz|agent-install\.sh|SHA256SUMS)$`)
+// (including path traversal attempts) is a 404. SHA256SUMS.asc is listed beside
+// the manifest so an install script on a terminal can verify the cache's own
+// manifest without shell access to the server's data directory.
+var distNameRE = regexp.MustCompile(`^(hifihub-agent_[0-9.]+_(amd64|arm64|armhf)(_audio)?\.deb|hifihub-agent_[0-9.]+_linux_(amd64|arm64|armhf)(_audio)?\.tar\.gz|agent-install\.sh|SHA256SUMS(\.asc)?)$`)
 
 func (a *API) downloadDist(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
@@ -36,6 +38,8 @@ func (a *API) downloadDist(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/gzip")
 	case strings.HasSuffix(name, ".sh"):
 		w.Header().Set("Content-Type", "text/x-shellscript; charset=utf-8")
+	case strings.HasSuffix(name, ".asc"):
+		w.Header().Set("Content-Type", "application/pgp-signature; charset=utf-8")
 	default:
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	}
