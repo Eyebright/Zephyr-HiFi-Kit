@@ -1156,6 +1156,14 @@ function settingsDavConnectBody() {
       <div class="field"><label for="dav-pin">${esc(settingsT("证书指纹（SPKI base64）"))}</label><input id="dav-pin" class="inp mono" maxlength="120" autocomplete="off" spellcheck="false" value="${esc(state.pin)}"><div class="f-hint">${esc(settingsT("仅在钉扎证书指纹时填写；服务器换证后需要重新填写。"))}</div></div>
     </details>${copy.help ? `<div class="banner info mt8">${icon("info", 15)}<span>${esc(settingsT(copy.help))}</span></div>` : ""}${state.tested ? settingsHTML`<div class="banner info mt8">${icon("check", 15)}<span>${esc(settingsT("连接成功 · DAV {classes} · {range}", { classes: state.dav.length ? state.dav.join(", ") : "—", range: settingsT(settingsDavRangeLabel(state.range)) }))}</span></div>` : ""}${state.tested && state.range === "unsupported" ? settingsHTML`<div class="banner warn mt8">${icon("alert", 15)}<span>${esc(settingsT("该服务器不支持分段读取，扫描与播放可能不稳定；建议改用 SMB 或本地目录。"))}</span></div>` : ""}${state.tested && state.range === "unknown" ? settingsHTML`<div class="banner info mt8">${icon("info", 15)}<span>${esc(settingsT("服务端未能探测该网盘是否支持分段读取，这不代表网盘不可用。"))}</span></div>` : ""}`;
 }
+// One hint line for both cloud pickers: total (and folder count when the list
+// was cut), so a truncated listing never reads as "this folder has nothing".
+function settingsBrowseHint(state) {
+  const total = settingsT("共 {total} 项", { total: settingsNumber(state.entries.length) });
+  if (!state.truncated) return esc(total);
+  const dirs = state.entries.filter(e => e.is_dir === true).length;
+  return `${esc(total)} · ${esc(settingsT("服务器返回的条目过多，文件夹已优先排在最前，列表已截断至前 {total} 项（含 {dirs} 个文件夹）。", { total: settingsNumber(state.entries.length), dirs: settingsNumber(dirs) }))}`;
+}
 function settingsDavBrowseBody() {
   const state = SETTINGS_DAV;
   const rows = state.entries.length ? state.entries.map(entry => {
@@ -1167,7 +1175,7 @@ function settingsDavBrowseBody() {
   }).join("") : settingsHTML`<tr><td colspan="4">${esc(settingsT("这个目录里没有条目。"))}</td></tr>`;
   return settingsHTML`<div id="dav-err" role="status" aria-live="polite"></div>${settingsDavSteps()}
     ${settingsDavBreadcrumb()}
-    <div class="f-hint">${esc(settingsT("共 {total} 项", { total: settingsNumber(state.entries.length) }))}${state.truncated ? " · " + esc(settingsT("服务器返回的条目过多，列表已截断；请进入更具体的子目录。")) : ""}</div>
+    <div class="f-hint">${settingsBrowseHint(state)}</div>
     <div class="tbl-wrap mt8"><table class="tbl"><thead><tr><th>${esc(settingsT("名称"))}</th><th>${esc(settingsT("大小"))}</th><th>${esc(settingsT("修改时间"))}</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>${state.selected ? settingsHTML`<div class="banner info mt8">${icon("folder", 15)}<span>${esc(settingsT("已选择：{path}", { path: settingsDavJoin(state.root, state.selected) || state.selected }))}</span></div>` : ""}`;
 }
 // settingsDavBreadcrumb builds a clickable path trail from the root to the current
@@ -1260,7 +1268,7 @@ function settingsDavOpen() {
   settingsDavReset();
   SETTINGS_DAV.seq += 1;
   openModal(settingsHTML`${icon("globe", 18)} 添加 WebDAV 网盘`, settingsDavBody(), settingsDavFoot(), {
-    narrow: true, onClose: () => { SETTINGS_DAV.seq += 1; SETTINGS_DAV.pass = ""; SETTINGS_DAV.tested = false; }
+    onClose: () => { SETTINGS_DAV.seq += 1; SETTINGS_DAV.pass = ""; SETTINGS_DAV.tested = false; }
   });
 }
 function settingsDavStep(next) {
@@ -1410,7 +1418,7 @@ function settingsBaiduBrowseBody() {
   return settingsHTML`<div id="baidu-err" role="status" aria-live="polite"></div>${settingsBaiduSteps()}
     <div class="settings-card-head"><div><span class="lbl">${esc(settingsT("网盘目录"))}</span><div class="mono txt-faint">${esc(state.dir || "/")}</div></div>
       <span class="btn-row">${settingsButton("settings-baidu-up", "上一级", { icon: "chevL", admin: true, task: "baidu:browse", blocked: !state.parent })}${settingsButton("settings-baidu-refresh", "刷新", { icon: "refresh", admin: true, task: "baidu:browse" })}</span></div>
-    <div class="f-hint">${esc(settingsT("共 {total} 项", { total: settingsNumber(state.entries.length) }))}${state.truncated ? " · " + esc(settingsT("服务器返回的条目过多，列表已截断；请进入更具体的子目录。")) : ""}</div>
+    <div class="f-hint">${settingsBrowseHint(state)}</div>
     <div class="tbl-wrap mt8"><table class="tbl"><thead><tr><th>${esc(settingsT("名称"))}</th><th>${esc(settingsT("大小"))}</th><th>${esc(settingsT("修改时间"))}</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>${state.selected ? settingsHTML`<div class="banner info mt8">${icon("folder", 15)}<span>${esc(settingsT("已选择：{path}", { path: state.selected || "/" }))}</span></div>` : ""}`;
 }
 function settingsBaiduReviewBody() {
@@ -1441,7 +1449,7 @@ function settingsBaiduOpen() {
   settingsBaiduReset();
   SETTINGS_BAUDU.seq += 1;
   openModal(settingsHTML`${icon("cloud", 18)} ${esc(settingsT("添加百度网盘"))}`, settingsBaiduBody(), settingsBaiduFoot(), {
-    narrow: true, onClose: () => { SETTINGS_BAUDU.seq += 1; }
+    onClose: () => { SETTINGS_BAUDU.seq += 1; }
   });
 }
 function settingsBaiduOpenReauth(id) {
@@ -1458,7 +1466,7 @@ function settingsBaiduOpenReauth(id) {
     encoding: mount.text_encoding || "auto"
   });
   openModal(settingsHTML`${icon("cloud", 18)} ${esc(settingsT("重新授权百度网盘"))}`, settingsBaiduBody(), settingsBaiduFoot(), {
-    narrow: true, onClose: () => { SETTINGS_BAUDU.seq += 1; }
+    onClose: () => { SETTINGS_BAUDU.seq += 1; }
   });
 }
 function settingsBaiduStep(next) {

@@ -410,17 +410,15 @@ func listRemote(ctx context.Context, client RemoteClient, rel, root string) (Rem
 	}
 	out := RemoteListing{Path: clean, Root: root, Parent: parentRel(clean), Entries: make([]RemoteBrowseEntry, 0, len(entries))}
 	for _, e := range entries {
-		if len(out.Entries) >= maxRemoteBrowseEntries {
-			out.HasMore = true
-			out.Truncated = true
-			break
-		}
 		item := RemoteBrowseEntry{Path: e.Path, Name: e.Name, IsDir: e.IsDir, Size: e.Size}
 		if !e.Mtime.IsZero() {
 			item.MTime = e.Mtime.Unix()
 		}
 		out.Entries = append(out.Entries, item)
 	}
+	// Order the whole listing before the cap, not after: a directory whose files
+	// sort ahead of the folders would otherwise push every folder past the cap and
+	// the picker would show an empty room with no way in.
 	sort.Slice(out.Entries, func(i, j int) bool {
 		a, b := out.Entries[i], out.Entries[j]
 		if a.IsDir != b.IsDir {
@@ -428,6 +426,11 @@ func listRemote(ctx context.Context, client RemoteClient, rel, root string) (Rem
 		}
 		return strings.ToLower(a.Name) < strings.ToLower(b.Name)
 	})
+	if len(out.Entries) > maxRemoteBrowseEntries {
+		out.Entries = out.Entries[:maxRemoteBrowseEntries]
+		out.HasMore = true
+		out.Truncated = true
+	}
 	return out, nil
 }
 
