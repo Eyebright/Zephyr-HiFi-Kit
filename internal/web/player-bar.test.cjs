@@ -2227,6 +2227,53 @@ test("clearing a queue empties it and stops the current playing or paused track"
   ]);
 });
 
+test("the clear trigger is one menu whose tail verb keeps the played rows and the cursor", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  const key = deviceKey("a");
+  const rows = ids => ids.map(id => ({ track_id: id }));
+  const shell = h.run("playerShell()");
+  assert.match(shell, /<details class="pop pb-clear"/, "clearing opens a popover like the mode and sleep menus");
+  assert.match(shell, /data-act="queue-clear-all"/);
+  assert.match(shell, /data-act="queue-clear-pending"/);
+  assert.doesNotMatch(shell, /data-act="queue-clear"/, "the old single-shot verb is gone");
+  h.override = (method, route, body) => {
+    if (method === "PUT" && route === "/nodes/a/queue") {
+      h.queues[key] = { tracks: body.track_ids.map(id => ({ track_id: id })), position: body.position };
+      return h.queues[key];
+    }
+  };
+  h.queues[key] = { tracks: rows(["song-a", "song-b", "song-c", "song-d"]), position: 1 };
+  await h.tick();
+  h.calls.length = 0; h.actions.length = 0;
+  await h.run("ACT['queue-clear-pending']($('[data-act=queue-clear-pending]').dataset)");
+  assert.deepEqual(h.calls.filter(queueWriteCall).map(c => [c.method, c.route, c.body]), [
+    ["PUT", "/nodes/a/queue", { track_ids: ["song-a", "song-b"], position: 1, device_key: key }]
+  ], "played rows and the current row survive, only the unplayed tail is dropped");
+  assert.equal(h.calls.filter(c => c.route.split("?")[0].endsWith("/stop")).length, 0, "the current track keeps playing");
+  assert.deepEqual(queueIds(h), ["song-a", "song-b"]);
+  assert.equal(h.run("queuePosition(S.nodeQueue['" + key + "'])"), 1, "the cursor still points at the playing row");
+  assert.deepEqual(h.actions.at(-1), [h.run("appT('plyClearPendingDone')"), "ok"]);
+  h.calls.length = 0; h.actions.length = 0;
+  await h.run("queueClearPending('a::hw:1')");
+  assert.equal(h.calls.length, 0, "a cursor already on the last row never rewrites the table");
+  assert.deepEqual(h.actions.at(-1), [h.run("appT('plyClearPendingEmpty')"), "warn"]);
+  h.queues[key] = { tracks: [], position: 0 }; await h.tick();
+  h.actions.length = 0;
+  await h.run("queueClearPending('a::hw:1')");
+  assert.deepEqual(h.actions.at(-1), [h.run("appT('m878')"), "warn"], "an empty queue keeps its own wording");
+  h.override = (method, route) => {
+    if (method === "PUT" && route === "/nodes/a/queue") { h.queues[key] = { tracks: [], position: 0 }; return h.queues[key]; }
+    if (method === "POST" && route === deviceRoute("a", "stop")) { h.plays[key] = h.play({ playing: false, state: "idle", track_id: "" }); return {}; }
+  };
+  h.queues[key] = { tracks: rows(["song-a", "song-b"]), position: 0 }; await h.tick();
+  h.calls.length = 0;
+  await h.run("ACT['queue-clear-all']($('[data-act=queue-clear-all]').dataset)");
+  assert.deepEqual(h.calls.filter(c => ["PUT", "POST"].includes(c.method)).map(c => [c.method, c.route, c.body]), [
+    ["PUT", "/nodes/a/queue", { track_ids: [], position: 0, device_key: key }],
+    ["POST", deviceRoute("a", "stop"), {}]
+  ], "the first entry keeps the untouched full clear");
+});
+
 test("terminal detail opens the selected console in place; closing it keeps the dock and its poll alive", async t => {
   const h = harness(t); await h.live(); h.run("setView('nodes'); openDrawer('Terminal', '', '', '', {ctx:{kind:'node',id:'b'}})");
   const bar = h.el("player-bar"), timer = h.run("polls.get('playback')");
@@ -2587,6 +2634,7 @@ test("console labels are shortened in all three languages and the queue footer h
   assert.match(h.el("ply-handoff-toggle").innerHTML, /迁移$/);
   assert.ok(h.el("ply-save"));
   assert.match(h.el("ply-body").innerHTML, /id="ply-save"[^>]*>[\s\S]*?保存<\/button>/);
+  assert.match(h.el("ply-body").innerHTML, /data-act="queue-clear-all"[^>]*>[\s\S]*?清空全部[\s\S]*?data-act="queue-clear-pending"[^>]*>[\s\S]*?清空未播放的曲目<\/span>/, "the menu offers both clear verbs in Chinese");
   assert.doesNotMatch(h.run("playerShell()"), /m874|队列保存在服务端|f-hint mt8/);
   h.run("closeModal(); I18n.setPreference('en'); appLanguageChanged()");
   await h.run("openPlayer('a::hw:1')");
@@ -2598,6 +2646,7 @@ test("console labels are shortened in all three languages and the queue footer h
   assert.match(h.el("ply-handoff-toggle").innerHTML, / Move$/);
   assert.ok(h.el("ply-save"));
   assert.match(h.el("ply-body").innerHTML, /id="ply-save"[^>]*>[\s\S]*? Save<\/button>/);
+  assert.match(h.el("ply-body").innerHTML, /data-act="queue-clear-all"[^>]*>[\s\S]*?Clear everything[\s\S]*?data-act="queue-clear-pending"[^>]*>[\s\S]*?Clear unplayed tracks<\/span>/, "and in English");
   h.queues[deviceKey("a")] = { tracks: [], position: 0 };
   await h.tick();
   assert.match(h.el("ply-qlist").innerHTML, /“Tracks”/);
@@ -3334,8 +3383,11 @@ test("per-device EQ panel loads, edits, saves and bypasses bit-perfect independe
   assert.equal(cfgs.a.bands[0], 6);
   assert.equal(cfgs.b.bands[0], 6, "device b must keep its own curve");
   assert.equal(cfgs.b.preset, "bass");
-  h.run("PLY.eq.presets=PLY.eq.presets.slice(0,1); CHG['ply-eq-preset']({value:'flat'})");
+  h.run("ACT['ply-eq-pick']({ id: 'bass' })");
   assert.equal(h.run("PLY.eq.cfg.bands.length"), 16, "preset selection always renders sixteen bands");
+  assert.deepEqual(h.json("PLY.eq.cfg.bands.slice(10)"), [0, 0, 0, 0, 0, 0], "legacy ten-band curves are padded on apply");
+  assert.equal(h.run("PLY.eq.cfg.preset"), "bass");
+  assert.equal(h.run("PLY.eq.cfg.mode"), "graphic", "a graphic preset keeps the panel on the fader grid");
   await h.run("openPlayer('b::hw:1')");
   await flush();
   assert.equal(h.run("PLY.eq.cfg.preset"), "bass");
@@ -3343,6 +3395,335 @@ test("per-device EQ panel loads, edits, saves and bypasses bit-perfect independe
   assert.ok(h.el("ply-eq").innerHTML.includes("位完美"), "bypass banner shown");
   assert.equal(h.el("ply-eq-toggle").disabled, true, "bit-perfect session disables EQ switch");
   assert.match(h.el("ply-eq").innerHTML, /data-change="ply-eq-enabled" checked/);
+});
+
+test("the EQ faders are headed by a read-only composite response curve", async t => {
+  const h = harness(t); await h.live();
+  h.run("SETTINGS.session={configured:true,authenticated:true,secure_context:true,can_setup:false}");
+  const cfg = { enabled: true, preset: "flat", preamp: 0, bands: new Array(16).fill(0), bypass: false };
+  h.override = (method, route, body) => {
+    if (route === "/dsp/presets") return [{ id: "flat", name_zh: "平直", name_en: "Flat", preamp: 0, bands: new Array(16).fill(0) }];
+    const m = route.match(/^\/nodes\/([^/]+)\/devices\/([^/]+)\/dsp$/);
+    if (m) {
+      if (method === "GET") return cfg;
+      if (method === "PUT") { Object.assign(cfg, body); return { ok: true }; }
+    }
+    return undefined;
+  };
+  await h.run("openPlayer('a::hw:1')");
+  h.run("PLY.eqOpen=true");
+  await h.run("loadPlayerEQ()");
+
+  // 曲线是服务端滤波链的投影，所以数学口径必须和 internal/dsp/dsp.go 对齐：中心频点正好
+  // 落到设定增益、0 dB 直通、中心频点越过奈奎斯特同样直通（peaking() 的 unity 分支）。
+  assert.equal(h.run("eqPeakingDb(0, 1000, 48000, 1000)"), 0);
+  assert.ok(Math.abs(h.run("eqPeakingDb(6, 1000, 48000, 1000)") - 6) < 0.01, "a peaking band reaches its gain at the centre");
+  assert.ok(Math.abs(h.run("eqPeakingDb(-9, 1000, 48000, 1000)") + 9) < 0.01, "and the same downwards");
+  assert.equal(h.run("eqPeakingDb(12, 20000, 32000, 20000)"), 0, "a band past Nyquist is bypassed like dsp.go does");
+  assert.ok(Math.abs(h.run("eqPeakingDb(6, 1000, 48000, 20)")) < 0.3, "the boost stays local to its band");
+  const flat = h.json("eqGraphicCurve(new Array(16).fill(0), 0, 48000)");
+  assert.equal(flat.length, 161);
+  assert.ok(flat.every(x => Math.abs(x) < 1e-9), "a flat chain draws a flat line");
+  assert.ok(h.json("eqGraphicCurve(new Array(16).fill(0), 3, 48000)").every(x => Math.abs(x - 3) < 1e-9), "preamp shifts the whole curve");
+  const low = h.json("eqGraphicCurve([6,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0], 0, 48000)");
+  const mid = h.json("eqGraphicCurve([0,0,0,0,0,0,5,0,0,0,0,0,0,0,0,0], 0, 48000)");
+  const both = h.json("eqGraphicCurve([6,0,0,0,0,0,5,0,0,0,0,0,0,0,0,0], 0, 48000)");
+  assert.ok(both.every((x, p) => Math.abs(x - (low[p] + mid[p])) < 1e-9), "series filters add in the dB domain");
+  // 形状而非像素：低频抬升必须随频率单调回落，中频凹陷要落在自己的频段里。
+  const lowOnly = h.json("eqGraphicCurve([6,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0], 0, 48000)");
+  assert.ok(lowOnly[0] > lowOnly[40] && lowOnly[40] > lowOnly[120] && lowOnly[120] > lowOnly[160] - 1e-9,
+    "a 25 Hz boost falls away towards the treble");
+  const dip = h.json("eqGraphicCurve([0,0,0,0,0,0,0,0,0,-6,0,0,0,0,0,0], 0, 48000)");
+  const dipAt = Math.round(Math.log(1600 / 20) / Math.log(1000) * 160);
+  assert.ok(dip[dipAt] < dip[70] - 4 && dip[dipAt] < dip[130] - 4, "the 1.6k cut dips between its neighbours");
+
+  // 面板结构：曲线在 16 根杆之上，旋转槽位补齐竖杆。
+  const html = h.el("ply-eq").innerHTML;
+  assert.match(html, /id="ply-eq-curve"/);
+  assert.match(html, /data-act="ply-eq-curve"/);
+  assert.ok(html.indexOf("ply-eq-curve") < html.indexOf("eq-bands"), "the curve heads the faders");
+  assert.equal((html.match(/eq-band-slot/g) || []).length, 16, "every fader sits in its own rotation slot");
+  assert.match(html, /id="ply-eq-curve-peak"/);
+  assert.doesNotMatch(html, /class="eq-curve peq"/, "the graphic canvas is not a drag surface");
+
+  // 参量档共用同一块画布：曲线在上，数字表单折进 details，圆点才是主控件。
+  h.run("PLY.eq.cfg.mode='peq'; PLY.eq.cfg.peq=[{type:'peaking',freq:1000,gain:3,q:1.2}]; paintPlayerEQ()");
+  const peqHtml = h.el("ply-eq").innerHTML;
+  assert.match(peqHtml, /class="eq-curve peq"/, "the editable parametric canvas opts into drag gestures");
+  assert.ok(peqHtml.indexOf("ply-eq-curve") < peqHtml.indexOf('<details class="peq-form">'), "the curve heads the parametric form");
+  assert.match(peqHtml, /id="ply-peq-freq-0"[^>]*data-change="ply-peq-freq"/, "a dragged point needs its row input addressable");
+  assert.match(peqHtml, /id="ply-peq-gain-0"[^>]*data-change="ply-peq-gain"/);
+  assert.match(peqHtml, /id="ply-peq-q-0"[^>]*data-change="ply-peq-q"/);
+  assert.ok(peqHtml.includes(h.run("appT('eqCurveHintPeq')")), "the parametric hint teaches the drag gestures");
+  assert.ok(peqHtml.includes(h.run("appT('eqPeqForm')")), "the numeric form stays reachable behind a fold");
+  // 只读会话拿到同一张图，但不该把手势与触摸滚动一起接管。
+  h.run("SETTINGS.session={configured:true,authenticated:false,secure_context:true,can_setup:false}; paintPlayerEQ()");
+  assert.match(h.el("ply-eq").innerHTML, /id="ply-eq-curve"/, "a read-only session still sees the parametric curve");
+  assert.doesNotMatch(h.el("ply-eq").innerHTML, /class="eq-curve peq"/, "a read-only canvas keeps page scrolling");
+  h.run("SETTINGS.session={configured:true,authenticated:true,secure_context:true,can_setup:false}; PLY.eq.cfg.mode='graphic'; paintPlayerEQ()");
+
+  // 假 DOM 画不出 canvas，但峰值读数走的是同一条采样，可以断言。
+  assert.equal(h.el("ply-eq-curve-peak").textContent, h.run("appT('eqCurvePeak', { db: '0.0' })"));
+  h.run("CHG['ply-eq-preamp']({value:'3'})");
+  assert.equal(h.el("ply-eq-curve-peak").textContent, h.run("appT('eqCurvePeak', { db: '3.0' })"));
+  h.run("CHG['ply-eq-preamp']({value:'0'})");
+
+  // 双击杆归零：走的是和拖拽完全相同的提交路径。
+  h.run("CHG['ply-eq-band']({value:'6',dataset:{band:'0'}})");
+  assert.equal(h.run("PLY.eq.cfg.bands[0]"), 6);
+  await h.run("savePlayerEQ()");
+  assert.equal(cfg.bands[0], 6);
+  assert.equal(h.run("eqBandResetAt(document.querySelector('#ply-eq .eq-band'))"), true, "double-click zeroes the touched band");
+  assert.equal(h.run("PLY.eq.cfg.bands[0]"), 0);
+  assert.equal(h.el("ply-eq-band-0").textContent, "0.0", "the numeric label follows without a rebuild");
+  assert.equal(h.run("document.querySelector('#ply-eq .eq-band input').value"), "0");
+  await h.run("savePlayerEQ()");
+  assert.equal(cfg.bands[0], 0, "the reset is submitted like any other edit");
+  assert.equal(h.run("eqBandResetAt(document.querySelector('#ply-eq .eq-band'))"), false, "an already flat band writes nothing");
+  assert.equal(cfg.bands[0], 0);
+
+  // 点曲线跳频段：对数轴端点落到最外侧两根杆，中间取最近的对数距离。
+  assert.equal(h.run("eqNearestBand(1000)"), 8);
+  assert.equal(h.run("eqNearestBand(300)"), 5, "300 Hz is nearer 250 than 400 on the log axis");
+  assert.equal(h.run("eqNearestBand(20)"), 0);
+  assert.equal(h.run("eqNearestBand(20000)"), 15);
+  h.run("document.getElementById('ply-eq-curve').getBoundingClientRect = () => ({ left: 0, width: 200, height: 128 })");
+  assert.equal(h.run("ACT['ply-eq-curve']({}, null, { clientX: 200 })"), 15);
+  assert.equal(h.document.activeElement, h.run("document.querySelector('#ply-eq [data-band=\"15\"]')"), "the jump focuses the fader so keys keep working");
+  assert.equal(h.run("ACT['ply-eq-curve']({}, null, { clientX: 0 })"), 0);
+  assert.equal(cfg.bands[15], 0, "jumping must not touch any gain");
+});
+
+// 参量档把画布变成控件：拖点改频率/增益、滚轮与长按改 Q、双击加段、右键删段。
+// 这里跑真实的 boot() 事件链而不是直接调函数，因为线上断手势的从来不是算式，而是
+// "监听挂在哪、面板重绘会不会把按着的画布换掉"。
+test("parametric EQ points drag, resize and rebuild through the real event chain", async t => {
+  const h = harness(t);
+  h.nodes = [h.node("a")]; h.devices = [h.device("a")]; h.plays[deviceKey("a")] = h.play();
+  const cfg = {
+    enabled: true, preset: "flat", preamp: 0, bands: new Array(16).fill(0), bypass: false,
+    mode: "peq", peq: [{ type: "peaking", freq: 1000, gain: 0, q: 1 }]
+  };
+  h.override = (method, route, body) => {
+    if (route === "/dsp/presets") return [{ id: "flat", name_zh: "平直", name_en: "Flat", preamp: 0, bands: new Array(16).fill(0) }];
+    const m = route.match(/^\/nodes\/([^/]+)\/devices\/([^/]+)\/dsp$/);
+    if (m) {
+      if (method === "GET") return cfg;
+      if (method === "PUT") { Object.assign(cfg, body); return { ok: true }; }
+    }
+    return undefined;
+  };
+  h.run("boot()"); await h.run("refreshPlayerBar()");
+  h.run("SETTINGS.session={configured:true,authenticated:true,secure_context:true,can_setup:false}");
+  await h.run("openPlayer('a::hw:1')");
+  h.run("PLY.eqOpen=true");
+  await h.run("loadPlayerEQ()");
+  const cv = h.el("ply-eq-curve");
+  assert.ok(cv, "the parametric panel ships the shared canvas");
+  assert.equal(h.run("eqCurveSpan()"), 24, "the parametric axis spans the server gain limit");
+  const rect = { left: 0, top: 0, width: 240, height: 168 };
+  // 面板一重建 canvas 就是新节点，命中坐标要重新挂回当前那块画布。
+  const grab = () => { const c = h.el("ply-eq-curve"); if (c) c.getBoundingClientRect = () => rect; return c; };
+  grab();
+  const at = JSON.parse(h.run('JSON.stringify((()=>{const q=eqCurveGeom($("#ply-eq-curve"));return {x1:q.x(1000),y0:q.y(0),x2:q.x(2000),y6:q.y(6),y18:q.y(18)}})())'));
+  const panel = h.el("ply-eq");
+
+  // 拖点：落点值取整到 1 Hz 与 0.5 dB，正是数字表单能原样写回的量级。
+  const writes = panel.htmlWrites;
+  h.document.dispatch("pointerdown", { target: grab(), clientX: at.x1, clientY: at.y0, pointerId: 3, pointerType: "mouse" });
+  assert.equal(h.run("EQ_DRAG.on"), true);
+  assert.equal(h.run("EQ_DRAG.i"), 0, "the point under the cursor is the one grabbed");
+  h.document.dispatch("pointermove", { target: grab(), clientX: at.x2, clientY: at.y6, pointerId: 3 });
+  assert.equal(h.run("PLY.eq.cfg.peq[0].freq"), 2000);
+  assert.equal(h.run("PLY.eq.cfg.peq[0].gain"), 6);
+  assert.equal(h.run("PLY.eq.cfg.preset"), "custom", "a dragged point leaves any preset");
+  assert.equal(h.el("ply-peq-freq-0").value, "2000", "the folded form follows the drag without a rebuild");
+  assert.equal(h.el("ply-peq-gain-0").value, "6");
+  assert.equal(panel.htmlWrites, writes, "rebuilding the panel mid-drag would drop the canvas under the pointer");
+  h.document.dispatch("pointerup", { target: grab(), pointerId: 3 });
+  assert.equal(h.run("EQ_DRAG.on"), false);
+  await h.run("savePlayerEQ()");
+  assert.equal(cfg.peq[0].freq, 2000, "the drag reaches the device like a typed value does");
+
+  // 每秒轮询与paintPlayerEQ 在拖拽期间只能重画，不能重建。
+  h.document.dispatch("pointerdown", { target: grab(), clientX: at.x2, clientY: at.y6, pointerId: 4, pointerType: "mouse" });
+  h.run("paintPlayerEQ()");
+  assert.equal(panel.htmlWrites, writes, "a paint during a drag must not replace the canvas");
+  h.run("paintPlayerEQ(true)");
+  assert.ok(panel.htmlWrites > writes, "structural callers still get their rebuild");
+  grab();
+  h.document.dispatch("pointerup", { target: grab(), pointerId: 4 });
+
+  // 滚轮改 Q，不动频率与增益，并吃掉页面滚动。
+  let prevented = 0;
+  h.document.dispatch("wheel", { target: grab(), clientX: at.x2, clientY: at.y6, deltaY: -1, preventDefault: () => prevented++ });
+  assert.equal(h.run("PLY.eq.cfg.peq[0].q"), 1.1);
+  assert.equal(h.run("PLY.eq.cfg.peq[0].gain"), 6, "the wheel is bandwidth only");
+  assert.equal(prevented, 1);
+  h.document.dispatch("wheel", { target: grab(), clientX: at.x2, clientY: at.y6, deltaY: 1, preventDefault: () => prevented++ });
+  assert.equal(h.run("PLY.eq.cfg.peq[0].q"), 1, "the opposite notch returns it");
+
+  // 触屏没有滚轮：按住不动切进 Q 档，此后上下拖的是带宽。
+  h.document.dispatch("pointerdown", { target: grab(), clientX: at.x2, clientY: at.y6, pointerId: 5, pointerType: "touch" });
+  const hold = h.run("EQ_DRAG.hold");
+  assert.ok(h.timeouts.get(hold), "a held touch arms the bandwidth mode");
+  h.now += 500; const task = h.timeouts.get(hold); h.timeouts.delete(hold); task.fn();
+  assert.equal(h.run("EQ_DRAG.mode"), "q");
+  h.document.dispatch("pointermove", { target: grab(), clientX: at.x2, clientY: at.y18, pointerId: 5, pointerType: "touch" });
+  assert.equal(h.run("PLY.eq.cfg.peq[0].freq"), 2000, "bandwidth mode never moves the point sideways");
+  assert.ok(h.run("PLY.eq.cfg.peq[0].q") > 1, "dragging up narrows the band");
+  h.document.dispatch("pointerup", { target: grab(), pointerId: 5, pointerType: "touch" });
+
+  // 双击加段、右键删段，段数上限走服务端同一个 8。
+  const before = h.run("PLY.eq.cfg.peq.length");
+  h.document.dispatch("dblclick", { target: grab(), clientX: at.x1, clientY: at.y6 });
+  assert.equal(h.run("PLY.eq.cfg.peq.length"), before + 1);
+  assert.equal(h.run("PLY.eq.cfg.peq[1].freq"), 1000);
+  assert.equal(h.run("PLY.eq.cfg.peq[1].gain"), 6);
+  grab();
+  h.document.dispatch("contextmenu", { target: grab(), clientX: at.x1, clientY: at.y6, preventDefault: () => prevented++ });
+  assert.equal(h.run("PLY.eq.cfg.peq.length"), before, "right-click removes the band it lands on");
+  let removed = prevented;
+  h.document.dispatch("contextmenu", { target: grab(), clientX: at.x1, clientY: at.y0, preventDefault: () => prevented++ });
+  assert.equal(prevented, removed + 1, "the menu is eaten anywhere on the canvas, empty space included");
+  assert.equal(h.run("PLY.eq.cfg.peq.length"), before);
+
+  // 8 段是服务端 MaxPEQBands，加满后再双击只提示，不静默吞掉。
+  h.run("while (PLY.eq.cfg.peq.length < 8) PLY.eq.cfg.peq.push({type:'peaking',freq:4000,gain:0,q:1})");
+  h.document.dispatch("dblclick", { target: grab(), clientX: at.x1, clientY: at.y0 });
+  assert.equal(h.run("PLY.eq.cfg.peq.length"), 8);
+  assert.deepEqual(h.actions.at(-1), [h.run("appT('eqPeqFull')"), "warn"]);
+  grab();
+
+  // 只读会话拿到图，但拿不到手。
+  h.run("SETTINGS.session={configured:true,authenticated:false,secure_context:true,can_setup:false}");
+  const readonlyLen = h.run("PLY.eq.cfg.peq.length");
+  h.document.dispatch("dblclick", { target: grab(), clientX: at.x1, clientY: at.y6 });
+  h.document.dispatch("pointerdown", { target: grab(), clientX: at.x1, clientY: at.y6, pointerId: 9, pointerType: "mouse" });
+  assert.equal(h.run("EQ_DRAG.on"), false);
+  assert.equal(h.run("PLY.eq.cfg.peq.length"), readonlyLen);
+});
+
+// 预设卡片把「这条曲线长什么样」放进点击目标本身，A/B 则把「比较两版调法」变成一次点击。
+// 两块都靠同一套画布几何，所以这里的断言一半在 DOM，一半直接喂假 ctx 看采样是否对齐。
+test("preset cards draw their own curve and A/B keeps two tunings to flip", async t => {
+  const h = harness(t); await h.live();
+  const presets = [
+    { id: "flat", name_zh: "平直", name_en: "Flat", mode: "graphic", preamp: 0, bands: new Array(16).fill(0) },
+    { id: "bass", name_zh: "低音增强", name_en: "Bass", mode: "graphic", preamp: -3, bands: [6, 5, 4, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
+    { id: "p1", name_zh: "书房", name_en: "Study", user: true, mode: "peq", preamp: -1, peq: [
+      { type: "peaking", freq: 5, gain: 99, q: 99 },
+      { type: "bogus", freq: 120, gain: -4, q: 0.02 },
+      { type: "lowshelf", freq: 80, gain: 3, q: 0.7 },
+      { type: "peaking", freq: 4000, gain: 2, q: 1.4 }
+    ] }
+  ];
+  const cfgs = { a: { enabled: true, preset: "flat", preamp: 0, bands: new Array(16).fill(0), mode: "graphic", peq: [], bypass: false } };
+  h.override = (method, route, body) => {
+    if (route === "/dsp/presets") return presets;
+    const m = route.match(/^\/nodes\/([^/]+)\/devices\/([^/]+)\/dsp$/);
+    if (m) {
+      const id = decodeURIComponent(m[1]);
+      if (method === "GET") return cfgs[id];
+      if (method === "PUT") { cfgs[id] = { ...cfgs[id], ...body }; return { ok: true }; }
+    }
+    return undefined;
+  };
+  h.run("SETTINGS.session={configured:true,authenticated:true,secure_context:true,can_setup:false}");
+  await h.run("openPlayer('a::hw:1')");
+  h.run("PLY.eqOpen=true");
+  await h.run("loadPlayerEQ()");
+  const panel = h.el("ply-eq");
+
+  // 分组与缩略图：参考曲线在上，自存曲线在下，每张卡都带自己的曲线和摘要。
+  let html = panel.innerHTML;
+  assert.equal((html.match(/class="eq-thumb/g) || []).length, 3, "every preset shows a thumbnail of its own curve");
+  assert.equal((html.match(/class="eq-presets"/g) || []).length, 2, "reference curves and saved curves each get a grid");
+  assert.ok(html.indexOf(h.run("appT('eqPreset')")) < html.indexOf(h.run("appT('eqPresetSaved')")), "reference curves group above the saved ones");
+  assert.match(html, /class="eq-preset-name">书房</);
+  assert.match(html, /data-preset="p1" aria-label="[^"]*书房/, "the thumbnail names the curve it draws");
+  assert.doesNotMatch(html, /eq-preset-tag/, "a curve that matches a card needs no editing badge");
+  assert.equal(panel.querySelector('[data-id="flat"]').getAttribute("aria-pressed"), "true", "the device's current curve is lit");
+  assert.equal(panel.querySelector('[data-id="flat"]').parentElement.classList.contains("on"), true);
+
+  // 缩略图与主曲线共用一份几何：顶点数、横轴两端、正负对称都由它决定。
+  const trace = h.json(`(()=>{const g=eqGeomBox(200,60,12,4,56),p=[];eqTraceCurve({beginPath(){},moveTo:(x,y)=>p.push([x,y]),lineTo:(x,y)=>p.push([x,y])},[0,6,-6,0],g);return {n:p.length,x0:p[0][0],x3:p[3][0],y0:p[0][1],up:p[1][1],down:p[2][1]}})()`);
+  assert.equal(trace.n, 4, "one vertex per sampled point");
+  assert.ok(Math.abs(trace.x0) < 1e-6 && Math.abs(trace.x3 - 200) < 1e-6, "the trace runs edge to edge across the plot");
+  assert.equal(trace.y0, 30, "0 dB sits on the plot midline");
+  assert.ok(Math.abs((trace.up + trace.down) / 2 - trace.y0) < 1e-9, "+6 dB and -6 dB mirror around the midline");
+  const thumb = on => h.json(`(()=>{const g=eqGeomBox(120,42,12,4,38),p={v:0,fill:false};eqPaintThumb({classList:{contains:()=>${on}}},{setTransform(){},clearRect(){},beginPath(){},closePath(){},stroke(){},fill(){p.fill=true},fillText(){},arc(){},setLineDash(){},moveTo(){p.v++},lineTo(){p.v++}},g,eqPresetCurve(PLY.eq.presets[1],48000),${on},1);return p})()`);
+  assert.deepEqual(thumb(true), { v: 165, fill: true }, "the active card draws the midline, the curve and its fill");
+  assert.deepEqual(thumb(false), { v: 163, fill: false }, "an inactive card keeps the outline and drops the body");
+  assert.equal(h.json("eqPresetCurve(PLY.eq.presets[0],48000).every(v => Math.abs(v) < 0.05)"), true, "the flat preset is a straight line");
+  const bassCurve = h.json("eqPresetCurve(PLY.eq.presets[1],48000)");
+  assert.ok(bassCurve[0] > 0 && bassCurve[160] < 0, "bass boost decays to the preamp floor by 20 kHz");
+
+  // 点卡片等于整条链换档：均衡类型、前置增益、滤波器一起套上，越界值按服务端口径收敛。
+  h.run("ACT['ply-eq-pick']({ id: 'p1' })");
+  assert.equal(h.run("PLY.eq.cfg.mode"), "peq", "a parametric preset switches the filter type, not just the gains");
+  assert.deepEqual(h.json("PLY.eq.cfg.peq.map(b => [b.type, b.freq, b.gain, b.q])"), [
+    ["peaking", 20, 24, 10], ["peaking", 120, -4, 0.1], ["lowshelf", 80, 3, 0.7], ["peaking", 4000, 2, 1.4]
+  ], "applied filters land inside the limits the drag gestures use");
+  assert.equal(h.run("PLY.eq.cfg.preamp"), -1);
+  assert.equal(h.run("PLY.eq.cfg.bands.length"), 16, "a preset without graphic bands still pads the grid");
+  await h.run("savePlayerEQ()");
+  assert.equal(cfgs.a.peq.length, 4, "the device receives the same clamped list the card shows");
+  assert.equal(panel.querySelector('[data-id="p1"]').getAttribute("aria-pressed"), "true");
+
+  // 认不出的预设标签也要留下曲线，不然高亮会全灭看起来像坏了。
+  h.run("ACT['ply-eq-pick']({ id: 'gone' })");
+  assert.equal(h.run("PLY.eq.cfg.preset"), "gone", "an unknown label is kept rather than swallowed");
+  h.run("ACT['ply-eq-pick']({ id: 'bass' })");
+  assert.equal(h.run("PLY.eq.cfg.mode"), "graphic", "a graphic preset brings the fader grid back");
+  assert.equal(h.run("PLY.eq.cfg.bands[0]"), 6);
+
+  // 拖一杆就离开预设：高亮迁移不能靠重建面板，重建会连画布一起换掉。
+  const writes = panel.htmlWrites;
+  h.run("CHG['ply-eq-band']({value:'3',dataset:{band:'2'}})");
+  assert.equal(h.run("PLY.eqThumbOn"), "custom");
+  assert.equal(panel.htmlWrites, writes, "a fader drag relights the cards instead of rebuilding the panel");
+  assert.equal(panel.querySelector('[data-id="bass"]').getAttribute("aria-pressed"), "false");
+  const stale = panel.querySelector('[data-id="flat"]');
+  stale.setAttribute("aria-pressed", "broken");
+  h.run("eqSyncPresetCards()");
+  assert.equal(stale.getAttribute("aria-pressed"), "broken", "the relight is gated on an actual highlight change");
+  h.run("paintPlayerEQ(true)");
+  assert.ok(panel.innerHTML.includes('class="eq-preset-tag mono">') && panel.innerHTML.includes(h.run("appT('eqCustom')")), "an edited curve says it is custom");
+
+  // A/B：第一按只存档位，之后每次切档都精确回到另一档存下的增益。
+  assert.equal(h.el("ply-eq-ab").title, h.run("appT('eqABFirst', { slot: 'B' })"), "the first press copies instead of pretending to switch");
+  h.run("ACT['ply-eq-ab']()");
+  assert.deepEqual(h.actions.at(-1), [h.run("appT('eqABSlot', { slot: 'B' })"), "ok"]);
+  assert.equal(h.el("ply-eq-ab-slot").textContent, "B");
+  assert.equal(h.el("ply-eq-ab").getAttribute("aria-pressed"), "true");
+  assert.equal(h.el("ply-eq-ab").title, h.run("appT('eqABSwitch', { from: 'B', to: 'A' })"));
+  assert.equal(h.run("PLY.eq.cfg.bands[2]"), 3, "the first flip cannot lose the curve on screen");
+  assert.equal(h.run("eqABReference(eqCurveSource(), PLY.eq.cfg)"), null, "two identical slots draw no reference line");
+  h.run("CHG['ply-eq-band']({value:'-6',dataset:{band:'5'}})");
+  assert.deepEqual(h.json("(()=>{const r=eqABReference(eqCurveSource(),PLY.eq.cfg);return r&&[r.slot,r.curve.length]})()"), ["A", 161], "the stored slot sits under the live curve");
+  h.run("PLY.eq.cfg.mode='peq'; PLY.eq.cfg.peq=[]");
+  assert.equal(h.run("eqABReference(eqCurveSource(), PLY.eq.cfg)"), null, "a reference line never crosses between filter types");
+  h.run("PLY.eq.cfg.mode='graphic'; PLY.eq.cfg.peq=[]");
+  h.run("ACT['ply-eq-ab']()");
+  assert.equal(h.run("PLY.eq.cfg.bands[5]"), 0, "flipping back restores the stored slot exactly");
+  assert.equal(h.run("PLY.eq.cfg.bands[2]"), 3);
+  assert.equal(h.el("ply-eq-ab-slot").textContent, "A");
+  assert.equal(h.json("(()=>{const r=eqABReference(eqCurveSource(),PLY.eq.cfg);return r&&r.slot})()"), "B");
+
+  // 只读会话看见卡片，但点不动它们，也切不了档。
+  h.calls.length = 0;
+  h.run("SETTINGS.session={configured:true,authenticated:false,secure_context:true,can_setup:false}; paintPlayerEQ(true)");
+  html = panel.innerHTML;
+  assert.match(html, /data-act="ply-eq-pick"/, "a visitor still sees the curve cards");
+  assert.match(html, /id="ply-eq-ab"[^>]*disabled/, "the audition button is locked with everything else");
+  assert.doesNotMatch(html, /data-act="ply-eq-preset-del"/, "the delete entry disappears with the naming entry");
+  h.run("ACT['ply-eq-pick']({ id: 'bass' }); ACT['ply-eq-ab']()");
+  assert.equal(h.run("PLY.eq.cfg.preset"), "custom", "a visitor click changes nothing");
+  assert.equal(h.run("eqAB().slot"), "a", "and it does not flip the audition slot either");
+  assert.equal(h.calls.some(c => c.method === "PUT"), false, "no write leaves the browser");
+  h.run("PLY.deviceKey='b::hw:1'");
+  assert.deepEqual(h.json("eqAB()"), { device: "b::hw:1", slot: "a", a: null, b: null }, "the slots belong to a device, not to the session");
 });
 
 test("EQ buttons light from the device EQ switch instead of the panel state", async t => {

@@ -19,6 +19,9 @@ func (a *API) updateStatus(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"server": a.upd.ServerStatus(),
 		"policy": a.upd.Policy(),
+		// The release source: which channel document the instance reads, whether it
+		// verified against the built-in publication key, and when that last happened.
+		"manifest": a.upd.ManifestStatus(),
 	})
 }
 

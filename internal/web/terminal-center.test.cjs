@@ -11,7 +11,7 @@ function harness() {
   const elements = new Map();
   const element = () => ({ innerHTML: "", textContent: "", dataset: {}, contains: () => false, classList: { toggle() {}, add() {}, remove() {} }, setAttribute() {}, querySelectorAll: () => [] });
   for (const id of ["terminal-center", "tc-access", "tc-errors", "tc-discovery", "tc-network", "tc-workspace", "nd-chips", "nd-bulk", "nd-table", "tc-seats", "tc-task-filters", "tc-task-list", "tc-task-pages", "drawer-root", "modal-root"]) elements.set("#" + id, element());
-  const h = { elements, calls: [], nodes: [], jobs: [], rollouts: [], commands: {}, apps: {}, devices: {}, statuses: {}, power: {}, agents: [], history: {}, historyReads: [], network: { dlna: true, airplay: false, devices: [], candidates: [] }, authenticated: false, actions: [], playerRefreshes: 0, sessionEvents: [], listeners: {} };
+  const h = { elements, calls: [], nodes: [], jobs: [], rollouts: [], commands: {}, apps: {}, devices: {}, statuses: {}, power: {}, system: {}, agents: [], history: {}, historyReads: [], network: { dlna: true, airplay: false, devices: [], candidates: [] }, authenticated: false, actions: [], playerRefreshes: 0, sessionEvents: [], listeners: {} };
   const on = (type, fn) => { (h.listeners[type] = h.listeners[type] || []).push(fn); };
   const context = {
     console, URL, URLSearchParams, AbortController, setTimeout: () => 1, clearTimeout() {}, setInterval: () => 1, clearInterval() {},
@@ -45,6 +45,7 @@ function harness() {
         if (match[2] === "devices") return { devices: h.devices[id] || [] };
         if (match[2] === "local/api/status") return h.statuses[id];
         if (match[2] === "power") return { actions: h.power[id] || [] };
+        if (match[2] === "system") return h.system[id];
         if (match[2] === "metrics/history") { h.historyReads.push({ id, query }); return h.history[id] || []; }
         if (match[2] === "play") return { connected: false, device_key: new URLSearchParams(query).get("device_key") };
       }
@@ -946,6 +947,128 @@ test("local server node drawer only reads devices and playback without remote co
   assert.doesNotMatch(h.drawer.body, /tc-dev-dsd" data-change="tc-dev-dsd" data-id="local"/);
   assert.doesNotMatch(h.drawer.body, /local::default/);
   assert.doesNotMatch(h.drawer.body, /data-act="tc-detail-tab"|data-act="tc-install"|data-act="node-auth"|data-act="node-reboot"|data-act="node-shutdown"|data-act="node-suspend"/);
+});
+
+// The host has no agent to ask, so its 系统信息 card is one more admin read the drawer
+// makes. Two contracts matter here: the card shows what the machine actually said, and it
+// stays silent about what it did not. A zero load, uptime or temperature is "未检测到",
+// never "0.00" — an unknown rendered as an idle machine is how a console lies.
+test("the host drawer reads the admin system endpoint and renders what it can say", async () => {
+  const h = harness();
+  const local = { node_id: "local", alias: "服务端本机音频", status: "online", arch: "amd64", authorized: true, local: true, cpu: 8.5, mem_mb: 8000, temp_c: 55.123, agent_cpu: 1.2, agent_mem_mb: 24 };
+  h.nodes = [local];
+  h.devices.local = [{ hw: "hw:0,0", name: "扬声器 (Synaptics HD Audio)", reported_name: "扬声器 (Synaptics HD Audio)", enabled: true, present: true, online: true, dsd_mode: "pcm", local: true }];
+  h.system.local = {
+    node_id: "local", source: "live", collected_at: 1766000000, hostname: "zephyr-hifi", arch: "amd64",
+    distro: "Debian GNU/Linux 12 (bookworm)", distro_id: "debian", kernel: "6.1.0-32-amd64", cores: 4,
+    cpu_percent: 8.5, mem_total_mb: 16000, mem_used_mb: 8000, mem_percent: 50, load: [0.52, 0.47, 0.41],
+    uptime_sec: 86400, temp_c: 55.123, process: { cpu_percent: 1.2, mem_mb: 24 },
+    disks: [{ path: "/var/lib/hifihub-server", kind: "data", total_bytes: 107374182400, used_bytes: 53687091200, free_bytes: 53687091200, percent: 50 }],
+    server_version: "1.09", agent_version: "1.09"
+  };
+  h.run("TC.admin=true");
+  await h.run("openNodeDrawer('local')");
+  assert.ok(h.calls.some(c => c.route === "/nodes/local/system"), "the card is worth one admin read per drawer");
+  assert.match(h.drawer.body, /系统信息/);
+  assert.match(h.drawer.body, /zephyr-hifi/);
+  assert.match(h.drawer.body, /6\.1\.0-32-amd64/);
+  assert.match(h.drawer.body, /Debian GNU\/Linux 12/);
+  assert.match(h.drawer.body, /0\.52 · 0\.47 · 0\.41/);
+  assert.match(h.drawer.body, /1 天 00:00:00/);
+  assert.match(h.drawer.body, /实时读取/);
+  assert.match(h.drawer.body, /\/var\/lib\/hifihub-server/);
+  // The server process's own share is captioned as the server, not as an agent the host
+  // does not run.
+  assert.match(h.drawer.body, /服务端进程/);
+  assert.doesNotMatch(h.drawer.body, /agent 自身/);
+
+  // A platform without /proc says nothing about load, uptime or temperature; the card
+  // must show 未检测到 and skip the volume table rather than print zeros.
+  h.system.local = { node_id: "local", source: "live", collected_at: 1766000000, cores: 0, load: [0, 0, 0], uptime_sec: 0, temp_c: 0, mem_total_mb: 0, mem_used_mb: 0, mem_percent: 0, disks: [] };
+  await h.run("openNodeDrawer('local')");
+  assert.match(h.drawer.body, /未检测到/);
+  assert.doesNotMatch(h.drawer.body, /0\.00 · 0\.00 · 0\.00/);
+  assert.doesNotMatch(h.drawer.body, /存储卷/);
+
+  // A visitor never asks: the endpoint is administrator-only, so the request would only
+  // fail, and the card is simply absent.
+  const guest = harness();
+  guest.nodes = [local];
+  await guest.run("openNodeDrawer('local')");
+  assert.ok(!guest.calls.some(c => c.route === "/nodes/local/system"), "a visitor does not probe an admin endpoint");
+  // The card's own rows, not the word 系统信息: the host note mentions the card by name and
+  // is shown to everyone.
+  assert.doesNotMatch(guest.drawer.body, /实时读取|最近心跳|未检测到/);
+});
+
+// The host maintenance block reports a stored check and offers the command, nothing more.
+// Two failure modes are worth pinning: rendering "0 可升级" before anyone has run os-check
+// (an unasked question shown as an answered one), and turning the suggestion into a button
+// the server would execute against its own running system.
+test("the host drawer offers the stored package check and the copyable upgrade command", async () => {
+  const h = harness();
+  const local = { node_id: "local", alias: "服务端本机音频", status: "online", arch: "amd64", authorized: true, local: true };
+  h.nodes = [local];
+  h.system.local = {
+    node_id: "local", source: "live", collected_at: 1766000000, hostname: "zephyr-hifi", cores: 4,
+    packages: { checked_at: 1765990000, upgradable: 3, reboot_required: true, upgrade_command: "sudo apt-get update && sudo apt full-upgrade" }
+  };
+  h.run("TC.admin=true");
+  await h.run("openNodeDrawer('local')");
+  assert.match(h.drawer.body, /维护/);
+  assert.match(h.drawer.body, /可升级软件包/);
+  assert.match(h.drawer.body, /需要重启/);
+  assert.match(h.drawer.body, /sudo apt-get update &amp;&amp; sudo apt full-upgrade/);
+  // The verbs that exist for the host: two read-only drawers, no agent log and no
+  // server-run upgrade.
+  assert.match(h.drawer.body, /data-act="node-os" data-id="local"/);
+  assert.match(h.drawer.body, /data-act="node-net" data-id="local"/);
+  assert.doesNotMatch(h.drawer.body, /data-act="node-logs"/);
+  assert.doesNotMatch(h.drawer.body, /data-act="os-upgrade"/);
+  assert.match(h.drawer.body, /不代执行系统变更/);
+
+  // Copy hands over exactly what the payload carried, so the console cannot suggest a
+  // command the server never named.
+  h.run(`copyText = async t => { window.copied = t; return true; }; toast = () => {};`);
+  await h.run("ACT['tc-copy-apt']({id:'local'})");
+  assert.equal(h.run("window.copied"), "sudo apt-get update && sudo apt full-upgrade");
+
+  // No check yet: the block says so instead of showing a count the machine never gave.
+  h.system.local = { node_id: "local", source: "live", collected_at: 1766000000, cores: 4 };
+  await h.run("openNodeDrawer('local')");
+  assert.match(h.drawer.body, /尚未检查/);
+  assert.doesNotMatch(h.drawer.body, /sudo apt/);
+  assert.doesNotMatch(h.drawer.body, /data-act="tc-copy-apt"/);
+
+  // A guest sees neither the counts nor the command.
+  const guest = harness();
+  guest.nodes = [local];
+  guest.system.local = h.system.local;
+  await guest.run("openNodeDrawer('local')");
+  assert.doesNotMatch(guest.drawer.body, /维护|可升级软件包/);
+});
+
+// The shared package drawer must not offer a verb the server refuses on its own machine.
+// Selecting packages is meaningless there, so the host loses both the checkboxes and the
+// upgrade button, and gains the command line to copy.
+test("the host package drawer hands over the command instead of an upgrade verb", () => {
+  const h = harness();
+  const local = { node_id: "local", alias: "服务端主机", status: "online", arch: "amd64", authorized: true, local: true };
+  h.run(`S.nodes=[${JSON.stringify(local)},${JSON.stringify(h.node("a", "online"))}];
+    S.nodeSystem={local:{packages:{checked_at:1765990000, upgradable:2, reboot_required:false, upgrade_command:"sudo apt-get update && sudo apt full-upgrade"}}};
+    OSC.id="local"; OSC.state={last_check:1765990000, packages:[{name:"curl",current:"7.88.1-1",candidate:"7.88.1-2"}]}; OSC.sel=new Set(); OSC.busy=false;`);
+  const foot = h.run("osFoot()");
+  assert.match(foot, /data-act="tc-copy-apt" data-id="local"/);
+  assert.match(foot, /data-act="os-check"/);
+  assert.doesNotMatch(foot, /data-act="os-upgrade"/);
+  const body = h.run("osBody()");
+  assert.match(body, /curl/);
+  assert.doesNotMatch(body, /data-change="os-pkg/);
+
+  // A terminal keeps the verb it has an agent for.
+  h.run(`OSC.id="a"; OSC.sel=new Set(["curl"]);`);
+  assert.match(h.run("osFoot()"), /data-act="os-upgrade"/);
+  assert.match(h.run("osBody()"), /data-change="os-pkg-all"/);
 });
 
 // The verbs come from the live endpoint, never from the node kind: an offline machine, an

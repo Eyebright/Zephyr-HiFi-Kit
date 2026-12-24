@@ -24,6 +24,12 @@ func (s *Service) ensureDistPackage(ctx context.Context, version, arch, flavor, 
 	if sum := readDistSums(s.opt.DistDir)[pkg]; sum != "" {
 		return sum, nil
 	}
+	// A signed channel names each installable file directly, with its digest. That is
+	// the shortest honest chain: manifest signature -> published sha256 -> the bytes
+	// this server writes into /dl/.
+	if pin := s.terminalPin(version, arch, flavor, format); pin != nil {
+		return s.stageTerminalArtifact(ctx, *pin, pkg)
+	}
 	rel, err := s.feed.Latest(ctx)
 	if err != nil {
 		return "", fmt.Errorf("无法访问更新源：%w", err)
@@ -60,12 +66,12 @@ func (s *Service) ensureDistPackage(ctx context.Context, version, arch, flavor, 
 		return "", err
 	}
 	assetPath := filepath.Join(stage, assetName)
-	got, err := fetchAsset(ctx, s.opt.FeedURL, asset, assetPath)
+	got, err := fetchAsset(ctx, s.assetAnchor(), asset, assetPath)
 	if err != nil {
 		return "", err
 	}
 	sumsPath := filepath.Join(stage, "SHA256SUMS-"+version)
-	if _, err := fetchAsset(ctx, s.opt.FeedURL, sumsAsset, sumsPath); err != nil {
+	if _, err := fetchAsset(ctx, s.assetAnchor(), sumsAsset, sumsPath); err != nil {
 		return "", err
 	}
 	if err := verifyReleaseSum(sumsPath, assetName, got); err != nil {
@@ -104,6 +110,39 @@ func (s *Service) ensureDistPackage(ctx context.Context, version, arch, flavor, 
 		return "", err
 	}
 	return pkgSum, nil
+}
+
+// stageTerminalArtifact downloads one manifest-pinned terminal package into /dl/
+// and registers it in the distribution SHA256SUMS. The manifest already signed the
+// digest, so fetchAsset's size and hash checks are the download guarantee; the
+// file lands under exactly the name the fleet command points terminals at.
+func (s *Service) stageTerminalArtifact(ctx context.Context, pin TerminalRelease, pkg string) (string, error) {
+	stage := s.opt.StageDir
+	if stage == "" {
+		stage = filepath.Join(os.TempDir(), "hifihub-update")
+	}
+	if err := os.MkdirAll(stage, 0o755); err != nil {
+		return "", err
+	}
+	dest := filepath.Join(stage, pkg)
+	asset := Asset{
+		Name:    pkg,
+		URL:     pin.URL,
+		Mirrors: pin.Mirrors,
+		Digest:  "sha256:" + strings.ToLower(strings.TrimSpace(pin.SHA256)),
+		Size:    pin.Size,
+	}
+	got, err := fetchAsset(ctx, s.assetAnchor(), asset, dest)
+	if err != nil {
+		return "", err
+	}
+	if err := copyFile(dest, filepath.Join(s.opt.DistDir, pkg), 0o644); err != nil {
+		return "", err
+	}
+	if err := upsertDistSum(s.opt.DistDir, pkg, got); err != nil {
+		return "", err
+	}
+	return got, nil
 }
 
 // verifyReleaseSum checks one downloaded asset against the release-level

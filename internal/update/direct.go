@@ -32,7 +32,9 @@ func (s *Service) UpgradeNode(ctx context.Context, nodeID string) (domain.NodeUp
 	if err != nil {
 		return domain.NodeUpdateState{}, err
 	}
-	target := s.opt.Current
+	// The same matrix the ring uses decides a hand-clicked upgrade, so "升级此终端"
+	// and convergence can never disagree about the target version.
+	target := s.nodeTarget(n)
 	st := domain.NodeUpdateState{NodeID: n.NodeID, Current: n.AgentVersion, Target: target}
 	switch {
 	case n.Status != domain.NodeOnline:

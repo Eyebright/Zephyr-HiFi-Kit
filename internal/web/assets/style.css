@@ -632,11 +632,33 @@ img.cover.big { object-fit: cover; background: none; }
 .ply-eq { position: absolute; left: 0; right: 0; bottom: calc(100% + 10px); z-index: 30; max-height: min(70vh, 620px); overflow-y: auto; padding: 12px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); box-shadow: 0 18px 48px rgba(var(--black-rgb),.55); }
 .eq-row { display: flex; gap: 14px; flex-wrap: wrap; align-items: flex-end; margin-top: 8px; }
 .eq-row .field { flex: 1 1 160px; margin: 0; }
+.eq-curve-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-top: 12px; font-size: 11px; }
+.eq-curve-wrap { margin-top: 3px; border: 1px solid var(--line); border-radius: var(--r-sm); background: rgba(var(--deep-rgb),.35); overflow: hidden; }
+.eq-curve { display: block; width: 100%; height: 128px; cursor: crosshair; }
 .eq-bands { display: grid; grid-template-columns: repeat(16, minmax(0, 1fr)); gap: 6px; margin-top: 12px; }
 .eq-band { display: flex; flex-direction: column; align-items: center; gap: 4px; }
-.eq-band input[type="range"] { writing-mode: vertical-lr; direction: rtl; width: 22px; height: 110px; accent-color: var(--amber); cursor: pointer; }
+/* 竖杆用几何旋转而不是 writing-mode: vertical-lr。WebKit 对 vertical-lr + direction: rtl
+   的轴向解释和 Blink 不一致（同一份 CSS 一边上=boost、一边上=cut），而 rotate(-90deg)
+   把「上=+12」钉成几何事实，任何引擎都一样。槽位固定 22x110，旋转后的滑杆居中填满。 */
+.eq-band-slot { position: relative; width: 22px; height: 110px; flex: none; }
+.eq-band-slot input[type="range"] {
+  position: absolute; top: 50%; left: 50%; width: 110px; height: 22px; margin: 0;
+  transform: translate(-50%, -50%) rotate(-90deg);
+  accent-color: var(--amber); cursor: pointer; touch-action: none;
+}
 .eq-band-val { font-size: 11px; color: var(--text); }
 .eq-band-freq { font-size: 10px; color: var(--muted); }
+/* 参量档画布既是图也是手柄：加高到能分辨相邻频段，touch-action 关掉才不会拖一下滚一页。 */
+.eq-curve.peq { height: 168px; cursor: grab; touch-action: none; }
+.eq-curve.peq:active { cursor: grabbing; }
+.peq-form { margin-top: 12px; }
+.peq-form > summary {
+  display: inline-flex; align-items: center; gap: 6px; list-style: none; cursor: pointer;
+  font-size: 11px; color: var(--muted); transition: color .15s;
+}
+.peq-form > summary::-webkit-details-marker { display: none; }
+.peq-form > summary:hover { color: var(--text); }
+.peq-form[open] > summary { color: var(--amber); }
 .peq-list { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
 .peq-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .peq-row .inp.xs { padding: 3px 6px; font-size: 12px; }
@@ -645,10 +667,17 @@ img.cover.big { object-fit: cover; background: none; }
 .peq-f .inp { width: 76px; }
 .eq-preset-foot { display: flex; align-items: flex-end; gap: 10px; margin-top: 14px; padding-top: 12px; border-top: 1px dashed var(--line); }
 .eq-preset-foot .field { flex: 1 1 180px; margin: 0; }
-.eq-preset-list { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; }
-.eq-preset-row { display: flex; align-items: center; gap: 8px; font-size: 12px; }
-.eq-preset-row > span:first-child { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.eq-preset-row .f-hint { flex: 1 1 auto; text-align: right; }
+.eq-presets { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 8px; margin-top: 8px; }
+.eq-preset-card { position: relative; border: 1px solid var(--line); border-radius: var(--r-sm); background: rgba(var(--deep-rgb),.35); transition: border-color .15s, background .15s; }
+.eq-preset-card:hover { border-color: rgba(var(--sand-rgb),.45); }
+.eq-preset-card.on { border-color: var(--amber); background: rgba(var(--amber-rgb),.09); }
+.eq-preset-pick { display: block; width: 100%; padding: 6px 6px 7px; border: 0; background: none; color: inherit; font: inherit; text-align: center; cursor: pointer; }
+.eq-thumb { display: block; width: 100%; height: 42px; }
+.eq-preset-name { display: block; margin-top: 3px; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.eq-preset-lab { display: block; font-size: 10px; color: var(--muted); }
+.eq-preset-del { position: absolute; top: 3px; right: 3px; padding: 2px 5px; opacity: .55; }
+.eq-preset-card:hover .eq-preset-del, .eq-preset-card:focus-within .eq-preset-del { opacity: 1; }
+.eq-preset-tag { margin-left: 6px; font-size: 10px; color: var(--amber); }
 .acts { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 /* The console owns the whole viewport at every width: the queue needs the height the
    rest of the shell leaves, and a centred popup would squeeze it down to a few rows. */
@@ -688,8 +717,17 @@ img.cover.big { object-fit: cover; background: none; }
 .ply-seek input[type="range"] { min-width: 0; width: 100%; }
 .ply-controls { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
 .ply-aux { margin-left: 0; flex-wrap: wrap; justify-content: flex-end; }
-.eq-bands { grid-template-columns: repeat(8, minmax(0, 1fr)); }
-.eq-band input[type="range"] { height: 80px; }
+.eq-bands { display: flex; gap: 4px; overflow-x: auto; padding-bottom: 4px; }
+.eq-band { flex: 0 0 40px; }
+.eq-curve { height: 104px; }
+/* 参量档在手机上压一档高度，但保留可拖：18px 命中半径靠的是手指而不是像素密度。 */
+.eq-curve.peq { height: 136px; }
+/* 窄屏不再折成两行八列：16 根杆排不下时横向滚动比错行更好读，槽位加宽到拇指尺寸。 */
+.eq-band-slot { width: 40px; height: 96px; }
+.eq-band-slot input[type="range"] { width: 96px; height: 40px; }
+/* 缩略卡片在窄屏多挤一列，名字和斜率标签仍各占一行，不靠 hover 才看得到删除。 */
+.eq-presets { grid-template-columns: repeat(auto-fill, minmax(86px, 1fr)); }
+.eq-preset-del { opacity: 1; }
 .pb-vol-menu { min-width: 170px; }
 }
 @media (max-width: 400px) {
@@ -891,6 +929,11 @@ img.cover.big { object-fit: cover; background: none; }
 .pb-sleep .pop-head { padding: 6px 9px 8px; margin-bottom: 4px; border-bottom: 1px solid var(--line); }
 .pb-sleep-remain { font-size: 11px; }
 .pb-sleep-remain[hidden] { display: none; }
+/* Console queue header: the clear trigger reads as its xs ghost neighbours, and
+   its menu carries the two ways of clearing. */
+.pb-clear > summary { height: auto; padding: 4px 9px; border-radius: 6px; background: transparent; gap: 5px; font-size: 11.5px; }
+.pb-clear .pop-menu { min-width: 196px; }
+.pb-clear .pop-head { padding: 6px 9px 8px; margin-bottom: 4px; border-bottom: 1px solid var(--line); }
 /* Codec badge next to the title: rendered only when a codec is detected. */
 .codec-icon { display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px; border-radius: 6px; border: 1px solid rgba(var(--gold-rgb),.45); background: rgba(var(--gold-rgb),.1); color: var(--gold); font-size: 10px; line-height: 1.4; vertical-align: 2px; }
 .codec-icon b { font-weight: 700; letter-spacing: .3px; }
