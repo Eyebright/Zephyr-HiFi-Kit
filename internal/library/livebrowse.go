@@ -283,6 +283,17 @@ func liveScopedPath(prefix, dir string) (string, error) {
 	if prefix == "" {
 		return dir, nil
 	}
+	// Callers historically pass two dialects of the same location: the live view
+	// itself walks mount-relative (one click at a time from the source root), while
+	// the album page hands over the common prefix of the index rows, which is
+	// account-absolute because the scan recorded rel_path against the account root.
+	// Re-prefixing the second one yields /music/albums/music/albums — a directory
+	// that never exists, which is exactly why "open folder" from an album landed on
+	// a blank page. Anything already inside the scope is accepted as-is.
+	clean := strings.Trim(strings.ReplaceAll(dir, "\\", "/"), "/")
+	if clean == prefix || strings.HasPrefix(clean, prefix+"/") {
+		return clean, nil
+	}
 	joined := strings.TrimPrefix(path.Join("/", prefix, dir), "/")
 	if joined != prefix && !strings.HasPrefix(joined, prefix+"/") {
 		return "", RemoteConfigErrorf("实时目录超出了音乐源的挂载范围")
