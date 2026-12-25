@@ -9,6 +9,26 @@ Newest first; version numbers match Git tags and GitHub Releases.
 - 三段号标签（`v0.87.1`、`v0.87.2` …）= 安卓热修：只重建并发布 `Zephyr-HiFi-Kit-terminal-<版本>.apk`，服务端与终端沿用上一完整版；打标签前须把该版本同时写入 `agent/internal/androidcore/core.go` 与 `android/app/build.gradle.kts`，CI 会校验；发布后把 `docs/index.html`、`docs/zh.html` 的 APK 下载行改到新补丁号。安卓条目以 `## 0.87.1 — 安卓 …` 形式追加在本文件顶部。
 - 智能体播放插件（`plugins/hifihub-player`）随完整发布分发：`Zephyr-HiFi-Kit-mcp-plugin-<版本>-{windows-amd64,linux-amd64,linux-arm64}.zip`，插件自身保持独立 0.1.x 版本。
 
+## 1.15 — 2026-12-25
+
+**中文**
+
+- **MCP 直连兼容第三方智能体（`cf6c3ba`）**：端点改按客户端请求协商协议版本（支持 2025-03-26 / 06-18 / 11-25，遇不支持版本按规范回 `-32022` 并附支持清单），补齐 CORS 与 OPTIONS 预检、批量请求与通知处理，`initialize` 附带工具用法说明。WorkBuddy 一类严格客户端此前因服务端固守旧版本回显而连不上，现在填「服务器地址 + Bearer 令牌」即可直连。
+- **设置改版（`cf6c3ba`、`8ad29f2`）**：「组件与软件包」删掉写死的组件来源与获取渠道文案表，改为内嵌 APT 安装源卡片与「管理安装源」弹窗——弹窗里增删源后，设置页列表随即同步。「智能体接入（MCP）」并入「怎么连接」卡片，连接方式在前、令牌管理与工具清单随后，并补上配置块缺失的样式，手机端不再错位。
+- **我喜欢的-专辑对齐音乐库（`cf6c3ba`）**：收藏专辑页改用与专辑墙一致的卡片网格，封面出血、艺术家下钻、心形收藏操作与曲库同款。
+- **手机端曲库搜索一行化（`79e49de`）**：搜索展开后范围下拉、输入框与放大镜合并为一行，放大镜兼任提交，去掉重复的搜索按钮。
+- **官网（`8c664fe`、`2205943`、`604d513`）**：首屏改居中单栏五块结构并三语同步，徽标行价值词前置；移动端热修——导航适配 320px 窄屏、字体不再依赖外部 CDN、静态资源加缓存版本号。
+- **统一发布**：服务端、Linux Agent、安卓核心与 APK、构建脚本、CI 默认值、容器镜像、MCP 插件、官网下载行统一指向 1.15。
+
+**English**
+
+- **MCP endpoint now speaks to third-party agents (`cf6c3ba`)**: the server negotiates the protocol version the client asks for (2025-03-26 / 06-18 / 11-25; unknown versions get a spec-conformant `-32022` with the supported list), handles CORS, OPTIONS preflight, batches and notifications, and `initialize` ships tool-usage instructions. Strict clients like WorkBuddy, which aborted on the fixed old echo, now connect with just a server URL and a Bearer token.
+- **Settings refresh (`cf6c3ba`, `8ad29f2`)**: the hard-coded component-source prose table in "Components & packages" is replaced by an inline APT sources card plus the full "manage sources" dialog — edits in the dialog now flow back to the settings list on close. "Agent access (MCP)" moves inside the "How to connect" card, connection info first, with the config block's missing styles added so it no longer misaligns on phones.
+- **Favorites match the library (`cf6c3ba`)**: the favorite-albums tab uses the same card grid as the album wall — bleed covers, artist drill-down and heart actions included.
+- **Mobile library search (`79e49de`)**: the expanded search row now holds scope, input and magnifier in one line, with the magnifier doubling as submit; the duplicate search button is gone.
+- **Website (`8c664fe`, `2205943`, `604d513`)**: the landing hero becomes a centered single-column five-block structure in all three languages, value words lead the badge row; mobile hotfixes fit the nav to 320px screens, drop the external font CDN and version-cache static assets.
+- **Unified release**: server, Linux agent, Android core and APK, build scripts, CI defaults, container images, MCP plugin and website download rows all point at 1.15.
+
 ## 1.14 — 2026-12-24
 
 **中文**
