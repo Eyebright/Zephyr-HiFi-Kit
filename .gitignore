@@ -47,6 +47,18 @@ Thumbs.db
 android/.gradle/
 android/build/
 android/app/build/
+
+# Android stream endpoint: same rules, and its signing material is generated on
+# the build host — scripts/build-android-endpoint.ps1 writes keystore.properties
+# with the release password, which must never reach the repository.
+android-endpoint/.gradle/
+android-endpoint/build/
+android-endpoint/app/build/
+android-endpoint/keystore.properties
+android-endpoint/local.properties
+
+# a server run from a worktree drops its data directory here
+/data/
 android/app/src/main/jniLibs/
 android/keystore.properties
 android/local.properties

@@ -104,6 +104,19 @@ func New(in Config) (*Core, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Adopt an endpoint this device already saved when the shell config carries none.
+	// A fresh install starts with no server_url and pairs through a claim, and a
+	// relaunch after auto-pairing comes back through the same token-less path; without
+	// this, both would build the client on an empty address and never reach the server
+	// again. The claim persists the endpoint via serveraddr.Commit, so the saved state
+	// is authoritative for these two fields whenever the shell supplies nothing.
+	saved, hadSaved := serveraddr.Load(in.DataDir)
+	if cfg.ServerURL == "" && saved.ServerURL != "" {
+		cfg.ServerURL = saved.ServerURL
+	}
+	if cfg.ZATAddr == "" && saved.ZATAddr != "" {
+		cfg.ZATAddr = saved.ZATAddr
+	}
 	mid := in.AndroidID
 	if mid == "" {
 		mid = persistentMachineID(in.DataDir)
@@ -122,7 +135,6 @@ func New(in Config) (*Core, error) {
 	// Linux agent uses for a server advertisement, so a key the address already earned
 	// is not overwritten by a different one under the same address, and a saved "off"
 	// survives a restart instead of reverting to the default.
-	saved, hadSaved := serveraddr.Load(in.DataDir)
 	resolved := saved.WithTransport(cfg.ServerURL, cfg.ZATAddr, in.ZATTLS, in.ZATSPKI)
 	resolved.ZATTLS = zat.TLSMode(resolved.ZATTLS, zat.TLSAuto)
 	c.cfg.ZATTLS, c.cfg.ZATSPKI = resolved.ZATTLS, resolved.ZATSPKI
@@ -134,6 +146,17 @@ func New(in Config) (*Core, error) {
 			log.Printf("androidcore: persist endpoint: %v", err)
 		}
 	}
+	// A registration left over from a pairing that never reached its first
+	// heartbeat (older builds wiped the endpoint on restart) must not keep the
+	// device silent: with no server address there is nothing to reconnect to,
+	// so drop the stale identity and advertise for a fresh claim instead.
+	if c.st.Snapshot().Registered && resolved.ServerURL == "" {
+		if err := c.st.ClearRegistration(); err != nil {
+			log.Printf("androidcore: clear stale registration: %v", err)
+		} else {
+			log.Printf("androidcore: stale registration without endpoint cleared; re-advertising")
+		}
+	}
 	c.zat = zatclient.New(cfg.ZATAddr, Version,
 		func() (string, string) { s := c.st.Snapshot(); return s.NodeID, s.Secret },
 		func() []zat.ALSADevice { return androidAudio.list() }).
@@ -143,6 +166,23 @@ func New(in Config) (*Core, error) {
 			}
 		})
 	installUSB(c.zat)
+	// Bridge the shell's proven-audible output choice into the session's device
+	// override. Only a pin this hook set is ever cleared, so the USB provider's
+	// preference (installed above) survives an audio report with no flag.
+	onPreferredAudio = func(hw string) {
+		if hw == "" {
+			if appliedPreferred != "" {
+				appliedPreferred = ""
+				c.zat.SetDevice("")
+			}
+			return
+		}
+		if hw == appliedPreferred {
+			return
+		}
+		appliedPreferred = hw
+		c.zat.SetDevice(hw)
+	}
 	return c, nil
 }
 
@@ -292,6 +332,7 @@ func (c *Core) RunZAT(ctx context.Context) { c.zat.Run(ctx) }
 // Run launches the background loops (registration, heartbeat, snapshot) and the
 // ZAT sink. It returns when ctx is cancelled.
 func (c *Core) Run(ctx context.Context) {
+	go c.RunEnrollment(ctx)
 	if err := c.Register(ctx); err != nil {
 		log.Printf("androidcore: registration pending: %v", err)
 	} else if c.st.Snapshot().Registered {

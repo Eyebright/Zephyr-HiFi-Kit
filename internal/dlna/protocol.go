@@ -210,3 +210,20 @@ func (r Renderer) GetVolume(ctx context.Context, client *http.Client) (int, erro
 	}
 	return strconv.Atoi(out["CurrentVolume"])
 }
+
+// SetNextAVTransportURI preloads the item the renderer must take over at the
+// end of the current one. A renderer that supports it (the DMP-A6's SCPD does,
+// measured 2026-12-25) crosses the track boundary inside its own pipeline: no
+// server round trip, no transport stop, no silent-start race — the seamless
+// advance DLNA was designed for.
+func (r Renderer) SetNextAVTransportURI(ctx context.Context, client *http.Client, uri, metadata string) error {
+	if r.AVTransportURL == "" {
+		return fmt.Errorf("dlna: renderer lacks AVTransport")
+	}
+	_, err := Call(ctx, client, r.AVTransportURL, ServiceAVTransport, "SetNextAVTransportURI", []Arg{
+		{Name: "InstanceID", Value: "0"},
+		{Name: "NextURI", Value: uri},
+		{Name: "NextURIMetaData", Value: metadata},
+	})
+	return err
+}

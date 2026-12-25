@@ -348,3 +348,39 @@ func TestParseRangeForms(t *testing.T) {
 		t.Fatal("a zero-length object was windowed")
 	}
 }
+
+// The silent-start witness must tell a demuxer's short probe opens from real
+// playback: a few bytes served quickly is not pulling, while a connection that
+// carried a long window is.
+func TestPulledDistinguishesProbeFromPlayback(t *testing.T) {
+	b := newTestBroker(t)
+	small := newPullSource([]byte(pullData))
+	smallURL, releaseSmall := mint(t, b, "probe-owner", small.stream("audio/wav"))
+	defer releaseSmall()
+	if _, _ = fetch(t, http.MethodGet, smallURL, nil); b.Pulled(smallURL) {
+		t.Fatal("a 20-byte fetch must not count as playback")
+	}
+	// a HEAD is not a fetch at all
+	head, releaseHead := mint(t, b, "head-owner", newPullSource([]byte(pullData)).stream("audio/wav"))
+	defer releaseHead()
+	if _, _ = fetch(t, http.MethodHead, head, nil); b.Pulled(head) {
+		t.Fatal("HEAD must not count as playback")
+	}
+	// a completed fetch over the byte threshold is playback, even fast
+	big := make([]byte, pullLongBytes+1024)
+	for i := range big {
+		big[i] = byte(i)
+	}
+	bigURL, releaseBig := mint(t, b, "big-owner", newPullSource(big).stream("audio/wav"))
+	defer releaseBig()
+	if _, body := fetch(t, http.MethodGet, bigURL, nil); len(body) != len(big) {
+		t.Fatalf("big fetch returned %d bytes", len(body))
+	}
+	if !b.Pulled(bigURL) {
+		t.Fatal("a completed multi-megabyte fetch must count as playback")
+	}
+	// unknown URLs are never pulled
+	if b.Pulled("http://x:7900/nosuchtoken") {
+		t.Fatal("unknown token reported as pulled")
+	}
+}

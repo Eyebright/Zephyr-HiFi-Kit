@@ -174,6 +174,40 @@ func ZatQueuePrev() *C.char {
 	return jsonResult(map[string]bool{"ok": true})
 }
 
+// ZatQueueState returns the node's server-side playback queue (tracks plus the
+// current position) as JSON, for the on-device queue page.
+//
+//export ZatQueueState
+func ZatQueueState() *C.char {
+	c := withCore()
+	if c == nil {
+		return jsonResult(map[string]string{"error": "not started"})
+	}
+	ctx, cx := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cx()
+	q, err := c.PlaybackQueue(ctx)
+	if err != nil {
+		return jsonResult(map[string]string{"error": err.Error()})
+	}
+	return jsonResult(q)
+}
+
+// ZatQueueJump starts the server queue entry at the given index.
+//
+//export ZatQueueJump
+func ZatQueueJump(index C.int) *C.char {
+	c := withCore()
+	if c == nil {
+		return jsonResult(map[string]string{"error": "not started"})
+	}
+	ctx, cx := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cx()
+	if err := c.PlaybackJump(ctx, int(index)); err != nil {
+		return jsonResult(map[string]string{"error": err.Error()})
+	}
+	return jsonResult(map[string]bool{"ok": true})
+}
+
 // ZatStopPlayback drains AAudio and tears down the ZAT session.
 //
 //export ZatStopPlayback
@@ -229,6 +263,23 @@ func ZatTransport() *C.char {
 		return jsonResult(map[string]string{"error": "not started"})
 	}
 	return jsonResult(c.Transport())
+}
+
+// ZatEnrollmentInfo reports the enrollment advertisement currently on the LAN:
+// the machine id, fingerprint and ephemeral claim port the Go responder is
+// broadcasting. The Kotlin shell mirrors it onto NsdManager so OEM stacks that
+// drop app multicast still let the server discover the endpoint. {"port":0}
+// means nothing is being advertised (registered already, or not started).
+//
+//export ZatEnrollmentInfo
+func ZatEnrollmentInfo() *C.char {
+	mu.Lock()
+	running := core != nil
+	mu.Unlock()
+	if !running {
+		return cstr(`{"port":0}`)
+	}
+	return cstr(androidcore.EnrollmentInfoJSON())
 }
 
 // ZatUsbProbe decodes the hex device and configuration descriptor blobs Kotlin

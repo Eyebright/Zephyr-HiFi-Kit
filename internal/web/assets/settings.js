@@ -225,9 +225,8 @@ function settingsSectionShell(id = SETTINGS.section) {
     case "authorization": return settingsNote("公钥仅用于验签；签发私钥不生成、上传或导出。") + shellKeys();
     case "packages": return settingsComponentsShell();
     case "maintenance": return settingsMaintenanceShell();
-    // 怎么连接卡放在「关于我们」顶部：它决定手机、平板如何连到这台服务端，
-    // 是日常最常查到的信息；下面紧跟产品、组件来源、插件与免责声明。
-    case "about": return settingsConnectShell() + settingsAboutShell();
+    // 怎么连接卡排在「关于我们」的产品介绍之后（见 settingsAboutIntroShell 注释）。
+    case "about": return settingsAboutIntroShell() + settingsConnectShell() + settingsAboutDisclaimerShell();
     default: return settingsFoldersShell();
   }
 }
@@ -1860,11 +1859,19 @@ async function settingsMcpCopy(target) {
   } catch (e) { settingsToast("复制失败，请手动选中复制。", "err"); }
 }
 function settingsAboutShell() {
+  return settingsAboutIntroShell() + settingsAboutDisclaimerShell();
+}
+/* 「怎么连接」插在产品介绍之后、免责声明之前：产品介绍回答“这是什么”，
+   怎么连接回答“手机平板怎么用上它”，声明类材料垫底。两段各自成卡片，
+   引导流程仍单独复用连接卡（experience.js），互不影响。 */
+function settingsAboutIntroShell() {
   return settingsHTML`<section class="card"><h3>${icon("music", 17)} Zephyr HiFi Kit</h3><p>和风HiFi音乐播放套件</p>
       <p>${esc(settingsT("只为{name} 如沐和风，让音乐随心而动！", { name: settingsGreetName() }))}</p>
       <p><a href="https://www.zephyr.hk" target="_blank" rel="noopener noreferrer">官方网站</a> · <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit" target="_blank" rel="noopener noreferrer">源代码仓库</a></p>
-      <div class="settings-about-update" id="upd-body" data-update-scope="server" role="region" aria-label="${esc(settingsT("服务端自升级"))}"><div id="upd-server"></div></div></section>
-    <section class="card settings-disclaimer" aria-labelledby="settings-disclaimer-title"><h3 id="settings-disclaimer-title">${icon("info", 17)} 免责声明</h3><details class="settings-advanced settings-disclaimer-fold"><summary>${esc(settingsT("许可、关联、支持边界、担保与合法使用共 5 条声明"))}</summary><ul class="settings-disclaimer-list">
+      <div class="settings-about-update" id="upd-body" data-update-scope="server" role="region" aria-label="${esc(settingsT("服务端自升级"))}"><div id="upd-server"></div></div></section>`;
+}
+function settingsAboutDisclaimerShell() {
+  return settingsHTML`    <section class="card settings-disclaimer" aria-labelledby="settings-disclaimer-title"><h3 id="settings-disclaimer-title">${icon("info", 17)} 免责声明</h3><details class="settings-advanced settings-disclaimer-fold"><summary>${esc(settingsT("许可、关联、支持边界、担保与合法使用共 5 条声明"))}</summary><ul class="settings-disclaimer-list">
       <li><strong>许可与归属：</strong>本项目采用 <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">GNU AGPL-3.0 许可</a>，允许商业使用，通过网络提供服务时须同时提供对应源码，复制或分发时须保留版权声明及许可声明。第三方组件遵循各自许可，项目、产品名、协议名及商标归各自权利人所有。</li>
       <li><strong>非官方关联：</strong>名称引用仅用于说明来源与兼容性，不表示获得 Apple、腾讯、Signalyst 或其他权利人的官方授权、认证、背书或合作。</li>
       <li><strong>支持边界：</strong>列出来源不表示任何服务已安装或正在运行，也不保证所有协议能力可用；实际支持取决于组件版本、构建、设备与配置。</li>

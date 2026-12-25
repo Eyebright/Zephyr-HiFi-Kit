@@ -62,16 +62,17 @@ func (m Metadata) TXT() []string {
 		"version=" + m.Version, "fingerprint=" + m.Fingerprint, "port=" + strconv.Itoa(m.Port)}
 }
 
+// ParseTXT reads the enrollment TXT records. Unknown keys are ignored on
+// purpose: platform mDNS stacks (Android's NsdManager in particular) can add
+// their own fields to the record we registered, and a Roon-Ready-style endpoint
+// must still be claimable when that happens. The six core fields are required.
 func ParseTXT(text []string) (Metadata, error) {
 	var m Metadata
-	if len(text) != 6 {
-		return m, errors.New("invalid enrollment TXT fields")
-	}
 	seen := make(map[string]bool, 6)
 	for _, item := range text {
 		key, value, ok := strings.Cut(item, "=")
 		if !ok || len(item) > 255 || seen[key] {
-			return Metadata{}, errors.New("invalid or duplicate enrollment TXT")
+			continue
 		}
 		seen[key] = true
 		switch key {
@@ -87,8 +88,11 @@ func ParseTXT(text []string) (Metadata, error) {
 			m.Fingerprint = value
 		case "port":
 			m.Port, _ = strconv.Atoi(value)
-		default:
-			return Metadata{}, errors.New("unknown enrollment TXT field")
+		}
+	}
+	for _, need := range []string{"protocol", "machine_id", "arch", "version", "fingerprint", "port"} {
+		if !seen[need] {
+			return Metadata{}, errors.New("missing enrollment TXT field " + need)
 		}
 	}
 	return m, m.Validate()

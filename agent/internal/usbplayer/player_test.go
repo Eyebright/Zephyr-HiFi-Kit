@@ -58,6 +58,9 @@ func (f *fakeTransport) Pump(_ byte, _ usbfs.Geometry, _, _ int, src usbfs.Sourc
 		f.mu.Unlock()
 	}
 }
+func (f *fakeTransport) PumpAsync(epOut, _ byte, g usbfs.Geometry, packets, depth int, src usbfs.Source, stop <-chan struct{}) (*usbfs.Stats, error) {
+	return f.Pump(epOut, g, packets, depth, src, stop)
+}
 func (f *fakeTransport) Abandon() {}
 
 func installFakeTransport(t *testing.T, tr *fakeTransport) {

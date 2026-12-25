@@ -49,13 +49,41 @@ func applyAudioDeviceReport(in []byte) error {
 	if len(in) == 0 {
 		return errEmptyAudioReport
 	}
-	var devs []zat.ALSADevice
-	if err := json.Unmarshal(in, &devs); err != nil {
+	var raw []struct {
+		HW       string `json:"hw"`
+		Name     string `json:"name"`
+		Preferred bool  `json:"preferred"`
+	}
+	if err := json.Unmarshal(in, &raw); err != nil {
 		return fmt.Errorf("androidcore: audio devices: %w", err)
 	}
+	devs := make([]zat.ALSADevice, 0, len(raw))
+	var preferred string
+	for _, d := range raw {
+		devs = append(devs, zat.ALSADevice{HW: d.HW, Name: d.Name})
+		if d.Preferred && androidDevicePattern.MatchString(strings.TrimSpace(d.HW)) {
+			preferred = strings.TrimSpace(d.HW)
+		}
+	}
 	androidAudio.set(devs)
+	// The shell marks the output the listener proved audible with its own tone
+	// test; pin the session to it so an unlocked SETUP ("default") lands on the
+	// DAC even when the platform's default route is a silent dummy. An empty
+	// report flag only clears a pin this hook itself set, never the USB
+	// provider's preference installed at startup.
+	if onPreferredAudio != nil {
+		onPreferredAudio(preferred)
+	}
 	return nil
 }
+
+// onPreferredAudio is wired by New to the zat client's SetDevice. Tests and the
+// non-android stub leave it nil.
+var onPreferredAudio func(hw string)
+
+// appliedPreferred tracks the last pin the audio report asked for, so clearing
+// the listener's choice releases exactly that and nothing else.
+var appliedPreferred string
 
 var errEmptyAudioReport = errors.New("androidcore: empty audio device report")
 
