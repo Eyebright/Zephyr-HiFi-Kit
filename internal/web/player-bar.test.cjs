@@ -2245,14 +2245,18 @@ test("clearing a queue empties it and stops the current playing or paused track"
   ]);
 });
 
-test("the clear trigger is one menu whose tail verb keeps the played rows and the cursor", async t => {
+test("the clear button keeps the played rows and the cursor, and only its trigger changed", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
   const key = deviceKey("a");
   const rows = ids => ids.map(id => ({ track_id: id }));
   const shell = h.run("playerShell()");
-  assert.match(shell, /<details class="pop pb-clear"/, "clearing opens a popover like the mode and sleep menus");
-  assert.match(shell, /data-act="queue-clear-all"/);
-  assert.match(shell, /data-act="queue-clear-pending"/);
+  // 单击清未播放、双击清全部：触发器是一枚按钮，不再是两选弹层。
+  assert.match(shell, /<button class="btn xs ghost" id="ply-clear" data-act="ply-clear"/, "clearing is one button with the double-click arbiter");
+  assert.doesNotMatch(shell, /pb-clear|ply-clear-wrap/, "the two-choice popover is gone");
+  assert.doesNotMatch(shell, /data-act="queue-clear-all"/, "the verbs are no longer menu items; the arbiter calls them");
+  assert.equal(h.run("typeof ACT['ply-clear']"), "function", "the arbiter is wired into the action table");
+  assert.equal(h.run("typeof ACT['queue-clear-all']"), "function", "the server-side verbs stay available to it");
+  assert.equal(h.run("typeof ACT['queue-clear-pending']"), "function");
   assert.doesNotMatch(shell, /data-act="queue-clear"/, "the old single-shot verb is gone");
   h.override = (method, route, body) => {
     if (method === "PUT" && route === "/nodes/a/queue") {
@@ -2263,7 +2267,7 @@ test("the clear trigger is one menu whose tail verb keeps the played rows and th
   h.queues[key] = { tracks: rows(["song-a", "song-b", "song-c", "song-d"]), position: 1 };
   await h.tick();
   h.calls.length = 0; h.actions.length = 0;
-  await h.run("ACT['queue-clear-pending']($('[data-act=queue-clear-pending]').dataset)");
+  await h.run("ACT['queue-clear-pending']({ id: '" + key + "' })");
   assert.deepEqual(h.calls.filter(queueWriteCall).map(c => [c.method, c.route, c.body]), [
     ["PUT", "/nodes/a/queue", { track_ids: ["song-a", "song-b"], position: 1, device_key: key }]
   ], "played rows and the current row survive, only the unplayed tail is dropped");
@@ -2285,7 +2289,7 @@ test("the clear trigger is one menu whose tail verb keeps the played rows and th
   };
   h.queues[key] = { tracks: rows(["song-a", "song-b"]), position: 0 }; await h.tick();
   h.calls.length = 0;
-  await h.run("ACT['queue-clear-all']($('[data-act=queue-clear-all]').dataset)");
+  await h.run("ACT['queue-clear-all']({ id: '" + key + "' })");
   assert.deepEqual(h.calls.filter(c => ["PUT", "POST"].includes(c.method)).map(c => [c.method, c.route, c.body]), [
     ["PUT", "/nodes/a/queue", { track_ids: [], position: 0, device_key: key }],
     ["POST", deviceRoute("a", "stop"), {}]
@@ -2652,7 +2656,7 @@ test("console labels are shortened in all three languages and the queue footer h
   assert.match(h.el("ply-handoff-toggle").innerHTML, /迁移$/);
   assert.ok(h.el("ply-save"));
   assert.match(h.el("ply-body").innerHTML, /id="ply-save"[^>]*>[\s\S]*?保存<\/button>/);
-  assert.match(h.el("ply-body").innerHTML, /data-act="queue-clear-all"[^>]*>[\s\S]*?清空全部[\s\S]*?data-act="queue-clear-pending"[^>]*>[\s\S]*?清空未播放的曲目<\/span>/, "the menu offers both clear verbs in Chinese");
+  assert.match(h.el("ply-body").innerHTML, /id="ply-clear"[^>]*title="单击清空未播放的曲目，双击清空整个队列"/, "the clear button explains both gestures in Chinese");
   assert.doesNotMatch(h.run("playerShell()"), /m874|队列保存在服务端|f-hint mt8/);
   h.run("closeModal(); I18n.setPreference('en'); appLanguageChanged()");
   await h.run("openPlayer('a::hw:1')");
@@ -2664,7 +2668,7 @@ test("console labels are shortened in all three languages and the queue footer h
   assert.match(h.el("ply-handoff-toggle").innerHTML, / Move$/);
   assert.ok(h.el("ply-save"));
   assert.match(h.el("ply-body").innerHTML, /id="ply-save"[^>]*>[\s\S]*? Save<\/button>/);
-  assert.match(h.el("ply-body").innerHTML, /data-act="queue-clear-all"[^>]*>[\s\S]*?Clear everything[\s\S]*?data-act="queue-clear-pending"[^>]*>[\s\S]*?Clear unplayed tracks<\/span>/, "and in English");
+  assert.match(h.el("ply-body").innerHTML, /id="ply-clear"[^>]*title="Click to clear unplayed tracks, double-click to clear the queue"/, "and in English");
   h.queues[deviceKey("a")] = { tracks: [], position: 0 };
   await h.tick();
   assert.match(h.el("ply-qlist").innerHTML, /“Tracks”/);
@@ -3920,4 +3924,31 @@ test("an async play failure toasts once and stays on the idle bar", async t => {
   h.plays[key] = h.play();
   await h.tick();
   assert.equal(h.el("pb-sub").textContent, "Live artist · Live album");
+});
+
+test("the clear arbiter converges a double click into exactly one full clear", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  const key = deviceKey("a");
+  const rows = ids => ids.map(id => ({ track_id: id }));
+  h.override = (method, route, body) => {
+    if (method === "PUT" && route === "/nodes/a/queue") { h.queues[key] = { tracks: rows(body.track_ids), position: body.position }; return h.queues[key]; }
+    if (method === "POST" && route === deviceRoute("a", "stop")) { h.plays[key] = h.play({ playing: false, state: "idle", track_id: "" }); return {}; }
+  };
+  h.queues[key] = { tracks: rows(["s1", "s2", "s3"]), position: 1 }; await h.tick();
+  h.calls.length = 0;
+  // 第一次点击只武装判定窗，绝不动表：这条是双击语义里最容易被写坏的地方。
+  h.run("ACT['ply-clear']({ id: '" + key + "' })");
+  assert.equal(h.calls.filter(queueWriteCall).length, 0, "the first click never rewrites the queue on the spot");
+  assert.equal(h.run("PLY_CLEAR_PENDING"), key, "the first click arms the window for this device only");
+  // 窗口内的第二次点击直接落到整表清空，且只写一次。
+  h.run("ACT['ply-clear']({ id: '" + key + "' })");
+  await h.tick();
+  assert.deepEqual(h.calls.filter(queueWriteCall).map(c => c.body.track_ids), [[]], "the second click clears the whole table exactly once, without dropping the tail first");
+  assert.equal(h.calls.filter(c => c.route.split("?")[0].endsWith("/stop")).length, 1, "the full clear still stops playback");
+  assert.equal(h.run("PLY_CLEAR_PENDING"), null, "the window disarms once it has fired");
+  // 另一台设备的点击不受未散窗口影响：判定窗按 deviceKey 分别持有。
+  h.run("ACT['ply-clear']({ id: 'b::hw:1' })");
+  assert.equal(h.run("PLY_CLEAR_PENDING"), 'b::hw:1', "another device arms its own window");
+  h.run("ACT['ply-clear']({ id: '" + key + "' })");
+  assert.equal(h.run("PLY_CLEAR_PENDING"), key, "and the original key arms again on its own");
 });

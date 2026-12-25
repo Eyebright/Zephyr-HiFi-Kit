@@ -2250,6 +2250,27 @@ async function queueClear(deviceKey) {
 // only the unplayed suffix is dropped. Whole-table overwrite with the cursor
 // unchanged keeps the queue invariant, and the device simply stops when the
 // current track ends, so no stop request belongs here.
+// 1.11 把「清空」拆成两选弹层，可现场真正想做的两件事一眼就能分辨：点一下丢掉后面
+// 未播放的尾段，双击整表清空——弹层反而多一次展开。于是改回单按钮 + 双击判定窗：
+// 第一次点击只挂 260ms 定时器，窗口内再点一次就取消定时器并清空整表。判定窗不能省：
+// 若首次点击立即生效，双击的人会先收到「未播放的曲目已清空」再收到「已清空」，等于
+// 替他们做了一个本不打算做的动作。
+let PLY_CLEAR_PENDING = null, PLY_CLEAR_TIMER = 0;
+const PLY_CLEAR_DBL_MS = 260;
+function plyClear(deviceKey) {
+  if (!deviceKey) return;
+  if (PLY_CLEAR_PENDING === deviceKey) {
+    clearTimeout(PLY_CLEAR_TIMER);
+    PLY_CLEAR_PENDING = null;
+    return queueClear(deviceKey);
+  }
+  clearTimeout(PLY_CLEAR_TIMER);
+  PLY_CLEAR_PENDING = deviceKey;
+  PLY_CLEAR_TIMER = setTimeout(() => {
+    PLY_CLEAR_PENDING = null;
+    queueClearPending(deviceKey);
+  }, PLY_CLEAR_DBL_MS);
+}
 async function queueClearPending(deviceKey) {
   closeSleepPopovers();
   const q = S.nodeQueue[deviceKey];
@@ -5952,11 +5973,7 @@ function playerShell() {
       <button class="btn xs ghost ${PLY.addOpen ? "active" : ""}" id="ply-add-toggle" data-act="ply-add-toggle" aria-controls="ply-add" aria-expanded="${PLY.addOpen}">${icon(PLY.addOpen ? "minus" : "plus", 12)} ${appH("m870")}</button>
       <button class="btn xs ghost" id="ply-handoff-toggle" data-act="ply-handoff-toggle" aria-controls="ply-handoff" aria-expanded="false">${icon("send", 12)} ${appH("plyHandoff")}</button>
       <button class="btn xs ghost" id="ply-save" data-act="ply-save">${icon("layers", 12)} ${appH("m871")}</button>
-      <details class="pop pb-clear" id="ply-clear-wrap"><summary title="${appH("plyClearTitle")}" aria-label="${appH("plyClearTitle")}">${icon("trash", 12)} ${appH("m872")}</summary><div class="pop-menu pb-clear-menu" role="menu">
-        <div class="pop-head">${appH("plyClearHead")}</div>
-        <button class="pop-item danger" role="menuitem" data-act="queue-clear-all" data-id="${esc(deviceKey)}">${icon("trash", 13)}<span>${appH("plyClearAll")}</span></button>
-        <button class="pop-item" role="menuitem" data-act="queue-clear-pending" data-id="${esc(deviceKey)}">${icon("minus", 13)}<span>${appH("plyClearPending")}</span></button>
-      </div></details>
+      <button class="btn xs ghost" id="ply-clear" data-act="ply-clear" data-id="${esc(deviceKey)}" title="${appH("plyClearTitle")}" aria-label="${appH("plyClearTitle")}">${icon("trash", 12)} ${appH("m872")}</button>
     </div>
     <div id="ply-handoff" class="ply-handoff hidden"></div>
     <div id="ply-add" class="ply-add ${PLY.addOpen ? "" : "hidden"}">
@@ -7956,6 +7973,7 @@ Object.assign(ACT, {
   "queue-next": ds => queueMove(ds.id, "next"),
   "queue-jump": ds => queueJump(ds.id, parseInt(ds.idx, 10)),
   "queue-remove": ds => queueRemove(ds.id, parseInt(ds.idx, 10)),
+  "ply-clear": ds => plyClear(ds.id),
   "queue-clear-all": ds => queueClear(ds.id),
   "queue-clear-pending": ds => queueClearPending(ds.id),
   "track-enqueue-go": () => trackEnqueueGo(),
