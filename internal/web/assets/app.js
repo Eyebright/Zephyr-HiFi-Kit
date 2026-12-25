@@ -6829,7 +6829,11 @@ function underrunTip(nodeArch) {
 // reporting and pacing, but is deliberately not surfaced in the interface.
 const PLY_BUFFER_FULL_MS = 2000;
 function bufferMeterHtml(p, active) {
-  if (!active || !p) return "";
+  // buffer_known=false means the sink cannot report a level at all — a UPnP
+  // renderer takes the stream and never tells us its pipe. Drawing that as a red
+  // "0 ms" reads as an underrun, so the meter stays hidden until there is a real
+  // measurement (a terminal at a genuine 0 ms still shows, and still turns red).
+  if (!active || !p || p.buffer_known === false) return "";
   const ms = Number(p.buffer_ms) || 0;
   const pct = Math.round(clamp(ms / PLY_BUFFER_FULL_MS * 100, 0, 100));
   const color = pct < 15 ? "red" : pct >= 50 ? "green" : "";

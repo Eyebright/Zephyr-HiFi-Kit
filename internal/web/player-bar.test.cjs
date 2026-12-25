@@ -1326,6 +1326,24 @@ test("the console renders the queue metadata carried by the live status", async 
   assert.match(h.el("ply-tags").innerHTML, /Composer/);
 });
 
+test("a sink that cannot measure its level hides the buffer meter", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  const key = deviceKey("a");
+  // A UPnP renderer swallows the stream and never answers with a water level, so
+  // its zero means "unknown". Painting it as a red 0 ms reads as starvation on a
+  // device that is playing fine, which is exactly what the console used to do.
+  h.plays[key] = h.play({ buffer_known: false, buffer_ms: 0, playing: true });
+  await h.tick();
+  assert.equal(h.el("ply-buffer").innerHTML.includes('class="meter"'), false,
+    "an unmeasurable sink shows no buffer meter at all");
+  // A terminal that really reports zero keeps the empty-pipe signal: hiding that
+  // would throw away the one number the play gate cares about.
+  h.plays[key] = h.play({ buffer_known: true, buffer_ms: 0, underruns: 0 });
+  await h.tick();
+  assert.match(h.el("ply-buffer").innerHTML, /m-fill red" style="width:0%"/,
+    "a measured zero still reports starvation");
+});
+
 test("the console surfaces endpoint underruns and the buffer water level", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
   const key = deviceKey("a");

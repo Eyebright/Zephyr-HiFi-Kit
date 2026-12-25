@@ -52,6 +52,8 @@ func (e *endpoint) acceptStatus(st zat.Status, now time.Time) {
 		// knows one number, and BufferTotalMS falls back to it.
 		e.queueMS, e.hwMS = max(st.QueueMS, 0), max(st.HwMS, 0)
 		e.bufferMS, e.lastStatus, e.sentSince = st.BufferTotalMS(), now, 0
+		// A STATUS report is a measurement, even when the terminal is idle at zero.
+		e.bufferKnown = true
 		e.clockPPM = st.ClockPPM
 		// A fresh report replaces the estimate the gate was flapping on, so the
 		// next frame decides on current data instead of a stale blocked verdict.
