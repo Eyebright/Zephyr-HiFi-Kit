@@ -9,6 +9,10 @@
 //   3. the burger stays fully inside the viewport whenever it is visible
 //   4. the hero fits a phone first screen (budget below) at <= 414 px
 //   5. no <pre> forces horizontal scrolling at mobile widths
+//   6. CONVERSION FIRST SCREEN (2026-12 hard spec): the download CTA and the
+//      product screenshot are fully inside 360x740, the CTA is a >=44px touch
+//      target, the shot is >=80% of the viewport width, and the hero copy stays
+//      within its text budget (<=120 chars CJK pages / <=60 words en)
 // This complements site-landing.test.cjs (structure) with geometry. It runs the
 // docs/ tree as checked in, and is deliberately strict: new failure == new overflow.
 
@@ -23,6 +27,9 @@ const path = require("node:path");
 const docs = path.join(__dirname, "..", "..", "docs");
 const WIDTHS = [320, 360, 390, 414, 1440];
 const HERO_BUDGET_MOBILE = 1000; // px, full hero section height at <= 414 vw
+const FOLD_H = 740; // px, reference phone viewport height for the conversion spec
+const HERO_CHARS_CJK = 120; // hero-copy text budget, CJK pages
+const HERO_WORDS_EN = 60;   // hero-copy text budget, en page (word count)
 const EDGE_CANDIDATES = [
   "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
   "C:/Program Files/Microsoft/Edge/Application/msedge.exe"
@@ -59,6 +66,14 @@ f.onload = function () {
       var preBad = [];
       d.querySelectorAll("pre").forEach(function (p) { if (p.scrollWidth > p.clientWidth + 1) preBad.push((p.closest(".hero-cmd") || {}).id || p.textContent.slice(0, 18)); });
       r.preBad = preBad;
+      var fold = {};
+      var cta = d.querySelector("#top .hero-main-cta");
+      if (cta) { var cg = cta.getBoundingClientRect(); fold.cta = { t: Math.round(cg.top), b: Math.round(cg.bottom), h: Math.round(cg.height), w: Math.round(cg.width) }; }
+      var img = d.querySelector("#top .hero-shot img");
+      if (img) { var ig = img.getBoundingClientRect(); fold.shot = { t: Math.round(ig.top), b: Math.round(ig.bottom), h: Math.round(ig.height), w: Math.round(ig.width) }; }
+      var copy = d.querySelector("#top .hero-copy");
+      if (copy) { var tx = copy.innerText.replace(/\s+/g, ""); fold.chars = tx.length; fold.words = (tx.match(/[A-Za-z0-9'.-]+/g) || []).length; }
+      r.fold = fold;
       document.getElementById("out").innerHTML = "<!--RES-->" + JSON.stringify(r) + "<!--/RES-->";
     } catch (err) { document.getElementById("out").innerHTML = "<!--RES-->" + JSON.stringify({ err: String(err) }) + "<!--/RES-->"; }
   }, 400);
@@ -116,8 +131,22 @@ test("viewport geometry holds at 320/360/390/414/1440 for all three pages", { ti
         if (w <= 414) {
           assert.ok(r.heroH <= HERO_BUDGET_MOBILE, page + "@" + w + " hero budget: " + r.heroH + "px");
           assert.equal(r.preBad.length, 0, page + "@" + w + " pre hscroll: " + r.preBad.join(","));
+          var f = r.fold;
+          assert.ok(f.cta, page + "@" + w + " download CTA missing in hero");
+          assert.ok(f.cta.b <= FOLD_H, page + "@" + w + " CTA below the fold: bottom " + f.cta.b + " > " + FOLD_H);
+          assert.ok(f.cta.h >= 44, page + "@" + w + " CTA touch target: " + f.cta.h + "px < 44px");
+          assert.ok(f.shot, page + "@" + w + " hero screenshot missing");
+          assert.ok(f.shot.b <= FOLD_H, page + "@" + w + " shot below the fold: bottom " + f.shot.b + " > " + FOLD_H);
+          assert.ok(f.shot.w >= 0.8 * w, page + "@" + w + " shot too narrow: " + f.shot.w + "px < 80vw");
+          var cjk = page !== "en.html";
+          var used = cjk ? f.chars : f.words, cap = cjk ? HERO_CHARS_CJK : HERO_WORDS_EN;
+          assert.ok(used <= cap, page + "@" + w + " hero text budget: " + used + (cjk ? " chars > " + cap : " words > " + cap));
         }
-        table.push(page.replace(".html", "") + "@" + w + " hero=" + r.heroH + (r.burger ? " burger=" + r.burger.l + ".." + r.burger.rt : " burger=hidden") + " scrollW=" + r.docScrollW);
+        var g = r.fold;
+        table.push(page.replace(".html", "") + "@" + w + " hero=" + r.heroH
+          + (g.cta ? " cta=" + g.cta.t + ".." + g.cta.b + " h" + g.cta.h + " w" + g.cta.w : " cta=none")
+          + (g.shot ? " shot=" + g.shot.t + ".." + g.shot.b + " " + g.shot.w + "x" + g.shot.h + (r.fold.chars != null ? " (" + r.fold.chars + "ch/" + r.fold.words + "w)" : "") : " shot=none")
+          + (r.burger ? " burger=" + r.burger.l + ".." + r.burger.rt : " burger=hidden") + " scrollW=" + r.docScrollW);
       }
     }
   } finally {
