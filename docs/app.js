@@ -404,6 +404,21 @@
     });
   });
 
+  /* ─────────── quick-check device chips ─────────── */
+  var pickChips = $$(".pick-chip");
+  pickChips.forEach(function (chip) {
+    chip.addEventListener("click", function () {
+      pickChips.forEach(function (c) {
+        var on = c === chip;
+        c.classList.toggle("on", on);
+        c.setAttribute("aria-pressed", on ? "true" : "false");
+        var panel = $("#pick-" + c.dataset.pick);
+        if (panel) panel.hidden = !on;
+      });
+      Audio2.blip(720, .06, "sine", .07);
+    });
+  });
+
   /* ─────────── cell pointer glow ─────────── */
   $$(".cell").forEach(function (c) {
     c.addEventListener("pointermove", function (e) {
@@ -1082,6 +1097,26 @@
       if (location.hash) a.href = a.getAttribute("href").split("#")[0] + location.hash;
     });
   });
+
+  /* ─────────── GitHub star pulse ─────────── */
+  // Live count from the GitHub API; never a hand-typed number. Offline or rate-limited,
+  // the chip simply stays hidden instead of showing a stale figure.
+  var starsBox = $("#gh-stars"), starsNum = $("#gh-stars-n");
+  if (starsBox && starsNum) {
+    var showStars = function (n) { starsNum.textContent = n; starsBox.hidden = false; };
+    try { var cached = sessionStorage.getItem("za-stars"); if (cached) showStars(cached); } catch (e) {}
+    try {
+      fetch("https://api.github.com/repos/Eyebright/Zephyr-HiFi-Kit", { headers: { Accept: "application/vnd.github+json" } })
+        .then(function (r) { if (!r.ok) throw new Error("stars http " + r.status); return r.json(); })
+        .then(function (j) {
+          if (typeof j.stargazers_count !== "number") return;
+          var n = String(j.stargazers_count);
+          showStars(n);
+          try { sessionStorage.setItem("za-stars", n); } catch (e) {}
+        })
+        .catch(function () {});
+    } catch (e) {}
+  }
 
   /* ─────────── boot ─────────── */
   rebuild(); syncControls(); paintJobs(); paintStats(); paintRings(); onScroll();

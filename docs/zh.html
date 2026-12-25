@@ -32,7 +32,7 @@
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="icon" href="favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
-<link rel="stylesheet" href="style.css?v=1.15-1">
+<link rel="stylesheet" href="style.css?v=1.15-2">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -82,7 +82,17 @@
         { "@type": "Question", "name": "支持哪些音乐文件？是不是位完美？", "acceptedAnswer": { "@type": "Answer", "text": "FLAC 与 16/24-bit 整数 WAV 由服务器端原生解码并位完美输出；DSF/DFF 以 DoP 打包（立体声、上限约 DSD256）；MQA / MQA-CD 识别后位完美直通、由 DAC 展开；MP3 / AAC / ALAC / OGG / OPUS 照常编目收藏，DLNA 设备宣告支持时原文件直透自行解码。任何转换（plug 回落、降混）都会在控制台全链路标明。" } },
         { "@type": "Question", "name": "能在不同房间听不同的歌吗？", "acceptedAnswer": { "@type": "Answer", "text": "可以。每台播放设备都有自己的队列、播放模式与音量，共用同一份曲库、收藏与聆听统计，空闲设备入队列即播。服务器端不做跨终端时钟同步，因此这不是“同步多房间”系统；需要全屋同一声场请选用带同步能力的音箱方案。" } },
         { "@type": "Question", "name": "手机与平板怎么用？", "acceptedAnswer": { "@type": "Answer", "text": "Android 8.0 及以上的 arm64 / armv7 设备直接安装 v1.15 APK，填服务器端地址与一次性令牌即入网，经 AAudio 位完美出声；控制台本身是 PWA，手机浏览器也能添加到主屏幕使用。" } },
-        { "@type": "Question", "name": "收费吗？授权怎么计算？", "acceptedAnswer": { "@type": "Answer", "text": "软件免费并以 GNU AGPL-3.0 开源。服务器端内置 3 台终端授权；超出部分可由私有签发端离线签发许可证扩容，服务器端只验签并统计席位占用，终端无需另购凭证。" } }
+        { "@type": "Question", "name": "收费吗？授权怎么计算？", "acceptedAnswer": { "@type": "Answer", "text": "软件免费并以 GNU AGPL-3.0 开源。服务器端内置 3 台终端授权；超出部分可由私有签发端离线签发许可证扩容，服务器端只验签并统计席位占用，终端无需另购凭证。" } },
+        { "@type": "Question", "name": "从旧版（0.4.x）升上来，自动更新没动静？", "acceptedAnswer": { "@type": "Answer", "text": "早期版本的自动更新器硬编码了旧发布包名，收不到新旧字段；这是已知问题，手动安装一次 v1.15 后即恢复签名自更新通道，曲库与设置不受影响。" } },
+        { "@type": "Question", "name": "Windows 提示更新失败？", "acceptedAnswer": { "@type": "Answer", "text": "Windows 端未提供后台自更新服务，提示失败属预期行为；到安装区重新下载 setup.exe 或 ZIP 覆盖安装即可，资料不受影响。" } },
+        { "@type": "Question", "name": "NAS 容器重启后设置与曲库不见了？", "acceptedAnswer": { "@type": "Answer", "text": "镜像本身不带持久层，需把服务端资料目录挂载到宿主机存储（volume / bind mount）；compose 示例见仓库 packaging/docker/ 与 INSTALL.md 第 8 节。" } },
+        { "@type": "Question", "name": "其他房间的设备打不开控制台？", "acceptedAnswer": { "@type": "Answer", "text": "管理员需先在服务器本机开 http://localhost:8080/ 建立；其他设备改用内网地址，形如 http://192.168.1.20:8080/，localhost 只在主机本身有效。" } },
+        { "@type": "Question", "name": "新拷进去的音乐扫不到？", "acceptedAnswer": { "@type": "Answer", "text": "先在控制台确认音乐来源路径可读且已加入扫描清单；首次扫描要遍历整个曲库，其后转为增量更新，大容量网络盘建议先本地化再入库。" } },
+        { "@type": "Question", "name": "终端搜不到服务端？", "acceptedAnswer": { "@type": "Answer", "text": "先确认两台设备在同一子网；交换机或无线 AP 隔绝组播时 mDNS 发现会失效，终端会自动回落网段扫描与签名探测，仍不通可在终端手填服务端地址，以控制台签发的一次性令牌配对。" } },
+        { "@type": "Question", "name": "怎么确认播放全程没被重采样？", "acceptedAnswer": { "@type": "Answer", "text": "控制台的全链路状态会标明每一段的采样与位元处理，任何转换（plug 回落、降混）都可见；FLAC 与 16/24-bit 整数 WAV 自解码到 ALSA / AAudio 输出保持原位元。" } },
+        { "@type": "Question", "name": "dev 与 enforce 签名模式有什么区别？", "acceptedAnswer": { "@type": "Answer", "text": "生产环境用 enforce 强制验签，未过即硬失败并保留现状；dev 跳过验签、仅供本地调试。演示区的 CONTROL DECK 里可亲手切换对比两者行为。" } },
+        { "@type": "Question", "name": "升级失败会不会把现有部署弄坏？", "acceptedAnswer": { "@type": "Answer", "text": "不会。更新链路先验签、再解析、下载后核对 SHA256，任何一步失败都保留现状并可重试；终端版本按相容矩阵逐批收敛，不会新旧混跑。" } },
+        { "@type": "Question", "name": "只有 DLNA / AirPlay 喇叭、没电脑装终端，能用吗？", "acceptedAnswer": { "@type": "Answer", "text": "能。DLNA 渲染器由服务端作控制点接入，每台装置独立队列与音量；AirPlay 喇叭经 Linux 服务端的 cliairplay 通道（44.1 kHz / 16-bit）；接入与逐台开关都在控制台「音频设备」页完成。" } }
       ]
     }
   ]
@@ -112,6 +122,7 @@
       </span>
     </a>
     <nav class="links" id="nav-links" aria-label="页面导航">
+      <a href="#check" data-spy="check">自测</a>
       <a href="#features" data-spy="features">功能</a>
       <a href="#demo" data-spy="demo">演示</a>
       <a href="#install" data-spy="install">安装</a>
@@ -138,22 +149,9 @@
     <h1 class="rv" style="--d:70ms">一套曲库，<br><span class="grad-warm">处处听音。</span></h1>
     <p class="hero-brand rv" style="--d:130ms">如沐和风，音乐随心而动</p>
     <p class="hero-lede rv" style="--d:180ms">自托管 Hi-Fi 音乐库与多终端播放平台。一台 Linux / Windows 服务器管理曲库与终端，位完美推流到 Linux、Android、Windows 及 AirPlay / DLNA 设备。</p>
-    <div class="hero-cmd rv" style="--d:250ms" id="hero-cmd">
-      <div class="hc-tabs" role="group" aria-label="选择安装命令">
-        <button class="hc-tab on" type="button" data-os="linux" aria-pressed="true">Linux</button>
-        <button class="hc-tab" type="button" data-os="win" aria-pressed="false">Windows</button>
-      </div>
-      <div class="code" data-copy id="hc-linux">
-        <button class="copy" type="button" aria-label="复制 Linux 安装命令">复制</button>
-<pre><code>curl -fsSL https://zephyr.hk/install.sh | sudo bash</code></pre>
-      </div>
-      <div class="code" data-copy id="hc-win" hidden>
-        <button class="copy" type="button" aria-label="复制 Windows 安装命令">复制</button>
-<pre><code>powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://zephyr.hk/install.ps1 | iex"</code></pre>
-      </div>
-    </div>
-    <div class="hero-cta rv" style="--d:310ms">
-      <a class="btn ghost" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/tag/v1.15" target="_blank" rel="noopener">下载 v1.15</a>
+    <div class="hero-cta rv" style="--d:250ms">
+      <a class="btn gold" href="#check">30 秒自测我的设备 →</a>
+      <a class="btn line" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/tag/v1.15" target="_blank" rel="noopener">安装 v1.15</a>
       <a class="hero-link" href="https://github.com/Eyebright/Zephyr-HiFi-Kit" target="_blank" rel="noopener">GitHub</a>
       <a class="hero-link" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md" target="_blank" rel="noopener">文档</a>
     </div>
@@ -164,13 +162,107 @@
       <li>mDNS 自动发现</li>
       <li>签名自更新</li>
       <li>纯 Go 单文件</li>
+      <li class="stars" id="gh-stars" hidden>GitHub ★ <b id="gh-stars-n">—</b></li>
     </ul>
     <div class="hero-meta rv" style="--d:420ms">版本 v1.15 <span>·</span> 平台 Linux / Windows / Android / DLNA / AirPlay <span>·</span> 授权 AGPL-3.0</div>
   </div>
   <div class="hero-peek rv" style="--d:480ms" aria-hidden="true">
     <img src="img/console-player.jpg" width="1400" height="913" alt="" loading="eager">
   </div>
-  <a class="scroll-hint" href="#features" aria-label="向下滚动"><span></span></a>
+  <a class="scroll-hint" href="#check" aria-label="向下滚动"><span></span></a>
+</section>
+
+<!-- ══════════ QUICK CHECK / 30 秒設備自測 ══════════ -->
+<section class="sec" id="check">
+  <div class="wrap">
+    <header class="sec-h rv">
+      <span class="kicker">QUICK CHECK</span>
+      <h2>30 秒自测<span class="grad-warm">我的设备</span></h2>
+      <p>点选手边的设备，直接拿到适配结论、一行命令与预计耗时。</p>
+    </header>
+    <div class="pick-chips rv" role="group" aria-label="选择你的设备">
+      <button class="pick-chip on" type="button" data-pick="win" aria-pressed="true">Windows 电脑</button>
+      <button class="pick-chip" type="button" data-pick="nas" aria-pressed="false">NAS</button>
+      <button class="pick-chip" type="button" data-pick="mini" aria-pressed="false">x86 小主机</button>
+      <button class="pick-chip" type="button" data-pick="pi" aria-pressed="false">树莓派</button>
+      <button class="pick-chip" type="button" data-pick="dap" aria-pressed="false">安卓手机 / 播放器</button>
+      <button class="pick-chip" type="button" data-pick="other" aria-pressed="false">其他 Linux</button>
+    </div>
+    <div class="pick-panels rv">
+      <div class="pick-panel" id="pick-win">
+        <div class="pp-head"><h3>Windows 电脑 · 服务端与控制台同机</h3><span class="pill">一行 PowerShell</span></div>
+        <div class="code" data-copy>
+          <button class="copy" type="button" aria-label="复制 Windows 安装命令">复制</button>
+<pre><code>powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://zephyr.hk/install.ps1 | iex"</code></pre>
+        </div>
+        <ul class="pp-notes">
+          <li>难度 ★☆☆ · 出声约 5 分钟；本机输出不占终端席位。</li>
+          <li>完成后开 <code>http://localhost:8080/</code> 建立管理员，其他房间改用内网 IP 访问。</li>
+          <li>升级用安装区 setup.exe 或 ZIP 覆盖安装，资料保留。</li>
+        </ul>
+        <a class="pp-more" href="#install">到安装区核对校验和 →</a>
+      </div>
+      <div class="pick-panel" id="pick-nas" hidden>
+        <div class="pp-head"><h3>NAS · 威联通 / 群晖 / TrueNAS / Unraid</h3><span class="pill cyan">容器镜像</span></div>
+        <div class="code" data-copy>
+          <button class="copy" type="button" aria-label="复制容器拉取命令">复制</button>
+<pre><code>docker pull ghcr.io/eyebright/zephyr-hifi-kit-server:1.15</code></pre>
+        </div>
+        <ul class="pp-notes">
+          <li>难度 ★★☆ · 部署约 10–15 分钟；compose 示例见仓库 <code>packaging/docker/</code>。</li>
+          <li>务必把资料目录挂载到宿主机存储，避免重建容器后遗失设置与曲库。</li>
+          <li>完整参数与镜像标签说明见 INSTALL.md 第 8 节。</li>
+        </ul>
+        <a class="pp-more" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md" target="_blank" rel="noopener">容器部署章节 →</a>
+      </div>
+      <div class="pick-panel" id="pick-mini" hidden>
+        <div class="pp-head"><h3>x86 小主机 · Linux amd64 一机到底</h3><span class="pill">一行命令</span></div>
+        <div class="code" data-copy>
+          <button class="copy" type="button" aria-label="复制 Linux 安装命令">复制</button>
+<pre><code>curl -fsSL https://zephyr.hk/install.sh | sudo bash</code></pre>
+        </div>
+        <ul class="pp-notes">
+          <li>难度 ★☆☆ · 装好约 3–5 分钟；自动落地 systemd 单元与签名更新通道。</li>
+          <li>要直接出声选音频版（libFLAC 解码 + ALSA），DAC 直送位元完美。</li>
+          <li>同一台也能只当管理端，播放交给各房间终端。</li>
+        </ul>
+        <a class="pp-more" href="#install">下载中心 · 全部资产 →</a>
+      </div>
+      <div class="pick-panel" id="pick-pi" hidden>
+        <div class="pp-head"><h3>树莓派 · 最常见的多房间播放终端</h3><span class="pill">arm64 / armhf</span></div>
+        <div class="pp-headline">入网命令由控制台「音频设备 → 添加终端」向导签发 · 贴上即入网</div>
+        <ul class="pp-notes">
+          <li>难度 ★☆☆ · 每房约 2 分钟；Pi 4 / 5 用 arm64，Pi 2 / 3 用 armhf。</li>
+          <li>mDNS 自动发现服务端，无组播环境自动回落网段扫描与签名探测。</li>
+          <li>也可以自身跑服务端：<code>curl -fsSL https://zephyr.hk/install.sh | sudo bash</code>。</li>
+        </ul>
+        <a class="pp-more" href="#start">三步开始 · 加终端 →</a>
+      </div>
+      <div class="pick-panel" id="pick-dap" hidden>
+        <div class="pp-head"><h3>安卓手机 / 播放器 · 直接装 APK</h3><span class="pill cyan">APK 直装</span></div>
+        <div class="pp-dl"><a class="btn line sm" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.15/Zephyr-HiFi-Kit-terminal-1.15.apk">下载 v1.15 APK（arm64 / armv7）</a></div>
+        <ul class="pp-notes">
+          <li>难度 ★☆☆ · 约 2 分钟；Android 8.0 及以上可用。</li>
+          <li>应用内填服务端地址、贴一次性令牌即入网，经 AAudio 位元完美出声。</li>
+          <li>控制台本身是 PWA，手机浏览器也能加入主屏幕使用。</li>
+        </ul>
+        <a class="pp-more" href="#faq">手机与平板怎么用？见 FAQ →</a>
+      </div>
+      <div class="pick-panel" id="pick-other" hidden>
+        <div class="pp-head"><h3>其他 Linux / 离线内网 · 手动装也有据可查</h3><span class="pill">离线可用</span></div>
+        <div class="code" data-copy>
+          <button class="copy" type="button" aria-label="复制校验命令">复制</button>
+<pre><code>sha256sum -c SHA256SUMS --ignore-missing</code></pre>
+        </div>
+        <ul class="pp-notes">
+          <li>从 Release 页取对应架构的 tar.gz / deb，核对 <code>SHA256SUMS</code> 后落地。</li>
+          <li>隔离内网全链路闭环：安装包与更新清单可指向内网镜像，终端从服务端 <code>/dl/</code> 取包。</li>
+          <li>非 systemd 环境的手动运行参数见 INSTALL.md。</li>
+        </ul>
+        <a class="pp-more" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/issues" target="_blank" rel="noopener">平台适配问题来 Issues →</a>
+      </div>
+    </div>
+  </div>
 </section>
 
 <!-- ══════════ 一眼看懂 ══════════ -->
@@ -223,7 +315,7 @@
         <span class="st-n">1</span>
         <div class="st-b">
           <h3>装服务器端</h3>
-          <p>执行上方那行命令（Windows 用 PowerShell，NAS 走 ghcr.io 容器镜像），自动定位最新发布、核对 <code>SHA256SUMS</code> 后落地 systemd 单元。完成后打开 <code>http://localhost:8080/</code> 创建管理员。</p>
+          <p>到下方安装区复制那行命令（Windows 用 PowerShell，NAS 走 ghcr.io 容器镜像），自动定位最新发布、核 <code>SHA256SUMS</code> 后落地 systemd 单元。完成后开 <code>http://localhost:8080/</code> 建立管理员。</p>
         </div>
       </li>
       <li class="rv">
@@ -241,6 +333,16 @@
         </div>
       </li>
     </ol>
+    <details class="fold rv">
+      <summary>踩坑速查 · 三条最常见的安装问题<span class="fd-x" aria-hidden="true"></span></summary>
+      <div class="fold-b">
+        <ul class="facts-list">
+          <li><b>控制台打不开？</b><span>先在服务器本机开 <code>http://localhost:8080/</code> 建立管理员；其他设备要改用内网 IP，形如 <code>http://192.168.1.20:8080/</code>，localhost 只在主机本身有效。</span></li>
+          <li><b>扫不到新音乐？</b><span>先在设置里确认音乐来源路径可读；首次扫描要遍历整个曲库，之后才转为增量更新，大容量网络盘建议先本地化再入库。</span></li>
+          <li><b>终端搜不到服务端？</b><span>确认两台设备在同一子网；交换机或无线 AP 隔绝组播时 mDNS 会失效，终端自动回落网段扫描，仍不通就手填地址、用一次性令牌配对。</span></li>
+        </ul>
+      </div>
+    </details>
   </div>
 </section>
 
@@ -269,88 +371,88 @@
     <details class="fold rv">
       <summary>交互演示 · 操纵一片模拟机群<span class="fd-x" aria-hidden="true"></span></summary>
       <div class="fold-b">
-    <div class="demo">
-      <div class="demo-ctrl" id="demo-ctrl" aria-label="机群参数控制台">
-        <div class="dc-h"><span class="dc-t">CONTROL DECK</span><span class="dc-sub">13 项实时参数</span></div>
-        <div class="dc-body">
-          <div class="ctl"><label for="c-count">终端数量 <output id="o-count">18</output></label><input type="range" id="c-count" min="4" max="48" step="1" value="18"></div>
-          <div class="ctl"><label for="c-seats">授权席位 <output id="o-seats">16</output></label><input type="range" id="c-seats" min="4" max="48" step="1" value="16"></div>
-          <div class="ctl"><label for="c-play">播放中占比 <output id="o-play">35%</output></label><input type="range" id="c-play" min="0" max="100" step="1" value="35"></div>
-          <div class="ctl"><label for="c-hb">心跳周期 <output id="o-hb">15s</output></label><input type="range" id="c-hb" min="5" max="60" step="1" value="15"></div>
-          <div class="ctl"><label for="c-speed">遥测速率 <output id="o-speed">1.0×</output></label><input type="range" id="c-speed" min="20" max="300" step="5" value="100"></div>
-          <div class="ctl"><label for="c-off">离线阈值 <output id="o-off">45s</output></label><input type="range" id="c-off" min="15" max="180" step="5" value="45"></div>
-          <div class="ctl"><label for="c-glow">辉光强度 <output id="o-glow">60</output></label><input type="range" id="c-glow" min="0" max="100" step="1" value="60"></div>
-          <div class="ctl"><label for="c-size">节点尺寸 <output id="o-size">1.0×</output></label><input type="range" id="c-size" min="60" max="180" step="5" value="100"></div>
-          <div class="ctl"><label for="c-orbit">轨道扩散 <output id="o-orbit">50</output></label><input type="range" id="c-orbit" min="0" max="100" step="1" value="50"></div>
-          <div class="ctl"><label for="c-links">链路显示 <output id="o-links">开</output></label><input type="range" id="c-links" min="0" max="1" step="1" value="1"></div>
-          <div class="ctl stepper"><label id="l-rings">灰度环数</label><div class="stp"><button type="button" id="ring-dec" aria-label="减少灰度环">−</button><output id="o-rings">3</output><button type="button" id="ring-inc" aria-label="增加灰度环">+</button></div></div>
-          <div class="ctl"><label for="c-mode">签名模式</label><select id="c-mode"><option value="enforce" selected>enforce · 强制验签</option><option value="dev">dev · 跳过验签</option></select></div>
-          <div class="ctl"><label for="c-theme">信号配色</label><select id="c-theme"><option value="amber" selected>琥珀 · 电子管暖光</option><option value="cyan">信号青 · 冷链路</option><option value="magenta">品红 · 母带室</option><option value="green">酸绿 · 监听台</option></select></div>
-          <div class="ctl toggles">
-            <label class="sw sm"><input type="checkbox" id="c-playgate" checked><span class="sw-t"></span><span class="sw-l">播放门控</span></label>
-            <label class="sw sm"><input type="checkbox" id="c-grid"><span class="sw-t"></span><span class="sw-l">参考网格</span></label>
-            <label class="sw sm"><input type="checkbox" id="c-ghost"><span class="sw-t"></span><span class="sw-l">幽灵离线节点</span></label>
+        <div class="demo">
+          <div class="demo-ctrl" id="demo-ctrl" aria-label="机群参数控制台">
+            <div class="dc-h"><span class="dc-t">CONTROL DECK</span><span class="dc-sub">13 项实时参数</span></div>
+            <div class="dc-body">
+              <div class="ctl"><label for="c-count">终端数量 <output id="o-count">18</output></label><input type="range" id="c-count" min="4" max="48" step="1" value="18"></div>
+              <div class="ctl"><label for="c-seats">授权席位 <output id="o-seats">16</output></label><input type="range" id="c-seats" min="4" max="48" step="1" value="16"></div>
+              <div class="ctl"><label for="c-play">播放中占比 <output id="o-play">35%</output></label><input type="range" id="c-play" min="0" max="100" step="1" value="35"></div>
+              <div class="ctl"><label for="c-hb">心跳周期 <output id="o-hb">15s</output></label><input type="range" id="c-hb" min="5" max="60" step="1" value="15"></div>
+              <div class="ctl"><label for="c-speed">遥测速率 <output id="o-speed">1.0×</output></label><input type="range" id="c-speed" min="20" max="300" step="5" value="100"></div>
+              <div class="ctl"><label for="c-off">离线阈值 <output id="o-off">45s</output></label><input type="range" id="c-off" min="15" max="180" step="5" value="45"></div>
+              <div class="ctl"><label for="c-glow">辉光强度 <output id="o-glow">60</output></label><input type="range" id="c-glow" min="0" max="100" step="1" value="60"></div>
+              <div class="ctl"><label for="c-size">节点尺寸 <output id="o-size">1.0×</output></label><input type="range" id="c-size" min="60" max="180" step="5" value="100"></div>
+              <div class="ctl"><label for="c-orbit">轨道扩散 <output id="o-orbit">50</output></label><input type="range" id="c-orbit" min="0" max="100" step="1" value="50"></div>
+              <div class="ctl"><label for="c-links">链路显示 <output id="o-links">开</output></label><input type="range" id="c-links" min="0" max="1" step="1" value="1"></div>
+              <div class="ctl stepper"><label id="l-rings">灰度环数</label><div class="stp"><button type="button" id="ring-dec" aria-label="减少灰度环">−</button><output id="o-rings">3</output><button type="button" id="ring-inc" aria-label="增加灰度环">+</button></div></div>
+              <div class="ctl"><label for="c-mode">签名模式</label><select id="c-mode"><option value="enforce" selected>enforce · 强制验签</option><option value="dev">dev · 跳过验签</option></select></div>
+              <div class="ctl"><label for="c-theme">信号配色</label><select id="c-theme"><option value="amber" selected>琥珀 · 电子管暖光</option><option value="cyan">信号青 · 冷链路</option><option value="magenta">品红 · 母带室</option><option value="green">酸绿 · 监听台</option></select></div>
+              <div class="ctl toggles">
+                <label class="sw sm"><input type="checkbox" id="c-playgate" checked><span class="sw-t"></span><span class="sw-l">播放门控</span></label>
+                <label class="sw sm"><input type="checkbox" id="c-grid"><span class="sw-t"></span><span class="sw-l">参考网格</span></label>
+                <label class="sw sm"><input type="checkbox" id="c-ghost"><span class="sw-t"></span><span class="sw-l">幽灵离线节点</span></label>
+              </div>
+              <div class="dc-btns">
+                <button class="btn gold sm" id="d-run" type="button">开始灰度下发</button>
+                <button class="btn line sm" id="d-rand" type="button">随机化</button>
+                <button class="btn ghost sm" id="d-reset" type="button">重置</button>
+                <button class="btn ghost sm" id="d-export" type="button">导出 JSON</button>
+              </div>
+            </div>
           </div>
-          <div class="dc-btns">
-            <button class="btn gold sm" id="d-run" type="button">开始灰度下发</button>
-            <button class="btn line sm" id="d-rand" type="button">随机化</button>
-            <button class="btn ghost sm" id="d-reset" type="button">重置</button>
-            <button class="btn ghost sm" id="d-export" type="button">导出 JSON</button>
+          <div class="demo-stage">
+            <div class="ds-bar">
+              <div class="ds-stat"><b id="ds-online">0</b><span>在线</span></div>
+              <div class="ds-stat"><b id="ds-play">0</b><span>播放中</span></div>
+              <div class="ds-stat"><b id="ds-off">0</b><span>离线</span></div>
+              <div class="ds-stat"><b id="ds-ring">—</b><span>当前环</span></div>
+              <div class="ds-stat"><b id="ds-seats">0/0</b><span>席位</span></div>
+              <div class="ds-mode"><span class="pill" id="ds-mode">enforce</span><span class="pill cyan" id="ds-gate">门控开</span></div>
+            </div>
+            <div class="ds-canvas-wrap">
+              <canvas id="fleet-cv"></canvas>
+              <div class="ds-hint" id="ds-hint">点击终端查看详情 · 拖动滑块实时改变机群</div>
+              <div class="ds-tip" id="ds-tip" hidden></div>
+            </div>
+            <div class="ds-rings" id="ds-rings" aria-label="灰度环推进"></div>
+            <div class="ds-jobs">
+              <div class="dj-h"><span>任务链 · 实时</span><span id="dj-count">0 个任务</span></div>
+              <div class="dj-list" id="dj-list"></div>
+            </div>
           </div>
+          <aside class="demo-detail" id="demo-detail" aria-label="终端详情" hidden>
+            <div class="dd-h"><b id="dd-alias">—</b><button type="button" id="dd-close" aria-label="关闭详情">×</button></div>
+            <div class="dd-b" id="dd-body"></div>
+          </aside>
         </div>
-      </div>
-      <div class="demo-stage">
-        <div class="ds-bar">
-          <div class="ds-stat"><b id="ds-online">0</b><span>在线</span></div>
-          <div class="ds-stat"><b id="ds-play">0</b><span>播放中</span></div>
-          <div class="ds-stat"><b id="ds-off">0</b><span>离线</span></div>
-          <div class="ds-stat"><b id="ds-ring">—</b><span>当前环</span></div>
-          <div class="ds-stat"><b id="ds-seats">0/0</b><span>席位</span></div>
-          <div class="ds-mode"><span class="pill" id="ds-mode">enforce</span><span class="pill cyan" id="ds-gate">门控开</span></div>
-        </div>
-        <div class="ds-canvas-wrap">
-          <canvas id="fleet-cv"></canvas>
-          <div class="ds-hint" id="ds-hint">点击终端查看详情 · 拖动滑块实时改变机群</div>
-          <div class="ds-tip" id="ds-tip" hidden></div>
-        </div>
-        <div class="ds-rings" id="ds-rings" aria-label="灰度环推进"></div>
-        <div class="ds-jobs">
-          <div class="dj-h"><span>任务链 · 实时</span><span id="dj-count">0 个任务</span></div>
-          <div class="dj-list" id="dj-list"></div>
-        </div>
-      </div>
-      <aside class="demo-detail" id="demo-detail" aria-label="终端详情" hidden>
-        <div class="dd-h"><b id="dd-alias">—</b><button type="button" id="dd-close" aria-label="关闭详情">×</button></div>
-        <div class="dd-b" id="dd-body"></div>
-      </aside>
-    </div>
         <p class="demo-note">本演示为浏览器内本地模拟，用于展示真实产品的状态机与门禁行为，不连接任何真实终端。真实控制台内嵌在服务器端二进制中。</p>
       </div>
     </details>
     <details class="fold rv">
       <summary>门禁交互 · 把签名验签与播放门控亲手拨一遍<span class="fd-x" aria-hidden="true"></span></summary>
       <div class="fold-b">
-    <div class="gate-grid">
-      <div class="gate-card rv">
-        <div class="gc-h"><h3>制品入库门禁</h3><span class="pill" id="gate-mode-pill">enforce</span></div>
-        <div class="gc-ctrl">
-          <label class="sw"><input type="checkbox" id="gate-enforce" checked><span class="sw-t"></span><span class="sw-l">强制验签 <code>enforce</code></span></label>
-          <label class="sw"><input type="checkbox" id="gate-signed" checked><span class="sw-t"></span><span class="sw-l">制品带分离签名 <code>.asc</code></span></label>
-          <label class="sw"><input type="checkbox" id="gate-trusted" checked><span class="sw-t"></span><span class="sw-l">签名出自已导入信任根</span></label>
-        </div>
-        <button class="btn gold block" id="gate-submit" type="button">上传制品入库</button>
-        <div class="gate-out" id="gate-out" role="status" aria-live="polite"></div>
-      </div>
-      <div class="gate-card rv">
-        <div class="gc-h"><h3>下发播放门控</h3><span class="pill cyan" id="gate-play-pill">空闲</span></div>
-        <div class="gc-ctrl">
-          <label class="sw"><input type="checkbox" id="gate-playgate" checked><span class="sw-t"></span><span class="sw-l">播放门控 <code>PLAY_GATE</code></span></label>
-          <label class="sw"><input type="checkbox" id="gate-playing"><span class="sw-t"></span><span class="sw-l">终端正在播放</span></label>
-          <label class="sw"><input type="checkbox" id="gate-authorized" checked><span class="sw-t"></span><span class="sw-l">终端已授权且席位充足</span></label>
-        </div>
-        <button class="btn line block" id="gate-deliver" type="button">向该终端下发 BOM</button>
-        <div class="gate-out" id="gate-out2" role="status" aria-live="polite"></div>
-      </div>
+        <div class="gate-grid">
+          <div class="gate-card rv">
+            <div class="gc-h"><h3>制品入库门禁</h3><span class="pill" id="gate-mode-pill">enforce</span></div>
+            <div class="gc-ctrl">
+              <label class="sw"><input type="checkbox" id="gate-enforce" checked><span class="sw-t"></span><span class="sw-l">强制验签 <code>enforce</code></span></label>
+              <label class="sw"><input type="checkbox" id="gate-signed" checked><span class="sw-t"></span><span class="sw-l">制品带分离签名 <code>.asc</code></span></label>
+              <label class="sw"><input type="checkbox" id="gate-trusted" checked><span class="sw-t"></span><span class="sw-l">签名出自已导入信任根</span></label>
+            </div>
+            <button class="btn gold block" id="gate-submit" type="button">上传制品入库</button>
+            <div class="gate-out" id="gate-out" role="status" aria-live="polite"></div>
+          </div>
+          <div class="gate-card rv">
+            <div class="gc-h"><h3>下发播放门控</h3><span class="pill cyan" id="gate-play-pill">空闲</span></div>
+            <div class="gc-ctrl">
+              <label class="sw"><input type="checkbox" id="gate-playgate" checked><span class="sw-t"></span><span class="sw-l">播放门控 <code>PLAY_GATE</code></span></label>
+              <label class="sw"><input type="checkbox" id="gate-playing"><span class="sw-t"></span><span class="sw-l">终端正在播放</span></label>
+              <label class="sw"><input type="checkbox" id="gate-authorized" checked><span class="sw-t"></span><span class="sw-l">终端已授权且席位充足</span></label>
+            </div>
+            <button class="btn line block" id="gate-deliver" type="button">向该终端下发 BOM</button>
+            <div class="gate-out" id="gate-out2" role="status" aria-live="polite"></div>
+          </div>
         </div>
       </div>
     </details>
@@ -410,6 +512,20 @@
     <div class="dl-lead rv">
       <h3>安装包下载 · v1.15</h3>
       <p>下载后请与发布页的 <code>SHA256SUMS</code> 核对；长说明、旗标与离线部署全部收在 INSTALL.md。</p>
+    </div>
+    <div class="hero-cmd install-cmd rv" id="hero-cmd">
+      <div class="hc-tabs" role="group" aria-label="选择安装命令">
+        <button class="hc-tab on" type="button" data-os="linux" aria-pressed="true">Linux</button>
+        <button class="hc-tab" type="button" data-os="win" aria-pressed="false">Windows</button>
+      </div>
+      <div class="code" data-copy id="hc-linux">
+        <button class="copy" type="button" aria-label="复制 Linux 安装命令">复制</button>
+<pre><code>curl -fsSL https://zephyr.hk/install.sh | sudo bash</code></pre>
+      </div>
+      <div class="code" data-copy id="hc-win" hidden>
+        <button class="copy" type="button" aria-label="复制 Windows 安装命令">复制</button>
+<pre><code>powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://zephyr.hk/install.ps1 | iex"</code></pre>
+      </div>
     </div>
     <div class="dl-duo">
       <div class="dl-card rv">
@@ -507,6 +623,16 @@
       <details class="rv"><summary>能在不同房间听不同的歌吗？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>可以。每台播放设备都有自己的队列、播放模式与音量，共用同一份曲库、收藏与聆听统计，空闲设备入队列即播。服务器端不做跨终端时钟同步，因此这不是“同步多房间”系统；需要全屋同一声场请选用带同步能力的音箱方案。</p></div></details>
       <details class="rv"><summary>手机与平板怎么用？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>Android 8.0 及以上的 arm64 / armv7 设备直接安装 v1.15 APK，填服务器端地址与一次性令牌即入网，经 AAudio 位完美出声；控制台本身是 PWA，手机浏览器也能添加到主屏幕使用。</p></div></details>
       <details class="rv"><summary>收费吗？授权怎么计算？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>软件免费并以 GNU AGPL-3.0 开源。服务器端内置 3 台终端授权；超出部分可由私有签发端离线签发许可证扩容，服务器端只验签并统计席位占用，终端无需另购凭证。</p></div></details>
+      <details class="rv"><summary>从旧版（0.4.x）升上来，自动更新没动静？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>早期版本的自动更新器硬编码了旧发布包名，收不到新旧字段；这是已知问题，手动安装一次 v1.15 后即恢复签名自更新通道，曲库与设置不受影响。</p></div></details>
+      <details class="rv"><summary>Windows 提示更新失败？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>Windows 端未提供后台自更新服务，提示失败属预期行为；到安装区重新下载 setup.exe 或 ZIP 覆盖安装即可，资料不受影响。</p></div></details>
+      <details class="rv"><summary>NAS 容器重启后设置与曲库不见了？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>镜像本身不带持久层，需把服务端资料目录挂载到宿主机存储（volume / bind mount）；compose 示例见仓库 <code>packaging/docker/</code> 与 INSTALL.md 第 8 节。</p></div></details>
+      <details class="rv"><summary>其他房间的设备打不开控制台？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>管理员需先在服务器本机开 <code>http://localhost:8080/</code> 建立；其他设备改用内网地址，形如 <code>http://192.168.1.20:8080/</code>，localhost 只在主机本身有效。</p></div></details>
+      <details class="rv"><summary>新拷进去的音乐扫不到？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>先在控制台确认音乐来源路径可读且已加入扫描清单；首次扫描要遍历整个曲库，其后转为增量更新，大容量网络盘建议先本地化再入库。</p></div></details>
+      <details class="rv"><summary>终端搜不到服务端？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>先确认两台设备在同一子网；交换机或无线 AP 隔绝组播时 mDNS 发现会失效，终端会自动回落网段扫描与签名探测，仍不通可在终端手填服务端地址，以控制台签发的一次性令牌配对。</p></div></details>
+      <details class="rv"><summary>怎么确认播放全程没被重采样？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>控制台的全链路状态会标明每一段的采样与位元处理，任何转换（plug 回落、降混）都可见；FLAC 与 16/24-bit 整数 WAV 自解码到 ALSA / AAudio 输出保持原位元。</p></div></details>
+      <details class="rv"><summary>dev 与 enforce 签名模式有什么区别？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>生产环境用 enforce 强制验签，未过即硬失败并保留现状；dev 跳过验签、仅供本地调试。演示区的 CONTROL DECK 里可亲手切换对比两者行为。</p></div></details>
+      <details class="rv"><summary>升级失败会不会把现有部署弄坏？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>不会。更新链路先验签、再解析、下载后核对 SHA256，任何一步失败都保留现状并可重试；终端版本按相容矩阵逐批收敛，不会新旧混跑。</p></div></details>
+      <details class="rv"><summary>只有 DLNA / AirPlay 喇叭、没电脑装终端，能用吗？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>能。DLNA 渲染器由服务端作控制点接入，每台装置独立队列与音量；AirPlay 喇叭经 Linux 服务端的 <code>cliairplay</code> 通道（44.1 kHz / 16-bit）；接入与逐台开关都在控制台「音频设备」页完成。</p></div></details>
     </div>
   </div>
 </section>
@@ -540,7 +666,7 @@
         <p>面向家庭与小型商用听音环境的自托管 Hi-Fi 平台：曲库与操作习惯只维护一份，自有 ZAT 协议位完美推流，音乐随心而动。</p>
         <div class="foot-eq" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
       </div>
-      <div class="foot-col"><h4>产品</h4><a href="#features">一眼看懂</a><a href="#start">三步开始</a><a href="#demo">真实界面</a><a href="#specs">规格速览</a></div>
+      <div class="foot-col"><h4>产品</h4><a href="#check">30 秒自测</a><a href="#features">一眼看懂</a><a href="#start">三步开始</a><a href="#demo">真实界面</a><a href="#specs">规格速览</a></div>
       <div class="foot-col"><h4>资源</h4><a href="#install">下载与部署</a><a href="#faq">FAQ</a><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md" target="_blank" rel="noopener">INSTALL.md</a><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases" target="_blank" rel="noopener">全部发布</a><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/CHANGELOG.md" target="_blank" rel="noopener">版本记录</a><a class="lang-switch" href="index.html" hreflang="zh-Hant" lang="zh-Hant" data-lang-switch title="切换到繁体中文">繁</a><a class="lang-switch" href="en.html" hreflang="en" lang="en" data-lang-switch title="Switch to English">EN</a></div>
       <div class="foot-col"><h4>联系</h4><a href="mailto:services@zephyr.hk">services@zephyr.hk</a><a href="https://www.zephyr.hk" target="_blank" rel="noopener">www.zephyr.hk</a><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit" target="_blank" rel="noopener">GitHub 仓库</a><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/issues" target="_blank" rel="noopener">问题反馈</a></div>
     </div>
@@ -561,6 +687,6 @@
 <div class="toast-root" id="toast-root" aria-live="polite"></div>
 
 <script src="bgm/config.js"></script>
-<script src="app.js?v=1.15-1"></script>
+<script src="app.js?v=1.15-2"></script>
 </body>
 </html>

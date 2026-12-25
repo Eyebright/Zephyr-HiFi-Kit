@@ -595,3 +595,26 @@ select:focus{border-color:var(--amber);outline:none}
   .hero-meta{display:flex;flex-wrap:wrap;justify-content:center;gap:2px 0;font-size:10px;letter-spacing:0}
   .hero-meta span{display:none}
 }
+
+/* ── quick check / 30 秒設備自測 ── */
+.pick-chips{display:flex;flex-wrap:wrap;gap:9px;justify-content:center;margin:4px 0 24px}
+.pick-chip{font-size:13px;padding:9px 20px;border-radius:20px;border:1px solid var(--line);color:var(--muted);background:rgba(255,255,255,.025);cursor:pointer;transition:color .2s,border-color .2s,background .2s}
+.pick-chip:hover{border-color:var(--faint);color:var(--text)}
+.pick-chip.on{color:#20160a;font-weight:600;background:linear-gradient(120deg,var(--gold),var(--amber));border-color:transparent;box-shadow:0 0 18px rgba(246,168,33,.35)}
+.pick-panel{border:1px solid var(--line);border-radius:var(--r-lg);padding:26px 28px;min-width:0;background:linear-gradient(160deg,rgba(23,30,41,.7),rgba(11,14,20,.85))}
+.pick-panel[hidden]{display:none}
+.pp-head{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-bottom:14px}
+.pp-head h3{font-size:17px}
+.pp-headline{font-size:13.5px;color:var(--gold);border:1px dashed rgba(246,168,33,.4);border-radius:var(--r-md);padding:11px 14px;margin-bottom:4px}
+.pp-notes{list-style:none;display:flex;flex-direction:column;gap:9px;margin-top:12px}
+.pp-notes li{position:relative;padding-left:16px;font-size:13.5px;color:var(--muted)}
+.pp-notes li::before{content:"";position:absolute;left:2px;top:8px;width:5px;height:5px;border-radius:50%;background:var(--amber);opacity:.75}
+.pp-dl{margin:2px 0 6px}
+.pp-more{display:inline-block;margin-top:16px;font-size:13px;color:var(--gold);border-bottom:1px solid transparent;transition:.2s}
+.pp-more:hover{border-bottom-color:rgba(246,168,33,.5)}
+.hero-chips .stars b{color:var(--gold);font-family:var(--mono)}
+.install-cmd{margin:2px 0 26px}
+@media (max-width:560px){
+  .pick-panel{padding:20px 18px}
+  .pp-head{flex-wrap:wrap}
+}

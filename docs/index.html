@@ -32,7 +32,7 @@
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="icon" href="favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
-<link rel="stylesheet" href="style.css?v=1.15-1">
+<link rel="stylesheet" href="style.css?v=1.15-2">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -82,7 +82,17 @@
         { "@type": "Question", "name": "支援哪些音樂文件？是不是位元完美？", "acceptedAnswer": { "@type": "Answer", "text": "FLAC 與 16/24-bit 整數 WAV 由伺服器端原生解碼並位元完美輸出；DSF/DFF 以 DoP 打包（立體聲、上限約 DSD256）；MQA / MQA-CD 識別後位元完美直通、由 DAC 展開；MP3 / AAC / ALAC / OGG / OPUS 照常編目收藏，DLNA 裝置宣告支援時原檔直透自行解碼。任何轉換（plug 回落、降混）都會在控制台全鏈路標明。" } },
         { "@type": "Question", "name": "能在不同房間聽不同的歌嗎？", "acceptedAnswer": { "@type": "Answer", "text": "可以。每臺播放裝置都有自己的佇列、播放模式與音量，共用同一份曲庫、收藏與聆聽統計，空閒裝置入佇列即播。伺服器端不做跨終端時鐘同步，因此這不是「同步多房間」系統；需要全屋同一音場請選用帶同步能力的喇叭方案。" } },
         { "@type": "Question", "name": "手機與平板怎麼用？", "acceptedAnswer": { "@type": "Answer", "text": "Android 8.0 及以上的 arm64 / armv7 設備直接安裝 v1.15 APK，填伺服器端地址與一次性令牌即入網，經 AAudio 位元完美出聲；控制台本身是 PWA，手機瀏覽器也能加入主屏幕使用。" } },
-        { "@type": "Question", "name": "收費嗎？授權怎麼計算？", "acceptedAnswer": { "@type": "Answer", "text": "軟體免費並以 GNU AGPL-3.0 開放源碼。伺服器端內置 3 臺終端授權；超出部分可由私有簽發端離線簽發許可證擴容，伺服器端只驗簽並統計席位占用，終端無需另購憑證。" } }
+        { "@type": "Question", "name": "收費嗎？授權怎麼計算？", "acceptedAnswer": { "@type": "Answer", "text": "軟體免費並以 GNU AGPL-3.0 開放源碼。伺服器端內置 3 臺終端授權；超出部分可由私有簽發端離線簽發許可證擴容，伺服器端只驗簽並統計席位占用，終端無需另購憑證。" } },
+        { "@type": "Question", "name": "從舊版（0.4.x）升上來，自動更新沒動靜？", "acceptedAnswer": { "@type": "Answer", "text": "早期版本的自動更新器硬編碼了舊發布包名，收不到新舊欄位；這是已知問題，手動安裝一次 v1.15 後即恢復簽名自更新通道，曲庫與設定不受影響。" } },
+        { "@type": "Question", "name": "Windows 提示更新失敗？", "acceptedAnswer": { "@type": "Answer", "text": "Windows 端未提供後台自更新服務，提示失敗屬預期行為；到安裝區重新下載 setup.exe 或 ZIP 覆蓋安裝即可，資料不受影響。" } },
+        { "@type": "Question", "name": "NAS 容器重啟後設定與曲庫不見了？", "acceptedAnswer": { "@type": "Answer", "text": "鏡像本身不帶持久層，需把伺服器端資料目錄掛載到宿主機存儲（volume / bind mount）；compose 示例見倉庫 packaging/docker/ 與 INSTALL.md 第 8 節。" } },
+        { "@type": "Question", "name": "其他房間的設備打不開控制台？", "acceptedAnswer": { "@type": "Answer", "text": "管理員需先在伺服器本機開 http://localhost:8080/ 建立；其他設備改用內網地址，形如 http://192.168.1.20:8080/，localhost 只在主機本身有效。" } },
+        { "@type": "Question", "name": "新拷進去的音樂掃不到？", "acceptedAnswer": { "@type": "Answer", "text": "先在控制台確認音樂來源路徑可讀且已加入掃描清單；首次掃描要遍歷整個曲庫，其後轉為增量更新，大容量網路盤建議先本地化再入庫。" } },
+        { "@type": "Question", "name": "終端搜不到伺服器端？", "acceptedAnswer": { "@type": "Answer", "text": "先確認兩臺設備在同一子網；交換機或無線 AP 隔絕組播時 mDNS 發現會失效，終端會自動回落網段掃描與簽名探測，仍不通可在終端手填伺服器端地址，以控制台簽發的一次性令牌配對。" } },
+        { "@type": "Question", "name": "怎麼確認播放全程沒被重採樣？", "acceptedAnswer": { "@type": "Answer", "text": "控制台的全鏈路狀態會標明每一段的採樣與位元處理，任何轉換（plug 回落、降混）都可見；FLAC 與 16/24-bit 整數 WAV 自解碼到 ALSA / AAudio 輸出保持原位元。" } },
+        { "@type": "Question", "name": "dev 與 enforce 簽名模式有什麼區別？", "acceptedAnswer": { "@type": "Answer", "text": "生產環境用 enforce 強制驗簽，未過即硬失敗並保留現狀；dev 跳過驗簽、僅供本地調試。演示區的 CONTROL DECK 裡可親手切換對比兩者行為。" } },
+        { "@type": "Question", "name": "升級失敗會不會把現有部署弄壞？", "acceptedAnswer": { "@type": "Answer", "text": "不會。更新鏈路先驗簽、再解析、下載後核對 SHA256，任何一步失敗都保留現狀並可重試；終端版本按相容矩陣逐批收斂，不會新舊混跑。" } },
+        { "@type": "Question", "name": "只有 DLNA / AirPlay 喇叭、沒電腦裝終端，能用嗎？", "acceptedAnswer": { "@type": "Answer", "text": "能。DLNA 渲染器由伺服器端作控制點接入，每臺裝置獨立佇列與音量；AirPlay 喇叭經 Linux 伺服器端的 cliairplay 通道（44.1 kHz / 16-bit）；接入與逐臺開關都在控制台「音訊設備」頁完成。" } }
       ]
     }
   ]
@@ -112,6 +122,7 @@
       </span>
     </a>
     <nav class="links" id="nav-links" aria-label="頁面導覽">
+      <a href="#check" data-spy="check">自測</a>
       <a href="#features" data-spy="features">功能</a>
       <a href="#demo" data-spy="demo">演示</a>
       <a href="#install" data-spy="install">安裝</a>
@@ -138,22 +149,9 @@
     <h1 class="rv" style="--d:70ms">一套曲庫，<br><span class="grad-warm">處處聽音。</span></h1>
     <p class="hero-brand rv" style="--d:130ms">如沐和風，音樂隨心而動</p>
     <p class="hero-lede rv" style="--d:180ms">自託管 Hi-Fi 音樂庫與多終端播放平台。一臺 Linux / Windows 伺服器管理曲庫與終端，位元完美推流到 Linux、Android、Windows 及 AirPlay / DLNA 裝置。</p>
-    <div class="hero-cmd rv" style="--d:250ms" id="hero-cmd">
-      <div class="hc-tabs" role="group" aria-label="選擇安裝命令">
-        <button class="hc-tab on" type="button" data-os="linux" aria-pressed="true">Linux</button>
-        <button class="hc-tab" type="button" data-os="win" aria-pressed="false">Windows</button>
-      </div>
-      <div class="code" data-copy id="hc-linux">
-        <button class="copy" type="button" aria-label="複製 Linux 安裝命令">複製</button>
-<pre><code>curl -fsSL https://zephyr.hk/install.sh | sudo bash</code></pre>
-      </div>
-      <div class="code" data-copy id="hc-win" hidden>
-        <button class="copy" type="button" aria-label="複製 Windows 安裝命令">複製</button>
-<pre><code>powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://zephyr.hk/install.ps1 | iex"</code></pre>
-      </div>
-    </div>
-    <div class="hero-cta rv" style="--d:310ms">
-      <a class="btn ghost" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/tag/v1.15" target="_blank" rel="noopener">下載 v1.15</a>
+    <div class="hero-cta rv" style="--d:250ms">
+      <a class="btn gold" href="#check">30 秒自測我的設備 →</a>
+      <a class="btn line" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/tag/v1.15" target="_blank" rel="noopener">安裝 v1.15</a>
       <a class="hero-link" href="https://github.com/Eyebright/Zephyr-HiFi-Kit" target="_blank" rel="noopener">GitHub</a>
       <a class="hero-link" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md" target="_blank" rel="noopener">文檔</a>
     </div>
@@ -164,13 +162,107 @@
       <li>mDNS 自動發現</li>
       <li>簽名自更新</li>
       <li>純 Go 單文件</li>
+      <li class="stars" id="gh-stars" hidden>GitHub ★ <b id="gh-stars-n">—</b></li>
     </ul>
     <div class="hero-meta rv" style="--d:420ms">版本 v1.15 <span>·</span> 平台 Linux / Windows / Android / DLNA / AirPlay <span>·</span> 授權 AGPL-3.0</div>
   </div>
   <div class="hero-peek rv" style="--d:480ms" aria-hidden="true">
     <img src="img/console-player.jpg" width="1400" height="913" alt="" loading="eager">
   </div>
-  <a class="scroll-hint" href="#features" aria-label="向下滾動"><span></span></a>
+  <a class="scroll-hint" href="#check" aria-label="向下滾動"><span></span></a>
+</section>
+
+<!-- ══════════ QUICK CHECK / 30 秒設備自測 ══════════ -->
+<section class="sec" id="check">
+  <div class="wrap">
+    <header class="sec-h rv">
+      <span class="kicker">QUICK CHECK</span>
+      <h2>30 秒自測<span class="grad-warm">我的設備</span></h2>
+      <p>點選手邊的設備，直接拿到適配結論、一行命令與預計耗時。</p>
+    </header>
+    <div class="pick-chips rv" role="group" aria-label="選擇你的設備">
+      <button class="pick-chip on" type="button" data-pick="win" aria-pressed="true">Windows 電腦</button>
+      <button class="pick-chip" type="button" data-pick="nas" aria-pressed="false">NAS</button>
+      <button class="pick-chip" type="button" data-pick="mini" aria-pressed="false">x86 小主機</button>
+      <button class="pick-chip" type="button" data-pick="pi" aria-pressed="false">樹莓派</button>
+      <button class="pick-chip" type="button" data-pick="dap" aria-pressed="false">安卓手機 / 播放器</button>
+      <button class="pick-chip" type="button" data-pick="other" aria-pressed="false">其他 Linux</button>
+    </div>
+    <div class="pick-panels rv">
+      <div class="pick-panel" id="pick-win">
+        <div class="pp-head"><h3>Windows 電腦 · 伺服器端與控制台同機</h3><span class="pill">一行 PowerShell</span></div>
+        <div class="code" data-copy>
+          <button class="copy" type="button" aria-label="複製 Windows 安裝命令">複製</button>
+<pre><code>powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://zephyr.hk/install.ps1 | iex"</code></pre>
+        </div>
+        <ul class="pp-notes">
+          <li>難度 ★☆☆ · 出聲約 5 分鐘；本機輸出不占終端席位。</li>
+          <li>完成後開 <code>http://localhost:8080/</code> 建立管理員，其他房間改用內網 IP 訪問。</li>
+          <li>升級用安裝區 setup.exe 或 ZIP 覆蓋安裝，資料保留。</li>
+        </ul>
+        <a class="pp-more" href="#install">到安裝區核對校驗和 →</a>
+      </div>
+      <div class="pick-panel" id="pick-nas" hidden>
+        <div class="pp-head"><h3>NAS · 威聯通 / 群暉 / TrueNAS / Unraid</h3><span class="pill cyan">容器鏡像</span></div>
+        <div class="code" data-copy>
+          <button class="copy" type="button" aria-label="複製容器拉取命令">複製</button>
+<pre><code>docker pull ghcr.io/eyebright/zephyr-hifi-kit-server:1.15</code></pre>
+        </div>
+        <ul class="pp-notes">
+          <li>難度 ★★☆ · 佈署約 10–15 分鐘；compose 示例見倉庫 <code>packaging/docker/</code>。</li>
+          <li>務必把資料目錄掛載到宿主機存儲，避免重建容器後遺失設定與曲庫。</li>
+          <li>完整參數與鏡像標籤說明見 INSTALL.md 第 8 節。</li>
+        </ul>
+        <a class="pp-more" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md" target="_blank" rel="noopener">容器部署章節 →</a>
+      </div>
+      <div class="pick-panel" id="pick-mini" hidden>
+        <div class="pp-head"><h3>x86 小主機 · Linux amd64 一機到底</h3><span class="pill">一行命令</span></div>
+        <div class="code" data-copy>
+          <button class="copy" type="button" aria-label="複製 Linux 安裝命令">複製</button>
+<pre><code>curl -fsSL https://zephyr.hk/install.sh | sudo bash</code></pre>
+        </div>
+        <ul class="pp-notes">
+          <li>難度 ★☆☆ · 裝好約 3–5 分鐘；自動落地 systemd 單元與簽名更新通道。</li>
+          <li>要直接出聲選音訊版（libFLAC 解碼 + ALSA），DAC 直送位元完美。</li>
+          <li>同一臺也能只當管理端，播放交給各房間終端。</li>
+        </ul>
+        <a class="pp-more" href="#install">下載中心 · 全部資產 →</a>
+      </div>
+      <div class="pick-panel" id="pick-pi" hidden>
+        <div class="pp-head"><h3>樹莓派 · 最常見的多房間播放終端</h3><span class="pill">arm64 / armhf</span></div>
+        <div class="pp-headline">入網命令由控制台「音訊設備 → 添加終端」向導簽發 · 貼上即入網</div>
+        <ul class="pp-notes">
+          <li>難度 ★☆☆ · 每房約 2 分鐘；Pi 4 / 5 用 arm64，Pi 2 / 3 用 armhf。</li>
+          <li>mDNS 自動發現伺服器端，無組播環境自動回落網段掃描與簽名探測。</li>
+          <li>也可以自身跑伺服器端：<code>curl -fsSL https://zephyr.hk/install.sh | sudo bash</code>。</li>
+        </ul>
+        <a class="pp-more" href="#start">三步開始 · 加終端 →</a>
+      </div>
+      <div class="pick-panel" id="pick-dap" hidden>
+        <div class="pp-head"><h3>安卓手機 / 播放器 · 直接裝 APK</h3><span class="pill cyan">APK 直裝</span></div>
+        <div class="pp-dl"><a class="btn line sm" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.15/Zephyr-HiFi-Kit-terminal-1.15.apk">下載 v1.15 APK（arm64 / armv7）</a></div>
+        <ul class="pp-notes">
+          <li>難度 ★☆☆ · 約 2 分鐘；Android 8.0 及以上可用。</li>
+          <li>應用內填伺服器端地址、貼一次性令牌即入網，經 AAudio 位元完美出聲。</li>
+          <li>控制台本身是 PWA，手機瀏覽器也能加入主屏幕使用。</li>
+        </ul>
+        <a class="pp-more" href="#faq">手機與平板怎麼用？見 FAQ →</a>
+      </div>
+      <div class="pick-panel" id="pick-other" hidden>
+        <div class="pp-head"><h3>其他 Linux / 離線內網 · 手動裝也有據可查</h3><span class="pill">離線可用</span></div>
+        <div class="code" data-copy>
+          <button class="copy" type="button" aria-label="複製校驗命令">複製</button>
+<pre><code>sha256sum -c SHA256SUMS --ignore-missing</code></pre>
+        </div>
+        <ul class="pp-notes">
+          <li>從 Release 頁取對應架構的 tar.gz / deb，核對 <code>SHA256SUMS</code> 後落地。</li>
+          <li>隔離內網全鏈路閉環：安裝包與更新清單可指向內網鏡像，終端從伺服器端 <code>/dl/</code> 取包。</li>
+          <li>非 systemd 環境的手動運行參數見 INSTALL.md。</li>
+        </ul>
+        <a class="pp-more" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/issues" target="_blank" rel="noopener">平台適配問題來 Issues →</a>
+      </div>
+    </div>
+  </div>
 </section>
 
 <!-- ══════════ AT A GLANCE / 一眼看懂 ══════════ -->
@@ -223,7 +315,7 @@
         <span class="st-n">1</span>
         <div class="st-b">
           <h3>裝服務端</h3>
-          <p>執行上方那行命令（Windows 用 PowerShell，NAS 走 ghcr.io 容器鏡像），自動定位最新發布、核 <code>SHA256SUMS</code> 後落地 systemd 單元。完成後開 <code>http://localhost:8080/</code> 建立管理員。</p>
+          <p>到下方安裝區複製那行命令（Windows 用 PowerShell，NAS 走 ghcr.io 容器鏡像），自動定位最新發布、核 <code>SHA256SUMS</code> 後落地 systemd 單元。完成後開 <code>http://localhost:8080/</code> 建立管理員。</p>
         </div>
       </li>
       <li class="rv">
@@ -241,6 +333,16 @@
         </div>
       </li>
     </ol>
+    <details class="fold rv">
+      <summary>踩坑速查 · 三條最常見的安裝問題<span class="fd-x" aria-hidden="true"></span></summary>
+      <div class="fold-b">
+        <ul class="facts-list">
+          <li><b>控制台打不開？</b><span>先在伺服器本機開 <code>http://localhost:8080/</code> 建立管理員；其他設備要改用內網 IP，形如 <code>http://192.168.1.20:8080/</code>，localhost 只在主機本身有效。</span></li>
+          <li><b>掃不到新音樂？</b><span>先在設定裡確認音樂來源路徑可讀；首次掃描要遍歷整個曲庫，之後才轉為增量更新，大容量網路盤建議先本地化再入庫。</span></li>
+          <li><b>終端搜不到服務端？</b><span>確認兩臺設備在同一子網；交換機或無線 AP 隔絕組播時 mDNS 會失效，終端自動回落網段掃描，仍不通就手填地址、用一次性令牌配對。</span></li>
+        </ul>
+      </div>
+    </details>
   </div>
 </section>
 
@@ -411,6 +513,20 @@
       <h3>安裝包下載 · v1.15</h3>
       <p>下載後請與發布頁的 <code>SHA256SUMS</code> 核對；長說明、旗標與離線部署全部收在 INSTALL.md。</p>
     </div>
+    <div class="hero-cmd install-cmd rv" id="hero-cmd">
+      <div class="hc-tabs" role="group" aria-label="選擇安裝命令">
+        <button class="hc-tab on" type="button" data-os="linux" aria-pressed="true">Linux</button>
+        <button class="hc-tab" type="button" data-os="win" aria-pressed="false">Windows</button>
+      </div>
+      <div class="code" data-copy id="hc-linux">
+        <button class="copy" type="button" aria-label="複製 Linux 安裝命令">複製</button>
+<pre><code>curl -fsSL https://zephyr.hk/install.sh | sudo bash</code></pre>
+      </div>
+      <div class="code" data-copy id="hc-win" hidden>
+        <button class="copy" type="button" aria-label="複製 Windows 安裝命令">複製</button>
+<pre><code>powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://zephyr.hk/install.ps1 | iex"</code></pre>
+      </div>
+    </div>
     <div class="dl-duo">
       <div class="dl-card rv">
         <div class="dl-h">
@@ -507,6 +623,16 @@
       <details class="rv"><summary>能在不同房間聽不同的歌嗎？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>可以。每臺播放裝置都有自己的佇列、播放模式與音量，共用同一份曲庫、收藏與聆聽統計，空閒裝置入佇列即播。伺服器端不做跨終端時鐘同步，因此這不是「同步多房間」系統；需要全屋同一音場請選用帶同步能力的喇叭方案。</p></div></details>
       <details class="rv"><summary>手機與平板怎麼用？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>Android 8.0 及以上的 arm64 / armv7 設備直接安裝 v1.15 APK，填伺服器端地址與一次性令牌即入網，經 AAudio 位元完美出聲；控制台本身是 PWA，手機瀏覽器也能加入主屏幕使用。</p></div></details>
       <details class="rv"><summary>收費嗎？授權怎麼計算？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>軟體免費並以 GNU AGPL-3.0 開放源碼。伺服器端內置 3 臺終端授權；超出部分可由私有簽發端離線簽發許可證擴容，伺服器端只驗簽並統計席位占用，終端無需另購憑證。</p></div></details>
+      <details class="rv"><summary>從舊版（0.4.x）升上來，自動更新沒動靜？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>早期版本的自動更新器硬編碼了舊發布包名，收不到新舊欄位；這是已知問題，手動安裝一次 v1.15 後即恢復簽名自更新通道，曲庫與設定不受影響。</p></div></details>
+      <details class="rv"><summary>Windows 提示更新失敗？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>Windows 端未提供後台自更新服務，提示失敗屬預期行為；到安裝區重新下載 setup.exe 或 ZIP 覆蓋安裝即可，資料不受影響。</p></div></details>
+      <details class="rv"><summary>NAS 容器重啟後設定與曲庫不見了？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>鏡像本身不帶持久層，需把伺服器端資料目錄掛載到宿主機存儲（volume / bind mount）；compose 示例見倉庫 <code>packaging/docker/</code> 與 INSTALL.md 第 8 節。</p></div></details>
+      <details class="rv"><summary>其他房間的設備打不開控制台？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>管理員需先在伺服器本機開 <code>http://localhost:8080/</code> 建立；其他設備改用內網地址，形如 <code>http://192.168.1.20:8080/</code>，localhost 只在主機本身有效。</p></div></details>
+      <details class="rv"><summary>新拷進去的音樂掃不到？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>先在控制台確認音樂來源路徑可讀且已加入掃描清單；首次掃描要遍歷整個曲庫，其後轉為增量更新，大容量網路盤建議先本地化再入庫。</p></div></details>
+      <details class="rv"><summary>終端搜不到伺服器端？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>先確認兩臺設備在同一子網；交換機或無線 AP 隔絕組播時 mDNS 發現會失效，終端會自動回落網段掃描與簽名探測，仍不通可在終端手填伺服器端地址，以控制台簽發的一次性令牌配對。</p></div></details>
+      <details class="rv"><summary>怎麼確認播放全程沒被重採樣？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>控制台的全鏈路狀態會標明每一段的採樣與位元處理，任何轉換（plug 回落、降混）都可見；FLAC 與 16/24-bit 整數 WAV 自解碼到 ALSA / AAudio 輸出保持原位元。</p></div></details>
+      <details class="rv"><summary>dev 與 enforce 簽名模式有什麼區別？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>生產環境用 enforce 強制驗簽，未過即硬失敗並保留現狀；dev 跳過驗簽、僅供本地調試。演示區的 CONTROL DECK 裡可親手切換對比兩者行為。</p></div></details>
+      <details class="rv"><summary>升級失敗會不會把現有部署弄壞？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>不會。更新鏈路先驗簽、再解析、下載後核對 SHA256，任何一步失敗都保留現狀並可重試；終端版本按相容矩陣逐批收斂，不會新舊混跑。</p></div></details>
+      <details class="rv"><summary>只有 DLNA / AirPlay 喇叭、沒電腦裝終端，能用嗎？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>能。DLNA 渲染器由伺服器端作控制點接入，每臺裝置獨立佇列與音量；AirPlay 喇叭經 Linux 伺服器端的 <code>cliairplay</code> 通道（44.1 kHz / 16-bit）；接入與逐臺開關都在控制台「音訊設備」頁完成。</p></div></details>
     </div>
   </div>
 </section>
@@ -540,7 +666,7 @@
         <p>面向家庭與小型商用聽音環境的自託管 Hi-Fi 平台：曲庫與操作習慣只維護一份，自有 ZAT 協議位元完美推流，音樂隨心而動。</p>
         <div class="foot-eq" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
       </div>
-      <div class="foot-col"><h4>產品</h4><a href="#features">一眼看懂</a><a href="#start">三步開始</a><a href="#demo">真實界面</a><a href="#specs">規格速覽</a></div>
+      <div class="foot-col"><h4>產品</h4><a href="#check">30 秒自測</a><a href="#features">一眼看懂</a><a href="#start">三步開始</a><a href="#demo">真實界面</a><a href="#specs">規格速覽</a></div>
       <div class="foot-col"><h4>資源</h4><a href="#install">下載與部署</a><a href="#faq">FAQ</a><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md" target="_blank" rel="noopener">INSTALL.md</a><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases" target="_blank" rel="noopener">全部發布</a><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/CHANGELOG.md" target="_blank" rel="noopener">版本記錄</a><a class="lang-switch" href="zh.html" hreflang="zh-CN" lang="zh-CN" data-lang-switch title="切換到簡體中文">簡</a><a class="lang-switch" href="en.html" hreflang="en" lang="en" data-lang-switch title="Switch to English">EN</a></div>
       <div class="foot-col"><h4>聯繫</h4><a href="mailto:services@zephyr.hk">services@zephyr.hk</a><a href="https://www.zephyr.hk" target="_blank" rel="noopener">www.zephyr.hk</a><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit" target="_blank" rel="noopener">GitHub 倉庫</a><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/issues" target="_blank" rel="noopener">問題反饋</a></div>
     </div>
@@ -561,6 +687,6 @@
 <div class="toast-root" id="toast-root" aria-live="polite"></div>
 
 <script src="bgm/config.js"></script>
-<script src="app.js?v=1.15-1"></script>
+<script src="app.js?v=1.15-2"></script>
 </body>
 </html>
