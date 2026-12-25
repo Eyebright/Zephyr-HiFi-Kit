@@ -364,6 +364,26 @@ Audio Devices shows each terminal's current version, the server target version a
 - Keep `HIFIHUB_SIGNATURE_MODE=enforce` in production. Install GPG and import trusted public keys when signature verification is needed. Keep signing private keys offline or on a controlled signing host; release packages must not contain private keys, passwords or private music libraries. Locally supplied packages need no signature of their own: when a detached signature is missing the server signs the artifact with its own key and verifies it before storing it, and `HIFIHUB_SIGNING_KEY` pins the signing key.
 - The built-in administrator is not a universal access barrier for all APIs. Restrict network access; do not expose HTTP, ZAT or terminal-local consoles directly to the public Internet.
 
+### The signing trust chain in five steps
+
+Every hop between the signing host and the speaker carries a verifiable signature:
+
+1. **Master key offline.** The master key lives on disconnected media and is used only to issue subkeys and licenses. It never reaches the server and never enters CI.
+2. **Subkeys sign the artifacts.** Builds run on an offline host or in CI, and the signing subkey issues detached signatures (`SHA256SUMS` lists carry an ed25519 `.sig` plus a GPG detached signature). The server never builds online or patches binaries — either would break the chain.
+3. **The server holds public keys only.** It imports public keys as trust anchors and owns the artifact repository, the BOM desired state, task orchestration, seat licences and the audit log, concentrating private-key exposure on the single signing host.
+4. **Two enforce gates.** Both ingestion and delivery verify signatures; production must run `HIFIHUB_SIGNATURE_MODE=enforce` (`dev` is for local testing only), and releases pass the licence and terminal-authorisation gates before delivery.
+5. **Constrained execution on terminals.** The Agent runs as root, but its actions are bound by the systemd-unit allow-list, `ALLOW_POWER` / `ALLOW_LOCAL` and the node key; playback protection is enforced on both the server and the terminal.
+
+The streaming path is chained the same way: ZAT / TLS pins SPKI fingerprints and public sources require HTTPS or a local connection; terminals play bit-perfect through ALSA / AAudio, and versions converge in batches along the compatibility matrix.
+
+### Security invariants
+
+- **The server never holds a private key**: only public trust anchors are imported, and the key-import endpoint rejects `PRIVATE KEY BLOCK`.
+- **Licences are issued offline**: the server verifies signatures and counts seats, it does not generate licences.
+- **Agent allow-list**: systemd-unit allow-list + `ALLOW_POWER` / `ALLOW_LOCAL` + node key.
+- **Playback protection on both sides**: the server blocks delivery and upgrades while playing, and the terminal-local console blocks service stop and shutdown the same way.
+- **Audit log**: management actions are recorded and can be exported as CSV / JSON.
+
 ## Development
 
 `cmd/hifihub-server/` is the server entry point; `internal/` contains APIs, library services, decoders and the embedded console; `agent/` is a separate Go module; `zat/` holds the shared transport; `packaging/` and `scripts/` contain deployment/build tooling. `prototype/` is not evidence of implemented runtime functionality.
