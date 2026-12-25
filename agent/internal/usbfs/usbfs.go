@@ -107,6 +107,9 @@ type Stats struct {
 	Failures   int `json:"failures"`
 	ShortSlots int `json:"shortSlots"`
 	Frames     int `json:"frames"`
+	// Feedback counts accepted feedback readings on an async run; zero means
+	// the pump never saw the device clock and paced nominally.
+	Feedback int `json:"feedback"`
 }
 
 // Duration reports how long the pump moved audio, in frames of the bus clock.

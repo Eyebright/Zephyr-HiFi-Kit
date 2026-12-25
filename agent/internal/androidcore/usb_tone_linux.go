@@ -21,9 +21,10 @@ import (
 
 // toneRequest is one prototype run.
 type toneRequest struct {
-	FD         int       `json:"fd"`
-	Endpoint   int       `json:"endpoint"`
-	Rate       int       `json:"rate"`
+	FD               int       `json:"fd"`
+	Endpoint         int       `json:"endpoint"`
+	FeedbackEndpoint int       `json:"feedback_endpoint"` // async endpoints pace from this IN address
+	Rate             int       `json:"rate"`
 	Channels   int       `json:"channels"`
 	Subslot    int       `json:"subslot"`
 	DurationMS int       `json:"duration_ms"`
@@ -131,14 +132,15 @@ func UsbToneStart(in string) string {
 		FramesPerSecond: fps,
 	}
 	r, err := usbplay.Start(usbplay.RunConfig{
-		Transport: h,
-		Endpoint:  byte(req.Endpoint),
-		Geometry:  g,
-		Packets:   req.Packets,
-		Depth:     req.Depth,
-		Duration:  time.Duration(req.DurationMS) * time.Millisecond,
-		Tones:     req.Tones,
-		Amplitude: req.Amplitude,
+		Transport:        h,
+		Endpoint:         byte(req.Endpoint),
+		FeedbackEndpoint: byte(req.FeedbackEndpoint),
+		Geometry:         g,
+		Packets:          req.Packets,
+		Depth:            req.Depth,
+		Duration:         time.Duration(req.DurationMS) * time.Millisecond,
+		Tones:            req.Tones,
+		Amplitude:        req.Amplitude,
 	})
 	if err != nil {
 		return usbJSON(toneAnswer{Error: err.Error()})

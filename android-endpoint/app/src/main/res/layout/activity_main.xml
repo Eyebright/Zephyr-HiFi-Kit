@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#0B1020">
+
+    <!-- 未配对引导页与已配对控制台叠放；MainActivity 按注册状态切换可见性。
+         service_section 在 layout-land 下有横屏分栏变体。 -->
+    <include layout="@layout/setup_section" />
+
+    <include layout="@layout/service_section" />
+</FrameLayout>

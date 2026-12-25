@@ -333,8 +333,15 @@ test("authorization is last and removed account/protocol sections fall back safe
   assert.match(h.html, /id="upd-body"/);
   assert.doesNotMatch(h.html, /settings-about-version/);
   const aboutShell = h.run("settingsSectionShell('about')");
-  assert.match(aboutShell, /^<section class="card" id="connect-card"/, "the connect card leads the about section");
-  assert.ok(aboutShell.indexOf('id="connect-card"') < aboutShell.indexOf("Zephyr HiFi Kit"), "the connect card renders above the product card");
+  // 「关于我们」的三段顺序：产品介绍在前（回答这是什么），怎么连接居中（回答怎么用
+  // 上它），许可与免责声明垫底。顺序由 settings.js 的 about 分支拼装，这里钉住
+  // 它，免得下一次改版把连接卡又顶回最前或沉到声明之后。
+  assert.match(aboutShell, /^<section class="card"><h3>/, "the product card leads the about section");
+  const intro = aboutShell.indexOf("Zephyr HiFi Kit");
+  const connect = aboutShell.indexOf('id="connect-card"');
+  const disclaimer = aboutShell.indexOf("settings-disclaimer");
+  assert.ok(intro > -1 && connect > intro, "the connect card renders below the product intro");
+  assert.ok(disclaimer > connect, "the connect card renders above the disclaimer card");
   h.open("playback");
   assert.equal(h.run("SETTINGS.section"), "profile", "the retired playback section falls back to profile");
   h.open("authorization");

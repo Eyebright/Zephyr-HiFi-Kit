@@ -4430,7 +4430,9 @@ function paintTrackPlay() {
           <span class="pp-name truncate">${esc(playbackDeviceLabel(d, TP.devices))}</span>
           <span class="pp-meta">${esc(meta)}</span>
         </span>
-        <span class="pp-badges">${d.transport === "dlna" ? badge(appT("ppRenderer"), "info") : ""}</span>
+        <span class="pp-badges">${d.transport === "dlna" ? badge(appT("ppRenderer"), "info") : ""}${d.eos ? (d.eos.bit_perfect
+          ? badge(appT("ppEosOk", { rate: Math.round((d.eos.out_rate || 0) / 1000), bits: (d.eos.in_bits || d.eos.out_bits) ? " · " + (d.eos.in_bits || d.eos.out_bits) + "bit" : "" }), "ok")
+          : badge(appT("ppEosNo", { why: appT("ppEosWhy" + (d.eos.reason || "pending")) }), "warn")) : ""}</span>
       </button>`;
     };
     if (TP.devices.length > 12) {

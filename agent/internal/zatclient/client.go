@@ -48,7 +48,10 @@ type Snapshot struct {
 	ALSADevice string `json:"alsa_device,omitempty"`
 	PrefDevice string `json:"pref_device,omitempty"`
 	Detail     string `json:"detail,omitempty"`
-	MQA        bool   `json:"mqa,omitempty"`
+	// Cover is the server-relative artwork path from TRACK_META; the shell
+	// resolves it against the server URL it already knows.
+	Cover    string `json:"cover,omitempty"`
+	MQA      bool   `json:"mqa,omitempty"`
 	DoP        bool   `json:"dop,omitempty"`
 	DSDRate    int    `json:"dsd_rate,omitempty"`
 	BitPerfect bool   `json:"bit_perfect,omitempty"`

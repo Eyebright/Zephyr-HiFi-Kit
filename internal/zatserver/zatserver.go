@@ -30,6 +30,7 @@ import (
 	"hifihub/server/internal/decode"
 	"hifihub/server/internal/dlna"
 	"hifihub/server/internal/dsp"
+	"hifihub/server/internal/eversolo"
 	"hifihub/server/internal/library"
 	"hifihub/server/internal/localaudio"
 	"hifihub/server/internal/metrics"
@@ -69,6 +70,10 @@ type PlayDevice struct {
 	// driven by an agent; "dlna" is a renderer the server tells to pull a stream, and
 	// the console labels it as one.
 	Transport string `json:"transport,omitempty"`
+	// Eos is set when the output is an Eversolo streamer's native engine and a
+	// play is live: what the DAC-facing output actually reports, and whether
+	// that counts as bit-perfect. It is read-only telemetry riding the play.
+	Eos *eversolo.Verdict `json:"eos,omitempty"`
 }
 
 type PlayStatus struct {
@@ -540,6 +545,9 @@ type playState struct {
 	// position bookkeeping behind it. A renderer takes no frames, so nothing here is consulted
 	// by the pump — it is consulted by the poll that asks the device where it has got to.
 	dlna *dlnaSession
+	// eos carries the live bit-perfect verdict read from the player's own
+	// output stage (Eversolo streamers only), guarded by ps.mu like the rest.
+	eos eversolo.Verdict
 
 	mu       sync.Mutex
 	paused   bool
@@ -1280,6 +1288,7 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 		TrackID: trackID, Title: track.Title, Artist: track.Artist, Album: track.Album,
 		DurationMS: track.DurationMS, Codec: track.Codec, Rate: format.Rate, Channels: format.Channels,
 		SourceRate: track.Rate, SourceBits: track.Bits, BitRate: track.EffectiveBitRate(),
+		CoverURL: coverPath(track),
 		MQA: track.MQA, DoP: dop, DSDRate: dsdRate,
 	}
 	device := target.HW

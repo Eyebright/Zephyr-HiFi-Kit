@@ -1082,3 +1082,31 @@ func (s *Server) autoAdvanceClaimed(deviceKey, finishedTrackID string) {
 		slog.Warn("zat queue auto-advance", "node", nodeID, "device_key", deviceKey, "track", trackID, "err", err)
 	}
 }
+
+// peekNextTrack reports the entry the queue would advance to after currentID,
+// without moving the cursor. It mirrors autoAdvanceClaimed's selection so the
+// DLNA next-URI preload names exactly what the advance would play; when the
+// two ever disagree, the preload is merely wasted work, never a wrong track.
+func (s *Server) peekNextTrack(deviceKey, currentID string) (string, bool) {
+	s.qmu.Lock()
+	defer s.qmu.Unlock()
+	row, err := s.loadQueue(deviceKey)
+	if err != nil || len(row.IDs) == 0 {
+		return "", false
+	}
+	pos := row.Position
+	if pos < 0 || pos >= len(row.IDs) || row.IDs[pos] != currentID {
+		return "", false
+	}
+	switch row.Mode {
+	case QueueModeLoopOne:
+		return currentID, true
+	case QueueModeLoopAll:
+		return row.IDs[(pos+1)%len(row.IDs)], true
+	default: // sequence and materialised shuffle both walk the stored order
+		if pos+1 >= len(row.IDs) {
+			return "", false
+		}
+		return row.IDs[pos+1], true
+	}
+}

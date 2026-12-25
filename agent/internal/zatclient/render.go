@@ -326,7 +326,8 @@ func (s *session) snapshotLocked() Snapshot {
 		Channels:   s.setup.Channels,
 		SourceRate: s.meta.SourceRate, SourceBits: s.meta.SourceBits, BitRate: s.meta.BitRate,
 		PTS: s.pts, BufferMS: s.bufferMSLocked(), Volume: s.volume, ALSADevice: s.device,
-		PrefDevice: s.c.PreferredDevice(), Detail: s.detail, MQA: s.setup.MQA, DoP: s.setup.DoP,
+		PrefDevice: s.c.PreferredDevice(), Detail: s.detail, Cover: s.meta.CoverURL,
+		MQA: s.setup.MQA, DoP: s.setup.DoP,
 		DSDRate: s.setup.DSDRate, BitPerfect: s.bitPerfect,
 	}
 }
@@ -379,7 +380,7 @@ func (s *session) renderLoop() {
 		case <-s.stopRender:
 			if p != nil {
 				_ = p.Drop()
-				_ = p.Close()
+				closeWithin(p)
 				s.retirePlayer(p)
 			}
 			return
@@ -424,7 +425,7 @@ func (s *session) renderLoop() {
 				held = nil
 				if p != nil {
 					_ = p.Drop()
-					_ = p.Close()
+					closeWithin(p)
 					s.retirePlayer(p)
 					p = nil
 				}
@@ -439,7 +440,7 @@ func (s *session) renderLoop() {
 				np, outputDevice, res := s.openPlayer(cmd.setup, cmd.device)
 				cmd.ack <- res
 				if res.err != nil {
-					_ = np.Close()
+					closeWithin(np)
 					continue
 				}
 				p = np
@@ -461,7 +462,7 @@ func (s *session) renderLoop() {
 					np, outputDevice, opened := s.openPlayer(setup, device)
 					res = opened
 					if res.err != nil {
-						_ = np.Close()
+						closeWithin(np)
 					} else {
 						p = np
 						curSetup, curDevice, curRes = setup, outputDevice, res
@@ -479,7 +480,7 @@ func (s *session) renderLoop() {
 				if p != nil {
 					if _, ok := p.(player.PauseReleasePlayer); ok {
 						_ = p.Drop()
-						_ = p.Close()
+						closeWithin(p)
 						s.retirePlayer(p)
 						p = nil
 					}
@@ -500,7 +501,7 @@ func (s *session) renderLoop() {
 						gen := holdGen
 						time.AfterFunc(trackReuseWindow, func() { s.expireReuseHold(gen) })
 					} else {
-						_ = p.Close()
+						closeWithin(p)
 						s.retirePlayer(p)
 						p = nil
 						held = nil
@@ -521,7 +522,7 @@ func (s *session) renderLoop() {
 					continue
 				}
 				held = nil
-				_ = p.Close()
+				closeWithin(p)
 				s.retirePlayer(p)
 				p = nil
 				s.mu.Lock()
@@ -581,7 +582,7 @@ func (s *session) renderLoop() {
 					p = nil
 				}
 				if p != nil {
-					_ = p.Close()
+					closeWithin(p)
 					s.retirePlayer(p)
 					p = nil
 				}
@@ -614,14 +615,14 @@ func (s *session) openPlayer(setup zat.Setup, device string) (player.Player, str
 	if setup.MQA || setup.DoP {
 		if setup.DoP {
 			if dp, ok := np.(player.DoPPlayer); ok {
-				res.err = dp.OpenDoP(setup.Format, setup.Rate, setup.Channels, outputDevice, setup.DSDRate)
+				res.err = openWithin(func() error { return dp.OpenDoP(setup.Format, setup.Rate, setup.Channels, outputDevice, setup.DSDRate) })
 			} else if bp, ok := np.(player.BitPerfectPlayer); ok {
-				res.err = bp.OpenBitPerfect(setup.Format, setup.Rate, setup.Channels, outputDevice)
+				res.err = openWithin(func() error { return bp.OpenBitPerfect(setup.Format, setup.Rate, setup.Channels, outputDevice) })
 			} else {
 				res.err = errors.New("此终端构建不支持 MQA/DSD 位完美输出")
 			}
 		} else if bp, ok := np.(player.BitPerfectPlayer); ok {
-			res.err = bp.OpenBitPerfect(setup.Format, setup.Rate, setup.Channels, outputDevice)
+			res.err = openWithin(func() error { return bp.OpenBitPerfect(setup.Format, setup.Rate, setup.Channels, outputDevice) })
 		} else {
 			res.err = errors.New("此终端构建不支持 MQA 位完美输出")
 		}
@@ -635,11 +636,11 @@ func (s *session) openPlayer(setup zat.Setup, device string) (player.Player, str
 			}
 		}
 	} else {
-		res.err = np.Open(setup.Format, setup.Rate, setup.Channels, outputDevice)
+		res.err = openWithin(func() error { return np.Open(setup.Format, setup.Rate, setup.Channels, outputDevice) })
 		if res.err != nil && usbTarget {
-			_ = np.Close()
+			closeWithin(np)
 			np, outputDevice = s.c.newPlayer(), "default"
-			res = openResult{err: np.Open(setup.Format, setup.Rate, setup.Channels, outputDevice)}
+			res = openResult{err: openWithin(func() error { return np.Open(setup.Format, setup.Rate, setup.Channels, outputDevice) })}
 		}
 		if res.err == nil {
 			// Normal opens collect the disclosure detail only (T3①: the alsa
@@ -660,6 +661,39 @@ func (s *session) openPlayer(setup zat.Setup, device string) (player.Player, str
 		}
 	}
 	return np, outputDevice, res
+}
+
+// openWithin bounds one player open. Some streamer firmwares hold the audio
+// output exclusively and AAudioStream_open blocks forever; without this guard
+// the SETUP ack never returns and the server reports a bare timeout with no
+// reason. The abandoned open finishes (and leaks its goroutine) only when the
+// platform lets go, which is strictly better than a mute, unanswerable terminal.
+// The budget stays under the server's 8s setupWait even with a bounded close.
+func openWithin(fn func() error) error {
+	done := make(chan error, 1)
+	go func() { done <- fn() }()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(5 * time.Second):
+		return errors.New("播放器打开超时：系统可能正独占音频输出（数播固件持有 DAC），请改用 usb: 独占设备或释放系统播放器")
+	}
+}
+
+// closeWithin bounds a player close. Streamer firmware (the DMP-A6 among them)
+// can block AAudioStream_close indefinitely; the render goroutine is the single
+// serial point for SETUP/PLAY/STOP, so one hung close mutes every later
+// command. Abandoning it leaks at most that goroutine.
+func closeWithin(p player.Player) {
+	if p == nil {
+		return
+	}
+	done := make(chan struct{})
+	go func() { _ = p.Close(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+	}
 }
 
 func openedParams(np player.Player, setup zat.Setup) zat.OpenedParams {
@@ -695,12 +729,12 @@ func (s *session) refreshActualRate(p player.Player) {
 // the source can time out the session and recover on the next SETUP.
 func (s *session) replacePlayer(old player.Player, setup zat.Setup, device string) (player.Player, string, openResult, bool) {
 	if old != nil {
-		_ = old.Close()
+		closeWithin(old)
 		s.retirePlayer(old)
 	}
 	np, outputDevice, res := s.openPlayer(setup, device)
 	if res.err != nil {
-		_ = np.Close()
+		closeWithin(np)
 		return nil, outputDevice, res, false
 	}
 	s.mu.Lock()
@@ -721,7 +755,7 @@ func (s *session) replacePlayer(old player.Player, setup zat.Setup, device strin
 // demotes this session to the node's fallback output over it (a fatal report
 // would drop the endpoint and leave the track dead).
 func (s *session) reportDeviceGone(p player.Player, reason string, err error) {
-	_ = p.Close()
+	closeWithin(p)
 	s.retirePlayer(p)
 	detail := zat.DeviceGoneDetail(reason, err.Error())
 	s.mu.Lock()
@@ -751,7 +785,9 @@ func (s *session) renderCommand(ctx context.Context, kind renderCmdKind) (openRe
 	select {
 	case res := <-ackCh:
 		return res, nil
-	case <-time.After(5 * time.Second):
+	case <-time.After(7500 * time.Millisecond):
+		// Longer than the bounded close+open worst case (2s+5s+slack) so the
+		// real open reason reaches the source, yet inside its 8s setup wait.
 		return openResult{}, errors.New("终端播放器控制超时")
 	case <-ctx.Done():
 		return openResult{}, ctx.Err()

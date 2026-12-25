@@ -191,6 +191,51 @@ func (f *fakeTransport) Pump(ep byte, g usbfs.Geometry, packets, depth int, src 
 	}
 }
 
+func (f *fakeTransport) PumpAsync(epOut, epFB byte, g usbfs.Geometry, packets, depth int, src usbfs.Source, stop <-chan struct{}) (*usbfs.Stats, error) {
+	if epFB == 0 {
+		return f.Pump(epOut, g, packets, depth, src, stop)
+	}
+	// The async fake stands in for a DAC running 100 ppm slow: it consumes
+	// that many fewer samples per frame than nominal, and the pump must track
+	// it through the feedback endpoint instead of overrunning it.
+	stats := &usbfs.Stats{}
+	frame := 0
+	nom := int64(g.Rate) << 16 / int64(g.FramesPerSecond)
+	drifted := nom - nom/10000
+	for {
+		select {
+		case <-stop:
+			return stats, f.err
+		default:
+		}
+		samples := drifted * int64(packets) >> 16
+		total := int(samples) * g.SampleBytes()
+		buf := make([]byte, total)
+		n, err := src(buf)
+		if err == io.EOF {
+			return stats, nil
+		}
+		if err != nil {
+			return stats, err
+		}
+		if n != total {
+			return stats, io.ErrShortWrite
+		}
+		stats.Submitted++
+		if f.pause > 0 {
+			time.Sleep(f.pause * time.Duration(packets))
+		}
+		f.mu.Lock()
+		f.seen = append(f.seen, total)
+		f.mu.Unlock()
+		stats.Completed++
+		stats.Bytes += n
+		stats.Frames += packets
+		stats.Feedback++
+		frame += packets
+	}
+}
+
 func (f *fakeTransport) Abandon() {
 	f.mu.Lock()
 	f.abandons++
@@ -227,6 +272,41 @@ func TestRunFinishesItsDuration(t *testing.T) {
 	defer f.mu.Unlock()
 	if len(f.seen) != 20 || f.seen[0] != 192 {
 		t.Errorf("packet sizes = %d x %v, want 20 of 192 B", len(f.seen), f.seen)
+	}
+}
+
+// A feedback endpoint routes the run through PumpAsync, and the fake DAC runs
+// 100 ppm slow: the pump must size its windows from the device clock, not from
+// the nominal 192 B grid, and the report must show the readings it accepted.
+func TestRunWithFeedbackEndpointUsesAsyncPump(t *testing.T) {
+	g := stereo48(2)
+	f := &fakeTransport{}
+	r, err := Start(RunConfig{Transport: f, Endpoint: 0x01, FeedbackEndpoint: 0x81,
+		Geometry: g, Duration: 20 * time.Millisecond})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	<-r.done
+	rep := r.Report()
+	if rep.Feedback == 0 {
+		t.Error("the report shows no accepted device-clock readings")
+	}
+	// 100 ppm of 48 kHz is 4.8 samples/s, so one millisecond comes back as 47
+	// whole samples (188 B) rather than the nominal 192 B.
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.seen) == 0 {
+		t.Fatal("the async pump moved nothing")
+	}
+	for i, size := range f.seen {
+		if size < 188 || size > 192 {
+			t.Fatalf("window %d = %d B, want the drifted grid between 188 and 192", i, size)
+		}
+	}
+	// The last window straddles the limit, so the delivered audio reads one
+	// millisecond long; the source still stops within a window of 20 ms.
+	if rep.AudioMS < 20 || rep.AudioMS > 21 {
+		t.Errorf("audio = %d ms, want the source to stop at 20 ms", rep.AudioMS)
 	}
 }
 

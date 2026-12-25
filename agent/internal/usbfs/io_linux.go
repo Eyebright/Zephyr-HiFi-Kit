@@ -62,6 +62,9 @@ type Transfer struct {
 	addr    uintptr // block address: the key SUBMIT sent and REAP returns
 	Sizes   []int   // bytes carried by each packet of the current layout
 	Bytes   int     // payload bytes the current layout uses, at most len(payload)
+	// feedback marks the IN transfers of PumpAsync's feedback ring; the reap
+	// loop decodes them instead of resupplying audio.
+	feedback bool
 }
 
 // New takes the descriptor from UsbDeviceConnection.getFileDescriptor().
@@ -442,4 +445,207 @@ func (h *Handle) Pump(ep byte, g Geometry, packets, depth int, src Source, stop 
 		stats.Submitted++
 		outstanding++
 	}
+}
+
+// retimeWith lays the transfer out for explicit per-packet byte sizes, which
+// is what the async pump needs: the pacer, not the nominal geometry, decides
+// what each frame carries.
+func (t *Transfer) retimeWith(sizes []int) (int, error) {
+	if len(sizes) != len(t.Sizes) {
+		return 0, fmt.Errorf("usbfs: %d sizes for a %d-packet transfer", len(sizes), len(t.Sizes))
+	}
+	total := 0
+	for i, s := range sizes {
+		if s > len(t.payload)-total {
+			return 0, fmt.Errorf("usbfs: window exceeds the transfer payload")
+		}
+		t.desc(i).Length = uint32(s)
+		t.Sizes[i] = s
+		total += s
+	}
+	t.header().BufferLength = int32(total)
+	t.Bytes = total
+	return total, nil
+}
+
+// NewTransferSlack is NewTransfer with room for the pacer to add one whole
+// sample to every packet: a feedback-paced window can run a sample per frame
+// above nominal without needing a re-alloc mid-run.
+func (h *Handle) NewTransferSlack(g Geometry, ep byte, n int) (*Transfer, error) {
+	t, err := h.NewTransfer(g, ep, n)
+	if err != nil {
+		return nil, err
+	}
+	t.payload = make([]byte, g.URBPeakBytes(n)+n*g.SampleBytes())
+	t.header().Buffer = &t.payload[0]
+	return t, nil
+}
+
+// NewFeedbackTransfer allocates one IN slot that reads the feedback endpoint:
+// a single 4-byte isochronous packet carrying the UAC2 16.16 samples-per-frame
+// value. The kernel paces these to the endpoint's own bRefresh interval, so the
+// ring only has to keep a few in flight to stay current.
+func (h *Handle) NewFeedbackTransfer(ep byte) (*Transfer, error) {
+	if ep&dirIn == 0 {
+		return nil, fmt.Errorf("usbfs: feedback endpoint %#02x is an output", ep)
+	}
+	t := &Transfer{
+		block:    make([]byte, int(SizeofUrb)+int(SizeofPacket)),
+		payload:  make([]byte, 4),
+		Sizes:    []int{4},
+		feedback: true,
+	}
+	t.addr = uintptr(unsafe.Pointer(&t.block[0]))
+	u := t.header()
+	u.Type = TypeISO
+	u.Endpoint = ep
+	u.Flags = flagISOAsap
+	u.NumberOfPackets = 1
+	u.Buffer = &t.payload[0]
+	u.BufferLength = 4
+	t.desc(0).Length = 4
+	t.Bytes = 4
+	return t, nil
+}
+
+// PumpAsync keeps an asynchronous isochronous OUT endpoint fed at the device's
+// own clock. It is Pump with one addition: a small ring of IN transfers on the
+// feedback endpoint, whose 16.16 readings drive a Pacer that sizes every OUT
+// window. Without it an async DAC hears the host crystal instead of its own,
+// and a 30 ppm difference eats its buffer in under a minute of playback.
+func (h *Handle) PumpAsync(epOut, epFB byte, g Geometry, packets, depth int, src Source, stop <-chan struct{}) (*Stats, error) {
+	if err := g.Validate(); err != nil {
+		return nil, err
+	}
+	if packets < 1 || packets > MaxPacketsPerURB {
+		return nil, fmt.Errorf("usbfs: %d packets per URB, kernel allows 1..%d", packets, MaxPacketsPerURB)
+	}
+	if depth < 2 {
+		depth = 2
+	}
+	pacer := NewPacer(g)
+	ring := make([]*Transfer, depth)
+	for i := range ring {
+		t, err := h.NewTransferSlack(g, epOut, packets)
+		if err != nil {
+			h.Abandon()
+			return nil, err
+		}
+		sizes, _ := pacer.WindowBytes(i*packets, packets)
+		if _, err := t.retimeWith(sizes); err != nil {
+			h.Abandon()
+			return nil, err
+		}
+		ring[i] = t
+	}
+	// Three feedback reads in flight cover a missed refresh without stalling.
+	fbs := make([]*Transfer, 0, 3)
+	for i := 0; i < 3; i++ {
+		t, err := h.NewFeedbackTransfer(epFB)
+		if err != nil {
+			h.Abandon()
+			return nil, err
+		}
+		fbs = append(fbs, t)
+	}
+	stats := &Stats{}
+	for _, t := range ring {
+		if err := h.Submit(t); err != nil {
+			h.Abandon()
+			return stats, fmt.Errorf("usbfs: submit: %w", err)
+		}
+		stats.Submitted++
+	}
+	for _, t := range fbs {
+		if err := h.Submit(t); err != nil {
+			h.Abandon()
+			return stats, fmt.Errorf("usbfs: submit feedback: %w", err)
+		}
+	}
+	defer func() {
+		stats.Feedback = pacer.Updates()
+		h.Abandon()
+	}()
+
+	frame := depth * packets
+	outstanding := depth
+	sourceEOF := false
+	last := time.Now()
+	for {
+		select {
+		case <-stop:
+			return stats, nil
+		default:
+		}
+		if sourceEOF && outstanding == 0 {
+			return stats, nil
+		}
+		t, err := h.Reap(200 * time.Millisecond)
+		if err != nil {
+			if errors.Is(err, syscall.ETIMEDOUT) {
+				// A silent feedback endpoint is survivable (nominal pacing
+				// continues); a silent data endpoint is not.
+				if time.Since(last) > 2*time.Second {
+					return stats, ErrStall
+				}
+				continue
+			}
+			return stats, fmt.Errorf("usbfs: reap: %w", err)
+		}
+		if t.feedback {
+			if v, ok := decodeFeedback(t); ok {
+				pacer.SetFeedback(frame, v)
+			}
+			if err := h.Submit(t); err != nil {
+				return stats, fmt.Errorf("usbfs: resubmit feedback: %w", err)
+			}
+			continue
+		}
+		last = time.Now()
+		stats.Completed++
+		outstanding--
+		urbErr, failed, short := t.Status()
+		if urbErr != nil {
+			if errors.Is(urbErr, syscall.ENODEV) {
+				return stats, fmt.Errorf("usbfs: device gone: %w", urbErr)
+			}
+			stats.Failures++
+		}
+		stats.Failures += failed
+		stats.ShortSlots += short
+		stats.Bytes += t.Delivered()
+		stats.Frames += t.Packets()
+
+		sizes, total := pacer.WindowBytes(frame, t.Packets())
+		if _, err := t.retimeWith(sizes); err != nil {
+			return stats, err
+		}
+		frame += t.Packets()
+		if n, err := src(t.Payload()[:total]); err != nil {
+			if errors.Is(err, io.EOF) {
+				sourceEOF = true
+				continue
+			}
+			return stats, err
+		} else if n < total {
+			clear(t.Payload()[n:total]) // keep the endpoint fed with silence
+		}
+		if err := h.Submit(t); err != nil {
+			return stats, fmt.Errorf("usbfs: resubmit: %w", err)
+		}
+		stats.Submitted++
+		outstanding++
+	}
+}
+
+// decodeFeedback pulls the 16.16 samples-per-frame value out of a completed
+// feedback read. Short and garbage replies are dropped, not chased: the pacer
+// has a tolerance window for the rest.
+func decodeFeedback(t *Transfer) (uint64, bool) {
+	d := t.desc(0)
+	if int(d.ActualLength) < 4 || d.Status != 0 {
+		return 0, false
+	}
+	v := uint32(t.payload[0]) | uint32(t.payload[1])<<8 | uint32(t.payload[2])<<16 | uint32(t.payload[3])<<24
+	return uint64(v), true
 }

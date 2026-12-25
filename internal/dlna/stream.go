@@ -69,6 +69,58 @@ type pullSession struct {
 	expires  int64
 	id       string
 	inflight int
+	// inflightSince marks the moment a connection became active again after the
+	// listener was idle, so a fetch that has been streaming for a while can be
+	// told apart from the burst of short probe opens a demuxer makes before it
+	// either commits to playback or abandons the URI (measured on the DMP-A6:
+	// probes finish inside ~0.6 s with 0.5–3 MB; real pulls run for minutes).
+	inflightSince time.Time
+	// longPull records that this session has streamed at least pullLongBytes
+	// in total or held one connection for pullLongFor, i.e. the device really
+	// started playing. The byte witness is CUMULATIVE across connections: an
+	// FFmpeg-class renderer prefetches in many short ranged windows (0.5–3 MB
+	// each, sub-second), none long enough alone to tell from a probe, but their
+	// sum is unmistakable — and re-pushing over that healthy playback restarts
+	// the track the listener is hearing.
+	longPull bool
+	served   int64
+}
+
+// pullLongBytes / pullLongFor are the two independent witnesses that a fetch is
+// playback rather than a probe: volume carried or time connected.
+const (
+	pullLongBytes = 4 << 20
+	pullLongFor   = 2 * time.Second
+)
+
+// Pulled reports whether the renderer behind url has actually started fetching
+// this stream for playback, not merely probed it. The silent-start re-push uses
+// it so a device that probed and abandoned still gets a second URI, while a
+// device already streaming never has its playback interrupted.
+func (b *Broker) Pulled(url string) bool {
+	token := pullToken(url)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	sess := b.sessions[token]
+	if sess == nil {
+		return false
+	}
+	if sess.longPull {
+		return true
+	}
+	return sess.inflight > 0 && b.now().Sub(sess.inflightSince) >= pullLongFor
+}
+
+// pullToken extracts the session token from a minted pull URL (or a bare path).
+func pullToken(url string) string {
+	token := url
+	if i := strings.Index(token, "://"); i >= 0 {
+		rest := token[i+3:]
+		if j := strings.Index(rest, "/"); j >= 0 {
+			token = rest[j+1:]
+		}
+	}
+	return strings.Trim(strings.SplitN(token, "?", 2)[0], "/")
 }
 
 // Broker owns the pull listener and the sessions minted onto it.
@@ -234,6 +286,9 @@ func (b *Broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			sess = nil
 		} else {
+			if sess.inflight == 0 {
+				sess.inflightSince = b.now()
+			}
 			sess.inflight++
 		}
 	}
@@ -259,6 +314,17 @@ func (b *Broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Accept-Ranges", "bytes")
 	size := sess.stream.Length
 	start, end, ranged := parseRange(r.Header.Get("Range"), size)
+	// One audit line per pull request: renderer stop cases are decided by what
+	// the device asked for and how the previous answer ended (full, partial,
+	// aborted mid-copy), and nothing else on the LAN sees this exchange.
+	asked := time.Now()
+	short := token
+	if len(short) > 8 {
+		short = short[:8]
+	}
+	slog.Info("dlna pull request", "token", short, "method", r.Method,
+		"range", r.Header.Get("Range"), "start", start, "end", end, "size", size,
+		"ua", r.UserAgent(), "remote", r.RemoteAddr)
 	if ranged && start >= size {
 		w.Header().Set("Content-Range", "bytes */"+strconv.FormatInt(size, 10))
 		rejectPull(w, http.StatusRequestedRangeNotSatisfiable)
@@ -295,13 +361,26 @@ func (b *Broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// buffer faster than real time at the start of a track: a decoder that returns one block
 	// per read has to be gathered into whole writes, or the device's pull outruns this side and
 	// it recovers by stalling the timeline.
+	copyStart := time.Now()
 	written, err := io.CopyBuffer(w, io.LimitReader(body, end-start+1), make([]byte, pullCopyWindow))
+	// Cumulative fetch witness, independent of how any one connection ended:
+	// prefetching renderers close sockets themselves, and an error on a
+	// multi-megabyte transfer is proof of playing, not a reason to re-push.
+	b.mu.Lock()
+	sess.served += written
+	if sess.served >= pullLongBytes || time.Since(copyStart) >= pullLongFor {
+		sess.longPull = true
+	}
+	b.mu.Unlock()
 	if err != nil {
+		slog.Info("dlna pull aborted", "token", short, "bytes", written, "want", end-start+1,
+			"err", err, "ms", time.Since(asked).Milliseconds())
 		return
 	}
 	if written != end-start+1 {
 		panic(http.ErrAbortHandler)
 	}
+	slog.Info("dlna pull served", "token", short, "bytes", written, "ms", time.Since(asked).Milliseconds())
 }
 
 // parseRange resolves the three shapes a renderer actually sends. Anything else — a
