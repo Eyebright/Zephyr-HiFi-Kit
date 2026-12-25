@@ -162,32 +162,6 @@ test("background music is one synthesised piano track per page language, with no
   }
 });
 
-test("the homepage is a five-block funnel below the conversion hero", () => {
-  const KEPT = ["cockpit", "install", "specs", "faq"];
-  const SUNK = ["scenarios", "features", "architecture", "security", "demo", "start"];
-  for (const file of Object.keys(PAGES)) {
-    const html = read(file);
-    let prev = -1;
-    for (const id of KEPT) {
-      const at = html.search(new RegExp('<section class="sec[^"]*" id="' + id +'">'));
-      assert.ok(at > prev, file + " must keep <section id=\"" + id + "\"> after the previous block");
-      prev = at;
-    }
-    const cta = html.indexOf('<section class="cta">');
-    assert.ok(cta > prev, file + " must end the funnel with the download CTA");
-    for (const id of SUNK) {
-      assert.equal(new RegExp('<section[^>]*id="' + id + '"').test(html), false,
-        file + " must not still carry the sunk <section id=\"" + id + "\"> on the homepage");
-      assert.equal(html.includes('href="#' + id + '"'), false, file + " must not link to #" + id);
-    }
-    // one nav row: four section spies + a download button pointing straight at the release
-    const spy = [...html.matchAll(/<a href="#([a-z]+)" data-spy="\1">/g)].map(m => m[1]);
-    assert.deepEqual(spy, KEPT, file + " nav spies must mirror the kept blocks");
-    assert.match(html, /<a class="links-dl" href="https:\/\/github\.com\/Eyebright\/Zephyr-HiFi-Kit\/releases\/tag\/v[^"]+"[^>]*>/,
-      file + " nav download chip goes straight to the release page");
-  }
-});
-
 test("site copy resolves through the three-way translator", () => {
   const js = read("app.js");
   assert.equal(/\bvar ZH\b/.test(js), false, "the two-way language flag is gone");

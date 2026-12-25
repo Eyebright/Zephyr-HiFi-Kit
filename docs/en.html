@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <script>(function(){var d=document.documentElement;d.classList.add("js");window.addEventListener("error",function(){if(!window.__zephyrSiteBooted)d.classList.remove("js")});setTimeout(function(){if(!window.__zephyrSiteBooted)d.classList.remove("js")},3000);})();</script>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Zephyr HiFi Kit · One library. Every room. | Self-hosted Hi-Fi music server v1.15</title>
-<meta name="description" content="Zephyr HiFi Kit v1.15: a self-hosted Hi-Fi music library and multi-endpoint playback platform. One Linux / Windows server manages the library and every player, streaming bit-perfect audio to Linux, Android and Windows devices plus AirPlay and DLNA.">
+<title>Zephyr HiFi Kit · One library. Every room. | Self-hosted Hi-Fi music server v1.14</title>
+<meta name="description" content="Zephyr HiFi Kit v1.14: a self-hosted Hi-Fi music library and multi-endpoint playback platform. One Linux / Windows server manages the library and every player, streaming bit-perfect audio to Linux, Android and Windows devices plus AirPlay and DLNA.">
 <meta name="keywords" content="Zephyr HiFi Kit,self-hosted music server,Hi-Fi music library,multi-room playback,bit-perfect,ZAT audio protocol,DLNA,AirPlay,Android player,Raspberry Pi Hi-Fi,Linux music server,Windows music server">
 <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
 <meta name="theme-color" content="#07090d">
@@ -17,7 +17,7 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Zephyr HiFi Kit · 和风HiFi音乐播放套件">
 <meta property="og:locale" content="en_US">
-<meta property="og:title" content="Zephyr HiFi Kit · One library. Every room. (v1.15)">
+<meta property="og:title" content="Zephyr HiFi Kit · One library. Every room. (v1.14)">
 <meta property="og:description" content="A self-hosted Hi-Fi music library and multi-endpoint player: one Linux / Windows server runs the library and your players, streaming bit-perfect audio to Linux, Android and Windows plus AirPlay / DLNA devices.">
 <meta property="og:url" content="https://zephyr.hk/en.html">
 <meta property="og:image" content="https://zephyr.hk/og.png">
@@ -25,14 +25,14 @@
 <meta property="og:image:height" content="1024">
 <meta property="og:image:alt" content="Zephyr HiFi Kit · 和风HiFi音乐播放套件 — One library. Every room.">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Zephyr HiFi Kit · One library. Every room. (v1.15)">
+<meta name="twitter:title" content="Zephyr HiFi Kit · One library. Every room. (v1.14)">
 <meta name="twitter:description" content="A self-hosted Hi-Fi music library and multi-endpoint player: one Linux / Windows server runs the library and your players, streaming bit-perfect audio to Linux, Android and Windows plus AirPlay / DLNA devices.">
 <meta name="twitter:image" content="https://zephyr.hk/og.png">
 <meta name="twitter:image:alt" content="Zephyr HiFi Kit · 和风HiFi音乐播放套件 — One library. Every room.">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="icon" href="favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
-<link rel="stylesheet" href="style.css?v=1.15-2">
+<link rel="stylesheet" href="style.css?v=1.14-1">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -51,13 +51,13 @@
       "url": "https://zephyr.hk/en.html",
       "image": "https://zephyr.hk/og.png",
       "screenshot": "https://zephyr.hk/img/console-player.jpg",
-      "description": "Zephyr HiFi Kit v1.15 is a self-hosted Hi-Fi music library and multi-endpoint playback platform: one Linux / Windows server manages the library and the players; tracks, tags, favorites and play history are kept once, on the server, and reach Linux, Android and Windows terminals bit-perfect over the native ZAT protocol, with DLNA renderers and AirPlay speakers joining in. Server and terminals update themselves over an ed25519-signed channel, one command away from install.",
+      "description": "Zephyr HiFi Kit v1.14 is a self-hosted Hi-Fi music library and multi-endpoint playback platform: one Linux / Windows server manages the library and the players; tracks, tags, favorites and play history are kept once, on the server, and reach Linux, Android and Windows terminals bit-perfect over the native ZAT protocol, with DLNA renderers and AirPlay speakers joining in. Server and terminals update themselves over an ed25519-signed channel, one command away from install.",
       "applicationCategory": "MultimediaApplication",
       "applicationSubCategory": "Self-hosted music server with multi-endpoint playback",
       "operatingSystem": "Multi-architecture Linux server; Windows amd64 server; Linux terminals amd64 / arm64 / armhf; Android 8.0+; DLNA / AirPlay compatible devices",
-      "softwareVersion": "1.15",
+      "softwareVersion": "1.14",
       "license": "https://www.gnu.org/licenses/agpl-3.0.html",
-      "downloadUrl": "https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/tag/v1.15",
+      "downloadUrl": "https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/tag/v1.14",
       "installUrl": "https://zephyr.hk/en.html#install",
       "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
       "featureList": [
@@ -81,7 +81,7 @@
         { "@type": "Question", "name": "Does the server need internet access?", "acceptedAnswer": { "@type": "Answer", "text": "No. Verification only uses public keys, and the master key plus licenses can be minted offline; installers and update manifests can point at an intranet mirror, so the whole chain closes inside an air-gapped LAN. Terminal installers pull packages from the server's /dl/ path and never touch the public internet." } },
         { "@type": "Question", "name": "Which audio files are supported? Is it bit-perfect?", "acceptedAnswer": { "@type": "Answer", "text": "FLAC and 16/24-bit integer WAV decode natively on the server and play out bit-perfect; DSF/DFF ride DoP (stereo, up to roughly DSD256); MQA and MQA-CD are detected and passed through untouched for the DAC to unfold; MP3 / AAC / ALAC / OGG / OPUS are catalogued as usual and streamed file-intact when the DLNA device declares support. Any conversion (plugin fallback, downmix) is disclosed end-to-end in the console." } },
         { "@type": "Question", "name": "Can different rooms play different songs?", "acceptedAnswer": { "@type": "Answer", "text": "Yes. Every playback device owns its queue, play mode and volume while sharing the same library, favorites and listening stats; an idle device starts playing as soon as something is queued. The server performs no cross-terminal clock sync, so this is not a synchronised multi-room system; for one soundstage across the whole house pick speakers with built-in sync." } },
-        { "@type": "Question", "name": "How do phones and tablets fit in?", "acceptedAnswer": { "@type": "Answer", "text": "Any arm64 / armv7 device on Android 8.0+ installs the v1.15 APK, then joins with the server address and a one-time token, playing bit-perfect through AAudio. The console itself is a PWA, so a phone browser can add it to the home screen too." } },
+        { "@type": "Question", "name": "How do phones and tablets fit in?", "acceptedAnswer": { "@type": "Answer", "text": "Any arm64 / armv7 device on Android 8.0+ installs the v1.14 APK, then joins with the server address and a one-time token, playing bit-perfect through AAudio. The console itself is a PWA, so a phone browser can add it to the home screen too." } },
         { "@type": "Question", "name": "Is it paid? How does licensing work?", "acceptedAnswer": { "@type": "Answer", "text": "The software is free and open source under GNU AGPL-3.0. The server ships with 3 terminal licenses; beyond that a private issuer can mint additional licenses offline, and the server only verifies signatures and tallies seat usage. Terminals never need to buy their own certificate." } }
       ]
     }
@@ -112,19 +112,17 @@
       </span>
     </a>
     <nav class="links" id="nav-links" aria-label="Page navigation">
-      <a href="#cockpit" data-spy="cockpit">Screenshots</a>
+      <a href="#features" data-spy="features">Features</a>
+      <a href="#demo" data-spy="demo">Demo</a>
       <a href="#install" data-spy="install">Install</a>
-      <a href="#specs" data-spy="specs">Specs</a>
-      <a href="#faq" data-spy="faq">FAQ</a>
-      <a class="links-dl" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/tag/v1.15" target="_blank" rel="noopener">Download v1.15</a>
+      <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md" target="_blank" rel="noopener">Docs</a>
+      <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit" target="_blank" rel="noopener">GitHub</a>
+      <a class="links-dl" href="#install">Download v1.14</a>
     </nav>
     <div class="nav-act">
       <a class="lang-switch" href="index.html" hreflang="zh-Hant" lang="zh-Hant" data-lang-switch title="Switch to Traditional Chinese">繁</a>
       <a class="lang-switch" href="zh.html" hreflang="zh-CN" lang="zh-CN" data-lang-switch title="Switch to Simplified Chinese">简</a>
-      <a class="btn gold sm nav-gh" href="https://github.com/Eyebright/Zephyr-HiFi-Kit" target="_blank" rel="noopener">
-        null
-        GitHub
-      </a>
+      <a class="btn gold sm" href="#install">Download v1.14</a>
       <button class="burger" id="burger" type="button" aria-label="Open menu" aria-expanded="false"><span></span><span></span><span></span></button>
     </div>
   </div>
@@ -133,84 +131,91 @@
 
 <main id="main">
 
-<!-- ══════════ HERO · 截圖主角 + 首屏可點下載 ══════════ -->
+<!-- ══════════ HERO ══════════ -->
 <section class="hero" id="top">
   <div class="hero-in">
-    <div class="hero-copy">
-      <div class="hero-kick rv" style="--d:0ms">ZEPHYR HIFI KIT · V1.15</div>
-      <h1 class="rv" style="--d:70ms">One library.<br><span class="grad-warm">Bit-perfect, every room.</span></h1>
-      <p class="hero-lede rv" style="--d:150ms">More freedom than Roon, fully self-hosted — install once, every room plays lossless.</p>
-      <div class="hero-cta rv" style="--d:220ms">
-        <a class="btn gold hero-main-cta" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/tag/v1.15" target="_blank" rel="noopener">Download v1.15</a>
-        <a class="btn line hero-sub-cta" href="#install">Install commands ↓</a>
+    <div class="hero-kick rv" style="--d:0ms">ZEPHYR HIFI KIT · v1.14 · AGPL-3.0</div>
+    <h1 class="rv" style="--d:70ms">One library.<br><span class="grad-warm">Every room.</span></h1>
+    <p class="hero-brand rv" style="--d:130ms">As a gentle breeze — music follows your heart</p>
+    <p class="hero-lede rv" style="--d:180ms">A self-hosted Hi-Fi music library and multi-endpoint player. One Linux / Windows server runs the library and every player, streaming bit-perfect audio to Linux, Android and Windows plus AirPlay / DLNA devices.</p>
+    <div class="hero-cmd rv" style="--d:250ms" id="hero-cmd">
+      <div class="hc-tabs" role="group" aria-label="Choose install command">
+        <button class="hc-tab on" type="button" data-os="linux" aria-pressed="true">Linux</button>
+        <button class="hc-tab" type="button" data-os="win" aria-pressed="false">Windows</button>
+      </div>
+      <div class="code" data-copy id="hc-linux">
+        <button class="copy" type="button" aria-label="Copy the Linux install command">Copy</button>
+<pre><code>curl -fsSL https://zephyr.hk/install.sh | sudo bash</code></pre>
+      </div>
+      <div class="code" data-copy id="hc-win" hidden>
+        <button class="copy" type="button" aria-label="Copy the Windows install command">Copy</button>
+<pre><code>powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://zephyr.hk/install.ps1 | iex"</code></pre>
       </div>
     </div>
-    <aside class="hero-panel rv" style="--d:340ms" aria-label="Live fleet overview">
-      <div class="hp-top">
-        <span class="hp-t">FLEET · LIVE OVERVIEW</span>
-        <span class="hp-live"><i></i>LIVE</span>
-      </div>
-      <div class="hp-kpis">
-        <div class="hp-k"><b id="hp-online">—</b><span>Online terminals</span></div>
-        <div class="hp-k"><b id="hp-play">—</b><span>Playing now</span></div>
-        <div class="hp-k"><b id="hp-jobs">—</b><span>Rollout jobs</span></div>
-      </div>
-      <div class="hp-spec" id="hp-spec" aria-hidden="true"></div>
-      <div class="hp-rows" id="hp-rows"></div>
-      <div class="hp-foot">Interactive demo · locally simulated data, not a real fleet</div>
-    </aside>
-  </div>
-  <figure class="hero-shot rv" style="--d:300ms">
-    <span class="dev-bar" aria-hidden="true"><i></i><i></i><i></i></span>
-    <img src="img/console-player.jpg" width="1400" height="913" alt="Zephyr playback console: queue, spectrum and equalizer" loading="eager">
-    <figcaption>Console, straight from the shipping build — not a mock-up</figcaption>
-  </figure>
-  <a class="scroll-hint" href="#cockpit" aria-label="Scroll down"><span></span></a>
-</section>
-
-<!-- ══════════ COCKPIT · 首屏下第一塊：真實控制台截圖 ══════════ -->
-<section class="sec cockpit" id="cockpit">
-  <div class="wrap">
-    <header class="sec-h rv">
-      <span class="kicker">CONSOLE · REAL INTERFACE</span>
-      <h2>The console, exactly as it ships</h2>
-      <p>Every screenshot below comes from the console itself — no mock-ups.</p>
-    </header>
-    <div class="shots">
-      <figure class="shot rv" data-hue="amber">
-        <span class="dev-bar" aria-hidden="true"><i></i><i></i><i></i></span>
-        <img src="img/console-home.jpg" width="1400" height="913" alt="Console home: fleet, node status and playback overview" loading="lazy">
-        <figcaption>Console home · library and node overview</figcaption>
-      </figure>
-      <figure class="shot rv" data-hue="cyan">
-        <span class="dev-bar" aria-hidden="true"><i></i><i></i><i></i></span>
-        <img src="img/console-player.jpg" width="1400" height="913" alt="Playback console: queue, spectrum backdrop and equalizer" loading="lazy">
-        <figcaption>Playback console · queue, spectrum and EQ</figcaption>
-      </figure>
-      <figure class="shot rv" data-hue="violet">
-        <span class="dev-bar" aria-hidden="true"><i></i><i></i><i></i></span>
-        <img src="img/console-plugins.jpg" width="1400" height="913" alt="Audio devices: terminals, outputs and music-source management" loading="lazy">
-        <figcaption>Audio devices · terminals and music sources</figcaption>
-      </figure>
+    <div class="hero-cta rv" style="--d:310ms">
+      <a class="btn ghost" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/tag/v1.14" target="_blank" rel="noopener">Download v1.14</a>
+      <a class="hero-link" href="https://github.com/Eyebright/Zephyr-HiFi-Kit" target="_blank" rel="noopener">GitHub</a>
+      <a class="hero-link" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md" target="_blank" rel="noopener">Docs</a>
     </div>
-    <ul class="chip-scroller rv">
+    <ul class="hero-chips rv" style="--d:370ms">
       <li>Bit-perfect output</li>
       <li>Independent multi-room playback</li>
       <li>AirPlay · DLNA</li>
-      <li>mDNS auto-discovery</li>
+      <li>mDNS discovery</li>
       <li>Signed self-update</li>
       <li>Single Go binary</li>
     </ul>
-    <div class="hero-meta rv">Version v1.15 <span>·</span> Platforms Linux / Windows / Android / DLNA / AirPlay <span>·</span> License AGPL-3.0</div>
+    <div class="hero-meta rv" style="--d:420ms">Version v1.14 <span>·</span> Platforms Linux / Windows / Android / DLNA / AirPlay <span>·</span> License AGPL-3.0</div>
+  </div>
+  <div class="hero-peek rv" style="--d:480ms" aria-hidden="true">
+    <img src="img/console-player.jpg" width="1400" height="913" alt="" loading="eager">
+  </div>
+  <a class="scroll-hint" href="#features" aria-label="Scroll down"><span></span></a>
+</section>
+
+<!-- ══════════ AT A GLANCE ══════════ -->
+<section class="sec" id="features">
+  <div class="wrap">
+    <header class="sec-h rv">
+      <span class="kicker">01 · AT A GLANCE</span>
+      <h2>At a <span class="grad-warm">glance</span></h2>
+      <p>Four sentences say what this is. Full capabilities and limits live in the README; deployment details in INSTALL.md.</p>
+    </header>
+    <div class="bento glance">
+      <article class="cell rv" data-hue="amber">
+        <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2 3 6.5v11L12 22l9-4.5v-11L12 2Z"/><path d="M3 6.5 12 11l9-4.5M12 11v11"/></svg></div>
+        <h3>One library</h3>
+        <p>Tracks, tags, favorites and play history are maintained once, on the server. Wherever you sit, the music and your habits follow you into that room.</p>
+        <div class="agent-tags"><span>Single source</span><span>Tag engine</span><span>Play history</span></div>
+      </article>
+      <article class="cell rv" data-hue="cyan">
+        <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4M7 8h6M7 11h10"/></svg></div>
+        <h3>Every endpoint</h3>
+        <p>Linux / Android / Windows terminals join over the native ZAT protocol; DLNA renderers and AirPlay speakers are enabled one by one. Each device owns its queue, volume and EQ without disturbing the others.</p>
+        <div class="agent-tags"><span>ZAT</span><span>Android APK</span><span>DLNA</span><span>AirPlay</span></div>
+      </article>
+      <article class="cell rv" data-hue="green">
+        <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 18V9M9 18V5M14 18v-7M19 18v-4"/><path d="M2 21h20"/></svg></div>
+        <h3>Bit-perfect</h3>
+        <p>FLAC and 16/24-bit integer WAV decode natively and reach the DAC untouched over ALSA / AAudio; DSD rides DoP, MQA passes through for the DAC to unfold; every conversion is disclosed end-to-end in the console.</p>
+        <div class="agent-tags"><span>ALSA</span><span>DoP DSD</span><span>MQA passthrough</span><span>Disclosed chain</span></div>
+      </article>
+      <article class="cell rv" data-hue="violet">
+        <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M2 12h3l3-7 4 15 3-10 2 4h5"/></svg></div>
+        <h3>One-command deploy</h3>
+        <p>One curl line on Linux or one PowerShell line on Windows sets up the server and its signed update channel; each terminal joins with a single command minted by the console wizard, found over mDNS with an automatic fallback when multicast is absent.</p>
+        <div class="agent-tags"><span>install.sh</span><span>install.ps1</span><span>Docker</span><span>mDNS</span></div>
+      </article>
+    </div>
   </div>
 </section>
 
-<!-- ══════════ INSTALL / 三步安裝 + 命令 + 下載入口 ══════════ -->
-<section class="sec alt" id="install">
+<!-- ══════════ GET STARTED ══════════ -->
+<section class="sec alt" id="start">
   <div class="wrap">
     <header class="sec-h rv">
-      <span class="kicker">INSTALL · GET STARTED</span>
-      <h2>Three steps, one command</h2>
+      <span class="kicker">02 · GET STARTED</span>
+      <h2>Three steps to <span class="grad-cool">start</span></h2>
       <p>From install to first note in three steps; the complete walkthrough for each lives in INSTALL.md.</p>
     </header>
     <ol class="steps">
@@ -218,7 +223,7 @@
         <span class="st-n">1</span>
         <div class="st-b">
           <h3>Install the server</h3>
-          <p>Run the command from the install section (PowerShell on Windows, the ghcr.io container image on NAS) — it locates the latest release, verifies <code>SHA256SUMS</code> and lands the systemd unit. Then open <code>http://localhost:8080/</code> and create the admin account.</p>
+          <p>Run the command from the hero above (PowerShell on Windows, the ghcr.io image on NAS boxes). The installer locates the latest release, verifies <code>SHA256SUMS</code> and drops a systemd unit. Then open <code>http://localhost:8080/</code> to create the admin account.</p>
         </div>
       </li>
       <li class="rv">
@@ -236,24 +241,238 @@
         </div>
       </li>
     </ol>
-    <div class="hero-cmd rv" id="hero-cmd">
-      <div class="hc-tabs" role="group" aria-label="Choose install command">
-        <button class="hc-tab on" type="button" data-os="linux" aria-pressed="true">Linux</button>
-        <button class="hc-tab" type="button" data-os="win" aria-pressed="false">Windows</button>
+  </div>
+</section>
+
+<!-- ══════════ REAL SCREENSHOTS ══════════ -->
+<section class="sec" id="demo">
+  <div class="wrap">
+    <header class="sec-h rv">
+      <span class="kicker">03 · REAL INTERFACE</span>
+      <h2>The <span class="grad-warm">real</span> interface</h2>
+      <p>Every shot below comes from the 1.14 console itself, not a mock-up. Want to drive a simulated fleet and flip the gates by hand? Expand the interactive demos underneath.</p>
+    </header>
+    <div class="shots">
+      <figure class="shot rv" data-hue="amber">
+        <img src="img/console-home.jpg" width="1400" height="913" alt="Console home: fleet, node status and playback overview" loading="lazy">
+        <figcaption>Console home · library and node overview</figcaption>
+      </figure>
+      <figure class="shot rv" data-hue="cyan">
+        <img src="img/console-player.jpg" width="1400" height="913" alt="Playback console: queue, spectrogram backdrop and equalizer" loading="lazy">
+        <figcaption>Playback console · queue, spectrum backdrop and EQ</figcaption>
+      </figure>
+      <figure class="shot rv" data-hue="violet">
+        <img src="img/console-plugins.jpg" width="1400" height="913" alt="Audio devices page: terminals, output devices and music sources" loading="lazy">
+        <figcaption>Audio devices · terminals and music sources</figcaption>
+      </figure>
+    </div>
+    <details class="fold rv">
+      <summary>Interactive demo · drive a simulated fleet<span class="fd-x" aria-hidden="true"></span></summary>
+      <div class="fold-b">
+    <div class="demo">
+      <div class="demo-ctrl" id="demo-ctrl" aria-label="Fleet parameter console">
+        <div class="dc-h"><span class="dc-t">CONTROL DECK</span><span class="dc-sub">13 live parameters</span></div>
+        <div class="dc-body">
+          <div class="ctl"><label for="c-count">Terminals <output id="o-count">18</output></label><input type="range" id="c-count" min="4" max="48" step="1" value="18"></div>
+          <div class="ctl"><label for="c-seats">Licensed seats <output id="o-seats">16</output></label><input type="range" id="c-seats" min="4" max="48" step="1" value="16"></div>
+          <div class="ctl"><label for="c-play">Playing share <output id="o-play">35%</output></label><input type="range" id="c-play" min="0" max="100" step="1" value="35"></div>
+          <div class="ctl"><label for="c-hb">Heartbeat interval <output id="o-hb">15s</output></label><input type="range" id="c-hb" min="5" max="60" step="1" value="15"></div>
+          <div class="ctl"><label for="c-speed">Telemetry rate <output id="o-speed">1.0×</output></label><input type="range" id="c-speed" min="20" max="300" step="5" value="100"></div>
+          <div class="ctl"><label for="c-off">Offline threshold <output id="o-off">45s</output></label><input type="range" id="c-off" min="15" max="180" step="5" value="45"></div>
+          <div class="ctl"><label for="c-glow">Glow intensity <output id="o-glow">60</output></label><input type="range" id="c-glow" min="0" max="100" step="1" value="60"></div>
+          <div class="ctl"><label for="c-size">Node size <output id="o-size">1.0×</output></label><input type="range" id="c-size" min="60" max="180" step="5" value="100"></div>
+          <div class="ctl"><label for="c-orbit">Orbit spread <output id="o-orbit">50</output></label><input type="range" id="c-orbit" min="0" max="100" step="1" value="50"></div>
+          <div class="ctl"><label for="c-links">Links <output id="o-links">On</output></label><input type="range" id="c-links" min="0" max="1" step="1" value="1"></div>
+          <div class="ctl stepper"><label id="l-rings">Rollout rings</label><div class="stp"><button type="button" id="ring-dec" aria-label="Remove a rollout ring">−</button><output id="o-rings">3</output><button type="button" id="ring-inc" aria-label="Add a rollout ring">+</button></div></div>
+          <div class="ctl"><label for="c-mode">Signing mode</label><select id="c-mode"><option value="enforce" selected>enforce · signatures required</option><option value="dev">dev · skip verification</option></select></div>
+          <div class="ctl"><label for="c-theme">Signal palette</label><select id="c-theme"><option value="amber" selected>Amber · tube glow</option><option value="cyan">Signal cyan · cool chain</option><option value="magenta">Magenta · mastering room</option><option value="green">Acid green · monitor desk</option></select></div>
+          <div class="ctl toggles">
+            <label class="sw sm"><input type="checkbox" id="c-playgate" checked><span class="sw-t"></span><span class="sw-l">Playback gate</span></label>
+            <label class="sw sm"><input type="checkbox" id="c-grid"><span class="sw-t"></span><span class="sw-l">Reference grid</span></label>
+            <label class="sw sm"><input type="checkbox" id="c-ghost"><span class="sw-t"></span><span class="sw-l">Ghost offline nodes</span></label>
+          </div>
+          <div class="dc-btns">
+            <button class="btn gold sm" id="d-run" type="button">Start rollout</button>
+            <button class="btn line sm" id="d-rand" type="button">Randomize</button>
+            <button class="btn ghost sm" id="d-reset" type="button">Reset</button>
+            <button class="btn ghost sm" id="d-export" type="button">Export JSON</button>
+          </div>
+        </div>
       </div>
-      <div class="code" data-copy id="hc-linux">
-        <button class="copy" type="button" aria-label="Copy the Linux install command">Copy</button>
-<pre><code>curl -fsSL https://zephyr.hk/install.sh | sudo bash</code></pre>
+      <div class="demo-stage">
+        <div class="ds-bar">
+          <div class="ds-stat"><b id="ds-online">0</b><span>Online</span></div>
+          <div class="ds-stat"><b id="ds-play">0</b><span>Playing</span></div>
+          <div class="ds-stat"><b id="ds-off">0</b><span>Offline</span></div>
+          <div class="ds-stat"><b id="ds-ring">—</b><span>Current ring</span></div>
+          <div class="ds-stat"><b id="ds-seats">0/0</b><span>Seats</span></div>
+          <div class="ds-mode"><span class="pill" id="ds-mode">enforce</span><span class="pill cyan" id="ds-gate">Gate on</span></div>
+        </div>
+        <div class="ds-canvas-wrap">
+          <canvas id="fleet-cv"></canvas>
+          <div class="ds-hint" id="ds-hint">Click a terminal for details · drag a slider to reshape the fleet live</div>
+          <div class="ds-tip" id="ds-tip" hidden></div>
+        </div>
+        <div class="ds-rings" id="ds-rings" aria-label="Rollout ring progress"></div>
+        <div class="ds-jobs">
+          <div class="dj-h"><span>Job chain · live</span><span id="dj-count">0 jobs</span></div>
+          <div class="dj-list" id="dj-list"></div>
+        </div>
       </div>
-      <div class="code" data-copy id="hc-win" hidden>
-        <button class="copy" type="button" aria-label="Copy the Windows install command">Copy</button>
-<pre><code>powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://zephyr.hk/install.ps1 | iex"</code></pre>
+      <aside class="demo-detail" id="demo-detail" aria-label="Terminal details" hidden>
+        <div class="dd-h"><b id="dd-alias">—</b><button type="button" id="dd-close" aria-label="Close details">×</button></div>
+        <div class="dd-b" id="dd-body"></div>
+      </aside>
+    </div>
+        <p class="demo-note">This demo is a local in-browser simulation of the real product's state machine and gate behaviour; it never connects to a real terminal. The actual console ships embedded in the server binary.</p>
+      </div>
+    </details>
+    <details class="fold rv">
+      <summary>Gate lab · flip signature enforcement and the play gate by hand<span class="fd-x" aria-hidden="true"></span></summary>
+      <div class="fold-b">
+    <div class="gate-grid">
+      <div class="gate-card rv">
+        <div class="gc-h"><h3>Artifact ingest gate</h3><span class="pill" id="gate-mode-pill">enforce</span></div>
+        <div class="gc-ctrl">
+          <label class="sw"><input type="checkbox" id="gate-enforce" checked><span class="sw-t"></span><span class="sw-l">Enforce signatures <code>enforce</code></span></label>
+          <label class="sw"><input type="checkbox" id="gate-signed" checked><span class="sw-t"></span><span class="sw-l">Artifact carries a detached signature <code>.asc</code></span></label>
+          <label class="sw"><input type="checkbox" id="gate-trusted" checked><span class="sw-t"></span><span class="sw-l">Signature comes from an imported trust root</span></label>
+        </div>
+        <button class="btn gold block" id="gate-submit" type="button">Upload artifact</button>
+        <div class="gate-out" id="gate-out" role="status" aria-live="polite"></div>
+      </div>
+      <div class="gate-card rv">
+        <div class="gc-h"><h3>Playback delivery gate</h3><span class="pill cyan" id="gate-play-pill">Idle</span></div>
+        <div class="gc-ctrl">
+          <label class="sw"><input type="checkbox" id="gate-playgate" checked><span class="sw-t"></span><span class="sw-l">Playback gate <code>PLAY_GATE</code></span></label>
+          <label class="sw"><input type="checkbox" id="gate-playing"><span class="sw-t"></span><span class="sw-l">Terminal is playing</span></label>
+          <label class="sw"><input type="checkbox" id="gate-authorized" checked><span class="sw-t"></span><span class="sw-l">Terminal authorized and seats available</span></label>
+        </div>
+        <button class="btn line block" id="gate-deliver" type="button">Deliver BOM to this terminal</button>
+        <div class="gate-out" id="gate-out2" role="status" aria-live="polite"></div>
+      </div>
+        </div>
+      </div>
+    </details>
+  </div>
+</section>
+
+<!-- ══════════ SPECS ══════════ -->
+<section class="sec alt" id="specs">
+  <div class="wrap">
+    <header class="sec-h rv">
+      <span class="kicker">04 · SPECIFICATIONS</span>
+      <h2>The <span class="grad-cool">spec sheet</span></h2>
+      <p>No hidden runtimes, no external database service, no orchestrator dependency. The full format matrix and dependency list live in the README and INSTALL.md.</p>
+    </header>
+    <div class="spec-grid one">
+      <div class="spec-card rv">
+        <table class="spec-t">
+          <tr><th>Server</th><td>Single Go binary · single SQLite file · embedded console; multi-arch Linux (systemd) · Windows amd64 · container image on ghcr.io</td></tr>
+          <tr><th>Terminals</th><td>Linux amd64 / arm64 / armhf (x86 mini PCs, Raspberry Pi 4/5 and 2/3) · Android 8.0+ (arm64 / armv7 APK) · local output on Windows takes no seat</td></tr>
+          <tr><th>Network gear</th><td>DLNA renderers (the server acts as control point) · AirPlay speakers (served from the Linux server via <code>cliairplay</code>, 44.1 kHz / 16-bit)</td></tr>
+          <tr><th>Music sources</th><td>Local folders · SMB/CIFS · WebDAV · Baidu Netdisk; USB sticks mount read-only via bundled udev rules, waiting to be adopted</td></tr>
+          <tr><th>Audio</th><td>FLAC and 16/24-bit integer WAV decode natively; DSF/DFF over DoP (up to roughly DSD256); MQA identified then passed through; MP3 / AAC / ALAC / OGG / OPUS catalogued and streamed file-intact when the DLNA device declares support</td></tr>
+          <tr><th>Transport</th><td>Native ZAT protocol: TLS + SPKI fingerprint pinning, reconnect and resume from the dropout within 30 s, every conversion disclosed along the chain</td></tr>
+          <tr><th>Discovery</th><td>mDNS published at boot; falls back to subnet scan and signed probes when the port is taken or multicast is missing</td></tr>
+          <tr><th>Updates</th><td>Signed stable.json channel (ed25519 <code>.sig</code> sidecar): verify first, parse next, sha256-check after download, keep the status quo on failure; terminal versions converge per the compatibility matrix</td></tr>
+          <tr><th>UI languages</th><td>Simplified Chinese · Traditional Chinese · English across console, terminal and Android; missing keys and dead bindings intercepted by CI</td></tr>
+          <tr><th>Licensing</th><td>GNU AGPL-3.0; 3 terminal licenses built in, extra seats can be minted offline</td></tr>
+          <tr><th>This release</th><td>v1.14 · release and asset availability follow the automated checks on the v1.14 Release</td></tr>
+        </table>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ══════════ INSTALL / TRUST &amp; DOWNLOADS ══════════ -->
+<section class="sec" id="install">
+  <div class="wrap">
+    <header class="sec-h rv">
+      <span class="kicker">05 · TRUST &amp; DOWNLOADS</span>
+      <h2>One trust chain, <span class="grad-warm">ready to download</span></h2>
+      <p>Private keys never touch the server: from minting to first note, every step carries a verifiable signature.</p>
+    </header>
+    <ol class="chain rv">
+      <li><b>Offline master key</b><span>kept off the grid; the issuer only comes online to sign artifacts and licenses</span></li>
+      <li><b>Signed artifacts</b><span>installers ship with an ed25519 manifest + <code>.sig</code>, detached GPG signatures and <code>SHA256SUMS</code></span></li>
+      <li><b>Server-side verification</b><span>verify before parsing; a failed check is a hard stop that keeps the status quo. The server only holds public trust roots</span></li>
+      <li><b>ZAT / TLS</b><span>streaming with SPKI fingerprint pinning; public sources must be HTTPS or local</span></li>
+      <li><b>Terminal playback</b><span>bit-perfect audio via ALSA / AAudio; versions converge batch by batch along the compatibility matrix</span></li>
+    </ol>
+    <ul class="facts-list chain-facts rv">
+      <li><b>The server never holds a private key</b><span>only public trust roots are imported; the key import API rejects PRIVATE KEY BLOCK.</span></li>
+      <li><b>Licenses are minted offline</b><span>the server only verifies signatures and tallies seats; it never generates a license.</span></li>
+      <li><b>Agent action allow-list</b><span>systemd unit allow-list + ALLOW_POWER / ALLOW_LOCAL + per-node keys.</span></li>
+      <li><b>Playback guard on both sides</b><span>the server blocks dispatch and upgrades mid-play; the terminal's local console blocks service stop and shutdown the same way.</span></li>
+      <li><b>Operation log</b><span>every admin action is recorded, exportable as CSV / JSON.</span></li>
+    </ul>
+    <div class="dl-lead rv">
+      <h3>Downloads · v1.14</h3>
+      <p>Check every download against the <code>SHA256SUMS</code> on the release page; the long guide, flags and offline deployment all live in INSTALL.md.</p>
+    </div>
+    <div class="dl-duo">
+      <div class="dl-card rv">
+        <div class="dl-h">
+          <h3>Server</h3>
+          <span class="pill">one command works too</span>
+        </div>
+        <div class="dl-stack">
+          <a class="dl-item" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.14/Zephyr-HiFi-Kit-server-1.14.tar.gz">
+            <span class="dl-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 19h16"/></svg></span>
+            <span class="dl-txt"><b>Zephyr-HiFi-Kit-server-1.14.tar.gz</b><i>Multi-arch Linux management bundle: server + admin terminal debs for 3 arches + installer</i></span>
+            <span class="dl-go">Download</span>
+          </a>
+          <div class="dl-sub">
+            <span class="dl-sub-t">Linux audio build (libFLAC decode + ALSA output)</span>
+            <span class="dl-chips">
+              <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.14/Zephyr-HiFi-Kit-server-1.14-audio-amd64.tar.gz">x86_64</a>
+              <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.14/Zephyr-HiFi-Kit-server-1.14-audio-arm64.tar.gz">aarch64</a>
+            </span>
+          </div>
+          <a class="dl-item" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.14/Zephyr-HiFi-Kit-server-1.14-windows-amd64-setup.exe">
+            <span class="dl-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 19h16"/></svg></span>
+            <span class="dl-txt"><b>Zephyr-HiFi-Kit-server-1.14-windows-amd64-setup.exe</b><i>Windows server · amd64 · installer (ZIP package also available)</i></span>
+            <span class="dl-go">Download</span>
+          </a>
+        </div>
+        <div class="dl-note">On NAS (QNAP / Synology / TrueNAS / Unraid) use the container image <code>ghcr.io/eyebright/zephyr-hifi-kit-server:1.14</code>; compose examples sit under <code>packaging/docker/</code> in the repo — section 8 of <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md">INSTALL.md</a> covers the details.</div>
+      </div>
+      <div class="dl-card rv">
+        <div class="dl-h">
+          <h3>Terminals</h3>
+          <span class="pill cyan">Linux / Android</span>
+        </div>
+        <div class="dl-stack">
+          <div class="dl-sub">
+            <span class="dl-sub-t">Linux admin terminal deb (no ALSA playback)</span>
+            <span class="dl-chips">
+              <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.14/Zephyr-HiFi-Kit-terminal-1.14-linux-amd64.deb">x86_64</a>
+              <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.14/Zephyr-HiFi-Kit-terminal-1.14-linux-arm64.deb">arm64</a>
+              <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.14/Zephyr-HiFi-Kit-terminal-1.14-linux-armhf.deb">armhf</a>
+            </span>
+          </div>
+          <div class="dl-sub">
+            <span class="dl-sub-t">Linux audio terminal tar.gz (bit-perfect ALSA)</span>
+            <span class="dl-chips">
+              <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.14/Zephyr-HiFi-Kit-terminal-1.14-audio-amd64.tar.gz">x86_64</a>
+              <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.14/Zephyr-HiFi-Kit-terminal-1.14-audio-arm64.tar.gz">aarch64</a>
+              <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.14/Zephyr-HiFi-Kit-terminal-1.14-audio-armhf.tar.gz">armhf</a>
+            </span>
+          </div>
+          <a class="dl-item" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.14/Zephyr-HiFi-Kit-terminal-1.14.apk">
+            <span class="dl-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/></svg></span>
+            <span class="dl-txt"><b>Zephyr-HiFi-Kit-terminal-1.14.apk</b><i>Android terminal · Android 8.0+ · arm64 / armv7</i></span>
+            <span class="dl-go">Download</span>
+          </a>
+        </div>
+        <div class="dl-note">Pick an audio terminal for real playback; the one-line join command is minted by the console wizard (Audio devices → Add terminal). Offline boxes work too — just <code>dpkg -i</code> the bundled deb.</div>
       </div>
     </div>
     <div class="dl-docs">
-      <a class="dl-item rv" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/tag/v1.15" target="_blank" rel="noopener">
+      <a class="dl-item rv" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/tag/v1.14" target="_blank" rel="noopener">
         <span class="dl-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg></span>
-        <span class="dl-txt"><b>Release notes &amp; checksums</b><i>v1.15 ships with automated verification; check SHA256SUMS after downloading</i></span>
+        <span class="dl-txt"><b>Release notes &amp; checksums</b><i>v1.14 ships with automated verification; check SHA256SUMS after downloading</i></span>
         <span class="dl-go">View</span>
       </a>
       <a class="dl-item rv" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md" target="_blank" rel="noopener">
@@ -275,37 +494,6 @@
   </div>
 </section>
 
-<!-- ══════════ SPECS ══════════ -->
-<section class="sec" id="specs">
-  <div class="wrap">
-    <header class="sec-h rv">
-      <span class="kicker">SPECIFICATIONS · AT A GLANCE</span>
-      <h2>Specifications at a glance</h2>
-      <p>No hidden runtimes, no external database service, no orchestrator dependency. The full format matrix and dependency list live in the README and INSTALL.md.</p>
-    </header>
-    <div class="spec-grid one">
-      <div class="spec-card rv">
-        <table class="spec-t">
-          <tr class="spec-g"><th colspan="2">Server</th></tr>
-          <tr><th>Server</th><td>Single Go binary · single SQLite file · embedded console; multi-arch Linux (systemd) · Windows amd64 · container image on ghcr.io</td></tr>
-          <tr><th>Terminals</th><td>Linux amd64 / arm64 / armhf (x86 mini PCs, Raspberry Pi 4/5 and 2/3) · Android 8.0+ (arm64 / armv7 APK) · local output on Windows takes no seat</td></tr>
-          <tr><th>Network gear</th><td>DLNA renderers (the server acts as control point) · AirPlay speakers (served from the Linux server via <code>cliairplay</code>, 44.1 kHz / 16-bit)</td></tr>
-          <tr><th>Music sources</th><td>Local folders · SMB/CIFS · WebDAV · Baidu Netdisk; USB sticks mount read-only via bundled udev rules, waiting to be adopted</td></tr>
-          <tr class="spec-g"><th colspan="2">Audio</th></tr>
-          <tr><th>Audio</th><td>FLAC and 16/24-bit integer WAV decode natively; DSF/DFF over DoP (up to roughly DSD256); MQA identified then passed through; MP3 / AAC / ALAC / OGG / OPUS catalogued and streamed file-intact when the DLNA device declares support</td></tr>
-          <tr><th>Transport</th><td>Native ZAT protocol: TLS + SPKI fingerprint pinning, reconnect and resume from the dropout within 30 s, every conversion disclosed along the chain</td></tr>
-          <tr><th>Discovery</th><td>mDNS published at boot; falls back to subnet scan and signed probes when the port is taken or multicast is missing</td></tr>
-          <tr class="spec-g"><th colspan="2">Operations</th></tr>
-          <tr><th>Updates</th><td>Signed stable.json channel (ed25519 <code>.sig</code> sidecar): verify first, parse next, sha256-check after download, keep the status quo on failure; terminal versions converge per the compatibility matrix</td></tr>
-          <tr><th>UI languages</th><td>Simplified Chinese · Traditional Chinese · English across console, terminal and Android; missing keys and dead bindings intercepted by CI</td></tr>
-          <tr><th>Licensing</th><td>GNU AGPL-3.0; 3 terminal licenses built in, extra seats can be minted offline</td></tr>
-          <tr><th>This release</th><td>v1.15 · release and asset availability follow the automated checks on the v1.15 Release</td></tr>
-        </table>
-      </div>
-    </div>
-  </div>
-</section>
-
 <!-- ══════════ FAQ ══════════ -->
 <section class="sec alt" id="faq">
   <div class="wrap narrow">
@@ -317,7 +505,7 @@
       <details class="rv"><summary>Does the server need internet access?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>No. Signature checks only need public keys, and the master key and licenses can all be minted offline. Installers and update manifests can point at an intranet mirror (<code>HIFIHUB_UPDATE_MANIFEST</code>), so the whole chain closes inside an isolated LAN. Terminal installers pull packages from the server's <code>/dl/</code> path and never touch the public internet.</p></div></details>
       <details class="rv"><summary>Which audio files are supported? Is it bit-perfect?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>FLAC and 16/24-bit integer WAV decode natively on the server and play out bit-perfect; DSF/DFF are packaged over DoP (stereo, up to roughly DSD256); MQA and MQA-CD are detected and passed through bit-perfect for the DAC to unfold; MP3 / AAC / ALAC / OGG / OPUS are catalogued as usual and streamed file-intact whenever the DLNA device declares support. Any conversion (plugin fallback, downmix) is disclosed end-to-end in the console.</p></div></details>
       <details class="rv"><summary>Can different rooms play different songs?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>Yes. Every playback device owns its queue, play mode and volume while sharing one library, favorites and listening stats; an idle device starts playing the moment something is queued. The server performs no cross-terminal clock sync, so this is not a synchronised multi-room system — for one soundstage across the whole house, pick speakers with built-in sync.</p></div></details>
-      <details class="rv"><summary>How do phones and tablets fit in?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>Any arm64 / armv7 device on Android 8.0+ installs the v1.15 APK, then joins with the server address and a one-time token, playing bit-perfect through AAudio. The console itself is a PWA, so a phone browser can add it to the home screen as well.</p></div></details>
+      <details class="rv"><summary>How do phones and tablets fit in?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>Any arm64 / armv7 device on Android 8.0+ installs the v1.14 APK, then joins with the server address and a one-time token, playing bit-perfect through AAudio. The console itself is a PWA, so a phone browser can add it to the home screen as well.</p></div></details>
       <details class="rv"><summary>Is it paid? How does licensing work?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>The software is free and open source under GNU AGPL-3.0. The server ships with 3 terminal licenses; beyond that a private issuer can mint extra licenses offline, and the server only verifies signatures and tallies seat usage. Terminals never need to purchase their own credential.</p></div></details>
     </div>
   </div>
@@ -329,9 +517,9 @@
     <div class="cta-in rv">
       <span class="kicker">READY TO LISTEN</span>
       <h2>Let music <span class="grad-warm">follow your heart</span></h2>
-      <p>Install the server with one command; every terminal joins with one more. Release status follows the automated checks on v1.15.</p>
+      <p>Install the server with one command; every terminal joins with one more. Release status follows the automated checks on v1.14.</p>
       <div class="cta-btns">
-        <a class="btn gold lg" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.15/Zephyr-HiFi-Kit-server-1.15.tar.gz">Download v1.15</a>
+        <a class="btn gold lg" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.14/Zephyr-HiFi-Kit-server-1.14.tar.gz">Download v1.14</a>
         <a class="btn line lg" href="https://github.com/Eyebright/Zephyr-HiFi-Kit" target="_blank" rel="noopener">View source</a>
         <a class="btn ghost lg" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md" target="_blank" rel="noopener">Deploy guide</a>
       </div>
@@ -352,13 +540,13 @@
         <p>A self-hosted Hi-Fi platform for home and small commercial listening: one library, one set of habits; bit-perfect streams over the native ZAT protocol — music follows your heart.</p>
         <div class="foot-eq" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
       </div>
-      <div class="foot-col"><h4>Product</h4><a href="#cockpit">Screenshots</a><a href="#install">Three steps</a><a href="#specs">Specs</a></div>
+      <div class="foot-col"><h4>Product</h4><a href="#features">At a glance</a><a href="#start">Three steps</a><a href="#demo">Real interface</a><a href="#specs">Spec sheet</a></div>
       <div class="foot-col"><h4>Resources</h4><a href="#install">Downloads &amp; deployment</a><a href="#faq">FAQ</a><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md" target="_blank" rel="noopener">INSTALL.md</a><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases" target="_blank" rel="noopener">All releases</a><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Changelog</a><a class="lang-switch" href="index.html" hreflang="zh-Hant" lang="zh-Hant" data-lang-switch title="Switch to Traditional Chinese">繁</a><a class="lang-switch" href="zh.html" hreflang="zh-CN" lang="zh-CN" data-lang-switch title="Switch to Simplified Chinese">简</a></div>
       <div class="foot-col"><h4>Contact</h4><a href="mailto:services@zephyr.hk">services@zephyr.hk</a><a href="https://www.zephyr.hk" target="_blank" rel="noopener">www.zephyr.hk</a><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit" target="_blank" rel="noopener">GitHub repository</a><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/issues" target="_blank" rel="noopener">Report an issue</a></div>
     </div>
     <div class="foot-bar">
       <span>© 2026 Zephyr HiFi Kit contributors · GNU AGPL-3.0</span>
-      <span class="foot-ver">v1.15 · single Go binary · single SQLite file</span>
+      <span class="foot-ver">v1.14 · single Go binary · single SQLite file</span>
       <button class="snd bgm foot-bgm" id="bgm" type="button" aria-pressed="false" title="Background music switch: affects this site only, never the playback console or local audio">
         <span class="bgm-ico" aria-hidden="true"></span><span id="bgm-txt">Music off</span>
       </button>
@@ -373,6 +561,6 @@
 <div class="toast-root" id="toast-root" aria-live="polite"></div>
 
 <script src="bgm/config.js"></script>
-<script src="app.js?v=1.15-2"></script>
+<script src="app.js?v=1.14-1"></script>
 </body>
 </html>
