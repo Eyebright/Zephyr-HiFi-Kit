@@ -8,6 +8,8 @@ import "testing"
 // that does not exist, which is why opening an album folder jumped to a blank view.
 func TestLiveScopedPathAcceptsBothPathDialects(t *testing.T) {
 	const root = "music/albums"
+	// 真实源根：含空格、星号与中文，正是线上那条网盘源。
+	const panRoot = "apps/HibyMusic/MUSIC/★★母带 【7T-7.5万】★★"
 	for _, tc := range []struct {
 		prefix, dir, want string
 		wantErr           bool
@@ -21,6 +23,9 @@ func TestLiveScopedPathAcceptsBothPathDialects(t *testing.T) {
 		{"", "whatever/dir", "whatever/dir", false},
 		{root, "../etc", "", true},
 		{root, "elsewhere/x", root + "/elsewhere/x", false},
+		// 现场口径：百度网盘源的 remote_path 是账号里的深层目录，索引 rel_path 已带同一段。
+		{panRoot, panRoot, panRoot, false},
+		{panRoot, panRoot + "/母带3 640G/24bit R&B 雷鬼 Reggae", panRoot + "/母带3 640G/24bit R&B 雷鬼 Reggae", false},
 	} {
 		got, err := liveScopedPath(tc.prefix, tc.dir)
 		if tc.wantErr {

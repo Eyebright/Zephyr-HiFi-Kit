@@ -322,3 +322,9 @@ test("a cloud source discovered after the jump upgrades the folder chain to live
   assert.ok(h.header().includes('data-index="1" >网盘音乐</button>'));
   assert.doesNotMatch(h.header(), /lb-toolbar/);
 });
+
+test("the breadcrumb title wraps inside the panel instead of pushing it out", () => {
+  const css = fs.readFileSync(path.join(__dirname, "assets/library-browser.css"), "utf8");
+  assert.match(css, /h1\.lb-title-crumbs \.btn \{[^}]*white-space:normal[^}]*overflow-wrap:anywhere/, "the current breadcrumb segment must wrap rather than overflow");
+  assert.match(css, /h1\.lb-title-crumbs > nav > span \{ flex:0 0 auto; \}/, "separators keep their own width so chips wrap cleanly");
+});
