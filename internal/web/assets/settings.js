@@ -785,7 +785,10 @@ function settingsPaintSources() {
     const mounted = m.status === "mounted", archived = m.status === "archived";
     const task = "mount:" + m.id, scanning = m.status === "scanning" || SETTINGS.scanWatch === m.id, busy = SETTINGS.busy.has(task) || scanning;
     const options = { id: m.id, admin: true, task, blocked: scanning };
-    const status = scanning ? "扫描中" : archived ? "已移除 · 索引保留" : mounted ? local ? "可用" : "已挂载" : m.status === "unmounted" ? local ? "已停用" : "未挂载" : m.status === "error" ? "连接异常" : m.status || "未知";
+    // 网盘与 WebDAV 源不经内核挂载，取流走客户端：写「已挂载」会让人以为磁盘探针
+    // 能巡检它，而 /proc/mounts 里根本没有对应条目（IP 漂移或重启后尤其误导）。
+    const clientRead = baidu || dav;
+    const status = scanning ? "扫描中" : archived ? "已移除 · 索引保留" : mounted ? local ? "可用" : clientRead ? "已连接（客户端读取）" : "已挂载" : m.status === "unmounted" ? local ? "已停用" : clientRead ? "未连接" : "未挂载" : m.status === "error" ? "连接异常" : m.status || "未知";
     const scan = m.scan_result || {};
     const lastScan = Number.isFinite(m.last_scan) && m.last_scan > 0 ? settingsDate(m.last_scan * 1000, { dateStyle: "medium", timeStyle: "medium" }) : settingsT("尚无记录");
     return settingsHTML`<article class="settings-source"><div class="settings-source-top">${icon(local ? "folder" : dav ? "globe" : baidu ? "cloud" : "server", 20)}<div class="settings-source-title"><strong>${esc(settingsMountTitle(m))}</strong><span class="mono">${esc(m.target || "—")}</span></div>${settingsBadge(local ? "本地目录" : dav ? "WebDAV 网盘" : baidu ? "百度网盘" : "NAS / SMB", local ? "info" : dav ? "blue" : baidu ? "blue" : "violet")}</div>
