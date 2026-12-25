@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Zephyr HiFi Kit</string>
+    <string name="app_name">Zephyr Connect</string>
     <string name="setup_title">和风HiFi音乐播放套件</string>
     <string name="setup_subtitle">自动扫描局域网内的服务端，输入匹配码即可配对；终端命名在服务端「终端中心」完成。</string>
     <string name="server_url">服务端地址（可选，默认使用上方扫描结果）</string>
@@ -37,7 +37,7 @@
     <string name="update_install_permission_denied">未获得安装未知应用权限</string>
     <string name="update_install_failed">无法打开系统安装器</string>
     <string name="channel_name">ZAT 播放</string>
-    <string name="notif_text">Zephyr HiFi Kit 终端运行中 · ZAT 音频</string>
+    <string name="notif_text">Zephyr Connect 运行中 · ZAT 音频</string>
     <string name="notif_prev">上一首</string>
     <string name="notif_play">播放</string>
     <string name="notif_pause">暂停</string>

@@ -20,7 +20,11 @@ const (
 
 var (
 	androidVersionRE = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+){1,2}$`)
-	androidAPKNameRE = regexp.MustCompile(`^Zephyr-HiFi-Kit-terminal-[0-9]+(?:\.[0-9]+){1,2}\.apk$`)
+	// Zephyr Connect is what the Android terminal app is called from 1.16, but the
+	// old file name stays legal: releases before it publish under it and the APKs
+	// already installed out there still describe those assets. A validator that
+	// rejects its own history turns every OTA check into "invalid metadata".
+	androidAPKNameRE = regexp.MustCompile(`^(?:Zephyr-Connect|Zephyr-HiFi-Kit-terminal)-[0-9]+(?:\.[0-9]+){1,2}\.apk$`)
 	androidSHA256RE  = regexp.MustCompile(`^[a-fA-F0-9]{64}$`)
 )
 
@@ -149,7 +153,8 @@ func validateAndroidUpdateManifest(m androidUpdateManifest) error {
 	if major > 999 || minor > 999 || patch > 999 || m.VersionCode != major*1_000_000+minor*1_000+patch {
 		return fmt.Errorf("version code mismatch")
 	}
-	if m.APKName != "Zephyr-HiFi-Kit-terminal-"+m.VersionName+".apk" || !androidAPKNameRE.MatchString(m.APKName) {
+	if !androidAPKNameRE.MatchString(m.APKName) ||
+		(m.APKName != "Zephyr-Connect-"+m.VersionName+".apk" && m.APKName != "Zephyr-HiFi-Kit-terminal-"+m.VersionName+".apk") {
 		return fmt.Errorf("apk name mismatch")
 	}
 	if m.Size <= 0 || m.Size > 1<<30 || !androidSHA256RE.MatchString(m.SHA256) || !androidSHA256RE.MatchString(m.SigningCertSHA256) {

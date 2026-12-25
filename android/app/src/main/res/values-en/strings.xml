@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Zephyr HiFi Kit</string>
+    <string name="app_name">Zephyr Connect</string>
     <string name="setup_title">Zephyr HiFi Music Suite</string>
     <string name="setup_subtitle">Automatically scan for servers on your local network, then enter the matching code to pair; name terminals in the server\'s Terminal Center.</string>
     <string name="server_url">Server URL (optional; defaults to the scan result above)</string>
@@ -37,7 +37,7 @@
     <string name="update_install_permission_denied">Permission to install unknown apps was not granted</string>
     <string name="update_install_failed">Unable to open the system installer</string>
     <string name="channel_name">ZAT playback</string>
-    <string name="notif_text">Zephyr HiFi Kit terminal running · ZAT audio</string>
+    <string name="notif_text">Zephyr Connect running · ZAT audio</string>
     <string name="notif_prev">Previous</string>
     <string name="notif_play">Play</string>
     <string name="notif_pause">Pause</string>

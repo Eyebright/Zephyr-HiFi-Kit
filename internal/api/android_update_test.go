@@ -160,3 +160,27 @@ func TestAndroidUpdateUnavailableAndRejected(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateAndroidManifestAcceptsBothProductNames(t *testing.T) {
+	base := androidUpdateManifest{
+		PackageName: androidPackageName, VersionName: "1.16", VersionCode: 1_016_000,
+		Size: 4, SHA256: strings.Repeat("a", 64), SigningCertSHA256: strings.Repeat("b", 64),
+		ABIs: []string{"arm64-v8a", "armeabi-v7a"},
+	}
+	// 1.16 起的新产物名与改名前的旧产物名都必须通过：旧 APK 读的还是历史上那些
+	// android-update.json，拒绝旧名等于把已经发出去的升级说明变成非法元数据。
+	for _, name := range []string{"Zephyr-Connect-1.16.apk", "Zephyr-HiFi-Kit-terminal-1.16.apk"} {
+		m := base
+		m.APKName = name
+		if err := validateAndroidUpdateManifest(m); err != nil {
+			t.Fatalf("%s rejected: %v", name, err)
+		}
+	}
+	for _, bad := range []string{"Zephyr-Connect-1.17.apk", "Zephyr-Connect-1.16.txt", "Connect-1.16.apk", "Zephyr-Connect-1.16.apk.apk"} {
+		m := base
+		m.APKName = bad
+		if err := validateAndroidUpdateManifest(m); err == nil {
+			t.Fatalf("%s accepted, but the name does not match the version or the product", bad)
+		}
+	}
+}

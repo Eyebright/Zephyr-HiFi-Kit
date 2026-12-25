@@ -144,7 +144,11 @@ class AppUpdater(
         if (versionCode <= 0 || versionCode != versionCode(versionName)) fail(R.string.update_invalid_metadata)
         if (versionCode <= currentCode) return null
         val apkName = json.optString("apk_name")
-        if (apkName != "Zephyr-HiFi-Kit-terminal-$versionName.apk") fail(R.string.update_invalid_metadata)
+        // Since 1.16 the artifact is Zephyr-Connect-<version>.apk. The pre-rename name must
+        // stay legal: an installed 1.15 device still reads android-update.json entries that
+        // carry it, and refusing those would mark its own upgrade metadata invalid forever.
+        if (apkName != "Zephyr-Connect-$versionName.apk" &&
+            apkName != "Zephyr-HiFi-Kit-terminal-$versionName.apk") fail(R.string.update_invalid_metadata)
         val size = json.optLong("size", 0)
         if (size <= 0 || size > 512L * 1024 * 1024) fail(R.string.update_invalid_metadata)
         val sha256 = json.optString("sha256")

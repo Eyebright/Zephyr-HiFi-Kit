@@ -170,7 +170,7 @@ func androidEntry(o options) (*entryPair, error) {
 	if !update.ValidVersion(doc.VersionName) {
 		return nil, fmt.Errorf("%s 的 version_name %q 非法", o.androidJSON, doc.VersionName)
 	}
-	name := firstNonEmpty(doc.APKName, fmt.Sprintf("Zephyr-HiFi-Kit-terminal-%s.apk", doc.VersionName))
+	name := firstNonEmpty(doc.APKName, fmt.Sprintf("Zephyr-Connect-%s.apk", doc.VersionName))
 	arch := "arm64"
 	for _, abi := range doc.ABIs {
 		if a, ok := abiArch[abi]; ok {
