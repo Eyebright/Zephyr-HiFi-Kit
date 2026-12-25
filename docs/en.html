@@ -32,7 +32,7 @@
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="icon" href="favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
-<link rel="stylesheet" href="style.css?v=1.14-2">
+<link rel="stylesheet" href="style.css?v=1.14-1">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -112,23 +112,17 @@
       </span>
     </a>
     <nav class="links" id="nav-links" aria-label="Page navigation">
-      <a href="#scenarios" data-spy="scenarios">Scenarios</a>
-      <a href="#features" data-spy="features">Capabilities</a>
-      <a href="#architecture" data-spy="architecture">Architecture</a>
-      <a href="#security" data-spy="security">Security</a>
+      <a href="#features" data-spy="features">Features</a>
       <a href="#demo" data-spy="demo">Demo</a>
       <a href="#install" data-spy="install">Install</a>
-      <a href="#specs" data-spy="specs">Specs</a>
-      <a href="#faq" data-spy="faq">FAQ</a>
+      <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md" target="_blank" rel="noopener">Docs</a>
+      <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit" target="_blank" rel="noopener">GitHub</a>
       <a class="links-dl" href="#install">Download v1.14</a>
     </nav>
     <div class="nav-act">
       <a class="lang-switch" href="index.html" hreflang="zh-Hant" lang="zh-Hant" data-lang-switch title="Switch to Traditional Chinese">繁</a>
       <a class="lang-switch" href="zh.html" hreflang="zh-CN" lang="zh-CN" data-lang-switch title="Switch to Simplified Chinese">简</a>
-      <a class="btn gold sm nav-gh" href="https://github.com/Eyebright/Zephyr-HiFi-Kit" target="_blank" rel="noopener">
-        <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.14-.28-.15-.68-.52-.01-.53.63-.01 1.09.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 2-.27c.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
-        GitHub
-      </a>
+      <a class="btn gold sm" href="#install">Download v1.14</a>
       <button class="burger" id="burger" type="button" aria-label="Open menu" aria-expanded="false"><span></span><span></span><span></span></button>
     </div>
   </div>
@@ -137,343 +131,205 @@
 
 <main id="main">
 
-<!-- ══════════ HERO · 手機首屏只放五樣 ══════════ -->
+<!-- ══════════ HERO ══════════ -->
 <section class="hero" id="top">
   <div class="hero-in">
-    <div class="hero-copy">
-      <div class="hero-kick rv" style="--d:0ms">ZEPHYR HIFI KIT · V1.14</div>
-      <h1 class="rv" style="--d:70ms">One library.<br><span class="grad-warm">Every room.</span></h1>
-      <p class="hero-lede rv" style="--d:150ms">A self-hosted music server — one library for the whole house, pushed bit-perfect to every room.</p>
-      <div class="hero-cta rv" style="--d:220ms">
-        <a class="btn gold hero-main-cta" href="#install">See the install commands ↓</a>
+    <div class="hero-kick rv" style="--d:0ms">ZEPHYR HIFI KIT · v1.14 · AGPL-3.0</div>
+    <h1 class="rv" style="--d:70ms">One library.<br><span class="grad-warm">Every room.</span></h1>
+    <p class="hero-brand rv" style="--d:130ms">As a gentle breeze — music follows your heart</p>
+    <p class="hero-lede rv" style="--d:180ms">A self-hosted Hi-Fi music library and multi-endpoint player. One Linux / Windows server runs the library and every player, streaming bit-perfect audio to Linux, Android and Windows plus AirPlay / DLNA devices.</p>
+    <div class="hero-cmd rv" style="--d:250ms" id="hero-cmd">
+      <div class="hc-tabs" role="group" aria-label="Choose install command">
+        <button class="hc-tab on" type="button" data-os="linux" aria-pressed="true">Linux</button>
+        <button class="hc-tab" type="button" data-os="win" aria-pressed="false">Windows</button>
       </div>
-      <div class="hero-links rv" style="--d:280ms">
-        <a class="hero-link" href="https://github.com/Eyebright/Zephyr-HiFi-Kit" target="_blank" rel="noopener">GitHub</a>
-        <span aria-hidden="true">·</span>
-        <a class="hero-link" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md" target="_blank" rel="noopener">Docs</a>
-        <span aria-hidden="true">·</span>
-        <a class="hero-link" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/tag/v1.14" target="_blank" rel="noopener">Download v1.14</a>
+      <div class="code" data-copy id="hc-linux">
+        <button class="copy" type="button" aria-label="Copy the Linux install command">Copy</button>
+<pre><code>curl -fsSL https://zephyr.hk/install.sh | sudo bash</code></pre>
+      </div>
+      <div class="code" data-copy id="hc-win" hidden>
+        <button class="copy" type="button" aria-label="Copy the Windows install command">Copy</button>
+<pre><code>powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://zephyr.hk/install.ps1 | iex"</code></pre>
       </div>
     </div>
-    <aside class="hero-panel rv" style="--d:340ms" aria-label="Live fleet overview">
-      <div class="hp-top">
-        <span class="hp-t">FLEET · LIVE OVERVIEW</span>
-        <span class="hp-live"><i></i>LIVE</span>
-      </div>
-      <div class="hp-kpis">
-        <div class="hp-k"><b id="hp-online">—</b><span>Online terminals</span></div>
-        <div class="hp-k"><b id="hp-play">—</b><span>Playing now</span></div>
-        <div class="hp-k"><b id="hp-jobs">—</b><span>Rollout jobs</span></div>
-      </div>
-      <div class="hp-spec" id="hp-spec" aria-hidden="true"></div>
-      <div class="hp-rows" id="hp-rows"></div>
-      <div class="hp-foot">Interactive demo · locally simulated data, not a real fleet</div>
-    </aside>
+    <div class="hero-cta rv" style="--d:310ms">
+      <a class="btn ghost" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/tag/v1.14" target="_blank" rel="noopener">Download v1.14</a>
+      <a class="hero-link" href="https://github.com/Eyebright/Zephyr-HiFi-Kit" target="_blank" rel="noopener">GitHub</a>
+      <a class="hero-link" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md" target="_blank" rel="noopener">Docs</a>
+    </div>
+    <ul class="hero-chips rv" style="--d:370ms">
+      <li>Bit-perfect output</li>
+      <li>Independent multi-room playback</li>
+      <li>AirPlay · DLNA</li>
+      <li>mDNS discovery</li>
+      <li>Signed self-update</li>
+      <li>Single Go binary</li>
+    </ul>
+    <div class="hero-meta rv" style="--d:420ms">Version v1.14 <span>·</span> Platforms Linux / Windows / Android / DLNA / AirPlay <span>·</span> License AGPL-3.0</div>
   </div>
-  <div class="hero-peek rv" style="--d:400ms" aria-hidden="true">
+  <div class="hero-peek rv" style="--d:480ms" aria-hidden="true">
     <img src="img/console-player.jpg" width="1400" height="913" alt="" loading="eager">
   </div>
-  <a class="scroll-hint" href="#cockpit" aria-label="Scroll down"><span></span></a>
+  <a class="scroll-hint" href="#features" aria-label="Scroll down"><span></span></a>
 </section>
 
-<!-- ══════════ COCKPIT · 首屏下第一塊：真實控制台截圖 ══════════ -->
-<section class="sec cockpit" id="cockpit">
+<!-- ══════════ AT A GLANCE ══════════ -->
+<section class="sec" id="features">
   <div class="wrap">
     <header class="sec-h rv">
-      <span class="kicker">CONSOLE · REAL INTERFACE</span>
-      <h2>The console, exactly as it ships</h2>
-      <p>Every screenshot below comes from the v1.14 console itself — no mock-ups.</p>
+      <span class="kicker">01 · AT A GLANCE</span>
+      <h2>At a <span class="grad-warm">glance</span></h2>
+      <p>Four sentences say what this is. Full capabilities and limits live in the README; deployment details in INSTALL.md.</p>
+    </header>
+    <div class="bento glance">
+      <article class="cell rv" data-hue="amber">
+        <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2 3 6.5v11L12 22l9-4.5v-11L12 2Z"/><path d="M3 6.5 12 11l9-4.5M12 11v11"/></svg></div>
+        <h3>One library</h3>
+        <p>Tracks, tags, favorites and play history are maintained once, on the server. Wherever you sit, the music and your habits follow you into that room.</p>
+        <div class="agent-tags"><span>Single source</span><span>Tag engine</span><span>Play history</span></div>
+      </article>
+      <article class="cell rv" data-hue="cyan">
+        <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4M7 8h6M7 11h10"/></svg></div>
+        <h3>Every endpoint</h3>
+        <p>Linux / Android / Windows terminals join over the native ZAT protocol; DLNA renderers and AirPlay speakers are enabled one by one. Each device owns its queue, volume and EQ without disturbing the others.</p>
+        <div class="agent-tags"><span>ZAT</span><span>Android APK</span><span>DLNA</span><span>AirPlay</span></div>
+      </article>
+      <article class="cell rv" data-hue="green">
+        <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 18V9M9 18V5M14 18v-7M19 18v-4"/><path d="M2 21h20"/></svg></div>
+        <h3>Bit-perfect</h3>
+        <p>FLAC and 16/24-bit integer WAV decode natively and reach the DAC untouched over ALSA / AAudio; DSD rides DoP, MQA passes through for the DAC to unfold; every conversion is disclosed end-to-end in the console.</p>
+        <div class="agent-tags"><span>ALSA</span><span>DoP DSD</span><span>MQA passthrough</span><span>Disclosed chain</span></div>
+      </article>
+      <article class="cell rv" data-hue="violet">
+        <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M2 12h3l3-7 4 15 3-10 2 4h5"/></svg></div>
+        <h3>One-command deploy</h3>
+        <p>One curl line on Linux or one PowerShell line on Windows sets up the server and its signed update channel; each terminal joins with a single command minted by the console wizard, found over mDNS with an automatic fallback when multicast is absent.</p>
+        <div class="agent-tags"><span>install.sh</span><span>install.ps1</span><span>Docker</span><span>mDNS</span></div>
+      </article>
+    </div>
+  </div>
+</section>
+
+<!-- ══════════ GET STARTED ══════════ -->
+<section class="sec alt" id="start">
+  <div class="wrap">
+    <header class="sec-h rv">
+      <span class="kicker">02 · GET STARTED</span>
+      <h2>Three steps to <span class="grad-cool">start</span></h2>
+      <p>From install to first note in three steps; the complete walkthrough for each lives in INSTALL.md.</p>
+    </header>
+    <ol class="steps">
+      <li class="rv">
+        <span class="st-n">1</span>
+        <div class="st-b">
+          <h3>Install the server</h3>
+          <p>Run the command from the hero above (PowerShell on Windows, the ghcr.io image on NAS boxes). The installer locates the latest release, verifies <code>SHA256SUMS</code> and drops a systemd unit. Then open <code>http://localhost:8080/</code> to create the admin account.</p>
+        </div>
+      </li>
+      <li class="rv">
+        <span class="st-n">2</span>
+        <div class="st-b">
+          <h3>Add music sources</h3>
+          <p>Four source types: local folders, SMB/CIFS shares, WebDAV and Baidu Netdisk. A USB stick mounts read-only the moment it is plugged in, ready for one-click adoption. Scans run incrementally; tags and covers fill themselves in.</p>
+        </div>
+      </li>
+      <li class="rv">
+        <span class="st-n">3</span>
+        <div class="st-b">
+          <h3>Add terminals</h3>
+          <p>Audio devices → Add terminal in the console mints a one-time token and an install command, one line per machine; Android boxes just install the APK and type the server address. DLNA / AirPlay devices are listed automatically and switched on individually.</p>
+        </div>
+      </li>
+    </ol>
+  </div>
+</section>
+
+<!-- ══════════ REAL SCREENSHOTS ══════════ -->
+<section class="sec" id="demo">
+  <div class="wrap">
+    <header class="sec-h rv">
+      <span class="kicker">03 · REAL INTERFACE</span>
+      <h2>The <span class="grad-warm">real</span> interface</h2>
+      <p>Every shot below comes from the 1.14 console itself, not a mock-up. Want to drive a simulated fleet and flip the gates by hand? Expand the interactive demos underneath.</p>
     </header>
     <div class="shots">
       <figure class="shot rv" data-hue="amber">
-        <span class="dev-bar" aria-hidden="true"><i></i><i></i><i></i></span>
         <img src="img/console-home.jpg" width="1400" height="913" alt="Console home: fleet, node status and playback overview" loading="lazy">
         <figcaption>Console home · library and node overview</figcaption>
       </figure>
       <figure class="shot rv" data-hue="cyan">
-        <span class="dev-bar" aria-hidden="true"><i></i><i></i><i></i></span>
-        <img src="img/console-player.jpg" width="1400" height="913" alt="Playback console: queue, spectrum backdrop and equalizer" loading="lazy">
-        <figcaption>Playback console · queue, spectrum and EQ</figcaption>
+        <img src="img/console-player.jpg" width="1400" height="913" alt="Playback console: queue, spectrogram backdrop and equalizer" loading="lazy">
+        <figcaption>Playback console · queue, spectrum backdrop and EQ</figcaption>
       </figure>
       <figure class="shot rv" data-hue="violet">
-        <span class="dev-bar" aria-hidden="true"><i></i><i></i><i></i></span>
-        <img src="img/console-plugins.jpg" width="1400" height="913" alt="Audio devices: terminals, outputs and music-source management" loading="lazy">
+        <img src="img/console-plugins.jpg" width="1400" height="913" alt="Audio devices page: terminals, output devices and music sources" loading="lazy">
         <figcaption>Audio devices · terminals and music sources</figcaption>
       </figure>
     </div>
-    <ul class="chip-scroller rv">
-      <li>Bit-perfect output</li>
-      <li>Independent multi-room playback</li>
-      <li>AirPlay · DLNA</li>
-      <li>mDNS auto-discovery</li>
-      <li>Signed self-update</li>
-      <li>Single Go binary</li>
-    </ul>
-    <div class="hero-meta rv">Version v1.14 <span>·</span> Platforms Linux / Windows / Android / DLNA / AirPlay <span>·</span> License AGPL-3.0</div>
-    <a class="fleet-static rv" href="#demo" aria-label="Go to the interactive fleet demo">
-      <span class="fs-h"><b>FLEET · snapshot</b><i>3 / 18 online</i></span>
-      <span class="fs-row"><i class="fs-dot on"></i><span class="n">Living room main system</span><span class="s">arm64</span><span class="p play">Playing</span></span>
-      <span class="fs-row"><i class="fs-dot on"></i><span class="n">Study bookshelf</span><span class="s">amd64</span><span class="p idle">Idle</span></span>
-      <span class="fs-row"><i class="fs-dot off"></i><span class="n">Bedroom nightstand</span><span class="s">armhf</span><span class="p off">Offline</span></span>
-      <span class="fs-go">Run the fleet demo →</span>
-    </a>
-  </div>
-</section>
-
-<!-- ══════════ SCENARIOS ══════════ -->
-<section class="sec alt" id="scenarios">
-  <div class="wrap">
-    <header class="sec-h rv">
-      <span class="kicker">SCENARIOS</span>
-      <h2>Which machines it runs, and who it is for</h2>
-      <p>From a single listening room to a multi-terminal Hi-Fi fleet — Zephyr HiFi Kit converges Roon / HQPlayer playback terminals, x86 mini PCs, and Raspberry Pi ARM terminals onto one Linux or Windows server, with unified orchestration, signed delivery, and staged rollouts. These are the situations it is built for.</p>
-    </header>
-    <div class="scn-scroller">
-      <div class="bento">
-        <article class="cell rv" data-hue="amber">
-          <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></div>
-          <h3>Multi-terminal Hi-Fi fleets</h3>
-          <p>One server manages every player; a single GPG-signed delivery chain converges the whole fleet.</p>
-          <div class="agent-tags"><span>Roon Bridge</span><span>HQPlayer NAA</span><span>Fleet orchestration</span></div>
-        </article>
-        <article class="cell rv" data-hue="cyan">
-          <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2"/><circle cx="12" cy="14" r="3.4"/><circle cx="12" cy="6.5" r="1.4"/></svg></div>
-          <h3>Listening rooms and showrooms</h3>
-          <p>Audition stations and showroom fleets orchestrated centrally; the play gate keeps upgrades from cutting off a session.</p>
-          <div class="agent-tags"><span>Listening rooms</span><span>Showrooms</span><span>Play gate</span></div>
-        </article>
-        <article class="cell rv" data-hue="green">
-          <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M9.5 21v-6h5v6"/></svg></div>
-          <h3>One library, many independent rooms</h3>
-          <p>Every room shares one library and favourites, plays its own queue, and upgrades room by room.</p>
-          <div class="agent-tags"><span>One library</span><span>Independent playback</span><span>Raspberry Pi</span></div>
-        </article>
-        <article class="cell rv" data-hue="violet">
-          <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="8" cy="18" r="2"/></svg></div>
-          <h3>Roon / HQPlayer power users</h3>
-          <p>Converge NAA endpoints and versions onto a rollback-ready delivery source; full BOM history retained.</p>
-          <div class="agent-tags"><span>Roon Core</span><span>HQPlayer</span><span>Version rollback</span></div>
-        </article>
-        <article class="cell rv" data-hue="magenta">
-          <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="16" rx="2"/><path d="M6.5 9l3 3-3 3M12.5 15h5"/></svg></div>
-          <h3>Operators and integrators</h3>
-          <p>Bulk deployment and remote ops: seat licences, ring-by-ring rollouts and audit logs on one screen.</p>
-          <div class="agent-tags"><span>Bulk deployment</span><span>Seat licences</span><span>Audit log</span></div>
-        </article>
-        <article class="cell rv" data-hue="blue">
-          <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5l-8-3Z"/><path d="M9 12h6"/></svg></div>
-          <h3>Offline and air-gapped networks</h3>
-          <p>Offline master-key signing, a single Go binary, the whole chain running closed-loop on an isolated LAN.</p>
-          <div class="agent-tags"><span>Offline signing</span><span>Isolated LAN</span><span>Pure Go</span></div>
-        </article>
-      </div>
-    </div>
-    <p class="scn-plat rv">Server <b>Linux multi-arch / Windows amd64</b> · Management terminals <b>amd64 / arm64 / armhf</b> · Linux audio terminals <b>amd64 / arm64 / armhf</b> (x86 mini PCs · Raspberry Pi 4/5 · Raspberry Pi 2/3) · Apps <b>Roon Bridge / HQPlayer NAA / system updates</b></p>
-  </div>
-</section>
-
-<!-- ══════════ FEATURES / 九域能力 ══════════ -->
-<section class="sec" id="features">
-  <div class="wrap">
-    <header class="sec-h rv">
-      <span class="kicker">01 · CAPABILITIES</span>
-      <h2>Nine domains, all really shipped</h2>
-      <p>Not a roadmap, not placeholders. Every item below has corresponding Go code, API routes, and end-to-end smoke assertions in the repository.</p>
-    </header>
-    <div class="bento">
-      <article class="cell rv" data-hue="amber">
-        <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2 3 6.5v11L12 22l9-4.5v-11L12 2Z"/><path d="M3 6.5 12 11l9-4.5M12 11v11"/></svg></div>
-        <h3>Delivery core</h3>
-        <p>App catalogue and multi-arch artifact store; GPG verification enforced on intake; publishable, rollback-ready BOM states.</p>
-        <details class="cell-more">
-          <summary>More detail<span class="cm-i" aria-hidden="true"></span></summary>
-          <div class="cm-b">
-            <ul class="ticks">
-              <li>Ingest enforces signature verification; unsigned artifacts are rejected</li>
-              <li>Full BOM version history, rollback to any published version</li>
-              <li>Playback gating: never interrupt playback, services wait for idle</li>
-              <li>10-stage job state machine with a failure rollback chain</li>
-            </ul>
-            <div class="pipeline" id="feat-pipeline" aria-label="Job state machine"></div>
+    <details class="fold rv">
+      <summary>Interactive demo · drive a simulated fleet<span class="fd-x" aria-hidden="true"></span></summary>
+      <div class="fold-b">
+    <div class="demo">
+      <div class="demo-ctrl" id="demo-ctrl" aria-label="Fleet parameter console">
+        <div class="dc-h"><span class="dc-t">CONTROL DECK</span><span class="dc-sub">13 live parameters</span></div>
+        <div class="dc-body">
+          <div class="ctl"><label for="c-count">Terminals <output id="o-count">18</output></label><input type="range" id="c-count" min="4" max="48" step="1" value="18"></div>
+          <div class="ctl"><label for="c-seats">Licensed seats <output id="o-seats">16</output></label><input type="range" id="c-seats" min="4" max="48" step="1" value="16"></div>
+          <div class="ctl"><label for="c-play">Playing share <output id="o-play">35%</output></label><input type="range" id="c-play" min="0" max="100" step="1" value="35"></div>
+          <div class="ctl"><label for="c-hb">Heartbeat interval <output id="o-hb">15s</output></label><input type="range" id="c-hb" min="5" max="60" step="1" value="15"></div>
+          <div class="ctl"><label for="c-speed">Telemetry rate <output id="o-speed">1.0×</output></label><input type="range" id="c-speed" min="20" max="300" step="5" value="100"></div>
+          <div class="ctl"><label for="c-off">Offline threshold <output id="o-off">45s</output></label><input type="range" id="c-off" min="15" max="180" step="5" value="45"></div>
+          <div class="ctl"><label for="c-glow">Glow intensity <output id="o-glow">60</output></label><input type="range" id="c-glow" min="0" max="100" step="1" value="60"></div>
+          <div class="ctl"><label for="c-size">Node size <output id="o-size">1.0×</output></label><input type="range" id="c-size" min="60" max="180" step="5" value="100"></div>
+          <div class="ctl"><label for="c-orbit">Orbit spread <output id="o-orbit">50</output></label><input type="range" id="c-orbit" min="0" max="100" step="1" value="50"></div>
+          <div class="ctl"><label for="c-links">Links <output id="o-links">On</output></label><input type="range" id="c-links" min="0" max="1" step="1" value="1"></div>
+          <div class="ctl stepper"><label id="l-rings">Rollout rings</label><div class="stp"><button type="button" id="ring-dec" aria-label="Remove a rollout ring">−</button><output id="o-rings">3</output><button type="button" id="ring-inc" aria-label="Add a rollout ring">+</button></div></div>
+          <div class="ctl"><label for="c-mode">Signing mode</label><select id="c-mode"><option value="enforce" selected>enforce · signatures required</option><option value="dev">dev · skip verification</option></select></div>
+          <div class="ctl"><label for="c-theme">Signal palette</label><select id="c-theme"><option value="amber" selected>Amber · tube glow</option><option value="cyan">Signal cyan · cool chain</option><option value="magenta">Magenta · mastering room</option><option value="green">Acid green · monitor desk</option></select></div>
+          <div class="ctl toggles">
+            <label class="sw sm"><input type="checkbox" id="c-playgate" checked><span class="sw-t"></span><span class="sw-l">Playback gate</span></label>
+            <label class="sw sm"><input type="checkbox" id="c-grid"><span class="sw-t"></span><span class="sw-l">Reference grid</span></label>
+            <label class="sw sm"><input type="checkbox" id="c-ghost"><span class="sw-t"></span><span class="sw-l">Ghost offline nodes</span></label>
           </div>
-        </details>
-      </article>
-      <article class="cell rv" data-hue="cyan">
-        <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4M7 8h6M7 11h10"/></svg></div>
-        <h3>Terminal lifecycle</h3>
-        <p>One-time enrolment tokens, a three-step add wizard, and revoke-restore after decommission.</p>
-        <details class="cell-more">
-          <summary>More detail<span class="cm-i" aria-hidden="true"></span></summary>
-          <div class="cm-b">
-            <ul class="ticks"><li>Alias · room · desired BOM · DAC arbitration</li><li>Playback protection · maintenance windows · offline threshold</li><li>Deregister with undo, so mistakes are reversible</li></ul>
+          <div class="dc-btns">
+            <button class="btn gold sm" id="d-run" type="button">Start rollout</button>
+            <button class="btn line sm" id="d-rand" type="button">Randomize</button>
+            <button class="btn ghost sm" id="d-reset" type="button">Reset</button>
+            <button class="btn ghost sm" id="d-export" type="button">Export JSON</button>
           </div>
-        </details>
-      </article>
-      <article class="cell rv" data-hue="magenta">
-        <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5l-8-3Z"/><path d="m9 12 2 2 4-4"/></svg></div>
-        <h3>Licensing</h3>
-        <p>Offline-signed licences, live seat accounting, per-terminal grant and revoke.</p>
-        <details class="cell-more">
-          <summary>More detail<span class="cm-i" aria-hidden="true"></span></summary>
-          <div class="cm-b">
-            <ul class="ticks"><li>Licenses are signed offline; the server only verifies</li><li>License and authorization gates before every rollout</li><li>Seat usage at a glance; overage is blocked immediately</li></ul>
-          </div>
-        </details>
-      </article>
-      <article class="cell rv" data-hue="green">
-        <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 18V9M9 18V5M14 18v-7M19 18v-4"/><path d="M2 21h20"/></svg></div>
-        <h3>Operations and diagnostics</h3>
-        <p>Remote apt check and upgrade over a dedicated command channel; mDNS / SSDP network diagnostics.</p>
-        <details class="cell-more">
-          <summary>More detail<span class="cm-i" aria-hidden="true"></span></summary>
-          <div class="cm-b">
-            <ul class="ticks"><li>Rollouts advance ring by ring; no progress while a ring is incomplete</li><li>System upgrades gated by playback protection on both sides</li><li>Network diagnostics pinpoint discovery protocol faults</li></ul>
-          </div>
-        </details>
-      </article>
-      <article class="cell rv" data-hue="violet">
-        <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="8" cy="12" r="4"/><path d="M12 12h9M17 12v3M20 12v2"/></svg></div>
-        <h3>Trust root</h3>
-        <p>Three-tier trust: offline master key, controlled signing subkey, server-side public-key root.</p>
-        <details class="cell-more">
-          <summary>More detail<span class="cm-i" aria-hidden="true"></span></summary>
-          <div class="cm-b">
-            <ul class="ticks"><li>The server never holds a private key</li><li>Terminal local console changes require the node key</li><li>Operation log with CSV / JSON export</li></ul>
-          </div>
-        </details>
-      </article>
-      <article class="cell rv" data-hue="blue">
-        <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></div>
-        <h3>Music and Audio Devices</h3>
-        <p>Start listening from the home page with a site-wide player bar; categorised library and favourites make picking easy.</p>
-        <details class="cell-more">
-          <summary>More detail<span class="cm-i" aria-hidden="true"></span></summary>
-          <div class="cm-b">
-            <ul class="ticks"><li>Home page and site-wide player bar</li><li>Categorized library and favorites</li><li>Add and manage terminals in the Audio Devices</li></ul>
-          </div>
-        </details>
-      </article>
-      <article class="cell wide rv" data-hue="amber">
-        <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10v4M10 10v4M14 10v4M18 10v4"/></svg></div>
-        <h3>Terminal agent</h3>
-        <p>Enrolment, heartbeat, snapshots and allow-listed task execution; a built-in local console that runs as root yet stays constrained at every step.</p>
-        <details class="cell-more">
-          <summary>More detail<span class="cm-i" aria-hidden="true"></span></summary>
-          <div class="cm-b">
-            <p>Task execution covers apt, dpkg, config rendering and a systemd unit allow-list; DAC arbitration and play protection run as local gates; the local console spans services, system updates, network diagnostics and power.</p>
-            <div class="agent-tags"><span>amd64</span><span>arm64</span><span>armhf</span><span>systemd allowlist</span><span>ALLOW_POWER</span><span>ALLOW_LOCAL</span><span>Node key gate</span></div>
-          </div>
-        </details>
-      </article>
-      <article class="cell wide rv" data-hue="cyan">
-        <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M2 12h3l3-7 4 15 3-10 2 4h5"/></svg></div>
-        <h3>Audio stack · the ZAT protocol</h3>
-        <p>Four source types, native FLAC / WAV decoding, CUE split tracks, DoP DSD and MQA passthrough — pushed bit-perfect over ZAT to terminals, DLNA renderers and AirPlay speakers.</p>
-        <details class="cell-more">
-          <summary>More detail<span class="cm-i" aria-hidden="true"></span></summary>
-          <div class="cm-b">
-            <p>Local folders, SMB/CIFS, WebDAV and Baidu Netdisk all feed the library, and a plugged-in USB drive is mounted read-only awaiting adoption. Containers are recognised by file header: an external CUE splits a whole-disc image into virtual tracks, DTS-in-WAV discs are downmixed and clamped by ffmpeg, DSF/DFF travel as DoP, and MQA / MQA-CD is passed through bit-perfect to the DAC — then delivered over the in-house ZAT protocol for bit-perfect ALSA output on the terminal, or handed to DLNA renderers and AirPlay speakers on the LAN. Every playback device keeps its own queue, play mode and equalisation.</p>
-            <ul class="ticks"><li>Local folders / SMB / WebDAV / Baidu Netdisk sources, USB drives adopted after a confirmation card</li><li>Native FLAC and integer WAV decoding, containers detected by file header, real libFLAC on the audio build</li><li>Whole-disc CUE images become virtual tracks, DTS-in-WAV is downmixed to stereo and clamped by ffmpeg</li><li>DSF/DFF over DoP (stereo, up to roughly DSD256), MQA detected and passed through for the DAC to unfold</li><li>ZAT streaming: sample-clock PTS · node-key authentication · license gating · resume after a reconnect inside 30 s</li><li>DLNA renderers get the original file when they declare support, AirPlay is pushed through cliairplay; each device keeps its own queue and 16-band EQ/PEQ</li><li>Bit-perfect ALSA output on the terminal plus the now-playing console</li></ul>
-            <div class="agent-tags"><span>Local / SMB / WebDAV / Netdisk</span><span>FLAC · WAV</span><span>CUE tracks</span><span>DoP DSD</span><span>MQA passthrough</span><span>ZAT protocol</span><span>libFLAC</span><span>DLNA</span><span>AirPlay</span><span>ALSA bit-perfect</span><span>Per-device EQ</span></div>
-          </div>
-        </details>
-      </article>
-      <article class="cell wide rv" data-hue="green">
-        <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.6-6.3"/><path d="M21 3v6h-6"/><path d="M12 8v4l3 2"/></svg></div>
-        <h3>Auto-update · server self-upgrade + terminal convergence</h3>
-        <p>Triple-checked, atomic server self-upgrade; terminal versions converge ring by ring, always following the server.</p>
-        <details class="cell-more">
-          <summary>More detail<span class="cm-i" aria-hidden="true"></span></summary>
-          <div class="cm-b">
-            <p>The server periodically checks the release source for the latest version, verifies it three ways (feed SHA256 digest, optional GPG signature, and the in-package SHA256SUMS), then atomically swaps the binary and restarts while refreshing the terminal distribution set. Terminal agents always follow the server: signed upgrade commands go out ring by ring, and download, verification, dpkg, and restart are fully automatic; convergence is confirmed only after the heartbeat reports the new version. Failures back off and retry, and once the limit is reached they are suspended with one-click retry, while playing terminals wait for idle on their own. On an offline network, point the release source at a mirror and the loop closes.</p>
-            <ul class="ticks"><li>Triple verification plus atomic swap; a crash never leaves a half-written binary</li><li>Rings advance only when fully aligned; parallelism and retry limits are adjustable</li><li>Playback protection gates both sides, so upgrades never cut the sound</li><li>Live console state: check · upgrade · converge · retry suspended</li></ul>
-            <div class="agent-tags"><span>Release source check</span><span>SHA256 + GPG</span><span>Atomic swap</span><span>Rollout rings</span><span>Backoff retry</span><span>Playback protection</span><span>Offline mirror</span></div>
-          </div>
-        </details>
-      </article>
-    </div>
-  </div>
-</section>
-
-<!-- ══════════ ARCHITECTURE ══════════ -->
-<section class="sec alt" id="architecture">
-  <div class="wrap">
-    <header class="sec-h rv">
-      <span class="kicker">02 · ARCHITECTURE</span>
-      <h2>The signing chain decides who may deliver</h2>
-      <p>Artifacts enter the repository from an offline signing host; the server holds only the public-key trust root, and terminals accept only desired states that pass verification.</p>
-    </header>
-    <div class="arch">
-      <div class="arch-sticky">
-        <div class="arch-card rv">
-          <svg class="arch-svg" viewBox="0 0 460 520" role="img" aria-label="Signing and delivery architecture diagram">
-            <defs>
-              <linearGradient id="gA" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffd479"/><stop offset="1" stop-color="#f6a821"/></linearGradient>
-              <linearGradient id="gC" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#34d3eb"/><stop offset="1" stop-color="#9b8cff"/></linearGradient>
-              <linearGradient id="gG" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#46e08a"/><stop offset="1" stop-color="#34d3eb"/></linearGradient>
-              <filter id="glow" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="4" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
-            </defs>
-            <g class="arch-node" data-step="0">
-              <rect x="130" y="14" width="200" height="62" rx="12"/>
-              <text x="230" y="40" class="an-t">Offline master key</text>
-              <text x="230" y="60" class="an-s">OFFLINE MASTER · NEVER ONLINE</text>
-            </g>
-            <path class="arch-link" id="al0" d="M230 76 V116" />
-            <g class="arch-node" data-step="1">
-              <rect x="130" y="116" width="200" height="62" rx="12"/>
-              <text x="230" y="142" class="an-t">Signing subkeys</text>
-              <text x="230" y="162" class="an-s">Controlled signing host · offline/CI build</text>
-            </g>
-            <path class="arch-link" id="al1" d="M230 178 V218"/>
-            <g class="arch-node" data-step="2">
-              <rect x="106" y="218" width="248" height="70" rx="12"/>
-              <text x="230" y="245" class="an-t">Server · public-key trust root</text>
-              <text x="230" y="266" class="an-s">Artifact repo + BOM + jobs + licensing</text>
-            </g>
-            <path class="arch-link" id="al2" d="M230 288 V326"/>
-            <g class="arch-node" data-step="3">
-              <rect x="106" y="326" width="248" height="62" rx="12"/>
-              <text x="230" y="352" class="an-t">enforce verification gate</text>
-              <text x="230" y="372" class="an-s">Unsigned artifacts rejected at ingest / delivery</text>
-            </g>
-            <path class="arch-link" id="al3" d="M230 388 V414 M110 414 H350 M110 414 V440 M230 414 V440 M350 414 V440"/>
-            <g class="arch-node leaf" data-step="4">
-              <rect x="52" y="440" width="116" height="58" rx="11"/>
-              <text x="110" y="466" class="an-t">Raspberry Pi</text><text x="110" y="484" class="an-s">arm64 / armhf</text>
-            </g>
-            <g class="arch-node leaf" data-step="4">
-              <rect x="172" y="440" width="116" height="58" rx="11"/>
-              <text x="230" y="466" class="an-t">x86 mini PC</text><text x="230" y="484" class="an-s">amd64</text>
-            </g>
-            <g class="arch-node leaf" data-step="4">
-              <rect x="292" y="440" width="116" height="58" rx="11"/>
-              <text x="350" y="466" class="an-t">Playback terminal</text><text x="350" y="484" class="an-s">DAC arbitration</text>
-            </g>
-            <circle class="pkt" r="4"><animateMotion dur="2.6s" repeatCount="indefinite" keyPoints="0;1" keyTimes="0;1" calcMode="linear"><mpath href="#al0"/></animateMotion></circle>
-            <circle class="pkt c2" r="4"><animateMotion dur="2.6s" begin="0.5s" repeatCount="indefinite"><mpath href="#al1"/></animateMotion></circle>
-            <circle class="pkt c3" r="4"><animateMotion dur="2.2s" begin="1s" repeatCount="indefinite"><mpath href="#al2"/></animateMotion></circle>
-          </svg>
         </div>
       </div>
-      <ol class="arch-steps">
-        <li class="rv" data-astep="0"><span class="as-n">01</span><div><h4>The master key stays offline</h4><p>The master key lives on media that never touches a network and is used only to issue subkeys and licenses. It never enters the server, and never enters CI.</p></div></li>
-        <li class="rv" data-astep="1"><span class="as-n">02</span><div><h4>Subkeys sign artifacts</h4><p>Builds run on an offline host or in CI, and the signing subkey issues detached signatures over artifacts. The server does no online builds and no binary patching — that would break the signing chain.</p></div></li>
-        <li class="rv" data-astep="2"><span class="as-n">03</span><div><h4>The server holds only public keys</h4><p>The server imports the public key as its trust root and owns the repository, BOM desired states, job orchestration, seat licensing, and the operation log. Private-key exposure shrinks to a single signing host.</p></div></li>
-        <li class="rv" data-astep="3"><span class="as-n">04</span><div><h4>enforce on both gates</h4><p>Ingest and delivery both verify signatures. Production must use <code>enforce</code>; <code>dev</code> is only for local integration testing. Delivery also passes the license and terminal authorization gates.</p></div></li>
-        <li class="rv" data-astep="4"><span class="as-n">05</span><div><h4>Constrained execution on terminals</h4><p>The agent runs as root, but actions are bound three ways by the systemd unit allowlist, <code>ALLOW_POWER</code> / <code>ALLOW_LOCAL</code>, and the node key. Playback protection is enforced on both the server and the terminal.</p></div></li>
-      </ol>
+      <div class="demo-stage">
+        <div class="ds-bar">
+          <div class="ds-stat"><b id="ds-online">0</b><span>Online</span></div>
+          <div class="ds-stat"><b id="ds-play">0</b><span>Playing</span></div>
+          <div class="ds-stat"><b id="ds-off">0</b><span>Offline</span></div>
+          <div class="ds-stat"><b id="ds-ring">—</b><span>Current ring</span></div>
+          <div class="ds-stat"><b id="ds-seats">0/0</b><span>Seats</span></div>
+          <div class="ds-mode"><span class="pill" id="ds-mode">enforce</span><span class="pill cyan" id="ds-gate">Gate on</span></div>
+        </div>
+        <div class="ds-canvas-wrap">
+          <canvas id="fleet-cv"></canvas>
+          <div class="ds-hint" id="ds-hint">Click a terminal for details · drag a slider to reshape the fleet live</div>
+          <div class="ds-tip" id="ds-tip" hidden></div>
+        </div>
+        <div class="ds-rings" id="ds-rings" aria-label="Rollout ring progress"></div>
+        <div class="ds-jobs">
+          <div class="dj-h"><span>Job chain · live</span><span id="dj-count">0 jobs</span></div>
+          <div class="dj-list" id="dj-list"></div>
+        </div>
+      </div>
+      <aside class="demo-detail" id="demo-detail" aria-label="Terminal details" hidden>
+        <div class="dd-h"><b id="dd-alias">—</b><button type="button" id="dd-close" aria-label="Close details">×</button></div>
+        <div class="dd-b" id="dd-body"></div>
+      </aside>
     </div>
-  </div>
-</section>
-
-<!-- ══════════ SECURITY / 安全門禁 ══════════ -->
-<section class="sec" id="security">
-  <div class="wrap">
-    <header class="sec-h rv">
-      <span class="kicker">03 · SECURITY</span>
-      <h2>Pull every gate yourself</h2>
-      <p>An interactive replica of the real gate logic: flip signing mode and play protection, then watch artifacts and tasks get waved through or blocked.</p>
-    </header>
+        <p class="demo-note">This demo is a local in-browser simulation of the real product's state machine and gate behaviour; it never connects to a real terminal. The actual console ships embedded in the server binary.</p>
+      </div>
+    </details>
+    <details class="fold rv">
+      <summary>Gate lab · flip signature enforcement and the play gate by hand<span class="fd-x" aria-hidden="true"></span></summary>
+      <div class="fold-b">
     <div class="gate-grid">
       <div class="gate-card rv">
         <div class="gc-h"><h3>Artifact ingest gate</h3><span class="pill" id="gate-mode-pill">enforce</span></div>
@@ -495,155 +351,48 @@
         <button class="btn line block" id="gate-deliver" type="button">Deliver BOM to this terminal</button>
         <div class="gate-out" id="gate-out2" role="status" aria-live="polite"></div>
       </div>
-      <div class="gate-card facts rv">
-        <h3>Invariants</h3>
-        <ul class="facts-list">
-          <li><b>The server never holds a private key</b><span>only public trust roots are imported; the key import API rejects PRIVATE KEY BLOCK.</span></li>
-          <li><b>Licenses are minted offline</b><span>the server only verifies signatures and tallies seats; it never generates a license.</span></li>
-          <li><b>Agent action allow-list</b><span>systemd unit allow-list + ALLOW_POWER / ALLOW_LOCAL + per-node keys.</span></li>
-          <li><b>Playback guard on both sides</b><span>the server blocks dispatch and upgrades mid-play; the terminal's local console blocks service stop and shutdown the same way.</span></li>
-          <li><b>Operation log</b><span>every admin action is recorded, exportable as CSV / JSON.</span></li>
-        </ul>
-      </div>
-    </div>
-  </div>
-</section>
-
-<!-- ══════════ DEMO / CONTROL DECK ══════════ -->
-<section class="sec alt" id="demo">
-  <div class="wrap">
-    <header class="sec-h rv">
-      <span class="kicker">04 · LIVE DEMO</span>
-      <h2>Fly a simulated fleet</h2>
-      <p>Open the CONTROL DECK: move the sliders, run a ring rollout and watch the real task state machine and gates at work. This demo is a local in-browser simulation and never touches real hardware.</p>
-    </header>
-    <details class="fold rv">
-      <summary>Interactive demo · drive a simulated fleet<span class="fd-x" aria-hidden="true"></span></summary>
-      <div class="fold-b">
-        <div class="demo">
-          <div class="demo-ctrl" id="demo-ctrl" aria-label="Fleet parameter console">
-            <div class="dc-h"><span class="dc-t">CONTROL DECK</span><span class="dc-sub">13 live parameters</span></div>
-            <div class="dc-body">
-              <div class="ctl"><label for="c-count">Terminals <output id="o-count">18</output></label><input type="range" id="c-count" min="4" max="48" step="1" value="18"></div>
-              <div class="ctl"><label for="c-play">Playing share <output id="o-play">35%</output></label><input type="range" id="c-play" min="0" max="100" step="1" value="35"></div>
-              <div class="ctl stepper"><label id="l-rings">Rollout rings</label><div class="stp"><button type="button" id="ring-dec" aria-label="Remove a rollout ring">−</button><output id="o-rings">3</output><button type="button" id="ring-inc" aria-label="Add a rollout ring">+</button></div></div>
-              <div class="ctl"><label for="c-mode">Signing mode</label><select id="c-mode"><option value="enforce" selected>enforce · signatures required</option><option value="dev">dev · skip verification</option></select></div>
-              <div class="ctl toggles">
-                <label class="sw sm"><input type="checkbox" id="c-playgate" checked><span class="sw-t"></span><span class="sw-l">Playback gate</span></label>
-              </div>
-              <details class="dc-adv">
-                <summary>Advanced · 9 more<span class="cm-i" aria-hidden="true"></span></summary>
-                <div class="dc-adv-b">
-                  <div class="ctl"><label for="c-seats">Licensed seats <output id="o-seats">16</output></label><input type="range" id="c-seats" min="4" max="48" step="1" value="16"></div>
-                  <div class="ctl"><label for="c-hb">Heartbeat interval <output id="o-hb">15s</output></label><input type="range" id="c-hb" min="5" max="60" step="1" value="15"></div>
-                  <div class="ctl"><label for="c-speed">Telemetry rate <output id="o-speed">1.0×</output></label><input type="range" id="c-speed" min="20" max="300" step="5" value="100"></div>
-                  <div class="ctl"><label for="c-off">Offline threshold <output id="o-off">45s</output></label><input type="range" id="c-off" min="15" max="180" step="5" value="45"></div>
-                  <div class="ctl"><label for="c-glow">Glow intensity <output id="o-glow">60</output></label><input type="range" id="c-glow" min="0" max="100" step="1" value="60"></div>
-                  <div class="ctl"><label for="c-size">Node size <output id="o-size">1.0×</output></label><input type="range" id="c-size" min="60" max="180" step="5" value="100"></div>
-                  <div class="ctl"><label for="c-orbit">Orbit spread <output id="o-orbit">50</output></label><input type="range" id="c-orbit" min="0" max="100" step="1" value="50"></div>
-                  <div class="ctl"><label for="c-links">Links <output id="o-links">On</output></label><input type="range" id="c-links" min="0" max="1" step="1" value="1"></div>
-                  <div class="ctl"><label for="c-theme">Signal palette</label><select id="c-theme"><option value="amber" selected>Amber · tube glow</option><option value="cyan">Signal cyan · cool chain</option><option value="magenta">Magenta · mastering room</option><option value="green">Acid green · monitor desk</option></select></div>
-                  <div class="ctl toggles">
-                    <label class="sw sm"><input type="checkbox" id="c-grid"><span class="sw-t"></span><span class="sw-l">Reference grid</span></label>
-                    <label class="sw sm"><input type="checkbox" id="c-ghost"><span class="sw-t"></span><span class="sw-l">Ghost offline nodes</span></label>
-                  </div>
-                </div>
-              </details>
-              <div class="dc-btns">
-                <button class="btn gold sm" id="d-run" type="button">Start rollout</button>
-                <button class="btn line sm" id="d-rand" type="button">Randomize</button>
-                <button class="btn ghost sm" id="d-reset" type="button">Reset</button>
-                <button class="btn ghost sm" id="d-export" type="button">Export JSON</button>
-              </div>
-            </div>
-          </div>
-          <div class="demo-stage">
-            <div class="ds-bar">
-              <div class="ds-stat"><b id="ds-online">0</b><span>Online</span></div>
-              <div class="ds-stat"><b id="ds-play">0</b><span>Playing</span></div>
-              <div class="ds-stat"><b id="ds-off">0</b><span>Offline</span></div>
-              <div class="ds-stat"><b id="ds-ring">—</b><span>Current ring</span></div>
-              <div class="ds-stat"><b id="ds-seats">0/0</b><span>Seats</span></div>
-              <div class="ds-mode"><span class="pill" id="ds-mode">enforce</span><span class="pill cyan" id="ds-gate">Gate on</span></div>
-            </div>
-            <div class="ds-canvas-wrap">
-              <canvas id="fleet-cv"></canvas>
-              <div class="ds-hint" id="ds-hint">Click a terminal for details · drag a slider to reshape the fleet live</div>
-              <div class="ds-tip" id="ds-tip" hidden></div>
-            </div>
-            <div class="ds-rings" id="ds-rings" aria-label="Rollout ring progress"></div>
-            <div class="ds-jobs">
-              <div class="dj-h"><span>Job chain · live</span><span id="dj-count">0 jobs</span></div>
-              <div class="dj-list" id="dj-list"></div>
-            </div>
-          </div>
-          <aside class="demo-detail" id="demo-detail" aria-label="Terminal details" hidden>
-            <div class="dd-h"><b id="dd-alias">—</b><button type="button" id="dd-close" aria-label="Close details">×</button></div>
-            <div class="dd-b" id="dd-body"></div>
-          </aside>
         </div>
-        <p class="demo-note">This demo is a local in-browser simulation of the real product's state machine and gate behaviour; it never connects to a real terminal. The actual console ships embedded in the server binary.</p>
       </div>
     </details>
   </div>
 </section>
 
-<!-- ══════════ GET STARTED ══════════ -->
-<section class="sec" id="start">
+<!-- ══════════ SPECS ══════════ -->
+<section class="sec alt" id="specs">
   <div class="wrap">
     <header class="sec-h rv">
-      <span class="kicker">05 · GET STARTED</span>
-      <h2>Three steps to start</h2>
-      <p>From install to first note in three steps; the complete walkthrough for each lives in INSTALL.md.</p>
+      <span class="kicker">04 · SPECIFICATIONS</span>
+      <h2>The <span class="grad-cool">spec sheet</span></h2>
+      <p>No hidden runtimes, no external database service, no orchestrator dependency. The full format matrix and dependency list live in the README and INSTALL.md.</p>
     </header>
-    <ol class="steps">
-      <li class="rv">
-        <span class="st-n">1</span>
-        <div class="st-b">
-          <h3>Install the server</h3>
-          <p>Run the command from the install section (PowerShell on Windows, the ghcr.io container image on NAS) — it locates the latest release, verifies <code>SHA256SUMS</code> and lands the systemd unit. Then open <code>http://localhost:8080/</code> and create the admin account.</p>
-        </div>
-      </li>
-      <li class="rv">
-        <span class="st-n">2</span>
-        <div class="st-b">
-          <h3>Add music sources</h3>
-          <p>Four source types: local folders, SMB/CIFS shares, WebDAV and Baidu Netdisk. A USB stick mounts read-only the moment it is plugged in, ready for one-click adoption. Scans run incrementally; tags and covers fill themselves in.</p>
-        </div>
-      </li>
-      <li class="rv">
-        <span class="st-n">3</span>
-        <div class="st-b">
-          <h3>Add terminals</h3>
-          <p>Audio devices → Add terminal in the console mints a one-time token and an install command, one line per machine; Android boxes just install the APK and type the server address. DLNA / AirPlay devices are listed automatically and switched on individually.</p>
-        </div>
-      </li>
-    </ol>
+    <div class="spec-grid one">
+      <div class="spec-card rv">
+        <table class="spec-t">
+          <tr><th>Server</th><td>Single Go binary · single SQLite file · embedded console; multi-arch Linux (systemd) · Windows amd64 · container image on ghcr.io</td></tr>
+          <tr><th>Terminals</th><td>Linux amd64 / arm64 / armhf (x86 mini PCs, Raspberry Pi 4/5 and 2/3) · Android 8.0+ (arm64 / armv7 APK) · local output on Windows takes no seat</td></tr>
+          <tr><th>Network gear</th><td>DLNA renderers (the server acts as control point) · AirPlay speakers (served from the Linux server via <code>cliairplay</code>, 44.1 kHz / 16-bit)</td></tr>
+          <tr><th>Music sources</th><td>Local folders · SMB/CIFS · WebDAV · Baidu Netdisk; USB sticks mount read-only via bundled udev rules, waiting to be adopted</td></tr>
+          <tr><th>Audio</th><td>FLAC and 16/24-bit integer WAV decode natively; DSF/DFF over DoP (up to roughly DSD256); MQA identified then passed through; MP3 / AAC / ALAC / OGG / OPUS catalogued and streamed file-intact when the DLNA device declares support</td></tr>
+          <tr><th>Transport</th><td>Native ZAT protocol: TLS + SPKI fingerprint pinning, reconnect and resume from the dropout within 30 s, every conversion disclosed along the chain</td></tr>
+          <tr><th>Discovery</th><td>mDNS published at boot; falls back to subnet scan and signed probes when the port is taken or multicast is missing</td></tr>
+          <tr><th>Updates</th><td>Signed stable.json channel (ed25519 <code>.sig</code> sidecar): verify first, parse next, sha256-check after download, keep the status quo on failure; terminal versions converge per the compatibility matrix</td></tr>
+          <tr><th>UI languages</th><td>Simplified Chinese · Traditional Chinese · English across console, terminal and Android; missing keys and dead bindings intercepted by CI</td></tr>
+          <tr><th>Licensing</th><td>GNU AGPL-3.0; 3 terminal licenses built in, extra seats can be minted offline</td></tr>
+          <tr><th>This release</th><td>v1.14 · release and asset availability follow the automated checks on the v1.14 Release</td></tr>
+        </table>
+      </div>
+    </div>
   </div>
 </section>
 
-<!-- ══════════ INSTALL / 安裝命令 + 信任鏈 + 下載 ══════════ -->
-<section class="sec alt" id="install">
+<!-- ══════════ INSTALL / TRUST &amp; DOWNLOADS ══════════ -->
+<section class="sec" id="install">
   <div class="wrap">
     <header class="sec-h rv">
-      <span class="kicker">06 · TRUST &amp; DOWNLOADS</span>
-      <h2>One trust chain, download and go</h2>
+      <span class="kicker">05 · TRUST &amp; DOWNLOADS</span>
+      <h2>One trust chain, <span class="grad-warm">ready to download</span></h2>
       <p>Private keys never touch the server: from minting to first note, every step carries a verifiable signature.</p>
     </header>
-    <div class="hero-cmd rv" id="hero-cmd">
-      <div class="hc-tabs" role="group" aria-label="Choose install command">
-        <button class="hc-tab on" type="button" data-os="linux" aria-pressed="true">Linux</button>
-        <button class="hc-tab" type="button" data-os="win" aria-pressed="false">Windows</button>
-      </div>
-      <div class="code" data-copy id="hc-linux">
-        <button class="copy" type="button" aria-label="Copy the Linux install command">Copy</button>
-<pre><code>curl -fsSL https://zephyr.hk/install.sh | sudo bash</code></pre>
-      </div>
-      <div class="code" data-copy id="hc-win" hidden>
-        <button class="copy" type="button" aria-label="Copy the Windows install command">Copy</button>
-<pre><code>powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://zephyr.hk/install.ps1 | iex"</code></pre>
-      </div>
-    </div>
     <ol class="chain rv">
       <li><b>Offline master key</b><span>kept off the grid; the issuer only comes online to sign artifacts and licenses</span></li>
       <li><b>Signed artifacts</b><span>installers ship with an ed25519 manifest + <code>.sig</code>, detached GPG signatures and <code>SHA256SUMS</code></span></li>
@@ -651,6 +400,13 @@
       <li><b>ZAT / TLS</b><span>streaming with SPKI fingerprint pinning; public sources must be HTTPS or local</span></li>
       <li><b>Terminal playback</b><span>bit-perfect audio via ALSA / AAudio; versions converge batch by batch along the compatibility matrix</span></li>
     </ol>
+    <ul class="facts-list chain-facts rv">
+      <li><b>The server never holds a private key</b><span>only public trust roots are imported; the key import API rejects PRIVATE KEY BLOCK.</span></li>
+      <li><b>Licenses are minted offline</b><span>the server only verifies signatures and tallies seats; it never generates a license.</span></li>
+      <li><b>Agent action allow-list</b><span>systemd unit allow-list + ALLOW_POWER / ALLOW_LOCAL + per-node keys.</span></li>
+      <li><b>Playback guard on both sides</b><span>the server blocks dispatch and upgrades mid-play; the terminal's local console blocks service stop and shutdown the same way.</span></li>
+      <li><b>Operation log</b><span>every admin action is recorded, exportable as CSV / JSON.</span></li>
+    </ul>
     <div class="dl-lead rv">
       <h3>Downloads · v1.14</h3>
       <p>Check every download against the <code>SHA256SUMS</code> on the release page; the long guide, flags and offline deployment all live in INSTALL.md.</p>
@@ -738,37 +494,6 @@
   </div>
 </section>
 
-<!-- ══════════ SPECS ══════════ -->
-<section class="sec" id="specs">
-  <div class="wrap">
-    <header class="sec-h rv">
-      <span class="kicker">07 · SPECIFICATIONS</span>
-      <h2>Specifications at a glance</h2>
-      <p>No hidden runtimes, no external database service, no orchestrator dependency. The full format matrix and dependency list live in the README and INSTALL.md.</p>
-    </header>
-    <div class="spec-grid one">
-      <div class="spec-card rv">
-        <table class="spec-t">
-          <tr class="spec-g"><th colspan="2">Server</th></tr>
-          <tr><th>Server</th><td>Single Go binary · single SQLite file · embedded console; multi-arch Linux (systemd) · Windows amd64 · container image on ghcr.io</td></tr>
-          <tr><th>Terminals</th><td>Linux amd64 / arm64 / armhf (x86 mini PCs, Raspberry Pi 4/5 and 2/3) · Android 8.0+ (arm64 / armv7 APK) · local output on Windows takes no seat</td></tr>
-          <tr><th>Network gear</th><td>DLNA renderers (the server acts as control point) · AirPlay speakers (served from the Linux server via <code>cliairplay</code>, 44.1 kHz / 16-bit)</td></tr>
-          <tr><th>Music sources</th><td>Local folders · SMB/CIFS · WebDAV · Baidu Netdisk; USB sticks mount read-only via bundled udev rules, waiting to be adopted</td></tr>
-          <tr class="spec-g"><th colspan="2">Audio</th></tr>
-          <tr><th>Audio</th><td>FLAC and 16/24-bit integer WAV decode natively; DSF/DFF over DoP (up to roughly DSD256); MQA identified then passed through; MP3 / AAC / ALAC / OGG / OPUS catalogued and streamed file-intact when the DLNA device declares support</td></tr>
-          <tr><th>Transport</th><td>Native ZAT protocol: TLS + SPKI fingerprint pinning, reconnect and resume from the dropout within 30 s, every conversion disclosed along the chain</td></tr>
-          <tr><th>Discovery</th><td>mDNS published at boot; falls back to subnet scan and signed probes when the port is taken or multicast is missing</td></tr>
-          <tr class="spec-g"><th colspan="2">Operations</th></tr>
-          <tr><th>Updates</th><td>Signed stable.json channel (ed25519 <code>.sig</code> sidecar): verify first, parse next, sha256-check after download, keep the status quo on failure; terminal versions converge per the compatibility matrix</td></tr>
-          <tr><th>UI languages</th><td>Simplified Chinese · Traditional Chinese · English across console, terminal and Android; missing keys and dead bindings intercepted by CI</td></tr>
-          <tr><th>Licensing</th><td>GNU AGPL-3.0; 3 terminal licenses built in, extra seats can be minted offline</td></tr>
-          <tr><th>This release</th><td>v1.14 · release and asset availability follow the automated checks on the v1.14 Release</td></tr>
-        </table>
-      </div>
-    </div>
-  </div>
-</section>
-
 <!-- ══════════ FAQ ══════════ -->
 <section class="sec alt" id="faq">
   <div class="wrap narrow">
@@ -815,7 +540,7 @@
         <p>A self-hosted Hi-Fi platform for home and small commercial listening: one library, one set of habits; bit-perfect streams over the native ZAT protocol — music follows your heart.</p>
         <div class="foot-eq" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
       </div>
-      <div class="foot-col"><h4>Product</h4><a href="#scenarios">Scenarios</a><a href="#features">Capabilities</a><a href="#start">Three steps</a><a href="#specs">Specs</a></div>
+      <div class="foot-col"><h4>Product</h4><a href="#features">At a glance</a><a href="#start">Three steps</a><a href="#demo">Real interface</a><a href="#specs">Spec sheet</a></div>
       <div class="foot-col"><h4>Resources</h4><a href="#install">Downloads &amp; deployment</a><a href="#faq">FAQ</a><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md" target="_blank" rel="noopener">INSTALL.md</a><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases" target="_blank" rel="noopener">All releases</a><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Changelog</a><a class="lang-switch" href="index.html" hreflang="zh-Hant" lang="zh-Hant" data-lang-switch title="Switch to Traditional Chinese">繁</a><a class="lang-switch" href="zh.html" hreflang="zh-CN" lang="zh-CN" data-lang-switch title="Switch to Simplified Chinese">简</a></div>
       <div class="foot-col"><h4>Contact</h4><a href="mailto:services@zephyr.hk">services@zephyr.hk</a><a href="https://www.zephyr.hk" target="_blank" rel="noopener">www.zephyr.hk</a><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit" target="_blank" rel="noopener">GitHub repository</a><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/issues" target="_blank" rel="noopener">Report an issue</a></div>
     </div>
@@ -836,6 +561,6 @@
 <div class="toast-root" id="toast-root" aria-live="polite"></div>
 
 <script src="bgm/config.js"></script>
-<script src="app.js?v=1.14-2"></script>
+<script src="app.js?v=1.14-1"></script>
 </body>
 </html>
