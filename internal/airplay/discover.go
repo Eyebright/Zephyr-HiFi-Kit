@@ -40,6 +40,9 @@ const (
 	// ignoreTTL is how long a dismissed speaker stays away, matching the DLNA list so one
 	// operator habit covers both kinds of output.
 	ignoreTTL = 24 * time.Hour
+	// searchBudget bounds one on-demand browse round run in the background, so the console's
+	// search button and the refresh probe never hold an HTTP request open for the browse window.
+	searchBudget = 15 * time.Second
 )
 
 // ErrNotFound means a speaker is neither on the candidate list nor remembered.
@@ -81,13 +84,18 @@ type Service struct {
 	// only in the log.
 	sidecar func() (string, string)
 
-	searchMu sync.Mutex
-
 	mu       sync.Mutex
 	onChange func()
 	pending  map[string]*Speaker
 	ignored  map[string]int64
 	warned   bool
+	// searching is true while any browse round is in flight — scheduled, on-demand or a refresh
+	// probe. It is the single-flight guard: a second request attaches to the running round rather
+	// than asking the same DNS question twice on the shared port.
+	searching bool
+	// searchRequested marks an operator-facing search (the button or a refresh probe) that wants
+	// to hear when the round lands. A scheduled browse nobody asked for stays silent.
+	searchRequested bool
 	// lastPass is when the loop last finished a browse, which is what lets the console tell
 	// "no speakers found" from "the browse has not run yet".
 	lastPass int64
@@ -171,7 +179,7 @@ func (s *Service) Available() bool {
 
 // Run browses once immediately and then on the interval until the context ends.
 func (s *Service) Run(ctx context.Context) {
-	s.pass(ctx)
+	s.Search(ctx)
 	t := time.NewTicker(s.interval)
 	defer t.Stop()
 	for {
@@ -179,18 +187,45 @@ func (s *Service) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			s.pass(ctx)
+			s.Search(ctx)
 		}
 	}
 }
 
-// Search runs one browse round on request, so the console's button answers in seconds instead
-// of at the next scheduled pass. Serialised: two overlapping browses would ask the same
-// question twice on the same port.
+// Search runs one browse round synchronously. The scheduled loop uses it; a round already in
+// flight is skipped rather than duplicated, because two overlapping browses would ask the same
+// question twice on the same port. It announces nothing on its own: only the inventory changes a
+// round makes fire the callback, so a quiet browse costs the console no reload.
 func (s *Service) Search(ctx context.Context) {
-	s.searchMu.Lock()
-	defer s.searchMu.Unlock()
+	if !s.beginRound(false) {
+		return
+	}
 	s.pass(ctx)
+	s.endRound()
+}
+
+// SearchAsync kicks one browse round in the background and returns at once, so the console's
+// search button and the refresh probe never wait on the browse window. When a round is already in
+// flight the request attaches to it: that round's completion is announced, so the caller still
+// learns when the answer landed. It reports whether it started a round of its own.
+func (s *Service) SearchAsync() bool {
+	if !s.beginRound(true) {
+		return false
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), searchBudget)
+		defer cancel()
+		s.pass(ctx)
+		s.endRound()
+	}()
+	return true
+}
+
+// Searching reports whether a browse round is in flight right now.
+func (s *Service) Searching() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.searching
 }
 
 // LastPass is the unix time of the last completed browse round, 0 before the first one.
@@ -198,6 +233,47 @@ func (s *Service) LastPass() int64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.lastPass
+}
+
+// beginRound reserves the single in-flight slot. announce marks an operator-facing search whose
+// start and finish the console should hear about; a scheduled round passes false and stays silent.
+// When the slot is taken an announced request still registers itself, so the running round's finish
+// is announced on its behalf. The callback fires outside the lock because it may reenter List.
+func (s *Service) beginRound(announce bool) bool {
+	s.mu.Lock()
+	if s.searching {
+		if announce {
+			s.searchRequested = true
+		}
+		s.mu.Unlock()
+		return false
+	}
+	s.searching = true
+	if announce {
+		s.searchRequested = true
+	}
+	fn := s.onChange
+	s.mu.Unlock()
+	if announce && fn != nil {
+		fn()
+	}
+	return true
+}
+
+// endRound releases the slot, records the completion time, and announces the finish when an
+// operator-facing search asked for it. Inventory changes a round made have already fired their own
+// notifications; this is the extra "the search you asked for is done" signal.
+func (s *Service) endRound() {
+	s.mu.Lock()
+	s.searching = false
+	s.lastPass = s.now().Unix()
+	requested := s.searchRequested
+	s.searchRequested = false
+	fn := s.onChange
+	s.mu.Unlock()
+	if requested && fn != nil {
+		fn()
+	}
 }
 
 // merged is one device's sightings within a pass. Two service types name the same speaker

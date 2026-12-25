@@ -1,10 +1,8 @@
 package api
 
 import (
-	"context"
 	"net/http"
 	"strings"
-	"time"
 
 	"hifihub/server/internal/dlna"
 	"hifihub/server/internal/node"
@@ -145,18 +143,20 @@ func (a *API) ignoreDLNA(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ignored": true})
 }
 
-// searchDLNA runs one discovery round now and answers with what it found, so the console does
-// not have to wait for the next scheduled pass to show a device that was just switched on.
+// searchDLNA accepts a discovery round and returns at once: the round runs in the background
+// under its own budget, and the console learns the answer from the merged list once the round
+// lands (the devices event fires on completion). This is the two-stage handshake — accept now,
+// converge later — so the button never holds a request open for the whole multicast window.
 func (a *API) searchDLNA(w http.ResponseWriter, r *http.Request) {
 	svc := a.dlnaService()
 	if svc == nil {
 		writeErrorCode(w, http.StatusServiceUnavailable, "dlna_discovery_unavailable", "DLNA 设备发现未启用")
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
-	defer cancel()
-	svc.Search(ctx)
-	a.dlnaDevices(w, r)
+	started := svc.SearchAsync()
+	writeJSON(w, http.StatusAccepted, map[string]any{
+		"searching": svc.Searching(), "started": started, "last_pass": svc.LastPass(),
+	})
 }
 
 // forgetDLNA removes a registered renderer: its node, output and queue rows go, and so does the

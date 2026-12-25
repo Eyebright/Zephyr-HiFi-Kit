@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"strings"
-	"time"
 
 	"hifihub/server/internal/airplay"
 	"hifihub/server/internal/node"
@@ -113,18 +112,20 @@ func airPlayCandidateView(sp airplay.Speaker) airPlayCandidate {
 	}
 }
 
-// searchAirPlay runs one browse pass now and answers with the whole list, so the console does not
-// wait for the scheduled pass after the operator switches a speaker on.
+// searchAirPlay accepts a browse round and returns at once: the round runs in the background under
+// its own budget, and the console learns the answer from the merged list once the round lands (the
+// devices event fires on completion). This is the two-stage handshake — accept now, converge later —
+// so the button never holds a request open for the whole browse window.
 func (a *API) searchAirPlay(w http.ResponseWriter, r *http.Request) {
 	svc := a.airPlayService()
 	if svc == nil {
 		writeErrorCode(w, http.StatusServiceUnavailable, "airplay_discovery_unavailable", "AirPlay 设备发现未启用")
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
-	defer cancel()
-	svc.Search(ctx)
-	a.airPlaySpeakers(w, r)
+	started := svc.SearchAsync()
+	writeJSON(w, http.StatusAccepted, map[string]any{
+		"searching": svc.Searching(), "started": started, "last_pass": svc.LastPass(),
+	})
 }
 
 // ignoreAirPlay dismisses a candidate for a day, and removes its rows if it was registered: a
