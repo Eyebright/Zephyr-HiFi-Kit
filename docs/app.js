@@ -1070,9 +1070,12 @@
     if (!btn || !pre) return;
     btn.addEventListener("click", function () {
       var txt = pre.textContent;
+      var isText = box.hasAttribute("data-copy-text");
       var done = function () {
         btn.textContent = T("Copied", "已复制", "已複製"); btn.classList.add("ok");
-        toast(T("Command copied to clipboard", "命令已复制到剪贴板", "命令已複製到剪貼板"), "ok");
+        toast(isText
+          ? T("Text copied to clipboard", "文案已复制到剪贴板", "文案已複製到剪貼板")
+          : T("Command copied to clipboard", "命令已复制到剪贴板", "命令已複製到剪貼板"), "ok");
         setTimeout(function () { btn.textContent = T("Copy", "复制", "複製"); btn.classList.remove("ok"); }, 1900);
       };
       if (navigator.clipboard && navigator.clipboard.writeText) {

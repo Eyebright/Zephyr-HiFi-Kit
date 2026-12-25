@@ -618,3 +618,22 @@ select:focus{border-color:var(--amber);outline:none}
   .pick-panel{padding:20px 18px}
   .pp-head{flex-wrap:wrap}
 }
+/* P1 copy governance: decision-point highlight, share blurbs, FAQ dev folds */
+.hl{color:var(--gold);font-weight:700}
+.share{margin-top:38px}
+.share-h{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;font-weight:700;margin-bottom:16px}
+.share-h span{color:var(--muted);font-weight:400;font-size:13px}
+.share-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.share-grid .share-code:nth-child(3){grid-column:1 / -1}
+.share-tag{display:block;color:var(--muted);font-size:12px;margin-bottom:7px;letter-spacing:.05em}
+.share-code pre{white-space:pre-wrap;word-break:break-word;font-family:var(--sans);font-size:12.8px;line-height:1.85}
+.share-code{margin-bottom:0}
+.share-grid .share-code{margin-bottom:0}
+.fq-b .dev{margin-top:12px;border:1px solid var(--line);border-radius:var(--r-sm);padding:0 14px}
+.fq-b .dev summary{cursor:pointer;padding:11px 0;font-size:13px;color:var(--muted)}
+.fq-b .dev summary::-webkit-details-marker{display:none}
+.fq-b .dev summary::before{content:"+ ";color:var(--gold);font-family:var(--mono)}
+.fq-b .dev[open] summary::before{content:"− "}
+.fq-b .dev p{padding-bottom:12px}
+@media (max-width:860px){.share-grid{grid-template-columns:1fr}}
+

@@ -32,7 +32,7 @@
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="icon" href="favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
-<link rel="stylesheet" href="style.css?v=1.15-2">
+<link rel="stylesheet" href="style.css?v=1.15-3">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -156,8 +156,8 @@
       <a class="hero-link" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md" target="_blank" rel="noopener">Docs</a>
     </div>
     <ul class="hero-chips rv" style="--d:370ms">
-      <li>Bit-perfect output</li>
-      <li>Independent multi-room playback</li>
+      <li><b class="hl">Bit-perfect</b> output</li>
+      <li><b class="hl">Independent</b> multi-room playback</li>
       <li>AirPlay · DLNA</li>
       <li>mDNS discovery</li>
       <li>Signed self-update</li>
@@ -167,7 +167,7 @@
     <div class="hero-meta rv" style="--d:420ms">Version v1.15 <span>·</span> Platforms Linux / Windows / Android / DLNA / AirPlay <span>·</span> License AGPL-3.0</div>
   </div>
   <div class="hero-peek rv" style="--d:480ms" aria-hidden="true">
-    <img src="img/console-player.jpg" width="1400" height="913" alt="" loading="eager">
+    <img src="img/console-player.jpg?v=1.15-3" width="1400" height="1018" alt="" loading="eager">
   </div>
   <a class="scroll-hint" href="#check" aria-label="Scroll down"><span></span></a>
 </section>
@@ -223,7 +223,7 @@
         </div>
         <ul class="pp-notes">
           <li>Effort ★☆☆ · about 3–5 minutes; the systemd unit and the signed update channel land automatically.</li>
-          <li>Playing from this box? Choose the audio build (libFLAC decode + ALSA) for bit-perfect output straight to the DAC.</li>
+          <li>Playing from this box? Choose the audio build (libFLAC decode + native ALSA output) for bit-perfect sound straight to the DAC (digital-to-analog converter).</li>
           <li>The same box can also stay management-only while each room plays on its own terminal.</li>
         </ul>
         <a class="pp-more" href="#install">Download center · all assets →</a>
@@ -233,7 +233,7 @@
         <div class="pp-headline">The join command is signed out by the console wizard (Audio devices → Add terminal) · paste once, it's in</div>
         <ul class="pp-notes">
           <li>Effort ★☆☆ · about 2 minutes per room; Pi 4 / 5 take arm64, Pi 2 / 3 take armhf.</li>
-          <li>mDNS finds the server automatically; without multicast it falls back to subnet scan and signed probing.</li>
+          <li>mDNS (local broadcast discovery) finds the server automatically; without multicast it falls back to subnet scan and signed probing.</li>
           <li>The Pi can host the server itself: <code>curl -fsSL https://zephyr.hk/install.sh | sudo bash</code>.</li>
         </ul>
         <a class="pp-more" href="#start">Three steps · add a terminal →</a>
@@ -283,13 +283,13 @@
       <article class="cell rv" data-hue="cyan">
         <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4M7 8h6M7 11h10"/></svg></div>
         <h3>Every endpoint</h3>
-        <p>Linux / Android / Windows terminals join over the native ZAT protocol; DLNA renderers and AirPlay speakers are enabled one by one. Each device owns its queue, volume and EQ without disturbing the others.</p>
+        <p>Linux / Android / Windows terminals join over the in-house ZAT protocol (the kit's own audio transport, TLS-optional); DLNA renderers and AirPlay speakers are enabled one by one. Each device owns its queue, volume and EQ without disturbing the others.</p>
         <div class="agent-tags"><span>ZAT</span><span>Android APK</span><span>DLNA</span><span>AirPlay</span></div>
       </article>
       <article class="cell rv" data-hue="green">
         <div class="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 18V9M9 18V5M14 18v-7M19 18v-4"/><path d="M2 21h20"/></svg></div>
         <h3>Bit-perfect</h3>
-        <p>FLAC and 16/24-bit integer WAV decode natively and reach the DAC untouched over ALSA / AAudio; DSD rides DoP, MQA passes through for the DAC to unfold; every conversion is disclosed end-to-end in the console.</p>
+        <p>FLAC and 16/24-bit integer WAV decode natively and reach the DAC untouched over ALSA / AAudio (the native Linux / Android audio APIs); DSD rides DoP (DSD carried in PCM, sent on intact), MQA (master-quality encoding) passes through for the DAC to unfold; no SRC (resampling) anywhere — every conversion is disclosed end-to-end in the console.</p>
         <div class="agent-tags"><span>ALSA</span><span>DoP DSD</span><span>MQA passthrough</span><span>Disclosed chain</span></div>
       </article>
       <article class="cell rv" data-hue="violet">
@@ -356,16 +356,16 @@
     </header>
     <div class="shots">
       <figure class="shot rv" data-hue="amber">
-        <img src="img/console-home.jpg" width="1400" height="913" alt="Console home: fleet, node status and playback overview" loading="lazy">
-        <figcaption>Console home · library and node overview</figcaption>
+        <img src="img/console-home.jpg?v=1.15-3" width="1400" height="1018" alt="Console home: library stats, recently played and listening report" loading="lazy">
+        <figcaption>Console home · library and listening overview</figcaption>
       </figure>
       <figure class="shot rv" data-hue="cyan">
-        <img src="img/console-player.jpg" width="1400" height="913" alt="Playback console: queue, spectrogram backdrop and equalizer" loading="lazy">
-        <figcaption>Playback console · queue, spectrum backdrop and EQ</figcaption>
+        <img src="img/console-player.jpg?v=1.15-3" width="1400" height="1018" alt="Playback console: track details, sample rate and queue" loading="lazy">
+        <figcaption>Playback console · track details and queue</figcaption>
       </figure>
       <figure class="shot rv" data-hue="violet">
-        <img src="img/console-plugins.jpg" width="1400" height="913" alt="Audio devices page: terminals, output devices and music sources" loading="lazy">
-        <figcaption>Audio devices · terminals and music sources</figcaption>
+        <img src="img/console-plugins.jpg?v=1.15-3" width="1400" height="1018" alt="Audio devices page: terminal topology, outputs and one-click push" loading="lazy">
+        <figcaption>Audio devices · terminal topology and outputs</figcaption>
       </figure>
     </div>
     <details class="fold rv">
@@ -465,7 +465,7 @@
     <header class="sec-h rv">
       <span class="kicker">04 · SPECIFICATIONS</span>
       <h2>The <span class="grad-cool">spec sheet</span></h2>
-      <p>No hidden runtimes, no external database service, no orchestrator dependency. The full format matrix and dependency list live in the README and INSTALL.md.</p>
+      <p>No hidden runtimes, no external database service, no orchestrator dependency — the library and every setting live in one file, so backing up or moving machines means copying one file. The full format matrix and dependency list live in the README and INSTALL.md.</p>
     </header>
     <div class="spec-grid one">
       <div class="spec-card rv">
@@ -479,7 +479,7 @@
           <tr><th>Discovery</th><td>mDNS published at boot; falls back to subnet scan and signed probes when the port is taken or multicast is missing</td></tr>
           <tr><th>Updates</th><td>Signed stable.json channel (ed25519 <code>.sig</code> sidecar): verify first, parse next, sha256-check after download, keep the status quo on failure; terminal versions converge per the compatibility matrix</td></tr>
           <tr><th>UI languages</th><td>Simplified Chinese · Traditional Chinese · English across console, terminal and Android; missing keys and dead bindings intercepted by CI</td></tr>
-          <tr><th>Licensing</th><td>GNU AGPL-3.0; 3 terminal licenses built in, extra seats can be minted offline</td></tr>
+          <tr><th>Licensing</th><td>GNU AGPL-3.0 open source, <b class="hl">free</b>; <b class="hl">3 terminal licenses built in</b>, extra seats can be minted offline</td></tr>
           <tr><th>This release</th><td>v1.15 · release and asset availability follow the automated checks on the v1.15 Release</td></tr>
         </table>
       </div>
@@ -607,6 +607,14 @@
         <span class="dl-go">Email</span>
       </a>
     </div>
+    <div class="share rv">
+      <div class="share-h">One-click share blurbs <span>paste them into a forum, group chat or status update</span></div>
+      <div class="share-grid">
+        <div class="code share-code" data-copy data-copy-text><span class="share-tag">Short · social post</span><button class="copy" type="button" aria-label="Copy short blurb">Copy</button><pre>Found an open-source self-hosted HiFi streamer: Zephyr HiFi Kit — one library, every room. Bit-perfect FLAC/WAV, DSD via DoP, MQA passthrough to your DAC, AirPlay and DLNA speakers welcome, deploys on Linux / Windows / NAS. 3 terminals licensed free. Search Zephyr-HiFi-Kit on GitHub.</pre></div>
+        <div class="code share-code" data-copy data-copy-text><span class="share-tag">Medium · group chat / forum</span><button class="copy" type="button" aria-label="Copy medium blurb">Copy</button><pre>For the audio folks: Zephyr HiFi Kit is an open-source multi-room HiFi system. One server runs every room — independent queue and volume per terminal, a single shared library. Bit-perfect end to end: native FLAC / 16-24-bit WAV with no resampling, DSD over DoP (up to roughly DSD256), MQA passed through for your DAC to unfold. Up in minutes: one curl on Linux, one click on Windows, Docker image for Synology / QNAP; it also works fully closed on a LAN. 3 terminals built in, extra seats issued offline, AGPL-3.0. https://zephyr.hk</pre></div>
+        <div class="code share-code" data-copy data-copy-text><span class="share-tag">Deep dive · enthusiast forum</span><button class="copy" type="button" aria-label="Copy technical blurb">Copy</button><pre>Notes from running Zephyr HiFi Kit v1.15: single-binary Go server with modernc SQLite (no cgo, no runtime deps); the in-house ZAT transport offers TLS policy off / prefer / require plus SPKI pinning, with second-level reconnect so playback continues after a brief drop; the whole release chain is verified — artifacts signed by an offline GPG (ed25519) subkey, stable.json via an ed25519 manifest, enforce mode rejects unsigned packages; ALSA direct-out on Linux, AAudio bit-perfect on Android, DoP per device with automatic PCM fallback and full-chain disclosure. vs subscription multi-room platforms (e.g. Roon): no subscription, the files stay yours, runs on a closed LAN; vs single-box players (e.g. Moode / Volumio): adds fleet-wide terminal management and per-device licensing. github.com/Eyebright/Zephyr-HiFi-Kit</pre></div>
+      </div>
+    </div>
   </div>
 </section>
 
@@ -619,7 +627,7 @@
     </header>
     <div class="faq" id="faq-list">
       <details class="rv"><summary>Does the server need internet access?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>No. Signature checks only need public keys, and the master key and licenses can all be minted offline. Installers and update manifests can point at an intranet mirror (<code>HIFIHUB_UPDATE_MANIFEST</code>), so the whole chain closes inside an isolated LAN. Terminal installers pull packages from the server's <code>/dl/</code> path and never touch the public internet.</p></div></details>
-      <details class="rv"><summary>Which audio files are supported? Is it bit-perfect?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>FLAC and 16/24-bit integer WAV decode natively on the server and play out bit-perfect; DSF/DFF are packaged over DoP (stereo, up to roughly DSD256); MQA and MQA-CD are detected and passed through bit-perfect for the DAC to unfold; MP3 / AAC / ALAC / OGG / OPUS are catalogued as usual and streamed file-intact whenever the DLNA device declares support. Any conversion (plugin fallback, downmix) is disclosed end-to-end in the console.</p></div></details>
+      <details class="rv"><summary>Which audio files are supported? Is it bit-perfect?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>FLAC and 16/24-bit integer WAV decode natively on the server and play out bit-perfect; any conversion (plugin fallback, downmix) is disclosed end-to-end in the console.</p><details class="dev"><summary>Technical detail · full format matrix and limits</summary><p>DSF/DFF are packaged over DoP (stereo, up to roughly DSD256); MQA and MQA-CD are detected and passed through bit-perfect for the DAC to unfold; MP3 / AAC / ALAC / OGG / OPUS are catalogued as usual and streamed file-intact whenever the DLNA device declares support.</p></details></div></details>
       <details class="rv"><summary>Can different rooms play different songs?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>Yes. Every playback device owns its queue, play mode and volume while sharing one library, favorites and listening stats; an idle device starts playing the moment something is queued. The server performs no cross-terminal clock sync, so this is not a synchronised multi-room system — for one soundstage across the whole house, pick speakers with built-in sync.</p></div></details>
       <details class="rv"><summary>How do phones and tablets fit in?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>Any arm64 / armv7 device on Android 8.0+ installs the v1.15 APK, then joins with the server address and a one-time token, playing bit-perfect through AAudio. The console itself is a PWA, so a phone browser can add it to the home screen as well.</p></div></details>
       <details class="rv"><summary>Is it paid? How does licensing work?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>The software is free and open source under GNU AGPL-3.0. The server ships with 3 terminal licenses; beyond that a private issuer can mint extra licenses offline, and the server only verifies signatures and tallies seat usage. Terminals never need to purchase their own credential.</p></div></details>
@@ -687,6 +695,6 @@
 <div class="toast-root" id="toast-root" aria-live="polite"></div>
 
 <script src="bgm/config.js"></script>
-<script src="app.js?v=1.15-2"></script>
+<script src="app.js?v=1.15-3"></script>
 </body>
 </html>

@@ -203,3 +203,47 @@ test("site copy resolves through the three-way translator", () => {
   assert.equal(/500 Miles|Hedy West|Reawakening|There is Romance|Clear Air/.test(js), false,
     "no transcribed or placeholder recording is named by the site script");
 });
+
+test("P1 copy governance: zh-CN vocabulary fence, first-mention glosses, share blurbs", () => {
+  const tw = read("index.html"), cn = read("zh.html");
+  // The Simplified Chinese page must stay on mainland vocabulary end to end.
+  for (const w of ["喇叭", "裝置", "佇列", "取樣", "位元完美", "位完美", "每台装置"]) {
+    assert.equal(cn.includes(w), false, "zh.html must not carry " + w);
+  }
+  assert.ok(cn.includes("比特完美"), "zh.html standardises on 比特完美");
+  // And the Traditional landing page must not pick up the Simplified coinages.
+  for (const w of ["音箱", "队列", "采样率", "比特完美", "主屏幕", "每台装置", "设备直接"]) {
+    assert.equal(tw.includes(w), false, "index.html must not carry " + w);
+  }
+  assert.ok(tw.includes("位元完美") && tw.includes("主螢幕"), "index.html keeps 位元完美 / 主螢幕");
+  // First visible mention of each acronym carries a plain-language gloss, per page language.
+  const GLOSSES = {
+    "index.html": ["DoP（", "MQA（", "AAudio（", "SRC（", "mDNS（", "ZAT 協議（", "DAC（"],
+    "zh.html": ["DoP（", "MQA（", "AAudio（", "SRC（", "mDNS（", "ZAT 协议（", "DAC（"],
+    "en.html": ["DoP (", "MQA (", "AAudio (", "SRC (", "mDNS (", "ZAT protocol (", "DAC ("]
+  };
+  for (const [file, glosses] of Object.entries(GLOSSES)) {
+    const html = read(file);
+    for (const g of glosses) assert.ok(html.includes(g), file + " is missing the gloss for " + g);
+  }
+  // Decision-point highlights and the deep-dive fold exist on every page.
+  for (const file of Object.keys(PAGES)) {
+    const html = read(file);
+    assert.ok((html.match(/class="hl"/g) || []).length >= 2, file + " highlights the buying reasons");
+    assert.equal((html.match(/<details class="dev">/g) || []).length, 1, file + " folds the FAQ deep-dive once");
+    assert.ok(html.includes("拷走一个文件") || html.includes("拷走一個檔案") || html.includes("copying one file"),
+      file + " sells the single-file library in plain words");
+  }
+  // Three share presets per page, all on the current release, none disparaging competitors.
+  for (const file of Object.keys(PAGES)) {
+    const html = read(file);
+    assert.equal((html.match(/share-code/g) || []).length, 3, file + " has exactly three share presets");
+    assert.equal((html.match(/data-copy-text/g) || []).length, 3, file + " routes share copies through the text toast");
+    const grid = html.split('class="share-grid"')[1] || "";
+    assert.equal((grid.match(/<pre>/g) || []).length, 3, file + " share grid holds exactly three blurbs");
+    const share = [...grid.matchAll(/<pre>([^]*?)<\/pre>/g)].map(m => m[1]).join("\n");
+    assert.ok(share.includes("v1.15"), file + " share copy names the live version");
+    assert.equal(/v1\.14|更好|吊裝|秒殺|碾壓|far better|crush/.test(share), false,
+      file + " share copy stays factual about competitors and versions");
+  }
+});
