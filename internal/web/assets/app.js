@@ -4654,6 +4654,13 @@ function albumPageFolder(tracks) {
     while (n < common.length && n < dirs[i].length && common[n] === dirs[i][n]) n++;
     common = common.slice(0, n);
   }
+  // rel_path 记在网盘的账号根上，而实时浏览与面包屑说的是「源内的路径」。不剥掉源根，
+  // 专辑页跳过去看到的面包屑就成了 ★★母带… / apps / HibyMusic / MUSIC / ★★母带… 这种
+  // 像叠了两层的目录——服务端虽然容得下两种口径，展示层仍要把源根去掉，让用户落在
+  // 专辑真正所在的那个文件夹上。本地与 SMB 源没有 remote_path，逐段比对不成立即原样保留。
+  const src = albumSourceRecord(sourceID);
+  const root = String((src && (src.remote_path || src.root_path)) || "").replace(/\\/g, "/").split("/").filter(Boolean);
+  if (root.length && root.every((seg, i) => common[i] === seg)) common = common.slice(root.length);
   return { sourceID, directory: common.join("/") };
 }
 function albumSourceName(source, fallback) {

@@ -328,3 +328,26 @@ test("the breadcrumb title wraps inside the panel instead of pushing it out", ()
   assert.match(css, /h1\.lb-title-crumbs \.btn \{[^}]*white-space:normal[^}]*overflow-wrap:anywhere/, "the current breadcrumb segment must wrap rather than overflow");
   assert.match(css, /h1\.lb-title-crumbs > nav > span \{ flex:0 0 auto; \}/, "separators keep their own width so chips wrap cleanly");
 });
+
+test("a Baidu album inside the picked folder opens that folder, not the account path", async () => {
+  const h = harness();
+  const root = 'apps/HibyMusic/MUSIC/★★母带 【7T-7.5万】★★';
+  const sub = '母带3 640G/24bit Reggae/Rapture';
+  h.run("I18n.setPreference('zh-CN'); S.view='library'; S.libTab='albums';"
+    + " S.mounts=[{id:'mnt-p',share:'母带库',kind:'baidu',remote_path:'" + root + "'}];"
+    + " ALB.artist='Anita Baker'; ALB.album='Rapture'; ALB.loaded=true;"
+    + " ALB.tracks=[{id:'p1',title:'A',decodable:true,source_id:'mnt-p',rel_path:'" + root + "/" + sub + "/01.flac'},"
+    + "{id:'p2',title:'B',decodable:true,source_id:'mnt-p',rel_path:'" + root + "/" + sub + "/02.flac'}];");
+  h.override = (_, route) => {
+    if (!route.startsWith('/library/browse/live?')) return undefined;
+    const q = new URLSearchParams(route.split('?')[1]);
+    return { category: 'folders', source_id: q.get('source_id'), directory: q.get('directory'), offset: 0, next_offset: 0, page_size: 24, total: -1, has_more: false, live: true, items: [] };
+  };
+  const folder = JSON.parse(h.run('JSON.stringify(albumPageFolder(ALB.tracks))'));
+  assert.equal(folder.directory, sub, 'the account root is stripped from the album folder');
+  await h.run("ACT['album-open-folder']()");
+  const live = h.calls.filter(c => c.route.startsWith('/library/browse/live?')).map(c => new URLSearchParams(c.route.split('?')[1]));
+  assert.equal(live.length, 1);
+  assert.equal(live[0].get('directory'), sub, 'the live listing asks for the album folder itself');
+  assert.deepEqual(JSON.parse(h.run('JSON.stringify(lbState().frames.map(f=>f.label))')), ['文件目录', '母带库', '母带3 640G', '24bit Reggae', 'Rapture'], 'the breadcrumb names the album folder under the source without repeating the account path');
+});
