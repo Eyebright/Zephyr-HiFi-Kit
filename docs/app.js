@@ -413,6 +413,34 @@
     });
   });
 
+  /* ─────────── capability pipeline + architecture scroll sync ─────────── */
+  var STATES = ["precheck", "resolve_deps", "waiting_idle", "downloading", "verifying", "installing", "rendering_config", "enabling_units", "validating", "done"];
+  var fp = $("#feat-pipeline"), fpIdx = 0;
+  if (fp) {
+    fp.innerHTML = STATES.map(function (s) { return '<span class="pl-s">' + s + "</span>"; }).join("");
+    if (!reduced) setInterval(function () {
+      var kids = fp.children;
+      for (var i = 0; i < kids.length; i++) {
+        kids[i].classList.toggle("hot", i === fpIdx);
+        kids[i].classList.toggle("done", i < fpIdx);
+      }
+      fpIdx = (fpIdx + 1) % (STATES.length + 3);
+    }, 620);
+  }
+  var aSteps = $$(".arch-steps li[data-astep]"), aNodes = $$(".arch-node[data-step]");
+  function paintArch() {
+    if (!aSteps.length) return;
+    var mid = window.innerHeight * 0.58, best = null, bd = 1e9;
+    aSteps.forEach(function (li) {
+      var r = li.getBoundingClientRect(), d = Math.abs(r.top + r.height / 2 - mid);
+      if (d < bd) { bd = d; best = li; }
+    });
+    var step = best ? best.dataset.astep : null;
+    aSteps.forEach(function (li) { li.classList.toggle("on", li === best); });
+    aNodes.forEach(function (g) { g.classList.toggle("on", step !== null && +g.dataset.step <= +step); });
+  }
+  window.addEventListener("scroll", paintArch, { passive: true });
+
   /* ─────────── fleet simulation (shared state) ─────────── */
   var ROOMS = [T("Living room main system", "客厅主力", "客廳主力"), T("Study bookshelf", "书房书架箱", "書房書架箱"), T("Bedroom nightstand", "卧室床头", "臥室牀頭"), T("Kitchen ceiling", "厨房吸顶", "廚房吸頂"), T("Rack core", "机柜核心", "機櫃核心"), T("Lab reference", "实验室基准", "實驗室基準"), T("Media room preamp", "影音室前级", "影音室前級"), T("Balcony baffle", "阳台障板", "陽臺障板"),
     T("Tea room horn", "茶室号角", "茶室號角"), T("Basement subwoofer", "地下室低音", "地下室低音"), T("Attic monitors", "阁楼监听", "閣樓監聽"), T("Hallway ceiling", "走廊吸顶", "走廊吸頂"), T("Garden weatherproof", "花园防水", "花園防水"), T("Studio nearfield", "工作室近场", "工作室近場"), T("Piano room upright", "琴房立式", "琴房立式"), T("Listening room flagship", "试听室旗舰", "試聽室旗艦"),
@@ -722,7 +750,23 @@
     }
     var m = $("#ds-mode"); if (m) { m.textContent = F.p.mode; m.className = "pill " + (F.p.mode === "enforce" ? "" : "red"); }
     var g = $("#ds-gate"); if (g) { g.textContent = F.p.playgate ? T("Gate on", "门控开", "門控開") : T("Gate off", "门控关", "門控關"); g.className = "pill " + (F.p.playgate ? "cyan" : "red"); }
+    set("hp-online", on + " / " + F.nodes.length);
+    set("hp-play", pl);
+    set("hp-jobs", F.jobs.filter(function (j) { return j.state !== "done" && j.state !== "rejected"; }).length);
+    paintHeroRows();
   }
+  function paintHeroRows() {
+    var box = $("#hp-rows"); if (!box) return;
+    box.innerHTML = F.nodes.slice(0, 6).map(function (n) {
+      var col = n.status === "offline" ? C.off : n.playing ? C.play : C.online;
+      var st = n.status === "offline" ? [T("Offline", "离线", "離線"), "rgba(255,107,107,.14);color:#ff6b6b"] : n.playing ? [T("Playing", "播放中", "播放中"), "rgba(246,168,33,.15);color:#f6a821"] : [T("Idle", "空闲", "空閒"), "rgba(70,224,138,.13);color:#46e08a"];
+      return '<div class="hp-row"><i style="background:' + col + ';box-shadow:0 0 8px ' + col + '"></i>' +
+        '<span class="n">' + esc(n.alias) + '</span><span class="s">' + n.arch + '</span>' +
+        '<span class="p" style="background:' + st[1] + '">' + st[0] + "</span></div>";
+    }).join("");
+  }
+  var hpSpec = $("#hp-spec"), hpBars = [];
+  if (hpSpec) { for (var hbi = 0; hbi < 40; hbi++) { var hb = document.createElement("i"); hpSpec.appendChild(hb); hpBars.push(hb); } }
   function paintRings() {
     var box = $("#ds-rings"); if (!box) return;
     box.innerHTML = F.ringPlan.map(function (r, i) {
@@ -960,6 +1004,14 @@
       }
     }
     if (statAcc > 420) { statAcc = 0; paintStats(); paintRings(); }
+    if (hpBars.length && !reduced) {
+      var spec = Audio2.spectrum();
+      for (var hpi = 0; hpi < hpBars.length; hpi++) {
+        var v = spec ? spec[Math.floor(hpi / hpBars.length * spec.length)] / 255
+          : (Math.sin(t * 0.0016 + hpi * 0.42) * .5 + .5) * (Math.sin(t * 0.0006 + hpi * .13) * .4 + .55);
+        hpBars[hpi].style.height = (10 + Math.pow(v, 1.4) * 88) + "%";
+      }
+    }
     if (detAcc > 380) { detAcc = 0; if (F.sel) paintDetail(); }
   }
 
@@ -1084,6 +1136,6 @@
   });
 
   /* ─────────── boot ─────────── */
-  rebuild(); syncControls(); paintJobs(); paintStats(); paintRings(); onScroll();
+  rebuild(); syncControls(); paintJobs(); paintStats(); paintRings(); paintArch(); onScroll();
   window.__zephyrSiteBooted = true;
 })();
