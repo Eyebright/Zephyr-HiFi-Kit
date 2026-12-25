@@ -50,6 +50,7 @@ f.onload = function () {
       var vw = win.innerWidth;
       r.vw = vw;
       r.docScrollW = d.documentElement.scrollWidth;
+      r.docH = Math.round(d.documentElement.scrollHeight);
       var burger = d.getElementById("burger");
       r.burger = burger && getComputedStyle(burger).display !== "none" ? (function (b) { var g = b.getBoundingClientRect(); return { l: Math.round(g.left), rt: Math.round(g.right), in: g.left >= 0 && g.right <= vw + 0.5 }; })(burger) : null;
       var hero = d.getElementById("top");
@@ -146,7 +147,7 @@ test("viewport geometry holds at 320/360/390/414/1440 for all three pages", { ti
         table.push(page.replace(".html", "") + "@" + w + " hero=" + r.heroH
           + (g.cta ? " cta=" + g.cta.t + ".." + g.cta.b + " h" + g.cta.h + " w" + g.cta.w : " cta=none")
           + (g.shot ? " shot=" + g.shot.t + ".." + g.shot.b + " " + g.shot.w + "x" + g.shot.h + (r.fold.chars != null ? " (" + r.fold.chars + "ch/" + r.fold.words + "w)" : "") : " shot=none")
-          + (r.burger ? " burger=" + r.burger.l + ".." + r.burger.rt : " burger=hidden") + " scrollW=" + r.docScrollW);
+          + (r.burger ? " burger=" + r.burger.l + ".." + r.burger.rt : " burger=hidden") + " scrollW=" + r.docScrollW + " docH=" + r.docH);
       }
     }
   } finally {
