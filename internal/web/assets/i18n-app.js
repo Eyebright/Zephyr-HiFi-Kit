@@ -895,6 +895,8 @@ I18n.register("app", {
   "plyHandoffDone": ["已迁移到「{name}」","已遷移至「{name}」","Moved to “{name}”"],
   "m871": ["保存","儲存","Save"],
   "m872": ["清空","清空","Clear"],
+  "plyQueueTapNoDevice": ["先选择一台播放设备再双击队列","先選擇一台播放裝置再雙擊佇列","Pick a playback device before double-clicking the queue"],
+  "plyQueueTapDisconnected": ["该设备当前未连接，无法跳播","該裝置目前未連線，無法跳播","This device is not connected, so it cannot jump-play"],
   "plyClearTitle": ["单击清空未播放的曲目，双击清空整个队列","單擊清空未播放的曲目，雙擊清空整個佇列","Click to clear unplayed tracks, double-click to clear the queue"],
   "plyClearPendingDone": ["未播放的曲目已清空","未播放的曲目已清空","Unplayed tracks cleared"],
   "plyClearPendingEmpty": ["没有未播放的曲目","尚無未播放的曲目","No unplayed tracks left"],

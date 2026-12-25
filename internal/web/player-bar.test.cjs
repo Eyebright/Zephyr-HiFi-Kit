@@ -3952,3 +3952,37 @@ test("the clear arbiter converges a double click into exactly one full clear", a
   h.run("ACT['ply-clear']({ id: '" + key + "' })");
   assert.equal(h.run("PLY_CLEAR_PENDING"), key, "and the original key arms again on its own");
 });
+
+test("two clicks on one queue row jump exactly once, and a blocked jump says why", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  const key = deviceKey("a");
+  h.override = (method, route) => {
+    if (method === "POST" && route.indexOf("/queue/jump") > -1) return { ok: true };
+    return null;
+  };
+  h.queues[key] = { tracks: [{ track_id: "s1" }, { track_id: "s2" }, { track_id: "s3" }], position: 0 };
+  await h.tick();
+  // 事件对象是手搭的：队列行由虚拟列表渲染，测试里要钉的是点按计数，不是 DOM 本身。
+  const ev = (idx, conn) => "(() => { const row = { dataset: { idx: '" + idx + "', connected: '" + conn + "' }, closest: sel => (sel === '.q-row' ? row : (sel === '#ply-qlist' ? {} : null)) }; return { target: row, preventDefault() {} }; })()";
+  h.calls.length = 0; h.actions.length = 0;
+  h.run("onQueueRowTap(" + ev(2, "1") + ")");
+  assert.equal(h.calls.length, 0, "the first tap of a double-click must not jump on the spot");
+  h.run("onQueueRowTap(" + ev(2, "1") + ")");
+  await h.tick();
+  const jumps = h.calls.filter(c => c.method === "POST" && c.route.indexOf("/queue/jump") > -1);
+  assert.equal(jumps.length, 1, "two taps on the same row jump exactly once");
+  assert.equal(JSON.parse(JSON.stringify(jumps[0].body || {})).index, 2, "and they jump to the clicked row");
+  h.calls.length = 0; h.actions.length = 0;
+  // 另一行的点按不继承上一个点按的计数，否则连点两行会跳错曲目。
+  h.run("onQueueRowTap(" + ev(1, "1") + ")");
+  h.run("onQueueRowTap(" + ev(2, "1") + ")");
+  await h.tick();
+  assert.equal(h.calls.filter(c => c.route.indexOf("/queue/jump") > -1).length, 0, "taps on two different rows never combine into a jump");
+  h.calls.length = 0; h.actions.length = 0;
+  // 被守卫挡下时不再静默：告诉用户是设备没连上，而不是让按钮看起来坏了。
+  h.run("onQueueRowTap(" + ev(2, "0") + ")");
+  h.run("onQueueRowTap(" + ev(2, "0") + ")");
+  await h.tick();
+  assert.equal(h.calls.filter(c => c.route.indexOf("/queue/jump") > -1).length, 0, "a disconnected queue never jumps");
+  assert.deepEqual(h.actions.at(-1), [h.run("appT('plyQueueTapDisconnected')"), "warn"], "and the reason surfaces as a toast");
+});

@@ -7202,13 +7202,48 @@ function paintQueueViewport(host, deviceKey, state, connected, center, scrollOnl
     host.classList.toggle("fade", (host.scrollHeight || 0) > (host.clientHeight || 0) + 4);
   }
 }
+// 队列行跳播原先只挂在 dblclick 上，而它对鼠标并不牢靠：浏览器要求两次点击落在
+// 同一个元素上才发这个事件，队列却是虚拟列表——轮询一改行内容就重建节点，第二次
+// 点击落在新元素上，事件根本不来；长按拖拽的 pointer 序列同样会吃掉其中一次。现
+// 在自己数：同一设备同一行 320ms 内两次点按即跳播，dblclick 保留作快路径，两条路
+// 共用一个收敛点以免重复跳。失败也不再静默——过去用户看到的「没反应」多半就是守
+// 卫直接 return，第一次点按仍保持安静，只有双击成立却做不了时才给原因。
+const QD_TAP_MS = 320;
+let QD_TAP_KEY = "", QD_TAP_IDX = -1, QD_TAP_AT = 0, QD_TAP_TIMER = 0, QD_JUMP_AT = 0;
+function queueRowJump(deviceKey, idx) {
+  QD_JUMP_AT = Date.now();
+  clearTimeout(QD_TAP_TIMER);
+  QD_TAP_KEY = ""; QD_TAP_IDX = -1; QD_TAP_AT = 0;
+  return queueJump(deviceKey, idx);
+}
+function onQueueRowTap(e) {
+  const row = e.target.closest(".q-row");
+  if (!row || !row.closest("#ply-qlist")) return;
+  if (e.target.closest("button, a, input, select, textarea, label")) return;
+  const idx = Number(row.dataset.idx);
+  if (!Number.isInteger(idx)) return;
+  const now = Date.now();
+  if (QD_TAP_IDX !== idx || QD_TAP_KEY !== (PLY.deviceKey || "") || now - QD_TAP_AT >= QD_TAP_MS) {
+    QD_TAP_KEY = PLY.deviceKey || ""; QD_TAP_IDX = idx; QD_TAP_AT = now;
+    clearTimeout(QD_TAP_TIMER);
+    QD_TAP_TIMER = setTimeout(() => { QD_TAP_KEY = ""; QD_TAP_IDX = -1; QD_TAP_AT = 0; }, QD_TAP_MS);
+    return;
+  }
+  clearTimeout(QD_TAP_TIMER);
+  QD_TAP_KEY = ""; QD_TAP_IDX = -1; QD_TAP_AT = 0;
+  if (!PLY.deviceKey) { toast(appT("plyQueueTapNoDevice"), "warn"); return; }
+  if (row.dataset.connected !== "1") { toast(appT("plyQueueTapDisconnected"), "warn"); return; }
+  return queueRowJump(PLY.deviceKey, idx);
+}
 function onQueueDoubleClick(e) {
   const row = e.target.closest(".q-row");
   if (!row || !row.closest("#ply-qlist") || row.dataset.connected !== "1" || e.target.closest("button, a, input, select, textarea, label")) return;
   const idx = Number(row.dataset.idx);
   if (!Number.isInteger(idx) || !PLY.deviceKey) return;
   e.preventDefault();
-  return queueJump(PLY.deviceKey, idx);
+  // 快路径与点按计数共用收敛点：刚才那两次点按已经跳过，本次不再重复。
+  if (Date.now() - QD_JUMP_AT < QD_TAP_MS) return;
+  return queueRowJump(PLY.deviceKey, idx);
 }
 /* ---- queue row drag reorder ---- */
 const Q_HOLD_MS = 180, Q_MOVE_PX = 4, Q_EDGE_PX = 26, Q_EDGE_STEP = 24, Q_POLL_HOLD_MS = 2500;
@@ -8235,6 +8270,7 @@ function paintSearch() {
 function boot() {
   renderSidebarNav();
   document.addEventListener("click", onClick);
+  document.addEventListener("click", onQueueRowTap);
   document.addEventListener("dblclick", onQueueDoubleClick);
   document.addEventListener("dblclick", onEqBandDoubleClick);
   document.addEventListener("click", e => {
