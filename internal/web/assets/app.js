@@ -3357,7 +3357,10 @@ function aptSourceRows() {
 }
 async function openAptSources() {
   openModal(`${icon("globe", 18)} ${appH("m532")}`, empty("refresh", appT("m533"), "", true),
-    `<button class="btn ghost" data-act="modal-close">${appH("m040")}</button>`);
+    `<button class="btn ghost" data-act="modal-close">${appH("m040")}</button>`,
+    // The settings 组件与软件包 card lists the same registry inline; refresh it
+    // once the editor closes so the two views never disagree.
+    { onClose: () => { if (typeof settingsRefreshAptSources === "function" && typeof settingsHere === "function" && settingsHere()) void settingsRefreshAptSources(); } });
   const root = $("#modal-root .modal");
   try {
     const sources = await api("GET", "/apt-sources");
