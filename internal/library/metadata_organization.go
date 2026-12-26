@@ -225,6 +225,9 @@ func (s *Service) ApplyMetadataOrganization(ctx context.Context, previewToken st
 		return result, err
 	}
 	result.Updated = len(plan.updates)
+	if result.Updated > 0 {
+		s.refreshDupDirsAfter(ctx, "音乐分类整理")
+	}
 	return result, nil
 }
 
@@ -652,7 +655,11 @@ func (s *Service) RegroupAlbums(ctx context.Context) (AlbumRegroupResult, error)
 	if err := s.rebuildTrackKeys(ctx, tx); err != nil {
 		return out, err
 	}
-	return out, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return out, err
+	}
+	s.refreshDupDirsAfter(ctx, "专辑重新分组")
+	return out, nil
 }
 
 // planAlbumRegroup assumes metadataMu is held.

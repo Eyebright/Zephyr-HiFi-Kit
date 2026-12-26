@@ -1377,4 +1377,33 @@ CREATE TABLE IF NOT EXISTS agent_tokens (
   created_at INTEGER NOT NULL,
   last_used  INTEGER NOT NULL DEFAULT 0
 );
+
+-- Duplicate folders: the same recordings indexed from two places. One row per folder
+-- taking part in a group, which is what makes a four-way mirror readable as one review
+-- item instead of six pairwise notes. grp is a display ordinal reassigned on every
+-- rebuild, so a member is addressed by (source_id, dir) — the same pair the exclusion
+-- list is written with. status carries the operator's verdict forward through rebuilds:
+-- 'excluded' means the folder is already on mounts.ignore_dirs, 'dismissed' means it was
+-- reviewed and is deliberately kept, 'pending' means it still needs a decision.
+-- Everything here is derived from tracks: library.RefreshDupDirs rebuilds the table after
+-- a scan that moved rows and EnsureDupDirs fills it on the first boot after an upgrade, so
+-- the library JSON backup leaves it out and an import recomputes it.
+CREATE TABLE IF NOT EXISTS dup_dirs (
+  source_id  TEXT NOT NULL REFERENCES mounts(id) ON DELETE CASCADE,
+  dir        TEXT NOT NULL,
+  grp        INTEGER NOT NULL DEFAULT 0,
+  verdict    TEXT NOT NULL DEFAULT 'full',
+  files      INTEGER NOT NULL DEFAULT 0,
+  bytes      INTEGER NOT NULL DEFAULT 0,
+  matched    INTEGER NOT NULL DEFAULT 0,
+  overlap    INTEGER NOT NULL DEFAULT 0,
+  keep_flag  INTEGER NOT NULL DEFAULT 0,
+  status     TEXT NOT NULL DEFAULT 'pending',
+  album      TEXT NOT NULL DEFAULT '',
+  artist     TEXT NOT NULL DEFAULT '',
+  updated_at INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (source_id, dir)
+);
+
+CREATE INDEX IF NOT EXISTS dup_dirs_group ON dup_dirs(grp, status);
 `

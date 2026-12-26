@@ -950,6 +950,7 @@ func (s *Service) rebuildSnapshotAfterSwap(ctx context.Context, what string) {
 	if err := s.RebuildTrackKeys(ctx); err != nil {
 		slog.Warn("rebuild track keys after "+what, "err", err)
 	}
+	s.refreshDupDirsAfter(ctx, what)
 }
 
 func backupPlaceholders(n int) string { return strings.TrimSuffix(strings.Repeat("?,", n), ",") }

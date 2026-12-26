@@ -191,6 +191,14 @@ func main() {
 	if err := lib.EnsureTrackKeys(context.Background()); err != nil {
 		logger.Warn("track keys", "err", err)
 	}
+	// Folders that hold the same recordings twice — an album on the NAS and again inside a
+	// netdisk archive, or one 分卷 mirrored into another volume of the very same netdisk — are
+	// collected here so 设置 → 源管理 has a list to review on the first boot after an upgrade
+	// instead of after the next scan. The table is derived state: any scan that moves rows
+	// rebuilds it, and nothing outside the review panel reads it.
+	if err := lib.EnsureDupDirs(context.Background()); err != nil {
+		logger.Warn("duplicate folders", "err", err)
+	}
 	zat := zatserver.New(cfg.ZATAddr, nodes, lib, st)
 	// The ZAT source shares the platform leaf with the console: one key on the
 	// host, one fingerprint for an operator to pin. A missing pair degrades to

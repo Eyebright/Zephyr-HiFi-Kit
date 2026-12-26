@@ -189,6 +189,12 @@ func (a *API) routes() {
 	a.adminScope("GET /api/v1/settings/maintenance/orphan-covers-preview", a.settingsOrphanCoverPreview)
 	a.adminScope("GET /api/v1/settings/maintenance/metadata-preview", a.settingsMetadataOrganizationPreview)
 	a.adminScope("POST /api/v1/settings/maintenance/metadata-organize", a.withLibraryMaintenance(a.settingsMetadataOrganizationApply))
+	// Folders holding the same recordings twice are collected after any scan that moved rows and
+	// reviewed here. The only write the review authorises appends folders to mounts.ignore_dirs,
+	// which changes nothing about the rows already indexed — so neither call demands an idle library.
+	a.adminScope("GET /api/v1/settings/maintenance/dup-dirs", a.settingsDupDirsPreview)
+	a.adminScope("POST /api/v1/settings/maintenance/dup-dirs/exclude", a.settingsDupDirsExclude)
+	a.adminScope("POST /api/v1/settings/maintenance/dup-dirs/dismiss", a.settingsDupDirsDismiss)
 	a.registerSettingsCoverRoutes()
 	a.registerSettingsLyricsRoutes()
 	a.adminScope("POST /api/v1/settings/backup", a.exportSettingsBackup)
@@ -246,9 +252,13 @@ func (a *API) routes() {
 	a.public("GET /api/v1/repo/{app}/{ver}/{arch}", a.downloadArtifact)
 	a.public("GET /api/v1/repo/{app}/{ver}/{arch}/sig", a.downloadSignature)
 
-	// Android in-app updates use a single operator-published manifest and APK.
-	a.public("GET /api/v1/android/update", a.androidUpdate)
-	a.public("GET /api/v1/android/update/apk/{name}", a.downloadAndroidUpdate)
+	// Android in-app updates: one operator-published manifest and APK per product
+	// line. The terminal app and the stream endpoint are separate packages, so each
+	// gets its own feed rather than one document the other has to reject.
+	a.public("GET /api/v1/android/update", a.androidUpdateFor(androidTerminalFeed))
+	a.public("GET /api/v1/android/update/apk/{name}", a.downloadAndroidUpdateFor(androidTerminalFeed))
+	a.public("GET /api/v1/android/endpoint/update", a.androidUpdateFor(androidEndpointFeed))
+	a.public("GET /api/v1/android/endpoint/update/apk/{name}", a.downloadAndroidUpdateFor(androidEndpointFeed))
 
 	// BOM (FR-3.2). GET /boms/{id} is the terminal's latest-manifest read.
 	a.adminScope("GET /api/v1/boms", a.listBoms)
@@ -739,6 +749,13 @@ func serviceErrorCode(err error, fallback string) string {
 	// card reports, so it reuses that dictionary entry instead of adding a code.
 	case errors.Is(err, library.ErrAutoScanInterval), errors.Is(err, library.ErrAutoScanFlag):
 		return "settings_autoscan_invalid"
+	// A duplicate-folder confirmation whose list moved under the operator, or whose selection is
+	// no longer a choice the review can make, is answered by re-reading the panel rather than by
+	// writing something the operator never saw.
+	case errors.Is(err, library.ErrDupDirsPreviewMismatch):
+		return "dup_dirs_stale"
+	case errors.Is(err, library.ErrDupDirsSelection):
+		return "dup_dirs_selection_invalid"
 	// A refused directory exclusion list is the same kind of client mistake as a bad
 	// scan setting: the dictionary line says what the field is for, and the message
 	// names the entry that was refused and why.

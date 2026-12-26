@@ -411,6 +411,13 @@ func (s *Service) scanRemoteChanges(ctx context.Context, m Mount, full bool) (Sc
 			slog.Warn("rebuild track keys", "err", err)
 		}
 	}
+	// A remote walk is where a netdisk mirror of the NAS shows up, so the duplicate-folder
+	// review list is rebuilt here too, under the same "rows moved" guard the local walk uses.
+	if result.Added > 0 || result.Removed > 0 || result.Ignored > 0 {
+		if _, err := s.RefreshDupDirs(ctx); err != nil {
+			slog.Warn("重复目录复核清单刷新失败", "err", err)
+		}
+	}
 	// Same advisory hand-off as a local scan: a WebDAV source's albums are filled from the
 	// user's own files first, which for a remote share means whatever the scan already read,
 	// and only then from the online levels.

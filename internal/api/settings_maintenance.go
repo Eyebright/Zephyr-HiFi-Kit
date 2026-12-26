@@ -273,3 +273,103 @@ func (a *API) settingsTextRepairApply(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]int{"updated": n})
 	})(w, r)
 }
+
+// settingsDupDirsPreview lists the folders the last rebuild found holding the same recordings
+// again — an album that lives on the NAS and inside a netdisk archive, or one 分卷 mirrored into
+// another volume of the same netdisk. Read-only: nothing is decided here.
+func (a *API) settingsDupDirsPreview(w http.ResponseWriter, r *http.Request) {
+	a.requireSettingsAdmin(func(w http.ResponseWriter, r *http.Request) {
+		if a.lib == nil {
+			writeErrorCode(w, http.StatusServiceUnavailable, "library_unavailable", "曲库不可用")
+			return
+		}
+		review, err := a.lib.ListDupDirs(r.Context(), 0)
+		if err != nil {
+			writeErrorCode(w, http.StatusInternalServerError, "maintenance_status_failed", "读取重复目录清单失败")
+			return
+		}
+		writeJSON(w, http.StatusOK, review)
+	})(w, r)
+}
+
+// settingsDupDirsExclude appends the chosen folders to each source's 忽略目录 list. It writes no
+// other setting, touches no file on the netdisk or the NAS, and is undone by editing that field
+// back; the folders' index rows leave on the next incremental scan of that source, which is why
+// the console starts one after this answer.
+//
+// Unlike the tag repair and the album regrouping, this write does not demand an idle library: it
+// changes nothing about the rows already indexed, so it cannot interrupt a playing queue or
+// collide with a walk reading the old list — a scan that is already running simply applies the
+// exclusion at its next directory.
+func (a *API) settingsDupDirsExclude(w http.ResponseWriter, r *http.Request) {
+	a.requireSettingsAdmin(func(w http.ResponseWriter, r *http.Request) {
+		if a.lib == nil {
+			writeErrorCode(w, http.StatusServiceUnavailable, "library_unavailable", "曲库不可用")
+			return
+		}
+		var req struct {
+			Confirm      string                    `json:"confirm"`
+			PreviewToken string                    `json:"preview_token"`
+			Items        []library.DupDirSelection `json:"items"`
+		}
+		// An item is a source id plus a folder path out of a deep archive tree, so the body cap
+		// is far above the 4 KB the other maintenance calls use — and still bounded, because the
+		// service refuses a batch larger than the exclusion list's own entry cap.
+		if err := decodeSettingsJSON(http.MaxBytesReader(w, r.Body, 262144), &req); err != nil || req.Confirm != "EXCLUDE" {
+			writeErrorCode(w, http.StatusBadRequest, "dup_dirs_confirmation_required", "需要 EXCLUDE 确认和所选目录清单才能排除重复目录")
+			return
+		}
+		result, err := a.lib.ExcludeDupDirs(r.Context(), req.PreviewToken, req.Items)
+		if err != nil {
+			writeServiceError(w, dupDirsFailureStatus(err), err, "maintenance_failed")
+			return
+		}
+		writeJSON(w, http.StatusOK, result)
+	})(w, r)
+}
+
+// settingsDupDirsDismiss marks the chosen folders as deliberately kept, or undoes that mark. It
+// changes the review list only: no index row and no exclusion entry moves.
+func (a *API) settingsDupDirsDismiss(w http.ResponseWriter, r *http.Request) {
+	a.requireSettingsAdmin(func(w http.ResponseWriter, r *http.Request) {
+		if a.lib == nil {
+			writeErrorCode(w, http.StatusServiceUnavailable, "library_unavailable", "曲库不可用")
+			return
+		}
+		var req struct {
+			Confirm      string                    `json:"confirm"`
+			PreviewToken string                    `json:"preview_token"`
+			Undo         bool                      `json:"undo"`
+			Items        []library.DupDirSelection `json:"items"`
+		}
+		if err := decodeSettingsJSON(http.MaxBytesReader(w, r.Body, 262144), &req); err != nil || req.Confirm != "DISMISS" {
+			writeErrorCode(w, http.StatusBadRequest, "dup_dirs_confirmation_required", "需要 DISMISS 确认和所选目录清单才能标记重复目录")
+			return
+		}
+		changed, err := a.lib.DismissDupDirs(r.Context(), req.PreviewToken, req.Items, req.Undo)
+		if err != nil {
+			writeServiceError(w, dupDirsFailureStatus(err), err, "maintenance_failed")
+			return
+		}
+		// The count means folders restored when the call undid a mark, and folders set aside
+		// otherwise; the console knows which button was pressed and labels it accordingly.
+		writeJSON(w, http.StatusOK, struct {
+			Changed int  `json:"changed"`
+			Undo    bool `json:"undo"`
+		}{Changed: changed, Undo: req.Undo})
+	})(w, r)
+}
+
+// dupDirsFailureStatus picks the status the console already knows how to say: a list that moved
+// under the operator is a conflict to re-read, a refused selection or an exclusion list that
+// cannot carry one of the folders is a client mistake, and anything else is a server failure.
+func dupDirsFailureStatus(err error) int {
+	switch {
+	case errors.Is(err, library.ErrDupDirsPreviewMismatch):
+		return http.StatusConflict
+	case errors.Is(err, library.ErrDupDirsSelection), errors.Is(err, library.ErrIgnoreDirs):
+		return http.StatusBadRequest
+	default:
+		return http.StatusInternalServerError
+	}
+}

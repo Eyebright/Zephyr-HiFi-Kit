@@ -928,6 +928,10 @@ func (s *Service) DeleteMount(ctx context.Context, id string) error {
 	if err := s.RebuildTrackKeys(ctx); err != nil {
 		slog.Warn("rebuild track keys", "err", err)
 	}
+	// The removed source's folders are gone from the index, so every group they belonged to has
+	// to leave the review list with them rather than offer an exclusion for a source that no
+	// longer exists.
+	s.refreshDupDirsAfter(ctx, "移除音乐源")
 	s.pruneCovers()
 	return nil
 }
@@ -1786,6 +1790,15 @@ func (s *Service) scanChanges(ctx context.Context, id string, full bool) (ScanRe
 		}
 		if err := s.RebuildTrackKeys(ctx); err != nil {
 			slog.Warn("rebuild track keys", "err", err)
+		}
+	}
+	// The duplicate-folder review list reads the whole index, so it only needs rebuilding when
+	// a walk moved rows in or out: a scan that merely re-read tags cannot change which folders
+	// mirror each other. A failure here leaves the previous list standing, which is stale at
+	// worst and never wrong about a file on disk.
+	if result.Added > 0 || result.Removed > 0 || result.Ignored > 0 {
+		if _, err := s.RefreshDupDirs(ctx); err != nil {
+			slog.Warn("重复目录复核清单刷新失败", "err", err)
 		}
 	}
 	s.pruneCovers()
