@@ -33,6 +33,10 @@ var dupDirStrings = []string{
 	"忽略所选目录…",
 	"所选标记为不重复",
 	"恢复 {count} 个已标记目录",
+	"本组全选",
+	"全选待确认",
+	"清空勾选",
+	"已处理 {count} 组（展开查看）",
 	"请先重新读取清单。",
 	"请先勾选要忽略的目录。",
 	"请先勾选要标记的目录。",
@@ -214,6 +218,9 @@ func TestDupDirsContractAgreesAcrossLayers(t *testing.T) {
 		`"settings-dup-dismiss": () => settingsDupDismiss(false)`,
 		`"settings-dup-restore": () => settingsDupDismiss(true)`,
 		`"settings-dup-pick": el => settingsDupToggle(el.dataset.idx)`,
+		`"settings-dup-all": () => settingsDupPickAll(true)`,
+		`"settings-dup-none": () => settingsDupPickAll(false)`,
+		`"settings-dup-group": el => settingsDupGroupToggle(el.dataset.id)`,
 		// The exclusion only takes effect on a walk, so the confirmation scans what it changed.
 		"`/mounts/${enc(row.source_id)}/scan`",
 	} {
@@ -250,6 +257,7 @@ func TestDupDirsContractAgreesAcrossLayers(t *testing.T) {
 		".settings-dup-body",
 		".settings-dup-path",
 		".settings-dup-actions",
+		".settings-dup-done",
 		"#settings-dup-error",
 	} {
 		if !strings.Contains(css, selector) {

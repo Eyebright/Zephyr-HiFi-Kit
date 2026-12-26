@@ -795,6 +795,36 @@ test("manifest diagnostics stay text and a manual floor blocks the apply button"
   assert.match(apply[0], /需手动升级/);
 });
 
+// v1.17 的事故：apply 同步挂住请求等下载，控制台 120 秒超时一 abort 就把服务端
+// 下到一半的升级掐死（context canceled）。后台任务化之后：202 立刻返回、不再
+// 设置长超时，409 也要分清"正在升级"与"播放门控"两条提示。
+test("server upgrade is handed to the background instead of held open by the console", async () => {
+  const h = harness();
+  h.run(`S.upd={server:{available:true,latest:"1.18"}};confirmDlg=async()=>true;
+    TOASTS=[];toast=(m,k)=>TOASTS.push([m,k]);paintUpdateServer=()=>{};
+    TIMEOUTS=[];setTimeout=(fn,ms)=>{TIMEOUTS.push(ms);return 1};`);
+  const seen = [];
+  h.fetchHandler = (route, opts) => {
+    if (route !== "/api/v1/update/apply") return response({});
+    seen.push(opts);
+    return response({ state: "applying", available: true, latest: "1.18" });
+  };
+  await h.run("updApply()");
+  assert.equal(seen.length, 1, "apply sends exactly one request");
+  assert.ok(seen[0].signal, "apply still runs under the default request budget");
+  assert.equal(h.run("TIMEOUTS.includes(120000)"), false, "no per-request timeout override survives the detach");
+  assert.equal(h.run("S.upd.server.state"), "applying", "the panel keeps tracking through the status poll");
+  assert.match(h.run("TOASTS[0][0]"), /后台/, "the accepted upgrade says it continues in the background");
+  h.fetchHandler = () => errorResponse(409, "update_apply_in_flight");
+  await h.run("updApply()");
+  const inflight = h.run("TOASTS[1]");
+  assert.equal(inflight[1], "warn");
+  assert.match(inflight[0], /正在进行中/, "a second click while running names the in-flight upgrade");
+  h.fetchHandler = () => errorResponse(409, "update_busy");
+  await h.run("updApply()");
+  assert.match(h.run("TOASTS[2][0]"), /播放/, "the play-gate 409 keeps its own message");
+});
+
 test("the fleet header says whether targets came from the signed manifest", () => {
   const h = harness(); h.open("about");
   h.elements.set("#upd-fleet", { innerHTML: "" });
@@ -2567,4 +2597,43 @@ test("a baidu browse response hands back a refreshed token and expiry", async ()
   assert.equal(h.run("SETTINGS_BAUDU.refresh_token"), "fresh-rt");
   assert.equal(h.run("SETTINGS_BAUDU.expires_at"), 222333444);
   assert.equal(h.run("SETTINGS_BAUDU.step"), 2);
+});
+
+test("duplicate-folder review offers batch selection and folds handled groups away", () => {
+  const h = harness();
+  h.run(`setView("settings"); SETTINGS.session = { authenticated: true };`);
+  const review = {
+    preview_token: "tok-batch", group_total: 2, generated_at: 0, truncated: false, group_limit: 500,
+    groups: [
+      { verdict: "full", drop_files: 12, drop_bytes: 34567890, members: [
+        { source_id: "s1", dir: "/music/a", status: "pending", keep: true, files: 12, bytes: 34567890, overlap: 100 },
+        { source_id: "s2", dir: "/netdisk/a", status: "pending", keep: false, files: 12, bytes: 34567890, overlap: 100 }
+      ] },
+      { verdict: "partial", drop_files: 3, drop_bytes: 1000, members: [
+        { source_id: "s1", dir: "/music/b", status: "excluded", keep: false, files: 3, bytes: 1000, overlap: 40 },
+        { source_id: "s3", dir: "/cloud/b", status: "dismissed", keep: false, files: 3, bytes: 1000, overlap: 40 }
+      ] }
+    ]
+  };
+  h.run(`settingsApplyDupReview(${JSON.stringify(review)})`);
+  const html = h.elements.get("#settings-dup-dirs-list").innerHTML;
+  assert.equal((html.match(/class="settings-dup-group"/g) || []).length, 2);
+  const fold = html.indexOf('<details class="settings-dup-done">');
+  assert.ok(fold > -1, "handled groups must collapse behind a details block");
+  assert.ok(fold > html.indexOf("settings-dup-group"), "the pending group stays above the fold");
+  assert.equal(html.slice(fold).match(/class="settings-dup-group"/g).length, 1, "only the handled group sits inside the fold");
+  assert.match(html.slice(fold), /已处理 1 组/);
+  assert.match(html, /data-act="settings-dup-group"/);
+  assert.match(html, /data-act="settings-dup-all"/);
+  assert.match(html, /data-act="settings-dup-none"/);
+  assert.equal(h.run("SETTINGS.dupPicked.size"), 1, "a fresh read pre-selects the non-keep copy only");
+  h.run('ACT["settings-dup-none"]()');
+  assert.equal(h.run("SETTINGS.dupPicked.size"), 0);
+  h.run('ACT["settings-dup-group"]({ dataset: { id: "0" } })');
+  assert.equal(h.run("SETTINGS.dupPicked.size"), 2, "the group button ticks every pending member it holds");
+  assert.equal(h.run("SETTINGS.dupGroups.length"), 1, "fully handled groups get no selection button");
+  h.run('ACT["settings-dup-group"]({ dataset: { id: "0" } })');
+  assert.equal(h.run("SETTINGS.dupPicked.size"), 0, "the same button clears the group again");
+  h.run('ACT["settings-dup-all"]()');
+  assert.equal(h.run("SETTINGS.dupPicked.size"), 2, "page-level select-all covers exactly the pending rows");
 });

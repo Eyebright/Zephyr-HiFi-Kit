@@ -50,7 +50,7 @@ const SETTINGS = {
   epoch: 0, refreshSeq: 0, sessionSeq: 0, authSeq: 0, busy: new Set(), mounts: [], counts: new Map(),
   discoveries: null, ignoredOpen: false,
   maintenance: null, metadataPreview: null, metadataSeq: 0, albumRegroupPreview: null, albumRegroupSeq: 0, observer: null, pendingJump: "", eq: null, mcpConfig: "",
-  dupReview: null, dupRows: [], dupPicked: new Set(), dupSeq: 0,
+  dupReview: null, dupRows: [], dupPicked: new Set(), dupSeq: 0, dupGroups: [],
   loaded: new Set(), aptSources: null
 };
 // The connect-info card paints from one /settings/tls read: https_addr carries the
@@ -1139,36 +1139,50 @@ function settingsPaintDupDirs() {
   const review = SETTINGS.dupReview;
   if (!review) {
     el.innerHTML = settingsNote(settingsAdmin() ? "正在读取重复目录清单…" : "解锁管理员后读取重复目录清单。");
-    SETTINGS.dupRows = [];
+    SETTINGS.dupRows = []; SETTINGS.dupGroups = [];
     settingsDupCount(); settingsApplyAccess();
     return;
   }
   const rows = [];
   const blocks = [];
+  const doneBlocks = [];
   const groups = Array.isArray(review.groups) ? review.groups : [];
+  SETTINGS.dupGroups = [];
   if (!groups.length) blocks.push(settingsNote("没有发现重复索引的目录：每份曲目目前只从一个位置进入索引。"));
   for (const group of groups) {
     const members = Array.isArray(group.members) ? group.members : [];
     if (members.length < 2) continue;
     const title = group.album ? (group.artist ? group.artist + " — " + group.album : group.album) : members[0].dir;
+    const groupKeys = [];
     const lines = members.map(member => {
       const selectable = member.status === "pending";
-      if (selectable) rows.push(member);
+      if (selectable) { rows.push(member); groupKeys.push(settingsDupKey(member)); }
       const source = settingsDupSource(member.source_id);
       const checked = selectable && SETTINGS.dupPicked.has(settingsDupKey(member));
       const state = member.keep ? settingsBadge("建议保留", "ok") : member.status === "excluded" ? settingsBadge("已忽略", "warn") : member.status === "dismissed" ? settingsBadge("已标记不重复", "") : "";
       return settingsHTML`<li class="settings-dup-member"><label class="settings-dup-pick"><input type="checkbox" id="settings-dup-${rows.length - 1}" data-change="settings-dup-pick" data-idx="${rows.length - 1}"${selectable ? "" : " disabled"}${checked ? " checked" : ""}><span></span></label><div class="settings-dup-body"><div class="settings-source-meta">${settingsDupKindBadge(source)}<strong>${esc(source ? settingsMountTitle(source) : member.source_id)}</strong>${state}</div><div class="settings-dup-path mono">${esc(member.dir)}</div><div class="settings-small">${esc(settingsT("{files} 首 · {size} · 与保留副本重合 {pct}%", { files: settingsNumber(member.files), size: settingsVolumeSize(member.bytes), pct: settingsNumber(member.overlap) }))}</div></div></li>`;
     }).join("");
-    blocks.push(settingsHTML`<article class="settings-dup-group"><div class="settings-dup-head"><strong>${esc(title)}</strong><span class="btn-row">${settingsBadge(group.verdict === "full" ? "完全重复" : "部分重复", group.verdict === "full" ? "warn" : "info")}${settingsBadge(settingsT("可清理 {files} 首 · {size}", { files: settingsNumber(group.drop_files || 0), size: settingsVolumeSize(group.drop_bytes || 0) }), "info")}</span></div><ul class="settings-dup-members">${lines}</ul></article>`);
+    const pending = groupKeys.length > 0;
+    let groupBtn = "";
+    if (pending) {
+      const gid = SETTINGS.dupGroups.length;
+      SETTINGS.dupGroups.push(groupKeys);
+      groupBtn = settingsButton("settings-dup-group", "本组全选", { admin: true, className: "ghost xs", id: String(gid) });
+    }
+    const block = settingsHTML`<article class="settings-dup-group"><div class="settings-dup-head"><strong>${esc(title)}</strong><span class="btn-row">${settingsBadge(group.verdict === "full" ? "完全重复" : "部分重复", group.verdict === "full" ? "warn" : "info")}${settingsBadge(settingsT("可清理 {files} 首 · {size}", { files: settingsNumber(group.drop_files || 0), size: settingsVolumeSize(group.drop_bytes || 0) }), "info")}${groupBtn}</span></div><ul class="settings-dup-members">${lines}</ul></article>`;
+    if (pending) blocks.push(block); else doneBlocks.push(block);
   }
   SETTINGS.dupRows = rows;
   if (review.truncated) blocks.push(settingsNote(settingsT("清单按可清理的体积排序，这里只显示前 {count} 组。", { count: settingsNumber(review.group_limit || groups.length) }), "warn"));
+  if (doneBlocks.length) blocks.push(settingsHTML`<details class="settings-dup-done"><summary>${esc(settingsT("已处理 {count} 组（展开查看）", { count: settingsNumber(doneBlocks.length) }))}</summary>${doneBlocks.join("")}</details>`);
   const picked = settingsDupSelected();
   const pressure = settingsDupPressureNote(picked);
   if (pressure) blocks.push(settingsNote(pressure, "warn"));
   const generated = Number(review.generated_at) > 0 ? settingsDate(Number(review.generated_at) * 1000, { dateStyle: "medium", timeStyle: "short" }) : "";
   const footer = [
     settingsButton("settings-dup-read", "重新读取", { icon: "refresh", admin: true, task: "dup-read", busyLabel: "正在读取…" }),
+    settingsButton("settings-dup-all", "全选待确认", { admin: true, className: "ghost sm" }),
+    settingsButton("settings-dup-none", "清空勾选", { admin: true, className: "ghost sm" }),
     settingsButton("settings-dup-exclude", "忽略所选目录…", { admin: true, task: "dup-apply", className: "danger sm", blocked: true }),
     settingsButton("settings-dup-dismiss", "所选标记为不重复", { admin: true, task: "dup-apply", blocked: true })
   ];
@@ -1199,6 +1213,20 @@ function settingsDupToggle(idx) {
   const key = settingsDupKey(member);
   if ($("#settings-dup-" + idx)?.checked) SETTINGS.dupPicked.add(key); else SETTINGS.dupPicked.delete(key);
   settingsDupCount(); settingsDupSyncButtons();
+}
+function settingsDupPickAll(on) {
+  for (const member of SETTINGS.dupRows || []) {
+    const key = settingsDupKey(member);
+    if (on) SETTINGS.dupPicked.add(key); else SETTINGS.dupPicked.delete(key);
+  }
+  settingsPaintDupDirs();
+}
+function settingsDupGroupToggle(gid) {
+  const keys = (SETTINGS.dupGroups || [])[Number(gid)];
+  if (!keys || !keys.length) return;
+  const on = !keys.every(key => SETTINGS.dupPicked.has(key));
+  for (const key of keys) { if (on) SETTINGS.dupPicked.add(key); else SETTINGS.dupPicked.delete(key); }
+  settingsPaintDupDirs();
 }
 async function settingsDupExclude() {
   const review = SETTINGS.dupReview;
@@ -2778,6 +2806,9 @@ Object.assign(ACT, {
   "settings-dup-exclude": () => settingsDupExclude(),
   "settings-dup-dismiss": () => settingsDupDismiss(false),
   "settings-dup-restore": () => settingsDupDismiss(true),
+  "settings-dup-all": () => settingsDupPickAll(true),
+  "settings-dup-none": () => settingsDupPickAll(false),
+  "settings-dup-group": el => settingsDupGroupToggle(el.dataset.id),
   "settings-backup": () => settingsBackup(),
   "settings-restore": () => settingsRestore(),
   "settings-cleanup": ds => settingsCleanup(ds.kind),
