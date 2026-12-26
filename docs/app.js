@@ -389,21 +389,6 @@
     });
   } else $$(".rv").forEach(function (el) { el.classList.add("in"); });
 
-  /* ─────────── hero install command tabs ─────────── */
-  var hcTabs = $$("#hero-cmd .hc-tab");
-  hcTabs.forEach(function (tab) {
-    tab.addEventListener("click", function () {
-      hcTabs.forEach(function (t) {
-        var on = t === tab;
-        t.classList.toggle("on", on);
-        t.setAttribute("aria-pressed", on ? "true" : "false");
-        var box = $("#hc-" + t.dataset.os);
-        if (box) box.hidden = !on;
-      });
-      Audio2.blip(660, .06, "sine", .07);
-    });
-  });
-
   /* ─────────── quick-check device chips ─────────── */
   var pickChips = $$(".pick-chip");
   pickChips.forEach(function (chip) {

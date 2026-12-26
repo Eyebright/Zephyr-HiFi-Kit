@@ -32,7 +32,7 @@
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="icon" href="favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
-<link rel="stylesheet" href="style.css?v=1.16-4">
+<link rel="stylesheet" href="style.css?v=1.16-5">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -518,20 +518,6 @@
       <h3>安装包下载 · v1.16</h3>
       <p>下载后请与发布页的 <code>SHA256SUMS</code> 核对；长说明、旗标与离线部署全部收在 INSTALL.md。</p>
     </div>
-    <div class="hero-cmd install-cmd rv" id="hero-cmd">
-      <div class="hc-tabs" role="group" aria-label="选择安装命令">
-        <button class="hc-tab on" type="button" data-os="linux" aria-pressed="true">Linux</button>
-        <button class="hc-tab" type="button" data-os="win" aria-pressed="false">Windows</button>
-      </div>
-      <div class="code" data-copy id="hc-linux">
-        <button class="copy" type="button" aria-label="复制 Linux 安装命令">复制</button>
-<pre><code>curl -fsSL https://zephyr.hk/install.sh | sudo bash</code></pre>
-      </div>
-      <div class="code" data-copy id="hc-win" hidden>
-        <button class="copy" type="button" aria-label="复制 Windows 安装命令">复制</button>
-<pre><code>powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://zephyr.hk/install.ps1 | iex"</code></pre>
-      </div>
-    </div>
     <div class="dl-duo">
       <div class="dl-card rv">
         <div class="dl-h">
@@ -612,14 +598,6 @@
         <span class="dl-go">写信</span>
       </a>
     </div>
-    <div class="share rv">
-      <div class="share-h">一键复制推荐语 <span>贴去论坛、群组、朋友圈即可分享</span></div>
-      <div class="share-grid">
-        <div class="code share-code" data-copy data-copy-text><span class="share-tag">短文案 · 朋友圈 / 微博</span><button class="copy" type="button" aria-label="复制短文案">复制</button><pre>发现一个开源自托管 HiFi 数播系统 Zephyr HiFi Kit：一套曲库多终端共用，FLAC / WAV 比特完美输出，支持 DSD DoP 与 MQA 直通，AirPlay / DLNA 音箱接得进，Linux / Windows / NAS 都能部署，内置 3 台终端免费授权。GitHub 搜 Zephyr-HiFi-Kit。</pre></div>
-        <div class="code share-code" data-copy data-copy-text><span class="share-tag">中长文案 · 群聊 / 论坛</span><button class="copy" type="button" aria-label="复制中长文案">复制</button><pre>推荐一套给烧友的开源 HiFi 数播系统 Zephyr HiFi Kit：一台服务器管全屋终端，每个房间独立队列、独立音量，共用同一份曲库。音质到位——FLAC、16/24-bit WAV 原生解码不经采样率转换，DSD 走 DoP（上限约 DSD256），MQA 识别后直通、由你的 DAC 展开。上手简单：Linux 一行命令、Windows 一键安装、群晖威联通直接拉 Docker 镜像；断网纯内网也能闭环收听。内置 3 台终端免费，不够可离线签发授权扩容，AGPL-3.0 完全开源。项目地址：https://zephyr.hk</pre></div>
-        <div class="code share-code" data-copy data-copy-text><span class="share-tag">硬核文案 · 发烧论坛</span><button class="copy" type="button" aria-label="复制硬核文案">复制</button><pre>Zephyr HiFi Kit v1.16 一手观察：服务端是纯 Go 单文件 + modernc SQLite 单文件（无 cgo），零运行时依赖；自研 ZAT 传输协议可选 TLS 三档策略（off / prefer / require）并支持 SPKI 指纹钉选，短暂断线秒级自动重连、播放继续；发布链全链路验签——制品由离线 GPG（ed25519）子密钥签名、stable.json 走 ed25519 清单，enforce 模式拒收未签名包；输出侧 Linux ALSA 直送、Android AAudio 比特完美，DoP 按设备开关、不支持自动回退 PCM 且全链路披露。对比订阅制多房间方案（如 Roon）：无订阅、曲库就是你自己的本地文件、可纯内网闭环；对比单机播放系统（如 Moode / Volumio）：多了多终端统一管理与逐终端授权。仓库：github.com/Eyebright/Zephyr-HiFi-Kit</pre></div>
-      </div>
-    </div>
   </div>
 </section>
 
@@ -666,6 +644,20 @@
   </div>
 </section>
 
+<!-- ══════════ SHARE / 一鍵複製推薦語 ══════════ -->
+<section class="sec">
+  <div class="wrap">
+    <div class="share rv">
+      <div class="share-h">一键复制推荐语 <span>贴去论坛、群组、朋友圈即可分享</span></div>
+      <div class="share-grid">
+        <div class="code share-code" data-copy data-copy-text><span class="share-tag">短文案 · 朋友圈 / 微博</span><button class="copy" type="button" aria-label="复制短文案">复制</button><pre>发现一个开源自托管 HiFi 数播系统 Zephyr HiFi Kit：一套曲库多终端共用，FLAC / WAV 比特完美输出，支持 DSD DoP 与 MQA 直通，AirPlay / DLNA 音箱接得进，Linux / Windows / NAS 都能部署，内置 3 台终端免费授权。GitHub 搜 Zephyr-HiFi-Kit。</pre></div>
+        <div class="code share-code" data-copy data-copy-text><span class="share-tag">中长文案 · 群聊 / 论坛</span><button class="copy" type="button" aria-label="复制中长文案">复制</button><pre>推荐一套给烧友的开源 HiFi 数播系统 Zephyr HiFi Kit：一台服务器管全屋终端，每个房间独立队列、独立音量，共用同一份曲库。音质到位——FLAC、16/24-bit WAV 原生解码不经采样率转换，DSD 走 DoP（上限约 DSD256），MQA 识别后直通、由你的 DAC 展开。上手简单：Linux 一行命令、Windows 一键安装、群晖威联通直接拉 Docker 镜像；断网纯内网也能闭环收听。内置 3 台终端免费，不够可离线签发授权扩容，AGPL-3.0 完全开源。项目地址：https://zephyr.hk</pre></div>
+        <div class="code share-code" data-copy data-copy-text><span class="share-tag">硬核文案 · 发烧论坛</span><button class="copy" type="button" aria-label="复制硬核文案">复制</button><pre>Zephyr HiFi Kit v1.16 一手观察：服务端是纯 Go 单文件 + modernc SQLite 单文件（无 cgo），零运行时依赖；自研 ZAT 传输协议可选 TLS 三档策略（off / prefer / require）并支持 SPKI 指纹钉选，短暂断线秒级自动重连、播放继续；发布链全链路验签——制品由离线 GPG（ed25519）子密钥签名、stable.json 走 ed25519 清单，enforce 模式拒收未签名包；输出侧 Linux ALSA 直送、Android AAudio 比特完美，DoP 按设备开关、不支持自动回退 PCM 且全链路披露。对比订阅制多房间方案（如 Roon）：无订阅、曲库就是你自己的本地文件、可纯内网闭环；对比单机播放系统（如 Moode / Volumio）：多了多终端统一管理与逐终端授权。仓库：github.com/Eyebright/Zephyr-HiFi-Kit</pre></div>
+      </div>
+    </div>
+  </div>
+</section>
+
 </main>
 
 <footer class="foot">
@@ -700,6 +692,6 @@
 <div class="toast-root" id="toast-root" aria-live="polite"></div>
 
 <script src="bgm/config.js"></script>
-<script src="app.js?v=1.16-3"></script>
+<script src="app.js?v=1.16-5"></script>
 </body>
 </html>

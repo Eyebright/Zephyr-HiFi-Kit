@@ -32,7 +32,7 @@
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="icon" href="favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
-<link rel="stylesheet" href="style.css?v=1.16-4">
+<link rel="stylesheet" href="style.css?v=1.16-5">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -518,20 +518,6 @@
       <h3>Downloads · v1.16</h3>
       <p>Check every download against the <code>SHA256SUMS</code> on the release page; the long guide, flags and offline deployment all live in INSTALL.md.</p>
     </div>
-    <div class="hero-cmd install-cmd rv" id="hero-cmd">
-      <div class="hc-tabs" role="group" aria-label="Choose install command">
-        <button class="hc-tab on" type="button" data-os="linux" aria-pressed="true">Linux</button>
-        <button class="hc-tab" type="button" data-os="win" aria-pressed="false">Windows</button>
-      </div>
-      <div class="code" data-copy id="hc-linux">
-        <button class="copy" type="button" aria-label="Copy the Linux install command">Copy</button>
-<pre><code>curl -fsSL https://zephyr.hk/install.sh | sudo bash</code></pre>
-      </div>
-      <div class="code" data-copy id="hc-win" hidden>
-        <button class="copy" type="button" aria-label="Copy the Windows install command">Copy</button>
-<pre><code>powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://zephyr.hk/install.ps1 | iex"</code></pre>
-      </div>
-    </div>
     <div class="dl-duo">
       <div class="dl-card rv">
         <div class="dl-h">
@@ -612,14 +598,6 @@
         <span class="dl-go">Email</span>
       </a>
     </div>
-    <div class="share rv">
-      <div class="share-h">One-click share blurbs <span>paste them into a forum, group chat or status update</span></div>
-      <div class="share-grid">
-        <div class="code share-code" data-copy data-copy-text><span class="share-tag">Short · social post</span><button class="copy" type="button" aria-label="Copy short blurb">Copy</button><pre>Found an open-source self-hosted HiFi streamer: Zephyr HiFi Kit — one library, every room. Bit-perfect FLAC/WAV, DSD via DoP, MQA passthrough to your DAC, AirPlay and DLNA speakers welcome, deploys on Linux / Windows / NAS. 3 terminals licensed free. Search Zephyr-HiFi-Kit on GitHub.</pre></div>
-        <div class="code share-code" data-copy data-copy-text><span class="share-tag">Medium · group chat / forum</span><button class="copy" type="button" aria-label="Copy medium blurb">Copy</button><pre>For the audio folks: Zephyr HiFi Kit is an open-source multi-room HiFi system. One server runs every room — independent queue and volume per terminal, a single shared library. Bit-perfect end to end: native FLAC / 16-24-bit WAV with no resampling, DSD over DoP (up to roughly DSD256), MQA passed through for your DAC to unfold. Up in minutes: one curl on Linux, one click on Windows, Docker image for Synology / QNAP; it also works fully closed on a LAN. 3 terminals built in, extra seats issued offline, AGPL-3.0. https://zephyr.hk</pre></div>
-        <div class="code share-code" data-copy data-copy-text><span class="share-tag">Deep dive · enthusiast forum</span><button class="copy" type="button" aria-label="Copy technical blurb">Copy</button><pre>Notes from running Zephyr HiFi Kit v1.16: single-binary Go server with modernc SQLite (no cgo, no runtime deps); the in-house ZAT transport offers TLS policy off / prefer / require plus SPKI pinning, with second-level reconnect so playback continues after a brief drop; the whole release chain is verified — artifacts signed by an offline GPG (ed25519) subkey, stable.json via an ed25519 manifest, enforce mode rejects unsigned packages; ALSA direct-out on Linux, AAudio bit-perfect on Android, DoP per device with automatic PCM fallback and full-chain disclosure. vs subscription multi-room platforms (e.g. Roon): no subscription, the files stay yours, runs on a closed LAN; vs single-box players (e.g. Moode / Volumio): adds fleet-wide terminal management and per-device licensing. github.com/Eyebright/Zephyr-HiFi-Kit</pre></div>
-      </div>
-    </div>
   </div>
 </section>
 
@@ -666,6 +644,20 @@
   </div>
 </section>
 
+<!-- ══════════ SHARE / 一鍵複製推薦語 ══════════ -->
+<section class="sec">
+  <div class="wrap">
+    <div class="share rv">
+      <div class="share-h">One-click share blurbs <span>paste them into a forum, group chat or status update</span></div>
+      <div class="share-grid">
+        <div class="code share-code" data-copy data-copy-text><span class="share-tag">Short · social post</span><button class="copy" type="button" aria-label="Copy short blurb">Copy</button><pre>Found an open-source self-hosted HiFi streamer: Zephyr HiFi Kit — one library, every room. Bit-perfect FLAC/WAV, DSD via DoP, MQA passthrough to your DAC, AirPlay and DLNA speakers welcome, deploys on Linux / Windows / NAS. 3 terminals licensed free. Search Zephyr-HiFi-Kit on GitHub.</pre></div>
+        <div class="code share-code" data-copy data-copy-text><span class="share-tag">Medium · group chat / forum</span><button class="copy" type="button" aria-label="Copy medium blurb">Copy</button><pre>For the audio folks: Zephyr HiFi Kit is an open-source multi-room HiFi system. One server runs every room — independent queue and volume per terminal, a single shared library. Bit-perfect end to end: native FLAC / 16-24-bit WAV with no resampling, DSD over DoP (up to roughly DSD256), MQA passed through for your DAC to unfold. Up in minutes: one curl on Linux, one click on Windows, Docker image for Synology / QNAP; it also works fully closed on a LAN. 3 terminals built in, extra seats issued offline, AGPL-3.0. https://zephyr.hk</pre></div>
+        <div class="code share-code" data-copy data-copy-text><span class="share-tag">Deep dive · enthusiast forum</span><button class="copy" type="button" aria-label="Copy technical blurb">Copy</button><pre>Notes from running Zephyr HiFi Kit v1.16: single-binary Go server with modernc SQLite (no cgo, no runtime deps); the in-house ZAT transport offers TLS policy off / prefer / require plus SPKI pinning, with second-level reconnect so playback continues after a brief drop; the whole release chain is verified — artifacts signed by an offline GPG (ed25519) subkey, stable.json via an ed25519 manifest, enforce mode rejects unsigned packages; ALSA direct-out on Linux, AAudio bit-perfect on Android, DoP per device with automatic PCM fallback and full-chain disclosure. vs subscription multi-room platforms (e.g. Roon): no subscription, the files stay yours, runs on a closed LAN; vs single-box players (e.g. Moode / Volumio): adds fleet-wide terminal management and per-device licensing. github.com/Eyebright/Zephyr-HiFi-Kit</pre></div>
+      </div>
+    </div>
+  </div>
+</section>
+
 </main>
 
 <footer class="foot">
@@ -700,6 +692,6 @@
 <div class="toast-root" id="toast-root" aria-live="polite"></div>
 
 <script src="bgm/config.js"></script>
-<script src="app.js?v=1.16-3"></script>
+<script src="app.js?v=1.16-5"></script>
 </body>
 </html>
