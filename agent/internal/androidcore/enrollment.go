@@ -51,7 +51,7 @@ func EnrollmentInfoJSON() string {
 // server's terminal center lists it for one-click approval and the phone never
 // has to type a pairing code. enrollment.Run returns as soon as the device is
 // registered, and its watcher stops the advertisement within a poll of the
-// claim; the numeric code stays as the fallback when mDNS is blocked.
+// claim.
 func (c *Core) RunEnrollment(ctx context.Context) {
 	enrollment.Run(ctx, enrollment.Settings{
 		DataDir: c.cfg.DataDir, ListenAddr: "0.0.0.0:0", MachineID: c.machineID,

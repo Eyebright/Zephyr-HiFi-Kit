@@ -2104,7 +2104,7 @@ function tickWzCountdown() {
 }
 async function wzReissue() {
   try {
-    const r = await api("POST", "/nodes/token", { ttl_seconds: WZ.ttl, arch: WZ.arch, digits: WZ.arch === "android" ? 8 : 0 });
+    const r = await api("POST", "/nodes/token", { ttl_seconds: WZ.ttl });
     WZ.token = r.token; WZ.expiresAt = ts(r.expires_at) || (Math.floor(Date.now() / 1000) + WZ.ttl);
     renderWizard(); startWzPolls();
   } catch (e) { toast(e.message, "err"); }

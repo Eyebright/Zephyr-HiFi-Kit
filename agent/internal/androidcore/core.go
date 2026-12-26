@@ -244,27 +244,11 @@ func (c *Core) cachedPolicy() serverclient.Policy {
 	return c.policy
 }
 
-// numericCode reports whether s is a 6-8 digit Android registration code.
-func numericCode(s string) bool {
-	if len(s) < 6 || len(s) > 8 {
-		return false
-	}
-	for _, r := range s {
-		if r < '0' || r > '9' {
-			return false
-		}
-	}
-	return true
-}
-
 // Register consumes the one-time token on first launch.
 func (c *Core) Register(ctx context.Context) error {
 	s := c.st.Snapshot()
 	if s.Registered || c.cfg.Token == "" {
 		return nil
-	}
-	if !numericCode(c.cfg.Token) {
-		return fmt.Errorf("registration code must be 6-8 digits")
 	}
 	m := c.sys.Sample()
 	alias := c.cfg.Alias

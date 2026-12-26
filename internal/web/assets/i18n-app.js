@@ -45,7 +45,6 @@ I18n.register("app", {
   eqReset: ["重置为平直", "重置為平直", "Reset to flat"],
   eqBypass: ["位完美播放中，EQ 已旁路", "位完美播放中，EQ 已旁路", "Bit-perfect playback: EQ bypassed"],
   eqLoadFailed: ["EQ 配置读取失败", "EQ 設定讀取失敗", "Could not load EQ config"],
-  androidNumericHint: ["安卓端输入该 6–8 位数字验证码完成注册，无需长令牌", "安卓端輸入該 6–8 位數字驗證碼完成註冊，無需長權杖", "Enter this 6–8 digit code on Android to register; no long token needed"],
   eqMode: ["均衡类型", "均衡類型", "EQ type"],
   eqGraphic: ["图形 EQ", "圖形 EQ", "Graphic EQ"],
   eqPeq: ["参数 EQ (PEQ)", "參數 EQ (PEQ)", "Parametric EQ"],

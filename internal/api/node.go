@@ -15,27 +15,14 @@ import (
 
 func (a *API) issueToken(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		TTLSeconds int    `json:"ttl_seconds"`
-		Digits     int    `json:"digits"`
-		Arch       string `json:"arch"`
+		TTLSeconds int `json:"ttl_seconds"`
 	}
 	_ = decode(r, &body)
 	ttl := 30 * time.Minute
 	if body.TTLSeconds > 0 {
 		ttl = time.Duration(body.TTLSeconds) * time.Second
 	}
-	var token string
-	var exp int64
-	var err error
-	if body.Digits > 0 || body.Arch == "android" {
-		digits := body.Digits
-		if digits == 0 {
-			digits = 8
-		}
-		token, exp, err = a.nodes.IssueNumericToken(ttl, digits)
-	} else {
-		token, exp, err = a.nodes.IssueToken(ttl)
-	}
+	token, exp, err := a.nodes.IssueToken(ttl)
 	if err != nil {
 		fail(w, err)
 		return
@@ -43,8 +30,8 @@ func (a *API) issueToken(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"token": token, "expires_at": exp,
 		// The console is often opened on loopback or an mDNS name, neither of which
-		// a terminal can assume it can reach, so the install command is built from
-		// the same candidate list as the SSH installer.
+		// a terminal can assume it can reach, so the SSH installer is handed the
+		// same candidate list as the terminal-facing address probe.
 		"server_url": a.preferredServerURL(r), "server_urls": a.installServerURLList(r),
 	})
 }
@@ -96,20 +83,6 @@ func (a *API) registerNode(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, http.StatusUnauthorized, "register_failed", err.Error(), "")
 		return
-	}
-	// Android terminals pair with a short numeric code and have no operator
-	// console step, so registration grants a seat automatically while seats
-	// remain. Seat-full nodes stay unauthorized and can be granted manually.
-	if req.Arch == "android" {
-		a.seatMu.Lock()
-		if seats, _, lerr := a.lic.SeatLimit(); lerr == nil {
-			if used, uerr := a.nodes.AuthorizedCount(); uerr == nil && used < seats {
-				if serr := a.nodes.SetAuthorized(n.NodeID, true); serr == nil {
-					n.Authorized = true
-				}
-			}
-		}
-		a.seatMu.Unlock()
 	}
 	// The one-time console secret is returned only here; node JSON never
 	// carries it afterwards.
