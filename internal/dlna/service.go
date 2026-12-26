@@ -20,6 +20,11 @@ import (
 // would otherwise reappear in the device list every minute forever.
 const ignoreTTL = 24 * time.Hour
 
+// searchBudget bounds one on-demand discovery round. The console's search button and the
+// refresh probe run a round in the background under this budget rather than holding an HTTP
+// request open for the whole multicast window.
+const searchBudget = 15 * time.Second
+
 // ErrNotFound means a renderer is neither on the candidate list nor remembered.
 var ErrNotFound = errors.New("dlna: renderer is not on the candidate list")
 
@@ -57,13 +62,22 @@ type Service struct {
 	// from search so a pass that found everything on multicast sends nothing else.
 	searchHosts func(context.Context, []string) ([]advertisement, error)
 
-	// searchMu serialises on-demand searches against the scheduled one.
-	searchMu sync.Mutex
-
 	mu       sync.Mutex
 	onChange func()
 	pending  map[string]*Renderer
 	ignored  map[string]int64
+	// searching is true while any round is in flight — scheduled, on-demand or a refresh
+	// probe. It is the single-flight guard: a second request attaches to the running round
+	// instead of opening a duplicate set of sockets for the same answer.
+	searching bool
+	// searchRequested marks that an operator-facing search (the button or a refresh probe)
+	// wants to be told when the round lands. A scheduled round that nobody asked for stays
+	// silent, so a quiet minute costs the console no inventory reload.
+	searchRequested bool
+	// lastPass is the unix time of the last completed round, 0 before the first one. It is
+	// what lets the merged list tell "no renderers found" from "the search has not run yet",
+	// and what the refresh probe reads to decide whether the rows are stale enough to re-probe.
+	lastPass int64
 	// caps keeps the last protocol-info answer per renderer. It is what stops one SOAP round
 	// trip from becoming a per-pass habit, and it is how an approved device this process never
 	// saw as a candidate still gets its formats filled in rather than staying blank forever.
@@ -135,7 +149,7 @@ func (s *Service) unlockAndNotify(changed bool) {
 
 // Run searches once immediately and then on the interval until the context ends.
 func (s *Service) Run(ctx context.Context) {
-	s.pass(ctx)
+	s.Search(ctx)
 	t := time.NewTicker(s.interval)
 	defer t.Stop()
 	for {
@@ -143,18 +157,93 @@ func (s *Service) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			s.pass(ctx)
+			s.Search(ctx)
 		}
 	}
 }
 
-// Search runs one discovery round when asked instead of on the tick, so the console's
-// "重新搜索" gives an answer in seconds rather than at the next scheduled pass. It is
-// serialised: two overlapping searches would open twice the sockets for the same result.
+// Search runs one discovery round synchronously. The scheduled loop uses it; a round already
+// in flight is skipped rather than duplicated, because two overlapping searches would open
+// twice the sockets for the same result. It announces nothing on its own: only the inventory
+// changes a round makes fire the callback, so a quiet pass costs the console no reload.
 func (s *Service) Search(ctx context.Context) {
-	s.searchMu.Lock()
-	defer s.searchMu.Unlock()
+	if !s.beginRound(false) {
+		return
+	}
 	s.pass(ctx)
+	s.endRound()
+}
+
+// SearchAsync kicks one discovery round in the background and returns at once, so the console's
+// search button and the refresh probe never wait on the multicast window. When a round is already
+// in flight the request attaches to it: that round's completion is announced, so the caller still
+// learns when the answer landed. It reports whether it started a round of its own.
+func (s *Service) SearchAsync() bool {
+	if !s.beginRound(true) {
+		return false
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), searchBudget)
+		defer cancel()
+		s.pass(ctx)
+		s.endRound()
+	}()
+	return true
+}
+
+// Searching reports whether a discovery round is in flight right now.
+func (s *Service) Searching() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.searching
+}
+
+// LastPass is the unix time of the last completed round, 0 before the first one.
+func (s *Service) LastPass() int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lastPass
+}
+
+// beginRound reserves the single in-flight slot. announce marks an operator-facing search whose
+// start and finish the console should hear about; a scheduled round passes false and stays silent.
+// When the slot is taken an announced request still registers itself, so the running round's finish
+// is announced on its behalf. The callback fires outside the lock because it may reenter List.
+func (s *Service) beginRound(announce bool) bool {
+	s.mu.Lock()
+	if s.searching {
+		if announce {
+			s.searchRequested = true
+		}
+		s.mu.Unlock()
+		return false
+	}
+	s.searching = true
+	if announce {
+		s.searchRequested = true
+	}
+	fn := s.onChange
+	s.mu.Unlock()
+	if announce && fn != nil {
+		fn()
+	}
+	return true
+}
+
+// endRound releases the slot, records the completion time, and announces the finish when an
+// operator-facing search asked for it. Inventory changes a round made have already fired their own
+// notifications; this is the extra "the search you asked for is done" signal.
+func (s *Service) endRound() {
+	s.mu.Lock()
+	s.searching = false
+	s.lastPass = s.now().Unix()
+	requested := s.searchRequested
+	s.searchRequested = false
+	fn := s.onChange
+	s.mu.Unlock()
+	if requested && fn != nil {
+		fn()
+	}
 }
 
 // pass runs one discovery round.

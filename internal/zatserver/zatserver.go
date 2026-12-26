@@ -30,6 +30,7 @@ import (
 	"hifihub/server/internal/decode"
 	"hifihub/server/internal/dlna"
 	"hifihub/server/internal/dsp"
+	"hifihub/server/internal/eversolo"
 	"hifihub/server/internal/library"
 	"hifihub/server/internal/localaudio"
 	"hifihub/server/internal/metrics"
@@ -69,6 +70,10 @@ type PlayDevice struct {
 	// driven by an agent; "dlna" is a renderer the server tells to pull a stream, and
 	// the console labels it as one.
 	Transport string `json:"transport,omitempty"`
+	// Eos is set when the output is an Eversolo streamer's native engine and a
+	// play is live: what the DAC-facing output actually reports, and whether
+	// that counts as bit-perfect. It is read-only telemetry riding the play.
+	Eos *eversolo.Verdict `json:"eos,omitempty"`
 }
 
 type PlayStatus struct {
@@ -91,6 +96,12 @@ type PlayStatus struct {
 	State      string `json:"state"`
 	PTS        uint64 `json:"pts"`
 	BufferMS   int    `json:"buffer_ms"`
+	// BufferKnown says whether BufferMS is a measurement at all. A ZAT terminal
+	// reports its own level and the server-side sink measures it; a UPnP renderer
+	// never tells us anything, so its zero means "unknown" rather than "empty
+	// pipe". The console hides the meter on false, because a red 0 ms reads as an
+	// underrun on a device that simply cannot report.
+	BufferKnown bool `json:"buffer_known"`
 	// QueueMS and HwMS are the terminal's own stages: PCM received and not yet
 	// handed to the device, and PCM the device holds before it becomes sound.
 	// BufferedMS is the server's end-to-end water level — those stages plus what
@@ -459,6 +470,10 @@ type endpoint struct {
 	state     zat.State
 	pts       uint64
 	bufferMS  int
+	// bufferKnown is set by the only two sources that actually measure the level:
+	// a terminal STATUS report and the server-local sink. Endpoints that stand for
+	// a UPnP renderer leave it false, so their zero buffer is not shown as 0 ms.
+	bufferKnown bool
 	// queueMS and hwMS are the two stages the terminal split bufferMS into, kept
 	// separately so the console can tell a network backlog from a DAC that is
 	// simply slow to drain. A terminal predating the split leaves them zero and
@@ -540,6 +555,9 @@ type playState struct {
 	// position bookkeeping behind it. A renderer takes no frames, so nothing here is consulted
 	// by the pump — it is consulted by the poll that asks the device where it has got to.
 	dlna *dlnaSession
+	// eos carries the live bit-perfect verdict read from the player's own
+	// output stage (Eversolo streamers only), guarded by ps.mu like the rest.
+	eos eversolo.Verdict
 
 	mu       sync.Mutex
 	paused   bool
@@ -722,6 +740,10 @@ func (e *endpoint) resetPacing(bytesPerMS int) {
 	e.mu.Lock()
 	e.bytesPerMS = bytesPerMS
 	e.bufferMS = 0
+	// A pacing reset throws the level away rather than measuring it: until the next
+	// STATUS (or the local sink's next poll) we simply do not know how full the
+	// pipe is, and the console should not draw a red 0 ms for that.
+	e.bufferKnown = false
 	e.queueMS, e.hwMS = 0, 0
 	e.sentSince = 0
 	e.paceBlocked = false
@@ -1280,6 +1302,7 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 		TrackID: trackID, Title: track.Title, Artist: track.Artist, Album: track.Album,
 		DurationMS: track.DurationMS, Codec: track.Codec, Rate: format.Rate, Channels: format.Channels,
 		SourceRate: track.Rate, SourceBits: track.Bits, BitRate: track.EffectiveBitRate(),
+		CoverURL: coverPath(track),
 		MQA: track.MQA, DoP: dop, DSDRate: dsdRate,
 	}
 	device := target.HW
@@ -2366,6 +2389,7 @@ func (s *Server) StatusDevice(nodeID, deviceKey string) (PlayStatus, error) {
 	st.State = string(e.state)
 	st.PTS = e.pts
 	st.BufferMS = e.bufferMS
+	st.BufferKnown = e.bufferKnown
 	st.QueueMS, st.HwMS = e.queueMS, e.hwMS
 	st.Underruns = e.underruns
 	st.TrackID = e.trackID

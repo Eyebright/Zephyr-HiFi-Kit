@@ -67,6 +67,21 @@ func (st *Store) SetRegistration(nodeID, alias, arch, secret string) error {
 	return nil
 }
 
+// ClearRegistration forgets the node identity so the device advertises for a
+// fresh claim again. Used when a stored registration points at no reachable
+// server endpoint (a pairing that never completed its first heartbeat).
+func (st *Store) ClearRegistration() error {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	next := st.s
+	next.NodeID, next.Alias, next.Secret, next.Registered = "", "", "", false
+	if err := st.saveState(next); err != nil {
+		return err
+	}
+	st.s = next
+	return nil
+}
+
 // Snapshot returns a copy of the current state.
 func (st *Store) Snapshot() model.State {
 	st.mu.Lock()

@@ -22,7 +22,7 @@ function harness() {
     __api: async (method, route, body) => {
       h.calls.push({ method, route, body });
       if (h.override) { const value = await h.override(method, route, body); if (value !== undefined) return value; }
-      if (method === "POST" && route === "/dlna/search") return h.network;
+      if (method === "POST" && /^\/(dlna|airplay)\/search$/.test(route)) return { searching: true, started: true, last_pass: 0 };
       if (method === "POST" && /^\/(dlna|airplay)\/devices\/[^/]+\/ignore$/.test(route)) return { ignored: true };
       if (method === "DELETE" && /^\/(dlna|airplay)\/devices\//.test(route)) return { removed: true };
       if (method === "POST" && /^\/nodes\/[^/]+\/devices\/[^/]+\/activate$/.test(route)) return { ok: true };
@@ -1654,33 +1654,45 @@ test("a failed network action stays on the row instead of dropping the device", 
   assert.match(html, /data-act="tc-network-ignore"/, "and it can be retried");
 });
 
-test("the manual search waits for the server round and repaints from the merged list", async () => {
+test("the manual search is accepted at once and converges when the background round lands", async () => {
   const h = await networkHarness([], []);
-  const gate = deferred();
-  h.override = (method, route) => { if (method === "POST" && route === "/dlna/search") return gate.promise; };
+  // The POST only accepts the round (202); the discovery runs in the background. While it runs the
+  // merged list reports searching, so the button stays in its searching state and cannot be pressed twice.
+  h.network = { dlna: true, airplay: false, searching: true, devices: [], candidates: [] };
   h.calls.length = 0;
-  const work = h.run("searchTerminalNetwork()");
-  assert.match(h.elements.get("#tc-network").innerHTML, /data-act="tc-network-search" disabled/, "the button cannot be pressed twice while the search runs");
-  h.network = { dlna: true, airplay: false, devices: [networkDeviceRow()], candidates: [] };
-  gate.resolve({ ok: true });
-  await work;
-  assert.deepEqual(h.calls.filter(c => c.route !== "/settings/session").map(c => c.method + " " + c.route), ["POST /dlna/search", "GET /devices/network"], "the merged list is reread rather than guessed from one transport's reply");
+  await h.run("searchTerminalNetwork()");
+  assert.deepEqual(h.calls.filter(c => c.route !== "/settings/session").map(c => c.method + " " + c.route), ["POST /dlna/search", "GET /devices/network"], "the accept is followed by a read of the merged list, not a wait on the round");
+  assert.match(h.elements.get("#tc-network").innerHTML, /data-act="tc-network-search" disabled/, "the button cannot be pressed twice while the round runs");
+  assert.match(h.elements.get("#tc-network").innerHTML, /正在搜索/, "the button says the search is running");
+  assert.equal(h.run("TC.network.searching"), true);
+  // The round lands: the server reports searching false and the found device. The next read — driven by
+  // the devices event or the fallback poll — clears the button and repaints from the answer.
+  h.network = { dlna: true, airplay: false, searching: false, devices: [networkDeviceRow()], candidates: [] };
+  await h.run("refreshTerminalNetwork()");
+  assert.equal(h.run("TC.network.searching"), false);
   assert.equal(h.run("TC.network.devices.length"), 1);
   assert.doesNotMatch(h.elements.get("#tc-network").innerHTML, /data-act="tc-network-search" disabled/);
-  h.network = { dlna: false, airplay: true, devices: [networkDeviceRow({ kind: "airplay", node_id: "airplay-1", hw: "airplay", enabled: true })], candidates: [] };
+
+  // One button for one card: an AirPlay-only server keeps the button and the press becomes an
+  // /airplay/search accept, then the same merged-list convergence.
+  h.network = { dlna: false, airplay: true, searching: false, devices: [networkDeviceRow({ kind: "airplay", node_id: "airplay-1", hw: "airplay", enabled: true })], candidates: [] };
   await h.run("refreshTerminalCenter()");
-  // One button for one card: a speaker switched on thirty seconds ago should answer the operator now
-  // rather than at the next scheduled browse pass, so an AirPlay-only server keeps the button and the
-  // press becomes an /airplay/search round.
   assert.match(h.elements.get("#tc-network").innerHTML, /data-act="tc-network-search"/, "the AirPlay pass is what the button asks for when DLNA is off");
-  const airplayGate = deferred();
-  h.override = (method, route) => { if (method === "POST" && route === "/airplay/search") return airplayGate.promise; };
+  h.network.searching = true;
   h.calls.length = 0;
-  const airplayWork = h.run("searchTerminalNetwork()");
+  await h.run("searchTerminalNetwork()");
   assert.match(h.elements.get("#tc-network").innerHTML, /data-act="tc-network-search" disabled/, "the same single-press rule covers the AirPlay round");
-  airplayGate.resolve({ ok: true });
-  await airplayWork;
   assert.deepEqual(h.calls.filter(c => c.route !== "/settings/session").map(c => c.method + " " + c.route), ["POST /airplay/search", "GET /devices/network"], "a server without DLNA still rereads the merged list instead of guessing");
+});
+
+test("a scheduled round running server-side does not latch the search button", async () => {
+  // The server may be mid-round on its own schedule; the button reflects the operator's own search,
+  // so a searching flag the operator did not ask for must not disable the button or show "searching".
+  const h = await networkHarness([networkDeviceRow()], []);
+  h.network = { dlna: true, airplay: false, searching: true, devices: [networkDeviceRow()], candidates: [] };
+  await h.run("refreshTerminalNetwork()");
+  assert.equal(h.run("TC.network.searching"), false, "a round the operator did not start is not their search");
+  assert.doesNotMatch(h.elements.get("#tc-network").innerHTML, /data-act="tc-network-search" disabled/);
 });
 
 test("the card names the address devices pull audio from", async () => {

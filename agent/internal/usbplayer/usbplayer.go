@@ -26,6 +26,7 @@ type Request struct {
 type Response struct {
 	FD              int    `json:"fd"`
 	Endpoint        int    `json:"endpoint"`
+	FeedbackEndpoint int   `json:"feedback_endpoint"`
 	Rate            int    `json:"rate"`
 	Channels        int    `json:"channels"`
 	Subslot         int    `json:"subslot"`

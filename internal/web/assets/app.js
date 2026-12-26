@@ -2250,6 +2250,27 @@ async function queueClear(deviceKey) {
 // only the unplayed suffix is dropped. Whole-table overwrite with the cursor
 // unchanged keeps the queue invariant, and the device simply stops when the
 // current track ends, so no stop request belongs here.
+// 1.11 把「清空」拆成两选弹层，可现场真正想做的两件事一眼就能分辨：点一下丢掉后面
+// 未播放的尾段，双击整表清空——弹层反而多一次展开。于是改回单按钮 + 双击判定窗：
+// 第一次点击只挂 260ms 定时器，窗口内再点一次就取消定时器并清空整表。判定窗不能省：
+// 若首次点击立即生效，双击的人会先收到「未播放的曲目已清空」再收到「已清空」，等于
+// 替他们做了一个本不打算做的动作。
+let PLY_CLEAR_PENDING = null, PLY_CLEAR_TIMER = 0;
+const PLY_CLEAR_DBL_MS = 260;
+function plyClear(deviceKey) {
+  if (!deviceKey) return;
+  if (PLY_CLEAR_PENDING === deviceKey) {
+    clearTimeout(PLY_CLEAR_TIMER);
+    PLY_CLEAR_PENDING = null;
+    return queueClear(deviceKey);
+  }
+  clearTimeout(PLY_CLEAR_TIMER);
+  PLY_CLEAR_PENDING = deviceKey;
+  PLY_CLEAR_TIMER = setTimeout(() => {
+    PLY_CLEAR_PENDING = null;
+    queueClearPending(deviceKey);
+  }, PLY_CLEAR_DBL_MS);
+}
 async function queueClearPending(deviceKey) {
   closeSleepPopovers();
   const q = S.nodeQueue[deviceKey];
@@ -4430,7 +4451,9 @@ function paintTrackPlay() {
           <span class="pp-name truncate">${esc(playbackDeviceLabel(d, TP.devices))}</span>
           <span class="pp-meta">${esc(meta)}</span>
         </span>
-        <span class="pp-badges">${d.transport === "dlna" ? badge(appT("ppRenderer"), "info") : ""}</span>
+        <span class="pp-badges">${d.transport === "dlna" ? badge(appT("ppRenderer"), "info") : ""}${d.eos ? (d.eos.bit_perfect
+          ? badge(appT("ppEosOk", { rate: Math.round((d.eos.out_rate || 0) / 1000), bits: (d.eos.in_bits || d.eos.out_bits) ? " · " + (d.eos.in_bits || d.eos.out_bits) + "bit" : "" }), "ok")
+          : badge(appT("ppEosNo", { why: appT("ppEosWhy" + (d.eos.reason || "pending")) }), "warn")) : ""}</span>
       </button>`;
     };
     if (TP.devices.length > 12) {
@@ -4631,6 +4654,13 @@ function albumPageFolder(tracks) {
     while (n < common.length && n < dirs[i].length && common[n] === dirs[i][n]) n++;
     common = common.slice(0, n);
   }
+  // rel_path 记在网盘的账号根上，而实时浏览与面包屑说的是「源内的路径」。不剥掉源根，
+  // 专辑页跳过去看到的面包屑就成了 ★★母带… / apps / HibyMusic / MUSIC / ★★母带… 这种
+  // 像叠了两层的目录——服务端虽然容得下两种口径，展示层仍要把源根去掉，让用户落在
+  // 专辑真正所在的那个文件夹上。本地与 SMB 源没有 remote_path，逐段比对不成立即原样保留。
+  const src = albumSourceRecord(sourceID);
+  const root = String((src && (src.remote_path || src.root_path)) || "").replace(/\\/g, "/").split("/").filter(Boolean);
+  if (root.length && root.every((seg, i) => common[i] === seg)) common = common.slice(root.length);
   return { sourceID, directory: common.join("/") };
 }
 function albumSourceName(source, fallback) {
@@ -5950,11 +5980,7 @@ function playerShell() {
       <button class="btn xs ghost ${PLY.addOpen ? "active" : ""}" id="ply-add-toggle" data-act="ply-add-toggle" aria-controls="ply-add" aria-expanded="${PLY.addOpen}">${icon(PLY.addOpen ? "minus" : "plus", 12)} ${appH("m870")}</button>
       <button class="btn xs ghost" id="ply-handoff-toggle" data-act="ply-handoff-toggle" aria-controls="ply-handoff" aria-expanded="false">${icon("send", 12)} ${appH("plyHandoff")}</button>
       <button class="btn xs ghost" id="ply-save" data-act="ply-save">${icon("layers", 12)} ${appH("m871")}</button>
-      <details class="pop pb-clear" id="ply-clear-wrap"><summary title="${appH("plyClearTitle")}" aria-label="${appH("plyClearTitle")}">${icon("trash", 12)} ${appH("m872")}</summary><div class="pop-menu pb-clear-menu" role="menu">
-        <div class="pop-head">${appH("plyClearHead")}</div>
-        <button class="pop-item danger" role="menuitem" data-act="queue-clear-all" data-id="${esc(deviceKey)}">${icon("trash", 13)}<span>${appH("plyClearAll")}</span></button>
-        <button class="pop-item" role="menuitem" data-act="queue-clear-pending" data-id="${esc(deviceKey)}">${icon("minus", 13)}<span>${appH("plyClearPending")}</span></button>
-      </div></details>
+      <button class="btn xs ghost" id="ply-clear" data-act="ply-clear" data-id="${esc(deviceKey)}" title="${appH("plyClearTitle")}" aria-label="${appH("plyClearTitle")}">${icon("trash", 12)} ${appH("m872")}</button>
     </div>
     <div id="ply-handoff" class="ply-handoff hidden"></div>
     <div id="ply-add" class="ply-add ${PLY.addOpen ? "" : "hidden"}">
@@ -6827,7 +6853,11 @@ function underrunTip(nodeArch) {
 // reporting and pacing, but is deliberately not surfaced in the interface.
 const PLY_BUFFER_FULL_MS = 2000;
 function bufferMeterHtml(p, active) {
-  if (!active || !p) return "";
+  // buffer_known=false means the sink cannot report a level at all — a UPnP
+  // renderer takes the stream and never tells us its pipe. Drawing that as a red
+  // "0 ms" reads as an underrun, so the meter stays hidden until there is a real
+  // measurement (a terminal at a genuine 0 ms still shows, and still turns red).
+  if (!active || !p || p.buffer_known === false) return "";
   const ms = Number(p.buffer_ms) || 0;
   const pct = Math.round(clamp(ms / PLY_BUFFER_FULL_MS * 100, 0, 100));
   const color = pct < 15 ? "red" : pct >= 50 ? "green" : "";
@@ -7179,13 +7209,48 @@ function paintQueueViewport(host, deviceKey, state, connected, center, scrollOnl
     host.classList.toggle("fade", (host.scrollHeight || 0) > (host.clientHeight || 0) + 4);
   }
 }
+// 队列行跳播原先只挂在 dblclick 上，而它对鼠标并不牢靠：浏览器要求两次点击落在
+// 同一个元素上才发这个事件，队列却是虚拟列表——轮询一改行内容就重建节点，第二次
+// 点击落在新元素上，事件根本不来；长按拖拽的 pointer 序列同样会吃掉其中一次。现
+// 在自己数：同一设备同一行 320ms 内两次点按即跳播，dblclick 保留作快路径，两条路
+// 共用一个收敛点以免重复跳。失败也不再静默——过去用户看到的「没反应」多半就是守
+// 卫直接 return，第一次点按仍保持安静，只有双击成立却做不了时才给原因。
+const QD_TAP_MS = 320;
+let QD_TAP_KEY = "", QD_TAP_IDX = -1, QD_TAP_AT = 0, QD_TAP_TIMER = 0, QD_JUMP_AT = 0;
+function queueRowJump(deviceKey, idx) {
+  QD_JUMP_AT = Date.now();
+  clearTimeout(QD_TAP_TIMER);
+  QD_TAP_KEY = ""; QD_TAP_IDX = -1; QD_TAP_AT = 0;
+  return queueJump(deviceKey, idx);
+}
+function onQueueRowTap(e) {
+  const row = e.target.closest(".q-row");
+  if (!row || !row.closest("#ply-qlist")) return;
+  if (e.target.closest("button, a, input, select, textarea, label")) return;
+  const idx = Number(row.dataset.idx);
+  if (!Number.isInteger(idx)) return;
+  const now = Date.now();
+  if (QD_TAP_IDX !== idx || QD_TAP_KEY !== (PLY.deviceKey || "") || now - QD_TAP_AT >= QD_TAP_MS) {
+    QD_TAP_KEY = PLY.deviceKey || ""; QD_TAP_IDX = idx; QD_TAP_AT = now;
+    clearTimeout(QD_TAP_TIMER);
+    QD_TAP_TIMER = setTimeout(() => { QD_TAP_KEY = ""; QD_TAP_IDX = -1; QD_TAP_AT = 0; }, QD_TAP_MS);
+    return;
+  }
+  clearTimeout(QD_TAP_TIMER);
+  QD_TAP_KEY = ""; QD_TAP_IDX = -1; QD_TAP_AT = 0;
+  if (!PLY.deviceKey) { toast(appT("plyQueueTapNoDevice"), "warn"); return; }
+  if (row.dataset.connected !== "1") { toast(appT("plyQueueTapDisconnected"), "warn"); return; }
+  return queueRowJump(PLY.deviceKey, idx);
+}
 function onQueueDoubleClick(e) {
   const row = e.target.closest(".q-row");
   if (!row || !row.closest("#ply-qlist") || row.dataset.connected !== "1" || e.target.closest("button, a, input, select, textarea, label")) return;
   const idx = Number(row.dataset.idx);
   if (!Number.isInteger(idx) || !PLY.deviceKey) return;
   e.preventDefault();
-  return queueJump(PLY.deviceKey, idx);
+  // 快路径与点按计数共用收敛点：刚才那两次点按已经跳过，本次不再重复。
+  if (Date.now() - QD_JUMP_AT < QD_TAP_MS) return;
+  return queueRowJump(PLY.deviceKey, idx);
 }
 /* ---- queue row drag reorder ---- */
 const Q_HOLD_MS = 180, Q_MOVE_PX = 4, Q_EDGE_PX = 26, Q_EDGE_STEP = 24, Q_POLL_HOLD_MS = 2500;
@@ -7950,6 +8015,7 @@ Object.assign(ACT, {
   "queue-next": ds => queueMove(ds.id, "next"),
   "queue-jump": ds => queueJump(ds.id, parseInt(ds.idx, 10)),
   "queue-remove": ds => queueRemove(ds.id, parseInt(ds.idx, 10)),
+  "ply-clear": ds => plyClear(ds.id),
   "queue-clear-all": ds => queueClear(ds.id),
   "queue-clear-pending": ds => queueClearPending(ds.id),
   "track-enqueue-go": () => trackEnqueueGo(),
@@ -8211,6 +8277,7 @@ function paintSearch() {
 function boot() {
   renderSidebarNav();
   document.addEventListener("click", onClick);
+  document.addEventListener("click", onQueueRowTap);
   document.addEventListener("dblclick", onQueueDoubleClick);
   document.addEventListener("dblclick", onEqBandDoubleClick);
   document.addEventListener("click", e => {

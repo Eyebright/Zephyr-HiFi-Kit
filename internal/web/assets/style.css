@@ -931,9 +931,6 @@ img.cover.big { object-fit: cover; background: none; }
 .pb-sleep-remain[hidden] { display: none; }
 /* Console queue header: the clear trigger reads as its xs ghost neighbours, and
    its menu carries the two ways of clearing. */
-.pb-clear > summary { height: auto; padding: 4px 9px; border-radius: 6px; background: transparent; gap: 5px; font-size: 11.5px; }
-.pb-clear .pop-menu { min-width: 196px; }
-.pb-clear .pop-head { padding: 6px 9px 8px; margin-bottom: 4px; border-bottom: 1px solid var(--line); }
 /* Codec badge next to the title: rendered only when a codec is detected. */
 .codec-icon { display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px; border-radius: 6px; border: 1px solid rgba(var(--gold-rgb),.45); background: rgba(var(--gold-rgb),.1); color: var(--gold); font-size: 10px; line-height: 1.4; vertical-align: 2px; }
 .codec-icon b { font-weight: 700; letter-spacing: .3px; }

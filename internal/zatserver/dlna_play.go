@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"hifihub/server/internal/dlna"
+	"hifihub/server/internal/eversolo"
 	"hifihub/server/internal/library"
 	"hifihub/zat"
 
@@ -74,8 +75,12 @@ type dlnaSession struct {
 	protocol string
 	artURL   string
 	track    library.Track
-	rate     int
-	total    uint64
+	// path is the local file the backdrop decodes. The pull stream may hand the device the
+	// original bytes or a server-decoded WAV, but the curve follows the melody either way only if
+	// it can reach the source; a remote-only stream leaves it empty and the backdrop stays neutral.
+	path string
+	rate int
+	total uint64
 	// baseSample and baseAt are the last confirmed position and the moment it was confirmed:
 	// between two polls the clock carries the position forward.
 	baseSample uint64
@@ -209,6 +214,44 @@ func (ds *dlnaSession) expectedDuration() time.Duration {
 // position is not heard as a skip back after a second of audio.
 func (s *Server) dlnaPlay(e *endpoint, target playbackTarget, track library.Track, path string, remote bool, startMS uint64, paused bool) (string, error) {
 	o := e.dlna
+	// Already-live guard: a play request naming the track the device is
+	// streaming right now is a duplicate (the double request measured behind
+	// every adopt: advance fired twice within milliseconds). Re-pushing would
+	// restart the track mid-flight, so answer with the live session instead.
+	e.mu.Lock()
+	live := e.play
+	e.mu.Unlock()
+	if live != nil && live.trackID == track.ID {
+		live.mu.Lock()
+		dead := live.ctx.Err() != nil
+		sid := live.sessionID
+		live.mu.Unlock()
+		if !dead {
+			slog.Info("dlna play already live", "node", e.nodeID, "track", track.ID)
+			return sid, nil
+		}
+	}
+	o.mu.Lock()
+	adoptID, adoptSID, adoptAt := o.lastAdoptID, o.lastAdoptSID, o.lastAdoptAt
+	o.mu.Unlock()
+	if adoptID == track.ID && time.Since(adoptAt) < 5*time.Second {
+		slog.Info("dlna play matches fresh adopt", "node", e.nodeID, "track", track.ID)
+		return adoptSID, nil
+	}
+	// Seamless-advance handoff: when the renderer crossed into the preloaded
+	// next item by itself, this play is already running on the device. Adopt
+	// the armed session instead of pushing over it — a fresh push would
+	// restart the track the listener is hearing right now.
+	o.mu.Lock()
+	armed := o.armed
+	o.armed = nil
+	o.mu.Unlock()
+	if armed != nil && armed.ds != nil {
+		if armed.trackID == track.ID {
+			return s.adoptDLNAPlay(e, target, armed.ds)
+		}
+		armed.ds.drop() // a different selection superseded the preload
+	}
 	pull := s.pullBroker()
 	if pull == nil {
 		return "", ErrRendererNotPlayable
@@ -228,10 +271,40 @@ func (s *Server) dlnaPlay(e *endpoint, target playbackTarget, track library.Trac
 	now := time.Now()
 	ds := &dlnaSession{
 		stream: stream, pf: pf, url: url, protocol: pf.protocolInfo(),
-		artURL: s.dlnaArtworkURL(host, track), track: track, rate: pf.Rate, total: pf.Samples,
+		artURL: s.dlnaArtworkURL(host, track), track: track, path: path, rate: pf.Rate, total: pf.Samples,
 		baseAt: now, startedAt: now, release: release,
 	}
 	r := o.renderer()
+	// Eversolo yields first: with its own engine playing, the firmware drops a
+	// newly pushed DLNA item seconds after START (measured on the DMP-A6: the
+	// renderer never even fetches the URL). One state-aware pause clears the
+	// path; a player that was idle is left untouched.
+	o.mu.Lock()
+	eos := o.eos
+	sinceEnd := time.Since(o.lastEnd)
+	o.mu.Unlock()
+	// The renderer's own demuxer teardown outlives its transport state: a URI
+	// pushed less than three seconds after the previous session died gets the
+	// probe dance and then an abandoned final fetch (measured on the DMP-A6,
+	// both rates, only the timing differing). Hold the replacement out. A zero
+	// lastEnd (first play ever) yields a huge sinceEnd and skips the wait.
+	//
+	// No pre-Stop: SetAVTransportURI already replaces the running item
+	// atomically inside the device, and stopping first only manufactures the
+	// teardown window the cooldown then has to wait out.
+	if sinceEnd < 3*time.Second {
+		time.Sleep(3*time.Second - sinceEnd)
+	}
+	if eos != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		paused, err := eos.PauseIfPlaying(ctx)
+		cancel()
+		if err != nil {
+			slog.Debug("dlna eversolo yield", "node", e.nodeID, "err", err)
+		} else if paused {
+			slog.Info("dlna paused eversolo native playback", "node", e.nodeID)
+		}
+	}
 	didl := s.dlnaDIDL(ds)
 	if err := r.SetAVTransportURI(context.Background(), o.client, url, didl); err != nil {
 		release()
@@ -275,13 +348,113 @@ func (s *Server) dlnaPlay(e *endpoint, target playbackTarget, track library.Trac
 		}
 	}
 	s.installDLNAPlay(e, ps, ds, paused)
+	go s.armDLNANext(e, target.DeviceKey, track.ID)
 	return sessionID, nil
+}
+
+// adoptDLNAPlay takes ownership of a session the renderer started by itself at
+// the track boundary. No SOAP is sent: the device is already streaming this
+// exact URL, and the work left is installing the session so position polling,
+// queue advance, and the console all see it as the live play.
+func (s *Server) adoptDLNAPlay(e *endpoint, target playbackTarget, ds *dlnaSession) (string, error) {
+	o := e.dlna
+	sessionID := "dlna-" + uuid.NewString()
+	playCtx, cancel := context.WithCancel(context.Background())
+	ps := &playState{
+		ctx: playCtx, cancel: cancel, done: make(chan struct{}), sessionID: sessionID,
+		trackID: ds.track.ID, deviceKey: target.DeviceKey, resumeCh: make(chan struct{}), seekWake: make(chan struct{}),
+		format: ds.pf.Format, channels: ds.pf.Channels, device: target.HW, totalSamples: ds.pf.Samples,
+		rate: ds.pf.Rate, dlna: ds, releaseStream: ds.drop,
+	}
+	now := time.Now()
+	ds.mu.Lock()
+	ds.baseAt, ds.startedAt = now, now
+	ds.mu.Unlock()
+	slog.Info("dlna adopted preloaded playback", "node", e.nodeID, "track", ds.track.ID)
+	o.mu.Lock()
+	o.lastAdoptID, o.lastAdoptAt, o.lastAdoptSID = ds.track.ID, time.Now(), sessionID
+	o.mu.Unlock()
+	s.installDLNAPlay(e, ps, ds, false)
+	return sessionID, nil
+}
+
+// armDLNANext preloads the queue's next item with SetNextAVTransportURI so a
+// capable renderer crosses the track boundary inside its own pipeline: no
+// server round trip at the boundary, no transport stop, no silent-start race.
+// Every step is best effort — a renderer without the action, a queue without a
+// next entry, or any error leaves the server-driven advance in charge, exactly
+// the behavior from before this existed.
+func (s *Server) armDLNANext(e *endpoint, deviceKey, finishedTrackID string) {
+	o := e.dlna
+	if o == nil || s.lib == nil {
+		return
+	}
+	nextID, ok := s.peekNextTrack(deviceKey, finishedTrackID)
+	if !ok {
+		return
+	}
+	track, err := s.lib.GetTrack(nextID)
+	if err != nil {
+		return
+	}
+	pull := s.pullBroker()
+	if pull == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	path, remote, release, err := s.lib.PlaybackSource(ctx, nextID)
+	if err != nil {
+		return
+	}
+	stream, pf, err := s.dlnaStreamFor(o, track, path, remote)
+	release() // remote sources are rejected by dlnaStreamFor; local paths need no lease
+	if err != nil {
+		return
+	}
+	host, err := s.dlnaHost(o)
+	if err != nil {
+		return
+	}
+	url, mintRelease, err := pull.Mint(net.JoinHostPort(host, strconv.Itoa(pull.Port())), deviceKey+"::next", stream)
+	if err != nil {
+		return
+	}
+	now := time.Now()
+	ds := &dlnaSession{
+		stream: stream, pf: pf, url: url, protocol: pf.protocolInfo(),
+		artURL: s.dlnaArtworkURL(host, track), track: track, path: path, rate: pf.Rate, total: pf.Samples,
+		baseAt: now, startedAt: now, release: mintRelease,
+	}
+	if err := o.renderer().SetNextAVTransportURI(ctx, o.client, url, s.dlnaDIDL(ds)); err != nil {
+		ds.drop()
+		slog.Debug("dlna next preload refused", "node", e.nodeID, "err", err)
+		return
+	}
+	o.mu.Lock()
+	previous := o.armed
+	o.armed = &armedNext{trackID: nextID, ds: ds}
+	o.mu.Unlock()
+	if previous != nil && previous.ds != ds {
+		previous.ds.drop()
+	}
+	slog.Info("dlna next preloaded", "node", e.nodeID, "track", nextID)
+}
+
+// coverPath is the console's public cover route for a track, empty when it has
+// no art. It is deliberately a PATH, not a URL: the terminal resolves it
+// against the server address it already reached, so a multi-homed or renamed
+// host can never be misnamed by a guess made here.
+func coverPath(track library.Track) string {
+	if track.CoverHash == "" {
+		return ""
+	}
+	return "/api/v1/covers/" + track.CoverHash
 }
 
 // dlnaDIDL builds the metadata document for a session from what the session itself decided, so
 // a re-push cannot describe the stream differently than the play did.
-func (s *Server) dlnaDIDL(ds *dlnaSession) string {
-	ds.mu.Lock()
+func (s *Server) dlnaDIDL(ds *dlnaSession) string {	ds.mu.Lock()
 	defer ds.mu.Unlock()
 	return dlna.DIDL(dlna.Meta{
 		ID: ds.track.ID, Title: ds.track.Title, Artist: ds.track.Artist, Album: ds.track.Album,
@@ -326,6 +499,7 @@ func (s *Server) installDLNAPlay(e *endpoint, ps *playState, ds *dlnaSession, pa
 		TrackID: ds.track.ID, Title: ds.track.Title, Artist: ds.track.Artist, Album: ds.track.Album,
 		DurationMS: ds.track.DurationMS, Codec: ds.pf.Token, Rate: ds.rate, Channels: ds.pf.Channels,
 		SourceRate: ds.track.Rate, SourceBits: ds.track.Bits, BitRate: ds.track.EffectiveBitRate(),
+		CoverURL: coverPath(ds.track),
 	}
 	e.state = state
 	e.pts = ds.position(time.Now())
@@ -361,24 +535,35 @@ func (s *Server) installDLNAPlay(e *endpoint, ps *playState, ds *dlnaSession, pa
 	slog.Info("dlna play", "node", e.nodeID, "track", ds.track.ID,
 		"format", ds.pf.Token, "rate", ds.rate, "bytes", ds.pf.length())
 	go s.monitorDLNA(e, ps)
+	// The backdrop follows the melody from a shadow decode aligned to the reported position, not the
+	// pull stream the renderer prefetches ahead of its clock. A track it cannot decode leaves the
+	// curve neutral, which is what the console expects rather than a failed play.
+	go analyzeDLNA(ps, ds)
 }
 
 // monitorDLNA follows one renderer play to its end, then tears the session down. Everything it
 // decides came from the device; that is what makes a DLNA session's progress bar move.
 func (s *Server) monitorDLNA(e *endpoint, ps *playState) {
 	reason := s.dlnaFollow(e, ps)
-	if reason != "eof" {
+	o := e.dlna
+	if reason != "eof" && reason != "advanced" {
 		// The device may still be fetching. Telling it to stop is the difference between a
 		// queue that moved on and a speaker that plays the next track's first seconds twice.
-		o := e.dlna
+		// "advanced" is exempt: the device is already playing the armed stream, and a Stop
+		// would silence the very transition the preload exists to make seamless.
 		if err := o.renderer().Stop(context.Background(), o.client); err != nil {
 			slog.Debug("dlna stop on teardown", "node", e.nodeID, "err", err)
 		}
 	}
+	o.mu.Lock()
+	o.lastEnd = time.Now()
+	o.mu.Unlock()
 	ps.listening.gate(false)
 	// Claim the advance while the session still owns the endpoint, exactly as the
 	// ZAT stream teardown does, so an idle observer never races the advance start.
-	if reason == "eof" {
+	// "advanced" rides the same path: the queue moves on, and the play request
+	// adopts the armed session instead of pushing over the transition.
+	if reason == "eof" || reason == "advanced" {
 		s.spawnAdvance(ps.deviceKey, ps.trackID)
 	}
 	e.mu.Lock()
@@ -395,11 +580,47 @@ func (s *Server) monitorDLNA(e *endpoint, ps *playState) {
 	slog.Info("dlna session ended", "node", e.nodeID, "track", ps.trackID, "reason", reason)
 }
 
+// observeEversolo reads the player's own output stage once per follow tick.
+// Telemetry only: an unreachable API leaves the last verdict in place, and the
+// DLNA session never depends on it. The first read (and every change after it)
+// lands in the journal, so "we pushed it" and "the DAC receives it" are two
+// separately evidenced facts.
+func (s *Server) observeEversolo(e *endpoint, ps *playState) {
+	e.dlna.mu.Lock()
+	client, model := e.dlna.eos, e.dlna.eosModel
+	e.dlna.mu.Unlock()
+	if client == nil || model == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	st, err := client.GetState(ctx)
+	if err != nil {
+		return
+	}
+	v := eversolo.Judge(st, ps.rate, ps.format.BytesPerSample()*8, model.Model)
+	v.Model, v.Firmware = model.Model, model.Firmware
+	ps.mu.Lock()
+	changed := !ps.eos.Seen || v.BitPerfect != ps.eos.BitPerfect || v.Reason != ps.eos.Reason || v.OutRate != ps.eos.OutRate
+	ps.eos = v
+	ps.mu.Unlock()
+	if changed {
+		slog.Info("eos output stage", "node", e.nodeID, "track", ps.trackID,
+			"in_rate", v.InRate, "out_rate", v.OutRate, "out_codec", v.OutCodec,
+			"bit_perfect", v.BitPerfect, "reason", v.Reason)
+	}
+}
+
 // dlnaFollow polls until the track ends, the session is cancelled, or the device stops
 // answering. The reasons it returns are the ones the ZAT stream already uses.
 func (s *Server) dlnaFollow(e *endpoint, ps *playState) string {
 	ds, o := ps.dlna, e.dlna
 	misses := 0
+	// A renderer that accepted the URI but never left STOPPED fetched nothing —
+	// the DMP-A6 race when the previous stream died seconds earlier. One silent
+	// start earns exactly one re-push before the session is given up on.
+	sawPlaying := false
+	repushed := false
 	for {
 		select {
 		case <-ps.ctx.Done():
@@ -413,6 +634,7 @@ func (s *Server) dlnaFollow(e *endpoint, ps *playState) string {
 		asked := time.Now()
 		uri, _, rel, err := r.GetPositionInfo(context.Background(), o.client)
 		rtt := time.Since(asked)
+		s.observeEversolo(e, ps)
 		if err != nil {
 			misses++
 			if ds.position(time.Now()) >= ds.total && ds.total > 0 {
@@ -426,10 +648,24 @@ func (s *Server) dlnaFollow(e *endpoint, ps *playState) string {
 		}
 		misses = 0
 		if uri != "" && uri != ds.currentURL() {
-			// The device is playing something else — its own queue, another server, a selection
-			// made on the speaker. Polling it as though it were still ours would lie.
-			slog.Info("dlna renderer changed source", "node", e.nodeID)
-			return "stopped"
+			o.mu.Lock()
+			armed := o.armed
+			o.mu.Unlock()
+			if armed != nil && armed.ds != nil && uri == armed.ds.currentURL() {
+				// The device crossed into the preloaded item on its own: end
+				// this session without stopping anything and let the advance
+				// machinery adopt the armed play.
+				return "advanced"
+			}
+			if sawPlaying {
+				// The device is playing something else — its own queue, another
+				// server, a selection made on the speaker. Polling it as though
+				// it were still ours would lie. Before the first PLAYING
+				// sighting the URI still naming the previous item is the
+				// silent-start race itself, not a takeover.
+				slog.Info("dlna renderer changed source", "node", e.nodeID)
+				return "stopped"
+			}
 		}
 		now := time.Now()
 		// The estimate first, because the transport branch below asks whether the track is over:
@@ -440,8 +676,28 @@ func (s *Server) dlnaFollow(e *endpoint, ps *playState) string {
 		if sterr != nil {
 			slog.Debug("dlna transport poll", "node", e.nodeID, "err", sterr)
 		}
+		// Silent start, judged by real fetching rather than the transport's word:
+		// the DMP-A6 accepts a URI inside its own teardown window and then reports
+		// PLAYING while only probing (short opens, a few MB) before abandoning it.
+		// A session nobody has pulled for two seconds or four megabytes gets
+		// exactly one re-push; a device already streaming is never interrupted.
+		if !repushed && now.Sub(ds.startedAt) > 5*time.Second {
+			pulled := false
+			if b := s.pullBroker(); b != nil {
+				pulled = b.Pulled(ds.currentURL())
+			}
+			if !pulled {
+				repushed = true
+				slog.Info("dlna re-push after silent start", "node", e.nodeID)
+				if err := r.SetAVTransportURI(context.Background(), o.client, ds.currentURL(), s.dlnaDIDL(ds)); err == nil {
+					_ = r.Play(context.Background(), o.client, "1")
+				}
+				ds.startedAt, ds.baseAt, ds.baseSample = now, now, 0
+			}
+		}
 		switch state {
 		case "PLAYING", "TRANSITIONING":
+			sawPlaying = true
 			playing = state == "PLAYING"
 		case "PAUSED_PLAYING":
 			playing = false

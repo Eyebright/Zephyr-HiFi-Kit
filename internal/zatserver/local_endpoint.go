@@ -528,6 +528,8 @@ func (e *endpoint) refreshLocalPosition() (uint64, zat.State, bool) {
 	// already accepted by the device, so it lands in the hardware stage and the
 	// synthesized total matches what the terminal would have reported.
 	e.bufferMS, e.underruns = bufferMS, underruns
+	// The sink measured this level locally, so a zero is a real empty pipe.
+	e.bufferKnown = true
 	e.queueMS, e.hwMS = 0, bufferMS
 	state := e.state
 	e.mu.Unlock()

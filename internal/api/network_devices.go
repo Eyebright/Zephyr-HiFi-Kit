@@ -3,6 +3,7 @@ package api
 import (
 	"net/http"
 	"sort"
+	"time"
 
 	"hifihub/server/internal/airplay"
 	"hifihub/server/internal/dlna"
@@ -69,6 +70,15 @@ type networkDevicesResponse struct {
 	// shows nothing for that kind rather than an empty list that reads as "no devices here".
 	DLNA    bool `json:"dlna"`
 	AirPlay bool `json:"airplay"`
+	// Searching is true while either loop is running a discovery round — scheduled, on-demand or
+	// a refresh probe. The console keeps its search button in the "searching" state until it
+	// clears, and re-reads the list when the devices event announces the round's completion.
+	Searching bool `json:"searching"`
+	// DLNALastPass and AirPlayLastPass are the unix times of the last completed rounds, 0 before
+	// the first one. They let the console tell an empty room from a search that has not run yet,
+	// so they are always present — a zero is the "not run yet" answer, not a missing field.
+	DLNALastPass    int64 `json:"dlna_last_pass"`
+	AirPlayLastPass int64 `json:"airplay_last_pass"`
 	// Devices are the registered outputs, switched on or not. This is the list the 播放设备管理
 	// switch acts on.
 	Devices []networkDevice `json:"devices"`
@@ -86,16 +96,43 @@ type networkDevicesResponse struct {
 	AirPlayVersion string `json:"airplay_version,omitempty"`
 }
 
+// networkProbeStaleAfter is how old the last completed discovery round may be before a read of the
+// merged list kicks a fresh probe in the background. Refreshing the device card is therefore also a
+// probe: an output that went dark since the last scheduled pass is noticed now rather than at the
+// next pass, and the read itself never waits on the multicast window. The single-flight guard in each
+// service plus this freshness window bound the traffic to at most one extra round per window.
+const networkProbeStaleAfter = 30 * time.Second
+
+// probeNetworkIfStale kicks a background discovery round for either loop whose last answer is older
+// than the freshness window and which is not already searching. It is the "refresh is a probe" half
+// of the device handshake: the list converges to the room as it is now, asynchronously.
+func (a *API) probeNetworkIfStale() {
+	now := time.Now().Unix()
+	stale := int64(networkProbeStaleAfter / time.Second)
+	if svc := a.dlnaService(); svc != nil && !svc.Searching() && now-svc.LastPass() > stale {
+		svc.SearchAsync()
+	}
+	if svc := a.airPlayService(); svc != nil && !svc.Searching() && now-svc.LastPass() > stale {
+		svc.SearchAsync()
+	}
+}
+
 // networkDevices answers with every network output this server knows about, both kinds merged
 // and ordered by name. Nothing here decides what may be played: the enabled column is read out
-// of the same device rows the playback gate reads.
+// of the same device rows the playback gate reads. Reading the list also probes: a stale answer
+// triggers a background round whose completion reaches the console through the devices event.
 func (a *API) networkDevices(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	a.probeNetworkIfStale()
 	out := networkDevicesResponse{Devices: []networkDevice{}, Candidates: []networkDevice{}}
 	svc := a.dlnaService()
 	out.DLNA = svc != nil
-	if svc != nil && a.zat != nil {
-		out.StreamAddr = a.zat.DLNAStreamAddr()
+	if svc != nil {
+		out.DLNALastPass = svc.LastPass()
+		out.Searching = out.Searching || svc.Searching()
+		if a.zat != nil {
+			out.StreamAddr = a.zat.DLNAStreamAddr()
+		}
 	}
 	if a.nodes != nil {
 		list, err := a.nodes.ListDLNA()
@@ -115,6 +152,10 @@ func (a *API) networkDevices(w http.ResponseWriter, r *http.Request) {
 	if err := a.appendAirPlayDevices(&out); err != nil {
 		fail(w, err, "airplay_list_failed")
 		return
+	}
+	if ap := a.airPlayService(); ap != nil {
+		out.AirPlayLastPass = ap.LastPass()
+		out.Searching = out.Searching || ap.Searching()
 	}
 	sortNetworkDevices(out)
 	writeJSON(w, http.StatusOK, out)

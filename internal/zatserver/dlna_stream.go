@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"strconv"
+	"strings"
 
 	"hifihub/server/internal/decode"
 	"hifihub/server/internal/dlna"
@@ -96,8 +97,21 @@ var codecContainer = map[string][2]string{
 // passthrough reports the file-as-stored shape when the renderer will take it and nothing about
 // this track asks for the decoder. A CUE segment is the loud exception: the file on disk is the
 // whole side of an album, so handing it over plays the wrong music.
-func passthrough(track library.Track, formats []string) (pullFormat, bool) {
-	cm, ok := codecContainer[track.Codec]
+func passthrough(track library.Track, path string, formats []string) (pullFormat, bool) {
+	codec := track.Codec
+	// The library names PCM files by their sample format (pcm_s16le …), but on disk
+	// they are WAVs, and the capability token the renderer advertised is "wav". A
+	// mastering-grade WAV often carries non-standard chunks; the device's own
+	// demuxer reads those correctly while a decode-and-rewrap round trip risks
+	// misaligned data, so the stored bytes go out untouched whenever the extension
+	// agrees.
+	if strings.HasPrefix(codec, "pcm_") {
+		if !strings.HasSuffix(strings.ToLower(path), ".wav") {
+			return pullFormat{}, false
+		}
+		codec = "wav"
+	}
+	cm, ok := codecContainer[codec]
 	if !ok || track.CueEnd > track.CueStart {
 		return pullFormat{}, false
 	}
@@ -155,7 +169,7 @@ func (s *Server) dlnaStreamFor(o *dlnaOutput, track library.Track, path string, 
 		return dlna.Stream{}, pullFormat{}, ErrRendererRemoteSource
 	}
 	formats, maxRate := o.capabilities()
-	if f, ok := passthrough(track, formats); ok {
+	if f, ok := passthrough(track, path, formats); ok {
 		info, err := os.Stat(path)
 		if err != nil {
 			return dlna.Stream{}, pullFormat{}, err

@@ -14,7 +14,10 @@ import (
 type RunConfig struct {
 	Transport Transport
 	Endpoint  byte
-	Geometry  usbfs.Geometry
+	// FeedbackEndpoint paces the run from the device clock when the data
+	// endpoint is asynchronous (0 keeps the nominal schedule).
+	FeedbackEndpoint byte
+	Geometry         usbfs.Geometry
 	Packets   int
 	Depth     int
 	Duration  time.Duration // zero plays until Stop
@@ -35,6 +38,7 @@ type Report struct {
 	Failures  int     `json:"failures"`
 	Short     int     `json:"shortPackets"`
 	DriftPPM  float64 `json:"driftPpm"`
+	Feedback  int     `json:"feedback"` // accepted device-clock readings (async runs)
 	Error     string  `json:"error,omitempty"`
 }
 
@@ -105,8 +109,15 @@ func Start(cfg RunConfig) (*Runner, error) {
 
 func (r *Runner) pump() {
 	defer close(r.done)
-	stats, err := r.cfg.Transport.Pump(r.cfg.Endpoint, r.cfg.Geometry,
-		r.cfg.Packets, r.cfg.Depth, r.tone.Source(r.cfg.Duration), r.cancel)
+	var stats *usbfs.Stats
+	var err error
+	if r.cfg.FeedbackEndpoint != 0 {
+		stats, err = r.cfg.Transport.PumpAsync(r.cfg.Endpoint, r.cfg.FeedbackEndpoint, r.cfg.Geometry,
+			r.cfg.Packets, r.cfg.Depth, r.tone.Source(r.cfg.Duration), r.cancel)
+	} else {
+		stats, err = r.cfg.Transport.Pump(r.cfg.Endpoint, r.cfg.Geometry,
+			r.cfg.Packets, r.cfg.Depth, r.tone.Source(r.cfg.Duration), r.cancel)
+	}
 	r.mu.Lock()
 	r.stats = stats
 	r.err = err
@@ -166,6 +177,7 @@ func (r *Runner) Report() Report {
 		out.Failures = r.stats.Failures
 		out.Short = r.stats.ShortSlots
 		out.Packets = r.stats.Frames
+		out.Feedback = r.stats.Feedback
 		audio := r.stats.Duration(r.cfg.Geometry)
 		out.AudioMS = audio.Milliseconds()
 		if elapsed > 0 {

@@ -1,6 +1,7 @@
 package zatserver
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 
 	"hifihub/server/internal/catalog"
 	"hifihub/server/internal/dlna"
+	"hifihub/server/internal/eversolo"
 	"hifihub/server/internal/node"
 	"hifihub/zat"
 )
@@ -43,6 +45,37 @@ type dlnaOutput struct {
 	cmURL   string
 	address string
 	caps    node.DLNACaps
+	// Eversolo overlay: when the renderer answers the local control API as a
+	// DMP-* streamer, a play on this endpoint also reads the player's own
+	// output stage, so the console can show what the DAC really receives.
+	// Read-only by construction (eversolo.Client only calls the two endpoints
+	// proven safe by the eversignal project).
+	eos       *eversolo.Client
+	eosModel  *eversolo.Model
+	eosProbed bool
+	// lastEnd is when this renderer's previous play session tore down. Its
+	// demuxer keeps closing for a second or two after the transport reports
+	// STOPPED, and a URI pushed inside that window gets probed and then
+	// abandoned (measured on the DMP-A6), so the next play waits it out.
+	lastEnd time.Time
+	// armed is the preloaded next item (SetNextAVTransportURI): the stream is
+	// minted and named to the device, and when the renderer crosses the track
+	// boundary on its own the play path adopts this session instead of
+	// interrupting the seamless transition with a fresh push.
+	armed *armedNext
+	// lastAdopt remembers the session adopted from a preload: the duplicate
+	// play request that follows an adopt within milliseconds can arrive BEFORE
+	// the adoption's install publishes e.play (install waits for the old
+	// session's teardown), so the already-live check needs this second witness.
+	lastAdoptID string
+	lastAdoptAt time.Time
+	lastAdoptSID string
+}
+
+// armedNext is one preloaded handoff under construction or already named.
+type armedNext struct {
+	trackID string
+	ds      *dlnaSession
 }
 
 // EnableDLNA wires the SSDP discovery loop to this server's device registry and publishes the
@@ -177,6 +210,13 @@ func (s *Server) syncDLNA(r node.DLNARenderer) bool {
 		// like from the device's side.
 		moved := e.dlna.movedTo(r)
 		changed := e.dlna.updateRenderer(r)
+		if moved {
+			// A moved device gets one fresh identity probe: it may have been
+			// replaced by another model behind the same UDN.
+			e.dlna.mu.Lock()
+			e.dlna.eosProbed = false
+			e.dlna.mu.Unlock()
+		}
 		e.mu.Lock()
 		previous := e.caps
 		// The rate ceiling is the one part of a sighting that can arrive after the endpoint:
@@ -192,6 +232,7 @@ func (s *Server) syncDLNA(r node.DLNARenderer) bool {
 		if moved {
 			go s.dlnaRepush(r.NodeID)
 		}
+		s.probeEversolo(e.dlna)
 		return changed
 	}
 	out := &dlnaOutput{nodeID: r.NodeID, udn: r.UDN, client: dlnaHTTPClient()}
@@ -219,7 +260,38 @@ func (s *Server) syncDLNA(r node.DLNARenderer) bool {
 	s.mu.Lock()
 	s.conns[r.NodeID] = e
 	s.mu.Unlock()
+	s.probeEversolo(out)
 	return true
+}
+
+// probeEversolo asks a renderer's LAN address once whether it is an Eversolo
+// streamer. The probe is one GET with a short timeout, never retried while the
+// endpoint lives (a device that answers later is picked up when its address
+// moves); on success the endpoint's plays start reading the output stage.
+func (s *Server) probeEversolo(o *dlnaOutput) {
+	o.mu.Lock()
+	if o.eosProbed || o.address == "" {
+		o.mu.Unlock()
+		return
+	}
+	o.eosProbed = true
+	address := o.address
+	o.mu.Unlock()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+		defer cancel()
+		client := eversolo.Dial(address)
+		model, err := client.GetModel(ctx)
+		if err != nil || !model.IsStreamer() {
+			return // not an Eversolo, or offline: the plain renderer path stands
+		}
+		o.mu.Lock()
+		o.eos, o.eosModel = client, model
+		o.mu.Unlock()
+		slog.Info("dlna renderer is an eversolo streamer", "node", o.nodeID,
+			"model", model.Model, "firmware", model.Firmware)
+		s.nodes.NotifyChanges()
+	}()
 }
 
 // ForgetDLNA drops a renderer's endpoint, used when its approval is revoked. The node

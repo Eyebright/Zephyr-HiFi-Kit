@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Zephyr HiFi Kit</string>
+    <string name="app_name">Zephyr Connect</string>
     <string name="setup_title">和風HiFi音樂播放套件</string>
     <string name="setup_subtitle">自動掃描區域網路內的伺服器，輸入匹配碼即可配對；終端命名在伺服器「終端中心」完成。</string>
     <string name="server_url">伺服器位址（可選，預設使用上方掃描結果）</string>
@@ -37,7 +37,7 @@
     <string name="update_install_permission_denied">未取得安裝未知應用程式權限</string>
     <string name="update_install_failed">無法開啟系統安裝程式</string>
     <string name="channel_name">ZAT 播放</string>
-    <string name="notif_text">Zephyr HiFi Kit 終端運行中 · ZAT 音訊</string>
+    <string name="notif_text">Zephyr Connect 運行中 · ZAT 音訊</string>
     <string name="notif_prev">上一首</string>
     <string name="notif_play">播放</string>
     <string name="notif_pause">暫停</string>

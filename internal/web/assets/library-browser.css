@@ -6,6 +6,11 @@ h1.lb-title-crumbs .lb-crumbs { margin:0; gap:8px; }
 h1.lb-title-crumbs .btn { font-size:14px; color:var(--muted); }
 h1.lb-title-crumbs .btn.current { font-size:23px; font-weight:650; color:var(--text); }
 h1.lb-title-crumbs > nav > span { font-size:15px; }
+/* 面包屑最后一段就是页面标题：专辑名常常是一串没有空格的长字，按钮默认既不换行
+   也不受 flex 收缩约束，于是整块面板被顶出容器（窄屏上表现为标题裁切、上一行斜杠
+   孤零零换行）。让它折行并限制在可用宽度内，分隔符不参与压缩。 */
+h1.lb-title-crumbs .btn { max-width:100%; min-width:0; white-space:normal; overflow-wrap:anywhere; text-align:left; }
+h1.lb-title-crumbs > nav > span { flex:0 0 auto; }
 .lb-toolbar { display:flex; align-items:flex-end; flex-wrap:wrap; gap:10px; }
 .lb-search-toggle { display:none; }
 .lb-toolbar .lb-query { flex:1; min-width:160px; }

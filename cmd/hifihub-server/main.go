@@ -384,11 +384,17 @@ func main() {
 		plain = api.BrowserHTTPSRedirectLive(cfg, a.HTTPSRedirectEnabled)(root)
 	}
 
-	srv := &http.Server{
-		Addr:              cfg.ListenAddr,
-		Handler:           plain,
-		ReadHeaderTimeout: 10 * time.Second,
-	}
+	// baseCtx is the parent of every request context on the main listener. Without
+	// it, http.Server.Shutdown only stops accepting and then *waits* for handlers
+	// that are holding a connection open — the console's device-event long poll, a
+	// /dl/ download a terminal is still reading — which is why every restart logged
+	// shutdown err="context deadline exceeded" and the handlers were cut off without
+	// a chance to clean up (send STOP, release a pull session, checkpoint). Cancelling
+	// baseCtx first turns those handlers back; Shutdown then finishes promptly.
+	baseCtx, cancelBase := context.WithCancel(context.Background())
+	defer cancelBase()
+
+	srv := newHTTPServer(baseCtx, cfg.ListenAddr, plain)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -571,10 +577,18 @@ func main() {
 
 	<-ctx.Done()
 	logger.Info("shutting down")
+	// Release the request contexts first, so a handler that is long-polling or
+	// streaming returns on its own instead of making Shutdown burn its deadline.
+	cancelBase()
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
+		// Still timed out: name it, then drop the remaining connections instead of
+		// letting systemd escalate to SIGKILL with cleanup half done.
 		logger.Error("shutdown", "err", err)
+		if cerr := srv.Close(); cerr != nil {
+			logger.Warn("forced server close", "err", cerr)
+		}
 	}
 	if console != nil {
 		if err := console.shutdown(shutdownCtx); err != nil {
@@ -789,6 +803,18 @@ func listenPort(addr string) int {
 		return 0
 	}
 	return n
+}
+
+// newHTTPServer builds a listener-bound HTTP server whose requests inherit
+// baseCtx. Keeping the construction in one place is what lets a test prove that
+// cancelling the base context unblocks a held request before Shutdown's deadline.
+func newHTTPServer(baseCtx context.Context, addr string, h http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           h,
+		ReadHeaderTimeout: 10 * time.Second,
+		BaseContext:       func(net.Listener) context.Context { return baseCtx },
+	}
 }
 
 // reconnectSources restores shares whose saved state is mounted. Failures are

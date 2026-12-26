@@ -44,7 +44,10 @@ body.play-tier .topbar .bell { display: none; }
 .play-auth-main { display: flex; flex-direction: column; min-width: 0; }
 .play-auth-main strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .play-auth-main .mono { color: var(--faint); font-size: 12px; }
-.play-auth-meta { color: var(--muted); font-size: 12px; }
+/* SPKI 指纹是一串无空格的 base64：窄屏上不断行会把网格第一列撑破，
+   行内其余内容与徽标整体错位。 */
+.play-auth-main .mono { overflow-wrap: anywhere; word-break: break-all; }
+.play-auth-meta { color: var(--muted); font-size: 12px; min-width: 0; overflow-wrap: anywhere; }
 .play-auth-acts {
   /* A fixed two-column rail instead of a shrink-to-fit row: the buttons line up
      down the list whatever a row has to say, a longer label in another locale

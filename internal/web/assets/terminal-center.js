@@ -18,7 +18,7 @@ function tcDiscoveryState() {
 // on by the operator, and unusable until that switch moves. A device that only answers searches
 // lives here as long as it keeps answering, so the pass is worth re-running by hand.
 function tcNetworkState() {
-  return { dlna: false, airplay: false, devices: [], candidates: [], stream: "", airplayReason: "", airplayDetail: "", airplayVersion: "", loaded: false, loading: false, searching: false, error: "", pending: new Set(), errors: new Map() };
+  return { dlna: false, airplay: false, devices: [], candidates: [], stream: "", airplayReason: "", airplayDetail: "", airplayVersion: "", loaded: false, loading: false, searching: false, searchStarted: 0, error: "", pending: new Set(), errors: new Map() };
 }
 // A server started without either discovery loop has nothing for this card to say about the room.
 const tcNetworkRuns = (d) => !!(d.dlna || d.airplay);
@@ -353,6 +353,11 @@ function applyTerminalNetwork(d, value) {
   d.airplayReason = value?.airplay_reason || "";
   d.airplayDetail = value?.airplay_detail || "";
   d.airplayVersion = value?.airplay_version || "";
+  // The search button reflects the operator's own search, not every scheduled round: the server's
+  // searching flag can only clear a search the operator started, never latch one they did not. The
+  // round runs in the background after the POST accepted it, so the button leaves "searching" when
+  // the server reports the round landed — via this read, driven by the devices event or the poll.
+  d.searching = d.searching && value?.searching === true;
   for (const key of Array.from(d.errors.keys())) {
     if (!d.candidates.some(c => c.id === key) && !d.devices.some(r => r.id === key || r.node_id === key)) d.errors.delete(key);
   }
@@ -374,12 +379,14 @@ async function refreshTerminalNetwork(root = $("#terminal-center"), epoch = TC.e
     if (tcHere(root, epoch) && TC.network === d) { d.loaded = true; d.loading = false; paintTerminalNetwork(); }
   }
 }
-// The search is a real M-ROUND rather than a cache read, so it takes seconds. Its own answer covers
-// one transport only, so the card is repainted from the merged list once it lands.
+// The search is a two-stage handshake: the POST only accepts a round (202) and the discovery runs in
+// the background, so the button never waits on the multicast window. Its own answer covers one
+// transport only, so the card is repainted from the merged list once the round lands — driven by the
+// devices event, with a bounded poll as the floor that converges even when the event stream is down.
 async function searchTerminalNetwork() {
   const root = $("#terminal-center"), epoch = TC.epoch, d = TC.network;
   if (!root || !tcHere(root, epoch) || !TC.admin || d.searching) return;
-  d.searching = true; d.error = ""; paintTerminalNetwork();
+  d.searching = true; d.searchStarted = Date.now(); d.error = ""; paintTerminalNetwork();
   try {
     if (!await terminalRequireAdmin() || !tcHere(root, epoch) || TC.network !== d) return;
     // Both passes, because the card is one list: a speaker that woke up and a renderer that was
@@ -389,13 +396,26 @@ async function searchTerminalNetwork() {
     if (d.airplay) await api("POST", "/airplay/search", {});
     if (!tcHere(root, epoch) || TC.network !== d) return;
     await refreshTerminalNetwork(root, epoch);
+    tcNetworkSearchTick(root, epoch, d);
   } catch (e) {
     if (!tcHere(root, epoch) || TC.network !== d) return;
     if (e.status === 401 || e.status === 403) { tcClearDiscovery(); paintTerminalCenter(); return; }
     d.error = e.message;
   } finally {
-    if (tcHere(root, epoch) && TC.network === d) { d.searching = false; paintTerminalNetwork(); }
+    if (tcHere(root, epoch) && TC.network === d) paintTerminalNetwork();
   }
+}
+// Re-read the merged list until the server reports the background round landed, then stop. The devices
+// event drives the same refresh; this poll is the fallback that converges without it, bounded so a
+// round that never reports cannot spin forever. Each tick reschedules only while the search is live.
+function tcNetworkSearchTick(root, epoch, d) {
+  if (!tcHere(root, epoch) || TC.network !== d || !d.searching) return;
+  if (Date.now() - (d.searchStarted || 0) > 20000) { d.searching = false; paintTerminalNetwork(); return; }
+  setTimeout(async () => {
+    if (!tcHere(root, epoch) || TC.network !== d || !d.searching) return;
+    await refreshTerminalNetwork(root, epoch);
+    tcNetworkSearchTick(root, epoch, d);
+  }, 1500);
 }
 // A pairing is a conversation with a process on the server: it prints a prompt, the operator reads a
 // PIN at the speaker, types it here, and the job ends with a credential stored or a reason given.

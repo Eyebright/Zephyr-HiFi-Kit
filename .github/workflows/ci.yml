@@ -559,7 +559,7 @@ jobs:
   # cannot run on the pure-Go management host (needs NDK + SDK + JDK 17), so the
   # SDK is provisioned explicitly here. Signing uses the ANDROID_KEYSTORE_* secrets
   # when present; otherwise the release build falls back to debug signing (still
-  # installable). The APK is the Zephyr-HiFi-Kit-terminal-<version>.apk release asset.
+  # installable). The APK is the Zephyr-Connect-<version>.apk release asset.
   android:
     needs: build
     runs-on: ubuntu-24.04
@@ -633,7 +633,7 @@ jobs:
 
       - name: Verify native libs packaged + JNI linkage
         run: |
-          APK=$(ls release/Zephyr-HiFi-Kit-terminal-*.apk)
+          APK=$(ls release/Zephyr-Connect-*.apk)
           echo "== native libs in APK =="
           unzip -l "$APK" | grep -E 'lib/.*libzat(agent|jni)\.so'
           READELF="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
@@ -653,9 +653,9 @@ jobs:
         if: github.ref_type != 'tag'
         uses: actions/upload-artifact@v4
         with:
-          name: Zephyr-HiFi-Kit-terminal-apk
+          name: Zephyr-Connect-apk
           path: |
-            release/Zephyr-HiFi-Kit-terminal-*.apk
+            release/Zephyr-Connect-*.apk
             release/android-update.json
           retention-days: 7
 
@@ -665,9 +665,9 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" release/Zephyr-HiFi-Kit-terminal-*.apk release/android-update.json --clobber
+            gh release upload "$GITHUB_REF_NAME" release/Zephyr-Connect-*.apk release/android-update.json --clobber
           else
-            gh release create "$GITHUB_REF_NAME" release/Zephyr-HiFi-Kit-terminal-*.apk release/android-update.json \
+            gh release create "$GITHUB_REF_NAME" release/Zephyr-Connect-*.apk release/android-update.json \
               --draft --verify-tag --title "Zephyr HiFi Kit $GITHUB_REF_NAME" --generate-notes
           fi
 
@@ -913,7 +913,7 @@ jobs:
             "Zephyr-HiFi-Kit-server-$VERSION-windows-amd64.zip" \
             "Zephyr-HiFi-Kit-server-$VERSION-windows-amd64-setup.exe" \
             "Zephyr-HiFi-Kit-terminal-$VERSION-linux.tar.gz" \
-            "Zephyr-HiFi-Kit-terminal-$VERSION.apk" \
+            "Zephyr-Connect-$VERSION.apk" \
             "android-update.json"; do
             [ -s "$assets/$file" ] || { echo "Missing release asset: $file"; exit 1; }
           done
@@ -1012,7 +1012,7 @@ jobs:
           VERSION="${GITHUB_REF_NAME#v}"
           assets=$(mktemp -d "$RUNNER_TEMP/zephyr-hotfix-assets.XXXXXX")
           gh release download "$GITHUB_REF_NAME" --dir "$assets"
-          apk="Zephyr-HiFi-Kit-terminal-$VERSION.apk"
+          apk="Zephyr-Connect-$VERSION.apk"
           [ -s "$assets/$apk" ] || { echo "Missing release asset: $apk"; exit 1; }
           [ -s "$assets/android-update.json" ] || { echo "Missing release asset: android-update.json"; exit 1; }
           ( cd "$assets" && find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%f\0' \

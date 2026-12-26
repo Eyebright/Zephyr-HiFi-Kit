@@ -128,6 +128,9 @@ const SETTINGS_I18N_ENTRIES = {
   "已移除 · 索引保留": ["已移除 · 索引保留", "Removed · index retained"],
   "可用": ["可用", "Available"],
   "已挂载": ["已掛載", "Mounted"],
+  // 客户端读取型源（网盘 / WebDAV）不经内核挂载，状态词要与「挂载」区分开。
+  "已连接（客户端读取）": ["已連線（用戶端讀取）", "Connected (client reads)"],
+  "未连接": ["未連線", "Not connected"],
   "已停用": ["已停用", "Disabled"],
   "未挂载": ["未掛載", "Unmounted"],
   "连接异常": ["連線異常", "Connection error"],

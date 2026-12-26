@@ -11,9 +11,12 @@ import (
 	"hifihub/zat"
 )
 
-// Transport is the usbfs pump used by the formal player.
+// Transport is the usbfs pump used by the formal player. PumpAsync paces an
+// asynchronous OUT endpoint from its feedback endpoint; Pump serves the
+// synchronous and adaptive ones.
 type Transport interface {
 	Pump(byte, usbfs.Geometry, int, int, usbfs.Source, <-chan struct{}) (*usbfs.Stats, error)
+	PumpAsync(epOut, epFB byte, g usbfs.Geometry, packets, depth int, src usbfs.Source, stop <-chan struct{}) (*usbfs.Stats, error)
 	Abandon()
 }
 
@@ -28,6 +31,7 @@ type Player struct {
 	channels int
 	geometry usbfs.Geometry
 	endpoint byte
+	fbEP     byte
 
 	mu        sync.RWMutex
 	transport Transport
@@ -122,7 +126,7 @@ func (p *Player) open(req Request) error {
 	}
 	p.mu.Lock()
 	p.format, p.rate, p.channels = req.Format, req.Rate, req.Channels
-	p.geometry, p.endpoint, p.transport = g, byte(res.Endpoint), tr
+	p.geometry, p.endpoint, p.fbEP, p.transport = g, byte(res.Endpoint), byte(res.FeedbackEndpoint), tr
 	p.perfect, p.detail = res.BitPerfect, res.Detail
 	p.chunks = make(chan []byte, pcmQueueChunks)
 	p.cancel = make(chan struct{})
@@ -139,11 +143,16 @@ const pcmQueueChunks = 8
 
 func (p *Player) startPump() {
 	p.mu.RLock()
-	tr, g, ep := p.transport, p.geometry, p.endpoint
+	tr, g, ep, fb := p.transport, p.geometry, p.endpoint, p.fbEP
 	chunks, cancel, done, ending := p.chunks, p.cancel, p.done, p.ending
 	p.mu.RUnlock()
 	go func() {
-		_, err := tr.Pump(ep, g, g.PacketsPerURB(), g.DepthFor(4), p.source(chunks, cancel, ending), cancel)
+		var err error
+		if fb != 0 {
+			_, err = tr.PumpAsync(ep, fb, g, g.PacketsPerURB(), g.DepthFor(4), p.source(chunks, cancel, ending), cancel)
+		} else {
+			_, err = tr.Pump(ep, g, g.PacketsPerURB(), g.DepthFor(4), p.source(chunks, cancel, ending), cancel)
+		}
 		p.mu.Lock()
 		p.err = err
 		p.mu.Unlock()

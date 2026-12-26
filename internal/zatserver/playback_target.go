@@ -8,6 +8,7 @@ import (
 
 	"hifihub/server/internal/airplay"
 	"hifihub/server/internal/domain"
+	"hifihub/server/internal/eversolo"
 	"hifihub/server/internal/node"
 )
 
@@ -286,12 +287,38 @@ func (s *Server) activeDevices() []PlayDevice {
 			}
 			for _, d := range st.PlayDevices {
 				if d.Present && s.networkOutputOnline(d) {
+					if v := s.eosVerdict(d.NodeID); v != nil {
+						d.Eos = v
+					}
 					out = append(out, d)
 				}
 			}
 		}
 	}
 	return out
+}
+
+// eosVerdict returns the live bit-perfect verdict of an Eversolo play on this
+// node, or nil when the node is not streaming through an Eversolo output stage
+// right now. Read-only: the console renders what the last follow tick saw.
+func (s *Server) eosVerdict(nodeID string) *eversolo.Verdict {
+	e := s.endpoint(nodeID)
+	if e == nil {
+		return nil
+	}
+	e.mu.Lock()
+	ps := e.play
+	e.mu.Unlock()
+	if ps == nil {
+		return nil
+	}
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	if !ps.eos.Seen {
+		return nil
+	}
+	v := ps.eos
+	return &v
 }
 
 // networkOutputOnline answers for the outputs this server reaches over the LAN — an AirPlay

@@ -501,14 +501,19 @@ func TestAirPlayAPIWithASidecar(t *testing.T) {
 		t.Fatalf("probe version = %v, want %v", got["version"], airplay.MinVersion)
 	}
 
-	// A search runs a pass immediately so the operator does not wait for the schedule, and answers with
-	// the whole list — which is what makes an empty table mean "nothing answered".
+	// A search is accepted at once (202) and the round runs in the background — the two-stage
+	// handshake. The completion timestamp, not the request having waited, is the proof the round
+	// landed; the console reads it from the merged list once the devices event announces it.
 	s, b := doJSON(t, "POST", base+"/airplay/search", map[string]any{})
-	if s != http.StatusOK {
+	if s != http.StatusAccepted {
 		t.Fatalf("search = %d %s", s, b)
 	}
-	if last, ok := mustJSON(t, b)["last_pass"].(float64); !ok || last == 0 {
-		t.Fatalf("a finished search left no timestamp: %s", b)
+	deadline := time.Now().Add(15 * time.Second)
+	for a.airPlayService().LastPass() == 0 && time.Now().Before(deadline) {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if a.airPlayService().LastPass() == 0 {
+		t.Fatal("the accepted search never completed its round")
 	}
 
 	key := node.LocalNodeID + "::" + sp.ID

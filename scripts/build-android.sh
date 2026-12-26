@@ -25,7 +25,7 @@ esac
 case "$VERSION" in
   *[!A-Za-z0-9._-]*|*..*) echo "unsafe version: $VERSION" >&2; exit 1 ;;
 esac
-DEST="$ROOT/release/Zephyr-HiFi-Kit-terminal-$VERSION.apk"
+DEST="$ROOT/release/Zephyr-Connect-$VERSION.apk"
 [ ! -e "$DEST" ] && [ ! -L "$DEST" ] || { echo "refusing existing output: $DEST" >&2; exit 1; }
 ABIS="${ABIS:-arm64-v8a armeabi-v7a}"
 

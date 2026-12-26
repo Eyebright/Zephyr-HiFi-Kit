@@ -11,8 +11,10 @@ import (
 
 // Transport is the device half of a run: it moves packets until the source is
 // done or the caller cancels. usbfs.Handle satisfies it on Linux and Android.
+// PumpAsync is the feedback-paced form for asynchronous endpoints.
 type Transport interface {
 	Pump(ep byte, g usbfs.Geometry, packets, depth int, src usbfs.Source, stop <-chan struct{}) (*usbfs.Stats, error)
+	PumpAsync(epOut, epFB byte, g usbfs.Geometry, packets, depth int, src usbfs.Source, stop <-chan struct{}) (*usbfs.Stats, error)
 	Abandon()
 }
 

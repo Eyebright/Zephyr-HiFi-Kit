@@ -26,6 +26,10 @@ type Settings struct {
 	Listen                                               func(context.Context, string, string) (net.Listener, error)
 	Advertise                                            func(context.Context, mdns.Params) (Advertisement, error)
 	After                                                func(time.Duration) <-chan time.Time
+	// OnAdvertised reports the metadata actually broadcast, including the ephemeral
+	// listener port. Android uses it to mirror the Go responder onto NsdManager
+	// (system mDNS), which needs the same TXT facts; nil on Linux.
+	OnAdvertised func(wire.Metadata)
 }
 
 // Run keeps a dedicated ephemeral TLS listener and advertisement alive only while
@@ -65,6 +69,13 @@ func Run(ctx context.Context, s Settings) {
 		}
 	}()
 	defer func() { cancel(); <-watchDone }()
+	// Whatever the exit reason, the LAN no longer sees this agent: report the
+	// cleared metadata once so mirrors (Android NsdManager) tear down in step.
+	defer func() {
+		if s.OnAdvertised != nil {
+			s.OnAdvertised(wire.Metadata{})
+		}
+	}()
 
 	backoff := time.Second
 	for ctx.Err() == nil && !s.Registered() {
@@ -110,6 +121,9 @@ func serve(ctx context.Context, s Settings, id Identity) error {
 		Version: s.Version, Fingerprint: id.Fingerprint, Port: n}
 	if err := meta.Validate(); err != nil {
 		return err
+	}
+	if s.OnAdvertised != nil {
+		s.OnAdvertised(meta)
 	}
 	alias := strings.TrimSpace(s.Alias)
 	if alias == "" {
