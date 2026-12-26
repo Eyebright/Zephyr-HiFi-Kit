@@ -262,6 +262,26 @@
 /* 怎么连接卡内的智能体接入分区：分隔线 + 缩进层级，读起来是一页两段。 */
 .settings-connect-mcp { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
 .settings-connect-mcp h4 { display: flex; align-items: center; gap: 7px; margin: 0 0 8px; font-size: 15px; }
+/* 服务端访问方式：三行开关与上面的地址共用同一次 /settings/tls 读取。动作列是固定的两格
+   栅格而不是自适应行，换语言后较长的状态名在自己的格子里折行，右侧不会随文案长短错位。 */
+.settings-access-title { margin: 16px 0 7px; font-size: 12.5px; font-weight: 600; color: var(--muted); }
+.settings-access-list { display: flex; flex-direction: column; gap: 8px; }
+.settings-access-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px;
+  padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--soft);
+}
+.settings-access-main { display: flex; flex-direction: column; min-width: 0; }
+.settings-access-main strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.settings-access-meta { color: var(--muted); font-size: 12px; min-width: 0; overflow-wrap: anywhere; }
+.settings-access-acts { display: grid; grid-template-columns: repeat(2, 7.5rem); justify-content: end; gap: 6px; }
+.settings-access-acts > .btn { min-height: 32px; white-space: normal; overflow-wrap: anywhere; }
+.settings-access-acts > .btn:last-child { grid-column: 2; }
+@media (max-width: 640px) {
+  .settings-access-row { grid-template-columns: minmax(0, 1fr); }
+  .settings-access-meta { grid-column: 1 / -1; }
+  .settings-access-acts { grid-column: 1 / -1; grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr)); }
+  .settings-access-acts > .btn:last-child { grid-column: auto; }
+}
 /* MCP 配置块：说明+复制按钮一行，JSON 预格式区自身横向滚动，窄屏不再撑破卡片。 */
 .settings-mcp-config { margin: 10px 0; }
 .settings-mcp-config-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
@@ -274,3 +294,20 @@
 .settings-apt-row strong { min-width: 120px; }
 .settings-mcp-token-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 6px 0; border-bottom: 1px dashed var(--line); }
 .settings-mcp-token-row:last-of-type { border-bottom: 0; }
+
+/* 重复目录复核：一组一档，成员行左侧勾选、右侧源名与路径；写操作的按钮与清单说明分行。 */
+#settings-dup-error:empty { display: none; }
+#settings-dup-error .settings-note { margin: 10px 0 0; }
+.settings-dup-group { margin-top: 12px; padding: 12px 14px; border: 1px solid var(--soft); border-radius: var(--r-md); background: rgba(var(--bg-rgb),.3); }
+.settings-dup-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.settings-dup-head > strong { font-size: 13px; overflow-wrap: anywhere; }
+.settings-dup-members { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.settings-dup-member { display: flex; align-items: flex-start; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface); }
+.settings-dup-member:has(.settings-dup-pick input:checked) { border-color: var(--amber); }
+.settings-dup-pick { flex: none; display: flex; align-items: center; padding-top: 3px; }
+.settings-dup-pick input { width: 15px; height: 15px; accent-color: var(--amber); }
+.settings-dup-body { flex: 1; min-width: 0; }
+.settings-dup-body .settings-source-meta { margin-top: 0; gap: 8px 10px; }
+.settings-dup-path { margin: 4px 0 2px; font-size: 12px; color: var(--text); word-break: break-all; }
+.settings-dup-actions { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--soft); display: flex; flex-direction: column; gap: 8px; }
+.settings-dup-actions .btn-row { flex-wrap: wrap; }

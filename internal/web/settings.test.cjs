@@ -450,6 +450,107 @@ test("the connect plate says what it does in every console language", async () =
   }
 });
 
+/* 服务端访问方式 从设备列表的遥控卡搬进设置：这三枚开关配的是服务端本身，与接入地址、二维码
+   同属「怎么连接」这张卡，也共用同一次 /settings/tls 读取——卡片不能为了开关再发一次 GET。 */
+const accessSnapshot = { enabled: true, https_addr: "0.0.0.0:8443", sans: ["hifi.local"], play_pairing: false, admin_http: true, redirect: false };
+const accessBody = () => response({ ...accessSnapshot });
+
+test("the connect card offers the access switches as two-state controls", async () => {
+  const h = harness(); h.open("about");
+  connectAdmin(h);
+  h.fetchHandler = accessBody;
+  await h.run("settingsRefreshConnect()");
+  const body = h.elements.get("#connect-body").innerHTML;
+  const at = body.indexOf("服务端访问方式");
+  assert.ok(at > 0, "the switches ride below the addresses in the same card");
+  const block = body.slice(at);
+  assert.equal((block.match(/data-act="settings-access-set"/g) || []).length, 6, "three rows, two states each");
+  for (const kind of ["play_pairing=1", "play_pairing=0", "admin_http=1", "admin_http=0", "redirect_https=1", "redirect_https=0"]) {
+    assert.match(block, new RegExp(`data-kind="${kind}"`), `the rail offers ${kind}`);
+    assert.match(block, new RegExp(`data-kind="${kind}"[^>]*data-settings-admin`), `${kind} is administrator-gated`);
+  }
+  // 服务端报的那个状态就是实心按钮，所以这一行不需要图例也能读出来。
+  assert.match(block, /class="btn primary xs"[^>]*data-kind="admin_http=1"/, "cleartext management is the live state");
+  assert.match(block, /class="btn ghost xs"[^>]*data-kind="admin_http=0"/);
+  assert.match(block, /class="btn primary xs"[^>]*data-kind="play_pairing=0"/, "pairing off is the live state");
+  assert.match(block, /class="btn primary xs"[^>]*data-kind="redirect_https=0"/, "direct access is the live state");
+  assert.equal((block.match(/class="settings-access-acts" role="group"[^>]*><button[^>]*data-act="settings-access-set"/g) || []).length, 3, "each switch sits in its own labelled rail");
+  assert.doesNotMatch(block, /settings-badge|class="badge/, "a switch row carries no leftover badge");
+  assert.equal(h.run("ACT['settings-access-set'] !== undefined"), true, "the switch dispatches through the settings action map");
+  const css = fs.readFileSync(path.join(assets, "settings.css"), "utf8");
+  assert.match(css, /\.settings-access-acts \{[^}]*grid-template-columns: repeat\(2, 7\.5rem\)/, "the two-cell rail lines the rows up");
+  assert.match(css, /@media \(max-width: 640px\)[\s\S]*?\.settings-access-acts \{[^}]*grid-column: 1 \/ -1/, "a narrow card lets the rail take the whole row and stack");
+});
+
+test("an access switch patches the one field and keeps the row honest", async () => {
+  const h = harness(); h.open("about");
+  connectAdmin(h);
+  const writes = [];
+  let tlsReads = 0;
+  h.fetchHandler = (route, opts = {}) => {
+    const method = opts.method || "GET";
+    if (route === "/api/v1/settings/tls") { tlsReads++; return accessBody(); }
+    if (route === "/api/v1/settings/access" && method === "PATCH") {
+      const body = JSON.parse(opts.body);
+      writes.push(body);
+      return response({
+        play_pairing: !!body.play_pairing, admin_http: body.admin_http !== false,
+        redirect_https: !!body.redirect_https, https_enabled: false, stored: true,
+      });
+    }
+    throw new Error("Unexpected mock request: " + route);
+  };
+  await h.run("settingsRefreshConnect()");
+  assert.equal(tlsReads, 1, "one read carries both the addresses and the switches");
+  await h.run("settingsAccessSet('play_pairing=1')");
+  assert.equal(writes.length, 1, "one click is one write");
+  assert.deepEqual(writes[0], { play_pairing: true }, "only the clicked switch is sent");
+  // 开关从 CONNECT.tls 取状态，PATCH 的结果必须写回去，否则这一行画回改动前的样子。
+  assert.equal(h.run("CONNECT.tls.play_pairing"), true, "the write result lands in the painted snapshot");
+  assert.equal(tlsReads, 1, "the repaint comes from the response, not a second GET");
+  await h.run("settingsAccessSet('redirect_https=1')");
+  assert.deepEqual(writes.at(-1), { redirect_https: true }, "the row sends the API field, not its own key");
+  assert.equal(h.run("CONNECT.tls.redirect"), true, "the response key is folded back into the snapshot");
+  await h.run("settingsAccessSet('https_enabled=1')");
+  await h.run("settingsAccessSet('')");
+  assert.equal(writes.length, 2, "only a field the card rendered may be written");
+  // 被拒时状态不动：这一行继续报服务端改之前的值，并且说清为什么。
+  h.fetchHandler = (route, opts = {}) => (opts.method || "GET") === "PATCH"
+    ? errorResponse(409, "settings_access_redirect_unavailable")
+    : accessBody();
+  const before = h.run("JSON.stringify(CONNECT.tls)");
+  await h.run("settingsAccessSet('admin_http=0')");
+  assert.equal(h.run("JSON.stringify(CONNECT.tls)"), before, "a refused change does not repaint as if it landed");
+  assert.match(h.elements.get("#connect-body").innerHTML, /本机未监听 HTTPS/, "the refusal explains itself inside the card");
+  assert.equal(h.run("SETTINGS.busy.size"), 0, "a refusal still releases the row's lock");
+  h.fetchHandler = accessBody;
+  await h.run("settingsRefreshConnect()");
+  assert.doesNotMatch(h.elements.get("#connect-body").innerHTML, /本机未监听 HTTPS/, "a fresh read clears the stale refusal");
+});
+
+// 这些短语原先写在 play-access.js 里，搬文件时最容易漏的就是目录条目：设置词典按作者写的
+// 简体原句取键，少一条就给所有语言送出简体字。
+test("the access switches stay authored in every catalog locale", async () => {
+  for (const locale of ["zh-CN", "zh-TW", "en"]) {
+    for (const snapshot of [{ play_pairing: false, admin_http: true, redirect: false }, { play_pairing: true, admin_http: false, redirect: true }]) {
+      const h = harness(); h.open("about");
+      connectAdmin(h);
+      h.run(`I18n.setPreference(${JSON.stringify(locale)})`);
+      h.fetchHandler = () => response({ ...accessSnapshot, ...snapshot });
+      await h.run("settingsRefreshConnect()");
+      const body = h.elements.get("#connect-body").innerHTML;
+      const at = body.indexOf("settings-access-title");
+      assert.ok(at > 0, locale + " keeps the block");
+      const block = body.slice(at);
+      assert.doesNotMatch(block, /settings\.\w+|undefined|NaN/, locale);
+      if (locale === "en") {
+        assert.match(block, /How the server is reached/, "the block is titled in English");
+        assert.doesNotMatch(block, /[\u3400-\u9fff]/, locale + " still shows untranslated text");
+      }
+      if (locale === "zh-TW") assert.match(block, /伺服器存取方式/, locale);
+    }
+  }
+});
 test("about includes product, existing links, copyleft license terms and qualified third-party sources", () => {
   const h = harness(); h.open("about");
   assert.match(h.html, /Zephyr HiFi Kit/);

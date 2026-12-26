@@ -50,12 +50,13 @@ const SETTINGS = {
   epoch: 0, refreshSeq: 0, sessionSeq: 0, authSeq: 0, busy: new Set(), mounts: [], counts: new Map(),
   discoveries: null, ignoredOpen: false,
   maintenance: null, metadataPreview: null, metadataSeq: 0, albumRegroupPreview: null, albumRegroupSeq: 0, observer: null, pendingJump: "", eq: null, mcpConfig: "",
+  dupReview: null, dupRows: [], dupPicked: new Set(), dupSeq: 0,
   loaded: new Set(), aptSources: null
 };
 // The connect-info card paints from one /settings/tls read: https_addr carries the
 // console port and sans carries every name and IP the certificate already answers
 // for, so no server-side route is needed to list the reachable addresses.
-const CONNECT = { tls: null, busy: false, error: "" };
+const CONNECT = { tls: null, busy: false, error: "", accessError: "" };
 // 授权信息排在最后：许可证与公钥是装机时才看的内容，日常运维到「关于我们」为止。
 const SETTINGS_SECTIONS = settingsTranslatedList([
   ["profile", "管理员与偏好", "user"],
@@ -437,6 +438,73 @@ function connectTargets() {
   ips.slice(0, 2).forEach(v => push(connectURL(v, port)));
   return { localName, urls: urls.slice(0, 3) };
 }
+/* 服务端访问方式：决定一个局域网请求能做什么的三个开关。它们是运行期设置而不是启动时的
+   环境量——值存在库里，守卫每个请求都重读，所以这里给的是两个可对调的状态，而不是复述进程
+   启动时恰好是什么。状态取自「怎么连接」卡已经读到的 /settings/tls 快照，不再另发一次读取。 */
+const SETTINGS_ACCESS_ROWS = [
+  {
+    field: "play_pairing", label: "播放配对",
+    states: [
+      { label: "需要配对", hint: "只有批准过的设备能控制播放、队列与音量。" },
+      { label: "免配对", hint: "局域网内的设备无需配对即可控制播放。" },
+    ],
+  },
+  {
+    field: "admin_http", label: "明文管理",
+    states: [
+      { label: "HTTP 可用", hint: "管理操作的密码和会话在局域网内以明文传输，公网地址不受影响。" },
+      { label: "仅 HTTPS", hint: "管理操作需要 HTTPS 或服务端本机连接。" },
+    ],
+  },
+  {
+    field: "redirect", body: "redirect_https", label: "强制跳转",
+    states: [
+      { label: "跳转 HTTPS", hint: "打开 HTTP 地址会跳到 HTTPS，手机需先信任服务端证书。" },
+      { label: "直接访问", hint: "浏览器可直接使用 HTTP，HTTPS 端口照常可用。" },
+    ],
+  },
+];
+function settingsAccessFlags() {
+  const t = CONNECT.tls;
+  if (!t) return "";
+  const row = (spec) => {
+    const body = spec.body || spec.field;
+    const on = t[spec.field] === true;
+    const task = "access:" + body;
+    const state = (i) => settingsButton("settings-access-set", spec.states[i].label, {
+      className: (i === 0) === on ? "primary xs" : "ghost xs",
+      kind: body + "=" + (i === 0 ? "1" : "0"), task, admin: true,
+    });
+    return settingsHTML`<div class="settings-access-row"><div class="settings-access-main"><strong>${esc(settingsT(spec.label))}</strong><span class="settings-access-meta">${esc(settingsT(spec.states[on ? 0 : 1].hint))}</span></div><div class="settings-access-acts" role="group" aria-label="${esc(settingsT(spec.label))}">${state(0)}${state(1)}</div></div>`;
+  };
+  return settingsHTML`<h4 class="settings-access-title">${esc(settingsT("服务端访问方式"))}</h4><div class="settings-access-list">${SETTINGS_ACCESS_ROWS.map(row).join("")}</div>${CONNECT.accessError ? settingsNote(CONNECT.accessError, "err") : ""}`;
+}
+async function settingsAccessSet(spec) {
+  const split = String(spec || "").split("=");
+  const body = split[0], next = split[1] === "1";
+  // 只有这张卡自己渲染过的字段才允许下发，被改写的 data-kind 不能把这里变成 PATCH 端点的通用写入器。
+  if (!SETTINGS_ACCESS_ROWS.some(r => (r.body || r.field) === body)) return;
+  const task = "access:" + body;
+  if (SETTINGS.busy.has(task)) return;
+  SETTINGS.busy.add(task);
+  CONNECT.accessError = "";
+  settingsPaintConnect();
+  try {
+    const r = await api("PATCH", "/settings/access", { [body]: next });
+    if (!r) return;
+    // 开关从 CONNECT.tls 取状态，PATCH 确认的结果必须写回去，否则这一行会画回改动前的样子。
+    CONNECT.tls = Object.assign({}, CONNECT.tls, {
+      play_pairing: r.play_pairing, admin_http: r.admin_http, redirect: r.redirect_https,
+    });
+    settingsToast("已更新服务端访问方式。", "ok");
+  } catch (e) {
+    // 被拒时不动快照：这一行继续报服务端改之前的状态。
+    CONNECT.accessError = e.message || settingsT("操作失败，请稍后重试。");
+  } finally {
+    SETTINGS.busy.delete(task);
+    settingsPaintConnect();
+  }
+}
 function settingsConnectBody() {
   if (!settingsAdmin()) return settingsNote("解锁管理员后查看服务端接入地址。", "info");
   const { localName, urls } = connectTargets();
@@ -454,6 +522,7 @@ function settingsConnectBody() {
   if (CONNECT.error && !CONNECT.busy) parts.push(settingsNote(CONNECT.error, "err"));
   if (localName) parts.push(settingsNote("手机在同一局域网内时优先直接访问 .local 地址，无需记录 IP。", "info"));
   parts.push(settingsButton("connect-refresh", CONNECT.busy ? "正在读取…" : "重新读取接入地址", { icon: "refresh", blocked: CONNECT.busy }));
+  parts.push(settingsAccessFlags());
   return parts.join("");
 }
 function settingsConnectShell() {
@@ -477,6 +546,8 @@ async function settingsRefreshConnect(current) {
     if (current && !current()) return;
     CONNECT.tls = t || null;
     CONNECT.error = "";
+    // 一次新的读取已经把服务端现状取回来，之前那次被拒的说明就不再挂着。
+    CONNECT.accessError = "";
   } catch (e) {
     if (current && !current()) return;
     // 会话过期交给统一的会话复查处理，这里只留一句可重试的提示。
@@ -492,7 +563,11 @@ const SETTINGS_SECTION_LOADERS = {
   ],
   folders: [
     current => settingsRefreshFolders(current),
-    () => settingsRefreshAllowedRoots()
+    () => settingsRefreshAllowedRoots(),
+    // The duplicate-folder list comes from a table the scans fill, not from a walk, so it is
+    // cheap enough to read with the rest of the card. Locked out it stays a note: the route is
+    // settings-admin only and a 401 would paint an error where there is nothing wrong.
+    () => settingsAdmin() ? settingsDupRead() : (SETTINGS.dupReview = null, settingsPaintDupDirs())
   ],
   authorization: [
     () => settingsAdmin() ? refreshKeys() : settingsPaintKeysLocked()
@@ -600,6 +675,7 @@ function settingsFoldersShell() {
     <section id="settings-discoveries" class="card hidden" aria-label="${settingsT("发现的 U 盘")}"><div class="settings-card-head"><h3>${icon("box", 16)} ${settingsT("发现的 U 盘")}</h3><span id="settings-discoveries-count" class="settings-small"></span></div><div id="settings-discoveries-body"></div></section>
     <section id="settings-allowed-roots" class="card"><div class="settings-card-head"><h3>${icon("shield", 16)} ${settingsT("本地目录白名单")}</h3><span id="settings-roots-status" class="settings-small"></span></div><p class="settings-small">${settingsT("限定添加本地音乐源时可浏览的顶层目录。留空则不限制。")}</p><div id="settings-roots-list"></div><form data-settings-form="settings-roots-save" class="settings-source-add"><fieldset data-settings-admin ${settingsAdmin() ? "" : "disabled"}><label class="field" for="settings-roots-input"><span>${settingsT("白名单路径（每行一个绝对路径）")}</span><textarea id="settings-roots-input" class="inp mono" rows="3" placeholder="/srv/music&#10;/mnt/nas/music"></textarea></label><div id="settings-roots-error" role="status" aria-live="polite"></div>${settingsButton("settings-roots-save", settingsT("保存白名单"), { icon: "check", admin: true, className: "primary" })}</fieldset></form></section>
     <section class="card"><div class="settings-card-head"><h3>${settingsT("已配置音乐源")}</h3><span id="settings-source-count" class="settings-small">${settingsT("正在读取…")}</span></div><div id="settings-sources">${settingsNote("正在读取音乐源…")}</div><div id="settings-count-note"></div><p class="settings-small">${settingsT("同一地址会复用索引；跨服务端请使用音乐 JSON 备份。")}</p></section>
+    <section id="settings-dup-dirs" class="card"><div class="settings-card-head"><h3>${icon("layers", 16)} ${settingsT("重复目录复核")}</h3><span id="settings-dup-count" class="settings-small"></span></div><p class="settings-small">${settingsT("同一张专辑既在 NAS 上、又被打进网盘归档时，曲库里会出现两份甚至四份同样的曲目。扫描后这里列出这些目录，由你确认忽略哪一个：忽略只是把目录写进该音乐源的「忽略目录」并在下次扫描时清理索引行，网盘与 NAS 上的文件不会被改动、删除或移动。")}</p><div id="settings-dup-error" role="status" aria-live="polite"></div><div id="settings-dup-dirs-list">${settingsNote("正在读取重复目录清单…")}</div></section>
     <section id="settings-folder-editor" class="card hidden" aria-label="${settingsT("编辑音乐源")}"></section>`;
 }
 // Three source kinds share one card: a server-local folder, an SMB/NAS share and a
@@ -941,6 +1017,257 @@ async function settingsSaveMountScan(id) {
     settingsPaintSources();
   } catch (e) { await settingsFailure(e, errorId); }
   finally { SETTINGS.busy.delete(task); settingsApplyAccess(); }
+}
+// --- 重复目录复核 ---
+// The same recordings reach the index twice when an album sits on the NAS and again inside a
+// netdisk archive, or when one 分卷 is mirrored into another volume of the very same netdisk.
+// tracks.dup_of cannot see either case — it only compares files inside one folder of one source —
+// so an album card simply lists the same track set two, three or four times. The server collects
+// those folders after any scan that moved rows (internal/library/dupdirs.go) and this panel is
+// the review. The only thing it can do is append the chosen folders to that source's 忽略目录
+// field: files on the netdisk and on the NAS are never touched, and the album view clears up on
+// the next incremental scan of that source.
+const IGNORE_MAX_ENTRIES = 200, IGNORE_MAX_ENTRY_BYTES = 300, IGNORE_MAX_BYTES = 8000;
+function settingsDupKey(member) { return member.source_id + "\u0000" + String(member.dir).toLowerCase(); }
+// The exclusion column is capped by its stored byte length, not by how many characters a folder
+// name looks like: a Chinese name costs three bytes per character, so an estimate built on
+// .length would let a write through that the server then refuses.
+function settingsUtf8Length(text) {
+  const raw = String(text == null ? "" : text);
+  if (typeof TextEncoder !== "undefined") return new TextEncoder().encode(raw).length;
+  let bytes = 0;
+  for (const ch of raw) {
+    const code = ch.codePointAt(0);
+    bytes += code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
+  }
+  return bytes;
+}
+function settingsDupSource(id) { return SETTINGS.mounts.find(m => m.id === id) || null; }
+function settingsDupSelected() {
+  return (SETTINGS.dupRows || []).filter(m => SETTINGS.dupPicked.has(settingsDupKey(m))).map(m => ({ source_id: m.source_id, dir: m.dir }));
+}
+// A fresh read pre-selects every copy that is not the one the server suggests keeping, which is
+// the local-priority rule from internal/library/dupdirs.go: the NAS or the server's own disk
+// stays indexed and the netdisk mirror is what gets offered for exclusion. Partial duplicates
+// are listed but never pre-selected by the server, so they arrive unchecked here too.
+function settingsDupDefaultPicked(review) {
+  const picked = new Set();
+  for (const group of (review && Array.isArray(review.groups)) ? review.groups : []) {
+    for (const member of (group && Array.isArray(group.members)) ? group.members : []) {
+      if (member.status === "pending" && !member.keep) picked.add(settingsDupKey(member));
+    }
+  }
+  return picked;
+}
+function settingsApplyDupReview(review) {
+  const ok = !!review && typeof review.preview_token === "string" && !!review.preview_token && Array.isArray(review.groups);
+  SETTINGS.dupReview = ok ? review : null;
+  SETTINGS.dupRows = [];
+  if (ok) SETTINGS.dupPicked = settingsDupDefaultPicked(review);
+  settingsPaintDupDirs();
+  return ok;
+}
+// settingsDupPressure estimates what each touched source's exclusion list becomes. It is a
+// warning only: the server's own normalizer folds case-duplicate entries and is what refuses an
+// oversized list, so a guess must never block the write on its own.
+function settingsDupPressure(items) {
+  const rows = new Map();
+  for (const member of items) {
+    const source = settingsDupSource(member.source_id);
+    if (!source) continue;
+    let row = rows.get(member.source_id);
+    if (!row) {
+      const lines = settingsIgnoreLines(source.ignore_dirs);
+      row = { title: settingsMountTitle(source), entries: lines.length, bytes: lines.reduce((n, line) => n + settingsUtf8Length(line) + 1, 0), over: 0 };
+      rows.set(member.source_id, row);
+    }
+    row.entries += 1;
+    row.bytes += settingsUtf8Length(member.dir) + 1;
+    if (settingsUtf8Length(member.dir) > IGNORE_MAX_ENTRY_BYTES) row.over += 1;
+  }
+  return rows;
+}
+function settingsDupPressureNote(items) {
+  const notes = [];
+  for (const row of settingsDupPressure(items).values()) {
+    if (row.entries > IGNORE_MAX_ENTRIES) notes.push(settingsT("「{source}」的忽略目录会超过 {max} 条上限，请先精简或改填上层目录。", { source: row.title, max: settingsNumber(IGNORE_MAX_ENTRIES) }));
+    else if (row.bytes > IGNORE_MAX_BYTES) notes.push(settingsT("「{source}」的忽略目录会超过 {max} 字节上限，请先精简或改填上层目录。", { source: row.title, max: settingsNumber(IGNORE_MAX_BYTES) }));
+    if (row.over) notes.push(settingsT("「{source}」有 {count} 个目录的路径长过单条上限，可能被拒绝。", { source: row.title, count: settingsNumber(row.over) }));
+  }
+  return notes.join(" ");
+}
+function settingsDupKindBadge(source) {
+  if (!source) return settingsBadge("已移除的源", "warn");
+  const kind = settingsMountKind(source);
+  return settingsBadge(kind === "local" ? "本地目录" : kind === "webdav" ? "WebDAV 网盘" : kind === "baidu" ? "百度网盘" : "NAS / SMB", kind === "local" ? "info" : kind === "smb" ? "violet" : "blue");
+}
+function settingsDupCount() {
+  const el = $("#settings-dup-count"); if (!el) return;
+  const review = SETTINGS.dupReview;
+  if (!review) { el.textContent = settingsAdmin() ? settingsT("正在读取…") : ""; return; }
+  el.textContent = settingsT("{groups} 组重复 · 已选 {picked} 个目录", { groups: settingsNumber(review.group_total || 0), picked: settingsNumber(settingsDupSelected().length) });
+}
+// The two write buttons follow the tick state: with nothing checked there is nothing to confirm,
+// and a request already in flight must not accept a second one. settingsApplyAccess turns the
+// flag into the disabled attribute, so this only ever sets the intent.
+function settingsDupSyncButtons() {
+  const blocked = !settingsDupSelected().length || SETTINGS.busy.has("dup-apply");
+  const root = $("#settings-dup-dirs-list");
+  if (!root) return;
+  for (const act of ["settings-dup-exclude", "settings-dup-dismiss"]) {
+    for (const el of root.querySelectorAll('[data-act="' + act + '"]')) {
+      if (blocked) el.dataset.settingsBlocked = "true"; else delete el.dataset.settingsBlocked;
+    }
+  }
+  settingsApplyAccess();
+}
+// The dismissed folders this page can see. Undo is sent as an explicit list because that is the
+// same contract the exclusion uses — a bare "undo everything" would mark rows the operator never
+// looked at — so a list longer than this page undoes one page at a time and stays visible until
+// it is empty.
+function settingsDupDismissedMembers() {
+  const out = [];
+  for (const group of (SETTINGS.dupReview && Array.isArray(SETTINGS.dupReview.groups)) ? SETTINGS.dupReview.groups : []) {
+    for (const member of (group && Array.isArray(group.members)) ? group.members : []) {
+      if (member.status === "dismissed") out.push({ source_id: member.source_id, dir: member.dir });
+    }
+  }
+  return out;
+}
+function settingsPaintDupDirs() {
+  const el = $("#settings-dup-dirs-list"); if (!el) return;
+  const review = SETTINGS.dupReview;
+  if (!review) {
+    el.innerHTML = settingsNote(settingsAdmin() ? "正在读取重复目录清单…" : "解锁管理员后读取重复目录清单。");
+    SETTINGS.dupRows = [];
+    settingsDupCount(); settingsApplyAccess();
+    return;
+  }
+  const rows = [];
+  const blocks = [];
+  const groups = Array.isArray(review.groups) ? review.groups : [];
+  if (!groups.length) blocks.push(settingsNote("没有发现重复索引的目录：每份曲目目前只从一个位置进入索引。"));
+  for (const group of groups) {
+    const members = Array.isArray(group.members) ? group.members : [];
+    if (members.length < 2) continue;
+    const title = group.album ? (group.artist ? group.artist + " — " + group.album : group.album) : members[0].dir;
+    const lines = members.map(member => {
+      const selectable = member.status === "pending";
+      if (selectable) rows.push(member);
+      const source = settingsDupSource(member.source_id);
+      const checked = selectable && SETTINGS.dupPicked.has(settingsDupKey(member));
+      const state = member.keep ? settingsBadge("建议保留", "ok") : member.status === "excluded" ? settingsBadge("已忽略", "warn") : member.status === "dismissed" ? settingsBadge("已标记不重复", "") : "";
+      return settingsHTML`<li class="settings-dup-member"><label class="settings-dup-pick"><input type="checkbox" id="settings-dup-${rows.length - 1}" data-change="settings-dup-pick" data-idx="${rows.length - 1}"${selectable ? "" : " disabled"}${checked ? " checked" : ""}><span></span></label><div class="settings-dup-body"><div class="settings-source-meta">${settingsDupKindBadge(source)}<strong>${esc(source ? settingsMountTitle(source) : member.source_id)}</strong>${state}</div><div class="settings-dup-path mono">${esc(member.dir)}</div><div class="settings-small">${esc(settingsT("{files} 首 · {size} · 与保留副本重合 {pct}%", { files: settingsNumber(member.files), size: settingsVolumeSize(member.bytes), pct: settingsNumber(member.overlap) }))}</div></div></li>`;
+    }).join("");
+    blocks.push(settingsHTML`<article class="settings-dup-group"><div class="settings-dup-head"><strong>${esc(title)}</strong><span class="btn-row">${settingsBadge(group.verdict === "full" ? "完全重复" : "部分重复", group.verdict === "full" ? "warn" : "info")}${settingsBadge(settingsT("可清理 {files} 首 · {size}", { files: settingsNumber(group.drop_files || 0), size: settingsVolumeSize(group.drop_bytes || 0) }), "info")}</span></div><ul class="settings-dup-members">${lines}</ul></article>`);
+  }
+  SETTINGS.dupRows = rows;
+  if (review.truncated) blocks.push(settingsNote(settingsT("清单按可清理的体积排序，这里只显示前 {count} 组。", { count: settingsNumber(review.group_limit || groups.length) }), "warn"));
+  const picked = settingsDupSelected();
+  const pressure = settingsDupPressureNote(picked);
+  if (pressure) blocks.push(settingsNote(pressure, "warn"));
+  const generated = Number(review.generated_at) > 0 ? settingsDate(Number(review.generated_at) * 1000, { dateStyle: "medium", timeStyle: "short" }) : "";
+  const footer = [
+    settingsButton("settings-dup-read", "重新读取", { icon: "refresh", admin: true, task: "dup-read", busyLabel: "正在读取…" }),
+    settingsButton("settings-dup-exclude", "忽略所选目录…", { admin: true, task: "dup-apply", className: "danger sm", blocked: true }),
+    settingsButton("settings-dup-dismiss", "所选标记为不重复", { admin: true, task: "dup-apply", blocked: true })
+  ];
+  const dismissed = settingsDupDismissedMembers();
+  if (dismissed.length) footer.push(settingsButton("settings-dup-restore", settingsT("恢复 {count} 个已标记目录", { count: settingsNumber(dismissed.length) }), { admin: true, task: "dup-apply" }));
+  blocks.push(settingsHTML`<div class="settings-dup-actions"><span class="btn-row">${footer.join("")}</span>${generated ? settingsHTML`<p class="settings-small">${esc(settingsT("清单来自 {time} 的索引重建。", { time: generated }))}</p>` : ""}</div>`);
+  el.innerHTML = blocks.join("");
+  settingsDupCount(); settingsDupSyncButtons(); settingsApplyAccess();
+}
+async function settingsDupRead() {
+  if (SETTINGS.busy.has("dup-read") || !settingsRequireAdmin()) return;
+  const epoch = SETTINGS.epoch, seq = ++SETTINGS.dupSeq;
+  SETTINGS.busy.add("dup-read"); settingsApplyAccess(); settingsError("settings-dup-error", "");
+  try {
+    const review = await api("GET", "/settings/maintenance/dup-dirs");
+    if (!settingsHere() || epoch !== SETTINGS.epoch || seq !== SETTINGS.dupSeq) return;
+    if (!settingsApplyDupReview(review)) throw new Error("重复目录清单响应格式不正确");
+    settingsToast(review.group_total ? settingsT("{count} 组重复目录待确认。", { count: settingsNumber(review.group_total) }) : settingsT("没有发现重复索引的目录。"), "ok");
+  } catch (e) {
+    if (!settingsHere() || epoch !== SETTINGS.epoch || seq !== SETTINGS.dupSeq) return;
+    SETTINGS.dupReview = null; settingsPaintDupDirs();
+    await settingsFailure(e, "settings-dup-error");
+  } finally { SETTINGS.busy.delete("dup-read"); settingsApplyAccess(); }
+}
+function settingsDupToggle(idx) {
+  const member = (SETTINGS.dupRows || [])[Number(idx)];
+  if (!member) return;
+  const key = settingsDupKey(member);
+  if ($("#settings-dup-" + idx)?.checked) SETTINGS.dupPicked.add(key); else SETTINGS.dupPicked.delete(key);
+  settingsDupCount(); settingsDupSyncButtons();
+}
+async function settingsDupExclude() {
+  const review = SETTINGS.dupReview;
+  if (!settingsRequireAdmin() || SETTINGS.busy.has("dup-apply")) return;
+  if (!review || !review.preview_token) { settingsError("settings-dup-error", "请先重新读取清单。"); return; }
+  const items = settingsDupSelected();
+  if (!items.length) { settingsToast("请先勾选要忽略的目录。", "warn"); return; }
+  const pressure = settingsDupPressureNote(items);
+  const ok = await confirmDlg({
+    title: settingsT("忽略这 {count} 个目录？", { count: settingsNumber(items.length) }),
+    message: settingsT("只把它们追加到对应音乐源的「忽略目录」，下次更新扫描时清理这些目录的索引行；网盘和 NAS 上的文件、收藏与播放记录都不受影响。撤销请到该源的忽略目录里删除这些行。") + (pressure ? " " + pressure : ""),
+    okText: settingsT("确认忽略并更新扫描"),
+    danger: true
+  });
+  if (!ok) return;
+  const epoch = SETTINGS.epoch, seq = SETTINGS.dupSeq;
+  SETTINGS.busy.add("dup-apply"); settingsApplyAccess(); settingsError("settings-dup-error", "");
+  try {
+    const result = await api("POST", "/settings/maintenance/dup-dirs/exclude", { confirm: "EXCLUDE", preview_token: review.preview_token, items });
+    if (!result || !Number.isFinite(result.excluded) || !Array.isArray(result.sources)) throw new Error("服务端未返回排除结果，请先刷新清单核实。");
+    if (!settingsHere() || epoch !== SETTINGS.epoch || seq !== SETTINGS.dupSeq) return;
+    settingsToast(settingsT("已把 {count} 个目录加入忽略清单。", { count: settingsNumber(result.excluded) }), "ok");
+    // The list takes effect on a walk, so the sources that changed are scanned now. A source that
+    // is offline or already being scanned is not a failure — its next scheduled pass applies the
+    // exclusion, which is what 忽略目录 has always meant.
+    let started = 0;
+    for (const row of result.sources) {
+      try { await api("POST", `/mounts/${enc(row.source_id)}/scan`, {}); started++; } catch (e) { /* left to the scheduled pass */ }
+    }
+    await refreshSettings();
+    if (!settingsHere() || epoch !== SETTINGS.epoch) return;
+    if (started) settingsToast(settingsT("正在更新 {count} 个音乐源的扫描，完成后这些目录即从曲库消失。", { count: settingsNumber(started) }), "ok");
+    else if (result.sources.length) settingsToast(settingsT("忽略目录已写入；对应音乐源暂时无法扫描，下次自动扫描会应用。"), "warn");
+  } catch (e) {
+    if (!settingsHere() || epoch !== SETTINGS.epoch || seq !== SETTINGS.dupSeq) return;
+    // A refused write changed nothing, but the list it was judged against may have moved; read it
+    // back so the panel shows the folders the next confirmation will be about.
+    if (e.code === "dup_dirs_stale" || e.code === "dup_dirs_selection_invalid" || e.code === "ignore_dirs_invalid") await settingsDupRead();
+    await settingsFailure(e, "settings-dup-error");
+  } finally { SETTINGS.busy.delete("dup-apply"); settingsApplyAccess(); }
+}
+async function settingsDupDismiss(undo) {
+  const review = SETTINGS.dupReview;
+  if (!settingsRequireAdmin() || SETTINGS.busy.has("dup-apply")) return;
+  if (!review || !review.preview_token) { settingsError("settings-dup-error", "请先重新读取清单。"); return; }
+  const items = undo ? settingsDupDismissedMembers() : settingsDupSelected();
+  if (!items.length) { settingsToast(undo ? "没有已标记的目录。" : "请先勾选要标记的目录。", "warn"); return; }
+  if (!undo) {
+    const ok = await confirmDlg({
+      title: settingsT("把这些目录当作不同的版本保留？"),
+      message: settingsT("它们会继续留在曲库里，只是不再出现在这份清单中；下次扫描重建清单后仍可恢复提示。"),
+      okText: settingsT("确认保留"),
+      danger: false
+    });
+    if (!ok) return;
+  }
+  const epoch = SETTINGS.epoch, seq = SETTINGS.dupSeq;
+  SETTINGS.busy.add("dup-apply"); settingsApplyAccess(); settingsError("settings-dup-error", "");
+  try {
+    const result = await api("POST", "/settings/maintenance/dup-dirs/dismiss", { confirm: "DISMISS", preview_token: review.preview_token, undo: !!undo, items });
+    if (!result || !Number.isFinite(result.changed)) throw new Error("服务端未返回处理结果，请刷新清单核实。");
+    if (!settingsHere() || epoch !== SETTINGS.epoch || seq !== SETTINGS.dupSeq) return;
+    settingsToast(result.undo ? settingsT("已恢复 {count} 个目录的提示。", { count: settingsNumber(result.changed) }) : settingsT("已把 {count} 个目录标记为不重复。", { count: settingsNumber(result.changed) }), "ok");
+    await settingsDupRead();
+  } catch (e) {
+    if (!settingsHere() || epoch !== SETTINGS.epoch || seq !== SETTINGS.dupSeq) return;
+    if (e.code === "dup_dirs_stale" || e.code === "dup_dirs_selection_invalid") await settingsDupRead();
+    await settingsFailure(e, "settings-dup-error");
+  } finally { SETTINGS.busy.delete("dup-apply"); settingsApplyAccess(); }
 }
 function settingsAbsolutePath(path) { return /^(?:\/(?!\/)|[a-z]:[\\/]|\\\\[^\\]+\\[^\\]+)/i.test(path); }
 async function settingsLocalAdd() {
@@ -2447,6 +2774,10 @@ Object.assign(ACT, {
   "settings-mount-edit-cancel": () => settingsCloseEditor(),
   "settings-mount-save": ds => settingsSaveMount(ds.id),
   "settings-mount-scan-save": ds => settingsSaveMountScan(ds.id),
+  "settings-dup-read": () => settingsDupRead(),
+  "settings-dup-exclude": () => settingsDupExclude(),
+  "settings-dup-dismiss": () => settingsDupDismiss(false),
+  "settings-dup-restore": () => settingsDupDismiss(true),
   "settings-backup": () => settingsBackup(),
   "settings-restore": () => settingsRestore(),
   "settings-cleanup": ds => settingsCleanup(ds.kind),
@@ -2464,10 +2795,12 @@ Object.assign(ACT, {
     settingsToast(await copyText(text) ? "已复制接入地址。" : "复制失败，请手动选中地址。", "ok");
   },
   "connect-refresh": () => settingsRefreshConnect(),
+  "settings-access-set": ds => settingsAccessSet(ds.kind),
 });
 Object.assign(CHG, {
   "settings-restore-file": el => settingsRestoreFileChanged(el),
   "settings-mount-scan": el => settingsScanSync(el.dataset.id),
+  "settings-dup-pick": el => settingsDupToggle(el.dataset.idx),
   "settings-dav-provider": el => settingsDavProvider(el.value),
 });
 function settingsCaptureAccess(event) {
