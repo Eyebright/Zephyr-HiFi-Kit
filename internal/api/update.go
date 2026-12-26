@@ -36,23 +36,30 @@ func (a *API) updateCheck(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, st)
 }
 
-// updateApply stages and applies the newest release bundle, then restarts. It is
-// play-gated: a busy fleet yields 409 and the poller retries when idle.
+// updateApply starts the server self-upgrade as a background job. The gates
+// (feed unreachable, up to date, play gate, one run in flight) answer on this
+// request; the download, verification, swap and restart run detached, so a
+// browser tab timing out or closing can no longer cancel a verified upgrade.
+// 202 carries the "applying" state; the console polls /update/status for
+// progress. A busy fleet still yields 409 and the poller retries when idle.
 func (a *API) updateApply(w http.ResponseWriter, r *http.Request) {
 	if a.upd == nil {
 		writeErrorCode(w, http.StatusServiceUnavailable, "update_unavailable", "更新服务未启用")
 		return
 	}
-	st, err := a.upd.Apply(r.Context())
+	st, err := a.upd.StartApply(r.Context())
 	if err != nil {
-		if errors.Is(err, update.ErrBusy) {
+		switch {
+		case errors.Is(err, update.ErrBusy):
 			writeServiceError(w, http.StatusConflict, err)
-			return
+		case errors.Is(err, update.ErrApplyInFlight):
+			writeErrorCode(w, http.StatusConflict, "update_apply_in_flight", err.Error())
+		default:
+			writeServiceError(w, http.StatusBadRequest, err, "update_apply_failed")
 		}
-		writeServiceError(w, http.StatusBadRequest, err, "update_apply_failed")
 		return
 	}
-	writeJSON(w, http.StatusOK, st)
+	writeJSON(w, http.StatusAccepted, st)
 }
 
 // updateAuto toggles unattended self-upgrade.

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -167,6 +168,45 @@ func TestUpdateApplyOfflineRoute(t *testing.T) {
 	s, _ := doJSON(t, "POST", base+"/update/apply", map[string]any{})
 	if s != 400 {
 		t.Fatalf("apply with unreachable feed should be 400, got %d", s)
+	}
+}
+
+// The apply route must hand the upgrade to the background and answer before
+// the bundle finishes: the console used to sit on the request until its own
+// timeout aborted it, which cancelled the server-side download mid-flight.
+func TestUpdateApplyAcceptedAndInFlight(t *testing.T) {
+	hold := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/feed" {
+			_, _ = w.Write([]byte(`{"tag_name":"v9.9.9","assets":[{"name":"Zephyr-HiFi-Kit-server-9.9.9.tar.gz",` +
+				`"browser_download_url":"http://` + r.Host + `/bundle.tar.gz"}]}`))
+			return
+		}
+		<-hold
+		_, _ = w.Write([]byte("not a bundle"))
+	}))
+	defer srv.Close()
+	defer close(hold)
+	base, _ := setupUpdate(t, update.NewFeed(srv.URL+"/feed"), update.Options{
+		Current: "0.3.0", FeedURL: srv.URL + "/feed", GOARCH: "amd64",
+		Executable: filepath.Join(t.TempDir(), "exe"), StageDir: t.TempDir(),
+	})
+
+	s, b := doJSON(t, "POST", base+"/update/apply", map[string]any{})
+	if s != http.StatusAccepted {
+		t.Fatalf("apply should be 202 while the fetch is held open, got %d %s", s, b)
+	}
+	var st domain.ServerUpdateState
+	if err := json.Unmarshal(b, &st); err != nil || st.State != "applying" {
+		t.Fatalf("state=%+v err=%v body=%s", st, err, b)
+	}
+	s3, b3 := doJSON(t, "GET", base+"/update/status", nil)
+	if s3 != http.StatusOK {
+		t.Fatalf("status: %d %s", s3, b3)
+	}
+	s2, b2 := doJSON(t, "POST", base+"/update/apply", map[string]any{})
+	if s2 != http.StatusConflict || !strings.Contains(string(b2), "update_apply_in_flight") {
+		t.Fatalf("second apply: %d %s (status %d %s)", s2, b2, s3, b3)
 	}
 }
 

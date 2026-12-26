@@ -26,27 +26,63 @@ func (s *Service) Apply(ctx context.Context) (domain.ServerUpdateState, error) {
 	if !st.Available {
 		return st, fmt.Errorf("当前已是最新版本 %s", s.opt.Current)
 	}
+	ver, rel, cur, err := s.enterApplying()
+	if err != nil {
+		return cur, err
+	}
+	return s.applyBundle(ctx, ver, rel)
+}
+
+// StartApply runs Apply's synchronous gates, then performs the download,
+// verification, swap and restart on a context detached from the caller's.
+// It answers immediately with the "applying" state; progress is read back
+// through ServerStatus. This exists because a synchronous Apply tied to the
+// console's request could be killed by a browser tab aborting at its own
+// timeout (the v1.17 "context canceled" failure): the download died mid-flight
+// even though every gate had passed and the operator only wanted to upgrade.
+func (s *Service) StartApply(ctx context.Context) (domain.ServerUpdateState, error) {
+	st, err := s.Check(ctx)
+	if err != nil {
+		return st, err
+	}
+	if !st.Available {
+		return st, fmt.Errorf("当前已是最新版本 %s", s.opt.Current)
+	}
+	ver, rel, cur, err := s.enterApplying()
+	if err != nil {
+		return cur, err
+	}
+	go func() {
+		_, _ = s.applyBundle(context.WithoutCancel(ctx), ver, rel)
+	}()
+	return cur, nil
+}
+
+// enterApplying claims the single in-flight upgrade slot: it refuses re-entry
+// while a run is applying or restarting, parks on waiting_idle while the play
+// gate holds, and otherwise records the applying state and hands back the
+// target version with the release snapshot taken under the same lock.
+func (s *Service) enterApplying() (string, Release, domain.ServerUpdateState, error) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.state.State == "applying" || s.state.State == "restarting" {
-		cur := s.state
-		s.mu.Unlock()
-		return cur, fmt.Errorf("自升级正在进行中")
+		return "", s.rel, s.state, ErrApplyInFlight
 	}
 	if busy, why := s.busy(); busy {
 		s.state.State = "waiting_idle"
 		s.state.Detail = why + "；空闲后自动继续"
 		s.persistState()
-		cur := s.state
-		s.mu.Unlock()
-		return cur, ErrBusy
+		return "", s.rel, s.state, ErrBusy
 	}
 	s.state.State = "applying"
-	s.state.Detail = "下载并校验 " + st.Latest
+	s.state.Detail = "下载并校验 " + s.state.Latest
 	s.persistState()
-	ver := st.Latest
-	rel := s.rel
-	s.mu.Unlock()
+	return s.state.Latest, s.rel, s.state, nil
+}
 
+// applyBundle carries out the staged upgrade for a version already claimed by
+// enterApplying; ctx must not be a request context that a browser can cancel.
+func (s *Service) applyBundle(ctx context.Context, ver string, rel Release) (domain.ServerUpdateState, error) {
 	fail := func(e error) (domain.ServerUpdateState, error) {
 		s.mu.Lock()
 		defer s.mu.Unlock()

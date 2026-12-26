@@ -3819,12 +3819,15 @@ async function updApply() {
   if (!ok) return;
   S.upd.busy = true;
   try {
-    const r = await api("POST", "/update/apply", {}, { timeout: 120000 });
+    // The server answers 202 as soon as the gates pass and runs the upgrade
+    // detached; the 4 s status poll tracks applying → restarting → new version.
+    const r = await api("POST", "/update/apply", {});
     S.upd.server = r;
     toast(r && r.state === "restarting" ? appT("m673") : appT("m674"), "ok");
     paintUpdateServer();
   } catch (e) {
-    toast(e.status === 409 ? appT("m675") : e.message, e.status === 409 ? "warn" : "err");
+    if (e.status === 409) toast(appT(e.code === "update_apply_in_flight" ? "m1048" : "m675"), "warn");
+    else toast(e.message, "err");
   } finally { S.upd.busy = false; }
 }
 async function updAuto(el) {

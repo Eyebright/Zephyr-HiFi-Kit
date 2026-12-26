@@ -27,6 +27,9 @@ import (
 // ErrBusy reports that the play gate / in-flight jobs block a self-upgrade.
 var ErrBusy = errors.New("FR-3.10：仍有终端在播放或存在未完成任务，暂缓服务端自升级")
 
+// ErrApplyInFlight reports that another self-upgrade already owns the slot.
+var ErrApplyInFlight = errors.New("自升级正在进行中")
+
 // defaultHelperUnit is where packaging/server/install.sh leaves the systemd path
 // unit that runs the root-side swap for a hardened install.
 const defaultHelperUnit = "/etc/systemd/system/hifihub-apply-update.path"
@@ -326,6 +329,14 @@ func (s *Service) SetPolicy(p domain.FleetUpdatePolicy) (domain.FleetUpdatePolic
 // Check polls the feed and records whether a newer release exists.
 func (s *Service) Check(ctx context.Context) (domain.ServerUpdateState, error) {
 	s.mu.Lock()
+	// A run that already claimed the upgrade slot owns the state machine: a
+	// poll (from the console, from Tick, or from a second apply request) must
+	// not rewrite "applying" and let another upgrade slip past the gate.
+	if s.state.State == "applying" || s.state.State == "restarting" {
+		cur := s.state
+		s.mu.Unlock()
+		return cur, nil
+	}
 	s.state.State = "checking"
 	s.state.Detail = ""
 	s.persistState()

@@ -299,6 +299,71 @@ func TestApplyUpToDate(t *testing.T) {
 	}
 }
 
+// The console used to hold the apply request open for the whole upgrade, so a
+// browser abort at its own timeout cancelled the server's download mid-flight
+// (the v1.17 "context canceled" failure). StartApply must return at once, keep
+// running after the caller's context is gone, and hold the slot against a
+// second apply while the bundle is still in flight.
+func TestStartApplyDetached(t *testing.T) {
+	ver, arch := "0.50", "amd64"
+	tarBytes, _ := buildBundle(t, ver, arch)
+	tarName := "Zephyr-HiFi-Kit-server-" + ver + ".tar.gz"
+	sum := sha(tarBytes)
+	hold := make(chan struct{})
+	mux := http.NewServeMux()
+	mux.HandleFunc("/feed", func(w http.ResponseWriter, r *http.Request) {
+		assetURL := "http://" + r.Host + "/asset/" + tarName
+		jsonFeedHandler("v"+ver, tarName, assetURL, "sha256:"+sum, int64(len(tarBytes)))(w, r)
+	})
+	mux.HandleFunc("/asset/", func(w http.ResponseWriter, r *http.Request) {
+		<-hold
+		_, _ = w.Write(tarBytes)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	tmp := t.TempDir()
+	exe := filepath.Join(tmp, "hifihub-server")
+	if err := os.WriteFile(exe, []byte("OLDBINARY"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	restarted := false
+	opt := Options{
+		Current: "0.3.0", FeedURL: srv.URL + "/feed", SelfEnabled: true, GOARCH: arch,
+		DistDir: filepath.Join(tmp, "dist"), StageDir: filepath.Join(tmp, "stage"), Executable: exe,
+		Restart: func() error { restarted = true; return nil },
+	}
+	h := newHarness(t, NewFeed(opt.FeedURL), opt)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	st, err := h.sv.StartApply(ctx)
+	if err != nil {
+		t.Fatalf("start apply: %v (state=%+v)", err, st)
+	}
+	if st.State != "applying" {
+		t.Fatalf("state=%+v", st)
+	}
+	cancel()
+	if _, err := h.sv.StartApply(context.Background()); !errors.Is(err, ErrApplyInFlight) {
+		t.Fatalf("second apply while in flight: %v", err)
+	}
+	close(hold)
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		snap := h.sv.ServerStatus()
+		if snap.State == "restarting" && restarted {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("detached apply never finished: %+v", snap)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if b, _ := os.ReadFile(exe); string(b) != "NEWBINARY-"+ver {
+		t.Fatalf("binary not swapped after caller cancel: %q", b)
+	}
+}
+
 func fleetOpt(distDir string) Options {
 	return Options{Current: "0.4.0", FleetEnabled: true, MaxParallel: 2, MaxAttempts: 3, RingPercent: 100, DistDir: distDir}
 }
