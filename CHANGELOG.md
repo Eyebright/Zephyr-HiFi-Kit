@@ -9,6 +9,32 @@ Newest first; version numbers match Git tags and GitHub Releases.
 - 三段号标签（`v0.87.1`、`v0.87.2` …）= 安卓热修：只重建并发布 `Zephyr-HiFi-Kit-terminal-<版本>.apk`，服务端与终端沿用上一完整版；打标签前须把该版本同时写入 `agent/internal/androidcore/core.go` 与 `android/app/build.gradle.kts`，CI 会校验；发布后把 `docs/index.html`、`docs/zh.html` 的 APK 下载行改到新补丁号。安卓条目以 `## 0.87.1 — 安卓 …` 形式追加在本文件顶部。
 - 智能体播放插件（`plugins/hifihub-player`）随完整发布分发：`Zephyr-HiFi-Kit-mcp-plugin-<版本>-{windows-amd64,linux-amd64,linux-arm64}.zip`，插件自身保持独立 0.1.x 版本。
 
+## 1.16 — 2026-12-26
+
+**中文**
+
+- **安卓流媒体端点与 DLNA 会话接管（`3425206`、`a542ac3`）**：新增独立的安卓流媒体端点应用（`android-endpoint/`、`scripts/build-android-endpoint.ps1`），安卓设备既能当播放终端、也能作为被服务端驱动的流媒体输出；DLNA 会话接管——设备在曲库边界自行开播时服务端把它认领为在播会话；Eversolo DMP-A6 输出级实测随会话一并落地。
+- **终端更名 Zephyr Connect（`9bc6f61`）**：终端 App 更名 Zephyr Connect，APK 产物改名 `Zephyr-Connect-<版本>.apk`；升级路径新旧名同时接受，避免断链。
+- **设备两段握手 + 刷新即探测（`70b8e51`）**：`POST /dlna/search`、`POST /airplay/search` 改为受理即返回 202，发现轮转转入后台、经既有设备事件收敛；`GET /devices/network` 暴露 `searching`/`last_pass`，并在数据陈旧时于后台踢一次限流探测——读一次列表即刷新房间，按钮状态只由服务端真相清除、不自行锁死。
+- **DLNA 背景曲线随旋律（`4dadf45`）**：控制台背景不再只在 ZAT 终端有曲线。渲染器拉的是缓冲里的字节、预取的设备更跑在自身时钟前面，所以曲线改由一路影子解码按设备上报位置推进喂给谱分析器：服务端解码的 PCM 与直通的原文件两种形态一并覆盖，DSD 与无界 CUE 段保持中性，与 ZAT 位流域口径一致。
+- **终端缓冲口径（`bbe62f2`）**：区分「无法上报」与「测得 0」，DLNA 播放不再挂出一个刺眼的红色 0ms。
+- **队列与播放修复**：播放队列「清空」改回单按钮——单击清未播放、双击清整表（260ms 判定窗，`d07c57c`）；虚拟列表重建节点不再吞掉双击跳播（`86a75b4`）；面包屑标题折行不再顶歪面板（`38e02c4`）。
+- **网盘与实时目录（`f35d19e`、`270e8a5`、`c4647e6`）**：实时目录接受两种路径口径，网盘专辑「打开文件夹」剥掉源根，面包屑直接落在专辑所在目录；客户端读取型音乐源改说「已连接（客户端读取）」，不再冒充内核挂载。
+- **停机更快（`eb28336`）**：服务停机先取消请求上下文，不再每次都拖满 Shutdown 的 10 秒。
+- **统一发布**：服务端、Linux Agent、安卓核心与 APK（版本码 1016000）、构建脚本、CI 默认值、容器镜像、MCP 插件、官网下载入口与安装脚本示例统一为 1.16；控制台脚本有改动，`sw.js` 的 `CACHE_VERSION` 升到 v116。
+
+**English**
+
+- **Android stream endpoint and DLNA session takeover (`3425206`, `a542ac3`)**: a standalone Android stream-endpoint app (`android-endpoint/`, `scripts/build-android-endpoint.ps1`) lets an Android device act either as a terminal or as a server-driven streaming output; DLNA session takeover claims a track the renderer starts on its own at a queue boundary as the live session, and Eversolo DMP-A6 output-stage telemetry lands with it.
+- **Terminal renamed Zephyr Connect (`9bc6f61`)**: the terminal app is now Zephyr Connect and the APK is published as `Zephyr-Connect-<version>.apk`; the upgrade path accepts both names so existing installs keep updating.
+- **Two-stage device handshake + refresh-as-probe (`70b8e51`)**: `POST /dlna/search` and `POST /airplay/search` now return 202 and run the discovery round in the background, converging through the existing devices event; `GET /devices/network` exposes `searching`/`last_pass` and kicks one throttled background probe when the data is stale — reading the list refreshes the room, and the button state is cleared only by server truth rather than latching.
+- **DLNA backdrop follows the melody (`4dadf45`)**: the console backdrop is no longer ZAT-terminal-only. A renderer pulls buffered bytes and a prefetching device runs ahead of its own clock, so the curve is now fed by a shadow decode paced to the position the device reports — covering both the PCM the server decoded and the untouched passthrough file, while DSD and unbounded CUE segments stay neutral like the ZAT bitstream path.
+- **Terminal buffer reporting (`bbe62f2`)**: distinguishes "cannot report" from "measured 0", so a DLNA play no longer shows an alarming red 0 ms.
+- **Queue and playback fixes**: the queue "clear" returns to a single button — click clears unplayed, double-click clears all (260 ms window, `d07c57c`); virtual-list node rebuilds no longer swallow double-click seek (`86a75b4`); a wrapping breadcrumb title no longer tips the panel (`38e02c4`).
+- **Net-drive and live directories (`f35d19e`, `270e8a5`, `c4647e6`)**: live directory listing accepts both path forms and a net-drive album's "open folder" strips the source root so the breadcrumb lands on the album; client-read music sources now say "connected (client-read)" instead of masquerading as a kernel mount.
+- **Faster shutdown (`eb28336`)**: shutdown cancels the request context first instead of always waiting out Shutdown's 10 seconds.
+- **Unified release**: server, Linux agent, Android core and APK (version code 1016000), build scripts, CI defaults, container image, MCP plugin, website download rows and installer-script examples all point at 1.16; the console script changed, so `sw.js` `CACHE_VERSION` moves to v116.
+
 ## 1.15 — 2026-12-25
 
 **中文**

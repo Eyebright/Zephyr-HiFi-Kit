@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <script>(function(){var d=document.documentElement;d.classList.add("js");window.addEventListener("error",function(){if(!window.__zephyrSiteBooted)d.classList.remove("js")});setTimeout(function(){if(!window.__zephyrSiteBooted)d.classList.remove("js")},3000);})();</script>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Zephyr HiFi Kit · One library. Every room. | Self-hosted Hi-Fi music server v1.15</title>
-<meta name="description" content="Zephyr HiFi Kit v1.15: a self-hosted Hi-Fi music library and multi-endpoint playback platform. One Linux / Windows server manages the library and every player, streaming bit-perfect audio to Linux, Android and Windows devices plus AirPlay and DLNA.">
+<title>Zephyr HiFi Kit · One library. Every room. | Self-hosted Hi-Fi music server v1.16</title>
+<meta name="description" content="Zephyr HiFi Kit v1.16: a self-hosted Hi-Fi music library and multi-endpoint playback platform. One Linux / Windows server manages the library and every player, streaming bit-perfect audio to Linux, Android and Windows devices plus AirPlay and DLNA.">
 <meta name="keywords" content="Zephyr HiFi Kit,self-hosted music server,Hi-Fi music library,multi-room playback,bit-perfect,ZAT audio protocol,DLNA,AirPlay,Android player,Raspberry Pi Hi-Fi,Linux music server,Windows music server">
 <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
 <meta name="theme-color" content="#07090d">
@@ -17,7 +17,7 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Zephyr HiFi Kit · 和风HiFi音乐播放套件">
 <meta property="og:locale" content="en_US">
-<meta property="og:title" content="Zephyr HiFi Kit · One library. Every room. (v1.15)">
+<meta property="og:title" content="Zephyr HiFi Kit · One library. Every room. (v1.16)">
 <meta property="og:description" content="A self-hosted Hi-Fi music library and multi-endpoint player: one Linux / Windows server runs the library and your players, streaming bit-perfect audio to Linux, Android and Windows plus AirPlay / DLNA devices.">
 <meta property="og:url" content="https://zephyr.hk/en.html">
 <meta property="og:image" content="https://zephyr.hk/og.png">
@@ -25,14 +25,14 @@
 <meta property="og:image:height" content="1024">
 <meta property="og:image:alt" content="Zephyr HiFi Kit · 和风HiFi音乐播放套件 — One library. Every room.">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Zephyr HiFi Kit · One library. Every room. (v1.15)">
+<meta name="twitter:title" content="Zephyr HiFi Kit · One library. Every room. (v1.16)">
 <meta name="twitter:description" content="A self-hosted Hi-Fi music library and multi-endpoint player: one Linux / Windows server runs the library and your players, streaming bit-perfect audio to Linux, Android and Windows plus AirPlay / DLNA devices.">
 <meta name="twitter:image" content="https://zephyr.hk/og.png">
 <meta name="twitter:image:alt" content="Zephyr HiFi Kit · 和风HiFi音乐播放套件 — One library. Every room.">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="icon" href="favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
-<link rel="stylesheet" href="style.css?v=1.15-3">
+<link rel="stylesheet" href="style.css?v=1.16-3">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -51,13 +51,13 @@
       "url": "https://zephyr.hk/en.html",
       "image": "https://zephyr.hk/og.png",
       "screenshot": "https://zephyr.hk/img/console-player.jpg",
-      "description": "Zephyr HiFi Kit v1.15 is a self-hosted Hi-Fi music library and multi-endpoint playback platform: one Linux / Windows server manages the library and the players; tracks, tags, favorites and play history are kept once, on the server, and reach Linux, Android and Windows terminals bit-perfect over the native ZAT protocol, with DLNA renderers and AirPlay speakers joining in. Server and terminals update themselves over an ed25519-signed channel, one command away from install.",
+      "description": "Zephyr HiFi Kit v1.16 is a self-hosted Hi-Fi music library and multi-endpoint playback platform: one Linux / Windows server manages the library and the players; tracks, tags, favorites and play history are kept once, on the server, and reach Linux, Android and Windows terminals bit-perfect over the native ZAT protocol, with DLNA renderers and AirPlay speakers joining in. Server and terminals update themselves over an ed25519-signed channel, one command away from install.",
       "applicationCategory": "MultimediaApplication",
       "applicationSubCategory": "Self-hosted music server with multi-endpoint playback",
       "operatingSystem": "Multi-architecture Linux server; Windows amd64 server; Linux terminals amd64 / arm64 / armhf; Android 8.0+; DLNA / AirPlay compatible devices",
-      "softwareVersion": "1.15",
+      "softwareVersion": "1.16",
       "license": "https://www.gnu.org/licenses/agpl-3.0.html",
-      "downloadUrl": "https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/tag/v1.15",
+      "downloadUrl": "https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/tag/v1.16",
       "installUrl": "https://zephyr.hk/en.html#install",
       "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
       "featureList": [
@@ -81,9 +81,9 @@
         { "@type": "Question", "name": "Does the server need internet access?", "acceptedAnswer": { "@type": "Answer", "text": "No. Verification only uses public keys, and the master key plus licenses can be minted offline; installers and update manifests can point at an intranet mirror, so the whole chain closes inside an air-gapped LAN. Terminal installers pull packages from the server's /dl/ path and never touch the public internet." } },
         { "@type": "Question", "name": "Which audio files are supported? Is it bit-perfect?", "acceptedAnswer": { "@type": "Answer", "text": "FLAC and 16/24-bit integer WAV decode natively on the server and play out bit-perfect; DSF/DFF ride DoP (stereo, up to roughly DSD256); MQA and MQA-CD are detected and passed through untouched for the DAC to unfold; MP3 / AAC / ALAC / OGG / OPUS are catalogued as usual and streamed file-intact when the DLNA device declares support. Any conversion (plugin fallback, downmix) is disclosed end-to-end in the console." } },
         { "@type": "Question", "name": "Can different rooms play different songs?", "acceptedAnswer": { "@type": "Answer", "text": "Yes. Every playback device owns its queue, play mode and volume while sharing the same library, favorites and listening stats; an idle device starts playing as soon as something is queued. The server performs no cross-terminal clock sync, so this is not a synchronised multi-room system; for one soundstage across the whole house pick speakers with built-in sync." } },
-        { "@type": "Question", "name": "How do phones and tablets fit in?", "acceptedAnswer": { "@type": "Answer", "text": "Any arm64 / armv7 device on Android 8.0+ installs the v1.15 APK, then joins with the server address and a one-time token, playing bit-perfect through AAudio. The console itself is a PWA, so a phone browser can add it to the home screen too." } },
+        { "@type": "Question", "name": "How do phones and tablets fit in?", "acceptedAnswer": { "@type": "Answer", "text": "Any arm64 / armv7 device on Android 8.0+ installs the v1.16 APK, then joins with the server address and a one-time token, playing bit-perfect through AAudio. The console itself is a PWA, so a phone browser can add it to the home screen too." } },
         { "@type": "Question", "name": "Is it paid? How does licensing work?", "acceptedAnswer": { "@type": "Answer", "text": "The software is free and open source under GNU AGPL-3.0. The server ships with 3 terminal licenses; beyond that a private signing authority issues additional licenses offline — the server only verifies signatures and counts seats, and terminals need no separate purchase." } },
-        { "@type": "Question", "name": "Upgraded from 0.4.x and the self-update went silent?", "acceptedAnswer": { "@type": "Answer", "text": "Early updaters had the old package name baked in and can't see new releases — a known issue. Install v1.15 manually once and the signed self-update channel resumes; library and settings are untouched." } },
+        { "@type": "Question", "name": "Upgraded from 0.4.x and the self-update went silent?", "acceptedAnswer": { "@type": "Answer", "text": "Early updaters had the old package name baked in and can't see new releases — a known issue. Install v1.16 manually once and the signed self-update channel resumes; library and settings are untouched." } },
         { "@type": "Question", "name": "Windows reports the update as failed?", "acceptedAnswer": { "@type": "Answer", "text": "Windows ships no background self-update service yet, so the notice is expected. Download setup.exe or the ZIP again from the download section and install over the top — your data stays." } },
         { "@type": "Question", "name": "Settings and library gone after the NAS container restarts?", "acceptedAnswer": { "@type": "Answer", "text": "The image carries no persistent layer — mount the server's data directory onto host storage (volume / bind mount). Compose examples live in packaging/docker/; see INSTALL.md section 8." } },
         { "@type": "Question", "name": "The console won't open from other rooms?", "acceptedAnswer": { "@type": "Answer", "text": "Create the admin account on the server itself at http://localhost:8080/ first; other devices use the LAN address, e.g. http://192.168.1.20:8080/ — localhost only resolves on the host." } },
@@ -128,12 +128,12 @@
       <a href="#install" data-spy="install">Install</a>
       <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md" target="_blank" rel="noopener">Docs</a>
       <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit" target="_blank" rel="noopener">GitHub</a>
-      <a class="links-dl" href="#install">Download v1.15</a>
+      <a class="links-dl" href="#install">Download v1.16</a>
     </nav>
     <div class="nav-act">
       <a class="lang-switch" href="index.html" hreflang="zh-Hant" lang="zh-Hant" data-lang-switch title="Switch to Traditional Chinese">繁</a>
       <a class="lang-switch" href="zh.html" hreflang="zh-CN" lang="zh-CN" data-lang-switch title="Switch to Simplified Chinese">简</a>
-      <a class="btn gold sm" href="#install">Download v1.15</a>
+      <a class="btn gold sm" href="#install">Download v1.16</a>
       <button class="burger" id="burger" type="button" aria-label="Open menu" aria-expanded="false"><span></span><span></span><span></span></button>
     </div>
   </div>
@@ -145,13 +145,13 @@
 <!-- ══════════ HERO ══════════ -->
 <section class="hero" id="top">
   <div class="hero-in">
-    <div class="hero-kick rv" style="--d:0ms">ZEPHYR HIFI KIT · v1.15 · AGPL-3.0</div>
+    <div class="hero-kick rv" style="--d:0ms">ZEPHYR HIFI KIT · v1.16 · AGPL-3.0</div>
     <h1 class="rv" style="--d:70ms">One library.<br><span class="grad-warm">Every room.</span></h1>
     <p class="hero-brand rv" style="--d:130ms">As a gentle breeze — music follows your heart</p>
     <p class="hero-lede rv" style="--d:180ms">A self-hosted Hi-Fi music library and multi-endpoint player. One Linux / Windows server runs the library and every player, streaming bit-perfect audio to Linux, Android and Windows plus AirPlay / DLNA devices.</p>
     <div class="hero-cta rv" style="--d:250ms">
       <a class="btn gold" href="#check">Check my device in 30 seconds →</a>
-      <a class="btn line" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/tag/v1.15" target="_blank" rel="noopener">Install v1.15</a>
+      <a class="btn line" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/tag/v1.16" target="_blank" rel="noopener">Install v1.16</a>
       <a class="hero-link" href="https://github.com/Eyebright/Zephyr-HiFi-Kit" target="_blank" rel="noopener">GitHub</a>
       <a class="hero-link" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md" target="_blank" rel="noopener">Docs</a>
     </div>
@@ -164,10 +164,10 @@
       <li>Single Go binary</li>
       <li class="stars" id="gh-stars" hidden>GitHub ★ <b id="gh-stars-n">—</b></li>
     </ul>
-    <div class="hero-meta rv" style="--d:420ms">Version v1.15 <span>·</span> Platforms Linux / Windows / Android / DLNA / AirPlay <span>·</span> License AGPL-3.0</div>
+    <div class="hero-meta rv" style="--d:420ms">Version v1.16 <span>·</span> Platforms Linux / Windows / Android / DLNA / AirPlay <span>·</span> License AGPL-3.0</div>
   </div>
   <div class="hero-peek rv" style="--d:480ms" aria-hidden="true">
-    <img src="img/console-player.jpg?v=1.15-3" width="1400" height="1018" alt="" loading="eager">
+    <img src="img/console-player.jpg?v=1.16-3" width="1400" height="1018" alt="" loading="eager">
   </div>
   <a class="scroll-hint" href="#check" aria-label="Scroll down"><span></span></a>
 </section>
@@ -206,7 +206,7 @@
         <div class="pp-head"><h3>NAS · QNAP / Synology / TrueNAS / Unraid</h3><span class="pill cyan">Container image</span></div>
         <div class="code" data-copy>
           <button class="copy" type="button" aria-label="Copy the pull command">Copy</button>
-<pre><code>docker pull ghcr.io/eyebright/zephyr-hifi-kit-server:1.15</code></pre>
+<pre><code>docker pull ghcr.io/eyebright/zephyr-hifi-kit-server:1.16</code></pre>
         </div>
         <ul class="pp-notes">
           <li>Effort ★★☆ · 10–15 minutes to deploy; compose examples ship in <code>packaging/docker/</code>.</li>
@@ -240,7 +240,7 @@
       </div>
       <div class="pick-panel" id="pick-dap" hidden>
         <div class="pp-head"><h3>Android phone / player · straight from the APK</h3><span class="pill cyan">Direct APK</span></div>
-        <div class="pp-dl"><a class="btn line sm" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.15/Zephyr-HiFi-Kit-terminal-1.15.apk">Get the v1.15 APK (arm64 / armv7)</a></div>
+        <div class="pp-dl"><a class="btn line sm" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.16/Zephyr-Connect-1.16.apk">Get the v1.16 APK (arm64 / armv7)</a></div>
         <ul class="pp-notes">
           <li>Effort ★☆☆ · about 2 minutes; Android 8.0 and up.</li>
           <li>Enter the server address in the app, paste the one-time token and it joins — bit-perfect out through AAudio.</li>
@@ -352,19 +352,19 @@
     <header class="sec-h rv">
       <span class="kicker">03 · REAL INTERFACE</span>
       <h2>The <span class="grad-warm">real</span> interface</h2>
-      <p>Every shot below comes from the 1.15 console itself, not a mock-up. Want to drive a simulated fleet and flip the gates by hand? Expand the interactive demos underneath.</p>
+      <p>Every shot below comes from the 1.16 console itself, not a mock-up. Want to drive a simulated fleet and flip the gates by hand? Expand the interactive demos underneath.</p>
     </header>
     <div class="shots">
       <figure class="shot rv" data-hue="amber">
-        <img src="img/console-home.jpg?v=1.15-3" width="1400" height="1018" alt="Console home: library stats, recently played and listening report" loading="lazy">
+        <img src="img/console-home.jpg?v=1.16-3" width="1400" height="1018" alt="Console home: library stats, recently played and listening report" loading="lazy">
         <figcaption>Console home · library and listening overview</figcaption>
       </figure>
       <figure class="shot rv" data-hue="cyan">
-        <img src="img/console-player.jpg?v=1.15-3" width="1400" height="1018" alt="Playback console: track details, sample rate and queue" loading="lazy">
+        <img src="img/console-player.jpg?v=1.16-3" width="1400" height="1018" alt="Playback console: track details, sample rate and queue" loading="lazy">
         <figcaption>Playback console · track details and queue</figcaption>
       </figure>
       <figure class="shot rv" data-hue="violet">
-        <img src="img/console-plugins.jpg?v=1.15-3" width="1400" height="1018" alt="Audio devices page: terminal topology, outputs and one-click push" loading="lazy">
+        <img src="img/console-plugins.jpg?v=1.16-3" width="1400" height="1018" alt="Audio devices page: terminal topology, outputs and one-click push" loading="lazy">
         <figcaption>Audio devices · terminal topology and outputs</figcaption>
       </figure>
     </div>
@@ -480,7 +480,7 @@
           <tr><th>Updates</th><td>Signed stable.json channel (ed25519 <code>.sig</code> sidecar): verify first, parse next, sha256-check after download, keep the status quo on failure; terminal versions converge per the compatibility matrix</td></tr>
           <tr><th>UI languages</th><td>Simplified Chinese · Traditional Chinese · English across console, terminal and Android; missing keys and dead bindings intercepted by CI</td></tr>
           <tr><th>Licensing</th><td>GNU AGPL-3.0 open source, <b class="hl">free</b>; <b class="hl">3 terminal licenses built in</b>, extra seats can be minted offline</td></tr>
-          <tr><th>This release</th><td>v1.15 · release and asset availability follow the automated checks on the v1.15 Release</td></tr>
+          <tr><th>This release</th><td>v1.16 · release and asset availability follow the automated checks on the v1.16 Release</td></tr>
         </table>
       </div>
     </div>
@@ -510,7 +510,7 @@
       <li><b>Operation log</b><span>every admin action is recorded, exportable as CSV / JSON.</span></li>
     </ul>
     <div class="dl-lead rv">
-      <h3>Downloads · v1.15</h3>
+      <h3>Downloads · v1.16</h3>
       <p>Check every download against the <code>SHA256SUMS</code> on the release page; the long guide, flags and offline deployment all live in INSTALL.md.</p>
     </div>
     <div class="hero-cmd install-cmd rv" id="hero-cmd">
@@ -534,25 +534,25 @@
           <span class="pill">one command works too</span>
         </div>
         <div class="dl-stack">
-          <a class="dl-item" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.15/Zephyr-HiFi-Kit-server-1.15.tar.gz">
+          <a class="dl-item" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.16/Zephyr-HiFi-Kit-server-1.16.tar.gz">
             <span class="dl-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 19h16"/></svg></span>
-            <span class="dl-txt"><b>Zephyr-HiFi-Kit-server-1.15.tar.gz</b><i>Multi-arch Linux management bundle: server + admin terminal debs for 3 arches + installer</i></span>
+            <span class="dl-txt"><b>Zephyr-HiFi-Kit-server-1.16.tar.gz</b><i>Multi-arch Linux management bundle: server + admin terminal debs for 3 arches + installer</i></span>
             <span class="dl-go">Download</span>
           </a>
           <div class="dl-sub">
             <span class="dl-sub-t">Linux audio build (libFLAC decode + ALSA output)</span>
             <span class="dl-chips">
-              <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.15/Zephyr-HiFi-Kit-server-1.15-audio-amd64.tar.gz">x86_64</a>
-              <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.15/Zephyr-HiFi-Kit-server-1.15-audio-arm64.tar.gz">aarch64</a>
+              <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.16/Zephyr-HiFi-Kit-server-1.16-audio-amd64.tar.gz">x86_64</a>
+              <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.16/Zephyr-HiFi-Kit-server-1.16-audio-arm64.tar.gz">aarch64</a>
             </span>
           </div>
-          <a class="dl-item" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.15/Zephyr-HiFi-Kit-server-1.15-windows-amd64-setup.exe">
+          <a class="dl-item" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.16/Zephyr-HiFi-Kit-server-1.16-windows-amd64-setup.exe">
             <span class="dl-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 19h16"/></svg></span>
-            <span class="dl-txt"><b>Zephyr-HiFi-Kit-server-1.15-windows-amd64-setup.exe</b><i>Windows server · amd64 · installer (ZIP package also available)</i></span>
+            <span class="dl-txt"><b>Zephyr-HiFi-Kit-server-1.16-windows-amd64-setup.exe</b><i>Windows server · amd64 · installer (ZIP package also available)</i></span>
             <span class="dl-go">Download</span>
           </a>
         </div>
-        <div class="dl-note">On NAS (QNAP / Synology / TrueNAS / Unraid) use the container image <code>ghcr.io/eyebright/zephyr-hifi-kit-server:1.15</code>; compose examples sit under <code>packaging/docker/</code> in the repo — section 8 of <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md">INSTALL.md</a> covers the details.</div>
+        <div class="dl-note">On NAS (QNAP / Synology / TrueNAS / Unraid) use the container image <code>ghcr.io/eyebright/zephyr-hifi-kit-server:1.16</code>; compose examples sit under <code>packaging/docker/</code> in the repo — section 8 of <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md">INSTALL.md</a> covers the details.</div>
       </div>
       <div class="dl-card rv">
         <div class="dl-h">
@@ -563,22 +563,22 @@
           <div class="dl-sub">
             <span class="dl-sub-t">Linux admin terminal deb (no ALSA playback)</span>
             <span class="dl-chips">
-              <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.15/Zephyr-HiFi-Kit-terminal-1.15-linux-amd64.deb">x86_64</a>
-              <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.15/Zephyr-HiFi-Kit-terminal-1.15-linux-arm64.deb">arm64</a>
-              <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.15/Zephyr-HiFi-Kit-terminal-1.15-linux-armhf.deb">armhf</a>
+              <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.16/Zephyr-HiFi-Kit-terminal-1.16-linux-amd64.deb">x86_64</a>
+              <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.16/Zephyr-HiFi-Kit-terminal-1.16-linux-arm64.deb">arm64</a>
+              <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.16/Zephyr-HiFi-Kit-terminal-1.16-linux-armhf.deb">armhf</a>
             </span>
           </div>
           <div class="dl-sub">
             <span class="dl-sub-t">Linux audio terminal tar.gz (bit-perfect ALSA)</span>
             <span class="dl-chips">
-              <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.15/Zephyr-HiFi-Kit-terminal-1.15-audio-amd64.tar.gz">x86_64</a>
-              <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.15/Zephyr-HiFi-Kit-terminal-1.15-audio-arm64.tar.gz">aarch64</a>
-              <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.15/Zephyr-HiFi-Kit-terminal-1.15-audio-armhf.tar.gz">armhf</a>
+              <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.16/Zephyr-HiFi-Kit-terminal-1.16-audio-amd64.tar.gz">x86_64</a>
+              <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.16/Zephyr-HiFi-Kit-terminal-1.16-audio-arm64.tar.gz">aarch64</a>
+              <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.16/Zephyr-HiFi-Kit-terminal-1.16-audio-armhf.tar.gz">armhf</a>
             </span>
           </div>
-          <a class="dl-item" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.15/Zephyr-HiFi-Kit-terminal-1.15.apk">
+          <a class="dl-item" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.16/Zephyr-Connect-1.16.apk">
             <span class="dl-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/></svg></span>
-            <span class="dl-txt"><b>Zephyr-HiFi-Kit-terminal-1.15.apk</b><i>Android terminal · Android 8.0+ · arm64 / armv7</i></span>
+            <span class="dl-txt"><b>Zephyr-Connect-1.16.apk</b><i>Android terminal · Android 8.0+ · arm64 / armv7</i></span>
             <span class="dl-go">Download</span>
           </a>
         </div>
@@ -586,9 +586,9 @@
       </div>
     </div>
     <div class="dl-docs">
-      <a class="dl-item rv" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/tag/v1.15" target="_blank" rel="noopener">
+      <a class="dl-item rv" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/tag/v1.16" target="_blank" rel="noopener">
         <span class="dl-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg></span>
-        <span class="dl-txt"><b>Release notes &amp; checksums</b><i>v1.15 ships with automated verification; check SHA256SUMS after downloading</i></span>
+        <span class="dl-txt"><b>Release notes &amp; checksums</b><i>v1.16 ships with automated verification; check SHA256SUMS after downloading</i></span>
         <span class="dl-go">View</span>
       </a>
       <a class="dl-item rv" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md" target="_blank" rel="noopener">
@@ -612,7 +612,7 @@
       <div class="share-grid">
         <div class="code share-code" data-copy data-copy-text><span class="share-tag">Short · social post</span><button class="copy" type="button" aria-label="Copy short blurb">Copy</button><pre>Found an open-source self-hosted HiFi streamer: Zephyr HiFi Kit — one library, every room. Bit-perfect FLAC/WAV, DSD via DoP, MQA passthrough to your DAC, AirPlay and DLNA speakers welcome, deploys on Linux / Windows / NAS. 3 terminals licensed free. Search Zephyr-HiFi-Kit on GitHub.</pre></div>
         <div class="code share-code" data-copy data-copy-text><span class="share-tag">Medium · group chat / forum</span><button class="copy" type="button" aria-label="Copy medium blurb">Copy</button><pre>For the audio folks: Zephyr HiFi Kit is an open-source multi-room HiFi system. One server runs every room — independent queue and volume per terminal, a single shared library. Bit-perfect end to end: native FLAC / 16-24-bit WAV with no resampling, DSD over DoP (up to roughly DSD256), MQA passed through for your DAC to unfold. Up in minutes: one curl on Linux, one click on Windows, Docker image for Synology / QNAP; it also works fully closed on a LAN. 3 terminals built in, extra seats issued offline, AGPL-3.0. https://zephyr.hk</pre></div>
-        <div class="code share-code" data-copy data-copy-text><span class="share-tag">Deep dive · enthusiast forum</span><button class="copy" type="button" aria-label="Copy technical blurb">Copy</button><pre>Notes from running Zephyr HiFi Kit v1.15: single-binary Go server with modernc SQLite (no cgo, no runtime deps); the in-house ZAT transport offers TLS policy off / prefer / require plus SPKI pinning, with second-level reconnect so playback continues after a brief drop; the whole release chain is verified — artifacts signed by an offline GPG (ed25519) subkey, stable.json via an ed25519 manifest, enforce mode rejects unsigned packages; ALSA direct-out on Linux, AAudio bit-perfect on Android, DoP per device with automatic PCM fallback and full-chain disclosure. vs subscription multi-room platforms (e.g. Roon): no subscription, the files stay yours, runs on a closed LAN; vs single-box players (e.g. Moode / Volumio): adds fleet-wide terminal management and per-device licensing. github.com/Eyebright/Zephyr-HiFi-Kit</pre></div>
+        <div class="code share-code" data-copy data-copy-text><span class="share-tag">Deep dive · enthusiast forum</span><button class="copy" type="button" aria-label="Copy technical blurb">Copy</button><pre>Notes from running Zephyr HiFi Kit v1.16: single-binary Go server with modernc SQLite (no cgo, no runtime deps); the in-house ZAT transport offers TLS policy off / prefer / require plus SPKI pinning, with second-level reconnect so playback continues after a brief drop; the whole release chain is verified — artifacts signed by an offline GPG (ed25519) subkey, stable.json via an ed25519 manifest, enforce mode rejects unsigned packages; ALSA direct-out on Linux, AAudio bit-perfect on Android, DoP per device with automatic PCM fallback and full-chain disclosure. vs subscription multi-room platforms (e.g. Roon): no subscription, the files stay yours, runs on a closed LAN; vs single-box players (e.g. Moode / Volumio): adds fleet-wide terminal management and per-device licensing. github.com/Eyebright/Zephyr-HiFi-Kit</pre></div>
       </div>
     </div>
   </div>
@@ -629,9 +629,9 @@
       <details class="rv"><summary>Does the server need internet access?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>No. Signature checks only need public keys, and the master key and licenses can all be minted offline. Installers and update manifests can point at an intranet mirror (<code>HIFIHUB_UPDATE_MANIFEST</code>), so the whole chain closes inside an isolated LAN. Terminal installers pull packages from the server's <code>/dl/</code> path and never touch the public internet.</p></div></details>
       <details class="rv"><summary>Which audio files are supported? Is it bit-perfect?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>FLAC and 16/24-bit integer WAV decode natively on the server and play out bit-perfect; any conversion (plugin fallback, downmix) is disclosed end-to-end in the console.</p><details class="dev"><summary>Technical detail · full format matrix and limits</summary><p>DSF/DFF are packaged over DoP (stereo, up to roughly DSD256); MQA and MQA-CD are detected and passed through bit-perfect for the DAC to unfold; MP3 / AAC / ALAC / OGG / OPUS are catalogued as usual and streamed file-intact whenever the DLNA device declares support.</p></details></div></details>
       <details class="rv"><summary>Can different rooms play different songs?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>Yes. Every playback device owns its queue, play mode and volume while sharing one library, favorites and listening stats; an idle device starts playing the moment something is queued. The server performs no cross-terminal clock sync, so this is not a synchronised multi-room system — for one soundstage across the whole house, pick speakers with built-in sync.</p></div></details>
-      <details class="rv"><summary>How do phones and tablets fit in?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>Any arm64 / armv7 device on Android 8.0+ installs the v1.15 APK, then joins with the server address and a one-time token, playing bit-perfect through AAudio. The console itself is a PWA, so a phone browser can add it to the home screen as well.</p></div></details>
+      <details class="rv"><summary>How do phones and tablets fit in?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>Any arm64 / armv7 device on Android 8.0+ installs the v1.16 APK, then joins with the server address and a one-time token, playing bit-perfect through AAudio. The console itself is a PWA, so a phone browser can add it to the home screen as well.</p></div></details>
       <details class="rv"><summary>Is it paid? How does licensing work?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>The software is free and open source under GNU AGPL-3.0. The server ships with 3 terminal licenses; beyond that a private issuer can mint extra licenses offline, and the server only verifies signatures and tallies seat usage. Terminals never need to purchase their own credential.</p></div></details>
-      <details class="rv"><summary>Upgraded from 0.4.x and the self-update went silent?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>Early updaters had the old package name baked in and can't see new releases — a known issue. Install v1.15 manually once and the signed self-update channel resumes; library and settings are untouched.</p></div></details>
+      <details class="rv"><summary>Upgraded from 0.4.x and the self-update went silent?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>Early updaters had the old package name baked in and can't see new releases — a known issue. Install v1.16 manually once and the signed self-update channel resumes; library and settings are untouched.</p></div></details>
       <details class="rv"><summary>Windows reports the update as failed?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>Windows ships no background self-update service yet, so the notice is expected. Download setup.exe or the ZIP again from the download section and install over the top — your data stays.</p></div></details>
       <details class="rv"><summary>Settings and library gone after the NAS container restarts?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>The image carries no persistent layer — mount the server's data directory onto host storage (volume / bind mount). Compose examples live in <code>packaging/docker/</code>; see INSTALL.md section 8.</p></div></details>
       <details class="rv"><summary>The console won't open from other rooms?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>Create the admin account on the server itself at <code>http://localhost:8080/</code> first; other devices use the LAN address, e.g. <code>http://192.168.1.20:8080/</code> — localhost only resolves on the host.</p></div></details>
@@ -651,9 +651,9 @@
     <div class="cta-in rv">
       <span class="kicker">READY TO LISTEN</span>
       <h2>Let music <span class="grad-warm">follow your heart</span></h2>
-      <p>Install the server with one command; every terminal joins with one more. Release status follows the automated checks on v1.15.</p>
+      <p>Install the server with one command; every terminal joins with one more. Release status follows the automated checks on v1.16.</p>
       <div class="cta-btns">
-        <a class="btn gold lg" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.15/Zephyr-HiFi-Kit-server-1.15.tar.gz">Download v1.15</a>
+        <a class="btn gold lg" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.16/Zephyr-HiFi-Kit-server-1.16.tar.gz">Download v1.16</a>
         <a class="btn line lg" href="https://github.com/Eyebright/Zephyr-HiFi-Kit" target="_blank" rel="noopener">View source</a>
         <a class="btn ghost lg" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md" target="_blank" rel="noopener">Deploy guide</a>
       </div>
@@ -680,7 +680,7 @@
     </div>
     <div class="foot-bar">
       <span>© 2026 Zephyr HiFi Kit contributors · GNU AGPL-3.0</span>
-      <span class="foot-ver">v1.15 · single Go binary · single SQLite file</span>
+      <span class="foot-ver">v1.16 · single Go binary · single SQLite file</span>
       <button class="snd bgm foot-bgm" id="bgm" type="button" aria-pressed="false" title="Background music switch: affects this site only, never the playback console or local audio">
         <span class="bgm-ico" aria-hidden="true"></span><span id="bgm-txt">Music off</span>
       </button>
@@ -695,6 +695,6 @@
 <div class="toast-root" id="toast-root" aria-live="polite"></div>
 
 <script src="bgm/config.js"></script>
-<script src="app.js?v=1.15-3"></script>
+<script src="app.js?v=1.16-3"></script>
 </body>
 </html>

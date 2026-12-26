@@ -3,7 +3,7 @@
 #
 #   curl -fsSL https://zephyr.hk/install.sh | sudo bash
 #   curl -fsSL https://zephyr.hk/install.sh | sudo bash -s -- --audio
-#   curl -fsSL https://zephyr.hk/install.sh | sudo bash -s -- --version 1.15
+#   curl -fsSL https://zephyr.hk/install.sh | sudo bash -s -- --version 1.16
 #
 # Downloads a published GitHub Release asset, verifies it against the release
 # SHA256SUMS, unpacks it and runs the server/install.sh shipped inside the bundle.
@@ -26,7 +26,7 @@ usage() {
 用法：curl -fsSL https://zephyr.hk/install.sh | sudo bash [-s -- 选项]
 
 选项：
-  --version <版本>   指定 Release 版本，例如 1.15 或 v1.15（默认：最新 Release）
+  --version <版本>   指定 Release 版本，例如 1.16 或 v1.16（默认：最新 Release）
   --audio            Linux 服务端音频版（amd64 / arm64；默认安装管理版）
   --dry-run          只解析并打印版本、资产和下载地址，不下载、不安装
   -h, --help         显示本帮助
@@ -139,7 +139,7 @@ if [ -n "$REQUESTED_VERSION" ]; then
   TAG="v$VERSION"
 else
   [ -n "$HTTP_TOOL" ] || die "缺少 curl 或 wget，无法定位最新 Release；可安装其一后重试"
-  TAG="$(resolve_latest_tag)" || die "无法定位最新 Release；请用 --version 指定版本，例如 --version 1.15"
+  TAG="$(resolve_latest_tag)" || die "无法定位最新 Release；请用 --version 指定版本，例如 --version 1.16"
   VERSION="${TAG#v}"
   case "$VERSION" in
     ''|*[!A-Za-z0-9._-]*|*..*) die "最新 Release 标签无效：$TAG" ;;

@@ -242,8 +242,8 @@ test("P1 copy governance: zh-CN vocabulary fence, first-mention glosses, share b
     const grid = html.split('class="share-grid"')[1] || "";
     assert.equal((grid.match(/<pre>/g) || []).length, 3, file + " share grid holds exactly three blurbs");
     const share = [...grid.matchAll(/<pre>([^]*?)<\/pre>/g)].map(m => m[1]).join("\n");
-    assert.ok(share.includes("v1.15"), file + " share copy names the live version");
-    assert.equal(/v1\.14|更好|吊裝|秒殺|碾壓|far better|crush/.test(share), false,
+    assert.ok(share.includes("v1.16"), file + " share copy names the live version");
+    assert.equal(/v1\.15|更好|吊裝|秒殺|碾壓|far better|crush/.test(share), false,
       file + " share copy stays factual about competitors and versions");
   }
 });
