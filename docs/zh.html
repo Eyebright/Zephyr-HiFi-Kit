@@ -32,7 +32,7 @@
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="icon" href="favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
-<link rel="stylesheet" href="style.css?v=1.16-3">
+<link rel="stylesheet" href="style.css?v=1.16-4">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -502,13 +502,18 @@
       <li><b>ZAT / TLS</b><span>SPKI 指纹钉选推流，公网来源要求 HTTPS 或本机连接</span></li>
       <li><b>终端出声</b><span>ALSA / AAudio 比特完美播放，版本按兼容矩阵逐批收敛</span></li>
     </ol>
-    <ul class="facts-list chain-facts rv">
-      <li><b>服务器端永不持有私钥</b><span>只导入公钥信任根；密钥导入接口拒绝 PRIVATE KEY BLOCK。</span></li>
-      <li><b>许可证离线签发</b><span>服务器端只验签与统计席位，不生成许可证。</span></li>
-      <li><b>Agent 动作白名单</b><span>systemd 单元白名单 + ALLOW_POWER / ALLOW_LOCAL + 节点密钥。</span></li>
-      <li><b>播放保护双侧执行</b><span>服务器端拦截下发与升级，终端本地控制台同样拦截停服务与关机。</span></li>
-      <li><b>操作日志</b><span>记录管理操作，支持 CSV / JSON 导出。</span></li>
-    </ul>
+    <details class="fold chain-facts-fold rv">
+      <summary>信任不变量 · 5 条可验的边界<span class="fd-x" aria-hidden="true"></span></summary>
+      <div class="fold-b">
+        <ul class="facts-list chain-facts">
+          <li><b>服务器端永不持有私钥</b><span>只导入公钥信任根；密钥导入接口拒绝 PRIVATE KEY BLOCK。</span></li>
+          <li><b>许可证离线签发</b><span>服务器端只验签与统计席位，不生成许可证。</span></li>
+          <li><b>Agent 动作白名单</b><span>systemd 单元白名单 + ALLOW_POWER / ALLOW_LOCAL + 节点密钥。</span></li>
+          <li><b>播放保护双侧执行</b><span>服务器端拦截下发与升级，终端本地控制台同样拦截停服务与关机。</span></li>
+          <li><b>操作日志</b><span>记录管理操作，支持 CSV / JSON 导出。</span></li>
+        </ul>
+      </div>
+    </details>
     <div class="dl-lead rv">
       <h3>安装包下载 · v1.16</h3>
       <p>下载后请与发布页的 <code>SHA256SUMS</code> 核对；长说明、旗标与离线部署全部收在 INSTALL.md。</p>

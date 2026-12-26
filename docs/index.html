@@ -32,7 +32,7 @@
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="icon" href="favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
-<link rel="stylesheet" href="style.css?v=1.16-3">
+<link rel="stylesheet" href="style.css?v=1.16-4">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -502,13 +502,18 @@
       <li><b>ZAT / TLS</b><span>SPKI 指紋釘選推流，公網來源要求 HTTPS 或本機連接</span></li>
       <li><b>終端出聲</b><span>ALSA / AAudio 位元完美播放，版本按相容矩陣逐批收斂</span></li>
     </ol>
-    <ul class="facts-list chain-facts rv">
-      <li><b>伺服器端永不持有私鑰</b><span>只導入公鑰信任根；金鑰導入接口拒絕 PRIVATE KEY BLOCK。</span></li>
-      <li><b>許可證離線簽發</b><span>伺服器端只驗簽與統計席位，不生成許可證。</span></li>
-      <li><b>Agent 動作白名單</b><span>systemd 單元白名單 + ALLOW_POWER / ALLOW_LOCAL + 節點金鑰。</span></li>
-      <li><b>播放保護雙側執行</b><span>伺服器端攔截下發與升級，終端本地控制台同樣攔截停服務與關機。</span></li>
-      <li><b>操作日誌</b><span>記錄管理操作，支援 CSV / JSON 導出。</span></li>
-    </ul>
+    <details class="fold chain-facts-fold rv">
+      <summary>信任不變量 · 5 條可驗的邊界<span class="fd-x" aria-hidden="true"></span></summary>
+      <div class="fold-b">
+        <ul class="facts-list chain-facts">
+          <li><b>伺服器端永不持有私鑰</b><span>只導入公鑰信任根；金鑰導入接口拒絕 PRIVATE KEY BLOCK。</span></li>
+          <li><b>許可證離線簽發</b><span>伺服器端只驗簽與統計席位，不生成許可證。</span></li>
+          <li><b>Agent 動作白名單</b><span>systemd 單元白名單 + ALLOW_POWER / ALLOW_LOCAL + 節點金鑰。</span></li>
+          <li><b>播放保護雙側執行</b><span>伺服器端攔截下發與升級，終端本地控制台同樣攔截停服務與關機。</span></li>
+          <li><b>操作日誌</b><span>記錄管理操作，支援 CSV / JSON 導出。</span></li>
+        </ul>
+      </div>
+    </details>
     <div class="dl-lead rv">
       <h3>安裝包下載 · v1.16</h3>
       <p>下載後請與發布頁的 <code>SHA256SUMS</code> 核對；長說明、旗標與離線部署全部收在 INSTALL.md。</p>

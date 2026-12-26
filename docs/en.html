@@ -32,7 +32,7 @@
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="icon" href="favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
-<link rel="stylesheet" href="style.css?v=1.16-3">
+<link rel="stylesheet" href="style.css?v=1.16-4">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -502,13 +502,18 @@
       <li><b>ZAT / TLS</b><span>streaming with SPKI fingerprint pinning; public sources must be HTTPS or local</span></li>
       <li><b>Terminal playback</b><span>bit-perfect audio via ALSA / AAudio; versions converge batch by batch along the compatibility matrix</span></li>
     </ol>
-    <ul class="facts-list chain-facts rv">
-      <li><b>The server never holds a private key</b><span>only public trust roots are imported; the key import API rejects PRIVATE KEY BLOCK.</span></li>
-      <li><b>Licenses are minted offline</b><span>the server only verifies signatures and tallies seats; it never generates a license.</span></li>
-      <li><b>Agent action allow-list</b><span>systemd unit allow-list + ALLOW_POWER / ALLOW_LOCAL + per-node keys.</span></li>
-      <li><b>Playback guard on both sides</b><span>the server blocks dispatch and upgrades mid-play; the terminal's local console blocks service stop and shutdown the same way.</span></li>
-      <li><b>Operation log</b><span>every admin action is recorded, exportable as CSV / JSON.</span></li>
-    </ul>
+    <details class="fold chain-facts-fold rv">
+      <summary>Trust invariants · five verifiable boundaries<span class="fd-x" aria-hidden="true"></span></summary>
+      <div class="fold-b">
+        <ul class="facts-list chain-facts">
+          <li><b>The server never holds a private key</b><span>only public trust roots are imported; the key import API rejects PRIVATE KEY BLOCK.</span></li>
+          <li><b>Licenses are minted offline</b><span>the server only verifies signatures and tallies seats; it never generates a license.</span></li>
+          <li><b>Agent action allow-list</b><span>systemd unit allow-list + ALLOW_POWER / ALLOW_LOCAL + per-node keys.</span></li>
+          <li><b>Playback guard on both sides</b><span>the server blocks dispatch and upgrades mid-play; the terminal's local console blocks service stop and shutdown the same way.</span></li>
+          <li><b>Operation log</b><span>every admin action is recorded, exportable as CSV / JSON.</span></li>
+        </ul>
+      </div>
+    </details>
     <div class="dl-lead rv">
       <h3>Downloads · v1.16</h3>
       <p>Check every download against the <code>SHA256SUMS</code> on the release page; the long guide, flags and offline deployment all live in INSTALL.md.</p>
