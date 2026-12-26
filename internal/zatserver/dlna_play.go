@@ -75,8 +75,12 @@ type dlnaSession struct {
 	protocol string
 	artURL   string
 	track    library.Track
-	rate     int
-	total    uint64
+	// path is the local file the backdrop decodes. The pull stream may hand the device the
+	// original bytes or a server-decoded WAV, but the curve follows the melody either way only if
+	// it can reach the source; a remote-only stream leaves it empty and the backdrop stays neutral.
+	path string
+	rate int
+	total uint64
 	// baseSample and baseAt are the last confirmed position and the moment it was confirmed:
 	// between two polls the clock carries the position forward.
 	baseSample uint64
@@ -267,7 +271,7 @@ func (s *Server) dlnaPlay(e *endpoint, target playbackTarget, track library.Trac
 	now := time.Now()
 	ds := &dlnaSession{
 		stream: stream, pf: pf, url: url, protocol: pf.protocolInfo(),
-		artURL: s.dlnaArtworkURL(host, track), track: track, rate: pf.Rate, total: pf.Samples,
+		artURL: s.dlnaArtworkURL(host, track), track: track, path: path, rate: pf.Rate, total: pf.Samples,
 		baseAt: now, startedAt: now, release: release,
 	}
 	r := o.renderer()
@@ -419,7 +423,7 @@ func (s *Server) armDLNANext(e *endpoint, deviceKey, finishedTrackID string) {
 	now := time.Now()
 	ds := &dlnaSession{
 		stream: stream, pf: pf, url: url, protocol: pf.protocolInfo(),
-		artURL: s.dlnaArtworkURL(host, track), track: track, rate: pf.Rate, total: pf.Samples,
+		artURL: s.dlnaArtworkURL(host, track), track: track, path: path, rate: pf.Rate, total: pf.Samples,
 		baseAt: now, startedAt: now, release: mintRelease,
 	}
 	if err := o.renderer().SetNextAVTransportURI(ctx, o.client, url, s.dlnaDIDL(ds)); err != nil {
@@ -531,6 +535,10 @@ func (s *Server) installDLNAPlay(e *endpoint, ps *playState, ds *dlnaSession, pa
 	slog.Info("dlna play", "node", e.nodeID, "track", ds.track.ID,
 		"format", ds.pf.Token, "rate", ds.rate, "bytes", ds.pf.length())
 	go s.monitorDLNA(e, ps)
+	// The backdrop follows the melody from a shadow decode aligned to the reported position, not the
+	// pull stream the renderer prefetches ahead of its clock. A track it cannot decode leaves the
+	// curve neutral, which is what the console expects rather than a failed play.
+	go analyzeDLNA(ps, ds)
 }
 
 // monitorDLNA follows one renderer play to its end, then tears the session down. Everything it
