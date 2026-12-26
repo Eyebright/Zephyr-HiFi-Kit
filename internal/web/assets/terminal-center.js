@@ -1480,7 +1480,7 @@ CHG["tc-dev-dsd"] = async (el, ds) => {
   toast(tcT("tcDsdMode") + ": " + tcT(el.value === "dop" ? "tcDsdDop" : "tcDsdPcm"), "ok");
 };
 CHG["tc-task-filter"] = (el, ds) => { const key = { node: "taskNode", type: "taskType", state: "taskState" }[ds.key]; if (key) { TC[key] = el.value; TC.page = 1; paintTerminalTasks(); } };
-for (const action of ["wz-open", "wz-next", "wz-reissue", "wz-auth", "node-console", "node-auth", "node-revoke", "node-delete", "bulk-auth", "bulk-revoke", "bulk-delete", "cfg-save", "cfg-delete", "cfg-auth", "cfg-revoke", "os-check", "os-upgrade", "net-run", "node-logs", "tc-logs-refresh", "job-advance", "job-rb-complete", "upd-converge", "upd-retry"]) {
+for (const action of ["wz-open", "wz-reissue", "wz-auth", "node-console", "node-auth", "node-revoke", "node-delete", "bulk-auth", "bulk-revoke", "bulk-delete", "cfg-save", "cfg-delete", "cfg-auth", "cfg-revoke", "os-check", "os-upgrade", "net-run", "node-logs", "tc-logs-refresh", "job-advance", "job-rb-complete", "upd-converge", "upd-retry"]) {
   const run = ACT[action];
   ACT[action] = async (...args) => {
     if (tcActive()) {

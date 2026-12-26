@@ -168,17 +168,6 @@ test("request errors keep non-JSON and nested diagnostics visible", async () => 
   }
 });
 
-test("Android installation instructions use real newlines in every locale", () => {
-  const h = harness();
-  vm.runInContext(fs.readFileSync(path.join(assets, "i18n-app.js"), "utf8"), h.context);
-  for (const locale of ["zh-CN", "zh-TW", "en"]) {
-    h.run(`I18n.setPreference('${locale}')`);
-    const text = h.run("I18n.t('app.m209',{id:'artifact.apk',value:'server-address',value2:'test-placeholder'})");
-    assert.equal(text.split("\n").length, 3);
-    assert.ok(!text.includes("\\n"));
-  }
-});
-
 test("all catalogs have three nonempty translations and identical interpolation parameters", () => {
   const all = new Map();
   const context = vm.createContext({ I18n: { register(namespace, entries) {

@@ -1790,7 +1790,7 @@ function wizardHarness(probe = {}) {
   };
   h.post = route => h.calls.filter(c => c.method === "POST" && c.route === route).pop();
   h.sshForm = () => {
-    h.run("WZ.method='ssh'; WZ.alias='书房'; renderWizard()");
+    h.run("WZ.alias='书房'; renderWizard()");
     h.input("wz-ssh-host", "192.168.0.123"); h.input("wz-ssh-port", "22"); h.input("wz-ssh-user", "pi");
     h.input("wz-ssh-pass", "credential-under-test-only");
   };
@@ -1812,7 +1812,7 @@ test("SSH wizard installs from the address the terminal can reach, never the loo
 
 test("a finished install names the authorization gate before the terminal joins convergence", async () => {
   const h = wizardHarness();
-  h.run(`WZ.method='ssh'; WZ.nodeId=''; WZ.job={state:'done',steps:[{name:'connect',state:'done'},{name:'download',state:'done'},{name:'install',state:'done'},{name:'verify',state:'done'}],awaiting_authorization:true}`);
+  h.run(`WZ.nodeId=''; WZ.job={state:'done',steps:[{name:'connect',state:'done'},{name:'download',state:'done'},{name:'install',state:'done'},{name:'verify',state:'done'}],awaiting_authorization:true}`);
   const gated = h.run("sshProgressHtml()");
   assert.match(gated, /banner warn/);
   assert.match(gated, /终端已装好，待授权后才参与收敛/);
@@ -1844,23 +1844,24 @@ test("a hand-edited server address survives re-probing and wins over the derived
   h.input("wz-ssh-host", "192.168.0.123"); h.input("wz-ssh-user", "pi"); h.input("wz-ssh-pass", "credential-under-test-only");
   await h.run("wzSshProbe()");
   assert.equal(h.run("WZ.serverURL"), "http://10.0.0.5:8080", "re-probe must not discard the operator's value");
-  h.run("ACT['wz-method']({v:'manual'}); ACT['wz-method']({v:'ssh'})");
+  h.run("WZ.step=1; renderWizard()");
   assert.equal(h.run("WZ.serverURL"), "http://10.0.0.5:8080", "re-rendering step one must keep the typed address");
   assert.match(h.run("wzStep1()"), /value="http:\/\/10\.0\.0\.5:8080"/);
 });
 
-test("manual install command and Android instructions use the reachable server address", async () => {
+test("the add-terminal wizard is SSH-only: no manual command path remains", () => {
   const h = wizardHarness();
-  h.run("renderWizard()");
-  h.input("wz-alias", "客厅"); h.input("wz-arch", "arm64"); h.input("wz-distro", "debian"); h.input("wz-ttl", "1800");
-  await h.run("wzNext()");
-  assert.equal(h.run("WZ.serverURL"), REACHABLE);
-  const cmd = h.run("installCmd()");
-  assert.equal(cmd, `curl -fsSL ${REACHABLE}/dl/agent-install.sh | sudo bash -s -- --server ${REACHABLE} --token tok-1`);
-  assert.doesNotMatch(cmd, /localhost/);
-  assert.equal(h.post("/nodes/token").body.arch, "arm64");
-  h.run("WZ.arch='android'");
-  assert.doesNotMatch(h.run("installCmd()"), /http:\/\/localhost/, "Android pairing text must not advertise the console origin either");
+  h.run("openWizard()");
+  const step1 = h.run("wzStep1()");
+  assert.doesNotMatch(step1, /wz-method|wz-arch|安装方式|手动命令/);
+  assert.match(step1, /id="wz-ssh-host"/, "the SSH credential form is the only install path");
+  assert.equal(h.run("ACT['wz-next'] === undefined && ACT['wz-method'] === undefined && ACT['wz-copy-cmd'] === undefined && ACT['wz-copy-token'] === undefined"), true);
+  assert.equal(h.run("typeof installCmd"), "undefined");
+  assert.equal(h.run("typeof ANDROID_APK"), "undefined");
+  h.run("WZ.step = 2; WZ.token = 'tok-1'; WZ.job = { state: 'running', steps: [] }");
+  const step2 = h.run("wzStep2()");
+  assert.match(step2, /id="wz-prog"/);
+  assert.doesNotMatch(step2, /cmd-box|token-box|wz-cmd|wz-token/, "step two no longer hands the operator a command or token to copy");
 });
 
 test("overlapping session refreshes join one read through the shared reader", async () => {

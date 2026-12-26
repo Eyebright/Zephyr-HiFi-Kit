@@ -314,11 +314,8 @@ select.inp option { background: var(--card); color: var(--text); }
 .wz-step.done .w-lbl { color: var(--muted); }
 .wz-line { flex: 1; height: 1px; background: var(--line); min-width: 16px; }
 .token-box { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border: 1px dashed rgba(var(--amber-rgb),.5); border-radius: var(--r-md); background: rgba(var(--amber-rgb),.06); margin-bottom: 6px; }
-.token-box .tok { flex: 1; font-family: var(--mono); font-size: 13px; color: var(--gold); overflow-wrap: anywhere; }
 .wz-count { font-family: var(--mono); font-size: 12px; color: var(--cyan); }
 .wz-count.expired { color: var(--red); }
-.cmd-box { position: relative; padding: 13px 14px 13px 30px; border-radius: var(--r-md); background: #0a0d13; border: 1px solid var(--line); font-family: var(--mono); font-size: 12px; line-height: 1.7; color: var(--green); overflow-wrap: anywhere; margin: 8px 0; }
-.c-prompt { position: absolute; left: 12px; top: 13px; color: var(--amber); font-weight: 700; }
 .waiting { display: flex; align-items: center; gap: 12px; padding: 14px; border-radius: var(--r-md); background: var(--surface); border: 1px solid var(--soft); margin-top: 14px; }
 .w-pulse { width: 10px; height: 10px; border-radius: 50%; background: var(--cyan); position: relative; flex: none; }
 .w-pulse::after { content: ""; position: absolute; inset: -5px; border-radius: 50%; border: 1px solid var(--cyan); animation: ping 1.6s ease-out infinite; }
@@ -982,9 +979,7 @@ img.cover.big { object-fit: cover; background: none; }
 .th-check { width: 34px; }
 .lbl-danger { color: var(--red); }
 .mono-note { font-family: var(--mono); font-size: 12px; }
-.seg-row { display: flex; gap: 8px; }
 .token-box.col { flex-direction: column; align-items: flex-start; gap: 6px; }
-.cmd-box.wrap { white-space: pre-wrap; }
 .stepper-val { display: inline-flex; align-items: center; justify-content: center; }
 .ssh-meta { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
 .ssh-steps { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }

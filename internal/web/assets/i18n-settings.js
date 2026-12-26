@@ -471,7 +471,7 @@ const SETTINGS_I18N_ENTRIES = {
   "刷新音乐源状态": ["重新整理音樂來源狀態", "Refresh music source status"],
   "打开音乐文件夹": ["開啟音樂資料夾", "Open Music folders"],
   "音乐源控件位于设置 → 音乐文件夹。可随时返回引导，已保存的进度不会丢失。": ["音樂來源控制項位於設定 → 音樂資料夾。可隨時返回引導，已儲存的進度不會遺失。", "Music source controls are in Settings → Music folders. Return to the guide anytime; saved progress will not be lost."],
-  "使用现有添加终端向导生成注册令牌，在你选择的目标设备上手动安装。注册、上线与授权是不同状态；此引导不会自动安装软件或执行终端命令。": ["使用現有新增終端精靈產生註冊權杖，在你選擇的目標裝置上手動安裝。註冊、上線與授權為不同狀態；此引導不會自動安裝軟體或執行終端命令。", "Use the existing Add endpoint wizard to generate a registration token and manually install on your chosen device. Registration, online status and authorization are distinct. This guide does not automatically install software or run endpoint commands."],
+  "使用添加终端向导，经 SSH 探测并一键安装到你选择的目标设备。注册、上线与授权是不同状态；安装完成后仍需你亲自授权席位。": ["使用新增終端精靈，經 SSH 探測並一鍵安裝到你選擇的目標裝置。註冊、上線與授權為不同狀態；安裝完成後仍需你親自授權席位。", "Use the Add terminal wizard to probe over SSH and one-click install onto the device you choose. Registration, going online and authorization are separate states; once the install finishes you still grant the seat yourself."],
   "添加播放终端…": ["新增播放終端…", "Add playback endpoint…"],
   "查看终端与真实状态": ["檢視終端與實際狀態", "View endpoints and actual status"],
   "查看授权与席位": ["檢視授權與席位", "View licensing and seats"],

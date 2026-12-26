@@ -1888,9 +1888,8 @@ async function deleteNodes(ids) {
 }
 
 /* ================= ADD-NODE WIZARD ================= */
-const WZ = { step: 1, alias: "", group: "", arch: "amd64", ttl: 1800, note: "", token: "", expiresAt: 0, nodeId: "", node: null,
-  method: "manual", sshForm: { host: "", port: "22", user: "", auth: "password" }, sshInfo: null, sshCred: null, jobId: "", job: null, serverURL: "", serverAuto: false, adv: false };
-const ANDROID_APK = "https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.17/Zephyr-Connect-1.17.apk";
+const WZ = { step: 1, alias: "", group: "", ttl: 1800, note: "", token: "", expiresAt: 0, nodeId: "", node: null,
+  sshForm: { host: "", port: "22", user: "", auth: "password" }, sshInfo: null, sshCred: null, jobId: "", job: null, serverURL: "", serverAuto: false, adv: false };
 // The console origin is usually loopback, which a terminal cannot reach, so the
 // server-derived address wins once known and the operator can still override it.
 function serverBase() { return (WZ.serverURL || SERVER_BASE || location.origin).replace(/\/+$/, ""); }
@@ -1903,13 +1902,9 @@ function syncServerURL() {
 function adoptServerURL(r) {
   if ((!WZ.serverURL || WZ.serverAuto) && r && r.server_url) { WZ.serverURL = r.server_url; WZ.serverAuto = true; }
 }
-function installCmd() {
-  if (WZ.arch === "android") return appT("m209", { id: ANDROID_APK, value: serverBase(), value2: WZ.token });
-  return `curl -fsSL ${serverBase()}/dl/agent-install.sh | sudo bash -s -- --server ${serverBase()} --token ${WZ.token}`;
-}
 function openWizard() {
-  Object.assign(WZ, { step: 1, alias: "", group: "", arch: "amd64", ttl: 1800, note: "", token: "", expiresAt: 0, nodeId: "", node: null,
-    method: "manual", sshForm: { host: "", port: "22", user: "", auth: "password" }, sshInfo: null, sshCred: null, jobId: "", job: null, serverURL: "", serverAuto: false, adv: false });
+  Object.assign(WZ, { step: 1, alias: "", group: "", ttl: 1800, note: "", token: "", expiresAt: 0, nodeId: "", node: null,
+    sshForm: { host: "", port: "22", user: "", auth: "password" }, sshInfo: null, sshCred: null, jobId: "", job: null, serverURL: "", serverAuto: false, adv: false });
   renderWizard();
   prefetchServerURL();
 }
@@ -1934,13 +1929,10 @@ function renderWizard() {
   let body = "", foot = "";
   if (WZ.step === 1) {
     body = wzStepsHtml() + wzStep1();
-    const ssh = WZ.method === "ssh";
-    const probed = ssh && !!WZ.sshInfo;
+    const probed = !!WZ.sshInfo;
     const primary = probed
       ? `<button class="btn primary" data-act="wz-ssh-install">${icon("shield", 14)} ${appH("m916")}</button>`
-      : ssh
-        ? `<button class="btn primary" data-act="wz-ssh-probe">${icon("server", 14)} ${appH("m907")}</button>`
-        : `<button class="btn primary" data-act="wz-next">${appH("m212")} ${icon("chevR", 14)}</button>`;
+      : `<button class="btn primary" data-act="wz-ssh-probe">${icon("server", 14)} ${appH("m907")}</button>`;
     const back = probed ? `<button class="btn ghost" data-act="wz-ssh-reset">${appH("m917")}</button>` : "";
     foot = `<button class="btn ghost" data-act="modal-close">${appH("m063")}</button>${back}<div class="spacer"></div>${primary}`;
   } else if (WZ.step === 2) {
@@ -1954,13 +1946,11 @@ function renderWizard() {
 }
 function wzStep1() {
   const opt = (v, l, cur) => `<option value="${v}" ${v === cur ? "selected" : ""}>${esc(l)}</option>`;
-  const seg = (v, label, cur) => `<button class="btn sm ${v === cur ? "primary" : "ghost"}" data-act="wz-method" data-v="${v}">${esc(label)}</button>`;
   // The terminal reports its own architecture and distribution once it registers, and
   // group/notes stay editable in the device card, so only the name is asked for here.
   let h = `<div id="wz-err"></div>
-    <div class="field"><label>${appH("m897")}</label><div class="seg-row">${seg("manual", appT("m898"), WZ.method)}${seg("ssh", appT("m899"), WZ.method)}</div></div>
     <div class="field"><label>${appH("m219")}</label><input id="wz-alias" class="inp" placeholder="${appH("m220")}" value="${esc(WZ.alias)}" maxlength="60"><div class="f-hint">${appH("m995")}</div></div>`;
-  if (WZ.method === "ssh" && WZ.sshInfo) {
+  if (WZ.sshInfo) {
     const i = WZ.sshInfo, f = WZ.sshForm;
     h += `<div class="token-box col">
       <div><b>${esc(i.hostname || f.host)}</b> · ${esc(f.user)}@${esc(f.host)}:${esc(f.port)}</div>
@@ -1972,7 +1962,7 @@ function wzStep1() {
       </div>
       <div class="f-hint">${appH("m931")}</div>
     </div>`;
-  } else if (WZ.method === "ssh") {
+  } else {
     const f = WZ.sshForm, key = f.auth === "key";
     h += `<div class="f-row">
       <div class="field"><label>${appH("m900")}</label><input id="wz-ssh-host" class="inp" placeholder="192.168.0.123" value="${esc(f.host)}" maxlength="253"></div>
@@ -1987,8 +1977,6 @@ function wzStep1() {
          <input id="wz-ssh-passphrase" class="inp mt8" placeholder="${appH("m905")}" autocomplete="off"></div>`
       : `<div class="field"><label>${appH("m903")}</label><input id="wz-ssh-pass" class="inp" type="password" autocomplete="current-password" placeholder="${appH("m903")}"></div>`}
     <div class="f-hint">${appH("m906")}</div>`;
-  } else {
-    h += `<div class="field"><label>${appH("m223")}</label><select id="wz-arch" class="inp">${opt("amd64", "amd64 (x86_64)", WZ.arch)}${opt("arm64", "arm64 (aarch64)", WZ.arch)}${opt("armhf", "armhf", WZ.arch)}${opt("armv7hf", "armv7hf", WZ.arch)}${opt("android", "Android (arm64)", WZ.arch)}</select></div>`;
   }
   // Collapsed by default: the fields still read back from the DOM, so hiding them
   // costs nothing unless the operator has an unusual network or schedule.
@@ -1999,38 +1987,16 @@ function wzStep1() {
     </div>
     <div class="field"><label>${appH("m225")}</label><select id="wz-ttl" class="inp">${opt("600", appT("m215"), String(WZ.ttl))}${opt("1800", appT("m216"), String(WZ.ttl))}${opt("3600", appT("m217"), String(WZ.ttl))}${opt("86400", appT("m218"), String(WZ.ttl))}</select></div>
     <div class="field"><label>${appH("m971")}</label><input id="wz-server" class="inp" placeholder="http://192.168.0.16:8080" value="${esc(WZ.serverURL || SERVER_BASE || location.origin)}" maxlength="200" autocomplete="off"><div class="f-hint">${appH("m972")}</div></div>
-  </details>
-    <div class="f-hint">${appH("m228")}</div>`;
+  </details>`;
   return h;
 }
 
 function wzStep2() {
-  if (WZ.method === "ssh") {
-    const failed = WZ.job && WZ.job.state === "failed";
-    return `<div class="field"><label>${appH("m235")}</label>
+  const failed = WZ.job && WZ.job.state === "failed";
+  return `<div class="field"><label>${appH("m235")}</label>
       <div class="f-hint">${appH("m237")} <span class="wz-count" id="wz-cd">--:--</span> ${appH("m238")}</div>
     </div>
     <div id="wz-prog">${sshProgressHtml()}</div>` + (failed ? "" : `<div class="waiting"><span class="w-pulse"></span><div class="u-flex1x"><div class="w-txt">${appH("m239")}</div><div class="w-sub">${appH("m240")}</div></div><span class="spin"></span></div>`);
-  }
-  const android = WZ.arch === "android";
-  const installPanel = android
-    ? `<div class="field"><label>${appH("m229")}</label>
-      <div class="f-hint">${appH("m230")}</div>
-      <div class="f-hint">${appH("androidNumericHint")}</div>
-      <a class="btn sm block" href="${ANDROID_APK}" target="_blank" rel="noopener">${icon("download", 14)} ${appH("m231")}</a>
-      <div class="cmd-box wrap"><span id="wz-cmd">${esc(installCmd())}</span></div>
-      <button class="btn sm block" data-act="wz-copy-cmd">${icon("copy", 14)} ${appH("m232")}</button>
-    </div>`
-    : `<div class="field"><label>${appH("m233")}</label>
-      <div class="cmd-box"><span class="c-prompt">$</span><span id="wz-cmd">${esc(installCmd())}</span></div>
-      <button class="btn sm block" data-act="wz-copy-cmd">${icon("copy", 14)} ${appH("m234")}</button>
-    </div>`;
-  return `<div class="field"><label>${appH("m235")}</label>
-      <div class="token-box"><span class="tok" id="wz-token">${esc(WZ.token)}</span><button class="btn xs" data-act="wz-copy-token">${icon("copy", 13)} ${appH("m236")}</button></div>
-      <div class="f-hint">${appH("m237")} <span class="wz-count" id="wz-cd">--:--</span> ${appH("m238")}</div>
-    </div>
-    ${installPanel}
-    <div class="waiting"><span class="w-pulse"></span><div class="u-flex1x"><div class="w-txt">${appH("m239")}</div><div class="w-sub">${appH("m240")}</div></div><span class="spin"></span></div>`;
 }
 const SSH_STAGE_LABEL = { connect: "m920", download: "m921", install: "m922", verify: "m923" };
 // The install job finishes before the registration token is redeemed, so the node id may
@@ -2073,19 +2039,6 @@ function wzStep3() {
       <button class="tile" style="--tc:var(--violet)" data-act="wz-detail" data-id="${esc(n.node_id)}"><span class="t-ic">${icon("eye", 16)}</span><span class="t-name">${appH("m248")}</span><span class="t-sub">${appH("m249")}</span></button>
     </div>`;
 }
-async function wzNext() {
-  wzSync();
-  const errEl = $("#wz-err");
-  const fail = m => { if (errEl) errEl.innerHTML = `<div class="f-err mb12">${esc(m)}</div>`; };
-  if (!WZ.alias) return fail(appT("m250"));
-  if (S.nodes.some(n => (n.alias || "").trim().toLowerCase() === WZ.alias.toLowerCase())) return fail(appT("m251"));
-  try {
-    const r = await api("POST", "/nodes/token", { ttl_seconds: WZ.ttl, arch: WZ.arch, digits: WZ.arch === "android" ? 8 : 0 });
-    adoptServerURL(r);
-    WZ.token = r.token; WZ.expiresAt = ts(r.expires_at) || (Math.floor(Date.now() / 1000) + WZ.ttl);
-    WZ.step = 2; renderWizard(); startWzPolls();
-  } catch (e) { fail(e.message); }
-}
 function startWzPolls() {
   poll("wz:cd", tickWzCountdown, 1000, true);
   poll("wz:token", wzCheckToken, 2000);
@@ -2115,7 +2068,6 @@ async function wzReissue() {
 function wzSync() {
   const adv = $("#wz-adv"); if (adv) WZ.adv = adv.open;
   WZ.alias = val("wz-alias").trim(); WZ.group = val("wz-group").trim(); WZ.note = val("wz-note").trim();
-  if ($("#wz-arch")) WZ.arch = val("wz-arch");
   const ttl = Number(val("wz-ttl")); if (ttl) WZ.ttl = ttl;
   syncServerURL();
 }
@@ -7881,22 +7833,16 @@ const ACT = {
   "bulk-revoke": () => bulkAuth(true),
   "bulk-delete": () => bulkDelete(),
   "wz-open": () => openWizard(),
-  "wz-next": () => wzNext(),
   "wz-back": () => {
-    if (WZ.method === "ssh") {
-      stopPoll("wz:job"); stopPoll("wz:token"); stopPoll("wz:cd");
-      WZ.jobId = ""; WZ.job = null; WZ.sshInfo = null; WZ.sshCred = null;
-    }
+    stopPoll("wz:job"); stopPoll("wz:token"); stopPoll("wz:cd");
+    WZ.jobId = ""; WZ.job = null; WZ.sshInfo = null; WZ.sshCred = null;
     WZ.step = 1; renderWizard();
   },
   "wz-reissue": () => wzReissue(),
-  "wz-method": ds => { wzSync(); WZ.method = ds.v; WZ.sshInfo = null; WZ.sshCred = null; renderWizard(); },
   "wz-ssh-probe": () => wzSshProbe(),
   "wz-ssh-reset": () => { wzSync(); WZ.sshInfo = null; WZ.sshCred = null; renderWizard(); },
   "wz-ssh-install": () => wzSshInstall(),
   "wz-ssh-retry": () => wzSshRetry(),
-  "wz-copy-token": async () => { toast(await copyText(WZ.token) ? appT("m890") : appT("m891"), "ok"); },
-  "wz-copy-cmd": async () => { const ok = await copyText(installCmd()); toast(ok ? (WZ.arch === "android" ? appT("m892") : appT("m893")) : appT("m891"), "ok"); },
   // The upgrade command is what the payload carried, so it is copied rather than retyped:
   // the drawer must never offer a command the server did not name.
   "tc-copy-apt": async ds => {
