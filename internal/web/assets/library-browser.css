@@ -3,6 +3,8 @@
 /* The breadcrumb doubles as the page title: earlier segments stay path-sized,
    the current one takes the h1's voice. */
 h1.lb-title-crumbs .lb-crumbs { margin:0; gap:8px; }
+/* 返回专辑那一行写的是专辑名，长度由内容决定；收在整行宽度里省略号截断，不让长标题把面包屑顶歪。 */
+.lb-crumbs .lb-back-album { max-width:100%; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 h1.lb-title-crumbs .btn { font-size:14px; color:var(--muted); }
 h1.lb-title-crumbs .btn.current { font-size:23px; font-weight:650; color:var(--text); }
 h1.lb-title-crumbs > nav > span { font-size:15px; }

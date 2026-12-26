@@ -19,10 +19,22 @@ function harness() {
     innerHTML: "", textContent: "", value: "", dataset: {}, disabled: false, hidden: false, attrs: {},
     classList: { toggle() {}, add() {}, remove() {}, contains: () => false },
     setAttribute(key, value) { this.attrs[key] = value; }, getAttribute(key) { return this.attrs[key] ?? null; },
-    querySelector: () => null, querySelectorAll: () => []
+    querySelector: () => null, querySelectorAll: () => [],
+    get firstElementChild() { return this.innerHTML ? { tagName: "div" } : null; }
   }, extra);
   for (const id of ["view", "lb-header", "lb-body", "lb-pages", "lb-total", "global-search", "modal-root", "drawer-root"]) elements.set("#" + id, element());
-  const h = { elements, calls: [], messages: [], mounts: [] };
+  // A history stub plus a popstate registry, so a test can play the browser back key:
+  // the traversal is the stub's, the delivered event is replayed by h.popstate().
+  const listeners = new Map();
+  const historyStub = {
+    entries: [{ state: null, url: "/" }], pos: 0, ops: [],
+    pushState(state) { this.entries.length = this.pos + 1; this.entries.push({ state }); this.pos = this.entries.length - 1; this.ops.push("push"); },
+    replaceState(state) { this.entries[this.pos] = { state }; this.ops.push("replace"); },
+    go(n) { this.ops.push("go" + n); this.pos = Math.max(0, Math.min(this.entries.length - 1, this.pos + n)); }
+  };
+  const h = { elements, calls: [], messages: [], mounts: [], history: historyStub,
+    popstate() { const entry = historyStub.entries[historyStub.pos]; for (const fn of listeners.get("popstate") || []) fn({ state: entry ? entry.state : null }); },
+    layers: () => h.run("uiLayers.map(layer => layer.kind).join(',')") };
   const context = {
     console, URL, URLSearchParams, AbortController, Date, Math, JSON, Number, Object, Array, String, Boolean, Set, Map, Promise, Intl, RegExp, Error,
     navigator: {}, location: { protocol: "http:", host: "localhost" },
@@ -51,6 +63,11 @@ function harness() {
     __toast: (...args) => h.messages.push(args)
   };
   context.window = context;
+  context.history = historyStub;
+  context.addEventListener = (type, fn) => {
+    if (!listeners.has(type)) listeners.set(type, []);
+    listeners.get(type).push(fn);
+  };
   vm.createContext(context);
   for (const name of ["i18n.js", "i18n-app.js", "i18n-features.js", "i18n-errors.js", "app.js", "library-browser.js"]) {
     vm.runInContext(fs.readFileSync(path.join(assets, name), "utf8"), context, { filename: name });
@@ -62,6 +79,39 @@ function harness() {
   h.browse = () => h.calls.filter(c => c.route.startsWith("/library/browse?")).map(c => new URLSearchParams(c.route.split("?")[1]));
   return h;
 }
+
+test("the album 打开文件夹 jump leaves the album page reachable", async () => {
+  const h = harness();
+  h.run(`I18n.setPreference('zh-CN'); S.view='library'; S.libTab='albums'; S.mounts=[{id:'mnt-1',share:'音乐库'}];
+    LB.states.folders={frames:[{label:'文件目录',query:{category:'folders',page:1}}]};
+    ALB.artist='艺人'; ALB.album='专辑'; ALB.copies=true; ALB.loaded=true;
+    ALB.origin={view:'library', libTab:'years', frames:[{label:'年份',query:{category:'years',page:1,offset:9}}]};
+    ALB.tracks=[{id:'t1',title:'曲一',source_id:'mnt-1',rel_path:'中文/01.flac'}];`);
+  await h.run("ACT['album-open-folder']()");
+  assert.equal(h.layers(), "page", "the jump stacks exactly one page layer");
+  assert.equal(h.history.pos, 1, "and mirrors itself into a history entry the back key can walk");
+  assert.equal(h.history.entries[1].state.ui.kind, "page");
+  assert.equal(h.run("navPageAlbum() && navPageAlbum().album"), "专辑");
+  assert.ok(h.header().includes('class="btn ghost xs lb-back-album" data-act="album-page-back"'), "the folder screen points back at the album it came from");
+  assert.ok(h.header().includes(" 专辑</button>"), "the crumb names the album instead of a generic 返回");
+  assert.equal(h.run("LB.states.folders.frames.length"), 3, "the drill path itself is the album's directory chain");
+
+  h.run("ACT['album-page-back']()");
+  await tick();
+  assert.equal(h.layers(), "", "the jump's layer is spent, not left dangling");
+  assert.ok(h.history.ops.includes("go-1"), "its history entry is discarded too");
+  assert.equal(h.run("S.libTab"), "albums", "back lands on the album page, not the folder root");
+  assert.equal(h.run("albumPageActive()"), true);
+  assert.equal(h.run("ALB.copies"), true, "the duplicate toggle the user set survives the round trip");
+  assert.equal(h.run("LB.states.folders.frames.length"), 1, "the folder tab is left where the jump found it");
+  assert.ok(h.browse().some(q => q.get("album") === "专辑"), "the album page re-reads its own tracks");
+  assert.equal(h.run("ALB.origin.libTab"), "years", "and its own 返回 still knows the list before it");
+
+  h.run("ACT['album-page-back']()");
+  await tick();
+  assert.equal(h.run("S.libTab"), "years", "a second back leaves the album page for that list");
+  assert.equal(h.run("lbFrame().query.offset"), 9, "with the page it was on");
+});
 
 test("a source row opens its folders keyed by source_id", async () => {
   const h = harness();
@@ -350,4 +400,34 @@ test("a Baidu album inside the picked folder opens that folder, not the account 
   assert.equal(live.length, 1);
   assert.equal(live[0].get('directory'), sub, 'the live listing asks for the album folder itself');
   assert.deepEqual(JSON.parse(h.run('JSON.stringify(lbState().frames.map(f=>f.label))')), ['文件目录', '母带库', '母带3 640G', '24bit Reggae', 'Rapture'], 'the breadcrumb names the album folder under the source without repeating the account path');
+});
+
+test("the back key closes a layer above the album jump first", async () => {
+  const h = harness();
+  h.run(`I18n.setPreference('zh-CN'); S.view='library'; S.libTab='albums'; S.mounts=[{id:'mnt-1',share:'音乐库'}];
+    ALB.artist='艺人'; ALB.album='专辑'; ALB.loaded=true;
+    ALB.tracks=[{id:'t1',title:'曲一',source_id:'mnt-1',rel_path:'中文/01.flac'}];`);
+  await h.run("ACT['album-open-folder']()");
+  h.run('openModal("标题","内容")');
+  assert.equal(h.layers(), "page,modal");
+  h.history.go(-1);
+  h.popstate();
+  assert.equal(h.layers(), "page", "one back closes the modal, never the page underneath");
+  assert.equal(h.elements.get("#modal-root").innerHTML, "");
+  assert.equal(h.run("albumPageActive()"), false, "the album page stays put until its own turn");
+  h.history.go(-1);
+  h.popstate();
+  assert.equal(h.layers(), "");
+  assert.equal(h.run("albumPageActive()"), true, "the second back hands the region to the album");
+  assert.equal(h.run("S.libTab"), "albums");
+});
+
+test("browsing folders without an album stacks nothing", async () => {
+  const h = harness();
+  h.run("I18n.setPreference('zh-CN'); S.view='library'; S.libTab='folders';");
+  await h.run("refreshLibraryBrowser()");
+  await h.run("ACT['lb-back']({index:0})");
+  assert.equal(h.layers(), "", "plain drilling is what the breadcrumb is for");
+  assert.equal(h.run("navPageAlbum()"), null);
+  assert.equal(h.header().includes("lb-back-album"), false, "no stray return row on an unrelated folder screen");
 });

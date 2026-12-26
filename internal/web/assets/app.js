@@ -463,22 +463,26 @@ function removeToast(tid, instant) {
 /* ---------- UI layers and the browser back stack ----------
    Every drawer, modal (the player console included) and confirm layer mirrors
    itself into a history entry, so the browser back key closes exactly one
-   layer. The entry carries its stack depth; the popstate handler reconciles
-   the open layers against that depth, which makes a gesture close and the
-   resulting popstate converge without a second counter. Programmatic closes
-   drop their entry with history.go(-1) up front, so a later back never
-   double-closes; a pending traversal swallowed by a quick re-open simply
-   never fires, and the pushed entry already carries the fresh depth. */
+   layer. Detail pages (专辑页、歌单页) and the album→文件夹 jump take over the
+   same content region instead of covering it, so they stack a "page" layer that
+   carries the position to hand back — see navLocation below. The entry carries
+   its stack depth; the popstate handler reconciles the open layers against that
+   depth, which makes a gesture close and the resulting popstate converge without
+   a second counter. Programmatic closes drop their entry with history.go(-1) up
+   front, so a later back never double-closes; a pending traversal swallowed by a
+   quick re-open simply never fires, and the pushed entry already carries the
+   fresh depth. */
 const uiLayers = [];
 function uiHistoryOn() {
   return typeof history !== "undefined" && typeof history.pushState === "function" &&
     typeof history.go === "function" && typeof window !== "undefined" &&
     typeof window.addEventListener === "function";
 }
-function uiPushLayer(kind) {
-  uiLayers.push({ kind: kind });
+function uiPushLayer(layer) {
+  const entry = typeof layer === "string" ? { kind: layer } : layer;
+  uiLayers.push(entry);
   if (uiHistoryOn()) {
-    try { history.pushState({ ui: { kind: kind, depth: uiLayers.length } }, ""); } catch (e) { /* sandboxed history: layers keep their close buttons */ }
+    try { history.pushState({ ui: { kind: entry.kind, depth: uiLayers.length } }, ""); } catch (e) { /* sandboxed history: layers keep their close buttons */ }
   }
 }
 function uiReplaceLayer(kind) {
@@ -498,10 +502,12 @@ function uiDropLayer(kinds) {
   }
   return false;
 }
-function uiCloseLayerDom(kind) {
+function uiCloseLayerDom(layer) {
+  const kind = layer && layer.kind;
   if (kind === "modal" || kind === "player") closeModalDom();
   else if (kind === "drawer") closeDrawerDom();
   else if (kind === "confirm") closeConfirmDom(false);
+  else if (kind === "page") navApply(layer.restore);
 }
 if (uiHistoryOn()) window.addEventListener("popstate", ev => {
   const st = ev && ev.state && ev.state.ui;
@@ -512,8 +518,64 @@ if (uiHistoryOn()) window.addEventListener("popstate", ev => {
     if (uiHistoryOn()) { try { history.go(-(depth - uiLayers.length)); } catch (e) { /* best effort */ } }
     return;
   }
-  while (uiLayers.length > depth) uiCloseLayerDom(uiLayers.pop().kind);
+  while (uiLayers.length > depth) uiCloseLayerDom(uiLayers.pop());
 });
+
+/* ---------- page layers ----------
+   抽屉与弹层盖在页面上，详情页却接管同一块内容区：专辑页、歌单页、「打开文件夹」
+   都会把用户原来那一屏换掉。这三种跳转各压一层「page」，存下离开时的位置，于是
+   浏览器返回键、侧滑手势和页面里的「返回」按钮能把那一屏原样交还——navPopPage 是
+   它们唯一的出口，栈不会有两处真值。位置按值记录：下钻会把同一标签的 frames 整个
+   换掉，只留一个引用的话，交还时拿到的已经是新路径。 */
+function navCloneStates(src) {
+  const out = {};
+  for (const key of Object.keys(src || {})) {
+    const state = src[key] || {};
+    out[key] = Object.assign({}, state, { frames: (state.frames || []).slice() });
+  }
+  return out;
+}
+function navLocation() {
+  return {
+    view: S.view, libTab: S.libTab,
+    frames: typeof lbState === "function" ? lbState().frames.slice() : [],
+    states: navCloneStates(typeof LB === "undefined" ? null : LB.states),
+    alb: { artist: ALB.artist, album: ALB.album, copies: ALB.copies, hidden: ALB.hidden, origin: ALB.origin },
+    pld: { id: PLD.id, origin: PLD.origin },
+  };
+}
+function navApply(loc) {
+  if (!loc) return;
+  if (typeof LB !== "undefined") LB.states = navCloneStates(loc.states);
+  // 只交还身份，内容重新读：与「返回」按钮原本的代价一致，省下的是一条会各自漂移的缓存。
+  ALB.artist = loc.alb.artist; ALB.album = loc.alb.album; ALB.copies = loc.alb.copies;
+  ALB.hidden = loc.alb.hidden; ALB.origin = loc.alb.origin;
+  ALB.tracks = []; ALB.loaded = false; ALB.error = null; ALB.sel.clear(); ALB.seq++;
+  PLD.id = loc.pld.id; PLD.origin = loc.pld.origin; PLD.detail = null; PLD.seq++;
+  return detailRestore(loc);
+}
+function navPushPage(loc) { uiPushLayer({ kind: "page", restore: loc }); }
+function navPopPage() {
+  for (let i = uiLayers.length - 1; i >= 0; i--) {
+    if (uiLayers[i].kind !== "page") continue;
+    const layer = uiLayers.splice(i, 1)[0];
+    if (uiHistoryOn()) { try { history.go(-1); } catch (e) { /* stale entry: the popstate walker repairs it */ } }
+    navApply(layer.restore);
+    return true;
+  }
+  return false;
+}
+/* 「打开文件夹」之后，文件夹这一屏没有别的线索指向那张专辑，所以面包屑上面挂一行。
+   栈里最上面那一层 page 若带着专辑身份，它就是这一屏该还回去的地方。 */
+function navPageAlbum() {
+  for (let i = uiLayers.length - 1; i >= 0; i--) {
+    const layer = uiLayers[i];
+    if (layer.kind !== "page") continue;
+    const alb = layer.restore && layer.restore.alb;
+    return alb && alb.album ? alb : null;
+  }
+  return null;
+}
 
 /* ---------- confirm dialog ---------- */
 let confirmResolve = null;
@@ -4720,8 +4782,13 @@ function albumFolderAdoptSource(frames, sourceID, source) {
 async function openAlbumPage(artist, album) {
   if (!album && !artist) return;
   // Album to album through 相似专辑 keeps the origin of the first album, otherwise
-  // 返回 would bounce the user into the album they just left.
-  const from = albumPageOnScreen() ? ALB.origin : detailOrigin();
+  // 返回 would bounce the user into the album they just left. The page layer already
+  // on the stack carries that same origin, so the drill reuses it instead of
+  // stacking a second history entry for every 相似专辑 hop.
+  const here = navLocation();
+  const drilled = albumPageOnScreen();
+  if (!drilled) navPushPage(here);
+  const from = drilled ? ALB.origin : here;
   albumPageReset();
   ALB.artist = artist || ""; ALB.album = album || ""; ALB.origin = from;
   clearTimeout(LB.searchTimer); LB.sel.clear(); LB.liveSel.clear(); S.libTab = "albums";
@@ -5024,13 +5091,16 @@ const PLD = { id: "", detail: null, seq: 0, origin: null };
 function playlistPageActive() { return !!PLD.id; }
 async function openPlaylistPage(id) {
   if (!id) return;
-  const from = PLD.id ? PLD.origin : detailOrigin();
-  PLD.id = id; PLD.detail = null; PLD.origin = from;
+  const here = navLocation();
+  const drilled = playlistPageActive();
+  if (!drilled) navPushPage(here);
+  PLD.id = id; PLD.detail = null; PLD.origin = drilled ? PLD.origin : here;
   clearTimeout(LB.searchTimer); LB.sel.clear(); LB.liveSel.clear(); S.libTab = "playlists";
   if (S.view === "library") { if (typeof renderSidebarNav === "function") renderSidebarNav(); return refreshLibraryBrowser(); }
   setView("library");
 }
 function closePlaylistPage() {
+  if (navPopPage()) return;
   const from = PLD.origin;
   PLD.id = ""; PLD.detail = null; PLD.origin = null;
   if (from) return detailRestore(from);
@@ -7928,7 +7998,12 @@ Object.assign(ACT, {
   "ov-hist-pin": ds => histPin(ds.track),
   "ov-hist-hide": ds => histHide(ds.id),
   "album-open": ds => openAlbumPageFromKey(ds.ak),
-  "album-page-back": () => { const from = ALB.origin; albumPageReset(); if (from) return detailRestore(from); if (S.view === "library") { if (typeof renderSidebarNav === "function") renderSidebarNav(); return refreshLibraryBrowser(); } setView("library"); },
+  "album-page-back": () => {
+    // 页面层记的就是同一份来源，所以按钮和返回键必须走同一条路；没有层可退时
+    // （专辑页是被别处直接点亮的）才退回来源本身。
+    if (navPopPage()) return;
+    const from = ALB.origin; albumPageReset(); if (from) return detailRestore(from); if (S.view === "library") { if (typeof renderSidebarNav === "function") renderSidebarNav(); return refreshLibraryBrowser(); } setView("library");
+  },
   "album-page-retry": () => refreshLibraryBrowser(),
   "album-page-push": () => { const ids = ALB.tracks.filter(t => t.decodable).map(t => t.id); if (ids.length) openPushPicker({ trackIDs: ids, label: [ALB.album, artistLabel(ALB.artist)].filter(Boolean).join(" · ") }); },
   "album-artist-open": ds => { if (ds.name && typeof openArtistAlbums === "function") return openArtistAlbums(ds.name); },
@@ -7961,6 +8036,8 @@ Object.assign(ACT, {
     const sourceID = folder.sourceID;
     const source = albumSourceRecord(sourceID);
     const frames = albumFolderFrames(sourceID, albumSourceName(source, sourceID), folder.directory, albumFolderLive(source));
+    // 这一跳把内容区整个交给了文件夹，先把专辑页存进返回栈，否则回去的路就断了。
+    navPushPage(navLocation());
     S.libTab = "folders"; albumPageReset(); LB.sel.clear(); LB.liveSel.clear();
     const state = lbState();
     state.frames = frames;

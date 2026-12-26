@@ -169,6 +169,49 @@ test("the pairing scrub is never undone: layer entries change no URL and back la
   assert.equal(h.run("location.search"), "");
 });
 
+/* The library browser is not loaded in this harness, so the page-layer tests hand
+   app.js the few globals a detail navigation touches. The assertions are about the
+   stack and its history entries, which is exactly what lives in app.js. */
+function pageHarness() {
+  const h = harness();
+  h.run(`var LB={states:{},sel:new Set(),liveSel:new Set(),searchTimer:0};
+    lbState=()=>LB.states[S.libTab] || (LB.states[S.libTab]={frames:[{label:'grid',query:{category:S.libTab,page:1}}]});
+    lbDefaultAlbumsQuery=()=>({category:'albums',page:1});
+    refreshLibraryBrowser=async()=>{};`);
+  return h;
+}
+
+test("a detail page stacks one entry and the back key hands the region back", () => {
+  const h = pageHarness();
+  h.run("S.view='library'; S.libTab='genres';");
+  h.run("openAlbumPage('艺人','专辑')");
+  assert.deepEqual([h.depth(), h.kinds()], [1, "page"]);
+  assert.equal(JSON.stringify(h.history.entries[1].state), JSON.stringify({ ui: { kind: "page", depth: 1 } }));
+  assert.equal(h.history.entries[1].url, undefined, "a page entry changes no URL either");
+  h.run("openAlbumPage('艺人B','专辑B')");
+  assert.deepEqual([h.depth(), h.history.pos], [1, 1], "相似专辑 reuses the album's entry instead of stacking");
+  h.history.go(-1);
+  h.popstate();
+  assert.equal(h.depth(), 0, "one back closes the page layer");
+  assert.equal(h.run("albumPageActive()"), false);
+  assert.equal(h.run("S.libTab"), "genres", "and gives back the tab the album took over");
+});
+
+test("a playlist page stacks the same way and the album under it survives", () => {
+  const h = pageHarness();
+  h.run("S.view='library'; S.libTab='genres';");
+  h.run("openAlbumPage('艺人','专辑')");
+  h.run("openPlaylistPage('p1')");
+  assert.deepEqual([h.depth(), h.kinds()], [2, "page,page"]);
+  h.history.go(-1);
+  h.popstate();
+  assert.deepEqual([h.depth(), h.kinds()], [1, "page"], "back leaves the album page's own entry standing");
+  assert.equal(h.run("albumPageActive()"), true, "the album the playlist replaced comes back");
+  assert.equal(h.run("S.libTab"), "albums");
+  assert.equal(h.run("ALB.origin.libTab"), "genres", "with the origin it had");
+  assert.equal(h.run("PLD.id"), "");
+});
+
 test("without a history API the layers still open and close by their buttons", () => {
   const h = harness({ history: false });
   h.run('openDrawer("t", "s", "body")');

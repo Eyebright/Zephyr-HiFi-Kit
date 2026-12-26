@@ -208,10 +208,14 @@ function paintLibraryBrowserHeader() {
   const titleKey = S.libTab === "favorites" ? "libTabFavorites" : S.libTab === "playlists" ? "libTabPlaylists" : tabTitles[S.libTab] || "libTitle";
   const refreshBtn = `<div class="ph-actions"><button class="btn ghost sm" data-act="lib-refresh">${icon("refresh", 14)} ${esc(lbT("refresh"))}</button></div>`;
   const frames = lbState().frames;
+  // 「打开文件夹」之后这一屏说的是目录，回到那张专辑得有个看得见的地方。按钮调
+  // album-page-back，和浏览器返回键退的是同一层页面层，两条路不会各自漂移。
+  const albumBack = S.libTab === "folders" && typeof navPageAlbum === "function" ? navPageAlbum() : null;
+  const backRow = albumBack ? `<div class="lb-crumbs"><button class="btn ghost xs lb-back-album" data-act="album-page-back">${icon("chevL", 12)} ${esc(albumBack.album)}</button></div>` : "";
   const head = auxiliary
     ? `<div class="page-head"><div><h1>${icon("music", 20)} ${esc(lbT(titleKey))}</h1></div>${refreshBtn}</div>`
     : `<div class="page-head"><h1 class="lb-title-crumbs"><nav class="lb-crumbs" aria-label="${esc(lbT("libBrowsePath"))}">${frames.map((f, i) => `<button class="btn ghost xs${i === frames.length - 1 ? " current" : ""}" data-act="lb-back" data-index="${i}" ${i === frames.length - 1 ? "disabled" : ""}>${esc(f.label)}</button>`).join('<span aria-hidden="true">/</span>')}</nav></h1>${refreshBtn}</div>`;
-  el.innerHTML = head
+  el.innerHTML = backRow + head
     + `${auxiliary ? `<div class="f-hint lb-note">${esc(lbT(S.libTab === "favorites" ? "libFavoritesNote" : "libPlaylistsNote"))}</div>` : `
     ${live ? `<div class="f-hint lb-note">${esc(lbT("libLiveNote"))}</div>` : `
     <div class="lb-toolbar toolbar${LB.searchOpen ? " search-open" : ""}">
