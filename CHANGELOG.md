@@ -9,6 +9,30 @@ Newest first; version numbers match Git tags and GitHub Releases.
 - ~~三段号标签 = 安卓热修~~：旧安卓终端（`hk.zephyr.terminal`，`android/` 树 + `scripts/build-android.sh` + CI `android` 作业）已随 1.x 退役，三段号热修线与 `/api/v1/android/update` 通道一并移除；安卓侧后续只发串流端点（`android-endpoint/`、`hk.zephyr.connect`），独立版本线由本地构建（`scripts/build-android-endpoint.ps1`），升级清单走 `android-endpoint-update.json` 与 `/api/v1/android/endpoint/update`。
 - 智能体播放插件（`plugins/hifihub-player`）随完整发布分发：`Zephyr-HiFi-Kit-mcp-plugin-<版本>-{windows-amd64,linux-amd64,linux-arm64}.zip`，插件自身保持独立 0.1.x 版本。
 
+## 1.18 — 2026-12-27
+
+**中文**
+
+- **服务端升级后台任务化（`internal/api/update.go`、`internal/update/self.go`）**：`POST /update/apply` 此前把四十余 MB 的整包下载放在请求上下文里同步做完再换装，而控制台这一问只等 120 秒——慢链路上浏览器一 abort 就级联取消服务端下载，v1.17 的局域网实例就是这么在 `context canceled` 上栽的。现在门禁通过即回 `202`，下载、校验与置换交给后台作业（进程根上下文），控制台轮询 `/update/status` 跟踪 applying → restarting → 新版本；升级进行中的重复点击回 `update_apply_in_flight`，提示等待本轮完成而不是重下一次。
+- **重复目录复核批量操作（`internal/web/assets/settings.js`）**：复核面板加上「本组全选」「全选待确认」「清空勾选」，已排除或已忽略的组自动折叠进「已处理 {count} 组（展开查看）」——上千条重复目录的大库一眼看清还剩什么，不必逐组勾选。
+- **APT 源长网址溢出修复（`internal/web/assets/settings.css`、`internal/web/assets/style.css`）**：源行的网址格是 flex 子项，`min-width:auto` 让长地址在手机屏上把整行顶出容器；现在显式归零并允许折行，密钥指纹的元信息行一并补了溢出折行。
+- **添加终端向导只留 SSH（`internal/web/assets/app.js`）**：「手动命令」安装方式整删——令牌复制、安装命令复制、架构下拉与它们的三语词条一起退场；向导直接进入 SSH 探测与一键安装，首次设置引导的文案与守卫同步改口。
+- **数值注册令牌下线（`internal/node/node.go`、`agent/internal/androidcore`）**：服务端签发 6–8 位数字注册码的通道（`/nodes/token` 的 `digits`/`arch` 参数与 `IssueNumericToken`）整删，安卓共享内核的注册入口不再接受数字码；双握手发现后一键认领自此是终端入网的唯一路径。
+- **安卓旧终端树退役（`android/`、`scripts/build-android.sh`、`.github/workflows/ci.yml`）**：包名 `hk.zephyr.terminal` 的旧终端整树删除，连同构建脚本、CI 的 `android`/`meta`/`publish-android-hotfix` 作业、三段号热修线与服务端 `/api/v1/android/update*` 终端频道；安卓侧此后只发串流端点（`android-endpoint/`、`hk.zephyr.connect`），其独立版本线由 `scripts/build-android-endpoint.ps1` 本地构建，升级清单走 `android-endpoint-update.json` 与 `/api/v1/android/endpoint/update`。共享的 `agent/internal/androidcore` 保留，端点 JNI 与 arm64/armv7 交叉构建、APK 组装全链复验通过。
+- **前端缓存**：控制台脚本与样式有改动，`sw.js` 的 `CACHE_VERSION` 升到 v121。
+- **回归**：`internal/web` 全量 908 项、`scripts` 守卫 9 项通过；`versioncode-audit` 在 gradle 与服务端两处锚点公式一致；Go `api`/`update`/`node`/`web` 包与 agent 的 `androidcore`/`config` 包测试全绿；端点 APK 重验包名 `hk.zephyr.connect`、versionCode 1020000 与双 ABI 原生库齐备。
+
+**English**
+
+- **Server upgrade runs as a background job (`internal/api/update.go`, `internal/update/self.go`)**: `POST /update/apply` used to download the full 40+ MB package inside the request context, but the console's fetch only waits 120 seconds — a browser abort cascaded into cancelling the server-side download, which is exactly how the v1.17 LAN instance failed with `context canceled`. The endpoint now answers `202` once the gates pass and hands download, verification and the binary swap to a detached job (process root context), while the console polls `/update/status` through applying → restarting → the new version; a second click mid-upgrade answers `update_apply_in_flight` instead of starting another download.
+- **Duplicate-folder review goes bulk (`internal/web/assets/settings.js`)**: the panel gains select-group, select-all-pending and clear-selection, and groups already excluded or dismissed fold into "handled N groups (expand to view)" — a library with a thousand duplicate rows now shows what is left at a glance.
+- **APT source URLs no longer overflow (`internal/web/assets/settings.css`, `internal/web/assets/style.css`)**: the address cell is a flex child whose default `min-width:auto` let long URLs shove whole rows past the container on phone screens; it is zeroed and allowed to wrap, and the key-metadata line gets the same overflow treatment.
+- **Add-terminal wizard is SSH-only (`internal/web/assets/app.js`)**: the manual-command path is deleted outright — token copy, install-command copy, the architecture picker and their three-locale entries retire with it; the wizard goes straight to SSH probing and one-click install, and the onboarding copy follows.
+- **Numeric registration codes retired (`internal/node/node.go`, `agent/internal/androidcore`)**: the 6–8 digit code channel (`digits`/`arch` on `/nodes/token`, `IssueNumericToken`) is removed on the server and the shared Android core no longer accepts numeric codes; dual-handshake discovery with a one-click claim is now the only way a terminal enrolls.
+- **The legacy Android tree retires (`android/`, `scripts/build-android.sh`, `.github/workflows/ci.yml`)**: the `hk.zephyr.terminal` app, its build script, the CI `android`/`meta`/`publish-android-hotfix` jobs, the three-segment hotfix line and the server's `/api/v1/android/update*` terminal feeds are all deleted. Android ships only the stream endpoint (`android-endpoint/`, `hk.zephyr.connect`) from here on, built locally via `scripts/build-android-endpoint.ps1`, with its manifest served by `android-endpoint-update.json` and `/api/v1/android/endpoint/update`. The shared `agent/internal/androidcore` stays, and the endpoint's JNI, arm64/armv7 cross-builds and APK assembly were re-verified end to end.
+- **Front-end cache**: console scripts and styles changed, so `sw.js` moves `CACHE_VERSION` to v121.
+- **Regression**: 908 console guard tests and 9 script guards pass; `versioncode-audit` reports both anchor sites agree; the Go `api`/`update`/`node`/`web` packages and the agent's `androidcore`/`config` packages are green; the endpoint APK re-verifies as `hk.zephyr.connect`, versionCode 1020000, with both ABI native libraries inside.
+
 ## 1.17 — 2026-12-26
 
 **中文**

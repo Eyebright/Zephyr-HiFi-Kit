@@ -81,7 +81,7 @@
         { "@type": "Question", "name": "服务器端一定要联网吗？", "acceptedAnswer": { "@type": "Answer", "text": "不需要。验签只用公钥，主密钥与许可证都可离线签发；安装包与更新清单可指向内网镜像，整条链路能在隔离 LAN 内闭环运行，终端安装器从服务器端 /dl/ 取包，不访问公网。" } },
         { "@type": "Question", "name": "支持哪些音乐文件？是不是比特完美？", "acceptedAnswer": { "@type": "Answer", "text": "FLAC 与 16/24-bit 整数 WAV 由服务器端原生解码并比特完美输出；DSF/DFF 以 DoP 打包（立体声、上限约 DSD256）；MQA / MQA-CD 识别后比特完美直通、由 DAC 展开；MP3 / AAC / ALAC / OGG / OPUS 照常编目收藏，DLNA 设备宣告支持时原文件直透自行解码。任何转换（plug 回落、降混）都会在控制台全链路标明。" } },
         { "@type": "Question", "name": "能在不同房间听不同的歌吗？", "acceptedAnswer": { "@type": "Answer", "text": "可以。每台播放设备都有自己的队列、播放模式与音量，共用同一份曲库、收藏与聆听统计，空闲设备入队列即播。服务器端不做跨终端时钟同步，因此这不是“同步多房间”系统；需要全屋同一声场请选用带同步能力的音箱方案。" } },
-        { "@type": "Question", "name": "手机与平板怎么用？", "acceptedAnswer": { "@type": "Answer", "text": "Android 8.0 及以上的 arm64 / armv7 设备直接安装 v1.17 APK，填服务器端地址与一次性令牌即入网，经 AAudio 比特完美出声；控制台本身是 PWA，手机浏览器也能添加到主屏幕使用。" } },
+        { "@type": "Question", "name": "手机与平板怎么用？", "acceptedAnswer": { "@type": "Answer", "text": "Android 11 及以上的 arm64 / armv7 设备安装串流端点 APK（见 Releases），局域网双握手发现后在控制台一键认领即入网，经 AAudio 比特完美出声；控制台本身是 PWA，手机浏览器也能添加到主屏幕使用。" } },
         { "@type": "Question", "name": "收费吗？授权怎么计算？", "acceptedAnswer": { "@type": "Answer", "text": "软件免费并以 GNU AGPL-3.0 开源。服务器端内置 3 台终端授权；超出部分可由私有签发端离线签发许可证扩容，服务器端只验签并统计席位占用，终端无需另购凭证。" } },
         { "@type": "Question", "name": "从旧版（0.4.x）升上来，自动更新没动静？", "acceptedAnswer": { "@type": "Answer", "text": "早期版本的自动更新器硬编码了旧发布包名，收不到新旧字段；这是已知问题，手动安装一次 v1.17 后即恢复签名自更新通道，曲库与设置不受影响。" } },
         { "@type": "Question", "name": "Windows 提示更新失败？", "acceptedAnswer": { "@type": "Answer", "text": "Windows 端未提供后台自更新服务，提示失败属预期行为；到安装区重新下载 setup.exe 或 ZIP 覆盖安装即可，资料不受影响。" } },
@@ -240,10 +240,10 @@
       </div>
       <div class="pick-panel" id="pick-dap" hidden>
         <div class="pp-head"><h3>安卓手机 / 播放器 · 直接装 APK</h3><span class="pill cyan">APK 直装</span></div>
-        <div class="pp-dl"><a class="btn line sm" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.17/Zephyr-Connect-1.17.apk">下载 v1.17 APK（arm64 / armv7）</a></div>
+        <div class="pp-dl"><a class="btn line sm" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/tag/v1.17">下载串流端点 APK（arm64 / armv7，见 Releases）</a></div>
         <ul class="pp-notes">
-          <li>难度 ★☆☆ · 约 2 分钟；Android 8.0 及以上可用。</li>
-          <li>应用内填服务端地址、贴一次性令牌即入网，经 AAudio 比特完美出声。</li>
+          <li>难度 ★☆☆ · 约 2 分钟；Android 11（API 30）及以上可用。</li>
+          <li>局域网双握手自动发现，在控制台一键认领即入网，经 AAudio 比特完美出声。</li>
           <li>控制台本身是 PWA，手机浏览器也能加入主屏幕使用。</li>
         </ul>
         <a class="pp-more" href="#faq">手机与平板怎么用？见 FAQ →</a>
@@ -567,13 +567,13 @@
               <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.17/Zephyr-HiFi-Kit-terminal-1.17-audio-armhf.tar.gz">armhf</a>
             </span>
           </div>
-          <a class="dl-item" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.17/Zephyr-Connect-1.17.apk">
+          <a class="dl-item" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/tag/v1.17">
             <span class="dl-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/></svg></span>
-            <span class="dl-txt"><b>Zephyr-Connect-1.17.apk</b><i>安卓终端 · Android 8.0+ · arm64 / armv7</i></span>
+            <span class="dl-txt"><b>Zephyr-Connect-Endpoint-*.apk</b><i>安卓串流端点 · Android 11+ · 见 Releases</i></span>
             <span class="dl-go">下载</span>
           </a>
         </div>
-        <div class="dl-note">真实播放请选音频终端；一键入网命令由控制台“音频设备 → 添加终端”向导签发，离线环境 <code>dpkg -i</code> 包内 deb 亦可。</div>
+        <div class="dl-note">真实播放请选音频终端；终端安装由控制台“音频设备 → 添加终端”向导经 SSH 一键完成，离线环境 <code>dpkg -i</code> 包内 deb 亦可。</div>
       </div>
     </div>
     <div class="dl-docs">
@@ -612,7 +612,7 @@
       <details class="rv"><summary>服务器端一定要联网吗？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>不需要。验签只用公钥，主密钥与许可证都可离线签发；安装包与更新清单可指向内网镜像（<code>HIFIHUB_UPDATE_MANIFEST</code>），整条链路能在隔离 LAN 内闭环运行。终端安装器从服务器端 <code>/dl/</code> 取包，不访问公网。</p></div></details>
       <details class="rv"><summary>支持哪些音乐文件？是不是比特完美？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>FLAC 与 16/24-bit 整数 WAV 由服务器端原生解码并比特完美输出；任何转换（plug 回落、降混）都会在控制台全链路标明。</p><details class="dev"><summary>展开技术细节 · 全部格式与上限</summary><p>DSF/DFF 以 DoP 打包（立体声、上限约 DSD256）；MQA / MQA-CD 识别后比特完美直通、由 DAC 展开；MP3 / AAC / ALAC / OGG / OPUS 照常编目收藏，DLNA 设备宣告支持时原文件直透自行解码。</p></details></div></details>
       <details class="rv"><summary>能在不同房间听不同的歌吗？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>可以。每台播放设备都有自己的队列、播放模式与音量，共用同一份曲库、收藏与聆听统计，空闲设备入队列即播。服务器端不做跨终端时钟同步，因此这不是“同步多房间”系统；需要全屋同一声场请选用带同步能力的音箱方案。</p></div></details>
-      <details class="rv"><summary>手机与平板怎么用？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>Android 8.0 及以上的 arm64 / armv7 设备直接安装 v1.17 APK，填服务器端地址与一次性令牌即入网，经 AAudio 比特完美出声；控制台本身是 PWA，手机浏览器也能添加到主屏幕使用。</p></div></details>
+      <details class="rv"><summary>手机与平板怎么用？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>Android 11 及以上的 arm64 / armv7 设备安装串流端点 APK（见 Releases），局域网双握手发现后在控制台一键认领即入网，经 AAudio 比特完美出声；控制台本身是 PWA，手机浏览器也能添加到主屏幕使用。</p></div></details>
       <details class="rv"><summary>收费吗？授权怎么计算？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>软件免费并以 GNU AGPL-3.0 开源。服务器端内置 3 台终端授权；超出部分可由私有签发端离线签发许可证扩容，服务器端只验签并统计席位占用，终端无需另购凭证。</p></div></details>
       <details class="rv"><summary>从旧版（0.4.x）升上来，自动更新没动静？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>早期版本的自动更新器硬编码了旧发布包名，收不到新旧字段；这是已知问题，手动安装一次 v1.17 后即恢复签名自更新通道，曲库与设置不受影响。</p></div></details>
       <details class="rv"><summary>Windows 提示更新失败？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>Windows 端未提供后台自更新服务，提示失败属预期行为；到安装区重新下载 setup.exe 或 ZIP 覆盖安装即可，资料不受影响。</p></div></details>

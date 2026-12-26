@@ -8,7 +8,20 @@ Zephyr HiFi Kit connects music files, a searchable library and local or network 
 
 Servers target Linux amd64/arm64 and Windows amd64. Linux audio terminals use ALSA; Android terminals use AAudio. **Both the Linux and Windows server can play through the system default output directly and can also stream to remote terminals; the Windows side is not an automatically registered system service.**
 
-## What is new in 1.17
+## What is new in 1.18
+
+1.18 is the batch that makes installs land, upgrades survive and the old line retire cleanly: the server upgrade moved out of the request context into a detached job, the duplicate-folder review went bulk, the add-terminal wizard is now SSH-only, numeric registration codes left with the server channel that issued them, and the legacy Android terminal tree retired — the stream endpoint is now the only Android product:
+
+- Backgrounded server upgrade: `POST /update/apply` answers 202 once the gates pass while a detached job downloads, verifies and swaps the 40+ MB package; the console polls the status through applying → restarting → the new version. A slow link can no longer abort the download at the browser's 120-second timeout (the root cause of the v1.17 `context canceled` failure), and a second click mid-upgrade gets a clear in-flight notice.
+- Bulk duplicate-folder review: select-group, select-all-pending and clear-selection, with handled groups folded into a counted summary — no more tick-by-tick review on thousand-row libraries.
+- APT source URLs stop overflowing: the source address cell and key metadata wrap on narrow screens instead of shoving whole rows past the phone viewport.
+- SSH-only add-terminal wizard: the manual-command path, architecture picker, install-command copy and the Android numeric-code hint were deleted with their three-locale strings.
+- Numeric registration codes retired: `digits`/`arch` on `/nodes/token` and the numeric gate in the shared Android core are gone; dual-handshake discovery with a one-click claim is the only enrolment path.
+- Legacy Android tree retired: `android/` (`hk.zephyr.terminal`), its build script, CI jobs and the server's `/api/v1/android/update*` terminal feeds were deleted. Only the stream endpoint (`android-endpoint/`, `hk.zephyr.connect`) ships now, built locally with its own version line and manifest feed. The shared Go core and the full endpoint build chain re-verified green.
+- Front-end cache: console scripts and styles changed, so `sw.js` raises `CACHE_VERSION` to v121.
+- Regression: 908 console guard tests, 9 script guards, both versionCode audit anchors agree; the touched Go packages and the agent's `androidcore`/`config` tests are green.
+
+## What is new in 1.17 (past release)
 
 1.17 is a navigation, library-hygiene and Android-update-channel batch: detail pages that take over the content region now mirror into browser history, duplicate folders found by a scan get reviewed one group at a time, the server access switches move back into Settings, and the terminal app and the stream endpoint each get their own validated OTA feed:
 

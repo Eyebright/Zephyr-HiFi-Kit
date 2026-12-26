@@ -81,7 +81,7 @@
         { "@type": "Question", "name": "伺服器端一定要聯網嗎？", "acceptedAnswer": { "@type": "Answer", "text": "不需要。驗簽只用公鑰，主金鑰與許可證都可離線簽發；安裝包與更新清單可指向內網鏡像，整條鏈路能在隔離 LAN 內閉環運行，終端安裝器從伺服器端 /dl/ 取包，不訪問公網。" } },
         { "@type": "Question", "name": "支援哪些音樂文件？是不是位元完美？", "acceptedAnswer": { "@type": "Answer", "text": "FLAC 與 16/24-bit 整數 WAV 由伺服器端原生解碼並位元完美輸出；DSF/DFF 以 DoP 打包（立體聲、上限約 DSD256）；MQA / MQA-CD 識別後位元完美直通、由 DAC 展開；MP3 / AAC / ALAC / OGG / OPUS 照常編目收藏，DLNA 裝置宣告支援時原檔直透自行解碼。任何轉換（plug 回落、降混）都會在控制台全鏈路標明。" } },
         { "@type": "Question", "name": "能在不同房間聽不同的歌嗎？", "acceptedAnswer": { "@type": "Answer", "text": "可以。每臺播放裝置都有自己的佇列、播放模式與音量，共用同一份曲庫、收藏與聆聽統計，空閒裝置入佇列即播。伺服器端不做跨終端時鐘同步，因此這不是「同步多房間」系統；需要全屋同一音場請選用帶同步能力的喇叭方案。" } },
-        { "@type": "Question", "name": "手機與平板怎麼用？", "acceptedAnswer": { "@type": "Answer", "text": "Android 8.0 及以上的 arm64 / armv7 設備直接安裝 v1.17 APK，填伺服器端地址與一次性令牌即入網，經 AAudio 位元完美出聲；控制台本身是 PWA，手機瀏覽器也能加入主螢幕使用。" } },
+        { "@type": "Question", "name": "手機與平板怎麼用？", "acceptedAnswer": { "@type": "Answer", "text": "Android 11 及以上的 arm64 / armv7 設備安裝串流端點 APK（見 Releases），區域網雙握手發現後在控制台一鍵認領即入網，經 AAudio 位元完美出聲；控制台本身是 PWA，手機瀏覽器也能加入主螢幕使用。" } },
         { "@type": "Question", "name": "收費嗎？授權怎麼計算？", "acceptedAnswer": { "@type": "Answer", "text": "軟體免費並以 GNU AGPL-3.0 開放源碼。伺服器端內置 3 臺終端授權；超出部分可由私有簽發端離線簽發許可證擴容，伺服器端只驗簽並統計席位占用，終端無需另購憑證。" } },
         { "@type": "Question", "name": "從舊版（0.4.x）升上來，自動更新沒動靜？", "acceptedAnswer": { "@type": "Answer", "text": "早期版本的自動更新器硬編碼了舊發布包名，收不到新舊欄位；這是已知問題，手動安裝一次 v1.17 後即恢復簽名自更新通道，曲庫與設定不受影響。" } },
         { "@type": "Question", "name": "Windows 提示更新失敗？", "acceptedAnswer": { "@type": "Answer", "text": "Windows 端未提供後台自更新服務，提示失敗屬預期行為；到安裝區重新下載 setup.exe 或 ZIP 覆蓋安裝即可，資料不受影響。" } },
@@ -240,10 +240,10 @@
       </div>
       <div class="pick-panel" id="pick-dap" hidden>
         <div class="pp-head"><h3>安卓手機 / 播放器 · 直接裝 APK</h3><span class="pill cyan">APK 直裝</span></div>
-        <div class="pp-dl"><a class="btn line sm" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.17/Zephyr-Connect-1.17.apk">下載 v1.17 APK（arm64 / armv7）</a></div>
+        <div class="pp-dl"><a class="btn line sm" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/tag/v1.17">下載串流端點 APK（arm64 / armv7，見 Releases）</a></div>
         <ul class="pp-notes">
-          <li>難度 ★☆☆ · 約 2 分鐘；Android 8.0 及以上可用。</li>
-          <li>應用內填伺服器端地址、貼一次性令牌即入網，經 AAudio 位元完美出聲。</li>
+          <li>難度 ★☆☆ · 約 2 分鐘；Android 11（API 30）及以上可用。</li>
+          <li>區域網雙握手自動發現，在控制台一鍵認領即入網，經 AAudio 位元完美出聲。</li>
           <li>控制台本身是 PWA，手機瀏覽器也能加入主螢幕使用。</li>
         </ul>
         <a class="pp-more" href="#faq">手機與平板怎麼用？見 FAQ →</a>
@@ -567,13 +567,13 @@
               <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.17/Zephyr-HiFi-Kit-terminal-1.17-audio-armhf.tar.gz">armhf</a>
             </span>
           </div>
-          <a class="dl-item" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.17/Zephyr-Connect-1.17.apk">
+          <a class="dl-item" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/tag/v1.17">
             <span class="dl-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/></svg></span>
-            <span class="dl-txt"><b>Zephyr-Connect-1.17.apk</b><i>安卓終端 · Android 8.0+ · arm64 / armv7</i></span>
+            <span class="dl-txt"><b>Zephyr-Connect-Endpoint-*.apk</b><i>安卓串流端點 · Android 11+ · 見 Releases</i></span>
             <span class="dl-go">下載</span>
           </a>
         </div>
-        <div class="dl-note">真實播放請選音訊終端；一鍵入網命令由控制台「音訊設備 → 添加終端」嚮導簽發，離線環境 <code>dpkg -i</code> 包內 deb 亦可。</div>
+        <div class="dl-note">真實播放請選音訊終端；終端安裝由控制台「音訊設備 → 添加終端」嚮導經 SSH 一鍵完成，離線環境 <code>dpkg -i</code> 包內 deb 亦可。</div>
       </div>
     </div>
     <div class="dl-docs">
@@ -612,7 +612,7 @@
       <details class="rv"><summary>伺服器端一定要聯網嗎？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>不需要。驗簽只用公鑰，主金鑰與許可證都可離線簽發；安裝包與更新清單可指向內網鏡像（<code>HIFIHUB_UPDATE_MANIFEST</code>），整條鏈路能在隔離 LAN 內閉環運行。終端安裝器從伺服器端 <code>/dl/</code> 取包，不訪問公網。</p></div></details>
       <details class="rv"><summary>支援哪些音樂文件？是不是位元完美？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>FLAC 與 16/24-bit 整數 WAV 由伺服器端原生解碼並位元完美輸出；任何轉換（plug 回落、降混）都會在控制台全鏈路標明。</p><details class="dev"><summary>展開技術細節 · 全部格式與上限</summary><p>DSF/DFF 以 DoP 打包（立體聲、上限約 DSD256）；MQA / MQA-CD 識別後位元完美直通、由 DAC 展開；MP3 / AAC / ALAC / OGG / OPUS 照常編目收藏，DLNA 裝置宣告支援時原檔直透自行解碼。</p></details></div></details>
       <details class="rv"><summary>能在不同房間聽不同的歌嗎？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>可以。每臺播放裝置都有自己的佇列、播放模式與音量，共用同一份曲庫、收藏與聆聽統計，空閒裝置入佇列即播。伺服器端不做跨終端時鐘同步，因此這不是「同步多房間」系統；需要全屋同一音場請選用帶同步能力的喇叭方案。</p></div></details>
-      <details class="rv"><summary>手機與平板怎麼用？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>Android 8.0 及以上的 arm64 / armv7 設備直接安裝 v1.17 APK，填伺服器端地址與一次性令牌即入網，經 AAudio 位元完美出聲；控制台本身是 PWA，手機瀏覽器也能加入主螢幕使用。</p></div></details>
+      <details class="rv"><summary>手機與平板怎麼用？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>Android 11 及以上的 arm64 / armv7 設備安裝串流端點 APK（見 Releases），區域網雙握手發現後在控制台一鍵認領即入網，經 AAudio 位元完美出聲；控制台本身是 PWA，手機瀏覽器也能加入主螢幕使用。</p></div></details>
       <details class="rv"><summary>收費嗎？授權怎麼計算？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>軟體免費並以 GNU AGPL-3.0 開放源碼。伺服器端內置 3 臺終端授權；超出部分可由私有簽發端離線簽發許可證擴容，伺服器端只驗簽並統計席位占用，終端無需另購憑證。</p></div></details>
       <details class="rv"><summary>從舊版（0.4.x）升上來，自動更新沒動靜？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>早期版本的自動更新器硬編碼了舊發布包名，收不到新舊欄位；這是已知問題，手動安裝一次 v1.17 後即恢復簽名自更新通道，曲庫與設定不受影響。</p></div></details>
       <details class="rv"><summary>Windows 提示更新失敗？<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>Windows 端未提供後台自更新服務，提示失敗屬預期行為；到安裝區重新下載 setup.exe 或 ZIP 覆蓋安裝即可，資料不受影響。</p></div></details>
