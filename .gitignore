@@ -34,7 +34,6 @@ agent.env.local
 
 # local probes and generated packaging intermediates
 .tmp-*/
-android/app/src/main/assets/release-docs/
 
 # editor / OS noise
 .DS_Store
@@ -43,12 +42,7 @@ Thumbs.db
 .vscode/
 *.swp
 
-# Android terminal (APK + native core are built in CI, never committed)
-android/.gradle/
-android/build/
-android/app/build/
-
-# Android stream endpoint: same rules, and its signing material is generated on
+# Android stream endpoint: its signing material is generated on
 # the build host — scripts/build-android-endpoint.ps1 writes keystore.properties
 # with the release password, which must never reach the repository.
 android-endpoint/.gradle/
@@ -59,9 +53,6 @@ android-endpoint/local.properties
 
 # a server run from a worktree drops its data directory here
 /data/
-android/app/src/main/jniLibs/
-android/keystore.properties
-android/local.properties
 *.apk
 *.so
 

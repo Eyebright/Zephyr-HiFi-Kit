@@ -284,7 +284,7 @@ Choose `v1.17` in the [existing repository's Releases](https://github.com/Eyebri
 | Linux management terminal debs | `Zephyr-HiFi-Kit-terminal-1.17-linux-amd64.deb` / `Zephyr-HiFi-Kit-terminal-1.17-linux-arm64.deb` / `Zephyr-HiFi-Kit-terminal-1.17-linux-armhf.deb` |
 | Linux management terminal collection | `Zephyr-HiFi-Kit-terminal-1.17-linux.tar.gz` |
 | Linux audio terminal bundle | `Zephyr-HiFi-Kit-terminal-1.17-audio-amd64.tar.gz` / `Zephyr-HiFi-Kit-terminal-1.17-audio-arm64.tar.gz` / `Zephyr-HiFi-Kit-terminal-1.17-audio-armhf.tar.gz` |
-| Android terminal (renamed Zephyr Connect from 1.16) | `Zephyr-Connect-1.17.apk` |
+| Android stream endpoint (own version line) | `Zephyr-Connect-Endpoint-<version>.apk`, see GitHub Releases |
 | Agent plugin (MCP) | `Zephyr-HiFi-Kit-mcp-plugin-1.17-windows-amd64.zip` / `-linux-amd64.zip` / `-linux-arm64.zip` |
 | Container image | `ghcr.io/eyebright/zephyr-hifi-kit-server:1.17` |
 

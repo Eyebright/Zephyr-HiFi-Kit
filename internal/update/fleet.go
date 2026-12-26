@@ -353,14 +353,14 @@ func commandStage(data []byte) string {
 }
 
 // publishedAndroidVersion reports the version_name the operator last published for the
-// Android terminal, read from the same dist directory that serves the APK manifest. ok
+// Android stream endpoint, read from the same dist directory that serves the APK manifest. ok
 // is false when no manifest (or no usable version) is present, in which case Android
 // nodes have nothing to confirm.
 func (s *Service) publishedAndroidVersion() (string, bool) {
 	if s.opt.DistDir == "" {
 		return "", false
 	}
-	raw, err := os.ReadFile(filepath.Join(s.opt.DistDir, "android-update.json"))
+	raw, err := os.ReadFile(filepath.Join(s.opt.DistDir, "android-endpoint-update.json"))
 	if err != nil {
 		return "", false
 	}

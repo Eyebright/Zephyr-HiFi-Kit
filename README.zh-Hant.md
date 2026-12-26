@@ -283,7 +283,7 @@ Zephyr HiFi Kit 把音樂檔案、曲庫與本機或網路播放設備接在一�
 | Linux 管理版終端 deb | `Zephyr-HiFi-Kit-terminal-1.17-linux-amd64.deb` / `Zephyr-HiFi-Kit-terminal-1.17-linux-arm64.deb` / `Zephyr-HiFi-Kit-terminal-1.17-linux-armhf.deb` |
 | Linux 管理版終端合集 | `Zephyr-HiFi-Kit-terminal-1.17-linux.tar.gz` |
 | Linux 音訊終端包 | `Zephyr-HiFi-Kit-terminal-1.17-audio-amd64.tar.gz` / `Zephyr-HiFi-Kit-terminal-1.17-audio-arm64.tar.gz` / `Zephyr-HiFi-Kit-terminal-1.17-audio-armhf.tar.gz` |
-| Android 終端（1.16 起更名 Zephyr Connect） | `Zephyr-Connect-1.17.apk` |
+| Android 串流端點（獨立版本線） | `Zephyr-Connect-Endpoint-<版本>.apk`，見 GitHub Releases |
 | 智慧代理插件（MCP） | `Zephyr-HiFi-Kit-mcp-plugin-1.17-windows-amd64.zip` / `-linux-amd64.zip` / `-linux-arm64.zip` |
 | 容器映像 | `ghcr.io/eyebright/zephyr-hifi-kit-server:1.17` |
 

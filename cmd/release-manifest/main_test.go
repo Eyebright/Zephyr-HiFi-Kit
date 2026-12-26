@@ -277,7 +277,7 @@ func TestAndroidEntryJoinsTheMatrixUnderItsOwnVersion(t *testing.T) {
 		"apk_name":"Zephyr-HiFi-Kit-terminal-1.9.4.apk","size":8123,"sha256":"` + hex64("k") + `",
 		"signing_cert_sha256":"` + hex64("c") + `","abis":["arm64-v8a","armeabi-v7a"]}`
 	o := testOptions(dir)
-	o.androidJSON = filepath.Join(dir, "android-update.json")
+	o.androidJSON = filepath.Join(dir, "android-endpoint-update.json")
 	if err := os.WriteFile(o.androidJSON, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -323,7 +323,7 @@ func TestAndroidEntryJoinsTheMatrixUnderItsOwnVersion(t *testing.T) {
 func TestAndroidEntryRejectsGarbage(t *testing.T) {
 	dir := t.TempDir()
 	o := testOptions(dir)
-	o.androidJSON = filepath.Join(dir, "android-update.json")
+	o.androidJSON = filepath.Join(dir, "android-endpoint-update.json")
 	for _, body := range []string{`{}`, `{"version_name":"../x"}`, `not json`} {
 		if err := os.WriteFile(o.androidJSON, []byte(body), 0o644); err != nil {
 			t.Fatal(err)

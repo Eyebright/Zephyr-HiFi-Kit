@@ -4,7 +4,9 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const root = path.resolve(__dirname, "..", "..");
-const res = path.join(root, "android", "app", "src", "main", "res");
+// The retired terminal tree (android/) carried the same guards; the stream endpoint
+// is the only Android app still shipped, so the locale gate now pins its resources.
+const res = path.join(root, "android-endpoint", "app", "src", "main", "res");
 const locales = {
   "zh-CN": path.join(res, "values", "strings.xml"),
   en: path.join(res, "values-en", "strings.xml"),
@@ -36,13 +38,5 @@ test("Android string resources cover every locale with matching keys and placeho
   }
   for (const [key, value] of catalog["zh-TW"]) {
     assert.ok(!simplified.test(value), "zh-TW " + key + " contains a simplified-only character");
-  }
-});
-
-test("Android Kotlin sources carry no hardcoded Chinese UI text", () => {
-  const dir = path.join(root, "android", "app", "src", "main", "java", "hk", "zephyr", "terminal");
-  for (const file of fs.readdirSync(dir).filter(name => name.endsWith(".kt"))) {
-    const source = fs.readFileSync(path.join(dir, file), "utf8");
-    assert.ok(!/[\u3400-\u9fff]/.test(source), file + " contains hardcoded Chinese text");
   }
 });

@@ -15,35 +15,20 @@ const path = require("node:path");
 
 const audit = require("./versioncode-audit.cjs");
 
-// The shape all four sites must share (android/app/build.gradle.kts is the origin: the APK is
-// built with it, so every other copy has to follow it, not the other way round).
+// The shape every site must share (android-endpoint/app/build.gradle.kts is the origin: the APK
+// is built with it, so every other copy has to follow it, not the other way round).
 const WIDE = { major: "1_000_000", minor: "1_000", bound: "999" };
-// The historical drift: 100-wide slots, which is what three sites carried while gradle moved on.
+// The historical drift: 100-wide slots, which is what the retired terminal copies carried
+// while gradle moved on.
 const NARROW = { major: "1000", minor: "100", bound: "99" };
 
 function sources(wide = WIDE) {
   const w = typeof wide === "string" ? { major: wide, minor: wide, bound: wide } : wide;
   return {
-    "android/app/build.gradle.kts": [
+    "android-endpoint/app/build.gradle.kts": [
       "val versionParts = releaseVersion.split('.').map { it.toInt() }",
       `require(versionParts.size in 2..3 && versionParts.all { it in 0..${w.bound} })`,
       `val releaseVersionCode = versionParts[0] * ${w.major} + versionParts[1] * ${w.minor} + versionParts.getOrElse(2) { 0 }`,
-      "",
-    ].join("\n"),
-    "scripts/build-android.sh": [
-      "parts = [int(p) for p in version.split(\".\")]",
-      `if len(parts) not in (2, 3) or any(p < 0 or p > ${w.bound} for p in parts):`,
-      '    raise SystemExit("bad version")',
-      `code = parts[0] * ${w.major} + parts[1] * ${w.minor} + (parts[2] if len(parts) == 3 else 0)`,
-      "",
-    ].join("\n"),
-    "android/app/src/main/java/hk/zephyr/terminal/AppUpdater.kt": [
-      "    private fun versionCode(version: String): Long {",
-      "        val parts = version.split('.')",
-      "        val major = parts[0].toLong()",
-      `        if (major !in 0..${w.bound} || minor !in 0..${w.bound} || patch !in 0..${w.bound}) fail(R.string.update_invalid_metadata)`,
-      `        return major * ${w.major} + minor * ${w.minor} + patch`,
-      "    }",
       "",
     ].join("\n"),
     "internal/api/android_update.go": [
@@ -66,15 +51,15 @@ function fixture(files) {
   return root;
 }
 
-test("agreeing sites pass and all four are reported", () => {
+test("agreeing sites pass and all are reported", () => {
   const res = audit.analyze(fixture(sources()));
   assert.equal(res.ok, true, res.problems.join("; "));
-  assert.equal(res.sites.length, 4);
+  assert.equal(res.sites.length, 2);
   assert.deepEqual(
     res.sites.map(s => [s.major, s.minor, s.maxPart]),
-    [[1000000, 1000, 999], [1000000, 1000, 999], [1000000, 1000, 999], [1000000, 1000, 999]],
+    [[1000000, 1000, 999], [1000000, 1000, 999]],
   );
-  assert.match(audit.renderReport(res), /all 4 sites agree/);
+  assert.match(audit.renderReport(res), /all 2 sites agree/);
 });
 
 test("a narrower slot in one site is named instead of passing", () => {
@@ -87,48 +72,22 @@ test("a narrower slot in one site is named instead of passing", () => {
   assert.match(audit.renderReport(res), /silently disables updates/);
 });
 
-test("every site is compared, not just the first pair", () => {
-  const files = sources();
-  files["scripts/build-android.sh"] = sources(NARROW)["scripts/build-android.sh"];
-  files["android/app/src/main/java/hk/zephyr/terminal/AppUpdater.kt"] =
-    sources(NARROW)["android/app/src/main/java/hk/zephyr/terminal/AppUpdater.kt"];
-  const res = audit.analyze(fixture(files));
-  assert.equal(res.ok, false);
-  assert.deepEqual(
-    res.problems.map(p => p.split(":")[0]).sort(),
-    [
-      "android/app/src/main/java/hk/zephyr/terminal/AppUpdater.kt",
-      "scripts/build-android.sh",
-    ].sort(),
-  );
-});
-
 test("a bound wider than the slot width collides with the next slot", () => {
   const res = audit.analyze(fixture(sources({ ...WIDE, bound: "1000" })));
   assert.equal(res.ok, false);
-  assert.equal(res.problems.length, 4);
+  assert.equal(res.problems.length, 2);
   assert.match(res.problems[0], /accepts parts up to 1000 but the minor slot is only 1000 wide/);
 });
 
 test("a moved formula fails the gate instead of dropping out", () => {
   const files = sources();
-  files["scripts/build-android.sh"] = "code = parts[0] * 1_000_000 + parts[1] * 1_000\n";
+  files["internal/api/android_update.go"] = "\tif m.VersionCode != major*1_000_000+minor*1_000 {\n\t}\n";
   const res = audit.analyze(fixture(files));
   assert.equal(res.ok, false);
   assert.equal(res.problems.length, 1, res.problems.join("; "));
-  assert.match(res.problems[0], /build-android\.sh: versionCode formula not found/);
-  // The remaining three must still have been compared with each other.
-  assert.equal(res.sites.length, 3);
-});
-
-test("a missing bound check fails the gate too", () => {
-  const files = sources();
-  files["android/app/src/main/java/hk/zephyr/terminal/AppUpdater.kt"] =
-    "        return major * 1_000_000 + minor * 1_000 + patch\n";
-  const res = audit.analyze(fixture(files));
-  assert.equal(res.ok, false);
-  assert.equal(res.problems.length, 1, res.problems.join("; "));
-  assert.match(res.problems[0], /AppUpdater\.kt: accepted version-part bound not found/);
+  assert.match(res.problems[0], /android_update\.go: versionCode formula not found/);
+  // The gradle site must still have been parsed and width-checked.
+  assert.equal(res.sites.length, 1);
 });
 
 test("a missing file is reported", () => {
@@ -141,11 +100,11 @@ test("a missing file is reported", () => {
 
 test("the shipped tree agrees on one formula", () => {
   const res = audit.analyze(path.resolve(__dirname, ".."));
-  // Four sites, or the gate is blind: an anchor that stops matching is itself a failure.
-  assert.equal(res.sites.length, 4, audit.renderReport(res));
+  // Every site, or the gate is blind: an anchor that stops matching is itself a failure.
+  assert.equal(res.sites.length, audit.SITES.length, audit.renderReport(res));
   assert.equal(res.ok, true, audit.renderReport(res));
   assert.deepEqual(
     res.sites.map(s => [s.major, s.minor, s.maxPart]),
-    [[1000000, 1000, 999], [1000000, 1000, 999], [1000000, 1000, 999], [1000000, 1000, 999]],
+    audit.SITES.map(() => [1000000, 1000, 999]),
   );
 });

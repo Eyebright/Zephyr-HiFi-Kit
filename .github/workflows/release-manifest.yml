@@ -190,11 +190,11 @@ jobs:
             "Zephyr-HiFi-Kit-terminal-$VERSION-linux-armhf.deb"; do
             [ -s "app/release/$file" ] || { echo "::error::release asset missing: $file"; exit 1; }
           done
-          if [ -s "app/release/android-update.json" ]; then
-            echo "android=release/android-update.json" >> "$GITHUB_OUTPUT"
+          if [ -s "app/release/android-endpoint-update.json" ]; then
+            echo "android=release/android-endpoint-update.json" >> "$GITHUB_OUTPUT"
           else
             echo "android=" >> "$GITHUB_OUTPUT"
-            echo "::notice::no android-update.json in $TAG; the Android channel keeps its own document"
+            echo "::notice::no android-endpoint-update.json in $TAG; the Android channel keeps its own document"
           fi
           ls -la app/release
 

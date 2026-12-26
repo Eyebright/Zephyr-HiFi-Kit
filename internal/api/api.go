@@ -255,8 +255,6 @@ func (a *API) routes() {
 	// Android in-app updates: one operator-published manifest and APK per product
 	// line. The terminal app and the stream endpoint are separate packages, so each
 	// gets its own feed rather than one document the other has to reject.
-	a.public("GET /api/v1/android/update", a.androidUpdateFor(androidTerminalFeed))
-	a.public("GET /api/v1/android/update/apk/{name}", a.downloadAndroidUpdateFor(androidTerminalFeed))
 	a.public("GET /api/v1/android/endpoint/update", a.androidUpdateFor(androidEndpointFeed))
 	a.public("GET /api/v1/android/endpoint/update/apk/{name}", a.downloadAndroidUpdateFor(androidEndpointFeed))
 

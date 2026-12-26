@@ -73,8 +73,8 @@ type ServerChannel struct {
 // for terminals: a terminal must converge to the newest agent its server can
 // drive, not blindly to whatever version the server itself runs.
 //
-// Android entries keep the field names the existing android-update.json uses so
-// the same object can be published for the APK endpoint unchanged.
+// Android entries keep the field names the endpoint android-endpoint-update.json
+// manifest uses, so the same object can be published for the APK endpoint unchanged.
 type TerminalRelease struct {
 	Platform  string `json:"platform"`
 	Arch      string `json:"arch"`
@@ -90,7 +90,7 @@ type TerminalRelease struct {
 	Size    int64    `json:"size,omitempty"`
 	SHA256  string   `json:"sha256"`
 
-	// Android-only, mirroring android-update.json.
+	// Android-only, mirroring android-endpoint-update.json.
 	VersionCode       int64    `json:"version_code,omitempty"`
 	SigningCertSHA256 string   `json:"signing_cert_sha256,omitempty"`
 	ABIs              []string `json:"abis,omitempty"`

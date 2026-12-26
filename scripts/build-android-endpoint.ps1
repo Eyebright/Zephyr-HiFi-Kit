@@ -3,7 +3,6 @@
 # Cross-builds the Go c-shared core (libzatagent.so) with the NDK clang wrappers
 # for both ABIs, drops them into android-endpoint/app/src/main/jniLibs, then
 # assembles and release-signs the APK with the locally installed Gradle 8.7.
-# Nothing here touches the terminal app under android/ or the release branches.
 #
 #   powershell -ExecutionPolicy Bypass -File scripts\build-android-endpoint.ps1
 $ErrorActionPreference = "Stop"

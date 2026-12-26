@@ -2,24 +2,24 @@
 "use strict";
 // Android version-code consistency audit (blocking gate).
 //
-// Why this exists: the versionCode baked into the APK is computed by
-// android/app/build.gradle.kts, and three other sites recompute the very same number from the
-// version string — scripts/build-android.sh writes it into release/android-update.json,
-// AppUpdater.kt checks that manifest before offering an update and again after installing the
-// APK, and internal/api/android_update.go validates the manifest the server hands out. They are
-// copies of one formula, so a drift is silent and total: the manifest code falls below the
-// installed package's longVersionCode, `versionCode <= currentCode` is always true, and Android
-// terminals simply never see an update. Nothing in CI notices, because the APK is built fine and
-// the manifest is self-consistent within its own (wrong) formula.
+// Why this exists: the versionCode baked into the endpoint APK is computed by
+// android-endpoint/app/build.gradle.kts, and internal/api/android_update.go recomputes the
+// very same number from the version string when it validates the android-endpoint-update.json
+// manifest the server hands out. They are copies of one formula, so a drift is silent and
+// total: the manifest code falls below the installed package's longVersionCode,
+// `versionCode <= currentCode` is always true, and Android endpoints simply never see an
+// update. Nothing in CI notices, because the APK is built fine and the manifest is
+// self-consistent within its own (wrong) formula.
 //
-// That is not hypothetical: gradle moved to 1000-wide slots ("0.100" era) and the other three
-// stayed on the old 100-wide formula, so every android-update.json from v1.0 to v1.07 advertised
-// a code below the APK it described (1.07 shipped 1700 against an installed 1007000).
+// That is not hypothetical: the retired terminal line once kept gradle on 1000-wide slots
+// while the manifest writers stayed on the old 100-wide formula, so every android-update.json
+// from v1.0 to v1.07 advertised a code below the APK it described (1.07 shipped 1700 against
+// an installed 1007000).
 //
 // What it checks: each site's arithmetic is parsed out of the source text and normalised to
-// [majorMultiplier, minorMultiplier, maxPart]; all four must agree, and the accepted part range
-// must fit the slot width (maxPart + 1 === minorMultiplier), otherwise a legal version name
-// would collide with the next slot.
+// [majorMultiplier, minorMultiplier, maxPart]; all sites must agree, and the accepted part
+// range must fit the slot width (maxPart + 1 === minorMultiplier), otherwise a legal version
+// name would collide with the next slot.
 //
 // Usage:
 //   node scripts/versioncode-audit.cjs [--root <repoRoot>]
@@ -37,24 +37,10 @@ const path = require("node:path");
 const SITES = [
   {
     id: "gradle",
-    file: "android/app/build.gradle.kts",
+    file: "android-endpoint/app/build.gradle.kts",
     label: "APK build (releaseVersionCode)",
     formula: /val\s+releaseVersionCode\s*=\s*versionParts\[0\]\s*\*\s*([0-9_]+)\s*\+\s*versionParts\[1\]\s*\*\s*([0-9_]+)/,
     bound: /versionParts\.all\s*\{\s*it\s+in\s+0\.\.([0-9]+)\s*\}\s*\)/,
-  },
-  {
-    id: "manifest",
-    file: "scripts/build-android.sh",
-    label: "update manifest (android-update.json)",
-    formula: /code\s*=\s*parts\[0\]\s*\*\s*([0-9_]+)\s*\+\s*parts\[1\]\s*\*\s*([0-9_]+)\s*\+\s*\(\s*parts\[2\]/,
-    bound: /p\s*<\s*0\s+or\s+p\s*>\s*([0-9]+)\s+for\s+p\s+in\s+parts/,
-  },
-  {
-    id: "appupdater",
-    file: "android/app/src/main/java/hk/zephyr/terminal/AppUpdater.kt",
-    label: "terminal OTA check",
-    formula: /return\s+major\s*\*\s*([0-9_]+)\s*\+\s*minor\s*\*\s*([0-9_]+)\s*\+\s*patch/,
-    bound: /major\s+!in\s+0\.\.([0-9]+)\s*\|\|/,
   },
   {
     id: "server-api",

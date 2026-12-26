@@ -14,8 +14,6 @@ import (
 )
 
 const (
-	androidUpdateManifestName   = "android-update.json"
-	androidPackageName          = "hk.zephyr.terminal"
 	androidEndpointManifestName = "android-endpoint-update.json"
 	androidEndpointPackageName  = "hk.zephyr.connect"
 )
@@ -51,17 +49,9 @@ func newAndroidFeed(manifestName, packageName, downloadPath string, prefixes ...
 }
 
 var (
-	// Zephyr Connect is what the Android terminal app is called from 1.16, but the
-	// old file name stays legal: releases before it publish under it and the APKs
-	// already installed out there still describe those assets. A validator that
-	// rejects its own history turns every OTA check into "invalid metadata".
-	androidTerminalFeed = newAndroidFeed(
-		androidUpdateManifestName, androidPackageName,
-		"/api/v1/android/update/apk/",
-		"Zephyr-Connect", "Zephyr-HiFi-Kit-terminal",
-	)
-	// The endpoint app ships under its own product name because a release carries
-	// both APKs in one directory; reusing Zephyr-Connect-<v>.apk would collide.
+	// The stream endpoint is the only Android product line the server still
+	// ships; the legacy terminal app (hk.zephyr.terminal) and its
+	// android-update.json channel were retired with the android/ build tree.
 	androidEndpointFeed = newAndroidFeed(
 		androidEndpointManifestName, androidEndpointPackageName,
 		"/api/v1/android/endpoint/update/apk/",
@@ -177,12 +167,6 @@ func (a *API) androidAPKPath(feed androidFeed, m androidUpdateManifest) (string,
 	return p, nil
 }
 
-// validateAndroidUpdateManifest keeps the terminal feed callable under its
-// original name; the release sidecar for it predates the feed split.
-func validateAndroidUpdateManifest(m androidUpdateManifest) error {
-	return validateAndroidUpdateManifestFor(androidTerminalFeed, m)
-}
-
 func validateAndroidUpdateManifestFor(feed androidFeed, m androidUpdateManifest) error {
 	if m.PackageName != feed.packageName || !androidVersionRE.MatchString(m.VersionName) {
 		return fmt.Errorf("invalid package or version")
@@ -198,9 +182,10 @@ func validateAndroidUpdateManifestFor(feed androidFeed, m androidUpdateManifest)
 		}
 	}
 	// The manifest must carry the same number the APK was built with, i.e. one 1000-wide slot
-	// per version part, as releaseVersionCode in android/app/build.gradle.kts does. A different
-	// width makes the package the terminal installs look newer than the manifest advertises, so
-	// the OTA check silently declines to offer it. scripts/versioncode-audit.cjs pins all copies.
+	// per version part, as releaseVersionCode in android-endpoint/app/build.gradle.kts does. A
+	// different width makes the package the terminal installs look newer than the manifest
+	// advertises, so the OTA check silently declines to offer it. scripts/versioncode-audit.cjs
+	// pins all copies.
 	if major > 999 || minor > 999 || patch > 999 || m.VersionCode != major*1_000_000+minor*1_000+patch {
 		return fmt.Errorf("version code mismatch")
 	}

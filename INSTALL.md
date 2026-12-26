@@ -26,7 +26,7 @@
 | Linux amd64 音频终端包 | `Zephyr-HiFi-Kit-terminal-1.17-audio-amd64.tar.gz` |
 | Linux arm64 音频终端包 | `Zephyr-HiFi-Kit-terminal-1.17-audio-arm64.tar.gz` |
 | Linux armhf 音频终端包 | `Zephyr-HiFi-Kit-terminal-1.17-audio-armhf.tar.gz` |
-| Android 终端 | `Zephyr-HiFi-Kit-terminal-1.11.apk` |
+| Android 串流端点 | `Zephyr-Connect-Endpoint-<版本>.apk`（独立版本线，见 GitHub Releases） |
 | 智能体插件（Windows amd64） | `Zephyr-HiFi-Kit-mcp-plugin-1.17-windows-amd64.zip` |
 | 智能体插件（Linux amd64） | `Zephyr-HiFi-Kit-mcp-plugin-1.17-linux-amd64.zip` |
 | 智能体插件（Linux arm64） | `Zephyr-HiFi-Kit-mcp-plugin-1.17-linux-arm64.zip` |
@@ -690,15 +690,13 @@ scripts/import-audio-dist.sh /var/lib/hifihub-server/dist \
 
 导入脚本会校验包内 SHA256SUMS，复制音频 deb 与 `hifihub-agent_*_linux_*_audio.tar.gz`（若包内有），并重建分发目录的 SHA256SUMS。若终端提示“服务端分发缺少音频包”，先导入对应架构的音频终端包，再重试升级。不要为了省事把管理版 deb 推给需要 ALSA 播放的终端。
 
-### 6.4 Android
+### 6.4 Android（串流端点）
 
-安装 `Zephyr-HiFi-Kit-terminal-<version>.apk`，仅在信任安装包来源后允许系统安装未知应用。当前目标为 Android 11 / API 30+ 的 arm64-v8a / armeabi-v7a；应用首次启动会自动搜索局域网内的服务端并显示找到的地址，搜不到时才需要手动填写服务端可达地址。填 6–8 位数字验证码（可选别名）后启动，回到服务端确认在线并授权。
+旧版安卓终端 App（`hk.zephyr.terminal`）与其构建线已退役，Android 侧现在的接入形态是串流端点 `Zephyr-Connect-Endpoint-<version>.apk`（`hk.zephyr.connect`），独立版本线发布。安装后无需填写服务端地址或配对码：应用以 mDNS 在局域网广播自身，控制台的播放设备页发现后经双握手核验一键认领登记，你仍需亲自授权席位。
 
-Android 输出使用 AAudio，优先独占、不可用时回退共享；设备及系统可能改变实际音频路径，不能无条件保证比特完美。Android 不使用 ALSA 设备名，也不通过 Linux deb 自动收敛升级。APK 更新需保留兼容签名，不能假定任意重签 APK 可覆盖原应用。
+端点输出使用 AAudio，优先独占、不可用时回退共享；设备及系统可能改变实际音频路径，不能无条件保证比特完美。Android 不使用 ALSA 设备名，也不通过 Linux deb 自动收敛升级。APK 更新需保留兼容签名，不能假定任意重签 APK 可覆盖原应用。
 
-应用启动、回到前台和手动点击“检查更新”时会读取服务端 `/api/v1/android/update`。构建脚本会在 `release/` 同时生成 APK、`android-update.json` 和可选的 `android-<version>.notes.txt` 发布说明；部署时将清单与清单中同名的 APK 一起放入服务端分发目录，不要只替换 APK 或修改文件名。下载仅在原服务端同源地址进行，不会跳转第三方地址；应用会校验版本号、versionCode、ABI、文件大小、SHA-256、包名及当前安装应用签名，通过后仍需用户在系统安装器中确认。签名不一致、降级或不兼容设备会被拒绝。
-
-`android-update.json` 只包含公开更新信息，不得写入节点 secret、密钥或其他凭据。未部署清单时应用会忽略自动检查提示，手动检查会显示服务端尚未发布安卓更新包。
+服务端为端点保留独立的更新清单通道：`GET /api/v1/android/endpoint/update` 只读分发目录里的 `android-endpoint-update.json`，逐字段校验包名、版本、versionCode、产物名（`Zephyr-Connect-Endpoint-<version>.apk`）、大小、SHA-256 与签名指纹后给出同源下载地址；`internal/update` 的终端收敛表据此向控制台展示「已发布 x.y 待用户确认」。清单只包含公开更新信息，不得写入节点 secret、密钥或其他凭据；未部署清单时该通道返回暂不可用。构建与本地签名见第 10 节端点构建说明。
 
 ## 7. 公钥、授权与软件下发
 
@@ -790,7 +788,7 @@ docker run -d --name zephyr-hifi-kit \
 一份清单同时给出三类信息：
 
 - **服务端版本序列**：`server.recommended`、`server.min_supported`，以及每个版本的制品（`os`/`arch`/`format`/`url`/`sha256`/`size`）。`versions[].min_from` 声明允许直接升到该版本的最低旧版本。
-- **终端兼容矩阵**：`terminals[]` 按 `platform`/`arch`/`flavor`/`format` 匹配，再用 `min_server`/`max_server` 区间筛选。终端收敛到「当前服务端能驱动的最新 agent」，而不是盲从服务端版本号；Android 沿用 `android-update.json` 的 `version_code`、`signing_cert_sha256`、`abis` 字段。
+- **终端兼容矩阵**：`terminals[]` 按 `platform`/`arch`/`flavor`/`format` 匹配，再用 `min_server`/`max_server` 区间筛选。终端收敛到「当前服务端能驱动的最新 agent」，而不是盲从服务端版本号；Android 沿用 `android-endpoint-update.json` 的 `version_code`、`signing_cert_sha256`、`abis` 字段。
 - **服务地址**：`services[]` 带 `role`（manifest/releases/mirror/docs），控制台与安装器从同一份可信文档取清单、镜像和文档地址。
 
 校验顺序固定：**先验签，再解析，下载后再核 `sha256` 与 `size`**。`sequence` 回退、`not_after` 过期、验签不通过或文档结构不合规都会拒绝本次更新，保留当前版本与上一次的有效清单，并在控制台「软件更新」面板标为「验签失败」。只有清单取不到（网络故障、404）时才回退到旧版 GitHub Releases 源，此时面板标为「已回退旧源」；回退路径不带签名，只服务旧实例与过渡期。
@@ -917,13 +915,13 @@ TARGETS=armhf VERSION=1.17 sh scripts/build-audio-cross.sh
 
 `debpack -audio` 在打包前读取 Go build info，要求 `GOOS=linux`、`CGO_ENABLED=1`、`GOARCH` 与 deb 架构一致；armhf 还必须是 `GOARCH=arm`、`GOARM=7`，防止把纯 Go stub 误标为音频包。
 
-Android 构建脚本使用 Linux NDK 工具链布局，需 Android SDK、NDK（脚本指定版本）、JDK 和 Gradle；配置好 `ANDROID_HOME` / `ANDROID_NDK_HOME` 后：
+Android 端点构建脚本面向 Windows 主机，需 Android SDK、NDK（脚本指定版本）、JDK 和 Gradle；在仓库根目录执行：
 
-```sh
-VERSION=1.17 sh scripts/build-android.sh
+```powershell
+$env:VERSION = "1.20"; powershell -ExecutionPolicy Bypass -File scripts\build-android-endpoint.ps1
 ```
 
-签名材料由构建环境安全提供，不写入源码或发布包。脚本会校验 APK 签名并生成 `release/android-update.json`；如提供 `release/android-<version>.notes.txt`，其内容会作为应用更新弹窗中的发布说明。Windows/macOS 上是否可调整工具链另行验证，不将脚本当前 Linux 限制宣称为平台永远无法构建。
+脚本用 NDK clang 交叉编译两 ABI 的 Go c-shared 内核（`libzatagent.so`）与 JNI 桩，放入 `android-endpoint/app/src/main/jniLibs/` 后由 Gradle `assembleRelease` 产出 APK，并用 `apksigner` 复核签名、`aapt2` 打印包信息，产物落在 `D:\tmp\Zephyr-Connect-<version>.apk`。签名材料由构建环境安全提供（`KEYSTORE_FILE` / `KEYSTORE_PASSWORD` / `KEY_ALIAS` / `KEY_PASSWORD` 环境变量，或本机 `android-endpoint/keystore.properties`——该文件已被 gitignore，绝不可入库）。发布端点升级时在 release 目录附上 APK 与手工编写、字段口径与 `internal/api/android_update.go` 校验一致的 `android-endpoint-update.json`；versionCode 公式由 `scripts/versioncode-audit.cjs` 门禁钉住（CI 阻断）。
 
 仓库包含管理员/源生命周期/前端引导测试、ALSA/FLAC 音频测试及冒烟脚本；测试存在不代表本次已执行，更不代表新认证下 Windows 黄金路径已实测。本次文档以 `internal/api/settings_admin.go`、`internal/api/api.go`、`internal/library/`、`internal/decode/`、`internal/mount/`、`internal/web/assets/experience.js`、`agent/internal/player/`、`packaging/server/start.ps1`、`scripts/build-release.sh` 及相关部署脚本中的实际实现为依据。
 

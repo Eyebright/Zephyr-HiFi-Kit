@@ -10,15 +10,15 @@ import (
 	"hifihub/server/internal/domain"
 )
 
-// writeAndroidManifest publishes an android-update.json into the dist dir, mirroring
-// what the api android-update publish handler stores.
+// writeAndroidManifest publishes an android-endpoint-update.json into the dist dir, mirroring
+// what the api android endpoint update feed reads.
 func writeAndroidManifest(t *testing.T, dir, versionName string) {
 	t.Helper()
 	raw, err := json.Marshal(map[string]any{"version_name": versionName})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "android-update.json"), raw, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "android-endpoint-update.json"), raw, 0o644); err != nil {
 		t.Fatal(err)
 	}
 }

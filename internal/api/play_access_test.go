@@ -399,7 +399,7 @@ func TestAgentPathsDoNotRequirePlayPairing(t *testing.T) {
 	reads := []string{"/health", "/apps", "/apps/shairport-sync", "/apps/shairport-sync/versions",
 		"/boms/nope", "/jobs", "/jobs/nope", "/nodes/nope/queue", "/nodes/nope/play",
 		"/tracks/trk-1/lyrics", "/covers/0000000000000000000000000000000000000000000000000000000000000000",
-		"/repo/shairport-sync/1.0/arm64", "/dl/agent-install.sh", "/apt-apps", "/android/update",
+		"/repo/shairport-sync/1.0/arm64", "/dl/agent-install.sh", "/apt-apps", "/android/endpoint/update",
 		"/keys/trust-root.asc", "/discover"}
 	for _, path := range reads {
 		if w := c.call("GET", path, ""); bytes.Contains(w.Body.Bytes(), []byte("play_pairing_required")) {

@@ -82,7 +82,7 @@ func main() {
 	flag.StringVar(&o.minSupported, "min-supported", "", "oldest server version still offered updates")
 	flag.StringVar(&o.minFrom, "min-from", "", "oldest version allowed to upgrade straight to this one")
 	flag.StringVar(&o.notesURL, "notes-url", "", "release notes URL")
-	flag.StringVar(&o.androidJSON, "android", "", "optional release/android-update.json to fold into terminals")
+	flag.StringVar(&o.androidJSON, "android", "", "optional release/android-endpoint-update.json to fold into terminals")
 	flag.StringVar(&o.androidURL, "android-url", "", "optional APK download URL (defaults to the release asset)")
 	flag.Int64Var(&o.sequence, "sequence", 0, "explicit sequence; must exceed the published one")
 	stdout := flag.Bool("stdout", false, "print the documents instead of writing them")
