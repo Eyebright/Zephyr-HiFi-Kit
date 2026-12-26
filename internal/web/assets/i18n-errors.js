@@ -250,6 +250,7 @@ I18n.register("errors", {
   command_invalid: ["无法处理终端命令，请检查命令类型、参数和状态。", "無法處理終端命令，請檢查命令類型、參數與狀態。", "Unable to process the endpoint command. Check its type, parameters and state."],
   command_result_conflict: ["命令已完成，无法更改其结果。", "命令已完成，無法變更其結果。", "The command has already completed and its result cannot be changed."],
   update_apply_failed: ["无法应用服务端更新，请查看诊断信息。", "無法套用伺服器更新，請查看診斷資訊。", "Unable to apply the server update. See the diagnostic information."],
+  update_apply_in_flight: ["服务端升级正在进行中，请等待本轮完成。", "伺服器升級正在進行中，請等待本輪完成。", "A server upgrade is already running. Wait for it to finish."],
   update_policy_invalid: ["无法保存更新策略，请检查策略配置。", "無法儲存更新原則，請檢查原則設定。", "Unable to save the update policy. Check its configuration."],
   registration_token_not_found: ["注册令牌不存在。", "註冊權杖不存在。", "The registration token was not found."],
   node_update_failed: ["无法更新终端，请检查设置和诊断信息。", "無法更新終端，請檢查設定與診斷資訊。", "Unable to update the endpoint. Check the settings and diagnostics."],
