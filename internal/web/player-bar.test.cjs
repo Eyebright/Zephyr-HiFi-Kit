@@ -1303,6 +1303,22 @@ test("the console keeps controls in a bottom dock below the now-playing and queu
     "the info line drops the connection, output-rate and playing/paused badges");
 });
 
+test("the queue title expands the queue column only while the viewport is narrow", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  h.run("window.matchMedia = () => ({ matches: !!window.__wide })");
+  h.run("window.__wide = true; plyQueueFullToggle();");
+  assert.equal(h.run("PLY.qFull"), false, "the wide two-column layout ignores the title tap");
+  h.run("window.__wide = false; plyQueueFullToggle();");
+  assert.equal(h.run("PLY.qFull"), true);
+  assert.equal(h.el("ply-queue-col").classList.contains("q-full"), true);
+  assert.equal(h.el("ply-q-title").getAttribute("aria-expanded"), "true");
+  h.run("plyQueueFullToggle();");
+  assert.equal(h.el("ply-queue-col").classList.contains("q-full"), false);
+  assert.equal(h.el("ply-q-title").getAttribute("aria-expanded"), "false");
+  h.run("plyQueueFullToggle();"); await h.run("openPlayer('a::hw:1')");
+  assert.equal(h.run("PLY.qFull"), false, "reopening the console resets the expansion");
+});
+
 test("the console renders the queue metadata carried by the live status", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
   const key = deviceKey("a");
@@ -2153,7 +2169,7 @@ test("the fullscreen console rules keep the dock outside the scrolling main area
   const split = css.indexOf("@media (min-width: 900px) and (min-height: 620px)");
   assert.ok(split > fullscreen, "two columns belong to wide consoles only");
   assert.ok(css.slice(split).includes("grid-template-columns: minmax(0, 1fr) clamp(360px, 42%, 560px)"), "the queue keeps its own full-height column");
-  assert.ok(css.indexOf(".ply-queue.fade { -webkit-mask-image: none") > css.indexOf("@media (max-height: 640px)"), "short windows drop the queue fade");
+  assert.ok(css.indexOf("\n.ply-queue.fade { -webkit-mask-image: none") > css.indexOf("@media (max-height: 640px)"), "short windows drop the queue fade");
 });
 
 test("the console stacks the cover above the track information at every width", async t => {
@@ -2651,7 +2667,7 @@ test("console labels are shortened in all three languages and the queue footer h
   assert.doesNotMatch(h.el("modal-root").innerHTML, /播放控制台/);
   assert.equal(h.document.querySelector(".ply-now").getAttribute("aria-label"), "控制台");
   assert.equal(h.document.querySelector(".ply-queue-col").getAttribute("aria-label"), "队列");
-  assert.match(h.el("ply-body").innerHTML, /<div class="sec-title">[\s\S]*?队列[\s\S]*?id="ply-qcnt"/);
+  assert.match(h.el("ply-body").innerHTML, /<button[^>]*class="sec-title ply-q-toggle"[\s\S]*?队列[\s\S]*?id="ply-qcnt"/);
   assert.match(h.el("ply-add-toggle").innerHTML, /曲目$/);
   assert.match(h.el("ply-handoff-toggle").innerHTML, /迁移$/);
   assert.ok(h.el("ply-save"));
@@ -3985,4 +4001,32 @@ test("two clicks on one queue row jump exactly once, and a blocked jump says why
   await h.tick();
   assert.equal(h.calls.filter(c => c.route.indexOf("/queue/jump") > -1).length, 0, "a disconnected queue never jumps");
   assert.deepEqual(h.actions.at(-1), [h.run("appT('plyQueueTapDisconnected')"), "warn"], "and the reason surfaces as a toast");
+});
+
+test("touch dragging an EQ fader repaints live and the sheet folds back", async t => {
+  const h = harness(t); await h.live();
+  h.run("SETTINGS.session={configured:true,authenticated:true,secure_context:true,can_setup:false}");
+  const cfg = { enabled: true, preset: "flat", preamp: 0, bands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], bypass: false };
+  h.override = (method, route) => {
+    if (route === "/dsp/presets") return [{ id: "flat", name_zh: "平直", name_en: "Flat", preamp: 0, bands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] }];
+    if (/^\/nodes\/[^/]+\/devices\/[^/]+\/dsp$/.test(route)) return method === "GET" ? cfg : { ok: true };
+    return undefined;
+  };
+  await h.run("openPlayer('a::hw:1')");
+  h.run("PLY.eqOpen=true");
+  await h.run("loadPlayerEQ()");
+  assert.match(h.el("ply-eq").innerHTML, /data-act="ply-eq-close"/, "the mobile sheet carries its own close button");
+  h.run('onInput({ target: { value: "5.5", dataset: { change: "ply-eq-band", band: "3" } } })');
+  assert.equal(h.run("PLY.eq.cfg.bands[3]"), 5.5, "input updates the curve while the finger is still down");
+  assert.equal(h.el("ply-eq-band-3").textContent, "5.5", "the gain label follows without waiting for change");
+  assert.equal(h.run("PLY.eq.cfg.preset"), "custom");
+  h.run('onInput({ target: { value: "-2", dataset: { change: "ply-eq-preamp" } } })');
+  assert.equal(h.run("PLY.eq.cfg.preamp"), -2);
+  assert.equal(h.el("ply-eq-preamp-val").textContent, "-2.0");
+  h.run('CHG["ply-eq-band"]({ value: "5.5", dataset: { band: "3" } })');
+  assert.equal(h.calls.filter(c => c.method === "PUT" && /\/dsp$/.test(c.route)).length, 0, "the save waits for the debounce, not every tick of the drag");
+  h.run("ACT['ply-eq-close']()");
+  assert.equal(h.run("PLY.eqOpen"), false, "the close button folds the sheet back");
+  assert.ok(h.el("ply-eq").classList.contains("hidden"));
+  assert.equal(h.el("ply-eq").innerHTML, "");
 });

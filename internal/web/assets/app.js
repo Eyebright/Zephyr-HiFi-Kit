@@ -112,6 +112,8 @@ const ICONS = {
   edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4L16.5 3.5z"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   grip: '<circle cx="9" cy="6" r="1.1"/><circle cx="9" cy="12" r="1.1"/><circle cx="9" cy="18" r="1.1"/><circle cx="15" cy="6" r="1.1"/><circle cx="15" cy="12" r="1.1"/><circle cx="15" cy="18" r="1.1"/>',
+  expand: '<path d="M4 9V4h5"/><path d="M20 9V4h-5"/><path d="M4 15v5h5"/><path d="M20 15v5h-5"/>',
+  collapse: '<path d="M9 4v5H4"/><path d="M15 4v5h5"/><path d="M9 20v-5H4"/><path d="M15 20v-5h5"/>',
   database: '<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>',
   eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/>',
   stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
@@ -4746,7 +4748,7 @@ async function openAlbumPage(artist, album) {
   const from = drilled ? ALB.origin : here;
   albumPageReset();
   ALB.artist = artist || ""; ALB.album = album || ""; ALB.origin = from;
-  clearTimeout(LB.searchTimer); LB.sel.clear(); LB.liveSel.clear(); S.libTab = "albums";
+  clearTimeout(LB.searchTimer); LB.sel.clear(); LB.liveSel.clear(); LB.selAlbums.clear(); S.libTab = "albums";
   const state = lbState();
   state.frames = [{ get label() { return lbT("albums"); }, query: lbDefaultAlbumsQuery() }];
   if (S.view === "library") { if (typeof renderSidebarNav === "function") renderSidebarNav(); return refreshLibraryBrowser(); }
@@ -5050,7 +5052,7 @@ async function openPlaylistPage(id) {
   const drilled = playlistPageActive();
   if (!drilled) navPushPage(here);
   PLD.id = id; PLD.detail = null; PLD.origin = drilled ? PLD.origin : here;
-  clearTimeout(LB.searchTimer); LB.sel.clear(); LB.liveSel.clear(); S.libTab = "playlists";
+  clearTimeout(LB.searchTimer); LB.sel.clear(); LB.liveSel.clear(); LB.selAlbums.clear(); S.libTab = "playlists";
   if (S.view === "library") { if (typeof renderSidebarNav === "function") renderSidebarNav(); return refreshLibraryBrowser(); }
   setView("library");
 }
@@ -5226,7 +5228,7 @@ async function queueAfter(deviceKey) {
 // PLY.addWin so a re-open or a library change can invalidate it wholesale.
 const ADD_PAGE_SIZE = 200;
 function newAddWindow() { return { items: [], total: 0, loaded: false, busy: false, error: false, q: "", seq: 0 }; }
-const PLY = { deviceKey: "", nodeId: "", dragging: false, volDrag: false, addOpen: false, addTab: "tracks", addBusy: false, addSel: new Set(), addWin: newAddWindow(), addTimer: 0, handoffOpen: false, handoffBusy: false, eqOpen: false, eq: null, eqSaveTimer: 0, eqBusy: false, qRange: { from: 0, to: 0 }, qRowH: 0, qCur: "", qData: null, qRaf: 0, qHtml: "", fx: null };
+const PLY = { deviceKey: "", nodeId: "", dragging: false, volDrag: false, addOpen: false, addTab: "tracks", addBusy: false, addSel: new Set(), addWin: newAddWindow(), addTimer: 0, handoffOpen: false, handoffBusy: false, eqOpen: false, eq: null, eqSaveTimer: 0, eqBusy: false, eqRaf: 0, qFull: false, qRange: { from: 0, to: 0 }, qRowH: 0, qCur: "", qData: null, qRaf: 0, qHtml: "", fx: null };
 // Rolling waterfall spectrum for the player console backdrop, driven by the live
 // spectrum of the track the server is streaming. It paints behind the controls
 // in the page palette, caps its frame rate and DPR, pauses with the hidden tab,
@@ -5945,7 +5947,7 @@ async function refreshPlayerSpectrum() {
   plyFxApplySpectrum(fx, res);
 }
 async function openPlayer(deviceKey) {
-  PLY.dragging = false; PLY.volDrag = false; PLY.addOpen = false; PLY.addTab = "tracks"; PLY.addBusy = false; PLY.addSel = new Set(); PLY.handoffOpen = false; PLY.handoffBusy = false;
+  PLY.dragging = false; PLY.volDrag = false; PLY.addOpen = false; PLY.addTab = "tracks"; PLY.addBusy = false; PLY.addSel = new Set(); PLY.handoffOpen = false; PLY.handoffBusy = false; PLY.qFull = false;
   clearTimeout(PLY.addTimer); PLY.addWin = newAddWindow();
   PLY.qRange = { from: 0, to: 0 }; PLY.qRowH = 0; PLY.qCur = ""; PLY.qData = null;
   openModal(`${icon("sliders", 18)} ${appH("m864")}`, `<div id="ply-body" class="ply-body">${empty("refresh", appT("m865"), "", true)}</div>`, "", {
@@ -5998,9 +6000,9 @@ function playerShell() {
         <div id="ply-buffer"></div>
       </div>
     </section>
-    <section class="ply-queue-col" aria-label="${appH("m869")}">
+    <section class="ply-queue-col${PLY.qFull ? " q-full" : ""}" id="ply-queue-col" aria-label="${appH("m869")}">
     <div class="sec-head">
-      <div class="sec-title">${icon("layers", 16)} ${appH("m869")} <span class="txt-faint" id="ply-qcnt"></span></div>
+      <button type="button" class="sec-title ply-q-toggle${PLY.qFull ? " active" : ""}" id="ply-q-title" data-act="ply-q-fullscreen" aria-expanded="${PLY.qFull}" title="${appH(PLY.qFull ? "plyQCollapse" : "plyQExpand")}">${icon("layers", 16)} ${appH("m869")} <span class="txt-faint" id="ply-qcnt"></span><span class="ply-q-exp-ic" aria-hidden="true">${icon(PLY.qFull ? "collapse" : "expand", 14)}</span></button>
       <div class="spacer"></div>
       <button class="btn xs ghost ${PLY.addOpen ? "active" : ""}" id="ply-add-toggle" data-act="ply-add-toggle" aria-controls="ply-add" aria-expanded="${PLY.addOpen}">${icon(PLY.addOpen ? "minus" : "plus", 12)} ${appH("m870")}</button>
       <button class="btn xs ghost" id="ply-handoff-toggle" data-act="ply-handoff-toggle" aria-controls="ply-handoff" aria-expanded="false">${icon("send", 12)} ${appH("plyHandoff")}</button>
@@ -6553,6 +6555,19 @@ function eqSetBand(i, gain, input) {
   paintEqCurve();
   eqScheduleSave();
 }
+// 移动端原生 range 拖动期间只发 input、松手才发 change：这里即时改值并刷标签，
+// 曲线用 rAF 合并重画；保存仍由 change 走 eqSetBand 兜底，桌面拖动行为不变。
+function eqCurveSoon() {
+  if (typeof requestAnimationFrame !== "function") { paintEqCurve(); return; }
+  if (PLY.eqRaf) return;
+  PLY.eqRaf = requestAnimationFrame(() => { PLY.eqRaf = 0; paintEqCurve(); });
+}
+function eqLiveRange(t, apply) {
+  if (!PLY.eq || !eqCanManage()) return;
+  apply(Number(t.value));
+  eqSyncPresetCards();
+  eqCurveSoon();
+}
 /* ---- 预设卡片与 A/B ---- */
 // 预设原来只是下拉里的一行名字，看不出曲线差在哪；卡片画的就是这条曲线落到终端后的样子。
 // A/B 存两档调法，切档即改设备增益链——比较听感不必来回拖杆。
@@ -6729,7 +6744,8 @@ function eqPanelHtml() {
   return `<div class="sec-head"><div class="sec-title">${icon("sliders", 16)} ${appH("eqTitle")}</div><div class="spacer"></div>
     <label class="switch sm" title="${appH("eqEnable")}"><input type="checkbox" data-change="ply-eq-enabled" ${cfg.enabled ? "checked" : ""} ${eq.bypass || !manage ? "disabled" : ""} aria-label="${appH("eqEnable")}"><span class="track"></span></label>
     <button class="btn xs ghost" id="ply-eq-ab" data-act="ply-eq-ab"${lock}>A/B <span class="mono" id="ply-eq-ab-slot">A</span></button>
-    <button class="btn xs ghost" data-act="ply-eq-reset"${lock}>${appH("eqReset")}</button></div>
+    <button class="btn xs ghost" data-act="ply-eq-reset"${lock}>${appH("eqReset")}</button>
+    <button type="button" class="icon-btn ply-eq-close" data-act="ply-eq-close" aria-label="${appH("m040")}">${icon("x", 16)}</button></div>
     ${eq.bypass ? `<div class="banner warn mt8">${appH("eqBypass")}</div>` : ""}
     ${eq.dlna ? `<div class="banner warn mt8">${appH("eqDlnaNote")}</div>` : ""}
     ${manage ? "" : `<div class="banner warn mt8">${appH("eqReadOnly")}</div>`}
@@ -7652,6 +7668,23 @@ function plyAddTab(tab) {
   paintPlayerAddPanel();
   if (tab === "tracks") $("#ply-add-search")?.focus();
 }
+// Tapping the queue title expands the queue column to the whole viewport on phones and short
+// windows (CSS class only, no history layer); the wide two-column layout has room already, so
+// the tap is ignored there.
+function plyQueueFullToggle() {
+  if (window.matchMedia("(min-width: 900px) and (min-height: 620px)").matches) return;
+  PLY.qFull = !PLY.qFull;
+  const col = $("#ply-queue-col"); if (!col) return;
+  col.classList.toggle("q-full", PLY.qFull);
+  const btn = $("#ply-q-title");
+  if (btn) {
+    btn.setAttribute("aria-expanded", String(PLY.qFull));
+    btn.title = appH(PLY.qFull ? "plyQCollapse" : "plyQExpand");
+    const ic = btn.querySelector(".ply-q-exp-ic");
+    if (ic) ic.innerHTML = icon(PLY.qFull ? "collapse" : "expand", 14);
+  }
+  if (PLY.qFull) $("#ply-qlist")?.querySelector(".q-row.cur")?.scrollIntoView({ block: "center" });
+}
 function paintPlayerAddPanel() {
   const playlists = PLY.addTab === "playlists";
   $("#ply-add-tracks")?.classList.toggle("hidden", playlists);
@@ -7987,7 +8020,7 @@ Object.assign(ACT, {
     const frames = albumFolderFrames(sourceID, albumSourceName(source, sourceID), folder.directory, albumFolderLive(source));
     // 这一跳把内容区整个交给了文件夹，先把专辑页存进返回栈，否则回去的路就断了。
     navPushPage(navLocation());
-    S.libTab = "folders"; albumPageReset(); LB.sel.clear(); LB.liveSel.clear();
+    S.libTab = "folders"; albumPageReset(); LB.sel.clear(); LB.liveSel.clear(); LB.selAlbums.clear();
     const state = lbState();
     state.frames = frames;
     const sourceFrame = frames[1];
@@ -8052,6 +8085,7 @@ Object.assign(ACT, {
   "ply-genre-open": ds => openLibraryGenre(ds.name || ""),
   "ply-year-open": ds => openLibraryYear(ds.name || ""),
   "ply-add-toggle": () => plyAddToggle(),
+  "ply-q-fullscreen": () => plyQueueFullToggle(),
   "ply-add-retry": async ds => {
     if (ds.tab === "playlists") { await loadAddPlaylists(); paintPlayerAddPlaylists(); }
     else { await plyAddLoad(); }
@@ -8197,6 +8231,7 @@ Object.assign(ACT, {
     PLY.eqOpen = !PLY.eqOpen;
     if (PLY.eqOpen && !PLY.eq) await loadPlayerEQ(); else paintPlayerEQ(true);
   },
+  "ply-eq-close": () => { PLY.eqOpen = false; paintPlayerEQ(); },
   "ply-eq-reset": () => {
     if (!PLY.eq) return;
     PLY.eq.cfg = { enabled: PLY.eq.cfg.enabled, preset: "flat", preamp: 0, bands: new Array(EQ_FREQ.length).fill(0), mode: PLY.eq.cfg.mode, peq: PLY.eq.cfg.mode === "peq" ? [] : PLY.eq.cfg.peq };
@@ -8263,6 +8298,15 @@ function onInput(e) {
   }
   if (t.id === "ply-seek") { PLY.dragging = true; const el = $("#ply-el"); if (el) el.textContent = fmtDur(Number(t.value)); return; }
   if (t.id === "ply-volume") { PLY.volDrag = true; const v = $("#ply-volume-value"); if (v) v.textContent = appN(Number(t.value)); return; }
+  if (t.dataset && t.dataset.change === "ply-eq-band") {
+    const i = Number(t.dataset.band);
+    eqLiveRange(t, g => { if (Number.isInteger(i) && i >= 0 && i < EQ_HZ.length) { PLY.eq.cfg.bands[i] = g; PLY.eq.cfg.preset = "custom"; const lab = $(`#ply-eq-band-${i}`); if (lab) lab.textContent = appFixed(g, 1); } });
+    return;
+  }
+  if (t.dataset && t.dataset.change === "ply-eq-preamp") {
+    eqLiveRange(t, g => { PLY.eq.cfg.preamp = g; PLY.eq.cfg.preset = "custom"; const pv = $("#ply-eq-preamp-val"); if (pv) pv.textContent = appFixed(g, 1); });
+    return;
+  }
   if (t.id === "ply-add-search") {
     // Debounced server-side search over the browse window, mirroring the
     // library browser; typing never filters a client-side full dump anymore.

@@ -527,6 +527,21 @@ select.inp option { background: var(--card); color: var(--text); }
 .ply-queue .q-list { padding-top: var(--q-pad-top, 0px); padding-bottom: var(--q-pad-bottom, 0px); }
 .ply-queue .q-row.cur { box-shadow: inset 3px 0 0 var(--amber); }
 .ply-queue .q-row.cur .q-title { font-size: 15px; }
+.ply-q-toggle { background: none; border: 0; padding: 0; font: inherit; color: inherit; cursor: default; }
+.ply-q-toggle .ply-q-exp-ic { display: none; }
+.ply-q-toggle .ply-q-exp-ic .ic { color: var(--faint); }
+@media (max-width: 899px), (max-height: 619px) {
+.ply-q-toggle { cursor: pointer; }
+.ply-q-toggle .ply-q-exp-ic { display: inline-flex; }
+.ply-q-toggle.active .ply-q-exp-ic .ic { color: var(--amber); }
+}
+/* Queue expanded in place: the now-playing block folds away and the queue takes the console's
+   whole row, while the modal head (title, close) and the transport dock stay visible. */
+.ply-main:has(.ply-queue-col.q-full) .ply-now { display: none; }
+.ply-queue-col.q-full { flex: 1 1 auto; min-height: 0; }
+.ply-queue-col.q-full .sec-head { margin-bottom: 10px; }
+.ply-queue-col.q-full .ply-queue { min-height: 0; }
+.ply-queue-col.q-full .ply-queue.fade { -webkit-mask-image: none; mask-image: none; }
 .mb8 { margin-bottom: 8px; }
 .al-cover {
   position: relative; aspect-ratio: 1; border-radius: var(--r-sm); margin-bottom: 8px;
@@ -627,6 +642,7 @@ img.cover.big { object-fit: cover; background: none; }
 .ply-add-row.sel { border-color: rgba(var(--amber-rgb),.5); background: rgba(var(--amber-rgb),.07); }
 .ply-add-row input { accent-color: var(--amber); flex: none; }
 .ply-eq { position: absolute; left: 0; right: 0; bottom: calc(100% + 10px); z-index: 30; max-height: min(70vh, 620px); overflow-y: auto; padding: 12px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); box-shadow: 0 18px 48px rgba(var(--black-rgb),.55); }
+.ply-eq-close { display: none; }
 .eq-row { display: flex; gap: 14px; flex-wrap: wrap; align-items: flex-end; margin-top: 8px; }
 .eq-row .field { flex: 1 1 160px; margin: 0; }
 .eq-curve-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-top: 12px; font-size: 11px; }
@@ -714,14 +730,20 @@ img.cover.big { object-fit: cover; background: none; }
 .ply-seek input[type="range"] { min-width: 0; width: 100%; }
 .ply-controls { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
 .ply-aux { margin-left: 0; flex-wrap: wrap; justify-content: flex-end; }
-.eq-bands { display: flex; gap: 4px; overflow-x: auto; padding-bottom: 4px; }
-.eq-band { flex: 0 0 40px; }
+.eq-bands { display: flex; flex-direction: column; gap: 2px; }
+.eq-band { flex: none; display: grid; grid-template-columns: 44px minmax(0, 1fr) 46px; align-items: center; gap: 10px; }
 .eq-curve { height: 104px; }
 /* 参量档在手机上压一档高度，但保留可拖：18px 命中半径靠的是手指而不是像素密度。 */
 .eq-curve.peq { height: 136px; }
-/* 窄屏不再折成两行八列：16 根杆排不下时横向滚动比错行更好读，槽位加宽到拇指尺寸。 */
-.eq-band-slot { width: 40px; height: 96px; }
-.eq-band-slot input[type="range"] { width: 96px; height: 40px; }
+/* 窄屏弃用旋转竖杆：iOS 上 rotate(-90deg) 的原生 range 拖不动，横推行才是拇指友好的手势。
+   频率标签挪到最左，数值贴右，滑杆吃掉整行宽度。 */
+.eq-band-slot { position: static; width: auto; height: auto; }
+.eq-band-slot input[type="range"] { position: static; width: 100%; height: 40px; margin: 0; transform: none; }
+.eq-band-freq { order: -1; font-size: 11px; text-align: left; }
+.eq-band-val { order: 1; text-align: right; }
+/* 面板在窄屏改为贴底抽屉：悬在播放区上方的浮层太矮，边滚边拖没法做。 */
+.ply-eq { position: fixed; left: 0; right: 0; top: auto; bottom: 0; z-index: 80; max-height: 86vh; max-height: 86dvh; border-radius: 16px 16px 0 0; border-bottom: 0; padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px)); }
+.ply-eq-close { display: inline-flex; position: absolute; top: 8px; right: 10px; }
 /* 缩略卡片在窄屏多挤一列，名字和斜率标签仍各占一行，不靠 hover 才看得到删除。 */
 .eq-presets { grid-template-columns: repeat(auto-fill, minmax(86px, 1fr)); }
 .eq-preset-del { opacity: 1; }
