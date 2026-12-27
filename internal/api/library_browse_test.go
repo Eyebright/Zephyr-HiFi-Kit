@@ -263,3 +263,73 @@ func TestMountScanOverrideAPIContract(t *testing.T) {
 		t.Fatalf("rejected request changed the stored schedule: %s", body)
 	}
 }
+
+func TestLibraryAlbumBulkSelectionContract(t *testing.T) {
+	base, _, dir := setupFull(t, "dev")
+	st, err := store.Open(filepath.Join(dir, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	if _, err := st.DB.Exec(`INSERT INTO mounts(id,host,share,target,created_at,kind) VALUES('bulk','localhost','Bulk','/bulk',1,'local')`); err != nil {
+		t.Fatal(err)
+	}
+	seed := func(id, artist, album string, disc, no int, decodable int, dupOf string) {
+		if _, err := st.DB.Exec(`INSERT INTO tracks(id,source_id,path,rel_path,title,artist,album,year,scanned_at,decodable,dup_of,disc_number,track_number)
+			VALUES(?,'bulk',?,?,?,?,?,2001,1,?,?,?,?)`,
+			id, "/bulk/"+id+".flac", id+".flac", "Song "+id, artist, album, decodable, dupOf, disc, no); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seed("p1", "Band", "Paris", 1, 1, 1, "")
+	seed("p2", "Band", "Paris", 1, 2, 1, "")
+	seed("p3", "Band", "Paris", 2, 1, 1, "")
+	seed("p4", "Band", "Paris", 1, 4, 0, "") // not decodable
+	seed("p5", "Band", "Paris", 1, 5, 1, "p1") // redundant copy
+	seed("r1", "Band", "Rome", 1, 1, 1, "")
+	seed("r2", "Band", "Rome", 1, 2, 1, "")
+	seed("o1", "Other", "Oslo", 1, 1, 1, "")
+	// Album keys follow the current filter, not the mounted page.
+	status, body := doJSON(t, "GET", base+"/library/album-keys?category=albums&artist=Band", nil)
+	if status != http.StatusOK {
+		t.Fatalf("album keys: %d %s", status, body)
+	}
+	page := mustJSON(t, body)
+	keys := page["albums"].([]any)
+	if page["total"] != float64(2) || len(keys) != 2 {
+		t.Fatalf("album keys contract: %s", body)
+	}
+	if keys[0].(map[string]any)["album"] != "Paris" || keys[1].(map[string]any)["album"] != "Rome" {
+		t.Fatalf("album keys order: %s", body)
+	}
+	if status, body := doJSON(t, "GET", base+"/library/album-keys?category=tracks", nil); status != http.StatusBadRequest {
+		t.Fatalf("album keys accepted non-albums category: %d %s", status, body)
+	}
+	// Expansion returns the whole album: every decodable copy-free track, in disc
+	// and track order, not the one representative track the grid tile shows.
+	status, body = doJSON(t, "POST", base+"/library/select-albums", map[string]any{"albums": []map[string]any{{"artist": "Band", "album": "Paris"}}})
+	if status != http.StatusOK {
+		t.Fatalf("select albums: %d %s", status, body)
+	}
+	replied := mustJSON(t, body)
+	if got := fmt.Sprint(replied["track_ids"]); got != "[p1 p2 p3]" {
+		t.Fatalf("whole-album expansion: %s", body)
+	}
+	// Multiple groups merge, unknown groups contribute nothing, and the empty
+	// selection answers with an empty list instead of an error.
+	status, body = doJSON(t, "POST", base+"/library/select-albums", map[string]any{"albums": []map[string]any{
+		{"artist": "Band", "album": "Rome"}, {"artist": "Nobody", "album": "Nowhere"},
+	}})
+	if status != http.StatusOK {
+		t.Fatalf("mixed expansion: %d %s", status, body)
+	}
+	if got := fmt.Sprint(mustJSON(t, body)["track_ids"]); got != "[r1 r2]" {
+		t.Fatalf("mixed expansion ids: %s", body)
+	}
+	if status, body = doJSON(t, "POST", base+"/library/select-albums", map[string]any{"albums": []map[string]any{}}); status != http.StatusOK || mustJSON(t, body)["total"] != float64(0) {
+		t.Fatalf("empty expansion: %d %s", status, body)
+	}
+	if status, _ := doJSON(t, "POST", base+"/library/select-albums", "not-json-is-a-bare-string"); status != http.StatusBadRequest {
+		t.Fatalf("malformed body accepted: %d", status)
+	}
+}

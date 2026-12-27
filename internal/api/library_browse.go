@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -199,6 +200,57 @@ func (a *API) selectLibraryTracks(w http.ResponseWriter, r *http.Request) {
 		}
 		return map[string]any{"track_ids": ids, "total": len(ids)}, nil
 	})
+}
+
+// libraryAlbumKeys answers the albums grid's "select every filtered album":
+// the album group keys, in grid order. Only the albums category has groups to
+// name, so anything else is a caller bug rather than an empty result.
+func (a *API) libraryAlbumKeys(w http.ResponseWriter, r *http.Request) {
+	if a.lib == nil {
+		writeErrorCode(w, http.StatusServiceUnavailable, "library_unavailable", "媒体库未启用")
+		return
+	}
+	q, err := parseBrowseQuery(r.URL.Query())
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	if q.Category != "albums" {
+		writeErrorCode(w, http.StatusBadRequest, "albums_category_required", "album-keys 仅支持 category=albums")
+		return
+	}
+	a.serveCachedLibraryJSON(w, r, func() (any, error) {
+		keys, err := a.lib.SelectAlbumKeys(q)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"albums": keys, "total": len(keys)}, nil
+	})
+}
+
+// selectAlbums expands the album cards the console selected into whole-album
+// track ids. It is a POST on purpose: the pair list is request data, not a
+// cacheable slice of the catalog.
+func (a *API) selectAlbums(w http.ResponseWriter, r *http.Request) {
+	if a.lib == nil {
+		writeErrorCode(w, http.StatusServiceUnavailable, "library_unavailable", "媒体库未启用")
+		return
+	}
+	var req struct {
+		Albums     []library.AlbumGroup `json:"albums"`
+		ArtistMode string               `json:"artist_mode"`
+	}
+	defer r.Body.Close()
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
+		writeErrorCode(w, http.StatusBadRequest, "invalid_json", "请求体须为 JSON")
+		return
+	}
+	ids, err := a.lib.SelectAlbumTracks(req.Albums, req.ArtistMode)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"track_ids": ids, "total": len(ids)})
 }
 
 // libraryNewAlbums answers the home-page "newly added albums" grid without

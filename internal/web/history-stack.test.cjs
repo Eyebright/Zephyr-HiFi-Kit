@@ -174,7 +174,7 @@ test("the pairing scrub is never undone: layer entries change no URL and back la
    stack and its history entries, which is exactly what lives in app.js. */
 function pageHarness() {
   const h = harness();
-  h.run(`var LB={states:{},sel:new Set(),liveSel:new Set(),searchTimer:0};
+  h.run(`var LB={states:{},sel:new Set(),liveSel:new Set(),selAlbums:new Map(),searchTimer:0};
     lbState=()=>LB.states[S.libTab] || (LB.states[S.libTab]={frames:[{label:'grid',query:{category:S.libTab,page:1}}]});
     lbDefaultAlbumsQuery=()=>({category:'albums',page:1});
     refreshLibraryBrowser=async()=>{};`);

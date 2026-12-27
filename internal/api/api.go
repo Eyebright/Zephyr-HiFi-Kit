@@ -442,6 +442,8 @@ func (a *API) routes() {
 	a.playScope("POST /api/v1/library/live/index", a.indexLibraryLive)
 	a.playScope("GET /api/v1/library/related", a.relatedAlbums)
 	a.playScope("GET /api/v1/library/select", a.selectLibraryTracks)
+	a.playScope("GET /api/v1/library/album-keys", a.libraryAlbumKeys)
+	a.playScope("POST /api/v1/library/select-albums", a.selectAlbums)
 	a.playScope("GET /api/v1/library/artist-index", a.artistIndex)
 	a.playScope("GET /api/v1/library/new-albums", a.libraryNewAlbums)
 	a.playScope("GET /api/v1/library/stats", a.libraryStats)
