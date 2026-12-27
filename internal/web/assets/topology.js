@@ -6,7 +6,7 @@ I18n.register("topology", {
   mapBtn: ["拓扑", "拓撲", "Map"],
   listBtn: ["列表", "列表", "List"],
   refresh: ["刷新", "重新整理", "Refresh"],
-  addTerminal: ["添加终端", "新增終端", "Add terminal"],
+  addTerminal: ["SSH 添加终端", "SSH 新增終端", "Add terminal via SSH"],
   layerServer: ["服务端", "伺服器", "Server"],
   layerTerminals: ["终端", "終端", "Terminals"],
   layerOutputs: ["输出设备", "輸出裝置", "Outputs"],

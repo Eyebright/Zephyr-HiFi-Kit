@@ -217,13 +217,13 @@ test("discovery is queried only after an authenticated session and keeps the man
   const work = h.run("refreshTerminalCenter()");
   assert.equal(h.calls.some(c => c.route === "/discovery/agents"), false);
   session.resolve({ authenticated: true }); await started.promise;
-  assert.match(h.elements.get("#tc-discovery").innerHTML, /正在查找未添加终端/);
+  assert.match(h.elements.get("#tc-discovery").innerHTML, /正在查找待认领终端/);
   list.resolve(h.agents); await work;
   const html = h.elements.get("#tc-discovery").innerHTML;
-  for (const text of ["发现 1 台未添加终端", "192.168.1.23", "arm64", "0.90", "abcdef012345"]) assert.ok(html.includes(text));
+  for (const text of ["发现 1 台已运行、待认领的终端", "192.168.1.23", "arm64", "0.90", "abcdef012345"]) assert.ok(html.includes(text));
   assert.ok(html.includes(`title="${h.agents[0].fingerprint}"`));
   assert.equal((html.match(/<button /g) || []).length, 2);
-  assert.match(html, />添加<\/button>/); assert.match(html, />忽略<\/button>/);
+  assert.match(html, />认领已运行终端<\/button>/); assert.match(html, />忽略<\/button>/);
   assert.match(h.run("shellNodes()"), /data-act="wz-open"/);
   assert.equal(h.run("S.nodes.length"), 0);
   h.run("setTerminalTab('tasks')"); assert.equal(h.elements.get("#tc-discovery").innerHTML, "");
@@ -264,7 +264,7 @@ test("claim and ignore send empty bodies to encoded IDs, lock both buttons, and 
     assert.equal(h.run("TC.discovery.items.length"), 0);
     assert.equal(h.run("TC.discovery.pending.size"), 0);
     assert.equal(h.elements.get("#tc-discovery").innerHTML, "");
-    assert.deepEqual(h.actions, [[action === "claim" ? "已添加，等待首次心跳" : "已忽略 24 小时", "ok"]]);
+    assert.deepEqual(h.actions, [[action === "claim" ? "已认领，等待首次心跳" : "已忽略 24 小时", "ok"]]);
     assert.equal(h.run("S.nodes.some(n => n.status === 'online')"), false);
     if (action === "claim") assert.equal(h.run("S.nodes[0].status"), "offline");
     await h.run(`ACT['tc-discovery-${action}']({id:'found/a'})`);
@@ -293,7 +293,7 @@ test("list failures are distinct from empty, remain retryable and do not affect 
   const h = harness(); h.authenticated = true;
   h.override = (_, route) => { if (route === "/discovery/agents") throw new Error('<script>offline</script>'); };
   await h.run("refreshTerminalCenter()");
-  assert.match(h.elements.get("#tc-discovery").innerHTML, /未添加终端读取失败/);
+  assert.match(h.elements.get("#tc-discovery").innerHTML, /待认领终端读取失败/);
   assert.match(h.elements.get("#tc-discovery").innerHTML, /&lt;script&gt;/);
   assert.doesNotMatch(h.elements.get("#tc-discovery").innerHTML, /<script>/);
   assert.match(h.elements.get("#tc-discovery").innerHTML, /data-act="tc-discovery-refresh"/);
@@ -445,9 +445,9 @@ test("discovery copy is complete in Simplified Chinese, Traditional Chinese and 
   for (const key of keys) { assert.equal(messages[key].length, 3); assert.ok(messages[key].every(text => typeof text === "string" && text.length)); }
   const h = await discoveryHarness(), before = h.calls.length;
   for (const [locale, title, add, fingerprint, arch] of [
-    ["zh-CN", "发现 1 台未添加终端", "添加", "指纹", "架构"],
-    ["zh-TW", "發現 1 臺未新增終端", "新增", "指紋", "架構"],
-    ["en", "Unadded terminals discovered: 1", "Add", "Fingerprint", "Architecture"]
+    ["zh-CN", "发现 1 台已运行、待认领的终端", "认领已运行终端", "指纹", "架构"],
+    ["zh-TW", "發現 1 臺已執行、待認領的終端", "認領已執行終端", "指紋", "架構"],
+    ["en", "Running agents awaiting claim: 1", "Claim running agent", "Fingerprint", "Architecture"]
   ]) {
     h.run(`I18n.setPreference(${JSON.stringify(locale)}); paintTerminalCenter()`);
     const html = h.elements.get("#tc-discovery").innerHTML;
@@ -526,9 +526,9 @@ test("terminal language changes retain the workspace and repaint cached tabs wit
     }
     const state = h.run("JSON.stringify([S,TC])"), busy = h.run("TC.busy"), commands = h.run("TC.commands");
     for (const [locale, addLabel, taskLabel] of [
-      ["en", "Add terminal", "Task history"],
-      ["zh-TW", "新增終端", "工作紀錄"],
-      ["zh-CN", "添加终端", "任务记录"]
+      ["en", "Add terminal via SSH", "Task history"],
+      ["zh-TW", "SSH 新增終端", "工作紀錄"],
+      ["zh-CN", "SSH 添加终端", "任务记录"]
     ]) {
       h.run(`filterPaints.length=0; I18n.setPreference(${JSON.stringify(locale)}); terminalCenterLanguageChanged()`);
       assert.doesNotMatch(parts.get(".page-head").innerHTML, /<h1>/);
