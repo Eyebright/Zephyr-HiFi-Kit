@@ -2599,11 +2599,11 @@ test("a baidu browse response hands back a refreshed token and expiry", async ()
   assert.equal(h.run("SETTINGS_BAUDU.step"), 2);
 });
 
-test("duplicate-folder review offers batch selection and folds handled groups away", () => {
+test("duplicate-folder review splits unreviewed and reviewed groups into tabs", () => {
   const h = harness();
   h.run(`setView("settings"); SETTINGS.session = { authenticated: true };`);
   const review = {
-    preview_token: "tok-batch", group_total: 2, generated_at: 0, truncated: false, group_limit: 500,
+    preview_token: "tok-batch", group_total: 3, generated_at: 0, truncated: false, group_limit: 500,
     groups: [
       { verdict: "full", drop_files: 12, drop_bytes: 34567890, members: [
         { source_id: "s1", dir: "/music/a", status: "pending", keep: true, files: 12, bytes: 34567890, overlap: 100 },
@@ -2612,28 +2612,86 @@ test("duplicate-folder review offers batch selection and folds handled groups aw
       { verdict: "partial", drop_files: 3, drop_bytes: 1000, members: [
         { source_id: "s1", dir: "/music/b", status: "excluded", keep: false, files: 3, bytes: 1000, overlap: 40 },
         { source_id: "s3", dir: "/cloud/b", status: "dismissed", keep: false, files: 3, bytes: 1000, overlap: 40 }
+      ] },
+      // the suggested-keep row stays pending on the server forever; the group is still handled
+      { verdict: "full", drop_files: 9, drop_bytes: 2000, members: [
+        { source_id: "s1", dir: "/music/c", status: "pending", keep: true, files: 9, bytes: 2000, overlap: 100 },
+        { source_id: "s2", dir: "/netdisk/c", status: "excluded", keep: false, files: 9, bytes: 2000, overlap: 100 }
       ] }
     ]
   };
   h.run(`settingsApplyDupReview(${JSON.stringify(review)})`);
   const html = h.elements.get("#settings-dup-dirs-list").innerHTML;
-  assert.equal((html.match(/class="settings-dup-group"/g) || []).length, 2);
-  const fold = html.indexOf('<details class="settings-dup-done">');
-  assert.ok(fold > -1, "handled groups must collapse behind a details block");
-  assert.ok(fold > html.indexOf("settings-dup-group"), "the pending group stays above the fold");
-  assert.equal(html.slice(fold).match(/class="settings-dup-group"/g).length, 1, "only the handled group sits inside the fold");
-  assert.match(html.slice(fold), /已处理 1 组/);
+  assert.match(html, /class="dup-tab on" data-act="settings-dup-tab" data-zone="pending">未复核 1 组/);
+  assert.match(html, /data-zone="done">已复核 2 组/);
+  assert.equal((html.match(/class="settings-dup-group"/g) || []).length, 1, "the pending tab is the default view and lists only unreviewed groups");
+  assert.ok(!html.includes("/cloud/b"), "reviewed rows stay hidden while reviewing");
+  assert.match(html, /data-act="settings-dup-pageapply"/, "the pending tab carries an explicit bulk action for the whole page");
+  assert.match(html, /按建议忽略本页 1 组冗余/);
   assert.match(html, /data-act="settings-dup-group"/);
   assert.match(html, /data-act="settings-dup-all"/);
   assert.match(html, /data-act="settings-dup-none"/);
+  assert.equal((html.match(/settings-dup-gexclude/g) || []).length, 1, "only the open group carries per-group actions");
+  assert.equal((html.match(/settings-dup-gdismiss/g) || []).length, 1);
+  assert.deepEqual(JSON.parse(h.run(`JSON.stringify(settingsDupGroupRedundant("0"))`)), [{ source_id: "s2", dir: "/netdisk/a" }],
+    "the group action covers exactly the pending redundant copies, never the keep row");
+  h.run('ACT["settings-dup-tab"]({ zone: "done" })');
+  const doneHtml = h.elements.get("#settings-dup-dirs-list").innerHTML;
+  assert.equal((doneHtml.match(/class="settings-dup-group"/g) || []).length, 2, "a group whose only open row is the keep copy lands in the reviewed tab");
+  assert.equal((doneHtml.match(/settings-dup-gundo/g) || []).length, 1, "only the group that holds dismissed rows offers an undo");
+  assert.ok(!doneHtml.includes("/netdisk/a"), "unreviewed groups stay hidden on the reviewed tab");
+  assert.deepEqual(JSON.parse(h.run("JSON.stringify(SETTINGS.dupDone.map(d => d.dismissed))")),
+    [[{ source_id: "s3", dir: "/cloud/b" }], []], "undo carries exactly the dismissed rows of its own group");
+  h.run('ACT["settings-dup-tab"]({ zone: "pending" })');
   assert.equal(h.run("SETTINGS.dupPicked.size"), 1, "a fresh read pre-selects the non-keep copy only");
   h.run('ACT["settings-dup-none"]()');
   assert.equal(h.run("SETTINGS.dupPicked.size"), 0);
-  h.run('ACT["settings-dup-group"]({ dataset: { id: "0" } })');
+  h.run('ACT["settings-dup-group"]({ id: "0" })');
   assert.equal(h.run("SETTINGS.dupPicked.size"), 2, "the group button ticks every pending member it holds");
   assert.equal(h.run("SETTINGS.dupGroups.length"), 1, "fully handled groups get no selection button");
-  h.run('ACT["settings-dup-group"]({ dataset: { id: "0" } })');
+  h.run('ACT["settings-dup-group"]({ id: "0" })');
   assert.equal(h.run("SETTINGS.dupPicked.size"), 0, "the same button clears the group again");
   h.run('ACT["settings-dup-all"]()');
-  assert.equal(h.run("SETTINGS.dupPicked.size"), 2, "page-level select-all covers exactly the pending rows");
+  assert.equal(h.run("SETTINGS.dupPicked.size"), 3, "page-level select-all covers exactly the pending rows, the still-pending keep row included");
+  h.run('settingsDupMarkHandled([{ source_id: "s2", dir: "/netdisk/a" }], "excluded"); settingsPaintDupDirs();');
+  const after = h.elements.get("#settings-dup-dirs-list").innerHTML;
+  assert.match(after, /data-zone="pending">未复核 0 组/);
+  assert.match(after, /data-zone="done">已复核 3 组/);
+  assert.equal((after.match(/class="settings-dup-group"/g) || []).length, 0, "an accepted write empties the pending tab without waiting for the re-read");
+  assert.match(after, /没有未复核的组/);
+});
+
+test("duplicate-folder review paginates twenty groups per zone", () => {
+  const h = harness();
+  h.run(`setView("settings"); SETTINGS.session = { authenticated: true };`);
+  const groups = [];
+  for (let i = 1; i <= 25; i++) groups.push({ verdict: "full", drop_files: i, drop_bytes: 1000 * i, members: [
+    { source_id: "s1", dir: "/music/p" + i, status: "pending", keep: true, files: i, bytes: 1000 * i, overlap: 100 },
+    { source_id: "s2", dir: "/netdisk/p" + i, status: "pending", keep: false, files: i, bytes: 1000 * i, overlap: 100 }
+  ] });
+  h.run(`settingsApplyDupReview(${JSON.stringify({ preview_token: "tok-page", group_total: 25, generated_at: 0, truncated: false, group_limit: 500, groups })})`);
+  const html = h.elements.get("#settings-dup-dirs-list").innerHTML;
+  assert.match(html, /未复核 25 组/);
+  assert.match(html, /按建议忽略本页 20 组冗余/);
+  assert.equal((html.match(/class="settings-dup-group"/g) || []).length, 20, "a page shows twenty groups");
+  assert.match(html, /第 1 \/ 2 页/);
+  assert.deepEqual(JSON.parse(h.run("JSON.stringify(SETTINGS.dupPageGids)")), ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19"]);
+  h.run('ACT["settings-dup-page"]({ zone: "pending", dir: "next" })');
+  const page2 = h.elements.get("#settings-dup-dirs-list").innerHTML;
+  assert.equal((page2.match(/class="settings-dup-group"/g) || []).length, 5);
+  assert.match(page2, /按建议忽略本页 5 组冗余/);
+  assert.match(page2, /第 2 \/ 2 页/);
+  assert.ok(page2.includes('data-dir="next" disabled'), "the last page stops advancing");
+  assert.deepEqual(JSON.parse(h.run("JSON.stringify(SETTINGS.dupPageGids)")), ["20", "21", "22", "23", "24"], "page two addresses the last five global groups");
+  assert.deepEqual(JSON.parse(h.run('JSON.stringify(settingsDupGroupRedundant("24"))')), [{ source_id: "s2", dir: "/netdisk/p25" }], "group ids stay aligned across pages");
+  h.run('ACT["settings-dup-page"]({ zone: "pending", dir: "prev" })');
+  assert.match(h.elements.get("#settings-dup-dirs-list").innerHTML, /第 1 \/ 2 页/);
+});
+
+test("settings click handlers match the dataset-first dispatch signature", () => {
+  const src = fs.readFileSync(path.join(assets, "settings.js"), "utf8");
+  const block = src.match(/Object\.assign\(ACT, \{[\s\S]*?\n\}\);/);
+  assert.ok(block, "the settings ACT block must exist");
+  const offenders = block[0].split("\n").filter(line => /\w+\.dataset\./.test(line));
+  assert.deepEqual(offenders, [], "onClick hands handlers the dataset object first; reading .dataset off that argument silently breaks the button");
 });

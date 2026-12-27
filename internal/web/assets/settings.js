@@ -50,7 +50,7 @@ const SETTINGS = {
   epoch: 0, refreshSeq: 0, sessionSeq: 0, authSeq: 0, busy: new Set(), mounts: [], counts: new Map(),
   discoveries: null, ignoredOpen: false,
   maintenance: null, metadataPreview: null, metadataSeq: 0, albumRegroupPreview: null, albumRegroupSeq: 0, observer: null, pendingJump: "", eq: null, mcpConfig: "",
-  dupReview: null, dupRows: [], dupPicked: new Set(), dupSeq: 0, dupGroups: [],
+  dupReview: null, dupRows: [], dupPicked: new Set(), dupSeq: 0, dupGroups: [], dupDone: [], dupPageGids: [], dupPagePending: 1, dupPageDone: 1, dupTab: "pending",
   loaded: new Set(), aptSources: null
 };
 // The connect-info card paints from one /settings/tls read: https_addr carries the
@@ -1134,47 +1134,103 @@ function settingsDupDismissedMembers() {
   }
   return out;
 }
+const SETTINGS_DUP_PAGE_SIZE = 20;
+function settingsDupPager(zone, page, pages) {
+  if (pages < 2) return "";
+  const btn = (dir, glyph, disabled) => `<button type="button" class="btn ghost xs" data-act="settings-dup-page" data-zone="${zone}" data-dir="${dir}"${disabled ? " disabled" : ""} aria-label="${esc(settingsT(dir === "prev" ? "上一页" : "下一页"))}">${glyph}</button>`;
+  return settingsHTML`<div class="settings-dup-pager">${btn("prev", "‹", page <= 1)}<span class="settings-small">${esc(settingsT("第 {page} / {pages} 页", { page: settingsNumber(page), pages: settingsNumber(pages) }))}</span>${btn("next", "›", page >= pages)}</div>`;
+}
+// Page-wide shortcut: apply the suggestion (ignore every redundant copy) to every unreviewed
+// group on the page being looked at, so a big backlog drains twenty groups at a time.
+function settingsDupApplyPage() {
+  const seen = new Set();
+  const items = [];
+  for (const gid of SETTINGS.dupPageGids || []) {
+    for (const it of settingsDupGroupRedundant(gid)) {
+      const k = it.source_id + "||" + it.dir;
+      if (!seen.has(k)) { seen.add(k); items.push(it); }
+    }
+  }
+  if (!items.length) { settingsToast("本页没有可按建议处理的目录。", "warn"); return; }
+  return settingsDupExclude(items);
+}
 function settingsPaintDupDirs() {
   const el = $("#settings-dup-dirs-list"); if (!el) return;
   const review = SETTINGS.dupReview;
   if (!review) {
     el.innerHTML = settingsNote(settingsAdmin() ? "正在读取重复目录清单…" : "解锁管理员后读取重复目录清单。");
-    SETTINGS.dupRows = []; SETTINGS.dupGroups = [];
+    SETTINGS.dupRows = []; SETTINGS.dupGroups = []; SETTINGS.dupDone = []; SETTINGS.dupPageGids = [];
+    SETTINGS.dupPagePending = 1; SETTINGS.dupPageDone = 1;
     settingsDupCount(); settingsApplyAccess();
     return;
   }
   const rows = [];
   const blocks = [];
-  const doneBlocks = [];
+  const pendingEntries = [];
+  const doneEntries = [];
   const groups = Array.isArray(review.groups) ? review.groups : [];
-  SETTINGS.dupGroups = [];
-  if (!groups.length) blocks.push(settingsNote("没有发现重复索引的目录：每份曲目目前只从一个位置进入索引。"));
+  SETTINGS.dupGroups = []; SETTINGS.dupDone = []; SETTINGS.dupPageGids = [];
   for (const group of groups) {
     const members = Array.isArray(group.members) ? group.members : [];
     if (members.length < 2) continue;
     const title = group.album ? (group.artist ? group.artist + " — " + group.album : group.album) : members[0].dir;
     const groupKeys = [];
+    let openRedundant = 0;
     const lines = members.map(member => {
       const selectable = member.status === "pending";
-      if (selectable) { rows.push(member); groupKeys.push(settingsDupKey(member)); }
+      if (selectable) { rows.push(member); groupKeys.push(settingsDupKey(member)); if (!member.keep) openRedundant += 1; }
       const source = settingsDupSource(member.source_id);
       const checked = selectable && SETTINGS.dupPicked.has(settingsDupKey(member));
       const state = member.keep ? settingsBadge("建议保留", "ok") : member.status === "excluded" ? settingsBadge("已忽略", "warn") : member.status === "dismissed" ? settingsBadge("已标记不重复", "") : "";
       return settingsHTML`<li class="settings-dup-member"><label class="settings-dup-pick"><input type="checkbox" id="settings-dup-${rows.length - 1}" data-change="settings-dup-pick" data-idx="${rows.length - 1}"${selectable ? "" : " disabled"}${checked ? " checked" : ""}><span></span></label><div class="settings-dup-body"><div class="settings-source-meta">${settingsDupKindBadge(source)}<strong>${esc(source ? settingsMountTitle(source) : member.source_id)}</strong>${state}</div><div class="settings-dup-path mono">${esc(member.dir)}</div><div class="settings-small">${esc(settingsT("{files} 首 · {size} · 与保留副本重合 {pct}%", { files: settingsNumber(member.files), size: settingsVolumeSize(member.bytes), pct: settingsNumber(member.overlap) }))}</div></div></li>`;
     }).join("");
-    const pending = groupKeys.length > 0;
+    // The suggested-keep row stays pending on the server forever (keep is a flag, not a status),
+    // so folding tracks only the redundant copies: once every non-keep row is handled the group
+    // is done and the keep row rides along inside the collapsed block.
+    const pending = openRedundant > 0;
     let groupBtn = "";
     if (pending) {
-      const gid = SETTINGS.dupGroups.length;
+      const gid = pendingEntries.length;
       SETTINGS.dupGroups.push(groupKeys);
-      groupBtn = settingsButton("settings-dup-group", "本组全选", { admin: true, className: "ghost xs", id: String(gid) });
+      groupBtn = settingsButton("settings-dup-group", "本组全选", { admin: true, className: "ghost xs", id: String(gid) })
+        + settingsButton("settings-dup-gexclude", "忽略本组冗余", { admin: true, className: "danger xs", id: String(gid), task: "dup-apply" })
+        + settingsButton("settings-dup-gdismiss", "本组标记不重复", { admin: true, className: "ghost xs", id: String(gid), task: "dup-apply" });
+    } else {
+      const dismissedItems = [], excludedItems = [];
+      for (const m of members) {
+        if (m.status === "dismissed") dismissedItems.push({ source_id: m.source_id, dir: m.dir });
+        else if (m.status === "excluded") excludedItems.push({ source_id: m.source_id, dir: m.dir });
+      }
+      if (dismissedItems.length) groupBtn = settingsButton("settings-dup-gundo", "撤销标记", { admin: true, className: "ghost xs", id: String(doneEntries.length), task: "dup-apply" });
+      SETTINGS.dupDone.push({ dismissed: dismissedItems, excluded: excludedItems });
     }
     const block = settingsHTML`<article class="settings-dup-group"><div class="settings-dup-head"><strong>${esc(title)}</strong><span class="btn-row">${settingsBadge(group.verdict === "full" ? "完全重复" : "部分重复", group.verdict === "full" ? "warn" : "info")}${settingsBadge(settingsT("可清理 {files} 首 · {size}", { files: settingsNumber(group.drop_files || 0), size: settingsVolumeSize(group.drop_bytes || 0) }), "info")}${groupBtn}</span></div><ul class="settings-dup-members">${lines}</ul></article>`;
-    if (pending) blocks.push(block); else doneBlocks.push(block);
+    if (pending) pendingEntries.push({ block }); else doneEntries.push({ block });
   }
   SETTINGS.dupRows = rows;
+  // Two zones, each paginated at a fixed page size: unreviewed groups stay on top because that is
+  // where the operator's attention belongs, reviewed ones keep a per-group undo instead of a fold.
+  const dupPageSlice = (key, entries) => {
+    const pages = Math.max(1, Math.ceil(entries.length / SETTINGS_DUP_PAGE_SIZE));
+    const page = Math.min(Math.max(1, Number(SETTINGS[key]) || 1), pages);
+    SETTINGS[key] = page;
+    const start = (page - 1) * SETTINGS_DUP_PAGE_SIZE;
+    return { page, pages, start, items: entries.slice(start, start + SETTINGS_DUP_PAGE_SIZE) };
+  };
+  const tab = SETTINGS.dupTab === "done" ? "done" : "pending";
+  const tabBtn = (zone, count) => `<button type="button" role="tab" aria-selected="${tab === zone ? "true" : "false"}" class="dup-tab${tab === zone ? " on" : ""}" data-act="settings-dup-tab" data-zone="${zone}">${esc(settingsT(zone === "pending" ? "未复核 {count} 组" : "已复核 {count} 组", { count: settingsNumber(count) }))}</button>`;
+  blocks.push(settingsHTML`<div class="settings-dup-tabs" role="tablist">${tabBtn("pending", pendingEntries.length)}${tabBtn("done", doneEntries.length)}</div>`);
   if (review.truncated) blocks.push(settingsNote(settingsT("清单按可清理的体积排序，这里只显示前 {count} 组。", { count: settingsNumber(review.group_limit || groups.length) }), "warn"));
-  if (doneBlocks.length) blocks.push(settingsHTML`<details class="settings-dup-done"><summary>${esc(settingsT("已处理 {count} 组（展开查看）", { count: settingsNumber(doneBlocks.length) }))}</summary>${doneBlocks.join("")}</details>`);
+  const active = tab === "done" ? doneEntries : pendingEntries;
+  const view = dupPageSlice(tab === "done" ? "dupPageDone" : "dupPagePending", active);
+  SETTINGS.dupPageGids = tab === "pending" ? view.items.map((_, i) => String(view.start + i)) : [];
+  if (tab === "pending") {
+    if (!active.length) blocks.push(settingsNote(doneEntries.length ? "没有未复核的组：全部都已处理完毕。切到「已复核」可以查看或撤销。" : "没有发现重复索引的目录：每份曲目目前只从一个位置进入索引。"));
+    else blocks.push(settingsHTML`<div class="settings-dup-batch"><div><strong>${esc(settingsT("批量处理本页"))}</strong><p class="settings-small">${esc(settingsT("一次把本页 {count} 组的冗余副本全部忽略、保留建议副本；也可以逐组操作，或勾选后用底部按钮只处理勾选项。", { count: settingsNumber(view.items.length) }))}</p></div>${settingsButton("settings-dup-pageapply", settingsT("按建议忽略本页 {count} 组冗余", { count: settingsNumber(view.items.length) }), { admin: true, className: "danger sm", task: "dup-apply" })}</div>`);
+  } else if (!active.length) blocks.push(settingsNote("还没有已复核的组：处理完成后会自动归到这里。"));
+  else blocks.push(settingsNote(settingsT("加入忽略清单的副本请到对应音乐源的「忽略目录」里恢复；标记为不重复的可以在下面各组右侧一键撤销。")));
+  blocks.push(...view.items.map(e => e.block));
+  blocks.push(settingsDupPager(tab, view.page, view.pages));
   const picked = settingsDupSelected();
   const pressure = settingsDupPressureNote(picked);
   if (pressure) blocks.push(settingsNote(pressure, "warn"));
@@ -1228,11 +1284,32 @@ function settingsDupGroupToggle(gid) {
   for (const key of keys) { if (on) SETTINGS.dupPicked.add(key); else SETTINGS.dupPicked.delete(key); }
   settingsPaintDupDirs();
 }
-async function settingsDupExclude() {
+// Items a per-group action button operates on: every pending non-keep member of that group,
+// independent of the global tick state, so a group can be handled with one tap on a phone.
+function settingsDupGroupRedundant(gid) {
+  const keys = (SETTINGS.dupGroups || [])[Number(gid)];
+  if (!keys || !keys.length) return [];
+  return (SETTINGS.dupRows || [])
+    .filter(m => !m.keep && keys.includes(settingsDupKey(m)))
+    .map(m => ({ source_id: m.source_id, dir: m.dir }));
+}
+// After the server accepts a write the touched rows are terminal; painting that locally first
+// folds the group right away instead of waiting for the read-back round trip.
+function settingsDupMarkHandled(items, status) {
+  for (const group of (SETTINGS.dupReview && Array.isArray(SETTINGS.dupReview.groups)) ? SETTINGS.dupReview.groups : []) {
+    for (const member of (group && Array.isArray(group.members)) ? group.members : []) {
+      if (items.some(it => it.source_id === member.source_id && String(it.dir) === String(member.dir))) member.status = status;
+    }
+  }
+  for (const member of SETTINGS.dupRows || []) {
+    if (items.some(it => it.source_id === member.source_id && String(it.dir) === String(member.dir))) SETTINGS.dupPicked.delete(settingsDupKey(member));
+  }
+}
+async function settingsDupExclude(preset) {
   const review = SETTINGS.dupReview;
   if (!settingsRequireAdmin() || SETTINGS.busy.has("dup-apply")) return;
   if (!review || !review.preview_token) { settingsError("settings-dup-error", "请先重新读取清单。"); return; }
-  const items = settingsDupSelected();
+  const items = Array.isArray(preset) && preset.length ? preset : settingsDupSelected();
   if (!items.length) { settingsToast("请先勾选要忽略的目录。", "warn"); return; }
   const pressure = settingsDupPressureNote(items);
   const ok = await confirmDlg({
@@ -1249,6 +1326,7 @@ async function settingsDupExclude() {
     if (!result || !Number.isFinite(result.excluded) || !Array.isArray(result.sources)) throw new Error("服务端未返回排除结果，请先刷新清单核实。");
     if (!settingsHere() || epoch !== SETTINGS.epoch || seq !== SETTINGS.dupSeq) return;
     settingsToast(settingsT("已把 {count} 个目录加入忽略清单。", { count: settingsNumber(result.excluded) }), "ok");
+    settingsDupMarkHandled(items, "excluded"); settingsPaintDupDirs();
     // The list takes effect on a walk, so the sources that changed are scanned now. A source that
     // is offline or already being scanned is not a failure — its next scheduled pass applies the
     // exclusion, which is what 忽略目录 has always meant.
@@ -1268,11 +1346,11 @@ async function settingsDupExclude() {
     await settingsFailure(e, "settings-dup-error");
   } finally { SETTINGS.busy.delete("dup-apply"); settingsApplyAccess(); }
 }
-async function settingsDupDismiss(undo) {
+async function settingsDupDismiss(undo, preset) {
   const review = SETTINGS.dupReview;
   if (!settingsRequireAdmin() || SETTINGS.busy.has("dup-apply")) return;
   if (!review || !review.preview_token) { settingsError("settings-dup-error", "请先重新读取清单。"); return; }
-  const items = undo ? settingsDupDismissedMembers() : settingsDupSelected();
+  const items = Array.isArray(preset) && preset.length ? preset : (undo ? settingsDupDismissedMembers() : settingsDupSelected());
   if (!items.length) { settingsToast(undo ? "没有已标记的目录。" : "请先勾选要标记的目录。", "warn"); return; }
   if (!undo) {
     const ok = await confirmDlg({
@@ -1290,6 +1368,7 @@ async function settingsDupDismiss(undo) {
     if (!result || !Number.isFinite(result.changed)) throw new Error("服务端未返回处理结果，请刷新清单核实。");
     if (!settingsHere() || epoch !== SETTINGS.epoch || seq !== SETTINGS.dupSeq) return;
     settingsToast(result.undo ? settingsT("已恢复 {count} 个目录的提示。", { count: settingsNumber(result.changed) }) : settingsT("已把 {count} 个目录标记为不重复。", { count: settingsNumber(result.changed) }), "ok");
+    settingsDupMarkHandled(items, undo ? "pending" : "dismissed"); settingsPaintDupDirs();
     await settingsDupRead();
   } catch (e) {
     if (!settingsHere() || epoch !== SETTINGS.epoch || seq !== SETTINGS.dupSeq) return;
@@ -2808,7 +2887,20 @@ Object.assign(ACT, {
   "settings-dup-restore": () => settingsDupDismiss(true),
   "settings-dup-all": () => settingsDupPickAll(true),
   "settings-dup-none": () => settingsDupPickAll(false),
-  "settings-dup-group": el => settingsDupGroupToggle(el.dataset.id),
+  "settings-dup-group": ds => settingsDupGroupToggle(ds.id),
+  "settings-dup-gexclude": ds => settingsDupExclude(settingsDupGroupRedundant(ds.id)),
+  "settings-dup-gdismiss": ds => settingsDupDismiss(false, settingsDupGroupRedundant(ds.id)),
+  "settings-dup-tab": ds => { SETTINGS.dupTab = ds.zone === "done" ? "done" : "pending"; settingsPaintDupDirs(); },
+  "settings-dup-page": ds => {
+    const key = ds.zone === "done" ? "dupPageDone" : "dupPagePending";
+    SETTINGS[key] = Math.max(1, (Number(SETTINGS[key]) || 1) + (ds.dir === "next" ? 1 : -1));
+    settingsPaintDupDirs();
+  },
+  "settings-dup-pageapply": () => settingsDupApplyPage(),
+  "settings-dup-gundo": ds => {
+    const entry = (SETTINGS.dupDone || [])[Number(ds.id)];
+    if (entry && entry.dismissed.length) settingsDupDismiss(true, entry.dismissed);
+  },
   "settings-backup": () => settingsBackup(),
   "settings-restore": () => settingsRestore(),
   "settings-cleanup": ds => settingsCleanup(ds.kind),
