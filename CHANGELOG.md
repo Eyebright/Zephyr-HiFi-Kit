@@ -9,6 +9,26 @@ Newest first; version numbers match Git tags and GitHub Releases.
 - ~~三段号标签 = 安卓热修~~：旧安卓终端（`hk.zephyr.terminal`，`android/` 树 + `scripts/build-android.sh` + CI `android` 作业）已随 1.x 退役，三段号热修线与 `/api/v1/android/update` 通道一并移除；安卓侧后续只发串流端点（`android-endpoint/`、`hk.zephyr.connect`），独立版本线由本地构建（`scripts/build-android-endpoint.ps1`），升级清单走 `android-endpoint-update.json` 与 `/api/v1/android/endpoint/update`。
 - 智能体播放插件（`plugins/hifihub-player`）随完整发布分发：`Zephyr-HiFi-Kit-mcp-plugin-<版本>-{windows-amd64,linux-amd64,linux-arm64}.zip`，插件自身保持独立 0.1.x 版本。
 
+## 1.19 — 2026-12-27
+
+**中文**
+
+- **专辑墙整专辑多选批量推送（`internal/web/assets/library-browser.js`、`internal/library/select_albums.go`、`internal/api/library_browse.go`）**：专辑列表页顶部的「全部结果推送/排队」既没有选择概念，又只把每张专辑的代表曲目各推一首——整墙点下来推的是散碟。现在专辑卡自带复选框，支持本页全选与按筛选全选，批量条按「张专辑」计数；提交时新增的 `POST /library/select-albums` 按所选专辑整册展开（只取可解码、非冗余副本，按碟号与曲号排序），`GET /library/album-keys` 取当前筛选下的整册清单，两路都走只读缓存。曲目/流派等其他分类的「全部结果」按钮语义不动，卡片上原有的整专辑推送保持可用。
+- **重复目录复核双区改造（`internal/web/assets/settings.js`、`settings.css`）**：复核面板从单列长表改为「未复核 / 已复核」两个页签，各自分页；未复核区提供整页按建议一键忽略（保留建议副本），也仍可逐组或勾选处理；已复核区列出处置结果并可一键撤销标记，忽略项到对应音乐源的「忽略目录」恢复。上千组重复目录的大库从此按页清，不再靠折叠找剩余。
+- **移动端播放控制台操作优化（`internal/web/assets/app.js`、`style.css`）**：安卓原生 range 拖动期间只发 input 不发 change，EQ 滑杆此前要松手才生效；现在拖动即时改值、数值标签实时刷新、曲线用 rAF 合并重画，保存仍由 change 兜底。EQ 面板右上角加关闭键，不再只有标题栏折叠一条路。播放队列标题可一键全屏展开——手机与矮窗口下队列列铺满视口并滚到当前曲，桌面双列布局点按无效果。
+- **SSH 添加终端文案统一（`internal/web/assets/topology.js`、`experience.js`、`i18n-*`）**：所有「添加终端」入口改标「SSH 添加终端」——它们打开的向导本来就只走 SSH 探测与一键安装；局域网发现通道改口「待认领终端 / 认领已运行终端」，与 SSH 安装入网的两条路径不再混称。
+- **前端缓存**：控制台脚本与样式有改动，`sw.js` 的 `CACHE_VERSION` 升到 v128。
+- **回归**：`internal/web` 全量 918 项通过；整专辑选择新增服务端契约测试与前端 `album-bulk.test.cjs` 各一套；Go `library`/`api`/`web` 包全绿；1.19-dev7 交叉构建在局域网实例真机换装验收通过。
+
+**English**
+
+- **Whole-album multi-select on the albums wall (`internal/web/assets/library-browser.js`, `internal/library/select_albums.go`, `internal/api/library_browse.go`)**: the header's "push/queue all results" had no notion of selection and pushed only one representative track per album — a wall of clicks became a tray of singles. Album cards now carry checkboxes with select-page and select-filtered actions, and the bulk bar counts albums, not tracks; submitting expands each picked album through the new `POST /library/select-albums` (decodable, copy-free tracks in disc and track order), with `GET /library/album-keys` listing whole-album keys under the current filter, both served from the read-only cache. "All results" semantics for track-like categories are untouched, and per-card album push stays.
+- **Duplicate-folder review goes dual-zone (`internal/web/assets/settings.js`, `settings.css`)**: the panel splits into Pending and Reviewed tabs, each paginated; Pending offers a one-click "ignore as suggested across this page" alongside per-group and ticked-row actions, and Reviewed lists outcomes with a one-tap undo for distinct-markings (ignored copies are restored from each source's ignored-directories list). A thousand-group library is now cleared page by page instead of hunting through collapsed rows.
+- **Mobile playback console fixes (`internal/web/assets/app.js`, `style.css`)**: Android's native range input fires only `input` while dragging, so EQ sliders used to land on release; values and labels now update live with the curve repainted on an rAF tick, and saving still rides `change`. The EQ panel gains a close button in its header. Tapping the queue title expands the queue column to the full viewport on phones and short windows, scrolling to the current track — ignored on the roomy two-column desktop layout.
+- **SSH add-terminal copy unified (`internal/web/assets/topology.js`, `experience.js`, `i18n-*`)**: every "add terminal" entry is now labelled "Add terminal via SSH", matching the SSH-probe-and-install wizard it actually opens; the LAN discovery channel speaks of "running agents awaiting claim" and "claim", so the two enrollment paths stop sharing one word.
+- **Front-end cache**: console scripts and styles changed, so `sw.js` moves `CACHE_VERSION` to v128.
+- **Regression**: all 918 console guard tests pass; the whole-album endpoints ship with a server-side contract test plus a front-end `album-bulk.test.cjs`; Go `library`/`api`/`web` packages are green; the 1.19-dev7 cross-build was swap-deployed and verified on the LAN instance.
+
 ## 1.18 — 2026-12-27
 
 **中文**

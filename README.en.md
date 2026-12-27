@@ -8,7 +8,18 @@ Zephyr HiFi Kit connects music files, a searchable library and local or network 
 
 Servers target Linux amd64/arm64 and Windows amd64. Linux audio terminals use ALSA; Android terminals use AAudio. **Both the Linux and Windows server can play through the system default output directly and can also stream to remote terminals; the Windows side is not an automatically registered system service.**
 
-## What is new in 1.18
+## What is new in 1.19
+
+1.19 is the batch that makes the console nicer to live in: the albums wall selects and pushes whole albums, the duplicate-folder review splits into paged Pending/Reviewed zones, mobile EQ responds while you drag and the queue can go full-screen, and every add-terminal entry finally says SSH:
+
+- Whole-album multi-select on the albums wall: cards carry checkboxes with select-page and select-filtered actions, the bulk bar counts albums; submitting expands each picked album server-side (decodable, copy-free tracks in disc and track order), replacing the old "push/queue all results" that sent one representative track per album. Other categories keep their existing all-results semantics.
+- Duplicate-folder review goes dual-zone: Pending and Reviewed tabs, each paginated; one click ignores a whole page as suggested, and reviewed groups can be un-marked in place. A thousand-group library clears page by page now.
+- Mobile playback console: EQ sliders update live while dragging (labels immediate, curve on an rAF tick, save still on release), the panel gains a close button, and tapping the queue title expands it full-screen scrolled to the current track — the roomy desktop two-column layout is untouched.
+- SSH add-terminal copy unified: every "add terminal" entry is labelled "Add terminal via SSH", matching what the wizard actually does, while the LAN discovery channel now speaks of agents "awaiting claim" — the two enrollment paths no longer share one word.
+- Front-end cache: console scripts and styles changed, so `sw.js` moves `CACHE_VERSION` to v128.
+- Regression: all 918 console guard tests pass; the whole-album endpoints ship with a server-side contract test and a front-end suite; Go `library`/`api`/`web` are green; 1.19-dev7 was swap-deployed and verified on the LAN instance.
+
+## What is new in 1.18 (past release)
 
 1.18 is the batch that makes installs land, upgrades survive and the old line retire cleanly: the server upgrade moved out of the request context into a detached job, the duplicate-folder review went bulk, the add-terminal wizard is now SSH-only, numeric registration codes left with the server channel that issued them, and the legacy Android terminal tree retired — the stream endpoint is now the only Android product:
 
