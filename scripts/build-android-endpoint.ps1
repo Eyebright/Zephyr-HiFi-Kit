@@ -9,7 +9,7 @@ $ErrorActionPreference = "Stop"
 
 $Root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 $Project = Join-Path $Root "android-endpoint"
-$Version = if ($env:VERSION) { $env:VERSION } else { "1.18" }
+$Version = if ($env:VERSION) { $env:VERSION } else { "1.19" }
 
 $Ndk = "D:\android-tools\android-sdk\ndk\26.3.11579264"
 $Llvm = Join-Path $Ndk "toolchains\llvm\prebuilt\windows-x86_64\bin"
