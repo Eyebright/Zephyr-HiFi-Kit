@@ -350,6 +350,63 @@ func TestRefreshAndListDupDirs(t *testing.T) {
 	}
 }
 
+// dupSeedAlbum mirrors one album across the two sources dupMirror created, scaled so several
+// groups rank differently by reclaimable size.
+func dupSeedAlbum(t *testing.T, s *Service, nas, cloud, album string, unit int64) {
+	t.Helper()
+	artist := "Matching Artist"
+	for i, n := range []string{"01", "02", "03"} {
+		dupSeedFile(t, s, "n"+album+n, nas, artist+"/"+album+"/"+n+".dsf", unit*int64(i+1), album, artist)
+		dupSeedFile(t, s, "c"+album+n, cloud, "归档/"+album+"/"+n+".dsf", unit*int64(i+1), album, artist)
+	}
+}
+
+// Reviewed groups are the record of what the operator decided; a tight page limit may cut open
+// ones off the end but must never hide a decided group, or its undo becomes unreachable.
+func TestListDupDirsReturnsEveryReviewedGroup(t *testing.T) {
+	s, _ := newService(t, &fakeRunner{}, t.TempDir())
+	nas, cloud := dupMirror(t, s)
+	dupSeedAlbum(t, s, nas, cloud, "Tokyo", 500)
+	dupSeedAlbum(t, s, nas, cloud, "Oslo", 300)
+	ctx := context.Background()
+	if _, err := s.RefreshDupDirs(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`UPDATE dup_dirs SET status=? WHERE grp=(SELECT MAX(grp) FROM dup_dirs) AND keep_flag=0`,
+		dupDirDismissed); err != nil {
+		t.Fatal(err)
+	}
+	full, err := s.ListDupDirs(ctx, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if full.GroupTotal != 3 || full.PendingTotal != 2 || full.ReviewedTotal != 1 {
+		t.Fatalf("totals = %+v, want 3 groups / 2 pending / 1 reviewed", full)
+	}
+	if len(full.Groups) != 3 || full.Truncated {
+		t.Fatalf("full read = %d groups truncated=%v, want 3 with no truncation", len(full.Groups), full.Truncated)
+	}
+	tight, err := s.ListDupDirs(ctx, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tight.PendingTotal != 2 || tight.ReviewedTotal != 1 || !tight.Truncated {
+		t.Fatalf("tight totals = %+v, want the cap to report 2 pending / 1 reviewed and truncate", tight)
+	}
+	if len(tight.Groups) != 2 {
+		t.Fatalf("tight page = %d groups, want the largest open one plus every reviewed one", len(tight.Groups))
+	}
+	if tight.Groups[0].Album != "Paris" || tight.Groups[1].Album != "Oslo" {
+		t.Fatalf("tight page order = %q then %q, want Paris then the reviewed Oslo",
+			tight.Groups[0].Album, tight.Groups[1].Album)
+	}
+	for _, m := range tight.Groups[1].Members {
+		if !m.Keep && m.Status != dupDirDismissed {
+			t.Errorf("reviewed member %+v, want the decision carried on the row", m)
+		}
+	}
+}
+
 func TestExcludeDupDirsWritesIgnoreDirsOnly(t *testing.T) {
 	s, _ := newService(t, &fakeRunner{}, t.TempDir())
 	_, cloud := dupMirror(t, s)
