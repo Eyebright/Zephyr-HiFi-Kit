@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 封面占位图：无封面、取图失败或尚在加载时垫在 ImageView 上，避免控制台
+     与队列行出现空洞。配色沿用 service_section 的深底与次要文字色。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="160dp"
+    android:height="160dp"
+    android:viewportWidth="160"
+    android:viewportHeight="160">
+
+    <path
+        android:pathData="M20,8h120a12,12 0 0 1 12,12v120a12,12 0 0 1 -12,12H20A12,12 0 0 1 8,140V20A12,12 0 0 1 20,8z"
+        android:fillColor="#101830" />
+    <path
+        android:pathData="M20,8h120a12,12 0 0 1 12,12v120a12,12 0 0 1 -12,12H20A12,12 0 0 1 8,140V20A12,12 0 0 1 20,8z"
+        android:strokeColor="#222D4F"
+        android:strokeWidth="2" />
+
+    <path
+        android:pathData="M80,26a54,54 0 1 0 0.001,0z M80,40a40,40 0 1 1 -0.001,0z"
+        android:fillColor="#18213C" />
+
+    <path
+        android:pathData="M62,108a15,12 0 1 0 30,0a15,12 0 1 0 -30,0z"
+        android:fillColor="#4A5A8C" />
+    <path
+        android:pathData="M90,106V46h8v60z"
+        android:fillColor="#4A5A8C" />
+    <path
+        android:pathData="M98,46c12,5 19,13 19,25c0,7 -3,12 -8,16c3,-11 -2,-19 -11,-23z"
+        android:fillColor="#4A5A8C" />
+</vector>

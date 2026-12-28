@@ -85,6 +85,11 @@ var (
 	// ReapUrbNoBlock hands back the pointer of a finished URB, and answers
 	// EAGAIN when the queue is empty.
 	ReapUrbNoBlock = ioc(iocWrite, 13, unsafe.Sizeof(uintptr(0)))
+	// SetInterface is USBDEVFS_SETINTERFACE, an _IOR of struct
+	// usbdevfs_setinterface {int ifnum; int altsetting} — the header spells it
+	// _IOR like SUBMITURB despite the argument flowing user→kernel, and
+	// usbdev_do_ioctl matches the whole command word.
+	SetInterface = ioc(iocRead, 4, 2*unsafe.Sizeof(int32(0)))
 	Capabilities   = ioc(iocRead, 26, unsafe.Sizeof(uint32(0)))
 	GetSpeed       = ioc(0, 31, 0)
 )

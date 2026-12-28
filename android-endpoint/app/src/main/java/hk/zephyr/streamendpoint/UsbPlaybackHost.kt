@@ -9,6 +9,7 @@ import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbDeviceConnection
 import android.hardware.usb.UsbInterface
 import android.hardware.usb.UsbManager
+import android.util.Log
 import androidx.core.content.ContextCompat
 import org.json.JSONArray
 import org.json.JSONObject
@@ -22,6 +23,7 @@ import java.util.concurrent.Executors
 class UsbPlaybackHost private constructor(context: Context) {
     companion object {
         private const val USB_PERMISSION_ACTION = "android.hardware.usb.action.USB_PERMISSION"
+        private const val TAG = "UsbPlaybackHost"
         private const val PREFS = "usb_playback"
         @Volatile private var instance: UsbPlaybackHost? = null
 
@@ -43,7 +45,9 @@ class UsbPlaybackHost private constructor(context: Context) {
                               val probe: JSONObject, val streams: List<StreamOption>)
     private data class Active(val identity: String, val connection: UsbDeviceConnection, val iface: UsbInterface,
                               val endpoint: Int, val feedbackEndpoint: Int, val rate: Int, val channels: Int,
-                              val subslot: Int, val framesPerSecond: Int, val bitPerfect: Boolean)
+                              val subslot: Int, val framesPerSecond: Int, val bitPerfect: Boolean,
+                              val ifaceNumber: Int = 0, val alt: Int = 0,
+                              val borrowed: List<UsbInterface> = emptyList())
 
     private val app = context.applicationContext
     private val manager = app.getSystemService(UsbManager::class.java)
@@ -115,7 +119,9 @@ class UsbPlaybackHost private constructor(context: Context) {
                 continue
             }
             if (!sameTarget(targets[device.deviceName], device)) {
-                runCatching { probe(device) }.onSuccess { targets[device.deviceName] = it }
+                runCatching { probe(device) }
+                    .onSuccess { targets[device.deviceName] = it }
+                    .onFailure { Log.w(TAG, "probe ${device.deviceName} failed: ${it.message}", it) }
             }
         }
         publish(devices.mapNotNull { targets[it.deviceName] })
@@ -149,26 +155,45 @@ class UsbPlaybackHost private constructor(context: Context) {
                     continue
                 }
                 val rawStreams = jsonObjects(result.optJSONArray("streams"))
-                val streams = rawStreams.map { raw ->
-                    val formats = jsonObjects(raw.optJSONArray("formats")).map {
-                        FormatOption(it.optInt("alt"), it.optInt("bits"), it.optInt("subslot"),
-                            it.optInt("channels"), jsonInts(it.optJSONArray("rates")))
-                    }
-                    var rates = formats.flatMap { it.rates }.distinct().sorted()
-                    var rangeHex = ""
-                    val request = raw.optJSONObject("rateRequest")
-                    if (rates.isEmpty() && request != null) {
-                        runCatching {
-                            rangeHex = readRateRange(conn, request)
-                            val decoded = ZatCore.usbRates(rangeHex)
-                            val decodeError = decoded?.optString("error").orEmpty()
-                            if (decoded == null || decodeError.isNotEmpty()) throw IOException(decodeError)
-                            rates = jsonInts(decoded.optJSONArray("rates")).distinct().sorted()
+                // Interface-directed class requests like GET_RANGE come back -1
+                // while the kernel audio driver still holds the control
+                // interface; borrow it with a force claim for the probe only.
+                val acNumber = rawStreams.firstOrNull()?.optInt("acInterface", -1) ?: -1
+                val acIntf = (0 until device.interfaceCount)
+                    .map { device.getInterface(it) }
+                    .firstOrNull { it.id == acNumber }
+                val claimed = acIntf != null &&
+                    runCatching { conn.claimInterface(acIntf, true) }.getOrDefault(false)
+                if (acIntf != null && !claimed) {
+                    Log.w(TAG, "claim AC iface $acNumber cfg ${index + 1} refused")
+                }
+                val streams = try {
+                    rawStreams.map { raw ->
+                        val formats = jsonObjects(raw.optJSONArray("formats")).map {
+                            FormatOption(it.optInt("alt"), it.optInt("bits"), it.optInt("subslot"),
+                                it.optInt("channels"), jsonInts(it.optJSONArray("rates")))
                         }
-                    }
-                    StreamOption(raw.optInt("interface"), raw.optJSONObject("endpoint") ?: JSONObject(),
-                        formats, rates, rangeHex)
-                }.filter { it.formats.isNotEmpty() && it.rates.isNotEmpty() }
+                        var rates = formats.flatMap { it.rates }.distinct().sorted()
+                        var rangeHex = ""
+                        val request = raw.optJSONObject("rateRequest")
+                        if (rates.isEmpty() && request != null) {
+                            try {
+                                rangeHex = readRateRange(conn, request)
+                                val decoded = ZatCore.usbRates(rangeHex)
+                                val decodeError = decoded?.optString("error").orEmpty()
+                                if (decoded == null || decodeError.isNotEmpty()) throw IOException(decodeError)
+                                rates = jsonInts(decoded.optJSONArray("rates")).distinct().sorted()
+                                Log.i(TAG, "iface ${raw.optInt("interface")} rate range: ${rates.joinToString()}")
+                            } catch (t: Throwable) {
+                                Log.w(TAG, "iface ${raw.optInt("interface")} rate range failed: ${t.message}")
+                            }
+                        }
+                        StreamOption(raw.optInt("interface"), raw.optJSONObject("endpoint") ?: JSONObject(),
+                            formats, rates, rangeHex)
+                    }.filter { it.formats.isNotEmpty() && it.rates.isNotEmpty() }
+                } finally {
+                    if (claimed && acIntf != null) runCatching { conn.releaseInterface(acIntf) }
+                }
                 if (streams.isEmpty()) {
                     lastError = "Configuration ${index + 1} has no usable PCM output"
                     continue
@@ -188,6 +213,9 @@ class UsbPlaybackHost private constructor(context: Context) {
             var maxChannels = 0
             var dop = false
             val streams = target.streams.filter { supportedEndpoint(it.endpoint) }
+            if (streams.isEmpty() && target.streams.isNotEmpty()) {
+                Log.w(TAG, "${target.device.deviceName}: ${target.streams.size} streams, none async-with-feedback")
+            }
             for (stream in streams) {
                 for (format in stream.formats) {
                     val codec = when (format.bits) {
@@ -219,6 +247,8 @@ class UsbPlaybackHost private constructor(context: Context) {
                 .put("dop", dop)
         }.filter { (it.optJSONArray("formats")?.length() ?: 0) > 0 }
         advertised = output
+        Log.i(TAG, "published ${output.size} usb outputs: " +
+            output.joinToString { it.optString("id") + " formats=" + it.optJSONArray("formats") })
         ZatCore.usbDevices(JSONArray(output).toString())
     }
 
@@ -266,10 +296,15 @@ class UsbPlaybackHost private constructor(context: Context) {
                     "{}"
                 }
                 "open" -> open(req).toString()
+                "note" -> {
+                    Log.w(TAG, "agent note: " + req.optString("msg"))
+                    "{}"
+                }
                 else -> throw IOException("Unknown USB host operation")
             }
         }
     } catch (error: Throwable) {
+        Log.w(TAG, "usb ${JSONObject(request).optString("op", "open")} failed: ${error.message}")
         errorJSON(error)
     }
 
@@ -339,6 +374,7 @@ class UsbPlaybackHost private constructor(context: Context) {
         }
         var conn: UsbDeviceConnection? = null
         var claimed: UsbInterface? = null
+        var borrowed: List<UsbInterface> = emptyList()
         try {
             val connection = usb.openDevice(device) ?: throw IOException("Cannot open USB DAC")
             conn = connection
@@ -347,23 +383,41 @@ class UsbPlaybackHost private constructor(context: Context) {
                 "接口 $ifaceNumber 被占用（EBUSY）：该 DAC 正被系统或自带播放器持有，第三方应用无法独占。" +
                     "数播内置 DAC 需厂商固件释放；请改用 USB 外接 DAC，或让服务端走系统线路输出播放。")
             claimed = iface
+            // Interface-directed control requests aimed at the AudioControl
+            // interface (clock SET_CUR, the probe's GET_RANGE) hit the same
+            // kernel-held refusal, so borrow every other audio-class interface
+            // for the life of the session too.
+            borrowed = (0 until device.interfaceCount)
+                .map { device.getInterface(it) }
+                .filter { other -> other != null && other !== iface && other.getInterfaceClass().toInt() == 1 }
+                .filter { other -> runCatching { connection.claimInterface(other, true) }.getOrDefault(false) }
             val requests = plan.optJSONArray("requests") ?: JSONArray()
             for (i in 0 until requests.length()) {
                 requests.optJSONObject(i)?.let { executeRequest(connection, it) }
             }
-            executeRequest(connection, JSONObject().put("bmRequestType", 0x01).put("bRequest", 0x0B)
-                .put("wValue", alt).put("wIndex", ifaceNumber).put("label", "SET_INTERFACE"))
+            // The kernel's alternate-setting record moves through the Go
+            // transport's USBDEVFS_SETINTERFACE ioctl: a raw control
+            // SET_INTERFACE here would switch the device but not the kernel,
+            // and the isochronous submits would then fail as ENOENT.
             val fps = plan.optInt("framesPerSecond").takeIf { it > 0 }
                 ?: if (target.probe.optBoolean("microframe")) 8000 else 1000
             val opened = Active(identity, conn, iface, endpointAddress,
                 endpoint.optInt("feedbackAddress"), plan.optInt("rate"),
-                plan.optInt("channels"), plan.optInt("subslot"), fps, dop)
+                plan.optInt("channels"), plan.optInt("subslot"), fps, dop,
+                ifaceNumber, alt, borrowed)
             conn = null
             claimed = null
+            borrowed = emptyList()
             active = opened
+            Log.i(TAG, "usb open ok: iface=%d alt=%d ep=%d attributes=%d interval=%d maxpacket=%d fb=%d rate=%d ch=%d subslot=%d fps=%d".format(
+                ifaceNumber, alt, endpointAddress, endpoint.optInt("attributes"),
+                endpoint.optInt("interval"), endpoint.optInt("maxPacket"),
+                endpoint.optInt("feedbackAddress"), plan.optInt("rate"),
+                plan.optInt("channels"), plan.optInt("subslot"), fps))
             return response(opened)
         } finally {
             claimed?.let { runCatching { conn?.releaseInterface(it) } }
+            borrowed.forEach { iface -> runCatching { conn?.releaseInterface(iface) } }
             runCatching { conn?.close() }
         }
     }
@@ -377,24 +431,31 @@ class UsbPlaybackHost private constructor(context: Context) {
         .put("subslot", active.subslot)
         .put("frames_per_second", active.framesPerSecond)
         .put("bit_perfect", active.bitPerfect)
+        .put("interface", active.ifaceNumber)
+        .put("alt", active.alt)
         .put("detail", if (active.bitPerfect) "USB DoP exclusive" else "USB PCM exclusive")
 
     private fun closeActive() {
         val current = active ?: return
         active = null
+        current.borrowed.forEach { runCatching { current.connection.releaseInterface(it) } }
         runCatching { current.connection.releaseInterface(current.iface) }
         runCatching { current.connection.close() }
     }
 
     private fun readRateRange(conn: UsbDeviceConnection, request: JSONObject): String {
-        val header = controlTransfer(conn, request, 2)
-        if (header.size < 2) throw IOException("Short GET_RANGE header")
-        val count = le16(header, 0)
+        // Read the whole table in one transfer: the UAC2 wording that allows a
+        // 2-byte count header first is honored by few firmwares, which STALL
+        // short interface class reads (real-device GET_RANGE returned -1 that
+        // way on both DACs here). A full-size read ends by short packet.
         val limit = request.optInt("expectLen", 512).coerceIn(2, 4096)
-        if (count <= 0 || 2 + count * 12 > limit) throw IOException("Invalid GET_RANGE count")
-        val payload = controlTransfer(conn, request, 2 + count * 12)
-        if (payload.size != 2 + count * 12) throw IOException("Short GET_RANGE payload")
-        return hex(payload)
+        val payload = controlTransfer(conn, request, limit)
+        if (payload.size < 2) throw IOException("Short GET_RANGE reply (${payload.size} bytes)")
+        val count = le16(payload, 0)
+        if (count <= 0) throw IOException("Empty GET_RANGE count")
+        val need = 2 + count * 12
+        if (need > payload.size) throw IOException("GET_RANGE count $count needs $need bytes, got ${payload.size}")
+        return hex(payload.copyOf(need))
     }
 
     private fun executeRequest(conn: UsbDeviceConnection, request: JSONObject): ByteArray {

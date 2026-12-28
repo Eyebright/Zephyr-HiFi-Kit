@@ -9,6 +9,26 @@ Newest first; version numbers match Git tags and GitHub Releases.
 - ~~三段号标签 = 安卓热修~~：旧安卓终端（`hk.zephyr.terminal`，`android/` 树 + `scripts/build-android.sh` + CI `android` 作业）已随 1.x 退役，三段号热修线与 `/api/v1/android/update` 通道一并移除；安卓侧后续只发串流端点（`android-endpoint/`、`hk.zephyr.connect`），独立版本线由本地构建（`scripts/build-android-endpoint.ps1`），升级清单走 `android-endpoint-update.json` 与 `/api/v1/android/endpoint/update`。
 - 智能体播放插件（`plugins/hifihub-player`）随完整发布分发：`Zephyr-HiFi-Kit-mcp-plugin-<版本>-{windows-amd64,linux-amd64,linux-arm64}.zip`，插件自身保持独立 0.1.x 版本。
 
+## 1.21 — 2026-12-29
+
+**中文**
+
+- **重复目录清得完了**：清单原先最多只记 500 组，判过「不重复」的组若被挤出名单，下次扫描又会重新跳回来提醒；现在最多存 2000 组，且「已复核」的组全部显示、不再截断。683 组、358 GiB 重复的实测曲库验证过：一组不丢。
+- **重复目录面板翻页不卡**：面板过去要把几百组全部画完才显示其中 20 组，库越大越慢——实测连翻 95 页要一分钟；现在只画看得见的那一页，首开不到 0.1 秒，翻页即点即到。
+- **「撤销标记」不会再被整批拒收**：以前点一次恢复会把全部已复核组一次交回去，大库超过服务器单批上限直接被打回；现在按当前页撤销，按钮上的数字就是这页实际能撤销的条数。
+- **安卓串流端点接 USB 数播不再变调断流**：系统有时会把输出位宽悄悄换成更窄的却不报错，歌会加速变尖；现在开流后先验位宽，不符就自动换稳妥的格式，缓冲也从约 10 毫秒的小水塘换成约 1 秒的深塘，网络一抖不再出现几百毫秒的静音。
+- **安卓端点能自己升级、USB 热插拔更稳**：端点现在会自查新版本、验签后请求安装；数播拔插重连不再打断服务，个别异常内核上的独占输出也收敛到实时节奏，切歌不再报"设备不存在"。
+- **质量底线**：1,030 项前端守卫用例与 Go `library`/`web`/`api`/agent 测试全绿（唯一失败项是 Windows 无文件执行位的已知环境差异）；控制台缓存号升到 v1622070334；重复目录改版已在局域网实例换装并以真实数据验收。
+
+**English**
+
+- **Duplicate-folder review now finishes the job**: the list remembered at most 500 groups, so a group already marked "not duplicates" could fall off and reopen at the next scan; it stores up to 2000 now, and every reviewed group stays listed — verified on a real library of 683 groups (358 GiB of duplicates) with none missing.
+- **The duplicate-folder panel stops stalling on page turns**: it used to build every group before showing twenty, so big libraries crawled — 95 page turns measured a full minute. Only the visible page is painted now: first paint under 0.1 s, turns land instantly.
+- **"Undo markings" is no longer rejected wholesale**: one click used to resubmit every reviewed group at once and blow past the server's batch limit; undo now works page by page, and the number on the button is exactly what that page can restore.
+- **The Android streaming endpoint keeps pitch and sound on USB DACs**: Android can silently hand back a narrower sample width than requested, which plays songs fast and thin; the endpoint now verifies the width after opening and falls back to a safe format automatically, and the output buffer grows from a ~10 ms pool to roughly one second, so a Wi-Fi hiccup no longer turns into hundreds of milliseconds of silence.
+- **The Android endpoint updates itself and survives hot-plug**: it now checks for new versions, verifies the signature and installs on its own; unplugging and replugging a USB DAC no longer interrupts service, and exclusive output keeps real-time pacing even on quirky kernels — track changes no longer lose the device.
+- **Quality floor**: 1,030 front-end guard cases and the Go `library`/`web`/`api`/agent suites are green (the one failure is the known Windows file-permission artifact); the console cache moves to v1622070334; the duplicate-folder work was swap-deployed to the LAN instance and verified against real data.
+
 ## 1.20 — 2026-12-28
 
 **中文**

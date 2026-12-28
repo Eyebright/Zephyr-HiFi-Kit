@@ -2125,7 +2125,7 @@ I18n.registerLocale("zh-TW", "errors", {
     include_copies_invalid: "include_copies 必須為布林值。",
     source_add_failed: "無法新增音樂來源，請檢查來源設定與存取權限。",
     local_source_invalid: "無法新增本機音樂來源，請檢查絕對目錄路徑、名稱與存取權限。",
-    ignore_dirs_invalid: "忽略目錄無效：請每行填寫一個相對於音樂來源根目錄的資料夾，不能是絕對路徑，也不能包含 ..。",
+    ignore_dirs_invalid: "忽略目錄無效：每行填寫一個相對於音樂來源根目錄的資料夾，不能是絕對路徑，也不能包含 ..；清單的條數與總長度也有上限，具體原因請看診斷資訊。",
     dup_dirs_stale: "重複目錄清單已變化，未修改任何忽略目錄；請重新讀取清單後再確認。",
     dup_dirs_selection_invalid: "所選重複目錄無法處理：它可能已處理過，或該組已沒有可保留的副本。",
     dup_dirs_confirmation_required: "需要確認詞與所選目錄才能處理重複目錄。",

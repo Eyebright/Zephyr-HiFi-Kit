@@ -41,9 +41,15 @@ const (
 	// name-and-size lines when the album tag says they are the same release, and a tag
 	// shared by more than this many folders is a junk value rather than one release.
 	dupAlbumGroupCap = 32
-	// DupDirMaxGroups bounds what one rebuild stores, largest reclaim first.
-	DupDirMaxGroups = 500
-	// dupDirViewGroups is what one read hands the console.
+	// DupDirMaxGroups bounds what one rebuild stores, largest reclaim first. Measured against a
+	// 108k-row index of three-way mirrors: 2000 groups is 6000 folder rows, a rebuild of ~0.5s, and
+	// a worst-case read — every group reviewed, so all of them come back — of 2.3 MiB of JSON.
+	// That is what a settings card can carry; 3000 groups already costs 3.5 MiB to list the folders
+	// worth least. Raising the cap also keeps a decided group's verdict inside the stored table,
+	// which is what stops a group the operator dismissed from reopening on the next rebuild.
+	DupDirMaxGroups = 2000
+	// dupDirViewGroups bounds how many unreviewed groups one read hands the console.
+	// Reviewed groups are never bounded — see ListDupDirs.
 	dupDirViewGroups = 200
 	// DupDirMaxItems bounds one confirmation. It matches the exclusion list's own entry
 	// cap, so a batch that could never be written is refused before anything is touched.
@@ -571,6 +577,15 @@ func (s *Service) RefreshDupDirs(ctx context.Context) (int, error) {
 	}
 	now := time.Now().Unix()
 	written := 0
+	// One prepared statement for the whole rebuild: at the cap that is 6000 rows, and re-parsing
+	// the INSERT for each of them measured as ~60ms of a ~580ms rebuild.
+	stmt, err := tx.PrepareContext(ctx, `INSERT INTO dup_dirs
+		(source_id,dir,grp,verdict,files,bytes,matched,overlap,keep_flag,status,album,artist,updated_at)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+	if err != nil {
+		return 0, err
+	}
+	defer stmt.Close()
 	for _, cluster := range clusters {
 		if cluster.ID > DupDirMaxGroups {
 			break
@@ -589,9 +604,7 @@ func (s *Service) RefreshDupDirs(ctx context.Context) (int, error) {
 			if member.Keep {
 				keep = 1
 			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO dup_dirs
-				(source_id,dir,grp,verdict,files,bytes,matched,overlap,keep_flag,status,album,artist,updated_at)
-				VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			if _, err := stmt.ExecContext(ctx,
 				member.SourceID, member.Dir, cluster.ID, cluster.Verdict, member.Files, member.Bytes,
 				member.Matched, member.Overlap, keep, status, member.Album, member.Artist, now); err != nil {
 				return written, err
@@ -656,17 +669,23 @@ type DupDirGroup struct {
 // status included, so a confirmation made against a stale view is refused rather than
 // applied to folders the operator never saw.
 type DupDirReview struct {
-	Groups       []DupDirGroup `json:"groups"`
-	GroupTotal   int           `json:"group_total"`
-	GroupLimit   int           `json:"group_limit"`
-	MemberTotal  int           `json:"member_total"`
-	Dismissed    int           `json:"dismissed"`
-	Truncated    bool          `json:"truncated"`
-	PreviewToken string        `json:"preview_token"`
-	GeneratedAt  int64         `json:"generated_at"`
+	Groups        []DupDirGroup `json:"groups"`
+	GroupTotal    int           `json:"group_total"`
+	GroupLimit    int           `json:"group_limit"`
+	PendingTotal  int           `json:"pending_total"`
+	ReviewedTotal int           `json:"reviewed_total"`
+	MemberTotal   int           `json:"member_total"`
+	Dismissed     int           `json:"dismissed"`
+	Truncated     bool          `json:"truncated"`
+	PreviewToken  string        `json:"preview_token"`
+	GeneratedAt   int64         `json:"generated_at"`
 }
 
-// ListDupDirs reads the stored findings, largest reclaim first.
+// ListDupDirs reads the stored findings, largest reclaim first. `limit` bounds the unreviewed
+// groups only: a finished group is the record of a decision the operator made, so cutting it off
+// the end of a page would hide it from the 已复核 tab and make its undo unreachable (both write
+// paths resolve a selection against this read). The stored table is already capped at
+// DupDirMaxGroups, so returning every reviewed group cannot blow up the payload.
 func (s *Service) ListDupDirs(ctx context.Context, limit int) (DupDirReview, error) {
 	if limit <= 0 || limit > DupDirMaxGroups {
 		limit = dupDirViewGroups
@@ -724,14 +743,38 @@ func (s *Service) ListDupDirs(ctx context.Context, limit int) (DupDirReview, err
 	out.PreviewToken = hex.EncodeToString(token.Sum(nil))
 	out.GroupTotal = len(order)
 	out.GroupLimit = limit
+	open, done := []int{}, []int{}
 	for _, grp := range order {
+		if dupGroupHasPending(byGroup[grp]) {
+			open = append(open, grp)
+		} else {
+			done = append(done, grp)
+		}
+	}
+	out.PendingTotal, out.ReviewedTotal = len(open), len(done)
+	for _, grp := range open {
 		if len(out.Groups) >= limit {
 			out.Truncated = true
 			break
 		}
 		out.Groups = append(out.Groups, *byGroup[grp])
 	}
+	for _, grp := range done {
+		out.Groups = append(out.Groups, *byGroup[grp])
+	}
 	return out, nil
+}
+
+// dupGroupHasPending reports whether a group still awaits a decision. The suggested-keep row
+// stays pending for the life of the group — keep is a flag, not a verdict — so only the redundant
+// copies decide whether the review item is finished.
+func dupGroupHasPending(g *DupDirGroup) bool {
+	for _, m := range g.Members {
+		if !m.Keep && m.Status == dupDirPending {
+			return true
+		}
+	}
+	return false
 }
 
 // DupDirSelection names one folder the operator chose to act on.

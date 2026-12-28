@@ -2663,6 +2663,99 @@ test("duplicate-folder review splits unreviewed and reviewed groups into tabs", 
   assert.match(after, /没有未复核的组/);
 });
 
+test("bulk folder exclusion submits a deep-folder page that would overflow the old byte cap", async () => {
+  const h = harness();
+  h.run(`setView("settings"); SETTINGS.session = { authenticated: true };`);
+  // 61 CJK folder paths cost ~10.4 KB merged — the exact shape of a full 母带 review page
+  // that the old 8 KB column cap refused outright. The 32 KB cap takes it in one submit.
+  const dirs = [];
+  for (let i = 0; i < 61; i++) dirs.push("归档/古典/" + "母带".repeat(26) + i);
+  const members = [{ source_id: "s1", dir: "keep/one", status: "pending", keep: true, files: 1, bytes: 1, overlap: 100 }];
+  for (const d of dirs) members.push({ source_id: "s2", dir: d, status: "pending", keep: false, files: 1, bytes: 1, overlap: 100 });
+  const review = { preview_token: "tok-1", group_total: 1, generated_at: 0, truncated: false, group_limit: 500, groups: [{ verdict: "full", drop_files: 61, drop_bytes: 1, members }] };
+  h.run(`SETTINGS.mounts = [
+    { id: "s1", kind: "smb", label: "NAS", ignore_dirs: "" },
+    { id: "s2", kind: "baidu", label: "网盘归档", ignore_dirs: "" }
+  ];`);
+  h.run(`settingsApplyDupReview(${JSON.stringify(review)});`);
+  const posts = [];
+  h.fetchHandler = (route, opts = {}) => {
+    if ((opts.method || "GET") === "POST" && route === "/api/v1/settings/maintenance/dup-dirs/exclude") {
+      const body = JSON.parse(opts.body);
+      posts.push(body);
+      return response({ excluded: body.items.length, sources: [{ source_id: "s2", added: body.items.length, entries: body.items.length }] });
+    }
+    if ((opts.method || "GET") === "POST" && route === "/api/v1/mounts/s2/scan") return response({ ok: true });
+    throw new Error("Unexpected mock request: " + (opts.method || "GET") + " " + route);
+  };
+  h.run(`var notices = [], dialogs = []; toast = m => notices.push(m); refreshSettings = async () => {}; confirmDlg = async o => { dialogs.push(o); return true; };`);
+  await h.run(`settingsDupExclude(${JSON.stringify(dirs.map(d => ({ source_id: "s2", dir: d })))})`);
+  const notices = JSON.parse(h.run("JSON.stringify(notices)"));
+  const dialogs = JSON.parse(h.run("JSON.stringify(dialogs)"));
+  assert.equal(posts.length, 1, "the page fits the list now, so one write carries all of it");
+  assert.equal(posts[0].items.length, 61);
+  assert.doesNotMatch(dialogs[0].message, /字节上限/, "the pressure warning no longer fires under the cap");
+  assert.ok(notices.some(m => m.includes("已把 61 个目录加入忽略清单")), notices.join("|"));
+});
+
+test("a refused duplicate-folder exclusion surfaces the server's refusal reason", async () => {
+  const h = harness();
+  h.run(`setView("settings"); SETTINGS.session = { authenticated: true };`);
+  const members = [
+    { source_id: "s1", dir: "keep/one", status: "pending", keep: true, files: 1, bytes: 1, overlap: 100 },
+    { source_id: "s2", dir: "netdisk/two", status: "pending", keep: false, files: 1, bytes: 1, overlap: 100 }
+  ];
+  const review = { preview_token: "tok-1", group_total: 1, generated_at: 0, truncated: false, group_limit: 500, groups: [{ verdict: "full", drop_files: 1, drop_bytes: 1, members }] };
+  h.run(`SETTINGS.mounts = [
+    { id: "s1", kind: "smb", label: "NAS", ignore_dirs: "" },
+    { id: "s2", kind: "baidu", label: "网盘归档", ignore_dirs: "" }
+  ];`);
+  h.run(`settingsApplyDupReview(${JSON.stringify(review)});`);
+  const reason = "网盘归档：忽略目录清单不合法：清单过长（最多 32000 字符）";
+  const payload = { code: "ignore_dirs_invalid", message: reason, message_code: "errors.ignore_dirs_invalid", detail: reason };
+  h.fetchHandler = (route, opts = {}) => {
+    const method = opts.method || "GET";
+    if (method === "POST" && route === "/api/v1/settings/maintenance/dup-dirs/exclude") {
+      return Promise.resolve({ ok: false, status: 400, json: async () => payload, text: async () => JSON.stringify(payload) });
+    }
+    if (method === "GET" && route === "/api/v1/settings/maintenance/dup-dirs") return response(review);
+    throw new Error("Unexpected mock request: " + method + " " + route);
+  };
+  h.run(`var notices = []; toast = m => notices.push(m); confirmDlg = async () => true; settingsDupRead = async () => {};`);
+  await h.run(`settingsDupExclude([{ source_id: "s2", dir: "netdisk/two" }])`);
+  const shown = h.elements.get("#settings-dup-error").innerHTML;
+  assert.match(shown, /忽略目录无效/, "the catalog sentence still leads");
+  assert.match(shown, /清单过长/, "and the actual refusal reason follows instead of hiding behind it");
+});
+
+test("duplicate-folder review counts the whole backlog and lists every reviewed group", () => {
+  const h = harness();
+  h.run(`setView("settings"); SETTINGS.session = { authenticated: true };`);
+  const groups = [
+    { verdict: "full", drop_files: 900, drop_bytes: 900000000, members: [
+      { source_id: "s1", dir: "/music/open", status: "pending", keep: true, files: 900, bytes: 900000000, overlap: 100 },
+      { source_id: "s2", dir: "/netdisk/open", status: "pending", keep: false, files: 900, bytes: 900000000, overlap: 100 }
+    ] },
+    // ranked past the read cap, yet decided: it has to stay visible so its undo stays reachable
+    { verdict: "full", drop_files: 0, drop_bytes: 0, members: [
+      { source_id: "s1", dir: "/music/deep", status: "pending", keep: true, files: 4, bytes: 4000, overlap: 100 },
+      { source_id: "s3", dir: "/cloud/deep", status: "dismissed", keep: false, files: 4, bytes: 4000, overlap: 100 }
+    ] }
+  ];
+  h.run(`settingsApplyDupReview(${JSON.stringify({
+    preview_token: "tok-cap", group_total: 500, group_limit: 200, pending_total: 499, reviewed_total: 1,
+    generated_at: 0, truncated: true, groups
+  })})`);
+  const html = h.elements.get("#settings-dup-dirs-list").innerHTML;
+  assert.match(html, /未复核 499 组/, "the pending tab counts the backlog, not the returned window");
+  assert.match(html, /data-zone="done">已复核 1 组/);
+  assert.match(html, /已复核的组全部显示/, "the warning says the cap covers unreviewed groups only");
+  h.run('ACT["settings-dup-tab"]({ zone: "done" })');
+  const done = h.elements.get("#settings-dup-dirs-list").innerHTML;
+  assert.ok(done.includes("/cloud/deep"), "a reviewed group beyond the read cap still reaches the panel");
+  assert.match(done, /settings-dup-gundo/, "and it carries its undo button");
+});
+
 test("duplicate-folder review paginates twenty groups per zone", () => {
   const h = harness();
   h.run(`setView("settings"); SETTINGS.session = { authenticated: true };`);
@@ -2689,6 +2782,46 @@ test("duplicate-folder review paginates twenty groups per zone", () => {
   h.run('ACT["settings-dup-page"]({ zone: "pending", dir: "prev" })');
   assert.match(h.elements.get("#settings-dup-dirs-list").innerHTML, /第 1 \/ 2 页/);
 });
+
+// A widened stored table means the read can carry every reviewed group at once, so the paint must
+// build one page of cards and nothing more, and the footer's undo must stay a batch the server
+// accepts. Without this, the panel goes back to stringifying thousands of groups per page turn.
+test("duplicate-folder review paints only the visible page of a wide table", () => {
+  const h = harness();
+  h.run(`setView("settings"); SETTINGS.session = { authenticated: true };`);
+  const groups = [];
+  for (let i = 1; i <= 600; i++) {
+    const pending = i <= 30;
+    groups.push({
+      id: i, verdict: "full", album: "夜曲全集 " + i, artist: "鲁宾斯坦 " + i, drop_files: 24, drop_bytes: 9_000_000 - i * 100,
+      members: [
+        { source_id: "s1", dir: "鲁宾斯坦 " + i + "/夜曲全集 " + i, album: "夜曲全集 " + i, artist: "鲁宾斯坦 " + i, files: 12, bytes: 400_000, matched: 12, overlap: 100, keep: true, status: pending ? "pending" : "dismissed" },
+        { source_id: "s2", dir: "归档/鲁宾斯坦 " + i + " - 夜曲全集 " + i, album: "夜曲全集 " + i, artist: "鲁宾斯坦 " + i, files: 12, bytes: 400_000, matched: 12, overlap: 100, keep: false, status: pending ? "pending" : "dismissed" }
+      ]
+    });
+  }
+  const review = { preview_token: "tok-wide", group_total: 600, group_limit: 200, pending_total: 30, reviewed_total: 570, member_total: 1200, dismissed: 1140, truncated: true, generated_at: 0, groups };
+  h.run(`settingsApplyDupReview(${JSON.stringify(review)})`);
+  const first = h.elements.get("#settings-dup-dirs-list").innerHTML;
+  assert.equal((first.match(/class="settings-dup-group"/g) || []).length, 20, "the pending page builds twenty cards");
+  assert.match(first, /未复核 30 组/);
+  assert.match(first, /已复核 570 组/, "the reviewed tally is the server's total, not the returned window");
+  assert.match(first, /id="settings-dup-0"/);
+  assert.match(first, /恢复 40 个已标记目录/, "undo counts the reviewed page, not all 570 reviewed groups");
+  h.run('ACT["settings-dup-page"]({ zone: "pending", dir: "next" })');
+  const page2 = h.elements.get("#settings-dup-dirs-list").innerHTML;
+  assert.equal((page2.match(/class="settings-dup-group"/g) || []).length, 10);
+  assert.match(page2, /id="settings-dup-40"/, "checkbox rows keep their index in the full pending list across pages");
+  assert.match(page2, /data-act="settings-dup-gexclude" data-id="20"/, "per-group actions address the global pending index");
+  h.run('ACT["settings-dup-tab"]({ zone: "done" })');
+  const done = h.elements.get("#settings-dup-dirs-list").innerHTML;
+  assert.equal((done.match(/class="settings-dup-group"/g) || []).length, 20, "the reviewed tab is paginated too");
+  assert.equal((done.match(/data-act="settings-dup-gundo"/g) || []).length, 20);
+  assert.deepEqual(JSON.parse(h.run("JSON.stringify(SETTINGS.dupUndo.length)")), 40);
+  assert.deepEqual(JSON.parse(h.run("JSON.stringify(SETTINGS.dupUndo[0])")), { source_id: "s1", dir: "鲁宾斯坦 31/夜曲全集 31" });
+  assert.equal((JSON.parse(h.run("JSON.stringify(SETTINGS.dupDone)")) || []).length, 570, "every reviewed group keeps its own undo entry");
+});
+
 
 test("settings click handlers match the dataset-first dispatch signature", () => {
   const src = fs.readFileSync(path.join(assets, "settings.js"), "utf8");

@@ -62,6 +62,25 @@ const SITES = [
     formula: /m\.VersionCode\s*!=\s*major\s*\*\s*([0-9_]+)\s*\+\s*minor\s*\*\s*([0-9_]+)\s*\+\s*patch/,
     bound: /major\s*>\s*([0-9]+)\s*\|\|/,
   },
+  {
+    // 端点 OTA 客户端在设备侧自己算一遍同一个号码（清单 version_code 对比已装包），
+    // 漂移同样静默：设备永远判定"清单不比已装包新"。锚定 AppUpdater 的 Kotlin 形状，
+    // 改写即 not found 失败。
+    id: "endpoint-appupdater",
+    file: "android-endpoint/app/src/main/java/hk/zephyr/streamendpoint/AppUpdater.kt",
+    label: "endpoint OTA check",
+    formula: /return\s+major\s*\*\s*([0-9_]+)\s*\+\s*minor\s*\*\s*([0-9_]+)\s*\+\s*patch/,
+    bound: /major\s+!in\s+0\.\.([0-9]+)\s*\|\|/,
+  },
+  {
+    // 构建脚本写 android-endpoint-update.json 时第三次复算该号码（$Code），与 gradle
+    // 烘进 APK 的值必须逐位一致，否则服务端校验或设备侧对比必有一边失效。
+    id: "endpoint-manifest",
+    file: "scripts/build-android-endpoint.ps1",
+    label: "endpoint update manifest (android-endpoint-update.json)",
+    formula: /\$Code\s*=\s*\[int\]\$Parts\[0\]\s*\*\s*([0-9_]+)\s*\+\s*\[int\]\$Parts\[1\]\s*\*\s*([0-9_]+)/,
+    bound: /\[int\]\$_\s*-\s*gt\s+([0-9]+)/,
+  },
 ];
 
 const digits = raw => Number(String(raw).replace(/_/g, ""));

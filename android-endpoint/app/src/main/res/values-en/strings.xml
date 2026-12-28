@@ -225,6 +225,7 @@
     <string name="svc_menu_desc">Menu</string>
     <string name="cover_desc">Album artwork</string>
     <string name="queue_title">Playback queue</string>
+    <string name="queue_close">Hide queue</string>
     <string name="queue_count">%1$d tracks</string>
     <string name="queue_empty">Queue is empty</string>
     <string name="queue_unavailable">Queue unavailable, retrying automatically</string>
@@ -245,4 +246,5 @@
     <string name="q_dop">DoP %1$dxDSD</string>
     <string name="q_resampled">Resampled %1$s</string>
     <string name="q_not_bitperfect">Not bit-perfect</string>
+
 </resources>

@@ -27,7 +27,7 @@ var dupDirStrings = []string{
 	"部分重复",
 	"{files} 首 · {size} · 与保留副本重合 {pct}%",
 	"可清理 {files} 首 · {size}",
-	"清单按可清理的体积排序，这里只显示前 {count} 组。",
+	"未复核清单按可清理的体积排序，这里只显示前 {count} 组；已复核的组全部显示。",
 	"清单来自 {time} 的索引重建。",
 	"重新读取",
 	"忽略所选目录…",
@@ -190,11 +190,15 @@ func TestDupDirsContractAgreesAcrossLayers(t *testing.T) {
 		"ExcludeDupDirs(r.Context(), req.PreviewToken, req.Items)",
 		"DismissDupDirs(r.Context(), req.PreviewToken, req.Items, req.Undo)",
 		"func dupDirsFailureStatus(err error) int",
+		`writeDupDirsFailure(w, err, "maintenance_failed")`,
 		`writeErrorCode(w, http.StatusBadRequest, "dup_dirs_confirmation_required"`,
 	} {
 		if !strings.Contains(handlers, part) {
 			t.Errorf("settings_maintenance.go lost the duplicate-folder contract %q", part)
 		}
+	}
+	if n := strings.Count(handlers, `writeDupDirsFailure(w, err, "maintenance_failed")`); n != 2 {
+		t.Errorf("the two duplicate-folder writes should answer failures through the detail-carrying helper, found %d", n)
 	}
 	// A refused list must answer through the error dictionary, not a bare fallback string.
 	for _, pair := range [][2]string{

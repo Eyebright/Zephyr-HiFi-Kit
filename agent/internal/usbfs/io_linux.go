@@ -8,6 +8,7 @@ import (
 	"io"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unsafe"
@@ -27,7 +28,8 @@ const (
 	capSuspend           = 0x100
 )
 
-const pollIn = 0x0001 // POLLIN: usbfs raises it when a completion is queued
+const pollIn = 0x0001  // POLLIN: some kernels flag a queued completion with it
+const pollOut = 0x0004 // POLLOUT: others flag the reap queue with it
 
 // pollfd is struct pollfd as poll(2) expects it: same on every ABI Go targets,
 // because int and short widths do not change.
@@ -46,6 +48,53 @@ type Handle struct {
 	live  map[uintptr]*Transfer
 	caps  uint32
 	speed int
+	// pumpTotals counts URB submissions, OUT completions and feedback
+	// completions since New, which the player's telemetry forwards mid-run:
+	// the reap cadence is the difference between a paced pump and a starved
+	// socket. lastURB and lastActual remember the most recent OUT completion's
+	// raw status and delivered bytes, because a retried or error-complete is
+	// otherwise invisible until the run ends.
+	pumpTotals [3]atomic.Int64
+	lastURB    atomic.Int32
+	lastActual atomic.Int32
+	// pollBroken records that a full poll timeout elapsed while the reap
+	// queue already held a completion: this kernel never wakes usbfs poll for
+	// transfers, so waits switch to a short sleep cadence.
+	pollBroken atomic.Int32
+	// lastOut renders the most recent completed OUT URB packet by packet.
+	// Delivered totals alone cannot distinguish a bus that only sent the
+	// first packet from one that spread the window over failed slots.
+	lastOut string
+}
+
+// recordOut snapshots one completed OUT URB's descriptor layout for telemetry.
+func (h *Handle) recordOut(t *Transfer) {
+	u := t.header()
+	buf := make([]byte, 0, 24+12*len(t.Sizes))
+	summary := func() string {
+		var sb []byte
+		for i := range t.Sizes {
+			d := t.desc(i)
+			sb = append(sb, fmt.Sprintf(" %d/%d:%d", d.Length, d.ActualLength, int32(d.Status))...)
+		}
+		return string(sb)
+	}
+	buf = append(buf, fmt.Sprintf("buf=%d act=%d np=%d idx=%d st=%d pkts(len/act/st):%s",
+		u.BufferLength, u.ActualLength, u.NumberOfPackets, u.StartFrame, u.Status, summary())...)
+	h.mu.Lock()
+	h.lastOut = string(buf)
+	h.mu.Unlock()
+}
+
+// Live reports the pump counters: OUT submits, OUT completions, feedback
+// completions, the last OUT URB's raw status and delivered bytes, and the
+// per-packet snapshot.
+func (h *Handle) Live() (submitted, completed, fb int64, status int32, actual int32, detail string) {
+	h.mu.Lock()
+	out := h.lastOut
+	h.mu.Unlock()
+	return h.pumpTotals[0].Load(), h.pumpTotals[1].Load(), h.pumpTotals[2].Load(),
+		h.lastURB.Load(), h.lastActual.Load(), out
 }
 
 // Transfer is one URB: the block the kernel reads (the fixed struct with its
@@ -245,6 +294,7 @@ func (h *Handle) Submit(t *Transfer) error {
 		h.mu.Unlock()
 		return err
 	}
+	h.pumpTotals[0].Add(1)
 	runtime.KeepAlive(t)
 	return nil
 }
@@ -273,7 +323,21 @@ func (h *Handle) Reap(timeout time.Duration) (*Transfer, error) {
 			return nil, syscall.ETIMEDOUT
 		}
 		if !h.wait(left) {
-			return nil, syscall.ETIMEDOUT
+			// A vendor kernel whose devio_poll never reports completions times
+			// out here with the reap queue already non-empty: probe once, and
+			// on a hit switch every later wait to a short sleep cadence.
+			if err := h.ioctl(ReapUrbNoBlock, uintptr(unsafe.Pointer(&ptr))); err != nil {
+				return nil, syscall.ETIMEDOUT
+			}
+			h.pollBroken.Store(1)
+			h.mu.Lock()
+			t := h.live[ptr]
+			delete(h.live, ptr)
+			h.mu.Unlock()
+			if t == nil {
+				return nil, fmt.Errorf("usbfs: reaped an unknown transfer %#x", ptr)
+			}
+			return t, nil
 		}
 	}
 }
@@ -321,6 +385,15 @@ func (h *Handle) ioctl(request, arg uintptr) error {
 	return errno
 }
 
+// SetInterface moves the claimed interface to an alternate setting through
+// the dedicated usbfs ioctl. It, unlike a raw control SET_INTERFACE, also
+// updates the kernel's alternate-setting record: isochronous submits look
+// the endpoint up in that record and answer ENOENT when it is stale.
+func (h *Handle) SetInterface(iface, alt int) error {
+	v := struct{ iface, alt int32 }{int32(iface), int32(alt)}
+	return h.ioctl(SetInterface, uintptr(unsafe.Pointer(&v)))
+}
+
 // ioctlValue runs an argument-free ioctl that answers through the return value,
 // which is how USBDEVFS_GET_SPEED reports the bus speed.
 func (h *Handle) ioctlValue(request uintptr) (int, error) {
@@ -335,10 +408,20 @@ func (h *Handle) ioctlValue(request uintptr) (int, error) {
 // wait blocks until usbfs reports a queued completion or timeout passes.
 // ppoll is the call to make here: arm64 has no bare poll syscall, and the
 // stdlib exposes neither on Linux, so the eight-byte struct pollfd and the
-// timespec are described by hand rather than pulled in through x/sys.
+// timespec are described by hand rather than pulled in through x/sys. Once a
+// timeout has revealed a queued completion (broken-poll kernels), waits become
+// short sleeps capped below the ring's worst-case completion latency, so the
+// reap loop keeps the isochronous ring fed instead of stalling per timeout.
 func (h *Handle) wait(timeout time.Duration) bool {
+	if h.pollBroken.Load() != 0 {
+		if timeout > 300*time.Microsecond {
+			timeout = 300 * time.Microsecond
+		}
+		time.Sleep(timeout)
+		return true
+	}
 	ts := syscall.NsecToTimespec(int64(timeout))
-	p := pollfd{fd: int32(h.fd), events: pollIn}
+	p := pollfd{fd: int32(h.fd), events: pollIn | pollOut}
 	for {
 		r1, _, errno := syscall.Syscall6(syscall.SYS_PPOLL,
 			uintptr(unsafe.Pointer(&p)), 1, uintptr(unsafe.Pointer(&ts)), 0, 0, 0)
@@ -415,6 +498,10 @@ func (h *Handle) Pump(ep byte, g Geometry, packets, depth int, src Source, stop 
 		}
 		last = time.Now()
 		stats.Completed++
+		h.pumpTotals[1].Add(1)
+		h.lastURB.Store(t.header().Status)
+		h.lastActual.Store(int32(t.Delivered()))
+		h.recordOut(t)
 		outstanding--
 		urbErr, failed, short := t.Status()
 		if urbErr != nil {
@@ -593,6 +680,7 @@ func (h *Handle) PumpAsync(epOut, epFB byte, g Geometry, packets, depth int, src
 			return stats, fmt.Errorf("usbfs: reap: %w", err)
 		}
 		if t.feedback {
+			h.pumpTotals[2].Add(1)
 			if v, ok := decodeFeedback(t); ok {
 				pacer.SetFeedback(frame, v)
 			}
@@ -603,6 +691,10 @@ func (h *Handle) PumpAsync(epOut, epFB byte, g Geometry, packets, depth int, src
 		}
 		last = time.Now()
 		stats.Completed++
+		h.pumpTotals[1].Add(1)
+		h.lastURB.Store(t.header().Status)
+		h.lastActual.Store(int32(t.Delivered()))
+		h.recordOut(t)
 		outstanding--
 		urbErr, failed, short := t.Status()
 		if urbErr != nil {

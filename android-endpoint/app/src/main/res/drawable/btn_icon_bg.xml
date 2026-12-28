@@ -1,5 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
-<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="oval">
-    <solid android:color="#131A30" />
-    <stroke android:width="1dp" android:color="#2A365E" />
-</shape>
+<!-- Transport key background: a pressed shade plus a selected ring, so a tap
+     reads on screen and the queue toggle stays visibly lit while its panel is
+     open. Unselected keys keep the plain circle. -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_selected="true">
+        <shape android:shape="oval">
+            <solid android:color="#1B2549" />
+            <stroke android:width="2dp" android:color="#F2B84B" />
+        </shape>
+    </item>
+    <item android:state_pressed="true">
+        <shape android:shape="oval">
+            <solid android:color="#1A2340" />
+            <stroke android:width="1dp" android:color="#3A4874" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="oval">
+            <solid android:color="#131A30" />
+            <stroke android:width="1dp" android:color="#2A365E" />
+        </shape>
+    </item>
+</selector>

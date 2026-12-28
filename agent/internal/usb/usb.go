@@ -474,7 +474,10 @@ func (w *walker) stream(iface int) *Stream {
 		}
 		if s == nil {
 			if a.ep == nil {
-				return nil
+				// The USB Audio Class puts no endpoint on the zero-bandwidth
+				// alt 0 that opens most streaming interfaces; keep walking the
+				// later alternates before declaring the interface unusable.
+				continue
 			}
 			s = &Stream{
 				Interface:   a.iface,

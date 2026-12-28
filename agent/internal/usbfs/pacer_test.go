@@ -34,17 +34,21 @@ func TestPacerTelescopesNoRoundingDrift(t *testing.T) {
 	// The delivered sample count must sit within one sample of the exact
 	// device-clock integral over the same span.
 	want := float64(nom+nom*30/1000000) * 19900 / 65536.0
+	sb := g.SampleBytes()
 	sizes, _ := p.WindowBytes(100, 19900)
 	total := 0
 	prev := sizes[0]
 	for _, s := range sizes {
-		if s > prev+1 || s < prev-1 {
+		if s%sb != 0 {
+			t.Fatalf("frame size %d is not a whole sample frame of %d bytes", s, sb)
+		}
+		if s > prev+sb || s < prev-sb {
 			t.Fatalf("frame sizes jump: %d after %d", s, prev)
 		}
-		if s < 5 || s > 6 {
-			t.Fatalf("frame carries %d samples, outside the ±1 sample envelope", s)
+		if s < 5*sb || s > 6*sb {
+			t.Fatalf("frame carries %d bytes, outside the ±1 sample envelope", s)
 		}
-		total += s
+		total += s / sb
 		prev = s
 	}
 	if diff := float64(total) - want; diff > 1 || diff < -1 {
@@ -102,9 +106,15 @@ func TestPacerWindowBytesScalesBySampleWidth(t *testing.T) {
 	sizes, total := p.WindowBytes(0, 8)
 	wantTotal := 0
 	for _, s := range sizes {
-		wantTotal += s * 8
+		if s%8 != 0 {
+			t.Fatalf("WindowBytes frame %d is not a whole 8-byte sample", s)
+		}
+		wantTotal += s
 	}
 	if total != wantTotal {
 		t.Fatalf("WindowBytes total %d, want %d", total, wantTotal)
+	}
+	if total < 8*11*8 || total > 8*13*8 {
+		t.Fatalf("WindowBytes total %d bytes for eight nominal 96 kHz windows", total)
 	}
 }

@@ -706,7 +706,7 @@ async function settingsSaveMountScan(id) {
 // the review. The only thing it can do is append the chosen folders to that source's 忽略目录
 // field: files on the netdisk and on the NAS are never touched, and the album view clears up on
 // the next incremental scan of that source.
-const IGNORE_MAX_ENTRIES = 200, IGNORE_MAX_ENTRY_BYTES = 300, IGNORE_MAX_BYTES = 8000;
+const IGNORE_MAX_ENTRIES = 2000, IGNORE_MAX_ENTRY_BYTES = 300, IGNORE_MAX_BYTES = 256000;
 function settingsDupKey(member) { return member.source_id + "\u0000" + String(member.dir).toLowerCase(); }
 // The exclusion column is capped by its stored byte length, not by how many characters a folder
 // name looks like: a Chinese name costs three bytes per character, so an estimate built on
@@ -800,19 +800,6 @@ function settingsDupSyncButtons() {
   }
   settingsApplyAccess();
 }
-// The dismissed folders this page can see. Undo is sent as an explicit list because that is the
-// same contract the exclusion uses — a bare "undo everything" would mark rows the operator never
-// looked at — so a list longer than this page undoes one page at a time and stays visible until
-// it is empty.
-function settingsDupDismissedMembers() {
-  const out = [];
-  for (const group of (SETTINGS.dupReview && Array.isArray(SETTINGS.dupReview.groups)) ? SETTINGS.dupReview.groups : []) {
-    for (const member of (group && Array.isArray(group.members)) ? group.members : []) {
-      if (member.status === "dismissed") out.push({ source_id: member.source_id, dir: member.dir });
-    }
-  }
-  return out;
-}
 const SETTINGS_DUP_PAGE_SIZE = 20;
 function settingsDupPager(zone, page, pages) {
   if (pages < 2) return "";
@@ -839,54 +826,73 @@ function settingsPaintDupDirs() {
   if (!review) {
     el.innerHTML = settingsNote(settingsAdmin() ? "正在读取重复目录清单…" : "解锁管理员后读取重复目录清单。");
     SETTINGS.dupRows = []; SETTINGS.dupGroups = []; SETTINGS.dupDone = []; SETTINGS.dupPageGids = [];
+    SETTINGS.dupUndo = [];
     SETTINGS.dupPagePending = 1; SETTINGS.dupPageDone = 1;
     settingsDupCount(); settingsApplyAccess();
     return;
   }
+  // Two passes, and the second one only renders the page the operator is looking at. The stored
+  // table holds up to DupDirMaxGroups=2000 groups and the reviewed zone comes back whole, so
+  // building every card to show twenty measured ~0.7s per repaint — a page turn looked like a hung
+  // panel. Pass one classifies and indexes, pass two builds one page of HTML.
   const rows = [];
   const blocks = [];
   const pendingEntries = [];
   const doneEntries = [];
   const groups = Array.isArray(review.groups) ? review.groups : [];
-  SETTINGS.dupGroups = []; SETTINGS.dupDone = []; SETTINGS.dupPageGids = [];
+  SETTINGS.dupGroups = []; SETTINGS.dupDone = []; SETTINGS.dupPageGids = []; SETTINGS.dupUndo = [];
   for (const group of groups) {
     const members = Array.isArray(group.members) ? group.members : [];
     if (members.length < 2) continue;
-    const title = group.album ? (group.artist ? group.artist + " — " + group.album : group.album) : members[0].dir;
     const groupKeys = [];
+    const dismissedItems = [], excludedItems = [];
     let openRedundant = 0;
-    const lines = members.map(member => {
+    const rowStart = rows.length;
+    for (const member of members) {
+      if (member.status !== "pending") {
+        if (member.status === "dismissed") dismissedItems.push({ source_id: member.source_id, dir: member.dir });
+        else if (member.status === "excluded") excludedItems.push({ source_id: member.source_id, dir: member.dir });
+        continue;
+      }
+      rows.push(member);
+      groupKeys.push(settingsDupKey(member));
+      // The suggested-keep row stays pending on the server forever (keep is a flag, not a status),
+      // so folding tracks only the redundant copies: once every non-keep row is handled the group
+      // is done and the keep row rides along inside the collapsed block.
+      if (!member.keep) openRedundant += 1;
+    }
+    const title = group.album ? (group.artist ? group.artist + " — " + group.album : group.album) : members[0].dir;
+    if (openRedundant > 0) {
+      SETTINGS.dupGroups.push(groupKeys);
+      pendingEntries.push({ zone: "pending", group, members, title, gid: String(SETTINGS.dupGroups.length - 1), rowStart });
+    } else {
+      SETTINGS.dupDone.push({ dismissed: dismissedItems, excluded: excludedItems });
+      doneEntries.push({ zone: "done", group, members, title, gid: String(SETTINGS.dupDone.length - 1), rowStart, dismissed: dismissedItems });
+    }
+  }
+  SETTINGS.dupRows = rows;
+  // A row that is no longer selectable carries no checkbox identity: its tick is inert, and
+  // pointing it at another row would let a stray change event toggle the wrong folder.
+  const dupBlock = entry => {
+    let at = entry.rowStart;
+    const lines = entry.members.map(member => {
       const selectable = member.status === "pending";
-      if (selectable) { rows.push(member); groupKeys.push(settingsDupKey(member)); if (!member.keep) openRedundant += 1; }
+      const idx = selectable ? at++ : -1;
       const source = settingsDupSource(member.source_id);
       const checked = selectable && SETTINGS.dupPicked.has(settingsDupKey(member));
       const state = member.keep ? settingsBadge("建议保留", "ok") : member.status === "excluded" ? settingsBadge("已忽略", "warn") : member.status === "dismissed" ? settingsBadge("已标记不重复", "") : "";
-      return settingsHTML`<li class="settings-dup-member"><label class="settings-dup-pick"><input type="checkbox" id="settings-dup-${rows.length - 1}" data-change="settings-dup-pick" data-idx="${rows.length - 1}"${selectable ? "" : " disabled"}${checked ? " checked" : ""}><span></span></label><div class="settings-dup-body"><div class="settings-source-meta">${settingsDupKindBadge(source)}<strong>${esc(source ? settingsMountTitle(source) : member.source_id)}</strong>${state}</div><div class="settings-dup-path mono">${esc(member.dir)}</div><div class="settings-small">${esc(settingsT("{files} 首 · {size} · 与保留副本重合 {pct}%", { files: settingsNumber(member.files), size: settingsVolumeSize(member.bytes), pct: settingsNumber(member.overlap) }))}</div></div></li>`;
+      return settingsHTML`<li class="settings-dup-member"><label class="settings-dup-pick"><input type="checkbox"${selectable ? ` id="settings-dup-${idx}" data-change="settings-dup-pick" data-idx="${idx}"` : " disabled"}${checked ? " checked" : ""}><span></span></label><div class="settings-dup-body"><div class="settings-source-meta">${settingsDupKindBadge(source)}<strong>${esc(source ? settingsMountTitle(source) : member.source_id)}</strong>${state}</div><div class="settings-dup-path mono">${esc(member.dir)}</div><div class="settings-small">${esc(settingsT("{files} 首 · {size} · 与保留副本重合 {pct}%", { files: settingsNumber(member.files), size: settingsVolumeSize(member.bytes), pct: settingsNumber(member.overlap) }))}</div></div></li>`;
     }).join("");
-    // The suggested-keep row stays pending on the server forever (keep is a flag, not a status),
-    // so folding tracks only the redundant copies: once every non-keep row is handled the group
-    // is done and the keep row rides along inside the collapsed block.
-    const pending = openRedundant > 0;
     let groupBtn = "";
-    if (pending) {
-      const gid = pendingEntries.length;
-      SETTINGS.dupGroups.push(groupKeys);
-      groupBtn = settingsButton("settings-dup-group", "本组全选", { admin: true, className: "ghost xs", id: String(gid) })
-        + settingsButton("settings-dup-gexclude", "忽略本组冗余", { admin: true, className: "danger xs", id: String(gid), task: "dup-apply" })
-        + settingsButton("settings-dup-gdismiss", "本组标记不重复", { admin: true, className: "ghost xs", id: String(gid), task: "dup-apply" });
-    } else {
-      const dismissedItems = [], excludedItems = [];
-      for (const m of members) {
-        if (m.status === "dismissed") dismissedItems.push({ source_id: m.source_id, dir: m.dir });
-        else if (m.status === "excluded") excludedItems.push({ source_id: m.source_id, dir: m.dir });
-      }
-      if (dismissedItems.length) groupBtn = settingsButton("settings-dup-gundo", "撤销标记", { admin: true, className: "ghost xs", id: String(doneEntries.length), task: "dup-apply" });
-      SETTINGS.dupDone.push({ dismissed: dismissedItems, excluded: excludedItems });
+    if (entry.zone === "pending") {
+      groupBtn = settingsButton("settings-dup-group", "本组全选", { admin: true, className: "ghost xs", id: entry.gid })
+        + settingsButton("settings-dup-gexclude", "忽略本组冗余", { admin: true, className: "danger xs", id: entry.gid, task: "dup-apply" })
+        + settingsButton("settings-dup-gdismiss", "本组标记不重复", { admin: true, className: "ghost xs", id: entry.gid, task: "dup-apply" });
+    } else if (entry.dismissed.length) {
+      groupBtn = settingsButton("settings-dup-gundo", "撤销标记", { admin: true, className: "ghost xs", id: entry.gid, task: "dup-apply" });
     }
-    const block = settingsHTML`<article class="settings-dup-group"><div class="settings-dup-head"><strong>${esc(title)}</strong><span class="btn-row">${settingsBadge(group.verdict === "full" ? "完全重复" : "部分重复", group.verdict === "full" ? "warn" : "info")}${settingsBadge(settingsT("可清理 {files} 首 · {size}", { files: settingsNumber(group.drop_files || 0), size: settingsVolumeSize(group.drop_bytes || 0) }), "info")}${groupBtn}</span></div><ul class="settings-dup-members">${lines}</ul></article>`;
-    if (pending) pendingEntries.push({ block }); else doneEntries.push({ block });
-  }
-  SETTINGS.dupRows = rows;
+    return settingsHTML`<article class="settings-dup-group"><div class="settings-dup-head"><strong>${esc(entry.title)}</strong><span class="btn-row">${settingsBadge(entry.group.verdict === "full" ? "完全重复" : "部分重复", entry.group.verdict === "full" ? "warn" : "info")}${settingsBadge(settingsT("可清理 {files} 首 · {size}", { files: settingsNumber(entry.group.drop_files || 0), size: settingsVolumeSize(entry.group.drop_bytes || 0) }), "info")}${groupBtn}</span></div><ul class="settings-dup-members">${lines}</ul></article>`;
+  };
   // Two zones, each paginated at a fixed page size: unreviewed groups stay on top because that is
   // where the operator's attention belongs, reviewed ones keep a per-group undo instead of a fold.
   const dupPageSlice = (key, entries) => {
@@ -897,18 +903,28 @@ function settingsPaintDupDirs() {
     return { page, pages, start, items: entries.slice(start, start + SETTINGS_DUP_PAGE_SIZE) };
   };
   const tab = SETTINGS.dupTab === "done" ? "done" : "pending";
+  // The read caps unreviewed groups only, so the tab tallies come from the server totals: the
+  // returned window is a page of the backlog, not the backlog itself.
+  const tabCount = (zone, fallback) => Number(zone === "pending" ? review.pending_total : review.reviewed_total) || fallback;
   const tabBtn = (zone, count) => `<button type="button" role="tab" aria-selected="${tab === zone ? "true" : "false"}" class="dup-tab${tab === zone ? " on" : ""}" data-act="settings-dup-tab" data-zone="${zone}">${esc(settingsT(zone === "pending" ? "未复核 {count} 组" : "已复核 {count} 组", { count: settingsNumber(count) }))}</button>`;
-  blocks.push(settingsHTML`<div class="settings-dup-tabs" role="tablist">${tabBtn("pending", pendingEntries.length)}${tabBtn("done", doneEntries.length)}</div>`);
-  if (review.truncated) blocks.push(settingsNote(settingsT("清单按可清理的体积排序，这里只显示前 {count} 组。", { count: settingsNumber(review.group_limit || groups.length) }), "warn"));
+  blocks.push(settingsHTML`<div class="settings-dup-tabs" role="tablist">${tabBtn("pending", tabCount("pending", pendingEntries.length))}${tabBtn("done", tabCount("done", doneEntries.length))}</div>`);
+  if (review.truncated) blocks.push(settingsNote(settingsT("未复核清单按可清理的体积排序，这里只显示前 {count} 组；已复核的组全部显示。", { count: settingsNumber(review.group_limit || groups.length) }), "warn"));
+  // Both zones are sliced on every paint, not just the visible one: the footer's restore button has
+  // to describe the reviewed page the operator can actually reach. Undo is sent as an explicit
+  // list — the same contract the exclusion uses, because a bare "undo everything" would clear rows
+  // nobody looked at — so a decided table larger than one page would otherwise offer a batch the
+  // server refuses outright.
+  const doneView = dupPageSlice("dupPageDone", doneEntries);
   const active = tab === "done" ? doneEntries : pendingEntries;
-  const view = dupPageSlice(tab === "done" ? "dupPageDone" : "dupPagePending", active);
+  const view = tab === "done" ? doneView : dupPageSlice("dupPagePending", pendingEntries);
   SETTINGS.dupPageGids = tab === "pending" ? view.items.map((_, i) => String(view.start + i)) : [];
+  for (const entry of doneView.items) for (const item of entry.dismissed) SETTINGS.dupUndo.push(item);
   if (tab === "pending") {
     if (!active.length) blocks.push(settingsNote(doneEntries.length ? "没有未复核的组：全部都已处理完毕。切到「已复核」可以查看或撤销。" : "没有发现重复索引的目录：每份曲目目前只从一个位置进入索引。"));
     else blocks.push(settingsHTML`<div class="settings-dup-batch"><div><strong>${esc(settingsT("批量处理本页"))}</strong><p class="settings-small">${esc(settingsT("一次把本页 {count} 组的冗余副本全部忽略、保留建议副本；也可以逐组操作，或勾选后用底部按钮只处理勾选项。", { count: settingsNumber(view.items.length) }))}</p></div>${settingsButton("settings-dup-pageapply", settingsT("按建议忽略本页 {count} 组冗余", { count: settingsNumber(view.items.length) }), { admin: true, className: "danger sm", task: "dup-apply" })}</div>`);
   } else if (!active.length) blocks.push(settingsNote("还没有已复核的组：处理完成后会自动归到这里。"));
   else blocks.push(settingsNote(settingsT("加入忽略清单的副本请到对应音乐源的「忽略目录」里恢复；标记为不重复的可以在下面各组右侧一键撤销。")));
-  blocks.push(...view.items.map(e => e.block));
+  blocks.push(...view.items.map(dupBlock));
   blocks.push(settingsDupPager(tab, view.page, view.pages));
   const picked = settingsDupSelected();
   const pressure = settingsDupPressureNote(picked);
@@ -921,8 +937,7 @@ function settingsPaintDupDirs() {
     settingsButton("settings-dup-exclude", "忽略所选目录…", { admin: true, task: "dup-apply", className: "danger sm", blocked: true }),
     settingsButton("settings-dup-dismiss", "所选标记为不重复", { admin: true, task: "dup-apply", blocked: true })
   ];
-  const dismissed = settingsDupDismissedMembers();
-  if (dismissed.length) footer.push(settingsButton("settings-dup-restore", settingsT("恢复 {count} 个已标记目录", { count: settingsNumber(dismissed.length) }), { admin: true, task: "dup-apply" }));
+  if (SETTINGS.dupUndo.length) footer.push(settingsButton("settings-dup-restore", settingsT("恢复 {count} 个已标记目录", { count: settingsNumber(SETTINGS.dupUndo.length) }), { admin: true, task: "dup-apply" }));
   blocks.push(settingsHTML`<div class="settings-dup-actions"><span class="btn-row">${footer.join("")}</span>${generated ? settingsHTML`<p class="settings-small">${esc(settingsT("清单来自 {time} 的索引重建。", { time: generated }))}</p>` : ""}</div>`);
   el.innerHTML = blocks.join("");
   settingsDupCount(); settingsDupSyncButtons(); settingsApplyAccess();
@@ -973,15 +988,19 @@ function settingsDupGroupRedundant(gid) {
     .map(m => ({ source_id: m.source_id, dir: m.dir }));
 }
 // After the server accepts a write the touched rows are terminal; painting that locally first
-// folds the group right away instead of waiting for the read-back round trip.
+// folds the group right away instead of waiting for the read-back round trip. The keys are a Set
+// because a widened table makes this a full scan of every row the console holds, done after each
+// confirmation — and it compares the path exactly as written, the way the stored row is keyed.
 function settingsDupMarkHandled(items, status) {
+  const touched = new Set(items.map(it => it.source_id + "\u0000" + String(it.dir)));
+  const hit = member => touched.has(member.source_id + "\u0000" + String(member.dir));
   for (const group of (SETTINGS.dupReview && Array.isArray(SETTINGS.dupReview.groups)) ? SETTINGS.dupReview.groups : []) {
     for (const member of (group && Array.isArray(group.members)) ? group.members : []) {
-      if (items.some(it => it.source_id === member.source_id && String(it.dir) === String(member.dir))) member.status = status;
+      if (hit(member)) member.status = status;
     }
   }
   for (const member of SETTINGS.dupRows || []) {
-    if (items.some(it => it.source_id === member.source_id && String(it.dir) === String(member.dir))) SETTINGS.dupPicked.delete(settingsDupKey(member));
+    if (hit(member)) SETTINGS.dupPicked.delete(settingsDupKey(member));
   }
 }
 async function settingsDupExclude(preset) {
@@ -1029,7 +1048,7 @@ async function settingsDupDismiss(undo, preset) {
   const review = SETTINGS.dupReview;
   if (!settingsRequireAdmin() || SETTINGS.busy.has("dup-apply")) return;
   if (!review || !review.preview_token) { settingsError("settings-dup-error", "请先重新读取清单。"); return; }
-  const items = Array.isArray(preset) && preset.length ? preset : (undo ? settingsDupDismissedMembers() : settingsDupSelected());
+  const items = Array.isArray(preset) && preset.length ? preset : (undo ? (SETTINGS.dupUndo || []) : settingsDupSelected());
   if (!items.length) { settingsToast(undo ? "没有已标记的目录。" : "请先勾选要标记的目录。", "warn"); return; }
   if (!undo) {
     const ok = await confirmDlg({

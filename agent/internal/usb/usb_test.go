@@ -105,6 +105,55 @@ func uac1DAC() []byte {
 	return t.patchLength()
 }
 
+// uac2DACSpecAlt0 is uac2DAC with the class-spec courtesy most real devices
+// (SMSL/XMOS included) enumerate with: the streaming interface opens with a
+// zero-bandwidth alt 0 that carries no endpoint at all.
+func uac2DACSpecAlt0() []byte {
+	t := &builder{}
+	t.b = append(t.b, 9, dtConfiguration, 0, 0, 2, 1, 0, 0xc0, 250)
+
+	t.standardInterface(0, 0, 0, classAudio, subclassControl, 0x20)
+	t.add(dtCSInterface, subHeader, 0x00, 0x02, 0x01, 0x3b, 0x00, 0x00) // bcdADC 2.0
+	t.add(dtCSInterface, subClockSource, 0x28, 0x07, 0x03, 0x00, 0x00)
+	t.add(dtCSInterface, subInputTerm, 0x01, 0x01, 0x01, 0x00, 0x28, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00)
+	t.add(dtCSInterface, subOutputTerm, 0x02, 0x03, 0x01, 0x00, 0x01, 0x28, 0x00)
+
+	t.standardInterface(1, 0, 0, classAudio, subclassStream, 0x20) // alt 0: no endpoint
+	for _, f := range []struct {
+		alt     byte
+		subslot byte
+		bits    byte
+	}{{1, 4, 32}, {2, 2, 16}} {
+		t.standardInterface(1, f.alt, 1, classAudio, subclassStream, 0x20)
+		t.add(dtCSInterface, subAsGeneral, 0x02, 0x00, 0x01, 0x07, 0x00, 0x00, 0x00, 0x02, 0x03, 0x00, 0x00, 0x00, 0x00)
+		t.add(dtCSInterface, subFormatType, 0x01, f.subslot, f.bits)
+		t.highSpeedEndpoint(0x01, 0x05, 0x0438, 1, 0x06, 0x82)
+		t.add(dtCSEndpoint, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00)
+	}
+	return t.patchLength()
+}
+
+func TestParseUAC2AltZeroWithoutEndpoint(t *testing.T) {
+	dev, err := Parse(deviceDescriptor(0x0200, 64), uac2DACSpecAlt0(), "SMSL")
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if len(dev.Streams) != 1 {
+		t.Fatalf("streams = %d, want the one output function", len(dev.Streams))
+	}
+	s := dev.Streams[0]
+	if s.Interface != 1 || s.Endpoint.Address != 1 || s.Endpoint.Sync != "async" || s.Endpoint.FeedbackAddress != 0x82 {
+		t.Fatalf("stream = %+v", s)
+	}
+	// The endpoint-less alt 0 contributes no format; the two real alternates do.
+	if len(s.Formats) != 2 {
+		t.Fatalf("formats = %d: %+v", len(s.Formats), s.Formats)
+	}
+	if s.Formats[0].Alt != 1 || s.Formats[0].Bits != 32 || s.Formats[1].Alt != 2 || s.Formats[1].Bits != 16 {
+		t.Errorf("formats = %+v, want alt 1 S32 then alt 2 S16", s.Formats)
+	}
+}
+
 func TestParseUAC2(t *testing.T) {
 	dev, err := Parse(deviceDescriptor(0x0200, 64), uac2DAC(), "Test DAC")
 	if err != nil {
